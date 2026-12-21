@@ -12,11 +12,14 @@
 \ directory"), which hb-build places beside the engine, so the installed hb
 \ opens the libraries its candidate opened (none on macOS), into a new tree in
 \ $HOME/.local/lib/habu-trees, then renames a fresh link, habu.next, over
-\ $HOME/.local/lib/habu to name it.
+\ $HOME/.local/lib/habu to name it, and then a fresh link, hb.next in
+\ $HOME/.local/bin, which it makes when missing, reading ../lib/habu/bin/hb,
+\ over $HOME/.local/bin/hb, whatever that was, so the hb on PATH runs the
+\ installed engine.
 \ The new tree is left read-only, its directories and bin/hb 0555 and its other
 \ files 0444, because nothing changes it after its install and a stray write by
 \ its own user would break every hb that runs from it.
-\ The new tree is synced to disk before the link moves and the link's directory
+\ The new tree is synced to disk before the link moves and each link's directory
 \ after, so a crash leaves the link naming the old tree or the new one, whole.
 \ An hb whose working directory is no Habu tree reads the tree its executable's
 \ real path is in, so one started before the rename reads its old tree whole
@@ -24,9 +27,9 @@
 \ root is first needed, not at exec, so there an hb started as the link moves
 \ can pair the old engine with the new tree. Before it builds, an install
 \ removes every entry of habu-trees that is neither the link's target nor run
-\ by a process, and a habu.next a dead install left. An hb whose tree is
-\ removed under it (one that holds it only as working directory, one the scan
-\ cannot see, or one still inside exec while two installs pass) fails
+\ by a process, and a habu.next or hb.next a dead install left. An hb whose
+\ tree is removed under it (one that holds it only as working directory, one
+\ the scan cannot see, or one still inside exec while two installs pass) fails
 \ `include: cannot open`. Installs hold a lock on habu-trees; a failed one is
 \ finished by running it again. The tool signs nothing (the build signs).
 \ When the root is a jj workspace, the tree's REVISION holds the id of the
@@ -70,6 +73,9 @@ create BUNDLE PATH-CAP allot        variable BUNDLE-U
 create BUNDLED PATH-CAP allot       variable BUNDLED-U
 create LDIR PATH-CAP allot          variable LDIR-U
 create REL PATH-CAP allot           variable REL-U
+create BIN PATH-CAP allot           variable BIN-U
+create HB PATH-CAP allot            variable HB-U
+create HB-NEXT PATH-CAP allot       variable HB-NEXT-U
 create MSG PATH-CAP 64 + allot
 
 365 constant MODE-0555
@@ -89,6 +95,9 @@ create MSG PATH-CAP 64 + allot
 : BUNDLED$ ( -- str ) BUNDLED BUNDLED-U @ >str ;
 : LDIR$ ( -- str ) LDIR LDIR-U @ >str ;
 : REL$ ( -- str ) REL REL-U @ >str ;
+: BIN$ ( -- str ) BIN BIN-U @ >str ;
+: HB$ ( -- str ) HB HB-U @ >str ;
+: HB-NEXT$ ( -- str ) HB-NEXT HB-NEXT-U @ >str ;
 : LICENSES$ ( -- str ) s" LICENSES" ;
 
 
@@ -113,6 +122,9 @@ create MSG PATH-CAP 64 + allot
    LIB$ s" habu-trees" LIB-TREES FS:JOIN-PATH LIB-TREES-U !
    LIB$ s" habu" LINK FS:JOIN-PATH LINK-U !
    LIB$ s" habu.next" NEXT FS:JOIN-PATH NEXT-U !
+   h s" .local/bin" BIN FS:JOIN-PATH BIN-U !
+   BIN$ s" hb" HB FS:JOIN-PATH HB-U !
+   BIN$ s" hb.next" HB-NEXT FS:JOIN-PATH HB-NEXT-U !
    h s" .local/opt/habu-bundle" BUNDLE FS:JOIN-PATH BUNDLE-U !
    BUNDLE$ RTARGET:HOST-TARGET RTARGET:PROFILE@ RTARGET:PLATFORM-NAME
    BUNDLED FS:JOIN-PATH BUNDLED-U !
@@ -188,6 +200,7 @@ create MSG PATH-CAP 64 + allot
 
 : SWEEP ( -- )
    NEXT$ FS:TRY-LSTAT if NEXT$ FS:REMOVE-FILE then
+   HB-NEXT$ FS:TRY-LSTAT if HB-NEXT$ FS:REMOVE-FILE then
    LIB-TREES$ [: SWEEP-ONE ;] FS-LIST:EACH ;
 
 
@@ -323,14 +336,25 @@ create MSG PATH-CAP 64 + allot
    RECORD
    FREEZE ;
 
-: PUBLISH ( -- )
-   TREE$ LIB-U @ BELOW NEXT$ FS:MAKE-SYMLINK
-   TREE$ FS:SYNC-TREE
-   [: NEXT$ LINK$ FS:RENAME-SYNCED ;] catch {: rc:n :}
+\ Renames link next over link and syncs link's directory; when only the sync
+\ fails, the install stops with why, the tree in place.
+: PLACE ( str str str -- ) {: next:str link:str why:str :}
+   [: next link FS:RENAME-SYNCED ;] catch {: rc:n :}
    rc 0= if exit then
    rc E-FS-SYNC <> if rc throw then
    s" install: installed into " type TREE$ type cr
-   s" install: its link's directory not synced" EXIT-STATUS:IOERR die ;
+   why EXIT-STATUS:IOERR die ;
+
+: PUBLISH ( -- )
+   TREE$ LIB-U @ BELOW NEXT$ FS:MAKE-SYMLINK
+   TREE$ FS:SYNC-TREE
+   NEXT$ LINK$ s" install: its link's directory not synced" PLACE ;
+
+\ A missing hb, a file and a link elsewhere all end as the link.
+: LINK-HB ( -- )
+   BIN$ FS:MAKE-DIRS
+   s" ../lib/habu/bin/hb" HB-NEXT$ FS:MAKE-SYMLINK
+   HB-NEXT$ HB$ s" install: ~/.local/bin not synced" PLACE ;
 
 
 : MAIN ( -- )
@@ -342,6 +366,7 @@ create MSG PATH-CAP 64 + allot
    SWEEP
    BUILD
    PUBLISH
+   LINK-HB
    held FD>N close
    s" install: installed into " type TREE$ type cr ;
 

@@ -504,14 +504,16 @@ application against newer source while still compiling the current engine.
 
 Keep the checkout's `bin/hb` for development and build candidates privately.
 The one installed Habu is the tree the link `~/.local/lib/habu` names, with
-`~/.local/bin/hb` pointing to its `bin/hb`; a tree the link no longer names
-lasts only while a process runs it. Update it by running
-`bin/hb --load tools/install.f` from the root of the tree that passed its
-checks; the tool's header says what it writes. Ordinary development does not
-require installation or publication. Where more than one host installs, the
-sha256 of every file under each host's `habu-bundle/<target>`
-([Bundle directory](#bundle-directory)) must match across them before any
-installs: a difference stops the install until the bundles are identical.
+the link `~/.local/bin/hb`, reading `../lib/habu/bin/hb`, pointing to its
+`bin/hb`; the install makes both links, replacing whatever held their names.
+A tree the link no longer names lasts only while a process runs it. Update it
+by running `bin/hb --load tools/install.f` from the root of the tree that
+passed its checks; the tool's header says what it writes. Ordinary
+development does not require installation or publication. Where more than one
+host installs, the sha256 of every file under each host's
+`habu-bundle/<target>` ([Bundle directory](#bundle-directory)) must match
+across them before any installs: a difference stops the install until the
+bundles are identical.
 
 A shell that changes into `~/.local/lib/habu` stays in the tree of that moment,
 and an hb started there, by any name, reads that tree's sources, except a

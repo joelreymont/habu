@@ -14,7 +14,10 @@
 \ LICENSES/ text, and the trees' bin/ copies of them, the library a link; the
 \ installed tree holds both as files with their bytes, and on macOS, whose
 \ install carries no bundle file, neither. Before any install, one from a tree
-\ whose bin/ lacks the library is refused.
+\ whose bin/ lacks the library is refused. Each install leaves the scratch
+\ HOME's .local/bin/hb a link reading ../lib/habu/bin/hb that resolves to the
+\ installed engine, whether it found none, a regular file (DEAD, beside a
+\ bin/hb.next a dead install left) or a link elsewhere (BOTH).
 require src/core/exit-status.f
 require src/lib/string.f
 require src/lib/test/assert.f
@@ -22,6 +25,7 @@ require src/lib/fd.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/fs-list.f
+require src/lib/fs-identity.f
 require src/lib/process.f
 require src/lib/spawn.f
 require src/lib/engine-candidate.f
@@ -43,6 +47,8 @@ create ENGINE PATH-CAP allot variable ENGINE-U
 create TREES PATH-CAP allot variable TREES-U
 create LINK PATH-CAP allot variable LINK-U
 create NEXT PATH-CAP allot variable NEXT-U
+create HB PATH-CAP allot variable HB-U
+create HB-NEXT PATH-CAP allot variable HB-NEXT-U
 create KEPT PATH-CAP allot variable KEPT-U
 create INTO PATH-CAP allot variable INTO-U
 create TO PATH-CAP allot variable TO-U
@@ -59,6 +65,8 @@ variable TREES-N
 : TREES$ ( -- str ) TREES TREES-U @ >str ;
 : LINK$ ( -- str ) LINK LINK-U @ >str ;
 : NEXT$ ( -- str ) NEXT NEXT-U @ >str ;
+: HB$ ( -- str ) HB HB-U @ >str ;
+: HB-NEXT$ ( -- str ) HB-NEXT HB-NEXT-U @ >str ;
 : KEPT$ ( -- str ) KEPT KEPT-U @ >str ;
 : INTO$ ( -- str ) INTO INTO-U @ >str ;
 : TO$ ( -- str ) TO TO-U @ >str ;
@@ -183,7 +191,9 @@ variable TREES-N
    HOME$ s" .local/lib/habu/bin/hb" ENGINE FS:JOIN-PATH ENGINE-U !
    HOME$ s" .local/lib/habu-trees" TREES FS:JOIN-PATH TREES-U !
    HOME$ s" .local/lib/habu" LINK FS:JOIN-PATH LINK-U !
-   HOME$ s" .local/lib/habu.next" NEXT FS:JOIN-PATH NEXT-U ! ;
+   HOME$ s" .local/lib/habu.next" NEXT FS:JOIN-PATH NEXT-U !
+   HOME$ s" .local/bin/hb" HB FS:JOIN-PATH HB-U !
+   HOME$ s" .local/bin/hb.next" HB-NEXT FS:JOIN-PATH HB-NEXT-U ! ;
 
 : SETUP ( -- )
    s" habu-install-e2e" FS:MKTEMP-DIR {: d:str :}
@@ -238,6 +248,22 @@ variable TREES-N
    COUNT-TREES 1 T=
    LINK$ FS:SYMLINK? TTRUE
    NEXT$ FS:TRY-LSTAT TFALSE ;
+
+\ The hb on PATH is a link reading ../lib/habu/bin/hb, to the installed engine.
+: HB-LINKED ( -- )
+   HB$ FS:SYMLINK? dup TTRUE 0= if exit then
+   HB$ OUT IO-CAP SPAN:MAKE FS:READ-LINK {: n:n :}
+   OUT n >str s" ../lib/habu/bin/hb" T$=
+   HB$ ENGINE$ FS:SAMEFILE TTRUE ;
+
+\ A regular file, then a link to A's engine, where the hb link goes.
+: HB-FILE! ( -- )
+   HB$ FS:REMOVE-FILE  HB$ s" an older hb" FS:WRITE-ALL ;
+
+: HB-ELSEWHERE! ( -- )
+   HB$ FS:REMOVE-FILE
+   TREE-A$ s" bin/hb" PATH FS:JOIN-PATH {: u:n :}
+   PATH u >str HB$ FS:MAKE-SYMLINK ;
 
 : PUBLISHED ( -- )
    NEXT$ FS:TRY-LSTAT TFALSE
@@ -332,24 +358,30 @@ variable TREES-N
    s" tree-dead-1/bin" TREE-PATH FS:MAKE-DIRS
    ENGINE-CANDIDATE:PATH$ s" tree-dead-1/bin/hb" TREE-PATH
    FS:COPY-FILE-STREAM
-   s" habu-trees/tree-dead-1" NEXT$ FS:MAKE-SYMLINK ;
+   s" habu-trees/tree-dead-1" NEXT$ FS:MAKE-SYMLINK
+   s" elsewhere" HB-NEXT$ FS:MAKE-SYMLINK ;
 
 : GONE ( str -- ) TREE-PATH FS:TRY-LSTAT TFALSE ;
 
 : DEAD ( -- )
    s" an install removes what a dead install left" T-LABEL
-   DEAD!
+   DEAD! HB-FILE!
    TREE-A$ INSTALL
    s" tree-dead-0" GONE  s" tree-dead-1" GONE
    PUBLISHED
-   READ-WHOLE ;
+   READ-WHOLE
+   s" an install replaces a regular file at bin/hb with the link" T-LABEL
+   HB-LINKED ;
 
 : BOTH ( -- )
    s" two installs at once publish one tree whole" T-LABEL
+   HB-ELSEWHERE!
    TREE-A$ SPAWN-INSTALL  TREE-B$ SPAWN-INSTALL {: a:pid b:pid :}
    a INSTALLED  b INSTALLED
    PUBLISHED
-   READ-WHOLE ;
+   READ-WHOLE
+   s" an install repoints a bin/hb that links elsewhere" T-LABEL
+   HB-LINKED ;
 
 : REVISION-KEPT ( -- )
    s" an install from a copy keeps its REVISION" T-LABEL
@@ -438,6 +470,8 @@ variable TREES-N
    s" a release installs into an empty HOME" T-LABEL
    TREE-A$ INSTALL
    LAID-OUT
+   s" an install into an empty HOME links bin/hb" T-LABEL
+   HB-LINKED
    REVISION-KEPT
    BUNDLE-KEPT
    DOCS-KEPT
