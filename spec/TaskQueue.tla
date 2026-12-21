@@ -178,8 +178,9 @@ Count(w) ==
     /\ wpc' = [wpc EXCEPT ![w] = "cas"]
     /\ UNCHANGED <<cell, fdOwner, opc, oq, signal, owed, rpc, rq, wval>>
 
-(* CELL-WAKE's one CAS of EMPTY to WOKEN, which answers the state it met:  *)
-(* EMPTY becomes WOKEN and WOKEN stays, each keeping the wake for the      *)
+(* CELL-WAKE's move, one step here: the code retries its CAS until one     *)
+(* stores, and a try that fails changes nothing. It answers the state it   *)
+(* met: EMPTY becomes WOKEN and WOKEN stays, each keeping the wake for the *)
 (* owner's queue; MADE is left as it is for the write.                     *)
 WakerCas(w) ==
     /\ wpc[w] = "cas"

@@ -430,6 +430,8 @@ SCRATCH-VARIABLE MAIN-QUEUE
 \ its next run drains that post, or its re-check absorbs it as a stale hint.
 : TASK-WAKE ( ^n -- ) {: tcb:^ :}
    tcb FFI:>CELL 0= if MAIN-PARK-INIT MAIN-PARK SEM-SIGNAL exit then
+   \ Orders the waker's stores before the status read, which a start races.
+   fence
    tcb TASK-STATE@ {: st:n :}
    st TASK-RUNNING <> st TASK-HALT-REQ <> and if exit then
    tcb TASK-PARK-SEM SEM-SIGNAL ;
@@ -442,8 +444,10 @@ SCRATCH-VARIABLE MAIN-QUEUE
 \                queue equals it: OS-TASK:QUEUE-OPEN's Linux pair of
 \                descriptors and its Windows event HANDLE are never -1.
 \   MADE (q)     the queue OS-TASK:QUEUE-OPEN made.
-\ CELL-WAKE, from any task: one CAS of EMPTY to WOKEN, answering the state it
-\   met; EMPTY becomes WOKEN, WOKEN stays, MADE is posted.
+\ CELL-WAKE, from any task: a CAS retried until one stores, answering the state
+\   it met; EMPTY becomes WOKEN, WOKEN stays, MADE stays and is posted.
+\   It stores even what it met, so it releases the waker's earlier stores: an
+\   arm64 CASAL that fails stores nothing and releases nothing.
 \ QUEUE-MAKE, only by the owner: EMPTY to MADE by CAS; WOKEN to MADE, then one
 \   post to the new queue before the owner can wait on it.
 \ QUEUE-RELEASE, once the owner's thread is joined: WOKEN to EMPTY; MADE to
@@ -483,8 +487,14 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
       q OS-TASK:QUEUE-WAKE WAKE-RC0
    then q ;
 
-: CELL-WAKE ( ^n -- n )
-   0 QUEUE-WOKEN rot atomic-cas QUEUE-POST ;
+\ One try at the CAS: the state met, and whether the cell still held it.
+: WAKE-TRY ( ^n -- n bool ) {: c:^ :}
+   c atomic@ {: v:n :}
+   v v dup 0= if drop QUEUE-WOKEN then c atomic-cas v = v swap ;
+
+: CELL-WAKE ( ^n -- n ) {: c:^ :}
+   begin c WAKE-TRY 0= while drop repeat
+   QUEUE-POST ;
 
 public
 
