@@ -2973,28 +2973,33 @@ that parks on it, Zen's native worker: the worker's loop (Zen's
 src/jobs/native-reader.f `LOOP-MACHINE`: `TURN-SENSE` as `TurnBegin`,
 `TurnHalt`, `TurnMore` and `TurnIdle`, `CHECK-SENSE` as `Check`,
 `WAIT-SENSE` as `Wake`), another task's write (src/lib/db.f `WRITE` as
-`Commit`, then its `COMMIT-WAKE`'s `MARK` (:1995) split into the
-atomic-cas, `Mark`, and the post, `Post`), `COMMITTED?` (:2061) taking the
+`Commit`, then its `COMMIT-WAKE`'s `MARK` (:2805) split into the
+atomic-cas, `Mark`, and the post, `Post`), `COMMITTED?` (:3003) taking the
 mark, the worker's other notifiers posting a hint (`Foreign`: Zen's
-src/native-chain.f:213, src/jobs/turns.f:367 and the render pool's
-`POOL-WAKE`, src/document/read.f:620, src/lib/net/model.f:6978
+src/native-chain.f:218, src/jobs/turns.f:367 and the render pool's
+`POOL-WAKE`, src/document/read.f:620, src/lib/net/model.f:6881
 `WAKE-STARTER`, and curl's transfer loop waking a transfer's owner in
 src/lib/net/curl.f), a wait inside a turn that takes a hint (`InnerTake`:
-Zen's src/native-chain.f:552, src/native-model-step.f:237,
-src/jobs/turns.f:380 and src/document/read.f:653, src/lib/net/curl.f:2840,
-:3227 and :3263 and src/lib/net/model.f:6973) and the worker's stop,
-`TASK:HALT` (`Halt`). The model counts hints posted to the worker's park,
-which keeps one however many arrive (TaskPark): `TASK:WAKE`
-(src/lib/task.f:2049) leaves a hint and `TASK:WAIT-MS` (:2039) takes it. The
-250 ms deadline of the worker's wait is left out, so a lost wake is a wait that
-never ends.
+Zen's src/native-chain.f:563 and :661, src/native-model-step.f:282,
+src/jobs/turns.f:380 and src/document/read.f:653, src/lib/net/curl.f:2965,
+:3362 and :3398 and src/lib/net/model.f:6876) and the worker's stop,
+`TASK:HALT` (`Halt`). The worker's park holds at most one hint, as
+`TaskPark.tla` states: `TASK:WAKE` (src/lib/task.f:2049) leaves one, a
+wake while it holds one changes nothing, and `TASK:WAIT-MS` (:2039) takes
+it, then clears it. The model takes and clears in one step: a wake between
+the two, which the code drops, is the one that met the hint just before the
+take, since the worker reads the mark and the halt only after the clear. A
+counted park would hold hints the code does not: a foreign hint and a halt
+before the worker's first take leave it two. The 250 ms deadline of the
+worker's wait is left out, so a lost wake is a wait that never ends.
 
 `DbCommitWake.cfg` checks, under weak fairness of the worker's steps, of
 `Mark` and of `Post`, `Seen`, every committed write is read by a later
 turn unless the worker stopped, so no wait outlives a write; `HaltStops`;
-and the invariant `StaleBound`, that each wake whose check finds no mark
+and the invariants `StaleBound`, that each wake whose check finds no mark
 took a foreign hint or one a `MARK` posted for a mark an idle check had
-already taken. `DbCommitWake-nomark.cfg` is the design without the mark,
+already taken, and `TakenBound`, that each mark an idle check takes was set
+by its own write. `DbCommitWake-nomark.cfg` is the design without the mark,
 where every write posts a hint and a wake begins a turn, and fails `Seen` by
 design: an inner wait takes the hint and the worker then waits with the
 write unread. `src/lib/db-commit-wake-test.f` runs the mark against real
@@ -3009,8 +3014,8 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbCommitWake-nomark.cfg sp
 
 | `.cfg` | result | distinct states | depth |
 | --- | --- | --- | --- |
-| `DbCommitWake.cfg` | no error, exit 0 | 6,350 | 33 |
-| `DbCommitWake-nomark.cfg` | `Seen` violated by stuttering, exit 13 | 1,947 | 19 |
+| `DbCommitWake.cfg` | no error, exit 0 | 4,449 | 33 |
+| `DbCommitWake-nomark.cfg` | `Seen` violated by stuttering, exit 13 | 1,240 | 16 |
 
 Each mutant below is a copy of `DbCommitWake.tla` with one edit, checked
 with `DbCommitWake.cfg`'s constants; each fails only the property it names.
@@ -3019,7 +3024,7 @@ with `DbCommitWake.cfg`'s constants; each fails only the property it names.
 | --- | --- | --- | --- |
 | 1 | `Mark`'s last `ELSE UNCHANGED <<mark, posting>>` as `ELSE posting' = posting + 1 /\ UNCHANGED mark` | `MARK` posting whatever its atomic-cas answers | `StaleBound`, exit 12, a trace of at least 17 states |
 | 2 | `TurnMore` and `TurnIdle` without `/\ ~halted` | `TURN-SENSE` without its second `TASK:HALTED?` | `HaltStops` by stuttering, exit 13 |
-| 3 | `Check`'s `mark' = 0` as `UNCHANGED mark` | `COMMITTED?` reading the mark without taking it, so the worker never waits | `TypeOK`, exit 12, a trace of at least 15 states |
+| 3 | `Check`'s `mark' = 0` as `UNCHANGED mark` | `COMMITTED?` reading the mark without taking it, so the worker never waits | `TakenBound`, exit 12, a trace of at least 9 states |
 
 ## DbServe
 
