@@ -1333,6 +1333,72 @@ the owed wake never posted, violates WakeKept; a ReadCell whose
 violates NoLeak; a Spec without `WF_vars(Make)`, an owner that may stop
 between opening its queue and storing it, violates ReleaseEnds.
 
+## TaskPark
+
+`TaskPark.tla` models one task's park, the hint cell beside it, its owner and
+the tasks that wake it (`src/lib/task.f:375-490`, the park machine; the cell
+is `TCB.HINT`, `src/habu/task-abi.f:64`, or `MAIN-HINT` for the main thread).
+The cell is NONE (no park), OWED (no park, a hint owed), LIVE (the park, no
+hint) or HINTED (one hint outstanding). A waker (TASK-WAKE, `task.f:484-490`;
+HALT, `task.f:1526-1529`) changes the owner's state, then sets the hint bit by
+one CAS that always stores (PARK-HINT, `task.f:413-420`), posting the park
+only when it met LIVE. The owner re-checks its state, then waits (TASK-STOP,
+`task.f:477-480`; TASK-STOP-UNTIL, `task.f:1937-1939`); its first wait makes
+the park when the cell holds none (PARK-SELF, `task.f:467-473`;
+MAIN-PARK-CREATE, `task.f:459-463`; PARK-MAKE, `task.f:427-431`), moving NONE
+to LIVE or OWED to HINTED with one post of its own, and a host that refuses
+main's semaphore ends the process there. A wait that takes the count moves
+HINTED to LIVE (PARK-TAKE, `task.f:433-434`) before the caller re-checks; a
+timed wait may end at its deadline having taken nothing. A task's run may end
+and the next one start, whose activation takes a posted count and clears the
+cell (PARK-DRAIN, `task.f:445-446`, from TASK-START, `task.f:1412`). A task's
+park is made by PREPARE's PARK-CREATE (`task.f:438-441`) before any waker can
+find the task running, and a task whose PREPARE fails never runs; the model
+lets wakers come first, as they do for the main thread. It proves that the
+posts made, in flight and taken but not cleared number one exactly while the
+cell holds HINTED and none otherwise, so the park's count never passes one
+(OnePost); that an owner about to block on an empty park has read every
+change, or a waker still to hint will post (WakeKept); and that an owner
+blocked in its wait while a change is unread leaves the wait (WaitEnds),
+assuming only that a wait with a count to take takes it and that a waker that
+has changed the state hints and posts; nothing is assumed of the owner's own
+code. One thread makes each park, by construction: PARK-MAKE's only callers
+are PREPARE's PARK-CREATE, which makes a task's park before the task runs, and
+MAIN-PARK-CREATE, which main's PARK-SELF calls only where TASK-SELF-N is 0;
+only the main thread runs main-region code, since another thread entering a
+callback bound to the main region dies in the thunk, on the owner another
+thread holds (CB-OWNER-BUSY) or on a region with no foreign call open
+(CB-NO-FRAME) (`src/habu/habu1.f:2200-2228`, `:2486-2501`, `:2573-2575`; the
+ffi-callback suite's `sleeping` and `outside` cases,
+`test/ffi-callback-child.f:34-44`, show both). The header says why one atomic
+step per CAS, store or load is sound on arm64 and x86-64. Left out: a forked
+child, which forgets main's park and its hint and, except on macOS, where fork
+copies no Mach port, sets each task's cell to LIVE where its park holds no
+count, before any other thread runs: no post of the parent's lands there
+(HINTS-SETTLE, `task.f:1132-1153`, from CHILD-RESET, `task.f:2130-2134`). The
+bounds are two wakers, each changing the state twice: 912 distinct states.
+
+Check it from the repository root:
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/TaskPark.cfg spec/TaskPark.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Six mutants, each a renamed copy of `TaskPark.tla` with one change, must fail
+under `TaskPark.cfg`: a Hint whose `IF cell = Live THEN "post"` reads
+`IF cell \in {Live, Hinted} THEN "post"`, a post per wake, violates OnePost; a
+Make whose `cell' = IF cell = Owed THEN Hinted ELSE Live` reads `cell' = Live`
+and whose `opc' = IF cell = Owed THEN "post" ELSE "wait"` reads
+`opc' = "wait"`, the owed hint dropped, violates WakeKept; a Take whose
+`opc' = "clear"` reads `opc' = "check"`, a take never cleared, violates
+OnePost; a Drain whose THEN branch adds `UNCHANGED cell` and whose ELSE branch
+adds `cell' = Live`, with `cell` dropped from its last UNCHANGED, a clear with
+a post in flight, violates OnePost; a Spec without
+`\A w \in Wakers : WF_vars(Hint(w) \/ Post(w))` violates WaitEnds; a Spec
+without `WF_vars(Take)` violates WaitEnds.
+
 ## ContextEntry
 
 `ContextEntry.tla` models one callback slot's entry and the tasks that bind and
@@ -2901,10 +2967,11 @@ src/lib/net/curl.f), a wait inside a turn that takes a hint (`InnerTake`:
 Zen's src/native-chain.f:552, src/native-model-step.f:237,
 src/jobs/turns.f:380 and src/document/read.f:653, src/lib/net/curl.f:2840,
 :3227 and :3263 and src/lib/net/model.f:6973) and the worker's stop,
-`TASK:HALT` (`Halt`). The worker's park is a counting semaphore, as
-`TASK:WAKE` (src/lib/task.f:1931) posts it and `TASK:WAIT-MS` (:1921)
-takes it. The 250 ms deadline of the worker's wait is left out, so a lost
-wake is a wait that never ends.
+`TASK:HALT` (`Halt`). The model counts hints posted to the worker's park,
+which keeps one however many arrive (TaskPark): `TASK:WAKE`
+(src/lib/task.f:2049) leaves a hint and `TASK:WAIT-MS` (:2039) takes it. The
+250 ms deadline of the worker's wait is left out, so a lost wake is a wait that
+never ends.
 
 `DbCommitWake.cfg` checks, under weak fairness of the worker's steps, of
 `Mark` and of `Post`, `Seen`, every committed write is read by a later

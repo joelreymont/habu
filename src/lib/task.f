@@ -372,69 +372,122 @@ CAST: SEM>ENTRY ( sem -- ^sem-entry )
 : TASK-PARK-SEM ( ^n -- sem )
    TCB.PARK >SEM ;
 
-\ The park outlives every release of its TCB, TASK:FREE included: a post from
-\ any thread (TASK-WAKE, HALT) is ordered before no KILL, JOIN or TASK-START.
-: PARK-CREATE ( ^n -- ) {: tcb:^ :}
-   tcb TASK-PARK-SEM SEM-LIVE? if exit then
-   0 tcb TASK-PARK-SEM SEM-INIT ;
+\ ---- the park ----------------------------------------------------------------
+\ THE HINT CELL IS A MACHINE (spec/TaskPark.tla): TCB.HINT beside a task's park,
+\ MAIN-HINT beside the main thread's, every move one CAS or store of the cell.
+\ It keeps the park's count at most one, so no post can pass SEM_VALUE_MAX.
+\   NONE (0)     no park and no hint.
+\   OWED (1)     no park, and one hint owed to the owner's first wait.
+\   LIVE (2)     the park is live and holds no hint.
+\   HINTED (3)   one hint: posted, its post in flight, or taken by a wait that
+\                has not cleared it.
+\ PARK-HINT, from any task: one CAS setting the hint bit that succeeds whatever
+\   it met, answering that state; NONE becomes OWED and LIVE becomes HINTED,
+\   which is posted; OWED and HINTED stay. A CAS that met the bit set still
+\   stores, so the waker's store of the state it changed is ordered before
+\   the owner's next move of the cell: an arm64 CASAL that fails stores
+\   nothing and releases nothing.
+\ PARK-MAKE, by the park's one maker once it made the semaphore (PARK-CREATE in
+\   PREPARE for a task, MAIN-PARK-CREATE in main's first wait): NONE to LIVE by
+\   CAS; OWED to HINTED, then one post to the new park.
+\ PARK-TAKE, by the owner once a wait took the count: HINTED to LIVE by CAS,
+\   before the caller re-checks its state. A wait that took nothing leaves
+\   the cell.
+\ MAIN-PARK-FORGET, in a forked child before any other thread: any to NONE.
+\ HINTS-SETTLE, in a forked child before any other thread, except on macOS,
+\   where fork copies no Mach port: a task's HINTED to LIVE where its park
+\   holds no count, since no post of the parent's lands.
+0 constant PARK-NONE
+1 constant PARK-OWED
+2 constant PARK-LIVE
+3 constant PARK-HINTED
 
-\ A run opens at zero while the record stays live under any post in flight.
-: PARK-DRAIN ( ^n -- ) {: tcb:^ :}
-   begin tcb TASK-PARK-SEM SEM-TRY-WAIT while repeat ;
-
-\ The null TCB's park, scratch: none at start; the first WAKE of main or WAIT
-\ on main makes it. READY is 0 with none, 1 while one is made, 2 once made.
+\ The null TCB's park, scratch: none at start; main's first wait makes it.
 create MAIN-PARK-REC SEMAPHORE-BYTES SCRATCH-ALLOT
-SCRATCH-VARIABLE MAIN-PARK-READY
+SCRATCH-VARIABLE MAIN-HINT
 
 : MAIN-PARK ( -- sem )
    MAIN-PARK-REC CELL-VIEW >SEM ;
+
+\ One try at setting the bit: the state met, or -1 when the cell moved first.
+: HINT-TRY ( ^n -- n ) {: c:^ :}
+   c atomic@ {: v:n :}
+   v v PARK-OWED or c atomic-cas v = if v exit then
+   -1 ;
+
+: PARK-HINT ( sem ^n -- ) {: s:sem c:^ :}
+   begin c HINT-TRY dup -1 = while drop repeat
+   PARK-LIVE = if s SEM-SIGNAL then ;
+
+\ Only the maker leaves OWED, so the store after a CAS that met OWED finds
+\ OWED still there. Only the main thread makes main's park: PARK-SELF makes it
+\ only where TASK-SELF-N is 0, and another thread entering a callback bound to
+\ the main region dies in the thunk (CB-OWNER-BUSY, CB-NO-FRAME; the
+\ ffi-callback suite's sleeping and outside cases).
+: PARK-MAKE ( sem ^n -- ) {: s:sem c:^ :}
+   PARK-NONE PARK-LIVE c atomic-cas PARK-OWED = if
+      PARK-HINTED c atomic!
+      s SEM-SIGNAL
+   then ;
+
+: PARK-TAKE ( ^n -- )
+   PARK-HINTED PARK-LIVE rot atomic-cas drop ;
+
+\ The park outlives every release of its TCB, TASK:FREE included, since a post
+\ from any thread may land after a KILL, JOIN or TASK-START; no waker meets NONE.
+: PARK-CREATE ( ^n -- ) {: tcb:^ :}
+   tcb TASK-PARK-SEM SEM-LIVE? if exit then
+   0 tcb TASK-PARK-SEM SEM-INIT
+   tcb TASK-PARK-SEM tcb TCB.HINT PARK-MAKE ;
+
+\ Takes a hint the last run left, as a wait does; a post still in flight stays
+\ the one stale hint the new run's first wait absorbs.
+: PARK-DRAIN ( ^n -- ) {: tcb:^ :}
+   tcb TASK-PARK-SEM SEM-TRY-WAIT if tcb TCB.HINT PARK-TAKE then ;
 
 \ The main thread's TCB.QUEUE, scratch, so a program starts with no queue.
 SCRATCH-VARIABLE MAIN-QUEUE
 
 \ A forked child forgets the parent's park, never destroying it (fork does not
-\ copy a Darwin port name), and resets a make no thread is left to finish.
+\ copy a Darwin port name), and the hints owed to it.
 : MAIN-PARK-FORGET ( -- )
    0 MAIN-PARK SEM-GUARD atomic!
-   0 MAIN-PARK-READY atomic! ;
+   PARK-NONE MAIN-HINT atomic! ;
 
-\ A waker on another task could not act on a failure to make main's park, so
-\ the process ends. At READY 0 the park is never live.
+\ Main's park, made by its first wait. No caller of a wait can act on a host
+\ that refuses one, so the process ends, naming the failure.
 : MAIN-PARK-CREATE ( -- )
    MAIN-PARK SEM-OBJ 0 OS-TASK:SEM-INIT
    s" task: making the main thread's park failed" DIE-RC0
-   MAIN-PARK SEM>N MAIN-PARK SEM-GUARD atomic! ;
+   MAIN-PARK SEM>N MAIN-PARK SEM-GUARD atomic!
+   MAIN-PARK MAIN-HINT PARK-MAKE ;
 
-: MAIN-PARK-INIT ( -- )
-   begin
-      MAIN-PARK-READY atomic@ 2 = if exit then
-      0 1 MAIN-PARK-READY atomic-cas 0= if
-         MAIN-PARK-CREATE
-         2 MAIN-PARK-READY atomic! exit
-      then
-   again ;
-
-: PARK-SELF ( -- sem )
+\ The calling task's park and its hint cell. The main thread makes its park
+\ here, at its first wait.
+: PARK-SELF ( -- sem ^n )
    TASK-SELF-N dup 0= if
-      drop MAIN-PARK-INIT MAIN-PARK exit
+      drop
+      MAIN-HINT atomic@ PARK-LIVE and 0= if MAIN-PARK-CREATE then
+      MAIN-PARK MAIN-HINT exit
    then
-   TASK-N>PTR TASK-PARK-SEM ;
+   TASK-N>PTR dup TASK-PARK-SEM swap TCB.HINT ;
 
 \ Observes no TASK:HALT until something wakes it, which is why TASK:HALT wakes
 \ its target itself.
 : TASK-STOP ( -- )
-   PARK-SELF SEM-WAIT ;
+   PARK-SELF {: s:sem c:^ :}
+   s SEM-WAIT
+   c PARK-TAKE ;
 
 \ A task that ends between the state read and the post keeps its live park:
 \ its next run drains that post, or its re-check absorbs it as a stale hint.
 : TASK-WAKE ( ^n -- ) {: tcb:^ :}
-   tcb FFI:>CELL 0= if MAIN-PARK-INIT MAIN-PARK SEM-SIGNAL exit then
+   tcb FFI:>CELL 0= if MAIN-PARK MAIN-HINT PARK-HINT exit then
    \ Orders the waker's stores before the status read, which a start races.
    fence
    tcb TASK-STATE@ {: st:n :}
    st TASK-RUNNING <> st TASK-HALT-REQ <> and if exit then
-   tcb TASK-PARK-SEM SEM-SIGNAL ;
+   tcb TASK-PARK-SEM tcb TCB.HINT PARK-HINT ;
 
 \ ---- the task's queue --------------------------------------------------------
 \ THE QUEUE CELL IS A MACHINE (spec/TaskQueue.tla): TCB.QUEUE for a task,
@@ -446,8 +499,8 @@ SCRATCH-VARIABLE MAIN-QUEUE
 \   MADE (q)     the queue OS-TASK:QUEUE-OPEN made.
 \ CELL-WAKE, from any task: a CAS retried until one stores, answering the state
 \   it met; EMPTY becomes WOKEN, WOKEN stays, MADE stays and is posted.
-\   It stores even what it met, so it releases the waker's earlier stores: an
-\   arm64 CASAL that fails stores nothing and releases nothing.
+\   It stores even what it met, so it releases the waker's earlier stores, as
+\   PARK-HINT's CAS does (the park's header).
 \ QUEUE-MAKE, only by the owner: EMPTY to MADE by CAS; WOKEN to MADE, then one
 \   post to the new queue before the owner can wait on it.
 \ QUEUE-RELEASE, once the owner's thread is joined: WOKEN to EMPTY; MADE to
@@ -1074,6 +1127,31 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
       0 over TCB.QUEUE ! 0 swap TCB.WAKERS !
    loop ;
 
+\ A fork copies every record's hint cell: one a parent's waker set to HINTED
+\ just before the fork waits on a post that never lands here.
+: HINT-SETTLE ( ^n -- ) {: tcb:^ :}
+   tcb TASK-PARK-SEM SEM-LIVE? 0= if exit then
+   tcb TCB.HINT atomic@ PARK-HINTED <> if exit then
+   tcb TASK-PARK-SEM SEM-TRY-WAIT if tcb TASK-PARK-SEM SEM-SIGNAL exit then
+   PARK-LIVE tcb TCB.HINT atomic! ;
+
+: CHAIN-HINTS-SETTLE ( nullable<n> -- )
+   MATCH nullable
+      none OF ENDOF
+      some OF {: tcb:^ :}
+         tcb HINT-SETTLE
+         tcb TASK-LINK @ RECURSE
+      ENDOF
+   ;MATCH ;
+
+\ A macOS child settles nothing: fork copies no Mach port, so a try-wait dies.
+: HINTS-SETTLE ( -- )
+   HB-TARGET-MACOS? if exit then
+   TASK-CHAIN@ CHAIN-HINTS-SETTLE
+   TCBS POOL:BOUNDS ?do
+      TCBS i POOL:AT BYTE-VIEW CELL-VIEW HINT-SETTLE
+   loop ;
+
 \ Read with no lock: another thread's activation or release of the task meanwhile
 \ only changes which chain the entry joins.
 : EXIT-DECLARED? ( ^n -- bool ) {: tcb:^ :}
@@ -1447,7 +1525,7 @@ public
 \ have no PAUSE to reach: halting them is a no-op that leaves their state alone.
 : HALT ( ^n -- ) {: tcb:^ :}
    tcb HALT-REQUEST? 0= if exit then
-   tcb TASK-PARK-SEM SEM-SIGNAL
+   tcb TASK-PARK-SEM tcb TCB.HINT PARK-HINT
    tcb QUEUE-WAKE ;
 
 \ The context number of the calling task's own region, the main region's on
@@ -1636,8 +1714,8 @@ private
    size tcb TCB.SIZE !
    tcb ;
 
-\ Zeroes the TCB but its park, queue and wakers, which a post in flight may
-\ still meet, and its stack and region cells, which the record keeps (TCBS).
+\ Zeroes the TCB but its park, hint, queue and wakers, which a post in flight
+\ may still meet, and its stack and region cells, which the record keeps (TCBS).
 : TCB-CLEAR ( ^n -- ) {: tcb:^ :}
    tcb TCB.STACK @ tcb TCB.STACK-U @ {: ds:^ du:n :}
    tcb TCB.RSTACK @ tcb TCB.RSTACK-U @ {: rs:^ ru:n :}
@@ -1856,8 +1934,9 @@ private
       deadline SLEEP-LEFT-NS 0=
    until false ;
 
-: TASK-STOP-UNTIL ( n -- bool )
-   PARK-SELF swap SEM-WAIT-UNTIL ;
+: TASK-STOP-UNTIL ( n -- bool ) {: deadline:n :}
+   PARK-SELF {: s:sem c:^ :}
+   s deadline SEM-WAIT-UNTIL dup if c PARK-TAKE then ;
 
 public
 
@@ -1933,16 +2012,19 @@ TASK-MIN-STACK constant MIN-STACK
 \ and observes no TASK:HALT while it is parked - TASK:HALT wakes its target, so a
 \ halted task returns from its WAIT and ends at its next TASK:PAUSE.
 \
-\ WAKE is a HINT, not a message: the count keeps a WAKE that arrives before the
-\ WAIT, so no hint is lost, but a WAIT takes one hint whoever posted it. A caller
-\ re-checks its own state after every WAIT and waits again if the state it waits
-\ for has not arrived:
+\ WAKE is a HINT, not a message: the park keeps one WAKE that arrives before the
+\ WAIT, so no hint is lost, however many arrive, and a WAIT takes it whoever
+\ posted it. A caller re-checks its own state after every WAIT and waits again
+\ if the state it waits for has not arrived:
 \
 \    begin  MY-STATE @ DONE = if exit then  TASK:WAIT  again
 \
 \ A loop that must also answer TASK:HALT calls `0 TASK:HALT-UNWIND` in that loop,
 \ which serves the halt without yielding, and gives its resources back in a
 \ finally around the wait.
+\
+\ The main thread's first wait makes its park: when the host refuses one, the
+\ process ends, naming the failure.
 : WAIT ( -- )
    TASK-STOP ;
 
@@ -1962,8 +2044,8 @@ TASK-MIN-STACK constant MIN-STACK
 : WAIT-UNTIL ( n -- bool )
    TASK-STOP-UNTIL ;
 
-\ Posts a running task's park, or the main thread's for the null TCB TASK:SELF
-\ answers there. A task that is not running has no run to hint at: no post.
+\ Leaves a hint in a running task's park, or in the main thread's for the null
+\ TCB TASK:SELF answers there; a task that is not running gets none.
 : WAKE ( ^n -- )
    TASK-WAKE ;
 
@@ -2042,12 +2124,14 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 \ tasks do not cross a fork.
 \ fork copies only the thread that called it: the exit-chain lock another task
 \ held stays held in the child with nobody to free it, the main thread's
-\ park is the parent's, and so is every task's queue.
+\ park is the parent's, and so is every task's queue, and a task's hint may
+\ wait on a parent's post.
 \ The child makes the lock anew: unlocking a mutex it does not hold is undefined.
 : CHILD-RESET ( -- )
    TASK-EXIT-LOCK BYTE-VIEW OS-TASK:LOCK-INIT
    MAIN-PARK-FORGET
-   QUEUES-FORGET ;
+   QUEUES-FORGET
+   HINTS-SETTLE ;
 
 \ The bytes of a facility in storage its owner allots, which FACILITY-INIT
 \ makes a lock.

@@ -1781,6 +1781,7 @@ TASK:MIN-STACK TASK:TASK STOP-HALTED
 TASK:MIN-STACK TASK:TASK STOP-WAKER
 TASK:MIN-STACK TASK:TASK STOP-IDLE
 TASK:MIN-STACK TASK:TASK STOP-ENDED
+TASK:MIN-STACK TASK:TASK STOP-MANY
 TASK:SEMAPHORE STOP-GATE
 
 TASK-TEST-ALIGN8
@@ -1790,6 +1791,7 @@ variable STOP-EARLY-DONE
 variable STOP-PARKED
 variable STOP-WAKED
 variable STOP-HINT                    \ 1 when a run opened with a hint pending
+variable STOP-MANY-HINTS
 PTR-VARIABLE STOP-MAIN-TCB
 
 : STOP-MAIN-TCB@ ( -- ^n )
@@ -1847,6 +1849,30 @@ PTR-VARIABLE STOP-MAIN-TCB
    STOP-EARLY TASK:KILL
    STOP-GATE TASK:SEMAPHORE-DESTROY ;
 
+3 constant STOP-MANY-N
+
+\ The hints the calling task's park holds, each taken without blocking.
+: STOP-HINTS ( -- n )
+   0 begin 0 >MS TASK:WAIT-MS while 1 + repeat ;
+
+\ WAKEs of a task waiting elsewhere, here in a SEMAPHORE, leave its park one
+\ hint however many arrive, so none can pass SEM_VALUE_MAX.
+: STOP-MANY-WORK ( -- )
+   STOP-GATE TASK:WAIT-SEM
+   STOP-HINTS STOP-MANY-HINTS atomic! ;
+
+: TASK-TEST-STOP-MANY ( -- )
+   -1 STOP-MANY-HINTS !
+   0 STOP-GATE TASK:SEMAPHORE-INIT
+   ['] STOP-MANY-WORK STOP-MANY TASK:ACTIVATE
+   STOP-MANY-N 0 ?do STOP-MANY TASK:WAKE loop
+   STOP-GATE TASK:SIGNAL-SEM
+   STOP-MANY APP-WAIT-DONE
+   STOP-MANY-HINTS @ 1 T=
+   STOP-MANY TASK:THROW@ 0 T=
+   STOP-MANY TASK:KILL
+   STOP-GATE TASK:SEMAPHORE-DESTROY ;
+
 \ A WAIT loop that must also answer TASK:HALT pauses in the loop: the halt wakes
 \ the task, the WAIT returns, and the PAUSE after it ends the task through the
 \ same TASK-END as any other ending - so the cleanup still runs.
@@ -1882,6 +1908,25 @@ PTR-VARIABLE STOP-MAIN-TCB
    STOP-WAKER APP-WAIT-DONE
    STOP-WAKER TASK:THROW@ 0 T=
    STOP-WAKER TASK:KILL ;
+
+\ WAKEs of main before its first wait, which makes its park, leave one hint
+\ that the wait takes. A child engine: this image's main has waited already.
+: STOP-MAIN-FIRST$ ( -- str )
+   SB-RESET
+   s" require src/lib/task.f" SB-APPEND TASK-LF
+   s" TASK:MIN-STACK TASK:TASK W" SB-APPEND TASK-LF
+   s" PTR-VARIABLE MAIN-TCB" SB-APPEND TASK-LF
+   s" : WORK ( -- ) 3 0 ?do MAIN-TCB @ TASK:WAKE loop ;" SB-APPEND TASK-LF
+   s" : HINTS ( -- n ) 0 begin 0 >MS TASK:WAIT-MS while 1 + repeat ;" SB-APPEND TASK-LF
+   s" : JOINED ( result<n,n> -- ) MATCH result ok OF drop ENDOF err OF drop ENDOF ;MATCH ;" SB-APPEND TASK-LF
+   s" TASK:SELF MAIN-TCB !" SB-APPEND TASK-LF
+   s" ' WORK W TASK:ACTIVATE W TASK:JOIN JOINED HINTS ." SB-APPEND TASK-LF
+   SB$ ;
+
+: TASK-TEST-STOP-MAIN-FIRST ( -- )
+   STOP-MAIN-FIRST$ 0 TASK-RUN-EXITS {: outu:len erru:len :}
+   TASK-OUT outu LEN>N >str S\" 1\n" T$=
+   erru LEN>N 0 T= ;
 
 : STOP-HINT-WORK ( -- )
    0 >MS TASK:WAIT-MS if 1 else 0 then STOP-HINT atomic! ;
@@ -3274,8 +3319,10 @@ HB-TARGET-LINUX? 0= [if]
    TASK-TEST-STOP-TYPES
    TASK-TEST-STOP-PIPE
    TASK-TEST-STOP-EARLY
+   TASK-TEST-STOP-MANY
    TASK-TEST-STOP-HALT
    TASK-TEST-STOP-MAIN
+   TASK-TEST-STOP-MAIN-FIRST
    TASK-TEST-STOP-NO-HINT
    TASK-TEST-STOP-FOR-MAIN
    TASK-TEST-STOP-FOR-EDGE

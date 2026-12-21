@@ -57,9 +57,11 @@ public
    PTR-FIELD: TCB.LSTACK
    CELL +FIELD TCB.LSTACK-U
    CELL +FIELD TCB.THROW
-   \ The task's own wake-up semaphore.
+   \ The task's own wake-up semaphore, and the hint cell beside it
+   \ (src/lib/task.f's park machine).
    dup constant PARK-OFF
    SEMAPHORE-BYTES +FIELD TCB.PARK
+   CELL +FIELD TCB.HINT
    \ The task's queue: its epoll descriptor in the low 32 bits and its wake
    \ eventfd in the high 32, 0 for none, -1 for none with a wake owed to it
    \ (src/lib/task.f's queue machine). Closed when its run is released.
