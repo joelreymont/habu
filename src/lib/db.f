@@ -647,12 +647,17 @@ CAST: >REMOTE ( n -- ^remote )
 \ it; the first call attaches the handle, and an id past EXTENT REACHes.
 : KIND-AT ( n -- ^u8 ) {: id:n :}
    id 0 > id COMMITTED-END @ <= and 0= if NULL-PTR exit then
-   EXTENT? 0= if TAKE-MAP EXTENT? 0= if NULL-PTR exit then then
-   id EXTENT @ EXTENT-CAP @ > if
-      id REACH id EXTENT @ EXTENT-CAP @ > if NULL-PTR exit then
+   EXTENT @ dup NULL-PTR = if
+      drop TAKE-MAP EXTENT @
+      dup NULL-PTR = if drop NULL-PTR exit then
    then
-   EXTENT @ begin id over EXTENT-FROM @ <= while EXTENT-OLDER @ repeat
-   {: e:^extent :} e EXTENT-KINDS @ id e EXTENT-FROM @ - 1- + ;
+   id over EXTENT-CAP @ > if
+      drop id REACH EXTENT @
+      id over EXTENT-CAP @ > if drop NULL-PTR exit then
+   then
+   begin dup EXTENT-FROM @ dup id >=
+   while drop EXTENT-OLDER @ repeat
+   {: e:^extent from:n :} e EXTENT-KINDS @ id from - 1- + ;
 \ Asked only for a page the handle's EXTENT covers, one KIND-AT or OWN?
 \ answered.
 : MAPPED ( n -- ^u8 ) 1- PAGE-BYTES * EXTENT @ EXTENT-BASE @ swap + ;

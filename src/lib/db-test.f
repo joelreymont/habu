@@ -368,6 +368,14 @@ variable GEN-START   \ COMMITS of the new store
    [: GEN-HANDLE ['] GEN-WRITES DB:WITH-HANDLE
       GEN-HANDLE COPY-PATHS ['] GEN-COPY DB:WITH-READ ;]
    [: GEN-DIR$ FS:REMOVE-TREE ;] finally ;
+\ On Windows a pages file of no page gives KIND-AT no map to attach.
+: CUT-CASES ( -- )
+   GEN-SETUP
+   [: GEN-HANDLE [: GEN-PATHS DB:CREATE-STORE DB:CLOSE ;] DB:WITH-HANDLE
+      GEN-PAGES GEN-PAGES-U @ >str s" " FS:WRITE-ALL
+      s" an open over a pages file that holds no page is E-CORRUPT" T-LABEL
+      [: GEN-HANDLE GEN-PATHS [: 1 DB:GET 2drop ;] DB:WITH-READ ;] DB:E-CORRUPT TTHROWS ;]
+   [: GEN-DIR$ FS:REMOVE-TREE ;] finally ;
 
 create TWIN-RECORD 64 allot
 \ Keys 1 to 64 holding their own number: a root above several leaves.
@@ -545,6 +553,7 @@ HB-TARGET-WINDOWS? [if]
    FILE-FAULT-CASES
    FAULT-CASES
    COMMITS-CASES
+   CUT-CASES
    TWIN-CASES
    MAP-CASES
    OWN-CASES
