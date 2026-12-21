@@ -678,6 +678,7 @@ generates: FAULT ( -- n )
 -2200 s" a string length, offset, index or byte value is negative or out of range" ERROR:CODE E-STR-BOUNDS
 -2201 s" a string does not fit the room its builder or buffer holds" ERROR:CODE E-STR-CAPACITY
 -2400 s" the map holds as many entries as its capacity: make it with a larger one" ERROR:CODE E-MAP-FULL
+\ Nothing in Habu throws this code; it stays public for programs that do.
 -2401 s" a map capacity, count, index, length or slot field is out of range, or a handle does not match its capacity" ERROR:CODE E-MAP-BAD-CAP
 -2500 s" a child process could not be started" ERROR:CODE E-PROC-SPAWN
 -2501 s" waiting for a child process failed, or the pid is not one this process can wait for" ERROR:CODE E-PROC-WAIT
@@ -706,6 +707,7 @@ generates: FAULT ( -- n )
 -3001 s" a table field's value is negative, too long, or of a kind the table has no entry for" ERROR:CODE E-TBL-FIELD
 -3100 s" the nesting depth times the indent does not fit in memory" ERROR:CODE E-JSON-WRITE-CAPACITY
 -3101 s" a negative U or indent, or string, key or part text that is not UTF-8" ERROR:CODE E-JSON-WRITE-BYTE
+\ Nothing in Habu throws this code; it stays public for programs that do.
 -3300 s" an index outside the vector's elements, or a vector not made" ERROR:CODE E-VEC-BOUNDS
 -3301 s" a length past the most bytes a vector holds" ERROR:CODE E-VEC-CAPACITY
 -3500 s" a declaration's arguments need more cells than a C call passes" ERROR:CODE E-FFI-ARITY
@@ -744,6 +746,7 @@ generates: FAULT ( -- n )
 -4202 s" a test's argument list ran into a test keyword or the end of input (no ;SUITE)" ERROR:CODE E-SUITE-TEST
 -5700 s" a byte offset or active length outside the buffer" ERROR:CODE E-BUF-BOUNDS
 -5701 s" a zero, negative or cell-overflowing byte capacity" ERROR:CODE E-BUF-CAPACITY
+\ Nothing in Habu throws this code; it stays public for programs that do.
 -5702 s" a buffer in the wrong state for the operation: used after it was disposed, or initialized while it is live" ERROR:CODE E-BUF-STATE
 -5800 s" a probe capacity that is not a nonzero power of two" ERROR:CODE E-HM-CAP
 -5801 s" a probe scanned every slot without finding an empty slot or the key" ERROR:CODE E-HM-FULL

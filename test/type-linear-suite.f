@@ -1,6 +1,6 @@
 \ type-linear-suite.f - whole-bundle linear accounting for layout values
-\ (docs/design.md "Families and layout policies"). Run by the engine over stdin:
-\     bin/hb < test/type-linear-suite.f
+\ (docs/design.md "Families and layout policies"). Its type-linear SUITE entry in
+\ test/gate-stdlib-cases.f runs it as `bin/hb --load test/type-linear-suite.f`.
 \ A sum whose type args include a linear con is one linear unit. Linear-arg
 \ layouts expand to hidden fields as non-linear ones do (LAYOUT-WIDTH-OPEN?), so
 \ checker rows and runtime cells agree.

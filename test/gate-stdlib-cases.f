@@ -130,7 +130,8 @@ SUITE content-key
    src/lib/content-key-test.f
 ;SUITE
 
-\ These manifests execute the native schema and case checks without a prover.
+\ Asks the shipped checker each program test/compiler/checker-model-schema.f
+\ holds and compares its answer with the verdict recorded there.
 SUITE compiler-checker-model-manifest
    test/compiler/checker-model-manifest.f
 ;SUITE
