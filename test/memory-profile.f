@@ -24,7 +24,9 @@
 \ never mapped (test/fixtures/memory-profile/empty.f). Sixteen loads of one
 \ file, each making words and rows of its own, end with the effect store, its node and
 \ content entries, the control entries and the symbol tables holding one load's
-\ (test/fixtures/memory-profile/files.f), and sixteen of a file that names a
+\ (test/fixtures/memory-profile/files.f), as they do after a does> definer the
+\ checker withholds, which leaves no checker frame open
+\ (test/fixtures/memory-profile/withheld-files.f), and sixteen of a file that names a
 \ package after its words leave the symbol names in their boot pool
 \ (test/fixtures/memory-profile/derived-files.f). tools/memory-report.f prints the
 \ ended and the killed run's files, a take's owners past two generic words as
@@ -527,17 +529,17 @@ $10000 constant GRAIN                 \ USIGS-GRAIN
 \ the table keeps one load's, under 3/4 of 256 slots of 32 B: 8 kB, a page.
 1 constant RECORD-TABLE-PAGES
 
-: FILED ( str -- ) {: dir:str :}
-   dir s" files.prof" s" test/fixtures/memory-profile/files.f" PROFILED
-   s" files' status" T-LABEL  0 T=
+\ The profile in BUF, of files.f's sixteen loads, holds one load's working set in the
+\ effect stores (the check labelled label), in the symbol tables and in the record table,
+\ and the symbol names in their boot pool.
+: ONE-LOAD ( str -- ) {: label:str :}
    s" CHECK:USIGS-GROW" KNOWN  s" CHECK:UIX-ENT-GROW" KNOWN
    s" CHECK:CHX-ENT-GROW" KNOWN
    112 AT s" CHECK:USIGS-GROW" HELD-IN  112 AT s" CHECK:UIX-ENT-GROW" HELD-IN +
    112 AT s" CHECK:CHX-ENT-GROW" HELD-IN +  112 AT s" CHECK:NORET-ENSURE" HELD-IN +
    {: held:n :}
    2 GRAIN * {: most:n :}
-   s" sixteen loads leave the effect stores one load's working set" T-LABEL
-   held most max most T=
+   label T-LABEL  held most max most T=
    s" CHECK:SYM-GROW" KNOWN  s" CHECK:HIDX-BUILD" KNOWN
    112 AT s" CHECK:SYM-GROW" HELD-IN  112 AT s" CHECK:HIDX-BUILD" HELD-IN +  {: syms:n :}
    SYMBOL-PAGES COARSE * {: room:n :}
@@ -549,11 +551,25 @@ $10000 constant GRAIN                 \ USIGS-GRAIN
    112 AT s" CHECK:RT-ROOM" HELD-IN {: recs:n :}
    RECORD-TABLE-PAGES COARSE * {: pages:n :}
    s" and the record table one load's records" T-LABEL
-   recs pages max pages T=
+   recs pages max pages T= ;
+
+: FILED ( str -- ) {: dir:str :}
+   dir s" files.prof" s" test/fixtures/memory-profile/files.f" PROFILED
+   s" files' status" T-LABEL  0 T=
+   s" sixteen loads leave the effect stores one load's working set" ONE-LOAD
    dir s" derived.prof" s" test/fixtures/memory-profile/derived-files.f" PROFILED
    s" derived files' status" T-LABEL  0 T=
    s" sixteen loads naming a package after their words leave the names their boot pool" T-LABEL
    112 AT s" CHECK:SYM-STR-ENSURE" HELD-IN 0 T= ;
+
+\ A does> definer the checker withholds closes the rollback frame its check opened:
+\ one left open makes every later file load run as inside a checker scope, which
+\ its end never cuts.
+: WITHHELD ( str -- ) {: dir:str :}
+   dir s" withheld.prof" s" test/fixtures/memory-profile/withheld-files.f" PROFILED
+   s" withheld files' status" T-LABEL  0 T=
+   s" a withheld definer leaves no checker frame open: sixteen loads keep one load's working set"
+   ONE-LOAD ;
 
 : RUN ( -- )
    T-RESET
@@ -561,7 +577,7 @@ $10000 constant GRAIN                 \ USIGS-GRAIN
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
    dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir PEAKED
    dir REPORTED  dir SPARSE  dir BLOCKED  dir POOLED  dir REQUIRED  dir SMALL
-   dir UNMAPPED  dir FILED
+   dir UNMAPPED  dir FILED  dir WITHHELD
    dir FS:REMOVE-TREE
    T-REPORT ;
 
