@@ -130,7 +130,10 @@ PATH-CAP 1 + constant PATHZ-CAP          \ a path of PATH-CAP bytes and its NUL
 private
 $7F constant WAIT-TERM-MASK
 1 constant EPERM#                        \ the process exists; signalling it is denied
-$FF constant WAIT-EXIT-MASK
+\ A Windows exit code is 32 bits. A POSIX wait status for an exited child holds
+\ its code in bits 8 to 15 and nothing above (Linux sets higher bits only for a
+\ traced child's ptrace-event stop), so the wider mask reads the same code.
+$FFFFFFFF constant WAIT-EXIT-MASK
 public
 4096 constant STDIN-CHUNK-CAP
 

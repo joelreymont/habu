@@ -298,6 +298,20 @@ HB-TARGET-WINDOWS? [if]
 : TEST-CLOSED ( -- ) ;
 [then]
 
+\ A Windows exit code is 32 bits: 256 reads whole, never as its low byte 0.
+HB-TARGET-WINDOWS? [if]
+: TEST-WIDE-EXIT ( -- )
+   s" a child that exits 256 reads as exited 256" T-LABEL
+   s" exit 256" SHELL PROCESS:SPAWN PROCESS:WAIT
+   MATCH PROCESS:status
+     exited OF 256 = ENDOF
+     signaled OF drop false ENDOF
+   ;MATCH TTRUE ;
+[then]
+HB-TARGET-WINDOWS? 0= [if]
+: TEST-WIDE-EXIT ( -- ) ;
+[then]
+
 
 \ 4
 : TEST-CWD ( -- )
@@ -928,6 +942,7 @@ public
    TEST-CROSSING
    TEST-GAP
    TEST-CLOSED
+   TEST-WIDE-EXIT
    TEST-CWD
    TEST-ARG-ORDER
    TEST-HERMETIC

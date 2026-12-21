@@ -1,7 +1,8 @@
 \ os-process/windows.f - OS-PROCESS on Windows over KERNEL32 and ntdll. A pid
 \ is the child's process HANDLE, which WAIT-STATUS, REAP-STATUS and a
-\ TRY-STATUS that sees the end close. A wait status is POSIX's: a child an
-\ exception or a kill ended reads as killed by a signal, any other as exited.
+\ TRY-STATUS that sees the end close. A wait status is POSIX's in a cell: a
+\ child an exception or a kill ended reads as killed by a signal, any other as
+\ exited with GetExitCodeProcess's whole 32-bit code, not its low byte.
 \ Each child SPAWN makes but a DETACHED one runs in a job of its own: made
 \ suspended and resumed once in the job, so every process it starts is in the
 \ job too, since the job allows no breakaway. A DETACHED child has no console
@@ -607,17 +608,18 @@ private
    if SIGABRT exit then
    0 ;
 
-\ The exit code GetExitCodeProcess wrote at buf, as a wait status there.
+\ The exit code GetExitCodeProcess wrote in the four bytes at buf, as a wait
+\ status in the cell there.
 : STATUS! ( ^u8 -- ) {: buf:^ :}
    buf LE:U32@ {: code :}
    code >SIGNAL {: sig :}
-   sig 0= if code $FF and 8 lshift else sig then buf LE:U32! ;
+   sig 0= if code 8 lshift else sig then buf LE:U64! ;
 
 : REAP ( n ^u8 NUM:alloc-byte-len -- n ) drop {: h buf:^ :}
    h INFINITE WAIT-ONE 0<> if FAILED exit then
    h buf EXIT-CODE 0= if FAILED exit then
    h CLOSE-CHILD
-   buf STATUS! buf LE:U32@ ;
+   buf STATUS! buf LE:U64@ ;
 
 \ A usage record: GetProcessTimes' creation, exit, kernel and user FILETIMEs,
 \ in 100 ns units, then PROCESS_MEMORY_COUNTERS, PeakWorkingSetSize in bytes
@@ -643,9 +645,9 @@ public
 : WAIT-STATUS ( n -- n )
    8 MEM:BYTES-ALLOC-LEN [: REAP ;] MEM:WITH-BYTES ;
 
-\ The HANDLE once the child ended, its wait status in the four bytes at the
-\ first buffer, its usage at the second and the HANDLE and job closed; 0 while
-\ it runs; else the cause negated.
+\ The HANDLE once the child ended, its wait status in the cell at the first
+\ buffer, its usage at the second and the HANDLE and job closed; 0 while it
+\ runs; else the cause negated.
 : TRY-STATUS ( n ^u8 ^u8 -- n ) {: h buf:^ use:^ :}
    h 0 WAIT-ONE {: got :}
    got WAIT-TIMEOUT = if 0 exit then
