@@ -612,10 +612,9 @@ CAST: >REMOTE ( n -- ^remote )
    repeat drop
    COMMITTED-END @ EXTENT-PAGES 0 > 0= if NULL-PTR exit then
    COMMITTED-END @ TREE-ID @ dev ino MAKE-MAP MAPS @ over MAP-NEXT ! dup MAPS ! ;
-\ The handle attached to its pages file's map (FILE-MAP) and pinned, GROW
-\ asked to cover COMMITTED-END.
+\ The handle, which has no map, attached to its file's map (FILE-MAP), if
+\ any, and pinned, GROW asked to cover COMMITTED-END.
 : TAKE-MAP ( -- )
-   EXTENT? if COMMITTED-END @ REACH exit then
    DATA ['] FS:FD-STAT FILE-CALL FS:STAT-DEV@ FS:STAT-INO@ {: dev:n ino:n :}
    [: dev ino FILE-MAP dup NULL-PTR <> if
          dup COMMITTED-END @ GROW 1 over MAP-PINS +! dup MAP ! MAP-NEWEST @ EXTENT !
@@ -2549,12 +2548,11 @@ private
          then
       ENDOF
    ;MATCH ;
-\ The handle's map, which its open's ADMIT-ROOT attached, reached to its
-\ end and kept for the session's database at token (KEEP, spec/Db.tla Map).
-\ A failure drops the handle's pair.
+\ The handle's map, which ADMIT-ROOT's root-page read attached, kept for
+\ db at token (KEEP, spec Map); a MAP-GATE failure drops the handle's pair.
 : PIN ( n ^session -- ) {: token:n st:^ :}
    st SESSION-DB @ {: db:^database :}
-   [: TAKE-MAP MAP? if [: MAP @ token db KEEP ;] GATED then ;] catch
+   [: [: MAP @ token db KEEP ;] GATED ;] catch
    dup 0<> if DROP-DATA throw then drop ;
 \ The handle's map pinned as db's shadow, which holds none: GC-ON's finally
 \ settled the last pass's.

@@ -248,15 +248,12 @@ Admit(r) == LET s == Slot(tok[r])
 Confirm(r) == /\ stage[r] = "open" /\ selected = tok[r]
               /\ stage' = [stage EXCEPT ![r] = "confirmed"]
               /\ UNCHANGED <<core,pins,tok,hfile,hmap,wvars,mapvars,filevars>>
-\* PIN under MAP-GATE: the handle REACHes its end in the map it attached to
-\* in ADMIT-ROOT, then keeps it as the database's when its token is newer.
-\* Its page checks then mark up to its end. Under "late" the keep moves to
-\* any token.
-Map(r) == LET e == End(pins[r])
-              m == hmap[r] IN
+\* PIN under MAP-GATE: KEEP (Kept) of the map the handle attached to in
+\* ADMIT-ROOT, at its token. Under "late" the keep moves to any token.
+Map(r) == LET m == hmap[r] IN
           /\ stage[r] = "confirmed"
           /\ stage' = [stage EXCEPT ![r] = "pinned"]
-          /\ KeepIn([maps EXCEPT ![m] = Marked(Grown(maps[m], e), e)], m, tok[r])
+          /\ KeepIn(maps, m, tok[r])
           /\ UNCHANGED <<core,pins,tok,hfile,hmap,wvars,smap,filevars>>
 \* CLOSE, or a failed open's DROP-DATA, calls UNPIN.
 Unpin(r) == /\ stage[r] # "none"
