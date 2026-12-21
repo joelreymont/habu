@@ -700,9 +700,10 @@ create ROUND-AT 16 allot
    SECOND-TASK FIRST-TASK name ATTACH-AFTER ;
 \ A client that has read the end of a session the server ended attaches at
 \ once, its store's lock still held by that session's release: every
-\ attach granted. Without the server's RELEASING wait a round is refused
-\ busy only in a run among several at once (8 copies), the release's window
-\ from the end it sends to the flock's close being short.
+\ attach granted. With the server's RELEASING wait taken out (TRY-LOCK
+\ refusing busy whoever holds the flock), 9 of 40 runs alone failed and 10
+\ of 80 run 8 at once, 26 of 72,000 attaches refused busy: the release's
+\ window from the end it sends to the flock's close is short.
 : RELEASE-CASE ( -- )
    s" an attach at once after a create's WELCOME or a REFUSED is granted" T-LABEL
    0 BUSY-N !  [: ROUNDS 0 ?do i RELEASE-ROUND loop ;] QUIETLY  BUSY-N @ 0 T= ;
