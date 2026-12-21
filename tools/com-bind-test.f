@@ -40,19 +40,39 @@
 \ though the object vouches for the manifest interface's IID; --bstr-option
 \ not answering an [out] BSTR as option<str>, or answering a BSTR
 \ in-parameter as other than str; the output without it changed.
+\ COM's record words, on the probe library's ProbeRecord, fail it on: a
+\ record's BSTR, VARIANT, interface or nested record changed by >RECORDS
+\ then RECORDS>; a null array not answered none; an array of another
+\ element type, a lower bound but 0 or another element size not throwing
+\ E-VARIANT; an interface a record's VARIANT and interface field hold not
+\ counted while held, or its reference count not back at its start once
+\ the arena of its record copies is released; the task allocator's live
+\ blocks, counted by an IMallocSpy with the BSTR cache off, not back at
+\ their start once a record array, its copies or a field's BSTR are
+\ released; FIELD>STR? not answering none for a null BSTR and some for an
+\ empty one; FREE-STR-FIELD not freeing one BSTR and zeroing the field;
+\ RELEASE-UNKNOWN-FIELD releasing an interface RELEASE-IF's gate refuses;
+\ REGISTERED-RECORD-INFO of an unregistered LIBID not failing with
+\ TYPE_E_LIBNOTREGISTERED; REGISTERED-RECORD-INFO not finding a registered
+\ record at its version or, at a version not registered, at the highest.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
+require src/lib/com-object.f
 require src/lib/com-typelib.f
+require src/lib/com-variant.f
+require src/lib/adt/nullable.f
 require src/lib/arena.f
 require src/lib/crypto/sha256.f
 require src/lib/engine-candidate.f
 require src/lib/ffi-abi.f
+require src/lib/ffi-callback.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/le.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/string.f
+require src/lib/task.f
 require src/lib/vector.f
 require src/lib/test/assert.f
 require test/fixtures/com-bind-scripting.f
@@ -213,6 +233,12 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
 
 LIBRARY oleaut32.dll
 FUNCTION: NEW-TYPELIB CreateTypeLib2 ( n n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: NEW-VECTOR-EX SafeArrayCreateVectorEx ( n n n n -- n ) ;FUNCTION
+FUNCTION: NO-BSTR-CACHE SetOaNoCache ( -- ) ;FUNCTION
+
+LIBRARY ole32.dll
+FUNCTION: REGISTER-SPY CoRegisterMallocSpy ( n -- i32 ) ;FUNCTION
+FUNCTION: REVOKE-SPY CoRevokeMallocSpy ( -- i32 ) ;FUNCTION
 
 CAST: UNKNOWN>N ( COM:unknown -- n )
 
@@ -220,7 +246,11 @@ GUID: PROBE-LIBID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F40}
 GUID: PROBE-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F41}
 GUID: STEP-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F42}
 GUID: PROBE-CLSID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F43}
+GUID: INNER-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F50}
+GUID: RECORD-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F51}
 GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
+GUID: MALLOC-SPY-IID {0000001D-0000-0000-C000-000000000046}
+GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
 
 3 constant SYS-WIN64
 \ FUNCDESC, VARDESC and ELEMDESC numbers COM does not publish.
@@ -239,6 +269,9 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
 \ ICreateTypeInfo's.
 24 constant GUID-SLOT
 64 constant ADD-REF-SLOT
+\ IUnknown's.
+8 constant UNKNOWN-ADDREF-SLOT
+16 constant UNKNOWN-RELEASE-SLOT
 72 constant ADD-FUNC-SLOT
 80 constant ADD-IMPL-SLOT
 112 constant ADD-VAR-SLOT
@@ -424,6 +457,46 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    a info GUID-SLOT 1 COM:METHOD PROBE-CLSID FFI:>CELL COM:PASS COM:DONE
    a info LAY-OUT ;
 
+\ The new record's i-th field, of the name, its TYPEDESC's union cell and
+\ VARTYPE; record fields' MEMBERIDs count from 0x40000000, as MIDL's do.
+: PROBE-FIELD ( ^ARENA:arena COM:unknown n str n n -- )
+   {: a:^ info:COM:unknown i:n name:str u:n vt:n :}
+   a 64 ZEROS {: d:^ :}
+   $40000000 i + d LE:U32!
+   u vt 0 d 24 + ELEM!
+   a info ADD-VAR-SLOT 2 COM:METHOD i COM:PASS d FFI:>CELL COM:PASS COM:DONE
+   a info VAR-NAME-SLOT 2 COM:METHOD i COM:PASS a name COM:>BSTR COM:PASS
+   COM:DONE ;
+
+\ A new record of the library of the name and GUID.
+: NEW-RECORD ( ^ARENA:arena COM:unknown str ^u8 -- COM:unknown )
+   {: a:^ lib:COM:unknown name:str guid:^ :}
+   a lib name COM:TKIND-RECORD NEW-INFO {: info:COM:unknown :}
+   a info GUID-SLOT 1 COM:METHOD guid FFI:>CELL COM:PASS COM:DONE
+   info ;
+
+\ struct ProbeInner { long Number; BSTR Note; }, laid out.
+: INNER-TYPE ( ^ARENA:arena COM:unknown -- COM:unknown )
+   {: a:^ lib:COM:unknown :}
+   a lib s" ProbeInner" INNER-GUID NEW-RECORD {: info:COM:unknown :}
+   a info 0 s" Number" 0 COM:VT-I4 PROBE-FIELD
+   a info 1 s" Note" 0 COM:VT-BSTR PROBE-FIELD
+   a info LAY-OUT
+   a info TYPE-INFO-IID COM:QUERY ;
+
+\ struct ProbeRecord { BSTR Text; VARIANT Held; IUnknown* Object;
+\ ProbeInner Inner; }. A library keeps one spelling of a name, its first:
+\ a field named Value would read back as IProbeCell's parameter `value`.
+: RECORD-TYPE ( ^ARENA:arena COM:unknown -- )
+   {: a:^ lib:COM:unknown :}
+   a lib s" ProbeRecord" RECORD-GUID NEW-RECORD {: info:COM:unknown :}
+   a info 0 s" Text" 0 COM:VT-BSTR PROBE-FIELD
+   a info 1 s" Held" 0 COM:VT-VARIANT PROBE-FIELD
+   a info 2 s" Object" 0 COM:VT-UNKNOWN PROBE-FIELD
+   a info  a lib INNER-TYPE REF {: inner:n :}
+   a info 3 s" Inner" inner COM:VT-USERDEFINED PROBE-FIELD
+   a info LAY-OUT ;
+
 \ Names the library ComBindProbe, makes its types and saves it.
 : PROBE-TYPES ( ^ARENA:arena COM:unknown -- )
    {: a:^ lib:COM:unknown :}
@@ -433,6 +506,7 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    a lib PROBE-IFACE
    a lib STEP-IFACE
    a lib PROBE-COCLASS
+   a lib RECORD-TYPE
    a lib SAVE-SLOT 0 COM:METHOD COM:DONE ;
 
 \ Writes the probe type library under TMPDIR; a failing HRESULT fails the
@@ -446,6 +520,460 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    hr 0<> if exit then
    s" the probe type library's types are made and saved" T-LABEL
    [: a out @ PROBE-TYPES ;] catch 0 T= ;
+
+STRUCTURE probe-inner DERIVE addr
+   FIELD number n
+   FIELD note str
+;STRUCTURE
+
+\ ProbeRecord as a converter copies it.
+STRUCTURE probe-record DERIVE addr
+   FIELD text str
+   FIELD held nullable<COM:value>
+   FIELD object COM:unknown
+   FIELD inner probe-inner
+;STRUCTURE
+
+\ ProbeRecord's size and its fields' byte offsets, as the probe library
+\ lays them out; number and note are offsets into Inner.
+STRUCTURE probe-layout DERIVE addr
+   FIELD size n
+   FIELD text n
+   FIELD held n
+   FIELD object n
+   FIELD inner n
+   FIELD number n
+   FIELD note n
+;STRUCTURE
+
+ARENA LAYOUTS probe-layout
+
+CAST: N>ARRAY ( n -- COM:array )
+
+\ The offset of the type's field of the name; -1 for none.
+: OFFSET-OF ( ^COM:type str -- n )
+   {: t:^ name:str :}
+   t COM-TYPE:VARS @ {: v:^ :}
+   v VEC:COUNT 0 ?do
+      v i VEC:AT {: f:^ :}
+      f COM-VAR:NAME @ name STR:= if f COM-VAR:OFFSET @ unloop exit then
+   loop -1 ;
+
+\ The layout, and whether a field is missing from it.
+: READ-LAYOUT ( ^ARENA:arena COM:unknown COM:unknown -- ^probe-layout bool )
+   {: a:^ ti:COM:unknown inner-ti:COM:unknown :}
+   a ti COM:READ-TYPE {: t:^ :}
+   a inner-ti COM:READ-TYPE {: u:^ :}
+   a LAYOUTS-NEW {: o:^ :}
+   t COM-TYPE:SIZE @ o PROBE-LAYOUT-SIZE !
+   t s" Text" OFFSET-OF o PROBE-LAYOUT-TEXT !
+   t s" Held" OFFSET-OF o PROBE-LAYOUT-HELD !
+   t s" Object" OFFSET-OF o PROBE-LAYOUT-OBJECT !
+   t s" Inner" OFFSET-OF o PROBE-LAYOUT-INNER !
+   u s" Number" OFFSET-OF o PROBE-LAYOUT-NUMBER !
+   u s" Note" OFFSET-OF o PROBE-LAYOUT-NOTE !
+   o PROBE-LAYOUT-TEXT @ o PROBE-LAYOUT-HELD @ min
+   o PROBE-LAYOUT-OBJECT @ min o PROBE-LAYOUT-INNER @ min
+   o PROBE-LAYOUT-NUMBER @ min o PROBE-LAYOUT-NOTE @ min 0< {: missing:bool :}
+   s" READ-TYPE finds each of ProbeRecord's and ProbeInner's fields" T-LABEL
+   missing TFALSE
+   o missing ;
+
+\ A converter into a zeroed native ProbeRecord.
+: WRITE-PROBE ( ^probe-record ^u8 ^probe-layout -- )
+   {: r:^ p:^ o:^ :}
+   r PROBE-RECORD-TEXT @  p o PROBE-LAYOUT-TEXT @ +  COM:STR>FIELD
+   r PROBE-RECORD-HELD @  p o PROBE-LAYOUT-HELD @ +  COM:VARIANT>FIELD
+   r PROBE-RECORD-OBJECT @  p o PROBE-LAYOUT-OBJECT @ +  COM:UNKNOWN>FIELD
+   r PROBE-RECORD-INNER {: in:^ :}
+   p o PROBE-LAYOUT-INNER @ + {: q:^ :}
+   in PROBE-INNER-NUMBER @  q o PROBE-LAYOUT-NUMBER @ +  LE:U32!
+   in PROBE-INNER-NOTE @  q o PROBE-LAYOUT-NOTE @ +  COM:STR>FIELD ;
+
+\ A converter out of a native ProbeRecord.
+: READ-PROBE ( ^ARENA:arena ^u8 ^probe-record ^probe-layout -- )
+   {: a:^ p:^ r:^ o:^ :}
+   a  p o PROBE-LAYOUT-TEXT @ +  COM:FIELD>STR  r PROBE-RECORD-TEXT !
+   a  p o PROBE-LAYOUT-HELD @ +  COM:FIELD>VARIANT  r PROBE-RECORD-HELD !
+   a  p o PROBE-LAYOUT-OBJECT @ +  COM:FIELD>UNKNOWN  r PROBE-RECORD-OBJECT !
+   r PROBE-RECORD-INNER {: in:^ :}
+   p o PROBE-LAYOUT-INNER @ + {: q:^ :}
+   q o PROBE-LAYOUT-NUMBER @ + LE:S32@  in PROBE-INNER-NUMBER !
+   a  q o PROBE-LAYOUT-NOTE @ +  COM:FIELD>STR  in PROBE-INNER-NOTE ! ;
+
+\ Gives back what WRITE-PROBE gave a native ProbeRecord.
+: CLEAR-PROBE ( ^u8 ^probe-layout -- )
+   {: p:^ o:^ :}
+   p o PROBE-LAYOUT-TEXT @ + COM:FREE-STR-FIELD
+   p o PROBE-LAYOUT-HELD @ + COM:CLEAR-VARIANT-FIELD
+   p o PROBE-LAYOUT-OBJECT @ + COM:RELEASE-UNKNOWN-FIELD
+   p o PROBE-LAYOUT-INNER @ + o PROBE-LAYOUT-NOTE @ + COM:FREE-STR-FIELD ;
+
+\ The interface's reference count, as its Release answers it.
+: REFS ( ^ARENA:arena COM:unknown -- n )
+   {: a:^ u:COM:unknown :}
+   a u UNKNOWN-ADDREF-SLOT 0 COM:METHOD COM:DONE-N drop
+   a u UNKNOWN-RELEASE-SLOT 0 COM:METHOD COM:DONE-N ;
+
+\ Gives up one reference to the object while it has more than n.
+: LET-GO ( ^ARENA:arena COM:unknown n -- )
+   {: a:^ u:COM:unknown n:n :}
+   a u REFS n > if a u UNKNOWN-RELEASE-SLOT 0 COM:METHOD COM:DONE-N drop then ;
+
+\ The task allocator's spy. Its counts are plain cells: a callback entered
+\ from a thread other than this task's exits 106 before its body runs.
+
+\ The blocks made while the spy is registered and not yet freed; a block
+\ made before it is not counted when it is freed.
+TYPED-VARIABLE SPY-LIVE n
+\ 1 while a realloc of no block, which makes one, is under way; else 0.
+TYPED-VARIABLE SPY-GROW n
+
+: PRE-ALLOC ( n n -- n ) nip ;
+
+: POST-ALLOC ( n n -- n )
+   {: this:n p:n :}
+   p 0<> if 1 SPY-LIVE +! then
+   p ;
+
+: PRE-FREE ( n n n -- n )
+   {: this:n p:n spied:n :}
+   p 0<> spied 0<> and if -1 SPY-LIVE +! then
+   p ;
+
+: POST-FREE ( n n -- ) 2drop ;
+
+\ A realloc of no block makes one, one to 0 bytes frees its block, any
+\ other moves its block.
+: PRE-REALLOC ( n n n ^u8 n -- n )
+   {: this:n p:n size:n new:^ spied:n :}
+   p new CELL-VIEW !
+   p 0= if 1 else 0 then SPY-GROW !
+   p 0<> size 0= and spied 0<> and if -1 SPY-LIVE +! then
+   size ;
+
+: POST-REALLOC ( n n n -- n )
+   {: this:n p:n spied:n :}
+   p 0<> if SPY-GROW @ SPY-LIVE +! then
+   p ;
+
+\ PreGetSize, PostGetSize and PreDidAlloc answer their argument unchanged.
+: PASS-FIRST ( n n n -- n ) drop nip ;
+
+: POST-DID-ALLOC ( n n n n -- n )
+   {: this:n p:n spied:n actual:n :}
+   actual ;
+
+: MINIMIZE ( n -- ) drop ;
+
+CALLBACK: ON-PRE-ALLOC ( n n -- n ) 0 FALLBACK ;CALLBACK
+CALLBACK: ON-POST-ALLOC ( n n -- n ) 0 FALLBACK ;CALLBACK
+CALLBACK: ON-PRE-FREE ( n n i32 -- n ) 0 FALLBACK ;CALLBACK
+CALLBACK: ON-POST-FREE ( n i32 -- ) ;CALLBACK
+CALLBACK: ON-PRE-REALLOC ( n n n ^u8 i32 -- n ) 0 FALLBACK ;CALLBACK
+CALLBACK: ON-POST-REALLOC ( n n i32 -- n ) 0 FALLBACK ;CALLBACK
+CALLBACK: ON-PRE-GET-SIZE ( n n i32 -- n ) 0 FALLBACK ;CALLBACK
+CALLBACK: ON-POST-GET-SIZE ( n n i32 -- n ) 0 FALLBACK ;CALLBACK
+CALLBACK: ON-PRE-DID-ALLOC ( n n i32 -- n ) 0 FALLBACK ;CALLBACK
+CALLBACK: ON-POST-DID-ALLOC ( n n i32 i32 -- i32 ) 0 FALLBACK ;CALLBACK
+CALLBACK: ON-PRE-MINIMIZE ( n -- ) ;CALLBACK
+CALLBACK: ON-POST-MINIMIZE ( n -- ) ;CALLBACK
+
+' PRE-ALLOC ON-PRE-ALLOC-BODY !
+' POST-ALLOC ON-POST-ALLOC-BODY !
+' PRE-FREE ON-PRE-FREE-BODY !
+' POST-FREE ON-POST-FREE-BODY !
+' PRE-REALLOC ON-PRE-REALLOC-BODY !
+' POST-REALLOC ON-POST-REALLOC-BODY !
+' PASS-FIRST ON-PRE-GET-SIZE-BODY !
+' PASS-FIRST ON-POST-GET-SIZE-BODY !
+' PASS-FIRST ON-PRE-DID-ALLOC-BODY !
+' POST-DID-ALLOC ON-POST-DID-ALLOC-BODY !
+' MINIMIZE ON-PRE-MINIMIZE-BODY !
+' MINIMIZE ON-POST-MINIMIZE-BODY !
+
+\ IMallocSpy's vtable: IUnknown's three entries, then its twelve.
+create SPY-VTBL 15 cells allot
+
+: SPY-ENTRY ( FFI-CB:callback n -- )
+   {: cb k:n :}
+   cb TASK:CALLER-CONTEXT FFI-CB:ENTRY  SPY-VTBL k cells + ! ;
+
+\ Registers a spy counting SPY-LIVE from 0, with the BSTR cache off, so each
+\ BSTR is a block of its own, made and freed through the spy.
+: SPY-ON ( ^ARENA:arena -- )
+   {: a:^ :}
+   SPY-VTBL BYTE-VIEW COM:UNKNOWN-ENTRIES
+   ON-PRE-ALLOC 3 SPY-ENTRY
+   ON-POST-ALLOC 4 SPY-ENTRY
+   ON-PRE-FREE 5 SPY-ENTRY
+   ON-POST-FREE 6 SPY-ENTRY
+   ON-PRE-REALLOC 7 SPY-ENTRY
+   ON-POST-REALLOC 8 SPY-ENTRY
+   ON-PRE-GET-SIZE 9 SPY-ENTRY
+   ON-POST-GET-SIZE 10 SPY-ENTRY
+   ON-PRE-DID-ALLOC 11 SPY-ENTRY
+   ON-POST-DID-ALLOC 12 SPY-ENTRY
+   ON-PRE-MINIMIZE 13 SPY-ENTRY
+   ON-POST-MINIMIZE 14 SPY-ENTRY
+   0 SPY-LIVE !
+   NO-BSTR-CACHE
+   a SPY-VTBL BYTE-VIEW MALLOC-SPY-IID 1 COM:OBJECT {: spy:COM:unknown :}
+   s" CoRegisterMallocSpy registers the spy" T-LABEL
+   spy UNKNOWN>N REGISTER-SPY 0 T= ;
+
+\ CoRevokeMallocSpy answers E_ACCESSDENIED while a block made under the spy
+\ is live.
+: SPY-OFF ( -- )
+   s" no block made while the spy was registered is left live" T-LABEL
+   SPY-LIVE @ 0 T=
+   s" CoRevokeMallocSpy revokes the spy" T-LABEL
+   REVOKE-SPY 0 T= ;
+
+: PROBES ( ^ARENA:arena n -- ^VEC:vector<probe-record> )
+   swap ARENA:ALLOCATOR swap [type] probe-record VEC:NEW-N ;
+
+\ Record 0 holds text, a VARIANT of the object, the object and a nested
+\ record; record 1 empty text, no VARIANT, the null interface and a
+\ negative number.
+: FILL-PROBES ( ^ARENA:arena ^VEC:vector<probe-record> COM:unknown -- )
+   {: a:^ v:^ u:COM:unknown :}
+   v 0 VEC:AT {: r:^ :}
+   s" Grüße" r PROBE-RECORD-TEXT !
+   a COM:VARIANT {: x:^ :}
+   u COM:VT-UNKNOWN x COM:UNKNOWN>VARIANT
+   x NULLABLE:SOME r PROBE-RECORD-HELD !
+   u r PROBE-RECORD-OBJECT !
+   5 r PROBE-RECORD-INNER PROBE-INNER-NUMBER !
+   s" inner" r PROBE-RECORD-INNER PROBE-INNER-NOTE !
+   v 1 VEC:AT {: z:^ :}
+   s" " z PROBE-RECORD-TEXT !
+   NULLABLE:NONE z PROBE-RECORD-HELD !
+   COM:NULL z PROBE-RECORD-OBJECT !
+   -3 z PROBE-RECORD-INNER PROBE-INNER-NUMBER !
+   s" last" z PROBE-RECORD-INNER PROBE-INNER-NOTE ! ;
+
+\ Whether the copies hold what FILL-PROBES wrote, field by field.
+: SAME-PROBES ( ^ARENA:arena ^VEC:vector<probe-record> COM:unknown -- )
+   {: a:^ v:^ u:COM:unknown :}
+   v 0 VEC:AT {: r:^ :}
+   v 1 VEC:AT {: z:^ :}
+   s" RECORDS> answers both records" T-LABEL v VEC:COUNT 2 T=
+   s" a record's BSTR comes back" T-LABEL
+   r PROBE-RECORD-TEXT @ s" Grüße" T$=
+   s" an empty BSTR comes back empty" T-LABEL
+   z PROBE-RECORD-TEXT @ s" " T$=
+   s" a record's VARIANT comes back holding the same object" T-LABEL
+   r PROBE-RECORD-HELD @ MATCH nullable
+      none OF T-FAIL ENDOF
+      some OF {: x:^ :}
+         a x COM:VARIANT>UNKNOWN COM:IDENTITY u COM:IDENTITY T=
+      ENDOF
+   ;MATCH
+   s" a VT_EMPTY VARIANT comes back none" T-LABEL
+   z PROBE-RECORD-HELD @ NULLABLE:SOME? TFALSE
+   s" a record's interface comes back the same object" T-LABEL
+   r PROBE-RECORD-OBJECT @ COM:IDENTITY u COM:IDENTITY T=
+   s" a null interface comes back null" T-LABEL
+   z PROBE-RECORD-OBJECT @ COM:NULL? TTRUE
+   s" a nested record's number comes back" T-LABEL
+   r PROBE-RECORD-INNER PROBE-INNER-NUMBER @ 5 T=
+   z PROBE-RECORD-INNER PROBE-INNER-NUMBER @ -3 T=
+   s" a nested record's BSTR comes back" T-LABEL
+   r PROBE-RECORD-INNER PROBE-INNER-NOTE @ s" inner" T$=
+   z PROBE-RECORD-INNER PROBE-INNER-NOTE @ s" last" T$= ;
+
+\ The records of the array, through READ-PROBE.
+: READ-PROBES ( ^ARENA:arena COM:array ^probe-layout -- nullable<VEC:vector<probe-record>> )
+   {: a:^ arr:COM:array o:^ :}
+   a arr o PROBE-LAYOUT-SIZE @ [type] probe-record
+   [: o READ-PROBE ;] COM:RECORDS> ;
+
+\ An array of FILL-PROBES' records through WRITE-PROBE, in a slot of the
+\ arena.
+: WRITE-PROBES ( ^ARENA:arena COM:unknown COM:unknown ^probe-layout -- COM:array )
+   {: a:^ ri:COM:unknown u:COM:unknown o:^ :}
+   a 2 PROBES {: v:^ :}
+   a v u FILL-PROBES
+   a COM:ARRAY-SLOT {: slot:^ :}
+   ri v o PROBE-LAYOUT-SIZE @ [: o WRITE-PROBE ;] slot COM:>RECORDS
+   slot @ ;
+
+\ The array's four BSTRs are live blocks while the arena holds it.
+: ROUND-TRIP ( COM:unknown COM:unknown ^probe-layout n ^ARENA:arena -- )
+   {: ri:COM:unknown u:COM:unknown o:^ start:n a:^ :}
+   a ri u o WRITE-PROBES {: arr:COM:array :}
+   s" >RECORDS makes an array of VT_RECORD" T-LABEL
+   arr COM:ARRAY-TYPE COM:VT-RECORD T=
+   s" the spy counts the array's BSTRs live" T-LABEL
+   SPY-LIVE @ start 4 + >= TTRUE
+   a arr o READ-PROBES MATCH nullable
+      none OF s" RECORDS> of a non-null array answers some" T-LABEL T-FAIL ENDOF
+      some OF a swap u SAME-PROBES ENDOF
+   ;MATCH ;
+
+: TEST-ROUND-TRIP ( ^ARENA:arena COM:unknown COM:unknown ^probe-layout -- )
+   {: a:^ ri:COM:unknown u:COM:unknown o:^ :}
+   SPY-LIVE @ {: start:n :}
+   ri u o start [: ROUND-TRIP ;] ARENA:WITH
+   s" the live blocks are back at their start once the arena is released" T-LABEL
+   SPY-LIVE @ start T= ;
+
+\ A null BSTR field reads none, an empty one some empty text;
+\ FREE-STR-FIELD frees the one BSTR and leaves the field null.
+: STR-FIELD ( ^ARENA:arena -- )
+   {: a:^ :}
+   a 8 ZEROS {: p:^ :}
+   s" FIELD>STR? of a null BSTR answers none" T-LABEL
+   a p COM:FIELD>STR? MATCH option
+      none OF ENDOF
+      some OF drop T-FAIL ENDOF
+   ;MATCH
+   s" " p COM:STR>FIELD
+   s" FIELD>STR? of an empty BSTR answers some empty text" T-LABEL
+   a p COM:FIELD>STR? MATCH option
+      none OF T-FAIL ENDOF
+      some OF s" " T$= ENDOF
+   ;MATCH
+   SPY-LIVE @ {: before:n :}
+   p COM:FREE-STR-FIELD
+   s" FREE-STR-FIELD frees one block" T-LABEL
+   SPY-LIVE @ before 1- T=
+   s" FREE-STR-FIELD leaves the field null" T-LABEL
+   p LE:U64@ 0 T= ;
+
+: TEST-STR-FIELD ( -- )
+   SPY-LIVE @ {: start:n :}
+   [: STR-FIELD ;] ARENA:WITH
+   s" the live blocks are back at their start once the arena is released" T-LABEL
+   SPY-LIVE @ start T= ;
+
+: TEST-NULL-RECORDS ( ^ARENA:arena ^probe-layout -- )
+   {: a:^ o:^ :}
+   s" RECORDS> of a null array answers none" T-LABEL
+   a  a COM:ARRAY-SLOT @  o READ-PROBES NULLABLE:SOME? TFALSE ;
+
+\ RECORDS> of the array with records of n bytes and a body that copies
+\ nothing.
+: RECORDS-OF ( ^ARENA:arena COM:array n -- )
+   [type] probe-record [: drop drop drop ;] COM:RECORDS> drop ;
+
+\ Each array differs from what RECORDS> reads in one way alone.
+: TEST-MISMATCHES ( ^ARENA:arena COM:unknown COM:array ^probe-layout -- )
+   {: a:^ ri:COM:unknown good:COM:array o:^ :}
+   o PROBE-LAYOUT-SIZE @ {: size:n :}
+   a COM:VT-I4 2 COM:NEW-ARRAY {: ints:COM:array :}
+   s" RECORDS> of an I4 array throws E-VARIANT" T-LABEL
+   [: a ints 4 RECORDS-OF ;] COM:E-VARIANT TTHROWSQ
+   a COM:ARRAY-SLOT {: slot:^ :}
+   COM:VT-RECORD 1 2 ri UNKNOWN>N NEW-VECTOR-EX N>ARRAY slot !
+   s" RECORDS> of a record array from 1 throws E-VARIANT" T-LABEL
+   [: a slot @ size RECORDS-OF ;] COM:E-VARIANT TTHROWSQ
+   s" RECORDS> of records of another size throws E-VARIANT" T-LABEL
+   [: a good size 8 - RECORDS-OF ;] COM:E-VARIANT TTHROWSQ
+   a 1 PROBES {: v:^ :}
+   s" >RECORDS for records of another size throws E-VARIANT" T-LABEL
+   [: ri v size 8 - [: drop drop ;] a COM:ARRAY-SLOT COM:>RECORDS ;]
+   COM:E-VARIANT TTHROWSQ ;
+
+\ The object's references while an arena holds an array of FILL-PROBES'
+\ records, their copies RECORDS> made, and a native ProbeRecord WRITE-PROBE
+\ filled and CLEAR-PROBE cleared.
+: HOLDING ( ^ARENA:arena COM:unknown COM:unknown ^probe-layout ^ARENA:arena -- n )
+   {: a:^ ri:COM:unknown u:COM:unknown o:^ in:^ :}
+   in ri u o WRITE-PROBES {: arr:COM:array :}
+   in arr o READ-PROBES drop
+   in 2 PROBES {: v:^ :}
+   in v u FILL-PROBES
+   in o PROBE-LAYOUT-SIZE @ 7 + -8 and ZEROS {: p:^ :}
+   v 0 VEC:AT p o WRITE-PROBE
+   p o CLEAR-PROBE
+   a u REFS ;
+
+\ Each reference a record copy takes is given back with its arena.
+: TEST-REFS ( ^ARENA:arena COM:unknown COM:unknown ^probe-layout -- )
+   {: a:^ ri:COM:unknown u:COM:unknown o:^ :}
+   a u REFS {: base:n :}
+   a ri u o [: HOLDING ;] ARENA:WITH {: held:n :}
+   s" FILL-PROBES' VARIANTs, the array and RECORDS>' copy hold the object"
+   T-LABEL
+   held base 6 + T=
+   s" the object's count is back at its start once the arena is released" T-LABEL
+   a u REFS base T= ;
+
+: REFUSE ( ^n -- bool ) drop false ;
+
+\ An interface field given back by RELEASE-UNKNOWN-FIELD as its arena ends
+\ through RELEASE-IF, whose gate refuses.
+: TEST-FIELD-GATE ( ^ARENA:arena COM:unknown -- )
+   {: a:^ u:COM:unknown :}
+   a u REFS {: base:n :}
+   ARENA:NEW {: g:^ :}
+   g 1 cells [: COM:RELEASE-UNKNOWN-FIELD ;] ARENA:ALLOC-DISPOSE drop {: p:^ :}
+   0 p LE:U64!
+   u p COM:UNKNOWN>FIELD
+   g  a 1 cells ARENA:ALLOC drop CELL-VIEW  ['] REFUSE COM:RELEASE-IF
+   s" RELEASE-UNKNOWN-FIELD keeps an interface RELEASE-IF's gate refuses" T-LABEL
+   a u REFS base 1+ T=
+   a u base LET-GO ;
+
+\ The probe library is saved, never registered.
+: TEST-UNREGISTERED ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" REGISTERED-RECORD-INFO of an unregistered LIBID throws E-COM" T-LABEL
+   [: a PROBE-LIBID 1 0 RECORD-GUID COM:REGISTERED-RECORD-INFO drop ;]
+   COM:E-COM TTHROWSQ
+   s" its HRESULT is TYPE_E_LIBNOTREGISTERED" T-LABEL
+   COM:FAILURE drop $8002801D T= ;
+
+\ IRecordInfo::GetName's answer.
+: RECORD-NAME ( ^ARENA:arena COM:unknown -- str )
+   {: a:^ ri:COM:unknown :}
+   a 8 ZEROS {: out:^ :}
+   a ri 56 1 COM:METHOD out FFI:>CELL COM:PASS COM:DONE
+   a out LE:U64@ COM:BSTR> ;
+
+\ mscorlib's Decimal by its GUID, at the registered 2.4 and at 2.99,
+\ which no library is registered at, through the highest version.
+: TEST-REGISTERED ( ^ARENA:arena -- )
+   {: a:^ :}
+   a MSCORLIB 2 4 COM:REGISTERED-TYPELIB {: lib:COM:unknown :}
+   a lib s" Decimal" COM:FIND-TYPE {: ti:COM:unknown found:bool :}
+   s" mscorlib 2.4 has a record named Decimal" T-LABEL found TTRUE
+   found 0= if exit then
+   a ti COM:READ-TYPE COM-TYPE:GUID @ {: guid:^ :}
+   [: s" REGISTERED-RECORD-INFO finds Decimal at its version" T-LABEL
+      a  a MSCORLIB 2 4 guid COM:REGISTERED-RECORD-INFO  RECORD-NAME
+      s" Decimal" T$= ;] T-CASE
+   [: s" REGISTERED-RECORD-INFO falls back to the highest version registered"
+      T-LABEL
+      a  a MSCORLIB 2 99 guid COM:REGISTERED-RECORD-INFO  RECORD-NAME
+      s" Decimal" T$= ;] T-CASE ;
+
+\ COM's record words on the saved probe library's ProbeRecord, its
+\ IRecordInfo from FIND-TYPE and RECORD-INFO; the spy counts blocks for the
+\ round trip and the BSTR field alone.
+: TEST-RECORDS ( ^ARENA:arena -- )
+   {: a:^ :}
+   a a PROBE-PATH COM:LOAD-TYPELIB {: lib:COM:unknown :}
+   a lib s" ProbeRecord" COM:FIND-TYPE {: ti:COM:unknown found:bool :}
+   s" the probe library holds ProbeRecord" T-LABEL found TTRUE
+   a lib s" ProbeInner" COM:FIND-TYPE drop {: inner-ti:COM:unknown :}
+   a ti COM:RECORD-INFO {: ri:COM:unknown :}
+   a ti inner-ti READ-LAYOUT {: o:^ missing:bool :}
+   missing if exit then
+   a FSO {: u:COM:unknown :}
+   a SPY-ON
+   a ri u o TEST-ROUND-TRIP
+   TEST-STR-FIELD
+   SPY-OFF
+   a o TEST-NULL-RECORDS
+   a ri u o WRITE-PROBES {: good:COM:array :}
+   a ri good o TEST-MISMATCHES
+   a ri u o TEST-REFS
+   a u TEST-FIELD-GATE
+   a TEST-UNREGISTERED
+   a TEST-REGISTERED ;
 
 : LINE+ ( ^VEC:vector<u8> str -- )
    {: v:^ s:str :}
@@ -1068,6 +1596,7 @@ global
    T-RESET
    [: RUN ;] COM:WITH-STA
    [: PROBE-LIB ;] COM:WITH-STA
+   [: TEST-RECORDS ;] COM:WITH-STA
    [: TOOL ;] ARENA:WITH
    T-REPORT ;
 private

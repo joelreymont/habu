@@ -17,6 +17,13 @@
 \ RELEASE-IF's gate refuses.
 \ VARIANT>VARIANT is a setter whose source may hold any
 \ type, VT_BYREF included.
+\ The field words copy a BSTR, interface or VARIANT field of
+\ a native record, at its address, to and from Habu values,
+\ as .NET marshals a record's fields: a copy out never takes
+\ the field's own, a copy in gives the field its own, which
+\ the FREE, RELEASE and CLEAR words give back. RECORDS> and
+\ >RECORDS copy a record array to and from a vector, a body
+\ copying each element's fields.
 \ STORAGE CLASS. TASK-LOCAL: the cell SafeArrayGetVartype,
 \ SafeArrayCopy and SafeArrayAccessData answer into, and the
 \ index ELEMENT>VARIANT and VARIANT>ELEMENT pass.
@@ -667,5 +674,188 @@ public
    HEAP:ALLOCATOR dims 4 * ALLOC:BYTES drop {: at:^ :}
    [: arr v at x READ-AT ;]
    [: HEAP:ALLOCATOR at ALLOC:FREE ;] finally ;
+
+
+\ The record words. A field's ^u8 is its address in a native
+\ record; a field may sit at any alignment the record's
+\ packing gives it.
+
+\ The text of the field's BSTR, copied into the arena; the
+\ BSTR stays the field's. A null BSTR is the empty text.
+: FIELD>STR ( ^ARENA:arena ^u8 -- str )
+   {: a:^ p:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   p LE:U64@ {: b:n :}
+   b 0<> if b v COPY-BSTR then
+   v VEC:BYTES ;
+
+\ As FIELD>STR, but none for a null BSTR, which .NET reads as
+\ a null string.
+: FIELD>STR? ( ^ARENA:arena ^u8 -- option<str> )
+   {: a:^ p:^ :}
+   p LE:U64@ 0= if OPTION:NONE exit then
+   a p FIELD>STR OPTION:SOME ;
+
+\ A new BSTR of the text into a zero field, the field's to
+\ free with FREE-STR-FIELD.
+: STR>FIELD ( str ^u8 -- )
+   {: s:str p:^ :}
+   s NEW-BSTR p LE:U64! ;
+
+\ Frees the field's BSTR and zeroes the field.
+: FREE-STR-FIELD ( ^u8 -- )
+   {: p:^ :}
+   p LE:U64@ SYS-FREE
+   0 p LE:U64! ;
+
+\ The field's interface with one more reference, released
+\ with the arena; a null field answers null.
+: FIELD>UNKNOWN ( ^ARENA:arena ^u8 -- unknown )
+   {: a:^ p:^ :}
+   a OUT-SLOT {: out:^ :}
+   p LE:U64@ {: u:n :}
+   u 0<> if u ADDREF then
+   u >UNKNOWN out !
+   out @ ;
+
+\ Stores the interface into a zero field with one more
+\ reference, the field's to give back with
+\ RELEASE-UNKNOWN-FIELD; null stores null.
+: UNKNOWN>FIELD ( unknown ^u8 -- )
+   {: u:unknown p:^ :}
+   u UNKNOWN>N {: n:n :}
+   n 0<> if n ADDREF then
+   n p LE:U64! ;
+
+\ Releases the field's interface and zeroes the field, unless
+\ RELEASE-IF's gate refuses, which leaves both for good.
+: RELEASE-UNKNOWN-FIELD ( ^u8 -- )
+   {: p:^ :}
+   p LE:U64@ {: u:n :}
+   u 0= if exit then
+   RELEASE? 0= if exit then
+   0 p LE:U64!
+   u RELEASE ;
+
+\ None for a VT_EMPTY field, else a VariantCopy of it in a
+\ VARIANT of the arena; the field keeps its own.
+: FIELD>VARIANT ( ^ARENA:arena ^u8 -- nullable<value> )
+   {: a:^ p:^ :}
+   p LE:U16@ VT-EMPTY = if NULLABLE:NONE exit then
+   a VARIANT {: x:^ :}
+   FRESH
+   x BYTE-VIEW p COPY-VARIANT CHECKED
+   x NULLABLE:SOME ;
+
+\ A VariantCopy of the value into a zero field, the field's to
+\ clear with CLEAR-VARIANT-FIELD; none leaves it VT_EMPTY.
+: VARIANT>FIELD ( nullable<value> ^u8 -- )
+   {: x:nullable<value> p:^ :}
+   x MATCH nullable
+      none OF ENDOF
+      some OF {: v:^ :}
+         FRESH
+         p v BYTE-VIEW COPY-VARIANT CHECKED
+      ENDOF
+   ;MATCH ;
+
+\ VariantClear of the field, unless RELEASE-IF's gate refuses.
+: CLEAR-VARIANT-FIELD ( ^u8 -- ) CLEAR-HELD ;
+
+private
+
+\ Throws E-VARIANT for an array not of one dimension from 0.
+: SHAPE-MISMATCH ( ^u8 -- )
+   {: p:^ :}
+   p DIMS-AT + LE:U16@ {: dims:n :}
+   REASON:OPEN
+   REASON:EXPECTED
+   s" an array of one dimension from 0" REASON:APPEND
+   REASON:FOUND
+   dims 1 = if
+      s" one dimension from " REASON:APPEND
+      p BOUND-AT + LE:S32@ FMT:INT$ REASON:APPEND
+   else
+      dims FMT:INT$ REASON:APPEND
+      s"  dimensions" REASON:APPEND
+   then
+   REASON:FIX
+   s" record arrays are read as .NET reads T[]"
+   REASON:APPEND
+   E-VARIANT REASON:STOP ;
+
+\ Throws E-VARIANT unless the array's elements are n bytes;
+\ .NET checks no record's size and steps by its own.
+: ELEMENT-SIZE ( ^u8 n -- )
+   {: p:^ n:n :}
+   p SIZE-AT + LE:U32@ {: got:n :}
+   got n = if exit then
+   REASON:OPEN
+   REASON:EXPECTED s" elements of " REASON:APPEND
+   n FMT:INT$ REASON:APPEND s"  bytes" REASON:APPEND
+   REASON:FOUND got FMT:INT$ REASON:APPEND
+   s"  bytes" REASON:APPEND
+   REASON:FIX
+   s" pass the record's size in its type library"
+   REASON:APPEND
+   E-VARIANT REASON:STOP ;
+
+\ The count of a non-null array of VT_RECORD, one dimension
+\ from 0 and elements of n bytes; E-VARIANT for any other.
+: RECORD-COUNT ( array n -- n )
+   {: arr:array n:n :}
+   arr ARRAY-TYPE {: vt:n :}
+   vt VT-RECORD <> if
+      vt VT-ARRAY or s" an ARRAY of RECORD"
+      s" ARRAY-TYPE answers the type to read it by" MISMATCH
+   then
+   arr ARRAY>N >BYTES {: p:^ :}
+   arr ZERO-BASED? 0= if p SHAPE-MISMATCH then
+   p n ELEMENT-SIZE
+   p COUNT-AT + LE:U32@ ;
+
+: READ-EACH ( ^u8 ^ARENA:arena ^VEC:vector<t> n [ ^ARENA:arena ^u8 ^t -- ] -- )
+   {: p:^ a:^ v:^ n:n body :}
+   v VEC:COUNT 0 ?do
+      a  p i n * +  v i VEC:AT  body execute
+   loop ;
+
+: WRITE-EACH ( ^u8 ^VEC:vector<t> n [ ^t ^u8 -- ] -- )
+   {: p:^ v:^ n:n body :}
+   v VEC:COUNT 0 ?do
+      v i VEC:AT  p i n * +  body execute
+   loop ;
+
+public
+
+\ A new vector in the arena of the records the array holds,
+\ the body copying each, at its n bytes, into its element
+\ while the array is locked; none for a null array. The array
+\ must be VT_RECORD, of one dimension from 0, with elements of
+\ n bytes, else E-VARIANT; it stays the caller's.
+: RECORDS> ( ^ARENA:arena array n width<t> [ ^ARENA:arena ^u8 ^t -- ] -- nullable<VEC:vector<t>> )
+   {: a:^ arr:array n:n w body :}
+   arr ARRAY>BYTES MATCH nullable
+      none OF NULLABLE:NONE exit ENDOF
+      some OF drop ENDOF
+   ;MATCH
+   arr n RECORD-COUNT {: k:n :}
+   a ARENA:ALLOCATOR k w VEC:NEW-N {: v:^ :}
+   arr [: a v n body READ-EACH ;] WITH-DATA
+   v NULLABLE:SOME ;
+
+\ A VT_RECORD array of the vector's count, one dimension from
+\ 0, made with the IRecordInfo into the slot, a slot still 0,
+\ which destroys it, its records' fields cleared, at its
+\ arena's release; the body copies each element into its
+\ record, zeroed, while the array is locked. E-VARIANT unless
+\ the IRecordInfo's records are n bytes.
+: >RECORDS ( unknown ^VEC:vector<t> n [ ^t ^u8 -- ] ^array -- )
+   {: info:unknown v:^ n:n body out:^ :}
+   FRESH
+   VT-RECORD 0 v VEC:COUNT info UNKNOWN>N CREATE-VECTOR-EX
+   out MADE {: arr:array :}
+   arr ARRAY>N >BYTES n ELEMENT-SIZE
+   arr [: v n body WRITE-EACH ;] WITH-DATA ;
 
 ;package

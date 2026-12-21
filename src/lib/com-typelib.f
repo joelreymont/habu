@@ -1,13 +1,14 @@
 \ com-typelib.f - COM type libraries, package COM: load one by path or by its
-\ registered LIBID, walk its types by index or name, and read an ITypeInfo into
-\ records in the caller's arena. Each TLIBATTR, TYPEATTR, FUNCDESC and
-\ VARDESC is released by the word that fetched it, so no record points into
-\ the library.
+\ registered LIBID, walk its types by index or name, read an ITypeInfo into
+\ records in the caller's arena, and find a registered record's IRecordInfo
+\ by its GUID. Each TLIBATTR, TYPEATTR, FUNCDESC and VARDESC is released by
+\ the word that fetched it, so no record points into the library.
 \ Offsets are x64 oleaut32's.
 \ STORAGE CLASS. CALLER-OWNED: records, strings and the interfaces the public
 \ words answer live in the arena each takes.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
+require src/lib/com-variant.f
 require src/lib/arena.f
 require src/lib/ffi-abi.f
 require src/lib/le.f
@@ -97,6 +98,7 @@ $40 constant TYPEFLAG-DUAL
 \ ITypeLib's vtable byte offsets.
 24 constant LIB-COUNT-SLOT
 32 constant LIB-INFO-SLOT
+48 constant LIB-GUID-INFO-SLOT     \ GetTypeInfoOfGuid
 56 constant LIB-ATTR-SLOT
 72 constant LIB-DOC-SLOT
 96 constant LIB-FREE-SLOT
@@ -410,6 +412,44 @@ public
    i 0< if out @ false exit then
    a lib i out FETCH-INFO
    out @ true ;
+
+private
+
+\ The ITypeInfo of the type whose GUID's 16 bytes are at guid.
+: GUID-TYPE ( ^ARENA:arena unknown ^u8 -- unknown )
+   {: a:^ lib:unknown guid:^ :}
+   a OUT-SLOT {: out:^ :}
+   a lib LIB-GUID-INFO-SLOT 2 METHOD
+   guid FFI:>CELL PASS out FFI:>CELL PASS DONE
+   out @ ;
+
+: REGISTERED-OR-HIGHEST ( ^ARENA:arena ^u8 n n -- unknown )
+   {: a:^ libid:^ major:n minor:n :}
+   a OUT-SLOT {: out:^ :}
+   FRESH
+   libid major minor 0 out BYTE-VIEW LOAD-REG-TYPELIB
+   FAILED? 0= if out @ exit then
+   FRESH
+   libid $FFFF $FFFF 0 out BYTE-VIEW LOAD-REG-TYPELIB CHECKED
+   out @ ;
+
+\ `w`, released when REGISTERED-RECORD-INFO returns, holds the
+\ library and the ITypeInfo; the IRecordInfo lives in `a`.
+: RECORD-INFO-IN ( ^ARENA:arena ^u8 n n ^u8 ^ARENA:arena -- unknown )
+   {: a:^ libid:^ major:n minor:n guid:^ w:^ :}
+   w libid major minor REGISTERED-OR-HIGHEST {: lib:unknown :}
+   a  w lib guid GUID-TYPE  RECORD-INFO ;
+
+public
+
+\ The IRecordInfo of the record whose GUID's 16 bytes are at
+\ the last address, in the type library registered for the
+\ LIBID's 16 bytes at the major and minor version or, after
+\ any failure, at the highest version registered, as .NET
+\ finds one for a record array going in; the second failure
+\ is the one thrown.
+: REGISTERED-RECORD-INFO ( ^ARENA:arena ^u8 n n ^u8 -- unknown )
+   [: RECORD-INFO-IN ;] ARENA:WITH ;
 
 \ A dual dispinterface's vtable interface, and true; 0 and false for any other
 \ type.
