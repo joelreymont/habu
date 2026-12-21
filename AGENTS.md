@@ -28,7 +28,9 @@ Application-specific policy and model workflows stay out of the language core.
 - Breaking changes are minimal: a word, construct or effect a consumer uses
   changes only when nothing that keeps it will do, and those that remain
   reach consumers in one install, never one at a time. No language feature
-  is removed without Joel's consent.
+  is removed without Joel's consent. A public word is never removed for
+  having no caller: programs may use it later. Loom has fallen behind Habu
+  and is not weighed as a consumer.
 - Production systems run on Habu: a change that breaks a consumer goes in
   only if necessary, and is justified to Joel before it lands.
 - A candidate that rejects code the installed engine accepts (a new check,
