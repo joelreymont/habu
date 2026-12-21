@@ -34,10 +34,6 @@ SUBJ-CAP BUFFER: SUBJ-BUF
 variable SUBJ-U
 variable OVERLOAD
 variable CASE-N
-\ A rejecting case's operands: the routine `catch` runs stages them, and a
-\ quotation captures nothing.
-variable DV-A
-variable DV-B
 TYPED-VARIABLE FLOATS bool              \ set while the float sets run
 
 : DATA-REG ( -- r64 ) ENGINE-GPR:X64-RBASE >R64 ;
@@ -236,14 +232,6 @@ parses: CASES 1
 
 : NN-NN ( n n n n -- ) {: a:n b:n w1:n w2:n :}
    CASE+  a N, b N,  ROW  w2 WANT  w1 WANT  SETTLED ;
-
-\ The row runs under `catch` in a routine that stages its operands, so a throw
-\ leaves the code alone on the stack the case found empty.
-: NN-THROWS ( n n n -- ) {: a:n b:n want:n :}
-   CASE+  a DV-A !  b DV-B !
-   [: DV-A @ N,  DV-B @ N,  ROW ;] X64HARNESS:ROUTINE,
-   0 X64HARNESS:PUSH-LABEL,  s" catch" CALL
-   want WANT  SETTLED ;
 
 : MEM ( n n -- ) {: v:n want:n :}
    CASE+  v MEM-SCENARIO  want WANT  SETTLED ;

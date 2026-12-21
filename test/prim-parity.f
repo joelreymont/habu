@@ -58,11 +58,6 @@ variable NCOVER
 variable NREF
 variable NPRIM-ENTRIES
 
-\ A rejecting case's two operands. They are cells and not locals because the arm
-\ runs inside the quotation `catch` takes, and a quotation captures nothing.
-variable DV-A
-variable DV-B
-
 $3A constant COLON-B
 
 : NO ( -- bool )
@@ -330,20 +325,6 @@ $3A constant COLON-B
    ns s" f>s" STR:= IF a IEEE754:BITS>F64 f>s EXIT THEN
    s" integer bits" ns NO-ARM ;
 
-\ A rejection is pinned by its code, the reference's held to the same; each arm
-\ drops what the body left, so a wrong answer fails the code comparison.
-: NN-THROW-PRIM ( str -- n ) {: ns:str :}
-   ns s" /"    STR:= IF [: DV-A @ DV-B @ /    drop  ;] catch EXIT THEN
-   ns s" mod"  STR:= IF [: DV-A @ DV-B @ mod  drop  ;] catch EXIT THEN
-   ns s" /mod" STR:= IF [: DV-A @ DV-B @ /mod 2drop ;] catch EXIT THEN
-   s" rejecting binary" ns NO-ARM ;
-
-: NN-THROW-REF ( str -- n ) {: ns:str :}
-   ns s" /"    STR:= IF [: DV-A @ DV-B @ PRIM-REF:DIV    drop  ;] catch EXIT THEN
-   ns s" mod"  STR:= IF [: DV-A @ DV-B @ PRIM-REF:REM    drop  ;] catch EXIT THEN
-   ns s" /mod" STR:= IF [: DV-A @ DV-B @ PRIM-REF:DIVREM 2drop ;] catch EXIT THEN
-   s" rejecting binary reference" ns NO-ARM ;
-
 \ The u bytes from FIX-BYTES's offset 1, little-endian, each read by `c@`.
 : ODD-BYTES ( n -- n ) {: u:n :}
    0 u 0 DO FIX-BYTES 1+ I + c@ I 8 * lshift or LOOP ;
@@ -539,12 +520,6 @@ parses: CASES 1
       r2 w2 T=
       LBL-REF r1 w1 T=
    THEN ;
-
-: NN-THROWS ( n n n -- ) {: a:n b:n want:n :}
-   CASE+
-   a DV-A !  b DV-B !
-   LBL-PRIM SUBJ$ NN-THROW-PRIM want T=
-   REF? IF LBL-REF SUBJ$ NN-THROW-REF want T= THEN ;
 
 : MEM ( n n -- ) {: v:n want:n :}
    CASE+

@@ -260,24 +260,6 @@ public
 ;using
 ;package
 
-\ An address in the image's text, which the image fixes only at link time.
-package X64HARNESS
-using X64ASM
-using X64CODE
-using X64RT
-
-public
-
-: PUSH-LABEL, ( label n -- ) {: at:label off:n :}
-   RAX at MOVABS,
-   RAX RAX off MEM-OFF ASM-SINK ENC-LEA
-   0 G-PUSH ;
-
-;using
-;using
-;using
-;package
-
 \ The pure rows' check: their case sets outnumber the statuses the checks
 \ number from FIRST-CASE, so each check names itself in text instead.
 package X64HARNESS

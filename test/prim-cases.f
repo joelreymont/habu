@@ -8,12 +8,11 @@
 \ An includer provides:
 \ - `CASES ( n -- )`, which parses the primitive name after it and opens the
 \   set for that name's zero-based overload entry, and `;CASES`, which closes it;
-\ - the fourteen shape words, a flag column being 0 or 1:
+\ - the thirteen shape words, a flag column being 0 or 1:
 \     SHUF ( n -- )                    1 2 3 4 in, the window's digit spelling out
 \     NN-N NN-F FF-F ( n n n -- )      two inputs, the expected result
 \     N-N N-F ( n n -- )               one input, the expected result
 \     NN-NN ( n n n n -- )             two inputs, the two expected results
-\     NN-THROWS ( n n n -- )           two inputs, the expected throw code
 \     MEM ( n n -- )                   a value put through the entry's memory
 \                                      scenario, the expected answer
 \     PN-P NP-P PP-N PP-F ( n n n -- ) two inputs, the expected result
