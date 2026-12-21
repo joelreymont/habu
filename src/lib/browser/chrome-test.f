@@ -232,10 +232,11 @@ TYPED-VARIABLE CUR2 JSON:cursor
    code REASON:TEXT$ {: why:str :}
    s" an unknown method is E-COMMAND" T-LABEL
    code CHROME:E-COMMAND T=
-   s" E-COMMAND's reason names the method" T-LABEL
-   why s" Habu.unknown" STR:CONTAINS? TTRUE
-   s" E-COMMAND's reason holds Chrome's message" T-LABEL
-   why STR:LEN s" CHROME: Habu.unknown: " STR:LEN > TTRUE ;
+   s" CHROME: Habu.unknown: " {: lead:str :}
+   s" E-COMMAND's reason opens with CHROME and the method" T-LABEL
+   why lead STR:STARTS-WITH? TTRUE
+   s" E-COMMAND's reason holds Chrome's message after the method" T-LABEL
+   why STR:LEN lead STR:LEN > TTRUE ;
 
 \ The error reply to the written method comes before the SEND's own.
 : WRITTEN ( CHROME:chrome -- )
