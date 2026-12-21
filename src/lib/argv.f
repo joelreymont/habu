@@ -40,7 +40,6 @@ variable ARGV-QUIET
 
 : >SPAN ( str -- span )
    {: s:str :}
-   s STR:LEN 0 < if EXIT-STATUS:INTERNAL throw then
    s STR:DATA s STR:LEN >LEN SPAN-MAKE ;
 
 : SPAN$ ( span -- str )
@@ -87,7 +86,6 @@ private
 public
 
 : FAIL ( str -- ) {: s:str :}
-   s STR:LEN 0 < if EXIT-STATUS:INTERNAL throw then
    s ARGV-ERR
    ARGV-FAIL-DONE ;
 

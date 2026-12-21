@@ -217,14 +217,12 @@ URL-ALPHABET 0 URL-SEXTETS INVERT
 \ cap becomes the input bytes it can encode, three per four, before it meets u:
 \ u scaled up instead wraps near the maximum cell and can pass any cap.
 : ENCODE-LEN ( n n n -- n ) {: u:n cap:n code:n :}
-   u 0 < if E-SPAN-LENGTH throw then
    cap 4 / 3 * u < if code throw then
    u 2 + 3 / 4 * ;
 
 \ Complete groups are checked before they are multiplied by four, then the
 \ last group's 2 or 3 characters against what cap has left.
 : URL-ENCODE-LEN ( n n n -- n ) {: u:n cap:n code:n :}
-   u 0 < if E-SPAN-LENGTH throw then
    u 3 / cap 4 / > if code throw then
    u 3 / 4 * {: full:n :}
    u 3 mod {: tail:n :}
@@ -247,7 +245,6 @@ public
    len ;
 
 : DECODE ( str SPAN:span<u8> -- n ) {: src:str s :}
-   src STR:LEN 0 < if E-SPAN-LENGTH throw then
    \ Each group of four decodes to three bytes and the last to at least one, so
    \ a span too small for that is rejected before the input is read.
    src STR:LEN 4 / 3 * 2 - s SPAN:$ STR:LEN >
@@ -286,7 +283,6 @@ public
    src true TABLE v len VEC:EXTEND-N SPAN:$ STR:DATA len PUT-GROUPS ;
 
 : DECODE-URL ( str SPAN:span<u8> -- n ) {: src:str s :}
-   src STR:LEN 0 < if E-SPAN-LENGTH throw then
    src URL-LEN {: len:n :}
    s SPAN:$ STR:LEN len < if E-SPAN-CAPACITY throw then
    src URL-CHECKED

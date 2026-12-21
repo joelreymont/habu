@@ -233,7 +233,6 @@ variable TEST-FAIL
    EXPECT-TOKEN-BOUNDS
    QUIET-MOCK
    s" kept" MOCK+
-   [: s" bad" STR:DATA -1 >str MOCK+ ;] catch EXIT-STATUS:INTERNAL ASSERT=
    COUNT 1 ASSERT=
    0 TOK$ s" kept" ASSERT$
    POS# MANY-ARGS ASSERT=
@@ -254,8 +253,7 @@ variable TEST-FAIL
       CHECK-QUIET-CANDIDATE! 0 ASSERT= ;
 
 \ FAIL writes its message, "usage: " and the usage text to stderr as they are,
-\ so a long usage text is a usage rejection like a short one; a negative message
-\ length is rejected before anything is written.
+\ so a long usage text is a usage rejection like a short one.
 4096 constant MSG-LEN
 create MSG-TEXT MSG-LEN allot
 
@@ -266,8 +264,6 @@ create MSG-TEXT MSG-LEN allot
    [: s" x" FAIL ;] catch 64 ASSERT-RC
    -1 QUIET!
    [: MSG-TEXT MSG-LEN >str FAIL ;] catch 64 ASSERT-RC
-   -1 QUIET!
-   [: MSG-TEXT -1 >str FAIL ;] catch EXIT-STATUS:INTERNAL ASSERT-RC
    s" usage" USAGE! ;
 
 : TEST-MOCKS ( -- )

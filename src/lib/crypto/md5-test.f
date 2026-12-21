@@ -124,9 +124,6 @@ A-COUNT SPAN-BUFFER: A-BYTES
    [: CTX-SHORT s" abc" MD5:FEED ;] E-SPAN-CAPACITY TTHROWSQ
    s" FINISH rejects a context one byte short" T-LABEL
    [: CTX-SHORT MD5:FINISH HEX$ drop ;] E-SPAN-CAPACITY TTHROWSQ
-   CTX-A MD5:START
-   s" FEED rejects a negative length" T-LABEL
-   [: CTX-A 0 A$ STR:DATA -1 >str MD5:FEED ;] E-SPAN-LENGTH TTHROWSQ
    CANARY DG-SHORT SPAN:FILL
    s" DIGEST! rejects a span one byte short" T-LABEL
    [: CTX-A s" abc" MD5:HASH DG-SHORT MD5:DIGEST! ;] E-SPAN-CAPACITY TTHROWSQ

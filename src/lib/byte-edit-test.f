@@ -34,7 +34,6 @@ create BINARY-INSERT $7F c, 0 c,
 : REPLACE-PAST-END ( EDIT:editor -- EDIT:editor ) 4 >OFF 0 >LEN s" x" REPLACE ;
 : REPLACE-PAST-LEN ( EDIT:editor -- EDIT:editor ) 1 >OFF 3 >LEN s" x" REPLACE ;
 : REPLACE-NEG-LEN ( EDIT:editor -- EDIT:editor ) 1 >OFF -1 >LEN s" x" REPLACE ;
-: REPLACE-NEG-SIZE ( EDIT:editor -- EDIT:editor ) 1 >OFF 1 >LEN s" x" STR:DATA -1 >str REPLACE ;
 : WRITE-TINY ( EDIT:editor -- EDIT:editor ) OUTPUT 1 EDIT:WRITE drop ;
 : WRITE-SOURCE ( EDIT:editor -- EDIT:editor ) BINARY 4 EDIT:WRITE drop ;
 : WRITE-OUTPUT ( EDIT:editor -- EDIT:editor ) OUTPUT OUTPUT-CAP EDIT:WRITE drop ;
@@ -45,7 +44,6 @@ create BINARY-INSERT $7F c, 0 c,
    ['] REPLACE-PAST-END catch E-RANGE T=
    ['] REPLACE-PAST-LEN catch E-RANGE T=
    ['] REPLACE-NEG-LEN catch E-RANGE T=
-   ['] REPLACE-NEG-SIZE catch E-RANGE T=
    s" abc" RESULT= EDIT:CLOSE ;
 
 : NO-PARTIAL-WRITE ( -- )

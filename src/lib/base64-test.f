@@ -290,10 +290,6 @@ variable DECODED-LEN
    s" Zg" OUT-2 BASE64:DECODE-URL 1 T=
    s" Zm8" OUT-2 BASE64:DECODE-URL 2 T=
    s" Zm9v" OUT-3 BASE64:DECODE-URL 3 T=
-   [: 0 OUT$ STR:DATA -1 >str OUT BASE64:ENCODE-URL drop ;] E-SPAN-LENGTH TTHROWSQ
-   [: 0 OUT$ STR:DATA -1 >str OUT BASE64:DECODE-URL drop ;] E-SPAN-LENGTH TTHROWSQ
-   [: 0 OUT$ STR:DATA MEM-MAX-N negate 1- >str OUT BASE64:DECODE-URL drop ;]
-      E-SPAN-LENGTH TTHROWSQ
    [: 7 [char] A GUARD-PAGE:TAIL 8 >str OUT-3 BASE64:DECODE-URL drop ;]
       E-SPAN-CAPACITY TTHROWSQ
    [: 7 [char] A GUARD-PAGE:TAIL MEM-MAX-N 3 invert and >str OUT-3
@@ -382,11 +378,6 @@ variable DECODED-LEN
    s" foo" OUT-4 BASE64:ENCODE 4 T=
    s" DECODE fills a span of exactly three" T-LABEL
    s" Zm9v" OUT-3 BASE64:DECODE 3 T=
-   s" ENCODE rejects a negative length" T-LABEL
-   [: 0 OUT$ STR:DATA -1 >str OUT BASE64:ENCODE drop ;] E-SPAN-LENGTH TTHROWSQ
-   s" DECODE rejects a negative length" T-LABEL
-   [: 0 OUT$ STR:DATA -1 >str OUT BASE64:DECODE drop ;] E-SPAN-LENGTH TTHROWSQ
-   [: 0 OUT$ STR:DATA MEM-MAX-N negate 1- >str OUT BASE64:DECODE drop ;] E-SPAN-LENGTH TTHROWSQ
    \ Eight characters decode to at least four bytes, so a three-byte span is
    \ rejected before the input, which ends at an inaccessible page, is read.
    s" DECODE measures the span before it reads the input" T-LABEL

@@ -88,7 +88,6 @@ public
 
 : DECODE ( str SPAN:span<u8> -- n )
    {: src:str s :}
-   src STR:LEN 0 < if E-SPAN-LENGTH throw then
    s SPAN:$ STR:DATA {: out :}
    src out false WALK {: len:n :}
    s SPAN:$ STR:LEN len < if E-SPAN-CAPACITY throw then

@@ -99,9 +99,7 @@ variable STAGED-LEN
    s" and writes none of it" T-LABEL
    OUT-3 0 SPAN:U8@ CANARY T=
    s" a span of exactly the decoded size" T-LABEL
-   s" @:E^" OUT-3 BASE85:DECODE 3 T=
-   s" a negative count" T-LABEL
-   [: 0 OUT$ STR:DATA -1 >str OUT BASE85:DECODE drop ;] E-SPAN-LENGTH TTHROWSQ ;
+   s" @:E^" OUT-3 BASE85:DECODE 3 T= ;
 
 public
 

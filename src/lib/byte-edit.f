@@ -45,7 +45,6 @@ LINEAR: ERASE ( EDIT:editor -- ^header )
 
 : REQUIRE-SPAN ( str -- )
    {: source:str :}
-   source STR:LEN 0 < if E-RANGE throw then
    source STR:DATA ADDRESS {: start:n :}
    start 0 < if E-RANGE throw then
    source STR:LEN 0 > start 0= and if E-RANGE throw then
