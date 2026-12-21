@@ -42,8 +42,15 @@
 \* x86-64, as BlockHeap.tla's and Pool.tla's headers show. CANCEL-MAKE's
 \* record comes zeroed from the heap, so its holder is 0, and it stores the
 \* PGcancelConn in it before the atomic! that publishes it, and a take's
-\* atomic-cas acquires it. A hint is TASK:WAKE's
-\* count, which a WAIT-UNTIL takes one of, whoever posted it.
+\* atomic-cas acquires it. A hint is TASK:WAKE's, which a WAIT-UNTIL takes,
+\* whoever posted it. The park holds at most one hint (TaskPark.tla): a post
+\* while it holds one changes nothing, and a wait that takes the hint clears
+\* it. TaskPark's take and clear are one step here: a hint that comes between
+\* them, which the code drops, is the same hint coming just before the take,
+\* since the CANCEL reads its statement only after the clear. A WAKE's CAS
+\* and its post are one step too: while the post is in flight a WAIT-UNTIL
+\* blocks and another WAKE changes nothing, as after it, and the waker goes
+\* on to post (TaskPark's Spec).
 \*
 \* Object k is connect k's record with its PGcancelConn, which CANCEL-MAKE
 \* makes and CANCEL-FREE frees together. Addresses are what the cell
@@ -88,7 +95,8 @@ Rec(c) == IF HolderInEntry THEN 0 ELSE c.k
 \* none. fin: the finishes of each object. made: the objects made. est,
 \* gen: the entry's POOL state and generation, odd while open. hold: each
 \* record's holder. flight: the open connection's statement is in flight.
-\* hint: each dispatcher's hint count. opc: the owner's place; conn: its
+\* hint: the hint each dispatcher's park holds, 0 or 1. opc: the owner's
+\* place; conn: its
 \* connect; sent: the statements that connect sent; oread, ogot: what its
 \* CANCEL-CLEAR read and took; ocell, oname: the cell and the holder its
 \* WAKE-CANCELLER read. dpc: each dispatcher's place; dk: the generation its
@@ -231,7 +239,7 @@ HintHold ==
 \* WAKE-CANCELLER's TASK:WAKE of the task read, none for 0.
 HintPost ==
     /\ opc = "hintPost"
-    /\ hint' = IF oname = 0 THEN hint ELSE [hint EXCEPT ![oname] = @ + 1]
+    /\ hint' = IF oname = 0 THEN hint ELSE [hint EXCEPT ![oname] = 1]
     /\ opc' = AfterHint
     /\ UNCHANGED <<cell, at, fin, made, est, gen, conn, oread, ogot>>
     /\ UNCHANGED <<hold, flight, sent, ocell, oname>>
@@ -469,7 +477,7 @@ TypeOK ==
     /\ gen \in 0..2 * Connects
     /\ hold \in [Holds -> Names]
     /\ flight \in BOOLEAN
-    /\ hint \in [Dispatchers -> 0..Connects * Sends]
+    /\ hint \in [Dispatchers -> 0..1]
     /\ conn \in 1..Connects + 1
     /\ sent \in 0..Sends
     /\ ogot \in Cells

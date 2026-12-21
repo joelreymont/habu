@@ -186,7 +186,8 @@ that record alone. The owner's move of the exchange out of flight (the last
 result read, a send libpq rejected, the close) is followed by its hint
 (WAKE-CANCELLER): one read of the cell, one read of the holder of the record
 the cell holds, and a post to the task it names, which wakes the park; the
-park also ends at its own time, which no step is bound to take.
+park holds at most one hint however many posts arrive (TaskPark), and also
+ends at its own time, which no step is bound to take.
 
 It proves that no object is finished twice (FinishedOnce); that no take wins,
 no holder is written, and no dispatch or reset runs on a freed record, and the
@@ -199,12 +200,14 @@ sound. CANCEL-PENDING's own PGcancelConn, which never enters the cell, is left
 out. The bounds are two dispatchers making two CANCELs each and one owner
 connecting three times on one entry, at two addresses, each connect sending
 one statement; three connects reach the trace that broke a holder kept in the
-entry.
+entry. Finished is checked with one dispatcher: with two, the space without
+the view passes 60 million states, and Finished there is an explorer's, on the
+view's quotient.
 
 Check it from the repository root in two runs: the invariants through
 `PgCancelSafety.tla`, whose View masks each variable written before it is
 read outside the steps that read it, then Finished through `PgCancel.cfg`,
-with no view:
+with no view and one dispatcher:
 
 ```sh
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/PgCancelSafety.cfg spec/PgCancelSafety.tla
@@ -212,6 +215,8 @@ tlc -workers 4 -metadir /tmp/habu-tlc -lncheck final -config spec/PgCancel.cfg s
 ```
 
 A pass ends "Model checking completed. No error has been found."
+`PgCancelSafety.cfg` finds 3,210,033 distinct states of 10,518,357 generated,
+depth 73, and `PgCancel.cfg` 466,952 of 952,578 generated, depth 60.
 
 Mutants must fail. `PgCancelStore.cfg` sets HolderInEntry, which keeps one
 holder in the entry for all its connects, stored by a plain atomic!: it
@@ -419,18 +424,19 @@ give-backs, and POOL-CLOSE, which halts the reaper and closes what is still
 idle. The idle list ages from its oldest; a reap, one step under the pool's
 facility, drops each aged connection, marks the reaper asleep when none is
 left and gives its wait a deadline when one is. A give-back that finds the
-reaper asleep clears the mark and posts a wake, a counted hint the reaper's
-wait takes even when it was posted between the facility's release and the
-wait. The wait ends on a hint or at its deadline, which an aged first
-connection stands for; the halt posts a hint and is served at the loop's
-top. It proves, with fair reaps, wakes, halts, closes and aging, and takes
-and give-backs that may stop at any time, that an idle connection past the
-bound leaves the idle list (IdleClosed) and that a halt ends the reaper
-(HaltEnds). `PgPoolReaper.cfg` checks three connection ids and finds 790
-distinct states, depth 12, in about a second. Two mutants must fail: a Give
-that posts its hint only when the reaper already waits (a wake lost while it
-parks) fails IdleClosed, and a halt request that posts no hint deadlocks
-with the reaper waiting on nothing, where POOL-CLOSE's join would hang.
+reaper asleep clears the mark and posts a wake, a hint the reaper's park
+keeps, one however many arrive (TaskPark), which its wait takes even when it
+was posted between the facility's release and the wait. The wait ends on a
+hint or at its deadline, which an aged first connection stands for; the halt
+posts a hint and is served at the loop's top. It proves, with fair reaps,
+wakes, halts, closes and aging, and takes and give-backs that may stop at any
+time, that an idle connection past the bound leaves the idle list
+(IdleClosed) and that a halt ends the reaper (HaltEnds). `PgPoolReaper.cfg`
+checks three connection ids and finds 888 distinct states of 2,289 generated,
+depth 12, in about a second. Two mutants must fail: a Give that posts its
+hint only when the reaper already waits (a wake lost while it parks) fails
+IdleClosed, and a halt request that posts no hint deadlocks with the reaper
+waiting on nothing, where POOL-CLOSE's join would hang.
 
 Check it from the repository root:
 
@@ -439,12 +445,6 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/PgPoolReaper.cfg spec/PgPoolR
 ```
 
 A pass ends "Model checking completed. No error has been found."
-
-One mutant must fail: a copy whose Give posts no hint unless the reaper is
-already in its wait, as a wake that only signals a parked task does,
-violates IdleClosed: a give-back after a reap that left nothing idle, before
-the reaper waits, leaves it waiting with no deadline while the connection
-ages.
 
 ## ModelCall
 
@@ -569,17 +569,18 @@ cancelled; one stopped or cancelled after the
 round posts the park, which then returns at once. ParkedHinted shows that no
 hint is lost: a journal lookup, recorder or journal put inside START or SERVE
 may take every hint the loop posted, and START, and a SERVE that answers false
-after a send or rest of its call began in it, post the park. The park may time
+after a send or rest of its call began in it, post the park. The park holds
+at most one hint however many are posted, as the code's park does
+(TaskPark), so the owner parked with such a read answered leaves the park:
+Resume, weakly fair, stays enabled until it does. The park may time
 out while a call rests or is held. Time is not modelled: a
 resting call may be found due, and a held one its window clear, at any SERVE or
 AWAIT. MODEL puts no cap on resends, so an AWAIT on a call whose
 provider stays away never returns; the spec bounds a start's rests, past which
-every send lands outside the class. MODEL puts no cap on holds either: the
-spec bounds how often a start's sends are held again (MaxReholds), past which
-the send SEND-HELD builds again finds its window with room. Each SERVE that
-holds a send again posts the owner's park, so without the bound the owner's
-counted hints grow with no end. Whether the owner follows the caller rule
-is fixed for a run: one that does unwinds through a finally that CANCELs, then
+every send lands outside the class. MODEL puts no cap on holds either, nor
+does the spec: the send SEND-HELD builds again may be held again any number of
+times, each SERVE that holds it posting the owner's park. Whether the owner
+follows the caller rule is fixed for a run: one that does unwinds through a finally that CANCELs, then
 AWAITs, each call still started, catching each AWAIT's fault, and may AWAIT
 or CLOSE each landed one; one that does
 not may end with calls still started, whose records are abandoned and freed by
@@ -615,9 +616,8 @@ DURATION-AT-END waits so before it lands the call. Each turn of that loop
 takes a hint (TASK:WAIT) and then reads CURL:ENDED?, so the owner has SERVEd
 no call since. EndWaitEnds shows that the wait ends: SETTLE wakes the owner at
 the transfer's end. The bounds are each call started once, resting at most
-once a start and its sends held again at most once a start, the first paced,
-and a reply of at most two chunks; with two calls, no chunk, rest or hold,
-only the first call's send ending E-TIER (Tiered) and neither's ending silent
+once a start, the first paced, and a reply of at most two chunks; with two
+calls, no chunk, rest or hold, only the first call's send ending E-TIER (Tiered) and neither's ending silent
 (Silent). The actions
 stand for these words: Start,
 Serve and Await for MODEL's START, SERVE and AWAIT, Close for CLOSE, Cancel
@@ -654,23 +654,19 @@ for CURL's and MODEL's OWNER-END, and Add, Produce, Deliver, Finish, CancelRun a
 SERVICE-ONE and the
 finish of a transfer; Halt, the halt handling, the unwind and FinallyStep for
 TASK's HALT, DEFER-ENTER, DEFER-LEAVE, HALT-UNWIND and PAUSE and the caller's
-finally; and the owner's park and its counted hints for TASK's WAIT and WAKE.
+finally; and the owner's park, which holds at most one hint, for TASK's WAIT
+and WAKE.
 
-TLC last checked `ModelCall.cfg` at 56e535f3 (84d7e3e8). 529a92cf's spec is
-that spec with every send's route named, so that run covers it; counts below
-are an explorer's. `ModelCall-rests.cfg` and `ModelCall-two.cfg` have not been
-checked by TLC since SEND-HELD built a held send again. No TLC run checks
-ParkedHinted's post by a SERVE a send began in with two calls, nor any
-leads-to property with two calls, nor a second rest with a chunk and the end
-wait: no two-call cfg fits TLC's 300 s limit, and these stay an explorer's.
+TLC checks every cfg below but `ModelCall-two.cfg`, whose counts are an
+explorer's: with its leads-to properties it does not fit tlc-neubau's 300 s
+limit. So no TLC run checks ParkedHinted's post by a SERVE a send began in
+with two calls, nor any leads-to property with two calls.
 
 - `ModelCall.cfg` checks one call whole, its new and tier sends free to be held
-  and resting once, the send SEND-HELD builds again free to be held again
-  once, its owner free to wait for its transfer's end, with every
-  invariant and property: 4,697,173 distinct states of 22,697,660
-  generated, depth 57. TLC's run at 56e535f3, which still fingerprinted the
-  route, found 5,358,057 of 26,240,730, depth 57, in 33 minutes with twelve
-  workers.
+  and resting once, the send SEND-HELD builds again free to be held again,
+  its owner free to wait for its transfer's end, with every
+  invariant and property: 356,894 distinct states of 1,686,555 generated,
+  depth 28.
 - `ModelCall-two.cfg` checks what needs two calls: two calls whose replies have
   no chunk and which neither rest nor are held, the first's send free to end
   E-TIER and be sent again, the second sent once. It shows that one call's
@@ -683,88 +679,80 @@ wait: no two-call cfg fits TLC's 300 s limit, and these stay an explorer's.
   ChargeDispatched and OwnerEndUncharged, which hold at once with no call
   paced,
   and SilentEnds, which holds at once with neither ending silent:
-  13,822,916 distinct states of 101,935,868 generated, depth 39, not checked
-  by TLC. Its owner never waits for
-  a transfer's end (EndWaits): with that wait the run had found 3,081,714
-  distinct states in 16 minutes, its queue still growing. One rest more, for
-  the first call, makes more than 32 million distinct states (an explorer,
-  unfinished) before any property is checked, too many to check them within
-  spark's memory and half an hour. Two calls streaming, resting or held at
-  once are checked by no run.
+  3,313,267 distinct states of 24,272,004 generated, depth 33, an explorer's.
+  Its owner never waits for a transfer's end (EndWaits), and neither call
+  rests.
 - `ModelCall-rests.cfg` runs one call through two rests, which a resend that
   rests again needs (NoSendAfterCancel), its rests' resends free to be held and
-  its owner free to wait for its transfer's end: 4,504,270 distinct states of
-  21,771,857 generated, depth 70, not checked by TLC.
+  its owner free to wait for its transfer's end: 586,906 distinct states of
+  2,752,176 generated, depth 34.
 
 `ModelCall-two.cfg` leaves out StopIdle, which holds at once with no call
 resting or held.
 
-TLC checks these smaller cfgs, each within its limit. Their cfg comments say
-what each keeps:
+TLC checks these smaller cfgs too, each within its limit. Their cfg comments
+say what each keeps:
 
 - `ModelCall-live-hold.cfg` and `ModelCall-live-rest.cfg`, every invariant and
-  property of one paced call held, its resend held again once, and of one
+  property of one paced call held, its resend held again, and of one
   call resting once, with the leads-to properties (`-lncheck final`).
 - `ModelCall-endwait.cfg`, one call that streams a chunk and whose owner waits
   for its transfer's end (EndWaitEnds), with the leads-to properties
   (`-lncheck final`): the least constants that reach the end wait.
-- `ModelCall-rests-safe.cfg`, `ModelCall-rests.cfg`'s two rests and holds of
-  their resends with one chunk and no tier resend, its invariants and action
-  properties and no leads-to property.
 - `ModelCall-two-safe.cfg`, two calls with no chunk, rest, hold, tier resend
   or silent end and no leads-to property. No send begins in a SERVE there, so
   ParkedHinted's post by such a SERVE is checked only by `ModelCall-two.cfg`.
-  It has no TLC run yet: 36,454,688 generated states.
 
 Each mutant must fail, with one property listed: `ModelCall-stopleave.cfg`
 and `ModelCall-holdleave.cfg` set RestCancel FALSE, an AWAIT that rethrows
 the hook's code at once and leaves the resting or held call started; each
 `ModelCall-m-*.cfg` sets one of the switches after RestCancel in
 `ModelCall.tla` TRUE, on the bounds of the cfg its comment names. In its
-whole space of 447,808 states, `ModelCall-stopleave.cfg` first violates
+whole space of 109,270 states, `ModelCall-stopleave.cfg` first violates
 StopIdle at level 8.
 
-TLC's runs on neubau through `tlc-neubau`, twelve workers (`-workers auto`).
-A violation's states are those found when TLC stopped, which vary from run
-to run with more than one worker; the passes' and m-leave's are the whole
-space. `ModelCall-rests-safe.cfg` generated about 490,000 states a second.
+TLC's runs on neubau through `tlc-neubau`, twelve workers (`-workers auto`,
+`-lncheck final`), count the passes. The mutant rows are an explorer's: each
+mutant's whole space and its shortest trace, which TLC's stop, varying with
+the workers, does not give.
 
 | `.cfg` | result | distinct states | generated | depth | time |
 | --- | --- | --- | --- | --- | --- |
-| `ModelCall-live-hold.cfg` (`-lncheck final`) | no error, exit 0 | 189,777 | 834,892 | depth 31 | 27 s |
-| `ModelCall-live-rest.cfg` (`-lncheck final`) | no error, exit 0 | 275,957 | 1,217,437 | depth 33 | 40 s |
-| `ModelCall-endwait.cfg` (`-lncheck final`) | no error, exit 0 | 66,294 | 293,020 | depth 23 | 9 s |
-| `ModelCall-rests-safe.cfg` | no error, exit 0 | 968,464 | 4,393,973 | depth 48 | 9 s |
-| `ModelCall-stopleave.cfg` | `StopIdle` violated, exit 13 | 7,856 | 23,843 | trace 8 | 0 s |
-| `ModelCall-holdleave.cfg` | `StopIdle` violated, exit 13 | 501 | 834 | trace 5 | 0 s |
-| `ModelCall-m-rehold.cfg` | `TypeOK` violated, exit 12 | 1,585 | 3,429 | trace 8 | 0 s |
-| `ModelCall-m-startclosed.cfg` | `SpanSafe` violated, exit 12 | 5,799 | 15,825 | trace 7 | 0 s |
-| `ModelCall-m-cleanup.cfg` | `OneRequest` violated, exit 12 | 1,064 | 2,461 | trace 7 | 0 s |
-| `ModelCall-m-ownermark.cfg` | `NoWakeAfterEnd` violated, exit 12 | 922 | 1,966 | trace 6 | 0 s |
-| `ModelCall-m-startpost.cfg` | `ParkedHinted` violated, exit 12 | 59,648 | 229,316 | trace 10 | 1 s |
-| `ModelCall-m-holddue.cfg` | `RestIdle` violated, exit 12 | 486 | 855 | trace 5 | 0 s |
-| `ModelCall-m-closeopen.cfg` | `ClosedFreed` violated, exit 12 | 91 | 123 | trace 4 | 0 s |
-| `ModelCall-m-quit.cfg` | `RuleLands` violated, exit 12 | 528 | 1,051 | trace 4 | 0 s |
-| `ModelCall-m-faultcharge.cfg` | `ChargeDispatched` violated, exit 12 | 399 | 605 | trace 4 | 0 s |
-| `ModelCall-m-endcharge.cfg` | `OwnerEndUncharged` violated, exit 12 | 257 | 391 | trace 4 | 0 s |
-| `ModelCall-m-pausecut.cfg` | `CancelEnds` violated, exit 13 | 2,748 | 7,214 | trace 7 | 0 s |
-| `ModelCall-m-holdcancel.cfg` | `NoSendAfterCancel` violated, exit 13 | 477 | 770 | trace 5 | 0 s |
-| `ModelCall-m-holdstop.cfg` | `NoSendAfterStop` violated, exit 13 | 729 | 1,274 | trace 5 | 0 s |
-| `ModelCall-m-claim.cfg` | `NoClaimAfterStop` violated, exit 13 | 637 | 1,218 | trace 4 | 0 s |
-| `ModelCall-m-holdhalt.cfg` | `NoHaltedSend` violated, exit 13 | 653 | 1,122 | trace 5 | 0 s |
-| `ModelCall-m-timeout.cfg` | `SilentEnds` violated, exit 13 | 7,816 | 23,530 | trace 8 | 0 s |
-| `ModelCall-m-throwidle.cfg` | `StopIdle` violated, exit 13 | 2,374 | 5,603 | trace 7 | 0 s |
-| `ModelCall-m-leave.cfg` (`-lncheck final`) | `RecordsFreed` violated, exit 13 | 274,187 | 1,204,135 | trace 8 | 12 s |
+| `ModelCall.cfg` | no error, exit 0 | 356,894 | 1,686,555 | depth 28 | 50 s |
+| `ModelCall-rests.cfg` | no error, exit 0 | 586,906 | 2,752,176 | depth 34 | 85 s |
+| `ModelCall-live-hold.cfg` | no error, exit 0 | 28,450 | 123,904 | depth 19 | 4 s |
+| `ModelCall-live-rest.cfg` | no error, exit 0 | 71,039 | 308,107 | depth 24 | 9 s |
+| `ModelCall-endwait.cfg` | no error, exit 0 | 27,131 | 124,116 | depth 19 | 4 s |
+| `ModelCall-two-safe.cfg` | no error, exit 0 | 1,454,513 | 10,484,572 | depth 30 | 37 s |
+| `ModelCall-stopleave.cfg` | `StopIdle` violated, exit 13 | 109,270 | | trace 8 | explorer |
+| `ModelCall-holdleave.cfg` | `StopIdle` violated, exit 13 | 56,372 | | trace 5 | explorer |
+| `ModelCall-m-startclosed.cfg` | `SpanSafe` violated, exit 12 | 58,976 | | trace 7 | explorer |
+| `ModelCall-m-cleanup.cfg` | `OneRequest` violated, exit 12 | 72,059 | | trace 7 | explorer |
+| `ModelCall-m-ownermark.cfg` | `NoWakeAfterEnd` violated, exit 12 | 71,624 | | trace 6 | explorer |
+| `ModelCall-m-startpost.cfg` | `ParkedHinted` violated, exit 12 | 1,489,259 | | trace 10 | explorer |
+| `ModelCall-m-holddue.cfg` | `RestIdle` violated, exit 12 | 49,702 | | trace 5 | explorer |
+| `ModelCall-m-closeopen.cfg` | `ClosedFreed` violated, exit 12 | 76,613 | | trace 4 | explorer |
+| `ModelCall-m-quit.cfg` | `RuleLands` violated, exit 12 | 73,868 | | trace 4 | explorer |
+| `ModelCall-m-faultcharge.cfg` | `ChargeDispatched` violated, exit 12 | 32,870 | | trace 4 | explorer |
+| `ModelCall-m-endcharge.cfg` | `OwnerEndUncharged` violated, exit 12 | 28,450 | | trace 4 | explorer |
+| `ModelCall-m-pausecut.cfg` | `CancelEnds` violated, exit 13 | 64,475 | | trace 7 | explorer |
+| `ModelCall-m-holdcancel.cfg` | `NoSendAfterCancel` violated, exit 13 | 28,552 | | trace 5 | explorer |
+| `ModelCall-m-holdstop.cfg` | `NoSendAfterStop` violated, exit 13 | 28,457 | | trace 5 | explorer |
+| `ModelCall-m-claim.cfg` | `NoClaimAfterStop` violated, exit 13 | 71,235 | | trace 4 | explorer |
+| `ModelCall-m-holdhalt.cfg` | `NoHaltedSend` violated, exit 13 | 28,606 | | trace 5 | explorer |
+| `ModelCall-m-timeout.cfg` | `SilentEnds` violated, exit 13 | 81,483 | | trace 8 | explorer |
+| `ModelCall-m-throwidle.cfg` | `StopIdle` violated, exit 13 | 28,472 | | trace 7 | explorer |
+| `ModelCall-m-leave.cfg` | `RecordsFreed` violated, exit 13 | 70,619 | | trace 4 | explorer |
 
 Check them from the repository root:
 
 ```sh
 T=~/.agents/bin/tlc-neubau
-for c in live-hold live-rest endwait m-leave; do
-  TLC_MEM=4 $T spec ModelCall-$c.cfg ModelCall.tla -workers auto -lncheck final
+for c in "" -rests -live-hold -live-rest -endwait -m-leave; do
+  TLC_MEM=4 $T spec ModelCall$c.cfg ModelCall.tla -workers auto -lncheck final
 done
-TLC_MEM=4 $T spec ModelCall-rests-safe.cfg ModelCall.tla -workers auto
-for c in stopleave holdleave m-rehold m-startclosed m-cleanup m-ownermark \
+TLC_MEM=4 $T spec ModelCall-two-safe.cfg ModelCall.tla -workers auto
+for c in stopleave holdleave m-startclosed m-cleanup m-ownermark \
     m-startpost m-holddue m-closeopen m-quit m-faultcharge m-endcharge \
     m-pausecut m-holdcancel m-holdstop m-claim m-holdhalt m-timeout m-throwidle; do
   TLC_MEM=2 $T spec ModelCall-$c.cfg ModelCall.tla -workers auto  # each fails
@@ -772,8 +760,8 @@ done
 ```
 
 A pass ends "Model checking completed. No error has been found."
-`ModelCall.cfg`, `ModelCall-two.cfg` and `ModelCall-rests.cfg` do not fit
-`tlc-neubau`'s 300 s limit; their counts above are an explorer's.
+`ModelCall-two.cfg` does not fit `tlc-neubau`'s 300 s limit; its counts above
+are an explorer's.
 
 
 ## ProfClock
@@ -1889,7 +1877,8 @@ registered on its end before ADOPT: the slot names no runner, its socket is
 lost and a queued call dropped, and the I/O task retires the slot, or the task
 itself once the I/O task has left. The I/O task queues a message, or `closed`
 once the socket is closed and no call is out, and wakes the runner in one LOCK
-hold; it reads no more from a socket whose call is out. A sender closes
+hold, the runner's park holding at most one hint however many wakes arrive
+(TaskPark); it reads no more from a socket whose call is out. A sender closes
 through a handle it holds at any time, and the peer sends, closes or is lost
 at any time. STOP sends 1001, waits for the I/O task to leave, kills it at the
 deadline, its cleanup retiring each slot with no call and waking its runner,
@@ -1907,7 +1896,8 @@ or retired or the I/O task has left (TaskEnds). A socket's task, the I/O
 task's own steps, a closing socket's timer and a claimed START or STOP are
 weakly fair; a connection's arrival, the peer, the sender, a halt and STOP's
 deadline are not. The bounds are two sockets, two messages each, one restart
-and a halt of the first socket's task: 1,839,714 distinct states.
+and a halt of the first socket's task: 1,473,080 distinct states of 6,352,721
+generated, depth 56.
 
 Check it from the repository root:
 
@@ -2518,7 +2508,7 @@ CURL:NEXT-TAKE, CURL:AWAIT and MODEL's REST-PARK: each turn asks
 turn that finds the latch set and the request answered may do either, and a
 stop can throw the hook's code with the request already answered, which
 ModelCall's TakeFault covers. An ask that finds the latch set runs
-PROCESS:STOP, which may park and take any hints pending, then takes the
+PROCESS:STOP, which may park and take the hint pending, then takes the
 signal and returns, ends the process, throws, taking the signal or not, into
 an unwind that may wait again, never with a code a caller retries
 (PROCESS:STOP's doc), or returns without taking it; its finally clears the
@@ -2527,8 +2517,9 @@ and taken a hint the wait was owed, STOP-ASK posts the main thread's park; a
 hook that throws posts nothing. The wait goes on: NEXT-TAKE and AWAIT look at
 the request after their ask, before they park, and REST-PARK parks after its
 ask, a park the post ends at once. Another taker, a capture's poll or
-SIGNAL:TAKE, may take the signal. Park hints are counted and any park on the
-main thread takes one, a park outside the waits included. It
+SIGNAL:TAKE, may take the signal. The main thread's park holds at most one
+hint however many posts arrive (TaskPark), and any park on the main thread
+takes it, a park outside the waits included. It
 proves that the loop never polls STOP-FD while the latch is set
 (NoPollWhileSet), that a stop pending while the main thread is in an asking
 wait runs the hook unless the wait ends first or another taker takes it
@@ -2549,11 +2540,11 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/CurlStop.cfg spec/CurlStop
 ```
 
 A pass ends "Model checking completed. No error has been found."
-`CurlStop.cfg` finds 19,125 distinct states of 78,542 generated, depth 36, in
-2 seconds with twelve workers and `-lncheck final`.
+`CurlStop.cfg` finds 7,737 distinct states of 28,419 generated, depth 28, in
+under a second with twelve workers and `-lncheck final`.
 
 Five mutants, each a cfg with one constant made FALSE, must fail, each in
-about two seconds with TLC's exit 13 on its one property:
+about two seconds with TLC's exit 13 on the one property its cfg lists:
 `CurlStop-after.cfg` (AskFirst), a wait that asks only after its park, parks
 with the latch set once a park between waits took the loop's hint, and
 violates Heard; `CurlStop-wake.cfg` (ClearFirst), a finally that wakes the
@@ -2565,7 +2556,9 @@ thread's park after a hook that returns, leaves REST-PARK asleep with its
 request answered once the hook's park took the answer's hint, and violates
 AnswerEnds; `CurlStop-set.cfg` (SetFirst), a loop that wakes the main thread
 before it sets the latch, lets the wait's ask find the latch clear and park
-with nobody to wake it, and violates Heard:
+with nobody to wake it, and violates Heard. The wake and rearm mutants
+violate Heard as well, since a loop left in a poll without STOP-FD hears no
+stop; their cfgs list Rearmed alone:
 
 ```sh
 for m in after wake rearm post set; do

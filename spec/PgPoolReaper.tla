@@ -1,5 +1,5 @@
 ---------------------------- MODULE PgPoolReaper ----------------------------
-\* The reaper of PG's pool (src/lib/pg-pool.f REAPER, pg-pool.f:534) with
+\* The reaper of PG's pool (src/lib/pg-pool.f REAPER, pg-pool.f:572) with
 \* the borrowers' takes from and give-backs to the idle list, and the pool's
 \* close, which halts the reaper and closes what is still idle. PgPool.tla's
 \* Expire stands for the reaper there; this module checks the reaper's own
@@ -9,9 +9,16 @@
 \* Time is the aged flags: a connection ages once the bound has passed since
 \* its give-back, so the idle list, oldest first, ages from its first. The
 \* reaper's wait is WAIT-UNTIL on NEXT-DUE's deadline, the first's due time,
-\* or none with the list empty. Its wake is TASK:WAKE, a counted hint
-\* (task.f:1850-1851) posted while the reaper runs (TASK-WAKE, task.f:424-428),
-\* which a later wait takes without blocking.
+\* or none with the list empty. Its wake is TASK:WAKE (task.f:2049), posted
+\* while the reaper runs (TASK-WAKE, task.f:484), which a later wait takes
+\* without blocking. The park holds at most one hint (TaskPark.tla): a post
+\* while it holds one changes nothing, and a wait that takes the hint clears
+\* it. TaskPark's take and clear are one step here: a hint that comes between
+\* them, which the code drops, is the same hint coming just before the take,
+\* since the reaper reads the list and the halt only after the clear.
+\* A WAKE's or HALT's CAS and its post are one step too: while the post is in
+\* flight a WAIT blocks and another WAKE or HALT changes nothing, as after
+\* it, and the poster goes on to post (TaskPark's Spec).
 EXTENDS Naturals, Sequences
 
 CONSTANT Conns
@@ -22,7 +29,8 @@ CONSTANT Conns
 \* reaper: reaping (from the loop's top to the facility's release), parking
 \* (released, not yet in WAIT-UNTIL), waiting, halted; parking is the
 \* header's reaping, split out because a wake posted there must be kept.
-\* hints: the reaper's pending wakes. haltReq: POOL-CLOSE has halted it.
+\* hints: the hint the reaper's park holds, 0 or 1. haltReq: POOL-CLOSE has
+\* halted it.
 VARIABLES idle, asleep, due, reaper, hints, haltReq
 vars == <<idle, asleep, due, reaper, hints, haltReq>>
 
@@ -30,17 +38,15 @@ IdleConns == {idle[i].conn : i \in 1..Len(idle)}
 AgedIdle(c) == \E i \in 1..Len(idle) : idle[i].conn = c /\ idle[i].aged
 Unaged(e) == ~e.aged
 
-\* hints: at most one give-back's between two reaps, since only a reap sets
-\* asleep and the wake before each reap takes a pending hint, and the halt's.
 TypeOK ==
     /\ idle \in Seq([conn : Conns, aged : BOOLEAN])
     /\ asleep \in BOOLEAN
     /\ due \in BOOLEAN
     /\ reaper \in {"reaping", "parking", "waiting", "halted"}
-    /\ hints \in 0..2
+    /\ hints \in 0..1
     /\ haltReq \in BOOLEAN
 
-\* POOL-OPEN (pg-pool.f:853) starts the reaper reaping with nothing idle;
+\* POOL-OPEN (pg-pool.f:933) starts the reaper reaping with nothing idle;
 \* the record is calloc's, so asleep is false.
 Init ==
     /\ idle = <<>>
@@ -50,7 +56,7 @@ Init ==
     /\ hints = 0
     /\ haltReq = FALSE
 
-\* TAKE-IDLE (pg-pool.f:555) pops the newest, POP-IDLE (pg-pool.f:350); one
+\* TAKE-IDLE (pg-pool.f:593) pops the newest, POP-IDLE (pg-pool.f:388); one
 \* ENDED? finds ended leaves the list the same way. POOL-CLOSE runs once no
 \* borrow runs, so no take or give-back follows a halt.
 Take ==
@@ -59,19 +65,19 @@ Take ==
     /\ idle' = SubSeq(idle, 1, Len(idle) - 1)
     /\ UNCHANGED <<asleep, due, reaper, hints, haltReq>>
 
-\* GIVE-BACK (pg-pool.f:682) pushes c, PUSH-IDLE (pg-pool.f:353), and
-\* WAKE-REAPER (pg-pool.f:674) clears asleep and posts a hint when it was set.
+\* GIVE-BACK (pg-pool.f:765) pushes c, PUSH-IDLE (pg-pool.f:391), and
+\* WAKE-REAPER (pg-pool.f:757) clears asleep and posts a hint when it was set.
 \* SERVE-IDLE's push puts back the newest it just popped and is no step.
 Give(c) ==
     /\ ~haltReq
     /\ c \notin IdleConns
     /\ idle' = Append(idle, [conn |-> c, aged |-> FALSE])
     /\ asleep' = FALSE
-    /\ hints' = IF asleep THEN hints + 1 ELSE hints
+    /\ hints' = IF asleep THEN 1 ELSE hints
     /\ UNCHANGED <<due, reaper, haltReq>>
 
 \* The bound passes since the oldest give-back not yet aged (AGED?,
-\* pg-pool.f:494); a later give-back ages later.
+\* pg-pool.f:532); a later give-back ages later.
 Age ==
     \E i \in 1..Len(idle) :
         /\ ~idle[i].aged
@@ -79,9 +85,9 @@ Age ==
         /\ idle' = [idle EXCEPT ![i].aged = TRUE]
         /\ UNCHANGED <<asleep, due, reaper, hints, haltReq>>
 
-\* REAPER's locked part (pg-pool.f:537-539): SHED (pg-pool.f:519) retires
+\* REAPER's locked part (pg-pool.f:575-577): SHED (pg-pool.f:557) retires
 \* each aged connection, asleep is set to the list's being empty, and
-\* NEXT-DUE (pg-pool.f:526) gives a deadline unless it is. A halt requested
+\* NEXT-DUE (pg-pool.f:564) gives a deadline unless it is. A halt requested
 \* after the loop's top is served at the next top: HaltReq commutes with Reap
 \* and Park, which neither read nor write haltReq or hints, so the guard
 \* ~haltReq loses no behaviour.
@@ -94,14 +100,14 @@ Reap ==
     /\ reaper' = "parking"
     /\ UNCHANGED <<hints, haltReq>>
 
-\* UNLOCK to TASK:WAIT-UNTIL (pg-pool.f:539-540): a hint posted here stays
-\* counted for the wait.
+\* UNLOCK to TASK:WAIT-UNTIL (pg-pool.f:577-578): a hint posted here stays
+\* for the wait.
 Park ==
     /\ reaper = "parking"
     /\ reaper' = "waiting"
     /\ UNCHANGED <<idle, asleep, due, hints, haltReq>>
 
-\* WAIT-UNTIL returns (task.f:1845, TASK-STOP-UNTIL task.f:1752), taking a
+\* WAIT-UNTIL returns (task.f:2044, TASK-STOP-UNTIL task.f:1937), taking a
 \* hint when one is pending, else at the deadline. The first idle now is the
 \* one NEXT-DUE timed or was given back after it, so its aging stands for
 \* the deadline passed; a deadline passing earlier only leads to a reap that
@@ -114,15 +120,15 @@ Wake ==
     /\ reaper' = "reaping"
     /\ UNCHANGED <<idle, asleep, due, haltReq>>
 
-\* POOL-CLOSE (pg-pool.f:895) TASK:HALTs the reaper (task.f:1382), which
+\* POOL-CLOSE (pg-pool.f:990) TASK:HALTs the reaper (task.f:1526), which
 \* requests the halt and posts a hint.
 HaltReq ==
     /\ ~haltReq
     /\ haltReq' = TRUE
-    /\ hints' = hints + 1
+    /\ hints' = 1
     /\ UNCHANGED <<idle, asleep, due, reaper>>
 
-\* The loop's top, 0 TASK:HALT-UNWIND (pg-pool.f:536, task.f:1338), ends the
+\* The loop's top, 0 TASK:HALT-UNWIND (pg-pool.f:574, task.f:1482), ends the
 \* reaper; LOCK's DEFER-ENTER holds a halt off under the facility and the
 \* loop has no other halt point.
 Halted ==
@@ -132,7 +138,7 @@ Halted ==
     /\ UNCHANGED <<idle, asleep, due, hints, haltReq>>
 
 \* POOL-CLOSE joins the reaper and closes the idle connections
-\* (pg-pool.f:895-899).
+\* (pg-pool.f:990-996).
 CloseIdle ==
     /\ reaper = "halted"
     /\ idle # <<>>
@@ -160,4 +166,5 @@ IdleClosed == \A c \in Conns : AgedIdle(c) ~> (c \notin IdleConns)
 
 \* A halt ends the reaper.
 HaltEnds == haltReq ~> (reaper = "halted")
+
 =============================================================================

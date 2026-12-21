@@ -14,8 +14,7 @@
 (* from one: another task's CANCEL or stop may come between any two.       *)
 EXTENDS Naturals
 
-CONSTANTS Calls, MaxChunks, MaxStarts, MaxRests, MaxReholds, Paced, HoldKinds,
-          EndWaits
+CONSTANTS Calls, MaxChunks, MaxStarts, MaxRests, Paced, HoldKinds, EndWaits
 
 ASSUME Paced \subseteq Calls /\ HoldKinds \subseteq {"new", "tier", "rest", "held"}
 
@@ -32,7 +31,6 @@ RestCancel == TRUE
 (* Mutant switches: each is FALSE in every run but its mutant's, a        *)
 (* ModelCall-m-*.cfg that sets it TRUE and must violate the one property  *)
 (* it lists (spec/README.md, ModelCall). Each breaks the step it names.   *)
-NoReholdBound == FALSE       \* CanHold: a send held again without bound
 StartClosed == FALSE         \* Start: a closed call starts again
 CleanupKeepsLc == FALSE      \* CleanupStep: a left call does not land
 OwnerKeepsRecs == FALSE      \* OwnerEnd: OWNER-MARK abandons no record
@@ -86,8 +84,7 @@ ASSUME Silent \subseteq Calls
 (* its key read failed, its fault is in RESENDS?'s class with RESEND-WAIT! *)
 (* on, and its record is kept. It holds through the rest the send begins,  *)
 (* as the receipt does, until the next send is claimed; rests, how many    *)
-(* times this start has rested; reholds, how many times a send of this     *)
-(* start has been held again; timeout, whether its landed send ended       *)
+(* times this start has rested; timeout, whether its landed send ended     *)
 (* E-TIMEOUT, until the next send is claimed. A send outside the class     *)
 (* steps as out = FALSE. due, whether the call is resting or held:         *)
 (* RECEIPT-DUE is not 0. Time is not modelled: a resting call may be       *)
@@ -139,10 +136,8 @@ Requests == {"none", "waiting", "chunk", "response", "failed"}
 Answered == {"chunk", "response", "failed"}
 Tiers == {"preferred", "resuming", "standard", "done"}
 Steps == {"sending", "begun", "resting", "resuming", "held", "done"}
-Rests == [step : Steps, out : BOOLEAN, timeout : BOOLEAN, rests : 0..MaxRests,
-          reholds : 0..MaxReholds]
-Sending == [step |-> "sending", out |-> FALSE, timeout |-> FALSE, rests |-> 0,
-            reholds |-> 0]
+Rests == [step : Steps, out : BOOLEAN, timeout : BOOLEAN, rests : 0..MaxRests]
+Sending == [step |-> "sending", out |-> FALSE, timeout |-> FALSE, rests |-> 0]
 (* MaxRests bounds the rests of one start as MaxStarts bounds the starts: *)
 (* past it every send lands outside RESENDS?'s class.                      *)
 CanRest(c) == resend[c].rests < MaxRests
@@ -166,20 +161,15 @@ RestClass(c) ==
 Froms == {"start", "serve", "await"}
 (* Who began it: START (new), the tier machine (tier), a rest (rest), or   *)
 (* SEND-HELD, building and pacing again a held send whose window cleared   *)
-(* (held), which may be held again when HoldKinds holds held, at most      *)
-(* MaxReholds times a start.                                               *)
+(* (held), which may be held again when HoldKinds holds held.              *)
 Kinds == {"new", "tier", "rest", "held"}
 (* Paced is the calls PACE! turns on: only their sends may be held.        *)
 (* HoldKinds bounds which of their sends may be held, by who began it      *)
-(* (Kinds): any other finds its window with room. MaxReholds bounds how    *)
-(* often one start's sends are held again as MaxRests bounds its rests:    *)
-(* SEND-HELD's send past it finds its window with room. MODEL puts no cap  *)
-(* on holds; without this bound each SERVE that holds a send again posts   *)
-(* the owner's park (ServeEndAt), and hints grows with no end.             *)
-CanHold(c, k) ==
-    /\ c \in Paced
-    /\ k \in HoldKinds
-    /\ k = "held" /\ ~NoReholdBound => resend[c].reholds < MaxReholds
+(* (Kinds): any other finds its window with room. MODEL puts no cap on     *)
+(* holds, nor does the spec: each SERVE that holds a send again posts the  *)
+(* owner's park (ServeEndAt), which keeps one hint however many arrive     *)
+(* (TaskPark.tla).                                                         *)
+CanHold(c, k) == c \in Paced /\ k \in HoldKinds
 Takers == {"serve", "await"}
 (* What follows ACCOUNT (PutDone): receive, TIER-STEP and SENT-SENSE of a  *)
 (* received send; settle, the resend machine settling a send that never    *)
@@ -227,7 +217,7 @@ TypeOK ==
     /\ span \in [Calls -> {"live", "freed"}]
     /\ starts \in [Calls -> 0..MaxStarts]
     /\ opc \in Places
-    /\ hints \in Nat
+    /\ hints \in 0..1
     /\ halted \in BOOLEAN
     /\ deferred \in BOOLEAN
     /\ unwound \in BOOLEAN
@@ -295,9 +285,17 @@ seen == <<ecan, said, crecs, sent, hcut, tcut>>
 -----------------------------------------------------------------------------
 (* Shared steps *)
 
-(* TASK:WAKE of the owner by the loop: a hint, counted. *)
+(* TASK:WAKE of the owner by the loop. The owner's park holds at most one  *)
+(* hint (TaskPark.tla): a post while it holds one changes nothing, and a   *)
+(* wait that takes the hint clears it. TaskPark's take and clear are one   *)
+(* step here: a hint that comes between them, which the code drops, is the *)
+(* same hint coming just before the take, since the owner reads its calls  *)
+(* and its halt only after the clear.                                      *)
+(* A WAKE's or HALT's CAS and its post are one step too: while the post is *)
+(* in flight a WAIT blocks and another WAKE or HALT changes nothing, as    *)
+(* after it, and the poster goes on to post (TaskPark's Spec).             *)
 Wake ==
-    /\ hints' = hints + 1
+    /\ hints' = 1
     /\ wokeEnded' = (wokeEnded \/ opc = <<"ended">>)
 
 (* CURL:CANCEL: CANCEL-MARK moves only a claimed or running record. *)
@@ -469,7 +467,7 @@ Pending == halted /\ ~unwound /\ ~deferred
 ServeEndAt(c, l, h, b) ==
     /\ quiet' = IF l = "started" THEN [quiet EXCEPT ![c] = TRUE]
                                  ELSE [d \in Calls |-> FALSE]
-    /\ hints' = IF l = "started" /\ b THEN h + 1 ELSE h
+    /\ hints' = IF l = "started" /\ b THEN 1 ELSE h
     /\ begunIn' = FALSE
     /\ IF Pending
        THEN /\ unwound' = TRUE
@@ -494,7 +492,7 @@ TailAt(c, f, l, h, b) ==
     ELSE /\ lc' = [lc EXCEPT ![c] = l]
          /\ IF f = "start"
             THEN /\ opc' = <<"free">>
-                 /\ hints' = IF StartNoPost THEN h ELSE h + 1
+                 /\ hints' = IF StartNoPost THEN h ELSE 1
                  /\ UNCHANGED <<unwound, quiet, begunIn>>
             ELSE IF f = "serve"
                  THEN ServeEndAt(c, l, h, b)
@@ -667,9 +665,7 @@ Dispatch(c) ==
         /\ opc = <<"dispatch", c, f, k>>
         /\ k = "held" => h = hints
         /\ \/ /\ CanHold(c, k)
-              /\ resend' = [resend EXCEPT
-                               ![c].step = "held", ![c].out = FALSE,
-                               ![c].reholds = IF k = "held" THEN @ + 1 ELSE @]
+              /\ resend' = [resend EXCEPT ![c].step = "held", ![c].out = FALSE]
               /\ due' = [due EXCEPT ![c] = TRUE]
               /\ TailAt(c, f, "started", h, b)
               /\ UNCHANGED <<rest, cancelled, transport, rec, req, left, held,
@@ -1508,7 +1504,7 @@ Halt ==
     /\ ~halted
     /\ opc /= <<"ended">>
     /\ halted' = TRUE
-    /\ hints' = hints + 1
+    /\ hints' = 1
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    opc, deferred, unwound, rec, req, left, held, ends,
                    wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
@@ -1518,12 +1514,12 @@ Halt ==
 (* RESEND-DUE read under the gate) posts the owner's park; an ended        *)
 (* owner's TASK:WAKE posts nothing. Only the first CANCEL or stop of a     *)
 (* rest or a hold posts here, and the owner's own CANCEL in its cleanups   *)
-(* does not: a later post is a spare hint that only ends a park early, and *)
-(* leaving it out keeps the hint count bounded. A stop of a started call   *)
-(* by REQUEST-LAST leaves it unmarked, so the flag stopped tells it.       *)
+(* does not: a later post is a spare hint that only ends a park early. A   *)
+(* stop of a started call by REQUEST-LAST leaves it unmarked, so the flag  *)
+(* stopped tells it.                                                       *)
 RestWake(c) ==
     IF due[c] /\ ~cancelled[c] /\ ~stopped[c] /\ opc /= <<"ended">>
-    THEN hints' = hints + 1
+    THEN hints' = 1
     ELSE UNCHANGED hints
 
 (* CANCEL: E-STATE on a closed call (its arena is gone). *)

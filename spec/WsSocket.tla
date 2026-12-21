@@ -29,8 +29,15 @@
 (* comes between. It reads a message only while the slot is taking and its *)
 (* call is free, so it reads no more from a socket whose call is out. Once *)
 (* the phase is closed and no call is out it queues `closed` (FINISH), or  *)
-(* retires a slot with no runner. A WAKE is a count: one that comes before *)
-(* the WAIT is kept, and a WAIT takes one.                                 *)
+(* retires a slot with no runner. A WAKE that comes before the WAIT is     *)
+(* kept: the park holds at most one hint (TaskPark.tla), a WAKE while it   *)
+(* holds one changing nothing, and a WAIT takes it. TaskPark's take and    *)
+(* clear are one step here: a hint that comes between them, which the code *)
+(* drops, is the same hint coming just before the take, since the task     *)
+(* re-checks its slot under LOCK only after the clear. A WAKE's or HALT's  *)
+(* CAS and its post are one step too: while the post is in flight a WAIT   *)
+(* blocks and another WAKE or HALT changes nothing, as after it, and the   *)
+(* waker goes on to post (TaskPark's Spec).                                *)
 (*                                                                         *)
 (* A sender holds a socket's handle from ACCEPT on and may CLOSE through   *)
 (* it at any time; it reaches the slot only while its handle is CURRENT?,  *)
@@ -74,7 +81,7 @@ VARIABLES io, ioTo
 (* task (RUNNER).                                                          *)
 VARIABLES phase, gen, owner, deliv, call, callMsg, runner
 (* Per socket and its task: pc; its slot, generation, run; its handle      *)
-(* published (known); WAKEs not yet taken (hint); halted; the call's copy  *)
+(* published (known); its park's hint, 0 or 1; halted; the call's copy     *)
 (* <<socket, message>> taken under LOCK; the calls its handler was told;   *)
 (* messages read; times retired. misdirect: a send reached another socket. *)
 VARIABLES pc, slot, hgen, epochOf, known, hint, halted, copy, told, read,
@@ -145,7 +152,7 @@ Cleanup ==
     /\ ioTo' = 0
     /\ Vacate(K)
     /\ hint' = [s \in Socks |->
-                 hint[s] + Cardinality({k \in K : owner[k] = s /\ runner[k]})]
+                 IF \E k \in K : owner[k] = s /\ runner[k] THEN 1 ELSE hint[s]]
 
 (* ---- ACCEPT and the socket's task                                       *)
 
@@ -357,7 +364,7 @@ Finish(k) ==
 
 IoWake ==
     /\ io = "wake"
-    /\ hint' = [hint EXCEPT ![ioTo] = @ + 1]
+    /\ hint' = [hint EXCEPT ![ioTo] = 1]
     /\ io' = "serve"
     /\ ioTo' = 0
     /\ UNCHANGED <<runVars, slotVars, pc, slot, hgen, epochOf, known, halted,
@@ -517,7 +524,7 @@ TypeOK ==
     /\ runner \in [Slots -> BOOLEAN]
     /\ pc \in [Socks -> {"new", "reserved", "handler", "check", "wait", "call",
                           "end"}]
-    /\ hint \in [Socks -> Nat]
+    /\ hint \in [Socks -> 0..1]
     /\ retired \in [Socks -> Nat]
 
 (* The sockets whose call a task is running.                               *)

@@ -3,8 +3,16 @@
 \* (src/lib/net/curl.f, src/lib/net/model.f), for a program that set
 \* PROCESS:STOP-FD and PROCESS:STOP (src/lib/process.f) before it started the
 \* loop. Two threads share CURL's private stop latch: the loop task and the
-\* main thread, whose parks (TASK:WAIT, src/lib/task.f) count their hints,
-\* any park taking one whoever posted it.
+\* main thread, one park (TASK:WAIT, src/lib/task.f) serving every wait on
+\* it: any wait takes the hint, whoever posted it. The park holds at most
+\* one hint (TaskPark.tla): a post while it holds one changes nothing, and a
+\* wait that takes the hint clears it. TaskPark's take and clear are one
+\* step here: a hint that comes between them, which the code drops, is the
+\* same hint coming just before the take, since the thread reads the latch
+\* and the request only after the clear.
+\* A WAKE's CAS and its post are one step too: while the post is in flight a
+\* WAIT blocks and another WAKE changes nothing, as after it, and the waker
+\* goes on to post (TaskPark's Spec).
 \*
 \* The loop: while the latch is clear its poll (POLL-ALONE, or POLL-JOINED
 \* beside libcurl-impersonate's descriptors) carries STOP-FD as one more
@@ -32,8 +40,8 @@
 \* the main thread works and may park elsewhere (a gate, another library's
 \* wait), which takes a hint the loop posted for the stop.
 \*
-\* The hook (PROCESS:STOP), which may park and take any of the hints
-\* pending, the answer's included, takes the signal that made STOP-FD
+\* The hook (PROCESS:STOP), which may park and take the hint pending, the
+\* answer's included, takes the signal that made STOP-FD
 \* readable and returns, and the wait goes on; or ends the process
 \* (SIGNAL:DIE-OF), with
 \* no finally after it; or throws, taking the signal or not, and the wait's
@@ -62,7 +70,7 @@ CONSTANTS Stops, Waits, Skips, AskFirst, ClearFirst, Rewake, Post,
 \* CURL's stop latch, set: a stop heard and not yet answered.
 \* lpc: the loop's step; fdIn: the poll it is in carries STOP-FD; lwake: a
 \* wake of the loop is pending.
-\* mpc: the main thread's step; hints: the posts its park has not taken;
+\* mpc: the main thread's step; hints: the hint its park holds, 0 or 1;
 \* answered: the request of its wait is answered; waits: the asking waits it
 \* entered; skips: the hook runs that left the signal; after: where the
 \* hook's finally goes on, the wait or the unwind.
@@ -171,7 +179,7 @@ SetLatch ==
 WakeMain ==
     /\ Live
     /\ lpc = IF SetFirst THEN "wake" ELSE "set"
-    /\ hints' = hints + 1
+    /\ hints' = 1
     /\ lpc' = IF SetFirst THEN "build" ELSE "wake"
     /\ UNCHANGED <<sig, arrived, latch, fdIn, lwake, mpc, answered, waits,
                    skips, after>>
@@ -184,7 +192,7 @@ Answer ==
     /\ mpc \in InWait
     /\ ~answered
     /\ answered' = TRUE
-    /\ hints' = hints + 1
+    /\ hints' = 1
     /\ UNCHANGED <<sig, arrived, latch, lpc, fdIn, lwake, mpc, waits, skips,
                    after>>
 
@@ -236,7 +244,7 @@ Woke ==
                    waits, skips, after>>
 
 \* PROCESS:STOP: takes the signal or, within Skips, leaves it; returns,
-\* throws or ends the process. Its parks may take any of the hints pending.
+\* throws or ends the process. Its parks may take the hint pending.
 Hook ==
     /\ mpc = "hook"
     /\ hints' \in 0..hints
@@ -281,7 +289,7 @@ Fin2 ==
     /\ IF ClearFirst THEN Rearm ELSE Clear
     /\ IF after = "wait"
           THEN /\ mpc' \in {"ask", "park"}
-               /\ hints' = IF Post THEN hints + 1 ELSE hints
+               /\ hints' = IF Post THEN 1 ELSE hints
           ELSE /\ mpc' = "unwind"
                /\ UNCHANGED hints
     /\ UNCHANGED <<sig, arrived, lpc, fdIn, answered, waits, skips, after>>
@@ -332,7 +340,7 @@ TypeOK ==
     /\ fdIn \in BOOLEAN
     /\ lwake \in BOOLEAN
     /\ mpc \in MPCs
-    /\ hints \in Nat
+    /\ hints \in 0..1
     /\ answered \in BOOLEAN
     /\ waits \in 0..Waits
     /\ skips \in 0..Skips
