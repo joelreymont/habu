@@ -194,13 +194,14 @@ variable LINKED                       \ nonzero once this unit calls
    v TMP LIT-R
    rd src TMP ENC-ADD W ;
 
-\ Whether a cell access reaches base + off in one word: a scaled unsigned
-\ offset, or an unscaled signed nine-bit one.
+\ Whether a cell access reaches base + off as a scaled unsigned offset.
 : SCALED? ( n -- bool ) {: off:n :}
    off 0 >= off 7 and 0= and off 3 rshift IMM12-LIM < and ;
 
 : SIMM9? ( n -- bool ) {: off:n :} off -256 >= off 255 <= and ;
 
+\ Whether a cell access reaches base + off in one word: a scaled unsigned
+\ offset, or an unscaled signed nine-bit one.
 : FITS? ( n -- bool ) {: off:n :} off SCALED? off SIMM9? or ;
 
 \ The base and offset one access reaches base + off by: x17 when it does not fit.
