@@ -2592,7 +2592,6 @@ private
       code 0= if CLOSE then
    loop E-BUSY throw ;
 \ END LEAN GENERATED OPEN-SELECTED-MODE
-: OPEN-SELECTED ( ^session -- n ) OPEN-SELECTED-MODE ;
 
 \ Generated from lean-habu/StableWriter.lean. The successful poll lends
 \ its FD directly to LOCKED-WRITER's finally; even logging must run
@@ -3087,7 +3086,7 @@ HB-TARGET-LINUX? 0= [if]
    else 0 then ;
 : ESTIMATE ( ^session -- n n n n n )
    {: st:^ :}
-   st OPEN-SELECTED {: token:n :}
+   st OPEN-SELECTED-MODE {: token:n :}
    [: st token ESTIMATE-OPEN ;] ['] CLOSE finally ;
 \ END LEAN GENERATED GC ESTIMATE
 
