@@ -532,12 +532,12 @@ s" Variant" TFAM:FIELD-NAME-BAD? TTRUE
 s" width" TFAM:FIELD-NAME-BAD? TFALSE
 s" WIDTH" TFAM:FIELD-NAME-BAD? TFALSE
 
-\ TFAM:ADDR-FIELD-NAME-BAD? adds the tails DERIVE addr generates for any field.
-s" at" TFAM:ADDR-FIELD-NAME-BAD? TTRUE
-s" BYTES" TFAM:ADDR-FIELD-NAME-BAD? TTRUE
-s" cells" TFAM:ADDR-FIELD-NAME-BAD? TTRUE
-s" make" TFAM:ADDR-FIELD-NAME-BAD? TTRUE
-s" width" TFAM:ADDR-FIELD-NAME-BAD? TFALSE
+\ TFAM:RESERVED-FIELD? adds the tails DERIVE addr generates for any field.
+s" at" TFAM:RESERVED-FIELD? TTRUE
+s" BYTES" TFAM:RESERVED-FIELD? TTRUE
+s" cells" TFAM:RESERVED-FIELD? TTRUE
+s" make" TFAM:RESERVED-FIELD? TTRUE
+s" width" TFAM:RESERVED-FIELD? TFALSE
 
 \ A self-referential field is rejected during type resolution, before a width
 \ query can enter the unfinished family.

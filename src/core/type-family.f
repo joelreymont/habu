@@ -11,7 +11,7 @@
 \ the same indices: a family that is no product takes its width in cells.
 
 \ TFAM's words are private except its error codes, FIELD-NAME-BAD? and
-\ ADDR-FIELD-NAME-BAD?; an engine package takes one with `EXPORT TFAM:NAME`.
+\ RESERVED-FIELD?; an engine package takes one with `EXPORT TFAM:NAME`.
 \ The inner packages this file opens (TYPE-NAME, TYPE-FIELD, SCHEMA-REG) are
 \ top-level packages, not parts of TFAM, since a `package` inside an open one
 \ opens a part of it: each inner block closes TFAM, reopens it after, and
@@ -2451,7 +2451,7 @@ public
 
 \ Whether no field of a STRUCTURE that derives addr may be named s, in any case:
 \ FIELD-NAME-BAD? or a tail DERIVE addr generates for every field.
-: ADDR-FIELD-NAME-BAD? ( str -- bool ) {: s:str :}
+: RESERVED-FIELD? ( str -- bool ) {: s:str :}
    s FIELD-NAME-BAD? IF RES-TRUE EXIT THEN
    s TFAM-ADDR-FIXED-TAIL? ;
 private

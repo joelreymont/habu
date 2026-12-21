@@ -28,7 +28,8 @@
 \ its coclass's GUID, named stripped or not written after the IIDs; a manifest
 \ line with no dot naming an interface or no type, a line ending in a dot, a
 \ coclass's member, a library COM cannot open, a member with an unmapped type,
-\ an enum of another library, two words Habu reads as one,
+\ an enum of another library, two words Habu reads as one, a record field
+\ of a name STRUCTURE reserves, in any case,
 \ a name --strip leaves that Habu cannot declare, an enum member's constant
 \ no definition can take or an argument holding a carriage return or line
 \ feed or a --cast file or --package holding a blank or a vertical tab, which
@@ -261,6 +262,8 @@ GUID: PROBE-CLSID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F43}
 GUID: RECORDS-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F44}
 GUID: INNER-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F50}
 GUID: RECORD-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F51}
+GUID: SIZED-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F52}
+GUID: TAGGED-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F53}
 GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
 GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
 
@@ -543,11 +546,38 @@ GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
    a info LAY-OUT
    a info TYPE-INFO-IID COM:QUERY ;
 
+\ struct `name` { long `field`; }, of the GUID, laid out.
+: ONE-FIELD-TYPE ( ^ARENA:arena COM:unknown str ^u8 str -- COM:unknown )
+   {: a:^ lib:COM:unknown name:str guid:^ field:str :}
+   a lib name guid NEW-RECORD {: info:COM:unknown :}
+   a info 0 field 0 COM:VT-I4 PROBE-FIELD
+   a info LAY-OUT
+   a info TYPE-INFO-IID COM:QUERY ;
+
+\ HRESULT `name`([in, out] `rec`* item) as `info`'s i-th function.
+: RECORD-FUNC ( ^ARENA:arena COM:unknown n COM:unknown str -- )
+   {: a:^ info:COM:unknown i:n rec:COM:unknown name:str :}
+   a info rec REF {: href:n :}
+   a 32 ZEROS {: ps:^ :}
+   a href REF-DESC FFI:>CELL COM:VT-PTR FLAG-IN FLAG-OUT or ps ELEM!
+   a info i ps 1 a name s" item" s" " NAMES ADD-FUNC ;
+
+\ HRESULT Sized([in, out] ProbeSized* item); HRESULT Tagged([in, out]
+\ ProbeTagged* item), records whose one field, Bytes and Tag, is a name
+\ STRUCTURE reserves in any case, as the i-th and next functions.
+: RESERVED-FUNCS ( ^ARENA:arena COM:unknown COM:unknown n -- )
+   {: a:^ lib:COM:unknown info:COM:unknown i:n :}
+   a lib s" ProbeSized" SIZED-GUID s" Bytes" ONE-FIELD-TYPE {: z:COM:unknown :}
+   a info i z s" Sized" RECORD-FUNC
+   a lib s" ProbeTagged" TAGGED-GUID s" Tag" ONE-FIELD-TYPE {: g:COM:unknown :}
+   a info i 1+ g s" Tagged" RECORD-FUNC ;
+
 \ interface IProbeRecords : IUnknown { HRESULT Records([out]
 \ SAFEARRAY(ProbeRecord)* list); HRESULT Update([in, out] ProbeRecord*
 \ item); HRESULT Take([in] SAFEARRAY(ProbeRecord) list); HRESULT
 \ Swap([in, out] SAFEARRAY(ProbeRecord)* list); HRESULT Bare([in]
-\ SAFEARRAY(ProbeBare) list); }, `rec` ProbeRecord's ITypeInfo.
+\ SAFEARRAY(ProbeBare) list); then RESERVED-FUNCS' Sized and Tagged },
+\ `rec` ProbeRecord's ITypeInfo.
 : RECORDS-IFACE ( ^ARENA:arena COM:unknown COM:unknown -- )
    {: a:^ lib:COM:unknown rec:COM:unknown :}
    a lib s" IProbeRecords" RECORDS-IID NEW-IFACE {: info:COM:unknown :}
@@ -571,6 +601,7 @@ GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
    a 32 ZEROS {: bs:^ :}
    a bare REF-DESC FFI:>CELL COM:VT-SAFEARRAY FLAG-IN bs ELEM!
    a info 4 bs 1 a s" Bare" s" list" s" " NAMES ADD-FUNC
+   a lib info 5 RESERVED-FUNCS
    a info LAY-OUT ;
 
 \ Names the library ComBindProbe, makes its types and saves it.
@@ -1725,7 +1756,8 @@ CAST: N>ARRAY ( n -- COM:array )
 \ LIBID and ProbeRecord's GUID, Swap answering the array the member left;
 \ Swap's file has no `-CLEAR!` of ProbeRecord or ProbeInner, whose records
 \ SafeArrayDestroy gives back; each file loads. Bare, an [in] array of
-\ ProbeBare, which has no GUID, is rejected.
+\ ProbeBare, which has no GUID, is rejected; so are Sized and Tagged, whose
+\ record's field STRUCTURE reserves.
 : TEST-RECORDS-IN ( CMD:command ^ARENA:arena -- CMD:command )
    {: a:^ :}
    a s" com-bind-case.f" TMP-PATH {: out:str :}
@@ -1753,7 +1785,13 @@ CAST: N>ARRAY ( n -- COM:array )
    a out s" PROBE-RECORDS-SWAP" LOADS
    s" an array going in of a record with no GUID is rejected naming the member and the record" T-LABEL
    a a PROBE-PATH s\" IProbeRecords.Bare\n" s" I" 65
-   s" :1: `IProbeRecords.Bare` takes an array of record ProbeBare, which has no GUID" REJECTS ;
+   s" :1: `IProbeRecords.Bare` takes an array of record ProbeBare, which has no GUID" REJECTS
+   s" a record field named Bytes, a tail DERIVE addr makes, is rejected naming it" T-LABEL
+   a a PROBE-PATH s\" IProbeRecords.Sized\n" s" I" 65
+   s" :1: `IProbeRecords.Sized` writes record field `ProbeSized.Bytes` as `bytes`, a field name STRUCTURE reserves" REJECTS
+   s" a record field named Tag, a word a declaration makes, is rejected naming it" T-LABEL
+   a a PROBE-PATH s\" IProbeRecords.Tagged\n" s" I" 65
+   s" :1: `IProbeRecords.Tagged` writes record field `ProbeTagged.Tag` as `tag`, a field name STRUCTURE reserves" REJECTS ;
 
 \ IFileSystem stripped of IFile is the type `system`, and FileAttribute's
 \ System the constant SYSTEM.

@@ -1611,19 +1611,6 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       C-RECORD of d COM-DESC:NAME @ +RECORD-TYPE endof
    endcase ;
 
-\ The field names a STRUCTURE ... DERIVE addr rejects: a declaration word or
-\ a word a declaration generates (E-PF-NAME, E-BAD-DECLARATION). The checker
-\ keeps the list private, so it is spelt here.
-: RESERVED-FIELD? ( str -- bool )
-   {: s:str :}
-   s s" variant" STR:=  s s" newtype" STR:= or  s s" sumtype" STR:= or
-   s s" enum" STR:= or  s s" field" STR:= or  s s" buffer" STR:= or
-   s s" policy" STR:= or  s s" derive" STR:= or  s s" scratch-only" STR:= or
-   s s" make" STR:= or  s s" unmake" STR:= or  s s" tag" STR:= or
-   s s" eq" STR:= or  s s" hash" STR:= or  s s" order" STR:= or
-   s s" encode" STR:= or  s s" decode" STR:= or  s s" at" STR:= or
-   s s" bytes" STR:= or  s s" cells" STR:= or ;
-
 : FIELD-NAME-HELP ( -- )
    s" the bindings name a structure and its fields after the record's; drop the member from the manifest"
    STOP-DATA ;
@@ -1635,7 +1622,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s" writes record field `" REJECTION:EMIT-STR  r REJECTION:EMIT-STR
    s" ." REJECTION:EMIT-STR  x COM-VAR:NAME @ REJECTION:EMIT-STR
    s" ` as " REJECTION:EMIT-STR
-   s RESERVED-FIELD? if
+   s TFAM:RESERVED-FIELD? if
       s" `" REJECTION:EMIT-STR  s REJECTION:EMIT-STR
       s" `, a field name STRUCTURE reserves" REJECTION:EMIT-STR
    else
@@ -1660,7 +1647,8 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    {: e:^ r:str v:^ k:n :}
    v k VEC:AT {: x:^ :}
    x COM-VAR:NAME @ false KEBAB$ {: s:str :}
-   s STR:LEN 0=  s CHECKER-RESOLVE:DEF-NAME-BAD? or  s RESERVED-FIELD? or if
+   s STR:LEN 0=  s CHECKER-RESOLVE:DEF-NAME-BAD? or
+   s TFAM:RESERVED-FIELD? or if
       e r x s REJECT-FIELD-NAME
    then
    k 0 ?do
