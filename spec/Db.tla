@@ -175,11 +175,18 @@ Retire == /\ phase \in {"selector-synced","cleanup-ready"} /\ Mark("idle")
           /\ ino' = [s \in Slots |-> IF s = Active THEN ino[s] ELSE NoIno]
           /\ WDrop
           /\ UNCHANGED <<selected,durableSel,done,rvars,dbmap,smap,fend,fsize>>
-\* RECLAIM ends with the verified copy unpublished: op 4 retires its names;
-\* a selector write that throws before it writes leaves them to the next
-\* pass's RETIRE-INACTIVE, which this step folds in. RECLAIM-CURRENT's
-\* handle closes.
-Discard == /\ phase = "shadow-verified" /\ Mark("idle")
+\* RECLAIM ends with the copy unpublished. One that ends in the process
+\* before KEEP-SHADOW, by a throw (SHADOW-FAILED) in the copy, the root's
+\* create or CHECK-SHADOW, whose close gives back the map it attached, or
+\* by a STOP-GC halt served at a copied page, leaves PREPARE-SHADOW with
+\* its pages and root removed and no shadow kept, so GC-ON's settle finds
+\* none; a verified one's names op 4 retires. Names a failed removal, or a
+\* selector write that throws before it writes, leaves are the next pass's
+\* RETIRE-INACTIVE's, which this step folds in. RECLAIM-CURRENT's handle
+\* closes.
+Discard == /\ phase \in {"shadow-copy", "shadow-data-synced",
+                         "shadow-root-synced", "shadow-verified"}
+           /\ Mark("idle")
            /\ root' = [root EXCEPT ![shadow] = -1]
            /\ durableRoot' = [durableRoot EXCEPT ![shadow] = -1]
            /\ data' = [data EXCEPT ![shadow] = {}]
