@@ -3,9 +3,10 @@
 \ a Scripting.FileSystemObject, then the tool spawned on manifests under
 \ TMPDIR naming members of scrrun.dll, ieframe.dll and a type library made
 \ there, IWebBrowser2.ClientToWindow's word called on a WebBrowser control
-\ and IProbeStep's Next and Bump words on a com-object.f object. Windows
-\ only: run it with the Windows hb's --load from the tree's root with TMPDIR
-\ set; it needs COM, so it runs in no suite. Fails on: a vtable slot read
+\ and IProbeStep's Next and Bump and IProbeCell's Text words on com-object.f
+\ objects, Text's under tools/com-bind-spy.f's count. Windows only:
+\ run it with the Windows hb's --load from the tree's root with TMPDIR set;
+\ it needs COM, so it runs in no suite. Fails on: a vtable slot read
 \ from the wrong interface of the chain; a BSTR, bool or integer argument or
 \ answer staged or read wrong; an [in, out] integer not taken and answered
 \ through its cell; an [in, out] long or double answered as taken, not as
@@ -26,7 +27,7 @@
 \ its coclass's GUID, named stripped or not written after the IIDs; a manifest
 \ line with no dot naming an interface or no type, a line ending in a dot, a
 \ coclass's member, a library COM cannot open, a member with an unmapped type,
-\ an [in, out] BSTR, an enum of another library, two words Habu reads as one,
+\ an enum of another library, two words Habu reads as one,
 \ a name --strip leaves that Habu cannot declare, an enum member's constant
 \ no definition can take or an argument holding a carriage return or line
 \ feed or a --cast file or --package holding a blank or a vertical tab, which
@@ -39,7 +40,12 @@
 \ though the object does not answer ISupportErrorInfo, or not taking it
 \ though the object vouches for the manifest interface's IID; --bstr-option
 \ not answering an [out] BSTR as option<str>, or answering a BSTR
-\ in-parameter as other than str; the output without it changed.
+\ in-parameter as other than str; the output without it changed; an
+\ [in, out] BSTR not taken as str, passed as a cell holding a new BSTR of
+\ the text and answered as the text the member left there, some, or none
+\ for a null BSTR, or not throwing E-COM when the member fails; a BSTR the
+\ member left in that cell, replacing the one it was given, not freed once
+\ the caller's arena is released, whether or not the member failed.
 \ COM's record words, on the probe library's ProbeRecord, fail it on: a
 \ record's BSTR, VARIANT, interface or nested record changed by >RECORDS
 \ then RECORDS>; a null array not answered none; an array of another
@@ -57,7 +63,6 @@
 \ record at its version or, at a version not registered, at the highest.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
-require src/lib/com-object.f
 require src/lib/com-typelib.f
 require src/lib/com-variant.f
 require src/lib/adt/nullable.f
@@ -65,17 +70,16 @@ require src/lib/arena.f
 require src/lib/crypto/sha256.f
 require src/lib/engine-candidate.f
 require src/lib/ffi-abi.f
-require src/lib/ffi-callback.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/le.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/string.f
-require src/lib/task.f
 require src/lib/vector.f
 require src/lib/test/assert.f
 require test/fixtures/com-bind-scripting.f
+require tools/com-bind-spy.f
 require src/lib/time.f
 
 package COM-BIND-TEST
@@ -234,11 +238,6 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
 LIBRARY oleaut32.dll
 FUNCTION: NEW-TYPELIB CreateTypeLib2 ( n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: NEW-VECTOR-EX SafeArrayCreateVectorEx ( n n n n -- n ) ;FUNCTION
-FUNCTION: NO-BSTR-CACHE SetOaNoCache ( -- ) ;FUNCTION
-
-LIBRARY ole32.dll
-FUNCTION: REGISTER-SPY CoRegisterMallocSpy ( n -- i32 ) ;FUNCTION
-FUNCTION: REVOKE-SPY CoRevokeMallocSpy ( -- i32 ) ;FUNCTION
 
 CAST: UNKNOWN>N ( COM:unknown -- n )
 
@@ -249,7 +248,6 @@ GUID: PROBE-CLSID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F43}
 GUID: INNER-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F50}
 GUID: RECORD-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F51}
 GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
-GUID: MALLOC-SPY-IID {0000001D-0000-0000-C000-000000000046}
 GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
 
 3 constant SYS-WIN64
@@ -620,115 +618,16 @@ CAST: N>ARRAY ( n -- COM:array )
    {: a:^ u:COM:unknown n:n :}
    a u REFS n > if a u UNKNOWN-RELEASE-SLOT 0 COM:METHOD COM:DONE-N drop then ;
 
-\ The task allocator's spy. Its counts are plain cells: a callback entered
-\ from a thread other than this task's exits 106 before its body runs.
-
-\ The blocks made while the spy is registered and not yet freed; a block
-\ made before it is not counted when it is freed.
-TYPED-VARIABLE SPY-LIVE n
-\ 1 while a realloc of no block, which makes one, is under way; else 0.
-TYPED-VARIABLE SPY-GROW n
-
-: PRE-ALLOC ( n n -- n ) nip ;
-
-: POST-ALLOC ( n n -- n )
-   {: this:n p:n :}
-   p 0<> if 1 SPY-LIVE +! then
-   p ;
-
-: PRE-FREE ( n n n -- n )
-   {: this:n p:n spied:n :}
-   p 0<> spied 0<> and if -1 SPY-LIVE +! then
-   p ;
-
-: POST-FREE ( n n -- ) 2drop ;
-
-\ A realloc of no block makes one, one to 0 bytes frees its block, any
-\ other moves its block.
-: PRE-REALLOC ( n n n ^u8 n -- n )
-   {: this:n p:n size:n new:^ spied:n :}
-   p new CELL-VIEW !
-   p 0= if 1 else 0 then SPY-GROW !
-   p 0<> size 0= and spied 0<> and if -1 SPY-LIVE +! then
-   size ;
-
-: POST-REALLOC ( n n n -- n )
-   {: this:n p:n spied:n :}
-   p 0<> if SPY-GROW @ SPY-LIVE +! then
-   p ;
-
-\ PreGetSize, PostGetSize and PreDidAlloc answer their argument unchanged.
-: PASS-FIRST ( n n n -- n ) drop nip ;
-
-: POST-DID-ALLOC ( n n n n -- n )
-   {: this:n p:n spied:n actual:n :}
-   actual ;
-
-: MINIMIZE ( n -- ) drop ;
-
-CALLBACK: ON-PRE-ALLOC ( n n -- n ) 0 FALLBACK ;CALLBACK
-CALLBACK: ON-POST-ALLOC ( n n -- n ) 0 FALLBACK ;CALLBACK
-CALLBACK: ON-PRE-FREE ( n n i32 -- n ) 0 FALLBACK ;CALLBACK
-CALLBACK: ON-POST-FREE ( n i32 -- ) ;CALLBACK
-CALLBACK: ON-PRE-REALLOC ( n n n ^u8 i32 -- n ) 0 FALLBACK ;CALLBACK
-CALLBACK: ON-POST-REALLOC ( n n i32 -- n ) 0 FALLBACK ;CALLBACK
-CALLBACK: ON-PRE-GET-SIZE ( n n i32 -- n ) 0 FALLBACK ;CALLBACK
-CALLBACK: ON-POST-GET-SIZE ( n n i32 -- n ) 0 FALLBACK ;CALLBACK
-CALLBACK: ON-PRE-DID-ALLOC ( n n i32 -- n ) 0 FALLBACK ;CALLBACK
-CALLBACK: ON-POST-DID-ALLOC ( n n i32 i32 -- i32 ) 0 FALLBACK ;CALLBACK
-CALLBACK: ON-PRE-MINIMIZE ( n -- ) ;CALLBACK
-CALLBACK: ON-POST-MINIMIZE ( n -- ) ;CALLBACK
-
-' PRE-ALLOC ON-PRE-ALLOC-BODY !
-' POST-ALLOC ON-POST-ALLOC-BODY !
-' PRE-FREE ON-PRE-FREE-BODY !
-' POST-FREE ON-POST-FREE-BODY !
-' PRE-REALLOC ON-PRE-REALLOC-BODY !
-' POST-REALLOC ON-POST-REALLOC-BODY !
-' PASS-FIRST ON-PRE-GET-SIZE-BODY !
-' PASS-FIRST ON-POST-GET-SIZE-BODY !
-' PASS-FIRST ON-PRE-DID-ALLOC-BODY !
-' POST-DID-ALLOC ON-POST-DID-ALLOC-BODY !
-' MINIMIZE ON-PRE-MINIMIZE-BODY !
-' MINIMIZE ON-POST-MINIMIZE-BODY !
-
-\ IMallocSpy's vtable: IUnknown's three entries, then its twelve.
-create SPY-VTBL 15 cells allot
-
-: SPY-ENTRY ( FFI-CB:callback n -- )
-   {: cb k:n :}
-   cb TASK:CALLER-CONTEXT FFI-CB:ENTRY  SPY-VTBL k cells + ! ;
-
-\ Registers a spy counting SPY-LIVE from 0, with the BSTR cache off, so each
-\ BSTR is a block of its own, made and freed through the spy.
+\ Registers the task allocator's spy, counting COM-BIND-SPY:LIVE from 0.
 : SPY-ON ( ^ARENA:arena -- )
-   {: a:^ :}
-   SPY-VTBL BYTE-VIEW COM:UNKNOWN-ENTRIES
-   ON-PRE-ALLOC 3 SPY-ENTRY
-   ON-POST-ALLOC 4 SPY-ENTRY
-   ON-PRE-FREE 5 SPY-ENTRY
-   ON-POST-FREE 6 SPY-ENTRY
-   ON-PRE-REALLOC 7 SPY-ENTRY
-   ON-POST-REALLOC 8 SPY-ENTRY
-   ON-PRE-GET-SIZE 9 SPY-ENTRY
-   ON-POST-GET-SIZE 10 SPY-ENTRY
-   ON-PRE-DID-ALLOC 11 SPY-ENTRY
-   ON-POST-DID-ALLOC 12 SPY-ENTRY
-   ON-PRE-MINIMIZE 13 SPY-ENTRY
-   ON-POST-MINIMIZE 14 SPY-ENTRY
-   0 SPY-LIVE !
-   NO-BSTR-CACHE
-   a SPY-VTBL BYTE-VIEW MALLOC-SPY-IID 1 COM:OBJECT {: spy:COM:unknown :}
    s" CoRegisterMallocSpy registers the spy" T-LABEL
-   spy UNKNOWN>N REGISTER-SPY 0 T= ;
+   COM-BIND-SPY:REGISTER 0 T= ;
 
-\ CoRevokeMallocSpy answers E_ACCESSDENIED while a block made under the spy
-\ is live.
 : SPY-OFF ( -- )
    s" no block made while the spy was registered is left live" T-LABEL
-   SPY-LIVE @ 0 T=
+   COM-BIND-SPY:LIVE @ 0 T=
    s" CoRevokeMallocSpy revokes the spy" T-LABEL
-   REVOKE-SPY 0 T= ;
+   COM-BIND-SPY:REVOKE 0 T= ;
 
 : PROBES ( ^ARENA:arena n -- ^VEC:vector<probe-record> )
    swap ARENA:ALLOCATOR swap [type] probe-record VEC:NEW-N ;
@@ -806,7 +705,7 @@ create SPY-VTBL 15 cells allot
    s" >RECORDS makes an array of VT_RECORD" T-LABEL
    arr COM:ARRAY-TYPE COM:VT-RECORD T=
    s" the spy counts the array's BSTRs live" T-LABEL
-   SPY-LIVE @ start 4 + >= TTRUE
+   COM-BIND-SPY:LIVE @ start 4 + >= TTRUE
    a arr o READ-PROBES MATCH nullable
       none OF s" RECORDS> of a non-null array answers some" T-LABEL T-FAIL ENDOF
       some OF a swap u SAME-PROBES ENDOF
@@ -814,10 +713,10 @@ create SPY-VTBL 15 cells allot
 
 : TEST-ROUND-TRIP ( ^ARENA:arena COM:unknown COM:unknown ^probe-layout -- )
    {: a:^ ri:COM:unknown u:COM:unknown o:^ :}
-   SPY-LIVE @ {: start:n :}
+   COM-BIND-SPY:LIVE @ {: start:n :}
    ri u o start [: ROUND-TRIP ;] ARENA:WITH
    s" the live blocks are back at their start once the arena is released" T-LABEL
-   SPY-LIVE @ start T= ;
+   COM-BIND-SPY:LIVE @ start T= ;
 
 \ A null BSTR field reads none, an empty one some empty text;
 \ FREE-STR-FIELD frees the one BSTR and leaves the field null.
@@ -835,18 +734,18 @@ create SPY-VTBL 15 cells allot
       none OF T-FAIL ENDOF
       some OF s" " T$= ENDOF
    ;MATCH
-   SPY-LIVE @ {: before:n :}
+   COM-BIND-SPY:LIVE @ {: before:n :}
    p COM:FREE-STR-FIELD
    s" FREE-STR-FIELD frees one block" T-LABEL
-   SPY-LIVE @ before 1- T=
+   COM-BIND-SPY:LIVE @ before 1- T=
    s" FREE-STR-FIELD leaves the field null" T-LABEL
    p LE:U64@ 0 T= ;
 
 : TEST-STR-FIELD ( -- )
-   SPY-LIVE @ {: start:n :}
+   COM-BIND-SPY:LIVE @ {: start:n :}
    [: STR-FIELD ;] ARENA:WITH
    s" the live blocks are back at their start once the arena is released" T-LABEL
-   SPY-LIVE @ start T= ;
+   COM-BIND-SPY:LIVE @ start T= ;
 
 : TEST-NULL-RECORDS ( ^ARENA:arena ^probe-layout -- )
    {: a:^ o:^ :}
@@ -1295,6 +1194,72 @@ create SPY-VTBL 15 cells allot
    v s"    ;MATCH cr ;" LINE+
    v PROGRAM-END ;
 
+\ The IProbeCell objects' lines: Text, by the object's data, frees the text
+\ it is given and leaves in its place a new BSTR of it and "+" (0), or null
+\ (1), or that new BSTR and fails E_FAIL (2).
+: CELL-OBJECT ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   v s" require src/lib/com-object.f" LINE+
+   v s" require src/lib/com-variant.f" LINE+
+   v s" require src/lib/ffi-callback.f" LINE+
+   v s" require src/lib/task.f" LINE+
+   v s" require src/lib/vector.f" LINE+
+   v s" require tools/com-bind-spy.f" LINE+
+   v s" CAST: UNKNOWN>N ( COM:unknown -- n )" LINE+
+   v s" create CELL-VTBL 8 cells allot" LINE+
+   v s" : PLUS ( ^ARENA:arena ^u8 -- )" LINE+
+   v s"    {: w:^ p:^ :}" LINE+
+   v s"    w ARENA:ALLOCATOR VEC:NEW-BYTES {: t:^ :}" LINE+
+   v s\"    w p COM:FIELD>STR t VEC:APPEND  s\" +\" t VEC:APPEND" LINE+
+   v s"    p COM:FREE-STR-FIELD" LINE+
+   v s"    t VEC:BYTES p COM:STR>FIELD ;" LINE+
+   v s" : TEXT-IMPL ( n ^u8 -- n )" LINE+
+   v s"    {: this:n p:^ :}" LINE+
+   v s"    this COM:OBJECT-DATA @ {: mode:n :}" LINE+
+   v s"    mode 1 = if p COM:FREE-STR-FIELD 0 exit then" LINE+
+   v s"    [: p PLUS ;] ARENA:WITH" LINE+
+   v s"    mode 2 = if $80004005 else 0 then ;" LINE+
+   v s" CALLBACK: ON-TEXT ( n ^u8 -- u32 ) $8000FFFF FALLBACK ;CALLBACK" LINE+
+   v s" ' TEXT-IMPL ON-TEXT-BODY !" LINE+
+   v s" : CELL-OBJ ( ^ARENA:arena n -- SCRIPTING:probe-cell )" LINE+
+   v s"    {: a:^ mode:n :}" LINE+
+   v s"    a CELL-VTBL BYTE-VIEW SCRIPTING:PROBE-CELL-IID 1 COM:OBJECT {: u:COM:unknown :}" LINE+
+   v s"    mode u UNKNOWN>N COM:OBJECT-DATA !" LINE+
+   v s"    a u SCRIPTING:>PROBE-CELL ;" LINE+ ;
+
+\ A program that prints, after the spy's registration's HRESULT, what the
+\ Text word of the file at `out` answers for "in" on each IProbeCell object,
+\ called in an arena of its own, and the spy's live blocks against their
+\ start once that arena is released; then the spy's revocation's HRESULT.
+: CELL-CALLER$ ( ^ARENA:arena str -- str )
+   PROGRAM {: v:^ :}
+   v CELL-OBJECT
+   v s" : SHOW ( option<str> -- )" LINE+
+   v s"    MATCH option" LINE+
+   v s\"       none OF s\" none\" type ENDOF" LINE+
+   v s\"       some OF s\" some \" type type ENDOF" LINE+
+   v s"    ;MATCH ;" LINE+
+   v s" : TEXT ( ^ARENA:arena n -- )" LINE+
+   v s"    {: a:^ mode:n :}" LINE+
+   v s"    a mode CELL-OBJ {: c:SCRIPTING:probe-cell :}" LINE+
+   v s\"    [: a c s\" in\" SCRIPTING:PROBE-CELL-TEXT SHOW ;] catch {: code:n :}" LINE+
+   v s"    code 0= if exit then" LINE+
+   v s\"    code COM:E-COM = if s\" E-COM \" else s\" no E-COM \" then type" LINE+
+   v s"    COM:FAILURE drop 8 FMT:HEX-WIDTH$ type ;" LINE+
+   v s" : COUNTED ( n -- )" LINE+
+   v s"    {: mode:n :}" LINE+
+   v s"    COM-BIND-SPY:LIVE @ {: start:n :}" LINE+
+   v s"    [: mode TEXT ;] ARENA:WITH" LINE+
+   v s\"    s\" , live \" type COM-BIND-SPY:LIVE @ start - FMT:INT$ type s\" ; \" type ;" LINE+
+   v s" : CALL-MEMBER ( ^ARENA:arena -- )" LINE+
+   v s"    {: a:^ :}" LINE+
+   v s"    CELL-VTBL BYTE-VIEW COM:UNKNOWN-ENTRIES" LINE+
+   v s"    ON-TEXT TASK:CALLER-CONTEXT FFI-CB:ENTRY CELL-VTBL 7 cells + !" LINE+
+   v s\"    s\" spy \" type a COM-BIND-SPY:REGISTER FMT:INT$ type s\" ; \" type" LINE+
+   v s"    0 COUNTED 1 COUNTED 2 COUNTED" LINE+
+   v s\"    s\" revoke \" type COM-BIND-SPY:REVOKE FMT:INT$ type cr ;" LINE+
+   v PROGRAM-END ;
+
 \ Binds the manifest's text from the library to `out`, stripping I, and
 \ checks the file holds `sig`.
 : BOUND ( CMD:command ^ARENA:arena str str str str -- CMD:command )
@@ -1305,14 +1270,20 @@ create SPY-VTBL 15 cells allot
    a out FILE$ sig STR:CONTAINS? TTRUE
    manifest FS:REMOVE-FILE ;
 
-\ Loads the program text from the tree's root and checks it prints `want`;
-\ then removes it and the file at `out` it includes.
+\ Loads the program text from the tree's root and checks it prints `want`,
+\ showing what it printed beside `want` when it does not; then removes it
+\ and the file at `out` it includes.
 : PRINTS ( CMD:command ^ARENA:arena str str str -- CMD:command )
    {: a:^ out:str text:str want:str :}
    a s" com-bind-call.f" TMP-PATH {: prog:str :}
    prog text FS:WRITE-ALL
    prog LOAD-RUN {: rc:n :}
-   CMD:OUT$ want STR:CONTAINS? TTRUE
+   CMD:OUT$ want STR:CONTAINS? {: printed:bool :}
+   printed TTRUE
+   printed 0= if
+      s" expected: " type want type cr
+      s" printed:  " type CMD:OUT$ type cr
+   then
    rc 0 T=
    rc 0<> if CMD:ERR$ type cr then
    out FS:EXISTS? if out FS:REMOVE-FILE then
@@ -1387,6 +1358,23 @@ create SPY-VTBL 15 cells allot
    s" the BuildPath word with --bstr-option answers some text" T-LABEL
    a out  a out OPTION-CALLER$  s" answers some a\b" PRINTS ;
 
+\ IProbeCell.Text's [in, out] BSTR*, bound with --bstr-option, called on
+\ objects whose Text replaces the text, nulls it, and replaces it and fails.
+: TEST-CELL-TEXT ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   a s" com-bind-case.members" TMP-PATH {: manifest:str :}
+   a s" com-bind-case.f" TMP-PATH {: out:str :}
+   manifest s\" IProbeCell.Text\n" FS:WRITE-ALL
+   a PROBE-PATH manifest s" I" out OPTION-RUN
+   s" the tool binds an [in, out] BSTR with --bstr-option" T-LABEL 0 T=
+   manifest FS:REMOVE-FILE
+   s" with --bstr-option an [in, out] BSTR is taken as str, answered as option<str>" T-LABEL
+   a out FILE$
+   s" PROBE-CELL-TEXT ( ^ARENA:arena probe-cell str -- option<str> )" STR:CONTAINS? TTRUE
+   s" Text answers some for a replaced BSTR, none for a null one, E-COM for E_FAIL; each BSTR is freed" T-LABEL
+   a out  a out CELL-CALLER$
+   s" spy 0; some in+, live 0; none, live 0; E-COM 80004005, live 0; revoke 0" PRINTS ;
+
 \ IWebBrowser2.ExecWB's last parameter is an [in, out, optional] VARIANT*.
 : TEST-IN-OUT ( CMD:command ^ARENA:arena -- CMD:command )
    {: a:^ :}
@@ -1397,11 +1385,11 @@ create SPY-VTBL 15 cells allot
    a TEST-CALL
    a TEST-WRITTEN
    a TEST-BY-REF
-   s" an [in, out] BSTR is rejected" T-LABEL
-   a a PROBE-PATH s\" IProbeCell.Text\n" s" I" 65
-   s" :1: `IProbeCell.Text` has a parameter of a type no binding maps" REJECTS
-   s" the rejection notes the parameter as in, out" T-LABEL
-   CMD:ERR$ s" , in, out" STR:CONTAINS? TTRUE ;
+   s" an [in, out] BSTR is taken as str and answered from its cell, and the file loads" T-LABEL
+   a a PROBE-PATH s\" IProbeCell.Text\n" s" I"
+   s\" : PROBE-CELL-TEXT ( ^ARENA:arena probe-cell str -- str )\n   {: a:^ obj:probe-cell p1:str :}\n   a p1 BSTR-CELL {: c1:^ :}\n   a obj PROBE-CELL>UNKNOWN 56 1 COM:METHOD\n   c1 FFI:>CELL COM:PASS\n   PROBE-CELL-IID COM:DONE-OF\n   a c1 COM:FIELD>STR ;\n"
+   WRITES
+   a TEST-CELL-TEXT ;
 
 \ IFileSystem stripped of IFile is the type `system`, and FileAttribute's
 \ System the constant SYSTEM.

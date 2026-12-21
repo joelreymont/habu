@@ -34,7 +34,11 @@
 \ [retval] BSTR is answered as str, a null BSTR as the empty text; given
 \ --bstr-option, as option<str> (COM:BSTR>?), none for a null BSTR as .NET
 \ reads a null string, and the file requires src/lib/adt/option.f. A BSTR
-\ in-parameter is str either way. A member
+\ in-parameter is str either way. An [in, out] pointer to a BSTR is taken as
+\ str and answered as an [out] BSTR is: a new BSTR of the text crosses in a
+\ cell, and the word answers a copy of the text of the BSTR the member left
+\ there; the cell frees that BSTR, kept, replaced or null, when the arena is
+\ released, whether or not the call failed. A member
 \ whose signature holds a type no binding maps is rejected, and no file is
 \ written. Given --cast WORD FILE, each cast calls WORD in place of QUERY,
 \ with QUERY's arguments and then the interface's name in the library,
@@ -115,6 +119,7 @@ private
 32768 constant USE-ARRAY-AT
 65536 constant USE-OUT-CELL
 131072 constant USE-COPY
+262144 constant USE-BSTR-CELL
 
 \ The options given, a bit each.
 1 constant GIVEN-TYPELIB
@@ -359,7 +364,7 @@ TYPED-VARIABLE JOB ^job
    ;MATCH ;
 
 : MAPPED-HELP ( -- )
-   s" the bindings map BSTR, the integer types, ERROR, BOOL, R8, R4, enums, interfaces, VARIANT and SAFEARRAY, and by reference, [in] or [in, out], only those but BSTR, interfaces and SAFEARRAY; drop the member from the manifest"
+   s" the bindings map BSTR, the integer types, ERROR, BOOL, R8, R4, enums, interfaces, VARIANT and SAFEARRAY, and by reference, [in] or [in, out], only those but BSTR, interfaces and SAFEARRAY, and [in, out] BSTR; drop the member from the manifest"
    STOP-DATA ;
 
 : DIRECTION ( ^COM:param -- n ) COM-PARAM:FLAGS @ FLAG-IN FLAG-OUT or and ;
@@ -835,14 +840,21 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    {: c:n :}
    c C-INT = c C-ENUM = or c C-BOOL = or c C-R8 = or c C-R4 = or ;
 
-\ An [in, out] pointer to a number, which crosses in a cell the member
-\ reads and writes.
+\ An [in, out] pointer to a number or a BSTR, which crosses in a cell the
+\ member reads and writes.
 : CELLED? ( ^COM:param -- bool )
    {: p:^ :}
    p IN-OUT? 0= if false exit then
    p COM-PARAM:DESC @ UNALIASED {: d:^ :}
    d POINTER? 0= if false exit then
-   d INNER-TYPE CLASS CELL-CLASS? ;
+   d INNER-TYPE CLASS {: c:n :}
+   c CELL-CLASS? c C-STR = or ;
+
+\ An [in, out] pointer to a BSTR, whose cell owns the BSTR it holds.
+: BSTR-CELLED? ( ^COM:param -- bool )
+   {: p:^ :}
+   p CELLED? 0= if false exit then
+   p COM-PARAM:DESC @ UNALIASED INNER-TYPE CLASS C-STR = ;
 
 \ A pointer taken crosses as CELLED?, as the caller's VARIANT, updated in
 \ place, or, [in] only, as the caller's bytes or an interface.
@@ -869,7 +881,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    p OUT? if p COM-PARAM:DESC @ OUT-CLASS exit then
    p IN-CLASS ;
 
-\ An out-parameter, or an [in, out] number, which is also taken.
+\ An out-parameter, or an [in, out] number or BSTR, which is also taken.
 : ANSWERED? ( ^COM:param -- bool ) dup OUT? swap CELLED? or ;
 
 \ The type a value crosses as: the parameter's own, or an answered
@@ -971,6 +983,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 : NOTE-USES ( ^COM:param n -- )
    {: p:^ c:n :}
    p ANSWERED? if
+      p BSTR-CELLED? if USE-BSTR-CELL USE exit then
       c C-STR = c CELL-CLASS? or if USE-OUT-CELL USE then
       p c READER USE
       exit
@@ -1282,6 +1295,18 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s"    v BYTE-VIEW c 24 BYTE-COPY" +LINE
    s"    c FFI:>CELL ;" +LINE ;
 
+: +BSTR-CELL ( -- )
+   USE-BSTR-CELL USES? 0= if exit then
+   s" " +LINE
+   s" \ A cell holding a new BSTR of the text, for an [in, out] BSTR; it frees" +LINE
+   s" \ whatever BSTR the member left in it when the arena is released." +LINE
+   s" : BSTR-CELL ( ^ARENA:arena str -- ^u8 )" +LINE
+   s"    {: a:^ s:str :}" +LINE
+   s"    a 1 cells [: COM:FREE-STR-FIELD ;] ARENA:ALLOC-DISPOSE drop {: c:^ :}" +LINE
+   s"    0 c LE:U64!" +LINE
+   s"    s c COM:STR>FIELD" +LINE
+   s"    c ;" +LINE ;
+
 \ The constant name no definition can take, and why.
 : UNDEFINABLE ( str -- )
    {: s:str :}
@@ -1343,13 +1368,13 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 
 : +LOCAL ( n -- ) s" p" +$ 1+ +N ;
 
-\ The type a value of the class crosses as; an answered BSTR's is
-\ option<str> given --bstr-option.
-: +TOKEN ( ^COM:param n -- )
-   {: p:^ c:n :}
+\ The type a value of the class crosses as, answered when `out` is true; an
+\ answered BSTR's is option<str> given --bstr-option, a taken one's str.
+: +TOKEN ( ^COM:param n bool -- )
+   {: p:^ c:n out:bool :}
    c case
       C-STR of
-         p ANSWERED? GIVEN-BSTR-OPTION GIVEN? and
+         out GIVEN-BSTR-OPTION GIVEN? and
          if s" option<str>" else s" str" then +$
       endof
       C-INT of s" n" +$ endof
@@ -1365,13 +1390,15 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       C-ARRAY of s" COM:array" +$ endof
    endcase ;
 
-: PARAM-TOKEN ( ^COM:param -- ) dup PARAM-CLASS +TOKEN ;
+: PARAM-TOKEN ( ^COM:param bool -- )
+   {: p:^ out:bool :}
+   p p PARAM-CLASS out +TOKEN ;
 
 : +INS ( ^bind -- )
    {: b:^ :}
    b PARAM-COUNT 0 ?do
       b i PARAM {: p:^ :}
-      p OUT? 0= if s"  " +$ p PARAM-TOKEN then
+      p OUT? 0= if s"  " +$ p false PARAM-TOKEN then
    loop ;
 
 \ The [retval]'s type when `ret` is true, else the other answered
@@ -1381,7 +1408,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    b PARAM-COUNT 0 ?do
       b i PARAM {: p:^ :}
       p ANSWERED?  p RETVAL? bool>n ret bool>n = and if
-         s"  " +$ p PARAM-TOKEN
+         s"  " +$ p true PARAM-TOKEN
       then
    loop ;
 
@@ -1410,7 +1437,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       p OUT? 0= if
          s"  " +$ i +LOCAL s" :" +$
          p PARAM-CLASS {: c:n :}
-         c C-VARIANT = c C-VARIANT-REF = or if s" ^" +$ else p c +TOKEN then
+         c C-VARIANT = c C-VARIANT-REF = or if s" ^" +$ else p c false +TOKEN then
       then
    loop
    s"  :}" +$ ;
@@ -1418,9 +1445,13 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 \ The local of an [in, out] number's cell.
 : +CELL-LOCAL ( n -- ) s" c" +$ 1+ +N ;
 
-\ The number parameter i takes, stored in its cell.
+\ The number or text parameter i takes, stored in its cell.
 : +CELL ( ^COM:param n -- )
    {: p:^ i:n :}
+   p BSTR-CELLED? if
+      +IN s" a " +$ i +LOCAL s"  BSTR-CELL {: " +$ i +CELL-LOCAL s" :^ :}" +$
+      exit
+   then
    +IN s" a OUT-CELL {: " +$ i +CELL-LOCAL s" :^ :} " +$ i +LOCAL
    p PARAM-CLASS case
       C-BOOL of s"  bool>n" endof
@@ -1491,6 +1522,11 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 : +ANSWER ( ^COM:param n -- )
    {: p:^ i:n :}
    +IN
+   p BSTR-CELLED? if
+      s" a " +$ i +CELL-LOCAL
+      GIVEN-BSTR-OPTION GIVEN? if s"  COM:FIELD>STR?" else s"  COM:FIELD>STR" then +$
+      exit
+   then
    p PARAM-CLASS {: c:n :}
    c C-STR = if s" a " +$ then
    p CELLED? if i +CELL-LOCAL else i +LOCAL then
@@ -1541,7 +1577,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    JOB @ JOB-USES @ 0= if exit then
    s" private" +LINE
    USE-ARRAY-AT 2 * 1- USES? if s" " +LINE +LINES then
-   +OUT-CELL +COPY
+   +OUT-CELL +COPY +BSTR-CELL
    s" " +LINE ;
 
 : +BODY ( -- )
