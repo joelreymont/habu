@@ -16,9 +16,9 @@
 \ them, so it is a type fault and a surplus a depth fault; one over an open input (a
 \ quotation's or an unsigned definition's) prints its found row over the cells
 \ it would take, so it is a type fault too, while one over a row the signature
-\ declares is a missing value. The tokens after a rejection check in time
+\ declares is a missing value. The tokens after a rejection check in work
 \ linear in their count, and a body over a quotation type that holds another
-\ twice at each of n levels with under 6 times the work at four times the
+\ twice at each of n levels with under 4 times the work at four times the
 \ levels (16 against 64), and under 5 times where a call or run takes its
 \ last two copies (64 against 256); an unsigned body over 14 such levels checks
 \ with under 8 times the work of 12; such a type joined with one apart only in
@@ -48,9 +48,6 @@ require src/lib/test/ending.f
 require src/lib/test/rejection-text.f
 require tools/gate-json-assert-core.f
 require src/lib/time.f
-require src/lib/time-cpu.f
-HB-TARGET-LINUX? [if] require src/lib/arena.f [then]
-HB-TARGET-LINUX? [if] require src/lib/perf.f [then]
 require src/lib/process.f
 require src/habu/verify-source.f
 
@@ -149,30 +146,12 @@ TYPED-VARIABLE SRC-U len
    SRC-RESET  s" SN-STRAY ( bool -- ) IF 1 THEN" S+  s"  1 drop" k S+N ;
 
 
-\ Thread CPU nanoseconds; on Windows wall nanoseconds, because its thread CPU
-\ clock moves in 15.625 ms ticks, coarser than a check of 1000 pairs.
-HB-TARGET-WINDOWS? [if] : STRAY-CLOCK ( -- n ) TIME:MONO-NS ; [then]
-HB-TARGET-WINDOWS? 0= [if] : STRAY-CLOCK ( -- n ) TIME:THREAD-CPU-NS ; [then]
-
-\ STRAY-CLOCK's span of q.
-: CLOCKED ( [ -- ] -- n ) {: q :}
-   STRAY-CLOCK q execute STRAY-CLOCK swap - ;
-
-\ The work q does once it has run: the user-mode instructions this thread retires
-\ where the host has an accessible CPU PMU, else CLOCKED. A first run pays one-time
-\ work whose size depends on what ran before it, so its ratio would pass or fail
-\ by test order. A busy host can stretch that past a bound by running the thread
-\ on a slower core or faulting its pages in.
-HB-TARGET-LINUX? [if]
+\ The work q does once it has run: the checker's resolution steps (CHECK:RES-STEPS),
+\ which count every term its walks reach, so a case passes or fails the same on every
+\ host. A first run pays one-time work whose size depends on what ran before it, so
+\ its ratio would pass or fail by test order.
 : WORK ( [ -- ] -- n ) {: q :}
-   q execute
-   [: [: q PERF:INSTRUCTIONS ;] ARENA:WITH ;] catch {: code:n :}
-   code PERF:E-DENIED = code PERF:E-PMU = or if drop q CLOCKED exit then
-   code 0<> if drop code throw then ;
-[then]
-HB-TARGET-LINUX? 0= [if]
-: WORK ( [ -- ] -- n ) {: q :}   q execute  q CLOCKED ;
-[then]
+   q execute  CHECK:RES-STEPS {: start:n :}  q execute  CHECK:RES-STEPS start - ;
 
 \ WORK of one quiet check of k pairs, which rejects.
 : STRAY-WORK ( n -- n )
@@ -524,61 +503,65 @@ defer SN-RL64 ( -- [
    SRC-RESET  s" SN-IFZ ( n bool -- n ) IF dup SN-SNZ THEN" S+
    S\" \"code\":\"E-MISMATCH\"" S\" \"token\":\"THEN\""
    S\" \"message\":\"the if arm changes the stack's depth\"" VERDICT-REJECTED PACKET-HAS
-   s" the tokens after a rejection check in time linear in their count" T-LABEL
-   \ Eight times the tokens takes about 8 times the work when each token's
-   \ cost is bounded, and up to 64 when it grows with the tokens before it.
+   s" the tokens after a rejection check in work linear in their count" T-LABEL
+   \ Each token resolves a bounded number of terms, so eight times the tokens take 8 times the
+   \ work; a token that resolves every variable before it takes about 62 times.
    1000 STRAY-WORK {: small:n :}   8000 STRAY-WORK {: big:n :}
    big  small 24 *  < TTRUE
    s" a definition of 8000 literals then drops checks within 6 times one of 2000" T-LABEL
-   \ Linear work grows about 4 times at four times the width; work that grows with
-   \ the cells or tokens before each step grows about 16 times.
+   \ Each literal and drop resolves the cells it touches: 4 times at four times the width. A step
+   \ that walks the whole stack grows about 16 times.
    2000 WIDTH-WORK {: narrow:n :}   8000 WIDTH-WORK {: wide:n :}
    wide  narrow 6 *  < TTRUE
    s" a body that copies and drops an open value 320 times checks within 6 times 80" T-LABEL
-   \ Each copy and drop taints the value; a scan that judges every taint after each
-   \ token grows with the taints' square, past 6 times.
+   \ Each copy and drop taints the value, and the scan judges each taint once: 4 times. A scan
+   \ that judges every taint after each token grows with the taints' square, 13 times.
    80 TAINTS-WORK {: few:n :}   320 TAINTS-WORK {: many:n :}
    many  few 6 *  < TTRUE
    s" a literal, +, a call, dup drop and >r r> cost under 512 cells within 3 times under 16" T-LABEL
-   \ A step's cost bounded by the cells it touches stays near 1 time at 32 times
-   \ the depth; a step that walks the whole stack grows toward 32.
+   \ A step resolves only the cells it touches, so 32 times the depth adds none of the
+   \ repeats' work; a step that walks the whole stack grows 8 times here, toward 32.
    16 1000 REPEATS-WORK {: shallow:n :}   512 1000 REPEATS-WORK {: deep:n :}
    deep  shallow 3 *  < TTRUE
-   s" a body over a quotation type twice at each level checks 64 levels within 6 times 16" T-LABEL
-   \ Linear work grows about 4 times at four times the levels, as a call or run pairs
-   \ copies of one source without making the pair; 6 fails work that grows with their square.
+   s" a body over a quotation type twice at each level checks 64 levels within 4 times 16" T-LABEL
+   \ A call or run pairs copies of one source without making the pair, under 3 times at four
+   \ times the levels; an occurs walk at each bind grows past 6.
    16 TWINS-WORK {: few:n :}   64 TWINS-WORK {: many:n :}
-   many  few 6 *  < TTRUE
+   many  few 4 *  < TTRUE
    s" an unsigned body over a quotation type twice at each level checks 14 levels within 8 times 12" T-LABEL
-   \ A walk that renders each copy of a shared quotation again grows about 14 times; copying each
-   \ occurrence, as the record build and the check do, grows about 4.
+   \ The record build and the check copy each occurrence: 4 times. A walk that renders each copy
+   \ of a shared quotation again grows about 14 times.
    12 UNSIGNED-TWINS-WORK {: few:n :}   14 UNSIGNED-TWINS-WORK {: many:n :}
    many  few 8 *  < TTRUE
    s" a call or run of a chain's last two copies checks 256 levels within 5 times 64" T-LABEL
-   \ An occurs check that walks the whole type built so far at each bind grows a call's and a run's
-   \ work with the levels' square, past 5 times; the rest of the work stays under 4 times.
+   \ A bind skips the occurs walk where the type holds no variable as new as the bound one, so a
+   \ call and a run take under 4 times; a walk at each bind grows with the levels' square, past 10.
    s"  dup SIGNATURE-NESTING:SN-TW SIGNATURE-NESTING:SN-TK2" CHAIN-LINEAR? TTRUE
    s"  dup dup SIGNATURE-NESTING:SN-TW SIGNATURE-NESTING:SN-RUN2" CHAIN-LINEAR? TTRUE
    s" a store over a type holding one type twice at each level checks 20 levels within 4 times 8" T-LABEL
-   \ A walk of the stored type that passes a shared part again doubles its work at each level.
+   \ Answers kept on the type's structure key make each level cost the same: 2 times at 2.5 times
+   \ the levels. A walk that passes a shared part again doubles its work at each level.
    8 SPREAD-WORK {: few:n :}   20 SPREAD-WORK {: many:n :}
    many  few 4 *  < TTRUE
    s" a store over a type holding one type twice at each level checks 320 levels within 5 times 80" T-LABEL
-   \ A scope, spread or stored walk of the whole term at each level grows with the levels' square;
-   \ answers kept on the type's structure key grow about 4 times.
+   \ Answers kept on the type's structure key grow about 4 times. A scope, spread or stored walk
+   \ of the whole term at each level, or an occurs walk at each bind, grows with the levels' square.
    80 SPREAD-WORK {: few:n :}   320 SPREAD-WORK {: many:n :}
    many  few 5 *  < TTRUE
    s" a store over a type holding the input's type variable at each level checks 320 levels within 5 times 80" T-LABEL
    \ An open type has no structure key: answers kept on it pass to the var a call renames its own
-   \ to, so the work grows about 4 times, not with the square.
+   \ to, so the work grows about 4 times; an occurs walk at each bind, or a taint scan of every
+   \ entry, grows with the square, 10 times.
    80 VAR-SPREAD-WORK {: few:n :}   320 VAR-SPREAD-WORK {: many:n :}
    many  few 5 *  < TTRUE
    s" a quotation literal over a quotation type twice at each level checks 16 levels within 4 times 8" T-LABEL
-   \ A walk of the literal's type that opens each copy it passes doubles its work at each level.
+   \ A walk passes each shared term once: under 2 times at twice the levels. One that opens each
+   \ copy it passes doubles its work at each level.
    8 HELD-WORK {: few:n :}   16 HELD-WORK {: many:n :}
    many  few 4 *  < TTRUE
    s" a root check over a type holding one 64 levels deep at 256 places adds under a tenth" T-LABEL
-   \ A root walk that passes the shared deep type again pays its 64 levels at each place.
+   \ A root walk keeps the record of each shared term, so the view adds about 1%; one that passes
+   \ the shared deep type again pays its 64 levels at each place, 13%.
    ROOT-ADDS-LITTLE? TTRUE
    s" a quotation type twice at each level joined with one apart only in an integer width checks" T-LABEL
    s"  SIGNATURE-NESTING:SN-O8" s"  SIGNATURE-NESTING:SN-OC" WIDTH-TWINS-CHECK

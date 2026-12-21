@@ -3347,8 +3347,19 @@ PTX-BARRIER-DEFAULT
       nip RES-TRUE
    THEN ;
 
+\ Resolution steps: one for each term T-RES or R-RES is asked to resolve and one for each
+\ link their walks pass. Every walk of a type, a row or a stack cell resolves each term
+\ it reaches, so the count is the work of the checker's walks, the same on every host.
+SCRATCH{
+variable RES-N
+}SCRATCH
+public
+\ The resolution steps this process's checks have taken.
+: RES-STEPS ( -- n ) RES-N @ ;
+private
+
 : T-RES-WALK ( n -- n )
-   BEGIN dup TAG T-PLACE = IF PLACE-READ RES-TRUE ELSE TV-NEXT? THEN WHILE REPEAT ;
+   BEGIN 1 RES-N +!  dup TAG T-PLACE = IF PLACE-READ RES-TRUE ELSE TV-NEXT? THEN WHILE REPEAT ;
 
 : T-BOUND-VAR? ( n -- bool ) {: v:n :}
    v ISVAR 0= IF RES-FALSE EXIT THEN
@@ -3410,6 +3421,7 @@ PTX-BARRIER-DEFAULT
 \ Most type var chains have at most one link, so only a longer one pays for
 \ the walk; a var is tested first: any other term pays the same two tests.
 : T-RES ( n -- n )
+   1 RES-N +!
    dup TAG T-VAR = IF
       dup PAY TV-LINK dup 0= IF drop EXIT THEN
       1- dup TAG T-VAR = IF
@@ -3426,7 +3438,7 @@ PTX-BARRIER-DEFAULT
 
 
 : R-RES-WALK ( n -- n )
-   BEGIN dup TAG R-PLACE = IF PLACE-READ RES-TRUE ELSE RV-NEXT? THEN WHILE REPEAT ;
+   BEGIN 1 RES-N +!  dup TAG R-PLACE = IF PLACE-READ RES-TRUE ELSE RV-NEXT? THEN WHILE REPEAT ;
 
 : R-BOUND-VAR? ( n -- bool ) {: v:n :}
    v ISROW 0= IF RES-FALSE EXIT THEN
@@ -3452,6 +3464,7 @@ PTX-BARRIER-DEFAULT
 \ Most chains have at most one link, so only a longer one pays for the walk; a var
 \ is tested first: any other term pays the same two tests.
 : R-RES ( n -- n )
+   1 RES-N +!
    dup TAG S-ROW = IF
       dup PAY RV-LINK dup 0= IF drop EXIT THEN
       1- dup TAG S-ROW = IF
