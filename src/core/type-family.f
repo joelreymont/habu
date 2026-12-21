@@ -10,9 +10,9 @@
 \ i's size and 2*i+1 its alignment, and argument cells from the TFW frame at
 \ the same indices: a family that is no product takes its width in cells.
 
-\ TFAM's words are private except its error codes; an engine package takes one
-\ with `EXPORT TFAM:NAME`. The inner packages this file opens (TYPE-NAME,
-\ TYPE-FIELD, SCHEMA-REG) are top-level packages, not
+\ TFAM's words are private except its error codes and FIELD-NAME-BAD?; an
+\ engine package takes one with `EXPORT TFAM:NAME`. The inner packages this
+\ file opens (TYPE-NAME, TYPE-FIELD, SCHEMA-REG) are top-level packages, not
 \ parts of TFAM, since a `package` inside an open one opens a part of it: each
 \ inner block closes TFAM, reopens it after, and EXPORTs what it calls.
 package TFAM
@@ -2425,12 +2425,11 @@ seal-package
 ;package
 
 package TFAM
-private
+public
 
-\ A field tail may not spell a declaration word (TF-GRAMMAR-KEYWORD?) or a
-\ generated-operation name, on every path that registers a field record: the
-\ STRUCTURE and ENUM front ends, through PF-ADD.
-: PF-RESERVED? ( str -- bool ) {: s:str :}
+\ Whether no field may be named s, in any case: a declaration word
+\ (TF-GRAMMAR-KEYWORD?) or a generated operation's name, as PF-ADD rejects.
+: FIELD-NAME-BAD? ( str -- bool ) {: s:str :}
    s TF-GRAMMAR-KEYWORD? IF RES-TRUE EXIT THEN
    s s" make" STR:=CI IF RES-TRUE EXIT THEN
    s s" unmake" STR:=CI IF RES-TRUE EXIT THEN
@@ -2440,10 +2439,11 @@ private
    s s" order" STR:=CI IF RES-TRUE EXIT THEN
    s s" encode" STR:=CI IF RES-TRUE EXIT THEN
    s s" decode" STR:=CI ;
+private
 
 : PF-NAME-REQUIRE ( str -- ) {: s:str :}
    s TF-REQUIRE-CANON
-   s PF-RESERVED? IF E-PF-NAME throw THEN ;
+   s FIELD-NAME-BAD? IF E-PF-NAME throw THEN ;
 
 : PF-FAM-LIVE? ( n -- bool ) {: fam:n :} fam 0 >= fam TFAM-N @ < and ;
 

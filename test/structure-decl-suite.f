@@ -601,6 +601,13 @@ s" STRUCTURE sdgfn FIELD make n ;STRUCTURE" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad structure declaration `sdgfn`\n" DECL-DIAG:HAS? TTRUE
 s" make" s" reserved field name" DECL-DIAG:CAUSE? TTRUE
 
+\ TFAM:FIELD-NAME-BAD? answers, in any case, for the names a field may not take.
+s" make" TFAM:FIELD-NAME-BAD? TTRUE
+s" ENCODE" TFAM:FIELD-NAME-BAD? TTRUE
+s" Variant" TFAM:FIELD-NAME-BAD? TTRUE
+s" width" TFAM:FIELD-NAME-BAD? TFALSE
+s" WIDTH" TFAM:FIELD-NAME-BAD? TFALSE
+
 \ a terminator that never arrives anchors on the family.
 DECL-DIAG:PROSE
 s" STRUCTURE sdgnoend FIELD a n" TEST-EVAL:RC 70 T=
