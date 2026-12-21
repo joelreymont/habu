@@ -106,6 +106,7 @@ STRUCTURE conn DERIVE addr
    FIELD live n
    FIELD serial n             \ the request its handles name
    FIELD number n             \ its place among the connections accepted since START
+   FIELD unix bool            \ accepted on the unix socket
    FIELD task ^n
    \ What the task runs, given after-arg, once a handler took the connection.
    FIELD after [ n -- ]
@@ -300,13 +301,15 @@ private
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW rec CONN-NOTES ! ;
 
 
-\ The record of a connection and its number, otherwise zeroed: no span or
-\ vector is made yet.
-: NEW-RECORD ( TCP4:connection n -- ^conn ) {: conn:TCP4:connection number:n :}
+\ The record of a connection, its number and whether it came over the unix
+\ socket, otherwise zeroed: no span or vector is made yet.
+: NEW-RECORD ( TCP4:connection n bool -- ^conn )
+   {: conn:TCP4:connection number:n on-unix:bool :}
    CONNS-NEW {: rec:^conn :}
    conn rec CONN-SERVING !
    1 rec CONN-SERVING-LIVE !
    number rec CONN-NUMBER !
+   on-unix rec CONN-UNIX !
    rec ;
 
 

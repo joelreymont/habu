@@ -21,11 +21,14 @@ require src/lib/string-option.f
 require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/fs-lock.f
 require src/lib/ffi-abi.f
 require src/lib/task.f
 require src/lib/aio.f
 require src/lib/os-socket.f
 require src/lib/net/tcp4.f
+require src/lib/net/unix.f
+require src/os/env-base.f
 require src/lib/net/curl.f
 require src/lib/json.f
 require src/lib/num-types.f
@@ -180,7 +183,8 @@ TYPED-VARIABLE CFG HTTP:config
    {: address:n port:n idle:n :}
    address CFG HTTP-CONFIG:ADDRESS !
    port CFG HTTP-CONFIG:PORT !
-   idle >MS CFG HTTP-CONFIG:IDLE ! ;
+   idle >MS CFG HTTP-CONFIG:IDLE !
+   s" " CFG HTTP-CONFIG:UNIX ! ;
 
 : SERVE-ON ( n n n -- )
    CONFIG! CFG HTTP:START ;
@@ -387,6 +391,15 @@ TYPED-VARIABLE VERSION-SEEN str SCRATCH-ONLY
    JSON:WRITE-OBJECT-START
    s" version" VERSION-SEEN @ JSON:WRITE-FIELD-S
    JSON:WRITE-OBJECT-END ;
+
+
+\ Answers which socket the request came over, unix or tcp.
+: VIA-SOCKET ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   asked HTTP:UNIX? if s" unix" else s" tcp" then {: via:str :}
+   answer 200 HTTP:STATUS!
+   answer
+   [: JSON:WRITE-OBJECT-START s" over" via JSON:WRITE-FIELD-S JSON:WRITE-OBJECT-END ;]
+   HTTP:JSON! ;
 
 
 : ASKED-VERSION ( HTTP:request HTTP:response -- )
@@ -954,6 +967,7 @@ variable CAPPED-TAKEN
    s" GET" s" /api/owned-bytes" [: OWNED-BYTES ;] HTTP:ROUTE
    s" GET" s" /api/bad-headers" [: BAD-HEADERS ;] HTTP:ROUTE
    s" GET" s" /api/version" [: ASKED-VERSION ;] HTTP:ROUTE
+   s" GET" s" /api/over" [: VIA-SOCKET ;] HTTP:ROUTE
    s" POST" s" /api/echo" [: ECHO ;] HTTP:ROUTE
    s" POST" s" /api/chat" [: ECHO ;] HTTP:ROUTE
    s" POST" s" /api/mcp" [: ECHO ;] HTTP:ROUTE
@@ -3832,6 +3846,406 @@ TASK:MIN-STACK TASK:TASK FLOOD-TASK
    T-LABEL-CLEAR ;
 
 
+create SOCK-DIR PATH-CAP allot   variable SOCK-DIR-U
+create SOCK-PATH PATH-CAP allot   variable SOCK-PATH-U
+create LOCK-PATH PATH-CAP allot   variable LOCK-PATH-U
+
+: SOCK$ ( -- str ) SOCK-PATH SOCK-PATH-U @ >str ;
+: LOCK$ ( -- str ) LOCK-PATH LOCK-PATH-U @ >str ;
+
+
+\ HB_SOCK_TMP is short where a gate test's TMPDIR leaves sun_path no room; else
+\ /tmp, since others may write a directory above TMPDIR, which HTTP rejects.
+: SOCK-DIR! ( -- )
+   s" HB_SOCK_TMP" GETENV drop dup STR:LEN 0= if
+      drop s" /tmp" s" habu-http" FS:MKTEMP-DIR-IN dup FS:CLEANUP-TREE+
+   then {: dir:str :}
+   dir STR:DATA SOCK-DIR dir STR:LEN BYTE-COPY
+   dir STR:LEN SOCK-DIR-U !
+   SOCK-DIR SOCK-DIR-U @ >str s" http-test.sock" SOCK-PATH FS:JOIN-PATH
+   SOCK-PATH-U !
+   SOCK-DIR SOCK-DIR-U @ >str s" http-test.sock.lock" LOCK-PATH FS:JOIN-PATH
+   LOCK-PATH-U ! ;
+
+
+create LONG-SOCK PATH-CAP allot   variable LONG-SOCK-U
+
+\ A path in the socket directory past what sun_path holds, though a file
+\ name can be that long, and its lock's.
+: LONG-SOCK$ ( -- str ) LONG-SOCK LONG-SOCK-U @ >str ;
+: LONG-LOCK$ ( -- str )
+   SB-RESET LONG-SOCK$ SB-APPEND s" .lock" SB-APPEND SB$ ;
+
+: LONG-SOCK! ( -- )
+   SOCK-DIR SOCK-DIR-U @ >str
+   s" xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.sock" LONG-SOCK FS:JOIN-PATH LONG-SOCK-U ! ;
+
+
+create OPEN-DIR PATH-CAP allot   variable OPEN-DIR-U
+create OPEN-SOCK PATH-CAP allot   variable OPEN-SOCK-U
+
+\ A directory in the socket directory whose mode the case sets, and a socket
+\ path in it.
+: OPEN-DIR$ ( -- str ) OPEN-DIR OPEN-DIR-U @ >str ;
+: OPEN-SOCK$ ( -- str ) OPEN-SOCK OPEN-SOCK-U @ >str ;
+: OPEN-LOCK$ ( -- str ) SB-RESET OPEN-SOCK$ SB-APPEND s" .lock" SB-APPEND SB$ ;
+
+: OPEN-DIR! ( -- )
+   SOCK-DIR SOCK-DIR-U @ >str s" open" OPEN-DIR FS:JOIN-PATH OPEN-DIR-U !
+   OPEN-DIR$ s" s" OPEN-SOCK FS:JOIN-PATH OPEN-SOCK-U ! ;
+
+
+: WRITABLE-SAID ( -- )
+   OPEN-DIR$ FS:ATOMIC-TARGET {: real:str :}
+   SB-RESET s" the directory `" SB-APPEND  real SB-APPEND
+   s" ` above the unix socket is writable by others; take group and other write from it, or make it sticky"
+   SB-APPEND
+   SB$ SOCKET-SAID ;
+
+
+\ A unix path under a directory others may write is rejected before its lock
+\ file is made; one under a sticky directory is served.
+: OPEN-DIR-CASES ( -- )
+   OPEN-DIR!
+   OPEN-DIR$ FS:MAKE-DIR
+   OPEN-DIR$ $1FF FS:CHMOD-MODE
+   s" a unix path under a directory others can write is rejected" T-LABEL
+   LOOPBACK 0 FAR-MS CONFIG!
+   OPEN-SOCK$ CFG HTTP-CONFIG:UNIX !
+   [: CFG HTTP:START ;] HTTP:E-SOCKET TTHROWSQ
+   WRITABLE-SAID
+   HTTP:RUNNING? TFALSE
+   OPEN-SOCK$ FS:EXISTS? TFALSE
+   OPEN-LOCK$ FS:EXISTS? TFALSE
+   s" a unix path under a sticky directory others can write is served" T-LABEL
+   OPEN-DIR$ $3FF FS:CHMOD-MODE
+   CFG HTTP:START
+   HTTP:RUNNING? TTRUE
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T=
+   OPEN-SOCK$ FS:REMOVE-FILE
+   OPEN-LOCK$ FS:REMOVE-FILE
+   OPEN-DIR$ FS:REMOVE-DIR ;
+
+
+create LINK-W PATH-CAP allot   variable LINK-W-U
+create LINK-L PATH-CAP allot   variable LINK-L-U
+create LINK-SOCK PATH-CAP allot   variable LINK-SOCK-U
+create DEEP-DIR PATH-CAP allot   variable DEEP-DIR-U
+create DEEP-SOCK PATH-CAP allot   variable DEEP-SOCK-U
+
+: LINK-W$ ( -- str ) LINK-W LINK-W-U @ >str ;
+: LINK-L$ ( -- str ) LINK-L LINK-L-U @ >str ;
+: LINK-SOCK$ ( -- str ) LINK-SOCK LINK-SOCK-U @ >str ;
+: DEEP-DIR$ ( -- str ) DEEP-DIR DEEP-DIR-U @ >str ;
+: DEEP-SOCK$ ( -- str ) DEEP-SOCK DEEP-SOCK-U @ >str ;
+: LINK-LOCK$ ( -- str ) SB-RESET LINK-SOCK$ SB-APPEND s" .lock" SB-APPEND SB$ ;
+: DEEP-LOCK$ ( -- str ) SB-RESET DEEP-SOCK$ SB-APPEND s" .lock" SB-APPEND SB$ ;
+
+
+\ w/l/s, short, where l names a directory whose own name leaves its socket's
+\ path no room in sun_path.
+: LINKED! ( -- )
+   SOCK-DIR SOCK-DIR-U @ >str {: dir:str :}
+   dir s" w" LINK-W FS:JOIN-PATH LINK-W-U !
+   LINK-W$ s" l" LINK-L FS:JOIN-PATH LINK-L-U !
+   LINK-L$ s" s" LINK-SOCK FS:JOIN-PATH LINK-SOCK-U !
+   dir s" dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" DEEP-DIR FS:JOIN-PATH DEEP-DIR-U !
+   DEEP-DIR$ s" s" DEEP-SOCK FS:JOIN-PATH DEEP-SOCK-U ! ;
+
+
+: RESOLVED-LONG-SAID ( -- )
+   DEEP-DIR$ FS:ATOMIC-TARGET {: real:str :}
+   SB-RESET s" bind to " SB-APPEND  real SB-APPEND  s" /s" SB-APPEND
+   s" , the resolved path of " SB-APPEND  LINK-SOCK$ SB-APPEND
+   s"  failed, errno " SB-APPEND  FS:ENAMETOOLONG FMT:SB-U
+   ERR$ SB$ STR:CONTAINS? TTRUE ;
+
+
+: LINKED-START ( -- )
+   [: CFG HTTP:START ;] HTTP:E-SOCKET TTHROWSQ ;
+
+
+\ The server acts on the path the directory check judged: a short path
+\ through a link whose target leaves no room in sun_path is rejected, never
+\ bound by its short spelling.
+: LINKED-CASES ( -- )
+   LINKED!
+   LINK-W$ FS:MAKE-DIR
+   DEEP-DIR$ FS:MAKE-DIR
+   DEEP-DIR$ LINK-L$ FS:MAKE-SYMLINK
+   s" a short unix path through a link to a deep directory is rejected, and makes no lock file"
+   T-LABEL
+   LOOPBACK 0 FAR-MS CONFIG!
+   LINK-SOCK$ CFG HTTP-CONFIG:UNIX !
+   ERR-PATH-MAKE
+   ERR-PATH$ STDERR:CAPTURE
+   [: LINKED-START ;] [: STDERR:;CAPTURE ;] finally
+   READ-STDERR
+   RESOLVED-LONG-SAID
+   HTTP:RUNNING? TFALSE
+   DEEP-SOCK$ FS:EXISTS? TFALSE
+   DEEP-LOCK$ FS:EXISTS? TFALSE
+   LINK-LOCK$ FS:EXISTS? TFALSE
+   LINK-L$ FS:REMOVE-FILE
+   LINK-W$ FS:REMOVE-DIR
+   DEEP-DIR$ FS:REMOVE-DIR ;
+
+
+create NAMED PATH-CAP allot   variable NAMED-U
+create NAMED-LOCK PATH-CAP allot   variable NAMED-LOCK-U
+
+: NAMED$ ( -- str ) NAMED NAMED-U @ >str ;
+: NAMED-LOCK$ ( -- str ) NAMED-LOCK NAMED-LOCK-U @ >str ;
+
+
+: NOT-NAMED-SAID ( -- )
+   SB-RESET s" the unix path `" SB-APPEND  NAMED$ SB-APPEND
+   s" ` names a directory, not a socket; end the path with the socket's name"
+   SB-APPEND
+   SB$ SOCKET-SAID ;
+
+
+\ The unix path in NAMED is rejected as a directory's, and the lock file a
+\ bind of it would take, `<dir>/.lock`, `<dir>/..lock` or `<dir>/...lock`, is
+\ not made.
+: NOT-NAMED-CASE ( -- )
+   LOOPBACK 0 FAR-MS CONFIG!
+   NAMED$ CFG HTTP-CONFIG:UNIX !
+   [: CFG HTTP:START ;] HTTP:E-SOCKET TTHROWSQ
+   NOT-NAMED-SAID
+   HTTP:RUNNING? TFALSE
+   NAMED-LOCK$ FS:EXISTS? TFALSE ;
+
+
+create NAMED-SUB PATH-CAP allot   variable NAMED-SUB-U
+
+: NAMED-SUB$ ( -- str ) NAMED-SUB NAMED-SUB-U @ >str ;
+
+
+\ `<sockdir>/`, `<sockdir>/.` and `<sockdir>/sub/..` name directories, not
+\ sockets.
+: DIRECTORY-NAME-CASES ( -- )
+   SOCK-DIR SOCK-DIR-U @ >str {: dir:str :}
+   s" a unix path ending in / is rejected, and makes no lock file" T-LABEL
+   SB-RESET dir SB-APPEND s" /" SB-APPEND
+   SB$ STR:DATA NAMED SB$ STR:LEN BYTE-COPY
+   SB$ STR:LEN NAMED-U !
+   dir s" .lock" NAMED-LOCK FS:JOIN-PATH NAMED-LOCK-U !
+   NOT-NAMED-CASE
+   s" a unix path ending in . is rejected, and makes no lock file" T-LABEL
+   dir s" ." NAMED FS:JOIN-PATH NAMED-U !
+   dir s" ..lock" NAMED-LOCK FS:JOIN-PATH NAMED-LOCK-U !
+   NOT-NAMED-CASE
+   s" a unix path ending in .. is rejected, and makes no lock file" T-LABEL
+   dir s" sub" NAMED-SUB FS:JOIN-PATH NAMED-SUB-U !
+   NAMED-SUB$ FS:MAKE-DIR
+   NAMED-SUB$ s" .." NAMED FS:JOIN-PATH NAMED-U !
+   NAMED-SUB$ s" ...lock" NAMED-LOCK FS:JOIN-PATH NAMED-LOCK-U !
+   NOT-NAMED-CASE
+   NAMED-SUB$ FS:REMOVE-DIR ;
+
+
+\ The path's lock taken, as another server holds it: its descriptor.
+: HOLD-LOCK ( -- fd )
+   LOCK$ FS:OPEN-RDWR-NOFOLLOW {: fd:fd :}
+   fd FS-LOCK:TRY TTRUE
+   fd ;
+
+
+: SOCK-INO ( -- n )
+   SOCK$ FS:TRY-LSTAT 0= if 0 exit then
+   FS:STAT-INO@ ;
+
+
+: UNIX-CONFIG! ( -- )
+   LOOPBACK 0 FAR-MS CONFIG!
+   SOCK$ CFG HTTP-CONFIG:UNIX ! ;
+
+
+\ A socket file at the path that no listener holds, as a server leaves one.
+: STALE-SOCKET ( -- )
+   SOCK$ UNIX:BIND
+   MATCH TCP4:bind-result
+      bound OF TCP4:CLOSE-LISTENER DROP-TCP-STATUS ENDOF
+      failed OF TCP4:ERRNO>N 0 T= ENDOF
+   ;MATCH ;
+
+
+: SOCKET-FILE? ( -- bool )
+   SOCK$ FS:TRY-LSTAT 0= if false exit then
+   FS:STAT-MODE@ FS:S-IFMT and $C000 = ;
+
+
+: UNIX-REFUSED? ( -- bool )
+   SOCK$ UNIX:CONNECT
+   MATCH TCP4:connect-result
+      connected OF TCP4:CLOSE DROP-TCP-STATUS false ENDOF
+      failed OF drop true ENDOF
+   ;MATCH ;
+
+
+\ /api/over's answer over the unix socket, read into RES to its close.
+: UNIX-OVER ( -- )
+   SOCK$ UNIX:CONNECT
+   MATCH TCP4:connect-result
+      connected OF ENDOF
+      failed OF drop -1 TCP4:>CONNECTION ENDOF
+   ;MATCH {: conn:TCP4:connection :}
+   conn s\" GET /api/over HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+   RAW-SEND
+   conn RAW-DRAIN
+   conn TCP4:CLOSE DROP-TCP-STATUS ;
+
+
+: OVER-UNIX? ( -- bool )
+   UNIX-OVER RES$ s\" \r\n\r\n{\"over\":\"unix\"}" STR:ENDS-WITH? ;
+
+
+: OVER-TCP ( -- )
+   s" GET" s" /api/over" FETCH 200 T=
+   RES$ s\" {\"over\":\"tcp\"}" T$= ;
+
+
+\ A socket listening at the path, as another server's.
+: LIVE-SOCKET ( -- TCP4:listener )
+   SOCK$ UNIX:BIND
+   MATCH TCP4:bind-result
+      bound OF ENDOF
+      failed OF TCP4:ERRNO>N 0 T= -1 TCP4:>LISTENER ENDOF
+   ;MATCH
+   dup 4 TCP4:LISTEN DROP-TCP-STATUS ;
+
+
+\ Whether a connect to the path is accepted on the listener.
+: STILL-ACCEPTS? ( TCP4:listener -- bool ) {: lis:TCP4:listener :}
+   SOCK$ UNIX:CONNECT
+   MATCH TCP4:connect-result
+      connected OF ENDOF
+      failed OF drop false exit ENDOF
+   ;MATCH {: peer:TCP4:connection :}
+   lis TCP4:ACCEPT
+   MATCH TCP4:accept-result
+      accepted OF drop drop TCP4:CLOSE DROP-TCP-STATUS true ENDOF
+      failed OF drop false ENDOF
+   ;MATCH
+   peer TCP4:CLOSE DROP-TCP-STATUS ;
+
+
+: LISTENED-SAID ( -- )
+   SB-RESET s" a server is listening at `" SB-APPEND  SOCK$ SB-APPEND
+   s" `; stop that server, or give this one another unix path" SB-APPEND
+   SB$ SOCKET-SAID ;
+
+
+: NOT-SOCKET-SAID ( -- )
+   SB-RESET s" expected a unix socket, or nothing, at `" SB-APPEND  SOCK$ SB-APPEND
+   s" `, found a regular file; remove that file, or give the server another unix path"
+   SB-APPEND
+   SB$ SOCKET-SAID ;
+
+
+: UNFIT-UNIX-SAID ( -- )
+   SB-RESET s" HTTP:START after HTTP:BIND: expected the unix socket `" SB-APPEND
+   SOCK$ SB-APPEND
+   s" `, found no unix socket; give START the unix path BIND took" SB-APPEND
+   SB$ SOCKET-SAID ;
+
+
+\ The unix listener beside IPv4, from BIND or START to STOP.
+: UNIX-CASES ( -- )
+   SOCK-DIR!
+   LONG-SOCK!
+   s" a regular file at the unix path is rejected and kept, and nothing stays open" T-LABEL
+   SOCK$ s" not a socket" FS:WRITE-ALL
+   UNIX-CONFIG!
+   [: CFG HTTP:START ;] HTTP:E-SOCKET TTHROWSQ
+   NOT-SOCKET-SAID
+   SOCK$ FS:FILE? TTRUE
+   HTTP:RUNNING? TFALSE
+   HTTP:PORT PORT-HELD? TFALSE
+   SOCK$ FS:REMOVE-FILE
+   s" a unix path a server listens on is rejected and kept, and that server still accepts"
+   T-LABEL
+   LIVE-SOCKET {: other:TCP4:listener :}
+   UNIX-CONFIG!
+   [: CFG HTTP:START ;] HTTP:E-SOCKET TTHROWSQ
+   LISTENED-SAID
+   HTTP:RUNNING? TFALSE
+   HTTP:PORT PORT-HELD? TFALSE
+   SOCKET-FILE? TTRUE
+   other STILL-ACCEPTS? TTRUE
+   other TCP4:CLOSE-LISTENER DROP-TCP-STATUS
+   SOCK$ FS:REMOVE-FILE
+   s" START replaces a stale socket file and serves the unix socket" T-LABEL
+   STALE-SOCKET
+   SOCKET-FILE? TTRUE
+   UNIX-CONFIG!
+   CFG HTTP:START
+   OVER-UNIX? TTRUE
+   s" HTTP:UNIX? is false over IPv4" T-LABEL
+   OVER-TCP
+   s" the unix socket's mode is 0666, its lock file's 0600" T-LABEL
+   SOCK$ FS:STAT-MODE $1FF and $1B6 T=
+   LOCK$ FS:STAT-MODE $1FF and $180 T=
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T=
+   s" STOP closes the unix socket and leaves its file" T-LABEL
+   UNIX-REFUSED? TTRUE
+   SOCKET-FILE? TTRUE
+   s" BIND holds both sockets" T-LABEL
+   UNIX-CONFIG!
+   CFG HTTP:BIND
+   HTTP:PORT {: chose:n :}
+   chose PORT-HELD? TTRUE
+   UNIX-REFUSED? TFALSE
+   s" STOP after BIND closes the unix socket and leaves its file" T-LABEL
+   HTTP:STOP
+   UNIX-REFUSED? TTRUE
+   SOCKET-FILE? TTRUE
+   UNIX-CONFIG!
+   CFG HTTP:BIND
+   HTTP:PORT {: rebound:n :}
+   s" START after BIND naming no unix path is rejected, and the run stays bound" T-LABEL
+   LOOPBACK 0 FAR-MS CONFIG!
+   [: CFG HTTP:START ;] HTTP:E-SOCKET TTHROWSQ
+   UNFIT-UNIX-SAID
+   HTTP:RUNNING? TFALSE
+   rebound PORT-HELD? TTRUE
+   s" START after BIND serves both sockets" T-LABEL
+   UNIX-CONFIG!
+   CFG HTTP:START
+   HTTP:PORT rebound T=
+   OVER-TCP
+   OVER-UNIX? TTRUE
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T=
+   s" a unix path whose lock another server holds is rejected, its socket file untouched"
+   T-LABEL
+   HOLD-LOCK {: held:fd :}
+   SOCK-INO {: ino:n :}
+   ino 0<> TTRUE
+   UNIX-CONFIG!
+   [: CFG HTTP:START ;] HTTP:E-SOCKET TTHROWSQ
+   LISTENED-SAID
+   HTTP:RUNNING? TFALSE
+   HTTP:PORT PORT-HELD? TFALSE
+   SOCK-INO ino T=
+   held FD>N FS:CLOSE-FD drop
+   SOCK$ FS:REMOVE-FILE
+   LOCK$ FS:REMOVE-FILE
+   s" a path too long for a unix socket is rejected and leaves no lock file" T-LABEL
+   LOOPBACK 0 FAR-MS CONFIG!
+   LONG-SOCK$ CFG HTTP-CONFIG:UNIX !
+   [: CFG HTTP:START ;] HTTP:E-SOCKET TTHROWSQ
+   HTTP:RUNNING? TFALSE
+   LONG-LOCK$ FS:EXISTS? TFALSE
+   OPEN-DIR-CASES
+   LINKED-CASES
+   DIRECTORY-NAME-CASES
+   T-LABEL-CLEAR ;
+
+
 \ An idle bound past what a deadline's nanoseconds hold still lets STOP wait out
 \ a task held in its handler until the stop is raised.
 : SATURATED-STOP-CASE ( -- )
@@ -5393,6 +5807,7 @@ HB-TARGET-LINUX? 0= [if]
    REJECTED-LISTEN-CASE
    SETUP-REJECTION-CASE
    BIND-CASES
+   UNIX-CASES
    PASSED-CASES
    RES @ VEC:DELETE
    ROOT$ FS:REMOVE-TREE ;

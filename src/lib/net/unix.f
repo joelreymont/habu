@@ -51,6 +51,8 @@ HB-TARGET-MACOS? [if]
 
 \ Linux's, and Windows' ERRNO's, or macOS's.
 : ENAMETOOLONG ( -- n ) HB-TARGET-MACOS? if 63 else 36 then ;
+: EADDRINUSE ( -- n ) HB-TARGET-MACOS? if 48 else 98 then ;
+: ECONNREFUSED ( -- n ) HB-TARGET-MACOS? if 61 else 111 then ;
 
 \ Linux's uid in a ucred the peer stated no credentials for.
 $FFFFFFFF constant NO-UID

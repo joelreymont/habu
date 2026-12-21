@@ -68,12 +68,12 @@ public
 FS-ABI:S-IFMT constant S-IFMT
 FS-ABI:S-IFDIR constant S-IFDIR
 FS-ABI:S-IFREG constant S-IFREG
+$C000 constant S-IFSOCK
 
 private
 $1000 constant S-IFIFO
 $2000 constant S-IFCHR
 $6000 constant S-IFBLK
-$C000 constant S-IFSOCK
 FS-ABI:S-IFLNK constant S-IFLNK
 
 public
@@ -594,9 +594,11 @@ EXPORT OS-FILE:LIBC-MODE@
    s" : " REASON:APPEND  why REASON:APPEND
    E-FS-STAT REASON:STOP ;
 
+public
 \ The kind of file mode n's S-IFMT bits name.
 : KIND$ ( n -- str )
    S-IFMT and {: fmt :}
+   fmt S-IFREG = if s" a regular file" exit then
    fmt S-IFDIR = if s" a directory" exit then
    fmt S-IFIFO = if s" a FIFO" exit then
    fmt S-IFCHR = if s" a character device" exit then
@@ -605,6 +607,7 @@ EXPORT OS-FILE:LIBC-MODE@
    fmt S-IFLNK = if s" a symbolic link" exit then
    s" a file of another kind" ;
 
+private
 \ E-FS-STAT naming the path, the kinds of file wanted (want, such as
 \ "a regular file") and the kind its mode n gives instead.
 : IRREGULAR-STOP ( str str n -- ) {: name:str want:str mode:n :}

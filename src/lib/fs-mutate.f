@@ -1771,9 +1771,14 @@ private
    held 0= if dir FD>N CLOSE-FD drop then
    held ;
 
-: FD-OWNER ( n -- n )
-   STAT-BUF OS-FILE:FSTAT 0<> if E-FS-STAT ERRNO-FAIL then
+public
+\ The user id that owns the open descriptor's file, by fstat; 0 on Windows,
+\ which has none. A failed fstat is E-FS-STAT with its errno.
+: FD-OWNER ( fd -- n )
+   FD>N STAT-BUF OS-FILE:FSTAT 0<> if E-FS-STAT ERRNO-FAIL then
    STAT-BUF LIBC-UID@ ;
+
+private
 
 \ Opens the stage's new f by dir's descriptor: a directory's other owner may
 \ move its name. Windows' descriptor is the lock's stream, so there by path.
@@ -1792,7 +1797,7 @@ private
       STAGE-MINE? if stage >CALL-PATHZ OS-FILE:RMDIR drop then
       cause CAUSE!  tmp OPEN-FAIL
    then
-   [: file FD-OWNER dir FD>N FD-OWNER = ;] catch {: code:n :}
+   [: file >FD FD-OWNER dir FD-OWNER = ;] catch {: code:n :}
    code 0<> if
       ERRNO {: cause:n :}
       file CLOSE-FD drop

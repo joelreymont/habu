@@ -1690,7 +1690,16 @@ idle, closing the socket unless systemd passed it. START, from idle, binds or
 adopts as BIND does, and from bound serves the socket BIND holds; it opens the
 waker and activates the listener, goes running once the listener has armed its
 polls, and rolls back to idle, closing the socket unless systemd passed it,
-when the bind or the listener's start fails. The
+when the bind or the listener's start fails. Beside the IPv4 socket the server
+listens on a unix socket it always binds itself: BIND and START open it in the
+step that opens the IPv4 one, and every step that closes the IPv4 one, or would
+but for a passed socket, closes it and drops the connections pending on it.
+The listener arms an accept poll on each socket and waits on both at once. A
+client connects to either socket while it is open; without a passed socket the
+two open and close together, so a unix connection takes a TCP one's steps and
+clients connect over TCP only. UnixWithTcp, checked in HttpServe.cfg, holds by
+construction; it guards that reduction, failing if an edit opens or closes the
+two sockets in different steps. The
 listener accepts a pending connection in one step: it makes the record and the
 task, registers HTTP's cleanup first, links the record into LIVE and activates
 the task; a thread-start failure closes the connection, gives back what was
@@ -1735,11 +1744,13 @@ started tasks (NoAcceptAfterStop); that every ended record is reaped
 (EndedReaped); that LIVE holds exactly the records made and not yet unlinked,
 and ENDED only linked ones while a listener may swap it (Lists); that STOP
 ends idle with LIVE and ENDED empty, no listener, socket BIND or START bound or
-signalled waker, and every record reaped, though a connection may still be
-pending on a passed socket (StopIdle, StopEnds); that nothing closes a passed
-socket (PassedOpen); that a bound run holds its socket open and serves nothing
-(BoundHeld), and keeps it open until the START that follows serves it unless a
-STOP or a failed START gives it back (PortKept); that a START, after a STOP
+signalled waker, no unix socket open, and every record reaped, though a TCP
+connection may still be pending on a passed socket (StopIdle, StopEnds); that
+nothing closes a passed socket (PassedOpen); that a bound run holds both
+sockets open and serves nothing (BoundHeld), and keeps them open until the
+START that follows serves them unless a STOP or a failed START gives them back
+(PortKept); that a live listener's sockets are both open (UnixServed); that a
+START, after a STOP
 included, goes running unless it failed (StartWorks); that the kill count
 equals the tasks still in their body when STOP counts (KillCount); and that a
 task parked in a wait after STOP's walk woke it has a wake pending
@@ -1753,15 +1764,16 @@ pause, since JOIN waits on a semaphore a halt does not end; and that BIND, and
 STOP of a bound run, are each one step, since no listener or task is alive
 then to read the run. It leaves out the
 hint a leaving task gives STOP, whose wait re-checks the counts, so a lost
-hint would only make it wait to its bound; and what a taker does with the
-socket beyond closing it. The bounds are two clients, each connecting once,
+hint would only make it wait to its bound; what a taker does with the
+socket beyond closing it; and a broken accept, which stops the listener
+accepting on both sockets. The bounds are two clients, each connecting once,
 and two STARTs, so one START follows a STOP; either START may follow a BIND,
 and a BIND may be stopped unserved; HttpServePassed.cfg has the same bounds
-with the listening socket systemd passed: 179,791 and 176,740 distinct states,
-depth 67, in 29 s each with `tlc-neubau -workers auto -lncheck final`. With
-each client connecting twice they are 1,367,331 and 1,354,004 distinct states,
-an explorer's count with every property holding; HttpServe's recorded rates put
-them past tlc-neubau's 300 s limit.
+with the IPv4 socket systemd passed: 179,791 and 185,549 distinct states,
+depth 67, in 33 s and 34 s with `tlc-neubau -workers auto -lncheck final`.
+With each client connecting twice they are 1,367,331 and 1,419,962 distinct
+states, an explorer's count with every property holding; at the measured rate
+they take about 250 s and 260 s, too near tlc-neubau's 300 s limit.
 
 Check it from the repository root:
 
@@ -1772,7 +1784,7 @@ Check it from the repository root:
 
 A pass ends "Model checking completed. No error has been found."
 
-Eight mutants, each a change to one or two actions, must fail: Swap before
+Fifteen mutants, each a change to one or two actions, must fail: Swap before
 Drain, the listener swapping ENDED before it drains the waker, violates
 EndedReaped, a record pushed between the two waiting on ENDED with its wake
 drained; End and StopReap closing without the CAS on `live` violate
@@ -1780,12 +1792,18 @@ ClosedOnce; StopCall reading the count of started tasks, before the listener
 has left, violates NoAcceptAfterStop; the listener freeing a task before it
 joins it violates JoinFree; the task opening its queue after its first
 STOPPING? read, not before it, violates NoLostWake, STOP's wake dropped
-between the read and the park. BindCall leaving the socket unopened violates
-BoundHeld, and BindCall enabled while stopping violates it in both configs, a
-STOP under way in a bound run; StartCall from bound giving back the socket,
-which Bind binds again, violates PortKept in HttpServe.cfg, and
-HttpServePassed.cfg cannot fail PortKept, since PassedOpen keeps the socket
-open.
+between the read and the park. BindCall leaving both sockets unopened
+violates BoundHeld in both configs, and BindCall enabled while stopping
+violates it in both, a STOP under way in a bound run; StartCall from bound
+giving back both sockets, which Bind binds again, violates PortKept in both
+configs. Leave keeping the unix socket open violates UnixWithTcp in
+HttpServe.cfg and StopIdle in HttpServePassed.cfg; StopKill closing both
+sockets while the listener's polls are armed violates UnixServed in both; in
+HttpServePassed.cfg, Bind leaving the unix socket unopened violates
+UnixServed, BindCall leaving it unopened violates BoundHeld, StartCall from
+bound giving it back violates PortKept, and a pending unix connection kept
+when the unix socket closes, or a unix connect while it is closed, violates
+StopIdle.
 
 ## WsSocket
 

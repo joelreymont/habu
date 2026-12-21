@@ -16,6 +16,9 @@
 \ task runs, pushes its record on ENDED and wakes the listener, which joins
 \ the task and frees it and the record. spec/HttpServe.tla is the machine of
 \ BIND, START, STOP, the listener and the connection tasks.
+\ Beside its IPv4 socket the server may listen on a unix socket at a path,
+\ which it binds itself, opens and closes with the IPv4 one and accepts on
+\ with the same listener; HTTP:UNIX? tells a request that came over it.
 \ Requires http-arena.f, http-request.f, http-response.f, http-router.f and
 \ http-static.f.
 \ STORAGE CLASS. PROCESS-WIDE: one server per image; its tables and the LOG
@@ -27,6 +30,11 @@ require src/lib/task.f
 require src/lib/os-socket.f
 require src/lib/fd.f
 require src/lib/net/tcp4.f
+require src/lib/net/unix.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
+require src/lib/fs-lock.f
+HB-TARGET-WINDOWS? 0= [if] require src/lib/process.f require src/lib/fs-anchored.f [then]
 require src/lib/memory.f
 require src/lib/span.f
 require src/lib/aio.f
@@ -72,15 +80,18 @@ TASK:SEMAPHORE START-READY
 TYPED-VARIABLE WAKER AIO:waker SCRATCH-ONLY
 SCRATCH-VARIABLE PIPED            \ set while the waker is open
 
-\ What the listener waits on at once: its accept poll and the waker's poll. A
-\ flag is set while its ticket is in the group, unawaited.
+\ The listener waits at once on an accept poll per listening socket and the
+\ waker's poll; a flag is set while its ticket is in the group, unawaited.
 AIO:GROUP LISTENING
 -1 constant ACCEPT-TAG
 -2 constant WAKE-TAG
+-3 constant UNIX-TAG
 TYPED-VARIABLE ACCEPT-TICKET AIO:ticket SCRATCH-ONLY
 TYPED-VARIABLE WAKE-TICKET AIO:ticket SCRATCH-ONLY
+TYPED-VARIABLE UNIX-TICKET AIO:ticket SCRATCH-ONLY
 SCRATCH-VARIABLE ACCEPT-ARMED
 SCRATCH-VARIABLE WAKE-ARMED
+SCRATCH-VARIABLE UNIX-ARMED
 SCRATCH-VARIABLE ACCEPTING        \ set by START, cleared once an accept breaks
 
 TASK-STACK TASK:TASK LISTENER-TASK
@@ -98,6 +109,9 @@ TYPED-VARIABLE LIVE nullable<conn> SCRATCH-ONLY
 SCRATCH-VARIABLE ENDED
 
 SCRATCH-VARIABLE LISTENER-CELL    \ the listening socket the run serves, 0 once dropped
+SCRATCH-VARIABLE UNIX-CELL        \ the unix listening socket, 0 for none
+SCRATCH-VARIABLE UNIX-LOCK        \ its path's lock descriptor plus 1, 0 for none
+TYPED-VARIABLE UNIX-PATH nullable<VEC:vector<u8>> SCRATCH-ONLY  \ its path while open
 \ The listener adopted from the socket systemd passed, 0 for none. It lives as
 \ long as the process, so connections queue on it while no START serves.
 SCRATCH-VARIABLE ADOPTED
@@ -124,6 +138,10 @@ private
 
 : LISTENER@ ( -- TCP4:listener )
    LISTENER-CELL @ TCP4:>LISTENER ;
+
+
+: UNIX@ ( -- TCP4:listener )
+   UNIX-CELL @ TCP4:>LISTENER ;
 
 
 
@@ -747,8 +765,9 @@ ENUM drained whole short ;ENUM
 
 \ The connection's record and task; a throw leaves neither, and the connection
 \ to the caller.
-: START-CONNECTION ( TCP4:connection n -- ) {: conn:TCP4:connection number:n :}
-   conn number NEW-RECORD {: rec:^conn :}
+: START-CONNECTION ( TCP4:connection n bool -- )
+   {: conn:TCP4:connection number:n on-unix:bool :}
+   conn number on-unix NEW-RECORD {: rec:^conn :}
    [: rec ARENA-OPEN  rec SPAWN ;] catch {: code:n :}
    code 0= if exit then
    rec ARENA-CLOSE
@@ -764,15 +783,6 @@ ENUM drained whole short ;ENUM
    LOG:WARN s" http" LOG:LINE  cause ACCEPT-ERRNO+  LOG:;LINE ;
 
 
-\ The listener stops accepting and serves what it has until STOP: the
-\ quotation appends the cause to the line.
-: STOP-LISTENER ( [ -- ] -- )
-   LOG:ERROR s" http" LOG:LINE
-   s" listener stopped, " LOG:TEXT+  execute
-   LOG:;LINE
-   0 ACCEPTING ! ;
-
-
 \ The record awaited and released, whatever its outcome.
 : SETTLE ( AIO:ticket -- )
    AIO:AWAIT
@@ -782,6 +792,29 @@ ENUM drained whole short ;ENUM
       cancelled OF ENDOF
       rejected OF drop ENDOF
    ;MATCH ;
+
+
+\ A wait the listener no longer wants leaves the group and is awaited, so a
+\ descriptor is closed only once no poll is on it.
+: UNWAIT ( AIO:ticket -- ) {: t:AIO:ticket :}
+   t LISTENING AIO:GROUP-
+   t AIO:CANCEL
+   t SETTLE ;
+
+
+: UNWAIT-ACCEPTS ( -- )
+   ACCEPT-ARMED @ 0 <> if 0 ACCEPT-ARMED ! ACCEPT-TICKET @ UNWAIT then
+   UNIX-ARMED @ 0 <> if 0 UNIX-ARMED ! UNIX-TICKET @ UNWAIT then ;
+
+
+\ The listener stops accepting on either socket and serves what it has until
+\ STOP: the quotation appends the cause to the line.
+: STOP-LISTENER ( [ -- ] -- )
+   LOG:ERROR s" http" LOG:LINE
+   s" listener stopped, " LOG:TEXT+  execute
+   LOG:;LINE
+   0 ACCEPTING !
+   UNWAIT-ACCEPTS ;
 
 
 : ACCEPT-PAUSE ( -- )
@@ -796,16 +829,19 @@ ENUM drained whole short ;ENUM
 
 \ A connection whose record or task could not be made is closed, and the
 \ listener says so and pauses, as for an accept starved of descriptors.
-: ACCEPTED ( TCP4:connection TCP4:address TCP4:port -- )
-   {: conn:TCP4:connection peer:TCP4:address peer-port:TCP4:port :}
+: ACCEPTED ( TCP4:connection TCP4:address TCP4:port bool -- )
+   {: conn:TCP4:connection peer:TCP4:address peer-port:TCP4:port on-unix:bool :}
    1 ACCEPTED-COUNT atomic-add {: number:n :}
-   \ With Nagle on, a reply's small later write waits for the peer's delayed ACK.
-   conn true TCP4:NODELAY!
-   MATCH TCP4:status
-      ok OF ENDOF
-      failed OF drop conn CLOSE-CONNECTION exit ENDOF
-   ;MATCH
-   [: conn number START-CONNECTION ;] catch {: code:n :}
+   \ With Nagle on, a reply's small later write waits for the peer's delayed
+   \ ACK; a unix socket has no Nagle to turn off.
+   on-unix 0= if
+      conn true TCP4:NODELAY!
+      MATCH TCP4:status
+         ok OF ENDOF
+         failed OF drop conn CLOSE-CONNECTION exit ENDOF
+      ;MATCH
+   then
+   [: conn number on-unix START-CONNECTION ;] catch {: code:n :}
    code 0= if 1 STARTED-COUNT +! exit then
    conn CLOSE-CONNECTION
    code REPORT-UNSTARTED
@@ -827,22 +863,31 @@ ENUM drained whole short ;ENUM
    ;MATCH ;
 
 
-: ACCEPT-ONE ( -- )
-   LISTENER@ TCP4:ACCEPT
+: ACCEPT-ONE ( TCP4:listener bool -- ) {: lis:TCP4:listener on-unix:bool :}
+   lis TCP4:ACCEPT
    MATCH TCP4:accept-result
-      accepted OF ACCEPTED ENDOF
+      accepted OF on-unix ACCEPTED ENDOF
       failed OF ACCEPT-FAILED ENDOF
    ;MATCH ;
 
 
-\ The poll stands until a connection is pending: a stop reaches the listener
-\ through its wake poll.
-: ARM-ACCEPT ( -- )
-   LISTENER@ TCP4:LISTENER-FD AIO:READABLE TIME:FOREVER AIO:POLL
+\ The poll, in the group under the tag, stands until a connection is pending:
+\ a stop reaches the listener through its wake poll.
+: ACCEPT-POLL ( TCP4:listener n -- AIO:ticket ) {: lis:TCP4:listener tag:n :}
+   lis TCP4:LISTENER-FD AIO:READABLE TIME:FOREVER AIO:POLL
    {: t:AIO:ticket :}
-   t ACCEPT-TAG LISTENING AIO:GROUP+
-   t ACCEPT-TICKET !
+   t tag LISTENING AIO:GROUP+
+   t ;
+
+
+: ARM-ACCEPT ( -- )
+   LISTENER@ ACCEPT-TAG ACCEPT-POLL ACCEPT-TICKET !
    1 ACCEPT-ARMED ! ;
+
+
+: ARM-UNIX ( -- )
+   UNIX@ UNIX-TAG ACCEPT-POLL UNIX-TICKET !
+   1 UNIX-ARMED ! ;
 
 
 : ARM-WAKE ( -- )
@@ -902,9 +947,10 @@ ENUM drained whole short ;ENUM
 \ A pending connection is accepted, and a poll that failed stops the
 \ listening, as a broken accept does. The poll has no deadline, and only
 \ UNWAIT cancels, which awaits its own.
-: ACCEPT-HEARD ( AIO:outcome -- )
-   MATCH AIO:outcome
-      ready OF drop ACCEPT-ONE ENDOF
+: ACCEPT-HEARD ( TCP4:listener bool AIO:outcome -- )
+   {: lis:TCP4:listener on-unix:bool out :}
+   out MATCH AIO:outcome
+      ready OF drop lis on-unix ACCEPT-ONE ENDOF
       timed-out OF ENDOF
       cancelled OF
          [: s" accept poll cancelled" LOG:TEXT+ ;] STOP-LISTENER
@@ -919,7 +965,10 @@ ENUM drained whole short ;ENUM
 \ The wait AWAIT-ANY answered has left the group, so its flag is cleared
 \ first. False once the listener is to leave.
 : HEARD ( n AIO:outcome -- bool ) {: tag:n out :}
-   tag ACCEPT-TAG = if 0 ACCEPT-ARMED ! out ACCEPT-HEARD true exit then
+   tag ACCEPT-TAG = if
+      0 ACCEPT-ARMED !  LISTENER@ false out ACCEPT-HEARD  true exit
+   then
+   tag UNIX-TAG = if 0 UNIX-ARMED !  UNIX@ true out ACCEPT-HEARD  true exit then
    0 WAKE-ARMED ! out WOKEN ;
 
 
@@ -927,14 +976,19 @@ ENUM drained whole short ;ENUM
    ACCEPTING @ 0<> ACCEPT-ARMED @ 0= and ;
 
 
+: UNIX-ARMING? ( -- bool )
+   ACCEPTING @ 0<> UNIX-CELL @ 0<> and UNIX-ARMED @ 0= and ;
+
+
 \ The listener waits only with its wake poll armed, so a leaving task's wake
-\ ends the wait, and with its accept poll too while it accepts.
+\ ends the wait, and with its accept polls too while it accepts.
 : LISTEN-LOOP ( -- )
    begin
       STOPPING? if exit then
       ARMING? if ARM-ACCEPT else
+      UNIX-ARMING? if ARM-UNIX else
       WAKE-ARMED @ 0= if ARM-WAKE else
-      LISTENING AIO:AWAIT-ANY HEARD 0= if exit then then then
+      LISTENING AIO:AWAIT-ANY HEARD 0= if exit then then then then
    again ;
 
 
@@ -952,15 +1006,8 @@ ENUM drained whole short ;ENUM
 : ACCEPT-UNTIL-STOPPED ( -- )
    \ Armed before START returns, so every descriptor the listener waits with is
    \ held before a later shortage could deny one; a failure is START's to throw.
-   [: ARM-ACCEPT ARM-WAKE ;] START-STEP
+   [: ARM-ACCEPT  UNIX-ARMING? if ARM-UNIX then  ARM-WAKE ;] START-STEP
    LISTEN-LOOP ;
-
-\ A wait the listener no longer wants leaves the group and is awaited, so a
-\ descriptor is closed only once no poll is on it.
-: UNWAIT ( AIO:ticket -- ) {: t:AIO:ticket :}
-   t LISTENING AIO:GROUP-
-   t AIO:CANCEL
-   t SETTLE ;
 
 \ `<a.b.c.d>:<port>`, in the shared builder.
 : ENDPOINT$ ( n n -- str ) {: address:n port:n :}
@@ -973,16 +1020,25 @@ ENUM drained whole short ;ENUM
    SB$ ;
 
 
-\ The step of opening the listener the OS rejected, logged as
-\ `<step> <a.b.c.d>:<port> failed, errno <n>` before E-SOCKET.
-: REPORT-UNBOUND ( TCP4:errno n n str -- )
-   {: cause:TCP4:errno address:n port:n step:str :}
+\ The step of opening a listener the OS rejected, logged as `<step> <where>
+\ failed, errno <n>` before E-SOCKET; the quotation appends where.
+: STEP-FAILED ( n str [ -- ] -- ) {: cause:n step:str where :}
    LOG:ERROR s" http" LOG:LINE
-   step LOG:TEXT+  s"  " LOG:TEXT+
-   address port ENDPOINT$ LOG:TEXT+
-   s"  failed, errno " LOG:TEXT+  cause TCP4:ERRNO>N LOG:INT+
+   step LOG:TEXT+  s"  " LOG:TEXT+  where execute
+   s"  failed, errno " LOG:TEXT+  cause LOG:INT+
    LOG:;LINE
    E-SOCKET throw ;
+
+
+\ Where is `<a.b.c.d>:<port>`.
+: REPORT-UNBOUND ( TCP4:errno n n str -- )
+   {: cause:TCP4:errno address:n port:n step:str :}
+   cause TCP4:ERRNO>N step [: address port ENDPOINT$ LOG:TEXT+ ;] STEP-FAILED ;
+
+
+\ Where is the unix socket's path.
+: REPORT-UNIX ( n str str -- ) {: cause:n path:str step:str :}
+   cause step [: path LOG:TEXT+ ;] STEP-FAILED ;
 
 
 : DROP-LISTENER ( -- )
@@ -1082,9 +1138,290 @@ ENUM drained whole short ;ENUM
    address port SERVE-ADOPTED ;
 
 
+$1B6 constant SOCKET-MODE         \ 0666: the socket's directory is the gate
+\ 0600: flock needs only an open descriptor, so a peer that could open the
+\ lock file could hold the path from the server.
+$180 constant LOCK-MODE
+EXPORT UNIX:ENOENT
+EXPORT UNIX:EADDRINUSE
+EXPORT UNIX:ECONNREFUSED
+EXPORT UNIX:PATH-ERRNO
+
+
+\ The socket's path with its parent resolved, which every call on the socket
+\ and its lock file takes once SAFE-DIRS has checked that parent.
+PATH-CAP SCRATCH-BUFFER: UNIX-REAL-BUF
+SCRATCH-VARIABLE UNIX-REAL-U
+
+
+\ The unix listener closed and its path given back; closing the lock's
+\ descriptor releases the lock. The socket file and the lock file stay.
+: DROP-UNIX ( -- )
+   UNIX-CELL @ 0<> if UNIX@ TCP4:CLOSE-LISTENER DROP-STATUS then
+   0 UNIX-CELL !
+   UNIX-LOCK @ 0<> if UNIX-LOCK @ 1- FS:CLOSE-FD drop then
+   0 UNIX-LOCK !
+   0 UNIX-REAL-U !
+   UNIX-PATH @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE UNIX-PATH ! ;
+
+
+: DROP-LISTENERS ( -- )
+   DROP-LISTENER
+   DROP-UNIX ;
+
+
+\ E-SOCKET for the file at the path, naming the kind its mode n gives.
+: NOT-SOCKET ( str n -- ) {: path:str mode:n :}
+   REASON:OPEN REASON:EXPECTED s" a unix socket, or nothing, at " REASON:APPEND
+   path false REASON:QUOTE
+   REASON:FOUND mode FS:KIND$ REASON:APPEND
+   REASON:FIX s" remove that file, or give the server another unix path"
+   REASON:APPEND
+   E-SOCKET REASON:STOP ;
+
+
+: LISTENED ( str -- ) {: path:str :}
+   REASON:OPEN s" a server is listening at " REASON:APPEND
+   path false REASON:QUOTE
+   REASON:FIX s" stop that server, or give this one another unix path"
+   REASON:APPEND
+   E-SOCKET REASON:STOP ;
+
+
+HB-TARGET-WINDOWS? 0= [if]
+: FOREIGN-LOCK ( str n -- ) {: lock:str owner:n :}
+   REASON:OPEN REASON:EXPECTED s" a lock file this server's user owns at " REASON:APPEND
+   lock false REASON:QUOTE
+   REASON:FOUND s" one user " REASON:APPEND  owner FMT:INT$ REASON:APPEND
+   s"  owns" REASON:APPEND
+   REASON:FIX s" remove that file, or give the server another unix path" REASON:APPEND
+   E-SOCKET REASON:STOP ;
+
+
+\ The lock file found at the path, closed unless this process's user owns
+\ it: another's would let that user hold the lock and keep the server out.
+: OWNED-LOCK ( fd str -- fd ) {: fd:fd lock:str :}
+   0 [: drop fd FS:FD-OWNER ;] catch {: code:n :}
+   code 0<> if
+      drop FS:ERRNO  fd FD>N FS:CLOSE-FD drop  lock s" reading the owner of" REPORT-UNIX
+   then
+   {: owner:n :}
+   owner PROCESS:EUID = if fd exit then
+   fd FD>N FS:CLOSE-FD drop  lock owner FOREIGN-LOCK ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+\ Windows has no user id to compare.
+: OWNED-LOCK ( fd str -- fd ) drop ;
+[then]
+
+
+HB-TARGET-WINDOWS? 0= [if]
+$12 constant OTHERS-WRITE          \ 0022: group and other write
+$200 constant STICKY               \ 01000
+
+
+: DIR-OWNED ( str n -- ) {: dir:str owner:n :}
+   REASON:OPEN s" the directory " REASON:APPEND  dir false REASON:QUOTE
+   s"  above the unix socket is owned by uid " REASON:APPEND
+   owner FMT:INT$ REASON:APPEND
+   REASON:FIX s" give the server a unix path whose directories only root or its user owns"
+   REASON:APPEND
+   E-SOCKET REASON:STOP ;
+
+
+: DIR-WRITABLE ( str -- ) {: dir:str :}
+   REASON:OPEN s" the directory " REASON:APPEND  dir false REASON:QUOTE
+   s"  above the unix socket is writable by others" REASON:APPEND
+   REASON:FIX s" take group and other write from it, or make it sticky"
+   REASON:APPEND
+   E-SOCKET REASON:STOP ;
+
+
+\ The directory's owner and mode, from one open descriptor.
+: DIR-STAT ( str -- n n ) {: dir:str :}
+   -1 >FD [: drop dir FS:OPEN-DIR-FOLLOW ;] catch {: code:n :}
+   code 0<> if drop FS:ERRNO dir s" opening the directory" REPORT-UNIX then
+   {: fd:fd :}
+   0 0 [: 2drop fd FS:FD-OWNER  fd FS:FD-STAT FS:STAT-MODE@ ;] catch
+   {: failed:n :}
+   failed 0<> if
+      2drop FS:ERRNO  fd FD>N FS:CLOSE-FD drop  dir s" reading the status of" REPORT-UNIX
+   then
+   fd FD>N FS:CLOSE-FD drop ;
+
+
+: SAFE-DIR ( str -- ) {: dir:str :}
+   dir DIR-STAT {: owner:n mode:n :}
+   owner 0<> owner PROCESS:EUID <> and if dir owner DIR-OWNED then
+   mode OTHERS-WRITE and 0<>  mode STICKY and 0=  and if dir DIR-WRITABLE then ;
+
+
+\ Every directory from / to the resolved parent is root's or this user's, and
+\ sticky if others may write it: no other user can then swap one or the socket.
+: SAFE-DIRS ( str -- ) {: real:str :}
+   real STR:LEN 1 ?do
+      real STR:DATA i + c@ [char] / = if real STR:DATA i >str SAFE-DIR then
+   loop
+   s" /" SAFE-DIR
+   real STR:LEN 1 > if real SAFE-DIR then ;
+
+
+\ The directory the path names its socket in, as given: `.` for none.
+: PARENT$ ( str -- str ) {: path:str :}
+   path STR:LEN begin
+      dup 0= if drop s" ." exit then
+      path STR:DATA over 1- + c@ [char] / = if
+         1- dup 0= if drop s" /" exit then
+         path STR:DATA swap >str exit
+      then
+      1-
+   again ;
+
+
+\ The path's parent resolved once, checked by SAFE-DIRS, and joined with the
+\ path's last name into UNIX-REAL-BUF.
+: RESOLVE-UNIX ( str -- ) {: path:str :}
+   [: path PARENT$ FS:ATOMIC-TARGET ;] catch {: code:n :}
+   code 0<> if FS:ERRNO path s" resolving the directory of" REPORT-UNIX then
+   {: real:str :}
+   real SAFE-DIRS
+   [: real path FS:BASENAME UNIX-REAL-BUF FS:JOIN-PATH ;] catch {: failed:n :}
+   failed 0<> if drop FS:ERRNO path s" resolving" REPORT-UNIX then
+   UNIX-REAL-U ! ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+\ Windows has no user ids to check directories by, and PARENT$ splits only at
+\ `/`: the given path, whose length PATH-ERRNO has capped, is taken as it is.
+: RESOLVE-UNIX ( str -- ) {: path:str :}
+   path STR:DATA UNIX-REAL-BUF path STR:LEN BYTE-COPY
+   path STR:LEN UNIX-REAL-U ! ;
+[then]
+
+
+: REAL$ ( -- str ) UNIX-REAL-BUF UNIX-REAL-U @ >str ;
+
+
+\ A path whose last name is empty, `.` or `..` names a directory.
+: DIRECTORY-NAME? ( str -- bool )
+   FS:BASENAME {: name:str :}
+   name STR:LEN 0=  name s" ." STR:= or  name s" .." STR:= or ;
+
+
+: NOT-NAMED ( str -- ) {: path:str :}
+   REASON:OPEN s" the unix path " REASON:APPEND  path false REASON:QUOTE
+   s"  names a directory, not a socket" REASON:APPEND
+   REASON:FIX s" end the path with the socket's name" REASON:APPEND
+   E-SOCKET REASON:STOP ;
+
+
+\ The lock file, made with LOCK-MODE when missing; close-on-exec, so no
+\ child keeps the lock, and a link at the path is never followed.
+: LOCK-OPEN ( str -- fd ) {: lock:str :}
+   -1 >FD [: drop lock LOCK-MODE FS:CREATE-NEW ;] catch {: code:n :}
+   code 0= if exit then
+   drop
+   FS:ERRNO FS:EEXIST <> if FS:ERRNO lock s" making the lock" REPORT-UNIX then
+   -1 >FD [: drop lock FS:OPEN-RDWR-NOFOLLOW ;] catch {: again:n :}
+   again 0= if lock OWNED-LOCK exit then
+   drop
+   FS:ERRNO lock s" opening the lock" REPORT-UNIX ;
+
+
+\ An exclusive flock on `<path>.lock`, held until DROP-UNIX: a connect is also
+\ refused by a live server before its listen, and on macOS by a full queue.
+: TAKE-LOCK ( str str -- ) {: real:str path:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^VEC:vector<u8> :}
+   real v VEC:APPEND  s" .lock" v VEC:APPEND
+   -1 >FD [: drop v VEC:BYTES LOCK-OPEN ;] catch {: code:n :}
+   v VEC:DELETE
+   code 0<> if code throw then
+   {: fd:fd :}
+   false [: drop fd FS-LOCK:TRY ;] catch {: failed:n :}
+   failed 0<> if
+      drop FS:ERRNO  fd FD>N FS:CLOSE-FD drop  path s" locking" REPORT-UNIX
+   then
+   {: held:bool :}
+   held 0= if fd FD>N FS:CLOSE-FD drop  path LISTENED then
+   fd FD>N 1+ UNIX-LOCK ! ;
+
+
+\ Whether the socket at the path is stale: a connect is refused, false once it is
+\ gone. A connect taken is a server that takes no lock, and is rejected.
+: STALE? ( str str -- bool ) {: real:str path:str :}
+   real UNIX:CONNECT
+   MATCH TCP4:connect-result
+      connected OF TCP4:CLOSE DROP-STATUS  path LISTENED ENDOF
+      failed OF
+         TCP4:ERRNO>N
+         dup ECONNREFUSED = if drop true exit then
+         dup ENOENT = if drop false exit then
+         path s" connecting to the socket" REPORT-UNIX
+      ENDOF
+   ;MATCH ;
+
+
+\ The file a bind found at the path, the path's lock held: a stale socket is
+\ removed; a live one, or a file of another kind, is rejected and stays.
+: CLEAR-STALE ( str str -- ) {: real:str path:str :}
+   real FS:TRY-LSTAT 0= if exit then
+   FS:STAT-MODE@ {: mode:n :}
+   mode FS:S-IFMT and FS:S-IFSOCK <> if path mode NOT-SOCKET then
+   real path STALE? 0= if exit then
+   [: real FS:REMOVE-FILE ;] catch {: code:n :}
+   code 0= if exit then
+   FS:ERRNO path s" removing the stale socket" REPORT-UNIX ;
+
+
+\ The unix listener bound at the path: 0, or the bind's errno.
+: BIND-UNIX ( str -- n )
+   UNIX:BIND
+   MATCH TCP4:bind-result
+      bound OF TCP4:LISTENER>N UNIX-CELL ! 0 ENDOF
+      failed OF TCP4:ERRNO>N ENDOF
+   ;MATCH ;
+
+
+\ A path PATH-ERRNO, DIRECTORY-NAME? or SAFE-DIRS rejects leaves no lock file;
+\ the lock, bind and chmod to 0666 before listen take the resolved path.
+: OPEN-UNIX ( str -- ) {: path:str :}
+   path PATH-ERRNO {: refused:n :}
+   refused 0<> if refused path s" bind to" REPORT-UNIX then
+   path DIRECTORY-NAME? if path NOT-NAMED then
+   path RESOLVE-UNIX
+   REAL$ PATH-ERRNO {: long:n :}
+   long 0<> if
+      long s" bind to"
+      [: REAL$ LOG:TEXT+ s" , the resolved path of " LOG:TEXT+ path LOG:TEXT+ ;]
+      STEP-FAILED
+   then
+   REAL$ path TAKE-LOCK
+   REAL$ BIND-UNIX
+   dup EADDRINUSE = if drop REAL$ path CLEAR-STALE REAL$ BIND-UNIX then
+   {: code:n :}
+   code 0<> if code path s" bind to" REPORT-UNIX then
+   [: REAL$ SOCKET-MODE FS:CHMOD-MODE ;] catch {: failed:n :}
+   failed 0<> if
+      FS:ERRNO DROP-UNIX path s" changing the mode of" REPORT-UNIX
+   then
+   UNIX@ BACKLOG TCP4:LISTEN
+   MATCH TCP4:status
+      ok OF ENDOF
+      failed OF TCP4:ERRNO>N DROP-UNIX path s" listen on" REPORT-UNIX ENDOF
+   ;MATCH
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^VEC:vector<u8> :}
+   path v VEC:APPEND
+   v NULLABLE:SOME UNIX-PATH ! ;
+
+
 \ The listener's waits awaited, so its descriptors close with no poll on them.
 : UNLISTEN ( -- )
-   ACCEPT-ARMED @ 0 <> if 0 ACCEPT-ARMED ! ACCEPT-TICKET @ UNWAIT then
+   UNWAIT-ACCEPTS
    WAKE-ARMED @ 0 <> if 0 WAKE-ARMED ! WAKE-TICKET @ UNWAIT then ;
 
 
@@ -1099,7 +1436,7 @@ ENUM drained whole short ;ENUM
 \ The listener's last acts however it leaves, a halt included; the kernel
 \ drops the connections still pending on a listening socket it closes.
 : LISTENER-EXIT ( -- )
-   [: UNLISTEN ;] [: DROP-LISTENER LEAVING ;] finally ;
+   [: UNLISTEN ;] [: DROP-LISTENERS LEAVING ;] finally ;
 
 
 : LISTENER-BODY ( -- )
@@ -1186,10 +1523,10 @@ ENUM drained whole short ;ENUM
 
 
 \ Gives back what a START that failed past its bind made: KILL releases a task
-\ that never started, and one that ran has dropped the listening socket.
+\ that never started, and one that ran has dropped the listening sockets.
 : UNLAUNCH ( -- )
    LISTENER-TASK TASK:KILL
-   DROP-LISTENER
+   DROP-LISTENERS
    PIPE-CLOSE
    START-READY TASK:SEMAPHORE-DESTROY
    STATIC-CLOSE
@@ -1197,9 +1534,9 @@ ENUM drained whole short ;ENUM
 
 
 \ STOP of a run BIND holds, claimed as stopping: no listener, waker or task was
-\ made, so the socket and the static tree are given back.
+\ made, so the sockets and the static tree are given back.
 : UNBIND ( -- )
-   DROP-LISTENER
+   DROP-LISTENERS
    STATIC-CLOSE
    construct run idle RUN! ;
 
@@ -1406,6 +1743,7 @@ STRUCTURE config DERIVE addr
    FIELD address n
    FIELD port n
    FIELD idle ms
+   FIELD unix str  \ a unix socket's path to listen on as well, empty for none
 ;STRUCTURE
 
 
@@ -1428,14 +1766,16 @@ private
    0 ENDED atomic!
    1 ACCEPTING !
    0 ACCEPT-ARMED !
+   0 UNIX-ARMED !
    0 WAKE-ARMED ! ;
 
 
-\ Opens the listening socket for a run claimed as starting, which goes back to
-\ idle when it fails.
-: OPEN-CLAIMED ( n n -- ) {: address:n port:n :}
-   [: address port OPEN-LISTENER ;] catch {: code:n :}
-   code 0 <> if construct run idle RUN! code throw then ;
+\ Opens the listening sockets, the unix one when a path is given, for a run
+\ claimed as starting; a failure closes both and puts the run back to idle.
+: OPEN-CLAIMED ( n n str -- ) {: address:n port:n path:str :}
+   [: address port OPEN-LISTENER  path STR:LEN 0<> if path OPEN-UNIX then ;]
+   catch {: code:n :}
+   code 0 <> if DROP-LISTENERS construct run idle RUN! code throw then ;
 
 
 \ START's claim of the run: true for the socket BIND holds, false for an idle
@@ -1464,6 +1804,30 @@ private
    E-SOCKET REASON:STOP ;
 
 
+: HELD-PATH$ ( -- str )
+   UNIX-PATH @ MATCH nullable
+      none OF s" " ENDOF
+      some OF VEC:BYTES ENDOF
+   ;MATCH ;
+
+
+: UNIX-SHOWN ( str -- ) {: path:str :}
+   path STR:LEN 0= if s" no unix socket" REASON:APPEND exit then
+   s" the unix socket " REASON:APPEND  path false REASON:QUOTE ;
+
+
+\ A START after BIND whose config's unix path is not BIND's, empty for none,
+\ puts the run back to bound.
+: UNFIT-UNIX ( str -- ) {: path:str :}
+   path HELD-PATH$ STR:= if exit then
+   construct run bound RUN!
+   REASON:OPEN s" HTTP:START after HTTP:BIND: " REASON:APPEND
+   REASON:EXPECTED HELD-PATH$ UNIX-SHOWN
+   REASON:FOUND path UNIX-SHOWN
+   REASON:FIX s" give START the unix path BIND took" REASON:APPEND
+   E-SOCKET REASON:STOP ;
+
+
 : BIND-REJECTED ( run -- ) {: found:run :}
    REASON:OPEN s" HTTP:BIND: " REASON:APPEND
    REASON:EXPECTED s" an idle server" REASON:APPEND
@@ -1477,22 +1841,24 @@ private
 public
 
 
-\ Opens the config's listening socket and serves nothing, so settings that name
+\ Opens the config's listening sockets and serves nothing, so settings that name
 \ the bound PORT come before START. E-STATE, naming the run, unless it is idle.
 : BIND ( ^config -- )
    {: cfg:^config :}
    construct run idle construct run starting RUN-MOVE {: found:run :}
    found construct run idle RUN-EQ 0= if found BIND-REJECTED then
-   cfg HTTP-CONFIG:ADDRESS @ cfg HTTP-CONFIG:PORT @ OPEN-CLAIMED
+   cfg HTTP-CONFIG:ADDRESS @ cfg HTTP-CONFIG:PORT @ cfg HTTP-CONFIG:UNIX @
+   OPEN-CLAIMED
    construct run bound RUN! ;
 
 
-\ Serves the socket BIND holds, E-SOCKET unless the config names its address
-\ and its port or 0; without BIND, opens the config's listening socket first.
+\ Serves the sockets BIND holds, E-SOCKET unless the config names their
+\ address, port or 0, and unix path; without BIND, opens the config's first.
 : START ( ^config -- )
    {: cfg:^config :}
    cfg HTTP-CONFIG:ADDRESS @ {: address:n :}
    cfg HTTP-CONFIG:PORT @ {: port:n :}
+   cfg HTTP-CONFIG:UNIX @ {: path:str :}
    cfg HTTP-CONFIG:IDLE @ MS>N {: idle:n :}
    NOT-RUNNING
    idle 1 < if
@@ -1502,10 +1868,10 @@ public
       E-IDLE REASON:STOP
    then
    CLAIM-START {: held:bool :}
-   held if address port UNFIT-HELD then
+   held if address port UNFIT-HELD  path UNFIT-UNIX then
    idle IDLE-MS !
    START-COUNTS
-   held 0= if address port OPEN-CLAIMED then
+   held 0= if address port path OPEN-CLAIMED then
    [: LAUNCH ;] catch {: launch:n :}
    launch 0 <> if UNLAUNCH launch throw then
    START-ERROR atomic@ {: arm:n :}
@@ -1532,9 +1898,9 @@ public
 
 
 
-\ Ends a bound or served run and gives back all but a passed socket: a request
-\ begun by the end of the stop's linger is answered and closed; a task busy past
-\ the bound is killed.
+\ Ends a bound or served run and gives back all but a passed socket, leaving
+\ the unix socket's file and its lock file: a request begun by the end of the
+\ stop's linger is answered and closed; a task busy past the bound is killed.
 : STOP ( -- )
    construct run bound construct run stopping RUN-MOVE
    construct run bound RUN-EQ if UNBIND exit then

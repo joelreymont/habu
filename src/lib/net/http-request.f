@@ -1146,4 +1146,9 @@ public
    rec CONN-SERVING @ TCP4:HUNG-UP? ;
 
 
+\ Whether the request came over the unix socket HTTP:config's unix names.
+: UNIX? ( request -- bool )
+   CONN-OF-REQUEST CONN-UNIX @ ;
+
+
 ;package
