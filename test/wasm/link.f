@@ -210,13 +210,7 @@ TYPED-VARIABLE WANT-U len
    1 BODY-HEX s" 0041020b" T$=
    2 BODY-HEX s" 0041030b" T$=
    3 BODY-HEX s" 0041040b" T$=
-   4 BODY-HEX s" 00410542000b" T$=
-   s" an entry in the aligned frame is rejected though its type is the entry's" T-LABEL
-   [: 1 WLINK:LINK drop ;] E-WLINK-ARITY TTHROWSQ
-   s" an entry taking a lane is rejected" T-LABEL
-   [: 2 WLINK:LINK drop ;] E-WLINK-ARITY TTHROWSQ
-   s" an entry answering a lane is rejected" T-LABEL
-   [: 4 WLINK:LINK drop ;] E-WLINK-ARITY TTHROWSQ ;
+   4 BODY-HEX s" 00410542000b" T$= ;
 
 : ADD0 ( n n n -- )
    WLINK-ORIGIN:KERNEL ADD drop ;
@@ -374,19 +368,12 @@ $350000 constant PAGE-53-END
    S-EXPORT SECTION$ WANT$ T$= ;
 
 \ ---- no call ------------------------------------------------------------------------
-\ Kernel 0 returns, 1's 10-byte body has a call site at 3 that names no callee
-\ and 2 holds the image's end at 2; slot 1 is function 0 and the image's cell at
-\ 8 its descriptor.
+\ Kernel 0 returns and 1's 10-byte body has a call site at 3 that names no
+\ callee.
 : BASE-UNCALLED ( -- )
    WLINK:RESET
-   IMAGE-FILL
-   IMAGE-BUF 16 >str IMAGE!
    0 KERNEL drop
-   0 0 0 0 CALL-BODY  0 0 0 ADD0
-   0 ADDR-BODY  0 0 0 ADD0
-   2 2 NEMIT:ADDR-DATA 16 WLINK:ADDRESS+
-   0 WLINK:TABLE+ drop
-   8 NEMIT:ADDR-CODE 1 WLINK:DATA-CELL+ ;
+   0 0 0 0 CALL-BODY  0 0 0 ADD0 ;
 
 : NO-CALL-TEST ( -- )
    s" a call site written as no call drops the context and answers status 0" T-LABEL

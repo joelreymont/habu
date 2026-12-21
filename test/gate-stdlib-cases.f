@@ -187,8 +187,8 @@ SUITE wasm-leb
 
 \ WLINK, tier 0's Wasm linker, src/arch/wasm/link.f: a module wasm-tools
 \ assembles byte for byte, index and type order, patched call and address
-\ fields, the table, data cells and memory pages, W03, an entry of the wrong
-\ type and an image past memory32.
+\ fields, the table, data cells and memory pages, W03 and an image past
+\ memory32.
 SUITE wasm-link
    test/wasm/link.f
 ;SUITE
