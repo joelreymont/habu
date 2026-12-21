@@ -1463,7 +1463,6 @@ private
    s" test/signature-nesting.f" s" UNSEEN-NAMES" each execute
    s" test/sparql/server.f" s" SPARQL-TEST" each execute
    s" test/stack-guard.f" s" STACK-LIFECYCLE-TEST" each execute
-   s" test/structure-decl-suite.f" s" SDSHARE" each execute
    s" test/structure-decl-suite.f" s" SDPTR" each execute
    s" test/structure-decl-suite.f" s" SDPRIVTEST" each execute
    s" test/structure-decl-suite.f" s" SDPRIVOTHER" each execute

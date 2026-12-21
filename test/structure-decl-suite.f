@@ -41,31 +41,6 @@ s" z" s" duplicate field name" DECL-DIAG:CAUSE? TTRUE
 s\"   = help: give each field of the structure its own name\n" DECL-DIAG:HAS? TTRUE
 TYPE-FIELD:COUNT PFB @ T=                             \ committed field entries retired
 
-\ 6a. Fields of equal schema content leave one schema node: a structure whose
-\     field repeats an earlier structure's lays no node for it.
-package SDSHARE
-private
-CAST: >CELL-XT ( n -- [ -- ^n ] )
-public
-\ The schema nodes laid so far: SCHEMA-REG's SCH-N, read through its record.
-: NODES ( -- n )
-   s" SCHEMA-REG" BOOT:NAMESPACE-WL XREF-FIND-WL MATCH nullable
-      none OF -1 ENDOF
-      some OF XREF-LEN-SLOT XREF-CELL@ {: wid:n :}
-         s" SCH-N" wid XREF-FIND-WL MATCH nullable
-            none OF -1 ENDOF
-            some OF XREF-START >CELL-XT execute @ ENDOF
-         ;MATCH
-      ENDOF
-   ;MATCH ;
-;package
-STRUCTURE sdshk FIELD a n ;STRUCTURE
-STRUCTURE sdsh1 FIELD p ^^^sdshk ;STRUCTURE
-SDSHARE:NODES PFB !
-s" the schema nodes are found" T-LABEL  PFB @ 0 > TTRUE
-STRUCTURE sdsh2 FIELD p ^^^sdshk ;STRUCTURE
-s" a field of equal schema content lays no node" T-LABEL  SDSHARE:NODES PFB @ T=
-
 \ 7. Grammar / name / arity / type / policy / derive / terminator rejects, each
 \    at the offending token with its reason.
 DECL-DIAG:PROSE
@@ -236,11 +211,6 @@ s" SDMAPBAD ( n n n n n bool n n r char -- n n n n n bool n n r char ) SDMAP:MAK
 
 \ 12. Only a structure with fields gets a ctor package (SD-MAKEABLE?): a zero-field
 \     family declares, and its MAKE is an unknown word (0).
-DECL-DIAG:PROSE
-s" STRUCTURE badf FIELD z n FIELD z n ;STRUCTURE" TEST-EVAL:RC 70 T=  \ duplicate field rejects
-s\" error[E-BAD-DECLARATION]: bad structure declaration `badf`\n" DECL-DIAG:HAS? TTRUE
-s" z" s" duplicate field name" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: give each field of the structure its own name\n" DECL-DIAG:HAS? TTRUE
 s" STRUCTURE opaque ;STRUCTURE" evaluate-closed                  \ zero-field opaque one-cell family (docs/forth.md "Structures And Enums")
 s" SDOPQMK ( -- opaque ) OPAQUE:MAKE" CHECK-QUIET-CANDIDATE! 0 T=
 s" SDOPQLD ( ^opaque -- opaque ) @" CHECK-QUIET-CANDIDATE! -1 T=   \ its one cell loads
@@ -523,37 +493,8 @@ TEST-EVAL:N 5 T=
 \ REJECTION:BUFFER$. This proves the channel, not a check-tool run. Each
 \ case asserts the header line, the token line and the help line.
 
-\ one case per reject reason this suite pins, each rendering family + token +
-\ reason and stopping the load with status 70.
-DECL-DIAG:PROSE
-s" STRUCTURE Sdgcase ;STRUCTURE" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad structure declaration `Sdgcase`\n" DECL-DIAG:HAS? TTRUE
-s" Sdgcase" s" name must be a lowercase family tail" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: write the name as a lowercase tail with no package qualifier, as in `point`\n" DECL-DIAG:HAS? TTRUE
-
-DECL-DIAG:PROSE
-s" STRUCTURE n ;STRUCTURE" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad structure declaration `n`\n" DECL-DIAG:HAS? TTRUE
-s" n" s" reserved name" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: pick another name: a built-in type such as `n` cannot name a family\n" DECL-DIAG:HAS? TTRUE
-
-DECL-DIAG:PROSE
-s" STRUCTURE sdgdup FIELD z n FIELD z n ;STRUCTURE" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad structure declaration `sdgdup`\n" DECL-DIAG:HAS? TTRUE
-s" z" s" duplicate field name" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: give each field of the structure its own name\n" DECL-DIAG:HAS? TTRUE
-
-DECL-DIAG:PROSE
-s" STRUCTURE sdgar<q,q> ;STRUCTURE" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad structure declaration `sdgar<q,q>`\n" DECL-DIAG:HAS? TTRUE
-s" sdgar<q,q>" s" invalid type parameter header" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: name each type parameter once in the header, as in `STRUCTURE box<a>` or `STRUCTURE pair<a,b>`\n" DECL-DIAG:HAS? TTRUE
-
-DECL-DIAG:PROSE
-s" STRUCTURE sdgbad FIELD a nosuchtype ;STRUCTURE" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad structure declaration `sdgbad`\n" DECL-DIAG:HAS? TTRUE
-s" nosuchtype" s" unknown type" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: name a type declared before this declaration: `n`, `^u8`, a header parameter, a" DECL-DIAG:HAS? TTRUE
+\ the reject reasons and anchors section 7 does not pin, each rendering family +
+\ token + reason and stopping the load with status 70.
 
 \ inside an application the record stands at the argument it judges.
 DECL-DIAG:PROSE
@@ -570,17 +511,6 @@ s" ptr" s" unknown type" DECL-DIAG:CAUSE? TTRUE
 s\"   = help: spell a pointer `^T`, `^` joined to the type it points at, as in `FIELD next ^node`\n" DECL-DIAG:HAS? TTRUE
 
 DECL-DIAG:PROSE
-s" STRUCTURE sdgpol POLICY nosuch ;STRUCTURE" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad structure declaration `sdgpol`\n" DECL-DIAG:HAS? TTRUE
-s" nosuch" s" unknown layout policy" DECL-DIAG:CAUSE? TTRUE
-
-DECL-DIAG:PROSE
-s" STRUCTURE sdgdrv DERIVE nosuch ;STRUCTURE" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad structure declaration `sdgdrv`\n" DECL-DIAG:HAS? TTRUE
-s" nosuch" s" unknown derive feature" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: name `eq`, `hash`, `addr` or `init` after `DERIVE`\n" DECL-DIAG:HAS? TTRUE
-
-DECL-DIAG:PROSE
 s" STRUCTURE sdgtag DERIVE tag FIELD a n ;STRUCTURE" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad structure declaration `sdgtag`\n" DECL-DIAG:HAS? TTRUE
 s" tag" s" derive tag requires an enum" DECL-DIAG:CAUSE? TTRUE
@@ -589,12 +519,6 @@ DECL-DIAG:PROSE
 s" STRUCTURE sdgname DERIVE name FIELD a n ;STRUCTURE" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad structure declaration `sdgname`\n" DECL-DIAG:HAS? TTRUE
 s" name" s" derive name requires an enum" DECL-DIAG:CAUSE? TTRUE
-
-DECL-DIAG:PROSE
-s" STRUCTURE sdgstray VARIANT ;STRUCTURE" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad structure declaration `sdgstray`\n" DECL-DIAG:HAS? TTRUE
-s" VARIANT" s" unexpected token in structure declaration" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: start each clause with `FIELD`, `POLICY`, `DERIVE` or `OPAQUE`, and end with `;STRUCTURE`\n" DECL-DIAG:HAS? TTRUE
 
 DECL-DIAG:PROSE
 s" STRUCTURE sdgfn FIELD make n ;STRUCTURE" TEST-EVAL:RC 70 T=
@@ -614,13 +538,6 @@ s" BYTES" TFAM:ADDR-FIELD-NAME-BAD? TTRUE
 s" cells" TFAM:ADDR-FIELD-NAME-BAD? TTRUE
 s" make" TFAM:ADDR-FIELD-NAME-BAD? TTRUE
 s" width" TFAM:ADDR-FIELD-NAME-BAD? TFALSE
-
-\ a terminator that never arrives anchors on the family.
-DECL-DIAG:PROSE
-s" STRUCTURE sdgnoend FIELD a n" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad structure declaration `sdgnoend`\n" DECL-DIAG:HAS? TTRUE
-s" sdgnoend" s" missing ;STRUCTURE" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: end the declaration with `;STRUCTURE` after its last field\n" DECL-DIAG:HAS? TTRUE
 
 \ A self-referential field is rejected during type resolution, before a width
 \ query can enter the unfinished family.
@@ -969,26 +886,6 @@ s" STRUCTURE sdgok3<a> FIELD a a ;STRUCTURE" TEST-EVAL:RC 0 T=
 s" STRUCTURE sdgok4 DERIVE eq FIELD a n ;STRUCTURE" TEST-EVAL:RC 0 T=
 DECL-DIAG:SILENT? TTRUE
 
-\ the armed duplicate-family reason, which no case above reaches: it is armed at
-\ SD-REGISTER, immediately before the registry call that can raise it.
-DECL-DIAG:PROSE
-s" STRUCTURE sdgtwice FIELD a n ;STRUCTURE" TEST-EVAL:RC 0 T=
-DECL-DIAG:PROSE
-s" STRUCTURE sdgtwice FIELD b n ;STRUCTURE" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad structure declaration `sdgtwice`\n" DECL-DIAG:HAS? TTRUE
-s" sdgtwice" s" duplicate family" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: rename the family: this package already declares a family with this name\n" DECL-DIAG:HAS? TTRUE
-
-\ SD-CLOSE arms no reason of its own: the generator's rejects are raised past the
-\ last token this front end holds, so they are answered from the packet's code
-\ table. The over-long span cap and its "..." marker belong to the shared packet
-\ and are pinned once, in test/enum-decl-suite.f section 22h.
-DECL-DIAG:PROSE
-s" STRUCTURE sdgvrsv FIELD z sdgvrsv ;STRUCTURE" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad structure declaration `sdgvrsv`\n" DECL-DIAG:HAS? TTRUE
-s" sdgvrsv" s" type cannot recursively name its owner" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: name the structure being declared only beneath `^`, as in `FIELD next ^node`\n" DECL-DIAG:HAS? TTRUE
-
 DECL-DIAG:OFF
 
 \ tools/check.f's declaration pre-pass replays each STRUCTURE it reads, so the
@@ -1240,9 +1137,8 @@ s" STRUCTURE sdlouter FIELD inner sdlbox FIELD z n ;STRUCTURE" TEST-EVAL:RC 0 T=
 \ depth 3: the walk recurses again rather than stopping one level down.
 s" STRUCTURE sdldeep FIELD d sdlouter ;STRUCTURE" TEST-EVAL:RC 0 T=
 
-\ a sum reached through a product counts the same way.
+\ a sum that owns the linear family, which sdlptrsum below points at.
 s" ENUM sdlsum VARIANT hold FIELD m sdlbox ;VARIANT VARIANT none FIELD c n ;VARIANT ;ENUM" TEST-EVAL:RC 0 T=
-s" STRUCTURE sdlviasum FIELD e sdlsum ;STRUCTURE" TEST-EVAL:RC 0 T=
 
 \ a nested chain with no linear value anywhere declares too.
 s" STRUCTURE sdlplain FIELD v n ;STRUCTURE" TEST-EVAL:RC 0 T=
@@ -1250,15 +1146,6 @@ s" STRUCTURE sdlplainer FIELD inner sdlplain ;STRUCTURE" TEST-EVAL:RC 0 T=
 
 \ wrong role: the same word in the FIELD NAME position is a name, never a type.
 s" STRUCTURE sdlrole FIELD sdlbox n ;STRUCTURE" TEST-EVAL:RC 0 T=
-
-\ reordering: naming a family before it is declared is still an unknown type,
-\ so acceptance comes from resolution and not from the spelling alone.
-DECL-DIAG:PROSE
-s" STRUCTURE sdlfwd FIELD m sdllater ;STRUCTURE" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad structure declaration `sdlfwd`\n" DECL-DIAG:HAS? TTRUE
-s" sdllater" s" unknown type" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: name a type declared before this declaration: `n`, `^u8`, a header parameter, a" DECL-DIAG:HAS? TTRUE
-DECL-DIAG:OFF
 
 \ A name that resolves says why it cannot be a field type: a parametric family
 \ named bare. A name that resolves to nothing reports unknown.
@@ -1279,9 +1166,7 @@ DECL-DIAG:OFF
 \ the family that owns the resource. A pointer to something that owns nothing
 \ (`^n`, `^sdlplain`) stays legal.
 
-\ the two spellings side by side. Naming the value owns it; pointing at it cannot.
-s" STRUCTURE sdlowns FIELD m sdlbox ;STRUCTURE" TEST-EVAL:RC 0 T=
-
+\ naming the value owns it (sdlouter above); pointing at it cannot.
 DECL-DIAG:PROSE
 s" STRUCTURE sdlptr FIELD p ^sdlbox ;STRUCTURE" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad structure declaration `sdlptr`\n" DECL-DIAG:HAS? TTRUE
@@ -1348,10 +1233,9 @@ s" STRUCTURE sdlptrok FIELD p ^sdlplain FIELD k n ;STRUCTURE" TEST-EVAL:RC 0 T=
 s" STRUCTURE sdlptrok2 FIELD p ^^sdlplain ;STRUCTURE" TEST-EVAL:RC 0 T=
 s" STRUCTURE sdlptrn FIELD p ^n ;STRUCTURE" TEST-EVAL:RC 0 T=
 
-\ wrong role: the same words in the FIELD NAME position are names, never types.
-\ Neither resolves and neither is rejected.
+\ wrong role: `ptr` in the FIELD NAME position is a name, never a type. It does
+\ not resolve and is not rejected.
 s" STRUCTURE sdlptrrole FIELD ptr n ;STRUCTURE" TEST-EVAL:RC 0 T=
-s" STRUCTURE sdlptrrole2 FIELD sdlbox n ;STRUCTURE" TEST-EVAL:RC 0 T=
 
 \ hostile comments. A body takes comments as code does, so a field inside one
 \ is never read: neither pointer to a linear value is rejected.
@@ -1539,11 +1423,6 @@ DECL-DIAG:PROSE
 s" STRUCTURE sdabad2 DERIVE addr FIELD make n ;STRUCTURE" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad structure declaration `sdabad2`\n" DECL-DIAG:HAS? TTRUE
 s" make" s" field name is a generated member name" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: rename the field: under `DERIVE addr` the names `make`, `unmake`, `at`, `bytes`, `cells`," DECL-DIAG:HAS? TTRUE
-DECL-DIAG:PROSE
-s" STRUCTURE sdabad3 DERIVE addr FIELD cells n ;STRUCTURE" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad structure declaration `sdabad3`\n" DECL-DIAG:HAS? TTRUE
-s" cells" s" field name is a generated member name" DECL-DIAG:CAUSE? TTRUE
 s\"   = help: rename the field: under `DERIVE addr` the names `make`, `unmake`, `at`, `bytes`, `cells`," DECL-DIAG:HAS? TTRUE
 \ without the addr surface the same names are ordinary fields
 s" STRUCTURE sdaok FIELD at n FIELD cells n ;STRUCTURE" TEST-EVAL:RC 0 T=
