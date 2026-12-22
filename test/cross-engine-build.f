@@ -4,7 +4,8 @@
 \ hb-build.f reads its argv. Neither file it writes is run. A program whose top
 \ level binds its callback is rejected: binding runs MAIN-BASE, a target
 \ word; so is one whose top level calls a FUNCTION: word or the loader. One
-\ whose top level reads FFI:ERRNO reads the build machine's errno.
+\ whose top level reads FFI:ERRNO reads the build machine's errno, and one whose
+\ top level fails to remove a directory states the build machine's text for it.
 
 require src/lib/string.f
 require src/lib/span.f
@@ -154,6 +155,20 @@ PATH-CAP BUFFER: PROG     variable PROG-U
    s" the errno program's cross-build exits 0" T-LABEL  rc 0 T=
    s" its top level reads ENOENT" T-LABEL  enoent TTRUE ;
 
+\ A program whose top level removes the test's directory, which holds the
+\ program's source: the failure states the cause, not a target word.
+: RMDIR-SOURCE$ ( -- str )
+   SB-RESET  S\" require src/lib/fs-mutate.f\ns\" " SB-APPEND  DIR$ SB-APPEND
+   S\" \" FS:REMOVE-DIR\n: MAIN ( -- ) ;\n" SB-APPEND  SB$ ;
+
+: RMDIR-CASE ( CMD:command -- CMD:command )
+   SRC$ RMDIR-SOURCE$ FS:WRITE-ALL
+   SRC$ PROG$ BUILD {: rc:n :}
+   CMD:ERR$ s" Directory not empty" STR:CONTAINS? {: stated:bool :}
+   rc 0<> stated and 0= if rc SHOW then
+   s" the directory program's cross-build fails" T-LABEL  rc 0<> TTRUE
+   s" its failure states the directory is not empty" T-LABEL  stated TTRUE ;
+
 \ A program whose top level opens a library on line 2.
 : DLOPEN-SOURCE$ ( -- str )
    S\" require src/lib/ffi-abi.f\ns\\\" libc.so.6\\z\" STR:DATA FFI:NOW FFI:DLOPEN drop\n: MAIN ( -- ) ;\n" ;
@@ -170,7 +185,8 @@ PATH-CAP BUFFER: PROG     variable PROG-U
    s" the rejection names DLOPEN on the call's line" T-LABEL  placed TTRUE ;
 
 : CHECKS ( -- )
-   [: ENGINE-CASE PROGRAM-CASE BIND-CASE HEAP-CASE FFI-CASE ERRNO-CASE DLOPEN-CASE ;]
+   [: ENGINE-CASE PROGRAM-CASE BIND-CASE HEAP-CASE FFI-CASE ERRNO-CASE RMDIR-CASE
+      DLOPEN-CASE ;]
    CMD:WITH-COMMAND ;
 
 : REMOVE ( -- ) DIR$ FS:REMOVE-TREE ;

@@ -447,10 +447,9 @@ FUNCTION: FSTAT fstat ( n ^u8 -- i32 ) READ-ONLY ;FUNCTION
 FUNCTION: STRERROR strerror_r ( n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 FUNCTION: GNU-STRERROR strerror_r ( n ^u8 n -- ^u8 ) READ-ONLY ;FUNCTION
 
-\ Errno n's text and the host call's result, 0 on Linux.
+\ Errno n's text in the buffer, NUL-terminated, and strerror-r's result.
 : ERRNO-TEXT ( n ^u8 n -- str n ) {: e buf:^ cap :}
-   HB-TARGET-MACOS? if buf cap >str e buf cap STRERROR exit then
-   e buf cap GNU-STRERROR dup ZLEN >str 0 ;
+   buf cap >str  e buf cap SPAN:MAKE strerror-r ;
 
 \ fstatat(2): the NUL-terminated name relative to a directory descriptor into a
 \ buffer of libc's struct stat, not lstat64's layout.

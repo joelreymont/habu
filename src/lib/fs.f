@@ -141,8 +141,8 @@ $7FFFFFFF constant PREAD-MAX
 
 public
 \ Errno n's whole host text without its NUL, valid until this task's next
-\ ERRNO$ or FS throw that states an errno; ERRNO unchanged. On macOS a text
-\ whose NUL passes TEXT-CAP is E-SPAN-CAPACITY.
+\ ERRNO$ or FS throw that states an errno; ERRNO unchanged. A text whose NUL
+\ passes TEXT-CAP is E-SPAN-CAPACITY.
 : ERRNO$ ( n -- str )
    {: e:n :}
    e TEXT-BUF TEXT-CAP OS-FILE:ERRNO-TEXT {: text:str rc:n :}
