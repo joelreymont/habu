@@ -344,6 +344,7 @@ OPT-OBJECT 211 + constant OPT-DNS-SERVERS \ CURLOPT_DNS_SERVERS
 package CURL-TEST
 
 private
+EXPORT CURL:BORROW-PARTS!
 
 CAST: BLEN>N ( NUM:byte-len -- n )
 CAST: N>BLEN ( n -- NUM:byte-len )
@@ -409,6 +410,7 @@ create STREAM-CHUNK-TWO STREAM-CAP allot
 create RETRY-POLLS 16 allot             \ two pollfds: pooled socket and listener
 create CAPTURE-BUF PATH-CAP allot       \ the path the rejected start's stderr goes to
 create BORROWED-BUF 3 allot             \ FORM$'s length
+TYPED-VARIABLE TEXTS-VEC ^VEC:vector<str>   \ BORROW-PARTS!'s texts
 create ADDR-BUF 16 allot                \ an address's bytes, network order
 $40 constant SOFT-LIMIT                 \ the descriptor limit the starved start sets
 0 constant F-DUPFD                      \ the same number on Linux and macOS
@@ -443,6 +445,11 @@ variable SERVER-BAD
 variable SERVER-ERRNO
 variable SERVER-HITS
 variable RETRY-POST-HITS
+\ What the server read of /resent's last two POST bodies: length and sum.
+variable RESENT-LEN
+variable RESENT-SUM
+variable FIRST-LEN
+variable FIRST-SUM
 variable RESET-NEXT                     \ how the resend's connection ends, 0 before
 variable PROXY-CHALLENGES               \ 407s the credential cases' proxy sent
 variable SILENT-LISTENER
@@ -538,6 +545,7 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : PATH-COUNT$ ( -- str ) s" /count" ;
 : PATH-FOUND$ ( -- str ) s" /found" ;
 : PATH-SEE-OTHER$ ( -- str ) s" /see-other" ;
+: PATH-RESENT$ ( -- str ) s" /resent" ;
 : PATH-TEMPORARY$ ( -- str ) s" /temporary" ;
 : PATH-HUGE$ ( -- str ) s" /huge" ;
 : PATH-BOUNDED$ ( -- str ) s" /bounded" ;
@@ -1424,6 +1432,39 @@ create LINGER-VAL 8 allot               \ the server task's struct linger
    conn SEND-RESPONSE ;
 
 
+\ A body's sum, which its bytes and their order decide.
+: SUM+ ( n str -- n ) {: b:str :}
+   b STR:LEN 0 ?do 31 * b STR:DATA i + c@ + loop ;
+
+\ Reads the request's whole declared body, of any size, into RESENT-LEN and
+\ RESENT-SUM, the body before it into FIRST-LEN and FIRST-SUM.
+: RESENT-BODY ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   DECLARED-LENGTH {: want:n :}
+   RESENT-LEN @ FIRST-LEN !  RESENT-SUM @ FIRST-SUM !
+   REQ-BUF HEAD-U @ + REQ-U @ HEAD-U @ - want min >str {: head:str :}
+   0 head SUM+ RESENT-SUM !
+   head STR:LEN
+   begin dup want < while
+      dup want swap - conn swap SINK-CHUNK {: k:n :}
+      RESENT-SUM @ REQ-BUF k >str SUM+ RESENT-SUM !
+      k 0= if RESENT-LEN ! exit then
+      k +
+   repeat RESENT-LEN ! ;
+
+\ The first request is answered and its connection kept until the POST comes on
+\ it, which is read whole and never answered: libcurl sends it again on a
+\ connection of its own.
+: SERVE-RESENT ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   s" POST" METHOD-IS? if
+      conn RESENT-BODY  s" 200 OK" s" ok" RESPOND  conn SEND-RESPONSE exit
+   then
+   conn SEND-KEPT
+   conn RETRY-NEXT {: next:n :}
+   next 1 = if conn REQ-READ if conn RESENT-BODY else 1 SERVER-BAD +! then then
+   conn TCP4:CLOSE PEER-STATUS
+   next 0 < if 1 SERVER-STOP atomic-add drop then ;
+
+
 \ REQ-BUF keeps only the last bytes of a head longer than it.
 : REQ-KEEP-TAIL ( -- )
    REQ-BUF REQ-CAP + 3 - REQ-BUF 3 BYTE-COPY
@@ -1563,6 +1604,7 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
       s" POST" METHOD-IS? if conn SERVE-RETRY-POST else conn SERVE-RETRY-PRIME then
       exit
    then
+   PATH-RESENT$ PATH-IS? if conn SERVE-RESENT exit then
    PATH-ECHO$ PATH-IS? if conn SERVE-ECHO exit then
    PATH-COUNT$ PATH-IS? if conn SERVE-COUNT exit then
    PATH-FOUND$ PATH-IS? if conn s" 302 Found" SERVE-MOVED exit then
@@ -2480,6 +2522,40 @@ TASK:MIN-STACK TASK:TASK READY-TASK
    BODY$ FORM$ STR:ENDS-WITH? TTRUE ;
 
 
+\ The texts of BORROW-PARTS!'s bodies here, one body at a time.
+: TEXTS ( -- ^VEC:vector<str> )
+   TEXTS-VEC @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] str VEC:NEW TEXTS-VEC ! then
+   TEXTS-VEC @ ;
+
+: TEXT+ ( str -- ) TEXTS VEC:PUSH ! ;
+
+\ BORROWED-BUF as a text a byte, an empty one among them.
+: FORM-TEXTS ( -- )
+   TEXTS 0 VEC:RESIZE
+   FORM$ STR:LEN 0 ?do
+      BORROWED-BUF i + 1 >str TEXT+  s" " TEXT+
+   loop ;
+
+: PARTS-ECHO ( CURL:handle str -- ) {: subject:CURL:handle label:str :}
+   subject ECHO-FETCH
+   label T-LABEL
+   s" POST /echo " ECHO-STARTS? TTRUE
+   s" Content-Length: 3" ECHO-HAS? TTRUE
+   BODY$ FORM$ STR:ENDS-WITH? TTRUE ;
+
+: TEST-PARTS-POST ( -- )
+   s" b=2" {: first:str :}
+   first STR:DATA BORROWED-BUF first STR:LEN BYTE-COPY
+   PATH-ECHO$ GET-READY {: subject:CURL:handle :}
+   FORM-TEXTS
+   subject TEXTS BORROW-PARTS! EXPECT-OK
+   FORM$ STR:DATA BORROWED-BUF FORM$ STR:LEN BYTE-COPY
+   subject s" a body in parts is its texts, sent as they are when the transfer runs"
+   PARTS-ECHO
+   subject s" the handle's next transfer sends the parts again" PARTS-ECHO
+   subject CURL:CLEANUP ;
+
+
 : NO-BODY-HEADERS ( -- )
    s" Content-Length:" ECHO-HAS? TFALSE
    s" Content-Type:" ECHO-HAS? TFALSE ;
@@ -2514,6 +2590,39 @@ TASK:MIN-STACK TASK:TASK READY-TASK
    s" GET /echo " ECHO-STARTS? TTRUE
    NO-BODY-HEADERS
    s" Cookie: probe=value1" ECHO-HAS? TTRUE
+   subject CURL:CLEANUP ;
+
+
+\ Sets the handle's body by the form the letter names and answers the body: p
+\ BORROW-PARTS!, b BORROW-BODY!, c BODY!, else GET!'s none. No two are as long.
+: BODY-FORM! ( CURL:handle n -- str ) {: subject:CURL:handle form:n :}
+   form [char] p = if
+      TEXTS 0 VEC:RESIZE  s" par" TEXT+  s" ts=1" TEXT+
+      subject TEXTS BORROW-PARTS! EXPECT-OK  s" parts=1" exit
+   then
+   form [char] b = if subject s" b=22" CURL:BORROW-BODY! EXPECT-OK s" b=22" exit then
+   form [char] c = if subject s" c=333" CURL:BODY! EXPECT-OK s" c=333" exit then
+   subject CURL:GET! EXPECT-OK s" " ;
+
+: FORM-ECHO ( str -- ) {: body:str :}
+   body STR:LEN 0= if s" GET /echo " ECHO-STARTS? TTRUE NO-BODY-HEADERS exit then
+   s" POST /echo " ECHO-STARTS? TTRUE
+   s" Content-Length:" ECHO-COUNT 1 T=
+   BODY$ body STR:ENDS-WITH? TTRUE
+   BODY$ STR:DATA BODY$ STR:LEN body STR:LEN - >str S\" \r\n\r\n" STR:ENDS-WITH? TTRUE ;
+
+\ Each form comes after each other one on the one handle, and a 307 has libcurl
+\ rewind each body and send it a second time.
+: TEST-BODY-FORMS ( -- )
+   PATH-TEMPORARY$ GET-READY {: subject:CURL:handle :}
+   subject true CURL:FOLLOW! EXPECT-OK
+   s" pbpcpgbcbgcgp" {: forms:str :}
+   s" a body set by one form leaves nothing of the form before it" T-LABEL
+   forms STR:LEN 0 ?do
+      subject forms STR:DATA i + c@ BODY-FORM! {: body:str :}
+      subject ECHO-FETCH
+      body FORM-ECHO
+   loop
    subject CURL:CLEANUP ;
 
 
@@ -5260,6 +5369,39 @@ variable BOUNDED-MOST                    \ the most bytes the body vector held a
    RETRY-POST-HITS atomic@ 2 T= ;
 
 
+70000 constant RESENT-U
+create RESENT-BUF RESENT-U allot
+
+\ A body several of libcurl's reads take, in texts that end nowhere near one's end.
+: RESENT-TEXTS ( -- n )
+   TEXTS 0 VEC:RESIZE
+   RESENT-U 0 ?do i 251 mod >U8 RESENT-BUF i + c! loop
+   RESENT-BUF 1 >str TEXT+
+   RESENT-BUF 1+ 40000 >str TEXT+
+   s" " TEXT+
+   RESENT-BUF 40001 + RESENT-U 40001 - >str TEXT+
+   0 RESENT-BUF RESENT-U >str SUM+ ;
+
+\ libcurl sends a request again by itself while no reply byte came, so the
+\ body's parts are read a second time, from the first's start.
+: CASE-PARTS-RESENT ( -- )
+   PATH-RESENT$ GET-READY {: subject:CURL:handle :}
+   subject BODY-CAP >LEN MULTI-FETCH
+   RESENT-TEXTS {: sum:n :}
+   subject TEXTS BORROW-PARTS! EXPECT-OK
+   subject BODY-CAP >LEN MULTI-FETCH
+   subject CURL:UPLOADED {: sent:n :}
+   subject CURL:CLEANUP
+   s" a body in parts libcurl sends again is whole both times" T-LABEL
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 200 T=
+   FIRST-LEN @ RESENT-U T=
+   FIRST-SUM @ sum T=
+   RESENT-LEN @ RESENT-U T=
+   RESENT-SUM @ sum T=
+   sent RESENT-U T= ;
+
+
 : CASE-RETRY-FRESH ( -- )
    PATH-RETRY$ GET-READY {: subject:CURL:handle :}
    subject BODY-CAP >LEN MULTI-FETCH
@@ -6645,6 +6787,7 @@ TIGHT-FILL
    [: CURL:LOOP-START ;] CURL:E-STATE TTHROWSQ
    CASE-PUBLIC-ONLY
    CASE-RETRY-DEFAULT
+   CASE-PARTS-RESENT
    CASE-RETRY-FRESH
    CASE-PUBLIC-FRESH
    PARITY-LIMITS
@@ -7055,6 +7198,8 @@ HB-TARGET-MACOS? 0= [if]
    TEST-HUGE-POST
    TEST-NO-EXPECT-WAIT
    TEST-BORROWED-POST
+   TEST-PARTS-POST
+   TEST-BODY-FORMS
    TEST-METHOD
    TEST-REDIRECT-VERBS
    TEST-RESET
@@ -7134,6 +7279,8 @@ HB-TARGET-MACOS? [if]
    TEST-HUGE-POST
    TEST-NO-EXPECT-WAIT
    TEST-BORROWED-POST
+   TEST-PARTS-POST
+   TEST-BODY-FORMS
    TEST-METHOD
    TEST-REDIRECT-VERBS
    TEST-RESET

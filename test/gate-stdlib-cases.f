@@ -779,6 +779,12 @@ SUITE model
    src/lib/net/model-test.f
 ;SUITE
 
+\ The one copy MODEL's open calls hold of each text they share, and the memory
+\ of waiting calls. Its own suite: it measures the whole process's memory.
+SUITE model-shared
+   src/lib/net/model-shared-test.f
+;SUITE
+
 \ TEST-ISSUER's routes on a loopback port and tools/test-issuer.f as a child.
 SUITE test-issuer
    src/lib/net/test-issuer-test.f

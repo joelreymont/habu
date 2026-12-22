@@ -15,9 +15,11 @@
 \ writes one info line as it lands.
 \ Test: src/lib/net/model-test.f.
 \ STORAGE CLASS. CALLER-OWNED: each call and settings record, and the arena
-\ OPEN allocates for a call until CLOSE. PROCESS-WIDE: the list of rate-limit
-\ windows chat and embedding replies report, never freed, under one lock
-\ (WINDOW-LOCK), and MODEL:LOG's flag, written before the first call.
+\ OPEN allocates for a call until CLOSE. PROCESS-WIDE: the instructions,
+\ schemas, tools and parts open calls hold, each once however many hold it and
+\ freed with its last holder, under one lock (SHARED-LOCK); the list of
+\ rate-limit windows chat and embedding replies report, never freed, under one
+\ lock (WINDOW-LOCK), and MODEL:LOG's flag, written before the first call.
 require src/lib/base64.f
 require src/lib/byte-buffer.f
 require src/lib/entropy.f
@@ -30,7 +32,10 @@ require src/lib/fs.f
 require src/lib/fsm.f
 require src/lib/heap.f
 require src/lib/json.f
+require src/lib/le.f
 require src/lib/log.f
+require src/lib/map-core.f
+require src/lib/map.f
 require src/lib/memory.f
 require src/lib/net/curl.f
 require src/lib/net/event-stream.f
@@ -147,6 +152,8 @@ require src/lib/adt/result.f
 package MODEL
 
 private
+EXPORT CURL:BORROW-PARTS!
+EXPORT CURL:TEXTS-LEN
 -9700 constant E-FIRST
 -9799 constant E-LAST
 \ idle; prepared: JOURNAL-INPUT$ finished the chat request; started: START,
@@ -161,7 +168,7 @@ ENUM call-result none content vectors ;ENUM
 \ head, then reads on.
 ENUM receive-rest reading dropping heading ;ENUM
 \ A call's chat input: none, building (PARTS-RESET started it, every write
-\ done), broken (a write did not complete) or finished (PART-FINISH closed it;
+\ done), broken (a write did not complete) or finished (FINISH-INPUT closed it;
 \ a count keeps it finished for the CHAT or START that sends it, and a
 \ compaction replaces its parts and items with the window and keeps it
 \ finished).
@@ -217,8 +224,6 @@ STRUCTURE allocation DERIVE addr
 STRUCTURE call DERIVE addr
    FIELD arena allocation
    FIELD body-w JSON:writer
-   FIELD parts-w JSON:writer
-   FIELD journal-parts-w JSON:writer
    FIELD gate TASK:sem
    FIELD gate-ready bool
    FIELD handle option<CURL:handle>
@@ -479,6 +484,49 @@ STRUCTURE receipt DERIVE addr
 
 CAST: >RECEIPT ( ^u8 -- ^receipt )
 
+48 constant SHARED-KEY-BYTES
+
+\ A text open calls hold: key, SHARED-KEY$'s; uses, how many holders; kept,
+\ the text itself, quoted as a JSON string or as given, as its key says.
+STRUCTURE shared DERIVE addr
+   BUFFER key SHARED-KEY-BYTES
+   FIELD uses n
+   FIELD kept ^VEC:vector<u8>
+;STRUCTURE
+
+\ plain and cached: a text, cached with the prompt cache's breakpoint.
+ENUM part-kind plain cached image ;ENUM
+
+\ An input part: text, the quoted text or image data URL; noted, an image's
+\ object in the journal input, none for a text.
+STRUCTURE part DERIVE addr
+   FIELD kind part-kind
+   FIELD text nullable<shared>
+   FIELD noted nullable<shared>
+;STRUCTURE
+
+\ A text the draft's JSON leaves out: it belongs before the draft's byte off.
+STRUCTURE splice DERIVE addr
+   FIELD off n
+   FIELD text str
+;STRUCTURE
+
+\ A call's request: the quoted instructions; the schema or the tools, as the
+\ call's form names; the parts; the draft's splices; its pieces, the draft and
+\ its splices in order, which CURL sends from; body-u, the bytes of the body
+\ last built; journal, the journal input, no base while there is none.
+STRUCTURE request DERIVE addr
+   FIELD system nullable<shared>
+   FIELD form nullable<shared>
+   FIELD parts ^VEC:vector<part>
+   FIELD splices ^VEC:vector<splice>
+   FIELD pieces ^VEC:vector<str>
+   FIELD body-u n
+   FIELD journal allocation
+;STRUCTURE
+
+CAST: >REQUEST ( ^u8 -- ^request )
+
 256 constant SCRATCH-INITIAL
 1000 constant US-PER-MS
 \ The first rest's bound, doubled with each resend; 33 doublings of it in ns
@@ -493,8 +541,10 @@ CAST: >RECEIPT ( ^u8 -- ^receipt )
 1800 constant SEND-SECONDS
 \ A chat, count or compaction connect (DNS, TCP, TLS) past this ends E-TRANSPORT.
 60 constant CONNECT-SECONDS
-\ The room each read of an event stream lands in; an event may span reads.
-16384 constant CHUNK-BYTES
+\ The room a read of an event stream lands in, until one fills it, and after;
+\ an event may span reads.
+4096 constant CHUNK-BYTES
+16384 constant CHUNK-MOST
 1 constant OPENAI
 2 constant OLLAMA
 
@@ -502,13 +552,10 @@ CAST: >RECEIPT ( ^u8 -- ^receipt )
 SCRATCH-BASE-AT 1 cells + constant GEN-HDR-AT
 GEN-HDR-AT BUF:HDR-BYTES + constant EMBED-HDR-AT
 EMBED-HDR-AT BUF:HDR-BYTES + constant KEY-SPEC-HDR-AT
-KEY-SPEC-HDR-AT BUF:HDR-BYTES + constant SYSTEM-HDR-AT
-SYSTEM-HDR-AT BUF:HDR-BYTES + constant FORM-HDR-AT
-FORM-HDR-AT BUF:HDR-BYTES + constant PARTS-AT
-PARTS-AT 1 cells + constant JOURNAL-PARTS-AT
-JOURNAL-PARTS-AT 1 cells + constant ITEMS-HDR-AT
-ITEMS-HDR-AT BUF:HDR-BYTES + constant BODY-AT
-BODY-AT 1 cells + constant INPUT-HDR-AT
+KEY-SPEC-HDR-AT BUF:HDR-BYTES + constant ITEMS-HDR-AT
+ITEMS-HDR-AT BUF:HDR-BYTES + constant DRAFT-AT
+DRAFT-AT 1 cells + constant MESSAGE-AT
+MESSAGE-AT REQUEST-BYTES + constant INPUT-HDR-AT
 INPUT-HDR-AT BUF:HDR-BYTES + constant URI-HDR-AT
 URI-HDR-AT BUF:HDR-BYTES + constant EFFORT-HDR-AT
 EFFORT-HDR-AT BUF:HDR-BYTES + constant TIER-HDR-AT
@@ -518,8 +565,7 @@ IDENTITY-HDR-AT BUF:HDR-BYTES + constant BASE-URL-HDR-AT
 BASE-URL-HDR-AT BUF:HDR-BYTES + constant URL-HDR-AT
 URL-HDR-AT BUF:HDR-BYTES + constant GEN-CONFIG-AT
 GEN-CONFIG-AT 1 cells + constant EMBED-CONFIG-AT
-EMBED-CONFIG-AT 1 cells + constant JOURNAL-INPUT-AT
-JOURNAL-INPUT-AT 1 cells + constant JOURNAL-RECORD-AT
+EMBED-CONFIG-AT 1 cells + constant JOURNAL-RECORD-AT
 JOURNAL-RECORD-AT 1 cells + constant JOURNAL-OUT-HDR-AT
 JOURNAL-OUT-HDR-AT BUF:HDR-BYTES + constant REPLAY-CONTENT-HDR-AT
 REPLAY-CONTENT-HDR-AT BUF:HDR-BYTES + constant RESPONSE-HDR-AT
@@ -599,6 +645,127 @@ CAST: >PLACES-CELL ( ^u8 -- ^^VEC:vector<input-place> )
 
 : DELETE-CAUSE ( ^u8 -- ) >RECEIPT RECEIPT-CAUSE @ VEC:DELETE ;
 
+\ ---- the texts open calls share ----
+
+CAST: SHARED>N ( ^shared -- n )
+CAST: N>SHARED ( n -- ^shared )
+
+\ The texts held, each keyed by its own key bytes.
+TYPED-VARIABLE SHARED-MAP ^n SCRATCH-ONLY
+\ Held for the map and a text's count only.
+TASK:FACILITY SHARED-LOCK
+SHARED-LOCK TASK:FACILITY-INIT
+
+: WITH-SHARED-LOCK ( R [ R -- S ] -- S )
+   SHARED-LOCK TASK:GET [: SHARED-LOCK TASK:RELEASE ;] finally ;
+
+: SHARED$ ( ^shared -- str ) SHARED-KEPT @ VEC:BYTES ;
+
+\ Under SHARED-LOCK: the text keyed so, with one holder more, none for none.
+: SHARED-HOLD ( str -- nullable<shared> )
+   {: key:str :}
+   SHARED-MAP @ NULL-PTR = if NULLABLE:NONE exit then
+   SHARED-MAP @ key MAP:GET MATCH option
+      none OF NULLABLE:NONE ENDOF
+      some OF
+         N>SHARED {: t:^ :}
+         1 t SHARED-USES +!
+         t NULLABLE:SOME
+      ENDOF
+   ;MATCH ;
+
+\ Under SHARED-LOCK: the text keyed as t with one holder more, which is t,
+\ entered, when there was none.
+: SHARED-ENTER ( ^shared -- ^shared )
+   {: t:^ :}
+   t SHARED-KEY SPAN:$ {: key:str :}
+   key SHARED-HOLD MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
+   SHARED-MAP HEAP:ALLOCATOR MAP:ROOM
+   t SHARED>N SHARED-MAP @ key MAP:SET
+   1 t SHARED-USES !
+   t ;
+
+: SHARED-FREE ( ^shared -- )
+   {: t:^ :}
+   t SHARED-KEPT @ VEC:DELETE
+   HEAP:ALLOCATOR t ALLOC:DELETE ;
+
+\ Under SHARED-LOCK: one holder of t fewer; whether it was the last, t then
+\ off the map.
+: SHARED-LEFT? ( ^shared -- bool )
+   {: t:^ :}
+   -1 t SHARED-USES +!
+   t SHARED-USES @ 0 > if false exit then
+   SHARED-MAP @ t SHARED-KEY SPAN:$ MAP:REMOVE drop
+   true ;
+
+\ Ends the caller's hold of t, which frees t when no other is left.
+: SHARED-GIVE ( ^shared -- )
+   {: t:^ :}
+   [: t SHARED-LEFT? ;] WITH-SHARED-LOCK if t SHARED-FREE then ;
+
+\ Leaves the cell with no text, its hold ended.
+: SLOT-GIVE ( ^nullable<shared> -- )
+   {: at:^ :}
+   at @ {: held :}
+   NULLABLE:NONE at !
+   held MATCH nullable
+      none OF ENDOF
+      some OF SHARED-GIVE ENDOF
+   ;MATCH ;
+
+\ The bytes of the text the cell holds, empty for none.
+: SLOT$ ( ^nullable<shared> -- str )
+   @ MATCH nullable
+      none OF s" " ENDOF
+      some OF SHARED$ ENDOF
+   ;MATCH ;
+
+\ The length of the cell's text as it was given, which its key holds; 0 for none.
+: SLOT-GIVEN ( ^nullable<shared> -- n )
+   @ MATCH nullable
+      none OF 0 ENDOF
+      some OF SHARED-KEY SPAN:$ STR:DATA 32 + LE:U64@ ENDOF
+   ;MATCH ;
+
+: PARTS-GIVE ( ^VEC:vector<part> -- )
+   {: v:^ :}
+   v VEC:COUNT 0 ?do
+      v i VEC:AT PART-TEXT SLOT-GIVE
+      v i VEC:AT PART-NOTED SLOT-GIVE
+   loop
+   v 0 VEC:RESIZE ;
+
+\ Unmaps the request's journal input, when it has one.
+: JOURNAL-DROP ( ^request -- )
+   REQUEST-JOURNAL {: a :}
+   a MODEL-ALLOCATION:BASE @ MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH
+   a MODEL-ALLOCATION:SIZE @ MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES
+   NULLABLE:NONE a MODEL-ALLOCATION:BASE ! ;
+
+: MAKE-REQUEST ( ^u8 -- )
+   >REQUEST {: q :}
+   HEAP:ALLOCATOR 0 [type] part VEC:NEW q REQUEST-PARTS !
+   HEAP:ALLOCATOR 0 [type] splice VEC:NEW q REQUEST-SPLICES !
+   HEAP:ALLOCATOR 0 [type] str VEC:NEW q REQUEST-PIECES ! ;
+
+: DELETE-REQUEST ( ^u8 -- )
+   >REQUEST {: q :}
+   q REQUEST-SYSTEM SLOT-GIVE
+   q REQUEST-FORM SLOT-GIVE
+   q REQUEST-PARTS @ {: v:^ :}
+   v NULL-PTR <> if v PARTS-GIVE then
+   v VEC:DELETE
+   q REQUEST-SPLICES @ VEC:DELETE
+   q REQUEST-PIECES @ VEC:DELETE
+   q JOURNAL-DROP ;
+
 \ A call is open while its arena has a base.
 : OPEN-BASE ( ^call -- ^u8 )
    MODEL-CALL:ARENA MODEL-ALLOCATION:BASE @ MATCH nullable
@@ -612,12 +779,9 @@ CAST: >PLACES-CELL ( ^u8 -- ^^VEC:vector<input-place> )
    base GEN-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
    base EMBED-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
    base KEY-SPEC-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
-   base SYSTEM-HDR-AT + CELL-VIEW 128 BUF:N>BLEN BUF:INIT
-   base FORM-HDR-AT + CELL-VIEW 128 BUF:N>BLEN BUF:INIT
-   base PARTS-AT + BYTES-MAKE
-   base JOURNAL-PARTS-AT + BYTES-MAKE
    base ITEMS-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
-   base BODY-AT + BYTES-MAKE
+   base DRAFT-AT + BYTES-MAKE
+   base MESSAGE-AT + MAKE-REQUEST
    base INPUT-HDR-AT + CELL-VIEW 256 BUF:N>BLEN BUF:INIT
    base URI-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
    base EFFORT-HDR-AT + CELL-VIEW 32 BUF:N>BLEN BUF:INIT
@@ -630,7 +794,6 @@ CAST: >PLACES-CELL ( ^u8 -- ^^VEC:vector<input-place> )
    base URL-HDR-AT + CELL-VIEW 128 BUF:N>BLEN BUF:INIT
    base GEN-CONFIG-AT + BYTES-MAKE
    base EMBED-CONFIG-AT + BYTES-MAKE
-   base JOURNAL-INPUT-AT + BYTES-MAKE
    base JOURNAL-RECORD-AT + BYTES-MAKE
    base JOURNAL-OUT-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
    base REPLAY-CONTENT-HDR-AT + CELL-VIEW 256 BUF:N>BLEN BUF:INIT
@@ -660,12 +823,9 @@ CAST: >PLACES-CELL ( ^u8 -- ^^VEC:vector<input-place> )
    base GEN-HDR-AT + CELL-VIEW BUF:DISPOSE
    base EMBED-HDR-AT + CELL-VIEW BUF:DISPOSE
    base KEY-SPEC-HDR-AT + CELL-VIEW BUF:DISPOSE
-   base SYSTEM-HDR-AT + CELL-VIEW BUF:DISPOSE
-   base FORM-HDR-AT + CELL-VIEW BUF:DISPOSE
-   base PARTS-AT + BYTES-DELETE
-   base JOURNAL-PARTS-AT + BYTES-DELETE
    base ITEMS-HDR-AT + CELL-VIEW BUF:DISPOSE
-   base BODY-AT + BYTES-DELETE
+   base DRAFT-AT + BYTES-DELETE
+   base MESSAGE-AT + DELETE-REQUEST
    base INPUT-HDR-AT + CELL-VIEW BUF:DISPOSE
    base URI-HDR-AT + CELL-VIEW BUF:DISPOSE
    base EFFORT-HDR-AT + CELL-VIEW BUF:DISPOSE
@@ -678,7 +838,6 @@ CAST: >PLACES-CELL ( ^u8 -- ^^VEC:vector<input-place> )
    base URL-HDR-AT + CELL-VIEW BUF:DISPOSE
    base GEN-CONFIG-AT + BYTES-DELETE
    base EMBED-CONFIG-AT + BYTES-DELETE
-   base JOURNAL-INPUT-AT + BYTES-DELETE
    base JOURNAL-RECORD-AT + BYTES-DELETE
    base JOURNAL-OUT-HDR-AT + CELL-VIEW BUF:DISPOSE
    base REPLAY-CONTENT-HDR-AT + CELL-VIEW BUF:DISPOSE
@@ -726,18 +885,14 @@ CAST: >PLACES-CELL ( ^u8 -- ^^VEC:vector<input-place> )
 : GEN-BUF ( ^call -- ^n ) GEN-HDR-AT HEADER ;
 : EMBED-BUF ( ^call -- ^n ) EMBED-HDR-AT HEADER ;
 : KEY-SPEC-BUF ( ^call -- ^n ) KEY-SPEC-HDR-AT HEADER ;
-: SYSTEM-BUF ( ^call -- ^n ) SYSTEM-HDR-AT HEADER ;
-\ The schema or the tools, as the call's form names.
-: FORM-BUF ( ^call -- ^n ) FORM-HDR-AT HEADER ;
-: PARTS-BYTES ( ^call -- ^VEC:vector<u8> )
-   PARTS-AT BYTES-AT ;
-\ The parts as the journal input names them: an image by its digest.
-: JOURNAL-PARTS-BYTES ( ^call -- ^VEC:vector<u8> )
-   JOURNAL-PARTS-AT BYTES-AT ;
+: REQUEST ( ^call -- ^request )
+   MESSAGE-AT REQUEST-BYTES REGION SPAN:$ STR:DATA >REQUEST ;
 \ The history items as given, joined by single commas.
 : ITEMS-BUF ( ^call -- ^n ) ITEMS-HDR-AT HEADER ;
-: BODY-BYTES ( ^call -- ^VEC:vector<u8> )
-   BODY-AT BYTES-AT ;
+\ The call's own JSON of the body or journal input last built, with none of its
+\ splices.
+: DRAFT-BYTES ( ^call -- ^VEC:vector<u8> )
+   DRAFT-AT BYTES-AT ;
 : INPUT-BUF ( ^call -- ^n ) INPUT-HDR-AT HEADER ;
 : URI-BUF ( ^call -- ^n ) URI-HDR-AT HEADER ;
 : EFFORT-BUF ( ^call -- ^n ) EFFORT-HDR-AT HEADER ;
@@ -751,8 +906,6 @@ CAST: >PLACES-CELL ( ^u8 -- ^^VEC:vector<input-place> )
    GEN-CONFIG-AT BYTES-AT ;
 : EMBED-CONFIG-BYTES ( ^call -- ^VEC:vector<u8> )
    EMBED-CONFIG-AT BYTES-AT ;
-: JOURNAL-INPUT-BYTES ( ^call -- ^VEC:vector<u8> )
-   JOURNAL-INPUT-AT BYTES-AT ;
 : JOURNAL-RECORD-BYTES ( ^call -- ^VEC:vector<u8> )
    JOURNAL-RECORD-AT BYTES-AT ;
 : JOURNAL-OUT-BUF ( ^call -- ^n ) JOURNAL-OUT-HDR-AT HEADER ;
@@ -938,12 +1091,12 @@ CAST: >PLACES-CELL ( ^u8 -- ^^VEC:vector<input-place> )
    c GEN-BUF BUFFER$ ;
 : EMBED-MODEL$ ( ^call -- str ) EMBED-BUF BUFFER$ ;
 : KEY-SPEC$ ( ^call -- str ) KEY-SPEC-BUF BUFFER$ ;
-: SYSTEM$ ( ^call -- str ) SYSTEM-BUF BUFFER$ ;
-: FORM$ ( ^call -- str ) FORM-BUF BUFFER$ ;
-: PARTS$ ( ^call -- str ) PARTS-BYTES VEC:BYTES ;
-: JOURNAL-PARTS$ ( ^call -- str ) JOURNAL-PARTS-BYTES VEC:BYTES ;
+\ The instructions as a JSON string, empty when none are set.
+: SYSTEM$ ( ^call -- str ) REQUEST REQUEST-SYSTEM SLOT$ ;
+: FORM$ ( ^call -- str ) REQUEST REQUEST-FORM SLOT$ ;
 : ITEMS$ ( ^call -- str ) ITEMS-BUF BUFFER$ ;
-: BODY$ ( ^call -- str ) BODY-BYTES VEC:BYTES ;
+\ The bytes of the request body last built.
+: BODY-LEN ( ^call -- n ) REQUEST REQUEST-BODY-U @ ;
 : EFFORT$ ( ^call -- str )
    {: c :}
    c PICK-CELL @ {: r:n :}
@@ -973,8 +1126,13 @@ CAST: >PLACES-CELL ( ^u8 -- ^^VEC:vector<input-place> )
 : BASE-URL$ ( ^call -- str ) BASE-URL-BUF BUFFER$ ;
 : GEN-CONFIG$ ( ^call -- str ) GEN-CONFIG-BYTES VEC:BYTES ;
 : EMBED-CONFIG$ ( ^call -- str ) EMBED-CONFIG-BYTES VEC:BYTES ;
+\ The journal input, empty while there is none.
 : JOURNAL-INPUT-SPAN$ ( ^call -- str )
-   JOURNAL-INPUT-BYTES VEC:BYTES ;
+   REQUEST REQUEST-JOURNAL {: a :}
+   a MODEL-ALLOCATION:BASE @ MATCH nullable
+      none OF s" " ENDOF
+      some OF a MODEL-ALLOCATION:SIZE @ >str ENDOF
+   ;MATCH ;
 : JOURNAL-RECORD$ ( ^call -- str ) JOURNAL-RECORD-BYTES VEC:BYTES ;
 : JOURNAL-OUT$ ( ^call -- str ) JOURNAL-OUT-BUF BUFFER$ ;
 : REPLAY-CONTENT$ ( ^call -- str ) REPLAY-CONTENT-BUF BUFFER$ ;
@@ -1215,6 +1373,69 @@ CAST: >PLACES-CELL ( ^u8 -- ^^VEC:vector<input-place> )
    v 0 VEC:RESIZE
    v VEC:CAP target > if v target VEC:TRIM-N then ;
 
+\ The text's key, valid until HASH-WORK's next use: the SHA-256 of its bytes as
+\ given, their count, and whether it is kept quoted as a JSON string.
+: SHARED-KEY$ ( str bool ^call -- str )
+   {: s:str quoted:bool c :}
+   c HASH-WORK {: w :}
+   w SHA256-CTX-BYTES + {: key:^ :}
+   w s key SHA256-IN
+   s STR:LEN key 32 + LE:U64!
+   quoted bool>n key 40 + LE:U64!
+   key SHARED-KEY-BYTES >str ;
+
+: SHARED-FILL ( str bool ^VEC:vector<u8> ^call -- )
+   {: s:str quoted:bool v:^ c :}
+   quoted if
+      c MODEL-CALL:BODY-W v JSON:OPEN s JSON:WRITE-STRING JSON:CLOSE
+   else
+      s v VEC:APPEND
+   then
+   v v VEC:COUNT VEC:TRIM-N ;
+
+\ A text of its own for the key, with no holder and off the map.
+: SHARED-NEW ( str bool str ^call -- ^shared )
+   {: s:str quoted:bool key:str c :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   [: s quoted v c SHARED-FILL
+      HEAP:ALLOCATOR [type] shared ALLOC:NEW ;] catch {: code:n :}
+   code 0<> if v VEC:DELETE code throw then
+   {: t:^ :}
+   key t SHARED-KEY SPAN:COPY
+   0 t SHARED-USES !
+   v t SHARED-KEPT !
+   t ;
+
+\ The one copy of the text open calls hold, held for the caller until
+\ SHARED-GIVE. A text no call holds is copied outside the lock, so of two calls
+\ that bring it at once the later drops its copy.
+: SHARED-TAKE ( str bool ^call -- ^shared )
+   {: s:str quoted:bool c :}
+   s quoted c SHARED-KEY$ {: key:str :}
+   [: key SHARED-HOLD ;] WITH-SHARED-LOCK MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
+   s quoted key c SHARED-NEW {: t:^ :}
+   [: [: t SHARED-ENTER ;] WITH-SHARED-LOCK ;] catch {: code:n :}
+   code 0<> if t SHARED-FREE code throw then
+   {: held:^ :}
+   held t <> if t SHARED-FREE then
+   held ;
+
+\ Leaves the cell holding the text, its hold on the one before ended after.
+: SLOT! ( str bool ^nullable<shared> ^call -- )
+   {: s:str quoted:bool at:^ c :}
+   s quoted c SHARED-TAKE {: t:^ :}
+   at SLOT-GIVE
+   t NULLABLE:SOME at ! ;
+
+\ SLOT! of the text REQUIRE-SOME passes.
+: SLOT-SOME ( str str bool ^nullable<shared> ^call -- )
+   {: s:str ns:str quoted:bool at:^ c :}
+   s ns REQUIRE-SOME
+   s quoted at c SLOT! ;
+
 \ No reply usage seen yet.
 : RESET-USAGE ( ^call -- )
    TOKENS {: t :}
@@ -1386,6 +1607,9 @@ public
 
 \ Installs the journal, which resumes completed calls from the caller's
 \ durable store through get and put under the header's rules. OPEN disables it.
+\ Each gets the request's journal input as its str, built for it: get's stands
+\ until get answers false, else until the call's next request or CLOSE; put's
+\ is the same bytes built again and stands until the next request or CLOSE.
 : JOURNAL! ( n [ n str ^n -- bool ] [ n str str -- ] ^call -- )
    {: ctx:n get put c :}
    c REQUIRE-REST
@@ -1667,7 +1891,7 @@ public
 : SYSTEM! ( str ^call -- )
    {: s:str c :}
    c UNPREPARE drop
-   s s" SYSTEM!'s text" c SYSTEM-BUF REPLACE-SOME
+   s s" SYSTEM!'s text" true c REQUEST REQUEST-SYSTEM c SLOT-SOME
    false c MODEL-CALL:SYSTEM-CACHED ! ;
 
 \ SYSTEM!, sent as the input's first message, a developer one whose part
@@ -1675,13 +1899,13 @@ public
 : CACHE-SYSTEM! ( str ^call -- )
    {: s:str c :}
    c UNPREPARE drop
-   s s" CACHE-SYSTEM!'s text" c SYSTEM-BUF REPLACE-SOME
+   s s" CACHE-SYSTEM!'s text" true c REQUEST REQUEST-SYSTEM c SLOT-SOME
    true c MODEL-CALL:SYSTEM-CACHED ! ;
 
 : SCHEMA! ( str ^call -- )
    {: s:str c :}
    c UNPREPARE drop
-   s s" SCHEMA!'s schema" c FORM-BUF REPLACE-SOME
+   s s" SCHEMA!'s schema" false c REQUEST REQUEST-FORM c SLOT-SOME
    construct reply-form schema c MODEL-CALL:FORM ! ;
 
 \ Rejects WEB-SEARCH! on a call whose form, named by the text, is no schema.
@@ -1714,7 +1938,7 @@ public
 : TOOLS! ( str ^call -- )
    {: s:str c :}
    c UNPREPARE drop
-   s s" TOOLS!'s tools" c FORM-BUF REPLACE-SOME
+   s s" TOOLS!'s tools" false c REQUEST REQUEST-FORM c SLOT-SOME
    construct reply-form tools c MODEL-CALL:FORM ! ;
 
 private
@@ -1878,8 +2102,6 @@ public
 private
 
 : WRITER ( ^call -- ^JSON:writer ) MODEL-CALL:BODY-W ;
-: PART-WRITER ( ^call -- ^JSON:writer ) MODEL-CALL:PARTS-W ;
-: JOURNAL-PART-WRITER ( ^call -- ^JSON:writer ) MODEL-CALL:JOURNAL-PARTS-W ;
 
 \ The flag says whether the configuration carries the effort, when one is set.
 : BUILD-GEN-CONFIG ( bool ^call -- )
@@ -1964,42 +2186,62 @@ public
 
 private
 
-: PART-OPEN ( ^call -- )
-   {: c :}
-   c PART-WRITER c PARTS-BYTES JSON:OPEN JSON:WRITE-ARRAY-START drop
-   c JOURNAL-PART-WRITER c JOURNAL-PARTS-BYTES JSON:OPEN
-   JSON:WRITE-ARRAY-START drop ;
-
-: PART-FINISH ( ^call -- )
-   {: c :}
-   c REQUIRE-BUILDING
-   construct input-state broken c MODEL-CALL:CHAT-INPUT !
-   c PART-WRITER JSON:WRITE-ARRAY-END JSON:CLOSE
-   c JOURNAL-PART-WRITER JSON:WRITE-ARRAY-END JSON:CLOSE
-   construct input-state finished c MODEL-CALL:CHAT-INPUT ! ;
-
 \ Finishes a building input and passes a finished one, as a count or a
 \ compaction leaves it.
 : FINISH-INPUT ( ^call -- )
    {: c :}
    c MODEL-CALL:CHAT-INPUT @ MATCH input-state
       none OF E-STATE throw ENDOF
-      building OF c PART-FINISH ENDOF
+      building OF construct input-state finished c MODEL-CALL:CHAT-INPUT ! ENDOF
       broken OF E-STATE throw ENDOF
       finished OF ENDOF
    ;MATCH ;
-
-: PART-COMMA ( ^call -- )
-   {: c :}
-   c MODEL-CALL:PARTS-COUNT @ 0 > if
-      c PART-WRITER JSON:WRITE-COMMA drop
-      c JOURNAL-PART-WRITER JSON:WRITE-COMMA drop
-   then ;
 
 : PART-ADDED ( ^call -- )
    {: c :}
    c MODEL-CALL:PARTS-COUNT @ 1+ c MODEL-CALL:PARTS-COUNT !
    construct input-state building c MODEL-CALL:CHAT-INPUT ! ;
+
+\ Adds a part of the kind that holds no text yet.
+: PART+ ( part-kind ^call -- ^part )
+   {: k:part-kind c :}
+   c REQUEST REQUEST-PARTS @ VEC:PUSH {: p :}
+   k p PART-KIND !
+   NULLABLE:NONE p PART-TEXT !
+   NULLABLE:NONE p PART-NOTED !
+   p ;
+
+: DRAFT-OPEN ( ^call -- )
+   {: c :}
+   c DRAFT-BYTES c RESET-BYTES
+   c REQUEST REQUEST-SPLICES @ 0 VEC:RESIZE
+   c WRITER c DRAFT-BYTES JSON:OPEN drop ;
+
+\ Writes the text, one JSON value or several joined by commas, as a splice: the
+\ draft keeps its place, and the text stays until the draft's pieces are used.
+: SPLICE ( ^JSON:writer str ^call -- ^JSON:writer )
+   {: s:str c :}
+   s" " JSON:WRITE-RAW
+   c REQUEST REQUEST-SPLICES @ VEC:PUSH {: p :}
+   c DRAFT-BYTES VEC:COUNT p SPLICE-OFF !
+   s p SPLICE-TEXT ! ;
+
+\ Ends the draft and lists its pieces.
+: DRAFT-DONE ( ^call -- )
+   {: c :}
+   c WRITER JSON:CLOSE
+   c REQUEST REQUEST-SPLICES @ {: cuts:^ :}
+   c REQUEST REQUEST-PIECES @ {: v:^ :}
+   c DRAFT-BYTES VEC:BYTES {: own:str :}
+   v 0 VEC:RESIZE
+   0 cuts VEC:COUNT 0 ?do
+      cuts i VEC:AT {: from:n p :}
+      p SPLICE-OFF @ {: to:n :}
+      own STR:DATA from + to from - >str v VEC:PUSH !
+      p SPLICE-TEXT @ v VEC:PUSH !
+      to
+   loop {: from:n :}
+   own STR:DATA from + own STR:LEN from - >str v VEC:PUSH ! ;
 
 : BREAKPOINT-MEMBER ( ^JSON:writer -- ^JSON:writer )
    JSON:WRITE-COMMA s" prompt_cache_breakpoint" JSON:WRITE-KEY
@@ -2007,33 +2249,68 @@ private
    s" mode" s" explicit" JSON:WRITE-FIELD-S
    JSON:WRITE-OBJECT-END ;
 
-: TEXT-PART ( str bool ^JSON:writer -- )
-   {: s:str bp:bool w :}
-   w JSON:WRITE-OBJECT-START
+\ A text part of the quoted text.
+: TEXT-PART ( ^JSON:writer str bool ^call -- ^JSON:writer )
+   {: s:str bp:bool c :}
+   JSON:WRITE-OBJECT-START
    s" type" s" input_text" JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA
-   s" text" s JSON:WRITE-FIELD-S
+   s" text" JSON:WRITE-KEY s c SPLICE
    bp if BREAKPOINT-MEMBER then
-   JSON:WRITE-OBJECT-END drop ;
+   JSON:WRITE-OBJECT-END ;
 
-\ Drops the input's parts, their journal copy and its items.
+: IMAGE-PART ( ^JSON:writer str ^call -- ^JSON:writer )
+   {: url:str c :}
+   JSON:WRITE-OBJECT-START
+   s" type" s" input_image" JSON:WRITE-FIELD-S
+   JSON:WRITE-COMMA
+   s" image_url" JSON:WRITE-KEY url c SPLICE
+   JSON:WRITE-OBJECT-END ;
+
+: SENT-PART ( ^JSON:writer ^part ^call -- ^JSON:writer )
+   {: p c :}
+   p PART-TEXT SLOT$ {: s:str :}
+   p PART-KIND @ MATCH part-kind
+      plain OF s false c TEXT-PART ENDOF
+      cached OF s true c TEXT-PART ENDOF
+      image OF s c IMAGE-PART ENDOF
+   ;MATCH ;
+
+\ The part as the journal input names it: an image by its digest, a text with
+\ no breakpoint.
+: NOTED-PART ( ^JSON:writer ^part ^call -- ^JSON:writer )
+   {: p c :}
+   p PART-KIND @ MATCH part-kind
+      plain OF p PART-TEXT SLOT$ false c TEXT-PART ENDOF
+      cached OF p PART-TEXT SLOT$ false c TEXT-PART ENDOF
+      image OF p PART-NOTED SLOT$ c SPLICE ENDOF
+   ;MATCH ;
+
+: EACH-PART ( ^JSON:writer ^call [ ^JSON:writer ^part ^call -- ^JSON:writer ] -- ^JSON:writer )
+   {: c q :}
+   c REQUEST REQUEST-PARTS @ {: v:^ :}
+   JSON:WRITE-ARRAY-START
+   v VEC:COUNT 0 ?do
+      i 0 > if JSON:WRITE-COMMA then
+      v i VEC:AT c q execute
+   loop
+   JSON:WRITE-ARRAY-END ;
+
+\ Drops the input's parts and its items.
 : EMPTY-INPUT ( ^call -- )
    {: c :}
-   c PARTS-BYTES c RESET-BYTES
-   c JOURNAL-PARTS-BYTES c RESET-BYTES
+   c REQUEST REQUEST-PARTS @ PARTS-GIVE
    c ITEMS-BUF c RESET-SCRATCH
    0 c MODEL-CALL:PARTS-COUNT ! ;
 
-\ Adds a text part, the request's copy carrying the breakpoint member when the
-\ flag holds.
-: ADD-TEXT ( str bool ^call -- )
-   {: s:str bp:bool c :}
+\ Adds a text part of the kind.
+: ADD-TEXT ( str part-kind ^call -- )
+   {: s:str k:part-kind c :}
    c UNPREPARE drop
    c REQUIRE-BUILDING
    construct input-state broken c MODEL-CALL:CHAT-INPUT !
-   c PART-COMMA
-   s bp c PART-WRITER TEXT-PART
-   s false c JOURNAL-PART-WRITER TEXT-PART
+   k c PART+ {: p :}
+   s true p PART-TEXT c SLOT!
    c PART-ADDED ;
 
 public
@@ -2044,18 +2321,17 @@ public
    construct input-state broken c MODEL-CALL:CHAT-INPUT !
    0 c MODEL-CALL:HTTP-STATUS !
    c EMPTY-INPUT
-   c PART-OPEN
    construct input-state building c MODEL-CALL:CHAT-INPUT ! ;
 
 : TEXT+ ( str ^call -- )
    {: s:str c :}
-   s false c ADD-TEXT ;
+   s construct part-kind plain c ADD-TEXT ;
 
 \ TEXT+, the part asking the provider to cache the prompt up to its end. It
 \ leaves the reply, so the journal input and replay, unchanged.
 : CACHE-TEXT+ ( str ^call -- )
    {: s:str c :}
-   s true c ADD-TEXT ;
+   s construct part-kind cached c ADD-TEXT ;
 
 private
 
@@ -2090,6 +2366,17 @@ private
    code 0<> if code throw then
    c HASH-WORK SHA256-CTX-BYTES + 32 + 64 >str ;
 
+\ The image's object in the journal input, in the draft until its next use.
+: IMAGE-NOTE$ ( str str ^call -- str )
+   {: mime:str hex:str c :}
+   c DRAFT-OPEN
+   c WRITER JSON:WRITE-OBJECT-START
+   s" type" s" image" JSON:WRITE-FIELD-S
+   JSON:WRITE-COMMA s" media_type" mime JSON:WRITE-FIELD-S
+   JSON:WRITE-COMMA s" sha256" hex JSON:WRITE-FIELD-S
+   JSON:WRITE-OBJECT-END JSON:CLOSE
+   c DRAFT-BYTES VEC:BYTES ;
+
 public
 
 \ The request carries the image inline; the journal input names it by media
@@ -2110,19 +2397,9 @@ public
    s" ;base64," c URI-BUF APPEND$
    data c URI-BUF APPEND$
    construct input-state broken c MODEL-CALL:CHAT-INPUT !
-   c PART-COMMA
-   c PART-WRITER
-   JSON:WRITE-OBJECT-START
-   s" type" s" input_image" JSON:WRITE-FIELD-S
-   JSON:WRITE-COMMA
-   s" image_url" c URI-BUF BUFFER$ JSON:WRITE-FIELD-S
-   JSON:WRITE-OBJECT-END drop
-   c JOURNAL-PART-WRITER
-   JSON:WRITE-OBJECT-START
-   s" type" s" image" JSON:WRITE-FIELD-S
-   JSON:WRITE-COMMA s" media_type" mime JSON:WRITE-FIELD-S
-   JSON:WRITE-COMMA s" sha256" hex JSON:WRITE-FIELD-S
-   JSON:WRITE-OBJECT-END drop
+   construct part-kind image c PART+ {: p :}
+   mime hex c IMAGE-NOTE$ false p PART-NOTED c SLOT!
+   c URI-BUF BUFFER$ true p PART-TEXT c SLOT!
    c URI-BUF BUF:CLEAR
    c URI-BUF c RESET-SCRATCH
    c PART-ADDED ;
@@ -2215,8 +2492,8 @@ private
       s" instructions set by SYSTEM!" c SYSTEM$
       s" pass the instructions to SYSTEM!" CONFIG-REJECT
    then
-   c MODEL-CALL:PARTS-COUNT @ 0= c ITEMS$ STR:LEN 0= and if
-      s" at least one part or item" c MODEL-CALL:PARTS-COUNT @ FMT:INT$
+   c REQUEST REQUEST-PARTS @ VEC:COUNT 0= c ITEMS$ STR:LEN 0= and if
+      s" at least one part or item" s" 0"
       s" add a part with TEXT+ or IMAGE+, or an item with ITEM+" CONFIG-REJECT
    then ;
 
@@ -2236,14 +2513,10 @@ private
       offered OF c FORM$ s" TOOLS!'s tools" CHECK-TOOLS ENDOF
    ;MATCH ;
 
-: BODY-OPEN ( ^call -- )
-   {: c :}
-   c BODY-BYTES c RESET-BYTES
-   c WRITER c BODY-BYTES JSON:OPEN drop ;
-
 : BODY-DONE ( ^call -- )
    {: c :}
-   c WRITER JSON:CLOSE ;
+   c DRAFT-DONE
+   c REQUEST REQUEST-PIECES @ TEXTS-LEN c REQUEST REQUEST-BODY-U ! ;
 
 \ The members after a schema call's input: its strict JSON schema format.
 : SCHEMA-TAIL ( ^JSON:writer ^call -- ^JSON:writer )
@@ -2259,7 +2532,7 @@ private
    JSON:WRITE-COMMA
    s" strict" true JSON:WRITE-FIELD-BOOL
    JSON:WRITE-COMMA
-   s" schema" c FORM$ JSON:WRITE-FIELD-RAW
+   s" schema" JSON:WRITE-KEY c FORM$ c SPLICE
    JSON:WRITE-OBJECT-END
    JSON:WRITE-OBJECT-END ;
 
@@ -2275,7 +2548,7 @@ private
 \ than one call.
 : TOOL-MEMBERS ( ^JSON:writer str ^call -- ^JSON:writer )
    {: choice:str c :}
-   JSON:WRITE-COMMA s" tools" c FORM$ JSON:WRITE-FIELD-RAW
+   JSON:WRITE-COMMA s" tools" JSON:WRITE-KEY c FORM$ c SPLICE
    choice CHOICE-MEMBER
    JSON:WRITE-COMMA s" parallel_tool_calls" false JSON:WRITE-FIELD-BOOL ;
 
@@ -2356,13 +2629,13 @@ private
 \ The instructions marked by CACHE-SYSTEM! as a developer message whose one
 \ part carries the breakpoint.
 : DEVELOPER-MESSAGE ( ^JSON:writer ^call -- ^JSON:writer )
-   {: w c :}
-   w JSON:WRITE-OBJECT-START
+   {: c :}
+   JSON:WRITE-OBJECT-START
    s" role" s" developer" JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA s" content" JSON:WRITE-KEY
-   JSON:WRITE-ARRAY-START drop
-   c SYSTEM$ true w TEXT-PART
-   w JSON:WRITE-ARRAY-END
+   JSON:WRITE-ARRAY-START
+   c SYSTEM$ true c TEXT-PART
+   JSON:WRITE-ARRAY-END
    JSON:WRITE-OBJECT-END ;
 
 \ The instructions and the input: the parts' message, then the items. Marked
@@ -2371,30 +2644,30 @@ private
    {: c :}
    c MODEL-CALL:SYSTEM-CACHED @ {: marked:bool :}
    marked 0= if
-      JSON:WRITE-COMMA s" instructions" c SYSTEM$ JSON:WRITE-FIELD-S
+      JSON:WRITE-COMMA s" instructions" JSON:WRITE-KEY c SYSTEM$ c SPLICE
    then
    JSON:WRITE-COMMA
    s" input" JSON:WRITE-KEY
    JSON:WRITE-ARRAY-START
    marked if c DEVELOPER-MESSAGE then
-   c MODEL-CALL:PARTS-COUNT @ 0 > {: head:bool :}
+   c REQUEST REQUEST-PARTS @ VEC:COUNT 0 > {: head:bool :}
    head if
       marked if JSON:WRITE-COMMA then
       JSON:WRITE-OBJECT-START
       s" role" s" user" JSON:WRITE-FIELD-S
       JSON:WRITE-COMMA
-      s" content" c PARTS$ JSON:WRITE-FIELD-RAW
+      s" content" JSON:WRITE-KEY c ['] SENT-PART EACH-PART
       JSON:WRITE-OBJECT-END
    then
    c ITEMS$ STR:LEN 0<> if
       head marked or if JSON:WRITE-COMMA then
-      c ITEMS$ JSON:WRITE-RAW
+      c ITEMS$ c SPLICE
    then
    JSON:WRITE-ARRAY-END ;
 
 : CHAT-BODY ( ^call -- )
    {: c :}
-   c BODY-OPEN
+   c DRAFT-OPEN
    c WRITER
    JSON:WRITE-OBJECT-START
    s" model" c GEN$ JSON:WRITE-FIELD-S
@@ -2422,7 +2695,7 @@ private
 \ with its schema.
 : COUNT-BODY ( ^call -- )
    {: c :}
-   c BODY-OPEN
+   c DRAFT-OPEN
    c WRITER
    JSON:WRITE-OBJECT-START
    s" model" c GEN$ JSON:WRITE-FIELD-S
@@ -2442,7 +2715,7 @@ private
 \ include.
 : COMPACT-BODY ( ^call -- )
    {: c :}
-   c BODY-OPEN
+   c DRAFT-OPEN
    c WRITER
    JSON:WRITE-OBJECT-START
    s" model" c GEN$ JSON:WRITE-FIELD-S
@@ -2476,7 +2749,7 @@ private
 
 : EMBED-BODY ( ^call -- )
    {: c :}
-   c BODY-OPEN
+   c DRAFT-OPEN
    c WRITER
    JSON:WRITE-OBJECT-START
    s" model" c EMBED-MODEL$ JSON:WRITE-FIELD-S
@@ -2575,13 +2848,30 @@ private
       compaction OF s" compaction" c COMPACT-URL$ ENDOF
    ;MATCH ;
 
+\ Ends the draft of a journal input and keeps it whole, in a mapping of its own
+\ that goes back to the system when it is dropped.
+: JOURNAL-DONE ( ^call -- )
+   {: c :}
+   c DRAFT-DONE
+   c REQUEST REQUEST-PIECES @ {: v:^ :}
+   v TEXTS-LEN {: len:n :}
+   len MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop {: to:^ :}
+   to v VEC:COUNT 0 ?do v i VEC:AT @ PUT$ loop drop
+   c REQUEST REQUEST-JOURNAL {: a :}
+   to NULLABLE:SOME a MODEL-ALLOCATION:BASE !
+   len a MODEL-ALLOCATION:SIZE ! ;
+
+: JOURNAL-OPEN ( ^call -- )
+   {: c :}
+   c REQUEST JOURNAL-DROP
+   c DRAFT-OPEN ;
+
 \ A generation call's journal input for the kind.
 : JOURNAL-GEN-INPUT ( call-kind ^call -- )
    {: k:call-kind c :}
    k c GEN-INPUT-KIND {: kind:str url:str :}
    k SHAPED? {: shaped:bool :}
-   c JOURNAL-INPUT-BYTES c RESET-BYTES
-   c WRITER c JOURNAL-INPUT-BYTES JSON:OPEN drop
+   c JOURNAL-OPEN
    c WRITER JSON:WRITE-OBJECT-START
    s" kind" kind JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA s" configuration" JSON:WRITE-KEY
@@ -2594,24 +2884,23 @@ private
    k LIMITED? if c OUTPUT-MEMBER c COMPACTION-MEMBER then
    JSON:WRITE-COMMA s" endpoint" url JSON:WRITE-FIELD-S
    JSON:WRITE-OBJECT-END
-   JSON:WRITE-COMMA s" instructions" c SYSTEM$ JSON:WRITE-FIELD-S
-   shaped if JSON:WRITE-COMMA c FORM-KEY$ c FORM$ JSON:WRITE-FIELD-RAW then
+   JSON:WRITE-COMMA s" instructions" JSON:WRITE-KEY c SYSTEM$ c SPLICE
+   shaped if JSON:WRITE-COMMA c FORM-KEY$ JSON:WRITE-KEY c FORM$ c SPLICE then
    shaped c SEARCHED? and if
       JSON:WRITE-COMMA s" web_search" true JSON:WRITE-FIELD-BOOL
    then
    shaped c OPTIONAL? and if AUTO$ CHOICE-MEMBER then
-   JSON:WRITE-COMMA s" parts" c JOURNAL-PARTS$ JSON:WRITE-FIELD-RAW
+   JSON:WRITE-COMMA s" parts" JSON:WRITE-KEY c ['] NOTED-PART EACH-PART
    c ITEMS$ STR:LEN 0<> if
       JSON:WRITE-COMMA s" items" JSON:WRITE-KEY
-      JSON:WRITE-ARRAY-START c ITEMS$ JSON:WRITE-RAW JSON:WRITE-ARRAY-END
+      JSON:WRITE-ARRAY-START c ITEMS$ c SPLICE JSON:WRITE-ARRAY-END
    then
    JSON:WRITE-OBJECT-END drop
-   c WRITER JSON:CLOSE ;
+   c JOURNAL-DONE ;
 
 : JOURNAL-EMBED-INPUT ( ^call -- )
    {: c :}
-   c JOURNAL-INPUT-BYTES c RESET-BYTES
-   c WRITER c JOURNAL-INPUT-BYTES JSON:OPEN drop
+   c JOURNAL-OPEN
    c WRITER JSON:WRITE-OBJECT-START
    s" kind" s" embedding" JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA s" configuration" JSON:WRITE-KEY
@@ -2637,7 +2926,15 @@ private
    loop
    JSON:WRITE-ARRAY-END
    JSON:WRITE-OBJECT-END drop
-   c WRITER JSON:CLOSE ;
+   c JOURNAL-DONE ;
+
+\ Builds the started call's journal input unless its request holds it: a get
+\ that answered false dropped it.
+: JOURNAL-HOLD ( ^call -- )
+   {: c :}
+   c JOURNAL-INPUT-SPAN$ STR:LEN 0<> if exit then
+   c MODEL-CALL:KIND @ {: k:call-kind :}
+   k GENERATES? if k c JOURNAL-GEN-INPUT else c JOURNAL-EMBED-INPUT then ;
 
 : TRANSPORT-FAILED ( CURL:code ^call -- )
    LEDGER {: code:CURL:code l :}
@@ -3233,7 +3530,7 @@ TASK:+USER CHARGES nullable<charge>
 \ body, and for a chat at least its output limit.
 : SEND-TOKENS ( ^call -- n )
    {: c :}
-   c BODY$ STR:LEN 4 / {: input:n :}
+   c BODY-LEN 4 / {: input:n :}
    c MODEL-CALL:KIND @ MATCH call-kind
       chat OF c MAX-OUTPUT-CELL @ input max ENDOF
       embed OF input ENDOF
@@ -3501,7 +3798,7 @@ TASK:+USER CHARGES nullable<charge>
 
 : SENT-WHOLE? ( ^call -- bool )
    {: c :}
-   c RECEIPT RECEIPT-UPLOADED @ c BODY$ STR:LEN = ;
+   c RECEIPT RECEIPT-UPLOADED @ c BODY-LEN = ;
 
 \ The fault of a transfer that failed with libcurl's code n: E-TIMEOUT when
 \ it ran past its bound once its request was sent whole, else E-TRANSPORT.
@@ -3533,13 +3830,14 @@ TASK:+USER CHARGES nullable<charge>
    then
    c ;
 
-\ Sets the next exchange: a POST of the body to the url.
-: AS-POST ( str str ^call -- )
-   {: url:str body:str c :}
+\ Sets the next exchange: a POST to the url of the body's pieces, which CURL
+\ reads until the handle is cleaned up.
+: AS-POST ( str ^call -- )
+   {: url:str c :}
    c CALL-HANDLE {: h:CURL:handle :}
    h url CURL:URL! c CHECK-STATUS
    h s" POST" dup STR:DATA swap STR:LEN CURL:METHOD! c CHECK-STATUS
-   h body CURL:BODY! c CHECK-STATUS ;
+   h c REQUEST REQUEST-PIECES @ BORROW-PARTS! c CHECK-STATUS ;
 
 \ The object's member under the name; none is E-RESPONSE.
 : MEMBER ( JSON:value str -- JSON:value )
@@ -4403,17 +4701,32 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    construct answer spoiled ;
 
 
+\ The room a wide reply took goes back before the next request waits.
+: NARROW-CHUNK ( ^call -- )
+   CHUNK-BUF {: buf:^ :}
+   buf BUF:CLEAR
+   buf BUF:CAP@ BUF:BLEN>N CHUNK-BYTES > if
+      buf CHUNK-BYTES BUF:N>BLEN BUF:RESIZE
+   then ;
+
 : CLEAR-REPLY ( ^call -- answer )
    {: c :}
    0 CURL:>HTTP-STATUS 0 0 c KEEP-ENDING
    c RESPONSE-BUF BUF:CLEAR
    c MODEL-CALL:KIND @ MATCH call-kind
-      chat OF construct answer fed ENDOF
+      chat OF c NARROW-CHUNK construct answer fed ENDOF
       embed OF c MAKE-ROOM ENDOF
       tally OF c MAKE-ROOM ENDOF
       compaction OF c MAKE-ROOM ENDOF
    ;MATCH ;
 
+
+\ A read of got bytes that filled the chunk gives the reply's later reads more
+\ room, as more of the reply was there to read.
+: WIDEN-CHUNK ( n ^call -- )
+   CHUNK-BUF {: got:n buf:^ :}
+   got buf BUF:CAP@ BUF:BLEN>N < if exit then
+   buf BUF:CLEAR  buf CHUNK-MOST BUF:N>BLEN BUF:ENSURE ;
 
 \ A 200 chunk feeds the decoder; any other is kept as the reply. A chunk that
 \ ends the response with a terminal event answers finished.
@@ -4427,7 +4740,7 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    c CHUNK-BUF BUF:CLEAR
    room got BUF:N>BLEN c CHUNK-BUF BUF:APPEND-SPAN
    status CURL:HTTP-STATUS>N 200 = if
-      [: d c FEED-CHUNK ;] catch
+      [: d c FEED-CHUNK  got c WIDEN-CHUNK ;] catch
    else
       [: c KEEP-CHUNK ;] catch
    then {: fault:n :}
@@ -4841,16 +5154,16 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    ;MATCH ;
 
 \ Replaces the finished input with the reply's window: its output items, in
-\ order, and no parts; the input is broken until the window is whole.
+\ order, and no parts; the input is broken until the window is whole. The
+\ journal input the put gets is of the input replaced, so it is built first.
 : TAKE-WINDOW ( JSON:value ^call -- )
    {: items c :}
+   c MODEL-CALL:JOURNAL-READY @ if c JOURNAL-HOLD then
    construct input-state broken c MODEL-CALL:CHAT-INPUT !
    c EMPTY-INPUT
    \ ITEM-JOIN writes ITEMS-BUF, so the response text the items borrow stays.
    items [: JSON:TEXT$ c ITEM-JOIN ;] JSON:EACH
-   c PART-OPEN
-   construct input-state building c MODEL-CALL:CHAT-INPUT !
-   c PART-FINISH ;
+   construct input-state finished c MODEL-CALL:CHAT-INPUT ! ;
 
 \ A compaction reply, checked before the input changes: its usage, served
 \ tier, model and creation time, then its window as the call's input.
@@ -5054,6 +5367,8 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    ;MATCH ;
 
 
+: HASH-MORE ( str ^u8 -- ) {: s:str w :} w s SHA256-FEED ;
+
 \ The sha256 hex of the model, system text, schema or tools and, on a
 \ WEB-SEARCH! call, the hosted search tool, which every generation request of
 \ a purpose starts with, NUL-separated.
@@ -5063,7 +5378,9 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    w SHA256-BEGIN
    w c GEN$ SHA256-FEED
    w s\" \x00" SHA256-FEED
-   w c SYSTEM$ SHA256-FEED
+   c SYSTEM$ STR:LEN 0<> if
+      c SYSTEM$ JSON:WRITTEN [: w HASH-MORE ;] JSON:WITH-STRING
+   then
    w s\" \x00" SHA256-FEED
    w c FORM$ SHA256-FEED
    c SEARCHED? if w s\" \x00web_search" SHA256-FEED then
@@ -5167,11 +5484,11 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
       c CONTENT-BUF HELD c MODEL-CALL:INCOMPLETE-U @ SPAN:TAKE SPAN:$ JSON:WRITE-FIELD-S
    else JSON:WRITE-FIELD-NULL then
    JSON:WRITE-COMMA s" request_bytes"
-   l LEDGER-DISPATCHED @ if c BODY$ STR:LEN else 0 then JSON:WRITE-FIELD-INT
+   l LEDGER-DISPATCHED @ if c BODY-LEN else 0 then JSON:WRITE-FIELD-INT
    c MODEL-CALL:KIND @ MATCH call-kind
       chat OF
          JSON:WRITE-COMMA s" prefix_bytes"
-         c GEN$ STR:LEN c SYSTEM$ STR:LEN + c FORM$ STR:LEN + JSON:WRITE-FIELD-INT
+         c GEN$ STR:LEN c REQUEST REQUEST-SYSTEM SLOT-GIVEN + c FORM$ STR:LEN + JSON:WRITE-FIELD-INT
          JSON:WRITE-COMMA s" prefix_hash" c PREFIX-HASH$ JSON:WRITE-FIELD-S
       ENDOF
       embed OF ENDOF
@@ -5266,6 +5583,7 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
 : JOURNAL-PUT ( ^call -- )
    {: c :}
    c JOURNAL-RECORD
+   c JOURNAL-HOLD
    c MODEL-CALL:JOURNAL-CONTEXT @ c JOURNAL-INPUT-SPAN$
    c JOURNAL-RECORD$ c MODEL-CALL:JOURNAL-PUT @ execute ;
 
@@ -5287,6 +5605,7 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    id 0<> if JSON:WRITE-COMMA s" call_id" id JSON:WRITE-FIELD-INT then
    JSON:WRITE-OBJECT-END drop
    c WRITER JSON:CLOSE
+   c JOURNAL-HOLD
    c MODEL-CALL:JOURNAL-CONTEXT @ c JOURNAL-INPUT-SPAN$
    c JOURNAL-RECORD$ c MODEL-CALL:JOURNAL-PUT @ execute ;
 
@@ -5859,7 +6178,7 @@ variable LOGGING
       some OF s" , first byte " LOG:TEXT+ LOG:INT+ s"  ms" LOG:TEXT+ ENDOF
    ;MATCH
    c FIRST-OUTPUT+
-   s" , " LOG:TEXT+ c BODY$ STR:LEN LOG:INT+ s"  B sent" LOG:TEXT+
+   s" , " LOG:TEXT+ c BODY-LEN LOG:INT+ s"  B sent" LOG:TEXT+
    c TOKENS {: t :}
    t TOKENS-SEEN @ if
       t TOKENS-INPUT @ s"  input tokens" USAGE-COUNT+
@@ -6002,14 +6321,16 @@ ENUM dispatch-event armed faulted ;ENUM
 
 : LOOK-UP ( ^call -- lookup-event )
    {: c :}
-   c MODEL-CALL:JOURNAL-READY @ 0= if construct lookup-event missed exit then
-   [: c JOURNAL-GET? ;] catch {: hit code:n :}
-   code 0<> if
-      code c KEEP-FAULT
-      c ENDED-NOW
-      construct lookup-event faulted exit
+   c MODEL-CALL:JOURNAL-READY @ if
+      [: c JOURNAL-HOLD c JOURNAL-GET? ;] catch {: hit code:n :}
+      code 0<> if
+         code c KEEP-FAULT
+         c ENDED-NOW
+         construct lookup-event faulted exit
+      then
+      hit if c RESTORE construct lookup-event replayed exit then
    then
-   hit if c RESTORE construct lookup-event replayed exit then
+   c REQUEST JOURNAL-DROP
    construct lookup-event missed ;
 
 : SEND-MS ( -- ms ) SEND-SECONDS 1000 * >MS ;
@@ -6086,7 +6407,7 @@ ENUM dispatch-event armed faulted ;ENUM
    c CALL-HANDLE {: h:CURL:handle :}
    h c SET-HEADERS
    h c BOUND c CHECK-STATUS
-   c REQUEST-URL$ c BODY$ c AS-POST
+   c REQUEST-URL$ c AS-POST
    c MODEL-CALL:KIND @ MATCH call-kind
       chat OF
          c STREAM STREAM-SSE SSE:OPEN OPTION:SOME c STREAM STREAM-DECODER !

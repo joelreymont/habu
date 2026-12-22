@@ -3390,6 +3390,8 @@ variable ARRIVED-PHASE         \ 1 once the worker's transfer ended untaken
    s" http_status" RECORDED 429 INT-IS
    s" incomplete_reason" RECORDED NULL-IS
    s" prefix_hash" RECORDED HASH 64 >str STR-IS
+   s" prefix_bytes" RECORDED s" test-generation" STR:LEN
+   s" Read source evidence." STR:LEN + SCHEMA$ STR:LEN + INT-IS
    M MODEL:RECORD-FAULT 0= ASSERT
    \ A call that got no reply records no HTTP status, not zero.
    PURPOSE REJECTED

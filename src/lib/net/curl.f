@@ -231,6 +231,10 @@ OPT-OBJECT 1 + constant OPT-WRITE-DATA    \ CURLOPT_WRITEDATA
 OPT-FUNCTION 11 + constant OPT-WRITE-FUNCTION  \ CURLOPT_WRITEFUNCTION
 OPT-FUNCTION 79 + constant OPT-HEADER-FUNCTION \ CURLOPT_HEADERFUNCTION
 OPT-OBJECT 29 + constant OPT-HEADER-DATA  \ CURLOPT_HEADERDATA
+OPT-FUNCTION 12 + constant OPT-READ-FUNCTION   \ CURLOPT_READFUNCTION
+OPT-OBJECT 9 + constant OPT-READ-DATA     \ CURLOPT_READDATA
+OPT-FUNCTION 167 + constant OPT-SEEK-FUNCTION  \ CURLOPT_SEEKFUNCTION
+OPT-OBJECT 168 + constant OPT-SEEK-DATA   \ CURLOPT_SEEKDATA
 OPT-OBJECT 2 + constant OPT-URL           \ CURLOPT_URL
 OPT-OBJECT 4 + constant OPT-PROXY         \ CURLOPT_PROXY
 OPT-OBJECT 177 + constant OPT-NOPROXY     \ CURLOPT_NOPROXY
@@ -257,6 +261,7 @@ OPT-LONG 267 + constant OPT-SOCKS5-AUTH   \ CURLOPT_SOCKS5_AUTH
 OPT-LONG 155 + constant OPT-TIMEOUT-MS    \ CURLOPT_TIMEOUT_MS
 OPT-LONG 156 + constant OPT-CONNECT-MS    \ CURLOPT_CONNECTTIMEOUT_MS
 OPT-LONG 227 + constant OPT-EXPECT-100-MS \ CURLOPT_EXPECT_100_TIMEOUT_MS
+OPT-LONG 280 + constant OPT-UPLOAD-BUFFER \ CURLOPT_UPLOAD_BUFFERSIZE
 OPT-LONG 181 + constant OPT-PROTOCOLS     \ CURLOPT_PROTOCOLS
 OPT-LONG 182 + constant OPT-REDIR-PROTO   \ CURLOPT_REDIR_PROTOCOLS
 OPT-LONG 213 + constant OPT-KEEPALIVE     \ CURLOPT_TCP_KEEPALIVE
@@ -657,9 +662,12 @@ HB-TARGET-MACOS? 0= [if]
 112 constant S.GATE-ARG     \ the ^x HEADER-GATE! gave with it
 120 constant S.GATED        \ 1 once the gate refused this transfer's reply
 128 constant S.PERFORM      \ PERFORM's record while its transfer runs, else 0
-136 constant S.BODY         \ 1 once BODY! or BORROW-BODY! set a body
-144 constant S.MULTI        \ PERFORM's CURLM*, 0 before its first PERFORM
-152 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
+136 constant S.BODY         \ 1 once BODY!, BORROW-BODY! or BORROW-PARTS! set a body
+144 constant S.TEXTS       \ BORROW-PARTS!'s vector of texts
+152 constant S.TEXT        \ the text libcurl's next read of them starts in
+160 constant S.TEXT-AT     \ ... and the offset there, which may lie past its end
+168 constant S.MULTI        \ PERFORM's CURLM*, 0 before its first PERFORM
+176 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
 [then]
 \ System class (macOS): the record keeps the transfer's errno and its mark.
 HB-TARGET-MACOS? [if]
@@ -680,9 +688,12 @@ HB-TARGET-MACOS? [if]
 128 constant S.GATE-ARG     \ the ^x HEADER-GATE! gave with it
 136 constant S.GATED        \ 1 once the gate refused this transfer's reply
 144 constant S.PERFORM      \ PERFORM's record while its transfer runs, else 0
-152 constant S.BODY         \ 1 once BODY! or BORROW-BODY! set a body
-160 constant S.MULTI        \ PERFORM's CURLM*, 0 before its first PERFORM
-168 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
+152 constant S.BODY         \ 1 once BODY!, BORROW-BODY! or BORROW-PARTS! set a body
+160 constant S.TEXTS       \ BORROW-PARTS!'s vector of texts
+168 constant S.TEXT        \ the text libcurl's next read of them starts in
+176 constant S.TEXT-AT     \ ... and the offset there, which may lie past its end
+184 constant S.MULTI        \ PERFORM's CURLM*, 0 before its first PERFORM
+192 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
 [then]
 256 constant CAUSE-BYTES    \ CURL_ERROR_SIZE
 S.CAUSE CAUSE-BYTES + constant STATE-BYTES
@@ -691,6 +702,7 @@ S.CAUSE CAUSE-BYTES + constant STATE-BYTES
 
 CAST: VEC-SLOT ( ^n -- ^^VEC:vector<u8> )
 CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
+CAST: TEXTS-SLOT ( ^n -- ^^VEC:vector<str> )
 CAST: GATE-SLOT ( ^n -- ^[ ^x http-status str -- bool ] )
 CAST: GATE-ARG-SLOT ( ^n -- ^^x )
 
@@ -743,6 +755,14 @@ CAST: GATE-ARG-SLOT ( ^n -- ^^x )
    set if 1 else 0 then
    subject HANDLE-CELL STATE-GET S.BODY STATE-FIELD LE:U64! ;
 
+: BODY-TEXTS ( n -- ^^VEC:vector<str> )
+   S.TEXTS STATE-FIELD CELL-VIEW TEXTS-SLOT ;
+
+\ libcurl's next read of the borrowed texts starts at that offset of the body.
+: TEXTS-FROM ( n n -- ) {: offset:n state:n :}
+   0 state S.TEXT STATE-FIELD LE:U64!
+   offset state S.TEXT-AT STATE-FIELD LE:U64! ;
+
 : GATE-CLEAR ( n -- ) {: state:n :}
    0 state S.GATE STATE-FIELD LE:U64!
    0 state S.GATE-ARG STATE-FIELD LE:U64! ;
@@ -761,6 +781,7 @@ HB-TARGET-MACOS? 0= [if]
 \ What a transfer about to start keeps of the handle's last one: nothing.
 : STATE-BEGIN ( n -- ) {: state:n :}
    state STATE-CLEAR-RESPONSE
+   0 state TEXTS-FROM
    0 state S.ENDED STATE-FIELD LE:U64!
    0 state STATE-REJECTED!
    -1 state STATE-CONNECTION!
@@ -822,6 +843,7 @@ HB-TARGET-MACOS? [if]
 \ What a transfer about to start keeps of the handle's last one: nothing.
 : STATE-BEGIN ( n -- ) {: state:n :}
    state STATE-CLEAR-RESPONSE
+   0 state TEXTS-FROM
    0 state S.ENDED STATE-FIELD LE:U64!
    0 state STATE-REJECTED!
    -1 state STATE-CONNECTION!
@@ -1339,6 +1361,50 @@ CALLBACK: DEBUG-PIECE ( n i32 str n -- i32 ) 0 FALLBACK ;CALLBACK
 ' DEBUG-SEEN DEBUG-PIECE-BODY !
 
 
+\ size_t read(char *, size_t, size_t, void *state): the borrowed body's next
+\ bytes. $10000000, CURL_READFUNC_ABORT, ends the transfer.
+CALLBACK: BODY-READ ( ^u8 n n n -- n ) $10000000 FALLBACK ;CALLBACK
+
+\ int seek(void *state, curl_off_t offset, int origin), when libcurl sends the
+\ body again; it seeks only from the body's start. 1 fails the transfer.
+CALLBACK: BODY-SEEK ( n n i32 -- i32 ) 1 FALLBACK ;CALLBACK
+
+\ One text's part of a read: put bytes of room are filled, and the next lies at
+\ offset at of text idx, or past its end.
+: TEXT-TAKE-STEP ( n n n ^VEC:vector<str> ^u8 n -- n n n )
+   {: idx:n at:n put:n v:^ dst:^ room:n :}
+   v idx VEC:AT @ {: t:str :}
+   at t STR:LEN >= if idx 1+ at t STR:LEN - put exit then
+   room put - t STR:LEN at - min {: k:n :}
+   t STR:DATA at + dst put + k BYTE-COPY
+   idx at k + put k + ;
+
+: TEXTS-READ ( ^u8 n n -- n ) {: dst:^ room:n state:n :}
+   state BODY-TEXTS @ {: v:^ :}
+   state S.TEXT STATE-FIELD LE:U64@
+   state S.TEXT-AT STATE-FIELD LE:U64@
+   0
+   begin {: idx:n at:n put:n :} idx at put
+      idx v VEC:COUNT < put room < and
+   while v dst room TEXT-TAKE-STEP repeat
+   {: idx:n at:n put:n :}
+   idx state S.TEXT STATE-FIELD LE:U64!
+   at state S.TEXT-AT STATE-FIELD LE:U64!
+   put ;
+
+: READ-BODY ( ^u8 n n n -- n ) {: dst:^ size:n count:n state:n :}
+   dst size count * state TEXTS-READ ;
+' READ-BODY BODY-READ-BODY !
+
+: SEEK-BODY ( n n n -- n ) {: state:n offset:n origin:n :}
+   offset state TEXTS-FROM  0 ;
+' SEEK-BODY BODY-SEEK-BODY !
+
+
+\ The bytes libcurl gathers before each send, its least: a transfer keeps a
+\ buffer of this size from its request to its end.
+16384 constant UPLOAD-BYTES
+
 \ No signals inside a tasked engine. OPEN-SOCKET takes a dead connection out of
 \ the pool. TLS, the handle's and its proxy's, checks no revocation on any
 \ target, as libcurl on OpenSSL never does; Schannel otherwise would.
@@ -1353,6 +1419,8 @@ CALLBACK: DEBUG-PIECE ( n i32 str n -- i32 ) 0 FALLBACK ;CALLBACK
    easy OPT-PROXY-SSL-OPTIONS SSL-NO-REVOKE SETOPT-NUM
    dup CURLE-OK <> if exit then drop
    easy OPT-NO-CONNECT-HEADERS 1 SETOPT-NUM dup CURLE-OK <> if exit then drop
+   easy OPT-UPLOAD-BUFFER UPLOAD-BYTES SETOPT-NUM
+   dup CURLE-OK <> if exit then drop
    easy KEEPALIVE dup CURLE-OK <> if exit then drop
    easy SOCKET-SETUP OPT-SOCKOPT OPT-SOCKOPT-DATA CB-SINK
    dup CURLE-OK <> if exit then drop
@@ -1576,6 +1644,41 @@ public
    subject bytes STR:LEN BODY-LEN! dup CURLE-OK <> if CODE>STATUS exit then drop
    subject true BODY-SET!
    subject HANDLE-CELL OPT-BODY bytes STR:DATA SETOPT-SPAN CODE>STATUS ;
+
+
+private
+
+: TEXTS-LEN ( ^VEC:vector<str> -- n ) {: v:^ :}
+   0 v VEC:COUNT 0 ?do v i VEC:AT @ STR:LEN + loop ;
+
+: CB-SET ( n FFI-CB:callback n -- n ) {: easy:n cb opt:n :}
+   easy opt cb TASK:CALLER-CONTEXT FFI-CB:ENTRY SETOPT-NUM ;
+
+\ A POST reads its body through the read callback only while no
+\ CURLOPT_POSTFIELDS is set, so BODY!'s or BORROW-BODY!'s bytes, set later, are
+\ sent in the texts' place.
+: TEXTS-SINK ( n n -- n ) {: easy:n state:n :}
+   easy OPT-BODY 0 SETOPT-NUM
+   [: easy BODY-READ OPT-READ-FUNCTION CB-SET ;] OK-THEN
+   [: easy OPT-READ-DATA state SETOPT-NUM ;] OK-THEN
+   [: easy BODY-SEEK OPT-SEEK-FUNCTION CB-SET ;] OK-THEN
+   [: easy OPT-SEEK-DATA state SETOPT-NUM ;] OK-THEN ;
+
+\ BORROW-BODY! of the vector's texts one after another. No copy: each transfer
+\ the handle runs before RESET or a new body reads the vector and its texts,
+\ again when libcurl sends the request again, so neither changes nor is freed in
+\ flight, not even by a task's cleanup.
+: BORROW-PARTS! ( handle ^VEC:vector<str> -- status )
+   {: subject:handle texts:^ :}
+   subject texts TEXTS-LEN BODY-LEN! dup CURLE-OK <> if CODE>STATUS exit then drop
+   subject true BODY-SET!
+   subject HANDLE-CELL {: easy:n :}
+   easy STATE-GET {: state:n :}
+   texts state BODY-TEXTS !
+   0 state TEXTS-FROM
+   easy state TEXTS-SINK CODE>STATUS ;
+
+public
 
 
 \ Cookies read at request time. An empty path starts the cookie engine with no
