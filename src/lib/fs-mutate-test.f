@@ -151,6 +151,7 @@ $FFF constant FMT-MODE-PERM             \ st_mode's permission bits
 $49 constant FMT-MODE-EXEC              \ 0111, execute for all
 $1ED constant FMT-MODE-0755
 $140 constant FMT-MODE-0500
+$C0 constant FMT-MODE-0300
 create FMT-STREAM-SRC-DATA FMT-STREAM-LEN allot
 create FMT-STREAM-DST-DATA FMT-STREAM-LEN allot
 
@@ -424,6 +425,21 @@ create FMT-STREAM-DST-DATA FMT-STREAM-LEN allot
    {: code:n cause:n :}
    code E-FS-OPEN T=
    cause FS:ENOENT T= ;
+
+\ A directory its owner may write and search but not list: Linux cannot open
+\ it to sync, Darwin syncs it. The mode is restored before any assert.
+: FMT-TEST-SYNC-UNLISTED ( -- )
+   FMT-ROOT$ FS:STAT-MODE FMT-MODE-PERM and {: mode:n :}
+   FMT-ROOT$ FMT-MODE-0300 FS:CHMOD-MODE
+   [: FMT-ROOT$ FS:SYNC-DIR ;] catch FS:ERRNO {: code:n cause:n :}
+   FMT-ROOT$ mode FS:CHMOD-MODE
+   s" syncing an unlisted directory is E-FS-SYNC with EACCES on Linux" T-LABEL
+   HB-TARGET-LINUX? if
+      code E-FS-SYNC T=
+      cause FS:EACCES T=
+   else
+      code 0 T=
+   then ;
 
 : FMT-RENAME-MISSING ( -- )
    FMT-RENAME-SRC FMT-RENAME-DST FS:RENAME-FILE ;
@@ -1267,16 +1283,22 @@ variable DROP-BOX-U
    DROP-BOX-BUF DROP-BOX-U @ >str ;
 
 public
-\ A directory its owner may write and search but not list, as a drop box is,
-\ takes an atomic write. The mode is restored before any assert; the empty
-\ directory's removal is what shows no sibling stayed.
+\ A drop box (0300) gets the file, but Linux cannot sync it: E-FS-SYNC, EACCES.
+\ The mode is restored before any assert; the empty directory's removal is what
+\ shows no sibling stayed.
 : ATOMIC-SEARCH-DIR ( -- )
    FMT-MKDIR-PATH FS:MAKE-DIR
    FMT-MKDIR-PATH s" drop.txt" DROP-BOX-BUF FS:JOIN-PATH DROP-BOX-U !
    FMT-MKDIR-PATH MODE-0300 FS:CHMOD-MODE
-   [: DROP-BOX$ s" dropped" FS:ATOMIC-WRITE-FILE ;] catch
+   [: DROP-BOX$ s" dropped" FS:ATOMIC-WRITE-FILE ;] catch FS:ERRNO
+   {: code:n cause:n :}
    FMT-MKDIR-PATH FMT-MODE-0755 FS:CHMOD-MODE
-   0 T=
+   HB-TARGET-LINUX? if
+      code E-FS-SYNC T=
+      cause FS:EACCES T=
+   else
+      code 0 T=
+   then
    DROP-BOX$ FMT-READ-BUF 64 FS:READ-ALL 7 T=
    FMT-READ-BUF 7 >str s" dropped" T$=
    DROP-BOX$ FS:REMOVE-FILE
@@ -1326,6 +1348,7 @@ public
 
 \ FS:ATOMIC-CREATE-PRIVATE publishes 0600 only to a free name; a taken one keeps
 \ text and mode, in a 0300 or 0500 directory too; REMOVE-DIR shows no sibling.
+\ A 0300 directory gets the file, but Linux cannot sync it: E-FS-SYNC, EACCES.
 : ATOMIC-CREATE ( -- )
    FMT-ROOT$ s" create" PRIVATE-DIR-BUF FS:JOIN-PATH PRIVATE-DIR-U !
    PRIVATE-DIR$ s" out.txt" PRIVATE-OUT-BUF FS:JOIN-PATH PRIVATE-OUT-U !
@@ -1341,12 +1364,23 @@ public
    s" written" written PRIVATE-IS
    PRIVATE-OUT$ FS:REMOVE-FILE
    PRIVATE-DIR$ MODE-0300 FS:CHMOD-MODE
-   false false
-   [: 2drop PRIVATE-OUT$ s" boxed" FS:ATOMIC-CREATE-PRIVATE
-      PRIVATE-OUT$ s" again" FS:ATOMIC-CREATE-PRIVATE ;] catch {: code:n :}
+   false
+   [: drop PRIVATE-OUT$ s" boxed" FS:ATOMIC-CREATE-PRIVATE ;] catch FS:ERRNO
+   {: code:n cause:n :}
+   false
+   [: drop PRIVATE-OUT$ s" again" FS:ATOMIC-CREATE-PRIVATE ;] catch
+   {: again-code:n :}
    PRIVATE-DIR$ FMT-MODE-0755 FS:CHMOD-MODE
-   code 0 T=
-   code 0= if TFALSE TTRUE else 2drop then
+   again-code 0 T=
+   again-code 0= if TFALSE else drop then
+   HB-TARGET-LINUX? if
+      drop
+      code E-FS-SYNC T=
+      cause FS:EACCES T=
+   else
+      code 0 T=
+      code 0= if TTRUE else drop then
+   then
    s" boxed" FMT-MODE-0600 PRIVATE-IS
    PRIVATE-DIR$ MODE-0500 FS:CHMOD-MODE
    false
@@ -3298,6 +3332,7 @@ public
    FMT-TEST-READ-LINK
    FMT-TEST-NAMED-FAILURES
    FMT-TEST-SYNC-DIR
+   FMT-TEST-SYNC-UNLISTED
    s" renaming a missing file is E-FS-IO" T-LABEL
    [: FMT-RENAME-MISSING ;] E-FS-IO TTHROWSQ
    s" cannot rename " FMT-RENAME-SRC FMT-RENAME-DST

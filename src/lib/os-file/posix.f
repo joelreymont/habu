@@ -525,13 +525,11 @@ public
 : ORDER-SYNC ( n -- n ) F-BARRIERFSYNC FCNTL-SYNC ;
 
 \ A SEARCH-DIR-FLAGS directory's entries on disk; -1 leaves the cause in ERRNO.
-\ Darwin syncs the search-only dir. Linux opened it O_PATH, which fsync rejects
-\ (EBADF), so it syncs the dir reopened to read; one the caller cannot list
-\ stays unsynced.
+\ Linux's O_PATH fd rejects fsync (EBADF), so it syncs the dir reopened to read.
 : DIR-SYNC ( n -- n ) {: dir :}
    HB-TARGET-MACOS? if dir FULL-SYNC exit then
    dir S\" .\z" STR:DATA OPEN-DIR-FLAGS 0 OPEN-AT {: fd:n :}
-   fd 0 < if ERRNO EACCES = if 0 else -1 then exit then
+   fd 0 < if -1 exit then
    fd FSYNC {: rc:n :}
    fd CLOSE-ERRNO drop
    rc ;
