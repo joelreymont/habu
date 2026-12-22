@@ -1283,6 +1283,16 @@ variable KEPT-U
    s" ]}" JSON:WRITE-RAW ;
 
 
+\ Ollama's reply to y inputs: input i's vector is i, 0, 0.
+: OLLAMA-INDEX-VECTORS ( ^JSON:writer -- ^JSON:writer )
+   S\" {\qembeddings\q:[" JSON:WRITE-RAW
+   RECEIVED-N @ 0 ?do
+      i 0<> if s" ," JSON:WRITE-RAW then
+      s" [" JSON:WRITE-RAW i JSON:WRITE-U s" ,0,0]" JSON:WRITE-RAW
+   loop
+   s" ]}" JSON:WRITE-RAW ;
+
+
 \ A vector's dimension count past any one provider's; the embedding past it
 \ counts up from 0.
 4096 constant WIDE-DIMS
@@ -1415,6 +1425,9 @@ variable KEPT-U
    i S\" one\ntwo" STR:= if
       response [: S\" {\qembeddings\q:[[0.1,0.2,0.3],[0,1,2]]}" JSON:WRITE-RAW ;] HTTP:JSON!
       exit
+   then
+   i STR:DATA i STR:LEN 1 min >str s" y" STR:= if
+      response [: OLLAMA-INDEX-VECTORS ;] HTTP:JSON! exit
    then
    i s" bad-count" STR:= if
       response [: S\" {\qembeddings\q:[]}" JSON:WRITE-RAW ;] HTTP:JSON! exit
@@ -2759,8 +2772,8 @@ variable LANDED
    SENT-AGAIN ;
 
 
-\ A 16 KiB input reaches the provider whole; a call holds MODEL:INPUT-MAX
-\ inputs, none empty, and returns vectors only for its inputs.
+\ A 16 KiB input reaches the provider whole; VECTOR@ takes an input's index,
+\ INPUT+ no empty text; past MODEL:INPUT-MAX an OpenAI call sends nothing.
 : INPUT-BOUNDS ( -- )
    PAD PAD-U XS
    M MODEL:INPUT-RESET
@@ -2774,8 +2787,10 @@ variable LANDED
    0 [: INPUT-LEN ;]
    s" expected INPUT+'s input, found an empty text; pass a text of 1 byte or more"
    CONFIG-SAYS
-   MODEL:INPUT-MAX 0 ?do 1 INPUT-LEN drop loop
-   1 [: INPUT-LEN ;] CODE-OF MODEL:E-CAPACITY = ASSERT ;
+   MODEL:INPUT-MAX 1+ 0 ?do 1 INPUT-LEN drop loop
+   MODEL-PEER:CALLS@ {: calls:n :}
+   EMBED-CODE MODEL:E-CAPACITY = ASSERT
+   MODEL-PEER:CALLS@ calls = ASSERT ;
 
 
 \ A call of MODEL:INPUT-MAX inputs reaches the provider in one request, and
@@ -6539,6 +6554,19 @@ $2000000 constant STALL-U
    {: n:n :}
    s" http://127.0.0.1:9/api/embed" s" " IDENTITY$ 3 60000 M MODEL:OLLAMA! n ;
 
+\ An Ollama call of more than MODEL:INPUT-MAX inputs, OpenAI's limit, reaches
+\ Ollama in one request, and each input's vector is read by its index.
+: OLLAMA-PAST-INPUT-MAX ( -- )
+   M MODEL:INPUT-RESET
+   MODEL:INPUT-MAX 1+ 0 ?do s" y" M MODEL:INPUT+ loop
+   MODEL-PEER:CALLS@ {: calls:n :}
+   M MODEL:EMBED
+   MODEL-PEER:CALLS@ calls 1+ = ASSERT
+   MODEL:INPUT-MAX 1+ 0 ?do
+      i M MODEL:VECTOR@ i s>f F32:NARROW 0 0 VECTOR-IS
+   loop ;
+
+
 : OLLAMA-CASES ( -- )
    3 OLLAMA-DIMS drop
    M MODEL:EMBEDDING-CONFIG$ s" identity" MEMBER IDENTITY$ STR-IS
@@ -6558,6 +6586,7 @@ $2000000 constant STALL-U
    s" too-large" INPUTS
    EMBED-CODE MODEL:E-CAPACITY = ASSERT
    M MODEL:HTTP-STATUS 400 = ASSERT
+   OLLAMA-PAST-INPUT-MAX
    DEADLINE-ENDS
    STALL-ENDS
    REFUSED-RESTS

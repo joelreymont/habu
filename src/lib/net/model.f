@@ -8,8 +8,7 @@
 \ replaces its input with the provider's compacted window; with COMPACT-AT!
 \ the provider compacts a chat's input inside its request, a compaction item
 \ opening the reply's output. The client's API key is read from the native
-\ credential store through SECRET, with a caller's journal and recorder and
-\ bounded inputs.
+\ credential store through SECRET, with a caller's journal and recorder.
 \ Each failure the provider, the transport or the key's store caused is logged
 \ through LOG (tag `model`) with the caller's LOG-NOTE!, never the request body
 \ nor, above debug, the reply's text. After MODEL:LOG each send that went out
@@ -178,7 +177,7 @@ public
    ERROR:CODE E-CONFIG
 -9701 s" the provider rejected the key with 401 or 403, or the key item is missing, empty or not printable"
    ERROR:CODE E-KEY
--9702 s" the provider rejected the request for its size, or INPUT+ was given an input past INPUT-MAX"
+-9702 s" the provider rejected the request for its size, or an OpenAI embed call held more than INPUT-MAX inputs"
    ERROR:CODE E-CAPACITY
 -9703 s" the transfer failed, or ran past its time limit before its request was sent whole, or its stream ended before the response did, and the provider may still finish and bill the response"
    ERROR:CODE E-TRANSPORT
@@ -201,8 +200,9 @@ public
 -9714 s" the provider's quota for the key is spent (status 429, error code insufficient_quota): a person must settle it before the call is sent again"
    ERROR:CODE E-QUOTA
 \ OpenAI's limits: https://platform.openai.com/docs/api-reference/embeddings
-\ MODEL counts no embed input's tokens; INPUT-MAX bounds an Ollama call too.
-\ The most inputs one EMBED call takes.
+\ MODEL counts no embed input's tokens and checks INPUT-MAX only on an OpenAI
+\ call; an Ollama call takes any number of inputs.
+\ The most inputs one OpenAI EMBED call takes.
 2048 constant INPUT-MAX
 \ The most tokens one EMBED call's inputs may sum to.
 300000 constant TOKENS-PER-EMBED-MAX
@@ -558,14 +558,22 @@ HASH-AT SHA256-CTX-BYTES + 96 + 7 + 7 invert and constant PICK-AT
 PICK-AT 1 cells + constant MAX-OUTPUT-AT
 MAX-OUTPUT-AT 1 cells + constant THRESHOLD-AT
 THRESHOLD-AT 1 cells + constant PURPOSE-NEW-AT
-PURPOSE-NEW-AT PURPOSE-BYTES + constant INPUT-OFF-AT
-INPUT-OFF-AT INPUT-MAX cells + constant INPUT-LEN-AT
-INPUT-LEN-AT INPUT-MAX cells + constant VECTOR-OFF-AT
-VECTOR-OFF-AT INPUT-MAX cells + constant VECTOR-LEN-AT
-VECTOR-LEN-AT INPUT-MAX cells + constant ARENA-BYTES
+PURPOSE-NEW-AT PURPOSE-BYTES + constant PLACES-AT
+PLACES-AT 1 cells + constant ARENA-BYTES
 
 \ Views a cell that holds a vector.
 CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
+
+\ An input's offsets and lengths in the input and vectors buffers. INPUT-RESET
+\ keeps PLACES-AT's vector, which grows only past the call's most inputs yet.
+STRUCTURE input-place DERIVE addr
+   FIELD off n
+   FIELD len n
+   FIELD vector-off n
+   FIELD vector-len n
+;STRUCTURE
+
+CAST: >PLACES-CELL ( ^u8 -- ^^VEC:vector<input-place> )
 
 : BYTES-MAKE ( ^u8 -- )
    >VEC-CELL {: cell:^ :}
@@ -632,6 +640,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    HEAP:WIPING 0 [type] u8 VEC:NEW base KEY-LINE-AT + >VEC-CELL !
    base VECTORS-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
    base PURPOSE-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
+   HEAP:ALLOCATOR 0 [type] input-place VEC:NEW base PLACES-AT + >PLACES-CELL !
    base PURPOSES-HDR-AT + CELL-VIEW PURPOSE-BYTES BUF:N>BLEN BUF:INIT
    base PURPOSE-TEXT-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
    base CACHE-KEY-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
@@ -679,6 +688,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    base KEY-LINE-AT + BYTES-DELETE
    base VECTORS-HDR-AT + CELL-VIEW BUF:DISPOSE
    base PURPOSE-HDR-AT + CELL-VIEW BUF:DISPOSE
+   base PLACES-AT + >PLACES-CELL @ VEC:DELETE
    base PURPOSES-HDR-AT + CELL-VIEW BUF:DISPOSE
    base PURPOSE-TEXT-HDR-AT + CELL-VIEW BUF:DISPOSE
    base CACHE-KEY-HDR-AT + CELL-VIEW BUF:DISPOSE
@@ -844,18 +854,15 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    true l LEDGER-DISPATCHED !
    started l LEDGER-STARTED-NS !
    at l LEDGER-STARTED-AT ! ;
-: INPUT-OFF ( ^call n -- ^n )
+: PLACES ( ^call -- ^VEC:vector<input-place> )
+   PLACES-AT 1 cells REGION SPAN:$ STR:DATA >PLACES-CELL @ ;
+: PLACE ( ^call n -- ^input-place )
    {: c idx:n :}
-   c INPUT-OFF-AT idx cells + 1 cells REGION SPAN:$ STR:DATA CELL-VIEW ;
-: INPUT-LEN ( ^call n -- ^n )
-   {: c idx:n :}
-   c INPUT-LEN-AT idx cells + 1 cells REGION SPAN:$ STR:DATA CELL-VIEW ;
-: VECTOR-OFF ( ^call n -- ^n )
-   {: c idx:n :}
-   c VECTOR-OFF-AT idx cells + 1 cells REGION SPAN:$ STR:DATA CELL-VIEW ;
-: VECTOR-LEN ( ^call n -- ^n )
-   {: c idx:n :}
-   c VECTOR-LEN-AT idx cells + 1 cells REGION SPAN:$ STR:DATA CELL-VIEW ;
+   c PLACES idx VEC:AT ;
+: INPUT-OFF ( ^call n -- ^n ) PLACE INPUT-PLACE-OFF ;
+: INPUT-LEN ( ^call n -- ^n ) PLACE INPUT-PLACE-LEN ;
+: VECTOR-OFF ( ^call n -- ^n ) PLACE INPUT-PLACE-VECTOR-OFF ;
+: VECTOR-LEN ( ^call n -- ^n ) PLACE INPUT-PLACE-VECTOR-LEN ;
 
 : PURPOSE-COUNT ( ^call -- n ) PURPOSES-BUF BUF:LEN@ BUF:BLEN>N PURPOSE-BYTES / ;
 \ The purpose entry the call in progress uses, plus one; 0 is none.
@@ -2457,7 +2464,9 @@ private
    c MODEL-CALL:INPUT-COUNT @ 0= if
       s" at least one input" c MODEL-CALL:INPUT-COUNT @ FMT:INT$
       s" add each text to embed with INPUT+" CONFIG-REJECT
-   then ;
+   then
+   c MODEL-CALL:EMBEDDING-KIND @ OPENAI =
+   c MODEL-CALL:INPUT-COUNT @ INPUT-MAX > and if E-CAPACITY throw then ;
 
 : EMBED-BODY ( ^call -- )
    {: c :}
@@ -2509,7 +2518,7 @@ public
    {: s:str c :}
    c REQUIRE-REST
    s s" INPUT+'s input" REQUIRE-SOME
-   c MODEL-CALL:INPUT-COUNT @ INPUT-MAX >= if E-CAPACITY throw then
+   c PLACES c MODEL-CALL:INPUT-COUNT @ 1+ VEC:ENSURE-N
    c MODEL-CALL:INPUT-U @ c c MODEL-CALL:INPUT-COUNT @ INPUT-OFF !
    s STR:LEN c c MODEL-CALL:INPUT-COUNT @ INPUT-LEN !
    s c INPUT-BUF APPEND$
@@ -3669,7 +3678,7 @@ TASK:+USER CHARGES nullable<charge>
 \ No vector read yet; the vectors keep the room the last reply's took.
 : VECTORS-RESET ( ^call -- )
    {: c :}
-   INPUT-MAX 0 ?do 0 c i VECTOR-LEN ! loop
+   c MODEL-CALL:INPUT-COUNT @ 0 ?do 0 c i VECTOR-LEN ! loop
    c VECTORS-BUF c RESET-SCRATCH ;
 
 \ A vector's length in bytes.

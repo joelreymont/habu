@@ -173,6 +173,21 @@ SCRATCH-VARIABLE ROUTE-COUNT
    again ;
 
 
+\ The {name} segments the pattern has.
+: PATTERN-BINDS ( str -- n ) {: pat:str :}
+   0 0
+   begin
+      {: at:n count:n :}
+      at pat STR:LEN >= if count exit then
+      pat at 1+ SEG-END {: end:n :}
+      pat STR:DATA at 1+ + end at - 1- >str NAMED? if
+         end count 1+
+      else
+         end count
+      then
+   again ;
+
+
 \ ---- the rejections the router owns -------------------------------------------
 
 : ALLOW-HEADER ( ^conn -- ) {: rec:^conn :}
@@ -237,7 +252,8 @@ SCRATCH-VARIABLE ROUTE-COUNT
    pattern STR:LEN at ROUTE-PATTERN-N !
    cap at ROUTE-CAP !
    handler at ROUTE-HANDLER !
-   at 1+ ROUTE-COUNT ! ;
+   at 1+ ROUTE-COUNT !
+   pattern PATTERN-BINDS MOST-BINDS @ max MOST-BINDS ! ;
 
 
 public
@@ -263,7 +279,8 @@ public
 
 : ROUTES-RESET ( -- )
    NOT-RUNNING
-   0 ROUTE-COUNT ! ;
+   0 ROUTE-COUNT !
+   0 MOST-BINDS ! ;
 
 
 \ The text a named pattern segment bound, decoded. False when this request

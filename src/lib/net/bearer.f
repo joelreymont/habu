@@ -44,9 +44,9 @@
 \ keys, links and users under ENTRIES-LOCK and their tokens each under its own
 \ lock; CLIENT! empties CURRENT's.
 \ CALLER-OWNED: the client REDEEM-AT and REFRESH-AT are given, and its texts.
-\ TASK-LOCAL: TASK:+USER slots holding the admitted request, each request's
-\ token and scratch, and the vector a task's first REDEEM makes for the ID
-\ token it decodes and its end frees, the main thread's kept by the process.
+\ TASK-LOCAL: TASK:+USER slots holding the admitted request and each request's
+\ token, and the scratch a task makes on its first check, which its end frees,
+\ the main thread's kept by the process.
 \
 \ Key lookup: a task looks for the token's kid in the cached key set under
 \ KEYS-LOCK. When the set is empty or lacks the kid, no task is fetching and
@@ -214,20 +214,6 @@ SCRATCH-VARIABLE JWKS-ROUND
 KEYS-CAP SCRATCH-BUFFER: JWKS-BYTES
 SCRATCH-VARIABLE JWKS-BYTES-U
 
-$1C00 constant TOKEN-MOST            \ the longest token admitted, in bytes
-
-\ A task's scratch: the decoded segments, no longer than the token and so
-\ than TOKEN-MOST; a note holding the kid, then the claim CLAIM$ lends or
-\ CALLER-KEY appends; the string claim CLAIM-HOLDS? or PERSON? reads, apart
-\ from the note; the key.
-0 constant SEGMENTS-OFF
-TOKEN-MOST constant NOTE-OFF
-TOKEN-MOST 2 * constant WORDS-OFF
-TOKEN-MOST 3 * constant MODULUS-OFF
-MODULUS-OFF CRYPTO:RS256-MAX-BYTES + constant EXPONENT-OFF
-EXPONENT-OFF EXPONENT-CAP + constant SCRATCH-BYTES
-SCRATCH-BYTES TASK:+USERS SCRATCH u8
-
 \ PRESENTED and SIGNED borrow the token; HEADER, CLAIMS, SIGNATURE and KID the
 \ rooms OPEN decodes it into; MODULUS and EXPONENT the task's scratch.
 TASK:+USER PRESENTED SPAN:span<u8>
@@ -245,12 +231,54 @@ TASK:+USER EXPONENT SPAN:span<u8>
 TASK:+USER PASSED n
 TASK:+USER FROM n
 
+\ The scratch, made on the task's first check and freed at its end: a block
+\ made at load lives in the loading process.
+TASK:+USER SCRATCH-CELL nullable<VEC:vector<u8>>
+
+: GIVE-BACK ( ^nullable<VEC:vector<u8>> -- )
+   {: cell:^ :}
+   cell @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE cell ! ;
+
+: TASK-END ( -- ) SCRATCH-CELL GIVE-BACK ;
+
+\ The main thread has no end to release at.
+: TASK-MINE ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
+   {: cell:^ :}
+   cell @ MATCH nullable
+      none OF
+         TASK:SELF-N 0<> if ['] TASK-END TASK:SELF TASK:AT-EXIT then
+         cell MADE-VEC
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ The scratch: rooms as long as the token PRESENTED holds, for its segments,
+\ the note (kid, then CLAIM$'s claim) and, apart, WORDS$'s claim; then the key.
+: TOKEN-U ( -- n ) PRESENTED @ SPAN:LEN ;
+0 constant SEGMENTS-OFF
+: NOTE-OFF ( -- n ) TOKEN-U ;
+: WORDS-OFF ( -- n ) TOKEN-U 2 * ;
+: MODULUS-OFF ( -- n ) TOKEN-U 3 * ;
+: EXPONENT-OFF ( -- n ) MODULUS-OFF CRYPTO:RS256-MAX-BYTES + ;
+: SCRATCH-BYTES ( -- n ) EXPONENT-OFF EXPONENT-CAP + ;
+: SCRATCH ( -- ^VEC:vector<u8> ) SCRATCH-CELL TASK-MINE ;
+
+\ The token the task checks, its scratch grown to hold the token's rooms. The
+\ scratch keeps its room, so it grows only past the longest token yet.
+: PRESENT ( SPAN:span<u8> -- )
+   PRESENTED !
+   SCRATCH SCRATCH-BYTES VEC:ENSURE-N ;
+
 : HEADER@ ( -- JSON:value ) HEADER @ ;
 : CLAIMS@ ( -- JSON:value ) CLAIMS @ ;
 
 : ROOM ( n n -- SPAN:span<u8> )
    {: off:n len:n :}
-   0 SCRATCH SCRATCH-BYTES SPAN:MAKE off len SPAN:SUB ;
+   SCRATCH VEC:SPAN off len SPAN:SUB ;
 
 : DECODED ( str SPAN:span<u8> -- SPAN:span<u8> )
    {: s:str room :}
@@ -322,20 +350,19 @@ TASK:+USER FROM n
    room SPAN:$ STR:DATA got >str true ;
 
 : NOTE$ ( JSON:value str -- str bool )
-   NOTE-OFF TOKEN-MOST ROOM DECODED$ ;
+   NOTE-OFF TOKEN-U ROOM DECODED$ ;
 
 
-\ The token of the sole Authorization, when it is no longer than TOKEN-MOST and
-\ its scheme is Bearer, compared case-insensitively (RFC 6750 2.1).
+\ The token of the sole Authorization, when its scheme is Bearer, compared
+\ case-insensitively (RFC 6750 2.1).
 : TOKEN? ( HTTP:request -- bool )
    {: asked:HTTP:request :}
    asked s" Authorization" HTTP:HEADER-COUNT-OF 1 <> if false exit then
    asked s" Authorization" HTTP:HEADER-OF$ drop {: v:str :}
    v STR:LEN 7 <= if false exit then
-   v STR:LEN 7 - TOKEN-MOST > if false exit then
    v STR:DATA 6 >str s" Bearer" STR:=CI 0= if false exit then
    v STR:DATA 6 + c@ 32 <> if false exit then
-   v STR:DATA 7 + v STR:LEN 7 - SPAN:MAKE PRESENTED ! true ;
+   v STR:DATA 7 + v STR:LEN 7 - SPAN:MAKE PRESENT true ;
 
 : SEGMENT ( str SPAN:span<u8> n -- SPAN:span<u8> )
    SPAN:SKIP DECODED ;
@@ -709,7 +736,7 @@ ENUM lookup-step
    w list VEC:APPEND ;
 
 : WORDS$ ( str -- str bool )
-   CLAIMS@ swap WORDS-OFF TOKEN-MOST ROOM DECODED$ ;
+   CLAIMS@ swap WORDS-OFF TOKEN-U ROOM DECODED$ ;
 
 \ A string claim splits into words here, where AUDIENCE? compares aud whole
 \ (RFC 7519 4.1.3).
@@ -730,8 +757,8 @@ ENUM lookup-step
 
 
 : VERDICT ( -- n )
-   SEGMENTS-OFF TOKEN-MOST ROOM {: segs :}
-   NOTE-OFF TOKEN-MOST ROOM {: note :}
+   SEGMENTS-OFF TOKEN-U ROOM {: segs :}
+   NOTE-OFF TOKEN-U ROOM {: note :}
    [: drop segs note OPEN ;] STEP 0= if INVALID exit then
    KEY {: found:n :}
    found ADMITTED <> if found exit then
@@ -744,13 +771,12 @@ ENUM lookup-step
    VERDICT ;
 
 \ Admits the request as ADMIT? does by a session's token, borrowed while it
-\ is answered, writing no response: VERDICT's outcome; INVALID past TOKEN-MOST.
+\ is answered, writing no response: VERDICT's outcome.
 : SESSION-OUTCOME ( HTTP:request str -- n )
    {: asked:HTTP:request token:str :}
    ISSUER$ STR:LEN 0= if E-HTTP-STATE throw then
    0 PASSED !
-   token STR:LEN TOKEN-MOST > if INVALID exit then
-   token STR:DATA token STR:LEN SPAN:MAKE PRESENTED !
+   token STR:DATA token STR:LEN SPAN:MAKE PRESENT
    VERDICT {: outcome:n :}
    outcome ADMITTED <> if outcome exit then
    asked HTTP:REQUEST>N FROM !
@@ -1105,11 +1131,11 @@ public
 
 \ Whether the request carries a current bearer token of the issuer's for this
 \ server. A rejection answers the response itself, with an empty body: 401
-\ challenging Bearer for no, several or a non-Bearer Authorization or a token
-\ longer than TOKEN-MOST, or Bearer error="invalid_token" for one that fails,
-\ either one naming METADATA!'s URL and scope once stated; 503 when the key
-\ set lacks the token's kid and the last fetch failed. A broken key of the
-\ issuer's passes its throw. E-HTTP-STATE before ISSUER!.
+\ challenging Bearer for no, several or a non-Bearer Authorization, or Bearer
+\ error="invalid_token" for one that fails, either one naming METADATA!'s URL
+\ and scope once stated; 503 when the key set lacks the token's kid and the
+\ last fetch failed. A broken key of the issuer's passes its throw.
+\ E-HTTP-STATE before ISSUER!.
 : ADMIT? ( HTTP:request HTTP:response -- bool )
    {: asked:HTTP:request answer:HTTP:response :}
    ISSUER$ STR:LEN 0= if E-HTTP-STATE throw then
@@ -1123,8 +1149,8 @@ public
 
 \ A string claim of the admitted request this task answers, decoded; false
 \ outside one, or for a claim that is absent or not a string. The answer is
-\ borrowed until the task's next CLAIM$, ADMIT?, SESSION-OUTCOME or
-\ CALLER-KEY.
+\ borrowed until the task's next CLAIM$, ADMIT?, SESSION-OUTCOME, CALLER-KEY
+\ or REDEEM.
 : CLAIM$ ( str -- str bool )
    {: name:str :}
    ANSWERING? 0= if s" " false exit then
@@ -1983,44 +2009,11 @@ private
    then
    s" " 0 ;
 
-\ The task's vector for the ID token REDEEM decodes, made on the task's first
-\ REDEEM and freed when it ends: a block made at load lives in the loading
-\ process.
-TASK:+USER ID-CELL nullable<VEC:vector<u8>>
-
-: GIVE-BACK ( ^nullable<VEC:vector<u8>> -- )
-   {: cell:^ :}
-   cell @ MATCH nullable
-      none OF ENDOF
-      some OF VEC:DELETE ENDOF
-   ;MATCH
-   NULLABLE:NONE cell ! ;
-
-: TASK-END ( -- ) ID-CELL GIVE-BACK ;
-
-\ The main thread has no end to release at.
-: TASK-MINE ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
-   {: cell:^ :}
-   cell @ MATCH nullable
-      none OF
-         TASK:SELF-N 0<> if ['] TASK-END TASK:SELF TASK:AT-EXIT then
-         cell MADE-VEC
-      ENDOF
-      some OF ENDOF
-   ;MATCH ;
-
-: ID-ROOM ( -- ^VEC:vector<u8> ) ID-CELL TASK-MINE ;
-
-\ OPEN's rooms in ID-ROOM, each as long as the token: its decoded segments
-\ are shorter, and so is its kid.
 : ID-TOKEN-FAULT ( str str -- str n )
    {: id:str nonce:str :}
-   id STR:LEN {: u:n :}
-   ID-ROOM {: v:^ :}
-   v u 2 * VEC:RESIZE-N
-   v VEC:SPAN {: room :}
-   id STR:DATA u SPAN:MAKE PRESENTED !
-   room 0 u SPAN:SUB room u u SPAN:SUB SIGNATURE-FAULT {: what:str code:n :}
+   id STR:DATA id STR:LEN SPAN:MAKE PRESENT
+   SEGMENTS-OFF TOKEN-U ROOM NOTE-OFF TOKEN-U ROOM SIGNATURE-FAULT
+   {: what:str code:n :}
    code 0<> if what code exit then
    nonce CLAIMS-FAULT ;
 
@@ -2030,10 +2023,10 @@ TASK:+USER ID-CELL nullable<VEC:vector<u8>>
    LOG:;LINE ;
 
 \ The ID token trusted for the nonce, else its code thrown after a line naming
-\ the check, FETCH's own for E-UNAVAILABLE; ID-ROOM cut to 0 however it ends.
+\ the check, FETCH's own for E-UNAVAILABLE; the scratch zeroed however it ends.
 : TRUSTED ( n str str -- )
    {: status:n id:str nonce:str :}
-   [: id nonce ID-TOKEN-FAULT ;] [: ID-ROOM 0 VEC:RESIZE ;] finally
+   [: id nonce ID-TOKEN-FAULT ;] [: 0 SCRATCH VEC:SPAN SPAN:FILL ;] finally
    {: what:str code:n :}
    code 0= if exit then
    code E-UNAVAILABLE <> if status what CHECK-LINE then

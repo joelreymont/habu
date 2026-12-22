@@ -13,8 +13,8 @@
 \ absent claim and outside a request,
 \ CLAIM$ after the admitted request, CLAIM$ and CLAIM-HOLDS? in a task it
 \ spawns, TOKEN$ in an admitted and a rejected request and outside one,
-\ SESSION-OUTCOME answering INVALID and TOKEN$ false for a token past
-\ TOKEN-MOST, a header token past it challenged,
+\ SESSION-OUTCOME, and ADMIT? under a raised head limit, admitting a token past
+\ the default head limit,
 \ EXPIRES in an admitted request, CLAIM$, CLAIM-HOLDS?, TOKEN$ and EXPIRES
 \ after CALLER?'s 403, a kid the cached set lacks answered 503 after a failed
 \ refetch and invalid after one that succeeded without it, the refetch
@@ -78,8 +78,7 @@ package BEARER
 \ Ages the last fetch by the refetch window, so the next lookup is due.
 : BEARER-TEST:PAST-WINDOW ( -- )
    [: KEYS-AT @ REFETCH-MS TIME:NS-PER-MS * - KEYS-AT ! ;] LOCKED ;
-: BEARER-TEST:TOKEN-MOST ( -- n ) TOKEN-MOST ;
-: BEARER-TEST:INVALID-OUTCOME ( -- n ) INVALID ;
+: BEARER-TEST:ADMITTED-OUTCOME ( -- n ) ADMITTED ;
 ;package
 
 package BEARER-TEST
@@ -109,23 +108,13 @@ TYPED-VARIABLE KEY-OUT ^VEC:vector<u8> \ what CALLER-ROUTE answers
 TYPED-VARIABLE EACH-OUT ^VEC:vector<u8> \ what EACH-ROUTE answers
 10 SPAN-BUFFER: HELD
 
-$1000 constant TOKEN-CAP
+$4000 constant TOKEN-CAP
 TOKEN-CAP SPAN-BUFFER: TOKEN
 variable TOKEN-U
 TOKEN-CAP $40 + BUFFER: AUTH
 variable AUTH-U
 
-\ A three-segment base64url token longer than TOKEN-MOST, whose segments
-\ decode past it too.
-TOKEN-MOST 3 * 2 + constant LONG-CAP
-LONG-CAP BUFFER: LONG
-
-: LONG-FILL ( -- )
-   LONG-CAP 0 ?do [char] A LONG i + c! loop
-   [char] . LONG TOKEN-MOST + c!
-   [char] . LONG TOKEN-MOST 2 * 1+ + c! ;
-
-: LONG$ ( -- str ) LONG LONG-CAP >str ;
+: TOKEN$ ( -- str ) TOKEN 0 TOKEN-U @ SPAN:SUB SPAN:$ ;
 
 \ The three key sets /keys answers: SET-ONE at 0, SET-TWO at SET-CAP,
 \ SET-THREE at twice SET-CAP.
@@ -146,8 +135,8 @@ variable MODE
 variable HITS                       \ /keys requests served
 variable CLAIMED                    \ a claim or token was answered after CALLER?'s 403
 variable TOKEN-HELD                 \ TOKEN$ answered true in a request ADMIT? rejected
-variable SESSION-CODE               \ what SESSION-OUTCOME threw for LONG$
-variable SESSION-ANSWER             \ what SESSION-OUTCOME answered for LONG$
+variable SESSION-CODE               \ what SESSION-OUTCOME threw for TOKEN$
+variable SESSION-ANSWER             \ what SESSION-OUTCOME answered for TOKEN$
 variable SESSION-HELD               \ TOKEN$ answered true after it
 variable EARLY-CODE                 \ what ADMIT? threw before ISSUER!
 variable RELEASED                   \ the test lets the stalled /keys answer
@@ -254,7 +243,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 
 : SESSION-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
-   -1 [: drop asked LONG$ SESSION-OUTCOME ;] catch {: outcome code:n :}
+   -1 [: drop asked TOKEN$ SESSION-OUTCOME ;] catch {: outcome code:n :}
    code SESSION-CODE atomic!
    code 0= if
       outcome SESSION-ANSWER atomic!
@@ -453,7 +442,6 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 
 : TOKEN+ ( str -- ) TOKEN TOKEN-U @ PUT TOKEN-U ! ;
 : DOT+ ( -- ) s" ." TOKEN+ ;
-: TOKEN$ ( -- str ) TOKEN 0 TOKEN-U @ SPAN:SUB SPAN:$ ;
 
 : ENCODED+ ( str -- )
    TOKEN TOKEN-U @ TOKEN-CAP TOKEN-U @ - SPAN:SUB BASE64:ENCODE-URL
@@ -768,25 +756,40 @@ $A constant LF
    s" TOKEN$ outside a request answers false and an empty string" T-LABEL
    BEARER:TOKEN$ TFALSE STR:LEN 0 T= ;
 
-: OVERLONG-SESSION ( -- )
-   s" SESSION-OUTCOME with a token past TOKEN-MOST answers INVALID, throws nothing and leaves TOKEN$ false" T-LABEL
-   -1 SESSION-CODE atomic!  -1 SESSION-ANSWER atomic!  1 SESSION-HELD atomic!
+\ WHO's claims after a pad claim of PAD-U bytes: a token holding them is past
+\ 7 KiB.
+$1C00 constant PAD-U
+PAD-U $80 + SPAN-BUFFER: LONG-WHO
+variable LONG-WHO-U
+
+: LONG-WHO-FILL ( -- )
+   S\" ,\"pad\":\"" LONG-WHO 0 PUT {: from:n :}
+   [char] x LONG-WHO from PAD-U SPAN:SUB SPAN:FILL
+   S\" \"" LONG-WHO from PAD-U + PUT {: rest:n :}
+   WHO LONG-WHO rest PUT LONG-WHO-U ! ;
+
+: LONG-WHO$ ( -- str ) LONG-WHO 0 LONG-WHO-U @ SPAN:SUB SPAN:$ ;
+
+: LONG-MINT ( -- ) KID-A ISS-AUD LATER LONG-WHO$ CLAIMS MINT ;
+
+: LONG-SESSION ( -- )
+   s" SESSION-OUTCOME admits a token past 7 KiB, throws nothing and leaves TOKEN$ true" T-LABEL
+   LONG-MINT
+   TOKEN-U @ PAD-U > TTRUE
+   -1 SESSION-CODE atomic!  -1 SESSION-ANSWER atomic!  0 SESSION-HELD atomic!
    s" /session" OPEN FINISH s" checked" ANSWERED
    SESSION-CODE atomic@ 0 T=
-   SESSION-ANSWER atomic@ BEARER-TEST:INVALID-OUTCOME T=
-   SESSION-HELD atomic@ 0 T= ;
+   SESSION-ANSWER atomic@ BEARER-TEST:ADMITTED-OUTCOME T=
+   SESSION-HELD atomic@ 0<> TTRUE ;
 
 \ The default head limit answers 431 before ADMIT? could read this header, so
-\ the case has a start of its own.
-: OVERLONG-HEADER ( -- )
+\ the case has a start of its own, its head limit past the token.
+: LONG-HEADER ( -- )
    HTTP:HEAD-CAP {: was:n :}
-   LONG-CAP $1000 + HTTP:HEAD-CAP!
+   TOKEN-CAP $1000 + HTTP:HEAD-CAP!
    PORT @ SERVE-ON
-   s" ADMIT? with a header token past TOKEN-MOST challenges Bearer" T-LABEL
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: line:^ :}
-   s" Authorization: Bearer " line VEC:APPEND  LONG$ line VEC:APPEND
-   s" /claims" OPEN line VEC:BYTES ADD FINISH CHALLENGED
-   line VEC:DELETE
+   s" ADMIT? admits a header token past 7 KiB and CLAIM$ answers its claims" T-LABEL
+   LONG-MINT SEND WANT-WHO ANSWERED
    HTTP:STOP
    was HTTP:HEAD-CAP! ;
 
@@ -1106,7 +1109,7 @@ TASK:MIN-STACK TASK:TASK HALTEE
    TEST-BEARER:NO-BOUNDS
    VECTORS
    LOG-INIT
-   SET-ONE-FILL SET-TWO-FILL SET-THREE-FILL LONG-FILL
+   SET-ONE-FILL SET-TWO-FILL SET-THREE-FILL LONG-WHO-FILL
    ROUTES
    EARLY
    0 CONFIG! CFG HTTP:BIND
@@ -1121,12 +1124,12 @@ TASK:MIN-STACK TASK:TASK HALTEE
    CFG HTTP:START
    UNAVAILABLE ADMITTED UNKNOWN-KID ROTATED NO-TOKEN MALFORMED SIGNATURES AUDIENCES
    TIMES STRINGS HOLDINGS EACHES STALE-CLAIM SPAWNED-CLAIM PRESENTED-TOKEN
-   OVERLONG-SESSION
+   LONG-SESSION
    EXPIRY
    WINDOW
    CALLERS
    HTTP:STOP
-   OVERLONG-HEADER
+   LONG-HEADER
    URL-CASES
    ISSUE
    \ METADATA! is rejected while serving, so its challenges are immutable

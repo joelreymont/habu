@@ -315,6 +315,23 @@ variable STATUS-SET
    ;] HTTP:JSON! ;
 
 
+\ The nine segments the route binds, named a to i, each a field of its name.
+: NINE-BODY ( ^JSON:writer HTTP:request -- ^JSON:writer ) {: asked:HTTP:request :}
+   s" abcdefghi" {: names:str :}
+   JSON:WRITE-OBJECT-START
+   9 0 ?do
+      i 0<> if JSON:WRITE-COMMA then
+      names STR:DATA i + 1 >str asked over HTTP:SEGMENT-OF$ drop
+      JSON:WRITE-FIELD-S
+   loop
+   JSON:WRITE-OBJECT-END ;
+
+
+: NINE ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   answer 200 HTTP:STATUS!
+   answer [: asked NINE-BODY ;] HTTP:JSON! ;
+
+
 \ Made by the first request PARAMS answers; the case deletes it once answered.
 TYPED-VARIABLE PARAM-VEC nullable<VEC:vector<u8>>
 
@@ -985,6 +1002,7 @@ variable CAPPED-TAKEN
    s" GET" s" /api/unregistered" [: UNREGISTERED ;] HTTP:ROUTE
    s" GET" s" /api/unavailable" [: UNAVAILABLE ;] HTTP:ROUTE
    s" GET" s" /api/items/{id}" [: ITEM ;] HTTP:ROUTE
+   s" GET" s" /api/nine/{a}/{b}/{c}/{d}/{e}/{f}/{g}/{h}/{i}" [: NINE ;] HTTP:ROUTE
    s" GET" s" /api/params" [: PARAMS ;] HTTP:ROUTE
    s" GET" s" /api/owned-bytes" [: OWNED-BYTES ;] HTTP:ROUTE
    s" GET" s" /api/bad-headers" [: BAD-HEADERS ;] HTTP:ROUTE
@@ -1865,6 +1883,13 @@ HB-TARGET-WINDOWS? [if]
    S\" {\qid\q:\q" HAS? TTRUE
    BIG-VALUE LONG-SEGMENT-BYTES >str HAS? TTRUE
    BIG-VALUE LONG-SEGMENT-BYTES 1+ >str HAS? TFALSE ;
+
+
+\ A route binding nine segments answers each of them.
+: NINE-SEGMENT-CASE ( -- )
+   s\" GET /api/nine/1/2/3/4/5/6/7/8/9 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   S\" {\qa\q:\q1\q,\qb\q:\q2\q,\qc\q:\q3\q,\qd\q:\q4\q,\qe\q:\q5\q,\qf\q:\q6\q,\qg\q:\q7\q,\qh\q:\q8\q,\qi\q:\q9\q}" HAS? TTRUE ;
 
 
 \ The ETag a file is served with revalidates it: CURL sends it back and is
@@ -5905,6 +5930,7 @@ HB-TARGET-LINUX? 0= [if]
    COOKIE-CASE
    OWNED-BYTES-CASE
    BAD-HEADER-CASE
+   NINE-SEGMENT-CASE
    \ Last: their requests would lengthen the ids the transcript pins.
    HOST-PROPERTY
    CHUNK-SIZE-PROPERTY

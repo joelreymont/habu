@@ -52,7 +52,6 @@ DEFTYPE RESPONSE
 \ The server's defence against a hostile client, as nginx's header limits
 \ are; the head's byte limit is set before START.
 64 constant MAX-HEADERS
-8 constant MAX-SEGMENTS
 
 $400 constant STREAM-CAP         \ room past the longest head, for chunk framing
 $100000 constant DEFAULT-BODY-CAP
@@ -136,7 +135,7 @@ STRUCTURE conn DERIVE addr
    FIELD header-n n           \ headers parsed into the header vector
    FIELD headers ^VEC:vector<header>  \ MAX-HEADERS entries
    FIELD segment-n n          \ segments the matched route bound
-   FIELD segments ^VEC:vector<segment> \ MAX-SEGMENTS entries
+   FIELD segments ^VEC:vector<segment> \ as many as the route naming the most binds
    FIELD route-at n           \ the matched route, -1 while none
    \ The request's notes for its access line.
    FIELD notes ^VEC:vector<u8>
@@ -176,6 +175,7 @@ TYPED-VARIABLE BODY-TIMEOUT-MS option<n>  \ none shares START's deadline with th
 OPTION:NONE BODY-TIMEOUT-MS !
 SCRATCH-VARIABLE IDLE-MS            \ how long a kept connection may stay silent; START sets it
 SCRATCH-VARIABLE SERIALS            \ the serials minted so far, process-wide
+SCRATCH-VARIABLE MOST-BINDS         \ the most {name} segments any route has
 
 TASK:+USER MY-CONN nullable<conn>
 
@@ -299,7 +299,7 @@ private
 : MAKE-VECTORS ( ^conn -- ) {: rec:^conn :}
    HEAP:ALLOCATOR MAX-HEADERS [type] header VEC:NEW
       rec CONN-HEADERS !
-   HEAP:ALLOCATOR MAX-SEGMENTS [type] segment VEC:NEW
+   HEAP:ALLOCATOR MOST-BINDS @ [type] segment VEC:NEW-N
       rec CONN-SEGMENTS !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW rec CONN-NOTES ! ;
 
@@ -493,8 +493,6 @@ private
 
 
 : CONN-SEGMENT ( ^conn n -- ^segment ) {: rec:^conn at:n :}
-   at 0 < if E-CAPACITY throw then
-   at MAX-SEGMENTS >= if E-CAPACITY throw then
    rec CONN-SEGMENTS @ at VEC:AT ;
 
 
@@ -511,7 +509,6 @@ private
 
 : SEGMENT-CLOSE ( n ^conn -- ) {: start:n rec:^conn :}
    rec SEGMENT-N@ {: count:n :}
-   count MAX-SEGMENTS >= if E-CAPACITY throw then
    rec count CONN-SEGMENT {: seg:^segment :}
    start seg SEGMENT-OFFSET !
    rec SEG-U@ start - seg SEGMENT-LEN !
