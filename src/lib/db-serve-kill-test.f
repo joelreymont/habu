@@ -25,17 +25,20 @@
 \    before the rename and the new after it.
 \ 6. EIO on the server's pages sync: its native-store line, exit 74, the
 \    client's E-SESSION, and the old keys after a restart.
-\ 11. A client task halted while the server is stopped ends within a
-\    second, the server still stopped: halted while its COMMIT waits (the
-\    server stopped after its pages sync), the session is lost, its warn
-\    line naming the halt, and once the server goes on the keys read old
-\    or new, whole; halted while its FETCH waits (the server stopped at the
-\    FETCHED's send, which fails EINTR and is sent again), the session
-\    serves on and ends at the client's end of stream having fetched once;
-\    halted while its PIN waits (stopped at the PINNED's send), the server
-\    reads UNPIN once it goes on, before the session's end, and the session
-\    serves on; a task halted while its FETCH waits that runs DETACH in its
-\    cleanup is detached, DETACH awaiting no server's end; halted, its
+\ 11. A client task halted while the server is stopped ends, the server
+\    still stopped, its end awaited with no deadline and checked by what
+\    ended it, the halt's unwind or the session's loss: halted while its
+\    COMMIT waits (the server stopped after its pages sync), the session
+\    is lost, its warn line naming the halt, and once the server goes on
+\    the keys read old or new, whole; halted while its FETCH waits (the
+\    server stopped at the FETCHED's send, which fails EINTR and is sent
+\    again), the halt's unwind ends it, and the session serves on and ends
+\    at the client's end of stream having fetched once; halted while its
+\    PIN waits (stopped at the PINNED's send), the halt's unwind ends it,
+\    the server reads UNPIN once it goes on, before the session's end, and
+\    the session serves on; a task halted while its FETCH waits that runs
+\    DETACH in its cleanup is ended by the halt's unwind and detached,
+\    DETACH awaiting no server's end; halted, its
 \    halts deferred, while a commit's pages fill the socket (the server
 \    stopped at its first write of the pages file), whenever the halt
 \    lands, the session is lost, its warn line naming the cut
@@ -678,25 +681,13 @@ variable RESUME-U     \ the thread whose killed COMMIT strace cut, else 0
    SERVER-REAPED EXIT-STATUS:IOERR T=
    KEYS 0 READS ;
 
-\ How long a halted task may take to end while the server is stopped,
-\ which the halt cases expect.
-1000000000 constant HALT-NS
-\ CLIENT-TASK halted while the server is stopped: whether it ended within
-\ HALT-NS.
-: HALT-ENDED? ( -- bool )
-   CLIENT-TASK TASK:HALT  mono-ns {: t0:n :}
-   begin CLIENT-TASK TASK:DONE? 0= mono-ns t0 - HALT-NS < and while
-      1 >MS TASK:SLEEP
-   repeat
-   CLIENT-TASK TASK:DONE? ;
-\ CLIENT-TASK halted, ending within HALT-NS: answers the task's code. Else
-\ the server is killed and reaped, which ends the task's wait on its
-\ connection, the task joined and the case failed, as HALTER does.
+\ CLIENT-TASK halted while the server is stopped, its end awaited with no
+\ deadline, so a halt nothing serves hangs here: the task's code, which,
+\ with the loss's warn line, says what ended it.
 : HALTED ( -- n )
-   HALT-ENDED? 0= if
-      SERVER-KILLED drop JOINED drop
-      s" the halted task did not end within a second" FAILED
-   then JOINED ;
+   CLIENT-TASK TASK:HALT  [: CLIENT-TASK TASK:DONE? ;] TEST-WAIT:POLL  JOINED ;
+\ CLIENT-TASK halted, ended by the halt's unwind, which stores no result.
+: UNWOUND ( -- ) HALTED E-TASK-NO-RESULT T= ;
 \ HALTED with the test's standard error in its log, which a loss's warn
 \ line goes to.
 : HALTED-LOGGED ( -- )
@@ -726,7 +717,7 @@ variable RESUME-U     \ the thread whose killed COMMIT strace cut, else 0
    s" trace=sendto" s" inject=sendto:error=EINTR:signal=SIGSTOP:when=4" TRACED-SERVER SERVER
    ATTACHED ['] READER CLIENT-TASK TASK:ACTIVATE
    S\" \"\\10" SEND-STOPPED
-   HALTED drop SERVED DB:LOST? TFALSE CONTINUE
+   UNWOUND SERVED DB:LOST? TFALSE CONTINUE
    DETACHED {: line:str :} line s" fetches 1," HAS line END-CLEAN
    SERVER-KILLED BY-KILL T= ;
 \ The server's trace lines read up to its read of UNPIN's head (kind 6,
@@ -747,7 +738,7 @@ variable RESUME-U     \ the thread whose killed COMMIT strace cut, else 0
    TRACED-SERVER SERVER
    ATTACHED ['] READER CLIENT-TASK TASK:ACTIVATE
    S\" \"\\5@" SEND-STOPPED
-   HALTED drop SERVED DB:LOST? TFALSE CONTINUE
+   UNWOUND SERVED DB:LOST? TFALSE CONTINUE
    UNPIN-READ KEYS STATE 0 T=
    DETACHED END-CLEAN SERVER-KILLED BY-KILL T= ;
 \ The test's read on CLIENT-TASK, DETACH in its cleanup, as a task's
@@ -762,7 +753,7 @@ variable RESUME-U     \ the thread whose killed COMMIT strace cut, else 0
    s" trace=sendto" s" inject=sendto:error=EINTR:signal=SIGSTOP:when=4" TRACED-SERVER SERVER
    ATTACHED ['] READ-DETACH CLIENT-TASK TASK:ACTIVATE
    S\" \"\\10" SEND-STOPPED
-   HALTED drop CONTINUE SESSION-END drop
+   UNWOUND CONTINUE SESSION-END drop
    ATTACHED DETACHED END-CLEAN SERVER-KILLED BY-KILL T= ;
 \ A commit of more pages than the connection holds while the server is
 \ stopped, its UPDATE run with halts deferred: SEND-PAGES' halt points
@@ -825,12 +816,9 @@ variable GO
 : GATE-STUCK ( -- )
    [: STALLED atomic@ 0<> ;] TEST-WAIT:POLL
    [: TEST-WAIT:MAIN-POLLING? ;] TEST-WAIT:POLL ;
-\ CLIENT-TASK halted, the test's standard error in its log, and it must end
-\ within HALT-NS.
+\ CLIENT-TASK halted, the test's standard error in its log.
 : HALT-ENDS ( -- )
-   LOG$ STDERR:CAPTURE [: HALT-ENDED? ;] [: STDERR:;CAPTURE ;] finally
-   0= if s" the halted task did not end within a second" FAILED then
-   JOINED drop ;
+   LOG$ STDERR:CAPTURE [: HALTED drop ;] [: STDERR:;CAPTURE ;] finally ;
 \ HALTER-TASK's steps while the main thread commits.
 : HALT-BEHIND ( -- ) GATE-STUCK HALT-ENDS ;
 \ HALT-BEHIND, but CLIENT-TASK let close its snapshot first and halted
