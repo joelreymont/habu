@@ -1022,6 +1022,10 @@ SUITE unicode-collate-exhaustive
    tools/unicode/collate-verify-main.f
 ;SUITE
 
+SUITE unicode-table-growth
+   tools/unicode/table-growth-test.f
+;SUITE
+
 TEST:SUITE encoding-exhaustive
    tools/encoding/verify-main.f
 TEST:;SUITE

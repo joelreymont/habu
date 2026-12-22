@@ -24,7 +24,6 @@ private
 
 $10FFFF constant SCALAR-MAX
 $110000 constant SCALAR-COUNT
-4096 constant PAIR-CAPACITY
 10 constant LINE-FEED
 32 constant SPACE
 35 constant HASH
@@ -34,9 +33,9 @@ $110000 constant SCALAR-COUNT
 \ Each scalar's field 3, and whether CompositionExclusions.txt lists it.
 DYNAMIC-BUFFER CLASS-TRUTH n
 DYNAMIC-BUFFER LISTED n
-PAIR-CAPACITY TYPED-BUFFER PAIR-CP n
-PAIR-CAPACITY TYPED-BUFFER PAIR-FIRST n
-PAIR-CAPACITY TYPED-BUFFER PAIR-SECOND n
+DYNAMIC-BUFFER PAIR-CP n
+DYNAMIC-BUFFER PAIR-FIRST n
+DYNAMIC-BUFFER PAIR-SECOND n
 variable PAIR-N
 variable PREVIOUS
 
@@ -120,7 +119,8 @@ variable PREVIOUS
    gap field STR:LEN = if exit then
    field STR:DATA gap + 1+ field STR:LEN gap - 1- >str {: rest:str :}
    rest SPACE BYTE-INDEX rest STR:LEN <> if MISMATCH then
-   PAIR-N @ PAIR-CAPACITY >= if MISMATCH then
+   PAIR-N @ 1+ {: count:n :}
+   count PAIR-CP-RESERVE count PAIR-FIRST-RESERVE count PAIR-SECOND-RESERVE
    cp PAIR-N @ PAIR-CP !
    field STR:DATA gap >str PARSE-HEX PAIR-N @ PAIR-FIRST !
    rest PARSE-HEX PAIR-N @ PAIR-SECOND !

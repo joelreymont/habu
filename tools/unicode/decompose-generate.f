@@ -17,20 +17,18 @@ package UNICODE-DECOMPOSE-TOOL
 
 private
 
-8192 constant MAPPING-CAPACITY
-65536 constant POOL-CAPACITY
 4 constant UTF8-MAX
 10 constant OUTPUT-LINE-FEED
 32 constant SPACE
 60 constant LESS-THAN
 62 constant GREATER-THAN
 
-MAPPING-CAPACITY TYPED-BUFFER MAPPING-CP n
-MAPPING-CAPACITY TYPED-BUFFER MAPPING-TYPE n
-MAPPING-CAPACITY TYPED-BUFFER MAPPING-OFF n
-MAPPING-CAPACITY TYPED-BUFFER MAPPING-LEN n
+DYNAMIC-BUFFER MAPPING-CP n
+DYNAMIC-BUFFER MAPPING-TYPE n
+DYNAMIC-BUFFER MAPPING-OFF n
+DYNAMIC-BUFFER MAPPING-LEN n
 variable MAPPING-N
-create POOL POOL-CAPACITY allot
+DYNAMIC-BUFFER POOL u8
 variable POOL-N
 variable PREVIOUS
 CODEGEN:BUFFER OUTPUT
@@ -46,9 +44,6 @@ CODEGEN:BUFFER OUTPUT
 
 : SYNTAX ( -- )
    UNICODE-CLASS-TOOL:E-SYNTAX throw ;
-
-: FULL ( -- )
-   UNICODE-CLASS-TOOL:E-CAPACITY throw ;
 
 \ The whole file, in a buffer the process keeps.
 : READ-INPUT ( str -- str )
@@ -100,8 +95,8 @@ CODEGEN:BUFFER OUTPUT
 \ Appends one scalar's UTF-8 to the pool.
 : POOL-SCALAR ( n -- ) {: cp:n :}
    cp cp UNICODE-CLASS-TOOL:SCALAR-RANGE
-   POOL-N @ UTF8-MAX + POOL-CAPACITY > if FULL then
-   cp POOL POOL-N @ + UTF8:SCALAR! drop
+   POOL-N @ UTF8-MAX + POOL-RESERVE
+   cp POOL-N @ POOL UTF8:SCALAR! drop
    cp UTF8:SCALAR-WIDTH POOL-N +! ;
 
 \ Appends one or more hex scalars, one space apart, to the pool.
@@ -116,7 +111,9 @@ CODEGEN:BUFFER OUTPUT
    repeat drop ;
 
 : MAPPING+ ( n n n n -- ) {: cp:n type:n off:n len:n :}
-   MAPPING-N @ MAPPING-CAPACITY >= if FULL then
+   MAPPING-N @ 1+ {: count:n :}
+   count MAPPING-CP-RESERVE count MAPPING-TYPE-RESERVE
+   count MAPPING-OFF-RESERVE count MAPPING-LEN-RESERVE
    cp MAPPING-N @ MAPPING-CP !
    type MAPPING-N @ MAPPING-TYPE !
    off MAPPING-N @ MAPPING-OFF !
@@ -137,11 +134,14 @@ CODEGEN:BUFFER OUTPUT
    rest POOL-SCALARS
    lo type off POOL-N @ off - MAPPING+ ;
 
+\ The mappings of a UnicodeData.txt text.
+: READ-MAPPINGS ( str -- )
+   0 MAPPING-N ! 0 POOL-N ! -1 PREVIOUS !
+   [: UNICODE-ROW ;] UNICODE-CLASS-TOOL:RANGE-ROWS ;
+
 : LOAD-PINNED ( -- )
    UNICODE-PATH$ EXPECTED-UNICODE-DIGEST$ UNICODE-CLASS-TOOL:CHECK-FILE-DIGEST
-   0 MAPPING-N ! 0 POOL-N ! -1 PREVIOUS !
-   UNICODE-PATH$ READ-INPUT
-   [: UNICODE-ROW ;] UNICODE-CLASS-TOOL:RANGE-ROWS ;
+   UNICODE-PATH$ READ-INPUT READ-MAPPINGS ;
 
 : OUT$ ( str -- )
    OUTPUT CODEGEN:APPEND-STRING ;
@@ -190,7 +190,7 @@ CODEGEN:BUFFER OUTPUT
    MAPPING-N @ 0 ?do
       s"   " OUT$
       i MAPPING-OFF @ i MAPPING-LEN @ + i MAPPING-OFF @ ?do
-         s"  " OUT$ POOL i + c@ OUT-N
+         s"  " OUT$ i POOL c@ OUT-N
       loop
       s" " OUT-LINE
    loop
@@ -209,17 +209,20 @@ CODEGEN:BUFFER OUTPUT
    s" " OUT-LINE
    s" ;package" OUT-LINE ;
 
-public
-
-\ The source text of decompose-data.f, from the pinned UnicodeData.txt.
-: RENDER ( -- str )
-   LOAD-PINNED
+\ The source text of decompose-data.f, from the mappings read.
+: MAPPINGS-TEXT ( -- str )
    OUTPUT CODEGEN:RESET
    OUT-PREAMBLE
    OUT-MAPPINGS
    OUT-POOL
    OUT-ACCESSORS
    OUTPUT CODEGEN:CONTENTS ;
+
+public
+
+\ The source text of decompose-data.f, from the pinned UnicodeData.txt.
+: RENDER ( -- str )
+   LOAD-PINNED MAPPINGS-TEXT ;
 
 : WRITE-PINNED ( -- )
    OUTPUT-PATH$ RENDER FS:ATOMIC-WRITE-FILE ;

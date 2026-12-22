@@ -22,7 +22,6 @@ private
 
 $10FFFF constant SCALAR-MAX
 $110000 constant SCALAR-COUNT
-256 constant NAME-CAPACITY
 10 constant LINE-FEED
 59 constant SEMICOLON
 35 constant HASH
@@ -30,8 +29,8 @@ $110000 constant SCALAR-COUNT
 95 constant UNDERSCORE
 45 constant HYPHEN
 
-NAME-CAPACITY TYPED-BUFFER NAME-A ^u8
-NAME-CAPACITY TYPED-BUFFER NAME-U n
+DYNAMIC-BUFFER NAME-A ^u8
+DYNAMIC-BUFFER NAME-U n
 variable NAME-N
 \ Each scalar's script index plus one; zero for no Scripts.txt row.
 DYNAMIC-BUFFER TRUTH n
@@ -101,7 +100,7 @@ CODEGEN:BUFFER TEXT
    f STR:TRIM next ;
 
 : NAME+ ( str -- ) {: s:str :}
-   NAME-N @ NAME-CAPACITY >= if E-SCRIPT-MISMATCH throw then
+   NAME-N @ 1+ dup NAME-A-RESERVE NAME-U-RESERVE
    s STR:DATA NAME-N @ NAME-A !
    s STR:LEN NAME-N @ NAME-U !
    NAME-N @ 1+ NAME-N ! ;
@@ -119,9 +118,13 @@ CODEGEN:BUFFER TEXT
    loop
    E-SCRIPT-MISMATCH throw ;
 
-: LOAD-NAMES ( -- )
+\ The Script names of a PropertyValueAliases.txt text, in its order.
+: READ-NAMES ( str -- )
    0 NAME-N !
-   ALIASES-PATH$ READ-INPUT [: ALIAS-LINE ;] EACH-LINE
+   [: ALIAS-LINE ;] EACH-LINE ;
+
+: LOAD-NAMES ( -- )
+   ALIASES-PATH$ READ-INPUT READ-NAMES
    s" Unknown" NAME-INDEX UNKNOWN-TAG ! ;
 
 : TRUTH+ ( n n -- ) {: cp:n tag:n :}

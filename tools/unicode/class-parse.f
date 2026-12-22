@@ -11,7 +11,6 @@ public
 -7800 s" a pinned Unicode data file has a row this parser does not read" ERROR:FAULT E-SYNTAX
 -7801 s" a Unicode data range is reversed, outside the scalars, in the surrogates, out of order or overlapping another, or a table index is out of range"
    ERROR:FAULT E-RANGE
--7802 s" the pinned Unicode data has more ranges or names than a table holds" ERROR:FAULT E-CAPACITY
 -7805 s" a Unicode data file cannot be read or its SHA-256 is not the pinned one: restore the pinned file" ERROR:FAULT E-DIGEST
 
 private
@@ -19,7 +18,6 @@ private
 $10FFFF constant SCALAR-MAX
 $D800 constant SURROGATE-FIRST
 $DFFF constant SURROGATE-LAST
-1024 constant RANGE-CAPACITY
 10 constant LINE-FEED
 59 constant SEMICOLON
 35 constant HASH
@@ -39,56 +37,41 @@ $DFFF constant SURROGATE-LAST
 111 constant OPEN-TYPE
 99 constant CLOSE-TYPE
 
-RANGE-CAPACITY TYPED-BUFFER LETTER-LO n
-RANGE-CAPACITY TYPED-BUFFER LETTER-HI n
-RANGE-CAPACITY TYPED-BUFFER NUMBER-LO n
-RANGE-CAPACITY TYPED-BUFFER NUMBER-HI n
-RANGE-CAPACITY TYPED-BUFFER DIGIT-LO n
-RANGE-CAPACITY TYPED-BUFFER DIGIT-HI n
-RANGE-CAPACITY TYPED-BUFFER SPACE-LO n
-RANGE-CAPACITY TYPED-BUFFER SPACE-HI n
+\ Each table holds entry k's two cells at 2k and 2k+1: a range's first and
+\ last scalar, or a bracket and its pair.
+DYNAMIC-BUFFER LETTER-RANGES n
+DYNAMIC-BUFFER NUMBER-RANGES n
+DYNAMIC-BUFFER DIGIT-RANGES n
+DYNAMIC-BUFFER SPACE-RANGES n
+DYNAMIC-BUFFER NL-RANGES n
+DYNAMIC-BUFFER OTHER-RANGES n
+DYNAMIC-BUFFER UPPER-RANGES n
+DYNAMIC-BUFFER OTHER-UPPER-RANGES n
+DYNAMIC-BUFFER MARK-RANGES n
+DYNAMIC-BUFFER MATH-RANGES n
+DYNAMIC-BUFFER SO-RANGES n
+DYNAMIC-BUFFER PUNCT-RANGES n
+DYNAMIC-BUFFER SYMBOL-RANGES n
+DYNAMIC-BUFFER HIDDEN-RANGES n
+DYNAMIC-BUFFER IGNORABLE-RANGES n
+DYNAMIC-BUFFER OPEN-PAIRS n
+DYNAMIC-BUFFER CLOSE-PAIRS n
 variable LETTER-N
 variable NUMBER-N
 variable DIGIT-N
 variable SPACE-N
-RANGE-CAPACITY TYPED-BUFFER NL-LO n
-RANGE-CAPACITY TYPED-BUFFER NL-HI n
-RANGE-CAPACITY TYPED-BUFFER OTHER-LO n
-RANGE-CAPACITY TYPED-BUFFER OTHER-HI n
 variable NL-N
-RANGE-CAPACITY TYPED-BUFFER UPPER-LO n
-RANGE-CAPACITY TYPED-BUFFER UPPER-HI n
-variable UPPER-N
 variable OTHER-N
-RANGE-CAPACITY TYPED-BUFFER OTHER-UPPER-LO n
-RANGE-CAPACITY TYPED-BUFFER OTHER-UPPER-HI n
+variable UPPER-N
 variable OTHER-UPPER-N
-RANGE-CAPACITY TYPED-BUFFER MARK-LO n
-RANGE-CAPACITY TYPED-BUFFER MARK-HI n
 variable MARK-N
-RANGE-CAPACITY TYPED-BUFFER MATH-LO n
-RANGE-CAPACITY TYPED-BUFFER MATH-HI n
 variable MATH-N
-RANGE-CAPACITY TYPED-BUFFER SO-LO n
-RANGE-CAPACITY TYPED-BUFFER SO-HI n
 variable SO-N
-RANGE-CAPACITY TYPED-BUFFER PUNCT-LO n
-RANGE-CAPACITY TYPED-BUFFER PUNCT-HI n
 variable PUNCT-N
-RANGE-CAPACITY TYPED-BUFFER SYMBOL-LO n
-RANGE-CAPACITY TYPED-BUFFER SYMBOL-HI n
 variable SYMBOL-N
-RANGE-CAPACITY TYPED-BUFFER HIDDEN-LO n
-RANGE-CAPACITY TYPED-BUFFER HIDDEN-HI n
 variable HIDDEN-N
-RANGE-CAPACITY TYPED-BUFFER IGNORABLE-LO n
-RANGE-CAPACITY TYPED-BUFFER IGNORABLE-HI n
 variable IGNORABLE-N
-RANGE-CAPACITY TYPED-BUFFER OPEN-CP n
-RANGE-CAPACITY TYPED-BUFFER OPEN-PAIR n
 variable OPEN-N
-RANGE-CAPACITY TYPED-BUFFER CLOSE-CP n
-RANGE-CAPACITY TYPED-BUFFER CLOSE-PAIR n
 variable CLOSE-N
 
 variable SOURCE-PREV
@@ -100,11 +83,6 @@ variable PENDING-NAME-U
 
 : FALSE-VALUE ( -- bool )   0 0= 0= ;
 : TRUE-VALUE ( -- bool )    0 0= ;
-
-: SLOT ( n ^a -- ^a ) {: idx:n base:^ :}
-   idx 0 < if E-RANGE throw then
-   idx RANGE-CAPACITY >= if E-RANGE throw then
-   base idx cells + ;
 
 : HEX-DIGIT ( n -- n bool ) {: c:n :}
    c 48 >= c 57 <= and if c 48 - TRUE-VALUE exit then
@@ -190,61 +168,62 @@ private
    s STR:DATA s STR:LEN 7 - >str
    PENDING-NAME-A @ PENDING-NAME-U @ 8 - >str STR:= ;
 
-: RANGE-APPEND ( n n ^n ^n ^n -- )
-   {: lo:n hi:n los:^ his:^ countp:^ :}
+: RANGE-APPEND ( n n [ n -- ^n ] [ n -- ] ^n -- )
+   {: lo:n hi:n at grow countp:^ :}
    lo hi SCALAR-RANGE
-   countp @ 0 > if
-      countp @ 1- his SLOT @ {: prev-hi:n :}
+   countp @ {: count:n :}
+   count 0 > if
+      count 2 * 1- at execute @ {: prev-hi:n :}
       lo prev-hi <= if E-RANGE throw then
       prev-hi SCALAR-MAX < lo prev-hi 1+ = and if
-         hi countp @ 1- his SLOT !
+         hi count 2 * 1- at execute !
          exit
       then
    then
-   countp @ RANGE-CAPACITY >= if E-CAPACITY throw then
-   lo countp @ los SLOT !
-   hi countp @ his SLOT !
-   countp @ 1+ countp ! ;
+   count 1+ 2 * grow execute
+   lo count 2 * at execute !
+   hi count 2 * 1+ at execute !
+   count 1+ countp ! ;
 
 : CLASS+ ( n n n -- ) {: lo:n hi:n class:n :}
    class CLASS-UPPERCASE = if
-      lo hi 0 UPPER-LO 0 UPPER-HI UPPER-N RANGE-APPEND
+      lo hi [: UPPER-RANGES ;] [: UPPER-RANGES-RESERVE ;] UPPER-N RANGE-APPEND
    then
    class CLASS-LETTER = class CLASS-UPPERCASE = or if
-      lo hi 0 LETTER-LO 0 LETTER-HI LETTER-N RANGE-APPEND
+      lo hi [: LETTER-RANGES ;] [: LETTER-RANGES-RESERVE ;] LETTER-N RANGE-APPEND
       exit
    then
    class CLASS-MARK = if
-      lo hi 0 MARK-LO 0 MARK-HI MARK-N RANGE-APPEND
+      lo hi [: MARK-RANGES ;] [: MARK-RANGES-RESERVE ;] MARK-N RANGE-APPEND
       exit
    then
    class CLASS-PUNCTUATION = if
-      lo hi 0 PUNCT-LO 0 PUNCT-HI PUNCT-N RANGE-APPEND
+      lo hi [: PUNCT-RANGES ;] [: PUNCT-RANGES-RESERVE ;] PUNCT-N RANGE-APPEND
       exit
    then
    class CLASS-MATH-SYMBOL = if
-      lo hi 0 MATH-LO 0 MATH-HI MATH-N RANGE-APPEND
+      lo hi [: MATH-RANGES ;] [: MATH-RANGES-RESERVE ;] MATH-N RANGE-APPEND
    then
    class CLASS-OTHER-SYMBOL = if
-      lo hi 0 SO-LO 0 SO-HI SO-N RANGE-APPEND
+      lo hi [: SO-RANGES ;] [: SO-RANGES-RESERVE ;] SO-N RANGE-APPEND
    then
    class CLASS-SYMBOL = class CLASS-MATH-SYMBOL = or
    class CLASS-OTHER-SYMBOL = or if
-      lo hi 0 SYMBOL-LO 0 SYMBOL-HI SYMBOL-N RANGE-APPEND
+      lo hi [: SYMBOL-RANGES ;] [: SYMBOL-RANGES-RESERVE ;] SYMBOL-N RANGE-APPEND
       exit
    then
    class CLASS-HIDDEN = if
-      lo hi 0 HIDDEN-LO 0 HIDDEN-HI HIDDEN-N RANGE-APPEND
+      lo hi [: HIDDEN-RANGES ;] [: HIDDEN-RANGES-RESERVE ;] HIDDEN-N RANGE-APPEND
       exit
    then
    class CLASS-LETTER-NUMBER = if
-      lo hi 0 NL-LO 0 NL-HI NL-N RANGE-APPEND
+      lo hi [: NL-RANGES ;] [: NL-RANGES-RESERVE ;] NL-N RANGE-APPEND
    then
    class CLASS-DIGIT = if
-      lo hi 0 DIGIT-LO 0 DIGIT-HI DIGIT-N RANGE-APPEND
+      lo hi [: DIGIT-RANGES ;] [: DIGIT-RANGES-RESERVE ;] DIGIT-N RANGE-APPEND
    then
    class CLASS-NUMBER = class CLASS-LETTER-NUMBER = or class CLASS-DIGIT = or if
-      lo hi 0 NUMBER-LO 0 NUMBER-HI NUMBER-N RANGE-APPEND
+      lo hi [: NUMBER-RANGES ;] [: NUMBER-RANGES-RESERVE ;] NUMBER-N RANGE-APPEND
    then ;
 
 : SOURCE-ORDER ( n -- ) {: cp:n :}
@@ -341,41 +320,42 @@ private
 
 : PROP+ ( n n str -- ) {: lo:n hi:n prop:str :}
    prop s" Other_Uppercase" STR:= if
-      lo hi 0 OTHER-UPPER-LO 0 OTHER-UPPER-HI OTHER-UPPER-N RANGE-APPEND exit
+      lo hi [: OTHER-UPPER-RANGES ;] [: OTHER-UPPER-RANGES-RESERVE ;] OTHER-UPPER-N RANGE-APPEND exit
    then
    prop s" Other_Alphabetic" STR:= if
-      lo hi 0 OTHER-LO 0 OTHER-HI OTHER-N RANGE-APPEND exit
+      lo hi [: OTHER-RANGES ;] [: OTHER-RANGES-RESERVE ;] OTHER-N RANGE-APPEND exit
    then
    prop SPACE-PROPERTY? 0= if lo hi SCALAR-RANGE exit then
-   lo hi 0 SPACE-LO 0 SPACE-HI SPACE-N RANGE-APPEND ;
+   lo hi [: SPACE-RANGES ;] [: SPACE-RANGES-RESERVE ;] SPACE-N RANGE-APPEND ;
 
 : SCAN-PROPS ( str -- )
    [: PROP+ ;] RANGE-ROWS ;
 
 : DERIVED+ ( n n str -- ) {: lo:n hi:n prop:str :}
    prop s" Default_Ignorable_Code_Point" STR:= 0= if lo hi SCALAR-RANGE exit then
-   lo hi 0 IGNORABLE-LO 0 IGNORABLE-HI IGNORABLE-N RANGE-APPEND ;
+   lo hi [: IGNORABLE-RANGES ;] [: IGNORABLE-RANGES-RESERVE ;] IGNORABLE-N RANGE-APPEND ;
 
 \ A table of scalar and paired-bracket cells, kept strictly ascending by scalar.
-: PAIR-APPEND ( n n ^n ^n ^n -- )
-   {: cp:n pair:n cps:^ pairs:^ countp:^ :}
+: PAIR-APPEND ( n n [ n -- ^n ] [ n -- ] ^n -- )
+   {: cp:n pair:n at grow countp:^ :}
    cp cp SCALAR-RANGE
    pair pair SCALAR-RANGE
-   countp @ 0 > if
-      countp @ 1- cps SLOT @ cp >= if E-RANGE throw then
+   countp @ {: count:n :}
+   count 0 > if
+      count 1- 2 * at execute @ cp >= if E-RANGE throw then
    then
-   countp @ RANGE-CAPACITY >= if E-CAPACITY throw then
-   cp countp @ cps SLOT !
-   pair countp @ pairs SLOT !
-   countp @ 1+ countp ! ;
+   count 1+ 2 * grow execute
+   cp count 2 * at execute !
+   pair count 2 * 1+ at execute !
+   count 1+ countp ! ;
 
 \ The pinned file lists only Open and Close rows; a None row is rejected.
 : BRACKET+ ( n n n -- ) {: cp:n pair:n type:n :}
    type OPEN-TYPE = if
-      cp pair 0 OPEN-CP 0 OPEN-PAIR OPEN-N PAIR-APPEND exit
+      cp pair [: OPEN-PAIRS ;] [: OPEN-PAIRS-RESERVE ;] OPEN-N PAIR-APPEND exit
    then
    type CLOSE-TYPE = if
-      cp pair 0 CLOSE-CP 0 CLOSE-PAIR CLOSE-N PAIR-APPEND exit
+      cp pair [: CLOSE-PAIRS ;] [: CLOSE-PAIRS-RESERVE ;] CLOSE-N PAIR-APPEND exit
    then
    E-SYNTAX throw ;
 
@@ -403,9 +383,9 @@ private
    idx 0 < idx count >= or if E-RANGE throw then
    idx ;
 
-: RANGE@ ( n ^n ^n n -- n n ) {: idx:n los:^ his:^ count:n :}
-   idx count VALID-INDEX {: safe:n :}
-   safe los SLOT @ safe his SLOT @ ;
+: RANGE@ ( n [ n -- ^n ] n -- n n ) {: idx:n at count:n :}
+   idx count VALID-INDEX 2 * {: k:n :}
+   k at execute @ k 1+ at execute @ ;
 
 public
 
@@ -444,22 +424,22 @@ public
 : OTHER-ALPHABETIC-COUNT ( -- n ) OTHER-N @ ;
 
 : LETTER-RANGE@ ( n -- n n )
-   0 LETTER-LO 0 LETTER-HI LETTER-N @ RANGE@ ;
+   [: LETTER-RANGES ;] LETTER-N @ RANGE@ ;
 
 : NUMBER-RANGE@ ( n -- n n )
-   0 NUMBER-LO 0 NUMBER-HI NUMBER-N @ RANGE@ ;
+   [: NUMBER-RANGES ;] NUMBER-N @ RANGE@ ;
 
 : DIGIT-RANGE@ ( n -- n n )
-   0 DIGIT-LO 0 DIGIT-HI DIGIT-N @ RANGE@ ;
+   [: DIGIT-RANGES ;] DIGIT-N @ RANGE@ ;
 
 : SPACE-RANGE@ ( n -- n n )
-   0 SPACE-LO 0 SPACE-HI SPACE-N @ RANGE@ ;
+   [: SPACE-RANGES ;] SPACE-N @ RANGE@ ;
 
 : LETTER-NUMBER-RANGE@ ( n -- n n )
-   0 NL-LO 0 NL-HI NL-N @ RANGE@ ;
+   [: NL-RANGES ;] NL-N @ RANGE@ ;
 
 : OTHER-ALPHABETIC-RANGE@ ( n -- n n )
-   0 OTHER-LO 0 OTHER-HI OTHER-N @ RANGE@ ;
+   [: OTHER-RANGES ;] OTHER-N @ RANGE@ ;
 
 
 : UPPERCASE-LETTER-COUNT ( -- n ) UPPER-N @ ;
@@ -467,56 +447,56 @@ public
 
 
 : UPPERCASE-LETTER-RANGE@ ( n -- n n )
-   0 UPPER-LO 0 UPPER-HI UPPER-N @ RANGE@ ;
+   [: UPPER-RANGES ;] UPPER-N @ RANGE@ ;
 
 
 : OTHER-UPPERCASE-RANGE@ ( n -- n n )
-   0 OTHER-UPPER-LO 0 OTHER-UPPER-HI OTHER-UPPER-N @ RANGE@ ;
+   [: OTHER-UPPER-RANGES ;] OTHER-UPPER-N @ RANGE@ ;
 
 : MARK-COUNT ( -- n ) MARK-N @ ;
 
 : MARK-RANGE@ ( n -- n n )
-   0 MARK-LO 0 MARK-HI MARK-N @ RANGE@ ;
+   [: MARK-RANGES ;] MARK-N @ RANGE@ ;
 
 : MATH-SYMBOL-COUNT ( -- n ) MATH-N @ ;
 
 : MATH-SYMBOL-RANGE@ ( n -- n n )
-   0 MATH-LO 0 MATH-HI MATH-N @ RANGE@ ;
+   [: MATH-RANGES ;] MATH-N @ RANGE@ ;
 
 : OTHER-SYMBOL-COUNT ( -- n ) SO-N @ ;
 
 : OTHER-SYMBOL-RANGE@ ( n -- n n )
-   0 SO-LO 0 SO-HI SO-N @ RANGE@ ;
+   [: SO-RANGES ;] SO-N @ RANGE@ ;
 
 : PUNCTUATION-COUNT ( -- n ) PUNCT-N @ ;
 
 : PUNCTUATION-RANGE@ ( n -- n n )
-   0 PUNCT-LO 0 PUNCT-HI PUNCT-N @ RANGE@ ;
+   [: PUNCT-RANGES ;] PUNCT-N @ RANGE@ ;
 
 : SYMBOL-COUNT ( -- n ) SYMBOL-N @ ;
 
 : SYMBOL-RANGE@ ( n -- n n )
-   0 SYMBOL-LO 0 SYMBOL-HI SYMBOL-N @ RANGE@ ;
+   [: SYMBOL-RANGES ;] SYMBOL-N @ RANGE@ ;
 
 : HIDDEN-COUNT ( -- n ) HIDDEN-N @ ;
 
 : HIDDEN-RANGE@ ( n -- n n )
-   0 HIDDEN-LO 0 HIDDEN-HI HIDDEN-N @ RANGE@ ;
+   [: HIDDEN-RANGES ;] HIDDEN-N @ RANGE@ ;
 
 : IGNORABLE-COUNT ( -- n ) IGNORABLE-N @ ;
 
 : IGNORABLE-RANGE@ ( n -- n n )
-   0 IGNORABLE-LO 0 IGNORABLE-HI IGNORABLE-N @ RANGE@ ;
+   [: IGNORABLE-RANGES ;] IGNORABLE-N @ RANGE@ ;
 
 : OPEN-BRACKET-COUNT ( -- n ) OPEN-N @ ;
 : CLOSE-BRACKET-COUNT ( -- n ) CLOSE-N @ ;
 
 \ An opening bracket and its closing pair.
 : OPEN-BRACKET-PAIR@ ( n -- n n )
-   0 OPEN-CP 0 OPEN-PAIR OPEN-N @ RANGE@ ;
+   [: OPEN-PAIRS ;] OPEN-N @ RANGE@ ;
 
 \ A closing bracket and its opening pair.
 : CLOSE-BRACKET-PAIR@ ( n -- n n )
-   0 CLOSE-CP 0 CLOSE-PAIR CLOSE-N @ RANGE@ ;
+   [: CLOSE-PAIRS ;] CLOSE-N @ RANGE@ ;
 
 ;package
