@@ -813,9 +813,10 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    code REASON:TEXT$ {: t:str :}
    t buf REPLACE$ ;
 \ Keeps n as the call's outcome with its text: a code just caught, or
-\ E-CANCELLED, which has none.
+\ E-CANCELLED, which has none; a throw keeping the text leaves n with none.
 : OUTCOME! ( n ^call -- )
    {: code:n c :}
+   c OUTCOME-TEXT-BUF BUF:CLEAR
    code c RECEIPT RECEIPT-OUTCOME !
    code c OUTCOME-TEXT-BUF CAUGHT-TEXT! ;
 \ Throws the call's outcome, if any, with the text it keeps.
