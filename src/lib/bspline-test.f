@@ -13,8 +13,10 @@
 \ rationals and rounds once, each coordinate within the bounds derived at
 \ POINT-TOL. The splines THROUGH makes meet their points, their second
 \ derivative 0 at the ends, and points on a line give the line, within
-\ FIT-TOL. A curve split in two, clamped, unclamped or rational, at a knot
-\ or between, agrees with its pieces within SPLIT-TOL. The nearest point
+\ FIT-TOL. The pieces of a curve, clamped, unclamped or rational, from
+\ its start, to its end or between two parameters, cut at knots or between
+\ them, agree with it within PIECE-TOL and hold no cells past their own;
+\ the piece over its whole range is its own bytes. The nearest point
 \ of a cubic and of the circle to a point on them, off them along a normal
 \ and beyond an end along its tangent, and of a path of lines to points
 \ with three local nearest points and to one nearest its corner. The
@@ -572,26 +574,24 @@ TYPED-VARIABLE POLE-VEC ^VEC:vector<u8>
    BAD-DEGREES BAD-KNOTS BAD-COUNTS BAD-POLES BAD-PARAMETERS BAD-WEIGHTS
    KEPT ;
 
-\ ---- splits
+\ ---- pieces
 
-TYPED-VARIABLE PIECES ^VEC:vector<u8>
-TYPED-VARIABLE LK BSPLINE:knots
-TYPED-VARIABLE LN BSPLINE:net
-TYPED-VARIABLE RK BSPLINE:knots
-TYPED-VARIABLE RN BSPLINE:net
+TYPED-VARIABLE OUT ^VEC:vector<u8>
+TYPED-VARIABLE PK BSPLINE:knots
+TYPED-VARIABLE PN BSPLINE:net
 
-\ The piece and the whole are each evaluated within POINT-TOL. The split
+\ The piece and the whole are each evaluated within POINT-TOL. A cut
 \ itself rounds each insertion's ratios, weight, point factors and
-\ coordinates; 8 p R uM allows for that on this test's small data and is
-\ not a derived bound.
-: SPLIT-TOL ( r r n -- r )
+\ coordinates; 16 p R uM allows for the two cuts of a piece on this test's
+\ small data and is not a derived bound.
+: PIECE-TOL ( r r n -- r )
    {: um:r r:r p:n :}
-   um r p POINT-TOL 2.0 f*  p 8 * s>f r f* um f* f+ ;
+   um r p POINT-TOL 2.0 f*  p 16 * s>f r f* um f* f+ ;
 
 : SET-KNOT ( r n -- ) {: x:r k:n :} x KNOTS-U k PUT ;
 
 \ n poles from COORD, and their WEIGHTs when rat, into NT, and the tolerance
-\ of a split of degree p.
+\ of a piece of degree p.
 : POLES! ( n bool n -- r )
    {: n:n rat:bool p:n :}
    n 0 ?do 3 0 ?do j i COORD POINTS j 3 * i + PUT loop
@@ -599,100 +599,128 @@ TYPED-VARIABLE RN BSPLINE:net
    POINTS n 3 * PREFIX rat if WEIGHTS n PREFIX else EMPTY then
    {: ps:str ws:str :}
    ps ws NT BSPLINE:NET!
-   ps LARGEST U f* ws SPREAD p SPLIT-TOL ;
+   ps LARGEST U f* ws SPREAD p PIECE-TOL ;
 
-\ The piece in k and n against the whole KU and NT at u, within tol.
-: AGREES ( ^BSPLINE:knots ^BSPLINE:net r r -- )
-   {: k:^ n:^ u:r tol:r :}
+\ The piece against the whole KU and NT at u, within tol.
+: AGREES ( r r -- )
+   {: u:r tol:r :}
    KU NT u BSPLINE:CURVE-AT 2drop drop {: x:r y:r z:r :}
-   k n u BSPLINE:CURVE-AT 2drop drop {: px:r py:r pz:r :}
+   PK PN u BSPLINE:CURVE-AT 2drop drop {: px:r py:r pz:r :}
    px x tol NEAR  py y tol NEAR  pz z tol NEAR ;
 
 \ The piece at 17 parameters over its range.
-: SWEEP ( ^BSPLINE:knots ^BSPLINE:net r -- )
-   {: k:^ n:^ tol:r :}
-   k BSPLINE:RANGE {: lo:r hi:r :}
+: SWEEP ( r -- )
+   {: tol:r :}
+   PK BSPLINE:RANGE {: lo:r hi:r :}
    17 0 ?do
-      hi lo f- i s>f f* 16.0 f/ lo f+ hi FMATH:FMIN {: u:r :}
-      k n u tol AGREES
+      hi lo f- i s>f f* 16.0 f/ lo f+ hi FMATH:FMIN tol AGREES
    loop ;
 
-\ KU and NT split at t: the pieces' ranges meet at t and end where the
-\ whole's do, and each agrees with the whole.
-: HALVES ( r r -- )
-   {: t:r tol:r :}
-   PIECES @ 0 VEC:RESIZE
-   KU NT t PIECES @ LK LN RK RN BSPLINE:SPLIT
-   KU BSPLINE:RANGE {: lo:r hi:r :}
-   LK BSPLINE:RANGE t SAME lo SAME
-   RK BSPLINE:RANGE hi SAME t SAME
-   LK LN tol SWEEP  RK RN tol SWEEP ;
+\ The piece of KU and NT over [t0, t1]: that is its range, it agrees with
+\ the whole, and the vector holds its cells alone, a pole's per being 4
+\ or, with a weight, 5, and its p + 1 more knots.
+: TAKES ( r r r n n -- )
+   {: t0:r t1:r tol:r per:n p:n :}
+   OUT @ 0 VEC:RESIZE
+   KU NT t0 t1 OUT @ PK PN BSPLINE:PIECE
+   PK BSPLINE:RANGE t1 SAME t0 SAME
+   OUT @ VEC:COUNT  PK BSPLINE:POLES per * p + 1+ cells  T=
+   tol SWEEP ;
 
-\ Clamped cubic knots 0 0 0 0 1 2 3 3 3 3, split inside the first and the
-\ last span, between knots and at one, rational or not.
-: CLAMPED-SPLITS ( -- )
+\ The pieces from KU's start to t0, from t0 to t1 and from t1 to its end.
+: THIRDS ( r r r n n -- )
+   {: t0:r t1:r tol:r per:n p:n :}
+   KU BSPLINE:RANGE {: lo:r hi:r :}
+   lo t0 tol per p TAKES
+   t0 t1 tol per p TAKES
+   t1 hi tol per p TAKES ;
+
+\ The piece over the whole range is the nk knots, n poles and weights
+\ given, none when not rat, after the bytes the vector held.
+: WHOLE ( n n bool -- )
+   {: nk:n n:n rat:bool :}
+   OUT @ 0 VEC:RESIZE  s" kept" OUT @ VEC:APPEND
+   KU BSPLINE:RANGE {: lo:r hi:r :}
+   KU NT lo hi OUT @ PK PN BSPLINE:PIECE
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   s" kept" v VEC:APPEND  KNOTS-U nk PREFIX v VEC:APPEND
+   POINTS n 3 * PREFIX v VEC:APPEND
+   rat if WEIGHTS n PREFIX v VEC:APPEND then
+   OUT @ VEC:BYTES v VEC:BYTES T$=
+   v VEC:DELETE ;
+
+\ Clamped cubic knots 0 0 0 0 1 2 3 3 3 3, cut in one span, in the first
+\ and the last, between knots and at one or both, rational or not.
+: CLAMPED-PIECES ( -- )
    4 0 ?do 0.0 i SET-KNOT  3.0 i 6 + SET-KNOT loop
    1.0 4 SET-KNOT  2.0 5 SET-KNOT
    KNOTS-U 10 PREFIX 3 false KU BSPLINE:KNOTS!
    6 false 3 POLES! {: tol:r :}
-   0.25 tol HALVES  1.5 tol HALVES  2.0 tol HALVES  2.75 tol HALVES
+   0.25 2.75 tol 4 3 THIRDS  1.25 1.5 tol 4 3 THIRDS
+   1.0 2.0 tol 4 3 THIRDS  1.5 2.0 tol 4 3 THIRDS
+   10 6 false WHOLE
    6 true 3 POLES! {: rtol:r :}
-   1.5 rtol HALVES  2.0 rtol HALVES ;
+   0.5 1.5 rtol 5 3 THIRDS  1.0 2.5 rtol 5 3 THIRDS
+   10 6 true WHOLE ;
 
-\ Unclamped quadratic knots 0 to 7 over [2, 5], split between knots and at
+\ Unclamped quadratic knots 0 to 7 over [2, 5], cut between knots and at
 \ one; then with knots 0 1 2 3 3 4 5 6, where p knots meet at 3, and
 \ 0 1 2 3 3 3 4 5 6, where p + 1 do, its poles 2 and 3 the same so that
 \ it is continuous there.
-: UNCLAMPED-SPLITS ( -- )
+: UNCLAMPED-PIECES ( -- )
    8 0 ?do i s>f i SET-KNOT loop
    KNOTS-U 8 PREFIX 2 false KU BSPLINE:KNOTS!
    5 false 2 POLES! {: tol:r :}
-   3.25 tol HALVES  4.0 tol HALVES
+   3.25 4.0 tol 4 2 THIRDS
+   8 5 false WHOLE
    8 4 ?do i 1- s>f i SET-KNOT loop
    KNOTS-U 8 PREFIX 2 false KU BSPLINE:KNOTS!
-   3.0 tol HALVES
+   2.5 3.0 tol 4 2 THIRDS  3.0 3.5 tol 4 2 THIRDS
    9 4 ?do i 2 - 3 max s>f i SET-KNOT loop
    KNOTS-U 9 PREFIX 2 false KU BSPLINE:KNOTS!
    6 false 2 POLES! {: ftol:r :}
    3 0 ?do 2 i GIVEN POINTS 9 i + PUT loop
-   3.0 ftol HALVES ;
+   2.5 3.0 ftol 4 2 THIRDS  3.0 3.5 ftol 4 2 THIRDS ;
 
-\ The clamped rational circle split between knots and where p knots meet.
-: CIRCLE-SPLITS ( -- )
+\ The clamped rational circle cut between knots and where p knots meet.
+: CIRCLE-PIECES ( -- )
    0.0 KNOTS-U 0 PUT  1 DOUBLES!  4.0 KNOTS-U 11 PUT
    KNOTS-U 12 PREFIX 2 false KU BSPLINE:KNOTS!
    SQUARE!
-   POINTS 27 PREFIX LARGEST U f*  WEIGHTS 9 PREFIX SPREAD  2 SPLIT-TOL
+   POINTS 27 PREFIX LARGEST U f*  WEIGHTS 9 PREFIX SPREAD  2 PIECE-TOL
    {: tol:r :}
-   1.3 tol HALVES  2.0 tol HALVES ;
+   1.3 2.0 tol 5 2 THIRDS  2.0 3.6 tol 5 2 THIRDS ;
 
-\ A rejected split leaves the vector as it was.
-: UNSPLIT ( r n -- )
-   {: t:r code:n :}
-   PIECES @ VEC:COUNT {: was:n :}
-   [: KU NT t PIECES @ LK LN RK RN BSPLINE:SPLIT ;] code TTHROWSQ
-   PIECES @ VEC:COUNT was T= ;
+\ A rejected piece leaves the vector as it was.
+: NO-PIECE ( r r n -- )
+   {: t0:r t1:r code:n :}
+   OUT @ VEC:COUNT {: was:n :}
+   [: KU NT t0 t1 OUT @ PK PN BSPLINE:PIECE ;] code TTHROWSQ
+   OUT @ VEC:COUNT was T= ;
 
-\ The line's ends, outside it, not finite, periodic, and a net of
-\ another count.
-: BAD-SPLITS ( -- )
+\ Either end outside the line's range or not finite, the ends the same or
+\ the wrong way round, a periodic curve, and a net of another count.
+: BAD-PIECES ( -- )
    LINE! LINE 1 false KU BSPLINE:KNOTS! LINE-NET
-   0.0 BSPLINE:E-SPLIT-PARAMETER UNSPLIT
-   1.0 BSPLINE:E-SPLIT-PARAMETER UNSPLIT
-   -0.5 BSPLINE:E-SPLIT-PARAMETER UNSPLIT
-   1.5 BSPLINE:E-SPLIT-PARAMETER UNSPLIT
-   0.0 0.0 f/ BSPLINE:E-SPLIT-PARAMETER UNSPLIT
-   INF BSPLINE:E-SPLIT-PARAMETER UNSPLIT
+   0.0 0.0 f/ {: nan:r :}
+   -0.5 0.5 BSPLINE:E-SPLIT-PARAMETER NO-PIECE
+   0.5 1.5 BSPLINE:E-SPLIT-PARAMETER NO-PIECE
+   nan 0.5 BSPLINE:E-SPLIT-PARAMETER NO-PIECE
+   0.5 nan BSPLINE:E-SPLIT-PARAMETER NO-PIECE
+   INF fnegate 0.5 BSPLINE:E-SPLIT-PARAMETER NO-PIECE
+   0.5 INF BSPLINE:E-SPLIT-PARAMETER NO-PIECE
+   0.5 0.5 BSPLINE:E-SPLIT-PARAMETER NO-PIECE
+   0.75 0.25 BSPLINE:E-SPLIT-PARAMETER NO-PIECE
    LINE 1 true KU BSPLINE:KNOTS!
-   0.5 BSPLINE:E-SPLIT-PERIODIC UNSPLIT
+   0.0 0.5 BSPLINE:E-SPLIT-PERIODIC NO-PIECE
    LINE 1 false KU BSPLINE:KNOTS!
    POINTS 9 PREFIX EMPTY NT BSPLINE:NET!
-   0.5 BSPLINE:E-POLE-COUNT UNSPLIT ;
+   0.0 0.5 BSPLINE:E-POLE-COUNT NO-PIECE ;
 
-: SPLITS ( -- )
-   HEAP:ALLOCATOR VEC:NEW-BYTES PIECES !
-   CLAMPED-SPLITS UNCLAMPED-SPLITS CIRCLE-SPLITS BAD-SPLITS
-   PIECES @ VEC:DELETE ;
+: PIECES ( -- )
+   HEAP:ALLOCATOR VEC:NEW-BYTES OUT !
+   CLAMPED-PIECES UNCLAMPED-PIECES CIRCLE-PIECES BAD-PIECES
+   OUT @ VEC:DELETE ;
 
 \ ---- nearest points
 
@@ -714,7 +742,7 @@ TYPED-VARIABLE RN BSPLINE:net
    dx dy 0.0 FMATH:HYPOT3 h f/ {: s:r :}
    x dy s f/ f-  y dx s f/ f+  z t h NEAREST ;
 
-\ The clamped cubic of CLAMPED-SPLITS: inside a span and at a knot; then a
+\ The clamped cubic of CLAMPED-PIECES: inside a span and at a knot; then a
 \ quarter of the end derivative beyond each end, answered as the end
 \ itself, the distance exact.
 : CUBIC-NEAREST ( -- )
@@ -1533,7 +1561,7 @@ TYPED-VARIABLE CROSSES ^VEC:vector<r>
 public
 : RUN ( -- )
    T-RESET
-   BEZIERS END-POLE CIRCLES FLAT SEAM RANDOM THROUGHS REJECTIONS SPLITS
+   BEZIERS END-POLE CIRCLES FLAT SEAM RANDOM THROUGHS REJECTIONS PIECES
    NEARESTS SURFACE-NEARESTS TURNINGS SPAN-BOUNDS CROSSINGS T-REPORT ;
 
 ;package
