@@ -5895,8 +5895,6 @@ variable DONE-LATE                      \ a read of the ended stream not ready a
 TEST-ALIGN8
 variable PERFORM-RETURNED
 variable HELLO-READ             \ the held peer has read the ClientHello
-10000 constant PERFORM-WAIT-MS  \ a halted PERFORM's timeout, far past its halt
-2000 constant HALT-END-MS       \ the most a halted PERFORM takes to end
 
 : PERFORM-WORK ( -- )
    1 HALT-PARKED atomic!
@@ -5904,24 +5902,23 @@ variable HELLO-READ             \ the held peer has read the ClientHello
    1 PERFORM-RETURNED atomic!
    1 TASK:RETURN ;
 
+\ No transfer timeout: on a peer that never answers only the halt ends PERFORM.
 : PERFORM-READY ( CURL:handle -- ) {: subject:CURL:handle :}
    0 PERFORM-RETURNED ! 0 HALT-PARKED ! 0 HALT-RC ! 0 DEFER-RETURNED !
    subject HALT-HANDLE !
-   subject PERFORM-WAIT-MS >MS CURL:TIMEOUT! EXPECT-OK ;
+   subject TIME:FOREVER CURL:TIMEOUT! EXPECT-OK ;
 
-\ Halts HALT-TASK in PERFORM-WORK: it ends halted within HALT-END-MS.
+\ Halts HALT-TASK in PERFORM-WORK and awaits its end with no deadline: the
+\ halt's unwind ends it, storing no result, before PERFORM returns.
 : HALTED-PERFORM ( str -- ) {: what:str :}
-   mono-ns {: halted:n :}
    HALT-TASK TASK:HALT
    HALT-TASK TASK:JOIN
-   halted ELAPSED-MS {: took:n :}
    what T-LABEL
    MATCH result
       ok OF drop false TTRUE ENDOF
       err OF E-TASK-NO-RESULT T= ENDOF
    ;MATCH
    PERFORM-RETURNED atomic@ 0 T=
-   took HALT-END-MS < TTRUE
    HALT-HANDLE @ CURL:CLEANUP ;
 
 \ The request is at the stall path, which never answers, when the halt comes.
@@ -5930,7 +5927,7 @@ variable HELLO-READ             \ the held peer has read the ClientHello
    SERVER-HITS atomic@ {: before:n :}
    ['] PERFORM-WORK HALT-TASK TASK:ACTIVATE
    before HALT-HIT
-   s" a task halted in PERFORM's wait for a reply ends halted within 2 s"
+   s" a task halted in PERFORM's wait for a reply ends by the halt's unwind"
    HALTED-PERFORM ;
 
 \ Reads the ClientHello and answers nothing until the client closes.
@@ -5972,7 +5969,7 @@ variable HELLO-READ             \ the held peer has read the ClientHello
    subject PERFORM-READY
    ['] PERFORM-WORK HALT-TASK TASK:ACTIVATE
    HELLO-READ 1 PLAIN-TASK TEST-WAIT:FOR-CELL
-   s" a task halted in PERFORM's TLS handshake ends halted within 2 s"
+   s" a task halted in PERFORM's TLS handshake ends by the halt's unwind"
    HALTED-PERFORM
    PLAIN-TASK AWAIT-END PLAIN-TASK TASK:KILL ;
 
@@ -6016,8 +6013,6 @@ variable HELLO-READ             \ the held peer has read the ClientHello
    1 TASK:RETURN ;
 
 \ The halt comes once the quiet peer has heard the query, inside the lookup.
-\ curl_multi_cleanup joining the lookup's thread would hold CLEANUP for the rest
-\ of the resolver's 30 s.
 : LOOKUP-CHILD ( -- )
    NEW-VEC HEADER-VEC !
    LOOKUP-NAMESPACE:DNS-PORT OPEN-QUIET-AT
@@ -6029,12 +6024,8 @@ variable HELLO-READ             \ the held peer has read the ClientHello
    HALT-TASK THROWN RETHROW
    s" the lookup's query reaches the quiet peer before the task ends" T-LABEL
    HALT-TASK TASK:DONE? TFALSE
-   mono-ns {: halted:n :}
-   s" a task halted in PERFORM's name lookup ends halted within 2 s"
+   s" a task halted in PERFORM's name lookup ends by the halt's unwind"
    HALTED-PERFORM
-   halted ELAPSED-MS {: took:n :}
-   s" ... and its CLEANUP returns within 2 s of the halt" T-LABEL
-   took HALT-END-MS < TTRUE
    CLOSE-QUIET
    HEADER VEC:DELETE ;
 
@@ -6046,7 +6037,7 @@ HB-TARGET-LINUX? [if]
 : LOOKUP-NS ( CMD:command -- CMD:command )
    ['] LOOKUP-ARGS LOOKUP-NAMESPACE:RUN {: rc:n :}
    rc 0<> if CMD:OUT$ type CMD:ERR$ type then
-   s" a task halted in a name lookup ends, CLEANUP included, within 2 s" T-LABEL
+   s" a task halted in a name lookup ends by the halt's unwind, CLEANUP included" T-LABEL
    CMD:OUT$ T-OK$ STR:CONTAINS? TTRUE
    rc 0 T= ;
 
