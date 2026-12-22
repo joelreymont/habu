@@ -1045,6 +1045,8 @@ TYPED-VARIABLE JRT-KEY-CODES ^VEC:vector<n>
    s\" \"a\"" s\" \"b\"" JSON:VALUE= TFALSE
    s" 1" s\" \"1\"" JSON:VALUE= TFALSE
    s" null" s"  null " JSON:VALUE= TTRUE
+   s" 0e99999999999999999999" s" 0" JSON:VALUE= TTRUE
+   s" -0.0e-99999999999999999999" s" 0" JSON:VALUE= TTRUE
    s" null" s" false" JSON:VALUE= TFALSE
    s" true" s" true" JSON:VALUE= TTRUE
    s" true" s" false" JSON:VALUE= TFALSE ;

@@ -109,12 +109,13 @@ MEM-MAX-N 10 mod 1+ constant TEN-LAST        \ the largest digit after m = -TEN-
    l f - 1+  f dot <  dot l <  and if 1- then ;
 
 \ A lexeme's x, first significant digit's offset and digit count, 0 0 0 for a
-\ zero, from one scan; any exponent past a cell is E-JSON-READ-NUMBER.
+\ zero whatever its exponent, from one scan; a nonzero's exponent past a cell
+\ is E-JSON-READ-NUMBER.
 : DIGITS ( ^u8 n -- n n n )
    {: p:^ u:n :}
    p u >str MANTISSA {: f:n l:n dot:n m:n :}
-   p u >str m STATED-EXP {: e:n :}
    f 0< if 0 0 0 exit then
+   p u >str m STATED-EXP {: e:n :}
    dot 0< if m else dot then {: at:n :}
    at f e POINT-EXP  f  f l at DIGIT-COUNT ;
 
