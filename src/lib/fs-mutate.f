@@ -1670,6 +1670,8 @@ public
    CLEANUP-DIR CLEANUP-KIND+ ;
 
 target
+\ The caller ends what writes in the tree before the process exits: a file
+\ made there while the run empties it fails the removal, and the tree stays.
 \ A target word: the exit action it registers runs REMOVE-TREE.
 : CLEANUP-TREE+ ( str -- )
    CLEANUP-TREE CLEANUP-KIND+ ;
