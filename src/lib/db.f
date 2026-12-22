@@ -571,6 +571,23 @@ CAST: >REMOTE ( n -- ^remote )
       dup SENDER-TASK @ TASK:HALT-REQUESTED? if drop true exit then
       SENDER-NEXT @
    repeat drop false ;
+: STORE-NAME! ( str ^remote -- ) {: name:str r:^remote :}
+   name STR:DATA r REMOTE-STORE span> drop name STR:LEN BYTE-COPY
+   name STR:LEN r REMOTE-STORE-LEN ! ;
+: STORE-NAME$ ( ^remote -- str )
+   dup REMOTE-STORE span> drop swap REMOTE-STORE-LEN @ >str ;
+\ A lost session's warn line, its why and errno e's text as E-SESSION
+\ states them: `session lost, store <name>: <why>[: <errno text> (errno
+\ <e>)]`. Its loss set both, so they are read unguarded, as ENDED does.
+: LOSS-LINE ( ^remote -- ) {: r:^remote :}
+   r REMOTE-ERRNO @ r REMOTE-WHY @ {: e:n why:str :}
+   LOG:WARN s" served-store" LOG:LINE
+   s" session lost, store " LOG:TEXT+ r STORE-NAME$ LOG:TEXT+
+   s" : " LOG:TEXT+ why LOG:TEXT+
+   e 0<> if
+      s" : " LOG:TEXT+ e FS:ERRNO$ LOG:TEXT+
+      s"  (errno " LOG:TEXT+ e LOG:INT+ s" )" LOG:TEXT+
+   then LOG:;LINE ;
 \ Runs body holding the send gate, which every task sending on the
 \ connection takes: frames stay whole and in order, and a halt cuts none
 \ but by losing the session (PUT-OUT). It is never taken under the gate.
@@ -578,11 +595,15 @@ CAST: >REMOTE ( n -- ^remote )
 \ holds it, so a halt that comes before or in that wait cuts the sender
 \ ahead of it (PUT-OUT). senders changes under the gate, taken alone or
 \ under the send gate, never the reverse, so neither waits on the other;
-\ nothing between the link and the unlink throws or serves a halt.
-: OUTGOING ( R ^remote [ R -- S ] -- S ) {: r:^remote body :}
+\ nothing between the link and the unlink throws or serves a halt. body
+\ answers PUT-OUT's: true when it lost the live session, whose warn line
+\ (LOSS-LINE) is then written once the send gate is released, so no task
+\ waiting for the gate waits for this one's write to stderr.
+: OUTGOING ( ^remote [ -- bool ] -- ) {: r:^remote body :}
    r [: r LINK-SENDER ;] GUARDED
    r REMOTE-SEND-GATE span> drop CELL-VIEW
-   [: r [: r UNLINK-SENDER ;] GUARDED body execute ;] GATE-HELD ;
+   [: r [: r UNLINK-SENDER ;] GUARDED body execute ;] GATE-HELD
+   if r LOSS-LINE then ;
 : C-GATED ( R ^cache [ R -- S ] -- S ) {: c:^cache body :}
    c CACHE-GATE span> drop CELL-VIEW body GATE-HELD ;
 
@@ -595,29 +616,16 @@ CAST: >REMOTE ( n -- ^remote )
    r REMOTE-FIRST @ begin dup NULL-PTR <> while
       dup PENDING-TASK @ TASK:WAKE PENDING-NEXT @
    repeat drop true ;
-: STORE-NAME! ( str ^remote -- ) {: name:str r:^remote :}
-   name STR:DATA r REMOTE-STORE span> drop name STR:LEN BYTE-COPY
-   name STR:LEN r REMOTE-STORE-LEN ! ;
-: STORE-NAME$ ( ^remote -- str )
-   dup REMOTE-STORE span> drop swap REMOTE-STORE-LEN @ >str ;
-\ The loss's warn line, its why and errno e's text as E-SESSION states
-\ them: `session lost, store <name>: <why>[: <errno text> (errno <e>)]`.
-: LOSS-LINE ( n str ^remote -- ) {: e:n why:str r:^remote :}
-   LOG:WARN s" served-store" LOG:LINE
-   s" session lost, store " LOG:TEXT+ r STORE-NAME$ LOG:TEXT+
-   s" : " LOG:TEXT+ why LOG:TEXT+
-   e 0<> if
-      s" : " LOG:TEXT+ e FS:ERRNO$ LOG:TEXT+
-      s"  (errno " LOG:TEXT+ e LOG:INT+ s" )" LOG:TEXT+
-   then LOG:;LINE ;
-\ The session lost, then its socket shut down, so the server ends it too;
-\ the loss of a live session logged once (LOSS-LINE), outside the gate.
-\ DB:DETACH marks the session closed before it ends the stream, so the
-\ end it asks for logs nothing.
-: LOSE ( n str ^remote -- ) {: e:n why:str r:^remote :}
+\ The session lost, then its socket shut down, so the server ends it too:
+\ true for a live session's loss, whose warn line (LOSS-LINE) the caller
+\ writes once, holding neither the gate nor the send gate. DB:DETACH marks
+\ the session closed before it ends the stream, so the end it asks for owes
+\ none.
+: LOSE? ( n str ^remote -- bool ) {: e:n why:str r:^remote :}
    r [: e why r MARK-LOST ;] GUARDED
-   r REMOTE-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop
-   if e why r LOSS-LINE then ;
+   r REMOTE-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop ;
+\ LOSE?, its owed line written; never under the send gate (OUTGOING).
+: LOSE ( n str ^remote -- ) {: r:^remote :} r LOSE? if r LOSS-LINE then ;
 \ Throws E-SESSION stating why the session was lost.
 : ENDED ( ^remote -- ) {: r:^remote :}
    r REMOTE-ERRNO @ r REMOTE-WHY @ E-SESSION STATED-STOP ;
@@ -633,9 +641,9 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 \ loses the session, as a cut frame breaks the stream, so no frame, its
 \ own or one ahead of it, holds a halted task past SEND-SLICE-MS of a
 \ stalled server; a slice that moved some bytes is flow control, never
-\ cut.
-: PUT-OUT ( n ^remote -- ) {: len:n r:^remote :}
-   r REMOTE-STATE atomic@ C-LIVE <> if exit then
+\ cut. True when it lost the live session, its warn line owed (LOSE?).
+: PUT-OUT ( n ^remote -- bool ) {: len:n r:^remote :}
+   r REMOTE-STATE atomic@ C-LIVE <> if false exit then
    0 begin {: sent:n :}
       r REMOTE-CONN @ r OUT-BUF sent + len sent - >str TCP4:SEND-SLICE
       MATCH TCP4:slice-result
@@ -643,15 +651,15 @@ CAST: BLEN>N ( NUM:byte-len -- n )
          empty OF
             TASK:HALTED? if
                0 s" a halted task's send slice ended with no room in the socket, the server having freed none for SEND-SLICE-MS"
-               r LOSE exit
+               r LOSE? exit
             then
             r [: r HALTED-SENDER? ;] GUARDED if
                0 s" a halted task's frame waited behind a send slice that ended with no room in the socket, the server having freed none for SEND-SLICE-MS"
-               r LOSE exit
+               r LOSE? exit
             then sent ENDOF
-         failed OF TCP4:ERRNO>N s" the served store's connection failed a write" r LOSE exit ENDOF
+         failed OF TCP4:ERRNO>N s" the served store's connection failed a write" r LOSE? exit ENDOF
       ;MATCH
-      dup len >= if drop exit then
+      dup len >= if drop false exit then
       TASK:PAUSE
    again ;
 \ PIN, UNPIN or TURN for request id sent.
@@ -1282,8 +1290,8 @@ HB-TARGET-LINUX? 0= [if]
 \ END LEAN GENERATED DURABLE
 
 \ Under the send gate: PAGES of k pages from first, read back from the
-\ cache f, sent.
-: PAGES-FRAME ( fd n n ^remote -- ) {: f:fd first:n k:n r:^remote :}
+\ cache f, sent (PUT-OUT).
+: PAGES-FRAME ( fd n n ^remote -- bool ) {: f:fd first:n k:n r:^remote :}
    PAGES-KIND k PAGE-BYTES * 8 + r OUT-BUF HEAD!
    first r OUT-BUF HEAD-BYTES + LE:U64!
    f first OFFSET r OUT-BUF HEAD-BYTES 8 + + k PAGE-BYTES * PREAD-EXACT
@@ -5247,8 +5255,9 @@ public
 \ an answer that breaks the protocol, or a send on it has failed, or a
 \ halt has ended a COMMIT's wait, or a send slice that ended with no room
 \ in the socket, the server having freed none for SEND-SLICE-MS, from a
-\ halted task or while a halted task waited to send, each through LOSE, so every store call on db throws E-SESSION; false for a
-\ local database, a detached one and a live session. It reads the state
+\ halted task or while a halted task waited to send, each through LOSE?,
+\ so every store call on db throws E-SESSION; false for a local database,
+\ a detached one and a live session. It reads the state
 \ those set and asks the server nothing, so a caller between store calls
 \ learns the server went away. Not while a DETACH of db runs, which frees
 \ the session it reads.

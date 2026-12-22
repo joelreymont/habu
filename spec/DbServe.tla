@@ -317,7 +317,7 @@ PagesHalt(w) ==
     /\ UNCHANGED <<committed, rst, rtok, seen, s2c, live, losses, svars, store,
                    ghost>>
 
-\* A halt loses the session (LOSE): one served in a COMMIT's wait, or a
+\* A halt loses the session (LOSE?): one served in a COMMIT's wait, or a
 \* send slice that ends with no room in the socket, the server having freed
 \* none for SEND-SLICE-MS, from a halted task or ahead of a halted task's
 \* frame (PUT-OUT). Every waiter is woken with E-SESSION and the socket shut

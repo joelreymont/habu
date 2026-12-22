@@ -50,7 +50,9 @@
 \    line naming the halted task's wait, and the store keeps its last
 \    commit; so does a task halted once its snapshot's close already
 \    waits for that send gate (a thread blocked in futex(2) on a word of
-\    the gate's record).
+\    the gate's record) while the test's standard error is a full pipe it
+\    reads only once the task has ended: the commit's warn line waits for
+\    that pipe outside the send gate, and comes once.
 \ db-serve-test.f holds, in one process, a halt in a TURN's wait, a second
 \ attach, a mismatch of numbers and the protocol violations.
 \ This file is its own children. `-- server DIR SOCKET` serves DIR's stores
@@ -816,34 +818,69 @@ variable GO
 : GATE-STUCK ( -- )
    [: STALLED atomic@ 0<> ;] TEST-WAIT:POLL
    [: TEST-WAIT:MAIN-POLLING? ;] TEST-WAIT:POLL ;
-\ CLIENT-TASK halted, the test's standard error in its log.
-: HALT-ENDS ( -- )
-   LOG$ STDERR:CAPTURE [: HALTED drop ;] [: STDERR:;CAPTURE ;] finally ;
 \ HALTER-TASK's steps while the main thread commits.
-: HALT-BEHIND ( -- ) GATE-STUCK HALT-ENDS ;
+: HALT-BEHIND ( -- ) GATE-STUCK HALTED drop ;
+\ While a case holds fd 2 (BLOCK-STDERR): the pipe's read end, the bytes
+\ the test filled it with, and fd 2 before it, the log's capture.
+variable BLOCK-R
+variable BLOCK-FILL
+variable OWN-ERR
+\ fd 2 made the write end of a pipe the test fills and does not read, so a
+\ write to it waits until the test reads it (DRAIN-STDERR).
+: BLOCK-STDERR ( -- )
+   FD:PIPE {: r:fd w:fd :}
+   w FD>N true OS-FILE:NONBLOCK! 0<> if s" the pipe could not be made non-blocking" FAILED then
+   0 begin w FILE 4096 >str FD:TRY-WRITE dup 0 > while + repeat drop
+   begin w FILE 1 >str FD:TRY-WRITE dup 0 > while + repeat drop
+   BLOCK-FILL !
+   w FD>N false OS-FILE:NONBLOCK! 0<> if s" the pipe could not be made blocking" FAILED then
+   FD:STDERR FD:DUPLICATE FD>N OWN-ERR !
+   w FD:STDERR!  w FD>N OS-FILE:CLOSE  r FD>N BLOCK-R ! ;
+\ Bytes of the pipe read into FILE at at, at most n, the read blocking
+\ until some come.
+: PIPE-READ ( n n -- n ) {: at:n most:n :}
+   BLOCK-R @ FILE at + most SPAN:MAKE OS-FILE:READ
+   dup 0 <= if s" the blocked standard error's read failed" FAILED then ;
+\ The pipe's fill read and dropped, then what was written after it, read
+\ until a read ends at an LF, appended to the log (LOGGED).
+: DRAIN-STDERR ( -- )
+   BLOCK-FILL @ begin dup 0 > while dup 0 swap FILE-CAP min PIPE-READ - repeat drop
+   0 begin dup 0= if true else FILE over + 1- c@ 10 <> then while
+      dup dup FILE-CAP swap - PIPE-READ +
+   repeat {: len:n :}
+   LOG$ FILE len >str FS:APPEND-FILE ;
+\ fd 2 the log's capture again, the pipe closed.
+: RESTORE-STDERR ( -- )
+   OWN-ERR @ >FD FD:STDERR!  OWN-ERR @ OS-FILE:CLOSE  BLOCK-R @ OS-FILE:CLOSE ;
 \ HALT-BEHIND, but CLIENT-TASK let close its snapshot first and halted
-\ only once its UNPIN waits for the send gate.
-: HALT-IN-GATE ( -- )
+\ only once its UNPIN waits for the send gate, with fd 2 a full pipe read
+\ only once CLIENT-TASK has ended (HALTED): the commit's warn line waits
+\ there, so the task ends only if that write waits outside the send gate.
+: HALT-BLOCKED ( -- )
    GATE-STUCK  1 GO atomic!  CLIENT-TASK TASK:WAKE
    [: SEND-GATE TEST-WAIT:FUTEX-WAITERS 0<> ;] TEST-WAIT:POLL
-   HALT-ENDS ;
+   BLOCK-STDERR
+   [: [: HALTED drop ;] [: DRAIN-STDERR ;] finally ;] [: RESTORE-STDERR ;] finally ;
 \ The steps on HALTER-TASK. A throw kills the server, which ends the main
 \ thread's commit.
 : HALTING ( [ -- ] -- ) {: steps :}
    steps catch {: code:n :}
    code 0<> if SERVER-KILLED drop code throw then 0 TASK:RETURN ;
 : HALTER ( -- ) ['] HALT-BEHIND HALTING ;
-: GATE-HALTER ( -- ) ['] HALT-IN-GATE HALTING ;
+: BLOCKED-HALTER ( -- ) ['] HALT-BLOCKED HALTING ;
 \ CLIENT-TASK's client, once its snapshot is open, and HALTER-TASK's
-\ halter while the main thread's STALLED-COMMIT runs; the commit is lost
-\ for the halted task's wait behind it.
+\ halter while the main thread's STALLED-COMMIT runs, the test's standard
+\ error in its log until both have ended; the commit is lost for the
+\ halted task's wait behind it.
 : BEHIND ( [ -- ] [ -- ] -- ) {: client halter :}
    KEYS FRESH DIRECT SERVER ATTACHED
    0 SNAPPED !  0 STALLED !  client CLIENT-TASK TASK:ACTIVATE
    SNAPPED 1 CLIENT-TASK TEST-WAIT:FOR-CELL
-   halter HALTER-TASK TASK:ACTIVATE
-   ['] STALLED-COMMIT catch {: code:n :}
-   HALTER-TASK TASK:JOIN MATCH result ok OF drop ENDOF err OF throw ENDOF ;MATCH
+   LOG$ STDERR:CAPTURE
+   [: halter HALTER-TASK TASK:ACTIVATE
+      ['] STALLED-COMMIT catch  HALTER-TASK TASK:JOIN ;]
+   [: STDERR:;CAPTURE ;] finally
+   MATCH result ok OF drop ENDOF err OF throw ENDOF ;MATCH {: code:n :}
    code DB:E-SESSION <> if s" the commit the halted task waited behind was not lost" FAILED then
    s" session lost, store alpha: a halted task's frame waited behind a send slice that ended with no room"
    LOGGED 1 T=
@@ -851,9 +888,9 @@ variable GO
 : HALT-BEHIND-CASE ( -- )
    s" a halted task's frame behind a stuck commit's loses the session" T-LABEL
    ['] SNAPSHOT-HELD ['] HALTER BEHIND ;
-: HALT-IN-GATE-CASE ( -- )
-   s" a task halted in its wait for the send gate behind a stuck commit loses the session" T-LABEL
-   0 GO !  ['] SNAPSHOT-CLOSED ['] GATE-HALTER BEHIND ;
+: HALT-STDERR-CASE ( -- )
+   s" a task halted in its wait for the send gate ends while the loss's warn line waits for standard error" T-LABEL
+   0 GO !  ['] SNAPSHOT-CLOSED ['] BLOCKED-HALTER BEHIND ;
 
 : CASES ( -- )
    STRACE? 0= if
@@ -861,7 +898,7 @@ variable GO
    then
    HOLD-CASE PAGES-CASE COMMITTED-CASE PIN-CASE STEP-CASES EIO-CASE
    HALT-COMMIT-CASE HALT-FETCH-CASE HALT-PIN-CASE HALT-DETACH-CASE HALT-CUT-CASE
-   HALT-BEHIND-CASE HALT-IN-GATE-CASE ;
+   HALT-BEHIND-CASE HALT-STDERR-CASE ;
 \ A case's throw recorded as T-CASE records one: its code, the code's
 \ name and the text it carries, read before a cleanup's throw replaces it.
 : THROWN ( n -- ) {: code:n :}
