@@ -24,6 +24,8 @@ package DATA-CLAIMS
 private
 EXPORT CODE:START-CELL
 EXPORT CODE:END-CELL
+EXPORT REASON-ABI:HOLDS-CELL
+EXPORT REASON-ABI:LEVELS-CELL
 
 : NO-NAME ( n n -- ) {: off:n len:n :}
    s" E-DATA-CLAIM" REJECTION:OPEN
@@ -116,6 +118,8 @@ create TAB
    STAMP-CELL                         1 cells                 CLAIM STAMP-CELL
    TEXT-STAMP-CELL                    1 cells                 CLAIM TEXT-STAMP-CELL
    TEXT-ORIGIN-CELL                   1 cells                 CLAIM TEXT-ORIGIN-CELL
+   HOLDS-CELL                         1 cells                 CLAIM REASON-ABI:HOLDS-CELL
+   LEVELS-CELL                        1 cells                 CLAIM REASON-ABI:LEVELS-CELL
    EXIT-HOOK-CELL                     1 cells                 CLAIM EXIT-HOOK-CELL
    EXIT-OWNER-CELL                    1 cells                 CLAIM EXIT-OWNER-CELL
    EXIT-CODE-CELL                     1 cells                 CLAIM EXIT-CODE-CELL

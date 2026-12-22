@@ -14,6 +14,7 @@ private
 package WASM
 private
 using WCODE
+EXPORT REASON-ABI:HOLDS-CELL
 
 8 constant CELL-BYTES
 3 constant CELL-SHIFT                \ log2 of CELL-BYTES
@@ -93,6 +94,12 @@ WPROF:DATA-VA THROWS-CELL + constant THROWS-AT
 WPROF:DATA-VA STAMP-CELL + constant STAMP-AT
 \ The stated text's stamp, TEXT-STAMP-CELL of the DATA region.
 WPROF:DATA-VA TEXT-STAMP-CELL + constant TEXT-STAMP-AT
+\ The stated text's origin, code and span, and the hold depth.
+WPROF:DATA-VA TEXT-ORIGIN-CELL + constant TEXT-ORIGIN-AT
+WPROF:DATA-VA REASON-ABI:CODE-OFF + constant TEXT-CODE-AT
+WPROF:DATA-VA REASON-ABI:TEXT-A-OFF + constant TEXT-A-AT
+WPROF:DATA-VA REASON-ABI:TEXT-U-OFF + constant TEXT-U-AT
+WPROF:DATA-VA HOLDS-CELL + constant HOLDS-AT
 
 \ ---- catch and finally
 2 constant L-STATUS                  \ the first callee's status
@@ -101,6 +108,10 @@ WPROF:DATA-VA TEXT-STAMP-CELL + constant TEXT-STAMP-AT
 5 constant L-CLEANUP                 \ finally's cleanup xt
 6 constant L-BODY-CODE               \ finally's body's throw code
 7 constant L-COUNT                   \ the throw count when that code landed
+8 constant L-HELD-CODE               \ the code whose stated text it holds, 0 for none
+9 constant L-HELD-A                  \ that text's span and origin
+10 constant L-HELD-U
+11 constant L-HELD-ORIGIN
 
 \ ---- the body being written ----------------------------------------------------
 DYNAMIC-BUFFER BUF u8
@@ -835,12 +846,53 @@ variable BUF-U
    0 I32,  OP-END B, ;
 
 
+: CELL>LOCAL, ( n n -- ) {: at:n local:n :}
+   0 I32,  OP-I64-LOAD ALIGN-64 at MEM,  local SET, ;
+
+: LOCAL>CELL, ( n n -- ) {: local:n at:n :}
+   0 I32,  local GET,  OP-I64-STORE ALIGN-64 at MEM, ;
+
+\ Adds n to the hold depth.
+: HOLDS+, ( n -- ) {: n:n :}
+   0 I32,  0 I32,  OP-I64-LOAD ALIGN-64 HOLDS-AT MEM,  n I64,  OP-I64-ADD B,
+   OP-I64-STORE ALIGN-64 HOLDS-AT MEM, ;
+
+\ At the body's throw landing: when the throw states or carries a text of its
+\ code (rejection.f NO-TEXT?'s rule), holds the text in locals and counts one
+\ more hold. No fault is delivered as a throw here, so unlike habu1.f
+\ BHOLD-TEXT it holds no FAULT- cells.
+: HOLD-TEXT, ( -- )
+   0 I32,  OP-I64-LOAD ALIGN-64 TEXT-CODE-AT MEM,  L-BODY-CODE GET,  OP-I64-EQ B,
+   IF,
+      0 I32,  OP-I64-LOAD ALIGN-64 TEXT-STAMP-AT MEM,  L-COUNT GET,  OP-I64-EQ B,
+      IF,
+         L-BODY-CODE GET,  L-HELD-CODE SET,
+         TEXT-A-AT L-HELD-A CELL>LOCAL,
+         TEXT-U-AT L-HELD-U CELL>LOCAL,
+         TEXT-ORIGIN-AT L-HELD-ORIGIN CELL>LOCAL,
+         1 HOLDS+,
+      OP-END B,
+   OP-END B, ;
+
+\ As the body's code goes on, puts a held text back with TEXT-STAMP the kept
+\ count and counts one hold fewer.
+: GIVE-TEXT, ( -- )
+   L-HELD-CODE GET,  0 I64,  OP-I64-NE B,  IF,
+      L-HELD-CODE TEXT-CODE-AT LOCAL>CELL,
+      L-HELD-A TEXT-A-AT LOCAL>CELL,
+      L-HELD-U TEXT-U-AT LOCAL>CELL,
+      L-HELD-ORIGIN TEXT-ORIGIN-AT LOCAL>CELL,
+      L-COUNT TEXT-STAMP-AT LOCAL>CELL,
+      -1 HOLDS+,
+   OP-END B, ;
+
 \ finally ( body cleanup -- ): the body's throw code is stored again whether or
 \ not the cleanup throws; the cleanup's code stands only when the body returned.
-\ The body's code goes on as a new throw, which carries the kept record and the
-\ stated text, each when the body's throw did.
+\ The body's code goes on as a new throw, which carries the kept record when
+\ the body's throw did and no cleanup kept another, and the text the body's
+\ throw stated, held in locals while the cleanup runs.
 : FINALLY-BODY ( -- )
-   2 U32,  2 U32,  I32 B,  5 U32,  I64 B,
+   2 U32,  2 U32,  I32 B,  9 U32,  I64 B,
    L-CTX GET,
    WPROF:CTX-STACK-TOP CTX@,  OP-LOCAL-TEE B,  L-SP U32,
    CELL-BYTES I32,  OP-I32-ADD B,
@@ -851,13 +903,14 @@ variable BUF-U
    DISPATCH,  L-STATUS SET,
    L-CTX GET,  OP-I64-LOAD ALIGN-64 WPROF:CTX-THROW-CODE MEM,  L-BODY-CODE SET,
    0 I32,  OP-I64-LOAD ALIGN-64 THROWS-AT MEM,  L-COUNT SET,
-   L-STATUS GET,  IF,  1 POP-CELLS,  TOPS-RESTORE,  OP-END B,
+   L-STATUS GET,  IF,  1 POP-CELLS,  TOPS-RESTORE,  HOLD-TEXT,  OP-END B,
    -1 SP-AT,
    L-SP GET,  L-CLEANUP GET,  OP-I64-STORE ALIGN-64 0 SCELL MEM,
    SP!,
    DISPATCH,
    L-STATUS GET,  IF,
       L-CTX GET,  L-BODY-CODE GET,  OP-I64-STORE ALIGN-64 WPROF:CTX-THROW-CODE MEM,
+      GIVE-TEXT,
       COUNT-THROW,
       0 I32,  OP-I64-LOAD ALIGN-64 STAMP-AT MEM,  L-COUNT GET,  OP-I64-EQ B,
       IF,

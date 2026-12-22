@@ -135,6 +135,27 @@ private
    SB$ label GE-EXPECT-OUT
    s" PASS: a caught fault states its kind, address and word" type cr ;
 
+\ A `finally` whose body faults keeps that fault's address and word past a
+\ cleanup that reads the text and then faults itself elsewhere.
+: CLEANUP-TEXT ( -- )
+   s" a fault in the cleanup of a faulting body" {: label:str :}
+   TEXT-SRC-RESET
+   s" : X ( -- ) NULL-PTR BYTE-VIEW 16 + c@ . ;" GE-SRC-LINE
+   s" : CLEANUP ( -- )" GE-SRC-LINE
+   s"    110 REASON:TEXT$ type cr" GE-SRC-LINE
+   s"    ['] X catch REASON:TEXT$ type cr ;" GE-SRC-LINE
+   s" : RUN ( -- )" GE-SRC-LINE
+   s"    [: [: W ;] [: CLEANUP ;] finally ;] catch" GE-SRC-LINE
+   s"    REASON:TEXT$ type cr ;" GE-SRC-LINE
+   s" RUN" GE-SRC-LINE
+   label GE-HB-RUN-STDIN
+   SB-RESET
+   s" 0000000000000008" s" W" READ-AT+
+   s" 0000000000000010" s" X" READ-AT+
+   s" 0000000000000008" s" W" READ-AT+
+   SB$ label GE-EXPECT-OUT
+   s" PASS: a fault in the cleanup leaves the body's fault text" type cr ;
+
 \ Two tasks released together fault in their own words at their own addresses
 \ while main faults in a third: each catch answers its own task's text, every
 \ round.
@@ -500,6 +521,7 @@ PATH-CAP BUFFER: BUILT-OUT    variable BUILT-OUT-U
 UNCAUGHT
 CAUGHT
 CAUGHT-TEXT
+CLEANUP-TEXT
 TASKS-TEXT
 JOIN-TEXT
 STATED-AFTER

@@ -2219,7 +2219,10 @@ defined again binds its earlier text against every later record too.
   or catchable throw; cleanup takes and leaves nothing, and both may read the
   calling word's locals; a body error rethrows after cleanup even when the
   cleanup throws, and a cleanup error rethrows only when the body returned or
-  a halt `TASK:PAUSE` began unwound it; `die` skips cleanup. A
+  a halt `TASK:PAUSE` began unwound it; a body error rethrown keeps the text
+  and stamp its throw stated (`REASON:TEXT$`, `REASON:STAMP`), a caught fault's
+  address and word included, whatever the cleanup states or catches; `die`
+  skips cleanup. A
   `TASK:HALT` observed at `TASK:PAUSE` unwinds through `finally` the same way; a
   `catch` between the `PAUSE` and the task's root never resumes. A halt observed
   inside a cleanup cuts that cleanup short and keeps the body's error. `JOIN`
@@ -2419,8 +2422,9 @@ answers alike.
   which throws to report as its own failure.
 - **`REASON:THROW` throws a code with a text the thrower states**, the numbers
   that made it fail, `( ^u8 n n -- )`: the calling task keeps a copy of the
-  span, replacing its earlier one, so the span may be scratch; an empty span
-  states nothing and throws the code plain.
+  span, replacing its earlier one unless a `finally` holds that one while its
+  cleanup runs, so the span may be scratch; an empty span states nothing and
+  throws the code plain.
   `REASON:TEXT$ ( n -- ^u8 n )` answers that text while the throw that
   stated it with code n, or a throw carrying it on, is the newest the task
   began, else empty, so a catch reads it before it runs anything that could

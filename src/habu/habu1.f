@@ -197,6 +197,7 @@ public
 ;package
 
 package ENGINE-EMIT
+EXPORT REASON-ABI:HOLDS-CELL
 \ Primitive bodies operate on the x19 data stack.
 : B+ ( -- )
    B G-POP  A G-POP  A A B ADD,  A G-PUSH ;
@@ -3619,6 +3620,58 @@ private
    BRETHROW
    done LBL, ;
 
+\ The DATA cells a hold keeps beside the code, each with its slot at off: the
+\ text's span and origin, and the FAULT- cells, from which reason.f TEXT$ writes
+\ a memory fault's address and word.
+: HELD-EACH ( n [ n n -- ] -- ) {: off:n copy :}
+   REASON-ABI:TEXT-A-OFF off copy execute
+   REASON-ABI:TEXT-U-OFF off 8 + copy execute
+   TEXT-ORIGIN-CELL off 16 + copy execute
+   FAULT-THROW-CELL off 24 + copy execute
+   FAULT-ADDRESS-CELL off 32 + copy execute
+   FAULT-AT-CELL off 40 + copy execute
+   FAULT-OWNER-CELL off 48 + copy execute ;
+
+: HOLD-CELL ( n n -- ) {: cell:n at:n :}
+   10 XREG-RBASE cell LDR,  10 SP at STR, ;
+
+: GIVE-CELL ( n n -- ) {: cell:n at:n :}
+   12 SP at LDR,  12 XREG-RBASE cell STR, ;
+
+\ At the body's throw landing, code x9 and the frame's held slots at SP+off,
+\ CODE then HELD-EACH's: when the throw states or carries a text of x9
+\ (rejection.f NO-TEXT?'s rule), keeps the cells there and counts one more
+\ hold, else zeroes the held CODE. It writes x10, x12.
+: BHOLD-TEXT ( n -- ) {: off:n :}
+   LBL LBL {: none:label done:label :}
+   10 XREG-RBASE REASON-ABI:CODE-OFF LDR,  10 9 CMP,  C-NE none BCOND,
+   9 none CBZ,
+   10 XREG-RBASE TEXT-STAMP-CELL LDR,  12 XREG-RBASE THROWS-CELL LDR,
+   10 12 CMP,  C-NE none BCOND,
+   9 SP off STR,
+   off 8 + [: HOLD-CELL ;] HELD-EACH
+   10 XREG-RBASE HOLDS-CELL LDR,  10 10 1 ADDI,  10 XREG-RBASE HOLDS-CELL STR,
+   done B,
+   none LBL,  31 SP off STR,
+   done LBL, ;
+
+\ The body's catch, holding its throw's text at SP+off (BHOLD-TEXT); the
+\ landing runs only for a throw.
+: BCATCH-HOLDING ( n -- )
+   BCATCH-RUN  BHOLD-TEXT  CATCH-PUSH LABEL@ LBL, ;
+
+\ With a nonzero code x9 going on and a text held at SP+off, puts the cells back
+\ with TEXT-STAMP the kept count x11 and counts one hold fewer. Its caller tests
+\ x9: a halt goes on with code 0 from a frame that holds nothing. It writes x12.
+: BGIVE-TEXT ( n -- ) {: off:n :}
+   LBL {: done:label :}
+   12 SP off LDR,  12 done CBZ,
+   12 XREG-RBASE REASON-ABI:CODE-OFF STR,
+   off 8 + [: GIVE-CELL ;] HELD-EACH
+   11 XREG-RBASE TEXT-STAMP-CELL STR,
+   12 XREG-RBASE HOLDS-CELL LDR,  12 12 1 SUBI,  12 XREG-RBASE HOLDS-CELL STR,
+   done LBL, ;
+
 \ Counts a new throw for the code to go on and moves to it each stamp that is x11,
 \ the count when that code landed. It writes x10, x12.
 : BFINALLY-COUNT ( -- )
@@ -3630,62 +3683,72 @@ private
    10 XREG-RBASE PLACE-STAMP-CELL STR, ;
 
 \ finally ( body cleanup -- ). Frame: [0] cleanup | [8] the body's code | [16] the halt its throw carried, set again
-\ once the cleanup ends or halts | [24] the throw count when [8] was stored. A cleanup's nonzero code goes to [8]
-\ only when [8] is 0: a return or a PAUSE halt. The code goes on as a new throw (BFINALLY-COUNT).
+\ once the cleanup ends or halts | [24] the throw count when [8] was stored | [32] the held CODE, 0 for none |
+\ [40..96] HELD-EACH's cells. A cleanup's nonzero code goes to [8] only when [8] is 0: a return or a PAUSE halt,
+\ and then [32] is 0. The body's throw holds its text in [32..96] (BHOLD-TEXT) while the cleanup runs, which the
+\ code going on takes back (BGIVE-TEXT) before the frame pops. The code goes on as a new throw (BFINALLY-COUNT).
 : BFINALLY ( -- )
-   LBL LBL LBL {: keep:label calm:label throw:label :}
+   LBL LBL LBL LBL LBL {: keep:label calm:label throw:label given:label pop:label :}
    LBL FINALLY-DONE !
    A G-POP  BCALLABLE
-   SP SP 32 SUBI,  9 SP 0 STR,
-   BCATCH-HELD
+   SP SP 96 SUBI,  9 SP 0 STR,
+   32 BCATCH-HOLDING
    9 SP 8 STR,  10 XREG-RBASE THROWS-CELL LDR,  10 SP 24 STR,
    10 XREG-RBASE HALT-UNWIND-CELL LDR,  10 SP 16 STR,
    10 0 MOVZ,  10 XREG-RBASE HALT-UNWIND-CELL STR,
    9 SP 0 LDR,  9 G-PUSH  BCATCH-HELD
    9 keep CBZ,  10 SP 8 LDR,  10 keep CBNZ,
-   9 SP 8 STR,  10 XREG-RBASE THROWS-CELL LDR,  10 SP 24 STR,
+   9 SP 8 STR,  10 XREG-RBASE THROWS-CELL LDR,  10 SP 24 STR,  31 SP 32 STR,
    keep LBL,
    10 XREG-RBASE HALT-UNWIND-CELL LDR,  10 calm CBZ,
    10 SP 16 STR,
    calm LBL,
-   9 SP 8 LDR,  10 SP 16 LDR,  11 SP 24 LDR,  SP SP 32 ADDI,
+   9 SP 8 LDR,  10 SP 16 LDR,  11 SP 24 LDR,
    10 XREG-RBASE HALT-UNWIND-CELL STR,                 \ the halt taken, 0 when none
    10 throw CBNZ,
-   9 FINALLY-DONE LABEL@ CBZ,
+   9 pop CBZ,
    throw LBL,
+   9 given CBZ,  32 BGIVE-TEXT
+   given LBL,  SP SP 96 ADDI,
    BFINALLY-COUNT  BRETHROW
+   pop LBL,  SP SP 96 ADDI,
    FINALLY-DONE LABEL@ LBL, ;
 
 \ c2-invoke ( body cleanup finish -- ): both calls have independent handlers.
 \ The finisher sees the selected code while the body's results are still live;
 \ a nonzero code is rethrown before compiled code reloads them.
 \ Frame: [0] cleanup | [8] finisher | [16] code | [24] halt | [32] the throw count
-\ when [16] was stored | [40] unused. The cleanup's nonzero code goes to [16] only
-\ when [16] is 0. A halt is taken and resumed as BFINALLY does, one begun inside
-\ the cleanup included, and the finisher runs with the cell clear. The code goes
-\ on as a new throw (BFINALLY-COUNT).
+\ when [16] was stored | [40] the held CODE, 0 for none | [48..104] HELD-EACH's
+\ cells | [104] unused. The cleanup's nonzero code goes to [16] only
+\ when [16] is 0, and then [40] is 0. A halt is taken and resumed as BFINALLY does,
+\ one begun inside the cleanup included, and the finisher runs with the cell clear.
+\ The body's throw holds its text in [40..104] as BFINALLY's does, taken back
+\ before the finisher runs, which can throw past this frame (TASK:HALT-UNWIND).
+\ The code goes on as a new throw (BFINALLY-COUNT).
 : BC2-INVOKE ( -- )
-   LBL LBL {: calm:label throw:label :}
+   LBL LBL LBL {: calm:label throw:label given:label :}
    LBL C2-INVOKE-DONE !
    LBL C2-INVOKE-CLEAN !
    A G-POP  10 A 0 ADDI,
    A G-POP
-   SP SP 48 SUBI,  A SP 0 STR,  10 SP 8 STR,
-   BCATCH-HELD
+   SP SP 112 SUBI,  A SP 0 STR,  10 SP 8 STR,
+   40 BCATCH-HOLDING
    9 SP 16 STR,  10 XREG-RBASE THROWS-CELL LDR,  10 SP 32 STR,
    10 XREG-RBASE HALT-UNWIND-CELL LDR,  10 SP 24 STR,
    10 0 MOVZ,  10 XREG-RBASE HALT-UNWIND-CELL STR,
    9 SP 0 LDR,  9 G-PUSH  BCATCH-HELD
    9 C2-INVOKE-CLEAN LABEL@ CBZ,  10 SP 16 LDR,  10 C2-INVOKE-CLEAN LABEL@ CBNZ,
-   9 SP 16 STR,  10 XREG-RBASE THROWS-CELL LDR,  10 SP 32 STR,
+   9 SP 16 STR,  10 XREG-RBASE THROWS-CELL LDR,  10 SP 32 STR,  31 SP 40 STR,
    C2-INVOKE-CLEAN LABEL@ LBL,
    10 XREG-RBASE HALT-UNWIND-CELL LDR,  10 calm CBZ,
    10 SP 24 STR,
    10 0 MOVZ,  10 XREG-RBASE HALT-UNWIND-CELL STR,
    calm LBL,
-   9 SP 16 LDR,  9 G-PUSH
+   9 SP 16 LDR,  9 given CBZ,
+   11 SP 32 LDR,  40 BGIVE-TEXT
+   given LBL,  9 G-PUSH
    9 SP 8 LDR,  BRECORD  BCALLABLE  9 EXEC-BLR,
-   9 SP 16 LDR,  10 SP 24 LDR,  11 SP 32 LDR,  SP SP 48 ADDI,
+   9 SP 16 LDR,  10 SP 24 LDR,  11 SP 32 LDR,  SP SP 112 ADDI,
    10 XREG-RBASE HALT-UNWIND-CELL STR,                 \ the halt taken, 0 when none
    10 throw CBNZ,
    9 C2-INVOKE-DONE LABEL@ CBZ,

@@ -1499,8 +1499,8 @@ host
 \ The owner is the thread that ran prof-on. On the main thread the walk's
 \ bounds are the stack top boot stored and that top less the soft
 \ RLIMIT_STACK; another owner's are its pthread stack's, so a walk on a task
-\ reaches the task's entry: PROF-WALK-CELLS above sp held two nested
-\ `finally` frames, 26 cells each, and the walk lost every caller above.
+\ reaches the task's entry: PROF-WALK-CELLS above sp hold one `finally` frame
+\ of 34 cells, not two, and the walk would lose every caller above.
 private
 
 EXPORT BOOT:data-base

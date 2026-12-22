@@ -1121,9 +1121,18 @@ $A000 constant S-IFLNK
 \ REASON-ABI is src/lib/reason.f's per-task cells, a band because reason.f
 \ builds for Wasm, where src/lib/task.f does not. The text cells (CODE, TEXT-A,
 \ TEXT-U) are written by src/core/rejection.f, by the crash handlers that
-\ deliver a memory fault as a throw, and by reason.f's builder of that fault's
-\ text.
+\ deliver a memory fault as a throw, by reason.f's builder of that fault's
+\ text, and by a `finally` or `c2-invoke`, which holds them in its frame while
+\ its cleanup runs and puts them back.
 package REASON-ABI
+private
+\ HOLDS-CELL: the number of this task's `finally` and `c2-invoke` frames that
+\ hold a stated text while their cleanup runs; the kernel alone writes it.
+$27E0 constant HOLDS-CELL
+\ LEVELS-CELL: reason.f's text vector for each hold depth from 1, a
+\ nullable<VEC:vector<nullable<VEC:vector<u8>>>>; reason.f alone writes it.
+\ Both are fixed cells in slots no build used, so no band moves.
+$27D8 constant LEVELS-CELL
 public
 6 cells constant BYTES
 FS-ABI:END constant START

@@ -12,6 +12,8 @@ require src/lib/reason.f
 require src/lib/test/wait.f
 require src/lib/test/eval.f
 require src/lib/adt/result.f
+require src/lib/memory.f
+require src/lib/c2-memory.f
 
 package REASON-TEST
 
@@ -277,6 +279,110 @@ TASK:MIN-STACK TASK:TASK WORKER-B
    CODE-B TTHROWSQ
    CODE-B REASON:TEXT$ s" whole" T$= ;
 
+\ Each finally case's body states CODE-A and notes its stamp; the catch around
+\ the finally answers that text and stamp whatever the cleanup did.
+: BODY-STATES ( -- )
+   s" body" CODE-A [: ( n -- ) NOTED ! ;] REASON:THROW-STAMPED ;
+
+: BODY-ANSWERS ( -- )
+   CODE-A REASON:TEXT$ s" body" T$=
+   CODE-A REASON:STAMP NOTED @ T= ;
+
+: STATE-B ( -- )  s" cleanup" CODE-B REASON:THROW ;
+
+\ A cleanup's stated throw leaves the body's text.
+: CHECK-STATED-CLEANUP ( -- )
+   [: [: BODY-STATES ;] [: STATE-B ;] finally ;] CODE-A TTHROWSQ
+   BODY-ANSWERS ;
+
+\ Inside the cleanup its own caught text answers.
+: OWN-CAUGHT ( -- )
+   [: STATE-B ;] CODE-B TTHROWSQ
+   CODE-B REASON:TEXT$ s" cleanup" T$= ;
+
+\ A cleanup that catches a stated throw of its own and returns leaves the
+\ body's text.
+: CHECK-OWN-CAUGHT ( -- )
+   [: [: BODY-STATES ;] [: OWN-CAUGHT ;] finally ;] CODE-A TTHROWSQ
+   BODY-ANSWERS ;
+
+: INNER-FINALLY ( -- )  [: BODY-STATES ;] [: STATE-B ;] finally ;
+
+\ A finally in a finally's body: the text goes on through both cleanups.
+: CHECK-NESTED-BODY ( -- )
+   [: [: INNER-FINALLY ;] [: STATE-B ;] finally ;] CODE-A TTHROWSQ
+   BODY-ANSWERS ;
+
+variable DEEP-NOTED
+
+: DEEP-BODY ( -- )
+   s" deep" CODE-B [: ( n -- ) DEEP-NOTED ! ;] REASON:THROW-STAMPED ;
+
+: DEEPEST ( -- )  s" deepest" CODE-A REASON:THROW ;
+
+\ A held finally in a held cleanup: its body's text answers at the catch in
+\ the cleanup, under the text the outer frame holds.
+: HELD-CLEANUP ( -- )
+   [: [: DEEP-BODY ;] [: DEEPEST ;] finally ;] CODE-B TTHROWSQ
+   CODE-B REASON:TEXT$ s" deep" T$=
+   CODE-B REASON:STAMP DEEP-NOTED @ T= ;
+
+: CHECK-HELD-DEPTH ( -- )
+   [: [: BODY-STATES ;] [: HELD-CLEANUP ;] finally ;] CODE-A TTHROWSQ
+   BODY-ANSWERS ;
+
+\ A plain body's throw answers no text, though its cleanup states its code.
+: CHECK-PLAIN-BODY ( -- )
+   [: [: CODE-A throw ;] [: s" cleanup" CODE-A REASON:THROW ;] finally ;]
+   CODE-A TTHROWSQ
+   CODE-A REASON:TEXT$ STR:LEN 0 T=
+   CODE-A REASON:STAMP 0 T= ;
+
+\ A body that returns leaves its cleanup's stated throw to answer.
+: CHECK-RETURNED-BODY ( -- )
+   [: [: ;] [: s" cleanup" CODE-B [: ( n -- ) NOTED ! ;] REASON:THROW-STAMPED ;]
+      finally ;] CODE-B TTHROWSQ
+   CODE-B REASON:TEXT$ s" cleanup" T$=
+   CODE-B REASON:STAMP NOTED @ T= ;
+
+: RELEASING ( -- )  [: STATE-B ;] CODE-B TTHROWSQ  REASON:RELEASE ;
+
+\ REASON:RELEASE in a held cleanup keeps the text the frame holds.
+: CHECK-RELEASE-HELD ( -- )
+   [: [: BODY-STATES ;] [: RELEASING ;] finally ;] CODE-A TTHROWSQ
+   BODY-ANSWERS ;
+
+: STATED-TASK ( -- )
+   [: s" task body" CODE-A REASON:THROW ;] [: STATE-B ;] finally ;
+
+\ TASK:JOIN's err keeps the body's text through a stated cleanup.
+: CHECK-JOIN-HELD ( -- )
+   ['] STATED-TASK WORKER-A TASK:ACTIVATE
+   WORKER-A TASK:JOIN MATCH result
+      ok OF drop false TTRUE ENDOF
+      err OF {: e:n :}
+         e CODE-A T=
+         e REASON:TEXT$ s" task body" T$=
+      ENDOF
+   ;MATCH ;
+
+: DISPOSE-STATED ( mut-view<p,p,a,u8> -- )
+   C2-MEM:PUBLISH drop  STATE-B ;
+
+: SCOPE-INIT ( mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> -- mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> )
+   C2-MEM:BIND
+   16 MEM:BYTES-ALLOC-LEN [: DISPOSE-STATED ;] C2-MEM:ALLOC-DISPOSE
+   C2-MEM:PUBLISH drop
+   C2-MEM:UNBIND  BODY-STATES ;
+
+: SCOPE-BODY ( mut-view<p,p,C2-MEM:root<a>,u8> -- mut-view<p,p,C2-MEM:root<a>,u8> )
+   C2-MEM:SEED-OWNER [: SCOPE-INIT ;] C2-MEM:WITH-INIT ;
+
+\ A C2-MEM scope (c2-invoke) whose close states a throw keeps the body's text.
+: CHECK-SCOPE-HELD ( -- )
+   [: C2-MEM:OWNER-SIZE [: SCOPE-BODY ;] C2-MEM:WITH-MUT ;] CODE-A TTHROWSQ
+   BODY-ANSWERS ;
+
 variable EARLY-BAD
 
 \ A part before any OPEN writes the task's next text, which STOP states.
@@ -300,6 +406,9 @@ public
    CHECK-EVALUATED CHECK-CAUGHT CHECK-KEEP CHECK-STAMP CHECK-STAMPED
    CHECK-STAMP-ESCAPE CHECK-UNHELD CHECK-PART-UNHELD
    CHECK-PART-FIRST
+   CHECK-STATED-CLEANUP CHECK-OWN-CAUGHT CHECK-NESTED-BODY
+   CHECK-HELD-DEPTH CHECK-PLAIN-BODY CHECK-RETURNED-BODY CHECK-RELEASE-HELD
+   CHECK-JOIN-HELD CHECK-SCOPE-HELD
    T-REPORT s" reason-test: ok" type cr ;
 ;package
 

@@ -4,6 +4,8 @@
 \ natively; test/wasm/calls-test.f runs CHECKS natively and as a module's MAIN, and
 \ each word that ends its run as a module of its own.
 
+require src/lib/reason.f
+
 package WCALLS
 private
 CAST: >VOID ( n -- [ -- ] )
@@ -146,6 +148,37 @@ public
 : EXECUTED ( -- ) 4 execute throw ;
 : CAUGHT ( -- ) 4 catch throw ;
 ;package
+\ The text a finally's body states, past each cleanup src/lib/reason-test.f
+\ tries that needs no task. TEXT-LEFT throws the code that left the word, or 1
+\ when it left without the text or without the stamp NOTED holds. A cleanup
+\ whose own caught text does not answer sets RUNS.
+variable NOTED
+: STATES ( -- )  s" body" 41 [: NOTED ! ;] REASON:THROW-STAMPED ;
+: STATES-43 ( -- )  s" cleanup" 43 REASON:THROW ;
+: TEXT-LEFT ( [ -- ] str -- ) {: word text:str :}
+   word catch {: c:n :}
+   c REASON:TEXT$ text STR:=  c REASON:STAMP NOTED @ =  and if c throw then
+   1 throw ;
+: BODY-LEFT ( [ -- ] -- ) {: clean :}
+   [: [: STATES ;] clean finally ;] s" body" TEXT-LEFT ;
+: CATCHES-43 ( -- )
+   [: STATES-43 ;] catch REASON:TEXT$ s" cleanup" STR:= 0= if 1 RUNS ! then ;
+: DEEPER ( -- )
+   [: [: s" deep" 43 REASON:THROW ;] [: s" deepest" 41 REASON:THROW ;] finally ;]
+   catch REASON:TEXT$ s" deep" STR:= 0= if 1 RUNS ! then ;
+: TEXT-STATED ( -- )  [: STATES-43 ;] BODY-LEFT ;
+: TEXT-PLAIN ( -- )  [: MARK ;] BODY-LEFT ;
+: TEXT-CAUGHT ( -- )  0 RUNS !  [: CATCHES-43 ;] BODY-LEFT ;
+: TEXT-RELEASED ( -- )  [: CATCHES-43 REASON:RELEASE ;] BODY-LEFT ;
+: NESTED-BODY ( -- )  [: STATES ;] [: STATES-43 ;] finally ;
+: TEXT-NESTED ( -- )
+   [: [: NESTED-BODY ;] [: STATES-43 ;] finally ;] s" body" TEXT-LEFT ;
+: TEXT-DEEPER ( -- )
+   0 RUNS !  [: DEEPER ;] BODY-LEFT ;
+: TEXT-NONE ( -- )
+   0 NOTED !  [: [: MARK ;] [: s" cleanup" 37 REASON:THROW ;] finally ;]
+   s" " TEXT-LEFT ;
+: TEXT-CLEANUPS ( -- )  [: [: ;] [: STATES ;] finally ;] s" body" TEXT-LEFT ;
 : WANT ( [ -- ] n n -- )
    {: word want:n k:n :}
    word catch want <> if k throw then ;
@@ -174,7 +207,12 @@ public
    [: THROWN-ZERO ;] -9854 36 WANT
    [: GROW-KEPT ;] 40100 37 WANT  [: GROW-THROWN ;] 40105 38 WANT
    [: SHRINK-KEPT ;] 20100 39 WANT  [: SHRINK-THROWN ;] 20106 40 WANT
-   [: READ-FLOAT-LOOP ;] 61 41 WANT ;
+   [: READ-FLOAT-LOOP ;] 61 41 WANT
+   [: TEXT-STATED ;] 41 42 WANT  [: TEXT-PLAIN ;] 41 43 WANT
+   [: TEXT-CAUGHT ;] 41 44 WANT  RUNS @ 0<> if 45 throw then
+   [: TEXT-RELEASED ;] 41 46 WANT  [: TEXT-NESTED ;] 41 47 WANT
+   [: TEXT-DEEPER ;] 41 48 WANT  RUNS @ 0<> if 49 throw then
+   [: TEXT-NONE ;] 37 50 WANT  [: TEXT-CLEANUPS ;] 41 51 WANT ;
 
 : ZERO ( -- ) 0 >VOID execute ;
 : ZERO-CAUGHT ( -- ) 0 >VOID catch throw ;

@@ -5,9 +5,10 @@
 \ CONTRACT. A text answers while the throw that stated it, or one carrying it
 \ on (`finally`, a catch's throw on, in its body or out of a word the body
 \ handed the code to, an `evaluate` or `include` it leaves with a code other
-\ than an exit status 1-255), is the newest the task began. A stated throw
-\ caught inside a cleanup leaves the throw unwinding through it with no text
-\ (the task keeps one). A catch reads REASON:TEXT$ before it runs anything
+\ than an exit status 1-255), is the newest the task began. A `finally` or
+\ `c2-invoke` whose body's throw states a text holds it while its cleanup
+\ runs, so texts the cleanup states, thrown or caught, leave it to answer
+\ once the throw goes on. A catch reads REASON:TEXT$ before it runs anything
 \ else. TASK:JOIN's err keeps the text the task's throw stated; a joiner that
 \ throws it writes `e REASON:TEXT$ e REASON:THROW`. A memory fault the crash
 \ handler delivers as a throw states its kind; the first TEXT$ that answers
@@ -24,12 +25,15 @@
 \ FAULT TEXT. Per task, FAULT-THROW-CELL is 0, no fault text pending, or k,
 \ the number of the throw a delivered memory fault began: the crash handler
 \ stores k from either state; the TEXT$ whose carried stamp is k stores 0 and
-\ writes the text; a TEXT$ of any other throw leaves it.
+\ writes the text; a TEXT$ of any other throw leaves it. A `finally` holds the
+\ FAULT- cells with the text, so its body's fault keeps its address and word
+\ past a fault or a TEXT$ in its cleanup.
 \ STORAGE CLASS. TASK-LOCAL: per task two vector cells, the last text and the
 \ next, and a hide count in the REASON-ABI band (src/habu/layout.f), beside
-\ the text cells REJECTION keeps; a vector is made on its first use and TASK
-\ releases both as each activation ends; the main task's vectors last the
-\ process.
+\ the text cells REJECTION keeps, and REASON-ABI's levels cell: a vector of
+\ the last text for each depth of cleanups that hold one, as its hold-depth
+\ cell counts them; a vector is made on its first use and TASK releases them
+\ all as each activation ends; the main task's vectors last the process.
 
 require src/habu/layout.f
 require src/core/exit-status.f
@@ -47,6 +51,8 @@ package REASON
 EXPORT BOOT:data-base
 EXPORT POINTER-STORAGE:DATA-CELL
 EXPORT XREF:XREF-ADDR>REC
+EXPORT REASON-ABI:HOLDS-CELL
+EXPORT REASON-ABI:LEVELS-CELL
 
 \ The band states each cell's width in bytes; a narrower one would let the
 \ last cell's store reach the next band.
@@ -91,8 +97,6 @@ TYPED-VARIABLE DROP-MARK VEC:vector<u8>
       some OF ENDOF
    ;MATCH ;
 
-: LAST-TEXT ( -- ^VEC:vector<u8> )  LAST-CELL MADE ;
-
 : NEXT-TEXT ( -- ^VEC:vector<u8> )  NEXT-CELL MADE ;
 
 : DELETE-TEXT ( ^nullable<VEC:vector<u8>> -- ) {: c:^ :}
@@ -130,12 +134,57 @@ TYPED-VARIABLE DROP-MARK VEC:vector<u8>
    c DROPPED? if s" " exit then
    c MADE VEC:BYTES ;
 
-\ A copy of the span in the task's last text, empty when the heap cannot hold
-\ it.
-: COPIED ( str -- str ) {: s:str :}
-   [: s LAST-TEXT STORE ;] LAST-CELL WRITTEN
-   LAST-CELL CELL$ ;
+\ The number of frames holding a text while their cleanup runs, each one's in
+\ the vector of the depth below.
+: DEPTH ( -- n )  data-base HOLDS-CELL + @ ;
 
+CAST: >LEVELS ( ^n -- ^nullable<VEC:vector<nullable<VEC:vector<u8>>>> )
+
+: LEVELS ( -- ^nullable<VEC:vector<nullable<VEC:vector<u8>>>> )
+   data-base LEVELS-CELL + >LEVELS ;
+
+\ The levels vector with at least n elements, none until a text's first use.
+: LEVELS-FOR ( n -- ^VEC:vector<nullable<VEC:vector<u8>>> ) {: n:n :}
+   LEVELS @ MATCH nullable
+      none OF
+         HEAP:ALLOCATOR n [type] nullable<VEC:vector<u8>> VEC:NEW-N
+         dup NULLABLE:SOME LEVELS !
+      ENDOF
+      some OF {: v:^ :}
+         v VEC:COUNT n < if v n VEC:RESIZE-N then  v
+      ENDOF
+   ;MATCH ;
+
+\ The cell of the last text at the hold depth: LAST-CELL at depth 0, else the
+\ levels vector's element depth - 1. Growing the vector can throw E-MEM-MAP.
+: LEVEL-CELL ( -- ^nullable<VEC:vector<u8>> )
+   DEPTH {: d:n :}
+   d 0= if LAST-CELL exit then
+   d LEVELS-FOR d 1 - VEC:AT ;
+
+\ Runs the part on the vector of the task's last text at the hold depth: that
+\ text, and whether the heap could hold it; empty when not.
+: LAST-WRITTEN ( [ ^VEC:vector<u8> -- ] -- str bool ) {: part :}
+   [: LEVEL-CELL ;] catch {: rc:n :}
+   rc 0<> if
+      drop  rc E-MEM-MAP <> if rc throw then  s" " false exit
+   then
+   {: c:^ :}
+   [: c MADE part execute ;] c WRITTEN
+   c CELL$  c DROPPED? 0= ;
+
+\ A copy of the span in the task's last text at the hold depth, empty when the
+\ heap cannot hold it.
+: COPIED ( str -- str ) {: s:str :}
+   [: s swap STORE ;] LAST-WRITTEN drop ;
+
+\ A Wasm module traps on a fault, so it states none, and it holds no record to
+\ name a word by.
+HB-TARGET-WASM? [if]
+: FAULT-TEXT ( n -- ) drop ;
+[then]
+
+HB-TARGET-WASM? 0= [if]
 \ The task's cell at the offset, such as a FAULT- cell (src/habu/layout.f) the
 \ crash handler keeps.
 : FAULT-CELL ( n -- ^n )  data-base swap + cell-view ;
@@ -171,13 +220,13 @@ TYPED-VARIABLE DROP-MARK VEC:vector<u8>
    code REJECTION:CARRIED-STAMP k <> if exit then
    0 pending !
    code REJECTION:CARRIED-TEXT$ {: kind:str :}
-   [: kind LAST-TEXT FAULT-PUT ;] LAST-CELL WRITTEN
-   LAST-CELL DROPPED? if
+   [: kind swap FAULT-PUT ;] LAST-WRITTEN {: s:str kept:bool :}
+   kept 0= if
       THROWS-CELL FAULT-CELL @ TEXT-STAMP-CELL FAULT-CELL ! exit
    then
-   LAST-CELL CELL$ {: s:str :}
    s STR:DATA REASON-ABI:TEXT-A-OFF DATA-CELL !
    s STR:LEN REASON-ABI:TEXT-U-OFF FAULT-CELL ! ;
+[then]
 
 \ Runs the part on the next text; a text dropped since OPEN takes none.
 : PART ( [ -- ] -- ) {: part :}
@@ -305,10 +354,19 @@ public
 : STOP ( n -- ) {: code:n :}
    NEXT-CELL CELL$ code THROW ;
 
-\ Deletes the calling task's texts.
+\ Deletes the calling task's texts no frame holds: those of the hold depth and
+\ deeper, and at depth 0 the last text and the levels vector too.
 : RELEASE ( -- )
    REJECTION:DROP-TEXT
-   LAST-CELL DELETE-TEXT
-   NEXT-CELL DELETE-TEXT ;
+   NEXT-CELL DELETE-TEXT
+   DEPTH {: d:n :}
+   LEVELS @ MATCH nullable
+      none OF ENDOF
+      some OF {: v:^ :}
+         v VEC:COUNT  d 1 - 0 max  ?do  v i VEC:AT DELETE-TEXT  loop
+         d 0= if  v VEC:DELETE  NULLABLE:NONE LEVELS !  then
+      ENDOF
+   ;MATCH
+   d 0= if LAST-CELL DELETE-TEXT then ;
 
 ;package

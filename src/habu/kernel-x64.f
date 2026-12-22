@@ -73,6 +73,8 @@ FIXED-LAYOUT:DATA-SIZE DATA-CLAIMS:BAND-ASSERT
 
 private
 
+EXPORT REASON-ABI:HOLDS-CELL
+
 2 constant STDERR
 
 : DATA-REG ( -- r64 ) ENGINE-GPR:X64-RBASE >R64 ;
@@ -1365,6 +1367,54 @@ private
    RCX DATA-REG PLACE-STAMP-CELL MOV-STORE,
    placed X64CODE:LBL, ;
 
+\ The DATA cells a hold keeps beside the code, each with its slot at off:
+\ habu1.f HELD-EACH's twin.
+: HELD-EACH ( n [ n n -- ] -- ) {: off:n copy :}
+   REASON-ABI:TEXT-A-OFF off copy execute
+   REASON-ABI:TEXT-U-OFF off CELL + copy execute
+   TEXT-ORIGIN-CELL off 2 CELL * + copy execute
+   FAULT-THROW-CELL off 3 CELL * + copy execute
+   FAULT-ADDRESS-CELL off 4 CELL * + copy execute
+   FAULT-AT-CELL off 5 CELL * + copy execute
+   FAULT-OWNER-CELL off 6 CELL * + copy execute ;
+
+: HOLD-CELL, ( n n -- ) {: cell:n at:n :}
+   RCX DATA-REG cell MOV-LOAD,  RCX RSP at MOV-STORE, ;
+
+: GIVE-CELL, ( n n -- ) {: cell:n at:n :}
+   RCX RSP at MOV-LOAD,  RCX DATA-REG cell MOV-STORE, ;
+
+\ At the body's throw landing, code rax and the frame's held slots at rsp+off,
+\ CODE then HELD-EACH's: habu1.f BHOLD-TEXT's twin. It writes rcx and rdx.
+: HOLD-TEXT, ( n -- ) {: off:n :}
+   X64CODE:LBL X64CODE:LBL {: none:label done:label :}
+   RCX DATA-REG REASON-ABI:CODE-OFF MOV-LOAD,
+   RCX RAX ASM-SINK ENC-CMP-RR  C-NE none JCC,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E none JCC,
+   RCX DATA-REG TEXT-STAMP-CELL MOV-LOAD,  RDX DATA-REG THROWS-CELL MOV-LOAD,
+   RCX RDX ASM-SINK ENC-CMP-RR  C-NE none JCC,
+   RAX RSP off MOV-STORE,
+   off CELL + [: HOLD-CELL, ;] HELD-EACH
+   RCX DATA-REG HOLDS-CELL MOV-LOAD,  RCX ASM-SINK ENC-INC
+   RCX DATA-REG HOLDS-CELL MOV-STORE,
+   done JMP,
+   none X64CODE:LBL,  RCX ZERO-REG,  RCX RSP off MOV-STORE,
+   done X64CODE:LBL, ;
+
+\ With a nonzero code rax going on and a text held at rsp+off, puts the cells
+\ back with TEXT-STAMP the kept count rdx: habu1.f BGIVE-TEXT's twin. It writes
+\ rcx.
+: GIVE-TEXT, ( n -- ) {: off:n :}
+   X64CODE:LBL {: done:label :}
+   RCX RSP off MOV-LOAD,
+   RCX RCX ASM-SINK ENC-TEST-RR  C-E done JCC,
+   RCX DATA-REG REASON-ABI:CODE-OFF MOV-STORE,
+   off CELL + [: GIVE-CELL, ;] HELD-EACH
+   RDX DATA-REG TEXT-STAMP-CELL MOV-STORE,
+   RCX DATA-REG HOLDS-CELL MOV-LOAD,  RCX ASM-SINK ENC-DEC
+   RCX DATA-REG HOLDS-CELL MOV-STORE,
+   done X64CODE:LBL, ;
+
 \ finally ( xt xt -- ): run the body under CAUGHT-HELD, and then the cleanup
 \ under another outside it; the cleanup's nonzero code replaces the body's only
 \ when that is 0; then rethrow the code unless it is 0. Frame: [0] cleanup |
@@ -1373,22 +1423,29 @@ private
 \ halt that begins inside the cleanup lands in the frame keeping the body's
 \ code, and a halt taken here is set again and the code thrown on, even 0.
 \ [3*CELL] keeps the throw count when the selected code landed.
+\ [4*CELL] the held CODE, 0 for none | [5*CELL..12*CELL] HELD-EACH's cells: the
+\ body's throw lands out of line, holding its text there (HOLD-TEXT,) while the
+\ cleanup runs, which the code going on takes back (GIVE-TEXT,). A cleanup's
+\ code kept because the body's was 0 holds none.
 : FINALLY, ( -- )
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: keep:label calm:label throw:label done:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: keep:label calm:label throw:label :}
+   X64CODE:LBL X64CODE:LBL {: given:label pop:label :}
    RAX POP,
-   RSP 4 CELL * >IMM8 ASM-SINK ENC-SUB-RI8
+   RSP 12 CELL * >IMM8 ASM-SINK ENC-SUB-RI8
    RAX RSP 0 MOV-STORE,
-   4 CELL * CAUGHT-HELD,
+   12 CELL * CATCH-RUN,  X64CODE:LBL {: thrown:label landed:label :}
+   landed X64CODE:LBL,
    RAX RSP CELL MOV-STORE,
    RCX DATA-REG THROWS-CELL MOV-LOAD,  RCX RSP 3 CELL * MOV-STORE,
    RCX DATA-REG HALT-UNWIND-CELL MOV-LOAD,  RCX RSP 2 CELL * MOV-STORE,
    RCX ZERO-REG,  RCX DATA-REG HALT-UNWIND-CELL MOV-STORE,
-   RAX RSP 0 MOV-LOAD,  RAX PUSH,  4 CELL * CAUGHT-HELD,
+   RAX RSP 0 MOV-LOAD,  RAX PUSH,  12 CELL * CAUGHT-HELD,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E keep JCC,
    RCX RSP CELL MOV-LOAD,
    RCX RCX ASM-SINK ENC-TEST-RR  C-NE keep JCC,
    RAX RSP CELL MOV-STORE,                       \ the body's code was 0
    RCX DATA-REG THROWS-CELL MOV-LOAD,  RCX RSP 3 CELL * MOV-STORE,
+   RCX ZERO-REG,  RCX RSP 4 CELL * MOV-STORE,
    keep X64CODE:LBL,
    RCX DATA-REG HALT-UNWIND-CELL MOV-LOAD,
    RCX RCX ASM-SINK ENC-TEST-RR  C-E calm JCC,
@@ -1396,51 +1453,65 @@ private
    calm X64CODE:LBL,
    RAX RSP CELL MOV-LOAD,  RCX RSP 2 CELL * MOV-LOAD,
    RDX RSP 3 CELL * MOV-LOAD,
-   RSP 4 CELL * >IMM8 ASM-SINK ENC-ADD-RI8
    RCX DATA-REG HALT-UNWIND-CELL MOV-STORE,      \ the halt taken, 0 when none
    RCX RCX ASM-SINK ENC-TEST-RR  C-NE throw JCC,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
-   throw X64CODE:LBL,  FINALLY-COUNT,  RETHROW,
-   done X64CODE:LBL, ;
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E pop JCC,
+   throw X64CODE:LBL,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E given JCC,
+   4 CELL * GIVE-TEXT,
+   given X64CODE:LBL,  RSP 12 CELL * >IMM8 ASM-SINK ENC-ADD-RI8
+   FINALLY-COUNT,  RETHROW,
+   thrown X64CODE:LBL,  4 CELL * HOLD-TEXT,  landed JMP,
+   pop X64CODE:LBL,  RSP 12 CELL * >IMM8 ASM-SINK ENC-ADD-RI8 ;
 
 \ c2-invoke ( body cleanup finish -- ): habu1.f BC2-INVOKE's twin. Frame:
 \ [0] cleanup | [CELL] finisher | [2*CELL] code | [3*CELL] halt |
-\ [4*CELL] the selected code's throw count | [5*CELL] unused. The cleanup's
-\ nonzero code replaces the body's only when that is 0. A halt is taken and
-\ resumed as FINALLY, does, one begun inside the cleanup included, and the
-\ finisher runs with the cell clear.
+\ [4*CELL] the selected code's throw count | [5*CELL] the held CODE, 0 for
+\ none | [6*CELL..13*CELL] HELD-EACH's cells | [13*CELL] unused. The cleanup's
+\ nonzero code replaces the body's only when that is 0, and then holds none. A
+\ halt is taken and resumed as FINALLY, does, one begun inside the cleanup
+\ included, and the finisher runs with the cell clear. The body's throw holds
+\ its text as FINALLY,'s does, taken back before the finisher runs, which can
+\ throw past this frame (TASK:HALT-UNWIND).
 : C2-INVOKE, ( -- )
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: clean:label calm:label throw:label done:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+      {: clean:label calm:label throw:label given:label done:label :}
    RAX POP,
-   RSP 6 CELL * >IMM8 ASM-SINK ENC-SUB-RI8
+   RSP 14 CELL * >IMM8 ASM-SINK ENC-SUB-RI8
    RAX RSP CELL MOV-STORE,
    RAX POP,  RAX RSP 0 MOV-STORE,
-   6 CELL * CAUGHT-HELD,
+   14 CELL * CATCH-RUN,  X64CODE:LBL {: thrown:label landed:label :}
+   landed X64CODE:LBL,
    RAX RSP 2 CELL * MOV-STORE,
    RCX DATA-REG THROWS-CELL MOV-LOAD,  RCX RSP 4 CELL * MOV-STORE,
    RCX DATA-REG HALT-UNWIND-CELL MOV-LOAD,  RCX RSP 3 CELL * MOV-STORE,
    RCX ZERO-REG,  RCX DATA-REG HALT-UNWIND-CELL MOV-STORE,
-   RAX RSP 0 MOV-LOAD,  RAX PUSH,  6 CELL * CAUGHT-HELD,
+   RAX RSP 0 MOV-LOAD,  RAX PUSH,  14 CELL * CAUGHT-HELD,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E clean JCC,
    RCX RSP 2 CELL * MOV-LOAD,
    RCX RCX ASM-SINK ENC-TEST-RR  C-NE clean JCC,
    RAX RSP 2 CELL * MOV-STORE,                   \ the body's code was 0
    RCX DATA-REG THROWS-CELL MOV-LOAD,  RCX RSP 4 CELL * MOV-STORE,
+   RCX ZERO-REG,  RCX RSP 5 CELL * MOV-STORE,
    clean X64CODE:LBL,
    RCX DATA-REG HALT-UNWIND-CELL MOV-LOAD,
    RCX RCX ASM-SINK ENC-TEST-RR  C-E calm JCC,
    RCX RSP 3 CELL * MOV-STORE,                   \ a halt begun in the cleanup
    RCX ZERO-REG,  RCX DATA-REG HALT-UNWIND-CELL MOV-STORE,
    calm X64CODE:LBL,
-   RAX RSP 2 CELL * MOV-LOAD,  RAX PUSH,
-   RAX RSP CELL MOV-LOAD,  6 CELL * INVOKE,
+   RAX RSP 2 CELL * MOV-LOAD,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E given JCC,
+   RDX RSP 4 CELL * MOV-LOAD,  5 CELL * GIVE-TEXT,
+   given X64CODE:LBL,  RAX PUSH,
+   RAX RSP CELL MOV-LOAD,  14 CELL * INVOKE,
    RAX RSP 2 CELL * MOV-LOAD,  RCX RSP 3 CELL * MOV-LOAD,
    RDX RSP 4 CELL * MOV-LOAD,
-   RSP 6 CELL * >IMM8 ASM-SINK ENC-ADD-RI8
+   RSP 14 CELL * >IMM8 ASM-SINK ENC-ADD-RI8
    RCX DATA-REG HALT-UNWIND-CELL MOV-STORE,      \ the halt taken, 0 when none
    RCX RCX ASM-SINK ENC-TEST-RR  C-NE throw JCC,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
    throw X64CODE:LBL,  FINALLY-COUNT,  RETHROW,
+   thrown X64CODE:LBL,  5 CELL * HOLD-TEXT,  landed JMP,
    done X64CODE:LBL, ;
 
 : C2-INIT-STOW, ( -- )

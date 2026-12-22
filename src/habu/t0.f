@@ -3170,9 +3170,10 @@ variable UNIT-END
 \ stated text likewise while TEXT-STAMP-CELL names its throw, and the call
 \ chain of a `throw` while PLACE-STAMP-CELL does. Every cell is read through
 \ `data-base`, the running task's region. The machine, per task: cells THROWS,
-\ STAMP, TEXT-STAMP and PLACE-STAMP, and PLACE-STAMP's place, where its chain
-\ restarts; per counted catch a kept count, and a kept code when a hop call
-\ names it. Inputs and transitions:
+\ STAMP, TEXT-STAMP and PLACE-STAMP, PLACE-STAMP's place, where its chain
+\ restarts, and the hold depth (REASON-ABI's HOLDS-CELL); per counted catch a
+\ kept count, and a kept code when a hop call names it; per `finally` frame a
+\ held text, or none. Inputs and transitions:
 \   a throw begins       THROWS := THROWS + 1, in the kernel; at `throw`, unless
 \                        PLACE-STAMP is THROWS, PLACE-STAMP := THROWS and
 \                        its place := the `throw` call, its chain empty;
@@ -3189,9 +3190,17 @@ variable UNIT-END
 \                        unless PLACE-STAMP is then THROWS + 1,
 \                        PLACE-STAMP := THROWS + 1 and its place := none, as
 \                        the place it went on from is lost;
-\   `finally` goes on    in the kernel, each stamp equal to the kept count :=
-\                        THROWS + 1; a PLACE-STAMP it does not move stays
-\                        behind THROWS, which reads as none;
+\   `finally` holds      in the kernel, at its body's throw landing, when
+\                        TEXT-STAMP is THROWS and the stated code is the
+\                        landing's: the frame keeps the text cells, the
+\                        FAULT- cells with them, and the hold depth :=
+\                        depth + 1;
+\   `finally` goes on    in the kernel, a frame that holds puts the text
+\                        and FAULT- cells back, TEXT-STAMP := the kept
+\                        count, and the hold depth := depth - 1; then each
+\                        stamp equal to the kept count := THROWS + 1; a
+\                        PLACE-STAMP it does not move stays behind THROWS,
+\                        which reads as none;
 \   a hop call lands     with the code d that left the call, its count
 \                        THROWS: when d is the kept code, each stamp equal
 \                        to the kept count := THROWS + 1 and a PLACE-STAMP
@@ -3202,9 +3211,13 @@ variable UNIT-END
 \ A throw on and a landing each call REJECTION's private word for it, then
 \ their own `throw`, so the throw's place stays the site. Nothing a landing
 \ runs before that call begins a throw, so no slot keeps the landing's count.
-\ A reader reads a stamp only while it equals THROWS. So a cleanup that catches
-\ throws of its own between loses neither the record nor the text, and a
-\ rejection or text kept since stays.
+\ A reader reads a stamp only while it equals THROWS. So a cleanup's plain
+\ throws, caught between, leave the record and the text carried, and a
+\ rejection or text kept since stays. A text the cleanup states replaces the
+\ text cells, and a fault in it the FAULT- cells too, which the holding
+\ `finally` gives back. `c2-invoke` holds and gives back as `finally` does,
+\ giving back before its finisher. arm64, x86-64 and Wasm agree, but that Wasm
+\ delivers no fault as a throw and has no `c2-invoke`.
 \ The checker files on a `throw` token the catch whose code it throws, and on a
 \ hop call the catch whose code it pops: a call of a word that may throw, with
 \ the caught cell among its inputs. A catch either names is a counted catch.
