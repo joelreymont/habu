@@ -59,6 +59,8 @@ $400001 constant PID-CEIL               \ past the kernel's pid_max ceiling
 3 constant ESRCH
 9 constant EBADF
 14 constant EFAULT
+22 constant EINVAL
+34 constant ERANGE
 9 constant SIGKILL
 1 constant F-GETFD
 2 constant F-SETFD
@@ -195,6 +197,15 @@ $400001 constant PID-CEIL               \ past the kernel's pid_max ceiling
    s" hbk-r/none" PATH, BUF AT, 16 N, s" realpath" ROW  -1 WANT
    s" hbk-r/s" PATH, s" unlink" ROW  DROP,
    s" hbk-r" PATH, s" rmdir" ROW  0 WANT ;
+
+\ strerror_r's text for ENOENT, "No such file or directory", read as its first
+\ cell; ERANGE when the buffer cuts the text, from a cell deeper so C-CALL,'s
+\ other alignment runs; EINVAL for an errno glibc does not know.
+: TEXT-CASE ( -- )
+   ENOENT N, BUF AT, BUF-CAP N, s" strerror-r" ROW  0 WANT
+   BUF RECALL, $2068637573206F4E WANT
+   ENOENT N, BUF AT, 4 N, s" strerror-r" SHIFTED-ROW  ERANGE WANT
+   4000 N, BUF AT, BUF-CAP N, s" strerror-r" ROW  EINVAL WANT ;
 
 \ A mapping the kernel places, and one a hint inside DATA does not bind without
 \ MAP_FIXED.
@@ -383,7 +394,6 @@ $400001 constant PID-CEIL               \ past the kernel's pid_max ceiling
 $380 constant REQ                       \ a SPAWN-ABI record, then its map
 REQ SPAWN-ABI:BYTES + constant FDS
 FDS 9 CELL * + constant PID2
-22 constant EINVAL
 
 : REQ-CELL, ( n -- ) REQ + KEEP, ;
 : FD-SLOT, ( n n -- ) {: fd:n slot:n :}  fd N, FDS slot CELL * + KEEP, ;
@@ -456,6 +466,7 @@ public
    [: STAT-CASE ;] s" hb-x64-kernel-sys-stat" TMP-PATH ROWS
    [: LINK-CASE ;] s" hb-x64-kernel-sys-link" TMP-PATH ROWS
    [: DIR-CASE ;] s" hb-x64-kernel-sys-dir" TMP-PATH ROWS
+   [: TEXT-CASE ;] s" hb-x64-kernel-sys-text" TMP-PATH ROWS
    [: MEM-CASE ;] s" hb-x64-kernel-sys-mem" TMP-PATH ROWS
    [: REMAP-CASE ;] s" hb-x64-kernel-sys-remap" TMP-PATH ROWS
    [: TIME-CASE ;] s" hb-x64-kernel-sys-time" TMP-PATH ROWS

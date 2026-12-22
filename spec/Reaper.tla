@@ -11,12 +11,12 @@
 \* On Linux the spawn is clone(CLONE_VM | CLONE_VFORK | SIGCHLD) with no
 \* CLONE_FILES (LINUX-CLONE-VFORK src/habu/habu1.f:569, the clone's
 \* LINUX-CLONE-VFORK src/habu/habu1.f:620; on x86-64
-\* CLONE-VFORK src/os/linux-x86-64/rows.f:459), so C starts with a copy of
+\* CLONE-VFORK src/os/linux-x86-64/rows.f:464), so C starts with a copy of
 \* P's descriptor table, the write end included. C then calls setpgid into
 \* R's group (NR-SETPGID src/habu/habu1.f:685; on x86-64
-\* NR-SETPGID src/os/linux-x86-64/rows.f:556) and marks every descriptor
+\* NR-SETPGID src/os/linux-x86-64/rows.f:561) and marks every descriptor
 \* close-on-exec (LINUX-CLOSE-RANGE-CLOEXEC src/habu/habu1.f:690-691; on
-\* x86-64 CLOSE-RANGE-CLOEXEC src/os/linux-x86-64/rows.f:561-562), and the
+\* x86-64 CLOSE-RANGE-CLOEXEC src/os/linux-x86-64/rows.f:566-567), and the
 \* write end, close-on-exec since FD:PIPE src/lib/fd.f:392
 \* (HOLD-ENDS src/lib/fd.f:296-300), closes at exec. On macOS posix_spawn
 \* with POSIX_SPAWN_SETPGROUP and POSIX_SPAWN_CLOEXEC_DEFAULT

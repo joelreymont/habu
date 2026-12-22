@@ -556,6 +556,9 @@ EPRIM: realpath PE-PTR-U8 PE-IN PE-SPAN-U8 PE-IN  PE-N PE-OUT EPRIM;
 \ DWORD GetLastError reads and SetLastError writes. The running engine answers
 \ it, so a cross-build's top level reads the build machine's.
 EPRIM: errno-cell PE-PTR-U32 PE-OUT EPRIM;
+\ errno n's text into the span by XSI strerror_r: 0, EINVAL for an errno libc
+\ does not know, ERANGE for a text the span cuts. The running engine answers.
+EPPRIM: OS-FILE strerror-r PE-N PE-IN PE-SPAN-U8 PE-IN  PE-N PE-OUT ECLOSE-PRIVATE
 EPRIM: mkdir    PE-PTR-U8 PE-IN PE-N PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: rmdir    PE-PTR-U8 PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: stat64   PE-PTR-U8 PE-IN PE-PTR-U8 PE-IN  PE-N PE-OUT EPRIM;

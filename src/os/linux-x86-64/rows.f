@@ -191,6 +191,11 @@ RP-BUF 4096 + constant RP-FRAME
 \ ( -- ^u32 ) glibc's errno location for the calling thread.
 : ERRNO-CELL-ROW ( -- )   s" __errno_location" LIBC-ENTRY,  C-CALL,  RAX PUSH, ;
 
+\ ( n ^u8 n -- n ) glibc's XSI strerror_r; its int result widened to a cell.
+: STRERROR-R-ROW ( -- )
+   RDX POP,  RSI POP,  RDI POP,  s" __xpg_strerror_r" LIBC-ENTRY,  C-CALL,
+   RAX RAX R64>N >R32 ASM-SINK ENC-MOVSXD-RR  RAX PUSH, ;
+
 \ The twins of habu1.f's Linux process bodies. A failure answers -1, except
 \ pipe's, fcntl's, poll's and spawn-fds's -errno.
 
@@ -849,6 +854,7 @@ public
    s" readlink" [: R10 POP, RDX POP, RSI POP, RDI AT-FDCWD,  NR-READLINKAT FS-SYS-PUSH, ;] PRIM
    s" realpath" [: REALPATH-ROW ;] FPRIM
    s" errno-cell" [: ERRNO-CELL-ROW ;] FPRIM
+   s" strerror-r" [: STRERROR-R-ROW ;] FPRIM
    s" calloc" [: ['] CALLOC-ROW 2 PROVIDED-XT:MEM-CALLOC HOOKED ;] PRIM
    s" realloc" [: ['] REALLOC-ROW 2 PROVIDED-XT:MEM-REALLOC HOOKED ;] PRIM
    s" free" [: ['] FREE-ROW 1 PROVIDED-XT:MEM-FREE HOOKED ;] PRIM

@@ -2798,6 +2798,13 @@ public
    HB-TARGET-MACOS? IF s" __error" ELSE s" __errno_location" THEN SLOT,
    16 FOREIGN-BLR,  0 G-PUSH ;
 
+\ strerror-r ( n ^u8 n -- n ): XSI strerror_r, glibc's __xpg_strerror_r; its
+\ int result widened to a cell.
+: STRERROR-R ( -- )
+   2 G-POP  1 G-POP  0 G-POP
+   HB-TARGET-MACOS? IF s" strerror_r" ELSE s" __xpg_strerror_r" THEN SLOT,
+   16 FOREIGN-BLR,  0 0 32 LSLI,  0 0 32 ASRI,  0 G-PUSH ;
+
 \ A child owns its region before any Habu code runs, and starts with no exit
 \ owner, so its own exit runs the actions.
 : FORK ( -- )                         \ ( -- pid|-1 )
@@ -4299,6 +4306,7 @@ package ENGINE-EMIT
    s" symlink" ['] BSYMLINK FPRIM-L   s" readlink" ['] BREADLINK FPRIM
    s" realpath" ['] LIBC-OS:REALPATH FPRIM
    s" errno-cell" ['] LIBC-OS:ERRNO-CELL FPRIM
+   s" strerror-r" ['] LIBC-OS:STRERROR-R FPRIM
    s" calloc" [: ['] LIBC-OS:CALLOC 2 PROVIDED-XT:MEM-CALLOC HOOKED ;] FPRIM
    s" realloc" [: ['] LIBC-OS:REALLOC 2 PROVIDED-XT:MEM-REALLOC HOOKED ;] FPRIM
    s" free" [: ['] LIBC-OS:FREE 1 PROVIDED-XT:MEM-FREE HOOKED ;] FPRIM

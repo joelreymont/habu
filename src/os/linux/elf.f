@@ -173,9 +173,10 @@ public
       6 of s" free" endof
       7 of s" mallopt" endof
       8 of s" __errno_location" endof
+      9 of s" __xpg_strerror_r" endof
       s" elf: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-9 constant IMPORTS
+10 constant IMPORTS
 
 \ The trim threshold every Linux start-up gives glibc's malloc, before any
 \ thread allocates: mallopt(M_TRIM_THRESHOLD, this). The heap is glibc's on
