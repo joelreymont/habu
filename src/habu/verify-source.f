@@ -385,8 +385,7 @@ defer COMPOSE-FILE ( str str -- renders parses nominal )
    0 TOKEN-BYTE ! ;
 
 \ The flags the top-level scan knows a `[if]` may take, the top last (FLAG-STEP).
-8 constant FLAG-CAP
-FLAG-CAP TYPED-BUFFER FLAGS bool
+DYNAMIC-BUFFER FLAGS bool
 variable FLAG-N
 
 : SCAN-RESET ( -- )
@@ -4651,7 +4650,7 @@ ENUM definer-arm DERIVE eq
    FLAG-N @ 1 - FLAGS ;
 
 : FLAG-PUSH ( bool -- )
-   FLAG-N @ FLAG-CAP = IF drop 0 FLAG-N ! EXIT THEN
+   FLAG-N @ 1 + FLAGS-RESERVE
    FLAG-N @ FLAGS !  FLAG-N @ 1 + FLAG-N ! ;
 
 : FLAG-STEP ( str -- ) {: s:str :}

@@ -20337,13 +20337,28 @@ TABLE-BASE LVM-IN-P     TABLE-BASE LVM-OUT-P     variable LVM-CAP
    THEN
    0 OK ! ;
 
-32 constant NP-CAP                                   \ >= 26 single-letter quantifiers
-create NP-ORIG NP-CAP cells allot   variable NP-ORIG-N   \ distinct declared quantifier ids
+\ By NP-ORIG index: each declared quantifier's id, initial kind and RECUR-MARK; by
+\ NP-SEEN-N index: each distinct root reached and the quantifier that first reached it.
+SCRATCH{
+TABLE-BASE NP-ORIG   TABLE-BASE NP-ORIG-KIND   TABLE-BASE RECUR-MARK
+TABLE-BASE NP-ROOT   TABLE-BASE NP-ROOT-OID    variable NP-ROOM-N
+variable NP-ORIG-N   \ distinct declared quantifier ids
+variable NP-SEEN-N   \ at most NP-ORIG-N: a declared quantifier adds at most one root
+}SCRATCH
 variable NP-FLOOR   0 NP-FLOOR !   \ the least id a check owns: a quotation literal's own letters
+
+: NP-ROOM ( n -- ) {: need:n :}
+   need NP-ROOM-N @ <= IF EXIT THEN
+   need NP-ROOM-N @ 2 * max 8 max {: nc:n :}
+   NP-ROOM-N @ cells {: ob:n :}
+   NP-ORIG ob nc cells REG-GROW1  NP-ORIG-KIND ob nc cells REG-GROW1
+   RECUR-MARK ob nc cells REG-GROW1  NP-ROOT ob nc cells REG-GROW1
+   NP-ROOT-OID ob nc cells REG-GROW1
+   nc NP-ROOM-N ! ;
 
 : NP-DECLARED? ( n -- bool ) {: r:n :}   \ variable r is a declared quantifier's root
    0 BEGIN dup NP-ORIG-N @ < WHILE
-      dup cells NP-ORIG + @ MK-VAR T-RES
+      dup cells NP-ORIG @ + @ MK-VAR T-RES
       dup ISVAR IF PAY r PAY = IF drop RES-TRUE EXIT THEN ELSE drop THEN
       1 +
    REPEAT drop RES-FALSE ;
@@ -20351,9 +20366,8 @@ variable NP-FLOOR   0 NP-FLOOR !   \ the least id a check owns: a quotation lite
 \ RECUR-MAP pairs a declared id with the cached effect's number for it. A
 \ RECUR-INST entry: declared id, instance, RECURSE's TSTART, TOKIX, length.
 SCRATCH{
-create RECUR-MAP NP-CAP 2 * cells allot   variable RECUR-MAP-N
+create RECUR-MAP 26 2 * cells allot   variable RECUR-MAP-N   \ a pair per letter slot
 TABLE-BASE RECUR-INST-P     variable RECUR-INST-CAP   variable RECUR-INST-N
-create RECUR-MARK NP-CAP cells allot
 }SCRATCH
 
 \ The number E-BUILD-EFFECT just gave declared id, -1 for none.
@@ -20398,7 +20412,7 @@ create RECUR-MARK NP-CAP cells allot
 \ After the E-INST calls of one recursive call.
 : RECUR-INST-KEEP ( -- )
    NP-ORIG-N @ 0 ?do
-      i cells NP-ORIG + @ dup RECUR-MAP-FIND
+      i cells NP-ORIG @ + @ dup RECUR-MAP-FIND
       dup 0 < IF 2drop ELSE
          0 E-I-TV  TSTART @  TOKIX @  TI @ TSTART @ -  RECUR-INST+
       THEN
@@ -20416,12 +20430,12 @@ create RECUR-MARK NP-CAP cells allot
 
 : RECUR-MARKS! ( -- )
    NP-ORIG-N @ 0 ?do
-      i cells NP-ORIG + @ RECUR-MARK@ i cells RECUR-MARK + !
+      i cells NP-ORIG @ + @ RECUR-MARK@ i cells RECUR-MARK @ + !
    loop ;
 
 : RECUR-CHANGED? ( -- bool )
    NP-ORIG-N @ 0 ?do
-      i cells NP-ORIG + @ RECUR-MARK@ i cells RECUR-MARK + @ <> IF
+      i cells NP-ORIG @ + @ RECUR-MARK@ i cells RECUR-MARK @ + @ <> IF
          RES-TRUE unloop EXIT
       THEN
    loop RES-FALSE ;
@@ -20467,10 +20481,6 @@ create RECUR-MARK NP-CAP cells allot
 
 \ A declared type variable stays a distinct variable of its declared kind after
 \ the body: a concrete type or a narrower kind publishes more than the body does.
-create NP-ORIG-KIND NP-CAP cells allot               \ initial kind of each declared quantifier
-create NP-ROOT NP-CAP cells allot                    \ resolved root id of each seen quantifier
-create NP-ROOT-OID NP-CAP cells allot                \ origin quantifier id that first reached a root
-variable NP-SEEN-N
 
 : NP-LETTER ( n -- n )   \ generic effect source letter, else '?'; not a declaration position
    {: id:n :}
@@ -20508,43 +20518,42 @@ variable NP-SEEN-N
 : NP-SEEN-FIND ( n -- n )   \ index of a recorded root, else -1
    {: root:n :}
    0 BEGIN dup NP-SEEN-N @ < WHILE
-      dup cells NP-ROOT + @ root = IF EXIT THEN
+      dup cells NP-ROOT @ + @ root = IF EXIT THEN
       1 +
    REPEAT drop -1 ;
 
 : NP-SEEN-ADD ( n n -- )
    {: root:n oid:n :}
-   NP-SEEN-N @ NP-CAP < IF
-      root NP-SEEN-N @ cells NP-ROOT + !
-      oid  NP-SEEN-N @ cells NP-ROOT-OID + !
-      NP-SEEN-N @ 1 + NP-SEEN-N !
-   THEN ;
+   root NP-SEEN-N @ cells NP-ROOT @ + !
+   oid  NP-SEEN-N @ cells NP-ROOT-OID @ + !
+   NP-SEEN-N @ 1 + NP-SEEN-N ! ;
 
-create NP-INVARS NP-CAP cells allot   variable NP-INVARS-N   \ declared input var ids (dedup)
-create NP-OUTVARS NP-CAP cells allot  variable NP-OUTVARS-N  \ declared output var ids (dedup)
+SCRATCH{
+TABLE-BASE NP-INVARS    variable NP-INVARS-CAP    \ declared input var ids (dedup)
+TABLE-BASE NP-OUTVARS   variable NP-OUTVARS-CAP   \ declared output var ids (dedup)
+variable NP-INVARS-N   variable NP-OUTVARS-N
+}SCRATCH
 variable NP-VARSET   \ which set NP-INVARS-WALK fills: 0 = inputs, 1 = outputs
 
 : NP-INVARS+ ( n -- ) {: id:n :}
    0 BEGIN dup NP-INVARS-N @ < WHILE
-      dup cells NP-INVARS + @ id = IF drop EXIT THEN  1 +
+      dup cells NP-INVARS @ + @ id = IF drop EXIT THEN  1 +
    REPEAT drop
-   NP-INVARS-N @ NP-CAP < IF
-      id NP-INVARS-N @ cells NP-INVARS + !  NP-INVARS-N @ 1 + NP-INVARS-N !
-   THEN ;
+   NP-INVARS NP-INVARS-CAP NP-INVARS-N @ 1 + 1 ARENA-ENTRIES-ENSURE
+   id NP-INVARS-N @ cells NP-INVARS @ + !  NP-INVARS-N @ 1 + NP-INVARS-N ! ;
 : NP-INVARS-HAS? ( n -- bool ) {: id:n :}
    0 BEGIN dup NP-INVARS-N @ < WHILE
-      dup cells NP-INVARS + @ id = IF drop RES-TRUE EXIT THEN  1 +
+      dup cells NP-INVARS @ + @ id = IF drop RES-TRUE EXIT THEN  1 +
    REPEAT drop RES-FALSE ;
 : NP-OUTVARS+ ( n -- ) {: id:n :}
    0 BEGIN dup NP-OUTVARS-N @ < WHILE
-      dup cells NP-OUTVARS + @ id = IF drop EXIT THEN  1 +
+      dup cells NP-OUTVARS @ + @ id = IF drop EXIT THEN  1 +
    REPEAT drop
-   NP-OUTVARS-N @ NP-CAP < IF
-      id NP-OUTVARS-N @ cells NP-OUTVARS + !  NP-OUTVARS-N @ 1 + NP-OUTVARS-N !
-   THEN ;
+   NP-OUTVARS NP-OUTVARS-CAP NP-OUTVARS-N @ 1 + 1 ARENA-ENTRIES-ENSURE
+   id NP-OUTVARS-N @ cells NP-OUTVARS @ + !  NP-OUTVARS-N @ 1 + NP-OUTVARS-N ! ;
 : NP-OUTVARS-HAS? ( n -- bool ) {: id:n :}
    0 BEGIN dup NP-OUTVARS-N @ < WHILE
-      dup cells NP-OUTVARS + @ id = IF drop RES-TRUE EXIT THEN  1 +
+      dup cells NP-OUTVARS @ + @ id = IF drop RES-TRUE EXIT THEN  1 +
    REPEAT drop RES-FALSE ;
 : NP-VARS+ ( n -- )
    NP-VARSET @ IF NP-OUTVARS+ ELSE NP-INVARS+ THEN ;
@@ -20576,7 +20585,7 @@ variable NP-VARSET   \ which set NP-INVARS-WALK fills: 0 = inputs, 1 = outputs
    rt PAY NP-SEEN-FIND dup 0 < IF
       drop rt PAY oid NP-SEEN-ADD
    ELSE
-      oid swap cells NP-ROOT-OID + @ NP-FAIL-ALIAS
+      oid swap cells NP-ROOT-OID @ + @ NP-FAIL-ALIAS
    THEN ;
 
 \ A checked effect mints no cell: a declared letter an output cell family takes
@@ -20724,7 +20733,7 @@ variable NP-OUT-I
    {: din:n dout:n rin:n rout:n hasr:bool from:n rfrom:n :}
    0 NP-SEEN-N !
    from 0 ?do
-      i cells NP-ORIG + @ {: oid:n :}
+      i cells NP-ORIG @ + @ {: oid:n :}
       oid MK-VAR T-RES dup ISVAR IF PAY oid NP-SEEN-ADD ELSE drop THEN
    loop
    0 NP-INVARS-N !  0 NP-OUTVARS-N !
@@ -20736,8 +20745,8 @@ variable NP-OUT-I
    hasr IF rout NP-INVARS-WALK THEN
    0 NP-VARSET !
    from BEGIN dup NP-ORIG-N @ < WHILE
-      dup cells NP-ORIG + @
-      over cells NP-ORIG-KIND + @ NP-CHECK-ONE
+      dup cells NP-ORIG @ + @
+      over cells NP-ORIG-KIND @ + @ NP-CHECK-ONE
       NPBAD @ IF drop EXIT THEN
       1 +
    REPEAT drop
@@ -34581,14 +34590,13 @@ variable POST-A0
    id NP-LETTER 63 = IF EXIT THEN
    id NP-FLOOR @ < IF EXIT THEN
    0 BEGIN dup NP-ORIG-N @ < WHILE
-      dup cells NP-ORIG + @ id = IF drop EXIT THEN
+      dup cells NP-ORIG @ + @ id = IF drop EXIT THEN
       1 +
    REPEAT drop
-   NP-ORIG-N @ NP-CAP < IF
-      id NP-ORIG-N @ cells NP-ORIG + !
-      id TVK@ NP-ORIG-N @ cells NP-ORIG-KIND + !
-      NP-ORIG-N @ 1 + NP-ORIG-N !
-   THEN ;
+   NP-ORIG-N @ 1 + NP-ROOM
+   id NP-ORIG-N @ cells NP-ORIG @ + !
+   id TVK@ NP-ORIG-N @ cells NP-ORIG-KIND @ + !
+   NP-ORIG-N @ 1 + NP-ORIG-N ! ;
 
 \ It walks parsed rows, which hold no own copy: a quotation's stored rows are its rows.
 : NP-COLLECT-TERM ( n -- ) {: t:n :}

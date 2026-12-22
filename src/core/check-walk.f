@@ -2574,8 +2574,8 @@ package CHECK
 \ regions, so the clause may narrow any of those to RAW.
 : DOES-RAW-DECLARE ( -- )
    0 BEGIN dup NP-ORIG-N @ < WHILE
-      dup cells NP-ORIG + @ MK-VAR T-RES
-      dup ISVAR IF PAY TVK-RAW? IF TVK-RAW over cells NP-ORIG-KIND + ! THEN
+      dup cells NP-ORIG @ + @ MK-VAR T-RES
+      dup ISVAR IF PAY TVK-RAW? IF TVK-RAW over cells NP-ORIG-KIND @ + ! THEN
       ELSE drop THEN
       1 +
    REPEAT drop ;
@@ -2730,7 +2730,7 @@ package CHECK
 \ each declared variable unbound.
 : DOES-RAW-SEAL ( -- )
    NP-ORIG-N @ 0 ?do
-      i cells NP-ORIG + @ MK-VAR T-RES PAY TVK-RAW TVK-RAISE-TO
+      i cells NP-ORIG @ + @ MK-VAR T-RES PAY TVK-RAW TVK-RAISE-TO
    loop
    SGWIN @ RAW-CELL-ROW  SGWOUT @ RAW-CELL-ROW ;
 

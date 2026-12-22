@@ -155,7 +155,7 @@ $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
 \ The checked definition's declared variables claim their letters in the view
 \ this runs in.
 : DECLARED-NAMES ( -- )
-   NP-ORIG-N @ 0 ?do i cells NP-ORIG + @ NAME-CLAIM loop ;
+   NP-ORIG-N @ 0 ?do i cells NP-ORIG @ + @ NAME-CLAIM loop ;
 : RNUM ( n -- )                 \ a non-negative number, in decimal
    dup 10 >= IF dup 10 / RECURSE THEN
    10 mod 48 + >U8 EMIT1 ;

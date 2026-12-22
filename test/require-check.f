@@ -876,6 +876,11 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    FS:WRITE-ALL
    s" if-escape.f" IN-DIR  s" if-escape.f:2"
    s" and a bad escape a false [if] skips" VERIFY-SKIPS
+   s" if-guards.f" IN-DIR
+   s\" \\ if-guards.f - nine guards make one flag.\nfalse false false false false false false false false or or or or or or or or [if] s\\\" \\xZZ\" [then]\n1 drop\n"
+   FS:WRITE-ALL
+   s" if-guards.f" IN-DIR  s" if-guards.f:2"
+   s" and one nine guards make false" VERIFY-SKIPS
    s" and a learned definer at top level" T-LABEL
    s" test/fixtures/require-check/definer-bad.f" DEFINER-HEAD
    s" require-check/definer-bad.f:4:3" VERIFY-REJECTS

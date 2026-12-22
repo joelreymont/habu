@@ -115,8 +115,8 @@ variable TF-PUB               \ private first-public-match accumulator (-1 = non
 \ declaration parameter spelling.  This is the one reversible alphabet used by
 \ every declaration parser and signature generator.  The concrete scalar tokens
 \ f, n, and r are deliberately absent, so their meaning never depends on arity.
-\ The registry may store wider internal schemas; this count bounds only the
-\ source-language spelling of positional declaration parameters.
+\ No family is wider: a header names each parameter once, in this alphabet, and
+\ the engine's own families take at most 5.
 
 23 constant TFAM-DECL-PARAM-COUNT
 
@@ -4256,7 +4256,8 @@ TFAM-MAY-ARRIVE-INSTALL
    REPEAT
    RES-FALSE ;
 
-26 constant TFC-VAR-CAP          \ internal construct scratch; not the declaration spelling cap
+\ Construct scratch, a cell per family argument.
+TFAM-DECL-PARAM-COUNT constant TFC-VAR-CAP
 create TFC-VARS TFC-VAR-CAP cells allot
 variable TFC-I   variable TFC-J   variable TFC-ROW
 
