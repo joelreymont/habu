@@ -655,10 +655,21 @@ ENUM drained whole short ;ENUM
    rec CONN-SERVING @ CLOSE-CONNECTION ;
 
 
-: REPORT-FAILED ( n -- ) {: code:n :}
+\ `errno <n>: <text>`, the host's text for errno n.
+: ERRNO+ ( n -- ) {: e:n :}
+   s" errno " LOG:TEXT+  e LOG:INT+  s" : " LOG:TEXT+  e FS:ERRNO$ LOG:TEXT+ ;
+
+\ A code just caught and its errno: FS:ERRNO after E-TASK-THREAD, else 0.
+: CAUGHT ( n -- n n )
+   dup E-TASK-THREAD = if FS:ERRNO else 0 then ;
+
+
+\ The errno is FS:ERRNO read at the catch, or 0, logged when not 0.
+: REPORT-FAILED ( n n -- ) {: code:n e:n :}
    code 0= if exit then
    LOG:ERROR s" http" LOG:LINE
    s" connection failed, throw " LOG:TEXT+  code LOG:CODE+
+   e 0<> if s" , " LOG:TEXT+  e ERRNO+ then
    LOG:;LINE ;
 
 
@@ -673,7 +684,7 @@ ENUM drained whole short ;ENUM
       [:
          TASK:QUEUE drop fence
          rec began SERVE-UNTIL-CLOSED
-      ;] catch REPORT-FAILED
+      ;] catch CAUGHT REPORT-FAILED
    ;]
    [: rec DROP-SERVING ;] finally ;
 
@@ -772,7 +783,7 @@ ENUM drained whole short ;ENUM
 
 
 : ACCEPT-ERRNO+ ( TCP4:errno -- )
-   s" accept failed, errno " LOG:TEXT+  TCP4:ERRNO>N LOG:INT+ ;
+   s" accept failed, " LOG:TEXT+  TCP4:ERRNO>N ERRNO+ ;
 
 \ A warning, not an error: the listener pauses and retries.
 : REPORT-STARVED ( TCP4:errno -- )
@@ -818,9 +829,11 @@ ENUM drained whole short ;ENUM
    ACCEPT-PAUSE-MS >MS TASK:SLEEP ;
 
 
-: REPORT-UNSTARTED ( n -- ) {: code:n :}
+\ The errno is as for REPORT-FAILED.
+: REPORT-UNSTARTED ( n n -- ) {: code:n e:n :}
    LOG:WARN s" http" LOG:LINE
    s" connection not started, throw " LOG:TEXT+  code LOG:CODE+
+   e 0<> if s" , " LOG:TEXT+  e ERRNO+ then
    LOG:;LINE ;
 
 
@@ -838,10 +851,10 @@ ENUM drained whole short ;ENUM
          failed OF drop conn CLOSE-CONNECTION exit ENDOF
       ;MATCH
    then
-   [: conn number on-unix START-CONNECTION ;] catch {: code:n :}
+   [: conn number on-unix START-CONNECTION ;] catch CAUGHT {: code:n e:n :}
    code 0= if 1 STARTED-COUNT +! exit then
    conn CLOSE-CONNECTION
-   code REPORT-UNSTARTED
+   code e REPORT-UNSTARTED
    ACCEPT-PAUSE ;
 
 
@@ -953,7 +966,7 @@ ENUM drained whole short ;ENUM
          [: s" accept poll cancelled" LOG:TEXT+ ;] STOP-LISTENER
       ENDOF
       rejected OF {: code:n :}
-         [: s" accept poll rejected, errno " LOG:TEXT+ code LOG:INT+ ;]
+         [: s" accept poll rejected, " LOG:TEXT+ code ERRNO+ ;]
          STOP-LISTENER
       ENDOF
    ;MATCH ;
@@ -1018,11 +1031,11 @@ ENUM drained whole short ;ENUM
 
 
 \ The step of opening a listener the OS rejected, logged as `<step> <where>
-\ failed, errno <n>` before E-SOCKET; the quotation appends where.
+\ failed, errno <n>: <text>` before E-SOCKET; the quotation appends where.
 : STEP-FAILED ( n str [ -- ] -- ) {: cause:n step:str where :}
    LOG:ERROR s" http" LOG:LINE
    step LOG:TEXT+  s"  " LOG:TEXT+  where execute
-   s"  failed, errno " LOG:TEXT+  cause LOG:INT+
+   s"  failed, " LOG:TEXT+  cause ERRNO+
    LOG:;LINE
    E-SOCKET throw ;
 
@@ -1411,11 +1424,13 @@ HB-TARGET-WINDOWS? [if]
    WAKE-ARMED @ 0 <> if 0 WAKE-ARMED ! WAKE-TICKET @ UNWAIT then ;
 
 
-\ Once START has returned nothing receives the listener's throw.
-: REPORT-STOPPED ( n -- ) {: code:n :}
+\ Once START has returned nothing receives the listener's throw. The errno is
+\ as for REPORT-FAILED.
+: REPORT-STOPPED ( n n -- ) {: code:n e:n :}
    code 0= if exit then
    LOG:ERROR s" http" LOG:LINE
    s" listener stopped, throw " LOG:TEXT+  code LOG:CODE+
+   e 0<> if s" , " LOG:TEXT+  e ERRNO+ then
    LOG:;LINE ;
 
 
@@ -1426,7 +1441,9 @@ HB-TARGET-WINDOWS? [if]
 
 
 : LISTENER-BODY ( -- )
-   [: [: ACCEPT-UNTIL-STOPPED ;] catch REPORT-STOPPED ;]
+   [:
+      [: ACCEPT-UNTIL-STOPPED ;] catch CAUGHT REPORT-STOPPED
+   ;]
    [: LISTENER-EXIT ;] finally ;
 
 

@@ -4071,6 +4071,7 @@ create DEEP-SOCK PATH-CAP allot   variable DEEP-SOCK-U
    SB-RESET s" bind to " SB-APPEND  real SB-APPEND  s" /s" SB-APPEND
    s" , the resolved path of " SB-APPEND  LINK-SOCK$ SB-APPEND
    s"  failed, errno " SB-APPEND  FS:ENAMETOOLONG FMT:SB-U
+   s" : " SB-APPEND  FS:ENAMETOOLONG FS:ERRNO$ SB-APPEND
    ERR$ SB$ STR:CONTAINS? TTRUE ;
 
 
@@ -4765,6 +4766,12 @@ variable REJECTED-CODE
    s"  failed, errno " SB-APPEND ;
 
 
+\ The count of digits str opens with.
+: LEAD-DIGITS ( str -- n ) {: s:str :}
+   s STR:LEN 0 ?do s STR:DATA i + c@ DIGIT? 0= if i unloop exit then loop
+   s STR:LEN ;
+
+\ ERR$ is one line: the time, SB$, then an errno's number and its text.
 : REJECTED-LINE? ( -- bool )
    ERR$ {: err:str :}
    SB$ {: want:str :}
@@ -4773,7 +4780,13 @@ variable REJECTED-CODE
    err STR:DATA DATE:TIME-LEN + want STR:LEN >str
    want STR:= 0= if false exit then
    err S\" \n" STR:ENDS-WITH? 0= if false exit then
-   err STR:DATA head + err STR:LEN head - 1- >str STR:DIGITS? ;
+   err STR:DATA head + err STR:LEN head - 1- >str {: tail:str :}
+   tail LEAD-DIGITS {: k:n :}
+   k 0= if false exit then
+   0 k 0 ?do 10 * tail STR:DATA i + c@ [char] 0 - + loop {: e:n :}
+   tail STR:DATA k + tail STR:LEN k - >str {: rest:str :}
+   rest s" : " STR:STARTS-WITH? 0= if false exit then
+   rest STR:DATA 2 + rest STR:LEN 2 - >str  e FS:ERRNO$ STR:= ;
 
 
 : REJECTED-LISTEN-CASE ( -- )
@@ -4954,8 +4967,10 @@ HB-TARGET-WINDOWS? [if]
    [: BROKEN-LISTENER ;] [: STDERR:;CAPTURE ;] finally
    HTTP:RUNNING? TFALSE
    READ-STDERR
-   ERR$ s\"  error http: listener stopped, accept failed, errno 22\n"
-   STR:CONTAINS? TTRUE
+   SB-RESET  s"  error http: listener stopped, accept failed, errno " SB-APPEND
+   FS:EINVAL FMT:SB-U  s" : " SB-APPEND  FS:EINVAL FS:ERRNO$ SB-APPEND
+   S\" \n" SB-APPEND
+   ERR$ SB$ STR:CONTAINS? TTRUE
    ERR$ s" error http:" STR:COUNT-SUB 1 T=
    T-LABEL-CLEAR ;
 

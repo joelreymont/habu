@@ -1,11 +1,12 @@
 \ The HTTP server short of descriptors (src/lib/net/http.f). Its own process: it
 \ lowers RLIMIT_NOFILE, fills the descriptor table and pipes stderr, process-wide
-\ state. A START short of one fails and leaves no server, logging a failed bind;
-\ once started, the listener keeps listening through an accept that fails for
-\ want of descriptors (ACCEPT-FAILED). The client takes the last free
-\ descriptor, so accept is EMFILE; the listener's first stderr line is the
-\ failure event, repeated at each retry, and once the fillers close the same
-\ listener answers a fresh connection.
+\ state. A START short of one fails and leaves no server, logging a failed bind
+\ or, for the listener's queue, the queue's errno; once started, the listener
+\ keeps listening through an accept that fails for want of descriptors
+\ (ACCEPT-FAILED). The client takes the last free descriptor, so accept is
+\ EMFILE; the listener's first stderr line is the failure event, repeated at
+\ each retry, and once the fillers close the same listener answers a fresh
+\ connection.
 require src/lib/net/http-request.f
 require src/lib/net/http-response.f
 require src/lib/net/http-router.f
@@ -13,6 +14,9 @@ require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/prelude.f
 require src/lib/string.f
+require src/lib/string-option.f
+require src/lib/fmt.f
+require src/lib/fs.f
 require src/lib/date.f
 require src/lib/fd.f
 require src/lib/ffi-abi.f
@@ -31,7 +35,7 @@ $7F000001 constant LOOPBACK
 $1F4 constant IDLE-MS
 $1388 constant CLOSE-MS        \ ms a starved connection's close may take
 $40 constant SOFT-LIMIT
-$100 constant LINE-CAP
+$1000 constant LINE-CAP
 $1000 constant RES-CAP
 0 constant F-DUPFD
 1 constant F-GETFD
@@ -129,6 +133,27 @@ variable BASELINE
    FIRST-LEN {: u:n :}
    u DATE:TIME-LEN < if LINE-BUF u >str exit then
    LINE-BUF DATE:TIME-LEN + u DATE:TIME-LEN - >str ;
+
+
+\ From the first text in the pipe to its LF, or an empty text until that line
+\ has ended.
+: LINE-FROM$ ( str -- str ) {: head:str :}
+   LINE-BUF LINE-U @ >str {: all:str :}
+   all head STR:FIND-SUB MATCH option
+      none OF all STR:DATA 0 >str exit ENDOF
+      some OF IDX>N ENDOF
+   ;MATCH {: at:n :}
+   all at all STR:LEN at - STR:SLICE {: rest:str :}
+   rest LF STR:INDEX-OF MATCH option
+      none OF rest STR:DATA 0 >str ENDOF
+      some OF IDX>N 1+ {: u:n :} rest 0 u STR:SLICE ENDOF
+   ;MATCH ;
+
+
+\ `<head>errno <EMFILE>: <its text>` and LF, in the shared builder.
+: EMFILE-LINE$ ( str -- str ) {: head:str :}
+   SB-RESET  head SB-APPEND  s" errno " SB-APPEND  FS:EMFILE FMT:SB-U
+   s" : " SB-APPEND  FS:EMFILE FS:ERRNO$ SB-APPEND  LF SB-APPEND-C  SB$ ;
 
 
 \ What the pipe holds so far, read without waiting.
@@ -233,7 +258,7 @@ variable BASELINE
    [: SETTLED? ;] TEST-WAIT:POLL
    STDERR-BACK
    s" a starved accept is a warn line on stderr" T-LABEL
-   UNSTAMPED$ s\"  warn http: accept failed, errno 24\n" T$=
+   UNSTAMPED$ s"  warn http: accept failed, " EMFILE-LINE$ T$=
    CLOSE-FILLERS
    SAVED-SOFT @ FD-LIMIT:SOFT!
    starved STARVED-ANSWER
@@ -254,14 +279,33 @@ variable BASELINE
    CLOSE-LAST-FILLER ;
 
 
-\ START fails cleanly while a descriptor is short, the listener's queue included.
+\ The line a listener stopped by a throw logs.
+: STOPPED$ ( -- str )
+   s" error http: listener stopped, " LINE-FROM$ ;
+
+
+: STOPPED? ( -- bool )
+   TAKE-LINE
+   STOPPED$ STR:LEN 0<> ;
+
+
+\ START fails cleanly while a descriptor is short, the listener's queue
+\ included, whose stopped listener logs the queue's errno with the throw.
 : SHORT-START-CASE ( -- )
+   STDERR-TO-PIPE
    LOWER-LIMIT
    s" the soft limit leaves no descriptor to start" T-LABEL FILL TTRUE
+   PIPE-W @ FD:STDERR FD>N DUP2 FD:STDERR FD>N T=
    false THREAD-SEEN !
    begin TRY-START dup 0 <> FILLED @ 0 > and while START-FAILED repeat
    s" START succeeds once descriptors are free" T-LABEL 0 T=
    s" the listener's queue was short once" T-LABEL THREAD-SEEN @ TTRUE
+   [: STOPPED? ;] TEST-WAIT:POLL
+   STDERR-BACK
+   s" a short listener queue's stop line names its errno" T-LABEL
+   STOPPED$ {: line:str :}
+   line s" error http: listener stopped, throw -3603 " STR:STARTS-WITH? TTRUE
+   line s" , " EMFILE-LINE$ STR:ENDS-WITH? TTRUE
    CLOSE-FILLERS
    SAVED-SOFT @ FD-LIMIT:SOFT! ;
 
@@ -274,9 +318,10 @@ variable BASELINE
 : QUIET? ( -- bool ) OPEN-COUNT BASELINE @ = ;
 
 
-\ A task short of descriptors for its queue closes its connection at once. A
-\ connection's task gives its socket and queue back after its client has the
-\ answer, so the case ends once the table is back to its count at the start.
+\ A task short of descriptors for its queue closes its connection at once and
+\ logs the queue's errno with the throw. A connection's task gives its socket
+\ and queue back after its client has the answer, so the case ends once the
+\ table is back to its count at the start.
 : QUEUE-SHORT-CASE ( -- )
    TASK:QUEUE drop                \ the client's waits need no descriptor
    OPEN-COUNT BASELINE !
@@ -288,7 +333,13 @@ variable BASELINE
    GET {: short:TCP4:connection :}
    s" a task that cannot make its queue closes its connection" T-LABEL
    short CLOSED-SOON? TTRUE
+   [: SETTLED? ;] TEST-WAIT:POLL
    STDERR-BACK
+   s" a short queue's error line names its errno" T-LABEL
+   UNSTAMPED$ {: line:str :}
+   line s"  error http: connection failed, throw -3603 "
+   STR:STARTS-WITH? TTRUE
+   line s" , " EMFILE-LINE$ STR:ENDS-WITH? TTRUE
    CLOSE-FILLERS
    SAVED-SOFT @ FD-LIMIT:SOFT!
    short TCP4:CLOSE DROP-STATUS
