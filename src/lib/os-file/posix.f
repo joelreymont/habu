@@ -654,9 +654,15 @@ public
 
 \ The changed pages of a MAP-WRITE range at the address, n bytes long, written
 \ to the file, a failed write-back reported: 0, or -1 with the cause in ERRNO
-\ (EINVAL for an address not on a page, ENOMEM for one not mapped). msync's
-\ MS_SYNC needs no descriptor; Windows flushes it.
-: MSYNC ( n ^u8 n -- n ) rot drop MS-SYNC MSYNC-CALL ;
+\ (EINVAL for an address not on a page, ENOMEM for one not mapped), then made
+\ durable. Linux's msync MS_SYNC does both and reads no descriptor. Apple's
+\ msync(2) MS_SYNC only writes the pages back to the file system and its
+\ fsync(2) says only fcntl F_FULLFSYNC asks the drive to flush, so macOS then
+\ FULL-SYNCs the descriptor, its failure answered as MSYNC's.
+: MSYNC ( n ^u8 n -- n ) {: fd at:^ len :}
+   at len MS-SYNC MSYNC-CALL {: rc:n :}
+   HB-TARGET-LINUX? rc 0<> or if rc exit then
+   fd FULL-SYNC ;
 
 \ The changed pages of a MAP-WRITE range at the address, n bytes long, written
 \ back to the file, a failed write-back reported, nothing made durable (MSYNC
