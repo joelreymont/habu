@@ -4882,24 +4882,15 @@ EXPORT CHECK:PLACE-FACTS
 \ The space, with ROUTED-BYTES below BASE: the band where hb's routed header stores mark their
 \ cells (habu2.f ROUTE-HEADER), the linker's own; no object, image or program holds it. The span
 \ replaces hb's own reservation from there up to hb's DP ceiling, cut to the mapping alignment so
-\ the page holding main's lowest task variable stays hb's.
+\ the page holding main's lowest task variable stays hb's. BASE is data-base + BUILD-OFF, or hb's DP
+\ rounded up to the mapping alignment plus ROUTED-BYTES where that is higher.
 : MAP ( -- )
-   DATA-N BUILD-OFF + {: base:n :}
+   DP-CELL HOST@ PROT-PAGE-MAX 1- + PROT-PAGE-MAX negate and ROUTED-BYTES +
+   DATA-N BUILD-OFF +  max {: base:n :}
    base ROUTED-BYTES - {: lo:n :}
    BOOT:DP-CEILING-CELL HOST@ PROT-PAGE-MAX negate and {: hi:n :}
-   DP-CELL HOST@ lo > if
-      s" E-DATA-SPACE" REJECTION:OPEN
-      s" hb's own data ends at hb's data +" REJECTION:EMIT-STR
-      DP-CELL HOST@ DATA-N - REJECTION:EMIT-U
-      s" , past +" REJECTION:EMIT-STR  lo DATA-N - REJECTION:EMIT-U
-      s" , where the linker's space starts" REJECTION:EMIT-STR
-      REJECTION:HELP
-      s" load less into hb before the build, or raise BUILD-OFF in src/habu/layout.f"
-      REJECTION:EMIT-STR
-      REJECTION:SAVE  E-DATA-SPACE REJECTION:PASS
-   then
    lo  hi lo -  RENEW 0= if hi lo - s" the linker's space" REJECTION:MAP-PASS then
-   data-base BYTE-VIEW BUILD-OFF + NULLABLE:SOME BASE !  hi base - SPACE-SIZE !
+   data-base BYTE-VIEW base DATA-N - + NULLABLE:SOME BASE !  hi base - SPACE-SIZE !
    SPACE-BASE ROUTED-BYTES -  hi lo -  OS-MEMORY:WATCH drop
    construct step mapped PROGRESS !
    LAY-ADDRESS-HEADER ;

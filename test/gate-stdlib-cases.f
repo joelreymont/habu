@@ -239,6 +239,12 @@ SUITE file-objects
    test/file-objects.f
 ;SUITE
 
+\ build-space-test.f builds and runs a program in an hb holding 2 GiB of its
+\ own data.
+SUITE build-space
+   test/build-space-test.f
+;SUITE
+
 \ warm-engine.f builds an engine warm after an edit and compares it with a
 \ cold build's, and sees a primitive entry whose cells differ from hb's
 \ rejected.
