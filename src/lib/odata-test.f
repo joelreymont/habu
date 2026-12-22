@@ -937,6 +937,109 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    SAID
    a ARENA:RELEASE ;
 
+\ BODY, a record of SET, written plain.
+: COPIED$ ( ^ODATA:metadata str str -- str )
+   {: m:^ set:str body:str :}
+   m set SET-TYPE {: t:^ :}
+   body JSON:PARSE WRITER OUT @ JSON:OPEN t ODATA:COPY-ENTITY JSON:WRITTEN$ ;
+
+\ COPY-ENTITY and EACH-EXPANDED on its navigation NAV reject BODY, a record
+\ of SET, as WANT says.
+: CUT-REJECTS ( ^ODATA:metadata str str str str -- )
+   {: m:^ set:str nav:str body:str want:str :}
+   [: m set body COPIED$ drop ;] ODATA:E-RESPONSE TTHROWSQ
+   want SAID
+   [: m set nav body EXPANDED$ drop ;] ODATA:E-RESPONSE TTHROWSQ
+   want SAID ;
+
+: CUT$ ( -- str )
+   s" : expected an expanded list the service sent whole, found `" ;
+: CUT-FIX$ ( -- str )
+   s" `; read the list by a request of its own, which PAGE pages" ;
+
+\ The rejection CUT-REJECTS wants, of the name at 1:COL.
+: CUT-SAID$ ( str str -- str )
+   {: col:str name:str :}
+   0 DESC-LEN !
+   s" 1:" ADD col ADD CUT$ ADD name ADD CUT-FIX$ ADD
+   DESC WANT DESC-LEN @ BYTE-COPY  WANT DESC-LEN @ >str ;
+
+: CUT-V2$ ( -- str )
+   s\" {\"Orders\":{\"results\":[{\"OrderID\":\"1\"},{\"OrderID\":\"2\"}],\"__next\":\"Customers('C1')/Orders?$skiptoken=2\"}}" ;
+: WHOLE-V4$ ( -- str )
+   s\" {\"Orders\":[{\"OrderID\":\"1\"},{\"OrderID\":\"2\"}]}" ;
+: CUT-V4$ ( -- str )
+   s\" {\"Orders\":[{\"OrderID\":\"1\"},{\"OrderID\":\"2\"}],\"Orders@odata.nextLink\":\"Customers('C1')/Orders?$skiptoken=2\"}" ;
+: CUT-V401$ ( -- str )
+   s\" {\"Orders\":[{\"OrderID\":\"1\"},{\"OrderID\":\"2\"}],\"Orders@nextLink\":\"Customers('C1')/Orders?$skiptoken=2\"}" ;
+: LINKED-V4$ ( -- str )
+   s\" {\"Orders\":[{\"OrderID\":\"1\"},{\"OrderID\":\"2\"}],\"Orders@odata.navigationLink\":\"Customers('C1')/Orders\"}" ;
+: TWO-PLAIN$ ( -- str )
+   s\" {\"Orders\":[{\"OrderID\":\"1\"},{\"OrderID\":\"2\"}]}" ;
+
+\ A list the service sent whole is read as before, another `@` annotation
+\ dropped; one it cut short, V2 `__next`, V4 `<list>@odata.nextLink` or
+\ 4.01 `<list>@nextLink`, is rejected by both words.
+: TEST-CUT-LIST ( -- )
+   ARENA:NEW {: a:^ :}
+   a V2$ MODEL {: v2:^ :}
+   a V4$ MODEL {: v4:^ :}
+   v2 s" Customers" s" Orders" TWO$ EXPANDED$ TWO-GIVEN$ T$=
+   v2 s" Customers" TWO$ COPIED$ TWO-PLAIN$ T$=
+   v4 s" Customers" s" Orders" WHOLE-V4$ EXPANDED$ TWO-GIVEN$ T$=
+   v4 s" Customers" WHOLE-V4$ COPIED$ TWO-PLAIN$ T$=
+   v4 s" Customers" s" Orders" LINKED-V4$ EXPANDED$ TWO-GIVEN$ T$=
+   v4 s" Customers" LINKED-V4$ COPIED$ TWO-PLAIN$ T$=
+   v2 s" Customers" s" Orders" CUT-V2$
+   s" 56" s\" \"__next\"" CUT-SAID$ CUT-REJECTS
+   v4 s" Customers" s" Orders" CUT-V4$
+   s" 45" s\" \"Orders@odata.nextLink\"" CUT-SAID$ CUT-REJECTS
+   v4 s" Customers" s" Orders" CUT-V401$
+   s" 45" s\" \"Orders@nextLink\"" CUT-SAID$ CUT-REJECTS
+   a ARENA:RELEASE ;
+
+: DEEP-V2$ ( -- str )
+   s\" {\"Orders\":{\"results\":[{\"OrderID\":\"1\",\"Buyer\":{\"PartyID\":\"C1\",\"Orders\":{\"results\":[{\"OrderID\":\"1\"}],\"__next\":\"n\"}}}]}}" ;
+: DEEP-V4$ ( -- str )
+   s\" {\"Orders\":[{\"OrderID\":\"1\",\"Lines\":[{\"LineNo\":1}],\"Lines@odata.nextLink\":\"n\"}]}" ;
+: DEEP-V401$ ( -- str )
+   s\" {\"Orders\":[{\"OrderID\":\"1\",\"Lines\":[{\"LineNo\":1}],\"Lines@nextLink\":\"n\"}]}" ;
+
+\ COPY-ENTITY rejects BODY, a record of Customers, as WANT says; so does
+\ EACH-EXPANDED reached by the body EACHED gives Orders' EACH-EXPANDED.
+: DEEP-REJECTS ( ^ODATA:metadata str [ ^ODATA:metadata JSON:value -- ] str -- )
+   {: m:^ body inner want:str :}
+   [: m s" Customers" body COPIED$ drop ;] ODATA:E-RESPONSE TTHROWSQ
+   want SAID
+   m s" Customers" SET-TYPE s" Orders" NAV-NAMED {: n:^ :}
+   [: body JSON:PARSE n [: m swap inner execute ;] ODATA:EACH-EXPANDED ;]
+   ODATA:E-RESPONSE TTHROWSQ
+   want SAID ;
+
+\ EACH-EXPANDED on an Order's Lines.
+: LINES ( ^ODATA:metadata JSON:value -- )
+   {: m:^ v :}
+   v m s" Orders" SET-TYPE s" Lines" NAV-NAMED [: drop ;] ODATA:EACH-EXPANDED ;
+
+\ EACH-EXPANDED on an Order's Buyer, then on that Customer's Orders.
+: BUYER-ORDERS ( ^ODATA:metadata JSON:value -- )
+   {: m:^ v :}
+   m s" Customers" SET-TYPE s" Orders" NAV-NAMED {: n:^ :}
+   v m s" Orders" SET-TYPE s" Buyer" NAV-NAMED
+   [: n [: drop ;] ODATA:EACH-EXPANDED ;] ODATA:EACH-EXPANDED ;
+
+\ A list cut short in a record a navigation holds is rejected as well.
+: TEST-DEEP-CUT ( -- )
+   ARENA:NEW {: a:^ :}
+   a V2$ MODEL {: v2:^ :}
+   a V4$ MODEL {: v4:^ :}
+   v2 DEEP-V2$ ['] BUYER-ORDERS s" 100" s\" \"__next\"" CUT-SAID$ DEEP-REJECTS
+   v4 DEEP-V4$ ['] LINES
+   s" 50" s\" \"Lines@odata.nextLink\"" CUT-SAID$ DEEP-REJECTS
+   v4 DEEP-V401$ ['] LINES
+   s" 50" s\" \"Lines@nextLink\"" CUT-SAID$ DEEP-REJECTS
+   a ARENA:RELEASE ;
+
 TYPED-VARIABLE KEY-OUT ^VEC:vector<u8>
 PTR-VARIABLE VALUE-AT
 variable VALUE-LEN
@@ -2602,6 +2705,8 @@ variable PARTS
    TEST-EXPANDED-CALLS
    TEST-EXPANDED
    TEST-EXPANDED-RECORD
+   TEST-CUT-LIST
+   TEST-DEEP-CUT
    TEST-ENTITY-REJECTION
    TEST-DEEP-RECORD
    TEST-KEYS

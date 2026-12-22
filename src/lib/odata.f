@@ -110,7 +110,10 @@
 \ written by its navigation's target type, and a complex value, or each of a
 \ collection of them, by its complex type; a complex member holding anything
 \ else but null is rejected. Members the type does not declare are copied as
-\ they stand. A record that is no object is rejected. V2 and V4 bodies of the
+\ they stand. A record that is no object is rejected. A list the service cut
+\ short is rejected, here and by EACH-EXPANDED for its navigation: a V2
+\ results object holding `__next`, or a V4 record holding
+\ `<list>@odata.nextLink` or 4.01 `<list>@nextLink`. V2 and V4 bodies of the
 \ same records give the same members; a value both versions write in one JSON
 \ form gives the same bytes.
 \ COPY-KEY writes one record's key object, each key property of its type

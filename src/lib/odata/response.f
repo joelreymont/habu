@@ -420,6 +420,32 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    name STR:LEN 0 ?do name STR:DATA i + c@ [char] @ = if unloop true exit then loop
    false ;
 
+\ NAME before its ending TAIL, and whether it ends so.
+: BEFORE-TAIL ( str str -- str bool )
+   {: name:str tail:str :}
+   name tail STR:ENDS-WITH? 0= if name false exit then
+   name 0 name STR:LEN tail STR:LEN - STR:SLICE true ;
+
+\ The list whose next link the V4 member NAME holds, `<list>@odata.nextLink`
+\ or 4.01 `<list>@nextLink`, and whether it holds one.
+: LINK-LIST ( str -- str bool )
+   {: name:str :}
+   name s" @odata.nextLink" BEFORE-TAIL if true exit then drop
+   name s" @nextLink" BEFORE-TAIL ;
+
+\ A V4 record's member holding a list's next link.
+: CUT? ( ^entity-type str -- bool )
+   {: t:^ name:str :}
+   t TYPE-V2? if false exit then
+   name LINK-LIST nip ;
+
+\ Rejects, at its name V, a member holding a next link: the service cut its
+\ list short.
+: CUT-REJECT ( JSON:value -- )
+   s" an expanded list the service sent whole"
+   s" read the list by a request of its own, which PAGE pages"
+   RESPONSE-REJECT ;
+
 \ A declared V2 Edm.DateTime or Edm.DateTimeOffset.
 : DATED? ( ^entity-type ^property -- bool )
    {: t:^ p:^ :}
@@ -897,11 +923,13 @@ private
    p COMPLEX? if f SLOT-COMPLEX PROPERTY-KEYED exit then
    name f NAVIGATION-MEMBER ;
 
-\ A member of a record of the frame's type, by its decoded name.
-: MEMBER ( ^JSON:writer str ^frame -- ^JSON:writer )
-   {: name:str f:^ :}
+\ A member of a record of the frame's type, by its decoded name and its name
+\ as written.
+: MEMBER ( ^JSON:writer str JSON:value ^frame -- ^JSON:writer )
+   {: name:str v f:^ :}
    f RECORD-TYPE {: t:^ :}
    SLOT-DROPPED f FRAME-SLOT !
+   t name CUT? if v CUT-REJECT then
    t name DROPPED? if exit then
    t name FIND-PROPERTY MATCH nullable
       none OF name f NAVIGATION-MEMBER ENDOF
@@ -911,9 +939,11 @@ private
 \ A member of a copied object, copied as it is.
 : OBJECT-MEMBER ( ^JSON:writer str ^frame -- ^JSON:writer ) SLOT-PLAIN KEYED ;
 
-\ A V2 results object's member: `results` is read, others dropped.
+\ A V2 results object's member: `results` is read, `__next` rejected, others
+\ dropped.
 : RESULTS-NAME ( JSON:value ^frame -- )
    {: v f:^ :}
+   v s" __next" JSON:STRING= if v CUT-REJECT then
    v s" results" JSON:STRING= 0= if SLOT-DROPPED f FRAME-SLOT ! exit then
    SLOT-RESULTS f FRAME-SLOT !
    true f FRAME-DONE ! ;
@@ -935,13 +965,13 @@ private
    v s" __deferred" JSON:STRING= if NEST-SKIP f FRAME-NEST ! exit then
    c OPEN-EXPANDED
    f FRAME-NAVIGATION @ TO-MANY? if v f RESULTS-NAME exit then
-   v [: f MEMBER ;] JSON:WITH-STRING ;
+   v [: v f MEMBER ;] JSON:WITH-STRING ;
 
 : NAMED ( ^JSON:writer JSON:value ^copy -- ^JSON:writer )
    {: v c:^ :}
    c TOP {: f:^ :}
    f FRAME-NEST @ MATCH nest
-      entity OF v [: f MEMBER ;] JSON:WITH-STRING ENDOF
+      entity OF v [: v f MEMBER ;] JSON:WITH-STRING ENDOF
       object OF v [: f OBJECT-MEMBER ;] JSON:WITH-STRING ENDOF
       results OF v f RESULTS-NAME ENDOF
       expanded OF v c EXPANDED-NAME ENDOF
@@ -1018,9 +1048,24 @@ private
    {: v body :}
    v [: body ONE-RECORD ;] JSON:EACH ;
 
+\ FOUND when some, else the member M when SOUGHT, else none.
+: FIRST ( option<JSON:value> JSON:value bool -- option<JSON:value> )
+   {: found m sought:bool :}
+   found MATCH option
+      some OF OPTION:SOME ENDOF
+      none OF sought if m OPTION:SOME else OPTION:NONE then ENDOF
+   ;MATCH ;
+
+\ The first member `results` of a V2 results object so far; a member
+\ `__next` rejects the object.
+: RESULT-FOUND ( option<JSON:value> JSON:value JSON:value -- option<JSON:value> )
+   {: found name m :}
+   name s" __next" JSON:STRING= if name CUT-REJECT then
+   found m name s" results" JSON:STRING= FIRST ;
+
 : EACH-RESULT ( JSON:value [ JSON:value -- ] -- )
    {: v body :}
-   v s" results" JSON:FIND MATCH option
+   OPTION:NONE v [: RESULT-FOUND ;] JSON:EACH-MEMBER MATCH option
       none OF v NO-RESULTS ENDOF
       some OF
          {: r :}
@@ -1059,6 +1104,21 @@ private
    v n UNEXPANDED? if exit then
    n TO-MANY? if v n body EXPANDED-MANY exit then
    v n body EXPANDED-ONE ;
+
+\ Whether the decoded NAME holds the next link of the navigation's list.
+: LINK-OF? ( str ^navigation -- bool )
+   {: name:str n:^ :}
+   name LINK-LIST 0= if drop false exit then
+   n NAVIGATION-NAME$ STR:= ;
+
+\ The first member of the navigation so far; for V4, a member holding its
+\ next link rejects the record.
+: NAV-FOUND ( option<JSON:value> JSON:value JSON:value ^navigation -- option<JSON:value> )
+   {: found name m n:^ :}
+   n V2-NAV? 0= if
+      name [: n LINK-OF? ;] JSON:WITH-STRING if name CUT-REJECT then
+   then
+   found m name n NAVIGATION-NAME$ JSON:STRING= FIRST ;
 
 : KEY-UNEXPECTED ( JSON:value ^property -- )
    {: v p:^ :}
@@ -2258,7 +2318,7 @@ public
 : EACH-EXPANDED ( JSON:value ^navigation [ JSON:value -- ] -- )
    {: v n:^ body :}
    v JSON:OBJECT? 0= if v s" the record" s" an object" UNEXPECTED then
-   v n NAVIGATION-NAME$ JSON:FIND MATCH option
+   OPTION:NONE v [: n NAV-FOUND ;] JSON:EACH-MEMBER MATCH option
       none OF ENDOF
       some OF n body EXPANDED ENDOF
    ;MATCH ;
