@@ -830,6 +830,12 @@ $20 constant EPIPE
    S\" {\qtype\q:\qerror\q,\qsequence_number\q:2,\qcode\q:null,\qmessage\q:\qUnable to verify model access right now. Please retry.\q,\qparam\q:null}" ;
 : NO-CODE$ ( -- str )
    S\" {\qtype\q:\qerror\q,\qsequence_number\q:2,\qerror\q:{\qtype\q:\qserver_error\q,\qmessage\q:\qUnable to verify model access right now. Please retry.\q,\qparam\q:null}}" ;
+\ OpenAI's error event when the account's credits are spent, as it was sent.
+: SPENT$ ( -- str )
+   S\" {\qtype\q:\qerror\q,\qsequence_number\q:2,\qerror\q:{\qmessage\q:\qYou have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.\q,\qtype\q:\qinsufficient_quota\q,\qparam\q:null,\qcode\q:\qcredit_balance_exhausted\q}}" ;
+\ An error event that names a rate limit.
+: RATE-LIMITED$ ( -- str )
+   S\" {\qtype\q:\qerror\q,\qsequence_number\q:2,\qerror\q:{\qtype\q:\qtokens\q,\qcode\q:\qrate_limit_exceeded\q,\qmessage\q:\qRate limit reached.\q,\qparam\q:null}}" ;
 \ OpenAI's error event when its servers are overloaded.
 : OVERLOADED$ ( -- str )
    S\" {\qtype\q:\qerror\q,\qerror\q:{\qtype\q:\qservice_unavailable_error\q,\qcode\q:\qserver_is_overloaded\q,\qheaders\q:{\qx-retry-metadata\q:\qNO_MORE_RETRY\q,\qretry-after\q:\q6\q,\qretry-after-ms\q:\q6000\q},\qmessage\q:\qOur servers are currently overloaded. Please try again later.\q,\qparam\q:null},\qsequence_number\q:2}" ;
@@ -994,6 +1000,8 @@ $20 constant EPIPE
    t s" error-nested" STR:= if response NESTED-ERROR$ true BAD-STREAM exit then
    t s" error-null" STR:= if response NULL-CODE$ true BAD-STREAM exit then
    t s" error-no-code" STR:= if response NO-CODE$ true BAD-STREAM exit then
+   t s" error-quota" STR:= if response SPENT$ true BAD-STREAM exit then
+   t s" error-rate" STR:= if response RATE-LIMITED$ true BAD-STREAM exit then
    t s" error-overloaded" STR:= if response OVERLOADED$ true BAD-STREAM exit then
    t s" error-number-wait" STR:= if response NUMBER-WAIT$ true BAD-STREAM exit then
    t s" flex-out" STR:= if response FLEX-OUT$ true BAD-STREAM exit then
@@ -1089,6 +1097,11 @@ $20 constant EPIPE
    t s" http-quota" STR:= if
       response 429 HTTP:STATUS!
       response [: S\" {\qerror\q:{\qmessage\q:\qquota spent\q,\qcode\q:\qinsufficient_quota\q}}" JSON:WRITE-RAW ;] HTTP:JSON!
+      exit
+   then
+   t s" http-credit" STR:= if
+      response 429 HTTP:STATUS!
+      response [: SPENT$ JSON:WRITE-RAW ;] HTTP:JSON!
       exit
    then
    t s" http-busy" STR:= if
@@ -1500,6 +1513,7 @@ EXPORT BAD-TYPE$
 EXPORT FLAT-ERROR$
 EXPORT NESTED-ERROR$
 EXPORT NULL-CODE$
+EXPORT SPENT$
 EXPORT FLEX-OUT$
 EXPORT NO-ID$
 EXPORT WIDE-DIMS
@@ -2052,6 +2066,7 @@ variable NOTE-U
    s" response.failed" STREAMED-LOGGED
    s" http-quota" MODEL:E-QUOTA FAILS
    s" error" s" MODEL:E-QUOTA status 429 code insufficient_quota: quota spent" CHAT-LOGGED
+   s" http-credit" MODEL:E-QUOTA FAILS
    s" failed-size" MODEL:E-CAPACITY FAILS
    s" failed-other" MODEL:E-HTTP FAILS
    M MODEL:ERROR$ s" bad prompt" STR:= ASSERT
@@ -2076,6 +2091,13 @@ variable NOTE-U
    PLACE+ SB-LOGGED
    s" error-no-code" MODEL:E-UNAVAILABLE FAILS
    s" failed-null" MODEL:E-UNAVAILABLE FAILS
+   s" error-quota" MODEL:E-QUOTA FAILS
+   s" error" CHAT-ID-LINE
+   s" MODEL:E-QUOTA status 200 code credit_balance_exhausted: You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/." SB-APPEND
+   MODEL-PEER:SPENT$ BODY+ s"  in # ms" SB-APPEND
+   s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
+   PLACE+ SB-LOGGED
+   s" error-rate" MODEL:E-UNAVAILABLE FAILS
    s" error-overloaded" MODEL:E-UNAVAILABLE FAILS
    s" big" PREP M MODEL:CHAT MODEL-PEER:BIG$ STR:= ASSERT
    s" http-bad" MODEL:E-HTTP FAILS

@@ -197,7 +197,7 @@ public
    ERROR:CODE E-TIER
 -9713 s" the request was sent whole and its reply did not end within the send's time limit: the provider may still finish and bill the response, and the call is not sent again"
    ERROR:CODE E-TIMEOUT
--9714 s" the provider's quota for the key is spent (status 429, error code insufficient_quota): a person must settle it before the call is sent again"
+-9714 s" the provider's quota for the key is spent: its error, in a rejected reply or a response, has the type insufficient_quota or a code for an inactive account, no credits or a spend or usage limit reached; a person must settle it before the call is sent again"
    ERROR:CODE E-QUOTA
 \ OpenAI's limits: https://platform.openai.com/docs/api-reference/embeddings
 \ MODEL counts no embed input's tokens and checks INPUT-MAX only on an OpenAI
@@ -3306,6 +3306,27 @@ TASK:+USER CHARGES nullable<charge>
    v s" rate_limit_exceeded" JSON:STRING=
    v s" slow_down" JSON:STRING= or ;
 
+\ OpenAI's error codes that a payment or a raised limit clears:
+\ https://developers.openai.com/api/docs/guides/rate-limits (429 errors).
+: QUOTA-CODE? ( JSON:value -- bool )
+   {: v :}
+   v s" insufficient_quota" JSON:STRING=
+   v s" billing_not_active" JSON:STRING= or
+   v s" credit_balance_exhausted" JSON:STRING= or
+   v s" api_key_spend_limit_exceeded" JSON:STRING= or
+   v s" project_spend_limit_exceeded" JSON:STRING= or
+   v s" organization_spend_limit_exceeded" JSON:STRING= or
+   v s" organization_usage_limit_exceeded" JSON:STRING= or ;
+
+\ Whether the error member says the key's quota is spent, by its code or by
+\ the type insufficient_quota, which such an error can have whatever its code:
+\ https://developers.openai.com/api/docs/guides/error-codes
+: QUOTA-ERROR? ( JSON:value -- bool )
+   {: v :}
+   v JSON:OBJECT? 0= if false exit then
+   v s" type" JSON:FIND [: s" insufficient_quota" JSON:STRING= ;] FOUND?
+   v s" code" JSON:FIND [: QUOTA-CODE? ;] FOUND? or ;
+
 \ The whole seconds the text gives, 0 for any other text.
 : SECONDS ( str -- n )
    STR:PARSE-POS MATCH option
@@ -3373,6 +3394,11 @@ TASK:+USER CHARGES nullable<charge>
    v JSON:OBJECT? 0= if false exit then
    v s" error" JSON:FIND [: SIZE-ERROR? ;] FOUND? ;
 
+: QUOTA-BODY? ( JSON:value -- bool )
+   {: v :}
+   v JSON:OBJECT? 0= if false exit then
+   v s" error" JSON:FIND [: QUOTA-ERROR? ;] FOUND? ;
+
 \ Whether a failed reply rejects the request for its size: HTTP 413, or a 400
 \ whose body names the rejection.
 : SIZE-REJECTION? ( option<JSON:value> ^call -- bool )
@@ -3390,8 +3416,8 @@ TASK:+USER CHARGES nullable<charge>
    c ;
 
 
-\ The fault a rejected reply's status names when its body names no rejection for
-\ size.
+\ The fault a rejected reply's status names when its body names neither a
+\ rejection for size nor a spent quota.
 : STATUS-FAULT ( CURL:http-status -- n )
    {: status:CURL:http-status :}
    status CURL:UNAVAILABLE? if E-UNAVAILABLE exit then
@@ -3420,18 +3446,14 @@ TASK:+USER CHARGES nullable<charge>
    s" pass GENERATION-MODEL! or PURPOSE-MODEL! a model the provider serves: it answered status 404"
    CONFIG-REJECT ;
 
-\ Whether the failed reply's error code says the key's quota is spent.
-: QUOTA-SPENT? ( ^call -- bool )
-   ERROR-CODE-BYTES VEC:BYTES s" insufficient_quota" STR:= ;
-
-\ Throws the fault of a rejected reply's status, E-QUOTA for an unavailable
-\ one whose error code says the quota is spent; a key the provider rejected
-\ keeps that it did, and a send answered 429 that it was throttled.
-: STATUS-THROW ( CURL:http-status ^call -- )
-   {: status:CURL:http-status c :}
+\ Throws the fault of a rejected reply's status, E-QUOTA when its body says
+\ the quota is spent; a key the provider rejected keeps that it did, and a
+\ send answered 429 that it was throttled.
+: STATUS-THROW ( CURL:http-status option<JSON:value> ^call -- )
+   {: status:CURL:http-status body c :}
    status CURL:HTTP-STATUS>N 429 = if c THROTTLED! then
+   body [: QUOTA-BODY? ;] FOUND? if E-QUOTA throw then
    status STATUS-FAULT {: fault:n :}
-   fault E-UNAVAILABLE = c QUOTA-SPENT? and if E-QUOTA throw then
    fault E-KEY = c KEYED? and if
       construct key-fault rejected c KEY-FAULT!
    then
@@ -3480,7 +3502,7 @@ TASK:+USER CHARGES nullable<charge>
       c FAILED-BODY {: body :}
       body c KEEP-ERROR
       body c SIZE-REJECTION? if E-CAPACITY throw then
-      status c STATUS-THROW
+      status body c STATUS-THROW
    then
    c ;
 
@@ -3608,11 +3630,13 @@ TASK:+USER CHARGES nullable<charge>
    c CONTENT-BUF BUF:LEN@ BUF:BLEN>N c MODEL-CALL:INCOMPLETE-U !
    E-INCOMPLETE throw ;
 
-\ The fault a failed reply's error object names by its code; an error that
-\ names no code, absent or null, is the provider's own failure, unavailable,
-\ since a failure the request causes names its code.
-: CODE-FAULT ( JSON:value -- n )
-   s" code" JSON:FIND MATCH option
+\ The fault a failed reply's error object names: a spent quota, else by its
+\ code; an error that names no code, absent or null, is the provider's own
+\ failure, unavailable, since a failure the request causes names its code.
+: ERROR-FAULT ( JSON:value -- n )
+   {: e :}
+   e QUOTA-ERROR? if E-QUOTA exit then
+   e s" code" JSON:FIND MATCH option
       none OF E-UNAVAILABLE exit ENDOF
       some OF ENDOF
    ;MATCH {: v :}
@@ -3633,7 +3657,7 @@ TASK:+USER CHARGES nullable<charge>
    e c ERROR-TEXT
    e c ERROR-CODE
    e c KEEP-BACKOFF
-   e CODE-FAULT ;
+   e ERROR-FAULT ;
 
 : READ-FAILURE ( JSON:value ^call -- )
    {: v c :}
