@@ -497,8 +497,8 @@ and so in cycles by up to 0.7%, more than many changes; one engine's
 instruction count does not move. Time each engine as at least four fresh
 copies (`cp` to new names, every engine's in one Habu tree's `bin/`: a copy
 outside a Habu tree finds no library sources, and the load is rejected
-`E-MISSING-SOURCE`; the tree's path enters the realpath cache's hash, about
-2.5K instructions of the Zen load, so engines compared share it),
+`E-MISSING-SOURCE`; the tree's path, its length included, enters every path
+the load hashes or compares, so engines compared share one tree),
 interleaved, check each run's exit status, and count a cycle difference only
 where it exceeds the spread between one engine's copies. On spark each run of
 a copy falls near one of two L1I TLB states, about 45K or 40M `l1i_tlb_refill`
