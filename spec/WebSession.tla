@@ -101,7 +101,7 @@
 (* make reuses the name; with Links TRUE, as for a link, up to Makes makes *)
 (* link records of it, one after another. A link's make, OAUTH-LINK's      *)
 (* callback, and its look, OAUTH-LINK:TOKEN, call FILED and HELD as KEPT   *)
-(* and ADMISSION do, and OAUTH-LINK:DROP is END's REVOKED, DROP-SERIAL     *)
+(* and ADMISSION do, and OAUTH-LINK:DROP is END's REVOKED, DROP-REJECTED   *)
 (* that or nothing. A record's serial is modelled by its make's count,     *)
 (* which its file keeps: the code links a file's record with a new serial  *)
 (* at START, but a restart loses every task and every serial a task        *)

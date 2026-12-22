@@ -31,7 +31,7 @@
 \ sessions in force; after HTTP:ROUTES-RESET a START adds the callback again.
 \ It drops every held session and rewrites the settings, so no task may be
 \ inside ADMIT?, ADMIT-PAGE?, or OAUTH-LINK:TOKEN, TOKEN-SERIAL, DROP or
-\ DROP-SERIAL during START: HTTP:STOP ends the connection tasks' renewals and
+\ DROP-REJECTED during START: HTTP:STOP ends the connection tasks' renewals and
 \ waits, and a host stops its other callers first.
 \ A sign-in's file that does not open under the key (another key, a changed
 \ byte, a moved name), or a file of either kind that does not parse, is
@@ -897,6 +897,24 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
 : SERIAL-REVOKED ( n kind SPAN:span<u8> -- )
    {: serial:n k:kind d :}
    [: serial k d [: SERIAL-HELD? ;] TABLED if k d REVOKING then ;] STORED ;
+
+\ Under TABLE-LOCK. It only looks: HELD would claim a stale record for a
+\ renewal.
+: TOKEN-HELD? ( str kind SPAN:span<u8> -- bool )
+   {: t:str k:kind d :}
+   k d LINK-OF @ MATCH nullable
+      none OF false ENDOF
+      some OF {: session:^ :}
+         session STALE? if false exit then
+         session SESSION-ACCESS MINE VEC:BYTES t CRYPTO:SAME?
+      ENDOF
+   ;MATCH ;
+
+\ No record is linked between the look and the drop, as in SERIAL-REVOKED; one
+\ renewed between them is dropped too: its token was rejected while fresh.
+: TOKEN-REVOKED ( str kind SPAN:span<u8> -- )
+   {: t:str k:kind d :}
+   [: t k d [: TOKEN-HELD? ;] TABLED if k d REVOKING then ;] STORED ;
 
 \ The scope asked for, raw.
 : SCOPE$ ( -- str ) SCOPE-ASKED MINE VEC:BYTES ;

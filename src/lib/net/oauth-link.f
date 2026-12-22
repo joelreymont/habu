@@ -71,12 +71,14 @@
 \ DROP ( str -- ) removes the key's link file, syncs the store and drops the
 \ link; it throws FS's code as WEB-SESSION:END does, and never runs during
 \ WEB-SESSION:START.
-\ DROP-SERIAL ( str n -- ), a key and the serial TOKEN-SERIAL answered, ends the
-\ key's link as DROP does while the link held has that serial, throws as DROP
-\ does, and never runs during WEB-SESSION:START; it does nothing when the key
-\ has no link or another one, so a caller whose token the outside server
-\ refused drops no link made since. A serial names a link only in the process
-\ that answered it: another process counts from 1 again.
+\ DROP-REJECTED ( str str -- ), a key and the access token the outside server
+\ rejected, ends the key's link as DROP does when the link holds exactly that
+\ token and the token is not stale, throws as DROP does, and never runs during
+\ WEB-SESSION:START. It does nothing for a key with no link, for another
+\ token, as after a renewal or a new link, or for the held one gone stale,
+\ which the next TOKEN renews. A throw leaves the link dropped and its file
+\ maybe standing, which DROP removes and this word asked again does not. It
+\ asks the server nothing and waits for no renewal.
 \ AUTHORIZE and the callback run on an HTTP connection's task.
 \ STORAGE CLASS. PROCESS-WIDE: the config's borrowed texts, written before
 \ HTTP serves. TASK-LOCAL: four vectors a task's first use makes and its end
@@ -145,7 +147,7 @@ EXPORT WEB-SESSION:GUARD-ADMITTED?
 EXPORT WEB-SESSION:GUARD-ABSENT?
 EXPORT WEB-SESSION:GUARD-SERIAL
 EXPORT WEB-SESSION:REVOKED
-EXPORT WEB-SESSION:SERIAL-REVOKED
+EXPORT WEB-SESSION:TOKEN-REVOKED
 EXPORT WEB-SESSION:AUTHORIZE-URL
 EXPORT WEB-SESSION:ATTEMPT-COOKIE
 EXPORT WEB-SESSION:CLEARED
@@ -444,9 +446,9 @@ public
 
 : TOKEN ( str ^VEC:vector<u8> -- link ) TOKEN-SERIAL nip ;
 
-: DROP-SERIAL ( str n -- )
-   {: key:str serial:n :}
-   serial LINK-KIND key HASHED SERIAL-REVOKED ;
+: DROP-REJECTED ( str str -- )
+   {: key:str t:str :}
+   t LINK-KIND key HASHED TOKEN-REVOKED ;
 
 \ Defined last: inside this package it names DROP in place of `drop`.
 : DROP ( str -- ) HASHED LINK-KIND swap REVOKED ;

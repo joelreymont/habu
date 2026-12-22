@@ -22,10 +22,11 @@
 \ unavailable to the asker and to a task waiting on it, the link kept and
 \ renewed once the server answers; DROP makes the key absent, serial 0, and
 \ removes its file, and the key linked again answers a new serial.
-\ DROP-SERIAL of a key with no link changes nothing, given the serial of a
-\ link since made again it keeps the new one, its token and file, and given
-\ the held link's serial it makes the key absent, after START too, and
-\ removes its file. At the
+\ DROP-REJECTED of a key with no link changes nothing; given the token of a
+\ link since made again or renewed, or a held token gone stale, its renewal
+\ in flight or not, it keeps the link and its file and asks the server
+\ nothing; given the held link's fresh token it makes the key absent, after
+\ START too, and removes its file. At the
 \ callback a missing attempt cookie, a wrong verifier, a changed sealed part
 \ and another session are 400 no_link, no session 401 signed_out, the server's
 \ error 403 link_rejected after one log line, a code the server never made 400
@@ -965,28 +966,84 @@ variable RENEWED-FROM-U
    SESSION-START  LINK-START
    PORT-KEPT @ SERVE-ON ;
 
-: DROPS-SERIAL ( -- )
-   s" DROP-SERIAL of a key with no link changes nothing" T-LABEL
+\ The key's link's current token kept in KEPT.
+: TOKEN-KEPT ( str -- )
+   TOKEN-OF LINKED T=
+   KEPT @ 0 VEC:RESIZE  GOT$ KEPT @ VEC:APPEND ;
+
+: KEPT$ ( -- str ) KEPT @ VEC:BYTES ;
+
+: DROPS-REJECTED ( -- )
+   s" DROP-REJECTED of a key with no link changes nothing" T-LABEL
    s" user:sam" s" sap-1" LINKED-AS 302 T=
-   s" user:sam" SERIAL-OF LINKED T=
-   SERIAL @ {: old:n :}
-   s" user:tom" old OAUTH-LINK:DROP-SERIAL
+   s" user:sam" TOKEN-KEPT
+   s" user:tom" KEPT$ OAUTH-LINK:DROP-REJECTED
    s" user:tom" TOKEN-OF ABSENT T=
    s" user:tom" LINK-FILE FS:FILE? TFALSE
    s" user:sam" TOKEN-OF LINKED T=
-   s" DROP-SERIAL of a replaced link's serial keeps the new link" T-LABEL
+   s" DROP-REJECTED of a replaced link's token keeps the new link" T-LABEL
    s" user:sam" s" sap-2" LINKED-AS 302 T=
-   s" user:sam" old OAUTH-LINK:DROP-SERIAL
-   s" user:sam" SERIAL-OF LINKED T=
+   s" user:sam" KEPT$ OAUTH-LINK:DROP-REJECTED
+   s" user:sam" TOKEN-OF LINKED T=
    GOT$ OID$ s" sap-2" T$=
    s" user:sam" LINK-FILE FS:FILE? TTRUE
-   s" DROP-SERIAL of the held link's serial removes it and its file" T-LABEL
-   s" user:sam" SERIAL @ OAUTH-LINK:DROP-SERIAL
+   s" DROP-REJECTED of the held token removes the link and its file" T-LABEL
+   s" user:sam" GOT$ OAUTH-LINK:DROP-REJECTED
    s" user:sam" TOKEN-OF ABSENT T=
    s" user:sam" LINK-FILE FS:FILE? TFALSE
-   s" a link dropped by its serial stays gone after START" T-LABEL
+   s" a link dropped by its token stays gone after START" T-LABEL
    RESTART
    s" user:sam" TOKEN-OF ABSENT T= ;
+
+\ The renewal answers a longer life, so its token differs from the first even
+\ within a second.
+: RENEWED-KEPT ( -- )
+   s" DROP-REJECTED of a renewed link's old token keeps the link" T-LABEL
+   s" user:vic" s" sap-1" LINKED-AS 302 T=
+   s" user:vic" TOKEN-KEPT
+   s" user:vic" 3600 OAUTH-LINK-TEST:AGED
+   7200 TEST-ISSUER:LIFE!
+   s" user:vic" TOKEN-OF LINKED T=
+   3600 TEST-ISSUER:LIFE!
+   GOT$ KEPT$ STR:= TFALSE
+   s" user:vic" KEPT$ OAUTH-LINK:DROP-REJECTED
+   s" user:vic" TOKEN-OF LINKED T=
+   s" user:vic" LINK-FILE FS:FILE? TTRUE ;
+
+\ The key's link's token stale from now, and unexpired for LEEWAY-S more.
+: STALED ( str -- ) 3600 LEEWAY-S - OAUTH-LINK-TEST:AGED ;
+
+: STALE-KEPT ( -- )
+   s" DROP-REJECTED of a stale held token keeps the link, asking nothing"
+   T-LABEL
+   s" user:wes" s" sap-1" LINKED-AS 302 T=
+   s" user:wes" TOKEN-KEPT
+   s" user:wes" STALED
+   TEST-ISSUER:REFRESHES BEFORE !
+   s" user:wes" KEPT$ OAUTH-LINK:DROP-REJECTED
+   TEST-ISSUER:REFRESHES BEFORE @ T=
+   s" user:wes" LINK-FILE FS:FILE? TTRUE
+   s" the next TOKEN renews the link" T-LABEL
+   s" user:wes" TOKEN-OF LINKED T=
+   TEST-ISSUER:REFRESHES BEFORE @ 1+ T= ;
+
+\ The renewal is held at the server while DROP-REJECTED runs.
+: RENEWING-KEPT ( -- )
+   s" DROP-REJECTED of a stale token under renewal keeps the link" T-LABEL
+   s" user:xen" s" sap-1" LINKED-AS 302 T=
+   s" user:xen" TOKEN-KEPT
+   s" user:xen" STALED
+   s" user:xen" ASK-KEY COPY ASK-KEY-U !
+   TEST-ISSUER:REFRESHES BEFORE !
+   TEST-ISSUER:HOLD-REFRESHES
+   ['] ASK ASKER TASK:ACTIVATE
+   [: TEST-ISSUER:REFRESHES BEFORE @ > ;] TEST-WAIT:POLL
+   s" user:xen" KEPT$ OAUTH-LINK:DROP-REJECTED
+   s" user:xen" LINK-FILE FS:FILE? TTRUE
+   TEST-ISSUER:RELEASE-REFRESHES
+   ASKER JOINED LINKED T=
+   s" user:xen" TOKEN-OF LINKED T=
+   TEST-ISSUER:REFRESHES BEFORE @ 1+ T= ;
 
 : RESTARTED ( -- )
    s" START again answers a link's token under a new serial" T-LABEL
@@ -1091,7 +1148,8 @@ variable RENEWED-FROM-U
    SESSION-ID SIGNED-IN  OTHER-ID SIGNED-IN
    AUTHORIZES LINKS UNPROVEN DECLINED UNREDEEMED MALFORMED UNREACHED RENEWS
    SHARED RELINKED RELOOKED UNAVAILED DROPS INTERACTED LOGGED
-   UNSAVED BEHIND-RENEWED DROPS-SERIAL RESTARTED ;
+   UNSAVED BEHIND-RENEWED
+   DROPS-REJECTED RENEWED-KEPT STALE-KEPT RENEWING-KEPT RESTARTED ;
 
 T-RESET
 SERVE-CASES
