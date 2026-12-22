@@ -251,6 +251,52 @@ variable TAT-SCRIPT-U
    GT-OUT$ s" FAIL: 300" STR:CONTAINS? TTRUE
    GT-RESET ;
 
+: TAT-RUNNER-LONG-FAIL ( -- )
+   TAT-LONG 1000 >str GT-FAIL+ ;
+
+\ The runner keeps a failure's 1000-byte name whole.
+: TAT-TEST-RUNNER-LONG-NAME ( -- )
+   TAT-LONG-FILL
+   [: TAT-RUNNER-LONG-FAIL ;] TAT-CAPTURE
+   GT-FAILURES 1 T=
+   0 GT-FAIL-NAME$ TAT-LONG 1000 >str T$=
+   GT-RESET ;
+
+defer TAT-NEST ( n -- )
+variable TAT-NEST-SEEN               \ levels whose capture held what it should
+
+\ Below level n, n-1 more captures nest; the innermost level prints deep and
+\ every other prints level, so each capture holds only its inner level's text.
+: TAT-NEST-IMPL ( n -- ) {: n:n :}
+   n 0= if s" deep" type exit then
+   [: n 1- TAT-NEST ;] GT-ROOT [: GT-OUT-ROOM ;] [: GT-ERR-ROOM ;] GT-CAPTURE-ACTION
+   {: outu:len erru:len rc:n :}
+   rc 0<> if rc throw then
+   0 GT-OUT-BYTES outu LEN>N >str
+   n 1 = if s" deep" else s" level" then
+   STR:= if 1 TAT-NEST-SEEN +! then
+   s" level" type ;
+
+: TAT-NEST-INSTALL ( -- ) [: TAT-NEST-IMPL ;] is TAT-NEST ;
+
+\ Eleven captures nest, ten inside TAT-CAPTURE's, and each holds its own text.
+: TAT-TEST-CAPTURE-NEST ( -- )
+   TAT-NEST-INSTALL
+   0 TAT-NEST-SEEN !
+   [: 10 TAT-NEST ;] TAT-CAPTURE
+   TAT-NEST-SEEN @ 10 T=
+   GT-OUT$ s" level" T$= ;
+
+\ A 200-byte name joins under the test root.
+: TAT-TEST-LONG-PATH ( -- )
+   TAT-LONG-FILL
+   TAT-LONG 200 >str {: name:str :}
+   s" habu-assert-path" GT-START
+   name TAT-SCRIPT-PATH GT-PATH {: u:n :}
+   GT-CLEANUP
+   u GT-ROOT STR:LEN 1+ 200 + T=
+   TAT-SCRIPT-PATH u >str name STR:ENDS-WITH? TTRUE ;
+
 T-RESET
 s" numeric mismatch" T-LABEL
 ' TAT-FAIL-EQ TAT-CAPTURE
@@ -317,6 +363,9 @@ TAT-TEST-LABEL-SPAN
 TAT-TEST-PROCESS-FAILURES
 TAT-TEST-LONG-LABEL
 TAT-TEST-RUNNER-FAILS
+TAT-TEST-RUNNER-LONG-NAME
+TAT-TEST-CAPTURE-NEST
+TAT-TEST-LONG-PATH
 
 : TAT-CASE-PASS ( -- )
    s" pass-case" T-LABEL

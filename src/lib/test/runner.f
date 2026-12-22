@@ -9,7 +9,8 @@
 \ caller's directory, each unlinked once open for appending and for reading, and
 \ reads them back whole through the caller's sinks. Files, not pipes: nothing
 \ drains a pipe while the action runs. A nested capture takes the next frame, so
-\ each reads its own bytes and both streams come back on every exit path.
+\ each reads its own bytes and both streams come back on every exit path; the
+\ frames grow with the nesting.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -24,11 +25,6 @@ require src/lib/test/record.f
 require src/lib/fmt.f
 require src/core/exit-status.f
 require src/lib/time.f
-
-128 constant GT-FAIL-NAME-CAP
-\ The longest name GT-PATH joins. GT-START keeps that much room below the root
-\ it makes, so whether a test's name joins never depends on how long TMPDIR is.
-64 constant GT-NAME-MAX
 
 create GT-ROOT-BUF PATH-CAP allot
 
@@ -95,7 +91,6 @@ variable GT-PROGRESS-START-NS
 
 : GT-PATH ( str ^u8 -- n ) {: name:str dst:^ :}
    GT-EXPECT-ROOT
-   name STR:LEN GT-NAME-MAX > if E-FS-CAPACITY throw then
    GT-ROOT name dst FS:JOIN-PATH ;
 
 : GT-FAIL-NAME! ( str -- ) {: name:str :}
@@ -108,7 +103,6 @@ variable GT-PROGRESS-START-NS
    end idx GT-FAIL-ENDS ! ;
 
 : GT-FAIL+ ( str -- ) {: name:str :}
-   name STR:LEN GT-FAIL-NAME-CAP > if E-TBL-FIELD throw then
    name GT-FAIL-NAME!
    GT-FAIL# @ 1+ GT-FAIL# !
    s" runner" GT-FAIL# @ name TREC-FAIL ;
@@ -153,16 +147,13 @@ variable GT-PROGRESS-START-NS
    GT-STORE-RUN ;
 
 2 constant GT-CAP-STREAMS                \ a frame's streams: stdout, then stderr
-\ Captures open at once: tests nest two, and one past the bound is rejected
-\ with E-TBL-BOUNDS before it takes a frame.
-8 constant GT-CAP-NEST-MAX
 \ The bytes one read of a capture file asks for.
 4096 constant GT-CAP-CHUNK
 
 \ Per frame and stream, the stream the entry saved and the entry's file reader,
 \ -1 until the entry holds one.
-GT-CAP-NEST-MAX GT-CAP-STREAMS * TYPED-BUFFER GT-CAP-SAVES n
-GT-CAP-NEST-MAX GT-CAP-STREAMS * TYPED-BUFFER GT-CAP-READERS n
+DYNAMIC-BUFFER GT-CAP-SAVES n
+DYNAMIC-BUFFER GT-CAP-READERS n
 variable GT-CAP-DEPTH                    \ frames in use
 create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
 
@@ -177,7 +168,9 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
    GT-CAP-ENTRY GT-CAP-READERS ;
 
 : GT-CAP-ENTER ( -- )
-   GT-CAP-DEPTH @ GT-CAP-NEST-MAX >= if E-TBL-BOUNDS throw then
+   GT-CAP-DEPTH @ 1+ GT-CAP-STREAMS * {: n:n :}
+   n GT-CAP-SAVES-RESERVE
+   n GT-CAP-READERS-RESERVE
    GT-CAP-DEPTH @ 1+ GT-CAP-DEPTH !
    -1 FD:STDOUT FD>N GT-CAP-SAVE !
    -1 FD:STDERR FD>N GT-CAP-SAVE !
@@ -338,29 +331,9 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
    GT-REPORT-FAILS
    s" test-runner: failures" EXIT-STATUS:FAILURE die ;
 
-\ The longest TMPDIR GT-START takes for a root prefix of n bytes: the root
-\ FS:MKTEMP-DIR makes under it, a slash and a GT-NAME-MAX name fit PATH-CAP.
-: GT-TMPDIR-MAX ( n -- n )
-   FS:TEMP-DIR-BASE-MAX 1- GT-NAME-MAX - ;
-
-\ Rejected here, before anything is made. Tests' deeper paths are not checked:
-\ the gate TMPDIR must also leave room for streaming-sha256's deep file.
-: GT-ROOM-CHECK ( n -- ) {: prefixu:n :}
-   FS:TEMP-DIR STR:LEN {: tmpu:n :}
-   prefixu GT-TMPDIR-MAX {: max:n :}
-   tmpu max <= if exit then
-   s" TMPDIR leaves the test root no room" GT-FAIL+
-   s" runner: TMPDIR is " type tmpu FMT:.INT
-   s"  bytes; at most " type max FMT:.INT
-   s"  leave the root and a " type GT-NAME-MAX FMT:.INT
-   s" -byte name within PATH-CAP " type PATH-CAP FMT:.INT
-   cr
-   GT-REPORT ;
-
 : GT-START ( str -- ) {: prefix:str :}
    GT-RESET
    FS:CLEANUP-RESET
    0 GT-ROOT-U !
-   prefix STR:LEN GT-ROOM-CHECK
    prefix FS:MKTEMP-DIR GT-COPY-ROOT!
    GT-ROOT FS:CLEANUP-TREE+ ;

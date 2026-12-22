@@ -1,8 +1,8 @@
 \ suite.f - package TEST: suite, group and test registration and the run loop.
 \ A project adapter installs the hooks (SETUP! through RUNNER!); fixture helper
 \ words belong in a private package, not global stemmed names.
-\ STORAGE CLASS. PROCESS-WIDE: the tests, group table, argument buffer and
-\ hooks are one per process; one task registers and runs a suite.
+\ STORAGE CLASS. PROCESS-WIDE: the tests, group table, name and argument
+\ buffers and hooks are one per process; one task registers and runs a suite.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -13,12 +13,11 @@ require src/lib/vector.f
 
 package TEST
 
-128 constant NAME-CAP
 0 constant GROUP-PARALLEL
 1 constant GROUP-SEQUENTIAL
 
 STRUCTURE item DERIVE addr
-   BUFFER name NAME-CAP
+   FIELD name-off n
    FIELD name-u n
    FIELD group n
    FIELD arg-off n
@@ -28,13 +27,15 @@ STRUCTURE item DERIVE addr
 ;STRUCTURE
 
 STRUCTURE group DERIVE addr
-   BUFFER name NAME-CAP
+   FIELD name-off n
    FIELD name-u n
    FIELD mode n
 ;STRUCTURE
 
 TYPED-VARIABLE ITEMS ^VEC:vector<item> SCRATCH-ONLY
 TYPED-VARIABLE GROUPS ^VEC:vector<group> SCRATCH-ONLY
+\ The tests' and groups' names back to back; a record holds its name's offset.
+TYPED-VARIABLE NAMES ^VEC:vector<u8> SCRATCH-ONLY
 \ Each argument is its length in a cell, then its bytes; an item holds the
 \ offset of its first.
 TYPED-VARIABLE ARGS ^VEC:vector<u8> SCRATCH-ONLY
@@ -67,10 +68,7 @@ defer RUNNER ( str -- )
 : RUN-MISSING ( str -- )
    drop E-FS-OPEN throw ;
 
-: CAP-CHECK ( n n -- ) {: u:n cap:n :}
-   u cap > if E-STR-CAPACITY throw then ;
-
-\ A build leaves ITEMS, GROUPS and ARGS out, so the first use in a built
+\ A build leaves ITEMS, GROUPS, NAMES and ARGS out, so the first use in a built
 \ program makes each vector.
 : ITEM-VEC ( -- ^VEC:vector<item> )
    ITEMS @ NULL-PTR = if
@@ -83,6 +81,12 @@ defer RUNNER ( str -- )
       HEAP:ALLOCATOR 0 [type] group VEC:NEW GROUPS !
    then
    GROUPS @ ;
+
+: NAME-VEC ( -- ^VEC:vector<u8> )
+   NAMES @ NULL-PTR = if
+      HEAP:ALLOCATOR VEC:NEW-BYTES NAMES !
+   then
+   NAMES @ ;
 
 : ARG-VEC ( -- ^VEC:vector<u8> )
    ARGS @ NULL-PTR = if
@@ -99,28 +103,29 @@ defer RUNNER ( str -- )
 : GROUP-REC ( n -- ^group )
    GROUP-VEC swap VEC:AT ;
 
-: ITEM-NAME-BUF ( n -- ^u8 )
-   ITEM-REC ITEM-NAME SPAN:$ STR:DATA ;
+: NAME-AT ( n -- ^u8 )
+   NAME-VEC swap VEC:AT ;
 
-: GROUP-NAME-BUF ( n -- ^u8 )
-   GROUP-REC GROUP-NAME SPAN:$ STR:DATA ;
+\ Appends s to NAMES and answers its offset.
+: NAME-WRITE ( str -- n ) {: s:str :}
+   NAME-VEC VEC:COUNT
+   s NAME-VEC VEC:APPEND ;
 
 : ITEM-NAME! ( str n -- ) {: s:str id:n :}
-   s STR:LEN NAME-CAP CAP-CHECK
-   s STR:DATA id ITEM-NAME-BUF s STR:LEN BYTE-COPY
+   s NAME-WRITE id ITEM-REC ITEM-NAME-OFF !
    s STR:LEN id ITEM-REC ITEM-NAME-U ! ;
 
 : GROUP-NAME! ( str n -- ) {: s:str id:n :}
-   s STR:LEN NAME-CAP CAP-CHECK
-   s STR:DATA id GROUP-NAME-BUF s STR:LEN BYTE-COPY
+   s NAME-WRITE id GROUP-REC GROUP-NAME-OFF !
    s STR:LEN id GROUP-REC GROUP-NAME-U ! ;
 
+\ Registering another name may move its bytes.
 : ITEM-NAME$ ( n -- str ) {: id:n :}
-   id ITEM-NAME-BUF
+   id ITEM-REC ITEM-NAME-OFF @ NAME-AT
    id ITEM-REC ITEM-NAME-U @ >str ;
 
 : GROUP-NAME$ ( n -- str ) {: id:n :}
-   id GROUP-NAME-BUF
+   id GROUP-REC GROUP-NAME-OFF @ NAME-AT
    id GROUP-REC GROUP-NAME-U @ >str ;
 
 : ITEM-GROUP@ ( n -- n )
@@ -400,6 +405,7 @@ EXPORT ITEM-NAME$
    0 ITEM-RAN !
    0 CHOSEN? !
    GROUP-VEC 0 VEC:RESIZE
+   NAME-VEC 0 VEC:RESIZE
    ARG-VEC 0 VEC:RESIZE
    DEFAULT-GROUP ;
 

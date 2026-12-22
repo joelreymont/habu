@@ -2302,8 +2302,8 @@ group with no copy, one step (`Fused`). The child forks, may call setsid and
 leave the group, and ends; the grandchild may call setsid and leave the
 group, and ends. The parent reaps an exited child while it lives, may stop
 the reaper at any step, as the gate pool does after its end pipe closes or a
-step throws while the child may run (`ended test/gate-pool.f:532`,
-`GT-POOL-REAPER-END test/gate-pool.f:593-611`), and may die at any step;
+step throws while the child may run (`ended test/gate-pool.f:539`,
+`GT-POOL-REAPER-END test/gate-pool.f:600-618`), and may die at any step;
 init, or the subreaper the child is handed to, reaps an exited child of a
 dead parent.
 The walk kills the child when it is in the group, and the grandchild when it

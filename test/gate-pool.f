@@ -140,7 +140,7 @@ create GT-POOL-RED-DIR-BUF PATH-CAP allot
 \ A red child's report, copied from the child as it retires, so a complete
 \ run reports every red with its outcome and capture paths.
 STRUCTURE gt-pool-red DERIVE addr
-   BUFFER label GT-FAIL-NAME-CAP
+   FIELD label-at n        \ the label's offset in GT-POOL-RED-LABELS
    FIELD label-u n
    FIELD exited bool
    FIELD code n
@@ -155,6 +155,8 @@ STRUCTURE gt-pool-red DERIVE addr
 ;STRUCTURE
 
 TYPED-VARIABLE GT-POOL-REDS ^VEC:vector<gt-pool-red> SCRATCH-ONLY
+\ The red records' labels, back to back.
+TYPED-VARIABLE GT-POOL-RED-LABELS ^VEC:vector<u8> SCRATCH-ONLY
 
 \ The children one CPU reading covers, by index, with their root pids and their
 \ trees' CPU ns at the same positions.
@@ -186,6 +188,12 @@ variable GT-POOL-END-WR
    then
    GT-POOL-REDS @ ;
 
+: GT-POOL-RED-LABELS-VEC ( -- ^VEC:vector<u8> )
+   GT-POOL-RED-LABELS @ NULL-PTR = if
+      HEAP:ALLOCATOR VEC:NEW-BYTES GT-POOL-RED-LABELS !
+   then
+   GT-POOL-RED-LABELS @ ;
+
 ENUM phase DERIVE eq DERIVE tag DERIVE name starting live ended retired killed ;ENUM
 
 \ A started child, made at its start and released when it is reported; a killed
@@ -212,6 +220,7 @@ STRUCTURE child DERIVE addr
    FIELD errno n           \ that rejection's errno, 0 where the host gives none
    FIELD sock-made bool    \ the socket directory is this child's, and there
    FIELD task ^n           \ NULL-PTR until it runs and once joined
+   FIELD label-at n        \ the label's offset in text, after the staged strings
    FIELD label-u n
    FIELD out-path-u n
    FIELD err-path-u n
@@ -223,10 +232,9 @@ STRUCTURE child DERIVE addr
 ;STRUCTURE
 HEAP GT-POOL-CHILDREN child
 
-\ A child's bytes, too many for a record: its label, four paths, its task's scan
-\ buffer, then its staged strings (GT-POOL-STAGE).
-0 constant GT-POOL-LABEL-AT
-GT-POOL-LABEL-AT GT-FAIL-NAME-CAP + constant GT-POOL-OUT-PATH-AT
+\ A child's bytes, too many for a record: four paths, its task's scan buffer,
+\ its staged strings (GT-POOL-STAGE), then its label (CHILD:LABEL-AT).
+0 constant GT-POOL-OUT-PATH-AT
 GT-POOL-OUT-PATH-AT PATH-CAP + constant GT-POOL-ERR-PATH-AT
 GT-POOL-ERR-PATH-AT PATH-CAP + constant GT-POOL-TMP-PATH-AT
 GT-POOL-TMP-PATH-AT PATH-CAP + constant GT-POOL-SOCK-PATH-AT
@@ -302,11 +310,10 @@ TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^child>
    c CHILD:TEXT @ at SPAN:AT ;
 
 : GT-POOL-LABEL$ ( ^child -- str ) {: c:^ :}
-   c GT-POOL-LABEL-AT GT-POOL-BYTES c CHILD:LABEL-U @ >str ;
+   c c CHILD:LABEL-AT @ GT-POOL-BYTES c CHILD:LABEL-U @ >str ;
 
 : GT-POOL-LABEL! ( str ^child -- ) {: s:str c:^ :}
-   s STR:LEN GT-FAIL-NAME-CAP > if E-TBL-FIELD throw then
-   s STR:DATA c GT-POOL-LABEL-AT GT-POOL-BYTES s STR:LEN BYTE-COPY
+   s STR:DATA c c CHILD:LABEL-AT @ GT-POOL-BYTES s STR:LEN BYTE-COPY
    s STR:LEN c CHILD:LABEL-U ! ;
 
 : GT-POOL-STREAM-SUFFIX$ ( n -- str ) {: stream:n :}
@@ -792,10 +799,15 @@ TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^child>
 : GT-POOL-RED-ERR$ ( n -- str )
    1 GT-POOL-RED-STREAM$ ;
 
-\ The label's length is checked where the child takes it (GT-POOL-LABEL!).
 : GT-POOL-RED-LABEL! ( str ^gt-pool-red -- ) {: s:str r:^ :}
-   s STR:DATA r GT--POOL--RED:LABEL SPAN:$ STR:DATA s STR:LEN BYTE-COPY
+   GT-POOL-RED-LABELS-VEC {: v:^ :}
+   v VEC:COUNT r GT--POOL--RED:LABEL-AT !
+   s v VEC:APPEND
    s STR:LEN r GT--POOL--RED:LABEL-U ! ;
+
+: GT-POOL-RED-LABEL$ ( ^gt-pool-red -- str ) {: r:^ :}
+   GT-POOL-RED-LABELS-VEC VEC:BYTES
+   r GT--POOL--RED:LABEL-AT @ r GT--POOL--RED:LABEL-U @ STR:SLICE ;
 
 : GT-POOL-RED+ ( ^child -- ) {: c:^ :}
    GT-POOL-REDS-VEC VEC:PUSH {: r:^ :}
@@ -833,7 +845,7 @@ TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^child>
 : GT-POOL-RED-LINE ( n -- ) {: i:n :}
    i GT-POOL-RED-REC {: r:^ :}
    s" RED: " type
-   r GT--POOL--RED:LABEL SPAN:$ STR:DATA r GT--POOL--RED:LABEL-U @ >str type
+   r GT-POOL-RED-LABEL$ type
    r GT-POOL-RED-OUTCOME
    r GT--POOL--RED:RECORDED @ if s"  record=" type TREC-TAG$ type then
    s" reaper" r GT--POOL--RED:REAPER-CODE @ GT-POOL-RED-CODE.
@@ -1270,7 +1282,9 @@ false GT-POOL-CATCHING !
    path PROC-ARGV-CHECK-PATH
    GT-POOL-ENV-TMPDIR-OWN? {: own:bool :}
    path own GT-POOL-STAGE {: envn:n :}
-   GT-POOL-STAGED-AT GT-POOL-STAGED @ VEC:COUNT + GT-POOL-CHILD-ALLOC {: c:^ :}
+   GT-POOL-STAGED-AT GT-POOL-STAGED @ VEC:COUNT + {: at:n :}
+   at label STR:LEN + GT-POOL-CHILD-ALLOC {: c:^ :}
+   at c CHILD:LABEL-AT !
    PROC-ARGV-N @ COUNT>N c CHILD:ARGV-N !
    envn c CHILD:ENV-N !
    [: label own c GT-POOL-CHILD-FILL ;] catch {: code:n :}

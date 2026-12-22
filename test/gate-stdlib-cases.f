@@ -1039,6 +1039,7 @@ SUITE test-stdlib
    src/lib/test/mapped-test.f
    src/lib/test/stderr-test.f
    src/lib/test/subject-test.f
+   src/lib/test/suite-test.f
 ;SUITE
 
 SUITE date-helpers
@@ -1859,6 +1860,10 @@ SUITE check-signal
 \ does not.
 SUITE capture-tree
    test/capture-tree-test.f
+;SUITE
+
+SUITE gate-pool
+   test/gate-pool-test.f
 ;SUITE
 
 SUITE require-cap
