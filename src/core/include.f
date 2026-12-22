@@ -366,7 +366,18 @@ variable OWNER-U
 SRCLOC:REC-TOP constant REC-TOP
 SRCLOC:REC-ROOT constant REC-ROOT
 SRCLOC:REC-ROOTLEN constant REC-ROOTLEN
-3 cells constant REC-BYTES
+\ The stack PUSHPATH fills follows the current root in the record, so a build's
+\ copy of the words that push, pop and scope it uses hb's stack, as it uses hb's
+\ root, and no piece's end clears it: each saved path's mapped copy and length,
+\ 0 for the top-level root, in two columns of SLOT-CAP cells that double
+\ together when full, then how many are saved and SLOT-N when the open scope
+\ began, 0 at the top level. A saved program starts with none.
+3 cells constant REC-SLOT-A
+4 cells constant REC-SLOT-U
+5 cells constant REC-SLOT-CAP
+6 cells constant REC-SLOT-N
+7 cells constant REC-SLOT-BASE
+8 cells constant REC-BYTES
 create LOADER-REC REC-BYTES SCRATCH-ALLOT
 EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
 SRCLOC:SOURCE-CELL RESERVED-PTR-U8-CELL LOADER-CELL
@@ -376,18 +387,17 @@ CAST: REC-CELLS ( ^u8 -- ^^u8 )
 : TOP ( -- ^^u8 ) LOADER REC-CELLS REC-TOP CELL / ptr-field ;
 : CURRENT-A ( -- ^^u8 ) LOADER REC-CELLS REC-ROOT CELL / ptr-field ;
 : CURRENT-U ( -- ^n ) LOADER REC-ROOTLEN + CELL-VIEW ;
+CAST: REC-SLOTS ( ^u8 -- ^^^u8 )
+CAST: REC-LENS ( ^u8 -- ^^n )
+: SLOT-A ( -- ^^^u8 ) LOADER REC-SLOT-A + REC-SLOTS ;
+: SLOT-U ( -- ^^n ) LOADER REC-SLOT-U + REC-LENS ;
+: SLOT-CAP ( -- ^n ) LOADER REC-SLOT-CAP + CELL-VIEW ;
+: SLOT-N ( -- ^n ) LOADER REC-SLOT-N + CELL-VIEW ;
+: SLOT-BASE ( -- ^n ) LOADER REC-SLOT-BASE + CELL-VIEW ;
 create ENGINE-BUF PATH-BYTES allot
 variable ENGINE-U
 variable ENGINE-READ
-\ The stack PUSHPATH fills: each saved path's mapped copy and length, 0 for the
-\ top-level root, in two columns of SLOT-CAP cells that double together when full.
 8 constant SLOT-FIRST
-PTR-TABLE-BASE SLOT-A
-TABLE-BASE SLOT-U
-variable SLOT-CAP
-variable SLOT-N
-\ SLOT-N when the open scope began, 0 at the top level.
-variable SLOT-BASE
 
 : CURRENT-PTR ( -- ^u8 ) CURRENT-A @ ;
 
@@ -2943,9 +2953,17 @@ CAST: CLOSE-ACTION ( n -- [ -- ] )
    POP
    rc 0= 0= if rc throw then ;
 
+\ A load ends a build's part, and a linked part's top level never runs, so a
+\ directory the part saved would be missing for a POPPATH after the load: a load
+\ made with one saved misses the recording (COMPILE-READS:MISS), and the part
+\ always compiles.
+: SAVED-MISS ( -- )
+   SLOT-N @ SLOT-BASE @ > if COMPILE-READS:MISS then ;
+
 : LOAD-RAW ( str str n n -- ) {: w:str s:str id:n entry:n :}
    s CONFINE
    INCLUDE-PATH0 drop
+   SAVED-MISS
    w RESOLVED-ROOT$ ROOT-ENTER {: old:str base:n :}
    [: id entry LOAD-CURRENT ;] catch {: rc:n :}
    old base ROOT-LEAVE

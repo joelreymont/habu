@@ -182,7 +182,8 @@ create CALL-BUF 2 cells SCRATCH-ALLOT    \ CALL+'s first, then second bytes
 public
 
 \ Marks a recording incomplete: a read on a thread whose DATA holds a TCB (a
-\ task's or a callback's), one whose path it cannot name, or a process start.
+\ task's or a callback's), one whose path it cannot name, a process start, or a
+\ load made with a directory SOURCE-ROOT:PUSHPATH saved.
 : MISS ( -- )
    STATUS @ ST-RECORDING = if
       ST-RECORDING ST-MISSED STATUS atomic-cas drop then ; keep-call

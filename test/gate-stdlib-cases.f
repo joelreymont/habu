@@ -1675,6 +1675,10 @@ SUITE source-root
    test/source-root-test.f
 ;SUITE
 
+SUITE source-root-build
+   test/source-root-build-test.f
+;SUITE
+
 SUITE deep-cwd
    test/deep-cwd-e2e.f
 ;SUITE
