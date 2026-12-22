@@ -4939,10 +4939,19 @@ EXPORT CHECKER-TAPE:DISARM
    SHADOW-TAKE
    NEMIT:CLEAR ;
 
-\ A target word has no steps: its host walk is an error emission.
+\ In a cross-build a target word has no steps: its host walk is an error
+\ emission. In a native build it runs, and copies, as a host word does.
 : TARGET-FLAG? ( -- bool ) ndict@ XREF-REC XREF-FLAGS DNAME-TARGET and 0<> ;
 
-: COPY-WORD? ( -- bool ) RECORDER @ LOST <>  TARGET-FLAG? 0= and  STEPS-FIT? and ;
+\ In a cross-build the pending record carrying DNAME-TARGET is a target word:
+\ its host walk is an error emission. The first three tests are SHADOWED's.
+: TARGET-WORD? ( -- bool )
+   NSHADOW:OPEN? 0= if false exit then
+   NSHADOW:NATIVE? if false exit then
+   SHADOW-ARCH EMIT-PROVIDED? 0= if false exit then
+   TARGET-FLAG? ;
+
+: COPY-WORD? ( -- bool ) RECORDER @ LOST <>  TARGET-WORD? 0= and  STEPS-FIT? and ;
 
 : PUBLISH-IT ( -- )
    BODY-KIND @ MATCH body
@@ -4977,14 +4986,6 @@ EXPORT CHECKER-TAPE:DISARM
    NPUB:NEXT-SLOT EMIT-PLACE EMIT-SEAL
    STUB-TAKE
    PUBLISH-IT ;
-
-\ In a cross-build the pending record carrying DNAME-TARGET is a target word:
-\ its host walk is an error emission. The first three tests are SHADOWED's.
-: TARGET-WORD? ( -- bool )
-   NSHADOW:OPEN? 0= if false exit then
-   NSHADOW:NATIVE? if false exit then
-   SHADOW-ARCH EMIT-PROVIDED? 0= if false exit then
-   TARGET-FLAG? ;
 
 \ n routines, one per unit the target walk built, in its order, every one
 \ naming the pending record by its entry, the same in every build that links
