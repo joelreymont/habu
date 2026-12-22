@@ -6,15 +6,20 @@
 \ statement; a transaction keeps a failed body's rows, swallows its throw or
 \ stays open; WITH-READ holds off a writer; a throw in a statement's scope
 \ leaves the statement live, so CLOSE rejects; a malformed file, a full
-\ database or a held lock is thrown as another class; OPEN-READ follows a
-\ symlink, or writes.
+\ database, a full disk while SQLite sizes a WAL database's -shm or a held
+\ lock is thrown as another class; OPEN-READ follows a symlink, or writes.
 \ A failure writes to fd 2, or its throw lacks SQLite's message and extended
 \ code; a reused statement keeps a failed step's error; a write that fails as it finishes, a RETURNING insert's or a COMMIT's, is dropped;
 \ a body hands back another scope's statement unnoticed; a text with a NUL or
 \ two statements runs in part; OPEN follows a symlink; an empty bind reads
 \ back NULL, an empty column reads back with a NULL base, or a bound buffer
 \ is read when the statement steps.
+\ This file is its own child: `-- shm-full PATH` reads PATH, a WAL database,
+\ and exits 0 when the read throws E-FULL. The test runs it under strace,
+\ which fails every write to the -shm with ENOSPC, as a full disk would:
+\ Linux only, and with no strace on PATH that case fails.
 
+require src/core/exit-status.f
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/fs-mutate.f
@@ -23,6 +28,11 @@ require src/lib/ffi-abi.f
 require src/lib/reason.f
 require src/lib/sqlite.f
 require src/lib/fs.f
+require src/lib/fmt.f
+require src/lib/error.f
+require src/lib/process.f
+require src/lib/spawn.f
+require src/lib/process-env.f
 
 package SQLITE-TEST
 
@@ -35,6 +45,9 @@ create LOG-PATH PATH-CAP allot
 4096 constant LOG-CAP
 create LOG-BUF LOG-CAP allot
 create HELD 3 allot
+create SHM-PATH PATH-CAP allot
+create STRACE-AT PATH-CAP allot
+variable STRACE-U
 
 : ROOT$ ( -- str ) ROOT ROOT-U @ >str ;
 
@@ -356,6 +369,67 @@ create HELD 3 allot
    SQLITE:E-FULL TTHROWSQ
    c SQLITE:CLOSE ;
 
+: WAL$ ( -- str ) s" wal.db" SIDE-PATH AT ;
+: SHM$ ( -- str ) s" wal.db-shm" SHM-PATH AT ;
+
+: SHM-READ ( str -- )
+   SQLITE:OPEN {: c:SQLITE:connection :}
+   [: c s" SELECT count(*) FROM w" SQLITE:EXEC ;] [: c SQLITE:CLOSE ;] finally ;
+
+\ The child: path's read exits 0 when it throws E-FULL, and states any
+\ other ending.
+: SHM-CHILD ( str -- ) {: path:str :}
+   [: path SHM-READ ;] catch {: code:n :}
+   code SQLITE:E-FULL = if exit then
+   code REASON:CAUGHT$ {: why:str :}
+   code ERROR:NAME$ {: name:str :}
+   s" sqlite-test shm-full: the read ended with " type code FMT:.INT
+   name STR:LEN 0<> if space name type then
+   why STR:LEN 0<> if s" : " type why type then cr
+   s" sqlite-test shm-full: the read did not throw E-FULL"
+   EXIT-STATUS:FAILURE die ;
+
+HB-TARGET-LINUX? [if]
+: STRACE? ( -- bool )
+   s" strace" STRACE-AT FIND-EXECUTABLE MATCH option
+      none OF false ENDOF
+      some OF STRACE-U ! true ENDOF
+   ;MATCH ;
+: STRACE$ ( -- str ) STRACE-AT STRACE-U @ >str ;
+
+\ The child on the WAL database, every write to its -shm failed with
+\ ENOSPC: SQLite sizes the -shm by writing a byte at each page's end,
+\ through pwrite where its build has it.
+: SHM-TRACED ( -- PROCESS:request )
+   STRACE$ PROCESS:NEW s" -f" PROCESS:ARG s" -qq" PROCESS:ARG
+   s" -o" PROCESS:ARG s" /dev/null" PROCESS:ARG
+   s" -e" PROCESS:ARG s" trace=pwrite64,write" PROCESS:ARG
+   s" -P" PROCESS:ARG SHM$ PROCESS:ARG
+   s" -e" PROCESS:ARG s" inject=pwrite64,write:error=ENOSPC" PROCESS:ARG
+   PROCESS:OWN-PATH PROCESS:ARG
+   s" --load" PROCESS:ARG s" src/lib/sqlite-test.f" PROCESS:ARG
+   s" --" PROCESS:ARG s" shm-full" PROCESS:ARG WAL$ PROCESS:ARG ;
+
+\ A WAL database whose -shm, removed by its orderly close, must be made
+\ again by its next read, as a full disk fails that.
+: SHM-FULL ( -- )
+   STRACE? 0= if
+      s" strace is not on PATH: the -shm case injects ENOSPC through it"
+      T-FAIL-AS exit
+   then
+   WAL$ SQLITE:OPEN {: c:SQLITE:connection :}
+   c s" PRAGMA journal_mode = WAL; CREATE TABLE w (v INTEGER)" SQLITE:EXEC
+   c SQLITE:CLOSE
+   SHM$ FS:EXISTS? TFALSE
+   s" a full disk while SQLite sizes a WAL database's -shm is E-FULL" T-LABEL
+   SHM-TRACED PROCESS:SPAWN PROCESS:WAIT PROCESS:STATUS>RC RC>N
+   EXIT-STATUS:SUCCESS T= T-LABEL-CLEAR ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+\ strace, which fails the -shm's writes, is Linux's.
+: SHM-FULL ( -- ) ;
+[then]
+
 \ ---- 6, 6e: a symlink, and OPEN-READ ---------------------------------------
 
 : OPEN-LINK ( -- ) LINK$ SQLITE:OPEN-READ SQLITE:CLOSE ;
@@ -371,7 +445,7 @@ create HELD 3 allot
    c SQLITE:CLOSE ;
 
 : CASES ( -- )
-   ON-MAIN READ-TX FINALIZED BUSY-FINISH GARBAGE FULL READ-ONLY ;
+   ON-MAIN READ-TX FINALIZED BUSY-FINISH GARBAGE FULL SHM-FULL READ-ONLY ;
 
 : RUN ( -- )
    T-RESET SETUP
@@ -380,5 +454,12 @@ create HELD 3 allot
    code 0<> if code throw then
    T-REPORT ;
 
-RUN
+: MAIN ( -- )
+   SCRIPT-ARGC 0= if RUN exit then
+   SCRIPT-ARGC 2 = if
+      0 SCRIPT-ARGV$ s" shm-full" STR:= if 1 SCRIPT-ARGV$ SHM-CHILD exit then
+   then
+   s" sqlite-test: no argument, or shm-full PATH" EXIT-STATUS:USAGE die ;
+
+MAIN
 ;package

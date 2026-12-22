@@ -4,9 +4,12 @@
 \ WITH-STATEMENT, which finalizes it when the body returns or throws.
 \ Every failure is thrown with SQLite's message and extended code stated on
 \ it through REASON, and not logged: E-CORRUPT for a primary code CORRUPT or
-\ NOTADB, E-FULL for FULL, E-SQL for any other. A misuse SQLite cannot see (a
-\ column outside the row, a count past a C int, a NUL in a path or a text, a
-\ text with no statement or more than one) is E-SQL stated with its own text.
+\ NOTADB, E-FULL for FULL and for IOERR whose OS error is ENOSPC (SQLite
+\ calls a full disk FULL on its own writes but IOERR when it sizes a file,
+\ such as a WAL database's -shm), E-SQL for any other. A misuse SQLite cannot
+\ see (a column outside the row, a count past a C int, a NUL in a path or a
+\ text, a text with no statement or more than one) is E-SQL stated with its
+\ own text.
 \ A WITH-STATEMENT body that hands back another statement is E-HANDLE.
 \ STORAGE CLASS. TASK-LOCAL: the cells sqlite3_open_v2 and sqlite3_prepare_v2
 \ write their outputs to. CALLER-OWNED: connections and statements.
@@ -18,6 +21,7 @@ require src/lib/type/deftype.f
 require src/lib/task.f
 require src/lib/reason.f
 require src/lib/fmt.f
+require src/lib/os-file.f
 
 package SQLITE
 
@@ -48,6 +52,7 @@ LINEAR: STATEMENT>PTR ( SQLITE:statement -- ^u8 )
 100 constant ROW
 101 constant DONE
 7 constant NOMEM
+10 constant IOERR
 11 constant CORRUPT
 13 constant FULL
 26 constant NOTADB
@@ -73,6 +78,7 @@ FUNCTION: LIB-CLOSE sqlite3_close ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-BUSY sqlite3_busy_timeout ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: LIB-ERRMSG sqlite3_errmsg ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: LIB-EXTENDED sqlite3_extended_errcode ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: LIB-SYS-ERRNO sqlite3_system_errno ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-PREPARE sqlite3_prepare_v2
    ( ^u8 str ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-STEP sqlite3_step ( ^u8 -- i32 ) ;FUNCTION
@@ -98,21 +104,34 @@ FUNCTION: LIB-AUTOCOMMIT sqlite3_get_autocommit ( ^u8 -- i32 ) ;FUNCTION
 
 : NULL-ADDR? ( ^u8 -- bool ) FFI:>CELL 0= ;
 
-: CLASS ( n -- n ) PRIMARY-MASK and {: p:n :}
+\ db's last OS error as an errno: on Windows SQLite answers GetLastError's
+\ code.
+HB-TARGET-WINDOWS? [if]
+: SYS-ERRNO ( ^u8 -- n ) LIB-SYS-ERRNO OS-FILE:WIN>ERRNO ;
+[then]
+HB-TARGET-WINDOWS? 0= [if]
+: SYS-ERRNO ( ^u8 -- n ) LIB-SYS-ERRNO ;
+[then]
+
+\ rc's class, given the errno of the OS error behind it.
+: CLASS ( n n -- n ) {: rc:n errno:n :}
+   rc PRIMARY-MASK and {: p:n :}
    p CORRUPT = p NOTADB = or if E-CORRUPT exit then
    p FULL = if E-FULL exit then
+   p IOERR = errno OS-FILE:ENOSPC = and if E-FULL exit then
    E-SQL ;
 
 \ Throws rc's class stating db's last failure, read before any other call on
 \ db replaces it.
 : FAIL ( n ^u8 -- )
    {: rc:n db:^ :}
+   db SYS-ERRNO {: errno:n :}
    REASON:OPEN
    db LIB-ERRMSG dup ZLEN >str REASON:APPEND
    s"  (extended code " REASON:APPEND
    db LIB-EXTENDED FMT:INT$ REASON:APPEND
    s" )" REASON:APPEND
-   rc CLASS REASON:STOP ;
+   rc errno CLASS REASON:STOP ;
 
 : CHECK ( n ^u8 -- )
    {: rc:n db:^ :}
