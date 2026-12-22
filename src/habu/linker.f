@@ -1391,13 +1391,13 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
    k USED-EXTS BYTES@ U64+  b 1 BUILT-EXT @ USED-EXTS BYTES@ U64+  b 2 BUILT-EXT @ USED-EXTS BYTES@ U64+
    b 3 BUILT-EXT @ USED-EXTS BYTES@ U64+  b 6 BUILT-EXT @ USED-EXTS BYTES@ U64+ ;
 
-\ The FILES entry of the BUILT entry, which holds build-table entry b, asked for by b's EXTENTS entry, or
-\ whole for a laid text, which has no time.
+\ The FILES entry of the BUILT entry holding build-table entry b, asked for by b's EXTENTS entry; whole for a
+\ laid text, whose EXTENTS entry (time 0) is missed once an earlier file lays that text first (TEXT-EXTS+).
 : EXT-FILE ( n n -- n )
    {: b:n entry:n :}
-   b 6 BUILT-EXT @ 0<> {: timed:bool :}
-   entry  timed 0=  REF-FILE {: k:n :}
-   timed if  k b USED-EXT+  then
+   b 6 BUILT-EXT @ 0= {: laid:bool :}
+   entry laid REF-FILE {: k:n :}
+   k b USED-EXT+
    k ;
 
 

@@ -86,7 +86,8 @@ package FILE-OBJECTS-TEST
 64 constant READS-ANCHORED               \ anchored.f's
 65 constant READS-DEVICE                 \ and device.f's
 66 constant CALL-A                       \ the call sequence's a.f's
-67 constant TAILS                        \ TAIL$'s tails
+67 constant LAID-M                       \ the inserted-text sequence's m.f's
+68 constant TAILS                        \ TAIL$'s tails
 55 constant FILES-C                     \ build C's objects
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
@@ -289,6 +290,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    i ZERO-EXTENT-MAIN = if s" /test/fixtures/file-objects/zero-extent-main.f.hfo" exit then
    i ADDR-A = if s" /addr/a.f.hfo" exit then
    i CALL-A = if s" /call/a.f.hfo" exit then
+   i LAID-M = if s" /laid-in/m.f.hfo" exit then
    i VREC-DECL = if s" /vrec/vr.f.hfo" exit then
    i VREC-MID = if s" /vrec/vr-mid.f.hfo" exit then
    i BUFFER-DECL = if s" /test/fixtures/file-objects/buffer-decl.f.hfo" exit then
@@ -2293,6 +2295,49 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the program has MT3's bytes" LABEL  L$ s" prog" L$ s" prog-cold" SAME-FILE? TTRUE
    s" the map has MT3's bytes" LABEL  L$ s" prog.map" L$ s" prog-cold.map" SAME-FILE? TTRUE ;
 
+\ The inserted-text sequence's r.f: it requires a.f and m.f, after p.f when the flag is true.
+: WRITE-LAID-ROOT ( bool -- )
+   {: first:bool :}
+   first if s" p.f" REQUIRE+ then
+   s" a.f" REQUIRE+  s" m.f" REQUIRE+  s" r.f" NEST-WRITE ;
+
+\ a.f and p.f each define a word whose facts text is m.f's literal; m.f spells no name of either.
+: WRITE-LAID-IN ( -- )
+   L$ s" laid-in" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
+   s\" package FILE-OBJECTS-LAID-A public\n" SRC+
+   s\" : AX ( n n n n n n n n n n n -- ) 2drop 2drop 2drop 2drop 2drop drop ;\n;package\n" SRC+
+   s" a.f" NEST-WRITE
+   s\" package FILE-OBJECTS-LAID-P public\n" SRC+
+   s\" : PX ( n n n n n n n n n n n -- ) 2drop 2drop 2drop 2drop 2drop drop ;\n;package\n" SRC+
+   s" p.f" NEST-WRITE
+   s\" : SAY ( -- str ) s\" ( n n n n n n n n n n n -- ) \" ;\n" SRC+
+   s\" : MAIN ( -- ) SAY type cr ;\n" SRC+  s" m.f" NEST-WRITE
+   false WRITE-LAID-ROOT ;
+
+\ The label holds when the fixture build's object of tail i, which the named build wrote, has the
+\ reference build's bytes from PIECES on.
+: COLD-SAME ( str str n -- )
+   {: name:str label:str i:n :}
+   F$ name i FOUND? 0= if exit then
+   [: dup FOUND$ WHOLE-FILE swap
+      R$ WHICH WHICH-U @ >str i FOUND? 0= if drop drop exit then
+      label LABEL  FOUND$ WHOLE-FILE FROM-PIECES? TTRUE ;] ARENA:WITH ;
+
+\ Guards a text a newly inserted earlier file lays first: m.f's literal names a.f's facts text, and
+\ once p.f, which lays that text, loads before a.f, LI2 compiles m.f, whose literal now names p.f's,
+\ and writes LI3's program and m.f object, a cold build's.
+: LAID-IN-CASE ( CMD:command -- CMD:command )
+   WRITE-LAID-IN
+   s" LI" WHICH!  s" r.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
+   s\" ( n n n n n n n n n n n -- ) \n" s" the program prints the text" PRINTS-RUN
+   LAID-M KEEP
+   true WRITE-LAID-ROOT
+   s" LI2" WHICH!  s" r.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
+   s" the build compiles m.f" LAID-M COMPILED
+   s" LI3" WHICH!  s" r.f" NEST-COLD 0= if exit then
+   s" the program has LI3's bytes" LABEL  L$ s" prog" L$ s" prog-cold" SAME-FILE? TTRUE
+   s" LI2" s" m.f's object has LI3's bytes from PIECES on" LAID-M COLD-SAME ;
+
 \ The value-record sequence: vr.f declares types named alike but for case;
 \ vr-mid.f names file-objects-vrec in an effect, then c; vr-main.f prints 7.
 : WRITE-VR-MID ( str -- ) {: c:str :}
@@ -2811,7 +2856,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : CHECKS ( -- )
    [: COLD ;] CMD:WITH-COMMAND
    CHECK-COLD
-   [: WARM-A WARM-CUT WARM-FLIP WARM-B WARM-E LOG-CASE PT-CASE RECORD-CASE ZERO-CASE EXTENT-CASE FOUR-CASE PATH-CASE STALE-CASE HIDDEN-CASE
+   [: WARM-A WARM-CUT WARM-FLIP WARM-B LAID-IN-CASE WARM-E LOG-CASE PT-CASE RECORD-CASE ZERO-CASE EXTENT-CASE FOUR-CASE PATH-CASE STALE-CASE HIDDEN-CASE
       SEALED-CASE
       STORED-CASE RETIRED-CASE ORDER-CASE PART-LINK-CASE PIECE-CASE SEAL-CASE SQUAT-CASE SPAWN-REPL-CASE CAUGHT-CASE
       CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE CAUGHT-NONE-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE PARSES-CASE EXPORT-CASE
