@@ -353,7 +353,7 @@ public
 : NOTE ( str -- )
    NOTED UNICODE-VISIBLE:APPEND ;
 
-\ Notes "label n; ".
+\ Notes the label, n and "; ", nothing between the label and n.
 : NOTE-N ( str n -- )
    {: label:str n:n :}
    label NOTE  n FMT:INT$ NOTE  s" ; " NOTE ;
