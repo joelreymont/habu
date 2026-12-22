@@ -21,7 +21,8 @@
 \ writer holds, still held after END, leaves the next TURN granted (the
 \ writer's own descriptor keeps no lock); END while the TURN waits
 \ behind the collector (which waits for the writer lock the test holds)
-\ cancels it, the session serving on; a COMMIT with a bad checksum, of a
+\ cancels it, the session serving on (Linux only: the TURN is sent once a
+\ thread is blocked in flock(2)); a COMMIT with a bad checksum, of a
 \ wrong generation or of a root below the last page, and PAGES with a page
 \ failing SEALED, each end the session, a COMMIT's writer task's throw
 \ waking the connection's wait for the next frame, and
@@ -77,12 +78,14 @@
 \ and the next TURN is granted; a halt first due as an UPDATE's commit
 \ sends its pages sends END and no COMMIT: the session serves on and the
 \ store keeps its last commit; a halted task's cleanup reads the store,
-\ its requests answered, not abandoned; the server's task halted and
-\ killed while a TURN so waits makes that call and every later one
-\ E-SESSION, a store fault; a 403 answer to the upgrade is E-DENIED
-\ naming the status line, no store fault, while a connection the route
-\ closes unanswered and a mismatch of protocol are E-SESSION, the
-\ mismatch naming both sides' numbers; a server that reads the upgrade's
+\ its requests answered, not abandoned; the server's task halted while a
+\ TURN so waits makes that call E-SESSION, a store fault, and the session
+\ ends only once the test's writer gives the lock back (Linux: the halt
+\ made once the server waits in flock(2), the session seen not ended
+\ before), and every later call is E-SESSION; a 403 answer to the upgrade
+\ is E-DENIED naming the status line, no store fault, while a connection
+\ the route closes unanswered and a mismatch of protocol are E-SESSION,
+\ the mismatch naming both sides' numbers; a server that reads the upgrade's
 \ request and answers nothing makes ATTACH E-SESSION, saying it did not
 \ answer, once UPGRADE-MS has
 \ passed and well before UPGRADE-MS more, and a halt of the client's task
@@ -524,21 +527,33 @@ TYPED-VARIABLE STORE DB:database
    1 LOCKED ! begin UNLOCK @ 0= while 10 >MS TASK:SLEEP repeat ;
 : LOCK-HOLDER ( -- )
    STORE [: [: LOCK-HOLD ;] DB:WRITE ;] DB:WITH-SESSION 0 TASK:RETURN ;
+HB-TARGET-LINUX? [if]
 \ The writer lock held, the session's collector, which takes the turn and
 \ then the lock on its first pass, and the TURN wait; END cancels the TURN,
-\ a PIN is answered, and once the lock is free a TURN is granted.
+\ a PIN is answered, and once the lock is free a TURN is granted. The TURN
+\ is sent once a thread is blocked in flock(2): the collector, holding the
+\ turn, so the TURN's writer waits for the turn, where END's halt is
+\ served. A writer that took the turn first would wait in flock(2), where
+\ a halt waits for the lock, and the PIN would wait for the release.
 : WAIT-CASE ( -- )
    s" END while the TURN waits behind the collector" T-LABEL
    PAGES$ ROOT$ STORE DB:CONFIGURE
    0 LOCKED ! 0 UNLOCK ! ['] LOCK-HOLDER LOCK-TASK TASK:ACTIVATE
    begin LOCKED @ 0= while 10 >MS TASK:SLEEP repeat
    FIRST-TASK ATTACH WELCOMED
+   [: TEST-WAIT:FLOCK-BLOCKED 0<> ;] TEST-WAIT:POLL
    TURN-KIND 31 REQUEST END-FRAME
    32 PINNED drop
    1 UNLOCK ! LOCK-TASK JOINED
    \ Drops the map STORE keeps from its writer, which RELEASED would count.
    PAGES$ ROOT$ STORE DB:CONFIGURE
    33 GRANTED drop END-FRAME HANG-UP FIRST-TASK JOINED ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+\ No reader of the call a thread is blocked in, so nothing orders the TURN
+\ after the collector's wait for the lock: the case is Linux's.
+: WAIT-CASE ( -- ) ;
+[then]
 \ A session granted a TURN, its record kept.
 : OPENED ( -- ) FIRST-TASK ATTACH WELCOMED 41 GRANTED drop ;
 \ The session ended by the server; a new attach then pins the record the
@@ -1304,20 +1319,40 @@ variable CLEANUP-FOUND
    CLIENT-TASK TASK:JOIN MATCH result ok OF drop 0 ENDOF err OF ENDOF ;MATCH
    0<> TTRUE  CLEANUP-FOUND @ 0<> TTRUE  CLEANUP-VALUE @ 7 T=
    OTHER DB:LOST? TFALSE ;
-\ The server's task halted and killed while the client's task waits in its
-\ TURN: the wait and every later call throw E-SESSION, a store fault.
+HB-TARGET-LINUX? [if]
+\ Waits until a thread is blocked in flock(2): the server's writer, or its
+\ collector holding the turn the writer waits for. Either waits there
+\ until the test's writer gives the lock back, a halt meanwhile too, and
+\ the session's end joins both.
+: SERVER-IN-FLOCK ( -- ) [: TEST-WAIT:FLOCK-BLOCKED 0<> ;] TEST-WAIT:POLL ;
+: SERVER-NOT-ENDED ( -- ) FIRST-TASK TASK:DONE? TFALSE ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+\ No reader of the call a thread is blocked in: the halt may come before
+\ the server's wait for the lock, and the session end at once.
+: SERVER-IN-FLOCK ( -- ) ;
+: SERVER-NOT-ENDED ( -- ) ;
+[then]
+\ The server's task halted while the client's task waits in its TURN: the
+\ wait throws E-SESSION, a store fault, once the session's end shuts its
+\ socket down, but the session ends only once the lock is free, its
+\ writer's halt served at the grant. LOCK-TASK gives the lock back, so the
+\ KILL that waits for that end returns, and every later call throws
+\ E-SESSION.
 : KILLED-CASE ( -- )
-   s" a server killed mid-session: the waiting call and later ones" T-LABEL
+   s" a server halted mid-session ends once the lock is free; later calls" T-LABEL
    HOLD-LOCK -503 s" killed.log" WAIT-IN-TURN
-   FIRST-TASK TASK:HALT FIRST-TASK TASK:KILL
+   SERVER-IN-FLOCK  FIRST-TASK TASK:HALT
    CLIENT-TASK TASK:JOIN MATCH result
       ok OF drop -1 ENDOF
       err OF ENDOF
    ;MATCH {: code:n :}
    code DB:E-SESSION T=  code DB:FAULT? TTRUE
+   SERVER-NOT-ENDED
+   1 UNLOCK !  FIRST-TASK TASK:KILL  LOCK-TASK JOINED
    [: -503 OTHER-GET 2drop ;] DB:E-SESSION TTHROWSQ
    [: OTHER [: [: -504 4 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION ;] DB:E-SESSION TTHROWSQ
-   OTHER DB:DETACH  FREE-LOCK
+   OTHER DB:DETACH
    HB-TARGET-LINUX? if CACHE-FDS 0 T= then ;
 \ A snapshot of OTHER opened while the second task's UPDATE holds the turn,
 \ so its PIN joins the pair the server's writer holds, and kept open across

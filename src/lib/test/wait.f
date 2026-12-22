@@ -3,9 +3,9 @@
 \ it throws E-PROC-TIMEOUT, so the test ends as a timeout and not as a FAIL.
 \
 \ STORAGE CLASS. PROCESS-WIDE: the buffers WAIT-BLOCKED, FUTEX-BLOCKED,
-\ FUTEX-WAITERS and the MAIN- words share (Linux's path and text, Windows's
-\ thread entry and query answers), and their count, call number, futex word
-\ range and start address, so one task at a time reads.
+\ FLOCK-BLOCKED, FUTEX-WAITERS and the MAIN- words share (Linux's path and
+\ text, Windows's thread entry and query answers), and their count, call
+\ number, futex word range and start address, so one task at a time reads.
 
 require src/lib/error.f
 require src/lib/task.f
@@ -99,6 +99,10 @@ variable WORD-END     \ WORD-AT to before WORD-END; any while WORD-END is 0
 : FUTEX-NR ( -- n )
    HB-TARGET-X86-64? if 202 else 98 then ;
 
+\ The syscall a writer waiting for a store's lock (FS-LOCK:WAIT) is blocked in.
+: FLOCK-NR ( -- n )
+   HB-TARGET-X86-64? if 73 else 32 then ;
+
 : SYSCALL-PATH ( str -- str ) {: tid:str :}
    s" /proc/self/task" tid TID-DIR-BUF FS:JOIN-PATH {: n:n :}
    TID-DIR-BUF n >str s" syscall" SYSCALL-PATH-BUF FS:JOIN-PATH {: m:n :}
@@ -156,6 +160,10 @@ public
 \ How many of the process's threads are blocked in futex(2), where a
 \ TASK:WAIT parks and a contended lock waits.
 : FUTEX-BLOCKED ( -- n ) FUTEX-NR BLOCKED-IN ;
+
+\ How many of the process's threads are blocked in flock(2), where
+\ FS-LOCK:WAIT waits for a lock another holder has. Linux only.
+: FLOCK-BLOCKED ( -- n ) FLOCK-NR BLOCKED-IN ;
 
 \ How many of the process's threads are blocked in futex(2) on a word in the
 \ n bytes at the address: the waiters of the lock those bytes hold, such as a
