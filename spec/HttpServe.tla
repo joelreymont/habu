@@ -28,16 +28,26 @@
 (* made with HTTP's cleanup registered on it first, the record linked into *)
 (* LIVE and the task activated. Nothing in ACCEPTED pauses, so the         *)
 (* listener's halt falls before or after it. A thread-start failure gives  *)
-(* back what was made, closes the connection and takes the starved pause;  *)
-(* a task never activated runs no cleanup. On the waker the listener       *)
-(* drains it, then swaps ENDED to empty, and reaps each record it took:    *)
-(* unlinks it from LIVE and joins its task, then frees the task and the    *)
-(* record. JOIN waits on a semaphore, which a halt does not end, so a batch*)
-(* is reaped whole before the listener's next pause. It leaves at the top  *)
-(* of its loop once the run is stopping, or at a pause once halted, and    *)
-(* closes the listening socket as it leaves, unless systemd passed it; the *)
-(* kernel drops what was still pending on one it closes. A passed socket   *)
-(* stays open for good, so connections queue on it for the next START.     *)
+(* back what was made, answers the connection 500 and closes it, and the   *)
+(* listener goes on; a task never activated runs no cleanup. An accept     *)
+(* short of descriptors gives up the listener's spare descriptor, accepts  *)
+(* the connection with it, answers 500 and shuts the connection down,      *)
+(* whose socket is the spare after; no record or task is made, and the     *)
+(* listener goes on. Nothing waits for a descriptor. An accept that fails  *)
+(* again once the spare is given up, or a spare not opened again, ends the *)
+(* process, which closes every socket: it is left out, as is a broken      *)
+(* accept, which stops the listener accepting on both sockets. A pending   *)
+(* connection the OS dropped itself, or one that aborted before accept     *)
+(* took it, is gone as a dropped pending connection is: it is left out. On *)
+(* the waker the listener drains it, then swaps ENDED to empty, and reaps  *)
+(* each record it took: unlinks it from LIVE and joins its task, then      *)
+(* frees the task and the record. JOIN waits on a semaphore, which a halt  *)
+(* does not end, so a batch is reaped whole before the listener's next     *)
+(* pause. It leaves at the top of its loop once the run is stopping, or at *)
+(* a pause once halted, and closes the listening socket as it leaves,      *)
+(* unless systemd passed it; the kernel drops what was still pending on    *)
+(* one it closes. A passed socket stays open for good, so connections      *)
+(* queue on it for the next START.                                         *)
 (*                                                                         *)
 (* A connection's task serves it for its whole life: idle (waiting for a   *)
 (* request, kept alive or first), reading, handling, draining (reading the *)
@@ -55,16 +65,17 @@
 (* all the same, and its CAS closes the socket the body never served.      *)
 (*                                                                         *)
 (* The body stores the record, then opens the task's queue inside its      *)
-(* catch: an open that throws ends the body through its finally. A wake    *)
-(* posted to an open queue stays pending until a wait of the task takes    *)
-(* it; one posted to a task whose queue is not open is dropped. A wait for *)
-(* a request (idle) reads STOPPING? first: once it is true the wait        *)
-(* lingers, parked until bytes, a peer close or the linger's end, and      *)
-(* takes a wake without leaving. Else, and in a wait for more of a request *)
-(* or of its unread body (reading, draining), which reads no STOPPING?, it *)
-(* parks until bytes, a peer close, its deadline or a wake, and a wake     *)
-(* sends it back to the read. A handler's own waits may take the wake. An  *)
-(* answer that reads STOPPING? true before its send closes the connection. *)
+(* catch: an open that throws answers the connection 500 and ends the body *)
+(* through its finally, which closes it. A wake posted to an open queue    *)
+(* stays pending until a wait of the task takes it; one posted to a task   *)
+(* whose queue is not open is dropped. A wait for a request (idle) reads   *)
+(* STOPPING? first: once it is true the wait lingers, parked until bytes,  *)
+(* a peer close or the linger's end, and takes a wake without leaving.     *)
+(* Else, and in a wait for more of a request or of its unread body         *)
+(* (reading, draining), which reads no STOPPING?, it parks until bytes, a  *)
+(* peer close, its deadline or a wake, and a wake sends it back to the     *)
+(* read. A handler's own waits may take the wake. An answer that reads     *)
+(* STOPPING? true before its send closes the connection.                   *)
 (*                                                                         *)
 (* STOP moves running to stopping, wakes the waker and kills the listener  *)
 (* (halts it and joins it), walks LIVE waking each record's task's queue   *)
@@ -405,7 +416,7 @@ Top ==
 Leave ==
     /\ lis = "listening"
     /\ \/ lstep = "top" /\ run = "stopping"
-       \/ lhalt /\ lstep \in {"wait", "paused"}
+       \/ lhalt /\ lstep = "wait"
     /\ lis' = "left"
     /\ lstep' = "top"
     /\ bound' = Passed
@@ -430,7 +441,9 @@ Accept(c) ==
                    stop, cur, snap, left, killed, woke, serve, closes, joins,
                    frees, recs, halt, took, starved, tdone, visits, qV>>
 
-(* A throw from the record's allocation, TASK:NEW or the thread start.     *)
+(* A throw from the record's allocation, TASK:NEW or the thread start:     *)
+(* the connection is answered 500 and closed                               *)
+(* (ACCEPTED src/lib/net/http.f:881).                                      *)
 Starved(c) ==
     /\ lis = "listening"
     /\ lstep = "wait"
@@ -440,17 +453,25 @@ Starved(c) ==
     /\ frees' = [frees EXCEPT ![c] = @ + 1]
     /\ recs' = [recs EXCEPT ![c] = @ + 1]
     /\ starved' = [starved EXCEPT ![c] = TRUE]
-    /\ lstep' = "paused"
+    /\ lstep' = "top"
     /\ via' = [via EXCEPT ![c] = "tcp"]
     /\ UNCHANGED <<mainV, lis, lhalt, bound, ubound, wake, listV, stopV,
                    serve, live, joins, halt, took, tdone, visits, qV>>
 
-Unpause ==
+(* An accept short of descriptors with the spare held: the connection is   *)
+(* accepted on the spare's descriptor, answered 500 and shut down, its     *)
+(* socket kept as the spare, so it stops pending with no record or task    *)
+(* (STARVED src/lib/net/http.f:949, SHED src/lib/net/http.f:914).          *)
+Shed(c) ==
     /\ lis = "listening"
-    /\ lstep = "paused"
+    /\ lstep = "wait"
+    /\ conn[c] = "pending"
+    /\ conn' = [conn EXCEPT ![c] = "none"]
     /\ lstep' = "top"
-    /\ UNCHANGED <<mainV, lis, lhalt, bound, ubound, wake, listV, stopV,
-                   connV>>
+    /\ via' = [via EXCEPT ![c] = "tcp"]
+    /\ UNCHANGED <<mainV, lis, lhalt, bound, ubound, wake, listV, stopV, serve,
+                   live, closes, joins, frees, recs, halt, took, starved,
+                   tdone, visits, qV>>
 
 Woken ==
     /\ lis = "listening"
@@ -590,7 +611,9 @@ Begin(c) ==
                    recs, halt, took, starved, tdone, visits, via, pend>>
 
 (* The body stores the record and its queue's open throws, short of a      *)
-(* descriptor: the catch reports it and the finally runs.                  *)
+(* descriptor: the catch answers 500 and reports it                        *)
+(* (SERVE-QUEUED src/lib/net/http.f:704), and the finally closes the       *)
+(* connection.                                                             *)
 QueueFails(c) ==
     /\ conn[c] = "accepted"
     /\ Finally(c)
@@ -641,13 +664,13 @@ TakeWake(c) ==
 
 (* Where an answer sends a connection: keep-open waits for the next       *)
 (* request; answered lingers, then closes. An answer that reads STOPPING? *)
-(* true is never keep-open (STOPPING? src/lib/net/http.f:556 in ANSWER).  *)
+(* true is never keep-open (STOPPING? src/lib/net/http.f:570 in ANSWER).  *)
 Answered == IF run = "stopping" THEN {"lingering"} ELSE {"idle", "lingering"}
 
 (* Bytes begin a request, complete the one being read, or complete the    *)
 (* body being drained, whose answer then goes                             *)
-(* (DRAIN-READ src/lib/net/http.f:514; ANSWER's                           *)
-(* DRAIN src/lib/net/http.f:554-557).                                     *)
+(* (DRAIN-READ src/lib/net/http.f:528; ANSWER's                           *)
+(* DRAIN src/lib/net/http.f:568-571).                                     *)
 Bytes(c) ==
     /\ Serving(c, Reads)
     /\ wstep[c] \in {"parked", "linger"}
@@ -675,11 +698,11 @@ WaitThrows(c) ==
     /\ End(c)
 
 (* The handler returns: its answer goes, or first the body it left unread *)
-(* is drained (DRAIN src/lib/net/http.f:541, which ANSWER calls at        *)
-(* DRAIN src/lib/net/http.f:554). A head the server rejects is a handler  *)
+(* is drained (DRAIN src/lib/net/http.f:555, which ANSWER calls at        *)
+(* DRAIN src/lib/net/http.f:568). A head the server rejects is a handler  *)
 (* that returns at once: a declared length past the cap is drained before *)
-(* its 413 (SERVE-ONE-RUN's DRAIN src/lib/net/http.f:605), then the       *)
-(* connection closes (REJECT src/lib/net/http.f:485), an end Bytes and    *)
+(* its 413 (SERVE-ONE-RUN's DRAIN src/lib/net/http.f:619), then the       *)
+(* connection closes (REJECT src/lib/net/http.f:499), an end Bytes and    *)
 (* DrainEnds allow.                                                       *)
 Returns(c) ==
     /\ Serving(c, {"handling"})
@@ -687,8 +710,8 @@ Returns(c) ==
 
 (* A drain that ends short of the whole body, at its deadline, a peer's   *)
 (* close, a body past the cap or a throw in its read or its wait, sends   *)
-(* the answer, which closes (DRAIN-CAUGHT src/lib/net/http.f:532;         *)
-(* ANSWER's short src/lib/net/http.f:557). One whose send fails ends the  *)
+(* the answer, which closes (DRAIN-CAUGHT src/lib/net/http.f:546;         *)
+(* ANSWER's short src/lib/net/http.f:571). One whose send fails ends the  *)
 (* body as Deadline or PeerCloses does.                                   *)
 DrainEnds(c) ==
     /\ Serving(c, {"draining"})
@@ -761,8 +784,8 @@ Main ==
 
 Listener ==
     \/ Arm \/ ArmFails \/ Listen \/ Top \/ Leave
-    \/ \E c \in Clients : Accept(c) \/ Starved(c)
-    \/ Unpause \/ Woken \/ Drain \/ Swap
+    \/ \E c \in Clients : Accept(c) \/ Starved(c) \/ Shed(c)
+    \/ Woken \/ Drain \/ Swap
     \/ \E r \in Clients : Join(r)
     \/ Free \/ Reaped
 
@@ -791,8 +814,8 @@ Fair ==
     /\ WF_vars(BoundPassed) /\ WF_vars(\E r \in Clients : StopHalt(r))
     /\ WF_vars(StopReap) /\ WF_vars(StopRelease)
     /\ WF_vars(Arm) /\ WF_vars(Listen) /\ WF_vars(Top) /\ WF_vars(Leave)
-    /\ WF_vars(\E c \in Clients : Accept(c))
-    /\ WF_vars(Unpause) /\ WF_vars(Woken) /\ WF_vars(Drain)
+    /\ WF_vars(\E c \in Clients : Accept(c) \/ Starved(c) \/ Shed(c))
+    /\ WF_vars(Woken) /\ WF_vars(Drain)
     /\ WF_vars(Swap) /\ WF_vars(\E r \in Clients : Join(r))
     /\ WF_vars(Free) /\ WF_vars(Reaped)
     /\ \A c \in Clients :
@@ -809,7 +832,7 @@ TypeOK ==
     /\ runs \in 0..Runs
     /\ fail \in BOOLEAN
     /\ lis \in {"none", "started", "armed", "listening", "left"}
-    /\ lstep \in {"top", "wait", "paused", "woken", "drained", "reaping"}
+    /\ lstep \in {"top", "wait", "woken", "drained", "reaping"}
     /\ lhalt \in BOOLEAN
     /\ bound \in BOOLEAN
     /\ ubound \in BOOLEAN
@@ -949,4 +972,11 @@ StopEnds == run = "stopping" ~> run = "idle"
 
 (* START after a STOP, or the first, goes running unless it failed.        *)
 StartWorks == run = "starting" ~> (run = "running" \/ (run = "idle" /\ fail))
+
+(* A connection pending while the listener listens is taken, or the        *)
+(* listener leaves: nothing leaves it waiting for a descriptor.            *)
+PendingTaken ==
+    \A c \in Clients :
+        (conn[c] = "pending" /\ lis = "listening")
+            ~> (conn[c] # "pending" \/ lis # "listening")
 =============================================================================

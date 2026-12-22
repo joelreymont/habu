@@ -5619,8 +5619,34 @@ STATUS-CAP SPAN-BUFFER: STATUS-BUF
    s"  bytes, mapped " type MAPPED-BYTES FMT:.INT cr ;
 
 
-\ Under the limit a peer's connection cannot start: the listener closes it. A
-\ start that went through fails the case at once.
+\ One read of the connection into RES, past what RES holds: whether more may
+\ come, and whether the read met the peer's end of stream.
+: RAW-END-STEP ( TCP4:connection -- bool bool ) {: conn:TCP4:connection :}
+   RES @ VEC:COUNT {: old:n :}
+   conn old RES-ROOM str> TCP4:TRANSFER-BYTES TCP4:READ
+   MATCH TCP4:read-result
+      data OF BLEN>N true false ENDOF
+      closed OF BLEN>N false true ENDOF
+      failed OF drop 0 false false ENDOF
+   ;MATCH {: got:n more:bool eof:bool :}
+   RES @ old got + VEC:RESIZE-N
+   more eof ;
+
+
+\ Reads the connection to its end into RES: true when the end is the peer's end
+\ of stream, not a reset.
+: RAW-TO-EOF ( TCP4:connection -- bool ) {: conn:TCP4:connection :}
+   RES @ 0 VEC:RESIZE
+   begin
+      RES @ VEC:COUNT RES-CAP >= if false exit then
+      conn RAW-AWAIT
+      conn RAW-END-STEP swap 0= if exit then
+      drop
+   again ;
+
+
+\ Under the limit a peer's connection cannot start: the listener answers it 500
+\ and closes it. A start that went through fails the case at once.
 : LIMITED-PEER ( -- )
    MAPPED-BYTES {: mapped:n :}
    mapped 0 > TTRUE
@@ -5629,7 +5655,8 @@ STATUS-CAP SPAN-BUFFER: STATUS-BUF
    RAW-OPEN {: peer:TCP4:connection :}
    peer [: SETTLED? ;] TEST-WAIT:POLL drop
    HTTP-TEST:STARTED 0= if
-      peer CLOSED-WITHIN? TTRUE
+      peer RAW-TO-EOF TTRUE
+      RES$ s\" HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" T$=
    else
       limit STARTED-UNDER
    then
@@ -5647,16 +5674,34 @@ STATUS-CAP SPAN-BUFFER: STATUS-BUF
    HTTP:KILLED-TASKS 0 T= ;
 
 
+variable LINES-FOUND
+
+
+\ The line counted in LINES-FOUND when it holds the text and ends with the tail.
+: LINE-WITH+ ( str str str -- ) {: line:str text:str tail:str :}
+   line text STR:CONTAINS? line tail STR:ENDS-WITH? and
+   if 1 LINES-FOUND +! then ;
+
+
+\ The stderr lines that hold the text and end with the tail.
+: LINES-WITH ( str str -- n ) {: text:str tail:str :}
+   0 LINES-FOUND !
+   ERR$ LF [: text tail LINE-WITH+ ;] STR:EACH-SPLIT
+   LINES-FOUND @ ;
+
+
 : STARVED-CONNECTION-CASE ( -- )
-   s" a connection the server has no room for is closed and logged" T-LABEL
+   s" a connection the server has no room for is answered 500, closed and logged"
+   T-LABEL
    T-LABEL.
    ERR-PATH-MAKE
    ERR-PATH$ STDERR:CAPTURE
    [: STARVED-LISTENER ;] [: STDERR:;CAPTURE ;] finally
    HTTP:RUNNING? TFALSE
    READ-STDERR
-   ERR$ s"  warn http: connection not started, throw " STR:CONTAINS? TTRUE
-   ERR$ s" error http:" STR:COUNT-SUB 0 T=
+   ERR$ s"  error http: connection not started, throw " STR:COUNT-SUB 1 T=
+   s"  error http: connection not started, throw " s" ; answered 500 and closed"
+   LINES-WITH 1 T=
    T-LABEL-CLEAR ;
 
 

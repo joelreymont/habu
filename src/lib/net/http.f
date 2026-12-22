@@ -66,9 +66,6 @@ $100000 constant TASK-STACK
 $C8 constant LINGER-MS            \ how long a rejected peer may still be sending
 $100 constant LINGER-CAP          \ bytes one drain read takes from a lingering peer
 $C8 constant STOP-MARGIN-MS       \ scheduling slack and one window's parse
-\ The listener's pause after an accept it could not serve; STOP's kill waits
-\ it out.
-$C8 constant ACCEPT-PAUSE-MS
 variable STOP-GRACE-MS            \ how long a stop waits for running handlers
 $2710 STOP-GRACE-MS !
 \ how long a stop's wait lingers for the first byte of a request on its way
@@ -118,6 +115,9 @@ TYPED-VARIABLE UNIX-PATH nullable<VEC:vector<u8>> SCRATCH-ONLY  \ its path while
 \ The listener adopted from the socket systemd passed, 0 for none. It lives as
 \ long as the process, so connections queue on it while no START serves.
 SCRATCH-VARIABLE ADOPTED
+\ The listener's spare descriptor, a socket, plus 1, 0 for none: START opens it,
+\ SHED trades it for the connection it answers, STOP closes it.
+SCRATCH-VARIABLE SPARE
 SCRATCH-VARIABLE BOUND-PORT
 SCRATCH-VARIABLE BOUND-ADDRESS
 SCRATCH-VARIABLE ACCEPTED-COUNT   \ connections the listener has accepted since START
@@ -328,6 +328,20 @@ ENUM opening opened ended late broken stopped ;ENUM
 
 : CLOSE-CONNECTION ( TCP4:connection -- )
    TCP4:CLOSE DROP-STATUS ;
+
+
+\ The 500 for a connection nothing is left to serve, true when the send went;
+\ the shutdown lets the client read it and its end before any close.
+: REFUSE ( TCP4:connection -- bool ) {: conn:TCP4:connection :}
+   conn s\" HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+   TCP4:TRY-SEND
+   MATCH TCP4:slice-result
+      moved OF drop true ENDOF
+      empty OF false ENDOF
+      failed OF drop false ENDOF
+   ;MATCH {: sent:bool :}
+   conn TCP4:BOTH TCP4:SHUTDOWN DROP-STATUS
+   sent ;
 
 
 : DISCARD ( TCP4:connection SPAN:span<u8> -- bool ) {: conn:TCP4:connection room :}
@@ -673,20 +687,37 @@ ENUM drained whole short ;ENUM
    LOG:;LINE ;
 
 
+\ The line of a connection REFUSE answered and its closer closes: `<what>,
+\ throw <code>`, the errno as for REPORT-FAILED, and whether the 500 was sent.
+: REPORT-REFUSED ( str n n bool -- ) {: what:str code:n e:n sent:bool :}
+   LOG:ERROR s" http" LOG:LINE
+   what LOG:TEXT+  s" , throw " LOG:TEXT+  code LOG:CODE+
+   e 0<> if s" , " LOG:TEXT+  e ERRNO+ then
+   sent if s" ; answered 500 and closed" else s" ; 500 not sent, closed" then
+   LOG:TEXT+
+   LOG:;LINE ;
+
+
+\ The queue is made and fenced before the first STOPPING? read, so STOP's wake,
+\ posted after the run moves to stopping, ends the next wait. A task that
+\ cannot make its queue answers 500, for the body's finally to close.
+: SERVE-QUEUED ( ^conn n -- ) {: rec:^conn began:n :}
+   [: TASK:QUEUE drop ;] catch CAUGHT {: code:n e:n :}
+   code 0<> if
+      rec CONN-SERVING @ REFUSE {: sent:bool :}
+      s" connection failed" code e sent REPORT-REFUSED
+      exit
+   then
+   fence
+   [: rec began SERVE-UNTIL-CLOSED ;] catch CAUGHT REPORT-FAILED ;
+
+
 \ A connection task's body. A throw ends only the connection; a halt goes on
 \ past the catch, through the finally.
 : SERVE-CONNECTION ( ^conn -- ) {: rec:^conn :}
    mono-ns {: began:n :}
    rec NULLABLE:SOME MY-CONN !
-   \ The queue is made and fenced before the first STOPPING? read, so STOP's
-   \ wake, posted after the run moves to stopping, ends the next wait.
-   [:
-      [:
-         TASK:QUEUE drop fence
-         rec began SERVE-UNTIL-CLOSED
-      ;] catch CAUGHT REPORT-FAILED
-   ;]
-   [: rec DROP-SERVING ;] finally ;
+   [: rec began SERVE-QUEUED ;] [: rec DROP-SERVING ;] finally ;
 
 
 \ A retry follows a push or a take that changed the head since it was read.
@@ -785,10 +816,21 @@ ENUM drained whole short ;ENUM
 : ACCEPT-ERRNO+ ( TCP4:errno -- )
    s" accept failed, " LOG:TEXT+  TCP4:ERRNO>N ERRNO+ ;
 
-\ A warning, not an error: the listener pauses and retries.
-: REPORT-STARVED ( TCP4:errno -- )
-   {: cause:TCP4:errno :}
-   LOG:WARN s" http" LOG:LINE  cause ACCEPT-ERRNO+  LOG:;LINE ;
+\ The line of a starved accept: its errno and what became of the connection.
+: REPORT-SHORT ( TCP4:errno str -- ) {: cause:TCP4:errno outcome:str :}
+   LOG:ERROR s" http" LOG:LINE
+   cause ACCEPT-ERRNO+  s" ; " LOG:TEXT+  outcome LOG:TEXT+
+   LOG:;LINE ;
+
+
+: SPARE@ ( -- TCP4:connection )
+   SPARE @ 1- TCP4:>CONNECTION ;
+
+
+: DROP-SPARE ( -- )
+   SPARE @ 0= if exit then
+   SPARE@ CLOSE-CONNECTION
+   0 SPARE ! ;
 
 
 \ The record awaited and released, whatever its outcome.
@@ -825,20 +867,17 @@ ENUM drained whole short ;ENUM
    UNWAIT-ACCEPTS ;
 
 
-: ACCEPT-PAUSE ( -- )
-   ACCEPT-PAUSE-MS >MS TASK:SLEEP ;
+\ Nothing is left to answer or drop a connection with: the process ends, which
+\ drops them all. The quotation appends the cause to the line.
+: SHORT-EXIT ( [ -- ] -- )
+   LOG:ERROR s" http" LOG:LINE
+   s" short of descriptors or memory, the process ends, " LOG:TEXT+  execute
+   LOG:;LINE
+   s" http: short of descriptors or memory" EXIT-STATUS:SYSTEM die ;
 
 
-\ The errno is as for REPORT-FAILED.
-: REPORT-UNSTARTED ( n n -- ) {: code:n e:n :}
-   LOG:WARN s" http" LOG:LINE
-   s" connection not started, throw " LOG:TEXT+  code LOG:CODE+
-   e 0<> if s" , " LOG:TEXT+  e ERRNO+ then
-   LOG:;LINE ;
-
-
-\ A connection whose record or task could not be made is closed, and the
-\ listener says so and pauses, as for an accept starved of descriptors.
+\ A connection whose record or task could not be made is answered 500 and
+\ closed, and the listener says so and goes on.
 : ACCEPTED ( TCP4:connection TCP4:address TCP4:port bool -- )
    {: conn:TCP4:connection peer:TCP4:address peer-port:TCP4:port on-unix:bool :}
    1 ACCEPTED-COUNT atomic-add {: number:n :}
@@ -853,22 +892,78 @@ ENUM drained whole short ;ENUM
    then
    [: conn number on-unix START-CONNECTION ;] catch CAUGHT {: code:n e:n :}
    code 0= if 1 STARTED-COUNT +! exit then
+   conn REFUSE {: sent:bool :}
    conn CLOSE-CONNECTION
-   code e REPORT-UNSTARTED
-   ACCEPT-PAUSE ;
+   s" connection not started" code e sent REPORT-REFUSED ;
 
 
-\ A failed accept stops the server only when the listener itself is broken. A
-\ pending connection that failed before accept took it (`aborted`) costs nothing:
-\ the listener polls again at once. Running out of descriptors or memory
-\ (`starved`) leaves the connection queued on Linux and drops it on macOS; the
-\ listener says so on stderr and pauses, so it does not spin, and accepts again
-\ once something has been freed.
-: ACCEPT-FAILED ( TCP4:errno -- ) {: cause:TCP4:errno :}
+\ A fresh socket held as the spare; a process the OS gives none ends.
+: RETAKE-SPARE ( -- )
+   TCP4:SOCKET
+   MATCH TCP4:socket-result
+      opened OF TCP4:CONNECTION>N 1+ SPARE ! ENDOF
+      failed OF {: e:TCP4:errno :}
+         [: s" spare descriptor not opened, " LOG:TEXT+  e TCP4:ERRNO>N ERRNO+ ;]
+         SHORT-EXIT
+      ENDOF
+   ;MATCH ;
+
+
+\ Starved again with the spare given up, another open took the slot or the
+\ shortage is not one the spare mends, so the process ends; polling would spin.
+: SHED ( TCP4:listener TCP4:errno -- ) {: lis:TCP4:listener cause:TCP4:errno :}
+   DROP-SPARE
+   lis TCP4:ACCEPT
+   MATCH TCP4:accept-result
+      accepted OF
+         2drop {: conn:TCP4:connection :}
+         conn TCP4:CONNECTION>N 1+ SPARE !
+         cause
+         conn REFUSE if
+            s" connection answered 500 and dropped"
+         else
+            s" connection dropped, 500 not sent"
+         then
+         REPORT-SHORT
+      ENDOF
+      failed OF {: again:TCP4:errno :}
+         again TCP4:>ACCEPT-FAULT
+         MATCH TCP4:accept-fault
+            aborted OF RETAKE-SPARE ENDOF
+            starved OF
+               [: s" spare given up, " LOG:TEXT+  again ACCEPT-ERRNO+ ;]
+               SHORT-EXIT
+            ENDOF
+            broken OF
+               [: s" spare given up, " LOG:TEXT+  again ACCEPT-ERRNO+ ;]
+               STOP-LISTENER
+            ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
+
+\ An accept short of descriptors never waits for one: a listener accepting
+\ holds the spare. A pending connection is shed, checked first, as accept would
+\ wait for one the OS dropped itself, as macOS does at EMFILE.
+: STARVED ( TCP4:listener TCP4:errno -- ) {: lis:TCP4:listener cause:TCP4:errno :}
+   lis TCP4:PENDING?
+   MATCH TCP4:ready-result
+      ready OF lis cause SHED ENDOF
+      idle OF cause s" no connection pending" REPORT-SHORT ENDOF
+      failed OF {: e:TCP4:errno :}
+         [: s" accept check failed, " LOG:TEXT+  e TCP4:ERRNO>N ERRNO+ ;]
+         SHORT-EXIT
+      ENDOF
+   ;MATCH ;
+
+
+: ACCEPT-FAILED ( TCP4:listener TCP4:errno -- )
+   {: lis:TCP4:listener cause:TCP4:errno :}
    cause TCP4:>ACCEPT-FAULT
    MATCH TCP4:accept-fault
       aborted OF ENDOF
-      starved OF cause REPORT-STARVED ACCEPT-PAUSE ENDOF
+      starved OF lis cause STARVED ENDOF
       broken OF [: cause ACCEPT-ERRNO+ ;] STOP-LISTENER ENDOF
    ;MATCH ;
 
@@ -877,7 +972,7 @@ ENUM drained whole short ;ENUM
    lis TCP4:ACCEPT
    MATCH TCP4:accept-result
       accepted OF on-unix ACCEPTED ENDOF
-      failed OF ACCEPT-FAILED ENDOF
+      failed OF {: cause:TCP4:errno :} lis cause ACCEPT-FAILED ENDOF
    ;MATCH ;
 
 
@@ -1843,6 +1938,34 @@ private
    then
    E-STATE REASON:STOP ;
 
+
+\ START's spare, opened before the run is claimed: a START that cannot open it
+\ fails as a short bind does, logged, with E-SOCKET.
+: OPEN-SPARE ( -- n )
+   0 TCP4:SOCKET
+   MATCH TCP4:socket-result
+      opened OF TCP4:CONNECTION>N 1+ nip ENDOF
+      failed OF
+         TCP4:ERRNO>N s" opening" [: s" a spare descriptor" LOG:TEXT+ ;]
+         STEP-FAILED
+      ENDOF
+   ;MATCH ;
+
+
+\ START past its claim, true for the socket BIND holds; a throw leaves the run
+\ bound or idle, and the spare to START to close.
+: SERVE-CLAIMED ( bool n n str n -- )
+   {: held:bool address:n port:n path:str idle:n :}
+   held if address port UNFIT-HELD  path UNFIT-UNIX then
+   idle IDLE-MS !
+   START-COUNTS
+   held 0= if address port path OPEN-CLAIMED then
+   [: LAUNCH ;] catch {: launch:n :}
+   launch 0 <> if UNLAUNCH launch throw then
+   START-ERROR atomic@ {: arm:n :}
+   arm 0 <> if arm START-FAILED then
+   construct run running RUN! ;
+
 public
 
 
@@ -1872,16 +1995,15 @@ public
       s" give how long a connection may stay silent, 1 ms or more" REASON:APPEND
       E-IDLE REASON:STOP
    then
-   CLAIM-START {: held:bool :}
-   held if address port UNFIT-HELD  path UNFIT-UNIX then
-   idle IDLE-MS !
-   START-COUNTS
-   held 0= if address port path OPEN-CLAIMED then
-   [: LAUNCH ;] catch {: launch:n :}
-   launch 0 <> if UNLAUNCH launch throw then
-   START-ERROR atomic@ {: arm:n :}
-   arm 0 <> if arm START-FAILED then
-   construct run running RUN! ;
+   OPEN-SPARE {: spare:n :}
+   false [: drop CLAIM-START ;] catch {: claimed:n :}
+   claimed 0<> if
+      drop  spare 1- TCP4:>CONNECTION CLOSE-CONNECTION  claimed throw
+   then
+   {: held:bool :}
+   spare SPARE !
+   [: held address port path idle SERVE-CLAIMED ;] catch {: code:n :}
+   code 0<> if DROP-SPARE code throw then ;
 
 
 \ The port the listener bound, from BIND or START on.
@@ -1920,6 +2042,7 @@ public
    tasks LEFT-COUNT atomic@ - KILLED-COUNT !
    HALT-LIVE
    begin DROP-FIRST 0= until
+   DROP-SPARE
    PIPE-CLOSE
    0 ENDED atomic!
    START-READY TASK:SEMAPHORE-DESTROY

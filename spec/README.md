@@ -1890,8 +1890,14 @@ construction; it guards that reduction, failing if an edit opens or closes the
 two sockets in different steps. The
 listener accepts a pending connection in one step: it makes the record and the
 task, registers HTTP's cleanup first, links the record into LIVE and activates
-the task; a thread-start failure closes the connection, gives back what was
-made and takes the starved pause.
+the task; a thread-start failure gives back what was made, answers the
+connection 500 and closes it, and the listener goes on. An accept short of
+descriptors gives up the listener's spare descriptor, accepts the connection
+with it, answers 500 and shuts it down, keeping its socket as the spare, with
+no record or task made (Shed); nothing waits for a descriptor. An accept that
+fails again once the spare is given up, or a spare not opened again, ends the
+process, which closes every socket: it is left out, as is a broken accept,
+which stops the listener accepting on both sockets.
 On the waker it drains the waker, swaps ENDED to empty, and for each record
 taken unlinks it, joins its task, frees the task and frees the record. A
 connection's task serves it for its whole life through idle, reading,
@@ -1904,18 +1910,18 @@ last on the record the task's run was given, closes the socket when the same
 CAS wins, counts the task left, pushes the record on ENDED and wakes the
 waker; so a task whose run throws before its body, registering its thread,
 gives its record back too. The body stores the record, then opens the task's
-queue inside its catch, so an open that throws ends the body through its
-finally. A wake posted to an open queue stays pending until a wait of the task
-takes it, and one posted to a task whose queue is not open is dropped. A wait
-for a request (idle) reads STOPPING? first: once it is true the wait lingers,
-parked until bytes, a peer close or the linger's end, and takes a wake without
-leaving. Else, and in a wait for more of a request or of its unread body
-(reading, draining), which reads no STOPPING?, it parks until bytes, a peer
-close, its deadline or a wake, and a wake sends it back to the read. An answer
-that reads STOPPING? true before its send closes the connection, and so does a
-drain that ends short of the whole body. The spec splits the read from the
-park, so a task may be descheduled between them, and lets a handler's own
-waits take the wake.
+queue inside its catch, so an open that throws answers 500 and ends the body
+through its finally, which closes the connection. A wake posted to an open
+queue stays pending until a wait of the task takes it, and one posted to a task
+whose queue is not open is dropped. A wait for a request (idle) reads STOPPING?
+first: once it is true the wait lingers, parked until bytes, a peer close or
+the linger's end, and takes a wake without leaving. Else, and in a wait for
+more of a request or of its unread body (reading, draining), which reads no
+STOPPING?, it parks until bytes, a peer close, its deadline or a wake, and a
+wake sends it back to the read. An answer that reads STOPPING? true before its
+send closes the connection, and so does a drain that ends short of the whole
+body. The spec splits the read from the park, so a task may be descheduled
+between them, and lets a handler's own waits take the wake.
 STOP moves to stopping, wakes the waker and kills the listener,
 walks LIVE waking each record's task's queue, reads the count of started
 tasks, waits until every task has left or the bound passes, sets the kill
@@ -1939,7 +1945,9 @@ sockets open and serves nothing (BoundHeld), and keeps them open until the
 START that follows serves them unless a STOP or a failed START gives them back
 (PortKept); that a live listener's sockets are both open (UnixServed); that a
 START, after a STOP
-included, goes running unless it failed (StartWorks); that the kill count
+included, goes running unless it failed (StartWorks); that a connection pending
+on a listening socket is taken in time unless the listener stops (PendingTaken);
+that the kill count
 equals the tasks still in their body when STOP counts (KillCount); and that a
 task parked in a wait after STOP's walk woke it has a wake pending
 (NoLostWake), so no wait sleeps through a stop to its deadline.
@@ -1949,19 +1957,20 @@ handler may run for ever, and a halted one reaches a pause. The spec takes as
 facts about the code, which it does not check, that nothing in the listener's
 accept pauses and that a batch of records is reaped whole before its next
 pause, since JOIN waits on a semaphore a halt does not end; and that BIND, and
-STOP of a bound run, are each one step, since no listener or task is alive
-then to read the run. It leaves out the
-hint a leaving task gives STOP, whose wait re-checks the counts, so a lost
-hint would only make it wait to its bound; what a taker does with the
-socket beyond closing it; and a broken accept, which stops the listener
-accepting on both sockets. The bounds are two clients, each connecting once,
-and two STARTs, so one START follows a STOP; either START may follow a BIND,
-and a BIND may be stopped unserved; HttpServePassed.cfg has the same bounds
-with the IPv4 socket systemd passed: 179,791 and 185,549 distinct states,
-depth 67, in 33 s and 34 s with `tlc-neubau -workers auto -lncheck final`.
-With each client connecting twice they are 1,367,331 and 1,419,962 distinct
-states, an explorer's count with every property holding; at the measured rate
-they take about 250 s and 260 s, too near tlc-neubau's 300 s limit.
+STOP of a bound run, are each one step, since no listener or task is alive then
+to read the run. It leaves out the hint a leaving task gives STOP, whose wait
+re-checks the counts, so a lost hint would only make it wait to its bound; what
+a taker does with the socket beyond closing it; a broken accept, which stops
+the listener accepting on both sockets; and a pending connection the OS dropped
+itself, as macOS does at EMFILE, or that aborted before accept took it.
+The bounds are two clients, each connecting once, and two STARTs, so one START
+follows a STOP; either START may follow a BIND, and a BIND may be stopped
+unserved; HttpServePassed.cfg has the same bounds with the IPv4 socket systemd
+passed: 179,111 and 184,853 distinct states, depth 67, in 54 s and 43 s with
+`tlc-neubau -workers auto -lncheck final`. With each client connecting twice
+they are 1,367,491 and 1,418,218 distinct states, depth 78, an explorer's count
+with every invariant holding (liveness not checked); at the measured rate they
+take about 410 s and 330 s, past tlc-neubau's 300 s limit.
 
 Check it from the repository root:
 
