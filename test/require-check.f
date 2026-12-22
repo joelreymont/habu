@@ -507,7 +507,7 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
 
 : PART-SEEN ( str -- )
    {: p:str :}
-   p s" /top-part.f+1.hfo" STR:ENDS-WITH? if p FOUND! then ;
+   p s" /top-part..f+1.hfo" STR:ENDS-WITH? if p FOUND! then ;
 
 \ The change time of the file found.
 : FOUND-CHANGED ( -- n n )

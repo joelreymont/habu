@@ -663,8 +663,8 @@ public
    LINK-RUN
    OUT$ s" 42" STR:CONTAINS? TTRUE
    RC @ 0 T=
-   s" /lb-own.f.hfo" 0 KEEP
-   s" /lb-use.f.hfo" 1 KEEP
+   s" /lb-own..f.hfo" 0 KEEP
+   s" /lb-use..f.hfo" 1 KEEP
    s" and a build over the same objects after the main file gains a use of the type" T-LABEL
    true MAIN-SOURCE
    s" lb-main.f" s" objs" LINK-BUILD
@@ -679,7 +679,7 @@ public
    s" lb-twice.f" s" twice-objs" LINK-BUILD
    RC @  dup 0 T<>
    ERR$ s" error[E-BAD-DECLARATION]: `DEFLINEAR LB:tok`" STR:CONTAINS? TTRUE
-   s" /lb-own.f.hfo" 0 KEEP
+   s" /lb-own..f.hfo" 0 KEEP
    s" lb-twice.f" s" twice-objs" LINK-BUILD
    RC @ T=
    ERR$ s" error[E-BAD-DECLARATION]: `DEFLINEAR LB:tok`" STR:CONTAINS? TTRUE

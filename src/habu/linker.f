@@ -760,8 +760,18 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
    BASIS-CTX BASIS-SUM SHA256-END
    BASIS-SUM BASIS-HEX SHA256>HEX ;
 
-\ The object of FILE-KEY's part FILE-PART. A source named a.f.2 or a.f+1 shares the name of a.f's second load or
-\ second part: each fails the other's object at HEADER-CK's key and compiles.
+\ The text onto OBJ-NAME, each `.` and `+` written twice.
+: OBJ-ESCAPED+ ( str -- )
+   {: s:str :}
+   s STR:LEN 0 ?do
+      s STR:DATA i + 1 >str OBJ-NAME BYTES@ VEC:APPEND
+      s STR:DATA i + c@ dup [char] . = swap [char] + = or if
+         s STR:DATA i + 1 >str OBJ-NAME BYTES@ VEC:APPEND
+      then
+   loop ;
+
+\ The object of FILE-KEY's part FILE-PART. The source path's `.` and `+` are written twice and the load's `.N`, the
+\ part's `+K` and `.hfo` once, so no source path spells another's load or part: the name is one to one.
 : OBJECT$ ( -- str )
    OBJ-NAME BYTES@ 0 VEC:RESIZE
    TARGET @ RTARGET:PROFILE$ OBJ-NAME BYTES@ VEC:APPEND  s" /" OBJ-NAME BYTES@ VEC:APPEND
@@ -773,8 +783,8 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
       ENGINE? @ if s" engine" else KERNEL? @ if s" kernel" else s" app" then then OBJ-NAME BYTES@ VEC:APPEND
    then
    FILE-KEY CANON$ PATH-ROOT-NAME {: root:str rest:str :}
-   root STR:LEN 0 > if  s" /" OBJ-NAME BYTES@ VEC:APPEND  root OBJ-NAME BYTES@ VEC:APPEND  then
-   rest OBJ-NAME BYTES@ VEC:APPEND
+   root STR:LEN 0 > if  s" /" OBJ-NAME BYTES@ VEC:APPEND  root OBJ-ESCAPED+  then
+   rest OBJ-ESCAPED+
    FILE-KEY 8 + LE:U64@ {: n:n :}
    n 0 > if  s" ." OBJ-NAME BYTES@ VEC:APPEND  n 1 + FMT:INT$ OBJ-NAME BYTES@ VEC:APPEND  then
    FILE-PART @ {: k:n :}

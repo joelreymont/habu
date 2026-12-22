@@ -243,79 +243,79 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ 8 defer-unset.f's, which A loads before them, 9 pad.f's, then the named tails'.
 : TAIL$ ( n -- str )
    {: i:n :}
-   i 0 = if s" /test/fixtures/file-objects/count.f.hfo" exit then
-   i 1 = if s" /test/fixtures/file-objects/shape.f.hfo" exit then
-   i 2 = if s" /test/fixtures/file-objects/main.f.hfo" exit then
-   i 3 = if s" /test/fixtures/file-objects/reopen.f.hfo" exit then
-   i 4 = if s" /test/fixtures/file-objects/mark.f.hfo" exit then
-   i 5 = if s" /test/fixtures/file-objects/again.f.hfo" exit then
-   i 6 = if s" /test/fixtures/file-objects/again.f.2.hfo" exit then
-   i 7 = if s" /src/core/pointer-storage.f.hfo" exit then
-   i 8 = if s" /test/fixtures/defer-unset.f.hfo" exit then
-   i 9 = if s" /test/fixtures/file-objects/pad.f.hfo" exit then
-   i LOG-FIRST = if s" /test/fixtures/file-objects/log-first.f.hfo" exit then
-   i PATH-MAIN = if s" /test/fixtures/file-objects/path-main.f.hfo" exit then
-   i STALE-SPELL = if s" /test/fixtures/file-objects/stale-spell.f.hfo" exit then
-   i SEALED-SPELL = if s" /test/fixtures/file-objects/sealed-spell.f.hfo" exit then
-   i STORED-RUN = if s" /test/fixtures/file-objects/stored-run.f.hfo" exit then
-   i RETIRED-SPELL = if s" /test/fixtures/file-objects/retired-spell.f.hfo" exit then
-   i ORDER-X2 = if s" /test/fixtures/file-objects/order-x2.f.hfo" exit then
-   i HIDDEN-SPELL = if s" /test/fixtures/file-objects/hidden-spell.f.hfo" exit then
-   i MID-FOUR-LAST = if s" /test/fixtures/file-objects/mid-four.f+3.hfo" exit then
-   i UNCLEAN-LAST = if s" /test/fixtures/file-objects/unclean.f+2.hfo" exit then
-   i FLIP-SECOND = if s" /test/fixtures/file-objects/flip.f+1.hfo" exit then
-   i REDO = if s" /test/fixtures/file-objects/redo.f.hfo" exit then
-   i UNCLEAN-FIRST = if s" /test/fixtures/file-objects/unclean.f.hfo" exit then
-   i UNCLEAN-SECOND = if s" /test/fixtures/file-objects/unclean.f+1.hfo" exit then
-   i ROOT-SET-LAST = if s" /test/fixtures/file-objects/root-set.f+2.hfo" exit then
-   i SPELLED-STRIDE = if s" /spelled/stride.f.hfo" exit then
-   i SPELLED-EFFECT = if s" /spelled/effect.f.hfo" exit then
-   i SPELLED-BLOB = if s" /spelled/blob.f.hfo" exit then
-   i PACKAGED-BARE = if s" /packaged/bare.f.hfo" exit then
-   i PACKAGED-BOXED = if s" /packaged/boxed.f.hfo" exit then
-   i CAST-A = if s" /cast/a.f.hfo" exit then
-   i EVALUATED-LAST = if s" /evaluated/main.f+3.hfo" exit then
-   i OPENED-LAST = if s" /opened/main.f+3.hfo" exit then
-   i CTOR-SUM = if s" /test/fixtures/file-objects/ctor-sum.f.hfo" exit then
-   i EXPORT-MAIN = if s" /test/fixtures/file-objects/export-main.f.hfo" exit then
-   i PT-DEF = if s" /test/fixtures/file-objects/pt-def.f.hfo" exit then
-   i PT-USE = if s" /test/fixtures/file-objects/pt-use.f.hfo" exit then
-   i PFIELD-PF = if s" /pfield/pf.f.hfo" exit then
-   i PFIELD-MAIN = if s" /pfield/pf-main.f.hfo" exit then
-   i MUTUAL-TYPES = if s" /mutual/mt.f.hfo" exit then
-   i MUTUAL-MAIN = if s" /mutual/mt-main.f.hfo" exit then
-   i FOLDED-LAST = if s" /folded/main.f+2.hfo" exit then
-   i SCOPE-OPEN = if s" /test/fixtures/file-objects/scope-open.f.hfo" exit then
-   i SCOPE-USE = if s" /test/fixtures/file-objects/scope-use.f.hfo" exit then
-   i INSIDE-I = if s" /test/fixtures/file-objects/inside-i.f.hfo" exit then
-   i AIO-OBJ = if s" /src/lib/aio.f.hfo" exit then
-   i MOVED-CALL = if s" /moved/four.f+3.hfo" exit then
-   i MOVED-LAST = if s" /moved/four.f+5.hfo" exit then
-   i ZERO-EXTENT = if s" /test/fixtures/file-objects/zero-extent.f.hfo" exit then
-   i ZERO-EXTENT-MAIN = if s" /test/fixtures/file-objects/zero-extent-main.f.hfo" exit then
-   i ADDR-A = if s" /addr/a.f.hfo" exit then
-   i CALL-A = if s" /call/a.f.hfo" exit then
-   i LAID-M = if s" /laid-in/m.f.hfo" exit then
-   i VREC-DECL = if s" /vrec/vr.f.hfo" exit then
-   i VREC-MID = if s" /vrec/vr-mid.f.hfo" exit then
-   i BUFFER-DECL = if s" /test/fixtures/file-objects/buffer-decl.f.hfo" exit then
-   i PARSES-WORD = if s" /test/fixtures/file-objects/parses-word.f.hfo" exit then
-   i READS-READ = if s" /reads/read.f.hfo" exit then
-   i READS-LIST = if s" /reads/list.f.hfo" exit then
-   i READS-LINK = if s" /reads/link.f.hfo" exit then
-   i READS-HELD = if s" /reads/held.f.hfo" exit then
-   i READS-SAME = if s" /reads/same.f.hfo" exit then
-   i READS-ZIP = if s" /reads/zip.f+1.hfo" exit then
-   i READS-TEMP = if s" /reads/temp.f.hfo" exit then
-   i READS-TASK = if s" /reads/task.f.hfo" exit then
-   i READS-ANCHORED = if s" /reads/anchored.f.hfo" exit then
-   i READS-DEVICE = if s" /reads/device.f.hfo" exit then
-   i SCOPED-STR = if s" /scoped/str.f.hfo" exit then
-   i SCOPED-USED = if s" /scoped/used.f.hfo" exit then
-   i SCOPED-INNER = if s" /scoped/inner.f.hfo" exit then
-   i SCOPED-QUAL = if s" /scoped/qual.f.hfo" exit then
-   i SCOPED-INQ = if s" /scoped/inq.f.hfo" exit then
-   s" /test/fixtures/file-objects/seal-second.f.hfo" ;
+   i 0 = if s" /test/fixtures/file-objects/count..f.hfo" exit then
+   i 1 = if s" /test/fixtures/file-objects/shape..f.hfo" exit then
+   i 2 = if s" /test/fixtures/file-objects/main..f.hfo" exit then
+   i 3 = if s" /test/fixtures/file-objects/reopen..f.hfo" exit then
+   i 4 = if s" /test/fixtures/file-objects/mark..f.hfo" exit then
+   i 5 = if s" /test/fixtures/file-objects/again..f.hfo" exit then
+   i 6 = if s" /test/fixtures/file-objects/again..f.2.hfo" exit then
+   i 7 = if s" /src/core/pointer-storage..f.hfo" exit then
+   i 8 = if s" /test/fixtures/defer-unset..f.hfo" exit then
+   i 9 = if s" /test/fixtures/file-objects/pad..f.hfo" exit then
+   i LOG-FIRST = if s" /test/fixtures/file-objects/log-first..f.hfo" exit then
+   i PATH-MAIN = if s" /test/fixtures/file-objects/path-main..f.hfo" exit then
+   i STALE-SPELL = if s" /test/fixtures/file-objects/stale-spell..f.hfo" exit then
+   i SEALED-SPELL = if s" /test/fixtures/file-objects/sealed-spell..f.hfo" exit then
+   i STORED-RUN = if s" /test/fixtures/file-objects/stored-run..f.hfo" exit then
+   i RETIRED-SPELL = if s" /test/fixtures/file-objects/retired-spell..f.hfo" exit then
+   i ORDER-X2 = if s" /test/fixtures/file-objects/order-x2..f.hfo" exit then
+   i HIDDEN-SPELL = if s" /test/fixtures/file-objects/hidden-spell..f.hfo" exit then
+   i MID-FOUR-LAST = if s" /test/fixtures/file-objects/mid-four..f+3.hfo" exit then
+   i UNCLEAN-LAST = if s" /test/fixtures/file-objects/unclean..f+2.hfo" exit then
+   i FLIP-SECOND = if s" /test/fixtures/file-objects/flip..f+1.hfo" exit then
+   i REDO = if s" /test/fixtures/file-objects/redo..f.hfo" exit then
+   i UNCLEAN-FIRST = if s" /test/fixtures/file-objects/unclean..f.hfo" exit then
+   i UNCLEAN-SECOND = if s" /test/fixtures/file-objects/unclean..f+1.hfo" exit then
+   i ROOT-SET-LAST = if s" /test/fixtures/file-objects/root-set..f+2.hfo" exit then
+   i SPELLED-STRIDE = if s" /spelled/stride..f.hfo" exit then
+   i SPELLED-EFFECT = if s" /spelled/effect..f.hfo" exit then
+   i SPELLED-BLOB = if s" /spelled/blob..f.hfo" exit then
+   i PACKAGED-BARE = if s" /packaged/bare..f.hfo" exit then
+   i PACKAGED-BOXED = if s" /packaged/boxed..f.hfo" exit then
+   i CAST-A = if s" /cast/a..f.hfo" exit then
+   i EVALUATED-LAST = if s" /evaluated/main..f+3.hfo" exit then
+   i OPENED-LAST = if s" /opened/main..f+3.hfo" exit then
+   i CTOR-SUM = if s" /test/fixtures/file-objects/ctor-sum..f.hfo" exit then
+   i EXPORT-MAIN = if s" /test/fixtures/file-objects/export-main..f.hfo" exit then
+   i PT-DEF = if s" /test/fixtures/file-objects/pt-def..f.hfo" exit then
+   i PT-USE = if s" /test/fixtures/file-objects/pt-use..f.hfo" exit then
+   i PFIELD-PF = if s" /pfield/pf..f.hfo" exit then
+   i PFIELD-MAIN = if s" /pfield/pf-main..f.hfo" exit then
+   i MUTUAL-TYPES = if s" /mutual/mt..f.hfo" exit then
+   i MUTUAL-MAIN = if s" /mutual/mt-main..f.hfo" exit then
+   i FOLDED-LAST = if s" /folded/main..f+2.hfo" exit then
+   i SCOPE-OPEN = if s" /test/fixtures/file-objects/scope-open..f.hfo" exit then
+   i SCOPE-USE = if s" /test/fixtures/file-objects/scope-use..f.hfo" exit then
+   i INSIDE-I = if s" /test/fixtures/file-objects/inside-i..f.hfo" exit then
+   i AIO-OBJ = if s" /src/lib/aio..f.hfo" exit then
+   i MOVED-CALL = if s" /moved/four..f+3.hfo" exit then
+   i MOVED-LAST = if s" /moved/four..f+5.hfo" exit then
+   i ZERO-EXTENT = if s" /test/fixtures/file-objects/zero-extent..f.hfo" exit then
+   i ZERO-EXTENT-MAIN = if s" /test/fixtures/file-objects/zero-extent-main..f.hfo" exit then
+   i ADDR-A = if s" /addr/a..f.hfo" exit then
+   i CALL-A = if s" /call/a..f.hfo" exit then
+   i LAID-M = if s" /laid-in/m..f.hfo" exit then
+   i VREC-DECL = if s" /vrec/vr..f.hfo" exit then
+   i VREC-MID = if s" /vrec/vr-mid..f.hfo" exit then
+   i BUFFER-DECL = if s" /test/fixtures/file-objects/buffer-decl..f.hfo" exit then
+   i PARSES-WORD = if s" /test/fixtures/file-objects/parses-word..f.hfo" exit then
+   i READS-READ = if s" /reads/read..f.hfo" exit then
+   i READS-LIST = if s" /reads/list..f.hfo" exit then
+   i READS-LINK = if s" /reads/link..f.hfo" exit then
+   i READS-HELD = if s" /reads/held..f.hfo" exit then
+   i READS-SAME = if s" /reads/same..f.hfo" exit then
+   i READS-ZIP = if s" /reads/zip..f+1.hfo" exit then
+   i READS-TEMP = if s" /reads/temp..f.hfo" exit then
+   i READS-TASK = if s" /reads/task..f.hfo" exit then
+   i READS-ANCHORED = if s" /reads/anchored..f.hfo" exit then
+   i READS-DEVICE = if s" /reads/device..f.hfo" exit then
+   i SCOPED-STR = if s" /scoped/str..f.hfo" exit then
+   i SCOPED-USED = if s" /scoped/used..f.hfo" exit then
+   i SCOPED-INNER = if s" /scoped/inner..f.hfo" exit then
+   i SCOPED-QUAL = if s" /scoped/qual..f.hfo" exit then
+   i SCOPED-INQ = if s" /scoped/inq..f.hfo" exit then
+   s" /test/fixtures/file-objects/seal-second..f.hfo" ;
 
 : ROOT! ( str -- ) {: out:str :}
    out s" obj" ROOT FS:JOIN-PATH ROOT-U ! ;
@@ -803,7 +803,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    p s" /end/" STR:CONTAINS?  p FS:BASENAME s" program-" STR:STARTS-WITH? and if
       1 END-N +! exit
    then
-   p s" /src/lib/program-id.f.hfo" STR:ENDS-WITH? if 1 PID-N +! exit then
+   p s" /src/lib/program-id..f.hfo" STR:ENDS-WITH? if 1 PID-N +! exit then
    1 NEWER-N +!
    p STR:DATA FOUND p STR:LEN BYTE-COPY  p STR:LEN FOUND-U ! ;
 
@@ -960,7 +960,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build rewrites only app-end.f's object" LABEL  n 1 T=
    s" and not program-id.f's" LABEL  PID-N @ 0 T=
    s" and no end file's" LABEL  END-N @ 0 T=
-   s" the object it rewrites is app-end.f's" LABEL  FOUND$ s" /app-end.f.hfo" STR:ENDS-WITH? TTRUE
+   s" the object it rewrites is app-end.f's" LABEL  FOUND$ s" /app-end..f.hfo" STR:ENDS-WITH? TTRUE
    LOG-RUN ;
 
 \ T2: pt-use.f's object, FOUND$, removed and compiled again against pt-def.f's kept object; false when
@@ -1778,6 +1778,32 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" build three rewrites no object" LABEL  n 0 T=
    s" prog-r" s\" 1\n" s" the program prints K" NEST-RUN ;
 
+\ A line that loads U's source of that name again by its absolute path.
+: INCLUDE+ ( str -- ) s" include " SRC+  NEST-PATH$ SRC+  s\" \n" SRC+ ;
+
+\ The clash sequence: main.f loads a.f twice, each load adding 1 to r.f's N in a.f's part after its require of r.f,
+\ then sources a.f.2 and a.f+1, whose names spell a.f's second load and a.f's second part.
+: WRITE-CLASH ( -- )
+   L$ s" clash" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
+   s\" variable FILE-OBJECTS-CLASH-N\n" SRC+  s" r.f" NEST-WRITE
+   s" r.f" REQUIRE+  s\" 1 FILE-OBJECTS-CLASH-N +!\n" SRC+  s" a.f" NEST-WRITE
+   s\" : FILE-OBJECTS-CLASH-TWO ( -- n ) 2 ;\n" SRC+  s" a.f.2" NEST-WRITE
+   s\" : FILE-OBJECTS-CLASH-ONE ( -- n ) 1 ;\n" SRC+  s" a.f+1" NEST-WRITE
+   s" a.f" INCLUDE+  s" a.f" INCLUDE+  s" a.f.2" REQUIRE+  s" a.f+1" REQUIRE+
+   s\" : MAIN ( -- ) FILE-OBJECTS-CLASH-N @ . FILE-OBJECTS-CLASH-TWO . FILE-OBJECTS-CLASH-ONE . ;\n" SRC+
+   s" main.f" NEST-WRITE ;
+
+\ Guards linker.f OBJECT$'s names, one per source, load and part: NC2, with nothing changed, links every file,
+\ where a.f's second load and a.f.2, or a.f's second part and a.f+1, sharing an object would compile both.
+: CLASH-CASE ( CMD:command -- CMD:command )
+   WRITE-CLASH
+   s" NC" WHICH!  s" main.f" s" prog-nc" NEST-BUILD 0= if exit then
+   s" prog-nc" s\" 2\n2\n1\n" s" the program prints N and each source's word" NEST-RUN  L$ MARK
+   s" NC2" WHICH!  s" main.f" s" prog-nc" NEST-BUILD 0= if exit then
+   L$ REWRITTEN {: n:n :}
+   s" build two rewrites no object" LABEL  n 0 T=
+   s" prog-nc" s\" 2\n2\n1\n" s" the program prints N and each source's word" NEST-RUN ;
+
 \ The primitive sequence's main.f, which spells u.f's dup; the flag adds a comment line.
 : WRITE-PRIMITIVE-MAIN ( bool -- ) {: edited:bool :}
    s" u.f" REQUIRE+
@@ -1848,7 +1874,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" H6" WHICH!  L$ HB-UNDEFINED drop
    L$ REWRITTEN {: n6:n :}
    s" build six rewrites only main.f's first object" LABEL  n6 1 T=
-   s" the object it rewrites is main.f's" LABEL  FOUND$ s" /main.f.hfo" STR:ENDS-WITH? TTRUE ;
+   s" the object it rewrites is main.f's" LABEL  FOUND$ s" /main..f.hfo" STR:ENDS-WITH? TTRUE ;
 
 \ The probe sequence's s.f: a package with no store, then the text.
 : WRITE-PROBE-S ( str -- ) {: t:str :}
@@ -1926,7 +1952,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    L$ REWRITTEN {: n:n :}
    s" build two rewrites only s.f's object" LABEL  n 1 T=
    s" and writes a new end file's object" LABEL  END-N @ 1 T=
-   s" the object it rewrites is s.f's" LABEL  FOUND$ s" /s.f.hfo" STR:ENDS-WITH? TTRUE
+   s" the object it rewrites is s.f's" LABEL  FOUND$ s" /s..f.hfo" STR:ENDS-WITH? TTRUE
    s" prog-pl" s\" 8\n\n" s" the program prints K" NEST-RUN ;
 
 \ The clause sequence: h.f's definer FILE-OBJECTS-CL has a does> clause, w.f defines a word of the
@@ -2926,7 +2952,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
       SEALED-CASE
       STORED-CASE RETIRED-CASE ORDER-CASE PART-LINK-CASE PIECE-CASE SEAL-CASE SQUAT-CASE SPAWN-REPL-CASE CAUGHT-CASE
       CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE CAUGHT-NONE-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE PARSES-CASE EXPORT-CASE
-      MOVED-CASE COPY-CASE ADDR-CASE CALL-CASE NEST-CASE KEPT-CASE SAME-CASE RETIRE-CASE PRIMITIVE-CASE HB-RETIRE-CASE PROBE-CASE SEARCH-WL-CASE SCOPE-FIND-CASE
+      MOVED-CASE COPY-CASE ADDR-CASE CALL-CASE NEST-CASE KEPT-CASE SAME-CASE RETIRE-CASE CLASH-CASE PRIMITIVE-CASE HB-RETIRE-CASE PROBE-CASE SEARCH-WL-CASE SCOPE-FIND-CASE
       PUBLIC-LOOKUP-CASE CLAUSE-CASE DERIVED-CASE READS-CASE ARENA-CASE PFIELD-CASE
       MUTUAL-CASE VREC-CASE
       DIVISOR-CASE ROUTE-CASE CALLS-CASE SPELLED-CASE FOLDED-CASE FOLDED-TOP-CASE PACKAGED-CASE

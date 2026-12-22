@@ -327,12 +327,12 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
 : KEPT-ROOT$ ( -- str ) KEPT-ROOT KEPT-ROOT-U @ >str ;
 
 : UTIL-SEEN ( str -- )
-   s" /tree/src/core/util.f.hfo" STR:ENDS-WITH? if 1 SEEN-N +! then ;
+   s" /tree/src/core/util..f.hfo" STR:ENDS-WITH? if 1 SEEN-N +! then ;
 
 \ An object of icode.f, copied to its path below KEPT-ROOT.
 : KEEP-ICODE ( str -- )
    {: p:str :}
-   p s" /tree/src/arch/arm64/icode.f.hfo" STR:ENDS-WITH? 0= if exit then
+   p s" /tree/src/arch/arm64/icode..f.hfo" STR:ENDS-WITH? 0= if exit then
    1 SEEN-N +!
    KEPT-ROOT$ p OBJ-ROOT$ BELOW$ JOINED FS:JOIN-PATH {: ju:n :}
    JOINED ju >str {: dst:str :}
