@@ -6095,7 +6095,23 @@ variable HELLO-READ             \ the held peer has read the ClientHello
    1 PERFORM-RETURNED atomic!
    1 TASK:RETURN ;
 
-\ The halt comes once the quiet peer has heard the query, inside the lookup.
+98 constant EADDRINUSE                 \ Linux's, where the lookup case runs
+
+\ Whether the port of the quiet peer's last query is bound: glibc's resolver
+\ holds the query's socket until its lookup ends. A bind that succeeds is closed.
+: SENDER-HELD? ( -- bool )
+   LOOPBACK UDP4:ADDRESS QUIET-FROM 2 + BE:U16@ UDP4:PORT UDP4:BIND
+   MATCH UDP4:open-result
+      opened OF UDP4:CLOSE
+         MATCH UDP4:status
+            ok OF ENDOF
+            failed OF UDP4:ERRNO>N drop ENDOF
+         ;MATCH false ENDOF
+      failed OF UDP4:ERRNO>N EADDRINUSE = ENDOF
+   ;MATCH ;
+
+\ The halt comes once the quiet peer has heard the query, inside the lookup,
+\ which no answer ends before the resolver's 30 s.
 : LOOKUP-CHILD ( -- )
    NEW-VEC HEADER-VEC !
    LOOKUP-NAMESPACE:DNS-PORT OPEN-QUIET-AT
@@ -6109,6 +6125,8 @@ variable HELLO-READ             \ the held peer has read the ClientHello
    HALT-TASK TASK:DONE? TFALSE
    s" a task halted in PERFORM's name lookup ends by the halt's unwind"
    HALTED-PERFORM
+   s" its CLEANUP leaves the lookup running, its query's socket open" T-LABEL
+   SENDER-HELD? TTRUE
    CLOSE-QUIET
    HEADER VEC:DELETE ;
 
