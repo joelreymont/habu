@@ -84,6 +84,24 @@ TYPED-VARIABLE NUL-OTHER n
 : HELD-DEAD ( n n -- n ) {: x:n k:n :} k 0< if k MAG drop x MAG drop then k 1+ ; keep-call
 : SPIN ( n -- n ) 1 0 do loop ;
 : RES ( n n -- n ) {: q:n k:n :} k 0< if k SPIN drop q q q {: z1:n z2:n z3:n :} q z3 + z1 + z2 + SPIN drop then k 1+ ; keep-call
+\ ADOPT-LIKE stores three cells through ROOM, whose only call is in its arm;
+\ SRC-ADOPT writes its `if`s in place.
+5 TYPED-BUFFER ROOM-TB n
+TYPED-VARIABLE ROOM-CELL n
+: NO-ROOM ( -- n ) 1 ; keep-call
+: ROOM ( -- n ) ROOM-CELL @ dup 0= if drop NO-ROOM then ;
+: ROOM-AT ( n -- ^n ) ROOM + ROOM-TB ;
+: ADOPT-LIKE ( n -- ) 0 ROOM-AT !  1 1 ROOM-AT !  0 2 ROOM-AT ! ;
+: SRC-ADOPT ( n -- )
+   ROOM-CELL @ dup 0= if drop NO-ROOM then  0 + ROOM-TB !
+   1  ROOM-CELL @ dup 0= if drop NO-ROOM then  1 + ROOM-TB !
+   0  ROOM-CELL @ dup 0= if drop NO-ROOM then  2 + ROOM-TB ! ;
+: ROOM2 ( -- n ) ROOM ROOM + ;
+: ROOM2-USE ( -- n ) ROOM2 1+ ;
+: ROOM-SUM ( n -- n ) 0 swap 0 ?do i ROOM-AT @ + loop ;
+: CALLS-BOTH ( n -- n ) dup 0< if KEPT else NO-ROOM + then ;
+: BOTH-SUM ( n -- n ) 0 swap 0 ?do i CALLS-BOTH + loop ;
+: BOTH-THEN ( n -- n ) dup 0< if KEPT else KEPT then  dup 5 > if KEPT then  1+ ;
 : KEPT-USE ( n -- n ) KEPT 2 * ;
 : KEPT-LESS ( n n -- bool ) < ; keep-call
 : KEPT-LESS-AT ( ^bool n n -- ) KEPT-LESS swap ! ;
@@ -303,8 +321,8 @@ private
    s" stp x29" s" b."
    s" loop calling each turn makes its frame before the loop" OUT-BEFORE ;
 
-\ Frames: an arm that calls makes its own in a frameless loop and outside one comes
-\ before an `if` a later call follows; a held local's skip path makes none.
+\ Frames: a calling arm makes its own; one comes first where every path calls
+\ and a use follows, or each turn calls; a path skipping every call makes none.
 : CHECK-ARMS-FRAME ( -- )
    9 CALLS-IN-ARMS 0 T=  52 CALLS-IN-ARMS -1 T=  62 CALLS-IN-ARMS -2 T=
    9 CALLS-IN-ARM-CASE 0 T=  69 CALLS-IN-ARM-CASE -1 T=
@@ -317,8 +335,9 @@ private
    s" stp x29" 2 s" loop calling in an arm and a case makes a frame in each" OUT-COUNT
    [: s" CODE-DUMP-ARM64-TEST:CALLS-IN-IFS" DUMP-BODY ;] GE-CAPTURE-ACTION
    s" calls in two ifs" GE-EXPECT-OK
-   s" stp x29" s" b."
-   s" calls in two ifs make the frame before the first" OUT-BEFORE
+   s" b." s" stp x29"
+   s" calls in two ifs make no frame before the first branch" OUT-BEFORE
+   s" stp x29" 2 s" calls in two ifs make a frame in each" OUT-COUNT
    3 7 HELD-ARM 8 T=  9 7 HELD-ARM 8 T=
    [: s" CODE-DUMP-ARM64-TEST:HELD-ARM" DUMP-BODY ;] GE-CAPTURE-ACTION
    s" held local past an arm's call" GE-EXPECT-OK
@@ -331,7 +350,47 @@ private
    7 -3 RES -2 T=  7 3 RES 4 T=
    [: s" CODE-DUMP-ARM64-TEST:RES" DUMP-BODY ;] GE-CAPTURE-ACTION
    s" held local read last past slots stored from it" GE-EXPECT-OK
-   s" mov x9, x21" 0 s" held local read last past slots stored from it is not put back at the `then`" OUT-COUNT ;
+   s" mov x9, x21" 0 s" held local read last past slots stored from it is not put back at the `then`" OUT-COUNT
+   0 ROOM-CELL !  7 ADOPT-LIKE  1 ROOM-TB @ 7 T=  2 ROOM-TB @ 1 T=  3 ROOM-TB @ 0 T=
+   2 ROOM-CELL !  9 ADOPT-LIKE  2 ROOM-TB @ 9 T=  3 ROOM-TB @ 1 T=  4 ROOM-TB @ 0 T=
+   [: s" CODE-DUMP-ARM64-TEST:ADOPT-LIKE" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" stores through replays calling only in their arms" GE-EXPECT-OK
+   s" b." s" stp x29"
+   s" stores through replays calling only in their arms make no frame before the first branch" OUT-BEFORE
+   s" stp x29" 3 s" stores through replays calling only in their arms make a frame in each arm" OUT-COUNT
+   0 ROOM-CELL !  5 SRC-ADOPT  1 ROOM-TB @ 5 T=  2 ROOM-TB @ 1 T=  3 ROOM-TB @ 0 T=
+   2 ROOM-CELL !  6 SRC-ADOPT  2 ROOM-TB @ 6 T=  3 ROOM-TB @ 1 T=  4 ROOM-TB @ 0 T=
+   [: s" CODE-DUMP-ARM64-TEST:SRC-ADOPT" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" stores through ifs calling only in their arms" GE-EXPECT-OK
+   s" b." s" stp x29"
+   s" stores through ifs calling only in their arms make no frame before the first branch" OUT-BEFORE
+   s" stp x29" 3 s" stores through ifs calling only in their arms make a frame in each arm" OUT-COUNT
+   0 ROOM-CELL !  ROOM2-USE 3 T=  2 ROOM-CELL !  ROOM2-USE 5 T=
+   [: s" CODE-DUMP-ARM64-TEST:ROOM2-USE" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" two replayed ifs in one mention" GE-EXPECT-OK
+   s" b." s" stp x29"
+   s" two replayed ifs in one mention make no frame before the first branch" OUT-BEFORE
+   s" stp x29" 2 s" two replayed ifs in one mention make a frame in each arm" OUT-COUNT
+   0 ROOM-CELL !  3 ROOM-SUM 12 T=  2 ROOM-CELL !  2 ROOM-SUM 7 T=
+   [: s" CODE-DUMP-ARM64-TEST:ROOM-SUM" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" loop over a replay calling only in its arm" GE-EXPECT-OK
+   s" b." s" stp x29"
+   s" loop over a replay calling only in its arm makes no frame before the first branch" OUT-BEFORE
+   s" stp x29" 1 s" loop over a replay calling only in its arm makes a frame in its arm" OUT-COUNT
+   -3 CALLS-BOTH -2 T=  3 BOTH-SUM 6 T=  0 BOTH-SUM 0 T=
+   [: s" CODE-DUMP-ARM64-TEST:BOTH-SUM" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" loop over a replay calling in both arms" GE-EXPECT-OK
+   s" stp x29" s" b."
+   s" loop over a replay calling in both arms makes its frame before the loop" OUT-BEFORE
+   s" stp x29" 1 s" loop over a replay calling in both arms makes one frame" OUT-COUNT
+   s" bl " 2
+   s" loop over a replay calling in both arms replays both calls" OUT-COUNT
+   -3 BOTH-THEN -1 T=  7 BOTH-THEN 10 T=  2 BOTH-THEN 4 T=
+   [: s" CODE-DUMP-ARM64-TEST:BOTH-THEN" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" calls in both arms, then in an if" GE-EXPECT-OK
+   s" stp x29" s" b."
+   s" calls in both arms, then in an if, make the frame before the first branch" OUT-BEFORE
+   s" stp x29" 1 s" calls in both arms, then in an if, make one frame" OUT-COUNT ;
 
 \ A copy word that branches and exits early lowers in its caller: its compare
 \ and branch in place, no call, each arm answering as its call does.

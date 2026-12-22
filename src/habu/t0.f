@@ -3274,20 +3274,33 @@ DYNAMIC-BUFFER HOP-SLOT n
    op 90 = if EMIT-DBASE? exit then
    true ;
 
-\ Whether a mention of copy word rec lowers its steps, whether a step binds and
-\ whether one calls, read in place: the GIVEN- steps stay as they are.
-: REPLAYS? ( ^n -- bool bool bool )
+\ Whether a mention of copy word rec lowers its steps, whether one binds or
+\ calls and whether every path calls, read in place: GIVEN- steps stay.
+: REPLAYS? ( ^n -- bool bool bool bool )
    NDICT:COPY-STEPS {: s:str :}
-   true false false 0                   \ lowers, binds, calls, at
+   true false false false 0 0 0   \ lowers, binds, calls, r, skips, joins, at
+   \ r: every path so far calls; skips, joins: per open `if`, bit 0 innermost,
+   \ its skip's r, its ended arms' r anded; CALL-COPY-MAX nests under 64 `if`s
    begin dup s STR:LEN < while
       s swap NDICT:STEP-NEXT nip
-      {: lowers:bool binds:bool calls:bool op:n next:n :}
+      {: lowers:bool binds:bool calls:bool r:bool skips:n joins:n op:n next:n :}
+      skips 1 and 0<>  joins 1 and 0<>  {: skip:bool join:bool :}
       lowers op LOWERS? and
-      binds op NDICT:STEP-BIND = or  calls op NDICT:STEP-CALL = or  next
+      binds op NDICT:STEP-BIND = or  calls op NDICT:STEP-CALL = or
+      op NDICT:STEP-IF = if
+         r  skips 1 lshift  r bool>n 1 and or  joins 1 lshift 1 or
+      else op NDICT:STEP-ELSE = if
+         skip  skips 1 or  joins -2 and  join r and bool>n 1 and  or
+      else op NDICT:STEP-THEN = if
+         r join and skip and  skips 1 rshift  joins 1 rshift
+      else
+         r op NDICT:STEP-CALL = or  skips joins
+      then then then
+      next
    repeat drop
-   {: lowers:bool binds:bool calls:bool :}
-   lowers 0= if false false calls exit then
-   true binds calls ;
+   {: lowers:bool binds:bool calls:bool always:bool skips:n joins:n :}
+   lowers 0= if false false calls always exit then
+   true binds calls always ;
 
 EXPORT CHECKER-TAPE:K-IS
 
@@ -3299,38 +3312,36 @@ EXPORT CHECKER-TAPE:K-IS
    k 1- TOKEN-A0 @ {: v:n :}
    v 0 <>  v -1 <> and ;
 
-\ For token k: whether it becomes a call, as CALL-TOKEN and WORD-CALL lower it,
-\ a copy word's when it is called or holds a call step, and whether it replays
-\ a copy word binding a local, which the replay may bind in a frame slot or home
-\ (PLACE-REPLAYED).
-: TOKEN-USES ( n -- bool bool ) {: k:n :}
+\ For token k: whether it becomes a call (CALL-TOKEN, WORD-CALL), whether its
+\ replay binds a local (PLACE-REPLAYED) and whether it calls on every path.
+: TOKEN-USES ( n -- bool bool bool ) {: k:n :}
    k TOKEN-KIND @ {: kind:n :}
-   kind K-PRINTED-STRING =  kind K-IS = or if true false exit then
-   kind K-CONTROL = if  k TOKEN-A0 @ CF-RECURSE =  false exit then
-   kind K-NAME =  kind K-CALL = or 0= if false false exit then
+   kind K-PRINTED-STRING =  kind K-IS = or if true false true exit then
+   kind K-CONTROL = if  k TOKEN-A0 @ CF-RECURSE =  false over exit then
+   kind K-NAME =  kind K-CALL = or 0= if false false false exit then
    k TOKEN-A0 @ {: r:n :}
-   r 0< if false false exit then
+   r 0< if false false false exit then
    r XREF-REC {: rec:^ :}
-   kind K-NAME =  rec XREF-FLAGS DNAME-IMM and 0<>  and if false false exit then
-   r CAST-REC? if false false exit then
+   kind K-NAME =  rec XREF-FLAGS DNAME-IMM and 0<>  and if false false false exit then
+   r CAST-REC? if false false false exit then
    r OP-CODE {: code:n :}
    code 0<> if
       code 4 =  code 26 = or  k LIT-DIVISOR? 0= and
       code 71 =  EMIT-FMA? 0= and  or
       code 90 =  EMIT-DBASE? 0= and  or
-      false exit
+      false over exit
    then
    rec XREF-FLAGS DKIND:MASK and {: dk:n :}
-   dk DKIND:VAL =  dk DKIND:ADDR = or  k MEMBER? or  if false false exit then
-   rec NDICT:COPY? 0= if true false exit then
-   rec REPLAYS? {: replayed:bool binds:bool calls:bool :}
-   replayed 0= if true false exit then
-   calls binds ;
+   dk DKIND:VAL =  dk DKIND:ADDR = or  k MEMBER? or  if false false false exit then
+   rec NDICT:COPY? 0= if true false true exit then
+   rec REPLAYS? {: replayed:bool binds:bool calls:bool always:bool :}
+   replayed 0= if true false true exit then
+   calls binds always ;
 
 \ Whether token k becomes a call (TOKEN-USES): a wrong answer costs only speed,
 \ at a loop head (THE LOOP HEADS) and for a home (THE HOMES), as a unit that
 \ binds a home saves it whether it calls or not.
-: CALLS? ( n -- bool ) TOKEN-USES drop ;
+: CALLS? ( n -- bool ) TOKEN-USES 2drop ;
 
 \ Whether a token of the unit after token j, before the first that becomes a
 \ call, mentions data address v, or an open loop's head keeps v (THE LOOP
@@ -4144,10 +4155,11 @@ variable RL-HOMES                    \ HOME-USE when the replay began
 \ use pays for it. It makes it before an `if`, `case` or MATCH that a use
 \ inside reaches the closer of when a use follows it before the arm around it
 \ ends: else the arm and the use after would each make it, a join having ended
-\ the arm's. A path past `exit`, `leave` or `again` is dead. Inside a loop
-\ whose opener left the path without it, that structure also needs a use on
-\ every live path through it to the arm's end, one after it counting only at
-\ the arm's own depth: else a turn that skips the uses makes it. The walk
+\ the arm's. Where a live path leaves the structure without a use, a use after
+\ counts only at the structure's depth and on every path, a replay only where
+\ every path through it calls; where none does, any use after counts. A path
+\ past `exit`, `leave` or `again` is dead: one that leaves by `exit` without a
+\ use still pays for a frame made before the opener. The walk
 \ models only which paths reach a token: FW-REACH steps a stack of the
 \ structures opened since the opener, FW-R holding FW-USED when a live path
 \ reaches the token through a use and FW-BARE when one reaches it through
@@ -4199,21 +4211,21 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
    r OP-CODE 0<>  r CATCH-REC @ = or  t HOP? or if false exit then
    r XREF-REC {: rec:^ :}
    rec NDICT:COPY? if
-      rec REPLAYS? {: replayed:bool binds:bool calls:bool :}
+      rec REPLAYS? {: replayed:bool binds:bool calls:bool always:bool :}
       replayed calls and if  rec LAST-CALL-TAILS? exit  then
    then
    rec  rec REC-START  ENTERED {: to:n in:n out:n :}
    to EXEC-START @ = if false exit then
    to out true TAIL? ;
 
-\ Whether token t is a use; a bind is one outside loops too: after a join ended an
-\ arm's frame, a bind into a vreg holding another cell makes it again.
-: USE? ( n -- bool ) {: t:n :}
-   t TOKEN-KIND @ K-LOCAL-CLOSE = if true exit then
-   t TOKEN-USES {: call:bool binds:bool :}
-   binds if true exit then
-   call 0= if false exit then
-   t TAIL-TOKEN? 0= ;
+\ Whether token t is a use on some path and on every one, a replay that calls
+\ on only some of its paths on some; a bind on every, as one may make the frame.
+: USE? ( n -- bool bool ) {: t:n :}
+   t TOKEN-KIND @ K-LOCAL-CLOSE = if true true exit then
+   t TOKEN-USES {: call:bool binds:bool always:bool :}
+   binds if true true exit then
+   call 0= if false false exit then
+   t TAIL-TOKEN? 0=  dup always and ;
 
 : FW-PUSH ( n n -- ) {: kind:n alt:n :}
    FW-N @ {: k:n :}
@@ -4298,34 +4310,29 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 : FW-REACH ( n -- n bool )
    0 FW-N !  FW-BARE FW-R !  0 FW-BACKS !
    begin dup UNIT-TOKEN? while
-      dup USE?  FW-R @ 0<>  and if FW-USED FW-R ! then
+      dup USE? {: some:bool every:bool :}
+      FW-R @ 0<>  some and if
+         every if FW-USED else FW-R @ FW-USED or then FW-R !
+      then
       FW-R @ FW-BEFORE !
       dup FW-STEP
       NEXT-OWN
       FW-N @ 0= if FW-BEFORE @ FW-R @ or FW-USED and 0<> exit then
    repeat FW-R @ FW-USED and 0<> ;
 
-\ Whether a use lies from token t to the end of the arm t is in; with own,
-\ one at the arm's own depth.
+\ Whether a use lies from token t to the end of the arm t is in; with own, one
+\ on every path at the arm's own depth, else one on some path at any depth.
 : USE-AFTER? ( n bool -- bool ) {: own:bool :}
    0 FW-D !
    begin dup UNIT-TOKEN? while
       dup TOKEN-KIND @ K-CONTROL =  over TOKEN-A0 @ CF-ELSE = and  FW-D @ 0= and if
          drop false exit
       then
-      dup USE?  own 0=  FW-D @ 0= or  and if drop true exit then
+      dup USE?  own if nip FW-D @ 0= and else drop then  if drop true exit then
       dup FW-DEPTH FW-D +!
       FW-D @ 0< if drop false exit then
       NEXT-OWN
    repeat drop false ;
-
-\ Whether an open loop's opener left the path without the frame.
-: FRAMELESS-LOOP? ( -- bool )
-   CS-N @ 0 ?do
-      i CS-KIND @ dup CS-BEGIN =  swap CS-DO = or  i CS-FRAME @ 0= and if
-         true unloop exit
-      then
-   loop false ;
 
 \ Before opener token j, the frame where its structure needs it first.
 : FRAME-FIRST ( n -- ) {: j:n :}
@@ -4338,7 +4345,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
       FW-BACKS @ FW-USED <> if exit then
    else
       hit 0= if exit then
-      next  FW-R @ FW-BARE and 0<>  FRAMELESS-LOOP? and  USE-AFTER? 0= if exit then
+      next  FW-R @ FW-BARE and 0<>  USE-AFTER? 0= if exit then
    then
    true EMIT-FRAME ;
 
@@ -4391,7 +4398,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
    FRAME-MADE @ if exit then
    k STEP-REACH {: next:n hit:bool :}
    hit 0= if exit then
-   next  FW-R @ FW-BARE and 0<>  FRAMELESS-LOOP? and  STEP-AFTER? 0= if exit then
+   next  FW-R @ FW-BARE and 0<>  STEP-AFTER? 0= if exit then
    true EMIT-FRAME ;
 
 \ Given step k of a mention at text offset loc.
