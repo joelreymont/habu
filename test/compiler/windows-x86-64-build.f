@@ -17,6 +17,9 @@
 \ FUNCTION: under PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is
 \ not defined there: each is rejected. A top level that catches a missing
 \ file's failure states the build machine's errno text.
+\ A top level registering a file and a directory to remove at exit has each
+\ removal rejected once, at the file as an exit action's, never restated, and
+\ each path left is named on a line of its own.
 \ Each rejection is its own build, because a build stops at its first. The
 \ program cut at its headers' page is rejected by the size report as an extent
 \ past the file's end. src/lib/ffi-callback-win-test.f, which declares no
@@ -313,6 +316,36 @@ HEADERS-PAGE BUFFER: IMAGE
    CMD:OUT$ s" : No such file or directory" STR:CONTAINS? TTRUE
    s" a top level that catches a missing file's failure builds" T-LABEL  rc 0 T= ;
 
+\ A top level registering left-file, then left-dir, under the case's root.
+: LEFT-SRC! ( -- )
+   SOURCE$ S\" require src/lib/fs-mutate.f\ns\" " FS:WRITE-ALL
+   SOURCE$ s" left-file" PLACED$ FS:APPEND-FILE
+   SOURCE$ S\" \" FS:CLEANUP+\ns\" " FS:APPEND-FILE
+   SOURCE$ s" left-dir" PLACED$ FS:APPEND-FILE
+   SOURCE$ S\" \" FS:CLEANUP-DIR+\n: MAIN ( -- ) ;\n" FS:APPEND-FILE ;
+
+\ Both paths exist, so each removal runs on the build host and is rejected.
+: LEFT-CASE ( CMD:command -- CMD:command )
+   s" " s" left.f" s" left.exe" CASE!
+   LEFT-SRC!
+   s" left-file" PLACED$ s" kept" FS:WRITE-ALL
+   s" left-dir" PLACED$ FS:MAKE-DIRS
+   BUILD {: rc:n :}
+   CMD:ERR$ s" error[" STR:COUNT-SUB {: records:n :}
+   CMD:ERR$ s\" left.f\n  | raised by an exit action this file's top level registered"
+      STR:COUNT-SUB {: placed:n :}
+   CMD:ERR$ s" cleanup at exit threw" STR:CONTAINS? {: restated:bool :}
+   CMD:ERR$ s" hb: cleanup at exit left `" STR:COUNT-SUB {: lines:n :}
+   CMD:ERR$ s" left-file" PLACED$ STR:COUNT-SUB {: file:n :}
+   CMD:ERR$ s" left-dir" PLACED$ STR:COUNT-SUB {: dir:n :}
+   s" a top level's cleanup at exit fails the build" T-LABEL  rc 0<> TTRUE
+   s" each removal's rejection is stated once" T-LABEL  records 2 T=
+   s" each is placed at the file, raised by an exit action" T-LABEL  placed 2 T=
+   s" no cleanup restates a rejection" T-LABEL  restated TFALSE
+   s" a line names each path left" T-LABEL  lines 2 T=
+   s" the file left is named once" T-LABEL  file 1 T=
+   s" the directory left is named once" T-LABEL  dir 1 T= ;
+
 \ A Windows test program, built here and run on Windows by hand, in a directory
 \ of its own so no other case's LICENSES/ stands beside it.
 : CALLBACK-TEST ( CMD:command -- CMD:command )
@@ -384,7 +417,7 @@ variable ROW-SEEN
 
 : CHECK ( -- )
    [: STAND-IN SAME-BUILDS HEADER CUT VERSIONED DLL-BLOCKED REJECTIONS
-      NO-PROCESS-HANDLE UNPROVIDED ERRNO-TEXT-CASE CALLBACK-TEST ENGINE
+      NO-PROCESS-HANDLE UNPROVIDED ERRNO-TEXT-CASE LEFT-CASE CALLBACK-TEST ENGINE
       KERNEL-LENS ;]
    CMD:WITH-COMMAND ;
 

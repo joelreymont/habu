@@ -55,11 +55,13 @@ is SwiftX's ([swiftx.md](swiftx.md)), with the differences stated below.
 - Top level executes on the host. A data word answers there what it answers
   on the target, in either section: a constant its value, any other the
   address of its data.
-- A target word a cross-build runs is rejected by name (`E-TARGET-WORD`),
-  whether top level names it or a host word calls it. A host word that names one compiles:
-  rejecting it there would put every caller of a target word in a target
-  section too. `'` names a target word without calling it: its token can be
-  stored in data, and executing the token on the host is the same rejection.
+- A target word a cross-build runs is rejected by name (`E-TARGET-WORD`), or
+  by its address once its file's failure has removed the name, whether top
+  level names it or a host word calls it. A host word that names one
+  compiles: rejecting it there would put every caller of a target word in a
+  target section too. `'` names a target word without calling it: its token
+  can be stored in data, and executing the token on the host is the same
+  rejection.
 - A `FUNCTION:` declaration is a target word: its import names the target's
   library. The file libraries' words (`os-file`, `fs*`, `fd`) that hold one
   system's own numbers or record layout are target words. What top level

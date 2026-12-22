@@ -3,12 +3,15 @@
 \ resizes and frees a heap block, spawned from the tree's root because
 \ hb-build.f reads its argv. Neither file it writes is run. A program whose top
 \ level binds its callback is rejected: binding runs MAIN-BASE, a target
-\ word; so is one whose top level calls a FUNCTION: word or the loader. One
-\ whose top level reads FFI:ERRNO reads the build machine's errno, and one whose
-\ top level fails to remove a directory states the build machine's text for it.
-\ A top level that reads one system's file numbers, lists a directory, makes a
-\ temporary directory or registers a tree to remove at exit is rejected by name;
-\ one that writes a file and reads its size builds.
+\ word; so is one whose top level calls a FUNCTION: word or the loader, and one
+\ whose exit action does, placed at the file once; when the top level then
+\ throws, the action's word has no record left and its code is named by its
+\ address, before the throw's own record. One whose top level reads
+\ FFI:ERRNO reads the build machine's errno, and one whose top level fails to
+\ remove a directory states the build machine's text for it. A top level that
+\ reads one system's file numbers, lists a directory, makes a temporary
+\ directory or registers a tree to remove at exit is rejected by name; one
+\ that writes a file and reads its size builds.
 
 require src/lib/string.f
 require src/lib/span.f
@@ -144,9 +147,12 @@ LISTED-CAP BUFFER: LISTED
    CMD:ERR$ s" error[E-TARGET-WORD]: a build cannot run target word `GETPID-CALL`"
       STR:CONTAINS? {: classed:bool :}
    CMD:ERR$ s" callback.f:4:8" STR:CONTAINS? {: placed:bool :}
-   classed placed and  rc 0<> and 0= if rc SHOW then
+   CMD:ERR$ s" = help: call `GETPID-CALL` only inside a definition the target runs"
+      STR:CONTAINS? {: helped:bool :}
+   classed placed and helped and  rc 0<> and 0= if rc SHOW then
    s" the rejection is E-TARGET-WORD" T-LABEL  classed TTRUE
    s" the rejection names GETPID-CALL on the call's line" T-LABEL  placed TTRUE
+   s" the help says to call GETPID-CALL inside a definition" T-LABEL  helped TTRUE
    s" the FFI program's cross-build fails" T-LABEL  rc 0<> TTRUE ;
 
 \ A program whose top level reads FFI:ERRNO after realpath fails on a missing
@@ -255,9 +261,47 @@ LISTED-CAP BUFFER: LISTED
    s" the writing program's cross-build exits 0" T-LABEL  rc 0 T=
    s" its top level reads the size it wrote" T-LABEL  sized TTRUE ;
 
+\ A program whose top level adds an exit action that calls a FUNCTION: word:
+\ the action runs as the file's part ends, when no token of the file names it.
+: EXIT-SOURCE$ ( -- str )
+   S\" require src/lib/ffi-abi.f\nrequire src/lib/at-exit.f\nPROCESS-SYMBOLS\nFUNCTION: GETPID-CALL getpid ( -- i32 ) ;FUNCTION\n: BYE ( -- ) GETPID-CALL drop ;\n' BYE AT-EXIT:ADD\n: MAIN ( -- ) ;\n" ;
+
+: EXIT-CASE ( CMD:command -- CMD:command )
+   SRC$ EXIT-SOURCE$ FS:WRITE-ALL
+   SRC$ PROG$ BUILD {: rc:n :}
+   CMD:ERR$ s" error[" STR:COUNT-SUB {: records:n :}
+   CMD:ERR$ s\" callback.f\n  | raised by an exit action this file's top level registered"
+      STR:CONTAINS? {: placed:bool :}
+   records 1 =  placed and  rc 0<> and 0= if rc SHOW then
+   s" the exit action's cross-build fails" T-LABEL  rc 0<> TTRUE
+   s" the exit action's rejection is stated once" T-LABEL  records 1 T=
+   s" it is placed at the program's file, raised by an exit action" T-LABEL  placed TTRUE ;
+
+\ The same exit action, its top level then throwing -99: the file's own words
+\ have no record when the action runs.
+: UNDONE-SOURCE$ ( -- str )
+   S\" require src/lib/ffi-abi.f\nrequire src/lib/at-exit.f\nPROCESS-SYMBOLS\nFUNCTION: GETPID-CALL getpid ( -- i32 ) ;FUNCTION\n: BYE ( -- ) GETPID-CALL drop ;\n' BYE AT-EXIT:ADD\n: FAIL ( -- ) -99 throw ; FAIL\n: MAIN ( -- ) ;\n" ;
+
+: UNDONE-CASE ( CMD:command -- CMD:command )
+   SRC$ UNDONE-SOURCE$ FS:WRITE-ALL
+   SRC$ PROG$ BUILD {: rc:n :}
+   CMD:ERR$ s" error[" STR:COUNT-SUB {: records:n :}
+   CMD:ERR$ s" error[E-TARGET-WORD]: a build cannot run the code at " STR:CONTAINS? {: named:bool :}
+   CMD:ERR$ s\" callback.f\n  | raised by an exit action this file's top level registered"
+      STR:CONTAINS? {: placed:bool :}
+   CMD:ERR$ s\" registered\n\nerror[E-THROW]: nothing caught a throw of code -99"
+      STR:CONTAINS? {: thrown:bool :}
+   records 2 =  named and  placed and  thrown and  rc 0<> and 0= if rc SHOW then
+   s" the undone exit action's cross-build fails" T-LABEL  rc 0<> TTRUE
+   s" it states two records, the action's and the throw's" T-LABEL  records 2 T=
+   s" the action's rejection names its code by address" T-LABEL  named TTRUE
+   s" it is placed at the program's file, raised by an exit action" T-LABEL  placed TTRUE
+   s" the top level's throw is stated after it" T-LABEL  thrown TTRUE ;
+
 : CHECKS ( -- )
    [: ENGINE-CASE PROGRAM-CASE BIND-CASE HEAP-CASE FFI-CASE ERRNO-CASE RMDIR-CASE
-      DLOPEN-CASE NOFOLLOW-CASE LIST-CASE MKTEMP-CASE CLEANUP-TREE-CASE WRITE-CASE ;]
+      DLOPEN-CASE NOFOLLOW-CASE LIST-CASE MKTEMP-CASE CLEANUP-TREE-CASE WRITE-CASE
+      EXIT-CASE UNDONE-CASE ;]
    CMD:WITH-COMMAND ;
 
 : REMOVE ( -- ) DIR$ FS:REMOVE-TREE ;

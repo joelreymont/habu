@@ -197,11 +197,8 @@ variable GJA-LX
 : GJA-NOTES ( JSON:value -- )
    GJA-OBJ ;
 
-\ A record in REJECTION's JSON form (src/core/rejection.f): severity, code and
-\ message; a record placed at a line also has file, column, byte_start no
-\ greater than byte_end, token, source_line and label, and may have evaluated,
-\ an object of exactly source_line, column from 1 and token; notes is an object
-\ with no key repeated and help a string; no other key.
+\ A record in REJECTION's JSON form (src/core/rejection.f); a record with no
+\ line is placed at a file alone, with file and label, or nowhere.
 : GJA-RECORD-FORM ( JSON:value -- ) {: root:JSON:value :}
    root GJA-OBJ
    root s" severity" GJA-REQ {: sev :}

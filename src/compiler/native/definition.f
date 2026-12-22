@@ -310,23 +310,32 @@ private
 EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
 TKA-CELL RESERVED-PTR-U8-CELL READ-AT
 
+\ The word record r names, or the code at xt for no record (r is -1), written
+\ into the open record.
+: CALLEE. ( n n -- ) {: r:n xt:n :}
+   r 0 < if s" the code at " REJECTION:EMIT-STR  xt REJECTION:EMIT-N exit then
+   96 REJECTION:EMIT1  r XREF-REC XREF-NAME$ REJECTION:EMIT-STR  96 REJECTION:EMIT1 ;
+
 public
 
-\ The record entering at xt has no host code: a cross-build's host routine for
-\ it ends here, placed at the token the interpreter read last.
+\ The target word entering at xt has no host code: a cross-build's host routine
+\ for it ends here. No reader can move a library's word to a `host` section.
 : TARGET-ERROR ( n -- )
-   XREF:ENTRY-REC {: r:n :}
-   r -1 = if E-COMP-STATE throw then
-   r XREF-REC XREF-NAME$ {: na:str :}
+   {: xt:n :}
+   xt XREF:ENTRY-REC {: r:n :}
    s" E-TARGET-WORD" REJECTION:OPEN
-   s" a build cannot run target word `" REJECTION:EMIT-STR
-   na REJECTION:EMIT-STR  96 REJECTION:EMIT1
+   s" a build cannot run " REJECTION:EMIT-STR
+   r 0 >= if s" target word " REJECTION:EMIT-STR then
+   r xt CALLEE.
    SRCLOC:TOKEN$ >str REJECTION:AT
    s" runs a target word" REJECTION:EMIT-STR
-   REJECTION:HELP
-   s" define `" REJECTION:EMIT-STR  na REJECTION:EMIT-STR
-   s" ` in a `host` section if the build runs it, or call it only from target words"
-   REJECTION:EMIT-STR
+   r 0 >= if
+      REJECTION:HELP
+      s" call " REJECTION:EMIT-STR  r xt CALLEE.
+      s"  only inside a definition the target runs; a word of the program's own"
+      REJECTION:EMIT-STR
+      s"  that the build must run goes in a `host` section" REJECTION:EMIT-STR
+   then
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 \ The `;` that ends the definition: the token the engine read last, whose

@@ -50,6 +50,7 @@ private
 0 constant CLEANUP-FILE
 1 constant CLEANUP-DIR
 2 constant CLEANUP-TREE
+3 constant CLEANUP-LEFT    \ a run's slot whose removal threw an exit status
 $2D constant DASH
 
 \ The cleanup registry is one MEM:ALLOC-CELLS table the process owns. Slot i is
@@ -1551,12 +1552,32 @@ private
       path REMOVE-FILE
    then then ;
 
+\ Whether code n is an exit status, 1 to 255, which a sent record's STOP throws.
+: STATUS? ( n -- bool ) {: n :}  n 0 >  n 256 <  and ;
+
+\ Appends "left `PATH` in place" for slot idx when it is CLEANUP-LEFT, after a
+\ newline when a line is written already; answers whether one is.
+: LEFT-LINE ( bool n -- bool ) {: more:bool idx:n :}
+   idx CLEANUP-KIND @ CLEANUP-LEFT <> if more exit then
+   more if S\" \n" REASON:APPEND then
+   s" left " REASON:APPEND  idx CLEANUP-PATH false REASON:QUOTE
+   s"  in place" REASON:APPEND  true ;
+
+\ Throws exit status code with a line for each CLEANUP-LEFT slot of the run's n,
+\ newest first; their records stated why, so no removal's failure is restated.
+: LEFT-STOP ( n n -- ) {: n:n code:n :}
+   REASON:OPEN
+   false  0 n 1- do i LEFT-LINE -1 +loop drop
+   code REASON:STOP ;
+
 \ Under the lock, newest first, so a child goes before its parent. Every slot is
-\ tried; the first throw is restated after the last, with its errno or kept text.
+\ tried, then the first throw restated: its errno or kept text, or LEFT-STOP.
 : CLEANUP-REMOVE-ALL ( -- )
-   NULLABLE:NONE 0 0 0 CLEANUP-N @ begin dup 0 > while
+   CLEANUP-N @ {: n:n :}
+   NULLABLE:NONE 0 0 0 n begin dup 0 > while
       1 - {: kept first:n cause:n slot:n idx:n :}
       idx [: CLEANUP-REMOVE ;] catch ERRNO {: code:n now:n :}
+      code STATUS? if CLEANUP-LEFT idx CLEANUP-KIND ! then
       first 0=  code 0<>  and if
          code REASON:KEEP code now idx
       else kept first cause slot then idx
@@ -1564,7 +1585,11 @@ private
    0 CLEANUP-N !
    {: kept first:n cause:n slot:n :}
    first 0= if exit then
-   [: s" remove" slot CLEANUP-PATH kept KEPT$ cause first RESTATE-STOP ;]
+   first STATUS? if
+      [: n first LEFT-STOP ;]
+   else
+      [: s" remove" slot CLEANUP-PATH kept KEPT$ cause first RESTATE-STOP ;]
+   then
    [: kept KEPT-DELETE ;] finally ;
 
 public
@@ -1592,18 +1617,24 @@ private
 \ no engine cell, so its exit vector is zero until its own CLEANUP+ arms it.
 \
 \ A removal that fails is reported, never swallowed: the code and its
-\ rejection's text go to fd 2 as one line and the exit code the process carries
-\ is kept (the engine preserves it across the call). SB's cells and first room
-\ and fmt's buffer lie in engine bands below a stripped image's DATA window,
-\ which a stripped image maps fresh and zeroed. Nothing that ran before this
-\ line reads the builder again, so resetting it is safe.
+\ rejection's text go to fd 2 as one line, or for an exit status, whose records
+\ are sent, a line for each path the text names left, and the exit code the
+\ process carries is kept (the engine preserves it across the call). SB's cells
+\ and first room and fmt's buffer lie in engine bands below a stripped image's
+\ DATA window, which a stripped image maps fresh and zeroed. Nothing that ran
+\ before this line reads the builder again, so resetting it is safe.
 : EXIT-REPORT ( str n -- ) {: why:str code :}
    SB-RESET
-   s" hb: cleanup at exit threw " SB-APPEND
-   code FMT:SB-INT
-   why STR:LEN 0<> if s" : " SB-APPEND then
-   why SB-APPEND
-   S\" \n" SB-APPEND
+   code STATUS? if
+      why 10 [: s" hb: cleanup at exit " SB-APPEND  SB-APPEND  S\" \n" SB-APPEND ;]
+      STR:EACH-SPLIT
+   else
+      s" hb: cleanup at exit threw " SB-APPEND
+      code FMT:SB-INT
+      why STR:LEN 0<> if s" : " SB-APPEND then
+      why SB-APPEND
+      S\" \n" SB-APPEND
+   then
    2 SB$ write drop ;
 
 : CLEANUP-AT-EXIT ( -- )

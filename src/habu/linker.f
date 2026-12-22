@@ -5437,14 +5437,19 @@ EXPORT CHECK:RECORD-TEXT$
    loop ;
 
 
-\ Calls the space's exit runner until a call returns: the first code an action ended with, or 0.
+EXPORT REJECTION:EXIT-FILE!
+
+\ Calls the space's exit runner until a call returns: the first code an action ended with, or 0. A record an action
+\ opens is placed at the file whose part ends or is undone, which registered it: NEST runs them before a require.
 : SPACE-EXIT ( -- n )
    EXIT-HOOK-CELL SPACE-AT @ {: hook:n :}
    hook 0= if 0 exit then
+   FILE-PATH FILE-PATH-N @ >str EXIT-FILE!
    0 begin  hook >XT catch dup 0<> while
       over 0= if swap then drop
    repeat
-   drop ;
+   drop
+   s" " EXIT-FILE! ;
 
 \ The part's exit actions, then E-FAILED (a rejection sent, a caught text that left words or data), then the
 \ rejection of DP moved back, then of a live task; all before READS-KEEP, so no task reads after the part's reads are kept.

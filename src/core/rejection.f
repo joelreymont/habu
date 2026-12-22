@@ -107,6 +107,8 @@ dup constant WARNING-OFF  1 cells +
 dup constant LABELS-P-OFF  1 cells +
 dup constant LABELS-CAP-OFF  1 cells +
 dup constant LABELS-U-OFF  1 cells +
+dup constant EXIT-FILE-A-OFF  1 cells +
+dup constant EXIT-FILE-U-OFF  1 cells +
 dup constant CELLS-BYTES
 dup constant BYTE-BUF-OFF  1 ROUND +
 dup constant UTF-BUF-OFF  3 ROUND +
@@ -688,8 +690,15 @@ SRCLOC:INB-CELL RESERVED-PTR-U8-CELL INPUT-START
 EXPORT SRCLOC:INPUT-END
 : BODY-BASE ( -- ^nullable<u8> ) BODY-TEXT:BASE-CELL OPTION-AT ;
 PENDTKA-CELL RESERVED-PTR-U8-CELL PEND-NAME
+\ The file whose exit actions run, empty while none do: LINKER names it around
+\ them, lending its own path's bytes.
+: EXIT-FILE-A ( -- ^^u8 ) EXIT-FILE-A-OFF PTR-AT ;
+: EXIT-FILE-U ( -- ^n ) EXIT-FILE-U-OFF CELL-AT ;
+: EXIT-FILE! ( str -- ) {: s:str :}
+   s STR:DATA EXIT-FILE-A !  s STR:LEN EXIT-FILE-U ! ;
 \ AT's place: whether a buffer holds the token, its file, line, column and
 \ byte, the byte after it, and the source line with the bytes before the token.
+1 constant FILE-PLACED   \ PLACED for a file and no line; -1 is a line, 0 none
 : PLACED ( -- ^n ) PLACED-OFF CELL-AT ;
 : PLACE-FILE-A ( -- ^^u8 ) PLACE-FILE-A-OFF PTR-AT ;
 : PLACE-FILE-U ( -- ^n ) PLACE-FILE-U-OFF CELL-AT ;
@@ -1137,13 +1146,17 @@ public
    b STR:LEN 0 > 0= IF 0 0= 0= EXIT THEN
    TOOL-OWN? IF b STR:DATA >SOURCE nip ELSE b STR:DATA PLACES-IN? THEN ;
 private
-\ Places the token t tu, else the token that built its run, else the reader's
-\ token when it is on one or the running token when not, naming t tu in a
-\ `word` note, else nowhere.
+\ While exit actions run, places at their file and no line: the token an action
+\ reads last is no line of that file. Else places the token t tu, else the
+\ token that built its run, else the reader's token when it is on one or the
+\ running token when not, naming t tu in a `word` note, else nowhere.
 \ While the file being read is the tool's own, that token places only in an
 \ armed source.
 : PLACE ( str -- ) {: t:str :}
    0 PLACED !  0 EVALUATED !  0 WORD-U !
+   EXIT-FILE-U @ 0 > IF
+      EXIT-FILE-A @ EXIT-FILE-U @ >str FILE-NAME$ PLACE-FILE!  FILE-PLACED PLACED !  EXIT
+   THEN
    t PLACE-IN IF EXIT THEN
    t STR:DATA WORD-A !  t STR:LEN WORD-U !
    t STR:DATA BUILDER {: b:str :}
@@ -1304,6 +1317,19 @@ private
    THEN
    MESSAGE-PART PART ! ;
 
+\ The place at the file whose exit actions run, labelled; DROP-PART drops the
+\ label the caller gives.
+: EXIT-PLACE ( -- )
+   s" raised by an exit action this file's top level registered" {: l:str :}
+   JSON @ IF
+      s" file" FIELD  PLACE-FILE$ JSON-STRING
+      s" label" FIELD  l JSON-STRING
+   ELSE
+      GUTTER @ BLANKS  s" --> " EMIT-STR  PLACE-FILE$ EMIT-STR  10 EMIT1
+      MARGIN  s" | " EMIT-STR  l EMIT-STR  10 EMIT1
+   THEN
+   DROP-PART PART ! ;
+
 public
 \ Opens a record with its code; the message follows.
 : OPEN ( str -- ) {: code:str :}
@@ -1313,13 +1339,15 @@ public
    -1 WARNING !  s" warning" code BEGIN-RECORD ;
 \ Places the token t tu as PLACE does; its label follows. With no place the
 \ record writes none and drops the label. In prose an evaluated token's call is
-\ labelled as such, and the label follows the evaluated place.
+\ labelled as such, and the label follows the evaluated place. At a file and no
+\ line the record's label says an exit action raised it, and t's is dropped.
 : AT ( str -- ) {: t:str :}
    END-TEXT
    t PLACE
    PLACED @ 0= IF DROP-PART PART ! EXIT THEN
    PLACE-FILE$ {: f:str :}
    f STR:DATA LAST-BUF f STR:LEN COPY  f STR:LEN LAST-U !
+   PLACED @ FILE-PLACED = IF  0 LAST-AT !  EXIT-PLACE  EXIT  THEN
    AT-BYTE @ 1 + LAST-AT !
    AT-LINE @ DIGIT-COUNT GUTTER !
    \ The placed bytes as the file holds them: a checked copy stands its tokens
