@@ -16,6 +16,14 @@
 \ base 10^9 halves and rounds by the remainder: up when twice it is at least
 \ the divisor. A one-half divisor needs no short division: its second half
 \ reads as 0, so each estimate is exact.
+\ TEXT reads a number as a person wrote it, 0,03 or 1.234,50, and answers none
+\ for a text that reads two ways or is no number. One point or comma that may
+\ group thousands, as in 1.234 and 1,234, reads two ways; so, to be safe, does
+\ a comma before three digits after a longer whole part, 1234,567. After a lone
+\ 0 either starts decimals. Both marks at once, or one several times, say which
+\ groups. A space or an apostrophe only groups, so the mark after one starts
+\ decimals: 1 234,567 is 1234.567. A whole part with a needless 0 before it,
+\ 007, is an identifier, not a number.
 \ ADD shifts the first number's limbs up to the larger scale in place, or a
 \ copy's when an operand has the most whole digits, and reads the second
 \ shifted; SAME? and COMPARE read the one of smaller scale shifted. SET takes PostgreSQL
@@ -960,5 +968,120 @@ public
    s 0= if exit then
    DOT out PUT
    v s 0 out DIGITS+ ;
+
+private
+
+44 constant COMMA
+39 constant APOSTROPHE
+
+: MARK? ( n -- bool )  dup DOT =  swap COMMA = or ;
+
+\ The text from byte n, empty past its end.
+: REST ( str n -- str )
+   {: s:str at:n :}
+   s STR:LEN at min {: from:n :}
+   s from  s STR:LEN from -  STR:SLICE ;
+
+: UNSIGNED ( str -- str )
+   {: s:str :}
+   s 0 AT dup MINUS = swap PLUS = or if s 1 REST else s then ;
+
+\ The place of the last point or comma, -1 for none.
+: LAST-MARK ( str -- n )
+   {: s:str :}
+   -1 s STR:LEN 0 ?do s i AT MARK? if drop i then loop ;
+
+\ Whether the one comma, at n, can only start decimals: digits stand after it,
+\ and they are not three, or a lone 0 or a grouped whole part stands before it.
+: STARTS-DECIMALS? ( str n -- bool )
+   {: s:str at:n :}
+   s STR:LEN at 1+ - {: after:n :}
+   at 0=  after 0= or if false exit then
+   after 3 <>  at 1 =  s 0 AT ZERO = and  or  s 0 RUN at <>  or ;
+
+\ The kind and the bytes of the mark at n that may group thousands: a space
+\ is U+0020, U+00A0, U+202F or U+2009, an apostrophe U+0027 or U+2019. No
+\ mark has 0 bytes.
+: GROUP-MARK ( str n -- n n )
+   {: s:str at:n :}
+   s at AT {: ch:n :}
+   ch MARK?  ch STR:SPACE = or  ch APOSTROPHE = or if ch 1 exit then
+   s at REST {: rest:str :}
+   rest s\" \xC2\xA0" STR:STARTS-WITH? if STR:SPACE 2 exit then
+   rest s\" \xE2\x80\xAF" STR:STARTS-WITH? if STR:SPACE 3 exit then
+   rest s\" \xE2\x80\x89" STR:STARTS-WITH? if STR:SPACE 3 exit then
+   rest s\" \xE2\x80\x99" STR:STARTS-WITH? if APOSTROPHE 3 exit then
+   0 0 ;
+
+\ Where the mark of that kind at n and its three digits end, -1 for none.
+: GROUP-END ( str n n -- n )
+   {: s:str at:n kind:n :}
+   s at GROUP-MARK {: mark:n bytes:n :}
+   at bytes + {: from:n :}
+   s from RUN from - 3 =  bytes 0 > and  mark kind = and
+   if from 3 + else -1 then ;
+
+\ One to three digits, the first not 0, then groups of one mark and three.
+: GROUPED? ( str -- bool )
+   {: s:str :}
+   s 0 RUN {: first:n :}
+   first 0=  first 3 > or  s 0 AT ZERO = or if false exit then
+   s first GROUP-MARK drop {: kind:n :}
+   first begin dup s STR:LEN < while
+      s swap kind GROUP-END
+      dup 0 < if drop false exit then
+   repeat drop true ;
+
+\ Where the whole part ends: at the decimal mark, else at the end; -1 when
+\ the text reads two ways or a mark that must start decimals has none.
+: WHOLE-END ( str -- n )
+   {: s:str :}
+   s LAST-MARK  s DOT STR:COUNT-CHAR  s COMMA STR:COUNT-CHAR
+   {: at:n points:n commas:n :}
+   points 1 =  commas 0= and if s GROUPED? if -1 else at then exit then
+   points 0=  commas 1 = and if
+      s at STARTS-DECIMALS? if at else -1 then exit
+   then
+   points 0=  commas 0= or if s STR:LEN exit then
+   at 1+ s STR:LEN < if at else -1 then ;
+
+: ALL-DIGITS? ( str -- bool )  {: s:str :}  s 0 RUN  s STR:LEN = ;
+
+: READABLE? ( str str -- bool )
+   {: whole:str decimals:str :}
+   whole STR:LEN decimals STR:LEN + 0= if false exit then
+   whole STR:LEN 1 >  whole 0 AT ZERO =  and if false exit then
+   whole ALL-DIGITS?  whole GROUPED? or  decimals ALL-DIGITS? and ;
+
+: PLAIN+ ( bool str str ^VEC:vector<u8> -- )
+   {: neg:bool whole:str decimals:str out:^ :}
+   neg if MINUS out PUT then
+   whole STR:LEN 0= if ZERO out PUT then
+   whole STR:LEN 0 ?do
+      whole i AT dup DIGIT? if >U8 out PUT else drop then
+   loop
+   decimals STR:LEN 0= if exit then
+   DOT out PUT  decimals out VEC:APPEND ;
+
+\ The whole part and the decimals, the whole part ending at n past the sign.
+: PARTS ( str n -- str str )
+   {: s:str at:n :}
+   s UNSIGNED {: digits:str :}
+   digits 0 at STR:SLICE  digits at 1+ REST ;
+
+public
+
+\ The plain text, appended, `.` before its decimals; the text read may be the
+\ vector's own bytes, though growth moves them and the answer.
+: TEXT ( str ^VEC:vector<u8> -- option<str> )
+   {: s:str out:^ :}
+   s UNSIGNED WHOLE-END {: at:n :}
+   at 0 < if OPTION:NONE exit then
+   s at PARTS READABLE? 0= if OPTION:NONE exit then
+   out VEC:COUNT {: from:n :}
+   out  from s STR:LEN + 1+  s STR:DATA  VEC:MAKE-ROOM-N
+   s STR:LEN >str {: kept:str :}
+   kept 0 AT MINUS =  kept at PARTS  out PLAIN+
+   out VEC:BYTES from REST OPTION:SOME ;
 
 ;package

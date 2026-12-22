@@ -926,6 +926,110 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    X$ @ VEC:DELETE  Y$ @ VEC:DELETE  WANT$ @ VEC:DELETE
    GOT$ @ VEC:DELETE  Q @ NUMBER:DELETE  W @ NUMBER:DELETE ;
 
+\ The plain text of the number written as the first text is the second, added
+\ after what the vector holds.
+: READS ( str str -- )
+   {: s:str want:str :}
+   s T-LABEL
+   DECODED @ 0 VEC:RESIZE  s" =" DECODED @ VEC:APPEND
+   s DECODED @ NUMBER:TEXT MATCH option
+      none OF false TTRUE ENDOF
+      some OF want T$= ENDOF
+   ;MATCH
+   DECODED @ VEC:BYTES STR:LEN  want STR:LEN 1+ T= ;
+
+\ The text has no one reading, and the vector keeps what it holds.
+: UNREAD ( str -- )
+   {: s:str :}
+   s T-LABEL
+   DECODED @ 0 VEC:RESIZE  s" =" DECODED @ VEC:APPEND
+   s DECODED @ NUMBER:TEXT MATCH option
+      none OF true TTRUE ENDOF
+      some OF s" none" T$= ENDOF
+   ;MATCH
+   DECODED @ VEC:BYTES s" =" T$= ;
+
+: ONE-COMMA ( -- )
+   s" 0,03" s" 0.03" READS  s" 3,00" s" 3.00" READS
+   s" 12,5" s" 12.5" READS  s" 0,1234" s" 0.1234" READS
+   s" 0,125" s" 0.125" READS  s" 1234,5" s" 1234.5" READS
+   s" -0,03" s" -0.03" READS  s" +12,5" s" 12.5" READS
+   s" 1,234" UNREAD  s" 12,345" UNREAD  s" 1234,567" UNREAD
+   s" 00,125" UNREAD  s" -1,234" UNREAD
+   s" ,5" UNREAD  s" 5," UNREAD ;
+
+: BOTH-SIGNS ( -- )
+   s" 1.234,50" s" 1234.50" READS  s" 1,234.50" s" 1234.50" READS
+   s" 1.234.567,8" s" 1234567.8" READS  s" 1,234,567.8" s" 1234567.8" READS
+   s" 1.234,567" s" 1234.567" READS  s" -12.345,6" s" -12345.6" READS
+   s" 1.234,56,7" UNREAD  s" 1,234.567.890" UNREAD  s" 1,2.5" UNREAD
+   s" 1234.567,8" UNREAD  s" 0.123,4" UNREAD  s" 1.234," UNREAD
+   s" .234,5" UNREAD  s" 1.,234" UNREAD ;
+
+: GROUPS ( -- )
+   s" 1.234.567" s" 1234567" READS  s" 1,234,567" s" 1234567" READS
+   s" -12,345,678" s" -12345678" READS
+   s" 1.2.3" UNREAD  s" 1,23,456" UNREAD  s" 1234.567.890" UNREAD
+   s" 0.123.456" UNREAD  s" 1.234.56" UNREAD  s" 1..234" UNREAD
+   s" 24.12.2026" UNREAD ;
+
+: PLAIN ( -- )
+   s" 0.125" s" 0.125" READS  s" 0.03" s" 0.03" READS
+   s" 1234.567" s" 1234.567" READS  s" -.5" s" -0.5" READS
+   s" 1.234" UNREAD  s" 100.000" UNREAD  s" -12.500" UNREAD
+   s" 12.5" s" 12.5" READS  s" 15" s" 15" READS  s" -7" s" -7" READS
+   s" .5" s" 0.5" READS  s" 5." s" 5" READS ;
+
+: OTHER-TEXTS ( -- )
+   s" " UNREAD  s" -" UNREAD  s" ." UNREAD  s" ," UNREAD  s" --5" UNREAD
+   s" 5-" UNREAD  s" 5 %" UNREAD  s"  5" UNREAD
+   s" 007" UNREAD  s" 00,5" UNREAD  s" 01.5" UNREAD
+   s" (5)" UNREAD  s\" \xE2\x88\x925" UNREAD  s" -+5" UNREAD
+   s" 1e3" UNREAD  s" 1_000" UNREAD  s" 0,03 EUR" UNREAD  s" 0x1,5" UNREAD ;
+
+: SPACES ( -- )
+   s" 1 234,50" s" 1234.50" READS  s" 1 234" s" 1234" READS
+   s" 12 345 678.9" s" 12345678.9" READS  s" 123 456" s" 123456" READS
+   s" 1 234,567" s" 1234.567" READS  s" 1 234.567" s" 1234.567" READS
+   s" -1 234,5" s" -1234.5" READS
+   s\" 1\xC2\xA0234,50" s" 1234.50" READS
+   s\" 1\xE2\x80\xAF234,50" s" 1234.50" READS
+   s\" 1\xE2\x80\x89234,50" s" 1234.50" READS
+   s\" 1\xC2\xA0234 567" s" 1234567" READS ;
+
+: APOSTROPHES ( -- )
+   s" 1'234.50" s" 1234.50" READS  s" 1'234'567" s" 1234567" READS
+   s" 1'234,567" s" 1234.567" READS
+   s\" 1\xE2\x80\x99234.50" s" 1234.50" READS ;
+
+: MISPLACED ( -- )
+   s"  1 234" UNREAD  s" 1 234 " UNREAD  s" 1  234" UNREAD
+   s" - 1 234" UNREAD  s" 1 234 ,5" UNREAD  s" 1 234, 5" UNREAD
+   s" 1 234 .5" UNREAD  s" 1,234 567" UNREAD  s" 1.234 567" UNREAD
+   s" 1 23" UNREAD  s" 1 2345" UNREAD  s" 1 234 56" UNREAD
+   s" 1234 567" UNREAD  s" 0 123" UNREAD  s" 12 5,3" UNREAD
+   s" 1 234'567" UNREAD  s" 1 234.567.890" UNREAD
+   s" 1 234.567,8" UNREAD  s" 1,234 567.8" UNREAD
+   s\" \xC2\xA01 234" UNREAD  s\" 1\xC2\xA0" UNREAD
+   s\" 1\xC2\xA9234" UNREAD  s\" 1\xE2\x80\x98234" UNREAD
+   s\" 1\xE2\x80234" UNREAD  s\" 1\xA0234" UNREAD ;
+
+\ The text is the vector's own bytes; another block follows the vector's, so
+\ the answer's room moves them.
+: OWN-BYTES ( -- )
+   BYTES {: v:^ :}
+   s" 12 345 678 901,25" v VEC:APPEND  BYTES {: w:^ :}
+   s" 12 345 678 901,25" w VEC:APPEND
+   v VEC:BYTES v NUMBER:TEXT MATCH option
+      none OF false TTRUE ENDOF
+      some OF s" 12345678901.25" T$= ENDOF
+   ;MATCH
+   v VEC:DELETE  w VEC:DELETE ;
+
+: WRITTEN ( -- )
+   OWN-BYTES  ONE-COMMA  BOTH-SIGNS  GROUPS  PLAIN  OTHER-TEXTS
+   SPACES  APOSTROPHES  MISPLACED  T-LABEL-CLEAR ;
+
 : NUMBER-CASES ( -- )
    s" 999999999999999999" s" 1" s" 1000000000000000000" SUM=
    s" 1.5" s" -2.25" s" -0.75" SUM=
@@ -961,6 +1065,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" -1000000000000000000000000000000000000001" -1 SIGN=
    s" 1.50" s" -1.50" NEGATED=  s" -2" s" 2" NEGATED=  s" 0.00" s" 0.00" NEGATED=
    I64-CASES
+   WRITTEN
    s" 1,5" REJECTED  s" 1e" REJECTED  s" ." REJECTED  s" " REJECTED
    s" 1e-16384" REJECTED  s" 1e131072" REJECTED
    REASON=  CAPPED-REASON
