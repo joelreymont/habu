@@ -26,7 +26,7 @@
 \ clusters, a store through MAP-WRITE not read back by another handle after
 \ WRITE-BACK or after MSYNC, MAP-WRITE of a read-only handle not none with
 \ EACCES, RESERVE or MSYNC of a bad handle not -1 with EBADF, or WRITE-BACK of
-\ an unmapped address not -1 with EIO; a link
+\ an unmapped address not -1 with ENOMEM; a link
 \ named 3 spaces in the working directory, or 255 spaces in the scratch folder,
 \ not made, seen by FS:SYMLINK? and read back, the second a directory link to a
 \ folder; files named `a ` and `c.` not listed as given, or FS:EXISTS? not
@@ -490,10 +490,9 @@ $3FFFFFFC constant BAD-HANDLE
    BAD-HANDLE at MAP-LEN OS-FILE:MSYNC -1 T=
    OS-FILE:ERRNO OS-FILE:EBADF T=
    at MAP-LEN OS-FILE:UNMAP-FILE 0 T=
-   s" WRITE-BACK of an unmapped address answers -1 with EIO" T-LABEL
+   s" WRITE-BACK of an unmapped address answers -1 with ENOMEM" T-LABEL
    fd at MAP-LEN OS-FILE:WRITE-BACK -1 T=
-   \ EIO, 5: WIN>ERRNO's errno for a code with no POSIX twin, private there.
-   OS-FILE:ERRNO 5 T= ;
+   OS-FILE:ERRNO OS-FILE:ENOMEM T= ;
 
 : MAPPED ( n -- ) {: fd :}
    s" RESERVE grows a file and allocates its clusters" T-LABEL

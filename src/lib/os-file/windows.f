@@ -194,6 +194,8 @@ public
       145 of ENOTEMPTY endof   267 of ENOTDIR endof
       1921 of ELOOP endof
       1314 of EPERM endof      \ ERROR_PRIVILEGE_NOT_HELD
+      \ ERROR_INVALID_ADDRESS: an address no view maps, msync's ENOMEM.
+      487 of ENOMEM endof
       \ ERROR_BROKEN_PIPE and ERROR_NO_DATA: the pipe's other end is gone.
       109 of EPIPE endof       232 of EPIPE endof
       EIO swap
@@ -2011,7 +2013,7 @@ public
 
 \ The changed pages of a MAP-WRITE range at the address, n bytes long, written
 \ back to the file, a failed write-back reported, nothing made durable (MSYNC
-\ does that): 0, or -1 with the cause in ERRNO (EIO for an address not
+\ does that): 0, or -1 with the cause in ERRNO (ENOMEM for an address not
 \ mapped). It reads only the address: FlushViewOfFile takes no handle.
 \ Microsoft's FlushViewOfFile page: a zero answer is a failure GetLastError
 \ names; it "does not wait to return until the changes are flushed from the
