@@ -4334,8 +4334,7 @@ CURL:MAX-TIMEOUT 1000 / constant FAR-SECONDS
 
 
 \ The same stalled handshake, bounded by CONNECT-TIMEOUT! alone: the FAR-SECONDS
-\ bound under it keeps libcurl's 300 s default off. The late path's answer
-\ comes past the bound, which ends only the connect.
+\ bound under it keeps libcurl's 300 s default off.
 : STALL-CONNECT-TIMEOUT ( -- )
    OPEN-HANDLE {: subject:CURL:handle :}
    subject s" https" SILENT-PORT @ PATH-STALL$ SCHEME-URL CURL:URL! EXPECT-OK
@@ -4352,9 +4351,17 @@ CURL:MAX-TIMEOUT 1000 / constant FAR-SECONDS
    PATH-LATE$ GET-READY {: late:CURL:handle :}
    late CONNECT-BOUND-MS >MS CURL:CONNECT-TIMEOUT! EXPECT-OK
    late BODY-CAP >LEN FETCH
+   \ libcurl counts the bound in real time until the request goes out, so a
+   \ starved client can be cut before it sends; only the sent count tells.
+   late CURL:SENT {: sent:n :}
    late CURL:CLEANUP
-   s" a transfer longer than the connect bound finishes whole" T-LABEL
-   LATE-ANSWERED ;
+   s" a connect that finished is answered whole past the bound; one the bound cut failed before its request" T-LABEL
+   sent 0 > if
+      LATE-ANSWERED
+   else
+      LAST-KIND @ KIND-FAILED T=
+      LAST-CODE @ 28 T=
+   then ;
 
 
 : TEST-LOW-SPEED ( -- )
