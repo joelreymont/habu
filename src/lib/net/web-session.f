@@ -963,12 +963,18 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    WOKEN ;
 
 \ RESAVED, then REFRESHED's answer, holding no lock: the file then holds the
-\ refresh token presented unless RESAVED's write failed.
+\ refresh token presented unless RESAVED's write failed. The clean-up makes no
+\ vector, so it cannot throw: CLAIMED made RENEWAL, and an ask that threw before
+\ making ANSWER leaves none to cut.
 : RENEWAL-OF ( n kind SPAN:span<u8> ^VEC:vector<u8> -- guard )
    {: serial:n k:kind d dest:^ :}
    [: k d RESAVED serial k d dest REFRESHED ;]
-   [: ANSWER 0 VEC:RESIZE  RENEWAL 0 VEC:RESIZE
-      serial k d [: SETTLED ;] TABLED ;]
+   [: serial k d [: SETTLED ;] TABLED
+      RENEWAL 0 VEC:RESIZE
+      ANSWER-CELL @ MATCH nullable
+         none OF ENDOF
+         some OF 0 VEC:RESIZE ENDOF
+      ;MATCH ;]
    finally ;
 
 : GUARD-ADMITTED? ( guard -- bool )

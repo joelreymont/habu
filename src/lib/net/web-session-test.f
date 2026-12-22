@@ -18,7 +18,8 @@
 \ expired, sent while another request's renewal of it waits on the token
 \ endpoint, waits for that renewal and is admitted with the renewed token, one
 \ token request sent, both are 503 when that renewal fails and 401 signed_out
-\ when the issuer rejects it; a sign-in or a session whose token's kid the key
+\ when the issuer rejects it, and the waiting request is 503 when that
+\ renewal's ask throws, whose clean-up leaves no refresh token; a sign-in or a session whose token's kid the key
 \ set lacks is 503 after a failed fetch, the sign-in logged once; END from
 \ another Origin is 403
 \ origin_rejected and keeps the session; END clears the session cookie, with or
@@ -79,7 +80,20 @@ require src/lib/net/web-session.f
 \ White-box words no public word provides, defined into WEB-SESSION-TEST so
 \ WEB-SESSION's public surface gains nothing.
 package WEB-SESSION
+\ The bytes this task's RENEWAL holds, 0 when it has none; makes no vector.
+: WEB-SESSION-TEST:RENEWAL-HELD ( -- n )
+   RENEWAL-CELL @ MATCH nullable
+      none OF 0 ENDOF
+      some OF VEC:COUNT ENDOF
+   ;MATCH ;
 : WEB-SESSION-TEST:WAITERS ( -- n ) [: WAITERS @ ;] TABLED ;
+: WEB-SESSION-TEST:ASKING? ( -- bool ) [: ASKING? ;] TABLED ;
+\ Whether this task holds a refresh token to present and no answer vector: a
+\ renewer between its claim and its clean-up's cut.
+: WEB-SESSION-TEST:CLAIMING? ( -- bool )
+   WEB-SESSION-TEST:RENEWAL-HELD 0<>  ANSWER-CELL @ NULLABLE:SOME? 0=  and ;
+: WEB-SESSION-TEST:STORE-HOLD ( -- ) STORE-LOCK TASK:GET ;
+: WEB-SESSION-TEST:STORE-FREE ( -- ) STORE-LOCK TASK:RELEASE ;
 \ The session of the id, when held, asked for its tokens the seconds earlier.
 : WEB-SESSION-TEST:AGED ( str n -- )
    {: id:str secs:n :}
@@ -405,9 +419,14 @@ TASK:+USER CALLER nullable<VEC:vector<u8>>
    CALLER-VEC 0 VEC:RESIZE  CALLER-VEC BEARER:CALLER-KEY
    CALLER-VEC VEC:BYTES s" entra:test-tenant:user-9" T$= ;
 
+\ The bytes the renewer's RENEWAL held when its guard last threw.
+variable THROWN-HELD
+
 : API-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
-   asked answer GIVEN-VEC WEB-SESSION:ADMIT? 0= if exit then
+   [: asked answer GIVEN-VEC WEB-SESSION:ADMIT? ;] catch {: code:n :}
+   code 0<> if drop WEB-SESSION-TEST:RENEWAL-HELD THROWN-HELD ! code throw then
+   0= if exit then
    BEARER-ADMITTED  answer GIVEN-VEC ANSWER ;
 
 : PAGE-ROUTE ( HTTP:request HTTP:response -- )
@@ -875,6 +894,7 @@ TASK:MIN-STACK TASK:TASK WAITER
 SECRET-LEN BUFFER: RENEWING-ID
 SECRET-LEN BUFFER: FAILING-ID
 SECRET-LEN BUFFER: REJECTED-ID
+SECRET-LEN BUFFER: CLEANUP-ID
 
 \ /api asked with the cookie of the session the buffer keeps.
 : API-WITH ( ^u8 -- CURL:handle )
@@ -885,9 +905,11 @@ SECRET-LEN BUFFER: REJECTED-ID
 \ expires_in, earlier, so that each has expired and its refresh token not.
 : EXPIRED-SIGNED ( -- )
    RENEWING-ID SESSION-KEPT  FAILING-ID SESSION-KEPT  REJECTED-ID SESSION-KEPT
+   CLEANUP-ID SESSION-KEPT
    RENEWING-ID SECRET-LEN >str 3600 WEB-SESSION-TEST:AGED
    FAILING-ID SECRET-LEN >str 3600 WEB-SESSION-TEST:AGED
-   REJECTED-ID SECRET-LEN >str 3600 WEB-SESSION-TEST:AGED ;
+   REJECTED-ID SECRET-LEN >str 3600 WEB-SESSION-TEST:AGED
+   CLEANUP-ID SECRET-LEN >str 3600 WEB-SESSION-TEST:AGED ;
 
 \ The buffer's session asked by ASKER, its renewal held in SLOW-TOKEN, then by
 \ WAITER, which must be counted a waiter before SLOW-TOKEN is released.
@@ -934,6 +956,61 @@ SECRET-LEN BUFFER: REJECTED-ID
    SEEN atomic@ 1 T=
    0 FAILING atomic!
    ENDPOINT$ ENDPOINT-AT ;
+
+\ HEAP:ALLOCATOR's record seen through a view, so a case can fail the
+\ allocations a renewer makes between its claim and its ask.
+-239903 constant E-INJECT
+STRUCTURE allocator-view OPAQUE DERIVE addr
+   FIELD state ^u8
+   FIELD allocate [ ^u8 n -- ^u8 ]
+   FIELD resize [ ^u8 ^u8 n n -- ^u8 ]
+   FIELD free [ ^u8 ^u8 -- ]
+;STRUCTURE
+CAST: >VIEW ( ^ALLOC:allocator -- ^allocator-view )
+TYPED-VARIABLE HEAP-SAVED allocator-view
+variable INJECTED
+
+\ Up to two allocations a renewer makes between its claim and its clean-up's
+\ cut of RENEWAL fail: its ask's answer vector, then any its clean-up makes.
+: INJECTING ( ^u8 n -- ^u8 )
+   {: st:^ bytes:n :}
+   WEB-SESSION-TEST:CLAIMING? if
+      INJECTED atomic@ 2 < if 1 INJECTED atomic-add drop E-INJECT throw then
+   then
+   st bytes HEAP-SAVED ALLOCATOR-VIEW-ALLOCATE @ execute ;
+
+: INJECT ( -- )
+   0 INJECTED atomic!
+   HEAP:ALLOCATOR >VIEW {: heap:^ :}
+   heap ALLOCATOR-VIEW-ALLOCATE @ HEAP-SAVED ALLOCATOR-VIEW-ALLOCATE !
+   ['] INJECTING heap ALLOCATOR-VIEW-ALLOCATE ! ;
+
+: UNINJECTED ( -- )
+   HEAP-SAVED ALLOCATOR-VIEW-ALLOCATE @
+   HEAP:ALLOCATOR >VIEW ALLOCATOR-VIEW-ALLOCATE ! ;
+
+\ ASKER claims CLEANUP-ID's renewal and is held at its save by STORE-LOCK
+\ until WAITER is counted a waiter; then the ask fails an allocation, and its
+\ clean-up makes none and leaves RENEWAL holding no bytes.
+: CLEANUP-WAITED ( -- )
+   s" a renewal whose ask throws wakes its waiting request" T-LABEL
+   WEB-SESSION-TEST:STORE-HOLD
+   CLEANUP-ID API-WITH ASKING !
+   ['] ASK ASKER TASK:ACTIVATE
+   [: WEB-SESSION-TEST:ASKING? ;] TEST-WAIT:POLL
+   CLEANUP-ID API-WITH WAITING !
+   ['] WAIT-ASK WAITER TASK:ACTIVATE
+   [: WAITER TASK:DONE? WEB-SESSION-TEST:WAITERS 0 > or ;] TEST-WAIT:POLL
+   WEB-SESSION-TEST:WAITERS 1 T=
+   -1 THROWN-HELD !
+   INJECT
+   WEB-SESSION-TEST:STORE-FREE
+   ASKER JOINED {: asked:n :}
+   UNINJECTED
+   INJECTED atomic@ 1 T=
+   asked 500 T=
+   THROWN-HELD @ 0 T=
+   WAITER JOINED 503 T= ;
 
 : ISS-AS ( str -- ) s" api://up" KEYS-URL$ BEARER:ISSUER! ;
 
@@ -1175,7 +1252,7 @@ NAME-LEN BUFFER: MOVED-NAME
    [: SIGN-IN WEB-SESSION:START ;] E-HTTP-STATE TTHROWSQ
    ATTEMPTS CROWDED SIGN-INS SIGNED-OUT ORIGINS UNPROVEN DECLINED TARGETS
    RETARGETS UNREDEEMED UNREACHED RENEWED REVOKED UNRENEWED ENDED
-   EXPIRED-SIGNED RENEW-WAITED FAIL-WAITED REVOKE-WAITED
+   EXPIRED-SIGNED RENEW-WAITED FAIL-WAITED REVOKE-WAITED CLEANUP-WAITED
    HTTP:STOP
    MISSTATED KEYLESS SECOND-START RESTARTED IDLED
    READ-AGAIN RENEWED-AGAIN ENDED-AGAIN OTHER-KEY RENAMED IDLE-AGAIN
