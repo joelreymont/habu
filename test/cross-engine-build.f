@@ -3,7 +3,8 @@
 \ resizes and frees a heap block, spawned from the tree's root because
 \ hb-build.f reads its argv. Neither file it writes is run. A program whose top
 \ level binds its callback is rejected: binding runs MAIN-BASE, a target
-\ word; so is one whose top level calls a FUNCTION: word.
+\ word; so is one whose top level calls a FUNCTION: word or the loader. One
+\ whose top level reads FFI:ERRNO reads the build machine's errno.
 
 require src/lib/string.f
 require src/lib/span.f
@@ -139,7 +140,38 @@ PATH-CAP BUFFER: PROG     variable PROG-U
    s" the rejection names GETPID-CALL on the call's line" T-LABEL  placed TTRUE
    s" the FFI program's cross-build fails" T-LABEL  rc 0<> TTRUE ;
 
-: CHECKS ( -- ) [: ENGINE-CASE PROGRAM-CASE BIND-CASE HEAP-CASE FFI-CASE ;] CMD:WITH-COMMAND ;
+\ A program whose top level reads FFI:ERRNO after realpath fails on a missing
+\ path, and prints it: a read through the build machine's loader with the
+\ target's symbol and handle faults for a macOS target.
+: ERRNO-SOURCE$ ( -- str )
+   S\" require src/lib/ffi-abi.f\n64 SPAN-BUFFER: OUT\n: MISSING ( -- n ) s\\\" /habu-cross-engine-build-missing\\z\" STR:DATA OUT realpath drop FFI:ERRNO ;\ns\" errno \" type MISSING . cr\n: MAIN ( -- ) ;\n" ;
+
+: ERRNO-CASE ( CMD:command -- CMD:command )
+   SRC$ ERRNO-SOURCE$ FS:WRITE-ALL
+   SRC$ PROG$ BUILD {: rc:n :}
+   CMD:OUT$ s\" errno 2\n" STR:CONTAINS? {: enoent:bool :}
+   rc 0= enoent and 0= if rc SHOW then
+   s" the errno program's cross-build exits 0" T-LABEL  rc 0 T=
+   s" its top level reads ENOENT" T-LABEL  enoent TTRUE ;
+
+\ A program whose top level opens a library on line 2.
+: DLOPEN-SOURCE$ ( -- str )
+   S\" require src/lib/ffi-abi.f\ns\\\" libc.so.6\\z\" STR:DATA FFI:NOW FFI:DLOPEN drop\n: MAIN ( -- ) ;\n" ;
+
+: DLOPEN-CASE ( CMD:command -- CMD:command )
+   SRC$ DLOPEN-SOURCE$ FS:WRITE-ALL
+   SRC$ PROG$ BUILD {: rc:n :}
+   CMD:ERR$ s" error[E-TARGET-WORD]: a build cannot run target word `DLOPEN`"
+      STR:CONTAINS? {: classed:bool :}
+   CMD:ERR$ s" callback.f:2:35" STR:CONTAINS? {: placed:bool :}
+   classed placed and  rc 0<> and 0= if rc SHOW then
+   s" the loader program's cross-build fails" T-LABEL  rc 0<> TTRUE
+   s" the rejection is E-TARGET-WORD" T-LABEL  classed TTRUE
+   s" the rejection names DLOPEN on the call's line" T-LABEL  placed TTRUE ;
+
+: CHECKS ( -- )
+   [: ENGINE-CASE PROGRAM-CASE BIND-CASE HEAP-CASE FFI-CASE ERRNO-CASE DLOPEN-CASE ;]
+   CMD:WITH-COMMAND ;
 
 : REMOVE ( -- ) DIR$ FS:REMOVE-TREE ;
 

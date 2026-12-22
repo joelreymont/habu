@@ -172,6 +172,13 @@ CAST: NULLABLE>CELL ( nullable<u8> -- n )
    FFI-RELOC bit 64 / cells + {: word:^ :}
    word @ 1 bit 64 mod lshift or word ! ;
 
+\ The loader's words, and every word that resolves or calls an entry, are
+\ target words: the host copy would take the target's symbols, handles and
+\ flags to the build machine's loader, so a cross-build that runs one is
+\ rejected by name. What top level needs, errno among it, the running engine
+\ supplies (errno-cell).
+target
+
 \ The handle, or 0 and why, the loader's reason read through dlerr at once: a
 \ later loader call replaces it. why is 0 when dlerr is 0 or the open succeeded.
 HB-TARGET-WINDOWS? 0= [if]
@@ -205,6 +212,7 @@ HB-TARGET-WINDOWS? [if]
    handle FFI-DLBUF !
    name PTR>CELL FFI-DLBUF CELL + !
    FFI-DLBUF 2 dlsym-entry ffi-call-n ;
+host
 
 \ ---- declared foreign functions -------------------------------------------
 
@@ -660,17 +668,11 @@ HB-TARGET-WINDOWS? [if]
    then
    s" ' in '" lib LIB-PATH$ s" '" LIBRARY-HELP$ REPORT ;
 
-variable ERRNO-FN-CELL
 variable DLERROR-FN-CELL
 
-: ERRNO-FN ( -- n ) ERRNO-FN-CELL @ ;
 : DLERROR-FN ( -- n ) DLERROR-FN-CELL @ ;
 
-HB-TARGET-WINDOWS? [if]
-variable ERRNO-SET-FN-CELL                \ SetLastError's entry
-: ERRNO-SET-FN ( -- n ) ERRNO-SET-FN-CELL @ ;
-[then]
-
+target
 \ The function's address, resolved through its library at its first call. The
 \ reason function resolves without one; on POSIX dlerror's library is lib 0.
 : FN-RESOLVE ( n -- n ) {: idx:n :}
@@ -683,43 +685,14 @@ variable ERRNO-SET-FN-CELL                \ SetLastError's entry
    dup 0= if idx held SYMBOL-REPORT E-FFI-DLSYM throw then
    dup idx FN-ADDR! ;
 
-HB-TARGET-WINDOWS? 0= [if]
-: ERR-FN? ( n -- bool ) ERRNO-FN = ;
-
-\ errno is a four-byte C int at the address the errno function answers.
-: ERR-SAVE ( -- n )
-   FFI-BUF 0 ERRNO-FN FN-RESOLVE ffi-call-n CELL>PTR LE:U32@ ;
-ACTS-OFF
-
-: ERR-RESTORE ( n -- ) {: saved:n :}
-   saved FFI-BUF 0 ERRNO-FN FN-RESOLVE ffi-call-n CELL>PTR LE:U32! ;
-ACTS-OFF
-[then]
-
-HB-TARGET-WINDOWS? [if]
-: ERR-FN? ( n -- bool ) {: idx:n :}
-   idx ERRNO-FN = idx ERRNO-SET-FN = or ;
-
-\ SetLastError resolves before the read: the loader may change the last error.
-: ERR-SAVE ( -- n )
-   ERRNO-SET-FN FN-RESOLVE drop
-   FFI-BUF 0 ERRNO-FN FN-RESOLVE ffi-call-n ;
-ACTS-OFF
-
-: ERR-RESTORE ( n -- ) ERRNO-SET-FN FN-RESOLVE ffi-call-1 drop ;
-ACTS-OFF
-[then]
-
-\ The functions ERR-SAVE calls resolve first, so a lookup gives back errno or
-\ the last error as the caller left it: the loader may change it even when it
-\ succeeds.
+\ A lookup gives back errno or the last error as the caller left it: the
+\ loader may change it even when it succeeds.
 : FN-LOOKUP ( n -- n ) {: idx:n :}
    idx FN-ADDR@ dup 0 <> if exit then
    drop
-   idx ERR-FN? if idx FN-RESOLVE exit then
-   ERR-SAVE {: saved:n :}
+   errno-cell @ {: saved:u32 :}
    idx FN-RESOLVE {: fn:n :}
-   saved ERR-RESTORE
+   saved errno-cell !
    fn ;
 
 \ The function's address, its cached cell read in line, as a call reads it every
@@ -728,6 +701,7 @@ ACTS-OFF
    FN-TABLE @ idx FN-ENTRY-BYTES * + FN-ADDR-OFF + CELL-VIEW @
    dup 0 <> if exit then
    drop idx FN-LOOKUP ;
+host
 
 public
 
@@ -789,17 +763,13 @@ private
    0 b src STR:LEN + c!
    b ;
 
-\ The POSIX targets' errno accessor: macOS's, else glibc's.
-: ERRNO-SYMBOL$ ( -- str )
-   HB-TARGET-MACOS? if s" __error" exit then
-   s" __errno_location" ;
-
 : REASON-BODY ( n ^VEC:vector<u8> ^u8 NUM:alloc-byte-len -- )
    {: why:n v:^ line:^ extent:NUM:alloc-byte-len :}
    line line 0 why REASON-PUT >str v VEC:APPEND ;
 
 public
 
+target
 : DLOPEN ( ^u8 n -- n ) DLOPEN-RAW ;
 
 \ DLOPEN's handle, or 0 with the loader's reason appended to v: dlerror's
@@ -814,6 +784,7 @@ public
    handle ;
 
 : DLSYM ( n ^u8 -- n ) DLSYM-RAW ;
+host
 
 \ The file each LIBRARY $ORIGIN/<file> of this image names, given to xt in
 \ the order declared; hb-build runs it in the build and places each file
@@ -879,6 +850,7 @@ private
 
 : LIBRARY-PATH ( str -- n ) 0 LIBRARY-PATH-OR ;
 
+target
 \ CALL-k ( x1 .. xk n -- n ): entry n's function called with the k integer
 \ arguments x1..xk, x1 the first, from the data stack. A FUNCTION: word
 \ calls these, never ffi-call-k, which is undefined outside FFI.
@@ -918,6 +890,7 @@ HB-TARGET-WINDOWS? 0= [if]
 
 : CALL-STRUCT-PTR ( n -- ^u8 ) CALL-STRUCT drop CELL>PTR ;
 [then]
+host
 
 : REG-STORE ( n str -- ) {: v:n dst:str :}
    dst STR:LEN 0 ?do v i 8 * rshift >U8 dst STR:DATA i + c! loop ;
@@ -1005,40 +978,22 @@ public
 : >I32 ( n -- n )
    $FFFFFFFF and $80000000 xor $80000000 - ;
 
-\ errno is this package's own binding, written by hand because the declarer is
-\ defined below it, in this package.
+\ The calling thread's errno, on Windows its last-error code, through the
+\ running engine's errno-cell: a cross-build's top level reads the build
+\ machine's.
+: ERRNO ( -- n ) errno-cell @ ;
+
+\ Sets errno, on Windows the last error, to 0, for a call whose failure only it
+\ tells.
+: ERRNO-CLEAR ( -- ) 0 errno-cell ! ;
+
 HB-TARGET-WINDOWS? 0= [if]
-\ libc's location is thread-local and the value is a four-byte C int.
-: ERRNO ( -- n )
-   ERRNO-FN CALL-0 CELL>PTR LE:U32@ ;
-ACTS-OFF
-
-\ Sets errno to 0, for a call whose failure only errno tells.
-: ERRNO-CLEAR ( -- )
-   0 ERRNO-FN CALL-0 CELL>PTR LE:U32! ;
-ACTS-OFF
-
-ERRNO-SYMBOL$ PROCESS 0 DECLARE-FN ERRNO-FN-CELL !
-
 s" dlerror" PROCESS 0 DECLARE-FN DLERROR-FN-CELL !
 [then]
 
 HB-TARGET-WINDOWS? [if]
-\ The thread's last-error code, a DWORD.
-: ERRNO ( -- n )
-   ERRNO-FN CALL-0 $FFFFFFFF and ;
-ACTS-OFF
-
-\ Sets the last error to 0, for a call whose failure only it tells.
-: ERRNO-CLEAR ( -- )
-   0 ERRNO-SET-FN CALL-1 drop ;
-ACTS-OFF
-
-\ GetLastError is both the errno function and the loader's reason function.
-s" GetLastError" s" KERNEL32.dll" LIBRARY-PATH 0 DECLARE-FN
-dup ERRNO-FN-CELL !  DLERROR-FN-CELL !
-s" SetLastError" s" KERNEL32.dll" LIBRARY-PATH 0 DECLARE-FN
-ERRNO-SET-FN-CELL !
+\ GetLastError is the loader's reason function.
+s" GetLastError" s" KERNEL32.dll" LIBRARY-PATH 0 DECLARE-FN DLERROR-FN-CELL !
 [then]
 
 
