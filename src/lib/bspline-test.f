@@ -1,11 +1,12 @@
 \ bspline-test.f - B-splines against exact references.
 \ Bezier curves of degree 1 to 5 over integer points, rational ones with
-\ weights in halves, at t = k/16: each coordinate's first two poles are of
-\ opposite signs or include 0, so no origin is subtracted, and every
-\ product and sum of the Bernstein closed form and of de Boor's algorithm
-\ is exact, so the point, and for a rational curve the quotient rule's
-\ roundings, agree bit for bit. A rational quadratic circle at height 5,
-\ clamped and periodic, and a rational surface in the plane z = 5: z is 5
+\ weights in halves, at t = k/16, and of degree 30 at t = 1/2: each
+\ coordinate's first two poles are of opposite signs or include 0, so no
+\ origin is subtracted, and every product and sum of the Bernstein closed
+\ form and of de Boor's algorithm is exact, so the point, and for a
+\ rational curve the quotient rule's roundings, agree bit for bit. A
+\ rational quadratic circle at height 5, clamped and periodic, and a
+\ rational surface in the plane z = 5: z is 5
 \ and its derivatives' z 0 exactly, and the circle's |C|^2 - 1 and
 \ C . C'/|C'| lie within the bounds derived at RADIUS-ULPS. A clamped curve
 \ ends exactly on its end pole. Random splines from
@@ -40,8 +41,9 @@
 \ passes NEAR-TOL; no public word shows them. Whether
 \ curves turn within a radius: a rational quarter circle of radius 10 on
 \ each side, and scaled by 2^200, a line, a cubic with an inflection about
-\ its least radii, a cusp and a stop where the derivative is 0, and a
-\ narrow peak evenly spaced samples miss. Span bounds against the true
+\ its least radii, a cusp and a stop where the derivative is 0, a
+\ narrow peak evenly spaced samples miss, and parabolas of degree 64 and
+\ 120 about their least radius. Span bounds against the true
 \ maxima: a line, the rational quarter circle and a quarter cylinder and
 \ sphere octant in closed form, a two-span cubic and a bilinear and
 \ two-span bicubic patch by five-point differences of CURVE-AT's and
@@ -70,7 +72,7 @@ require test/fixtures/bspline/cases.f
 
 package BSPLINE-TEST
 
-64 SPAN-CELLS: KNOTS-U
+256 SPAN-CELLS: KNOTS-U
 64 SPAN-CELLS: KNOTS-V
 1024 SPAN-CELLS: POINTS
 512 SPAN-CELLS: WEIGHTS
@@ -188,6 +190,11 @@ TYPED-VARIABLE CN BSPLINE:net
          j true i s>f 16.0 f/ BEZIER-AT
       loop
    loop ;
+
+\ At t = 1/2 a term is C(30, i) 2^-30 times a coordinate in halves: under
+\ 2^53 units of 2^-31, as every sum and de Boor step is.
+: HIGH-DEGREE ( -- )
+   30 BEZIER!  30 false 0.5 BEZIER-AT  30 true 0.5 BEZIER-AT ;
 
 \ At t = 1 every step has a = 1, and 3.7 + 1 (0.1 - 3.7) rounds to
 \ 0.10000000000000009: x is the end pole 0.1 only when anchored at it.
@@ -515,8 +522,7 @@ TYPED-VARIABLE POLE-VEC ^VEC:vector<u8>
 : RATIONAL-NET ( -- ) POINTS 6 PREFIX WEIGHTS 2 PREFIX NT BSPLINE:NET! ;
 
 : BAD-DEGREES ( -- )
-   [: LINE 0 false KU BSPLINE:KNOTS! ;] BSPLINE:E-DEGREE TTHROWSQ
-   [: LINE 26 false KU BSPLINE:KNOTS! ;] BSPLINE:E-DEGREE TTHROWSQ ;
+   [: LINE 0 false KU BSPLINE:KNOTS! ;] BSPLINE:E-DEGREE TTHROWSQ ;
 
 : BAD-KNOTS ( -- )
    0.5 KNOTS-U 2 PUT  0.25 KNOTS-U 3 PUT
@@ -531,6 +537,8 @@ TYPED-VARIABLE POLE-VEC ^VEC:vector<u8>
    [: KNOTS-U 3 PREFIX 1 false KU BSPLINE:KNOTS! ;]
    BSPLINE:E-KNOT-COUNT TTHROWSQ
    [: KNOTS-U SPAN:BYTES 33 SPAN:TAKE SPAN:$ 1 false KU BSPLINE:KNOTS! ;]
+   BSPLINE:E-KNOT-COUNT TTHROWSQ
+   [: LINE $3FFFFFFFFFFFFFFF false KU BSPLINE:KNOTS! ;]
    BSPLINE:E-KNOT-COUNT TTHROWSQ ;
 
 \ Points not whole poles, weights of another count, and nets of another
@@ -954,6 +962,14 @@ TYPED-VARIABLE RN BSPLINE:net
    1.0  1.0 -20 FMATH:LDEXP fnegate  3 XY  4 PLAIN-NET
    0.001 false TURNS TTRUE  0.00001 true TURNS TTRUE ;
 
+\ The Bezier parabola of degree p with poles (i, i^2): y = x + (1 - 1/p)
+\ x^2 at x = p t, whose least radius, at x = 0, is 2^(1/2) p/(p - 1).
+: PARABOLA-TURNS ( n -- )
+   {: p:n :}
+   p BEZIER-KNOTS!
+   p 1+ 0 ?do i s>f  i i * s>f  i XY loop  p 1+ PLAIN-NET
+   1.0 true TURNS TFALSE  2.0 true TURNS TTRUE ;
+
 \ A net of another count.
 : BAD-TURNS ( -- )
    3 BEZIER-KNOTS!  2 PLAIN-NET
@@ -962,7 +978,7 @@ TYPED-VARIABLE RN BSPLINE:net
 
 : TURNINGS ( -- )
    QUARTER-TURNS SCALED-TURNS LINE-TURNS INFLECTION-TURNS STOP-TURNS
-   PEAK-TURNS BAD-TURNS ;
+   PEAK-TURNS 64 PARABOLA-TURNS 120 PARABOLA-TURNS BAD-TURNS ;
 
 \ ---- crossings of a line
 
@@ -1647,7 +1663,7 @@ TYPED-VARIABLE CROSSES ^VEC:vector<r>
 public
 : RUN ( -- )
    T-RESET
-   BEZIERS END-POLE CIRCLES FLAT SEAM RANDOM THROUGHS REJECTIONS PIECES SPLITS
+   BEZIERS HIGH-DEGREE END-POLE CIRCLES FLAT SEAM RANDOM THROUGHS REJECTIONS PIECES SPLITS
    NEARESTS SURFACE-NEARESTS TURNINGS SPAN-BOUNDS CROSSINGS T-REPORT ;
 
 ;package

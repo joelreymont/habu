@@ -121,9 +121,15 @@
 \ and Q = r^2 D^2 W^6 - |H|^6 >= 0, and at a zero derivative H = 0, D = 0
 \ and Q = 0. Each nonempty span is a Bezier piece whose poles, the
 \ blossoms at its ends, de Boor's levels give. s D, of degree 3p - 3, and
-\ Q, of degree 12p - 6, are formed from the hodographs' scaled Bernstein
-\ coefficients, C(n, i) times the usual ones, whose products are
-\ convolutions. Every value is a ball, a binary64 and a bound on its
+\ Q, of degree 12p - 6, are formed from the hodographs' Bernstein
+\ coefficients: a product's of degrees m and n has as coefficient k the
+\ sum over i + j = k of a_i b_j C(m, i) C(n, j)/C(m + n, k), weights that
+\ sum to 1, so no coefficient outgrows its factors' at any degree. Each
+\ weight is reached from 1 at (0, 0) by ratios of integers: along each
+\ k's largest, at the hypergeometric mode and at least 1/(m + n + 1),
+\ then outward from it, where the weights fall, so an underflow costs
+\ only weights smaller than the one that underflowed.
+\ Every value is a ball, a binary64 and a bound on its
 \ distance from the exact one, each operation's bound grown past its
 \ rounding and any underflow. A piece where every coefficient of s D, or
 \ every one of Q, lies below 0 with its bound does not turn so: each is a
@@ -165,7 +171,10 @@
 \ closing at its seam, so neighbouring spans read one value at the knot
 \ they share; at an inner knot repeated more often the curve breaks, and
 \ each side's end is read as a range end. Its derivatives' coefficients
-\ are the differences, level k of degree p - k; from level p - 1 up, each
+\ are the differences halved at each level, level k of degree p - k: a
+\ positive multiple of h's derivative k, exact but for a value that turns
+\ subnormal, and within level 0's largest coefficient at any degree;
+\ from level p - 1 up, each
 \ level's roots in u in (0, 1) are found between the next level's, where
 \ it is monotone: where its de Casteljau values at two neighbours are of
 \ opposite signs, by bisection to adjacent binary64, the lower answered,
@@ -181,16 +190,18 @@
 \ STORAGE CLASS. CALLER-OWNED: the knots and net records and the storage
 \ they name, the vector SPLIT or PIECE appends to, the vectors THROUGH
 \ appends to and works in, and the vector CURVE-CROSSINGS appends to.
-\ TASK-LOCAL: the evaluation's and a cut's working poles, the origin, the
-\ nearest point's target, probes and bracket, the surface's jet,
-\ descent, piece and boxes, and the span bounds' working balls,
-\ TASK:+USER and TASK:+USERS slots, and SURFACE-NEAREST's,
+\ TASK-LOCAL: the evaluation's and a cut's working poles, a vector the
+\ task's exit frees; the origin, the nearest point's target, probes and
+\ bracket, the surface's jet, descent, piece and boxes, and the span
+\ bounds' working balls, TASK:+USER and TASK:+USERS slots; SURFACE-NEAREST's,
 \ TURNS-WITHIN?'s and CURVE-CROSSINGS's blocks and records,
 \ MEM:WITH-BYTES and MEM:WITH-RECORD scopes.
 
+require src/lib/adt/nullable.f
 require src/lib/error.f
 require src/lib/fmath.f
 require src/lib/fsm.f
+require src/lib/heap.f
 require src/lib/ieee754.f
 require src/lib/memory.f
 require src/lib/span.f
@@ -209,7 +220,7 @@ package BSPLINE
 
 public
 
--10170 s" a B-spline degree below 1 or above BSPLINE:MAX-DEGREE (25); give a degree from 1 to 25"
+-10170 s" a B-spline degree below 1; give a degree of 1 or more"
    ERROR:CODE E-DEGREE
 -10171 s" a B-spline knot that is not finite or is below the knot before it, or knots whose range is empty; give finite knots in non-decreasing order, the range's ends apart"
    ERROR:CODE E-KNOTS
@@ -231,8 +242,6 @@ public
    ERROR:CODE E-NEAREST-POINT
 -10310 s" a line given for a B-spline curve's crossings that is not finite or whose direction has length 0, or a pole not finite or so far from the line's point that its distance, times its weight, overflows; give a finite point near the curve, a direction of nonzero length and finite poles"
    ERROR:CODE E-LINE
-
-25 constant MAX-DEGREE
 
 \ What KNOTS! stores; only it writes one. top is the last span below the
 \ range's end, the highest a parameter can fall in.
@@ -260,17 +269,53 @@ private
 CAST: >REALS ( ^u8 -- ^r )
 
 1 cells constant CELL-BYTES
-MAX-DEGREE 1+ 4 * constant WORK-CELLS
 
-\ The working poles, 4 cells per pole: de Boor's as LOAD stores them, and
-\ in D-POLES a cut's as TAKE-POLE does.
-WORK-CELLS TASK:+USERS D-POLES r
-WORK-CELLS TASK:+USERS R-POLES r
-WORK-CELLS TASK:+USERS V-POLES r
-\ Each row's second v derivative, as V-POLES holds its first.
-WORK-CELLS TASK:+USERS W-POLES r
+\ The working poles, WORK-SIZE cells each, none until made; the main
+\ task has no exit chain, so its vector lasts the process.
+TASK:+USER WORK nullable<VEC:vector<r>>
+TASK:+USER WORK-SIZE n
+TASK:+USER WORK-BASE ^r
+
 \ The span's origin, x y z, subtracted from each pole before weighting.
 3 TASK:+USERS ORIGIN r
+
+\ Cell i of the working poles, 4 cells per pole: de Boor's as LOAD stores
+\ them, and in D-POLES a cut's as TAKE-POLE does.
+: D-POLES ( n -- ^r ) {: i:n :} WORK-BASE @ i cells + ;
+: R-POLES ( n -- ^r ) {: i:n :} WORK-BASE @ WORK-SIZE @ i + cells + ;
+: V-POLES ( n -- ^r ) {: i:n :} WORK-BASE @ WORK-SIZE @ 2 * i + cells + ;
+\ Each row's second v derivative, as V-POLES holds its first.
+: W-POLES ( n -- ^r ) {: i:n :} WORK-BASE @ WORK-SIZE @ 3 * i + cells + ;
+
+: WORK-DISPOSE ( -- )
+   WORK @  NULLABLE:NONE WORK !  0 WORK-SIZE !
+   MATCH nullable none OF ENDOF some OF VEC:DELETE ENDOF ;MATCH ;
+
+: WORK-REGISTER ( -- )
+   TASK:SELF-N 0= if exit then
+   [: WORK-DISPOSE ;] TASK:SELF TASK:AT-EXIT ;
+
+\ The task's working poles, made at its first use. A rejected registration
+\ releases them, so a task's live vector always has its release armed.
+: WORK-VEC ( -- ^VEC:vector<r> )
+   WORK @ MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
+   HEAP:ALLOCATOR 0 [type] r VEC:NEW {: v:^ :}
+   v NULLABLE:SOME WORK !
+   [: WORK-REGISTER ;] catch {: code:n :}
+   code 0<> if WORK-DISPOSE code throw then
+   v ;
+
+\ Room in each of the working poles for degree p: p + 1 poles, and at
+\ least 4, since SECOND writes pole 3 for DE-BOOR2 at degree 2.
+: WORK-FOR ( n -- )
+   3 max 1+ 4 * {: size:n :}
+   size WORK-SIZE @ <= if exit then
+   WORK-VEC {: v:^ :}
+   v size 4 * VEC:RESIZE-N
+   v 0 VEC:AT WORK-BASE !  size WORK-SIZE ! ;
 
 : REALS ( str -- ^r ) STR:DATA >REALS ;
 : CELL@ ( ^r n -- r ) cells + @ ;
@@ -290,7 +335,7 @@ WORK-CELLS TASK:+USERS W-POLES r
 
 : OPEN! ( ^r n n ^knots -- )
    {: f:^ c:n p:n k:^ :}
-   c p 1+ 2 * < if E-KNOT-COUNT throw then
+   p  c 2 / 1-  > if E-KNOT-COUNT throw then
    c p - 1- {: n:n :}
    f p CELL@ f n CELL@ f< 0= if E-KNOTS throw then
    n k KNOTS-POLES !
@@ -309,13 +354,13 @@ public
 
 \ Checks flat knots for degree p, periodic or not, and stores them in k.
 \ The record names the knots' storage, which the caller keeps alive and
-\ unchanged while it uses k. Rejects a degree outside 1..MAX-DEGREE
-\ (E-DEGREE); a knot not finite or below the one before it, or an empty range
-\ (E-KNOTS); and a length that is not whole cells or fewer than 2 (p + 1)
-\ knots (E-KNOT-COUNT). A rejected k is left unchanged.
+\ unchanged while it uses k. Rejects a degree below 1 (E-DEGREE); a knot
+\ not finite or below the one before it, or an empty range (E-KNOTS);
+\ and a length that is not whole cells or fewer than 2 (p + 1) knots
+\ (E-KNOT-COUNT). A rejected k is left unchanged.
 : KNOTS! ( str n bool ^knots -- )
    {: s:str p:n per:bool k:^ :}
-   p 1 < p MAX-DEGREE > or if E-DEGREE throw then
+   p 1 < if E-DEGREE throw then
    s WHOLE? 0= if E-KNOT-COUNT throw then
    s REALS s CELL-COUNT {: f:^ c:n :}
    c 2 < if E-KNOT-COUNT throw then
@@ -546,6 +591,7 @@ public
 : CURVE-AT ( ^knots ^net r -- r r r r r r )
    {: k:^ nt:^ t:r :}
    nt NET-COUNT @ k POLES <> if E-POLE-COUNT throw then
+   k KNOTS-DEGREE @ WORK-FOR
    k t SPAN {: s:n u:r :}
    k s FIRST-POLE  k KNOTS-DEGREE @ 1+  0 D-POLES {: idx:n m:n d:^ :}
    nt idx 0 1 m ORIGIN!  nt idx m d GATHER
@@ -584,6 +630,7 @@ public
 : SURFACE-AT ( ^knots ^knots ^net r r -- r r r r r r r r r )
    {: ku:^ kv:^ nt:^ u:r v:r :}
    nt NET-COUNT @ ku POLES kv POLES * <> if E-POLE-COUNT throw then
+   ku KNOTS-DEGREE @ kv KNOTS-DEGREE @ max WORK-FOR
    ku u SPAN {: su:n uu:r :}  kv v SPAN {: sv:n vv:r :}
    ku su FIRST-POLE kv POLES *  kv sv FIRST-POLE + {: first:n :}
    nt kv sv first ku KNOTS-DEGREE @ 1+ vv V-PASS
@@ -893,6 +940,7 @@ public
    k RANGE  k KNOTS-DEGREE @  nt NET-RATIONAL @
    {: lo:r hi:r p:n rat:bool :}
    to from - {: q:n :}  q p + 1+ {: nk:n :}
+   p WORK-FOR
    v  q p rat PIECE-CELLS cells  VEC:EXTEND-N {: out :}
    out SPAN:$ REALS {: b:^ :}
    k nt from q b COPY-PIECE
@@ -925,6 +973,7 @@ public
    k POLES from -  k KNOTS-DEGREE @  nt NET-RATIONAL @
    {: m:n p:n rat:bool :}
    a p + 1+  m p + 1+  a p rat PIECE-CELLS {: la:n ra:n lc:n :}
+   p WORK-FOR
    v  lc m p rat PIECE-CELLS +  cells VEC:EXTEND-N {: out :}
    out lc cells SPAN:SKIP {: rout :}
    out SPAN:$ REALS  rout SPAN:$ REALS {: lb:^ rb:^ :}
@@ -1808,6 +1857,7 @@ public
 : SURFACE-NEAREST ( ^knots ^knots ^net r r r -- r r )
    {: ku:^ kv:^ nt:^ x:r y:r z:r :}
    nt NET-COUNT @ ku POLES kv POLES * <> if E-POLE-COUNT throw then
+   ku KNOTS-DEGREE @ kv KNOTS-DEGREE @ max WORK-FOR
    x y z TARGET!
    ku RANGE drop 0 FOUND !  kv RANGE drop 1 FOUND !  INFINITY 2 FOUND !
    ku kv nt  ku kv BLOCK-CELLS cells MEM:BYTES-ALLOC-LEN
@@ -1820,9 +1870,9 @@ private
 \ The working storage of TURNS-WITHIN?, one block MEM:WITH-BYTES lends,
 \ cut by CARVE into balls, two cells each: a binary64 value and a bound
 \ on its distance from the exact one. A polynomial is held as the balls
-\ of its scaled Bernstein coefficients, C(n, i) times the usual ones; a
-\ slot as the poles of P, P' and P'', p + 1, p and p - 1 of three balls,
-\ w x, w y and w, in its first, second and third set.
+\ of its Bernstein coefficients; a slot as the poles of P, P' and P'',
+\ p + 1, p and p - 1 of three balls, w x, w y and w, in its first,
+\ second and third set.
 STRUCTURE turning DERIVE addr
    FIELD degree n
    FIELD left bool
@@ -1862,6 +1912,11 @@ DEEPEST 2 * 2 + constant SLOT-COUNT
 \ The ball times the integer n, exact as binary64.
 : TIMES ( r r n -- r r ) s>f 0.0 FMATH:MUL-BOUND ;
 
+\ The ball times num/den, each an integer exact as binary64.
+: RATIO ( r r n n -- r r )
+   {: v:r rad:r num:n den:n :}
+   v rad num TIMES  den s>f 0.0 FMATH:DIV-BOUND ;
+
 : BALL@ ( ^r n -- r r )
    {: a:^ j:n :}
    a j 2 * CELL@  a j 2 * 1+ CELL@ ;
@@ -1893,23 +1948,75 @@ DEEPEST 2 * 2 + constant SLOT-COUNT
    c k BALL@  v rad
    sub if FMATH:SUB-BOUND else FMATH:ADD-BOUND then  c k BALL! ;
 
+\ The x of the largest weight of a product's coefficient k, degrees m
+\ and n: the hypergeometric mode.
+: MODE ( n n n -- n )
+   {: m:n n:n k:n :}
+   k 1+ m 1+ *  m n + 2 +  / ;
+
+\ Weight (x, k - x) stepped to (x - 1, k - x + 1).
+: DOWN-STEP ( r r n n n n -- r r )
+   {: w:r wr:r m:n n:n k:n x:n :}
+   k x - {: y:n :}
+   w wr  x  m x - 1+ RATIO  n y -  y 1+ RATIO ;
+
+\ Weight (x, k - x) stepped to (x + 1, k - x - 1).
+: UP-STEP ( r r n n n n -- r r )
+   {: w:r wr:r m:n n:n k:n x:n :}
+   k x - {: y:n :}
+   w wr  m x -  x 1+ RATIO  y  n y - 1+ RATIO ;
+
+\ The weight at coefficient k's mode x stepped to coefficient k + 1's:
+\ to (x, k - x + 1), or to (x + 1, k - x) when that is the mode.
+: NEXT-MODE ( r r n n n n -- r r )
+   {: w:r wr:r m:n n:n k:n x:n :}
+   k x - {: y:n :}
+   w wr  m n k 1+ MODE x = if n y - y 1+ else m x - x 1+ then RATIO
+   k 1+  m n + k - RATIO ;
+
+\ c's coefficient k gains, or loses when sub, a_x b_(k-x) times the
+\ weight.
+: TERM ( ^r ^r ^r n n r r bool -- )
+   {: a:^ b:^ c:^ k:n x:n w:r wr:r sub:bool :}
+   a x BALL@  b k x - BALL@  FMATH:MUL-BOUND  w wr FMATH:MUL-BOUND
+   c k sub ACCRUE ;
+
+\ Coefficient k's terms from its mode x0, of weight w, down to its
+\ least x.
+: DOWNWARD ( ^r n ^r n ^r bool n n r r -- )
+   {: a:^ m:n b:^ n:n c:^ sub:bool k:n x0:n w:r wr:r :}
+   w wr  x0  k n - 0 max -  1+ 0 ?do
+      x0 i - {: x:n :}  {: v:r vr:r :}
+      a b c k x v vr sub TERM
+      v vr m n k x DOWN-STEP
+   loop 2drop ;
+
+\ Coefficient k's terms above its mode x0, of weight w, to its greatest
+\ x.
+: UPWARD ( ^r n ^r n ^r bool n n r r -- )
+   {: a:^ m:n b:^ n:n c:^ sub:bool k:n x0:n w:r wr:r :}
+   w wr  k m min x0 - 0 ?do
+      x0 i + {: x:n :}
+      m n k x UP-STEP {: v:r vr:r :}
+      a b c k x 1+ v vr sub TERM  v vr
+   loop 2drop ;
+
 \ c gains a times b, or loses it when sub: degrees m and n into m + n.
 : CONVOLVE ( ^r n ^r n ^r bool -- )
    {: a:^ m:n b:^ n:n c:^ sub:bool :}
-   m 1+ 0 ?do n 1+ 0 ?do
-      a j BALL@ b i BALL@ FMATH:MUL-BOUND  c i j + sub ACCRUE
-   loop loop ;
+   1.0 0.0  m n + 1+ 0 ?do
+      {: w:r wr:r :}  m n i MODE {: x:n :}
+      a m b n c sub i x w wr DOWNWARD
+      a m b n c sub i x w wr UPWARD
+      w wr  i m n + < if m n i x NEXT-MODE then
+   loop 2drop ;
 
 \ c as a times b, degrees m and n.
 : PRODUCT ( ^r n ^r n ^r -- )
    {: a:^ m:n b:^ n:n c:^ :}
    c m n + ZERO-BALLS  a m b n c false CONVOLVE ;
 
-: CHOOSE ( n n -- n )
-   {: n:n k:n :}
-   1  k 0 ?do n i - * i 1+ / loop ;
-
-\ The scaled coefficients of derivative o of coordinate c of P, degree
+\ The coefficients of derivative o of coordinate c of P, degree
 \ p - o, at stride p + 1.
 : COEFFS ( ^turning n n -- ^r )
    {: t:^ c:n o:n :}
@@ -1922,14 +2029,13 @@ DEEPEST 2 * 2 + constant SLOT-COUNT
    t TURNING-DEGREE @ 1+ {: m:n :}
    a  o m *  o o 1- * 2 /  -  6 * cells + ;
 
-\ Coordinate c of P, P' and P'', the poles of order o of the slot at a
-\ times C(p - o, i).
+\ Coordinate c of P, P' and P'', the poles of order o of the slot at a.
 : HODOGRAPH ( ^turning ^r n -- )
    {: t:^ a:^ c:n :}
    t TURNING-DEGREE @ {: p:n :}
    3 0 ?do
       t a i ORDER {: q:^ :}  t c i COEFFS {: f:^ :}
-      p i - 1+ 0 ?do q i c POLE@ p j - i CHOOSE TIMES f i BALL! loop
+      p i - 1+ 0 ?do q i c POLE@ f i BALL! loop
    loop ;
 
 \ Coordinate c of H = A' W - A W', degree 2p - 1, into h.
@@ -2763,7 +2869,9 @@ STRUCTURE crossing DERIVE addr
    c CROSSING-DEGREE @ {: p:n :}
    p 1 ?do
       c i 1- LEVEL-AT  c i LEVEL-AT {: a:^ d:^ :}
-      p i - 1+ 0 ?do a i 1+ CELL@ a i CELL@ f- d i cells + ! loop
+      p i - 1+ 0 ?do
+         a i 1+ CELL@ a i CELL@ f- 0.5 f*  d i cells + !
+      loop
    loop
    0 c CROSSING-TURN-COUNT !
    p 1 ?do c p i - LEVEL-ROOTS loop ;
