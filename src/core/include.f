@@ -1180,6 +1180,12 @@ package REQUIRE-REG
 private
 EXPORT ARENA-PAGES:ARENA-BYTES-GROW-FOR
 EXPORT BOOT:data-base
+EXPORT CHECK:CHAIN-ADD
+EXPORT CHECK:CHAIN-AT
+EXPORT CHECK:CHAIN-CUT
+EXPORT CHECK:CHAIN-FIRST
+EXPORT CHECK:CHAIN-HASH
+EXPORT CHECK:CHAIN-NEXT
 EXPORT LOADER:INCLUDE-DIE
 
 $7FFFFFFFFFFFFFFF constant MAX-BYTES
@@ -1355,6 +1361,17 @@ CAST: CHUNK-LINK ( ^n -- ^nullable<n> )
 : CLAMP ( -- )
    PREFIX-N @ REQUIRE-N @ > if REQUIRE-N @ PREFIX-N ! then ;
 
+\ Chained entry i is entry i, keyed by its path's hash, for the first INDEX-N
+\ entries; scratch, so a started image indexes them at its first lookup.
+TABLE-BASE INDEX-P  SCRATCH-VARIABLE INDEX-CAP  SCRATCH-VARIABLE INDEX-N
+3 constant INDEX-WIDTH
+: INDEX ( -- ^^n ^n ^n n ) INDEX-P INDEX-CAP INDEX-N INDEX-WIDTH ;
+: INDEX-CELL ( n n -- ^n ) swap INDEX-P INDEX-WIDTH CHAIN-AT swap cells + ;
+
+\ Runs before entry n or a later one is dropped or moved, else a lookup misses it.
+: INDEX-CUT ( n -- ) {: keep:n :}
+   keep INDEX-N @ < if keep INDEX CHAIN-CUT then ;
+
 : LIVE-BYTES ( -- n )
    0 REQUIRE-N @ 0 ?do
       i PREFIX-N @ < if i FROZEN-LEN else i ENTRY-LEN@ then +
@@ -1397,6 +1414,7 @@ public
    s s" " REQUIRES:MINT  REQUIRE-N @ 1- ENTRY-ID-ADDR ! ;
 
 : REWIND ( n -- ) {: keep:n :}
+   keep INDEX-CUT
    keep PREFIX-N @ <= if
       CHUNKS-RELEASE
    else
@@ -1427,6 +1445,7 @@ public
    idx REQUIRE-N @ 1- = if
       idx REWIND
    else
+      idx INDEX-CUT
       REQUIRE-N @ idx 1+ ?do
          i ENTRY-PTR@ i 1- ENTRY-PTR !
          i ENTRY-LEN@ i 1- ENTRY-LEN-ADDR !
@@ -1480,15 +1499,35 @@ private
       1+
    repeat drop INCLUDE-TRUE ;
 
+: INDEX-SYNC ( -- )
+   begin INDEX-N @ REQUIRE-N @ < while
+      FNV:BASIS  INDEX-N @ dup SLOT swap LEN >str  FNV:BYTES  INDEX CHAIN-ADD drop
+   repeat ;
+
+: INDEX-SAME? ( n n str -- bool ) {: e:n h:n s:str :}
+   e CHAIN-HASH INDEX-CELL @ h = 0= if INCLUDE-FALSE exit then
+   s e REQUIRE-PATH= ;
+
+\ The first entry from lo below hi holding path s, or -1. A chain lists its
+\ entries newest first, so the walk keeps the last match and stops below lo.
+: ENTRY-IN ( str n n -- n ) {: s:str lo:n hi:n :}
+   INDEX-SYNC
+   INDEX-N @ 0= if -1 exit then
+   FNV:BASIS s FNV:BYTES {: h:n :}
+   -1  h INDEX CHAIN-FIRST
+   begin dup 0 <> while
+      1 -
+      dup lo < if drop exit then
+      dup hi < if dup h s INDEX-SAME? if nip dup then then
+      CHAIN-NEXT INDEX-CELL @
+   repeat drop ;
+
 public
 
 \ The known entry holding path a u, or -1. An entry is its canonical path, which is
 \ absolute where a portable name below the engine root never is, so the two never meet.
 : ENTRY-OF ( str -- n ) {: s:str :}
-   REQUIRE-BASE @ begin dup REQUIRE-N @ < while
-      dup s rot REQUIRE-PATH= if exit then
-      1+
-   repeat drop -1 ;
+   s REQUIRE-BASE @ REQUIRE-N @ ENTRY-IN ;
 
 private
 
@@ -1497,9 +1536,9 @@ private
 ;package
 
 package SOURCE-ROOT
+EXPORT REQUIRE-REG:ENTRY-IN
 EXPORT REQUIRE-REG:REQUIRE-BOOT-LIMIT
 EXPORT REQUIRE-REG:REQUIRE-KNOWN?
-EXPORT REQUIRE-REG:REQUIRE-PATH=
 private
 
 : LOADED? ( str -- bool ) {: s:str :}
@@ -1620,10 +1659,7 @@ private
 \ The boot entry from `first` on holding a u, or -1; a boot entry is its portable
 \ name, so this reads the registry itself.
 : BOOT-ENTRY-OF ( str n -- n ) {: s:str first:n :}
-   first begin dup REQUIRE-BOOT-LIMIT < while
-      dup s rot REQUIRE-PATH= if exit then
-      1+
-   repeat drop -1 ;
+   s first REQUIRE-BOOT-LIMIT ENTRY-IN ;
 
 : CANDIDATE$ ( -- str ) CANDIDATE-BUF CANDIDATE-U @ >str ;
 

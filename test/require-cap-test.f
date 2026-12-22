@@ -1,5 +1,6 @@
-\ require-cap-test.f - the require inventory grows past 512 entries. The case
-\ forks a SUBJECT child that resets the require registry, flips DISCOVERY so
+\ require-cap-test.f - the require inventory grows past 512 entries and still
+\ finds the entries a middle removal shifts. Each case forks a SUBJECT child
+\ that resets the require registry, flips DISCOVERY so
 \ synthetic paths never touch the filesystem (required then skips the load), and
 \ drives `require` to a target count through the real loader's dedup scan and
 \ storage path.
@@ -40,14 +41,16 @@ variable EXITED?
    $61 i 26 mod + FORGE-C
    10 FORGE-C ;
 
-\ After the last growth every file must still be found: requiring them all again
-\ leaves the count alone, so each path and length survived the copies.
-: FORGE-GEN ( n -- str ) {: k:n :}
+\ After the last growth, and after the line mid, every file must still be found:
+\ requiring them all again leaves the count alone, so each path and length
+\ survived the copies.
+: FORGE-GEN ( n str -- str ) {: k:n mid:str :}
    0 FORGE-U !
    s" 0 REQUIRE-REG:TRUNCATE SOURCE-EVENT:DISCOVERY-ON" FORGE-APPEND  10 FORGE-C
    0 begin dup k < while dup FORGE-LINE 1+ repeat drop
    S\" : SAME-COUNT ( n -- ) REQUIRE-REG:COUNT <> if s\" require-cap: a file was lost\" 3 die then ;" FORGE-APPEND  10 FORGE-C
    s" REQUIRE-REG:COUNT" FORGE-APPEND  10 FORGE-C
+   mid FORGE-APPEND  10 FORGE-C
    0 begin dup k < while dup FORGE-LINE 1+ repeat drop
    s" SAME-COUNT" FORGE-APPEND  10 FORGE-C
    FORGE$ ;
@@ -59,7 +62,7 @@ variable EXITED?
      timeout OF src out err T-TIMED-OUT ENDOF
    ;MATCH ;
 
-: RUN-CHILD ( n -- )
+: RUN-CHILD ( n str -- )
    FORGE-GEN {: src:str :}
    src
    TIME:FOREVER
@@ -72,7 +75,9 @@ variable EXITED?
 
 : CASES ( -- )
    s" require inventory grows past 512 entries" T-LABEL
-   513 RUN-CHILD ASSERT-LOADS ;
+   513 s" " RUN-CHILD ASSERT-LOADS
+   s" require finds the entries a middle removal shifted" T-LABEL
+   8 s" 3 REQUIRE-REG:REMOVE" RUN-CHILD ASSERT-LOADS ;
 
 : MAIN ( -- )
    T-RESET
