@@ -15,7 +15,8 @@
 \ calls fork, a primitive the Windows kernel lacks, is rejected at the link by
 \ name; one that calls thread-self, another, finds no such word, as on Linux; a
 \ FUNCTION: under PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is
-\ not defined there: each is rejected.
+\ not defined there: each is rejected. A top level that catches a missing
+\ file's failure states the build machine's errno text.
 \ Each rejection is its own build, because a build stops at its first. The
 \ program cut at its headers' page is rejected by the size report as an extent
 \ past the file's end. src/lib/ffi-callback-win-test.f, which declares no
@@ -297,6 +298,21 @@ HEADERS-PAGE BUFFER: IMAGE
    s" a program calling a primitive the Windows kernel lacks finds no such word" T-LABEL
    s" error[E-UNDEFINED]: cannot find word `thread-self`" REJECTED ;
 
+\ A top level that catches FS:FILE-SIZE's failure on a missing file under the
+\ case's root and types the text it stated.
+: ERRNO-TEXT-SRC! ( -- )
+   SOURCE$ S\" require src/lib/fs.f\nrequire src/lib/reason.f\n: STATED ( -- ) [: s\" " FS:WRITE-ALL
+   SOURCE$ s" missing" PLACED$ FS:APPEND-FILE
+   SOURCE$ S\" \" FS:FILE-SIZE drop ;] catch dup 0<> if REASON:TEXT$ type else drop then ;\nSTATED\n: MAIN ( -- ) ;\n" FS:APPEND-FILE ;
+
+: ERRNO-TEXT-CASE ( CMD:command -- CMD:command )
+   s" " s" errno-text.f" s" errno-text.exe" CASE!
+   ERRNO-TEXT-SRC!
+   BUILD {: rc:n :}
+   s" it states the build machine's errno text" T-LABEL
+   CMD:OUT$ s" : No such file or directory" STR:CONTAINS? TTRUE
+   s" a top level that catches a missing file's failure builds" T-LABEL  rc 0 T= ;
+
 \ A Windows test program, built here and run on Windows by hand, in a directory
 \ of its own so no other case's LICENSES/ stands beside it.
 : CALLBACK-TEST ( CMD:command -- CMD:command )
@@ -368,7 +384,8 @@ variable ROW-SEEN
 
 : CHECK ( -- )
    [: STAND-IN SAME-BUILDS HEADER CUT VERSIONED DLL-BLOCKED REJECTIONS
-      NO-PROCESS-HANDLE UNPROVIDED CALLBACK-TEST ENGINE KERNEL-LENS ;]
+      NO-PROCESS-HANDLE UNPROVIDED ERRNO-TEXT-CASE CALLBACK-TEST ENGINE
+      KERNEL-LENS ;]
    CMD:WITH-COMMAND ;
 
 public

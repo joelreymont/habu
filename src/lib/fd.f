@@ -80,7 +80,10 @@ public
 : REVENTS ( pollfd -- n ) POLLFD>N 48 rshift ;
 
 4 constant EINTR#                  \ "interrupted by a signal" (POSIX, identical on Linux/macOS)
+target
 : EAGAIN# ( -- n ) OS-FILE:EAGAIN ;
+
+host
 EXPORT OS-FILE:O-NONBLOCK
 EXPORT OS-FILE:F-DUPFD-CLOEXEC
 
@@ -108,6 +111,7 @@ public
    rc 0 <> if rc E-PROC-OUTPUT RC-FAIL then ;
 
 
+target
 \ Holds SIGPIPE off on fd for the quotation; on macOS it then puts fd's flag
 \ back, throw or not, and overlapping holds on dups undo it unless nested.
 : WITH-NOSIGPIPE ( fd [ -- ] -- )
@@ -120,6 +124,8 @@ public
    f FD>N old 0<> OS-FILE:NOSIGPIPE! {: rc:n :}
    rc 0 <> if rc E-PROC-OUTPUT RC-FAIL then
    code 0<> if code throw then ;
+
+host
 
 
 : PIPE-PAIR ( -- fd fd )
@@ -440,21 +446,27 @@ FUNCTION: DUP2-ERRNO dup2 ( n n -- i32 ) ;FUNCTION
    NULL-FD drop ;
 
 public
+target
 \ A new descriptor for fd's open file, from 3 up, close-on-exec.
 : DUPLICATE ( fd -- fd )
    FD>N OS-FILE:F-DUPFD-CLOEXEC 3 fcntl {: rc:n :}
    rc 0 < if rc E-PROC-OUTPUT RC-FAIL then
    rc >FD ;
 
+host
+
 private
 \ A termios: 72 bytes on macOS (TIOCGETA's size field), 36 on Linux.
 80 TASK:+USERS TERMIOS u8
 
 public
+target
 \ Whether fd is a terminal: the host's request for its termios, macOS's
 \ TIOCGETA or Linux's TCGETS (one value on aarch64 and x86-64), succeeds.
 : TERMINAL? ( fd -- bool )
    FD>N HB-TARGET-MACOS? if $40487413 else $5401 then 0 TERMIOS ioctl 0= ;
+
+host
 [then]
 
 HB-TARGET-WINDOWS? [if]

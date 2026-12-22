@@ -6,12 +6,16 @@
 \ word; so is one whose top level calls a FUNCTION: word or the loader. One
 \ whose top level reads FFI:ERRNO reads the build machine's errno, and one whose
 \ top level fails to remove a directory states the build machine's text for it.
+\ A top level that reads one system's file numbers, lists a directory, makes a
+\ temporary directory or registers a tree to remove at exit is rejected by name;
+\ one that writes a file and reads its size builds.
 
 require src/lib/string.f
 require src/lib/span.f
 require src/lib/test/assert.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/fs-list.f
 require src/lib/fd.f
 require src/lib/le.f
 require src/lib/process.f
@@ -30,6 +34,9 @@ PATH-CAP BUFFER: OUT-DIR  variable OUT-DIR-U
 PATH-CAP BUFFER: EXE      variable EXE-U
 PATH-CAP BUFFER: SRC      variable SRC-U
 PATH-CAP BUFFER: PROG     variable PROG-U
+PATH-CAP BUFFER: WRITTEN  variable WRITTEN-U
+16384 constant LISTED-CAP
+LISTED-CAP BUFFER: LISTED
 20 SPAN-BUFFER: HEAD
 
 : DIR$ ( -- str ) DIR DIR-U @ >str ;
@@ -37,6 +44,7 @@ PATH-CAP BUFFER: PROG     variable PROG-U
 : EXE$ ( -- str ) EXE EXE-U @ >str ;
 : SRC$ ( -- str ) SRC SRC-U @ >str ;
 : PROG$ ( -- str ) PROG PROG-U @ >str ;
+: WRITTEN$ ( -- str ) WRITTEN WRITTEN-U @ >str ;
 
 : TARGET$ ( -- str )
    HB-TARGET-LINUX? HB-TARGET-ARM64? and
@@ -184,9 +192,72 @@ PATH-CAP BUFFER: PROG     variable PROG-U
    s" the rejection is E-TARGET-WORD" T-LABEL  classed TTRUE
    s" the rejection names DLOPEN on the call's line" T-LABEL  placed TTRUE ;
 
+\ Builds the source, whose top level runs a target word: rejected as
+\ E-TARGET-WORD with the line given, placed at the call's line and column.
+: TARGET-WORD-CASE ( CMD:command str str str str -- CMD:command )
+   {: label:str src:str line:str place:str :}
+   SRC$ src FS:WRITE-ALL
+   SRC$ PROG$ BUILD {: rc:n :}
+   CMD:ERR$ line STR:CONTAINS? {: classed:bool :}
+   CMD:ERR$ place STR:CONTAINS? {: placed:bool :}
+   classed placed and  rc 0<> and 0= if rc SHOW then
+   label T-LABEL
+   rc 0<> TTRUE  classed TTRUE  placed TTRUE ;
+
+\ AT_SYMLINK_NOFOLLOW is one system's number: $20 on macOS, $100 on Linux.
+: NOFOLLOW-CASE ( CMD:command -- CMD:command )
+   s" a top level reading OS-FILE:AT-NOFOLLOW is rejected on its line"
+   S\" require src/lib/os-file.f\n0 drop OS-FILE:AT-NOFOLLOW drop\n: MAIN ( -- ) ;\n"
+   s" error[E-TARGET-WORD]: a build cannot run target word `AT-NOFOLLOW`"
+   s" callback.f:2:8" TARGET-WORD-CASE ;
+
+\ A listing's records are one system's layout.
+: LIST-CASE ( CMD:command -- CMD:command )
+   s" a top level listing a directory is rejected on its line"
+   S\" require src/lib/fs-list.f\n: SEEN ( str -- ) drop ;\n0 drop s\" .\" ' SEEN FS-LIST:EACH\n: MAIN ( -- ) ;\n"
+   s" error[E-TARGET-WORD]: a build cannot run target word `GETDIRENTRIES64`"
+   s" callback.f:3:21" TARGET-WORD-CASE ;
+
+\ The prefix of the temporary directory the program asks for.
+: PROBE$ ( -- str ) s" habu-cross-engine-build-probe" ;
+
+\ Whether the build's temp root holds an entry named with PROBE$.
+: PROBE-MADE? ( -- bool )
+   DIR$ LISTED LISTED-CAP FS-LIST:NAMES {: len:n :}
+   LISTED len >str PROBE$ STR:CONTAINS? ;
+
+: MKTEMP-CASE ( CMD:command -- CMD:command )
+   s" a top level making a temporary directory is rejected on its line"
+   S\" require src/lib/fs-mutate.f\n0 drop s\" habu-cross-engine-build-probe\" FS:MKTEMP-DIR drop\n: MAIN ( -- ) ;\n"
+   s" error[E-TARGET-WORD]: a build cannot run target word `MKTEMP-DIR`"
+   s" callback.f:2:42" TARGET-WORD-CASE
+   s" the rejected top level made no temporary directory" T-LABEL
+   PROBE-MADE? 0= TTRUE ;
+
+\ The tree would be removed at exit, by exit actions that list directories.
+: CLEANUP-TREE-CASE ( CMD:command -- CMD:command )
+   s" a top level registering a tree to remove at exit is rejected on its line"
+   S\" require src/lib/fs-mutate.f\n0 drop s\" /habu-cross-engine-build-missing\" FS:CLEANUP-TREE+\n: MAIN ( -- ) ;\n"
+   s" error[E-TARGET-WORD]: a build cannot run target word `CLEANUP-TREE+`"
+   s" callback.f:2:45" TARGET-WORD-CASE ;
+
+\ A program that writes a file and prints its size, its top level running only
+\ host words.
+: WRITE-CASE ( CMD:command -- CMD:command )
+   SRC$ S\" require src/lib/fs.f\ns\" " FS:WRITE-ALL
+   SRC$ WRITTEN$ FS:APPEND-FILE
+   SRC$ S\" \" s\" hello\" FS:WRITE-ALL\ns\" size \" type s\" " FS:APPEND-FILE
+   SRC$ WRITTEN$ FS:APPEND-FILE
+   SRC$ S\" \" FS:FILE-SIZE . cr\n: MAIN ( -- ) ;\n" FS:APPEND-FILE
+   SRC$ PROG$ BUILD {: rc:n :}
+   CMD:OUT$ s\" size 5\n" STR:CONTAINS? {: sized:bool :}
+   rc 0= sized and 0= if rc SHOW then
+   s" the writing program's cross-build exits 0" T-LABEL  rc 0 T=
+   s" its top level reads the size it wrote" T-LABEL  sized TTRUE ;
+
 : CHECKS ( -- )
    [: ENGINE-CASE PROGRAM-CASE BIND-CASE HEAP-CASE FFI-CASE ERRNO-CASE RMDIR-CASE
-      DLOPEN-CASE ;]
+      DLOPEN-CASE NOFOLLOW-CASE LIST-CASE MKTEMP-CASE CLEANUP-TREE-CASE WRITE-CASE ;]
    CMD:WITH-COMMAND ;
 
 : REMOVE ( -- ) DIR$ FS:REMOVE-TREE ;
@@ -201,6 +272,7 @@ public
    DIR$ s" hb" EXE FS:JOIN-PATH EXE-U !
    DIR$ s" callback.f" SRC FS:JOIN-PATH SRC-U !
    DIR$ s" callback" PROG FS:JOIN-PATH PROG-U !
+   DIR$ s" written" WRITTEN FS:JOIN-PATH WRITTEN-U !
    ['] CHECKS ['] REMOVE finally
    T-REPORT ;
 

@@ -61,8 +61,10 @@ is SwiftX's ([swiftx.md](swiftx.md)), with the differences stated below.
   section too. `'` names a target word without calling it: its token can be
   stored in data, and executing the token on the host is the same rejection.
 - A `FUNCTION:` declaration is a target word: its import names the target's
-  library. What top level needs from the C library, the heap and errno
-  (`errno-cell`) among it, the running engine supplies as primitives.
+  library. The file libraries' words (`os-file`, `fs*`, `fd`) that hold one
+  system's own numbers or record layout are target words. What top level
+  needs from the C library, the heap and errno (`errno-cell`) among it, the
+  running engine supplies as primitives.
 - A host word reaches a build's data through data words (in an engine package
   also `data-base`), never through an address the target's layout fixes:
   during a build that address is the host's own memory.

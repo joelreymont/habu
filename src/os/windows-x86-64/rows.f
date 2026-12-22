@@ -388,21 +388,33 @@ XF-MODE 8 + constant XF-BYTES
 \ A path is NUL-terminated WTF-8 made UTF-16, a descriptor a HANDLE, a failure
 \ -1 with GetLastError's code as an errno in the errno cell.
 
+1 constant EPERM
 2 constant ENOENT
+3 constant ESRCH
+4 constant EINTR
 5 constant EIO
+6 constant ENXIO
 9 constant EBADF
+11 constant EAGAIN
 12 constant ENOMEM
 13 constant EACCES
 17 constant EEXIST
 18 constant EXDEV
 20 constant ENOTDIR
+21 constant EISDIR
 22 constant EINVAL
+23 constant ENFILE
 24 constant EMFILE
 28 constant ENOSPC
+29 constant ESPIPE
 32 constant EPIPE
+34 constant ERANGE
 36 constant ENAMETOOLONG
+38 constant ENOSYS
 39 constant ENOTEMPTY
 40 constant ELOOP
+61 constant ENODATA
+116 constant ESTALE
 
 $80000000 constant GENERIC-READ
 $80 constant READ-ATTRIBUTES
@@ -1312,6 +1324,96 @@ $005C0043004E0055 constant UNC-UNITS
    done X64CODE:LBL,
    PATH-FRAME-CLOSE,  RAX PUSH, ;
 
+\ ---- errno text --------------------------------------------------------------
+\ strerror-r states glibc's text for errno 0 and each errno OS-FILE names on
+\ Windows, and glibc's "Unknown error N" for any other.
+
+: UNKNOWN$ ( -- str ) s" Unknown error " ;
+\ Below rsp: "Unknown error " and a C int's sign and digits.
+32 constant TEXT-BYTES
+
+\ Jumps to known with r8 at the text and r9 its length when rax holds errno e.
+: TEXT-OF, ( n str label -- ) {: e:n text:str known:label :}
+   X64CODE:LBL X64CODE:LBL {: next:label at:label :}
+   RAX e >IMM32 ASM-SINK ENC-CMP-RI32  C-NE next JCC,
+   R8 at LEA-REL,  R9 text STR:LEN IMM32,  known JMP,
+   next X64CODE:LBL,
+   at text X64CODE:DATA-AFTER ;
+
+: TEXTS, ( label -- ) {: known:label :}
+   0 s" Success" known TEXT-OF,
+   EPERM s" Operation not permitted" known TEXT-OF,
+   ENOENT s" No such file or directory" known TEXT-OF,
+   ESRCH s" No such process" known TEXT-OF,
+   EINTR s" Interrupted system call" known TEXT-OF,
+   EIO s" Input/output error" known TEXT-OF,
+   ENXIO s" No such device or address" known TEXT-OF,
+   EBADF s" Bad file descriptor" known TEXT-OF,
+   ENOMEM s" Cannot allocate memory" known TEXT-OF,
+   EACCES s" Permission denied" known TEXT-OF,
+   EEXIST s" File exists" known TEXT-OF,
+   EXDEV s" Invalid cross-device link" known TEXT-OF,
+   ENOTDIR s" Not a directory" known TEXT-OF,
+   EISDIR s" Is a directory" known TEXT-OF,
+   EINVAL s" Invalid argument" known TEXT-OF,
+   ENFILE s" Too many open files in system" known TEXT-OF,
+   EMFILE s" Too many open files" known TEXT-OF,
+   ENOSPC s" No space left on device" known TEXT-OF,
+   ESPIPE s" Illegal seek" known TEXT-OF,
+   ERANGE s" Numerical result out of range" known TEXT-OF,
+   ENAMETOOLONG s" File name too long" known TEXT-OF,
+   ENOSYS s" Function not implemented" known TEXT-OF,
+   ENOTEMPTY s" Directory not empty" known TEXT-OF,
+   ELOOP s" Too many levels of symbolic links" known TEXT-OF,
+   ENODATA s" No data available" known TEXT-OF,
+   EAGAIN s" Resource temporarily unavailable" known TEXT-OF,
+   EPIPE s" Broken pipe" known TEXT-OF,
+   ESTALE s" Stale file handle" known TEXT-OF, ;
+
+\ r8 = "Unknown error N" below rsp + TEXT-BYTES, r9 its length, for the C int
+\ in rax. Clobbers rax, rcx, rdx, rsi and rdi.
+: UNKNOWN-TEXT, ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: positive:label unsigned:label head:label :}
+   R9 RAX ASM-SINK ENC-MOV-RR
+   RSI RSP TEXT-BYTES MEM-OFF ASM-SINK ENC-LEA
+   RAX RAX ASM-SINK ENC-TEST-RR  C-GE positive JCC,
+   RAX ASM-SINK ENC-NEG
+   positive X64CODE:LBL,
+   DIGITS,
+   R9 R9 ASM-SINK ENC-TEST-RR  C-GE unsigned JCC,
+   RSI ASM-SINK ENC-DEC
+   RCX [char] - IMM32,  1 >R8 RSI MEM-AT ASM-SINK ENC-MOV8-MR
+   unsigned X64CODE:LBL,
+   RSI UNKNOWN$ STR:LEN >IMM8 ASM-SINK ENC-SUB-RI8
+   R8 RSI ASM-SINK ENC-MOV-RR  RDI RSI ASM-SINK ENC-MOV-RR
+   RSI head LEA-REL,  RCX UNKNOWN$ STR:LEN IMM32,  ASM-SINK ENC-REP-MOVSB
+   R9 RSP TEXT-BYTES MEM-OFF ASM-SINK ENC-LEA
+   R9 R8 ASM-SINK ENC-SUB-RR
+   head UNKNOWN$ X64CODE:DATA-AFTER ;
+
+\ ( n ^u8 n -- n ) The twin of glibc's __xpg_strerror_r, reading errno n as a
+\ C int.
+: STRERROR-R-ROW ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: known:label copy:label done:label :}
+   R11 POP,  R10 POP,  RAX POP,
+   RAX 0 >R32 ASM-SINK ENC-MOVSXD-RR
+   RSP TEXT-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
+   known TEXTS,
+   UNKNOWN-TEXT,
+   RDX EINVAL IMM32,  copy JMP,
+   known X64CODE:LBL,
+   RDX ZERO-REG,  RCX ERANGE IMM32,
+   R11 R9 ASM-SINK ENC-CMP-RR  C-BE RDX RCX ASM-SINK ENC-CMOVCC
+   copy X64CODE:LBL,
+   R11 R11 ASM-SINK ENC-TEST-RR  C-E done JCC,
+   RCX R11 -1 MEM-OFF ASM-SINK ENC-LEA
+   RCX R9 ASM-SINK ENC-CMP-RR  C-A RCX R9 ASM-SINK ENC-CMOVCC
+   RDI R10 ASM-SINK ENC-MOV-RR  RSI R8 ASM-SINK ENC-MOV-RR  ASM-SINK ENC-REP-MOVSB
+   RAX ZERO-REG,  0 >R8 RDI MEM-AT ASM-SINK ENC-MOV8-MR
+   done X64CODE:LBL,
+   RSP TEXT-BYTES >IMM8 ASM-SINK ENC-ADD-RI8
+   RDX PUSH, ;
+
 public
 
 \ The seam answers these rows, FFI,'s and TASK,'s alone: a reached call to any
@@ -1343,6 +1445,7 @@ public
    \ the TEB gs:$30 holds, which GetLastError reads and SetLastError writes;
    \ Zig's std.os.windows.GetLastError reads teb().LastErrorValue the same way.
    s" errno-cell" [: RAX $30 ASM-SINK ENC-MOV-GS  RAX $68 >IMM8 ASM-SINK ENC-ADD-RI8  RAX PUSH, ;] PRIM
+   s" strerror-r" [: STRERROR-R-ROW ;] FPRIM
    WIN-ERRNO-HELPER,  PATH-ERRNO-HELPER,  LONG-ERRNO-HELPER, ;
 
 private

@@ -161,13 +161,18 @@ EXPORT FFI:CSTR!
 24 constant EMFILE
 28 constant ENOSPC
 34 constant ERANGE
-36 constant ENAMETOOLONG
-40 constant ELOOP
-39 constant ENOTEMPTY
-116 constant ESTALE
-61 constant ENODATA
+\ These differ on macOS: target words, so a cross-build that runs one is
+\ rejected by name instead of comparing a build machine's errno with them.
+target
+: ENAMETOOLONG ( -- n ) 36 ;
+: ELOOP ( -- n ) 40 ;
+: ENOTEMPTY ( -- n ) 39 ;
+: ESTALE ( -- n ) 116 ;
+: ENODATA ( -- n ) 61 ;
 \ "Try again": a non-blocking read or write that would wait.
-11 constant EAGAIN
+: EAGAIN ( -- n ) 11 ;
+
+host
 
 private
 5 constant EIO
@@ -1439,35 +1444,6 @@ private
 : LIBC-STORED? ( ^u8 -- bool ) drop true ;
 : GETEUID ( -- u32 ) 0 ;
 
-\ glibc's strerror text for each errno this file names, empty for any other.
-: KNOWN-TEXT ( n -- str )
-   dup EPERM = if drop s" Operation not permitted" exit then
-   dup ENOENT = if drop s" No such file or directory" exit then
-   dup ESRCH = if drop s" No such process" exit then
-   dup EIO = if drop s" Input/output error" exit then
-   dup ENXIO = if drop s" No such device or address" exit then
-   dup EBADF = if drop s" Bad file descriptor" exit then
-   dup ENOMEM = if drop s" Cannot allocate memory" exit then
-   dup EACCES = if drop s" Permission denied" exit then
-   dup EEXIST = if drop s" File exists" exit then
-   dup EXDEV = if drop s" Invalid cross-device link" exit then
-   dup ENOTDIR = if drop s" Not a directory" exit then
-   dup EISDIR = if drop s" Is a directory" exit then
-   dup EINVAL = if drop s" Invalid argument" exit then
-   dup ENFILE = if drop s" Too many open files in system" exit then
-   dup EMFILE = if drop s" Too many open files" exit then
-   dup ENOSPC = if drop s" No space left on device" exit then
-   dup ESPIPE = if drop s" Illegal seek" exit then
-   dup ERANGE = if drop s" Numerical result out of range" exit then
-   dup ENAMETOOLONG = if drop s" File name too long" exit then
-   dup ENOTEMPTY = if drop s" Directory not empty" exit then
-   dup ELOOP = if drop s" Too many levels of symbolic links" exit then
-   dup ENODATA = if drop s" No data available" exit then
-   dup EAGAIN = if drop s" Resource temporarily unavailable" exit then
-   dup EPIPE = if drop s" Broken pipe" exit then
-   ESTALE = if s" Stale file handle" exit then
-   s" " ;
-
 \ u's decimal digits at buf+len, each that fits below cap; the new length.
 : DIGITS+ ( n ^u8 n n -- n ) {: u buf:^ len cap :}
    u 9 > if u 10 / buf len cap RECURSE else len then {: at :}
@@ -1479,21 +1455,10 @@ private
    k 0 ?do text STR:DATA i + c@ buf len i + + c! loop
    len k + ;
 
-\ "Unknown error N" in buf, N the C int glibc reads from e.
-: UNKNOWN-TEXT ( n ^u8 n -- str ) {: e buf:^ cap :}
-   e $FFFFFFFF and dup $7FFFFFFF > if $100000000 - then {: v :}
-   s" Unknown error " buf 0 cap TEXT+ {: len :}
-   v 0 < if s" -" buf len cap TEXT+ else len then {: at :}
-   v abs buf at cap DIGITS+ {: end :}
-   buf end >str ;
-
 public
-\ Errno e's text and the host call's result, 0: glibc's text for a name this
-\ file defines, else "Unknown error N" in the buffer.
+\ Errno n's text in the buffer, NUL-terminated, and strerror-r's result.
 : ERRNO-TEXT ( n ^u8 n -- str n ) {: e buf:^ cap :}
-   e KNOWN-TEXT {: text:str :}
-   text STR:LEN 0<> if text 0 exit then
-   e buf cap UNKNOWN-TEXT 0 ;
+   buf cap >str  e buf cap SPAN:MAKE strerror-r ;
 
 private
 \ OPEN-UNDER's area at WIDE-A's head: OBJECT_ATTRIBUTES; the UNICODE_STRING
@@ -2178,6 +2143,9 @@ public
 
 : DIRENT-RECLEN ( ^u8 -- n ) DIRENT-RECLEN-OFF + LE:U16@ ;
 
+\ The readers below and GETDIRENTRIES64 are target words, as on POSIX: a
+\ dirent64 record is one system's layout.
+target
 : DIRENT-TYPE ( ^u8 -- u8 ) DIRENT-TYPE-OFF + c@ ;
 
 private
@@ -2192,6 +2160,8 @@ public
 \ The entry's name length, or -1 for a record with no NUL in it.
 : DIRENT-NAMELEN ( ^u8 -- n ) {: ent:^ :}
    ent ent DIRENT-RECLEN >str NAMELEN-SCAN ;
+
+host
 
 private
 \ The type of the record info: a link, a directory or a file.
@@ -2244,6 +2214,7 @@ private
    code WIN>ERRNO ;
 
 public
+target
 \ The directory's next entries as dirent64 records in span: their bytes, 0
 \ past the last. Like Linux's getdents64, it keeps no cookie.
 : GETDIRENTRIES64 ( n SPAN:span<u8> ^n -- n ) drop SPAN:$ {: h out:str :}
@@ -2255,6 +2226,8 @@ public
    out STR:DATA out STR:LEN RECORDS {: got :}
    got 0 < if -1 EINVAL ROW exit then
    got 0 ROW ;
+
+host
 
 private
 \ FSCTL_GET_REPARSE_POINT's REPARSE_DATA_BUFFER: the tag at 0, then the

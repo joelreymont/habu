@@ -35,6 +35,10 @@ EXPORT FFI:ERRNO
 25 constant ENOTTY
 28 constant ENOSPC
 34 constant ERANGE
+
+\ Each target section in this file holds one system's own numbers or record
+\ layout, which a cross-build's build machine does not share.
+target
 : ENAMETOOLONG ( -- n )
    HB-TARGET-MACOS? if 63 else 36 then ;
 : ELOOP ( -- n )
@@ -177,6 +181,8 @@ public
 : LIBC-DEV@ ( ^u8 -- n )
    HB-TARGET-LINUX? if LE:U64@ else LE:U32@ then ;
 
+host
+
 16 constant DIRENT-RECLEN-OFF
 18 constant DIRENT-NAMELEN-OFF
 21 constant DIRENT-NAME-OFF
@@ -185,6 +191,7 @@ public
 : DIRENT-RECLEN ( ^u8 -- n )
    DIRENT-RECLEN-OFF BYTE+ LE:U16@ ;
 
+target
 : DIRENT-NAME-OFFSET ( -- n )
    HB-TARGET-LINUX? if LINUX-DIRENT-NAME-OFF else DIRENT-NAME-OFF then ;
 
@@ -209,6 +216,8 @@ public
    HB-TARGET-LINUX? if LINUX-DIRENT-NAMELEN
    else DIRENT-NAMELEN-OFF BYTE+ LE:U16@ then ;
 
+host
+
 : OPEN ( ^u8 n n -- n ) open ;
 \ The null device's path, NUL-terminated.
 : NULL-PATH ( -- str ) s\" /dev/null\z" ;
@@ -216,7 +225,10 @@ public
 : ACCESS ( ^u8 n -- n ) access ;
 : STAT64 ( ^u8 ^u8 -- n ) stat64 ;
 : LSTAT64 ( ^u8 ^u8 -- n ) lstat64 ;
+target
 : GETDIRENTRIES64 ( n SPAN:span<u8> ^n -- n ) getdirentries64 ;
+
+host
 : UNLINK ( ^u8 -- n ) unlink ;
 : RENAME ( ^u8 ^u8 -- n ) rename ;
 : CHMOD ( ^u8 n -- n ) chmod ;
@@ -251,6 +263,7 @@ public
    fd dst dst SPAN:LEN IO-MAX min SPAN:TAKE read ;
 : WRITE ( n str -- n ) CAPPED write ;
 
+target
 \ futimens(2)'s UTIME_OMIT, a tv_nsec that leaves that time as it is:
 \ (1 << 30) - 2 on Linux, -2 on macOS.
 : UTIME-OMIT ( -- n )
@@ -269,6 +282,8 @@ public
 \ both Linux targets, 67 on macOS.
 : F-DUPFD-CLOEXEC ( -- n )
    HB-TARGET-LINUX? if 1030 else 67 then ;
+
+host
 
 \ The longest wait one poll(2) call takes: Darwin's timeout is an int of ms.
 $7FFFFFFF constant MAX-POLL-MS
@@ -306,6 +321,7 @@ public
       left MAX-POLL-MS -
    again ;
 
+target
 private
 \ FIONREAD: Linux asm-generic/ioctls.h on every arch, Darwin sys/filio.h.
 : FIONREAD ( -- n ) HB-TARGET-LINUX? if $541B else $4004667F then ;
@@ -321,12 +337,15 @@ public
 : QUEUED ( n -- n )
    8 MEM:BYTES-ALLOC-LEN [: QUEUED-INTO ;] MEM:WITH-BYTES ;
 
+host
+
 \ Marks the descriptor close-on-exec: 0.
 : CLOEXEC! ( n -- n ) F-SETFD FD-CLOEXEC fcntl ;
 
 \ Whether the descriptor is open.
 : OPEN? ( n -- bool ) F-GETFD 0 fcntl 0 >= ;
 
+target
 \ Whether the descriptor is non-blocking: 1 or 0.
 : NONBLOCK? ( n -- n ) {: fd :}
    fd F-GETFL 0 fcntl {: flags:n :}
@@ -346,6 +365,8 @@ public
 \ rejected instead of raising SIGPIPE: 1 or 0. Darwin's fcntl, which belongs to
 \ the open file description; Linux has no such query.
 : NOSIGPIPE? ( n -- n ) F-GETNOSIGPIPE 0 fcntl ;
+
+host
 
 private
 PROCESS-SYMBOLS
@@ -410,11 +431,14 @@ public
 : ACROSS-FORK ( [ -- n ] -- n )
    SIGPIPE-LOCKED ;
 
+target
 \ Sets or clears macOS's no-SIGPIPE flag: 0. Linux has none and ignores SIGPIPE
 \ for the whole process unless it has an action other than the default.
 : NOSIGPIPE! ( n bool -- n ) {: fd on:bool :}
    HB-TARGET-LINUX? if IGNORE-SIGPIPE exit then
    fd F-SETNOSIGPIPE on if 1 else 0 then fcntl ;
+
+host
 
 private
 PROCESS-SYMBOLS
@@ -483,12 +507,15 @@ FUNCTION: SYNC-FILE-RANGE sync_file_range ( n n n n -- i32 ) ;FUNCTION
 FUNCTION: FLOCK flock ( n n -- i32 ) ;FUNCTION
 
 private
+target
 \ open's flags for a directory to lock: O_RDONLY|O_DIRECTORY|O_CLOEXEC, a
 \ symlink followed, in the hosts' bits OPEN-DIR-FLAGS cites.
 : LOCK-DIR-FLAGS ( -- n )
    HB-TARGET-MACOS? if $1100000 exit then
    HB-TARGET-X86-64? if $90000 exit then
    $84000 ;
+
+host
 
 public
 \ A descriptor to FLOCK the directory by, close-on-exec.
@@ -508,6 +535,7 @@ private
 PROCESS-SYMBOLS
 FUNCTION: LIBC-FCNTL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 
+target
 \ Darwin's fcntl cmd, or fsync on a file system that rejects it and elsewhere.
 : FCNTL-SYNC ( n n -- n ) {: fd cmd :}
    HB-TARGET-MACOS? if
@@ -517,12 +545,15 @@ FUNCTION: LIBC-FCNTL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
    then
    fd FSYNC ;
 
+host
+
 public
 : FULL-SYNC ( n -- n ) F-FULLFSYNC FCNTL-SYNC ;
 
 \ Orders the data before the rename; Darwin's barrier spares the drive flush.
 : ORDER-SYNC ( n -- n ) F-BARRIERFSYNC FCNTL-SYNC ;
 
+target
 \ A SEARCH-DIR-FLAGS directory's entries on disk; -1 leaves the cause in ERRNO.
 \ Linux's O_PATH fd rejects fsync (EBADF), so it syncs the dir reopened to read.
 : DIR-SYNC ( n -- n ) {: dir :}
@@ -533,12 +564,15 @@ public
    fd CLOSE-ERRNO drop
    rc ;
 
+host
+
 private
 \ sync_file_range(2) and its SYNC_FILE_RANGE_WRITE, Linux's: starts the
 \ writeback of a file's dirty pages without waiting for it.
 2 constant SFR-WRITE
 
 public
+target
 \ Starting each file's writeback as it is written lets a group's blocks be
 \ allocated in one journal transaction and each later fsync find its data under
 \ way, as PostgreSQL's pre_sync_fname does. A hint: its result is unread.
@@ -548,6 +582,8 @@ public
       fd 0 0 SFR-WRITE SYNC-FILE-RANGE drop
    then ;
 
+host
+
 private
 4 constant RENAME-EXCL                \ renameatx_np's RENAME_EXCL
 1 constant NO-REPLACE                 \ renameat2's RENAME_NOREPLACE
@@ -556,12 +592,15 @@ FUNCTION: RENAMEAT2 renameat2 ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: RENAMEATX-NP renameatx_np ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
 
 public
+target
 : RENAME-AT-NOREPLACE ( n ^u8 n ^u8 -- n ) {: from src:^ to dst:^ :}
    HB-TARGET-MACOS? if from src to dst RENAME-EXCL RENAMEATX-NP
    else from src to dst NO-REPLACE RENAMEAT2 then ;
 
 \ Whether SYNCFS exists: Linux's syncfs; Darwin has none.
 : SYNCFS? ( -- bool ) HB-TARGET-LINUX? ;
+
+host
 
 private
 PROCESS-SYMBOLS
@@ -610,8 +649,11 @@ FUNCTION: SYNC-RANGE sync_file_range ( n n n n -- i32 ) ;FUNCTION
 \ libc's struct stat fits: 144 bytes on macOS and Linux x86-64, 128 on arm64.
 256 constant STAT-BYTES
 
+target
 \ msync's MS_SYNC: Linux asm-generic/mman-common.h, Darwin sys/mman.h.
 : MS-SYNC ( -- n ) HB-TARGET-MACOS? if $10 else 4 then ;
+
+host
 
 \ posix_fallocate answers EINVAL for no bytes, where Darwin and Windows have
 \ nothing to reserve.
@@ -637,6 +679,7 @@ FUNCTION: SYNC-RANGE sync_file_range ( n n n n -- i32 ) ;FUNCTION
    fd len FTRUNCATE ;
 
 public
+target
 \ Blocks reserved for the file's first n bytes, the file made at least that
 \ long and never shortened, so a store through MAP-WRITE within them cannot
 \ fault for want of space: 0, or -1 with the cause in ERRNO (ENOSPC for a full
@@ -673,6 +716,8 @@ public
 : WRITE-BACK ( n ^u8 n -- n ) {: fd at:^ len :}
    HB-TARGET-LINUX? if fd 0 0 7 SYNC-RANGE exit then
    at len MS-SYNC MSYNC-CALL ;
+
+host
 
 private
 PROCESS-SYMBOLS

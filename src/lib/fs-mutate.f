@@ -360,6 +360,7 @@ HB-TARGET-WINDOWS? 0= [if]
    code 0<> if code throw then ;
 
 public
+target
 \ Removes the tree at a, unlinking a symlink root even with a trailing slash; a
 \ missing root is a no-op. Descriptors bound its depth. A throw sets FS:ERRNO.
 \ On Windows a folder's ENOTEMPTY reason goes on to give the failure's NTSTATUS
@@ -367,10 +368,13 @@ public
 \ as many as a bounded text holds and then how many more, each with its
 \ attributes, creation and last-write times and the status of an
 \ attributes-only open, marked late creator, delete pending or skipped, and
-\ late writer (src/lib/os-file/not-empty.f).
+\ late writer (src/lib/os-file/not-empty.f). A target word: it lists
+\ directories, whose records are one system's layout.
 : REMOVE-TREE ( str -- ) {: s:str :}
    s" the path" s STR:LEN EMPTY-CHECK
    s WALK-HANDLE-BYTES MEM:BYTES-ALLOC-LEN [: REMOVE-SCOPE ;] MEM:WITH-BYTES ;
+
+host
 
 private
 \ The end of the directory holding the name that ends at n: `a//b` 4 gives 1.
@@ -1298,14 +1302,18 @@ private
    base prefix mono-ns dst MKTEMP-DIR-SEED ;
 
 public
+target
 \ FS:MKTEMP-DIR-IN makes the directory under the base as given, and the answer
 \ keeps the caller's spelling: a relative base gives a relative answer. The
 \ answer lasts until this task's next FS:MKTEMP-DIR-IN: a caller that makes
 \ two copies the first. A throw sets FS:ERRNO: E-FS-IO carries mkdir's cause,
 \ EEXIST when every name it tried was taken, and E-FS-CAPACITY for a base or
-\ prefix too long for a temp carries none.
+\ prefix too long for a temp carries none. A target word, as is REMOVE-TREE,
+\ which removes what it makes.
 : MKTEMP-DIR-IN ( str str -- str )
    MKTEMP-DIR-IN-SLOT ANSWER PATH-CAP SPAN:TAKE MKTEMP-DIR-INTO ;
+
+host
 
 private
 \ realpath of a temp root into this task's PATHZ2 buffer: the canonical
@@ -1505,13 +1513,16 @@ private
    prefix STR:LEN TEMP-ROOT prefix mono-ns dst MKTEMP-SEED >FD ;
 
 public
+target
 \ FS:MKTEMP-DIR-IN in the temp root: a new private directory
 \ `<root>/<prefix>-<digits>`, until this task's next FS:MKTEMP-DIR. A throw
-\ sets FS:ERRNO.
+\ sets FS:ERRNO. A target word, as MKTEMP-DIR-IN is.
 : MKTEMP-DIR ( str -- str )
    {: prefix:str :}
    prefix STR:LEN TEMP-ROOT prefix
    MKTEMP-DIR-SLOT ANSWER PATH-CAP SPAN:TAKE MKTEMP-DIR-INTO ;
+
+host
 
 \ Creates and opens a new file `<root>/<prefix>-<digits>` in the temp root, as
 \ mkstemp(3) does; its path lasts until this task's next FS:MKTEMP. The caller
@@ -1627,8 +1638,12 @@ public
 : CLEANUP-DIR+ ( str -- )
    CLEANUP-DIR CLEANUP-KIND+ ;
 
+target
+\ A target word: the exit action it registers runs REMOVE-TREE.
 : CLEANUP-TREE+ ( str -- )
    CLEANUP-TREE CLEANUP-KIND+ ;
+
+host
 
 private
 : CLEANUP-NAMES? ( str n -- bool ) {: s:str idx :}

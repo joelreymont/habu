@@ -2232,8 +2232,8 @@ process holds the write end: the parent gives its end up by
 On Linux the spawn is clone(CLONE_VM | CLONE_VFORK | SIGCHLD) with no
 CLONE_FILES (`LINUX-CLONE-VFORK src/habu/habu1.f:569`, the clone's
 `LINUX-CLONE-VFORK src/habu/habu1.f:620`), so the child holds a copy of the
-write end, close-on-exec since `FD:PIPE src/lib/fd.f:392`
-(`HOLD-ENDS src/lib/fd.f:296-300`), from its clone until its exec: it calls
+write end, close-on-exec since `FD:PIPE src/lib/fd.f:398`
+(`HOLD-ENDS src/lib/fd.f:302-306`), from its clone until its exec: it calls
 setpgid into the reaper's group (`NR-SETPGID src/habu/habu1.f:685`), marks
 every descriptor close-on-exec
 (`LINUX-CLOSE-RANGE-CLOEXEC src/habu/habu1.f:690-691`) and execs, or fails

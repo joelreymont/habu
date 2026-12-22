@@ -397,10 +397,14 @@ $80000 constant A-CLOEXEC
 $200000 constant A-PATH-ONLY                 \ O_PATH
 $400000 constant A-TMPFILE                   \ __O_TMPFILE
 $1000 constant A-EMPTY-PATH                  \ AT_EMPTY_PATH
+\ One architecture's bits, which a cross-build's build machine need not share.
+target
 : A-NOFOLLOW ( -- n )
    HB-TARGET-X86-64? if $20000 else $8000 then ;
 : A-DIRECTORY ( -- n )
    HB-TARGET-X86-64? if $10000 else $4000 then ;
+
+host
 : A-ENTRY-FLAGS ( -- n )
    A-PATH-ONLY A-NOFOLLOW or A-CLOEXEC or ;
 \ O_TMPFILE is __O_TMPFILE with O_DIRECTORY, and needs write access.
