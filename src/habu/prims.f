@@ -62,6 +62,8 @@ public
 31 constant A-NOMINAL
 \ `nullable<t>`, t the operand: an address of a t, or zero.
 32 constant A-NULLABLE
+\ `u32`: a four-byte unsigned integer, as a pointee whose `@` and `!` move four bytes.
+33 constant A-U32
 
 private
 EXPORT BOOT:ptr-cell-mark
