@@ -331,6 +331,13 @@
 \ part's Content-ID that is not digits for a number from 1 to the number of
 \ parts sent, or that two parts share, among them, is E-RESPONSE, L:C
 \ counted in the body, and none for the Content-Type.
+\ EACH-BATCH-PART reads a $batch response as EACH-BATCH-RESPONSE does and
+\ gives each response's head, the header lines of its HTTP response after
+\ the status line, as sent, in place of its ETag.
+\ PART-HEADER answers the trimmed value of the first header in such a head
+\ whose name is the given one in any case, and true, or an empty text and
+\ false for none; a line that is no `name: value` header is E-RESPONSE, L:C
+\ counted in the head.
 \ STORAGE CLASS. CALLER-OWNED: the model lives in the arena METADATA is given
 \ and is freed with it; a rejection leaves partial records there until the
 \ caller resets or releases it. METADATA's scratch, as large as the document,
@@ -362,9 +369,10 @@
 \ lambda's variable, `:` and path, and the path being given, which lives
 \ until the quotation returns, is freed before it returns on every path, the
 \ quotation's throw included. BATCH-BODY takes no scratch.
-\ EACH-BATCH-RESPONSE takes a byte for each part sent from the heap, freed
-\ before it returns on every path, the quotation's throw included; the ETag
-\ and body it gives borrow its body's text. OTHER-VALUE? takes from the heap
+\ EACH-BATCH-RESPONSE and EACH-BATCH-PART take a byte for each part sent
+\ from the heap, freed before they return on every path, the quotation's
+\ throw included; the ETag, head and body they give borrow the body's text,
+\ and PART-HEADER's value the head's. OTHER-VALUE? takes from the heap
 \ each escaped string's decoded text, an Edm.Decimal's two numbers and a V2
 \ date's text written back, freed before it returns on every path. No
 \ module state.

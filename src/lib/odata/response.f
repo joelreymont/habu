@@ -1,8 +1,8 @@
 \ response.f - PAGE, COUNT-OPTION$, V2?, RECORD, COPY-ENTITY, WIRE-ENTITY,
 \ EACH-WIRED, EACH-MISSING, CALL-ARGS, CALL-BODY, EACH-EXPANDED, COPY-KEY,
-\ DATE-TIME>MS, MS>DATE-TIME, OTHER-VALUE?, part, BATCH-BODY and
-\ EACH-BATCH-RESPONSE; part of package ODATA (src/lib/odata.f), which states
-\ the contract.
+\ DATE-TIME>MS, MS>DATE-TIME, OTHER-VALUE?, part, BATCH-BODY,
+\ EACH-BATCH-PART, PART-HEADER and EACH-BATCH-RESPONSE; part of package
+\ ODATA (src/lib/odata.f), which states the contract.
 \ COPY-ENTITY uses no recursion: JSON:WALK gives the record's events in text
 \ order, and each open container is a frame on a stack that starts in the
 \ call's scratch and doubles into a mapping. A name sets the innermost frame's
@@ -3077,11 +3077,16 @@ private
    {: b:str at:n to:n name:str :}
    b at to HEADER-AT drop name STR:=CI ;
 
+\ Rejects the first of the lines FROM to TO that is no `name: value` header.
+: HEADER-LINES ( str n n -- )
+   {: b:str from:n to:n :}
+   from begin dup to < while b over to HEADER-NEXT nip repeat drop ;
+
 \ The trimmed value of the first header NAME in the lines FROM to TO, and
 \ whether one is there; a line that is no `name: value` header is rejected.
 : HEADER-VALUE ( str n n str -- str bool )
    {: b:str from:n to:n name:str :}
-   from begin dup to < while b over to HEADER-NEXT nip repeat drop
+   b from to HEADER-LINES
    from begin
       dup to < if b over to name HEADER-NAMED? 0= else false then
    while b over to LINE-END 2 + nip repeat {: at:n :}
@@ -3126,16 +3131,17 @@ private
       some OF true ENDOF
    ;MATCH ;
 
-\ Calls the quotation with the request number ID, then the status, ETag and
-\ body of the HTTP response FROM to TO.
+\ Calls the quotation with the request number ID, then the status, head
+\ (the lines after the status line) and body of the HTTP response FROM to TO.
 : RESPONSE ( n str n n [ n n str str -- ] -- )
    {: id:n b:str from:n to:n q :}
    b from to HEAD-END {: head:n start:n :}
    b from head LINE-END {: end:n :}
    b from end BETWEEN STATUS-OF {: status:n ok:bool :}
    ok 0= if b from to STATUS-REJECT then
-   b end 2 + head min head s" ETag" HEADER-VALUE drop {: etag:str :}
-   id status etag b start to BETWEEN q execute ;
+   end 2 + head min {: lines:n :}
+   b lines head HEADER-LINES
+   id status b lines head BETWEEN b start to BETWEEN q execute ;
 
 \ The Content-Type of the part FROM to TO, the end of its head, and the
 \ offset of its body.
@@ -3195,12 +3201,24 @@ public
    v VEC:COUNT 0 ?do pre g DELIMIT CRLF v i VEC:AT i REQUEST CRLF loop
    pre g DELIMIT s" --" PUT CRLF s" --" PUT g PUT s" --" PUT CRLF drop ;
 
-\ Calls the quotation with the request number, status, ETag and body of
-\ each response of a $batch response, given the number of parts its request
-\ sent, its Content-Type and body, in the body's order.
-: EACH-BATCH-RESPONSE ( n str str [ n n str str -- ] -- )
+\ Calls the quotation with the request number, status, head and body of each
+\ response of the $batch body B, of SENT parts and Content-Type CT, in order.
+: EACH-BATCH-PART ( n str str [ n n str str -- ] -- )
    {: sent:n ct:str b:str q :}
    sent ct b [: ( n n str str -- ) drop drop drop drop ;] READ-BATCH
    sent ct b q READ-BATCH ;
+
+\ The trimmed value of the first header NAME, in any case, in the head, and
+\ whether one is there.
+: PART-HEADER ( str str -- str bool )
+   {: h:str name:str :}
+   h 0 h STR:LEN name HEADER-VALUE ;
+
+\ Calls the quotation with the request number, status, ETag and body of
+\ each response of a $batch response, as EACH-BATCH-PART does.
+: EACH-BATCH-RESPONSE ( n str str [ n n str str -- ] -- )
+   {: q :}
+   [: ( n n str str -- ) swap s" ETag" PART-HEADER drop swap q execute ;]
+   EACH-BATCH-PART ;
 
 ;package

@@ -2620,6 +2620,34 @@ variable PARTS
    s" 2:1: expected a `boundary` parameter in the changeset's Content-Type, found `multipart/mixed`; give the changeset's Content-Type its boundary"
    RESPONSE-REJECTS ;
 
+\ Appends the value of the header NAME in the head in brackets, `-` for
+\ none.
+: SHOW-HEADER ( str str -- )
+   ODATA:PART-HEADER if
+      s" [" OUT @ VEC:APPEND OUT @ VEC:APPEND s" ] " OUT @ VEC:APPEND
+   else drop s" - " OUT @ VEC:APPEND then ;
+
+: SHOW-PART ( n n str str -- )
+   {: id:n status:n head:str body:str :}
+   id FMT:INT$ OUT @ VEC:APPEND s"  " OUT @ VEC:APPEND
+   status FMT:INT$ OUT @ VEC:APPEND s"  " OUT @ VEC:APPEND
+   head s" etag" SHOW-HEADER
+   head s" SAP-MESSAGE" SHOW-HEADER
+   head s" sap-messages" SHOW-HEADER
+   s" <" OUT @ VEC:APPEND head OUT @ VEC:APPEND s" > " OUT @ VEC:APPEND
+   body OUT @ VEC:APPEND s\" \n" OUT @ VEC:APPEND ;
+
+\ Each part's head, and its headers found in any case: a V2 warning beside
+\ an ETag, a V4 one padded, and none.
+: TEST-BATCH-PARTS ( -- )
+   OUT @ 0 VEC:RESIZE
+   3 BATCH-TYPE$
+   s\" --batch_6d0e2c1a\r\nContent-Type: multipart/mixed; boundary=changeset_6d0e2c1b\r\n\r\n--changeset_6d0e2c1b\r\nContent-Type: application/http\r\nContent-ID: 1\r\n\r\nHTTP/1.1 201 Created\r\nETag: W/\"'1'\"\r\nsap-message: {\"code\":\"W/1\",\"severity\":\"warning\"}\r\n\r\n{\"d\":{\"Id\":\"1\"}}\r\n--changeset_6d0e2c1b\r\nContent-Type: application/http\r\nContent-ID: 2\r\n\r\nHTTP/1.1 200 OK\r\nSAP-Messages:  [{\"code\":\"N/2\"}] \r\n\r\n{\"a\":2}\r\n--changeset_6d0e2c1b\r\nContent-Type: application/http\r\nContent-ID: 3\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n--changeset_6d0e2c1b--\r\n\r\n--batch_6d0e2c1a--\r\n"
+   [: ( n n str str -- ) SHOW-PART ;] ODATA:EACH-BATCH-PART
+   OUT @ VEC:BYTES
+   s\" 1 201 [W/\"'1'\"] [{\"code\":\"W/1\",\"severity\":\"warning\"}] - <ETag: W/\"'1'\"\r\nsap-message: {\"code\":\"W/1\",\"severity\":\"warning\"}\r\n> {\"d\":{\"Id\":\"1\"}}\n2 200 - - [[{\"code\":\"N/2\"}]] <SAP-Messages:  [{\"code\":\"N/2\"}] \r\n> {\"a\":2}\n3 204 - - - <> \n"
+   T$= ;
+
 \ OTHER-VALUE? of the JSON texts X and Y, values of the property P, is
 \ WANT.
 : COMPARES-AS ( ^ODATA:property str str bool -- )
@@ -2733,6 +2761,7 @@ variable PARTS
    TEST-TYPE-FACTS
    TEST-BATCH-BODY
    TEST-BATCH-RESPONSES
+   TEST-BATCH-PARTS
    TEST-OTHER-VALUE
    OUT @ VEC:DELETE
    LINK @ VEC:DELETE
