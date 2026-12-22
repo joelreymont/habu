@@ -193,7 +193,7 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
    code E-BASE64-LAST >= code E-BASE64-FIRST <= and if E-KEY throw then
    code throw ;
 
-: HEX ( ^predicate str ^u8 NUM:alloc-byte-len -- )
+: HEX ( ^predicate str ^u8 NUMBER:alloc-byte-len -- )
    MEM:ALLOCATION>SPAN {: p:^ v:str s :}
    v s [: BASE64:DECODE ;] DECODED-LEN {: len:n :}
    s SPAN:$ STR:DATA {: bytes:^ :}
@@ -204,11 +204,11 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
    loop
    p s" '" RAW ;
 
-: URL-CHECK ( str ^u8 NUM:alloc-byte-len -- )
+: URL-CHECK ( str ^u8 NUMBER:alloc-byte-len -- )
    MEM:ALLOCATION>SPAN [: BASE64:DECODE-URL ;] DECODED-LEN drop ;
 
 \ Room for what base64 text of N bytes decodes to.
-: DECODE-ROOM ( n -- NUM:alloc-byte-len ) 4 / 3 * 3 + MEM:BYTES-ALLOC-LEN ;
+: DECODE-ROOM ( n -- NUMBER:alloc-byte-len ) 4 / 3 * 3 + MEM:BYTES-ALLOC-LEN ;
 
 : UNPAD ( str -- str )
    {: s:str :}
@@ -477,7 +477,7 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
    p k v CHECKED-LITERAL
    1 p PREDICATE-WRITTEN +! ;
 
-: WRITE-PREDICATE ( ^entity-type [ ^property -- str ] ^VEC:vector<u8> ^u8 NUM:alloc-byte-len -- )
+: WRITE-PREDICATE ( ^entity-type [ ^property -- str ] ^VEC:vector<u8> ^u8 NUMBER:alloc-byte-len -- )
    drop {: t:^ q v:^ at:^ :}
    at >PREDICATE {: p:^ :}
    v p PREDICATE-OUT !

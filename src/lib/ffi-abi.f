@@ -403,8 +403,8 @@ private
 
 : HELP-LEN ( n -- n ) HELP-LEAD$ STR:LEN + 1+ ;
 
-: RECORD-BODY ( str str str str str str ^u8 NUM:alloc-byte-len -- )
-   {: a:str b:str c:str d:str e:str h:str line:^ extent:NUM:alloc-byte-len :}
+: RECORD-BODY ( str str str str str str ^u8 NUMBER:alloc-byte-len -- )
+   {: a:str b:str c:str d:str e:str h:str line:^ extent:NUMBER:alloc-byte-len :}
    line 0 a PUT b PUT c PUT d PUT e PUT
    h HELP-PUT ERROR-TEXT:TYPE ;
 
@@ -476,8 +476,8 @@ HB-TARGET-WINDOWS? [if]
    line at why tried lib NOTE-PUT {: s:str :}
    s STR:DATA s STR:LEN why tried lib 1 - LIB-NEXT@ RECURSE ;
 
-: OPEN-BODY ( n n n ^u8 NUM:alloc-byte-len -- )
-   {: why:n tried:n lib:n line:^ extent:NUM:alloc-byte-len :}
+: OPEN-BODY ( n n n ^u8 NUMBER:alloc-byte-len -- )
+   {: why:n tried:n lib:n line:^ extent:NUMBER:alloc-byte-len :}
    line 0 OPEN-HEAD$ PUT lib LIB-PATH$ PUT s" '" PUT
    why tried lib NOTES-PUT {: s:str :}
    s STR:DATA s STR:LEN OPEN-HELP$ HELP-PUT
@@ -602,8 +602,8 @@ HB-TARGET-WINDOWS? [if]
    why 0 <> if s" : " STR:LEN + why REASON-LEN + then
    ORIGIN-HELP$ STR:LEN HELP-LEN + ;
 
-: ORIGIN-BODY ( n str n ^u8 NUM:alloc-byte-len -- )
-   {: why:n path:str lib:n line:^ extent:NUM:alloc-byte-len :}
+: ORIGIN-BODY ( n str n ^u8 NUMBER:alloc-byte-len -- )
+   {: why:n path:str lib:n line:^ extent:NUMBER:alloc-byte-len :}
    line 0 OPEN-HEAD$ PUT path PUT s" '" PUT
    ORIGIN-NOTE$ PUT lib LIB-PATH$ PUT ORIGIN-MID$ PUT nip {: at:n :}
    why 0 <> if line at s" : " PUT why REASON-PUT else at then {: end:n :}
@@ -616,8 +616,8 @@ HB-TARGET-WINDOWS? [if]
    why path lib  why path lib ORIGIN-LEN MEM:BYTES-ALLOC-LEN
    [: ORIGIN-BODY ;] MEM:WITH-BYTES ;
 
-: ORIGIN-OPEN ( n n ^u8 NUM:alloc-byte-len -- n )
-   {: dlerr:n lib:n buf:^ extent:NUM:alloc-byte-len :}
+: ORIGIN-OPEN ( n n ^u8 NUMBER:alloc-byte-len -- n )
+   {: dlerr:n lib:n buf:^ extent:NUMBER:alloc-byte-len :}
    lib 1- {: slot:n :}
    lib buf EXPAND {: u:n :}
    u 0= if
@@ -763,8 +763,8 @@ private
    0 b src STR:LEN + c!
    b ;
 
-: REASON-BODY ( n ^VEC:vector<u8> ^u8 NUM:alloc-byte-len -- )
-   {: why:n v:^ line:^ extent:NUM:alloc-byte-len :}
+: REASON-BODY ( n ^VEC:vector<u8> ^u8 NUMBER:alloc-byte-len -- )
+   {: why:n v:^ line:^ extent:NUMBER:alloc-byte-len :}
    line line 0 why REASON-PUT >str v VEC:APPEND ;
 
 public

@@ -99,7 +99,7 @@ require src/lib/net/test-bearer.f
 require src/lib/net/http-arena.f
 require src/lib/log.f
 require src/lib/process-command.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/json/read.f
 require src/lib/time.f
 

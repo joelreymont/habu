@@ -39,16 +39,16 @@ public
    s" : C2OP-REUSE ( mut-view<p,l,a,u8> -- read-view<p,l,u8> ) dup C2-MEM:PUBLISH swap 0 C2-MEM:MUT-BYTE! ;"
    70 s" error[E-C2-COPY]" SUBJECT:REJECTED? TTRUE
    s" an input region cannot claim a new allocation" T-LABEL
-   s" : C2OP-FORGE ( C2-MEM:owner<p,i,a> NUM:alloc-byte-len -- C2-MEM:owner<p,i,a> mut-view<p,p,a,u8> ) C2-MEM:ALLOC ;"
+   s" : C2OP-FORGE ( C2-MEM:owner<p,i,a> NUMBER:alloc-byte-len -- C2-MEM:owner<p,i,a> mut-view<p,p,a,u8> ) C2-MEM:ALLOC ;"
    70 s" error[E-NONPARAMETRIC-EFFECT]: declared type variable `a` is specialized to a concrete type" SUBJECT:REJECTED? TTRUE
    s" two allocations cannot claim the same fresh region" T-LABEL
    s" : C2OP-COLLAPSE ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> mut-view<p,p,fresh-region-b,u8> mut-view<p,p,fresh-region-b,u8> ) 16 MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC swap 16 MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC rot swap ;"
    70 s" error[E-RIGID-REGION-MISMATCH]" SUBJECT:REJECTED? TTRUE
    s" a raw-pointer disposer cannot receive an owned view" T-LABEL
-   s" : C2OP-RAW-DISPOSE ( ^u8 NUM:alloc-byte-len -- ) 2drop ; : C2OP-RAW ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> mut-view<p,p,fresh-region-b,u8> ) 16 MEM:BYTES-ALLOC-LEN [: C2OP-RAW-DISPOSE ;] C2-MEM:ALLOC-DISPOSE ;"
+   s" : C2OP-RAW-DISPOSE ( ^u8 NUMBER:alloc-byte-len -- ) 2drop ; : C2OP-RAW ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> mut-view<p,p,fresh-region-b,u8> ) 16 MEM:BYTES-ALLOC-LEN [: C2OP-RAW-DISPOSE ;] C2-MEM:ALLOC-DISPOSE ;"
    70 s" error[E-MISMATCH]: `C2-MEM:ALLOC-DISPOSE` takes" SUBJECT:REJECTED? TTRUE
    s" a disposer tied to an existing region cannot claim a fresh one" T-LABEL
-   s" : C2OP-RIGID ( C2-MEM:owner<p,i,a> NUM:alloc-byte-len [ mut-view<p,p,a,u8> -- ] -- C2-MEM:owner<p,i,a> mut-view<p,p,fresh-region-b,u8> ) C2-MEM:ALLOC-DISPOSE ;"
+   s" : C2OP-RIGID ( C2-MEM:owner<p,i,a> NUMBER:alloc-byte-len [ mut-view<p,p,a,u8> -- ] -- C2-MEM:owner<p,i,a> mut-view<p,p,fresh-region-b,u8> ) C2-MEM:ALLOC-DISPOSE ;"
    70 s" error[E-NONPARAMETRIC-EFFECT]: declared type variable `a` is specialized to a concrete type" SUBJECT:REJECTED? TTRUE
    s" two disposer allocations cannot claim one fresh region" T-LABEL
    s" : C2OP-DROP-VIEW ( mut-view<p,p,a,u8> -- ) C2-MEM:PUBLISH drop ; : C2OP-TWO-DISPOSE ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> mut-view<p,p,fresh-region-b,u8> mut-view<p,p,fresh-region-b,u8> ) 16 MEM:BYTES-ALLOC-LEN [: C2OP-DROP-VIEW ;] C2-MEM:ALLOC-DISPOSE swap 16 MEM:BYTES-ALLOC-LEN [: C2OP-DROP-VIEW ;] C2-MEM:ALLOC-DISPOSE rot swap ;"

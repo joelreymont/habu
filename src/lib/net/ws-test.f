@@ -24,7 +24,7 @@ require src/lib/task.f
 require src/lib/aio.f
 require src/lib/span.f
 require src/lib/memory.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/os-socket.f
 require src/lib/net/tcp4.f
 require src/lib/net/http.f
@@ -150,7 +150,7 @@ TYPED-VARIABLE SERVER-CFG HTTP:config
    IDLE-MS >MS SERVER-CFG HTTP-CONFIG:IDLE !
    SERVER-CFG ;
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 CAST: SOCK>N ( WS:socket -- n )
 
 \ OS-SOCKET:ERRNO numbers a Winsock error as Linux's errno.

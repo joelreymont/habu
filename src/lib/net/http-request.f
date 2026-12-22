@@ -31,7 +31,7 @@ require src/lib/string-option.f
 require src/lib/adt/option.f
 require src/lib/aio.f
 require src/lib/net/tcp4.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/span.f
 require src/lib/task.f
 require src/lib/uri.f
@@ -89,7 +89,7 @@ private
 
 ENUM fill-outcome filled ended late broken ;ENUM
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
 13 constant CR
 10 constant LF
@@ -219,7 +219,7 @@ private
 
 \ The free tail of the record's input buffer, at most what is left of a late
 \ budget once one is taken.
-: READ-SPAN ( ^conn -- ^u8 NUM:byte-len ) {: rec:^conn :}
+: READ-SPAN ( ^conn -- ^u8 NUMBER:byte-len ) {: rec:^conn :}
    IN-CAP rec IN-U@ - {: room:n :}
    rec LATE-LEFT@ {: left:n :}
    left UNTAKEN = if room else room left min then {: want:n :}
@@ -264,7 +264,7 @@ private
 
 
 \ The read did not wait, so no AIO wait has served a pending TASK:HALT.
-: COUNT-READ ( NUM:byte-len ^conn -- ) {: got:NUM:byte-len rec:^conn :}
+: COUNT-READ ( NUMBER:byte-len ^conn -- ) {: got:NUMBER:byte-len rec:^conn :}
    got BLEN>N rec TOOK TASK:HALT-DUE? if TASK:PAUSE then ;
 
 

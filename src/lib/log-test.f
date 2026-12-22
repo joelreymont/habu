@@ -30,7 +30,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/engine-candidate.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/time.f
 
 \ LOG's line buffer, made if it is not, and whether it is made, read to show a

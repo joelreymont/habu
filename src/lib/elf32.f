@@ -5,7 +5,7 @@
 \ the input: do not release, mutate or resize it while the span is in use.
 \ STORAGE CLASS. CALLER-OWNED: the module keeps no state; no error changes input.
 require src/lib/type/deftype.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/error.f
 
 package ELF32
@@ -37,7 +37,7 @@ STRUCTURE segment
    FIELD kind segment-kind
    FIELD virtual address
    FIELD physical address
-   FIELD memory-size NUM:byte-len
+   FIELD memory-size NUMBER:byte-len
    FIELD flags n
    FIELD alignment n
 ;STRUCTURE
@@ -48,7 +48,7 @@ $34 constant HEADER-BYTES
 $20 constant PROGRAM-BYTES
 
 \ Each caller has shown the cell nonnegative.
-CAST: N>BLEN ( n -- NUM:byte-len )
+CAST: N>BLEN ( n -- NUMBER:byte-len )
 
 : CHECK-RANGE ( n n n -- ) {: total:n offset:n size:n :}
    offset 0 < size 0 < or if E-BOUNDS throw then

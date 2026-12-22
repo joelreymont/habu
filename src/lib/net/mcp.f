@@ -1132,7 +1132,7 @@ TASK:+USER OWN nullable<exchange>
    ;MATCH {: at:n :}
    dst ta at PUT ka ku PUT ta at + tu at - PUT ;
 
-: KEY-SCOPE ( JSON:reader ^u8 n ^u8 n ^u8 n ^u8 NUM:alloc-byte-len -- JSON:reader )
+: KEY-SCOPE ( JSON:reader ^u8 n ^u8 n ^u8 n ^u8 NUMBER:alloc-byte-len -- JSON:reader )
    drop {: ka:^ ku:n ea:^ eu:n fa:^ fu:n buf:^ :}
    buf ea eu ka ku PUT-KEYED {: fix:^ :}
    fix fa fu ka ku PUT-KEYED drop

@@ -168,7 +168,7 @@ FUNCTION: REGION-QUERY VirtualQuery ( n ^u8 n -- n ) READ-ONLY ;FUNCTION
 32 constant REGION-STATE    \ its State, u32
 $1000 constant MEM-COMMIT   \ the State of a committed region
 
-: INFO-PAGE@ ( ^u8 NUM:alloc-byte-len -- n )
+: INFO-PAGE@ ( ^u8 NUMBER:alloc-byte-len -- n )
    drop {: buf:^ :}
    buf SYSTEM-INFO  buf INFO-PAGE + LE:U32@ ;
 
@@ -177,7 +177,7 @@ $1000 constant MEM-COMMIT   \ the State of a committed region
 
 \ The u64 at offset at of the status record in buf; a failed call throws
 \ code.
-: STATUS@ ( ^u8 NUM:alloc-byte-len n n -- n )
+: STATUS@ ( ^u8 NUMBER:alloc-byte-len n n -- n )
    {: buf:^ cap at:n code:n :}
    STATUS-BYTES buf LE:U32!
    buf MEMORY-STATUS 0= if
@@ -279,7 +279,7 @@ HB-TARGET-WINDOWS? 0= [if]
 \ host_statistics64 and host_page_size end; mach_host_self answers
 \ MACH_PORT_NULL, holding no reference, when it fails (xnu
 \ osfmk/kern/ipc_host.c, host_self_trap).
-: AVAIL-MACOS ( ^u8 NUM:alloc-byte-len -- n )
+: AVAIL-MACOS ( ^u8 NUMBER:alloc-byte-len -- n )
    drop {: buf:^ :}
    TASK-PORT {: task:u32 :}
    VM-COUNT buf VM-AT + LE:U32!
@@ -322,7 +322,7 @@ PATH-CAP 2 * constant PATHS-BYTES
 
 \ Appends the whole file name of the cgroup sub, a path under CGROUP-ROOT$,
 \ to the vector, its paths joined in buf; a missing file appends nothing.
-: PATHS-READ ( ^u8 NUM:alloc-byte-len ^VEC:vector<u8> str str -- )
+: PATHS-READ ( ^u8 NUMBER:alloc-byte-len ^VEC:vector<u8> str str -- )
    {: buf:^ cap v:^ sub:str name:str :}
    CGROUP-ROOT$ sub buf FS:JOIN-PATH {: dir:n :}
    buf dir >str name buf PATH-CAP + FS:JOIN-PATH {: file:n :}
@@ -487,7 +487,7 @@ $C000000000000000 constant TOUCHED-BITS    \ pagemap bits 63 and 62
    PAGEMAP$ p first + ENTRY * buf k ENTRY * FS:READ-AT
    w buf first k ENTRIES ;
 
-: CHUNKS ( ^u8 NUM:alloc-byte-len ^walk n n -- )
+: CHUNKS ( ^u8 NUMBER:alloc-byte-len ^walk n n -- )
    {: buf:^ cap w:^ p:n count:n :}
    count 0 ?do
       w buf p i  CHUNK ENTRY / count i - min  CHUNK+
@@ -552,7 +552,7 @@ $18 constant IS-HELD             \ PAGE_IS_PRESENT | PAGE_IS_SWAPPED
    E-TOUCHED REASON:STOP ;
 
 \ True when the userfaultfd admits asynchronous write protection.
-: ASYNC? ( ^u8 NUM:alloc-byte-len n -- bool ) {: buf:^ cap fd:n :}
+: ASYNC? ( ^u8 NUMBER:alloc-byte-len n -- bool ) {: buf:^ cap fd:n :}
    UFFD-API buf LE:U64!  WP-ASYNC buf 8 + LE:U64!  0 buf 16 + LE:U64!
    fd UFFDIO-API buf IOCTL-CALL 0= ;
 
@@ -594,7 +594,7 @@ $18 constant IS-HELD             \ PAGE_IS_PRESENT | PAGE_IS_SWAPPED
    a ps / ps *  a len + ps 1- + ps / ps * ;
 
 \ Registers the pages from address lo to hi for write protection.
-: REGISTER ( ^u8 NUM:alloc-byte-len n n -- ) {: buf:^ cap lo:n hi:n :}
+: REGISTER ( ^u8 NUMBER:alloc-byte-len n n -- ) {: buf:^ cap lo:n hi:n :}
    lo buf LE:U64!  hi lo - buf 8 + LE:U64!
    MODE-WP buf 16 + LE:U64!  0 buf 24 + LE:U64!
    TRACKED TRACKER-UFFD @ UFFDIO-REGISTER buf IOCTL-CALL
@@ -637,7 +637,7 @@ $18 constant IS-HELD             \ PAGE_IS_PRESENT | PAGE_IS_SWAPPED
    loop
    buf 32 + LE:U64@ ;
 
-: SCANS ( ^u8 NUM:alloc-byte-len ^VEC:vector<n> n n n n n n -- )
+: SCANS ( ^u8 NUMBER:alloc-byte-len ^VEC:vector<n> n n n n n n -- )
    {: buf:^ cap v:^ k:n a:n len:n lo:n hi:n flags:n :}
    lo begin dup hi < while
       buf v k a len hi flags SCAN

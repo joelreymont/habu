@@ -103,7 +103,7 @@ CAST: CHUNK>N ( ^u8 -- n )
 : SLOT-BYTES ( width<t> -- n )
    width>n CELL 1- + CELL negate and HIDDEN-BYTES + ;
 
-: CHUNK-BYTES ( ^pool<t> n -- NUM:alloc-byte-len )
+: CHUNK-BYTES ( ^pool<t> n -- NUMBER:alloc-byte-len )
    SLOT-ENTRIES swap POOL-WIDTH @ * MEM:BYTES-ALLOC-LEN ;
 
 \ Chunk k, linked now when its slot holds none. A fresh mapping is zero;

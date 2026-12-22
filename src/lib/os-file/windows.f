@@ -1269,7 +1269,7 @@ $C0000004 constant LENGTH-MISMATCH      \ STATUS_INFO_LENGTH_MISMATCH
 \ Closes the inheritable handles of a snapshot that fits len bytes: 0, the
 \ length to try when it does not fit, or -1 with the cause in the task's errno
 \ cell.
-: SNAPSHOT-CLOSE ( n ^u8 NUM:alloc-byte-len -- n ) drop {: len buf:^ :}
+: SNAPSHOT-CLOSE ( n ^u8 NUMBER:alloc-byte-len -- n ) drop {: len buf:^ :}
    SELF-PROCESS PROCESS-HANDLES buf len SNAPSHOT-LEN QUERY-PROCESS {: rc :}
    rc 0= if buf CLOSE-INHERITABLE exit then
    rc $FFFFFFFF and LENGTH-MISMATCH <> if

@@ -133,8 +133,8 @@ private
    RESTLIB COMMON s" src/lib/span.f" FILE
    RESTLIB COMMON s" src/core/sha256.f" FILE
    RESTLIB COMMON s" src/lib/adt/option.f" FILE
-   RESTLIB COMMON s" src/lib/num-types.f" FILE
-   RESTLIB COMMON s" src/lib/num-arithmetic.f" FILE
+   RESTLIB COMMON s" src/lib/number/types.f" FILE
+   RESTLIB COMMON s" src/lib/number/arithmetic.f" FILE
    RESTLIB COMMON s" src/lib/string-option.f" FILE
    RESTLIB COMMON s" src/lib/memory.f" FILE
    RESTLIB COMMON s" src/lib/le.f" FILE

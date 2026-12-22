@@ -20,7 +20,7 @@ require src/lib/time.f
 
 package TCP4-TEST
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
 $7F000001 constant LOOPBACK
 4 constant BACKLOG

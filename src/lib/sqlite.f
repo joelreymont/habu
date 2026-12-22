@@ -174,7 +174,7 @@ HB-TARGET-WINDOWS? 0= [if]
 
 \ sqlite3_open_v2 answers a handle even when it fails, NULL only when out of
 \ memory; only its close frees it.
-: OPEN-AT ( str n ^u8 NUM:alloc-byte-len -- connection )
+: OPEN-AT ( str n ^u8 NUMBER:alloc-byte-len -- connection )
    drop {: s:str flags:n z:^ :}
    s STR:DATA z s STR:LEN BYTE-COPY  0 z s STR:LEN + c!
    z OUT-CELL BYTE-VIEW flags NULL-ARG LIB-OPEN

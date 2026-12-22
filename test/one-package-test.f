@@ -139,10 +139,6 @@ private
    s" src/lib/map-test.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/memory-children.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/memory.f" s" habu-name-the-pkgs-8232640f" each execute
-   s" src/lib/num-arithmetic-test.f" s" habu-name-the-pkgs-8232640f" each execute
-   s" src/lib/num-arithmetic.f" s" habu-name-the-pkgs-8232640f" each execute
-   s" src/lib/num-types-test.f" s" habu-name-the-pkgs-8232640f" each execute
-   s" src/lib/num-types.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/pg-parameter.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/pg-pool.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/pg-rows.f" s" habu-name-the-pkgs-8232640f" each execute
@@ -893,10 +889,6 @@ private
    s" src/lib/map-test.f" s" MAP" each execute
    s" src/lib/memory-children.f" s" MEMT" each execute
    s" src/lib/memory.f" s" MEM" each execute
-   s" src/lib/num-arithmetic-test.f" s" NUM-ARITH-TEST" each execute
-   s" src/lib/num-arithmetic.f" s" NUM" each execute
-   s" src/lib/num-types-test.f" s" NUM-TEST" each execute
-   s" src/lib/num-types.f" s" NUM" each execute
    s" src/lib/pg-parameter.f" s" PG" each execute
    s" src/lib/pg-pool.f" s" PG" each execute
    s" src/lib/pg-rows.f" s" PG" each execute

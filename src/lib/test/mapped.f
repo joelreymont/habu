@@ -48,7 +48,7 @@ variable SINK-FD
 8 constant HOLE-COUNT
 HOLE-COUNT TYPED-BUFFER HOLE-AT ^u8
 
-: HOLE-LEN ( -- NUM:alloc-byte-len ) HOLE-BYTES MEM:BYTES-ALLOC-LEN ;
+: HOLE-LEN ( -- NUMBER:alloc-byte-len ) HOLE-BYTES MEM:BYTES-ALLOC-LEN ;
 : PROBE ( -- ^u8 ) HOLE-LEN MEM:ALLOC-BYTES drop ;
 
 : FREE-HOLES ( -- )

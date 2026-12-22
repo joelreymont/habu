@@ -93,7 +93,7 @@ CAST: >CELLS ( ^u8 -- ^a )
       dst src width 2 *
    repeat drop drop ;
 
-: MERGE-SORT ( ^a n [ a a -- bool ] ^u8 NUM:alloc-byte-len -- )
+: MERGE-SORT ( ^a n [ a a -- bool ] ^u8 NUMBER:alloc-byte-len -- )
    drop >CELLS {: a:^ len:n q b:^ :}
    b len cells + {: c:^ :}
    a 0 len b 0 COPY-RUN

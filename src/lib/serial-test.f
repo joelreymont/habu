@@ -24,7 +24,7 @@ require src/lib/time.f
 package SERIAL-TEST
 private
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
 115200 constant SPEED
 123457 constant ODD-SPEED          \ no Bnnn constant names it

@@ -1458,7 +1458,7 @@ private
    h 24 < m 60 < and sec 60 < and ;
 
 \ Standard base64 with its padding, V2's Edm.Binary.
-: STANDARD-CHECK ( str ^u8 NUM:alloc-byte-len -- )
+: STANDARD-CHECK ( str ^u8 NUMBER:alloc-byte-len -- )
    MEM:ALLOCATION>SPAN [: BASE64:DECODE ;] DECODED-LEN drop ;
 
 : BASE64? ( str -- bool )
@@ -2653,7 +2653,7 @@ private
    o [: o pr text v ARGS-PART ;] EACH-PARAMETER
    pr PREDICATE-V2 @ 0= if pr s" )" RAW then ;
 
-: WRITE-ARGS ( JSON:value ^operation ^VEC:vector<u8> ^u8 NUM:alloc-byte-len -- )
+: WRITE-ARGS ( JSON:value ^operation ^VEC:vector<u8> ^u8 NUMBER:alloc-byte-len -- )
    drop {: v o:^ out:^ at:^ :}
    at >PREDICATE {: pr:^ :}
    out pr PREDICATE-OUT !

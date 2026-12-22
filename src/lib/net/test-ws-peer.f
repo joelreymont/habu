@@ -30,7 +30,7 @@ require src/lib/reason.f
 require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/span.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/time.f
@@ -56,7 +56,7 @@ $4000000 constant MESSAGE-MAX     \ 64 MiB: the longest message NEXT joins
 
 private
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
 $37FA213D constant MASK-KEY       \ the masking key of RFC 6455 section 5.7's examples
 $10000 constant RX-CAP            \ what one read takes of the stream

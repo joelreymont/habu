@@ -13,7 +13,7 @@ $40 constant HEX-BYTES
 
 \ The scratch bytes hold the context, then the digest; the vector grows only
 \ once the digest is done, so the string may lie in it.
-: HEXED ( str ^VEC:vector<u8> ^u8 NUM:alloc-byte-len -- )
+: HEXED ( str ^VEC:vector<u8> ^u8 NUMBER:alloc-byte-len -- )
    drop {: s:str v:^ ctx:^ :}
    ctx SHA256-CTX-BYTES + {: dg:^ :}
    ctx s dg SHA256-IN

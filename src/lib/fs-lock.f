@@ -40,7 +40,7 @@ package FS-LOCK
       OS-FILE:ERRNO OS-FILE:EINTR <> if FLOCK-FAIL then
    again ;
 
-: OPEN-IN ( str ^u8 NUM:alloc-byte-len -- n )
+: OPEN-IN ( str ^u8 NUMBER:alloc-byte-len -- n )
    MEM:ALLOCATION>SPAN {: path:str buf :}
    path buf FS:PATHZ-INTO OS-FILE:OPEN-LOCK-DIR ;
 

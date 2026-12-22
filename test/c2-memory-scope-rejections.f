@@ -141,7 +141,7 @@ public
    s" a scheme cannot pass through finally" T-LABEL
    s" : C2-SCOPE-FINALLY ( read-view<q,q,u8> forall<p,[ read-view<p,p,u8> -- read-view<p,p,u8> | U -- U ]> | U -- | U ) [: ;] finally drop ;" 70 SUBJECT:EXITED? TTRUE
    s" an ordinary same-spelled word receives no owner scope" T-LABEL
-   s" package C2-SCOPE-SHADOW TRUSTED: WITH-MUT ( R NUM:alloc-byte-len [ R ^u8 n -- S ^u8 n | U -- U ] | U -- S | U ) C2-MEM:WITH-MUT ; : CALL ( -- n ) 1 MEM:BYTES-ALLOC-LEN [: 0 C2-MEM:MUT-BYTE@ ;] WITH-MUT ; ;package" 70 SUBJECT:EXITED? TTRUE
+   s" package C2-SCOPE-SHADOW TRUSTED: WITH-MUT ( R NUMBER:alloc-byte-len [ R ^u8 n -- S ^u8 n | U -- U ] | U -- S | U ) C2-MEM:WITH-MUT ; : CALL ( -- n ) 1 MEM:BYTES-ALLOC-LEN [: 0 C2-MEM:MUT-BYTE@ ;] WITH-MUT ; ;package" 70 SUBJECT:EXITED? TTRUE
    s" a trusted declaration cannot publish a scheme" T-LABEL
    s" TRUSTED: C2-SCOPE-FORGE ( forall<p,[ R read-view<p,p,u8> -- S read-view<p,p,u8> | U -- U ]> -- ) drop ;"
       70 s" error[E-BAD-SIGNATURE]: the declared signature of `C2-SCOPE-FORGE` binds a callback scope" SUBJECT:REJECTED? TTRUE

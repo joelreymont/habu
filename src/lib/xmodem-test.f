@@ -12,7 +12,7 @@ require src/lib/xmodem.f
 package XMODEM-TEST
 private
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
 TYPED-VARIABLE DATA ^VEC:vector<u8>    \ the payload a case sends
 TYPED-VARIABLE WIRE ^VEC:vector<u8>    \ the packet the protocol asks for

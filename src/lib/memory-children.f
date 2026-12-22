@@ -64,28 +64,28 @@ variable WBT-PEER-IN
    WBT-SAVED @ HELD c@ drop
    MEMT-EXIT0 ;
 
-: WBT-RESULT-BODY ( ^u8 NUM:alloc-byte-len -- n )
+: WBT-RESULT-BODY ( ^u8 NUMBER:alloc-byte-len -- n )
    drop {: buf:^ :}
    buf NULLABLE:SOME WBT-SAVED !
    MEMT-MARK-A buf c!
    buf c@ ;
 
-: WBT-THROW-BODY ( ^u8 NUM:alloc-byte-len -- )
+: WBT-THROW-BODY ( ^u8 NUMBER:alloc-byte-len -- )
    drop {: buf:^ :}
    buf NULLABLE:SOME WBT-SAVED !
    E-PRIMARY throw ;
 
-: WBT-SAVE-INNER ( ^u8 NUM:alloc-byte-len -- )
+: WBT-SAVE-INNER ( ^u8 NUMBER:alloc-byte-len -- )
    drop {: buf:^ :}
    buf NULLABLE:SOME WBT-SAVED !
    MEMT-MARK-Z buf c! ;
 
-: WBT-TOUCH-INNER ( ^u8 NUM:alloc-byte-len -- )
+: WBT-TOUCH-INNER ( ^u8 NUMBER:alloc-byte-len -- )
    drop {: buf:^ :}
    MEMT-MARK-Z buf c!
    buf c@ MEMT-MARK-Z <> if E-PRIMARY throw then ;
 
-: WBT-INNER-RELEASE ( ^u8 NUM:alloc-byte-len -- )
+: WBT-INNER-RELEASE ( ^u8 NUMBER:alloc-byte-len -- )
    drop {: outer:^ :}
    outer NULLABLE:SOME WBT-OUTER !
    MEMT-MARK-A outer c!
@@ -93,7 +93,7 @@ variable WBT-PEER-IN
    WBT-OUTER @ HELD c@ MEMT-MARK-A <> if E-PRIMARY throw then
    WBT-TOUCH ;
 
-: WBT-OUTER-RELEASE ( ^u8 NUM:alloc-byte-len -- )
+: WBT-OUTER-RELEASE ( ^u8 NUMBER:alloc-byte-len -- )
    drop {: outer:^ :}
    outer NULLABLE:SOME WBT-SAVED !
    MEMT-MARK-A outer c!
@@ -130,7 +130,7 @@ variable WBT-PEER-IN
 
 \ Scopes nest per task: a peer leaving its own scope leaves this task's open
 \ mapping intact, where a process-wide scope stack would release it and fault.
-: WBT-PEER-BODY ( ^u8 NUM:alloc-byte-len -- )
+: WBT-PEER-BODY ( ^u8 NUMBER:alloc-byte-len -- )
    drop {: buf:^ :}
    MEMT-MARK-Z buf c!
    1 WBT-PEER-IN atomic!
@@ -140,7 +140,7 @@ variable WBT-PEER-IN
 : WBT-PEER-WORK ( -- )
    WBT-MAPPED-LEN BYTES-ALLOC-LEN [: WBT-PEER-BODY ;] WITH-BYTES ;
 
-: WBT-OWN-BODY ( ^u8 NUM:alloc-byte-len -- )
+: WBT-OWN-BODY ( ^u8 NUMBER:alloc-byte-len -- )
    drop {: buf:^ :}
    MEMT-MARK-A buf c!
    WBT-OWN-MARKED TASK:SIGNAL-SEM
@@ -168,7 +168,7 @@ align
 variable WBT-HALT-READY
 TASK:MIN-STACK TASK:TASK WBT-HALT-TASK
 
-: WBT-HALT-BODY ( ^u8 NUM:alloc-byte-len -- )
+: WBT-HALT-BODY ( ^u8 NUMBER:alloc-byte-len -- )
    drop NULLABLE:SOME WBT-SAVED !
    1 WBT-HALT-READY atomic!
    begin TASK:PAUSE again ;
@@ -214,10 +214,10 @@ TASK:MIN-STACK TASK:TASK WBP-TASK
    MEMT-CHECKED
    MEMT-EXIT0 ;
 
-: WBP-DIRTY ( ^u8 NUM:alloc-byte-len -- )
+: WBP-DIRTY ( ^u8 NUMBER:alloc-byte-len -- )
    drop MEMT-MARK-A WBP-FILL ;
 
-: WBP-CLEAN ( ^u8 NUM:alloc-byte-len -- )
+: WBP-CLEAN ( ^u8 NUMBER:alloc-byte-len -- )
    drop
    s" a reentered pooled scope reads 0" T-LABEL
    0 WBP-MISS 0 T= ;
@@ -226,14 +226,14 @@ TASK:MIN-STACK TASK:TASK WBP-TASK
    WBP-LEN BYTES-ALLOC-LEN [: WBP-DIRTY ;] WITH-BYTES
    WBP-LEN BYTES-ALLOC-LEN [: WBP-CLEAN ;] WITH-BYTES ;
 
-: WBP-REENTER-OUTER ( ^u8 NUM:alloc-byte-len -- )
+: WBP-REENTER-OUTER ( ^u8 NUMBER:alloc-byte-len -- )
    drop {: outer:^ :}
    outer MEMT-MARK-Z WBP-FILL
    WBP-REENTER
    s" an outer pooled scope keeps its marks" T-LABEL
    outer MEMT-MARK-Z WBP-MISS 0 T= ;
 
-: WBP-TWICE-MISS ( ^u8 NUM:alloc-byte-len -- n )
+: WBP-TWICE-MISS ( ^u8 NUMBER:alloc-byte-len -- n )
    drop {: buf:^ :}
    buf 0 WBP-MISS buf WBP-LEN + 0 WBP-MISS + ;
 
@@ -259,10 +259,10 @@ TASK:MIN-STACK TASK:TASK WBP-TASK
    WBP-PART-LENT
    WBP-EXIT ;
 
-: WBP-SAVE ( ^u8 NUM:alloc-byte-len -- )
+: WBP-SAVE ( ^u8 NUMBER:alloc-byte-len -- )
    drop NULLABLE:SOME WBT-SAVED ! ;
 
-: WBP-SAME ( ^u8 NUM:alloc-byte-len -- )
+: WBP-SAME ( ^u8 NUMBER:alloc-byte-len -- )
    drop NULLABLE:SOME WBT-SAVED @ = TTRUE ;
 
 : WBP-THROW ( -- )
@@ -291,7 +291,7 @@ defer WBP-NEST ( n -- )
 : WBP-LEVEL-MARK ( n -- u8 )
    251 mod 1 + >U8 ;
 
-: WBP-LEVEL-BODY ( n ^u8 NUM:alloc-byte-len -- )
+: WBP-LEVEL-BODY ( n ^u8 NUMBER:alloc-byte-len -- )
    drop {: lvl buf:^ :}
    buf NULLABLE:SOME {: it :}
    lvl 1 = if it WBP-FIRST ! then
@@ -335,7 +335,7 @@ defer WBP-NEST ( n -- )
    WBP-DEEP WBP-TWO-LEFT
    WBT-TOUCH ;
 
-: WBP-FIRST-AGAIN ( ^u8 NUM:alloc-byte-len -- )
+: WBP-FIRST-AGAIN ( ^u8 NUMBER:alloc-byte-len -- )
    drop {: buf:^ :}
    s" a pooled scope after an unwind reuses the first body" T-LABEL
    buf NULLABLE:SOME WBP-FIRST @ = TTRUE
@@ -390,7 +390,7 @@ defer WBP-NEST ( n -- )
    ;MATCH
    WBT-TOUCH ;
 
-: WBP-PEER-BODY ( ^u8 NUM:alloc-byte-len -- )
+: WBP-PEER-BODY ( ^u8 NUMBER:alloc-byte-len -- )
    drop {: buf:^ :}
    buf MEMT-MARK-Z WBP-FILL
    1 WBT-PEER-IN atomic!
@@ -400,7 +400,7 @@ defer WBP-NEST ( n -- )
 : WBP-PEER-WORK ( -- )
    WBP-LEN BYTES-ALLOC-LEN [: WBP-PEER-BODY ;] WITH-BYTES ;
 
-: WBP-OWN-BODY ( ^u8 NUM:alloc-byte-len -- )
+: WBP-OWN-BODY ( ^u8 NUMBER:alloc-byte-len -- )
    drop {: buf:^ :}
    buf MEMT-MARK-A WBP-FILL
    WBT-OWN-MARKED TASK:SIGNAL-SEM
@@ -443,14 +443,14 @@ defer WBP-NEST ( n -- )
 \ reads apart from both.
 66 constant WBP-MARK-B
 
-: WBP-MAPPED-BODY ( ^u8 NUM:alloc-byte-len -- )
+: WBP-MAPPED-BODY ( ^u8 NUMBER:alloc-byte-len -- )
    drop {: buf:^ :}
    buf MEMT-MARK-A WBP-FILL
    WBP-LEN BYTES-ALLOC-LEN [: WBP-REENTER-OUTER ;] WITH-BYTES
    s" a mapped body keeps its marks around a pooled scope" T-LABEL
    buf MEMT-MARK-A WBP-MISS 0 T= ;
 
-: WBP-MIXED-OUTER ( ^u8 NUM:alloc-byte-len -- )
+: WBP-MIXED-OUTER ( ^u8 NUMBER:alloc-byte-len -- )
    drop {: buf:^ :}
    buf WBP-MARK-B WBP-FILL
    WBP-LEN BYTES-ALLOC-LEN [: WBP-SAVE ;] WITH-BYTES

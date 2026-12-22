@@ -823,7 +823,7 @@ SCRATCH-VARIABLE CALLER-KEY
 
 
 \ The cell is zeroed first, so its 8 bytes read the key at either width.
-: KEY-NEW ( ^u8 NUM:alloc-byte-len -- n )
+: KEY-NEW ( ^u8 NUMBER:alloc-byte-len -- n )
    drop {: cell:^ :}
    0 cell CELL-VIEW !
    cell OS-TASK:KEY-NEW KEY-RC0

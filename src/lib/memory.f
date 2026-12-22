@@ -22,7 +22,7 @@
 \ writes without a lock; a raced or stale value costs one realignment.
 
 s" src/lib/error.f" required
-require src/lib/num-arithmetic.f
+require src/lib/number/arithmetic.f
 require src/lib/span.f
 require src/lib/adt/nullable.f
 
@@ -81,8 +81,8 @@ EXPORT BOOT:page-bytes
 
 \ Private allocation-role erasure for mmap, cells and munmap; no raw value
 \ escapes.
-CAST: ALLOC-BYTES>N ( NUM:alloc-byte-len -- n )
-CAST: ALLOC-CELLS>N ( NUM:alloc-cell-count -- n )
+CAST: ALLOC-BYTES>N ( NUMBER:alloc-byte-len -- n )
+CAST: ALLOC-CELLS>N ( NUMBER:alloc-cell-count -- n )
 
 : RELEASE-RANGE ( ^a n -- )
    munmap 0 < if
@@ -91,17 +91,17 @@ CAST: ALLOC-CELLS>N ( NUM:alloc-cell-count -- n )
 
 public
 
-: ALLOC-BYTES ( NUM:alloc-byte-len -- ^u8 NUM:alloc-byte-len )
+: ALLOC-BYTES ( NUMBER:alloc-byte-len -- ^u8 NUMBER:alloc-byte-len )
    dup ALLOC-BYTES>N MEM-ALLOC-PTR
    swap ;
-: ALLOC-CELLS ( NUM:alloc-cell-count -- ^n )
+: ALLOC-CELLS ( NUMBER:alloc-cell-count -- ^n )
    ALLOC-CELLS>N cells MEM-ALLOC-PTR CELL-VIEW ;
 \ Takes the count ALLOC-CELLS took.
-: RELEASE-CELLS ( ^a NUM:alloc-cell-count -- )
+: RELEASE-CELLS ( ^a NUMBER:alloc-cell-count -- )
    ALLOC-CELLS>N cells RELEASE-RANGE ;
 
 \ Takes the exact extent ALLOC-BYTES or ALLOC-ALIGNED gave.
-: RELEASE-BYTES ( ^u8 NUM:alloc-byte-len -- )
+: RELEASE-BYTES ( ^u8 NUMBER:alloc-byte-len -- )
    ALLOC-BYTES>N RELEASE-RANGE ;
 
 private
@@ -132,7 +132,7 @@ public
 
 \ The bytes at a multiple of MEM-64K. A build host runs this for every target,
 \ so the answer's address, not the target, decides whether it realigns.
-: ALLOC-ALIGNED ( NUM:alloc-byte-len -- ^u8 NUM:alloc-byte-len )
+: ALLOC-ALIGNED ( NUMBER:alloc-byte-len -- ^u8 NUMBER:alloc-byte-len )
    {: len :}
    len ALLOC-BYTES>N {: bytes:n :}
    NEXT-ALIGNED @ {: next:n :}
@@ -155,8 +155,8 @@ public
 
 \ Callers name a raw size as the positive alloc role before the allocation
 \ sink.
-CAST: BYTES-ALLOC-LEN ( n -- NUM:alloc-byte-len )
-CAST: CELLS-ALLOC-COUNT ( n -- NUM:alloc-cell-count )
+CAST: BYTES-ALLOC-LEN ( n -- NUMBER:alloc-byte-len )
+CAST: CELLS-ALLOC-COUNT ( n -- NUMBER:alloc-cell-count )
 
 \ Here and not in src/lib/span.f, because this file owns MEM
 \ (docs/forth-card.md § 6); that makes src/lib/span.f a boot-prefix file ahead of
@@ -164,14 +164,14 @@ CAST: CELLS-ALLOC-COUNT ( n -- NUM:alloc-cell-count )
 \ as a raw byte count - and has no public inverse.
 private
 
-CAST: SPAN-ALLOC-LEN>N ( NUM:alloc-byte-len -- n )
+CAST: SPAN-ALLOC-LEN>N ( NUMBER:alloc-byte-len -- n )
 
 public
 
-: ALLOCATION>SPAN ( ^u8 NUM:alloc-byte-len -- SPAN:span<u8> )
+: ALLOCATION>SPAN ( ^u8 NUMBER:alloc-byte-len -- SPAN:span<u8> )
    SPAN-ALLOC-LEN>N SPAN:MAKE ;
 
-: ALLOC-SPAN ( NUM:alloc-byte-len -- SPAN:span<u8> )
+: ALLOC-SPAN ( NUMBER:alloc-byte-len -- SPAN:span<u8> )
    ALLOC-BYTES ALLOCATION>SPAN ;
 
 \ An empty span has no allocation behind it.
@@ -282,7 +282,7 @@ CAST: >CHUNK ( ^u8 -- ^chunk )
    cur CHUNK>BYTES top + >FRAME ;
 
 \ The extent for a body of `len` bytes.
-: SCOPE-EXTENT ( NUM:alloc-byte-len -- n )
+: SCOPE-EXTENT ( NUMBER:alloc-byte-len -- n )
    ALLOC-BYTES>N FRAME-BYTES + ;
 
 \ A scope links only once its storage is taken, so a failed mapping links
@@ -293,7 +293,7 @@ CAST: >CHUNK ( ^u8 -- ^chunk )
    extent over FRAME-EXTENT !
    FRAME>BYTES first CHUNK-INNER ! ;
 
-: WB-ENTER ( NUM:alloc-byte-len -- ^u8 NUM:alloc-byte-len )
+: WB-ENTER ( NUMBER:alloc-byte-len -- ^u8 NUMBER:alloc-byte-len )
    dup SCOPE-EXTENT {: extent:n :}
    FIRST-CHUNK {: first :}
    extent POOL-MAX > if
@@ -349,7 +349,7 @@ CAST: >RECORD ( ^u8 -- ^t )
 public
 
 \ Lends that many zeroed bytes, released on exit and on a throw.
-: WITH-BYTES ( R NUM:alloc-byte-len [ R &^u8 NUM:alloc-byte-len -- S ] -- S )
+: WITH-BYTES ( R NUMBER:alloc-byte-len [ R &^u8 NUMBER:alloc-byte-len -- S ] -- S )
    {: body :}
    WB-ENTER body [: WB-LEAVE ;] finally ;
 

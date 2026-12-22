@@ -629,7 +629,7 @@ CAST: >REMOTE ( n -- ^remote )
 : ENDED ( ^remote -- ) {: r:^remote :}
    r REMOTE-ERRNO @ r REMOTE-WHY @ E-SESSION STATED-STOP ;
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 \ Under the send gate: the out buffer's first n bytes written in send
 \ slices (TCP4:SEND-SLICE), a TASK:PAUSE after each that leaves bytes; a
 \ session no longer live sends nothing (the spec's Send on a lost

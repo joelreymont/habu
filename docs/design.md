@@ -176,7 +176,7 @@ user could not declare a generic type at all. One registry gives every
 declaring word the same scoping, unification, snapshot persistence and
 transactional rollback. "Family" because one declaration stands for many
 concrete types: `option<a>` is declared once and `option<n>` and
-`option<NUM:index>` are distinct members.
+`option<NUMBER:index>` are distinct members.
 
 **Entries key on (package, lowercase tail).** Two packages may each declare
 `index` without aliasing. Type tails are lowercase and executable words upper

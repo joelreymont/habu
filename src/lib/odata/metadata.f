@@ -3859,7 +3859,7 @@ private
 
 \ The types from T up that declare properties, collected in BUF, a cell per
 \ base type and T, so the callback runs over them from the top down.
-: PROPERTIES-IN ( ^entity-type [ ^property -- ] ^u8 NUM:alloc-byte-len -- )
+: PROPERTIES-IN ( ^entity-type [ ^property -- ] ^u8 NUMBER:alloc-byte-len -- )
    drop >TYPES {: t:^ q buf:^ :}
    0 t ENTITY-TYPE-PROPERTIES @ NULLABLE:SOME? if t NULLABLE:SOME
    else t ENTITY-TYPE-PROPERTY-BASE @ then
@@ -3881,7 +3881,7 @@ private
    over ENTITY-TYPE-DEPTH @ 1+ cells MEM:BYTES-ALLOC-LEN
    [: PROPERTIES-IN ;] MEM:WITH-BYTES ;
 
-: NAVIGATIONS-IN ( ^entity-type [ ^navigation -- ] ^u8 NUM:alloc-byte-len -- )
+: NAVIGATIONS-IN ( ^entity-type [ ^navigation -- ] ^u8 NUMBER:alloc-byte-len -- )
    drop >TYPES {: t:^ q buf:^ :}
    0 t ENTITY-TYPE-NAVIGATIONS @ NULLABLE:SOME? if t NULLABLE:SOME
    else t ENTITY-TYPE-NAVIGATION-BASE @ then
@@ -3909,7 +3909,7 @@ private
    t ENTITY-TYPE-RANK @ {: r:n :}
    o ENTITY-TYPE-RANK @ r <= r o ENTITY-TYPE-RANK-END @ <= and ;
 
-: TARGET-IN ( ^metadata n n ^u8 NUM:alloc-byte-len -- option<n> )
+: TARGET-IN ( ^metadata n n ^u8 NUMBER:alloc-byte-len -- option<n> )
    drop {: m:^ a:n b:n key:^ :}
    a key CELL-VIEW !
    b key 1 cells + CELL-VIEW !

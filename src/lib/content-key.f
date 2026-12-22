@@ -81,7 +81,7 @@ LINEAR: ERASE ( CONTENT-KEY:fold -- ^u8 )
 : FINAL! ( ^u8 -- )
    DONE-OFF + 1 swap c! ;
 
-: FOLD-RUN ( R [ R CONTENT-KEY:fold -- S ] ^u8 NUM:alloc-byte-len -- S )
+: FOLD-RUN ( R [ R CONTENT-KEY:fold -- S ] ^u8 NUMBER:alloc-byte-len -- S )
    drop {: body st:^ :}
    st SHA256-BEGIN
    0 st DONE-OFF + c!

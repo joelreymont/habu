@@ -321,7 +321,7 @@ HEAP CALL-MEM MODEL:call
 
 \ The scratch bytes hold the context, then the digest; the tools are fed from
 \ the digest vector before its hex replaces them.
-: DIGESTED ( ^agent ^u8 NUM:alloc-byte-len -- ) drop {: a ctx:^ :}
+: DIGESTED ( ^agent ^u8 NUMBER:alloc-byte-len -- ) drop {: a ctx:^ :}
    ctx SHA256-CTX-BYTES + {: dg:^ :}
    a AGENT-DIGEST @ {: v:^ :}
    ctx SHA256-BEGIN

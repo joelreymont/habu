@@ -40,7 +40,7 @@ $08000100 constant UTF8      \ kCFStringEncodingUTF8
 
 
 \ Nothing that can throw runs between creating the strings and releasing them.
-: CREATE-ID ( str ^u8 NUM:alloc-byte-len -- n )
+: CREATE-ID ( str ^u8 NUMBER:alloc-byte-len -- n )
    drop {: name:str id:^ :}
    s" PreventUserIdleSystemSleep" CF-TEXT {: kind:n :}
    name CF-TEXT {: label:n :}

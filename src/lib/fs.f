@@ -1306,7 +1306,7 @@ private
 \ The WITH-BYTES body: the handle is that scope's bytes, so WITH-BYTES frees it
 \ however the walk ends, and the frames are mapped and released here, around
 \ the one catch.
-: WALK-SCOPE ( str [ str -- bool ] [ str -- ] ^u8 NUM:alloc-byte-len -- )
+: WALK-SCOPE ( str [ str -- bool ] [ str -- ] ^u8 NUMBER:alloc-byte-len -- )
    drop CELL-VIEW {: s:str allow q ctx:^ :}
    ctx WALK-MAP
    ctx s allow q [: WALK-RUN ;] catch {: code:n :}

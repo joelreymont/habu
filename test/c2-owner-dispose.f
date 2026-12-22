@@ -13,7 +13,7 @@ package C2-OWNER-DISPOSE
 private
 
 23 PTR-U8-TABLE FOREIGN
-23 TYPED-BUFFER FOREIGN-LEN NUM:alloc-byte-len
+23 TYPED-BUFFER FOREIGN-LEN NUMBER:alloc-byte-len
 23 TYPED-BUFFER CALLS n
 23 TYPED-BUFFER ORDER n
 23 TYPED-BUFFER CHUNK-LENGTH n
@@ -33,7 +33,7 @@ TASK:MIN-STACK TASK:TASK WORKER-C
 : FOREIGN-CELL ( n -- ^^u8 ) cells FOREIGN + 0 ptr-field ;
 
 : ACQUIRE ( u8 -- ) {: id:u8 :}
-   8 MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES {: p:^ size:NUM:alloc-byte-len :}
+   8 MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES {: p:^ size:NUMBER:alloc-byte-len :}
    id p c!
    p id FOREIGN-CELL !
    size id FOREIGN-LEN ! ;

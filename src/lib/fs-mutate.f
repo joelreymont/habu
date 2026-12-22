@@ -250,7 +250,7 @@ HB-TARGET-WINDOWS? [if]
 \ Throws E-FS-IO for the folder name, z as given, whose removal under parent
 \ just failed with ENOTEMPTY: CANNOT-STOP's text, then
 \ OS-FILE-NOT-EMPTY:EVIDENCE gathered into buf.
-: NOT-EMPTY-THROW ( n ^u8 n str ^u8 NUM:alloc-byte-len -- )
+: NOT-EMPTY-THROW ( n ^u8 n str ^u8 NUMBER:alloc-byte-len -- )
    drop {: parent:n z:^ listed:n name:str buf:^ :}
    parent z listed buf EVIDENCE-CAP OS-FILE-NOT-EMPTY:EVIDENCE {: k :}
    s" remove" name CANNOT-BEGIN
@@ -351,7 +351,7 @@ HB-TARGET-WINDOWS? 0= [if]
 
 \ No flag guards the context: it is this call's alone, so the process exit hook
 \ removes trees through CLEANUP-RUN whatever a task was doing.
-: REMOVE-SCOPE ( str ^u8 NUM:alloc-byte-len -- )
+: REMOVE-SCOPE ( str ^u8 NUMBER:alloc-byte-len -- )
    drop CELL-VIEW {: s:str ctx:^ :}
    ctx WALK-MAP
    \ The depth names the directory being emptied: none until the root opens.
@@ -521,7 +521,7 @@ private
 
 \ The WITH-BYTES body: the scope's bytes are this copy's buffer, taken before
 \ either file opens, so a failed mapping leaves nothing to close.
-: COPY-SCOPE ( str str ^u8 NUM:alloc-byte-len -- )
+: COPY-SCOPE ( str str ^u8 NUMBER:alloc-byte-len -- )
    MEM:ALLOCATION>SPAN {: src:str dst:str buf :}
    dst COPY-DST-PATHZ {: dstz:^ :}
    src COPY-OPEN-SRC {: in :}
@@ -940,7 +940,7 @@ private
    s" sync the rename onto" dst OS-FILE:ERRNO E-FS-SYNC CANNOT-STOP ;
 
 \ The WITH-BYTES body: name's sibling in dir, which pre names for its errors.
-: WRITE-RESERVE ( n str str n n ^u8 NUM:alloc-byte-len -- n n )
+: WRITE-RESERVE ( n str str n n ^u8 NUMBER:alloc-byte-len -- n n )
    drop {: dir pre:str name:str seed mode buf:^ :}
    dir pre PREFIX-DIR name buf NAME-KEY seed mode false ATOMIC-RESERVE ;
 
@@ -1015,7 +1015,7 @@ private
 
 \ The WITH-BYTES body: path's sibling, keyed by its last name, made with mode,
 \ its path copied into answer slot n2.
-: SIBLING-RESERVE ( str n n ^u8 NUM:alloc-byte-len -- str n )
+: SIBLING-RESERVE ( str n n ^u8 NUMBER:alloc-byte-len -- str n )
    drop {: path:str mode slot:n buf:^ :}
    path STR:DATA path ATOMIC-BASE-OFF >str
    path BASENAME buf NAME-KEY mode RESERVE-IN {: sib:str fd:n :}
@@ -1181,7 +1181,7 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    count first ?do dir pre slots i GROUP-SLOT SLOT-ABANDON loop
    cause ;
 
-: CREATE-SCOPE ( R n str n [ R n -- R str str ] ^u8 NUM:alloc-byte-len -- R n n )
+: CREATE-SCOPE ( R n str n [ R n -- R str str ] ^u8 NUMBER:alloc-byte-len -- R n n )
    MEM:ALLOCATION>SPAN {: dir path:str count body buf :}
    path s" /" buf SUFFIX-PATH {: preu :}
    buf SPAN:$ STR:DATA {: pre:^ :}
@@ -1902,7 +1902,7 @@ private
 : STAGE-WIPE ( str fd -- ) {: stage:str dir:fd :}
    stage dir [: stage REMOVE-TREE ;] STAGE-END ;
 
-: STAGED-SCOPE ( R str [ R str -- R ] bool ^u8 NUM:alloc-byte-len -- R )
+: STAGED-SCOPE ( R str [ R str -- R ] bool ^u8 NUMBER:alloc-byte-len -- R )
    MEM:ALLOCATION>SPAN {: path:str fill durable:bool buf :}
    s" the path's length" path STR:LEN E-FS-PATH LEN-CHECK
    path ATOMIC-OLD-MODE {: mode:n :}
@@ -2011,7 +2011,7 @@ STRUCTURE reclaim DERIVE addr
    cause 0= if code throw then
    s" list" base cause code CANNOT-STOP ;
 
-: RECLAIM-PATHS ( str ^u8 NUM:alloc-byte-len ^reclaim -- )
+: RECLAIM-PATHS ( str ^u8 NUMBER:alloc-byte-len ^reclaim -- )
    {: pass:^ :}
    MEM:ALLOCATION>SPAN {: room :}
    room PATH-CAP SPAN:TAKE pass RECLAIM-FAILED !
@@ -2100,7 +2100,7 @@ private
    own sib STR:LEN >str fd ;
 
 \ The WITH-BYTES body of STAGE-CACHED.
-: CACHED-STAGE ( str str str ^VEC:vector<u8> ^u8 NUM:alloc-byte-len -- )
+: CACHED-STAGE ( str str str ^VEC:vector<u8> ^u8 NUMBER:alloc-byte-len -- )
    drop {: path:str src:str dir:str group:^ buf:^ :}
    path dir buf CACHED-RESERVE {: tmp:str fd :}
    tmp fd src [: STAGE-FILL ;] catch {: code:n :}

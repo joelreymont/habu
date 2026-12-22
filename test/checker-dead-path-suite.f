@@ -45,10 +45,10 @@ public
 : APPRET ( R [ R -- S ] | U -- S | U )
    execute ;
 
-: SCOPE ( n ^u8 NUM:alloc-byte-len -- )
+: SCOPE ( n ^u8 NUMBER:alloc-byte-len -- )
    drop drop drop 5 throw ;
 
-: KEEP ( n ^u8 NUM:alloc-byte-len -- n )
+: KEEP ( n ^u8 NUMBER:alloc-byte-len -- n )
    drop drop ;
 
 : NEVER ( n -- )

@@ -346,8 +346,8 @@ package CURL-TEST
 private
 EXPORT CURL:BORROW-PARTS!
 
-CAST: BLEN>N ( NUM:byte-len -- n )
-CAST: N>BLEN ( n -- NUM:byte-len )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
+CAST: N>BLEN ( n -- NUMBER:byte-len )
 
 $100015 constant INFO-PRIVATE
 $50002C constant INFO-SOCKET            \ CURLINFO_ACTIVESOCKET

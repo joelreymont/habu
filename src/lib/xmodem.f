@@ -29,9 +29,9 @@ $43 constant REQUEST-CRC
 
 private
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 \ Each caller has shown the cell nonnegative.
-CAST: N>BLEN ( n -- NUM:byte-len )
+CAST: N>BLEN ( n -- NUMBER:byte-len )
 
 
 : CHECK-SEQUENCE ( n -- )
@@ -46,8 +46,8 @@ CAST: N>BLEN ( n -- NUM:byte-len )
    dup 0 < swap 1 > or if E-OPERAND throw then ;
 
 
-: LENGTH ( n -- NUM:byte-len )
-   NUM:BYTE-LEN MATCH option
+: LENGTH ( n -- NUMBER:byte-len )
+   NUMBER:BYTE-LEN MATCH option
       none OF E-OPERAND throw ENDOF
       some OF ENDOF
    ;MATCH ;
@@ -116,14 +116,14 @@ CAST: N>BLEN ( n -- NUM:byte-len )
 
 public
 
-: BYTES ( n -- NUM:byte-len ) LENGTH ;
+: BYTES ( n -- NUMBER:byte-len ) LENGTH ;
 : SEQUENCE ( n -- sequence ) dup CHECK-SEQUENCE >SEQUENCE ;
 : BLOCK ( n -- payload-size ) dup CHECK-BLOCK >PAYLOAD-SIZE ;
 : SUM ( -- check-kind ) 0 >CHECK-KIND ;
 : CRC ( -- check-kind ) 1 >CHECK-KIND ;
 
 
-: PACKET-BYTES ( payload-size check-kind -- NUM:byte-len )
+: PACKET-BYTES ( payload-size check-kind -- NUMBER:byte-len )
    CHECK-KIND>N swap PAYLOAD-SIZE>N {: kind:n block:n :}
    kind CHECK-KIND block CHECK-BLOCK block 4 + kind + N>BLEN ;
 

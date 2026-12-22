@@ -53,12 +53,12 @@ FUNCTION: SET-CALL setrlimit ( n ^u8 -- i32 ) ;FUNCTION
 : LIMITS! ( n n ^u8 -- ) {: soft:n hard:n buf :}
    soft buf CELL-VIEW !  hard buf 1 cells + CELL-VIEW ! ;
 
-: READ ( resource ^u8 NUM:alloc-byte-len -- n n )
+: READ ( resource ^u8 NUMBER:alloc-byte-len -- n n )
    drop {: r:resource buf :}
    r RESOURCE>N buf GET-CALL 0<> if E-GET REJECTED then
    buf LIMITS@ ;
 
-: WRITE ( n n resource ^u8 NUM:alloc-byte-len -- )
+: WRITE ( n n resource ^u8 NUMBER:alloc-byte-len -- )
    drop {: soft:n hard:n r:resource buf :}
    soft hard buf LIMITS!
    r RESOURCE>N buf SET-CALL 0<> if E-SET REJECTED then ;
@@ -72,7 +72,7 @@ FUNCTION: SET-CALL setrlimit ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SYSCTL sysctl ( ^u8 n ^u8 ^u8 str -- i32 ) ;FUNCTION
 
 \ The answer, and false when the host rejects the read.
-: READ-MAX-FILES ( ^u8 NUM:alloc-byte-len -- n bool )
+: READ-MAX-FILES ( ^u8 NUMBER:alloc-byte-len -- n bool )
    drop {: buf :}
    CTL-KERN buf LE:U32!
    KERN-MAXFILESPERPROC buf 4 + LE:U32!
@@ -123,7 +123,7 @@ private
    cap hard buf LIMITS!
    OPEN-FILES RESOURCE>N buf SET-CALL drop ;
 
-: LIFT ( ^u8 NUM:alloc-byte-len -- )
+: LIFT ( ^u8 NUMBER:alloc-byte-len -- )
    drop {: buf :}
    OPEN-FILES RESOURCE>N buf GET-CALL 0<> if exit then
    buf LIMITS@ {: soft:n hard:n :}

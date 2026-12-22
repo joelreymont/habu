@@ -29,7 +29,7 @@ STAT-CAP PATHZ-CAP + constant WORK-BYTES
    0<> if OS-FILE:ERRNO E-FS-STAT ERRNO-STOP then
    buffer DEVICE-INODE ;
 
-: COMPARE-FDS ( fd fd ^u8 NUM:alloc-byte-len -- bool )
+: COMPARE-FDS ( fd fd ^u8 NUMBER:alloc-byte-len -- bool )
    drop {: left right buffer :}
    left buffer FD-IDENTITY {: device:n inode:n :}
    right buffer FD-IDENTITY inode = swap device = and ;
@@ -70,19 +70,19 @@ STAT-CAP PATHZ-CAP + constant WORK-BYTES
    errno ;
 
 
-: COMPARE-IDENTITIES ( str str ^u8 NUM:alloc-byte-len -- bool )
+: COMPARE-IDENTITIES ( str str ^u8 NUMBER:alloc-byte-len -- bool )
    ALLOCATION>SPAN {: left:str right:str work :}
    left work IDENTITY left swap STAT-EXISTS? {: left-device:n left-inode:n left-exists:bool :}
    right work IDENTITY right swap STAT-EXISTS? {: right-device:n right-inode:n right-exists:bool :}
    left-exists right-exists and left-device right-device = and left-inode right-inode = and ;
 
 
-: LOOKUP-IDENTITY ( str ^u8 NUM:alloc-byte-len -- n n )
+: LOOKUP-IDENTITY ( str ^u8 NUMBER:alloc-byte-len -- n n )
    ALLOCATION>SPAN {: text:str work :}
    text work IDENTITY {: errno:n :}
    errno 0<> if errno CAUSE!  text errno ERRNO$ STAT-STOP then ;
 
-: INSPECT-IDENTITY ( str ^u8 NUM:alloc-byte-len -- n n bool )
+: INSPECT-IDENTITY ( str ^u8 NUMBER:alloc-byte-len -- n n bool )
    ALLOCATION>SPAN {: text:str work :}
    text work IDENTITY text swap STAT-INSPECTED? ;
 

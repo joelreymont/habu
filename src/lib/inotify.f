@@ -106,7 +106,7 @@ FUNCTION: READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
    buf k q EVENTS more ;
 
 \ The WITH-BYTES body: the scope's bytes are this call's read buffer.
-: EACH-SCOPE ( fd [ n n -- ] ^u8 NUM:alloc-byte-len -- n )
+: EACH-SCOPE ( fd [ n n -- ] ^u8 NUMBER:alloc-byte-len -- n )
    drop {: f:fd q buf:^ :}
    0 begin f buf q PASS while + repeat + ;
 

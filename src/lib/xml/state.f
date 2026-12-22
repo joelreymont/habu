@@ -388,7 +388,7 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    true ;
 
 \ The expected text is the byte in backticks, written in the scope's three bytes.
-: BYTE-SCOPE ( ^cursor u8 ^u8 NUM:alloc-byte-len -- )
+: BYTE-SCOPE ( ^cursor u8 ^u8 NUMBER:alloc-byte-len -- )
    drop {: state byte:u8 buf:^ :}
    $60 buf c!  byte buf 1+ c!  $60 buf 2 + c!
    state state CURSOR-POSITION @ buf 3 >str

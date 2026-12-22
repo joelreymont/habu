@@ -987,8 +987,8 @@ SUITE array-helpers
    src/lib/array-test.f
 ;SUITE
 
-SUITE num-arithmetic
-   src/lib/num-arithmetic-test.f
+SUITE number-arithmetic
+   src/lib/number-arithmetic-test.f
 ;SUITE
 
 SUITE map-stdlib
@@ -1393,8 +1393,8 @@ SUITE tmp-path
    test/tmp-path-test.f
 ;SUITE
 
-SUITE num-types
-   src/lib/num-types-test.f
+SUITE number-types
+   src/lib/number-types-test.f
 ;SUITE
 
 SUITE span

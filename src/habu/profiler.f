@@ -1587,7 +1587,7 @@ FUNCTION: GETSTACK-CALL pthread_attr_getstack ( ^u8 ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: DESTROY-CALL pthread_attr_destroy ( ^u8 -- i32 ) ;FUNCTION
 
 \ buf: the attributes, then the stack's lowest address and its size.
-: READ-BOUNDS ( ^u8 NUM:alloc-byte-len -- n n )
+: READ-BOUNDS ( ^u8 NUMBER:alloc-byte-len -- n n )
    drop {: buf :}
    SELF-CALL buf GETATTR-CALL 0<> if 0 0 exit then
    buf  buf ATTR-BYTES +  buf ATTR-BYTES + CELL +  GETSTACK-CALL {: rc:n :}
