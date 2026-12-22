@@ -49,30 +49,20 @@ SHA256-CTX-BYTES BUFFER: SHA-CTX
 : SEAL ( str -- ) {: s:str :}
    s SUM-OF  SUM  s STR:DATA 8 +  32 BYTE-COPY ;
 
-: DAMAGE-END ( str -- )
-   s" cause" REJECTION:NOTE  REJECTION:EMIT-STR
-   REJECTION:HELP  s" delete it and build again" REJECTION:EMIT-STR
-   EXIT-STATUS:DATAERR REJECTION:STOP ;
-
-\ Stops the build with status DATAERR: the object at the path is not as hb
-\ wrote it, for the cause.
-: DAMAGED ( str str -- ) {: p:str c:str :}
-   s" E-DAMAGED-OBJECT" REJECTION:OPEN
-   p REJECTION:EMIT-STR  s"  is not the file hb wrote" REJECTION:EMIT-STR
-   c DAMAGE-END ;
-
 \ Stops the build with status DATAERR: the object at the path cannot be
 \ read, for the cause.
 : UNREADABLE ( str str -- ) {: p:str c:str :}
    s" E-DAMAGED-OBJECT" REJECTION:OPEN
    p REJECTION:EMIT-STR  s"  cannot be read" REJECTION:EMIT-STR
-   c DAMAGE-END ;
+   s" cause" REJECTION:NOTE  c REJECTION:EMIT-STR
+   REJECTION:HELP  s" delete it and build again" REJECTION:EMIT-STR
+   EXIT-STATUS:DATAERR REJECTION:STOP ;
 
-\ Stops the build as UNREADABLE for a code caught opening, sizing, reading or
-\ mapping the object at the path. The caller throws any other code on itself,
-\ which keeps the caught record.
+\ Stops the build as UNREADABLE for a code caught opening, sizing or mapping the
+\ object at the path. The caller throws any other code on itself, which keeps
+\ the caught record.
 : READ-FAILED ( str n -- ) {: p:str code:n :}
-   code E-FS-OPEN =  code E-FS-STAT = or  code E-FS-IO = or  code E-MEM-MAP = or  if
+   code E-FS-OPEN =  code E-FS-STAT = or  code E-MEM-MAP = or  if
       p  code ERROR:NAME$  UNREADABLE
    then ;
 

@@ -544,10 +544,14 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : WARM-A ( CMD:command -- CMD:command )
    s" A2" WHICH!  COLD-ASIDE  s\" compiled 0\n" WARM ;
 
+\ The edited bytes into FOUND$ and into A's `edited`, which the build's new object must not equal.
+: EDIT! ( str -- ) {: s:str :}
+   FOUND$ s FS:WRITE-ALL  A$ s" edited" IN$ s FS:WRITE-ALL ;
+
 \ A4's edit: count.f's object cut to half its length; false when A wrote no such object.
 : CUT ( -- bool )
    A$ s" A" 0 FOUND? 0= if false exit then
-   [: FOUND$ WHOLE-FILE  0 over STR:LEN 2 / STR:SLICE  FOUND$ swap FS:WRITE-ALL ;] ARENA:WITH  true ;
+   [: FOUND$ WHOLE-FILE  0 over STR:LEN 2 / STR:SLICE  EDIT! ;] ARENA:WITH  true ;
 
 \ A6's edit: one byte of count.f's object flipped, the first of INPUT's stamp, so every length
 \ and offset in it still holds.
@@ -555,30 +559,23 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    A$ s" A" 0 FOUND? 0= if false exit then
    [: FOUND$ WHOLE-FILE
       dup STR:DATA HEADER-BYTES + dup c@ $FF xor >U8 swap c!
-      FOUND$ swap FS:WRITE-ALL ;] ARENA:WITH  true ;
+      EDIT! ;] ARENA:WITH  true ;
 
-\ After FOUND$'s edit the build stops with DATAERR, its record naming the object, which stays; once deleted,
-\ count.f compiles and its new time compiles shape.f, main.f, reopen.f and mark.f; again.f's loads link.
-: DAMAGED ( CMD:command str bool -- CMD:command )
-   {: why:str edited:bool :}
+\ After FOUND$'s edit the build reads the object as missing: count.f compiles and its new time compiles
+\ shape.f, main.f, reopen.f and mark.f; again.f's loads link; count.f's new object replaces the edited one.
+: DAMAGED ( CMD:command bool -- CMD:command )
+   {: edited:bool :}
    edited 0= if exit then
-   A$ s" " BUILD-RUN {: rc:n :}
-   SB-RESET  s" ]: " SB-APPEND  FOUND$ SB-APPEND
-   CMD:ERR$ SB$ STR:CONTAINS? {: named:bool :}
-   CMD:ERR$ s" E-DAMAGED-OBJECT" STR:CONTAINS?  named and {: coded:bool :}
-   CMD:ERR$ why STR:CONTAINS?  coded and {: said:bool :}
-   rc EXIT-STATUS:DATAERR =  said and  0= if rc SHOW then
-   s" the build stops on the damaged object" LABEL  rc EXIT-STATUS:DATAERR T=
-   s" its record names the object and why" LABEL  said TTRUE
-   s" the object stays" LABEL  FOUND$ FS:EXISTS? TTRUE
-   FOUND$ FS:REMOVE-FILE
-   s\" compiled 5\n" WARM ;
+   s\" compiled 5\n" WARM
+   A$ s" A" 0 FOUND? 0= if exit then
+   s" the build replaces the damaged object" LABEL
+   [: dup FOUND$ WHOLE-FILE  swap A$ s" edited" IN$ WHOLE-FILE  STR:= ;] ARENA:WITH TFALSE ;
 
 : WARM-CUT ( CMD:command -- CMD:command )
-   s" A4" WHICH!  s"  is not the file hb wrote" CUT DAMAGED ;
+   s" A4" WHICH!  CUT DAMAGED ;
 
 : WARM-FLIP ( CMD:command -- CMD:command )
-   s" A6" WHICH!  s"  is not the file hb wrote" FLIP DAMAGED ;
+   s" A6" WHICH!  FLIP DAMAGED ;
 
 \ Guards a new first file: pad.f compiles, and main.f and mark.f, which spell its SCRATCH and FIRST.
 \ HI-TEXT's text is now pad.f's, so reopen.f, which runs on data main.f stores, compiles; six link.

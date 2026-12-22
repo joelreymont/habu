@@ -2064,21 +2064,6 @@ private
       sib STAGE-DROP  next
    repeat drop ;
 
-: FILE-SYNC ( n -- n ) dup OS-FILE:FSYNC 0<> if E-FS-IO ERRNO-FAIL then ;
-
-\ On Darwin the last entry's barrier orders the fsyncs before it ahead of
-\ every rename.
-: ENTRY-SYNC ( str bool -- ) {: sib:str last:bool :}
-   sib sib >CALL-PATHZ O-WRONLY 0 OS-FILE:OPEN
-   last if [: ORDER-SYNC ;] SYNC-FD else [: FILE-SYNC ;] SYNC-FD then ;
-
-: GROUP-SYNC ( ^VEC:vector<u8> -- ) {: group:^ :}
-   group VEC:COUNT {: end:n :}
-   0 begin dup end < while
-      group swap GROUP-ENTRY {: sib:str dst:str next:n :}
-      sib  next end =  ENTRY-SYNC  next
-   repeat drop ;
-
 : RENAME-FAIL ( ^VEC:vector<u8> n n -- ) {: group:^ off:n code:n :}
    ERRNO code [: group off GROUP-DISCARD ;] CLEAN-THROW ;
 
@@ -2092,17 +2077,9 @@ private
       next
    repeat drop ;
 
-: GROUP-PUBLISH ( ^VEC:vector<u8> -- ) {: group:^ :}
-   [: group GROUP-SYNC ;] catch {: code:n :}
-   code 0<> if
-      ERRNO code [: group 0 GROUP-DISCARD ;] CLEAN-THROW
-   then
-   group GROUP-RENAME ;
-
 \ Stack-preserving under `catch`.
 : STAGE-FILL ( str n str -- str n str ) {: tmp:str fd src:str :}
    fd src ATOMIC-WRITE-FD
-   fd OS-FILE:WRITEBACK-HINT
    tmp fd src ;
 
 \ A failed close may already have freed the descriptor: it is not retried.
@@ -2134,17 +2111,17 @@ private
    [: tmp path group GROUP-ADD ;] catch {: add-code:n :}
    add-code 0<> if  0 add-code [: tmp STAGE-DROP ;] CLEAN-THROW  then ;
 
-\ A group, which only FS reads, goes EMPTY, STAGED(n), SYNCING, RENAMING(k), then
-\ EMPTY. FS runs nothing for it at exit.
+\ A group, which only FS reads, goes EMPTY, STAGED(n), RENAMING(k), then EMPTY.
+\ FS runs nothing for it at exit.
 public
 \ Adds to group a file holding src, umasked 0644, in dir, on path's file system, for
 \ PUBLISH-CACHED to rename over path; a throw adds none and sets FS:ERRNO.
 : STAGE-CACHED ( str str str ^VEC:vector<u8> -- )
    KEY-ROOM PATH-CAP + MEM:BYTES-ALLOC-LEN [: CACHED-STAGE ;] MEM:WITH-BYTES ;
 
-\ Syncs every sibling, then renames each over its target in stage order with no directory
-\ sync, and empties group; a throw removes each sibling not renamed and sets FS:ERRNO.
+\ Renames each sibling over its target in stage order and empties group; a throw removes each
+\ sibling not renamed and sets FS:ERRNO. Nothing is synced: a reader takes a torn target as a miss.
 : PUBLISH-CACHED ( ^VEC:vector<u8> -- ) {: group:^ :}
-   [: group GROUP-PUBLISH ;] [: group 0 VEC:RESIZE ;] finally ;
+   [: group GROUP-RENAME ;] [: group 0 VEC:RESIZE ;] finally ;
 
 ;package

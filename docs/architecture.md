@@ -252,16 +252,15 @@ compiles every file once. hb-build replaces its output only when the image
 differs apart from its signature, and writes a file it generates only when the
 text differs.
 
-**A damaged object stops the build.** hb writes each object in its stage
-directory (BUILD-OUT:STAGE$) and, when the build ends, syncs them all before it renames them into place
-(src/lib/fs-mutate.f FS:STAGE-CACHED, FS:PUBLISH-CACHED), so objects appear
-when their build ends, a rejected build included, and a crash leaves each the
-old file, the whole new one or none. Each object carries a SHA-256 of its bytes,
-checked before any of them is read. An object that fails it was changed
-outside hb: the build ends with an error that names it and says to delete it
-and build again; hb neither removes it nor compiles around it. An object that passes but
-no longer fits the build, such as one whose source was edited, compiles its
-part.
+**A damaged object is a miss.** hb writes each object in its stage directory
+(BUILD-OUT:STAGE$) and, when the build ends, renames them into place without
+syncing them (src/lib/fs-mutate.f FS:STAGE-CACHED, FS:PUBLISH-CACHED), so
+objects appear when their build ends, a rejected build included, and a crash
+may leave one empty or torn. Each object carries a SHA-256 of its bytes,
+checked before any of them is read. An object that fails it is read as
+missing: its part compiles and the build's new object replaces it. An object
+that passes but no longer fits the build, such as one whose source was edited,
+compiles its part.
 
 **A part links only when a link repeats its load exactly and its data ends
 below the short-address line** (src/os/fixed-layout.f DATA-LOW); any other part

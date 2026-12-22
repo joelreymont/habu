@@ -3858,16 +3858,19 @@ EXPORT CHECK:HELD-UNDEFINE
    s STR:DATA 8 >str  s" HABUFOBJ" STR:= 0= if false exit then
    s SEALED? ;
 
-\ The object at the path into the vector; false when it is missing or no file can have the path.
-\ An object that cannot be read (UNREADABLE) or is not SOUND? (DAMAGED) stops the build.
+\ The host's errno for an input or output error, 5 on Linux and macOS.
+5 constant EIO
+
+\ The object at the path into the vector; false when it is missing, no file can have the path, its read fails
+\ with EIO or it is not SOUND?, so a damaged object is a miss. Any other read failure stops the build (UNREADABLE).
 : READ-SEALED ( str ^VEC:vector<u8> -- bool )
    false ['] READ-KEEPING catch {: path:str buf ok code:n :}
-   code E-FS-PATH =  code E-FFI-NUL = or  if false exit then
+   code E-FS-PATH =  code E-FFI-NUL = or  code E-FS-IO = or  if false exit then
+   code E-FS-OPEN =  FS:ERRNO EIO = and  if false exit then
    path code READ-FAILED
    code 0<> if code throw then
    ok 0= if false exit then
-   buf BYTES$ SOUND? 0= if path s" checksum" DAMAGED then
-   true ;
+   buf BYTES$ SOUND? ;
 
 \ The disk key at the first address made a memory key: its first cell, an offset in PATHS at the second,
 \ becomes that path's offset in KEY-PATHS (PATH-IN).

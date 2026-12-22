@@ -1,9 +1,10 @@
 ---
 title: Treat a damaged build object as a miss
-status: active
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-12-22T18:11:49.427216+01:00"
+closed-at: "2026-12-22T20:36:36.469418+01:00"
 ---
 
 Problem (norbert, 2026-12-22): src/habu/linker.f READ-SEALED (~3822) stops the build on an object that is not SOUND?, so a warm build fails where a cold one would not (AGENTS.md), and FS:PUBLISH-CACHED (src/lib/fs-mutate.f ~2145) fsyncs every staged object only so a crash cannot leave one torn, about 140 syncs/s on spark. Acceptance: any damaged object is recompiled from source and replaced (Joel 2026-12-22: "any damaged (not torn!) object file should be recompiled from source"); PUBLISH-CACHED syncs nothing once every reader of its files treats a damaged file as a miss; a test damages an object and the next build passes. Depends: none. Claim: agent=jerry workspace=.jj-ws.noindex/jb-objmiss.

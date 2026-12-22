@@ -6,9 +6,10 @@
 \ on NFS: a claim of a free name is E-FS-IO, the name free and no sibling left,
 \ and FS:ATOMIC-CREATE-FILES publishes none of its group's names.
 \ With ATOMIC_FAIL_FILE set a regular file's fsync fails with EIO too, so each
-\ write is E-FS-IO before its rename and every file keeps its old bytes,
-\ FS:ATOMIC-CREATE-FILES publishes none of its group's names and
-\ FS:PUBLISH-CACHED changes neither target of its group of two.
+\ write that syncs is E-FS-IO before its rename and its file keeps its old
+\ bytes and FS:ATOMIC-CREATE-FILES publishes none of its group's names, while
+\ FS:PUBLISH-CACHED, which syncs nothing, renames both files of its group of
+\ two over their targets.
 \ A second child turns one fault at a time on for a staged write or a reclaim:
 \ a stage directory or the effective user is another's, or the disk is full.
 \ A third asks WEB-SESSION:END again after a removal whose directory fsync
@@ -513,10 +514,12 @@ variable KEYED
 
 : FILE-WANT$ ( -- str )
    SB-RESET
-   6 0 ?do
+   5 0 ?do
       E-FS-IO FMT:SB-INT 10 SB-APPEND-C
       EIO FMT:SB-INT 10 SB-APPEND-C
    loop
+   0 FMT:SB-INT 10 SB-APPEND-C
+   0 FMT:SB-INT 10 SB-APPEND-C
    SYNC-WANT+
    SB$ ;
 
@@ -577,7 +580,7 @@ variable KEYED
    PROG CODEGEN:CONTENTS true RUN {: outu:n erru:n rc:n :}
    OUT outu >str {: out:str :}
    out FILE-WANT$ STR:= 0= rc 0 <> or if ERR erru >str type cr then
-   s" a file fsync's EIO: write, claim, staged, cached, create, publish E-FS-IO, EIO; sync E-FS-SYNC, EIO"
+   s" a file fsync's EIO: write, claim, staged, cached, create E-FS-IO, EIO; publish 0, 0; sync E-FS-SYNC, EIO"
    T-LABEL
    out FILE-WANT$ T$=
    s" the child engine exits cleanly" T-LABEL
@@ -588,9 +591,11 @@ variable KEYED
    STAGED$ HOLDS-OLD
    s" ... and cached holds the old bytes" T-LABEL
    CACHED$ HOLDS-OLD
-   s" ... and neither target of the group changed" T-LABEL
-   PUB-A$ HOLDS-OLD
-   PUB-B$ HOLDS-OLD
+   s" ... and both targets of the group hold its bytes" T-LABEL
+   PUB-A$ GOT IO-CAP FS:READ-ALL {: pau:n :}
+   GOT pau >str s" group bytes" T$=
+   PUB-B$ GOT IO-CAP FS:READ-ALL {: pbu:n :}
+   GOT pbu >str s" group bytes" T$=
    MANY-NONE
    NO-LEFTOVER ;
 
