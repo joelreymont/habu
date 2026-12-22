@@ -36,7 +36,9 @@
 \ quotation keeps a frame, and rejects one whose container no longer sums to
 \ Rss, corrupted on disk. A task's first sight of a word between main's
 \ requires leaves the require check as it is
-\ (test/fixtures/memory-profile/require.f).
+\ (test/fixtures/memory-profile/require.f). Eight tasks that take and free,
+\ pinned to one CPU, end well within a deadline
+\ (test/fixtures/memory-profile/contend.f).
 \ Each case starts a fresh hb: the flag is read at its start.
 require src/lib/test/assert.f
 require src/lib/memory.f
@@ -51,6 +53,9 @@ require src/lib/string.f
 require src/lib/time.f
 require src/lib/os-memory.f
 require src/lib/fmt.f
+require src/lib/os-cpu.f
+require src/lib/arena.f
+require src/lib/vector.f
 require test/pcap-result.f
 
 package MEMORY-PROFILE-TEST
@@ -571,13 +576,43 @@ $10000 constant GRAIN                 \ USIGS-GRAIN
    s" a withheld definer leaves no checker frame open: sixteen loads keep one load's working set"
    ONE-LOAD ;
 
+\ The first CPU this process may run on, -1 for none.
+: FIRST-CPU ( ^ARENA:arena -- n )
+   OS-CPU:ALLOWED-MASK {: mask:^ :}
+   mask VEC:COUNT 8 * 0 ?do
+      mask i 3 rshift VEC:AT c@  i 7 and rshift  1 and 0<> if i unloop exit then
+   loop -1 ;
+
+\ Pinned to one CPU, a waiter that spins keeps the CPU from the lock's holder
+\ past a minute; with waiters that sleep the run ends in under a second.
+5000 constant CONTEND-MS
+
+: CONTENDED ( str -- ) {: dir:str :}
+   dir s" contend.prof" PATH-BUF FS:JOIN-PATH PATH-BUF swap >str {: prof:str :}
+   [: FIRST-CPU ;] ARENA:WITH {: cpu:n :}
+   s" a CPU to pin to" T-LABEL  cpu 0< TFALSE
+   s" /usr/bin/taskset" PROCESS:NEW
+   s" -c" PROCESS:ARG  cpu FMT:INT$ PROCESS:ARG  ENGINE-CANDIDATE:PATH$ PROCESS:ARG
+   s" --memory-profile" PROCESS:ARG  prof PROCESS:ARG
+   s" --load" PROCESS:ARG  s" test/fixtures/memory-profile/contend.f" PROCESS:ARG
+   PROCESS:SPAWN {: pid :}
+   pid CONTEND-MS >MS PROCESS:WAIT-BOUNDED MATCH PROCESS:ending
+      exited OF PROCESS-ENDING:EXITED ENDOF
+      signaled OF PROCESS-ENDING:SIGNALED ENDOF
+      timeout OF
+         pid PROCESS:END-TREE  pid PROCESS:WAIT drop
+         PROCESS-ENDING:TIMEOUT
+      ENDOF
+   ;MATCH PROCESS:ENDING>DEADLINE-RC RC>N {: rc:n :}
+   s" eight tasks pinned to one CPU end 0 within the deadline" T-LABEL  rc 0 T= ;
+
 : RUN ( -- )
    T-RESET
    CAP MEM-ALLOC-PTR >N BUF !
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
    dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir PEAKED
    dir REPORTED  dir SPARSE  dir BLOCKED  dir POOLED  dir REQUIRED  dir SMALL
-   dir UNMAPPED  dir FILED  dir WITHHELD
+   dir UNMAPPED  dir FILED  dir WITHHELD  dir CONTENDED
    dir FS:REMOVE-TREE
    T-REPORT ;
 

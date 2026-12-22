@@ -80,7 +80,7 @@
 \ word's: a cell that holds a span's start may be a cursor or an old copy, never
 \ its owner.
 \
-\ The hook runs under one ticket lock; the thread holding it records none of
+\ The hook runs under one lock; the thread holding it records none of
 \ its own calls. A rewind of code empties the return address and record
 \ tables under the lock, so a name is copied again for the code that follows.
 \ STORAGE CLASS. PROCESS-WIDE: one file, one index and one lock; a forked child
@@ -91,6 +91,7 @@ require src/lib/fd.f
 require src/lib/os-file.f
 require src/lib/fmt.f
 require src/lib/os-memory.f
+require src/lib/os-task.f
 require src/lib/at-exit.f
 require src/lib/engine-id.f
 require src/compiler/native/dict.f
@@ -143,17 +144,16 @@ $3246504D454D4248 constant MAGIC   \ "HBMEMPF2"
 24 constant W-FILE-LEN
 32 constant W-NAME
 
-\ The index's header: the lock, then the tables.
-0  constant I-NEXT      \ the lock's next ticket
-8  constant I-SERVE     \ the ticket that may run; only its holder writes it
-16 constant I-OWNER     \ the holder's DATA, 0 for none
-64 constant I-RETS
-112 constant I-ORDS
-160 constant I-KIDS
-208 constant I-HEAP
-256 constant I-RES      \ node to its resident bytes, for one snapshot
-304 constant I-TBL      \ a span's start to its buffer's name's offset and length
-352 constant I-BYTES
+\ The index's header: the lock, then the tables, each six cells.
+0  constant I-OWNER     \ the holder's DATA, 0 for none
+8  constant I-MUTEX     \ the lock's OS-TASK mutex
+I-MUTEX OS-TASK:LOCK-BYTES + constant I-RETS
+I-RETS 48 + constant I-ORDS
+I-ORDS 48 + constant I-KIDS
+I-KIDS 48 + constant I-HEAP
+I-HEAP 48 + constant I-RES      \ node to its resident bytes, for one snapshot
+I-RES 48 +  constant I-TBL      \ a span's start to its buffer's name's offset and length
+I-TBL 48 +  constant I-BYTES
 
 \ A table's fields.
 0  constant T-BASE      \ the table's address in its reservation
@@ -180,15 +180,20 @@ SCRATCH-VARIABLE PID        \ the process that started recording
 : FULL ( -- )
    s" hb: the memory profile filled its reservation" EXIT-STATUS:FULL die ;
 
+: MUTEX ( -- ^u8 ) I-MUTEX IBASE @ + >BYTES ;
+
+\ A waiter sleeps in the kernel, keeping no CPU from the holder. Neither word
+\ allocates, since the memory hook runs both.
 : LOCKED? ( -- bool )
    I-OWNER I-CELL @ SELF = if false exit then
-   1 I-NEXT I-CELL atomic-add {: ticket:n :}
-   begin I-SERVE I-CELL atomic@ ticket = until
+   MUTEX OS-TASK:LOCK {: rc:n :}
+   rc 0<> if rc s" hb: the memory profile's lock failed" OS-TASK:DIE-ERRNO then
    SELF I-OWNER I-CELL !  true ;
 
 : UNLOCK ( -- )
    0 I-OWNER I-CELL !
-   I-SERVE I-CELL dup @ 1+ swap atomic! ;
+   MUTEX OS-TASK:UNLOCK {: rc:n :}
+   rc 0<> if rc s" hb: the memory profile's unlock failed" OS-TASK:DIE-ERRNO then ;
 
 : RESERVE ( n -- n ) {: len:n :}
    0 len PROT-RW MAP-RESERVE -1 0 mmap ;
@@ -1168,6 +1173,7 @@ public
    WORK-RESERVE RESERVE {: wk:n :}
    ix -1 =  sp -1 = or  wk -1 = or if FULL then
    f FBASE !  fd FD-N !  FILE-STEP FSIZE !  ix IBASE !  sp SBASE !  wk WBASE !
+   MUTEX OS-TASK:LOCK-INIT
    STATM-Z OS-FILE:OPEN-RD {: sm:n :}
    sm 0< if NO-PROC then
    sm >FD FD:FD-CLOEXEC!  sm STATM-FD !
