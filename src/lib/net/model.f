@@ -2753,21 +2753,20 @@ private
 : START-TRANSFER ( ^call -- )
    {: c :}
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   c [: START-LOCKED ;] catch {: code:n :} drop
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
-   code 0<> if code throw then ;
+   [: c START-LOCKED drop ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
 
 \ Clears the call's transfer, keeping in the receipt whether a CANCEL cut it:
 \ CANCEL-LOCKED clears the transfer it cuts.
 : END-TRANSFER ( ^call -- )
    {: c :}
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   c MODEL-CALL:TRANSPORT @ MATCH option
-      none OF true ENDOF
-      some OF drop false ENDOF
-   ;MATCH c RECEIPT RECEIPT-CUT !
-   OPTION:NONE c MODEL-CALL:TRANSPORT !
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;
+   [: c MODEL-CALL:TRANSPORT @ MATCH option
+         none OF true ENDOF
+         some OF drop false ENDOF
+      ;MATCH c RECEIPT RECEIPT-CUT !
+      OPTION:NONE c MODEL-CALL:TRANSPORT ! ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
 
 \ Ollama's error text for an input longer than the model's context.
 : OLLAMA-SIZE? ( str -- bool )
@@ -4119,9 +4118,8 @@ TASK:+USER CHARGES nullable<charge>
    {: c begin :}
    c REQUIRE-OPEN
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   c begin catch {: code:n :} drop
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
-   code 0<> if code throw then ;
+   [: c begin execute drop ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
 
 : BEGIN-CALL ( ^call -- ) [: BEGIN-LOCKED ;] BEGIN-GATED ;
 
@@ -4129,17 +4127,17 @@ TASK:+USER CHARGES nullable<charge>
 : REQUIRE-GOING ( ^call -- )
    {: c :}
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   c MODEL-CALL:STOPPED @ {: stopped:bool :}
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
-   stopped if E-CANCELLED throw then ;
+   [: c MODEL-CALL:STOPPED @ ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally
+   if E-CANCELLED throw then ;
 
 \ Lands the call under its gate, storing no ending: the landing of a settle
 \ that threw (SETTLE-CAUGHT). A run that settles lands through END-RUN.
 : END-CALL ( ^call -- )
    {: c :}
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   construct call-state landed c MODEL-CALL:STATE !
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;
+   [: construct call-state landed c MODEL-CALL:STATE ! ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
 
 \ Keeps the reply's response id, which a failure's log line names.
 : KEEP-ID ( JSON:value ^call -- )
@@ -4431,9 +4429,9 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    TASK:HALT-PENDING? 0= if exit then
    code CURL:CODE>N CURL-ABORTED <> if exit then
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   true c MODEL-CALL:CANCELLED !
-   OPTION:NONE c MODEL-CALL:TRANSPORT !
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;
+   [: true c MODEL-CALL:CANCELLED !
+      OPTION:NONE c MODEL-CALL:TRANSPORT ! ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
 
 : FAILURE-TAKEN ( CURL:code ^call -- )
    {: code:CURL:code c :}
@@ -5636,13 +5634,12 @@ ENUM put-event put ;ENUM
 : END-RUN ( n bool ^call -- bool ending )
    {: fault:n replayed:bool c :}
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   c MODEL-CALL:STOPPED @ c LEFT? 0= and if
-      true c MODEL-CALL:CANCELLED !
-   then
-   c MODEL-CALL:CANCELLED @ {: cancelled:bool :}
-   construct call-state landed c MODEL-CALL:STATE !
-   cancelled  fault replayed cancelled c KEPT-ENDING
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;
+   [: c MODEL-CALL:STOPPED @ c LEFT? 0= and if
+         true c MODEL-CALL:CANCELLED !
+      then
+      construct call-state landed c MODEL-CALL:STATE !
+      c MODEL-CALL:CANCELLED @ dup  fault replayed rot c KEPT-ENDING ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
 
 \ Ends the call's transfer, charge, decoder and handle, wipes its header and
 \ parses its reply, keeping the first fault; lands it and answers its ending.
@@ -5958,8 +5955,8 @@ ENUM dispatch-event armed faulted ;ENUM
    c WINDOW-DUE {: due:n :}
    due 0= if true exit then
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   due c RECEIPT RECEIPT-DUE !
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
+   [: due c RECEIPT RECEIPT-DUE ! ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally
    false ;
 
 : PACE-SENSE ( ^call -- pace-event )
@@ -6479,9 +6476,8 @@ private
 : STOP-ASKED? ( ^call -- bool )
    {: c :}
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   c MODEL-CALL:STOPPED @ c MODEL-CALL:CANCELLED @ or {: asked:bool :}
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
-   asked ;
+   [: c MODEL-CALL:STOPPED @ c MODEL-CALL:CANCELLED @ or ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
 
 \ Whether a run that ended so may rest: a send that failed once its request
 \ left, or went unsent in its key read. A served or rejected send whose journal
@@ -6524,9 +6520,9 @@ private
 : CANCEL-KEPT? ( ^call -- bool )
    {: c :}
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   c MODEL-CALL:CANCELLED @ {: marked:bool :}
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
-   marked c RECEIPT RECEIPT-OUTCOME @ E-CANCELLED <> and ;
+   [: c MODEL-CALL:CANCELLED @ ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally
+   c RECEIPT RECEIPT-OUTCOME @ E-CANCELLED <> and ;
 
 \ A CANCEL's mark binds before REST-OUT?, which a recorder fault clears; an
 \ unmarked stop (REQUEST-LAST's of a send in flight) stops only in the class.
@@ -6567,9 +6563,9 @@ private
    code 0<> if 0 r RECEIPT-REPORT ! ms code c REST-REPORT then
    TIME:MONO-NS ms TIME:NS-PER-MS * + {: due:n :}
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   due r RECEIPT-DUE !
-   construct call-state started c MODEL-CALL:STATE !
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;
+   [: due r RECEIPT-DUE !
+      construct call-state started c MODEL-CALL:STATE ! ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
 
 : REST-SENSE ( ^call -- rest-event )
    {: c :}
@@ -6658,8 +6654,8 @@ private
    {: c :}
    TASK:HALT-DUE? if c UNCHARGE 0 TASK:HALT-UNWIND then
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   0 c RECEIPT RECEIPT-DUE !
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
+   [: 0 c RECEIPT RECEIPT-DUE ! ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally
    c HOLD-MS {: ms:n :}
    ms c LEDGER LEDGER-HELD-MS +!
    ms c HELD-REPORT
@@ -6917,15 +6913,21 @@ CAST: N>TASK ( n -- ^n )
    repeat
    0 TASK:HALT-UNWIND ;
 
+\ Releases the call's gate, then wakes its starter if the due read under the
+\ gate shows the call resting.
+: GATE-WAKE ( ^call -- )
+   {: c :}
+   c RECEIPT RECEIPT-DUE @ 0<>
+   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
+   if c WAKE-STARTER then ;
+
 : STOP-GATED ( ^call [ ^call -- ^call ] -- )
    {: c stop :}
    c REQUIRE-OPEN
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   c stop catch {: code:n :} drop
-   c RECEIPT RECEIPT-DUE @ 0<> {: resting:bool :}
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
-   resting if c WAKE-STARTER then
-   code 0<> code CURL:E-STATE <> and if code throw then ;
+   [: c stop catch nip
+      dup 0<> over CURL:E-STATE <> and if throw then drop ;]
+   [: c GATE-WAKE ;] finally ;
 
 public
 
@@ -6937,13 +6939,10 @@ public
    {: c :}
    c REQUIRE-OPEN
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   c [: CANCEL-LOCKED ;] catch {: code:n :} drop
-   c MODEL-CALL:CANCELLED @ {: selected:bool :}
-   c RECEIPT RECEIPT-DUE @ 0<> {: resting:bool :}
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
-   resting if c WAKE-STARTER then
-   code 0<> code CURL:E-STATE <> and if code throw then
-   selected ;
+   [: c ['] CANCEL-LOCKED catch nip
+      dup 0<> over CURL:E-STATE <> and if throw then drop
+      c MODEL-CALL:CANCELLED @ ;]
+   [: c GATE-WAKE ;] finally ;
 
 : REQUEST-STOP ( ^call -- ) [: STOP-LOCKED ;] STOP-GATED ;
 
