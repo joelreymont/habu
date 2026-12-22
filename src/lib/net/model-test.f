@@ -18,6 +18,7 @@ require src/lib/fs-mutate.f
 require src/lib/heap.f
 require src/lib/json.f
 require src/lib/memory.f
+require src/lib/os-memory.f
 require src/lib/reason.f
 require src/lib/secret.f
 require src/lib/span.f
@@ -5464,6 +5465,89 @@ variable LAST-AT
    false M MODEL:TIER-RESEND! ;
 
 
+\ HEAP:ALLOCATOR's record seen through a view, so a case can fail the
+\ allocations the starter makes as a resend begins.
+-9968 constant E-INJECT    \ this file's own fixture rejection, outside every lib block
+STRUCTURE allocator-view OPAQUE DERIVE addr
+   FIELD state ^u8
+   FIELD allocate [ ^u8 n -- ^u8 ]
+   FIELD resize [ ^u8 ^u8 n n -- ^u8 ]
+   FIELD free [ ^u8 ^u8 -- ]
+;STRUCTURE
+CAST: >VIEW ( ^ALLOC:allocator -- ^allocator-view )
+TYPED-VARIABLE HEAP-SAVED allocator-view
+variable INJECT-TASK    \ the task whose allocations INJECTING fails
+variable INJECT-STAGE   \ 1 armed, 2 begin failed, 3 its outcome's text failed
+
+\ On INJECT-TASK, fails the first allocation of a page's bytes, the shrink of
+\ the content buffer a resend's begin makes, stating MULTI$ as its text; then
+\ the allocation of that text's bytes, which keeping it as the outcome makes.
+: INJECTING ( ^u8 n -- ^u8 )
+   {: st:^ bytes:n :}
+   TASK:SELF-N INJECT-TASK @ = if
+      INJECT-STAGE @ 1 = bytes OS-MEMORY:PAGE-SIZE = and if
+         2 INJECT-STAGE !  MODEL-PEER:MULTI$ E-INJECT REASON:THROW
+      then
+      INJECT-STAGE @ 2 = bytes MODEL-PEER:MULTI$ STR:LEN = and if
+         3 INJECT-STAGE !  E-INJECT throw
+      then
+   then
+   st bytes HEAP-SAVED ALLOCATOR-VIEW-ALLOCATE @ execute ;
+
+: INJECT ( -- )
+   TASK:SELF-N INJECT-TASK !
+   1 INJECT-STAGE !
+   HEAP:ALLOCATOR >VIEW {: heap:^ :}
+   heap ALLOCATOR-VIEW-ALLOCATE @ HEAP-SAVED ALLOCATOR-VIEW-ALLOCATE !
+   ['] INJECTING heap ALLOCATOR-VIEW-ALLOCATE ! ;
+
+: UNINJECTED ( -- )
+   HEAP-SAVED ALLOCATOR-VIEW-ALLOCATE @
+   HEAP:ALLOCATOR >VIEW ALLOCATOR-VIEW-ALLOCATE ! ;
+
+\ A recorder that arms INJECTING as it records the first record since
+\ RESEND-MARK, a tier-out's, before the standard send begins.
+: INJECT-RECORD ( n str -- n )
+   TEST-RECORD
+   RECORDS-SINCE 1 = if INJECT then ;
+
+\ States MULTI$ in a throw this task catches, so the task's text cells hold
+\ its bytes and stating it again allocates nothing.
+: STATE-MULTI ( -- )
+   [: MODEL-PEER:MULTI$ E-INJECT REASON:THROW ;] catch E-INJECT = ASSERT ;
+
+\ Cancels M from another task, M's AWAIT not running.
+: GATED-CANCEL ( -- )
+   M MODEL:CANCEL drop
+   0 TASK:RETURN ;
+
+\ With TIER-RESEND! on, a standard send whose begin faults, and whose fault's
+\ text then cannot be kept as the outcome, throws out of CHAT; the call's gate
+\ is released, so a CANCEL of the call from another task ends, and AWAIT then
+\ throws the begin's fault.
+: TIER-BEGIN-THROW ( -- )
+   PURPOSE s" multi" PREP M MODEL:CHAT drop
+   STATE-MULTI STATE-MULTI
+   true M MODEL:TIER-RESEND!
+   s" flex" M MODEL:SERVICE-TIER!
+   0 [: INJECT-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
+   RESEND-MARK
+   PURPOSE s" flex-then" PREP CHAT-CODE
+   UNINJECTED
+   E-INJECT = ASSERT
+   INJECT-STAGE @ 3 = ASSERT
+   SENDS-SINCE 1 = ASSERT
+   ['] GATED-CANCEL WORK-TASK TASK:ACTIVATE
+   [: WORK-TASK TASK:DONE? ;] TEST-WAIT:POLL
+   WORK-TASK TASK:JOIN MATCH result
+      ok OF drop ENDOF
+      err OF drop FAIL ENDOF
+   ;MATCH
+   AWAIT-CODE E-INJECT = ASSERT
+   TEST-RECORDER
+   false M MODEL:TIER-RESEND! ;
+
+
 \ M's recorder lets call 1's held reply go and serves call 1 until it lands,
 \ taking its hints, and M is sent again at no tier: the round's park returns
 \ at once.
@@ -7060,7 +7144,7 @@ variable KEY-U
    SETUP EFFORTS CACHE-KEYS CACHE-MODES MAX-OUTPUTS MAX-OUTPUT-KINDS COMPACT-ATS
    M MODEL:CLOSE
    SETUP TIERS LANDED-TIER-CANCEL TIER-REST REST-TIER TIER-HALT TIER-PUT-FAULT
-   TIER-LAST REPLAY-LAST FIRST-LAST-UNSENT
+   TIER-BEGIN-THROW TIER-LAST REPLAY-LAST FIRST-LAST-UNSENT
    M MODEL:CLOSE
    SETUP TIER-LOST-WAKE
    M MODEL:CLOSE

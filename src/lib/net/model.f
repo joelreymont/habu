@@ -6388,9 +6388,9 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    {: c begin :}
    c REQUIRE-OPEN
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   c begin catch {: code:n :} drop
-   code c BEGIN-EVENT
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;
+   [: c begin catch nip
+      c BEGIN-EVENT ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
 
 \ Begins a landed call that ended E-TIER again under its gate.
 : TIER-STANDARD ( ^call -- begin-event )
@@ -6598,8 +6598,8 @@ private
    {: held:n c :}
    c REPORT-SENT
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   c REST-END-LOCKED LAND-CUT
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
+   [: c REST-END-LOCKED LAND-CUT ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally
    held E-CANCELLED true c UNBEGUN-RECORD ;
 
 \ Lands a call stopped as its send landed or while it rests, never held.
