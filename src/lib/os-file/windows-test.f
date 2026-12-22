@@ -24,8 +24,9 @@
 \ REALPATH after an EACCES from OPEN-ERRNO not ENOENT in OS-FILE:ERRNO;
 \ OS-FILE:RESERVE not growing a file to its length or not allocating its
 \ clusters, a store through MAP-WRITE not read back by another handle after
-\ MSYNC, MAP-WRITE of a read-only handle not none with EACCES, or RESERVE or
-\ MSYNC of a bad handle not -1 with EBADF; a link
+\ WRITE-BACK or after MSYNC, MAP-WRITE of a read-only handle not none with
+\ EACCES, RESERVE or MSYNC of a bad handle not -1 with EBADF, or WRITE-BACK of
+\ an unmapped address not -1 with EIO; a link
 \ named 3 spaces in the working directory, or 255 spaces in the scratch folder,
 \ not made, seen by FS:SYMLINK? and read back, the second a directory link to a
 \ folder; files named `a ` and `c.` not listed as given, or FS:EXISTS? not
@@ -465,13 +466,34 @@ STANDARD-BYTES BUFFER: STANDARD
 \ ERROR_INVALID_HANDLE.
 $3FFFFFFC constant BAD-HANDLE
 
+: MAP-BYTE ( n n -- n ) {: fd off :}
+   fd READ-BACK 1 off OS-FILE:PREAD 1 T=
+   READ-BACK c@ ;
+
+\ Another handle reads the bytes before MSYNC runs.
+: MAP-WRITTEN-BACK ( n ^u8 -- ) {: fd at:^ :}
+   s" a store through MAP-WRITE reads back after WRITE-BACK" T-LABEL
+   fd at MAP-LEN OS-FILE:WRITE-BACK 0 T=
+   s" spill" AT FS:>PATHZ OS-FILE:OPEN-RD {: r :}
+   r 0 >= TTRUE
+   r 0 >= if
+      r 0 MAP-BYTE $A5 T=  r MAP-LEN 1- MAP-BYTE $3C T=
+      r OS-FILE:CLOSE
+   then ;
+
 : MAP-SYNCED ( n ^u8 -- ) {: fd at:^ :}
    $A5 at c!  $3C at MAP-LEN 1- + c!
+   fd at MAP-WRITTEN-BACK
+   s" a store through MAP-WRITE reads back after MSYNC" T-LABEL
    fd at MAP-LEN OS-FILE:MSYNC 0 T=
    s" MSYNC of a bad handle answers -1 with EBADF" T-LABEL
    BAD-HANDLE at MAP-LEN OS-FILE:MSYNC -1 T=
    OS-FILE:ERRNO OS-FILE:EBADF T=
-   at MAP-LEN OS-FILE:UNMAP-FILE 0 T= ;
+   at MAP-LEN OS-FILE:UNMAP-FILE 0 T=
+   s" WRITE-BACK of an unmapped address answers -1 with EIO" T-LABEL
+   fd at MAP-LEN OS-FILE:WRITE-BACK -1 T=
+   \ EIO, 5: WIN>ERRNO's errno for a code with no POSIX twin, private there.
+   OS-FILE:ERRNO 5 T= ;
 
 : MAPPED ( n -- ) {: fd :}
    s" RESERVE grows a file and allocates its clusters" T-LABEL
@@ -479,15 +501,11 @@ $3FFFFFFC constant BAD-HANDLE
    fd STANDARD-INFO STANDARD STANDARD-BYTES FILE-INFO-EX 0<> TTRUE
    STANDARD 8 + LE:U64@ MAP-LEN T=
    STANDARD LE:U64@ MAP-LEN >= TTRUE
-   s" a store through MAP-WRITE reads back after MSYNC" T-LABEL
+   s" MAP-WRITE maps a read-write handle" T-LABEL
    fd MAP-LEN OS-FILE:MAP-WRITE MATCH nullable
       none OF T-FAIL ENDOF
       some OF fd swap MAP-SYNCED ENDOF
    ;MATCH ;
-
-: MAP-BYTE ( n n -- n ) {: fd off :}
-   fd READ-BACK 1 off OS-FILE:PREAD 1 T=
-   READ-BACK c@ ;
 
 : MAP-READ-ONLY ( n -- ) {: fd :}
    fd 0 MAP-BYTE $A5 T=  fd MAP-LEN 1- MAP-BYTE $3C T=

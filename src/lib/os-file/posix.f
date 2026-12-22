@@ -600,6 +600,8 @@ PROCESS-SYMBOLS
 FUNCTION: FALLOCATE-CALL posix_fallocate ( n n n -- i32 ) ;FUNCTION
 FUNCTION: ERRNO-AT __errno_location ( -- ^u8 ) ;FUNCTION
 FUNCTION: MSYNC-CALL msync ( ^u8 n n -- i32 ) ;FUNCTION
+\ Linux only.
+FUNCTION: SYNC-RANGE sync_file_range ( n n n n -- i32 ) ;FUNCTION
 
 \ Darwin's fcntl that reserves a file's blocks, and its fstore_t's
 \ F_ALLOCATEALL and F_PEOFPOSMODE: xnu bsd/sys/fcntl.h. fstore_t is the flags
@@ -655,6 +657,20 @@ public
 \ (EINVAL for an address not on a page, ENOMEM for one not mapped). msync's
 \ MS_SYNC needs no descriptor; Windows flushes it.
 : MSYNC ( n ^u8 n -- n ) rot drop MS-SYNC MSYNC-CALL ;
+
+\ The changed pages of a MAP-WRITE range at the address, n bytes long, written
+\ back to the file, a failed write-back reported, nothing made durable (MSYNC
+\ does that): 0, or -1 with the cause in ERRNO. Linux reads only the
+\ descriptor (EBADF for a bad one) and writes back the whole file:
+\ sync_file_range(2) takes file offsets, not the mapping's address, and
+\ SYNC_FILE_RANGE_WAIT_BEFORE|WRITE|WAIT_AFTER (1|2|4, linux/fs.h) waits for
+\ every dirty page's write and reports its failure without flushing the
+\ device. macOS reads only the address (EINVAL for one off a page): Apple's
+\ msync(2) MS_SYNC writes the pages back to the file system, and its fsync(2)
+\ says only fcntl F_FULLFSYNC asks the drive to flush.
+: WRITE-BACK ( n ^u8 n -- n ) {: fd at:^ len :}
+   HB-TARGET-LINUX? if fd 0 0 7 SYNC-RANGE exit then
+   at len MS-SYNC MSYNC-CALL ;
 
 private
 PROCESS-SYMBOLS

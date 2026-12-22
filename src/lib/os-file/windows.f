@@ -2009,6 +2009,17 @@ public
    at len FLUSH-VIEW 0= if FAILED LIBC exit then
    fd FSYNC ;
 
+\ The changed pages of a MAP-WRITE range at the address, n bytes long, written
+\ back to the file, a failed write-back reported, nothing made durable (MSYNC
+\ does that): 0, or -1 with the cause in ERRNO (EIO for an address not
+\ mapped). It reads only the address: FlushViewOfFile takes no handle.
+\ Microsoft's FlushViewOfFile page: a zero answer is a failure GetLastError
+\ names; it "does not wait to return until the changes are flushed from the
+\ underlying hardware disk cache", which FlushFileBuffers after it does; over
+\ a network it "guarantees that the data has been written from the local
+\ computer".
+: WRITE-BACK ( n ^u8 n -- n ) rot drop FLUSH-VIEW 0<> OUTCOME LIBC ;
+
 private
 \ SetEndOfFile at the length in END-OF-FILE, through the handle's file pointer.
 : END-AT ( n -- bool ) {: h :}

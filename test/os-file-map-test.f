@@ -1,10 +1,13 @@
-\ OS-FILE:RESERVE, MAP-WRITE and MSYNC on a scratch file: a reserved file's
-\ length and blocks, and bytes stored through its shared mapping read back by
-\ a separate descriptor once synced. Fails on: RESERVE not growing the file to
-\ the length or not allocating its blocks; MAP-WRITE not mapping a read-write
-\ descriptor, or a store through it not read back after MSYNC; MAP-WRITE of a
-\ read-only descriptor not none with EACCES; RESERVE of a bad descriptor not
-\ -1 with EBADF; MSYNC of an address off a page not -1 with EINVAL.
+\ OS-FILE:RESERVE, MAP-WRITE, WRITE-BACK and MSYNC on a scratch file: a
+\ reserved file's length and blocks, and bytes stored through its shared
+\ mapping read back by a separate descriptor once written back and once
+\ synced. Fails on: RESERVE not growing the file to the length or not
+\ allocating its blocks; MAP-WRITE not mapping a read-write descriptor, or a
+\ store through it not read back after WRITE-BACK or after MSYNC; MAP-WRITE of
+\ a read-only descriptor not none with EACCES; RESERVE of a bad descriptor not
+\ -1 with EBADF; WRITE-BACK of a bad descriptor on Linux not -1 with EBADF, or
+\ of an address off a page on macOS not -1 with EINVAL; MSYNC of an address
+\ off a page not -1 with EINVAL.
 require src/lib/test/assert.f
 require src/lib/os-file.f
 require src/lib/fs.f
@@ -38,8 +41,37 @@ create BACK 16 allot
 : STORE ( ^u8 -- ) {: at:^ :}
    $A5 at c!  $5A at 4095 + c!  $C3 at 4096 + c!  $3C at LEN 1- + c! ;
 
+: BYTE-AT ( n n -- n ) {: fd off :}
+   fd BACK 1 off OS-FILE:PREAD 1 T=
+   BACK c@ ;
+
+\ WRITE-BACK reads the descriptor on Linux and the address on macOS.
+: BAD-WRITE-BACK ( n ^u8 -- ) {: fd at:^ :}
+   HB-TARGET-LINUX? if
+      s" WRITE-BACK of a bad descriptor answers -1 with EBADF" T-LABEL
+      -1 at LEN OS-FILE:WRITE-BACK -1 T=
+      OS-FILE:ERRNO OS-FILE:EBADF T= exit
+   then
+   s" WRITE-BACK of an address off a page answers -1 with EINVAL" T-LABEL
+   fd at 1+ LEN 1- OS-FILE:WRITE-BACK -1 T=
+   OS-FILE:ERRNO OS-FILE:EINVAL T= ;
+
+\ A separate descriptor reads the bytes before MSYNC runs.
+: WRITTEN-BACK ( n ^u8 -- ) {: fd at:^ :}
+   s" a store through MAP-WRITE reads back after WRITE-BACK" T-LABEL
+   fd at LEN OS-FILE:WRITE-BACK 0 T=
+   PATH$ FS:>PATHZ OS-FILE:OPEN-RD {: rd :}
+   rd 0 >= TTRUE
+   rd 0 >= if
+      rd 0 BYTE-AT $A5 T=  rd LEN 1- BYTE-AT $3C T=
+      rd OS-FILE:CLOSE
+   then
+   fd at BAD-WRITE-BACK ;
+
 : SYNCED ( n ^u8 -- ) {: fd at:^ :}
    at STORE
+   fd at WRITTEN-BACK
+   s" a store through MAP-WRITE reads back after MSYNC" T-LABEL
    fd at LEN OS-FILE:MSYNC 0 T=
    s" MSYNC of an address off a page answers -1 with EINVAL" T-LABEL
    fd at 1+ LEN 1- OS-FILE:MSYNC -1 T=
@@ -47,15 +79,11 @@ create BACK 16 allot
    at LEN OS-FILE:UNMAP-FILE 0 T= ;
 
 : WRITTEN ( n -- ) {: fd :}
-   s" a store through MAP-WRITE reads back after MSYNC" T-LABEL
+   s" MAP-WRITE maps a read-write descriptor" T-LABEL
    fd LEN OS-FILE:MAP-WRITE MATCH nullable
       none OF T-FAIL ENDOF
       some OF fd swap SYNCED ENDOF
    ;MATCH ;
-
-: BYTE-AT ( n n -- n ) {: fd off :}
-   fd BACK 1 off OS-FILE:PREAD 1 T=
-   BACK c@ ;
 
 : READ-ONLY ( n -- ) {: fd :}
    fd 0 BYTE-AT $A5 T=  fd 4095 BYTE-AT $5A T=
