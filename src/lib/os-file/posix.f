@@ -595,10 +595,9 @@ FUNCTION: UNMAP-FILE munmap ( ^u8 n -- i32 ) ;FUNCTION
 
 private
 PROCESS-SYMBOLS
-\ posix_fallocate(3) answers its error, leaving errno alone; glibc's errno
-\ location takes it. Linux only.
+\ posix_fallocate(3) answers its error, leaving errno alone; errno-cell
+\ takes it. Linux only.
 FUNCTION: FALLOCATE-CALL posix_fallocate ( n n n -- i32 ) ;FUNCTION
-FUNCTION: ERRNO-AT __errno_location ( -- ^u8 ) ;FUNCTION
 FUNCTION: MSYNC-CALL msync ( ^u8 n n -- i32 ) ;FUNCTION
 \ Linux only.
 FUNCTION: SYNC-RANGE sync_file_range ( n n n n -- i32 ) ;FUNCTION
@@ -623,7 +622,7 @@ FUNCTION: SYNC-RANGE sync_file_range ( n n n n -- i32 ) ;FUNCTION
    len 0= if 0 exit then
    fd 0 len FALLOCATE-CALL {: e :}
    e 0= if 0 exit then
-   e ERRNO-AT LE:U32!  -1 ;
+   e >U32 errno-cell !  -1 ;
 
 \ Darwin reserves blocks only past the file's physical end: the bytes from
 \ its size to len, all or none, which ftruncate then makes the file's.
