@@ -22,7 +22,8 @@
 \ 6. anything else, a fetch included: the memory fault's record, a jump's for
 \    a fetch, `in` the word at the code pc, or for a fetch whose lr holds
 \    EXEC-MARK, a primitive's call of a passed execution token (execute,
-\    catch, c2-invoke ...), at its caller's BL, and the throw of MEMORY-FAULT.
+\    catch, c2-invoke ...), at its caller's BL, and the throw of MEMORY-FAULT,
+\    whose REASON:TEXT$ at the catch answers its kind, address and word.
 \ The dump, which every other signal takes too, writes sig, x0..x28 and
 \ fp/lr/sp/pc as hex lines to stderr, and the process dies by the signal
 \ itself (C-CRASH-RERAISE).
@@ -316,7 +317,8 @@ private
 
 \ LFAULT-OWNER ( x3 = an address, x4 = the dictionary's base or 0, x6 = its
 \ record count -- x7 = the name of the word whose code holds the address, 0
-\ for none, x6 = its length ): a scan of the records, as many as DICT-CAP.
+\ for none, x6 = its length, x10 = its record while x7 is nonzero ): a scan of
+\ the records, as many as DICT-CAP.
 \ Package records hold wordlist ids where a word's span is. Leaf; clobbers x10..x12.
 : EMIT-FAULT-OWNER ( -- )
    LBL LBL LBL LBL LBL {: scan:label code:label next:label hit:label done:label :}
@@ -361,6 +363,19 @@ private
       7 10 0 ADDI,  7 digit CBNZ,
    RET, ;
 
+\ Note `in`: the word LFAULT-OWNER answered, its name x7 and length x6. With
+\ x7 = 0, no such word, note `at` and the address in x3.
+: FAULT-FOUND, ( FAULT-RECORD:record -- FAULT-RECORD:record )
+   LBL LBL {: at:label done:label :}
+   FAULT-IN {: was:n :}
+   7 at CBZ,
+   PIECE,
+   10 7 0 ADDI,  11 6 0 ADDI,  9 17 0 ADDI,  LFAULT-PUT LABEL@ BL,
+   done B,
+   at LBL,
+   was FAULT-AT  PIECE,  3 HEX,
+   done LBL, ;
+
 public
 \ Opens a record with its code and message: sp drops FAULT-FRAME, x14 = its
 \ start, x17 = the JSON flag.
@@ -374,16 +389,7 @@ public
 \ records at x4; x4 = 0 when the site cannot trust the dictionary. With no
 \ such word, note `at` and the address.
 : FAULT-IN, ( FAULT-RECORD:record -- FAULT-RECORD:record )
-   LBL LBL {: at:label done:label :}
-   FAULT-IN {: was:n :}
-   LFAULT-OWNER LABEL@ BL,
-   7 at CBZ,
-   PIECE,
-   10 7 0 ADDI,  11 6 0 ADDI,  9 17 0 ADDI,  LFAULT-PUT LABEL@ BL,
-   done B,
-   at LBL,
-   was FAULT-AT  PIECE,  3 HEX,
-   done LBL, ;
+   LFAULT-OWNER LABEL@ BL,  FAULT-FOUND, ;
 
 \ A note with the register's value in decimal; the register is copied first.
 : FAULT-NUMBER, ( FAULT-RECORD:record str n -- FAULT-RECORD:record )
@@ -729,29 +735,41 @@ variable CRS-THROW
    14 24 FLOORREC-CELL LDR,  14 CRS-DATA-H LABEL@ CBZ,
    C-CRASH-CALLED  C-CRASH-RESUME ;
 
-\ Case 6, x24 = DATA and x25 = the fault address: set the mark, write the
-\ record, store the code in the saved x9 and resume at the fault entry as
-\ C-CRASH-CALLED leaves it. x26
+\ Case 6, x24 = DATA and x25 = the fault address: set the mark, state the
+\ kind's text under k, the number of the throw the fault entry begins, keep
+\ k, the address, the record's code address and its word's record in the
+\ FAULT- cells, write the record from that one scan, store the code in the
+\ saved x9 and resume at the fault entry as C-CRASH-CALLED leaves it. x26
 \ keeps macOS's infostyle across the write, and the record keeps x5, its token.
 : C-CRASH-THROW ( -- )
-   LBL LBL LBL LBL {: rw:label jump:label put:label own:label :}
+   LBL LBL LBL LBL LBL {: rw:label jump:label put:label own:label none:label :}
    s" a read or write faulted" {: rw-text:str :}
    s" a jump to an address holding no code" {: jump-text:str :}
    rw rw-text DATA-AFTER  jump jump-text DATA-AFTER
    CRS-THROW LABEL@ LBL,
    HB-TARGET-LINUX? 0= IF 26 1 0 ADDI, THEN
    14 1 MOVZ,  14 24 FAULT-MARK-CELL STR,
+   12 24 THROWS-CELL LDR,  12 12 1 ADDI,
+   12 24 FAULT-THROW-CELL STR,  12 24 TEXT-STAMP-CELL STR,  12 24 TEXT-ORIGIN-CELL STR,
+   12 EXIT-STATUS:MEMORY-FAULT MOVZ,  12 24 REASON-ABI:CODE-OFF STR,
+   25 24 FAULT-ADDRESS-CELL STR,
    s" E-MEMORY-FAULT" s" " FAULT-OPEN,
    10 rw ADR,  11 rw-text STR:LEN MOVZ,
    C-CRASH-PC>R9  9 25 CMP,  C-NE put BCOND,
    10 jump ADR,  11 jump-text STR:LEN MOVZ,
-   put LBL,  9 17 0 ADDI,  LFAULT-PUT LABEL@ BL,
+   put LBL,
+   10 24 REASON-ABI:TEXT-A-OFF STR,  11 24 REASON-ABI:TEXT-U-OFF STR,
+   9 17 0 ADDI,  LFAULT-PUT LABEL@ BL,
    s" address" 25 FAULT-ADDRESS,
    C-CRASH-OWNER>R3
    3 25 CMP,  C-NE own BCOND,
    C-CRASH-LR>R9  3 9 4 SUBI,  C-CRASH-EXEC>R3
    own LBL,
-   FAULT-IN,
+   3 24 FAULT-AT-CELL STR,
+   LFAULT-OWNER LABEL@ BL,
+   12 0 MOVZ,  7 none CBZ,  12 10 0 ADDI,
+   none LBL,  12 24 FAULT-OWNER-CELL STR,
+   FAULT-FOUND,
    s" " FAULT-KEEP,
    10 EXIT-STATUS:MEMORY-FAULT MOVZ,
    HB-TARGET-LINUX? IF

@@ -870,6 +870,14 @@ $2CD0 constant FLOORREC-CELL
 \ as a throw until a catch resumes; a fault while it is set dies by the signal.
 \ A task's region starts it zero: src/lib/task.f copies only the cells it names.
 $2D48 constant FAULT-MARK-CELL
+\ FAULT-THROW-CELL: the throw a delivered memory fault began, 0 for no text pending.
+$2D10 constant FAULT-THROW-CELL
+\ FAULT-ADDRESS-CELL: the address that fault read, wrote or jumped to.
+$2D18 constant FAULT-ADDRESS-CELL
+\ FAULT-AT-CELL: the code address that fault's record names.
+$2D20 constant FAULT-AT-CELL
+\ FAULT-OWNER-CELL: the dictionary record of the word owning that code, 0 for none.
+$2D28 constant FAULT-OWNER-CELL
 \ DBASE-CELL: the live region's base, every engine thread's DBASE. An
 \ engine's boot stores it in the main DATA and src/lib/task.f copies it to a
 \ task's region. An arm64 stripped program, which has no live region, leaves
@@ -1113,8 +1121,10 @@ $A000 constant S-IFLNK
 ;package
 
 \ REASON-ABI is src/lib/reason.f's per-task cells, a band because reason.f
-\ builds for Wasm, where src/lib/task.f does not; src/core/rejection.f alone
-\ reads and writes the text cells (CODE, TEXT-A, TEXT-U).
+\ builds for Wasm, where src/lib/task.f does not. The text cells (CODE, TEXT-A,
+\ TEXT-U) are written by src/core/rejection.f, by the crash handlers that
+\ deliver a memory fault as a throw, and by reason.f's builder of that fault's
+\ text.
 package REASON-ABI
 public
 6 cells constant BYTES

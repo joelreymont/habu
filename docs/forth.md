@@ -2416,8 +2416,11 @@ answers alike.
   began, else empty, so a catch reads it before it runs anything that could
   throw; a throw of it nothing catches shows the text as its record's
   `reason` note; `src/lib/reason.f` states the contract a thrower and a
-  catch keep. `REASON:STAMP ( n -- n )` answers, under the same condition,
-  the stamp of the throw that stated the text, which no other throw of the
+  catch keep. A caught memory fault's `REASON:TEXT$` of 110 answers its kind,
+  address and word, as in `a read or write faulted, address
+  0x0000000000000008, in W`, with `at 0x` and the code address in place of
+  `in W` for code no word holds. `REASON:STAMP ( n -- n )` answers, under
+  the same condition, the stamp of the throw that stated the text, which no other throw of the
   task has and a throw carrying the text on keeps, else 0; a throw stating
   the text again (`REASON:THROW` of `REASON:TEXT$`, `REASON:THROW-KEPT`,
   `TASK:JOIN`'s err) takes its own.
@@ -2453,7 +2456,8 @@ answers alike.
   a jump `error[E-MEMORY-FAULT]: a jump to an address holding no code`, with
   notes `address` and `in`, to fd 2 and throws
   `EXIT-STATUS:MEMORY-FAULT`, 110, on the faulting thread: a `catch` answers
-  110, a task ends with 110 recorded while the others run, and an uncaught one
+  110, and `REASON:TEXT$` of 110 there answers the fault's kind, address and
+  word; a task ends with 110 recorded while the others run, and an uncaught one
   exits 110. A fault in C code, a jump made inside a foreign call and a
   second fault while one is delivered still dump the registers and die by the
   signal; a stack guard keeps its named exit 102. The throw recovers the

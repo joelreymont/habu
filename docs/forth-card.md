@@ -797,7 +797,8 @@ holds an address**.
   `EXIT-STATUS:MEMORY-FAULT` (110) on the faulting thread, after the record
   `error[E-MEMORY-FAULT]: a read or write faulted`, or for a jump `a jump to
   an address holding no code`, with notes `address` and `in` on fd 2: `catch`
-  answers 110, a task ends with 110, an uncaught one exits 110. A fault in C
+  answers 110, and `REASON:TEXT$` of 110 there answers the kind, address and
+  word; a task ends with 110, an uncaught one exits 110. A fault in C
   code, a jump made inside a foreign call and a fault while one is delivered
   still dump and die by the signal.
 - Arithmetic is modular; a literal 0 divisor of `/`, `mod` or `/mod`, or at an

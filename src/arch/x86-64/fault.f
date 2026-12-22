@@ -45,7 +45,8 @@
 \    primitive's call of a passed execution token (execute, catch, c2-invoke
 \    ...), and resumes the thread at LFAULTREC as RESUME-AT, leaves it,
 \    with rax = EXIT-STATUS:MEMORY-FAULT and every other register as it faulted, so r13 is DATA, where the
-\    kernel's THROW, throws the code.
+\    kernel's THROW, throws the code, whose REASON:TEXT$ at the catch answers
+\    its kind, address and word.
 \
 \ The dump writes to fd 2, one write per line: HEAD$, then sixteen lowercase
 \ hex digits per line for the signal or the exception code, the sixteen
@@ -242,7 +243,9 @@ $F constant NIBBLE
    RET,
    none X64CODE:LBL,  RCX ZERO-REG,  RET, ;
 
-\ rax = the code pc, rsi = the address, rcx = 0 for a jump. A fetch's call
+\ rax = the code pc, which FAULT-AT-CELL keeps, rsi = the address, which
+\ FAULT-ADDRESS-CELL keeps, and rcx = 0 for a jump, which picks the kind's
+\ text; rdx, rdi and rbp are clobbered. A fetch's call
 \ pushed its return point, the cell at the saved rsp; a #GP's, ff d0 at rip,
 \ pushed none: the call's sp is the saved rsp, 8 above it for a fetch.
 : OWNER-PC, ( label -- ) {: marks:label :}
@@ -284,26 +287,46 @@ $F constant NIBBLE
    RCX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM  RCX RSI ASM-SINK ENC-SUB-RR
    done X64CODE:LBL, ;
 
-\ Row 6, rdi = DATA and rsp at the handler's entry: the mark, the record, then
-\ the saved rax = the code and the saved rip = LFAULTREC, and FAULT-RESUME,
-\ resumes the thread there. MARK,'s routine is at the label.
+\ Row 6, rdi = DATA and rsp at the handler's entry: the mark; the kind's text
+\ stated under k, the number of the throw LFAULTREC begins; k, the address,
+\ the record's code address and its word's record kept in the FAULT- cells;
+\ the record, from that one scan FAULT-IN, makes; then the saved rax = the
+\ code and the saved rip = LFAULTREC, and FAULT-RESUME, resumes the thread
+\ there. DATA is reread from the saved r13 once the record's parts clobber
+\ rdi. MARK,'s routine is at the label.
 : FAULT-THROW, ( label -- ) {: marks:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: rw:label jump:label put:label :}
    s" a read or write faulted" {: rw-text:str :}
    s" a jump to an address holding no code" {: jump-text:str :}
    rw rw-text X64CODE:DATA-AFTER  jump jump-text X64CODE:DATA-AFTER
    RAX 1 IMM64,  RAX RDI FAULT-MARK-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX RDI THROWS-CELL MEM-OFF ASM-SINK ENC-MOV-RM  RAX ASM-SINK ENC-INC
+   RAX RDI FAULT-THROW-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX RDI TEXT-STAMP-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX RDI TEXT-ORIGIN-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX EXIT-STATUS:MEMORY-FAULT IMM64,
+   RAX RDI REASON-ABI:CODE-OFF MEM-OFF ASM-SINK ENC-MOV-MR
    s" E-MEMORY-FAULT" s" " X64CRASH:FAULT-OPEN,
-   marks OWNER-PC,  RAX ASM-SINK ENC-PUSH  RSI ASM-SINK ENC-PUSH
+   marks OWNER-PC,
+   RDX UC-REG RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RSI RDX FAULT-ADDRESS-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX RDX FAULT-AT-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX ASM-SINK ENC-PUSH  RSI ASM-SINK ENC-PUSH
    RSI rw MOVABS,  RDX rw-text STR:LEN IMM32,
    RCX RCX ASM-SINK ENC-TEST-RR  C-NE put JCC,
    RSI jump MOVABS,  RDX jump-text STR:LEN IMM32,
-   put X64CODE:LBL,  X64CRASH:FAULT-PUT,
+   put X64CODE:LBL,
+   RDI UC-REG RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RSI RDI REASON-ABI:TEXT-A-OFF MEM-OFF ASM-SINK ENC-MOV-MR
+   RDX RDI REASON-ABI:TEXT-U-OFF MEM-OFF ASM-SINK ENC-MOV-MR
+   X64CRASH:FAULT-PUT,
    RSI ASM-SINK ENC-POP  s" address" RSI X64CRASH:FAULT-ADDRESS,
    RDI ASM-SINK ENC-POP
    RSI REGION-REG ASM-SINK ENC-MOV-RR
    RDX UC-REG ENGINE-GPR:X64-NDICT >R64 UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
    X64CRASH:FAULT-IN,
+   RAX UC-REG RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX RAX FAULT-OWNER-CELL MEM-OFF ASM-SINK ENC-MOV-MR
    s" " X64CRASH:FAULT-KEEP,
    RAX EXIT-STATUS:MEMORY-FAULT IMM64,
    RAX UC-REG RAX UC-GREG MEM-OFF ASM-SINK ENC-MOV-MR

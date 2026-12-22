@@ -9,14 +9,22 @@
 \ caught inside a cleanup leaves the throw unwinding through it with no text
 \ (the task keeps one). A catch reads REASON:TEXT$ before it runs anything
 \ else. TASK:JOIN's err keeps the text the task's throw stated; a joiner that
-\ throws it writes `e REASON:TEXT$ e REASON:THROW`. A text is written between
-\ REASON:OPEN and REASON:STOP; only REASON's part words and pure reads run
-\ between them, since an OPEN there would clear the text being written.
+\ throws it writes `e REASON:TEXT$ e REASON:THROW`. A memory fault the crash
+\ handler delivers as a throw states its kind; the first TEXT$ that answers
+\ it writes the kind, the address and the word whose code faulted as the
+\ task's last text, so that text stays until the next THROW, THROW-STAMPED or
+\ STOP. A text is written between REASON:OPEN and REASON:STOP; only REASON's
+\ part words and pure reads run between them, since an OPEN there would clear
+\ the text being written.
 \ A stated text's STAMP names the throw that stated it, unlike any other throw
 \ the task began, and answers while TEXT$ does; a throw carrying the text on
 \ keeps it, and a throw stating it again (THROW of TEXT$, THROW-KEPT,
 \ TASK:JOIN's err) takes its own. A word learns its throw's stamp before
 \ throwing through THROW-STAMPED.
+\ FAULT TEXT. Per task, FAULT-THROW-CELL is 0, no fault text pending, or k,
+\ the number of the throw a delivered memory fault began: the crash handler
+\ stores k from either state; the TEXT$ whose carried stamp is k stores 0 and
+\ writes the text; a TEXT$ of any other throw leaves it.
 \ STORAGE CLASS. TASK-LOCAL: per task two vector cells, the last text and the
 \ next, and a hide count in the REASON-ABI band (src/habu/layout.f), beside
 \ the text cells REJECTION keeps; a vector is made on its first use and TASK
@@ -37,6 +45,8 @@ require src/lib/utf8-scalar.f
 
 package REASON
 EXPORT BOOT:data-base
+EXPORT POINTER-STORAGE:DATA-CELL
+EXPORT XREF:XREF-ADDR>REC
 
 \ The band states each cell's width in bytes; a narrower one would let the
 \ last cell's store reach the next band.
@@ -126,6 +136,48 @@ TYPED-VARIABLE DROP-MARK VEC:vector<u8>
    [: s LAST-TEXT STORE ;] LAST-CELL WRITTEN
    LAST-CELL CELL$ ;
 
+\ The task's cell at the offset, such as a FAULT- cell (src/habu/layout.f) the
+\ crash handler keeps.
+: FAULT-CELL ( n -- ^n )  data-base swap + cell-view ;
+
+\ Appends 0x and n's 16 hex digits, lower case as the fault's record has them.
+: HEX-PUT ( n ^VEC:vector<u8> -- ) {: v:n t:^ :}
+   s" 0x" t VEC:APPEND
+   16 0 ?do
+      v 60 i 4 * - rshift 15 and
+      dup 10 < if [char] 0 + else 10 - [char] a + then
+      >U8 t VEC:PUSH c!
+   loop ;
+
+\ The kind's text, then the address and the word or code address the FAULT-
+\ cells hold, as the vector's bytes.
+: FAULT-PUT ( str ^VEC:vector<u8> -- ) {: kind:str t:^ :}
+   FAULT-OWNER-CELL FAULT-CELL @ {: owner:n :}
+   t 0 VEC:RESIZE  kind t VEC:APPEND
+   s" , address " t VEC:APPEND  FAULT-ADDRESS-CELL FAULT-CELL @ t HEX-PUT
+   owner 0= if
+      s" , at " t VEC:APPEND  FAULT-AT-CELL FAULT-CELL @ t HEX-PUT exit
+   then
+   s" , in " t VEC:APPEND  owner XREF-ADDR>REC XREF-NAME$ t VEC:APPEND ;
+
+\ When code n's carried text is the kind a delivered memory fault stated,
+\ states the kind, address and word, or code address, as the last text; a heap
+\ refusal leaves the kind, carried to the throw the refusal began.
+: FAULT-TEXT ( n -- ) {: code:n :}
+   FAULT-THROW-CELL FAULT-CELL {: pending:^ :}
+   pending @ {: k:n :}
+   k 0= if exit then
+   code REJECTION:CARRIED-STAMP k <> if exit then
+   0 pending !
+   code REJECTION:CARRIED-TEXT$ {: kind:str :}
+   [: kind LAST-TEXT FAULT-PUT ;] LAST-CELL WRITTEN
+   LAST-CELL DROPPED? if
+      THROWS-CELL FAULT-CELL @ TEXT-STAMP-CELL FAULT-CELL ! exit
+   then
+   LAST-CELL CELL$ {: s:str :}
+   s STR:DATA REASON-ABI:TEXT-A-OFF DATA-CELL !
+   s STR:LEN REASON-ABI:TEXT-U-OFF FAULT-CELL ! ;
+
 \ Runs the part on the next text; a text dropped since OPEN takes none.
 : PART ( [ -- ] -- ) {: part :}
    NEXT-CELL DROPPED? if exit then
@@ -144,8 +196,9 @@ public
 
 \ The text the task's newest throw stated, or carries on by the CONTRACT, when
 \ that threw code n, else empty; the bytes stay until the next THROW,
-\ THROW-STAMPED or STOP.
-: TEXT$ ( n -- str )  REJECTION:CARRIED-TEXT$ ;
+\ THROW-STAMPED or STOP, or a caught memory fault's first TEXT$, which writes
+\ that fault's kind, address and word as the task's last text.
+: TEXT$ ( n -- str )  dup FAULT-TEXT  REJECTION:CARRIED-TEXT$ ;
 
 \ The stamp of the throw that stated the text TEXT$ n answers, read when TEXT$
 \ is: no other throw the task began has it, and each throw carrying the text

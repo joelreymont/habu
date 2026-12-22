@@ -119,6 +119,10 @@ create TAB
    EXIT-CODE-CELL                     1 cells                 CLAIM EXIT-CODE-CELL
    FLOORREC-CELL                      1 cells                 CLAIM FLOORREC-CELL
    FAULT-MARK-CELL                    1 cells                 CLAIM FAULT-MARK-CELL
+   FAULT-THROW-CELL                   1 cells                 CLAIM FAULT-THROW-CELL
+   FAULT-ADDRESS-CELL                 1 cells                 CLAIM FAULT-ADDRESS-CELL
+   FAULT-AT-CELL                      1 cells                 CLAIM FAULT-AT-CELL
+   FAULT-OWNER-CELL                   1 cells                 CLAIM FAULT-OWNER-CELL
    DBASE-CELL                         1 cells                 CLAIM DBASE-CELL
    REJECTION-JSON-CELL                1 cells                 CLAIM REJECTION-JSON-CELL
    REJECTION-SENT-CELL                1 cells                 CLAIM REJECTION-SENT-CELL

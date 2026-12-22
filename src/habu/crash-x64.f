@@ -135,9 +135,9 @@ variable DEC-CELL
 
 \ OWNER ( rdi = an address, rsi = the dictionary's base or 0, rdx = its record
 \ count -- rsi = the name of the word whose code holds the address, 0 for none,
-\ rdx = its length ): a scan of the records, as many as DICT-CAP. Package rows
-\ hold wordlist ids where a word's span is. Clobbers rax, rcx and r11; rdi
-\ survives.
+\ rdx = its length, rcx = its record while rsi is nonzero ): a scan of the
+\ records, as many as DICT-CAP. Package rows hold wordlist ids where a word's
+\ span is. Clobbers rax, r11 and, with no word, rcx; rdi survives.
 : EMIT-FAULT-OWNER ( -- )
    LBL LBL LBL LBL LBL {: scan:label code:label next:label hit:label none:label :}
    LBL {: inline:label :}
@@ -280,21 +280,23 @@ public
 
 \ Note `in`: the word whose code holds the address in rdi, read from the rdx
 \ records at rsi; rsi = 0 when the site cannot trust the dictionary. With no
-\ such word, note `at` and the address.
+\ such word, note `at` and the address. Leaves rcx = that word's record, 0 for
+\ none, from the same scan.
 : FAULT-IN, ( FAULT-RECORD:record -- FAULT-RECORD:record )
    LBL LBL {: at:label done:label :}
    FAULT-IN {: was:n :}
    OWNER-LBL CALL,
    RSI TEST,  C-E at JCC,
-   RSI PUSH,  RDX PUSH,
+   RCX PUSH,  RSI PUSH,  RDX PUSH,
    PIECE,
    RDX POP,  RSI POP,  RDI JSON-REG MOV,  PUT-LBL CALL,
    done JMP,
    at LBL,
-   RDI PUSH,
+   RSI PUSH,  RDI PUSH,
    was FAULT-AT  PIECE,
    RAX POP,  HEX,
-   done LBL, ;
+   done LBL,
+   RCX POP, ;
 
 \ A note with the register's value in decimal.
 : FAULT-NUMBER, ( FAULT-RECORD:record str X64ASM:r64 -- FAULT-RECORD:record )
