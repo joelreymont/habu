@@ -2626,6 +2626,45 @@ create FMT-ROOT-PATH-BUF PATH-CAP allot
    FMT-NEXT-FD before T=
    FMT-TREE FS:REMOVE-TREE ;
 
+\ Linux only: no test makes a tree Finder cannot delete.
+HB-TARGET-LINUX? [if]
+PROCESS-SYMBOLS
+FUNCTION: FMT-MKDIRAT mkdirat ( n ^u8 n -- i32 ) ;FUNCTION
+
+\ Each level's name: PATH-CAP FMT-PAST-NAME-U / 1+ levels of it pass PATH-CAP.
+200 constant FMT-PAST-NAME-U
+create FMT-PAST-NAME FMT-PAST-NAME-U allot
+
+: FMT-PAST-NAME$ ( -- str )
+   FMT-PAST-NAME-U 0 ?do 112 FMT-PAST-NAME i + c! loop
+   FMT-PAST-NAME FMT-PAST-NAME-U >str ;
+
+\ The level under directory fd, made and opened; fd is closed.
+: FMT-PAST-LEVEL ( n -- n ) {: fd:n :}
+   fd FMT-PAST-NAME$ FS:>PATHZ FMT-MODE-0755 FMT-MKDIRAT 0 T=
+   fd FMT-PAST-NAME$ FS:>PATHZ OS-FILE:OPEN-DIR-FLAGS 0 OS-FILE:OPEN-AT {: child:n :}
+   fd OS-FILE:CLOSE
+   child 0 >= TTRUE
+   child ;
+
+\ A tree made a level at a time under its parent's descriptor, whose deepest
+\ paths pass PATH-CAP, so no path FS takes reaches them.
+: FMT-TEST-REMOVE-TREE-PAST-PATH-CAP ( -- )
+   FMT-TREE FS:MAKE-DIR
+   FMT-NEXT-FD {: before:n :}
+   OS-FILE:AT-CWD FMT-TREE FS:>PATHZ OS-FILE:OPEN-DIR-FLAGS 0 OS-FILE:OPEN-AT
+   PATH-CAP FMT-PAST-NAME-U / 1+ 0 ?do FMT-PAST-LEVEL loop
+   OS-FILE:CLOSE
+   FMT-TREE FS:REMOVE-TREE
+   s" FS:REMOVE-TREE removes a tree whose paths pass PATH-CAP" T-LABEL
+   FMT-TREE FS:EXISTS? TFALSE
+   s" ... and closes every descriptor it opened" T-LABEL
+   FMT-NEXT-FD before T= ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: FMT-TEST-REMOVE-TREE-PAST-PATH-CAP ( -- ) ;
+[then]
+
 package FMT-SPECIAL
 
 variable LISTENER          \ the bound socket's descriptor, -1 when none
@@ -3373,6 +3412,7 @@ public
    FMT-TEST-REMOVE-TREE-NOTDIR
    FMT-TEST-RMDIR-ERRNO
    FMT-TEST-REMOVE-TREE-DEPTH-FDS
+   FMT-TEST-REMOVE-TREE-PAST-PATH-CAP
    FMT-TASKS:RUN
    FMT-TEST-CLEANUP
    FMT-RACE:RUN

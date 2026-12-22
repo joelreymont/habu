@@ -16,6 +16,7 @@
 require src/lib/test/assert.f
 require src/lib/reason.f
 require src/lib/string.f
+require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/db.f
@@ -34,9 +35,8 @@ create ROOT-AT PATH-CAP allot
 variable ROOT-U
 create OTHER-AT PATH-CAP allot
 variable OTHER-U
-\ DB's own cap on a store's paths, which its reasons state.
-4096 constant STORE-CAP
-create LONG STORE-CAP 16 + allot
+create LONG PATH-CAP 16 + allot
+create LIMIT-AT 64 allot
 create LOCK-AT PATH-CAP allot
 create PAIR-AT PATH-CAP allot
 create TEXT-AT PATH-CAP allot
@@ -61,6 +61,11 @@ create TEXT-AT PATH-CAP allot
 : LONG$ ( n -- str ) {: n:n :}
    n 0 ?do 114 LONG i + c! loop LONG n >str ;
 
+\ PATHS's reason for a root path past the target's PATH-CAP, after the path.
+: ROOT-LIMIT$ ( -- str )
+   s"  is longer than the " PATH-CAP FMT:INT$ LIMIT-AT JOINED
+   s"  bytes a store's root path may be" LIMIT-AT JOINED ;
+
 \ Whether part occurs in s.
 : HOLDS? ( str str -- bool ) {: s:str part:str :}
    s part STR:COUNT-SUB 0<> part STR:LEN 0= or ;
@@ -79,10 +84,9 @@ create TEXT-AT PATH-CAP allot
    s" CREATE-STORE with an unset root path states both paths are set" T-LABEL
    [: PAGES$ s" " CREATED ;]
    s" a store's pages and root paths are both set" s" give each a path" s" " STATES
-   s" CREATE-STORE with a root path past 4096 bytes states its limit" T-LABEL
-   [: PAGES$ STORE-CAP 1+ LONG$ CREATED ;]
-   s" the root path rrr" s"  is longer than the 4096 bytes a store's root path may be"
-   s" give a shorter one" STATES
+   s" CREATE-STORE with a root path past PATH-CAP bytes states its limit" T-LABEL
+   [: PAGES$ PATH-CAP 1+ LONG$ CREATED ;]
+   s" the root path rrr" ROOT-LIMIT$ s" give a shorter one" STATES
    s" CREATE-STORE with equal paths names the path" T-LABEL
    [: PAGES$ PAGES$ CREATED ;]
    s" the pages file and the root record are both " PAGES$
@@ -125,7 +129,7 @@ create TEXT-AT PATH-CAP allot
    [: shadow ROOT$ WROTE ;]
    s" the pages file " shadow s"  has a name the store keeps for its shadow pairs" STATES
    s" a writer whose root path leaves no room for a sibling's suffix names it" T-LABEL
-   [: s" p" STORE-CAP 6 - LONG$ WROTE ;]
+   [: s" p" PATH-CAP 6 - LONG$ WROTE ;]
    s" the root path rrr" s"  leaves no room for its sibling's suffix .native-1.pages"
    s" give a shorter root path" STATES ;
 : TAG-CASES ( -- )

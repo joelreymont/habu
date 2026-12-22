@@ -166,7 +166,6 @@ MAX-COUNT 1+ constant OVERFLOW
 520 constant FRAME-BYTES
 32 constant HEIGHT-LIMIT
 48 constant ROOT-BYTES
-4096 constant PATH-CAP
 $3FFFFFFFFFFFFF constant MAX-PAGES
 
 TASK:+USER ACTIVE-HANDLE ^u8
@@ -201,7 +200,8 @@ DELETE-PACK-OFFSET FRAME-BYTES 2 * + constant MANIFEST-OFFSET
 : MANIFEST ( -- ^u8 ) ACTIVE MANIFEST-OFFSET + ;
 MANIFEST-OFFSET ROOT-BYTES + constant ROOT-NAME-OFFSET
 : ROOT-NAME ( -- ^u8 ) ACTIVE ROOT-NAME-OFFSET + ;
-ROOT-NAME-OFFSET PATH-CAP + constant COUNTERS-OFFSET
+\ The root path's slot is PATH-CAP rounded up to a cell, so the cells after it stay aligned.
+ROOT-NAME-OFFSET PATH-CAP 1 cells + 1 - 1 cells / cells + constant COUNTERS-OFFSET
 : COUNTERS ( -- ^u8 ) ACTIVE COUNTERS-OFFSET + ;
 \ A bulk supplier or compaction hook can borrow a different store.
 COUNTERS-OFFSET STAT-COUNT cells + constant SCRATCH-OFFSET
@@ -2380,10 +2380,10 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 
 : SUFFIX ( str str ^u8 -- str ) {: stem:str ext:str p:^ :}
    stem STR:LEN ext STR:LEN + {: length:n :}
-   length PATH-CAP >= if
+   length PATH-CAP > if
       REASON:OPEN s" the root path " REASON:APPEND stem REASON:APPEND
       s"  leaves no room for its sibling's suffix " REASON:APPEND ext REASON:APPEND
-      s" : a store's file paths are shorter than " REASON:APPEND PATH-CAP FMT:INT$ REASON:APPEND
+      s" : a store's file paths are at most " REASON:APPEND PATH-CAP FMT:INT$ REASON:APPEND
       s"  bytes, so give a shorter root path" REASON:APPEND E-PATH REASON:STOP
    then
    stem STR:DATA p stem STR:LEN BYTE-COPY

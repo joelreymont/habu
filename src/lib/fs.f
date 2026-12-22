@@ -337,11 +337,11 @@ CAST: >SLOT-CELL ( ^u8 -- ^nullable<u8> )
 \   PATH             PATH-CAP bytes, rounded up to a cell: this depth's path
 \   DIR              DIR-CAP bytes: this depth's dirent block
 \ WALK-FRAMES0 is where the capacity starts, not a bound: ENSURE-DEPTH doubles
-\ the mapping before a descent needs a frame past it, and a tree is as deep as
-\ PATH-CAP lets its paths be (E-FS-CAPACITY at the join). Growth MOVES the
-\ frames, so no helper holds an address into them across a descent. A frame and
-\ its slots are narrowings of the whole frames span at constant offsets, and
-\ ENSURE-DEPTH keeps every depth's frame inside it.
+\ the mapping before a descent needs a frame past it, and WALK-FILES-IF's tree
+\ is as deep as PATH-CAP lets its paths be (E-FS-CAPACITY at the join). Growth
+\ MOVES the frames, so no helper holds an address into them across a descent. A
+\ frame and its slots are narrowings of the whole frames span at constant
+\ offsets, and ENSURE-DEPTH keeps every depth's frame inside it.
 0 constant WALK-FRAMES-IDX
 1 constant WALK-CAP-CELL
 2 constant WALK-DEPTH-CELL
