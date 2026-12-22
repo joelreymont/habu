@@ -1,5 +1,5 @@
 \ build.f - test/file-objects.f's child, which builds the fixtures here in the out root HABU_OUT names.
-\ Its arguments: the kernel object every build links, then the mode, if any (MODE$).
+\ Its arguments: a file of the bytes of the kernel object every build links, then the mode, if any (MODE$).
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -7,6 +7,8 @@ require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/heap.f
+require src/lib/vector.f
 require src/lib/fmt.f
 require src/lib/le.f
 require src/lib/build-out.f
@@ -823,11 +825,19 @@ RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
    s" app" RTARGET:HOST-TARGET [: FACTS-BODY ;] LINKER:WITH
    s" facts: compiled " type  LINKER:COMPILED FMT:.INT cr ;
 
+\ The kernel object's bytes in the file at the path, to LINKER:KERNEL.
+: KERNEL-READ ( str -- )
+   {: path:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   [: path v FS:READ-FILE+ 0= if s" build: no kernel object file" EXIT-STATUS:FAILURE die then
+      v VEC:BYTES LINKER:KERNEL ;]
+   [: v VEC:DELETE ;] finally ;
+
 public
 
 : RUN ( -- )
-   SCRIPT-ARGC 0 = if s" build: the first argument is the kernel object" EXIT-STATUS:USAGE die then
-   0 SCRIPT-ARGV$ LINKER:KERNEL
+   SCRIPT-ARGC 0 = if s" build: the first argument is a file of the kernel object's bytes" EXIT-STATUS:USAGE die then
+   0 SCRIPT-ARGV$ KERNEL-READ
    STOP? if STOPS exit then
    FACTS? if FACTS exit then
    s" app" RTARGET:HOST-TARGET [: BODY ;] LINKER:WITH

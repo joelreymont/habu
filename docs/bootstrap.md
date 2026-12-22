@@ -13,8 +13,8 @@ machine: the target is data the build writes, never a slice of the
 running hb's memory. The text of its start-up files, its kernel and its layout
 come from the tree, but which files it loads, and in what order, are the
 running hb's, which carries the build command. A kernel build first compiles
-the tree's src/arch/arm64/kernel-object.f and writes a kernel object under the
-out root, which the build then links. An engine build takes at most 5 minutes; one
+the tree's src/arch/arm64/kernel-object.f and makes a kernel object in memory,
+which the build then links. An engine build takes at most 5 minutes; one
 that runs past it has a defect to root-cause, never a longer limit.
 
 Build from the tree's root: a build opens its boot files under the working

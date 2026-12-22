@@ -76,7 +76,6 @@ EXPORT CHECK:FACTS@
 EXPORT CHECK:WORDLIST-PACKAGE
 EXPORT INTERPRETER:PUBLISH-ALIAS
 EXPORT CODE-RECLAIM:TRUNCATE
-EXPORT REQUIRE-REG:REQUIRE-KNOWN?
 EXPORT SOURCE-EVENT:EVENT-DEPTH@
 EXPORT SOURCE-EVENT:EVENT-SPELLED@
 EXPORT SOURCE-EVENT:EVENT-TOK@
@@ -290,19 +289,9 @@ TYPED-VARIABLE LOAD-PATHS nullable<VEC:vector<u8>> \ each load's key, then its p
 TYPED-VARIABLE KEY-PATHS nullable<VEC:vector<u8>> \ each loaded or named file's path once, a FIELD+; a key's first cell is its offset
 TYPED-VARIABLE OBJ-PATHS nullable<VEC:vector<u8>> \ the object's PATHS as WRITE-OBJECT lays it
 TYPED-VARIABLE OBJ-NAME nullable<VEC:vector<u8>> \ an object's name below BUILD-OUT:OBJ$'s directory
-\ INPUTS: a record per part the build linked or compiled and per loader event made while no load was open other than the
-\ request that starts a load, which is that load's first part's (TOP-EV), in the order they ran, each number 8 bytes and
-\ each path a FIELD+, each record its kind first. A part's (INPUT-PART): its canonical source path; its stamp
-\ (STAMP-BYTES); its entry root, exit root and compile reads (INPUT); the request no part made that loaded it (TOP-EV):
-\ its kind, -1 for none, -2 for one not seen, the root current as it was made and its spelled path; its act count, then
-\ per act its kind, spelled path, root and the canonical path the spelling resolves to under that root; its request's
-\ kind, -1 for none, spelled and loaded paths. An UNLINKABLE part's record keeps its source path; its size is -1, its
-\ roots and reads empty, its requests -1 and its acts none. An event's (EV-INPUT): the root current as it was made, its
-\ spelled path and the canonical path it found.
+\ INPUTS: a record per part the build linked or compiled, in the order they ran: its canonical source path, a FIELD+,
+\ then its INPUT's stamp and its compile's reads (INPUT's third field), each as INPUT lays it.
 TYPED-VARIABLE INPUTS nullable<VEC:vector<u8>>
-0 constant INPUT-PART
-1 constant INPUT-SKIP                \ a require the registry held
-2 constant INPUT-PROVIDE
 DYNAMIC-BUFFER BUILT-PATHS n         \ BUILT entry r's path: its FIELD+'s offset in LOAD-PATHS
 KEY-BYTES BUFFER: FILE-KEY
 \ An object's INPUT: the source's stamp (STAMP-BYTES), then the part's entry root, its exit root and its compile's
@@ -455,11 +444,6 @@ variable FILE-PART                   \ the part compiling or linking, from 0
 variable FILE-OFF                    \ the offset in the source the compiling or linking part starts at
 variable FILE-WID                    \ the first wordlist id the file's compile can mint
 variable FILE-EVENT                  \ the first event of the loader's log the piece made
-\ The loader's log event of the request no part made that loaded the running part, -1 for a part another started, -2
-\ when the log holds no such request (TOP-REQUEST).
-variable TOP-EV
-\ The first loader event EVENTS-LOG has yet to log; LOAD moves it past a top-level load's own events as the load ends.
-variable LOGGED-EV
 variable FILE-RUN                    \ the first entry of INTERPRETER's run log the piece made
 variable FILE-DECL                   \ the first entry of INTERPRETER's declaration log the piece made
 variable FILE-END                    \ here's distance as the piece ends
@@ -3559,12 +3543,6 @@ variable RD-AT
    s STR:LEN 0 ?do  s STR:DATA i + c@ 0= if unloop false exit then  loop
    true ;
 
-\ Whether the bytes are a path FS takes without a throw: at most PATH-CAP bytes, none of them NUL.
-: PATH-OK? ( str -- bool )
-   {: s:str :}
-   s STR:LEN PATH-CAP > if false exit then
-   s NUL-FREE? ;
-
 \ Whether the file at the path has the COMPILE-READS:LSTAMP, when link is true, else the
 \ COMPILE-READS:STAMP, of the three cells; false for a stamp that is not COMPILE-READS:STABLE?.
 : STAMP-SAME? ( str n n n bool -- bool )
@@ -4263,91 +4241,15 @@ variable PRIOR-STORES-SIZE
 
 \ ---- the inputs log ---------------------------------------------------------------
 
-\ The running part's request in INPUTS, from OBJECT's REQUESTS entry.
-: REQ-LOG ( -- )
-   REQS-N @ 0= if -1 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+ exit then
-   REQ-FIELDS {: kind:n spelled:n loaded:n :}
-   kind INPUTS BYTES@ U64+  spelled FIELD$ INPUTS BYTES@ FIELD+  loaded FIELD$ INPUTS BYTES@ FIELD+ ;
-
-\ The running part's acts in INPUTS, from OBJECT's ACTS entries, each with the path it resolves to (ACT-RESOLVE).
-: ACTS-LOG ( -- )
-   ACTS-AT @ {: at:n :}
-   at OBJ@ {: n:n :}
-   n INPUTS BYTES@ U64+
-   at 8 +  n 0 ?do
-      {: entry:n :}
-      entry 8 + {: spelled:n :}
-      spelled 8 + spelled OBJ@ + {: root:n :}
-      entry OBJ@ INPUTS BYTES@ U64+  spelled FIELD$ INPUTS BYTES@ FIELD+  root FIELD$ INPUTS BYTES@ FIELD+
-      spelled FIELD$ root FIELD$ ACT-RESOLVE 2drop INPUTS BYTES@ FIELD+
-      root 8 + root OBJ@ +
-   loop drop ;
-
-\ The request no part made that loaded the running part in INPUTS, from the loader's log event TOP-EV.
-: TOP-LOG ( -- )
-   TOP-EV @ {: ev:n :}
-   ev 0< if ev INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+ exit then
-   ev SOURCE-EVENT:KIND@ SOURCE-EVENT:KIND-INCLUDED = if SOURCE-UNIT:LOAD-INCLUDE else SOURCE-UNIT:LOAD-REQUIRE then INPUTS BYTES@ U64+
-   ev SOURCE-EVENT:CURRENT@ INPUTS BYTES@ FIELD+  ev EVENT-SPELLED@ INPUTS BYTES@ FIELD+ ;
-
-\ The running part's INPUTS record, from OBJECT once HEADER-CK and SKIP-ACTS read it or WRITE-OBJECT laid it, and from
-\ the loader's log for a part a request no part made loaded (TOP-LOG).
+\ The running part's INPUTS record, from OBJECT once HEADER-CK read it or WRITE-OBJECT laid it.
 : PART-LOG ( -- )
-   INPUT-PART INPUTS BYTES@ U64+
    FILE-KEY CANON$ INPUTS BYTES@ FIELD+
    HEADER-BYTES OBJ-PTR STAMP-BYTES >str INPUTS BYTES@ VEC:APPEND
-   HEADER-BYTES 16 + OBJ@ -1 = if
-      0 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+
-      -1 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+
-      0 INPUTS BYTES@ U64+
-      -1 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+
-      exit
-   then
-   0 INPUT-AT FIELD$ INPUTS BYTES@ FIELD+  1 INPUT-AT FIELD$ INPUTS BYTES@ FIELD+  2 INPUT-AT FIELD$ INPUTS BYTES@ FIELD+
-   TOP-LOG  ACTS-LOG  REQ-LOG ;
-
-\ PART-LOG with no recording active, so its resolves add no read to a compiling part.
-: INPUTS+ ( -- ) ['] PART-LOG COMPILE-READS:UNRECORDED ;
-
-\ The loader event's INPUTS kind: INPUT-SKIP for a require the registry held, INPUT-PROVIDE for a provide; -1 for any
-\ other, a load no LOAD started, which never holds.
-: EV-INPUT ( n -- n )
-   {: ev:n :}
-   ev SOURCE-EVENT:KIND@ SOURCE-EVENT:KIND-PROVIDED = if INPUT-PROVIDE exit then
-   ev SOURCE-EVENT:REQUIRE?  ev SOURCE-EVENT:STATE@ SOURCE-EVENT:STATE-KNOWN =  and if INPUT-SKIP exit then
-   -1 ;
-
-\ The loader's events from LOGGED-EV to the one before end in INPUTS, each one made while no load was open.
-: EVENTS-LOG ( n -- )
-   {: end:n :}
-   end LOGGED-EV @ ?do
-      i EV-INPUT INPUTS BYTES@ U64+
-      i SOURCE-EVENT:CURRENT@ INPUTS BYTES@ FIELD+  i EVENT-SPELLED@ INPUTS BYTES@ FIELD+  i SOURCE-EVENT:PATH@ INPUTS BYTES@ FIELD+
-   loop
-   end LOGGED-EV ! ;
+   2 INPUT-AT FIELD$ INPUTS BYTES@ FIELD+ ;
 
 
-\ ---- replaying the inputs log -------------------------------------------------------
-\ INPUTS-HOLD? runs the log through a machine of include.f's loader. State: NEXT-REC, what the next record is; the
-\ current root (LOG-ROOT); the path of the innermost open load's file (LOG-PART); the roots the open loads restore,
-\ innermost last, each with LOG-PART as the load began, the requesting file's for a nested load (LOG-ROOTS: LOAD-RAW's ROOT-ENTER saves CURRENT@ and its
-\ ROOT-LEAVE restores it, as WITH's pair does); the build's registry, which every resolve consults:
-\ the process's own made empty as a build's open makes it (REQUIRE-REG:SNAPSHOT), restored at the end (REQUIRE-REG:RESTORE).
-\ Inputs: the records in order. Transitions:
-\ - outside, an event: made from the current root, its spelling resolves (RESOLVE: SELECT, SEARCH-ROOTS, ABS-OWNER) to
-\   its path, which a skipped require finds registered (REQUIRE-BODY) and a provide registers (provided); outside.
-\ - outside, a part: its request no part made, made from the current root, loads it (LOADS?).
-\ - requested, a part: the request the last part ended with, for the part's path, loads it (LOADS?).
-\ - resumed, a part: its path is the popped one, as the next part after a nested load is always the requesting file's,
-\   an empty last part included; its entry root is the current root.
-\ - LOADS?: the spelling resolves from the current root to the part's path, a require's unregistered, then the path
-\   registered; the owner root (RESOLVED-ROOT$) made canonical (ROOT-ENTER) is the part's entry root; the current root
-\   and LOG-PART are pushed and the entry root made current.
-\ - then the part runs: its stamp and reads hold, each act resolves as it did, a require's registered and a provide's
-\   registered after (ACTS-WALK), its exit root stands and is made current (ROOT!) and its path LOG-PART; a request
-\   ends it: requested; none ends its load: the root popped is made current (ROOT-LEAVE) and the path popped LOG-PART,
-\   resumed, or outside once no load stays open.
-\ The log holds when every record holds and the machine ends outside.
+\ ---- reading the inputs log -------------------------------------------------------
+\ EACH-SOURCE and EACH-PART-SOURCE walk the log's records in order (EACH-RECORD) with the readers below.
 
 \ The log's number at the offset and the offset past it; -1 for the offset when the bytes end first.
 : LOG-CELL ( str n -- n n )
@@ -4362,238 +4264,6 @@ variable PRIOR-STORES-SIZE
    next 0<  u 0<  or  u p STR:LEN next - >  or if p STR:DATA 0 >str -1 exit then
    p STR:DATA next +  u >str  next u + ;
 
-\ LOG-FIELD for a path, -1 for the offset when it is not PATH-OK?, so no FS or resolver call ever takes it.
-: LOG-PATH ( str n -- str n )
-   LOG-FIELD {: a:str next:n :}
-   a PATH-OK? if a next else a STR:DATA 0 >str -1 then ;
-
-\ A request's kind and its two paths (TOP-LOG's and REQ-LOG's layout), then the offset past it; -1 for the offset when
-\ the bytes end first or a path is not PATH-OK?.
-: LOG-REQUEST ( str n -- n str str n )
-   {: p:str at:n :}
-   p at LOG-CELL {: kind:n at1:n :}
-   p at1 LOG-PATH {: a:str at2:n :}
-   p at2 LOG-PATH {: b:str at3:n :}
-   kind a b at3 ;
-
-\ An act's kind, spelled path, root and the canonical path it resolved to (ACTS-LOG), then the offset past it; -1 for
-\ the offset as LOG-REQUEST answers it.
-: LOG-ACT ( str n -- n str str str n )
-   {: p:str at:n :}
-   p at LOG-CELL {: kind:n at1:n :}
-   p at1 LOG-PATH {: s:str at2:n :}
-   p at2 LOG-PATH {: r:str at3:n :}
-   p at3 LOG-PATH {: c:str at4:n :}
-   kind s r c at4 ;
-
-\ An event's root, spelled path and the canonical path it found (EVENTS-LOG), then the offset past them; -1 for the
-\ offset as LOG-REQUEST answers it.
-: LOG-EVENT ( str n -- str str str n )
-   {: p:str at:n :}
-   p at LOG-PATH {: r:str at1:n :}
-   p at1 LOG-PATH {: s:str at2:n :}
-   p at2 LOG-PATH {: c:str at3:n :}
-   r s c at3 ;
-
-\ A part record's tail: its request no part made to top, each act to act, the request it ended with and its offset to
-\ req; the offset past it, -1 once one answers false, the bytes end first or cannot hold 32 bytes per act counted.
-: PART-TAIL ( str n [ n str str -- bool ] [ n str str str -- bool ] [ n str str n -- bool ] -- n )
-   {: p:str at:n top act req :}
-   p at LOG-REQUEST {: tk:n tr:str ts:str acts:n :}
-   acts 0< if -1 exit then
-   tk tr ts top execute 0= if -1 exit then
-   p acts LOG-CELL {: n:n at1:n :}
-   at1 0<  n 0<  or  n  p STR:LEN at1 - 32 /  >  or if -1 exit then
-   at1  n 0 ?do
-      p swap LOG-ACT {: k:n s:str r:str c:str next:n :}
-      next 0< if unloop -1 exit then
-      k s r c act execute 0= if unloop -1 exit then
-      next
-   loop {: rq:n :}
-   p rq LOG-REQUEST {: rk:n rs:str rl:str past:n :}
-   past 0< if -1 exit then
-   rk rs rl rq req execute if past else -1 then ;
-
-\ HOLD-PART, HOLD-EVENT and HOLD-RECORD take the log's bytes and an offset in a record and answer the offset past what
-\ they checked, or -1 when that does not hold now or runs past the bytes.
-
-\ Whether the file at the canonical path has the stamp its load took (STAMP-SAME?); false for
-\ bytes no file stamp covers (size -1).
-: STAMP-HOLDS? ( str n n n -- bool )
-   {: s:str sec:n ns:n size:n :}
-   size -1 = if false exit then
-   s sec ns size false STAMP-SAME? ;
-
-\ A part's record from past its kind, in PART-LOG's order after its source path: the offsets of its stamp, its entry
-\ root, its exit root, its reads and the request no part made that loaded it; the last is -1 when the bytes end first.
-: PART-FIELDS ( str n -- n n n n n )
-   {: p:str at:n :}
-   p at LOG-FIELD nip {: st:n :}
-   st 0< if -1 else st STAMP-BYTES + then {: en:n :}
-   p en LOG-FIELD nip {: ex:n :}
-   p ex LOG-FIELD nip {: rd:n :}
-   p rd LOG-FIELD nip {: tp:n :}
-   st en ex rd tp ;
-
-\ What the next record is: outside any load, the first part of the file the last part requested, or the next part of
-\ the file whose request's load just ended.
-ENUM expect outside requested resumed ;ENUM
-TYPED-VARIABLE NEXT-REC expect
-variable LOG-ROOT                    \ the current root's offset in the log, -1 for SOURCE-ROOT:CURRENT$
-variable LOG-ROOT-U                  \ its length
-variable LOG-PART                    \ the offset in the log of the path of the innermost open load's file
-variable LOG-PART-U                  \ its length
-variable LOG-REQ                     \ the offset in the log of the request the last part ended with
-\ The roots the open loads restore, each with LOG-PART as the load began (the requesting file's path for a nested
-\ load): each one's LOG-ROOT, LOG-ROOT-U, LOG-PART and LOG-PART-U.
-TYPED-VARIABLE LOG-ROOTS nullable<VEC:vector<u8>>
-
-: CUR-ROOT$ ( ^u8 -- str )
-   {: p:^ :}
-   LOG-ROOT @ 0< if SOURCE-ROOT:CURRENT$ exit then
-   p LOG-ROOT @ +  LOG-ROOT-U @ >str ;
-
-: ROOT-PUSH ( -- )
-   LOG-ROOT @ LOG-ROOTS BYTES@ U64+  LOG-ROOT-U @ LOG-ROOTS BYTES@ U64+
-   LOG-PART @ LOG-ROOTS BYTES@ U64+  LOG-PART-U @ LOG-ROOTS BYTES@ U64+ ;
-
-\ The innermost open load's restored root made current and LOG-PART as that load began; false when no load is open.
-: ROOT-POP ( -- bool )
-   LOG-ROOTS BYTES@ BYTES$ {: a:str :}
-   a STR:LEN 32 < if false exit then
-   a STR:DATA a STR:LEN + 32 - {: e:^ :}
-   e LE:U64@ LOG-ROOT !  e 8 + LE:U64@ LOG-ROOT-U !
-   e 16 + LE:U64@ LOG-PART !  e 24 + LE:U64@ LOG-PART-U !
-   LOG-ROOTS BYTES@ a STR:LEN 32 - VEC:RESIZE-N
-   true ;
-
-\ The resolved path into the build's registry once, as `provided` stores it.
-: REG+ ( str -- )
-   dup REQUIRE-KNOWN? if drop exit then
-   REQUIRE-REG:APPEND ;
-
-: LOAD-KIND? ( n -- bool )
-   {: kind:n :}
-   kind SOURCE-UNIT:LOAD-INCLUDE =  kind SOURCE-UNIT:LOAD-REQUIRE =  or ;
-
-\ Whether the request (kind, spelling) loads the part whose path and entry root sit at the offsets in the log, of the
-\ lengths, as the load would from the current root now; true registers the path, pushes the current root and LOG-PART
-\ and makes the entry root current.
-: LOADS? ( ^u8 n str n n n n -- bool )
-   {: p:^ kind:n s:str c:n cu:n e:n eu:n :}
-   kind LOAD-KIND? 0=  s STR:LEN 0=  or if false exit then
-   s  p CUR-ROOT$  RESOLVE-UNDER {: a:str known:bool :}
-   a  p c + cu >str  STR:= 0= if false exit then
-   SOURCE-ROOT:RESOLVED-ROOT$ SOURCE-ROOT:ROOT? {: o:str ok:bool :}
-   ok 0= if false exit then
-   o  p e + eu >str  STR:= 0= if false exit then
-   kind SOURCE-UNIT:LOAD-REQUIRE = if
-      p c + cu >str  REQUIRE-KNOWN? if false exit then
-   then
-   p c + cu >str REG+
-   ROOT-PUSH  e LOG-ROOT !  eu LOG-ROOT-U !
-   true ;
-
-\ Whether the request at LOG-REQ is for the part's path and loads it (LOADS?).
-: REQUESTED? ( str n n n n -- bool )
-   {: p:str c:n cu:n e:n eu:n :}
-   p LOG-REQ @ LOG-REQUEST {: kind:n s:str l:str at3:n :}
-   at3 0< if false exit then
-   l  p STR:DATA c + cu >str  STR:= 0= if false exit then
-   p STR:DATA kind s c cu e eu LOADS? ;
-
-\ Whether the request no part made that loaded the part, of the kind and paths, and the part's entry hold by NEXT-REC;
-\ the part's path and entry root sit at the offsets in the log, of the lengths.
-: HOLD-ENTRY ( n str str str n n n n -- bool )
-   {: kind:n r:str s:str p:str c:n cu:n e:n eu:n :}
-   NEXT-REC @ MATCH expect
-      outside OF  r p STR:DATA CUR-ROOT$ STR:=  dup if drop p STR:DATA kind s c cu e eu LOADS? then  ENDOF
-      requested OF  kind -1 =  dup if drop p c cu e eu REQUESTED? then  ENDOF
-      resumed OF
-         kind -1 =  p STR:DATA e + eu >str p STR:DATA CUR-ROOT$ STR:=  and
-         p STR:DATA c + cu >str  p STR:DATA LOG-PART @ + LOG-PART-U @ >str  STR:=  and
-      ENDOF
-   ;MATCH ;
-
-: HOLD-ACT ( n str str str -- bool )
-   {: kind:n s:str r:str c:str :}
-   s STR:LEN 0= if false exit then
-   kind SOURCE-EVENT:KIND-REQUIRED <  kind SOURCE-EVENT:KIND-TEXT-REQUIRED >  or if false exit then
-   s r ACT-RESOLVE {: a:str known:bool stands:bool :}
-   stands  a c STR:=  and 0= if false exit then
-   kind SOURCE-EVENT:KIND-PROVIDED = if c REG+ true exit then
-   c REQUIRE-KNOWN? ;
-
-\ Whether the part's exit root, at the offset in the log, stands; it is then made current and the part's path LOG-PART.
-: EXIT-STANDS? ( str n str n -- bool )
-   {: x:str ex:n c:str at:n :}
-   x ROOT-STANDS? 0= if false exit then
-   ex 8 + LOG-ROOT !  x STR:LEN LOG-ROOT-U !
-   at 8 + LOG-PART !  c STR:LEN LOG-PART-U !
-   true ;
-
-\ The request the part ended with, at the offset, once its exit root stands: NEXT-REC by it.
-: HOLD-REQUEST ( n str str n bool -- bool )
-   {: kind:n _s:str _l:str at:n stands:bool :}
-   stands 0= if false exit then
-   kind -1 = if
-      ROOT-POP 0= if false exit then
-      LOG-ROOTS BYTES@ BYTES$ STR:LEN 0= if construct expect outside else construct expect resumed then NEXT-REC !
-      true exit
-   then
-   kind LOAD-KIND? 0= if false exit then
-   at LOG-REQ !  construct expect requested NEXT-REC !
-   true ;
-
-: HOLD-PART ( str n -- n )
-   {: p:str at:n :}
-   p at PART-FIELDS {: st:n en:n ex:n rd:n tp:n :}
-   p at LOG-PATH {: c:str at0:n :}
-   p en LOG-PATH {: e:str at1:n :}
-   p ex LOG-PATH {: x:str at2:n :}
-   tp 0<  at0 0< or  at1 0< or  at2 0< or if -1 exit then
-   p STR:DATA st + {: sp:^ :}
-   c  sp LE:U64@  sp 8 + LE:U64@  sp 16 + LE:U64@  STAMP-HOLDS? 0= if -1 exit then
-   p tp
-   [: p  at 8 +  c STR:LEN  en 8 +  e STR:LEN  HOLD-ENTRY  dup if drop  p rd LOG-FIELD drop READS-HOLD?  then ;]
-   ['] HOLD-ACT
-   [: x ex c at EXIT-STANDS? HOLD-REQUEST ;]
-   PART-TAIL ;
-
-: HOLD-EVENT ( str n n -- n )
-   {: p:str at:n kind:n :}
-   p at LOG-EVENT {: r:str s:str c:str at3:n :}
-   at3 0<  s STR:LEN 0=  or if -1 exit then
-   r  p STR:DATA CUR-ROOT$  STR:= 0= if -1 exit then
-   s  p STR:DATA CUR-ROOT$  RESOLVE-UNDER {: a:str known:bool :}
-   a c STR:= 0= if -1 exit then
-   kind INPUT-PROVIDE = if c REG+ at3 exit then
-   c REQUIRE-KNOWN? if at3 else -1 then ;
-
-: OUTSIDE? ( -- bool )
-   NEXT-REC @ MATCH expect
-      outside OF true ENDOF
-      requested OF false ENDOF
-      resumed OF false ENDOF
-   ;MATCH ;
-
-: HOLD-RECORD ( str n -- n )
-   {: p:str at:n :}
-   p at LOG-CELL {: kind:n at1:n :}
-   at1 0< if -1 exit then
-   kind INPUT-PART = if p at1 HOLD-PART exit then
-   OUTSIDE? 0= if -1 exit then
-   kind INPUT-SKIP <>  kind INPUT-PROVIDE <>  and if -1 exit then
-   p at1 kind HOLD-EVENT ;
-
-: HOLD-OPEN ( -- )
-   LOG-ROOTS BYTES-NEW
-   -1 LOG-ROOT !  0 LOG-ROOT-U !  0 LOG-PART !  0 LOG-PART-U !  -1 LOG-REQ !
-   construct expect outside NEXT-REC !
-   REQUIRE-REG:SNAPSHOT ;
-
-: HOLD-CLOSE ( -- ) REQUIRE-REG:RESTORE  LOG-ROOTS BYTES-DELETE ;
-
 \ Each record from the log's start to q, which answers the offset past it, or -1 to end the walk; the offset the walk
 \ ended at.
 : EACH-RECORD ( str [ str n -- n ] -- n )
@@ -4602,34 +4272,22 @@ TYPED-VARIABLE LOG-ROOTS nullable<VEC:vector<u8>>
       p swap q execute
    repeat ;
 
-\ Whether every record from the log's start holds and the machine ends outside at its end.
-: HOLD-ALL ( str -- bool )
-   {: p:str :}
-   p ['] HOLD-RECORD EACH-RECORD
-   p STR:LEN =  OUTSIDE?  and ;
-
 \ A FILE-READ read's path with its stamp's cells to q; true for every read.
 : FILE-SOURCE ( n str str [ str ^u8 -- ] -- bool )
    {: kind:n a:str b:str q :}
    kind COMPILE-READS:FILE-READ = if a b STR:DATA q execute then
    true ;
 
-\ A part's record from past its kind: its source path with its stamp, then, when reads, each file its compile
-\ read (COMPILE-READS:FILE-READ) with that file's stamp, to q; the offset past the record, -1 when the bytes end first.
-: PART-SOURCES ( str n [ str ^u8 -- ] bool -- n )
-   {: p:str at:n q reads:bool :}
-   p at PART-FIELDS {: st:n en:n ex:n rd:n tp:n :}
-   tp 0< if -1 exit then
-   p at LOG-FIELD drop  p STR:DATA st +  q execute
-   reads if p rd LOG-FIELD drop  [: q FILE-SOURCE ;] EACH-READ drop then
-   p tp  [: drop 2drop true ;]  [: 2drop 2drop true ;]  [: 2drop 2drop true ;]  PART-TAIL ;
-
+\ A part's record: its source path with its stamp, then, when reads, each file its compile read
+\ (COMPILE-READS:FILE-READ) with that file's stamp, to q; the offset past the record, -1 when the bytes end first.
 : RECORD-SOURCES ( str n [ str ^u8 -- ] bool -- n )
    {: p:str at:n q reads:bool :}
-   p at LOG-CELL {: kind:n at1:n :}
-   at1 0< if -1 exit then
-   kind INPUT-PART = if p at1 q reads PART-SOURCES exit then
-   p at1 LOG-EVENT {: _r:str _s:str _c:str past:n :}
+   p at LOG-FIELD {: src:str st:n :}
+   st 0< if -1 exit then
+   p st STAMP-BYTES + LOG-FIELD {: rd:str past:n :}
+   past 0< if -1 exit then
+   src  p STR:DATA st +  q execute
+   reads if rd [: q FILE-SOURCE ;] EACH-READ drop then
    past ;
 
 \ ---- linking an object ---------------------------------------------------------
@@ -5250,7 +4908,7 @@ EXPORT CHECK:STORES-OPEN
 \ The build's registry starts empty, the loader logs each act, which a compiling file's object carries (ACTS+), and
 \ INTERPRETER logs each word run (RAN+) and each declaration's place (DECL$).
 : REQUIRE-FRESH ( -- )
-   REQUIRE-REG:SNAPSHOT  SOURCE-EVENT:RESET SOURCE-EVENT:ON  0 LOGGED-EV !  INTERPRETER:LOG-BUILD
+   REQUIRE-REG:SNAPSHOT  SOURCE-EVENT:RESET SOURCE-EVENT:ON  INTERPRETER:LOG-BUILD
    construct step required PROGRESS ! ;
 
 \ `[: execute ;]` here is E-EXEC-OPAQUE-XT; a quotation parameter is typed.
@@ -5312,11 +4970,9 @@ EXPORT CHECK:STORES-OPEN
 EXPORT CHECK:TYPE-END
 EXPORT CHECK:VREC-N
 
-\ As a file's load or its piece after a request starts; no request no part made started it until LOAD sets TOP-EV.
-\ After an unclean cut (NEST) ENTRY-ROOT is the requested file's root, but that part is UNLINKABLE, so its INPUT never
-\ holds it.
+\ As a file's load or its piece after a request starts. After an unclean cut (NEST) ENTRY-ROOT is the requested
+\ file's root, but that part is UNLINKABLE, so its INPUT never holds it.
 : MARKS ( -- )
-   -1 TOP-EV !
    ndict@ FILE-REC !  HELD-FACTS FILE-HELD !  0 RETIRED-N !  false HOLDS-HEADER !
    TFAM-N@ FILE-TFAM !  TYPE-END FILE-TYPES !  VREC-N @ FILE-VRECS !
    NSHADOW:TRIM  NSHADOW:RECORDS FILE-SHADOW !  NSHADOW:EMISSIONS FILE-EM !
@@ -5324,17 +4980,6 @@ EXPORT CHECK:VREC-N
    WIDN-CELL HOST@ FILE-WID !     \ hb's DATA, where namespace-record and namespace-private mint ids
    SOURCE-EVENT:COUNT FILE-EVENT !  INTERPRETER:RUN-COUNT FILE-RUN !  INTERPRETER:DECL-COUNT FILE-DECL !
    ENTRY-ROOT BYTES@ 0 VEC:RESIZE  SOURCE-ROOT:CURRENT$ ENTRY-ROOT BYTES@ VEC:APPEND ;
-
-\ The loader's log event of the request no part made that loads the path, as LOAD starts: the newest event, an
-\ include or a require the registry did not hold for the path; -2 when it is not one.
-: TOP-REQUEST ( str -- n )
-   {: path:str :}
-   SOURCE-EVENT:COUNT 1 - {: ev:n :}
-   ev 0< if -2 exit then
-   ev SOURCE-EVENT:KIND@ SOURCE-EVENT:KIND-INCLUDED =
-   ev SOURCE-EVENT:REQUIRE?  ev SOURCE-EVENT:STATE@ SOURCE-EVENT:STATE-FRESH =  and  or
-   ev SOURCE-EVENT:PATH@ path STR:=  and  if ev else -2 then ;
-
 
 \ The scope a build's top-level file starts in: no package or part open, the build's global
 \ wordlist current (MOVE-IN) and no `using` open. A compile's records, sections and lookups
@@ -5386,7 +5031,7 @@ EXPORT CHECK:VREC-N
       LINK-OBJECT  BUFFER-RECS+  LINKED-TIMES  true LINK-FACTS  READ-ALIASES  LINK-ACTS
       here PTR>N FILE-END !
       PIECE-TIME PIECE-STORES-TIME BUILT+
-      INPUTS+
+      PART-LOG
    then ;
 
 \ The root the linked object's compile left (INPUT's exit root) made current, as its ROOT! made it then, so the
@@ -5613,16 +5258,13 @@ EXPORT CHECK:DROP-FACTS
    repeat drop ;
 
 \ The file's parts in turn (TURN): one links (LINK-PART) and replays its request, or compiles to its request's clean cut
-\ (NEST) or the end. A load no load holds first logs the events made since the last such load ended (EVENTS-LOG).
+\ (NEST) or the end.
 : LOAD ( str str str [ n n -- ] -- )
    {: path:str root:str source:str q :}
-   LOADER$ STR:LEN 0= {: outer:bool :}
-   outer if path TOP-REQUEST else -1 then {: top:n :}
-   outer if  top 0 >= if top else SOURCE-EVENT:COUNT then EVENTS-LOG  then
    path KEY!
    path PATH!
    path root PATH+
-   MARKS  top TOP-EV !
+   MARKS
    INPUT!
    0 FILE-PART !  0 FILE-OFF !
    source FILE-SRC !
@@ -5670,7 +5312,7 @@ EXPORT CHECK:DROP-FACTS
                   -1 PIECE-END
                   EXIT-ROOT BYTES@ 0 VEC:RESIZE  SOURCE-ROOT:CURRENT$ EXIT-ROOT BYTES@ VEC:APPEND   \ the file's load scope is still open
                   0 COMPILED-TIME dup WRITE-OBJECT
-                  INPUTS+
+                  PART-LOG
                   PIECE-PLACE
                   true true
                ENDOF
@@ -5684,7 +5326,6 @@ EXPORT CHECK:DROP-FACTS
          cut OF E-COMP-STATE throw ENDOF
       ;MATCH
    until
-   outer if SOURCE-EVENT:COUNT LOGGED-EV ! then
    if 1 COMPILED-N +! else 1 LINKED-N +! then ;
 
 
@@ -5725,7 +5366,7 @@ EXPORT CHECK:DROP-FACTS
       0 COMPILED-TIME
       EXIT-ROOT BYTES@ 0 VEC:RESIZE  ev SOURCE-EVENT:CURRENT@ EXIT-ROOT BYTES@ VEC:APPEND   \ CURRENT$ is already the requested file's root
       dup WRITE-OBJECT
-      INPUTS+
+      PART-LOG
       PIECE-PLACE
       align   \ the next part starts at a cell boundary, as include.f LOAD-UNIT leaves here
    ;] REQUIRES:WITH-FILE
@@ -6108,8 +5749,8 @@ public
 \ Ends the build's shared start: up to here every mode's build has loaded the same files in the same order.
 : STARTED ( -- ) true STARTED? ! ;
 
-\ The kernel object at the path, written by a kernel build: the engine and
-\ program builds that follow lay their space as its kernel reads it and link it.
+\ The kernel object's bytes, which a kernel build wrote: the engine and program
+\ builds that follow lay their space as its kernel reads it and link it.
 : KERNEL ( str -- ) NATIVE:READ ;
 
 \ Appends the bytes to the primitive specs the next kernel build states: the
@@ -6127,27 +5768,8 @@ public
 : COMPILED ( -- n ) COMPILED-N @ ;
 : LINKED ( -- n ) LINKED-N @ ;
 
-\ The open build's INPUTS log, with the events made since its last load no load held ended (EVENTS-LOG) when no load
-\ is open; valid until the next part or event is logged or the build closes.
-: INPUTS$ ( -- str )
-   LOADER$ STR:LEN 0= if SOURCE-EVENT:COUNT EVENTS-LOG then
-   INPUTS BYTES@ BYTES$ ;
-
-: HOLD-CAUGHT ( str -- bool )
-   {: p:str :}
-   [: p HOLD-ALL ;] catch {: ok rc:n :}
-   rc 0= if ok exit then
-   rc E-PATH-RANGE <> if rc throw then
-   false ;
-
-\ Whether a build run now from the current root would load every record the INPUTS bytes log as it did, with no build
-\ open: the replay machine above, over the build's registry; false for empty bytes, bytes that run past their end or
-\ end inside a load, a path no FS call takes (PATH-OK?) and a spelling the resolver rejects (E-PATH-RANGE).
-: INPUTS-HOLD? ( str -- bool )
-   {: p:str :}
-   p STR:LEN 0= if false exit then
-   HOLD-OPEN
-   [: p HOLD-CAUGHT ;] [: HOLD-CLOSE ;] finally ;
+\ The open build's INPUTS log; valid until the next part is logged or the build closes.
+: INPUTS$ ( -- str ) INPUTS BYTES@ BYTES$ ;
 
 \ Each source file an INPUTS log records, in its order, to q with its stamp's cells: each part's source path, once per
 \ part, and each file its compile read (COMPILE-READS:FILE-READ). Bytes that do not parse to their end are E-COMP-STATE.

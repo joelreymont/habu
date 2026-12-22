@@ -161,9 +161,11 @@ create PROG-BUF PATH-CAP allot
    s" five.map" s"  PL-TOCK " ROW? TFALSE ;
 
 
+\ The child links the kernel this process built, from a file of its bytes.
 : UNSAFE-RUN ( CMD:command -- CMD:command )
+   s" kernel" PROG$ HB-BUILD-CORE:KERNEL$ FS:WRITE-ALL
    s" --load" CMD:ARG+  s" test/compiler/link-place-unsafe-bad.f" CMD:ARG+
-   s" --" CMD:ARG+  HB-BUILD-CORE:KERNEL$ CMD:ARG+  s" make" PROG$ CMD:ARG+
+   s" --" CMD:ARG+  s" kernel" PROG$ CMD:ARG+  s" make" PROG$ CMD:ARG+
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    s" rejection: the child arms before the link" T-LABEL
    CMD:OUT$ s\" LINK-PLACE-UNSAFE-ARMED\n" T$=

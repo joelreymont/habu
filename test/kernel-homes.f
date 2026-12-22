@@ -2,7 +2,7 @@
 \ (ENGINE-GPR:A64-HOME0) only in the start-up before K0, the signal handlers
 \ [CRASHH, HANDLERS-END), the throw's switch [SWITCH, SWITCHED), which loads
 \ them back from the catch frame, and the entries from C, task-entry and
-\ (CALLBACK-THUNK), which save C's. A kernel build writes the object, read here
+\ (CALLBACK-THUNK), which save C's. A kernel build makes the object, read here
 \ by src/habu/kernel-format.f's layout to its last byte, so a layout change this
 \ reader misses fails the test. The walk covers the whole text and steps over
 \ each data span in order; the disassembler's tables must tell what every other
@@ -14,7 +14,6 @@ require src/lib/test/assert.f
 require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/le.f
-require src/lib/fs.f
 require src/habu/layout.f
 require src/habu/stack-abi.f
 require src/arch/arm64/disasm.f
@@ -55,14 +54,14 @@ variable SPANS-AT  variable SPANS-N
 variable PRIMS-AT  variable PRIMS-N
 variable SYMS-AT   variable SYMS-N
 
-\ The object at the path, its sections' offsets, walked to its end: magic,
+\ The object's bytes, copied, its sections' offsets, walked to its end: magic,
 \ checksum, then the code, labels, references, data spans, fixups,
 \ primitives, scope sites, symbols, presets, the Mach-O, ELF and PE imports
 \ and the checker entries.
-: READ ( str -- ) {: path:str :}
-   path FS:FILE-SIZE SIZE !
+: READ ( str -- ) {: s:str :}
+   s STR:LEN SIZE !
    SIZE @ OBJ-RESERVE
-   path 0  0 OBJ SIZE @ FS:READ-AT
+   s STR:DATA  0 OBJ  SIZE @ BYTE-COPY
    40 AT !
    NEXT-N CODE-U !  AT @ CODE-AT !  CODE-U @ SKIP
    1 TABLE drop LABELS-AT !

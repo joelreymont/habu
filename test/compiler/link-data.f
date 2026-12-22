@@ -16,11 +16,10 @@
 \ Linux, held sums a table it only reads, prints the sum, then blocks on
 \ stdin; while it blocks, its smaps shows the table's pages in DATA as file
 \ pages, not Anonymous ones.
-\ Each rejection (link-data-bad.f) dies, so each runs in its own child.
-\ The data child also runs on copies of the kernel object, one with a code byte
-\ flipped, which fails its checksum, and one with a cell appended and its sum
-\ written again, whose layout hb does not read: its read stops the child before
-\ it arms.
+\ Each rejection (link-data-bad.f) dies, so each runs in its own child, which
+\ links the kernel this process built from a file of its bytes. The data child
+\ also runs on those bytes with a cell appended, whose layout hb does not read:
+\ its read stops the child before it arms.
 \ Fixture words are LD- and defined once per process: the host checker keeps a
 \ symbol for each name a build defines.
 
@@ -31,7 +30,6 @@ require src/lib/test/assert.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/le.f
-require src/core/sha256.f
 require src/lib/fd.f
 require src/lib/spawn.f
 require src/lib/process.f
@@ -232,24 +230,20 @@ HB-TARGET-LINUX? 0= [if]
 : CHILD-RC ( CMD:command str str -- CMD:command n )
    {: name:str obj:str :}
    s" --load" CMD:ARG+  s" test/compiler/link-data-bad.f" CMD:ARG+
-   s" --" CMD:ARG+  name CMD:ARG+  obj CMD:ARG+
+   s" --" CMD:ARG+  name CMD:ARG+  obj PROG$ CMD:ARG+
    s" bad" PROG$ CMD:ARG+
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N ;
 
-\ name's child on the object at obj arms, its link is rejected for the reason
-\ err, and it exits with status want; label names the case.
-: BAD-LINK ( CMD:command str str str str n -- CMD:command )
-   {: name:str obj:str label:str err:str want:n :}
-   name obj CHILD-RC {: rc:n :}
-   label s" the child arms before the link" CHILD-LABEL
-   CMD:OUT$ s\" LINK-DATA-BAD-ARMED\n" T$=
-   label s" the link's reason" CHILD-LABEL
-   CMD:ERR$ err STR:CONTAINS? TTRUE
-   label s" the link's status" CHILD-LABEL  rc want T= ;
-
+\ name's child arms, its link is rejected for the reason err, and it exits
+\ with status want.
 : BAD-CHILD ( CMD:command str str n -- CMD:command )
    {: name:str err:str want:n :}
-   name HB-BUILD-CORE:KERNEL$ name err want BAD-LINK ;
+   name s" kernel" CHILD-RC {: rc:n :}
+   name s" the child arms before the link" CHILD-LABEL
+   CMD:OUT$ s\" LINK-DATA-BAD-ARMED\n" T$=
+   name s" the link's reason" CHILD-LABEL
+   CMD:ERR$ err STR:CONTAINS? TTRUE
+   name s" the link's status" CHILD-LABEL  rc want T= ;
 
 : NAMES-LABEL ( str -- ) s" the link names what it rejects" CHILD-LABEL ;
 
@@ -262,43 +256,20 @@ HB-TARGET-LINUX? 0= [if]
    s" eval"  s" error[E-CANNOT-RUN-STRIPPED]: `LD-EV` calls `evaluate-closed`" 70 BAD-CHILD ;
 
 
-\ The kernel object with a code byte flipped, written to flipped.
-: FLIPPED ( -- )
-   HB-BUILD-CORE:KERNEL$ FILE-BYTES {: f:str :}
-   48 FIRST-LINK c@ $ff xor >U8 48 FIRST-LINK c!
-   s" flipped" PROG$ f FS:WRITE-ALL  FIRST-LINK-RELEASE ;
-
-create SHA-CTX SHA256-CTX-BYTES allot
-
-\ Writes the object's sum as hb does, so the copy passes its checksum.
-: RESEAL ( str -- ) {: s:str :}
-   SHA-CTX  s STR:DATA 40 +  s STR:LEN 40 - >str  s STR:DATA 8 +  SHA256-IN ;
-
-\ The kernel object with a zero cell appended and its sum written again, written
-\ to grown.
 : GROWN ( -- )
-   HB-BUILD-CORE:KERNEL$ FILE-BYTES STR:LEN {: u:n :}
+   HB-BUILD-CORE:KERNEL$ {: k:str :}
+   k STR:LEN {: u:n :}
    u 8 + FIRST-LINK-RESERVE
+   k STR:DATA 0 FIRST-LINK u BYTE-COPY
    0  u FIRST-LINK LE:U64!
-   0 FIRST-LINK u 8 + >str {: g:str :}
-   g RESEAL
-   s" grown" PROG$ g FS:WRITE-ALL  FIRST-LINK-RELEASE ;
-
-\ The data child on the object at name, rejected by its read for the reason err
-\ before it arms, exits 65.
-: BAD-OBJECT ( CMD:command str str -- CMD:command )
-   {: name:str err:str :}
-   s" data"  name PROG$ CHILD-RC {: rc:n :}
-   name s" nothing on stdout" CHILD-LABEL  CMD:OUT$ STR:LEN 0 T=
-   name s" the read's reason" CHILD-LABEL
-   CMD:ERR$ err STR:CONTAINS? TTRUE
-   name s" the read exits 65" CHILD-LABEL  rc 65 T= ;
-
-: BAD-FLIPPED ( CMD:command -- CMD:command )
-   s" flipped"  s"  is not the file hb wrote" BAD-OBJECT ;
+   s" grown" PROG$  0 FIRST-LINK u 8 + >str  FS:WRITE-ALL  FIRST-LINK-RELEASE ;
 
 : BAD-GROWN ( CMD:command -- CMD:command )
-   s" grown"  s" does not read the kernel object's layout" BAD-OBJECT ;
+   s" data"  s" grown" CHILD-RC {: rc:n :}
+   s" grown" s" nothing on stdout" CHILD-LABEL  CMD:OUT$ STR:LEN 0 T=
+   s" grown" s" the read's reason" CHILD-LABEL
+   CMD:ERR$ s" does not read the kernel object's layout" STR:CONTAINS? TTRUE
+   s" grown" s" the read exits 65" CHILD-LABEL  rc 65 T= ;
 
 
 HB-TARGET-LINUX? [if]
@@ -437,12 +408,11 @@ public
    s" habu-link-data" FS:MKTEMP-DIR {: d:str :}
    d STR:DATA ROOT-BUF d STR:LEN BYTE-COPY  d STR:LEN ROOT-U !
    false RTARGET:HOST-TARGET HB-BUILD-CORE:KERNEL-BUILD
+   s" kernel" PROG$ HB-BUILD-CORE:KERNEL$ FS:WRITE-ALL
    s" app" RTARGET:HOST-TARGET [: BODY ;] LINKER:WITH
    [: RUN-MAIN ;] CMD:WITH-COMMAND
    [: RUN-OVER ;] CMD:WITH-COMMAND
    [: BAD-DATA ;] CMD:WITH-COMMAND
-   FLIPPED
-   [: BAD-FLIPPED ;] CMD:WITH-COMMAND
    GROWN
    [: BAD-GROWN ;] CMD:WITH-COMMAND
    [: BAD-EVAL ;] CMD:WITH-COMMAND

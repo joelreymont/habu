@@ -197,13 +197,13 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    -1 +loop
    0 ;
 
-\ build.f with the kernel object and the mode, if any, as its arguments, in the
-\ out root; answers its exit code.
+\ build.f with the file of the kernel object's bytes (WITH-L) and the mode, if
+\ any, as its arguments, in the out root; answers its exit code.
 : BUILD-RUN ( CMD:command str str -- CMD:command n )
    {: out:str mode:str :}
    CMD:RESET
    s" --load" CMD:ARG+  s" test/fixtures/file-objects/build.f" CMD:ARG+
-   s" --" CMD:ARG+  HB-BUILD-CORE:KERNEL$ CMD:ARG+
+   s" --" CMD:ARG+  L$ s" kernel" IN$ CMD:ARG+
    mode STR:LEN 0<> if mode CMD:ARG+ then
    s" HABU_OUT" out CMD:ENV+
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
@@ -2880,6 +2880,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    l STR:DATA OUT-L l STR:LEN BYTE-COPY  l STR:LEN OUT-L-U !
    L$ s" out" OUT-F FS:JOIN-PATH OUT-F-U !
    L$ s" ref" OUT-R FS:JOIN-PATH OUT-R-U !
+   L$ s" kernel" IN$ HB-BUILD-CORE:KERNEL$ FS:WRITE-ALL
    ['] CHECKS ['] REMOVE-L finally ;
 
 : WITH-E ( -- )
@@ -2907,8 +2908,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 
 public
 
-\ Builds A to E link the stripped kernel object this process writes once and BUILD passes, so their out
-\ roots hold only the files' objects.
+\ Builds A to E link the stripped kernel object this process builds once and BUILD passes in a file, so
+\ their out roots hold only the files' objects.
 : RUN ( -- )
    T-RESET  UNKEPT
    false RTARGET:HOST-TARGET HB-BUILD-CORE:KERNEL-BUILD

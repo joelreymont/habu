@@ -1,7 +1,7 @@
 \ hb-build-core.f - builds this tree's native hb, hb with a program's files
 \ (--repl), or a stripped program, as a cross-build in the running hb and writes
 \ it with its map beside it. A native build first compiles the target's
-\ kernel writer and writes the kernel object the build then links
+\ kernel writer and makes the kernel object the build then links
 \ (KERNEL-BUILD) after a prims link that hands the linker the tree's primitive
 \ entries (PRIMS-BODY); a Wasm program builds none. Each loads hb's startup files in
 \ hb's own order (STARTUP); hb and --repl then load the runtime's files. Every
@@ -14,19 +14,15 @@
 \ (SOURCE-END!), and loads it like a source, so a warm build links the end
 \ file's object. A program's superseded end files stay while that hb's object
 \ tree does and go with it.
-\ Kernel objects and their inputs files sit in hb's object directory, one
-\ directory per target and tree (KERNEL-PATHS), each file's name starting with
-\ its kind. An object's name holds its checksum, so an object file is never
-\ rewritten with other bytes; each kind's inputs file names the last object of
-\ its kind written. A build whose inputs file still holds links that object with
-\ no kernel build (ADOPT?). Superseded objects stay until the out root is
-\ cleared. Builds sharing an out root write an end file whole, and only when it
-\ changes (WRITE-CHANGED), and each kernel file whole.
+\ Every native build runs its prims and kernel links, which link warm from their
+\ files' objects like any build; the kernel object and the kernel link's log stay
+\ in memory (KERNEL-TAKE), never in a file. Builds sharing an out root write an
+\ end file whole, and only when it changes (WRITE-CHANGED).
 \ An engine's end file lists the files its kernel and engine builds read below
 \ the tree and outside the end file's directory, each once, by its path under
-\ the tree, in the builds' log order, then the hot-word list when the tree has one,
-\ so a built and an adopted kernel give one list. A program's end file stamps
-\ PROGRAM-ID from its build's part source files, those outside the tree included.
+\ the tree, in the builds' log order, then the hot-word list when the tree has one.
+\ A program's end file stamps PROGRAM-ID from its build's part source files,
+\ those outside the tree included.
 \ Before it writes, a build reads the files its image's LIBRARY $ORIGIN/<file>
 \ declarations name from the image's library table (EACH-ORIGIN), which
 \ hb-build places beside the program.
@@ -73,17 +69,14 @@ TYPED-VARIABLE OUT-Q [ -- str ]
 create DIR PATH-CAP allot  variable DIR-U
 create END-PATH PATH-CAP allot  variable END-U
 create END-DIR PATH-CAP allot  variable END-DIR-U   \ a program's end file's directory (SOURCE-END!)
-create KNAME PATH-CAP allot  variable KNAME-U    \ a name KERNEL-PATHS joins
-create KERNEL-DIR PATH-CAP allot  variable KERNEL-DIR-U
-create KERNEL-PATH PATH-CAP allot  variable KERNEL-U
-create INPUTS-PATH PATH-CAP allot  variable INPUTS-U
 TYPED-VARIABLE KERNEL-ENGINE? bool
 TYPED-VARIABLE READ-BACK? bool
 \ the build's target, which every build stores before PATHS
 TYPED-VARIABLE TARGET RTARGET:resolved-target
 DYNAMIC-BUFFER TEXT u8                  \ the end file's text until it is written
 variable TEXT-U
-TYPED-VARIABLE RECORD-CELL nullable<VEC:vector<u8>>   \ an inputs file's bytes while KERNEL-WRITE or ADOPT? holds them
+TYPED-VARIABLE OBJECT-CELL nullable<VEC:vector<u8>>   \ the kernel object the last KERNEL-BUILD made
+TYPED-VARIABLE KLOG-CELL nullable<VEC:vector<u8>>     \ that kernel link's INPUTS log
 TYPED-VARIABLE ORIGIN-CELL nullable<VEC:vector<u8>>   \ the files the last image's $ORIGIN libraries name, each before a 0 byte
 
 \ The vector c holds, made when it holds none.
@@ -103,8 +96,8 @@ TYPED-VARIABLE ORIGIN-CELL nullable<VEC:vector<u8>>   \ the files the last image
    ;MATCH
    NULLABLE:NONE c ! ;
 
-: RECORD-VEC ( -- ^VEC:vector<u8> ) RECORD-CELL CELL-VEC ;
-: RECORD ( n -- ^u8 ) RECORD-VEC swap VEC:AT ;
+: OBJECT-VEC ( -- ^VEC:vector<u8> ) OBJECT-CELL CELL-VEC ;
+: KLOG-VEC ( -- ^VEC:vector<u8> ) KLOG-CELL CELL-VEC ;
 
 : END$ ( -- str ) END-PATH END-U @ >str ;
 : SRC$ ( -- str ) SRC-PATH @ ;
@@ -417,44 +410,6 @@ create GIT-ERR 1024 allot
       file GIT-PATH 128 FS:READ-ALL GIT-PATH swap >str REVISION!
    then ;
 
-\ An inputs file: the object's checksum (its bytes 8-40), its stamp after its
-\ write, the log's length, then the kernel build's log; numbers u64 low byte first.
-32 constant SUM-U
-
-public
-
-\ The length of an inputs file's head, the bytes before its log.
-SUM-U 32 + constant INPUTS-HEAD-LEN
-
-private
-
-\ A real kernel build's inputs file is far below INPUTS-CAP; one over it is
-\ damaged, and ADOPT? allocates no buffer of its size.
-16 1024 * 1024 * constant INPUTS-CAP
-
-create KERNEL-SUM SUM-U allot           \ the checksum of the kernel object this build linked
-
-\ The inputs file whole into RECORD-VEC through one descriptor; false when it
-\ is missing, shorter than its head or over INPUTS-CAP.
-: INPUTS-READ ( -- bool )
-   RECORD-VEC 0 VEC:RESIZE
-   INPUTS-PATH INPUTS-U @ >str FS:OPEN-SIZED {: file:fd n:n found:bool :}
-   found 0= if false exit then
-   n INPUTS-HEAD-LEN <  n INPUTS-CAP > or if file FD>N OS-FILE:CLOSE false exit then
-   file RECORD-VEC n FS:READ-SIZED
-   true ;
-
-: INPUTS-KEEPING ( bool -- bool ) drop INPUTS-READ ;
-
-\ INPUTS-READ, false also when the file cannot be opened or read, or a buffer
-\ of its size allocated; any other throw passes.
-: INPUTS-READ? ( -- bool )
-   false ['] INPUTS-KEEPING catch {: ok code:n :}
-   code 0= if ok exit then
-   code E-FS-OPEN =  code E-FS-STAT = or  code E-FS-IO = or
-   code E-MEM-MAP = or  if false exit then
-   code throw ;
-
 \ The canonical paths SRC+ kept, each its length as a u64 low byte first, then its bytes.
 DYNAMIC-BUFFER SRCS u8
 variable SRCS-U
@@ -604,26 +559,8 @@ create SOURCES-HEX 64 allot
       next  k 1+
    repeat 2drop ;
 
-\ The kernel build's log, from its inputs file once that names the kernel object
-\ this build linked, joins the list.
-: KERNEL-SRCS ( -- )
-   INPUTS-READ? 0= if
-      s" E-BUILD-PATH" REJECTION:OPEN
-      s" cannot read the kernel build's inputs file `" REJECTION:EMIT-STR
-      INPUTS-PATH INPUTS-U @ >str REJECTION:EMIT-STR
-      s" `, which lists the files the kernel build read" REJECTION:EMIT-STR
-      REJECTION:HELP
-      s" build again, so the kernel build writes it" REJECTION:EMIT-STR
-      EXIT-STATUS:IOERR REJECTION:STOP
-   then
-   0 RECORD SUM-U >str  KERNEL-SUM SUM-U >str  STR:= 0= if
-      s" E-BUILD-SOURCE" REJECTION:OPEN
-      s" the kernel inputs file names another object" REJECTION:EMIT-STR
-      REJECTION:HELP
-      s" build again" REJECTION:EMIT-STR
-      EXIT-STATUS:DATAERR REJECTION:STOP
-   then
-   INPUTS-HEAD-LEN RECORD  RECORD-VEC VEC:COUNT INPUTS-HEAD-LEN - >str LOG-SRCS ;
+\ The kernel link's log, which KERNEL-TAKE kept, joins the list.
+: KERNEL-SRCS ( -- ) KLOG-VEC VEC:BYTES LOG-SRCS ;
 
 : NO-SRCS ( -- )
    s" E-BUILD-SOURCE" REJECTION:OPEN
@@ -686,7 +623,7 @@ create HOT-STAMP 24 allot               \ the list's stamp before TAKE-HOT-WORDS
 \ build, the hot list TAKE-HOT-WORDS read; a Wasm program has no kernel build.
 : SRCS-TAKE ( str str -- )
    SRCS-OPEN
-   WASM? 0= if ['] KERNEL-SRCS [: RECORD-CELL CELL-DELETE ;] finally then
+   WASM? 0= if KERNEL-SRCS then
    LINKER:INPUTS$ LOG-SRCS
    HOT-U @ 0<>  PROG-DIR-U @ 0= and if HOT-PATH$ HOT-STAMP SRC+ then ;
 
@@ -976,92 +913,11 @@ TYPED-VARIABLE PRIMS-LOADED? bool       \ PRIMS-BODY's walk has loaded src/habu/
    [: LINKER:PRIM-SPECS ;]
    s" PRIM-SPEC" s" ENTRIES-WRITE" TREE-WORD >ENTRIES-WRITER execute ;
 
-: KNAME+ ( str -- )
-   {: s:str :}
-   KNAME-U @ s STR:LEN + PATH-CAP > if E-FS-CAPACITY throw then
-   s STR:DATA  KNAME KNAME-U @ +  s STR:LEN BYTE-COPY
-   s STR:LEN KNAME-U +! ;
-
-: KIND$ ( -- str )
-   KERNEL-ENGINE? @ if s" kernel-engine" else s" kernel-app" then ;
-
-\ The kernel directory is BUILD-OUT:OBJ$ of <profile>/kernel/<the tree root's canonical path>; its
-\ inputs file is kernel-engine.inputs, or kernel-app.inputs for a stripped program's kernel.
-: KERNEL-PATHS ( -- )
-   0 KNAME-U !  0 KERNEL-U !
-   TARGET @ RTARGET:PROFILE$ KNAME+  s" /kernel" KNAME+
-   SOURCE-ROOT:ENGINE$ PATH-ROOT-NAME {: root:str rest:str :}
-   root STR:LEN 0 > if  s" /" KNAME+  root KNAME+  then
-   rest KNAME+
-   KNAME KNAME-U @ >str BUILD-OUT:OBJ$ {: d:str :}
-   d STR:DATA KERNEL-DIR d STR:LEN BYTE-COPY  d STR:LEN KERNEL-DIR-U !
-   0 KNAME-U !  KIND$ KNAME+  s" .inputs" KNAME+
-   KERNEL-DIR d STR:LEN >str KNAME KNAME-U @ >str
-   INPUTS-PATH FS:JOIN-PATH INPUTS-U ! ;
-
-: HEX+ ( n -- )
-   {: b:n :}
-   s" 0123456789abcdef" STR:DATA {: d:^ :}
-   d b 4 rshift + 1 >str KNAME+
-   d b 15 and + 1 >str KNAME+ ;
-
-\ KERNEL-PATH becomes the object whose checksum is the SUM-U bytes:
-\ kernel-engine-<them as lower-case hex>.hko in the kernel directory, or
-\ kernel-app-<…>.hko.
-: OBJECT-PATH! ( ^u8 -- )
-   {: sum:^ :}
-   0 KNAME-U !  KIND$ KNAME+  s" -" KNAME+
-   SUM-U 0 ?do sum i + c@ HEX+ loop
-   s" .hko" KNAME+
-   KERNEL-DIR KERNEL-DIR-U @ >str KNAME KNAME-U @ >str
-   KERNEL-PATH FS:JOIN-PATH KERNEL-U ! ;
-
-\ Writes the object whole at the path its checksum names, then the inputs file
-\ whole, unless the object's stamp cannot be read. The stamp fails an object
-\ changed in place since. Nothing older is deleted.
-: KERNEL-WRITE ( str -- )
-   {: s:str :}
-   KERNEL-DIR KERNEL-DIR-U @ >str FS:MAKE-DIRS
-   s STR:DATA 8 +  KERNEL-SUM  SUM-U BYTE-COPY
-   s STR:DATA 8 + OBJECT-PATH!
-   KERNEL-PATH KERNEL-U @ >str s STAGED-WRITE
-   KERNEL-PATH KERNEL-U @ >str FS:TRY-FILE-META
-   0= if 2drop 2drop drop exit then
-   {: size:n ms:n mns:n cs:n cns:n :}
-   LINKER:INPUTS$ {: l:str :}
-   l STR:LEN {: lu:n :}
-   RECORD-VEC INPUTS-HEAD-LEN lu + VEC:RESIZE-N
-   s STR:DATA 8 +  0 RECORD  SUM-U BYTE-COPY
-   cs  SUM-U RECORD LE:U64!
-   cns  SUM-U 8 + RECORD LE:U64!
-   size  SUM-U 16 + RECORD LE:U64!
-   lu  SUM-U 24 + RECORD LE:U64!
-   l STR:DATA  INPUTS-HEAD-LEN RECORD  lu BYTE-COPY
-   INPUTS-PATH INPUTS-U @ >str  RECORD-VEC VEC:BYTES STAGED-WRITE
-   RECORD-CELL CELL-DELETE ;
-
-\ Whether the log runs exactly to the file's end, and the object the checksum
-\ names has the recorded stamp.
-: HEAD-HOLDS? ( -- bool )
-   RECORD-VEC VEC:COUNT INPUTS-HEAD-LEN -  SUM-U 24 + RECORD LE:U64@  <> if false exit then
-   0 RECORD OBJECT-PATH!
-   KERNEL-PATH KERNEL-U @ >str FS:TRY-FILE-META
-   0= if 2drop 2drop drop false exit then
-   {: size:n ms:n mns:n cs:n cns:n :}
-   SUM-U RECORD LE:U64@ cs =  SUM-U 8 + RECORD LE:U64@ cns = and
-   SUM-U 16 + RECORD LE:U64@ size = and ;
-
-: RECORD-HOLDS? ( -- bool )
-   INPUTS-READ? 0= if false exit then
-   HEAD-HOLDS? 0= if false exit then
-   INPUTS-HEAD-LEN RECORD  RECORD-VEC VEC:COUNT INPUTS-HEAD-LEN - >str  LINKER:INPUTS-HOLD?
-   dup if  0 RECORD KERNEL-SUM SUM-U BYTE-COPY  then ;
-
-\ Whether the inputs file reads whole, its object stands as it records, and the
-\ inputs it logs hold now; KERNEL-PATH then names that object and KERNEL-SUM
-\ holds its checksum. RECORD-VEC is deleted on every exit, a throw included.
-: ADOPT? ( -- bool )
-   ['] RECORD-HOLDS? [: RECORD-CELL CELL-DELETE ;] finally ;
+\ The kernel writer's sink: the object's bytes, valid only during the call, and
+\ the kernel link's INPUTS log, copied for KERNEL$ and KERNEL-SRCS.
+: KERNEL-TAKE ( str -- )
+   OBJECT-VEC VEC:APPEND
+   LINKER:INPUTS$ KLOG-VEC VEC:APPEND ;
 
 : KERNEL-BODY ( -- )
    BETWEEN
@@ -1075,7 +931,7 @@ TYPED-VARIABLE PRIMS-LOADED? bool       \ PRIMS-BODY's walk has loaded src/habu/
       ;MATCH
       s" src/arch/x86-64/kernel-object.f"
    else s" src/arch/arm64/kernel-object.f" then REQUIRE-FILE
-   KERNEL-ENGINE? @ ['] KERNEL-WRITE WRITER execute ;
+   KERNEL-ENGINE? @ ['] KERNEL-TAKE WRITER execute ;
 
 \ LINKER:WITH's build of the mode, which is idle once it returns.
 : LINK ( str RTARGET:resolved-target [ -- renders nominal roots ] -- )
@@ -1126,28 +982,22 @@ public
    s STR:DATA PROG-VERSION s STR:LEN BYTE-COPY
    s STR:LEN PROG-VERSION-U ! ;
 
-\ Writes this tree's kernel object unless the last one written still holds (ADOPT?), then reads it for the builds
-\ that follow; run from the tree's root with an empty registry, its files load from the tree whatever the caller's root.
+\ Makes this tree's kernel object in a prims link and a kernel link, then reads it for the builds that follow; run
+\ from the tree's root with an empty registry, its files load from the tree whatever the caller's root.
 : KERNEL-BUILD ( bool RTARGET:resolved-target -- )
    {: engine:bool target:RTARGET:resolved-target :}
    engine KERNEL-ENGINE? !  target TARGET !
-   PATHS  KERNEL-PATHS
+   PATHS
+   OBJECT-VEC 0 VEC:RESIZE  KLOG-VEC 0 VEC:RESIZE
    SOURCE-ROOT:ENGINE$ [:
-      ADOPT? 0= if
-         s" prims" target ['] PRIMS-BODY LINK
-         s" kernel" target ['] KERNEL-BODY LINK
-      then
+      s" prims" target ['] PRIMS-BODY LINK
+      s" kernel" target ['] KERNEL-BODY LINK
    ;] SOURCE-ROOT:WITH
-   KERNEL-PATH KERNEL-U @ >str LINKER:KERNEL ;
+   OBJECT-VEC VEC:BYTES LINKER:KERNEL ;
 
-\ The path of the kernel object the last KERNEL-BUILD wrote or adopted, which
-\ names its checksum, so a later read of it reads the bytes the build linked.
-: KERNEL$ ( -- str ) KERNEL-PATH KERNEL-U @ >str ;
-
-\ The tree's inputs file for the last KERNEL-BUILD's profile and kind; any
-\ kernel build of this tree may replace it with a log that holds as well, read
-\ from the tree's root.
-: KERNEL-INPUTS$ ( -- str ) INPUTS-PATH INPUTS-U @ >str ;
+\ The bytes of the kernel object the last KERNEL-BUILD made, valid until the
+\ next KERNEL-BUILD.
+: KERNEL$ ( -- str ) OBJECT-VEC VEC:BYTES ;
 
 \ Each file a LIBRARY $ORIGIN/<file> of the last build's image names, given to
 \ xt in the order declared; none for a build that wrote no image.

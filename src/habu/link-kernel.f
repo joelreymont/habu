@@ -112,8 +112,8 @@ DYNAMIC-BUFFER KERNEL-PRIMS n
 variable N-HOSTS
 
 
-\ CHECK passes only an object as hb wrote it, and BAD stops one whose layout
-\ this hb does not read, so the readers index it unchecked.
+\ CHECK takes the machine from the object's magic, and BAD stops an object
+\ whose layout this hb does not read, so the readers index it unchecked.
 
 TYPED-VARIABLE KOBJ-CELL nullable<VEC:vector<u8>> SCRATCH-ONLY
 TYPED-VARIABLE PARSED str SCRATCH-ONLY  \ the bytes NEXT parses: READ's object, or the specs STATE-PRIMS states
@@ -148,11 +148,9 @@ variable SPECS-AT                    \ the primitive specs' bytes in KOBJ
 variable SPECS-U
 DYNAMIC-BUFFER OWNED-AT n            \ each package-private primitive's package, then name: offset in PARSED, length
 variable OWNED-COUNT
-PATH-CAP BUFFER: PATH                \ READ's path, for its error lines
-variable PATH-U
 
 
-: SAY-OBJECT ( -- ) s" link: kernel object " SAY  PATH PATH-U @ >str SAY  SAY-CR ;
+: SAY-OBJECT ( -- ) s" link: the kernel object the tree's kernel link wrote" SAY  SAY-CR ;
 
 : BAD ( -- )
    SAY-OBJECT
@@ -235,12 +233,11 @@ variable PATH-U
    AT @ PARSED-U@ <> if BAD then ;
 
 : CHECK ( -- )
-   KOBJ-VEC VEC:COUNT SEALED-AT < if PATH PATH-U @ >str s" checksum" DAMAGED then
+   KOBJ-VEC VEC:COUNT SEALED-AT < if BAD then
    0 KOBJ 8 >str s" HBKERNX6" STR:= X64!
    X64? 0= if
-      0 KOBJ 8 >str s" HBKERNEL" STR:= 0= if PATH PATH-U @ >str s" checksum" DAMAGED then
-   then
-   KOBJ-VEC VEC:BYTES SEALED? 0= if PATH PATH-U @ >str s" checksum" DAMAGED then ;
+      0 KOBJ 8 >str s" HBKERNEL" STR:= 0= if BAD then
+   then ;
 
 : LABEL-AT ( n -- n ) 8 * LABELS-AT @ + KOBJ@ ;
 
@@ -405,29 +402,11 @@ public
    16 * PRESETS-AT @ + {: at:n :}
    at 8 + KOBJ@  at KOBJ@ ;
 
-private
-
-\ The file at the path into KOBJ-VEC, which is empty; false when it is missing.
-: KOBJ-FILL ( str -- bool )
-   {: path:str :}
-   path KOBJ-VEC FS:READ-FILE+ ;
-
-public
-
-\ The kernel object at the path, which the links that follow adopt; one whose
-\ DATA-START is above hb's dies: hb routes only its own header's stores.
+\ The kernel object's bytes, copied, which the links that follow adopt; one
+\ whose DATA-START is above hb's dies: hb routes only its own header's stores.
 : READ ( str -- )
-   {: path:str :}
    KOBJ-VEC 0 VEC:RESIZE
-   path STR:LEN PATH-CAP min PATH-U !
-   path STR:DATA PATH PATH-U @ BYTE-COPY
-   [: path KOBJ-FILL ;] catch {: found code:n :}
-   path code READ-FAILED
-   code 0<> if code throw then
-   found 0= if
-      s" link: no kernel object at " SAY path SAY SAY-CR
-      s" link: the kernel object is missing" EXIT-STATUS:NOINPUT die
-   then
+   KOBJ-VEC VEC:APPEND
    CHECK
    KOBJ-VEC VEC:BYTES PARSED !
    SECTIONS

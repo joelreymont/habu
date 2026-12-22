@@ -18,10 +18,10 @@
 \ require, a call before the file's own require of a file a sibling loaded,
 \ granted by an include's dropped require, a call only a text's require
 \ would grant, and a call in a file a text included, once the file's own text
-\ includes it. A build keeps the kernel of a builder a text ran. tools/check.f
-\ --verify-only gives each file the load's verdict, at the same place: a call in
-\ a body, a top-level token, a `;` that closes no definition, an EXPORT outside
-\ a package, a tick, an EXPORT operand, one after a body, an `is` target, a
+\ includes it. tools/check.f --verify-only gives each file the load's verdict,
+\ at the same place: a call in a body, a top-level token, a `;` that closes no
+\ definition, an EXPORT outside a package, a tick, an EXPORT operand, one after
+\ a body, an `is` target, a
 \ TRUSTED: body or its clause, a word hb carries that another file called first,
 \ a `(` comment the source ends inside, at top level or in a body, a `using` of
 \ a package no source makes, a `using` past the most that may be open at once
@@ -455,19 +455,14 @@ PATH-CAP BUFFER: JOINED   PATH-CAP BUFFER: FIX-PATH
    s" tr-main.f" COPY-IN  s" tr-part.f" COPY-IN  s" tr-a.f" COPY-IN
    s" tr-word.f" COPY-IN ;
 
-\ The build command the file d runs builds DIR$'s file a, its out root DIR$'s.
-: BUILD-BY ( CMD:command str str -- CMD:command n )
-   {: d:str a:str :}
+: WARM-BUILD ( CMD:command str -- CMD:command n )
+   {: a:str :}
    CMD:RESET
-   s" --load" CMD:ARG+  d CMD:ARG+  s" --" CMD:ARG+
+   s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+  s" --" CMD:ARG+
    a IN-DIR CMD:ARG+  s" -o" CMD:ARG+  s" prog" IN-DIR CMD:ARG+
    s" HABU_OUT" s" out" IN-DIR CMD:ENV+
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
-
-: WARM-BUILD ( CMD:command str -- CMD:command n )
-   {: a:str :}
-   s" tools/hb-build.f" a BUILD-BY ;
 
 : COLD-BUILDS ( CMD:command str -- CMD:command )
    WARM-BUILD {: rc:n :}
@@ -514,25 +509,10 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    {: p:str :}
    p s" /top-part.f+1.hfo" STR:ENDS-WITH? if p FOUND! then ;
 
-: INPUTS-SEEN ( str -- )
-   {: p:str :}
-   p s" /kernel-app.inputs" STR:ENDS-WITH? if p FOUND! then ;
-
 \ The change time of the file found.
 : FOUND-CHANGED ( -- n n )
    FOUND FOUND-U @ >str FS:FILE-META {: size:n ms:n mns:n cs:n cns:n :}
    cs cns ;
-
-\ A build that makes the kernel anew writes its inputs file.
-: KERNEL-CHANGED ( -- n n )
-   0 FOUND-U !  s" out/obj" IN-DIR ['] INPUTS-SEEN FS:WALK-FILES
-   FOUND-CHANGED ;
-
-: KERNEL-CASE ( CMD:command -- CMD:command )
-   s" a build keeps the kernel of a builder a text ran" T-LABEL
-   s" test/fixtures/require-check/text-build.f" s" inc-main.f" BUILD-BY 0 T=
-   KERNEL-CHANGED {: cs:n cns:n :}
-   s" inc-main.f" COLD-BUILDS  KERNEL-CHANGED cns T= cs T= ;
 
 : INC-CASE ( CMD:command -- CMD:command )
    s" an included file's dropped require rejects warm" T-LABEL
@@ -618,7 +598,7 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" /tr-part.f:3:20" ERR-HAS ;
 
 : WARM-CASES ( CMD:command -- CMD:command )
-   KERNEL-CASE  INC-CASE  DROP-CASE  MOVE-CASE  ORDER-CASE  TOP-CASE  TEXT-CASE
+   INC-CASE  DROP-CASE  MOVE-CASE  ORDER-CASE  TOP-CASE  TEXT-CASE
    TY-CASE  TL-CASE  TR-CASE ;
 
 \ The text of s past the first b.

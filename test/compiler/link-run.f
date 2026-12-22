@@ -19,7 +19,6 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/le.f
 require src/lib/process-command.f
-require src/core/include.f
 require src/core/sha256.f
 require src/habu/layout.f
 require src/habu/xref.f
@@ -195,128 +194,6 @@ HB-TARGET-LINUX? 0= [if]
 : BUILD-ID ( -- ) ;
 [then]
 
-\ ---- the kernel build's inputs log, replayed -------------------------------------
-\ LINKER:INPUTS-HOLD? over the log the kernel build wrote or adopted, from the root
-\ it ran from: stamps are change times, so only a log made on this host holds.
-\ The log past the inputs file's head, and a copy with one record edited.
-DYNAMIC-BUFFER LOG-LR u8
-variable LOG-LR-U
-DYNAMIC-BUFFER EDIT-LR u8
-variable EDIT-LR-U
-PATH-CAP 8 + BUFFER: PAD-LR          \ a padded spelling's length cell and bytes
-TYPED-VARIABLE HELD-LR bool
-variable RC-LR
-variable PADDED-LR                   \ the first part with a top request, -1 for none
-variable RESUMED-LR                  \ the first resumed part, -1 for none
-variable BEFORE-LR                   \ the part before it, the nested load's last
-variable PREV-LR                     \ the scan's last part, -1 for none
-variable DEPTH-LR                    \ the scan's open loads
-
-\ The log's number at the offset, and the offset past the length-prefixed field
-\ or fields there.
-: CELL-LR ( n -- n )
-   {: at:n :}
-   0 LOG-LR at + LE:U64@ ;
-: FIELD-LR ( n -- n ) dup CELL-LR + 8 + ;
-: FIELDS-LR ( n n -- n ) 0 ?do FIELD-LR loop ;
-
-\ A part record's top request kind (-1 none, -2 not seen) is past its kind,
-\ path, stamp and three INPUT fields; its request kind is past its acts.
-: TOP-LR ( n -- n ) 8 + FIELD-LR 24 +  3 FIELDS-LR ;
-
-: ACTS-LR ( n -- n )
-   {: at:n :}
-   at 8 +  at CELL-LR 0 ?do  8 + 3 FIELDS-LR  loop ;
-
-: REQ-LR ( n -- n ) TOP-LR 8 + 2 FIELDS-LR  ACTS-LR ;
-
-\ A part's kind is 0; an event holds three fields.
-: RECORD-LR ( n -- n )
-   dup CELL-LR 0<> if 8 + 3 FIELDS-LR exit then
-   REQ-LR 8 + 2 FIELDS-LR ;
-
-\ A part resumes when the part before it ended a load (request none), a load
-\ is still open and no top request loaded it.
-: PART-LR ( n -- )
-   {: at:n :}
-   at TOP-LR CELL-LR {: top:n :}
-   top 0 >=  PADDED-LR @ 0<  and if at PADDED-LR ! then
-   PREV-LR @ 0 >= if
-      PREV-LR @ REQ-LR CELL-LR -1 =  DEPTH-LR @ 0 >  and  top -1 =  and
-      RESUMED-LR @ 0<  and if  at RESUMED-LR !  PREV-LR @ BEFORE-LR !  then
-   then
-   top -1 <> if 1 DEPTH-LR +! then
-   at REQ-LR CELL-LR -1 <> if 1 else -1 then DEPTH-LR +!
-   at PREV-LR ! ;
-
-\ The offset the walk ends at.
-: SCAN-LR ( -- n )
-   -1 PADDED-LR !  -1 RESUMED-LR !  -1 BEFORE-LR !  -1 PREV-LR !  0 DEPTH-LR !
-   0 begin dup LOG-LR-U @ < while
-      dup CELL-LR 0= if dup PART-LR then
-      RECORD-LR
-   repeat ;
-
-\ LOG-LR with its bytes from the first offset to the second replaced, in EDIT-LR.
-: SPLICE-LR ( n n str -- )
-   {: at0:n at1:n new:str :}
-   0 LOG-LR {: log:^ :}
-   0 EDIT-LR {: edit:^ :}
-   log edit at0 BYTE-COPY
-   new STR:DATA  edit at0 +  new STR:LEN BYTE-COPY
-   log at1 +  edit at0 + new STR:LEN +  LOG-LR-U @ at1 -  BYTE-COPY
-   LOG-LR-U @ at1 - at0 + new STR:LEN + EDIT-LR-U ! ;
-
-\ The padded part's top spelling as x's that, joined to its root, are one byte
-\ past PATH-CAP: each alone PATH-OK? takes, the resolver rejects (E-PATH-RANGE).
-: PAD-SPELLING-LR ( -- )
-   PADDED-LR @ TOP-LR 8 + {: root:n :}
-   root FIELD-LR {: at:n :}
-   PATH-CAP root CELL-LR - {: u:n :}
-   u PAD-LR LE:U64!
-   u 0 ?do  [char] x PAD-LR 8 + i + c!  loop
-   at  at FIELD-LR  PAD-LR u 8 + >str  SPLICE-LR ;
-
-\ The resumed part given the path and stamp of the part before it.
-: SWAP-RESUMED-LR ( -- )
-   BEFORE-LR @ 8 + {: b:n :}
-   RESUMED-LR @ 8 + {: c:n :}
-   c  c FIELD-LR 24 +  0 LOG-LR b +  b FIELD-LR 24 + b - >str  SPLICE-LR ;
-
-: HOLD-LR ( str -- )
-   {: s:str :}
-   false HELD-LR !
-   [: s LINKER:INPUTS-HOLD? HELD-LR ! ;] catch RC-LR ! ;
-
-: EDITED-LR ( -- )
-   0 EDIT-LR EDIT-LR-U @ >str HOLD-LR  RC-LR @ 0 T=  HELD-LR @ TFALSE ;
-
-: READ-LR ( -- )
-   HB-BUILD-CORE:KERNEL-INPUTS$ {: p:str :}
-   p FS:FILE-SIZE HB-BUILD-CORE:INPUTS-HEAD-LEN - {: u:n :}
-   u LOG-LR-U !
-   u LOG-LR-RESERVE  u PATH-CAP + 8 + EDIT-LR-RESERVE
-   p HB-BUILD-CORE:INPUTS-HEAD-LEN  0 LOG-LR u  FS:READ-AT ;
-
-\ The inputs log records the tree's root, so it replays from there.
-: CHECK-LR ( -- )
-   SOURCE-ROOT:CWD$ [:
-      s" the fresh inputs log holds" T-LABEL
-      0 LOG-LR LOG-LR-U @ >str HOLD-LR  RC-LR @ 0 T=  HELD-LR @ TTRUE
-      s" a top spelling one byte past PATH-CAP joined to its root does not hold, with no throw" T-LABEL
-      PAD-SPELLING-LR EDITED-LR
-      s" a resumed part with the path and stamp of the part before it does not hold" T-LABEL
-      SWAP-RESUMED-LR EDITED-LR
-   ;] SOURCE-ROOT:WITH ;
-
-: REPLAY ( -- )
-   READ-LR
-   SCAN-LR {: end:n :}
-   s" the inputs log walks to its end and has a top request and a resumed part" T-LABEL
-   end LOG-LR-U @ T=  PADDED-LR @ 0 >= TTRUE  RESUMED-LR @ 0 >= TTRUE
-   end LOG-LR-U @ =  PADDED-LR @ 0 >=  and  RESUMED-LR @ 0 >=  and if CHECK-LR then
-   LOG-LR-RELEASE  EDIT-LR-RELEASE ;
-
 
 public
 
@@ -327,7 +204,6 @@ public
    s" habu-link-run" FS:MKTEMP-DIR {: d:str :}
    d STR:DATA ROOT-BUF d STR:LEN BYTE-COPY  d STR:LEN ROOT-U !
    false RTARGET:HOST-TARGET HB-BUILD-CORE:KERNEL-BUILD
-   REPLAY
    s" app" RTARGET:HOST-TARGET [: BODY ;] LINKER:WITH
    [: RUN-HI ;] CMD:WITH-COMMAND
    [: RUN-THROW ;] CMD:WITH-COMMAND
