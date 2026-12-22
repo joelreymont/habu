@@ -4066,60 +4066,71 @@ private
    term slot 4 keeps? KEPT-AT? IF 4 EXIT THEN
    CELL ;
 
-\ A store registers here the arena where it holds only its prefix, the records
-\ every program starts with; CHECK:STORES-OPEN and CHECK:STORES-CLOSE walk the
-\ stores.
-64 constant STORE-CAP
-4 constant STORE-WIDTH
-create STORE-TABLE STORE-CAP STORE-WIDTH * cells allot
-variable STORE-N   0 STORE-N !
-\ Each store's saved pointer: SAVE-STORE writes it, and FRESH-STORE or
-\ RESTORE-STORE reads it after that.
-STORE-CAP ADDRESS-SLOTS SAVED-PTRS
-\ The link columns hold addresses, not DATA offsets: a warm build replays a
-\ later file's store here, relocating a pointer cell and copying an integer as
-\ is.
-STORE-CAP PERSISTED-ADDRESS-SLOTS PTR-LINKS
-STORE-CAP PERSISTED-ADDRESS-SLOTS CAP-LINKS
-STORE-CAP PERSISTED-OPTION-SLOTS COUNT-LINKS
+\ Each STORE+, TABLE+ and CELL-ENTRY+ lays an entry where it runs, chained after the
+\ last; CHECK:STORES-OPEN and CHECK:STORES-CLOSE walk the chains in registration order.
+EXPORT BOOT:ptr-cell-mark
+EXPORT BOOT:cell-mark-room
+PERSISTED-OPTION-CELL STORE-HEAD
+PERSISTED-OPTION-CELL STORE-TAIL
+PERSISTED-OPTION-CELL CELL-HEAD
+PERSISTED-OPTION-CELL CELL-TAIL
+\ An entry's first cell links the next; its address cells follow it.
+CAST: ENTRY-AFTER ( ^n -- ^nullable<n> )
+CAST: ENTRY-PTRS ( ^n -- ^^u8 )
+CAST: ENTRY-OPTION ( ^n -- ^nullable<u8> )
+
+\ Lays n zero cells, each declared to hold an address, so a warm build's replay
+\ relocates it.
+: MARKED-CELLS ( n -- ) 0 ?do here 0 , ptr-cell-mark loop ;
+
+\ Links entry e after the last of the chain whose head and tail cells are given.
+: CHAIN+ ( ^n ^nullable<n> ^nullable<n> -- ) {: e:^n head:^ tail:^ :}
+   tail @ MATCH nullable
+      none OF e NULLABLE:SOME head ! ENDOF
+      some OF ENTRY-AFTER e NULLABLE:SOME swap ! ENDOF
+   ;MATCH
+   e NULLABLE:SOME tail ! ;
+
+\ Runs q on each entry from the given one on.
+: CHAIN-WALK ( nullable<n> [ ^n -- ] -- ) {: q :}
+   BEGIN
+      MATCH nullable none OF EXIT ENDOF some OF ENDOF ;MATCH
+      dup ENTRY-AFTER @ swap q execute
+   AGAIN ;
 
 
-: STORE-CELL ( n n -- ^n )
-   {: st:n at:n :}
-   STORE-TABLE st STORE-WIDTH * at + cells + ;
-
-
-: STORE.PTR ( n -- ^^u8 ) cells PTR-LINKS + 0 ptr-field ;
-: STORE.CAP ( n -- ^^u8 ) cells CAP-LINKS + 0 ptr-field ;
-: STORE.BYTES ( n -- ^n ) 0 STORE-CELL ;
-: STORE.COUNT ( n -- ^nullable<u8> ) COUNT-LINKS ;
-: STORE.PREFIX ( n -- ^n ) 1 STORE-CELL ;
-: STORE.SAVED-CAP ( n -- ^n ) 2 STORE-CELL ;
-: STORE.SAVED-COUNT ( n -- ^n ) 3 STORE-CELL ;
-: STORE.SAVED-PTR ( n -- ^^u8 ) cells SAVED-PTRS + 0 ptr-field ;
+: STORE.PTR ( ^n -- ^^u8 ) ENTRY-PTRS 1 ptr-field ;
+: STORE.CAP ( ^n -- ^^u8 ) ENTRY-PTRS 2 ptr-field ;
+: STORE.COUNT ( ^n -- ^nullable<u8> ) 3 cells + ENTRY-OPTION ;
+\ SAVE-STORE writes it, and FRESH-STORE or RESTORE-STORE reads it after that.
+: STORE.SAVED-PTR ( ^n -- ^^u8 ) ENTRY-PTRS 4 ptr-field ;
+: STORE.BYTES ( ^n -- ^n ) 5 cells + ;
+: STORE.PREFIX ( ^n -- ^n ) 6 cells + ;
+: STORE.SAVED-CAP ( ^n -- ^n ) 7 cells + ;
+: STORE.SAVED-COUNT ( ^n -- ^n ) 8 cells + ;
 
 
 \ Records a store's pointer and capacity cells, with its bytes per unit of
 \ capacity, and no count; answers its entry.
-: ENTRY+ ( ^^a ^n n -- n )
+: ENTRY+ ( ^^a ^n n -- ^n )
    {: pv:^ capv:^ bytes:n :}
-   STORE-N @ STORE-CAP >= IF s" checker: store table full" EXIT-STATUS:INTERNAL die THEN
-   STORE-N @ {: st:n :}
+   datum  here 5 cell-mark-room
+   here CELL-VIEW {: st:^n :}
+   4 MARKED-CELLS
+   here 0 , scratch-cell-mark
+   0 , 0 , 0 , 0 ,
    pv BYTE-VIEW st STORE.PTR !
    capv BYTE-VIEW st STORE.CAP !
    bytes st STORE.BYTES !
    NULLABLE:NONE st STORE.COUNT !
-   0 st STORE.PREFIX !
-   0 st STORE.SAVED-CAP !
-   0 st STORE.SAVED-COUNT !
-   st 1 + STORE-N !
+   st STORE-HEAD STORE-TAIL CHAIN+
    st ;
 
 
 \ Records a store with a count cell; the count now is the store's prefix.
 : STORE+ ( ^^a ^n n ^n -- )
    {: countv:^ :}
-   ENTRY+ {: st:n :}
+   ENTRY+ {: st:^n :}
    countv BYTE-VIEW NULLABLE:SOME st STORE.COUNT !
    countv @ st STORE.PREFIX ! ;
 
@@ -4127,32 +4138,22 @@ STORE-CAP PERSISTED-OPTION-SLOTS COUNT-LINKS
 \ A table has no count and no prefix: its count field holds none.
 : TABLE+ ( ^^a ^n n -- ) ENTRY+ drop ;
 
-64 constant CELL-ENTRY-CAP
-2 constant CELL-ENTRY-WIDTH
-create CELL-TABLE CELL-ENTRY-CAP CELL-ENTRY-WIDTH * cells allot
-variable CELL-ENTRY-N   0 CELL-ENTRY-N !
-CELL-ENTRY-CAP PERSISTED-ADDRESS-SLOTS CELL-LINKS
 
-
-: CELL-ENTRY ( n n -- ^n )
-   {: c:n at:n :}
-   CELL-TABLE c CELL-ENTRY-WIDTH * at + cells + ;
-
-
-: CELL-ENTRY.CELL ( n -- ^^u8 ) cells CELL-LINKS + 0 ptr-field ;
-: CELL-ENTRY.VALUE ( n -- ^n ) 0 CELL-ENTRY ;
-: CELL-ENTRY.SAVED ( n -- ^n ) 1 CELL-ENTRY ;
+: CELL-ENTRY.CELL ( ^n -- ^^u8 ) ENTRY-PTRS 1 ptr-field ;
+: CELL-ENTRY.VALUE ( ^n -- ^n ) 2 cells + ;
+: CELL-ENTRY.SAVED ( ^n -- ^n ) 3 cells + ;
 
 
 \ Records a cell that holds V during every build.
 : CELL-ENTRY+ ( ^n n -- )
    {: cv:^ v:n :}
-   CELL-ENTRY-N @ CELL-ENTRY-CAP >= IF s" checker: cell table full" EXIT-STATUS:INTERNAL die THEN
-   CELL-ENTRY-N @ {: c:n :}
+   datum  here 2 cell-mark-room
+   here CELL-VIEW {: c:^n :}
+   2 MARKED-CELLS
+   0 , 0 ,
    cv BYTE-VIEW c CELL-ENTRY.CELL !
    v c CELL-ENTRY.VALUE !
-   0 c CELL-ENTRY.SAVED !
-   c 1 + CELL-ENTRY-N ! ;
+   c CELL-HEAD CELL-TAIL CHAIN+ ;
 
 \ The name column holds offsets into CT-STR, not pointers; every reader adds
 \ the pool base at use (CT-NAME$). An offset survives a pool relocation and a
@@ -17000,16 +17001,16 @@ HIDX-MEM-CLEAR
    HIDX-MEM-CLEAR   0 HIDX-VALID ! ;
 
 EXPORT POINTER-STORAGE:DATA-CELL
-: PTR-CELL ( n -- ^^u8 ) STORE.PTR @ DATA-OFF DATA-CELL ;
+: PTR-CELL ( ^n -- ^^u8 ) STORE.PTR @ DATA-OFF DATA-CELL ;
 
 
-: STORE-BYTES ( n n -- n )
-   {: st:n units:n :}
+: STORE-BYTES ( ^n n -- n )
+   {: st:^n units:n :}
    units st STORE.BYTES @ * ;
 
 
-: SAVE-STORE ( n -- )
-   {: st:n :}
+: SAVE-STORE ( ^n -- )
+   {: st:^n :}
    st PTR-CELL @ st STORE.SAVED-PTR !
    st STORE.CAP @ CELL-VIEW @ st STORE.SAVED-CAP !
    st STORE.COUNT @ MATCH nullable
@@ -17019,8 +17020,8 @@ EXPORT POINTER-STORAGE:DATA-CELL
 
 
 \ A store of no capacity keeps its saved base, which nothing reads at capacity 0.
-: FRESH-BASE ( n -- )
-   {: st:n :}
+: FRESH-BASE ( ^n -- )
+   {: st:^n :}
    st st STORE.SAVED-CAP @ STORE-BYTES {: bytes:n :}
    bytes 0= IF EXIT THEN
    bytes ARENA-ALLOC-BYTES {: dst:^ :}
@@ -17029,8 +17030,8 @@ EXPORT POINTER-STORAGE:DATA-CELL
    dst st PTR-CELL ! ;
 
 
-: FRESH-STORE ( n -- )
-   {: st:n :}
+: FRESH-STORE ( ^n -- )
+   {: st:^n :}
    st FRESH-BASE
    st STORE.COUNT @ MATCH nullable
       none OF ENDOF
@@ -17039,13 +17040,13 @@ EXPORT POINTER-STORAGE:DATA-CELL
 
 
 \ A store that grew in the build has its own pointer and capacity by now.
-: DROP-STORE ( n -- )
-   {: st:n :}
+: DROP-STORE ( ^n -- )
+   {: st:^n :}
    st PTR-CELL @  st st STORE.CAP @ CELL-VIEW @ STORE-BYTES  ARENA-UNMAP ;
 
 
-: RESTORE-STORE ( n -- )
-   {: st:n :}
+: RESTORE-STORE ( ^n -- )
+   {: st:^n :}
    st STORE.SAVED-PTR @ st PTR-CELL !
    st STORE.SAVED-CAP @ st STORE.CAP @ CELL-VIEW !
    st STORE.COUNT @ MATCH nullable
@@ -17056,18 +17057,18 @@ EXPORT POINTER-STORAGE:DATA-CELL
    0 st STORE.SAVED-COUNT ! ;
 
 
-: SAVE-CELL ( n -- )
-   {: c:n :}
+: SAVE-CELL ( ^n -- )
+   {: c:^n :}
    c CELL-ENTRY.CELL @ CELL-VIEW @ c CELL-ENTRY.SAVED ! ;
 
 
-: FRESH-CELL ( n -- )
-   {: c:n :}
+: FRESH-CELL ( ^n -- )
+   {: c:^n :}
    c CELL-ENTRY.VALUE @ c CELL-ENTRY.CELL @ CELL-VIEW ! ;
 
 
-: RESTORE-CELL ( n -- )
-   {: c:n :}
+: RESTORE-CELL ( ^n -- )
+   {: c:^n :}
    c CELL-ENTRY.SAVED @ c CELL-ENTRY.CELL @ CELL-VIEW !
    0 c CELL-ENTRY.SAVED ! ;
 
@@ -17198,17 +17199,17 @@ variable RT-DROPS   \ entries the walking cut left with neither symbol nor link
 : STORES-OPEN ( n -- )
    HB-CEILING !
    ndict@ BUILD-FIRST !
-   STORE-N @ 0 ?do i SAVE-STORE loop
-   CELL-ENTRY-N @ 0 ?do i SAVE-CELL loop
-   STORE-N @ 0 ?do i FRESH-STORE loop
-   CELL-ENTRY-N @ 0 ?do i FRESH-CELL loop
+   STORE-HEAD @ ['] SAVE-STORE CHAIN-WALK
+   CELL-HEAD @ ['] SAVE-CELL CHAIN-WALK
+   STORE-HEAD @ ['] FRESH-STORE CHAIN-WALK
+   CELL-HEAD @ ['] FRESH-CELL CHAIN-WALK
    DROP-INDEX  TFM-EPOCH+ ;
 
 
 : STORES-CLOSE ( -- )
-   STORE-N @ 0 ?do i DROP-STORE loop
-   STORE-N @ 0 ?do i RESTORE-STORE loop
-   CELL-ENTRY-N @ 0 ?do i RESTORE-CELL loop
+   STORE-HEAD @ ['] DROP-STORE CHAIN-WALK
+   STORE-HEAD @ ['] RESTORE-STORE CHAIN-WALK
+   CELL-HEAD @ ['] RESTORE-CELL CHAIN-WALK
    DROP-INDEX  TFM-EPOCH+ ;
 
 : SYM-ENSURE ( -- )
