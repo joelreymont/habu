@@ -1611,14 +1611,18 @@ TYPED-VARIABLE GATE-W fd                 \ the test's end of the gate's FIFO
 
 : SESSION-CAPABILITIES ( -- )  SHARED? @ 0= if HEAR CAPABILITIES then ;
 
-\ Reads stderr until it holds as many bytes as the conversation must write
-\ there, or ends: a check that publishes nothing is over once it has said why.
+\ Reads stderr until it holds as many line ends as the conversation must write
+\ there, or ends: a line longer or shorter than wanted fails only its own case.
 : LOGGED ( -- )
+   WANT$ 10 STR:COUNT-CHAR ERR$ 10 STR:COUNT-CHAR -
    begin
-      ERR-LEN @ WANT$ STR:LEN < ERR-LEN @ ERR-SPAN SPAN:LEN < and if
+      dup 0 > ERR-LEN @ ERR-SPAN SPAN:LEN < and if
          ERR-LEN @ ERR-R @ ERR-SPAN BYTE
       else false then
-   while 1 ERR-LEN +! repeat ;
+   while
+      1 ERR-LEN +!
+      ERR$ STR:DATA ERR-LEN @ 1- + c@ 10 = if 1- then
+   repeat drop ;
 
 : DRAINED ( -- )
    OUT-R @ OUT-SPAN OUT-LEN DRAIN
