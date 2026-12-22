@@ -10273,11 +10273,11 @@ variable PASS-REBINDS
    copy ;
 : CALL-CELLS ( n -- n ) dup CALL-CELLS* ;
 
-\ Row var v takes x; of two unbound ones outside an open frame, whose checks read which var bound,
-\ the younger links to the older, which takes x's kind: each call's base stays its chain's root.
+\ Row var v takes x; of two unbound ones outside an open frame, whose checks read which var bound, the younger
+\ links to the older, its chain's root; only quotation comparison passes x's kind on, so a declared row stays one.
 : RV-TAKE ( n n -- ) {: x:n v:n :}
    x ISROW  HOLD-N @ 0= and  IF x PAY v PAY > IF
-      v x PAY RV!  v PAY  x PAY TVK@  TVK-LOWER-TO EXIT
+      v x PAY RV!  CUR-QUOT @ IF v PAY  x PAY TVK@  TVK-LOWER-TO THEN EXIT
    THEN THEN
    x v PAY RV! ;
 

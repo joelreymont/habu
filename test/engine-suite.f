@@ -1146,6 +1146,31 @@ s" COK-QW-SAME ( n -- ) [: ;] swap 0 ?do 7 over execute drop loop drop" CHECK-CA
 REJECTION:CAPTURE
 s" a loop swapping two carried quotations it runs certifies" T-LABEL
 s" COK-QW-SWAP ( n -- ) [: ;] [: ;] rot 0 ?do over execute swap loop 2drop" CHECK-CANDIDATE! 0 T<>
+\ An input quotation on the declared row R, run in a loop after a run with an
+\ implicit tail, narrows nothing: R keeps its kind whichever step last met it.
+REJECTION:CAPTURE
+s" a loop running only the input quotation certifies" T-LABEL
+s" COK-QW-ONLY ( R [ R n -- R ] -- R ) {: run :} 9 begin dup 0<> while >r r@ run execute r> 1- repeat drop" CHECK-CANDIDATE! 0 T<>
+REJECTION:CAPTURE
+s" a loop running a literal after the input quotation certifies" T-LABEL
+s" COK-QW-AFTER ( R [ R n -- R ] -- R ) {: run :} 9 begin dup 0<> while >r r@ run execute [: ;] execute r> 1- repeat drop" CHECK-CANDIDATE! 0 T<>
+REJECTION:CAPTURE
+s" a loop running a literal, then the input quotation on a number, certifies" T-LABEL
+s" COK-QW-LIT-NUM ( R [ R n -- R ] -- R ) {: run :} 9 begin dup 0<> while >r [: ;] execute 5 run execute r> 1- repeat drop" CHECK-CANDIDATE! 0 T<>
+REJECTION:CAPTURE
+s" a loop running a literal before the input quotation certifies" T-LABEL
+s" COK-QW-LIT-RUN ( R [ R n -- R ] -- R ) {: run :} 9 begin dup 0<> while >r [: ;] execute r@ run execute r> 1- repeat drop" CHECK-CANDIDATE! 0 T<>
+REJECTION:CAPTURE
+s" a loop running an implicit-row input before the input quotation certifies" T-LABEL
+s" COK-QW-IMPLICIT ( R [ R n -- R ] [ -- ] -- R ) {: run q2 :} 9 begin dup 0<> while >r q2 execute r@ run execute r> 1- repeat drop" CHECK-CANDIDATE! 0 T<>
+: QW-S1 ( -- ) [: ;] execute ;
+: QW-S2 ( -- ) [: ;] execute 1 drop ;
+REJECTION:CAPTURE
+s" a loop calling a word that ends in a run certifies" T-LABEL
+s" COK-QW-CALL1 ( R [ R n -- R ] -- R ) {: run :} 9 begin dup 0<> while >r QW-S1 r@ run execute r> 1- repeat drop" CHECK-CANDIDATE! 0 T<>
+REJECTION:CAPTURE
+s" a loop calling a word that runs, then steps, certifies" T-LABEL
+s" COK-QW-CALL2 ( R [ R n -- R ] -- R ) {: run :} 9 begin dup 0<> while >r QW-S2 r@ run execute r> 1- repeat drop" CHECK-CANDIDATE! 0 T<>
 \ A literal or unsigned definition that narrows an input it ran rejects at its
 \ end; one it ran and kept free becomes a callback.
 REJECTION:CAPTURE
