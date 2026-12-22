@@ -717,6 +717,21 @@ target
    HB-TARGET-LINUX? if fd 0 0 7 SYNC-RANGE exit then
    at len MS-SYNC MSYNC-CALL ;
 
+\ Whether a write-back of the file of a MAP-WRITE range at the address, n
+\ bytes long, has failed since the descriptor last learned of one: 0, or -1
+\ with the cause in ERRNO. Linux reads only the descriptor (EBADF for a bad
+\ one) and starts no write: sync_file_range(2) with only
+\ SYNC_FILE_RANGE_WAIT_BEFORE (1) over the whole file waits for write-backs
+\ in flight and reports the file's write-back error. Linux v6.17, the
+\ running 6.17.0 kernel's base: fs/sync.c:276-277 calls
+\ file_fdatawait_range for that flag, which mm/filemap.c:608-614 ends with
+\ file_check_and_advance_wb_err, 741-766, the file's error reported once
+\ per descriptor. macOS has no call that reports without writing back, so
+\ it writes back as WRITE-BACK does.
+: CHECK-WRITE-BACK ( n ^u8 n -- n ) {: fd at:^ len :}
+   HB-TARGET-LINUX? if fd 0 0 1 SYNC-RANGE exit then
+   fd at len WRITE-BACK ;
+
 host
 
 private

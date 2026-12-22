@@ -1,8 +1,10 @@
-\ db-spill-test.f - one transaction changes more pages than
-\ the writer's cache holds (4,096): pages leave the cache for the
-\ transaction's file, are read back and changed again before the commit.
-\ The store's counters show it: pages went to the spill and came back
-\ before the commit, and the commit wrote more pages than the cache holds.
+\ db-spill-test.f - one transaction changes some 6,000 pages, so its changed
+\ pages outgrow their heap block and move into the spill; another changes
+\ some 12,000, so the spill's mapping grows too. Between growths GETs read
+\ pages changed before the latest one, and a second pass changes pages first
+\ changed before every later growth again. The store then verifies and,
+\ opened afresh, reads every key's last value. A page read or written at a
+\ stale base after a growth reads wrong or faults.
 require src/lib/db.f
 require src/lib/fmt.f
 require src/lib/string.f
@@ -10,9 +12,8 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 package DB-SPILL-TEST
 private
-\ A prime: i 7919 * KEYS mod visits each index once. Scattered inserts
-\ leave leaves about two-thirds full: some 6,000 changed pages.
-120011 constant KEYS
+\ A prime count, so i 7919 * KEYS @ mod visits each index once.
+variable KEYS
 create STORE DB:HANDLE-BYTES allot
 create DIR PATH-CAP allot
 variable DIR-U
@@ -31,44 +32,34 @@ variable ROOT-U
    DIR$ s" root" ROOT-AT FS:JOIN-PATH ROOT-U ! ;
 : PATHS ( -- str str ) PAGES$ ROOT$ ;
 : CHECK ( bool -- ) 0= if -1 throw then ;
-: KEY ( n -- n ) 7919 * KEYS mod 1+ ;
 : EXPECTED ( n -- n ) dup 13 mod 0= if negate then ;
-: STAT ( n -- n ) DB:TELEMETRY@ ;
-: SPILLED ( -- )
-   DB:STAT-SPILL-WRITES STAT 0 > CHECK
-   DB:STAT-SPILL-READS STAT 0 > CHECK ;
-\ Commit writes each changed page still reachable: at most those changed.
-: WRITTEN ( -- )
-   DB:STAT-PAGE-WRITES STAT DB:HOT-SLOTS > CHECK
-   s" spill_writes=" type DB:STAT-SPILL-WRITES STAT FMT:.INT
-   s"  spill_reads=" type DB:STAT-SPILL-READS STAT FMT:.INT
-   s"  pages_written=" type DB:STAT-PAGE-WRITES STAT FMT:.INT cr ;
-: FILL ( -- )
-   KEYS 0 do
+: WRITTEN ( n -- ) {: least:n :}
+   DB:STAT-PAGE-WRITES DB:TELEMETRY@ {: n:n :}
+   s" pages_written=" type n FMT:.INT cr
+   n least > CHECK ;
+: KEY ( n -- n ) 7919 * KEYS @ mod 1+ ;
+: APPLY ( -- )
+   KEYS @ 0 do
       i KEY i DB:PUT
       i 97 mod 0= if i 2 / dup KEY DB:GET CHECK = CHECK then
    loop
-   KEYS 0 do i 13 mod 0= if i KEY i negate DB:PUT then loop
-   SPILLED ;
-\ A cold point read cannot spend a write just to move a cached page.
-: PROBE-ONLY ( -- )
-   DB:STAT-SPILL-WRITES STAT {: before:n :}
-   KEYS 0 do
-      i KEY DB:GET CHECK i EXPECTED = CHECK
-   loop
-   DB:STAT-SPILL-WRITES STAT before - {: evicted:n :}
-   s" probe_spill_writes=" type evicted FMT:.INT cr
-   evicted 0= CHECK ;
-: APPLY ( -- ) FILL PROBE-ONLY ;
+   KEYS @ 0 do i 13 mod 0= if i KEY i negate DB:PUT then loop
+   KEYS @ 0 do i KEY DB:GET CHECK i EXPECTED = CHECK loop ;
 : EXPECT ( -- )
    DB:VERIFY
-   KEYS 0 do i KEY DB:GET CHECK i EXPECTED = CHECK loop ;
-: SPILL ( -- )
+   KEYS @ 0 do i KEY DB:GET CHECK i EXPECTED = CHECK loop ;
+\ count keys changed in one transaction, more than least pages written.
+: SPILL ( n n -- ) {: count:n least:n :}
+   count KEYS !
    STORE [: PATHS DB:CREATE-STORE
       DB:TELEMETRY-RESET true DB:TELEMETRY!
-      ['] APPLY DB:WITH-TRANSACTION WRITTEN DB:CLOSE ;]
+      ['] APPLY DB:WITH-TRANSACTION least WRITTEN DB:CLOSE ;]
    DB:WITH-HANDLE
    STORE PATHS ['] EXPECT DB:WITH-READ ;
-: RUN ( -- ) SETUP ['] SPILL [: DIR$ FS:REMOVE-TREE ;] finally ;
-RUN
+: RUN ( n n -- ) {: count:n least:n :}
+   SETUP [: count least SPILL ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
+\ Scattered inserts leave leaves two-thirds full: some 6,000 changed pages,
+\ past a heap block's 4,096, and some 12,000, past the spill's first 8,192.
+120011 4096 RUN
+250007 8192 RUN
 ;package

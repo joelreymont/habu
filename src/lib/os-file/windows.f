@@ -1987,6 +1987,12 @@ public
 \ computer".
 : WRITE-BACK ( n ^u8 n -- n ) rot drop FLUSH-VIEW 0<> OUTCOME LIBC ;
 
+\ Whether a write-back of the file of a MAP-WRITE range at the address, n
+\ bytes long, has failed: 0, or -1 with the cause in ERRNO. Windows has no
+\ call that reports without writing back, so it writes back as WRITE-BACK
+\ does.
+: CHECK-WRITE-BACK ( n ^u8 n -- n ) WRITE-BACK ;
+
 private
 \ SetEndOfFile at the length in END-OF-FILE, through the handle's file pointer.
 : END-AT ( n -- bool ) {: h :}

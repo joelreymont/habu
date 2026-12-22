@@ -24,9 +24,10 @@
 \ REALPATH after an EACCES from OPEN-ERRNO not ENOENT in OS-FILE:ERRNO;
 \ OS-FILE:RESERVE not growing a file to its length or not allocating its
 \ clusters, a store through MAP-WRITE not read back by another handle after
-\ WRITE-BACK or after MSYNC, MAP-WRITE of a read-only handle not none with
-\ EACCES, RESERVE or MSYNC of a bad handle not -1 with EBADF, or WRITE-BACK of
-\ an unmapped address not -1 with ENOMEM; a link
+\ WRITE-BACK, after CHECK-WRITE-BACK or after MSYNC, MAP-WRITE of a read-only
+\ handle not none with EACCES, RESERVE or MSYNC of a bad handle not -1 with
+\ EBADF, or WRITE-BACK or CHECK-WRITE-BACK of an unmapped address not -1 with
+\ ENOMEM; a link
 \ named 3 spaces in the working directory, or 255 spaces in the scratch folder,
 \ not made, seen by FS:SYMLINK? and read back, the second a directory link to a
 \ folder; files named `a ` and `c.` not listed as given, or FS:EXISTS? not
@@ -470,20 +471,33 @@ $3FFFFFFC constant BAD-HANDLE
    fd READ-BACK 1 off OS-FILE:PREAD 1 T=
    READ-BACK c@ ;
 
+\ Another handle reads the spill's first and last bytes as the two given.
+: SPILL-HOLDS ( n n -- ) {: b0 b1 :}
+   s" spill" AT FS:>PATHZ OS-FILE:OPEN-RD {: r :}
+   r 0 >= TTRUE
+   r 0 >= if
+      r 0 MAP-BYTE b0 T=  r MAP-LEN 1- MAP-BYTE b1 T=
+      r OS-FILE:CLOSE
+   then ;
+
 \ Another handle reads the bytes before MSYNC runs.
 : MAP-WRITTEN-BACK ( n ^u8 -- ) {: fd at:^ :}
    s" a store through MAP-WRITE reads back after WRITE-BACK" T-LABEL
    fd at MAP-LEN OS-FILE:WRITE-BACK 0 T=
-   s" spill" AT FS:>PATHZ OS-FILE:OPEN-RD {: r :}
-   r 0 >= TTRUE
-   r 0 >= if
-      r 0 MAP-BYTE $A5 T=  r MAP-LEN 1- MAP-BYTE $3C T=
-      r OS-FILE:CLOSE
-   then ;
+   $A5 $3C SPILL-HOLDS ;
+
+\ Another store, which another handle reads after CHECK-WRITE-BACK: on
+\ Windows it writes back as WRITE-BACK does.
+: MAP-CHECKED-BACK ( n ^u8 -- ) {: fd at:^ :}
+   $5A at c!  $C3 at MAP-LEN 1- + c!
+   s" a store through MAP-WRITE reads back after CHECK-WRITE-BACK" T-LABEL
+   fd at MAP-LEN OS-FILE:CHECK-WRITE-BACK 0 T=
+   $5A $C3 SPILL-HOLDS ;
 
 : MAP-SYNCED ( n ^u8 -- ) {: fd at:^ :}
    $A5 at c!  $3C at MAP-LEN 1- + c!
    fd at MAP-WRITTEN-BACK
+   fd at MAP-CHECKED-BACK
    s" a store through MAP-WRITE reads back after MSYNC" T-LABEL
    fd at MAP-LEN OS-FILE:MSYNC 0 T=
    s" MSYNC of a bad handle answers -1 with EBADF" T-LABEL
@@ -492,6 +506,9 @@ $3FFFFFFC constant BAD-HANDLE
    at MAP-LEN OS-FILE:UNMAP-FILE 0 T=
    s" WRITE-BACK of an unmapped address answers -1 with ENOMEM" T-LABEL
    fd at MAP-LEN OS-FILE:WRITE-BACK -1 T=
+   OS-FILE:ERRNO OS-FILE:ENOMEM T=
+   s" CHECK-WRITE-BACK of an unmapped address answers -1 with ENOMEM" T-LABEL
+   fd at MAP-LEN OS-FILE:CHECK-WRITE-BACK -1 T=
    OS-FILE:ERRNO OS-FILE:ENOMEM T= ;
 
 : MAPPED ( n -- ) {: fd :}

@@ -1,13 +1,14 @@
-\ OS-FILE:RESERVE, MAP-WRITE, WRITE-BACK and MSYNC on a scratch file: a
-\ reserved file's length and blocks, and bytes stored through its shared
-\ mapping read back by a separate descriptor once written back and once
-\ synced. Fails on: RESERVE not growing the file to the length or not
-\ allocating its blocks; MAP-WRITE not mapping a read-write descriptor, or a
-\ store through it not read back after WRITE-BACK or after MSYNC; MAP-WRITE of
-\ a read-only descriptor not none with EACCES; RESERVE of a bad descriptor not
-\ -1 with EBADF; WRITE-BACK of a bad descriptor on Linux not -1 with EBADF, or
-\ of an address off a page on macOS not -1 with EINVAL; MSYNC of an address
-\ off a page not -1 with EINVAL.
+\ OS-FILE:RESERVE, MAP-WRITE, CHECK-WRITE-BACK, WRITE-BACK and MSYNC on a
+\ scratch file: a reserved file's length and blocks, and bytes stored
+\ through its shared mapping read back by a separate descriptor once
+\ checked, once written back and once synced. Fails on: RESERVE not growing
+\ the file to the length or not allocating its blocks; MAP-WRITE not mapping
+\ a read-write descriptor, or a store through it not read back after
+\ CHECK-WRITE-BACK, WRITE-BACK or MSYNC; MAP-WRITE of a read-only descriptor
+\ not none with EACCES; RESERVE of a bad descriptor not -1 with EBADF;
+\ CHECK-WRITE-BACK or WRITE-BACK of a bad descriptor on Linux not -1 with
+\ EBADF, or of an address off a page on macOS not -1 with EINVAL; MSYNC of
+\ an address off a page not -1 with EINVAL.
 require src/lib/test/assert.f
 require src/lib/os-file.f
 require src/lib/fs.f
@@ -56,6 +57,30 @@ create BACK 16 allot
    fd at 1+ LEN 1- OS-FILE:WRITE-BACK -1 T=
    OS-FILE:ERRNO OS-FILE:EINVAL T= ;
 
+\ CHECK-WRITE-BACK reads the descriptor on Linux and the address on macOS.
+: BAD-CHECK-WRITE-BACK ( n ^u8 -- ) {: fd at:^ :}
+   HB-TARGET-LINUX? if
+      s" CHECK-WRITE-BACK of a bad descriptor answers -1 with EBADF" T-LABEL
+      -1 at LEN OS-FILE:CHECK-WRITE-BACK -1 T=
+      OS-FILE:ERRNO OS-FILE:EBADF T= exit
+   then
+   s" CHECK-WRITE-BACK of an address off a page answers -1 with EINVAL" T-LABEL
+   fd at 1+ LEN 1- OS-FILE:CHECK-WRITE-BACK -1 T=
+   OS-FILE:ERRNO OS-FILE:EINVAL T= ;
+
+\ A separate descriptor reads the bytes before WRITE-BACK runs: Linux's
+\ check writes nothing back, and the store is in the file's page cache.
+: CHECKED ( n ^u8 -- ) {: fd at:^ :}
+   s" a store through MAP-WRITE reads back after CHECK-WRITE-BACK" T-LABEL
+   fd at LEN OS-FILE:CHECK-WRITE-BACK 0 T=
+   PATH$ FS:>PATHZ OS-FILE:OPEN-RD {: rd :}
+   rd 0 >= TTRUE
+   rd 0 >= if
+      rd 0 BYTE-AT $A5 T=  rd LEN 1- BYTE-AT $3C T=
+      rd OS-FILE:CLOSE
+   then
+   fd at BAD-CHECK-WRITE-BACK ;
+
 \ A separate descriptor reads the bytes before MSYNC runs.
 : WRITTEN-BACK ( n ^u8 -- ) {: fd at:^ :}
    s" a store through MAP-WRITE reads back after WRITE-BACK" T-LABEL
@@ -70,6 +95,7 @@ create BACK 16 allot
 
 : SYNCED ( n ^u8 -- ) {: fd at:^ :}
    at STORE
+   fd at CHECKED
    fd at WRITTEN-BACK
    s" a store through MAP-WRITE reads back after MSYNC" T-LABEL
    fd at LEN OS-FILE:MSYNC 0 T=

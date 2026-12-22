@@ -1538,9 +1538,10 @@ SUITE db
    src/lib/db-path-reason-test.f
 ;SUITE
 
-\ DB:SERVE's and DB:ATTACH's processes killed and failed by strace's
-\ injection, and a writer's wait for another process's lock read by strace
-\ and /proc, apart from the db suite as strace and /proc are Linux's.
+\ DB:SERVE's and DB:ATTACH's processes, and a local writer's spill, killed
+\ and failed by strace's injection, and a writer's wait for another
+\ process's lock read by strace and /proc, apart from the db suite as strace
+\ and /proc are Linux's.
 HB-TARGET-LINUX? [if]
 SUITE db-serve-kill
    src/lib/db-serve-kill-test.f

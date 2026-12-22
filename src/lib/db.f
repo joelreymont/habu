@@ -144,12 +144,7 @@ public
 8 constant STAT-GETS
 private
 9 constant STAT-RANGES
-public
-\ Pages a transaction moved out to its spill and read back from it.
-10 constant STAT-SPILL-WRITES
-11 constant STAT-SPILL-READS
-private
-12 constant STAT-COUNT
+10 constant STAT-COUNT
 
 \ Version 1, little-endian, 512 bytes per page. The scratch overflow slot
 \ is cleared and never persisted. Page IDs are one-based byte positions.
@@ -210,31 +205,17 @@ COUNTERS-OFFSET STAT-COUNT cells + constant SCRATCH-OFFSET
 : BULK-ID ( -- ^n ) 1 SCRATCH ;
 : BULK-LEVEL ( -- ^n ) 2 SCRATCH ;
 : COPY-END ( -- ^n ) 3 SCRATCH ;
-CAST: >PAGE-VECTOR ( ^n -- ^^VEC:vector<u8> )
-\ A transaction's changed pages live in a file with no name in the store's
-\ directory, the spill, behind a bounded cache: the kernel writes them back
-\ and reclaims them as it needs. Its descriptor plus one; zero while none.
+\ The spill's descriptor plus one, zero while none: a file with no name in
+\ the store's directory, never TMPDIR, which may be memory.
 : SPILL-SLOT ( -- ^n ) 4 SCRATCH ;
 : SPILL ( -- fd ) SPILL-SLOT @ 1- >FD ;
 : DISK-END ( -- ^n ) 5 SCRATCH ;
-: DIRTY? ( -- bool ) SPILL-SLOT @ 0<> ;
-\ The changed pages a transaction last used stay in a cache, one slot per
-\ private page number modulo the slot count, so most edits and reads of them
-\ make no system call. A slot is the page number it holds (zero: none),
-\ whether that page is newer than the spill's copy, then the page; a newer
-\ page goes to the spill when another takes its slot. The cache starts at
-\ HOT-FIRST slots and doubles while the transaction has more changed pages
-\ than slots, up to HOT-SLOTS (2 MiB), so a small transaction stays small.
-64 constant HOT-FIRST
-public
-4096 constant HOT-SLOTS
-private
-PAGE-BYTES 16 + constant HOT-BYTES
-HOT-FIRST HOT-BYTES * constant HOT-FIRST-BYTES
-: HOT? ( -- bool ) 11 SCRATCH @ 0<> ;
-: HOT ( -- ^^VEC:vector<u8> ) 11 SCRATCH >PAGE-VECTOR ;
-: HOT-COUNT ( -- ^n ) 12 SCRATCH ;
-: HOT-SLOT ( n -- ^u8 ) HOT-COUNT @ 1- and HOT-BYTES * HOT @ swap VEC:AT ;
+: DIRTY? ( -- bool ) 11 SCRATCH @ 0<> ;
+\ The region's base and pages: zero before the first change, a heap block up
+\ to MEMORY-PAGES, then the spill's mapping, over at least the pages in use.
+CAST: >BASE-CELL ( ^n -- ^^u8 )
+: SPILL-BASE ( -- ^^u8 ) 11 SCRATCH >BASE-CELL ;
+: SPILL-CAP ( -- ^n ) 12 SCRATCH ;
 \ Committed pages never change, so a kind byte goes only from 0 to the one
 \ kind the page's checked bytes have: plain stores suffice across tasks.
 \ The pages file mapped from byte 0, with the kinds of ids from+1 to cap (0
@@ -260,10 +241,17 @@ STRUCTURE map OPAQUE DERIVE addr
 CAST: >MAP-CELL ( ^n -- ^^map )
 : MAP? ( -- bool ) 6 SCRATCH @ 0<> ;
 : MAP ( -- ^^map ) 6 SCRATCH >MAP-CELL ;
+\ Closing the spill, the last descriptor of a file with no name, gives its
+\ pages and blocks back.
 \ BEGIN LEAN GENERATED DISCARD
 : DISCARD ( -- )
-   HOT? if HOT @ VEC:DELETE 0 11 SCRATCH ! 0 HOT-COUNT ! then
-   DIRTY? if SPILL FD>N OS-FILE:CLOSE 0 SPILL-SLOT ! then ;
+   SPILL-SLOT @ 0<> if
+      SPILL-BASE @ SPILL-CAP @ PAGE-BYTES * OS-FILE:UNMAP-FILE drop
+      SPILL FD>N OS-FILE:CLOSE 0 SPILL-SLOT !
+   else DIRTY? if
+      HEAP:ALLOCATOR SPILL-BASE @ ALLOC:FREE
+   then then
+   0 11 SCRATCH ! 0 SPILL-CAP ! ;
 \ END LEAN GENERATED DISCARD
 \ A record store packs immutable values before the changed tree pages.
 \ Two independent pages suffice even when copying a multi-page body.
@@ -881,10 +869,8 @@ HB-TARGET-LINUX? [if]
 \ END LEAN GENERATED OPEN-SPILL
 [then]
 HB-TARGET-LINUX? 0= [if]
-\ No O_TMPFILE: a dot file named for the tree's id beside root, made and
-\ unlinked at once; one a crash left between the two goes at this tree's
-\ next first change. Its name is built in MANIFEST, which holds a root or
-\ selector record only from building or reading it to its use.
+\ No O_TMPFILE: a dot file named for the tree's id beside root, built in
+\ MANIFEST, which holds a root or selector record only from its making to its use.
 : SPILL-NAMEZ ( -- ^u8 )
    s" .native-tx-" {: stem:str :}
    stem STR:DATA MANIFEST stem STR:LEN BYTE-COPY
@@ -893,6 +879,8 @@ HB-TARGET-LINUX? 0= [if]
       MANIFEST stem STR:LEN + i + c!
    loop
    0 MANIFEST stem STR:LEN + 16 + c! MANIFEST ;
+\ Made and unlinked at once; one a crash left between the two goes at this
+\ tree's next move into a spill.
 \ BEGIN LEAN GENERATED SPILL-AT
 : SPILL-AT ( fd -- fd ) {: dir:fd :}
    SPILL-NAMEZ {: name:^u8 :}
@@ -911,85 +899,69 @@ HB-TARGET-LINUX? 0= [if]
 \ END LEAN GENERATED OPEN-SPILL
 [then]
 
-\ Only the writer sees these temporary page numbers. Committed pages
-\ remain immutable. The spill holds private page n at its own offset,
-\ n - DISK-END - 1 pages in, and is never longer than the pages in use.
-\ A private page is in its cache slot or, up to date, in the spill.
+\ Page numbers past DISK-END are the writer's own: page n lies in the region
+\ n - DISK-END - 1 pages in. Committed pages never change.
 : PRIVATE? ( n -- bool ) DISK-END @ > DIRTY? and ;
-\ BEGIN LEAN GENERATED SPILL@
-: SPILL@ ( n ^u8 -- ) {: id:n p:^ :}
-   SPILL id DISK-END @ - OFFSET p PAGE-BYTES PREAD-EXACT 1 STAT-SPILL-READS STAT+ ;
-\ END LEAN GENERATED SPILL@
-\ BEGIN LEAN GENERATED SPILL WRITE
-: SPILL! ( ^u8 n -- ) {: p:^ id:n :}
-   SPILL id DISK-END @ - OFFSET ['] FD:SEEK FILE-CALL
-   SPILL p PAGE-BYTES >str ['] FD:WRITE-FULL FILE-CALL
-   1 STAT-SPILL-WRITES STAT+ ;
-\ END LEAN GENERATED SPILL WRITE
-\ The slot of private page n, emptied of any other page, which goes to the
-\ spill first if it is newer.
-\ BEGIN LEAN GENERATED HOT-CLAIM
-: HOT-CLAIM ( n -- ^u8 ) {: id:n :}
-   id HOT-SLOT {: s:^ :}
-   s LE:U64@ {: held:n :}
-   held id <> if
-      held 0<> s 8 + LE:U64@ 0<> and if s 16 + held SPILL! then
-      0 s LE:U64!
-   then s ;
-\ END LEAN GENERATED HOT-CLAIM
-\ A read brings the page into its slot; commit's one read of each page
-\ (PRIVATE-ONCE) does not.
+: SPILL-PAGE ( n -- ^u8 ) SPILL-BASE @ swap DISK-END @ - OFFSET + ;
+\ The private pages are copied in and out of the region, never lent: a
+\ growth moves it.
 \ BEGIN LEAN GENERATED PRIVATE@
 : PRIVATE@ ( n ^u8 -- ) {: id:n p:^ :}
-   id HOT-SLOT {: s:^ :}
-   s LE:U64@ id <> if
-      id HOT-CLAIM drop id s 16 + SPILL@ 0 s 8 + LE:U64! id s LE:U64!
-   then
-   s 16 + p PAGE-BYTES BYTE-COPY ;
+   id SPILL-PAGE p PAGE-BYTES BYTE-COPY ;
 \ END LEAN GENERATED PRIVATE@
-\ BEGIN LEAN GENERATED PRIVATE POINT DISPATCH
-: PRIVATE-POINT-DISPATCH@ ( n ^u8 n n -- )
-   {: v0:n v1:^u8 v2:n v3:n :}
-   v2 0 = 0= v2 v0 = 0= and v3 0 = 0= and if v0 v1 SPILL@ else v0 v1 PRIVATE@ then ;
-\ END LEAN GENERATED PRIVATE POINT DISPATCH
-\ A point probe samples its cache metadata, then lends frame zero.
-: PRIVATE-POINT@ ( n ^u8 -- ) {: id:n p:^ :}
-   id HOT-SLOT {: slot:^ :}
-   id p slot LE:U64@ slot 8 + LE:U64@ PRIVATE-POINT-DISPATCH@ ;
-\ BEGIN LEAN GENERATED PRIVATE-ONCE
-: PRIVATE-ONCE ( n ^u8 -- ) {: id:n p:^ :}
-   id HOT-SLOT {: s:^ :}
-   s LE:U64@ id = if s 16 + p PAGE-BYTES BYTE-COPY else id p SPILL@ then ;
-\ END LEAN GENERATED PRIVATE-ONCE
 \ BEGIN LEAN GENERATED PRIVATE!
 : PRIVATE! ( ^u8 n -- ) {: p:^ id:n :}
-   id HOT-CLAIM {: s:^ :}
-   p s 16 + PAGE-BYTES BYTE-COPY 1 s 8 + LE:U64! id s LE:U64! ;
+   p id SPILL-PAGE PAGE-BYTES BYTE-COPY ;
 \ END LEAN GENERATED PRIVATE!
-: OPEN-HOT ( -- )
-   HOT? if exit then
-   HEAP:ALLOCATOR HOT-FIRST-BYTES [type] u8 VEC:NEW HOT ! HOT-FIRST HOT-COUNT ! ;
-\ Doubles the slots: a page in slot i moves to slot i + n when its number
-\ has the bit of value n set, as n is a power of two.
-\ BEGIN LEAN GENERATED GROW-HOT
-: GROW-HOT ( -- )
-   HOT-COUNT @ {: n:n :}
-   HOT @ n 2 * HOT-BYTES * VEC:RESIZE-N n 2 * HOT-COUNT !
-   n 0 ?do
-      i HOT-SLOT {: s:^ :}
-      s LE:U64@ n and 0<> if
-         s n i + HOT-SLOT HOT-BYTES BYTE-COPY 0 s LE:U64!
+\ The first cap pages of the spill f, reserved so a store never faults for
+\ want of space; a read error on an evicted page ends the process (SIGBUS).
+: MAP-SPILL ( fd n -- ^u8 ) {: f:fd cap:n :}
+   f FD>N cap PAGE-BYTES * OS-FILE:RESERVE 0<> if
+      OS-FILE:ERRNO s" the store's spill file could not be reserved" STORE-FAULT
+   then
+   f FD>N cap PAGE-BYTES * OS-FILE:MAP-WRITE MATCH nullable
+      none OF OS-FILE:ERRNO s" the store's spill file could not be mapped" STORE-FAULT ENDOF
+      some OF ENDOF
+   ;MATCH ;
+\ When a spill is worth making, never a bound: a region past it moves there.
+4096 constant MEMORY-PAGES
+\ The block moved into a fresh spill of cap pages, page cache the kernel
+\ reclaims; a failed reserve or map closes the spill and keeps the block.
+: TO-FILE ( n -- ) {: cap:n :}
+   OPEN-SPILL {: f:fd :}
+   [: f cap MAP-SPILL ;] catch {: code:n :}
+   code 0<> if f FD>N OS-FILE:CLOSE code throw then {: at:^u8 :}
+   SPILL-BASE @ at SPILL-CAP @ PAGE-BYTES * BYTE-COPY
+   HEAP:ALLOCATOR SPILL-BASE @ ALLOC:FREE
+   at SPILL-BASE ! cap SPILL-CAP ! f FD>N 1+ SPILL-SLOT ! ;
+\ n is at most one page past the region, which doubles; the spill reserves
+\ each page, so its directory needs free disk for twice the pages in use.
+: GROW-SPILL ( n -- ) {: n:n :}
+   n SPILL-CAP @ <= if exit then
+   SPILL-CAP @ 2 * 64 max MAX-PAGES min {: cap:n :}
+   cap MEMORY-PAGES <= if
+      HEAP:ALLOCATOR SPILL-BASE @ SPILL-CAP @ PAGE-BYTES * cap PAGE-BYTES * ALLOC:RESIZE drop
+      SPILL-BASE ! cap SPILL-CAP ! exit then
+   SPILL-SLOT @ 0= if cap TO-FILE exit then
+   SPILL cap MAP-SPILL
+   SPILL-BASE @ SPILL-CAP @ PAGE-BYTES * OS-FILE:UNMAP-FILE drop
+   SPILL-BASE ! cap SPILL-CAP ! ;
+\ Run after the commit's last read of the spill, before it publishes: a page
+\ whose write-back failed read back stale with no error; this reports it.
+\ BEGIN LEAN GENERATED CHECK-SPILL
+: CHECK-SPILL ( -- )
+   SPILL-SLOT @ 0<> if
+      SPILL FD>N SPILL-BASE @ SPILL-CAP @ PAGE-BYTES * OS-FILE:CHECK-WRITE-BACK 0<> if
+         OS-FILE:ERRNO s" the store's spill file could not be synced" STORE-FAULT
       then
-   loop ;
-\ END LEAN GENERATED GROW-HOT
+   then ;
+\ END LEAN GENERATED CHECK-SPILL
 \ BEGIN LEAN GENERATED STAGE
 : STAGE ( ^u8 n -- n ) {: p:^u8 old:n :}
    old PRIVATE? if p old PRIVATE! old exit then
    WORK-END @ MAX-PAGES >= if 0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
-   DIRTY? 0= if
-      OPEN-HOT WORK-END @ DISK-END ! OPEN-SPILL FD>N 1+ SPILL-SLOT !
-   then
-   WORK-END @ 1+ DISK-END @ - HOT-COUNT @ > HOT-COUNT @ HOT-SLOTS < and if GROW-HOT then
+   DIRTY? 0= if WORK-END @ DISK-END ! then
+   WORK-END @ 1+ DISK-END @ - GROW-SPILL
    p WORK-END @ 1+ PRIVATE!
    1 WORK-END +! WORK-END @ ;
 \ END LEAN GENERATED STAGE
@@ -1192,7 +1164,7 @@ HB-TARGET-LINUX? 0= [if]
 : FLUSH-PAGE ( n n -- n ) {: id:n depth:n :}
    id PRIVATE? 0= if id exit then
    depth FRAME {: p:^u8 :}
-   id p PRIVATE-ONCE
+   id p PRIVATE@
    p LEVEL@ 0<> if
       p COUNT@ 0 ?do p i VAL@ depth 1+ recurse p i ENTRY 8 + LE:U64! loop
    then
@@ -1507,7 +1479,7 @@ HB-TARGET-LINUX? 0= [if]
 \ BEGIN LEAN GENERATED POINT-PAGE
 : POINT-PAGE ( n n -- ^u8 ) {: id:n limit:n :}
    id TREE? if id MAPPED exit then
-   id 0 > id limit <= and id PRIVATE? and if id 0 FRAME PRIVATE-POINT@ 0 FRAME exit then
+   id 0 > id limit <= and id PRIVATE? and if id 0 FRAME PRIVATE@ 0 FRAME exit then
    id limit 0 FRAME READ-PAGE 0 FRAME ;
 \ END LEAN GENERATED POINT-PAGE
 \ BEGIN LEAN GENERATED FIND PATH
@@ -1881,7 +1853,7 @@ private
    WORK-ROOT @ WORK-END @ $7FFFFFFFFFFFFFFF FIND if
       $7FFFFFFFFFFFFFFF swap vec KEEP-PAIR
    else drop then
-   DISCARD frontier WORK-END ! 0 BULK-ID !
+   CHECK-SPILL DISCARD frontier WORK-END ! 0 BULK-ID !
    vec VEC:COUNT dup 0= if
       drop 0 FRAME dup CLEAR-PAGE APPEND-PAGE WORK-ROOT ! exit
    then
@@ -2161,14 +2133,11 @@ ENUM root-next installed ;ENUM
 \ BEGIN LEAN GENERATED SYNC-APPEND
 : SYNC-APPEND ( fd -- commit-next ) {: f:fd :}
    DIRTY? if
-      \ A spilled page whose write-back failed reads back stale with no
-      \ error; the spill's sync reports that failure before commit reads it.
-      SPILL ['] FS:FD-STAMP FILE-CALL nip nip 0<> if SPILL ['] FD:SYNC FILE-CALL then
       BODY-END @ 0<> if
          f FLUSH-BODY COMPACT-RECORD-VERSION ROOT-VERSION ! BODY-END @
       else DISK-END @ then
       BOOTSTRAP? @ 0<> if FLUSH-DENSE else
-         WORK-END ! WORK-ROOT @ 0 FLUSH-PAGE WORK-ROOT ! DISCARD
+         WORK-END ! WORK-ROOT @ 0 FLUSH-PAGE WORK-ROOT ! CHECK-SPILL DISCARD
       then
    then
    WORK-ROOT @ WORK-END @ <> if E-STATE throw then

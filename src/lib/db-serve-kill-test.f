@@ -53,13 +53,25 @@
 \    the gate's record) while the test's standard error is a full pipe it
 \    reads only once the task has ended: the commit's warn line waits for
 \    that pipe outside the send gate, and comes once.
+\ 12. A local writer whose changed pages outgrow their heap block, so move
+\    into the spill: one whose spill's first reservation strace fails with
+\    ENOSPC (the block kept, TX-ABORT's DISCARD freeing it), one whose
+\    later growth it fails so (the older mapping kept, DISCARD unmapping
+\    it), and one whose commit's check of the spill's write-back it fails
+\    with EIO: the transaction throws
+\    E-STORE-FILE, the writer lives on to read and exits 0, and the store
+\    reads its last commit. A full disk is a throw, never a fault in a store
+\    into the mapping; a failed write-back of a private page fences the
+\    commit once it has read the spill, before it publishes. A writer whose
+\    changed pages fit their heap block, with the spill's first reservation
+\    failed the same way, makes no spill: nothing is injected and it commits.
 \ db-serve-test.f holds, in one process, a halt in a TURN's wait, a second
 \ attach, a mismatch of numbers and the protocol violations.
 \ This file is its own children. `-- server DIR SOCKET` serves DIR's stores
 \ on the unix socket SOCKET, in TEST-SOCKET:DIR, one
 \ session at a time, after writing `ready PID`; `-- client SOCKET CACHE
 \ hold|commit|pin` attaches alpha, its route stating its own uid, and
-\ acts. Each child
+\ acts; `-- spill PAGES ROOT KEYS` is case 12's local writer. Each child
 \ ends when its standard input does, and the test kills every process group
 \ it started however it ends. Linux only (strace, /proc): with no strace on
 \ PATH the run says so and fails.
@@ -101,6 +113,9 @@ EXPORT DB:REMOTE-SEND-GATE
 \ holds itself, a committed one itself plus NEW-OFFSET.
 400 constant KEYS
 1000 constant NEW-OFFSET
+\ The keys case 12's writer changes: in order, 15 to a leaf, some 14,000
+\ pages, past the 4,096 a heap block holds and the spill's first 8,192.
+200000 constant SPILL-KEYS
 \ A store within one FETCH block (the client's FETCH-PAGES, 8 pages).
 40 constant FEW-KEYS
 5000 constant LATER-KEY
@@ -262,6 +277,24 @@ variable CLIENT-LIFE
    what s" pin" STR:= if PIN exit then
    s" db-serve-kill-test client: hold, commit or pin" EXIT-STATUS:USAGE die ;
 
+\ Case 12's writer: key i at i + NEW-OFFSET for each i below its KEYS
+\ argument, in one transaction it says committed or whose throw it names;
+\ then it reads alpha and says alive.
+: SPILL-MAIN ( -- )
+   1 SCRIPT-ARGV$ 2 SCRIPT-ARGV$ LOCAL DB:CONFIGURE
+   3 SCRIPT-ARGV$ STR:PARSE-POS MATCH option
+      none OF s" db-serve-kill-test spill: KEYS is not a count"
+         EXIT-STATUS:USAGE die ENDOF
+      some OF ENDOF
+   ;MATCH {: count:n :}
+   [: LOCAL [: [: count 0 ?do i i NEW-OFFSET + DB:PUT loop ;] DB:UPDATE ;]
+      DB:WITH-SESSION ;] catch {: code:n :}
+   code 0= if S\" committed\n" SAY
+   else code DB:E-STORE-FILE = if S\" rejected E-STORE-FILE\n" SAY
+   else S\" rejected otherwise\n" SAY then then
+   LOCAL [: [: 0 DB:GET 2drop ;] DB:SNAPSHOT ;] DB:WITH-SESSION
+   S\" alive\n" SAY ;
+
 \ ---- the test's lines from its children ----
 \ A reader of a child's pipe. From R-OPEN its drain task reads the pipe to
 \ its end into held, so no child blocks on a pipe the test holds; NEXT-LINE
@@ -408,17 +441,22 @@ READ-LOCK TASK:FACILITY-INIT
 \ The ready line's pid kept.
 : READY ( str -- ) {: line:str :}
    line 6 line STR:LEN 6 - STR:SLICE NUMBER SERVER-PID ! ;
-\ The server the request runs, serving STORES, started and ready.
-: SERVER ( PROCESS:request -- )
-   s" server" PROCESS:ARG STORES$ PROCESS:ARG SOCK$ PROCESS:ARG
+\ The request started on three pipes: its group leader kept in group, its
+\ standard input's write end in life, its standard output read as out, its
+\ standard error, which strace writes, as SERVER-ERR.
+: SPAWNED ( PROCESS:request ^n ^n ^reader -- ) {: group:^n life:^n out:^reader :}
    FD:PIPE {: life-r:fd life-w:fd :}
    FD:PIPE {: out-r:fd out-w:fd :}
    FD:PIPE {: err-r:fd err-w:fd :}
    FD:STDIN life-r PROCESS:FD FD:STDOUT out-w PROCESS:FD FD:STDERR err-w PROCESS:FD
-   PROCESS:SPAWN PID>N SERVER-GROUP !
+   PROCESS:SPAWN PID>N group !
    life-r CLOSE-FD out-w CLOSE-FD err-w CLOSE-FD
-   life-w FD>N SERVER-LIFE !
-   out-r SERVER-OUT R-OPEN err-r SERVER-ERR R-OPEN
+   life-w FD>N life !
+   out-r out R-OPEN err-r SERVER-ERR R-OPEN ;
+\ The server the request runs, serving STORES, started and ready.
+: SERVER ( PROCESS:request -- )
+   s" server" PROCESS:ARG STORES$ PROCESS:ARG SOCK$ PROCESS:ARG
+   SERVER-GROUP SERVER-LIFE SERVER-OUT SPAWNED
    SERVER-OUT s" ready " s" the server's ready line" AWAIT-LINE READY ;
 \ The client the request runs, acting what, started; its standard error
 \ is the test's.
@@ -431,6 +469,12 @@ READ-LOCK TASK:FACILITY-INIT
    life-r CLOSE-FD out-w CLOSE-FD
    life-w FD>N CLIENT-LIFE !
    out-r CLIENT-OUT R-OPEN ;
+\ The local writer the request runs on alpha, changing count keys, started:
+\ its standard output read as CLIENT-OUT, its standard error as SERVER-ERR.
+: SPILLER ( PROCESS:request n -- ) {: count:n :}
+   s" spill" PROCESS:ARG PAGES$ PROCESS:ARG ROOT$ PROCESS:ARG
+   count FMT:INT$ PROCESS:ARG
+   CLIENT-GROUP CLIENT-LIFE CLIENT-OUT SPAWNED ;
 : LIFE-CLOSE ( ^n -- ) {: v:^n :} v @ 0 > if v @ OS-FILE:CLOSE then 0 v ! ;
 \ The server's group leader reaped, its pipes closed: its exit status,
 \ 128 plus the signal for one killed (strace ends with its tracee's).
@@ -473,12 +517,13 @@ READ-LOCK TASK:FACILITY-INIT
 \ How many keys below count hold themselves plus offset.
 : HOLDING ( n n -- n ) {: count:n offset:n :}
    0 count 0 ?do i DB:GET if i offset + = if 1+ then else drop then loop ;
-\ The keys below count read in one verified snapshot: 0 when all are as
-\ seeded, 1 when all are as committed, -1 for anything else.
-: STATE ( n -- n ) {: count:n :}
-   SERVED [: [: DB:VERIFY count 0 HOLDING count NEW-OFFSET HOLDING ;] DB:SNAPSHOT ;]
+\ The keys below count read in one verified snapshot of db: 0 when all are
+\ as seeded, 1 when all are as committed, -1 for anything else.
+: STATE-OF ( n ^DB:database -- n ) {: count:n db:^DB:database :}
+   db [: [: DB:VERIFY count 0 HOLDING count NEW-OFFSET HOLDING ;] DB:SNAPSHOT ;]
    DB:WITH-SESSION {: old:n new:n :}
    old count = if 0 exit then new count = if 1 exit then -1 ;
+: STATE ( n -- n ) SERVED STATE-OF ;
 : LATER@ ( -- n bool ) SERVED [: [: LATER-KEY DB:GET ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;
 : SESSION-END ( -- str )
    SERVER-ERR s" session end, store alpha" s" the server's session end line" AWAIT-LINE ;
@@ -682,6 +727,34 @@ variable RESUME-U     \ the thread whose killed COMMIT strace cut, else 0
    JOINED DB:E-SESSION T= SERVED DB:DETACH
    SERVER-REAPED EXIT-STATUS:IOERR T=
    KEYS 0 READS ;
+
+\ The local writer run under strace's -e traced and inject, the injected
+\ call's trace line holding call and error: its transaction is rejected
+\ with E-STORE-FILE, it lives on and exits 0, and alpha reads as seeded.
+: SPILL-CASE ( str str str str -- ) {: traced:str inject:str call:str error:str :}
+   KEYS FRESH traced inject s" /dev/fd/2" STRACE SPILL-KEYS SPILLER
+   SERVER-ERR s" (INJECTED)" s" the injected call's trace line" AWAIT-LINE
+   dup call HAS error HAS
+   CLIENT-OUT s" rejected" s" the writer's rejected line" AWAIT-LINE s" rejected E-STORE-FILE" HAS
+   CLIENT-OUT s" alive" s" the writer's alive line" AWAIT-LINE drop
+   CLIENT-REAPED 0 T=  SERVER-ERR R-CLOSE
+   KEYS LOCAL STATE-OF 0 T= ;
+: SPILL-CASES ( -- )
+   s" ENOSPC at a spill's reservation, KEYS keys changed: no spill, committed" T-LABEL
+   KEYS FRESH s" trace=fallocate" s" inject=fallocate:error=ENOSPC:when=1" s" /dev/fd/2" STRACE
+   KEYS SPILLER
+   CLIENT-OUT s" committed" s" the writer's committed line" AWAIT-LINE drop
+   CLIENT-OUT s" alive" s" the writer's alive line" AWAIT-LINE drop
+   CLIENT-REAPED 0 T=
+   begin SERVER-ERR NEXT-LINE while s" (INJECTED)" STR:COUNT-SUB 0 T= repeat drop
+   SERVER-ERR R-CLOSE
+   KEYS LOCAL STATE-OF 1 T=
+   s" ENOSPC at the spill's reservation: E-STORE-FILE, the writer alive, the last commit kept" T-LABEL
+   s" trace=fallocate" s" inject=fallocate:error=ENOSPC:when=1" s" fallocate(" s" ENOSPC" SPILL-CASE
+   s" ENOSPC at the spill's growth: E-STORE-FILE, the writer alive, the last commit kept" T-LABEL
+   s" trace=fallocate" s" inject=fallocate:error=ENOSPC:when=2" s" fallocate(" s" ENOSPC" SPILL-CASE
+   s" EIO at the commit's check of the spill's write-back: E-STORE-FILE, the writer alive, the last commit kept" T-LABEL
+   s" trace=sync_file_range" s" inject=sync_file_range:error=EIO:when=1" s" sync_file_range(" s" EIO" SPILL-CASE ;
 
 \ CLIENT-TASK halted while the server is stopped, its end awaited with no
 \ deadline, so a halt nothing serves hangs here: the task's code, which,
@@ -896,7 +969,7 @@ variable OWN-ERR
    STRACE? 0= if
       s" strace is not on PATH: the kill and failure cases inject through it" FAILED
    then
-   HOLD-CASE PAGES-CASE COMMITTED-CASE PIN-CASE STEP-CASES EIO-CASE
+   HOLD-CASE PAGES-CASE COMMITTED-CASE PIN-CASE STEP-CASES EIO-CASE SPILL-CASES
    HALT-COMMIT-CASE HALT-FETCH-CASE HALT-PIN-CASE HALT-DETACH-CASE HALT-CUT-CASE
    HALT-BEHIND-CASE HALT-STDERR-CASE ;
 \ A case's throw recorded as T-CASE records one: its code, the code's
@@ -918,6 +991,7 @@ variable OWN-ERR
    SCRIPT-ARGC 0= if RUN exit then
    0 SCRIPT-ARGV$ s" server" STR:= if SERVER-MAIN then
    0 SCRIPT-ARGV$ s" client" STR:= if CLIENT-MAIN exit then
-   s" db-serve-kill-test: no argument, server DIR SOCKET or client SOCKET CACHE ACT" EXIT-STATUS:USAGE die ;
+   0 SCRIPT-ARGV$ s" spill" STR:= if SPILL-MAIN exit then
+   s" db-serve-kill-test: no argument, server DIR SOCKET, client SOCKET CACHE ACT or spill PAGES ROOT KEYS" EXIT-STATUS:USAGE die ;
 MAIN
 ;package
