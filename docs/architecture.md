@@ -242,10 +242,11 @@ each is in the build with the time the part's object recorded:
   environment variable it read and each name it asked `hb --root` for, which
   must answer as they did.
 
-**hb's identity is its own stamp.** Objects are saved under `<out>/obj/<hb's
-stamp>/`, so a new hb compiles every file once. hb-build replaces its output
-only when the image differs apart from its signature, and writes a file it
-generates only when the text differs.
+**hb's identity is its own file's stamp, which a hard link, chmod or rename
+leaves.** Objects are saved under `<out>/obj/<hb's stamp>/`, so a new hb
+compiles every file once. hb-build replaces its output only when the image
+differs apart from its signature, and writes a file it generates only when the
+text differs.
 
 **A damaged object stops the build.** hb writes each object in its stage
 directory (BUILD-OUT:STAGE$) and, when the build ends, syncs them all before it renames them into place

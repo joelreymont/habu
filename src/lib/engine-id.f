@@ -1,11 +1,18 @@
 \ engine-id.f - the running program's path, OWN-PATH, as the kernel reports
 \ it, and the running engine's stamp, KEY$. KEY$ is decimal
-\ `<ctime seconds>.<nanoseconds>-<size>`, read by fstat from a descriptor bound
-\ to the running image (/proc/self/exe on Linux; on macOS one whose vnode
-\ matches the main executable's mapped vnode; on Windows a handle, sharing read,
-\ write and delete, that the image's mapping shows is its file), never from the
-\ pathname, which another file can take. PATH-KEY$ forms the same text for the
-\ regular file at a path.
+\ `<inode>-<mtime seconds>.<nanoseconds>-<size>` (on Windows the file index
+\ and the last write time), read by fstat from a descriptor bound to the
+\ running image (/proc/self/exe on Linux; on macOS one whose vnode matches the
+\ main executable's mapped vnode; on Windows a handle, sharing read, write and
+\ delete, that the image's mapping shows is its file), never from the pathname,
+\ which another file can take. PATH-KEY$ forms the same text for the regular
+\ file at a path. The stamp names the file and its contents' time, never its
+\ change time or its device, whose number a boot, a remount or a WSL start
+\ changes: a hard link (perf's build-id cache, an engine linked into bin/), a
+\ chmod or a rename leaves it, and another file put at the path, a new build
+\ renamed in or a copy, changes it. The inode is unsigned and the time signed.
+\ A stamp is at most 64 bytes, the room a memory profile's header keeps for it;
+\ a longer one is E-ENGINE-KEY.
 \ OWN-PATH and KEY$ each cache one text, which any thread may ask for first. The
 \ cache is a cell, null until an atomic-cas sets it, once, to a finished text. A
 \ caller that finds null makes the text in storage of its own, and frees it when
@@ -131,27 +138,33 @@ STRUCTURE vnodes DERIVE addr
    HB-TARGET-MACOS? if VERIFY-MACOS else drop then ;
 [then]
 
-\ Appends a number, at least zero, in decimal without padding at the offset;
-\ answers the offset past it.
-: DEC+ ( ^u8 n n -- n ) {: dst:^u8 at:n v:n :}
-   v 0 < if E-ENGINE-KEY throw then
-   v FMT:INT$ {: digits:str :}
-   digits STR:DATA dst at + digits STR:LEN BYTE-COPY
-   at digits STR:LEN + ;
-
 64 constant EID-KEY-LEN
 
-\ `<sec>.<ns>-<size>` into the buffer, EID-KEY-LEN bytes; answers its length.
-: FORM ( n n n ^u8 -- n ) {: sec:n ns:n size:n dst:^u8 :}
-   dst 0 sec DEC+ {: a:n :}
-   $2E dst a + c!
-   dst a 1+ ns DEC+ {: b:n :}
-   $2D dst b + c!
-   dst b 1+ size DEC+ ;
+\ Appends the text at the offset in a buffer of EID-KEY-LEN bytes; answers the
+\ offset past it. Text past the buffer's end is E-ENGINE-KEY.
+: TEXT+ ( ^u8 n str -- n ) {: dst:^u8 at:n text:str :}
+   at text STR:LEN + EID-KEY-LEN > if E-ENGINE-KEY throw then
+   text STR:DATA dst at + text STR:LEN BYTE-COPY
+   at text STR:LEN + ;
+
+\ Appends the byte, then the number in decimal without padding, with a sign
+\ when negative.
+: SIGNED+ ( ^u8 n n n -- n ) {: dst:^u8 at:n sep:n v:n :}
+   at EID-KEY-LEN >= if E-ENGINE-KEY throw then
+   sep >U8 dst at + c!
+   dst at 1+ v FMT:INT$ TEXT+ ;
+
+\ `<inode>-<sec>.<ns>-<size>` from the fstat in FS's STAT-BUF into the buffer,
+\ EID-KEY-LEN bytes; answers its length.
+: FORM ( ^u8 -- n ) {: dst:^u8 :}
+   dst 0 FS:STAT-INO@ REJECTION:DIGITS TEXT+ {: a:n :}
+   dst a $2D FS:STAT-MTIME-SEC@ SIGNED+ {: b:n :}
+   dst b $2E FS:STAT-MTIME-NS@ SIGNED+ {: c:n :}
+   dst c $2D FS:STAT-SIZE@ SIGNED+ ;
 
 : STAMP-RUNNING ( n ^u8 -- n ) {: fd:n dst:^ :}
    fd VERIFY-RUNNING
-   fd >FD FS:FD-STAMP dst FORM ;
+   fd >FD FS:FD-STAT dst FORM ;
 
 : KEY-FILL ( ^u8 -- n ) {: dst:^ :}
    OPEN-RUNNING {: fd:n :}
@@ -167,7 +180,7 @@ SCRATCH-VARIABLE PATH-KEY-U
    0 PATH-KEY-U !
    path FS:OPEN-SIZED {: file:fd size:n found:bool :}
    found 0= if exit then
-   [: file FS:FD-STAMP PATH-KEY FORM PATH-KEY-U ! ;] catch {: code:n :}
+   [: file FS:FD-STAT PATH-KEY FORM PATH-KEY-U ! ;] catch {: code:n :}
    file FD>N OS-FILE:CLOSE
    code 0<> if code throw then ;
 

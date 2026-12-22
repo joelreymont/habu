@@ -2136,8 +2136,9 @@ its stage directory and publishes them into its tree. Each probe, each
 removal, each piece a tree removal takes (its record, a stage directory in
 it, objects) and each settle step is a step of its own, so an end cuts any of
 them short and leaves a half-removed tree; an hb file is deleted or replaced
-at any step and its stamp never returns. Trees earlier runs left start with
-or without a record and with their hb file present or gone. It proves that a
+at any step (a stamp coming back, by a modification time set back, is left
+out). Trees earlier runs left start with or without a record and with their
+hb file present or gone. It proves that a
 stage directory is removed only once its process has ended
 (NoLiveStageRemoved); that an IN process has its tree and its HELD stage
 directory (InHasHome); that, from locking its stage directory until it closes

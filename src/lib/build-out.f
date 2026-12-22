@@ -11,8 +11,8 @@
 \ FS-LOCK:TRY and removes one it obtains, whose process has ended, and any
 \ non-directory beside them; then it removes each tree but its own that holds no
 \ stage directory it could not obtain or open and whose `engine` file is
-\ missing or names no file whose ENGINE-ID:PATH-KEY$ is the tree's name, which
-\ a file never regains. It settles: makes its own tree, makes and locks its
+\ missing or names no file whose ENGINE-ID:PATH-KEY$ is the tree's name. It
+\ settles: makes its own tree, makes and locks its
 \ stage directory, writes `engine` through it when it differs, and closes obj/,
 \ so it is IN. A removal that fails is one line on fd 2 and entering goes on.
 \ Any end, in any state, leaves its locks to the kernel; what it leaves the

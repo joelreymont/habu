@@ -161,7 +161,7 @@ variable BASE     \ where the .map's code offsets count from
    s" another engine wrote the memory profile" REJECT
    s" its engine" REJECTION:NOTE  theirs REJECTION:EMIT-STR
    s" this engine" REJECTION:NOTE  OUR-STAMP REJECTION:EMIT-STR
-   s" report it with the hb that ran the program; a stamp is that file's change time and size"
+   s" report it with the hb that ran the program; a stamp is that file's inode, modification time and size"
    EXIT-STATUS:DATAERR STOP ;
 
 \ ---- records -------------------------------------------------------------------

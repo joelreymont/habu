@@ -6,8 +6,10 @@
 \ directory an ended child left stays; a file a child staged lands beside its
 \ target, not in its stage directory; a tree whose stage directory cannot be
 \ opened is removed; a file in stage/ stays; PATH-KEY$ answers a stamp for no
-\ regular file, or differs from KEY$ for the running hb; a build leaves a dead
-\ writer's stage directory beside its -o, or fails for one it cannot remove.
+\ regular file, or differs from KEY$ for the running hb; a hard link or a chmod
+\ of a file changes its PATH-KEY$, or another file renamed over its path keeps
+\ it; a build leaves a dead writer's stage directory beside its -o, or fails
+\ for one it cannot remove.
 \ Each case runs a child hb, since a process enters once, and hb-build reads
 \ its argv. The child is the same file as this hb, so both share KEY$ and
 \ OWN-PATH.
@@ -47,6 +49,9 @@ create DIR-BUF PATH-CAP allot
 create PREV-BUF PATH-CAP allot
 create DRIVER-BUF PATH-CAP allot
 create DEAD-BUF PATH-CAP allot
+create LINK-BUF PATH-CAP allot
+create COPY-BUF PATH-CAP allot
+create KEY-BUF PATH-CAP allot
 variable ROOT-U
 variable SCRIPT-U
 variable TMP-SEEN
@@ -217,6 +222,27 @@ variable LEFT-U
    ROOT$ s" none" A-BUF JOIN ENGINE-ID:PATH-KEY$ STR:LEN 0 T=
    ROOT$ ENGINE-ID:PATH-KEY$ STR:LEN 0 T= ;
 
+\ A hard link and a chmod leave a file's PATH-KEY$; a copy renamed over its
+\ path changes it.
+: CASE-KEY-KEPT ( -- )
+   ROOT$ s" key-eng" A-BUF JOIN {: eng:str :}
+   ROOT$ s" key-link" LINK-BUF JOIN {: link:str :}
+   ROOT$ s" key-copy" COPY-BUF JOIN {: copy:str :}
+   eng s" engine" FS:ATOMIC-WRITE-FILE
+   eng ENGINE-ID:PATH-KEY$ {: was:str :}
+   was STR:DATA KEY-BUF was STR:LEN BYTE-COPY
+   KEY-BUF was STR:LEN >str {: kept:str :}
+   s" a hard link leaves a file's PATH-KEY$" T-LABEL
+   eng link FS:MAKE-LINK
+   eng ENGINE-ID:PATH-KEY$ kept T$=
+   s" a chmod leaves it" T-LABEL
+   eng $1C0 FS:CHMOD-MODE
+   eng ENGINE-ID:PATH-KEY$ kept T$=
+   s" a copy renamed over the path changes it" T-LABEL
+   eng copy FS:COPY-FILE-STREAM
+   copy eng FS:RENAME-FILE
+   eng ENGINE-ID:PATH-KEY$ kept STR:= TFALSE ;
+
 \ ROOT/build holds a build's source, its -o and a dead writer's stage directory.
 : BUILD-DIR$ ( -- str ) ROOT$ s" build" DIR-BUF JOIN ;
 : DEAD$ ( -- str ) BUILD-DIR$ s" .habu-stage-0000000a" DEAD-BUF JOIN ;
@@ -285,6 +311,7 @@ variable LEFT-U
    CASE-SHUT
    CASE-STRAY
    CASE-PATH-KEY
+   CASE-KEY-KEPT
    CASE-BUILD-STAGE ;
 
 : RUN ( -- )

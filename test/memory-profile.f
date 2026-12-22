@@ -34,10 +34,10 @@
 \ quotation as its caller, a heap block's asker past the library's words that
 \ grew it, which follow it after `via`, HEAP:FILL among them where its
 \ quotation keeps a frame, and rejects one whose container no longer sums to
-\ Rss, corrupted on disk. A task's first sight of a word between main's
-\ requires leaves the require check as it is
-\ (test/fixtures/memory-profile/require.f). Eight tasks that take and free,
-\ pinned to one CPU, end well within a deadline
+\ Rss, corrupted on disk, or whose header holds another engine's stamp. A
+\ task's first sight of a word between main's requires leaves the require
+\ check as it is (test/fixtures/memory-profile/require.f). Eight tasks that
+\ take and free, pinned to one CPU, end well within a deadline
 \ (test/fixtures/memory-profile/contend.f).
 \ Each case starts a fresh hb: the flag is read at its start.
 require src/lib/test/assert.f
@@ -360,7 +360,18 @@ HB-TARGET-X86-64? [if]
    dir s" bad.prof" PATH-BUF FS:JOIN-PATH PATH-BUF swap >str
    BUF @ >BYTES len >str FS:WRITE-ALL ;
 
-\ The report of the ended run, of the killed one, and of a corrupted file.
+\ dir's run.prof copied to other.prof with the first digit of its header's
+\ engine stamp changed.
+: RESTAMP ( str -- ) {: dir:str :}
+   dir s" run.prof" PATH-BUF FS:JOIN-PATH PATH-BUF swap >str
+   BUF @ >BYTES CAP FS:READ-ALL {: len:n :}
+   BUF @ 40 + >BYTES {: first:^u8 :}
+   first c@ 1 xor >U8 first c!
+   dir s" other.prof" PATH-BUF FS:JOIN-PATH PATH-BUF swap >str
+   BUF @ >BYTES len >str FS:WRITE-ALL ;
+
+\ The report of the ended run, of the killed one, of a corrupted file and of
+\ another engine's.
 : REPORTED ( str -- ) {: dir:str :}
    dir s" run.prof" REPORTS
    s" the ended run's report" T-LABEL  0 T=
@@ -394,7 +405,12 @@ HB-TARGET-X86-64? [if]
    dir s" bad.prof" REPORTS
    s" a corrupted container is rejected" T-LABEL  EXIT-STATUS:DATAERR T=
    s" the rejection says why" T-LABEL
-   ERR ERR-U @ >str s" containers do not sum to its Rss" STR:CONTAINS? TTRUE ;
+   ERR ERR-U @ >str s" containers do not sum to its Rss" STR:CONTAINS? TTRUE
+   dir RESTAMP
+   dir s" other.prof" REPORTS {: rc:n :}
+   s" another engine's stamp is rejected" T-LABEL
+   ERR ERR-U @ >str s" another engine wrote the memory profile" STR:CONTAINS? TTRUE
+   s" another engine's status" T-LABEL  rc EXIT-STATUS:DATAERR T= ;
 
 \ Runs fixture under --memory-profile into dir's file name, also its argument,
 \ then reads that file into BUF: the number the fixture prints last.

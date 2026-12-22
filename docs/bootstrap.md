@@ -19,8 +19,8 @@ that runs past it has a defect to root-cause, never a longer limit.
 
 Build from the tree's root: a build opens its boot files under the working
 directory and rejects one outside the engine root. Builds write their objects
-under the out root (src/lib/build-out.f), in a directory
-named by the building hb's change time and size, so two hb never share an
+under the out root (src/lib/build-out.f), in a directory named by the
+building hb's stamp (src/lib/engine-id.f KEY$), so two hb never share an
 object.
 
 No route builds hb without an hb. T0 builds Linux x86-64 with

@@ -18,9 +18,10 @@
 \* Each of these steps is a step of its own, so an end may cut any of them
 \* short: a removal leaves a half-removed tree, possibly without its record
 \* or some of its stage directories. An hb file may be deleted or replaced
-\* at any step, and never comes back with the same stamp. Writing a record
-\* is one step: it is staged in the stage directory and renamed into the
-\* tree, so a write cut short leaves the record missing.
+\* at any step, and a stamp that comes back, its modification time set back,
+\* is left out. Writing a record is one step: it is staged in the stage
+\* directory and renamed into the tree, so a write cut short leaves the
+\* record missing.
 EXTENDS Naturals
 
 \* Procs: the processes, each running once. Engines: the hb stamps, each
@@ -238,7 +239,7 @@ End(p) ==
     /\ rmT' = [rmT EXCEPT ![p] = None]
     /\ UNCHANGED <<engine, tree, record, file>>
 
-\* The hb file with stamp e is deleted or replaced; the stamp never returns.
+\* The hb file with stamp e is deleted or replaced.
 EngineGone(e) ==
     /\ file[e]
     /\ file' = [file EXCEPT ![e] = FALSE]
