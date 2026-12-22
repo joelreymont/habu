@@ -63,9 +63,10 @@ suite runs in two to three minutes, five at most.
   what the case's source requires.
 - A spawned `bin/hb` is given what it runs: with no argument it reads its
   program from stdin, and a pipe left open blocks it.
-- A hang is named by its WAIT line, never ended by a clock. A test that sets a
-  deadline of its own and expects it asserts it; a failing test is never fixed
-  by raising a deadline, retry count or sleep.
+- A hang is named by its WAIT line, never ended by a clock, and no clock of a
+  test's own decides its outcome: a test of a deadline the code under test
+  keeps asserts that deadline, and a failing test is never fixed by raising a
+  deadline, retry count or sleep.
 - A host runs one PostgreSQL server and no test starts another: a test that
   needs it runs under test/db/pg-cluster.f, in the database that run makes, through
   libpq's service `habu-test`.
