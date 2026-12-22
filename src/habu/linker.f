@@ -504,14 +504,14 @@ WORD-CELLS 8 * constant WORD-BYTES
 5 constant KIND-SEALED               \ an earlier file's package this file sealed
 6 constant KIND-TYPE                 \ a type entry: a type's record in the types wordlist
 
-\ NAMES maps each name the build's records define, by NAME-SUM, to the record (INDEX-RECS) and, when private, its
-\ package's key (NAME-PKG). HIT marks what the running source names: timed records in HIT-STAMPS, whole pieces in HITS.
+\ NAMES maps each name the build's records define, by NAME-SUM, to the record (INDEX-RECS) and the key a scan
+\ opens to hit it (REC-NAME+).
 DYNAMIC-BUFFER NAMES n               \ slot s: the sum at 3s, 0 while empty, the record (INDEX-RECS), the package key
 DYNAMIC-BUFFER OLD-NAMES n           \ NAMES' slots as it grows
 variable NAMES-CAP                   \ its slots, a power of two
 variable NAMES-N                     \ its filled slots
 variable INDEXED                     \ the record index NAMES holds every record below
-DYNAMIC-BUFFER OPENED n              \ the keys of the packages the running file's source opens
+DYNAMIC-BUFFER OPENED n              \ the keys the running scan opened (NAME-PKG)
 variable OPENED-N
 DYNAMIC-BUFFER HITS n                \ BUILT entry r's mark: 0, or named whole by the running file's source
 TYPED-VARIABLE BODY-HIT bool         \ the source names a record the build's body made
@@ -911,15 +911,26 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
 \ ---- dependencies by name -------------------------------------------------------
 \ A spelled record with a time gets a WORDS entry; one without names its piece whole, as do the pieces that changed it.
 
-\ FNV-1a over the name folded to upper case, so a sum matches every spelling a
-\ lookup may take as the name; never 0.
-: NAME-SUM ( str -- n )
-   {: s:str :}
-   FNV:BASIS32  s STR:LEN 0 ?do
+\ FNV-1a from h over the name folded to upper case, so a sum matches every
+\ spelling a lookup may take as the name.
+: NAME-STEP ( n str -- n )
+   {: h:n s:str :}
+   h  s STR:LEN 0 ?do
       s STR:DATA i + c@ {: c:n :}
       c 97 >=  c 122 <=  and if c 32 - else c then FNV:STEP32
-   loop
-   dup 0= if 1 + then ;
+   loop ;
+
+\ A hash as a sum: never 0, which marks an empty NAMES slot and an open in SPELLS.
+: NONZERO ( n -- n ) dup 0= if 1 + then ;
+
+: NAME-SUM ( str -- n ) {: s:str :}  FNV:BASIS32 s NAME-STEP NONZERO ;
+
+\ The key of package p's public names: the NAME-SUM of `p:`, a text no package's name, which its
+\ private key sums, can be. Two keys that sum alike only open more names.
+: PUBLIC-KEY ( str -- n ) {: p:str :}  FNV:BASIS32 p NAME-STEP 58 FNV:STEP32 NONZERO ;
+
+\ The NAME-SUM of the spelling `p:w`.
+: QUALIFIED-SUM ( str str -- n ) {: p:str w:str :}  FNV:BASIS32 p NAME-STEP 58 FNV:STEP32 w NAME-STEP NONZERO ;
 
 \ Whether slot s of PLACES holds a key other than the key's two cells, third cell, sum and count.
 : SLOT-OTHER? ( n n n n n n -- bool )
@@ -1093,30 +1104,47 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
    s STR:LEN 0 ?do s STR:DATA s STR:LEN + i - 1 - c@ 58 = if s STR:DATA s STR:LEN + i - i >str unloop exit then loop
    s STR:DATA 0 >str ;
 
-\ The key of the package whose private wordlist holds the record, its top-level name's
-\ NAME-SUM; 0 for a record any file may name.
-: NAME-PKG ( n -- n )
+\ The name of the package whose wordlist holds the record, and whether that is its public one; an
+\ empty name for a record in no package's wordlist (a global word, a type entry).
+: REC-HOME ( n -- str bool )
    {: idx:n :}
    idx XREF-REC XREF-WORDLIST {: wid:n :}
    wid WORDLIST-PACKAGE {: p:n hit:bool :}
-   hit 0= if 0 exit then
-   p XREF-REC XREF-PKG-PRIVATE wid <> if 0 exit then
-   p XREF-REC XREF-NAME$ TOP-NAME NAME-SUM ;
+   hit 0= if s" " false exit then
+   p XREF-REC XREF-NAME$  p XREF-REC XREF-PKG-PRIVATE wid <> ;
+
+\ The record's key: 0 for a record any text finds, else by its top-level package, which alone finds a part's
+\ names: a private record's NAME-SUM, a public one's PUBLIC-KEY (OPENS).
+: NAME-PKG ( n -- n )
+   REC-HOME {: p:str pub:bool :}
+   p STR:LEN 0= if 0 exit then
+   p TOP-NAME  pub if PUBLIC-KEY else NAME-SUM then ;
 
 EXPORT BOOT:TYPES-WL
 
-\ The record's name into NAMES with the value. A packaged type's entry is named
-\ `A:turn`, but `using A`, `package A` and `A:box<A:turn>` spell only `turn`:
-\ its tail is filed too.
+\ The package up to the first ':' of a type entry's name, whose tail is keyed as a public word is (`A:turn`
+\ gives A); an empty name for a name with no ':' and for an instance's (`VEC:vector<u8>`, `box<A:turn>`).
+: TYPE-PKG ( str -- str )
+   {: a:str :}
+   a STR:LEN 0 ?do a STR:DATA i + c@ 60 = if a STR:DATA 0 >str unloop exit then loop
+   a TAIL-NAME STR:LEN 0= if a STR:DATA 0 >str exit then
+   a TOP-NAME ;
+
+\ The record's name into NAMES with the value, a top-level package's public W also as `P:W` with key 0, and a
+\ packaged type's tail, which `using A` and `package A` spell bare, with its package's PUBLIC-KEY (TYPE-PKG).
 : REC-NAME+ ( n n -- )
    {: idx:n v:n :}
    idx XREF-REC XREF-NAME$ {: a:str :}
    a STR:LEN 0= if exit then
    idx NAME-PKG {: pkg:n :}
    a NAME-SUM v pkg NAME+
+   idx REC-HOME {: p:str pub:bool :}
+   pub  p TOP-NAME STR:LEN p STR:LEN =  and if p a QUALIFIED-SUM v 0 NAME+ then
    idx XREF-REC XREF-WORDLIST TYPES-WL <> if exit then
    a TAIL-NAME {: t:str :}
-   t STR:LEN 0<> if t NAME-SUM v pkg NAME+ then ;
+   t STR:LEN 0= if exit then
+   a TYPE-PKG {: tp:str :}
+   t NAME-SUM v  tp STR:LEN 0= if 0 else tp PUBLIC-KEY then  NAME+ ;
 
 \ The records [INDEXED, end) of the entry into NAMES, each as -1 when the entry is negative, the
 \ build's body; -2 - entry, its piece named whole, when it has no time (REC-TIME); else its index.
@@ -1128,7 +1156,7 @@ EXPORT BOOT:TYPES-WL
    loop
    end INDEXED ! ;
 
-\ True for a public name's key, 0, and for a package the running scan opened.
+\ True for key 0, a record's any text finds, and for a key the running scan opened.
 : OPENED? ( n -- bool )
    {: pkg:n :}
    pkg 0= if true exit then
@@ -1149,7 +1177,7 @@ EXPORT BOOT:TYPES-WL
    v HIT-STAMPS @ HIT-STAMP @ = if exit then
    HIT-STAMP @ v HIT-STAMPS !  1 HIT-N +!  v NAMED-RECS BYTES@ U64+ ;
 
-\ Marks every record NAMES holds the sum for, a private name's only once its package is open.
+\ Marks every record NAMES holds the sum for whose key OPENED? holds.
 : HIT ( n -- )
    {: sum:n :}
    NAMES-CAP @ 1 - {: mask:n :}
@@ -1194,7 +1222,7 @@ EXPORT BOOT:TYPES-WL
    RUN-N @ 1 + 2 *  RUN-CAP @ > if GROW-RUN then
    sum RUN-SUM+ if  sum SPELLS BYTES@ U64+  sum HIT  then ;
 
-\ SPELL-TEXT's OPENED+ of a sum OPENED? lacks: SPELLS gains 0, which no NAME-SUM is, then the sum, and a run starts.
+\ SPELL-TEXT's OPENED+ of a key OPENED? lacks: SPELLS gains 0, which no NAME-SUM is, then the key, and a run starts.
 : SPELL-OPEN ( n -- )
    {: sum:n :}
    sum OPENED? if exit then
@@ -1208,18 +1236,41 @@ EXPORT BOOT:TYPES-WL
 \ A byte that ends a type argument in a span: '<', '>' and ','.
 : ARG-CUT? ( n -- bool ) {: c:n :}  c 60 =  c 62 = or  c 44 = or ;
 
+\ A byte that leads a type and is no part of its name: '^' of a pointer, '&' of a lent input.
+: TYPE-LEAD? ( n -- bool ) {: c:n :}  c 94 =  c 38 = or ;
+
 variable PART-AT                     \ SPELL-TEXT's running part's first byte
 variable ARG-FROM                    \ its running argument's
 variable WORD-AT                     \ its running word's
+variable QUAL-AT                     \ its running argument's, ':' bytes included
 TYPED-VARIABLE JOINED bool           \ the running word holds a ':' or '"'
 TYPED-VARIABLE FIRST-WORD bool       \ no word has ended on the running line
 TYPED-VARIABLE SKIP bool             \ the running line is a comment
-TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
+\ What the word after the last word ended opens: nothing; its package, private and public names
+\ (`package`); its package's public names (`using`).
+ENUM opens-next nothing pkg-names public-names ;ENUM
+TYPED-VARIABLE NEXT-OPENS opens-next
 
 \ SPELL-HIT for the source's bytes [from, to) when there are any.
 : HIT-SPAN ( ^u8 n n -- )
    {: src:^ from:n to:n :}
    to from > if src from +  to from - >str  NAME-SUM SPELL-HIT then ;
+
+\ The offset of the last ':' in the source's bytes [from, to), or -1.
+: LAST-COLON ( ^u8 n n -- n )
+   {: src:^ from:n to:n :}
+   to from - 0 ?do  to i - 1 - {: k:n :}  src k + c@ 58 = if k unloop exit then  loop
+   -1 ;
+
+\ HIT-SPAN of each qualified name the argument [from, to) holds, from its first byte and from past each ':':
+\ `A:box<A:turn>`, `t:A:turn` and `^A:turn` give `A:turn`, as a packaged type's tail is keyed (REC-NAME+).
+: QUAL-SPANS ( ^u8 n n -- )
+   {: src:^ from:n to:n :}
+   src from to LAST-COLON {: last:n :}
+   last 0< if exit then
+   last 1 + from ?do
+      i from = if true else src i + 1 - c@ 58 = then  if src i to HIT-SPAN then
+   loop ;
 
 \ True when the word [from, to) is `\` and its line's first: the line is a comment. A `\` later
 \ in a line may be text a parsing word takes (`[char] \ STR:INDEX-OF`), so it starts none.
@@ -1227,12 +1278,18 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
    {: src:^ from:n to:n :}
    FIRST-WORD @  to from - 1 =  and if src from + c@ 92 = else false then ;
 
-\ The word [from, to), not empty: the package it names opens when it follows `package`.
+\ The word [from, to), not empty: the package it names opens as NEXT-OPENS says.
 : OPENS ( ^u8 n n -- )
    {: src:^ from:n to:n :}
    src from +  to from - >str {: a:str :}
-   AFTER-PACKAGE @ if a NAME-SUM SPELL-OPEN then
-   a s" package" STR:=CI AFTER-PACKAGE ! ;
+   NEXT-OPENS @ MATCH opens-next
+      nothing OF ENDOF
+      pkg-names OF a NAME-SUM SPELL-OPEN  a PUBLIC-KEY SPELL-OPEN ENDOF
+      public-names OF a PUBLIC-KEY SPELL-OPEN ENDOF
+   ;MATCH
+   a s" package" STR:=CI if construct opens-next pkg-names else
+      a s" using" STR:=CI if construct opens-next public-names else construct opens-next nothing then
+   then NEXT-OPENS ! ;
 
 \ The running word ends at byte i, the blank c.
 : WORD-END ( ^u8 n n -- )
@@ -1240,33 +1297,39 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
    src WORD-AT @ i COMMENT?  c 10 <>  and if true SKIP ! exit then
    src PART-AT @ i HIT-SPAN
    ARG-FROM @ PART-AT @ > if src ARG-FROM @ i HIT-SPAN then
-   JOINED @ if src WORD-AT @ i HIT-SPAN then
+   JOINED @ if src WORD-AT @ i HIT-SPAN  src QUAL-AT @ i QUAL-SPANS then
    i WORD-AT @ > if src WORD-AT @ i OPENS  false FIRST-WORD ! then
    c 10 = if true FIRST-WORD ! then
-   i 1 + PART-AT !  i 1 + ARG-FROM !  i 1 + WORD-AT !  false JOINED ! ;
+   i 1 + PART-AT !  i 1 + ARG-FROM !  i 1 + WORD-AT !  i 1 + QUAL-AT !  false JOINED ! ;
 
-\ SPELL-HIT for each name outside comment lines: a span between CUT? bytes, a
-\ run of it between ARG-CUT? bytes (`box<turn>`: box<turn>, box, turn) and a
-\ joined word (`P:W`: P, W, P:W).
+\ SPELL-HIT for each name outside comment lines: a span between CUT? bytes, its runs between ARG-CUT? bytes, each past
+\ a type's leading '^' or '&' (`box<^turn>`: box<^turn>, box, turn), a joined word (`P:W`: P, W, P:W) and QUAL-SPANS'.
 : SPELL-TEXT ( str -- )
    {: src:str :}
-   0 PART-AT !  0 ARG-FROM !  0 WORD-AT !  false JOINED !
-   true FIRST-WORD !  false SKIP !  false AFTER-PACKAGE !   \ a text's last word opens nothing in the next
+   0 PART-AT !  0 ARG-FROM !  0 WORD-AT !  0 QUAL-AT !  false JOINED !
+   true FIRST-WORD !  false SKIP !  construct opens-next nothing NEXT-OPENS !   \ a text's last word opens nothing in the next
    src STR:LEN 0 ?do
       src STR:DATA i + c@ {: c:n :}
       SKIP @ if
          c 10 = if
             false SKIP !  true FIRST-WORD !
-            i 1 + PART-AT !  i 1 + ARG-FROM !  i 1 + WORD-AT !
+            i 1 + PART-AT !  i 1 + ARG-FROM !  i 1 + WORD-AT !  i 1 + QUAL-AT !
          then
       else
          c BLANK? if src STR:DATA i c WORD-END else
-            c CUT? if
-               src STR:DATA PART-AT @ i HIT-SPAN
-               ARG-FROM @ PART-AT @ > if src STR:DATA ARG-FROM @ i HIT-SPAN then
-               i 1 + PART-AT !  i 1 + ARG-FROM !  true JOINED !
+            c TYPE-LEAD?  ARG-FROM @ i =  and if
+               i 1 + ARG-FROM !  i 1 + QUAL-AT !
             else
-               c ARG-CUT? if src STR:DATA ARG-FROM @ i HIT-SPAN  i 1 + ARG-FROM ! then
+               c CUT? if
+                  src STR:DATA PART-AT @ i HIT-SPAN
+                  ARG-FROM @ PART-AT @ > if src STR:DATA ARG-FROM @ i HIT-SPAN then
+                  i 1 + PART-AT !  i 1 + ARG-FROM !  true JOINED !
+               else
+                  c ARG-CUT? if
+                     src STR:DATA ARG-FROM @ i HIT-SPAN  src STR:DATA QUAL-AT @ i QUAL-SPANS
+                     i 1 + ARG-FROM !  i 1 + QUAL-AT !
+                  then
+               then
             then
          then
       then
@@ -5140,15 +5203,26 @@ EXPORT CHECK:DROP-FACTS
    t PIECE-STORES-TIME BUILT+ ;
 
 
-\ SPELL-HIT of the record's name, and of a type entry's tail as REC-NAME+ files it.
+\ SPELL-OPEN of the private and public names of the top-level package of the named one, if any.
+: OPEN-PKG ( str -- )
+   {: p:str :}
+   p STR:LEN 0= if exit then
+   p TOP-NAME {: t:str :}
+   t NAME-SUM SPELL-OPEN  t PUBLIC-KEY SPELL-OPEN ;
+
+\ SPELL-HIT of the record's name, and of a type entry's tail as REC-NAME+ files it, after opening the package that
+\ holds or qualifies it: a definer may make a name in a package the text never opens.
 : REC-HIT ( n -- )
    {: idx:n :}
    idx XREF-REC XREF-NAME$ {: a:str :}
    a STR:LEN 0= if exit then
+   idx REC-HOME drop OPEN-PKG
    a NAME-SUM SPELL-HIT
    idx XREF-REC XREF-WORDLIST TYPES-WL <> if exit then
    a TAIL-NAME {: t:str :}
-   t STR:LEN 0<> if t NAME-SUM SPELL-HIT then ;
+   t STR:LEN 0= if exit then
+   a TYPE-PKG OPEN-PKG
+   t NAME-SUM SPELL-HIT ;
 
 \ REC-HIT of every record the piece made: a definer may derive a record's name, which no
 \ source spells, so a live word of that name makes the object not hold.
@@ -5156,15 +5230,14 @@ EXPORT CHECK:DROP-FACTS
    ndict@ FILE-REC @ ?do i REC-HIT loop ;
 
 \ A name the part looked up in wordlist wid: a retired wordlist's lookup makes the part never link,
-\ and a package's private wordlist's lookup opens the package for the name's hit.
+\ and a package's wordlist's lookup opens that wordlist's names (NAME-PKG) for the name's hit.
 : SPELL-LOOKUP ( str n -- )
    {: s:str wid:n :}
    wid WL:RETIRED =  wid WL:RETIRED-NAMESPACE =  or if true UNLINKABLE ! then
    wid WORDLIST-PACKAGE {: pkg:n hit:bool :}
    hit if
-      pkg XREF-REC XREF-PKG-PRIVATE wid = if
-         pkg XREF-REC XREF-NAME$ TOP-NAME NAME-SUM SPELL-OPEN
-      then
+      pkg XREF-REC XREF-NAME$ TOP-NAME {: t:str :}
+      pkg XREF-REC XREF-PKG-PRIVATE wid = if t NAME-SUM else t PUBLIC-KEY then SPELL-OPEN
    then
    s NAME-SUM SPELL-HIT ;
 

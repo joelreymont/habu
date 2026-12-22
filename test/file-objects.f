@@ -87,8 +87,13 @@ package FILE-OBJECTS-TEST
 65 constant READS-DEVICE                 \ and device.f's
 66 constant CALL-A                       \ the call sequence's a.f's
 67 constant LAID-M                       \ the inserted-text sequence's m.f's
-68 constant TAILS                        \ TAIL$'s tails
-55 constant FILES-C                     \ build C's objects
+68 constant SCOPED-STR                   \ the scoped sequence's str.f's,
+69 constant SCOPED-USED                  \ used.f's,
+70 constant SCOPED-INNER                 \ inner.f's,
+71 constant SCOPED-QUAL                  \ qual.f's
+72 constant SCOPED-INQ                   \ and inq.f's
+73 constant TAILS                        \ TAIL$'s tails
+61 constant FILES-C                     \ build C's objects
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
 16384 constant STATE-CAP                 \ a build's output before its last line
@@ -305,6 +310,11 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    i READS-TASK = if s" /reads/task.f.hfo" exit then
    i READS-ANCHORED = if s" /reads/anchored.f.hfo" exit then
    i READS-DEVICE = if s" /reads/device.f.hfo" exit then
+   i SCOPED-STR = if s" /scoped/str.f.hfo" exit then
+   i SCOPED-USED = if s" /scoped/used.f.hfo" exit then
+   i SCOPED-INNER = if s" /scoped/inner.f.hfo" exit then
+   i SCOPED-QUAL = if s" /scoped/qual.f.hfo" exit then
+   i SCOPED-INQ = if s" /scoped/inq.f.hfo" exit then
    s" /test/fixtures/file-objects/seal-second.f.hfo" ;
 
 : ROOT! ( str -- ) {: out:str :}
@@ -382,15 +392,11 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ writes; a rejected file writes none.
 : CHECK-STOP ( -- )
    s" C" WHICH!
-   s" the build wrote fifty-five objects" LABEL  C$ OBJECTS FILES-C T=
+   s" the build wrote sixty-one objects" LABEL  C$ OBJECTS FILES-C T=
    C$ s" C" 0 SAME-OBJECT  C$ s" C" 1 SAME-OBJECT ;
 
-\ A file compiles when it is edited, when what its object names in another file changes, when an
-\ earlier file that defines a public name it spells, or a private name of a package it opens, is
-\ edited, when an earlier file lays a string its object lays, when it is loaded without the
-\ files its object names, when files that
-\ stored into a cell it read load in another order, or when its records do not fit the dictionary;
-\ any other file links, a compile after it included.
+\ A file compiles when it, or what it depends on by architecture.md "A part depends on the earlier words and data it
+\ uses", changes, or when its records do not fit the dictionary; any other file links, a compile after it included.
 : CHECK-EDIT ( -- )
    s" C" WHICH!
    s" the mixed builds compile 0, 1 and 0 files" LABEL
@@ -399,6 +405,12 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    STATE-W STATE-W-U @ >str s\" edit: compiled 2 2 0\n" STR:CONTAINS? TTRUE
    s" the tail builds compile 2, 1, 0 and 1 files" LABEL
    STATE-W STATE-W-U @ >str s\" tail: compiled 2 1 0 1\n" STR:CONTAINS? TTRUE
+   s" the hat builds compile 2, 1, 0 and 1 files" LABEL
+   STATE-W STATE-W-U @ >str s\" \nhat: compiled 2 1 0 1\n" STR:CONTAINS? TTRUE
+   s" the lent builds compile 2, 1, 0 and 1 files" LABEL
+   STATE-W STATE-W-U @ >str s\" lent: compiled 2 1 0 1\n" STR:CONTAINS? TTRUE
+   s" the global-hat builds compile 2, 1, 0 and 1 files" LABEL
+   STATE-W STATE-W-U @ >str s\" global-hat: compiled 2 1 0 1\n" STR:CONTAINS? TTRUE
    s" the share builds compile 2, 2 and 0 files" LABEL
    STATE-W STATE-W-U @ >str s\" share: compiled 2 2 0\n" STR:CONTAINS? TTRUE
    s" the laid builds compile 2, 2 and 0 files" LABEL
@@ -413,8 +425,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    STATE-W STATE-W-U @ >str s\" order: compiled 4 3 0 3\n" STR:CONTAINS? TTRUE
    s" the build after the body's caught text that left a record is rejected E-FAILED" LABEL
    STATE-W STATE-W-U @ >str s\" none: compiled -9690\n" STR:CONTAINS? TTRUE
-   s" the words builds compile 5, 4, 0 and 2 files, then stop 70 at c.f's A2" LABEL
-   STATE-W STATE-W-U @ >str s\" words: compiled 5 4 0 2 70\n" STR:CONTAINS? TTRUE
+   s" the words builds compile 5, 4, 0 and 1 files, then stop 70 at c.f's A2" LABEL
+   STATE-W STATE-W-U @ >str s\" words: compiled 5 4 0 1 70\n" STR:CONTAINS? TTRUE
    s" the ran builds compile 4, 1, 3, 0, 3 and 0 files" LABEL
    STATE-W STATE-W-U @ >str s\" ran: compiled 4 1 3 0 3 0\n" STR:CONTAINS? TTRUE
    s" the stores builds compile 4, 1, 2, 2, 2, 0 and 2 files" LABEL
@@ -785,7 +797,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    cs MARK-S !  cns MARK-NS ! ;
 
 \ FOUND$ leaves out a program's end file's object, new on each source edit, and src/lib/program-id.f's,
-\ which is rewritten with app-end.f's.
+\ which loads after the program's own files.
 : NEWER-SEEN ( str -- )
    {: p:str :}
    p s" .hfo" STR:ENDS-WITH? 0= if exit then
@@ -938,7 +950,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    CMD:OUT$ s\" \nby source\n" STR:CONTAINS? TTRUE ;
 
 \ Guards a lock across a build: L's program holds no mutex the build locked and takes HELD, which log-first.f left
-\ held; and linker.f OWNED-RECORDS: L2, after M rewrites app-end.f's object, rewrites only it and program-id.f's.
+\ held; and linker.f OWNED-RECORDS: L2, after M rewrites app-end.f's object, rewrites only it.
 \ M's size report groups its code by package and by source.
 : LOG-CASE ( CMD:command -- CMD:command )
    s" L" WHICH!  s" test/fixtures/file-objects/log-main.f" FIXTURE-BUILD 0= if exit then
@@ -949,7 +961,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build links log-first.f" LOG-FIRST LINKED
    F$ REWRITTEN {: n:n :}
    s" the build rewrites only app-end.f's object" LABEL  n 1 T=
-   s" and program-id.f's" LABEL  PID-N @ 1 T=
+   s" and not program-id.f's" LABEL  PID-N @ 0 T=
    s" and no end file's" LABEL  END-N @ 0 T=
    s" the object it rewrites is app-end.f's" LABEL  FOUND$ s" /app-end.f.hfo" STR:ENDS-WITH? TTRUE
    LOG-RUN ;
@@ -2689,6 +2701,63 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" 24\n32\n7\n11\n8\n12\n"
    s" the program prints a cold build's numbers" PRINTS-RUN ;
 
+\ The scoped sequence's q.f: package FILE-OBJECTS-NQ's public K, and a public
+\ NSW and type nst when the flag is true.
+: WRITE-NQ ( bool -- )
+   {: own:bool :}
+   s\" package FILE-OBJECTS-NQ public\n: K ( -- n ) 1 ;\n" SRC+
+   own if s\" : NSW ( -- n ) 2 ;\nNEWTYPE nst\n" SRC+ then
+   s\" ;package\n" SRC+  s" q.f" NEST-WRITE ;
+
+\ Each file's constant is 1 when scope-find finds NSW as it loads: str.f spells NSW and nst only in strings and
+\ a comment, used.f under its own using, inner.f under loader.f's, qual.f qualified, inq.f inside FILE-OBJECTS-NQ.
+: WRITE-SCOPED ( -- )
+   L$ s" scoped" NEST-DIR FS:JOIN-PATH NEST-DIR-U !
+   NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
+   s\" package FILE-OBJECTS-NP public\n: FOUND ( str -- n )\n" SRC+
+   s\"    scope-find drop drop drop MATCH nullable none OF 0 ENDOF some OF drop 1 ENDOF ;MATCH ;\n" SRC+
+   s\" ;package\n" SRC+  s" np.f" NEST-WRITE
+   false WRITE-NQ
+   s" np.f" REQUIRE+  s" q.f" REQUIRE+
+   s\" s\" NSW\" FILE-OBJECTS-NP:FOUND constant FILE-OBJECTS-NSV ( not NSW )\n" SRC+
+   s\" : FILE-OBJECTS-NST$ ( -- str ) s\" nst\" ;\n" SRC+  s" str.f" NEST-WRITE
+   s" np.f" REQUIRE+  s" q.f" REQUIRE+
+   s\" using FILE-OBJECTS-NQ\ns\" NSW\" FILE-OBJECTS-NP:FOUND constant FILE-OBJECTS-NUV\n;using\n" SRC+
+   s" used.f" NEST-WRITE
+   s" np.f" REQUIRE+  s\" s\" NSW\" FILE-OBJECTS-NP:FOUND constant FILE-OBJECTS-NIV\n" SRC+
+   s" inner.f" NEST-WRITE
+   s" np.f" REQUIRE+  s" q.f" REQUIRE+  s\" using FILE-OBJECTS-NQ\n" SRC+
+   s" inner.f" REQUIRE+  s\" ;using\n" SRC+  s" loader.f" NEST-WRITE
+   s" np.f" REQUIRE+  s" q.f" REQUIRE+
+   s\" s\" FILE-OBJECTS-NQ:NSW\" FILE-OBJECTS-NP:FOUND constant FILE-OBJECTS-NQV\n" SRC+
+   s" qual.f" NEST-WRITE
+   s" np.f" REQUIRE+  s" q.f" REQUIRE+
+   s\" package FILE-OBJECTS-NQ global\n" SRC+
+   s\" s\" NSW\" FILE-OBJECTS-NP:FOUND constant FILE-OBJECTS-NPV\n;package\n" SRC+
+   s" inq.f" NEST-WRITE
+   s" np.f" REQUIRE+  s" q.f" REQUIRE+     \ first, so each file below is one part
+   s" str.f" REQUIRE+  s" used.f" REQUIRE+  s" loader.f" REQUIRE+  s" inner.f" REQUIRE+
+   s" qual.f" REQUIRE+  s" inq.f" REQUIRE+
+   s" : MAIN ( -- ) FILE-OBJECTS-NSV . FILE-OBJECTS-NUV . FILE-OBJECTS-NIV . " SRC+
+   s\" FILE-OBJECTS-NQV . FILE-OBJECTS-NPV . cr ;\n" SRC+
+   s" main.f" NEST-WRITE ;
+
+\ Guards a public name's dependency where lookup finds it: once q.f gains public NSW and type nst, SC2 links
+\ str.f, compiles the files whose lookups find NSW, and its program prints what a cold build prints.
+: SCOPED-CASE ( CMD:command -- CMD:command )
+   WRITE-SCOPED
+   s" SC" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
+   s\" 0\n0\n0\n0\n0\n\n" s" the program finds no NSW" PRINTS-RUN
+   SCOPED-STR KEEP  SCOPED-USED KEEP  SCOPED-INNER KEEP  SCOPED-QUAL KEEP  SCOPED-INQ KEEP
+   true WRITE-NQ
+   s" SC2" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
+   s" the build links str.f" SCOPED-STR LINKED
+   s" the build compiles used.f" SCOPED-USED COMPILED
+   s" the build compiles inner.f" SCOPED-INNER COMPILED
+   s" the build compiles qual.f" SCOPED-QUAL COMPILED
+   s" the build compiles inq.f" SCOPED-INQ COMPILED
+   s\" 0\n1\n1\n1\n1\n\n" s" the program prints a cold build's numbers" PRINTS-RUN ;
+
 \ The evaluated sequence's a.f: package P's private Z, and a private K when the
 \ flag is true.
 : WRITE-P ( bool -- )
@@ -2864,7 +2933,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
       PUBLIC-LOOKUP-CASE CLAUSE-CASE DERIVED-CASE READS-CASE ARENA-CASE PFIELD-CASE
       MUTUAL-CASE VREC-CASE
       DIVISOR-CASE ROUTE-CASE CALLS-CASE SPELLED-CASE FOLDED-CASE FOLDED-TOP-CASE PACKAGED-CASE
-      EVALUATED-CASE OPENED-CASE BUILT-CASE CAST-CASE CROSS-CASE ;]
+      SCOPED-CASE EVALUATED-CASE OPENED-CASE BUILT-CASE CAST-CASE CROSS-CASE ;]
    CMD:WITH-COMMAND ;
 
 

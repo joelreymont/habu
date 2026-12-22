@@ -224,9 +224,13 @@ one file.
 each is in the build with the time the part's object recorded:
 
 - a word or a stretch of data its compiled code refers to;
-- a public word its source, or a text its compile evaluates, spells outside
-  comment lines, and for a part that reopens a package, or evaluates a text
-  that does, that package's private words too;
+- a word its source, or a text its compile evaluates, spells outside comment
+  lines where a lookup could find it: a global word or type anywhere; a
+  package's public word or type spelled `P:W`, in a type's arguments too, or
+  bare once the text opens P (`package P`, or the package A of a part `A:B`)
+  or `using P`; a package's private word bare once the text opens its
+  package. A part that starts inside a package or a `using` never links, so
+  the text holds every scope its lookups search;
 - each name its compile looked up in the dictionary, as `'`, `search-wl` and
   `scope-find` do, whether a word held it or not, a type's name aside;
 - the name of each record it made, which no earlier word may hold;

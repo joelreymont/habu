@@ -238,8 +238,6 @@ PATH-CAP BUFFER: FIFTH-BUF
    dst u >str ;
 
 : EDIT-A$ ( -- str ) s" edit" s" a.f" FIRST-BUF FILE-IN ;
-: TAIL-C$ ( -- str ) s" tail" s" c.f" FIRST-BUF FILE-IN ;
-: TAIL-D$ ( -- str ) s" tail" s" d.f" SECOND-BUF FILE-IN ;
 : SHARE-P$ ( -- str ) s" share" s" p.f" FIRST-BUF FILE-IN ;
 : SHARE-Q$ ( -- str ) s" share" s" q.f" SECOND-BUF FILE-IN ;
 : LAID-R$ ( -- str ) s" laid" s" r.f" FIRST-BUF FILE-IN ;
@@ -294,22 +292,55 @@ PATH-CAP BUFFER: FIFTH-BUF
    EDIT-BUILD {: three:n :}
    s" edit: compiled " one two three RESULTS. cr ;
 
-: TAIL-BUILD ( -- n )
-   [: s" app" RTARGET:HOST-TARGET [: TAIL-C$ included  TAIL-D$ included ;] LINKER:WITH ;] catch RESULT ;
+\ ---- a later file that spells an earlier file's name ----
+\ The case's directory, kept here: LINKER:WITH's body reading a local is E-LOCAL-ESCAPE.
+PATH-CAP BUFFER: LEAD-BUF  variable LEAD-U
 
-\ d.f, the later file, gains a variable before its first. The fourth build loads
-\ d.f alone: its object names c.f, which defines V, a name d.f spells, so it compiles.
+: LEAD-FILE$ ( str ^u8 -- str )
+   {: name:str dst:^ :}
+   LEAD-BUF LEAD-U @ >str name dst FS:JOIN-PATH {: u:n :}
+   dst u >str ;
+: LEAD-C$ ( -- str ) s" c.f" FIRST-BUF LEAD-FILE$ ;
+: LEAD-D$ ( -- str ) s" d.f" SECOND-BUF LEAD-FILE$ ;
+
+: LEAD-BUILD ( -- n )
+   [: s" app" RTARGET:HOST-TARGET [: LEAD-C$ included  LEAD-D$ included ;] LINKER:WITH ;] catch RESULT ;
+
+\ d.f's public V with the spelling in a comment, after a variable W when the flag is true.
+: LEAD-D! ( str bool -- )
+   {: spell:str grown:bool :}
+   LEAD-D$ s" package FILE-OBJECTS-LEAD-D public " FS:WRITE-ALL
+   grown if LEAD-D$ s" variable W " FS:APPEND-FILE then
+   LEAD-D$ s" variable V ( " FS:APPEND-FILE
+   LEAD-D$ spell FS:APPEND-FILE
+   LEAD-D$ s\"  ) ;package\n" FS:APPEND-FILE ;
+
+\ c.f, then d.f, which spells c.f's name in a comment and gains a variable before its first in the second build. The
+\ fourth build loads d.f alone, which compiles only when d.f's object names c.f.
+: LEAD-TAILS ( str str str -- )
+   {: dir:str c:str spell:str :}
+   BUILD-OUT:BASE$ dir LEAD-BUF FS:JOIN-PATH LEAD-U !
+   LEAD-BUF LEAD-U @ >str FS:MAKE-DIR
+   LEAD-C$ c FS:WRITE-ALL
+   spell false LEAD-D!
+   LEAD-BUILD {: one:n :}
+   spell true LEAD-D!
+   LEAD-BUILD {: two:n :}
+   LEAD-BUILD {: three:n :}
+   [: s" app" RTARGET:HOST-TARGET [: LEAD-D$ included ;] LINKER:WITH ;] catch RESULT {: four:n :}
+   dir type  s" : compiled " one two three RESULTS.  space four FMT:.INT cr ;
+
 : TAILS ( -- )
-   s" tail" DIR$ FS:MAKE-DIR
-   TAIL-C$ s\" package FILE-OBJECTS-TAIL-C public variable V ;package\n" FS:WRITE-ALL
-   TAIL-D$ s\" package FILE-OBJECTS-TAIL-D public variable V ;package\n" FS:WRITE-ALL
-   TAIL-BUILD {: one:n :}
-   TAIL-D$ s\" package FILE-OBJECTS-TAIL-D public variable W variable V ;package\n"
-   FS:WRITE-ALL
-   TAIL-BUILD {: two:n :}
-   TAIL-BUILD {: three:n :}
-   [: s" app" RTARGET:HOST-TARGET [: TAIL-D$ included ;] LINKER:WITH ;] catch RESULT {: four:n :}
-   s" tail: compiled " one two three RESULTS.  space four FMT:.INT cr ;
+   s" tail" s\" package FILE-OBJECTS-LEAD-C public variable V ;package\n" s" FILE-OBJECTS-LEAD-C:V" LEAD-TAILS ;
+
+: HATS ( -- )
+   s" hat" s\" package FILE-OBJECTS-LEAD-C public variable V ;package\n" s" ^FILE-OBJECTS-LEAD-C:V" LEAD-TAILS ;
+
+: LENTS ( -- )
+   s" lent" s\" package FILE-OBJECTS-LEAD-C public variable V ;package\n" s" &FILE-OBJECTS-LEAD-C:V" LEAD-TAILS ;
+
+: GLOBAL-HATS ( -- )
+   s" global-hat" s\" variable FILE-OBJECTS-LEAD-G\n" s" ^FILE-OBJECTS-LEAD-G" LEAD-TAILS ;
 
 : SHARE-BUILD ( -- n )
    [: s" app" RTARGET:HOST-TARGET [: SHARE-P$ included  SHARE-Q$ included ;] LINKER:WITH ;] catch RESULT ;
@@ -445,8 +476,8 @@ PATH-CAP BUFFER: FIFTH-BUF
       LINKER:WITH ;]
    catch RESULT ;
 
-\ A file depends on each earlier word its source spells, not on the word's whole piece: A1's edit compiles b.f, d.f
-\ and e.f, not c.f, which spells A2; a new C in a.f compiles c.f, and A2's removal compiles it again, rejected for A2.
+\ A file depends on each earlier word its lookups can find, not on that word's piece: A1's edit compiles b.f, d.f and
+\ e.f, not c.f; a public C in a.f compiles only a.f, which c.f never opens; A2's removal compiles c.f, rejected for A2.
 : BY-WORD ( -- )
    s" words" DIR$ FS:MAKE-DIR
    WORDS-A$ s\" package FILE-OBJECTS-WORDS public : A1 ( -- n ) 1 ; : A2 ( -- n ) 2 ; ;package\n" FS:WRITE-ALL
@@ -770,7 +801,7 @@ RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
    s" app" RTARGET:HOST-TARGET [: STOP-STORE ;] LINKER:WITH
    s" app" RTARGET:HOST-TARGET [: STOP-GAP ;] LINKER:WITH
    s" app" RTARGET:HOST-TARGET [: STOP-WORDLIST ;] LINKER:WITH
-   MIXED EDITS TAILS SHARES LAIDS PRIVS PARTS TWINS ORDERS NONES BY-WORD BY-RUN
+   MIXED EDITS TAILS HATS LENTS GLOBAL-HATS SHARES LAIDS PRIVS PARTS TWINS ORDERS NONES BY-WORD BY-RUN
    BY-STORES BY-GAIN BY-OWN BY-THROUGH BY-FULL
    s" app" RTARGET:HOST-TARGET [: STOP-OLDER ;] LINKER:WITH
    s" stopped" type cr ;
