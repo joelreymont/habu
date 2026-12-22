@@ -202,6 +202,24 @@ TYPED-VARIABLE HEAD-HOOK [ -- ]
    ['] DEBUG-SEEN DEBUG-PIECE-BODY ! ;
 
 
+TYPED-VARIABLE CANCEL-HOOK [ -- ]
+variable CANCEL-IDX
+
+: CANCEL-DEBUG ( n n str n -- n ) {: raw:n kind:n piece:str easy:n :}
+   raw kind piece easy DEBUG-SEEN drop
+   CANCEL-IDX @ REC-STATE@ STATE-CANCEL = if
+      ['] DEBUG-SEEN DEBUG-PIECE-BODY !
+      CANCEL-HOOK @ execute
+   then 0 ;
+
+\ The hook runs once, on the loop task, at the first piece logged while record
+\ idx is CANCEL, until HEAD-OUT-OFF: for a transfer whose connection stays
+\ quiet, the "closing connection" curl_multi_remove_handle logs in CANCEL-RUN.
+: CURL-TEST:ON-CANCEL-LOG ( n [ -- ] -- )
+   CANCEL-HOOK ! CANCEL-IDX !
+   ['] CANCEL-DEBUG DEBUG-PIECE-BODY ! ;
+
+
 OPT-LONG 98 + constant OPT-BUFFER-SIZE    \ CURLOPT_BUFFERSIZE
 
 \ libcurl's smallest receive buffer, so each body piece is at most 1024 bytes.
@@ -4564,6 +4582,8 @@ variable HALT-PASSED
 variable HALT-IDX                       \ HALT-HANDLE's record, published by HALT-PARKED
 variable PIECE-HELD                     \ the loop is held inside a piece
 variable CLEANUP-HELD                   \ PIECE-HELD when the halted waiter's cleanup ran
+variable REMOVE-HELD                    \ the loop is held inside a cancel's removal
+variable SECOND-STARTED                 \ START returned while REMOVE-HELD
 variable EARLY-MODE
 variable DONE-COLLECTED
 variable DONE-RC
@@ -5646,6 +5666,69 @@ variable EXIT-BEGUN
    BODY$ HELLO$ T$= ;
 
 
+: CANCELLED-WORK ( -- )
+   LEAVE-WAIT
+   1 HALT-PASSED atomic! ;
+
+
+: SECOND-WORK ( -- )
+   OWNER-HANDLE @ BODY-CAP >LEN BODY CURL:START EXPECT-OK
+   1 SECOND-STARTED atomic!
+   OWNER-HANDLE @ AWAIT-ONE ;
+
+
+\ On the loop task inside CANCEL-RUN's curl_multi_remove_handle: holds the loop
+\ there until another task's START has returned and the halted owner waits for
+\ the loop in ABANDON, or has ended.
+: REMOVE-HOLD ( -- )
+   1 REMOVE-HELD atomic!
+   [: SECOND-STARTED atomic@ 0<>
+      HALT-TASK TASK:DONE? HALT-IDX @ CURL-TEST:LEAVING? or and ;]
+   TEST-WAIT:POLL
+   0 REMOVE-HELD atomic! ;
+
+
+: REMOVE-HELD-RUN ( -- )
+   HALT-HANDLE @ CURL:CANCEL
+   [: REMOVE-HELD atomic@ 0<> ;] TEST-WAIT:POLL
+   ['] SECOND-WORK OWNER-TASK TASK:ACTIVATE
+   [: SECOND-STARTED atomic@ 0<> ;] TEST-WAIT:POLL
+   REMOVE-HELD atomic@ 1 T=
+   HALT-TASK TASK:HALT
+   HALT-TASK AWAIT-END
+   HALT-TASK TASK:KILL
+   OWNER-TASK AWAIT-END
+   OWNER-TASK TASK:KILL ;
+
+
+\ REMOVE-ONE lets CURL-LOCK go across curl_multi_remove_handle: with the loop
+\ held there in a cancel of a stalled transfer, another task's START returns,
+\ and the transfer's owner, halted meanwhile, leaves with no result.
+: CASE-CANCEL-UNLOCKED ( -- )
+   0 HALT-PARKED ! 0 HALT-RC ! 0 HALT-PASSED !
+   0 REMOVE-HELD ! 0 SECOND-STARTED !
+   PATH-STALL$ GET-READY HALT-HANDLE !
+   PATH-HELLO$ GET-READY OWNER-HANDLE !
+   RESULT-RESET
+   SERVER-HITS atomic@ {: before:n :}
+   ['] CANCELLED-WORK HALT-TASK TASK:ACTIVATE
+   HALT-PARKED 1 HALT-TASK TEST-WAIT:FOR-CELL
+   before HALT-HIT
+   s" START returns while the loop takes a cancelled handle out"
+   T-LABEL T-LABEL.
+   HALT-IDX @ [: REMOVE-HOLD ;] CURL-TEST:ON-CANCEL-LOG
+   [: REMOVE-HELD-RUN ;] [: CURL-TEST:HEAD-OUT-OFF ;] finally
+   s" a halted owner of a cancel being taken out gets no result" T-LABEL
+   HALT-RC @ 0 T=
+   HALT-PASSED @ 0 T=
+   s" the transfer started while the loop took a handle out is answered" T-LABEL
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 200 T=
+   BODY$ HELLO$ T$=
+   HALT-HANDLE @ CURL:CLEANUP
+   OWNER-HANDLE @ CURL:CLEANUP ;
+
+
 : HALT-STREAM-WORK ( -- )
    HALT-HANDLE @ CURL:STREAM-START
    MATCH CURL:status
@@ -6568,6 +6651,7 @@ TIGHT-FILL
    CASE-CANCEL-ENDED
    CASE-OWNER
    CASE-HALTED-VECTOR
+   CASE-CANCEL-UNLOCKED
    CASE-CANCEL-STREAM-OTHER-TASK
    CASE-HALTED-STREAM
    CURL:LOOP-START

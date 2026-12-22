@@ -1628,8 +1628,9 @@ Finish(c) ==
                    wroteFreed, rule, tier, tierOut, resend, due, seen, quiet,
                    begunIn, charged>>
 
-(* CANCEL-RUN: FAIL-RUN drops what is held, then SETTLE-FAILED answers a  *)
-(* waiting request, and SETTLE wakes the owner.                            *)
+(* CANCEL-RUN, or FINISH on a CANCEL record: FAIL-END drops what is held,  *)
+(* then SETTLE-FAILED answers a waiting request, and SETTLE wakes the      *)
+(* owner.                                                                  *)
 CancelRun(c) ==
     /\ rec[c] = "cancel"
     /\ held' = [held EXCEPT ![c] = FALSE]

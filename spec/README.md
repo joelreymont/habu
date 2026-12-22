@@ -3129,8 +3129,8 @@ transfer's owner in src/lib/net/curl.f), a wait inside a turn that takes a
 hint (`InnerTake`: `OWN-JOINED` in Zen's src/chain.f, `JOIN` in Zen's
 src/chain.f, `TURN` in Zen's src/model-step.f, `AWAITED` in
 Zen's src/jobs/turns.f and `POOL-TAKE` in Zen's src/document/read.f, and
-`TASK:WAIT src/lib/net/curl.f:2984`, `TASK:WAIT src/lib/net/curl.f:3387`,
-`TASK:WAIT src/lib/net/curl.f:3427` and
+`TASK:WAIT src/lib/net/curl.f:2997`, `TASK:WAIT src/lib/net/curl.f:3400`,
+`TASK:WAIT src/lib/net/curl.f:3440` and
 `TASK:WAIT-MS src/lib/net/model.f:6854`) and the worker's stop, `TASK:HALT`
 (`Halt`). The worker's park holds at most one hint, as `TaskPark.tla`
 states: `TASK:WAKE src/lib/task.f:2049` leaves one, a wake while it holds one

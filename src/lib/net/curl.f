@@ -73,8 +73,9 @@
 \ record keeps, copied from there into caller spans. The loop task wakes a
 \ stream's owner for every chunk and end. It
 \ holds CURL-LOCK to serve the table and to collect ended transfers, and parks
-\ in curl_multi_poll and drives transfers in curl_multi_perform outside it: a
-\ callback there takes it only for what another task also reads or writes.
+\ in curl_multi_poll, drives transfers in curl_multi_perform and takes a
+\ handle out in curl_multi_remove_handle outside it: a callback there takes it
+\ only for what another task also reads or writes.
 \ curl_multi_poll returns once a socket either library waits on is ready, one
 \ of its timers is due, PROCESS:STOP-FD is readable, curl_multi_wakeup was
 \ called or its wait (WAIT-MS) ends.
@@ -1041,8 +1042,7 @@ variable LOOP-LOCKED
 : LOOP-UNLOCK ( -- )
    0 LOOP-LOCKED !  CURL-LOCK TASK:RELEASE ;
 
-\ True for a callback libcurl runs inside curl_multi_perform, false for one in a
-\ locked region, as SERVICE-RECORDS' curl_easy_pause, and off the loop task.
+\ True on the loop task outside LOOP-LOCK: a callback there takes CURL-LOCK.
 : LOCK-NEEDED? ( -- bool )
    TASK:SELF FFI:>CELL LOOP-TASK FFI:>CELL <> if false exit then
    LOOP-LOCKED @ 0= ;
@@ -2467,10 +2467,16 @@ HB-TARGET-MACOS? [if]
    CURLM-OK ;
 
 
+\ Lets CURL-LOCK go across curl_multi_remove_handle, where macOS's system
+\ libcurl joins a running lookup; the caller settles by the state read after.
 : REMOVE-ONE ( n -- n ) {: idx:n :}
    idx REC RECORD-PRIVATE @ ENDED-NOW
    idx REC RECORD-ADDED @ 0= if CURLM-OK exit then
-   idx REC-EASY@ MULTI-REMOVE dup CURLM-OK <> if exit then drop
+   idx REC-EASY@ {: easy:n :}
+   LOOP-UNLOCK
+   easy MULTI-REMOVE
+   LOOP-LOCK
+   dup CURLM-OK <> if exit then drop
    0 idx REC RECORD-ADDED !
    CURLM-OK ;
 
@@ -2585,12 +2591,20 @@ HB-TARGET-MACOS? [if]
    CURLM-OK ;
 
 
-: FAIL-RUN ( n n -- n ) {: idx:n rc:n :}
-   idx REMOVE-ONE dup CURLM-OK <> if exit then drop
+\ A failed end, out of the multi handle: an owner that left while REMOVE-ONE
+\ let the lock go gets no result.
+: FAIL-END ( n n -- n ) {: idx:n rc:n :}
    idx STREAM-DROP drop
-   idx rc FAILED-STORE
+   idx LEAVING? if idx LEAVE-DONE CURLM-OK exit then
+   idx REC-STATE@ STATE-CANCEL = if CURLE-ABORTED else rc then {: end:n :}
+   idx end FAILED-STORE
    idx SETTLE-FAILED
    CURLM-OK ;
+
+
+: FAIL-RUN ( n n -- n ) {: idx:n rc:n :}
+   idx REMOVE-ONE dup CURLM-OK <> if exit then drop
+   idx rc FAIL-END ;
 
 
 : CANCEL-RUN ( n -- n ) {: idx:n :}
@@ -2599,8 +2613,8 @@ HB-TARGET-MACOS? [if]
 
 \ A CANCEL marked before the loop settles the record wins over libcurl's end.
 : FINISH ( n n -- n ) {: idx:n rc:n :}
-   idx REC-STATE@ STATE-CANCEL = if idx CANCEL-RUN exit then
    idx REMOVE-ONE dup CURLM-OK <> if exit then drop
+   idx REC-STATE@ STATE-CANCEL = if idx CURLE-ABORTED FAIL-END exit then
    idx REC-MODE@ MODE-STREAM = if idx rc STREAM-FINISH exit then
    idx rc WHOLE-FINISH ;
 
@@ -2754,9 +2768,8 @@ HB-TARGET-MACOS? [if]
    true REAP-OF ;
 
 
-\ A turn holds CURL-LOCK for each SERVICE-RECORDS and for REAP, never for
-\ curl_multi_perform. A throw out of a locked region still holds it:
-\ LOOP-BODY's FAIL-ALL, whose GET is idempotent for the loop task, releases it.
+\ A throw out of a locked region still holds CURL-LOCK: LOOP-BODY's FAIL-ALL,
+\ whose GET is idempotent for the loop task, releases it.
 : SERVICE-LOCKED ( -- n )
    LOOP-LOCK SERVICE-RECORDS LOOP-UNLOCK ;
 
