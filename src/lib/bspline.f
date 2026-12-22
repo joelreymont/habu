@@ -1,9 +1,9 @@
 \ bspline.f - B-spline curves and surfaces in binary64, package BSPLINE: the
 \ point and its first derivatives at a parameter, non-rational or rational,
-\ a curve's piece between two parameters, a curve's and a surface's nearest
-\ point to a point, whether a curve turns within a radius, bounds on a
-\ span's derivatives, where a line crosses a curve, and the natural
-\ cubic spline through points.
+\ a curve split in two at a parameter, a curve's piece between two
+\ parameters, a curve's and a surface's nearest point to a point, whether
+\ a curve turns within a radius, bounds on a span's derivatives, where a
+\ line crosses a curve, and the natural cubic spline through points.
 \ Knots are flat, each repeated by its multiplicity, in a `str` over binary64
 \ cells. KNOTS! checks them once for a degree into a caller's `knots` record,
 \ NET! checks points and weights once into a caller's `net` record, and
@@ -50,8 +50,9 @@
 \ cubic beside t_k at t_(k-1), t_k and t_(k+1), the end knots repeated:
 \ x_k + (h_k - h_(k-1)) C'(t_k)/3 - h_(k-1) h_k M_k/6, h 0 outside the ends.
 \ PIECE copies the poles and knots its piece takes from the curve, then
-\ cuts the copy in place, its end at t1 first, then its start at t0. A cut
-\ inserts its t, in span s where r knots already equal it, h =
+\ cuts the copy in place, its end at t1 first, then its start at t0. SPLIT
+\ copies both its pieces, then cuts the left's end and the right's start at
+\ t. A cut inserts its t, in span s where r knots already equal it, h =
 \ max(0, p - r) times (Boehm). With W_0 .. W_h the poles from s - p on,
 \ insertion j, from 1 to h, moves W_i toward W_(i+1) by
 \ (t - k_(l+i))/(k_(s+1+i) - k_(l+i)), l = s - p + j, for i from 0 to
@@ -178,9 +179,9 @@
 \ but for a value that turns subnormal, a loss far below B, so that the
 \ largest pole term lies within 1 and no blossom or difference overflows.
 \ STORAGE CLASS. CALLER-OWNED: the knots and net records and the storage
-\ they name, the vector PIECE appends to, the vectors THROUGH appends to
-\ and works in, and the vector CURVE-CROSSINGS appends to. TASK-LOCAL:
-\ the evaluation's and a cut's working poles, the origin, the
+\ they name, the vector SPLIT or PIECE appends to, the vectors THROUGH
+\ appends to and works in, and the vector CURVE-CROSSINGS appends to.
+\ TASK-LOCAL: the evaluation's and a cut's working poles, the origin, the
 \ nearest point's target, probes and bracket, the surface's jet,
 \ descent, piece and boxes, and the span bounds' working balls,
 \ TASK:+USER and TASK:+USERS slots, and SURFACE-NEAREST's,
@@ -222,9 +223,9 @@ public
    ERROR:CODE E-WEIGHT
 -10176 s" points no B-spline can be put through: fewer than 2, not whole x y z cells, one not finite or 2^512 or more from the next, or two in a row that coincide, closer than 2^-52 of the length through all; give 2 or more finite points, each apart from the one before it"
    ERROR:CODE E-POINTS
--10177 s" a piece of a B-spline whose start or end is not finite or lies outside the knots' range, or whose start is not below its end; give two finite parameters in the range, the start below the end"
+-10177 s" a B-spline split at a parameter that is not finite or not strictly inside the knots' range, or a piece of one whose start or end is not finite or lies outside the range, or whose start is not below its end; give a split a finite parameter between the range's ends, neither end, and a piece two finite parameters in the range, the start below the end"
    ERROR:CODE E-SPLIT-PARAMETER
--10178 s" a piece of a periodic B-spline; state its knots as not periodic, which covers one period, and take the piece of that"
+-10178 s" a periodic B-spline to split or to take a piece of; state its knots as not periodic, which covers one period, and split that or take the piece of that"
    ERROR:CODE E-SPLIT-PERIODIC
 -10179 s" a point that is not finite given for a B-spline curve's or surface's nearest point to it; give a point whose x, y and z are finite"
    ERROR:CODE E-NEAREST-POINT
@@ -739,6 +740,13 @@ private
    lo t0 f<=  t0 t1 f< and  t1 hi f<= and
    0= if E-SPLIT-PARAMETER throw then ;
 
+\ PIECE-OK's checks for the piece up to t, and t below the range's end.
+: SPLITTABLE ( ^knots ^net r -- )
+   {: k:^ nt:^ t:r :}
+   k RANGE {: lo:r hi:r :}
+   k nt lo t PIECE-OK
+   t hi f< 0= if E-SPLIT-PARAMETER throw then ;
+
 \ The span s of t, strictly inside the range, and the r knots equal to t.
 : CUT-SPAN ( ^knots r -- n n )
    {: k:^ t:r :}
@@ -892,6 +900,39 @@ public
    t1 hi f< if b pn p h1 t1 CUT-END then
    lo t0 f< if b pn p h0 t0 CUT-START then
    out 0 nk CELL-SLICE p false pk KNOTS! ;
+
+\ Splits the curve with knots k and points and weights nt at t, strictly
+\ inside k's range [k_p, k_n], into two that trace its points at the same
+\ parameters: the left over [k_p, t] into lk and ln, the right over
+\ [t, k_n] into rk and rn, as KNOTS! and NET! store them. t is inserted
+\ until p knots equal it (Boehm), each new pole the weighted mean of two;
+\ a knot already at t counts, so at p or more none is inserted. The left
+\ takes the knots below t, then t p + 1 times; the right t p + 1 times,
+\ then the knots above t. The left ends on the pole at t and the right
+\ starts on it, one pole unless more than p knots meet at t.
+\ Both pieces' knots, points and weights, none when not rational, are
+\ appended to v, the left's first: the caller keeps those bytes alive and
+\ unchanged while it uses the four records, and the curve's own storage
+\ lies outside v's block, which the append may move. Rejects nt of
+\ another count than k's poles (E-POLE-COUNT), a periodic k
+\ (E-SPLIT-PERIODIC), and a t not finite or not strictly inside the range
+\ (E-SPLIT-PARAMETER); a throw leaves v and the records as they were.
+\ Kept until Maki calls PIECE.
+: SPLIT ( ^knots ^net r ^VEC:vector<u8> ^knots ^net ^knots ^net -- )
+   {: k:^ nt:^ t:r v:^ lk:^ ln:^ rk:^ rn:^ :}
+   k nt t SPLITTABLE
+   k t END-POLE  k t START-POLE drop {: a:n h:n from:n :}
+   k POLES from -  k KNOTS-DEGREE @  nt NET-RATIONAL @
+   {: m:n p:n rat:bool :}
+   a p + 1+  m p + 1+  a p rat PIECE-CELLS {: la:n ra:n lc:n :}
+   v  lc m p rat PIECE-CELLS +  cells VEC:EXTEND-N {: out :}
+   out lc cells SPAN:SKIP {: rout :}
+   out SPAN:$ REALS  rout SPAN:$ REALS {: lb:^ rb:^ :}
+   k nt 0 a lb COPY-PIECE  k nt from m rb COPY-PIECE
+   out la a rat ln PIECE-NET!  rout ra m rat rn PIECE-NET!
+   lb ln p h t CUT-END  rb rn p h t CUT-START
+   out 0 la CELL-SLICE p false lk KNOTS!
+   rout 0 ra CELL-SLICE p false rk KNOTS! ;
 
 private
 
