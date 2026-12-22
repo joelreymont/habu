@@ -798,6 +798,46 @@ variable GDB-SKEWED
    s" habu-bp:" s" native breakpoint was hit" GE-EXPECT-ERR-HAS
    s" PASS: a native breakpoint resumes its target" type cr ;
 
+\ Nine watch cells, holding $101 to $109, outgrow every table size up to
+\ eight: the trap prints each cell's value.
+: GDB-WATCH-GROWS ( -- )
+   GE-HB-RESET GE-SRC-RESET
+   s" require src/habu/debug.f" GE-SRC-LINE
+   s" package GDBWG" GE-SRC-LINE
+   s" 9 TYPED-BUFFER WS n" GE-SRC-LINE
+   s" : WATCH-ALL ( -- ) 9 0 ?do 257 i + i WS ! i WS DEBUG:BPW+ loop ;" GE-SRC-LINE
+   s" : SUBJECT ( n -- n ) 3 + ; keep-call WATCH-ALL ' SUBJECT DEBUG:BP+ 4 SUBJECT . ;package" GE-SRC-LINE
+   s" nine watch cells" GE-HB-RUN-STDIN
+   S\" 7\n" s" the watched word runs" GE-EXPECT-OUT
+   9 0 ?do
+      SB-RESET s" 000000000000010" SB-APPEND  [char] 1 i + SB-APPEND-C
+      SB$ s" the trap prints every watched value" GE-EXPECT-ERR-HAS
+   loop
+   s" PASS: the watch table grows past eight cells" type cr ;
+
+\ Whichever thread watches second, the task or the main thread, starts with no
+\ table while the other thread's holds a watch.
+: GDB-WATCH-TASK ( str -- ) {: order:str :}
+   GE-HB-RESET GE-SRC-RESET
+   s" require src/habu/debug.f" GE-SRC-LINE
+   s" require src/lib/task.f" GE-SRC-LINE
+   s" package GDBWT" GE-SRC-LINE
+   s" 2 TYPED-BUFFER WS n" GE-SRC-LINE
+   s" TASK:MIN-STACK TASK:TASK GDB-WORKER" GE-SRC-LINE
+   S\" : MAIN-WATCH ( -- ) 0 WS DEBUG:BPW+ s\" main watch added\" type cr ;" GE-SRC-LINE
+   S\" : TASK-WATCH ( -- ) 1 WS DEBUG:BPW+ s\" task watch added\" type cr 0 TASK:RETURN ;" GE-SRC-LINE
+   S\" : GDB-JOIN ( -- ) GDB-WORKER TASK:JOIN MATCH result ok OF drop ENDOF err OF drop s\" task failed\" 78 die ENDOF ;MATCH ;" GE-SRC-LINE
+   s" : TASK-RUN ( -- ) ['] TASK-WATCH GDB-WORKER TASK:ACTIVATE GDB-JOIN ;" GE-SRC-LINE
+   order GE-SRC-LINE
+   s" a task's watch" GE-HB-RUN-STDIN ;
+
+: GDB-WATCH-TASKS ( -- )
+   s" MAIN-WATCH TASK-RUN ;package" GDB-WATCH-TASK
+   S\" main watch added\ntask watch added\n" s" main then task each add a watch" GE-EXPECT-OUT
+   s" TASK-RUN MAIN-WATCH ;package" GDB-WATCH-TASK
+   S\" task watch added\nmain watch added\n" s" task then main each add a watch" GE-EXPECT-OUT
+   s" PASS: each thread's first watch takes its own table" type cr ;
+
 : GDB-RUN ( -- )
    s" hb-gate-debug" GT-START
    GDB-PROFILER
@@ -827,6 +867,8 @@ variable GDB-SKEWED
    GDB-DEBUG-NAMES
    GDB-DEBUG-SEALED
    GDB-BREAKPOINT-NATIVE
+   GDB-WATCH-GROWS
+   GDB-WATCH-TASKS
    GT-CLEANUP
    s" PASS: native profiler/debug tests" type cr ;
 
