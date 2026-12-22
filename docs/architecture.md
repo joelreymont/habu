@@ -253,14 +253,14 @@ differs apart from its signature, and writes a file it generates only when the
 text differs.
 
 **A damaged object is a miss.** hb writes each object in its stage directory
-(BUILD-OUT:STAGE$) and, when the build ends, renames them into place without
-syncing them (src/lib/fs-mutate.f FS:STAGE-CACHED, FS:PUBLISH-CACHED), so
-objects appear when their build ends, a rejected build included, and a crash
-may leave one empty or torn. Each object carries a SHA-256 of its bytes,
-checked before any of them is read. An object that fails it is read as
-missing: its part compiles and the build's new object replaces it. An object
-that passes but no longer fits the build, such as one whose source was edited,
-compiles its part.
+(BUILD-OUT:STAGE$) and renames it into place as soon as it is written, without
+syncing it (src/lib/fs-mutate.f FS:STAGE-CACHED, FS:PUBLISH-CACHED), so an
+object appears when its part is written, a rejected build's finished parts
+included, and a crash may leave one empty or torn. Each object carries a
+SHA-256 of its bytes, checked before any of them is read. An object that fails
+it is read as missing: its part compiles and the build's new object replaces
+it. An object that passes but no longer fits the build, such as one whose
+source was edited, compiles its part.
 
 **A part links only when a link repeats its load exactly and its data ends
 below the short-address line** (src/os/fixed-layout.f DATA-LOW); any other part
