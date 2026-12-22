@@ -336,8 +336,8 @@
 \ the status line, as sent, in place of its ETag.
 \ PART-HEADER answers the trimmed value of the first header in such a head
 \ whose name is the given one in any case, and true, or an empty text and
-\ false for none; a line that is no `name: value` header is E-RESPONSE, L:C
-\ counted in the head.
+\ false for none; a line that is no `name: value` header, a folded one included,
+\ or a value holding CR, LF or NUL is E-RESPONSE, L:C counted in the head.
 \ STORAGE CLASS. CALLER-OWNED: the model lives in the arena METADATA is given
 \ and is freed with it; a rejection leaves partial records there until the
 \ caller resets or releases it. METADATA's scratch, as large as the document,

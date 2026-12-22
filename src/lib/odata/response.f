@@ -2948,6 +2948,13 @@ private
    s" give each header line a name of ASCII letters, digits and !#$%&'*+-.^_`|~, then `:` and its value"
    RESPONSE-FIX ;
 
+: VALUE-REJECT ( str n n -- )
+   {: b:str at:n to:n :}
+   b at PLACE-AT s" a header value without CR, LF or NUL" SAY
+   b at to FOUND-LINE
+   s" end each header line with CRLF and keep CR, LF and NUL out of its value"
+   RESPONSE-FIX ;
+
 : STATUS-REJECT ( str n n -- )
    {: b:str at:n to:n :}
    b at PLACE-AT s" a status line such as " SAY
@@ -3059,13 +3066,24 @@ private
    while 1+ repeat
    dup s STR:LEN = swap 0 > and ;
 
+\ Whether the text holds a CR, LF or NUL, which RFC 9110 section 5.5 has a
+\ recipient reject in a field value.
+: BREAKS? ( str -- bool )
+   {: s:str :}
+   false s STR:LEN 0 ?do
+      s STR:DATA i + c@ dup 0= over 10 = or swap 13 = or or
+   loop ;
+
 \ The offset of the line after the header line at FROM; a line that is no
-\ `name: value` header is rejected.
+\ `name: value` header is rejected: one that does not start with its name,
+\ such as an obsolete folded continuation (RFC 9112 section 5.2), or whose
+\ value BREAKS?.
 : HEADER-NEXT ( str n n -- n )
    {: b:str from:n to:n :}
    b from to LINE-END {: end:n :}
    b from end BETWEEN [char] : STR:CUT {: key:str value:str has:bool :}
-   has key STR:TRIM TOKEN? and 0= if b from to HEADER-REJECT then
+   has key STR:RTRIM TOKEN? and 0= if b from to HEADER-REJECT then
+   value BREAKS? if b from to VALUE-REJECT then
    end 2 + ;
 
 \ The name and the trimmed value of the header line at FROM.
@@ -3116,11 +3134,20 @@ private
    p @ if b from id REPEAT-REJECT then
    true p ! ;
 
+\ Whether the text holds a control byte but a tab, which no RFC 9112
+\ status line holds.
+: CONTROL? ( str -- bool )
+   {: s:str :}
+   false s STR:LEN 0 ?do
+      s STR:DATA i + c@ dup 32 < over 9 <> and swap 127 = or or
+   loop ;
+
 \ The code of a status line `HTTP/x.y nnn reason`, and whether the line is
 \ one.
 : STATUS-OF ( str -- n bool )
    {: line:str :}
    line s" HTTP/" STR:STARTS-WITH? 0= if 0 false exit then
+   line CONTROL? if 0 false exit then
    line 32 STR:CUT {: version:str rest:str has:bool :}
    rest STR:LEN 3 < if 0 false exit then
    rest STR:LEN 3 > if

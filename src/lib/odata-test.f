@@ -2637,16 +2637,57 @@ variable PARTS
    s" <" OUT @ VEC:APPEND head OUT @ VEC:APPEND s" > " OUT @ VEC:APPEND
    body OUT @ VEC:APPEND s\" \n" OUT @ VEC:APPEND ;
 
+\ Each part EACH-BATCH-PART gives, by SHOW-PART.
+: PARTS$ ( n str str -- str )
+   OUT @ 0 VEC:RESIZE
+   [: ( n n str str -- ) SHOW-PART ;] ODATA:EACH-BATCH-PART
+   OUT @ VEC:BYTES ;
+
 \ Each part's head, and its headers found in any case: a V2 warning beside
 \ an ETag, a V4 one padded, and none.
 : TEST-BATCH-PARTS ( -- )
-   OUT @ 0 VEC:RESIZE
    3 BATCH-TYPE$
    s\" --batch_6d0e2c1a\r\nContent-Type: multipart/mixed; boundary=changeset_6d0e2c1b\r\n\r\n--changeset_6d0e2c1b\r\nContent-Type: application/http\r\nContent-ID: 1\r\n\r\nHTTP/1.1 201 Created\r\nETag: W/\"'1'\"\r\nsap-message: {\"code\":\"W/1\",\"severity\":\"warning\"}\r\n\r\n{\"d\":{\"Id\":\"1\"}}\r\n--changeset_6d0e2c1b\r\nContent-Type: application/http\r\nContent-ID: 2\r\n\r\nHTTP/1.1 200 OK\r\nSAP-Messages:  [{\"code\":\"N/2\"}] \r\n\r\n{\"a\":2}\r\n--changeset_6d0e2c1b\r\nContent-Type: application/http\r\nContent-ID: 3\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n--changeset_6d0e2c1b--\r\n\r\n--batch_6d0e2c1a--\r\n"
-   [: ( n n str str -- ) SHOW-PART ;] ODATA:EACH-BATCH-PART
-   OUT @ VEC:BYTES
+   PARTS$
    s\" 1 201 [W/\"'1'\"] [{\"code\":\"W/1\",\"severity\":\"warning\"}] - <ETag: W/\"'1'\"\r\nsap-message: {\"code\":\"W/1\",\"severity\":\"warning\"}\r\n> {\"d\":{\"Id\":\"1\"}}\n2 200 - - [[{\"code\":\"N/2\"}]] <SAP-Messages:  [{\"code\":\"N/2\"}] \r\n> {\"a\":2}\n3 204 - - - <> \n"
    T$= ;
+
+\ A part whose second header line is an obsolete folded continuation.
+: FOLDED-PART ( -- )
+   1 BATCH-TYPE$
+   s\" --batch_6d0e2c1a\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 200 OK\r\nX: 1\r\n  more: y\r\n\r\n{}\r\n--batch_6d0e2c1a--\r\n"
+   PARTS$ drop ;
+
+\ A part whose lines end with LF alone.
+: LF-PART ( -- )
+   1 BATCH-TYPE$
+   s\" --batch_6d0e2c1a\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 201 Created\nsap-message: x\n\n{\"a\":1}\r\n--batch_6d0e2c1a--\r\n"
+   PARTS$ drop ;
+
+\ A part whose header value holds a bare LF.
+: LF-VALUE-PART ( -- )
+   1 BATCH-TYPE$
+   s\" --batch_6d0e2c1a\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 201 Created\r\nsap-message: a\nb\r\n\r\n{}\r\n--batch_6d0e2c1a--\r\n"
+   PARTS$ drop ;
+
+\ A part's folded header line, LF line ends and bare LF in a value are
+\ rejected; PART-HEADER rejects a non-header line at its place in the head
+\ and gives a present empty value.
+: TEST-PART-REJECTIONS ( -- )
+   [: FOLDED-PART ;]
+   s\" 6:1: expected a header line `name: value`, found `  more: y`; give each header line a name of ASCII letters, digits and !#$%&'*+-.^_`|~, then `:` and its value"
+   RESPONSE-REJECTS
+   [: LF-PART ;]
+   s" 4:1: expected a status line such as `HTTP/1.1 201 Created`, found `HTTP/1.1 201 CreatedU+000Asap-message...`; start each response with its status line"
+   RESPONSE-REJECTS
+   [: LF-VALUE-PART ;]
+   s" 5:1: expected a header value without CR, LF or NUL, found `sap-message: aU+000Ab`; end each header line with CRLF and keep CR, LF and NUL out of its value"
+   RESPONSE-REJECTS
+   OUT @ 0 VEC:RESIZE
+   [: s\" X: 1\r\nbad\r\n" s" X" ODATA:PART-HEADER drop drop ;]
+   s\" 2:1: expected a header line `name: value`, found `bad`; give each header line a name of ASCII letters, digits and !#$%&'*+-.^_`|~, then `:` and its value"
+   RESPONSE-REJECTS
+   s\" X:\r\nY: 2\r\n" s" X" ODATA:PART-HEADER TTRUE s" " T$= ;
 
 \ OTHER-VALUE? of the JSON texts X and Y, values of the property P, is
 \ WANT.
@@ -2762,6 +2803,7 @@ variable PARTS
    TEST-BATCH-BODY
    TEST-BATCH-RESPONSES
    TEST-BATCH-PARTS
+   TEST-PART-REJECTIONS
    TEST-OTHER-VALUE
    OUT @ VEC:DELETE
    LINK @ VEC:DELETE
