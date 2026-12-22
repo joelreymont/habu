@@ -57,8 +57,9 @@ DEFTYPE RESPONSE
 $400 constant STREAM-CAP         \ room past the longest head, for chunk framing
 $100000 constant DEFAULT-BODY-CAP
 $2000 constant BODY-START-CAP    \ small block, grown only for the current request
-$20 constant ID-CAP              \ the request id a fault is reported under
 $18 constant NUM-CAP             \ one number on its way into a buffer
+\ The request id a fault is reported under: r, two numbers and a dash (MAKE-ID).
+NUM-CAP 2 * 2 + constant ID-CAP
 
 private
 
