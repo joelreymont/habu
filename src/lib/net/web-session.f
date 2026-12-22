@@ -30,9 +30,9 @@
 \ on the same path included. Each rejection leaves the previous config and its
 \ sessions in force; after HTTP:ROUTES-RESET a START adds the callback again.
 \ It drops every held session and rewrites the settings, so no task may be
-\ inside ADMIT?, ADMIT-PAGE?, or OAUTH-LINK:TOKEN, TOKEN-SERIAL or DROP during
-\ START: HTTP:STOP ends the connection tasks' renewals and waits, and a host
-\ stops its other callers first.
+\ inside ADMIT?, ADMIT-PAGE?, or OAUTH-LINK:TOKEN, TOKEN-SERIAL, DROP or
+\ DROP-SERIAL during START: HTTP:STOP ends the connection tasks' renewals and
+\ waits, and a host stops its other callers first.
 \ A sign-in's file that does not open under the key (another key, a changed
 \ byte, a moved name), or a file of either kind that does not parse, is
 \ removed, then logged in one line naming it and why, and START goes on; a

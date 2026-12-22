@@ -21,7 +21,11 @@
 \ interaction_required is absent and removes the file; one answered 503 is
 \ unavailable to the asker and to a task waiting on it, the link kept and
 \ renewed once the server answers; DROP makes the key absent, serial 0, and
-\ removes its file, and the key linked again answers a new serial. At the
+\ removes its file, and the key linked again answers a new serial.
+\ DROP-SERIAL of a key with no link changes nothing, given the serial of a
+\ link since made again it keeps the new one, its token and file, and given
+\ the held link's serial it makes the key absent, after START too, and
+\ removes its file. At the
 \ callback a missing attempt cookie, a wrong verifier, a changed sealed part
 \ and another session are 400 no_link, no session 401 signed_out, the server's
 \ error 403 link_rejected after one log line, a code the server never made 400
@@ -78,7 +82,12 @@ require src/lib/net/oauth-link.f
 \ White-box words no public word provides, defined into OAUTH-LINK-TEST so
 \ WEB-SESSION's public surface gains nothing.
 package WEB-SESSION
-: OAUTH-LINK-TEST:WAITERS ( -- n ) [: WAITERS @ ;] TABLED ;
+EXPORT BEARER:WAITER-NEXT
+\ Under TABLE-LOCK: the guards parked in PARKED-UNTIL.
+: OAUTH-LINK-TEST:PARKED-N ( -- n )
+   0 PARKED @ begin dup NULL-PTR <> while WAITER-NEXT @ swap 1+ swap repeat
+   drop ;
+: OAUTH-LINK-TEST:WAITERS ( -- n ) [: OAUTH-LINK-TEST:PARKED-N ;] TABLED ;
 \ The link of the key, when held, asked for its tokens the seconds earlier.
 : OAUTH-LINK-TEST:AGED ( str n -- )
    {: key:str secs:n :}
@@ -956,6 +965,29 @@ variable RENEWED-FROM-U
    SESSION-START  LINK-START
    PORT-KEPT @ SERVE-ON ;
 
+: DROPS-SERIAL ( -- )
+   s" DROP-SERIAL of a key with no link changes nothing" T-LABEL
+   s" user:sam" s" sap-1" LINKED-AS 302 T=
+   s" user:sam" SERIAL-OF LINKED T=
+   SERIAL @ {: old:n :}
+   s" user:tom" old OAUTH-LINK:DROP-SERIAL
+   s" user:tom" TOKEN-OF ABSENT T=
+   s" user:tom" LINK-FILE FS:FILE? TFALSE
+   s" user:sam" TOKEN-OF LINKED T=
+   s" DROP-SERIAL of a replaced link's serial keeps the new link" T-LABEL
+   s" user:sam" s" sap-2" LINKED-AS 302 T=
+   s" user:sam" old OAUTH-LINK:DROP-SERIAL
+   s" user:sam" SERIAL-OF LINKED T=
+   GOT$ OID$ s" sap-2" T$=
+   s" user:sam" LINK-FILE FS:FILE? TTRUE
+   s" DROP-SERIAL of the held link's serial removes it and its file" T-LABEL
+   s" user:sam" SERIAL @ OAUTH-LINK:DROP-SERIAL
+   s" user:sam" TOKEN-OF ABSENT T=
+   s" user:sam" LINK-FILE FS:FILE? TFALSE
+   s" a link dropped by its serial stays gone after START" T-LABEL
+   RESTART
+   s" user:sam" TOKEN-OF ABSENT T= ;
+
 : RESTARTED ( -- )
    s" START again answers a link's token under a new serial" T-LABEL
    s" user:ana" SERIAL-OF LINKED T=
@@ -1059,7 +1091,7 @@ variable RENEWED-FROM-U
    SESSION-ID SIGNED-IN  OTHER-ID SIGNED-IN
    AUTHORIZES LINKS UNPROVEN DECLINED UNREDEEMED MALFORMED UNREACHED RENEWS
    SHARED RELINKED RELOOKED UNAVAILED DROPS INTERACTED LOGGED
-   UNSAVED BEHIND-RENEWED RESTARTED ;
+   UNSAVED BEHIND-RENEWED DROPS-SERIAL RESTARTED ;
 
 T-RESET
 SERVE-CASES
