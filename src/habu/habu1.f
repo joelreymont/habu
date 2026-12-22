@@ -2793,6 +2793,11 @@ public
 
 : FREE ( -- )      0 G-POP  s" free" SLOT,  16 FOREIGN-BLR, ;
 
+\ errno-cell ( -- ^u32 ): libc's errno location for the calling thread.
+: ERRNO-CELL ( -- )
+   HB-TARGET-MACOS? IF s" __error" ELSE s" __errno_location" THEN SLOT,
+   16 FOREIGN-BLR,  0 G-PUSH ;
+
 \ A child owns its region before any Habu code runs, and starts with no exit
 \ owner, so its own exit runs the actions.
 : FORK ( -- )                         \ ( -- pid|-1 )
@@ -4293,6 +4298,7 @@ package ENGINE-EMIT
    s" unlink" ['] BUNLINK FPRIM-L   s" rename" ['] BRENAME FPRIM-L   s" chmod" ['] BCHMOD FPRIM-L
    s" symlink" ['] BSYMLINK FPRIM-L   s" readlink" ['] BREADLINK FPRIM
    s" realpath" ['] LIBC-OS:REALPATH FPRIM
+   s" errno-cell" ['] LIBC-OS:ERRNO-CELL FPRIM
    s" calloc" [: ['] LIBC-OS:CALLOC 2 PROVIDED-XT:MEM-CALLOC HOOKED ;] FPRIM
    s" realloc" [: ['] LIBC-OS:REALLOC 2 PROVIDED-XT:MEM-REALLOC HOOKED ;] FPRIM
    s" free" [: ['] LIBC-OS:FREE 1 PROVIDED-XT:MEM-FREE HOOKED ;] FPRIM

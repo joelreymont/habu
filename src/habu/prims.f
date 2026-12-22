@@ -166,6 +166,7 @@ CAST: >LINK ( ^n -- ^nullable<n> )
 : PE-PTR-E       A-VAR-E CODE, A-PTR CODE, ;
 : PE-PTR-N       A-NUM CODE, A-PTR CODE, ;
 : PE-PTR-U8      A-U8 CODE, A-PTR CODE, ;
+: PE-PTR-U32     A-U32 CODE, A-PTR CODE, ;
 : PE-PTR-PTR-B   A-VAR-B CODE, A-PTR CODE, A-PTR CODE, ;
 : PE-PTR-A-RAW   A-VAR-A CODE, A-RAW CODE, A-PTR CODE, ;
 : PE-PTR-A-DBASE A-VAR-A CODE, A-DBASE CODE, A-PTR CODE, ;
@@ -551,6 +552,10 @@ EPRIM: chmod    PE-PTR-U8 PE-IN PE-N PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: symlink  PE-PTR-U8 PE-IN PE-PTR-U8 PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: readlink PE-PTR-U8 PE-IN PE-SPAN-U8 PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: realpath PE-PTR-U8 PE-IN PE-SPAN-U8 PE-IN  PE-N PE-OUT EPRIM;
+\ The calling thread's C errno, a C int: on Windows its last-error value, the
+\ DWORD GetLastError reads and SetLastError writes. The running engine answers
+\ it, so a cross-build's top level reads the build machine's.
+EPRIM: errno-cell PE-PTR-U32 PE-OUT EPRIM;
 EPRIM: mkdir    PE-PTR-U8 PE-IN PE-N PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: rmdir    PE-PTR-U8 PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: stat64   PE-PTR-U8 PE-IN PE-PTR-U8 PE-IN  PE-N PE-OUT EPRIM;

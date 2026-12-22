@@ -65,9 +65,10 @@ public
       6 of s" calloc" endof
       7 of s" realloc" endof
       8 of s" free" endof
+      9 of s" __error" endof
       s" macho: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-9 constant IMPORTS
+10 constant IMPORTS
 
 \ The slot whose C name this is; the build dies on a name the table lacks.
 : IMPORT-SLOT ( str -- n )

@@ -1339,6 +1339,10 @@ public
    s" stat64" [: 0 STAT-ROW ;] FPRIM
    s" lstat64" [: OPEN-REPARSE STAT-ROW ;] FPRIM
    s" realpath" [: REALPATH-ROW ;] FPRIM
+   \ errno-cell: the thread's last-error value, TEB.LastErrorValue at $68 past
+   \ the TEB gs:$30 holds, which GetLastError reads and SetLastError writes;
+   \ Zig's std.os.windows.GetLastError reads teb().LastErrorValue the same way.
+   s" errno-cell" [: RAX $30 ASM-SINK ENC-MOV-GS  RAX $68 >IMM8 ASM-SINK ENC-ADD-RI8  RAX PUSH, ;] PRIM
    WIN-ERRNO-HELPER,  PATH-ERRNO-HELPER,  LONG-ERRNO-HELPER, ;
 
 private
