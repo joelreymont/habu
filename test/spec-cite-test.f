@@ -10,7 +10,7 @@
 \ citation per word: no bare `:N` and no comma list. A `:` before a digit
 \ starts a citation; its path is the bytes before it up to one no path holds.
 \ Zen's sources are cited by word and Zen path with no line (`OWN-JOINED in
-\ Zen's src/native-chain.f`): a line on a path after `Zen's` is rejected. The
+\ Zen's src/chain.f`): a line on a path after `Zen's` is rejected. The
 \ test fails on a citation with no word, a bare `:N`, a missing file, a Zen
 \ line, a bare number after it (`path:N, M`, `path:N and M`), a word not on
 \ line N or a range past the file's end. A stale one names every line that

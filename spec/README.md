@@ -2788,7 +2788,7 @@ The result column is each cfg's expected outcome.
 | `Db-anyshadow.cfg` | `ShadowSettled` violated, exit 12 | - | - | - |
 | `Db-ownmark.cfg` | `MarksCommitted` violated, exit 12 | - | - | - |
 
-The crash test is Zen's, `test/native-store-crash.py` in Zen's checkout
+The crash test is Zen's, `test/store-crash.py` in Zen's checkout
 (Linux, with strace and hb on PATH), and stays there. It uses a private
 traced fixture and measures the actual sync
 and rename order. It kills only that process at the calibrated syscall
@@ -2839,7 +2839,7 @@ or read a page again for cleanup.
 The walker releases its active flag before returning or rethrowing the
 visitor's code. Frame acquisition and callback stack/exception semantics
 remain adapter obligations, not general AArch64 or runtime proofs. Zen's
-`spec/native-range-path-fixture.py` is the compiled, multi-page test of
+`spec/range-path-fixture.py` is the compiled, multi-page test of
 bounds, early stop, and recovery from a corrupt later leaf.
 
 ## DbTurn
@@ -3057,18 +3057,18 @@ the publish stores nothing, violates Delivered.
 
 `DbCommitWake.tla` models DB's commit wake and the idle wait of a worker
 that parks on it, Zen's native worker: the worker's loop (Zen's
-src/jobs/native-reader.f `LOOP-MACHINE`: `TURN-SENSE` as `TurnBegin`,
+src/jobs/reader.f `LOOP-MACHINE`: `TURN-SENSE` as `TurnBegin`,
 `TurnHalt`, `TurnMore` and `TurnIdle`, `CHECK-SENSE` as `Check`,
 `WAIT-SENSE` as `Wake`), another task's write (src/lib/db.f `WRITE` as
 `Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:2922` split into the
 atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3166`
 taking the mark, the worker's other notifiers posting a hint (`Foreign`:
-`COUNT` in Zen's src/native-chain.f, `WOKEN` in Zen's src/jobs/turns.f and
+`COUNT` in Zen's src/chain.f, `WOKEN` in Zen's src/jobs/turns.f and
 the render pool's `POOL-WAKE` in Zen's src/document/read.f,
 `WAKE-STARTER src/lib/net/model.f:6862`, and curl's transfer loop waking a
 transfer's owner in src/lib/net/curl.f), a wait inside a turn that takes a
-hint (`InnerTake`: `OWN-JOINED` in Zen's src/native-chain.f, `JOIN` in Zen's
-src/native-chain.f, `TURN` in Zen's src/native-model-step.f, `AWAITED` in
+hint (`InnerTake`: `OWN-JOINED` in Zen's src/chain.f, `JOIN` in Zen's
+src/chain.f, `TURN` in Zen's src/model-step.f, `AWAITED` in
 Zen's src/jobs/turns.f and `POOL-TAKE` in Zen's src/document/read.f, and
 `TASK:WAIT src/lib/net/curl.f:2984`, `TASK:WAIT src/lib/net/curl.f:3387`,
 `TASK:WAIT src/lib/net/curl.f:3427` and

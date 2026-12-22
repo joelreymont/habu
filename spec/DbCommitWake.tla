@@ -1,7 +1,7 @@
 --------------------------- MODULE DbCommitWake ---------------------------
 \* DB's commit wake (src/lib/db.f MARK, COMMIT-WAKE, COMMITTED?,
 \* WAKE-ON-COMMIT) and the idle wait of a worker that parks on it, Zen's
-\* native worker (Zen's src/jobs/native-reader.f LOOP-MACHINE). Another
+\* native worker (Zen's src/jobs/reader.f LOOP-MACHINE). Another
 \* task's write commits, then its
 \* COMMIT-WAKE runs MARK: an atomic-cas sets the waker's mark 0 -> 1 and,
 \* on that change only, posts one hint to the worker's park (Habu
