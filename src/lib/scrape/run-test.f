@@ -33,7 +33,8 @@ private
 
 \ SCRAPE-RUN's lock HALT walks the open runs under.
 EXPORT SCRAPE-RUN:HANDLE-LOCK
-\ SCRAPE-RUN's first pause, which a case lengthens past its run's deadline.
+\ SCRAPE-RUN's first pause, which two cases lengthen past their run's deadline
+\ and the busy case cuts to a millisecond.
 EXPORT SCRAPE-RUN:FIRST-PAUSE-MS
 
 \ The quotation run while HANDLE-LOCK is held, as HALT's walk holds it.
@@ -54,6 +55,8 @@ variable STEP                  \ atomic: how far the two tasks have gone
 10000 constant STEP-MS         \ the longest a task waits for the other's step
 1000000 constant NS-PER-MS     \ nanoseconds in a millisecond
 variable A-CODE                \ what each task's checks found wrong, 0 for nothing
+TYPED-VARIABLE LONG-PATH ^VEC:vector<u8>   \ a busy page's path: `/` and 300 `x`s
+TYPED-VARIABLE LONG-TYPE ^VEC:vector<u8>   \ a content-type line of 300 bytes and more
 variable B-CODE
 $100000 TASK:TASK TASK-A
 $100000 TASK:TASK TASK-B
@@ -75,6 +78,17 @@ $100000 TASK:TASK TASK-B
    answer 200 HTTP:STATUS!
    answer asked HTTP:BODY$ HTTP:BODY! ;
 
+\ The request's content type answered whole.
+: TYPE-ECHO ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   asked s" Content-Type" HTTP:HEADER-OF$ {: kind:str found:bool :}
+   answer 200 HTTP:STATUS!
+   answer kind HTTP:BODY! ;
+
+\ A redirect to LONG-PATH.
+: BUSY ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   answer 302 HTTP:STATUS!
+   answer s" Location" LONG-PATH @ VEC:BYTES HTTP:HEADER! ;
+
 \ A redirect to a page named relative to this one.
 : MOVED ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
    answer 302 HTTP:STATUS!
@@ -86,6 +100,8 @@ $100000 TASK:TASK TASK-B
    s" GET" s" /dir/b" [: PAGE-B ;] HTTP:ROUTE
    s" GET" s" /dir/moved" [: MOVED ;] HTTP:ROUTE
    s" POST" s" /echo" [: ECHO ;] HTTP:ROUTE
+   s" POST" s" /type" [: TYPE-ECHO ;] HTTP:ROUTE
+   s" GET" s" /dir/busy" [: BUSY ;] HTTP:ROUTE
    LOOPBACK CFG HTTP-CONFIG:ADDRESS !
    0 CFG HTTP-CONFIG:PORT !
    1000 >MS CFG HTTP-CONFIG:IDLE !
@@ -134,6 +150,36 @@ $100000 TASK:TASK TASK-B
    want VEC:DELETE
    v VEC:DELETE ;
 
+\ The text and 300 `x`s, in a vector of its own.
+: LONG ( str -- ^VEC:vector<u8> ) {: head:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   head v VEC:APPEND
+   300 0 ?do 120 >U8 v VEC:PUSH c! loop
+   v ;
+
+: TYPE-CASE ( -- )
+   s" a POST's content-type line past 256 bytes is sent whole" T-LABEL
+   s" /type" URL {: v:^ :}
+   LONG-TYPE @ VEC:BYTES {: line:str :}
+   s" Content-Type: " STR:LEN {: key:n :}
+   v VEC:BYTES s" {}" line POST-TYPED$
+   line key line STR:LEN key - STR:SLICE T$=
+   v VEC:DELETE ;
+
+\ A busy page answers "not now" at every attempt, so the request ends
+\ unavailable after its pauses, which this case makes a millisecond.
+: BUSY-CASE ( -- )
+   s" a busy page's path past 256 bytes is held whole" T-LABEL
+   LONG-PATH @ VEC:BYTES BUSY-AT!
+   s" /dir/busy" URL {: v:^ :}
+   FIRST-PAUSE-MS @ {: was:n :}
+   1 FIRST-PAUSE-MS !
+   [: [: v VEC:BYTES UNFOLLOWED$ 2drop ;] E-UNAVAILABLE TTHROWSQ ;]
+   [: was FIRST-PAUSE-MS ! ;] finally
+   LAST-REQUEST$ LONG-PATH @ VEC:BYTES STR:CONTAINS? TTRUE
+   s" " BUSY-AT!
+   v VEC:DELETE ;
+
 : FAILING ( -- )
    s" tag" s" the page names no tender" E-RUN-TEST FAIL ;
 
@@ -154,10 +200,13 @@ $100000 TASK:TASK TASK-B
    r [: KEPT-AT ;] IN-RUN T= ;
 
 : ONE-RUN ( -- )
+   s" /" LONG LONG-PATH !
+   s" Content-Type: application/json; q=" LONG LONG-TYPE !
    RUN-OPEN {: r :}
-   r [: 0 PACING! GET-CASE POST-CASE REDIRECT-CASE FAIL-CASE ;] IN-RUN
+   r [: 0 PACING! GET-CASE POST-CASE TYPE-CASE BUSY-CASE REDIRECT-CASE FAIL-CASE ;] IN-RUN
    r ARENA-CASE
-   r RUN-CLOSE ;
+   r RUN-CLOSE
+   LONG-PATH @ VEC:DELETE  LONG-TYPE @ VEC:DELETE ;
 
 
 \ ---- two runs in two tasks -------------------------------------------------------

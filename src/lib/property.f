@@ -51,7 +51,7 @@
 \ own size.
 \
 \ STORAGE CLASS. PROCESS-WIDE: the seed, count, mode, tapes, note, reason and
-\ source buffer are static; one task runs a property at a time.
+\ value buffer are static; one task runs a property at a time.
 
 require src/lib/error.f
 require src/lib/fmt.f
@@ -74,13 +74,9 @@ STRUCTURE config DERIVE addr
 
 private
 
-50000 constant MAX-COUNT
-
 $7FFFFFFF constant PROP-SEED-MASK
 1103515245 constant PROP-LCG-A
 12345 constant PROP-LCG-C
-
-4096 constant BUF-CAP
 
 255 constant PROP-BYTE-MAX
 48 constant PROP-ZERO
@@ -90,9 +86,6 @@ $7FFFFFFF constant PROP-SEED-MASK
 
 variable PROP-SEED
 variable PROP-COUNT
-
-create PROP-BUF BUF-CAP allot
-variable PROP-BUF-LEN
 
 0 constant PLAIN
 1 constant DRAWING
@@ -118,6 +111,7 @@ TYPED-VARIABLE TRY-VEC ^VEC:vector<draw>
 TYPED-VARIABLE NOTE-VEC ^VEC:vector<u8>
 TYPED-VARIABLE REASON-VEC ^VEC:vector<u8>
 TYPED-VARIABLE HELD-VEC ^VEC:vector<u8>
+TYPED-VARIABLE GENERATED-VEC ^VEC:vector<u8>
 variable HELD-CODE
 
 : TAPE ( ^^VEC:vector<draw> -- ^VEC:vector<draw> )
@@ -137,6 +131,7 @@ variable HELD-CODE
 : NOTED ( -- ^VEC:vector<u8> ) NOTE-VEC TEXT ;
 : REASON ( -- ^VEC:vector<u8> ) REASON-VEC TEXT ;
 : HELD ( -- ^VEC:vector<u8> ) HELD-VEC TEXT ;
+: GENERATED ( -- ^VEC:vector<u8> ) GENERATED-VEC TEXT ;
 
 : COPY-DRAW ( ^draw ^draw -- )
    {: from:^ to:^ :}
@@ -197,8 +192,7 @@ variable HELD-CODE
    seed PROP-SEED-MASK > if E-PROP-SEED throw then ;
 
 : PROP-CHECK-COUNT ( n -- ) {: count :}
-   count 0 < if E-PROP-SEED throw then
-   count MAX-COUNT > if E-PROP-SEED throw then ;
+   count 0 < if E-PROP-SEED throw then ;
 
 public
 
@@ -280,39 +274,26 @@ public
 \ starts an element, which reduction may delete whole.
 : MORE? ( n -- bool ) RND% 0<> MARKED ;
 
-private
-
-: BUF-CHECK-ROOM ( n -- ) {: add:n :}
-   add 0 < if E-PROP-CAPACITY throw then
-   add BUF-CAP PROP-BUF-LEN @ - > if E-PROP-CAPACITY throw then ;
-
 public
 
 : BUF-RESET ( -- )
-   0 PROP-BUF-LEN ! ;
+   GENERATED 0 VEC:RESIZE ;
 
-: BUF+ ( str -- ) {: s:str :}
-   s STR:LEN BUF-CHECK-ROOM
-   0 begin dup s STR:LEN < while
-      dup s STR:DATA + c@ PROP-BUF PROP-BUF-LEN @ + c!
-      PROP-BUF-LEN @ 1+ PROP-BUF-LEN !
-      1+
-   repeat drop ;
+: BUF+ ( str -- ) GENERATED VEC:APPEND ;
 
 : BUF-C+ ( n -- ) {: c:n :}
    c 0 < if E-PROP-GENERATOR throw then
    c PROP-BYTE-MAX > if E-PROP-GENERATOR throw then
-   1 BUF-CHECK-ROOM
-   c >U8 PROP-BUF PROP-BUF-LEN @ + c!
-   PROP-BUF-LEN @ 1+ PROP-BUF-LEN ! ;
+   c >U8 GENERATED VEC:PUSH c! ;
 
 : DIGIT+ ( n -- ) {: digit:n :}
    digit 0 < if E-PROP-GENERATOR throw then
    digit 9 > if E-PROP-GENERATOR throw then
    digit PROP-ZERO + BUF-C+ ;
 
+\ The bytes end at the next BUF+, BUF-C+ or DIGIT+, which may move them.
 : BUF$ ( -- str )
-   PROP-BUF PROP-BUF-LEN @ >str ;
+   GENERATED VEC:BYTES ;
 
 private
 

@@ -382,7 +382,7 @@ defer CAP-NEST ( n -- n )
 
 : CAP-INSTALL ( -- ) [: CAP-STEP ;] is CAP-NEST ;
 
-: CAP-OVER ( -- ) 17 CAP-NEST drop ;
+: DEEP-CALL ( -- ) 20 CAP-NEST drop 123 TASK:RETURN ;
 
 public
 : RUN ( -- )
@@ -443,10 +443,18 @@ public
    ['] MAP-FAIL-CALL catch E-MEM-MAP T=
    EMPTY-CALLS @ 2 T=
    CAP-INSTALL
-   s" all 32 public frames are available before and after exhaustion" T-LABEL
+   s" 32 nested frames run each scope" T-LABEL
    0 CAP-CALLS ! 16 CAP-NEST 0 T= CAP-CALLS @ 32 T=
-   0 CAP-CALLS ! ['] CAP-OVER catch E-C2-CAPACITY T= CAP-CALLS @ 32 T=
+   s" 80 nested frames run each scope" T-LABEL
+   0 CAP-CALLS ! 40 CAP-NEST 0 T= CAP-CALLS @ 80 T=
+   s" 32 nested frames run each scope after 80 closed" T-LABEL
    0 CAP-CALLS ! 16 CAP-NEST 0 T= CAP-CALLS @ 32 T=
+   0 CAP-CALLS !
+   ['] DEEP-CALL WORKER TASK:ACTIVATE
+   s" a task nests 40 frames, and again once its ending freed them" T-LABEL
+   WORKER TASK:JOIN ANSWER? TTRUE CAP-CALLS @ 40 T=
+   ['] DEEP-CALL WORKER TASK:ACTIVATE
+   WORKER TASK:JOIN ANSWER? TTRUE CAP-CALLS @ 80 T=
    0 READY atomic! 0 READY-B atomic! 0 GO atomic!
    ['] TASK-A-CALL WORKER TASK:ACTIVATE
    ['] TASK-B-CALL WORKER-B TASK:ACTIVATE

@@ -83,7 +83,7 @@ public
 -10255 s" a run added a session header or took a session with no session open, gave a session to a run holding one, or posted under a second content type in one session" ERROR:CODE E-SESSION
 -10256 s" the platform rejected the request for a published document" ERROR:CODE E-REJECTED
 -10257 s" the platform answered a request of this run with a refusal page of its own" ERROR:CODE E-DENIED
--10258 s" the network or the host the request went to still lost the transfer, or the host still answered 202, 408, 429 or 5xx, after the request's waits" ERROR:CODE E-UNAVAILABLE
+-10258 s" the network or the host the request went to still lost the transfer, or the host still answered 202, 408, 429, 5xx or a redirect to the busy page the run declared, after the request's waits" ERROR:CODE E-UNAVAILABLE
 -10259 s" the platform's listing changed while the run paged through it" ERROR:CODE E-POSITION
 -10260 s" libcurl rejected this side's handle, option or transfer, or this side failed or ended a transfer" ERROR:CODE E-TRANSFER
 -10261 s" a stop was asked while the run or its request went on" ERROR:CODE E-STOPPED
@@ -122,8 +122,6 @@ TIME:FOREVER MS>N constant NO-CEILING   \ libcurl's none: the deadline alone bou
 418 constant HTTP-TEAPOT          \ a firewall's refusal
 1000000 constant NS-PER-MS
 5 constant RETRY-MAX              \ attempts at one request before the host counts as unavailable
-$100 constant TYPE-CAP            \ a POST's content-type line, a multipart boundary and all
-$100 constant BUSY-CAP            \ the path of a host's busy page
 $40 constant SERVER-CAP           \ 64 bytes of who answered
 $3B constant PARAMETER-BYTE
 $28 constant PAREN-BYTE
@@ -723,13 +721,6 @@ private
    a u SESSION-LINE$ STR:= if exit then
    a u TYPE-CLASH ;
 
-: TYPE-FITS ( str -- ) {: a:^ u:n :}
-   u TYPE-CAP <= if exit then
-   s" fetch" FAULT-LINE
-   s" a POST's content-type line runs to " SAID+  u SAID-INT+
-   s"  bytes, past its cap of " SAID+  TYPE-CAP SAID-INT+  s" : " LOG:TEXT+
-   E-CAPACITY LOG:CODE+  LOG:;LINE
-   E-CAPACITY throw ;
 
 
 \ A page carries no stall test (zero removes it); a document the rate and the
@@ -1459,23 +1450,10 @@ public
    then
    PAGE-BUF VEC:BYTES ;
 
-private
-
-: BUSY-FITS ( str -- ) {: a:^ u:n :}
-   u BUSY-CAP <= if exit then
-   s" fetch" FAULT-LINE
-   s" a host's busy page path runs to " SAID+  u SAID-INT+
-   s"  bytes, past its cap of " SAID+  BUSY-CAP SAID-INT+  s" : " LOG:TEXT+
-   E-CAPACITY LOG:CODE+  LOG:;LINE
-   E-CAPACITY throw ;
-
-public
-
 \ The path of the page the run's host redirects a request to when it has
 \ nothing to spare: a 3xx to it, given to a request that follows no redirect
 \ and is not made once, is "not now". Empty declares none; PACING! clears it.
 : BUSY-AT! ( str -- ) {: a:^ u:n :}
-   a u BUSY-FITS
    BUSY-V 0 VEC:RESIZE  a u BUSY-V VEC:APPEND ;
 
 \ GET$ following no redirect, answered with its status: any status but a busy
@@ -1509,7 +1487,6 @@ public
 private
 
 : DECLARED ( str -- ) {: ta:^ tu:n :}
-   ta tu TYPE-FITS
    CUR RUN-SESSION-ON @ if ta tu SESSION-TYPE then ;
 
 public

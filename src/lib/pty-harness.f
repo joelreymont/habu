@@ -3,7 +3,8 @@
 \ read into one buffer a suite makes claims about.
 \ STORAGE CLASS. PROCESS-WIDE: one child and one wait at a time; SPAWN-ON-PTY
 \ rejects a second pair while one is open. The reading words take a descriptor,
-\ so the same buffer also serves a suite's pipe children.
+\ so the same buffer also serves a suite's pipe children. The watches are heap
+\ vectors made at the first WATCH+, which a build leaves out.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -14,6 +15,8 @@ require src/lib/fd-lock.f
 require src/lib/pty.f
 require src/lib/time.f
 require src/lib/fd.f
+require src/lib/heap.f
+require src/lib/vector.f
 
 package PTY-HARNESS
 public
@@ -26,18 +29,22 @@ private
 60000000000 constant WAIT-NS       \ 60 s: one wait gives up after this long
 $4000 constant BUF-CAP
 $200 constant TAIL-KEEP            \ bytes kept when a full buffer is compacted
-$10 constant WATCH-CAP             \ registered never-seen needles
-$40 constant NEEDLE-CAP            \ bytes per needle
 10 constant LF
 
 create RBUF BUF-CAP SCRATCH-ALLOT
 create PTYNAME PTY:SLAVE-PATH-CAP SCRATCH-ALLOT
 create OUTB 1 SCRATCH-ALLOT        \ the one byte SEND-BYTE and SEND-LINE write
 create PATH-BUF PATH-CAP SCRATCH-ALLOT \ the path the spawn transaction execs
-\ A load's WATCH+ holds in the program, which has seen no byte yet.
-create NEEDLE WATCH-CAP NEEDLE-CAP * allot
-create NEEDLE-LEN WATCH-CAP cells allot
-create NEEDLE-SEEN WATCH-CAP cells SCRATCH-ALLOT
+\ A watch's needle: where its bytes start in NEEDLE-TEXT, how many, and
+\ whether the reads have shown them.
+STRUCTURE needle DERIVE addr
+   FIELD from n
+   FIELD len n
+   FIELD seen bool
+;STRUCTURE
+
+TYPED-VARIABLE NEEDLES-VEC ^VEC:vector<needle> SCRATCH-ONLY  \ one per watch, in WATCH+ order
+TYPED-VARIABLE NEEDLE-TEXT-VEC ^VEC:vector<u8> SCRATCH-ONLY \ every needle's bytes, in that order
 
 SCRATCH-VARIABLE RN                \ bytes in RBUF
 SCRATCH-VARIABLE WEND              \ end of the window an absence claim reads; 0 with no barrier
@@ -45,37 +52,45 @@ SCRATCH-VARIABLE MFD               \ the master plus one; 0 with no child
 SCRATCH-VARIABLE SFD               \ the slave plus one; 0 but between opening it and the spawn
 SCRATCH-VARIABLE KID               \ the pty child; 0 with no child
 SCRATCH-VARIABLE PATH-U
-variable WATCH-N
 
 
-: NEEDLE-LEN-AT ( n -- ^n ) {: w:n :}
-   w cells NEEDLE-LEN + cell-view ;
+: NEEDLES ( -- ^VEC:vector<needle> )
+   NEEDLES-VEC @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] needle VEC:NEW NEEDLES-VEC ! then
+   NEEDLES-VEC @ ;
 
 
-: NEEDLE-SEEN-AT ( n -- ^n ) {: w:n :}
-   w cells NEEDLE-SEEN + cell-view ;
+: NEEDLE-TEXT ( -- ^VEC:vector<u8> )
+   NEEDLE-TEXT-VEC @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW NEEDLE-TEXT-VEC ! then
+   NEEDLE-TEXT-VEC @ ;
 
 
-: NEEDLE$ ( n -- str ) {: w:n :}
-   NEEDLE w NEEDLE-CAP * +  w NEEDLE-LEN-AT @ >str ;
+\ The watches registered; a read before the first WATCH+ makes no vector.
+: WATCH-N ( -- n )
+   NEEDLES-VEC @ NULL-PTR = if 0 exit then
+   NEEDLES VEC:COUNT ;
+
+
+: NEEDLE$ ( ^needle -- str ) {: r:^ :}
+   NEEDLE-TEXT 0 VEC:AT r NEEDLE-FROM @ +  r NEEDLE-LEN @ >str ;
 
 
 \ Where a needle that straddles the append could start: the new bytes plus the
 \ tail of the old ones a match could have begun in.
-: SCAN-START ( n n -- n ) {: old:n w:n :}
-   old  w NEEDLE-LEN-AT @ 1 -  - dup 0 < if drop 0 then ;
+: SCAN-START ( n ^needle -- n ) {: old:n r:^ :}
+   old  r NEEDLE-LEN @ 1 -  - dup 0 < if drop 0 then ;
 
 
 : SCAN-ONE ( n n -- ) {: old:n w:n :}
-   w NEEDLE-SEEN-AT @ 0 <> if exit then
-   old w SCAN-START {: from:n :}
-   RBUF from +  RN @ from - >str  w NEEDLE$ STR:CONTAINS? if 1 w NEEDLE-SEEN-AT ! then ;
+   NEEDLES w VEC:AT {: r:^ :}
+   r NEEDLE-SEEN @ if exit then
+   old r SCAN-START {: from:n :}
+   RBUF from +  RN @ from - >str  r NEEDLE$ STR:CONTAINS? if true r NEEDLE-SEEN ! then ;
 
 
 \ Every watched needle is asked of the bytes appended since `old`, so the fact
 \ outlives the compaction that will drop them.
 : SCAN-WATCHES ( n -- ) {: old:n :}
-   WATCH-N @ 0 ?do old i SCAN-ONE loop ;
+   WATCH-N 0 ?do old i SCAN-ONE loop ;
 
 
 \ A full buffer keeps its tail rather than dropping everything: a marker split
@@ -368,23 +383,26 @@ public
 \ whole run needs; a match that straddles the registration point counts as seen,
 \ so the fact can only reject a claim, never grant one wrongly.
 : WATCH+ ( str -- watch ) {: s:str :}
-   WATCH-N @ WATCH-CAP >= if E-PTY-CAPACITY throw then
-   s STR:LEN 0= s STR:LEN NEEDLE-CAP > or if E-PTY-CAPACITY throw then
-   WATCH-N @ {: w:n :}
-   s STR:DATA  NEEDLE w NEEDLE-CAP * +  s STR:LEN BYTE-COPY
-   s STR:LEN w NEEDLE-LEN-AT !
-   0 w NEEDLE-SEEN-AT !
-   w 1 + WATCH-N !
+   s STR:LEN 0= if E-PTY-CAPACITY throw then
+   WATCH-N {: w:n :}
+   NEEDLE-TEXT VEC:COUNT {: from:n :}
+   s NEEDLE-TEXT VEC:APPEND
+   NEEDLES VEC:PUSH {: r:^ :}
+   from r NEEDLE-FROM !
+   s STR:LEN r NEEDLE-LEN !
+   false r NEEDLE-SEEN !
    w >WATCH ;
 
 
 : NEVER-SEEN? ( watch -- bool ) {: h:watch :}
    h WATCH>N {: w:n :}
-   w 0 < w WATCH-N @ >= or if E-PTY-CAPACITY throw then
-   w NEEDLE-SEEN-AT @ 0= ;
+   w 0 < w WATCH-N >= or if E-PTY-CAPACITY throw then
+   NEEDLES w VEC:AT NEEDLE-SEEN @ 0= ;
 
 
 : WATCH-RESET ( -- )
-   0 WATCH-N ! ;
+   WATCH-N 0= if exit then
+   NEEDLES 0 VEC:RESIZE
+   NEEDLE-TEXT 0 VEC:RESIZE ;
 
 ;package

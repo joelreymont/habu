@@ -2288,10 +2288,6 @@ public
   owner runs it once at close; a failed allocation runs none.
 - `C2-BYTES` gives bounded copy, slice and length operations on live byte
   views.
-- At most 32 owner or initialization frames are live in one task: the 33rd
-  open throws `E-C2-CAPACITY` before acquisition, and capacity returns
-  as frames close. This is a runtime boundary; escape is rejected by the
-  checker.
 
 ### View and scope rules
 
@@ -2502,9 +2498,6 @@ named constant beside the code that enforces it. A
 definition's captured text and its name have no ceiling: they grow with the
 definition, and a map that fails throws `E-BODY-TEXT`.
 
-- **One REPL line.** A longer line is rejected, `hb: repl line over <cap> bytes:
-  <length> typed`, and read again, never truncated, evaluated or saved to
-  history. Load long definitions from a file.
 - **A definition's effect depth**: a row of cells, where a cell's type adds the
   levels it nests, so a returned quotation's row counts from the cell that
   holds it. Past it the definition is uncheckable: `E-UNCHECKABLE`, `effect too

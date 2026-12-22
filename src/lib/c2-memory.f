@@ -4,14 +4,16 @@ split-str
 \ WITH- scope words declare raw effects until their exact native image entries
 \ receive the checker-owned scope kinds. Cleanup runs on a task-local frame
 \ chain: a frame is PENDING before any allocation can return, LIVE once its
-\ acquisitions are recorded, then CLOSING -> CLOSED as disposers run; at most
-\ FRAME-CAP nest (E-C2-CAPACITY).
-\ STORAGE CLASS. TASK-LOCAL: the chain's head cells and its FRAME-CAP frames are
-\ TASK:+USER and TASK:+USERS slots.
+\ acquisitions are recorded, then CLOSING -> CLOSED as disposers run.
+\ STORAGE CLASS. TASK-LOCAL: the chain's head cells are a TASK:+USER slot whose
+\ table holds the frames, heap records made as the depth first reaches them and
+\ reused after; a task's ending frees them, and main's last the process.
 require src/lib/error.f
 require src/lib/task.f
 require src/lib/memory.f
 require src/lib/num-types.f
+require src/lib/heap.f
+require src/lib/vector.f
 
 package C2-MEM
 private
@@ -24,7 +26,6 @@ CAST: INIT-LEN>N ( NUM:alloc-byte-len -- n )
 3 constant CLOSING
 1 constant BYTES-FRAME
 2 constant INIT-FRAME
-32 constant FRAME-CAP
 
 \ Each append allocation, and each chunk that holds them, starts with
 \ this header; its bytes follow it.
@@ -52,20 +53,47 @@ STRUCTURE frame DERIVE addr
    FIELD append-remain n
 ;STRUCTURE
 
+\ A frame never moves: an owner's state holds its address.
+HEAP FRAME-RECORD frame
+
+\ Frame n of the chain is the record the table's element n holds.
 STRUCTURE meta DERIVE addr
    FIELD head n FIELD depth n FIELD hook n FIELD loan-depth n FIELD init-bound n
+   FIELD frames ^VEC:vector<^frame>
 ;STRUCTURE
 
-\ +USERS resolves this slot through the calling task's data-base. Main has the
+\ +USER resolves this slot through the calling task's data-base. Main has the
 \ same slot in its own data region, although TASK:SELF names no TCB there.
 TASK:+USER META-SLOT meta
-FRAME-CAP TASK:+USERS FRAMES frame
 
 : HEAD-CELL ( -- ^n ) META-SLOT META-HEAD ;
 : DEPTH-CELL ( -- ^n ) META-SLOT META-DEPTH ;
 : HOOK-CELL ( -- ^n ) META-SLOT META-HOOK ;
 : LOAN-DEPTH-CELL ( -- ^n ) META-SLOT META-LOAN-DEPTH ;
 : INIT-BOUND-CELL ( -- ^n ) META-SLOT META-INIT-BOUND ;
+: TABLE-CELL ( -- ^^VEC:vector<^frame> ) META-SLOT META-FRAMES ;
+
+\ The index is below the table's count.
+: FRAMES ( n -- ^frame ) TABLE-CELL @ swap VEC:AT @ ;
+
+\ The table holds a frame at the depth OPEN takes next. Its room is reserved
+\ before the record is taken, so the push that keeps the record cannot fail.
+: FRAME-ROOM ( -- )
+   TABLE-CELL @ NULL-PTR = if
+      HEAP:ALLOCATOR 0 [type] ^frame VEC:NEW TABLE-CELL !
+   then
+   TABLE-CELL @ {: table:^ :}
+   DEPTH-CELL @ table VEC:COUNT < if exit then
+   table table VEC:COUNT 1+ VEC:RESERVE-N
+   FRAME-RECORD-NEW table VEC:PUSH ! ;
+
+\ After DRAIN, which leaves every frame CLOSED.
+: FREE-FRAMES ( -- )
+   TABLE-CELL @ {: table:^ :}
+   table NULL-PTR = if exit then
+   table VEC:COUNT 0 ?do table i VEC:AT @ FRAME-RECORD-RELEASE loop
+   table VEC:DELETE
+   NULL-PTR TABLE-CELL ! ;
 
 CAST: >APPEND ( ^u8 -- ^append )
 
@@ -175,30 +203,28 @@ CAST: >APPEND ( ^u8 -- ^append )
    begin HEAD-CELL @ 0 <> while [: CLOSE ;] catch FIRST-ERROR repeat
    throw ;
 
-\ A task's first scope registers this as its one TASK:AT-EXIT hook (main
-\ registers none). It closes every remaining frame innermost first, past a
-\ disposer's error; TASK's exit chain keeps the body's first error, or this
-\ drain's. A halt at TASK:PAUSE unwinds through every scope's c2-invoke cleanup
-\ and FINISH serves a halt left pending by a deferred close, so this has no
-\ reachable case left.
+\ Closes every frame left, innermost first, past a disposer's error. Every
+\ scope's cleanup and FINISH run as a halt unwinds, so a task ends with none.
 : DRAIN ( -- )
    begin HEAD-CELL @ 0 <> while
       [: CLOSE ;] catch dup 0<> if DRAIN-AFTER then drop
    repeat ;
 
+\ A task's first scope registers this as its one TASK:AT-EXIT hook (main
+\ registers none); a scope a later cleanup opens registers it again.
+: ENDING ( -- ) [: DRAIN ;] [: FREE-FRAMES  0 HOOK-CELL ! ;] finally ;
+
 : REGISTER-EXIT ( -- )
    TASK:SELF-N 0= if exit then
    HOOK-CELL @ 0<> if exit then
-   [: DRAIN ;] TASK:SELF TASK:AT-EXIT
+   [: ENDING ;] TASK:SELF TASK:AT-EXIT
    1 HOOK-CELL ! ;
 
-\ Registration and capacity precede all acquisition: the pending frame exists
-\ before an allocation can return, and halt is deferred (TASK:DEFER-ENTER)
-\ across its transfer to LIVE and while a close runs. A pending frame disposes
-\ only what it recorded.
+\ Registration and the frame's record precede acquisition, so the frame is
+\ pending before an allocation can return; halt is deferred until it is LIVE.
 : OPEN ( -- )
-   DEPTH-CELL @ FRAME-CAP >= if E-C2-CAPACITY throw then
    REGISTER-EXIT
+   FRAME-ROOM
    TASK:DEFER-ENTER
    DEPTH-CELL @ FRAMES {: frame:^ :}
    HEAD-CELL @ frame FRAME-PREV !

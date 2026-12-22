@@ -697,7 +697,6 @@ generates: FAULT ( -- n )
 -2604 s" an ICU time zone call failed" ERROR:FAULT E-ZONE-ICU
 -2700 s" a property test's seed or run count is out of range" ERROR:CODE E-PROP-SEED
 -2701 s" a property generator was given a bound below 1, a byte or digit out of range, or a range that is empty or holds more values than a cell counts" ERROR:CODE E-PROP-GENERATOR
--2703 s" a generated value does not fit the property test's buffer" ERROR:CODE E-PROP-CAPACITY
 -2800 s" a build input's digest is malformed or does not match, or the target is not one the build knows" ERROR:CODE E-BUILD-SOURCE
 -2801 s" a tool the build runs is not installed where the build looks for it" ERROR:FAULT E-BUILD-COMMAND
 -2802 s" a build step exited nonzero, wrote to stderr, or left an incomplete or inconsistent report" ERROR:CODE E-BUILD-STATUS
@@ -818,7 +817,7 @@ generates: FAULT ( -- n )
 -9160 s" a pseudoterminal could not be opened" ERROR:FAULT E-PTY-OPEN
 -9161 s" an ioctl on a new pseudoterminal failed" ERROR:FAULT E-PTY-IOCTL
 -9162 s" a pseudoterminal write fell short, a child could not be spawned on it, or the pair is already open or has no child" ERROR:CODE E-PTY-IO
--9163 s" a pseudoterminal read, path or watch does not fit its buffer or table, or names no watch" ERROR:CODE E-PTY-CAPACITY
+-9163 s" a pseudoterminal read or path does not fit its buffer, a watch's needle is empty, or a watch names none" ERROR:CODE E-PTY-CAPACITY
 -9170 s" a directory could not be opened for listing" ERROR:CODE E-FS-LIST-OPEN
 -9171 s" reading a directory's entries failed" ERROR:CODE E-FS-LIST-READ
 -9172 s" a directory entry is malformed, or its name holds a newline" ERROR:CODE E-FS-LIST-ENTRY
@@ -868,7 +867,6 @@ generates: FAULT ( -- n )
 -9350 s" a byte outside the selected alphabet" ERROR:CODE E-BASE64-CHAR
 -9351 s" misplaced/forbidden '=', or nonzero unused bits" ERROR:CODE E-BASE64-PAD
 -9352 s" padded length not divisible by four, or URL remainder one" ERROR:CODE E-BASE64-LENGTH
--9360 s" this task has no owner frame left" ERROR:CODE E-C2-CAPACITY
 -9361 s" a frame operation contradicts its transition state" ERROR:CODE E-C2-STATE
 -9370 s" a scheme other than `file`, compared without case, or none" ERROR:CODE E-URI-SCHEME
 -9371 s" after `file:`, anything but `//`, an empty or `localhost` authority, and the `/` that starts the path" ERROR:CODE E-URI-AUTHORITY
