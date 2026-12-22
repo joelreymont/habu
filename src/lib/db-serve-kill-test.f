@@ -83,6 +83,9 @@ require src/lib/spawn.f
 require src/lib/process-env.f
 require src/lib/signal.f
 require src/os/script-argv.f
+require src/lib/heap.f
+require src/lib/vector.f
+require src/lib/reason.f
 
 package DB-SERVE-KILL-TEST
 
@@ -101,7 +104,6 @@ EXPORT DB:REMOTE-SEND-GATE
 10000 constant CHURN-FIRST
 300 constant CHURN-KEYS
 120 constant CHURNS
-8192 constant LINE-CAP
 1048576 constant FILE-CAP
 
 create DIR PATH-CAP allot
@@ -133,7 +135,7 @@ create LINK PATH-CAP allot
 create FILE FILE-CAP allot
 create SAVED 64 allot
 create ROOT-FILE 64 allot
-create LINE LINE-CAP allot
+TYPED-VARIABLE LINE ^VEC:vector<u8>  \ NEXT-LINE's line
 create REQUEST-HEAD 4096 allot
 create ONE 1 allot
 create RAW DB:HANDLE-BYTES allot
@@ -256,39 +258,103 @@ variable CLIENT-LIFE
    s" db-serve-kill-test client: hold, commit or pin" EXIT-STATUS:USAGE die ;
 
 \ ---- the test's lines from its children ----
-\ A reader of a child's pipe: its descriptor, the bytes held, then them.
-create SERVER-OUT 16 LINE-CAP + allot
-create SERVER-ERR 16 LINE-CAP + allot
-create CLIENT-OUT 16 LINE-CAP + allot
-CAST: CELL-AT ( ^u8 -- ^n )
-: R-FD ( ^u8 -- ^n ) CELL-AT ;
-: R-LEN ( ^u8 -- ^n ) 8 + CELL-AT ;
-: R-BYTES ( ^u8 -- ^u8 ) 16 + ;
-: R-OPEN ( fd ^u8 -- ) {: f:fd r:^u8 :} f FD>N r R-FD ! 0 r R-LEN ! ;
-: R-CLOSE ( ^u8 -- ) {: r:^u8 :}
-   r R-FD @ 0 > if r R-FD @ OS-FILE:CLOSE then 0 r R-FD ! ;
-\ The index of the first newline held, -1 for none.
-: NEWLINE ( ^u8 -- n ) {: r:^u8 :}
-   r R-LEN @ 0 ?do r R-BYTES i + c@ 10 = if i unloop exit then loop -1 ;
-\ More bytes read from the pipe; false at its end.
-: MORE ( ^u8 -- bool ) {: r:^u8 :}
-   r R-LEN @ LINE-CAP >= if s" a child's line is longer than its reader holds" FAILED then
-   r R-FD @ r R-BYTES r R-LEN @ + LINE-CAP r R-LEN @ - SPAN:MAKE OS-FILE:READ {: k:n :}
-   k 0< if s" a read of a child's pipe failed" FAILED then
-   k r R-LEN +! k 0 > ;
-\ The next line without its newline, copied into LINE; false at the end.
-: NEXT-LINE ( ^u8 -- str bool ) {: r:^u8 :}
-   begin r NEWLINE dup 0< while
-      drop r MORE 0= if LINE 0 >str false exit then
-   repeat {: at:n :}
-   r R-BYTES LINE at BYTE-COPY
-   r R-BYTES at 1+ + r R-BYTES r R-LEN @ at - 1- BYTE-COPY
-   at 1+ negate r R-LEN +!
-   LINE at >str true ;
+\ A reader of a child's pipe. From R-OPEN its drain task reads the pipe to
+\ its end into held, so no child blocks on a pipe the test holds; NEXT-LINE
+\ takes the lines past taken. READ-LOCK orders held, taken, state, waiting
+\ and waiter between the drain and the test.
+ENUM drain DERIVE eq draining ended broken ;ENUM
+4096 constant CHUNK-BYTES
+STRUCTURE reader DERIVE addr
+   FIELD fd n
+   FIELD held ^VEC:vector<u8>
+   FIELD taken n
+   FIELD state drain
+   FIELD waiting bool  \ the waiter parks until the drain's next change
+   FIELD waiter ^n
+   FIELD worker ^n     \ the drain task, NULL-PTR while none runs
+   BUFFER chunk CHUNK-BYTES
+;STRUCTURE
+TYPED-VARIABLE SERVER-OUT reader
+TYPED-VARIABLE SERVER-ERR reader
+TYPED-VARIABLE CLIENT-OUT reader
+TASK:FACILITY READ-LOCK
+READ-LOCK TASK:FACILITY-INIT
+: LOCKED ( R [ R -- S ] -- S )
+   READ-LOCK TASK:GET [: READ-LOCK TASK:RELEASE ;] finally ;
+\ Under READ-LOCK: the waiter woken if it parks for this change.
+: ROUSE ( ^reader -- ) {: r:^reader :}
+   r READER-WAITING @ 0= if exit then
+   false r READER-WAITING !  r READER-WAITER @ TASK:WAKE ;
+\ The first n bytes of chunk held.
+: KEEP ( n ^reader -- ) {: k:n r:^reader :}
+   [: r READER-CHUNK k SPAN:TAKE SPAN:$ r READER-HELD @ VEC:APPEND
+      r ROUSE ;] LOCKED ;
+\ The drain's end, unless an end is set already.
+: SETTLE ( drain ^reader -- ) {: d:drain r:^reader :}
+   [: r READER-STATE @ DRAIN-DRAINING DRAIN-EQ if
+         d r READER-STATE !
+      then r ROUSE ;] LOCKED ;
+: PUMP ( ^reader -- ) {: r:^reader :}
+   begin r READER-FD @ r READER-CHUNK OS-FILE:READ dup 0 > while
+      r KEEP
+   repeat
+   0= if DRAIN-ENDED else DRAIN-BROKEN then r SETTLE ;
+\ The drain task's body; a throw ends the drain broken.
+: DRAIN ( ^reader -- ) {: r:^reader :}
+   [: r PUMP ;] [: DRAIN-BROKEN r SETTLE ;] finally 0 TASK:RETURN ;
+: R-OPEN ( fd ^reader -- ) {: f:fd r:^reader :}
+   f FD>N r READER-FD !  0 r READER-TAKEN !
+   HEAP:ALLOCATOR VEC:NEW-BYTES r READER-HELD !
+   DRAIN-DRAINING r READER-STATE !  false r READER-WAITING !
+   1048576 TASK:NEW {: task:^n :}
+   r ['] DRAIN task TASK:ACTIVATE-WITH  task r READER-WORKER ! ;
+\ Once every process holding the pipe's write end has ended: the drain
+\ joined at the pipe's end, the pipe closed, held freed, and a throw that
+\ ended the drain thrown on.
+: R-CLOSE ( ^reader -- ) {: r:^reader :}
+   r READER-WORKER @ {: task:^n :}
+   task NULL-PTR = if exit then
+   NULL-PTR r READER-WORKER !
+   task TASK:JOIN MATCH result ok OF drop 0 ENDOF err OF ENDOF ;MATCH
+   {: code:n :}
+   task TASK:FREE  r READER-FD @ OS-FILE:CLOSE
+   r READER-HELD @ VEC:DELETE
+   code 0<> if code throw then ;
+\ Held's bytes past taken.
+: UNTAKEN ( ^reader -- str ) {: r:^reader :}
+   r READER-HELD @ VEC:BYTES {: all:str :}
+   r READER-TAKEN @ {: t:n :}
+   all t all STR:LEN t - STR:SLICE ;
+\ n more bytes taken; held emptied once all of it is.
+: TAKEN+ ( n ^reader -- ) {: k:n r:^reader :}
+   k r READER-TAKEN +!
+   r READER-TAKEN @ r READER-HELD @ VEC:COUNT < if exit then
+   0 r READER-TAKEN !  r READER-HELD @ 0 VEC:RESIZE-N ;
+\ Under READ-LOCK: true with the first line past taken moved into LINE,
+\ else false with the drain's state, the waiter set to park while it drains.
+: TAKE ( ^reader -- drain bool ) {: r:^reader :}
+   r UNTAKEN 10 STR:CUT {: line:str rest:str found:bool :}
+   r READER-STATE @
+   found 0= if
+      dup DRAIN-DRAINING DRAIN-EQ r READER-WAITING !
+      TASK:SELF r READER-WAITER !  false exit
+   then
+   false r READER-WAITING !
+   LINE @ 0 VEC:RESIZE-N  line LINE @ VEC:APPEND
+   line STR:LEN 1+ r TAKEN+  true ;
+\ The next line without its newline, in LINE; false at the pipe's end.
+: NEXT-LINE ( ^reader -- str bool ) {: r:^reader :}
+   begin [: r TAKE ;] LOCKED 0= while
+      MATCH drain
+         draining OF TASK:WAIT ENDOF
+         ended OF s" " false exit ENDOF
+         broken OF s" a read of a child's pipe failed" FAILED ENDOF
+      ;MATCH
+   repeat drop LINE @ VEC:BYTES true ;
 \ Lines read until one holds text, which is answered; the pipe's end
 \ first fails the case, naming what was awaited. A hang here is this
 \ case's WAIT.
-: AWAIT-LINE ( ^u8 str str -- str ) {: r:^u8 text:str what:str :}
+: AWAIT-LINE ( ^reader str str -- str ) {: r:^reader text:str what:str :}
    begin r NEXT-LINE while
       dup text STR:COUNT-SUB 0<> if exit then drop
    repeat drop
@@ -390,7 +456,8 @@ CAST: CELL-AT ( ^u8 -- ^n )
    DIR$ s" cache" CACHE FS:JOIN-PATH CACHE-U !  CACHE$ FS:MAKE-DIR
    DIR$ s" trace" TRACE FS:JOIN-PATH TRACE-U !
    DIR$ s" client.log" LOG-AT FS:JOIN-PATH LOG-U !
-   TEST-SOCKET:DIR s" s" SOCK-AT FS:JOIN-PATH SOCK-U !  SOCK$ ROUTE! ;
+   TEST-SOCKET:DIR s" s" SOCK-AT FS:JOIN-PATH SOCK-U !  SOCK$ ROUTE!
+   HEAP:ALLOCATOR VEC:NEW-BYTES LINE ! ;
 \ alpha made anew, its keys below count each holding itself.
 : FRESH ( n -- ) {: count:n :}
    ALPHA$ FS:EXISTS? if ALPHA$ FS:REMOVE-TREE then ALPHA$ FS:MAKE-DIR
@@ -624,9 +691,7 @@ variable RESUME-U     \ the thread whose killed COMMIT strace cut, else 0
    CLIENT-TASK TASK:DONE? ;
 \ CLIENT-TASK halted, ending within HALT-NS: answers the task's code. Else
 \ the server is killed and reaped, which ends the task's wait on its
-\ connection, the task joined and the case failed, as HALTER does: the
-\ server going on would only fill the trace pipe nothing reads, and stop
-\ in strace's write of it (WRITE-STOP's writes of a commit's pages).
+\ connection, the task joined and the case failed, as HALTER does.
 : HALTED ( -- n )
    HALT-ENDED? 0= if
       SERVER-KILLED drop JOINED drop
@@ -809,11 +874,20 @@ variable GO
    HOLD-CASE PAGES-CASE COMMITTED-CASE PIN-CASE STEP-CASES EIO-CASE
    HALT-COMMIT-CASE HALT-FETCH-CASE HALT-PIN-CASE HALT-DETACH-CASE HALT-CUT-CASE
    HALT-BEHIND-CASE HALT-IN-GATE-CASE ;
+\ A case's throw recorded as T-CASE records one: its code, the code's
+\ name and the text it carries, read before a cleanup's throw replaces it.
+: THROWN ( n -- ) {: code:n :}
+   code REASON:CAUGHT$ {: why:str :}
+   code ERROR:NAME$ {: name:str :}
+   s" a case ended the run" T-FAIL-AS
+   s" throw: " type code FMT:.INT
+   name STR:LEN 0<> if space name type then
+   why STR:LEN 0<> if s" : " type why type then cr ;
 : RUN ( -- )
    T-RESET SETUP
    ['] CASES catch {: code:n :}
+   code 0<> if code THROWN then
    KILL-ALL DIR$ FS:REMOVE-TREE
-   code 0<> if s" a case ended the run" T-FAIL-AS then
    T-REPORT ;
 : MAIN ( -- )
    SCRIPT-ARGC 0= if RUN exit then
