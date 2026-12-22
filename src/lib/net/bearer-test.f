@@ -18,7 +18,9 @@
 \ EXPIRES in an admitted request, CLAIM$, CLAIM-HOLDS?, TOKEN$ and EXPIRES
 \ after CALLER?'s 403, a kid the cached set lacks answered 503 after a failed
 \ refetch and invalid after one that succeeded without it, the refetch
-\ window, a cached kid answered while a fetch is in flight, an unknown kid and an empty set waiting for that fetch, a fetched
+\ window, a cached kid answered while a fetch is in flight, an unknown kid and
+\ an empty set waiting for that fetch, a waiter halted during that fetch
+\ ending at once, a fetched
 \ key set repeating a member rejected, logged and answered 503, while the
 \ cached one stays, a fetched answer holding no keys array logged and
 \ answered 503, a key whose
@@ -61,7 +63,13 @@ require src/lib/test/stderr.f
 \ White-box words no public word provides, defined into BEARER-TEST so BEARER's
 \ public surface gains nothing.
 package BEARER
-: BEARER-TEST:WAITERS ( -- n ) [: WAITERS @ ;] LOCKED ;
+\ Under KEYS-LOCK: the tasks parked in AWAIT.
+: BEARER-TEST:PARKED-N ( -- n )
+   0 PARKED @ begin dup NULL-PTR <> while WAITER-NEXT @ swap 1+ swap repeat
+   drop ;
+: BEARER-TEST:WAITERS ( -- n ) [: BEARER-TEST:PARKED-N ;] LOCKED ;
+\ Waits in AWAIT for the fetch in flight, as KEY's wait does.
+: BEARER-TEST:AWAIT ( -- ) [: ROUND @ ;] LOCKED AWAIT ;
 \ Holds the refetch window open while the quotation runs.
 : BEARER-TEST:IN-WINDOW ( [ -- ] -- )
    [: KEYS-AT @ mono-ns 60000 TIME:NS-PER-MS * + KEYS-AT ! ;] LOCKED
@@ -834,6 +842,20 @@ $A constant LF
    WAITED
    HITS atomic@ 5 T= ;
 
+\ HALTEE waits for the stalled fetch until it is halted.
+TASK:MIN-STACK TASK:TASK HALTEE
+
+\ A task waiting for the fetch in flight, ASKER's stalled one, is halted: it
+\ ends with no answer and leaves no waiter behind.
+: HALTED-WAIT ( -- )
+   s" a waiter halted while the fetch it waits for stalls ends at once" T-LABEL
+   ['] BEARER-TEST:AWAIT HALTEE TASK:ACTIVATE
+   [: BEARER-TEST:WAITERS 0 > ;] TEST-WAIT:POLL
+   HALTEE TASK:HALT
+   HALTEE TASK:JOIN MATCH result ok OF ENDOF err OF ENDOF ;MATCH
+   E-TASK-NO-RESULT T=
+   BEARER-TEST:WAITERS 0 T= ;
+
 \ ISSUER! has emptied the key set, as a new server process holds it.
 : FRESH ( -- )
    0 RELEASED atomic!
@@ -841,6 +863,7 @@ $A constant LF
    KID-A CURRENT MINT s" /claims" OPEN BEARING PENDING !
    ['] ASK ASKER TASK:ACTIVATE
    [: HITS atomic@ 6 = ;] TEST-WAIT:POLL
+   HALTED-WAIT
    KID-A CURRENT MINT HOLD
    s" with an empty set the first token's fetch admits it" T-LABEL
    ASKED

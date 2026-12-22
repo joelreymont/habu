@@ -32,9 +32,9 @@
 \ written before HTTP serves; KEYS-TIMEOUT-MS and TOKEN-TIMEOUT-MS, set at
 \ load and changed only by tests; the key set, read and replaced under
 \ KEYS-LOCK and fetched over CURL outside it by one task at a time, and its
-\ keys decoded and checked once a round, under KEYS-LOCK; the counts of tasks
-\ waiting for that fetch and of fetches returned, under KEYS-LOCK, and the
-\ semaphore that wakes them, which ISSUER! sets up; the client CLIENT!
+\ keys decoded and checked once a round, under KEYS-LOCK; the tasks waiting
+\ for that fetch, each linked by a record its wait owns, and the count of
+\ fetches returned, under KEYS-LOCK; the client CLIENT!
 \ states, written before any TOKEN, REFRESH or REDEEM; LINK-CLIENT, which
 \ WEB-SESSION writes before HTTP serves; the idle CURL handles
 \ EXCHANGE pools for later asks, under POOL-LOCK; and the entries CURRENT
@@ -54,9 +54,9 @@
 \ fetcher: it fetches outside the lock, an accepted set replaces the cached one,
 \ and it looks again; a kid the set lacks is invalid while the last fetch
 \ accepted a set, else unavailable. A task that finds the kid missing while a
-\ fetch is in flight waits for that fetch, then looks again; the others answer
-\ from the set as it stands. A WAKE count may be an earlier fetch's: a waiter
-\ whose fetch has not returned counts itself again and waits.
+\ fetch is in flight waits parked for that fetch, then looks again; the others
+\ answer from the set as it stands. The fetch's return wakes every waiter, and
+\ a TASK:HALT ends a wait at once.
 \
 \ A kept entry's life, each step under ENTRIES-LOCK. An entry is in use while
 \ it has users, the tasks between ENTRY-FOR and HELD's end, which hold or wait
@@ -172,16 +172,24 @@ TYPED-VARIABLE APPS nullable<VEC:vector<u8>> SCRATCH-ONLY
       some OF ENDOF
    ;MATCH ;
 
-\ The key set's text, under KEYS-LOCK with KEYS-AT, FETCHING, WAITERS, ROUND,
+public
+\ A task parked in PARKED-UNTIL, which owns it: linked in the list it waits on
+\ from before its first check until it leaves, by a throw too.
+STRUCTURE waiter OPAQUE DERIVE addr
+   FIELD next ^waiter   \ the record linked after it, NULL-PTR for the last
+   FIELD task ^n        \ TASK:SELF, which TASK:WAKE takes
+;STRUCTURE
+private
+
+\ The key set's text, under KEYS-LOCK with KEYS-AT, FETCHING, PARKED, ROUND,
 \ MISSED and the JWKS words below; FETCHED and ACCEPTED are the fetcher's alone.
 KEYS-CAP SCRATCH-BUFFER: KEYS
 SCRATCH-VARIABLE KEYS-U
 SCRATCH-VARIABLE KEYS-AT            \ when the last fetch returned, a mono-ns; 0 before any
 TYPED-VARIABLE FETCHING bool SCRATCH-ONLY
-SCRATCH-VARIABLE WAITERS            \ WAKE posts RETURNED owes, one per wait
+TYPED-VARIABLE PARKED ^waiter SCRATCH-ONLY \ the first waiter, NULL-PTR for none
 SCRATCH-VARIABLE ROUND              \ fetches returned
 TYPED-VARIABLE MISSED bool SCRATCH-ONLY \ the last fetch accepted no key set
-TASK:SEMAPHORE WAKE
 TYPED-VARIABLE FETCHED nullable<VEC:vector<u8>> SCRATCH-ONLY
 TYPED-VARIABLE ACCEPTED bool SCRATCH-ONLY \ FETCHED holds a key set
 TASK:FACILITY KEYS-LOCK
@@ -575,9 +583,7 @@ ENUM lookup-step
 : LOOKUP ( -- lookup-step )
    CACHED {: found:n :}
    found ADMITTED = if found construct lookup-step answer exit then
-   FETCHING @ if
-      1 WAITERS +! ROUND @ construct lookup-step wait exit
-   then
+   FETCHING @ if ROUND @ construct lookup-step wait exit then
    DUE? 0= if found construct lookup-step answer exit then
    true FETCHING ! construct lookup-step fetch ;
 
@@ -586,6 +592,40 @@ ENUM lookup-step
    FETCHED$ {: src:str :}
    src STR:DATA KEYS src STR:LEN BYTE-COPY src STR:LEN KEYS-U ! ;
 
+\ The quotation run holding the lock, a TASK:FACILITY.
+: UNDER ( R [ R -- S ] ^n -- S ) {: lock:^ :}
+   lock TASK:GET [: lock TASK:RELEASE ;] finally ;
+
+\ Under the list's lock: the waiter linked first in the list.
+: PARK ( ^waiter ^^waiter -- ) {: w:^ list:^ :}
+   list @ w WAITER-NEXT !  w list ! ;
+
+\ Under the list's lock: the waiter unlinked from the list, which holds it.
+: UNPARK ( ^waiter ^^waiter -- ) {: w:^ list:^ :}
+   list @ w = if w WAITER-NEXT @ list ! exit then
+   list @ begin dup WAITER-NEXT @ w <> while WAITER-NEXT @ repeat
+   w WAITER-NEXT @ swap WAITER-NEXT ! ;
+
+\ Under the list's lock: every waiter linked woken; each unlinks itself.
+: WOKEN ( ^^waiter -- )
+   @ begin dup NULL-PTR <> while
+      dup WAITER-TASK @ TASK:WAKE  WAITER-NEXT @
+   repeat drop ;
+
+\ Parks the task on the list until done, run holding lock, a TASK:FACILITY,
+\ answers true; a TASK:HALT ends the wait, served before each TASK:WAIT.
+: PARKED-UNTIL ( ^^waiter ^n [ -- bool ] -- )
+   {: list:^ lock:^ done :}
+   HEAP:ALLOCATOR [type] waiter ALLOC:NEW {: w:^ :}
+   TASK:SELF w WAITER-TASK !
+   [: w list PARK ;] lock UNDER
+   [: begin
+         0 TASK:HALT-UNWIND
+         done lock UNDER 0=
+      while TASK:WAIT repeat ;]
+   [: [: w list UNPARK ;] lock UNDER
+      HEAP:ALLOCATOR w ALLOC:DELETE ;] finally ;
+
 \ Under KEYS-LOCK: the fetch has returned, by a throw too.
 : RETURNED ( -- )
    ACCEPTED @ if KEEP-SET then
@@ -593,20 +633,17 @@ ENUM lookup-step
    mono-ns KEYS-AT !
    1 ROUND +!
    false FETCHING !
-   WAITERS @ 0 ?do WAKE TASK:SIGNAL-SEM loop
-   0 WAITERS ! ;
+   PARKED WOKEN ;
 
 : SETTLE ( -- ) [: RETURNED ;] LOCKED ;
 
-\ Under KEYS-LOCK.
-: ROUND-OVER? ( n -- bool )
-   {: r:n :}
-   ROUND @ r <> if true exit then
-   1 WAITERS +! false ;
+\ Under KEYS-LOCK: whether the fetch of the round has returned.
+: ROUND-OVER? ( n -- bool ) ROUND @ <> ;
 
+\ Waits parked until the fetch of the round returns or a TASK:HALT ends it.
 : AWAIT ( n -- )
    {: r:n :}
-   begin WAKE TASK:WAIT-SEM r [: ROUND-OVER? ;] LOCKED until ;
+   PARKED KEYS-LOCK [: r ROUND-OVER? ;] PARKED-UNTIL ;
 
 \ The token's key into the task's scratch, as CACHED answers.
 \ KEYS-TIMEOUT-MS bounds the fetch a waiter waits for.
@@ -992,8 +1029,7 @@ public
    HTTP:RUNNING? if E-HTTP-STATE throw then
    iss s" ISSUER!'s iss" SECURE  url s" ISSUER!'s key set URL" SECURE
    iss ISSUER !  aud AUDIENCE !  url KEYS-URL !
-   0 KEYS-U ! 0 KEYS-AT !
-   WAKE TASK:SEMAPHORE-DESTROY 0 WAKE TASK:SEMAPHORE-INIT ;
+   0 KEYS-U ! 0 KEYS-AT ! ;
 
 
 \ The URL of this server's protected-resource metadata and the scope of access

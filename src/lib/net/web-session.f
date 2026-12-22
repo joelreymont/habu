@@ -29,11 +29,10 @@
 \ the fix; HTTP:E-ROUTE for a path a GET route already covers, a second START's
 \ on the same path included. Each rejection leaves the previous config and its
 \ sessions in force; after HTTP:ROUTES-RESET a START adds the callback again.
-\ It drops every held session, remakes what its waiters wait on and rewrites
-\ the settings, so no task may be inside ADMIT?, ADMIT-PAGE?, or
-\ OAUTH-LINK:TOKEN, TOKEN-SERIAL or DROP during START: HTTP:STOP ends the
-\ connection tasks' renewals and waits, and a host stops its other callers
-\ first.
+\ It drops every held session and rewrites the settings, so no task may be
+\ inside ADMIT?, ADMIT-PAGE?, or OAUTH-LINK:TOKEN, TOKEN-SERIAL or DROP during
+\ START: HTTP:STOP ends the connection tasks' renewals and waits, and a host
+\ stops its other callers first.
 \ A sign-in's file that does not open under the key (another key, a changed
 \ byte, a moved name), or a file of either kind that does not parse, is
 \ removed, then logged in one line naming it and why, and START goes on; a
@@ -109,17 +108,15 @@
 \ over, a later record of the name is looked at as a new request does; else
 \ the record is admitted while its token is unexpired, answered as none when
 \ it was dropped, and 503 when it holds an expired token.
-\ A settle wakes the waiters of every session, and any waiter may take a WAKE
-\ count: one whose record, by its serial, and round of settles are unchanged
-\ counts itself again and waits,
-\ and one whose count another took waits for the next settle. So a wait lasts
-\ the renewal's ask, which BEARER's token timeout bounds, and its save, and,
-\ each time another waiter takes its count, until the next settle. A stale
-\ session with no refresh token is dropped. A session unused longer than idle
-\ is dropped by the guard that finds it, and every such session at each
-\ callback that makes one; an asking session is dropped alike. A link, a host
-\ key's record of an outside account's tokens, held and renewed as a session
-\ is, is never idle, so no look or sweep drops it. OAUTH-LINK makes links.
+\ A settle wakes the parked waiters of every session: one whose record, by its
+\ serial, and round of settles are unchanged waits on. So a wait lasts the
+\ renewal's ask, which BEARER's token timeout bounds, and its save; a TASK:HALT
+\ ends it at once. A stale session with no refresh token is dropped. A session
+\ unused longer than idle is dropped by the guard that finds it, and every such
+\ session at each callback that makes one; an asking session is dropped alike.
+\ A link, a host key's record of an outside account's tokens, held and renewed
+\ as a session is, is never idle, so no look or sweep drops it. OAUTH-LINK
+\ makes links.
 \ A session's file, in the store, is named by its digest in lowercase hex, a
 \ link's by `link-` and that hex, and holds, sealed by CRYPTO:SEAL under the
 \ key with that name as additional data, its since, life and the epoch second
@@ -154,18 +151,18 @@
 \ sweep's idle.
 \ Every header value written is base64url, a checked setting, a target the
 \ rule above admits or a query value URI:QUERY-ENCODE wrote.
-\ STORAGE CLASS. PROCESS-WIDE: the config's borrowed texts and a link's
-\ scope, LINK-SCOPE, borrowed too, and SCOPE-ASKED, the scope composed from
-\ the config's scope, in a vector its first write makes and the process keeps, written
-\ before HTTP serves; the sessions, a heap list read and changed under
-\ TABLE-LOCK, each session's renewal and round included, no pointer to one
-\ kept across its release; WAITERS and LAST-SERIAL, under TABLE-LOCK, and WAKE,
-\ made again by each START; the store, a directory of one file per session or
-\ link, written and removed under STORE-LOCK; under STORE-LOCK, whether its
-\ last sync failed, the sessions a sweep took out, until their files are
-\ removed, and a file's path and name in buffers and its text and sealed bytes
-\ in vectors the first save or START makes and the process keeps, the text cut
-\ to 0 however a save or read ends.
+\ STORAGE CLASS. PROCESS-WIDE: the config's borrowed texts and a link's scope,
+\ LINK-SCOPE, borrowed too, and SCOPE-ASKED, the scope composed from the
+\ config's scope, in a vector its first write makes and the process keeps,
+\ written before HTTP serves; the sessions, a heap list read and changed under
+\ TABLE-LOCK, each session's renewal and round included, no pointer to one kept
+\ across its release; PARKED, the waiting guards, each linked by a record its
+\ wait owns, and LAST-SERIAL, under TABLE-LOCK; the store, a directory of one
+\ file per session or link, written and removed under STORE-LOCK; under
+\ STORE-LOCK, whether its last sync failed, the sessions a sweep took out,
+\ until their files are removed, and a file's path and name in buffers and its
+\ text and sealed bytes in vectors the first save or START makes and the
+\ process keeps, the text cut to 0 however a save or read ends.
 \ TASK-LOCAL: a scratch region; and three vectors a task's first use makes and
 \ its end releases, the main thread's kept by the process: a text composed or
 \ read, an ask's answer and the refresh token presented, the last two cut to 0
@@ -211,6 +208,8 @@ EXPORT BEARER:REFRESH-AT
 EXPORT BEARER:SETTING
 EXPORT BEARER:SESSION-OUTCOME
 EXPORT BEARER:UNAVAILABLE
+EXPORT BEARER:WOKEN
+EXPORT BEARER:PARKED-UNTIL
 EXPORT HTTP:COOKIE-NEXT
 
 $20 constant RAW-BYTES              \ a secret's random bytes; a SHA-256 digest
@@ -315,9 +314,9 @@ TABLE-LOCK TASK:FACILITY-INIT
 : TABLED ( R [ R -- S ] -- S )
    TABLE-LOCK TASK:GET [: TABLE-LOCK TASK:RELEASE ;] finally ;
 
-\ Under TABLE-LOCK: the WAKE posts the next settle owes, one per wait.
-TYPED-VARIABLE WAITERS n SCRATCH-ONLY
-TASK:SEMAPHORE WAKE
+\ Under TABLE-LOCK: the guards waiting in AWAIT for a renewal, the first
+\ linked, NULL-PTR for none.
+TYPED-VARIABLE PARKED ^BEARER:waiter SCRATCH-ONLY
 
 \ Held to write or remove a session's file, never taken under TABLE-LOCK.
 TASK:FACILITY STORE-LOCK
@@ -778,11 +777,10 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    session SESSION-SERIAL @ construct found stale ;
 
 \ Under TABLE-LOCK, a stale session another guard renews: GIVEN while unexpired;
-\ after, renewing by its serial and round, a waiter counted.
+\ after, renewing by its serial and round.
 : WAITED ( ^session ^VEC:vector<u8> -- found )
    {: session:^ dest:^ :}
    session UNEXPIRED? 0= if
-      1 WAITERS +!
       session SESSION-SERIAL @ session SESSION-ROUND @ construct found renewing
       exit
    then
@@ -819,8 +817,7 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    k d [: dest LOOKED-AT ;] LOOKED ;
 
 \ Under TABLE-LOCK: whether the record of the kind and digest of the serial has
-\ settled since the round, or is gone: none held, or another serial's; when
-\ not, this guard is counted among WAKE's waiters again.
+\ settled since the round, or is gone: none held, or another serial's.
 : ROUND-OVER? ( kind SPAN:span<u8> n n -- bool )
    {: k:kind d serial:n round:n :}
    k d LINK-OF @ MATCH nullable
@@ -828,8 +825,7 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
       some OF {: session:^ :}
          session SESSION-SERIAL @ serial <>  session SESSION-ROUND @ round <>  or
       ENDOF
-   ;MATCH
-   dup 0= if 1 WAITERS +! then ;
+   ;MATCH ;
 
 \ Under TABLE-LOCK, after the renewal of the serial a guard waited for: a later
 \ session as LOOKED-AT finds it; else GIVEN while unexpired, else expired.
@@ -839,12 +835,11 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    session UNEXPIRED? 0= if construct found expired exit then
    session dest GIVEN ;
 
-\ Woken from WAKE until the renewal of the round the digest's session of the
-\ serial was found in has ended, then the digest's session as LOOKED and
-\ AWAITED find it.
+\ Parked until a TASK:HALT or the end of the round's renewal of the digest's
+\ session of the serial, then that session as LOOKED and AWAITED find it.
 : AWAIT ( kind SPAN:span<u8> n n ^VEC:vector<u8> -- found )
    {: k:kind d serial:n round:n dest:^ :}
-   begin WAKE TASK:WAIT-SEM k d serial round [: ROUND-OVER? ;] TABLED until
+   PARKED TABLE-LOCK [: k d serial round ROUND-OVER? ;] PARKED-UNTIL
    k d [: [: serial -rot dest AWAITED ;] LOOKED ;] TABLED ;
 
 \ The vector's content replaced by the text, the old bytes wiped.
@@ -942,11 +937,6 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    code BEARER:E-RESPONSE = or if construct guard unavailable exit then
    code throw ;
 
-\ Under TABLE-LOCK: every waiter woken.
-: WOKEN ( -- )
-   WAITERS @ 0 ?do WAKE TASK:SIGNAL-SEM loop
-   0 WAITERS ! ;
-
 \ Under TABLE-LOCK: the session of the serial, when held, settled in its next
 \ round; then WOKEN, whatever was found.
 : SETTLED ( n kind SPAN:span<u8> -- )
@@ -960,7 +950,7 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
          then
       ENDOF
    ;MATCH
-   WOKEN ;
+   PARKED WOKEN ;
 
 \ RESAVED, then REFRESHED's answer, holding no lock: the file then holds the
 \ refresh token presented unless RESAVED's write failed. The clean-up makes no
@@ -1765,7 +1755,7 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
 
 \ Under TABLE-LOCK: whether a held record's renewal asks or a task waits on one.
 : ASKING? ( -- bool )
-   WAITERS @ 0<> if true exit then
+   PARKED @ NULL-PTR <> if true exit then
    NEWEST begin SETTLED-STEP 0= until @ MATCH nullable
       none OF false ENDOF
       some OF drop true ENDOF
@@ -1804,7 +1794,6 @@ public
    cfg WEB--SESSION-CONFIG:IDLE @ SETTINGS WEB--SESSION-CONFIG:IDLE !
    store SETTINGS WEB--SESSION-CONFIG:STORE !
    key SETTINGS WEB--SESSION-CONFIG:KEY !
-   0 WAITERS !  WAKE TASK:SEMAPHORE-DESTROY  0 WAKE TASK:SEMAPHORE-INIT
    DROP-ALL LOAD ;
 
 : ADMIT? ( HTTP:request HTTP:response ^VEC:vector<u8> -- bool )

@@ -9,13 +9,13 @@
 (* it found, a wait on that record or, by a new look, a later one. A guard *)
 (* (ADMISSION) looks the name up under TABLE-LOCK (HELD): a fresh record   *)
 (* admits; a stale one asking another guard's renewal is admitted by       *)
-(* WAITED while its access token is unexpired, else WAITED counts the      *)
-(* guard among WAKE's waiters with the record's serial and round; a stale  *)
-(* settled one with no refresh token is dropped; one with a refresh token  *)
-(* is made asking by CLAIMED, which makes the guard the renewer of its     *)
-(* serial. The renewer, in RENEWAL-OF, saves the record again first when   *)
-(* it is behind (RESAVED), so its file holds the refresh token the ask     *)
-(* presents unless that write fails, then asks the issuer holding no lock  *)
+(* WAITED while its access token is unexpired, else WAITED makes the guard *)
+(* a waiter of the record's serial and round; a stale settled one with no  *)
+(* refresh token is dropped; one with a refresh token is made asking by    *)
+(* CLAIMED, which makes the guard the renewer of its serial. The renewer,  *)
+(* in RENEWAL-OF, saves the record again first when it is behind           *)
+(* (RESAVED), so its file holds the refresh token the ask presents unless  *)
+(* that write fails, then asks the issuer holding no lock                  *)
 (* (BEARER:REFRESH). On success RENEWED, under TABLE-LOCK, puts the new    *)
 (* tokens in the name's record when it is held with that serial, and only  *)
 (* then does SAVED write its file, marking the record current, or behind   *)
@@ -25,24 +25,29 @@
 (* throw, or a halt that HTTP:STOP's kill serves inside the ask) puts      *)
 (* nothing. However the ask ends, RENEWAL-OF's finally takes TABLE-LOCK    *)
 (* once more, settles the record when it is held with that serial          *)
-(* (SETTLED), in its next round, and, whatever it found, posts WAKE once   *)
-(* for each waiter counted (WOKEN). GUARD-OF then answers an admitted ask; *)
-(* after an absent or unavailable one, when SERIAL-HELD? finds the record  *)
-(* of its serial no longer held, it looks at the name again as a new       *)
-(* request does, else it answers 503. A waiter (AWAIT) takes a WAKE post,  *)
-(* then under TABLE-LOCK (ROUND-OVER?) waits again, counted again, while   *)
-(* the record of its serial is held in the round it was found in; else, in *)
-(* one more hold, LOOKED drops an idle record, AWAITED looks at a later    *)
-(* record of the name as a new request does (LOOKED-AT), or admits by the  *)
-(* token of the record of its serial while it is unexpired and answers 503 *)
-(* after: a waiter never claims the record of its serial. The round is     *)
-(* modelled as over, whether a settle of the held record came since the    *)
-(* waiter was counted, and a post may go to any waiting task. No PAUSE     *)
-(* lies between CLAIMED and that finally, and none inside its cleanup      *)
-(* (TASK:GET is an OS mutex), so no halt skips the settle. Any guard may   *)
-(* drop a sign-in's record at any time: END, HELD's drop of an idle one,   *)
-(* or a callback's SWEPT. A link is never idle, so only END's drop, and    *)
-(* CLAIMED's of a stale one with no refresh token, reach it.               *)
+(* (SETTLED), in its next round, and, whatever it found, wakes every       *)
+(* parked waiter (WOKEN). GUARD-OF then answers an admitted ask; after an  *)
+(* absent or unavailable one, when SERIAL-HELD? finds the record of its    *)
+(* serial no longer held, it looks at the name again as a new request      *)
+(* does, else it answers 503. A waiter (AWAIT, by BEARER's PARKED-UNTIL)   *)
+(* links itself among the parked waiters under TABLE-LOCK (PARK); then, at *)
+(* its loop's head, it serves a halt (0 TASK:HALT-UNWIND), and parks in    *)
+(* TASK:WAIT while, under TABLE-LOCK (ROUND-OVER?), the record of its      *)
+(* serial is held in the round it was found in. However it leaves, its     *)
+(* finally unlinks it under TABLE-LOCK (UNPARK), and a halted waiter ends  *)
+(* there; else, in one more hold, LOOKED drops an idle record, AWAITED     *)
+(* looks at a later record of the name as a new request does (LOOKED-AT),  *)
+(* or admits by the token of the record of its serial while it is          *)
+(* unexpired and answers 503 after: a waiter never claims the record of    *)
+(* its serial. The round is modelled as over, whether a settle of the held *)
+(* record came since the waiter found it, and a wake as the one hint a     *)
+(* task's park keeps until a TASK:WAIT takes it, TASK:WAKE's or            *)
+(* TASK:HALT's alike. No PAUSE lies between CLAIMED and RENEWAL-OF's       *)
+(* finally, and none inside its cleanup (TASK:GET is an OS mutex), so no   *)
+(* halt skips the settle. Any guard may drop a sign-in's record at any     *)
+(* time: END, HELD's drop of an idle one, or a callback's SWEPT. A link is *)
+(* never idle, so only END's drop, and CLAIMED's of a stale one with no    *)
+(* refresh token, reach it.                                                *)
 (*                                                                         *)
 (* The store. A make (KEPT) holds STORE-LOCK across FILED: it writes the   *)
 (* new record's file over the name's, then under TABLE-LOCK DROPPED takes  *)
@@ -100,13 +105,14 @@
 (* serial is modelled by its make's count, which its file keeps: the code  *)
 (* links a file's record with a new serial at START, but a restart loses   *)
 (* every task and every serial a task carried, so the count, distinct for  *)
-(* each record linked since, stands for it. A settle of another name posts *)
-(* WAKE for this name's waiters too (Foreign), which only sends them back  *)
-(* to ROUND-OVER?. Time is not modelled: a fresh record may go stale, and  *)
-(* a stale one's access token expire, at any step, and RENEWED makes it    *)
-(* fresh. Bounds: the tasks Tasks names, Makes makes, and two values of    *)
-(* the tokens: a file failed saves leave more than one change behind may   *)
-(* hold the record's tokens again, and behind still marks it; each make's  *)
+(* each record linked since, stands for it. A settle of another name wakes *)
+(* this name's parked waiters too (Foreign), which only sends them back to *)
+(* ROUND-OVER?. A TASK:HALT may reach a waiter at any step of its loop     *)
+(* (Halt). Time is not modelled: a fresh record may go stale, and a stale  *)
+(* one's access token expire, at any step, and RENEWED makes it fresh.     *)
+(* Bounds: the tasks Tasks names, Makes makes, and two values of the       *)
+(* tokens: a file failed saves leave more than one change behind may hold  *)
+(* the record's tokens again, and behind still marks it; each make's       *)
 (* record starts with the same tokens, its file told apart by its make.    *)
 (*                                                                         *)
 (* Mutant names the one piece of the code a mutant's config takes out, or  *)
@@ -121,8 +127,8 @@ ASSUME /\ Tasks # {}
        /\ Mutant \in {"none", "reject", "forget", "wake", "wait", "settle",
                       "faildrop", "noresave", "claimresave", "unlocked",
                       "dropfirst", "failok", "nosync", "linkfirst", "unfair",
-                      "reclaim", "recount", "round", "await", "current",
-                      "retry", "stays", "hang", "early"}
+                      "reclaim", "round", "await", "current",
+                      "retry", "stays", "hang", "early", "halt"}
 
 (* SERIAL-HELD?'s serial compare, which leaves HELD?.                      *)
 RejectCompare == Mutant # "reject"
@@ -155,11 +161,10 @@ AbsentSyncs == Mutant # "nosync"
 WriteFirst == Mutant # "linkfirst"
 (* FORGOTTEN running on once begun; without it, it may never run.          *)
 ForgetFair == Mutant # "unfair"
-(* WAITED's count of a waiter once the token is expired; without it, it    *)
-(* claims the record another guard renews, as CLAIMED does a settled one.  *)
+(* WAITED's making the guard a waiter once the token is expired; without   *)
+(* it, it claims the record another guard renews, as CLAIMED does a        *)
+(* settled one.                                                            *)
 WaitsExpired == Mutant # "reclaim"
-(* ROUND-OVER?'s count of a waiter that waits again.                       *)
-Recounts == Mutant # "recount"
 (* SETTLED's move of the record to its next round.                         *)
 NextRound == Mutant # "round"
 (* AWAITED's serial compare; without it, the last look takes the record of *)
@@ -174,12 +179,15 @@ SaveThrows == Mutant # "retry"
 (* BEARER's bound on the token endpoint's answer; without it, an ask may   *)
 (* never end.                                                              *)
 AskEnds == Mutant # "stays"
-(* AWAIT's leaving its loop once ROUND-OVER? answers the round over;       *)
-(* without it, the waiter stays at ROUND-OVER?.                            *)
+(* PARKED-UNTIL's leaving its loop once ROUND-OVER? answers the round      *)
+(* over; without it, the waiter stays at ROUND-OVER?.                      *)
 LoopEnds == Mutant # "hang"
-(* ROUND-OVER?'s answer that the round is not over; without it, AWAIT      *)
-(* leaves its loop at the first post, another name's settle's included.    *)
+(* ROUND-OVER?'s answer that the round is not over; without it,            *)
+(* PARKED-UNTIL leaves its loop at its first check.                        *)
 RoundWaits == Mutant # "early"
+(* PARKED-UNTIL's 0 TASK:HALT-UNWIND at its loop's head; without it, a     *)
+(* halted waiter parks again while its round is open.                      *)
+HaltServed == Mutant # "halt"
 
 (* The tasks' permutations, for the safety configs' SYMMETRY: no step      *)
 (* tells one task from another.                                            *)
@@ -223,8 +231,11 @@ Perms == Permutations(Tasks)
 (*   undoing    in that REVOKING, STORE-LOCK held, DROPPED to run          *)
 (*   sweeping   another name's sign-in holding STORE-LOCK, this record     *)
 (*              taken out by SWEPT, CLEARED-OUT to run                     *)
-(*   waiting    counted in WAITERS, or a post owed to it, WAIT-SEM to take *)
-(*   checking   a WAKE post taken, ROUND-OVER? to run                      *)
+(*   parking    WAITED made it a waiter, PARKED-UNTIL's PARK to run        *)
+(*   checking   parked, at PARKED-UNTIL's loop head: the halt to serve,    *)
+(*              else ROUND-OVER? to run                                    *)
+(*   waiting    parked, its round open, TASK:WAIT to take a hint           *)
+(*   unparking  out of the loop, its round over or halted, UNPARK to run   *)
 (*   woken      its renewal over, AWAIT's last look to run                 *)
 (*   resaving   a look found the record behind, or claimed it, RESAVED to  *)
 (*              take STORE-LOCK                                            *)
@@ -240,20 +251,23 @@ Perms == Permutations(Tasks)
 (* given the name's cookie, or a link's owner its key, which a guard's or  *)
 (* END's request carries; a copy of it outlives a sign-out. store: the     *)
 (* task holding STORE-LOCK, or none. snap: the make and tokens a save read *)
-(* into PLAIN, which STORE-LOCK guards, or NoFile when cut to 0. waiters:  *)
-(* WAITERS. posts: WAKE's count. over: for each task, a settle of the held *)
-(* record has come since WAITED or ROUND-OVER? last counted it, so the     *)
-(* round it was found in has passed; FALSE outside a wait. waited: the     *)
-(* serial each waiter's WAITED found, 0 outside a wait.                    *)
+(* into PLAIN, which STORE-LOCK guards, or NoFile when cut to 0. hint: for *)
+(* each task, the wake its park keeps until a TASK:WAIT takes it. halted:  *)
+(* for each waiter, a TASK:HALT has reached it and its loop has not yet    *)
+(* left; FALSE outside a wait. over: for each task, a settle of the held   *)
+(* record has come since WAITED found it, so the round it was found in has *)
+(* passed; FALSE outside a wait. waited: the serial each waiter's WAITED   *)
+(* found, 0 outside a wait.                                                *)
 VARIABLES sess, serial, made, renewal, age, refresh, cookie, pc, claimed,
-          tokens, file, disk, left, unsynced, store, snap, waiters, posts,
+          tokens, file, disk, left, unsynced, store, snap, hint, halted,
           over, waited, behind
 vars == <<sess, serial, made, renewal, age, refresh, cookie, pc, claimed,
-          tokens, file, disk, left, unsynced, store, snap, waiters, posts,
+          tokens, file, disk, left, unsynced, store, snap, hint, halted,
           over, waited, behind>>
 
-(* The variables only WAITED, a waiter, a settle and a restart change.     *)
-wait == <<waiters, posts, over, waited>>
+(* The variables only WAITED, a waiter, a halt, a settle and a restart     *)
+(* change.                                                                 *)
+wait == <<hint, halted, over, waited>>
 
 (* The name's record but its sess.                                         *)
 rec == <<serial, made, renewal, age, refresh, cookie, tokens, behind>>
@@ -294,7 +308,17 @@ Dropping == {"burying", "sweeping", "ending", "rejecting"} \cup Between
 Making == {"linking", "unmaking"}
 
 (* The phases of a waiter, from WAITED to AWAIT's last look.               *)
-Waiting == {"waiting", "checking", "woken"}
+Waiting == {"parking", "checking", "waiting", "unparking", "woken"}
+
+(* The phases of a waiter in PARKED-UNTIL's loop, from WAITED to the check *)
+(* that leaves it.                                                         *)
+Looping == {"parking", "checking", "waiting"}
+
+(* The waiters PARKED links: those inside PARKED-UNTIL's finally.          *)
+Linked == {t \in Tasks : pc[t] \in {"checking", "waiting", "unparking"}}
+
+(* Every linked waiter woken: its park keeps the hint.                     *)
+Wake == hint' = [u \in Tasks |-> hint[u] \/ u \in Linked]
 
 Doing(phases) == \E t \in Tasks : pc[t] \in phases
 
@@ -319,8 +343,8 @@ Init ==
     /\ unsynced = FALSE
     /\ store = "none"
     /\ snap = NoFile
-    /\ waiters = 0
-    /\ posts = 0
+    /\ hint = [t \in Tasks |-> FALSE]
+    /\ halted = [t \in Tasks |-> FALSE]
     /\ over = [t \in Tasks |-> FALSE]
     /\ waited = [t \in Tasks |-> 0]
     /\ behind = FALSE
@@ -403,15 +427,15 @@ Resave == behind /\ Resaves
 
 (* ---- Steps under TABLE-LOCK, each one hold HELD: absent, fresh and      *)
 (* WAITED with the access token unexpired move nothing; WAITED with it     *)
-(* expired counts the guard in WAITERS, a waiter of the record's serial    *)
-(* and of the round it is in; CLAIMED drops a record with no refresh       *)
-(* token, ADMISSION's FORGOTTEN to follow, else makes it asking and this   *)
-(* guard the renewer of its serial. AWAIT's last look on a later record    *)
-(* (Woken), and a renewer's look again (Reask), take the same look inside  *)
-(* the request the cookie came with, the serial waited on forgotten. A     *)
-(* look that admits a record behind goes on to RESAVED unless Resaves is   *)
-(* FALSE, and one that claims a record to RESAVED before its ask unless    *)
-(* ClaimResaves is FALSE.                                                  *)
+(* expired makes the guard a waiter of the record's serial and of the      *)
+(* round it is in, PARKED-UNTIL's PARK to follow; CLAIMED drops a record   *)
+(* with no refresh token, ADMISSION's FORGOTTEN to follow, else makes it   *)
+(* asking and this guard the renewer of its serial. AWAIT's last look on a *)
+(* later record (Woken), and a renewer's look again (Reask), take the same *)
+(* look inside the request the cookie came with, the serial waited on      *)
+(* forgotten. A look that admits a record behind goes on to RESAVED unless *)
+(* Resaves is FALSE, and one that claims a record to RESAVED before its    *)
+(* ask unless ClaimResaves is FALSE.                                       *)
 LookAt(t) ==
     /\ over' = [over EXCEPT ![t] = FALSE]
     /\ IF sess # "held" \/ age = "fresh"
@@ -420,19 +444,18 @@ LookAt(t) ==
                                              THEN "resaving" ELSE "idle"]
                /\ waited' = [waited EXCEPT ![t] = 0]
                /\ UNCHANGED <<sess, rec, claimed, file, disk, left,
-                              unsynced, store, snap, waiters, posts>>
+                              unsynced, store, snap, hint, halted>>
        ELSE IF renewal = "asking" /\ WaitsExpired
-          THEN /\ waiters' = waiters + 1
-               /\ waited' = [waited EXCEPT ![t] = serial]
-               /\ pc' = [pc EXCEPT ![t] = "waiting"]
+          THEN /\ waited' = [waited EXCEPT ![t] = serial]
+               /\ pc' = [pc EXCEPT ![t] = "parking"]
                /\ UNCHANGED <<sess, rec, claimed, file, disk, left,
-                              unsynced, store, snap, posts>>
+                              unsynced, store, snap, hint, halted>>
        ELSE IF ~refresh
           THEN /\ sess' = "gone"
                /\ pc' = [pc EXCEPT ![t] = "burying"]
                /\ waited' = [waited EXCEPT ![t] = 0]
                /\ UNCHANGED <<rec, claimed, file, disk, left, unsynced,
-                              store, snap, waiters, posts>>
+                              store, snap, hint, halted>>
        ELSE /\ renewal' = "asking"
             /\ claimed' = [claimed EXCEPT ![t] = serial]
             /\ pc' = [pc EXCEPT ![t] = IF ClaimResaves
@@ -440,7 +463,7 @@ LookAt(t) ==
             /\ waited' = [waited EXCEPT ![t] = 0]
             /\ UNCHANGED <<sess, serial, made, age, refresh, cookie, tokens,
                            behind, file, disk, left, unsynced, store, snap,
-                           waiters, posts>>
+                           hint, halted>>
 
 Look(t) == pc[t] = "idle" /\ cookie /\ LookAt(t)
 
@@ -500,10 +523,10 @@ Apply(t) ==
     /\ UNCHANGED wait
 
 (* SETTLED, in RENEWAL-OF's finally: the record, when held with the        *)
-(* claimed serial, settled in its next round, so the round each waiter was *)
-(* counted in has passed; then, whatever it found, WOKEN posts WAKE once   *)
-(* for each waiter counted. GUARD-OF answers an admitted ask, and a thrown *)
-(* one throws on; an absent or unavailable one goes on to SERIAL-HELD?.    *)
+(* claimed serial, settled in its next round, so the round each waiter     *)
+(* found has passed; then, whatever it found, WOKEN wakes every parked     *)
+(* waiter. GUARD-OF answers an admitted ask, and a thrown one throws on;   *)
+(* an absent or unavailable one goes on to SERIAL-HELD?.                   *)
 Settle(t) ==
     /\ pc[t] \in Settling
     /\ LET own == sess = "held" /\ (serial = claimed[t] \/ ~SettleCompare) IN
@@ -511,17 +534,15 @@ Settle(t) ==
           /\ over' = IF own /\ NextRound
                         THEN [u \in Tasks |->
                                  \/ over[u]
-                                 \/ pc[u] \in {"waiting", "checking"}]
+                                 \/ pc[u] \in Looping]
                         ELSE over
-          /\ IF own \/ WakeAlways
-                THEN /\ posts' = posts + waiters
-                     /\ waiters' = 0
-                ELSE UNCHANGED <<posts, waiters>>
+          /\ IF own \/ WakeAlways THEN Wake ELSE UNCHANGED hint
     /\ LET done == pc[t] = "settling"
        IN /\ claimed' = IF done THEN [claimed EXCEPT ![t] = 0] ELSE claimed
           /\ pc' = [pc EXCEPT ![t] = IF done THEN "idle" ELSE "asked"]
     /\ UNCHANGED <<sess, serial, made, age, refresh, cookie, tokens, behind,
-                   file, disk, left, unsynced, store, snap, waited>>
+                   file, disk, left, unsynced, store, snap, halted,
+                   waited>>
 
 (* GUARD-OF's SERIAL-HELD?, one hold: the record of the claimed serial     *)
 (* held keeps the ask's answer, 503, since an absent ask leaves none; else *)
@@ -534,42 +555,79 @@ AskedHeld(t) ==
     /\ UNCHANGED <<sess, rec, file, disk, left, unsynced, store, snap>>
     /\ UNCHANGED wait
 
-(* A settle of another name: its WOKEN posts the one WAKE once for each    *)
-(* waiter WAITERS counts, this name's included, and no round of this       *)
-(* name's record passes.                                                   *)
+(* A settle of another name: its WOKEN wakes every parked waiter, this     *)
+(* name's included, and no round of this name's record passes.             *)
 Foreign ==
-    /\ waiters > 0
-    /\ posts' = posts + waiters
-    /\ waiters' = 0
+    /\ Linked # {}
+    /\ Wake
+    /\ UNCHANGED <<sess, rec, pc, claimed, file, disk, left, unsynced,
+                   store, snap, halted, over, waited>>
+
+(* A TASK:HALT of a waiter in PARKED-UNTIL's loop: HALT leaves the hint in *)
+(* its park (task.f's PARK-HINT), so a TASK:WAIT returns, and the loop's   *)
+(* head serves it. A halt of a task elsewhere is served at its next PAUSE, *)
+(* outside a wait, and is left out but for Restart's, HTTP:STOP's halt of  *)
+(* every task.                                                             *)
+(* The request and its hint are one step here: between them the code may   *)
+(* hold a halted waiter blocked for a moment, its hint about to be posted. *)
+Halt(t) ==
+    /\ pc[t] \in Looping
+    /\ ~halted[t]
+    /\ halted' = [halted EXCEPT ![t] = TRUE]
+    /\ hint' = [hint EXCEPT ![t] = TRUE]
     /\ UNCHANGED <<sess, rec, pc, claimed, file, disk, left, unsynced,
                    store, snap, over, waited>>
 
-(* ---- A waiter: AWAIT WAKE TASK:WAIT-SEM takes a post, whichever waiter  *)
-(* it was owed.                                                            *)
-Take(t) ==
-    /\ pc[t] = "waiting"
-    /\ posts > 0
-    /\ posts' = posts - 1
+(* ---- A waiter: PARKED-UNTIL's PARK, one hold, links it among the parked *)
+(* waiters.                                                                *)
+Park(t) ==
+    /\ pc[t] = "parking"
     /\ pc' = [pc EXCEPT ![t] = "checking"]
     /\ UNCHANGED <<sess, rec, claimed, file, disk, left, unsynced, store,
-                   snap, waiters, over, waited>>
+                   snap, hint, halted, over, waited>>
 
-(* ROUND-OVER?, one hold: the record of the serial the waiter found, held  *)
-(* in the round it was counted in, counts it again; none held, another     *)
-(* serial's, or settled since, ends the wait.                              *)
+(* PARKED-UNTIL's loop head: 0 TASK:HALT-UNWIND serves a halt, the loop's  *)
+(* finally to follow; else ROUND-OVER?, one hold: the record of the serial *)
+(* the waiter found, held in the round it was found in, sends it to        *)
+(* TASK:WAIT; none held, another serial's, or settled since, ends the      *)
+(* loop.                                                                   *)
 Check(t) ==
     /\ pc[t] = "checking"
-    /\ IF /\ RoundWaits
-          /\ sess = "held"
-          /\ serial = waited[t] \/ ~WaitCompare
-          /\ ~over[t]
-          THEN /\ waiters' = waiters + IF Recounts THEN 1 ELSE 0
-               /\ pc' = [pc EXCEPT ![t] = "waiting"]
-          ELSE /\ pc' = [pc EXCEPT ![t] = IF LoopEnds THEN "woken"
-                                          ELSE "checking"]
-               /\ UNCHANGED waiters
+    /\ pc' = [pc EXCEPT ![t] =
+                 IF halted[t] /\ HaltServed THEN "unparking"
+                 ELSE IF /\ RoundWaits
+                         /\ sess = "held"
+                         /\ serial = waited[t] \/ ~WaitCompare
+                         /\ ~over[t]
+                    THEN "waiting"
+                 ELSE IF LoopEnds THEN "unparking"
+                 ELSE "checking"]
     /\ UNCHANGED <<sess, rec, claimed, file, disk, left, unsynced, store,
-                   snap, posts, over, waited>>
+                   snap, hint, halted, over, waited>>
+
+(* TASK:WAIT takes the hint the task's park keeps: a settle's wake or a    *)
+(* halt's. A hint left from an earlier wait, which the check sends back,   *)
+(* is the model's Foreign wake: Unpark clears it.                          *)
+Wait(t) ==
+    /\ pc[t] = "waiting"
+    /\ hint[t]
+    /\ hint' = [hint EXCEPT ![t] = FALSE]
+    /\ pc' = [pc EXCEPT ![t] = "checking"]
+    /\ UNCHANGED <<sess, rec, claimed, file, disk, left, unsynced, store,
+                   snap, halted, over, waited>>
+
+(* The loop's finally, one hold: UNPARK unlinks the waiter. A halted one   *)
+(* ends there, its request unanswered; else AWAIT's last look follows.     *)
+(* A hint left over is dropped: Foreign may wake the next wait as early.   *)
+Unpark(t) ==
+    /\ pc[t] = "unparking"
+    /\ pc' = [pc EXCEPT ![t] = IF halted[t] THEN "idle" ELSE "woken"]
+    /\ halted' = [halted EXCEPT ![t] = FALSE]
+    /\ hint' = [hint EXCEPT ![t] = FALSE]
+    /\ waited' = IF halted[t] THEN [waited EXCEPT ![t] = 0] ELSE waited
+    /\ over' = IF halted[t] THEN [over EXCEPT ![t] = FALSE] ELSE over
+    /\ UNCHANGED <<sess, rec, claimed, file, disk, left, unsynced, store,
+                   snap>>
 
 (* AWAIT's last look finds a later record of the name.                     *)
 Later(t) == sess = "held" /\ (serial # waited[t] \/ ~AwaitCompare)
@@ -589,7 +647,7 @@ Woken(t) ==
           /\ waited' = [waited EXCEPT ![t] = 0]
           /\ over' = [over EXCEPT ![t] = FALSE]
           /\ UNCHANGED <<rec, claimed, file, disk, left, unsynced, store,
-                         snap, waiters, posts>>
+                         snap, hint, halted>>
        \/ /\ Later(t)
           /\ LookAt(t)
        \/ /\ ~Later(t)
@@ -599,7 +657,7 @@ Woken(t) ==
           /\ waited' = [waited EXCEPT ![t] = 0]
           /\ over' = [over EXCEPT ![t] = FALSE]
           /\ UNCHANGED <<sess, rec, claimed, file, disk, left, unsynced,
-                         store, snap, waiters, posts>>
+                         store, snap, hint, halted>>
 
 (* ---- A renewal's save, or a look's of a record behind, or a renewer's   *)
 (* before its ask: SAVED or RESAVED STORED takes STORE-LOCK, under no      *)
@@ -781,8 +839,9 @@ Stale ==
 (* ---- A restart: the process ends, or HTTP:STOP halts every task, at any *)
 (* step, the directory staying as seen, or a power loss makes it what the  *)
 (* disk holds; then START, which runs before HTTP serves, so no task steps *)
-(* inside it. Memory is lost and both locks with it, START makes WAKE and  *)
-(* WAITERS again; DROP-ALL frees what a STOP left without touching files;  *)
+(* inside it. Memory is lost and both locks with it, and every park and    *)
+(* parked waiter with them, a STOP's halted waiters having unlinked        *)
+(* themselves; DROP-ALL frees what a STOP left without touching files;     *)
 (* LOAD reads each file under STORE-LOCK and links its record (READ-IN),   *)
 (* settled and current (MADE), with the file's tokens: those a lost save   *)
 (* was to replace, which were stale, or a make's whose record a lost or    *)
@@ -821,8 +880,8 @@ Restart ==
         /\ unsynced' = FALSE
         /\ store' = "none"
         /\ snap' = NoFile
-        /\ waiters' = 0
-        /\ posts' = 0
+        /\ hint' = [t \in Tasks |-> FALSE]
+        /\ halted' = [t \in Tasks |-> FALSE]
         /\ over' = [t \in Tasks |-> FALSE]
         /\ waited' = [t \in Tasks |-> 0]
         /\ behind' = FALSE
@@ -836,7 +895,7 @@ Run(t) ==
     \/ (ForgetFair /\ Forget(t))
     \/ Reject(t) \/ SerialHeld(t) \/ Unfile(t) \/ Leave(t)
     \/ File(t) \/ Link(t) \/ Clear(t)
-    \/ Take(t) \/ Check(t) \/ Woken(t)
+    \/ Park(t) \/ Check(t) \/ Wait(t) \/ Unpark(t) \/ Woken(t)
     \/ AskedHeld(t) \/ Reask(t)
 
 Next ==
@@ -845,16 +904,15 @@ Next ==
     \/ Foreign
     \/ \E t \in Tasks :
            \/ SignIn(t) \/ Look(t) \/ Drop(t) \/ Sweep(t) \/ End(t)
-           \/ Forget(t) \/ Run(t)
+           \/ Forget(t) \/ Halt(t) \/ Run(t)
 
 (* An ask ends: BEARER bounds the token endpoint's whole answer            *)
 (* (TOKEN-TIMEOUT-MS), and a halt ends it too. The steps after it each run *)
 (* on once begun, as do a drop's, a make's and a waiter's. Strong          *)
-(* fairness, since other tasks may take STORE-LOCK again and again while   *)
-(* one waits for it, and other waiters WAKE's posts while one waits on it: *)
-(* it assumes neither the OS mutex nor WAKE starves a task for ever, which *)
-(* no OS promises. Makes, guards, drops, time, restarts and another name's *)
-(* settles are not fair.                                                   *)
+(* fairness, since other tasks may take STORE-LOCK or TABLE-LOCK again and *)
+(* again while one waits for it: it assumes neither OS mutex starves a     *)
+(* task for ever, which no OS promises. Makes, guards, drops, halts, time, *)
+(* restarts and another name's settles are not fair.                       *)
 Spec == Init /\ [][Next]_vars /\ \A t \in Tasks : SF_vars(Run(t))
 
 TypeOK ==
@@ -876,8 +934,8 @@ TypeOK ==
     /\ unsynced \in BOOLEAN
     /\ store \in Tasks \cup {"none"}
     /\ snap \in Files
-    /\ waiters \in 0..Cardinality(Tasks)
-    /\ posts \in 0..Cardinality(Tasks)
+    /\ hint \in [Tasks -> BOOLEAN]
+    /\ halted \in [Tasks -> BOOLEAN]
     /\ over \in [Tasks -> BOOLEAN]
     /\ waited \in [Tasks -> 0..Makes]
     /\ behind \in BOOLEAN
@@ -951,16 +1009,11 @@ ResaveCurrent ==
 FileGoes ==
     sess \in {"ended", "gone"} ~> (file = NoFile \/ left \/ sess = "held")
 
-(* WAKE owes one post to each waiting task, counted in WAITERS until the   *)
-(* settle posts it: no wake is lost and none is spare.                     *)
-PostsOwed ==
-    posts + waiters = Cardinality({t \in Tasks : pc[t] = "waiting"})
-
 (* A waiter whose record is held in a round that has not passed has the    *)
 (* renewal of its serial it waits for in flight.                           *)
 WaitHasAsk ==
     \A t \in Tasks :
-        (pc[t] \in {"waiting", "checking"} /\ ~over[t] /\ sess = "held"
+        (pc[t] \in Looping /\ ~over[t] /\ sess = "held"
          /\ serial = waited[t]) => Asks(serial) # {}
 
 (* A waiter never renews the serial it waited on: only a look makes a      *)
@@ -972,7 +1025,7 @@ WaiterNeverRenews ==
           => claimed'[t] # waited[t]]_vars
 
 (* A waiter's last look answers 503 only by the record of the serial it    *)
-(* waited on, once the round it was counted in has passed, so never while  *)
+(* waited on, once the round it was found in has passed, so never while    *)
 (* the renewal it waited for is still in flight; a later record it looks   *)
 (* at as a new request does.                                               *)
 WaiterOutcome ==
@@ -980,11 +1033,16 @@ WaiterOutcome ==
           (Woken(t) /\ pc'[t] = "idle" /\ sess = "held" /\ age = "expired")
           => serial = waited[t] /\ over[t]]_vars
 
-(* While WAITERS counts a waiter, some renewal is in flight, whose settle  *)
-(* posts for it.                                                           *)
-WaitersRenewed == waiters > 0 => \E s \in 1..Makes : Asks(s) # {}
+(* A waiter in TASK:WAIT with no hint to take is not halted, and the       *)
+(* renewal it waits for is in flight, whose settle wakes it: no wake is    *)
+(* lost, and a halted waiter never blocks.                                 *)
+WakeOwed ==
+    \A t \in Tasks :
+        (pc[t] = "waiting" /\ ~hint[t])
+        => ~halted[t] /\ Asks(waited[t]) # {}
 
-(* Every waiter ends: its renewal settles and a post reaches it.           *)
+(* Every waiter ends: its renewal settles and a wake reaches it, or it is  *)
+(* halted.                                                                 *)
 WaitEnds == \A t \in Tasks : pc[t] \in Waiting ~> pc[t] \notin Waiting
 
 (* A record whose END answered success, or that a rejected refresh ended   *)

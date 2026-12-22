@@ -18,9 +18,10 @@
 \ expired, sent while another request's renewal of it waits on the token
 \ endpoint, waits for that renewal and is admitted with the renewed token, one
 \ token request sent, both are 503 when that renewal fails and 401 signed_out
-\ when the issuer rejects it, and the waiting request is 503 when that
-\ renewal's ask throws, whose clean-up leaves no refresh token; a sign-in or a session whose token's kid the key
-\ set lacks is 503 after a failed fetch, the sign-in logged once; END from
+\ when the issuer rejects it, the waiting request is 503 when that renewal's
+\ ask throws, whose clean-up leaves no refresh token, and a waiter halted
+\ during a renewal ends at once; a sign-in or a session whose token's kid the
+\ key set lacks is 503 after a failed fetch, the sign-in logged once; END from
 \ another Origin is 403
 \ origin_rejected and keeps the session; END clears the session cookie, with or
 \ without one, and the ended session is 401 signed_out, as is a session unused
@@ -86,7 +87,12 @@ package WEB-SESSION
       none OF 0 ENDOF
       some OF VEC:COUNT ENDOF
    ;MATCH ;
-: WEB-SESSION-TEST:WAITERS ( -- n ) [: WAITERS @ ;] TABLED ;
+EXPORT BEARER:WAITER-NEXT
+\ Under TABLE-LOCK: the guards parked in PARKED-UNTIL.
+: WEB-SESSION-TEST:PARKED-N ( -- n )
+   0 PARKED @ begin dup NULL-PTR <> while WAITER-NEXT @ swap 1+ swap repeat
+   drop ;
+: WEB-SESSION-TEST:WAITERS ( -- n ) [: WEB-SESSION-TEST:PARKED-N ;] TABLED ;
 : WEB-SESSION-TEST:ASKING? ( -- bool ) [: ASKING? ;] TABLED ;
 \ Whether this task holds a refresh token to present and no answer vector: a
 \ renewer between its claim and its clean-up's cut.
@@ -94,6 +100,22 @@ package WEB-SESSION
    WEB-SESSION-TEST:RENEWAL-HELD 0<>  ANSWER-CELL @ NULLABLE:SOME? 0=  and ;
 : WEB-SESSION-TEST:STORE-HOLD ( -- ) STORE-LOCK TASK:GET ;
 : WEB-SESSION-TEST:STORE-FREE ( -- ) STORE-LOCK TASK:RELEASE ;
+\ Under TABLE-LOCK: the serial and round of the record of the kind and
+\ digest, as WAITED finds them; 0 0 when none is held.
+: WEB-SESSION-TEST:ROUND-FOUND ( kind SPAN:span<u8> -- n n )
+   LINK-OF @ MATCH nullable
+      none OF 0 0 ENDOF
+      some OF {: session:^ :}
+         session SESSION-SERIAL @ session SESSION-ROUND @
+      ENDOF
+   ;MATCH ;
+\ Waits in AWAIT for the renewal in flight of the session of the id.
+: WEB-SESSION-TEST:AWAIT ( str -- )
+   {: id:str :}
+   construct kind sign-in id HASHED {: k:kind d :}
+   k d [: WEB-SESSION-TEST:ROUND-FOUND ;] TABLED {: serial:n round:n :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: dest:^ :}
+   [: k d serial round dest AWAIT drop ;] [: dest VEC:DELETE ;] finally ;
 \ The session of the id, when held, asked for its tokens the seconds earlier.
 : WEB-SESSION-TEST:AGED ( str n -- )
    {: id:str secs:n :}
@@ -895,6 +917,7 @@ SECRET-LEN BUFFER: RENEWING-ID
 SECRET-LEN BUFFER: FAILING-ID
 SECRET-LEN BUFFER: REJECTED-ID
 SECRET-LEN BUFFER: CLEANUP-ID
+SECRET-LEN BUFFER: HALTED-ID
 
 \ /api asked with the cookie of the session the buffer keeps.
 : API-WITH ( ^u8 -- CURL:handle )
@@ -905,11 +928,12 @@ SECRET-LEN BUFFER: CLEANUP-ID
 \ expires_in, earlier, so that each has expired and its refresh token not.
 : EXPIRED-SIGNED ( -- )
    RENEWING-ID SESSION-KEPT  FAILING-ID SESSION-KEPT  REJECTED-ID SESSION-KEPT
-   CLEANUP-ID SESSION-KEPT
+   CLEANUP-ID SESSION-KEPT  HALTED-ID SESSION-KEPT
    RENEWING-ID SECRET-LEN >str 3600 WEB-SESSION-TEST:AGED
    FAILING-ID SECRET-LEN >str 3600 WEB-SESSION-TEST:AGED
    REJECTED-ID SECRET-LEN >str 3600 WEB-SESSION-TEST:AGED
-   CLEANUP-ID SECRET-LEN >str 3600 WEB-SESSION-TEST:AGED ;
+   CLEANUP-ID SECRET-LEN >str 3600 WEB-SESSION-TEST:AGED
+   HALTED-ID SECRET-LEN >str 3600 WEB-SESSION-TEST:AGED ;
 
 \ The buffer's session asked by ASKER, its renewal held in SLOW-TOKEN, then by
 \ WAITER, which must be counted a waiter before SLOW-TOKEN is released.
@@ -1011,6 +1035,31 @@ variable INJECTED
    asked 500 T=
    THROWN-HELD @ 0 T=
    WAITER JOINED 503 T= ;
+
+\ HALTEE waits for HALTED-ID's renewal until it is halted.
+TASK:MIN-STACK TASK:TASK HALTEE
+
+: HALTEE-WAIT ( -- ) HALTED-ID SECRET-LEN >str WEB-SESSION-TEST:AWAIT ;
+
+\ HALTED-ID's renewal held in SLOW-TOKEN, a task waiting for it is halted: it
+\ ends with no answer and leaves no waiter behind, and the renewal admits.
+: HALT-WAITED ( -- )
+   s" a waiter halted while the renewal it waits for is in flight ends at once"
+   T-LABEL
+   0 SEEN atomic!  0 RELEASED atomic!
+   SLOW$ ENDPOINT-AT
+   HALTED-ID API-WITH ASKING !
+   ['] ASK ASKER TASK:ACTIVATE
+   [: SEEN atomic@ 0 > ;] TEST-WAIT:POLL
+   ['] HALTEE-WAIT HALTEE TASK:ACTIVATE
+   [: WEB-SESSION-TEST:WAITERS 0 > ;] TEST-WAIT:POLL
+   HALTEE TASK:HALT
+   HALTEE TASK:JOIN MATCH result ok OF ENDOF err OF ENDOF ;MATCH
+   E-TASK-NO-RESULT T=
+   WEB-SESSION-TEST:WAITERS 0 T=
+   1 RELEASED atomic!
+   ASKER JOINED 200 T=
+   ENDPOINT$ ENDPOINT-AT ;
 
 : ISS-AS ( str -- ) s" api://up" KEYS-URL$ BEARER:ISSUER! ;
 
@@ -1253,6 +1302,7 @@ NAME-LEN BUFFER: MOVED-NAME
    ATTEMPTS CROWDED SIGN-INS SIGNED-OUT ORIGINS UNPROVEN DECLINED TARGETS
    RETARGETS UNREDEEMED UNREACHED RENEWED REVOKED UNRENEWED ENDED
    EXPIRED-SIGNED RENEW-WAITED FAIL-WAITED REVOKE-WAITED CLEANUP-WAITED
+   HALT-WAITED
    HTTP:STOP
    MISSTATED KEYLESS SECOND-START RESTARTED IDLED
    READ-AGAIN RENEWED-AGAIN ENDED-AGAIN OTHER-KEY RENAMED IDLE-AGAIN
