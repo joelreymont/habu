@@ -1235,6 +1235,63 @@ one CLAIM passing GenMax. OPEN as a store of the odd generation is not a
 mutant: a stale USE writes nothing and the last DONE leaves the users 0, so
 the store writes what the add would.
 
+## Queue
+
+`Queue.tla` models QUEUE (`src/lib/queue.f`), a bounded ring of records any
+task PUTs and one reader GETs, as its owner OPENs it, writers PUT, any task
+CLOSEs it at any time and the reader calls GET until it is told `closed` or a
+TASK:HALT ends it. One section of the queue's lock is one step, with the wake
+it ends in; the reader's wait is another, on a park that keeps one hint
+(TaskPark), which a halt or a wake from elsewhere also leaves and a wait of
+the reader's own between GETs may take. A PUT to a full queue drops what waits
+and itself and leaves `missed` for the reader. It proves that the count stays
+within the capacity (TypeOK); that the records waiting stand in the order
+they were put, each newer than every one taken, so none is taken twice or out
+of order (InOrder); that on an open queue every record put was taken, waits,
+or is one the reader was told it missed (Accounted), so a loss always has a
+`missed` pending, answered since, or a close; that a queue that is not open
+holds nothing (ClosedEmpty); that a reader parked with no hint has nothing to
+be told, a halt included (WakeKept); that a PUT or CLOSE wakes only a reader
+inside GET or one a halt ended there, and a closed queue wakes none
+(ParkedInGet); and, with the reader's own steps weakly fair and even if no
+wait ever ends at its deadline, that every record put is taken, the reader is
+told `missed` or `closed`, or a halt ends it (Delivered) and that a CLOSE ends
+the reader (CloseEnds). The bounds are capacities of 1 and 2 and four PUTs,
+two writers' two each. The header says why one lock section is one step, why
+four PUTs need no names and why one OPEN stands for every later one, and what
+is left out. `src/lib/queue-test.f` compares the code with the same table step
+by step, runs drawn writers, a reader and a close at once, and halts a reader
+whose own wait took the halt's wake.
+
+Check it from the repository root:
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/Queue.cfg spec/Queue.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Six mutants, each a copy of `Queue.tla` with one change, must fail:
+
+- `nowake`, a PUT without a wake (Put's WakeReader becomes
+  `UNCHANGED <<parked, hint>>`), violates WakeKept: the reader stays parked
+  with a record waiting.
+- `outside`, a reader recorded outside the lock (Look parks to a new place
+  `late`, added to TypeOK's, with `parked' = FALSE`, and a step of its own then
+  sets `parked` and goes to `wait`), violates WakeKept: a PUT between the two
+  finds nobody to wake.
+- `closenowake`, a CLOSE without a wake (Close's WakeReader becomes
+  `UNCHANGED <<parked, hint>>`), violates WakeKept: the reader stays parked on
+  a closed queue.
+- `nomark`, an overflow without the mark (Put's `Become("missed")` becomes
+  `Become("open")`), violates Accounted: records are gone and nothing says so.
+- `leftparked`, a GET that leaves its reader recorded (Look's
+  `parked' = FALSE` become `UNCHANGED parked`), violates ParkedInGet: a wait
+  that ended at its deadline leaves a record that a later PUT wakes.
+- `latehalt`, a GET that serves a halt only after its wait (Call's `Enter`
+  becomes `rpc' = "look"`), violates WakeKept: the reader's own wait took the
+  halt's hint, and GET parks with the halt pending.
+
 ## GatePool
 
 `GatePool.tla` models the gate pool (`test/gate-pool.f`): children its caller

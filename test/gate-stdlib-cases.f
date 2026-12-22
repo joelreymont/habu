@@ -294,6 +294,10 @@ SUITE pool
    src/lib/pool-test.f
 ;SUITE
 
+SUITE queue
+   src/lib/queue-test.f
+;SUITE
+
 SUITE loop-obligations
    test/loop-obligations.f
 ;SUITE
