@@ -20,13 +20,9 @@ package ZED
 
 $EA60 constant DEFAULT-TIMEOUT-MS   \ 60000 ms
 
-$1000 constant CMD-CAP
-$400 constant DEST-CAP
-$400 constant SCRATCH-CAP
-
-create CMD-BUF CMD-CAP allot
-create DEST-BUF DEST-CAP allot
-create SCRATCH-BUF SCRATCH-CAP allot
+DYNAMIC-BUFFER CMD-BUF u8
+DYNAMIC-BUFFER DEST-BUF u8
+DYNAMIC-BUFFER SCRATCH-BUF u8
 
 variable CMD-U
 variable DEST-U
@@ -62,8 +58,8 @@ DEFAULT-TIMEOUT-MS TIMEOUT-MS !
    0 CMD-U ! ;
 
 : CMD-RAW ( str -- ) {: s:str :}
-   CMD-U @ s STR:LEN + CMD-CAP > if E-ZED-ARG throw then
-   s STR:DATA CMD-BUF CMD-U @ + s STR:LEN BYTE-COPY
+   CMD-U @ s STR:LEN + CMD-BUF-RESERVE
+   s STR:DATA CMD-U @ CMD-BUF s STR:LEN BYTE-COPY
    CMD-U @ s STR:LEN + CMD-U ! ;
 
 : CMD-TOK ( str -- )
@@ -71,21 +67,21 @@ DEFAULT-TIMEOUT-MS TIMEOUT-MS !
    CMD-RAW ;
 
 : CMD$ ( -- str )
-   CMD-BUF CMD-U @ >str ;
+   0 CMD-BUF CMD-U @ >str ;
 
 \ ---- rsync/scp destination: host:scratch/ ------------------------------------
 
 : DEST+ ( str -- ) {: s:str :}
-   DEST-U @ s STR:LEN + DEST-CAP > if E-ZED-ARG throw then
-   s STR:DATA DEST-BUF DEST-U @ + s STR:LEN BYTE-COPY
+   DEST-U @ s STR:LEN + DEST-BUF-RESERVE
+   s STR:DATA DEST-U @ DEST-BUF s STR:LEN BYTE-COPY
    DEST-U @ s STR:LEN + DEST-U ! ;
 
 : DEST-BUILD ( -- )
    0 DEST-U !
-   HOST$ DEST+  s" :" DEST+  SCRATCH-BUF SCRATCH-U @ >str DEST+  s" /" DEST+ ;
+   HOST$ DEST+  s" :" DEST+  0 SCRATCH-BUF SCRATCH-U @ >str DEST+  s" /" DEST+ ;
 
 : DEST$ ( -- str )
-   DEST-BUF DEST-U @ >str ;
+   0 DEST-BUF DEST-U @ >str ;
 
 \ ---- ssh/scp/rsync argv runners (capture stdout/stderr/rc) -------------------
 
@@ -150,8 +146,8 @@ DEFAULT-TIMEOUT-MS TIMEOUT-MS !
    s STR:DATA TRIM-N @ >str ;
 
 : SCRATCH! ( str -- ) {: s:str :}
-   s STR:LEN SCRATCH-CAP > if E-ZED-ARG throw then
-   s STR:DATA SCRATCH-BUF s STR:LEN BYTE-COPY
+   s STR:LEN SCRATCH-BUF-RESERVE
+   s STR:DATA 0 SCRATCH-BUF s STR:LEN BYTE-COPY
    s STR:LEN SCRATCH-U ! ;
 
 public
@@ -203,14 +199,14 @@ public
 
 : RUN-IN ( str -- rc ) {: s:str :}   \ run with cwd = scratch
    CMD-RESET
-   s" cd" CMD-TOK  SCRATCH-BUF SCRATCH-U @ >str CMD-TOK  s" &&" CMD-TOK  s CMD-TOK
+   s" cd" CMD-TOK  0 SCRATCH-BUF SCRATCH-U @ >str CMD-TOK  s" &&" CMD-TOK  s CMD-TOK
    CMD$ SSH-EXEC ;
 
 : PING ( -- )   \ reachability probe: throws E-ZED-UNREACH if the host is down
    s" true" RUN UNREACH-OK ;
 
 : SCRATCH$ ( -- str )
-   SCRATCH-BUF SCRATCH-U @ >str ;
+   0 SCRATCH-BUF SCRATCH-U @ >str ;
 
 private
 
@@ -227,7 +223,7 @@ public
 : SCRATCH-RM ( -- )   \ remove the scratch tree (fail-closed)
    SCRATCH-U @ 0= if exit then
    CMD-RESET
-   s" rm -rf" CMD-TOK  SCRATCH-BUF SCRATCH-U @ >str CMD-TOK
+   s" rm -rf" CMD-TOK  0 SCRATCH-BUF SCRATCH-U @ >str CMD-TOK
    CMD$ SSH-EXEC RUN-OK
    0 SCRATCH-U ! ;
 

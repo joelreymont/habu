@@ -15,7 +15,6 @@ package TIER0-PROF
 private
 
 32 constant DIG-CAP
-$200 constant SRC-CAP
 48 constant ZERO-C
 $0A constant LF
 $20 constant SP
@@ -25,7 +24,13 @@ create CHB 1 allot                  \ EMIT-C's own byte; sharing DIG would let i
 variable DEC-V                      \ overwrite the digit EMIT-DEC has not read yet
 variable DEC-K
 
-create SRC SRC-CAP allot
+\ `: PVn ( n -- n ) 1 + ;` - the same trivial body tools/compile-floor.f times,
+\ under names no corpus file can collide with.
+: SRC-HEAD$ ( -- str ) s" : PV" ;
+: SRC-TAIL$ ( -- str ) s"  ( n -- n ) 1 + ; " ;
+
+\ One definition's text: its head, at most DIG-CAP digits, its tail.
+create SRC  SRC-HEAD$ STR:LEN DIG-CAP + SRC-TAIL$ STR:LEN + allot
 variable SRC-N
 
 \ ---- output -----------------------------------------------------------------
@@ -56,7 +61,6 @@ variable SRC-N
 \ ---- the trivial-definition source, built before the clock starts -----------
 
 : SRC-C+ ( u8 -- ) {: c :}
-   SRC-N @ SRC-CAP >= if s" tier0-profile: source overflow" EXIT-STATUS:USAGE die then
    c SRC SRC-N @ + c!
    SRC-N @ 1 + SRC-N ! ;
 
@@ -77,11 +81,9 @@ variable SRC-N
       DIG DEC-K @ + c@ SRC-C+
    repeat ;
 
-\ `: PVn ( n -- n ) 1 + ;` - the same trivial body tools/compile-floor.f times,
-\ under names no corpus file can collide with.
 : TRIVIAL-SRC ( n -- ) {: ix :}
    0 SRC-N !
-   s" : PV" SRC$+  ix SRC-DEC+  s"  ( n -- n ) 1 + ; " SRC$+ ;
+   SRC-HEAD$ SRC$+  ix SRC-DEC+  SRC-TAIL$ SRC$+ ;
 
 \ ---- arguments --------------------------------------------------------------
 

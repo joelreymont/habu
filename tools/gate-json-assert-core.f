@@ -9,11 +9,8 @@ require src/core/exit-status.f
 require src/lib/adt/option.f
 require src/lib/json/value.f
 
-$100 constant GJA-LINE-MAX
-
 TYPED-VARIABLE GJA-STR-V nullable<VEC:vector<u8>> SCRATCH-ONLY
-GJA-LINE-MAX TYPED-BUFFER GJA-LINE-A ^u8   \ one line start per captured line
-create GJA-LINE-U GJA-LINE-MAX cells allot
+TYPED-VARIABLE GJA-LINE-A nullable<VEC:vector<str>> SCRATCH-ONLY   \ the captured lines
 
 variable GJA-LINE#
 variable GJA-LS
@@ -22,25 +19,32 @@ variable GJA-LX
 : GJA-TRUE ( -- bool )
    0 0= ;
 
-: GJA-LINE-A@ ( n -- ^u8 )
-   GJA-LINE-A @ ;
-
 : GJA-FAIL ( str -- )
    EXIT-STATUS:FAILURE die ;
 
+\ The vector is made by the first line stored.
 : GJA-LINE! ( str n -- )
    {: s:str k :}
-   s STR:DATA k GJA-LINE-A !
-   s STR:LEN k cells GJA-LINE-U + ! ;
+   GJA-LINE-A @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] str VEC:NEW dup NULLABLE:SOME GJA-LINE-A ! ENDOF
+      some OF ENDOF
+   ;MATCH {: v:^ :}
+   v k 1+ VEC:ENSURE-N
+   s v k VEC:AT ! ;
 
+\ Empty before any line is stored.
 : GJA-LINE$ ( n -- str )
-   dup GJA-LINE-A@
-   swap cells GJA-LINE-U + @ >str ;
+   {: k :}
+   GJA-LINE-A @ MATCH nullable
+      none OF s" " ENDOF
+      some OF k VEC:AT @ ENDOF
+   ;MATCH ;
+
+: GJA-LINE-A@ ( n -- ^u8 )
+   GJA-LINE$ STR:DATA ;
 
 : GJA-LINE+ ( str -- )
    {: s:str :}
-   GJA-LINE# @ GJA-LINE-MAX >= IF s" too many JSON lines" GJA-FAIL THEN
-
    s STR:LEN dup 0 > IF
       s STR:DATA over + 1- c@ 13 = IF 1- THEN
    THEN
@@ -50,6 +54,10 @@ variable GJA-LX
 : GJA-SPLIT-LINES ( str -- )
    {: s:str :}
    0 GJA-LINE# !
+   GJA-LINE-A @ MATCH nullable
+      none OF ENDOF
+      some OF 0 VEC:RESIZE ENDOF
+   ;MATCH
    0 GJA-LS !
    0 GJA-LX !
    begin GJA-LX @ s STR:LEN < while

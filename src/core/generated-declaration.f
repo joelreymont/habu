@@ -14,7 +14,9 @@
 using TYPE-DECL
 
 package DECL-REJECT
+EXPORT ARENA-PAGES:ARENA-ROOM
 EXPORT BOOT:ptr-cell-mark
+EXPORT POINTER-STORAGE:TABLE-BASES
 EXPORT CHECK:TDECL-DIAG
 EXPORT CHECK:DEF-NAME-REJECT?
 EXPORT TYPE-DECL:DECL-FAMILY-NAME
@@ -25,22 +27,24 @@ EXPORT TYPE-DECL:TDECL-SEALED-WORD
 EXPORT TYPE-DECL:TDECL-WHY@
 EXPORT TYPE-DECL:TDECL-WORD-NOTE
 
-\ The slots hold copies: the family name is read on a declaration's first
-\ line but rendered after a reject on a later one, and a REPL refills its
-\ input buffer per line. Each slot also keeps the span it was copied from,
+\ The slots hold whole copies: the family name is read on a declaration's
+\ first line but rendered after a reject on a later one, and a REPL refills
+\ its input buffer per line. Each slot also keeps the span it was copied from,
 \ which a located token renders instead (TOKEN-SPAN@), until the declaration
 \ ends.
 3 constant SLOTS
-96 constant SPAN-CAP        \ bytes a slot keeps; a longer span is capped, never overruns
-3 constant MARK-LEN         \ bytes the truncation marker occupies inside SPAN-CAP
-46 constant MARK-BYTE       \ ASCII '.', repeated MARK-LEN times
 
 0 constant S-KIND           \ declaration kind word: "structure" / "enum"
 1 constant S-FAMILY         \ declared family name ("" before the name is parsed)
 2 constant S-TOKEN          \ offending token ("" when the fault has no token)
 
-create SPAN-BUF  SLOTS SPAN-CAP * allot
-create SPAN-LEN  SLOTS cells allot
+\ Each slot's copy, in a store of its own grown to fit; a save keeps no store,
+\ so the lengths are scratch with them and a slot reads empty until written.
+SLOTS TABLE-BASES SLOT-BASES
+create SLOT-CAPS  SLOTS cells SCRATCH-ALLOT   \ bytes mapped at each base, 0 for none
+create SPAN-LEN  SLOTS cells SCRATCH-ALLOT
+: SLOT-BASE ( n -- ^^u8 ) cells SLOT-BASES + ;
+: SLOT-CAP ( n -- ^n ) cells SLOT-CAPS + ;
 SLOTS PTR-U8-TABLE SLOT-SRC-A        \ the span a slot was copied from: its bytes
 create SLOT-SRC-U  SLOTS cells allot  \ and its length
 
@@ -65,36 +69,23 @@ public
 
 private
 
-: CAPPED ( n -- n ) SPAN-CAP min ;
-
 : COPY-BYTES ( str ^u8 -- ) {: s:str d:^ :}
    0 BEGIN dup s STR:LEN < WHILE
       dup s STR:DATA + c@  over d + c!
       1 +
    REPEAT drop ;
 
-\ Copies a span's first CAPPED bytes to d; a capped copy's last MARK-LEN bytes
-\ become "...", so it never presents a prefix as the whole name.
-: CAP-COPY ( str ^u8 -- ) {: s:str d:^ :}
-   s STR:LEN CAPPED {: len:n :}
-   s STR:DATA len >str d COPY-BYTES
-   s STR:LEN SPAN-CAP > IF
-      len MARK-LEN - BEGIN dup len < WHILE
-         MARK-BYTE over d + c!
-         1 +
-      REPEAT drop
-   THEN ;
-
+\ A span the slot's own store holds fits that store, so copying it grows nothing.
 : SLOT! ( str n -- ) {: sp:str s:n :}   \ span, slot
-   sp STR:LEN CAPPED s cells SPAN-LEN + !
-   sp s SPAN-CAP * SPAN-BUF + CAP-COPY
+   s SLOT-BASE  s SLOT-CAP  sp STR:LEN 1 +  sp STR:LEN 1 +  ARENA-ROOM
+   sp  s SLOT-BASE @  COPY-BYTES
+   sp STR:LEN s cells SPAN-LEN + !
    sp s SRC! ;
 : SLOT@ ( n -- str ) {: s:n :}
-   s SPAN-CAP * SPAN-BUF +  s cells SPAN-LEN + @ >str ;
+   s SLOT-BASE @  s cells SPAN-LEN + @ >str ;
 
 \ The offending token: the span it was copied from while its source still
-\ holds it, so the rejection places it; else the copy. SPAN-CAP bounds only
-\ the copy, so a placed token renders whole.
+\ holds it, so the rejection places it; else the copy.
 : TOKEN-SPAN@ ( -- str )
    S-TOKEN SRC@  S-TOKEN SLOT@  REJECTION:KEPT ;
 

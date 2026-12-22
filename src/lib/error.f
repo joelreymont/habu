@@ -733,7 +733,7 @@ generates: FAULT ( -- n )
 -4001 s" a remote command exited nonzero" ERROR:CODE E-ZED-RC
 -4002 s" an scp or rsync artifact transfer failed" ERROR:CODE E-ZED-PUT
 -4003 s" a required remote tool is missing (ptxas, nvcc, ...)" ERROR:FAULT E-ZED-TOOLCHAIN
--4004 s" a bad harness argument or buffer capacity" ERROR:CODE E-ZED-ARG
+-4004 s" a bad or missing harness argument" ERROR:CODE E-ZED-ARG
 -4005 s" a device is required but HABU_ZED is unset or 0" ERROR:CODE E-ZED-DISABLED
 -4100 s" a loader word used after the file defined its name: load files before the definition that reuses it, or rename that definition" ERROR:CODE E-DISC-SHADOW
 -4101 s" a dynamic (non-literal) loader path: write the path as a literal" ERROR:CODE E-DISC-DYNAMIC

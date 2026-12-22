@@ -4,7 +4,6 @@ require src/lib/string.f
 require src/lib/memory.f
 require src/lib/fs.f
 require src/lib/adt/option.f                      \ option<n> finders
-require src/core/exit-status.f
 
 \ ---- whole-file read -------------------------------------------------------
 
@@ -19,8 +18,6 @@ require src/core/exit-status.f
 \ caller owns (backing pointer, capacity, length last read), so a tool holding
 \ two files live declares two slabs.
 package LINT-SLAB
-
-$1000000 constant MAX-BYTES
 
 : BUF-FIELD ( ^n -- ^^u8 )
    0 ptr-field ;
@@ -53,14 +50,7 @@ $1000000 constant MAX-BYTES
    span STR:DATA s BUF!
    old 0= 0= IF old oldcap MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES THEN ;
 
-: TOO-LARGE ( str n -- ) {: path:str size:n :}
-   s" lint-slab: file exceeds maximum: " type path type cr
-   s" lint-slab: needed " type size .
-   s" lint-slab: have " type MAX-BYTES .
-   E-FS-CAPACITY throw ;
-
-: ENSURE-CAPACITY ( str n ^n -- ) {: path:str size:n s:^ :}
-   size MAX-BYTES > IF path size TOO-LARGE THEN
+: ENSURE-CAPACITY ( n ^n -- ) {: size:n s:^ :}
    s BUF@ 0= size s CAP@ > or IF size s ALLOC THEN ;
 
 public
@@ -70,7 +60,7 @@ public
 
 : LOAD ( str ^n -- ) {: path:str s:^ :}
    path FS:FILE-SIZE {: size:n :}
-   path size s ENSURE-CAPACITY
+   size s ENSURE-CAPACITY
    path s BUF@ s CAP@ FS:READ-ALL s LEN! ;
 
 : TEXT ( ^n -- str ) {: s:^ :}
@@ -128,11 +118,10 @@ public
 package LINT-SPLIT
 private
 
-$400 constant SMAX
 \ Each split field's start is an address, so the starts are declared pointer
 \ storage; the lengths beside them stay plain cells.
-SMAX TYPED-BUFFER SOFF ^u8
-create SLEN SMAX cells allot
+DYNAMIC-BUFFER SOFF ^u8
+DYNAMIC-BUFFER SLEN n
 variable CUR    \ scan cursor
 variable MARK   \ start of the field being scanned
 
@@ -141,8 +130,8 @@ public
 variable SN#
 : SPLIT-CLEAR  ( -- )  0 SN# ! ;
 : SPLIT+ ( str -- ) {: s:str :}
-   SN# @ SMAX >= IF s" lint: split result overflow" EXIT-STATUS:FULL die THEN
-   s STR:DATA SN# @ SOFF !  s STR:LEN SLEN SN# @ cells + !  SN# @ 1+ SN# ! ;
+   SN# @ 1+ SOFF-RESERVE  SN# @ 1+ SLEN-RESERVE
+   s STR:DATA SN# @ SOFF !  s STR:LEN SN# @ SLEN !  SN# @ 1+ SN# ! ;
 
 private
 

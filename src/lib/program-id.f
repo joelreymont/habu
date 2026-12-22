@@ -10,23 +10,20 @@
 require src/lib/string.f
 
 package PROGRAM-ID
-public
-
-\ The most bytes VERSION holds; hb-build rejects a longer `--program-version`.
-128 constant VERSION-CAP
-
 private
 
 64 constant FINGERPRINT-CAP
 create FINGERPRINT-BUF FINGERPRINT-CAP allot
 variable FINGERPRINT-U
-create VERSION-BUF VERSION-CAP allot
+PERSISTED-PTR-VARIABLE VERSION-AT   \ VERSION!'s bytes, laid in the image at their length
 variable VERSION-U
 
 public
 
 : FINGERPRINT ( -- str ) FINGERPRINT-BUF FINGERPRINT-U @ >str ;
-: VERSION ( -- str ) VERSION-BUF VERSION-U @ >str ;
+: VERSION ( -- str )
+   VERSION-U @ 0= if s" " exit then
+   VERSION-AT @ VERSION-U @ >str ;
 
 \ The build's end file sets these in the image, never at process startup.
 : FINGERPRINT! ( str -- ) {: s:str :}
@@ -35,8 +32,10 @@ public
    n FINGERPRINT-U ! ;
 
 : VERSION! ( str -- ) {: s:str :}
-   s STR:LEN VERSION-CAP min {: n:n :}
-   s STR:DATA VERSION-BUF n BYTE-COPY
-   n VERSION-U ! ;
+   datum here {: at:^ :}
+   s STR:LEN allot align
+   s STR:DATA at s STR:LEN BYTE-COPY
+   at VERSION-AT !
+   s STR:LEN VERSION-U ! ;
 
 ;package

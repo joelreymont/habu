@@ -2,7 +2,7 @@
 \ (src/lib/program-id.f). A program under the temp root, outside the checkout,
 \ in app/ and its sibling lib/, prints its FINGERPRINT and VERSION; it is built
 \ without --program-version, with versions (two images of one out root, a warm
-\ rebuild, escaped bytes, the longest), from its tree moved, and with a source
+\ rebuild, escaped bytes, a thousand bytes), from its tree moved, and with a source
 \ byte changed. hb-build is a CLI, so each build is a process of its own.
 
 require src/core/exit-status.f
@@ -14,7 +14,6 @@ require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/engine-candidate.f
-require src/lib/program-id.f
 require src/lib/time.f
 
 package PROGRAM-ID-TEST
@@ -31,7 +30,7 @@ PATH-CAP BUFFER: LAST     variable LAST-U   \ the last end file ENDS found
 PATH-CAP BUFFER: ABC      variable ABC-U    \ the abc build's end file
 variable ENDS-N                             \ the end files ENDS counted
 create FIRST 64 allot                       \ the first build's fingerprint
-PROGRAM-ID:VERSION-CAP 1+ constant LONG-U
+1000 constant LONG-U
 create LONG LONG-U allot
 
 : ROOT$ ( -- str ) ROOT ROOT-U @ >str ;
@@ -164,9 +163,9 @@ create LONG LONG-U allot
    s" prog" OUT!  s\" 0.3.0+\x22q\x5c\xc3\xa9" BUILT {: fp:str ver:str :}
    ver s\" 0.3.0+\x22q\x5c\xc3\xa9" T$=
    LONG-U 0 ?do [char] v LONG i + c! loop
-   s" a version of PROGRAM-ID:VERSION-CAP bytes reads back whole" T-LABEL
-   LONG LONG-U 1- >str BUILT {: fp2:str ver2:str :}
-   ver2 LONG LONG-U 1- >str T$= ;
+   s" a version of a thousand bytes reads back whole" T-LABEL
+   LONG LONG-U >str BUILT {: fp2:str ver2:str :}
+   ver2 LONG LONG-U >str T$= ;
 
 \ PROGRAM-PATH names lib/part.f from app/ through their shared parent.
 : MOVED ( CMD:command -- CMD:command )
@@ -180,14 +179,6 @@ create LONG LONG-U allot
    s" a changed source byte changes FINGERPRINT" T-LABEL
    s" " BUILT {: fp2:str ver2:str :}
    fp2 STR:LEN 64 T=  fp2 FIRST$ STR:= TFALSE ;
-
-: TOO-LONG ( CMD:command -- CMD:command )
-   s" a version longer than PROGRAM-ID:VERSION-CAP is rejected" T-LABEL
-   LONG LONG-U >str BUILD {: rc:n :}
-   rc EXIT-STATUS:USAGE <> if rc SHOW then
-   rc EXIT-STATUS:USAGE T=
-   CMD:ERR$ s" E-BUILD-USAGE" STR:CONTAINS? TTRUE
-   CMD:ERR$ s" `--program-version` is " STR:CONTAINS? TTRUE ;
 
 : ENGINE-VERSION ( CMD:command -- CMD:command )
    s" --engine with --program-version is rejected" T-LABEL
@@ -209,7 +200,7 @@ create LONG LONG-U allot
    CMD:ERR$ s" `--engine` builds hb, so it takes no `--repl`" STR:CONTAINS? TTRUE ;
 
 : CASES ( CMD:command -- CMD:command )
-   UNSTAMPED VERSIONS ESCAPED MOVED TOO-LONG ENGINE-VERSION ENGINE-REPL ;
+   UNSTAMPED VERSIONS ESCAPED MOVED ENGINE-VERSION ENGINE-REPL ;
 
 : CHECKS ( -- )
    ROOT$ s" tmp" TMP FS:JOIN-PATH TMP-U !

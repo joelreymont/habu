@@ -13,8 +13,8 @@
 \ <dir>/<target>/<file>, read through any link, beside -o, and the texts of
 \ <dir>/<target>/LICENSES/ in LICENSES/ there, and fails naming that path when
 \ it is missing (docs/bootstrap.md "Bundle directory").
-\ --program-version stamps the text, at most PROGRAM-ID:VERSION-CAP bytes, as a
-\ program's PROGRAM-ID:VERSION (src/lib/program-id.f); an engine takes none.
+\ --program-version stamps the text, of any length, as a program's
+\ PROGRAM-ID:VERSION (src/lib/program-id.f); an engine takes none.
 \ --names gives a Wasm module a name section naming each word's function.
 \ --read-back-facts, after the link, reads every facts text back against the
 \ effect it says and fails the build, listing each, if one reads back as another.

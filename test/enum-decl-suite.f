@@ -646,26 +646,21 @@ DECL-REJECT:FAMILY$ STR:LEN 0 T=
 DECL-REJECT:TOKEN$ STR:LEN 0 T=
 7102 DECL-REJECT:REASON$ s" duplicate name in this package" DECL-DIAG:SAME? TTRUE
 
-\ 22h. A span longer than the 96-byte slot is capped and MARKED with a
-\      trailing "...", so the packet never presents a prefix as if it were
-\      the whole name.
-\      The token is written FIRST here and the over-long family SECOND, because
-\      S-FAMILY sits immediately below S-TOKEN: an unclamped copy would
-\      overwrite the token that was already there.
+\ 22h. A span of any length is kept whole, and the family written after the
+\      token leaves the token as it was.
 s" enum" DECL-REJECT:OPEN
 s" survivor" DECL-REJECT:TOKEN!
 s" qwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiop"
 DECL-REJECT:FAMILY!
 DECL-REJECT:TOKEN$ s" survivor" DECL-DIAG:SAME? TTRUE
-DECL-REJECT:FAMILY$ STR:LEN 96 T=
 DECL-REJECT:FAMILY$
-s" qwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwe..."
+s" qwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiop"
 DECL-DIAG:SAME? TTRUE
 
 DECL-DIAG:PROSE
 s" ENUM qwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiop ;ENUM"
 TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `qwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwe...`\n" DECL-DIAG:HAS? TTRUE
+s\" error[E-BAD-DECLARATION]: bad enum declaration `qwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiop`\n" DECL-DIAG:HAS? TTRUE
 s" qwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiop"
    s" empty enum" DECL-DIAG:CAUSE? TTRUE
 s\"   = help: declare at least one variant before `;ENUM`\n" DECL-DIAG:HAS? TTRUE

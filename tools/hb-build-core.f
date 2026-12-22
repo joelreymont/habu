@@ -634,7 +634,7 @@ create HOT-STAMP 24 allot               \ the list's stamp before TAKE-HOT-WORDS
    [: FOLD-SOURCES SOURCES-HEX CONTENT-KEY:FINAL-HEX ;] CONTENT-KEY:WITH-FOLD
    s\" s\" " TEXT+  SOURCES-HEX 64 >str TEXT+  s\" \" COMMAND-LINE:SOURCES!\n" TEXT+ ;
 
-create PROG-VERSION PROGRAM-ID:VERSION-CAP allot  variable PROG-VERSION-U
+DYNAMIC-BUFFER PROG-VERSION u8  variable PROG-VERSION-U
 
 \ The program's source directory, canonical: its path before its last name.
 : SRC-DIR$ ( -- str )
@@ -662,7 +662,7 @@ create PROG-VERSION PROGRAM-ID:VERSION-CAP allot  variable PROG-VERSION-U
    s\" \" PROGRAM-ID:FINGERPRINT!\n" TEXT+
    PROG-VERSION-U @ 0= if exit then
    s\" s\\\" " TEXT+
-   PROG-VERSION-U @ 0 ?do PROG-VERSION i + ESCAPE+ loop
+   PROG-VERSION-U @ 0 ?do i PROG-VERSION ESCAPE+ loop
    s\" \" PROGRAM-ID:VERSION!\n" TEXT+ ;
 
 create END-CTX SHA256-CTX-BYTES allot
@@ -951,17 +951,6 @@ TYPED-VARIABLE PRIMS-LOADED? bool       \ PRIMS-BODY's walk has loaded src/habu/
    name REJECTION:EMIT-STR  s"  program" REJECTION:EMIT-STR
    EXIT-STATUS:USAGE REJECTION:STOP ;
 
-: VERSION-LONG ( str -- ) {: s:str :}
-   s" E-BUILD-USAGE" REJECTION:OPEN
-   s" `--program-version` is " REJECTION:EMIT-STR  s STR:LEN REJECTION:EMIT-U
-   s"  bytes, more than the " REJECTION:EMIT-STR
-   PROGRAM-ID:VERSION-CAP REJECTION:EMIT-U
-   s"  PROGRAM-ID:VERSION holds" REJECTION:EMIT-STR
-   REJECTION:HELP
-   s" give a version of at most " REJECTION:EMIT-STR
-   PROGRAM-ID:VERSION-CAP REJECTION:EMIT-U  s"  bytes" REJECTION:EMIT-STR
-   EXIT-STATUS:USAGE REJECTION:STOP ;
-
 \ hb and a REPL program run where hb runs, so a Wasm target builds only a
 \ program: ENGINE and REPL call this before they make anything.
 : REJECT-PROGRAM-ONLY ( RTARGET:resolved-target -- )
@@ -976,10 +965,10 @@ public
 : READ-BACK-FACTS! ( bool -- ) READ-BACK? ! ;
 
 \ The text the program builds that follow stamp as PROGRAM-ID:VERSION, empty
-\ for none; one longer than PROGRAM-ID:VERSION-CAP is rejected.
+\ for none.
 : PROGRAM-VERSION! ( str -- ) {: s:str :}
-   s STR:LEN PROGRAM-ID:VERSION-CAP > if s VERSION-LONG then
-   s STR:DATA PROG-VERSION s STR:LEN BYTE-COPY
+   s STR:LEN PROG-VERSION-RESERVE
+   s STR:DATA 0 PROG-VERSION s STR:LEN BYTE-COPY
    s STR:LEN PROG-VERSION-U ! ;
 
 \ Makes this tree's kernel object in a prims link and a kernel link, then reads it for the builds that follow; run

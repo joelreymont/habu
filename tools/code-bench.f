@@ -36,7 +36,7 @@ private
 
 $40000 constant CELLS-N             \ 262144 cells under the integer loops
 $100000 constant TEXT-CAP           \ destination for the byte-moving benchmarks
-1000 constant MAX-LINES             \ LINT-SPLIT:SPLIT-LINES holds $400 fields
+1000 constant MAX-LINES             \ lines the split benchmark takes
 1000 constant NS-PER-US
 15 constant RUNS
 32 constant DIG-CAP
@@ -194,9 +194,8 @@ TASK:SEMAPHORE LET-GO               \ holders told to free it and end
 
 : LINES$ ( -- str ) LINT-SOURCE:TEXT STR:DATA LINES-N @ >str ;
 
-\ LINT-SPLIT:SPLIT-LINES dies rather than truncating when a file has more
-\ fields than its table holds, so the prefix handed to it is cut at MAX-LINES
-\ newlines instead of at a byte count that happens to work for one file.
+\ The prefix the split benchmark takes is cut at MAX-LINES newlines, so its
+\ work is a count of lines whatever the file.
 : LINE-LIMIT ( -- )
    LINT-SOURCE:TEXT STR:DATA {: a:^ :}
    0 {: seen :}

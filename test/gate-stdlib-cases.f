@@ -1849,6 +1849,11 @@ SUITE program-id
    test/program-id-test.f
 ;SUITE
 
+\ The tools' buffers hold what they are given: zed-run and hb-build's bundle texts.
+SUITE tool-buffers
+   test/tool-buffers-test.f
+;SUITE
+
 \ A signalled check.f, and a check run past its deadline, leave no process and
 \ no scratch behind.
 SUITE check-signal

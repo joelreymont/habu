@@ -468,12 +468,8 @@ TYPED-VARIABLE HBB-RECORD nullable<VEC:vector<u8>>   \ the record as read
 TYPED-VARIABLE HBB-NEXT nullable<VEC:vector<u8>>     \ the record to write
 TYPED-VARIABLE HBB-CLAIMED bool                       \ HBB-CLAIMED?'s answer
 
-\ The bundle's text names, as FS-LIST:NAMES writes them. A target's bundle holds
-\ at most 11 texts today (windows-x86-64, docs/bootstrap.md "Bundle directory");
-\ 4096 bytes hold 16 names of 255 bytes, Linux's NAME_MAX, with their LFs,
-\ and a bundle past that is E-FS-LIST-CAPACITY.
-4096 constant HBB-TEXTS-CAP
-create HBB-TEXTS HBB-TEXTS-CAP allot
+TYPED-VARIABLE HBB-TEXTS nullable<VEC:vector<u8>>   \ the bundle's text names, as FS-LIST:NAMES writes them
+variable HBB-TEXTS-U                                 \ their bytes, each name's LF included
 
 \ <bundle>/<target>, in HBB-TDIR.
 : HBB-TDIR$ ( -- str ) HBB-BUNDLE$ HBB-TARGET-NAME$ HBB-TDIR HBB-JOIN ;
@@ -623,6 +619,15 @@ create HBB-TEXTS HBB-TEXTS-CAP allot
    path HBB-LTYPE FS:S-IFREG <> if exit then
    [: path FS:REMOVE-FILE ;] catch HBB-REPLACE-ERROR ;
 
+\ The bundle's text names, in HBB-TEXTS sized by a listing before.
+: HBB-TEXT-NAMES ( -- str )
+   0 HBB-TEXTS-U !
+   HBB-LDIR$ [: STR:LEN 1+ HBB-TEXTS-U +! ;] FS-LIST:EACH
+   HBB-TEXTS HBB-BUF {: v:^ :}
+   v HBB-TEXTS-U @ VEC:RESIZE-N
+   HBB-LDIR$ v VEC:BYTES STR:DATA HBB-TEXTS-U @ FS-LIST:NAMES {: len:n :}
+   v VEC:BYTES STR:DATA len >str ;
+
 : HBB-PLACE-LICENSE ( str -- ) {: name:str :}
    HBB-LICENSES$ name HBB-LIC HBB-JOIN HBB-PLACE ;
 
@@ -635,15 +640,15 @@ create HBB-TEXTS HBB-TEXTS-CAP allot
 : HBB-LICENSES-PLACE ( -- )
    HBB-LDIR$ FS:DIR? {: texts:bool :}
    texts HBB-RECORD$ STR:LEN 0<> or 0= if exit then
-   texts if HBB-LDIR$ HBB-TEXTS HBB-TEXTS-CAP FS-LIST:NAMES else 0 then {: len:n :}
-   HBB-TEXTS len >str {: names:str :}
+   texts if HBB-TEXT-NAMES else s" " then {: names:str :}
+   names STR:LEN {: len:n :}
    HBB-NEXT HBB-BUF 0 VEC:RESIZE
    [: HBB-RECORD-KEEP ;] HBB-EACH-LINE
    len 0<> if names HBB-LF [: HBB-RECORD-TEXT ;] STR:EACH-SPLIT then
    HBB-OUT-LDIR$ FS:MAKE-DIRS
    HBB-REC$ [: HBB-NEXT HBB-BUF VEC:BYTES FS:WRITE-ALL ;] HBB-REPLACE
    len 0<> if names HBB-LF [: HBB-PLACE-LICENSE ;] STR:EACH-SPLIT then
-   HBB-RECORD HBB-BUF-DELETE  HBB-NEXT HBB-BUF-DELETE ;
+   HBB-RECORD HBB-BUF-DELETE  HBB-NEXT HBB-BUF-DELETE  HBB-TEXTS HBB-BUF-DELETE ;
 
 : HBB-PLACE-ENTRY ( str -- ) {: name:str :}
    name HBB-LICENSES$ STR:= 0= if name HBB-PLACE then ;
