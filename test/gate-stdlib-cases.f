@@ -1083,7 +1083,7 @@ SUITE tail-pure-fixtures
    src/lib/json-read-test.f
    src/lib/json-pointer-test.f
    src/lib/jsonl-test.f
-   src/lib/decimal-test.f
+   src/lib/number-test.f
    src/lib/vector-test.f
    src/lib/elf32-test.f
    src/lib/fs-test.f

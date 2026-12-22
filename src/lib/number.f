@@ -1,4 +1,4 @@
-\ decimal.f - exact decimal numbers (package DECIMAL). EXACT and INTEGER
+\ number.f - exact decimal numbers (package NUMBER). EXACT and INTEGER
 \ convert decimal text to i64 with no float or allocation: EXACT takes single
 \ interior underscores, an optional point with a digit on one side (`1.`, `.5`)
 \ and an optional signed exponent (`1e1_0`), answering SOME only for an integer
@@ -32,7 +32,7 @@ require src/lib/vector.f
 require src/lib/fmt.f
 require src/lib/reason.f
 
-package DECIMAL
+package NUMBER
 public
 -9460 constant E-FIRST
 -9469 constant E-LAST
@@ -42,7 +42,7 @@ public
    ERROR:CODE E-TEXT
 -9462 s" a scale outside PostgreSQL numeric's 0 through 16383 decimals"
    ERROR:CODE E-SCALE
--9463 s" a DECIMAL:DIV or DIV-CEIL divisor of zero" ERROR:CODE E-DIVISOR
+-9463 s" a NUMBER:DIV or DIV-CEIL divisor of zero" ERROR:CODE E-DIVISOR
 -9464 s" a result past PostgreSQL numeric's 131072 whole digits"
    ERROR:CODE E-OVERFLOW
 

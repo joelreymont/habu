@@ -1,7 +1,7 @@
-\ Run: bin/hb --load src/lib/decimal-test.f
+\ Run: bin/hb --load src/lib/number-test.f
 
 require src/lib/string.f
-require src/lib/decimal.f
+require src/lib/number.f
 require src/lib/json.f
 require src/lib/memory.f
 require src/lib/heap.f
@@ -15,13 +15,13 @@ require src/lib/fmt.f
 require src/lib/property.f
 require src/lib/test/counting-allocator.f
 
-package DECIMAL-TEST
+package NUMBER-TEST
 private
 
 TYPED-VARIABLE READER-SPACE JSON:cursor
 TYPED-VARIABLE DECODED ^VEC:vector<u8>
-TYPED-VARIABLE X ^DECIMAL:number
-TYPED-VARIABLE Y ^DECIMAL:number
+TYPED-VARIABLE X ^NUMBER:number
+TYPED-VARIABLE Y ^NUMBER:number
 TYPED-VARIABLE GROWTHLESS ALLOC:allocator
 1048577 constant LONG-ZEROS
 create LONG-SRC 1048600 allot
@@ -41,22 +41,22 @@ create LONG-SRC 1048600 allot
 
 : EXACT= ( str i64 -- )
    {: s:str want:i64 :}
-   s DECIMAL:EXACT want SOME= ;
+   s NUMBER:EXACT want SOME= ;
 
 : EXACT-NONE ( str -- )
-   DECIMAL:EXACT NONE? ;
+   NUMBER:EXACT NONE? ;
 
 : INTEGER= ( str i64 -- )
    {: s:str want:i64 :}
-   s DECIMAL:INTEGER want SOME= ;
+   s NUMBER:INTEGER want SOME= ;
 
 : INTEGER-NONE ( str -- )
-   DECIMAL:INTEGER NONE? ;
+   NUMBER:INTEGER NONE? ;
 
 : PRIORITY ( str -- option<i64> )
    {: s:str :}
-   s DECIMAL:INTEGER MATCH option
-      none OF s DECIMAL:EXACT ENDOF
+   s NUMBER:INTEGER MATCH option
+      none OF s NUMBER:EXACT ENDOF
       some OF OPTION:SOME ENDOF
    ;MATCH ;
 
@@ -103,63 +103,63 @@ create LONG-SRC 1048600 allot
 : X= ( str -- )
    {: want:str :}
    DECODED @ 0 VEC:RESIZE
-   X @ DECODED @ DECIMAL:TEXT+
+   X @ DECODED @ NUMBER:TEXT+
    DECODED @ VEC:BYTES want T$= ;
 
 \ X takes Y's sign, scale and digits, its longer limbs cut.
 : COPIED ( -- )
-   s" 1234567890123456789012345678901234567890" X @ DECIMAL:SET
-   s" -12.340" Y @ DECIMAL:SET  Y @ X @ DECIMAL:COPY  s" -12.340" X= ;
+   s" 1234567890123456789012345678901234567890" X @ NUMBER:SET
+   s" -12.340" Y @ NUMBER:SET  Y @ X @ NUMBER:COPY  s" -12.340" X= ;
 
 : SET= ( str str -- )
    {: s:str want:str :}
-   s X @ DECIMAL:SET  want X= ;
+   s X @ NUMBER:SET  want X= ;
 
 : MADE ( -- )
-   s" -12.340" HEAP:ALLOCATOR DECIMAL:FROM {: z:^ :}
+   s" -12.340" HEAP:ALLOCATOR NUMBER:FROM {: z:^ :}
    DECODED @ 0 VEC:RESIZE
-   z DECODED @ DECIMAL:TEXT+
+   z DECODED @ NUMBER:TEXT+
    DECODED @ VEC:BYTES s" -12.340" T$=
-   z DECIMAL:DELETE ;
+   z NUMBER:DELETE ;
 
 : MADE-REJECTED ( -- )
    0 ALLOC-TEST:TAKEN !  0 ALLOC-TEST:FREED !
-   [: s" 1,5" ALLOC-TEST:COUNTING DECIMAL:FROM drop ;] DECIMAL:E-TEXT TTHROWSQ
+   [: s" 1,5" ALLOC-TEST:COUNTING NUMBER:FROM drop ;] NUMBER:E-TEXT TTHROWSQ
    ALLOC-TEST:TAKEN @ 0 > TTRUE
    ALLOC-TEST:TAKEN @ ALLOC-TEST:FREED @ T= ;
 
 : SUM= ( str str str -- )
    {: a:str b:str want:str :}
-   a X @ DECIMAL:SET  b Y @ DECIMAL:SET
-   X @ Y @ DECIMAL:ADD  want X= ;
+   a X @ NUMBER:SET  b Y @ NUMBER:SET
+   X @ Y @ NUMBER:ADD  want X= ;
 
 : SAME= ( str str bool -- )
    {: a:str b:str want:bool :}
-   a X @ DECIMAL:SET  b Y @ DECIMAL:SET
-   X @ Y @ DECIMAL:SAME? bool>n  want bool>n T= ;
+   a X @ NUMBER:SET  b Y @ NUMBER:SET
+   X @ Y @ NUMBER:SAME? bool>n  want bool>n T= ;
 
 : SIGN= ( str n -- )
    {: s:str want:n :}
-   s X @ DECIMAL:SET  X @ DECIMAL:SIGN want T= ;
+   s X @ NUMBER:SET  X @ NUMBER:SIGN want T= ;
 
 : NEGATED= ( str str -- )
    {: a:str want:str :}
-   a X @ DECIMAL:SET  X @ DECIMAL:NEGATE  want X= ;
+   a X @ NUMBER:SET  X @ NUMBER:NEGATE  want X= ;
 
 : I64= ( str i64 -- )
    {: s:str want:i64 :}
-   s X @ DECIMAL:SET  X @ DECIMAL:>I64 want SOME= ;
+   s X @ NUMBER:SET  X @ NUMBER:>I64 want SOME= ;
 
 : I64-NONE ( str -- )
-   X @ DECIMAL:SET  X @ DECIMAL:>I64 NONE? ;
+   X @ NUMBER:SET  X @ NUMBER:>I64 NONE? ;
 
 : NEGATED-ZERO-I64 ( -- )
-   s" 0" X @ DECIMAL:SET  X @ DECIMAL:NEGATE
-   X @ DECIMAL:>I64 0 SOME= ;
+   s" 0" X @ NUMBER:SET  X @ NUMBER:NEGATE
+   X @ NUMBER:>I64 0 SOME= ;
 
 : ROUNDED-I64 ( -- )
-   s" 7.6" X @ DECIMAL:SET  X @ 0 DECIMAL:ROUND
-   X @ DECIMAL:>I64 8 SOME= ;
+   s" 7.6" X @ NUMBER:SET  X @ 0 NUMBER:ROUND
+   X @ NUMBER:>I64 8 SOME= ;
 
 : I64-CASES ( -- )
    s" 0" 0 I64=  NEGATED-ZERO-I64  s" 1" 1 I64=  s" -1" -1 I64=
@@ -172,84 +172,84 @@ create LONG-SRC 1048600 allot
 
 : PRODUCT= ( str str str -- )
    {: a:str b:str want:str :}
-   a X @ DECIMAL:SET  b Y @ DECIMAL:SET
-   X @ Y @ DECIMAL:MUL  want X= ;
+   a X @ NUMBER:SET  b Y @ NUMBER:SET
+   X @ Y @ NUMBER:MUL  want X= ;
 
 : QUOTIENT= ( str str n str -- )
    {: a:str b:str places:n want:str :}
-   a X @ DECIMAL:SET  b Y @ DECIMAL:SET
-   X @ Y @ places DECIMAL:DIV  want X= ;
+   a X @ NUMBER:SET  b Y @ NUMBER:SET
+   X @ Y @ places NUMBER:DIV  want X= ;
 
 : ROUNDED= ( str n str -- )
    {: a:str places:n want:str :}
-   a X @ DECIMAL:SET
-   X @ places DECIMAL:ROUND  want X= ;
+   a X @ NUMBER:SET
+   X @ places NUMBER:ROUND  want X= ;
 
 : CEILED= ( str n str -- )
    {: a:str places:n want:str :}
-   a X @ DECIMAL:SET
-   X @ places DECIMAL:CEIL  want X= ;
+   a X @ NUMBER:SET
+   X @ places NUMBER:CEIL  want X= ;
 
 : TRIMMED= ( str str -- )
    {: a:str want:str :}
-   a X @ DECIMAL:SET
-   X @ DECIMAL:TRIM-SCALE  want X= ;
+   a X @ NUMBER:SET
+   X @ NUMBER:TRIM-SCALE  want X= ;
 
 \ MUL adds the factors' scales; the trimmed product drops the zeros.
 : TRIMMED-PRODUCT ( -- )
-   s" 43183.0" X @ DECIMAL:SET  s" 1.00" Y @ DECIMAL:SET
-   X @ Y @ DECIMAL:MUL  s" 43183.000" X=
-   X @ DECIMAL:TRIM-SCALE  s" 43183" X= ;
+   s" 43183.0" X @ NUMBER:SET  s" 1.00" Y @ NUMBER:SET
+   X @ Y @ NUMBER:MUL  s" 43183.000" X=
+   X @ NUMBER:TRIM-SCALE  s" 43183" X= ;
 
 : CEILED-QUOTIENT= ( str str n str -- )
    {: a:str b:str places:n want:str :}
-   a X @ DECIMAL:SET  b Y @ DECIMAL:SET
-   X @ Y @ places DECIMAL:DIV-CEIL  want X= ;
+   a X @ NUMBER:SET  b Y @ NUMBER:SET
+   X @ Y @ places NUMBER:DIV-CEIL  want X= ;
 
 : SQUARE ( -- )
-   s" 123456789012345678.9" X @ DECIMAL:SET
-   X @ X @ DECIMAL:MUL
+   s" 123456789012345678.9" X @ NUMBER:SET
+   X @ X @ NUMBER:MUL
    s" 15241578753238836750190519987501905.21" X= ;
 
-: SELF-QUOTIENT ( [ ^DECIMAL:number ^DECIMAL:number n -- ] -- )
+: SELF-QUOTIENT ( [ ^NUMBER:number ^NUMBER:number n -- ] -- )
    {: w :}
-   s" 123456789012345678.9" X @ DECIMAL:SET
+   s" 123456789012345678.9" X @ NUMBER:SET
    X @ X @ 4 w execute  s" 1.0000" X= ;
 
 \ A zero divisor is rejected and X keeps its value.
-: DIVISOR-REJECTED ( [ ^DECIMAL:number ^DECIMAL:number n -- ] -- )
+: DIVISOR-REJECTED ( [ ^NUMBER:number ^NUMBER:number n -- ] -- )
    {: w :}
-   s" 7.25" X @ DECIMAL:SET  s" 0" Y @ DECIMAL:SET
-   [: X @ Y @ 2 w execute ;] DECIMAL:E-DIVISOR TTHROWSQ
+   s" 7.25" X @ NUMBER:SET  s" 0" Y @ NUMBER:SET
+   [: X @ Y @ 2 w execute ;] NUMBER:E-DIVISOR TTHROWSQ
    s" 7.25" X= ;
 
 \ A quotient's place count outside 0 through 16383 is rejected and X keeps
 \ its value.
-: DIV-PLACES-REJECTED ( n [ ^DECIMAL:number ^DECIMAL:number n -- ] -- )
+: DIV-PLACES-REJECTED ( n [ ^NUMBER:number ^NUMBER:number n -- ] -- )
    {: n:n w :}
-   s" 7.25" X @ DECIMAL:SET  s" 2" Y @ DECIMAL:SET
-   [: X @ Y @ n w execute ;] DECIMAL:E-SCALE TTHROWSQ
+   s" 7.25" X @ NUMBER:SET  s" 2" Y @ NUMBER:SET
+   [: X @ Y @ n w execute ;] NUMBER:E-SCALE TTHROWSQ
    s" 7.25" X= ;
 
 \ A place count outside 0 through 16383 is rejected and X keeps its value.
-: PLACES-REJECTED ( n [ ^DECIMAL:number n -- ] -- )
+: PLACES-REJECTED ( n [ ^NUMBER:number n -- ] -- )
    {: n:n w :}
-   s" 7.25" X @ DECIMAL:SET
-   [: X @ n w execute ;] DECIMAL:E-SCALE TTHROWSQ
+   s" 7.25" X @ NUMBER:SET
+   [: X @ n w execute ;] NUMBER:E-SCALE TTHROWSQ
    s" 7.25" X= ;
 
 \ A product of 18000 decimals is rejected and X keeps its value.
 : SCALE-REJECTED ( -- )
-   s" 1e-9000" X @ DECIMAL:SET  s" 1e-9000" Y @ DECIMAL:SET
-   [: X @ Y @ DECIMAL:MUL ;] DECIMAL:E-SCALE TTHROWSQ
-   X @ Y @ DECIMAL:SAME? TTRUE ;
+   s" 1e-9000" X @ NUMBER:SET  s" 1e-9000" Y @ NUMBER:SET
+   [: X @ Y @ NUMBER:MUL ;] NUMBER:E-SCALE TTHROWSQ
+   X @ Y @ NUMBER:SAME? TTRUE ;
 
 \ A product of 16000 decimals is within the limit.
 : SCALE-ADMITTED ( -- )
-   s" 1e-8000" X @ DECIMAL:SET  s" 1e-8000" Y @ DECIMAL:SET
-   X @ Y @ DECIMAL:MUL
-   s" 1e-16000" Y @ DECIMAL:SET
-   X @ Y @ DECIMAL:SAME? TTRUE ;
+   s" 1e-8000" X @ NUMBER:SET  s" 1e-8000" Y @ NUMBER:SET
+   X @ Y @ NUMBER:MUL
+   s" 1e-16000" Y @ NUMBER:SET
+   X @ Y @ NUMBER:SAME? TTRUE ;
 
 131072 constant MOST-WHOLE
 
@@ -263,48 +263,48 @@ create LONG-SRC 1048600 allot
 : SUM-OVERFLOW ( ^VEC:vector<u8> -- )
    {: v:^ :}
    v 0 VEC:RESIZE  v 57 MOST-WHOLE REPEATED
-   v VEC:BYTES X @ DECIMAL:SET  s" 1" Y @ DECIMAL:SET
-   [: X @ Y @ DECIMAL:ADD ;] DECIMAL:E-OVERFLOW TTHROWSQ
+   v VEC:BYTES X @ NUMBER:SET  s" 1" Y @ NUMBER:SET
+   [: X @ Y @ NUMBER:ADD ;] NUMBER:E-OVERFLOW TTHROWSQ
    v VEC:BYTES X=
-   s" -1" Y @ DECIMAL:SET  X @ Y @ DECIMAL:ADD
+   s" -1" Y @ NUMBER:SET  X @ Y @ NUMBER:ADD
    v 0 VEC:RESIZE  v 57 MOST-WHOLE 1- REPEATED  v 56 1 REPEATED
    v VEC:BYTES X=
    v 0 VEC:RESIZE  v 57 MOST-WHOLE 1- REPEATED
-   v VEC:BYTES X @ DECIMAL:SET  s" 1" Y @ DECIMAL:SET
-   X @ Y @ DECIMAL:ADD
+   v VEC:BYTES X @ NUMBER:SET  s" 1" Y @ NUMBER:SET
+   X @ Y @ NUMBER:ADD
    v 0 VEC:RESIZE  v 49 1 REPEATED  v 48 MOST-WHOLE 1- REPEATED
    v VEC:BYTES X=
    \ 131076 digits fill 7282 limbs of 18 exactly.
    v 0 VEC:RESIZE  v 57 MOST-WHOLE REPEATED  s" .9999" v VEC:APPEND
-   v VEC:BYTES X @ DECIMAL:SET  s" 0.0001" Y @ DECIMAL:SET
-   [: X @ Y @ DECIMAL:ADD ;] DECIMAL:E-OVERFLOW TTHROWSQ
+   v VEC:BYTES X @ NUMBER:SET  s" 0.0001" Y @ NUMBER:SET
+   [: X @ Y @ NUMBER:ADD ;] NUMBER:E-OVERFLOW TTHROWSQ
    v VEC:BYTES X= ;
 
 \ A product past 131072 whole digits is rejected and X keeps its value.
 : MUL-OVERFLOW ( -- )
-   s" 1e65536" X @ DECIMAL:SET  s" 1e65536" Y @ DECIMAL:SET
-   [: X @ Y @ DECIMAL:MUL ;] DECIMAL:E-OVERFLOW TTHROWSQ
-   X @ Y @ DECIMAL:SAME? TTRUE
-   s" 1e65535" X @ DECIMAL:SET  X @ Y @ DECIMAL:MUL
-   s" 1e131071" Y @ DECIMAL:SET  X @ Y @ DECIMAL:SAME? TTRUE ;
+   s" 1e65536" X @ NUMBER:SET  s" 1e65536" Y @ NUMBER:SET
+   [: X @ Y @ NUMBER:MUL ;] NUMBER:E-OVERFLOW TTHROWSQ
+   X @ Y @ NUMBER:SAME? TTRUE
+   s" 1e65535" X @ NUMBER:SET  X @ Y @ NUMBER:MUL
+   s" 1e131071" Y @ NUMBER:SET  X @ Y @ NUMBER:SAME? TTRUE ;
 
 \ A quotient past 131072 whole digits only once rounded up is rejected and X
 \ keeps its value.
 : CEIL-OVERFLOW ( ^VEC:vector<u8> -- )
    {: v:^ :}
    v 0 VEC:RESIZE  v 57 MOST-WHOLE REPEATED  s" .1" v VEC:APPEND
-   v VEC:BYTES X @ DECIMAL:SET  s" 1" Y @ DECIMAL:SET
-   [: X @ Y @ 0 DECIMAL:DIV-CEIL ;] DECIMAL:E-OVERFLOW TTHROWSQ
+   v VEC:BYTES X @ NUMBER:SET  s" 1" Y @ NUMBER:SET
+   [: X @ Y @ 0 NUMBER:DIV-CEIL ;] NUMBER:E-OVERFLOW TTHROWSQ
    v VEC:BYTES X= ;
 
 \ A quotient past 131072 whole digits is rejected and X keeps its value.
-: DIV-OVERFLOW ( [ ^DECIMAL:number ^DECIMAL:number n -- ] -- )
+: DIV-OVERFLOW ( [ ^NUMBER:number ^NUMBER:number n -- ] -- )
    {: w :}
-   s" 1e131071" X @ DECIMAL:SET  s" 0.1" Y @ DECIMAL:SET
-   [: X @ Y @ 0 w execute ;] DECIMAL:E-OVERFLOW TTHROWSQ
-   s" 1e131071" Y @ DECIMAL:SET  X @ Y @ DECIMAL:SAME? TTRUE
-   s" 1" Y @ DECIMAL:SET  X @ Y @ 0 w execute
-   s" 1e131071" Y @ DECIMAL:SET  X @ Y @ DECIMAL:SAME? TTRUE ;
+   s" 1e131071" X @ NUMBER:SET  s" 0.1" Y @ NUMBER:SET
+   [: X @ Y @ 0 w execute ;] NUMBER:E-OVERFLOW TTHROWSQ
+   s" 1e131071" Y @ NUMBER:SET  X @ Y @ NUMBER:SAME? TTRUE
+   s" 1" Y @ NUMBER:SET  X @ Y @ 0 w execute
+   s" 1e131071" Y @ NUMBER:SET  X @ Y @ NUMBER:SAME? TTRUE ;
 
 \ A round up past 131072 whole digits is rejected and X keeps its value; one
 \ to 131072 whole digits is not, nor one at 131072 that a digit below nine
@@ -312,23 +312,23 @@ create LONG-SRC 1048600 allot
 : ROUND-OVERFLOW ( ^VEC:vector<u8> -- )
    {: v:^ :}
    v 0 VEC:RESIZE  v 57 MOST-WHOLE REPEATED  s" .5" v VEC:APPEND
-   v VEC:BYTES X @ DECIMAL:SET  REASON:RELEASE
-   [: X @ 0 DECIMAL:ROUND ;] DECIMAL:E-OVERFLOW TTHROWSQ
-   DECIMAL:E-OVERFLOW REASON:TEXT$
+   v VEC:BYTES X @ NUMBER:SET  REASON:RELEASE
+   [: X @ 0 NUMBER:ROUND ;] NUMBER:E-OVERFLOW TTHROWSQ
+   NUMBER:E-OVERFLOW REASON:TEXT$
    s" expected at most 131072 whole digits, found 131073; round to more places"
    T$=
    REASON:RELEASE
    v VEC:BYTES X=
-   v VEC:BYTES X @ DECIMAL:SET
-   [: X @ 0 DECIMAL:CEIL ;] DECIMAL:E-OVERFLOW TTHROWSQ
+   v VEC:BYTES X @ NUMBER:SET
+   [: X @ 0 NUMBER:CEIL ;] NUMBER:E-OVERFLOW TTHROWSQ
    v VEC:BYTES X=
    v 0 VEC:RESIZE  v 57 MOST-WHOLE 1- REPEATED  s" .5" v VEC:APPEND
-   v VEC:BYTES X @ DECIMAL:SET  X @ 0 DECIMAL:ROUND
+   v VEC:BYTES X @ NUMBER:SET  X @ 0 NUMBER:ROUND
    v 0 VEC:RESIZE  v 49 1 REPEATED  v 48 MOST-WHOLE 1- REPEATED
    v VEC:BYTES X=
    v 0 VEC:RESIZE  v 56 1 REPEATED  v 57 MOST-WHOLE 1- REPEATED
    s" .5" v VEC:APPEND
-   v VEC:BYTES X @ DECIMAL:SET  X @ 0 DECIMAL:ROUND
+   v VEC:BYTES X @ NUMBER:SET  X @ 0 NUMBER:ROUND
    v 0 VEC:RESIZE  v 57 1 REPEATED  v 48 MOST-WHOLE 1- REPEATED
    v VEC:BYTES X= ;
 
@@ -337,26 +337,26 @@ create LONG-SRC 1048600 allot
    [: v SUM-OVERFLOW  v CEIL-OVERFLOW  v ROUND-OVERFLOW ;] [: v VEC:DELETE ;]
    finally
    MUL-OVERFLOW
-   ['] DECIMAL:DIV DIV-OVERFLOW  ['] DECIMAL:DIV-CEIL DIV-OVERFLOW ;
+   ['] NUMBER:DIV DIV-OVERFLOW  ['] NUMBER:DIV-CEIL DIV-OVERFLOW ;
 
 \ The text is rejected and X keeps its value.
 : REJECTED ( str -- )
    {: s:str :}
-   s" 7.25" X @ DECIMAL:SET
-   [: s X @ DECIMAL:SET ;] DECIMAL:E-TEXT TTHROWSQ
+   s" 7.25" X @ NUMBER:SET
+   [: s X @ NUMBER:SET ;] NUMBER:E-TEXT TTHROWSQ
    s" 7.25" X= ;
 
 : REASON= ( -- )
-   [: s" 1,5" X @ DECIMAL:SET ;] DECIMAL:E-TEXT TTHROWSQ
-   DECIMAL:E-TEXT REASON:TEXT$
+   [: s" 1,5" X @ NUMBER:SET ;] NUMBER:E-TEXT TTHROWSQ
+   NUMBER:E-TEXT REASON:TEXT$
    s" 1:2: `1,5`: expected a digit, `.`, an exponent or the end, found `,`; write an optional sign, digits with an optional `.` and an optional exponent, such as `-12.5e-3`"
    T$=
    REASON:RELEASE ;
 
 \ The exponent is past its cap, so the count found is only a bound.
 : CAPPED-REASON ( -- )
-   [: s" 1e99999999999" X @ DECIMAL:SET ;] DECIMAL:E-TEXT TTHROWSQ
-   DECIMAL:E-TEXT REASON:TEXT$
+   [: s" 1e99999999999" X @ NUMBER:SET ;] NUMBER:E-TEXT TTHROWSQ
+   NUMBER:E-TEXT REASON:TEXT$
    s" 1:1: `1e99999999999`: expected at most 131072 integer digits, found more than 131072; write at most 131072 integer digits"
    T$=
    REASON:RELEASE ;
@@ -376,17 +376,17 @@ create LONG-SRC 1048600 allot
 
 \ A growth the allocator rejects leaves the first number as it was.
 : REJECTED-GROWTH ( -- )
-   GROWTHLESS DECIMAL:NEW {: z:^ :}
-   s" 1" z DECIMAL:SET  s" 0.5" Y @ DECIMAL:SET
-   [: z Y @ DECIMAL:ADD ;] E-MEM-SIZE TTHROWSQ
+   GROWTHLESS NUMBER:NEW {: z:^ :}
+   s" 1" z NUMBER:SET  s" 0.5" Y @ NUMBER:SET
+   [: z Y @ NUMBER:ADD ;] E-MEM-SIZE TTHROWSQ
    DECODED @ 0 VEC:RESIZE
-   z DECODED @ DECIMAL:TEXT+
+   z DECODED @ NUMBER:TEXT+
    DECODED @ VEC:BYTES s" 1" T$=
-   z DECIMAL:DELETE ;
+   z NUMBER:DELETE ;
 
 : SELF-SUM ( -- )
-   s" 123456789012345678.9" X @ DECIMAL:SET
-   X @ X @ DECIMAL:ADD
+   s" 123456789012345678.9" X @ NUMBER:SET
+   X @ X @ NUMBER:ADD
    s" 246913578024691357.8" X= ;
 
 60 constant MOST-COLUMNS
@@ -406,8 +406,8 @@ TYPED-VARIABLE Y$ ^VEC:vector<u8>
 TYPED-VARIABLE WANT$ ^VEC:vector<u8>
 TYPED-VARIABLE GOT$ ^VEC:vector<u8>
 \ A quotient and a bound on it.
-TYPED-VARIABLE Q ^DECIMAL:number
-TYPED-VARIABLE W ^DECIMAL:number
+TYPED-VARIABLE Q ^NUMBER:number
+TYPED-VARIABLE W ^NUMBER:number
 
 : BYTES ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 
@@ -435,7 +435,7 @@ TYPED-VARIABLE W ^DECIMAL:number
    {: v:^ most:n :}
    0 begin dup most < if v over COLUMN 0= else false then while 1+ repeat ;
 
-\ The number's text as DECIMAL writes it: the columns from n up, n decimals.
+\ The number's text as NUMBER writes it: the columns from n up, n decimals.
 : SPELL ( ^VEC:vector<u8> n n bool ^VEC:vector<u8> -- )
    {: v:^ from:n scale:n neg:bool out:^ :}
    v TOP {: top:n :}
@@ -474,10 +474,10 @@ TYPED-VARIABLE W ^DECIMAL:number
    repeat
    dup 0<> if 0 0 SUM-COLUMN then drop ;
 
-: SET-X ( ^VEC:vector<u8> ^DECIMAL:number -- ) swap VEC:BYTES swap DECIMAL:SET ;
+: SET-X ( ^VEC:vector<u8> ^NUMBER:number -- ) swap VEC:BYTES swap NUMBER:SET ;
 
-: TEXT-OF ( ^DECIMAL:number -- str )
-   DECODED @ EMPTY  DECODED @ DECIMAL:TEXT+  DECODED @ VEC:BYTES ;
+: TEXT-OF ( ^NUMBER:number -- str )
+   DECODED @ EMPTY  DECODED @ NUMBER:TEXT+  DECODED @ VEC:BYTES ;
 
 \ Names the case: the operands and the word between them.
 : NAMED ( str -- )
@@ -503,7 +503,7 @@ TYPED-VARIABLE W ^DECIMAL:number
    wv  tx ty min  scale tx ty min -  neg  WANT$ @ SPELL
    X$ @ X @ SET-X  Y$ @ Y @ SET-X
    s"  + " NAMED
-   X @ Y @ DECIMAL:ADD
+   X @ Y @ NUMBER:ADD
    X @ TEXT-OF AGREES true ;
 
 : DRAW-NUMBER ( -- n bool )
@@ -570,8 +570,8 @@ TYPED-VARIABLE W ^DECIMAL:number
 : SAME-BOTH ( bool -- )
    {: want:bool :}
    X$ @ X @ SET-X  Y$ @ Y @ SET-X
-   X @ Y @ DECIMAL:SAME? bool>n  want bool>n  s" x SAME? y" PROP:AGREE
-   Y @ X @ DECIMAL:SAME? bool>n  want bool>n  s" y SAME? x" PROP:AGREE ;
+   X @ Y @ NUMBER:SAME? bool>n  want bool>n  s" x SAME? y" PROP:AGREE
+   Y @ X @ NUMBER:SAME? bool>n  want bool>n  s" y SAME? x" PROP:AGREE ;
 
 \ More decimals: zeros after the point leave the value.
 : PADDED ( n ^VEC:vector<u8> -- )
@@ -612,7 +612,7 @@ TYPED-VARIABLE W ^DECIMAL:number
    swapped if negate then {: want:n :}
    X$ @ X @ SET-X  Y$ @ Y @ SET-X
    s"  compared with " NAMED
-   X @ Y @ DECIMAL:COMPARE  want  s" x COMPARE y" PROP:AGREE true ;
+   X @ Y @ NUMBER:COMPARE  want  s" x COMPARE y" PROP:AGREE true ;
 
 \ R becomes A times B by column multiplication.
 : MUL-COLUMNS ( -- )
@@ -646,7 +646,7 @@ TYPED-VARIABLE W ^DECIMAL:number
    R @ 0 sa sb + neg WANT$ @ SPELL
    s"  x " NAMED
    X$ @ X @ SET-X  Y$ @ Y @ SET-X
-   X @ Y @ DECIMAL:MUL
+   X @ Y @ NUMBER:MUL
    X @ TEXT-OF AGREES true ;
 
 \ The columns of v plus one.
@@ -686,7 +686,7 @@ TYPED-VARIABLE W ^DECIMAL:number
    R @ 0 places neg WANT$ @ SPELL
    s"  to " NAMED
    X$ @ X @ SET-X
-   X @ places DECIMAL:ROUND
+   X @ places NUMBER:ROUND
    X @ TEXT-OF AGREES true ;
 
 \ v's columns move up n places, zeros below them.
@@ -764,7 +764,7 @@ TYPED-VARIABLE W ^DECIMAL:number
    R @ 0 places  na bool>n nb bool>n <>  WANT$ @ SPELL
    s"  / " NAMED
    X$ @ X @ SET-X  Y$ @ Y @ SET-X
-   X @ Y @ places DECIMAL:DIV
+   X @ Y @ places NUMBER:DIV
    X @ TEXT-OF AGREES true ;
 
 \ q = x DIV-CEIL y to n places and u = 10^-n give q*y >= x > (q-u)*y, both
@@ -782,14 +782,14 @@ TYPED-VARIABLE W ^DECIMAL:number
    A @ 0 sa na X$ @ SPELL  B @ 0 sb nb Y$ @ SPELL
    s"  / " NAMED  s"  to " PROP:NOTE  places FMT:INT$ PROP:NOTE
    X$ @ X @ SET-X  Y$ @ Y @ SET-X
-   X @ Q @ DECIMAL:COPY  Q @ Y @ places DECIMAL:DIV-CEIL
+   X @ Q @ NUMBER:COPY  Q @ Y @ places NUMBER:DIV-CEIL
    s" -1e-" GOT$ @ VEC:APPEND  places FMT:INT$ GOT$ @ VEC:APPEND
-   GOT$ @ W @ SET-X  W @ Q @ DECIMAL:ADD  W @ Y @ DECIMAL:MUL
-   Q @ Y @ DECIMAL:MUL
+   GOT$ @ W @ SET-X  W @ Q @ NUMBER:ADD  W @ Y @ NUMBER:MUL
+   Q @ Y @ NUMBER:MUL
    nb if -1 else 1 then {: sign:n :}
-   Q @ X @ DECIMAL:COMPARE sign * 0<
+   Q @ X @ NUMBER:COMPARE sign * 0<
    if s" q*y on the wrong side of x" PROP:FAIL then
-   X @ W @ DECIMAL:COMPARE sign *  1
+   X @ W @ NUMBER:COMPARE sign *  1
    s" x COMPARE (q-u)*y, times y's sign" PROP:AGREE
    true ;
 
@@ -875,7 +875,7 @@ TYPED-VARIABLE W ^DECIMAL:number
 : VALUE$ ( -- str )
    [: X$ @ X @ SET-X ;] catch {: code:n :}
    code 0<> if
-      code DECIMAL:E-TEXT <> if code throw then
+      code NUMBER:E-TEXT <> if code throw then
       s" none" exit
    then
    X @ TEXT-OF {: t:str :}
@@ -906,8 +906,8 @@ TYPED-VARIABLE W ^DECIMAL:number
 : EXACT-OK? ( -- bool )
    SPELLING WANTS
    Y$ @ VEC:BYTES {: t:str :}
-   GOT$ @ EMPTY  s" exact " GOT$ @ VEC:APPEND  t DECIMAL:EXACT ANSWER+
-   s"  integer " GOT$ @ VEC:APPEND  t DECIMAL:INTEGER ANSWER+
+   GOT$ @ EMPTY  s" exact " GOT$ @ VEC:APPEND  t NUMBER:EXACT ANSWER+
+   s"  integer " GOT$ @ VEC:APPEND  t NUMBER:INTEGER ANSWER+
    s" `" PROP:NOTE  t PROP:NOTE  s" `" PROP:NOTE
    GOT$ @ VEC:BYTES WANT$ @ VEC:BYTES s" answers" PROP:AGREE$ true ;
 
@@ -917,14 +917,14 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 : OPEN ( -- )
    BYTES A !  BYTES B !  BYTES R !  BYTES REST !
    BYTES X$ !  BYTES Y$ !  BYTES WANT$ !  BYTES GOT$ !
-   HEAP:ALLOCATOR DECIMAL:NEW Q !  HEAP:ALLOCATOR DECIMAL:NEW W !
+   HEAP:ALLOCATOR NUMBER:NEW Q !  HEAP:ALLOCATOR NUMBER:NEW W !
    PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
    PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED ! ;
 
 : CLOSE ( -- )
    A @ VEC:DELETE  B @ VEC:DELETE  R @ VEC:DELETE  REST @ VEC:DELETE
    X$ @ VEC:DELETE  Y$ @ VEC:DELETE  WANT$ @ VEC:DELETE
-   GOT$ @ VEC:DELETE  Q @ DECIMAL:DELETE  W @ DECIMAL:DELETE ;
+   GOT$ @ VEC:DELETE  Q @ NUMBER:DELETE  W @ NUMBER:DELETE ;
 
 : NUMBER-CASES ( -- )
    s" 999999999999999999" s" 1" s" 1000000000000000000" SUM=
@@ -991,7 +991,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    \ The estimate is one too large and algorithm D adds the divisor back.
    s" 999999999000000000000000000" s" 999999999000000000000000001" 2
    s" 1.00" QUOTIENT=
-   ['] DECIMAL:DIV SELF-QUOTIENT
+   ['] NUMBER:DIV SELF-QUOTIENT
    s" 1" s" 3" 0 s" 1" CEILED-QUOTIENT=
    s" -1" s" 3" 0 s" 0" CEILED-QUOTIENT=
    s" 1" s" -3" 0 s" 0" CEILED-QUOTIENT=
@@ -1000,7 +1000,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" 10" s" 3" 2 s" 3.34" CEILED-QUOTIENT=
    s" -10" s" 3" 2 s" -3.33" CEILED-QUOTIENT=
    s" 1.00000000000000000001" s" 1" 0 s" 2" CEILED-QUOTIENT=
-   ['] DECIMAL:DIV-CEIL SELF-QUOTIENT
+   ['] NUMBER:DIV-CEIL SELF-QUOTIENT
    s" 2.5" 2 s" 2.50" ROUNDED=
    s" 2.345" 2 s" 2.35" ROUNDED=
    s" -2.345" 2 s" -2.35" ROUNDED=
@@ -1030,15 +1030,15 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" 1234567890123456789.10000000000000000000000000000000000000"
    s" 1234567890123456789.1" TRIMMED=
    TRIMMED-PRODUCT
-   -1 ['] DECIMAL:ROUND PLACES-REJECTED  16384 ['] DECIMAL:ROUND PLACES-REJECTED
-   -1 ['] DECIMAL:CEIL PLACES-REJECTED  16384 ['] DECIMAL:CEIL PLACES-REJECTED
+   -1 ['] NUMBER:ROUND PLACES-REJECTED  16384 ['] NUMBER:ROUND PLACES-REJECTED
+   -1 ['] NUMBER:CEIL PLACES-REJECTED  16384 ['] NUMBER:CEIL PLACES-REJECTED
    SCALE-REJECTED  SCALE-ADMITTED  OVERFLOW-REJECTED
-   ['] DECIMAL:DIV DIVISOR-REJECTED
-   -1 ['] DECIMAL:DIV DIV-PLACES-REJECTED
-   16384 ['] DECIMAL:DIV DIV-PLACES-REJECTED
-   ['] DECIMAL:DIV-CEIL DIVISOR-REJECTED
-   -1 ['] DECIMAL:DIV-CEIL DIV-PLACES-REJECTED
-   16384 ['] DECIMAL:DIV-CEIL DIV-PLACES-REJECTED
+   ['] NUMBER:DIV DIVISOR-REJECTED
+   -1 ['] NUMBER:DIV DIV-PLACES-REJECTED
+   16384 ['] NUMBER:DIV DIV-PLACES-REJECTED
+   ['] NUMBER:DIV-CEIL DIVISOR-REJECTED
+   -1 ['] NUMBER:DIV-CEIL DIV-PLACES-REJECTED
+   16384 ['] NUMBER:DIV-CEIL DIV-PLACES-REJECTED
    OPEN
    s" decimal text" T-LABEL  PROPERTY-RUN [: TEXT-OK? ;] PROP:CHECK TTRUE
    s" decimal sum" T-LABEL  PROPERTY-RUN [: SUM-OK? ;] PROP:CHECK TTRUE
@@ -1056,18 +1056,18 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 public
 : RUN ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW DECODED !
-   HEAP:ALLOCATOR DECIMAL:NEW X !
-   HEAP:ALLOCATOR DECIMAL:NEW Y !
+   HEAP:ALLOCATOR NUMBER:NEW X !
+   HEAP:ALLOCATOR NUMBER:NEW Y !
    GROWTHLESS BYTE-VIEW [: GRANT ;] [: DENY ;] [: RELEASE ;]
    GROWTHLESS ALLOC:INIT
    CASES
    NUMBER-CASES
-   X @ DECIMAL:DELETE
-   Y @ DECIMAL:DELETE
+   X @ NUMBER:DELETE
+   Y @ NUMBER:DELETE
    DECODED @ VEC:DELETE ;
 ;package
 
 T-RESET
-DECIMAL-TEST:RUN
+NUMBER-TEST:RUN
 T-REPORT
-s" decimal-test: ok" type cr
+s" number-test: ok" type cr
