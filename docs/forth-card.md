@@ -62,11 +62,14 @@ as-is (`dup`, `?do`). Lowercase is for keywords (`public`, `construct`) and for
 type, field and variant names (`( -- TCP4:read-result )`, `data OF`). Hyphens,
 never underscores, in word *and* file names. Predicates end `?`, conversions are
 `>X`, fetch/store `X@` / `X!`, scope pairs are `FOO … ;FOO`. `$hex` for
-machine-adjacent numbers. Every module is a package, named for its subject as
-it is commonly called or by a short form of its words (`NUMFMT`, OOXML's
-`numFmt`), never by initials coined for the package or an operation on it:
-`JSON:READ-NEXT`, not `JR:NEXT`; `JSON:WRITE-OBJECT-START`, not
-`JSON-WRITE:OBJECT-START`. A subject's reading and writing words share it.
+machine-adjacent numbers. Every module is a package, a vocabulary named for its
+subject, the thing its words operate on, as it is commonly called or by a short
+form of its words (`NUMFMT`, OOXML's `numFmt`), never by initials coined for the
+package, an operation or an adjective: `JSON:READ-NEXT`, not `JR:NEXT`;
+`JSON:WRITE-OBJECT-START`, not `JSON-WRITE:OBJECT-START`; `HISTORY:SIMILAR`, not
+`SIMILAR:LOTS`. To name one, list its words, say in a sentence what they operate
+on and take that noun; if a package already has it, the words go there. A
+subject's reading and writing words share it.
 Names use standard programming terms (error, rejection), and helpers with
 one meaning are one word. A library for a protocol names things in that
 protocol's words (MCP's tool result and content blocks, not answers), stored

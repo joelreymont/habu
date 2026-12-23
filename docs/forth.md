@@ -122,6 +122,20 @@ its package; a large one spreads across the part files of its directory.
 Resolve a tail collision in the word name, never with a new package. A test
 package is `<SUBJECT>-TEST`.
 
+**To name a package, start from its words**, since it names a vocabulary:
+
+1. List the words it holds or will hold, and what each does.
+2. Say in one sentence what they all operate on. That noun is the name.
+3. If a package already has that name, or that subject under another, the words
+   belong in it: add them there and make no new package.
+4. If no one noun covers the words, they are more than one vocabulary.
+
+Never name it by an adjective or a participle, which tells what one of its words
+looks for or answers. Words that file closed tenders, find those like a new one,
+link them to it and compare it with them all operate on history: they are
+`HISTORY:TAKE`, `HISTORY:SIMILAR`, `HISTORY:RELATE!` and `HISTORY:COMPARE`, not
+the packages `SIMILAR` and `DIFFERING`.
+
 **A Habu file is one module**: it defines one package named after the file or,
 in a directory named after a package, reopens that package and opens one part
 named after the file: `app.f` defines `APP`, and `app/core.f` reopens `APP` and
