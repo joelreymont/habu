@@ -1477,9 +1477,9 @@ MAIN-PARK-CREATE, which main's PARK-SELF calls only where TASK-SELF-N is 0;
 only the main thread runs main-region code, since another thread entering a
 callback bound to the main region dies in the thunk, on the owner another
 thread holds (CB-OWNER-BUSY) or on a region with no foreign call open
-(CB-NO-FRAME) (`BCB-ENTER src/habu/habu1.f:2200-2228`,
-`region-found src/habu/habu1.f:2488-2501`,
-`CB-OWNER-BUSY$ src/habu/habu1.f:2573-2575`; the ffi-callback suite's
+(CB-NO-FRAME) (`BCB-ENTER src/habu/habu1.f:2201-2229`,
+`region-found src/habu/habu1.f:2489-2502`,
+`CB-OWNER-BUSY$ src/habu/habu1.f:2574-2576`; the ffi-callback suite's
 `SLEEPING test/ffi-callback-child.f:40-44` and
 `OUTSIDE test/ffi-callback-child.f:34-38` cases show both). The header says
 why one atomic step per CAS, store or load is sound on arm64 and x86-64. Left
@@ -2298,16 +2298,16 @@ group, each with its tree
 process holds the write end: the parent gives its end up by
 `REAPER-STOP src/lib/process-reaper.f:147-150` or by dying, SIGKILL included.
 On Linux the spawn is clone(CLONE_VM | CLONE_VFORK | SIGCHLD) with no
-CLONE_FILES (`LINUX-CLONE-VFORK src/habu/habu1.f:569`, the clone's
-`LINUX-CLONE-VFORK src/habu/habu1.f:620`), so the child holds a copy of the
+CLONE_FILES (`LINUX-CLONE-VFORK src/habu/habu1.f:570`, the clone's
+`LINUX-CLONE-VFORK src/habu/habu1.f:621`), so the child holds a copy of the
 write end, close-on-exec since `FD:PIPE src/lib/fd.f:398`
 (`HOLD-ENDS src/lib/fd.f:302-306`), from its clone until its exec: it calls
-setpgid into the reaper's group (`NR-SETPGID src/habu/habu1.f:685`), marks
+setpgid into the reaper's group (`NR-SETPGID src/habu/habu1.f:686`), marks
 every descriptor close-on-exec
-(`LINUX-CLOSE-RANGE-CLOEXEC src/habu/habu1.f:690-691`) and execs, or fails
+(`LINUX-CLOSE-RANGE-CLOEXEC src/habu/habu1.f:691-692`) and execs, or fails
 and exits. On macOS posix_spawn with POSIX_SPAWN_SETPGROUP and
 POSIX_SPAWN_CLOEXEC_DEFAULT
-(`POSIX-SPAWN-SETPGROUP src/habu/habu1.f:1382`) makes the child exec'd in the
+(`POSIX-SPAWN-SETPGROUP src/habu/habu1.f:1383`) makes the child exec'd in the
 group with no copy, one step (`Fused`). The child forks, may call setsid and
 leave the group, and ends; the grandchild may call setsid and leave the
 group, and ends. The parent reaps an exited child while it lives, may stop

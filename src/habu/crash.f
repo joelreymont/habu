@@ -35,6 +35,7 @@ require src/habu/prof-abi.f
 require src/habu/primitive-registry.f
 require src/arch/arm64/asm.f
 require src/arch/arm64/mnem.f
+require src/habu/code.f
 HB-TARGET-LINUX? [if]
    require src/os/linux-aarch64/sys.f
 [then]
@@ -61,6 +62,7 @@ using A64ICODE
 using FAULT-RECORD
 
 package CRASH
+EXPORT CODE:END-CELL
 : CRH-BYTE+ ( ^u8 n -- ^u8 ) + ;
 
 : CRH-INIT ( -- )
@@ -524,10 +526,12 @@ private
    LBL CR-L1 !  LBL CR-L2 !
    C-CRASH-PC>R9
    CR-OFF @ 0< IF 9 9 CR-OFF @ negate SUBI, ELSE 9 9 CR-OFF @ ADDI, THEN
-   \ x9 holds the PC being classified; x10 = region base then end-4.
+   \ x9 holds the PC being classified; x10 = region base, then the code
+   \ area's end - 4, the end read at DATA-VA + END-CELL.
    C-CRASH-REGION>R10  10 CR-L1 LABEL@ CBZ,
    9 10 CMP,  C-LT CR-L1 LABEL@ BCOND,
-   11 REGION $4 - LIT64,  10 10 11 ADD,  9 10 CMP,  C-GT CR-L1 LABEL@ BCOND,
+   10 DATA-VA END-CELL + LIT64,  10 10 0 LDR,  10 10 4 SUBI,
+   9 10 CMP,  C-GT CR-L1 LABEL@ BCOND,
    9 9 0 LDRW,  LHEX LABEL@ BL,  CR-L2 LABEL@ B,
    CR-L1 LABEL@ LBL,  9 0 MOVZ,  LHEX LABEL@ BL,
    CR-L2 LABEL@ LBL, ;
@@ -591,7 +595,7 @@ variable CRS-THROW
    region LBL,
    C-CRASH-REGION>R10  10 none CBZ,
    9 10 CMP,  C-CC none BCOND,
-   11 REGION LIT64,  10 10 11 ADD,  9 10 CMP,  C-CS none BCOND,
+   10 DATA-VA END-CELL + LIT64,  10 10 0 LDR,  9 10 CMP,  C-CS none BCOND,
    in LBL,  9 9 0 LDRW,  RET,
    none LBL,  9 0 MOVZ,  RET, ;
 
@@ -688,7 +692,7 @@ variable CRS-THROW
    region LBL,
    C-CRASH-REGION>R10  10 CRS-SKIP LABEL@ CBZ,
    9 10 CMP,  C-CC CRS-SKIP LABEL@ BCOND,
-   11 REGION LIT64,  10 10 11 ADD,  9 10 CMP,  C-CS CRS-SKIP LABEL@ BCOND,
+   10 DATA-VA END-CELL + LIT64,  10 10 0 LDR,  9 10 CMP,  C-CS CRS-SKIP LABEL@ BCOND,
    habu LBL,
    C-CRASH-PC>R9  9 25 CMP,  C-NE run BCOND,
    C-CRASH-MARK>R9  10 FOREIGN-MARK LIT64,  9 10 CMP,  C-EQ CRS-SKIP LABEL@ BCOND,

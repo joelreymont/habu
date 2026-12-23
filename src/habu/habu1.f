@@ -53,6 +53,7 @@ require src/habu/data-claims.f
 require src/habu/task-abi.f
 require src/habu/spawn-abi.f
 require src/habu/code-span.f
+require src/habu/code.f
 require src/habu/prof-abi.f
 require src/os/macos/macho.f
 require src/os/linux/elf.f
@@ -2665,6 +2666,8 @@ $58 constant CBT-LR                     \ C's x30
 ;package
 
 package LIBC-OS
+EXPORT CODE:START-CELL
+EXPORT CODE:END-CELL
 
 : SLOT, ( str -- )   16 XREG-RBASE RBASE-CELL LDR,  SLOT-AT, ;
 
@@ -2701,44 +2704,46 @@ package LIBC-OS
 
 public
 
-\ Linux: x9 = REGION shared anonymous RX bytes at x0 by flags x3, x10 = a RW view;
-\ a failure unmaps what it mapped and jumps to fail. Clobbers x0-x5, x8, x16.
+\ Linux: x9 = x11 shared anonymous RX bytes at x0 by flags x3, x10 = a RW view;
+\ x11, the region's length, is the caller's and survives. A failure unmaps
+\ what it mapped and jumps to fail. Clobbers x0-x5, x8, x16.
 : REGION-PAIR ( label -- ) {: fail:label :}
    LBL LBL {: unview:label done:label :}
-   1 REGION LIT64,  2 5 MOVZ,  4 0 MOVN,  5 0 MOVZ,  NR-MMAP SYS,  C-CS fail BCOND,
-   9 0 0 ADDI,  1 0 MOVZ,  2 REGION LIT64,  3 MREMAP-MAYMOVE MOVZ,
+   1 11 0 ADDI,  2 5 MOVZ,  4 0 MOVN,  5 0 MOVZ,  NR-MMAP SYS,  C-CS fail BCOND,
+   9 0 0 ADDI,  1 0 MOVZ,  2 11 0 ADDI,  3 MREMAP-MAYMOVE MOVZ,
    NR-MREMAP SYS,  C-CS unview BCOND,
-   10 0 0 ADDI,  1 REGION LIT64,  2 3 MOVZ,  NR-MPROTECT SYS,  C-CC done BCOND,
+   10 0 0 ADDI,  1 11 0 ADDI,  2 3 MOVZ,  NR-MPROTECT SYS,  C-CC done BCOND,
    0 10 0 ADDI,  NR-MUNMAP SYS,
-   unview LBL,  0 9 0 ADDI,  1 REGION LIT64,  NR-MUNMAP SYS,  fail B,
+   unview LBL,  0 9 0 ADDI,  1 11 0 ADDI,  NR-MUNMAP SYS,  fail B,
    done LBL, ;
 
-\ macOS: map the region's RW alias over [x0, x0+REGION) with mach_vm_remap
-\ (copy FALSE) and leave x0 = alias - x0. x16 = __text base on entry. fixed
+\ macOS: map the region's RW alias over [x0, x0+x11) with mach_vm_remap
+\ (copy FALSE) and leave x0 = alias - x0. x16 = __text base and x11 = the
+\ region's length on entry, set by the caller; x11 survives. fixed
 \ maps the alias at exactly x1, replacing what is mapped there, else anywhere.
 \ A forked child inherits the alias as a private copy, like the RX view: libc's
 \ fork handlers allocate in the child before fork() returns, so the alias range
-\ must stay mapped until the child replaces it. Clobbers x0-x17; jumps to
-\ fail with SP restored if the remap fails. Frame: [0] &cur [8] &max [16]
-\ inheritance (the call's stack arguments), [24] task port, [32] alias, [40]
-\ cur [44] max, [48] RX base, [56] __text base.
+\ must stay mapped until the child replaces it. Clobbers x0-x10 and x12-x17;
+\ jumps to fail with SP restored if the remap fails. Frame: [0] &cur [8] &max
+\ [16] inheritance (the call's stack arguments), [24] task port, [32] alias,
+\ [40] cur [44] max, [48] RX base, [56] __text base, [64] length.
 : REGION-REMAP ( bool label -- ) {: fixed:bool fail:label :}
    LBL LBL {: bad:label ok:label :}
-   SP SP 64 SUBI,
-   0 SP 48 STR,  16 SP 56 STR,
+   SP SP 80 SUBI,
+   0 SP 48 STR,  16 SP 56 STR,  11 SP 64 STR,
    9 SP 40 ADDI,  9 SP 0 STR,  9 SP 44 ADDI,  9 SP 8 STR,
    9 1 MOVZ,  9 SP 16 STR,                          \ VM_INHERIT_COPY
    fixed if 1 SP 32 STR, else 9 0 MOVZ,  9 SP 32 STR, then
    s" mach_task_self_" SLOT-AT,  0 16 0 LDRW,  0 SP 24 STR,
    16 SP 56 LDR,  s" mach_vm_remap" SLOT-AT,
-   0 SP 24 LDR,  1 SP 32 ADDI,  2 REGION LIT64,  3 0 MOVZ,
+   0 SP 24 LDR,  1 SP 32 ADDI,  2 SP 64 LDR,  3 0 MOVZ,
    fixed if 4 $4000 MOVZ, else 4 1 MOVZ, then       \ VM_FLAGS_FIXED | _OVERWRITE, or _ANYWHERE
    5 0 0 ADDI,  6 SP 48 LDR,  7 0 MOVZ,             \ copy FALSE
    16 FOREIGN-BLR,
    0 0 $FFFFFFFF ANDI,  0 bad CBNZ,                 \ kern_return_t
-   0 SP 32 LDR,  1 SP 48 LDR,  0 0 1 SUB,
-   SP SP 64 ADDI,  ok B,
-   bad LBL,  SP SP 64 ADDI,  fail B,
+   0 SP 32 LDR,  1 SP 48 LDR,  0 0 1 SUB,  11 SP 64 LDR,
+   SP SP 80 ADDI,  ok B,
+   bad LBL,  11 SP 64 LDR,  SP SP 80 ADDI,  fail B,
    ok LBL, ;
 
 \ dlopen-entry ( -- n ): the address the loader bound to dlopen.
@@ -2812,9 +2817,13 @@ public
       LBL LBL LBL LBL LBL {: unmap:label failed:label parent:label done:label dead:label :}
       LBL LBL LBL LBL {: scan:label next:label scanned:label plain:label :}
       LBL LBL {: span:label out:label :}
-      SP SP 32 SUBI,                    \ [0] the copy's RX view, [8] its RW view, [16] code end
+      SP SP 32 SUBI,                    \ [0] the copy's RX view, [8] its RW view, [16] code end,
+                                        \ [24] the region's length
       \ Delta 0 = no alias (a stripped image): the startup maps one anywhere but DBASE.
       9 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  9 plain CBZ,
+      \ The region's length: the code area's end, main's cell read at DATA-VA,
+      \ - DBASE.
+      11 DATA-VA LIT64,  11 11 END-CELL LDR,  11 11 DBASE SUB,  11 SP 24 STR,
       \ Both views are the parent's live pages, so the child's region is a fresh
       \ shared copy, filled before the clone and unmapped by the parent after it.
       0 0 MOVZ,  3 MAP-ANON-SHARED LIT64,  failed REGION-PAIR
@@ -2856,24 +2865,24 @@ public
       \ The child moves the copy's RW view to DBASE + delta, so no delta cell
       \ changes, and its RX view over the inherited one.
       12 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,
-      0 SP 8 LDR,  1 REGION LIT64,  2 REGION LIT64,  3 MREMAP-MOVE-FIXED MOVZ,
+      0 SP 8 LDR,  1 SP 24 LDR,  2 SP 24 LDR,  3 MREMAP-MOVE-FIXED MOVZ,
       4 DBASE 12 ADD,  NR-MREMAP SYS,  C-CS dead BCOND,
-      0 SP 0 LDR,  1 REGION LIT64,  2 REGION LIT64,  3 MREMAP-MOVE-FIXED MOVZ,
+      0 SP 0 LDR,  1 SP 24 LDR,  2 SP 24 LDR,  3 MREMAP-MOVE-FIXED MOVZ,
       4 DBASE 0 ADDI,  NR-MREMAP SYS,  C-CS dead BCOND,
-      9 DICT-SIZE LIT64,  9 DBASE 9 ADD,  11 SP 16 LDR,  LFLUSHTO LABEL@ BL,
+      9 DATA-VA LIT64,  9 9 START-CELL LDR,  11 SP 16 LDR,  LFLUSHTO LABEL@ BL,
       0 0 MOVZ,  done B,
       dead LBL,
          S\" hb: fork: cannot map the child's own region\n" ERR-TEXT,
          0 EXIT-STATUS:SYSTEM MOVZ,  OS-EXIT,
       parent LBL,                       \ the copy is unmapped whatever munmap answers
-         9 0 0 ADDI,  0 SP 0 LDR,  1 REGION LIT64,  NR-MUNMAP SYS,
-         0 SP 8 LDR,  1 REGION LIT64,  NR-MUNMAP SYS,  0 9 0 ADDI,  done B,
+         9 0 0 ADDI,  0 SP 0 LDR,  1 SP 24 LDR,  NR-MUNMAP SYS,
+         0 SP 8 LDR,  1 SP 24 LDR,  NR-MUNMAP SYS,  0 9 0 ADDI,  done B,
       plain LBL,
          0 17 MOVZ,  1 0 MOVZ,  2 0 MOVZ,  3 0 MOVZ,  4 0 MOVZ,
          NR-FORK SYS,  C-CC done BCOND,  failed B,
       unmap LBL,
-         0 SP 0 LDR,  1 REGION LIT64,  NR-MUNMAP SYS,
-         0 SP 8 LDR,  1 REGION LIT64,  NR-MUNMAP SYS,
+         0 SP 0 LDR,  1 SP 24 LDR,  NR-MUNMAP SYS,
+         0 SP 8 LDR,  1 SP 24 LDR,  NR-MUNMAP SYS,
       failed LBL,  0 0 MOVN,
       done LBL,
       0 out CBNZ,  9 DATA-VA LIT64,  0 9 EXIT-OWNER-CELL STR,
@@ -2894,8 +2903,11 @@ public
       \ delta cell stays true and none is rewritten.
       1 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  1 done CBZ,   \ delta 0: no alias to re-establish (a stripped image)
       1 1 DBASE ADD,
+      \ x11 = the region's length: the code area's end, main's cell read at
+      \ DATA-VA, - DBASE; REGION-REMAP keeps it for the mprotect.
+      11 DATA-VA LIT64,  11 11 END-CELL LDR,  11 11 DBASE SUB,
       0 DBASE 0 ADDI,  16 XREG-RBASE RBASE-CELL LDR,  true dead REGION-REMAP
-      0 0 DBASE ADD,  1 REGION LIT64,  2 3 MOVZ,  NR-MPROTECT SYS,
+      0 0 DBASE ADD,  1 11 0 ADDI,  2 3 MOVZ,  NR-MPROTECT SYS,
       C-CS dead BCOND,
       0 0 MOVZ,  done B,
       dead LBL,

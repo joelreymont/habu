@@ -1470,7 +1470,7 @@ public
       LBL LBL {: vfail:label vdone:label :}
       9 CODE-OFF MOVZ,  9 XREG-RBASE 9 SUB,           \ x9 = this run's image base
       10 REGION-OFF LIT64,  9 9 10 ADD,               \ x9 = region base
-      0 9 0 ADDI,  3 MAP-ANON-SHARED-FIXED LIT64,  vfail LIBC-OS:REGION-PAIR
+      0 9 0 ADDI,  3 MAP-ANON-SHARED-FIXED LIT64,  11 REGION LIT64,  vfail LIBC-OS:REGION-PAIR
       21 10 9 SUB,  0 9 0 ADDI,  vdone B,
       vfail LBL,
          3 REGION LIT64,
@@ -1515,7 +1515,7 @@ public
       \ The anonymous pages become the RX view, and the RW alias is remapped
       \ from them.
       SP SP 32 SUBI,  13 SP 0 STR,  14 SP 8 STR,  15 SP 16 STR,  0 SP 24 STR,
-      16 XREG-RBASE 0 ADDI,  false afail LIBC-OS:REGION-REMAP
+      16 XREG-RBASE 0 ADDI,  11 REGION LIT64,  false afail LIBC-OS:REGION-REMAP
       21 0 0 ADDI,
       0 SP 24 LDR,  1 REGION LIT64,  2 5 MOVZ,  NR-MPROTECT SYS,
       C-CS afail BCOND,
