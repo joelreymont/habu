@@ -5,7 +5,8 @@
 \ A64ASM (src/arch/arm64/asm.f).
 \
 \ The crash handler gives a SIGSEGV or SIGBUS the first of these cases that
-\ holds:
+\ holds. A SIGILL whose pc is a zero word of the live region, [DBASE,
+\ CODE:END), which arm64 decodes as udf, takes them as a fetch from its pc:
 \ 0. a fault in the crash handler itself: death by the signal, no dump;
 \ 1. not a fetch (pc = fault address), and the fault within MACHINE-REACH of
 \    sp: the machine stack's record, `at` the pc, and exit 102;
@@ -24,9 +25,9 @@
 \    EXEC-MARK, a primitive's call of a passed execution token (execute,
 \    catch, c2-invoke ...), at its caller's BL, and the throw of MEMORY-FAULT,
 \    whose REASON:TEXT$ at the catch answers its kind, address and word.
-\ The dump, which every other signal takes too, writes sig, x0..x28 and
-\ fp/lr/sp/pc as hex lines to stderr, and the process dies by the signal
-\ itself (C-CRASH-RERAISE).
+\ The dump, which every other signal takes too, a real illegal instruction
+\ included, writes sig, x0..x28 and fp/lr/sp/pc as hex lines to stderr, and
+\ the process dies by the signal itself (C-CRASH-RERAISE).
 require src/core/exit-status.f
 require src/habu/stack-abi.f
 require src/arch/arm64/icode.f
@@ -560,6 +561,7 @@ variable CRS-CODE
 variable CRS-MARK
 variable CRS-THROW
 
+4 constant CRASH-SIGILL
 11 constant CRASH-SIGSEGV
 : CRASH-SIGBUS ( -- n )  HB-TARGET-LINUX? IF 7 ELSE 10 THEN ;
 
@@ -786,6 +788,19 @@ variable CRS-THROW
    HB-TARGET-LINUX? 0= IF 1 26 0 ADDI, THEN
    C-CRASH-RESUME ;
 
+\ A SIGILL whose pc is a zero word in [DBASE, CODE:END - 4], every word of
+\ which is mapped, as C-CRASH-PC-WORD reads them: x25 = the pc, a fetch's
+\ fault address, and on to the fetch's cases; any other SIGILL takes CRS-SKIP
+\ and dumps.
+: C-CRASH-ZERO-FETCH ( -- )
+   C-CRASH-PC>R9
+   C-CRASH-REGION>R10  10 CRS-SKIP LABEL@ CBZ,
+   9 10 CMP,  C-CC CRS-SKIP LABEL@ BCOND,
+   10 DATA-VA END-CELL + LIT64,  10 10 0 LDR,  10 10 4 SUBI,
+   9 10 CMP,  C-HI CRS-SKIP LABEL@ BCOND,
+   10 9 0 LDRW,  10 CRS-SKIP LABEL@ CBNZ,
+   25 9 0 ADDI,  CRS-CODE LABEL@ B, ;
+
 \ Cases 1 to 6 of the file header's list.
 : C-CRASH-STACK-GUARDS ( -- )
    LBL CRS-SKIP !  LBL CRS-FAULT !  LBL CRS-THROW !
@@ -793,7 +808,9 @@ variable CRS-THROW
    LBL CRS-MACHINE-H !  LBL CRS-CODE !  LBL CRS-MARK !
    \ si_addr only describes a memory fault; a trap or an FPE carries no address.
    20 CRASH-SIGSEGV CMPI,  C-EQ CRS-FAULT LABEL@ BCOND,
-   20 CRASH-SIGBUS CMPI,   C-NE CRS-SKIP LABEL@ BCOND,
+   20 CRASH-SIGBUS CMPI,   C-EQ CRS-FAULT LABEL@ BCOND,
+   20 CRASH-SIGILL CMPI,   C-NE CRS-SKIP LABEL@ BCOND,
+   C-CRASH-ZERO-FETCH
    CRS-FAULT LABEL@ LBL,
    C-CRASH-FAULT-ADDR>R25
    \ The machine stack first, by the interrupted sp alone (stack-abi.f

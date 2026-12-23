@@ -1,8 +1,9 @@
 \ A load through a bad address in Habu code, or a jump there, throws 110
 \ on the faulting thread: a catch receives it and the program runs on, a task
 \ ends with it, and uncaught it exits 110 after its record on fd 2, with no
-\ register dump. A fault in foreign code, a jump inside a foreign call and a
-\ fault in a signal handler still dump the registers and die by the signal.
+\ register dump. A fault in foreign code, a jump inside a foreign call, a
+\ fault in a signal handler and an illegal instruction still dump the registers
+\ and die by the signal.
 \ Each case is its own child: its process's end is what it checks.
 require test/gate-common.f
 require src/lib/string.f
@@ -35,7 +36,7 @@ private
    GE-HB$ GE-SRC-BUF GE-SRC-U @ >str GE-RUN-STDIN ;
 
 
-\ Only the three children expected to die by signal opt out of core reports
+\ Only the children expected to die by signal opt out of core reports
 \ on Linux, by prctl PR_SET_DUMPABLE (4) 0: a core_pattern that pipes to a
 \ handler such as apport runs it even under RLIMIT_CORE 0, about a second and
 \ a log entry per death. Habu's stderr diagnostic and wait status are unchanged.
@@ -414,6 +415,40 @@ PATH-CAP BUFFER: BUILT-OUT    variable BUILT-OUT-U
    s" a jump to an address holding no code" label GE-EXPECT-ERR-HAS
    s" PASS: a jump into the data stack's guard throws 110" type cr ;
 
+\ Habu code jumps into the code area's unwritten zero bytes, below its end and
+\ at the code pointer: arm64 decodes 0 as udf, whose SIGILL the crash handler
+\ takes as a fetch, so the jump throws 110 with its record on every machine.
+: AREA-JUMP-AT ( str str -- ) {: aim:str label:str :}
+   GE-SRC-RESET
+   S\" : A ( -- n ) " GE-SRC+  aim GE-SRC+  s"  ;" GE-SRC-LINE
+   s" TRUSTED: JUMPER ( -- ) A execute ;" GE-SRC-LINE
+   S\" : RUN ( -- ) ['] JUMPER catch .\" caught \" . ;" GE-SRC-LINE
+   s" RUN" GE-SRC-LINE
+   RUN-BUF
+   S\" caught 110\n" label GE-EXPECT-OUT
+   s" a jump to an address holding no code" label GE-EXPECT-ERR-HAS ;
+
+: AREA-JUMP ( -- )
+   s" CODE:END 4 -" s" a jump to the code area's last word" AREA-JUMP-AT
+   s" cp@" s" a jump to the code pointer" AREA-JUMP-AT
+   s" PASS: a jump into the code area's zeros throws 110" type cr ;
+
+\ arm64 only, where $00000001 is udf #1 (on x86-64 these bytes run): a TRUSTED
+\ word writes it at CODE:END 8 - through the region's writable alias and
+\ another executes it under a catch. A SIGILL on a nonzero word is a real
+\ illegal instruction, not taken for a jump: it dumps and dies by the signal.
+: AREA-UDF ( -- )
+   CRASH-SRC-RESET
+   s" TRUSTED: PLACE ( -- ) 1 CODE:END 8 - DATA-VA REGION-ALIAS:DELTA-CELL + @ + l! ;" GE-SRC-LINE
+   s" TRUSTED: JUMPER ( -- ) CODE:END 8 - execute ;" GE-SRC-LINE
+   S\" : RUN ( -- ) PLACE ['] JUMPER catch .\" caught \" . ;" GE-SRC-LINE
+   s" RUN" GE-SRC-LINE
+   RUN-BUF
+   4 s" an illegal instruction in the code area" KILLED-BY
+   s" habu-crash regs [sig" s" an illegal instruction in the code area" GE-EXPECT-ERR-HAS
+   s" error[E-MEMORY-FAULT]" s" an illegal instruction in the code area" GE-EXPECT-ERR-LACKS
+   s" PASS: an illegal instruction in the code area dies by the signal" type cr ;
+
 \ Loads at the machine stack's end, under a limit above the depth in use (macOS
 \ rejects a lower one): one read finds no room; each catch that returns prints a c.
 : STACK-END ( -- )
@@ -477,6 +512,8 @@ JUMP-TEXT
 CATCH-JUMP
 STACK-JUMP
 GUARD-JUMP
+AREA-JUMP
+HB-TARGET-ARM64? [if] AREA-UDF [then]
 \ Windows has no stack limit to cut.
 HB-TARGET-WINDOWS? 0= [if] STACK-END [then]
 FAR-JUMP

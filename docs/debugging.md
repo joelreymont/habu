@@ -322,14 +322,15 @@ so the message names the mechanism that caught the fault
   does not receive it. Its note is `at`, the interrupted pc.
 - `error[E-MEMORY-FAULT]: a read or write faulted`, or for a jump `a jump to
   an address holding no code` (exit 110), notes `address` and `in`: Habu code
-  read, wrote or jumped to unmapped, unwritable or not executable memory. It
+  read, wrote or jumped to unmapped, unwritable or not executable memory, or
+  jumped to a zero word of the live region. It
   is thrown on the faulting thread, so `catch` receives 110 and a task ends
   with it; the record is written even when a catch takes the throw.
 - These records have REJECTION's form, prose or JSON.
 - `habu-crash regs [...]` and one hex value per line: any other fault: a
   SIGSEGV or SIGBUS in C code or a signal handler, a jump made inside a
   foreign call, a second fault while one is delivered, and
-  SIGILL, SIGTRAP and SIGFPE. After the dump the process dies by that signal
+  SIGILL other than at such a zero word, SIGTRAP and SIGFPE. After the dump the process dies by that signal
   at the faulting pc, with a core when RLIMIT_CORE allows (see "gdb/lldb"
   above).
 
