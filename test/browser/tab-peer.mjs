@@ -5,16 +5,18 @@
 // chrome.log. The peer serves tab.html at /tab and plays the relay at RELAY:
 // resources/read of URI answers app.html, view_code answers PAGE-ID and a
 // view.js of the peer's, TOOL answers its result, echo answers its arguments
-// as text, key and ui/update-model-context are recorded and answered {}, and
+// as text, key and ui/update-model-context are recorded and answered {}, down
+// is answered 502, as by a proxy whose server is stopped, and
 // wait is held until the test answers it. The peer's view.js records the
-// tool's input and calls key with each keydown its page receives; once the tool's result reaches it, it asks for full screen, submits
-// a form, sends the tool's input and result, the host context, that answer
+// tool's input and calls key with each keydown its page receives; once the tool's result reaches it, it asks for full screen, calls down, submits
+// a form, sends the tool's input and result, the host context, those two answers
 // and whether the form's submit event fired in an echo, tells the model the
 // echo's answer and calls wait.
 // Headless Chrome then checks that the tab reads URI over RELAY, calls TOOL
 // with ARGS, takes the app page's title, and runs the view in an opaque
 // origin with WebGPU; that the view receives the tool's input and result and
-// the host context and display mode the tab answers, that a form's submit
+// the host context and display mode the tab answers, and the error the tab
+// answers down with, running on; that a form's submit
 // event fires in it, that the echo reaches the relay and its answer comes back,
 // as the context update that carries it shows; that a key pressed with no
 // click after the mount reaches the view; that a 401 answering wait
@@ -55,9 +57,10 @@ function submitted() {
 async function told(host, result) {
   const gpu = (await navigator.gpu?.requestAdapter()) != null;
   const mode = await host.request("ui/request-display-mode", { mode: "fullscreen" });
+  const down = await host.request("tools/call", { name: "down", arguments: {} });
   const form = submitted();
   const echoed = await host.request("tools/call", { name: "echo", arguments: { input, result,
-    context: host.initialized.hostContext, mode: mode.result, form, gpu, origin } });
+    context: host.initialized.hostContext, mode: mode.result, down: down.error, form, gpu, origin } });
   await host.request("ui/update-model-context", { content: [{ type: "text", text: echoed.result.content[0].text }] });
   await host.request("tools/call", { name: "wait", arguments: {} });
 }`;
@@ -79,6 +82,7 @@ function answer(m) {
     return response(m, { content: [], _meta: { page: pageId, files: { "view.js": Buffer.from(VIEW).toString("base64") } } });
   if (params.name === tool) return response(m, RESULT);
   if (params.name === "echo") return response(m, { content: [{ type: "text", text: `echo ${JSON.stringify(params.arguments)}` }] });
+  if (params.name === "down") return new Response("no server", { status: 502 });
   if (params.name === "wait") return new Promise((resolve) => { relay.held = resolve; });
   return Response.json({ jsonrpc: "2.0", id: m.id, error: { code: -32602, message: `no tool ${params.name}` } });
 }
@@ -145,8 +149,8 @@ try {
   assert.equal(await evaluate("document.title"), title, "the tab takes the app page's title");
   const [echo] = named(first, "echo");
   assert.deepEqual(echo?.params.arguments, { input: { arguments: args }, result: RESULT, context: CONTEXT,
-    mode: { mode: "fullscreen" }, form: true, gpu: true, origin: "null" },
-    "the view receives the tool's input and result, the host context, full screen, a form's submit, WebGPU, an opaque origin");
+    mode: { mode: "fullscreen" }, down: { code: -32603, message: "tools/call: the relay answered 502: no server" }, form: true, gpu: true, origin: "null" },
+    "the view receives the tool's input and result, the host context, full screen, a failed relay's error, a form's submit, WebGPU, an opaque origin");
   const told = first.filter((m) => m.method === "ui/update-model-context");
   assert.deepEqual(told.map((m) => m.params), [{ content: [{ type: "text", text: `echo ${JSON.stringify(echo.params.arguments)}` }] }],
     "the echo's answer comes back to the view, which tells it to the model through the relay");

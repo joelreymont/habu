@@ -32,7 +32,10 @@
 //            answered {mode: "fullscreen"}, a tab's one mode
 //   relayed  tools/call and ui/update-model-context are POSTed to the relay
 //            as the iframe sent them, and the relay's response is posted back
-//            under the iframe's id
+//            under the iframe's id; a POST that fails, or an answer other
+//            than 401 that is not 200 with the request's response, is
+//            answered -32603 with that failure's text, so a view outlives a
+//            server that is down for a while and asks it again itself
 //   other    any other request is answered -32601; any other notification,
 //            ui/notifications/size-changed among them, is dropped
 //   401      a relay answer 401 reloads the page, whose load signs in
@@ -40,9 +43,9 @@
 //            sign-in that keeps lapsing never reloads in a loop.
 //            sessionStorage carries the reload's mark to the next load, which
 //            reads and removes it.
-//   failure  a relay answer other than 200 or 401, a POST that fails, an
-//            answer that is not the request's JSON-RPC response, an error
-//            answering the read or the stated tool's call, or arguments that
+//   failure  of the page's own read or stated tool's call, a relay answer
+//            other than 200 or 401, a POST that fails, an answer that is not
+//            the request's JSON-RPC response or an error; or arguments that
 //            are not a JSON object: the iframe is removed and the failure
 //            shown in #text. Nothing is retried.
 //
@@ -65,6 +68,7 @@
 const PROTOCOL = "2026-01-26";
 const VERSION = "1";
 const NOT_FOUND = -32601;
+const INTERNAL = -32603;
 const RELAYED = new Set(["tools/call", "ui/update-model-context"]);
 const RELOADED = "mcp-app-tab-reloaded"; // the sessionStorage key a 401's reload sets
 const CAPABILITIES = { serverTools: {}, updateModelContext: { text: {} } };
@@ -146,7 +150,8 @@ async function relayed({ id, method, params }) {
     if (!live()) return;
     post("error" in m ? { id, error: m.error } : { id, result: m.result });
   } catch (e) {
-    stopped(e);
+    if (e instanceof Lapsed) lapsed(e);
+    else if (live()) post({ id, error: { code: INTERNAL, message: e.message } });
   }
 }
 

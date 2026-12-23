@@ -22,12 +22,13 @@
 //          result or error answers the record, and the bytes a tools/call's
 //          answer carried follow it
 //   notify each server notification but view/code and view/alive, which are
-//          the shell's own, and view/open each time the socket opens, reaches
-//          the module as the viewport's notify, the path host
-//          notifications take, held until the module is mounted; when carried
-//          is set, the module first receives view/resume with its resume; a
-//          mounted module receives view/restart {} before a restart (code
-//          below)
+//          the shell's own, view/open each time the socket opens, and
+//          view/closed as the view starts to lack one it wants or once none
+//          will come (socket.js), reaches the module as the viewport's notify,
+//          the path host notifications take, held until the module is mounted;
+//          when carried is set, the module first receives view/resume with its
+//          resume; a mounted module receives view/restart {} before a restart
+//          (code below)
 //   code   view/code whose code is not meta.code restarts the view from
 //          view_code's result, by the restart machine below
 //   mode   ui/request-display-mode {mode: "fullscreen"} through host.request,

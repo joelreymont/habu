@@ -9,8 +9,15 @@
 //   notify(method, paramsJSON)
 //                            each server message with a method and no id, its
 //                            params {} when it has none, but view/code and
-//                            view/alive, which are the shell's own; and
-//                            view/open {} each time a socket opens
+//                            view/alive, which are the shell's own;
+//                            view/open {} each time a socket opens; and
+//                            view/closed {} once each time the view starts to
+//                            lack a socket it wants: as it starts, as an open
+//                            one is lost and as a resting view wants one
+//                            again, never for a try that fails nor as a
+//                            hidden view rests; or view/closed {reason} once
+//                            no socket will come: the server refused the
+//                            session, reason the text that answers every call
 //   onCode(code)             view/code's params.code
 //   carried                  the carried() of the view this one replaces, or
 //                            null: its resume is kept, and its session reused
@@ -45,15 +52,23 @@
 //   asking    tools/call view_socket {} is with the host
 //   opening   a WebSocket(url) is connecting
 //   open      the socket is open; every call is sent at once
-//   waiting   backing off after a close or failure: 1 s, doubling to 30 s,
+//   waiting   backing off after a close or a failed try: 1 s, doubling to 30 s,
 //             reset to 1 s once a socket proves itself, by its first
 //             answered call or its first view/alive, never by opening
 //   resting   hidden with no call outstanding: no socket
-//   ended     the ask failed or view.js disposed; reason answers every call
+//   ended     the ask was refused or view.js disposed; reason answers every
+//             call
 // and the inputs
 //   asked        the ask's session
-//   ask-failed   the ask's failure: a host error, a tool error (isError) or a
-//                result whose _meta lacks url or seconds
+//   ask-refused  the server's answer that gives no session, which asking again
+//                would only get again: a tool error (isError), a result whose
+//                _meta lacks url or seconds, or a JSON-RPC error saying that
+//                the method or the tool does not exist (-32601, -32602)
+//   ask-failed   no answer, or a failure that may pass: any other JSON-RPC
+//                error, or request's rejection. MCP Apps names no code for a
+//                server its host cannot reach. ChatGPT.app answers one that is
+//                silent -32000, a host on MCP's TypeScript SDK the HTTP status
+//                or -32603, tab.js -32603, and app.js rejects after 60 s
 //   opened       the socket opened
 //   message      a text frame
 //   binary       a binary frame, an ArrayBuffer
@@ -65,10 +80,12 @@
 //   call         the module's call
 //   dispose      view.js disposes
 // Idle is no call sent or waiting. Connecting asks when there is no session
-// or seconds have passed since its ask, and otherwise opens. The table:
+// or seconds have passed since its ask, and otherwise opens; open() connects,
+// which notifies view/closed. The table:
 //   asking   asked: resting when hidden and idle, else opening
-//            ask-failed: ended, reason the tool error's text or the host
-//            error's message
+//            ask-refused: ended, reason the tool error's text or the
+//            JSON-RPC error's message, which notifies view/closed {reason}
+//            ask-failed: waiting
 //   opening  opened: open, which notifies view/open and sends every waiting
 //            call
 //            closed: waiting; under 4403 the session is unknown or expired,
@@ -81,12 +98,13 @@
 //            answered as a message's response is; a frame too short for its
 //            n, whose JSON does not parse or that holds no response is
 //            logged and dropped
-//            closed: waiting, as in opening
-//            silent: waiting, closing the socket (4000)
+//            closed: waiting, as in opening, which notifies view/closed
+//            silent: waiting, closing the socket (4000), which notifies
+//            view/closed
 //            call: sent
 //   waiting  waited: resting when hidden and idle, else connecting
-//   resting  visible: connecting
-//            call: queued, then connecting
+//   resting  visible: connecting, which notifies view/closed
+//            call: queued, then connecting, which notifies view/closed
 //   ended    call: answered -32000 with reason, never sent
 //            dispose: reason becomes "the view's socket closed"
 // In asking, opening and waiting a call is queued. In opening, open and
@@ -102,6 +120,7 @@ const CLOSED = -32000; // a call never sent, answered in ended
 const LOST = -32001; // a call sent and unanswered when its socket closed
 const CLOSED_TEXT = "the view's socket closed";
 const NOT_FOUND = -32601;
+const REFUSED = new Set([NOT_FOUND, -32602]); // the errors that refuse the ask: no such method, no such tool
 const REJECTED = 4403; // the server's close of an unknown or expired session
 const SILENT = 4000; // the shell's close of a silent socket
 const SOCKET_TOOL = "view_socket";
@@ -163,19 +182,27 @@ export function open({ request, notify, onCode, carried }) {
     }
   };
 
+  // The session a view_socket result gives; throws why it gives none.
+  const granted = (result, asked) => {
+    if (result?.isError)
+      throw new Error((result.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join(" "));
+    const { url, seconds } = result?._meta ?? {};
+    if (typeof url !== "string" || typeof seconds !== "number" || !(seconds > 0))
+      throw new Error(`${SOCKET_TOOL}: the result's _meta lacks url or seconds`);
+    return { url, seconds, asked };
+  };
   const asking = () => {
     s.state = "asking";
     const asked = Date.now();
     request("tools/call", { name: SOCKET_TOOL, arguments: {} }).then((r) => {
-      if ("error" in r) throw new Error(String(r.error?.message));
-      const result = r.result;
-      if (result?.isError)
-        throw new Error((result.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join(" "));
-      const { url, seconds } = result?._meta ?? {};
-      if (typeof url !== "string" || typeof seconds !== "number" || !(seconds > 0))
-        throw new Error(`${SOCKET_TOOL}: the result's _meta lacks url or seconds`);
-      return { url, seconds, asked };
-    }).then((session) => step("asked", session), (e) => step("ask-failed", e));
+      if ("error" in r) {
+        step(REFUSED.has(r.error?.code) ? "ask-refused" : "ask-failed", new Error(String(r.error?.message)));
+        return;
+      }
+      let session;
+      try { session = granted(r.result, asked); } catch (e) { step("ask-refused", e); return; }
+      step("asked", session);
+    }, (e) => step("ask-failed", e));
   };
   const opening = () => {
     s.state = "opening";
@@ -198,6 +225,10 @@ export function open({ request, notify, onCode, carried }) {
     if (session === null || Date.now() >= session.asked + session.seconds * 1000) asking();
     else opening();
   };
+  // The view starts to lack a socket it wants. Told once the state is left,
+  // since the module may call at once.
+  const lacking = () => tell(notify, "view/closed", "{}");
+  const wanted = () => { connect(); lacking(); };
   const opened = () => {
     s.state = "open";
     listen();
@@ -220,6 +251,11 @@ export function open({ request, notify, onCode, carried }) {
     s.reason = reason;
     document.removeEventListener("visibilitychange", seen);
     for (const { id, resolve } of s.waiting.splice(0)) resolve({ response: failed(id, CLOSED, reason), binary: [] });
+  };
+  const refused = (e) => {
+    console.error(e);
+    ended(e.message);
+    tell(notify, "view/closed", JSON.stringify({ reason: e.message }));
   };
   const rest = () => { if (hidden() && idle()) resting(); };
   const closed = (code) => {
@@ -292,7 +328,8 @@ export function open({ request, notify, onCode, carried }) {
   const table = {
     asking: {
       asked: (session) => { s.session = session; if (hidden() && idle()) resting(); else opening(); },
-      "ask-failed": (e) => { console.error(e); ended(e.message); },
+      "ask-refused": refused,
+      "ask-failed": (e) => { console.error(e); waiting(); },
       opened: none, message: none, binary: none, closed: none, silent: none, waited: none,
       hidden: none, // decided at asked
       visible: none,
@@ -300,7 +337,7 @@ export function open({ request, notify, onCode, carried }) {
       dispose: () => ended(),
     },
     opening: {
-      asked: none, "ask-failed": none,
+      asked: none, "ask-refused": none, "ask-failed": none,
       opened,
       message: none, // a socket sends nothing before it opens
       binary: none, // a socket sends nothing before it opens
@@ -312,11 +349,11 @@ export function open({ request, notify, onCode, carried }) {
       dispose: () => ended(),
     },
     open: {
-      asked: none, "ask-failed": none, opened: none,
+      asked: none, "ask-refused": none, "ask-failed": none, opened: none,
       message: received,
       binary: decoded,
-      closed,
-      silent: () => waiting(SILENT),
+      closed: (code) => { closed(code); lacking(); },
+      silent: () => { waiting(SILENT); lacking(); },
       waited: none,
       hidden: rest,
       visible: none,
@@ -324,8 +361,8 @@ export function open({ request, notify, onCode, carried }) {
       dispose: () => ended(),
     },
     waiting: {
-      asked: none, "ask-failed": none, opened: none, message: none, binary: none, closed: none,
-      silent: none,
+      asked: none, "ask-refused": none, "ask-failed": none, opened: none, message: none, binary: none,
+      closed: none, silent: none,
       waited: () => { if (hidden() && idle()) resting(); else connect(); },
       hidden: rest,
       visible: none,
@@ -333,16 +370,16 @@ export function open({ request, notify, onCode, carried }) {
       dispose: () => ended(),
     },
     resting: {
-      asked: none, "ask-failed": none, opened: none, message: none, binary: none, closed: none,
-      silent: none,
+      asked: none, "ask-refused": none, "ask-failed": none, opened: none, message: none, binary: none,
+      closed: none, silent: none,
       waited: none, hidden: none,
-      visible: connect,
-      call: (call) => { queue(call); connect(); },
+      visible: wanted,
+      call: (call) => { queue(call); wanted(); },
       dispose: () => ended(),
     },
     ended: {
-      asked: none, "ask-failed": none, opened: none, message: none, binary: none, closed: none,
-      silent: none, waited: none, hidden: none, visible: none,
+      asked: none, "ask-refused": none, "ask-failed": none, opened: none, message: none, binary: none,
+      closed: none, silent: none, waited: none, hidden: none, visible: none,
       call: ({ id, resolve }) => resolve({ response: failed(id, CLOSED, s.reason), binary: [] }),
       dispose: () => { s.reason = CLOSED_TEXT; },
     },
@@ -355,7 +392,7 @@ export function open({ request, notify, onCode, carried }) {
   }
 
   document.addEventListener("visibilitychange", seen);
-  connect();
+  wanted();
   return {
     call(method, params) {
       return new Promise((resolve, reject) => step("call", { id: ++s.lastId, method, params, resolve, reject }));
