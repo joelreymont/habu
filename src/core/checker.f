@@ -4066,10 +4066,9 @@ private
    term slot 4 keeps? KEPT-AT? IF 4 EXIT THEN
    CELL ;
 
-\ Each STORE+, TABLE+ and CELL-ENTRY+ lays an entry where it runs, chained after the
-\ last; CHECK:STORES-OPEN and CHECK:STORES-CLOSE walk the chains in registration order.
+\ A build holds each registered store at its prefix, each registered cell at its value. Each
+\ registration chains an entry at here; STORES-OPEN and STORES-CLOSE walk the chains in order.
 EXPORT BOOT:ptr-cell-mark
-EXPORT BOOT:cell-mark-room
 PERSISTED-OPTION-CELL STORE-HEAD
 PERSISTED-OPTION-CELL STORE-TAIL
 PERSISTED-OPTION-CELL CELL-HEAD
@@ -4114,7 +4113,7 @@ CAST: ENTRY-OPTION ( ^n -- ^nullable<u8> )
 \ capacity, and no count; answers its entry.
 : ENTRY+ ( ^^a ^n n -- ^n )
    {: pv:^ capv:^ bytes:n :}
-   datum  here 5 cell-mark-room
+   datum
    here CELL-VIEW {: st:^n :}
    4 MARKED-CELLS
    here 0 , scratch-cell-mark
@@ -4147,7 +4146,7 @@ CAST: ENTRY-OPTION ( ^n -- ^nullable<u8> )
 \ Records a cell that holds V during every build.
 : CELL-ENTRY+ ( ^n n -- )
    {: cv:^ v:n :}
-   datum  here 2 cell-mark-room
+   datum
    here CELL-VIEW {: c:^n :}
    2 MARKED-CELLS
    0 , 0 ,
