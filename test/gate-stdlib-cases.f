@@ -1761,6 +1761,7 @@ SUITE closed-source
 
 SUITE engine
    test/engine-suite.f
+   test/code-area-test.f
 ;SUITE
 
 SUITE program-diagnostics

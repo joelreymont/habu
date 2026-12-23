@@ -4,6 +4,7 @@ require src/habu/boot-cells.f
 require src/habu/layout.f
 require src/habu/address-cells.f
 require src/habu/prof-abi.f
+require src/habu/code.f
 
 \ Every claim on DATA states its extent. CLAIMS-ASSERT rejects an overlapping
 \ pair at engine build time, naming both, when an engine builder
@@ -21,6 +22,8 @@ require src/habu/prof-abi.f
 \ purpose.
 package DATA-CLAIMS
 private
+EXPORT CODE:START-CELL
+EXPORT CODE:END-CELL
 
 : NO-NAME ( n n -- ) {: off:n len:n :}
    s" E-DATA-CLAIM" REJECTION:OPEN
@@ -137,6 +140,8 @@ create TAB
    PAGE-BYTES-CELL                    1 cells                 CLAIM PAGE-BYTES-CELL
    PRIM-TABLE-CELL                    1 cells                 CLAIM PRIM-TABLE-CELL
    TEXT-SIZE-CELL                     1 cells                 CLAIM TEXT-SIZE-CELL
+   START-CELL                         1 cells                 CLAIM CODE:START-CELL
+   END-CELL                           1 cells                 CLAIM CODE:END-CELL
    DPHW-CELL                          1 cells                 CLAIM DPHW-CELL
    NDICT-HW-CELL                      1 cells                 CLAIM NDICT-HW-CELL
    DATA-FLOOR-CELL                    1 cells                 CLAIM DATA-FLOOR-CELL

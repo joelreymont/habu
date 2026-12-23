@@ -18,6 +18,7 @@ require src/arch/arm64/icode.f
 require src/arch/arm64/mnem.f
 require src/habu/layout.f
 require src/habu/xref.f
+require src/habu/code.f
 
 HB-TARGET-LINUX? [if]
    require src/os/fixed-layout.f
@@ -49,6 +50,8 @@ using A64ICODE
 using CRASH
 using ENGINE-EMIT
 using SYSCALL
+EXPORT CODE:START-CELL
+EXPORT CODE:END-CELL
 
 \ x9 = the runtime address of the boot's first word, which is code offset 0.
 : TEXT-BASE, ( label -- ) 9 swap ADR, ;
@@ -219,6 +222,7 @@ public
    linked text0 image image-end list list-end DATA,
    DBASE XREG-RBASE RBASE-CELL LDR,  9 XREG-RBASE TEXT-SIZE-CELL LDR,
    DBASE DBASE 9 ADD,  CP DBASE 0 ADDI,
+   CP XREG-RBASE START-CELL STR,  CP XREG-RBASE END-CELL STR,
    text0 STACKS,
    entry B,  A64ICODE:DATA-AFTER, ;
 
@@ -242,6 +246,8 @@ public
    9 SP 0 ADDI,  9 XREG-RBASE MAIN-STACK-TOP-CELL STR,
    9 CB-SELF,  9 XREG-RBASE MAIN-THREAD-CELL STR,
    DBASE XREG-RBASE DBASE-CELL STR,
+   CP XREG-RBASE START-CELL STR,
+   9 CODE-CEILING LIT64,  9 DBASE 9 ADD,  9 XREG-RBASE END-CELL STR,
    TRAMPOLINES,
    EM-DEF-OCC:LINIT LABEL@ BL,
    text0 STACKS,  text0 TRAP,

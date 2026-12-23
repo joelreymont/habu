@@ -1861,6 +1861,12 @@ ES-IN-DATA NULL-PTR - ES-DATA-VA >= TTRUE
 ES-IN-DATA NULL-PTR - ES-DATA-VA DATA-SIZE + < TTRUE
 cp@ dbase@ - 0 > TTRUE
 ndict@ 0 > TTRUE
+s" the boot stores the code area's bounds, CP between them" T-LABEL
+CODE:START dbase@ DICT-SIZE + T=
+CODE:END dbase@ CODE-CEILING + T=
+CODE:START CODE:END < TTRUE
+cp@ CODE:START >= TTRUE
+cp@ CODE:END < TTRUE
 
 \ time primitives: deterministic shape/range only, never exact wall time
 epoch-seconds 1600000000 > TTRUE

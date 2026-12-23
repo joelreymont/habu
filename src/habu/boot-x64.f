@@ -9,6 +9,7 @@ require src/core/exit-status.f
 require src/lib/string.f
 require src/core/cell.f
 require src/habu/layout.f
+require src/habu/code.f
 require src/os/fixed-layout.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
@@ -22,6 +23,8 @@ HB-TARGET-WINDOWS? [if]
 package X64BOOT
 using X64ASM
 using X64CODE
+EXPORT CODE:START-CELL
+EXPORT CODE:END-CELL
 
 2 constant STDERR
 
@@ -55,21 +58,27 @@ variable TEXT0                       \ the stream's byte 0, which OPEN, binds
 : TEXT-BASE, ( r64 -- ) {: r:r64 :}
    r TEXT0 @ >LABEL X64CODE:LEA-REL, ;
 
-\ A stripped program maps no region: DBASE = r15 = the text content's end,
-\ read from DATA after DATA-INIT,; r14 = 0; r12 = 0, no alias.
+\ A stripped program maps no region: DBASE = r15 = both code bounds = the text
+\ content's end, read from DATA after DATA-INIT,; r14 = 0; r12 = 0, no alias.
 : NO-CODE-REGION, ( -- )
    ENGINE-GPR:X64-CP >R64 {: cp:r64 :}
    cp RBASE-REG RBASE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    cp RBASE-REG TEXT-SIZE-CELL MEM-OFF ASM-SINK ENC-ADD-RM
    cp DBASE-CELL CELL!
+   cp START-CELL CELL!
+   cp END-CELL CELL!
    ENGINE-GPR:X64-NDICT >R64 ZERO-REG,
    DELTA-REG ZERO-REG, ;
 
-\ An engine's DBASE-CELL, stored after DATA-INIT,: DICT-SIZE below r15, as the
-\ seam's CODE-REGION, left it. Clobbers rax.
+\ An engine's DBASE-CELL and code bounds, stored after DATA-INIT,: r15, the
+\ code's start, lies DICT-SIZE past DBASE, as CODE-REGION, left it. Clobbers rax.
 : REGION-DBASE, ( -- )
-   RAX ENGINE-GPR:X64-CP >R64 DICT-SIZE negate MEM-OFF ASM-SINK ENC-LEA
-   RAX DBASE-CELL CELL! ;
+   ENGINE-GPR:X64-CP >R64 {: cp:r64 :}
+   RAX cp DICT-SIZE negate MEM-OFF ASM-SINK ENC-LEA
+   RAX DBASE-CELL CELL!
+   cp START-CELL CELL!
+   RAX RAX CODE-CEILING MEM-OFF ASM-SINK ENC-LEA
+   RAX END-CELL CELL! ;
 
 : ALIAS-DELTA, ( -- ) DELTA-REG REGION-ALIAS:DELTA-CELL CELL! ;
 
