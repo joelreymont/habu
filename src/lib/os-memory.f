@@ -26,9 +26,11 @@
 \ On Linux it is the least of the /proc/meminfo line `MemTotal: <n> kB`, n
 \ times 1024, and the memory.max of each cgroup AVAILABLE walks, the root
 \ included; a memory.max that sets no limit for AVAILABLE sets none here.
-\ On Windows it is GlobalMemoryStatusEx's ullTotalPhys. A host with no
-\ /proc/meminfo or no MemTotal line, macOS among them, a count that is not
-\ decimal kB fitting a cell once scaled, or a failed GlobalMemoryStatusEx,
+\ On Windows it is GlobalMemoryStatusEx's ullTotalPhys. On macOS it is the
+\ machine's memory, as on Linux where no cgroup limits the process:
+\ sysconf(_SC_PHYS_PAGES) times the page size; a count below one throws
+\ E-LIMIT. A host with no /proc/meminfo or no MemTotal line, a count that is
+\ not decimal kB fitting a cell once scaled, or a failed GlobalMemoryStatusEx,
 \ throws E-LIMIT stating which (REASON:TEXT$). A /proc/meminfo it cannot
 \ open or read, or one over 16 KiB, throws FS's code as for AVAILABLE.
 \ TOUCHED+ answers which host pages of a range in an anonymous private
@@ -98,6 +100,10 @@ FUNCTION: PAGE-SIZE-CALL getpagesize ( -- i32 ) READ-ONLY ;FUNCTION
 FUNCTION: SYSCALL-CALL syscall ( n n -- n ) 1 VARIADIC ;FUNCTION
 FUNCTION: IOCTL-CALL ioctl ( n n ^u8 -- i32 ) 2 VARIADIC ;FUNCTION
 FUNCTION: OPEN-CALL open ( ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: SYSCONF-CALL sysconf ( n -- n ) READ-ONLY ;FUNCTION
+\ _SC_PHYS_PAGES is 200 in Apple's Libc include/unistd.h
+\ (github.com/apple-oss-distributions/Libc).
+200 constant PHYS-PAGES-MACOS
 
 16384 constant MEMINFO-CAP    \ bytes; the file is under 2 KiB
 1024 constant KB
@@ -599,6 +605,11 @@ HB-TARGET-WINDOWS? 0= [if]
    AVAIL-KEY$ E-AVAILABLE MEMINFO-BYTES  [: HEADROOM-MIN ;] CGROUP-MIN ;
 
 : LIMIT ( -- n )
+   HB-TARGET-MACOS? if
+      PHYS-PAGES-MACOS SYSCONF-CALL
+      dup 1 < if s" sysconf states no physical pages" E-LIMIT REASON:THROW then
+      PAGE-SIZE-CALL * exit
+   then
    TOTAL-KEY$ E-LIMIT MEMINFO-BYTES  [: MAX-MIN ;] CGROUP-MIN ;
 [then]
 
