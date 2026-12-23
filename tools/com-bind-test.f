@@ -3,9 +3,11 @@
 \ a Scripting.FileSystemObject, then the tool spawned on manifests under
 \ TMPDIR naming members of scrrun.dll, ieframe.dll and a type library made
 \ there, IWebBrowser2.ClientToWindow's word called on a WebBrowser control
-\ and IProbeStep's Next and Bump, IProbeCell's Text and IProbeRecords'
-\ Records and Update words on com-object.f objects, Text's, Records' and
-\ Update's under tools/com-bind-spy.f's count. Windows only:
+\ and IProbeStep's Next and Bump, IProbeCell's Text, IProbeRecords'
+\ Records and Update and IProbeBody's, IProbeFace's and IProbeSurface's words
+\ on com-object.f objects, Text's, Records' and Update's under
+\ tools/com-bind-spy.f's count and IProbeFace's and IProbeSurface's through
+\ oleaut32's DispInvoke. Windows only:
 \ run it with the Windows hb's --load from the tree's root with TMPDIR set;
 \ it needs COM, so it runs in no suite. Fails on: a vtable slot read
 \ from the wrong interface of the chain; a BSTR, bool or integer argument or
@@ -62,7 +64,23 @@
 \ their file not holding the library's LIBID and the record's GUID, not
 \ requiring com-typelib.f or not loading, or holding a `-CLEAR!` of a
 \ record the array holds; an array going in of a record with no GUID not
-\ rejected naming the member and the record.
+\ rejected naming the member and the record; a member whose manifest line
+\ states its answer not answering the interface's type, a vector of it for a
+\ VARIANT, its null for a null pointer or VT_EMPTY and an empty vector for
+\ VT_EMPTY, asking QueryInterface for it, or not throwing E-VARIANT for a
+\ VARIANT of no array or an object of VT_UNKNOWN; a member of a stated
+\ interface not called by its number, an [in, out] number of it not taken and
+\ answered, an object, null or not, a bool or a real it answers together lost
+\ or out of order, its null not throwing E_POINTER or its failure's HRESULT
+\ lost; an object of a stated interface passed to a vtable word, held by a
+\ record going in, or answered by number of an interface called through its
+\ vtable, not cast; a put by number not written as a put, or an enum member
+\ named Drop shadowing a word its body calls; a line stating an answer whose
+\ twin the library lacks or types otherwise, or that the library types
+\ itself, an interface not deriving from IDispatch, two lines alike up to
+\ the blank, a line with two blanks, or a member of a stated interface that
+\ takes a pointer to raw numbers, a record or an array of records, answers
+\ an [out] array of VARIANTs or is a putref, not rejected.
 \ COM's record words, on the probe library's ProbeRecord, fail it on: a
 \ record's BSTR, VARIANT, interface or nested record changed by >RECORDS
 \ then RECORDS>; a null array not answered none; an array of another
@@ -260,10 +278,15 @@ GUID: PROBE-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F41}
 GUID: STEP-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F42}
 GUID: PROBE-CLSID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F43}
 GUID: RECORDS-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F44}
+GUID: SURFACE-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F45}
+GUID: FACE-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F46}
+GUID: BODY-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F47}
 GUID: INNER-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F50}
 GUID: RECORD-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F51}
 GUID: SIZED-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F52}
 GUID: TAGGED-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F53}
+GUID: HOLDER-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F54}
+GUID: PART-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F55}
 GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
 GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
 
@@ -271,6 +294,8 @@ GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
 \ FUNCDESC, VARDESC and ELEMDESC numbers COM does not publish.
 1 constant FUNC-PURE-VIRTUAL
 1 constant INVOKE-FUNC
+4 constant INVOKE-PUT
+8 constant INVOKE-PUTREF
 4 constant CC-STDCALL
 2 constant VAR-CONST
 1 constant FLAG-IN
@@ -335,21 +360,25 @@ GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
    vt p 8 + LE:U16!
    flags p 24 + LE:U16! ;
 
-\ The new type's i-th function, pure virtual and answering an HRESULT, with
-\ n parameters whose ELEMDESCs are at ps, then its and their names.
-: ADD-FUNC ( ^ARENA:arena COM:unknown n ^u8 n ^u8 -- )
-   {: a:^ info:COM:unknown i:n ps:^ n:n names:^ :}
+\ The new type's i-th function of the INVOKEKIND, pure virtual and answering
+\ an HRESULT, with n parameters whose ELEMDESCs are at ps, then its and their
+\ names; a put's or putref's value has no name.
+: ADD-KIND ( ^ARENA:arena COM:unknown n ^u8 n ^u8 n -- )
+   {: a:^ info:COM:unknown i:n ps:^ n:n names:^ invoke:n :}
    a 88 ZEROS {: f:^ :}
    i 1+ f LE:U32!
    ps FFI:>CELL f 16 + CELL-VIEW !
    FUNC-PURE-VIRTUAL f 24 + LE:U32!
-   INVOKE-FUNC f 28 + LE:U32!
+   invoke f 28 + LE:U32!
    CC-STDCALL f 32 + LE:U32!
    n f 36 + LE:U16!
    COM:VT-HRESULT f 56 + LE:U16!
    a info ADD-FUNC-SLOT 2 COM:METHOD i COM:PASS f FFI:>CELL COM:PASS COM:DONE
    a info FUNC-NAMES-SLOT 3 COM:METHOD i COM:PASS names FFI:>CELL COM:PASS
-   n 1+ COM:PASS COM:DONE ;
+   invoke INVOKE-FUNC = if n 1+ else n then COM:PASS COM:DONE ;
+
+\ ADD-KIND of a method.
+: ADD-FUNC ( ^ARENA:arena COM:unknown n ^u8 n ^u8 -- ) INVOKE-FUNC ADD-KIND ;
 
 \ The names' BSTRs, in order.
 : NAMES ( ^ARENA:arena str str str -- ^u8 )
@@ -409,15 +438,18 @@ GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
    {: a:^ info:COM:unknown lib:COM:unknown name:str member:str :}
    a info  a lib name member PROBE-ENUM  REF ;
 
-\ A new interface of the library of the name and IID, deriving from
-\ IUnknown.
-: NEW-IFACE ( ^ARENA:arena COM:unknown str ^u8 -- COM:unknown )
-   {: a:^ lib:COM:unknown name:str iid:^ :}
+\ A new interface of the library of the name and IID, deriving from stdole2's
+\ interface of the name `root`.
+: NEW-DERIVED ( ^ARENA:arena COM:unknown str ^u8 str -- COM:unknown )
+   {: a:^ lib:COM:unknown name:str iid:^ root:str :}
    a lib name COM:TKIND-INTERFACE NEW-INFO {: info:COM:unknown :}
    a info GUID-SLOT 1 COM:METHOD iid FFI:>CELL COM:PASS COM:DONE
-   a info a s" C:\Windows\System32\stdole2.tlb" s" IUnknown" LIB-TYPE REF {: base:n :}
+   a info a s" C:\Windows\System32\stdole2.tlb" root LIB-TYPE REF {: base:n :}
    a info ADD-IMPL-SLOT 2 COM:METHOD 0 COM:PASS base COM:PASS COM:DONE
    info ;
+
+\ NEW-DERIVED from IUnknown.
+: NEW-IFACE ( ^ARENA:arena COM:unknown str ^u8 -- COM:unknown ) s" IUnknown" NEW-DERIVED ;
 
 \ interface IProbeCell : IUnknown. Get takes ProbeMode, whose And is
 \ written before the helpers' `and`; Compare scrrun's CompareMethod; Loop
@@ -604,6 +636,125 @@ GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
    a lib info 5 RESERVED-FUNCS
    a info LAY-OUT ;
 
+\ A TYPEDESC of a VT_PTR or VT_SAFEARRAY of the TYPEDESC at `of`.
+: OUTER-DESC ( ^ARENA:arena ^u8 n -- ^u8 )
+   {: a:^ of:^ vt:n :}
+   a 16 ZEROS {: d:^ :}
+   of FFI:>CELL d CELL-VIEW !
+   vt d 8 + LE:U16!
+   d ;
+
+\ HRESULT `name`([out] value*) as `info`'s i-th function, `value` of the
+\ TYPEDESC at `d`, with the PARAMFLAGs `flags` too.
+: OUT-FUNC ( ^ARENA:arena COM:unknown n str ^u8 n -- )
+   {: a:^ info:COM:unknown i:n name:str d:^ flags:n :}
+   a 32 ZEROS {: ps:^ :}
+   d FFI:>CELL COM:VT-PTR FLAG-OUT flags or ps ELEM!
+   a info i ps 1 a name s" value" s" " NAMES ADD-FUNC ;
+
+\ HRESULT `name`([out, retval] value*), `value` of the VARTYPE.
+: ANSWERS-VT ( ^ARENA:arena COM:unknown n str n -- )
+   {: a:^ info:COM:unknown i:n name:str vt:n :}
+   a info i name a vt POINTEE FLAG-RETVAL OUT-FUNC ;
+
+\ HRESULT `name`([out, retval] value*), `value` a pointer to the interface
+\ of the ITypeInfo.
+: ANSWERS-IFACE ( ^ARENA:arena COM:unknown n str COM:unknown -- )
+   {: a:^ info:COM:unknown i:n name:str ti:COM:unknown :}
+   a  a a info ti REF REF-DESC  COM:VT-PTR OUTER-DESC {: d:^ :}
+   a info i name d FLAG-RETVAL OUT-FUNC ;
+
+\ HRESULT Offset([out] IDispatch** base, [out] VARIANT_BOOL* sense, [out,
+\ retval] double* size) as the i-th function.
+: OFFSET-FUNC ( ^ARENA:arena COM:unknown n -- )
+   {: a:^ info:COM:unknown i:n :}
+   a 96 ZEROS {: ps:^ :}
+   a COM:VT-DISPATCH POINTEE FFI:>CELL COM:VT-PTR FLAG-OUT ps ELEM!
+   a COM:VT-BOOL POINTEE FFI:>CELL COM:VT-PTR FLAG-OUT ps 32 + ELEM!
+   a COM:VT-R8 POINTEE FFI:>CELL COM:VT-PTR FLAG-OUT FLAG-RETVAL or ps 64 + ELEM!
+   a 32 ZEROS {: names:^ :}
+   a s" Offset" s" base" s" sense" NAMES names 24 BYTE-COPY
+   a s" size" COM:>BSTR names 24 + CELL-VIEW !
+   a info i ps 3 names ADD-FUNC ;
+
+\ interface IProbeSurface : IDispatch { HRESULT Grow([in, out] long* count,
+\ [out, retval] double* size); HRESULT Raw([in] long* count, [out, retval]
+\ long* total); HRESULT Edit([in, out] ProbePart* item); HRESULT Edits([out]
+\ SAFEARRAY(ProbePart)* value); HRESULT Fill([out] SAFEARRAY(VARIANT)*
+\ value); [propputref] HRESULT Mark([in] IUnknown*); HRESULT Owner([out,
+\ retval] IProbeCell** value); Offset; [propput] HRESULT Fate([in]
+\ ProbeFate), an enum whose member is Drop }, `cell` IProbeCell's and `part`
+\ ProbePart's, struct { long Number; }, ITypeInfo. Answers its ITypeInfo.
+: SURFACE-IFACE ( ^ARENA:arena COM:unknown COM:unknown COM:unknown -- COM:unknown )
+   {: a:^ lib:COM:unknown cell:COM:unknown part:COM:unknown :}
+   a lib s" IProbeSurface" SURFACE-IID s" IDispatch" NEW-DERIVED {: info:COM:unknown :}
+   a 64 ZEROS {: ps:^ :}
+   a COM:VT-I4 POINTEE FFI:>CELL COM:VT-PTR FLAG-IN FLAG-OUT or ps ELEM!
+   a COM:VT-R8 POINTEE FFI:>CELL COM:VT-PTR FLAG-OUT FLAG-RETVAL or ps 32 + ELEM!
+   a info 0 ps 2 a s" Grow" s" count" s" size" NAMES ADD-FUNC
+   a 64 ZEROS {: qs:^ :}
+   a COM:VT-I4 POINTEE FFI:>CELL COM:VT-PTR FLAG-IN qs ELEM!
+   a COM:VT-I4 POINTEE FFI:>CELL COM:VT-PTR FLAG-OUT FLAG-RETVAL or qs 32 + ELEM!
+   a info 1 qs 2 a s" Raw" s" count" s" total" NAMES ADD-FUNC
+   a info 2 part s" Edit" RECORD-FUNC
+   a info 3 s" Edits"  a  a a info part REF REF-DESC  COM:VT-SAFEARRAY OUTER-DESC
+   0 OUT-FUNC
+   a info 4 s" Fill"  a  a COM:VT-VARIANT POINTEE  COM:VT-SAFEARRAY OUTER-DESC
+   0 OUT-FUNC
+   a 32 ZEROS {: ms:^ :}
+   0 COM:VT-UNKNOWN FLAG-IN ms ELEM!
+   a info 5 ms 1 a s" Mark" s" " s" " NAMES INVOKE-PUTREF ADD-KIND
+   a info 6 s" Owner" cell ANSWERS-IFACE
+   a info 7 OFFSET-FUNC
+   a 32 ZEROS {: ks:^ :}
+   a info lib s" ProbeFate" s" Drop" ENUM-REF COM:VT-USERDEFINED FLAG-IN ks ELEM!
+   a info 8 ks 1 a s" Fate" s" " s" " NAMES INVOKE-PUT ADD-KIND
+   a info LAY-OUT
+   a info TYPE-INFO-IID COM:QUERY ;
+
+\ interface IProbeFace : IDispatch { HRESULT GetSurface([out, retval]
+\ IDispatch** value); HRESULT IGetSurface([out, retval] IProbeSurface**
+\ value) }, `surface` IProbeSurface's ITypeInfo. Answers its ITypeInfo.
+: FACE-IFACE ( ^ARENA:arena COM:unknown COM:unknown -- COM:unknown )
+   {: a:^ lib:COM:unknown surface:COM:unknown :}
+   a lib s" IProbeFace" FACE-IID s" IDispatch" NEW-DERIVED {: info:COM:unknown :}
+   a info 0 s" GetSurface" COM:VT-DISPATCH ANSWERS-VT
+   a info 1 s" IGetSurface" surface ANSWERS-IFACE
+   a info LAY-OUT
+   a info TYPE-INFO-IID COM:QUERY ;
+
+\ struct ProbeHolder { IProbeFace* Piece; }, `face` its ITypeInfo.
+: HOLDER-TYPE ( ^ARENA:arena COM:unknown COM:unknown -- COM:unknown )
+   {: a:^ lib:COM:unknown face:COM:unknown :}
+   a lib s" ProbeHolder" HOLDER-GUID NEW-RECORD {: info:COM:unknown :}
+   a info 0 s" Piece"  a a info face REF REF-DESC FFI:>CELL  COM:VT-PTR PROBE-FIELD
+   a info LAY-OUT
+   a info TYPE-INFO-IID COM:QUERY ;
+
+\ interface IProbeBody : IUnknown { HRESULT GetFaces([out, retval] VARIANT*
+\ value); HRESULT IGetFaces([out, retval] IProbeFace** value); HRESULT
+\ Touch([in] IProbeFace* facet, [out, retval] long* total); HRESULT
+\ GetOther([out, retval] IDispatch** value); HRESULT GetCell([out, retval]
+\ IDispatch** value); HRESULT IGetCell([out, retval] IProbeCell** value);
+\ HRESULT Tally([out, retval] long* value); HRESULT ITally([out, retval]
+\ IProbeFace** value); HRESULT Keep([in, out] ProbeHolder* item) }.
+: BODY-IFACE ( ^ARENA:arena COM:unknown COM:unknown COM:unknown -- )
+   {: a:^ lib:COM:unknown cell:COM:unknown face:COM:unknown :}
+   a lib s" IProbeBody" BODY-IID NEW-IFACE {: info:COM:unknown :}
+   a info 0 s" GetFaces" COM:VT-VARIANT ANSWERS-VT
+   a info 1 s" IGetFaces" face ANSWERS-IFACE
+   a 64 ZEROS {: ps:^ :}
+   a a info face REF REF-DESC FFI:>CELL COM:VT-PTR FLAG-IN ps ELEM!
+   a COM:VT-I4 POINTEE FFI:>CELL COM:VT-PTR FLAG-OUT FLAG-RETVAL or ps 32 + ELEM!
+   a info 2 ps 2 a s" Touch" s" facet" s" total" NAMES ADD-FUNC
+   a info 3 s" GetOther" COM:VT-DISPATCH ANSWERS-VT
+   a info 4 s" GetCell" COM:VT-DISPATCH ANSWERS-VT
+   a info 5 s" IGetCell" cell ANSWERS-IFACE
+   a info 6 s" Tally" COM:VT-I4 ANSWERS-VT
+   a info 7 s" ITally" face ANSWERS-IFACE
+   a info 8  a lib face HOLDER-TYPE  s" Keep" RECORD-FUNC
+   a info LAY-OUT ;
+
 \ Names the library ComBindProbe, makes its types and saves it.
 : PROBE-TYPES ( ^ARENA:arena COM:unknown -- )
    {: a:^ lib:COM:unknown :}
@@ -614,6 +765,9 @@ GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
    a lib STEP-IFACE
    a lib PROBE-COCLASS
    a lib  a lib cell RECORD-TYPE  RECORDS-IFACE
+   a lib s" ProbePart" PART-GUID s" Number" ONE-FIELD-TYPE {: part:COM:unknown :}
+   a lib  a lib cell part SURFACE-IFACE  FACE-IFACE {: face:COM:unknown :}
+   a lib cell face BODY-IFACE
    a lib SAVE-SLOT 0 COM:METHOD COM:DONE ;
 
 \ Writes the probe type library under TMPDIR; a failing HRESULT fails the
@@ -1376,6 +1530,12 @@ CAST: N>ARRAY ( n -- COM:array )
    t name OFFSET-OF FMT:INT$ v VEC:APPEND
    s"  constant AT-" v VEC:APPEND  v name LINE+ ;
 
+\ The program's line naming the probe library's path, PROBE$.
+: PROBE-LINE ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: a:^ v:^ :}
+   s\" : PROBE$ ( -- str ) s\" " v VEC:APPEND  a PROBE-PATH v VEC:APPEND
+   v s\" \" ;" LINE+ ;
+
 \ The program's lines naming ProbeRecord's size, RECORD-SIZE, its and
 \ ProbeInner's fields' offsets, and the probe library's path, PROBE$.
 : LAYOUT-LINES ( ^ARENA:arena ^VEC:vector<u8> -- )
@@ -1392,8 +1552,7 @@ CAST: N>ARRAY ( n -- COM:array )
    v t s" Scale" OFFSET-LINE  v t s" Stamp" OFFSET-LINE
    v t s" Peer" OFFSET-LINE
    v u s" Number" OFFSET-LINE  v u s" Note" OFFSET-LINE
-   s\" : PROBE$ ( -- str ) s\" " v VEC:APPEND  a PROBE-PATH v VEC:APPEND
-   v s\" \" ;" LINE+ ;
+   a v PROBE-LINE ;
 
 \ The IProbeRecords objects' lines, after CELL-OBJECT's and LAYOUT-LINES':
 \ Records, by the object's data, answers a null array (0) or one of a record
@@ -1793,6 +1952,271 @@ CAST: N>ARRAY ( n -- COM:array )
    a a PROBE-PATH s\" IProbeRecords.Tagged\n" s" I" 65
    s" :1: `IProbeRecords.Tagged` writes record field `ProbeTagged.Tag` as `tag`, a field name STRUCTURE reserves" REJECTS ;
 
+\ The lines of IProbeBody, IProbeFace and IProbeSurface objects, after
+\ PROBE-LINE's. A body's GetFaces, by its data, leaves VT_EMPTY (0), a long
+\ (1) or, for the VARTYPE its data is, an array of that VARTYPE holding FACE
+\ and a null; its Touch answers 7. A face answers QueryInterface for IDispatch
+\ alone, and for IProbeFace too when made with 2 IIDs; its GetSurface, by its
+\ data, answers SURF (0) or null (1) or fails E_FAIL (3), and its Invoke
+\ leaves the result VT_EMPTY (2). A surface answers IDispatch alone; its Grow
+\ adds one to count and answers 2.5, and its Offset answers 1.5 with, by its
+\ data, a null and false (0) or FACE and true (-1). Both Invokes are
+\ DispInvoke with the probe library's interface.
+: ANSWER-OBJECTS ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   v s" require src/lib/adt/nullable.f" LINE+
+   v s" require src/lib/com-object.f" LINE+
+   v s" require src/lib/com-typelib.f" LINE+
+   v s" require src/lib/com-variant.f" LINE+
+   v s" require src/lib/ffi-abi.f" LINE+
+   v s" require src/lib/ffi-callback.f" LINE+
+   v s" require src/lib/ieee754.f" LINE+
+   v s" require src/lib/le.f" LINE+
+   v s" require src/lib/task.f" LINE+
+   v s" require src/lib/vector.f" LINE+
+   v s" LIBRARY oleaut32.dll" LINE+
+   v s" FUNCTION: DISP-INVOKE DispInvoke ( n n n n ^u8 ^u8 ^u8 ^u8 -- i32 ) ;FUNCTION" LINE+
+   v s" GUID: IDISPATCH# {00020400-0000-0000-C000-000000000046}" LINE+
+   v s" CAST: UNKNOWN>N ( COM:unknown -- n )" LINE+
+   v s" CAST: N>UNKNOWN ( n -- COM:unknown )" LINE+
+   v s" create BODY-VTBL 6 cells allot" LINE+
+   v s" create FACE-VTBL 9 cells allot" LINE+
+   v s" create SURF-VTBL 15 cells allot" LINE+
+   v s" create FACE-IIDS 32 allot" LINE+
+   v s" variable FACE" LINE+
+   v s" variable SURF" LINE+
+   v s" variable FACE-INFO" LINE+
+   v s" variable SURF-INFO" LINE+
+   v s" : GROW-IMPL ( n ^u8 ^u8 -- n )" LINE+
+   v s"    {: this:n count:^ size:^ :}" LINE+
+   v s"    count LE:S32@ 1+ count LE:U32!" LINE+
+   v s"    2.5 IEEE754:F64>BITS size LE:U64!" LINE+
+   v s"    0 ;" LINE+
+   v s" CALLBACK: ON-GROW ( n ^u8 ^u8 -- u32 ) $8000FFFF FALLBACK ;CALLBACK" LINE+
+   v s" ' GROW-IMPL ON-GROW-BODY !" LINE+
+   v s" : OFFSET-IMPL ( n ^u8 ^u8 ^u8 -- n )" LINE+
+   v s"    {: this:n base:^ sense:^ size:^ :}" LINE+
+   v s"    0 base LE:U64!" LINE+
+   v s"    this COM:OBJECT-DATA @ {: held:n :}" LINE+
+   v s"    held 0<> if FACE @ N>UNKNOWN base COM:UNKNOWN>FIELD then" LINE+
+   v s"    held sense LE:U16!" LINE+
+   v s"    1.5 IEEE754:F64>BITS size LE:U64!" LINE+
+   v s"    0 ;" LINE+
+   v s" CALLBACK: ON-OFFSET ( n ^u8 ^u8 ^u8 -- u32 ) $8000FFFF FALLBACK ;CALLBACK" LINE+
+   v s" ' OFFSET-IMPL ON-OFFSET-BODY !" LINE+
+   v s" : SURFACE-IMPL ( n ^u8 -- n )" LINE+
+   v s"    {: this:n out:^ :}" LINE+
+   v s"    0 out LE:U64!" LINE+
+   v s"    this COM:OBJECT-DATA @ {: mode:n :}" LINE+
+   v s"    mode 3 = if $80004005 exit then" LINE+
+   v s"    mode 0= if SURF @ N>UNKNOWN out COM:UNKNOWN>FIELD then" LINE+
+   v s"    0 ;" LINE+
+   v s" CALLBACK: ON-SURFACE ( n ^u8 -- u32 ) $8000FFFF FALLBACK ;CALLBACK" LINE+
+   v s" ' SURFACE-IMPL ON-SURFACE-BODY !" LINE+
+   v s" : SURF-INVOKE ( n n ^u8 n n ^u8 ^u8 ^u8 ^u8 -- n )" LINE+
+   v s"    {: this:n id:n riid:^ lcid:n flags:n args:^ result:^ info:^ bad:^ :}" LINE+
+   v s"    this SURF-INFO @ id flags args result info bad DISP-INVOKE ;" LINE+
+   v s" CALLBACK: ON-SURF-INVOKE ( n n ^u8 n n ^u8 ^u8 ^u8 ^u8 -- u32 ) $8000FFFF FALLBACK ;CALLBACK" LINE+
+   v s" ' SURF-INVOKE ON-SURF-INVOKE-BODY !" LINE+
+   v s" : FACE-INVOKE ( n n ^u8 n n ^u8 ^u8 ^u8 ^u8 -- n )" LINE+
+   v s"    {: this:n id:n riid:^ lcid:n flags:n args:^ result:^ info:^ bad:^ :}" LINE+
+   v s"    this COM:OBJECT-DATA @ 2 = if 0 exit then" LINE+
+   v s"    this FACE-INFO @ id flags args result info bad DISP-INVOKE ;" LINE+
+   v s" CALLBACK: ON-FACE-INVOKE ( n n ^u8 n n ^u8 ^u8 ^u8 ^u8 -- u32 ) $8000FFFF FALLBACK ;CALLBACK" LINE+
+   v s" ' FACE-INVOKE ON-FACE-INVOKE-BODY !" LINE+
+   v s" : FACES ( ^ARENA:arena ^u8 n -- )" LINE+
+   v s"    {: a:^ out:^ vt:n :}" LINE+
+   v s"    a COM:VARIANT {: x:^ :}" LINE+
+   v s"    FACE @ N>UNKNOWN vt x COM:UNKNOWN>VARIANT" LINE+
+   v s"    a vt 2 COM:NEW-ARRAY {: arr:COM:array :}" LINE+
+   v s"    x arr 0 COM:VARIANT>ELEMENT" LINE+
+   v s"    a COM:VARIANT {: y:^ :}" LINE+
+   v s"    arr y COM:ARRAY>VARIANT" LINE+
+   v s"    y NULLABLE:SOME out COM:VARIANT>FIELD ;" LINE+
+   v s" : FACES-IMPL ( n ^u8 -- n )" LINE+
+   v s"    {: this:n out:^ :}" LINE+
+   v s"    this COM:OBJECT-DATA @ {: mode:n :}" LINE+
+   v s"    mode 0= if 0 exit then" LINE+
+   v s"    mode 1 = if COM:VT-I4 out LE:U16! 0 exit then" LINE+
+   v s"    [: out mode FACES ;] ARENA:WITH" LINE+
+   v s"    0 ;" LINE+
+   v s" CALLBACK: ON-FACES ( n ^u8 -- u32 ) $8000FFFF FALLBACK ;CALLBACK" LINE+
+   v s" ' FACES-IMPL ON-FACES-BODY !" LINE+
+   v s" : TOUCH-IMPL ( n ^u8 ^u8 -- n )" LINE+
+   v s"    {: this:n facet:^ total:^ :}" LINE+
+   v s"    7 total LE:U32!" LINE+
+   v s"    0 ;" LINE+
+   v s" CALLBACK: ON-TOUCH ( n ^u8 ^u8 -- u32 ) $8000FFFF FALLBACK ;CALLBACK" LINE+
+   v s" ' TOUCH-IMPL ON-TOUCH-BODY !" LINE+
+   v s" : BODY-OF ( ^ARENA:arena n -- SCRIPTING:probe-body )" LINE+
+   v s"    {: a:^ mode:n :}" LINE+
+   v s"    a BODY-VTBL BYTE-VIEW SCRIPTING:PROBE-BODY-IID 1 COM:OBJECT {: u:COM:unknown :}" LINE+
+   v s"    mode u UNKNOWN>N COM:OBJECT-DATA !" LINE+
+   v s"    a u SCRIPTING:>PROBE-BODY ;" LINE+
+   v s" : FACE-OF ( ^ARENA:arena n -- )" LINE+
+   v s"    {: a:^ iids:n :}" LINE+
+   v s"    a FACE-VTBL BYTE-VIEW FACE-IIDS BYTE-VIEW iids COM:OBJECT UNKNOWN>N {: obj:n :}" LINE+
+   v s"    0 obj COM:OBJECT-DATA !" LINE+
+   v s"    obj FACE ! ;" LINE+
+   v s" : INFO-OF ( ^ARENA:arena str -- n )" LINE+
+   v s"    {: a:^ name:str :}" LINE+
+   v s"    a a PROBE$ COM:LOAD-TYPELIB name COM:FIND-TYPE drop UNKNOWN>N ;" LINE+
+   v s" : OBJECTS ( ^ARENA:arena -- )" LINE+
+   v s"    {: a:^ :}" LINE+
+   v s"    BODY-VTBL BYTE-VIEW COM:UNKNOWN-ENTRIES" LINE+
+   v s"    ON-FACES TASK:CALLER-CONTEXT FFI-CB:ENTRY BODY-VTBL 3 cells + !" LINE+
+   v s"    ON-TOUCH TASK:CALLER-CONTEXT FFI-CB:ENTRY BODY-VTBL 5 cells + !" LINE+
+   v s"    FACE-VTBL BYTE-VIEW COM:UNKNOWN-ENTRIES" LINE+
+   v s"    ON-FACE-INVOKE TASK:CALLER-CONTEXT FFI-CB:ENTRY FACE-VTBL 6 cells + !" LINE+
+   v s"    ON-SURFACE TASK:CALLER-CONTEXT FFI-CB:ENTRY FACE-VTBL 7 cells + !" LINE+
+   v s"    SURF-VTBL BYTE-VIEW COM:UNKNOWN-ENTRIES" LINE+
+   v s"    ON-SURF-INVOKE TASK:CALLER-CONTEXT FFI-CB:ENTRY SURF-VTBL 6 cells + !" LINE+
+   v s"    ON-GROW TASK:CALLER-CONTEXT FFI-CB:ENTRY SURF-VTBL 7 cells + !" LINE+
+   v s"    ON-OFFSET TASK:CALLER-CONTEXT FFI-CB:ENTRY SURF-VTBL 14 cells + !" LINE+
+   v s"    IDISPATCH# FACE-IIDS BYTE-VIEW 16 BYTE-COPY" LINE+
+   v s"    SCRIPTING:PROBE-FACE-IID FACE-IIDS BYTE-VIEW 16 + 16 BYTE-COPY" LINE+
+   v s\"    a s\" IProbeFace\" INFO-OF FACE-INFO !" LINE+
+   v s\"    a s\" IProbeSurface\" INFO-OF SURF-INFO !" LINE+
+   v s"    a 1 FACE-OF" LINE+
+   v s"    a SURF-VTBL BYTE-VIEW IDISPATCH# 1 COM:OBJECT UNKNOWN>N SURF ! ;" LINE+ ;
+
+\ A program printing what the file at `out` answers: GetFaces' count or
+\ error for VT_EMPTY, an array of objects, a long and an array of VT_UNKNOWN;
+\ then through the first face GetFaces answers, by FACE's data 0 to 3, its
+\ surface's Grow of 41, or null or the error, and through the null face the
+\ error; then Touch of the first face, answering IDispatch alone, then
+\ IProbeFace too; then its surface's Offset with a null and with FACE.
+: ANSWER-CALLER$ ( ^ARENA:arena str -- str )
+   {: a:^ out:str :}
+   a out PROGRAM {: v:^ :}
+   a v PROBE-LINE
+   v ANSWER-OBJECTS
+   v s\" : INT. ( n -- ) FMT:INT$ type s\" ; \" type ;" LINE+
+   v s" : ENDED ( n -- )" LINE+
+   v s"    {: code:n :}" LINE+
+   v s"    code 0= if exit then" LINE+
+   v s\"    code COM:E-VARIANT = if s\" E-VARIANT; \" type exit then" LINE+
+   v s\"    code COM:E-COM = if COM:FAILURE drop 8 FMT:HEX-WIDTH$ type s\" ; \" type exit then" LINE+
+   v s\"    s\" other code; \" type ;" LINE+
+   v s" : FACES-SCENE ( ^ARENA:arena n -- )" LINE+
+   v s"    {: a:^ mode:n :}" LINE+
+   v s"    [: a a mode BODY-OF SCRIPTING:PROBE-BODY-GET-FACES VEC:COUNT INT. ;] catch ENDED ;" LINE+
+   v s" : ANSWERED ( ^ARENA:arena n -- SCRIPTING:probe-face )" LINE+
+   v s"    {: a:^ i:n :}" LINE+
+   v s"    a a COM:VT-DISPATCH BODY-OF SCRIPTING:PROBE-BODY-GET-FACES i VEC:AT @ ;" LINE+
+   v s" : GROWN ( ^ARENA:arena SCRIPTING:probe-face -- )" LINE+
+   v s"    {: a:^ f:SCRIPTING:probe-face :}" LINE+
+   v s"    a f SCRIPTING:PROBE-FACE-GET-SURFACE {: s:SCRIPTING:probe-surface :}" LINE+
+   v s\"    s SCRIPTING:PROBE-SURFACE>UNKNOWN COM:NULL? if s\" null; \" type exit then" LINE+
+   v s"    a s 41 SCRIPTING:PROBE-SURFACE-GROW {: size:r count:n :}" LINE+
+   v s"    size 2 FMT:F.N space count INT. ;" LINE+
+   v s" : FACE-SCENE ( ^ARENA:arena n n -- )" LINE+
+   v s"    {: a:^ i:n mode:n :}" LINE+
+   v s"    mode FACE @ COM:OBJECT-DATA !" LINE+
+   v s"    [: a a i ANSWERED GROWN ;] catch ENDED ;" LINE+
+   v s" : TOUCH-SCENE ( ^ARENA:arena -- )" LINE+
+   v s"    {: a:^ :}" LINE+
+   v s"    [: a a 0 BODY-OF a 0 ANSWERED SCRIPTING:PROBE-BODY-TOUCH INT. ;] catch ENDED ;" LINE+
+   v s" : OFFSET-SCENE ( ^ARENA:arena n -- )" LINE+
+   v s"    {: a:^ held:n :}" LINE+
+   v s"    held SURF @ COM:OBJECT-DATA !" LINE+
+   v s"    a  a a 0 ANSWERED SCRIPTING:PROBE-FACE-GET-SURFACE" LINE+
+   v s"    SCRIPTING:PROBE-SURFACE-OFFSET {: size:r base:COM:unknown sense:bool :}" LINE+
+   v s"    size 2 FMT:F.N space" LINE+
+   v s\"    base COM:NULL? if s\" null\" else" LINE+
+   v s\"       base COM:IDENTITY FACE @ N>UNKNOWN COM:IDENTITY = if s\" face\" else s\" other\" then" LINE+
+   v s"    then type" LINE+
+   v s\"    sense if s\"  true; \" else s\"  false; \" then type ;" LINE+
+   v s" : CALL-MEMBER ( ^ARENA:arena -- )" LINE+
+   v s"    {: a:^ :}" LINE+
+   v s"    a OBJECTS" LINE+
+   v s\"    s\" faces \" type" LINE+
+   v s"    a 0 FACES-SCENE a COM:VT-DISPATCH FACES-SCENE" LINE+
+   v s"    a 1 FACES-SCENE a COM:VT-UNKNOWN FACES-SCENE" LINE+
+   v s\"    s\" surface \" type" LINE+
+   v s"    a 0 0 FACE-SCENE a 0 1 FACE-SCENE a 0 2 FACE-SCENE a 0 3 FACE-SCENE a 1 0 FACE-SCENE" LINE+
+   v s\"    s\" touch \" type" LINE+
+   v s"    a TOUCH-SCENE" LINE+
+   v s"    a 2 FACE-OF" LINE+
+   v s"    a TOUCH-SCENE" LINE+
+   v s\"    s\" offset \" type" LINE+
+   v s"    a 0 OFFSET-SCENE a -1 OFFSET-SCENE cr ;" LINE+
+   v PROGRAM-END ;
+
+\ IProbeBody.GetFaces, a VARIANT the library's IGetFaces types as IProbeFace,
+\ and IProbeFace.GetSurface, an IDispatch its IGetSurface types as
+\ IProbeSurface, stated by their lines and called.
+: TEST-ANSWERS ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   a s" com-bind-case.f" TMP-PATH {: out:str :}
+   s" a stated VARIANT is answered as a vector of the interface's type" T-LABEL
+   a a PROBE-PATH
+   s\" IProbeBody.GetFaces IProbeFace\nIProbeBody.Touch\nIProbeFace.GetSurface IProbeSurface\nIProbeSurface.Grow\nIProbeSurface.Offset\n"
+   out s" PROBE-BODY-GET-FACES ( ^ARENA:arena probe-body -- ^VEC:vector<probe-face> )" BOUND
+   a out FILE$ {: text:str :}
+   s" a stated IDispatch is answered as the interface's type, its member called by number" T-LABEL
+   text s\" : PROBE-FACE-GET-SURFACE ( ^ARENA:arena probe-face -- probe-surface )\n   {: a:^ obj:probe-face :}\n   a NEW-ARGS {: args:^ :}\n   a obj PROBE-FACE>UNKNOWN 1 READ# args COM:DISPATCH-CALL {: p1:^ :}\n   a p1 DISPATCH@ UNKNOWN>PROBE-SURFACE ;\n"
+   STR:CONTAINS? TTRUE
+   s" stated answers, their nulls and errors, the cast for a vtable word, and an [in, out] number and an [out] object, bool and real by number" T-LABEL
+   a out  a out ANSWER-CALLER$
+   s" faces 0; 2; E-VARIANT; E-VARIANT; surface 2.50 42; null; null; 80004005; 80004003; touch 80004002; 7; offset 1.50 null false; 1.50 face true;"
+   PRINTS
+   s" a record going in holds a stated interface's object cast, and the file loads" T-LABEL
+   a a PROBE-PATH s\" IProbeBody.GetFaces IProbeFace\nIProbeBody.Keep\n" s" I"
+   s\"   [: x SCRIPTING-PROBE--HOLDER:PIECE @ PROBE-FACE>UNKNOWN >PROBE-FACE\n      PROBE-FACE>UNKNOWN p COM:UNKNOWN>FIELD ;] ARENA:WITH ;\n"
+   WRITES
+   s" a put is called by number as a put, an enum member named Drop leaves its body alone, and the file loads" T-LABEL
+   a a PROBE-PATH s\" IProbeFace.GetSurface IProbeSurface\nIProbeSurface.Fate\n" s" I"
+   s\"   p1 COM:VT-I4 a args +ARG COM:N>VARIANT\n   a obj PROBE-SURFACE>UNKNOWN 9 COM:DISPATCH-PROPERTYPUT args COM:DISPATCH-CALL {: result:^ :} ;\n"
+   WRITES
+   s" an object answered by number of an interface called through its vtable is cast, and the file loads" T-LABEL
+   a a PROBE-PATH s\" IProbeCell.Text\nIProbeFace.GetSurface IProbeSurface\nIProbeSurface.Owner\n" s" I"
+   s\"  {: p1:^ :}\n   a a p1 OBJECT@ >PROBE-CELL ;\n" WRITES ;
+
+\ The manifest's text from the probe library is rejected printing `want`.
+: ANSWER-REJECTED ( CMD:command ^ARENA:arena str str -- CMD:command )
+   {: a:^ text:str want:str :}
+   a a PROBE-PATH text s" I" 65 want REJECTS ;
+
+: TEST-ANSWER-REJECTIONS ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   s" a stated answer the library has no twin for is rejected" T-LABEL
+   a s\" IProbeBody.GetOther IProbeFace\n"
+   s" :1: `IProbeBody.GetOther IProbeFace` states an answer the library does not: IProbeBody has no member IGetOther"
+   ANSWER-REJECTED
+   s" a stated answer the twin types otherwise is rejected with the twin's type" T-LABEL
+   a s\" IProbeBody.GetFaces IProbeSurface\n"
+   s" :1: `IProbeBody.GetFaces IProbeSurface` states an answer the library does not: IProbeBody.IGetFaces answers VT_PTR to VT_USERDEFINED interface IProbeFace"
+   ANSWER-REJECTED
+   s" an answer stated of a member the library types is rejected" T-LABEL
+   a s\" IProbeBody.Tally IProbeFace\n"
+   s" :1: `IProbeBody.Tally IProbeFace` states an answer that is not an IDispatch or a VARIANT: IProbeBody.Tally answers VT_I4"
+   ANSWER-REJECTED
+   s" a stated interface not deriving from IDispatch is rejected" T-LABEL
+   a s\" IProbeBody.GetCell IProbeCell\n"
+   s" :1: `IProbeBody.GetCell IProbeCell` states an answer no member can be called on by its number: IProbeCell does not derive from IDispatch"
+   ANSWER-REJECTED
+   s" a line alike up to the blank with the one before it is rejected" T-LABEL
+   a s\" IProbeBody.GetFaces\nIProbeBody.GetFaces IProbeFace\n"
+   s" :2: `IProbeBody.GetFaces IProbeFace` does not follow the line before it in byte order"
+   ANSWER-REJECTED
+   s" a line with two blanks is rejected" T-LABEL
+   a s\" IProbeBody.GetFaces  IProbeFace\n"
+   s" :1: `IProbeBody.GetFaces  IProbeFace` is not Interface.Member" ANSWER-REJECTED
+   s" a member of a stated interface taking a pointer to raw numbers is rejected" T-LABEL
+   a s\" IProbeFace.GetSurface IProbeSurface\nIProbeSurface.Raw\n"
+   s" :2: `IProbeSurface.Raw` cannot be called by its number, as a member of IProbeSurface, which a line names as an answer, is: it has a pointer to raw numbers"
+   ANSWER-REJECTED
+   s" a member of a stated interface taking a record is rejected" T-LABEL
+   a s\" IProbeFace.GetSurface IProbeSurface\nIProbeSurface.Edit\n" s"  is: it has a record" ANSWER-REJECTED
+   s" a member of a stated interface answering an array of records is rejected" T-LABEL
+   a s\" IProbeFace.GetSurface IProbeSurface\nIProbeSurface.Edits\n" s"  is: it has an array of records" ANSWER-REJECTED
+   s" a member of a stated interface answering an [out] array of VARIANTs is rejected" T-LABEL
+   a s\" IProbeFace.GetSurface IProbeSurface\nIProbeSurface.Fill\n"
+   s"  is: it has an [out] array of a type COM:REF>VARIANT does not take" ANSWER-REJECTED
+   s" a putref of a stated interface is rejected" T-LABEL
+   a s\" IProbeFace.GetSurface IProbeSurface\nIProbeSurface.Mark\n" s"  is: it is a putref" ANSWER-REJECTED ;
+
 \ IFileSystem stripped of IFile is the type `system`, and FileAttribute's
 \ System the constant SYSTEM.
 : TEST-REPEATS ( CMD:command ^ARENA:arena -- CMD:command )
@@ -1979,6 +2403,7 @@ CAST: N>ARRAY ( n -- COM:array )
    {: a:^ :}
    [: a TEST-FIXTURE a TEST-IN-OUT a TEST-RECORD-MEMBERS a TEST-RECORDS-IN
       a TEST-VOUCHED
+      a TEST-ANSWERS a TEST-ANSWER-REJECTIONS
       a TEST-BSTR-OPTION
       a TEST-REPEATS a TEST-PROBE
       a TEST-REJECTIONS a TEST-BREAKS a TEST-CAST a TEST-PACKAGE ;] CMD:WITH-COMMAND ;

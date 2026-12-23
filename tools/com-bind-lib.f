@@ -1,13 +1,15 @@
 \ com-bind-lib.f - package COM-BIND, the command tools/com-bind.f runs: typed
 \ Habu bindings to the members a manifest names in a COM type library.
-\ The manifest holds sorted, distinct lines, each `Interface.Member` or, with
-\ no dot, the name of a coclass of the library. Each interface it names gets
+\ The manifest holds distinct lines, sorted by their text up to a blank, each
+\ `Interface.Member`, `Interface.Member Interface` or, with no dot, the name
+\ of a coclass of the library. Each interface it names gets
 \ a NEWTYPE, its IID, a cast through QUERY, a public upcast
 \ to COM:unknown, STEM>UNKNOWN, and a public null pointer of its type,
 \ NULL-STEM, for an argument that names no object; each member a word per
 \ accessor, calling the vtable slot its FUNCDESC's oVft gives in the
-\ interface or the nearest base that declares it; the enums the signatures
-\ name get constants, and the records they name, or a record's field does,
+\ interface or the nearest base that declares it, or its number where a line
+\ states the interface as an answer; the enums the signatures name get
+\ constants, and the records they name, or a record's field does,
 \ structures; each coclass its class ID, after the IIDs,
 \ `GUID: NAME-CLSID` with the GUID of its own TYPEATTR, which
 \ COM:CREATE-INSTANCE takes with IUnknown's IID to create it as .NET's
@@ -16,12 +18,13 @@
 \ no vtable. As .NET interop does: a cast >STEM of a
 \ null COM:unknown answers NULL-STEM and calls nothing, as `:?>` of null
 \ answers null; a member's call through a null interface throws E-COM with
-\ E_POINTER (COM:METHOD); and a member ends with COM:DONE-OF naming the
-\ manifest interface's IID, the declaring interface .NET asks
-\ ISupportErrorInfo about, so a failure's description is taken only when the
-\ called object vouches for it. A name is the library's in kebab case, a
-\ digit kept with the word before it, PREFIX stripped from interface names
-\ only: NAME is the coclass's, unstripped, as an enum's or a record's is.
+\ E_POINTER (COM:METHOD); and a member called through its slot ends with
+\ COM:DONE-OF naming the manifest interface's IID, the declaring interface
+\ .NET asks ISupportErrorInfo about, so a failure's description is taken
+\ only when the called object vouches for it. A name is the library's in
+\ kebab case, a digit kept with the word before it, PREFIX stripped from
+\ interface names only: NAME is the coclass's, unstripped, as an enum's or a
+\ record's is.
 \ An in-parameter is taken in order and the [retval] answered first, then the
 \ other out-parameters in order; a parameter flagged neither in nor out is an
 \ in-parameter. An [out] or [in, out] pointer to a number crosses in a cell,
@@ -66,7 +69,34 @@
 \ whether the member kept or replaced the one it was given. The caller's
 \ vector is never written, so a failed call leaves it as it was. A member
 \ whose signature holds a type no binding maps is rejected, and no file is
-\ written. Given --cast
+\ written. A line `Interface.Member Interface` states which interface of the
+\ library a member answers that the library types as an IDispatch or a
+\ VARIANT. The library must say so itself: the member named I and the
+\ member's name, IGetFaces for GetFaces, answers exactly that interface as
+\ its [retval]; else the line is rejected with what the library says of that
+\ member. The word then answers the interface's type with no QueryInterface:
+\ for an IDispatch the object, NULL-STEM for a null one or VT_EMPTY, and for
+\ a VARIANT the objects of the array it holds, ^VEC:vector<type>, empty for
+\ VT_EMPTY or a null array. An object must arrive as VT_DISPATCH: any other
+\ type, or a VARIANT that holds no array, throws COM:E-VARIANT. Such a
+\ pointer is an IDispatch and maybe not the interface's vtable, so each word
+\ of an interface a line names as an answer calls its member by its number,
+\ through COM:DISPATCH-CALL. A number names another member in another class
+\ of objects, so the type comes only from its cast, >STEM, or from a member
+\ the library types. Called by number, a word keeps its effect: an
+\ in-parameter crosses in a VARIANT of its type, a VARIANT itself, and an
+\ out- or [in, out] parameter by reference to one. A failure throws the
+\ HRESULT and description the called object gives for this call in its
+\ EXCEPINFO, asking no ISupportErrorInfo, and one of Invoke itself its
+\ HRESULT and the error object's description, as COM:DONE does. A null
+\ COM:array taken throws E-COM. A member that takes a pointer to raw
+\ numbers, a record or an array of records, answers through an [out] array
+\ of a type COM:REF>VARIANT does not take, or is a putref cannot be called
+\ by number and is rejected, as is a stated interface that does not derive
+\ from IDispatch. Where a vtable word, or a record going in, takes an
+\ interface called by number, the word casts it through >STEM first, as it
+\ does what a member called by number answers of an interface called through
+\ its vtable. Given --cast
 \ WORD FILE, each cast calls WORD in place of QUERY, with QUERY's arguments
 \ and then the interface's name in the library,
 \ ( ^ARENA:arena COM:unknown ^u8 str -- COM:unknown ), and the file requires
@@ -160,6 +190,13 @@ private
 \ Not a helper: the file calls COM:REGISTERED-RECORD-INFO, so requires
 \ src/lib/com-typelib.f.
 16777216 constant USE-RECORDS-IN
+\ A call by member number, which requires src/lib/com-dispatch.f; then the
+\ readers of the object a VARIANT holds, of one that must be VT_DISPATCH, and
+\ of an array of those.
+33554432 constant USE-NUMBER
+67108864 constant USE-OBJECT-AT
+134217728 constant USE-DISPATCH-AT
+268435456 constant USE-DISPATCHES-AT
 
 \ The options given, a bit each.
 1 constant GIVEN-TYPELIB
@@ -171,19 +208,23 @@ private
 64 constant GIVEN-CAST
 128 constant GIVEN-BSTR-OPTION
 
-\ A manifest line; its member is empty, at the line's end, only on a line
-\ naming a coclass.
+\ A manifest line, its names slices of it; its member is empty, at the line's
+\ end, only on a line naming a coclass, and so is its answer on a line stating
+\ none.
 STRUCTURE entry DERIVE addr
    FIELD iface str
    FIELD member str
+   FIELD answer str
    FIELD line n
 ;STRUCTURE
 
-\ A manifest interface, its vtable type and the first line naming it.
+\ A manifest interface, its vtable type, the first line naming it and whether
+\ a line names it as an answer, so its members are called by number.
 STRUCTURE iface DERIVE addr
    FIELD name str
    FIELD type ^COM:type
    FIELD from ^entry
+   FIELD numbered bool
 ;STRUCTURE
 
 \ A manifest coclass, its type and the line naming it.
@@ -391,11 +432,17 @@ TYPED-VARIABLE JOB ^job
    s" : `" REJECTION:EMIT-STR  s REJECTION:EMIT-STR
    s" ` " REJECTION:EMIT-STR ;
 
-\ The entry's line: both names are slices of it.
-: ENTRY-TEXT ( ^entry -- str )
-   {: e:^ :}
+\ The entry's line up to the end of its name `last`.
+: ENTRY-TO ( ^entry str -- str )
+   {: e:^ last:str :}
    e ENTRY-IFACE @ STR:DATA
-   e ENTRY-MEMBER @ STR:DATA e ENTRY-MEMBER @ STR:LEN + over - >str ;
+   last STR:DATA last STR:LEN + over - >str ;
+
+\ The entry's line.
+: ENTRY-TEXT ( ^entry -- str ) dup ENTRY-ANSWER @ ENTRY-TO ;
+
+\ The entry's line up to its blank, which orders the lines.
+: ENTRY-KEY ( ^entry -- str ) dup ENTRY-MEMBER @ ENTRY-TO ;
 
 : ENTRY-OPEN ( ^entry -- )
    {: e:^ :}
@@ -723,37 +770,46 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    LIB-ID {: g:^ major:n minor:n :}
    g +GUID s"  " +$ major +N s" ." +$ minor +N ;
 
-: NEW-ENTRY ( str str n -- )
-   {: iname:str mname:str n:n :}
+: NEW-ENTRY ( str str str n -- )
+   {: iname:str mname:str answer:str n:n :}
    JOB @ JOB-ENTRIES @ VEC:PUSH {: e:^ :}
    iname e ENTRY-IFACE !
    mname e ENTRY-MEMBER !
+   answer e ENTRY-ANSWER !
    n e ENTRY-LINE ! ;
 
-: LAST-LINE ( -- str )
+: LAST-KEY ( -- str )
    JOB @ JOB-ENTRIES @ {: v:^ :}
    v VEC:COUNT 0= if s" " exit then
-   v v VEC:COUNT 1- VEC:AT ENTRY-TEXT ;
+   v v VEC:COUNT 1- VEC:AT ENTRY-KEY ;
 
 : NOT-MEMBER ( n str -- )
    LINE-OPEN s" is not Interface.Member" REJECTION:EMIT-STR
-   s" write one `Interface.Member`, or a coclass's name, a line" STOP-DATA ;
+   s" write one `Interface.Member`, `Interface.Member Interface` or a coclass's name a line" STOP-DATA ;
 
-\ An `Interface.Member` line, or a coclass's name with no dot, after the line
-\ before it in byte order; a line with no dot splits at an index past its end.
+\ The text before its first `c` and after it, and whether it holds one; the
+\ text after none is empty, at the text's end.
+: HALVES ( str n -- str str bool )
+   {: s:str c:n :}
+   s c 0 STR:SPLIT-NEXT drop {: before:str next:n :}
+   next s STR:LEN min {: at:n :}
+   before  s at s STR:LEN at - STR:SLICE  next s STR:LEN > 0= ;
+
+\ An `Interface.Member` line, which may state its answer after a blank, or a
+\ coclass's name with no dot, after the line before it in byte order.
 : ENTRY ( str n -- )
    {: s:str n:n :}
-   s [char] . 0 STR:SPLIT-NEXT drop {: iname:str next:n :}
-   next s STR:LEN > 0= {: dotted:bool :}
-   next s STR:LEN min {: at:n :}
-   s at s STR:LEN at - STR:SLICE {: mname:str :}
+   s 32 HALVES {: key:str answer:str stated:bool :}
+   key [char] . HALVES {: iname:str mname:str dotted:bool :}
    iname STR:LEN 0=  mname STR:LEN 0= or
-   mname [char] . STR:COUNT-CHAR 0<> or  dotted and if n s NOT-MEMBER then
-   LAST-LINE s STR:< 0= JOB @ JOB-ENTRIES @ VEC:COUNT 0<> and if
+   mname [char] . STR:COUNT-CHAR 0<> or  dotted and
+   dotted 0=  answer 32 STR:COUNT-CHAR 0<> or  stated and  or
+   if n s NOT-MEMBER then
+   LAST-KEY key STR:< 0= JOB @ JOB-ENTRIES @ VEC:COUNT 0<> and if
       n s LINE-OPEN s" does not follow the line before it in byte order" REJECTION:EMIT-STR
       s" sort the manifest's lines by their bytes, each once" STOP-DATA
    then
-   iname mname n NEW-ENTRY ;
+   iname mname answer n NEW-ENTRY ;
 
 : READ-LINE ( str ^n -- )
    {: s:str count:^ :}
@@ -783,11 +839,10 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    a ti COM:READ-TYPE {: t:^ :}
    t t COM-TYPE:KIND @ COM:TKIND-INTERFACE = ;
 
-\ The ITypeInfo of the type the line names before any dot; a name the library
-\ does not declare is rejected with `help`.
-: FOUND-TYPE ( ^entry str -- COM:unknown )
-   {: e:^ help:str :}
-   e ENTRY-IFACE @ {: s:str :}
+\ The ITypeInfo of the type `s` the line names; a name the library does not
+\ declare is rejected with `help`.
+: FOUND-TYPE ( ^entry str str -- COM:unknown )
+   {: e:^ s:str help:str :}
    ARENA@ JOB @ JOB-LIB @ s COM:FIND-TYPE {: ti:COM:unknown found:bool :}
    found 0= if
       e ENTRY-OPEN
@@ -803,11 +858,11 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       v i VEC:AT IFACE-NAME @ s STR:= if true unloop exit then
    loop false ;
 
-: ADD-IFACE ( ^entry -- )
-   {: e:^ :}
-   e ENTRY-IFACE @ {: s:str :}
+\ Adds the interface of the name the line holds, once.
+: ADD-IFACE ( ^entry str -- )
+   {: e:^ s:str :}
    s IFACE? if exit then
-   e s" name an interface the type library declares" FOUND-TYPE VTABLE-OF {: t:^ ok:bool :}
+   e s s" name an interface the type library declares" FOUND-TYPE VTABLE-OF {: t:^ ok:bool :}
    ok 0= if
       e ENTRY-OPEN
       s" names a type with no vtable: " REJECTION:EMIT-STR s REJECTION:EMIT-STR
@@ -828,7 +883,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 : ADD-COCLASS ( ^entry -- )
    {: e:^ :}
    e ENTRY-IFACE @ {: s:str :}
-   ARENA@ e COCLASS-HELP FOUND-TYPE COM:READ-TYPE {: t:^ :}
+   ARENA@ e s COCLASS-HELP FOUND-TYPE COM:READ-TYPE {: t:^ :}
    t COM-TYPE:KIND @ COM:TKIND-COCLASS <> if
       e ENTRY-OPEN
       s" names a type that is not a coclass: " REJECTION:EMIT-STR
@@ -841,21 +896,41 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    t c COCLASS-TYPE !
    e c COCLASS-FROM ! ;
 
+\ The manifest interface of the name.
+: IFACE-NAMED ( str -- ^iface )
+   {: s:str :}
+   JOB @ JOB-IFACES @ {: v:^ :}
+   v 0 VEC:AT
+   v VEC:COUNT 0 ?do
+      v i VEC:AT {: f:^ :}
+      f IFACE-NAME @ s STR:= if drop f then
+   loop ;
+
+: IFACE-TYPE-OF ( str -- ^COM:type ) IFACE-NAMED IFACE-TYPE @ ;
+
+\ Whether the name is an interface whose members are called by number.
+: NUMBERED? ( str -- bool )
+   {: s:str :}
+   s IFACE? 0= if false exit then
+   s IFACE-NAMED IFACE-NUMBERED @ ;
+
+: STATES? ( ^entry -- bool ) ENTRY-ANSWER @ STR:LEN 0<> ;
+
+\ Adds the interface the line states as an answer, called by number.
+: ADD-ANSWER ( ^entry -- )
+   {: e:^ :}
+   e STATES? 0= if exit then
+   e e ENTRY-ANSWER @ ADD-IFACE
+   true e ENTRY-ANSWER @ IFACE-NAMED IFACE-NUMBERED ! ;
+
+\ Adds the types the lines name, the interfaces only an answer names last.
 : ADD-TYPES ( -- )
    JOB @ JOB-ENTRIES @ {: v:^ :}
    v VEC:COUNT 0 ?do
       v i VEC:AT {: e:^ :}
-      e COCLASS-LINE? if e ADD-COCLASS else e ADD-IFACE then
-   loop ;
-
-: IFACE-TYPE-OF ( str -- ^COM:type )
-   {: s:str :}
-   JOB @ JOB-IFACES @ {: v:^ :}
-   v 0 VEC:AT IFACE-TYPE @
-   v VEC:COUNT 0 ?do
-      v i VEC:AT {: f:^ :}
-      f IFACE-NAME @ s STR:= if drop f IFACE-TYPE @ then
-   loop ;
+      e COCLASS-LINE? if e ADD-COCLASS else e e ENTRY-IFACE @ ADD-IFACE then
+   loop
+   v VEC:COUNT 0 ?do v i VEC:AT ADD-ANSWER loop ;
 
 : INT-VT? ( n -- bool )
    {: vt:n :}
@@ -1171,6 +1246,76 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    c C-VARIANT = if USE-COPY USE then
    c C-RECORD-REF = if USE-NATIVE-RECORD USE then ;
 
+\ The reader of an object that must be VT_DISPATCH, and of an array of them.
+: USE-DISPATCH ( -- ) USE-OBJECT-AT USE  USE-DISPATCH-AT USE ;
+
+: USE-DISPATCHES ( -- ) USE-DISPATCH  USE-DISPATCHES-AT USE  USE-VECTOR USE ;
+
+\ As NOTE-USES, for a member called by number.
+: NOTE-NUMBERED ( ^COM:param n -- )
+   {: p:^ c:n :}
+   p ANSWERED? 0= if exit then
+   c C-UNKNOWN = c C-TYPED = or if USE-OBJECT-AT USE then
+   c C-TYPED = if
+      p VALUE-DESC INNER-TYPE COM-DESC:NAME @ NUMBERED? if USE-DISPATCH then
+   then ;
+
+\ Notes the readers of the member's parameter, of class c.
+: NOTE-READERS ( ^entry ^COM:param n -- )
+   {: e:^ p:^ c:n :}
+   e ENTRY-IFACE @ NUMBERED? {: numbered:bool :}
+   e STATES? p RETVAL? and if
+      c C-VARIANT = if USE-DISPATCHES exit then
+      numbered if USE-DISPATCH exit then
+   then
+   p c numbered if NOTE-NUMBERED else NOTE-USES then ;
+
+\ What COM:DISPATCH-CALL cannot pass that the parameter is, empty for none.
+: UNPASSED ( ^COM:param -- str )
+   {: p:^ :}
+   p PARAM-CLASS {: c:n :}
+   c C-BYTES = if s" a pointer to raw numbers" exit then
+   c C-RECORD-REF = if s" a record" exit then
+   c C-RECORDS = if s" an array of records" exit then
+   c C-ARRAY =  p OUT? and  p RETVAL? 0= and if
+      p VALUE-DESC INNER-TYPE {: d:^ :}
+      d CLASS {: in:n :}
+      in CELL-CLASS?  in C-STR = or  in C-UNKNOWN = or  in C-TYPED = or
+      d COM-DESC:VT @ COM:VT-DATE = or 0= if
+         s" an [out] array of a type COM:REF>VARIANT does not take" exit
+      then
+   then
+   s" " ;
+
+\ Opens the rejection of a member of an interface called by number.
+: UNNUMBERED-OPEN ( ^entry -- )
+   {: e:^ :}
+   e ENTRY-OPEN
+   s" cannot be called by its number, as a member of " REJECTION:EMIT-STR
+   e ENTRY-IFACE @ REJECTION:EMIT-STR
+   s" , which a line names as an answer, is: " REJECTION:EMIT-STR ;
+
+: UNNUMBERED-HELP ( -- )
+   s" drop the member from the manifest, or the interface as an answer"
+   STOP-DATA ;
+
+: CHECK-PASSED ( ^entry ^COM:func n -- )
+   {: e:^ f:^ i:n :}
+   f COM-FUNC:PARAMS @ i VEC:AT UNPASSED {: s:str :}
+   s STR:LEN 0= if exit then
+   e UNNUMBERED-OPEN
+   s" it has " REJECTION:EMIT-STR  s REJECTION:EMIT-STR
+   f i PARAM-NOTE
+   UNNUMBERED-HELP ;
+
+\ A putref: COM:DISPATCH-CALL names the value of a put alone.
+: CHECK-PUTREF ( ^entry ^COM:func -- )
+   {: e:^ f:^ :}
+   f COM-FUNC:INVOKE @ INVOKE-PUTREF <> if exit then
+   e UNNUMBERED-OPEN
+   s" it is a putref" REJECTION:EMIT-STR
+   UNNUMBERED-HELP ;
+
 \ Whether the GUID's 16 bytes are all 0, GUID_NULL, the GUID of a record
 \ the library gives none.
 : NULL-GUID? ( ^u8 -- bool )
@@ -1195,13 +1340,17 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    f COM-FUNC:PARAMS @ i VEC:AT {: p:^ :}
    p PARAM-CLASS {: c:n :}
    c C-NONE = if e f i REJECT-PARAM then
-   p c NOTE-USES
+   e ENTRY-IFACE @ NUMBERED? if e f i CHECK-PASSED then
+   e p c NOTE-READERS
    e f i p VALUE-DESC NOTE-TYPES
    p RECORDS-IN? if e f i p VALUE-DESC INNER-TYPE COM-DESC:NAME @ CHECK-GUID then ;
 
 : CHECK-FUNC ( ^entry ^COM:func -- )
    {: e:^ f:^ :}
    f COM-FUNC:RESULT @ COM-DESC:VT @ COM:VT-HRESULT <> if e f REJECT-RESULT then
+   e ENTRY-IFACE @ NUMBERED? if
+      e f CHECK-PUTREF  USE-NUMBER USE  USE-VECTOR USE
+   then
    f COM-FUNC:PARAMS @ VEC:COUNT 0 ?do e f i CHECK-PARAM loop ;
 
 : BIND ( ^entry ^COM:func -- )
@@ -1242,10 +1391,130 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    found 0= if 0 exit then
    e b RECURSE ;
 
+\ Whether the type derives from IDispatch, whose Invoke takes a member's
+\ number.
+: DISPATCHES? ( ^COM:type -- bool )
+   {: t:^ :}
+   t COM-TYPE:BASES @ {: v:^ :}
+   v VEC:COUNT 0 ?do
+      v i VEC:AT @ s" IDispatch" STR:= if true unloop exit then
+   loop
+   t BASE {: b:^ found:bool :}
+   found 0= if false exit then
+   b RECURSE ;
+
+\ The type the function answers as its [retval], none for no [retval].
+: RETVAL-DESC ( ^COM:func -- nullable<COM:desc> )
+   COM-FUNC:PARAMS @ {: v:^ :}
+   v VEC:COUNT 0 ?do
+      v i VEC:AT {: p:^ :}
+      p COM-PARAM:DESC @ UNALIASED {: d:^ :}
+      p RETVAL? d POINTER? and if d INNER-TYPE NULLABLE:SOME unloop exit then
+   loop
+   NULLABLE:NONE ;
+
+\ What the member of the name answers in the type or its nearest base that
+\ declares one, none for nothing, and whether any declares it.
+: MEMBER-ANSWER ( ^COM:type str -- nullable<COM:desc> bool )
+   {: t:^ s:str :}
+   t COM-TYPE:FUNCS @ {: v:^ :}
+   false v VEC:COUNT 0 ?do
+      v i VEC:AT {: f:^ :}
+      f COM-FUNC:NAME @ s STR:= if
+         drop true
+         f RETVAL-DESC {: d:nullable<COM:desc> :}
+         d NULLABLE:SOME? if drop d true unloop exit then
+      then
+   loop
+   if NULLABLE:NONE true exit then
+   t BASE {: b:^ found:bool :}
+   found 0= if NULLABLE:NONE false exit then
+   b s RECURSE ;
+
+\ Whether the type is a pointer to the interface of the name.
+: POINTS-TO? ( ^COM:desc str -- bool )
+   {: d:^ s:str :}
+   d POINTER? 0= if false exit then
+   d INNER-TYPE {: in:^ :}
+   in IFACE-KIND?  in COM-DESC:NAME @ s STR:= and ;
+
+\ The name of the member that must type the entry's stated answer.
+: TWIN$ ( ^entry -- str )
+   {: e:^ :}
+   ARENA@ ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   s" I" v VEC:APPEND  e ENTRY-MEMBER @ v VEC:APPEND
+   v VEC:BYTES ;
+
+\ Writes what the library says of the entry's interface's member `m`.
+: SAID ( ^entry str nullable<COM:desc> bool -- )
+   {: e:^ m:str d:nullable<COM:desc> found:bool :}
+   e ENTRY-IFACE @ REJECTION:EMIT-STR
+   found 0= if
+      s"  has no member " REJECTION:EMIT-STR m REJECTION:EMIT-STR exit
+   then
+   s" ." REJECTION:EMIT-STR  m REJECTION:EMIT-STR
+   s"  answers " REJECTION:EMIT-STR
+   d MATCH nullable
+      none OF s" nothing" REJECTION:EMIT-STR ENDOF
+      some OF DESC-TEXT ENDOF
+   ;MATCH ;
+
+: STATED-HELP ( -- )
+   s" state an answer only of a member the library types as an IDispatch or a VARIANT, and as the interface its member I and that name answers"
+   STOP-DATA ;
+
+\ Rejects the entry unless the library types its answer, in the member named I
+\ and the entry's member's name, as the interface it states.
+: CHECK-TWIN ( ^entry -- )
+   {: e:^ :}
+   e TWIN$ {: m:str :}
+   e ENTRY-IFACE @ IFACE-TYPE-OF m MEMBER-ANSWER {: d:nullable<COM:desc> found:bool :}
+   d MATCH nullable
+      none OF ENDOF
+      some OF e ENTRY-ANSWER @ POINTS-TO? if exit then ENDOF
+   ;MATCH
+   e ENTRY-OPEN
+   s" states an answer the library does not: " REJECTION:EMIT-STR
+   e m d found SAID
+   STATED-HELP ;
+
+\ Whether the library types the answer as an IDispatch or a VARIANT.
+: UNTYPED? ( ^COM:desc -- bool )
+   {: d:^ :}
+   d COM-DESC:VT @ {: vt:n :}
+   vt COM:VT-DISPATCH =  vt COM:VT-VARIANT = or  d s" IDispatch" POINTS-TO? or ;
+
+\ Rejects the entry when the library types what its member answers.
+: CHECK-UNTYPED ( ^entry -- )
+   {: e:^ :}
+   e ENTRY-MEMBER @ {: m:str :}
+   e ENTRY-IFACE @ IFACE-TYPE-OF m MEMBER-ANSWER {: d:nullable<COM:desc> found:bool :}
+   d MATCH nullable
+      none OF ENDOF
+      some OF UNTYPED? if exit then ENDOF
+   ;MATCH
+   e ENTRY-OPEN
+   s" states an answer that is not an IDispatch or a VARIANT: " REJECTION:EMIT-STR
+   e m d found SAID
+   STATED-HELP ;
+
+\ Rejects a stated answer that is wrong, or that no call by number reaches.
+: CHECK-ANSWER ( ^entry -- )
+   {: e:^ :}
+   e STATES? 0= if exit then
+   e CHECK-TWIN
+   e CHECK-UNTYPED
+   e ENTRY-ANSWER @ {: s:str :}
+   s IFACE-TYPE-OF DISPATCHES? if exit then
+   e ENTRY-OPEN
+   s" states an answer no member can be called on by its number: " REJECTION:EMIT-STR
+   s REJECTION:EMIT-STR s"  does not derive from IDispatch" REJECTION:EMIT-STR
+   s" drop the interface from the line and cast the answer to it with its >STEM word" STOP-DATA ;
+
 : BIND-ENTRY ( ^entry -- )
    {: e:^ :}
    e ENTRY-IFACE @ {: iname:str :}
-   e iname IFACE-TYPE-OF BIND-IN 0<> if exit then
+   e iname IFACE-TYPE-OF BIND-IN 0<> if e CHECK-ANSWER exit then
    e ENTRY-OPEN
    s" names no member of " REJECTION:EMIT-STR  iname REJECTION:EMIT-STR
    s"  or its bases" REJECTION:EMIT-STR
@@ -1336,12 +1605,14 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s" HB-TARGET-WINDOWS? ?TARGET" +LINE
    s" require src/lib/com.f" +LINE
    s" require src/lib/com-variant.f" +LINE
+   USE-NUMBER USES? if s" require src/lib/com-dispatch.f" +LINE then
    USE-RECORDS-IN USES? if s" require src/lib/com-typelib.f" +LINE then
    s" require src/lib/arena.f" +LINE
    s" require src/lib/ffi-abi.f" +LINE
    s" require src/lib/float32.f" +LINE
    s" require src/lib/ieee754.f" +LINE
    s" require src/lib/le.f" +LINE
+   USE-DISPATCH-AT USES? if s" require src/lib/reason.f" +LINE then
    USE-VECTOR USES? if s" require src/lib/vector.f" +LINE then
    GIVEN-BSTR-OPTION GIVEN? if s" require src/lib/adt/option.f" +LINE then
    GIVEN-CAST GIVEN? if s" require " +$ JOB @ JOB-CAST-FILE @ +LINE then
@@ -1371,14 +1642,14 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    {: at:n :}
    JOB @ JOB-TEXT @ VEC:BYTES at TEXT-COUNT at - STR:SLICE ;
 
-\ Rejects the entry's interface's type name, written from `at`, when Habu
-\ cannot declare it.
-: REJECT-TYPE-NAME ( ^entry n -- )
-   {: e:^ at:n :}
+\ Rejects the interface's type name, written from `at`, when Habu cannot
+\ declare it.
+: REJECT-TYPE-NAME ( ^iface n -- )
+   {: f:^ at:n :}
    at WRITTEN {: s:str :}
    s DECLARABLE? if exit then
-   e ENTRY-OPEN
-   s" names interface `" REJECTION:EMIT-STR  e ENTRY-IFACE @ REJECTION:EMIT-STR
+   f IFACE-FROM @ ENTRY-OPEN
+   s" names interface `" REJECTION:EMIT-STR  f IFACE-NAME @ REJECTION:EMIT-STR
    s" `, which strips to " REJECTION:EMIT-STR  s STRIPS-TO
    s" give a shorter --strip" STOP-DATA ;
 
@@ -1388,7 +1659,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    f IFACE-FROM @ {: e:^ :}
    s" " +LINE
    s" NEWTYPE " +$ TEXT-COUNT {: at:n :}
-   e [: s +TYPE-NAME ;] +TYPE-NAMED e at REJECT-TYPE-NAME s" " +LINE
+   e [: s +TYPE-NAME ;] +TYPE-NAMED f at REJECT-TYPE-NAME s" " +LINE
    s" GUID: " +$ e [: s +STEM s" -IID" +$ ;] +NAMED s"  " +$
    f IFACE-TYPE @ COM-TYPE:GUID @ +GUID s" " +LINE ;
 
@@ -1528,6 +1799,58 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s"    ARENA:ALLOC-DISPOSE {: p:^ len:n :}" +LINE
    s"    0 >U8 p len SPAN:MAKE SPAN:FILL" +LINE
    s"    p ;" +LINE ;
+
+: +NUMBER ( -- )
+   USE-NUMBER USES? 0= if exit then
+   s" " +LINE
+   s" \ A member called by its number, IDispatch's Invoke: READ# is its flags for a" +LINE
+   s" \ method or a property read, NEW-ARGS its arguments, in order, and +ARG an" +LINE
+   s" \ empty VARIANT added to them." +LINE
+   s" COM:DISPATCH-METHOD COM:DISPATCH-PROPERTYGET or constant READ#" +LINE
+   s" : NEW-ARGS ( ^ARENA:arena -- ^VEC:vector<^COM:value> )" +LINE
+   s"    ARENA:ALLOCATOR 0 [type] ^COM:value VEC:NEW ;" +LINE
+   s" : +ARG ( ^ARENA:arena ^VEC:vector<^COM:value> -- ^COM:value )" +LINE
+   s"    {: a:^ args:^ :}" +LINE
+   s"    a COM:VARIANT {: v:^ :}" +LINE
+   s"    v args VEC:PUSH !" +LINE
+   s"    v ;" +LINE ;
+
+: +OBJECT-AT ( -- )
+   USE-OBJECT-AT USES? 0= if exit then
+   s" " +LINE
+   s" \ The object a VARIANT holds, null for VT_EMPTY." +LINE
+   s" : OBJECT@ ( ^ARENA:arena ^COM:value -- COM:unknown )" +LINE
+   s"    dup COM:VARIANT-TYPE COM:VT-EMPTY = if 2drop COM:NULL exit then" +LINE
+   s"    COM:VARIANT>UNKNOWN ;" +LINE ;
+
+: +DISPATCH-AT ( -- )
+   USE-DISPATCH-AT USES? 0= if exit then
+   s" " +LINE
+   s" \ As OBJECT@, for an object called by member number: one held as VT_UNKNOWN," +LINE
+   s" \ which may not be its IDispatch, throws E-VARIANT too." +LINE
+   s" : DISPATCH@ ( ^ARENA:arena ^COM:value -- COM:unknown )" +LINE
+   s"    dup COM:VARIANT-TYPE COM:VT-UNKNOWN = if" +LINE
+   s\"       s\" expected DISPATCH, found UNKNOWN; a call by member number needs the object's IDispatch\"" +LINE
+   s"       COM:E-VARIANT REASON:THROW" +LINE
+   s"    then" +LINE
+   s"    OBJECT@ ;" +LINE ;
+
+: +DISPATCHES-AT ( -- )
+   USE-DISPATCHES-AT USES? 0= if exit then
+   s" " +LINE
+   s" \ The objects of the array a VARIANT holds, each read as DISPATCH@ reads one" +LINE
+   s" \ and made its type by the quotation; none for VT_EMPTY." +LINE
+   s" : DISPATCHES@ ( ^ARENA:arena ^COM:value width<t> [ COM:unknown -- t ] -- ^VEC:vector<t> )" +LINE
+   s"    {: a:^ v:^ w typed :}" +LINE
+   s"    a ARENA:ALLOCATOR 0 w VEC:NEW {: out:^ :}" +LINE
+   s"    v COM:VARIANT-TYPE COM:VT-EMPTY = if out exit then" +LINE
+   s"    v COM:VARIANT>ARRAY {: arr:COM:array :}" +LINE
+   s"    a COM:VARIANT {: x:^ :}" +LINE
+   s"    arr COM:ARRAY-COUNT 0 ?do" +LINE
+   s"       arr i x COM:ELEMENT>VARIANT" +LINE
+   s"       a x DISPATCH@ typed execute  out VEC:PUSH !" +LINE
+   s"    loop" +LINE
+   s"    out ;" +LINE ;
 
 \ The constant name no definition can take, and why.
 : UNDEFINABLE ( str -- )
@@ -1758,6 +2081,14 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    endcase
    s"  x " +$ r x +ACCESSOR s"  !" +$ ;
 
+\ The copy into the native record's field `off` bytes in of the object, whose
+\ interface `s` is called by number: its vtable, which the cast gives.
+: +CAST-FIELD ( str ^COM:var str n -- )
+   {: r:str x:^ s:str off:n :}
+   +IN s" [: x " +$ r x +ACCESSOR s"  @ " +$ s +STEM s" >UNKNOWN >" +$ s +STEM
+   +IN s"    " +$ s +STEM s" >UNKNOWN " +$ off +AT
+   s"  COM:UNKNOWN>FIELD ;] ARENA:WITH" +$ ;
+
 \ The copy of record `r`'s field `x` out of the structure into the zeroed
 \ native record, which gets its own BSTR, reference and VARIANT.
 : +WRITE-FIELD ( str ^COM:var -- )
@@ -1765,6 +2096,10 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    x FIELD-DESC {: d:^ :}
    x COM-VAR:OFFSET @ {: off:n :}
    d FIELD-CLASS {: c:n :}
+   c C-TYPED = if
+      d INNER-TYPE COM-DESC:NAME @ {: s:str :}
+      s NUMBERED? if r x s off +CAST-FIELD exit then
+   then
    +IN s" x " +$ r x +ACCESSOR s"  " +$
    c C-RECORD = if off +AT s"  " +$ d COM-DESC:NAME @ s" !" +CONVERTER exit then
    s" @ " +$
@@ -2009,6 +2344,20 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       p OUT? 0= if s"  " +$ p false PARAM-TOKEN then
    loop ;
 
+\ Whether the member's line states what its parameter, the [retval], answers.
+: STATED? ( ^bind ^COM:param -- bool )
+   {: b:^ p:^ :}
+   p RETVAL?  b BIND-FROM @ STATES? and ;
+
+\ The type a stated answer has: a VARIANT's is an array.
+: +STATED-TYPE ( ^bind ^COM:param -- )
+   {: b:^ p:^ :}
+   b BIND-FROM @ ENTRY-ANSWER @ {: s:str :}
+   p PARAM-CLASS C-VARIANT = if
+      s" ^VEC:vector<" +$ s +TYPE-NAME s" >" +$ exit
+   then
+   s +TYPE-NAME ;
+
 \ The [retval]'s type when `ret` is true, else the other answered
 \ parameters' in order.
 : +OUTS ( ^bind bool -- )
@@ -2016,7 +2365,8 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    b PARAM-COUNT 0 ?do
       b i PARAM {: p:^ :}
       p ANSWERED?  p RETVAL? bool>n ret bool>n = and if
-         s"  " +$ p true PARAM-TOKEN
+         s"  " +$
+         b p STATED? if b p +STATED-TYPE else p true PARAM-TOKEN then
       then
    loop ;
 
@@ -2130,6 +2480,14 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    c C-RECORDS = if i +CELL-LOCAL s"  ARRAY@ ARRAY>N COM:PASS" +$ exit then
    c C-STR = if s" a " +$ i +LOCAL s"  COM:>BSTR COM:PASS" +$ exit then
    c C-VARIANT = if s" a " +$ i +LOCAL s"  VALUE-COPY COM:PASS" +$ exit then
+   c C-TYPED = if
+      p VALUE-DESC INNER-TYPE COM-DESC:NAME @ {: s:str :}
+      s NUMBERED? {: cast:bool :}
+      cast if s" a " +$ then
+      i +LOCAL
+      cast if s"  " +$ s +STEM s" >UNKNOWN >" +$ s +STEM then
+      s"  " +$ s +STEM s" >UNKNOWN UNKNOWN>N COM:PASS" +$ exit
+   then
    i +LOCAL
    c case
       C-BOOL of s"  PASS-BOOL" endof
@@ -2139,10 +2497,6 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       C-VARIANT-REF of s"  FFI:>CELL COM:PASS" endof
       C-BYTES of s"  FFI:>CELL COM:PASS" endof
       C-ARRAY of s"  ARRAY>N COM:PASS" endof
-      C-TYPED of
-         s"  " +$ p VALUE-DESC INNER-TYPE COM-DESC:NAME @ +STEM
-         s" >UNKNOWN UNKNOWN>N COM:PASS"
-      endof
       s"  COM:PASS" swap
    endcase +$ ;
 
@@ -2180,13 +2534,67 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       s"  UNKNOWN>" +$ p VALUE-DESC INNER-TYPE COM-DESC:NAME @ +STEM
    then ;
 
+\ A stated answer: an array's objects, or the one object, which only a call
+\ by number leaves in a VARIANT.
+: +STATED ( ^bind ^COM:param n -- )
+   {: b:^ p:^ i:n :}
+   b BIND-FROM @ ENTRY-ANSWER @ {: s:str :}
+   +IN
+   p PARAM-CLASS C-VARIANT = if
+      s" a " +$ i +LOCAL s"  [type] " +$ s +TYPE-NAME
+      s"  [: UNKNOWN>" +$ s +STEM s"  ;] DISPATCHES@" +$ exit
+   then
+   b BIND-IFACE @ NUMBERED? if
+      s" a " +$ i +LOCAL s"  DISPATCH@" +$
+   else
+      i +LOCAL s"  UNKNOWN@" +$
+   then
+   s"  UNKNOWN>" +$ s +STEM ;
+
+\ The object of interface `s` the VARIANT of parameter i holds, as a member
+\ called by number left it: an IDispatch, cast to a vtable `s` is called by.
+: +HELD-OBJECT ( str n -- )
+   {: s:str i:n :}
+   s NUMBERED? if
+      s" a " +$ i +LOCAL s"  DISPATCH@ UNKNOWN>" +$ s +STEM exit
+   then
+   s" a a " +$ i +LOCAL s"  OBJECT@ >" +$ s +STEM ;
+
+\ The value the VARIANT of an answered parameter of a member called by number
+\ holds.
+: +HELD ( ^COM:param n -- )
+   {: p:^ i:n :}
+   +IN
+   p PARAM-CLASS {: c:n :}
+   c C-TYPED = if p VALUE-DESC INNER-TYPE COM-DESC:NAME @ i +HELD-OBJECT exit then
+   c C-STR =  c C-UNKNOWN = or if s" a " +$ then
+   p CELLED? if i +CELL-LOCAL else i +LOCAL then
+   c case
+      C-STR of
+         GIVEN-BSTR-OPTION GIVEN? if s"  COM:VARIANT>STR?" else s"  COM:VARIANT>STR" then
+      endof
+      C-INT of s"  COM:VARIANT>N" endof
+      C-ENUM of s"  COM:VARIANT>N" endof
+      C-BOOL of s"  COM:VARIANT>N 0<>" endof
+      C-R8 of s"  COM:VARIANT>R" endof
+      C-R4 of s"  COM:VARIANT>R" endof
+      C-UNKNOWN of s"  OBJECT@" endof
+      C-ARRAY of s"  COM:VARIANT>ARRAY" endof
+      s" " swap
+   endcase +$ ;
+
 \ The [retval]'s value when `ret` is true, else the other answered
 \ parameters' in order.
 : +ANSWERS ( ^bind bool -- )
    {: b:^ ret:bool :}
+   b BIND-IFACE @ NUMBERED? {: numbered:bool :}
    b PARAM-COUNT 0 ?do
       b i PARAM {: p:^ :}
-      p ANSWERED?  p RETVAL? bool>n ret bool>n = and if p i +ANSWER then
+      p ANSWERED?  p RETVAL? bool>n ret bool>n = and if
+         b p STATED? if b p i +STATED else
+            p i numbered if +HELD else +ANSWER then
+         then
+      then
    loop ;
 
 \ The caller's [in, out] records take the native records' fields once the
@@ -2200,6 +2608,101 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
          p VALUE-DESC COM-DESC:NAME @ s" @" +CONVERTER
       then
    loop ;
+
+\ The VARTYPE of an interface pointer of the library's type of the name:
+\ VT_DISPATCH when it derives from IDispatch.
+: OBJECT-VT ( str -- n )
+   {: s:str :}
+   s s" IDispatch" STR:= if COM:VT-DISPATCH exit then
+   ARENA@ JOB @ JOB-LIB @ s COM:FIND-TYPE {: ti:COM:unknown found:bool :}
+   found 0= if COM:VT-UNKNOWN exit then
+   ti VTABLE-OF drop DISPATCHES? if COM:VT-DISPATCH exit then
+   COM:VT-UNKNOWN ;
+
+\ The VARTYPE a VARIANT holds a value of the type as; an enum's is a long's.
+: HELD-VT ( ^COM:desc -- n )
+   {: d:^ :}
+   d POINTER? if d INNER-TYPE COM-DESC:NAME @ OBJECT-VT exit then
+   d COM:TKIND-ENUM USER-KIND? if COM:VT-I4 exit then
+   d COM-DESC:VT @ COM:VT-SAFEARRAY = if
+      d INNER-TYPE RECURSE COM:VT-ARRAY or exit
+   then
+   d COM-DESC:VT @ ;
+
+\ The VARTYPE of the parameter's value, by COM's names, and a blank. `+` adds
+\ VT_ARRAY: an `or` there could be an enum's constant OR.
+: +HELD-VT ( ^COM:param -- )
+   VALUE-DESC HELD-VT {: vt:n :}
+   vt COM:VT-ARRAY and 0<> {: array:bool :}
+   array if s" COM:VT-ARRAY " +$ then
+   s" COM:VT-" +$  vt COM:VT-ARRAY invert and COM:VT-NAME +$
+   array if s"  +" +$ then
+   s"  " +$ ;
+
+\ The taken value of parameter i stored in the VARIANT q writes.
+: +HOLD ( ^COM:param n [ -- ] -- )
+   {: p:^ i:n q :}
+   p PARAM-CLASS {: c:n :}
+   +IN i +LOCAL s"  " +$
+   c C-STR = if q execute s"  COM:STR>VARIANT" +$ exit then
+   c C-ARRAY = if q execute s"  COM:ARRAY>VARIANT" +$ exit then
+   c C-BOOL = if s" bool>n " +$ then
+   c C-TYPED = if p VALUE-DESC INNER-TYPE COM-DESC:NAME @ +STEM s" >UNKNOWN " +$ then
+   p +HELD-VT q execute
+   c C-R8 =  c C-R4 = or if s"  COM:R>VARIANT" +$ exit then
+   c C-UNKNOWN =  c C-TYPED = or if s"  COM:UNKNOWN>VARIANT" +$ exit then
+   s"  COM:N>VARIANT" +$ ;
+
+: +NEW-ARG ( -- ) s" a args +ARG" +$ ;
+
+\ The argument parameter i of a member called by number crosses in.
+: +ARGUMENT ( ^COM:param n -- )
+   {: p:^ i:n :}
+   p RETVAL? if exit then
+   p PARAM-CLASS {: c:n :}
+   c C-VARIANT-REF = if
+      +IN i +LOCAL s"  COM:VT-VARIANT " +$ +NEW-ARG s"  COM:REF>VARIANT" +$ exit
+   then
+   p OUT? if
+      +IN s" a COM:VARIANT {: " +$ i +LOCAL s" :^ :}" +$
+      +IN i +LOCAL s"  " +$ p +HELD-VT +NEW-ARG s"  COM:REF>VARIANT" +$ exit
+   then
+   p CELLED? if
+      +IN s" a COM:VARIANT {: " +$ i +CELL-LOCAL s" :^ :}" +$
+      p i [: i +CELL-LOCAL ;] +HOLD
+      +IN i +CELL-LOCAL s"  " +$ p +HELD-VT +NEW-ARG s"  COM:REF>VARIANT" +$ exit
+   then
+   c C-VARIANT = if +IN i +LOCAL s"  args VEC:PUSH !" +$ exit then
+   p i [: +NEW-ARG ;] +HOLD ;
+
+\ The local taking the VARIANT the call by number answers: the [retval]'s, or
+\ `result`, which nothing reads, for no [retval]. A `drop` there could be an
+\ enum's constant DROP.
+: +RESULT ( ^bind -- )
+   {: b:^ :}
+   b PARAM-COUNT 0 ?do
+      b i PARAM RETVAL? if s"  {: " +$ i +LOCAL s" :^ :}" +$ unloop exit then
+   loop
+   s"  {: result:^ :}" +$ ;
+
+\ The body of a member called by its number.
+: +NUMBERED-CALL ( ^bind -- )
+   {: b:^ :}
+   +IN s" a NEW-ARGS {: args:^ :}" +$
+   b PARAM-COUNT 0 ?do b i PARAM i +ARGUMENT loop
+   +IN s" a obj " +$ b BIND-IFACE @ +STEM s" >UNKNOWN " +$
+   b BIND-FUNC @ COM-FUNC:ID @ +N
+   b BIND-FUNC @ COM-FUNC:INVOKE @ INVOKE-PUT =
+   if s"  COM:DISPATCH-PROPERTYPUT" else s"  READ#" then +$
+   s"  args COM:DISPATCH-CALL" +$
+   b +RESULT ;
+
+\ The body of a member called through its vtable slot.
+: +VTABLE-CALL ( ^bind -- )
+   {: b:^ :}
+   b +OUT-SLOTS b +METHOD b +PASSES
+   +IN b BIND-IFACE @ +STEM s" -IID COM:DONE-OF" +$
+   b +UPDATES ;
 
 : +COMMENT ( ^bind -- )
    {: b:^ :}
@@ -2217,9 +2720,8 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    b +COMMENT
    s" : " +$ b BIND-FROM @ [: b +WORD-NAME ;] +NAMED
    s"  " +$ b +SIGNATURE
-   b +GROUP b +OUT-SLOTS b +METHOD b +PASSES
-   +IN b BIND-IFACE @ +STEM s" -IID COM:DONE-OF" +$
-   b +UPDATES
+   b +GROUP
+   b BIND-IFACE @ NUMBERED? if b +NUMBERED-CALL else b +VTABLE-CALL then
    b true +ANSWERS b false +ANSWERS
    s"  ;" +LINE ;
 
@@ -2235,6 +2737,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s" private" +LINE
    USE-I2-FIELD 2 * 1- USES? if s" " +LINE +LINES then
    +OUT-CELL +COPY +BSTR-CELL +OPTION-FIELD +NATIVE-RECORD
+   +NUMBER +OBJECT-AT +DISPATCH-AT +DISPATCHES-AT
    s" " +LINE ;
 
 : +BODY ( -- )
