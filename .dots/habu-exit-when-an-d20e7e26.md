@@ -1,0 +1,9 @@
+---
+title: Exit when an accept breaks instead of leaving a deaf server
+status: open
+priority: 2
+issue-type: task
+created-at: "2026-12-23T09:52:29.648223+01:00"
+---
+
+Problem: src/lib/net/http.f ACCEPT-FAILED's broken arm, a cancelled accept poll and a wake poll that ends call STOP-LISTENER, which logs and stops accepting on both sockets while the process lives, so every later client waits in the backlog until someone restarts it (the jb-fd500 worker, norbert's review of 2026-12-23); Joel 2026-12-22 for the descriptor bound: "you report error and exit, or drop connections". Acceptance: each such path reports an error line and ends the process (its unit restarts it), or the lead shows a path that recovers by itself; spec/HttpServe.tla models it with a liveness property that a deaf live listener fails; tests. Depends: none. Claim: unassigned.
