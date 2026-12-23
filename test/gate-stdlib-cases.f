@@ -799,6 +799,14 @@ SUITE oauth-link
    src/lib/net/oauth-link-test.f
 ;SUITE
 
+\ WEBHOOK's signed calls against openssl s_server on loopback, with
+\ certificates made at test time.
+HB-TARGET-WINDOWS? 0= [if]
+SUITE webhook
+   src/lib/net/webhook-test.f
+;SUITE
+[then]
+
 \ MODEL:CHAT against TEST-MODEL's replies on a loopback port.
 SUITE test-model
    src/lib/net/test-model-test.f

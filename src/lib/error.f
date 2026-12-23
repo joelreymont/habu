@@ -420,6 +420,8 @@ require src/os/env-base.f
 \ src/lib/net/test-ws-peer.f.
 \ The copy-on-write store's second block (package DB): -10350..-10359, minted
 \ in src/lib/db.f.
+\ Signed webhook calls (package WEBHOOK): -10360..-10369, minted in
+\ src/lib/net/webhook.f.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST
