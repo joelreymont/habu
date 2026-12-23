@@ -754,22 +754,59 @@ create UNESC-MAP
    lead UTF3-END >= lead UTF4-END < and if state lead SCAN-UTF4 exit then
    E-JSON-READ-STRING throw ;
 
-\ The offset at or after pos of the first quote, control byte, UTF-8 lead or
-\ backslash not of a one-letter escape, else the length; whether it passed one.
+\ A string is stepped over a cell at a time. Every target is little-endian,
+\ so a cell's lowest flagged byte is its first in the text.
+$0101010101010101 constant BYTE-ONES
+$8080808080808080 constant BYTE-TOPS
+DQ BYTE-ONES * constant DQ-BYTES
+BACKSLASH BYTE-ONES * constant BACKSLASH-BYTES
+SP BYTE-ONES * constant SP-BYTES
+
+\ The top bit of each byte of w below m's byte (at most $80), and maybe of
+\ bytes above the first; a borrow runs only upward, so the lowest is exact.
+: BYTES-BELOW ( n n -- n ) {: w:n m:n :}
+   w m - w invert and BYTE-TOPS and ;
+
+\ BYTES-BELOW's flags for the quotes and backslashes of w.
+: ESCAPE-BYTES ( n -- n ) {: w:n :}
+   w DQ-BYTES xor BYTE-ONES BYTES-BELOW
+   w BACKSLASH-BYTES xor BYTE-ONES BYTES-BELOW or ;
+
+\ The index of the first quote or backslash in the whole cells from i that
+\ end at or below len, else the index after those cells.
+: ESCAPE-SKIP ( ^u8 n n -- n ) {: p:^u8 i:n len:n :}
+   i begin dup CELL + len <= while
+      p over + CELL-VIEW @ ESCAPE-BYTES
+      dup 0<> if trailing-zeros 3 rshift + exit then drop
+   CELL + repeat ;
+
+\ As ESCAPE-SKIP, for the first byte PLAIN-END stops or escapes at: a quote,
+\ a backslash, a byte below SP or one of UTF1-MAX or more.
+: PLAIN-SKIP ( ^u8 n n -- n ) {: p:^u8 i:n len:n :}
+   i begin dup CELL + len <= while
+      p over + CELL-VIEW @ {: w:n :}
+      w ESCAPE-BYTES  w SP-BYTES BYTES-BELOW or  w BYTE-TOPS and or
+      dup 0<> if trailing-zeros 3 rshift + exit then drop
+   CELL + repeat ;
+
+\ The offset at or after pos of the first quote, control byte, byte of $80 or
+\ more or backslash not of a one-letter escape, else len; whether it passed one.
 : PLAIN-END ( str n -- n bool ) {: s:str pos:n :}
-   false
-   s STR:LEN pos ?do
-      s STR:DATA i + c@ {: c:n :}
+   s STR:DATA {: p:^u8 :}  s STR:LEN {: len:n :}
+   false pos begin
+      p swap len PLAIN-SKIP
+      dup len <
+   while
+      p over + c@ {: c:n :}
       c BACKSLASH = if
-         i 1+ s STR:LEN >= if i swap unloop exit then
-         s STR:DATA i 1+ + c@ SIMPLE-ESC? 0= if i swap unloop exit then
-         drop true 2
+         dup 1+ len >= if swap exit then
+         p over 1+ + c@ SIMPLE-ESC? 0= if swap exit then
+         nip true swap 2 +
       else
-         c SP < c UTF1-MAX >= or c DQ = or if i swap unloop exit then
-         1
+         c SP < c UTF1-MAX >= or c DQ = or if swap exit then
+         1+
       then
-   +loop
-   s STR:LEN swap ;
+   repeat drop len swap ;
 
 : SKIP-PLAIN ( ^cursor -- bool ) {: state:^ :}
    state CURSOR-SRC @ state CURSOR-SRC-LEN @ >str state CURSOR-POS @ PLAIN-END

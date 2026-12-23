@@ -1778,12 +1778,15 @@ HB-TARGET-WINDOWS? [if]
       JRT-STR-VEC @ JSON:READ-STR str> 2drop
    then ;
 
-\ The code a read of S to T-END throws, decoding each string and key, else 0. S
-\ ends at a guard page, so a read past it faults instead of rejecting.
-: JRT-GUARDED-CODE ( str -- n ) {: s:str :}
+\ S's bytes laid to end at a guard page, so a read past them faults.
+: JRT-GUARDED$ ( str -- str ) {: s:str :}
    s STR:LEN 0 GUARD-PAGE:TAIL {: g:^ :}
    s STR:LEN 0 ?do s STR:DATA i + c@ g i + c! loop
-   g s STR:LEN >str JRT-OPEN-A
+   g s STR:LEN >str ;
+
+\ The code a read of S to T-END throws, decoding each string and key, else 0.
+: JRT-GUARDED-CODE ( str -- n ) {: s:str :}
+   s JRT-GUARDED$ JRT-OPEN-A
    begin
       ['] JRT-STEP-STR catch {: code:n :}
       code 0<> if JSON:READ-CLOSE code exit then
@@ -1833,6 +1836,74 @@ HB-TARGET-WINDOWS? [if]
    s" 1ee5" JRT-GUARDED-CODE E-JSON-READ-NUMBER T=
    s" [1e5e]" JRT-GUARDED-CODE E-JSON-READ-NUMBER T=
    s" [0x1]" JRT-GUARDED-CODE E-JSON-READ-COMMA T= ;
+
+\ ---- strings stepped over eight bytes at a time ------------------------------
+
+TYPED-VARIABLE JRT-RUN-SRC ^VEC:vector<u8>
+TYPED-VARIABLE JRT-RUN-WANT ^VEC:vector<u8>
+
+: JRT-AS+ ( n ^VEC:vector<u8> -- ) {: n:n out:^ :}
+   n 0 ?do 97 out JRT-C+ loop ;
+
+\ pre, k bytes `a`, e, m bytes `a` and post, as out's whole text.
+: JRT-RUN$ ( str n str n str ^VEC:vector<u8> -- str )
+   {: pre:str k:n e:str m:n post:str out:^ :}
+   out 0 VEC:RESIZE
+   pre out VEC:APPEND  k out JRT-AS+  e out VEC:APPEND
+   m out JRT-AS+  post out VEC:APPEND
+   out VEC:BYTES ;
+
+\ The string of k `a`s, e and m `a`s throws code, or for code 0 reads as k
+\ `a`s, d and m `a`s alone, as a member GET steps over and as the last member.
+: JRT-RUN-CASE ( n str n str n -- ) {: k:n e:str m:n d:str code:n :}
+   s\" \"" k e m s\" \"" JRT-RUN-SRC @ JRT-RUN$ {: t:str :}
+   t JRT-GUARDED-CODE code T=
+   code 0<> if exit then
+   s" " k d m s" " JRT-RUN-WANT @ JRT-RUN$ {: want:str :}
+   t want JRT-EQ? TTRUE
+   s\" {\"a\":\"" k e m s\" \",\"b\":7}" JRT-RUN-SRC @ JRT-RUN$
+   JRT-GUARDED$ JSON:PARSE {: o :}
+   o s" b" JSON:GET JSON:>N 7 T=
+   o s" a" JSON:GET want JSON:STRING= TTRUE
+   s\" {\"b\":7,\"a\":\"" k e m s\" \"}" JRT-RUN-SRC @ JRT-RUN$
+   JRT-GUARDED$ JSON:PARSE s" a" JSON:GET JSON:TEXT$ STR:LEN
+   k e STR:LEN + m + 2 + T= ;
+
+\ e after 0 to 17 bytes, so at each offset of a cell and in the last bytes
+\ fewer than a cell, with none or 16 bytes after it.
+: JRT-RUNS ( str str n -- ) {: e:str d:str code:n :}
+   18 0 ?do
+      i e 0 d code JRT-RUN-CASE
+      i e 16 d code JRT-RUN-CASE
+   loop ;
+
+: JRT-TEST-RUNS ( -- )
+   s" a string's stop byte reads the same at each offset of a cell and past the last whole cell" T-LABEL
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW JRT-RUN-SRC !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW JRT-RUN-WANT !
+   \ Plain bytes only, the closing quote the stop.
+   s" " s" " 0 JRT-RUNS
+   \ Bytes beside a stop class's bounds, plain.
+   s\" \x20" s\" \x20" 0 JRT-RUNS
+   s\" \x21" s\" \x21" 0 JRT-RUNS
+   s\" \x5B" s\" \x5B" 0 JRT-RUNS
+   s\" \x5D" s\" \x5D" 0 JRT-RUNS
+   s\" \x7F" s\" \x7F" 0 JRT-RUNS
+   \ Escapes, at offset 7 or 15 split across a cell's end.
+   s\" \\n" s\" \n" 0 JRT-RUNS
+   s\" \\\"" s\" \"" 0 JRT-RUNS
+   s\" \\\\" s\" \\" 0 JRT-RUNS
+   s\" \\u0041" s" A" 0 JRT-RUNS
+   s\" \\x" s" " E-JSON-READ-ESCAPE JRT-RUNS
+   \ Control bytes.
+   s\" \x00" s" " E-JSON-READ-STRING JRT-RUNS
+   s\" \x1F" s" " E-JSON-READ-STRING JRT-RUNS
+   \ UTF-8 leads, and bytes of $80 or more that start none.
+   s\" \xC3\xA9" s\" \xC3\xA9" 0 JRT-RUNS
+   s\" \xF0\x9F\x98\x80" s\" \xF0\x9F\x98\x80" 0 JRT-RUNS
+   s\" \x80" s" " E-JSON-READ-STRING JRT-RUNS
+   s\" \xFF" s" " E-JSON-READ-STRING JRT-RUNS
+   JRT-RUN-WANT @ VEC:DELETE  JRT-RUN-SRC @ VEC:DELETE ;
 
 \ A document's first failed advance: its code and its REASON text.
 : JRT-WHY ( str n str -- ) {: s:str code:n ws:str :}
@@ -2500,6 +2571,7 @@ TASK:MIN-STACK TASK:TASK JRT-HALT-TASK
    JRT-TEST-FINISH
    JRT-TEST-PREFIXES
    JRT-TEST-LEXEMES
+   JRT-TEST-RUNS
    JRT-TEST-REASON-CODES
    JRT-TEST-REASON-FOUND
    JRT-TEST-REASON-AGAIN

@@ -380,6 +380,7 @@ private
    0 i begin dup len < while
       p over + c@ $20 or
       dup DQ = if drop 1+ begin
+            p swap len ESCAPE-SKIP
             dup len >= if 2drop len 1+ exit then
             p over + c@ dup DQ <>
          while BACKSLASH = if 2 + else 1+ then repeat drop 1+ else
