@@ -38,7 +38,7 @@
 // the socket while the host sees only view_code and
 // view_socket, neither view/code nor a pushed view/alive reaches the module
 // and a pushed notification does, view/resume is kept and answered {}, a
-// close answers the outstanding call -32000, its bytes reaching no module,
+// close answers the outstanding call -32001, its bytes reaching no module,
 // and the view reopens after its
 // backoff, a view/code naming other code fetches view_code over the socket,
 // then notifies the old module view/restart and, once that turn has settled,
@@ -709,7 +709,7 @@ try {
   console.log("Headless Chrome: socket: view/resume is kept and answered {} at once");
 
   view.hold.live = true;
-  const closedError = { code: -32000, message: "the view's socket closed" };
+  const closedError = { code: -32001, message: "the view's socket closed" };
   await liveTyped("live", "rpc", `answered 2 1 ${JSON.stringify(closedError)}`);
   await until(async () => (await liveShown()).filter((t) => t === opened).length === 2);
   assert.equal(view.opens.live, 2);

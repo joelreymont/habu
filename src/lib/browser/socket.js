@@ -26,10 +26,12 @@
 //                            little-endian. The promise rejects a response
 //                            holding neither or both of result and error. A
 //                            call sent and unanswered when its socket closes
-//                            is answered {error: {code: -32000, message: "the
-//                            view's socket closed"}}, and every call in ended
-//                            {error: {code: -32000, message: <the reason>}}; a
-//                            call not yet sent waits for the next socket
+//                            is answered {error: {code: -32001, message: "the
+//                            view's socket closed"}}, its own code since the
+//                            server may or may not have run it, and every
+//                            call in ended, never sent, {error: {code:
+//                            -32000, message: <the reason>}}; a call not yet
+//                            sent waits for the next socket
 //   socket.resume(params)    keeps params, the module's last view/resume
 //   socket.carried()         {resume, session}: the kept resume or null, and
 //                            the session {url, seconds, asked}, asked its ask's
@@ -85,16 +87,19 @@
 //   waiting  waited: resting when hidden and idle, else connecting
 //   resting  visible: connecting
 //            call: queued, then connecting
-//   ended    call: answered with reason
+//   ended    call: answered -32000 with reason, never sent
 //            dispose: reason becomes "the view's socket closed"
 // In asking, opening and waiting a call is queued. In opening, open and
 // waiting, hidden rests when idle, closing the socket (1000). Every state but
-// ended goes to ended on dispose, reason "the view's socket closed". Leaving
-// open answers every sent call "the view's socket closed". Leaving a socket
-// removes its handlers and closes it, and leaving a state clears its timers,
-// so only the current socket's and state's inputs arrive; every other pairing
-// in the table is one that cannot arrive or changes nothing, named none.
-const CLOSED = -32000;
+// ended goes to ended on dispose, reason "the view's socket closed", and
+// answers every waiting call -32000 with reason. Leaving open answers every
+// sent call -32001, "the view's socket closed": it was sent, so whether the
+// server ran it is unknown. Leaving a socket removes its handlers and closes
+// it, and leaving a state clears its timers, so only the current socket's and
+// state's inputs arrive; every other pairing in the table is one that cannot
+// arrive or changes nothing, named none.
+const CLOSED = -32000; // a call never sent, answered in ended
+const LOST = -32001; // a call sent and unanswered when its socket closed
 const CLOSED_TEXT = "the view's socket closed";
 const NOT_FOUND = -32601;
 const REJECTED = 4403; // the server's close of an unknown or expired session
@@ -122,7 +127,7 @@ export function open({ request, notify, onCode, carried }) {
 
   const hidden = () => document.visibilityState === "hidden";
   const idle = () => s.sent.size === 0 && s.waiting.length === 0;
-  const failed = (id, message) => ({ jsonrpc: "2.0", id, error: { code: CLOSED, message } });
+  const failed = (id, code, message) => ({ jsonrpc: "2.0", id, error: { code, message } });
   // A callback's throw is logged; it never stops a transition.
   const tell = (fn, ...args) => { try { fn(...args); } catch (e) { console.error(e); } };
 
@@ -142,7 +147,7 @@ export function open({ request, notify, onCode, carried }) {
     }
     const calls = [...s.sent.values()];
     s.sent.clear();
-    for (const { id, resolve } of calls) resolve({ response: failed(id, CLOSED_TEXT), binary: [] });
+    for (const { id, resolve } of calls) resolve({ response: failed(id, LOST, CLOSED_TEXT), binary: [] });
   };
   const listen = () => {
     clearTimeout(s.silence);
@@ -214,7 +219,7 @@ export function open({ request, notify, onCode, carried }) {
     s.state = "ended";
     s.reason = reason;
     document.removeEventListener("visibilitychange", seen);
-    for (const { id, resolve } of s.waiting.splice(0)) resolve({ response: failed(id, reason), binary: [] });
+    for (const { id, resolve } of s.waiting.splice(0)) resolve({ response: failed(id, CLOSED, reason), binary: [] });
   };
   const rest = () => { if (hidden() && idle()) resting(); };
   const closed = (code) => {
@@ -338,7 +343,7 @@ export function open({ request, notify, onCode, carried }) {
     ended: {
       asked: none, "ask-failed": none, opened: none, message: none, binary: none, closed: none,
       silent: none, waited: none, hidden: none, visible: none,
-      call: ({ id, resolve }) => resolve({ response: failed(id, s.reason), binary: [] }),
+      call: ({ id, resolve }) => resolve({ response: failed(id, CLOSED, s.reason), binary: [] }),
       dispose: () => { s.reason = CLOSED_TEXT; },
     },
   };
