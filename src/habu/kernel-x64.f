@@ -2491,39 +2491,19 @@ private
    RAX DBASE-AT ASM-SINK ENC-CMP-RM  C-B bad JCC,
    RAX CP-REG ASM-SINK ENC-CMP-RR  C-AE bad JCC, ;
 
-\ set-check ( xt -- ): 0 turns checking off: an armed hook is parked with its
-\ preflight in the SUSP-HOOK pair, and both cells empty; while already off the
-\ parked pair stands. Any other xt must lie in the window; arming the parked
-\ hook with the preflight cell empty brings its preflight back, and every arm
-\ ends the suspension. The rule is habu1.f BSETCHECK's.
+\ set-check ( xt -- ): the xt must lie in the window, so 0 dies too; the rule
+\ is habu1.f BSETCHECK's.
 : SET-CHECK-BODY ( -- )
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: bad:label disarm:label kept:label armed:label done:label :}
+   X64CODE:LBL X64CODE:LBL {: bad:label done:label :}
    RAX POP,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E disarm JCC,
    bad WINDOW,
    RAX HOOK-CELL CELL!,
-   RCX COMPILE-PREFLIGHT-CELL CELL@,
-   RCX RCX ASM-SINK ENC-TEST-RR  C-NE armed JCC,
-   RCX SUSP-HOOK-CELL CELL@,
-   RCX RAX ASM-SINK ENC-CMP-RR  C-NE armed JCC,
-   RCX SUSP-PREFLIGHT-CELL CELL@,  RCX COMPILE-PREFLIGHT-CELL CELL!,
-   armed X64CODE:LBL,
-   RCX ZERO-REG,  RCX SUSP-HOOK-CELL CELL!,  RCX SUSP-PREFLIGHT-CELL CELL!,
-   done JMP,
-   disarm X64CODE:LBL,
-   RCX HOOK-CELL CELL@,
-   RCX RCX ASM-SINK ENC-TEST-RR  C-E kept JCC,
-   RCX SUSP-HOOK-CELL CELL!,
-   RCX COMPILE-PREFLIGHT-CELL CELL@,  RCX SUSP-PREFLIGHT-CELL CELL!,
-   kept X64CODE:LBL,
-   RAX HOOK-CELL CELL!,  RAX COMPILE-PREFLIGHT-CELL CELL!,
    done JMP,
    bad X64CODE:LBL,  S\" set-check: invalid checker xt\n" EXIT-STATUS:REJECTED STDERR-EXIT,
    done X64CODE:LBL, ;
 
 \ set-preflight ( xt -- ): installs once. With the cell set, the same xt is
-\ inert and any other rejected; with it empty, as `0 set-check` leaves it, the
-\ xt must lie in the window.
+\ inert and any other rejected; with it empty, the xt must lie in the window.
 : SET-PREFLIGHT-BODY ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: invalid:label empty:label done:label :}
    RAX POP,
@@ -2539,8 +2519,8 @@ private
    invalid X64CODE:LBL,  S\" set-preflight: invalid hook\n" EXIT-STATUS:REJECTED STDERR-EXIT,
    done X64CODE:LBL, ;
 
-\ The checker's hooks and the suspended pair live in sealed DATA cells, so a
-\ direct store from the row is their only writer once the engine is sealed.
+\ The checker's hooks live in sealed DATA cells, so a direct store from the row
+\ is their only writer once the engine is sealed.
 : HOOKS, ( -- )
    s" set-check" [: SET-CHECK-BODY ;] FPRIM
    s" check@" [: RAX HOOK-CELL CELL@,  RAX PUSH, ;] PRIM

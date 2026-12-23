@@ -109,7 +109,6 @@ create TAB
    TASK-CHAIN-CELL                    1 cells                 CLAIM TASK-CHAIN-CELL
    HIDX:CLAIMS                        1 cells                 CLAIM HIDX-CLAIMS
    COMPILE-PREFLIGHT-CELL             1 cells                 CLAIM COMPILE-PREFLIGHT-CELL
-   SUSP-HOOK-OFF                      SUSP-HOOK-LEN           CLAIM SUSP-HOOK
    THROWS-CELL                        1 cells                 CLAIM THROWS-CELL
    PLACE-STAMP-CELL                   1 cells                 CLAIM PLACE-STAMP-CELL
    CHAIN-N-CELL                       1 cells                 CLAIM CHAIN-N-CELL

@@ -765,14 +765,8 @@ $27A8 constant CMM-CELL
 \ COMPILE-PREFLIGHT-CELL: the protected compile-immediate preflight hook. The
 \ checker installs it before arming HOOK-CELL; the compiler calls it before
 \ every source-defined immediate in a checked body, and 0 is an invalid armed
-\ state. `0 set-check` parks it in the SUSP-HOOK band below.
+\ state.
 $27E8 constant COMPILE-PREFLIGHT-CELL
-\ SUSP-HOOK-CELL, SUSP-PREFLIGHT-CELL: the (hook, preflight) pair `0 set-check`
-\ suspends until `set-check` of the same hook resumes it. Both start zero.
-$2D80 constant SUSP-HOOK-CELL
-$2D88 constant SUSP-PREFLIGHT-CELL
-SUSP-HOOK-CELL constant SUSP-HOOK-OFF
-2 cells constant SUSP-HOOK-LEN
 \ THROWS-CELL: the number of the newest throw this thread began, zero in a fresh
 \ region. A kernel catch throwing a code it took on (habu1.f BRETHROW) keeps it;
 \ finally's throw on counts a new one.

@@ -3694,35 +3694,19 @@ private
 : BGETCUR ( -- )
    9 XREG-RBASE CUR-CELL LDR,  9 G-PUSH ;
 
-\ set-check ( xt -- ): install the checker hook. 0 disables checking and parks
-\ an armed hook with its preflight in the SUSP-HOOK pair; arming the parked
-\ hook while the preflight cell is empty brings that preflight back, and every
-\ arm clears the pair. A non-zero xt must
-\ lie in [DBASE, CP) (x26/x28): every real hook is a source-loaded word compiled
-\ there, and a wild install (1, a DATA address, a baked-primitive xt) dies here
-\ with a named rc-70 diagnostic instead of at the next publish's BLR. The
+\ set-check ( xt -- ): install the checker hook. The xt must lie in
+\ [DBASE, CP) (x26/x28): every real hook is a source-loaded word compiled
+\ there, and a wild install (0, 1, a DATA address, a baked-primitive xt) dies
+\ here with a named rc-70 diagnostic instead of at the next publish's BLR. The
 \ window cannot tell a word entry from another in-range address.
 : BSETCHECK ( -- )
-   A64ICODE:LBL A64ICODE:LBL A64ICODE:LBL A64ICODE:LBL A64ICODE:LBL A64ICODE:LBL {: bad:label disarm:label kept:label armed:label done:label msg:label :}
+   A64ICODE:LBL A64ICODE:LBL A64ICODE:LBL {: bad:label done:label msg:label :}
    S\" set-check: invalid checker xt\n" {: text:str :}
    A RT:G-POP                               \ x9 = candidate xt
-   9 disarm A64ICODE:CBZ,
-      9 DBASE A64ICODE:CMP,  A64ASM:C-CC bad A64ICODE:BCOND,
-      9 CP A64ICODE:CMP,     A64ASM:C-CS bad A64ICODE:BCOND,
-      A XREG-RBASE HOOK-CELL A64ICODE:STR,
-      11 XREG-RBASE COMPILE-PREFLIGHT-CELL A64ICODE:LDR,  11 armed A64ICODE:CBNZ,
-      11 XREG-RBASE SUSP-HOOK-CELL A64ICODE:LDR,  9 11 A64ICODE:CMP,  A64ASM:C-NE armed A64ICODE:BCOND,
-      11 XREG-RBASE SUSP-PREFLIGHT-CELL A64ICODE:LDR,  11 XREG-RBASE COMPILE-PREFLIGHT-CELL A64ICODE:STR,
-   armed A64ICODE:LBL,
-      10 0 A64ICODE:MOVZ,  10 XREG-RBASE SUSP-HOOK-CELL A64ICODE:STR,  10 XREG-RBASE SUSP-PREFLIGHT-CELL A64ICODE:STR,
-      done A64ICODE:B,
-   disarm A64ICODE:LBL,
-      10 XREG-RBASE HOOK-CELL A64ICODE:LDR,  10 kept A64ICODE:CBZ,   \ already off: the parked pair stands
-      10 XREG-RBASE SUSP-HOOK-CELL A64ICODE:STR,
-      11 XREG-RBASE COMPILE-PREFLIGHT-CELL A64ICODE:LDR,  11 XREG-RBASE SUSP-PREFLIGHT-CELL A64ICODE:STR,
-   kept A64ICODE:LBL,
-      A XREG-RBASE HOOK-CELL A64ICODE:STR,  A XREG-RBASE COMPILE-PREFLIGHT-CELL A64ICODE:STR,
-      done A64ICODE:B,
+   9 DBASE A64ICODE:CMP,  A64ASM:C-CC bad A64ICODE:BCOND,
+   9 CP A64ICODE:CMP,     A64ASM:C-CS bad A64ICODE:BCOND,
+   A XREG-RBASE HOOK-CELL A64ICODE:STR,
+   done A64ICODE:B,
    bad A64ICODE:LBL,
       0 2 A64ICODE:MOVZ,  1 msg A64ICODE:ADR,  2 text STR:LEN A64ICODE:MOVZ,  SYSCALL:NR-WRITE SYSCALL:SYS,
       0 EXIT-STATUS:REJECTED A64ICODE:MOVZ,  SYSCALL:OS-EXIT,
