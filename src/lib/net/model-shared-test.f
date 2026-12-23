@@ -1,8 +1,8 @@
 \ model-shared-test.f - the one copy MODEL's open calls hold of each text they
 \ share: a property of tasks that take and give back drawn texts at once, the
 \ setters and CLOSE that hold and release one, the chunk a chat reads its reply
-\ through, and, on Linux, the memory of calls that wait for a reply. It reopens
-\ package MODEL for its private words. A peer task reads each request whole and
+\ through, and, on Linux, the memory of calls that wait for a reply. It takes
+\ MODEL's private words with EXPORT. A peer task reads each request whole and
 \ answers the one chat, and none of the waiting calls.
 \ Run: bin/hb --load src/lib/net/model-shared-test.f
 require src/lib/adt/option.f
@@ -25,8 +25,25 @@ require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/vector.f
 
-package MODEL
+package MODEL-SHARED-TEST
+using MODEL
 private
+EXPORT MODEL:CHUNK-BUF
+EXPORT MODEL:CHUNK-BYTES
+EXPORT MODEL:CHUNK-MOST
+EXPORT MODEL:CLEAR-REPLY
+EXPORT MODEL:N>SHARED
+EXPORT MODEL:SHARED>N
+EXPORT MODEL:SHARED-MAP
+EXPORT MODEL:SHARED-USES
+EXPORT MODEL:REQUEST-SYSTEM
+EXPORT MODEL:REQUEST
+EXPORT MODEL:SHARED$
+EXPORT MODEL:SHARED-GIVE
+EXPORT MODEL:SHARED-KEY$
+EXPORT MODEL:SHARED-TAKE
+EXPORT MODEL:SYSTEM$
+EXPORT MODEL:WIDEN-CHUNK
 
 \ ---- takers: tasks that hold and give back drawn texts ----
 
@@ -58,9 +75,10 @@ private
    {: f:n :}
    f FORM-QUOTED? if f 2 / DRAWN-QUOTED else f 2 / DRAWN-TEXT then ;
 
+\ text: the held text's address (SHARED>N), whose type is MODEL's own.
 STRUCTURE hold DERIVE addr
    FIELD form n
-   FIELD text ^shared
+   FIELD text n
 ;STRUCTURE
 
 \ An op of ops: a form to take, or below 0 a hold to give back.
@@ -77,7 +95,7 @@ TYPED-VARIABLE ENDING? bool  \ the tasks give every hold back
 
 : HOLD-RIGHT? ( ^hold -- bool )
    {: h :}
-   h HOLD-TEXT @ SHARED$ h HOLD-FORM @ FORM-KEPT$ STR:= ;
+   h HOLD-TEXT @ N>SHARED SHARED$ h HOLD-FORM @ FORM-KEPT$ STR:= ;
 
 : HOLDS-CHECK ( ^taker -- )
    TAKER-HOLDS @ {: v:^ :}
@@ -87,7 +105,7 @@ TYPED-VARIABLE ENDING? bool  \ the tasks give every hold back
 
 : TAKE-FORM ( n ^taker -- )
    {: f:n k :}
-   f FORM-GIVEN$ f FORM-QUOTED? k TAKER-CALL @ SHARED-TAKE {: t:^ :}
+   f FORM-GIVEN$ f FORM-QUOTED? k TAKER-CALL @ SHARED-TAKE SHARED>N {: t:n :}
    k TAKER-HOLDS @ VEC:PUSH {: h :}
    f h HOLD-FORM !  t h HOLD-TEXT ! ;
 
@@ -97,11 +115,11 @@ TYPED-VARIABLE ENDING? bool  \ the tasks give every hold back
    v VEC:COUNT 0= if exit then
    v VEC:COUNT 1- {: last:n :}
    v idx v VEC:COUNT mod VEC:AT {: h :}
-   h HOLD-TEXT @ {: t:^ :}
+   h HOLD-TEXT @ {: t:n :}
    v last VEC:AT HOLD-FORM @ h HOLD-FORM !
    v last VEC:AT HOLD-TEXT @ h HOLD-TEXT !
    v last VEC:RESIZE-N
-   t SHARED-GIVE ;
+   t N>SHARED SHARED-GIVE ;
 
 : TAKER-OP ( n ^taker -- )
    {: op:n k :}
@@ -149,41 +167,39 @@ TAKERS TYPED-BUFFER TASK-LIST ^n
       v VEC:PUSH !
    repeat ;
 
-\ The holders of form f in every taker, each of which holds t.
-: HOLDERS ( n nullable<shared> -- n )
-   {: f:n t :}
+\ The holders of form f in every taker, each of which holds t, 0 for none.
+: HOLDERS ( n n -- n )
+   {: f:n t:n :}
    0 TAKERS 0 do
       i TAKER-LIST TAKER-HOLDS @ {: v:^ :}
       v VEC:COUNT 0 ?do
          v i VEC:AT {: h :}
          h HOLD-FORM @ f = if
-            t MATCH nullable
-               none OF s" a held text is off the map" PROP:FAIL ENDOF
-               some OF h HOLD-TEXT @ <> if s" two copies of one text" PROP:FAIL then ENDOF
-            ;MATCH
+            t 0= if s" a held text is off the map" PROP:FAIL then
+            h HOLD-TEXT @ t <> if s" two copies of one text" PROP:FAIL then
             1+
          then
       loop
    loop ;
 
-: MAPPED ( n -- nullable<shared> )
+\ The text the map holds for form f, 0 for none.
+: MAPPED ( n -- n )
    {: f:n :}
-   SHARED-MAP @ NULL-PTR = if NULLABLE:NONE exit then
+   SHARED-MAP @ NULL-PTR = if 0 exit then
    f FORM-GIVEN$ f FORM-QUOTED? 0 TAKER-LIST TAKER-CALL @ SHARED-KEY$ {: key:str :}
    SHARED-MAP @ key MAP:GET MATCH option
-      none OF NULLABLE:NONE ENDOF
-      some OF N>SHARED NULLABLE:SOME ENDOF
+      none OF 0 ENDOF
+      some OF ENDOF
    ;MATCH ;
 
 \ The map holds form f exactly while a taker does, with as many uses.
 : FORM-CHECK ( n -- )
    {: f:n :}
-   f MAPPED {: t :}
+   f MAPPED {: t:n :}
    f t HOLDERS {: held:n :}
-   t MATCH nullable
-      none OF 0 ENDOF
-      some OF SHARED-USES @ dup 0= if s" an unheld text stays" PROP:FAIL then ENDOF
-   ;MATCH
+   t 0= if 0 else
+      t N>SHARED SHARED-USES @ dup 0= if s" an unheld text stays" PROP:FAIL then
+   then
    held s" a text's uses" PROP:AGREE ;
 
 : FORMS-CHECK ( -- )
@@ -203,11 +219,11 @@ TAKERS TYPED-BUFFER TASK-LIST ^n
 : NEW-CALL ( -- ^call )
    HEAP:ALLOCATOR [type] call ALLOC:NEW {: c :}
    NULLABLE:NONE c MODEL-CALL:ARENA MODEL-ALLOCATION:BASE !
-   c OPEN c ;
+   c MODEL:OPEN c ;
 
 : DROP-CALL ( ^call -- )
    {: c :}
-   c CLOSE  HEAP:ALLOCATOR c ALLOC:DELETE ;
+   c MODEL:CLOSE  HEAP:ALLOCATOR c ALLOC:DELETE ;
 
 TYPED-VARIABLE TAKER-RUN PROP:config
 
