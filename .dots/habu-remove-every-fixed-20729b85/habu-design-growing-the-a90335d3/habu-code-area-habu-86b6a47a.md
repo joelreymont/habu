@@ -1,0 +1,9 @@
+---
+title: "Code area: Habu-level readers use CODE:START/CODE:END"
+status: open
+priority: 2
+issue-type: task
+created-at: "2026-12-23T10:32:51.752419+01:00"
+---
+
+Problem: run-time readers bake REGION and CODE-CEILING (census /tmp/jerry-bugs/census-code-area-out.md lane L3: code-bytes, xref, debug, publish, checker CODE-SPACE:CEILING, profiler, memory-profiler). Acceptance: each reads CODE:START/CODE:END; values and suite unchanged. Depends: habu-code-area-add-bcd3508e. Claim: unassigned.
