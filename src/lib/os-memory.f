@@ -19,9 +19,9 @@
 \ GlobalMemoryStatusEx's ullAvailPhys. A host with no /proc/meminfo or no
 \ MemAvailable line, macOS among them, a count that is not decimal kB
 \ fitting a cell once scaled, or a failed GlobalMemoryStatusEx, throws
-\ E-AVAILABLE stating which (REASON:TEXT$). A /proc/meminfo it cannot open
-\ or read, or one over 16 KiB, throws FS's code (E-FS-OPEN, E-FS-IO,
-\ E-FS-CAPACITY).
+\ E-AVAILABLE stating which (REASON:TEXT$). /proc/meminfo is read whole,
+\ whatever its size; one it cannot open or read, or that is not a regular
+\ file, throws FS's code (E-FS-OPEN, E-FS-IO, E-FS-STAT).
 \ LIMIT answers the most bytes this process can be given, read at the call.
 \ On Linux it is the least of the /proc/meminfo line `MemTotal: <n> kB`, n
 \ times 1024, and the memory.max of each cgroup AVAILABLE walks, the root
@@ -32,7 +32,7 @@
 \ E-LIMIT. A host with no /proc/meminfo or no MemTotal line, a count that is
 \ not decimal kB fitting a cell once scaled, or a failed GlobalMemoryStatusEx,
 \ throws E-LIMIT stating which (REASON:TEXT$). A /proc/meminfo it cannot
-\ open or read, or one over 16 KiB, throws FS's code as for AVAILABLE.
+\ read throws FS's code as for AVAILABLE.
 \ TOUCHED+ answers which host pages of a range in an anonymous private
 \ mapping the process has touched, so a caller reads only those: a byte
 \ outside them reads as zero, which holds only in anonymous memory. On Linux
@@ -66,7 +66,8 @@
 \ naming the call and the errno's text, such as `PAGEMAP_SCAN: Operation not
 \ permitted`, the errno in FS:ERRNO.
 \ STORAGE CLASS. CALLER-OWNED: constants only; AVAILABLE and LIMIT read
-\ their files, or on Windows the status record, into MEM:WITH-BYTES scopes,
+\ /proc/meminfo into a heap vector they free before they answer, and the
+\ cgroup files, or on Windows the status record, into MEM:WITH-BYTES scopes,
 \ PAGE-SIZE on Windows the system record into one, TOUCHED+ the entries, or
 \ on Windows the region record, into one and its walk into a
 \ MEM:WITH-RECORD; WATCH its ioctl arguments, an ask its PAGEMAP_SCAN
@@ -76,6 +77,7 @@
 require src/lib/error.f
 require src/lib/ffi-abi.f
 require src/lib/fs.f
+require src/lib/heap.f
 require src/lib/le.f
 require src/lib/memory.f
 require src/lib/reason.f
@@ -105,7 +107,6 @@ FUNCTION: SYSCONF-CALL sysconf ( n -- n ) READ-ONLY ;FUNCTION
 \ (github.com/apple-oss-distributions/Libc).
 200 constant PHYS-PAGES-MACOS
 
-16384 constant MEMINFO-CAP    \ bytes; the file is under 2 KiB
 1024 constant KB
 $7FFFFFFFFFFFFFFF KB / constant KB-MAX    \ the most kB a cell holds as bytes
 
@@ -208,19 +209,19 @@ HB-TARGET-WINDOWS? 0= [if]
    s STR:DATA at + s STR:LEN at - >str LINE-OF STR:TRIM
    key code FIELD-BYTES ;
 
-: READ-BYTES ( ^u8 NUM:alloc-byte-len str n -- n )
-   {: buf:^ cap key:str code:n :}
-   MEMINFO$ FS:FILE? 0= if
+: READ-BYTES ( ^VEC:vector<u8> str n -- n )
+   {: v:^ key:str code:n :}
+   MEMINFO$ v FS:READ-FILE+ 0= if
       s" the host has no /proc/meminfo" code REASON:THROW
    then
-   MEMINFO$ buf MEMINFO-CAP FS:READ-ALL {: got:n :}
-   buf got >str key code TEXT-BYTES ;
+   v VEC:BYTES key code TEXT-BYTES ;
 
-\ The bytes /proc/meminfo's line of the key states; a missing file or
-\ line, or a field that is not decimal kB fitting a cell, throws code.
+\ The bytes /proc/meminfo's line of the key states, the file read whole; a
+\ missing file or line, or a field that is not decimal kB fitting a cell,
+\ throws code.
 : MEMINFO-BYTES ( str n -- n ) {: key:str code:n :}
-   MEMINFO-CAP MEM:BYTES-ALLOC-LEN [: key code READ-BYTES ;]
-   MEM:WITH-BYTES ;
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   [: v key code READ-BYTES ;] [: v VEC:DELETE ;] finally ;
 
 : SELF-CGROUP$ ( -- str ) s" /proc/self/cgroup" ;
 : CGROUP-ROOT$ ( -- str ) s" /sys/fs/cgroup" ;
