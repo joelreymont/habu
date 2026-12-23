@@ -170,6 +170,17 @@ variable WANT-U
    erru s" child: dying" ERR-HAS? TTRUE
    TREE$ FS:EXISTS? TFALSE ;
 
+\ A `die` code no exit status holds, past 255, exits EXIT-STATUS:UNCAUGHT after
+\ its message; its own child, since the die ends it.
+: CASE-DIE-WIDE ( -- )
+   s" die-wide.f" s" die-wide-tree" CASE-PATHS
+   S\" : CHILD-MAIN ( -- ) s\q child: dying wide\q 256 die ;\n" TEXT+
+   S\" CHILD-MAIN\n" TEXT+
+   RUN-CHILD {: outu:n erru:n rc:n :}
+   s" die with a code past 255 exits EXIT-STATUS:UNCAUGHT" T-LABEL
+   outu erru rc EXIT-STATUS:UNCAUGHT EXPECT-RC
+   erru s" child: dying wide" ERR-HAS? TTRUE ;
+
 \ An uncaught top-level throw: 1 is kernel-representable, so the engine exits
 \ with the thrown code itself.
 : CASE-THROW ( -- )
@@ -823,6 +834,7 @@ variable KEPT-U
    PREPARE
    CASE-NORMAL
    CASE-DIE
+   CASE-DIE-WIDE
    CASE-THROW
    CASE-REPORT
    CASE-SPAWN-CAUSE

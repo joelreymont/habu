@@ -283,9 +283,9 @@ SUITE prelude-bool
    test/prelude-bool.f
 ;SUITE
 
-\ The engine's own `.` and `u.` over MIN-N, read back through a genio device.
-\ The parity gate cannot hold these: a printer's answer is text on a device, not
-\ a cell a case column can state.
+\ The engine's own `.` and `u.` over MIN-N, read back through a genio device,
+\ and `.s` and `f.`, read back from fd 1. The parity gate cannot hold these: a
+\ printer's answer is text on a device, not a cell a case column can state.
 SUITE print-min-int
    test/print-min-int.f
 ;SUITE

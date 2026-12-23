@@ -5,6 +5,7 @@
 \ A device write that faults is caught with the output state its catch saved,
 \ so the next write reaches its device rather than fd 1.
 \ A writer device's emit hands its byte to its quotation as a one-byte str.
+\ A device's write that types reaches fd 1, not that write again.
 \ WITH-IO puts its caller back on the terminal when the body closed the
 \ caller's device and a device it opened took that entry.
 \ WITH-IO onto a closed device throws E-STATE and leaves its caller on the
@@ -192,6 +193,32 @@ TASK:MIN-STACK TASK:TASK WRITER
    GOT-CODE @ 110 T=
    self GENIO:TERMINAL GENIO:DEVICE>N T=
    SINK SINK-N @ >str s" y" T$= ;
+
+\ A device's write that types reaches fd 1, read back from a pipe there, and
+\ not that write again: the funnel is busy while the device's write runs.
+variable FD1-KEPT
+variable INNER-R
+variable INNER-W
+create INNER-BUF SINK-CAP allot
+
+: NESTED-WRITE ( str -- ) SINK-WRITE s" !" type ;
+: NESTED-BODY ( -- ) s" hi" type ;
+: FREE-FD ( n -- n ) begin dup 1 0 fcntl 0 < 0= while 1+ repeat ;
+
+: T-WRITE-INSIDE-WRITE ( -- )
+   s" a device write's own type reaches fd 1, not its device" T-LABEL
+   [: NESTED-WRITE ;] GENIO:WRITER {: dev:GENIO:device :}
+   0 SINK-N !
+   pipe 0 <> if 1 throw then INNER-W ! INNER-R !
+   10 FREE-FD FD1-KEPT !  1 FD1-KEPT @ dup2 drop
+   INNER-W @ 1 dup2 drop  INNER-W @ close
+   GENIO:TERMINAL dev [: NESTED-BODY ;] GENIO:WITH-IO
+   FD1-KEPT @ 1 dup2 drop  FD1-KEPT @ close
+   INNER-R @ INNER-BUF SINK-CAP SPAN:MAKE read {: got:n :}
+   INNER-R @ close
+   dev GENIO:CLOSE
+   SINK SINK-N @ >str s" hi" T$=
+   INNER-BUF got 0 max >str s" !" T$= ;
 
 : EMIT-BODY ( -- ) [char] e GENIO:EMIT ;
 
@@ -685,6 +712,7 @@ public
    CLOSE-ALL
    T-FAULTING-WRITE
    T-WRITER-EMIT
+   T-WRITE-INSIDE-WRITE
    T-RESTORE-REUSED
    T-EARLY-TASK
    T-MANY-DEVICES

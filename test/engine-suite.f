@@ -653,6 +653,67 @@ es-reso:ES-RES-PUB 4 T=
 ES-RESO:es-res-pub 4 T=
 es-reso:es-res-pub 4 T=
 
+\ A task's lookups scan the records below its NDICT, since its region keeps no
+\ name index (src/lib/task.f LOOKUPS), and it starts outside every package with
+\ no usings, as this point of the file is. Each spelling answers on a task what
+\ it answers here: scope-find's four cells, and search-wl's xt in the global
+\ wordlist.
+require src/lib/task.f
+require src/lib/adt/result.f
+package ENGINE-SUITE
+variable ES-TF-REC  variable ES-TF-USED  variable ES-TF-USED2
+variable ES-TF-FLAGS  variable ES-TF-XT
+variable ES-TF-FAILED
+create ES-TF-NAME-BUF 64 allot
+variable ES-TF-NAME-U
+TASK:MIN-STACK TASK:TASK ES-TF-WORKER
+: ES-TF-NULLABLE>N ( nullable<n> -- n )
+   MATCH nullable none OF -1 ENDOF some OF NULL-PTR - ENDOF ;MATCH ;
+: ES-TF-NAME$ ( -- str ) ES-TF-NAME-BUF ES-TF-NAME-U @ >str ;
+: ES-TF-LOOKUP ( -- n n n n n )
+   ES-TF-NAME$ scope-find
+   {: rec:nullable<n> used:nullable<n> used2:nullable<n> flags:n :}
+   rec ES-TF-NULLABLE>N used ES-TF-NULLABLE>N used2 ES-TF-NULLABLE>N flags
+   ES-TF-NAME$ 0 search-wl ;
+: ES-TF-KEEP ( n n n n n -- )
+   ES-TF-XT ! ES-TF-FLAGS ! ES-TF-USED2 ! ES-TF-USED ! ES-TF-REC ! ;
+: ES-TF-WORK ( -- ) ES-TF-LOOKUP ES-TF-KEEP 0 TASK:RETURN ;
+: ES-TF-JOINED ( result<n,n> -- )
+   MATCH result ok OF drop ENDOF err OF drop 1 ES-TF-FAILED ! ENDOF ;MATCH ;
+: ES-TF-NAME! ( str -- ) {: s:str :}
+   s STR:DATA ES-TF-NAME-BUF s STR:LEN BYTE-COPY  s STR:LEN ES-TF-NAME-U ! ;
+\ Whether the task's answers are main's; ES-TF-REC is main's record afterwards.
+: ES-TF-SAME? ( str -- bool ) {: s:str :}
+   s ES-TF-NAME!  0 ES-TF-FAILED !
+   ['] ES-TF-WORK ES-TF-WORKER TASK:ACTIVATE
+   ES-TF-WORKER TASK:JOIN ES-TF-JOINED
+   ES-TF-LOOKUP {: rec:n used:n used2:n flags:n xt:n :}
+   ES-TF-FAILED @ 0=  ES-TF-REC @ rec = and  ES-TF-USED @ used = and
+   ES-TF-USED2 @ used2 = and  ES-TF-FLAGS @ flags = and  ES-TF-XT @ xt = and
+   rec ES-TF-REC ! ;
+: ES-TF-FOUND? ( -- bool ) ES-TF-REC @ -1 <> ;
+public
+\ The task answers as main does, and main finds a record, or none.
+: ES-TF-FINDS ( str -- ) ES-TF-SAME? TTRUE  ES-TF-FOUND? TTRUE ;
+: ES-TF-MISSES ( str -- ) ES-TF-SAME? TTRUE  ES-TF-FOUND? TFALSE ;
+;package
+
+s" a task finds a case-folded global, named out of line, as main does" T-LABEL
+s" es-name-cap" ENGINE-SUITE:ES-TF-FINDS
+s" a task finds a case-folded global named inline as main does" T-LABEL
+s" DUP" ENGINE-SUITE:ES-TF-FINDS
+s" a task finds a public by its qualified name, both parts folded" T-LABEL
+s" es-reso:ES-RES-PUB" ENGINE-SUITE:ES-TF-FINDS
+s" a task does not find a private by its qualified name" T-LABEL
+s" ES-RESO:ES-RES-PRIV" ENGINE-SUITE:ES-TF-MISSES
+s" a task does not find a public bare outside its package" T-LABEL
+s" ES-RES-PUB" ENGINE-SUITE:ES-TF-MISSES
+s" a task does not find a qualified name with a second colon" T-LABEL
+s" ES-RESO:ES-RES-PUB:extra" ENGINE-SUITE:ES-TF-MISSES
+s" a task does not find a package's private though a global holds the tail"
+   T-LABEL
+s" ES-RESO:ES-NAME-CAP" ENGINE-SUITE:ES-TF-MISSES
+
 package ES-RES-REJECT
 
 public
@@ -1777,6 +1838,103 @@ s" /nonexistent-habu-x" PATH0 ES-ADDR SPAWN-ABI:PATH ES-REQ!
 s" spawn-fds-negative-nfds" T-LABEL
 -1 ES-SFSPAWN -22 T=
 
+\ The spawn-io family, which no library calls: each primitive's own answer, read
+\ as a program reads it. The child's text reaches the parent on a pipe.
+require src/lib/string-option.f
+create ES-SPENV 2 cells allot
+create ES-SPHBK 6 allot
+variable ES-SPKEPT
+: ES-SPENV-SET ( -- )
+   72 ES-SPHBK c!  66 ES-SPHBK 1 + c!  75 ES-SPHBK 2 + c!
+   61 ES-SPHBK 3 + c!  101 ES-SPHBK 4 + c!  0 ES-SPHBK 5 + c!
+   ES-SPHBK ES-ADDR ES-SPENV !  0 ES-SPENV cell+ ! ;
+ES-SPENV-SET
+
+s" spawn-io: sh reads its program from the stdin it is given" T-LABEL
+pipe 0 T=  ES-W1 !  ES-R1 !
+ES-W1 @ s" exit 6" write 6 T=
+ES-W1 @ close
+ES-SFZ ES-R1 @ -1 -1 spawn-io ES-SFPID !
+ES-R1 @ close
+ES-SFPID @ wait-status $600 T=
+s" spawn-io: a missing file answers -1 and starts nothing" T-LABEL
+s" /nonexistent-habu-x" PATH0 -1 -1 -1 spawn-io -1 T=
+s" spawn-argv-io: sh runs the argv it is given" T-LABEL
+s" exit 5" ES-SFSCRIPT
+ES-SFZ ES-SFARGV -1 -1 -1 spawn-argv-io wait-status $500 T=
+s" spawn-argv-env-io: the child's environment is the envp it is given" T-LABEL
+pipe 0 T=  ES-W1 !  ES-R1 !
+s" echo $HBK >&2" ES-SFSCRIPT
+ES-SFZ ES-SFARGV ES-SPENV -1 -1 ES-W1 @ spawn-argv-env-io ES-SFPID !
+ES-W1 @ close
+s" e" ES-R1 @ ES-SFREAD ES-SFLINE? TTRUE
+ES-R1 @ close
+ES-SFPID @ wait-status 0 T=
+s" spawn-argv-env-cwd-io: the child starts in the cwd it is given" T-LABEL
+pipe 0 T=  ES-W1 !  ES-R1 !
+s" pwd" ES-SFSCRIPT
+ES-SFZ ES-SFARGV ES-SFENV s" /" PATH0 -1 ES-W1 @ -1
+   spawn-argv-env-cwd-io ES-SFPID !
+ES-W1 @ close
+s" /" ES-R1 @ ES-SFREAD ES-SFLINE? TTRUE
+ES-R1 @ close
+ES-SFPID @ wait-status 0 T=
+
+\ spawn-argv-io answers once the exec took, not when the child ends: the
+\ child blocks on a pipe the parent holds open, so a spawn that waited would
+\ hang here.
+s" spawn-argv-io: answers while its child runs" T-LABEL
+pipe 0 T=  ES-W1 !  ES-R1 !
+s" exec cat" ES-SFSCRIPT
+ES-SFZ ES-SFARGV ES-R1 @ -1 -1 spawn-argv-io ES-SFPID !
+ES-R1 @ close
+ES-SFPID @ 9 kill 0 T=
+ES-SFPID @ wait-status 9 T=
+ES-W1 @ close
+\ With fds 1 and 2 closed, the spawn's own descriptors land on them; a missing
+\ file must still answer -1. The answer is asserted once both are back.
+s" spawn-io: a missing file answers -1 with fds 1 and 2 closed" T-LABEL
+3 ES-FREE-FD ES-FA !  1 ES-FA @ dup2 ES-FA @ T=
+ES-FA @ 1+ ES-FREE-FD ES-FB !  2 ES-FB @ dup2 ES-FB @ T=
+1 close  2 close
+s" /nonexistent-habu-x" PATH0 -1 -1 0 spawn-io ES-SPKEPT !
+ES-FA @ 1 dup2 drop  ES-FB @ 2 dup2 drop
+ES-FA @ close  ES-FB @ close
+ES-SPKEPT @ -1 T=
+
+\ The process rows' failures, which a program reads as their answers. No pid
+\ reaches $400001: Linux's pid_max ceiling is $400000, macOS's 99999.
+$400001 constant ES-NO-PID
+s" setpgid: an invalid group answers -1" T-LABEL
+0 -1 setpgid -1 T=
+s" kill: a pid that names no process answers -1" T-LABEL
+ES-NO-PID 0 kill -1 T=
+s" proc-watch-open: a pid that names no process answers -ESRCH" T-LABEL
+ES-NO-PID proc-watch-open -3 T=
+s" execve: a missing file answers -ENOENT and returns" T-LABEL
+s" /nonexistent-habu-x" PATH0 ES-SFARGV ES-SFENV execve -2 T=
+s" getpid: the pid a child sees as its parent" T-LABEL
+pipe 0 T=  ES-W1 !  ES-R1 !
+s" echo $PPID" ES-SFSCRIPT
+ES-SFZ ES-SFARGV -1 ES-W1 @ -1 spawn-argv-io ES-SFPID !
+ES-W1 @ close
+ES-R1 @ ES-SFREAD 1- ES-SPKEPT !
+ES-R1 @ close
+ES-SFPID @ wait-status 0 T=
+: ES-SPPID ( -- n )
+   ES-SFBUF ES-SPKEPT @ >str STR:>NUMBER? MATCH option
+      none OF -1 ENDOF
+      some OF ENDOF
+   ;MATCH ;
+ES-SPPID getpid T=
+
+\ close-rc's answer on a descriptor already closed.
+s" close-rc: 0 for an open descriptor, -1 once it is closed" T-LABEL
+pipe 0 T=  ES-W1 !  ES-R1 !
+ES-W1 @ close-rc 0 T=
+ES-W1 @ close-rc -1 T=
+ES-R1 @ close
+
 create ES-STB 256 allot
 create DBUF 4096 allot
 create RLB 64 allot
@@ -1828,6 +1986,22 @@ ES-ROOT$ FS:>PATHZ rmdir 0 T=
 package ENGINE-SUITE
 CAST: MAP>BYTES ( n -- ^u8 )
 0 4096 3 $1002 -1 0 mmap dup 0 < TFALSE MAP>BYTES dup 65 swap c! c@ 65 T=
+\ mmap's $10 is MAP_FIXED on every target: with it a mapping lands on an
+\ address already mapped, replacing it; without it the hint is moved.
+CAST: MAP>CELLS ( n -- ^a )
+variable ES-MAPA  variable ES-MAPB
+s" mmap: a hint over a live mapping lands elsewhere without MAP_FIXED" T-LABEL
+0 PROT-PAGE-MAX 2 * 3 $1002 -1 0 mmap ES-MAPA !
+ES-MAPA @ 0 < TFALSE
+ES-MAPA @ PROT-PAGE-MAX 3 $1002 -1 0 mmap ES-MAPB !
+ES-MAPB @ 0 < TFALSE
+ES-MAPB @ ES-MAPA @ T<>
+ES-MAPB @ MAP>CELLS PROT-PAGE-MAX munmap 0 T=
+s" mmap: MAP_FIXED binds the hint, replacing the live page" T-LABEL
+65 ES-MAPA @ MAP>BYTES c!
+ES-MAPA @ PROT-PAGE-MAX 3 $1012 -1 0 mmap ES-MAPA @ T=
+ES-MAPA @ MAP>BYTES c@ 0 T=
+ES-MAPA @ MAP>CELLS PROT-PAGE-MAX 2 * munmap 0 T=
 ;package
 
 : TFP ( -- bool ) 1.5 2.5 f+ 4.0 f= ;
@@ -2246,5 +2420,34 @@ align here align here - 0 T=
    high atomic-u32@ $800000FF T= ;
 s" atomic-u32! and atomic-u32@ touch only their four bytes" T-LABEL
 ES-U32-WORDS
+
+\ atomic-add answers the value it replaced; atomic-cas answers the value it
+\ found, and stores only when that is the one expected.
+variable ES-ATOM
+s" atomic-add answers the old value" T-LABEL
+5 ES-ATOM atomic!
+3 ES-ATOM atomic-add 5 T=
+ES-ATOM atomic@ 8 T=
+s" atomic-cas that finds the expected value stores and answers it" T-LABEL
+8 9 ES-ATOM atomic-cas 8 T=
+ES-ATOM atomic@ 9 T=
+s" atomic-cas that finds another value answers it and stores nothing" T-LABEL
+8 10 ES-ATOM atomic-cas 9 T=
+ES-ATOM atomic@ 9 T=
+: ES-ATOM-ADD ( n -- n ) ES-ATOM atomic-add ;
+: ES-ATOM-CAS ( n n -- n ) ES-ATOM atomic-cas ;
+s" a compiled atomic-add and atomic-cas answer as the primitives do" T-LABEL
+2 ES-ATOM-ADD 9 T=
+11 12 ES-ATOM-CAS 11 T=
+9 13 ES-ATOM-CAS 12 T=
+ES-ATOM atomic@ 12 T=
+
+\ A program can step DP below the floor of its heap; the step is refused.
+variable ES-DP
+: ES-BELOW-FLOOR ( -- ) here NULL-PTR - 1+ negate allot ;
+s" allot below the heap's floor throws E-DATA-SPACE and leaves DP" T-LABEL
+here NULL-PTR - ES-DP !
+' ES-BELOW-FLOOR E-DATA-SPACE TTHROWSQ
+here NULL-PTR - ES-DP @ T=
 
 T-REPORT

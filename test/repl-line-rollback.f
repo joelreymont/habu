@@ -1,5 +1,6 @@
 \ A failed REPL line rolls back at the tty line boundary, not through
-\ evaluate-closed's separate recovery; a 64 KiB line runs whole and is recalled.
+\ evaluate-closed's separate recovery: it empties the stack and leaves the
+\ dictionary unwritable. A 64 KiB line runs whole and is recalled.
 require src/lib/test/assert.f
 require src/lib/heap.f
 require src/lib/vector.f
@@ -64,15 +65,24 @@ TYPED-VARIABLE LONG ^VEC:vector<u8>
    BUF-CLEAR s" : DROPPED ( -- n n ) 1 2 ; : UNDER ( -- ) SINK ;" SEND-LINE
    s" error[E-UNDERFLOW]" s" `SINK`" WAIT-AFTER TTRUE
    s" `SINK`" PROMPT-AFTER
+   s" a failed definition's recovery leaves the dictionary unwritable" T-LABEL
+   BUF-CLEAR s" TRUSTED: RLR-POKE ( -- ) 0 dbase@ ! ; RLR-POKE" SEND-LINE
+   s" error[E-MEMORY-FAULT]" s" = address:" WAIT-AFTER TTRUE
+   s" = address:" PROMPT-AFTER
    s" : DROPPED ( -- n ) 7 ;" STEP
    s" DROPPED ." STEP
    s" 7" IN-BUF? TTRUE
    s" require src/lib/task.f" STEP
    s" TASK:MIN-STACK TASK:TASK W" STEP
    s" TASK:+USER PA n" STEP
+   \ Two cells a line left stay for the next line, until a line fails.
+   s" 5 6" STEP
    BUF-CLEAR s" TASK:+USER PB n NOSUCH-WORD" SEND-LINE
    s" error[E-UNDEFINED]" s" `NOSUCH-WORD`" WAIT-AFTER TTRUE
    s" `NOSUCH-WORD`" PROMPT-AFTER
+   s" a failed line empties the stack the lines before it left" T-LABEL
+   s" depth 1 + 7 * ." STEP
+   S\" \r\n7\r\n" IN-BUF? TTRUE
    s" create JUNK 111 , 222 , 333 , 444 , 555 ," STEP
    s" TASK:+USER PC n" STEP
    S\" : SLOT-NEXT? ( -- ) W PA TASK:HIS W PC TASK:HIS - 2 cells - 0= if .\" slot-next-pass\" then ;"

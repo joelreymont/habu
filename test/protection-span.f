@@ -26,7 +26,7 @@ package PROTECTION-TEST
 \ An ordinary definition whose body text passes 20000 bytes: PST-LONG calls a
 \ word with a 59-byte name 350 times, 60 bytes of text each with its separator.
 \ The child's check spells the count.
-$6000 constant LONG-CAP
+$8000 constant LONG-CAP
 create LONG-SRC LONG-CAP allot
 variable LONG-U
 : LONG+ ( str -- )
@@ -46,6 +46,41 @@ variable LONG-U
 : TEST-BODY-TEXT ( -- )
    LONG$ ACCEPTS ;
 
+\ The body-text block's first capacity, filled exactly and then passed: its own
+\ process, whose first capture maps the block at that capacity. Every rejection
+\ is placed in the text evaluated, none in the body text's copy.
+: TEST-BODY-FIRST-CAP ( -- )
+   s" require test/fixtures/protection-span-body.f" {: src:str :}
+   src CAPTURE {: out:str err:str oc :}
+   src out err oc 0 T-ENDING-EXITED=
+   err s" evaluates the text below" STR:CONTAINS? TTRUE
+   err s" <input>" STR:CONTAINS? TFALSE ;
+
+\ A grown block keeps what the definition being captured placed in it: a
+\ `does>` clause that grows the block past the signature it opened with still
+\ states what it creates, and a body grown past the next capacity still places
+\ the type error of its first line under that line's `+`. Its own process: the
+\ sizes count from the block's first capacity.
+: GROWN$ ( -- str )
+   0 LONG-U !
+   s" : " LONG+  STEP$ LONG+
+   s"  ( n -- n ) 1 + ; : PST-DOES ( -- ) create 0 , does> ( -- ^n )" LONG+
+   140 0 ?do s"  0 " LONG+  STEP$ LONG+  s"  drop" LONG+ loop
+   s"  ; PST-DOES PST-MADE : PST-GOOD ( -- ^n ) PST-MADE ;" LONG+
+   s"  PST-GOOD @ 0 <> [if] 3 throw [then]" LONG+
+   S\" \n: PST-ROWS ( -- n ) 0\n   s\" x\" +" LONG+
+   280 0 ?do s"  " LONG+  STEP$ LONG+ loop
+   S\" \n   ;\n" LONG+
+   LONG-SRC LONG-U @ >str ;
+
+: TEST-BODY-GROWN ( -- )
+   GROWN$ {: src:str :}
+   src CAPTURE {: out:str err:str oc :}
+   src out err oc EXIT-STATUS:REJECTED T-ENDING-EXITED=
+   err s" `+` takes n n" STR:CONTAINS? TTRUE
+   err S\" evaluated:    s\" x\" + " STR:CONTAINS? TTRUE
+   err S\" \n                        ^ takes" STR:CONTAINS? TTRUE ;
+
 \ Its own process, since the fill leaves the image no code space.
 : TEST-CODE-FULL ( -- )
    s" require test/fixtures/protection-span-full.f" {: src:str :}
@@ -64,6 +99,8 @@ public
    TEST-CODE-FULL
    TEST-TASK-USER
    TEST-BODY-TEXT
+   TEST-BODY-FIRST-CAP
+   TEST-BODY-GROWN
    T-REPORT
    s" protection-span: ok" type cr ;
 
