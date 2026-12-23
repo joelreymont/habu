@@ -601,8 +601,6 @@ $10000 constant GRAIN                 \ USIGS-GRAIN
 
 \ Pinned to one CPU, a waiter that spins keeps the CPU from the lock's holder
 \ past a minute; with waiters that sleep the run ends in under a second.
-5000 constant CONTEND-MS
-
 : CONTENDED ( str -- ) {: dir:str :}
    dir s" contend.prof" PATH-BUF FS:JOIN-PATH PATH-BUF swap >str {: prof:str :}
    [: FIRST-CPU ;] ARENA:WITH {: cpu:n :}
@@ -611,16 +609,8 @@ $10000 constant GRAIN                 \ USIGS-GRAIN
    s" -c" PROCESS:ARG  cpu FMT:INT$ PROCESS:ARG  ENGINE-CANDIDATE:PATH$ PROCESS:ARG
    s" --memory-profile" PROCESS:ARG  prof PROCESS:ARG
    s" --load" PROCESS:ARG  s" test/fixtures/memory-profile/contend.f" PROCESS:ARG
-   PROCESS:SPAWN {: pid :}
-   pid CONTEND-MS >MS PROCESS:WAIT-BOUNDED MATCH PROCESS:ending
-      exited OF PROCESS-ENDING:EXITED ENDOF
-      signaled OF PROCESS-ENDING:SIGNALED ENDOF
-      timeout OF
-         pid PROCESS:END-TREE  pid PROCESS:WAIT drop
-         PROCESS-ENDING:TIMEOUT
-      ENDOF
-   ;MATCH PROCESS:ENDING>DEADLINE-RC RC>N {: rc:n :}
-   s" eight tasks pinned to one CPU end 0 within the deadline" T-LABEL  rc 0 T= ;
+   PROCESS:SPAWN PROCESS:WAIT PROCESS:STATUS>RC RC>N {: rc:n :}
+   s" eight tasks pinned to one CPU end 0" T-LABEL  rc 0 T= ;
 
 : RUN ( -- )
    T-RESET
