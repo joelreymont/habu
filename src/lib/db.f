@@ -1049,6 +1049,7 @@ HB-TARGET-LINUX? 0= [if]
 
 \ The bytes written at offset off of descriptor f with pwrite, a short
 \ write continued; a failure is E-STORE-FILE, as a page write's is.
+\ BEGIN LEAN GENERATED PWRITE-EXACT
 : PWRITE-EXACT ( fd n str -- ) {: f:fd off:n bytes:str :}
    0 begin dup bytes STR:LEN < while
       {: done:n :}
@@ -1061,6 +1062,7 @@ HB-TARGET-LINUX? 0= [if]
          done put +
       then
    repeat drop ;
+\ END LEAN GENERATED PWRITE-EXACT
 \ FETCH for count pages from first answered into p (spec RFetch, then Recv
 \ or Eof), written into the cache with pwrite, then marked present. A halt
 \ in its wait abandons it with nothing sent: the server holds nothing for a
