@@ -1125,6 +1125,12 @@ $20 constant EPIPE
       response [: S\" {\qerror\q:\qmodel not found\q}" JSON:WRITE-RAW ;] HTTP:JSON!
       exit
    then
+   \ OpenAI's reply for a model the key's project has no access to.
+   t s" http-no-model" STR:= if
+      response 403 HTTP:STATUS!
+      response [: S\" {\qerror\q:{\qmessage\q:\qno access to the model\q,\qcode\q:\qmodel_not_found\q}}" JSON:WRITE-RAW ;] HTTP:JSON!
+      exit
+   then
    \ A FastAPI server's error names its reason outside an error member.
    t s" http-detail" STR:= if
       response 422 HTTP:STATUS!
@@ -2111,6 +2117,11 @@ variable NOTE-U
    M MODEL:HTTP-STATUS 404 = ASSERT
    M MODEL:ERROR$ s" model not found" STR:= ASSERT
    s" error" s" MODEL:E-CONFIG status 404: unknown configured model" CHAT-LOGGED
+   0 [: drop s" http-no-model" PREP M MODEL:CHAT drop 0 ;]
+   s" expected a generation model the provider serves, found `test-generation`; pass GENERATION-MODEL! or PURPOSE-MODEL! a model the provider serves: it answered status 403"
+   CONFIG-SAYS
+   M MODEL:HTTP-STATUS 403 = ASSERT
+   s" error" s" MODEL:E-CONFIG status 403: unknown configured model" CHAT-LOGGED
    s" http-detail" MODEL:E-HTTP FAILS
    s" error" CHAT-LINE s" MODEL:E-HTTP status 422" SB-APPEND
    S\" {\qdetail\q:\qbad field\q}" BODY+ s"  in # ms" SB-APPEND PLACE+ SB-LOGGED
@@ -4349,12 +4360,12 @@ variable GOT-NS           \ TIME:MONO-NS as KEEP-GET last ran
    SENT-AGAIN ;
 
 
-\ Serves M, each SERVE answering false, until the call rests.
+\ Serves M until the call rests; a SERVE that lands it fails the test at once.
 : SERVE-TO-REST ( -- )
-   true begin M MODEL:RESEND-DUE 0= while
-      M MODEL:SERVE 0= and
+   begin M MODEL:RESEND-DUE 0= while
+      M MODEL:SERVE 0= ASSERT
       SERVE-PAUSE
-   repeat ASSERT ;
+   repeat ;
 
 
 \ Cancels M from another task once the AWAIT is parked.
@@ -5014,14 +5025,106 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    NOTED KEY-SERVICE$ SB-APPEND s" , account " SB-APPEND ;
 
 
+\ A rest line's class, then what it says of a fault a person must settle.
+: PERSON+ ( str -- )
+   s" , " SB-APPEND SB-APPEND
+   s" , a person must act, then the call goes on by itself" SB-APPEND ;
+
+
+\ Waits until M's rest is due, then serves the resend until it rests too.
+: SERVE-RESENT ( -- )
+   M MODEL:RESEND-DUE {: due:n :}
+   begin mono-ns due < while 1 >MS TASK:SLEEP repeat
+   M MODEL:SERVE 0= ASSERT
+   SERVE-TO-REST ;
+
+
+\ Starts M's chat with a 1 ms RESEND-WAIT!. Broken before each, its first two
+\ sends rest, `sends` requests each, the first with an error line and the
+\ next with a warning, each `line`'s text for the level; mended, the third is
+\ served and writes no line.
+: RESTS-TWICE ( [ str -- ] [ -- ] [ -- ] n -- )
+   {: line broken mended sends:n :}
+   1 M MODEL:RESEND-WAIT!
+   s" error" line execute  0 1 1 REST-IS
+   REST-COUNT LINES {: same:n before:n :}
+   RESEND-MARK
+   broken execute
+   PURPOSE s" valid" PREP M MODEL:START
+   SERVE-TO-REST
+   same before ONE-REST
+   s" warn" line execute  0 1 2 REST-IS
+   REST-COUNT {: again:n :}
+   broken execute
+   SERVE-RESENT
+   again before 1+ ONE-REST
+   SENDS-SINCE sends 2 * = ASSERT
+   mended execute
+   AWAIT-CODE 0= ASSERT
+   M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   SENDS-SINCE sends 2 * 1+ = ASSERT
+   LINES before 2 + = ASSERT
+   60000 M MODEL:RESEND-WAIT! ;
+
+
+: QUOTA-LINE ( str -- )
+   s" MODEL:E-QUOTA status 429 code insufficient_quota: quota spent in # ms" NOTED
+   s" quota" PERSON+ ;
+
+
+: CREDIT-LINE ( str -- )
+   s" MODEL:E-QUOTA status 200 code credit_balance_exhausted: You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/." ID-NOTED
+   MODEL-PEER:SPENT$ BODY+ s"  in # ms" SB-APPEND
+   s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
+   s" quota" PERSON+ ;
+
+
+: DENIED-LINE ( str -- )
+   s" SECRET:E-ACCESS key service " KEY-NOTED
+   KEY-ACCOUNT$ SB-APPEND s" : access denied" SB-APPEND
+   s" key" PERSON+ ;
+
+
+: REJECTED-LINE ( str -- )
+   s" MODEL:E-KEY key service " KEY-NOTED ACCOUNT$ SB-APPEND
+   s" : rejected by the provider status 401 in # ms" SB-APPEND
+   s" key" PERSON+ ;
+
+
+\ The provider rejects the stored key until another is stored: each resend
+\ reads the item again.
+: KEY-MENDED ( -- )
+   SERVICE$ ACCOUNT$ M MODEL:API-KEY!
+   [: REJECTED-LINE ;] [: s" rejected-key" STORE ;] [: KEY$ STORE ;] 1
+   RESTS-TWICE
+   FIXTURE-KEY ;
+
+
+\ A call that rested on a 503 before its quota was spent has its error line
+\ at its first rest on the quota.
+: LATE-ALERT ( -- )
+   1 M MODEL:RESEND-WAIT!
+   s" error" QUOTA-LINE  0 1 2 REST-IS
+   REST-COUNT LINES {: same:n before:n :}
+   s" http-busy" MODEL-PEER:FAIL-NEXT
+   PURPOSE s" valid" PREP M MODEL:START
+   SERVE-TO-REST
+   s" http-quota" MODEL-PEER:FAIL-NEXT
+   SERVE-RESENT
+   same before 1+ ONE-REST
+   AWAIT-CODE 0= ASSERT
+   60000 M MODEL:RESEND-WAIT! ;
+
+
 \ With RESEND-WAIT! on, a send that fails for want of the transport or the
-\ key's store rests, its one line a rest line. A fault a person must fix
-\ settles at once with its one error line, as a resend would only repeat it:
-\ a spent quota (429 insufficient_quota) after one send, a key the provider
-\ rejects after one send, and a missing key or a key store that refuses the
-\ read or is not set up after none. So do a model the provider does not
-\ serve (404), a rejection, a bad request, or an incomplete answer, each with
-\ its one failure line, but for a warm's answer its output limit cut.
+\ key's store rests, its one line a rest line. So does one the provider
+\ refuses for its account or key, a spent quota (a 429 or an error in a
+\ stream) or a rejected key, and one whose key store refuses the read, until
+\ a person has settled it. A missing key and a store that is not set up
+\ settle after no send with their one error line, as do a model the provider
+\ does not serve (a 404, or a 403 coded model_not_found), a rejection, a bad
+\ request, or an incomplete answer after one, each with its one failure
+\ line, but for a warm's answer its output limit cut.
 : WHAT-RESTS ( -- )
    60000 M MODEL:RESEND-WAIT!
    NOTE$ M MODEL:LOG-NOTE!
@@ -5036,22 +5139,25 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    s" warn" s" SECRET:E-UNAVAILABLE key service " KEY-NOTED
    KEY-ACCOUNT$ SB-APPEND s" : store unavailable, secret" SB-APPEND
    0 RESTS-ON
-   SECRET:E-ACCESS READ-FAULT!
-   s" error" s" SECRET:E-ACCESS key service " KEY-NOTED
-   KEY-ACCOUNT$ SB-APPEND s" : access denied" SB-APPEND PLACE+
-   s" valid" SECRET:E-ACCESS [: SB-COUNT ;] 0 SETTLES-ON
+   [: DENIED-LINE ;] [: SECRET:E-ACCESS READ-FAULT! ;] [: 0 READ-FAULT! ;] 0
+   RESTS-TWICE
    SECRET:E-CONFIG READ-FAULT!
    s" error" s" SECRET:E-CONFIG key service " KEY-NOTED
    KEY-ACCOUNT$ SB-APPEND
    s" : store not set up, or service or account invalid" SB-APPEND PLACE+
    s" valid" SECRET:E-CONFIG [: SB-COUNT ;] 0 SETTLES-ON
    0 READ-FAULT!
-   s" error" s" MODEL:E-QUOTA status 429 code insufficient_quota: quota spent in # ms" NOTED PLACE+
-   s" http-quota" MODEL:E-QUOTA [: SB-COUNT ;] 1 SETTLES-ON
+   [: QUOTA-LINE ;] [: s" http-quota" MODEL-PEER:FAIL-NEXT ;] [: ;] 1
+   RESTS-TWICE
+   [: CREDIT-LINE ;] [: s" error-quota" MODEL-PEER:FAIL-NEXT ;] [: ;] 1
+   RESTS-TWICE
+   KEY-MENDED
+   LATE-ALERT
    s" forbidden" MODEL-PEER:FAIL-NEXT
    s" error" s" MODEL:E-KEY key service " KEY-NOTED
-   KEY-ACCOUNT$ SB-APPEND s" : rejected by the provider status 403 in # ms" SB-APPEND PLACE+
-   s" valid" MODEL:E-KEY [: SB-COUNT ;] 1 SETTLES-ON
+   KEY-ACCOUNT$ SB-APPEND s" : rejected by the provider status 403 in # ms" SB-APPEND
+   s" key" PERSON+
+   1 RESTS-ON
    KEY-SERVICE$ s" missing" M MODEL:API-KEY!
    s" error" s" MODEL:E-KEY key service " KEY-NOTED
    s" missing: not found" SB-APPEND PLACE+
@@ -5062,6 +5168,8 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    s" refusal" MODEL:E-REFUSED [: SB-COUNT ;] 1 SETTLES-ON
    s" error" s" MODEL:E-CONFIG status 404: unknown configured model in # ms" NOTED PLACE+
    s" http-text" MODEL:E-CONFIG [: SB-COUNT ;] 1 SETTLES-ON
+   s" error" s" MODEL:E-CONFIG status 403: unknown configured model in # ms" NOTED PLACE+
+   s" http-no-model" MODEL:E-CONFIG [: SB-COUNT ;] 1 SETTLES-ON
    s" error" s" MODEL:E-HTTP status 400: bad request in # ms" NOTED PLACE+
    s" http-bad" MODEL:E-HTTP [: SB-COUNT ;] 1 SETTLES-ON
    s" warn" s" MODEL:E-INCOMPLETE in # ms incomplete max_output_tokens" ID-NOTED
@@ -5299,6 +5407,24 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    PURPOSE s" valid" PREP M MODEL:START
    SERVE-TO-REST
    M MODEL:REQUEST-LAST
+   M MODEL:SERVE ASSERT
+   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   SENDS-SINCE 1 = ASSERT
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS ;
+
+
+\ REQUEST-STOP on a call that rests on a spent quota lands it E-CANCELLED at
+\ its next SERVE.
+: QUOTA-STOP ( -- )
+   M MODEL:CLOSE SETUP
+   TEST-RECORDER
+   60000 M MODEL:RESEND-WAIT!
+   RESEND-MARK
+   s" http-quota" MODEL-PEER:FAIL-NEXT
+   PURPOSE s" valid" PREP M MODEL:START
+   SERVE-TO-REST
+   M MODEL:REQUEST-STOP
    M MODEL:SERVE ASSERT
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
    SENDS-SINCE 1 = ASSERT
@@ -7178,7 +7304,7 @@ variable KEY-U
    CUT-REST HALT-AT-DUE CANCELLED-TWICE
    LOOKUP-FAULT PUT-FAULT CUT-KEY PROVIDER-KEY
    WHAT-RESTS UNRECORDED-REST RESTS-AGAIN RETRY-AFTER-REST EVENT-REST SLOW-BODY
-   FIRST-REST SLOW-DOWN STOP-REST LAST-REST LAST-SENT-REST
+   FIRST-REST SLOW-DOWN STOP-REST LAST-REST QUOTA-STOP LAST-SENT-REST
    M MODEL:CLOSE
    SETUP ITEM-TURNS ITEM-ORDER ITEMS-ONLY ITEM-REJECTIONS PINNED
    M MODEL:CLOSE

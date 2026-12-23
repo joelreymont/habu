@@ -11,7 +11,7 @@
 \* once the spend after the turn is at the limit, else to asking
 \* (GOING src/lib/net/agent.f:729). In asking, Send is START sending the
 \* request (MODEL:CHAT's START, which clears the call's counts first,
-\* START src/lib/net/model.f:6992-6996); each asking line is ASKED taking the
+\* START src/lib/net/model.f:7067-7071); each asking line is ASKED taking the
 \* reply (MODEL:AWAIT), ASK's finally charging the call's counts
 \* (CHARGED src/lib/net/agent.f:494, to the agent's own tally and its lead's
 \* workers, LEAD-CHARGED src/lib/net/agent.f:484), the reply classified by
@@ -25,13 +25,13 @@
 \* Spend is in units; a reply costs 0..MaxCost, what the call's counts
 \* price (METERED src/lib/net/agent.f:460). A live whole reply costs at least
 \* one unit: one whose usage counts no input token is refused E-RESPONSE
-\* after ACCEPT-USAGE (USAGE-CHECK src/lib/net/model.f:3984; READ-CHAT's
-\* USAGE-CHECK src/lib/net/model.f:4746), the failed line (CUT-SENSED).
+\* after ACCEPT-USAGE (USAGE-CHECK src/lib/net/model.f:4011; READ-CHAT's
+\* USAGE-CHECK src/lib/net/model.f:4773), the failed line (CUT-SENSED).
 \* A journal replay of a whole reply charges nothing:
-\* JOURNAL-RESTORE src/lib/net/model.f:4896 reads a chat record by
-\* PARSE-CHAT src/lib/net/model.f:4916, which reads no usage, so the counts
+\* JOURNAL-RESTORE src/lib/net/model.f:4923 reads a chat record by
+\* PARSE-CHAT src/lib/net/model.f:4943, which reads no usage, so the counts
 \* stay as START's CLEAR-COUNTS zeroed them; only a compaction record's
-\* replay reads usage (COMPACT-PARSE src/lib/net/model.f:4930), and AGENT
+\* replay reads usage (COMPACT-PARSE src/lib/net/model.f:4957), and AGENT
 \* calls no MODEL:COMPACT. Journal bounds those replays in a run. A cut
 \* costs anything; one that costs nothing is free (CUT-SENSED), the failed
 \* line, as only the limit bounds how often a cut is asked again. A cut
@@ -59,9 +59,9 @@
 \* cleared, and leaves the call started (a SERVE with nothing to take),
 \* landed E-CANCELLED (a take that gives a running transfer up) or landed
 \* with its outcome (a take of a transfer that had ended),
-\* SERVE src/lib/net/model.f:7033. SETTLING's MARKED is
-\* MODEL:CANCEL src/lib/net/model.f:6972
-\* (CANCEL-LOCKED src/lib/net/model.f:6828): an idle call is clear, a
+\* SERVE src/lib/net/model.f:7108. SETTLING's MARKED is
+\* MODEL:CANCEL src/lib/net/model.f:7047
+\* (CANCEL-LOCKED src/lib/net/model.f:6903): an idle call is clear, a
 \* started one marked, a landed one either; AWAITED lands a marked call
 \* cancelled, or faulted by a cut record or put run again; CLOSE then frees
 \* it. Once the unwind began, a cleanup that pauses yields instead of
@@ -71,7 +71,7 @@
 \*
 \* Resting on the code, not modelled:
 \* - MODEL:START never throws before CLEAR-COUNTS on an idle call: its
-\*   TAKE-PREPARED src/lib/net/model.f:1067-1076 throws only on a started
+\*   TAKE-PREPARED src/lib/net/model.f:1068-1077 throws only on a started
 \*   or landed call, so ASK's finally never charges the previous reply's
 \*   counts again. Send clearing the counts is what keeps ChargedOnce.
 \* - Ends holds only if the report and transcript words that

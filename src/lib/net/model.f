@@ -173,9 +173,9 @@ ENUM reply-form none schema search tools offered ;ENUM
 public
 \ HTTP-STATUS keeps the status of a 404, 401 or 403. E-CONFIG's REASON:TEXT$
 \ is `expected <e>, found <f>; <fix>`, or `<argument> L:C: …` for JSON or base64.
--9700 s" a setter, builder or key spec was given an invalid argument, or the provider answered 404 for an unknown model"
+-9700 s" a setter, builder or key spec was given an invalid argument, or the provider answered 404, or 403 with the error code model_not_found, for an unknown model"
    ERROR:CODE E-CONFIG
--9701 s" the provider rejected the key with 401 or 403, or the key item is missing, empty or not printable"
+-9701 s" the provider rejected the key with 401 or 403, or the key item is missing, empty or not printable: a person must act, and with RESEND-WAIT! a call whose key was rejected waits and is sent again until then"
    ERROR:CODE E-KEY
 -9702 s" the provider rejected the request for its size, or an OpenAI embed call held more than INPUT-MAX inputs"
    ERROR:CODE E-CAPACITY
@@ -197,7 +197,7 @@ public
    ERROR:CODE E-TIER
 -9713 s" the request was sent whole and its reply did not end within the send's time limit: the provider may still finish and bill the response, and the call is not sent again"
    ERROR:CODE E-TIMEOUT
--9714 s" the provider's quota for the key is spent: its error, in a rejected reply or a response, has the type insufficient_quota or a code for an inactive account, no credits or a spend or usage limit reached; a person must settle it before the call is sent again"
+-9714 s" the provider's quota for the key is spent: its error, in a rejected reply or a response, has the type insufficient_quota or a code for an inactive account, no credits or a spend or usage limit reached; a person must act, and with RESEND-WAIT! the call waits and is sent again until then"
    ERROR:CODE E-QUOTA
 \ OpenAI's limits: https://platform.openai.com/docs/api-reference/embeddings
 \ MODEL counts no embed input's tokens and checks INPUT-MAX only on an OpenAI
@@ -458,6 +458,7 @@ STRUCTURE receipt DERIVE addr
    FIELD charge charge
    FIELD resends n
    FIELD rested n
+   FIELD alerted bool
    FIELD begun n
    FIELD retry-after n
    FIELD report n
@@ -1089,12 +1090,17 @@ CAST: >PLACES-CELL ( ^u8 -- ^^VEC:vector<input-place> )
 : EMPTY$ ( -- str ) s" an empty text" ;
 
 \ Writes `, found ` with the found text quoted, an empty one as `an empty text`,
-\ then `; ` and the fix, and throws E-CONFIG with the text.
-: REJECT-TAIL ( str str -- )
-   {: fs:str xs:str :}
+\ then `; `, which the fix follows.
+: FOUND-FIX ( str -- )
+   {: fs:str :}
    REASON:FOUND
    fs STR:LEN 0= if EMPTY$ REASON:APPEND else fs false REASON:QUOTE then
-   REASON:FIX xs REASON:APPEND
+   REASON:FIX ;
+
+\ FOUND-FIX of the found text, then the fix; throws E-CONFIG with the text.
+: REJECT-TAIL ( str str -- )
+   {: fs:str xs:str :}
+   fs FOUND-FIX xs REASON:APPEND
    E-CONFIG REASON:STOP ;
 
 \ Throws E-CONFIG with the text `expected <e>, found `<f>`; <fix>`, an empty f
@@ -1565,10 +1571,10 @@ public
 \ request is sent again when its reply names no Retry-After: a random time
 \ within the ms and within a second doubled with each resend. After a
 \ Retry-After, at most 15 minutes of it, the rest adds that random time to
-\ it. The resends have no cap, as only a fault that clears without a person
-\ rests: each send is recorded and its line names the rest. A fault a person
-\ must fix, such as a spent quota (E-QUOTA) or a rejected key, ends the call
-\ at once.
+\ it. The resends have no cap: each send is recorded and its line names the
+\ rest. A spent quota (E-QUOTA), a key the provider rejected or one its store
+\ refuses rests too, though a person must act, and its line says so: the
+\ call then goes on by itself.
 \ A stop or CANCEL during it ends the call E-CANCELLED. 0, OPEN's, is off;
 \ below 0 is E-CONFIG.
 : RESEND-WAIT! ( n ^call -- )
@@ -3416,19 +3422,42 @@ TASK:+USER CHARGES nullable<charge>
    c ;
 
 
-\ The fault a rejected reply's status names when its body names neither a
-\ rejection for size nor a spent quota.
-: STATUS-FAULT ( CURL:http-status -- n )
-   {: status:CURL:http-status :}
+: MODEL-ERROR? ( JSON:value -- bool )
+   {: v :}
+   v JSON:OBJECT? 0= if false exit then
+   v s" code" JSON:FIND [: s" model_not_found" JSON:STRING= ;] FOUND? ;
+
+\ Whether a failed reply's body says the key's project has no such model:
+\ OpenAI answers so with 403 as well as 404.
+: MODEL-BODY? ( JSON:value -- bool )
+   {: v :}
+   v JSON:OBJECT? 0= if false exit then
+   v s" error" JSON:FIND [: MODEL-ERROR? ;] FOUND? ;
+
+\ The fault a rejected reply's status and body name when the body names
+\ neither a rejection for size nor a spent quota.
+: STATUS-FAULT ( CURL:http-status option<JSON:value> -- n )
+   {: status:CURL:http-status body :}
    status CURL:UNAVAILABLE? if E-UNAVAILABLE exit then
    status CURL:HTTP-STATUS>N {: code:n :}
+   code 403 = body [: MODEL-BODY? ;] FOUND? and if E-CONFIG exit then
    code 401 = code 403 = or if E-KEY exit then
    code 404 = if E-CONFIG exit then
    E-HTTP ;
 
 
-\ Throws STATUS-FAULT's E-CONFIG, the provider's status 404, naming the model
-\ the call's kind sent.
+\ Throws E-CONFIG with the text: the expected model, the one sent and, as the
+\ fix, the words that set it and the reply's status.
+: MODEL-REJECT ( str str str ^call -- )
+   {: want:str model:str setters:str c :}
+   REASON:OPEN REASON:EXPECTED want REASON:APPEND
+   model FOUND-FIX
+   s" pass " REASON:APPEND setters REASON:APPEND
+   s"  a model the provider serves: it answered status " REASON:APPEND
+   c MODEL-CALL:HTTP-STATUS @ FMT:INT$ REASON:APPEND
+   E-CONFIG REASON:STOP ;
+
+\ Throws STATUS-FAULT's E-CONFIG, naming the model the call's kind sent.
 : UNKNOWN-MODEL ( ^call -- )
    {: c :}
    c MODEL-CALL:KIND @ MATCH call-kind
@@ -3439,12 +3468,10 @@ TASK:+USER CHARGES nullable<charge>
    ;MATCH {: embed:bool :}
    embed if
       s" an embedding model the provider serves" c EMBED-MODEL$
-      s" pass EMBEDDING-MODEL! or OLLAMA! a model the provider serves: it answered status 404"
-      CONFIG-REJECT
+      s" EMBEDDING-MODEL! or OLLAMA!" c MODEL-REJECT
    then
    s" a generation model the provider serves" c GEN$
-   s" pass GENERATION-MODEL! or PURPOSE-MODEL! a model the provider serves: it answered status 404"
-   CONFIG-REJECT ;
+   s" GENERATION-MODEL! or PURPOSE-MODEL!" c MODEL-REJECT ;
 
 \ Throws the fault of a rejected reply's status, E-QUOTA when its body says
 \ the quota is spent; a key the provider rejected keeps that it did, and a
@@ -3453,7 +3480,7 @@ TASK:+USER CHARGES nullable<charge>
    {: status:CURL:http-status body c :}
    status CURL:HTTP-STATUS>N 429 = if c THROTTLED! then
    body [: QUOTA-BODY? ;] FOUND? if E-QUOTA throw then
-   status STATUS-FAULT {: fault:n :}
+   status body STATUS-FAULT {: fault:n :}
    fault E-KEY = c KEYED? and if
       construct key-fault rejected c KEY-FAULT!
    then
@@ -5217,6 +5244,7 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    0 l LEDGER-HELD-MS !
    0 c RECEIPT RECEIPT-RESENDS !
    0 c RECEIPT RECEIPT-RESTED !
+   false c RECEIPT RECEIPT-ALERTED !
    0 c RECEIPT RECEIPT-BEGUN !
    l LEDGER-READY @ u 0= and if E-STATE throw then ;
 
@@ -5341,16 +5369,22 @@ private
    told event 0= and if false exit then
    c RESPONSE$ STR:LEN 0<> ;
 
+\ Whether the call's fault n is STATUS-FAULT's E-CONFIG: a 404, or a 403 whose
+\ body says there is no such model.
 : UNKNOWN-MODEL-REPLY? ( n ^call -- bool )
-   MODEL-CALL:HTTP-STATUS @ 404 = swap E-CONFIG = and ;
+   MODEL-CALL:HTTP-STATUS @ {: code:n status:n :}
+   status 404 = status 403 = or code E-CONFIG = and ;
 
 \ The reply's status, the error code and provider message it names, and its
 \ body's size when BODY? names it: the body is customer text, written only on
 \ BODY-LINE's debug line.
 : REPLY+ ( n ^call -- )
    {: code:n c :}
-   code c UNKNOWN-MODEL-REPLY? if s"  status 404: unknown configured model" LOG:TEXT+ exit then
    c MODEL-CALL:HTTP-STATUS @ {: status:n :}
+   code c UNKNOWN-MODEL-REPLY? if
+      s"  status " LOG:TEXT+ status LOG:INT+
+      s" : unknown configured model" LOG:TEXT+ exit
+   then
    c ERROR-CODE-BYTES VEC:BYTES {: named:str :}
    code E-RESPONSE = code E-REFUSED = or
    code E-TRANSPORT = status 200 = and or {: unusable:bool :}
@@ -5551,7 +5585,7 @@ private
 
 \ Whether the call's fault n clears without a person: the provider away (a
 \ spent quota is E-QUOTA), a cut stream or lost transfer, a key store that did
-\ not answer. RESEND-WAIT! rests only such a fault (RESENDS?).
+\ not answer. RESEND-WAIT! rests such a fault, and one PERSON-CLEARS?.
 : CLEARS? ( n ^call -- bool )
    {: code:n c :}
    code SECRET:E-UNAVAILABLE = if true exit then
@@ -5559,6 +5593,27 @@ private
    code E-TRANSPORT <> if false exit then
    c LEDGER LEDGER-TRANSPORT @ {: rc:n :}
    rc 0= rc CURL:>CODE CURL:LOST? or ;
+
+: PROVIDER-REJECTED? ( key-fault -- bool )
+   MATCH key-fault
+      none OF false ENDOF
+      missing OF false ENDOF
+      empty OF false ENDOF
+      unprintable OF false ENDOF
+      denied OF false ENDOF
+      unavailable OF false ENDOF
+      config OF false ENDOF
+      rejected OF true ENDOF
+   ;MATCH ;
+
+\ Whether the call's fault n is a refusal of its account or key, which a
+\ person clears and RESEND-WAIT! rests until then: a spent quota, a key the
+\ provider rejected, a key store that refused the read.
+: PERSON-CLEARS? ( n ^call -- bool )
+   {: code:n c :}
+   code E-QUOTA = code SECRET:E-ACCESS = or if true exit then
+   code E-KEY <> if false exit then
+   c RECEIPT RECEIPT-KEY-READ @ PROVIDER-REJECTED? ;
 
 \ One line for a failed call: a warning for a rejection or a fault that clears
 \ without a person, else an error.
@@ -5580,24 +5635,40 @@ private
    s" , window " tk-left tk-limit rq-left rq-limit METERS+
    s" , " LOG:TEXT+ out LOG:INT+ s"  tokens out" LOG:TEXT+ ;
 
-\ The class of a fault RESENDS? rests: throttled, unavailable, transport, or
-\ secret for the key's store.
+\ The class of a fault RESENDS? rests: quota, key for a key the provider or
+\ its store refused, throttled, unavailable, transport, or secret for a key
+\ store that did not answer.
 : REST-CLASS$ ( n ^call -- str )
    {: code:n c :}
+   code E-QUOTA = if s" quota" exit then
+   code E-KEY = code SECRET:E-ACCESS = or if s" key" exit then
    c LEDGER LEDGER-THROTTLED @ if s" throttled" exit then
    code E-UNAVAILABLE = if s" unavailable" exit then
    code E-TRANSPORT = if s" transport" exit then
    s" secret" ;
 
-\ The line of a send that rests ms: its class, the rest, which resend follows
-\ it, 1 the first, the ms of the call's rests so far, this one included, and
-\ a throttled WINDOWED? call's window, joined by commas: a warning, as a
-\ fault that rests clears without a person (RESENDS?).
+\ Whether the call's fault n is its first since START that PERSON-CLEARS?, and
+\ keeps that it had one.
+: ALERTS? ( n ^call -- bool )
+   {: code:n c :}
+   code c PERSON-CLEARS? 0= if false exit then
+   c RECEIPT RECEIPT-ALERTED @ if false exit then
+   true c RECEIPT RECEIPT-ALERTED !
+   true ;
+
+\ The line of a send that rests ms: its class and, when it PERSON-CLEARS?,
+\ that a person must act, the rest, which resend follows it, 1 the first, the
+\ ms of the call's rests so far, this one included, and a throttled WINDOWED?
+\ call's window, joined by commas. A warning, but an error at the call's
+\ first rest a person must end, so an alert on errors comes once a call.
 : REST-REPORT ( n n ^call -- )
    {: ms:n code:n c :}
-   LOG:WARN s" model" LOG:LINE
+   code c ALERTS? if LOG:ERROR else LOG:WARN then s" model" LOG:LINE
    code c FAILURE+
    s" , " LOG:TEXT+ code c REST-CLASS$ LOG:TEXT+
+   code c PERSON-CLEARS? if
+      s" , a person must act, then the call goes on by itself" LOG:TEXT+
+   then
    s" , rests " LOG:TEXT+ ms LOG:INT+ s"  ms before resend " LOG:TEXT+
    c RECEIPT RECEIPT-RESENDS @ LOG:INT+
    s" , " LOG:TEXT+ c RECEIPT RECEIPT-RESTED @ LOG:INT+ s"  ms in rests" LOG:TEXT+
@@ -6484,18 +6555,22 @@ FSM:DEFINE TIER-MACHINE ( ^call ) tier-step tier-event
 
 public
 
-\ Whether fault n of the call is one RESEND-WAIT! rests, one that clears
+\ Whether fault n of the call is one RESEND-WAIT! rests. One that clears
 \ without a person (CLEARS?): the provider away (E-UNAVAILABLE), a lost
 \ transfer, one that timed out before its request was sent whole or a cut
 \ stream (E-TRANSPORT), or the key store not answering for now
-\ (SECRET:E-UNAVAILABLE) at the key read at dispatch. A fault a person must
-\ fix ends the call at once with its error line, as resending it would only
-\ repeat it until they do: a spent quota (E-QUOTA), a rejected, missing,
-\ empty or non-printable key (E-KEY), the key store's SECRET:E-CONFIG or
-\ E-ACCESS, and a transfer that failed other than by being lost (E-TRANSPORT
-\ whose curl code is not CURL:LOST?). A send whose reply did not end within
-\ its bound once its request was sent whole (E-TIMEOUT) is not sent again.
-: RESENDS? ( n ^call -- bool ) CLEARS? ;
+\ (SECRET:E-UNAVAILABLE) at the key read at dispatch. Or a refusal of the
+\ account or key a person clears, whose rest line says so: a spent quota
+\ (E-QUOTA), a key the provider rejected (E-KEY), or the key store refusing
+\ the read (SECRET:E-ACCESS). Any other fault ends the call at once with its
+\ line, among them a missing, empty or non-printable key (E-KEY), the key
+\ store's SECRET:E-CONFIG, and a transfer that failed other than by being
+\ lost (E-TRANSPORT whose curl code is not CURL:LOST?). A send whose reply did
+\ not end within its bound once its request was sent whole (E-TIMEOUT) is not
+\ sent again.
+: RESENDS? ( n ^call -- bool )
+   {: code:n c :}
+   code c CLEARS? code c PERSON-CLEARS? or ;
 
 \ The TIME:MONO-NS at which a resting call is sent again or a held one
 \ senses its window again, 0 when the call is neither.
@@ -6697,9 +6772,9 @@ private
    c UNCHARGE
    construct send-step building c SEND-RUN ;
 
-\ Rests a send that failed in a way that clears without a person (RESENDS?),
-\ for want of the provider, the transport or the key's store, and sends it
-\ again when due, until it is settled or stopped.
+\ Rests a send that failed in RESENDS?'s class, for want of the provider, the
+\ transport, the quota, the key or its store, and sends it again when due,
+\ until it is settled or stopped.
 \ A stop or CANCEL that keeps a send from being sent again, before the rest
 \ or during it, lands the call E-CANCELLED, with a cancelled record when the
 \ call has a record (RECORDS?). A rest just begun is sensed once more, so one
