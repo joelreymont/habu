@@ -17,13 +17,22 @@
 \ subtracts nothing; a /proc/self/cgroup that cannot be read or has no
 \ `0::/` line leaves MemAvailable's answer. Each of these files is read
 \ whole, whatever its size; one that is not a regular file cannot be read.
-\ On Windows it is GlobalMemoryStatusEx's ullAvailPhys. A host with no
-\ /proc/meminfo or no MemAvailable line, macOS among them, a count that is
-\ not decimal kB fitting a cell once scaled, or a failed
-\ GlobalMemoryStatusEx, throws E-AVAILABLE stating which (REASON:TEXT$).
-\ /proc/meminfo is read whole, whatever its size; one it cannot open or
-\ read, or that is not a regular file, throws FS's code (E-FS-OPEN,
-\ E-FS-IO, E-FS-STAT).
+\ On Windows it is GlobalMemoryStatusEx's ullAvailPhys. On macOS it is, as
+\ MemAvailable is, the memory the OS can give without paging out a process's
+\ data: the free, speculative, purgeable and file-backed pages
+\ host_statistics64's HOST_VM_INFO64 counts, each once, times the kernel page
+\ size host_page_size answers; the reference to the host port mach_host_self
+\ adds is given back. The processes that are not Apple's share one budget per
+\ answer size: past the first 2 to 10 asks in a second, any of them gets the
+\ last reading one of them was given, at most a second old (xnu
+\ osfmk/kern/host.c, rate_limit_host_statistics). A host with no
+\ /proc/meminfo or no MemAvailable line, a count that is not decimal kB
+\ fitting a cell once scaled, a failed GlobalMemoryStatusEx, or a failed
+\ mach_host_self, host_statistics64, host_page_size, lookup of
+\ mach_task_self_ or mach_port_deallocate throws E-AVAILABLE stating which
+\ (REASON:TEXT$). /proc/meminfo is read whole, whatever its size; one it
+\ cannot open or read, or that is not a regular file, throws FS's code
+\ (E-FS-OPEN, E-FS-IO, E-FS-STAT).
 \ LIMIT answers the most bytes this process can be given, read at the call.
 \ On Linux it is the least of the /proc/meminfo line `MemTotal: <n> kB`, n
 \ times 1024, and the memory.max of each cgroup AVAILABLE walks, the root
@@ -69,11 +78,12 @@
 \ permitted`, the errno in FS:ERRNO.
 \ STORAGE CLASS. CALLER-OWNED: constants only; AVAILABLE and LIMIT read
 \ /proc/meminfo, /proc/self/cgroup and the cgroup files into heap vectors
-\ they free before they answer, and the cgroup files' paths, or on Windows
-\ the status record, into MEM:WITH-BYTES scopes, PAGE-SIZE on Windows the
-\ system record into one, TOUCHED+ the entries, or on Windows the region
-\ record, into one and its walk into a MEM:WITH-RECORD; WATCH its ioctl
-\ arguments, an ask its PAGEMAP_SCAN argument and regions, into one.
+\ they free before they answer, and the cgroup files' paths, on Windows the
+\ status record and on macOS AVAILABLE the VM statistics and page size, into
+\ MEM:WITH-BYTES scopes, PAGE-SIZE on Windows the system record into one,
+\ TOUCHED+ the entries, or on Windows the region record, into one and its
+\ walk into a MEM:WITH-RECORD; WATCH its ioctl arguments, an ask its
+\ PAGEMAP_SCAN argument and regions, into one.
 \ PROCESS-WIDE: the tracking state and its two descriptors, for the
 \ process's life; a build leaves them out.
 require src/lib/error.f
@@ -108,6 +118,29 @@ FUNCTION: SYSCONF-CALL sysconf ( n -- n ) READ-ONLY ;FUNCTION
 \ _SC_PHYS_PAGES is 200 in Apple's Libc include/unistd.h
 \ (github.com/apple-oss-distributions/Libc).
 200 constant PHYS-PAGES-MACOS
+\ host_statistics64(mach_host_self(), HOST_VM_INFO64, info, &count) fills
+\ info with xnu's struct vm_statistics64 up to count integer_t, counts of
+\ pages, and writes how many it filled to count; the flavor and count are
+\ osfmk/mach/host_info.h's, the offsets osfmk/mach/vm_statistics.h's
+\ (github.com/apple-oss-distributions/xnu).
+FUNCTION: HOST-SELF-CALL mach_host_self ( -- u32 ) READ-ONLY ;FUNCTION
+FUNCTION: HOST-STATS-CALL host_statistics64 ( u32 n ^u8 ^u8 -- i32 ) READ-ONLY ;FUNCTION
+\ host_page_size(host, &size) writes the kernel's page size, vm_size_t, to
+\ size: libSystem answers vm_kernel_page_size (libsyscall/mach/mach_init.c),
+\ the unit of the VM statistics, where getpagesize answers the user page size.
+FUNCTION: HOST-PAGE-CALL host_page_size ( u32 ^u8 -- i32 ) READ-ONLY ;FUNCTION
+\ mach_port_deallocate(task, name) gives back one reference to name's right.
+FUNCTION: PORT-FREE-CALL mach_port_deallocate ( u32 u32 -- i32 ) READ-ONLY ;FUNCTION
+CAST: >U32-PTR ( n -- ^u32 )
+4 constant VM-INFO64         \ HOST_VM_INFO64
+38 constant VM-COUNT         \ HOST_VM_INFO64_REV1_COUNT, external_page_count's revision
+VM-COUNT 4 * constant VM-BYTES
+VM-BYTES constant VM-PAGE    \ host_page_size's size, u64, past the statistics
+VM-PAGE 8 + constant VM-AT   \ host_statistics64's count, u32
+0 constant VM-FREE           \ free_count, u32; the speculative pages among it
+88 constant VM-PURGEABLE     \ purgeable_count, u32
+92 constant VM-SPECULATIVE   \ speculative_count, u32
+136 constant VM-EXTERNAL     \ external_page_count, u32; the speculative among it
 
 1024 constant KB
 $7FFFFFFFFFFFFFFF KB / constant KB-MAX    \ the most kB a cell holds as bytes
@@ -224,6 +257,43 @@ HB-TARGET-WINDOWS? 0= [if]
 : MEMINFO-BYTES ( str n -- n ) {: key:str code:n :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    [: v key code READ-BYTES ;] [: v VEC:DELETE ;] finally ;
+
+\ The task port name libSystem's mach_task_self_ holds. Reading it adds no
+\ reference; mach_task_self(), task_self_trap, would add one.
+: TASK-PORT ( -- u32 )
+   FFI:PROCESS-HANDLE s\" mach_task_self_\z" STR:DATA FFI:DLSYM
+   dup 0= if drop s" dlsym of mach_task_self_ failed" E-AVAILABLE REASON:THROW then
+   >U32-PTR @ ;
+
+: PORT-FREE ( u32 u32 -- )
+   PORT-FREE-CALL 0<> if
+      s" mach_port_deallocate failed" E-AVAILABLE REASON:THROW
+   then ;
+
+\ The bytes of the free, purgeable and file-backed pages the VM statistics
+\ read into buf count, its count cell past them. The speculative pages are
+\ in both free_count (vm_statistics.h) and external_page_count (xnu
+\ osfmk/vm/vm_resident.c, vm_page_speculate), so they are taken out once.
+\ The host port reference mach_host_self adds is given back however
+\ host_statistics64 and host_page_size end; mach_host_self answers
+\ MACH_PORT_NULL, holding no reference, when it fails (xnu
+\ osfmk/kern/ipc_host.c, host_self_trap).
+: AVAIL-MACOS ( ^u8 NUM:alloc-byte-len -- n )
+   drop {: buf:^ :}
+   TASK-PORT {: task:u32 :}
+   VM-COUNT buf VM-AT + LE:U32!
+   HOST-SELF-CALL {: host:u32 :}
+   host 0= if s" mach_host_self failed" E-AVAILABLE REASON:THROW then
+   [: host VM-INFO64 buf buf VM-AT + HOST-STATS-CALL 0<> if
+         s" host_statistics64 failed" E-AVAILABLE REASON:THROW
+      then
+      host buf VM-PAGE + HOST-PAGE-CALL 0<> if
+         s" host_page_size failed" E-AVAILABLE REASON:THROW
+      then ;]
+   [: task host PORT-FREE ;] finally
+   buf VM-FREE + LE:U32@  buf VM-SPECULATIVE + LE:U32@ -
+   buf VM-PURGEABLE + LE:U32@ +  buf VM-EXTERNAL + LE:U32@ +
+   buf VM-PAGE + LE:U64@ * ;
 
 : SELF-CGROUP$ ( -- str ) s" /proc/self/cgroup" ;
 : CGROUP-ROOT$ ( -- str ) s" /sys/fs/cgroup" ;
@@ -611,6 +681,9 @@ HB-TARGET-WINDOWS? [if]
 
 HB-TARGET-WINDOWS? 0= [if]
 : AVAILABLE ( -- n )
+   HB-TARGET-MACOS? if
+      VM-AT 4 + MEM:BYTES-ALLOC-LEN [: AVAIL-MACOS ;] MEM:WITH-BYTES exit
+   then
    AVAIL-KEY$ E-AVAILABLE MEMINFO-BYTES  [: HEADROOM-MIN ;] CGROUP-MIN ;
 
 : LIMIT ( -- n )

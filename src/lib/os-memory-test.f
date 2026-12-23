@@ -8,11 +8,11 @@
 \ package, so a run under a limit (`systemd-run --user --scope -p
 \ MemoryMax=2G`) checks only the bounds, and a run under none only the
 \ count.
-\ OS-MEMORY:LIMIT on Linux: positive, at least AVAILABLE, and exactly the
-\ least of /proc/meminfo's MemTotal and the memory.max of the run's cgroup
-\ and each ancestor, the root included, read by the test from the same
-\ files; the run prints the count, so a run under `systemd-run --user
-\ --scope -p MemoryMax=1G` shows 1073741824.
+\ OS-MEMORY:LIMIT on Linux: positive and exactly the least of
+\ /proc/meminfo's MemTotal and the memory.max of the run's cgroup and each
+\ ancestor, the root included, read by the test from the same files; the run
+\ prints the count, so a run under `systemd-run --user --scope -p
+\ MemoryMax=1G` shows 1073741824.
 \ OS-MEMORY:WATCH, WRITTEN+ and TAKE-WRITTEN+ over a fresh mapping of 64 host
 \ pages, pages 1 and 2 touched before WATCH. Where WATCH answers true,
 \ TAKE-WRITTEN+ answers those two as one run, then none; then exactly the
@@ -25,6 +25,8 @@
 \ PAGEMAP_SCAN and EPERM's text, the kernel's errno for it, and a WATCH over
 \ page 0 throws E-TOUCHED naming UFFDIO_REGISTER with EINVAL, the kernel's
 \ errno for it. The run prints which it took.
+\ On every target OS-MEMORY:AVAILABLE is at most OS-MEMORY:LIMIT, and off
+\ Linux, where no cgroup can leave it none, more than 0.
 \ Run: bin/hb --load src/lib/os-memory-test.f
 
 require src/lib/test/assert.f
@@ -347,8 +349,6 @@ create COUNT-BUF COUNT-CAP allot    \ a memory.max's text
    s" os-memory-test: LIMIT answers " type lim .
    s" LIMIT is positive" T-LABEL
    lim 0 > T-ASSERT
-   s" LIMIT is at least AVAILABLE" T-LABEL
-   lim OS-MEMORY:AVAILABLE < 0= T-ASSERT
    s" LIMIT is the least of MemTotal and each cgroup's memory.max" T-LABEL
    rel STR:LEN 0= if exit then
    lim rel WANT-LIMIT T= ;
@@ -365,6 +365,18 @@ HB-TARGET-LINUX? 0= [if]
 : CGROUP-CASES ( -- ) ;
 [then]
 
+\ On Linux each cgroup's headroom is at most its memory.max and MemAvailable
+\ at most MemTotal; on macOS the free, file-backed and purgeable pages
+\ AVAILABLE counts are separate physical pages.
+: IN-LIMIT ( -- )
+   OS-MEMORY:AVAILABLE {: got:n :}
+   HB-TARGET-LINUX? 0= if
+      s" AVAILABLE is positive" T-LABEL
+      got 0 > T-ASSERT
+   then
+   s" AVAILABLE is at most LIMIT" T-LABEL
+   got OS-MEMORY:LIMIT > 0= T-ASSERT ;
+
 public
 
 \ macOS answers the whole range, and so does Windows, whose anonymous mapping
@@ -372,7 +384,7 @@ public
 : RUN ( -- )
    T-RESET
    HB-TARGET-MACOS? HB-TARGET-WINDOWS? or 0= if ONE-PAGE MERGED FRESH then
-   CLIPPED CGROUP-CASES WATCHED ;
+   CLIPPED IN-LIMIT CGROUP-CASES WATCHED ;
 
 ;package
 
