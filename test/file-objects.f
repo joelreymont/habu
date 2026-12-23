@@ -1793,8 +1793,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" : MAIN ( -- ) FILE-OBJECTS-CLASH-N @ . FILE-OBJECTS-CLASH-TWO . FILE-OBJECTS-CLASH-ONE . ;\n" SRC+
    s" main.f" NEST-WRITE ;
 
-\ Guards linker.f OBJECT$'s names, one per source, load and part: NC2, with nothing changed, links every file,
-\ where a.f's second load and a.f.2, or a.f's second part and a.f+1, sharing an object would compile both.
+\ Guards an object per source, load and part: NC2, with nothing changed, links every file, where a.f's second load
+\ and a.f.2, or a.f's second part and a.f+1, sharing an object would compile both.
 : CLASH-CASE ( CMD:command -- CMD:command )
    WRITE-CLASH
    s" NC" WHICH!  s" main.f" s" prog-nc" NEST-BUILD 0= if exit then

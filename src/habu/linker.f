@@ -776,12 +776,11 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
    OBJ-NAME BYTES@ 0 VEC:RESIZE
    TARGET @ RTARGET:PROFILE$ OBJ-NAME BYTES@ VEC:APPEND  s" /" OBJ-NAME BYTES@ VEC:APPEND
    BASIS-HEX 64 >str OBJ-NAME BYTES@ VEC:APPEND
-   \ The modes share the objects of the shared start's parts (STARTED?); a later part follows its build's own loads, so
-   \ the mode names it too: an engine build and a REPL build are both mode engine and still share it.
-   STARTED? @ if
-      s" /" OBJ-NAME BYTES@ VEC:APPEND
-      ENGINE? @ if s" engine" else KERNEL? @ if s" kernel" else s" app" then then OBJ-NAME BYTES@ VEC:APPEND
-   then
+   \ A part of the shared start (STARTED? false) is every mode's, `shared`; a later part follows its build's own loads,
+   \ so its mode names it: an engine build and a REPL build are both mode engine and still share it.
+   s" /" OBJ-NAME BYTES@ VEC:APPEND
+   STARTED? @ 0= if s" shared" else ENGINE? @ if s" engine" else KERNEL? @ if s" kernel" else s" app" then then then
+   OBJ-NAME BYTES@ VEC:APPEND
    FILE-KEY CANON$ PATH-ROOT-NAME {: root:str rest:str :}
    root STR:LEN 0 > if  s" /" OBJ-NAME BYTES@ VEC:APPEND  root OBJ-ESCAPED+  then
    rest OBJ-ESCAPED+
@@ -3121,7 +3120,6 @@ EXPORT CHECK:HELD-AMENDED
    reqs-at REQS-AT !  reqs STR:LEN 0<> if 1 else 0 then REQS-N !
    STAMPED? 0= if exit then
    OBJECT BYTES@ BYTES$ SEAL
-   \ The object appears when it is written; a crash before then leaves the old one or none, as this build found.
    OBJECT$ {: obj:str :}
    obj OBJECT-DIR
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: g:^ :}
