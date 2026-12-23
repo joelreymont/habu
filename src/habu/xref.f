@@ -578,7 +578,7 @@ EXPORT XREF:XREF-EXT?
 \ records themselves and, lower still, the engine's own loaded text where a
 \ primitive's record points - neither is a slot this pointer ever handed out.
 : ARENA-LO ( -- n )
-   dbase@ DICT-SIZE + ;
+   CODE:START ;
 
 \ Where a record's routine begins, or 0 for a record that has no routine in the
 \ arena: a package namespace record carries a wordlist id in that cell and a

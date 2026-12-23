@@ -20,8 +20,8 @@ CAST: N>U8 ( n -- ^u8 )
 : TEXT-LO ( -- n ) rbase ;
 : TEXT-HI ( -- n ) dbase@ ;
 
-\ [dbase@ + DICT-SIZE, cp@) - the region's code band, up to what is emitted.
-: BAND-LO ( -- n ) dbase@ DICT-SIZE + ;
+\ [CODE:START, cp@) - the code area, up to what is emitted.
+: BAND-LO ( -- n ) CODE:START ;
 : BAND-HI ( -- n ) cp@ ;
 
 : WITHIN? ( n n n n -- bool ) {: at:n bytes:n lo:n hi:n :}
@@ -46,13 +46,13 @@ CAST: N>U8 ( n -- ^u8 )
 
 public
 
-\ REGION bounds the byte count: no code span is larger than the region that
-\ holds it. WITHIN? compares the count with the room between the address and
-\ the band top, so an address near the maximum cell cannot wrap a sum back
-\ under the top.
+\ The region's size bounds the byte count: no code span is larger than the
+\ region that holds it. WITHIN? compares the count with the room between the
+\ address and the band top, so an address near the maximum cell cannot wrap a
+\ sum back under the top.
 : IN-CODE? ( n n -- bool ) {: at:n bytes:n :}
    at 0 <= if false exit then
-   bytes 0 < bytes REGION > or if false exit then
+   bytes 0 < bytes CODE:END dbase@ - > or if false exit then
    at bytes TEXT-LO TEXT-HI WITHIN? if true exit then
    at bytes BAND-LO BAND-HI WITHIN? ;
 

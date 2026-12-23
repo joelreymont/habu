@@ -405,7 +405,7 @@ HB-TARGET-X86-64? [if]
    xt BODY {: at v :}
    \ patch32 stores through the region's alias, so a target lies in the live
    \ compiled region, which CODE-BYTES:AT never rejects.
-   at dbase@ DICT-SIZE + <  at cp@ 4 - > or  at ALIGNED? 0= or if
+   at CODE:START <  at cp@ 4 - > or  at ALIGNED? 0= or if
       E-BP-TARGET throw
    then
    SETTLE
@@ -471,7 +471,7 @@ HB-TARGET-ARM64? [if]
          rec XREF-CODE-BYTES CALL-BYTES 4 + - off < if E-BP-TARGET throw then
          caller off + {: at:n :}
          at CALL-BYTES + {: next:n :}
-         at dbase@ DICT-SIZE + < next cp@ 4 - > or if E-BP-TARGET throw then
+         at CODE:START < next cp@ 4 - > or if E-BP-TARGET throw then
          caller at caller rec XREF-CODE-BYTES + CALL-BOUNDARY? 0= if E-BP-TARGET throw then
          at CALL-TARGET {: target:n :}
          target callee <> target callee BODY drop <> and if E-BP-TARGET throw then

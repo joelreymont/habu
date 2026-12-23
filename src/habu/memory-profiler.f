@@ -922,7 +922,7 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
 
 \ A view of the code region at base: its dictionary band, then its code band.
 : BANDS ( n n n -- ) {: s:n e:n base:n :}
-   s  e base DICT-SIZE + min  PAGES GIVE K-DICT 0 0 0 CON+
+   s  e base CODE:START dbase@ - + min  PAGES GIVE K-DICT 0 0 0 CON+
    s e SHARED-IN GIVE K-SHARED 0 0 0 CON+
    REMAIN @ K-CODE 0 0 0 CON+ ;
 
@@ -934,8 +934,8 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    \ pagemap shows a page being moved as swapped, smaps counts it in Rss: with no Swap, each is one.
    i 6 cells V@ 0= if IS-SWAPPED else 0 then SWAP-HELD !
    s FBASE @ FILE-RESERVE WITHIN? if REMAIN @ K-PROFILE 0 0 0 CON+ exit then
-   s dbase@ REGION WITHIN? if s e dbase@ BANDS exit then
-   s ALIAS REGION WITHIN? if s e ALIAS BANDS exit then
+   s dbase@ CODE:END dbase@ - WITHIN? if s e dbase@ BANDS exit then
+   s ALIAS CODE:END dbase@ - WITHIN? if s e ALIAS BANDS exit then
    s DATA-VA DATA-SIZE WITHIN? if
       s  e HERE-N PAGE-UP min  PAGES GIVE K-DATA 0 0 0 CON+
       s e SHARED-IN GIVE K-SHARED 0 0 0 CON+

@@ -1209,9 +1209,14 @@ host
 \ while still counted in, so the next tick comes an interval after this
 \ sample ends and a control word's later stop wins.
 private
+EXPORT CODE:START-CELL
+EXPORT CODE:END-CELL
 
 DATA-VA RBASE-CELL + constant RBASE-AT
 DATA-VA TEXT-SIZE-CELL + constant TEXT-SIZE-AT
+\ The handler reads main's header at DATA-VA, never through data-base.
+DATA-VA START-CELL + constant CODE-START-AT
+DATA-VA END-CELL + constant CODE-END-AT
 
 target
 
@@ -1247,7 +1252,8 @@ target
    {: pc:n base:n len:n :}
    pc base - dup 0< 0= swap len < and ;
 
-: REGION? ( n -- bool ) PROF-DBASE BAND@ REGION SPANS? ;
+: REGION? ( n -- bool )
+   CODE-START-AT N>CELL @  CODE-END-AT N>CELL @  CODE-START-AT N>CELL @ -  SPANS? ;
 \ Habu code compiled after the index.
 : NEW? ( n -- bool ) dup REGION? swap ARN-HI ARENA@ >= and ;
 : KERNEL? ( n -- bool ) RBASE-AT N>CELL @ TEXT-SIZE-AT N>CELL @ SPANS? ;

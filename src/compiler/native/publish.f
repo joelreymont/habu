@@ -306,8 +306,8 @@ public
    cp@ ;
 
 : IN-REGION? ( n -- bool ) {: t:n :}
-   t dbase@ < if false exit then
-   t dbase@ REGION + < ;
+   t CODE:START < if false exit then
+   t CODE:END < ;
 
 private
 
