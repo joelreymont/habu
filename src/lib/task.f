@@ -1022,6 +1022,9 @@ variable ENTRY-N
       none OF ENDOF
       some OF VEC:DELETE ENDOF
    ;MATCH
+   tcb TCB.REGION @ {: reg:^ :}
+   reg BPWBASE-CELL + 0 ptr-field @ {: tab:^ :}
+   tab NULL-PTR <> if tab BYTE-VIEW BLOCK-HEAP:FREE then
    tcb TCB.REGION @ BYTE-VIEW MEM:RELEASE-SCOPES
    tcb TCB.REGION @ BYTE-VIEW RELEASE-SPARE
    tcb TCB.REGION @ BYTE-VIEW SB-RELEASE

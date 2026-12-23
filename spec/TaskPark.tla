@@ -79,7 +79,7 @@ Init ==
 (* ---- the owner -------------------------------------------------------- *)
 (* The caller's re-check of its state, then WAIT, WAIT-MS or WAIT-UNTIL   *)
 (* (TASK-STOP src/lib/task.f:477-480,                                     *)
-(* TASK-STOP-UNTIL src/lib/task.f:1937-1939): PARK-SELF makes the park    *)
+(* TASK-STOP-UNTIL src/lib/task.f:1940-1942): PARK-SELF makes the park    *)
 (* when the cell's park bit is clear.                                     *)
 Check ==
     /\ opc = "check"
@@ -125,7 +125,7 @@ Clear ==
     /\ UNCHANGED <<sem, gen, seen, wpc, wn>>
 
 (* A task's run ends and TASK-START opens the next                        *)
-(* (PARK-DRAIN src/lib/task.f:1412).                                      *)
+(* (PARK-DRAIN src/lib/task.f:1415).                                      *)
 Restart ==
     /\ opc = "check" /\ cell \in {Live, Hinted}
     /\ opc' = "drain"
@@ -145,7 +145,7 @@ Owner == Check \/ Make \/ SelfPost \/ Take \/ TimeOut \/ Clear
          \/ Restart \/ Drain
 
 (* ---- a waker: TASK-WAKE or HALT --------------------------------------- *)
-(* TASK-WAKE src/lib/task.f:484-490 or HALT src/lib/task.f:1526-1529.     *)
+(* TASK-WAKE src/lib/task.f:484-490 or HALT src/lib/task.f:1529-1532.     *)
 Change(w) ==
     /\ wpc[w] = "idle" /\ wn[w] < Wakes
     /\ gen' = gen + 1

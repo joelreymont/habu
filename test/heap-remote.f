@@ -1,4 +1,4 @@
-\ Seven tests of the block heap's claims. Two tasks hand each other every
+\ Eight tests of the block heap's claims. Two tasks hand each other every
 \ block they take, each into two banks, so a side's next takes, a list miss
 \ and a drain of its REMOTE, race the other side's pushes onto it; then main
 \ frees half the blocks each finished task kept, pushes that claim the unheld
@@ -12,13 +12,15 @@
 \ freed by main and joined, leave records new tasks claim without making
 \ more. A task whose SB text stays in its band claims no record. A task grows
 \ SB to 2 MiB, its text keeping its bytes, and its join frees the blocks the
-\ text left. The offsets below are src/core/block-heap.f's heap record and
-\ table header on a 64-bit target.
+\ text left. Tasks that watch a cell and end without clearing give their
+\ watch tables back. The offsets below are src/core/block-heap.f's heap
+\ record and table header on a 64-bit target.
 require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/task.f
 require src/lib/adt/result.f
 require src/lib/sort.f
+require src/habu/debug-watch.f
 
 package HEAP-REMOTE-TEST
 private
@@ -57,6 +59,7 @@ MAPS-OFF FL-COUNT cells + 127 + -128 and constant HEADS-OFF
 0 constant UNHELD
 1 constant HELD
 $200000 constant BIG                \ a large block's bytes
+100 constant WATCHES                \ watching tasks each task record runs
 
 2 TYPED-BUFFER SENT n               \ rounds each side has handed over
 2 TYPED-BUFFER GOT n                \ rounds each side has freed
@@ -82,6 +85,7 @@ variable ENDED-REC
 variable BIG-P
 PARKS TYPED-BUFFER PARKERS ^n
 PARKS TYPED-BUFFER PARKED-P n       \ each parked task's block
+1 TYPED-BUFFER WATCHED n            \ the cell the watchers watch
 
 TASK:MIN-STACK TASK:TASK WORKER-A
 TASK:MIN-STACK TASK:TASK WORKER-B
@@ -491,6 +495,31 @@ variable MOVED-U
    s" its join leaves no block listed" T-LABEL
    ENTRIES-N @ 0 T= ;
 
+\ Names its heap's record, then watches a cell and ends without clearing.
+: WATCHER ( -- )
+   64 BLOCK-HEAP:TAKE {: p:^ :}
+   p P>N RECORD ENDED-REC !
+   p BLOCK-HEAP:FREE
+   0 WATCHED DEBUG:BPW+
+   0 TASK:RETURN ;
+
+: WATCH-JOIN ( ^n -- )
+   {: t:^ :}
+   s" a watching task ends" T-LABEL
+   ['] WATCHER t TASK:ACTIVATE
+   t TASK:JOIN JOIN-CODE 0 T=
+   ENDED-REC @ 0 REC !  1 RECS-N !
+   0 0= 0= CHECK
+   s" a watching task's end leaves no block listed" T-LABEL
+   ENTRIES-N @ 0 T= ;
+
+\ Runs last: a table left taken would stay in every later claimer's heap.
+: WATCH-ENDS ( -- )
+   WATCHES 0 ?do WORKER-A WATCH-JOIN loop
+   TASK:MIN-STACK TASK:NEW {: t:^ :}
+   WATCHES 0 ?do t WATCH-JOIN loop
+   t TASK:FREE ;
+
 : RUN ( -- )
    T-RESET
    HAND-OVER
@@ -500,6 +529,7 @@ variable MOVED-U
    SB-BAND
    REUSE
    SB-GROWN
+   WATCH-ENDS
    T-REPORT ;
 
 RUN
