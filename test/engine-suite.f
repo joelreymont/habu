@@ -1863,7 +1863,7 @@ cp@ dbase@ - 0 > TTRUE
 ndict@ 0 > TTRUE
 s" the boot stores the code area's bounds, CP between them" T-LABEL
 CODE:START dbase@ DICT-SIZE + T=
-CODE:END dbase@ CODE-CEILING + T=
+CODE:END dbase@ REGION + T=
 CODE:START CODE:END < TTRUE
 cp@ CODE:START >= TTRUE
 cp@ CODE:END < TTRUE
