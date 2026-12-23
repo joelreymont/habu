@@ -88,12 +88,6 @@ $8000000 constant BL-REACH
 \ Keep DICT-BITS/CFSTK-OFF/DICT-SIZE in step. Maki's STEP
 \ import needs over 65,536 checked records.
 $601000 constant DICT-SIZE
-\ CODE-BAND:BYTES: what REGION leaves for emitted code, [DBASE+DICT-SIZE,
-\ DBASE+REGION). The two bands share one budget.
-package CODE-BAND
-public
-REGION DICT-SIZE - constant BYTES
-;package
 48 constant DREC
 \ A name past DNAME-INL bytes or a `;does` clause's (DOES-REC) is out of line:
 \ [24] holds its address and [16] DNAME-EXT, which readers test, not the length.

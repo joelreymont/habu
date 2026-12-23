@@ -685,7 +685,6 @@ private
    s" src/core/checker.f" s" CHECKER-PREFLIGHT" each execute
    s" src/habu/layout.f" s" ENGINE-GPR" each execute
    s" src/habu/layout.f" s" ENGINE-FPR" each execute
-   s" src/habu/layout.f" s" CODE-BAND" each execute
    s" src/habu/layout.f" s" DKIND" each execute
    s" src/habu/layout.f" s" BREAKPOINT" each execute
    s" src/habu/layout.f" s" EVAL-FRAME" each execute
