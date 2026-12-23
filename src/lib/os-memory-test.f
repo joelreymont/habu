@@ -238,20 +238,16 @@ package OS-MEMORY-TEST
    m UNBIG ;
 
 HB-TARGET-LINUX? [if]
-16384 constant SELF-CAP
-create SELF-BUF SELF-CAP allot    \ /proc/self/cgroup's text
 create DIR-BUF PATH-CAP allot
 create FILE-BUF PATH-CAP allot
 64 constant COUNT-CAP
 create COUNT-BUF COUNT-CAP allot    \ a memory.max's text
-16384 constant INFO-CAP
-create INFO-BUF INFO-CAP allot    \ /proc/meminfo's text
 
 \ The process's cgroup v2 path, `/a/b`, or an empty text when
-\ /proc/self/cgroup is not one `0::/` line.
-: OWN-PATH ( -- str )
-   s" /proc/self/cgroup" SELF-BUF SELF-CAP FS:READ-ALL {: got:n :}
-   SELF-BUF got >str STR:TRIM {: t:str :}
+\ /proc/self/cgroup, read whole into the vector, is not one `0::/` line.
+: OWN-PATH ( ^VEC:vector<u8> -- str ) {: v:^ :}
+   s" /proc/self/cgroup" v FS:READ-FILE+ T-ASSERT
+   v VEC:BYTES STR:TRIM {: t:str :}
    t s" 0::/" STR:STARTS-WITH? 0= if t STR:DATA 0 >str exit then
    t STR:DATA 3 + t STR:LEN 3 - >str ;
 
@@ -290,22 +286,19 @@ create INFO-BUF INFO-CAP allot    \ /proc/meminfo's text
    loop
    rel STATES? ;
 
-: NO-LIMIT ( -- )
+: NO-LIMIT ( str -- ) {: rel:str :}
    s" AVAILABLE answers a count where no cgroup states a limit" T-LABEL
-   OWN-PATH {: rel:str :}
    rel STR:LEN 0= if exit then
    rel LIMITED? if exit then
    OS-MEMORY:AVAILABLE 0 > T-ASSERT ;
 
-: OWN-LIMIT ( -- )
+: OWN-LIMIT ( str -- ) {: rel:str :}
    s" AVAILABLE is below the process's cgroup limit" T-LABEL
-   OWN-PATH {: rel:str :}
    rel STR:LEN 0= if exit then
    OS-MEMORY:AVAILABLE rel BELOW? T-ASSERT ;
 
-: NESTED-LIMIT ( -- )
+: NESTED-LIMIT ( str -- ) {: rel:str :}
    s" AVAILABLE is below each ancestor's cgroup limit" T-LABEL
-   OWN-PATH {: rel:str :}
    OS-MEMORY:AVAILABLE {: got:n :}
    rel STR:LEN 1 ?do
       rel STR:DATA i + c@ [char] / = if
@@ -322,13 +315,15 @@ create INFO-BUF INFO-CAP allot    \ /proc/meminfo's text
       some OF ENDOF
    ;MATCH ;
 
-\ The bytes /proc/meminfo's MemTotal line states.
+\ The bytes /proc/meminfo's MemTotal line states, the file read whole.
 : MEMTOTAL ( -- n )
-   s" /proc/meminfo" INFO-BUF INFO-CAP FS:READ-ALL {: got:n :}
-   INFO-BUF got >str {: t:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   s" /proc/meminfo" v FS:READ-FILE+ T-ASSERT
+   v VEC:BYTES {: t:str :}
    0 0 begin t STR:LF rot STR:SPLIT-NEXT while
       >r TOTAL-KB max r>
    repeat 2drop
+   v VEC:DELETE
    1024 * ;
 
 \ The lesser of n and the memory.max of the cgroup at the path, if any.
@@ -347,7 +342,7 @@ create INFO-BUF INFO-CAP allot    \ /proc/meminfo's text
    loop
    rel LEAST ;
 
-: LIMIT-CASES ( -- )
+: LIMIT-CASES ( str -- ) {: rel:str :}
    OS-MEMORY:LIMIT {: lim:n :}
    s" os-memory-test: LIMIT answers " type lim .
    s" LIMIT is positive" T-LABEL
@@ -355,12 +350,15 @@ create INFO-BUF INFO-CAP allot    \ /proc/meminfo's text
    s" LIMIT is at least AVAILABLE" T-LABEL
    lim OS-MEMORY:AVAILABLE < 0= T-ASSERT
    s" LIMIT is the least of MemTotal and each cgroup's memory.max" T-LABEL
-   OWN-PATH {: rel:str :}
    rel STR:LEN 0= if exit then
    lim rel WANT-LIMIT T= ;
 
+\ Each case against the process's cgroup path, /proc/self/cgroup read once.
 : CGROUP-CASES ( -- )
-   NO-LIMIT OWN-LIMIT NESTED-LIMIT LIMIT-CASES ;
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   v OWN-PATH {: rel:str :}
+   rel NO-LIMIT  rel OWN-LIMIT  rel NESTED-LIMIT  rel LIMIT-CASES
+   v VEC:DELETE ;
 [then]
 
 HB-TARGET-LINUX? 0= [if]

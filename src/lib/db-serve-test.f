@@ -138,6 +138,7 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/os-file.f
 require src/lib/fs-list.f
+require src/lib/heap.f
 require src/lib/span.f
 require src/lib/string.f
 require src/lib/le.f
@@ -148,6 +149,7 @@ require src/lib/reason.f
 require src/lib/log.f
 require src/lib/test/wait.f
 require src/lib/time.f
+require src/lib/vector.f
 
 package DB-SERVE-TEST
 
@@ -228,7 +230,6 @@ create IN FILE-CAP allot
 create FILE FILE-CAP allot
 create ROOT-FILE 64 allot
 create EARLY 16 allot
-create MAPS 262144 allot
 create BODY-BYTES 4096 allot
 create RAW DB:HANDLE-BYTES allot
 create PAGES-OUT MOST-PAGES PAGE-BYTES * 16 + allot
@@ -423,10 +424,12 @@ TYPED-VARIABLE STORE DB:database
    LINK swap >str s" /alpha/pages" STR:ENDS-WITH? if 1 FOUND +! then ;
 : HELD-FDS ( -- n )
    0 FOUND ! s" /proc/self/fd" [: FD-ENTRY ;] FS-LIST:EACH FOUND @ ;
-\ This process's mappings of the pages file.
+\ This process's mappings of the pages file, /proc/self/maps read whole.
 : MAPPINGS ( -- n )
-   s" /proc/self/maps" MAPS 262144 FS:READ-ALL {: len:n :}
-   MAPS len >str PAGES$ STR:COUNT-SUB ;
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   s" /proc/self/maps" v FS:READ-FILE+ TTRUE
+   v VEC:BYTES PAGES$ STR:COUNT-SUB
+   v VEC:DELETE ;
 
 \ The create meets a pages file with no root, as a create cut short between
 \ the two leaves it.
@@ -1697,7 +1700,6 @@ variable INO-AT-U
    0 INO-AT-U !  s" :" INO-AT INO-AT-U APPENDED
    FS:STAT-INO@ FMT:INT$ INO-AT INO-AT-U APPENDED
    s"  0 EOF" INO-AT INO-AT-U APPENDED ;
-create LOCKS 262144 allot
 variable WRITERS
 : LOCK-LINE ( str -- ) {: line:str :}
    line s" FLOCK" STR:COUNT-SUB 0<>
@@ -1708,9 +1710,12 @@ variable WRITERS
 \ lists them (Linux): only a writer's handle takes one (TAKE-LOCK), and
 \ while no client writes, only the collector's pass under the writer
 \ lock opens one (RECLAIM-CURRENT), just before it verifies the source.
+\ /proc/locks is read whole.
 : WRITER-OPEN? ( -- bool )
-   s" /proc/locks" LOCKS 262144 FS:READ-ALL {: len:n :}
-   0 WRITERS !  LOCKS len >str 10 ['] LOCK-LINE STR:EACH-SPLIT
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   s" /proc/locks" v FS:READ-FILE+ TTRUE
+   0 WRITERS !  v VEC:BYTES 10 ['] LOCK-LINE STR:EACH-SPLIT
+   v VEC:DELETE
    WRITERS @ 0<> ;
 \ Waits until mu's pass holds its writer or has made the shadow pages file.
 : VERIFYING? ( -- )

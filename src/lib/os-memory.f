@@ -14,14 +14,16 @@
 \ memory.max or memory.current that is missing, cannot be read, holds no
 \ decimal count fitting a cell or has a path past PATH-CAP, sets no limit
 \ at its cgroup; such a memory.stat, or one with no inactive_file line,
-\ subtracts nothing; a /proc/self/cgroup that cannot be read, is over 16
-\ KiB or has no `0::/` line leaves MemAvailable's answer. On Windows it is
-\ GlobalMemoryStatusEx's ullAvailPhys. A host with no /proc/meminfo or no
-\ MemAvailable line, macOS among them, a count that is not decimal kB
-\ fitting a cell once scaled, or a failed GlobalMemoryStatusEx, throws
-\ E-AVAILABLE stating which (REASON:TEXT$). /proc/meminfo is read whole,
-\ whatever its size; one it cannot open or read, or that is not a regular
-\ file, throws FS's code (E-FS-OPEN, E-FS-IO, E-FS-STAT).
+\ subtracts nothing; a /proc/self/cgroup that cannot be read or has no
+\ `0::/` line leaves MemAvailable's answer. Each of these files is read
+\ whole, whatever its size; one that is not a regular file cannot be read.
+\ On Windows it is GlobalMemoryStatusEx's ullAvailPhys. A host with no
+\ /proc/meminfo or no MemAvailable line, macOS among them, a count that is
+\ not decimal kB fitting a cell once scaled, or a failed
+\ GlobalMemoryStatusEx, throws E-AVAILABLE stating which (REASON:TEXT$).
+\ /proc/meminfo is read whole, whatever its size; one it cannot open or
+\ read, or that is not a regular file, throws FS's code (E-FS-OPEN,
+\ E-FS-IO, E-FS-STAT).
 \ LIMIT answers the most bytes this process can be given, read at the call.
 \ On Linux it is the least of the /proc/meminfo line `MemTotal: <n> kB`, n
 \ times 1024, and the memory.max of each cgroup AVAILABLE walks, the root
@@ -66,12 +68,12 @@
 \ naming the call and the errno's text, such as `PAGEMAP_SCAN: Operation not
 \ permitted`, the errno in FS:ERRNO.
 \ STORAGE CLASS. CALLER-OWNED: constants only; AVAILABLE and LIMIT read
-\ /proc/meminfo into a heap vector they free before they answer, and the
-\ cgroup files, or on Windows the status record, into MEM:WITH-BYTES scopes,
-\ PAGE-SIZE on Windows the system record into one, TOUCHED+ the entries, or
-\ on Windows the region record, into one and its walk into a
-\ MEM:WITH-RECORD; WATCH its ioctl arguments, an ask its PAGEMAP_SCAN
-\ argument and regions, into one.
+\ /proc/meminfo, /proc/self/cgroup and the cgroup files into heap vectors
+\ they free before they answer, and the cgroup files' paths, or on Windows
+\ the status record, into MEM:WITH-BYTES scopes, PAGE-SIZE on Windows the
+\ system record into one, TOUCHED+ the entries, or on Windows the region
+\ record, into one and its walk into a MEM:WITH-RECORD; WATCH its ioctl
+\ arguments, an ask its PAGEMAP_SCAN argument and regions, into one.
 \ PROCESS-WIDE: the tracking state and its two descriptors, for the
 \ process's life; a build leaves them out.
 require src/lib/error.f
@@ -230,56 +232,56 @@ HB-TARGET-WINDOWS? 0= [if]
 : USED$ ( -- str ) s" memory.current" ;
 : STAT$ ( -- str ) s" memory.stat" ;
 : INACTIVE$ ( -- str ) s" inactive_file " ;
-\ The cgroup walk's buffer: a cgroup directory's path, a memory file's
-\ path, that file's text, then /proc/self/cgroup's text.
-16384 constant FILE-CAP    \ bytes of a memory file; memory.stat is under 2 KiB
-16384 constant SELF-CAP    \ bytes of /proc/self/cgroup
-PATH-CAP 2 * constant FILE-OFF
-FILE-OFF FILE-CAP + constant SELF-OFF
-SELF-OFF SELF-CAP + constant CGROUP-BYTES
+\ A cgroup directory's path, then a memory file's path.
+PATH-CAP 2 * constant PATHS-BYTES
 
-\ True for FS's code for a file it cannot open or read, or for a path or
-\ file past its room.
+\ True for FS's code for a file it cannot open, stat or read, or that is
+\ not a regular file, or for a path past its room.
 : UNREADABLE? ( n -- bool ) {: code:n :}
-   code E-FS-OPEN =  code E-FS-IO = or
+   code E-FS-OPEN =  code E-FS-IO = or  code E-FS-STAT = or
    code E-FS-CAPACITY = or  code E-FS-PATH = or ;
 
-\ What the quotation answers, or -1 when it throws an UNREADABLE? code;
-\ any other code goes on.
-: OR-UNREADABLE ( [ -- n ] -- n )
+\ Runs the quotation; one that throws an UNREADABLE? code ends there, any
+\ other code goes on.
+: OR-UNREADABLE ( [ -- ] -- )
    catch {: code:n :}
    code 0= if exit then
-   code UNREADABLE? 0= if code throw then
-   drop -1 ;
+   code UNREADABLE? 0= if code throw then ;
 
-\ Reads the file name of the cgroup sub, a path under CGROUP-ROOT$, into
-\ buf at FILE-OFF; answers the bytes read.
-: CGROUP-READ ( ^u8 str str -- n ) {: buf:^ sub:str name:str :}
+\ Appends the whole file name of the cgroup sub, a path under CGROUP-ROOT$,
+\ to the vector, its paths joined in buf; a missing file appends nothing.
+: PATHS-READ ( ^u8 NUM:alloc-byte-len ^VEC:vector<u8> str str -- )
+   {: buf:^ cap v:^ sub:str name:str :}
    CGROUP-ROOT$ sub buf FS:JOIN-PATH {: dir:n :}
    buf dir >str name buf PATH-CAP + FS:JOIN-PATH {: file:n :}
-   buf PATH-CAP + file >str  buf FILE-OFF +  FILE-CAP
-   FS:READ-ALL ;
+   buf PATH-CAP + file >str v FS:READ-FILE+ drop ;
+
+: CGROUP-READ ( ^VEC:vector<u8> str str -- ) {: v:^ sub:str name:str :}
+   PATHS-BYTES MEM:BYTES-ALLOC-LEN [: v sub name PATHS-READ ;]
+   MEM:WITH-BYTES ;
 
 \ The decimal count the text holds from offset at to its line's end, or
 \ none.
 : COUNT-AT ( str n -- option<n> ) {: s:str at:n :}
    s STR:DATA at + s STR:LEN at - >str LINE-OF STR:TRIM STR:PARSE-POS ;
 
-\ The text of the file name of the cgroup sub, in buf; empty when it
-\ cannot be read.
-: CGROUP-TEXT ( ^u8 str str -- str ) {: buf:^ sub:str name:str :}
-   [: buf sub name CGROUP-READ ;] OR-UNREADABLE {: got:n :}
-   buf FILE-OFF + got 0 max >str ;
+\ The text of the file name of the cgroup sub, read whole into the vector
+\ in place of what it held; empty when the file is missing or cannot be
+\ read.
+: CGROUP-TEXT ( ^VEC:vector<u8> str str -- str ) {: v:^ sub:str name:str :}
+   v 0 VEC:RESIZE-N
+   [: v sub name CGROUP-READ ;] OR-UNREADABLE
+   v VEC:BYTES ;
 
 \ The decimal count the file holds, or none for `max` or a file that
 \ cannot be read.
-: CGROUP-COUNT ( ^u8 str str -- option<n> )
+: CGROUP-COUNT ( ^VEC:vector<u8> str str -- option<n> )
    CGROUP-TEXT 0 COUNT-AT ;
 
 \ The bytes of reclaimable page cache memory.stat states for the cgroup
 \ sub, or 0.
-: INACTIVE ( ^u8 str -- n ) {: buf:^ sub:str :}
-   buf sub STAT$ CGROUP-TEXT {: text:str :}
+: INACTIVE ( ^VEC:vector<u8> str -- n ) {: v:^ sub:str :}
+   v sub STAT$ CGROUP-TEXT {: text:str :}
    text INACTIVE$ KEY-AFTER {: at:n :}
    at 0 < if 0 exit then
    text at COUNT-AT MATCH option
@@ -289,23 +291,23 @@ SELF-OFF SELF-CAP + constant CGROUP-BYTES
 
 \ The lesser of n and the headroom left under the limit lim of the cgroup
 \ sub, or n when its memory.current cannot be read.
-: HEADROOM-MIN ( n n ^u8 str -- n ) {: lim:n best:n buf:^ sub:str :}
-   buf sub USED$ CGROUP-COUNT MATCH option
+: HEADROOM-MIN ( n n ^VEC:vector<u8> str -- n ) {: lim:n best:n v:^ sub:str :}
+   v sub USED$ CGROUP-COUNT MATCH option
       none OF best ENDOF
-      some OF buf sub INACTIVE - 0 max  lim swap - 0 max  best min ENDOF
+      some OF v sub INACTIVE - 0 max  lim swap - 0 max  best min ENDOF
    ;MATCH ;
 
 \ The lesser of n and the limit lim of the cgroup sub.
-: MAX-MIN ( n n ^u8 str -- n ) {: lim:n best:n buf:^ sub:str :}
+: MAX-MIN ( n n ^VEC:vector<u8> str -- n ) {: lim:n best:n v:^ sub:str :}
    lim best min ;
 
 \ What step answers for the memory.max of the cgroup sub and n, or n when
 \ the cgroup sets no limit.
-: LEVEL-MIN ( n ^u8 str [ n n ^u8 str -- n ] -- n )
-   {: best:n buf:^ sub:str step :}
-   buf sub LIMIT$ CGROUP-COUNT MATCH option
+: LEVEL-MIN ( n ^VEC:vector<u8> str [ n n ^VEC:vector<u8> str -- n ] -- n )
+   {: best:n v:^ sub:str step :}
+   v sub LIMIT$ CGROUP-COUNT MATCH option
       none OF best ENDOF
-      some OF best buf sub step execute ENDOF
+      some OF best v sub step execute ENDOF
    ;MATCH ;
 
 \ True when the cgroup path ends a cgroup's name at offset i.
@@ -315,36 +317,42 @@ SELF-OFF SELF-CAP + constant CGROUP-BYTES
 
 \ Steps n through each cgroup on the path `/a/b` with LEVEL-MIN, from
 \ the root down: the root, `a`, then `a/b`.
-: WALK-MIN ( n ^u8 str [ n n ^u8 str -- n ] -- n )
-   {: best:n buf:^ rel:str step :}
-   best buf  rel 0 0 STR:SLICE  step LEVEL-MIN
+: WALK-MIN ( n ^VEC:vector<u8> str [ n n ^VEC:vector<u8> str -- n ] -- n )
+   {: best:n v:^ rel:str step :}
+   best v  rel 0 0 STR:SLICE  step LEVEL-MIN
    rel STR:LEN 1+ 2 ?do
       rel i LEVEL-END? if
-         buf  rel 1 i 1- STR:SLICE  step LEVEL-MIN
+         v  rel 1 i 1- STR:SLICE  step LEVEL-MIN
       then
    loop ;
 
 \ Steps n through the cgroups the `0::/` line of the text names.
-: TEXT-MIN ( n ^u8 str [ n n ^u8 str -- n ] -- n )
-   {: best:n buf:^ text:str step :}
+: TEXT-MIN ( n ^VEC:vector<u8> str [ n n ^VEC:vector<u8> str -- n ] -- n )
+   {: best:n v:^ text:str step :}
    text V2-KEY$ KEY-AFTER {: at:n :}
    at 0 < if best exit then
    text STR:DATA at + text STR:LEN at - >str LINE-OF {: rel:str :}
    rel s" /" STR:STARTS-WITH? 0= if best exit then
-   best buf rel step WALK-MIN ;
+   best v rel step WALK-MIN ;
 
-\ Steps n through this process's cgroups.
-: SELF-MIN ( n [ n n ^u8 str -- n ] ^u8 NUM:alloc-byte-len -- n )
-   drop {: best:n step buf:^ :}
-   [: SELF-CGROUP$ buf SELF-OFF + SELF-CAP FS:READ-ALL ;]
-   OR-UNREADABLE {: got:n :}
-   got 0 < if best exit then
-   best buf  buf SELF-OFF + got >str  step TEXT-MIN ;
+\ Steps n through this process's cgroups, /proc/self/cgroup read whole into
+\ self and each memory file into v; one that cannot be read leaves n.
+: SELF-MIN ( n [ n n ^VEC:vector<u8> str -- n ] ^VEC:vector<u8> ^VEC:vector<u8> -- n )
+   {: best:n step self:^ v:^ :}
+   [: SELF-CGROUP$ self FS:READ-FILE+ drop ;] OR-UNREADABLE
+   best v  self VEC:BYTES  step TEXT-MIN ;
+
+: FILES-MIN ( n [ n n ^VEC:vector<u8> str -- n ] ^VEC:vector<u8> -- n )
+   {: best:n step self:^ :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   [: best step self v SELF-MIN ;] [: v VEC:DELETE ;] finally ;
 
 \ The cgroup walk: at each cgroup of this process that sets a memory.max,
-\ n becomes what step answers for that limit, n, the buffer and its path.
-: CGROUP-MIN ( n [ n n ^u8 str -- n ] -- n )
-   CGROUP-BYTES MEM:BYTES-ALLOC-LEN [: SELF-MIN ;] MEM:WITH-BYTES ;
+\ n becomes what step answers for that limit, n, the vector holding the
+\ cgroup's last file read and its path.
+: CGROUP-MIN ( n [ n n ^VEC:vector<u8> str -- n ] -- n ) {: best:n step :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: self:^ :}
+   [: best step self FILES-MIN ;] [: self VEC:DELETE ;] finally ;
 [then]
 
 \ A walk over a range's pages; offsets are bytes from the range's start.
