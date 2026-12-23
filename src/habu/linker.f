@@ -3122,9 +3122,7 @@ EXPORT CHECK:HELD-AMENDED
    OBJECT BYTES@ BYTES$ SEAL
    OBJECT$ {: obj:str :}
    obj OBJECT-DIR
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: g:^ :}
-   [: obj OBJECT BYTES@ BYTES$ BUILD-OUT:STAGE$ g FS:STAGE-CACHED  g FS:PUBLISH-CACHED ;]
-   [: g VEC:DELETE ;] finally ;
+   obj OBJECT BYTES@ BYTES$ BUILD-OUT:STAGE$ FS:PUBLISH-FILE ;
 
 \ The running part's extents (EXTS) into the build table as BUILT entry BUILT-N's, each also into
 \ PLACES under -3; lengths and times come from EXTS, since FILE-END by now may lie past laid texts.

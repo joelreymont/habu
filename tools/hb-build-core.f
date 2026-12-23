@@ -149,10 +149,7 @@ TYPED-VARIABLE ORIGIN-CELL nullable<VEC:vector<u8>>   \ the files the last image
 \ The path is under the out root, on the stage directory's file system, so a
 \ killed build leaves its copy where the next build reclaims it.
 : STAGED-WRITE ( str str -- )
-   {: ps:str s:str :}
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: g:^ :}
-   [: ps s BUILD-OUT:STAGE$ g FS:STAGE-CACHED  g FS:PUBLISH-CACHED ;]
-   [: g VEC:DELETE ;] finally ;
+   BUILD-OUT:STAGE$ FS:PUBLISH-FILE ;
 
 \ A file the build loads keeps its inode and change time while its bytes stay
 \ the same, so a later build that stamps it sees it unchanged.

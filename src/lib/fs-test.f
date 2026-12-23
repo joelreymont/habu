@@ -1241,6 +1241,21 @@ TYPED-VARIABLE FS-TEST-NESTED [ -- ]
    FS-TEST-LINKS-PATH FS:REMOVE-FILE
    T-FAILURES 0 FS-TEST= ;
 
+\ FS:PUBLISH-FILE writes a new file, a second call replaces it with other bytes,
+\ and its stage directory is left empty: REMOVE-DIR fails on one with an entry.
+: FS-TEST-PUBLISH-FILE ( -- )
+   T-RESET
+   FS-TEST-BASE s" publish-stage" FS-TEST-JOIN$ {: stage:str :}
+   stage FS:MAKE-DIR
+   FS-TEST-LINKS-PATH FS:EXISTS? FS-TEST-FALSE
+   [: FS-TEST-LINKS-PATH s" first" stage FS:PUBLISH-FILE ;] catch 0 FS-TEST=
+   FS-TEST-LINKS-PATH FS-TEST-READ-BACK$ s" first" FS-TEST$=
+   [: FS-TEST-LINKS-PATH s" second" stage FS:PUBLISH-FILE ;] catch 0 FS-TEST=
+   FS-TEST-LINKS-PATH FS-TEST-READ-BACK$ s" second" FS-TEST$=
+   [: stage FS:REMOVE-DIR ;] catch 0 FS-TEST=
+   FS-TEST-LINKS-PATH FS:REMOVE-FILE
+   T-FAILURES 0 FS-TEST= ;
+
 
 : FS-TEST-RACED-REJECTION ( -- )
    FS-TEST-BASE s" race-link" FS-TEST-RACE-LIVE-BUF FS-TEST-RACE-LIVE-U FS-TEST-PATH!
@@ -1514,6 +1529,7 @@ public
    FS-TEST-READ-NESTED
    FS-TEST-READ-AT-NESTED
    FS-TEST-STAGE-NESTED
+   FS-TEST-PUBLISH-FILE
    FS-TEST-READ-PROC
    FS-TEST-READ-SYSFS
    FS-TEST-PARALLEL

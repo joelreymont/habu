@@ -19,6 +19,7 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/fs.f
+require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/le.f
 require src/lib/os-file.f
@@ -2120,8 +2121,15 @@ public
    KEY-ROOM PATH-CAP + MEM:BYTES-ALLOC-LEN [: CACHED-STAGE ;] MEM:WITH-BYTES ;
 
 \ Renames each sibling over its target in stage order and empties group; a throw removes each
-\ sibling not renamed and sets FS:ERRNO. Nothing is synced: a reader takes a torn target as a miss.
+\ sibling not renamed and sets FS:ERRNO. Nothing is synced: a reader takes a damaged target as a miss.
 : PUBLISH-CACHED ( ^VEC:vector<u8> -- ) {: group:^ :}
    [: group GROUP-RENAME ;] [: group 0 VEC:RESIZE ;] finally ;
+
+\ Writes src to path as STAGE-CACHED stages it in dir, renamed over path at once. Nothing is
+\ synced: a reader takes a damaged file as a miss; a throw leaves no staged copy and sets FS:ERRNO.
+: PUBLISH-FILE ( str str str -- ) {: path:str src:str dir:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: group:^ :}
+   [: path src dir group STAGE-CACHED  group PUBLISH-CACHED ;]
+   [: group VEC:DELETE ;] finally ;
 
 ;package

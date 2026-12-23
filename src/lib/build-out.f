@@ -182,9 +182,7 @@ private
    OWN$ s" engine" ITEM-BUF FS:JOIN-PATH {: u:n :}
    ITEM-BUF u >str {: rec:str :}
    rec RECORD-SAME? if exit then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: g:^ :}
-   [: rec ENGINE-ID:OWN-PATH stage g FS:STAGE-CACHED  g FS:PUBLISH-CACHED ;]
-   [: g VEC:DELETE ;] finally ;
+   rec ENGINE-ID:OWN-PATH stage FS:PUBLISH-FILE ;
 
 \ A throw once the stage directory is open closes its descriptor, so the next
 \ entering removes the directory.
