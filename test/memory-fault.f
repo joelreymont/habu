@@ -398,6 +398,22 @@ PATH-CAP BUFFER: BUILT-OUT    variable BUILT-OUT-U
    s" a jump to an address holding no code" s" a jump near the machine sp" GE-EXPECT-ERR-HAS
    s" PASS: a jump near the machine sp throws 110" type cr ;
 
+\ Habu code jumps into the data stack's low guard page. A fetch is no stack's,
+\ so the jump throws 110 with its record, not the underdepth reject or the
+\ stack's exit 102.
+: GUARD-JUMP ( -- )
+   s" a jump into the data stack's guard" {: label:str :}
+   GE-SRC-RESET
+   s" require src/habu/layout.f" GE-SRC-LINE
+   s" require src/habu/stack-abi.f" GE-SRC-LINE
+   s" TRUSTED: JG ( -- ) DATA-VA STACK-ABI:BASE-CELL + @ STACK-ABI:PAGE-BYTES - execute ;" GE-SRC-LINE
+   S\" : RUN ( -- ) ['] JG catch .\" caught \" . ;" GE-SRC-LINE
+   s" RUN" GE-SRC-LINE
+   RUN-BUF
+   S\" caught 110\n" label GE-EXPECT-OUT
+   s" a jump to an address holding no code" label GE-EXPECT-ERR-HAS
+   s" PASS: a jump into the data stack's guard throws 110" type cr ;
+
 \ Loads at the machine stack's end, under a limit above the depth in use (macOS
 \ rejects a lower one): one read finds no room; each catch that returns prints a c.
 : STACK-END ( -- )
@@ -460,6 +476,7 @@ WILD-JUMP
 JUMP-TEXT
 CATCH-JUMP
 STACK-JUMP
+GUARD-JUMP
 \ Windows has no stack limit to cut.
 HB-TARGET-WINDOWS? 0= [if] STACK-END [then]
 FAR-JUMP
