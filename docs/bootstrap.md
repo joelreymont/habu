@@ -533,7 +533,10 @@ candidate they reject is installed once Zen has re-pinned, as AGENTS.md rules
 for every change to what another repository reads from Habu. lean-habu pins
 Habu's words too: from a copy of lean-habu at its main,
 `HB=<candidate>/bin/hb HABU_REPO=<candidate tree> bash test/check.sh`; a
-candidate it rejects waits the same way for lean-habu's re-pin.
+candidate it rejects waits the same way for lean-habu's re-pin. lean-habu's
+main follows Habu's master, so where it has re-pinned for a Habu commit the
+candidate lacks, the check runs at lean-habu's last commit before that re-pin,
+and the failure at its main lies only in the checks the re-pin changed.
 
 A suite a qualifying host cannot run for a tool it lacks (db-serve-kill
 without strace on pulsar) is recorded as not run, with the test's own reason,
