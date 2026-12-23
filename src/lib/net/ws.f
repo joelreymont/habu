@@ -85,8 +85,9 @@ $100000 constant MESSAGE-MAX
 \ ends, so TCP holds the peer back and that time says nothing of it. Bytes
 \ written say nothing of it either, since a vanished peer's kernel buffer
 \ still takes them.
-\ stall is how many ms a peer may take no byte of a waiting queue, or leave
-\ this end's close unanswered, before its socket closes under 1006.
+\ stall is how many ms a peer may take no byte of a waiting queue before its
+\ socket closes under 1006. A peer that leaves this end's close unanswered
+\ for 5 s, whatever the stall, loses its socket under 1006 too.
 STRUCTURE config DERIVE addr
    FIELD ping ms
    FIELD pong ms
@@ -172,11 +173,14 @@ $C8 GOODBYE-MS !
 variable STOP-MARGIN-MS           \ scheduling slack over GOODBYE-MS
 $C8 STOP-MARGIN-MS !
 
-\ The run's config's ping, pong and stall in ns, set by SET-UP before its
-\ task starts.
+5000 constant CLOSE-WAIT-MS        \ how long a closing socket's peer has to answer its close
+
+\ The run's config's ping, pong and stall, and CLOSE-WAIT-MS, in ns, set by
+\ SET-UP before its task starts.
 SCRATCH-VARIABLE PING-NS
 SCRATCH-VARIABLE PONG-NS
 SCRATCH-VARIABLE STALL-NS
+SCRATCH-VARIABLE CLOSE-WAIT-NS
 $100000 constant TASK-STACK
 $18 constant NONCE-CHARS          \ sixteen bytes in base64
 $10 constant NONCE-BYTES
@@ -536,7 +540,7 @@ LOCK TASK:FACILITY-INIT
    phase PHASE-CLOSED = if false exit then
    after PHASE-CLOSING = if
       phase PHASE-OPEN <> if false exit then
-      mono-ns STALL-NS @ + idx CLOSE-BY !
+      mono-ns CLOSE-WAIT-NS @ + idx CLOSE-BY !
       PHASE-CLOSING idx PHASE ! false exit
    then
    code idx STATUS !
@@ -724,11 +728,12 @@ LOCK TASK:FACILITY-INIT
    UNLOCK ;
 
 
-\ Under LOCK: a closing socket's peer has the run's stall, from when its read
-\ is armed again, to answer, since nothing was read while it was not.
+\ Under LOCK: a closing socket's peer has the close wait, CLOSE-WAIT-NS, from
+\ when its read is armed again, to answer, since nothing was read while it was
+\ not.
 : EXTEND-CLOSE ( n -- ) {: idx:n :}
    idx PHASE @ PHASE-CLOSING <> if exit then
-   mono-ns STALL-NS @ + idx CLOSE-BY @ max idx CLOSE-BY ! ;
+   mono-ns CLOSE-WAIT-NS @ + idx CLOSE-BY @ max idx CLOSE-BY ! ;
 
 
 \ Under LOCK, at the end of `opened`: the slot is taking.
@@ -1699,6 +1704,7 @@ ENUM turn
    cfg WS-CONFIG:PING @ MS>N TIME:NS-PER-MS * PING-NS !
    cfg WS-CONFIG:PONG @ MS>N TIME:NS-PER-MS * PONG-NS !
    cfg WS-CONFIG:STALL @ MS>N TIME:NS-PER-MS * STALL-NS !
+   CLOSE-WAIT-MS TIME:NS-PER-MS * CLOSE-WAIT-NS !
    0 STOPPING !
    0 STOP-AT !
    0 LEFT ! ;
@@ -1842,10 +1848,10 @@ public
 
 \ Starts the closing handshake under that status, from any task: the close
 \ frame is queued, nothing may be sent behind it, and the handler goes on
-\ receiving until the peer's close arrives, or for the config's stall. A
-\ socket already closing or closed, or gone, is left as it is. A status no
-\ frame may carry is E-WS-CODE, and a close frame behind QUEUE-MAX unwritten
-\ bytes loses the socket and is E-WS-CLOSED.
+\ receiving until the peer's close arrives, or for 5 s. A socket already
+\ closing or closed, or gone, is left as it is. A status no frame may carry
+\ is E-WS-CODE, and a close frame behind QUEUE-MAX unwritten bytes loses the
+\ socket and is E-WS-CLOSED.
 : CLOSE ( socket n -- ) {: sock code:n :}
    code WIRE-STATUS? 0= if E-WS-CODE throw then
    sock SOCKET>N {: h:n :}

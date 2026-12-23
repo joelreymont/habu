@@ -91,6 +91,7 @@ package WS
 : WS-TEST:STOP-MARGIN ( -- ^n ) STOP-MARGIN-MS ;
 : WS-TEST:GOODBYE ( -- ^n ) GOODBYE-MS ;
 : WS-TEST:STALL ( -- ^n ) STALL-NS ;
+: WS-TEST:CLOSE-WAIT ( -- ^n ) CLOSE-WAIT-NS ;
 ;package
 
 \ Reopens HTTP for the stop's grace and for the listener's descriptor, which
@@ -1591,6 +1592,26 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    [: stuck WS-TEST:OUT 0= bool>n ;] AWAITED drop
    still TCP4:CLOSE DROP-STATUS ;
 
+\ A peer that leaves the handler's close unanswered loses its socket under
+\ 1006 once the close wait passes, however long the config's stall: the wait
+\ is 5 s whatever the stall, and the case waits out a short one.
+: CLOSE-WAIT-CASE ( -- )
+   s" a close its peer leaves unanswered" SECTION
+   PING-LONG RESTART
+   s" the close wait is 5 s under a day's stall" T-LABEL
+   WS-TEST:CLOSE-WAIT @ 5000 TIME:NS-PER-MS * T=
+   SHORT-MS TIME:NS-PER-MS * {: short:n :}
+   short WS-TEST:CLOSE-WAIT !
+   OPENS {: conn:TCP4:connection sock:WS:socket :}
+   mono-ns {: began:n :}
+   conn true WS-OPCODE:TEXT s" bye" SAY
+   conn HEAR 4000 GOT-CLOSE
+   sock LOST CLOSED-WITH
+   mono-ns began - {: took:n :}
+   conn ENDS
+   s" given up once the close wait passed" T-LABEL
+   took short >= TTRUE ;
+
 : OVERFLOW-CASE ( -- )
    s" a queue past its bound" SECTION
    OPENS {: still:TCP4:connection stuck:WS:socket :}
@@ -2220,6 +2241,10 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" < end of stream" W
    s" == a socket lost with a call out" W
    s" > text 4 686f6c64" W
+   s" == a close its peer leaves unanswered" W
+   s" > text 3 627965" W
+   s" < close 2 0fa0" W
+   s" < end of stream" W
    s" == a stop" W
    s" < close 2 03e9" W-FAILED
    s" == a stop with a stalled peer" W
@@ -2279,7 +2304,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    HEADER-FAULTS MESSAGE-FAULTS BOUND-CASES
    CLOSE-STATUS-CASES CLOSE-CASES SERVER-CLOSE-CASE TWICE-CASE THROW-CASE
    BLOCK-CASE PUSH-CASE BOTH-CASE BURST-CASE HELD-CASE OVERFLOW-CASE STALL-CASE
-   SILENT-CASE LOSS-CASE ;
+   SILENT-CASE LOSS-CASE CLOSE-WAIT-CASE ;
 
 public
 
