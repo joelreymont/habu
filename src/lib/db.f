@@ -1048,7 +1048,7 @@ HB-TARGET-LINUX? 0= [if]
    c [: first count c BITS! ;] C-GATED ;
 
 \ The bytes written at offset off of descriptor f with pwrite, a short
-\ write continued; a failure is E-STORE-FILE, as a page write's is.
+\ write continued; a failure is E-STORE-FILE.
 \ BEGIN LEAN GENERATED PWRITE-EXACT
 : PWRITE-EXACT ( fd n str -- ) {: f:fd off:n bytes:str :}
    0 begin dup bytes STR:LEN < while
@@ -1145,8 +1145,7 @@ HB-TARGET-LINUX? 0= [if]
    p used + {: end:^ :}
    PAGE-BYTES used - 0 ?do 0 end i + c! loop
    p PAGE-BYTES 8 - CHECKSUM p PAGE-BYTES 8 - + LE:U64!
-   f id OFFSET ['] FD:SEEK FILE-CALL
-   f p PAGE-BYTES >str ['] FD:WRITE-FULL FILE-CALL
+   f id OFFSET p PAGE-BYTES >str PWRITE-EXACT
    1 STAT-PAGE-WRITES STAT+ PAGE-BYTES STAT-WRITE-BYTES STAT+ ;
 \ END LEAN GENERATED WRITE-SEALED
 
