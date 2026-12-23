@@ -18,7 +18,7 @@ Joel's rulings.
 
 What the design must do.
 - Make a callback's C entry in the one step that defines the callback, once, at top level after its word, as every body store in Habu is made: no request armed in one definition and read in another. Both cells and their claims, the NDEFINITION callback group, T0's calls to it and NCBSTUB go.
-- Remove the 16 stubs, `callback-entry`, FFI:CALLBACK-ENTRY, FFI-CB:ENTRY-ADDRESS and the public INSTALL-ENTRY; test/x86-64-kernel-callback.f (SUITE at test/gate-stdlib-cases.f:741), which tests `callback-entry`'s slot range, goes with the primitive.
+- Remove the 16 stubs, `callback-entry`, FFI:CALLBACK-ENTRY, FFI-CB:ENTRY-ADDRESS and the public INSTALL-ENTRY.
 - Write `callback-stub` once in the typed definers (src/habu/interpreter.f, which every machine runs: src/habu/runtime.f:9), with COMP-BODY:callback and the ruled names and shape above. Each machine differs only in the code it generates, so arm64 and x86-64 reach the thunk the same way.
 - Fold FFI-CB into FFI. FFI is sealed in hb (src/lib/ffi-abi.f seal-package; `hb --load tools/check.f -- src/lib/ffi-abi.f` answers E-ENGINE-PROVIDED) and src/lib/ffi-callback.f is not built into hb (the same check runs it), so the fold must build the callback code into hb or open no definition into FFI after its seal.
 - Find every generated word by name, never by the latest definition: a definition the compiler rejects in a multi-error load is abandoned and the load reads on (src/habu/interpreter.f:1905-1910 DEF-COMPILE).

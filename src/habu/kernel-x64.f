@@ -3,12 +3,8 @@
 \ X64ASM and registered in src/habu/primitive-registry.f as habu1.f FPRIM does.
 \ The kernel object contains startup, helpers and primitive entries; the common
 \ linker places it beside compiled Habu code in ELF text. REGION holds the
-\ runtime dictionary and newly compiled code. Tests: test/x86-64-kernel-*.f
-\ (the boot harness, over the same bodies) and test/compiler/x86-64-link-run.f.
-\
-\ On a Linux target the x86-64 seam (src/os/linux-x86-64/sys.f) loads here
-\ globally, so this file loads before any file that loads the seam into a
-\ private wordlist, as boot-x64.f does.
+\ runtime dictionary and newly compiled code. Tests:
+\ test/compiler/x86-64-link-run.f.
 require src/core/exit-status.f
 require src/lib/vector.f
 require src/lib/string.f

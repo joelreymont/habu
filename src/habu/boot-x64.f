@@ -2,9 +2,7 @@
 \ registers and failure labels, the DATA cell store, the failure line, the
 \ signal stub's words and its publication, the breakpoint trampolines and the
 \ image entry, ENTRY,. The OS seam's boot.f
-\ and src/arch/x86-64/boot.f reopen X64BOOT after it. A file that loads the
-\ x86-64 seam into a private wordlist first (test/x86-64-peer-harness.f) must
-\ load after this one.
+\ and src/arch/x86-64/boot.f reopen X64BOOT after it.
 require src/core/exit-status.f
 require src/lib/string.f
 require src/core/cell.f

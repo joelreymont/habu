@@ -1,12 +1,15 @@
 \ x86-64-asm.f - the x86_64 encoder suite (package X64ASM,
-\ src/arch/x86-64/asm.f). Each expected byte string came from
-\ `llvm-mc -triple=x86_64 -show-encoding` (LLVM 22.1.8), or the assembler its
-\ section names, on the source line in the `llvm-mc:` comment above it;
+\ src/arch/x86-64/asm.f) and the label sites and cuts of its code layer
+\ (package X64CODE, src/arch/x86-64/icode.f). Each expected byte string came
+\ from `llvm-mc -triple=x86_64 -show-encoding` (LLVM 22.1.8), or the assembler
+\ its section names, on the source line in the `llvm-mc:` comment above it;
 \ relative branches were read with `llvm-objdump -d` from an
 \ `llvm-mc -filetype=obj` object.
 
 require src/lib/test/assert.f
+require src/lib/error.f
 require src/arch/x86-64/asm.f
+require src/arch/x86-64/icode.f
 require src/lib/heap.f
 require src/lib/span.f
 require src/lib/vector.f
@@ -823,6 +826,152 @@ TYPED-VARIABLE SINK-CELL ^VEC:vector<u8>
    SINK-LEN X64ASM:MOV-RI64-IMM-OFF 8 + T=
    SINK 0 VEC:RESIZE ;
 
+\ ---- the code layer's label sites (X64CODE, src/arch/x86-64/icode.f) ----------
+\ Sites are emitted zero and patched by ASM-LINK. The code layer writes to its
+\ own sink, ASM-SINK, not to SINK.
+using X64CODE
+
+\ The -Ttext address GNU ld linked the llvm-mc object at.
+$401000 constant LINK-VA
+
+: CODE$ ( -- str )
+   CODE ASM-LEN >str ;
+
+: CODE= ( str -- ) {: es:str :}
+   CODE$ es SPAN=HEX? TTRUE
+   ASM-RESET ;
+
+256 constant WANT-CAP
+create WANT WANT-CAP allot
+variable WANT-N
+
+: SPAN=? ( str str -- bool ) {: as:str bs:str :}
+   as STR:LEN bs STR:LEN <> if false exit then
+   as STR:LEN 0 ?do
+      as STR:DATA i + c@ bs STR:DATA i + c@ <> if false unloop exit then
+   loop
+   true ;
+
+\ es is well-formed lowercase hex: an even count of digits 0-9 and a-f.
+: E+ ( str -- ) {: es:str :}
+   es STR:LEN 2 / 0 ?do
+      WANT-N @ WANT-CAP >= if E-BUF-BOUNDS throw then
+      es STR:DATA i HEX-BYTE >U8 WANT WANT-N @ + c!
+      WANT-N @ 1 + WANT-N !
+   loop ;
+
+: E= ( -- )
+   CODE$ WANT WANT-N @ >str SPAN=? TTRUE
+   ASM-RESET
+   0 WANT-N ! ;
+
+: NOPS ( n -- )  0 ?do ASM-SINK ENC-NOP loop ;
+
+: LINK-FIXTURE ( -- )
+   LBL LBL {: a:label b:label :}
+   a LBL,
+   b JMP,
+   C-NE b JCC,
+   a CALL,
+   b JMP,
+   C-E a JCC,
+   RAX b MOVABS,
+   b LBL,
+   ASM-SINK ENC-RET ;
+
+\ The forward label binds at the very end of the stream, where no instruction
+\ follows it.
+: REL8-FWD ( n -- ) {: gap:n :}
+   LBL {: e:label :}
+   e JMP,  gap NOPS  e LBL, ;
+
+: REL8-BACK ( n -- ) {: gap:n :}
+   LBL {: f:label :}
+   f LBL,  gap NOPS  C-NE f JCC, ;
+
+: LINK-CASES ( -- )
+   s" every site kind links to its label, forward and backward" T-LABEL
+   LINK-FIXTURE  LINK-VA ASM-LINK
+   s" eb15" E+                \ llvm-mc: {disp8} jmp B
+   s" 7513" E+                \ llvm-mc: {disp8} jne B
+   s" e8f7ffffff" E+          \ llvm-mc: call A
+   s" eb0c" E+                \ llvm-mc: {disp8} jmp B
+   s" 74f3" E+                \ llvm-mc: {disp8} je A
+   s" 48b81710400000000000" E+  \ llvm-mc: movabsq $B, %rax (ld -Ttext=0x401000)
+   s" c3" E+                  \ llvm-mc: ret
+   E=
+
+   s" a branch stays short 127 bytes ahead and 128 behind, and grows one byte past" T-LABEL
+   127 REL8-FWD  LINK-VA ASM-LINK
+   CODE 2 >str s" eb7f" SPAN=HEX? TTRUE        \ llvm-mc: {disp8} jmp E, 127 bytes to E
+   ASM-RESET
+   128 REL8-FWD  LINK-VA ASM-LINK
+   CODE 5 >str s" e980000000" SPAN=HEX? TTRUE  \ llvm-mc: {disp32} jmp E, 128 bytes to E
+   ASM-RESET
+   126 REL8-BACK  LINK-VA ASM-LINK
+   CODE 126 + 2 >str s" 7580" SPAN=HEX? TTRUE  \ llvm-mc: {disp8} jne F, 126 bytes after F
+   ASM-RESET
+   127 REL8-BACK  LINK-VA ASM-LINK
+   CODE 127 + 6 >str s" 0f857bffffff" SPAN=HEX? TTRUE  \ llvm-mc: {disp32} jne F, 127 bytes after F
+   ASM-RESET
+
+   s" linking forgets the stream's sites, so the next stream is not patched" T-LABEL
+   LBL {: l:label :}
+   l JMP,  l LBL,  LINK-VA ASM-LINK
+   s" eb00" CODE=             \ llvm-mc: {disp8} jmp B, B next
+   5 NOPS  LINK-VA ASM-LINK
+   s" 9090909090" CODE=
+
+   s" a reset stream's sites never reach the longer stream after it" T-LABEL
+   LBL {: old:label :}
+   old JMP,  3 NOPS  old LBL,
+   ASM-RESET
+   LBL {: new:label :}
+   new LBL,  8 NOPS  new JMP,  LINK-VA ASM-LINK
+   s" 9090909090909090" E+
+   s" ebf6" E+                \ llvm-mc: {disp8} jmp T, 8 bytes after T
+   E= ;
+
+\ ---- cutting the code ---------------------------------------------------------
+4 TYPED-BUFFER RANGES n
+: RANGE! ( n n n -- ) {: a:n b:n k:n :}
+   a k 2 * RANGES !  b k 2 * 1 + RANGES ! ;
+
+\ The offsets are: 0 nop, 1 A, 3 the cut routine with its text, 7 B, 23 the end.
+: CUT-FIXTURE ( -- label label )
+   LBL LBL LBL {: a:label gone:label b:label :}
+   1 NOPS
+   a LBL,  b JMP,
+   gone LBL,  gone JMP,  s" hi" BYTES,
+   b LBL,  a CALL,  RAX b MOVABS,  RET,
+   1 3 0 RANGE!  7 23 1 RANGE!
+   gone b ;
+
+: CUT-CASES ( -- )
+   s" a cut moves the kept code and its labels, sites and ends" T-LABEL
+   CUT-FIXTURE {: gone:label b:label :}
+   0 RANGES 2 1 X64CODE:CUT
+   gone LABEL-BOUND? TFALSE
+   b LABEL-AT 3 T=
+   SITES 3 T=
+   ENDS 2 T=
+   0 END-AT 3 T=
+   1 END-AT 19 T=
+   LINK-VA ASM-LINK
+   s" 90" E+                  \ llvm-mc: nop
+   s" eb00" E+                \ llvm-mc: {disp8} jmp B, B next
+   s" e8f9ffffff" E+          \ llvm-mc: call A, 2 bytes before B
+   s" 48b80310400000000000" E+  \ llvm-mc: movabsq $B, %rax (ld -Ttext=0x401000)
+   s" c3" E+                  \ llvm-mc: ret
+   E= ;
+
+: CODE-LAYER ( -- )
+   SINK-OPEN
+   LINK-CASES
+   CUT-CASES
+   SINK-CLOSE ;
+;using   \ X64CODE
+
 : RUN ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW SINK-CELL !
    ALU-ADD-OR ALU-ADC-SBB ALU-AND-SUB ALU-XOR-CMP TEST-FORMS
@@ -835,6 +984,7 @@ TYPED-VARIABLE SINK-CELL ^VEC:vector<u8>
    REGISTER-REJECTIONS IMMEDIATE-REJECTIONS MEMORY-REJECTIONS BRANCH-REJECTIONS
    LOCK-REJECTIONS NOMINAL-CASES RELOCATION-CONTRACT
    SINK VEC:DELETE
+   CODE-LAYER
    T-REPORT ;
 
 RUN

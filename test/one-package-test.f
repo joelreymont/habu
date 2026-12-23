@@ -616,8 +616,6 @@ private
    s" test/using-test.f" s" habu-keep-every-baked-68209378" each execute
    s" test/wasm/kernel.f" s" habu-keep-every-baked-68209378" each execute
    s" test/wasm/kernel-reals.f" s" habu-keep-every-baked-68209378" each execute
-   s" test/x86-64-boot-harness.f" s" habu-keep-every-baked-68209378" each execute
-   s" test/x86-64-peer-harness.f" s" habu-keep-every-baked-68209378" each execute
    s" test/zip-killed-source.f" s" habu-keep-every-baked-68209378" each execute
    s" test/zip-temp-consumer.f" s" habu-keep-every-baked-68209378" each execute
    s" tools/lsp-check.f" s" habu-name-each-habu-ed72c281" each execute   s" src/lib/browser/event.f" s" habu-name-the-pkgs-91375999" each execute
@@ -1571,8 +1569,6 @@ private
    s" test/using-test.f" s" UNB" each execute
    s" test/wasm/kernel.f" s" WKERNEL-TEST" each execute
    s" test/wasm/kernel-reals.f" s" WKERNEL-TEST" each execute
-   s" test/x86-64-boot-harness.f" s" X64HARNESS" each execute
-   s" test/x86-64-peer-harness.f" s" X64HARNESS" each execute
    s" test/zip-killed-source.f" s" ZIP-TEST" each execute
    s" test/zip-temp-consumer.f" s" ZIP-TEST" each execute
    s" tools/lsp-check.f" s" LSP-CHECK" each execute
