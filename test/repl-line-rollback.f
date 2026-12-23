@@ -1,5 +1,5 @@
 \ A failed REPL line rolls back at the tty line boundary, not through
-\ evaluate-closed's separate recovery.
+\ evaluate-closed's separate recovery; a 64 KiB line runs whole and is recalled.
 require src/lib/test/assert.f
 require src/lib/heap.f
 require src/lib/vector.f
