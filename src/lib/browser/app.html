@@ -4,7 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><!--title--></title>
-<style>#text.error { color: #b00020; white-space: pre-wrap; overflow-wrap: anywhere; }</style>
+<style>
+/* The page's own text is the body's child, which a mounted view's #text is
+   not, so none of these rules reaches the view. While it is there the page
+   paints its own canvas: a host's dark page shows through a page that paints
+   none, under black text. */
+:root:has(body > #text) { color-scheme: light dark; background: Canvas; color: CanvasText; }
+body > #text { font: 14px system-ui, sans-serif; }
+body > #text.error { color: light-dark(#b00020, #ff8a80); white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
 </head>
 <body>
 <div id="text">loading</div>

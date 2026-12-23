@@ -243,7 +243,9 @@ public
 \ runs tab.js as an inline module script: it reads the app page over the
 \ relay, mounts it in a sandboxed iframe, answers its host requests or
 \ relays them, and calls the tool once the app page is initialized,
-\ posting its result to it. A relative relay URL is resolved against the
+\ posting its result to it. Each load of the page calls the tool, and again
+\ while the relay cannot be reached, so it must be one that may be called
+\ again. A relative relay URL is resolved against the
 \ page's. The app page, an iframe's srcdoc, inherits the page's
 \ Content-Security-Policy, so a policy sent with the page allows inline
 \ scripts and all the app page needs. A value that is not XML text is

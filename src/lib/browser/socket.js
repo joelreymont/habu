@@ -2,10 +2,10 @@
 // tools/call rpcs, each sent at once and answered as its response arrives,
 // matched by id, and brings the server's notifications. view.js imports it from a blob: URL; it imports nothing.
 //
-//   open({ request, notify, onCode, carried }) -> socket
-//   request(method, params)  the host's, as view.js's start receives it: the
-//                            session comes from tools/call view_socket {},
-//                            whose result's _meta is {url, seconds}
+//   open({ ask, notify, onCode, carried }) -> socket
+//   ask(name)                app.js's, as view.js's start receives it: the
+//                            session comes from ask("view_socket"), whose
+//                            result's _meta is {url, seconds}
 //   notify(method, paramsJSON)
 //                            each server message with a method and no id, its
 //                            params {} when it has none, but view/code and
@@ -49,7 +49,7 @@
 //
 // The socket is a machine over state, step(input, value) its one entry. The
 // states are
-//   asking    tools/call view_socket {} is with the host
+//   asking    view_socket is with the host
 //   opening   a WebSocket(url) is connecting
 //   open      the socket is open; every call is sent at once
 //   waiting   backing off after a close or a failed try: 1 s, doubling to 30 s,
@@ -60,15 +60,8 @@
 //             call
 // and the inputs
 //   asked        the ask's session
-//   ask-refused  the server's answer that gives no session, which asking again
-//                would only get again: a tool error (isError), a result whose
-//                _meta lacks url or seconds, or a JSON-RPC error saying that
-//                the method or the tool does not exist (-32601, -32602)
-//   ask-failed   no answer, or a failure that may pass: any other JSON-RPC
-//                error, or request's rejection. MCP Apps names no code for a
-//                server its host cannot reach. ChatGPT.app answers one that is
-//                silent -32000, a host on MCP's TypeScript SDK the HTTP status
-//                or -32603, tab.js -32603, and app.js rejects after 60 s
+//   ask-refused  ask's refused, or a result whose _meta lacks url or seconds
+//   ask-failed   ask's failed
 //   opened       the socket opened
 //   message      a text frame
 //   binary       a binary frame, an ArrayBuffer
@@ -80,11 +73,11 @@
 //   call         the module's call
 //   dispose      view.js disposes
 // Idle is no call sent or waiting. Connecting asks when there is no session
-// or seconds have passed since its ask, and otherwise opens; open() connects,
-// which notifies view/closed. The table:
+// or seconds have passed since its ask, and otherwise opens; open() connects
+// and notifies view/closed. The table:
 //   asking   asked: resting when hidden and idle, else opening
-//            ask-refused: ended, reason the tool error's text or the
-//            JSON-RPC error's message, which notifies view/closed {reason}
+//            ask-refused: ended, reason the refusal's text, and notifies
+//            view/closed {reason}
 //            ask-failed: waiting
 //   opening  opened: open, which notifies view/open and sends every waiting
 //            call
@@ -98,13 +91,13 @@
 //            answered as a message's response is; a frame too short for its
 //            n, whose JSON does not parse or that holds no response is
 //            logged and dropped
-//            closed: waiting, as in opening, which notifies view/closed
-//            silent: waiting, closing the socket (4000), which notifies
+//            closed: waiting, as in opening, and notifies view/closed
+//            silent: waiting, closing the socket (4000), and notifies
 //            view/closed
 //            call: sent
 //   waiting  waited: resting when hidden and idle, else connecting
-//   resting  visible: connecting, which notifies view/closed
-//            call: queued, then connecting, which notifies view/closed
+//   resting  visible: connecting, and notifies view/closed
+//            call: queued, then connecting, and notifies view/closed
 //   ended    call: answered -32000 with reason, never sent
 //            dispose: reason becomes "the view's socket closed"
 // In asking, opening and waiting a call is queued. In opening, open and
@@ -120,7 +113,6 @@ const CLOSED = -32000; // a call never sent, answered in ended
 const LOST = -32001; // a call sent and unanswered when its socket closed
 const CLOSED_TEXT = "the view's socket closed";
 const NOT_FOUND = -32601;
-const REFUSED = new Set([NOT_FOUND, -32602]); // the errors that refuse the ask: no such method, no such tool
 const REJECTED = 4403; // the server's close of an unknown or expired session
 const SILENT = 4000; // the shell's close of a silent socket
 const SOCKET_TOOL = "view_socket";
@@ -129,7 +121,7 @@ const LAST_DELAY = 30000;
 const SILENCE = 40000;
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
 
-export function open({ request, notify, onCode, carried }) {
+export function open({ ask, notify, onCode, carried }) {
   const s = {
     state: null,
     session: carried?.session ?? null,
@@ -184,8 +176,6 @@ export function open({ request, notify, onCode, carried }) {
 
   // The session a view_socket result gives; throws why it gives none.
   const granted = (result, asked) => {
-    if (result?.isError)
-      throw new Error((result.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join(" "));
     const { url, seconds } = result?._meta ?? {};
     if (typeof url !== "string" || typeof seconds !== "number" || !(seconds > 0))
       throw new Error(`${SOCKET_TOOL}: the result's _meta lacks url or seconds`);
@@ -194,15 +184,12 @@ export function open({ request, notify, onCode, carried }) {
   const asking = () => {
     s.state = "asking";
     const asked = Date.now();
-    request("tools/call", { name: SOCKET_TOOL, arguments: {} }).then((r) => {
-      if ("error" in r) {
-        step(REFUSED.has(r.error?.code) ? "ask-refused" : "ask-failed", new Error(String(r.error?.message)));
-        return;
-      }
+    ask(SOCKET_TOOL).then(({ kind, value }) => {
+      if (kind !== "result") { step(`ask-${kind}`, value); return; }
       let session;
-      try { session = granted(r.result, asked); } catch (e) { step("ask-refused", e); return; }
+      try { session = granted(value, asked); } catch (e) { step("ask-refused", e); return; }
       step("asked", session);
-    }, (e) => step("ask-failed", e));
+    });
   };
   const opening = () => {
     s.state = "opening";

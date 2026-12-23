@@ -69,10 +69,22 @@
 // cannot reach the server, and its first handshake is rejected: it asks again
 // and opens, its module told view/closed {} once for the three tries; hidden,
 // it rests with nothing told, and shown again it is told view/closed {} and
-// opens. In a
+// opens. A thirteenth frame's first two view_code requests are answered
+// -32603: it shows that the service is not answering, on a canvas the page
+// paints, asks again after 1 s, then 2 s, and opens, telling the model nothing
+// and its module a notification sent meanwhile, with none of the page's own
+// colours in the view. A fourteenth's view_code is answered with a
+// tool error, a fifteenth's -32602 and a sixteenth's 401, the server's HTTP
+// refusal: each asks once, shows the refusal and tells the model. A
+// seventeenth's view_socket is answered 401: its view asks once and its module
+// is told view/closed with the refusal. An eighteenth's view_code is answered -32603 and the frame
+// torn down before it asks again: it asks no more. A nineteenth, hidden after
+// its first view_code failed, asks again only once it is shown. In a
 // tab of its own, under virtual time, a frame
 // whose parent answers nothing shows its ui/initialize's rejection once the
-// request's 60 s deadline has passed. DIR holds
+// request's 60 s deadline has passed, and in another, one whose parent answers
+// only ui/initialize shows that the service is not answering once view_code's
+// has, and asks again. DIR holds
 // data.bin, the file dropped, and receives chrome.log;
 // TITLE is the page's unescaped title.
 import assert from "node:assert/strict";
@@ -98,6 +110,9 @@ const TOOL_RESULT = { content: [{ type: "text", text: "project" }] };
 const CALL_RESULT = (id) => ({ content: [{ type: "text", text: `call ${id}` }] });
 const NO_SOCKET = "the server has no view socket";
 const NO_TOOL = { code: -32602, message: "Unknown tool: view_socket" };
+const NO_CODE = { code: -32602, message: "Unknown tool: view_code" };
+const WAITING = "The service is not answering. This view opens by itself once it does.";
+const UNSIGNED = { code: 401, message: "Error POSTing to endpoint: sign in again" };
 const UNREACHED = { code: -32603, message: "the server cannot be reached" };
 const SOCKET_ERROR = { content: [{ type: "text", text: NO_SOCKET }], isError: true };
 const CODE_ERROR = { content: [{ type: "text", text: "the view's code could not be read" }], isError: true };
@@ -247,21 +262,22 @@ window.addRestart = (name, next) => {
   });
 };
 // addLive adds a page frame answered as the table does, view_socket for the
-// session name, or with failure, {result} or {error}, its first fails times
-// when it is given, and ui/initialize with
+// session name, but tool, view_socket unless given, with failure, {result} or
+// {error}, its first fails times when it is given, and ui/initialize with
 // context as its hostContext when it is given; the messages it posts land
-// in window[name].log, each text its #text is given in window[name].shown,
+// in window[name].log, the time each arrived in window[name].at, each text its #text is given in window[name].shown,
 // each error its window reports in window[name].errors, and, from before
 // view.js starts, ["resize", side] for each element #side a ResizeObserver
 // reports and ["scroll", side] for each call of a scroll listener of one in
 // window[name].fired.
-window.addLive = (name, failure, context, fails = Infinity) => {
+window.addLive = (name, failure, context, fails = Infinity, tool = "view_socket") => {
   const other = document.body.appendChild(document.createElement("iframe"));
-  const live = window[name] = { log: [], shown: [], errors: [], fired: [], frame: other };
+  const live = window[name] = { log: [], at: [], shown: [], errors: [], fired: [], frame: other };
   other.src = "/app.html";
   window.addEventListener("message", ({ source, data }) => {
     if (source !== other.contentWindow || !("method" in data)) return;
     live.log.push(data);
+    live.at.push(performance.now());
     if (data.method === "ui/initialize") {
       record(other.contentDocument, live.shown);
       const w = other.contentWindow;
@@ -286,7 +302,7 @@ window.addLive = (name, failure, context, fails = Infinity) => {
       };
     }
     if (!("id" in data)) return;
-    const reply = failure && data.method === "tools/call" && data.params.name === "view_socket" && fails-- > 0 ?
+    const reply = failure && data.method === "tools/call" && data.params.name === tool && fails-- > 0 ?
       failure : { result: context && data.method === "ui/initialize" ?
         { ...answers[data.method], hostContext: context } : answer(data, name) };
     other.contentWindow.postMessage({ jsonrpc: "2.0", id: data.id, ...reply }, "*");
@@ -303,11 +319,12 @@ window.addLive = (name, failure, context, fails = Infinity) => {
 // sessions named, how many more handshakes are rejected, how many more sockets
 // close right after they open, the ms from each close the peer made to the next open, and the
 // tool error view_code is answered with.
-const view = { requests: 0, log: { main: [], live: [], flaky: [], erring: [], away: [] }, sockets: {},
-  opens: { main: 0, live: 0, flaky: 0, erring: 0, away: 0 }, asks: {}, openedAt: {}, closedAt: {},
-  codes: { main: meta.code, live: meta.code, flaky: meta.code, erring: meta.code, away: meta.code },
+const view = { requests: 0, log: { main: [], live: [], flaky: [], erring: [], away: [], late: [] }, sockets: {},
+  opens: { main: 0, live: 0, flaky: 0, erring: 0, away: 0, late: 0 }, asks: {}, openedAt: {}, closedAt: {},
+  codes: { main: meta.code, live: meta.code, flaky: meta.code, erring: meta.code, away: meta.code,
+    late: meta.code },
   hold: { main: false, live: false, flaky: false, erring: false },
-  binary: { main: [], live: [], flaky: [], erring: [] },
+  binary: { main: [], live: [], flaky: [], erring: [], late: [] },
   defer: { main: false, live: false, flaky: false, erring: false }, kept: {},
   reject: { away: 1 }, shut: { flaky: 2 }, reopens: { flaky: [] }, codeErrors: { erring: CODE_ERROR } };
 const drop = (session) => {
@@ -366,12 +383,18 @@ const websocket = {
 };
 
 // The silent parent: the messages its page frame posts land in window.log,
-// and none of its requests is answered.
+// and none of its requests is answered, but ui/initialize when the page's
+// query is ?initialized.
 const silent = `<!doctype html><meta charset="utf-8"><iframe></iframe>
 <script>
 const frame = document.querySelector("iframe");
 window.log = [];
-window.addEventListener("message", ({ source, data }) => { if (source === frame.contentWindow) log.push(data); });
+window.addEventListener("message", ({ source, data }) => { 
+  if (source !== frame.contentWindow) return;
+  log.push(data);
+  if (location.search === "?initialized" && data.method === "ui/initialize")
+    source.postMessage({ jsonrpc: "2.0", id: data.id, result: {} }, "*");
+});
 frame.src = "/app.html";
 </script>`;
 
@@ -419,7 +442,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, websocket, fetch(requ
 } });
 const chromeLog = join(output, "chrome.log");
 const headless = launch(chrome, chromeLog);
-let socket, quiet, failure;
+let socket, quiet, muted, failure;
 try {
   const port = await devtoolsPort(headless.child, join(headless.dir, "DevToolsActivePort"), chromeLog);
   const tab = async () => (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json();
@@ -879,7 +902,7 @@ try {
 
   // The frame's document answers visibilityState as set, as a tab put behind
   // another does.
-  const showAway = (state) => evaluate(`(() => { const d = away.frame.contentDocument;
+  const appear = (name, state) => evaluate(`(() => { const d = ${name}.frame.contentDocument;
     Object.defineProperty(d, "visibilityState", { value: ${JSON.stringify(state)}, configurable: true });
     d.dispatchEvent(new Event("visibilitychange")); })()`);
   const awayShows = (want) => until(async () => (await evaluate("away.shown")).length >= want.length).catch(async (error) => {
@@ -890,14 +913,71 @@ try {
   assert.deepEqual([await hostTools("away"), view.reject.away, await evaluate("away.shown")],
     [["view_code", "view_socket", "view_socket"], 0, [lacked, opened]],
     "a view_socket the host could not deliver is asked again, and the tries before the open are told once");
-  await showAway("hidden");
+  await appear("away", "hidden");
   await until(() => view.sockets.away === undefined);
-  await showAway("visible");
+  await appear("away", "visible");
   await awayShows([lacked, opened, lacked, opened]);
   assert.deepEqual(await evaluate("away.shown"), [lacked, opened, lacked, opened],
     "a hidden view rests with nothing told, and is told view/closed {} as it wants a socket again");
   await evaluate("away.frame.remove()");
   console.log(`Headless Chrome: socket: view_socket answered ${JSON.stringify(UNREACHED)} is asked again; view/closed {} is told once for the tries before an open, none as a hidden view rests and once as it is shown again`);
+
+  // A view opened while its server cannot be reached opens once it can.
+  const codeAsks = (name) => evaluate(`${name}.log.flatMap((m, i) => m.params?.name === "view_code" ? [${name}.at[i]] : [])`);
+  await evaluate(`addLive("late", ${JSON.stringify({ error: UNREACHED })}, null, 2, "view_code")`);
+  await liveShows("late", WAITING);
+  const rootColours = () => evaluate(`(() => { const w = late.frame.contentWindow, s = w.getComputedStyle(w.document.documentElement);
+    return [s.colorScheme, s.backgroundColor]; })()`);
+  assert.deepEqual(await rootColours(), ["light dark", "rgb(255, 255, 255)"], "the page paints its own canvas under its own text");
+  await evaluate(`late.frame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result",
+    params: ${JSON.stringify(PARAMS)} }, "*")`);
+  await until(async () => { const s = await evaluate("late.shown"); return s.includes(opened) && s.includes(result); })
+    .catch(async (error) => { throw new Error(`the late frame showed ${JSON.stringify(await evaluate("late.shown"))}`, { cause: error }); });
+  assert.deepEqual(await rootColours(), ["normal", "rgba(0, 0, 0, 0)"], "none of the page's own colours reaches the view");
+  assert.deepEqual((await evaluate("late.shown")).slice(0, 3), [WAITING, WAITING, lacked],
+    "a view whose code did not come says so until it does, then starts");
+  const codeGaps = (await codeAsks("late")).map((t, i, all) => Math.round(t - all[i - 1])).slice(1);
+  assert.ok(codeGaps.length === 2 && codeGaps[0] >= 1000 && codeGaps[1] >= 2000,
+    `view_code is asked again after ${codeGaps.join(" ms, then ")} ms, not 1 s, then 2 s`);
+  assert.deepEqual(await told("late"), [], "the model is told of no failure");
+  await liveTyped("late", "rpc", rpcAnswer);
+  await evaluate("late.frame.remove()");
+  console.log(`Headless Chrome: view_code answered ${JSON.stringify(UNREACHED)} twice shows ${JSON.stringify(WAITING)}, is asked again after ${codeGaps.join(" ms, then ")} ms, and the view opens with the notification held meanwhile`);
+
+  // Both are acted on within their first backoff, so before the other frames start.
+  await evaluate(`addLive("leaving", ${JSON.stringify({ error: UNREACHED })}, null, Infinity, "view_code");
+    addLive("behind", ${JSON.stringify({ error: UNREACHED })}, null, Infinity, "view_code")`);
+  await liveShows("leaving", WAITING);
+  await evaluate(`leaving.frame.contentWindow.postMessage({ jsonrpc: "2.0", id: 1, method: "ui/resource-teardown", params: {} }, "*")`);
+  await liveShows("behind", WAITING);
+  await appear("behind", "hidden");
+  await evaluate(`addLive("barred", ${JSON.stringify({ result: CODE_ERROR })}, null, Infinity, "view_code");
+    addLive("toolless", ${JSON.stringify({ error: NO_CODE })}, null, Infinity, "view_code");
+    addLive("unsigned", ${JSON.stringify({ error: UNSIGNED })}, null, Infinity, "view_code");
+    addLive("lapsed", ${JSON.stringify({ error: UNSIGNED })})`);
+  const barred = `Error: view_code: ${CODE_ERROR.content[0].text}`;
+  const toolless = `Error: view_code: ${NO_CODE.message}`;
+  const unsigned = `Error: view_code: ${UNSIGNED.message}`;
+  await liveShows("barred", barred);
+  await liveShows("toolless", toolless);
+  await liveShows("unsigned", unsigned);
+  await liveShows("lapsed", refused(UNSIGNED.message)[1]);
+  await new Promise((r) => setTimeout(r, 1500)); // past the first backoff
+  for (const [name, want] of [["barred", barred], ["toolless", toolless], ["unsigned", unsigned]]) {
+    assert.deepEqual([await evaluate(`${name}.shown`), (await codeAsks(name)).length], [[want], 1],
+      `the ${name} frame's refused view_code is shown and not asked again`);
+    assert.deepEqual((await told(name)).map((m) => m.params.content[0].text), [`${title}'s view could not start: ${want}`],
+      `the ${name} frame's refusal is told to the model once`);
+  }
+  assert.deepEqual([await evaluate("lapsed.shown"), await hostTools("lapsed")],
+    [refused(UNSIGNED.message), ["view_code", "view_socket"]],
+    "a view_socket answered 401 is not asked again, and the module is told why");
+  assert.equal((await codeAsks("leaving")).length, 1, "a frame torn down while it waits asks no more");
+  assert.equal((await codeAsks("behind")).length, 1, "a hidden view whose code did not come asks no more");
+  await appear("behind", "visible");
+  await until(async () => (await codeAsks("behind")).length === 2);
+  for (const name of ["barred", "toolless", "unsigned", "lapsed", "leaving", "behind"]) await evaluate(`${name}.frame.remove()`);
+  console.log(`Headless Chrome: a refused view_code is asked once and shown for good: ${JSON.stringify([barred, toolless, unsigned])}; a view_socket answered ${JSON.stringify(UNSIGNED)} ends the socket with its text; a frame torn down while it waits asks no more, and one hidden while it waits asks again once it is shown`);
 
   // Virtual time runs the silent tab's timers as soon as it is idle, so its
   // frame's 60 s deadline passes without a 60 s wait.
@@ -913,6 +993,19 @@ try {
     throw new Error(`the silent frame shows ${JSON.stringify(await silentText())}, not ${JSON.stringify(unanswered)}`, { cause: error });
   });
   console.log(`Headless Chrome: a request the host never answers rejects after its deadline: ${unanswered}`);
+
+  const mute = await devtools((await tab()).webSocketDebuggerUrl);
+  muted = mute.socket;
+  await mute.call("Page.enable");
+  await mute.call("Page.navigate", { url: `http://127.0.0.1:${server.port}/silent?initialized` });
+  const muteAsks = () => mute.evaluate("typeof log === 'object' ? log.filter((m) => m.params?.name === 'view_code').length : 0");
+  await until(async () => await muteAsks() === 1);
+  await mute.call("Emulation.setVirtualTimePolicy", { policy: "advance", budget: 62000 });
+  await until(async () => await muteAsks() === 2).catch(async (error) => {
+    throw new Error(`view_code was asked ${await muteAsks()} times, not 2`, { cause: error });
+  });
+  assert.equal(await mute.evaluate("frames[0].document.querySelector('#text').textContent"), WAITING);
+  console.log("Headless Chrome: a view_code the host never answers is asked again after its deadline");
   console.log("Headless Chrome: MCP App held notifications in order, a stranger ignored, tools/call over the socket, model context, after, a malformed response, file reads, teardown, an early teardown, a teardown during view_code, an older page, a restart, a restart onto an older page and the view's socket passed, its backoff, a view_code tool error, a restart's listeners and an unanswered request among them");
 } catch (error) {
   failure = error; throw error;
@@ -921,6 +1014,7 @@ try {
     try { await stopGroup(headless, socket); await headless.child.exited; } finally {
       socket?.close();
       quiet?.close();
+      muted?.close();
       server.stop(true);
     }
   } catch (error) {

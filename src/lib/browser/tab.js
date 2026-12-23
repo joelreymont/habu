@@ -27,7 +27,12 @@
 //   ui/notifications/initialized
 //            the first one posts ui/notifications/tool-input {arguments},
 //            calls tools/call {name, arguments}, the stated tool, over the
-//            relay and posts its result as ui/notifications/tool-result
+//            relay and posts its result as ui/notifications/tool-result. A
+//            call that failed, by app.js's reading of an ask, is made again
+//            after 1 s, doubling to 30 s, and by a hidden page once it is
+//            shown; the view meanwhile runs and says itself what it lacks.
+//            Each load of the page calls the tool, so the tool must be one
+//            that may be called again
 //   ui/request-display-mode
 //            answered {mode: "fullscreen"}, a tab's one mode
 //   relayed  tools/call and ui/update-model-context are POSTed to the relay
@@ -43,11 +48,13 @@
 //            sign-in that keeps lapsing never reloads in a loop.
 //            sessionStorage carries the reload's mark to the next load, which
 //            reads and removes it.
-//   failure  of the page's own read or stated tool's call, a relay answer
-//            other than 200 or 401, a POST that fails, an answer that is not
-//            the request's JSON-RPC response or an error; or arguments that
-//            are not a JSON object: the iframe is removed and the failure
-//            shown in #text. Nothing is retried.
+//   failure  of the page's own read, a relay answer other than 200 or 401, a
+//            POST that fails, an answer that is not the request's JSON-RPC
+//            response or an error; of the stated tool's call, a refusal by
+//            app.js's reading of an ask, but a tool error, which is a result
+//            the view is posted: a JSON-RPC error -32601 or -32602, or a relay
+//            answer 400 or 403; or arguments that are not a JSON object: the
+//            iframe is removed and the failure shown in #text
 //
 // The page is a machine over phase, whose states are
 //   reading    resources/read is with the relay
@@ -56,20 +63,28 @@
 //              once it is in the page, so the app page's keys work with no
 //              click first; its requests are answered or relayed
 //   calling    the stated tool's call is with the relay
-//   running    its result was posted
+//   waiting    the last call failed and its backoff runs
+//   resting    the backoff passed in a hidden page, which calls nothing until
+//              it is shown
+//   running    the call's result was posted
 //   failed     a failure is shown and the iframe is gone
 //   reloading  a 401 reloads the page
 // reading and rereading go to mounted when the read is answered; mounted to
 // calling on ui/notifications/initialized; calling to running once the tool's
-// result is posted. A failure in any of them goes to failed; a 401 goes to
-// failed from rereading and to reloading from the others. Neither failed nor
-// reloading takes any input. Each step after an await runs only while the
-// phase is still one it may run in.
+// result is posted, and to waiting on a failed call; waiting, once its backoff
+// has passed, to calling, or to resting while the page is hidden; resting to
+// calling once the page is shown. A failure above in any of them goes to
+// failed; a 401 goes to failed from rereading and to reloading from the
+// others. Neither failed nor reloading takes any input. Each step after an
+// await runs only while the phase is still one it may run in.
 const PROTOCOL = "2026-01-26";
 const VERSION = "1";
 const NOT_FOUND = -32601;
 const INTERNAL = -32603;
 const RELAYED = new Set(["tools/call", "ui/update-model-context"]);
+const REFUSED = new Set([NOT_FOUND, -32602, 400, 403]); // app.js's, whose 401 reloads this page
+const FIRST_DELAY = 1000;
+const LAST_DELAY = 30000;
 const RELOADED = "mcp-app-tab-reloaded"; // the sessionStorage key a 401's reload sets
 const CAPABILITIES = { serverTools: {}, updateModelContext: { text: {} } };
 const CONTEXT = { displayMode: "fullscreen", availableDisplayModes: ["fullscreen"] };
@@ -83,12 +98,17 @@ let phase = sessionStorage.getItem(RELOADED) === null ? "reading" : "rereading";
 sessionStorage.removeItem(RELOADED);
 let frame = null; // the app page's iframe, from mounted until failed
 let args = null; // the stated tool's arguments
+let delay = FIRST_DELAY; // waiting's next
 let lastId = 0;
 
 // The relay answered 401.
 class Lapsed extends Error {}
 
-const live = () => phase === "mounted" || phase === "calling" || phase === "running";
+// An error with the JSON-RPC error's code or the relay's status.
+const coded = (message, code) => Object.assign(new Error(message), { code });
+
+const LIVE = new Set(["mounted", "calling", "waiting", "resting", "running"]);
+const live = () => LIVE.has(phase);
 
 function post(message) {
   frame.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*");
@@ -129,7 +149,7 @@ async function relay(request) {
     throw new Error(`${method}: the POST to the relay failed: ${e.message}`);
   }
   if (r.status === 401) throw new Lapsed(`${method}: the relay answered 401`);
-  if (r.status !== 200) throw new Error(`${method}: the relay answered ${r.status}: ${text.slice(0, 500)}`);
+  if (r.status !== 200) throw coded(`${method}: the relay answered ${r.status}: ${text.slice(0, 500)}`, r.status);
   let m;
   try { m = JSON.parse(text); } catch { m = null; }
   if (m === null || typeof m !== "object" || m.jsonrpc !== "2.0" || m.id !== request.id || ("result" in m) === ("error" in m))
@@ -140,7 +160,7 @@ async function relay(request) {
 // The page's own request over the relay: its result.
 async function call(method, params) {
   const m = await relay({ jsonrpc: "2.0", id: ++lastId, method, params });
-  if ("error" in m) throw new Error(`${method}: ${JSON.stringify(m.error)}`);
+  if ("error" in m) throw coded(`${method}: ${JSON.stringify(m.error)}`, m.error?.code);
   return m.result;
 }
 
@@ -164,19 +184,44 @@ function answer(m) {
   else post({ id: m.id, error: { code: NOT_FOUND, message: "Method not found" } });
 }
 
-// mounted goes to calling, then running once the tool's result is posted.
 async function initialized() {
   if (phase !== "mounted") return;
-  phase = "calling";
   post({ method: "ui/notifications/tool-input", params: { arguments: args } });
+  await calling();
+}
+
+async function calling() {
+  phase = "calling";
+  let result;
   try {
-    const result = await call("tools/call", { name: stated.tool, arguments: args });
-    if (phase !== "calling") return;
-    post({ method: "ui/notifications/tool-result", params: result });
-    phase = "running";
+    result = await call("tools/call", { name: stated.tool, arguments: args });
   } catch (e) {
-    stopped(e);
+    if (phase !== "calling") return;
+    if (e instanceof Lapsed || REFUSED.has(e.code)) stopped(e);
+    else waiting(e);
+    return;
   }
+  if (phase !== "calling") return;
+  post({ method: "ui/notifications/tool-result", params: result });
+  phase = "running";
+}
+
+function waiting(e) {
+  phase = "waiting";
+  console.error(e);
+  setTimeout(waited, delay);
+  delay = Math.min(delay * 2, LAST_DELAY);
+}
+
+// waiting's backoff passed, unless a relayed request's 401 ended it.
+function waited() {
+  if (phase !== "waiting") return;
+  if (document.visibilityState === "hidden") phase = "resting";
+  else calling();
+}
+
+function seen() {
+  if (phase === "resting" && document.visibilityState !== "hidden") calling();
 }
 
 function received({ source, data: m }) {
@@ -217,6 +262,7 @@ function argued() {
 async function start() {
   document.head.append(Object.assign(document.createElement("style"), { textContent: STYLE }));
   window.addEventListener("message", received);
+  document.addEventListener("visibilitychange", seen);
   try {
     args = argued();
     const r = await call("resources/read", { uri: stated.uri });

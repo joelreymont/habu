@@ -6,7 +6,8 @@
 // resources/read of URI answers app.html, view_code answers PAGE-ID and a
 // view.js of the peer's, TOOL answers its result, echo answers its arguments
 // as text, key and ui/update-model-context are recorded and answered {}, down
-// is answered 502, as by a proxy whose server is stopped, and
+// is answered 502, as by a proxy whose server is stopped, as every tools/call
+// is while stopped is set, and
 // wait is held until the test answers it. The peer's view.js records the
 // tool's input and calls key with each keydown its page receives; once the tool's result reaches it, it asks for full screen, calls down, submits
 // a form, sends the tool's input and result, the host context, those two answers
@@ -20,7 +21,10 @@
 // event fires in it, that the echo reaches the relay and its answer comes back,
 // as the context update that carries it shows; that a key pressed with no
 // click after the mount reaches the view; that a 401 answering wait
-// reloads the page once, which runs the view again; and that a 401 in a page
+// reloads the page once, which runs the view again; that TOOL answered -32602 is
+// called once and its error shown in the view's place; that a page whose TOOL
+// and view_code are answered 502 keeps its view, calls TOOL again and gives the
+// view its result once the server is back; and that a 401 in a page
 // a 401 reloaded, before any relay answer there succeeded, is shown and not
 // reloaded.
 import assert from "node:assert/strict";
@@ -67,7 +71,7 @@ async function told(host, result) {
 
 // Each POST lands in log with the count of page loads before it; held is
 // wait's answer while wait is held; while deny is set every POST is 401.
-const relay = { loads: 0, log: [], held: null, deny: false, paths: [] };
+const relay = { loads: 0, log: [], held: null, deny: false, stopped: false, toolless: false, paths: [] };
 const response = (m, result) => Response.json({ jsonrpc: "2.0", id: m.id, result });
 const unauthorized = () => new Response("signed out", { status: 401 });
 
@@ -76,11 +80,12 @@ function answer(m) {
   if (method === "resources/read" && params.uri === uri)
     return response(m, { contents: [{ uri, mimeType: "text/html;profile=mcp-app", text: app }] });
   if (method === "ui/update-model-context" || (method === "tools/call" && params.name === "key")) return response(m, {});
+  if (method === "tools/call" && relay.stopped) return new Response("no server", { status: 502 });
   if (method !== "tools/call")
     return Response.json({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } });
   if (params.name === "view_code")
     return response(m, { content: [], _meta: { page: pageId, files: { "view.js": Buffer.from(VIEW).toString("base64") } } });
-  if (params.name === tool) return response(m, RESULT);
+  if (params.name === tool && !relay.toolless) return response(m, RESULT);
   if (params.name === "echo") return response(m, { content: [{ type: "text", text: `echo ${JSON.stringify(params.arguments)}` }] });
   if (params.name === "down") return new Response("no server", { status: 502 });
   if (params.name === "wait") return new Promise((resolve) => { relay.held = resolve; });
@@ -96,7 +101,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) 
   if (request.method === "POST" && url.pathname === target.pathname) {
     relay.paths.push(url.search);
     const m = await request.json();
-    relay.log.push({ load: relay.loads, m });
+    relay.log.push({ load: relay.loads, m, at: performance.now() });
     return relay.deny ? unauthorized() : answer(m);
   }
   return new Response("not found", { status: 404 });
@@ -178,6 +183,37 @@ try {
     "the reloaded page runs the view again");
   console.log("Headless Chrome: tab: a 401 reloaded the page, which ran the view again");
 
+  // A server without the stated tool.
+  const reopen = async () => {
+    relay.held = null;
+    await call("Page.navigate", { url: `http://127.0.0.1:${server.port}/tab` });
+  };
+  const toolCalls = () => relay.log.filter((l) => l.load === relay.loads && l.m.params?.name === tool);
+  relay.toolless = true;
+  await reopen();
+  const toolless = `tools/call: {"code":-32602,"message":"no tool ${tool}"}`;
+  await until(async () => await text() === toolless).catch(async (error) => {
+    throw new Error(`#text is ${JSON.stringify(await text())}, not ${JSON.stringify(toolless)}`, { cause: error });
+  });
+  assert.deepEqual([toolCalls().length, await evaluate("document.querySelector('iframe')")], [1, null],
+    "a stated tool the server lacks is called once and its error takes the view's place");
+  relay.toolless = false;
+  console.log(`Headless Chrome: tab: a stated tool the server lacks is shown: ${toolless}`);
+
+  // The server stops as the tab opens and comes back.
+  relay.stopped = true;
+  await reopen();
+  await until(() => relay.loads === 4 && toolCalls().length === 2).catch(async (error) => {
+    throw new Error(`the stated tool was called ${toolCalls().length} times: #text ${JSON.stringify(await text())}`, { cause: error });
+  });
+  relay.stopped = false;
+  const back = await loaded(4);
+  const gaps = toolCalls().map(({ at }, i, all) => Math.round(at - all[i - 1]?.at)).slice(1);
+  assert.ok(gaps.length === 2 && gaps[0] >= 1000 && gaps[1] >= 2000, `the stated tool is called again after ${gaps.join(" ms, then ")} ms, not 1 s, then 2 s`);
+  assert.deepEqual(named(back, "echo").map((m) => m.params.arguments), [echo.params.arguments],
+    "the view kept through the stop runs and receives the tool's input and result");
+  console.log(`Headless Chrome: tab: a server stopped as the tab opened leaves the view, whose tool is called again after ${gaps.join(" ms, then ")} ms`);
+
   // Every POST answered 401: the reload's first is shown, not reloaded again.
   relay.deny = true;
   lapse();
@@ -185,7 +221,7 @@ try {
   await until(async () => await text() === shown).catch(async (error) => {
     throw new Error(`#text is ${JSON.stringify(await text())}, not ${JSON.stringify(shown)}, after ${relay.loads} loads`, { cause: error });
   });
-  assert.equal(relay.loads, 3, "a 401 in a page a 401 reloaded is shown, not reloaded");
+  assert.equal(relay.loads, 5, "a 401 in a page a 401 reloaded is shown, not reloaded");
   assert.equal(await text(), shown, "the failure stays shown");
   console.log(`Headless Chrome: tab: a 401 after a 401's reload is shown: ${shown}`);
 } catch (error) {

@@ -1,9 +1,9 @@
 // view.js - the part of an MCP App's view that changes with a release, which
 // app.js imports from the server's code and starts. start(host), host {meta,
-// files, request, restart, carried, initialized}, asks for full screen at its
-// first start (mode below), puts view.html's style and markup in place of the
-// page's body, imports turn.js, viewport.js, page.js and socket.js from blob:
-// URLs after it, since page.js reads the document as it loads, opens the view's
+// files, request, ask, restart, carried, initialized}, asks for full screen at
+// its first start (mode below), puts view.html's style and markup in place of
+// the page's body, imports turn.js, viewport.js, page.js and socket.js from
+// blob: URLs after it, since page.js reads the document as it loads, opens the view's
 // socket (socket.js), mounts the module with an rpc bridge, and listens to the
 // page's field, toolbar, keys, zoom buttons and drops and to its tree toggle, which in a
 // narrow frame opens and closes the tree over the canvas (view.html). It
@@ -112,7 +112,7 @@ function fullscreen(request, initialized) {
   }).catch((e) => console.error(e));
 }
 
-export async function start({ meta, files, request, restart, carried, initialized }) {
+export async function start({ meta, files, request, ask, restart, carried, initialized }) {
   if (carried === null) fullscreen(request, initialized);
   const bytes = file(files, "module");
   const scripts = SCRIPTS.map((name) => file(files, name));
@@ -176,7 +176,7 @@ export async function start({ meta, files, request, restart, carried, initialize
       ended: { code: none, fetched: none, failed: none, told: none, dispose: none },
     };
 
-    const socket = open({ request, notify, onCode: (code) => step("code", code), carried });
+    const socket = open({ ask, notify, onCode: (code) => step("code", code), carried });
     const rpc = async (method, params) => {
       const p = JSON.parse(params);
       if (method === "view/resume") {
