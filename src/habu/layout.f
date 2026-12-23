@@ -1324,11 +1324,9 @@ public
 $8000000000000000 constant XTCELL-DATA-TAG
 $4000000000000000 constant XTCELL-SCRATCH-TAG
 $3FFFFFFFFFFFFFFF constant XTCELL-OFF-MASK
-\ Below the table, past USER-BAND:NEXT-CELL, the bytes hold nothing on a native
-\ target; on Wasm main's task-variable area ends at the table. A link lays its
-\ target's table at the running engine's offset, below the target's DATA-START, so
-\ a target that moves the table down is rejected with LINKER:E-HEAP-STORE.
-USE-BAND-END REGION 16 / + constant XTCELL-N-CELL        \ live count of used entries
+\ The $230000 bytes from USE-BAND-END, USER-BAND:NEXT-CELL first, hold main's task-variable area on
+\ Wasm and nothing natively. A link rejects a target whose DATA-START lies below the table's end.
+USE-BAND-END $230000 + constant XTCELL-N-CELL        \ live count of used entries
 XTCELL-N-CELL 8 + constant XTCELL-TABLE-OFF
 XTCELL-TABLE-OFF XTCELL-CAP cells + constant XTCELL-END
 

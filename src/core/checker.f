@@ -22313,16 +22313,13 @@ public
 \ ---- the code ceiling ----------------------------------------------------------
 package CODE-SPACE
 
-\ The code ceiling's distance below the end of the region.
-$4000 constant RESERVE
-
 \ A long name copied to CP takes one whole target code slot.
 : SLOT ( -- n )
    HB-TARGET-X86-64? IF 16 ELSE 4 THEN ;
 
 public
 
-: CEILING ( -- n ) dbase@ REGION + RESERVE - ;
+: CEILING ( -- n ) dbase@ CODE-CEILING + ;
 
 \ The bytes n bytes written at CP take: whole target code slots.
 : SLOTS ( n -- n )
