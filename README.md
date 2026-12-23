@@ -45,9 +45,6 @@ bin/hb --load path/to/program.f
 bin/hb --load test/run.f
 ```
 
-The deliberate crash tests run in CI (`CI=true`) or on request with
-`bin/hb --load test/run.f -- memory-fault`. Routine local runs skip them.
-
 Build a source file into a WebAssembly module whose `run` export calls its
 global word `MAIN`; `bun test/wasm/run.mjs program.wasm` runs it. The build
 compiles the libraries the source requires for Wasm, as a program build does

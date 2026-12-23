@@ -35,8 +35,10 @@ private
    GE-HB$ GE-SRC-BUF GE-SRC-U @ >str GE-RUN-STDIN ;
 
 
-\ Only the three children expected to die by signal opt out of kernel core
-\ reports on Linux. Habu's stderr diagnostic and wait status are unchanged.
+\ Only the three children expected to die by signal opt out of core reports
+\ on Linux, by prctl PR_SET_DUMPABLE (4) 0: a core_pattern that pipes to a
+\ handler such as apport runs it even under RLIMIT_CORE 0, about a second and
+\ a log entry per death. Habu's stderr diagnostic and wait status are unchanged.
 : CRASH-SRC-RESET ( -- )
    GE-SRC-RESET
    HB-TARGET-LINUX? if
