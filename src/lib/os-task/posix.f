@@ -48,7 +48,6 @@ FUNCTION: CLOCK-GETTIME-CALL clock_gettime ( n ^u8 -- i32 ) ;FUNCTION
 49 constant MACH-TIMED-OUT
 0 constant MACH-FIFO
 $FFFFFFFF constant MACH-SEC-MAX
-FUNCTION: MACH-TASK task_self_trap ( -- u32 ) ;FUNCTION
 FUNCTION: MACH-SEM-CREATE semaphore_create ( n ^u8 n n -- i32 ) ;FUNCTION
 FUNCTION: MACH-SEM-DESTROY semaphore_destroy ( n n -- i32 ) ;FUNCTION
 FUNCTION: MACH-SEM-WAIT semaphore_wait ( n -- i32 ) ;FUNCTION
@@ -92,6 +91,29 @@ private
 : MACH-RC ( n -- n )
    0<> if -1 exit then
    0 ;
+
+\ libSystem's mach_task_self_ holds the task port name the process already
+\ owns, where each task_self_trap call adds a reference its caller must give
+\ back. The global's address, 0 until this process finds it; a call reads the
+\ name through it, since libSystem resets the global in a forked child.
+SCRATCH-VARIABLE TASK-PORT-ADDR
+
+CAST: GLOBAL>PTR ( n -- ^u8 )
+
+\ mach_task_self_'s address, 0 when the process has none.
+: TASK-PORT-FIND ( -- n )
+   TASK-PORT-ADDR atomic@ {: held:n :}
+   held 0<> if held exit then
+   FFI:PROCESS-HANDLE s\" mach_task_self_\z" STR:DATA FFI:DLSYM {: addr:n :}
+   addr 0= if 0 exit then
+   0 addr TASK-PORT-ADDR atomic-cas drop
+   addr ;
+
+\ The task port name; 0, no port, when the process has no mach_task_self_.
+: TASK-PORT ( -- n )
+   TASK-PORT-FIND {: addr:n :}
+   addr 0= if 0 exit then
+   addr GLOBAL>PTR LE:U32@ ;
 
 \ Sets the cause FS:ERRNO answers after the E-TASK-THREAD it throws.
 : FAIL ( n -- )
@@ -208,14 +230,16 @@ $80 constant LOCK-BYTES
 
 : SEM-INIT ( ^u8 n -- n ) {: obj:^ value:n :}
    HB-TARGET-MACOS? if
-      MACH-TASK obj MACH-FIFO value MACH-SEM-CREATE MACH-RC exit
+      TASK-PORT dup 0= if drop -1 exit then
+      obj MACH-FIFO value MACH-SEM-CREATE MACH-RC exit
    then
    obj 0 value SEM-INIT-CALL LIBC-RC ;
 
 \ The Mach port name is cleared once the semaphore is gone.
 : SEM-DESTROY ( ^u8 -- n ) {: obj:^ :}
    HB-TARGET-MACOS? if
-      MACH-TASK obj LE:U32@ MACH-SEM-DESTROY MACH-RC
+      TASK-PORT dup 0= if drop -1 exit then
+      obj LE:U32@ MACH-SEM-DESTROY MACH-RC
       dup 0= if 0 obj LE:U32! then
       exit
    then
@@ -369,7 +393,7 @@ private
 \ A task's data, return and loop stacks, each between two inaccessible pages.
 
 \ The address a raw mmap returned, as the byte pointer of the mapping the
-\ word below just made; the only place in this file a bare address becomes a pointer.
+\ word below just made.
 CAST: MAPPED>PTR ( n -- ^u8 )
 
 : GUARDED-SPAN-BYTES ( n -- n ) {: cap:n :}
