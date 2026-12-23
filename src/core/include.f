@@ -468,6 +468,42 @@ CAST: XT>N ( [ str -- str bool ] -- n )
    REJECTION:HELP  help REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
+: SEG-END ( str n -- n ) {: s:str start:n :}
+   start
+   begin dup s STR:LEN < while
+      dup s STR:DATA + c@ PATH-SEP? if exit then
+      1+
+   repeat ;
+
+\ Whether the segment g is empty or `.`.
+: DOT-SEG? ( str -- bool ) {: g:str :}
+   g STR:LEN 0= if INCLUDE-TRUE exit then
+   g STR:LEN 1 =  g STR:DATA c@ 46 =  and ;
+
+\ Whether absolute s has an empty, `.` or `..` segment; its root ends in a
+\ separator unless it is all of s, and a trailing separator ends an empty one.
+: DOT-SEGMENT? ( str -- bool ) {: s:str :}
+   s PATH-ROOT-END {: r:n :}
+   r s STR:LEN = if INCLUDE-FALSE exit then
+   r begin dup s STR:LEN <= while
+      dup s swap SEG-END {: start:n end:n :}
+      s STR:DATA start +  end start - >str {: g:str :}
+      g DOT-SEG?  g s" .." STR:= or if INCLUDE-TRUE exit then
+      end 1+
+   repeat drop INCLUDE-FALSE ;
+
+\ Why the canon's found answer c is not canonical, read after "which"; empty
+\ when it is. c is kept byte for byte, so a canon must spell each file one way.
+: CANON-FAULT ( str -- str ) {: c:str :}
+   c LOADER:PATH-FAULT drop {: kind:n :}
+   kind E-PATH-NUL = if s" it answered with a path holding a NUL byte" exit then
+   kind 0 <> if s" it answered with a relative path" exit then
+   c PATH-ABSOLUTE? 0= if s" it answered with a relative path" exit then
+   c DOT-SEGMENT? if
+      s" it answered with a path holding an empty, `.` or `..` segment" exit
+   then
+   s" " ;
+
 : TRY-CANON ( str -- bool )
    {: p:str :}
    p SOURCE-INPUT:CANON {: c:str found:bool :}
@@ -475,15 +511,10 @@ CAST: XT>N ( [ str -- str bool ] -- n )
       p E-PATH-RANGE 0 INCLUDE-TRUE PATH-BYTES 1- PATH-PASS
    then
    found if
-      c LOADER:PATH-FAULT drop {: kind:n :}
-      kind 0 <> if INCLUDE-TRUE else c PATH-ABSOLUTE? 0= then if
-         s" SOURCE-INPUT:CANON" p p
-         kind E-PATH-NUL = if
-            s" it answered with a path holding a NUL byte"
-         else
-            s" it answered with a relative path"
-         then
-         s" have the canon given to `SOURCE-INPUT:USE` or `SOURCE-INPUT:WITH` answer an absolute path a file name can hold"
+      c CANON-FAULT {: why:str :}
+      why STR:LEN 0 > if
+         s" SOURCE-INPUT:CANON" p p why
+         s" have the canon given to `SOURCE-INPUT:USE` or `SOURCE-INPUT:WITH` answer an absolute path with no NUL byte and no empty, `.` or `..` segment"
          PATH-DIE
       then
    then
@@ -660,14 +691,6 @@ private
    p s limit NORMAL-PUT ;
 
 
-: SEG-END ( str n -- n ) {: s:str start:n :}
-   start
-   begin dup s STR:LEN < while
-      dup s STR:DATA + c@ PATH-SEP? if exit then
-      1+
-   repeat ;
-
-
 \ The root's bytes stay as written and `..` never climbs above them; a path
 \ with no root is read below `/`.
 : NORMALIZE-LIMIT ( str n -- )
@@ -710,11 +733,6 @@ public
    PATH-DIE ;
 
 private
-
-\ Whether the segment g is empty or `.`.
-: DOT-SEG? ( str -- bool ) {: g:str :}
-   g STR:LEN 0= if INCLUDE-TRUE exit then
-   g STR:LEN 1 =  g STR:DATA c@ 46 =  and ;
 
 \ The end of the run of empty and `.` segments of a u after end e; e if none.
 : DOT-RUN-END ( str n -- n ) {: s:str e:n :}
