@@ -1896,8 +1896,9 @@ descriptors gives up the listener's spare descriptor, accepts the connection
 with it, answers 500 and shuts it down, keeping its socket as the spare, with
 no record or task made (Shed); nothing waits for a descriptor. An accept that
 fails again once the spare is given up, or a spare not opened again, ends the
-process, which closes every socket: it is left out, as is a broken accept,
-which stops the listener accepting on both sockets.
+process, which closes every socket: it is left out, as are a broken accept, a
+failed accept or wake poll and a throw once the listener has armed its polls,
+each of which ends the process too.
 On the waker it drains the waker, swaps ENDED to empty, and for each record
 taken unlinks it, joins its task, frees the task and frees the record. A
 connection's task serves it for its whole life through idle, reading,
@@ -1960,9 +1961,9 @@ pause, since JOIN waits on a semaphore a halt does not end; and that BIND, and
 STOP of a bound run, are each one step, since no listener or task is alive then
 to read the run. It leaves out the hint a leaving task gives STOP, whose wait
 re-checks the counts, so a lost hint would only make it wait to its bound; what
-a taker does with the socket beyond closing it; a broken accept, which stops
-the listener accepting on both sockets; and a pending connection the OS dropped
-itself, as macOS does at EMFILE, or that aborted before accept took it.
+a taker does with the socket beyond closing it; and a pending connection the
+OS dropped itself, as macOS does at EMFILE, or that aborted before accept took
+it.
 The bounds are two clients, each connecting once, and two STARTs, so one START
 follows a STOP; either START may follow a BIND, and a BIND may be stopped
 unserved; HttpServePassed.cfg has the same bounds with the IPv4 socket systemd

@@ -35,8 +35,9 @@
 (* whose socket is the spare after; no record or task is made, and the     *)
 (* listener goes on. Nothing waits for a descriptor. An accept that fails  *)
 (* again once the spare is given up, or a spare not opened again, ends the *)
-(* process, which closes every socket: it is left out, as is a broken      *)
-(* accept, which stops the listener accepting on both sockets. A pending   *)
+(* process, which closes every socket: it is left out, as are a broken     *)
+(* accept, a failed accept or wake poll and a throw once the listener has  *)
+(* armed its polls, each of which ends the process too. A pending          *)
 (* connection the OS dropped itself, or one that aborted before accept     *)
 (* took it, is gone as a dropped pending connection is: it is left out. On *)
 (* the waker the listener drains it, then swaps ENDED to empty, and reaps  *)
@@ -443,7 +444,7 @@ Accept(c) ==
 
 (* A throw from the record's allocation, TASK:NEW or the thread start:     *)
 (* the connection is answered 500 and closed                               *)
-(* (ACCEPTED src/lib/net/http.f:881).                                      *)
+(* (ACCEPTED src/lib/net/http.f:887).                                      *)
 Starved(c) ==
     /\ lis = "listening"
     /\ lstep = "wait"
@@ -461,7 +462,7 @@ Starved(c) ==
 (* An accept short of descriptors with the spare held: the connection is   *)
 (* accepted on the spare's descriptor, answered 500 and shut down, its     *)
 (* socket kept as the spare, so it stops pending with no record or task    *)
-(* (STARVED src/lib/net/http.f:949, SHED src/lib/net/http.f:914).          *)
+(* (STARVED src/lib/net/http.f:955, SHED src/lib/net/http.f:920).          *)
 Shed(c) ==
     /\ lis = "listening"
     /\ lstep = "wait"
@@ -612,7 +613,7 @@ Begin(c) ==
 
 (* The body stores the record and its queue's open throws, short of a      *)
 (* descriptor: the catch answers 500 and reports it                        *)
-(* (SERVE-QUEUED src/lib/net/http.f:704), and the finally closes the       *)
+(* (SERVE-QUEUED src/lib/net/http.f:710), and the finally closes the       *)
 (* connection.                                                             *)
 QueueFails(c) ==
     /\ conn[c] = "accepted"
@@ -664,13 +665,13 @@ TakeWake(c) ==
 
 (* Where an answer sends a connection: keep-open waits for the next       *)
 (* request; answered lingers, then closes. An answer that reads STOPPING? *)
-(* true is never keep-open (STOPPING? src/lib/net/http.f:570 in ANSWER).  *)
+(* true is never keep-open (STOPPING? src/lib/net/http.f:569 in ANSWER).  *)
 Answered == IF run = "stopping" THEN {"lingering"} ELSE {"idle", "lingering"}
 
 (* Bytes begin a request, complete the one being read, or complete the    *)
 (* body being drained, whose answer then goes                             *)
-(* (DRAIN-READ src/lib/net/http.f:528; ANSWER's                           *)
-(* DRAIN src/lib/net/http.f:568-571).                                     *)
+(* (DRAIN-READ src/lib/net/http.f:527; ANSWER's                           *)
+(* DRAIN src/lib/net/http.f:567-570).                                     *)
 Bytes(c) ==
     /\ Serving(c, Reads)
     /\ wstep[c] \in {"parked", "linger"}
@@ -698,11 +699,11 @@ WaitThrows(c) ==
     /\ End(c)
 
 (* The handler returns: its answer goes, or first the body it left unread *)
-(* is drained (DRAIN src/lib/net/http.f:555, which ANSWER calls at        *)
-(* DRAIN src/lib/net/http.f:568). A head the server rejects is a handler  *)
+(* is drained (DRAIN src/lib/net/http.f:554, which ANSWER calls at        *)
+(* DRAIN src/lib/net/http.f:567). A head the server rejects is a handler  *)
 (* that returns at once: a declared length past the cap is drained before *)
-(* its 413 (SERVE-ONE-RUN's DRAIN src/lib/net/http.f:619), then the       *)
-(* connection closes (REJECT src/lib/net/http.f:499), an end Bytes and    *)
+(* its 413 (SERVE-ONE-RUN's DRAIN src/lib/net/http.f:618), then the       *)
+(* connection closes (REJECT src/lib/net/http.f:498), an end Bytes and    *)
 (* DrainEnds allow.                                                       *)
 Returns(c) ==
     /\ Serving(c, {"handling"})
@@ -710,8 +711,8 @@ Returns(c) ==
 
 (* A drain that ends short of the whole body, at its deadline, a peer's   *)
 (* close, a body past the cap or a throw in its read or its wait, sends   *)
-(* the answer, which closes (DRAIN-CAUGHT src/lib/net/http.f:546;         *)
-(* ANSWER's short src/lib/net/http.f:571). One whose send fails ends the  *)
+(* the answer, which closes (DRAIN-CAUGHT src/lib/net/http.f:545;         *)
+(* ANSWER's short src/lib/net/http.f:570). One whose send fails ends the  *)
 (* body as Deadline or PeerCloses does.                                   *)
 DrainEnds(c) ==
     /\ Serving(c, {"draining"})

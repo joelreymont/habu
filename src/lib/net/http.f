@@ -92,7 +92,6 @@ TYPED-VARIABLE UNIX-TICKET AIO:ticket SCRATCH-ONLY
 SCRATCH-VARIABLE ACCEPT-ARMED
 SCRATCH-VARIABLE WAKE-ARMED
 SCRATCH-VARIABLE UNIX-ARMED
-SCRATCH-VARIABLE ACCEPTING        \ set by START, cleared once an accept breaks
 
 TASK-STACK TASK:TASK LISTENER-TASK
 
@@ -687,6 +686,13 @@ ENUM drained whole short ;ENUM
    LOG:;LINE ;
 
 
+\ `throw <code>`, and `, errno <n>: <text>` when the errno, as for
+\ REPORT-FAILED, is not 0.
+: THROWN+ ( n n -- ) {: code:n e:n :}
+   s" throw " LOG:TEXT+  code LOG:CODE+
+   e 0<> if s" , " LOG:TEXT+  e ERRNO+ then ;
+
+
 \ The line of a connection REFUSE answered and its closer closes: `<what>,
 \ throw <code>`, the errno as for REPORT-FAILED, and whether the 500 was sent.
 : REPORT-REFUSED ( str n n bool -- ) {: what:str code:n e:n sent:bool :}
@@ -857,23 +863,23 @@ ENUM drained whole short ;ENUM
    UNIX-ARMED @ 0 <> if 0 UNIX-ARMED ! UNIX-TICKET @ UNWAIT then ;
 
 
-\ The listener stops accepting on either socket and serves what it has until
-\ STOP: the quotation appends the cause to the line.
-: STOP-LISTENER ( [ -- ] -- )
+\ A listener broken, or short of what it answers or drops a connection with,
+\ ends the process; the quotation appends the cause to the line after its head.
+: LOGGED-EXIT ( [ -- ] str str -- ) {: cause head:str why:str :}
    LOG:ERROR s" http" LOG:LINE
-   s" listener stopped, " LOG:TEXT+  execute
+   head LOG:TEXT+  cause execute
    LOG:;LINE
-   0 ACCEPTING !
-   UNWAIT-ACCEPTS ;
+   why EXIT-STATUS:SYSTEM die ;
 
 
-\ Nothing is left to answer or drop a connection with: the process ends, which
-\ drops them all. The quotation appends the cause to the line.
+: BROKEN-EXIT ( [ -- ] -- )
+   s" listener broken, the process ends, "
+   s" http: listener broken" LOGGED-EXIT ;
+
+
 : SHORT-EXIT ( [ -- ] -- )
-   LOG:ERROR s" http" LOG:LINE
-   s" short of descriptors or memory, the process ends, " LOG:TEXT+  execute
-   LOG:;LINE
-   s" http: short of descriptors or memory" EXIT-STATUS:SYSTEM die ;
+   s" short of descriptors or memory, the process ends, "
+   s" http: short of descriptors or memory" LOGGED-EXIT ;
 
 
 \ A connection whose record or task could not be made is answered 500 and
@@ -936,7 +942,7 @@ ENUM drained whole short ;ENUM
             ENDOF
             broken OF
                [: s" spare given up, " LOG:TEXT+  again ACCEPT-ERRNO+ ;]
-               STOP-LISTENER
+               BROKEN-EXIT
             ENDOF
          ;MATCH
       ENDOF
@@ -964,7 +970,7 @@ ENUM drained whole short ;ENUM
    MATCH TCP4:accept-fault
       aborted OF ENDOF
       starved OF lis cause STARVED ENDOF
-      broken OF [: cause ACCEPT-ERRNO+ ;] STOP-LISTENER ENDOF
+      broken OF [: cause ACCEPT-ERRNO+ ;] BROKEN-EXIT ENDOF
    ;MATCH ;
 
 
@@ -1038,62 +1044,57 @@ ENUM drained whole short ;ENUM
 
 
 \ The waker is drained before ENDED is taken, so a push after the take wakes
-\ the listener again. Any end of the wake poll but ready leaves the listener
-\ deaf to an ended connection, so it leaves: STOP gives back what ends later.
-: WOKEN ( AIO:outcome -- bool )
-   READY? 0= if
-      [: s" wake poll ended" LOG:TEXT+ ;] STOP-LISTENER false exit
-   then
+\ the listener again; a wake poll not ready leaves it deaf: the process ends.
+: WOKEN ( AIO:outcome -- )
+   READY? 0= if [: s" wake poll ended" LOG:TEXT+ ;] BROKEN-EXIT then
    WAKER AIO:WOKE
-   REAP
-   true ;
+   REAP ;
 
 
-\ A pending connection is accepted, and a poll that failed stops the
-\ listening, as a broken accept does. The poll has no deadline, and only
-\ UNWAIT cancels, which awaits its own.
+\ A pending connection is accepted; a failed poll ends the process, as a broken
+\ accept does. The poll has no deadline; only UNWAIT, which awaits it, cancels.
 : ACCEPT-HEARD ( TCP4:listener bool AIO:outcome -- )
    {: lis:TCP4:listener on-unix:bool out :}
    out MATCH AIO:outcome
       ready OF drop lis on-unix ACCEPT-ONE ENDOF
       timed-out OF ENDOF
       cancelled OF
-         [: s" accept poll cancelled" LOG:TEXT+ ;] STOP-LISTENER
+         [: s" accept poll cancelled" LOG:TEXT+ ;] BROKEN-EXIT
       ENDOF
       rejected OF {: code:n :}
          [: s" accept poll rejected, " LOG:TEXT+ code ERRNO+ ;]
-         STOP-LISTENER
+         BROKEN-EXIT
       ENDOF
    ;MATCH ;
 
 
 \ The wait AWAIT-ANY answered has left the group, so its flag is cleared
-\ first. False once the listener is to leave.
-: HEARD ( n AIO:outcome -- bool ) {: tag:n out :}
+\ first.
+: HEARD ( n AIO:outcome -- ) {: tag:n out :}
    tag ACCEPT-TAG = if
-      0 ACCEPT-ARMED !  LISTENER@ false out ACCEPT-HEARD  true exit
+      0 ACCEPT-ARMED !  LISTENER@ false out ACCEPT-HEARD  exit
    then
-   tag UNIX-TAG = if 0 UNIX-ARMED !  UNIX@ true out ACCEPT-HEARD  true exit then
+   tag UNIX-TAG = if 0 UNIX-ARMED !  UNIX@ true out ACCEPT-HEARD  exit then
    0 WAKE-ARMED ! out WOKEN ;
 
 
 : ARMING? ( -- bool )
-   ACCEPTING @ 0<> ACCEPT-ARMED @ 0= and ;
+   ACCEPT-ARMED @ 0= ;
 
 
 : UNIX-ARMING? ( -- bool )
-   ACCEPTING @ 0<> UNIX-CELL @ 0<> and UNIX-ARMED @ 0= and ;
+   UNIX-CELL @ 0<> UNIX-ARMED @ 0= and ;
 
 
-\ The listener waits only with its wake poll armed, so a leaving task's wake
-\ ends the wait, and with its accept polls too while it accepts.
+\ The listener waits only with its wake poll and its accept polls armed, so a
+\ leaving task's wake ends the wait.
 : LISTEN-LOOP ( -- )
    begin
       STOPPING? if exit then
       ARMING? if ARM-ACCEPT else
       UNIX-ARMING? if ARM-UNIX else
       WAKE-ARMED @ 0= if ARM-WAKE else
-      LISTENING AIO:AWAIT-ANY HEARD 0= if exit then then then then
+      LISTENING AIO:AWAIT-ANY HEARD then then then
    again ;
 
 
@@ -1112,7 +1113,9 @@ ENUM drained whole short ;ENUM
    \ Armed before START returns, so every descriptor the listener waits with is
    \ held before a later shortage could deny one; a failure is START's to throw.
    [: ARM-ACCEPT  UNIX-ARMING? if ARM-UNIX then  ARM-WAKE ;] START-STEP
-   LISTEN-LOOP ;
+   \ Once the arming has passed nothing receives a throw, so it ends the process.
+   [: LISTEN-LOOP ;] catch CAUGHT {: code:n e:n :}
+   code 0<> if [: code e THROWN+ ;] BROKEN-EXIT then ;
 
 \ `<a.b.c.d>:<port>`, in the shared builder.
 : ENDPOINT$ ( n n -- str ) {: address:n port:n :}
@@ -1519,13 +1522,11 @@ HB-TARGET-WINDOWS? [if]
    WAKE-ARMED @ 0 <> if 0 WAKE-ARMED ! WAKE-TICKET @ UNWAIT then ;
 
 
-\ Once START has returned nothing receives the listener's throw. The errno is
-\ as for REPORT-FAILED.
+\ The arming's throw, which START rethrows to its caller.
 : REPORT-STOPPED ( n n -- ) {: code:n e:n :}
    code 0= if exit then
    LOG:ERROR s" http" LOG:LINE
-   s" listener stopped, throw " LOG:TEXT+  code LOG:CODE+
-   e 0<> if s" , " LOG:TEXT+  e ERRNO+ then
+   s" listener stopped, " LOG:TEXT+  code e THROWN+
    LOG:;LINE ;
 
 
@@ -1864,7 +1865,6 @@ private
    0 START-ERROR atomic!
    NULLABLE:NONE LIVE !
    0 ENDED atomic!
-   1 ACCEPTING !
    0 ACCEPT-ARMED !
    0 UNIX-ARMED !
    0 WAKE-ARMED ! ;

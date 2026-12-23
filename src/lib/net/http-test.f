@@ -26,7 +26,6 @@ require src/lib/fs-lock.f
 require src/lib/ffi-abi.f
 require src/lib/task.f
 require src/lib/aio.f
-require src/lib/os-socket.f
 require src/lib/net/tcp4.f
 require src/lib/net/unix.f
 require src/os/env-base.f
@@ -76,8 +75,6 @@ package HTTP
 : HTTP-TEST:STARTED ( -- n ) STARTED-COUNT atomic@ ;
 \ The bytes a connection's start maps for its record's region.
 : HTTP-TEST:SPAN-BYTES ( -- n ) SPAN-BYTES ;
-: HTTP-TEST:LISTEN-FD ( -- fd ) LISTENER@ TCP4:LISTENER-FD ;
-: HTTP-TEST:ACCEPTING? ( -- bool ) ACCEPTING @ 0<> ;
 : HTTP-TEST:STOP-GRACE! ( n -- ) STOP-GRACE-MS ! ;
 : HTTP-TEST:REQUEST-LINGER! ( n -- ) REQUEST-LINGER-MS ! ;
 : HTTP-TEST:STOP-GRACE ( -- n ) STOP-GRACE-MS @ ;
@@ -4975,31 +4972,6 @@ HB-TARGET-WINDOWS? [if]
 [then]
 
 
-\ On Linux a listening socket shut down fails its next accept with EINVAL, which
-\ ends the listener's accepting: it reaps until STOP.
-: BROKEN-LISTENER ( -- )
-   LOOPBACK 0 FAR-MS SERVE-ON
-   HTTP-TEST:LISTEN-FD FD>N OS-SOCKET:SHUT-RDWR OS-SOCKET:SHUTDOWN 0 T=
-   [: HTTP-TEST:ACCEPTING? 0= ;] TEST-WAIT:POLL
-   HTTP:STOP
-   HTTP:KILLED-TASKS 0 T= ;
-
-
-: BROKEN-LISTENER-CASE ( -- )
-   s" a listener whose accept breaks logs its errno" T-LABEL
-   ERR-PATH-MAKE
-   ERR-PATH$ STDERR:CAPTURE
-   [: BROKEN-LISTENER ;] [: STDERR:;CAPTURE ;] finally
-   HTTP:RUNNING? TFALSE
-   READ-STDERR
-   SB-RESET  s"  error http: listener stopped, accept failed, errno " SB-APPEND
-   FS:EINVAL FMT:SB-U  s" : " SB-APPEND  FS:EINVAL FS:ERRNO$ SB-APPEND
-   S\" \n" SB-APPEND
-   ERR$ SB$ STR:CONTAINS? TTRUE
-   ERR$ s" error http:" STR:COUNT-SUB 1 T=
-   T-LABEL-CLEAR ;
-
-
 : SAID ( str -- ) HTTP:E-IDLE REASON:TEXT$ swap T$= ;
 
 
@@ -6016,7 +5988,6 @@ HB-TARGET-LINUX? 0= [if]
    ERROR-HOOK-CASE
    STARVED-CONNECTION-CASE
    STARVED-READ-CASE
-   HB-TARGET-LINUX? if BROKEN-LISTENER-CASE then
    REJECTED-LISTEN-CASE
    SETUP-REJECTION-CASE
    BIND-CASES

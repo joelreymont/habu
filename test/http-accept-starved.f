@@ -4,7 +4,8 @@
 \ or, for the listener's queue, the queue's errno. Once started, a connection
 \ the server has no descriptor or queue for is answered 500 and dropped with an
 \ error line, and once the fillers close the same listener serves a fresh one.
-\ A shed whose spare frees no slot ends the server's process.
+\ A shed whose spare frees no slot ends the server's process, as does an accept
+\ that breaks.
 require src/lib/net/http-request.f
 require src/lib/net/http-response.f
 require src/lib/net/http-router.f
@@ -408,6 +409,24 @@ variable EOF-SEEN
    exited TTRUE ;
 
 
+\ A broken accept ends its process, so the server runs in a child engine. Only
+\ Linux fails the accept of a listening socket shut down, with EINVAL.
+: BROKEN-LISTENER-CASE ( -- )
+   HB-TARGET-LINUX? 0= if exit then
+   s" require test/fixtures/http-broken-listener.f" EXIT-STATUS:SYSTEM
+   SUBJECT:REJECTED {: err:str exited:bool :}
+   SB-RESET
+   s" error http: listener broken, the process ends, accept failed, errno "
+   SB-APPEND  FS:EINVAL FMT:SB-U  s" : " SB-APPEND  FS:EINVAL FS:ERRNO$ SB-APPEND
+   LF SB-APPEND-C
+   err SB$ STR:CONTAINS? {: logged:bool :}
+   logged exited and 0= if err type cr then
+   s" a broken accept logs why" T-LABEL
+   logged TTRUE
+   s" and ends the process with EXIT-STATUS:SYSTEM" T-LABEL
+   exited TTRUE ;
+
+
 \ SHORT-START-CASE comes first, before any listener holds its queue, and leaves
 \ its server running for the others. QUEUE-SHORT-CASE runs before any
 \ connection's task has made a queue.
@@ -419,7 +438,8 @@ variable EOF-SEEN
    HTTP:STOP
    s" every task ends itself at STOP" T-LABEL
    HTTP:KILLED-TASKS 0 T=
-   LOST-SLOT-CASE ;
+   LOST-SLOT-CASE
+   BROKEN-LISTENER-CASE ;
 
 
 T-RESET

@@ -811,9 +811,8 @@ SUITE agent
    src/lib/net/agent-test.f
 ;SUITE
 
-\ The HTTP listener through an accept rejected for want of descriptors. Its own
-\ suite: it lowers RLIMIT_NOFILE and puts a pipe in place of stderr. Windows has
-\ no descriptor limit to starve.
+\ The HTTP listener short of descriptors or with a broken socket. It lowers
+\ RLIMIT_NOFILE and swaps stderr for a pipe; Windows has no such limit.
 HB-TARGET-WINDOWS? 0= [if]
 SUITE http-accept-starved
    test/http-accept-starved.f
