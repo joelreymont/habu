@@ -275,8 +275,16 @@ CAST: >EXTENT-CELL ( ^n -- ^^extent )
 SCRATCH-OFFSET 18 cells + constant BODY-OFFSET
 : BODY-OUT ( -- ^u8 ) ACTIVE BODY-OFFSET + ;
 : BODY-IN ( -- ^u8 ) BODY-OUT PAGE-BYTES + ;
+\ The sealed pages WRITE-SEALED holds, RUN-COUNT of them for ids from
+\ RUN-FIRST on descriptor RUN-FD, EMPTY at zero (FLUSH-RUN). RUN-PAGES is
+\ one write's size, never a bound: a longer run goes out as several writes.
+8 constant RUN-PAGES
+: RUN ( -- ^u8 ) BODY-IN PAGE-BYTES + ;
+: RUN-FD ( -- ^n ) RUN RUN-PAGES PAGE-BYTES * + CELL-VIEW ;
+: RUN-FIRST ( -- ^n ) RUN RUN-PAGES PAGE-BYTES * + 1 cells + CELL-VIEW ;
+: RUN-COUNT ( -- ^n ) RUN RUN-PAGES PAGE-BYTES * + 2 cells + CELL-VIEW ;
 public
-BODY-OFFSET PAGE-BYTES 2 * + constant HANDLE-BYTES
+BODY-OFFSET PAGE-BYTES 2 RUN-PAGES + * + 3 cells + constant HANDLE-BYTES
 \ The state is borrowed only during the call. Nested independent stores
 \ restore the caller's binding even if the inner storage operation throws.
 \ BEGIN LEAN GENERATED WITH-HANDLE
@@ -1137,6 +1145,16 @@ HB-TARGET-LINUX? 0= [if]
 
 : CLEAR-PAGE ( ^u8 -- ) {: p:^ :} FRAME-BYTES 0 ?do 0 p i + c! loop ;
 
+\ Cleared before the write, tallied after it: a failed write holds no
+\ page and tallies none.
+\ BEGIN LEAN GENERATED FLUSH-RUN
+: FLUSH-RUN ( -- ) RUN-COUNT @ {: n:n :}
+   n 0= if exit then
+   0 RUN-COUNT !
+   RUN-FD @ >FD RUN-FIRST @ OFFSET RUN n PAGE-BYTES * >str PWRITE-EXACT
+   n STAT-PAGE-WRITES STAT+ n PAGE-BYTES * STAT-WRITE-BYTES STAT+ ;
+\ END LEAN GENERATED FLUSH-RUN
+
 \ BEGIN LEAN GENERATED WRITE-SEALED
 : WRITE-SEALED ( fd ^u8 n n -- ) {: f:fd p:^ id:n used:n :}
    id MAX-PAGES > if 0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
@@ -1145,8 +1163,13 @@ HB-TARGET-LINUX? 0= [if]
    p used + {: end:^ :}
    PAGE-BYTES used - 0 ?do 0 end i + c! loop
    p PAGE-BYTES 8 - CHECKSUM p PAGE-BYTES 8 - + LE:U64!
-   f id OFFSET p PAGE-BYTES >str PWRITE-EXACT
-   1 STAT-PAGE-WRITES STAT+ PAGE-BYTES STAT-WRITE-BYTES STAT+ ;
+   RUN-COUNT @ 0<> if
+      RUN-FD @ f FD>N <> RUN-FIRST @ RUN-COUNT @ + id <> or if FLUSH-RUN then
+   then
+   RUN-COUNT @ 0= if f FD>N RUN-FD ! id RUN-FIRST ! then
+   p RUN RUN-COUNT @ PAGE-BYTES * + PAGE-BYTES BYTE-COPY 1 RUN-COUNT +!
+   RUN-COUNT @ RUN-PAGES = if FLUSH-RUN then
+   FLUSH-RUN ;
 \ END LEAN GENERATED WRITE-SEALED
 
 \ BEGIN LEAN GENERATED WRITE-PAGE
