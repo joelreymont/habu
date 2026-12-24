@@ -152,10 +152,11 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    LISTED-N @ 1 + LISTED-RESERVE
    entry IMAGE-OFF LISTED-N @ LISTED !  1 LISTED-N +! ;
 
-: LIST, ( -- )
+: LIST, ( [ n -- ] -- )
+   {: emit :}
    LISTED-N @ {: n:n :}
    n 0 > if 0 LISTED n [: < ;] SORT:SORT! then
-   n 0 ?do i LISTED @ NATIVE:U64, loop ;
+   n 0 ?do i LISTED @ emit execute loop ;
 
 
 \ A cell the build stored into would be written and slid twice.
@@ -218,13 +219,14 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    NATIVE:TEXT-VA LFLOORREC LABEL-OFFSET +  s" FLOORREC-CELL" NATIVE:SYM HEADER! ;
 
 \ The header cells HEADER-CELLS and RECOVERY-CELLS give a code address.
-: LIST-HEADER ( -- )
-   s" RBASE-CELL" NATIVE:SYM NATIVE:U64,
-   s" UNCGH-CELL" NATIVE:SYM NATIVE:U64,
-   s" STUB-CELL" NATIVE:SYM NATIVE:U64,
-   s" CODE-END-CELL" NATIVE:SYM NATIVE:U64,
+: LIST-HEADER ( [ n -- ] -- )
+   {: emit :}
+   s" RBASE-CELL" NATIVE:SYM emit execute
+   s" UNCGH-CELL" NATIVE:SYM emit execute
+   s" STUB-CELL" NATIVE:SYM emit execute
+   s" CODE-END-CELL" NATIVE:SYM emit execute
    ENGINE? @ if
-      s" FLOORREC-CELL" NATIVE:SYM NATIVE:U64,
+      s" FLOORREC-CELL" NATIVE:SYM emit execute
    then ;
 
 
@@ -591,10 +593,11 @@ variable COPY-RUN-AT
 
 
 \ The cells holding a code address, the code header cells last.
-: DATA-LIST ( -- )
+: DATA-LIST ( [ n -- ] -- )
+   {: emit :}
    0 LISTED-N !  ['] LIST-ENTRY EACH-KEPT
-   LIST,
-   LIST-HEADER ;
+   emit LIST,
+   emit LIST-HEADER ;
 
 \ Rejects a target whose image format, named by the text, the link writes no
 \ file for.
@@ -607,18 +610,43 @@ variable COPY-RUN-AT
    s" build for a Linux or macOS target" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-\ After PLACE-ROUTINES: the copy, its header cells written, at an 8-byte
-\ boundary in the image format's table form, then the DATA list.
+\ Prepare after LAYOUT, when every retained entry has a link offset.
+: PREPARE-DATA ( -- )
+   KEPT-COPY
+   ['] COPY-ENTRY EACH-KEPT
+   HEADER-CELLS
+   ENGINE? @ if ENGINE-CELLS RECOVERY-CELLS then
+   TOUCH-RUNS ;
+
+\ A stripped Mach-O's complete tail can be serialized before placing code.
+\ CARRIER holds the exact bytes, not an estimate of the final text extent.
+variable MACHO-RUN-BYTES
+
+: PREPARE-MACHO-TAIL ( -- )
+   PREPARE-DATA
+   0 CARRIER-N !
+   0 COPY-N ['] CARRIER-U64, RUNS,
+   CARRIER-N @ MACHO-RUN-BYTES !
+   ['] CARRIER-U64, DATA-LIST ;
+
+: MACHO-TAIL, ( -- )
+   NATIVE:SIZE CODE-END !
+   PAD8
+   LIMAGE NATIVE:LABEL@ NATIVE:BIND
+   0 CARRIER MACHO-RUN-BYTES @ >str NATIVE:BYTES,
+   LIMAGE-END NATIVE:LABEL@ NATIVE:BIND
+   LLIST NATIVE:LABEL@ NATIVE:BIND
+   MACHO-RUN-BYTES @ CARRIER
+   CARRIER-N @ MACHO-RUN-BYTES @ - >str NATIVE:BYTES,
+   LLIST-END NATIVE:LABEL@ NATIVE:BIND ;
+
+\ Other products retain their direct emission.
 : DATA-IMAGE ( RTARGET:image -- )
    {: image:RTARGET:image :}
    NATIVE:SIZE CODE-END !
    PAD8
    LIMAGE NATIVE:LABEL@ NATIVE:BIND
-   KEPT-COPY
-   ['] COPY-ENTRY EACH-KEPT
-   HEADER-CELLS
-   ENGINE? @ if ENGINE-CELLS RECOVERY-CELLS then
-   TOUCH-RUNS
+   PREPARE-DATA
    image MATCH RTARGET:image
       macho OF 0 COPY-N ['] NATIVE:U64, RUNS, ENDOF
       elf OF CARRIER-RUNS, ENDOF
@@ -628,7 +656,7 @@ variable COPY-RUN-AT
    LIMAGE-END NATIVE:LABEL@ NATIVE:BIND
    LLIST NATIVE:LABEL@ NATIVE:BIND
    image MATCH RTARGET:image
-      macho OF DATA-LIST ENDOF
+      macho OF ['] NATIVE:U64, DATA-LIST ENDOF
       elf OF ENDOF
       pe OF ENDOF
       wasm OF s" Wasm" NO-WRITER ENDOF
@@ -692,6 +720,11 @@ variable COPY-RUN-AT
    NATIVE:SIZE KERNEL-END !
    false LAYOUT
    SLIDE-DATA
+   image RTARGET-IMAGE:MACHO RTARGET-IMAGE:EQ if
+      PREPARE-MACHO-TAIL
+      ['] DATA-ADDRESS false PLACE-LAID
+      MACHO-TAIL, exit
+   then
    ['] DATA-ADDRESS false PLACE-LAID
    image DATA-IMAGE ;
 

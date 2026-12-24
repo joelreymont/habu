@@ -111,16 +111,20 @@ image labelled iOS.
 
 ### Completing the AOT memory layout
 
-The stripped link already knows the final routine-band size after LAYOUT,
-and no stripped routine has a dictionary trailer. Prepare the data copy
-and count its actual cell runs and relocation list before placing the
-routine band; then compute the DATA address from that final text extent
-using the image writer's layout calculation. This avoids a second code
-placement or a guessed virtual address. Data pointers in that copy must
-be offsets from DATA, marked separately from code pointers so startup adds
-the actual appropriate base. The boot and compiler must agree on the
-main task's area, the data allocation limit and the separately allocated
-heap. Do not inherit the desktop's enormous fixed DATA reservation.
+The stripped link knows the final routine-band size after LAYOUT,
+and no stripped routine has a dictionary trailer. It now prepares and
+serializes its Mach-O DATA runs and relocation list before placing the
+routine band, using the existing carrier buffer; the complete byte count
+and run/list boundary are available without a second code placement.
+A cross-built program storing and loading a variable and printing a
+string produced identical macOS and Linux ARM64 images before and after
+this change. The device linker must combine the actual tail size with the
+aligned BAND-END and the import table to compute its final DATA address.
+Data pointers in that copy must be offsets from DATA, marked separately
+from code pointers so startup adds the actual appropriate base. The boot
+and compiler must agree on the main task's area, its allocation limit and
+the separately allocated heap. Do not inherit the desktop's enormous
+fixed DATA reservation.
 
 The kernel currently has explicit main-region address sites in habu1.f,
 habu2.f and crash.f; these need real recorded relocations (not a search
