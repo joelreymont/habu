@@ -67,3 +67,10 @@ __attribute__((objc_root_class))
 @interface Demo (AmbiguousB)
 - (double)ambiguous;
 @end
+
+extern CGRect DemoFrame(CGPoint point, CGSize size);
+extern Mode DemoMode(NSInteger value);
+extern NSInteger DemoCount(void);
+extern void DemoVariadic(int count, ...);
+extern int (*DemoFactory(void))(int);
+static inline int DemoInline(int n) { return n; }

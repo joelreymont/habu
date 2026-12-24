@@ -31,8 +31,8 @@ emits a macOS image labelled iOS.
    method declarations (including categories and protocols). Fixed-base
    enums, raw data addresses and object-pointer ABI qualifiers are handled
    without guessing a record's shape. Ambiguous same-level lookup fails.
-   It is not a managed API: typed selector/class dispatch, C declarations,
-   mixed records, blocks, ownership and nullability semantics remain work.
+   It is not a managed API: typed selector/class dispatch, mixed records,
+   blocks, ownership and nullability semantics remain work.
 4. Use Objective-C ownership, autorelease pools, and compiled callbacks
    for delegates, target/action, subclasses and blocks. Native UIKit
    calls stay on the main thread. Reuse the same bridge in AppKit.
@@ -327,16 +327,23 @@ comments. Every unsupported method appears with a reason. Raw ordinals
 are provisional, not stable API names. Object ownership qualifiers do
 not change the raw ABI; C data addresses are nullable and not dereferenced
 by the bridge. Fixed-base enums use Clang's documented underlying type.
-No Objective-C blocks, general aggregates, C functions or enum constants
+Extern C functions are emitted under their framework's own library, with
+the same ABI classifier and return typedefs. Inline/static functions,
+variadics, renamed symbols, attributed function types and function/block
+pointer results are reported rather than linked to nonexistent or guessed
+symbols. No Objective-C blocks, general aggregates or enum constants
 are synthesized from uncertain information.
 
 Clang 19.1.7 with iPhoneOS 18.1 public header mirror pinned to
 `xybp888/iOS-SDKs@e006ed40fc54e646622695c057bf430cc4babd57`
 parsed both umbrella headers. The generator emitted 3,390 of 3,967
 Foundation and 7,140 of 8,178 UIKit method declarations (10,530 raw
-signatures, not unique public API symbols). Loading both generated files
+signatures, not unique public API symbols). Extern C function translation
+adds 74 of 141 Foundation and 66 of 100 UIKit declarations. Loading both
+generated files
 and substituting the generated UIView frame and setFrame: signatures in
-the UIKit fixture produced a 164,184-byte iOS device Mach-O. The artifact
+the UIKit fixture produced an iOS device Mach-O. The generated
+UIApplicationMain declaration also builds that same app. The artifact
 has public Foundation and UIKit library dependencies and platform 2.
 This is a cross-build, not a signed or device-run app. The SDK mirror is
 unofficial; compare with installed Xcode headers when available.

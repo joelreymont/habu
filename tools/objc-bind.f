@@ -124,6 +124,7 @@ TYPED-VARIABLE IDS ^n
 TYPED-VARIABLE RECORDS ^n
 TYPED-VARIABLE CLASSES ^n
 TYPED-VARIABLE ENUMS ^n
+TYPED-VARIABLE TYPEDEFS ^n
 
 : LOOKUP ( ^n str -- option<n> ) {: m:^ key:str :}
    m NULL-PTR = if OPTION:NONE exit then m key MAP:GET ;
@@ -167,6 +168,12 @@ TYPED-VARIABLE ENUMS ^n
       node s" name" JSON:FIND MATCH option
          none OF ENDOF
          some OF [: ix CLASSES rot INDEX-PUT ;] JSON:WITH-STRING ENDOF
+      ;MATCH
+   then
+   node s" TypedefDecl" IS-KIND? if
+      node s" name" JSON:FIND MATCH option
+         none OF ENDOF
+         some OF [: ix TYPEDEFS rot INDEX-PUT ;] JSON:WITH-STRING ENDOF
       ;MATCH
    then
    node s" EnumDecl" IS-KIND? if
@@ -261,7 +268,7 @@ TYPED-VARIABLE ENUMS ^n
    t s" float" STR:= if s" f32" exit then
    root t OBJECT-POINTER? if s" n" exit then
    \ An ordinary C data address may be NULL. The raw call never dereferences it.
-   t s"  *" STR:ENDS-WITH? if s" nullable<u8>" exit then
+   t s" *" STR:ENDS-WITH? if s" nullable<u8>" exit then
    s" unsupported Objective-C ABI type" FAIL ;
 
 \ Follow Clang's declaration identities: anonymous typedef records need
@@ -461,6 +468,75 @@ SHAPE-INIT
       node CHILDREN [: root owner ONE-METHOD ;] JSON:EACH
    then ;
 
+: EXTERN? ( JSON:value -- bool ) {: node :}
+   node s" storageClass" JSON:FIND MATCH option
+      none OF true ENDOF
+      some OF s" extern" JSON:STRING= ENDOF
+   ;MATCH
+   node s" inline" JSON:FIND MATCH option
+      none OF false ENDOF some OF JSON:>BOOL ENDOF
+   ;MATCH 0= and ;
+
+: C-RESULT-TYPE+ ( JSON:value JSON:value -- ) {: root ty :}
+   root ty RECORD-SHAPE {: shape:n :}
+   shape 0<> if
+      s" ^u8 -- " +TEXT shape SHAPE+ s" HFA-RESULT " CLAUSE+
+   else s" -- " +TEXT root ty TYPE+ then ;
+
+: C-RESULT+ ( JSON:value str -- ) {: root signature:str :}
+   signature [char] ( STR:INDEX-OF MATCH option
+      none OF s" unsupported C function type" FAIL ENDOF
+      some OF IDX>N ENDOF
+   ;MATCH {: end:n :}
+   signature end 1+ signature STR:LEN end 1+ - STR:SLICE STR:TRIM {: args:str :}
+   args s" *" STR:STARTS-WITH? args s" ^" STR:STARTS-WITH? or if
+      s" function or block pointer result not supported" FAIL
+   then
+   signature s" __attribute__" STR:CONTAINS? if s" attributed C function type not supported" FAIL then
+   signature 0 end STR:SLICE STR:TRIM ABI-NAME {: name:str :}
+   \ These three Objective-C ABI handles are not data pointer typedefs.
+   name s" id" STR:= name s" Class" STR:= or name s" SEL" STR:= or if
+      s" -- n" +TEXT exit
+   then
+   TYPEDEFS @ name INDEX-FIND MATCH option
+      none OF s" -- " +TEXT root name ABI-TYPE +TEXT ENDOF
+      some OF s" type" JSON:GET root swap C-RESULT-TYPE+ ENDOF
+   ;MATCH ;
+
+: C-DECLARATION ( JSON:value JSON:value -- ) {: root m :}
+   m EXTERN? 0= if s" no external function symbol" FAIL then
+   false m CHILDREN [: s" AsmLabelAttr" IS-KIND? or ;] JSON:EACH
+   if s" renamed C function symbol not supported" FAIL then
+   m s" variadic" JSON:FIND MATCH option
+      none OF ENDOF some OF JSON:>BOOL if s" variadic function not supported" FAIL then ENDOF
+   ;MATCH
+   m s" type" JSON:GET s" qualType" JSON:GET {: signature :}
+   OUT CODEGEN:RESET CLAUSES CODEGEN:RESET 0 ARG-INDEX !
+   s" FUNCTION: C-" +TEXT ATTEMPTED @ OUT CODEGEN:APPEND-DECIMAL
+   32 OUT CODEGEN:APPEND-BYTE
+   m s" name" JSON:GET [: +TEXT ;] JSON:WITH-STRING s"  ( " +TEXT
+   m CHILDREN [: root swap PARAM+ ;] JSON:EACH
+   signature [: root swap C-RESULT+ ;] JSON:WITH-STRING
+   s"  ) " +TEXT CLAUSES CODEGEN:CONTENTS +TEXT s" ;FUNCTION" STR:TRIM +TEXT
+   10 OUT CODEGEN:APPEND-BYTE OUT CODEGEN:CONTENTS type ;
+
+: C-NODE ( JSON:value JSON:value -- ) {: node root :}
+   node SOURCE-LOC
+   CURRENT-FILE CODEGEN:CONTENTS FRAMEWORK-PATH CODEGEN:CONTENTS STR:CONTAINS? 0= if exit then
+   node s" FunctionDecl" IS-KIND? 0= if exit then
+   1 ATTEMPTED +!
+   s" \ C " type node s" name" JSON:GET [: type ;] JSON:WITH-STRING cr
+   [: root node C-DECLARATION ;] catch {: rc:n :}
+   rc 0= if 1 GENERATED +! exit then
+   rc E-UNSUPPORTED-ABI <> if rc throw then
+   s" \ unsupported: " type REASON CODEGEN:CONTENTS type cr ;
+
+: BATCH-SUMMARY ( str -- ) {: kind:str :}
+   OUT CODEGEN:RESET
+   s" \ translated " +TEXT GENERATED @ OUT CODEGEN:APPEND-DECIMAL
+   s"  of " +TEXT ATTEMPTED @ OUT CODEGEN:APPEND-DECIMAL
+   32 OUT CODEGEN:APPEND-BYTE kind +TEXT OUT CODEGEN:CONTENTS type cr ;
+
 : FRAMEWORK ( JSON:value str -- ) {: root name:str :}
    true BATCH !
    FRAMEWORK-PATH CODEGEN:RESET
@@ -473,11 +549,12 @@ SHAPE-INIT
    s" LIBRARY " type FRAMEWORK-PATH CODEGEN:CONTENTS type name type cr
    s" LIBRARY /usr/lib/libobjc.A.dylib" type cr
    root CHILDREN [: root BATCH-NODE ;] JSON:EACH
-   s" ;package" type cr
-   OUT CODEGEN:RESET
-   s" \ translated " +TEXT GENERATED @ OUT CODEGEN:APPEND-DECIMAL
-   s"  of " +TEXT ATTEMPTED @ OUT CODEGEN:APPEND-DECIMAL
-   s"  Objective-C methods" +TEXT OUT CODEGEN:CONTENTS type cr ;
+   s" Objective-C methods" BATCH-SUMMARY
+   0 GENERATED ! 0 ATTEMPTED ! CURRENT-FILE CODEGEN:RESET
+   s" LIBRARY " type FRAMEWORK-PATH CODEGEN:CONTENTS type name type cr
+   root CHILDREN [: root C-NODE ;] JSON:EACH
+   s" C function declarations" BATCH-SUMMARY
+   s" ;package" type cr ;
 
 : MAIN ( -- )
    SCRIPT-ARGC {: argc:n :}
