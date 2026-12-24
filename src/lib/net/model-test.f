@@ -833,12 +833,12 @@ $20 constant EPIPE
 \ OpenAI's error event when the account's credits are spent, as it was sent.
 : SPENT$ ( -- str )
    S\" {\qtype\q:\qerror\q,\qsequence_number\q:2,\qerror\q:{\qmessage\q:\qYou have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.\q,\qtype\q:\qinsufficient_quota\q,\qparam\q:null,\qcode\q:\qcredit_balance_exhausted\q}}" ;
-\ OpenAI's words for a key it rejects, and an error event that names one. It
-\ masks the key with stars, dots here: a star is PATTERN-LEN's.
+\ OpenAI's words for a key it rejects, the key masked, and an error event that
+\ names one.
 : BAD-KEY-TEXT$ ( -- str )
-   s" Incorrect API key provided: rej......key. You can find your API key at https://platform.openai.com/account/api-keys." ;
+   s" Incorrect API key provided: rej****************************key. You can find your API key at https://platform.openai.com/account/api-keys." ;
 : BAD-KEY$ ( -- str )
-   S\" {\qtype\q:\qerror\q,\qsequence_number\q:2,\qerror\q:{\qmessage\q:\qIncorrect API key provided: rej......key. You can find your API key at https://platform.openai.com/account/api-keys.\q,\qtype\q:\qinvalid_request_error\q,\qparam\q:null,\qcode\q:\qinvalid_api_key\q}}" ;
+   S\" {\qtype\q:\qerror\q,\qsequence_number\q:2,\qerror\q:{\qmessage\q:\qIncorrect API key provided: rej****************************key. You can find your API key at https://platform.openai.com/account/api-keys.\q,\qtype\q:\qinvalid_request_error\q,\qparam\q:null,\qcode\q:\qinvalid_api_key\q}}" ;
 \ An error event that names a rate limit.
 : RATE-LIMITED$ ( -- str )
    S\" {\qtype\q:\qerror\q,\qsequence_number\q:2,\qerror\q:{\qtype\q:\qtokens\q,\qcode\q:\qrate_limit_exceeded\q,\qmessage\q:\qRate limit reached.\q,\qparam\q:null}}" ;
@@ -1766,23 +1766,28 @@ variable NOTE-U
    DIGITS-VALUE TIME:MONO-NS CHAT-NS @ - 1000000 / <= ;
 
 
+\ Whether the pattern holds a * before a `)` at the index.
+: MESSAGE-STAR? ( str n -- bool )
+   {: want:str at:n :}
+   at 1+ want STR:LEN >= if false exit then
+   want STR:DATA at + c@ [char] * =
+   want STR:DATA at 1+ + c@ [char] ) = and ;
+
+
 \ How long a start of the text the pattern matches, -1 for none: a # in it
 \ matches one or more digits, an @ one or more digits counting at most the ms
-\ since CHAT-NS, a * any text then the rest of the pattern where the rest
-\ first fits, any other byte itself. A * stands for libcurl's message between
-\ parentheses, whose wording is libcurl's; the rest starts with `)`, which no
-\ libcurl message holds, so the first fit is the only one.
+\ since CHAT-NS, a * before a `)` any text up to the next `)`, any other byte
+\ itself. A * stands for libcurl's message between parentheses, whose wording
+\ is libcurl's and which holds no `)`.
 : PATTERN-LEN ( str str -- n )
    {: text:str want:str :}
    0 want STR:LEN 0 ?do
-      want STR:DATA i + c@ [char] * = if
-         want STR:DATA i 1+ + want STR:LEN i 1+ - >str
-         text STR:LEN 1+ rot ?do
-            text STR:DATA i + text STR:LEN i - >str over RECURSE
-            dup 0< 0= if i + nip unloop unloop exit then drop
-         loop drop -1 unloop exit
-      then
-      want STR:DATA i + c@ [char] # = if
+      want i MESSAGE-STAR? if
+         begin
+            dup text STR:LEN >= if drop -1 unloop exit then
+            dup text STR:DATA + c@ [char] ) <>
+         while 1+ repeat
+      else want STR:DATA i + c@ [char] # = if
          text over DIGITS-PAST tuck = if drop -1 unloop exit then
       else want STR:DATA i + c@ [char] @ = if
          text over DIGITS-PAST
@@ -1794,7 +1799,7 @@ variable NOTE-U
          dup text STR:DATA + c@ want STR:DATA i + c@ <>
          if drop -1 unloop exit then
          1+
-      then then
+      then then then
    loop ;
 
 
