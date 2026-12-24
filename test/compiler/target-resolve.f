@@ -7,6 +7,7 @@ require src/os/macos/macho.f
 require src/os/image-bytes.f
 require src/arch/arm64/icode.f
 require src/arch/arm64/asm.f
+require src/habu/address-carrier.f
 require src/arch/arm64/mnem.f
 require src/lib/le.f
 require src/lib/string.f
@@ -131,17 +132,28 @@ variable FIXUPS-CMD
    MACHO:ASM-CODE $100001000 s" " MACHO:BUILD-IMAGE IMG-DROP
    false CHECK-CMDS ;
 
-\ The actual arm64 address pair reaches the last full cell of the writable
+\ The actual arm64 address pair reaches a cell near the end of the writable
 \ section without a fixed process address. Both addresses receive dyld's
 \ slide. The GOT still binds its ordinary import and DATA adds no file bytes.
+\ Use the exact carrier shapes the native emitter leaves for final link.
+: DATA-CHAIN ( n n -- )
+   {: reg:n top:n :}
+   reg 0 top A64ASM:MOVZHW A64ICODE:EMITW
+   top 0 ?do reg 0 top i - 1- A64ASM:MOVKHW A64ICODE:EMITW loop ;
+
 : DATA-FIXTURE ( -- )
    A64ICODE:ASM-INIT
-   1 $10000E000 $100001000 A64ASM:ENC-ADRP-ADD
-   swap A64ICODE:EMITW A64ICODE:EMITW
+   1 2 DATA-CHAIN
+   2 1 DATA-CHAIN
+   3 2 DATA-CHAIN
    0 42 A64ICODE:MOVZ,
    0 1 0 A64ICODE:STR,
-   0 1 0 A64ICODE:LDR,
-   A64ICODE:RET, ;
+   0 2 0 A64ICODE:LDR,
+   A64ICODE:RET,
+   $100001000 A64ICODE:ASM-LEN s\" calloc\x00" MACHO:IOS-DATA-VA $5FF8 + {: cell:n :}
+   cell $100001000 A64ICODE:CODE true ADDRESS-CARRIER:SET-LINKED-VALUE
+   cell $10000100C A64ICODE:CODE 12 + true ADDRESS-CARRIER:SET-LINKED-VALUE
+   0 $100001014 A64ICODE:CODE 20 + true ADDRESS-CARRIER:SET-LINKED-VALUE ;
 
 : T06 ( -- )
    s" T06 iOS writable data does not enlarge the file" T-LABEL
@@ -151,12 +163,18 @@ variable FIXUPS-CMD
    DATA-FIXTURE
    MACHO:ASM-CODE $100001000 s\" calloc\x00" $110000 $1B0100 $6008 MACHO:BUILD-IOS-IMAGE IMG-DROP
    IMAGE-BYTES:MLEN@ before T=
-   $1000 FIELD32 $B0000061 T=
-   $1004 FIELD32 $91000021 T=
-   $1008 FIELD32 $D2800540 T=
-   $100C FIELD32 $F9000020 T=
-   $1010 FIELD32 $F9400020 T=
-   $1014 FIELD32 $D65F03C0 T=
+   $1000 FIELD32 $90000061 T=
+   $1004 FIELD32 $913FE021 T=
+   $1008 FIELD32 $D503201F T=
+   $100C FIELD32 $90000062 T=
+   $1010 FIELD32 $913FE042 T=
+   $1014 FIELD32 $D2C00003 T=
+   $1018 FIELD32 $F2A00003 T=
+   $101C FIELD32 $F2800003 T=
+   $1020 FIELD32 $D2800540 T=
+   $1024 FIELD32 $F9000020 T=
+   $1028 FIELD32 $F9400040 T=
+   $102C FIELD32 $D65F03C0 T=
    $4000 FIELD32 0 T=
    $4004 FIELD32 $80000000 T= ;
 

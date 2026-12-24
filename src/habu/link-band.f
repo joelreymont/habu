@@ -823,12 +823,12 @@ DYNAMIC-BUFFER HOT-EM n
 \ Emission e's code, then a defer's trailer, DEFER-MAGIC and its dispatch cell
 \ through data, or a copy word's, its host record's steps (PLACE-STEPS), then
 \ its units trailer.
-: PLACE-ONE ( n [ n -- n ] -- )
-   {: e:n data :}
+: PLACE-ONE ( n [ n -- n ] bool -- )
+   {: e:n data relative?:bool :}
    e NSHADOW:SIZE NATIVE:SPACE {: dst:^ :}
    e PLACING !
    e dst NATIVE:TEXT-VA e OFFSET@ + data ['] TARGET-ADDRESS
-   ['] LIVE-AT? NATIVE:PLACE
+   ['] LIVE-AT? relative? NATIVE:PLACE
    e TRAILERS @ {: cell:n :}
    cell 0<> if DEFER-MAGIC NATIVE:U64,  cell data execute NATIVE:U64, then
    e STEPPED @ {: r:n :}
@@ -838,23 +838,23 @@ DYNAMIC-BUFFER HOT-EM n
 
 \ Each emission IN-PASS? with hot, in emission order, its data addresses through
 \ data.
-: PLACE-PASS ( n [ n -- n ] -- )
-   {: hot:n data :}
+: PLACE-PASS ( n [ n -- n ] bool -- )
+   {: hot:n data relative?:bool :}
    NSHADOW:EMISSIONS 0 ?do
-      i hot IN-PASS? if i data PLACE-ONE then
+      i hot IN-PASS? if i data relative? PLACE-ONE then
    loop ;
 
 \ Each placed emission at the offset LAYOUT gave it, in LAYOUT's passes.
-: PLACE-LAID ( [ n -- n ] -- )
-   {: data :}
-   1 data PLACE-PASS  0 data PLACE-PASS ;
+: PLACE-LAID ( [ n -- n ] bool -- )
+   {: data relative?:bool :}
+   1 data relative? PLACE-PASS  0 data relative? PLACE-PASS ;
 
 \ Each placed emission, after the kernel NATIVE:ADOPT laid, its data addresses
 \ through data; dict as LAYOUT takes it.
 : PLACE-ROUTINES ( bool [ n -- n ] -- )
    {: dict:bool data :}
    dict LAYOUT
-   data PLACE-LAID ;
+   data false PLACE-LAID ;
 
 public
 

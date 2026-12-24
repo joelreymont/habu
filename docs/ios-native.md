@@ -97,6 +97,39 @@ image labelled iOS.
   linker still need to select this layout and initialize DATA; zero-fill
   is not a working runtime or a decision to allocate a large static heap.
 
+- Native ARM64 final placement can now rewrite either width of the
+  compiler's data address carrier to ADRP/ADD (plus one NOP for the
+  three-instruction carrier). Null and cut addresses stay zero, and
+  ordinary desktop placement still writes its original absolute value.
+  The image writer exposes the final DATA address from the exact text
+  extent and import table. The emitted store/load fixture uses both
+  carrier widths, a nonzero page offset, and a null carrier; code size
+  and following instructions stay unchanged. Actual cross-built
+  macOS and Linux ARM64 stripped programs that read and write a variable
+  match their preceding-compiler binaries byte-for-byte. The relative
+  placement mode is not yet selected by the device target.
+
+### Completing the AOT memory layout
+
+The stripped link already knows the final routine-band size after LAYOUT,
+and no stripped routine has a dictionary trailer. Prepare the data copy
+and count its actual cell runs and relocation list before placing the
+routine band; then compute the DATA address from that final text extent
+using the image writer's layout calculation. This avoids a second code
+placement or a guessed virtual address. Data pointers in that copy must
+be offsets from DATA, marked separately from code pointers so startup adds
+the actual appropriate base. The boot and compiler must agree on the
+main task's area, the data allocation limit and the separately allocated
+heap. Do not inherit the desktop's enormous fixed DATA reservation.
+
+The kernel currently has explicit main-region address sites in habu1.f,
+habu2.f and crash.f; these need real recorded relocations (not a search
+for instruction literals). They must survive the existing kernel-object
+cut and reachability rules, including the signal/callback entry where
+x20 is not already available. For the stripped product, defer/steps/units
+trailers are deliberately absent (link-band.f LAY-ONE); the AOT device
+path need not implement a dynamic compiler's dictionary trailers.
+
 ## Rebuild the Linux x86 host from the published seed
 
 Use the trusted ee20201c x86-64 seed and the staged host procedure in

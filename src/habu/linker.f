@@ -4652,7 +4652,7 @@ EXPORT TFAM:TFAM-N@
    CODE-COPY BYTES@ BYTES$ STR:DATA {: copy:^ :}
    \ The call targets and chains already hold host values, so both resolvers answer what they get;
    \ the host runs every unit, so each site is written.
-   NSHADOW:EMISSIONS 1 -  copy  fn  [: ;] [: ;] [: 2drop true ;]  NATIVE:PATCH
+   NSHADOW:EMISSIONS 1 -  copy  fn  [: ;] [: ;] [: 2drop true ;] false NATIVE:PATCH
    h EM-OFFS @ {: at:n :}
    at OBJ@ {: s:n :}
    does if

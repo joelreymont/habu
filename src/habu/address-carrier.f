@@ -4,6 +4,8 @@
 \ layout.f, which owns RELOC, and the image tools that load this file on a
 \ target engine may not reopen it (docs/forth-card.md § 6).
 
+require src/arch/arm64/asm.f
+
 package ADDRESS-CARRIER
 public
 
@@ -39,4 +41,16 @@ public
       val top i - 16 * rshift ADDR-IMM-MASK and ADDR-RD-BITS lshift or
       p i 4 * + W32!
    loop ;
+\ Relocate a live data address in an AOT image whose DATA shares the
+\ text's slide. The shadow reserves two or three instruction words, so
+\ the final link changes neither the following call sites nor their offsets.
+\ A null/dead address is still a zero MOV chain, not the current PC.
+\ The caller only provides an original, unpatched carrier.
+: SET-LINKED-VALUE ( n n ^u8 bool -- )
+   {: val:n at:n p:^ relative?:bool :}
+   relative? 0= val 0= or if val p SET-CHAIN-VALUE exit then
+   p FIRST-HW {: top:n :}
+   p W32@ ADDR-RD-MASK and val at A64ASM:ENC-ADRP-ADD
+   p 4 + W32! p W32!
+   top 2 = if A64ASM:ENC-NOP p 8 + W32! then ;
 ;package

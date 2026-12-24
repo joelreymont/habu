@@ -144,7 +144,8 @@ public
    ASM-CODELEN!
    ASM-PHASE ;
 
-: TEXTSZ ( -- n )  CODE-OFF CODELEN @ +  $3FFF +  $3FFF invert and ;
+: TEXT-BYTES ( n -- n ) CODE-OFF + $3FFF + $3FFF invert and ;
+: TEXTSZ ( -- n ) CODELEN @ TEXT-BYTES ;
 private
 PTR-VARIABLE SIGA  variable SIGU
 : SIGA@ ( -- ^u8 )
@@ -186,11 +187,18 @@ variable NCMDS
 : LC+ ( -- )
    NCMDS @ 1 + NCMDS ! ;
 
-: LINKOFF ( n -- n )
-   DATA-CONST-BYTES + ;
+\ The link resolves the final DATA addresses after the entire text is
+\ laid. Use the writer's own text and GOT extents before emitting commands.
+: LINKOFF ( n -- n ) DATA-CONST-BYTES + ;
 
-: VA+ ( n -- n )
-   VMBASE @ + ;
+: VA+ ( n -- n ) VMBASE @ + ;
+
+public
+: IOS-DATA-VA ( n n str -- n )
+   {: va:n textlen:n imports:str :}
+   imports IMPORT-NAMES:SPAN!
+   va CODE-OFF - textlen TEXT-BYTES LINKOFF + ;
+private
 
 : SEGX, ( str n n n n n n n n -- )
    {: s:str vma:n vmsz:n foff:n fsz:n prot:n nsects:n extra:n flags:n :}

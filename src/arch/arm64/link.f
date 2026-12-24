@@ -1,6 +1,7 @@
 \ link.f - an arm64 shadow emission patched in place for its link-time address:
 \ calls become bl/b and code addresses adrp+add relative to where the code runs,
-\ data address chains take the value a data resolver gives. A code site the
+\ data address chains take the value a data resolver gives, either absolute
+\ or relative to the final image. A code site the
 \ link does not write is `adrp rd, 0; add rd, rd, 0`. Words visible only
 \ inside LINKER.
 
@@ -37,8 +38,8 @@ public
 
 
 \ dst holds emission e's bytes and runs from link-time address at.
-: PATCH ( n ^u8 n [ n -- n ] [ n -- n ] [ n n -- bool ] -- )
-   {: e:n dst:^ at:n data resolve live :}
+: PATCH ( n ^u8 n [ n -- n ] [ n -- n ] [ n n -- bool ] bool -- )
+   {: e:n dst:^ at:n data resolve live relative?:bool :}
    e NSHADOW:CALL-SITES 0 ?do
       e i NSHADOW:CALL-SITE@ {: s:n :}
       e s live execute if
@@ -56,7 +57,7 @@ public
          else 0 0 p CODE-ADDRESS! then
       else
          data? if
-            v data execute  p ADDRESS-CARRIER:SET-CHAIN-VALUE
+            v data execute at s + p relative? ADDRESS-CARRIER:SET-LINKED-VALUE
          else
             v resolve execute  at s +  p CODE-ADDRESS!
          then

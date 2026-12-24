@@ -48,16 +48,16 @@ public
 
 \ A cached host body can have a different machine from the target. An address site
 \ live answers false for holds a host address, which differs between processes, and is written 0.
-: PATCH ( n ^u8 n [ n -- n ] [ n -- n ] [ n n -- bool ] -- )
-   {: e:n dst:^ at:n data resolve live :}
+: PATCH ( n ^u8 n [ n -- n ] [ n -- n ] [ n n -- bool ] bool -- )
+   {: e:n dst:^ at:n data resolve live relative?:bool :}
    e NSHADOW:ARCH@ CTARGET-ARCH:X86-64 CTARGET-ARCH:EQ if
       e dst at data resolve live X64:PATCH
-   else e dst at data resolve live ARM64:PATCH then ;
+   else e dst at data resolve live relative? ARM64:PATCH then ;
 
-: PLACE ( n ^u8 n [ n -- n ] [ n -- n ] [ n n -- bool ] -- )
-   {: e:n dst:^ at:n data resolve live :}
+: PLACE ( n ^u8 n [ n -- n ] [ n -- n ] [ n n -- bool ] bool -- )
+   {: e:n dst:^ at:n data resolve live relative?:bool :}
    e NSHADOW:BYTES dst e NSHADOW:SIZE BYTE-COPY
-   e dst at data resolve live PATCH ;
+   e dst at data resolve live relative? PATCH ;
 
 ;package
 ;package
