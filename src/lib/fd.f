@@ -464,7 +464,7 @@ target
 \ Whether fd is a terminal: the host's request for its termios, macOS's
 \ TIOCGETA or Linux's TCGETS (one value on aarch64 and x86-64), succeeds.
 : TERMINAL? ( fd -- bool )
-   FD>N HB-TARGET-MACOS? if $40487413 else $5401 then 0 TERMIOS ioctl 0= ;
+   FD>N HB-TARGET-MACOS? HB-TARGET-IOS? or if $40487413 else $5401 then 0 TERMIOS ioctl 0= ;
 
 host
 [then]

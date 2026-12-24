@@ -20,6 +20,7 @@ require src/lib/adt/option.f
 require src/lib/build-out.f
 require src/compiler/target/model.f
 require src/habu/linker.f
+require src/habu/link-data.f
 require src/arch/wasm/link-module.f
 require tools/hb-build-core.f
 require tools/hb-build-report.f
@@ -69,6 +70,8 @@ TYPED-VARIABLE HBB-READ-BACK bool
 TYPED-VARIABLE HBB-VERSION str          \ --program-version's text, empty until given
 TYPED-VARIABLE HBB-VERSION? bool        \ whether --program-version was given
 TYPED-VARIABLE HBB-TARGET RTARGET:resolved-target
+variable HBB-IOS-MINOS
+variable HBB-IOS-SDK
 variable HBB-START-NS
 variable HBB-ELAPSED-NS
 
@@ -161,6 +164,7 @@ variable HBB-ELAPSED-NS
    false HBB-READ-BACK !
    s" " HBB-VERSION !  false HBB-VERSION? !
    0 HBB-BUNDLE-U !
+   0 HBB-IOS-MINOS ! 0 HBB-IOS-SDK !
    RTARGET:HOST-TARGET HBB-TARGET ! ;
 
 : HBB-INC-I ( -- )
@@ -198,6 +202,18 @@ variable HBB-ELAPSED-NS
    HBB-I @ HBB-ARG$ HBB-VERSION !  true HBB-VERSION? !
    HBB-INC-I ;
 
+: HBB-IOS-VERSION ( -- n )
+   HBB-INC-I
+   HBB-I @ SCRIPT-ARGC >= if HBB-USAGE then
+   HBB-I @ HBB-ARG$ STR:HEX>NUMBER? MATCH option
+      none OF HBB-USAGE ENDOF
+      some OF ENDOF
+   ;MATCH {: v:n :}
+   v $10000 < v $FFFFFFFF > or if HBB-USAGE then
+   HBB-INC-I v ;
+
+: HBB-IOS? ( -- bool ) HBB-TARGET @ RTARGET:OS@ RTARGET-OS:IOS RTARGET-OS:EQ ;
+
 : HBB-PARSE-OPTION? ( -- bool )
    HBB-I @ SCRIPT-ARGC >= if false exit then
    HBB-I @ s" --repl" HBB-ARG= if -1 HBB-REPL ! HBB-INC-I true exit then
@@ -208,6 +224,8 @@ variable HBB-ELAPSED-NS
    HBB-I @ s" --names" HBB-ARG= if -1 HBB-NAMES ! HBB-INC-I true exit then
    HBB-I @ s" --read-back-facts" HBB-ARG= if true HBB-READ-BACK ! HBB-INC-I true exit then
    HBB-I @ s" --target" HBB-ARG= if HBB-TARGET-OPTION true exit then
+   HBB-I @ s" --ios-minos" HBB-ARG= if HBB-IOS-VERSION HBB-IOS-MINOS ! true exit then
+   HBB-I @ s" --ios-sdk" HBB-ARG= if HBB-IOS-VERSION HBB-IOS-SDK ! true exit then
    HBB-I @ s" --bundle" HBB-ARG= if HBB-BUNDLE-OPTION true exit then
    HBB-I @ s" --program-version" HBB-ARG= if HBB-VERSION-OPTION true exit then
    HBB-I @ HBB-ARG$ s" --" STR:= if HBB-INC-I false exit then
@@ -232,6 +250,16 @@ variable HBB-ELAPSED-NS
    HBB-RESET-OPTIONS
    0 HBB-I !
    HBB-PARSE-OPTIONS
+   HBB-IOS? if
+      HBB-ENGINE @ 0<> HBB-REPL @ 0<> or if
+         s" iOS supports only ahead-of-time programs" EXIT-STATUS:USAGE die
+      then
+      HBB-IOS-MINOS @ 0= HBB-IOS-SDK @ HBB-IOS-MINOS @ < or if
+         s" iOS requires --ios-minos and --ios-sdk (packed hex versions)" EXIT-STATUS:USAGE die
+      then
+   else
+      HBB-IOS-MINOS @ 0<> HBB-IOS-SDK @ 0<> or if HBB-USAGE then
+   then
    HBB-ENGINE @ if
       HBB-REPL @ 0<> if s" --repl" HBB-ENGINE-CONFLICT then
       HBB-VERSION? @ if s" --program-version" HBB-ENGINE-CONFLICT then
@@ -587,7 +615,7 @@ variable HBB-TEXTS-U                                 \ their bytes, each name's 
    HBB-OUT$ HBB-MAP-DST!
    HBB-SAME-OUT? if exit then
    HBB-MAP-SRC$ FS:FILE? 0= if E-BUILD-PATH throw then
-   HBB-GOT$ CODESIGN:ENSURE
+   HBB-IOS? 0= if HBB-GOT$ CODESIGN:ENSURE then
    \ The map is in -o's directory, whose sync after -o's rename covers it.
    [: HBB-MAP-DST$ [: HBB-MAP-FILL ;] FS:REPLACE-CACHED ;] catch
    HBB-REPLACE-ERROR
@@ -724,6 +752,7 @@ variable HBB-TEXTS-U                                 \ their bytes, each name's 
    HBB-NAMES @ 0<> HBB-WASM? 0= and if HBB-NAMES-WASM-ONLY then
    HBB-NAMES @ 0<> LINKER:WASM-NAMES!
    HBB-READ-BACK @ HB-BUILD-CORE:READ-BACK-FACTS!
+   HBB-IOS-MINOS @ HBB-IOS-SDK @ LINKER:IOS-VERSIONS!
    HBB-ENGINE @ if
       [: HBB-PREPARE-GOT HBB-GOT$ ;] HBB-TARGET @ HB-BUILD-CORE:ENGINE
    else

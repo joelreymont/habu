@@ -199,6 +199,36 @@ still match byte-for-byte; three focused suites pass. Actual iOS
 startup, public signal registration, task/OS platform selection and
 Apple execution remain unqualified.
 
+### Native device AOT through hb-build
+
+The native CLI now accepts stripped iOS device programs, requiring the
+deployment and SDK versions explicitly in packed Mach-O hexadecimal form:
+
+```sh
+bin/hb --load tools/hb-build.f -- --target ios-aarch64 \
+  --ios-minos 120000 --ios-sdk 120100 app.f -o app
+```
+
+This builds the ARM64 kernel from the device target, then links the app's
+code and DATA, using the retained public libc imports and the device
+Mach-O writer. The image is unsigned; app packaging and signing are
+separate. Engine and REPL device builds are rejected. A program that
+reaches fork is rejected rather than importing or emulating it.
+
+The device crash handler uses the public Darwin sigaction structure and
+C callback convention, returning through the system's trampoline after
+amending the context. The desktop raw handler remains unchanged. The
+shared Darwin ABI checks are selected explicitly for macOS and iOS rather
+than treating the device as macOS.
+
+The CLI integration fixture builds a real program with a variable, a
+string and a declared C call, checks the ARM64 Mach-O header, platform and
+version command, zero-fill DATA, retained imports and absence of a
+signature, and rejects a reachable fork. This is an actual cross-built
+device executable, not an Apple execution result. The runtime's dynamic
+DATA growth, aggregate FFI shapes, UIKit lifecycle and Apple device
+signing and execution remain to be qualified.
+
 ## Rebuild the Linux x86 host from the published seed
 
 Use the trusted ee20201c x86-64 seed and the staged host procedure in

@@ -681,13 +681,13 @@ HB-TARGET-WINDOWS? [if]
 
 HB-TARGET-WINDOWS? 0= [if]
 : AVAILABLE ( -- n )
-   HB-TARGET-MACOS? if
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if
       VM-AT 4 + MEM:BYTES-ALLOC-LEN [: AVAIL-MACOS ;] MEM:WITH-BYTES exit
    then
    AVAIL-KEY$ E-AVAILABLE MEMINFO-BYTES  [: HEADROOM-MIN ;] CGROUP-MIN ;
 
 : LIMIT ( -- n )
-   HB-TARGET-MACOS? if
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if
       PHYS-PAGES-MACOS SYSCONF-CALL
       dup 1 < if s" sysconf states no physical pages" E-LIMIT REASON:THROW then
       PAGE-SIZE-CALL * exit
@@ -706,7 +706,7 @@ HB-TARGET-WINDOWS? [if]
 HB-TARGET-WINDOWS? 0= [if]
 : TOUCHED+ ( ^u8 n ^VEC:vector<n> -- ) {: at:^ len:n v:^ :}
    len 0 <= if exit then
-   HB-TARGET-MACOS? if 0 v VEC:PUSH !  len v VEC:PUSH !  exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if 0 v VEC:PUSH !  len v VEC:PUSH !  exit then
    [type] walk [: at len v TOUCHED-LINUX ;] MEM:WITH-RECORD ;
 [then]
 
@@ -721,7 +721,7 @@ HB-TARGET-WINDOWS? [if]
 \ Starts write tracking over the n bytes at the address: true when it tracks.
 HB-TARGET-WINDOWS? 0= [if]
 : WATCH ( ^u8 n -- bool ) {: at:^ len:n :}
-   HB-TARGET-MACOS? if false exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if false exit then
    ASK 0= if false exit then
    len 0 <= if true exit then
    at PTR>N len PAGE-SPAN {: lo:n hi:n :}

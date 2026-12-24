@@ -9,7 +9,7 @@
 \ dictionary band and slides the record list, then builds the name index and
 \ branches there to enter the engine's main. Its caller binds the tail's
 \ labels.
-HB-TARGET-ARM64? HB-TARGET-LINUX? HB-TARGET-MACOS? or and ?TARGET
+HB-TARGET-ARM64? HB-TARGET-LINUX? HB-TARGET-MACOS? HB-TARGET-IOS? or or and ?TARGET
 require src/core/exit-status.f
 require src/lib/le.f
 require src/lib/string.f
@@ -25,7 +25,7 @@ HB-TARGET-LINUX? [if]
    require src/os/linux/elf.f
    require src/os/linux-aarch64/sys.f
 [then]
-HB-TARGET-MACOS? [if] require src/os/macos-aarch64/sys.f [then]
+HB-TARGET-MACOS? HB-TARGET-IOS? or [if] require src/os/macos-aarch64/sys.f [then]
 
 require src/os/script-argv.f
 require src/habu/rt.f
@@ -35,7 +35,7 @@ HB-TARGET-LINUX? [if]
    require src/os/linux-aarch64/proc-watch.f
    require src/os/linux-aarch64/proc-control.f
 [then]
-HB-TARGET-MACOS? [if]
+HB-TARGET-MACOS? HB-TARGET-IOS? or [if]
    require src/os/macos-aarch64/proc-watch.f
    require src/os/macos-aarch64/proc-control.f
 [then]

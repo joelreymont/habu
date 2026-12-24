@@ -35,7 +35,7 @@
 
 require src/lib/ieee754.f
 
-HB-TARGET-MACOS? HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or ?TARGET
+HB-TARGET-MACOS? HB-TARGET-IOS? or HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or ?TARGET
 s" src/core/exit-status.f" required
 s" src/lib/error.f" required
 s" src/lib/span.f" required
@@ -375,7 +375,7 @@ variable LIB-N
 
 \ The handle of the process's own symbols. Windows has none: ;FUNCTION rejects
 \ PROCESS-SYMBOLS there, so no lib 0 function asks.
-: OWN-HANDLE ( -- n ) HB-TARGET-MACOS? if -2 exit then 0 ;
+: OWN-HANDLE ( -- n ) HB-TARGET-MACOS? HB-TARGET-IOS? or if -2 exit then 0 ;
 
 HB-TARGET-WINDOWS? 0= [if]
 public
@@ -553,6 +553,20 @@ HB-TARGET-MACOS? [if]
    u ;
 [then]
 
+HB-TARGET-IOS? [if]
+4096 constant SELF-CAP
+
+\ Public dyld entry: uint32_t capacity is in the third scratch cell.
+: SELF-PATH ( ^u8 n -- n ) {: buf:^ cap:n :}
+   OWN-HANDLE s\" _NSGetExecutablePath\z" STR:DATA DLSYM-RAW {: fn:n :}
+   fn 0= if 0 exit then
+   buf PTR>CELL FFI-BUF !
+   cap FFI-BUF 2 cells + !
+   FFI-BUF 2 cells + PTR>CELL FFI-BUF CELL + !
+   FFI-BUF 2 fn ffi-call-n $FFFFFFFF and 0<> if 0 exit then
+   buf ZLEN ;
+[then]
+
 HB-TARGET-WINDOWS? [if]
 \ The image's full path, QueryFullProcessImageNameW's, which the boot lays
 \ past envp (src/os/windows-x86-64/boot.f) and EXE-PATH$ reads.
@@ -711,7 +725,7 @@ public
 \ library; `FFI:NOW FFI:PROCESS-WIDE or` joins its symbols to RTLD_DEFAULT.
 \ macOS opens global either way. <dlfcn.h> spells RTLD_GLOBAL 0x100 in glibc,
 \ 0x8 on macOS.
-: PROCESS-WIDE ( -- n ) HB-TARGET-MACOS? if $8 else $100 then ;
+: PROCESS-WIDE ( -- n ) HB-TARGET-MACOS? HB-TARGET-IOS? or if $8 else $100 then ;
 
 : >CELL ( ^a -- n ) PTR>CELL ;
 
@@ -809,7 +823,7 @@ private
    buf CODEGEN:RESET
    s" lib" buf CODEGEN:APPEND-STRING
    base buf CODEGEN:APPEND-STRING
-   HB-TARGET-MACOS? if
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if
       s" ." buf CODEGEN:APPEND-STRING
       version buf CODEGEN:APPEND-DECIMAL
       s" .dylib" buf CODEGEN:APPEND-STRING
@@ -1565,7 +1579,7 @@ private
 
 : SYSV? ( -- bool ) HB-TARGET-X86-64? HB-TARGET-WINDOWS? 0= and ;
 : MS-X64? ( -- bool ) HB-TARGET-X86-64? HB-TARGET-WINDOWS? and ;
-: APPLE-ARM64? ( -- bool ) HB-TARGET-ARM64? HB-TARGET-MACOS? and ;
+: APPLE-ARM64? ( -- bool ) HB-TARGET-ARM64? HB-TARGET-MACOS? HB-TARGET-IOS? or and ;
 
 : INT-REGS ( -- n )
    SYSV? if X86-INT-REG-MAX exit then
@@ -1896,7 +1910,7 @@ private
    HB-TARGET-LINUX? if
       s" name it with VERSIONED-LIBRARY, which spells it for linux" exit
    then
-   HB-TARGET-MACOS? if
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if
       s" name it with VERSIONED-LIBRARY, which spells it for macos" exit
    then
    HB-TARGET-WINDOWS? if
@@ -1915,7 +1929,7 @@ private
 
 : FOREIGN-SPELLING? ( str -- bool )
    BASENAME {: path:str :}
-   HB-TARGET-MACOS? if
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if
       path s" .dylib" STR:ENDS-WITH? if false exit then
       path s" .so" STR:ENDS-WITH? path s" .so." STR:CONTAINS? or exit
    then

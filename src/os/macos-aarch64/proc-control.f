@@ -8,7 +8,7 @@
 \ (matching libc), so a process-group signal to a negative pid reports
 \ ESRCH/EPERM the same way Linux does.
 
-HB-TARGET-MACOS? HB-TARGET-ARM64? and ?TARGET
+HB-TARGET-MACOS? HB-TARGET-IOS? or HB-TARGET-ARM64? and ?TARGET
 require src/arch/arm64/icode.f
 require src/arch/arm64/mnem.f
 require src/arch/arm64/asm.f

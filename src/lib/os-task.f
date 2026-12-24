@@ -12,6 +12,6 @@
 \ epoll_event; TASK-LOCAL: the OS-TASK-ABI band; CALLER-OWNED: every record a
 \ word takes.
 
-HB-TARGET-MACOS? HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or ?TARGET
+HB-TARGET-MACOS? HB-TARGET-IOS? or HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or ?TARGET
 HB-TARGET-WINDOWS? [if] include src/lib/os-task/windows.f [then]
 HB-TARGET-WINDOWS? 0= [if] include src/lib/os-task/posix.f [then]

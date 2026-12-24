@@ -1150,7 +1150,7 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
 
 \ A macOS child settles nothing: fork copies no Mach port, so a try-wait dies.
 : HINTS-SETTLE ( -- )
-   HB-TARGET-MACOS? if exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if exit then
    TASK-CHAIN@ CHAIN-HINTS-SETTLE
    TCBS POOL:BOUNDS ?do
       TCBS i POOL:AT BYTE-VIEW CELL-VIEW HINT-SETTLE

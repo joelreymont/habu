@@ -8,6 +8,8 @@
 \ hb runs before its REPL; top-level code runs once, at build time.
 \ --target names the build's target, a name RTARGET:PLATFORM? takes whose code
 \ the linker places; the host's by default.
+\ iOS device AOT requires --ios-minos and --ios-sdk, packed hex versions
+\ (e.g. 120000 for 18.0.0). The output is unsigned for app packaging.
 \ --bundle names the bundle directory, $HOME/.local/opt/habu-bundle by default:
 \ for each LIBRARY $ORIGIN/<file> the image declares, the build copies
 \ <dir>/<target>/<file>, read through any link, beside -o, and the texts of

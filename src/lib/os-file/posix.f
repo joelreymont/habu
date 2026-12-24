@@ -2,7 +2,7 @@
 \ calls. Each word answers as its call does: a negative number on failure, the
 \ libc calls' cause in ERRNO.
 
-HB-TARGET-MACOS? HB-TARGET-LINUX? or
+HB-TARGET-MACOS? HB-TARGET-IOS? or HB-TARGET-LINUX? or
    HB-TARGET-ARM64? HB-TARGET-X86-64? or and ?TARGET
 require src/lib/ffi-abi.f
 require src/lib/le.f
@@ -40,36 +40,36 @@ EXPORT FFI:ERRNO
 \ layout, which a cross-build's build machine does not share.
 target
 : ENAMETOOLONG ( -- n )
-   HB-TARGET-MACOS? if 63 else 36 then ;
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if 63 else 36 then ;
 : ELOOP ( -- n )
-   HB-TARGET-MACOS? if 62 else 40 then ;
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if 62 else 40 then ;
 : ENOTEMPTY ( -- n )
-   HB-TARGET-MACOS? if 66 else 39 then ;
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if 66 else 39 then ;
 : ESTALE ( -- n )
-   HB-TARGET-MACOS? if 70 else 116 then ;
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if 70 else 116 then ;
 : ENODATA ( -- n )
-   HB-TARGET-MACOS? if 96 else 61 then ;
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if 96 else 61 then ;
 
 \ AT_SYMLINK_NOFOLLOW, fstatat's flag for the link itself, never its target.
 \ Darwin: xnu bsd/sys/fcntl.h. Linux: include/uapi/linux/fcntl.h, every arch.
 : AT-NOFOLLOW ( -- n )
-   HB-TARGET-MACOS? if $20 else $100 then ;
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if $20 else $100 then ;
 
 \ AT_FDCWD, the descriptor that names the working directory.
 : AT-CWD ( -- n )
-   HB-TARGET-MACOS? if -2 else -100 then ;
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if -2 else -100 then ;
 
 \ AT_REMOVEDIR, unlinkat's flag to remove an empty directory as rmdir does.
 \ Darwin: xnu bsd/sys/fcntl.h. Linux: include/uapi/linux/fcntl.h, every arch.
 : AT-REMOVEDIR ( -- n )
-   HB-TARGET-MACOS? if $80 else $200 then ;
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if $80 else $200 then ;
 
 \ openat's flags for a directory: O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC,
 \ so a symlink in the last component is rejected, never followed. Darwin: xnu
 \ bsd/sys/fcntl.h. Linux arm64: arch/arm64 asm/fcntl.h overrides the generic
 \ directory/nofollow bits; x86-64 uses the generic bits.
 : OPEN-DIR-FLAGS ( -- n )
-   HB-TARGET-MACOS? if $100000 $100 or $1000000 or exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if $100000 $100 or $1000000 or exit then
    HB-TARGET-X86-64? if $10000 $20000 or $80000 or exit then
    $4000 $8000 or $80000 or ;
 
@@ -78,20 +78,20 @@ target
 \ (O_EXEC $40000000 with O_DIRECTORY, xnu bsd/sys/fcntl.h) or Linux's O_PATH
 \ $200000 (include/uapi/asm-generic/fcntl.h, which arm64 does not override).
 : SEARCH-DIR-FLAGS ( -- n )
-   HB-TARGET-MACOS? if $40000000 OPEN-DIR-FLAGS or exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if $40000000 OPEN-DIR-FLAGS or exit then
    $200000 OPEN-DIR-FLAGS or ;
 
 \ SEARCH-DIR-FLAGS without O_NOFOLLOW, so every link is followed; arm64's
 \ asm/fcntl.h overrides Linux's O_DIRECTORY.
 : FOLLOW-DIR-FLAGS ( -- n )
-   HB-TARGET-MACOS? if $40000000 $100000 or $1000000 or exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if $40000000 $100000 or $1000000 or exit then
    HB-TARGET-X86-64? if $200000 $10000 or $80000 or exit then
    $200000 $4000 or $80000 or ;
 
 \ O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK|O_NOCTTY: a FIFO opens without
 \ waiting, a link is ELOOP. Linux arm64's asm/fcntl.h overrides O_NOFOLLOW.
 : READ-NOFOLLOW-FLAGS ( -- n )
-   HB-TARGET-MACOS? if $100 $1000000 or $4 or $20000 or exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if $100 $1000000 or $4 or $20000 or exit then
    HB-TARGET-X86-64? if $20000 $80000 or $800 or $100 or exit then
    $8000 $80000 or $800 or $100 or ;
 
@@ -109,38 +109,38 @@ target
 \ O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC. Darwin: xnu bsd/sys/fcntl.h. Linux:
 \ include/uapi/asm-generic/fcntl.h on every arch.
 : CREATE-NEW-FLAGS ( -- n )
-   HB-TARGET-MACOS? if $1 $200 or $800 or $1000000 or exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if $1 $200 or $800 or $1000000 or exit then
    $1 $40 or $80 or $80000 or ;
 
 \ O_RDWR|O_NOFOLLOW|O_CLOEXEC. Darwin: xnu bsd/sys/fcntl.h. Linux arm64:
 \ arch/arm64 asm/fcntl.h overrides the generic nofollow bit; x86-64 uses
 \ include/uapi/asm-generic/fcntl.h.
 : RDWR-NOFOLLOW-FLAGS ( -- n )
-   HB-TARGET-MACOS? if $2 $100 or $1000000 or exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if $2 $100 or $1000000 or exit then
    HB-TARGET-X86-64? if $2 $20000 or $80000 or exit then
    $2 $8000 or $80000 or ;
 
 \ The mode field of libc's struct stat, which lstat64's layout puts elsewhere
 \ on Linux.
 : LIBC-MODE@ ( ^u8 -- n )
-   HB-TARGET-MACOS? if 4 + LE:U16@ exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if 4 + LE:U16@ exit then
    HB-TARGET-X86-64? if 24 + LE:U16@ exit then
    16 + LE:U16@ ;
 
 \ The size field of libc's struct stat.
 : LIBC-SIZE@ ( ^u8 -- n )
-   HB-TARGET-MACOS? if 96 + LE:U64@ exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if 96 + LE:U64@ exit then
    48 + LE:U64@ ;
 
 \ The change time of libc's struct stat, seconds then nanoseconds.
 : LIBC-CTIME@ ( ^u8 -- n n ) {: buf:^ :}
-   HB-TARGET-MACOS? if buf 64 + LE:U64@ buf 72 + LE:U64@ exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if buf 64 + LE:U64@ buf 72 + LE:U64@ exit then
    buf 104 + LE:U64@ buf 112 + LE:U64@ ;
 
 \ The link count of libc's struct stat; the last branch is the generic layout
 \ Linux arm64 uses.
 : LIBC-NLINK@ ( ^u8 -- n )
-   HB-TARGET-MACOS? if 6 + LE:U16@ exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if 6 + LE:U16@ exit then
    HB-TARGET-X86-64? if 16 + LE:U64@ exit then
    20 + LE:U32@ ;
 
@@ -148,26 +148,26 @@ private
 \ The owner's user id in libc's struct stat; the last branch is the generic
 \ layout Linux arm64 uses.
 : LIBC-UID@ ( ^u8 -- n )
-   HB-TARGET-MACOS? if 16 + LE:U32@ exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if 16 + LE:U32@ exit then
    HB-TARGET-X86-64? if 28 + LE:U32@ exit then
    24 + LE:U32@ ;
 
 \ Whether libc's struct stat counts blocks kept for the file: st_blocks, at 104
 \ on macOS and 64 on Linux. kernfs and procfs never set i_blocks.
 : LIBC-STORED? ( ^u8 -- bool )
-   HB-TARGET-MACOS? if 104 + else 64 + then LE:U64@ 0<> ;
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if 104 + else 64 + then LE:U64@ 0<> ;
 
 public
 \ The modification time of libc's struct stat, seconds then nanoseconds.
 : LIBC-MTIME@ ( ^u8 -- n n ) {: buf:^ :}
-   HB-TARGET-MACOS? if buf 48 + LE:U64@ buf 56 + LE:U64@ exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if buf 48 + LE:U64@ buf 56 + LE:U64@ exit then
    buf 88 + LE:U64@ buf 96 + LE:U64@ ;
 
 \ Rewrites libc's struct stat in the buffer into the layout the stat64 primitives
 \ leave, which macOS's struct stat already is. Every field is read before one
 \ is written: on Linux the size and the modification time trade places.
 : LIBC>STAT ( ^u8 -- ) {: buf:^ :}
-   HB-TARGET-MACOS? if exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if exit then
    buf LIBC-MODE@ buf LIBC-SIZE@ buf LIBC-MTIME@ buf LIBC-CTIME@
    {: mode size msec mns csec cns :}
    mode buf FS-ABI:STAT-MODE-OFF + LE:U32!
@@ -270,7 +270,7 @@ target
    HB-TARGET-LINUX? if $3FFFFFFE else -2 then ;
 
 \ "Try again", EWOULDBLOCK on both hosts.
-: EAGAIN ( -- n ) HB-TARGET-MACOS? if 35 else 11 then ;
+: EAGAIN ( -- n ) HB-TARGET-MACOS? HB-TARGET-IOS? or if 35 else 11 then ;
 
 \ O_NONBLOCK is not one number: $800 (0o4000) on Linux, 4 on macOS. F_SETFL
 \ silently drops a bit the host does not know, so the wrong constant arms
@@ -511,7 +511,7 @@ target
 \ open's flags for a directory to lock: O_RDONLY|O_DIRECTORY|O_CLOEXEC, a
 \ symlink followed, in the hosts' bits OPEN-DIR-FLAGS cites.
 : LOCK-DIR-FLAGS ( -- n )
-   HB-TARGET-MACOS? if $1100000 exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if $1100000 exit then
    HB-TARGET-X86-64? if $90000 exit then
    $84000 ;
 
@@ -538,7 +538,7 @@ FUNCTION: LIBC-FCNTL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 target
 \ Darwin's fcntl cmd, or fsync on a file system that rejects it and elsewhere.
 : FCNTL-SYNC ( n n -- n ) {: fd cmd :}
-   HB-TARGET-MACOS? if
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if
       fd cmd 0 LIBC-FCNTL 0= if 0 exit then
       ERRNO dup EINVAL = over ENOTTY = or swap ENOTSUP = or
       0= if -1 exit then
@@ -557,7 +557,7 @@ target
 \ A SEARCH-DIR-FLAGS directory's entries on disk; -1 leaves the cause in ERRNO.
 \ Linux's O_PATH fd rejects fsync (EBADF), so it syncs the dir reopened to read.
 : DIR-SYNC ( n -- n ) {: dir :}
-   HB-TARGET-MACOS? if dir FULL-SYNC exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if dir FULL-SYNC exit then
    dir S\" .\z" STR:DATA OPEN-DIR-FLAGS 0 OPEN-AT {: fd:n :}
    fd 0 < if -1 exit then
    fd FSYNC {: rc:n :}
@@ -594,7 +594,7 @@ FUNCTION: RENAMEATX-NP renameatx_np ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
 public
 target
 : RENAME-AT-NOREPLACE ( n ^u8 n ^u8 -- n ) {: from src:^ to dst:^ :}
-   HB-TARGET-MACOS? if from src to dst RENAME-EXCL RENAMEATX-NP
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if from src to dst RENAME-EXCL RENAMEATX-NP
    else from src to dst NO-REPLACE RENAMEAT2 then ;
 
 \ Whether SYNCFS exists: Linux's syncfs; Darwin has none.
@@ -651,7 +651,7 @@ FUNCTION: SYNC-RANGE sync_file_range ( n n n n -- i32 ) ;FUNCTION
 
 target
 \ msync's MS_SYNC: Linux asm-generic/mman-common.h, Darwin sys/mman.h.
-: MS-SYNC ( -- n ) HB-TARGET-MACOS? if $10 else 4 then ;
+: MS-SYNC ( -- n ) HB-TARGET-MACOS? HB-TARGET-IOS? or if $10 else 4 then ;
 
 host
 

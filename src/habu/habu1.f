@@ -69,7 +69,7 @@ HB-TARGET-LINUX? [if]
    require src/os/linux-aarch64/proc-watch.f
    require src/os/linux-aarch64/sys.f
 [then]
-HB-TARGET-MACOS? [if]
+HB-TARGET-MACOS? HB-TARGET-IOS? or [if]
    require src/os/macos-aarch64/proc-control.f
    require src/os/macos-aarch64/proc-watch.f
    require src/os/macos-aarch64/sys.f
@@ -806,7 +806,7 @@ $4111 constant LINUX-CLONE-VFORK        \ CLONE_VM | CLONE_VFORK | SIGCHLD
       SP SP 16 ADDI,
       exit
    THEN
-   HB-TARGET-MACOS? IF
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF
       NR-PIPE SYS,
       9 C-CS CSET,  9 LNX-OK LABEL@ CBZ,
          0 31 0 SUB,  0 G-PUSH  0 G-PUSH  0 G-PUSH  LNX-DONE LABEL@ B,
@@ -831,7 +831,7 @@ $4111 constant LINUX-CLONE-VFORK        \ CLONE_VM | CLONE_VFORK | SIGCHLD
       0 G-PUSH
       exit
    THEN
-   HB-TARGET-MACOS? IF
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF
       NR-DUP2 SYS,
       9 C-CS CSET,  9 LNX-OK LABEL@ CBZ,
          0 0 MOVN,  LNX-DONE LABEL@ B,
@@ -851,7 +851,7 @@ $4111 constant LINUX-CLONE-VFORK        \ CLONE_VM | CLONE_VFORK | SIGCHLD
       0 G-PUSH
       exit
    THEN
-   HB-TARGET-MACOS? IF
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF
       NR-FCNTL SYS,
       9 C-CS CSET,  9 ok CBZ,
          0 31 0 SUB,  done B,
@@ -888,7 +888,7 @@ $4111 constant LINUX-CLONE-VFORK        \ CLONE_VM | CLONE_VFORK | SIGCHLD
       SP SP 32 ADDI,
       exit
    THEN
-   HB-TARGET-MACOS? IF
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF
       LBL {: ok:label :}
       NR-POLL SYS,
       9 C-CS CSET,  9 ok CBZ,          \ carry clear -> x0 already holds nready or 0
@@ -1195,7 +1195,7 @@ variable SZA-I
       SP SP 64 ADDI,
       exit
    THEN
-   HB-TARGET-MACOS? IF
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF
       SPAWN-DARWIN-FRAME-ENTER
       9 >REG SPAWN-DARWIN-DEFAULT-ARGV-ENVP
       SPAWN-DARWIN-ACTIONS-RESET
@@ -1224,7 +1224,7 @@ variable SZA-I
       SP SP 16 ADDI,
       exit
    THEN
-   HB-TARGET-MACOS? IF
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF
       SPAWN-DARWIN-FRAME-ENTER
       SPAWN-DARWIN-DEFAULT-ENVP
       SPAWN-DARWIN-ACTIONS-RESET
@@ -1249,7 +1249,7 @@ variable SZA-I
       8 >REG 9 >REG 7 >REG 13 >REG 10 >REG 11 >REG 12 >REG LINUX-SPAWN
       exit
    THEN
-   HB-TARGET-MACOS? IF
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF
       SPAWN-DARWIN-FRAME-ENTER
       SPAWN-DARWIN-ACTIONS-RESET
       SPAWN-DARWIN-STDIO-ACTIONS
@@ -1272,7 +1272,7 @@ variable SZA-I
       8 >REG 9 >REG 7 >REG 6 >REG 10 >REG 11 >REG 12 >REG LINUX-SPAWN
       exit
    THEN
-   HB-TARGET-MACOS? IF
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF
       SPAWN-DARWIN-FRAME-ENTER
       SPAWN-DARWIN-ACTIONS-RESET
       6 >REG BSP-DN @ >LABEL SPAWN-CHDIR-ACTION
@@ -1420,14 +1420,14 @@ $4000 constant POSIX-SPAWN-CLOEXEC-DEFAULT
 : BSPAWNFDS ( -- )
    LBL {: valid:label :}
    LBL {: push:label :}
-   HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= IF ENGINE-EMIT:TARGET-UNKNOWN THEN
+   HB-TARGET-LINUX? HB-TARGET-MACOS? HB-TARGET-IOS? or or 0= IF ENGINE-EMIT:TARGET-UNKNOWN THEN
    10 G-POP
    11 0 MOVN,  11 10 SPAWN-ABI:REPORT STR,
    11 10 SPAWN-ABI:NFDS LDR,  11 0 CMPI,  C-GE valid BCOND,
       9 SPAWN-EINVAL 1- MOVN,  push B,
    valid LBL,
    HB-TARGET-LINUX? IF LINUX-SPAWN-FDS THEN
-   HB-TARGET-MACOS? IF 8 10 0 ADDI,  DARWIN-SPAWN-FDS THEN
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF 8 10 0 ADDI,  DARWIN-SPAWN-FDS THEN
    push LBL,
    9 G-PUSH ;
 
@@ -1537,7 +1537,7 @@ private
    HB-TARGET-LINUX? IF
       0 CLOCK-REALTIME MOVZ,  1 XREG-RBASE GTOD-SCRATCH ADDI,  NR-CLOCK-GETTIME SYS,
    ELSE
-      HB-TARGET-MACOS? IF
+      HB-TARGET-MACOS? HB-TARGET-IOS? or IF
          0 XREG-RBASE GTOD-SCRATCH ADDI,  1 0 MOVZ,  2 0 MOVZ,  NR-GETTIMEOFDAY SYS,
       ELSE ENGINE-EMIT:TARGET-UNKNOWN THEN
    THEN
@@ -1545,7 +1545,7 @@ private
    TIME-OK LABEL@ LBL,
    9 XREG-RBASE GTOD-SCRATCH LDR,  10 XREG-RBASE GTOD-SCRATCH 8 + LDRW,
    11 $3B9ACA00 LIT64,  9 9 11 MUL,
-   HB-TARGET-MACOS? IF  11 1000 LIT64,  10 10 11 MUL,  THEN
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF  11 1000 LIT64,  10 10 11 MUL,  THEN
    9 9 10 ADD,  9 G-PUSH ;
 
 \ Monotonic nanoseconds on the clock the OS's timers expire on; quotient and
@@ -1970,7 +1970,7 @@ private
 \ Darwin the positive errno.
 : SYS-ERRNO, ( -- )
    HB-TARGET-LINUX? IF 10 31 0 SUB, ELSE
-      HB-TARGET-MACOS? IF 10 0 0 ADDI, ELSE ENGINE-EMIT:TARGET-UNKNOWN THEN
+      HB-TARGET-MACOS? HB-TARGET-IOS? or IF 10 0 0 ADDI, ELSE ENGINE-EMIT:TARGET-UNKNOWN THEN
    THEN ;
 
 \ x9 holds the carry sampled immediately after a filesystem syscall.
@@ -2032,7 +2032,7 @@ private
       2 0 MOVZ,  NR-CLOSE-RANGE SYS,  FS-SYS-PUSH
       exit
    THEN
-   HB-TARGET-MACOS? IF
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF
       MACOS-CLOSE-RANGE
       exit
    THEN
@@ -2048,7 +2048,7 @@ private
       NR-OPEN SYS,  FS-SYS-PUSH
       exit
    THEN
-   HB-TARGET-MACOS? IF NR-OPEN SYS,  FS-SYS-PUSH  exit THEN
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF NR-OPEN SYS,  FS-SYS-PUSH  exit THEN
    ENGINE-EMIT:TARGET-UNKNOWN ;
 
 : BWRITE ( -- )
@@ -2066,7 +2066,7 @@ private
    5 G-POP  4 G-POP  3 G-POP  2 G-POP  1 G-POP  0 G-POP
    HB-TARGET-LINUX? IF OS-MMAP-FLAGS  NR-MMAP SYS,  SYS-PUSH  exit THEN
    LBL LBL {: failed:label done:label :}
-   HB-TARGET-MACOS? IF
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF
       1 0 CMPI,  C-LE failed BCOND,
       NR-MMAP SYS,  C-CS failed BCOND,  done B,
       failed LBL,  0 0 MOVN,
@@ -2615,7 +2615,7 @@ $58 constant CBT-LR                     \ C's x30
       NR-ACCESS SYS,  FS-SYS-PUSH
       exit
    THEN
-   HB-TARGET-MACOS? IF NR-ACCESS SYS,  FS-SYS-PUSH  exit THEN
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF NR-ACCESS SYS,  FS-SYS-PUSH  exit THEN
    ENGINE-EMIT:TARGET-UNKNOWN ;
 
 : BUNLINK ( -- )
@@ -2625,7 +2625,7 @@ $58 constant CBT-LR                     \ C's x30
       NR-UNLINK SYS,  FS-SYS-PUSH
       exit
    THEN
-   HB-TARGET-MACOS? IF NR-UNLINK SYS,  FS-SYS-PUSH  exit THEN
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF NR-UNLINK SYS,  FS-SYS-PUSH  exit THEN
    ENGINE-EMIT:TARGET-UNKNOWN ;
 
 : BRENAME ( -- )
@@ -2635,7 +2635,7 @@ $58 constant CBT-LR                     \ C's x30
       NR-RENAME SYS,  FS-SYS-PUSH
       exit
    THEN
-   HB-TARGET-MACOS? IF NR-RENAME SYS,  FS-SYS-PUSH  exit THEN
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF NR-RENAME SYS,  FS-SYS-PUSH  exit THEN
    ENGINE-EMIT:TARGET-UNKNOWN ;
 
 : BCHMOD ( -- )
@@ -2645,13 +2645,13 @@ $58 constant CBT-LR                     \ C's x30
       NR-CHMOD SYS,  FS-SYS-PUSH
       exit
    THEN
-   HB-TARGET-MACOS? IF NR-CHMOD SYS,  FS-SYS-PUSH  exit THEN
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF NR-CHMOD SYS,  FS-SYS-PUSH  exit THEN
    ENGINE-EMIT:TARGET-UNKNOWN ;
 
 : BSYMLINK ( -- )
    2 G-POP  0 G-POP
    HB-TARGET-LINUX? IF 1 99 MOVN, ELSE
-      HB-TARGET-MACOS? IF 1 1 MOVN, ELSE ENGINE-EMIT:TARGET-UNKNOWN THEN
+      HB-TARGET-MACOS? HB-TARGET-IOS? or IF 1 1 MOVN, ELSE ENGINE-EMIT:TARGET-UNKNOWN THEN
    THEN
    3 0 MOVZ,  4 0 MOVZ,  5 0 MOVZ,
    NR-SYMLINKAT SYS,  FS-SYS-PUSH ;
@@ -2659,7 +2659,7 @@ $58 constant CBT-LR                     \ C's x30
 : BREADLINK ( -- )
    3 G-POP  2 G-POP  1 G-POP
    HB-TARGET-LINUX? IF 0 99 MOVN, ELSE
-      HB-TARGET-MACOS? IF 0 1 MOVN, ELSE ENGINE-EMIT:TARGET-UNKNOWN THEN
+      HB-TARGET-MACOS? HB-TARGET-IOS? or IF 0 1 MOVN, ELSE ENGINE-EMIT:TARGET-UNKNOWN THEN
    THEN
    4 0 MOVZ,  5 0 MOVZ,
    NR-READLINKAT SYS,  FS-SYS-PUSH ;
@@ -2728,6 +2728,7 @@ public
 \ [16] inheritance (the call's stack arguments), [24] task port, [32] alias,
 \ [40] cur [44] max, [48] RX base, [56] __text base, [64] length.
 : REGION-REMAP ( bool label -- ) {: fixed:bool fail:label :}
+   HB-TARGET-IOS? if s" executable region alias" MACHO:IOS-IMPORT-SLOT UNAVAILABLE, exit then
    LBL LBL {: bad:label ok:label :}
    SP SP 80 SUBI,
    0 SP 48 STR,  16 SP 56 STR,  11 SP 64 STR,
@@ -2800,14 +2801,14 @@ public
 
 \ errno-cell ( -- ^u32 ): libc's errno location for the calling thread.
 : ERRNO-CELL ( -- )
-   HB-TARGET-MACOS? IF s" __error" ELSE s" __errno_location" THEN SLOT,
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF s" __error" ELSE s" __errno_location" THEN SLOT,
    16 FOREIGN-BLR,  0 G-PUSH ;
 
 \ strerror-r ( n ^u8 n -- n ): XSI strerror_r, glibc's __xpg_strerror_r; its
 \ int result widened to a cell.
 : STRERROR-R ( -- )
    2 G-POP  1 G-POP  0 G-POP
-   HB-TARGET-MACOS? IF s" strerror_r" ELSE s" __xpg_strerror_r" THEN SLOT,
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF s" strerror_r" ELSE s" __xpg_strerror_r" THEN SLOT,
    16 FOREIGN-BLR,  0 0 32 LSLI,  0 0 32 ASRI,  0 G-PUSH ;
 
 \ A child owns its region before any Habu code runs, and starts with no exit
@@ -2890,9 +2891,10 @@ public
       SP SP 32 ADDI,  0 G-PUSH
       exit
    THEN
+   HB-TARGET-IOS? if s" fork" MACHO:IOS-IMPORT-SLOT UNAVAILABLE, exit then
    \ Darwin's libc fork reinitializes libSystem's child state (Mach reply
    \ ports): after a raw fork syscall the child's Mach VM queries fail.
-   HB-TARGET-MACOS? IF
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF
       LBL LBL LBL {: done:label dead:label out:label :}
       s" fork" SLOT,  16 FOREIGN-BLR,
       0 0 32 LSLI,  0 0 32 ASRI,        \ signed pid_t -> Habu cell
@@ -2931,7 +2933,7 @@ package ENGINE-EMIT
       NR-MKDIR SYS,  FS-SYS-PUSH
       exit
    THEN
-   HB-TARGET-MACOS? IF NR-MKDIR SYS,  FS-SYS-PUSH  exit THEN
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF NR-MKDIR SYS,  FS-SYS-PUSH  exit THEN
    ENGINE-EMIT:TARGET-UNKNOWN ;
 
 : BRMDIR ( -- )
@@ -2941,7 +2943,7 @@ package ENGINE-EMIT
       NR-RMDIR SYS,  FS-SYS-PUSH
       exit
    THEN
-   HB-TARGET-MACOS? IF NR-RMDIR SYS,  FS-SYS-PUSH  exit THEN
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF NR-RMDIR SYS,  FS-SYS-PUSH  exit THEN
    ENGINE-EMIT:TARGET-UNKNOWN ;
 
 : LINUX-STAT-FIX ( n -- )
@@ -2967,7 +2969,7 @@ package ENGINE-EMIT
       FS-SYS-PUSH-FLAG
       exit
    THEN
-   HB-TARGET-MACOS? IF NR-STAT64 SYS,  FS-SYS-PUSH  exit THEN
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF NR-STAT64 SYS,  FS-SYS-PUSH  exit THEN
    ENGINE-EMIT:TARGET-UNKNOWN ;
 
 : BLSTAT64 ( -- )
@@ -2985,7 +2987,7 @@ package ENGINE-EMIT
       FS-SYS-PUSH-FLAG
       exit
    THEN
-   HB-TARGET-MACOS? IF NR-LSTAT64 SYS,  FS-SYS-PUSH  exit THEN
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF NR-LSTAT64 SYS,  FS-SYS-PUSH  exit THEN
    ENGINE-EMIT:TARGET-UNKNOWN ;
 
 : BGETDIRENTRIES64 ( -- )
@@ -4633,7 +4635,7 @@ package ENGINE-EMIT
    LBL FL-DD !
    LBL FL-IL !
    LBL FL-ID !
-   HB-TARGET-MACOS? IF  13 64 MOVZ,
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF  13 64 MOVZ,
    ELSE
       $D53B002D EMITW                                       \ mrs x13, CTR_EL0
       12 13 15 ANDI,
@@ -4642,7 +4644,7 @@ package ENGINE-EMIT
    10 31 13 SUB,  10 9 10 AND,        \ x9 down to its line, or the last line is skipped
    FL-DL LABEL@ LBL,  10 11 CMP,  C-GE FL-DD LABEL@ BCOND,  10 DCCVAU,  10 10 13 ADD,  FL-DL LABEL@ B,
    FL-DD LABEL@ LBL,  DSB-ISH,
-   HB-TARGET-MACOS? 0= IF
+   HB-TARGET-MACOS? HB-TARGET-IOS? or 0= IF
       10 4 MOVZ,  13 10 12 LSLV,                                   \ x13 = 4 << IminLine
    THEN
    10 31 13 SUB,  10 9 10 AND,

@@ -40,7 +40,7 @@ require src/habu/code.f
 HB-TARGET-LINUX? [if]
    require src/os/linux-aarch64/sys.f
 [then]
-HB-TARGET-MACOS? [if]
+HB-TARGET-MACOS? HB-TARGET-IOS? or [if]
    require src/os/macos-aarch64/sys.f
 [then]
 using SYSCALL
@@ -448,7 +448,13 @@ private
 \ handler with (sig, info, uctx) in x0/x1/x2; the macOS trampoline passes
 \ (catcher, style, sig, info, uctx) in x0..x4.
 : C-CRASH-ENTRY ( -- )
-   HB-TARGET-LINUX? IF
+   \ Public sigaction enters a C handler on iOS, so its callee-saved registers
+   \ and return link must survive the entire crash handler.
+   HB-TARGET-IOS? if
+      SP SP 96 SUBI,
+      31 19 do i i 1+ SP i 19 - cells STP, 2 +loop
+   then
+   HB-TARGET-LINUX? HB-TARGET-IOS? or IF
       20 0 0 ADDI,
       23 1 0 ADDI,
       19 2 0 ADDI,
@@ -644,6 +650,12 @@ variable CRS-THROW
 \ with every other register as the saved context holds it. On macOS x1 and x5
 \ still hold the trampoline's infostyle and token. Returns only if sigreturn
 \ fails.
+\ The public trampoline restores the (possibly amended) ucontext when our
+\ C handler returns; no device code calls the private sigreturn trap.
+: C-CRASH-C-RETURN ( -- )
+   31 19 do i i 1+ SP i 19 - cells LDP, 2 +loop
+   SP SP 96 ADDI, RET, ;
+
 : C-CRASH-RESUME ( -- )
    HB-TARGET-LINUX? IF
       14 21 LINUX-MCTX-PC-OFF STR,
@@ -651,6 +663,7 @@ variable CRS-THROW
       exit
    THEN
    14 21 MACOS-MCTX-PC-OFF STR,
+   HB-TARGET-IOS? if C-CRASH-C-RETURN exit then
    0 19 0 ADDI,  2 5 0 ADDI,
    NR-SIGRETURN SYS, ;                           \ sigreturn(uctx, infostyle, token)
 
@@ -863,6 +876,8 @@ public
 \ The sigaction frame for the handler in a register and the sa_flags given.
 \ Darwin's __sigaction is the handler, sa_tramp, then the u32 sa_mask and the
 \ u32 sa_flags: the flags are the high half of the cell at +16.
+\ The public Darwin struct sigaction omits sa_tramp (XNU bsd/sys/signal.h);
+\ on iOS mask and flags instead share the cell at +8.
 : C-SIGACTION-FRAME ( n n -- )
    CR-FLAGS !  CR-HANDLER !
    SP SP $40 SUBI,
@@ -872,6 +887,9 @@ public
       10 0 MOVZ,  10 SP $10 STR,  10 SP $18 STR,
       exit
    THEN
+   HB-TARGET-IOS? if
+      10 CR-FLAGS @ $20 lshift LIT64, 10 SP 8 STR, exit
+   then
    CR-HANDLER @ SP $8 STR,
    10 CR-FLAGS @ $20 lshift LIT64,  10 SP $10 STR, ;
 
@@ -884,6 +902,7 @@ public
 : C-SIGACTION-TICK-HELD ( -- )
    10 1 PROF-ABI:SIGALRM 1- lshift LIT64,
    HB-TARGET-LINUX? IF 10 SP $18 STR, exit THEN
+   HB-TARGET-IOS? if 10 SP $8 STRW, exit then
    10 SP $10 STRW, ;
 
 private
@@ -902,6 +921,7 @@ private
    C-SIGACTION-FRAME-DONE
    27 OS-BLOCK-SELF
    27 OS-RAISE-SELF
+   HB-TARGET-IOS? if C-CRASH-C-RETURN exit then
    HB-TARGET-LINUX? 0= IF 0 19 0 ADDI,  1 24 0 ADDI,  2 5 0 ADDI, THEN
    NR-SIGRETURN SYS,                             \ macOS: sigreturn(uctx, infostyle, token)
    \ Reached only if sigreturn fails.

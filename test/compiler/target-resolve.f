@@ -12,6 +12,14 @@ require src/os/ios-aarch64/libc.f
 require src/arch/arm64/mnem.f
 require src/lib/le.f
 require src/lib/string.f
+require src/lib/string-option.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
+require src/lib/process-command.f
+require src/lib/process.f
+require src/lib/engine-candidate.f
+require src/lib/memory.f
+require src/lib/time.f
 
 package TARGET-RESOLVE-TEST
 private
@@ -265,11 +273,83 @@ variable FIXUPS-CMD
    $1030 BRANCH-DEST $1044 BRANCH-DEST <> TTRUE
    $1008 BRANCH-DEST $1030 BRANCH-DEST <> TTRUE ;
 
+\ Exercise the real CLI, kernel-object emission and stripped linker. Linux
+\ can inspect the device executable but cannot execute its Apple imports.
+PATH-CAP BUFFER: IOS-SRC
+PATH-CAP BUFFER: IOS-OUT
+
+: CHECK-DEVICE ( str -- ) {: bytes:str :}
+   bytes STR:DATA LE:U32@ $FEEDFACF T=
+   bytes STR:DATA 4 + LE:U32@ $100000C T=
+   bytes STR:DATA 12 + LE:U32@ 2 T=
+   0 VERSIONS ! 0 DATA-SEG ! 0 FIXUPS-CMD ! 32 CURSOR !
+   bytes STR:DATA 16 + LE:U32@ 0 ?do
+      bytes STR:DATA CURSOR @ + {: cmd:^ :}
+      cmd LE:U32@ $32 = if
+         cmd 8 + LE:U32@ 2 T=
+         cmd 12 + LE:U32@ $120000 T=
+         cmd 16 + LE:U32@ $120100 T=
+         1 VERSIONS +!
+      then
+      cmd LE:U32@ $19 = if
+         cmd 8 + 6 >str s" __DATA" STR:= cmd 14 + c@ 0= and if
+            cmd 48 + LE:U64@ 0 T=
+            cmd 32 + LE:U64@ 0 > TTRUE
+            1 DATA-SEG +!
+         then
+      then
+      cmd LE:U32@ $80000034 = if 1 FIXUPS-CMD +! then
+      cmd LE:U32@ $1D <> TTRUE
+      cmd 4 + LE:U32@ CURSOR +!
+   loop
+   VERSIONS @ 1 T= DATA-SEG @ 1 T= FIXUPS-CMD @ 1 T=
+   bytes s" _sigaction" STR:CONTAINS? TTRUE
+   bytes s" _mmap" STR:CONTAINS? TTRUE
+   bytes s" _dlsym" STR:CONTAINS? TTRUE
+   bytes s" _fork" STR:CONTAINS? 0= TTRUE ;
+
+: READ-DEVICE ( str n ^u8 NUM:alloc-byte-len -- )
+   drop {: path:str size:n buf:^ :}
+   buf path buf size FS:READ-ALL >str CHECK-DEVICE ;
+
+: DEVICE-BYTES ( str -- ) {: path:str :}
+   path FS:FILE-SIZE {: size:n :}
+   path size size MEM:BYTES-ALLOC-LEN ['] READ-DEVICE MEM:WITH-BYTES ;
+
+: DEVICE-BUILD ( CMD:command str str -- CMD:command n )
+   {: src:str out:str :}
+   CMD:RESET
+   s" --load" CMD:ARG+ s" tools/hb-build.f" CMD:ARG+ s" --" CMD:ARG+
+   s" --target" CMD:ARG+ s" ios-aarch64" CMD:ARG+
+   s" --ios-minos" CMD:ARG+ s" 120000" CMD:ARG+
+   s" --ios-sdk" CMD:ARG+ s" 120100" CMD:ARG+
+   src CMD:ARG+ s" -o" CMD:ARG+ out CMD:ARG+
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
+   PROCESS:ENDING>RC RC>N ;
+
+: DEVICE-CASE ( CMD:command str -- CMD:command ) {: dir:str :}
+   dir s" app.f" IOS-SRC FS:JOIN-PATH IOS-SRC swap >str {: src:str :}
+   dir s" app" IOS-OUT FS:JOIN-PATH IOS-OUT swap >str {: out:str :}
+   src S\" require src/lib/ffi-abi.f\nPROCESS-SYMBOLS\nFUNCTION: PID getpid ( -- i32 ) ;FUNCTION\nvariable V : MAIN ( -- ) 42 V ! V @ . PID . .\" exact tail\" cr ;\n" FS:WRITE-ALL
+   src out DEVICE-BUILD {: rc:n :}
+   rc 0 T=
+   rc 0= if out DEVICE-BYTES then
+   src s" : MAIN ( -- ) fork drop ;" FS:WRITE-ALL
+   src out DEVICE-BUILD {: denied:n :}
+   denied 70 T=
+   CMD:ERR$ s" iOS target does not support fork" STR:CONTAINS? TTRUE
+   ;
+
+: T10 ( -- )
+   s" T10 real device AOT and unavailable process primitive" T-LABEL
+   s" habu-ios-aot" FS:MKTEMP-DIR {: dir:str :}
+   [: [: dir DEVICE-CASE ;] CMD:WITH-COMMAND ;] [: dir FS:REMOVE-TREE ;] finally ;
+
 : ARTIFACT ( -- )
    s" target-resolve profile=" type RTARGET:HOST-TARGET RTARGET:PROFILE$ type cr
    s" target-resolve windows-core=unsupported" type cr ;
 
 : RUN ( -- )
-   T-RESET T01 T03 T04 T05 T06 T07 T08 T09 ARTIFACT T-REPORT ;
+   T-RESET T01 T03 T04 T05 T06 T07 T08 T09 T10 ARTIFACT T-REPORT ;
 RUN
 ;package

@@ -3,7 +3,7 @@
 \ guarded stacks' and a remap's mmap, and on Linux the task queue, an epoll
 \ descriptor with an eventfd that wakes it.
 
-HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
+HB-TARGET-MACOS? HB-TARGET-IOS? or HB-TARGET-LINUX? or ?TARGET
 require src/lib/ffi-abi.f
 require src/lib/le.f
 require src/lib/memory.f
@@ -170,12 +170,12 @@ $80 constant LOCK-BYTES
 : LOCK-INIT ( ^u8 -- )
    CELL-VIEW {: m:^ :}
    LOCK-BYTES 1 cells / 0 ?do 0 m i cells + ! loop
-   HB-TARGET-MACOS? if DARWIN-MUTEX-SIG m ! then ;
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if DARWIN-MUTEX-SIG m ! then ;
 
 \ A zero Darwin signature is no mutex: set the initializer's from 0 only, so a
 \ lost race, or a signature a lock already wrote, leaves a held mutex alone.
 : LOCK ( ^u8 -- n ) {: m:^ :}
-   HB-TARGET-MACOS? if 0 DARWIN-MUTEX-SIG m CELL-VIEW atomic-cas drop then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if 0 DARWIN-MUTEX-SIG m CELL-VIEW atomic-cas drop then
    m MUTEX-LOCK-CALL ;
 
 : KEY-NEW ( ^u8 -- n )
@@ -229,7 +229,7 @@ $80 constant LOCK-BYTES
    again ;
 
 : SEM-INIT ( ^u8 n -- n ) {: obj:^ value:n :}
-   HB-TARGET-MACOS? if
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if
       TASK-PORT dup 0= if drop -1 exit then
       obj MACH-FIFO value MACH-SEM-CREATE MACH-RC exit
    then
@@ -237,7 +237,7 @@ $80 constant LOCK-BYTES
 
 \ The Mach port name is cleared once the semaphore is gone.
 : SEM-DESTROY ( ^u8 -- n ) {: obj:^ :}
-   HB-TARGET-MACOS? if
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if
       TASK-PORT dup 0= if drop -1 exit then
       obj LE:U32@ MACH-SEM-DESTROY MACH-RC
       dup 0= if 0 obj LE:U32! then
@@ -246,7 +246,7 @@ $80 constant LOCK-BYTES
    obj SEM-DESTROY-CALL LIBC-RC ;
 
 : SEM-POST ( ^u8 -- n ) {: obj:^ :}
-   HB-TARGET-MACOS? if obj LE:U32@ MACH-SEM-SIGNAL MACH-RC exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if obj LE:U32@ MACH-SEM-SIGNAL MACH-RC exit then
    obj SEM-POST-CALL LIBC-RC ;
 
 private
@@ -304,7 +304,7 @@ private
 
 public
 : SEM-WAIT ( ^u8 -- n ) {: obj:^ :}
-   HB-TARGET-MACOS? if obj MACH-WAIT exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if obj MACH-WAIT exit then
    begin
       obj SEM-WAIT-CALL 0= if 0 exit then
       FFI:ERRNO EINTR <> if LIBC-ERR exit then
@@ -312,7 +312,7 @@ public
 
 \ True when it took a count.
 : SEM-TRY-WAIT ( ^u8 -- bool ) {: obj:^ :}
-   HB-TARGET-MACOS? if obj MACH-TRY-WAIT exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if obj MACH-TRY-WAIT exit then
    begin
       obj SEM-TRYWAIT-CALL 0= if true exit then
       FFI:ERRNO EAGAIN = if false exit then
@@ -322,7 +322,7 @@ public
 \ One bounded wait: true when it took a count, false when the time ran out
 \ or a signal cut the wait short.
 : SEM-WAIT-NS ( n ^u8 -- bool )
-   HB-TARGET-MACOS? if MACH-WAIT-NS exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if MACH-WAIT-NS exit then
    POSIX-WAIT-NS ;
 
 private
@@ -381,7 +381,7 @@ public
    dup $FFFFFFFF and CLOSE-FD  32 rshift CLOSE-FD ;
 [then]
 
-HB-TARGET-MACOS? [if]
+HB-TARGET-MACOS? HB-TARGET-IOS? or [if]
 public
 \ macOS opens no queue, so it has none to wake.
 : QUEUE-WAKE ( n -- n )

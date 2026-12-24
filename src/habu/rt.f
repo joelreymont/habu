@@ -10,7 +10,7 @@ require src/arch/arm64/mnem.f
 HB-TARGET-LINUX? [if]
    require src/os/linux-aarch64/sys.f
 [then]
-HB-TARGET-MACOS? [if]
+HB-TARGET-MACOS? HB-TARGET-IOS? or [if]
    require src/os/macos-aarch64/sys.f
 [then]
 using A64ASM

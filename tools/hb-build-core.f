@@ -792,7 +792,8 @@ CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
    s" src/habu/data-floor.f" REQUIRE-FILE
    \ The seal rejects at-exit.f's EXPORT BOOT:EXIT-VECTOR.
    s" src/lib/at-exit.f" REQUIRE-FILE
-   POSIX? 0= TARGET @ TARGET-WINDOWS? 0= and if exit then
+   RTARGET-OS:IOS OS? {: device:bool :}
+   POSIX? 0= TARGET @ TARGET-WINDOWS? 0= and device 0= and if exit then
    s" src/lib/ffi-abi.f" REQUIRE-FILE
    s" src/lib/task.f" REQUIRE-FILE
    s" src/lib/c2-memory.f" REQUIRE-FILE
@@ -805,14 +806,16 @@ CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
    then
    s" src/lib/fs-anchored.f" REQUIRE-FILE
    POSIX? if s" src/habu/profiler.f" REQUIRE-FILE then
-   s" src/lib/fork-child.f" REQUIRE-FILE
+   device 0= if s" src/lib/fork-child.f" REQUIRE-FILE then
    s" src/lib/codegen.f" REQUIRE-FILE
    s" src/lib/ffi-callback.f" REQUIRE-FILE
    \ genio-core.f EXPORTs BOOT:data-base; process-env.f and the
    \ process-argv.f it requires reopen process.f's PROC-RAW.
    s" src/lib/genio-core.f" REQUIRE-FILE
-   s" src/lib/process-reaper.f" REQUIRE-FILE
-   s" src/lib/process-env.f" REQUIRE-FILE
+   device 0= if
+      s" src/lib/process-reaper.f" REQUIRE-FILE
+      s" src/lib/process-env.f" REQUIRE-FILE
+   then
    \ time-cpu.f reopens time.f's TIME, which fd.f and process.f require.
    s" src/lib/time-cpu.f" REQUIRE-FILE ;
 

@@ -143,7 +143,8 @@ private
       NR-FORK of s" fork" IOS-UNAVAILABLE, endof
       NR-SPAWN of s" spawn" IOS-UNAVAILABLE, endof
       NR-EXECVE of s" execve" IOS-UNAVAILABLE, endof
-      NR-SIGACTION of s" signal registration" IOS-UNAVAILABLE, endof
+      NR-SIGACTION of s" sigaction" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-PTHREAD-SIGMASK of s" sigprocmask" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
       NR-SIGRETURN of s" signal return" IOS-UNAVAILABLE, endof
       NR-GETDIRENTRIES64 of s" directory enumeration" IOS-UNAVAILABLE, endof
       SB-RESET s" Darwin operation " SB-APPEND dup IDEC$ SB-APPEND
@@ -243,6 +244,9 @@ public
 \ Clobbers x0-x2 and x16, none of which holds the signal.
 : OS-RAISE-SELF ( n -- )
    {: sigreg :}
+   HB-TARGET-IOS? if
+      0 sigreg 0 ADDI, s" raise" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, exit
+   then
    2 OS-THREAD-HANDLE  sigreg 2 OS-SIGNAL-THREAD  2 OS-THREAD-RELEASE ;
 
 \ __pthread_sigmask(SIG_BLOCK, set, NULL) on this thread, the 4-byte set in a

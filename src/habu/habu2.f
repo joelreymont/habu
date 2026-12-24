@@ -45,7 +45,7 @@ require src/habu/rt.f
 HB-TARGET-LINUX? [if]
    require src/os/linux-aarch64/sys.f
 [then]
-HB-TARGET-MACOS? [if]
+HB-TARGET-MACOS? HB-TARGET-IOS? or [if]
    require src/os/macos-aarch64/sys.f
 [then]
 using A64ASM
@@ -1404,7 +1404,7 @@ private
    HB-TARGET-LINUX? IF
       2 0 MOVZ,  3 0 MOVZ,  4 0 MOVZ,  NR-POLL SYS,  again B,  exit
    THEN
-   HB-TARGET-MACOS? IF 2 0 MOVN,  NR-POLL SYS,  again B,  exit THEN
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF 2 0 MOVN,  NR-POLL SYS,  again B,  exit THEN
    TARGET-UNKNOWN ;
 
 \ LEXITHOOK: EXIT-HOOK-CELL's trampoline, BL-called with the code in x0; it
@@ -1443,7 +1443,7 @@ public
       15 13 1 ADDI,  15 15 3 LSLI,  15 14 15 ADD,
       exit
    THEN
-   HB-TARGET-MACOS? IF
+   HB-TARGET-MACOS? HB-TARGET-IOS? or IF
       13 0 0 ADDI,  14 1 0 ADDI,  15 2 0 ADDI,
       exit
    THEN

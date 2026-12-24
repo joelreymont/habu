@@ -103,6 +103,8 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 
 \ Device DATA has no fixed base; the final text extent determines it.
 variable IOS-DATA-BASE
+variable IOS-MINOS
+variable IOS-SDK
 TYPED-VARIABLE IOS-LIVE-IMPORTS str SCRATCH-ONLY
 : IOS? ( -- bool ) TARGET @ RTARGET:OS@ RTARGET-OS:IOS RTARGET-OS:EQ ;
 
@@ -821,9 +823,13 @@ variable MACHO-RUN-BYTES
    {: sig:str path:str image:RTARGET:image :}
    image MATCH RTARGET:image
       macho OF
-         sig MACHO:SET-SIGID
-         MACHO:ASM-CODE NATIVE:TEXT-VA NATIVE:MACHO-IMPORTS$ MACHO:BUILD-IMAGE
-         MACHO:CODESIG2
+         IOS? if
+            MACHO:ASM-CODE NATIVE:TEXT-VA IOS-LIVE-IMPORTS @ IOS-MINOS @ IOS-SDK @ IOS-AREA-END MACHO:BUILD-IOS-IMAGE
+         else
+            sig MACHO:SET-SIGID
+            MACHO:ASM-CODE NATIVE:TEXT-VA NATIVE:MACHO-IMPORTS$ MACHO:BUILD-IMAGE
+            MACHO:CODESIG2
+         then
       ENDOF
       elf OF
          sig ELF:SET-SIGID
@@ -854,6 +860,12 @@ variable MACHO-RUN-BYTES
 \ program rewritten in place.
 : WRITE-PROGRAM ( str RTARGET:image -- )
    {: path:str image:RTARGET:image :}
+   IOS? if
+      ENGINE? @ if s" iOS supports only ahead-of-time programs" EXIT-STATUS:USAGE die then
+      IOS-MINOS @ 0= IOS-SDK @ IOS-MINOS @ < or if
+         s" iOS requires explicit minimum OS and SDK versions" EXIT-STATUS:USAGE die
+      then
+   then
    ENGINE? @ if 0 PLACE-FACTS then
    image ENGINE? @ if LINK-ENGINE else LINK-STRIPPED then
    path [: ENGINE? @ if SIGN-ID:ENGINE$ else SIGN-ID:PROG$ then swap
@@ -861,6 +873,9 @@ variable MACHO-RUN-BYTES
    REGIONS  path WRITTEN$ CODE-END @ WRITE-MAP ;
 
 public
+
+\ Packed Mach-O version values, selected by the app's SDK and deployment target.
+: IOS-VERSIONS! ( n n -- ) IOS-SDK ! IOS-MINOS ! ;
 
 \ The open build's first record.
 : FIRST-RECORD ( -- n ) FIRST-REC @ ;

@@ -13,7 +13,7 @@ HB-TARGET-WASM? HB-TARGET-WINDOWS? or [if] require src/core/block-heap.f [then]
 package HEAP
 private
 
-HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
+HB-TARGET-LINUX? HB-TARGET-MACOS? HB-TARGET-IOS? or or [if]
 : ALLOC-BYTES ( ^u8 n -- ^u8 )
    {: st:^ len:n :}
    1 len calloc MATCH nullable

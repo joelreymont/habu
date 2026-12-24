@@ -196,7 +196,7 @@ FUNCTION: WAIT-ONE WaitForSingleObject ( n n -- u32 ) ;FUNCTION
 HB-TARGET-WINDOWS? 0= [if]
 : FIONREAD ( -- n )
    HB-TARGET-LINUX? if FIONREAD-LINUX exit then
-   HB-TARGET-MACOS? if FIONREAD-MACOS exit then
+   HB-TARGET-MACOS? HB-TARGET-IOS? or if FIONREAD-MACOS exit then
    E-STATE throw ;
 
 : TERMINAL-READY? ( -- bool )
