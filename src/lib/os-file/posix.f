@@ -571,6 +571,21 @@ private
 \ writeback of a file's dirty pages without waiting for it.
 2 constant SFR-WRITE
 
+\ Linux's preadv2 RWF_NOWAIT and posix_fadvise POSIX_FADV_WILLNEED.
+8 constant RWF-NOWAIT
+3 constant FADV-WILLNEED
+\ struct iovec: the base, then the length, eight bytes each.
+16 constant IOVEC-BYTES
+PROCESS-SYMBOLS
+FUNCTION: PREADV2 preadv2 ( n ^u8 n n n -- n ) READ-ONLY ;FUNCTION
+FUNCTION: FADVISE posix_fadvise ( n n n n -- i32 ) ;FUNCTION
+
+: NOWAIT-INTO ( n ^u8 n n ^u8 NUM:alloc-byte-len -- n ) drop
+   {: fd buf:^ len off iov:^ :}
+   buf PTR>N iov LE:U64!
+   len IO-MAX min iov 8 + LE:U64!
+   fd iov 1 off RWF-NOWAIT PREADV2 ;
+
 public
 target
 \ Starting each file's writeback as it is written lets a group's blocks be
@@ -580,6 +595,22 @@ target
 : WRITEBACK-HINT ( n -- ) {: fd :}
    HB-TARGET-LINUX? if
       fd 0 0 SFR-WRITE SYNC-FILE-RANGE drop
+   then ;
+
+\ As PREAD, but -1 with EAGAIN where the bytes are not in memory, EOPNOTSUPP
+\ where the file system cannot say. Off Linux no call: -1, ERRNO not set.
+: PREAD-NOWAIT ( n ^u8 n n -- n )
+   {: fd buf:^ len off :}
+   HB-TARGET-LINUX? 0= if -1 exit then
+   fd buf len off IOVEC-BYTES MEM:BYTES-ALLOC-LEN
+   [: NOWAIT-INTO ;] MEM:WITH-BYTES ;
+
+\ Asks the kernel to start reading the file's range, offset then length, into
+\ memory. A hint: its result is unread. Darwin has no such call.
+: PREFETCH-HINT ( n n n -- )
+   {: fd off len :}
+   HB-TARGET-LINUX? if
+      fd off len FADV-WILLNEED FADVISE drop
    then ;
 
 host

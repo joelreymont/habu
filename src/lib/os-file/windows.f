@@ -1585,6 +1585,8 @@ public
 : ORDER-SYNC ( n -- n ) FSYNC ;
 : DIR-SYNC ( n -- n ) FSYNC ;
 : WRITEBACK-HINT ( n -- ) drop ;
+: PREAD-NOWAIT ( n ^u8 n n -- n ) drop drop drop drop -1 ;
+: PREFETCH-HINT ( n n n -- ) drop drop drop ;
 : SYNCFS? ( -- bool ) false ;
 
 private

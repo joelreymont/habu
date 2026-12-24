@@ -9,7 +9,13 @@
 \ CHECK-WRITE-BACK or WRITE-BACK of a bad descriptor on Linux not -1 with
 \ EBADF, or of an address off a page on macOS not -1 with EINVAL; MSYNC of
 \ an address off a page not -1 with EINVAL.
+\ PREAD-NOWAIT and PREFETCH-HINT on Linux, on a scratch file outside tmpfs:
+\ bytes written and synced not read whole without waiting; after
+\ posix_fadvise DONTNEED, not -1 with EAGAIN; after PREFETCH-HINT and a
+\ PREAD, not read whole again; on /dev/shm's tmpfs, not -1 with EOPNOTSUPP.
+\ Off Linux, PREAD-NOWAIT not -1.
 require src/lib/test/assert.f
+require src/lib/ffi-abi.f
 require src/lib/os-file.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -133,6 +139,96 @@ create BACK 16 allot
    -1 LEN OS-FILE:RESERVE -1 T=
    OS-FILE:ERRNO OS-FILE:EBADF T= ;
 
+\ Linux's statfs f_type of tmpfs, EOPNOTSUPP and POSIX_FADV_DONTNEED.
+$01021994 constant TMPFS-MAGIC
+95 constant EOPNOTSUPP
+4 constant FADV-DONTNEED
+16384 constant NLEN
+NLEN BUFFER: SRC
+NLEN BUFFER: DST
+create NPATH PATH-CAP allot
+variable NPATH-N
+
+PROCESS-SYMBOLS
+FUNCTION: STATFS statfs ( ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: FSTATFS fstatfs ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: FADVISE posix_fadvise ( n n n n -- i32 ) ;FUNCTION
+
+: NPATH$ ( -- str ) NPATH NPATH-N @ >str ;
+: SRC$ ( -- str ) SRC NLEN >str ;
+: DST$ ( -- str ) DST NLEN >str ;
+
+: FILL-SRC ( -- ) NLEN 0 do i 7 * >U8 SRC i + c! loop ;
+: CLEAR-DST ( -- ) NLEN 0 do 0 DST i + c! loop ;
+
+: OPEN-NPATH ( -- n )
+   NPATH$ FS:>PATHZ FS:O-RDWR FS:O-CREAT or FS:MODE-0644 OS-FILE:OPEN ;
+
+\ A new file holding SRC, synced so its cached pages are clean.
+: OPEN-NOWAIT ( -- n )
+   OPEN-NPATH {: fd :}
+   s" the no-wait scratch file opens and takes its bytes" T-LABEL
+   fd 0 >= TTRUE
+   fd 0 < if fd exit then
+   fd SRC$ 0 OS-FILE:PWRITE NLEN T=
+   fd OS-FILE:FSYNC 0 T=
+   fd ;
+
+: READ-WHOLE ( n -- ) {: fd :}
+   CLEAR-DST
+   fd DST NLEN 0 OS-FILE:PREAD-NOWAIT NLEN T=
+   DST$ SRC$ T$= ;
+
+: TMPFS? ( n -- bool ) {: fd :}
+   fd STAT FSTATFS 0 T=
+   STAT LE:U64@ TMPFS-MAGIC = ;
+
+: REFUSED ( n n -- ) {: fd e :}
+   fd DST NLEN 0 OS-FILE:PREAD-NOWAIT -1 T=
+   OS-FILE:ERRNO e T= ;
+
+\ The blocking PREAD waits for the read PREFETCH-HINT started.
+: CACHED ( n -- ) {: fd :}
+   s" bytes just written and synced read whole without waiting" T-LABEL
+   fd READ-WHOLE
+   s" a dropped clean file's bytes answer -1 with EAGAIN" T-LABEL
+   fd 0 NLEN FADV-DONTNEED FADVISE 0 T=
+   fd OS-FILE:EAGAIN REFUSED
+   s" bytes asked for and read read whole without waiting again" T-LABEL
+   fd 0 NLEN OS-FILE:PREFETCH-HINT
+   fd DST NLEN 0 OS-FILE:PREAD NLEN T=
+   fd READ-WHOLE ;
+
+: UNSAID ( n -- ) {: fd :}
+   s" PREAD-NOWAIT on tmpfs answers -1 with EOPNOTSUPP" T-LABEL
+   fd EOPNOTSUPP REFUSED ;
+
+\ The directory's file system decides which case its file shows.
+: ON-FILE ( str -- ) {: dir:str :}
+   dir s" nowait" NPATH FS:JOIN-PATH NPATH-N !
+   OPEN-NOWAIT {: fd :}
+   fd 0 < if exit then
+   fd TMPFS? if fd UNSAID else fd CACHED then
+   fd OS-FILE:CLOSE ;
+
+: SHM-TMPFS? ( -- bool )
+   S\" /dev/shm\z" STR:DATA STAT STATFS 0=
+   STAT LE:U64@ TMPFS-MAGIC = and ;
+
+: OFF-LINUX ( -- )
+   s" off Linux PREAD-NOWAIT answers -1" T-LABEL
+   -1 DST NLEN 0 OS-FILE:PREAD-NOWAIT -1 T=
+   -1 0 NLEN OS-FILE:PREFETCH-HINT ;
+
+: NOWAIT ( str -- ) {: root:str :}
+   HB-TARGET-LINUX? 0= if OFF-LINUX exit then
+   FILL-SRC
+   root ON-FILE
+   SHM-TMPFS? 0= if exit then
+   s" /dev/shm" s" habu-os-file-nowait" FS:MKTEMP-DIR-IN {: shm:str :}
+   shm FS:CLEANUP-TREE+
+   shm ON-FILE ;
+
 public
 
 : RUN ( -- )
@@ -148,6 +244,7 @@ public
       READ-BACK
    then
    BAD-FD
+   root NOWAIT
    FS:CLEANUP-RUN
    T-REPORT ;
 
