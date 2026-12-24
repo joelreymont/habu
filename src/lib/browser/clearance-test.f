@@ -52,10 +52,12 @@
 \ The cases that time CLEAR run it in a Chrome they open and close themselves
 \ and time it from the page's request to its answer, without Chrome's close,
 \ which a loaded host stretches past any bound. Before the limit is before
-\ LIMIT-MS. A case held to its limit waits HELD-MS instead, and at the limit
-\ is nearer HELD-MS than COMMAND-MS, when a wait the limit did not end would
-\ answer: the half between is the time left for hb's own steps after the limit
-\ on a starved host.
+\ LIMIT-MS. A case held to its limit waits a limit of its own instead, past
+\ what must happen before it on a loaded host, and at the limit is nearer its
+\ limit than COMMAND-MS, when a wait the limit did not end would answer: the
+\ half between is the time left for hb's own steps after the limit on a
+\ starved host. A local page's navigation took up to about 2 s at load
+\ 80-180; a limit past a navigation is twice that.
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements"); it runs
 \ sandboxed, which a host restricting user namespaces must allow it.
 \ Run: bin/hb --load src/lib/browser/clearance-test.f
@@ -96,17 +98,16 @@ EXPORT CLEARANCE:COMMAND-MS
 $7F000001 constant LOOPBACK
 500 constant IDLE-MS
 20000 constant LIMIT-MS                 \ far past a local challenge's reload, well short of COMMAND-MS
-10000 constant HELD-MS                  \ past a frame's load, BOX-MS and its click or kill on a loaded host
-\ LATE's window. Chrome sleeps SLOW-S before it starts, past LATE-MS, so a
-\ limit started before the launch ends before the navigation; the navigation
-\ of /open must end within LATE-MS; and the sleep and Chrome's start after it
-\ both fall in the first command's wait, so SLOW-S plus that start must stay
-\ under COMMAND-MS, 30 s, which the product sets and a test does not. At load
-\ 108-139 Chrome took up to 10.3 s to start after the sleep, and the
-\ navigation with Chrome's close up to 6.8 s: 10 s and 11 s leave about 19 s
-\ for the start, past both by 1.5 to 2 times, the most COMMAND-MS allows.
-11 constant SLOW-S
-10000 constant LATE-MS
+\ LATE's window. Chrome sleeps SLOW-S before it starts, as long as LATE-MS,
+\ so a limit started before the launch ends before Chrome starts and the
+\ navigation after it; the navigation of /open must end within LATE-MS; and
+\ the sleep and Chrome's start after it both fall in the first command's
+\ wait, so SLOW-S plus that start must stay under COMMAND-MS, 30 s, which the
+\ product sets and a test does not. LATE-MS is past a navigation; at load
+\ 108-139 Chrome took up to 10.3 s to start after the sleep, which the 26 s
+\ left passes by 2.5 times.
+4 constant SLOW-S
+4000 constant LATE-MS
 1500 constant BOX-MS
 $40000 constant FAT-KB                  \ 256 MiB: far past a renderer's own
 256 constant SEEN-CAP
@@ -615,6 +616,8 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    SEEN SEEN-U @ >str s" Chrome/" STR:CONTAINS? TTRUE
    SEEN SEEN-U @ >str s" HeadlessChrome" STR:CONTAINS? TFALSE ;
 
+4000 constant HELD-MS                   \ past the navigation's 403, before which the limit throws E-SILENT
+
 : HELD ( -- )
    s" /held" URL HELD-MS >MS TIMED drop  OUT-N @ {: o:n :}
    ANSWERED-AT @ HELD-AT @ - 1000000 / {: took:n :}
@@ -638,20 +641,26 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" the cookie lines hold cf_clearance" T-LABEL
    JAR @ VEC:BYTES s\" \tcf_clearance\t" STR:CONTAINS? TTRUE ;
 
+\ Past the navigation, the frame's load, BOX-MS, the next look and the click
+\ reaching /box-click, on a loaded host.
+10000 constant STANDS-MS
+
 : STANDS ( -- )
    0 CLICK-N !
-   s" /box-stands" URL HELD-MS >MS TIMED drop  OUT-N @ {: o:n :}
+   s" /box-stands" URL STANDS-MS >MS TIMED drop  OUT-N @ {: o:n :}
    ANSWERED-AT @ STANDS-AT @ - 1000000 / {: took:n :}
    s" a challenge that stands after its checkbox is ticked is held" T-LABEL
    o 2 T=
    s" held answers at the limit of its request" T-LABEL
-   took HELD-MS COMMAND-MS + 2 / < TTRUE
+   took STANDS-MS COMMAND-MS + 2 / < TTRUE
    s" the checkbox was clicked once" T-LABEL
    CLICK-N @ 1 T= ;
 
+4000 constant QUIET-MS                  \ past /quiet's request reaching the server, which sets QUIET-AT
+
 : QUIET ( -- )
    0 QUIET-AT !
-   s" /quiet" URL HELD-MS >MS TIMED {: code:n :}
+   s" /quiet" URL QUIET-MS >MS TIMED {: code:n :}
    ANSWERED-AT @ QUIET-AT @ - 1000000 / {: took:n :}
    HUSH TASK:SIGNAL-SEM
    s" a site that answers nothing throws E-SILENT" T-LABEL
@@ -659,7 +668,7 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" its text names Page.navigate" T-LABEL
    WHY @ VEC:BYTES s" Page.navigate" STR:CONTAINS? TTRUE
    s" E-SILENT answers at the limit of its request" T-LABEL
-   took HELD-MS COMMAND-MS + 2 / < TTRUE ;
+   took QUIET-MS COMMAND-MS + 2 / < TTRUE ;
 
 : CRASH ( -- )
    0 CRASHING-AT !
@@ -672,9 +681,13 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" the crash answers before the limit" T-LABEL
    took LIMIT-MS < TTRUE ;
 
+\ Past the navigation, the frame's load, its fill and kill, and a look after
+\ the crash, which must pass it by, on a loaded host.
+10000 constant FELL-MS
+
 : FELL ( -- )
    0 FALLING-AT !  0 SHOT-N !
-   s" /frame-crashing" URL HELD-MS >MS TIMED {: code:n :}
+   s" /frame-crashing" URL FELL-MS >MS TIMED {: code:n :}
    ANSWERED-AT @ FALLING-AT @ - 1000000 / {: took:n :}
    s" the frame's renderer, and it alone, was killed" T-LABEL
    SHOT-N @ 1 T=
@@ -683,7 +696,7 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" it is held" T-LABEL
    OUT-N @ 2 T=
    s" held answers at the limit of its request" T-LABEL
-   took HELD-MS COMMAND-MS + 2 / < TTRUE ;
+   took FELL-MS COMMAND-MS + 2 / < TTRUE ;
 
 : REVIVED ( -- )
    0 SHOT-N !  0 CLICK-N !
