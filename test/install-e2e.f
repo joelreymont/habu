@@ -17,7 +17,13 @@
 \ whose bin/ lacks the library is refused. Each install leaves the scratch
 \ HOME's .local/bin/hb a link reading ../lib/habu/bin/hb that resolves to the
 \ installed engine, whether it found none, a regular file (DEAD, beside a
-\ bin/hb.next a dead install left) or a link elsewhere (BOTH).
+\ bin/hb.next a dead install left) or a link elsewhere (BOTH). Tree C is a jj
+\ workspace: with a tracked file changed, its install is refused, the file's
+\ path in its message, and the link still names the tree it named; with the
+\ file back and a file under src/ that its .gitignore names, its install is
+\ refused, that path in its message; with that file gone, its installed
+\ REVISION holds the working-copy commit's parent; with no jj on PATH, its
+\ install is refused, the reason in its message, and the link is unchanged.
 require src/core/exit-status.f
 require src/lib/string.f
 require src/lib/test/assert.f
@@ -27,6 +33,7 @@ require src/lib/fs-mutate.f
 require src/lib/fs-list.f
 require src/lib/fs-identity.f
 require src/lib/process.f
+require src/lib/process-env.f
 require src/lib/spawn.f
 require src/lib/engine-candidate.f
 require src/lib/vector.f
@@ -42,6 +49,11 @@ create ROOT PATH-CAP allot variable ROOT-U
 create HOME PATH-CAP allot variable HOME-U
 create TREE-A PATH-CAP allot variable TREE-A-U
 create TREE-B PATH-CAP allot variable TREE-B-U
+create TREE-C PATH-CAP allot variable TREE-C-U
+create JJ-EXE PATH-CAP allot variable JJ-EXE-U
+create JJ-CONF PATH-CAP allot variable JJ-CONF-U
+create REV-C PATH-CAP allot variable REV-C-U
+create PREV PATH-CAP allot variable PREV-U
 create READER PATH-CAP allot variable READER-U
 create ENGINE PATH-CAP allot variable ENGINE-U
 create TREES PATH-CAP allot variable TREES-U
@@ -60,6 +72,11 @@ variable TREES-N
 : HOME$ ( -- str ) HOME HOME-U @ >str ;
 : TREE-A$ ( -- str ) TREE-A TREE-A-U @ >str ;
 : TREE-B$ ( -- str ) TREE-B TREE-B-U @ >str ;
+: TREE-C$ ( -- str ) TREE-C TREE-C-U @ >str ;
+: JJ-EXE$ ( -- str ) JJ-EXE JJ-EXE-U @ >str ;
+: JJ-CONF$ ( -- str ) JJ-CONF JJ-CONF-U @ >str ;
+: REV-C$ ( -- str ) REV-C REV-C-U @ >str ;
+: PREV$ ( -- str ) PREV PREV-U @ >str ;
 : READER$ ( -- str ) READER READER-U @ >str ;
 : ENGINE$ ( -- str ) ENGINE ENGINE-U @ >str ;
 : TREES$ ( -- str ) TREES TREES-U @ >str ;
@@ -169,6 +186,19 @@ variable TREES-N
    s" src/install-race-x.f" S\" : RACE-X ( -- n ) 2 ;\n" RACE!
    s" src/install-race-y.f" S\" : RACE-Y ( -- n ) 2 ;\n" RACE! ;
 
+: RACE-C$ ( -- str ) s" src/install-race-x.f" ;
+: IGNORED-C$ ( -- str ) s" src/install-e2e-ignored.f" ;
+
+\ jj reads only the scratch config, which names the commits' author.
+: WRITE-C ( -- )
+   TREE-C$ COPY-TREE
+   RACE-C$ S\" : RACE-X ( -- n ) 3 ;\n" RACE!
+   s" .gitignore" S\" bin/\nsrc/install-e2e-ignored.f\n" RACE!
+   ROOT$ s" jj.toml" JJ-CONF FS:JOIN-PATH JJ-CONF-U !
+   JJ-CONF$ S\" [user]\nname = \qinstall-e2e\q\nemail = \qinstall-e2e@example.invalid\q\n[snapshot]\nmax-new-file-size = \q64MiB\q\n"
+   FS:WRITE-ALL
+   s" jj" JJ-EXE RESOLVE-EXECUTABLE JJ-EXE-U ! ;
+
 : READER+ ( str -- ) {: s:str :}
    READER$ s FS:APPEND-FILE ;
 
@@ -202,16 +232,19 @@ variable TREES-N
    HOME-PATHS!
    ROOT$ s" a" TREE-A FS:JOIN-PATH TREE-A-U !
    ROOT$ s" b" TREE-B FS:JOIN-PATH TREE-B-U !
-   WRITE-BUNDLE WRITE-A WRITE-B WRITE-READER ;
+   ROOT$ s" c" TREE-C FS:JOIN-PATH TREE-C-U !
+   WRITE-BUNDLE WRITE-A WRITE-B WRITE-C WRITE-READER ;
 
-: SPAWN-INSTALL ( str -- pid ) {: tree:str :}
+: INSTALL-REQUEST ( str -- PROCESS:request ) {: tree:str :}
    tree s" bin/hb" PATH FS:JOIN-PATH {: hbu:n :}
    PATH hbu >str PROCESS:NEW
    s" --load" PROCESS:ARG
    s" tools/install.f" PROCESS:ARG
    s" HOME" HOME$ PROCESS:ENV
-   tree PROCESS:CWD
-   PROCESS:SPAWN ;
+   s" JJ_CONFIG" JJ-CONF$ PROCESS:ENV
+   tree PROCESS:CWD ;
+
+: SPAWN-INSTALL ( str -- pid ) INSTALL-REQUEST PROCESS:SPAWN ;
 
 : INSTALLED ( pid -- )
    PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T= ;
@@ -383,11 +416,14 @@ variable TREES-N
    s" an install repoints a bin/hb that links elsewhere" T-LABEL
    HB-LINKED ;
 
-: REVISION-KEPT ( -- )
-   s" an install from a copy keeps its REVISION" T-LABEL
+: REVISION= ( str -- ) {: want:str :}
    LINK$ s" REVISION" PATH FS:JOIN-PATH {: u:n :}
    PATH u >str OUT IO-CAP FS:READ-ALL {: got:n :}
-   OUT got >str REV-A T$= ;
+   OUT got >str want T$= ;
+
+: REVISION-KEPT ( -- )
+   s" an install from a copy keeps its REVISION" T-LABEL
+   REV-A REVISION= ;
 
 \ The installed tree's rel is a file holding want.
 : BIN-HOLDS ( str str -- ) {: rel:str want:str :}
@@ -460,6 +496,87 @@ variable TREES-N
    LINK$ s" src/install-race-x.f" TO FS:JOIN-PATH TO-U !
    [: TO$ s" " FS:APPEND-FILE ;] DENIED ;
 
+\ A quiet jj command run in C.
+: JJ-REQUEST ( -- PROCESS:request )
+   JJ-EXE$ PROCESS:NEW
+   s" --quiet" PROCESS:ARG
+   s" HOME" HOME$ PROCESS:ENV
+   s" XDG_CONFIG_HOME" HOME$ PROCESS:ENV
+   s" JJ_CONFIG" JJ-CONF$ PROCESS:ENV
+   TREE-C$ PROCESS:CWD ;
+
+: JJ-RAN ( pid -- ) PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T= ;
+
+\ The parent of C's working-copy commit, the id a clean install records.
+: TAKE-PARENT ( -- )
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   JJ-REQUEST
+   s" log" PROCESS:ARG  s" -r" PROCESS:ARG  s" @-" PROCESS:ARG
+   s" --no-graph" PROCESS:ARG  s" -T" PROCESS:ARG  s" commit_id" PROCESS:ARG
+   1 >FD w PROCESS:FD
+   PROCESS:SPAWN {: child:pid :}
+   w FD>N close
+   0 OUT-U !  r DRAIN
+   child JJ-RAN
+   OUT REV-C OUT-U @ BYTE-COPY  OUT-U @ REV-C-U ! ;
+
+: COMMIT-C ( -- )
+   JJ-REQUEST s" git" PROCESS:ARG  s" init" PROCESS:ARG  PROCESS:SPAWN JJ-RAN
+   JJ-REQUEST s" commit" PROCESS:ARG  s" -m" PROCESS:ARG  s" tree" PROCESS:ARG
+   PROCESS:SPAWN JJ-RAN
+   TAKE-PARENT ;
+
+\ An install's stderr in OUT; its exit status.
+: STDERR-RC ( PROCESS:request -- n )
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   2 >FD w PROCESS:FD
+   PROCESS:SPAWN {: child:pid :}
+   w FD>N close
+   0 OUT-U !  r DRAIN
+   child PROCESS:WAIT PROCESS:STATUS>RC RC>N ;
+
+: LINK-READ ( ^u8 -- n ) {: buf:^ :} LINK$ buf PATH-CAP SPAN:MAKE FS:READ-LINK ;
+
+\ KEPT names habu-trees' entry s when the link does not name it.
+: UNLINKED ( str -- ) {: s:str :}
+   TREES$ s TO FS:JOIN-PATH TO-U !
+   TO$ LINK$ FS:SAMEFILE 0= if s KEEP-NAME then ;
+
+\ The install exits rc, text in its stderr, and leaves the link and the trees
+\ as they were, a tree the link does not name, which a sweep would remove,
+\ among them.
+: REFUSED ( PROCESS:request n str -- ) {: rc:n text:str :}
+   PREV LINK-READ PREV-U !
+   COUNT-TREES {: before:n :}
+   0 KEPT-U !  TREES$ [: UNLINKED ;] FS-LIST:EACH
+   KEPT-U @ 0<> TTRUE
+   STDERR-RC rc T=
+   OUT OUT-U @ >str text STR:CONTAINS? TTRUE
+   PATH LINK-READ {: n:n :}
+   PATH n >str PREV$ T$=
+   COUNT-TREES before T=
+   KEPT$ FS:DIR? TTRUE ;
+
+\ The scratch root holds no jj, so a PATH of it alone hides jj from the install.
+: JJ-TREE ( -- )
+   COMMIT-C
+   s" an install from a jj workspace that changes a tracked file is refused" T-LABEL
+   TREE-C$ INTO!
+   RACE-C$ S\" : RACE-X ( -- n ) 4 ;\n" RACE!
+   TREE-C$ INSTALL-REQUEST EXIT-STATUS:DATAERR s" M src/install-race-x.f" REFUSED
+   s" an install from a jj workspace with a file jj ignores under src/ is refused" T-LABEL
+   RACE-C$ S\" : RACE-X ( -- n ) 3 ;\n" RACE!
+   IGNORED-C$ S\" \\ a file C's .gitignore names\n" RACE!
+   TREE-C$ INSTALL-REQUEST EXIT-STATUS:DATAERR
+   S\" does not hold:\nsrc/install-e2e-ignored.f" REFUSED
+   INTO$ IGNORED-C$ TO FS:JOIN-PATH TO-U !  TO$ FS:REMOVE-FILE
+   s" an install from a clean jj workspace records its parent" T-LABEL
+   TREE-C$ INSTALL
+   REV-C$ REVISION=
+   s" an install from a jj workspace where jj cannot run is refused" T-LABEL
+   TREE-C$ INSTALL-REQUEST s" PATH" ROOT$ PROCESS:ENV
+   EXIT-STATUS:UNAVAILABLE s" jj could not start" REFUSED ;
+
 \ Gives the installed trees' directories the owner's write back, so the exit
 \ cleanup removes the scratch root.
 : THAW ( -- )
@@ -477,7 +594,7 @@ variable TREES-N
    DOCS-KEPT
    NO-TEST
    READ-ONLY
-   IN-FLIGHT FRESH DEAD BOTH ;
+   IN-FLIGHT FRESH DEAD BOTH JJ-TREE ;
 
 public
 

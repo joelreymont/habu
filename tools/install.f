@@ -32,13 +32,17 @@
 \ the scan cannot see, or one still inside exec while two installs pass) fails
 \ `include: cannot open`. Installs hold a lock on habu-trees; a failed one is
 \ finished by running it again. The tool signs nothing (the build signs).
-\ When the root is a jj workspace, the tree's REVISION holds the id of the
-\ working-copy commit jj snapshots after the copy, or of its one parent when
-\ that commit changes nothing, so an install from a clean checkout names a
-\ commit others can fetch; that commit holds only the files jj tracks. When
-\ jj gives no id, the tree's REVISION is a copy of the root's, so a copy of an
-\ installed tree installs as the tree it copies; with neither, the tree has no
-\ REVISION, a line says why, and the install goes on.
+\ When the root holds a .jj directory, jj snapshots its working-copy commit
+\ before the install writes anything, and the install stops and installs
+\ nothing when that commit changes files (it names them as jj summarizes
+\ them), when it has several parents (it names their ids), when the copy would
+\ carry a file under src/, tools/ or docs/ that the parent does not hold, one
+\ jj ignores or leaves untracked (it names them all), or when jj gives no id or
+\ no file list (it says why): the tree must be one commit. bin/, the engine, is
+\ outside that rule. Otherwise the tree's REVISION holds the id of that
+\ commit's one parent. A root with no .jj, such as a copy of an installed tree,
+\ has its REVISION copied, so the copy installs as the tree it copies; with
+\ none, the tree has no REVISION, a line says why, and the install goes on.
 
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -50,14 +54,19 @@ require src/core/include.f
 require src/core/exit-status.f
 require src/lib/error.f
 require src/lib/fmt.f
+require src/lib/string.f
 require src/lib/process.f
 require src/lib/process-env.f
 require src/lib/process-command.f
 require src/lib/vector.f
 require src/lib/heap.f
+require src/lib/map-core.f
+require src/lib/map.f
 require src/compiler/target/model.f
 
 package INSTALL
+
+private
 
 create LIB PATH-CAP allot           variable LIB-U
 create LIB-TREES PATH-CAP allot     variable LIB-TREES-U
@@ -80,6 +89,7 @@ create MSG PATH-CAP 64 + allot
 
 365 constant MODE-0555
 292 constant MODE-0444
+10 constant LF
 
 : LIB$ ( -- str ) LIB LIB-U @ >str ;
 : LIB-TREES$ ( -- str ) LIB-TREES LIB-TREES-U @ >str ;
@@ -224,37 +234,49 @@ create MSG PATH-CAP 64 + allot
 : WHY-N ( str n ^VEC:vector<u8> -- ) {: s:str n:n why:^ :}
    s why VEC:APPEND  n FMT:INT$ why VEC:APPEND ;
 
-: EXITED ( CMD:command n ^VEC:vector<u8> ^VEC:vector<u8> -- CMD:command )
-   {: rc:n id:^ why:^ :}
-   rc 0<> if s" jj exited with status " rc why WHY-N exit then
-   CMD:OUT$ {: out:str :}
-   out STR:LEN 0= if s" jj printed no id" why VEC:APPEND exit then
-   out id VEC:APPEND ;
+: EXITED ( CMD:command n ^VEC:vector<u8> -- CMD:command bool )
+   {: rc:n why:^ :}
+   rc 0= if true exit then
+   s" jj exited with status " rc why WHY-N
+   CMD:ERR$ STR:TRIM {: err:str :}
+   err STR:LEN 0<> if s" : " why VEC:APPEND  err why VEC:APPEND then
+   false ;
 
 : SIGNALED ( n ^VEC:vector<u8> -- ) {: sig:n why:^ :}
    s" jj was killed by signal " sig why WHY-N ;
 
+: TIMED-OUT ( ^VEC:vector<u8> -- ) {: why:^ :}
+   s" jj gave no answer in " JJ-WAIT-MS 1000 / why WHY-N
+   s"  s" why VEC:APPEND ;
+
+\ Runs the command's jj: true when it exits 0, else why says how it ended.
+: RAN ( CMD:command ^VEC:vector<u8> -- CMD:command bool ) {: why:^ :}
+   JJ$ JJ-WAIT-MS >MS CMD:RUN-OUTCOME
+   MATCH PROCESS:ending
+     exited OF why EXITED ENDOF
+     signaled OF why SIGNALED false ENDOF
+     timeout OF why TIMED-OUT false ENDOF
+   ;MATCH ;
+
+\ jj prints the ids of the working-copy commit's parents, a space between two,
+\ a line feed and what `jj diff --summary -r @` prints for the files that
+\ commit changes.
 : JJ-ARGS ( CMD:command -- CMD:command )
    s" log" CMD:ARG+  s" -r" CMD:ARG+  s" @" CMD:ARG+
    s" -R" CMD:ARG+  SOURCE-ROOT:CWD$ CMD:ARG+
    s" --color" CMD:ARG+  s" never" CMD:ARG+
    s" --no-graph" CMD:ARG+
    s" -T" CMD:ARG+
-   s\" if(empty && parents.len() == 1, parents.map(|p| p.commit_id()).join(\q\q), commit_id)"
+   s\" parents.map(|p| p.commit_id()).join(\q \q) ++ \q\\n\q ++ self.diff().summary()"
    CMD:ARG+ ;
-
-: TIMED-OUT ( ^VEC:vector<u8> -- ) {: why:^ :}
-   s" jj gave no answer in " JJ-WAIT-MS 1000 / why WHY-N
-   s"  s" why VEC:APPEND ;
 
 : ASK ( CMD:command ^VEC:vector<u8> ^VEC:vector<u8> -- CMD:command )
    {: id:^ why:^ :}
-   JJ-ARGS  JJ$ JJ-WAIT-MS >MS CMD:RUN-OUTCOME
-   MATCH PROCESS:ending
-     exited OF id why EXITED ENDOF
-     signaled OF why SIGNALED ENDOF
-     timeout OF why TIMED-OUT ENDOF
-   ;MATCH ;
+   JJ-ARGS  why RAN 0= if exit then
+   CMD:OUT$ {: out:str :}
+   out LF STR:CUT {: ids:str rest:str cut:bool :}
+   ids STR:LEN 0= if s" jj printed no id" why VEC:APPEND exit then
+   out id VEC:APPEND ;
 
 : ASK-JJ ( ^VEC:vector<u8> ^VEC:vector<u8> -- )
    {: id:^ why:^ :}
@@ -278,23 +300,118 @@ create MSG PATH-CAP 64 + allot
    [: id why ASK-JJ ;] catch {: rc:n :}
    rc 0<> if rc why FAILED then ;
 
-\ Only asking jj is caught; a failed write or copy of REVISION fails the
-\ install.
-: SETTLE ( ^VEC:vector<u8> ^VEC:vector<u8> -- )
+\ The install stops with head and then body, the body's last line feed left
+\ to die.
+: REFUSE ( str str n -- ) {: head:str body:str rc:n :}
+   body STR:LEN  body S\" \n" STR:ENDS-WITH? if 1 - then {: len:n :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: msg:^ :}
+   head msg VEC:APPEND
+   body STR:DATA len >str msg VEC:APPEND
+   msg VEC:BYTES rc die ;
+
+
+\ jj prints the repository path of each file the commit holds, each ended by a
+\ NUL; the commit's id fixes its files, so jj takes no second snapshot.
+: LIST-ARGS ( CMD:command str -- CMD:command ) {: rev:str :}
+   s" file" CMD:ARG+  s" list" CMD:ARG+  s" -r" CMD:ARG+  rev CMD:ARG+
+   s" -R" CMD:ARG+  SOURCE-ROOT:CWD$ CMD:ARG+
+   s" --ignore-working-copy" CMD:ARG+
+   s" --color" CMD:ARG+  s" never" CMD:ARG+
+   s" -T" CMD:ARG+  s\" path ++ \q\\0\q" CMD:ARG+ ;
+
+: NULS ( str -- n ) {: s:str :}
+   0  s STR:LEN 0 ?do s STR:DATA i + c@ 0= if 1+ then loop ;
+
+: HELD+ ( str ^n -- ) {: p:str m:^ :}
+   p STR:LEN 0= if exit then
+   0 m p MAP:SET ;
+
+\ Names path p, ended by a line feed, when the parent's files m do not hold it.
+: UNHELD ( str ^n ^VEC:vector<u8> -- ) {: p:str m:^ names:^ :}
+   p SOURCE-ROOT:CWD$ STR:LEN BELOW {: rel:str :}
+   m rel MAP:HAS? if exit then
+   rel names VEC:APPEND  S\" \n" names VEC:APPEND ;
+
+\ The copy walk's files, without CARRY?'s directories.
+: UNHELD-TREE ( str ^n ^VEC:vector<u8> -- ) {: dir:str m:^ names:^ :}
+   dir FROM! FROM$ [: FS:SYMLINK? 0= ;] [: m names UNHELD ;] FS:WALK-FILES-IF ;
+
+: UNHELD-IN ( str ^n ^VEC:vector<u8> -- ) {: paths:str m:^ names:^ :}
+   paths 0 [: m HELD+ ;] STR:EACH-SPLIT
+   s" src" m names UNHELD-TREE
+   s" tools" m names UNHELD-TREE
+   s" docs/forth-card.md" FROM! FROM$ m names UNHELD
+   s" docs/forth.md" FROM! FROM$ m names UNHELD ;
+
+\ The map's keys are paths' bytes, borrowed from jj's output.
+: UNHELD-ALL ( str ^VEC:vector<u8> -- ) {: paths:str names:^ :}
+   HEAP:ALLOCATOR  paths NULS 2 * 1 max >COUNT  MAP:IN {: m:^ :}
+   [: paths m names UNHELD-IN ;]
+   [: HEAP:ALLOCATOR m BYTE-VIEW ALLOC:FREE ;] finally ;
+
+: LISTED ( CMD:command ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8>
+           -- CMD:command )
+   {: id:^ why:^ names:^ :}
+   id VEC:BYTES LIST-ARGS  why RAN 0= if exit then
+   CMD:OUT$ names UNHELD-ALL ;
+
+: LIST-JJ ( ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: id:^ why:^ names:^ :}
+   [: id why names LISTED ;] CMD:WITH-COMMAND ;
+
+\ The install stops when the copy would carry a file the parent id does not
+\ hold.
+: CARRIED-IN ( ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: id:^ why:^ names:^ :}
+   id why names LIST-JJ
+   why VEC:COUNT 0<> if
+      s" install: the root holds .jj, but jj listed no files: " why VEC:BYTES
+      EXIT-STATUS:UNAVAILABLE REFUSE
+   then
+   names VEC:COUNT 0= if exit then
+   S\" install: the tree must be one commit, but it would carry files its parent does not hold:\n"
+   names VEC:BYTES EXIT-STATUS:DATAERR REFUSE ;
+
+: CARRIED ( ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: id:^ why:^ :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: names:^ :}
+   [: id why names CARRIED-IN ;] [: names VEC:DELETE ;] finally ;
+
+: ASK-COMMIT ( ^VEC:vector<u8> ^VEC:vector<u8> -- )
    {: id:^ why:^ :}
    id why ANSWER
-   why VEC:COUNT 0= if s" REVISION" TO!  TO$ id VEC:BYTES FS:WRITE-ALL exit then
-   s" REVISION" FROM! FROM$ FS:FILE? if FROM$ CARRY exit then
-   s" install: no revision recorded: " type why VEC:BYTES type cr ;
+   why VEC:COUNT 0<> if
+      s" install: the root holds .jj, but jj gave no id: " why VEC:BYTES
+      EXIT-STATUS:UNAVAILABLE REFUSE
+   then
+   id VEC:BYTES LF STR:CUT drop {: ids:str changes:str :}
+   changes STR:LEN 0<> if
+      S\" install: the tree must be a commit, but its jj working copy changes:\n"
+      changes EXIT-STATUS:DATAERR REFUSE
+   then
+   ids STR:SPACE STR:CUT {: first:str rest:str several:bool :}
+   several if
+      s" install: the tree must be one commit, but its jj working copy merges "
+      ids EXIT-STATUS:DATAERR REFUSE
+   then
+   id ids STR:LEN VEC:RESIZE-N
+   id why CARRIED ;
 
-: RECORD-WHY ( ^VEC:vector<u8> -- )
-   {: id:^ :}
+\ Asked before anything is written, so a refused tree leaves the installation
+\ as it was. A root with no .jj leaves id empty; a root with one leaves id
+\ holding only the parent's id, or the install stops.
+: ASK-TREE ( ^VEC:vector<u8> -- ) {: id:^ :}
+   s" .jj" FROM! FROM$ FS:DIR? 0= if exit then
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: why:^ :}
-   [: id why SETTLE ;] [: why VEC:DELETE ;] finally ;
+   [: id why ASK-COMMIT ;] [: why VEC:DELETE ;] finally ;
 
-: RECORD ( -- )
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: id:^ :}
-   [: id RECORD-WHY ;] [: id VEC:DELETE ;] finally ;
+\ A failed write or copy of REVISION fails the install.
+: RECORD ( ^VEC:vector<u8> -- ) {: id:^ :}
+   id VEC:COUNT 0= if
+      s" REVISION" FROM! FROM$ FS:FILE? if FROM$ CARRY exit then
+      s" install: no revision recorded: the root holds no .jj" type cr exit
+   then
+   s" REVISION" TO!  TO$ id VEC:BYTES FS:WRITE-ALL ;
 
 
 \ The tree's copy of each bundle entry, read through any link.
@@ -321,7 +438,7 @@ create MSG PATH-CAP 64 + allot
    s" bin/hb" TO! TO$ MODE-0555 FS:CHMOD-MODE ;
 
 \ The answer FS:MKTEMP-DIR-IN gives is transient, so TREE copies it.
-: BUILD ( -- )
+: BUILD ( ^VEC:vector<u8> -- ) {: id:^ :}
    LIB-TREES$ s" tree" FS:MKTEMP-DIR-IN {: dir:str :}
    dir STR:DATA TREE dir STR:LEN BYTE-COPY dir STR:LEN TREE-U !
 
@@ -333,7 +450,7 @@ create MSG PATH-CAP 64 + allot
    s" bin/hb.map" FROM! FROM$ CARRY
    s" bin/hb" FROM! FROM$ CARRY
    [: CARRY-BUNDLED ;] EACH-BUNDLED
-   RECORD
+   id RECORD
    FREEZE ;
 
 \ Renames link next over link and syncs link's directory; when only the sync
@@ -357,18 +474,23 @@ create MSG PATH-CAP 64 + allot
    HB-NEXT$ HB$ s" install: ~/.local/bin not synced" PLACE ;
 
 
-: MAIN ( -- )
-   PATHS!
+: INSTALL-TREE ( ^VEC:vector<u8> -- ) {: id:^ :}
    CHECK
+   id ASK-TREE
    LIB-TREES$ FS:MAKE-DIRS
    LIB-TREES$ FS-LOCK:OPEN-DIR {: held:fd :}
    held FS-LOCK:WAIT
    SWEEP
-   BUILD
+   id BUILD
    PUBLISH
    LINK-HB
    held FD>N close
    s" install: installed into " type TREE$ type cr ;
+
+: MAIN ( -- )
+   PATHS!
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: id:^ :}
+   [: id INSTALL-TREE ;] [: id VEC:DELETE ;] finally ;
 
 MAIN
 ;package
