@@ -86,16 +86,13 @@ package HTTP
    HINT-STOPPER ;
 \ The calling task's record: a handler or its task's exit cleanup reads it.
 : HTTP-TEST:OWN-LATE-UNTAKEN? ( -- bool ) SELF-CONN LATE-LEFT@ UNTAKEN = ;
-\ Its request's deadline passed, and the body timeout from now on: none shares
-\ that deadline.
-: HTTP-TEST:PART-DEADLINES ( option<n> -- )
-   0 SELF-CONN CONN-REQUEST-DEADLINE !
+\ The body timeout from now on, which a running server's body reads take at
+\ their start and at each fill.
+: HTTP-TEST:BODY-TIMEOUT! ( option<n> -- )
    BODY-TIMEOUT-MS ! ;
-\ No body timeout, as before any BODY-TIMEOUT!: a body shares START's deadline.
+\ No body timeout, as before any BODY-TIMEOUT!: a body's window is IDLE-MS.
 : HTTP-TEST:BODY-TIMEOUT-RESET ( -- )
    OPTION:NONE BODY-TIMEOUT-MS ! ;
-\ Its request's deadline, a mono-ns, which a body read with no body timeout takes.
-: HTTP-TEST:OWN-DEADLINE ( -- ^n ) SELF-CONN CONN-REQUEST-DEADLINE ;
 \ Whether its socket holds bytes it has not read.
 : HTTP-TEST:OWN-UNREAD? ( -- bool )
    SELF-CONN CONN-SERVING @ TCP4:UNREAD
@@ -663,8 +660,8 @@ variable UNWATCHED                \ nonzero: the client asks BODY-TAKEN no more
    code 0<> if code throw then ;
 
 
-\ Whether no body timeout is set, so a body shares START's deadline.
-: BODY-SHARED? ( -- bool )
+\ Whether no body timeout is set, so a body's window is the server's idle.
+: NO-BODY-TIMEOUT? ( -- bool )
    HTTP:BODY-TIMEOUT MATCH option
       none OF true ENDOF
       some OF drop false ENDOF
@@ -678,23 +675,16 @@ variable UNWATCHED                \ nonzero: the client asks BODY-TAKEN no more
    ;MATCH ;
 
 
-\ Asks for its body past both the request's deadline and the body timeout the
-\ server started with, counted from the head, under a body timeout far off.
+\ Asks for its body past the body timeout the server started with, counted
+\ from the head, under a body timeout far off.
 : LATE-READ ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
    mono-ns BODY-MS TIME:NS-PER-MS * + {: expiry:n :}
    [: mono-ns expiry > ;] TEST-WAIT:POLL
-   FAR-MS OPTION:SOME HTTP-TEST:PART-DEADLINES
+   FAR-MS OPTION:SOME HTTP-TEST:BODY-TIMEOUT!
    asked answer WATCHED-ECHO ;
 
 
-200 constant SHARED-MS
-
-
-\ ECHO, its request's deadline moved to where a server started at SHARED-MS, not
-\ FAR-MS, puts it: no head is read under the short bound.
-: SHARED-ECHO ( HTTP:request HTTP:response -- )
-   SHARED-MS FAR-MS - TIME:NS-PER-MS * HTTP-TEST:OWN-DEADLINE +!
-   ECHO ;
+200 constant SHARED-MS            \ the idle of a server whose cases wait it out
 
 
 \ Past 1 MiB: the writer's storage grows with the body.
@@ -939,13 +929,13 @@ variable LATE-BODY-SENT
 variable BODY-UNTAKEN              \ nonzero: LATE-BODY's read took no late budget
 
 
-\ Reads its body once the peer has sent it, under a request deadline already
-\ passed and no body timeout; then answers the body.
+\ Reads its body once the peer has sent it, under a body timeout of 0, whose
+\ deadline has passed as the read begins; then answers the body.
 : LATE-BODY ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    1 LATE-BODY-BEGUN !
    [: LATE-BODY-SENT @ 0<> ;] TEST-WAIT:POLL
-   OPTION:NONE HTTP-TEST:PART-DEADLINES
+   0 OPTION:SOME HTTP-TEST:BODY-TIMEOUT!
    asked HTTP:BODY$ {: bytes:str :}
    HTTP-TEST:OWN-LATE-UNTAKEN? bool>n BODY-UNTAKEN !
    answer bytes HTTP:BODY!
@@ -1017,9 +1007,7 @@ variable CAPPED-TAKEN
    s" GET" s" /api/cookie" [: COOKIE ;] HTTP:ROUTE
    s" POST" s" /api/swallow" 3 [: SWALLOW ;] HTTP:ROUTE-CAPPED
    s" POST" s" /api/body-probe" [: BODY-PROBE ;] HTTP:ROUTE
-   s" POST" s" /api/watched-echo" [: WATCHED-ECHO ;] HTTP:ROUTE
    s" POST" s" /api/late-read" [: LATE-READ ;] HTTP:ROUTE
-   s" POST" s" /api/shared-echo" [: SHARED-ECHO ;] HTTP:ROUTE
    s" POST" s" /api/large-echo" [: LARGE-ECHO ;] HTTP:ROUTE
    s" GET" s" /api/serving-keep" [: SERVING-KEEP ;] HTTP:ROUTE
    s" GET" s" /api/serving-check" [: SERVING-CHECK ;] HTTP:ROUTE
@@ -2601,6 +2589,13 @@ variable V6-TARGET
    ;MATCH ;
 
 
+\ Whether the server answered 408, then closed: a handler's body read its peer
+\ left silent past the body's window.
+: TIMED-OUT? ( TCP4:connection -- bool )
+   RAW-DRAIN
+   s" HTTP/1.1 408" BEGINS?  s" Connection: close" HAS?  and ;
+
+
 \ Whether the server has written to the connection or closed it.
 : ANSWERED? ( TCP4:connection -- bool )
    TCP4:READABLE?
@@ -2849,7 +2844,7 @@ variable V6-TARGET
 
 
 \ Timeout and STOP can interrupt an allocated body. A fresh request is served
-\ after timeout; a stop waits to its bound for a body read and a head read its
+\ after a 408; a stop waits to its bound for a body read and a head read its
 \ stalled peer holds, their deadlines far off, and kills each reader; a fresh
 \ server serves after STOP.
 : LARGE-INTERRUPTED-CASES ( -- )
@@ -2857,7 +2852,7 @@ variable V6-TARGET
    LOOPBACK 0 FAR-MS SERVE-ON
    RAW-OPEN {: late:TCP4:connection :}
    late LARGE-HALF
-   late CLOSED-WITHIN? TTRUE
+   late TIMED-OUT? TTRUE
    late TCP4:CLOSE DROP-TCP-STATUS
    SHORT-DRAIN-CASE
    OVER-DEADLINE-CASE
@@ -3170,16 +3165,17 @@ variable V6-TARGET
    $100000 HTTP:BODY-CAP! ;
 
 
-\ With no body timeout, a body its peer never sends ends at the request's
-\ deadline, SHARED-MS past the start of its head's read.
-: SHARED-DEADLINE-CASE ( -- )
-   s" default body deadline" T-LABEL
+\ With no body timeout, a body whose peer goes silent mid-body ends once it has
+\ been silent for the server's idle, SHARED-MS: its handler's read is answered
+\ 408, then the connection closes.
+: SILENT-BODY-CASE ( -- )
+   s" a body silent past the server's idle is answered 408, then closed" T-LABEL
    0 ECHO-HITS atomic!
-   LOOPBACK 0 FAR-MS SERVE-ON
+   LOOPBACK 0 SHARED-MS SERVE-ON
    mono-ns {: began:n :}
    RAW-OPEN {: old:TCP4:connection :}
-   old s\" POST /api/shared-echo HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n" RAW-SEND
-   old CLOSED-WITHIN? TTRUE
+   old s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\no" RAW-SEND
+   old TIMED-OUT? TTRUE
    mono-ns began - SHARED-MS TIME:NS-PER-MS * >= TTRUE
    old TCP4:CLOSE DROP-TCP-STATUS
    ECHO-HITS atomic@ 0 T=
@@ -3203,8 +3199,8 @@ variable V6-TARGET
    drop ;
 
 
-\ The second byte is sent after the first was read, so a body deadline already
-\ passed at BODY$, whose late budget is at most the first, never reads it.
+\ The body's read takes the window in force at BODY$, from BODY$: LATE-READ sets
+\ a far one only once the 1 ms one START took has passed since the head.
 : OWN-DEADLINE-CASE ( -- )
    s" body deadline starts at BODY$" T-LABEL
    1 HTTP:BODY-TIMEOUT!
@@ -3226,16 +3222,16 @@ variable V6-TARGET
    T-LABEL-CLEAR ;
 
 
-\ A body timeout of -1 sets no body deadline: a body sent past the request's,
-\ SHARED-MS past the start of its head's read, is read whole.
+\ A body timeout of -1 sets no body deadline: a body sent past the server's
+\ idle, SHARED-MS, is read whole.
 : ENDLESS-BODY-CASE ( -- )
-   s" a body timeout of -1 reads a body sent past the request's deadline" T-LABEL
+   s" a body timeout of -1 reads a body sent past the server's idle" T-LABEL
    -1 HTTP:BODY-TIMEOUT!
    0 ECHO-HITS atomic!
-   LOOPBACK 0 FAR-MS SERVE-ON
+   LOOPBACK 0 SHARED-MS SERVE-ON
    mono-ns {: began:n :}
    RAW-OPEN {: late:TCP4:connection :}
-   late s\" POST /api/shared-echo HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" RAW-SEND
+   late s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" RAW-SEND
    [: mono-ns began - SHARED-MS 2 * TIME:NS-PER-MS * >= ;] TEST-WAIT:POLL
    late s" ok" RAW-SEND
    late RAW-DRAIN
@@ -3249,7 +3245,7 @@ variable V6-TARGET
 
 
 \ A body timeout of 0 sets the body's deadline where its read begins: a body
-\ whose second byte is not there then gets no answer.
+\ whose second byte is not there then is answered 408.
 : NOW-BODY-CASE ( -- )
    s" a body timeout of 0 reads only the bytes there as the read begins" T-LABEL
    0 HTTP:BODY-TIMEOUT!
@@ -3257,7 +3253,7 @@ variable V6-TARGET
    LOOPBACK 0 FAR-MS SERVE-ON
    RAW-OPEN {: part:TCP4:connection :}
    part s\" POST /api/chat HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\no" RAW-SEND
-   part CLOSED-WITHIN? TTRUE
+   part TIMED-OUT? TTRUE
    part TCP4:CLOSE DROP-TCP-STATUS
    ECHO-HITS atomic@ 0 T=
    HTTP:STOP
@@ -3266,47 +3262,107 @@ variable V6-TARGET
 
 
 50 constant SLOW-MS
-20000 constant SLOW-BYTES         \ far more one-byte reads than SLOW-MS allows
-variable LAST-SENT                \ mono-ns before the send of the last byte seen read
+50 constant PACE-MS               \ the gap between a paced send's pieces
+400 constant PACE-WINDOW-MS       \ a body timeout paced gaps stay under
 
-\ Each byte is sent once the one before was read, until the read is over.
-: SEND-SLOWLY ( TCP4:connection -- ) {: conn:TCP4:connection :}
-   0 LAST-SENT !
-   SLOW-BYTES 0 ?do
+
+\ Sends the bytes n at a time, each piece PACE-MS after the one before began,
+\ the first PACE-MS after the mono-ns given; the widest span, in ns, from the
+\ start of one piece's send, or that mono-ns, to the end of the next one's.
+: PACE-SEND ( TCP4:connection str n n -- n )
+   {: conn:TCP4:connection bytes:str size:n began:n :}
+   0 began
+   bytes STR:LEN 0 ?do {: widest:n last:n :}
+      [: mono-ns last - PACE-MS TIME:NS-PER-MS * >= ;] TEST-WAIT:POLL
+      mono-ns {: now:n :}
+      conn bytes STR:DATA i + bytes STR:LEN i - size min >str RAW-SEND
+      widest mono-ns last - max now
+   size +loop
+   drop ;
+
+
+\ Sends a head, then its body n bytes at a time, PACE-MS apart, and reads the
+\ answer. Nagle is off, so that no piece waits for a delayed ACK. A sender that
+\ stalled for the window shows nothing, so the request is sent again.
+: PACED-ASK ( str str n -- ) {: head:str body:str size:n :}
+   begin
+      RAW-OPEN {: paced:TCP4:connection :}
+      paced true TCP4:NODELAY! DROP-TCP-STATUS
       mono-ns {: began:n :}
+      paced head RAW-SEND
+      paced body size began PACE-SEND {: widest:n :}
+      paced RAW-DRAIN
+      paced TCP4:CLOSE DROP-TCP-STATUS
+      widest PACE-WINDOW-MS TIME:NS-PER-MS * >=
+   while repeat ;
+
+
+\ A body whose pieces come closer together than its body timeout is read whole,
+\ though they take longer than it all told.
+: PACED-BODY-CASE ( -- )
+   s" a body that keeps coming is read whole past its body timeout" T-LABEL
+   s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nContent-Length: 12\r\nConnection: close\r\n\r\n"
+   s" twelve bytes" 1 PACED-ASK
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   S\" {\qbytes\q:12}" HAS? TTRUE
+   T-LABEL-CLEAR ;
+
+
+\ A chunked body whose size lines, chunk ends and trailer come in pieces closer
+\ together than its body timeout is read whole, though its framing after the
+\ last data byte alone takes longer than that.
+: PACED-CHUNKED-CASE ( -- )
+   s" a chunked body whose framing keeps coming is read whole" T-LABEL
+   s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+   s\" 5\r\nhello\r\n7\r\n, world\r\n0\r\nX-Note: paced past the body timeout\r\n\r\n" 3 PACED-ASK
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   S\" {\qbytes\q:12}" HAS? TTRUE
+   T-LABEL-CLEAR ;
+
+
+\ Sends a byte every PACE-MS, n at most, until the server answers; whether it
+\ did by PACE-MS after the last.
+: PACE-UNTIL-ANSWERED ( TCP4:connection n -- bool ) {: conn:TCP4:connection n:n :}
+   n 0 ?do
+      mono-ns {: last:n :}
       conn s" x" RAW-SEND
-      i 1+ READ-AWAIT
-      READ-OVER @ 0<> if unloop exit then
-      began LAST-SENT !
+      [: conn ANSWERED? mono-ns last - PACE-MS TIME:NS-PER-MS * >= or ;] TEST-WAIT:POLL
+      conn ANSWERED? if true unloop exit then
    loop
-   [: READ-OVER @ 0<> ;] TEST-WAIT:POLL ;
+   false ;
 
 
-\ Whether the server closed the body unanswered. Nagle is off, so that no byte
-\ waits for a delayed ACK.
-: SLOW-CLOSED? ( -- bool )
+\ The drain before a 413 keeps the deadline its window set as it began: a
+\ declared length past the cap whose bytes come closer together than the window
+\ is answered 413 at that deadline, while they still come.
+: OVER-PACED-CASE ( -- )
+   s" an over-cap body that keeps coming is answered 413 at its window" T-LABEL
+   RAW-OPEN {: big:TCP4:connection :}
+   big true TCP4:NODELAY! DROP-TCP-STATUS
+   mono-ns {: began:n :}
+   big s\" POST /api/refuse-tiny HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n" RAW-SEND
+   big PACE-WINDOW-MS 4 * PACE-MS / PACE-UNTIL-ANSWERED TTRUE
+   mono-ns began - PACE-WINDOW-MS TIME:NS-PER-MS * >= TTRUE
+   big RAW-DRAIN
+   big TCP4:CLOSE DROP-TCP-STATUS
+   s" HTTP/1.1 413" BEGINS? TTRUE
+   s" Connection: close" HAS? TTRUE
+   T-LABEL-CLEAR ;
+
+
+\ A head keeps the absolute deadline the server's idle, SHARED-MS, sets: one
+\ that never ends, sent a byte every PACE-MS, is closed unanswered.
+: SLOW-HEAD-CASE ( -- )
+   s" a head that keeps coming is closed at the server's idle" T-LABEL
+   LOOPBACK 0 SHARED-MS SERVE-ON
    RAW-OPEN {: slow:TCP4:connection :}
    slow true TCP4:NODELAY! DROP-TCP-STATUS
-   slow s\" POST /api/watched-echo HTTP/1.1\r\nHost: x\r\nContent-Length: 20000\r\n\r\n" WATCH-READ
-   slow SEND-SLOWLY
-   1 UNWATCHED !
-   slow CLOSED-WITHIN?
-   slow TCP4:CLOSE DROP-TCP-STATUS ;
-
-
-\ Whether a deadline renewed at each read could have ended the read too: the
-\ client or the server ran SLOW-MS late after the last byte.
-: STALLED? ( -- bool )
-   READ-OVER @ LAST-SENT @ - SLOW-MS TIME:NS-PER-MS * >= ;
-
-
-\ A body that stalled shows nothing of renewal, so another is sent.
-: SLOW-BODY-CASE ( -- )
-   s" progressing body expires" T-LABEL
-   0 ECHO-HITS atomic!
-   begin SLOW-CLOSED? STALLED? while drop repeat
-   TTRUE
-   ECHO-HITS atomic@ 0 T=
+   slow s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nX-Pad: " RAW-SEND
+   slow SHARED-MS 4 * PACE-MS / PACE-UNTIL-ANSWERED TTRUE
+   slow CLOSED-WITHIN? TTRUE
+   slow TCP4:CLOSE DROP-TCP-STATUS
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T=
    T-LABEL-CLEAR ;
 
 
@@ -3327,7 +3383,7 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
 
 : BODY-TIMEOUT-CASES ( -- )
    s" body timeout bounds" T-LABEL
-   BODY-SHARED? TTRUE
+   NO-BODY-TIMEOUT? TTRUE
    s" a negative body timeout is accepted" T-LABEL
    -1 HTTP:BODY-TIMEOUT!
    BODY-MS -1 T=
@@ -3335,18 +3391,21 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
    FAR-MS 1+ HTTP:BODY-TIMEOUT!
    BODY-MS FAR-MS 1+ T=
    HTTP-TEST:BODY-TIMEOUT-RESET
-   BODY-SHARED? TTRUE
-   SHARED-DEADLINE-CASE
+   NO-BODY-TIMEOUT? TTRUE
+   SILENT-BODY-CASE
+   SLOW-HEAD-CASE
    OWN-DEADLINE-CASE
    ENDLESS-BODY-CASE
    NOW-BODY-CASE
-   SLOW-MS HTTP:BODY-TIMEOUT!
+   PACE-WINDOW-MS HTTP:BODY-TIMEOUT!
    LOOPBACK 0 FAR-MS SERVE-ON
-   SLOW-BODY-CASE
+   PACED-BODY-CASE
+   PACED-CHUNKED-CASE
+   OVER-PACED-CASE
    IDLE-PEER-CASE
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
-   BODY-MS SLOW-MS T=
+   BODY-MS PACE-WINDOW-MS T=
    HTTP-TEST:BODY-TIMEOUT-RESET
    T-LABEL-CLEAR ;
 
@@ -3395,6 +3454,7 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
    1 LATE-BODY-SENT !
    late RAW-DRAIN
    late TCP4:CLOSE DROP-TCP-STATUS
+   HTTP-TEST:BODY-TIMEOUT-RESET
    s" a body queued when its deadline has passed is served from the late budget" T-LABEL
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    RES$ S\" \r\n\r\nlate body" STR:ENDS-WITH? TTRUE
@@ -3784,21 +3844,17 @@ TASK:MIN-STACK TASK:TASK SENDER-TASK
 
 
 $1B58 constant FLOOD-EXTENSION    \ most of what a size line may take
-$3E8 constant FLOOD-MS             \ how long a flood is read
-variable FLOOD-LATE                \ nonzero: the read ended past its deadline
 variable FLOOD-REJECTION           \ the status the read's end is answered with
 TASK:MIN-STACK TASK:TASK FLOOD-TASK
 
 
-\ ECHO under a deadline counted from the flood's arrival, so a read that finds
-\ the deadline passed still finds bytes.
+\ ECHO under a body timeout of 0 once the flood has arrived, so its read, which
+\ finds its deadline passed, finds bytes, and takes only those then queued.
 : FLOODED ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    [: HTTP-TEST:OWN-UNREAD? ;] TEST-WAIT:POLL
-   mono-ns FLOOD-MS TIME:NS-PER-MS * + {: due:n :}
-   due HTTP-TEST:OWN-DEADLINE !
+   0 OPTION:SOME HTTP-TEST:BODY-TIMEOUT!
    [: asked answer ECHO ;] catch {: code:n :}
-   mono-ns due >= bool>n FLOOD-LATE !
    asked HTTP:BODY-REJECTION FLOOD-REJECTION !
    code 0<> if code throw then ;
 
@@ -3819,10 +3875,9 @@ TASK:MIN-STACK TASK:TASK FLOOD-TASK
    conn ;
 
 
-\ The server's close ends the flooding peer. A cap would end the read before its
-\ deadline, or with a status.
+\ The server's close ends the flooding peer. A cap would end the read with 413,
+\ a peer's close with 400.
 : FLOOD-CASE ( -- )
-   0 FLOOD-LATE !
    -1 FLOOD-REJECTION !
    FLOOD-ROUTE
    LOOPBACK 0 FAR-MS SERVE-ON
@@ -3833,8 +3888,8 @@ TASK:MIN-STACK TASK:TASK FLOOD-TASK
    FLOOD {: first:TCP4:connection :}
    s" the flooded connection closes once it has read what arrived by its deadline" T-LABEL
    FLOOD-TASK TASK-AWAIT
-   FLOOD-LATE @ 0<> TTRUE
-   FLOOD-REJECTION @ 0 T=
+   HTTP-TEST:BODY-TIMEOUT-RESET
+   FLOOD-REJECTION @ 408 T=
    first TCP4:CLOSE DROP-TCP-STATUS
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
@@ -4628,7 +4683,7 @@ $20 constant ID-CAP               \ room for one request id
    s\" POST /api/body-probe HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nok" RAW-ONE
    s\" HEAD /api/nothing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
    s\" POST /api/uploads HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nabcd\r\n5\r\n" RAW-ONE
-   \ Its body stalls past the body timeout, which is answered with nothing.
+   \ Its body stalls past the body timeout, which is answered 408.
    s\" POST /api/uploads HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nabc" RAW-ONE
    \ One kept connection: a noted request, then a plain one.
    RAW-OPEN {: conn:TCP4:connection :}
@@ -4688,7 +4743,7 @@ $20 constant ID-CAP               \ room for one request id
    s" req r4-1 POST /api/body-probe taken " ACCESS? TTRUE
    s" req r5-1 HEAD - 404 0 B " ACCESS? TTRUE
    s" req r6-1 POST /api/uploads 413 109 B " ACCESS? TTRUE
-   s" req r7-1 POST /api/uploads unanswered " ACCESS? TTRUE
+   s" req r7-1 POST /api/uploads 408 112 B " ACCESS? TTRUE
    s" a handler's notes join its access line in order, before the time" T-LABEL
    s" req r8-1 GET /api/noted 200 23 B, first, second note " ACCESS? TTRUE
    s" HTTP:NOTE answers true when its text joined the access line" T-LABEL

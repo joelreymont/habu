@@ -161,7 +161,7 @@ STRUCTURE conn DERIVE addr
    FIELD body-state n
    FIELD body-bound n         \ the selected route's body cap
    FIELD drained n            \ body bytes the server's drain read and dropped
-   FIELD request-deadline n
+   FIELD body-deadline n      \ mono-ns: the body read's deadline on silence
 ;STRUCTURE
 
 HEAP CONNS conn
@@ -171,7 +171,7 @@ DEFAULT-BODY-CAP BODY-LIMIT !
 $1C00 constant DEFAULT-HEAD-CAP
 variable HEAD-LIMIT
 DEFAULT-HEAD-CAP HEAD-LIMIT !
-TYPED-VARIABLE BODY-TIMEOUT-MS option<n>  \ none shares START's deadline with the head
+TYPED-VARIABLE BODY-TIMEOUT-MS option<n>  \ a body read's window of silence, ms
 OPTION:NONE BODY-TIMEOUT-MS !
 SCRATCH-VARIABLE IDLE-MS            \ how long a kept connection may stay silent; START sets it
 SCRATCH-VARIABLE SERIALS            \ the serials minted so far, process-wide

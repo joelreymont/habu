@@ -279,7 +279,7 @@ ENUM opening opened ended late broken stopped ;ENUM
    route ROUTE-BODY-CAP {: cap:n :}
    rec CHECK-BODY {: framing:parse-result :}
    framing COMPLETE? 0= if framing exit then
-   rec deadline cap BODY-AWAIT
+   rec cap BODY-AWAIT
    rec cap CHECK-LENGTH ;
 
 
@@ -485,6 +485,8 @@ ENUM opening opened ended late broken stopped ;ENUM
 : RENDER-REJECTION ( ^conn n -- ) {: rec:^conn status:n :}
    status 400 = if rec RESPONSE-OF 400 s" bad_request"
       s" the request line or a header is not valid HTTP" ERROR! exit then
+   status 408 = if rec RESPONSE-OF 408 s" request_timeout"
+      s" the request body stopped arriving before it was whole" ERROR! exit then
    status 413 = if rec RESPONSE-OF 413 s" body_too_large"
       s" the request body is larger than this server accepts" ERROR! exit then
    status 431 = if rec RESPONSE-OF 431 s" headers_too_large"
@@ -494,7 +496,8 @@ ENUM opening opened ended late broken stopped ;ENUM
 
 
 \ Answers a rejected request with its status and closes after, dropping what a
-\ handler built; status 0 (the deadline passed, the connection failed) is no answer.
+\ handler built; status 0 (a head's deadline passed, the connection failed) is
+\ no answer.
 : REJECT ( TCP4:connection ^conn n -- served ) {: conn:TCP4:connection rec:^conn status:n :}
    status 0= if construct served silent exit then
    rec DROP-ANSWER
@@ -527,7 +530,8 @@ ENUM drained whole short ;ENUM
 : DRAIN-READ ( TCP4:connection ^conn -- ) {: conn:TCP4:connection rec:^conn :}
    0 rec CONN-DRAINED !
    DRAINING rec CONN-BODY-STATE !
-   conn rec rec BODY-DEADLINE rec CONN-BODY-BOUND @ READ-BODY
+   rec RENEW-BODY
+   conn rec rec CONN-BODY-BOUND @ READ-BODY
    COMPLETE? if WHOLE rec CONN-BODY-STATE ! then ;
 
 
@@ -563,7 +567,7 @@ ENUM drained whole short ;ENUM
    rec HANDLE-REQUEST if
       construct served taken exit
    then
-   rec BODY-REJECTED? if conn rec rec CONN-READ-RESULT @ REJECTION-STATUS REJECT exit then
+   rec BODY-REJECTED? if conn rec rec CONN-READ-RESULT @ BODY-STATUS REJECT exit then
    conn rec DRAIN
    MATCH drained
       whole OF STOPPING? if 0 rec KEEP-ALIVE! then ENDOF
@@ -1759,17 +1763,20 @@ public
    limit 1 < limit MEM-MAX-N 4 / > or if E-CAPACITY throw then
    limit HEAD-LIMIT ! ;
 
-\ Until a program calls BODY-TIMEOUT!, the body shares START's absolute
-\ deadline with the head. From then the body gets its own, n TIME:DEADLINE
-\ when its read begins: the handler's first BODY$, or the server's own read of
-\ a body left unread, after the handler or before a 413. A negative n sets
-\ none, 0 one already reached, so the read takes only the bytes the socket
-\ holds, and a positive n one n ms off. Progress renews neither deadline. Past
-\ each deadline the task reads only the bytes the socket holds when its first
-\ read finds that deadline passed, however late that read comes. A handler's
-\ read those bytes leave incomplete gets no answer: its connection is closed
-\ plainly, so a peer still sending reads a reset. The server's own read sends
-\ its answer, then closes. The setting persists across STOP.
+\ A body's deadline is one on silence, n ms: it is set n ms off when the
+\ body's read begins, the handler's first BODY$ or the server's own read of a
+\ body left unread, after the handler or before a 413, and each read that
+\ brings bytes, a chunked body's framing lines and trailers among them, sets it
+\ n ms from then, but for the read before a 413, whose deadline stays n ms
+\ from its start. Until a program calls BODY-TIMEOUT!, n is the config's idle,
+\ the window START's deadline for a head is made from; the head keeps that
+\ absolute deadline. A negative n sets none, and 0 one already reached that no
+\ read moves, so the read takes only the bytes the socket holds as it begins.
+\ Past the deadline the task reads, however late, only the bytes the socket
+\ holds when its first read finds it passed, until a read that brings bytes
+\ renews the deadline. A handler's read the deadline ends is answered 408, and
+\ its connection closes once the answer has lingered; the server's own read
+\ sends its answer, then closes. The setting persists across STOP.
 : BODY-TIMEOUT! ( n -- ) {: ms:n :}
    NOT-RUNNING
    ms OPTION:SOME BODY-TIMEOUT-MS ! ;
@@ -1780,8 +1787,8 @@ public
 
 
 \ How every error answer is rendered: the rejections the server makes itself
-\ (400, 404, 405, 413, 431, 500, 501) and every ERROR! a handler calls, given
-\ the response, the status, a short code and a message. The hook sets the
+\ (400, 404, 405, 408, 413, 431, 500, 501) and every ERROR! a handler calls,
+\ given the response, the status, a short code and a message. The hook sets the
 \ status and the body through the public response words; REQUEST-ID$ is the id
 \ the fault was reported under, which the server writes as the answer's
 \ Request-Id header itself. It replaces the plain-text default, one line

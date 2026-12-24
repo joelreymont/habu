@@ -6,16 +6,22 @@
 \ the head declares a length past the cap, before the 413 and with no handler.
 \ Limits are answered, not thrown: a head past HEAD-CAP is 431, a body past the
 \ route or server cap is 413, a transfer coding other than chunked is 501, and
-\ anything the grammar rejects is 400; a body read after the handler or before
-\ a 413 that does not complete has that answer, which closes.
-\ DEADLINES. HTTP's START deadline bounds each head; a configured body timeout
-\ starts as the body's read begins, otherwise that same deadline also bounds
-\ the body. Before its deadline a fill reads what the socket holds, serving a
-\ pending TASK:HALT, and waits in AIO only when it holds nothing. Past it
-\ WAIT-READABLE-WAKE asks once without waiting, and the first fill to find it
-\ passed takes the bytes then queued as the late budget against that deadline:
-\ every later fill reads at most what is left of it, however late it comes. The
-\ request is late once nothing is readable or the budget is spent.
+\ anything the grammar rejects is 400; a handler's body read that its deadline
+\ ends is 408; a body read after the handler or before a 413 that does not
+\ complete has that answer, which closes.
+\ DEADLINES. HTTP's START deadline, IDLE-MS from the wait for a request, bounds
+\ its head however its bytes come. A body's deadline is one on silence: its
+\ window from where its read begins, renewed to its window from then by each
+\ read that brings bytes, a chunked body's framing lines and trailers among
+\ them (BODY-FILL), but for the drain before a 413, which the cap does not
+\ bound in bytes. The window is BODY-TIMEOUT-MS once set, else IDLE-MS; a
+\ negative one is none, and 0 is never renewed. Before its deadline a fill
+\ reads what the socket holds, serving a pending TASK:HALT, and waits in AIO
+\ only when it holds nothing. Past it WAIT-READABLE-WAKE asks once without
+\ waiting, and the first fill to find it passed takes the bytes then queued as
+\ the late budget against that deadline: every later fill reads at most what is
+\ left of it, however late it comes, until a renewal sets a deadline with none
+\ taken. The request is late once nothing is readable or the budget is spent.
 \ STOP. A fill reads on through a stop: STOP's wake ends a wait, which then
 \ waits again, so a request begun is read to its deadlines, and one still
 \ unread at STOP's bound is killed with its task.
@@ -48,6 +54,18 @@ private
    ;MATCH ;
 
 
+: LATE? ( parse-result -- bool )
+   MATCH parse-result
+      complete OF false ENDOF
+      malformed OF false ENDOF
+      head-too-large OF false ENDOF
+      body-too-large OF false ENDOF
+      unsupported OF false ENDOF
+      late OF true ENDOF
+      broken OF false ENDOF
+   ;MATCH ;
+
+
 \ The status a rejected request is answered with; a result nothing answers (the
 \ deadline passed, or the connection failed) has no status.
 : REJECTION-STATUS ( parse-result -- n )
@@ -60,6 +78,13 @@ private
       late OF 0 ENDOF
       broken OF 0 ENDOF
    ;MATCH ;
+
+
+\ The status a handler's body read that did not complete is answered with: 408
+\ when its deadline passed, else its rejection's.
+: BODY-STATUS ( parse-result -- n ) {: result:parse-result :}
+   result LATE? if 408 exit then
+   result REJECTION-STATUS ;
 
 
 ENUM fill-outcome filled ended late broken ;ENUM
@@ -740,6 +765,10 @@ private
    CONN-BODY-STATE @ DRAINING = ;
 
 
+: BODY-REJECTED? ( ^conn -- bool )
+   CONN-READ-RESULT @ COMPLETE? 0= ;
+
+
 \ The body bytes read so far: those kept, or those a drain dropped.
 : BODY-GOT ( ^conn -- n ) {: rec:^conn :}
    rec DRAINING? if rec CONN-DRAINED @ exit then
@@ -759,17 +788,38 @@ private
    rec IN-AT@ take + rec IN-AT! ;
 
 
+\ A body read's window of silence, in ms.
+: BODY-WINDOW ( -- n )
+   BODY-TIMEOUT-MS @ MATCH option
+      some OF ENDOF
+      none OF IDLE-MS @ ENDOF
+   ;MATCH ;
+
+
+\ Sets a body read's deadline to its window from now, with no late budget taken.
+: RENEW-BODY ( ^conn -- ) {: rec:^conn :}
+   rec BODY-WINDOW READ-DEADLINE rec CONN-BODY-DEADLINE ! ;
+
+
+\ One transfer into the window for a body read, to its deadline.
+: BODY-FILL ( TCP4:connection ^conn -- fill-outcome ) {: conn:TCP4:connection rec:^conn :}
+   conn rec rec CONN-BODY-DEADLINE @ FILL {: outcome:fill-outcome :}
+   rec DRAINING? rec BODY-REJECTED? and {: unbounded:bool :}
+   outcome FILLED? BODY-WINDOW 0<> and unbounded 0= and if rec RENEW-BODY then
+   outcome ;
+
+
 \ Both framings take the body through the input window (BODY-TAKE); its surplus
 \ stays there for a pipelined request, and BUF grows only by bytes received.
-: PUMP-BODY ( TCP4:connection ^conn n n -- parse-result )
-   {: conn:TCP4:connection rec:^conn end:n deadline:n :}
+: PUMP-BODY ( TCP4:connection ^conn n -- parse-result )
+   {: conn:TCP4:connection rec:^conn end:n :}
    begin
       rec BODY-GOT end >= if OK exit then
       rec AVAIL 0 > if
          rec end TAKE-WINDOW
       else
          rec COMPACT
-         conn rec deadline FILL {: outcome:fill-outcome :}
+         conn rec BODY-FILL {: outcome:fill-outcome :}
          outcome FILLED? 0= if outcome OUTCOME>RESULT exit then
       then
    again ;
@@ -790,8 +840,8 @@ private
 
 \ The offset of the CRLF that ends the next framing line, the window refilled
 \ until it holds one. A line longer than LINE-ROOM is malformed.
-: ENSURE-LINE ( TCP4:connection ^conn n -- parse-result n )
-   {: conn:TCP4:connection rec:^conn deadline:n :}
+: ENSURE-LINE ( TCP4:connection ^conn -- parse-result n )
+   {: conn:TCP4:connection rec:^conn :}
    0
    begin {: scanned:n :}
       rec rec IN-AT@ scanned + WINDOW-LINE {: at:n :}
@@ -803,7 +853,7 @@ private
       \ Counted from IN-AT, which COMPACT moves; the last byte is scanned again,
       \ as it may be a CR whose LF the next fill brings.
       rec AVAIL 1- 0 max {: next:n :}
-      conn rec deadline FILL {: outcome:fill-outcome :}
+      conn rec BODY-FILL {: outcome:fill-outcome :}
       outcome FILLED? 0= if outcome OUTCOME>RESULT -1 exit then
       next
    again ;
@@ -837,19 +887,19 @@ private
 
 
 \ The CRLF that closes a chunk's data, and nothing else.
-: EXPECT-CRLF ( TCP4:connection ^conn n -- parse-result )
-   {: conn:TCP4:connection rec:^conn deadline:n :}
-   conn rec deadline ENSURE-LINE {: outcome:parse-result at:n :}
+: EXPECT-CRLF ( TCP4:connection ^conn -- parse-result )
+   {: conn:TCP4:connection rec:^conn :}
+   conn rec ENSURE-LINE {: outcome:parse-result at:n :}
    outcome COMPLETE? 0= if outcome exit then
    at rec IN-AT@ <> if BAD exit then
    at 2 + rec IN-AT!
    OK ;
 
 
-: READ-TRAILERS ( TCP4:connection ^conn n -- parse-result )
-   {: conn:TCP4:connection rec:^conn deadline:n :}
+: READ-TRAILERS ( TCP4:connection ^conn -- parse-result )
+   {: conn:TCP4:connection rec:^conn :}
    MAX-HEADERS 0 ?do
-      conn rec deadline ENSURE-LINE {: outcome:parse-result at:n :}
+      conn rec ENSURE-LINE {: outcome:parse-result at:n :}
       outcome COMPLETE? 0= if outcome unloop exit then
       at rec IN-AT@ = if at 2 + rec IN-AT! OK unloop exit then
       at 2 + rec IN-AT!
@@ -857,19 +907,19 @@ private
    TOO-MUCH-HEAD ;
 
 
-: READ-CHUNKED ( TCP4:connection ^conn n n -- parse-result )
-   {: conn:TCP4:connection rec:^conn deadline:n cap:n :}
+: READ-CHUNKED ( TCP4:connection ^conn n -- parse-result )
+   {: conn:TCP4:connection rec:^conn cap:n :}
    begin
-      conn rec deadline ENSURE-LINE {: outcome:parse-result at:n :}
+      conn rec ENSURE-LINE {: outcome:parse-result at:n :}
       outcome COMPLETE? 0= if outcome exit then
       rec rec IN-AT@ at CHUNK-SIZE {: size:n :}
       size 0 < if BAD exit then
       at 2 + rec IN-AT!
-      size 0= if conn rec deadline READ-TRAILERS exit then
+      size 0= if conn rec READ-TRAILERS exit then
       size cap rec BODY-GOT - > if TOO-MUCH-BODY exit then
-      conn rec rec BODY-GOT size + deadline PUMP-BODY {: moved:parse-result :}
+      conn rec rec BODY-GOT size + PUMP-BODY {: moved:parse-result :}
       moved COMPLETE? 0= if moved exit then
-      conn rec deadline EXPECT-CRLF {: closed:parse-result :}
+      conn rec EXPECT-CRLF {: closed:parse-result :}
       closed COMPLETE? 0= if closed exit then
    again ;
 
@@ -921,12 +971,12 @@ private
    rec CHUNKED? rec CONTENT-LENGTH 0 > or ;
 
 
-\ The body a head CHECK-BODY passed declares; the chunk sizes, known only while
-\ reading, are held to the cap here.
-: READ-BODY ( TCP4:connection ^conn n n -- parse-result )
-   {: conn:TCP4:connection rec:^conn deadline:n cap:n :}
-   rec CHUNKED? if conn rec deadline cap READ-CHUNKED exit then
-   conn rec rec CONTENT-LENGTH deadline PUMP-BODY ;
+\ The body a head CHECK-BODY passed declares, from a deadline RENEW-BODY set;
+\ the chunk sizes, known only while reading, are held to the cap here.
+: READ-BODY ( TCP4:connection ^conn n -- parse-result )
+   {: conn:TCP4:connection rec:^conn cap:n :}
+   rec CHUNKED? if conn rec cap READ-CHUNKED exit then
+   conn rec rec CONTENT-LENGTH PUMP-BODY ;
 
 
 \ The rest of a head whose first byte the caller proves read.
@@ -963,30 +1013,15 @@ private
 E-HTTP-BODY-READ constant E-BODY-READ
 
 
-\ What a body read needs, the handler's or the server's drain: the request's
-\ deadline and the selected route's cap.
-: BODY-AWAIT ( ^conn n n -- ) {: rec:^conn deadline:n cap:n :}
-   deadline rec CONN-REQUEST-DEADLINE !
+\ What a body read needs, the handler's or the server's drain: the selected
+\ route's cap.
+: BODY-AWAIT ( ^conn n -- ) {: rec:^conn cap:n :}
    cap rec CONN-BODY-BOUND !
    rec BODY-DECLARED? if UNREAD else WHOLE then rec CONN-BODY-STATE ! ;
 
 
-: BODY-REJECTED? ( ^conn -- bool )
-   CONN-READ-RESULT @ COMPLETE? 0= ;
-
-
 : BODY-UNREAD? ( ^conn -- bool )
    CONN-BODY-STATE @ WHOLE <> ;
-
-
-\ With no BODY-TIMEOUT-MS the body shares the request's deadline; with some
-\ window it gets that window's own deadline from now, as its read begins: none
-\ for a negative one, now for 0.
-: BODY-DEADLINE ( ^conn -- n ) {: rec:^conn :}
-   BODY-TIMEOUT-MS @ MATCH option
-      some OF {: ms:n :} rec ms READ-DEADLINE ENDOF
-      none OF rec CONN-REQUEST-DEADLINE @ ENDOF
-   ;MATCH ;
 
 
 \ RFC 9110 10.1.1: answer 100-continue in HTTP/1.1, ignore it in HTTP/1.0.
@@ -1028,7 +1063,8 @@ E-HTTP-BODY-READ constant E-BODY-READ
    state READING = if E-BODY-READ throw then
    READING rec CONN-BODY-STATE !
    rec ANSWER-EXPECT
-   rec CONN-SERVING @ rec rec BODY-DEADLINE rec CONN-BODY-BOUND @ READ-BODY
+   rec RENEW-BODY
+   rec CONN-SERVING @ rec rec CONN-BODY-BOUND @ READ-BODY
    {: result:parse-result :}
    result rec CONN-READ-RESULT !
    result COMPLETE? 0= if E-BODY-READ throw then
@@ -1103,8 +1139,9 @@ public
 \ The body is read off the connection the first time BODY$ asks, inside the
 \ request's own handler, and every later ask returns the same bytes.
 \ A read that does not complete throws out of the handler, and the request is
-\ answered with that read's rejection (413, 400) whatever the handler set, or not
-\ at all when the deadline passed or the connection failed. Asked from another task it
+\ answered with that read's rejection (413, 400, or 408 when its deadline
+\ passed) whatever the handler set, or not at all when the connection failed.
+\ Asked from another task it
 \ is E-HANDLE; after the handler or its TAKE-OVER, E-STATE. A body the handler
 \ never asked for closes the connection after the answer.
 : BODY$ ( request -- str )
@@ -1113,10 +1150,11 @@ public
    rec SLOT-BODY$ ;
 
 
-\ The status a body read that did not complete answers with, 413 or 400; 0 when it
-\ completed or was never asked for, or the deadline passed or the connection failed.
+\ The status a body read that did not complete answers with, 413, 400, or 408
+\ when its deadline passed; 0 when it completed or was never asked for, or the
+\ connection failed.
 : BODY-REJECTION ( request -- n )
-   CONN-OF-REQUEST CONN-READ-RESULT @ REJECTION-STATUS ;
+   CONN-OF-REQUEST CONN-READ-RESULT @ BODY-STATUS ;
 
 
 : HEADER-OF$ ( request str -- str bool ) {: subject:request name:str :}
