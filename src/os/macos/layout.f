@@ -8,3 +8,8 @@ $44000000000 constant DATA-VA
 $10000000000 constant DATA-SIZE
 $1000 constant CODE-OFF
 $100000000 constant IMAGE-VA
+
+package BOOT
+private
+DATA-VA constant CHILD-MAIN-BASE
+;package

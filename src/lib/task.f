@@ -112,6 +112,7 @@ STRUCTURE timespec DERIVE addr FIELD sec n FIELD nsec n ;STRUCTURE
 
 private
 EXPORT BOOT:data-base
+EXPORT BOOT:CHILD-MAIN-BASE
 EXPORT BOOT:ptr-cell!
 EXPORT BOOT:ptr-cell-mark
 EXPORT BOOT:cell-mark-room
@@ -285,11 +286,11 @@ CAST: >END-TEXT-CELL ( ^n -- ^nullable<VEC:vector<u8>> )
    tcb END-TEXT$ {: t:str :}
    [: t code REASON:THROW ;] catch ;
 
-\ The main region, whichever task asks: DATA is mapped at the fixed DATA-VA.
+\ The main region, whichever task asks: the OS layout supplies its base.
 \ A cross build's process is not mapped there, so the word is the target's.
 target
 : MAIN-BASE ( -- ^n )
-   DATA-VA TASK-N>PTR ;
+   CHILD-MAIN-BASE TASK-N>PTR ;
 host
 
 : SEM>N ( sem -- n )
@@ -1210,6 +1211,7 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    \ DP-CHECK's bounds: zeroed cells would admit a task's `0 allot`.
    data-base reg BOOT:DP-FLOOR-CELL TASK-COPY-CELL
    data-base reg BOOT:DP-CEILING-CELL TASK-COPY-CELL
+   HB-TARGET-IOS? if data-base reg BOOT:MAIN-BASE-CELL TASK-COPY-CELL then
    \ The lookups' wids: a zero marker would key package lookups on wid 0, and a
    \ zero types wid is the global one, whose names would then compare exactly.
    data-base reg BOOT:GLOBAL-WL-CELL TASK-COPY-CELL

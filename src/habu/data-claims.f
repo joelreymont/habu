@@ -198,6 +198,7 @@ create TAB
    REGION-ALIAS:DELTA-CELL            1 cells                 CLAIM REGION-ALIAS-DELTA
    EVAL-TOP-CELL                      1 cells                 CLAIM EVAL-TOP-CELL
    BOOT:HEAP-START-CELL               1 cells                 CLAIM BOOT-HEAP-START
+   BOOT:MAIN-BASE-CELL               1 cells                 CLAIM BOOT-MAIN-BASE
    BOOT:DP-FLOOR-CELL                 1 cells                 CLAIM BOOT-DP-FLOOR
    BOOT:DP-CEILING-CELL               1 cells                 CLAIM BOOT-DP-CEILING
    BOOT:GLOBAL-WL-CELL                1 cells                 CLAIM BOOT-GLOBAL-WL

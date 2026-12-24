@@ -7,6 +7,7 @@ $47E0 constant HEAP-START-CELL
 \ The bounds DP-CHECK holds a new DP to, absolute: every image's header holds
 \ DATA + DATA-START and the start of main's task-variable area, which a claim
 \ lowers (src/lib/task.f USER-NEXT).
+$7D8 constant MAIN-BASE-CELL       \ iOS boot publishes main DATA; task regions copy it
 $7E0 constant DP-FLOOR-CELL
 $7E8 constant DP-CEILING-CELL
 \ The global wordlist and a package record's marker the lookups use: every boot

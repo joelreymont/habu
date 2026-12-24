@@ -9,8 +9,8 @@
 \* Time is the aged flags: a connection ages once the bound has passed since
 \* its give-back, so the idle list, oldest first, ages from its first. The
 \* reaper's wait is WAIT-UNTIL on NEXT-DUE's deadline, the first's due time,
-\* or none with the list empty. Its wake is TASK:WAKE src/lib/task.f:2052,
-\* posted while the reaper runs (TASK-WAKE src/lib/task.f:484), which a
+\* or none with the list empty. Its wake is TASK:WAKE src/lib/task.f:2054,
+\* posted while the reaper runs (TASK-WAKE src/lib/task.f:485), which a
 \* later wait takes without blocking. The park holds at most one hint
 \* (TaskPark.tla): a post while it holds one changes nothing, and a wait
 \* that takes the hint clears it. TaskPark's take and clear are one step
@@ -110,8 +110,8 @@ Park ==
     /\ reaper' = "waiting"
     /\ UNCHANGED <<idle, asleep, due, hints, haltReq>>
 
-\* WAIT-UNTIL src/lib/task.f:2047 returns
-\* (TASK-STOP-UNTIL src/lib/task.f:1940), taking a hint when one is pending,
+\* WAIT-UNTIL src/lib/task.f:2049 returns
+\* (TASK-STOP-UNTIL src/lib/task.f:1942), taking a hint when one is pending,
 \* else at the deadline. The first idle now is the
 \* one NEXT-DUE timed or was given back after it, so its aging stands for
 \* the deadline passed; a deadline passing earlier only leads to a reap that
@@ -125,7 +125,7 @@ Wake ==
     /\ UNCHANGED <<idle, asleep, due, haltReq>>
 
 \* POOL-CLOSE src/lib/pg-pool.f:991 TASK:HALTs the reaper
-\* (HALT src/lib/task.f:1529), which requests the halt and posts a hint.
+\* (HALT src/lib/task.f:1531), which requests the halt and posts a hint.
 HaltReq ==
     /\ ~haltReq
     /\ haltReq' = TRUE
@@ -133,7 +133,7 @@ HaltReq ==
     /\ UNCHANGED <<idle, asleep, due, reaper>>
 
 \* The loop's top, 0 TASK:HALT-UNWIND src/lib/pg-pool.f:575
-\* (HALT-UNWIND src/lib/task.f:1485), ends the reaper; LOCK's DEFER-ENTER
+\* (HALT-UNWIND src/lib/task.f:1487), ends the reaper; LOCK's DEFER-ENTER
 \* holds a halt off under the facility and the loop has no other halt point.
 Halted ==
     /\ reaper = "reaping"

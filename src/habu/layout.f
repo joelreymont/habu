@@ -809,10 +809,10 @@ $2858 constant EXIT-CODE-CELL
 package BOOT
 private
 CAST: >REGION ( n -- ^u8 )
-\ Main's region from any thread; main reads data-base: a cross build's host is not mapped at DATA-VA.
+\ Main reads data-base in a cross build; a child uses the target's main region.
 : MAIN-REGION ( -- ^u8 )
    data-base TASK-TCB-CELL + @ 0= if data-base exit then
-   DATA-VA >REGION ;
+   CHILD-MAIN-BASE >REGION ;
 \ The main region's EXIT-HOOK-CELL, the process's one vector.
 : EXIT-VECTOR ( -- ^n ) MAIN-REGION EXIT-HOOK-CELL + cell-view ;
 ;package

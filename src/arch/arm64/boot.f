@@ -106,7 +106,7 @@ HB-TARGET-LINUX? [if]
    0 0 MOVN,  1 ELF:HEAP-TRIM-BYTES LIT64,  16 FOREIGN-BLR, ;
 [then]
 
-HB-TARGET-MACOS? [if]
+HB-TARGET-MACOS? HB-TARGET-IOS? or [if]
 \ The table [start, end) is cell runs.
 : PLACE-RUNS, ( label label label -- )
    {: text0:label start:label end:label :}
@@ -119,6 +119,25 @@ HB-TARGET-MACOS? [if]
 [then]
 
 
+\ x24 holds the cell's offset. The high bit marks a DATA-relative
+\ value instead of a linked code address. x21 is the text slide and
+\ base the actual DATA base. Desktop lists contain only code addresses.
+: RELOCATE-CELL, ( n -- )
+   {: base:n :}
+   HB-TARGET-IOS? if
+      LBL LBL {: code:label stored:label :}
+      10 24 63 LSRI,
+      24 24 RELOC:XTCELL-OFF-MASK ANDI,
+      24 base 24 ADD,
+      25 24 0 LDR,
+      10 code CBZ,
+      25 25 base ADD, stored B,
+      code LBL, 25 25 21 ADD,
+      stored LBL, 25 24 0 STR, exit
+   then
+   24 base 24 ADD,
+   25 24 0 LDR, 25 25 21 ADD, 25 24 0 STR, ;
+
 \ x21 = text base - the address the code is linked at, added to the cell at
 \ base + off for each u64 off in [x22, x23); base is a register SLIDE-AT, keeps.
 : SLIDE-AT, ( n label label label n -- )
@@ -128,8 +147,7 @@ HB-TARGET-MACOS? [if]
    10 linked LIT64,  21 9 10 SUB,
    22 start TEXT-AT,  23 end TEXT-AT,
    more LBL,  22 23 CMP,  C-CS done BCOND,
-      24 22 0 LDR,  24 base 24 ADD,
-      25 24 0 LDR,  25 25 21 ADD,  25 24 0 STR,
+      24 22 0 LDR,  base RELOCATE-CELL,
       22 22 8 ADDI,  more B,
    done LBL, ;
 
@@ -153,6 +171,7 @@ HB-TARGET-MACOS? [if]
 : RUNTIME-CELLS, ( -- )
    XDS XREG-RBASE STACK-ABI:BASE-CELL STR,
    7 STACK-ABI:BOOT-BYTES LIT64,  7 XREG-RBASE STACK-ABI:CAP-CELL STR,
+   HB-TARGET-IOS? if XREG-RBASE XREG-RBASE BOOT:MAIN-BASE-CELL STR, then
    13 XREG-RBASE ARGC-CELL STR,  14 XREG-RBASE ARGV-CELL STR,  15 XREG-RBASE ENVP-CELL STR, ;
 
 
@@ -172,7 +191,11 @@ HB-TARGET-MACOS? [if]
 \ lists none); the text size comes from the header the slid RBASE-CELL finds.
 : DATA, ( n label label label label label -- )
    {: linked:n text0:label image:label image-end:label list:label list-end:label :}
-   EM-MMAP-DATA-REGION  XREG-RBASE 0 0 ADDI,
+   HB-TARGET-IOS? if
+      XREG-RBASE 0 MAIN-ADDRESS,
+   else
+      EM-MMAP-DATA-REGION  XREG-RBASE 0 0 ADDI,
+   then
    text0 image image-end PLACE-RUNS,
    linked text0 list list-end SLIDE,
    RUNTIME-CELLS,

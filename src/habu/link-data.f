@@ -101,9 +101,13 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 : LABEL-OFFSET ( ^n -- n ) NATIVE:LABEL@ NATIVE:OFFSET ;
 
 
-\ A host address in the open space at its DATA-VA address: the resolver code's
-\ data address sites get.
-: DATA-ADDRESS ( n -- n ) DATA-OFFSET  NATIVE:DATA-VA + ;
+\ Device DATA has no fixed base; the final text extent determines it.
+variable IOS-DATA-BASE
+: IOS? ( -- bool ) TARGET @ RTARGET:OS@ RTARGET-OS:IOS RTARGET-OS:EQ ;
+
+\ A host address in the open space at its linked DATA address.
+: DATA-ADDRESS ( n -- n )
+   DATA-OFFSET  IOS? if IOS-DATA-BASE @ else NATIVE:DATA-VA then + ;
 
 
 : PAD8 ( -- ) NATIVE:PAD8 ;
@@ -138,19 +142,24 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    entry CELL-VALUE {: v:n :}
    entry SCRATCH-ENTRY? if 0 off COPY-AT LE:U64! exit then
    entry DATA-ENTRY? if
-      v 0<> if v DATA-ADDRESS off COPY-AT LE:U64! then exit
+      v 0<> if
+         v IOS? if DATA-OFFSET else DATA-ADDRESS then off COPY-AT LE:U64!
+      then exit
    then
    off v XT-VALUE off COPY-AT LE:U64! ;
 
 
-\ A cell holding 0 holds no code address and is not listed. LIST, sorts the list
-\ by cell: it does not follow the build's mark order.
+\ Null source pointers are not listed. The device tags DATA offsets even
+\ when the resulting offset is 0. LIST, orders the encoded cell positions.
 : LIST-ENTRY ( n -- )
    {: entry:n :}
-   entry XT-ENTRY? 0= if exit then
    entry CELL-VALUE 0= if exit then
+   entry DATA-ENTRY? IOS? and entry SCRATCH-ENTRY? 0= and
+   {: data?:bool :}
+   entry XT-ENTRY? data? or 0= if exit then
    LISTED-N @ 1 + LISTED-RESERVE
-   entry IMAGE-OFF LISTED-N @ LISTED !  1 LISTED-N +! ;
+   entry IMAGE-OFF data? if RELOC:XTCELL-DATA-TAG or then
+   LISTED-N @ LISTED !  1 LISTED-N +! ;
 
 : LIST, ( [ n -- ] -- )
    {: emit :}
@@ -181,13 +190,18 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    at 0= if 0 exit then
    at BASE@ - SPACE-AT @ ;
 
+\ A device's initial DATA is the retained bytes followed by its task
+\ area. This is the static image extent, not a runtime growth policy.
+: IOS-AREA-END ( -- n )
+   DATA-LEN CELL 1- + CELL negate and AREA-BYTES + ;
+
 \ Header cells valued as the target's boot leaves them, at the kernel object's
 \ offsets, and the cells it presets. Main's task-variable area ends at the
 \ DATA ceiling; the dictionary's ceiling is the area's start.
 : HEADER-CELLS ( -- )
-   NATIVE:DATA-VA {: va:n :}
+   IOS? if 0 else NATIVE:DATA-VA then {: va:n :}
    s" DATA-START" NATIVE:SYM {: start:n :}
-   va s" DP-CEILING-OFF" NATIVE:SYM + {: end:n :}
+   IOS? if IOS-AREA-END else va s" DP-CEILING-OFF" NATIVE:SYM + then {: end:n :}
    end AREA-BYTES - {: ceiling:n :}
    va DATA-LEN + ceiling > if
       s" E-DATA-SPACE" REJECTION:OPEN
@@ -225,6 +239,13 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    s" UNCGH-CELL" NATIVE:SYM emit execute
    s" STUB-CELL" NATIVE:SYM emit execute
    s" CODE-END-CELL" NATIVE:SYM emit execute
+   IOS? if
+      s" DP-CELL" NATIVE:SYM RELOC:XTCELL-DATA-TAG or emit execute
+      s" DP-FLOOR-CELL" NATIVE:SYM RELOC:XTCELL-DATA-TAG or emit execute
+      s" DP-CEILING-CELL" NATIVE:SYM RELOC:XTCELL-DATA-TAG or emit execute
+      s" AREA-CELL" NATIVE:SYM RELOC:XTCELL-DATA-TAG or emit execute
+      s" FD-PTR-CELL" NATIVE:SYM RELOC:XTCELL-DATA-TAG or emit execute
+   then
    ENGINE? @ if
       s" FLOORREC-CELL" NATIVE:SYM emit execute
    then ;
@@ -722,7 +743,12 @@ variable MACHO-RUN-BYTES
    SLIDE-DATA
    image RTARGET-IMAGE:MACHO RTARGET-IMAGE:EQ if
       PREPARE-MACHO-TAIL
-      ['] DATA-ADDRESS false PLACE-LAID
+      IOS? if
+         NATIVE:TEXT-VA BAND-END @ 7 + -8 and CARRIER-N @ +
+         NATIVE:MACHO-IMPORTS$ MACHO:IOS-DATA-VA IOS-DATA-BASE !
+         NATIVE:TEXT-VA IOS-DATA-BASE @ A64ICODE:DATA-BASE!
+      then
+      ['] DATA-ADDRESS IOS? PLACE-LAID
       MACHO-TAIL, exit
    then
    ['] DATA-ADDRESS false PLACE-LAID

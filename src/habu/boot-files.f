@@ -76,6 +76,7 @@ private
    CHECKER LINUX s" src/os/fixed-layout.f" FILE
    CHECKER LINUX s" src/os/fixed-host-layout.f" FILE
    CHECKER MACOS s" src/os/macos/layout.f" FILE
+   CHECKER IOS s" src/os/ios/layout.f" FILE
    CHECKER WINDOWS s" src/os/fixed-layout.f" FILE
    CHECKER WINDOWS s" src/os/fixed-host-layout.f" FILE
    CHECKER COMMON s" src/habu/stack-abi.f" FILE

@@ -16,7 +16,7 @@
 \*
 \* KILL is modelled as a wait for the task's end, which comes with no
 \* getaddrinfo left (KillPast). Its halt is served only at a PAUSE
-\* (PAUSE src/lib/task.f:1497), which the body does not reach where a KILL
+\* (PAUSE src/lib/task.f:1499), which the body does not reach where a KILL
 \* overlaps it, in its write or after its push. Left out: SENDs on other
 \* conns and tasks, each another taker and pusher of ORPHANS as the lookup
 \* tasks here are; a host that is an address, which RESOLVE answers after

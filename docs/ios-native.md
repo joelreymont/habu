@@ -143,6 +143,27 @@ need to be connected before the CLI accepts iOS executable builds. For the strip
 trailers are deliberately absent (link-band.f LAY-ONE); the AOT device
 path need not implement a dynamic compiler's dictionary trailers.
 
+### Device DATA initialization
+
+The stripped device link now carries the retained DATA extent followed by
+main's task area, and uses the exact prepared tail and import table to
+resolve the final DATA address. Non-null DATA cells carry offsets and the
+existing address-cell DATA tag; code cells retain their text slide. The
+device boot's relocation loop distinguishes those forms, and its data
+setup selects the zero-fill image segment instead of the desktop fixed
+mapping. The OS layout supplies a child's main-region address: a fixed
+constant on existing targets, the base published by the device boot and
+copied to its task regions on iOS. The device layout's 4 GiB value is only
+the encoding range, never a mapping reservation.
+
+The device CLI remains unavailable until its real OS and startup path
+is complete, including the SDK/deployment metadata and writer selection,
+runtime allocation policy, and supported libc entry points. The target
+flags and the initial layout are in source, not a successful device boot.
+The desktop variable/string ARM64 cross-built images match the earlier
+ones byte-for-byte. The target, linker, spec-cites, task-area and ffi-cabi
+native suites pass.
+
 ## Rebuild the Linux x86 host from the published seed
 
 Use the trusted ee20201c x86-64 seed and the staged host procedure in

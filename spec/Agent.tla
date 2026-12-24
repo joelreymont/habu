@@ -52,7 +52,7 @@
 \* The model's worker calls no worker of its own.
 \*
 \* A halt is no input of TURNING: it unwinds the task through every finally
-\* (HALT-UNWIND src/lib/task.f:1485-1492, once per run), the worker's first,
+\* (HALT-UNWIND src/lib/task.f:1487-1494, once per run), the worker's first,
 \* as WORKER-CALLED's finally frees it, then the lead's, which RUN's caller
 \* CLOSEs in a finally (RUN src/lib/net/agent.f:1078). A halt while
 \* MODEL:CHAT waits runs ASK's finally, which charges the counts START
@@ -65,7 +65,7 @@
 \* started one marked, a landed one either; AWAITED lands a marked call
 \* cancelled, or faulted by a cut record or put run again; CLOSE then frees
 \* it. Once the unwind began, a cleanup that pauses yields instead of
-\* unwinding again (TCB-HALT-DUE? src/lib/task.f:1488-1489), so settling
+\* unwinding again (TCB-HALT-DUE? src/lib/task.f:1490-1491), so settling
 \* runs whole; before a halt a call is idle at settling, and clear's path
 \* never pauses.
 \*

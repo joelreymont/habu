@@ -1442,26 +1442,26 @@ between opening its queue and storing it, violates ReleaseEnds.
 ## TaskPark
 
 `TaskPark.tla` models one task's park, the hint cell beside it, its owner and
-the tasks that wake it (`PARK-NONE src/lib/task.f:400-490`, the park machine;
+the tasks that wake it (`PARK-NONE src/lib/task.f:401-491`, the park machine;
 the cell is `TCB.HINT src/habu/task-abi.f:64`, or `MAIN-HINT` for the main
 thread). The cell is NONE (no park), OWED (no park, a hint owed), LIVE (the
 park, no hint) or HINTED (one hint outstanding). A waker
-(`TASK-WAKE src/lib/task.f:484-490`; `HALT src/lib/task.f:1529-1532`) changes
+(`TASK-WAKE src/lib/task.f:485-491`; `HALT src/lib/task.f:1531-1534`) changes
 the owner's state, then sets the hint bit by one CAS that always stores
-(`PARK-HINT src/lib/task.f:418-420`, by `HINT-TRY src/lib/task.f:413-416`),
+(`PARK-HINT src/lib/task.f:419-421`, by `HINT-TRY src/lib/task.f:414-417`),
 posting the park only when it met LIVE. The owner re-checks its state, then
-waits (`TASK-STOP src/lib/task.f:477-480`;
-`TASK-STOP-UNTIL src/lib/task.f:1940-1942`); its first wait makes the park
-when the cell holds none (`PARK-SELF src/lib/task.f:467-473`;
-`MAIN-PARK-CREATE src/lib/task.f:459-463`; `PARK-MAKE src/lib/task.f:427-431`),
+waits (`TASK-STOP src/lib/task.f:478-481`;
+`TASK-STOP-UNTIL src/lib/task.f:1942-1944`); its first wait makes the park
+when the cell holds none (`PARK-SELF src/lib/task.f:468-474`;
+`MAIN-PARK-CREATE src/lib/task.f:460-464`; `PARK-MAKE src/lib/task.f:428-432`),
 moving NONE to LIVE or OWED to HINTED with one post of its own, and a host
 that refuses main's semaphore ends the process there. A wait that takes the
-count moves HINTED to LIVE (`PARK-TAKE src/lib/task.f:433-434`) before the
+count moves HINTED to LIVE (`PARK-TAKE src/lib/task.f:434-435`) before the
 caller re-checks; a timed wait may end at its deadline having taken nothing.
 A task's run may end and the next one start, whose activation takes a posted
-count and clears the cell (`PARK-DRAIN src/lib/task.f:445-446`, from
-TASK-START's `PARK-DRAIN src/lib/task.f:1415`). A task's park is made by
-PREPARE's `PARK-CREATE src/lib/task.f:438-441` before any waker can find the
+count and clears the cell (`PARK-DRAIN src/lib/task.f:446-447`, from
+TASK-START's `PARK-DRAIN src/lib/task.f:1417`). A task's park is made by
+PREPARE's `PARK-CREATE src/lib/task.f:439-442` before any waker can find the
 task running, and a task whose PREPARE fails never runs; the model lets
 wakers come first, as they do for the main thread. It proves that the
 posts made, in flight and taken but not cleared number one exactly while the
@@ -1486,9 +1486,9 @@ why one atomic step per CAS, store or load is sound on arm64 and x86-64. Left
 out: a forked child, which forgets main's park and its hint and, except on
 macOS, where fork copies no Mach port, sets each task's cell to LIVE where its
 park holds no count, before any other thread runs: no post of the parent's
-lands there (`HINTS-SETTLE src/lib/task.f:1151-1156`, with
-`HINT-SETTLE src/lib/task.f:1135-1140`, from
-`CHILD-RESET src/lib/task.f:2133-2137`). The bounds are two wakers, each
+lands there (`HINTS-SETTLE src/lib/task.f:1152-1157`, with
+`HINT-SETTLE src/lib/task.f:1136-1141`, from
+`CHILD-RESET src/lib/task.f:2135-2139`). The bounds are two wakers, each
 changing the state twice: 912 distinct states.
 
 Check it from the repository root:
@@ -3143,8 +3143,8 @@ Zen's src/jobs/turns.f and `POOL-TAKE` in Zen's src/document/read.f, and
 `TASK:WAIT src/lib/net/curl.f:3543` and
 `TASK:WAIT-MS src/lib/net/model.f:7283`) and the worker's stop, `TASK:HALT`
 (`Halt`). The worker's park holds at most one hint, as `TaskPark.tla`
-states: `TASK:WAKE src/lib/task.f:2052` leaves one, a wake while it holds one
-changes nothing, and `TASK:WAIT-MS src/lib/task.f:2042` takes it, then
+states: `TASK:WAKE src/lib/task.f:2054` leaves one, a wake while it holds one
+changes nothing, and `TASK:WAIT-MS src/lib/task.f:2044` takes it, then
 clears it. The model takes and clears in one step: a wake between
 the two, which the code drops, is the one that met the hint just before the
 take, since the worker reads the mark and the halt only after the clear. A
