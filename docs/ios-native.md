@@ -178,6 +178,27 @@ fixups table. Existing desktop ARM64 stripped outputs are byte-identical;
 spec-cites, compiler-target-resolve, and linker pass. The iOS libc ABI and
 unsupported-operation availability remain to be connected to this path.
 
+### Public libc call seam
+
+The device emitter now has shared native call thunks for the public libc
+I/O and memory entry points. They preserve the integer registers and link
+register the old low-level callers rely on, handle the Darwin fixed and
+variadic call shapes (including pipe's returned pair), normalize C int
+or wide results and retrieve errno on failure. Carry is set to the
+low-level caller's expected status after the C call. Device exit calls
+the public _exit entry. A device operation not yet available emits a
+recorded final-link rejection; unused unavailable operations are cut rather
+than imported or turned into a runtime stub. Device imports use PC-relative
+addresses, including before DATA exists.
+
+A Mach-O fixture checks that two write sites share one thunk, open and
+pipe receive separate thunks, and the live table binds write, open, pipe
+and __error. A retained forbidden fork reference rejects the link;
+a removed one does not bind or reject. Existing ARM64 desktop images
+still match byte-for-byte; three focused suites pass. Actual iOS
+startup, public signal registration, task/OS platform selection and
+Apple execution remain unqualified.
+
 ## Rebuild the Linux x86 host from the published seed
 
 Use the trusted ee20201c x86-64 seed and the staged host procedure in

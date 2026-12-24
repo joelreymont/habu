@@ -8,6 +8,7 @@ require src/os/image-bytes.f
 require src/arch/arm64/icode.f
 require src/arch/arm64/asm.f
 require src/habu/address-carrier.f
+require src/os/ios-aarch64/libc.f
 require src/arch/arm64/mnem.f
 require src/lib/le.f
 require src/lib/string.f
@@ -213,12 +214,12 @@ variable FIXUPS-CMD
    s" T08 device imports follow retained code" T-LABEL
    A64ICODE:ASM-INIT
    MACHO:IOS-IMPORTS-RESET
-   16 s" fork" MACHO:IOS-IMPORT-SLOT A64ICODE:IMPORT-ADDRESS,
+   s" fork" MACHO:IOS-IMPORT-SLOT A64ICODE:UNAVAILABLE,
    16 s" calloc" MACHO:IOS-IMPORT-SLOT A64ICODE:IMPORT-ADDRESS,
    16 s" free" MACHO:IOS-IMPORT-SLOT A64ICODE:IMPORT-ADDRESS,
    16 s" calloc" MACHO:IOS-IMPORT-SLOT A64ICODE:IMPORT-ADDRESS,
    A64ICODE:RET,
-   2 0 KEPT !
+   1 0 KEPT !
    A64ICODE:ASM-CP @ 1 KEPT !
    0 KEPT 1 0 A64ICODE:CUT
    MACHO:IOS-IMPORTS$ MACHO:LIVE-IMPORTS {: imports:str :}
@@ -240,11 +241,35 @@ variable FIXUPS-CMD
       CURSOR @ 4 + FIELD32 CURSOR +!
    loop ;
 
+\ Multiple call sites share a libc thunk, including one used before DATA
+\ exists. The final image names the C entries and the one errno function.
+: BRANCH-DEST ( n -- n )
+   dup FIELD32 $03FFFFFF and 4 * + ;
+
+: T09 ( -- )
+   s" T09 shared device libc calls" T-LABEL
+   A64ICODE:ASM-INIT
+   MACHO:IOS-IMPORTS-RESET
+   IOS-LIBC:RESET
+   s" write" IOS--LIBC-CALL--SHAPE:WIDE-RESULT IOS-LIBC:CALL,
+   s" write" IOS--LIBC-CALL--SHAPE:WIDE-RESULT IOS-LIBC:CALL,
+   s" open" IOS--LIBC-CALL--SHAPE:VARIADIC-INT IOS-LIBC:CALL,
+   s" pipe" IOS--LIBC-CALL--SHAPE:PIPE-RESULT IOS-LIBC:CALL,
+   A64ICODE:RET,
+   IOS-LIBC:FINISH
+   MACHO:IOS-IMPORTS$ MACHO:LIVE-IMPORTS {: imports:str :}
+   imports s\" write\x00open\x00pipe\x00__error\x00" STR:= TTRUE
+   $100001000 dup A64ICODE:ASM-LEN MACHO:IOS-GOT-VA A64ICODE:IMPORT-BASE!
+   MACHO:ASM-CODE $100001000 imports $110000 $1B0100 $6008 MACHO:BUILD-IOS-IMAGE IMG-DROP
+   $1008 BRANCH-DEST $101C BRANCH-DEST T=
+   $1030 BRANCH-DEST $1044 BRANCH-DEST <> TTRUE
+   $1008 BRANCH-DEST $1030 BRANCH-DEST <> TTRUE ;
+
 : ARTIFACT ( -- )
    s" target-resolve profile=" type RTARGET:HOST-TARGET RTARGET:PROFILE$ type cr
    s" target-resolve windows-core=unsupported" type cr ;
 
 : RUN ( -- )
-   T-RESET T01 T03 T04 T05 T06 T07 T08 ARTIFACT T-REPORT ;
+   T-RESET T01 T03 T04 T05 T06 T07 T08 T09 ARTIFACT T-REPORT ;
 RUN
 ;package

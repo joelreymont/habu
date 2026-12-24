@@ -16,6 +16,7 @@ require src/habu/prims.f
 require src/habu/primitive-registry.f
 require src/arch/arm64/icode.f
 require src/arch/arm64/boot.f
+require src/os/ios-aarch64/libc.f
 require src/os/macos/macho.f
 require src/os/linux/elf.f
 require src/os/fixed-layout.f
@@ -52,7 +53,7 @@ variable K0                          \ the kernel's first word position
 : EMIT ( bool -- )
    {: engine:bool :}
    ENGINE-EMIT:OPEN
-   HB-TARGET-IOS? if MACHO:IOS-IMPORTS-RESET then
+   HB-TARGET-IOS? if MACHO:IOS-IMPORTS-RESET IOS-LIBC:RESET then
    engine if ENGINE-EMIT:LINK-SCOPE-ENTRIES then
    engine if 8 else 4 then 0 ?do A64ICODE:LBL i TAIL A64ICODE:LABEL! loop
    A64ICODE:LBL {: entry:label :}
@@ -65,6 +66,7 @@ variable K0                          \ the kernel's first word position
    A64ICODE:ASM-CP @ K0 !
    entry engine ENTRY,
    ENGINE-EMIT:KERNEL
+   HB-TARGET-IOS? if IOS-LIBC:FINISH then
    A64ICODE:?DATA-LAID ;
 
 

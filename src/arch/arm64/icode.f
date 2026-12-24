@@ -102,6 +102,7 @@ public
 
 5 constant FX-DATA                  \ ADRP/ADD: DATA offset, resolved after final placement
 6 constant FX-IMPORT                \ ADRP/LDR: import slot, resolved after cutting
+7 constant FX-UNAVAILABLE           \ a target operation rejected if retained
 
 \ Stack only: BR-EMIT reads BKIND and BBASE after it. Callers add records in
 \ ascending site order (REFS).
@@ -161,6 +162,12 @@ public
    ASM-CP @ slot FX-IMPORT REF-TARGET+
    reg 0 ENC-ADRP EMITW
    reg reg 0 ENC-LDR EMITW ;
+
+\ The target cannot implement this operation. It is a final-link
+\ rejection, not an executable fallback. Unreachable code is still cut.
+: UNAVAILABLE, ( n -- )
+   ASM-CP @ swap FX-UNAVAILABLE REF-TARGET+
+   $D4200000 EMITW ;
 
 : PATCH ( n n -- )
    I-N ! I-W !
@@ -261,7 +268,7 @@ public
 : REF-LABEL ( n -- label ) REF-TARGET >LABEL ;
 : REF-KIND ( n -- n ) REF-KINDS @ ;
 : REF-LABEL? ( n -- bool )
-   REF-KIND dup FX-DATA <> swap FX-IMPORT <> and ;
+   REF-KIND dup FX-DATA <> over FX-IMPORT <> and swap FX-UNAVAILABLE <> and ;
 
 \ Data spans ascend and never overlap.
 : DATA-SPANS ( -- n ) NSPAN @ ;

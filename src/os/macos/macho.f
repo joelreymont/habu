@@ -108,6 +108,11 @@ DYNAMIC-BUFFER LIVE-MAP n
 
 private
 
+\ A target-unavailable reference names a slot of the original name table.
+: IMPORT-NAME$ ( n -- str )
+   0 swap 0 ?do IMPORT-NAMES:NEXT-AT loop
+   IMPORT-NAMES:NAME-AT ;
+
 : LIVE-ONE ( n n n -- n n )
    {: slot:n at:n idx:n :}
    at IMPORT-NAMES:NAME-AT {: name:str :}
@@ -132,6 +137,11 @@ public
    count LIVE-MAP-RESERVE
    count 0 ?do -1 i LIVE-MAP ! loop
    REFS 0 ?do
+      i REF-KIND FX-UNAVAILABLE = if
+         SB-RESET s" iOS target does not support " SB-APPEND
+         i REF-TARGET IMPORT-NAME$ SB-APPEND
+         SB$ EXIT-STATUS:REJECTED die
+      then
       i REF-KIND FX-IMPORT = if
          i REF-TARGET {: slot:n :}
          slot 0< slot count >= or if

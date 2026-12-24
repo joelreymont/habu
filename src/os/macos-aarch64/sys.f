@@ -2,13 +2,14 @@
 \ Engine emitters say
 \ `NR-WRITE SYS,`; porting to another OS/arch swaps this file.
 
-HB-TARGET-MACOS? HB-TARGET-ARM64? and ?TARGET
+HB-TARGET-MACOS? HB-TARGET-IOS? or HB-TARGET-ARM64? and ?TARGET
 require src/core/exit-status.f
 require src/habu/prof-abi.f
 require src/arch/arm64/asm.f
 require src/arch/arm64/mnem.f
 require src/arch/arm64/icode.f
 require src/os/macos/macho.f
+require src/os/ios-aarch64/libc.f
 using A64ICODE
 package SYSCALL
 public
@@ -102,6 +103,53 @@ public
 $20 constant AT-SYMLINK-NOFOLLOW   \ sys/fcntl.h AT_SYMLINK_NOFOLLOW
 
 private
+\ The device uses documented libc entry points. Raw Darwin system-call
+\ conventions remain in the desktop path only. Operations not implemented
+\ by the device runtime are rejected when their retaining code is linked.
+: IOS-UNAVAILABLE, ( str -- )
+   MACHO:IOS-IMPORT-SLOT UNAVAILABLE, ;
+
+: IOS-SYS, ( n -- )
+   case
+      NR-READ of s" read" IOS--LIBC-CALL--SHAPE:WIDE-RESULT IOS-LIBC:CALL, endof
+      NR-WRITE of s" write" IOS--LIBC-CALL--SHAPE:WIDE-RESULT IOS-LIBC:CALL, endof
+      NR-OPEN of s" open" IOS--LIBC-CALL--SHAPE:VARIADIC-INT IOS-LIBC:CALL, endof
+      NR-CLOSE of s" close" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-ACCESS of s" access" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-UNLINK of s" unlink" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-CHMOD of s" chmod" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-IOCTL of s" ioctl" IOS--LIBC-CALL--SHAPE:VARIADIC-INT IOS-LIBC:CALL, endof
+      NR-FCNTL of s" fcntl" IOS--LIBC-CALL--SHAPE:VARIADIC-INT IOS-LIBC:CALL, endof
+      NR-DUP2 of s" dup2" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-PIPE of s" pipe" IOS--LIBC-CALL--SHAPE:PIPE-RESULT IOS-LIBC:CALL, endof
+      NR-MMAP of s" mmap" IOS--LIBC-CALL--SHAPE:WIDE-RESULT IOS-LIBC:CALL, endof
+      NR-MUNMAP of s" munmap" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-MPROTECT of s" mprotect" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-POLL of s" poll" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-GETPID of s" getpid" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-GETTIMEOFDAY of s" gettimeofday" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-RENAME of s" rename" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-MKDIR of s" mkdir" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-RMDIR of s" rmdir" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-STAT64 of s" stat" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-LSTAT64 of s" lstat" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-READLINKAT of s" readlinkat" IOS--LIBC-CALL--SHAPE:WIDE-RESULT IOS-LIBC:CALL, endof
+      NR-SYMLINKAT of s" symlinkat" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-CHDIR of s" chdir" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-KILL of s" kill" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-SIGALTSTACK of s" sigaltstack" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-SETITIMER of s" setitimer" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-GETDTABLESIZE of s" getdtablesize" IOS--LIBC-CALL--SHAPE:INT-RESULT IOS-LIBC:CALL, endof
+      NR-FORK of s" fork" IOS-UNAVAILABLE, endof
+      NR-SPAWN of s" spawn" IOS-UNAVAILABLE, endof
+      NR-EXECVE of s" execve" IOS-UNAVAILABLE, endof
+      NR-SIGACTION of s" signal registration" IOS-UNAVAILABLE, endof
+      NR-SIGRETURN of s" signal return" IOS-UNAVAILABLE, endof
+      NR-GETDIRENTRIES64 of s" directory enumeration" IOS-UNAVAILABLE, endof
+      SB-RESET s" Darwin operation " SB-APPEND dup IDEC$ SB-APPEND
+      SB$ IOS-UNAVAILABLE,
+   endcase ;
+
 : SYS-CALL, ( n -- )
    dup 0 < if s" hb: sys: a Linux-only syscall number" EXIT-STATUS:INTERNAL die then
    16 swap MOVZ,  $80 SVC, ;
@@ -110,11 +158,15 @@ private
 : SYS-CARRY, ( -- ) ;
 public
 
-: SYS, ( n -- )  SYS-CALL,  SYS-CARRY, ;
+: SYS, ( n -- )  HB-TARGET-IOS? if IOS-SYS, exit then SYS-CALL, SYS-CARRY, ;
 
 \ Ends the process with status x0. Never returns: the brk tells a link's reach
 \ walk that control ends there.
-: OS-EXIT, ( -- )  NR-EXIT-GROUP SYS-CALL,  BRK, ;
+: OS-EXIT, ( -- )
+   HB-TARGET-IOS? if
+      16 s" _exit" MACHO:IOS-IMPORT-SLOT IMPORT-ADDRESS, 16 FOREIGN-BLR, BRK, exit
+   then
+   NR-EXIT-GROUP SYS-CALL, BRK, ;
 
 : OS-OPEN-RD ( n -- )
    0 swap 0 ADDI,  1 0 MOVZ,  2 0 MOVZ,  NR-OPEN SYS, ;
@@ -124,6 +176,7 @@ public
 \ Clobbers x0 and x16.
 : OS-THREAD-HANDLE ( n -- )
    {: reg :}
+   HB-TARGET-IOS? if s" thread port" IOS-UNAVAILABLE, exit then
    16 MACH-THREAD-SELF MOVN,  $80 SVC,  reg 0 0 ADDI, ;
 
 \ x16 = the named import's address, read from the GOT each run (an image saves
@@ -161,6 +214,7 @@ public
 \ be in an exchange on that port. Clobbers x0-x2 and x16.
 : OS-THREAD-RELEASE ( n -- )
    {: reg :}
+   HB-TARGET-IOS? if s" thread port release" IOS-UNAVAILABLE, exit then
    1 reg 0 ADDI,
    16 MACH-TASK-SELF MOVN,  $80 SVC,  2 0 0 ADDI,
    16 MACH-PORT-DEALLOCATE MOVN,  $80 SVC,
