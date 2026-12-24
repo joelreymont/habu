@@ -11,9 +11,17 @@ variable ENTRY
 
 public
 
+\ A zero thunk is a fixed native Apple block entry, not a Habu dispatch
+\ slot. These four shapes never enter the Habu task runtime.
+0 constant BLOCK-NOOP
+1 constant BLOCK-FORWARD
+2 constant BLOCK-COPY
+3 constant BLOCK-DISPOSE
+
 : SET ( n n -- ) {: k:n target:n :}
    ARMED @ if E-COMP-STATE throw then
    k 0 < if E-COMP-STATE throw then
+   target 0= k BLOCK-DISPOSE > and if E-COMP-STATE throw then
    k SLOT !  target THUNK !  0 ENTRY !  1 ARMED ! ;
 
 : CLEAR ( -- )

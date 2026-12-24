@@ -38,6 +38,7 @@ require src/lib/codegen.f
 require src/lib/ffi-abi.f
 require src/lib/task.f
 require src/habu/data-floor.f
+require src/compiler/native/callback-stub.f
 
 package FFI-CB
 public
@@ -255,6 +256,7 @@ variable FB-SET
 variable FB-VALUE
 TYPED-VARIABLE FFB-VALUE r
 variable OPEN
+variable NATIVE-SHAPE
 
 \ A message that ends quoting the token the user wrote.
 : TOKEN-REJECT ( str str str -- )
@@ -501,7 +503,7 @@ variable OPEN
    P-BODY OPEN-PRODUCT
    LATEST-XT k DISPATCH-WORD
    LATEST-XT k INSTALL
-   k FFI:CALLBACK-ENTRY ARM-STUB
+   NATIVE-SHAPE @ dup 0 < if drop k FFI:CALLBACK-ENTRY else 0 then ARM-STUB
    P-ENTRY OPEN-PRODUCT
    k literal  postpone ENTRY-ADDRESS  postpone ;
    STUB-ENTRY k INSTALL-ENTRY
@@ -551,7 +553,7 @@ public
    SRCLOC:TOKEN$ >str {: t:str :}
    \ An open declaration is rejected before this one's name is read or claimed.
    t [: ;] NESTED-REJECT
-   0 FB-SET !
+   0 FB-SET ! -1 NATIVE-SHAPE !
    [: parse-name ;] READ-CALLBACK {: na:str :}
    SRCLOC:TOKEN$ >str {: e:str :}
    \ A claim is rejected at the name, whose words it claims: the name itself first.
@@ -577,6 +579,20 @@ public
       s" an integer result takes FALLBACK; no result takes no fallback" REJECT
    then
    v FFB-VALUE ! 1 FB-SET ! ;
+
+\ Explicit fixed shapes, with no arbitrary native function address input.
+: SET-NATIVE-BLOCK ( n -- ) {: shape:n :}
+   OPEN @ 0= if FALLBACK-REJECT then
+   HB-TARGET-ARM64? HB-TARGET-IOS? HB-TARGET-MACOS? or and 0= if
+      s" native block entry requires Apple ARM64" s" use normal CALLBACK: on other targets" REJECT then
+   shape 0 < shape NCBSTUB:BLOCK-DISPOSE > or RES-KIND @ R-NONE <> or if
+      s" unsupported native block shape" s" use one of the four void native block shapes" REJECT then
+   shape NCBSTUB:BLOCK-FORWARD = if 3 else
+      shape NCBSTUB:BLOCK-DISPOSE = if 1 else 2 then then READ-COUNT <> if
+      s" native block declaration has wrong argument count" s" no-op/copy: two cells; forward: three; dispose: one" REJECT then
+   READ-COUNT 0 ?do i READ-BY BY-N <> if
+      s" native block declaration expects cells" s" use n for each ABI parameter" REJECT then loop
+   shape NATIVE-SHAPE ! ;
 
 : CLOSE-CALLBACK ( -- )
    OPEN @ 0= if
@@ -607,6 +623,8 @@ INTRINSIC-TOP-ONLY INTRINSIC
 
 : FFALLBACK ( r -- )
    SET-FFALLBACK ;
+
+: NATIVE-BLOCK ( n -- ) SET-NATIVE-BLOCK ;
 
 : ;CALLBACK ( -- )
    CLOSE-CALLBACK ;

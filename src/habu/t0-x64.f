@@ -343,6 +343,9 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 \ thunk, which writes rax first.
 : CB-STUB ( -- n )
    OUT-OFF {: at:n :}
+   \ A cross-compiler host may build the accessor too. Its Apple entry
+   \ must never execute on x86-64; trap rather than invoke Habu.
+   NCBSTUB:THUNK@ 0= if OUT ENC-UD2 at exit then
    NCBSTUB:SLOT@ R10 OUT LIT-IN
    NCBSTUB:THUNK@ {: thunk:n :}
    PLACE:OUT-OFF NEMIT:ADDR-CODE thunk EMIT-ADDR-SITE+

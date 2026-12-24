@@ -58,6 +58,10 @@ CALLBACK: CAPTURED-ENUM ( n n n ^u8 -- ) ;CALLBACK
 CALLBACK: OBJECT-BLOCK ( n n -- ) ;CALLBACK
 OBJC-BLOCK:DESCRIPTOR-BYTES BUFFER: OBJECT-DESC
 variable OBJECT-SEEN
+OBJC-BLOCK:OBJECT-DESCRIPTOR-BYTES BUFFER: FORWARD-DESC
+OBJC-BLOCK:OBJECT-BLOCK-BYTES BUFFER: FORWARD-SCRATCH
+OBJC-BLOCK:DESCRIPTOR-BYTES BUFFER: NOOP-DESC
+OBJC-BLOCK:BLOCK-BYTES BUFFER: NOOP-BLOCK
 
 : RETAIN ( n -- n ) s\" retain\z" STR:DATA SELECTOR SEND ;
 : RELEASE ( n -- ) s\" release\z" STR:DATA SELECTOR SEND-VOID ;
@@ -141,11 +145,26 @@ variable OBJECT-SEEN
    CAPTURED @ 222 <> if s" Second copied block changed capture" EXIT-STATUS:FAILURE die then
    first OBJC-BLOCK:RELEASE second OBJC-BLOCK:RELEASE ;
 
+\ Foundation invokes the native forward entry, outside the Habu callback
+\ dispatcher. Drop the original target owner before using its block copy.
+: CHECK-FORWARD ( n -- ) {: array:n :}
+   s\" NSMutableArray\z" STR:DATA MAKE {: target:n :}
+   target s\" addObject:\z" STR:DATA SELECTOR
+   FORWARD-DESC FORWARD-SCRATCH OBJC-BLOCK:COPY-OBJECT-FORWARD NONZERO {: block:n :}
+   target RELEASE
+   OBJC-BLOCK:OBJECT-BLOCK-BYTES 8 / 0 ?do 0 FORWARD-SCRATCH i 8 * + LE:U64! loop
+   array s\" enumerateObjectsUsingBlock:\z" STR:DATA SELECTOR block SEND-SET
+   target s\" count\z" STR:DATA SELECTOR SEND 1 <> if
+      s" Native object block did not forward or retain" EXIT-STATUS:FAILURE die then
+   block OBJC-BLOCK:RELEASE
+   s\" v16@?0@8\z" STR:DATA NOOP-DESC NOOP-BLOCK OBJC-BLOCK:INIT-NOOP
+   NONZERO 0 FFI:CALL-OBJECT-BLOCK ;
+
 : CHECK-BLOCK ( n -- ) {: object:n :}
    0 SEEN !
    s\" NSArray\z" STR:DATA CLASS s\" arrayWithObject:\z" STR:DATA SELECTOR object SEND-OBJECT NONZERO
    dup s\" enumerateObjectsUsingBlock:\z" STR:DATA SELECTOR ENUMERATOR @ SEND-SET
-   CHECK-COPIES
+   dup CHECK-COPIES CHECK-FORWARD
    SEEN @ 1 <> if s" Foundation block did not call Habu" EXIT-STATUS:FAILURE die then ;
 
 : UI ( n n n n n -- ) {: self:n cmd:n scene:n session:n options:n :}
@@ -191,6 +210,7 @@ variable OBJECT-SEEN
    ['] ENUM-BODY ENUMERATED-BODY !
    ['] CAPTURE-BODY CAPTURED-ENUM-BODY !
    ['] OBJECT-BODY OBJECT-BLOCK-BODY !
+   s\" v32@?0@8Q16^B24\z" STR:DATA FORWARD-DESC OBJC-BLOCK:INIT-OBJECT-DESCRIPTOR
    s\" v16@?0@8\z" STR:DATA OBJECT-DESC OBJC-BLOCK:INIT-CELL-DESCRIPTOR
    s\" v32@?0@8Q16^B24\z" STR:DATA CAPTURE-DESC OBJC-BLOCK:INIT-CELL-DESCRIPTOR
    ENUMERATED TASK:SELF-CONTEXT FFI-CB:ENTRY

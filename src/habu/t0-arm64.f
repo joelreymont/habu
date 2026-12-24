@@ -500,8 +500,31 @@ variable PEEP-P
 
 \ The callback stub is appended after the last unit so each unit's
 \ code is the same armed or not. Answers where it starts.
+\ Fixed C-ABI entries for Apple blocks that must run on a foreign thread.
+\ The capture layout is target, selector, objc_msgSend, Block_object_assign,
+\ Block_object_dispose, starting at byte 32 of the ARM64 block literal.
+\ All four are leaf/tail entries, with no Habu task or stack register access.
+: NATIVE-BLOCK-STUB ( -- )
+   NCBSTUB:SLOT@ {: shape:n :}
+   shape NCBSTUB:BLOCK-NOOP = if ENC-RET OUT W32+ exit then
+   shape NCBSTUB:BLOCK-FORWARD = if
+      2 1 ENC-MOV OUT W32+
+      16 0 48 ENC-LDR OUT W32+  1 0 40 ENC-LDR OUT W32+  0 0 32 ENC-LDR OUT W32+
+      16 ENC-BR OUT W32+ exit
+   then
+   shape NCBSTUB:BLOCK-COPY = if
+      16 1 56 ENC-LDR OUT W32+  1 1 32 ENC-LDR OUT W32+  0 0 32 ENC-ADDI OUT W32+
+      3 2 OUT LIT-IN  16 ENC-BR OUT W32+ exit
+   then
+   shape NCBSTUB:BLOCK-DISPOSE = if
+      16 0 64 ENC-LDR OUT W32+  0 0 32 ENC-LDR OUT W32+
+      3 1 OUT LIT-IN  16 ENC-BR OUT W32+ exit
+   then
+   E-COMP-STATE throw ;
+
 : CB-STUB ( -- n )
    OUT-OFF {: at:n :}
+   NCBSTUB:THUNK@ 0= if NATIVE-BLOCK-STUB at exit then
    NCBSTUB:SLOT@ CB-ID OUT LIT-IN
    NCBSTUB:THUNK@ {: thunk:n :}
    OUT-OFF NEMIT:ADDR-CODE thunk EMIT-ADDR-SITE+

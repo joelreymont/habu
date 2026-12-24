@@ -326,6 +326,13 @@ variable DYLIBS
    bytes s" tapped:" STR:CONTAINS? TTRUE
    bytes s" _NSConcreteGlobalBlock" STR:CONTAINS? TTRUE
    bytes s" enumerateObjectsUsingBlock:" STR:CONTAINS? TTRUE
+   \ Native entries are appended to their accessors. Check independent
+   \ ARM64 encodings for the exact leaf forward/copy/dispose sequences.
+   bytes s" _Block_object_assign" STR:CONTAINS? TTRUE
+   bytes s" _Block_object_dispose" STR:CONTAINS? TTRUE
+   bytes s\" \xE2\x03\x01\xAA\x10\x18\x40\xF9\x01\x14\x40\xF9\x00\x10\x40\xF9\x00\x02\x1F\xD6" STR:CONTAINS? TTRUE
+   bytes s\" \x30\x1C\x40\xF9\x21\x10\x40\xF9\x00\x80\x00\x91\x62\x00\x80\xD2\x00\x02\x1F\xD6" STR:CONTAINS? TTRUE
+   bytes s\" \x10\x20\x40\xF9\x00\x10\x40\xF9\x61\x00\x80\xD2\x00\x02\x1F\xD6" STR:CONTAINS? TTRUE
    bytes s" _fork" STR:CONTAINS? 0= TTRUE ;
 
 : READ-DEVICE ( str n ^u8 NUM:alloc-byte-len -- )
