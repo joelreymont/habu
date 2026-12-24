@@ -51,6 +51,10 @@ OBJC-BLOCK:BLOCK-BYTES BUFFER: ENUM-BLOCK
 OBJC-BLOCK:DESCRIPTOR-BYTES BUFFER: ENUM-DESC
 variable ENUMERATOR
 variable SEEN
+OBJC-BLOCK:CELL-BLOCK-BYTES BUFFER: CAPTURE-SCRATCH
+OBJC-BLOCK:DESCRIPTOR-BYTES BUFFER: CAPTURE-DESC
+variable CAPTURED
+CALLBACK: CAPTURED-ENUM ( n n n ^u8 -- ) ;CALLBACK
 
 : RETAIN ( n -- n ) s\" retain\z" STR:DATA SELECTOR SEND ;
 : RELEASE ( n -- ) s\" release\z" STR:DATA SELECTOR SEND-VOID ;
@@ -110,10 +114,24 @@ variable SEEN
       1 SEEN !
    then ;
 
+: CAPTURE-BODY ( n n n ^u8 -- ) {: block:n object:n index:n stop:^ :}
+   block OBJC-BLOCK:CELL@ CAPTURED ! ;
+
+: CHECK-COPIES ( n -- ) {: array:n :}
+   CAPTURED-ENUM TASK:SELF-CONTEXT FFI-CB:ENTRY {: invoke:n :}
+   invoke 111 CAPTURE-DESC CAPTURE-SCRATCH OBJC-BLOCK:COPY-CELL NONZERO {: first:n :}
+   invoke 222 CAPTURE-DESC CAPTURE-SCRATCH OBJC-BLOCK:COPY-CELL NONZERO {: second:n :}
+   array s\" enumerateObjectsUsingBlock:\z" STR:DATA SELECTOR first SEND-SET
+   CAPTURED @ 111 <> if s" First copied block changed capture" EXIT-STATUS:FAILURE die then
+   array s\" enumerateObjectsUsingBlock:\z" STR:DATA SELECTOR second SEND-SET
+   CAPTURED @ 222 <> if s" Second copied block changed capture" EXIT-STATUS:FAILURE die then
+   first OBJC-BLOCK:RELEASE second OBJC-BLOCK:RELEASE ;
+
 : CHECK-BLOCK ( n -- ) {: object:n :}
    0 SEEN !
    s\" NSArray\z" STR:DATA CLASS s\" arrayWithObject:\z" STR:DATA SELECTOR object SEND-OBJECT NONZERO
-   s\" enumerateObjectsUsingBlock:\z" STR:DATA SELECTOR ENUMERATOR @ SEND-SET
+   dup s\" enumerateObjectsUsingBlock:\z" STR:DATA SELECTOR ENUMERATOR @ SEND-SET
+   CHECK-COPIES
    SEEN @ 1 <> if s" Foundation block did not call Habu" EXIT-STATUS:FAILURE die then ;
 
 : UI ( n n n n n -- ) {: self:n cmd:n scene:n session:n options:n :}
@@ -156,6 +174,8 @@ variable SEEN
    ['] CLOSE-WINDOW DISCONNECT-BODY !
    ['] CHANGE-TEXT TAPPED-BODY !
    ['] ENUM-BODY ENUMERATED-BODY !
+   ['] CAPTURE-BODY CAPTURED-ENUM-BODY !
+   s\" v32@?0@8Q16^B24\z" STR:DATA CAPTURE-DESC OBJC-BLOCK:INIT-CELL-DESCRIPTOR
    ENUMERATED TASK:SELF-CONTEXT FFI-CB:ENTRY
    s\" v32@?0@8Q16^B24\z" STR:DATA ENUM-DESC ENUM-BLOCK OBJC-BLOCK:INIT-GLOBAL ENUMERATOR !
    s\" HabuAppDelegate\z" STR:DATA s\" UIApplicationDelegate\z" STR:DATA SUBCLASS REGISTER-CLASS
