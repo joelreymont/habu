@@ -217,7 +217,8 @@ CAST: >BASE-CELL ( ^n -- ^^u8 )
 : SPILL-BASE ( -- ^^u8 ) 11 SCRATCH >BASE-CELL ;
 : SPILL-CAP ( -- ^n ) 12 SCRATCH ;
 \ Committed pages never change, so a kind byte goes only from 0 to the one
-\ kind the page's checked bytes have: plain stores suffice across tasks.
+\ kind the page's checked bytes have: plain stores suffice across tasks, as
+\ for a map's refused, which goes only from 0 to 1.
 \ The pages file mapped from byte 0, with the kinds of ids from+1 to cap (0
 \ unchecked, 1 tree, 2 body); fixed once linked, unmapped only with its map.
 STRUCTURE extent OPAQUE DERIVE addr
@@ -237,6 +238,7 @@ STRUCTURE map OPAQUE DERIVE addr
    FIELD token n      \ the token KEEP gave it, 0 for none: orders the database's keep only
    FIELD pins n       \ handles attached to it, plus one per database keep (map, shadow)
    FIELD next ^map    \ MAPS' link
+   FIELD refused n    \ 0, then 1 once the file refuses a no-wait read (FETCHED)
 ;STRUCTURE
 CAST: >MAP-CELL ( ^n -- ^^map )
 : MAP? ( -- bool ) 6 SCRATCH @ 0<> ;
@@ -1098,15 +1100,32 @@ HB-TARGET-LINUX? 0= [if]
    FETCHED-KIND count PAGE-BYTES * 8 +
    [: first count c r FETCH-INTO ;] WITH-PENDING ;
 
-\ The host's boundary before a committed page's read: page id is readable
-\ at its offset in DATA once it returns. A local handle's DATA is the
-\ store's own file, so it returns at once; so does a served handle for a
-\ page above COMMITTED-END, which its writer wrote into the cache, and
-\ else fetches it (FETCH-BLOCK).
-: FETCHED ( n -- ) {: id:n :}
-   CACHED? 0= if exit then
-   id COMMITTED-END @ > if exit then
-   id FETCH-BLOCK ;
+\ The pages of the aligned block FETCHED asks the kernel to read around a
+\ page not in memory, 32 KiB: one ask's size, never a bound.
+64 constant PREFETCH-PAGES
+\ The host's boundary before a committed page's read: true once page id's
+\ 512 bytes are at p, else false with page id readable at its offset in
+\ DATA. A local handle on Linux reads them only from memory (PREAD-NOWAIT);
+\ where they are not there, it asks the kernel to start reading the
+\ PREFETCH-PAGES block around the page (PREFETCH-HINT); a file that refuses
+\ the no-wait read marks its map, so it is not asked again. A short read, a
+\ handle with no map yet and other systems answer false. A served handle
+\ fetches a committed page its cache lacks (FETCH-BLOCK); one above
+\ COMMITTED-END its writer wrote into the cache.
+: FETCHED ( n ^u8 -- bool ) {: id:n p:^ :}
+   CACHED? if
+      id COMMITTED-END @ <= if id FETCH-BLOCK then false exit
+   then
+   HB-TARGET-LINUX? 0= MAP? 0= or if false exit then
+   MAP @ MAP-REFUSED @ 0<> if false exit then
+   DATA FD>N p PAGE-BYTES id OFFSET OS-FILE:PREAD-NOWAIT {: got:n :}
+   got PAGE-BYTES = if true exit then
+   got 0 < if
+      OS-FILE:ERRNO OS-FILE:EAGAIN = if
+         DATA FD>N id 1- PREFETCH-PAGES / PREFETCH-PAGES * PAGE-BYTES *
+         PREFETCH-PAGES PAGE-BYTES * OS-FILE:PREFETCH-HINT
+      else 1 MAP @ MAP-REFUSED ! then
+   then false ;
 
 \ BEGIN LEAN GENERATED SEALED
 : SEALED ( n ^u8 -- ) {: id:n p:^ :}
@@ -1119,8 +1138,8 @@ HB-TARGET-LINUX? 0= [if]
 
 \ BEGIN LEAN GENERATED READ-SEALED
 : READ-SEALED ( n ^u8 -- ) {: id:n p:^ :}
-   id FETCHED
-   DATA id OFFSET p PAGE-BYTES READ-EXACT
+   id p FETCHED if PAGE-BYTES STAT-READ-BYTES STAT+
+   else DATA id OFFSET p PAGE-BYTES READ-EXACT then
    1 STAT-PAGE-READS STAT+
    id p SEALED ;
 \ END LEAN GENERATED READ-SEALED

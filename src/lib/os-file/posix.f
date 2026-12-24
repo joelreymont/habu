@@ -574,17 +574,10 @@ private
 \ Linux's preadv2 RWF_NOWAIT and posix_fadvise POSIX_FADV_WILLNEED.
 8 constant RWF-NOWAIT
 3 constant FADV-WILLNEED
-\ struct iovec: the base, then the length, eight bytes each.
-16 constant IOVEC-BYTES
+EXPORT BOOT:data-base
 PROCESS-SYMBOLS
 FUNCTION: PREADV2 preadv2 ( n ^u8 n n n -- n ) READ-ONLY ;FUNCTION
 FUNCTION: FADVISE posix_fadvise ( n n n n -- i32 ) ;FUNCTION
-
-: NOWAIT-INTO ( n ^u8 n n ^u8 NUM:alloc-byte-len -- n ) drop
-   {: fd buf:^ len off iov:^ :}
-   buf PTR>N iov LE:U64!
-   len IO-MAX min iov 8 + LE:U64!
-   fd iov 1 off RWF-NOWAIT PREADV2 ;
 
 public
 target
@@ -602,8 +595,10 @@ target
 : PREAD-NOWAIT ( n ^u8 n n -- n )
    {: fd buf:^ len off :}
    HB-TARGET-LINUX? 0= if -1 exit then
-   fd buf len off IOVEC-BYTES MEM:BYTES-ALLOC-LEN
-   [: NOWAIT-INTO ;] MEM:WITH-BYTES ;
+   data-base FS-ABI:IOVEC-OFF + {: iov:^u8 :}
+   buf PTR>N iov LE:U64!
+   len IO-MAX min iov 8 + LE:U64!
+   fd iov 1 off RWF-NOWAIT PREADV2 ;
 
 \ Asks the kernel to start reading the file's range, offset then length, into
 \ memory. A hint: its result is unread. Darwin has no such call.
