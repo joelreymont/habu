@@ -6933,10 +6933,15 @@ STRUCTURE once-key DERIVE addr
    rg END-REGION answer ;
 
 \ Compiles ONCE-SELECT's query unsubstituted under k's anchor, merging its
-\ group's EXISTS, walks too; LEFT JOINs r ON the key; appends if matched.
+\ group's EXISTS, walks too; LEFT JOINs r ON the key; appends if matched. A
+\ group with no solution binds no key: nothing of it is written.
 : ONCE+ ( ^plan n ^relation bool ^once-key -- )
    {: plan query:n r:^ negated:bool k:^ :}
    plan TREE query NODE-B@ {: group:n :}
+   plan PLAN-OUT @ {: out:^ :}
+   plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
+   plan PLAN-UNJOINED @ plan PLAN-SUBPLANS @ {: held:bool counted:n :}
+   plan PLAN-READS @ plan PLAN-NEST-READS @ {: reads:n nested:n :}
    k ONCE-KEY-END @ 0<> if plan group r k KEY-NODES else NULLABLE:NONE then
    {: anchor :}
    plan PLAN-ANCHOR @ {: around :}  anchor plan PLAN-ANCHOR !
@@ -6949,6 +6954,12 @@ STRUCTURE once-key DERIVE addr
    items 0 VEC:AT {: it:^ :}
    it ITEM-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF
    ;MATCH {: cols:^ :}
+   cols VEC:COUNT 0= if
+      plan PLAN-SCREENS @ screens VEC:RESIZE-N
+      held plan PLAN-UNJOINED !  counted plan PLAN-SUBPLANS !
+      reads plan PLAN-READS !  nested plan PLAN-NEST-READS !
+      negated if out s" true" +SQL else out s" false" +SQL then exit
+   then
    plan it ITEM-TABLE @ THROUGH-CTE {: body:^ :}
    plan NEXT-ALIAS {: alias:str :}
    plan alias cols ALIASED 0 VEC:AT {: g:^ :}
@@ -6958,7 +6969,6 @@ STRUCTURE once-key DERIVE addr
    r RELATION-BINDINGS @ {: bs:^ :}
    plan bs bs g BINDING-VAR @ FIND-VAR VEC:AT g on +MEETS drop
    from s"  ON " +TEXT  plan from on +CLAUSE  1 r +TABLES
-   plan PLAN-OUT @ {: out:^ :}
    negated if out s" NOT " +SQL then  plan g +IS-BOUND ;
 
 \ A keyed nest's level: its call and group, a node of the variable it reads

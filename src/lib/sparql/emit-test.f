@@ -4970,6 +4970,40 @@ private
    [: q arena PARSE-IN drop ;] E-QUERY TTHROWSQ
    E-QUERY REASON:TEXT$ s" 1:44: " STR:STARTS-WITH? TTRUE  REASON:RELEASE ;
 
+\ One source, of urn:p.
+: LONE-STORE ( -- str )
+   s\" {\"bytes\": 1000, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
+
+\ The statement of ?s :p ?o under the FILTER.
+: FILTERED-SQL ( str ^ALLOC:allocator -- str )
+   {: filter:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" PREFIX : <urn:> SELECT * WHERE { ?s :p ?o FILTER " q VEC:APPEND
+   filter q VEC:APPEND  s"  }" q VEC:APPEND
+   q VEC:BYTES LONE-STORE al PAIR-SQL ;
+
+\ Whether the statement reads t.held alone, WHERE the condition.
+: HELD-WHERE? ( str str ^ALLOC:allocator -- bool )
+   {: filter:str where:str al:^ :}
+   filter al FILTERED-SQL {: t:str :}
+   t where STR:CONTAINS?  t s"  JOIN " STR:CONTAINS? 0= and ;
+
+\ An EXISTS answered once whose steps no source holds is false of each row.
+: TEST-ONCE-NONE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" EXISTS of a walk whose steps no source holds is false" T-LABEL
+   s" EXISTS { ?s :no+ ?z }" s"  WHERE false)" al HELD-WHERE? TTRUE
+   s" so is one of an alternative" T-LABEL
+   s" EXISTS { ?s (:no|:none)+ ?z }" s"  WHERE false)" al HELD-WHERE? TTRUE
+   s" of a sequence with one step held" T-LABEL
+   s" EXISTS { ?s (:p/:no)+ ?z }" s"  WHERE false)" al HELD-WHERE? TTRUE
+   s" and of an inverse" T-LABEL
+   s" EXISTS { ?s ^:no+ ?z }" s"  WHERE false)" al HELD-WHERE? TTRUE
+   s" NOT EXISTS of one is true" T-LABEL
+   s" NOT EXISTS { ?s :no+ ?z }" s"  WHERE true " al HELD-WHERE? TTRUE
+   s" and in a disjunction it leaves the other operand" T-LABEL
+   s" (EXISTS { ?s :no+ ?z } || ?o = :a)" s"  WHERE (false OR " al HELD-WHERE? TTRUE ;
+
 \ Each FILTER `=` and IN of a variable narrows, whichever comes first.
 : TEST-EVERY-FIX ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -13611,7 +13645,8 @@ private
    [: TEST-OUTER-PAIR ;] ARENA:WITH
    [: TEST-PAIR-GUARD ;] ARENA:WITH
    [: TEST-KEYED-FILTER ;] ARENA:WITH
-   [: TEST-IN-NARROWS ;] ARENA:WITH [: TEST-EVERY-FIX ;] ARENA:WITH
+   [: TEST-IN-NARROWS ;] ARENA:WITH [: TEST-ONCE-NONE ;] ARENA:WITH
+   [: TEST-EVERY-FIX ;] ARENA:WITH
    [: TEST-LENGTH ;] ARENA:WITH [: TEST-LONG-CHAINS ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
    [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
