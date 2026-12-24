@@ -406,22 +406,25 @@ FILL-LIST-END
       then
    repeat drop ;
 
-\ Flags F-REPEATED each conjunct of e's `&&` chain one with a conjunct
-\ seen holds and each `&&` both of whose operands are; whether e is.
-: CONJUNCT-REPEATS ( ^syntax ^VEC:vector<hashed> n -- bool )
-   {: state seen:^ e:n :}
+\ Flags F-REPEATED each conjunct of e's `&&` chain one with a FILTER of
+\ whole or a conjunct of seen, which takes the others, and each `&&` both of
+\ whose operands are; whether e is.
+: CONJUNCT-REPEATS ( ^syntax ^seen-set ^seen-set n -- bool )
+   {: state whole:^ seen:^ e:n :}
    state e OP-AND OP? if
-      state seen state e NODE-A@ RECURSE
-      state seen state e NODE-B@ RECURSE and
+      state whole seen state e NODE-A@ RECURSE
+      state whole seen state e NODE-B@ RECURSE and
    else
       state e HEADED? 0= if false exit then
-      state seen e SEEN?
+      state e EXPRESSION-HASH {: h:n :}
+      state whole e h SEEN-IN? state seen e h SEEN-IN? or
+      dup 0= if seen e h +SEEN then
    then
    dup if state e F-REPEATED +FLAG then ;
 
 \ Flags F-REPEATED each HEADED? FILTER of the group one with an earlier
 \ one; seen keeps the first of each.
-: WHOLE-REPEATS ( ^syntax ^VEC:vector<hashed> n -- )
+: WHOLE-REPEATS ( ^syntax ^seen-set n -- )
    {: state seen:^ group:n :}
    state group NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: part:n :}
@@ -433,19 +436,19 @@ FILL-LIST-END
       then state list NODE-B@
    repeat drop ;
 
-\ Runs CONJUNCT-REPEATS on each `&&` FILTER of the group not F-REPEATED;
-\ seen keeps no chain's conjuncts.
-: FILTERS-REPEAT ( ^syntax ^VEC:vector<hashed> n -- )
-   {: state seen:^ group:n :}
+\ Runs CONJUNCT-REPEATS on each `&&` FILTER of the group not F-REPEATED,
+\ each chain's conjuncts in a set of its own.
+: FILTERS-REPEAT ( ^syntax ^seen-set ^ARENA:arena n -- )
+   {: state whole:^ work:^ group:n :}
    state group NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: part:n :}
       state part NODE-K N-FILTER = if
          state part NODE-A@ {: e:n :}
          state e OP-AND OP?
          state e NODE-FLAGS@ F-REPEATED and 0= and if
-            seen VEC:COUNT {: before:n :}
-            state seen e CONJUNCT-REPEATS drop
-            seen before VEC:RESIZE-N
+            work ARENA:MARK {: mark:n :}
+            state whole work ARENA:ALLOCATOR SEEN-SET-IN e CONJUNCT-REPEATS drop
+            work mark ARENA:CUT
          then
       then state list NODE-B@
    repeat drop ;
@@ -455,9 +458,9 @@ FILL-LIST-END
 : GROUP-REPEATS ( ^syntax ^ARENA:arena n -- )
    {: state work:^ group:n :}
    work ARENA:MARK {: mark:n :}
-   work ARENA:ALLOCATOR 0 [type] hashed VEC:NEW {: seen:^ :}
-   state seen group WHOLE-REPEATS
-   state seen group FILTERS-REPEAT  work mark ARENA:CUT ;
+   work ARENA:ALLOCATOR SEEN-SET-IN {: whole:^ :}
+   state whole group WHOLE-REPEATS
+   state whole work group FILTERS-REPEAT  work mark ARENA:CUT ;
 
 : FLAG-REPEATS ( ^syntax -- )
    {: state :}

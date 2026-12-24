@@ -695,6 +695,51 @@ STRUCTURE syntax DERIVE addr
    slots h FIRST-SLOT
    begin slots over VEC:AT @ 0<> while slots swap NEXT-SLOT repeat ;
 
+\ Puts entry k, whose digest is h, in the index.
+: INDEX-ENTRY ( ^VEC:vector<u32> n n -- )
+   {: x:^ k:n h:n :} k >U32 x x h EMPTY-SLOT VEC:AT ! ;
+
+\ Deletes the cell's index, leaving none.
+: UNINDEX ( ^nullable<VEC:vector<u32>> -- )
+   {: cell:^ :}
+   cell @ MATCH nullable none OF ENDOF some OF VEC:DELETE ENDOF ;MATCH
+   NULLABLE:NONE cell ! ;
+
+\ Replaces the cell's index by one of al that holds entries 1 to k; digest
+\ answers entry j's digest, whose low bits place it.
+: REINDEX ( ^nullable<VEC:vector<u32>> ^ALLOC:allocator n [ n -- n ] -- )
+   {: cell:^ al:^ k:n digest :}
+   cell UNINDEX
+   1 begin dup k 2 * <= while 2 * repeat {: size:n :}
+   al size [type] u32 VEC:NEW-N {: x:^ :} x NULLABLE:SOME cell !
+   k 1+ 1 ?do x i i digest execute INDEX-ENTRY loop ;
+
+\ Indexes entry k, the newest, whose digest is h, in the cell's index, of al.
+: INDEX-NEWEST ( ^nullable<VEC:vector<u32>> ^ALLOC:allocator n n [ n -- n ] -- )
+   {: cell:^ al:^ k:n h:n digest :}
+   cell @ MATCH nullable
+      none OF cell al k digest REINDEX ENDOF
+      some OF {: x:^ :}
+         k 2 * x VEC:COUNT > if cell al k digest REINDEX exit then
+         x k h INDEX-ENTRY
+      ENDOF
+   ;MATCH ;
+
+\ An entry of 1 to k with digest h that same answers true for, else 0;
+\ the index, where there is one, holds them.
+: FIND-ENTRY ( nullable<VEC:vector<u32>> n n [ n -- bool ] -- n )
+   {: index:nullable<VEC:vector<u32>> k:n h:n same :}
+   index MATCH nullable
+      none OF
+         k 1+ 1 ?do i same execute if i unloop exit then loop 0 exit
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: x:^ :}
+   x h FIRST-SLOT begin x over VEC:AT @ dup 0<> while
+      {: e:n :} e same execute if drop e exit then
+      x swap NEXT-SLOT
+   repeat drop drop 0 ;
+
 \ The node index in the table under the hash that the quotation finds
 \ equal, 0 for none.
 : PROBE ( ^intern-table n [ n -- bool ] -- n )

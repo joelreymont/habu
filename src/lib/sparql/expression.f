@@ -44,7 +44,6 @@ require src/lib/fmt.f
 require src/lib/sparql/lex.f
 require src/core/rejection.f
 require src/lib/siphash.f
-require src/habu/fnv.f
 require src/lib/vector.f
 
 package SPARQL
@@ -1021,51 +1020,81 @@ FILL-TERM-FOLLOWS
    state state a NODE-B@ state b NODE-B@ RECURSE 0= if false exit then
    state state a NODE-C@ state b NODE-C@ RECURSE ;
 
-\ A head's op, which follows its text, or an IRI's call's keyed text digest:
-\ that call has op 0, and unkeyed, crafted calls collide in every SEEN? scan.
-: HEAD-WORD ( ^syntax n -- n )
-   {: state e:n :}
-   state e NODE-OP@ {: op:n :}
-   op 0<> if op exit then
-   state SYNTAX-NAMES INTERNS-HASH {: sip :}
-   sip state e TEXT$ ABSORB-TEXT sip SIPHASH:FINISH ;
-
-\ Digest h mixed with expression e, or 0, so that expressions
-\ SAME-EXPRESSION? finds one mix the same words.
-: MIX-EXPRESSION ( ^syntax n n -- n )
-   {: state h:n e:n :}
-   e 0= if h -1 FNV:STEP exit then
+\ Absorbs expression e, or 0, so that expressions SAME-EXPRESSION? finds one
+\ absorb the same words. A head's op follows its text, but an IRI's call's
+\ is 0.
+: ABSORB-EXPRESSION ( ^syntax ^SIPHASH:state n -- )
+   {: state sip e:n :}
+   e 0= if sip -1 SIPHASH:ABSORB-WORD exit then
    state e NODE-K {: k:n :}
-   k TERM-KIND? if
-      k N-VAR = if state e NODE-VALUE@
-      else k N-BNODE = if 0 else e then then
-      h k FNV:STEP swap FNV:STEP exit
-   then
-   state e HEADED? 0= if h e FNV:STEP exit then
-   h k FNV:STEP state e HEAD-WORD FNV:STEP
-   state e NODE-FLAGS@ FNV:STEP
-   state swap state e NODE-A@ RECURSE
-   state swap state e NODE-B@ RECURSE
-   state swap state e NODE-C@ RECURSE ;
+   sip k SIPHASH:ABSORB-WORD
+   k N-VAR = if sip state e NODE-VALUE@ SIPHASH:ABSORB-WORD exit then
+   k N-BNODE = if exit then
+   k TERM-KIND? state e HEADED? 0= or if sip e SIPHASH:ABSORB-WORD exit then
+   state e NODE-OP@ {: op:n :}
+   op 0= if sip state e TEXT$ ABSORB-TEXT else sip op SIPHASH:ABSORB-WORD then
+   sip state e NODE-FLAGS@ SIPHASH:ABSORB-WORD
+   state sip state e NODE-A@ RECURSE
+   state sip state e NODE-B@ RECURSE
+   state sip state e NODE-C@ RECURSE ;
 
-\ A digest that only filters a scan SAME-EXPRESSION? settles.
-: EXPRESSION-HASH ( ^syntax n -- n ) 0 swap MIX-EXPRESSION ;
+\ A digest that only filters what SAME-EXPRESSION? settles; keyed, as
+\ crafted expressions of one digest would each be compared with all the others.
+: EXPRESSION-HASH ( ^syntax n -- n )
+   {: state e:n :}
+   state SYNTAX-NAMES INTERNS-HASH {: sip :}
+   state sip e ABSORB-EXPRESSION sip SIPHASH:FINISH ;
 
 \ An expression and its EXPRESSION-HASH.
 STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
 
+\ Expressions no two of which are one, in the order seen.
+STRUCTURE seen-set DERIVE addr
+   FIELD entries ^VEC:vector<hashed>
+   FIELD index nullable<VEC:vector<u32>>  \ by digest, once past the scan
+;STRUCTURE
+
+: SEEN-SET-IN ( ^ALLOC:allocator -- ^seen-set )
+   {: al:^ :}
+   al [type] seen-set ALLOC:NEW {: seen:^ :}
+   al 0 [type] hashed VEC:NEW seen SEEN-SET-ENTRIES !
+   NULLABLE:NONE seen SEEN-SET-INDEX ! seen ;
+
+\ Entry k of seen, from 1.
+: SEEN-ENTRY ( ^seen-set n -- ^hashed )
+   1- swap SEEN-SET-ENTRIES @ swap VEC:AT ;
+
+\ Whether entry k of seen, from 1, has digest h and is one with e.
+: SEEN-ENTRY? ( ^syntax ^seen-set n n n -- bool )
+   {: state seen:^ e:n h:n k:n :}
+   seen k SEEN-ENTRY {: x:^ :}
+   x HASHED-DIGEST @ h <> if false exit then
+   state x HASHED-NODE @ e SAME-EXPRESSION? ;
+
+\ Whether seen holds an expression one with e, whose digest is h.
+: SEEN-IN? ( ^syntax ^seen-set n n -- bool )
+   {: state seen:^ e:n h:n :}
+   seen SEEN-SET-INDEX @ seen SEEN-SET-ENTRIES @ VEC:COUNT h
+   [: state swap seen swap e swap h swap SEEN-ENTRY? ;] FIND-ENTRY 0<> ;
+
+\ Past 8 expressions an index costs least, measured at 2 to 48 of them.
+8 constant SEEN-SCAN-MOST
+
+\ Adds e, whose digest is h and which seen lacks.
+: +SEEN ( ^seen-set n n -- )
+   {: seen:^ e:n h:n :}
+   seen SEEN-SET-ENTRIES @ {: v:^ :}
+   v VEC:PUSH {: x:^ :} e x HASHED-NODE ! h x HASHED-DIGEST !
+   v VEC:COUNT SEEN-SCAN-MOST <= if exit then
+   seen SEEN-SET-INDEX v VEC:ALLOCATOR v VEC:COUNT h
+   [: seen swap SEEN-ENTRY HASHED-DIGEST @ ;] INDEX-NEWEST ;
+
 \ Whether seen holds an expression one with e; adds e if not.
-: SEEN? ( ^syntax ^VEC:vector<hashed> n -- bool )
+: SEEN? ( ^syntax ^seen-set n -- bool )
    {: state seen:^ e:n :}
    state e EXPRESSION-HASH {: h:n :}
-   seen VEC:COUNT 0 ?do
-      seen i VEC:AT HASHED-DIGEST @ h = if
-         state seen i VEC:AT HASHED-NODE @ e SAME-EXPRESSION? if
-            true unloop exit
-         then
-      then
-   loop
-   seen VEC:PUSH {: k:^ :} e k HASHED-NODE ! h k HASHED-DIGEST ! false ;
+   state seen e h SEEN-IN? if true exit then
+   seen e h +SEEN false ;
 
 : INSTALL-EXPRESSION ( -- )
    ['] READ-EXPRESSION is EXPRESSION

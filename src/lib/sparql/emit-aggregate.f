@@ -223,7 +223,7 @@ private
 
 \ Whether m is an ORDER BY condition whose expression seen does not
 \ hold; that expression joins seen.
-: NEW-KEY? ( ^plan ^VEC:vector<hashed> n -- bool )
+: NEW-KEY? ( ^plan ^seen-set n -- bool )
    {: plan seen:^ m:n :}
    plan TREE {: state :}
    state m NODE-K N-ORDER <> if false exit then
@@ -708,7 +708,7 @@ STRUCTURE order-key DERIVE addr
 
 \ The node of GROUP BY key e's term: an alias's expression, else e when
 \ e is no variable and seen does not hold it, else 0.
-: KEY-NODE ( ^plan ^VEC:vector<hashed> n -- n )
+: KEY-NODE ( ^plan ^seen-set n -- n )
    {: plan seen:^ e:n :}
    plan TREE {: state :}
    state e NODE-K N-ALIAS = if state e NODE-A@ exit then
@@ -721,7 +721,7 @@ STRUCTURE order-key DERIVE addr
    concat if v s" k" x +NODE-COLUMN else plan v r x +EXPRESSION then v ;
 
 \ Binds GROUP BY key e in gs, or pushes its term, a work rel, to terms.
-: GROUP-KEY ( ^plan ^relation ^VEC:vector<binding> ^VEC:vector<hashed> n
+: GROUP-KEY ( ^plan ^relation ^VEC:vector<binding> ^seen-set n
       ^VEC:vector<^rel> bool -- )
    {: plan r:^ gs:^ seen:^ e:n terms:^ concat:bool :}
    plan TREE {: state :}
@@ -934,7 +934,7 @@ STRUCTURE order-key DERIVE addr
 
 \ Whether the call is a GROUP_CONCAT no call of seen is one with; it
 \ joins seen.
-: NEW-CONCAT? ( ^plan ^VEC:vector<hashed> n -- bool )
+: NEW-CONCAT? ( ^plan ^seen-set n -- bool )
    {: plan seen:^ call:n :}
    plan TREE seen call SEEN? 0=
    plan TREE call OP-GROUP-CONCAT OP? and ;

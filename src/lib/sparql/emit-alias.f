@@ -162,11 +162,11 @@ STRUCTURE extension DERIVE addr
       volatile OF RUN-STATE-VOLATILE ENDOF  both OF RUN-STATE-BOTH ENDOF
    ;MATCH ext EXTENSION-STATE ! ;
 
-\ A vector of keys, room for those of the list.
-: NEW-SEEN ( ^plan n -- ^VEC:vector<hashed> )
+\ An empty set of keys, room for those of the list.
+: NEW-SEEN ( ^plan n -- ^seen-set )
    {: plan list:n :}
-   plan AL 0 [type] hashed VEC:NEW {: seen:^ :}
-   seen plan TREE list LIST-LENGTH VEC:RESERVE-N seen ;
+   plan AL SEEN-SET-IN {: seen:^ :}
+   seen SEEN-SET-ENTRIES @ plan TREE list LIST-LENGTH VEC:RESERVE-N seen ;
 
 \ Appends the expression's SQL over the relation's bindings through the
 \ substitution to v, its scope as long-lived as v's texts.
