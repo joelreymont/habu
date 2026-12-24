@@ -353,12 +353,15 @@ DYNAMIC-BUFFER WORD-TIMES n          \ the build's word times by record index, 0
 DYNAMIC-BUFFER REC-IDS n
 variable IDENTIFIED                  \ every record below it that a piece holds has its identity
 \ Slot s holds at 6s the key's first cell plus 1 (0 while empty), its second, a file key's part or a key -2 or -3's
-\ kind, sum, count, value; at most half full, so a probe ends. A link reads the -2 slots its PART-FRESH? filled (OWN-IDS!).
+\ kind, sum, count, value; at most half full, so a probe ends. Key -2's slots are in OWN-PLACES, none in PLACES.
 DYNAMIC-BUFFER PLACES n
 DYNAMIC-BUFFER OLD-PLACES n          \ PLACES' slots as it grows
 variable PLACES-CAP                  \ its slots, a power of two
 variable PLACES-N                    \ its filled slots
-variable OWN-SERIAL                  \ the last check's number (OWN-IDS!)
+\ The last check's records and extents (OWN-IDS!), which a link reads, as PLACES' slots under key -2 with second cell
+\ 0; each check empties it, sized to be at most half full.
+DYNAMIC-BUFFER OWN-PLACES n
+variable OWN-CAP                     \ its slots, a power of two
 \ Record r's mark: the serial of the object that last gave it a WORDS entry (WORD-ENTRY+), 0 for none.
 \ Each OBJECT-OPEN takes the next of SERIALS, which only grows, so no object takes another's mark.
 DYNAMIC-BUFFER LISTED-BY n
@@ -583,7 +586,7 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    NULLABLE:NONE c ! ;
 
 : DISPOSE-OBJECTS ( -- )
-   WORD-SPANS-RELEASE  EM-SPANS-RELEASE  WORD-TIMES-RELEASE  LISTED-BY-RELEASE  USED-BY-RELEASE  REC-IDS-RELEASE  PLACES-RELEASE  OLD-PLACES-RELEASE  REF-OF-RELEASE  REC-BUILT-RELEASE  TIMES BYTES-DELETE
+   WORD-SPANS-RELEASE  EM-SPANS-RELEASE  WORD-TIMES-RELEASE  LISTED-BY-RELEASE  USED-BY-RELEASE  REC-IDS-RELEASE  PLACES-RELEASE  OLD-PLACES-RELEASE  OWN-PLACES-RELEASE  REF-OF-RELEASE  REC-BUILT-RELEASE  TIMES BYTES-DELETE
    RAN-BY-RELEASE  WALKED-RELEASE  REACH-RELEASE  REC-SEEN-RELEASE  EM-SEEN-RELEASE  EXT-SEEN-RELEASE  HSTORE-AT-RELEASE  HSTORE-ENTRY-RELEASE  STORERS-RELEASE
    EDGES-RELEASE  REC-EDGES-RELEASE  EM-EDGES-RELEASE  ENTRY-EDGES-RELEASE  EXT-EDGES-RELEASE  LISTED-RELEASE  COPY-CELLS-RELEASE  CARRIER-RELEASE  LAST-HELD-RELEASE  RETIRED-RELEASE  STORED-RELEASE
    ANCHORS-RELEASE  ORDER-RELEASE  EXTS-RELEASE  PICKED-RELEASE  EXT-ENTRIES-RELEASE  BUILT-EXTS-RELEASE  ENTRY-EXTS-RELEASE
@@ -641,7 +644,7 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    COPY-RUNS RUNS-NEW
    0 HSTORES-N !  0 STORERS-N !  0 STORED-N !  0 ALIASES-N !  0 GRANTS-N !
    0 EDGES-N !  0 BUILT-EXTS-N !
-   1024 NAMES-CLEAR  1024 RUN-CLEAR  FIRST-REC @ INDEXED !  0 IDENTIFIED !  0 OWN-SERIAL !  FIRST-REC @ REC-BUILT-N !
+   1024 NAMES-CLEAR  1024 RUN-CLEAR  FIRST-REC @ INDEXED !  0 IDENTIFIED !  FIRST-REC @ REC-BUILT-N !
    1024 6 * PLACES-RESERVE  1024 6 * 0 ?do 0 i PLACES ! loop  1024 PLACES-CAP !  0 PLACES-N ! ;
 
 \ All or none: DISPOSE-OBJECTS deletes the vectors INIT-BUFFERS made before it threw.
@@ -938,27 +941,28 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
 \ The NAME-SUM of the spelling `p:w`.
 : QUALIFIED-SUM ( str str -- n ) {: p:str w:str :}  FNV:BASIS32 p NAME-STEP 58 FNV:STEP32 w NAME-STEP NONZERO ;
 
-\ Whether slot s of PLACES holds a key other than the key's two cells, third cell, sum and count.
-: SLOT-OTHER? ( n n n n n n -- bool )
-   {: s:n path:n seen:n third:n sum:n count:n :}
-   s 6 * PLACES {: entry:^ :}
+\ Whether the slot at the address holds a key other than the key's two cells, third cell, sum and count.
+: SLOT-OTHER? ( ^n n n n n n -- bool )
+   {: entry:^ path:n seen:n third:n sum:n count:n :}
    entry @ {: first:n :}
    first 0= if false exit then
    first path 1 + <>  entry 1 cells + @ seen <>  or
    entry 2 cells + @ third <>  or
    entry 3 cells + @ sum <>  or  entry 4 cells + @ count <>  or ;
 
-\ The slot of PLACES that holds the key's two cells, that third cell, sum and count, else the empty
-\ slot the probe from their hash ends at.
-: PLACE-SLOT ( n n n n n -- n )
+\ The slot that holds the key's two cells, that third cell, sum and count, else the empty slot the probe from
+\ their hash ends at: of OWN-PLACES for key -2, else of PLACES.
+: PLACE-SLOT ( n n n n n -- ^n )
    {: path:n seen:n third:n sum:n count:n :}
-   PLACES-CAP @ 1 - {: mask:n :}
+   path -2 = if 0 OWN-PLACES OWN-CAP @ else 0 PLACES PLACES-CAP @ then {: table:^ cap:n :}
+   cap 1 - {: mask:n :}
    sum  path $9E3779B1 * +  seen $C2B2AE3D * +  count $85EBCA77 * +  third $27D4EB2F * +  mask and
-   begin dup path seen third sum count SLOT-OTHER? while 1 + mask and repeat ;
+   begin dup 6 * cells table +  path seen third sum count SLOT-OTHER? while 1 + mask and repeat
+   6 * cells table + ;
 
 \ The value in the slot PLACE-SLOT answers for the key, third cell and identity, -1 for none.
 : PLACE-VALUE ( n n n n n -- n )
-   PLACE-SLOT 6 * PLACES {: entry:^ :}
+   PLACE-SLOT {: entry:^ :}
    entry @ 0= if -1 exit then
    entry 5 cells + @ ;
 
@@ -976,13 +980,13 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
 \ none.
 : OWN-REC ( n n -- n )
    {: sum:n count:n :}
-   -2 OWN-SERIAL @ 0 sum count PLACE-VALUE ;
+   -2 0 0 sum count PLACE-VALUE ;
 
 \ The number in its part of the checked part's extent of that kind, sum and count (OWN-IDS!), -1
 \ for none.
 : OWN-EXT ( n n n -- n )
    {: kind:n sum:n count:n :}
-   -2 OWN-SERIAL @ kind sum count PLACE-VALUE ;
+   -2 0 kind sum count PLACE-VALUE ;
 
 \ The BUILT-EXTS entry of the BUILT entry's extent of that kind, sum and count (BUILT+), -1 for none.
 : ENTRY-EXT ( n n n n -- n )
@@ -1010,8 +1014,7 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
    1 -  dup first < if drop -1 then ;
 
 
-\ PLACES grown to have room for n more slots at half full; growing drops a finished check's slots
-\ (first cell -1), and PLACES-N counts the slots put back.
+\ PLACES grown to have room for n more slots at half full.
 : PLACES-ROOM ( n -- )
    {: n:n :}
    PLACES-CAP @ {: cap:n :}
@@ -1027,23 +1030,23 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
       cap 0 ?do
          i 6 * {: o:n :}
          o OLD-PLACES @ {: first:n :}
-         first 0<>  first -1 <>  and if
+         first 0<> if
             first 1 -  o 1 + OLD-PLACES @  o 2 + OLD-PLACES @  o 3 + OLD-PLACES @  o 4 + OLD-PLACES @
-            PLACE-SLOT 6 * {: s:n :}
-            6 0 ?do  o i + OLD-PLACES @  s i + PLACES !  loop
+            PLACE-SLOT {: entry:^ :}
+            6 0 ?do  o i + OLD-PLACES @  entry i cells + !  loop
             1 PLACES-N +!
          then
       loop
    then ;
 
 
-\ The value v into the empty slot PLACE-SLOT answers.
+\ The value v into the empty slot PLACE-SLOT answers, counted in PLACES-N when it is PLACES'.
 : PLACE! ( n n n n n n -- )
    {: path:n seen:n third:n sum:n count:n v:n :}
-   path seen third sum count PLACE-SLOT 6 * {: s:n :}
-   path 1 + s PLACES !  seen s 1 + PLACES !  third s 2 + PLACES !  sum s 3 + PLACES !
-   count s 4 + PLACES !  v s 5 + PLACES !
-   1 PLACES-N +! ;
+   path seen third sum count PLACE-SLOT {: entry:^ :}
+   path 1 + entry !  seen entry 1 cells + !  third entry 2 cells + !  sum entry 3 cells + !
+   count entry 4 cells + !  v entry 5 cells + !
+   path -2 <> if 1 PLACES-N +! then ;
 
 
 \ The running piece's records from FILE-REC or IDENTIFIED into REC-IDS and PLACES, each counted among part FILE-PART's
@@ -3465,17 +3468,20 @@ variable RD-AT
    st ;
 
 
-\ Places the part's records (TIMES order, key -2, a new OWN-SERIAL) and extents (EXTS, laid from FILE-DP).
+\ Places the part's records (TIMES order) and extents (EXTS, laid from FILE-DP) in OWN-PLACES, emptied first.
 : OWN-IDS! ( -- )
    TIMES-AT {: at:n :}
-   1 OWN-SERIAL +!
    at OBJ@ {: n:n :}
    at 8 +  n WORD-BYTES * +  OBJ@ {: x:n :}
-   n x + PLACES-ROOM
+   n x +  2 * {: need:n :}
+   1 begin dup need < while 2 * repeat {: cap:n :}
+   cap 6 * OWN-PLACES-RESERVE
+   cap 6 * 0 ?do  0 i OWN-PLACES !  loop
+   cap OWN-CAP !
    n 0 ?do
       at 8 +  i WORD-BYTES * + {: w:n :}
       w 9 8 * + OBJ@  w 10 8 * + OBJ@ {: sum:n count:n :}
-      -2 OWN-SERIAL @ 0 sum count i PLACE!
+      -2 0 0 sum count i PLACE!
    loop
    x EXT-CELLS * EXTS-RESERVE
    x EXTS-N !
@@ -3486,7 +3492,7 @@ variable RD-AT
       PIECE-AT @  r 8 + OBJ@ +  24 + OBJ@ {: u:n :}
       start i 0 EXT !  kind i 1 EXT !  sum i 2 EXT !  count i 3 EXT !  u i 9 EXT !
       r OBJ@ i 10 EXT !
-      -2 OWN-SERIAL @ kind sum count i PLACE!
+      -2 0 kind sum count i PLACE!
       start u +
    loop drop ;
 
