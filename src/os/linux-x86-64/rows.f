@@ -14,7 +14,7 @@
 \ OPEN-FILES other than 0, at most the hard RLIMIT_NOFILE read and kept,
 \ unsigned, becomes its soft one. Then, where LISTEN-PID is not 0, getpid's
 \ decimal digits and a NUL are written there.
-HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
+HB-TARGET-LINUX? HB-TARGET-X86-64? and ?TARGET
 require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/wl.f

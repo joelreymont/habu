@@ -1,6 +1,6 @@
 \ proc-watch.f -- Linux/x86-64 exact process-lifetime watch primitive emitter.
 
-HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
+HB-TARGET-LINUX? HB-TARGET-X86-64? and ?TARGET
 require src/arch/x86-64/rt.f
 require src/os/linux-x86-64/sys.f
 require src/arch/x86-64/asm.f

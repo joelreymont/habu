@@ -5,7 +5,7 @@
 \ crash handler's install, the breakpoint handler, the signal stub and the
 \ profiler's sample entry. The signal and crash words are the x86-64 side of
 \ src/habu/crash.f. The Windows seam gives the same words its own forms.
-HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
+HB-TARGET-LINUX? HB-TARGET-X86-64? and ?TARGET
 require src/core/exit-status.f
 require src/lib/string.f
 require src/core/cell.f
