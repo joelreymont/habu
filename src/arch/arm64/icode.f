@@ -81,10 +81,11 @@ private
    then ;
 REGION-CHECK
 
-\ One record per label reference: REF-SITES its first word, REF-LABELS LABEL>N
-\ of its label, REF-KINDS its kind. ARESET empties them with the code buffer.
+\ One record per reference: REF-SITES its first word, REF-TARGETS the
+\ label number or DATA byte offset, REF-KINDS its kind. ARESET empties them
+\ with the code buffer.
 DYNAMIC-BUFFER REF-SITES n
-DYNAMIC-BUFFER REF-LABELS n
+DYNAMIC-BUFFER REF-TARGETS n
 DYNAMIC-BUFFER REF-KINDS n
 variable NREF
 \ One data span per BYTES, run: SPAN-FIRSTS its first word, SPAN-ENDS the word
@@ -99,16 +100,22 @@ DYNAMIC-BUFFER CUT-MAP n
 
 public
 
+5 constant FX-DATA                  \ ADRP/ADD: DATA offset, resolved after final placement
+
 \ Stack only: BR-EMIT reads BKIND and BBASE after it. Callers add records in
 \ ascending site order (REFS).
-: REF+ ( n label n -- )                          \ ( site label kind -- )
+: REF-TARGET+ ( n n n -- )                      \ ( site target kind -- )
    NREF @ 1 + REF-SITES-RESERVE
-   NREF @ 1 + REF-LABELS-RESERVE
+   NREF @ 1 + REF-TARGETS-RESERVE
    NREF @ 1 + REF-KINDS-RESERVE
    NREF @ REF-KINDS !
-   LABEL>N NREF @ REF-LABELS !
+   NREF @ REF-TARGETS !
    NREF @ REF-SITES !
    NREF @ 1 + NREF ! ;
+
+: REF+ ( n label n -- )
+   {: site:n l:label kind:n :}
+   site l LABEL>N kind REF-TARGET+ ;
 
 \ Callers add spans in ascending order, as references.
 : DATA-SPAN+ ( n n -- )                          \ ( first end -- )
@@ -139,6 +146,12 @@ public
    I-W @ $10 rshift >U8 ep 2 CODE-BYTE+ c!
    I-W @ $18 rshift >U8 ep 3 CODE-BYTE+ c!
    ASM-CP @ 1 + ASM-CP ! ;
+
+\ Reserve an address pair for the main DATA segment: off is not a code label.
+: DATA-ADDRESS, ( n n -- )
+   {: reg:n off:n :}
+   ASM-CP @ off FX-DATA REF-TARGET+
+   reg 0 0 ENC-ADRP-ADD swap EMITW EMITW ;
 
 : PATCH ( n n -- )
    I-N ! I-W !
@@ -175,7 +188,7 @@ private
 
 : BUFFERS-RELEASE ( -- )
    LBLP-RELEASE FXH-RELEASE
-   REF-SITES-RELEASE REF-LABELS-RELEASE REF-KINDS-RELEASE CUT-MAP-RELEASE
+   REF-SITES-RELEASE REF-TARGETS-RELEASE REF-KINDS-RELEASE CUT-MAP-RELEASE
    SPAN-FIRSTS-RELEASE SPAN-ENDS-RELEASE
    0 NREF !  0 NSPAN !  0 NLBL !  0 NFX !  FX-INIT ;
 
@@ -234,7 +247,8 @@ public
 \ the object's order, and CUT keeps their order below its new end.
 : REFS ( -- n ) NREF @ ;
 : REF-SITE ( n -- n ) REF-SITES @ ;
-: REF-LABEL ( n -- label ) REF-LABELS @ >LABEL ;
+: REF-TARGET ( n -- n ) REF-TARGETS @ ;
+: REF-LABEL ( n -- label ) REF-TARGET >LABEL ;
 : REF-KIND ( n -- n ) REF-KINDS @ ;
 
 \ Data spans ascend and never overlap.
@@ -557,7 +571,10 @@ TYPED-VARIABLE CUT-RANGES nullable<n> SCRATCH-ONLY
 : RANGE-START ( n -- n ) 2 * cells RANGES@ swap + @ ;
 : RANGE-END ( n -- n ) 2 * 1 + cells RANGES@ swap + @ ;
 : MAP-CELL ( n -- ^n ) CUT-FROM @ - CUT-MAP ;
-: REF-POS ( n -- n ) REF-LABELS @ LBLP @ ;      \ record's label position, -1 unbound
+: DATA-REF? ( n -- bool ) REF-KINDS @ FX-DATA = ;
+: REF-POS ( n -- n )
+   dup DATA-REF? if drop -1 exit then
+   REF-TARGETS @ LBLP @ ;
 
 \ A position after the cut: itself outside [CUT-FROM, ASM-CP], else its map
 \ cell, so an unbound label's -1 stays -1.
@@ -600,8 +617,9 @@ TYPED-VARIABLE CUT-RANGES nullable<n> SCRATCH-ONLY
    CUT-NEW @ ASM-CP @ MAP-CELL ! ;
 
 
-\ A LOFF pair (movz at the site, movk after it) and a DLBL, cell span two words.
-: TWO-WORD? ( n -- bool ) REF-KINDS @ dup FX-LOFF = swap FX-CELL = or ;
+\ LOFF, DLBL, and a DATA address pair each span two words.
+: TWO-WORD? ( n -- bool )
+   REF-KINDS @ dup FX-LOFF = over FX-CELL = or swap FX-DATA = or ;
 
 \ A site's two words are split when only one is kept: kept words stay adjacent.
 : PAIR-SPLIT? ( n -- bool ) dup SITE-KEPT? swap 1 + SITE-KEPT? xor ;
@@ -611,12 +629,14 @@ TYPED-VARIABLE CUT-RANGES nullable<n> SCRATCH-ONLY
 : ?REFS ( -- )
    0 CUT-I !
    BEGIN CUT-I @ NREF @ < WHILE
-      CUT-I @ REF-SITES @ CUT-FROM @ >=  CUT-I @ REF-POS 0 <  and if
-         s" icode: a pending reference lies in the cut region" EXIT-STATUS:ENCODE die
-      then
-      CUT-I @ REF-SITES @ SITE-KEPT?  CUT-I @ REF-POS 0 >=  and
-      CUT-I @ REF-POS >MOVED 0 <  and if
-         s" icode: a kept reference names cut code" EXIT-STATUS:ENCODE die
+      CUT-I @ DATA-REF? 0= if
+         CUT-I @ REF-SITES @ CUT-FROM @ >=  CUT-I @ REF-POS 0 <  and if
+            s" icode: a pending reference lies in the cut region" EXIT-STATUS:ENCODE die
+         then
+         CUT-I @ REF-SITES @ SITE-KEPT?  CUT-I @ REF-POS 0 >=  and
+         CUT-I @ REF-POS >MOVED 0 <  and if
+            s" icode: a kept reference names cut code" EXIT-STATUS:ENCODE die
+         then
       then
       CUT-I @ TWO-WORD?  CUT-I @ REF-SITES @ PAIR-SPLIT?  and if
          s" icode: a cut splits a two-word reference" EXIT-STATUS:ENCODE die
@@ -670,7 +690,7 @@ TYPED-VARIABLE CUT-RANGES nullable<n> SCRATCH-ONLY
    BEGIN CUT-I @ NREF @ < WHILE
       CUT-I @ REF-SITES @ SITE-KEPT? if
          CUT-I @ REF-SITES @ >MOVED CUT-J @ REF-SITES !
-         CUT-I @ REF-LABELS @ CUT-J @ REF-LABELS !
+         CUT-I @ REF-TARGETS @ CUT-J @ REF-TARGETS !
          CUT-I @ REF-KINDS @ CUT-J @ REF-KINDS !
          CUT-J @ REF-POS 0 >= if
             CUT-J @ REF-KINDS @ CUT-J @ REF-SITES @ FX-CLEAR
@@ -701,6 +721,21 @@ TYPED-VARIABLE CUT-RANGES nullable<n> SCRATCH-ONLY
    REPEAT ;
 
 public
+
+\ Final DATA base and text base share the loader's slide. CUT has retained
+\ and moved the recorded pairs; this pass needs no instruction search.
+: DATA-BASE! ( n n -- )
+   {: text:n data:n :}
+   REFS 0 ?do
+      i DATA-REF? if
+         i REF-SITE {: site:n :}
+         site CW@ c@ $1F and
+         data i REF-TARGET + text site 4 * + ENC-ADRP-ADD
+         $FFFFFFFF site UNPATCH
+         $FFFFFFFF site 1+ UNPATCH
+         site 1+ PATCH site PATCH
+      then
+   loop ;
 
 \ CUT ( ranges count from -- ) keeps only the ranges' words of [from, ASM-CP),
 \ moved down with their references and data spans; ranges: count ascending

@@ -178,11 +178,40 @@ variable FIXUPS-CMD
    $4000 FIELD32 0 T=
    $4004 FIELD32 $80000000 T= ;
 
+2 TYPED-BUFFER KEPT n
+
+\ A cut drops an unused address pair and moves the live ones. Their DATA
+\ offsets are not code-label numbers, including the first byte's offset 0.
+: T07 ( -- )
+   s" T07 iOS kernel DATA references survive code removal" T-LABEL
+   A64ICODE:ASM-INIT
+   4 $100 A64ICODE:DATA-ADDRESS,
+   1 $5FF8 A64ICODE:DATA-ADDRESS,
+   2 0 A64ICODE:DATA-ADDRESS,
+   0 42 A64ICODE:MOVZ,
+   0 1 0 A64ICODE:STR,
+   0 1 0 A64ICODE:LDR,
+   A64ICODE:RET,
+   2 0 KEPT !
+   A64ICODE:ASM-CP @ 1 KEPT !
+   0 KEPT 1 0 A64ICODE:CUT
+   $100001000 dup A64ICODE:ASM-LEN s" " MACHO:IOS-DATA-VA
+   A64ICODE:DATA-BASE!
+   MACHO:ASM-CODE $100001000 s" " $110000 $1B0100 $6008 MACHO:BUILD-IOS-IMAGE IMG-DROP
+   $1000 FIELD32 $90000061 T=
+   $1004 FIELD32 $913FE021 T=
+   $1008 FIELD32 $F0000022 T=
+   $100C FIELD32 $91000042 T=
+   $1010 FIELD32 $D2800540 T=
+   $1014 FIELD32 $F9000020 T=
+   $1018 FIELD32 $F9400020 T=
+   $101C FIELD32 $D65F03C0 T= ;
+
 : ARTIFACT ( -- )
    s" target-resolve profile=" type RTARGET:HOST-TARGET RTARGET:PROFILE$ type cr
    s" target-resolve windows-core=unsupported" type cr ;
 
 : RUN ( -- )
-   T-RESET T01 T03 T04 T05 T06 ARTIFACT T-REPORT ;
+   T-RESET T01 T03 T04 T05 T06 T07 ARTIFACT T-REPORT ;
 RUN
 ;package

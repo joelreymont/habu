@@ -549,6 +549,7 @@ variable N-KEPT
 \ The position of record k's label.
 : REF-POS ( n -- n )
    X64? if X64CODE:REF-LABEL LABEL-K exit then
+   dup A64ICODE:REF-KIND A64ICODE:FX-DATA = if drop -1 exit then
    A64ICODE:REF-LABEL LABEL-POS ;
 
 
@@ -716,7 +717,7 @@ private
    LABELS-N @ 0 ?do  A64ICODE:LBL drop  i LABEL-AT  i A64ICODE:LBLP !  loop
    REFS-N @ 0 ?do
       i 24 * REFS-AT @ + {: at:n :}
-      at KOBJ@  at 8 + KOBJ@ >LABEL  at 16 + KOBJ@  A64ICODE:REF+
+      at KOBJ@  at 8 + KOBJ@  at 16 + KOBJ@  A64ICODE:REF-TARGET+
    loop
    SPANS-N @ 0 ?do
       i 16 * SPANS-AT @ + {: at:n :}

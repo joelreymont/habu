@@ -76,7 +76,7 @@ variable K0                          \ the kernel's first word position
 : REFS+ ( -- )
    A64ICODE:REFS dup U64+
    0 ?do
-      i A64ICODE:REF-SITE U64+  i A64ICODE:REF-LABEL LABEL>N U64+  i A64ICODE:REF-KIND U64+
+      i A64ICODE:REF-SITE U64+  i A64ICODE:REF-TARGET U64+  i A64ICODE:REF-KIND U64+
    loop ;
 
 : DATA-SPANS+ ( -- )

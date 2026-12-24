@@ -126,11 +126,16 @@ and compiler must agree on the main task's area, its allocation limit and
 the separately allocated heap. Do not inherit the desktop's enormous
 fixed DATA reservation.
 
-The kernel currently has explicit main-region address sites in habu1.f,
-habu2.f and crash.f; these need real recorded relocations (not a search
-for instruction literals). They must survive the existing kernel-object
-cut and reachability rules, including the signal/callback entry where
-x20 is not already available. For the stripped product, defer/steps/units
+The ARM64 assembler now records DATA references in the existing kernel
+object reference table as an offset and a distinct kind, not as code
+labels. CUT moves retained pairs and discards removed pairs, and the
+final DATA-base pass patches the retained ADRP/ADD instructions without
+searching for literals. The device image fixture removes a dead pair
+and verifies the final retained instructions address both offset 0 and
+a nonzero page offset; a macOS cross-built program remains byte-identical.
+The actual main-region sites in habu1.f, habu2.f and crash.f still need
+to select this emission when building the device kernel, including
+signal/callback entry where x20 is not already available. For the stripped product, defer/steps/units
 trailers are deliberately absent (link-band.f LAY-ONE); the AOT device
 path need not implement a dynamic compiler's dictionary trailers.
 
