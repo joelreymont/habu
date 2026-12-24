@@ -275,11 +275,16 @@ public
 
 \ The caller owns the name and the value only for this call. A name that is not
 \ a token, or a value holding CR, LF or NUL, throws E-HEADER before any write.
+\ A Connection value listing close writes no line: the answer says close alone,
+\ and the server closes the connection after it, as for a request's close.
 : HEADER! ( response str str -- )
    {: subject:response name:str value:str :}
    name TOKEN? 0= if name BAD-NAME then
    value FIELD-VALUE? 0= if name value BAD-VALUE then
    subject CONN-OF-RESPONSE {: rec:^conn :}
+   name s" Connection" STR:=CI if
+      value s" close" LIST-HAS? if 0 rec KEEP-ALIVE! exit then
+   then
    name rec HDR+
    COLON rec HDR+C
    SP rec HDR+C

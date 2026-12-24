@@ -403,6 +403,24 @@ TYPED-VARIABLE BAD-HEADER-TEXT nullable<VEC:vector<u8>>
    answer 200 HTTP:STATUS! ;
 
 
+\ An answer whose handler sets a Connection header naming close, spelt as given.
+: CLOSE-ANSWER ( HTTP:response str str -- )
+   {: answer:HTTP:response name:str value:str :}
+   answer name value HTTP:HEADER!
+   answer s" closed" HTTP:BODY!
+   answer 200 HTTP:STATUS! ;
+
+
+: HANDLER-CLOSE ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   answer s" Connection" s" close" CLOSE-ANSWER ;
+
+
+: HANDLER-CLOSE-CASED ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   answer s" connection" s" Close" CLOSE-ANSWER ;
+
+
 TYPED-VARIABLE VERSION-SEEN str SCRATCH-ONLY
 
 : VERSION-BODY ( ^JSON:writer -- ^JSON:writer )
@@ -993,6 +1011,8 @@ variable CAPPED-TAKEN
    s" GET" s" /api/params" [: PARAMS ;] HTTP:ROUTE
    s" GET" s" /api/owned-bytes" [: OWNED-BYTES ;] HTTP:ROUTE
    s" GET" s" /api/bad-headers" [: BAD-HEADERS ;] HTTP:ROUTE
+   s" GET" s" /api/handler-close" [: HANDLER-CLOSE ;] HTTP:ROUTE
+   s" GET" s" /api/handler-close-cased" [: HANDLER-CLOSE-CASED ;] HTTP:ROUTE
    s" GET" s" /api/version" [: ASKED-VERSION ;] HTTP:ROUTE
    s" GET" s" /api/over" [: VIA-SOCKET ;] HTTP:ROUTE
    s" POST" s" /api/echo" [: ECHO ;] HTTP:ROUTE
@@ -1706,6 +1726,28 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
       none OF ENDOF
       some OF VEC:DELETE ENDOF
    ;MATCH ;
+
+
+\ A handler's close on a kept connection is the answer's one Connection line,
+\ with no Keep-Alive, and the server answers nothing after it.
+: HANDLER-CLOSE-ONE ( str -- ) {: head:str :}
+   REQ-RESET
+   head REQ+
+   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" REQ+
+   REQ$ RAW-EXCHANGE
+   RESPONSES 1 T=
+   RES$ s" Connection: " STR:COUNT-SUB 1 T=
+   s\" Connection: close\r\n" HAS? TTRUE
+   s" Keep-Alive: " HAS? TFALSE
+   RES$ s\" \r\n\r\nclosed" STR:ENDS-WITH? TTRUE ;
+
+
+: HANDLER-CLOSE-CASE ( -- )
+   s" Connection: close" T-LABEL
+   s\" GET /api/handler-close HTTP/1.1\r\nHost: x\r\n\r\n" HANDLER-CLOSE-ONE
+   s" connection: Close" T-LABEL
+   s\" GET /api/handler-close-cased HTTP/1.1\r\nHost: x\r\n\r\n" HANDLER-CLOSE-ONE
+   T-LABEL-CLEAR ;
 
 
 \ The first cookie of the asked name answers, as sent; a pair with no "=" is
@@ -6002,6 +6044,7 @@ HB-TARGET-LINUX? 0= [if]
    COOKIE-CASE
    OWNED-BYTES-CASE
    BAD-HEADER-CASE
+   HANDLER-CLOSE-CASE
    NINE-SEGMENT-CASE
    \ Last: their requests would lengthen the ids the transcript pins.
    HOST-PROPERTY
