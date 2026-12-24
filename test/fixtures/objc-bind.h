@@ -3,11 +3,13 @@ typedef double CGFloat;
 typedef _Bool BOOL;
 typedef struct { CGFloat x, y; } CGPoint;
 typedef struct CGSize { CGFloat width, height; } CGSize;
-typedef struct CGRect { CGPoint origin; CGSize size; } CGRect;
+typedef struct __attribute__((objc_boxable)) CGRect { CGPoint origin; CGSize size; } CGRect;
 typedef struct { float x, y, z; } FloatPoint;
 typedef struct { float x; double y; } MixedPoint;
 typedef struct __attribute__((packed)) { double x, y; } PackedPoint;
 typedef CGPoint *PointPointer;
+typedef enum Mode : NSInteger Mode;
+enum Mode : NSInteger { ModeOff = 0, ModeOn = 1 };
 __attribute__((objc_root_class))
 @interface NSObject
 + (id)alloc;
@@ -17,6 +19,8 @@ __attribute__((objc_root_class))
 - (NSInteger)add:(NSInteger)value;
 - (CGFloat)scale:(CGFloat)value;
 - (BOOL)ready;
+- (Mode)mode;
+- (void)setMode:(Mode)mode;
 - (id)child;
 - (void)setChild:(Demo *)child;
 - (CGPoint)point;

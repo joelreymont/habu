@@ -26,15 +26,13 @@ emits a macOS image labelled iOS.
    shape, and check it with compiler-built functions; preserve ordinary
    scalar and record calls. No extra work on the ordinary call path.
 3. Generate bindings from public Apple SDK declarations via Clang's AST.
-   `tools/objc-bind.f` implements the initial raw scalar/object-pointer
-   signature extraction for a selected class method or instance method.
-   Inherited and category declarations, forward declarations, nullable
-   and protocol-qualified object pointers, and lightweight generic object
-   pointers now resolve to raw signatures. Ambiguous same-level methods
-   fail without emitting a signature. It is not yet a public managed API:
-   selectors/classes, protocol-declared methods, record shapes, ownership
-   and nullability semantics still need binding. Do not
-   silently substitute a guessed ABI for an unsupported signature.
+   `tools/objc-bind.f` emits raw checked FFI signatures for one selected
+   class method or instance method or a whole framework's Objective-C
+   method declarations (including categories and protocols). Fixed-base
+   enums, raw data addresses and object-pointer ABI qualifiers are handled
+   without guessing a record's shape. Ambiguous same-level lookup fails.
+   It is not a managed API: typed selector/class dispatch, C declarations,
+   mixed records, blocks, ownership and nullability semantics remain work.
 4. Use Objective-C ownership, autorelease pools, and compiled callbacks
    for delegates, target/action, subclasses and blocks. Native UIKit
    calls stay on the main thread. Reuse the same bridge in AppKit.
@@ -307,6 +305,41 @@ typedefs and nested structures and emits these clauses for uniform
 float or double fields. It rejects mixed, packed, bit-field or unknown
 records instead of guessing. For instance, a UIKit frame method returns
 a four-double HFA; its setter takes that HFA at C argument index 2.
+The non-layout `ObjCBoxableAttr` on the actual SDK's CGRect does not change
+its shape; other unknown layout attributes still fail closed.
+
+### Whole-framework Objective-C declarations
+
+On a host with Clang and public iPhoneOS SDK headers (set SDK to the SDK
+root and CLANG to the clang executable), generate raw declarations:
+
+```sh
+printf '#import <UIKit/UIKit.h>\n' > /tmp/UIKit.m
+"$CLANG" -target arm64-apple-ios18.0 -isysroot "$SDK" -fsyntax-only \
+  -fblocks -fobjc-arc -x objective-c -Xclang -ast-dump=json /tmp/UIKit.m > /tmp/UIKit.json
+bin/hb --load tools/objc-bind.f -- /tmp/UIKit.json --framework UIKit > /tmp/UIKit-raw.f
+```
+
+Use `Foundation` in place of `UIKit` for Foundation. The generator indexes
+declarations once, follows Clang's omitted repeated file locations, and
+emits only the named public framework's methods, with owner and selector
+comments. Every unsupported method appears with a reason. Raw ordinals
+are provisional, not stable API names. Object ownership qualifiers do
+not change the raw ABI; C data addresses are nullable and not dereferenced
+by the bridge. Fixed-base enums use Clang's documented underlying type.
+No Objective-C blocks, general aggregates, C functions or enum constants
+are synthesized from uncertain information.
+
+Clang 19.1.7 with iPhoneOS 18.1 public header mirror pinned to
+`xybp888/iOS-SDKs@e006ed40fc54e646622695c057bf430cc4babd57`
+parsed both umbrella headers. The generator emitted 3,390 of 3,967
+Foundation and 7,140 of 8,178 UIKit method declarations (10,530 raw
+signatures, not unique public API symbols). Loading both generated files
+and substituting the generated UIView frame and setFrame: signatures in
+the UIKit fixture produced a 164,184-byte iOS device Mach-O. The artifact
+has public Foundation and UIKit library dependencies and platform 2.
+This is a cross-build, not a signed or device-run app. The SDK mirror is
+unofficial; compare with installed Xcode headers when available.
 
 The reference C functions in `test/fixtures/ffi-hfa.c` and the checked
 caller in `test/fixtures/ffi-hfa.f` exercise a three-float record, an
