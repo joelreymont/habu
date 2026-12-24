@@ -1,5 +1,5 @@
 \ siphash-test.f - SIPHASH against the SipHash-2-4 reference vectors, and
-\ ENTROPY:RANDOM against the OS generator. SIPT-VEC is vectors_sip64 of
+\ that two ENTROPY:RANDOM draws differ. SIPT-VEC is vectors_sip64 of
 \ github.com/veorq/SipHash vectors.h: entry i hashes bytes 00..i-1 under key
 \ 00..0f, read little-endian. SIPT-LONG-VEC is the reference siphash.c's output
 \ for lengths 255-257 of bytes (i*37+$80) & $FF: high-bit bytes, and lengths

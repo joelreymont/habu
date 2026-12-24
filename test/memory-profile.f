@@ -37,7 +37,7 @@
 \ Rss, corrupted on disk, or whose header holds another engine's stamp. A
 \ task's first sight of a word between main's requires leaves the require
 \ check as it is (test/fixtures/memory-profile/require.f). Eight tasks that
-\ take and free, pinned to one CPU, end well within a deadline
+\ take and free, pinned to one CPU, end with status 0
 \ (test/fixtures/memory-profile/contend.f).
 \ Each case starts a fresh hb: the flag is read at its start.
 require src/lib/test/assert.f
