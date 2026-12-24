@@ -94,8 +94,8 @@ public
 ERROR:CODE E-PATTERN
 
 ENUM mode text lines capture-text capture-lines ;ENUM
--9951 s" regex search exceeded its deadline" ERROR:CODE E-TIME
--9952 s" regex search starts inside a UTF-8 scalar" ERROR:CODE E-START
+-9941 s" regex search exceeded its deadline" ERROR:CODE E-TIME
+-9942 s" regex search starts inside a UTF-8 scalar" ERROR:CODE E-START
 
 STRUCTURE regex OPAQUE
    FIELD code ^inst
