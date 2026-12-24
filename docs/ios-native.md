@@ -28,9 +28,12 @@ image labelled iOS.
 3. Generate bindings from public Apple SDK declarations via Clang's AST.
    `tools/objc-bind.f` implements the initial raw scalar/object-pointer
    signature extraction for a selected class method or instance method.
-   It is not yet a public managed API: selectors and classes must be
-   bound, including inherited declarations, categories, nullability,
-   record types, protocol types and ownership annotations. Do not
+   Inherited and category declarations, forward declarations, nullable
+   and protocol-qualified object pointers, and lightweight generic object
+   pointers now resolve to raw signatures. Ambiguous same-level methods
+   fail without emitting a signature. It is not yet a public managed API:
+   selectors/classes, protocol-declared methods, record shapes, ownership
+   and nullability semantics still need binding. Do not
    silently substitute a guessed ABI for an unsupported signature.
 4. Use Objective-C ownership, autorelease pools, and compiled callbacks
    for delegates, target/action, subclasses and blocks. Native UIKit
@@ -56,10 +59,27 @@ image labelled iOS.
   without emitting a partial declaration. Integer and FP declarations
   generated from the AST called the same dispatch symbol through
   the existing Habu FFI on a Linux x86-64 native fixture.
+- Expanded the same real Clang iOS AST fixture: 17 successful raw
+  declarations, including inherited class/instance methods, categories,
+  forward declarations, direct overrides, nullable and qualified object
+  pointers; seven rejected unsupported, absent or ambiguous declarations.
+  All rejections emitted zero declaration bytes. This does not exercise
+  ownership or records.
+- The Apple lane can use the same normal Xcode link and platform inspection
+  as Kaji's known device/simulator builds. An unsigned link, a simulator run
+  and signed device execution are different checks; do not claim one from
+  another. An ARM64 macOS executable is not a valid iOS device executable.
 - These are compiler and FFI checks, not an iOS app result. The full
   current-master engine build was unavailable on the cloud x86 host
   because the published x86 seed predates current engine definitions.
-  The Apple SDK/link/sign/run check requires a Mac with Xcode.
+  The documented staged-host route also stops at earlier checker changes:
+  caa4f4d67 requires keep-call, and its introducing revision bd437ec27
+  requires the &^u8 signature type absent from ee20201c. The same seed
+  cannot load spec-cites (unknown &^VEC:vector); no full suite pass is
+  claimed. Use a current
+  working native hb rather than weakening the checker or shipping
+  untested linker changes. The Apple SDK/link/sign/run check requires
+  a Mac with Xcode.
 
 Nothing in this branch has been merged or installed. The interactive
 on-device evaluator is separate and does not block AOT app delivery.

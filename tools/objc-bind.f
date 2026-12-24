@@ -43,7 +43,7 @@ CODEGEN:BUFFER OUT
 : MAYBE-INTERFACE ( option<JSON:value> JSON:value str -- option<JSON:value> )
    {: found node name:str :}
    node s" ObjCInterfaceDecl" IS-KIND?
-   node name MATCH-NAME? and if found node UNIQUE exit then
+   node name MATCH-NAME? and if node OPTION:SOME exit then
    found ;
 
 : INTERFACE ( JSON:value str -- JSON:value )
@@ -60,11 +60,39 @@ CODEGEN:BUFFER OUT
       then
    then found ;
 
-: METHOD ( JSON:value str bool -- JSON:value )
-   {: iface selector:str instance:bool :}
-   OPTION:NONE iface CHILDREN
-   [: selector instance MAYBE-METHOD ;] JSON:EACH
-   MATCH option none OF s" method not found" FAIL ENDOF some OF ENDOF ;MATCH ;
+\ A named interface may occur more than once in Clang's AST (forward
+\ declarations). Collect methods at that class level, including categories.
+\ Only when no method is declared at this level do we follow its superclass.
+: MEMBER-OF? ( JSON:value str -- bool )
+   {: node name:str :}
+   node s" ObjCInterfaceDecl" IS-KIND? if node name MATCH-NAME? exit then
+   node s" ObjCCategoryDecl" IS-KIND? if
+      node s" interface" JSON:GET name MATCH-NAME? exit
+   then false ;
+
+: LEVEL-METHOD ( option<JSON:value> JSON:value str str bool -- option<JSON:value> )
+   {: found node name:str selector:str instance:bool :}
+   node name MEMBER-OF? if
+      found node CHILDREN [: selector instance MAYBE-METHOD ;] JSON:EACH
+   else found then ;
+
+: LOCAL-METHOD ( JSON:value str str bool -- option<JSON:value> )
+   {: root name:str selector:str instance:bool :}
+   OPTION:NONE root CHILDREN
+   [: name selector instance LEVEL-METHOD ;] JSON:EACH ;
+
+: METHOD ( JSON:value str str bool -- JSON:value )
+   {: root name:str selector:str instance:bool :}
+   root name INTERFACE {: iface :}
+   root name selector instance LOCAL-METHOD MATCH option
+      some OF ENDOF
+      none OF
+         iface s" super" JSON:GET {: parent :}
+         parent s" name" JSON:MEMBER? 0= if s" method not found" FAIL then
+         parent s" name" JSON:GET
+         [: root swap selector instance RECURSE ;] JSON:WITH-STRING
+      ENDOF
+   ;MATCH ;
 
 : CLASS-NAME? ( JSON:value str -- bool )
    {: root name:str :}
@@ -74,13 +102,24 @@ CODEGEN:BUFFER OUT
 : OBJECT-POINTER? ( JSON:value str -- bool )
    {: root t:str :}
    t s"  *" STR:ENDS-WITH? 0= if false exit then
-   root t 0 t STR:LEN 2 - STR:SLICE CLASS-NAME? ;
+   t 0 t STR:LEN 2 - STR:SLICE {: name:str :}
+   name s" >" STR:ENDS-WITH? if
+      name [char] < STR:INDEX-OF MATCH option
+         none OF false ENDOF
+         some OF {: cut :} root name 0 cut IDX>N STR:SLICE CLASS-NAME? ENDOF
+      ;MATCH exit
+   then
+   root name CLASS-NAME? ;
 
 : ABI-TYPE ( JSON:value str -- str )
    {: root t:str :}
    t s" void" STR:= if s" " exit then
    t s" id" STR:= t s" Class" STR:= or t s" SEL" STR:= or
    t s" instancetype" STR:= or if s" n" exit then
+   t s" >" STR:ENDS-WITH? if
+      t s" id<" STR:STARTS-WITH? t s" Class<" STR:STARTS-WITH? or
+      if s" n" exit then
+   then
    t s" long" STR:= t s" unsigned long" STR:= or
    t s" long long" STR:= or t s" unsigned long long" STR:= or if s" n" exit then
    t s" int" STR:= if s" i32" exit then
@@ -124,7 +163,7 @@ CODEGEN:BUFFER OUT
    0 SCRIPT-ARGV$ dup FS:FILE-SIZE 1+ MEM-ALLOC-64K-SPAN {: path:str buf:str :}
    path buf STR:DATA buf STR:LEN FS:READ-ALL {: got:n :}
    buf STR:DATA got >str JSON:PARSE {: root :}
-   root root 1 SCRIPT-ARGV$ INTERFACE
+   root root 1 SCRIPT-ARGV$
    3 SCRIPT-ARGV$ 2 SCRIPT-ARGV$ s" -" STR:= METHOD
    DECLARATION ;
 MAIN
