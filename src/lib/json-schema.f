@@ -77,10 +77,12 @@
 \ STORAGE CLASS. CALLER-OWNED: the nodes, their name maps, the decoded names
 \ and each pattern's decoded text and program lie in the arena COMPILE or
 \ COMPILE-ASSERTING was given, read-only after it; they borrow the schema
-\ text, which must outlive the schema. ADMIT appends its text to the
-\ caller's vector, after what it held, and gives it there: it stays valid
-\ until the vector changes. VALID?'s and ADMIT's scratch is one ARENA:WITH,
-\ so calls on several threads at once are safe.
+\ text, which must outlive the schema. ADMIT gives the value's own text when
+\ it rewrites no number, valid as long as the value's text, and leaves the
+\ caller's vector as it was; else it appends its text to the vector, after
+\ what it held, and gives it there: it stays valid until the vector changes.
+\ VALID?'s and ADMIT's scratch is one ARENA:WITH, so calls on several
+\ threads at once are safe.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -2398,13 +2400,27 @@ ARENA MERGES merge
       ENDOF
    ;MATCH ;
 
-\ The value's text appended, each number noted integer as its digits.
+\ The first note from nx on noted integer, or none when no note is, and
+\ false; else the note after nx and true.
+: INTEGER-STEP ( nullable<note> -- nullable<note> bool ) {: nx :}
+   nx MATCH nullable
+      none OF nx false ENDOF
+      some OF {: r:^ :}
+         r NOTE-INTEGER @ if nx false exit then
+         r NOTE-NEXT @ true
+      ENDOF
+   ;MATCH ;
+
+\ The value's text appended, each number noted integer as its digits; nothing
+\ when no number is noted integer, the value's own text then being that text.
 : WRITE ( JSON:value nullable<note> ^VEC:vector<u8> -- ) {: v nx buf:^ :}
+   nx begin INTEGER-STEP 0= until NULLABLE:SOME? 0= if exit then
    v JSON:TEXT$ {: t:str :}
    t STR:DATA nx REVERSED begin buf WRITE-NEXT 0= until drop {: p:^ :}
    p  t STR:DATA t STR:LEN +  buf BETWEEN ;
 
-\ s is the scratch arena; admit appends the text ADMIT gives.
+\ s is the scratch arena; admit appends the text ADMIT gives when it differs
+\ from the value's.
 : WALK-ROOT ( JSON:value schema ^VEC:vector<u8> bool ^ARENA:arena -- bool )
    {: v sc buf:^ admit:bool s:^ :}
    s WALKS-NEW {: w:^ :}
@@ -2435,9 +2451,14 @@ public
 
 : VALID? ( JSON:value schema ^VEC:vector<u8> -- bool ) false JUDGE ;
 
+\ The text answered is the value's own when no number in it is rewritten, the
+\ vector left as it was, and lives as long as the value's text; else it is
+\ appended to the vector and lives until the vector changes. A value's text
+\ is never empty, so the vector grew exactly when the text was appended.
 : ADMIT ( JSON:value schema ^VEC:vector<u8> -- str bool ) {: v sc buf:^ :}
    buf VEC:COUNT {: at:n :}
    v sc buf true JUDGE 0= if s" " false exit then
+   buf VEC:COUNT at = if v JSON:TEXT$ true exit then
    buf VEC:BYTES at  buf VEC:COUNT at -  STR:SLICE true ;
 
 ;package

@@ -487,6 +487,27 @@ TYPED-VARIABLE NESTED ^VEC:vector<u8>
    VIOLATION @ 0 VEC:RESIZE
    v s [: ADMITTED ;] ARENA:WITH TFALSE  s" " T$=  VIOLATION$ w T$= ;
 
+\ The value, sent after a blank, is admitted with exactly the text given, after
+\ `arguments` in the vector: the value's own text, the vector as it was, when
+\ own; else the text appended after `arguments`.
+: ADMITS-AT ( str str str bool -- ) {: s:str v:str w:str own:bool :}
+   VIOLATION @ 0 VEC:RESIZE  s" arguments" VIOLATION @ VEC:APPEND
+   v s [: ADMITTED ;] ARENA:WITH TTRUE {: t:str :}
+   t w T$=
+   own if
+      t STR:DATA v STR:DATA - 1 T=  VIOLATION @ VEC:COUNT 9 T=
+   else
+      t STR:DATA VIOLATION$ STR:DATA - 9 T=
+      VIOLATION @ VEC:COUNT  9 w STR:LEN +  T=
+   then ;
+
+: OWN-TEXT ( -- )
+   s" ADMIT gives a value no integer place rewrites as its own text" T-LABEL
+   s\" {\"type\":\"object\",\"properties\":{\"content\":{\"type\":\"string\"}}}"
+   s\"  {\"content\":\"x\",\"n\":1.0}"  s\" {\"content\":\"x\",\"n\":1.0}"  true ADMITS-AT
+   s" ADMIT appends a value an integer place rewrites to the vector" T-LABEL
+   s\" {\"type\":\"integer\"}" s"  1.0" s" 1" false ADMITS-AT ;
+
 : DIGITS ( -- )
    s" ADMIT writes an integer member as digits, a number member as sent" T-LABEL
    s\" {\"properties\":{\"n\":{\"type\":\"integer\"},\"e\":{\"type\":\"integer\"},\"m\":{\"type\":\"integer\"},\"z\":{\"type\":\"integer\"},\"x\":{\"type\":\"number\"}}}"
@@ -579,7 +600,7 @@ TYPED-VARIABLE NESTED ^VEC:vector<u8>
    T-RESET
    TAKEN REJECTED
    VIOLATION MAKE
-   SAPD VALUES ARRAYS DEEP DEEP-CHOICES CHOICES DIGITS REFS DATES
+   SAPD VALUES ARRAYS DEEP DEEP-CHOICES CHOICES DIGITS OWN-TEXT REFS DATES
    VIOLATION UNMAKE
    T-REPORT ;
 

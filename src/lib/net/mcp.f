@@ -310,7 +310,7 @@ STRUCTURE exchange DERIVE addr
    \ after the body returns.
    FIELD error-texts nullable<VEC:vector<u8>>
    \ Where a tools/call's arguments are checked: `arguments`, then their
-   \ violation or the text ADMIT gives them, which the body borrows.
+   \ violation, or the text ADMIT gives them when it rewrites a number.
    FIELD checked nullable<VEC:vector<u8>>
    \ Where a tool error's text is copied for LOG's debug line.
    FIELD tool-errors nullable<VEC:vector<u8>>
