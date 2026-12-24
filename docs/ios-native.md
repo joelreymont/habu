@@ -331,19 +331,23 @@ Extern C functions are emitted under their framework's own library, with
 the same ABI classifier and return typedefs. Inline/static functions,
 variadics, renamed symbols, attributed function types and function/block
 pointer results are reported rather than linked to nonexistent or guessed
-symbols. No Objective-C blocks, general aggregates or enum constants
-are synthesized from uncertain information.
+symbols. Block-valued Objective-C parameters and results are opaque native
+addresses; their callback signatures and lifetimes must be supplied explicitly.
+General aggregates and enum constants remain unimplemented.
 
 Clang 19.1.7 with iPhoneOS 18.1 public header mirror pinned to
 `xybp888/iOS-SDKs@e006ed40fc54e646622695c057bf430cc4babd57`
-parsed both umbrella headers. The generator emitted 3,390 of 3,967
-Foundation and 7,140 of 8,178 UIKit method declarations (10,530 raw
+parsed both umbrella headers. The generator emitted 3,556 of 3,967
+Foundation and 7,510 of 8,178 UIKit method declarations (11,066 raw
 signatures, not unique public API symbols). Extern C function translation
-adds 74 of 141 Foundation and 66 of 100 UIKit declarations. Loading both
+adds 74 of 141 Foundation and 68 of 100 UIKit declarations. Loading both
 generated files
 and substituting the generated UIView frame and setFrame: signatures in
 the UIKit fixture produced an iOS device Mach-O. The generated
-UIApplicationMain declaration also builds that same app. The artifact
+UIApplicationMain and NSArray enumeration declarations also build that same
+app. The NSURLSessionWebSocketTask send and receive completion-handler
+methods now generate raw declarations; asynchronous callback delivery has
+not yet been run. The artifact
 has public Foundation and UIKit library dependencies and platform 2.
 This is a cross-build, not a signed or device-run app. The SDK mirror is
 unofficial; compare with installed Xcode headers when available.
@@ -367,3 +371,18 @@ UIKit app exercises the native shape through both setFrame: and frame
 and a compiled target/action callback. Signed device execution, HFA
 callback inputs/results and Objective-C block binding remain separate
 work; do not claim them from this cross-build.
+
+### Capture-free Objective-C blocks
+
+The Apple ARM64 block layout is specified by [Clang's Blocks ABI](https://clang.llvm.org/docs/Block-ABI-Apple.html).
+`src/lib/objc-block.f` initializes a global block and descriptor in
+caller-owned, process-lifetime storage. Clang's reference fixture
+`test/fixtures/ios-block-abi.m` emits a 32-byte literal, flags
+`0x50000000`, a 32-byte descriptor with null layout, and an invoke function
+whose first argument is the block. `FFI-CB:ENTRY` supplies that invoke
+address. The UIKit fixture passes this block to Foundation's
+`NSArray enumerateObjectsUsingBlock:` and expects the callback to execute
+inside the existing main-thread context. It does not support capturing
+blocks or calls from foreign threads: the current FFI callback context
+requires a thread with an outstanding outbound call. A cross-build cannot
+establish actual iOS block execution.

@@ -324,6 +324,8 @@ variable DYLIBS
    bytes s" Habu handled the tap!" STR:CONTAINS? TTRUE
    bytes s" setFrame:" STR:CONTAINS? TTRUE
    bytes s" tapped:" STR:CONTAINS? TTRUE
+   bytes s" _NSConcreteGlobalBlock" STR:CONTAINS? TTRUE
+   bytes s" enumerateObjectsUsingBlock:" STR:CONTAINS? TTRUE
    bytes s" _fork" STR:CONTAINS? 0= TTRUE ;
 
 : READ-DEVICE ( str n ^u8 NUM:alloc-byte-len -- )

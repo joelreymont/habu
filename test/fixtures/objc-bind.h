@@ -32,6 +32,8 @@ __attribute__((objc_root_class))
 - (PackedPoint)packed;
 - (PointPointer)pointPointer;
 - (void)doLater:(void (^)(BOOL))body;
+- (void (^)(BOOL))handler;
+- (void)functionWithBlock:(void (*)(void (^)(BOOL)))fn;
 @end
 @interface More : NSObject
 + (BOOL)value;

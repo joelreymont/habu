@@ -5,7 +5,7 @@
 \ The receiver and selector precede the method arguments; pointers are
 \ opaque native cells. This is not yet the managed object vocabulary.
 \ Homogeneous float/double records are classified from their declarations.
-\ Other records, blocks and variadic signatures reject before output.
+\ Block addresses are raw; other records and variadic signatures reject.
 \ STORAGE CLASS. PROCESS-WIDE: one command's input and output buffers.
 require src/lib/fs.f
 require src/lib/json.f
@@ -241,6 +241,16 @@ TYPED-VARIABLE TYPEDEFS ^n
    t s" _Null_unspecified" STR:ENDS-WITH? if t s" _Null_unspecified" STRIP-SUFFIX RECURSE exit then
    t ;
 
+\ The first parenthesis identifies the outer declarator. A function pointer
+\ with a block in its argument list is not an Objective-C block.
+: BLOCK-TYPE? ( str -- bool ) {: t:str :}
+   t [char] ( STR:INDEX-OF MATCH option
+      none OF false ENDOF
+      some OF IDX>N {: at:n :}
+         t at t STR:LEN at - STR:SLICE s" (^" STR:STARTS-WITH?
+      ENDOF
+   ;MATCH ;
+
 : ABI-TYPE ( JSON:value str -- str )
    {: root raw:str :}
    raw ABI-NAME {: t:str :}
@@ -267,6 +277,7 @@ TYPED-VARIABLE TYPEDEFS ^n
    t s" double" STR:= if s" r" exit then
    t s" float" STR:= if s" f32" exit then
    root t OBJECT-POINTER? if s" n" exit then
+   t BLOCK-TYPE? if s" n" exit then
    \ An ordinary C data address may be NULL. The raw call never dereferences it.
    t s" *" STR:ENDS-WITH? if s" nullable<u8>" exit then
    s" unsupported Objective-C ABI type" FAIL ;

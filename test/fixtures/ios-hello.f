@@ -2,6 +2,7 @@
 \ entries, not a C or Objective-C shim. Its scene is declared in Info.plist.
 require src/lib/ffi-abi.f
 require src/lib/ffi-callback.f
+require src/lib/objc-block.f
 require src/lib/task.f
 require src/core/exit-status.f
 require src/lib/ieee754.f
@@ -40,11 +41,16 @@ CALLBACK: GET-WINDOW ( n n -- n ) 0 FALLBACK ;CALLBACK
 CALLBACK: SET-WINDOW ( n n n -- ) ;CALLBACK
 CALLBACK: DISCONNECT ( n n n -- ) ;CALLBACK
 CALLBACK: TAPPED ( n n n -- ) ;CALLBACK
+CALLBACK: ENUMERATED ( n n n ^u8 -- ) ;CALLBACK
 
 variable WINDOW
 variable LABEL
 32 BUFFER: FRAME
 32 BUFFER: OBSERVED
+OBJC-BLOCK:BLOCK-BYTES BUFFER: ENUM-BLOCK
+OBJC-BLOCK:DESCRIPTOR-BYTES BUFFER: ENUM-DESC
+variable ENUMERATOR
+variable SEEN
 
 : RETAIN ( n -- n ) s\" retain\z" STR:DATA SELECTOR SEND ;
 : RELEASE ( n -- ) s\" release\z" STR:DATA SELECTOR SEND-VOID ;
@@ -97,6 +103,19 @@ variable LABEL
    a s\" constraintEqualToAnchor:\z" STR:DATA SELECTOR b SEND-OBJECT NONZERO
    s\" setActive:\z" STR:DATA SELECTOR 1 >U8 SEND-BOOL ;
 
+
+\ Foundation calls this capture-free block synchronously during enumeration.
+: ENUM-BODY ( n n n ^u8 -- ) {: block:n object:n index:n stop:^ :}
+   index 0= object 0<> and block ENUMERATOR @ = and if
+      1 SEEN !
+   then ;
+
+: CHECK-BLOCK ( n -- ) {: object:n :}
+   0 SEEN !
+   s\" NSArray\z" STR:DATA CLASS s\" arrayWithObject:\z" STR:DATA SELECTOR object SEND-OBJECT NONZERO
+   s\" enumerateObjectsUsingBlock:\z" STR:DATA SELECTOR ENUMERATOR @ SEND-SET
+   SEEN @ 1 <> if s" Foundation block did not call Habu" EXIT-STATUS:FAILURE die then ;
+
 : UI ( n n n n n -- ) {: self:n cmd:n scene:n session:n options:n :}
    s\" UIWindow\z" STR:DATA CLASS s\" alloc\z" STR:DATA SELECTOR SEND
    s\" initWithWindowScene:\z" STR:DATA SELECTOR scene SEND-OBJECT NONZERO {: w:n :}
@@ -112,6 +131,7 @@ variable LABEL
    view s\" addSubview:\z" STR:DATA SELECTOR label SEND-SET
    label view s\" centerXAnchor\z" STR:DATA ALIGN
    label view s\" centerYAnchor\z" STR:DATA ALIGN
+   label CHECK-BLOCK
    label LABEL ! label RELEASE
    self view BUTTON
    w s\" setRootViewController:\z" STR:DATA SELECTOR controller SEND-SET
@@ -135,6 +155,9 @@ variable LABEL
    ['] WRITE-WINDOW SET-WINDOW-BODY !
    ['] CLOSE-WINDOW DISCONNECT-BODY !
    ['] CHANGE-TEXT TAPPED-BODY !
+   ['] ENUM-BODY ENUMERATED-BODY !
+   ENUMERATED TASK:SELF-CONTEXT FFI-CB:ENTRY
+   s\" v32@?0@8Q16^B24\z" STR:DATA ENUM-DESC ENUM-BLOCK OBJC-BLOCK:INIT-GLOBAL ENUMERATOR !
    s\" HabuAppDelegate\z" STR:DATA s\" UIApplicationDelegate\z" STR:DATA SUBCLASS REGISTER-CLASS
    s\" HabuSceneDelegate\z" STR:DATA s\" UIWindowSceneDelegate\z" STR:DATA SUBCLASS {: c:n :}
    c s\" scene:willConnectToSession:options:\z" STR:DATA CONNECT s\" v@:@@@\z" STR:DATA METHOD
