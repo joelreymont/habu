@@ -10183,6 +10183,42 @@ private
    termed s" sparql.order(" STR:COUNT-SUB 1 T=
    termed s" THEN sparql.order(t1.v1_1) END" STR:COUNT-SUB 1 T= ;
 
+\ The query opened by `head`, with k operands `term` joined by &&, then `tail`.
+: CONJOINED ( str str str n ^ALLOC:allocator -- str )
+   {: head:str term:str tail:str k:n al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   head q VEC:APPEND term q VEC:APPEND
+   k 1 ?do s"  && " q VEC:APPEND term q VEC:APPEND loop
+   tail q VEC:APPEND q VEC:BYTES ;
+
+\ The text of a GROUP BY key and of a grouped scan's COUNT operand outlives
+\ the cuts of the work arena its writers make, a spread's arms or an EXISTS.
+: TEST-WORK-TEXTS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   s" a GROUP BY key over a spread keeps its text" T-LABEL
+   s" SELECT (COUNT(*) AS ?n) WHERE { ?s a ?o } GROUP BY (STR(?o))"
+   file VEC:BYTES al PAIR-SQL
+   s"  GROUP BY (CASE WHEN t1.v1_0 IS NOT NULL THEN knowledge.sparql_string_term(((knowledge.sparql_name_term(t1.v1_0))->>'value')) ELSE sparql.str(t1.v1_1) END)) AS t2"
+   STR:COUNT-SUB 1 T=
+   s" a GROUP BY key of 50 operands over a spread keeps each" T-LABEL
+   s" SELECT (COUNT(*) AS ?n) WHERE { ?s a ?o } GROUP BY (" s" STR(?o)" s" )"
+   50 al CONJOINED file VEC:BYTES al PAIR-SQL
+   s" WHEN t1.v1_0 IS NOT NULL THEN" STR:COUNT-SUB 50 T=
+   s" a GROUP BY key of two EXISTS keeps both" T-LABEL
+   s" SELECT (COUNT(*) AS ?n) WHERE { ?s <urn:p> ?o } GROUP BY (EXISTS { ?s <urn:p> ?o } - EXISTS { ?s <urn:p> ?o })"
+   LOST-STORE al PAIR-SQL
+   s" sparql.boolean(EXISTS (SELECT 1 FROM (SELECT k.a_term(u.s) AS v0" STR:COUNT-SUB 2 T=
+   s" a grouped scan's COUNT over a spread keeps its operand" T-LABEL
+   s" SELECT (COUNT(LANG(?o)) AS ?n) WHERE { ?s ?p ?o }"
+   ROW-JOIN-STORE al PAIR-SQL
+   s\" SELECT sum(CASE WHEN u.id IS NOT NULL AND ((CASE WHEN k.name(E'{\"type\":\"uri\"," STR:COUNT-SUB 1 T=
+   s" a grouped scan's COUNT of 30 operands over a spread keeps each" T-LABEL
+   s" SELECT (COUNT(" s" LANG(?o)" s" ) AS ?n) WHERE { ?s ?p ?o }" 30 al CONJOINED
+   ROW-JOIN-STORE al PAIR-SQL
+   s" WHEN u.flabel IS NOT NULL THEN NULL::jsonb" STR:COUNT-SUB 30 T= ;
+
 \ CONTAINS of a text column is LIKE, and REGEX of it with an ASCII pattern
 \ `~`, of the expression a trigram index is declared on; CONTAINS of its
 \ LCASE, and `=` of its LCASE or UCASE, test upper(lower()) of it, which
@@ -13705,6 +13741,7 @@ private
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-WALK-FOLD ;] ARENA:WITH
    [: TEST-ORDER-NATIVE ;] ARENA:WITH
    [: TEST-BOOLEAN-NATIVE ;] ARENA:WITH [: TEST-ORDER-SPREAD ;] ARENA:WITH
+   [: TEST-WORK-TEXTS ;] ARENA:WITH
    [: TEST-TYPED-CONSTANT ;] ARENA:WITH [: TEST-OWN-CONSTANT ;] ARENA:WITH
    [: TEST-WIDE-CONSTANT ;] ARENA:WITH
    [: TEST-COMPARE-NEST ;] ARENA:WITH

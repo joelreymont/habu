@@ -1613,7 +1613,9 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    loop false ;
 
 \ A record made here is read only until the word that asked for it
-\ returns; that word, or one around it, cuts the work arena back.
+\ returns; that word, or one around it, cuts the work arena back. An
+\ expression's writers cut it too, so the text one goes into is TEXTS's or a
+\ region's; only MARK-NATIVE's arm lies here, as writing it runs no such cut.
 : WORK-AL ( ^plan -- ^ALLOC:allocator ) WORK-ARENA ARENA:ALLOCATOR ;
 
 : TEXTS ( ^plan -- ^texts ) PLAN-TEXTS @ ;

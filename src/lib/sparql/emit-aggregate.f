@@ -720,7 +720,7 @@ STRUCTURE order-key DERIVE addr
    ts NEW-REL {: v:^ :}
    concat if v s" k" x +NODE-COLUMN else plan v r x +EXPRESSION then v ;
 
-\ Binds GROUP BY key e in gs, or pushes its term, a work rel, to terms.
+\ Binds GROUP BY key e in gs, or pushes its term, a rel of TEXTS, to terms.
 : GROUP-KEY ( ^plan ^relation ^VEC:vector<binding> ^seen-set n
       ^VEC:vector<^rel> bool -- )
    {: plan r:^ gs:^ seen:^ e:n terms:^ concat:bool :}
@@ -741,7 +741,7 @@ STRUCTURE order-key DERIVE addr
    then
    state e NODE-K N-VAR <> if
       x 0= if exit then
-      plan plan WORK-AL NEW-TRANSIENT r x concat KEY-TERM
+      plan plan TEXTS r x concat KEY-TERM
       terms VEC:PUSH ! exit
    then
    r RELATION-BINDINGS @ {: bs:^ :}

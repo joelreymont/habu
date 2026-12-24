@@ -566,11 +566,11 @@ STRUCTURE grouping DERIVE addr
    FIELD tested bool  \ some rest has an operand test, else all are the WHERE's
 ;STRUCTURE
 
-\ The rest in g of leaf branch b, of transient texts: its clause after the
-\ first condition, then any operand test of g's aggregate, marking g tested.
-: LEAF-REST ( ^plan ^grouping ^relation -- ^rel )
-   {: plan g:^ b:^ :}
-   plan WORK-AL NEW-TRANSIENT NEW-REL {: r:^ :}
+\ The rest in g of leaf branch b, a rel of ts: its clause after the first
+\ condition, then any operand test of g's aggregate, marking g tested.
+: LEAF-REST ( ^plan ^texts ^grouping ^relation -- ^rel )
+   {: plan ts:^ g:^ b:^ :}
+   ts NEW-REL {: r:^ :}
    plan r b RELATION-WHERE @ +AFTER-FIRST
    g GROUPING-AGGREGATE @ {: a:^ :}
    a NULL-PTR <> if
@@ -668,10 +668,11 @@ STRUCTURE grouping DERIVE addr
       rg END-FORM work mark ARENA:CUT exit
    then
    g GROUPING-OWN @ if b WHOLE? g GROUPING-OWN ! then
-   plan g b LEAF-REST {: r:^ :}
+   plan OWN-REGION {: own:^ :}
+   plan own REGION-ALLOCATOR NEW-TRANSIENT g b LEAF-REST {: r:^ :}
    plan g b RELATION-WHERE @ GROUP-OF {: x:n :} rg END-FORM
    r EMPTY? if 1 g GROUPING-GROUPS @ x VEC:AT LEAF-GROUP-PLAIN +!
-   else plan g x r +REST-COUNT then work mark ARENA:CUT ;
+   else plan g x r +REST-COUNT then own END-REGION work mark ARENA:CUT ;
 
 \ Groups the leaves of ks at indices ns.
 : LEAF-GROUPS ( ^plan ^VEC:vector<binding> ^keyed ^VEC:vector<n>
