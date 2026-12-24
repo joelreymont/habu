@@ -2794,8 +2794,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ sequence's files and links only hb's.
 : UNBUILD-R ( -- ) R$ ROOT!  ['] UNBUILT-WALK WALKED ;
 
-\ The build rewrote no object but of L's files and test/fixtures/file-objects/'s, and src/habu/app-end.f's,
-\ which loads after the program's own files.
+\ The build rewrote no object but of L's files and test/fixtures/file-objects/'s, and src/habu/app-end.f's:
+\ its top-level tick of ENTRY counts as a run, so its inputs are every record MAIN reaches.
 : OUTSIDE ( -- )
    F$ REWRITTEN  F$ s" habu-file-objects-l" REWRITTEN-IN -  F$ s" /test/fixtures/file-objects/" REWRITTEN-IN -
    F$ s" /src/habu/app-end..f.hfo" REWRITTEN-IN -  {: n:n :}
