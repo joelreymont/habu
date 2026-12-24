@@ -242,10 +242,21 @@ variable NCMDS
    s" __DATA_CONST" textsz VA+ DATA-CONST-BYTES textsz DATA-CONST-BYTES 3 1 80 SG-READ-ONLY SEGX,
    s" __got" s" __DATA_CONST" textsz VA+ MACHO-GOT-BYTES textsz 3 S-NON-LAZY-SYMBOL-POINTERS SECT, ;
 
-: LINKEDIT-SEG, ( n -- ) {: textsz:n :}
+\ The device's static DATA is zero-filled by dyld, not a large fixed-address
+\ mmap. It has no file bytes; __LINKEDIT's virtual address, not its file
+\ offset, moves past it. The caller supplies the actual required span.
+: ZERO-SPAN ( n -- n ) MACHO-PAGE 1- + MACHO-PAGE 1- invert and ;
+
+: ZERO-DATA-SEG, ( n n -- )
+   {: textsz:n bytes:n :}
+   textsz LINKOFF {: off:n :}
+   s" __DATA" off VA+ bytes ZERO-SPAN off 0 3 1 80 SEG,
+   s" __bss" s" __DATA" off VA+ bytes 0 3 1 SECT, ;
+
+: LINKEDIT-SEG, ( n n -- ) {: textsz:n bytes:n :}
    textsz LINKOFF {: linkoff:n :}
    M-HERE LE-OFF !
-   s" __LINKEDIT" linkoff VA+ MACHO-PAGE linkoff MACHO-FIXUPS-BYTES 1 0 0 SEG, ;
+   s" __LINKEDIT" linkoff bytes ZERO-SPAN + VA+ MACHO-PAGE linkoff MACHO-FIXUPS-BYTES 1 0 0 SEG, ;
 
 \ Whether slot n's chain goes on to the next slot, which it does only within
 \ a page: a chain never crosses one.
@@ -278,7 +289,7 @@ variable NCMDS
    repeat drop
    MACHO-FIXUPS-SIZE MACHO-FIXUPS-USED - M-ZEROS ;
 
-: MACHO-FIXUPS, ( n -- ) {: segoff:n :}
+: MACHO-FIXUPS, ( n bool -- ) {: segoff:n data?:bool :}
    0 IMG-M32                 \ fixups_version
    $20 IMG-M32               \ starts_offset
    $38 MACHO-STARTS-BYTES + IMG-M32  \ imports_offset
@@ -287,8 +298,10 @@ variable NCMDS
    1 IMG-M32                 \ DYLD_CHAINED_IMPORT
    0 IMG-M32                 \ uncompressed symbol strings
    4 M-ZEROS
-   4 IMG-M32  0 IMG-M32  0 IMG-M32  $18 IMG-M32  0 IMG-M32
-   4 M-ZEROS
+   \ A zero-fill segment has no fixup chains. The fourth segment's
+   \ zero offset becomes DATA's and the old padding LINKEDIT's.
+   data? if 5 else 4 then IMG-M32
+   0 IMG-M32  0 IMG-M32  $18 IMG-M32  0 IMG-M32  0 IMG-M32
    MACHO-STARTS-BYTES IMG-M32
    MACHO-PAGE IMG-M16
    DYLD-CHAINED-PTR-64-OFFSET IMG-M16
@@ -300,10 +313,10 @@ variable NCMDS
    MACHO-IMPORTS,
    MACHO-SYMBOLS, ;
 
-: MACHO-EXTRA, ( -- )
+: MACHO-EXTRA, ( bool -- ) {: data?:bool :}
    MACHO-GOT,
    TEXTSZ DATA-CONST-BYTES + M-OFF M-PAD-OFF
-   TEXTSZ MACHO-FIXUPS,
+   TEXTSZ data? MACHO-FIXUPS,
    MACHO-FIXUPS-BYTES LE-BASE-SIZE ! ;
 
 \ iOS version values are the Mach-O packed major/minor/patch values from
@@ -313,13 +326,14 @@ variable NCMDS
    LC-BUILD-VERSION IMG-M32 24 IMG-M32
    PLATFORM-IOS IMG-M32 minos IMG-M32 sdk IMG-M32 0 IMG-M32 ;
 
-: MACHO-CMDS, ( n n n n bool -- )
-   {: textsz:n textlen:n minos:n sdk:n ios:bool :}
+: MACHO-CMDS, ( n n n n n bool -- )
+   {: textsz:n textlen:n minos:n sdk:n bytes:n ios:bool :}
    s" __PAGEZERO" 0 VMBASE @ 0 0 0 0 0 SEG,  LC+
    s" __TEXT" VMBASE @ textsz 0 textsz 5 1 80 SEG,  LC+
       s" __text" s" __TEXT" VMBASE @ CODE-OFF + textlen CODE-OFF 2 $80000400 SECT,
    textsz DATA-CONST-SEG,  LC+
-   textsz LINKEDIT-SEG,  LC+
+   bytes 0 > if textsz bytes ZERO-DATA-SEG, LC+ then
+   textsz bytes LINKEDIT-SEG,  LC+
    textsz LINKOFF CHAINED-FIXUPS,  LC+
    DYLINKER,  LC+
    CODE-OFF MAIN,  LC+
@@ -339,16 +353,16 @@ variable NCMDS
    NCMDS @ 16 M-OFF M-LE32!
    M-HERE MH-HDR-SZ - 20 M-OFF M-LE32! ;
 
-: BUILD-MACHO ( n n bool -- )              \ minos, sdk, iOS; icode's CODE holds the program
-   {: minos:n sdk:n ios:bool :}
+: BUILD-MACHO ( n n n bool -- )              \ minos, sdk, DATA bytes, iOS
+   {: minos:n sdk:n bytes:n ios:bool :}
    ASM-CODELEN!  MACHO-MSIZE!  M-RESET  0 NCMDS !
    MH-HDR,
-   TEXTSZ CODELEN @ minos sdk ios MACHO-CMDS,
+   TEXTSZ CODELEN @ minos sdk bytes ios MACHO-CMDS,
    PATCH-HDR
    CODE-OFF M-OFF M-PAD-OFF
    CODE CODELEN @ >str M-BYTES
    TEXTSZ M-OFF M-PAD-OFF
-   MACHO-EXTRA,
+   bytes 0 > MACHO-EXTRA,
    M-HERE MLEN! ;
 
 public
@@ -358,7 +372,7 @@ public
    IMPORT-NAMES:SPAN!
    CODE-OFF - VMBASE !
    ASM-DROP
-   0 0 false BUILD-MACHO
+   0 0 0 false BUILD-MACHO
    IMG-PHASE ;
 
 \ The unsigned iOS device image of code linked for that platform. The
@@ -366,12 +380,12 @@ public
 \ entry to relabel a macOS program. SDK and minimum version are explicit,
 \ rather than a host version or a guessed default. Apple signing is
 \ performed by the app packaging tool, not the macOS ad hoc signer.
-: BUILD-IOS-IMAGE ( asm n str n n -- img )
-   {: code:asm va:n imports:str minos:n sdk:n :}
+: BUILD-IOS-IMAGE ( asm n str n n n -- img )
+   {: code:asm va:n imports:str minos:n sdk:n bytes:n :}
    imports IMPORT-NAMES:SPAN!
    va CODE-OFF - VMBASE !
    code ASM-DROP
-   minos sdk true BUILD-MACHO
+   minos sdk bytes true BUILD-MACHO
    IMG-PHASE ;
 
 private

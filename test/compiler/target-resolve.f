@@ -6,8 +6,10 @@ require src/compiler/target.f
 require src/os/macos/macho.f
 require src/os/image-bytes.f
 require src/arch/arm64/icode.f
+require src/arch/arm64/asm.f
 require src/arch/arm64/mnem.f
 require src/lib/le.f
+require src/lib/string.f
 
 package TARGET-RESOLVE-TEST
 private
@@ -60,9 +62,13 @@ private
 variable VERSIONS
 variable RPATHS
 variable CURSOR
+variable DATA-SEG
+variable LINK-SEG
+variable FIXUPS-CMD
 : CHECK-CMDS ( bool -- )
    {: ios:bool :}
    0 VERSIONS ! 0 RPATHS ! 32 CURSOR !
+   0 DATA-SEG ! 0 LINK-SEG ! 0 FIXUPS-CMD !
    16 FIELD32 0 ?do
       CURSOR @ {: off:n :}
       off FIELD32 {: cmd:n :}
@@ -75,6 +81,12 @@ variable CURSOR
          off 16 + FIELD32 $1B0100 T=
          off 20 + FIELD32 0 T=
       then
+      cmd $19 = if
+         IMAGE-BYTES:MBUF off 8 + + {: name:^ :}
+         name 6 >str s" __DATA" STR:= name 6 + c@ 0= and if off DATA-SEG ! then
+         name 10 >str s" __LINKEDIT" STR:= if off LINK-SEG ! then
+      then
+      cmd $80000034 = if off FIXUPS-CMD ! then
       cmd $8000001C = if 1 RPATHS +! then
       cmd $1D <> TTRUE
       size CURSOR +!
@@ -83,22 +95,76 @@ variable CURSOR
    VERSIONS @ ios if 1 else 0 then T=
    RPATHS @ ios if 0 else 2 then T=
    $1000 FIELD32 $D2800000 T=
-   $1004 FIELD32 $D65F03C0 T= ;
+   $1004 FIELD32 $D65F03C0 T=
+   ios if
+      DATA-SEG @ {: d:n :}
+      d 0 > TTRUE
+      d 4 + FIELD32 152 T=
+      IMAGE-BYTES:MBUF d 24 + + LE:U64@ $100008000 T=
+      d 32 + FIELD32 $8000 T=
+      d 40 + FIELD32 $8000 T=
+      d 48 + FIELD32 0 T=
+      d 56 + FIELD32 3 T=
+      d 60 + FIELD32 3 T=
+      d 112 + FIELD32 $6008 T=
+      d 120 + FIELD32 0 T=
+      d 136 + FIELD32 1 T=
+      IMAGE-BYTES:MBUF LINK-SEG @ 24 + + LE:U64@ $100010000 T=
+      LINK-SEG @ 40 + FIELD32 $8000 T=
+      FIXUPS-CMD @ 8 + FIELD32 {: f:n :}
+      f 32 + FIELD32 5 T=
+      f 44 + FIELD32 $18 T=
+      f 48 + FIELD32 0 T=
+      f 52 + FIELD32 0 T=
+   else
+      DATA-SEG @ 0 T=
+      IMAGE-BYTES:MBUF LINK-SEG @ 24 + + LE:U64@ $100008000 T=
+      FIXUPS-CMD @ 8 + FIELD32 32 + FIELD32 4 T=
+   then ;
 
 : T05 ( -- )
    s" T05 native Mach-O device platform" T-LABEL
    IMAGE-FIXTURE
-   MACHO:ASM-CODE $100001000 s" " $110000 $1B0100 MACHO:BUILD-IOS-IMAGE IMG-DROP
+   MACHO:ASM-CODE $100001000 s" " $110000 $1B0100 $6008 MACHO:BUILD-IOS-IMAGE IMG-DROP
    true CHECK-CMDS
    IMAGE-FIXTURE
    MACHO:ASM-CODE $100001000 s" " MACHO:BUILD-IMAGE IMG-DROP
    false CHECK-CMDS ;
+
+\ The actual arm64 address pair reaches the last full cell of the writable
+\ section without a fixed process address. Both addresses receive dyld's
+\ slide. The GOT still binds its ordinary import and DATA adds no file bytes.
+: DATA-FIXTURE ( -- )
+   A64ICODE:ASM-INIT
+   1 $10000E000 $100001000 A64ASM:ENC-ADRP-ADD
+   swap A64ICODE:EMITW A64ICODE:EMITW
+   0 42 A64ICODE:MOVZ,
+   0 1 0 A64ICODE:STR,
+   0 1 0 A64ICODE:LDR,
+   A64ICODE:RET, ;
+
+: T06 ( -- )
+   s" T06 iOS writable data does not enlarge the file" T-LABEL
+   DATA-FIXTURE
+   MACHO:ASM-CODE $100001000 s\" calloc\x00" $110000 $1B0100 0 MACHO:BUILD-IOS-IMAGE IMG-DROP
+   IMAGE-BYTES:MLEN@ {: before:n :}
+   DATA-FIXTURE
+   MACHO:ASM-CODE $100001000 s\" calloc\x00" $110000 $1B0100 $6008 MACHO:BUILD-IOS-IMAGE IMG-DROP
+   IMAGE-BYTES:MLEN@ before T=
+   $1000 FIELD32 $B0000061 T=
+   $1004 FIELD32 $91000021 T=
+   $1008 FIELD32 $D2800540 T=
+   $100C FIELD32 $F9000020 T=
+   $1010 FIELD32 $F9400020 T=
+   $1014 FIELD32 $D65F03C0 T=
+   $4000 FIELD32 0 T=
+   $4004 FIELD32 $80000000 T= ;
 
 : ARTIFACT ( -- )
    s" target-resolve profile=" type RTARGET:HOST-TARGET RTARGET:PROFILE$ type cr
    s" target-resolve windows-core=unsupported" type cr ;
 
 : RUN ( -- )
-   T-RESET T01 T03 T04 T05 ARTIFACT T-REPORT ;
+   T-RESET T01 T03 T04 T05 T06 ARTIFACT T-REPORT ;
 RUN
 ;package

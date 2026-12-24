@@ -84,6 +84,19 @@ image labelled iOS.
   the device runtime or claim UIKit app acceptance. The native target
   still rejects executable builds until that runtime is connected.
 
+- The device image writer can now place a writable zero-fill DATA
+  segment beside the image, using an explicit byte count from the caller.
+  The section contains no file bytes, has read/write (not executable)
+  protection, and leaves the import GOT and file offset of LINKEDIT
+  unchanged. The fixup starts table accounts for the new segment without
+  adding a chain for it. A real ARM64 store/load fixture addresses the
+  final cell of a 0x6008-byte section using ADRP/ADD. An independent
+  decoder checked it at three load slides and the generated image did
+  not grow. The same macOS fixture, with a non-empty import table,
+  was byte-identical before and after the change. The iOS boot and
+  linker still need to select this layout and initialize DATA; zero-fill
+  is not a working runtime or a decision to allocate a large static heap.
+
 ## Rebuild the Linux x86 host from the published seed
 
 Use the trusted ee20201c x86-64 seed and the staged host procedure in
