@@ -1,4 +1,4 @@
-\ macho.f - the Mach-O writer for macOS ARM64: the canonical unsigned image of
+\ macho.f - the Mach-O writer for Darwin ARM64: the canonical unsigned image of
 \ the program in icode's CODE (BUILD-IMAGE), which src/os/macos/sign2.f then
 \ signs ad hoc.
 \
@@ -11,13 +11,14 @@
 \ is given, which dyld binds to libSystem; __LINKEDIT, the chained-fixups blob,
 \ which the signer grows; LC_DYLD_CHAINED_FIXUPS, whose starts name the
 \ __DATA_CONST segment offset so dyld rewrites the GOT before LC_MAIN runs;
-\ /usr/lib/dyld; LC_MAIN at CODE-OFF; libSystem; and two Homebrew runpaths.
-\ sign2.f adds LC_CODE_SIGNATURE in the header slack.
+\ /usr/lib/dyld; LC_MAIN at CODE-OFF; libSystem; and two macOS Homebrew
+\ runpaths, or the explicit iOS device LC_BUILD_VERSION. sign2.f adds
+\ LC_CODE_SIGNATURE in macOS header slack; iOS is signed during packaging.
 \
 \ DETERMINISTIC. The self-rebuild gate compares successive images, so none
 \ carries LC_UUID, a timestamp or another optional command a clang link adds
-\ (exports trie, symbol tables, build and source version, function starts,
-\ data in code).
+\ (exports trie, symbol tables, source version, function starts, data in
+\ code). macOS omits build version; iOS requires the actual platform.
 \
 \ OPEN reads the container extents of the signed executable; an unsigned one is
 \ rejected. Offsets come from load commands and section records, never from the
@@ -46,6 +47,8 @@ $0C       constant LC-DYLIB
 $8000001C constant LC-RPATH
 $80000034 constant LC-DYLD-CHAINED-FIXUPS
 $1D       constant LC-CODE-SIG
+$32       constant LC-BUILD-VERSION
+2         constant PLATFORM-IOS
 \ Where the file's first byte maps; BUILD-IMAGE stores it.
 variable VMBASE
 $4000     constant MACHO-PAGE
@@ -303,7 +306,15 @@ variable NCMDS
    TEXTSZ MACHO-FIXUPS,
    MACHO-FIXUPS-BYTES LE-BASE-SIZE ! ;
 
-: MACHO-CMDS, ( n n -- ) {: textsz:n textlen:n :}
+\ iOS version values are the Mach-O packed major/minor/patch values from
+\ the selected SDK and deployment target. The linker is not an SDK tool,
+\ so there are no tool-version entries.
+: IOS-VERSION, ( n n -- ) {: minos:n sdk:n :}
+   LC-BUILD-VERSION IMG-M32 24 IMG-M32
+   PLATFORM-IOS IMG-M32 minos IMG-M32 sdk IMG-M32 0 IMG-M32 ;
+
+: MACHO-CMDS, ( n n n n bool -- )
+   {: textsz:n textlen:n minos:n sdk:n ios:bool :}
    s" __PAGEZERO" 0 VMBASE @ 0 0 0 0 0 SEG,  LC+
    s" __TEXT" VMBASE @ textsz 0 textsz 5 1 80 SEG,  LC+
       s" __text" s" __TEXT" VMBASE @ CODE-OFF + textlen CODE-OFF 2 $80000400 SECT,
@@ -313,8 +324,12 @@ variable NCMDS
    DYLINKER,  LC+
    CODE-OFF MAIN,  LC+
    DYLIB,  LC+
-   s" /opt/homebrew/lib" RPATH, LC+
-   s" /opt/homebrew/opt/libpq/lib" RPATH, LC+ ;
+   ios if
+      minos sdk IOS-VERSION, LC+
+   else
+      s" /opt/homebrew/lib" RPATH, LC+
+      s" /opt/homebrew/opt/libpq/lib" RPATH, LC+
+   then ;
 
 : MH-HDR, ( -- )
    MH-MAGIC64 IMG-M32  CPU-ARM64 IMG-M32  0 IMG-M32  MH-EXECUTE IMG-M32
@@ -324,10 +339,11 @@ variable NCMDS
    NCMDS @ 16 M-OFF M-LE32!
    M-HERE MH-HDR-SZ - 20 M-OFF M-LE32! ;
 
-: BUILD-MACHO ( -- )                        \ assumes icode's CODE holds the program
+: BUILD-MACHO ( n n bool -- )              \ minos, sdk, iOS; icode's CODE holds the program
+   {: minos:n sdk:n ios:bool :}
    ASM-CODELEN!  MACHO-MSIZE!  M-RESET  0 NCMDS !
    MH-HDR,
-   TEXTSZ CODELEN @ MACHO-CMDS,
+   TEXTSZ CODELEN @ minos sdk ios MACHO-CMDS,
    PATCH-HDR
    CODE-OFF M-OFF M-PAD-OFF
    CODE CODELEN @ >str M-BYTES
@@ -342,7 +358,20 @@ public
    IMPORT-NAMES:SPAN!
    CODE-OFF - VMBASE !
    ASM-DROP
-   BUILD-MACHO
+   0 0 false BUILD-MACHO
+   IMG-PHASE ;
+
+\ The unsigned iOS device image of code linked for that platform. The
+\ device runtime must supply its own code and imports; never use this
+\ entry to relabel a macOS program. SDK and minimum version are explicit,
+\ rather than a host version or a guessed default. Apple signing is
+\ performed by the app packaging tool, not the macOS ad hoc signer.
+: BUILD-IOS-IMAGE ( asm n str n n -- img )
+   {: code:asm va:n imports:str minos:n sdk:n :}
+   imports IMPORT-NAMES:SPAN!
+   va CODE-OFF - VMBASE !
+   code ASM-DROP
+   minos sdk true BUILD-MACHO
    IMG-PHASE ;
 
 private

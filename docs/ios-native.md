@@ -69,17 +69,43 @@ image labelled iOS.
   as Kaji's known device/simulator builds. An unsigned link, a simulator run
   and signed device execution are different checks; do not claim one from
   another. An ARM64 macOS executable is not a valid iOS device executable.
-- These are compiler and FFI checks, not an iOS app result. The full
-  current-master engine build was unavailable on the cloud x86 host
-  because the published x86 seed predates current engine definitions.
-  The documented staged-host route also stops at earlier checker changes:
-  caa4f4d67 requires keep-call, and its introducing revision bd437ec27
-  requires the &^u8 signature type absent from ee20201c. The same seed
-  cannot load spec-cites (unknown &^VEC:vector); no full suite pass is
-  claimed. Use a current
-  working native hb rather than weakening the checker or shipping
-  untested linker changes. The Apple SDK/link/sign/run check requires
-  a Mac with Xcode.
+- The same Linux x86 seed now stages a full current branch compiler.
+  Three successive self-builds of 9ab40023 matched byte-for-byte
+  (SHA-256 ea63ce1230819529d5a750176b942ed890492385056019e5f5bc490592837932).
+  spec-cites and target resolution passed with that compiler. No Mac
+  is needed to build the host or generate native ARM64 output.
+- The shared Mach-O writer now emits an unsigned iOS device image with
+  explicit LC_BUILD_VERSION platform 2, deployment and SDK versions,
+  and no macOS Homebrew load paths. The compiler test exercises that
+  real writer followed by the macOS writer in the same process.
+  A separately decoded image contains the emitted arm64 instructions
+  and expected commands; the macOS fixture matches the old writer
+  byte-for-byte. This is image-format coverage only: it does not connect
+  the device runtime or claim UIKit app acceptance. The native target
+  still rejects executable builds until that runtime is connected.
+
+## Rebuild the Linux x86 host from the published seed
+
+Use the trusted ee20201c x86-64 seed and the staged host procedure in
+[bootstrap.md](bootstrap.md#staged-hosts). Build these exact revisions
+using the previous stage as the host, with the documented engine build
+command. The duplicate first stage is deliberate: the new area cell
+must be initialized by its own linker before building its consumers.
+
+1. cf4d3f1ff twice (task-area layout and linker).
+2. 8ce73c82b (task variable access).
+3. 9c2e9deea (lent input type parser).
+4. bd437ec27 (keep-call).
+5. caa4f4d67 (block-note).
+6. 272eea77d (primitive u32 pointee).
+7. a5ef2609c (errno-cell).
+8. cb3ee78de (strerror-r).
+9. 746f5669d (code area bounds).
+10. The iOS branch twice and a third time for convergence.
+
+Each stage is stock source from the repository; no checker rule,
+primitive, or bootstrap validation was disabled. The standard
+spec-cites suite requires the real jj executable and a jj checkout.
 
 Nothing in this branch has been merged or installed. The interactive
 on-device evaluator is separate and does not block AOT app delivery.
