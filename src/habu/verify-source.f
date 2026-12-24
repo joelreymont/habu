@@ -4081,7 +4081,8 @@ private
 \ BODY-BUF holds only runs of the source.
 DYNAMIC-BUFFER FFI-SIG u8
 variable FFI-SIG-U
-variable FFI-LIT-N                          \ literals read last, at most two:
+variable FFI-LIT-N                          \ literals read last, at most three:
+variable FFI-LIT-C                          \ the oldest
 variable FFI-LIT-A                          \ the older
 variable FFI-LIT-B                          \ and the newer
 
@@ -4210,8 +4211,8 @@ variable FFI-LIT-B                          \ and the newer
    {: s:str :}
    s NUMERAL:READ drop {: v:n flt:bool num:bool :}
    num flt 0= and 0= IF 0 FFI-LIT-N ! EXIT THEN
-   FFI-LIT-B @ FFI-LIT-A !  v FFI-LIT-B !
-   FFI-LIT-N @ 1+ 2 min FFI-LIT-N ! ;
+   FFI-LIT-A @ FFI-LIT-C ! FFI-LIT-B @ FFI-LIT-A !  v FFI-LIT-B !
+   FFI-LIT-N @ 1+ 3 min FFI-LIT-N ! ;
 
 : FFI-CLAUSE ( str -- )
    {: s:str :}
@@ -4224,6 +4225,14 @@ variable FFI-LIT-B                          \ and the newer
    t s" STRUCT-RESULT" STR:=CI IF
       lits 1 < IF SKIP-FUNCTION EXIT THEN
       FFI-LIT-B @ [: FFI:SET-STRUCT-RESULT ;] s FFI-AT EXIT
+   THEN
+   t s" HFA-ARG" STR:=CI IF
+      lits 3 < IF SKIP-FUNCTION EXIT THEN
+      FFI-LIT-C @ FFI-LIT-A @ FFI-LIT-B @ [: FFI:SET-HFA-ARG ;] s FFI-AT EXIT
+   THEN
+   t s" HFA-RESULT" STR:=CI IF
+      lits 2 < IF SKIP-FUNCTION EXIT THEN
+      FFI-LIT-A @ FFI-LIT-B @ [: FFI:SET-HFA-RESULT ;] s FFI-AT EXIT
    THEN
    t s" VARIADIC" STR:=CI 0= IF EXIT THEN
    lits 1 < IF SKIP-FUNCTION EXIT THEN
@@ -4295,12 +4304,16 @@ variable USER-XT s" TASK:+USER" USER-XT LIBRARY-XT!
 \ word (LIBRARY-DEFINER?); operands are literals read right before it.
 variable STRUCT-ARG-XT s" STRUCT-ARG" STRUCT-ARG-XT LIBRARY-XT!
 variable STRUCT-RESULT-XT s" STRUCT-RESULT" STRUCT-RESULT-XT LIBRARY-XT!
+variable HFA-ARG-XT s" HFA-ARG" HFA-ARG-XT LIBRARY-XT!
+variable HFA-RESULT-XT s" HFA-RESULT" HFA-RESULT-XT LIBRARY-XT!
 variable VARIADIC-XT s" VARIADIC" VARIADIC-XT LIBRARY-XT!
 
 : FFI-CLAUSE? ( str -- bool )
    {: s:str :}
    s STRUCT-ARG-XT @ s" STRUCT-ARG" LIBRARY-DEFINER? IF true EXIT THEN
    s STRUCT-RESULT-XT @ s" STRUCT-RESULT" LIBRARY-DEFINER? IF true EXIT THEN
+   s HFA-ARG-XT @ s" HFA-ARG" LIBRARY-DEFINER? IF true EXIT THEN
+   s HFA-RESULT-XT @ s" HFA-RESULT" LIBRARY-DEFINER? IF true EXIT THEN
    s VARIADIC-XT @ s" VARIADIC" LIBRARY-DEFINER? ;
 
 \ The arm that reads a top-level token; no arm reads an `other` one.

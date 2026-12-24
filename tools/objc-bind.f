@@ -3,7 +3,8 @@
 \ Run: hb --load tools/objc-bind.f -- AST.json CLASS +/- SELECTOR
 \ The receiver and selector precede the method arguments; pointers are
 \ opaque native cells. This is not yet the managed object vocabulary.
-\ Unknown record/block/variadic signatures are rejected before output.
+\ Homogeneous float/double records are classified from their declarations.
+\ Other records, blocks and variadic signatures reject before output.
 \ STORAGE CLASS. PROCESS-WIDE: one command's input and output buffers.
 require src/lib/fs.f
 require src/lib/json.f
@@ -17,6 +18,8 @@ require src/core/exit-status.f
 package OBJC-BIND-PROBE
 
 CODEGEN:BUFFER OUT
+CODEGEN:BUFFER CLAUSES
+variable ARG-INDEX
 : +TEXT ( str -- ) OUT CODEGEN:APPEND-STRING ;
 : FAIL ( str -- ) EXIT-STATUS:FAILURE die ;
 
@@ -131,16 +134,143 @@ CODEGEN:BUFFER OUT
    root t OBJECT-POINTER? if s" n" exit then
    s" unsupported Objective-C ABI type" FAIL ;
 
+\ Follow Clang's declaration identities: anonymous typedef records need
+\ not have a tag name, and nested HFA members may use the typedef again.
+: ID-MATCH? ( JSON:value str -- bool ) {: node id:str :}
+   node s" id" JSON:MEMBER? 0= if false exit then
+   node s" id" JSON:GET id JSON:STRING= ;
+
+: ID-STEP ( option<JSON:value> JSON:value str -- option<JSON:value> ) {: found node id:str :}
+   node id ID-MATCH? if found node UNIQUE exit then found ;
+
+: BY-ID ( JSON:value str -- option<JSON:value> ) {: root id:str :}
+   OPTION:NONE root CHILDREN [: id ID-STEP ;] JSON:EACH ;
+
+: COMPLETE? ( JSON:value -- bool ) {: node :}
+   node s" completeDefinition" JSON:FIND MATCH option
+      none OF false ENDOF some OF JSON:>BOOL ENDOF
+   ;MATCH ;
+
+: RECORD-NAMED-STEP ( option<JSON:value> JSON:value str -- option<JSON:value> )
+   {: found node name:str :}
+   node s" RecordDecl" IS-KIND? if
+      node name MATCH-NAME? node COMPLETE? and if found node UNIQUE exit then
+   then found ;
+
+: RECORD-NAMED ( JSON:value str -- option<JSON:value> ) {: root name:str :}
+   OPTION:NONE root CHILDREN [: name RECORD-NAMED-STEP ;] JSON:EACH ;
+
+defer RECORD-LINK ( JSON:value -- option<JSON:value> )
+
+: LINK-STEP ( option<JSON:value> JSON:value -- option<JSON:value> ) {: found node :}
+   node RECORD-LINK MATCH option
+      none OF found ENDOF some OF found swap UNIQUE ENDOF
+   ;MATCH ;
+
+: LINK-IN ( JSON:value -- option<JSON:value> ) {: node :}
+   node s" RecordType" IS-KIND? if
+      node s" decl" JSON:GET s" id" JSON:GET OPTION:SOME exit
+   then
+   node s" TypedefDecl" IS-KIND?
+   node s" ElaboratedType" IS-KIND? or
+   node s" TypedefType" IS-KIND? or if
+      OPTION:NONE node CHILDREN ['] LINK-STEP JSON:EACH exit
+   then
+   OPTION:NONE ;
+: LINK-INIT ( -- ) ['] LINK-IN is RECORD-LINK ;
+LINK-INIT
+
+: CANONICAL ( JSON:value -- JSON:value ) {: ty :}
+   ty s" desugaredQualType" JSON:FIND MATCH option
+      none OF ty s" qualType" JSON:GET ENDOF some OF ENDOF
+   ;MATCH ;
+
+: RECORD-COMPLETE ( JSON:value JSON:value -- option<JSON:value> ) {: root node :}
+   node COMPLETE? if node OPTION:SOME exit then
+   node s" name" JSON:FIND MATCH option
+      none OF OPTION:NONE ENDOF
+      some OF [: root swap RECORD-NAMED ;] JSON:WITH-STRING ENDOF
+   ;MATCH ;
+
+: ALIAS-RECORD ( JSON:value JSON:value -- option<JSON:value> ) {: root alias :}
+   alias [: root swap BY-ID ;] JSON:WITH-STRING MATCH option
+      none OF OPTION:NONE ENDOF
+      some OF RECORD-LINK MATCH option
+         none OF OPTION:NONE ENDOF
+         some OF [: root swap BY-ID ;] JSON:WITH-STRING MATCH option
+            none OF OPTION:NONE ENDOF
+            some OF root swap RECORD-COMPLETE ENDOF
+         ;MATCH ENDOF
+      ;MATCH ENDOF
+   ;MATCH ;
+
+: NAMED-TYPE ( JSON:value str -- option<JSON:value> ) {: root name:str :}
+   name s" struct " STR:STARTS-WITH? 0= if OPTION:NONE exit then
+   root name 7 name STR:LEN 7 - STR:SLICE RECORD-NAMED ;
+
+: TYPE-RECORD ( JSON:value JSON:value -- option<JSON:value> ) {: root ty :}
+   ty s" typeAliasDeclId" JSON:FIND MATCH option
+      none OF ENDOF
+      some OF root swap ALIAS-RECORD MATCH option
+         none OF ENDOF some OF OPTION:SOME exit ENDOF
+      ;MATCH ENDOF
+   ;MATCH
+   ty CANONICAL [: root swap NAMED-TYPE ;] JSON:WITH-STRING ;
+
+\ A shape packs the number of elements above their width (4 or 8).
+\ Zero means not an HFA; -1 is the empty accumulator before the first
+\ field. Attributes and bit-fields are not assumed to have ordinary layout.
+: MERGE-SHAPE ( n n -- n ) {: a:n b:n :}
+   a 0= b 0= or if 0 exit then
+   a -1 = if b exit then
+   a 15 and b 15 and <> if 0 exit then
+   a 4 rshift b 4 rshift + {: count:n :}
+   count 4 > if 0 exit then
+   count 4 lshift a 15 and or ;
+
+defer RECORD-SHAPE ( JSON:value JSON:value -- n )
+
+: FIELD-SHAPE ( JSON:value JSON:value -- n ) {: root ty :}
+   ty CANONICAL {: name :}
+   name s" float" JSON:STRING= if $14 exit then
+   name s" double" JSON:STRING= if $18 exit then
+   root ty RECORD-SHAPE ;
+
+: FIELD-STEP ( n JSON:value JSON:value -- n ) {: acc field root :}
+   field s" FieldDecl" IS-KIND? 0= if 0 exit then
+   field s" isBitfield" JSON:MEMBER? if 0 exit then
+   0 field CHILDREN [: drop 1+ ;] JSON:EACH 0<> if 0 exit then
+   acc root field s" type" JSON:GET FIELD-SHAPE MERGE-SHAPE ;
+
+: RECORD-SHAPE-IN ( JSON:value JSON:value -- n ) {: root ty :}
+   root ty TYPE-RECORD MATCH option
+      none OF 0 exit ENDOF some OF ENDOF
+   ;MATCH {: rec :}
+   rec s" tagUsed" JSON:GET s" struct" JSON:STRING= 0= if 0 exit then
+   -1 rec CHILDREN [: root FIELD-STEP ;] JSON:EACH
+   dup -1 = if drop 0 then ;
+: SHAPE-INIT ( -- ) ['] RECORD-SHAPE-IN is RECORD-SHAPE ;
+SHAPE-INIT
+
+: CLAUSE+ ( str -- ) CLAUSES CODEGEN:APPEND-STRING ;
+: CLAUSE-N ( n -- ) CLAUSES CODEGEN:APPEND-DECIMAL 32 CLAUSES CODEGEN:APPEND-BYTE ;
+
+: SHAPE+ ( n -- ) {: shape:n :}
+   shape 4 rshift CLAUSE-N shape 15 and CLAUSE-N ;
+
 : TYPE+ ( JSON:value JSON:value -- )
    {: root ty :}
-   ty s" desugaredQualType" JSON:FIND MATCH option
-     none OF ty s" qualType" JSON:GET ENDOF some OF ENDOF
-   ;MATCH
-   [: root swap ABI-TYPE +TEXT ;] JSON:WITH-STRING ;
+   ty CANONICAL [: root swap ABI-TYPE +TEXT ;] JSON:WITH-STRING ;
 
 : PARAM+ ( JSON:value JSON:value -- ) {: root p :}
    p s" ParmVarDecl" IS-KIND? if
-      root p s" type" JSON:GET TYPE+ s"  " +TEXT
+      p s" type" JSON:GET {: ty :}
+      root ty RECORD-SHAPE {: shape:n :}
+      shape 0<> if
+         s" ^u8" +TEXT
+         ARG-INDEX @ CLAUSE-N shape SHAPE+ s" HFA-ARG " CLAUSE+
+      else root ty TYPE+ then
+      s"  " +TEXT 1 ARG-INDEX +!
    then ;
 
 : DECLARATION ( JSON:value JSON:value -- )
@@ -148,12 +278,18 @@ CODEGEN:BUFFER OUT
    m s" variadic" JSON:FIND MATCH option
       none OF ENDOF some OF JSON:>BOOL if s" variadic method not supported" FAIL then ENDOF
    ;MATCH
-   OUT CODEGEN:RESET
+   OUT CODEGEN:RESET CLAUSES CODEGEN:RESET 2 ARG-INDEX !
    s" FUNCTION: SEND-RAW objc_msgSend ( n n " +TEXT
    m CHILDREN [: root swap PARAM+ ;] JSON:EACH
-   s" -- " +TEXT
-   root m s" returnType" JSON:GET TYPE+
-   s"  ) ;FUNCTION" +TEXT
+   m s" returnType" JSON:GET {: ty :}
+   root ty RECORD-SHAPE {: result:n :}
+   result 0<> if
+      s" ^u8 -- " +TEXT
+      result SHAPE+ s" HFA-RESULT " CLAUSE+
+   else
+      s" -- " +TEXT root ty TYPE+
+   then
+   s"  ) " +TEXT CLAUSES CODEGEN:CONTENTS +TEXT s" ;FUNCTION" STR:TRIM +TEXT
    10 OUT CODEGEN:APPEND-BYTE
    OUT CODEGEN:CONTENTS type ;
 

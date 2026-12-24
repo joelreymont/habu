@@ -915,6 +915,11 @@ HB-TARGET-WINDOWS? 0= [if]
 
 : CALL-STRUCT-PTR ( n -- ^u8 ) CALL-STRUCT drop CELL>PTR ;
 [then]
+HB-TARGET-ARM64? [if]
+: CALL-HFA ( n -- n n n n ) {: idx:n :}
+   idx FN-LOOKUP {: fn:n :}
+   FFI-BUF FFI-FBUF FFI-STACK-BUF idx FN-SPILL@ FFI-RELOC fn ffi-call-hfa ;
+[then]
 host
 
 : REG-STORE ( n str -- ) {: v:n dst:str :}
@@ -955,6 +960,17 @@ host
 : STRUCT-COPY-STACK! ( str n n -- ) {: src:str pay:n pos:n :}
    src pay RECORD-COPY pos STACK-VALUE!
    FFI-ABI:RELOC-REGS pos 8 / + RELOC-MARK ;
+
+\ An HFA arrives as its contiguous C bytes, but each element occupies
+\ its own FP register. A stack-passed HFA keeps its natural byte layout.
+: HFA-REGS! ( str n n -- ) {: src:str width:n reg:n :}
+   src STR:LEN width / 0 ?do
+      src STR:DATA i width * + width >str 0 RECORD-CELL
+      reg i + FFI-F32SLOT !
+   loop ;
+
+: HFA-STACK! ( str n -- ) {: src:str pos:n :}
+   src STR:DATA pos FFI-STACK-AT src STR:LEN BYTE-COPY ;
 
 \ A record of len bytes returned in two registers lands at exactly its width;
 \ one larger than 16 bytes is already in place through the hidden pointer.
@@ -1102,6 +1118,11 @@ s" GetLastError" s" KERNEL32.dll" LIBRARY-PATH 0 DECLARE-FN DLERROR-FN-CELL !
 \        0 16 STRUCT-ARG  16 STRUCT-RESULT
 \     ;FUNCTION
 \
+\ On AAPCS64, idx count width HFA-ARG names a homogeneous float or double
+\ record from a ^u8 input, and count width HFA-RESULT writes such a result
+\ into the final ^u8 input. Count is 1..4 and width 4 or 8. Its declared
+\ shape determines FP register assignment independently of its byte count.
+\
 \ A float result reads only the low 32 bits of its FP slot and widens to Habu
 \ `r`. Variadic positions use C default promotions, so declare a promoted float
 \ as `r`, never `f32`.
@@ -1137,6 +1158,8 @@ private
 1 constant K-POINTER
 3 constant K-FLOAT32
 4 constant K-NULLABLE
+5 constant K-HFA32
+6 constant K-HFA64
 
 public
 
@@ -1200,6 +1223,7 @@ variable RES-KIND
 variable RES-NULLABLE                      \ 1 for a nullable<u8> result
 variable VAR-START
 variable STRUCT-BYTES                      \ STRUCT-RESULT's record width; 0 when none
+variable HFA-RESULT-WIDTH                  \ 4 or 8 for an HFA, 0 for ordinary records
 variable READS                             \ 1 once READ-ONLY is declared
 create RES-TEXT TYPE-CAP allot             \ the result's type as DECLARED-EFFECT reads it
 variable RES-TEXT-U
@@ -1242,7 +1266,7 @@ SCRATCH-VARIABLE SCOPE-SET
       0 ARG-TEXT-U i cells + !
    loop
    0 ARG-N ! 0 RES-KIND ! 0 RES-NULLABLE !
-   0 VAR-START ! 0 STRUCT-BYTES ! 0 READS ! ;
+   0 VAR-START ! 0 STRUCT-BYTES ! 0 HFA-RESULT-WIDTH ! 0 READS ! ;
 
 : KEEP-REST ( R [ R -- S ] -- S )
    [: OPEN? if REST-TOKENS else REST then ;] finally ;
@@ -1578,6 +1602,9 @@ private
    {: kind:n :}
    kind K-FLOAT = kind K-FLOAT32 = or ;
 
+: HFA-KIND? ( n -- bool ) dup K-HFA32 = swap K-HFA64 = or ;
+: HFA-WIDTH ( n -- n ) K-HFA32 = if 4 else 8 then ;
+
 : ALIGN-UP ( n n -- n )
    {: v:n a:n :}
    v a + 1- a / a * ;
@@ -1649,11 +1676,27 @@ private
    SYSV? if int else INT-REGS then
    flt off words SPILL-RECORD ;
 
+\ AAPCS64 allocates the whole homogeneous aggregate to consecutive SIMD
+\ registers, or exhausts NSRN and places it on the stack. Apple's fixed
+\ stack arguments use natural alignment/width, the generic ABI rounds to 8.
+: PLACE-HFA ( n n n n n -- n n n n )
+   {: int:n flt:n off:n kind:n bytes:n :}
+   kind HFA-WIDTH {: width:n :}
+   bytes width / {: count:n :}
+   flt count + REG-MAX <= if int flt count + off flt exit then
+   APPLE-ARM64? if
+      off width ALIGN-UP {: at:n :}
+      int REG-MAX at bytes + at 1+ negate exit
+   then
+   off 8 ALIGN-UP {: at:n :}
+   int REG-MAX at bytes 8 ALIGN-UP + at 1+ negate ;
+
 \ The call rule: places one C argument of kind and C size, a record of sbytes
 \ (0 for none), variadic or not, past int integer and flt float registers and
 \ off stack bytes, and answers them past it and its place.
 : PLACE-NEXT ( n n n n n n bool -- n n n n )
    {: int:n flt:n off:n kind:n size:n sbytes:n var:bool :}
+   kind HFA-KIND? if int flt off kind sbytes PLACE-HFA exit then
    sbytes 0 > sbytes 16 <= SYSV? or and if
       int flt off sbytes PLACE-RECORD exit
    then
@@ -1683,10 +1726,10 @@ private
 
 \ Places each larger record's copy from stack cell pos into pays, and answers
 \ the cells past the last.
-: PLAN-COPIES ( ^n n n ^n -- n )
-   {: sbytes:^ argc:n pos:n pays:^ :}
+: PLAN-COPIES ( ^n ^n n n ^n -- n )
+   {: kinds:^ sbytes:^ argc:n pos:n pays:^ :}
    pos argc 0 ?do
-      sbytes i cells + @ PLACE-COPY
+      kinds i cells + @ HFA-KIND? if 0 else sbytes i cells + @ PLACE-COPY then
       pays i cells + !
    loop ;
 
@@ -1697,7 +1740,7 @@ private
    kinds sizes sbytes argc start result regs PLAN-IN-ORDER rot drop {: flt:n off:n :}
    off 8 ALIGN-UP 8 / {: pos:n :}
    SYSV? if flt pos exit then
-   flt sbytes argc pos pays PLAN-COPIES ;
+   flt kinds sbytes argc pos pays PLAN-COPIES ;
 
 : PLAN-ROOM ( n -- )
    {: stk:n :}
@@ -1797,7 +1840,7 @@ private
 \ The type of argument I's local, by its kind.
 : LOCAL-TYPE ( n -- EFFECT:type ) {: i:n :}
    i ARG-KIND@ K-VALUE = if EFFECT:N exit then
-   i ARG-KIND@ K-POINTER = if s" u8" EFFECT:NAMED EFFECT:PTR exit then
+   i ARG-KIND@ dup K-POINTER = swap HFA-KIND? or if s" u8" EFFECT:NAMED EFFECT:PTR exit then
    i ARG-KIND@ K-NULLABLE = if s" nullable<u8>" EFFECT:READ-TYPE exit then
    s" r" EFFECT:NAMED ;
 
@@ -2021,6 +2064,10 @@ CAST: RESULT>ADDR ( n -- addr )
 
 : STAGE-RECORD ( n -- ) {: i:n :}
    i ARG-SBYTES@ literal postpone >str
+   i ARG-KIND@ HFA-KIND? if
+      i ARG-REG@ 0 < if i STACK-POS postpone HFA-STACK! exit then
+      i ARG-KIND@ HFA-WIDTH literal i ARG-REG@ literal postpone HFA-REGS! exit
+   then
    i ARG-SBYTES@ 16 <= SYSV? or if
       i ARG-REG@ 0 < if i STACK-POS postpone STRUCT-STACK! exit then
       i ARG-REG@ literal postpone STRUCT-REGS! exit
@@ -2041,9 +2088,27 @@ CAST: RESULT>ADDR ( n -- addr )
    ARG-N @ 1- base + EFFECT:LOCAL@ ;
 
 : STAGE-DEST ( n -- ) {: base:n :}
-   STRUCT-BYTES @ 16 <= if exit then
+   HFA-RESULT-WIDTH @ 0<> STRUCT-BYTES @ 16 <= or if exit then
    ARG-N @ 1- base + EFFECT:LOCAL@
    SYSV? if 0 else 8 then literal postpone POINTER! ;
+
+HB-TARGET-ARM64? [if]
+\ The primitive returns the raw bits of v0-v3. Emit only the stores for
+\ the declared elements, from last to first; unused registers are dropped.
+: HFA-RESULT-BODY ( n -- ) {: base:n :}
+   HFA-RESULT-WIDTH @ {: width:n :}
+   STRUCT-BYTES @ width / {: count:n :}
+   postpone CALL-HFA
+   4 count ?do postpone drop loop
+   count 0 ?do
+      ARG-N @ 1- base + EFFECT:LOCAL@
+      count i - 1- width * literal postpone +
+      width literal postpone >str postpone REG-STORE
+   loop ;
+[then]
+HB-TARGET-ARM64? 0= [if]
+: HFA-RESULT-BODY ( n -- ) drop E-FFI-LIBRARY throw ;
+[then]
 
 HB-TARGET-WINDOWS? 0= [if]
 : STRUCT-BODY ( n -- ) {: slot:n :}
@@ -2053,14 +2118,18 @@ HB-TARGET-WINDOWS? 0= [if]
    C-ARGS 0 ?do base i STAGE-C-ARG loop
    base STAGE-DEST
    slot literal
-   STRUCT-BYTES @ 0 > if
-      postpone CALL-STRUCT base DEST postpone STORE-RESULT exit
-   then
-   RES-KIND @ R-POINTER = if
-      postpone CALL-STRUCT-PTR RESULT-TAIL exit
-   then
-   postpone CALL-STRUCT postpone drop
-   RESULT-TAIL ;
+   HFA-RESULT-WIDTH @ 0<> if base HFA-RESULT-BODY else
+      STRUCT-BYTES @ 0 > if
+         postpone CALL-STRUCT base DEST postpone STORE-RESULT exit
+      then
+      RES-KIND @ R-FLOAT = if slot FN-SPILL@ literal postpone CALL-ABI-R exit then
+      RES-KIND @ R-FLOAT32 = if slot FN-SPILL@ literal postpone CALL-ABI-F32 exit then
+      RES-KIND @ R-POINTER = if
+         postpone CALL-STRUCT-PTR RESULT-TAIL exit
+      then
+      postpone CALL-STRUCT postpone drop
+      RESULT-TAIL
+   then ;
 [then]
 
 \ An effect node ends with the load that made it, so the effect is built here
@@ -2193,7 +2262,7 @@ HB-TARGET-WINDOWS? [if]
          EXIT-STATUS:REJECTED REJECTION:STOP
       then
       CLOSED!
-      0 ARG-N ! -1 VAR-START ! 0 STRUCT-BYTES ! 0 READS !
+      0 ARG-N ! -1 VAR-START ! 0 STRUCT-BYTES ! 0 HFA-RESULT-WIDTH ! 0 READS !
       R-NONE RES-KIND ! 0 RES-NULLABLE !
       src TOK-SPAN NAME!
       src TOK@ SYM!
@@ -2384,6 +2453,31 @@ private
    then
    bytes idx ARG-SBYTES! ;
 
+: HFA-CHECK ( n n -- ) {: count:n width:n :}
+   HB-TARGET-ARM64? 0= if
+      s" homogeneous floating aggregates require ARM64"
+      s" use an AAPCS64 target" SYNTAX-REJECT
+   then
+   count 1 < count 4 > or width 4 <> width 8 <> and or if
+      s" invalid homogeneous floating aggregate shape"
+      s" name 1 to 4 elements of width 4 or 8 bytes" SYNTAX-REJECT
+   then
+   VAR-START @ -1 <> if STRUCT-VARIADIC then ;
+
+: HFA-ARG-CLAUSE ( n n n -- ) {: place:n count:n width:n :}
+   CLAUSE? 0= if exit then
+   count width HFA-CHECK
+   place PLACE>ARG {: idx:n :}
+   idx CLAUSE-TARGET
+   width 4 = if K-HFA32 else K-HFA64 then ARG-KIND idx cells + !
+   count width * idx ARG-SBYTES! ;
+
+: HFA-RESULT-CLAUSE ( n n -- ) {: count:n width:n :}
+   CLAUSE? 0= if exit then
+   count width HFA-CHECK
+   count width * STRUCT-RESULT-CLAUSE
+   width HFA-RESULT-WIDTH ! ;
+
 : READ-ONLY-CLAUSE ( -- )
    CLAUSE? 0= if exit then
    READS @ 0 <> if
@@ -2408,6 +2502,8 @@ public
 : SET-VARIADIC ( n -- ) [: VARIADIC-CLAUSE ;] KEEP-REST ;
 : SET-STRUCT-RESULT ( n -- ) [: STRUCT-RESULT-CLAUSE ;] KEEP-REST ;
 : SET-STRUCT-ARG ( n n -- ) [: STRUCT-ARG-CLAUSE ;] KEEP-REST ;
+: SET-HFA-ARG ( n n n -- ) [: HFA-ARG-CLAUSE ;] KEEP-REST ;
+: SET-HFA-RESULT ( n n -- ) [: HFA-RESULT-CLAUSE ;] KEEP-REST ;
 : SET-READ-ONLY ( -- ) [: READ-ONLY-CLAUSE ;] KEEP-REST ;
 
 : SELECT-LIBRARY ( str -- ) {: path:str :}
@@ -2452,6 +2548,9 @@ INTRINSIC-TOP-ONLY INTRINSIC
 : STRUCT-RESULT ( n -- ) FFI:SET-STRUCT-RESULT ;
 
 : STRUCT-ARG ( n n -- ) FFI:SET-STRUCT-ARG ;
+
+: HFA-ARG ( n n n -- ) FFI:SET-HFA-ARG ;
+: HFA-RESULT ( n n -- ) FFI:SET-HFA-RESULT ;
 
 : READ-ONLY ( -- ) FFI:SET-READ-ONLY ;
 

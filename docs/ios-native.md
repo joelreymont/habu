@@ -2,10 +2,10 @@
 
 The native device profile is `ios-aarch64` (`aarch64-apple-ios`).
 It shares the ARM64 backend and AAPCS64 Darwin calling convention with
-macOS, but is a distinct OS and Mach-O platform. The profile is not yet
-an application builder: the native binding rejects it until the iOS
-runtime and image writer are connected. It must never emit a macOS
-image labelled iOS.
+macOS, but is a distinct OS and Mach-O platform. Native stripped programs
+and a UIKit application bundle now cross-build on Linux. They still need
+normal Apple signing and actual device qualification. The target never
+emits a macOS image labelled iOS.
 
 ## Implementation order
 
@@ -266,7 +266,8 @@ The app still uses Habu's checked FFI for the C/Objective-C calls.
 entirely in Habu. It registers Objective-C app/scene delegate classes
 with checked, statically linked callback entries. The scene creates its
 window and root view controller, and centers a label with native
-Auto Layout. `test/fixtures/ios-hello.plist` declares the corresponding
+Auto Layout. It creates a button using an actual CGRect, checks the
+rectangle round-trip, and a target/action callback changes the label. `test/fixtures/ios-hello.plist` declares the corresponding
 UIWindowScene configuration, without a storyboard or an Objective-C shim.
 
 Build the unsigned bundle on Linux, for the selected deployment and SDK
@@ -288,3 +289,41 @@ It needs Apple's normal development provisioning/signing and a real device
 launch before execution or rendering can be claimed. The command-line
 integration check cross-builds this same application and checks its Mach-O
 platform, DATA, public imports, framework commands and Objective-C symbols.
+
+## Homogeneous floating aggregates
+
+The AAPCS64 FFI planner has explicit homogeneous float/double record shapes.
+The provisional declaration clauses on this branch are `idx count width
+HFA-ARG` (the ^u8 source input) and `count width HFA-RESULT` (the final
+^u8 destination). Count is 1–4, width is 4 or 8 bytes. The record occupies
+consecutive FP registers or spills whole, with the Apple packed fixed
+stack and generic AAPCS64 stack layouts handled separately. The native
+return path carries v0–v3 and emits precisely the stores the declared
+result occupies. Ordinary scalar and integer-record calls keep their
+existing call paths. Variadic HFA and non-ARM64 HFA declarations reject.
+
+`tools/objc-bind.f` follows Clang's record/declaration identities through
+typedefs and nested structures and emits these clauses for uniform
+float or double fields. It rejects mixed, packed, bit-field or unknown
+records instead of guessing. For instance, a UIKit frame method returns
+a four-double HFA; its setter takes that HFA at C argument index 2.
+
+The reference C functions in `test/fixtures/ffi-hfa.c` and the checked
+caller in `test/fixtures/ffi-hfa.f` exercise a three-float record, an
+entire spilled HFA after seven FP arguments, two four-double arguments
+and result, and a scalar FP result. With a native ARM64 Linux toolchain:
+
+```sh
+cc -shared -fPIC -O2 test/fixtures/ffi-hfa.c -o build/libhfa.so
+bin/hb --load tools/hb-build.f -- --target linux-aarch64   test/fixtures/ffi-hfa.f -o build/ffi-hfa
+LD_PRELOAD="$PWD/build/libhfa.so" build/ffi-hfa
+```
+
+The Linux-host build qualifies static cross-output, not that execution.
+The emitted Apple spill places the byte at SP+0, the three floats at
+SP+4 and the next float at SP+16; generic AAPCS64 uses SP+0, SP+8 and
+SP+24. Clang 19.1.7 independently emits the same offsets. The Habu
+UIKit app exercises the native shape through both setFrame: and frame
+and a compiled target/action callback. Signed device execution, HFA
+callback inputs/results and Objective-C block binding remain separate
+work; do not claim them from this cross-build.

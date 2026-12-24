@@ -1082,7 +1082,15 @@ public
    \ SysV records have no indirect copies. Drop the relocation bitmap's
    \ address; preserve both integer return registers for the result store.
    s" ffi-call-struct"
-      [: R11 POP, DROP, R11 PUSH, FFI-CALL-ABI-BODY RAX PUSH, RDX PUSH, ;] FPRIM ;
+      [: R11 POP, DROP, R11 PUSH, FFI-CALL-ABI-BODY RAX PUSH, RDX PUSH, ;] FPRIM
+   \ Raw floating return slots; the declaration layer admits HFA only on
+   \ AAPCS64, not SysV's different aggregate classifier.
+   s" ffi-call-hfa"
+      [: R11 POP, DROP, R11 PUSH, FFI-CALL-ABI-BODY
+         RAX XMM0 ASM-SINK ENC-MOVQ-RX RAX PUSH,
+         RAX XMM1 ASM-SINK ENC-MOVQ-RX RAX PUSH,
+         RAX XMM2 ASM-SINK ENC-MOVQ-RX RAX PUSH,
+         RAX XMM3 ASM-SINK ENC-MOVQ-RX RAX PUSH, ;] FPRIM ;
 
 \ The twin of habu1.f BTASK-ENTRY. `task-entry` answers an immutable pthread
 \ entry, not a Habu execution token: a SysV function whose one argument, in

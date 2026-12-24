@@ -26374,7 +26374,8 @@ package CHECK
    s" FFI" s" ffi-call-8" CTL-ACTS NORET-PRIVATE-AXIOM
    s" FFI" s" ffi-call-abi" CTL-ACTS NORET-PRIVATE-AXIOM
    s" FFI" s" ffi-call-abi-r" CTL-ACTS NORET-PRIVATE-AXIOM
-   s" FFI" s" ffi-call-struct" CTL-ACTS NORET-PRIVATE-AXIOM ;
+   s" FFI" s" ffi-call-struct" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" FFI" s" ffi-call-hfa" CTL-ACTS NORET-PRIVATE-AXIOM ;
 
 KEYWORD-AXIOMS
 \ Every entry so far names a prefix symbol (NORET-AXIOM), so a

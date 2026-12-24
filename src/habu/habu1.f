@@ -2605,6 +2605,12 @@ $58 constant CBT-LR                     \ C's x30
    true BFFI-CALL-ABI-CORE
    0 G-PUSH  1 G-PUSH ;
 
+\ AAPCS64 homogeneous floating results reside in v0-v3, with f32 in
+\ the low half. The caller's declaration stores exactly its element width.
+: BFFI-CALL-HFA ( -- )
+   true BFFI-CALL-ABI-CORE
+   4 0 do 9 i FMOVDX, 9 G-PUSH loop ;
+
 : BOPENRD ( -- )
    A G-POP  A OS-OPEN-RD  FS-SYS-PUSH ;
 
@@ -4296,6 +4302,7 @@ package ENGINE-EMIT
    s" callback-entry" ['] BCALLBACK-ENTRY FPRIM
    EMIT-CALLBACK-THUNK
    s" ffi-call-struct" ['] BFFI-CALL-STRUCT FPRIM
+   s" ffi-call-hfa" ['] BFFI-CALL-HFA FPRIM
    s" ffi-call-abi" ['] BFFI-CALL-ABI FPRIM
    s" ffi-call-abi-r" ['] BFFI-CALL-ABI-R FPRIM
    s" open-rd" ['] BOPENRD FPRIM-L

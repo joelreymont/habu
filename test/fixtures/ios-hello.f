@@ -4,6 +4,9 @@ require src/lib/ffi-abi.f
 require src/lib/ffi-callback.f
 require src/lib/task.f
 require src/core/exit-status.f
+require src/lib/ieee754.f
+require src/lib/le.f
+require src/lib/string.f
 
 package IOS-HELLO
 private
@@ -22,6 +25,10 @@ FUNCTION: SEND-STRING objc_msgSend ( n n ^u8 -- n ) ;FUNCTION
 FUNCTION: SEND-VOID objc_msgSend ( n n -- ) ;FUNCTION
 FUNCTION: SEND-SET objc_msgSend ( n n n -- ) ;FUNCTION
 FUNCTION: SEND-BOOL objc_msgSend ( n n u8 -- ) ;FUNCTION
+FUNCTION: SEND-2 objc_msgSend ( n n n n -- ) ;FUNCTION
+FUNCTION: SEND-3 objc_msgSend ( n n n n n -- ) ;FUNCTION
+FUNCTION: SET-FRAME objc_msgSend ( n n ^u8 -- ) 2 4 8 HFA-ARG ;FUNCTION
+FUNCTION: GET-FRAME objc_msgSend ( n n ^u8 -- ) 4 8 HFA-RESULT ;FUNCTION
 
 LIBRARY /System/Library/Frameworks/UIKit.framework/UIKit
 FUNCTION: APPLICATION-MAIN UIApplicationMain ( i32 n n n -- i32 ) ;FUNCTION
@@ -32,8 +39,12 @@ CALLBACK: CONNECT ( n n n n n -- ) ;CALLBACK
 CALLBACK: GET-WINDOW ( n n -- n ) 0 FALLBACK ;CALLBACK
 CALLBACK: SET-WINDOW ( n n n -- ) ;CALLBACK
 CALLBACK: DISCONNECT ( n n n -- ) ;CALLBACK
+CALLBACK: TAPPED ( n n n -- ) ;CALLBACK
 
 variable WINDOW
+variable LABEL
+32 BUFFER: FRAME
+32 BUFFER: OBSERVED
 
 : RETAIN ( n -- n ) s\" retain\z" STR:DATA SELECTOR SEND ;
 : RELEASE ( n -- ) s\" release\z" STR:DATA SELECTOR SEND-VOID ;
@@ -55,7 +66,30 @@ variable WINDOW
 
 : READ-WINDOW ( n n -- n ) 2drop WINDOW @ ;
 : WRITE-WINDOW ( n n n -- ) {: self:n cmd:n w:n :} w WINDOW! ;
-: CLOSE-WINDOW ( n n n -- ) drop 2drop 0 WINDOW! ;
+: CLOSE-WINDOW ( n n n -- ) drop 2drop 0 LABEL ! 0 WINDOW! ;
+
+: CHANGE-TEXT ( n n n -- ) drop 2drop
+   LABEL @ {: label:n :}
+   label 0= if exit then
+   s\" Habu handled the tap!\z" STR:DATA TEXT {: title:n :}
+   label s\" setText:\z" STR:DATA SELECTOR title SEND-SET title RELEASE ;
+
+: BUTTON ( n n -- ) {: self:n view:n :}
+   s\" UIButton\z" STR:DATA CLASS s\" buttonWithType:\z" STR:DATA SELECTOR 1 SEND-OBJECT NONZERO {: b:n :}
+   60.0 IEEE754:F64>BITS FRAME LE:U64!
+   140.0 IEEE754:F64>BITS FRAME 8 + LE:U64!
+   200.0 IEEE754:F64>BITS FRAME 16 + LE:U64!
+   50.0 IEEE754:F64>BITS FRAME 24 + LE:U64!
+   b s\" setFrame:\z" STR:DATA SELECTOR FRAME SET-FRAME
+   b s\" frame\z" STR:DATA SELECTOR OBSERVED GET-FRAME
+   FRAME 32 >str OBSERVED 32 >str STR:= 0= if
+      s" UIKit example: CGRect did not round-trip" EXIT-STATUS:FAILURE die
+   then
+   s\" Tap me\z" STR:DATA TEXT {: title:n :}
+   b s\" setTitle:forState:\z" STR:DATA SELECTOR title 0 SEND-2 title RELEASE
+   b s\" addTarget:action:forControlEvents:\z" STR:DATA SELECTOR
+   self s\" tapped:\z" STR:DATA SELECTOR 64 SEND-3
+   view s\" addSubview:\z" STR:DATA SELECTOR b SEND-SET ;
 
 : ALIGN ( n n ^u8 -- ) {: label:n view:n anchor:^ :}
    anchor SELECTOR {: sel:n :}
@@ -78,7 +112,8 @@ variable WINDOW
    view s\" addSubview:\z" STR:DATA SELECTOR label SEND-SET
    label view s\" centerXAnchor\z" STR:DATA ALIGN
    label view s\" centerYAnchor\z" STR:DATA ALIGN
-   label RELEASE
+   label LABEL ! label RELEASE
+   self view BUTTON
    w s\" setRootViewController:\z" STR:DATA SELECTOR controller SEND-SET
    controller RELEASE
    w s\" makeKeyAndVisible\z" STR:DATA SELECTOR SEND-VOID ;
@@ -99,12 +134,14 @@ variable WINDOW
    ['] READ-WINDOW GET-WINDOW-BODY !
    ['] WRITE-WINDOW SET-WINDOW-BODY !
    ['] CLOSE-WINDOW DISCONNECT-BODY !
+   ['] CHANGE-TEXT TAPPED-BODY !
    s\" HabuAppDelegate\z" STR:DATA s\" UIApplicationDelegate\z" STR:DATA SUBCLASS REGISTER-CLASS
    s\" HabuSceneDelegate\z" STR:DATA s\" UIWindowSceneDelegate\z" STR:DATA SUBCLASS {: c:n :}
    c s\" scene:willConnectToSession:options:\z" STR:DATA CONNECT s\" v@:@@@\z" STR:DATA METHOD
    c s\" window\z" STR:DATA GET-WINDOW s\" @@:\z" STR:DATA METHOD
    c s\" setWindow:\z" STR:DATA SET-WINDOW s\" v@:@\z" STR:DATA METHOD
    c s\" sceneDidDisconnect:\z" STR:DATA DISCONNECT s\" v@:@\z" STR:DATA METHOD
+   c s\" tapped:\z" STR:DATA TAPPED s\" v@:@\z" STR:DATA METHOD
    c REGISTER-CLASS ;
 
 global

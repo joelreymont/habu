@@ -2,6 +2,12 @@ typedef signed long NSInteger;
 typedef double CGFloat;
 typedef _Bool BOOL;
 typedef struct { CGFloat x, y; } CGPoint;
+typedef struct CGSize { CGFloat width, height; } CGSize;
+typedef struct CGRect { CGPoint origin; CGSize size; } CGRect;
+typedef struct { float x, y, z; } FloatPoint;
+typedef struct { float x; double y; } MixedPoint;
+typedef struct __attribute__((packed)) { double x, y; } PackedPoint;
+typedef CGPoint *PointPointer;
 __attribute__((objc_root_class))
 @interface NSObject
 + (id)alloc;
@@ -14,6 +20,13 @@ __attribute__((objc_root_class))
 - (id)child;
 - (void)setChild:(Demo *)child;
 - (CGPoint)point;
+- (CGRect)frame;
+- (void)setFrame:(CGRect)frame;
+- (FloatPoint)move:(FloatPoint)point distance:(CGFloat)distance;
+- (struct CGSize)size;
+- (MixedPoint)mixed;
+- (PackedPoint)packed;
+- (PointPointer)pointPointer;
 - (void)doLater:(void (^)(BOOL))body;
 @end
 @interface More : NSObject
