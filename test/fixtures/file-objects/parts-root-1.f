@@ -11,7 +11,7 @@ require test/fixtures/file-objects/inside-p.f
 require test/fixtures/file-objects/cut-stack-b.f
 require test/fixtures/file-objects/flip-a.f
 
-: MAIN ( -- )
+: FO-PARTS-MAIN ( -- )
    FILE-OBJECTS-MID-FOUR:A .  FILE-OBJECTS-MID-FOUR:B .  FILE-OBJECTS-MID-FOUR:C .
    FILE-OBJECTS-MID-FOUR:D .
    FILE-OBJECTS-FLIP-A:F .  FILE-OBJECTS-FLIP:P .  FILE-OBJECTS-FLIP:Q .  FILE-OBJECTS-FLIP:R .

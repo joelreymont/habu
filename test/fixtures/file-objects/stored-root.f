@@ -3,5 +3,3 @@
 require test/fixtures/file-objects/stored-pkg.f
 require test/fixtures/file-objects/stored-store.f
 require test/fixtures/file-objects/stored-run.f
-
-: MAIN ( -- ) ;

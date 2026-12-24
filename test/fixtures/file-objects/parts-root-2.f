@@ -1,4 +1,4 @@
-\ parts-root-2.f - parts-root-1.f's MAIN over other files: flip.f's require of flip-a.f cuts no part,
+\ parts-root-2.f - parts-root-1.f's FO-PARTS-MAIN over other files: flip.f's require of flip-a.f cuts no part,
 \ cut-stack.f's of cut-stack-a.f does, and inside-i.f loads at top level.
 
 require test/fixtures/file-objects/mid-four.f
@@ -13,7 +13,7 @@ require test/fixtures/file-objects/scope-use.f
 require test/fixtures/file-objects/inside-i.f
 require test/fixtures/file-objects/cut-stack-b.f
 
-: MAIN ( -- )
+: FO-PARTS-MAIN ( -- )
    FILE-OBJECTS-MID-FOUR:A .  FILE-OBJECTS-MID-FOUR:B .  FILE-OBJECTS-MID-FOUR:C .
    FILE-OBJECTS-MID-FOUR:D .
    FILE-OBJECTS-FLIP-A:F .  FILE-OBJECTS-FLIP:P .  FILE-OBJECTS-FLIP:Q .  FILE-OBJECTS-FLIP:R .

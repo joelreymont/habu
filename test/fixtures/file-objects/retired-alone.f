@@ -2,5 +2,3 @@
 
 require test/fixtures/file-objects/retired-pkg.f
 require test/fixtures/file-objects/retired-spell.f
-
-: MAIN ( -- ) ;

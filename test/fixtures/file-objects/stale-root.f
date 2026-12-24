@@ -2,5 +2,3 @@
 
 require test/fixtures/file-objects/stale-def.f
 require test/fixtures/file-objects/stale-spell.f
-
-: MAIN ( -- ) ;

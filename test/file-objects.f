@@ -116,6 +116,7 @@ PATH-CAP BUFFER: JOINED
 PATH-CAP BUFFER: JOINED-2
 PATH-CAP BUFFER: ROOT    variable ROOT-U     \ the obj directory a walk starts at
 PATH-CAP BUFFER: FOUND   variable FOUND-U    \ the walk's last path that ends with its tail, or REWRITTEN's
+64 BUFFER: WITHIN        variable WITHIN-U   \ the text each object REWRITTEN-IN counts holds in its path
 DYNAMIC-BUFFER FIXTURE-BYTES u8
 PTY:SLAVE-PATH-CAP BUFFER: SLAVE
 32 BUFFER: TIMES                        \ utimes' access and write times, each seconds then microseconds
@@ -319,6 +320,9 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 
 : ROOT! ( str -- ) {: out:str :}
    out s" obj" ROOT FS:JOIN-PATH ROOT-U ! ;
+
+\ The path below the walked out root's obj/, which alone names the object's source.
+: BELOW$ ( str -- str ) {: p:str :}  p ROOT-U @ p STR:LEN ROOT-U @ - STR:SLICE ;
 
 : OBJ-SEEN ( str -- ) s" .hfo" STR:ENDS-WITH? if 1 OBJ-N +! then ;
 
@@ -804,6 +808,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
       1 END-N +! exit
    then
    p s" /src/lib/program-id..f.hfo" STR:ENDS-WITH? if 1 PID-N +! exit then
+   WITHIN-U @ 0<> if  p BELOW$ WITHIN WITHIN-U @ >str STR:CONTAINS? 0= if exit then  then
    1 NEWER-N +!
    p STR:DATA FOUND p STR:LEN BYTE-COPY  p STR:LEN FOUND-U ! ;
 
@@ -814,9 +819,14 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : MARK ( str -- ) ROOT!  0 MARK-S !  0 MARK-NS !  ['] MARK-WALK WALKED ;
 
 \ The out root's objects changed after MARK's time but end files' and program-id.f's, which END-N and
-\ PID-N count; FOUND$ is the last of them.
-: REWRITTEN ( str -- n )
-   ROOT!  0 NEWER-N !  0 END-N !  0 PID-N !  0 FOUND-U !  ['] NEWER-WALK WALKED  NEWER-N @ ;
+\ PID-N count, among those whose paths below obj/ hold the text; FOUND$ is the last of them.
+: REWRITTEN-IN ( str str -- n )
+   {: out:str s:str :}
+   s STR:DATA WITHIN s STR:LEN BYTE-COPY  s STR:LEN WITHIN-U !
+   out ROOT!  0 NEWER-N !  0 END-N !  0 PID-N !  0 FOUND-U !  ['] NEWER-WALK WALKED  NEWER-N @ ;
+
+\ REWRITTEN-IN of every object.
+: REWRITTEN ( str -- n ) s" " REWRITTEN-IN ;
 
 \ The label holds when the build's object of tail i is the one KEEP held.
 : LINKED ( str n -- ) {: s:str i:n :}
@@ -963,28 +973,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the object it rewrites is app-end.f's" LABEL  FOUND$ s" /app-end..f.hfo" STR:ENDS-WITH? TTRUE
    LOG-RUN ;
 
-\ T2: pt-use.f's object, FOUND$, removed and compiled again against pt-def.f's kept object; false when
-\ the build fails.
-: PT-AGAIN ( CMD:command ^ARENA:arena -- CMD:command bool )
-   {: a:^ :}
-   a FOUND$ WHOLE-FILE {: t:str :}
-   FOUND$ FS:REMOVE-FILE  F$ MARK
-   s" T2" WHICH!  s" test/fixtures/file-objects/pt-main.f" FIXTURE-BUILD 0= if false exit then
-   s" the build links pt-def.f" PT-DEF LINKED
-   F$ REWRITTEN {: n:n :}
-   s" the build rewrites only pt-use.f's object" LABEL  n 1 T=
-   s" the object it rewrites is pt-use.f's" LABEL  FOUND$ PT-USE TAIL$ STR:ENDS-WITH? TTRUE
-   s" it has T's bytes from PIECES on" LABEL  t  a FOUND$ WHOLE-FILE  FROM-PIECES? TTRUE  true ;
-
-\ Guards a kept parses-through: declaration: T2 compiles pt-use.f's BLK use against pt-def.f's kept object
-\ into T's bytes; without the declaration pt-use.f's object differs.
-: PT-CASE ( CMD:command -- CMD:command )
-   s" T" WHICH!  s" test/fixtures/file-objects/pt-main.f" FIXTURE-BUILD 0= if exit then
-   PT-DEF KEEP
-   F$ s" T" PT-USE FOUND? 0= if exit then
-   [: PT-AGAIN ;] ARENA:WITH 0= if exit then
-   s\" PT\n" s" the program prints PT" PRINTS-RUN ;
-
 \ R's program, run in its own process: its stderr is MAIN's record alone.
 : RECORD-RUN ( CMD:command -- CMD:command )
    CMD:RESET
@@ -1018,48 +1006,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    ZERO-RUN
    s" ZR" WHICH!  s" test/fixtures/file-objects/zero-main.f" REPL-BUILD 0= if exit then
    ZERO-RUN ;
-
-\ zero-extent-main.f's program, run in its own process: the boundary under test is the written file.
-: EXTENT-RUN ( CMD:command -- CMD:command )
-   CMD:RESET
-   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
-   rc 0<> if rc SHOW then
-   s" the program prints the stored 7 and the untouched 0" LABEL  CMD:OUT$ s\" 7\n0\n" T$= ;
-
-\ Guards an extent that stores no bytes: zero-extent.f's object holds none of its buffer's, and X2
-\ links both files, the 7 in zero-extent-main.f's buffer copied from its object.
-: EXTENT-CASE ( CMD:command -- CMD:command )
-   s" X" WHICH!  s" test/fixtures/file-objects/zero-extent-main.f" FIXTURE-BUILD 0= if exit then
-   EXTENT-RUN
-   ZERO-EXTENT KEEP  ZERO-EXTENT-MAIN KEEP
-   ZERO-EXTENT KEPT-SIZE @ {: zu:n :}
-   s" zero-extent.f's object is under 64 KiB" LABEL  zu 0 >  zu 65536 <  and TTRUE
-   s" X2" WHICH!  s" test/fixtures/file-objects/zero-extent-main.f" FIXTURE-BUILD 0= if exit then
-   s" the build links zero-extent.f" ZERO-EXTENT LINKED
-   s" the build links zero-extent-main.f" ZERO-EXTENT-MAIN LINKED
-   EXTENT-RUN ;
-
-\ four-stores-main.f's program, run in its own process.
-: FOUR-RUN ( CMD:command -- CMD:command )
-   CMD:RESET
-   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
-   rc 0<> if rc SHOW then
-   s" the program prints the four stores" LABEL  CMD:OUT$ s\" 0\n92\n9\n5\n" T$= ;
-
-\ Moves FS's program to prog-cold, so FS2 writes its own.
-: FOUR-ASIDE ( -- )
-   L$ s" prog-cold" JOINED-2 FS:JOIN-PATH {: u:n :}
-   L$ s" prog" IN$ JOINED-2 u >str FS:RENAME-FILE ;
-
-\ Guards a top level's stores into an earlier file's data, among them the kernel's read, one deep
-\ in a zero buffer and one putting back the value a file between them replaced: FS2, warm, prints
-\ FS's output and builds FS's program.
-: FOUR-CASE ( CMD:command -- CMD:command )
-   s" FS" WHICH!  s" test/fixtures/file-objects/four-stores-main.f" FIXTURE-BUILD 0= if exit then
-   FOUR-RUN  FOUR-ASIDE
-   s" FS2" WHICH!  s" test/fixtures/file-objects/four-stores-main.f" FIXTURE-BUILD 0= if exit then
-   FOUR-RUN
-   s" the program has FS's bytes" LABEL  L$ s" prog-cold" L$ s" prog" SAME-FILE? TTRUE ;
 
 \ Guards a linked file's top-level cache: P2 links path-main.f after M2, and its program reports its own path.
 : PATH-CASE ( CMD:command -- CMD:command )
@@ -1099,69 +1045,83 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ Whether the fixture out root's object of tail i holds the text, as it holds each path it names.
 : OBJECT-HOLDS? ( n str -- bool ) OBJECT-TEXT-AT 0 >= ;
 
+\ Guards a kept parses-through: declaration: SEQ2 compiles pt-use.f's BLK use, whose object SEQ wrote and
+\ PT-COLD removes, against pt-def.f's kept object into SEQ's bytes, which pt-use-t holds; without the
+\ declaration pt-use.f's object differs. The program prints PT.
+: PT-COLD ( -- )
+   s" T" WHICH!  PT-DEF KEEP
+   F$ s" T" PT-USE FOUND? 0= if exit then
+   [: FOUND$ WHOLE-FILE  L$ s" pt-use-t" IN$ swap FS:WRITE-ALL ;] ARENA:WITH
+   FOUND$ FS:REMOVE-FILE ;
 
-\ Three builds are the boundary: S gives stale-def.f an object, S2 gives stale-spell.f one naming no
-\ file, and only S3 checks both in one walk, before either links; a reused object would name no file.
-: STALE-CASE ( CMD:command -- CMD:command )
-   s" S" WHICH!  s" test/fixtures/file-objects/stale-root.f" FIXTURE-BUILD 0= if exit then
-   s" S2" WHICH!  s" test/fixtures/file-objects/stale-alone.f" FIXTURE-BUILD 0= if exit then
-   STALE-SPELL KEEP
-   s" S3" WHICH!  s" test/fixtures/file-objects/stale-root.f" FIXTURE-BUILD 0= if exit then
-   s" the build compiles stale-spell.f" STALE-SPELL COMPILED ;
+: PT-WARM ( -- )
+   s" T2" WHICH!  s" the build links pt-def.f" PT-DEF LINKED
+   F$ s" /test/fixtures/file-objects/pt-" REWRITTEN-IN {: n:n :}
+   s" the build rewrites only pt-use.f's object of PT's files" LABEL  n 1 T=
+   n 1 <> if exit then
+   s" the object it rewrites is pt-use.f's" LABEL  FOUND$ PT-USE TAIL$ STR:ENDS-WITH? TTRUE
+   s" it has T's bytes from PIECES on" LABEL
+   [: dup L$ s" pt-use-t" IN$ WHOLE-FILE swap FOUND$ WHOLE-FILE FROM-PIECES? ;] ARENA:WITH TTRUE ;
 
-\ Guards a private name of a checked-but-unlinked piece: K3 checks hidden-def.f's W unlinked.
-: HIDDEN-CASE ( CMD:command -- CMD:command )
-   s" K" WHICH!  s" test/fixtures/file-objects/hidden-root.f" FIXTURE-BUILD 0= if exit then
-   s" K2" WHICH!  s" test/fixtures/file-objects/hidden-alone.f" FIXTURE-BUILD 0= if exit then
-   HIDDEN-SPELL KEEP
-   s" K3" WHICH!  s" test/fixtures/file-objects/hidden-root.f" FIXTURE-BUILD 0= if exit then
-   s" the build compiles hidden-spell.f" HIDDEN-SPELL COMPILED ;
+\ Guards an extent that stores no bytes: zero-extent.f's object holds none of its buffer's, and SEQ2
+\ links both files, the 7 in zero-extent-main.f's buffer copied from its object; the program prints the
+\ stored 7 and the untouched 0.
+: EXTENT-COLD ( -- )
+   s" X" WHICH!  ZERO-EXTENT KEEP  ZERO-EXTENT-MAIN KEEP
+   ZERO-EXTENT KEPT-SIZE @ {: zu:n :}
+   s" zero-extent.f's object is under 64 KiB" LABEL  zu 0 >  zu 65536 <  and TTRUE ;
 
-\ Guards a name a checked-but-unlinked piece changes: G3 checks sealed-seal.f's seal unlinked.
-: SEALED-CASE ( CMD:command -- CMD:command )
-   s" G" WHICH!  s" test/fixtures/file-objects/sealed-root.f" FIXTURE-BUILD 0= if exit then
-   s" G2" WHICH!  s" test/fixtures/file-objects/sealed-alone.f" FIXTURE-BUILD 0= if exit then
-   SEALED-SPELL KEEP
-   s" G3" WHICH!  s" test/fixtures/file-objects/sealed-root.f" FIXTURE-BUILD 0= if exit then
-   s" the build compiles sealed-spell.f" SEALED-SPELL COMPILED ;
+: EXTENT-WARM ( -- )
+   s" X2" WHICH!
+   s" the build links zero-extent.f" ZERO-EXTENT LINKED
+   s" the build links zero-extent-main.f" ZERO-EXTENT-MAIN LINKED ;
 
-\ Guards a store a checked-but-unlinked piece makes: T3 checks stored-store.f's store unlinked.
+\ STALE, HIDDEN, SEALED, STORED and RETIRED each build a root, then the root without one piece (the alone
+\ root), then the root again: SEQ builds the roots, SEQ2 the alone roots and SEQ3 the roots.
+\ STALE: three builds are the boundary: SEQ gives stale-def.f an object, SEQ2 gives stale-spell.f one naming
+\ no file, and only SEQ3 checks both in one walk, before either links; a reused object would name no file.
+\ HIDDEN guards a private name of a checked-but-unlinked piece: SEQ3 checks hidden-def.f's W unlinked.
+\ SEALED guards a name a checked-but-unlinked piece changes: SEQ3 checks sealed-seal.f's seal unlinked.
+\ STORED guards a store a checked-but-unlinked piece makes: SEQ3 checks stored-store.f's store unlinked.
 \ stored-run.f's object also names the kernel's files its run reaches, so a path is pinned, not a count.
-: STORED-CASE ( CMD:command -- CMD:command )
-   s" T" WHICH!  s" test/fixtures/file-objects/stored-root.f" FIXTURE-BUILD 0= if exit then
-   s" T2" WHICH!  s" test/fixtures/file-objects/stored-alone.f" FIXTURE-BUILD 0= if exit then
-   s" stored-run.f's object names no stored-store.f" LABEL
+\ RETIRED guards a name a checked-but-unlinked piece retires: SEQ3 checks retired-undefine.f's undefine unlinked.
+: CHECKED-ALONE ( -- )
+   s" S2" WHICH!  STALE-SPELL KEEP
+   s" K2" WHICH!  HIDDEN-SPELL KEEP
+   s" G2" WHICH!  SEALED-SPELL KEEP
+   s" T2" WHICH!  s" stored-run.f's object names no stored-store.f" LABEL
    STORED-RUN s" /test/fixtures/file-objects/stored-store.f" OBJECT-HOLDS? TFALSE
-   s" T3" WHICH!  s" test/fixtures/file-objects/stored-root.f" FIXTURE-BUILD 0= if exit then
-   s" stored-run.f compiles: its object names stored-store.f" LABEL
-   STORED-RUN s" /test/fixtures/file-objects/stored-store.f" OBJECT-HOLDS? TTRUE ;
+   s" V2" WHICH!  RETIRED-SPELL KEEP ;
 
-\ Guards a name a checked-but-unlinked piece retires: V3 checks retired-undefine.f's undefine unlinked.
-: RETIRED-CASE ( CMD:command -- CMD:command )
-   s" V" WHICH!  s" test/fixtures/file-objects/retired-root.f" FIXTURE-BUILD 0= if exit then
-   s" V2" WHICH!  s" test/fixtures/file-objects/retired-alone.f" FIXTURE-BUILD 0= if exit then
-   RETIRED-SPELL KEEP
-   s" V3" WHICH!  s" test/fixtures/file-objects/retired-root.f" FIXTURE-BUILD 0= if exit then
-   s" the build compiles retired-spell.f" RETIRED-SPELL COMPILED ;
+: CHECKED-AGAIN ( -- )
+   s" S3" WHICH!  s" the build compiles stale-spell.f" STALE-SPELL COMPILED
+   s" K3" WHICH!  s" the build compiles hidden-spell.f" HIDDEN-SPELL COMPILED
+   s" G3" WHICH!  s" the build compiles sealed-spell.f" SEALED-SPELL COMPILED
+   s" T3" WHICH!  s" stored-run.f compiles: its object names stored-store.f" LABEL
+   STORED-RUN s" /test/fixtures/file-objects/stored-store.f" OBJECT-HOLDS? TTRUE
+   s" V3" WHICH!  s" the build compiles retired-spell.f" RETIRED-SPELL COMPILED ;
 
-\ Guards a file's check against built and pending pieces' entries in ascending order: O3 checks order-x2.f.
-: ORDER-CASE ( CMD:command -- CMD:command )
-   s" O" WHICH!  s" test/fixtures/file-objects/order-root-a.f" FIXTURE-BUILD 0= if exit then
-   s" O2" WHICH!  s" test/fixtures/file-objects/order-root-b.f" FIXTURE-BUILD 0= if exit then
-   ORDER-X2 KEEP
-   s" O3" WHICH!  s" test/fixtures/file-objects/order-root-a.f" FIXTURE-BUILD 0= if exit then
-   s" the build compiles order-x2.f" ORDER-X2 COMPILED
-   ORDER-X2 KEEP
-   s" O4" WHICH!  s" test/fixtures/file-objects/order-root-a.f" FIXTURE-BUILD 0= if exit then
-   s" the build links order-x2.f" ORDER-X2 LINKED ;
+\ Guards a file's check against built and pending pieces' entries in ascending order: SEQ builds
+\ order-root-a.f, SEQ2 order-root-b.f, SEQ3 order-root-a.f again and checks order-x2.f, and SEQ4, with
+\ nothing of ORDER changed, links order-x2.f.
+: ORDER-B ( -- ) s" O2" WHICH!  ORDER-X2 KEEP ;
+
+: ORDER-A ( -- )
+   s" O3" WHICH!  s" the build compiles order-x2.f" ORDER-X2 COMPILED  ORDER-X2 KEEP ;
+
+: ORDER-AGAIN ( -- ) s" O4" WHICH!  s" the build links order-x2.f" ORDER-X2 LINKED ;
 
 \ Guards parts linking after a compiled part, each from its own start, retiring their own records and requesting from the
 \ root a linked part set (LINK-ROOT); compiling a part that moves unedited (linked: Q twice) or shifts after an unclean cut.
-: PART-LINK-CASE ( CMD:command -- CMD:command )
-   s" Y" WHICH!  s" test/fixtures/file-objects/parts-root-1.f" FIXTURE-BUILD 0= if exit then
+\ SEQ builds parts-root-1.f, SEQ2 and SEQ3 parts-root-2.f and SEQ4 parts-root-1.f again; each program prints
+\ FO-PARTS-MAIN's numbers: mid-four.f's, redo.f's X with its second Y, and flip.f's part at [then] linked.
+: PARTS-1 ( -- )
+   s" Y" WHICH!
    MID-FOUR-LAST KEEP  UNCLEAN-LAST KEEP  UNCLEAN-FIRST KEEP  UNCLEAN-SECOND KEEP  REDO KEEP
-   ROOT-SET-LAST KEEP  SCOPE-OPEN KEEP  SCOPE-USE KEEP  INSIDE-I KEEP
-   s" Y2" WHICH!  s" test/fixtures/file-objects/parts-root-2.f" FIXTURE-BUILD 0= if exit then
+   ROOT-SET-LAST KEEP  SCOPE-OPEN KEEP  SCOPE-USE KEEP  INSIDE-I KEEP ;
+
+: PARTS-2 ( -- )
+   s" Y2" WHICH!
    s" the build links mid-four.f's last part" MID-FOUR-LAST LINKED
    s" the build links unclean.f's last part after an unclean request and a clean one"
    UNCLEAN-LAST LINKED
@@ -1172,16 +1132,16 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" scope-open.f, which leaves its package open, never links" SCOPE-OPEN COMPILED
    s" the build links scope-use.f, which names scope-open.f's SEVEN" SCOPE-USE LINKED
    s" inside-i.f's object from a load inside a package never links" INSIDE-I COMPILED
-   s\" 10\n20\n30\n40\n5\n1\n2\n3\n7\n9\n2\n6\n11\n13\n"
-   s" the program prints MAIN's numbers: mid-four.f's, redo.f's X with its second Y" PRINTS-RUN
-   FLIP-SECOND KEEP  INSIDE-I KEEP
-   s" Y3" WHICH!  s" test/fixtures/file-objects/parts-root-2.f" FIXTURE-BUILD 0= if exit then
+   FLIP-SECOND KEEP  INSIDE-I KEEP ;
+
+: PARTS-3 ( -- )
+   s" Y3" WHICH!
    s" the build links the part that starts at [then]" FLIP-SECOND LINKED
    s" the build links inside-i.f's object from a load alone" INSIDE-I LINKED
-   s\" 10\n20\n30\n40\n5\n1\n2\n3\n7\n9\n2\n6\n11\n13\n"
-   s" the program prints MAIN's numbers with flip.f's part at [then] linked" PRINTS-RUN
-   INSIDE-I KEEP
-   s" Y4" WHICH!  s" test/fixtures/file-objects/parts-root-1.f" FIXTURE-BUILD 0= if exit then
+   INSIDE-I KEEP ;
+
+: PARTS-4 ( -- )
+   s" Y4" WHICH!
    s" a load inside a package never links inside-i.f's object from a load alone" INSIDE-I COMPILED ;
 
 \ kept-aio.f's build: it exits 70 with LINKER:E-ADDRESS naming OLD at kept-aio.f's line 8.
@@ -1471,6 +1431,9 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    NEST-DIR NEST-DIR-U @ >str s NEST-PATH FS:JOIN-PATH {: v:n :}
    NEST-PATH v >str ;
 
+\ NEST-DIR is L's directory of that name, which a sequence's files are in.
+: AT-SEQ ( str -- ) {: s:str :}  L$ s NEST-DIR FS:JOIN-PATH NEST-DIR-U ! ;
+
 : SRC+ ( str -- ) {: s:str :}
    s STR:DATA NEST-SRC NEST-SRC-U @ + s STR:LEN BYTE-COPY  s STR:LEN NEST-SRC-U +! ;
 
@@ -1562,20 +1525,19 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" package FILE-OBJECTS-MOVED-FOUR public : C ( -- n ) 30 ; ;package\n" SRC+  s" e3.f" REQUIRE+
    s\" package FILE-OBJECTS-MOVED-FOUR public : D ( -- n ) 40 ; ;package\n" SRC+  s" four.f" NEST-WRITE
    s" four.f" REQUIRE+
-   s\" : MAIN ( -- ) FILE-OBJECTS-MOVED-FOUR:A . FILE-OBJECTS-MOVED-FOUR:B .\n" SRC+
+   s\" : FO-MOVED-MAIN ( -- ) FILE-OBJECTS-MOVED-FOUR:A . FILE-OBJECTS-MOVED-FOUR:B .\n" SRC+
    s\"    FILE-OBJECTS-MOVED-FOUR:C . FILE-OBJECTS-MOVED-FOUR:D . ;\n" SRC+  s" main.f" NEST-WRITE ;
 
 \ Guards a part calling a word that moves between the files its file requires: after W moves from
-\ a.f to b.f, MV2 compiles four.f's part that calls W and links its last.
-: MOVED-CASE ( CMD:command -- CMD:command )
-   WRITE-MOVED
-   s" MV" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   MOVED-CALL KEEP  MOVED-LAST KEEP
-   s" 2" true WRITE-MOVED-W
-   s" MV2" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
+\ a.f to b.f, SEQ2 compiles four.f's part that calls W and links its last, and the program prints
+\ four.f's numbers with b.f's W.
+: MOVED-COLD ( -- )
+   s" MV" WHICH!  MOVED-CALL KEEP  MOVED-LAST KEEP  s" moved" AT-SEQ  s" 2" true WRITE-MOVED-W ;
+
+: MOVED-WARM ( -- )
+   s" MV2" WHICH!
    s" the build compiles four.f's part that calls W" MOVED-CALL COMPILED
-   s" the build links four.f's last part" MOVED-LAST LINKED
-   s\" 10\n2\n30\n40\n" s" the program prints four.f's numbers with b.f's W" PRINTS-RUN ;
+   s" the build links four.f's last part" MOVED-LAST LINKED ;
 
 \ The copy sequence's l.f, whose copy word W answers the text.
 : WRITE-COPY-W ( str -- ) {: w:str :}
@@ -1589,18 +1551,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" l.f" REQUIRE+
    s\" package FILE-OBJECTS-COPY-X public : X ( -- n ) FILE-OBJECTS-COPY:W 1+ ; ;package\n" SRC+
    s" x.f" NEST-WRITE
-   s" x.f" REQUIRE+  s\" : MAIN ( -- ) FILE-OBJECTS-COPY-X:X . ;\n" SRC+  s" main.f" NEST-WRITE ;
+   s" x.f" REQUIRE+  s\" : FO-COPY-MAIN ( -- ) FILE-OBJECTS-COPY-X:X . ;\n" SRC+  s" main.f" NEST-WRITE ;
 
-\ Guards the copy words' steps an image keeps after their code: after W's steps change and its code
-\ does not, CP2's image, which links hb's files, has the bytes of CP3's, a cold build's, and prints 9.
-: COPY-CASE ( CMD:command -- CMD:command )
-   WRITE-COPY
-   s" CP" WHICH!  s" main.f" s" prog-cp" F$ true OUT-RC BUILT? 0= if exit then
-   s" 8" WRITE-COPY-W
-   s" CP2" WHICH!  s" main.f" s" prog-cp" F$ true OUT-RC BUILT? 0= if exit then
-   s" prog-cp" s\" 9\n" s" the image prints X" NEST-RUN
-   s" CP3" WHICH!  s" main.f" s" prog-cp-cold" R$ true OUT-RC BUILT? 0= if exit then
-   s" the image has a cold build's bytes" LABEL  L$ s" prog-cp" L$ s" prog-cp-cold" SAME-FILE? TTRUE ;
 
 \ The address sequence's p.f, whose data is the text's cells.
 : WRITE-ADDR-P ( str -- ) {: v:str :}
@@ -1618,22 +1570,9 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" package FILE-OBJECTS-ADDR-B public : B ( -- n ) FILE-OBJECTS-ADDR:N@ ; ;package\n" SRC+
    s" b.f" NEST-WRITE
    s" p.f" REQUIRE+  s" a.f" REQUIRE+  s" b.f" REQUIRE+
-   s\" : MAIN ( -- ) 7 FILE-OBJECTS-ADDR:N ! FILE-OBJECTS-ADDR-B:B . ;\n" SRC+
+   s\" : FO-ADDR-MAIN ( -- ) 7 FILE-OBJECTS-ADDR:N ! FILE-OBJECTS-ADDR-B:B . ;\n" SRC+
    s" main.f" NEST-WRITE ;
 
-\ Guards a copy word's address steps: N@ is a copy word whose steps hold N's address; after p.f grows
-\ by a cell, which moves N, AD2 links a.f and its image, which links hb's files, has the bytes of
-\ AD3's, a cold build's, and prints N's 7.
-: ADDR-CASE ( CMD:command -- CMD:command )
-   WRITE-ADDR
-   s" AD" WHICH!  s" main.f" s" prog-ad" F$ true OUT-RC BUILT? 0= if exit then
-   ADDR-A KEEP
-   s" variable P variable Q" WRITE-ADDR-P
-   s" AD2" WHICH!  s" main.f" s" prog-ad" F$ true OUT-RC BUILT? 0= if exit then
-   s" the build links a.f" ADDR-A LINKED
-   s" prog-ad" s\" 7\n" s" the image prints N" NEST-RUN
-   s" AD3" WHICH!  s" main.f" s" prog-ad-cold" R$ true OUT-RC BUILT? 0= if exit then
-   s" the image has a cold build's bytes" LABEL  L$ s" prog-ad" L$ s" prog-ad-cold" SAME-FILE? TTRUE ;
 
 \ The call sequence's p.f: K, marked `keep-call` so it stays a call, after L when the flag is
 \ true, which moves K.
@@ -1655,22 +1594,9 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" package FILE-OBJECTS-CALL-B public : B ( n -- n ) FILE-OBJECTS-CALL:C 2 * ; ;package\n" SRC+
    s" b.f" NEST-WRITE
    s" p.f" REQUIRE+  s" a.f" REQUIRE+  s" b.f" REQUIRE+
-   s\" : MAIN ( -- ) -3 FILE-OBJECTS-CALL-B:B . ;\n" SRC+
+   s\" : FO-CALL-MAIN ( -- ) -3 FILE-OBJECTS-CALL-B:B . ;\n" SRC+
    s" main.f" NEST-WRITE ;
 
-\ Guards a copy word's call steps: C is a copy word whose steps call K; after p.f moves K, CL2
-\ links a.f and its image, which links hb's files, has the bytes of CL3's, a cold build's, and
-\ prints 8.
-: CALL-CASE ( CMD:command -- CMD:command )
-   WRITE-CALL
-   s" CL" WHICH!  s" main.f" s" prog-cl" F$ true OUT-RC BUILT? 0= if exit then
-   CALL-A KEEP
-   true WRITE-CALL-P
-   s" CL2" WHICH!  s" main.f" s" prog-cl" F$ true OUT-RC BUILT? 0= if exit then
-   s" the build links a.f" CALL-A LINKED
-   s" prog-cl" s\" 8\n" s" the image prints B" NEST-RUN
-   s" CL3" WHICH!  s" main.f" s" prog-cl-cold" R$ true OUT-RC BUILT? 0= if exit then
-   s" the image has a cold build's bytes" LABEL  L$ s" prog-cl" L$ s" prog-cl-cold" SAME-FILE? TTRUE ;
 
 \ prog-n's inode and change time, seconds and nanoseconds.
 : PROG-N-STAMP ( -- n n n )
@@ -1726,25 +1652,18 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" h2.f" REQUIRE+  s\" : SHOW3 ( -- ) X . Y . ;\n" SRC+
    s" h3.f" REQUIRE+  s\" : SHOW4 ( -- ) W . W1 . ;\n" SRC+  s" f.f" NEST-WRITE
    s" f.f" REQUIRE+  s\" : SHOW ( -- ) X . Y . ;\n" SRC+  s" u.f" NEST-WRITE
-   s" f.f" REQUIRE+  s\" W constant K 5 MK2 FIVE : SHOWV ( -- ) W1 . K . FIVE . ;\n" SRC+
+   s" f.f" REQUIRE+  s\" W constant SAME-K 5 MK2 FIVE : SHOWV ( -- ) W1 . SAME-K . FIVE . ;\n" SRC+
    s" v.f" NEST-WRITE
    s" f.f" REQUIRE+  s" u.f" REQUIRE+  s" v.f" REQUIRE+
-   s\" : MAIN ( -- ) SHOW SHOWV SHOW3 SHOW4 cr ;\n" SRC+  s" main.f" NEST-WRITE ;
-
-\ I's program prints what a cold build prints under either g.f.
-: SAME-RUN ( CMD:command -- CMD:command )
-   s" prog-s" s\" 20\n2\n10\n20\n105\n20\n2\n20\n10\n\n" s" the program prints each X and Y it reached"
-   NEST-RUN ;
+   s\" : FO-SAME-MAIN ( -- ) SHOW SHOWV SHOW3 SHOW4 cr ;\n" SRC+  s" main.f" NEST-WRITE ;
 
 \ Guards a user's binding when f.f's second part gains or drops same-name records: u.f spells X and Y,
-\ v.f and f.f's last part reach them only by W1 and W, and v.f's FIVE the second MK only by MK2.
-: SAME-CASE ( CMD:command -- CMD:command )
-   WRITE-SAME
-   s" I" WHICH!  s" main.f" s" prog-s" NEST-BUILD 0= if exit then  SAME-RUN
-   false WRITE-G
-   s" I2" WHICH!  s" main.f" s" prog-s" NEST-BUILD 0= if exit then  SAME-RUN
-   true WRITE-G
-   s" I3" WHICH!  s" main.f" s" prog-s" NEST-BUILD 0= if exit then  SAME-RUN ;
+\ v.f and f.f's last part reach them only by W1 and W, and v.f's FIVE the second MK only by MK2. SEQ2's
+\ g.f's DEF makes nothing and SEQ3's makes the words again; each program prints each X and Y it reached,
+\ what a cold build prints under either g.f.
+: SAME-COLD ( -- ) s" same-name" AT-SEQ  false WRITE-G ;
+
+: SAME-WARM ( -- ) s" same-name" AT-SEQ  true WRITE-G ;
 
 \ The retire sequence's s.f: a package with no store, and an undefine of h.f's W when the flag is true.
 : WRITE-RETIRE-S ( bool -- ) {: retire:bool :}
@@ -1762,21 +1681,16 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" h.f" REQUIRE+
    s\" FILE-OBJECTS-RETIRE:FOUND constant FILE-OBJECTS-RETIRE-K\n" SRC+  s" r.f" NEST-WRITE
    s" h.f" REQUIRE+  s" s.f" REQUIRE+  s" r.f" REQUIRE+
-   s\" : MAIN ( -- ) FILE-OBJECTS-RETIRE-K . ;\n" SRC+  s" main.f" NEST-WRITE ;
+   s\" : FO-RETIRE-MAIN ( -- ) FILE-OBJECTS-RETIRE-K . ;\n" SRC+  s" main.f" NEST-WRITE ;
 
-\ Guards a piece that stops changing an earlier record and has no stores: Z2 must compile r.f, whose K
-\ read W's record while s.f retired it, and print a cold build's 1; Z3, with nothing changed, links every file.
-: RETIRE-CASE ( CMD:command -- CMD:command )
-   WRITE-RETIRE
-   s" Z" WHICH!  s" main.f" s" prog-r" NEST-BUILD 0= if exit then
-   s" prog-r" s\" 0\n" s" the program prints K" NEST-RUN
-   false WRITE-RETIRE-S
-   s" Z2" WHICH!  s" main.f" s" prog-r" NEST-BUILD 0= if exit then
-   s" prog-r" s\" 1\n" s" the program prints K" NEST-RUN  L$ MARK
-   s" Z3" WHICH!  s" main.f" s" prog-r" NEST-BUILD 0= if exit then
-   L$ REWRITTEN {: n:n :}
-   s" build three rewrites no object" LABEL  n 0 T=
-   s" prog-r" s\" 1\n" s" the program prints K" NEST-RUN ;
+\ Guards a piece that stops changing an earlier record and has no stores: SEQ prints K 0, and SEQ2 must compile
+\ r.f, whose K read W's record while s.f retired it, and print a cold build's 1; SEQ3, with nothing of retire/
+\ changed, links each of its files.
+: RETIRE-COLD ( -- ) s" retire" AT-SEQ  false WRITE-RETIRE-S ;
+
+: RETIRE-AGAIN ( -- )
+   s" Z3" WHICH!  F$ s" /retire/" REWRITTEN-IN {: n:n :}
+   s" the build rewrites no object of retire/'s" LABEL  n 0 T= ;
 
 \ A line that loads U's source of that name again by its absolute path.
 : INCLUDE+ ( str -- ) s" include " SRC+  NEST-PATH$ SRC+  s\" \n" SRC+ ;
@@ -1790,25 +1704,21 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" : FILE-OBJECTS-CLASH-TWO ( -- n ) 2 ;\n" SRC+  s" a.f.2" NEST-WRITE
    s\" : FILE-OBJECTS-CLASH-ONE ( -- n ) 1 ;\n" SRC+  s" a.f+1" NEST-WRITE
    s" a.f" INCLUDE+  s" a.f" INCLUDE+  s" a.f.2" REQUIRE+  s" a.f+1" REQUIRE+
-   s\" : MAIN ( -- ) FILE-OBJECTS-CLASH-N @ . FILE-OBJECTS-CLASH-TWO . FILE-OBJECTS-CLASH-ONE . ;\n" SRC+
+   s\" : FO-CLASH-MAIN ( -- ) FILE-OBJECTS-CLASH-N @ . FILE-OBJECTS-CLASH-TWO . FILE-OBJECTS-CLASH-ONE . ;\n" SRC+
    s" main.f" NEST-WRITE ;
 
-\ Guards an object per source, load and part: NC2, with nothing changed, links every file, where a.f's second load
-\ and a.f.2, or a.f's second part and a.f+1, sharing an object would compile both.
-: CLASH-CASE ( CMD:command -- CMD:command )
-   WRITE-CLASH
-   s" NC" WHICH!  s" main.f" s" prog-nc" NEST-BUILD 0= if exit then
-   s" prog-nc" s\" 2\n2\n1\n" s" the program prints N and each source's word" NEST-RUN  L$ MARK
-   s" NC2" WHICH!  s" main.f" s" prog-nc" NEST-BUILD 0= if exit then
-   L$ REWRITTEN {: n:n :}
-   s" build two rewrites no object" LABEL  n 0 T=
-   s" prog-nc" s\" 2\n2\n1\n" s" the program prints N and each source's word" NEST-RUN ;
+\ Guards an object per source, load and part: SEQ2, with nothing of clash/ changed, links each of its files, where
+\ a.f's second load and a.f.2, or a.f's second part and a.f+1, sharing an object would compile both; the program
+\ prints N and each source's word.
+: CLASH-WARM ( -- )
+   s" NC2" WHICH!  F$ s" /clash/" REWRITTEN-IN {: n:n :}
+   s" the build rewrites no object of clash/'s" LABEL  n 0 T= ;
 
 \ The primitive sequence's main.f, which spells u.f's dup; the flag adds a comment line.
 : WRITE-PRIMITIVE-MAIN ( bool -- ) {: edited:bool :}
    s" u.f" REQUIRE+
    edited if s\" \\ edited\n" SRC+ then
-   s\" : MAIN ( -- ) 5 dup . ;\n" SRC+  s" main.f" NEST-WRITE ;
+   s\" : FO-PRIMITIVE-MAIN ( -- ) 5 dup . ;\n" SRC+  s" main.f" NEST-WRITE ;
 
 \ u.f retires hb's dup and defines its own, which main.f calls.
 : WRITE-PRIMITIVE ( -- )
@@ -1816,18 +1726,15 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" undefine dup\n: dup ( n -- n ) 100 + ;\n" SRC+  s" u.f" NEST-WRITE
    false WRITE-PRIMITIVE-MAIN ;
 
-\ Guards a retirement of hb's own record: P compiles u.f, whose object names hb's dup; P2, after
-\ main.f's edit, links u.f's object, retiring hb's dup again, and compiles main.f's two parts and its end file alone.
-: PRIMITIVE-CASE ( CMD:command -- CMD:command )
-   WRITE-PRIMITIVE
-   s" P" WHICH!  s" main.f" s" prog-p" NEST-BUILD 0= if exit then
-   s" prog-p" s\" 105\n" s" the program prints u.f's dup of 5" NEST-RUN  L$ MARK
-   true WRITE-PRIMITIVE-MAIN
-   s" P2" WHICH!  s" main.f" s" prog-p" NEST-BUILD 0= if exit then
-   L$ REWRITTEN {: n:n :}
-   s" build two rewrites main.f's two objects alone" LABEL  n 2 T=
-   s" and writes a new end file's object" LABEL  END-N @ 1 T=
-   s" prog-p" s\" 105\n" s" the program prints u.f's dup of 5" NEST-RUN ;
+\ Guards a retirement of hb's own record: SEQ compiles u.f, whose object names hb's dup; SEQ2, after main.f's
+\ edit, links u.f's object, retiring hb's dup again, and compiles main.f's two parts alone of primitive/'s files,
+\ and the program's end file; each program prints u.f's dup of 5.
+: PRIMITIVE-COLD ( -- ) s" primitive" AT-SEQ  true WRITE-PRIMITIVE-MAIN ;
+
+: PRIMITIVE-WARM ( -- )
+   s" P2" WHICH!  F$ s" /primitive/" REWRITTEN-IN {: n:n :}
+   s" the build rewrites main.f's two objects alone of primitive/'s" LABEL  n 2 T=
+   s" and writes a new end file's object" LABEL  END-N @ 1 T= ;
 
 \ The hb-retire sequence's s.f: empty, or an undefine of hb's own dup when the flag is true.
 : WRITE-HB-S ( bool -- ) {: retire:bool :}
@@ -1876,58 +1783,42 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" build six rewrites only main.f's first object" LABEL  n6 1 T=
    s" the object it rewrites is main.f's" LABEL  FOUND$ s" /main..f.hfo" STR:ENDS-WITH? TTRUE ;
 
-\ The probe sequence's s.f: a package with no store, then the text.
-: WRITE-PROBE-S ( str -- ) {: t:str :}
-   s\" package FILE-OBJECTS-PROBE-S public variable Z ;package\n" SRC+  t SRC+
+\ The probe sequence of directory d's s.f: package FO-<d>-S with no store, then the text.
+: WRITE-PROBE-S ( str str -- ) {: d:str t:str :}
+   d AT-SEQ
+   s" package FO-" SRC+  d SRC+  s\" -S public variable Z ;package\n" SRC+  t SRC+
    s" s.f" NEST-WRITE ;
 
-\ The probe sequence in directory d: r.f's K is 1 when h.f's lookup q, the code after the name w's
-\ string, finds w as r.f loads, else 0; no source spells w but s.f's text t.
+\ The probe sequence in directory d, whose names start FO-<d>: r.f's K is 1 when h.f's lookup q, the code
+\ after the name w's string, finds w as r.f loads, else 0; no source spells w but s.f's text t.
 : WRITE-PROBE ( str str str str -- ) {: d:str w:str q:str t:str :}
    L$ d NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s\" package FILE-OBJECTS-PROBE public\n: FOUND ( -- n ) s\" " SRC+  w SRC+  s\" \" " SRC+
+   s" package FO-" SRC+  d SRC+  s\"  public\n: FOUND ( -- n ) s\" " SRC+  w SRC+  s\" \" " SRC+
    q SRC+  s\"  ;\n;package\n" SRC+
    s" h.f" NEST-WRITE
-   t WRITE-PROBE-S
+   d t WRITE-PROBE-S
    s" h.f" REQUIRE+
-   s\" FILE-OBJECTS-PROBE:FOUND constant FILE-OBJECTS-PROBE-K\n" SRC+  s" r.f" NEST-WRITE
+   s" FO-" SRC+  d SRC+  s" :FOUND constant FO-" SRC+  d SRC+  s\" -K\n" SRC+  s" r.f" NEST-WRITE
    s" h.f" REQUIRE+  s" s.f" REQUIRE+  s" r.f" REQUIRE+
-   s\" : MAIN ( -- ) FILE-OBJECTS-PROBE-K . cr ;\n" SRC+  s" main.f" NEST-WRITE ;
+   s" : FO-" SRC+  d SRC+  s" -MAIN ( -- ) FO-" SRC+  d SRC+  s\" -K . cr ;\n" SRC+  s" main.f" NEST-WRITE ;
 
 : WL-PROBE$ ( -- str ) s" get-current CHECKER-RESOLVE:WL-PROBE MATCH nullable none OF 0 ENDOF some OF drop 1 ENDOF ;MATCH" ;
 
-\ Guards a lookup of a name no source spells: P2, after s.f stops retiring the engine's >U8, and
-\ Q2, after s.f drops the word h.f probes, must compile r.f again and print what a cold build prints.
-: PROBE-CASE ( CMD:command -- CMD:command )
+\ The four probe sequences, each through its own lookup: probe/ through WL-PROBE, probe-swl/ through
+\ search-wl and probe-find/ through scope-find, each of an engine word its s.f retires (>U8, >U16 and >U32),
+\ and probe-zz/ through WL-PROBE of the word its s.f defines.
+: WRITE-PROBES ( -- )
    s" probe" s" >U8" WL-PROBE$ s\" undefine >U8\n" WRITE-PROBE
-   s" P" WHICH!  s" main.f" s" prog-p" NEST-BUILD 0= if exit then
-   s" prog-p" s\" 0\n\n" s" the program prints K" NEST-RUN
-   s" " WRITE-PROBE-S
-   s" P2" WHICH!  s" main.f" s" prog-p" NEST-BUILD 0= if exit then
-   s" prog-p" s\" 1\n\n" s" the program prints K" NEST-RUN
    s" probe-zz" s" FILE-OBJECTS-PROBE-ZZ" WL-PROBE$ s\" : FILE-OBJECTS-PROBE-ZZ ( -- ) ;\n" WRITE-PROBE
-   s" Q" WHICH!  s" main.f" s" prog-q" NEST-BUILD 0= if exit then
-   s" prog-q" s\" 1\n\n" s" the program prints K" NEST-RUN
-   s" " WRITE-PROBE-S
-   s" Q2" WHICH!  s" main.f" s" prog-q" NEST-BUILD 0= if exit then
-   s" prog-q" s\" 0\n\n" s" the program prints K" NEST-RUN ;
+   s" probe-swl" s" >U16" s" get-current search-wl 0= if 0 else 1 then" s\" undefine >U16\n" WRITE-PROBE
+   s" probe-find" s" >U32" s" scope-find drop drop drop MATCH nullable none OF 0 ENDOF some OF drop 1 ENDOF ;MATCH"
+   s\" undefine >U32\n" WRITE-PROBE ;
 
-\ The probe sequence of directory d through lookup q: cold it prints 0, and warm build w, after s.f
-\ stops retiring >U8, prints 1 as a cold build does.
-: LOOKUP-RUN ( CMD:command str str str -- CMD:command ) {: d:str q:str w:str :}
-   d s" >U8" q s\" undefine >U8\n" WRITE-PROBE
-   d WHICH!  s" main.f" s" prog-l" NEST-BUILD 0= if exit then
-   s" prog-l" s\" 0\n\n" s" the program prints K" NEST-RUN
-   s" " WRITE-PROBE-S
-   w WHICH!  s" main.f" s" prog-l" NEST-BUILD 0= if exit then
-   s" prog-l" s\" 1\n\n" s" the program prints K" NEST-RUN ;
-
-: SEARCH-WL-CASE ( CMD:command -- CMD:command )
-   s" probe-swl" s" get-current search-wl 0= if 0 else 1 then" s" probe-swl2" LOOKUP-RUN ;
-
-: SCOPE-FIND-CASE ( CMD:command -- CMD:command )
-   s" probe-find" s" scope-find drop drop drop MATCH nullable none OF 0 ENDOF some OF drop 1 ENDOF ;MATCH" s" probe-find2"
-   LOOKUP-RUN ;
+\ Guards a lookup of a name no source spells: SEQ2, after each s.f stops retiring its engine word or drops
+\ the word h.f probes, must compile r.f again and print what a cold build prints.
+: PROBE-COLD ( -- )
+   s" probe" s" " WRITE-PROBE-S  s" probe-zz" s" " WRITE-PROBE-S
+   s" probe-swl" s" " WRITE-PROBE-S  s" probe-find" s" " WRITE-PROBE-S ;
 
 \ The public-lookup sequence's s.f: package FILE-OBJECTS-QS with a private HELPER of value n.
 : WRITE-PUBLIC-S ( str -- ) {: n:str :}
@@ -1940,20 +1831,18 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" 1" WRITE-PUBLIC-S
    s" s.f" REQUIRE+  s\" package FILE-OBJECTS-QR : HELPER ( -- n ) 5 ;\n" SRC+
    s\" public : K ( -- n ) HELPER FILE-OBJECTS-QS:PUB + ; ;package\n" SRC+  s" r.f" NEST-WRITE
-   s" r.f" REQUIRE+  s\" : MAIN ( -- ) FILE-OBJECTS-QR:K . cr ;\n" SRC+  s" main.f" NEST-WRITE ;
+   s" r.f" REQUIRE+  s\" : FO-PUBLIC-MAIN ( -- ) FILE-OBJECTS-QR:K . cr ;\n" SRC+  s" main.f" NEST-WRITE ;
 
 \ Guards a lookup in a package's public wordlist, which reaches none of its private names: after QS's
-\ private HELPER changes, PL2 compiles only s.f and its end file, and r.f, which spells a HELPER of its own, links.
-: PUBLIC-LOOKUP-CASE ( CMD:command -- CMD:command )
-   WRITE-PUBLIC
-   s" PL" WHICH!  s" main.f" s" prog-pl" NEST-BUILD 0= if exit then  L$ MARK
-   s" 2" WRITE-PUBLIC-S
-   s" PL2" WHICH!  s" main.f" s" prog-pl" NEST-BUILD 0= if exit then
-   L$ REWRITTEN {: n:n :}
-   s" build two rewrites only s.f's object" LABEL  n 1 T=
+\ private HELPER changes, SEQ2 compiles only s.f of public/'s files, and the program's end file, and r.f,
+\ which spells a HELPER of its own, links; each program prints K's 8.
+: PUBLIC-COLD ( -- ) s" public" AT-SEQ  s" 2" WRITE-PUBLIC-S ;
+
+: PUBLIC-WARM ( -- )
+   s" PL2" WHICH!  F$ s" /public/" REWRITTEN-IN {: n:n :}
+   s" the build rewrites only s.f's object of public/'s" LABEL  n 1 T=
    s" and writes a new end file's object" LABEL  END-N @ 1 T=
-   s" the object it rewrites is s.f's" LABEL  FOUND$ s" /s..f.hfo" STR:ENDS-WITH? TTRUE
-   s" prog-pl" s\" 8\n\n" s" the program prints K" NEST-RUN ;
+   s" the object it rewrites is s.f's" LABEL  FOUND$ s" /s..f.hfo" STR:ENDS-WITH? TTRUE ;
 
 \ The clause sequence: h.f's definer FILE-OBJECTS-CL has a does> clause, w.f defines a word of the
 \ clause's name, one.f requires h.f, and two.f w.f then h.f.
@@ -2109,7 +1998,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ symlinks to a missing file, are symlinks; kind.f and retyped.f whether k, missing, and j, a directory,
 \ are directories. Each answer has a name of its own, since a part depends on the name of each record it
 \ makes in any package (docs/architecture.md "Builds"): a shared K would compile every file after one that
-\ compiles. The files a build compiles every time come last, after those READS-CASE says it links.
+\ compiles. The files a build compiles every time come last, after those READS-AGAIN says it links.
 : WRITE-READS ( -- )
    L$ s" reads" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
    WRITE-READ  WRITE-LIST
@@ -2126,7 +2015,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" same.f" REQUIRE+  s" zip.f" REQUIRE+  s" temp.f" REQUIRE+  s" kind.f" REQUIRE+
    s" retyped.f" REQUIRE+  s" spawn.f" REQUIRE+  s" task.f" REQUIRE+  s" anchored.f" REQUIRE+
    s" device.f" REQUIRE+
-   s\" : MAIN ( -- ) FILE-OBJECTS-READ:K-READ . FILE-OBJECTS-LIST:K-LIST . FILE-OBJECTS-LINK:K-LINK .\n" SRC+
+   s\" : FO-READS-MAIN ( -- ) FILE-OBJECTS-READ:K-READ . FILE-OBJECTS-LIST:K-LIST . FILE-OBJECTS-LINK:K-LINK .\n" SRC+
    s\"    FILE-OBJECTS-HELD:K-HELD . FILE-OBJECTS-SAMEFILE:K-SAME . FILE-OBJECTS-ZIP:K-ZIP .\n" SRC+
    s\"    FILE-OBJECTS-TEMP:K-TEMP .\n" SRC+
    s\"    FILE-OBJECTS-KIND:K-KIND . FILE-OBJECTS-RETYPED:K-RETYPED . FILE-OBJECTS-SPAWN:K-SPAWN .\n" SRC+
@@ -2144,28 +2033,20 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" j" NEST-PATH$ FS:REMOVE-DIR  s" 1" SRC+  s" j" NEST-WRITE
    s" 2" SRC+  s" spawn.txt" NEST-WRITE ;
 
-\ The reads sequence's build to prog-rs, true when it exits 0.
-: READS-BUILD ( CMD:command -- CMD:command bool ) s" main.f" s" prog-rs" F$ false OUT-RC BUILT? ;
-
-\ After the edits RS2 prints a cold build's answers, and links held.f, whose dangling h is unchanged.
-\ With nothing changed, RS3 links each file whose answer a recording holds: read.f, list.f, link.f, whose
+\ After the edits SEQ2 prints a cold build's answers, and links held.f, whose dangling h is unchanged.
+\ With nothing of it changed, SEQ3 links each file whose answer a recording holds: read.f, list.f, link.f, whose
 \ l is now missing, held.f, same.f, zip.f, whose ZIP:OPEN snapshots into a temp root no compile reads, and
 \ temp.f, whose FS:TEMP-FILE makes a file with no name there.
 \ It compiles again each file whose read no recording holds: task.f's task's, anchored.f's through an
-\ anchor and device.f's of a file no stamp covers.
-: READS-CASE ( CMD:command -- CMD:command )
-   WRITE-READS
-   s" RS" WHICH!  READS-BUILD 0= if exit then
-   s" prog-rs" s\" 49\n1\n-1\n-1\n-1\n0\n4\n0\n-1\n49\n49\n1\n0\n" s" the program prints each file's answer"
-      NEST-RUN
-   READS-HELD KEEP
-   EDIT-READS
-   s" RS2" WHICH!  READS-BUILD 0= if exit then
-   s" the build links held.f" READS-HELD LINKED
-   s" prog-rs" s\" 50\n2\n0\n-1\n0\n0\n4\n-1\n0\n50\n49\n1\n0\n" s" the program prints each file's answer"
-      NEST-RUN
-   READS-DEVICE 1 + READS-READ ?do i KEEP loop
-   s" RS3" WHICH!  READS-BUILD 0= if exit then
+\ anchor and device.f's of a file no stamp covers; SEQ3's program prints SEQ2's answers.
+: READS-COLD ( -- ) s" RS" WHICH!  READS-HELD KEEP  s" reads" AT-SEQ  EDIT-READS ;
+
+: READS-WARM ( -- )
+   s" RS2" WHICH!  s" the build links held.f" READS-HELD LINKED
+   READS-DEVICE 1 + READS-READ ?do i KEEP loop ;
+
+: READS-AGAIN ( -- )
+   s" RS3" WHICH!
    s" the build links read.f" READS-READ LINKED
    s" the build links list.f" READS-LIST LINKED
    s" the build links link.f" READS-LINK LINKED
@@ -2175,12 +2056,10 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build links temp.f" READS-TEMP LINKED
    s" the build compiles task.f" READS-TASK COMPILED
    s" the build compiles anchored.f" READS-ANCHORED COMPILED
-   s" the build compiles device.f" READS-DEVICE COMPILED
-   s" prog-rs" s\" 50\n2\n0\n-1\n0\n0\n4\n-1\n0\n50\n49\n1\n0\n" s" the program prints each file's answer"
-      NEST-RUN ;
+   s" the build compiles device.f" READS-DEVICE COMPILED ;
 
 \ The arena sequence: kt.f keeps an arena in A, kb.f a block of one, ht.f a heap record in Q, and
-\ da.f drops an arena; each x-main.f requires x.f, and o.f none of them.
+\ da.f drops an arena; each x-main.f requires x.f.
 : WRITE-ARENA ( -- )
    L$ s" arena" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
    s\" require src/lib/arena.f\npackage FILE-OBJECTS-ARENA\npublic\n" SRC+
@@ -2199,8 +2078,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    SRC+  s" ht.f" NEST-WRITE
    s" ht.f" REQUIRE+
    s\" : MAIN ( -- ) FILE-OBJECTS-HEAP:Q @ NULL-PTR = bool>n . ;\n" SRC+
-   s" ht-main.f" NEST-WRITE
-   s\" : MAIN ( -- ) ;\n" SRC+  s" o.f" NEST-WRITE ;
+   s" ht-main.f" NEST-WRITE ;
 
 \ The main's build, rejected at link by one record placed at the fixture's file:line:col over its source line,
 \ with the cell that holds the address, what it found and the fix. Answers its exit code.
@@ -2223,39 +2101,34 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build prints one record" LABEL  one TTRUE
    rc ;
 
-: ARENA-OTHER ( CMD:command -- CMD:command ) s" o.f" s" prog-ao" NEST-BUILD drop ;
-
 : ARENA-KT ( CMD:command -- CMD:command )
    s" AR" WHICH!  s" kt-main.f" s" kt.f:4:16" s" | TYPED-VARIABLE A ^ARENA:arena"
    S\" in A +0\n" ARENA-REJECTED {: cold:n :}
-   s" AR2" WHICH!  ARENA-OTHER
-   s" AR3" WHICH!  s" kt-main.f" s" kt.f:4:16" s" | TYPED-VARIABLE A ^ARENA:arena"
+   s" AR2" WHICH!  s" kt-main.f" s" kt.f:4:16" s" | TYPED-VARIABLE A ^ARENA:arena"
    S\" in A +0\n" ARENA-REJECTED {: warm:n :}
    s" the build exits as AR does" LABEL  warm cold T= ;
 
 : ARENA-KB ( CMD:command -- CMD:command )
-   s" AR4" WHICH!  s" kb-main.f" s" prog-ar" NEST-BUILD drop
+   s" AR3" WHICH!  s" kb-main.f" s" prog-ar" NEST-BUILD drop
    s" prog-ar" s\" -1\n" s" the program reads A null" NEST-RUN
-   s" AR5" WHICH!  ARENA-OTHER
-   s" AR6" WHICH!  s" kb-main.f" s" prog-ar" NEST-BUILD drop
+   s" AR4" WHICH!  s" kb-main.f" s" prog-ar" NEST-BUILD drop
    s" prog-ar" s\" -1\n" s" the program reads A null" NEST-RUN ;
 
 : ARENA-DA ( CMD:command -- CMD:command )
-   s" AR7" WHICH!  s" da-main.f" s" prog-ar" NEST-BUILD drop
+   s" AR5" WHICH!  s" da-main.f" s" prog-ar" NEST-BUILD drop
    s" prog-ar" s\" 0\n" s" the program prints 0" NEST-RUN
-   s" AR8" WHICH!  ARENA-OTHER
-   s" AR9" WHICH!  s" da-main.f" s" prog-ar" NEST-BUILD drop
+   s" AR6" WHICH!  s" da-main.f" s" prog-ar" NEST-BUILD drop
    s" prog-ar" s\" 0\n" s" the program prints 0" NEST-RUN ;
 
 : ARENA-HT ( CMD:command -- CMD:command )
-   s" AR10" WHICH!  s" ht-main.f" s" ht.f:4:16" s" | TYPED-VARIABLE Q ^n"
+   s" AR7" WHICH!  s" ht-main.f" s" ht.f:4:16" s" | TYPED-VARIABLE Q ^n"
    S\" in Q +0\n" ARENA-REJECTED {: cold:n :}
-   s" AR11" WHICH!  ARENA-OTHER
-   s" AR12" WHICH!  s" ht-main.f" s" ht.f:4:16" s" | TYPED-VARIABLE Q ^n"
+   s" AR8" WHICH!  s" ht-main.f" s" ht.f:4:16" s" | TYPED-VARIABLE Q ^n"
    S\" in Q +0\n" ARENA-REJECTED {: warm:n :}
-   s" the build exits as AR10 does" LABEL  warm cold T= ;
+   s" the build exits as AR7 does" LABEL  warm cold T= ;
 
-\ Guards that a build gives a program no address of memory a top level mapped.
+\ Guards that a build gives a program no address of memory a top level mapped: each main's second build is a
+\ warm one, in L's out root after its first.
 : ARENA-CASE ( CMD:command -- CMD:command )
    WRITE-ARENA  ARENA-KT ARENA-KB ARENA-DA ARENA-HT ;
 
@@ -2263,7 +2136,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ MAIN stores x and its successor through them and prints both.
 : WRITE-PF-MAIN ( str -- ) {: x:str :}
    s" pf.f" REQUIRE+  s\" create PF-BUF FILE-OBJECTS-PFIELD:PF-SIZE allot\n" SRC+
-   s" : MAIN ( -- ) " SRC+  x SRC+
+   s" : FO-PFIELD-MAIN ( -- ) " SRC+  x SRC+
    s\"  dup PF-BUF FILE-OBJECTS-PFIELD:PF.X ! 1 + PF-BUF FILE-OBJECTS-PFIELD:PF.Y !\n" SRC+
    s\"    PF-BUF FILE-OBJECTS-PFIELD:PF.X @ . PF-BUF FILE-OBJECTS-PFIELD:PF.Y @ . ;\n" SRC+
    s" pf-main.f" NEST-WRITE ;
@@ -2274,17 +2147,15 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" CELL +FIELD PF.X\nCELL +FIELD PF.Y\nEND-STRUCTURE\n;package\n" SRC+  s" pf.f" NEST-WRITE
    s" 3" WRITE-PF-MAIN ;
 
-\ Guards a compiled file naming a linked file's +FIELD children: FD2 links pf.f and compiles pf-main.f.
-: PFIELD-CASE ( CMD:command -- CMD:command )
-   WRITE-PFIELD
-   s" FD" WHICH!  s" pf-main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   s\" 3\n4\n" s" the program prints both fields" PRINTS-RUN
-   PFIELD-PF KEEP  PFIELD-MAIN KEEP
-   s" 5" WRITE-PF-MAIN
-   s" FD2" WHICH!  s" pf-main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
+\ Guards a compiled file naming a linked file's +FIELD children: SEQ's program prints both fields, and SEQ2
+\ links pf.f, compiles pf-main.f and prints both new fields.
+: PFIELD-COLD ( -- )
+   s" FD" WHICH!  PFIELD-PF KEEP  PFIELD-MAIN KEEP  s" pfield" AT-SEQ  s" 5" WRITE-PF-MAIN ;
+
+: PFIELD-WARM ( -- )
+   s" FD2" WHICH!
    s" the build links pf.f" PFIELD-PF LINKED
-   s" the build compiles pf-main.f" PFIELD-MAIN COMPILED
-   s\" 5\n6\n" s" the program prints both new fields" PRINTS-RUN ;
+   s" the build compiles pf-main.f" PFIELD-MAIN COMPILED ;
 
 \ The MUTUAL sequence: mt.f's package declares mtnode and mtlink, which point at
 \ each other, mtlink holding the closed mtnode by value; mt-main.f's mtuser holds
@@ -2292,7 +2163,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : WRITE-MT-MAIN ( str -- ) {: c:str :}
    s" mt.f" REQUIRE+  s\" using FILE-OBJECTS-MUTUAL\n" SRC+
    s\" STRUCTURE mtuser DERIVE addr\n   FIELD l mtlink\n;STRUCTURE\n" SRC+
-   s\" : MAIN ( -- ) 7 . ;\n" SRC+  c SRC+  s" mt-main.f" NEST-WRITE ;
+   s\" : FO-MUTUAL-MAIN ( -- ) 7 . ;\n" SRC+  c SRC+  s" mt-main.f" NEST-WRITE ;
 
 : WRITE-MUTUAL ( -- )
    L$ s" mutual" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
@@ -2302,33 +2173,16 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\"    FIELD next ^mtlink\n;STRUCTURE\n;MUTUAL\n;package\n" SRC+  s" mt.f" NEST-WRITE
    s" " WRITE-MT-MAIN ;
 
-\ tools/hb-build.f's build of the nest's file main to L's prog-cold, in a fresh hb whose out
-\ root is R's: the boundary under test is a build that reads no object of the nest's files.
-: NEST-COLD ( CMD:command str -- CMD:command bool ) {: main:str :}
-   CMD:RESET
-   s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+
-   s" --" CMD:ARG+  main NEST-PATH$ CMD:ARG+
-   s" -o" CMD:ARG+  L$ s" prog-cold" IN$ CMD:ARG+
-   s" HABU_OUT" R$ CMD:ENV+
-   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
-   PROCESS:ENDING>RC RC>N BUILT? ;
+\ Guards a warm build's read of type entries that name each other: SEQ2 links
+\ mt.f, whose mtlink entry holds mtnode by value, and compiles mt-main.f after a
+\ comment is added.
+: MUTUAL-COLD ( -- )
+   s" MT" WHICH!  MUTUAL-TYPES KEEP  MUTUAL-MAIN KEEP  s" mutual" AT-SEQ  s\" \\ edited\n" WRITE-MT-MAIN ;
 
-\ Guards a warm build's read of type entries that name each other: MT2 links
-\ mt.f, whose mtlink entry holds mtnode by value, compiles mt-main.f after a
-\ comment is added, and writes the program and map that MT3, a cold build of
-\ the same files, writes.
-: MUTUAL-CASE ( CMD:command -- CMD:command )
-   WRITE-MUTUAL
-   s" MT" WHICH!  s" mt-main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   s\" 7\n" s" the program prints 7" PRINTS-RUN
-   MUTUAL-TYPES KEEP  MUTUAL-MAIN KEEP
-   s\" \\ edited\n" WRITE-MT-MAIN
-   s" MT2" WHICH!  s" mt-main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
+: MUTUAL-WARM ( -- )
+   s" MT2" WHICH!
    s" the build links mt.f" MUTUAL-TYPES LINKED
-   s" the build compiles mt-main.f" MUTUAL-MAIN COMPILED
-   s" MT3" WHICH!  s" mt-main.f" NEST-COLD 0= if exit then
-   s" the program has MT3's bytes" LABEL  L$ s" prog" L$ s" prog-cold" SAME-FILE? TTRUE
-   s" the map has MT3's bytes" LABEL  L$ s" prog.map" L$ s" prog-cold.map" SAME-FILE? TTRUE ;
+   s" the build compiles mt-main.f" MUTUAL-MAIN COMPILED ;
 
 \ The inserted-text sequence's r.f: it requires a.f and m.f, after p.f when the flag is true.
 : WRITE-LAID-ROOT ( bool -- )
@@ -2346,7 +2200,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" : PX ( n n n n n n n n n n n -- ) 2drop 2drop 2drop 2drop 2drop drop ;\n;package\n" SRC+
    s" p.f" NEST-WRITE
    s\" : SAY ( -- str ) s\" ( n n n n n n n n n n n -- ) \" ;\n" SRC+
-   s\" : MAIN ( -- ) SAY type cr ;\n" SRC+  s" m.f" NEST-WRITE
+   s\" : FO-LAID-MAIN ( -- ) SAY type cr ;\n" SRC+  s" m.f" NEST-WRITE
    false WRITE-LAID-ROOT ;
 
 \ The label holds when the fixture build's object of tail i, which the named build wrote, has the
@@ -2359,19 +2213,13 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
       label LABEL  FOUND$ WHOLE-FILE FROM-PIECES? TTRUE ;] ARENA:WITH ;
 
 \ Guards a text a newly inserted earlier file lays first: m.f's literal names a.f's facts text, and
-\ once p.f, which lays that text, loads before a.f, LI2 compiles m.f, whose literal now names p.f's,
-\ and writes LI3's program and m.f object, a cold build's.
-: LAID-IN-CASE ( CMD:command -- CMD:command )
-   WRITE-LAID-IN
-   s" LI" WHICH!  s" r.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   s\" ( n n n n n n n n n n n -- ) \n" s" the program prints the text" PRINTS-RUN
-   LAID-M KEEP
-   true WRITE-LAID-ROOT
-   s" LI2" WHICH!  s" r.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   s" the build compiles m.f" LAID-M COMPILED
-   s" LI3" WHICH!  s" r.f" NEST-COLD 0= if exit then
-   s" the program has LI3's bytes" LABEL  L$ s" prog" L$ s" prog-cold" SAME-FILE? TTRUE
-   s" LI2" s" m.f's object has LI3's bytes from PIECES on" LAID-M COLD-SAME ;
+\ once p.f, which lays that text, loads before a.f, SEQ2 compiles m.f, whose literal now names p.f's,
+\ into REF2's m.f object, a cold build's.
+: LAID-COLD ( -- ) s" LI" WHICH!  LAID-M KEEP  s" laid-in" AT-SEQ  true WRITE-LAID-ROOT ;
+
+: LAID-WARM ( -- )
+   s" LI2" WHICH!  s" the build compiles m.f" LAID-M COMPILED
+   s" REF2" WHICH!  s" LI2" s" m.f's object has SEQ2's bytes from PIECES on" LAID-M COLD-SAME ;
 
 \ The value-record sequence: vr.f declares types named alike but for case;
 \ vr-mid.f names file-objects-vrec in an effect, then c; vr-main.f prints 7.
@@ -2385,22 +2233,17 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" VALUE-RECORD FILE-OBJECTS-VREC y n z n END-VALUE-RECORD\n" SRC+
    s\" DEFLINEAR file-objects-lin\nDEFLINEAR FILE-OBJECTS-LIN\n" SRC+  s" vr.f" NEST-WRITE
    s" " WRITE-VR-MID
-   s" vr-mid.f" REQUIRE+  s\" : MAIN ( -- ) 7 . ;\n" SRC+  s" vr-main.f" NEST-WRITE ;
+   s" vr-mid.f" REQUIRE+  s\" : FO-VREC-MAIN ( -- ) 7 . ;\n" SRC+  s" vr-main.f" NEST-WRITE ;
 
-\ A warm build reads vr.f's value record from its type entry: VR2 links vr.f,
-\ compiles the edited vr-mid.f, and writes VR3's cold program and map.
-: VREC-CASE ( CMD:command -- CMD:command )
-   WRITE-VREC
-   s" VR" WHICH!  s" vr-main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   s\" 7\n" s" the program prints 7" PRINTS-RUN
-   VREC-DECL KEEP  VREC-MID KEEP
-   s\" : VREC-TWO ( -- n ) 2 ;\n" WRITE-VR-MID
-   s" VR2" WHICH!  s" vr-main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
+\ A warm build reads vr.f's value record from its type entry: SEQ2 links vr.f and
+\ compiles the edited vr-mid.f.
+: VREC-COLD ( -- )
+   s" VR" WHICH!  VREC-DECL KEEP  VREC-MID KEEP  s" vrec" AT-SEQ  s\" : VREC-TWO ( -- n ) 2 ;\n" WRITE-VR-MID ;
+
+: VREC-WARM ( -- )
+   s" VR2" WHICH!
    s" the build links vr.f" VREC-DECL LINKED
-   s" the build compiles vr-mid.f" VREC-MID COMPILED
-   s" VR3" WHICH!  s" vr-main.f" NEST-COLD 0= if exit then
-   s" the program has VR3's bytes" LABEL  L$ s" prog" L$ s" prog-cold" SAME-FILE? TTRUE
-   s" the map has VR3's bytes" LABEL  L$ s" prog.map" L$ s" prog-cold.map" SAME-FILE? TTRUE ;
+   s" the build compiles vr-mid.f" VREC-MID COMPILED ;
 
 \ The divisor sequence's dz-callee.f: package FILE-OBJECTS-DIVISOR's public
 \ HALVE, which divides by its top input when the flag is true, else drops it.
@@ -2577,19 +2420,19 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    [: CALLS-AGAIN ;] ARENA:WITH
    held PTY:CLOSE ;
 
-\ The spelled sequence's turn.f: the record turn, with a third field when the
+\ The spelled sequence's turn.f: the record sturn, with a third field when the
 \ flag is true, and box<a>.
 : WRITE-TURN ( bool -- )
    {: wide:bool :}
-   s\" STRUCTURE turn DERIVE addr\n   FIELD x n\n   FIELD y n\n" SRC+
+   s\" STRUCTURE sturn DERIVE addr\n   FIELD x n\n   FIELD y n\n" SRC+
    wide if s\"    FIELD z n\n" SRC+ then
    s\" ;STRUCTURE\nSTRUCTURE box<a> DERIVE addr\n" SRC+
    s\"    FIELD item a\n   FIELD rest n\n;STRUCTURE\n" SRC+
-   s" : MAKE-BOX ( -- box<turn> ) 1 2 " SRC+  wide if s" 9 " SRC+ then
-   s\" TURN:MAKE 3 BOX:MAKE ;\n" SRC+  s" turn.f" NEST-WRITE ;
+   s" : MAKE-BOX ( -- box<sturn> ) 1 2 " SRC+  wide if s" 9 " SRC+ then
+   s\" STURN:MAKE 3 BOX:MAKE ;\n" SRC+  s" turn.f" NEST-WRITE ;
 
-\ stride.f and effect.f spell turn only inside box<turn>: a stride, rest's offset
-\ and an effect. blob.f, unchanged by turn, holds a BUFFER record effect.f reads.
+\ stride.f and effect.f spell sturn only inside box<sturn>: a stride, rest's offset
+\ and an effect. blob.f, unchanged by sturn, holds a BUFFER record effect.f reads.
 : WRITE-SPELLED ( -- )
    L$ s" spelled" NEST-DIR FS:JOIN-PATH NEST-DIR-U !
    NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
@@ -2597,31 +2440,30 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" 1 TYPED-BUFFER BB blob\n" SRC+  s" blob.f" NEST-WRITE
    false WRITE-TURN
    s" turn.f" REQUIRE+
-   s\" 4 TYPED-BUFFER BT box<turn>\n" SRC+
+   s\" 4 TYPED-BUFFER BT box<sturn>\n" SRC+
    s\" : B-STEP ( -- n ) 1 BT NULL-PTR -  0 BT NULL-PTR -  - ;\n" SRC+
    s\" : R-AT ( -- n ) 0 BT BOX:REST NULL-PTR -  0 BT NULL-PTR -  - ;\n" SRC+
    s" stride.f" NEST-WRITE
    s" blob.f" REQUIRE+  s" turn.f" REQUIRE+
-   s\" : W ( box<turn> -- n ) drop 7 ;\n" SRC+
+   s\" : SP-W ( box<sturn> -- n ) drop 7 ;\n" SRC+
    s\" : B-LEN ( -- n ) 0 BB BLOB:B SPAN:LEN ;\n" SRC+
    s\" : B-AT ( -- n ) 0 BB BLOB:B SPAN:$ str> drop NULL-PTR -  0 BB NULL-PTR -  - ;\n" SRC+
    s" effect.f" NEST-WRITE
    s" blob.f" REQUIRE+  s" turn.f" REQUIRE+  s" stride.f" REQUIRE+  s" effect.f" REQUIRE+
-   s\" : MAIN ( -- ) B-STEP . 11 MAKE-BOX W . .  B-LEN . B-AT . R-AT . ;\n" SRC+
+   s\" : FO-SPELLED-MAIN ( -- ) B-STEP . 11 MAKE-BOX SP-W . .  B-LEN . B-AT . R-AT . ;\n" SRC+
    s" main.f" NEST-WRITE ;
 
-\ After turn gains a field J2 compiles stride.f and effect.f, which spell it only
-\ in <...>, links blob.f, and prints a cold build's numbers (rest at 24, J's 16).
-: SPELLED-CASE ( CMD:command -- CMD:command )
-   WRITE-SPELLED
-   s" J" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   SPELLED-STRIDE KEEP  SPELLED-EFFECT KEEP  SPELLED-BLOB KEEP
-   true WRITE-TURN
-   s" J2" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
+\ After sturn gains a field SEQ2 compiles stride.f and effect.f, which spell it only
+\ in <...>, links blob.f, and prints a cold build's numbers (rest at 24, SEQ's 16).
+: SPELLED-COLD ( -- )
+   s" J" WHICH!  SPELLED-STRIDE KEEP  SPELLED-EFFECT KEEP  SPELLED-BLOB KEEP
+   s" spelled" AT-SEQ  true WRITE-TURN ;
+
+: SPELLED-WARM ( -- )
+   s" J2" WHICH!
    s" the build compiles stride.f" SPELLED-STRIDE COMPILED
    s" the build compiles effect.f" SPELLED-EFFECT COMPILED
-   s" the build links blob.f" SPELLED-BLOB LINKED
-   s\" 32\n7\n11\n13\n8\n24\n" s" the program prints a cold build's numbers" PRINTS-RUN ;
+   s" the build links blob.f" SPELLED-BLOB LINKED ;
 
 \ The folded sequence's thing.f: the record thing, with a second field when the
 \ flag is true, held<a> and a held<thing> buffer.
@@ -2643,19 +2485,14 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" thing.f" REQUIRE+
    s\" : GETH ( -- ^held<thing> ) HV ;\n" SRC+  s" lib.f" NEST-WRITE
    s" thing.f" REQUIRE+  s" lib.f" REQUIRE+
-   s\" : MAIN ( -- ) GETH HELD:SET NULL-PTR -  GETH NULL-PTR -  - . ;\n" SRC+
+   s\" : FO-FOLDED-MAIN ( -- ) GETH HELD:SET NULL-PTR -  GETH NULL-PTR -  - . ;\n" SRC+
    s" main.f" NEST-WRITE ;
 
-\ After thing gains a field HF2 compiles main.f's last part, which never spells
-\ thing, and prints a cold build's offset of set: 16, where HF's is 8.
-: FOLDED-CASE ( CMD:command -- CMD:command )
-   WRITE-FOLDED
-   s" HF" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   FOLDED-LAST KEEP
-   true WRITE-THING
-   s" HF2" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   s" the build compiles main.f's last part" FOLDED-LAST COMPILED
-   s\" 16\n" s" the program prints a cold build's offset" PRINTS-RUN ;
+\ After thing gains a field SEQ2 compiles main.f's last part, which never spells
+\ thing, and prints a cold build's offset of set: 16, where SEQ's is 8.
+: FOLDED-COLD ( -- ) s" HF" WHICH!  FOLDED-LAST KEEP  s" folded" AT-SEQ  true WRITE-THING ;
+
+: FOLDED-WARM ( -- ) s" HF2" WHICH!  s" the build compiles main.f's last part" FOLDED-LAST COMPILED ;
 
 \ top.f's top level calls set on a held<thing> it never spells: once thing gains
 \ a field, HT2's warm build rejects it as a cold build does.
@@ -2698,31 +2535,28 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    L$ s" packaged" NEST-DIR FS:JOIN-PATH NEST-DIR-U !
    NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
    false WRITE-TURNS
-   s" t.f" REQUIRE+  s\" using TURNS\n4 TYPED-BUFFER BT turn\n" SRC+
-   s\" : B-STEP ( -- n ) 1 BT NULL-PTR -  0 BT NULL-PTR -  - ;\n" SRC+
-   s\" : W ( turn -- n ) drop 7 ;\n;using\n" SRC+  s" bare.f" NEST-WRITE
-   s" t.f" REQUIRE+  s\" 4 TYPED-BUFFER UT TURNS:box<TURNS:turn>\n" SRC+
-   s\" : U-STEP ( -- n ) 1 UT NULL-PTR -  0 UT NULL-PTR -  - ;\n" SRC+
-   s\" : V ( TURNS:box<TURNS:turn> -- n ) drop 8 ;\n" SRC+
+   s" t.f" REQUIRE+  s\" using TURNS\n4 TYPED-BUFFER PK-BT turn\n" SRC+
+   s\" : PK-B-STEP ( -- n ) 1 PK-BT NULL-PTR -  0 PK-BT NULL-PTR -  - ;\n" SRC+
+   s\" : PK-W ( turn -- n ) drop 7 ;\n;using\n" SRC+  s" bare.f" NEST-WRITE
+   s" t.f" REQUIRE+  s\" 4 TYPED-BUFFER PK-UT TURNS:box<TURNS:turn>\n" SRC+
+   s\" : PK-U-STEP ( -- n ) 1 PK-UT NULL-PTR -  0 PK-UT NULL-PTR -  - ;\n" SRC+
+   s\" : PK-V ( TURNS:box<TURNS:turn> -- n ) drop 8 ;\n" SRC+
    s" boxed.f" NEST-WRITE
    s" t.f" REQUIRE+  s" bare.f" REQUIRE+  s" boxed.f" REQUIRE+
-   s" : MAIN ( -- ) B-STEP . U-STEP . 11 TURNS:MAKE-TURN W . . " SRC+
-   s\" 12 TURNS:MAKE-BOX V . . ;\n" SRC+
+   s" : FO-PACKAGED-MAIN ( -- ) PK-B-STEP . PK-U-STEP . 11 TURNS:MAKE-TURN PK-W . . " SRC+
+   s\" 12 TURNS:MAKE-BOX PK-V . . ;\n" SRC+
    s" main.f" NEST-WRITE ;
 
 \ Guards a packaged type its user names by its tail: after turn gains a field,
-\ PK2 compiles bare.f and boxed.f, and its program prints a cold build's
-\ strides, W's 7, V's 8 and the numbers under them.
-: PACKAGED-CASE ( CMD:command -- CMD:command )
-   WRITE-PACKAGED
-   s" PK" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   PACKAGED-BARE KEEP  PACKAGED-BOXED KEEP
-   true WRITE-TURNS
-   s" PK2" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
+\ SEQ2 compiles bare.f and boxed.f, and the program prints a cold build's
+\ strides, PK-W's 7, PK-V's 8 and the numbers under them.
+: PACKAGED-COLD ( -- )
+   s" PK" WHICH!  PACKAGED-BARE KEEP  PACKAGED-BOXED KEEP  s" packaged" AT-SEQ  true WRITE-TURNS ;
+
+: PACKAGED-WARM ( -- )
+   s" PK2" WHICH!
    s" the build compiles bare.f" PACKAGED-BARE COMPILED
-   s" the build compiles boxed.f" PACKAGED-BOXED COMPILED
-   s\" 24\n32\n7\n11\n8\n12\n"
-   s" the program prints a cold build's numbers" PRINTS-RUN ;
+   s" the build compiles boxed.f" PACKAGED-BOXED COMPILED ;
 
 \ The scoped sequence's q.f: package FILE-OBJECTS-NQ's public K, and a public
 \ NSW and type nst when the flag is true.
@@ -2761,32 +2595,32 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" np.f" REQUIRE+  s" q.f" REQUIRE+     \ first, so each file below is one part
    s" str.f" REQUIRE+  s" used.f" REQUIRE+  s" loader.f" REQUIRE+  s" inner.f" REQUIRE+
    s" qual.f" REQUIRE+  s" inq.f" REQUIRE+
-   s" : MAIN ( -- ) FILE-OBJECTS-NSV . FILE-OBJECTS-NUV . FILE-OBJECTS-NIV . " SRC+
+   s" : FO-SCOPED-MAIN ( -- ) FILE-OBJECTS-NSV . FILE-OBJECTS-NUV . FILE-OBJECTS-NIV . " SRC+
    s\" FILE-OBJECTS-NQV . FILE-OBJECTS-NPV . cr ;\n" SRC+
    s" main.f" NEST-WRITE ;
 
-\ Guards a public name's dependency where lookup finds it: once q.f gains public NSW and type nst, SC2 links
-\ str.f, compiles the files whose lookups find NSW, and its program prints what a cold build prints.
-: SCOPED-CASE ( CMD:command -- CMD:command )
-   WRITE-SCOPED
-   s" SC" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   s\" 0\n0\n0\n0\n0\n\n" s" the program finds no NSW" PRINTS-RUN
+\ Guards a public name's dependency where lookup finds it: SEQ's program finds no NSW; once q.f gains public NSW
+\ and type nst, SEQ2 links str.f, compiles the files whose lookups find NSW, and the program prints what a cold build
+\ prints.
+: SCOPED-COLD ( -- )
+   s" SC" WHICH!
    SCOPED-STR KEEP  SCOPED-USED KEEP  SCOPED-INNER KEEP  SCOPED-QUAL KEEP  SCOPED-INQ KEEP
-   true WRITE-NQ
-   s" SC2" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
+   s" scoped" AT-SEQ  true WRITE-NQ ;
+
+: SCOPED-WARM ( -- )
+   s" SC2" WHICH!
    s" the build links str.f" SCOPED-STR LINKED
    s" the build compiles used.f" SCOPED-USED COMPILED
    s" the build compiles inner.f" SCOPED-INNER COMPILED
    s" the build compiles qual.f" SCOPED-QUAL COMPILED
-   s" the build compiles inq.f" SCOPED-INQ COMPILED
-   s\" 0\n1\n1\n1\n1\n\n" s" the program prints a cold build's numbers" PRINTS-RUN ;
+   s" the build compiles inq.f" SCOPED-INQ COMPILED ;
 
-\ The evaluated sequence's a.f: package P's private Z, and a private K when the
+\ The evaluated and opened sequences' a.f: package p's private Z, and a private k when the
 \ flag is true.
-: WRITE-P ( bool -- )
-   {: own:bool :}
-   s\" package P\nprivate\n: Z ( -- n ) 0 ;\n" SRC+
-   own if s\" : K ( -- n ) 2 ;\n" SRC+ then
+: WRITE-P ( str str bool -- )
+   {: p:str k:str own:bool :}
+   s" package " SRC+  p SRC+  s\" \nprivate\n: Z ( -- n ) 0 ;\n" SRC+
+   own if  s" : " SRC+  k SRC+  s\"  ( -- n ) 2 ;\n" SRC+  then
    s\" ;package\n" SRC+  s" a.f" NEST-WRITE ;
 
 \ main.f spells K only inside the text DEF-G evaluates as G's body.
@@ -2796,47 +2630,41 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" : K ( -- n ) 1 ;\n" SRC+  s" k.f" NEST-WRITE
    s\" : DEF-G ( -- ) s\" : G ( -- n ) K ;\" evaluate-closed ;\n" SRC+
    s" gen.f" NEST-WRITE
-   false WRITE-P
+   s" P" s" K" false WRITE-P
    s" k.f" REQUIRE+  s" gen.f" REQUIRE+  s" a.f" REQUIRE+
    s\" package P\npublic\nDEF-G\n;package\n" SRC+
-   s\" : MAIN ( -- ) P:G . ;\n" SRC+  s" main.f" NEST-WRITE ;
+   s\" : FO-EVALUATED-MAIN ( -- ) P:G . ;\n" SRC+  s" main.f" NEST-WRITE ;
 
 \ Guards a name only an evaluated text spells: after a.f gains P's private K,
-\ EV2 compiles main.f's last part, whose G now binds it, and its program
+\ SEQ2 compiles main.f's last part, whose G now binds it, and the program
 \ prints a cold build's 2.
-: EVALUATED-CASE ( CMD:command -- CMD:command )
-   WRITE-EVALUATED
-   s" EV" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   EVALUATED-LAST KEEP
-   true WRITE-P
-   s" EV2" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   s" the build compiles main.f's last part" EVALUATED-LAST COMPILED
-   s\" 2\n" s" the program prints a cold build's number" PRINTS-RUN ;
+: EVALUATED-COLD ( -- )
+   s" EV" WHICH!  EVALUATED-LAST KEEP  s" evaluated" AT-SEQ  s" P" s" K" true WRITE-P ;
 
-\ main.f's last part spells K in package P, which only the text OPEN-P
+: EVALUATED-WARM ( -- )
+   s" EV2" WHICH!  s" the build compiles main.f's last part" EVALUATED-LAST COMPILED ;
+
+\ main.f's last part spells OPK in package OPP, which only the text OPEN-P
 \ evaluates opens.
 : WRITE-OPENED ( -- )
    L$ s" opened" NEST-DIR FS:JOIN-PATH NEST-DIR-U !
    NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s\" : K ( -- n ) 1 ;\n" SRC+  s" k.f" NEST-WRITE
-   s\" : OPEN-P ( -- ) s\" package P\" evaluate-closed ;\n" SRC+
+   s\" : OPK ( -- n ) 1 ;\n" SRC+  s" k.f" NEST-WRITE
+   s\" : OPEN-P ( -- ) s\" package OPP\" evaluate-closed ;\n" SRC+
    s" gen.f" NEST-WRITE
-   false WRITE-P
+   s" OPP" s" OPK" false WRITE-P
    s" k.f" REQUIRE+  s" gen.f" REQUIRE+  s" a.f" REQUIRE+
-   s\" OPEN-P\npublic\n: G ( -- n ) K ;\n;package\n" SRC+
-   s\" : MAIN ( -- ) P:G . ;\n" SRC+  s" main.f" NEST-WRITE ;
+   s\" OPEN-P\npublic\n: G ( -- n ) OPK ;\n;package\n" SRC+
+   s\" : FO-OPENED-MAIN ( -- ) OPP:G . ;\n" SRC+  s" main.f" NEST-WRITE ;
 
 \ Guards a source name bound in a package only an evaluated text opens: after
-\ a.f gains P's private K, OP2 compiles main.f's last part, whose G now binds
-\ it, and its program prints a cold build's 2.
-: OPENED-CASE ( CMD:command -- CMD:command )
-   WRITE-OPENED
-   s" OP" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   OPENED-LAST KEEP
-   true WRITE-P
-   s" OP2" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   s" the build compiles main.f's last part" OPENED-LAST COMPILED
-   s\" 2\n" s" the program prints a cold build's number" PRINTS-RUN ;
+\ a.f gains OPP's private OPK, SEQ2 compiles main.f's last part, whose G now binds
+\ it, and the program prints a cold build's 2.
+: OPENED-COLD ( -- )
+   s" OP" WHICH!  OPENED-LAST KEEP  s" opened" AT-SEQ  s" OPP" s" OPK" true WRITE-P ;
+
+: OPENED-WARM ( -- )
+   s" OP2" WHICH!  s" the build compiles main.f's last part" OPENED-LAST COMPILED ;
 
 \ The built sequence's main.f: it runs lib.f's MAKE-EAT, declares a record whose
 \ field names PL:plbox, and prints 42 when the flag is true, else 41.
@@ -2844,7 +2672,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    {: warm:bool :}
    s" lib.f" REQUIRE+  s\" s\" BOX-EAT\" PL:MAKE-EAT\n" SRC+
    s\" STRUCTURE eatbox FIELD b ^PL:plbox ;STRUCTURE\n" SRC+
-   s" : MAIN ( -- ) " SRC+  warm if s" 42" SRC+ else s" 41" SRC+ then
+   s" : FO-BUILT-MAIN ( -- ) " SRC+  warm if s" 42" SRC+ else s" 41" SRC+ then
    s\"  . cr ;\n" SRC+  s" main.f" NEST-WRITE ;
 
 \ lib.f declares package pl, whose plbox its definer MAKE-EAT names pl:plbox. It
@@ -2858,19 +2686,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\"    EFFECT:EMPTY p EFFECT:IN define-word\n" SRC+
    s\"    postpone drop\n   postpone ; ;\n;package\n" SRC+  s" lib.f" NEST-WRITE
    false WRITE-EAT ;
-
-\ Guards a family a definer finds by spelling in a linked object's entry, which
-\ only a warm build leaves unread: BI2 builds main.f's edit and prints 42, and
-\ its image, whose REPL keeps eatbox's entry, has the bytes of BI3's, a cold
-\ build's.
-: BUILT-CASE ( CMD:command -- CMD:command )
-   WRITE-BUILT
-   s" BI" WHICH!  s" main.f" NEST-PATH$ REPL-BUILD 0= if exit then
-   true WRITE-EAT
-   s" BI2" WHICH!  s" main.f" NEST-PATH$ REPL-BUILD 0= if exit then
-   s\" 42\n\n" s" the program prints the edited number" PRINTS-RUN
-   s" BI3" WHICH!  s" main.f" s" prog-bi-cold" R$ true OUT-RC BUILT? 0= if exit then
-   s" the program has a cold build's bytes" LABEL  L$ s" prog" L$ s" prog-bi-cold" SAME-FILE? TTRUE ;
 
 \ A directory of L's of that name, holding the cast sequence's a.f: package
 \ FILE-OBJECTS-CAST's private generic cast >ELEM and its public generic AT.
@@ -2945,18 +2760,194 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" WASM" WHICH!  WASM-BUILD
    [: CROSS-AGAIN ;] ARENA:WITH ;
 
+\ tools/hb-build.f's build of seq/'s file to L's program of that name, in a fresh hb with the out root given,
+\ an image that keeps hb's REPL when the flag is true; true when it exits 0. The boundary under test is the
+\ objects an earlier build wrote. Every such build's TMPDIR is L's tmp-seq, under which reads/temp.f makes its
+\ file, and the build leaves nothing there.
+: SEQ-BUILD ( CMD:command str str str bool -- CMD:command bool )
+   {: src:str prog:str out:str repl:bool :}
+   s" seq" AT-SEQ
+   CMD:RESET
+   \ CMD:ENV+ copies each value before IN$ and NEST-PATH$ reuse the buffers it may lie in.
+   s" HABU_OUT" out CMD:ENV+  s" TMPDIR" L$ s" tmp-seq" IN$ CMD:ENV+
+   s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+  s" --" CMD:ARG+
+   repl if s" --repl" CMD:ARG+ then
+   src NEST-PATH$ CMD:ARG+
+   s" -o" CMD:ARG+  L$ prog IN$ CMD:ARG+
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
+   PROCESS:ENDING>RC RC>N {: rc:n :}
+   0 LEFT-N !
+   L$ s" tmp-seq" IN$ [: LEFT+ ;] FS-LIST:EACH
+   s" the build leaves nothing in TMPDIR" LABEL  LEFT-N @ 0 T=
+   rc BUILT? ;
+
+: UNBUILT-SEEN ( str -- )
+   {: p:str :}
+   p s" .hfo" STR:ENDS-WITH? 0= if exit then
+   p BELOW$ s" habu-file-objects-l" STR:CONTAINS?  p BELOW$ s" /test/fixtures/file-objects/" STR:CONTAINS?  or
+   0= if exit then
+   p FS:REMOVE-FILE ;
+
+: UNBUILT-WALK ( -- ) ROOT ROOT-U @ >str ['] UNBUILT-SEEN FS:WALK-FILES ;
+
+\ R's objects of L's files and test/fixtures/file-objects/'s go, so the next reference build compiles each
+\ sequence's files and links only hb's.
+: UNBUILD-R ( -- ) R$ ROOT!  ['] UNBUILT-WALK WALKED ;
+
+\ The build rewrote no object but of L's files and test/fixtures/file-objects/'s, and src/habu/app-end.f's,
+\ which loads after the program's own files.
+: OUTSIDE ( -- )
+   F$ REWRITTEN  F$ s" habu-file-objects-l" REWRITTEN-IN -  F$ s" /test/fixtures/file-objects/" REWRITTEN-IN -
+   F$ s" /src/habu/app-end..f.hfo" REWRITTEN-IN -  {: n:n :}
+   s" the build rewrites no object outside the sequences' files" LABEL  n 0 T= ;
+
+\ A line that requires test/fixtures/file-objects/'s file of that name, onto SB.
+: FIXTURE-REQ ( str -- ) {: f:str :}
+   s" require test/fixtures/file-objects/" SB-APPEND  f SB-APPEND  s\" \n" SB-APPEND ;
+
+\ A line that requires the file f of L's directory d by its absolute path, onto SB.
+: SEQ-REQ ( str str -- ) {: d:str f:str :}
+   d AT-SEQ  s" require " SB-APPEND  f NEST-PATH$ SB-APPEND  s\" \n" SB-APPEND ;
+
+\ seq/stage.f, which holds the stage n in FO-STAGE: of the same length at each stage, so main.f's choice of roots
+\ follows the stage only through the record.
+: WRITE-STAGE ( n -- ) {: n:n :}
+   SB-RESET  s" 1234" n 1- 1 STR:SLICE SB-APPEND  s\"  constant FO-STAGE\n" SB-APPEND
+   s" seq" AT-SEQ  s" stage.f" NEST-PATH$ SB$ FS:WRITE-ALL ;
+
+\ seq/main.f, the same at each stage: each sequence's files, with FO-STAGE's roots for PART-LINK's, STALE's,
+\ HIDDEN's, SEALED's, STORED's, RETIRED's and ORDER's, then a MAIN that runs each sequence's entry in turn.
+\ Each sequence's names are its own, so no file of one depends on another's records. The STALE family loads
+\ after the other sequences, since stale-def.f's global V, present only in some stages, would change a later
+\ V's lookup, as root-set.f's; the probes' files and PRIMITIVE's, which retire engine words, load last.
+: WRITE-SEQ-MAIN ( -- )
+   SB-RESET
+   s" seq" s" stage.f" SEQ-REQ
+   s" pt-main.f" FIXTURE-REQ  s" zero-extent-main.f" FIXTURE-REQ  s" four-stores-main.f" FIXTURE-REQ
+   s\" FO-STAGE 1 =  FO-STAGE 4 =  or [if]\n" SB-APPEND  s" parts-root-1.f" FIXTURE-REQ
+   s\" [then]\nFO-STAGE 2 =  FO-STAGE 3 =  or [if]\n" SB-APPEND  s" parts-root-2.f" FIXTURE-REQ
+   s\" [then]\n" SB-APPEND
+   s" moved" s" main.f" SEQ-REQ  s" pfield" s" pf-main.f" SEQ-REQ  s" mutual" s" mt-main.f" SEQ-REQ
+   s" laid-in" s" r.f" SEQ-REQ  s" laid-in" s" m.f" SEQ-REQ  s" vrec" s" vr-main.f" SEQ-REQ
+   s" spelled" s" main.f" SEQ-REQ  s" folded" s" main.f" SEQ-REQ  s" packaged" s" main.f" SEQ-REQ
+   s" scoped" s" main.f" SEQ-REQ  s" evaluated" s" main.f" SEQ-REQ  s" opened" s" main.f" SEQ-REQ
+   s" public" s" main.f" SEQ-REQ  s" clash" s" main.f" SEQ-REQ  s" retire" s" main.f" SEQ-REQ
+   s" same-name" s" main.f" SEQ-REQ  s" reads" s" main.f" SEQ-REQ
+   s\" FO-STAGE 2 = [if]\n" SB-APPEND
+   s" stale-alone.f" FIXTURE-REQ  s" hidden-alone.f" FIXTURE-REQ  s" sealed-alone.f" FIXTURE-REQ
+   s" stored-alone.f" FIXTURE-REQ  s" retired-alone.f" FIXTURE-REQ  s" order-root-b.f" FIXTURE-REQ
+   s\" [then]\nFO-STAGE 2 <> [if]\n" SB-APPEND
+   s" stale-root.f" FIXTURE-REQ  s" hidden-root.f" FIXTURE-REQ  s" sealed-root.f" FIXTURE-REQ
+   s" stored-root.f" FIXTURE-REQ  s" retired-root.f" FIXTURE-REQ  s" order-root-a.f" FIXTURE-REQ
+   s\" [then]\n" SB-APPEND
+   s" probe" s" main.f" SEQ-REQ  s" probe-zz" s" main.f" SEQ-REQ  s" probe-swl" s" main.f" SEQ-REQ
+   s" probe-find" s" main.f" SEQ-REQ  s" primitive" s" main.f" SEQ-REQ
+   s\" : MAIN ( -- ) FO-PT-MAIN FO-EXTENT-MAIN FO-FOUR-MAIN FO-PARTS-MAIN\n" SB-APPEND
+   s\"    FO-MOVED-MAIN FO-PFIELD-MAIN FO-MUTUAL-MAIN FO-LAID-MAIN FO-VREC-MAIN FO-SPELLED-MAIN\n" SB-APPEND
+   s\"    FO-FOLDED-MAIN FO-PACKAGED-MAIN FO-SCOPED-MAIN FO-EVALUATED-MAIN FO-OPENED-MAIN FO-PUBLIC-MAIN\n" SB-APPEND
+   s\"    FO-CLASH-MAIN FO-RETIRE-MAIN FO-SAME-MAIN FO-READS-MAIN FO-PROBE-MAIN FO-PROBE-ZZ-MAIN\n" SB-APPEND
+   s\"    FO-PROBE-SWL-MAIN FO-PROBE-FIND-MAIN FO-PRIMITIVE-MAIN ;\n" SB-APPEND
+   s" seq" AT-SEQ  s" main.f" NEST-PATH$ SB$ FS:WRITE-ALL ;
+
+\ What stage n's program prints, each sequence's lines in MAIN's order: a cold build's of that stage's files.
+: SEQ-PRINTS ( n -- str ) {: n:n :}
+   n 1 = {: first:bool :}
+   SB-RESET
+   s\" PT\n7\n0\n0\n92\n9\n5\n" SB-APPEND                                          \ PT, EXTENT, FOUR
+   s\" 10\n20\n30\n40\n5\n1\n2\n3\n7\n9\n2\n6\n11\n13\n" SB-APPEND                  \ PART-LINK
+   first if s\" 10\n1\n30\n40\n3\n4\n" else s\" 10\n2\n30\n40\n5\n6\n" then SB-APPEND    \ MOVED, PFIELD
+   s\" 7\n( n n n n n n n n n n n -- ) \n7\n" SB-APPEND                             \ MUTUAL, LAID-IN, VREC
+   first if s\" 24\n7\n11\n13\n8\n16\n8\n" else s\" 32\n7\n11\n13\n8\n24\n16\n" then SB-APPEND  \ SPELLED, FOLDED
+   first if s\" 16\n24\n7\n11\n8\n12\n" else s\" 24\n32\n7\n11\n8\n12\n" then SB-APPEND        \ PACKAGED
+   first if s\" 0\n0\n0\n0\n0\n\n1\n1\n" else s\" 0\n1\n1\n1\n1\n\n2\n2\n" then SB-APPEND    \ SCOPED, EVALUATED, OPENED
+   s\" 8\n\n2\n2\n1\n" SB-APPEND                                                   \ PUBLIC, CLASH
+   first if s\" 0\n" else s\" 1\n" then SB-APPEND                                  \ RETIRE
+   s\" 20\n2\n10\n20\n105\n20\n2\n20\n10\n\n" SB-APPEND                            \ SAME
+   first if s\" 49\n1\n-1\n-1\n-1\n0\n4\n0\n-1\n49\n49\n1\n0\n"                    \ READS
+   else s\" 50\n2\n0\n-1\n0\n0\n4\n-1\n0\n50\n49\n1\n0\n" then SB-APPEND
+   first if s\" 0\n\n1\n\n0\n\n0\n\n" else s\" 1\n\n0\n\n1\n\n1\n\n" then SB-APPEND    \ the four probes
+   s\" 105\n" SB-APPEND                                                            \ PRIMITIVE
+   SB$ ;
+
+\ Stage n's warm build w of seq/main.f, after MARK: it prints what a cold build prints, rewrites only the
+\ sequences' objects, and ref, a cold build of the same files, writes its program and map. False when w fails.
+: SEQ-WARM ( CMD:command str str n -- CMD:command bool ) {: w:str ref:str n:n :}
+   n WRITE-STAGE  F$ MARK
+   w WHICH!  s" main.f" s" prog-seq" F$ false SEQ-BUILD 0= if false exit then
+   s" prog-seq" n SEQ-PRINTS s" the program prints each sequence's lines" NEST-RUN
+   OUTSIDE
+   ref WHICH!  UNBUILD-R
+   s" main.f" s" prog-seq-cold" R$ false SEQ-BUILD if
+      s" the program has a cold build's bytes" LABEL  L$ s" prog-seq" L$ s" prog-seq-cold" SAME-FILE? TTRUE
+      s" the map has a cold build's bytes" LABEL  L$ s" prog-seq.map" L$ s" prog-seq-cold.map" SAME-FILE? TTRUE
+   then
+   true ;
+
+\ The sequences whose programs are stripped and whose warm builds end in success, built as one program, SEQ:
+\ each sequence's files lie in its own directory of L's, or are test/fixtures/file-objects/'s, so one program
+\ requires them all. SEQ builds it cold; stage n's edits are each sequence's next, and SEQn builds it warm in
+\ the same out root, where REFn, a cold build of the same files, writes the program and map SEQn writes. A
+\ sequence with fewer stages links unchanged in the later ones. FOUR guards a top level's stores into an
+\ earlier file's data, among them the kernel's read, one deep in a zero buffer and one putting back the value a
+\ file between them replaced: SEQ2 prints the four stores and writes REF2's program.
+: SEQ-CASE ( CMD:command -- CMD:command )
+   WRITE-MOVED WRITE-PFIELD WRITE-MUTUAL WRITE-LAID-IN WRITE-VREC WRITE-SPELLED WRITE-FOLDED WRITE-PACKAGED
+   WRITE-SCOPED WRITE-EVALUATED WRITE-OPENED WRITE-PUBLIC WRITE-CLASH WRITE-RETIRE WRITE-SAME WRITE-READS
+   WRITE-PROBES WRITE-PRIMITIVE  1 WRITE-STAGE WRITE-SEQ-MAIN
+   s" SEQ" WHICH!  s" main.f" s" prog-seq" F$ false SEQ-BUILD 0= if exit then
+   s" prog-seq" 1 SEQ-PRINTS s" the program prints each sequence's lines" NEST-RUN
+   PT-COLD EXTENT-COLD PARTS-1 MOVED-COLD PFIELD-COLD MUTUAL-COLD LAID-COLD VREC-COLD SPELLED-COLD
+   FOLDED-COLD PACKAGED-COLD SCOPED-COLD EVALUATED-COLD OPENED-COLD PUBLIC-COLD RETIRE-COLD SAME-COLD
+   READS-COLD PROBE-COLD PRIMITIVE-COLD
+   s" SEQ2" s" REF2" 2 SEQ-WARM 0= if exit then
+   PT-WARM EXTENT-WARM CHECKED-ALONE ORDER-B PARTS-2 MOVED-WARM PFIELD-WARM MUTUAL-WARM LAID-WARM
+   VREC-WARM SPELLED-WARM FOLDED-WARM PACKAGED-WARM SCOPED-WARM EVALUATED-WARM OPENED-WARM PUBLIC-WARM
+   CLASH-WARM PRIMITIVE-WARM READS-WARM SAME-WARM
+   s" SEQ3" s" REF3" 3 SEQ-WARM 0= if exit then
+   CHECKED-AGAIN ORDER-A PARTS-3 RETIRE-AGAIN READS-AGAIN
+   s" SEQ4" s" REF4" 4 SEQ-WARM 0= if exit then
+   ORDER-AGAIN PARTS-4 ;
+
+\ COPY, ADDR, CALL and BUILT, the sequences whose programs are images that keep hb's REPL, built as one image
+\ as SEQ-CASE builds the others: SEQR cold, SEQR2 warm after each sequence's edit, and REFR cold of SEQR2's files.
+\ COPY guards the copy words' steps an image keeps after their code: after W's steps change and its code does
+\ not, SEQR2's image, which links hb's files, has REFR's bytes and prints X's 9.
+\ ADDR guards a copy word's address steps: N@ is a copy word whose steps hold N's address; after p.f grows by a
+\ cell, which moves N, SEQR2 links a.f and the image prints N's 7.
+\ CALL guards a copy word's call steps: C is a copy word whose steps call K; after p.f moves K, SEQR2 links a.f
+\ and the image prints B's 8.
+\ BUILT guards a family a definer finds by spelling in a linked object's entry, which only a warm build leaves
+\ unread: SEQR2 builds main.f's edit and prints 42, and its image, whose REPL keeps eatbox's entry, has REFR's bytes.
+: SEQR-CASE ( CMD:command -- CMD:command )
+   WRITE-COPY WRITE-ADDR WRITE-CALL WRITE-BUILT
+   SB-RESET
+   s" copy" s" main.f" SEQ-REQ  s" addr" s" main.f" SEQ-REQ  s" call" s" main.f" SEQ-REQ
+   s" built" s" main.f" SEQ-REQ
+   s\" : MAIN ( -- ) FO-COPY-MAIN FO-ADDR-MAIN FO-CALL-MAIN FO-BUILT-MAIN ;\n" SB-APPEND
+   s" seq" AT-SEQ  s" repl.f" NEST-PATH$ SB$ FS:WRITE-ALL
+   s" SEQR" WHICH!  s" repl.f" s" prog-seqr" F$ true SEQ-BUILD 0= if exit then
+   s" prog-seqr" s\" 9\n7\n8\n41\n\n" s" the image prints each sequence's lines" NEST-RUN
+   s" AD" WHICH!  ADDR-A KEEP  s" CL" WHICH!  CALL-A KEEP
+   s" copy" AT-SEQ  s" 8" WRITE-COPY-W
+   s" addr" AT-SEQ  s" variable P variable Q" WRITE-ADDR-P
+   s" call" AT-SEQ  true WRITE-CALL-P
+   s" built" AT-SEQ  true WRITE-EAT
+   s" SEQR2" WHICH!  s" repl.f" s" prog-seqr" F$ true SEQ-BUILD 0= if exit then
+   s" prog-seqr" s\" 9\n7\n8\n42\n\n" s" the image prints each sequence's lines" NEST-RUN
+   s" AD2" WHICH!  s" the build links a.f" ADDR-A LINKED
+   s" CL2" WHICH!  s" the build links a.f" CALL-A LINKED
+   s" REFR" WHICH!  UNBUILD-R
+   s" repl.f" s" prog-seqr-cold" R$ true SEQ-BUILD 0= if exit then
+   s" the image has a cold build's bytes" LABEL  L$ s" prog-seqr" L$ s" prog-seqr-cold" SAME-FILE? TTRUE ;
+
 : CHECKS ( -- )
    [: COLD ;] CMD:WITH-COMMAND
    CHECK-COLD
-   [: WARM-A WARM-CUT WARM-FLIP WARM-B LAID-IN-CASE WARM-E LOG-CASE PT-CASE RECORD-CASE ZERO-CASE EXTENT-CASE FOUR-CASE PATH-CASE STALE-CASE HIDDEN-CASE
-      SEALED-CASE
-      STORED-CASE RETIRED-CASE ORDER-CASE PART-LINK-CASE PIECE-CASE SEAL-CASE SQUAT-CASE SPAWN-REPL-CASE CAUGHT-CASE
+   [: WARM-A WARM-CUT WARM-FLIP WARM-B SEQ-CASE SEQR-CASE WARM-E LOG-CASE RECORD-CASE ZERO-CASE PATH-CASE
+      PIECE-CASE SEAL-CASE SQUAT-CASE SPAWN-REPL-CASE CAUGHT-CASE
       CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE CAUGHT-NONE-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE PARSES-CASE EXPORT-CASE
-      MOVED-CASE COPY-CASE ADDR-CASE CALL-CASE NEST-CASE KEPT-CASE SAME-CASE RETIRE-CASE CLASH-CASE PRIMITIVE-CASE HB-RETIRE-CASE PROBE-CASE SEARCH-WL-CASE SCOPE-FIND-CASE
-      PUBLIC-LOOKUP-CASE CLAUSE-CASE DERIVED-CASE READS-CASE ARENA-CASE PFIELD-CASE
-      MUTUAL-CASE VREC-CASE
-      DIVISOR-CASE ROUTE-CASE CALLS-CASE SPELLED-CASE FOLDED-CASE FOLDED-TOP-CASE PACKAGED-CASE
-      SCOPED-CASE EVALUATED-CASE OPENED-CASE BUILT-CASE CAST-CASE CROSS-CASE ;]
+      NEST-CASE KEPT-CASE HB-RETIRE-CASE CLAUSE-CASE DERIVED-CASE ARENA-CASE
+      DIVISOR-CASE ROUTE-CASE CALLS-CASE FOLDED-TOP-CASE CAST-CASE CROSS-CASE ;]
    CMD:WITH-COMMAND ;
 
 
@@ -2972,6 +2963,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    l STR:DATA OUT-L l STR:LEN BYTE-COPY  l STR:LEN OUT-L-U !
    L$ s" out" OUT-F FS:JOIN-PATH OUT-F-U !
    L$ s" ref" OUT-R FS:JOIN-PATH OUT-R-U !
+   L$ s" seq" IN$ FS:MAKE-DIR  L$ s" tmp-seq" IN$ FS:MAKE-DIR
    L$ s" kernel" IN$ HB-BUILD-CORE:KERNEL$ FS:WRITE-ALL
    ['] CHECKS ['] REMOVE-L finally ;
 

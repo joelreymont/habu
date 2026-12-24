@@ -2,5 +2,3 @@
 
 require test/fixtures/file-objects/sealed-pkg.f
 require test/fixtures/file-objects/sealed-spell.f
-
-: MAIN ( -- ) ;

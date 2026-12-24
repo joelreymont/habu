@@ -1,5 +1,5 @@
-\ pt-main.f - the program whose MAIN prints PT through pt-use.f, built by tools/hb-build.f.
+\ pt-main.f - FO-PT-MAIN prints PT through pt-use.f, in file-objects.f's SEQ program.
 
 require test/fixtures/file-objects/pt-use.f
 
-: MAIN ( -- ) FILE-OBJECTS-PT-USE:PT-SAY ;
+: FO-PT-MAIN ( -- ) FILE-OBJECTS-PT-USE:PT-SAY ;
