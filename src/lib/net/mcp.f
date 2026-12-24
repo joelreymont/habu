@@ -287,6 +287,9 @@ STRUCTURE exchange DERIVE addr
    FIELD id str           \ empty when the id is not known
    FIELD method str       \ JSON text, quotes kept
    FIELD params str       \ an object's JSON text, or empty
+   \ A tools/call's params.arguments as sent, kept by ARGUMENTS for LOG's
+   \ debug line; empty when it found none.
+   FIELD arguments str
    FIELD era n
    FIELD stage stage
    FIELD reply n
@@ -1043,6 +1046,7 @@ TASK:+USER OWN nullable<exchange>
 
 : ARGUMENTS ( -- str )
    PARAMS$ s" params" s" arguments" FIELD? 0= if drop s" {}" exit then
+   dup RECORD EXCHANGE-ARGUMENTS !
    dup OBJECT? 0= if
       s" arguments" OBJECT-ERROR
    then ;
@@ -1604,16 +1608,12 @@ TASK:+USER OWN nullable<exchange>
    then
    s" notified" out execute ;
 
-\ A tools/call's params.arguments as sent, when params is an object that has
-\ them, under the id text.
+\ A tools/call's params.arguments as sent, when ARGUMENTS found them, under the
+\ id text.
 : ARGUMENTS-LOGGED ( str -- )
    {: id:str :}
-   METHOD$ STR:LEN 0= if exit then
-   s" tools/call" METHOD= 0= if exit then
-   PARAMS$ STR:LEN 0= if exit then
-   PARAMS$ OBJECT? 0= if exit then
-   PARAMS$ s" params" s" arguments" FIELD? 0= if drop exit then
-   {: args:str :}
+   RECORD EXCHANGE-ARGUMENTS @ {: args:str :}
+   args STR:LEN 0= if exit then
    LOG:DEBUG s" mcp" LOG:LINE  id REQ+
    s" arguments " LOG:TEXT+  args TEXT-CUT+
    LOG:;LINE ;
