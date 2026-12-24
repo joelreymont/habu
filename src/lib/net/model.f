@@ -182,7 +182,7 @@ public
 \ is `expected <e>, found <f>; <fix>`, or `<argument> L:C: …` for JSON or base64.
 -9700 s" a setter, builder or key spec was given an invalid argument, or the provider answered 404, or 403 with the error code model_not_found, for an unknown model"
    ERROR:CODE E-CONFIG
--9701 s" the provider rejected the key with 401 or 403, or the key item is missing, empty or not printable: a person must act, and with RESEND-WAIT! a call whose key was rejected waits and is sent again until then"
+-9701 s" the provider rejected the key, with 401 or 403 or the error code invalid_api_key in a response, or the key item is missing, empty or not printable: a person must act, and with RESEND-WAIT! a call whose key was rejected waits and is sent again until then"
    ERROR:CODE E-KEY
 -9702 s" the provider rejected the request for its size, or an OpenAI embed call held more than INPUT-MAX inputs"
    ERROR:CODE E-CAPACITY
@@ -3770,6 +3770,14 @@ TASK:+USER CHARGES nullable<charge>
    s" a generation model the provider serves" c GEN$
    s" GENERATION-MODEL! or PURPOSE-MODEL!" c MODEL-REJECT ;
 
+\ Keeps, for the fault E-KEY of a reply to a call that sent its key, that the
+\ provider rejected the key.
+: KEEP-REJECTED-KEY ( n ^call -- )
+   {: fault:n c :}
+   fault E-KEY = c KEYED? and if
+      construct key-fault rejected c KEY-FAULT!
+   then ;
+
 \ Throws the fault of a rejected reply's status, E-QUOTA when its body says
 \ the quota is spent; a key the provider rejected keeps that it did, and a
 \ send answered 429 that it was throttled.
@@ -3778,9 +3786,7 @@ TASK:+USER CHARGES nullable<charge>
    status CURL:HTTP-STATUS>N 429 = if c THROTTLED! then
    body [: QUOTA-BODY? ;] FOUND? if E-QUOTA throw then
    status body STATUS-FAULT {: fault:n :}
-   fault E-KEY = c KEYED? and if
-      construct key-fault rejected c KEY-FAULT!
-   then
+   fault c KEEP-REJECTED-KEY
    fault E-CONFIG = if c UNKNOWN-MODEL then
    fault throw ;
 
@@ -3955,6 +3961,11 @@ TASK:+USER CHARGES nullable<charge>
    c CONTENT-BUF BUF:LEN@ BUF:BLEN>N c MODEL-CALL:INCOMPLETE-U !
    E-INCOMPLETE throw ;
 
+\ OpenAI's code for a key it rejects, which its error-code guide does not list
+\ and its own client reads:
+\ https://github.com/openai/openai-cli/blob/main/internal/app/api_auth_guidance.go
+: KEY-CODE? ( JSON:value -- bool ) s" invalid_api_key" JSON:STRING= ;
+
 \ The fault a failed reply's error object names: a spent quota, else by its
 \ code; an error that names no code, absent or null, is the provider's own
 \ failure, unavailable, since a failure the request causes names its code.
@@ -3968,6 +3979,7 @@ TASK:+USER CHARGES nullable<charge>
    v JSON:NULL? if E-UNAVAILABLE exit then
    v JSON:STRING? 0= if E-HTTP exit then
    v s" context_length_exceeded" JSON:STRING= if E-CAPACITY exit then
+   v KEY-CODE? if E-KEY exit then
    v THROTTLE-CODE? if E-UNAVAILABLE exit then
    v s" server_error" JSON:STRING= if E-UNAVAILABLE exit then
    v s" server_is_overloaded" JSON:STRING= if E-UNAVAILABLE exit then
@@ -3975,14 +3987,16 @@ TASK:+USER CHARGES nullable<charge>
    E-HTTP ;
 
 \ Keeps a failed reply's error message as the call's error text, its code,
-\ the wait it asks for and whether its code says the send was throttled;
-\ answers the fault it names.
+\ the wait it asks for and whether its code says the send was throttled or the
+\ provider rejected the key; answers the fault it names.
 : KEEP-FAILURE ( JSON:value ^call -- n )
    {: e c :}
    e c ERROR-TEXT
    e c ERROR-CODE
    e c KEEP-BACKOFF
-   e ERROR-FAULT ;
+   e ERROR-FAULT {: fault:n :}
+   fault c KEEP-REJECTED-KEY
+   fault ;
 
 : READ-FAILURE ( JSON:value ^call -- )
    {: v c :}

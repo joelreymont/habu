@@ -3134,14 +3134,14 @@ atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3167`
 taking the mark, the worker's other notifiers posting a hint (`Foreign`:
 `COUNT` in Zen's src/chain.f, `WOKEN` in Zen's src/jobs/turns.f and
 the render pool's `POOL-WAKE` in Zen's src/document/read.f,
-`WAKE-STARTER src/lib/net/model.f:7288`, and curl's transfer loop waking a
+`WAKE-STARTER src/lib/net/model.f:7302`, and curl's transfer loop waking a
 transfer's owner in src/lib/net/curl.f), a wait inside a turn that takes a
 hint (`InnerTake`: `OWN-JOINED` in Zen's src/chain.f, `JOIN` in Zen's
 src/chain.f, `TURN` in Zen's src/model-step.f, `AWAITED` in
 Zen's src/jobs/turns.f and `POOL-TAKE` in Zen's src/document/read.f, and
 `TASK:WAIT src/lib/net/curl.f:3100`, `TASK:WAIT src/lib/net/curl.f:3503`,
 `TASK:WAIT src/lib/net/curl.f:3543` and
-`TASK:WAIT-MS src/lib/net/model.f:7283`) and the worker's stop, `TASK:HALT`
+`TASK:WAIT-MS src/lib/net/model.f:7297`) and the worker's stop, `TASK:HALT`
 (`Halt`). The worker's park holds at most one hint, as `TaskPark.tla`
 states: `TASK:WAKE src/lib/task.f:2052` leaves one, a wake while it holds one
 changes nothing, and `TASK:WAIT-MS src/lib/task.f:2042` takes it, then

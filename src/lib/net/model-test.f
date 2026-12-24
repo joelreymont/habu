@@ -833,6 +833,12 @@ $20 constant EPIPE
 \ OpenAI's error event when the account's credits are spent, as it was sent.
 : SPENT$ ( -- str )
    S\" {\qtype\q:\qerror\q,\qsequence_number\q:2,\qerror\q:{\qmessage\q:\qYou have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.\q,\qtype\q:\qinsufficient_quota\q,\qparam\q:null,\qcode\q:\qcredit_balance_exhausted\q}}" ;
+\ OpenAI's words for a key it rejects, and an error event that names one. It
+\ masks the key with stars, dots here: a star is PATTERN-LEN's.
+: BAD-KEY-TEXT$ ( -- str )
+   s" Incorrect API key provided: rej......key. You can find your API key at https://platform.openai.com/account/api-keys." ;
+: BAD-KEY$ ( -- str )
+   S\" {\qtype\q:\qerror\q,\qsequence_number\q:2,\qerror\q:{\qmessage\q:\qIncorrect API key provided: rej......key. You can find your API key at https://platform.openai.com/account/api-keys.\q,\qtype\q:\qinvalid_request_error\q,\qparam\q:null,\qcode\q:\qinvalid_api_key\q}}" ;
 \ An error event that names a rate limit.
 : RATE-LIMITED$ ( -- str )
    S\" {\qtype\q:\qerror\q,\qsequence_number\q:2,\qerror\q:{\qtype\q:\qtokens\q,\qcode\q:\qrate_limit_exceeded\q,\qmessage\q:\qRate limit reached.\q,\qparam\q:null}}" ;
@@ -989,6 +995,9 @@ $20 constant EPIPE
    t s" failed-slow" STR:= if
       response [: s" slow_down" s" Slow down." FAILED ;] FAILED$ STREAMED exit
    then
+   t s" failed-key" STR:= if
+      response [: s" invalid_api_key" BAD-KEY-TEXT$ FAILED ;] FAILED$ STREAMED exit
+   then
    \ A failed reply whose error's code is null.
    t s" failed-null" STR:= if
       response [:
@@ -1001,6 +1010,7 @@ $20 constant EPIPE
    t s" error-null" STR:= if response NULL-CODE$ true BAD-STREAM exit then
    t s" error-no-code" STR:= if response NO-CODE$ true BAD-STREAM exit then
    t s" error-quota" STR:= if response SPENT$ true BAD-STREAM exit then
+   t s" error-key" STR:= if response BAD-KEY$ true BAD-STREAM exit then
    t s" error-rate" STR:= if response RATE-LIMITED$ true BAD-STREAM exit then
    t s" error-overloaded" STR:= if response OVERLOADED$ true BAD-STREAM exit then
    t s" error-number-wait" STR:= if response NUMBER-WAIT$ true BAD-STREAM exit then
@@ -1173,8 +1183,10 @@ $20 constant EPIPE
    {: r:HTTP:request response:HTTP:response :}
    1 CALLS atomic-add drop
    r KEEP-BODY
-   r AUTHORIZED? 0= if response 401 HTTP:STATUS! exit then
+   \ A failure named comes before the key's check, so it can be how the
+   \ provider tells a key it rejects.
    r response FAILED-NEXT? if exit then
+   r AUTHORIZED? 0= if response 401 HTTP:STATUS! exit then
    r response r FIRST-TEXT REPLY ;
 
 
@@ -1520,6 +1532,8 @@ EXPORT FLAT-ERROR$
 EXPORT NESTED-ERROR$
 EXPORT NULL-CODE$
 EXPORT SPENT$
+EXPORT BAD-KEY-TEXT$
+EXPORT BAD-KEY$
 EXPORT FLEX-OUT$
 EXPORT NO-ID$
 EXPORT WIDE-DIMS
@@ -2103,6 +2117,8 @@ variable NOTE-U
    MODEL-PEER:SPENT$ BODY+ s"  in # ms" SB-APPEND
    s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
    PLACE+ SB-LOGGED
+   s" error-key" MODEL:E-KEY FAILS
+   s" failed-key" MODEL:E-KEY FAILS
    s" error-rate" MODEL:E-UNAVAILABLE FAILS
    s" error-overloaded" MODEL:E-UNAVAILABLE FAILS
    s" big" PREP M MODEL:CHAT MODEL-PEER:BIG$ STR:= ASSERT
@@ -5093,12 +5109,44 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    s" key" PERSON+ ;
 
 
-\ The provider rejects the stored key until another is stored: each resend
-\ reads the item again.
+\ The line of a key rejected inside a response of status 200, up to the
+\ provider's message.
+: TOLD-KEY ( str -- )
+   s" MODEL:E-KEY key service " ID-NOTED KEY-SERVICE$ SB-APPEND
+   s" , account " SB-APPEND ACCOUNT$ SB-APPEND
+   s" : rejected by the provider status 200 code invalid_api_key: " SB-APPEND
+   MODEL-PEER:BAD-KEY-TEXT$ SB-APPEND ;
+
+
+: EVENT-KEY-LINE ( str -- )
+   TOLD-KEY MODEL-PEER:BAD-KEY$ BODY+ s"  in # ms" SB-APPEND
+   s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
+   s" key" PERSON+ ;
+
+
+: FAILED-KEY-LINE ( str -- )
+   TOLD-KEY s"  in # ms" SB-APPEND s" response.failed" STREAM-TAIL
+   s" key" PERSON+ ;
+
+
+\ Stores a key the provider rejects, which it tells the next request as the
+\ scenario.
+: KEY-TOLD ( str -- ) s" rejected-key" STORE MODEL-PEER:FAIL-NEXT ;
+
+
+\ The provider rejects the stored key, with a 401, a stream's error event or a
+\ failed response, until another is stored: each resend reads the item again.
+\ No line holds the key.
 : KEY-MENDED ( -- )
    SERVICE$ ACCOUNT$ M MODEL:API-KEY!
    [: REJECTED-LINE ;] [: s" rejected-key" STORE ;] [: KEY$ STORE ;] 1
    RESTS-TWICE
+   [: EVENT-KEY-LINE ;] [: s" error-key" KEY-TOLD ;] [: KEY$ STORE ;] 1
+   RESTS-TWICE
+   [: FAILED-KEY-LINE ;] [: s" failed-key" KEY-TOLD ;] [: KEY$ STORE ;] 1
+   RESTS-TWICE
+   LOG$ s" rejected-key" STR:CONTAINS? 0= ASSERT
+   LOG$ KEY$ STR:CONTAINS? 0= ASSERT
    FIXTURE-KEY ;
 
 
@@ -5121,12 +5169,13 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 \ With RESEND-WAIT! on, a send that fails for want of the transport or the
 \ key's store rests, its one line a rest line. So does one the provider
 \ refuses for its account or key, a spent quota (a 429 or an error in a
-\ stream) or a rejected key, and one whose key store refuses the read, until
-\ a person has settled it. A missing key and a store that is not set up
-\ settle after no send with their one error line, as do a model the provider
-\ does not serve (a 404, or a 403 coded model_not_found), a rejection, a bad
-\ request, or an incomplete answer after one, each with its one failure
-\ line, but for a warm's answer its output limit cut.
+\ stream) or a rejected key (a 401, a 403 or an error in a response), and one
+\ whose key store refuses the read, until a person has settled it. A missing
+\ key and a store that is not set up settle after no send with their one error
+\ line, as do a model the provider does not serve (a 404, or a 403 coded
+\ model_not_found), a rejection, a bad request, or an incomplete answer after
+\ one, each with its one failure line, but for a warm's answer its output limit
+\ cut.
 : WHAT-RESTS ( -- )
    60000 M MODEL:RESEND-WAIT!
    NOTE$ M MODEL:LOG-NOTE!
