@@ -9,6 +9,7 @@ private
 \ The target's name when CORE supports it, else empty.
 : SUPPORTED-LABEL ( profile-id -- str )
    {: p:profile-id :}
+   p PROFILE-OS RTARGET-OS:IOS RTARGET-OS:EQ if s" " exit then
    p dup DEFAULT-FEATURES RTARGET-RESOLVED--TARGET:MAKE CORE
    MATCH core-result
       supported OF drop p LABEL ENDOF
@@ -30,6 +31,8 @@ public
 
 : NATIVE-BINDING ( resolved-target -- CBIND:binding )
    {: target:resolved-target :}
+   \ iOS has a compiler contract, but no device image/runtime binding yet.
+   target OS@ RTARGET-OS:IOS RTARGET-OS:EQ if target UNSUPPORTED then
    target CORE MATCH core-result
       supported OF
          CNUM-OVERFLOW:WRAP CNUM-FLOAT--MODEL:IEEE754

@@ -2,6 +2,7 @@
 \ `bin/hb --load test/compiler/target-resolve.f`.
 require src/lib/test/assert.f
 require src/compiler/target/model.f
+require src/compiler/target.f
 
 package TARGET-RESOLVE-TEST
 private
@@ -34,11 +35,23 @@ private
       unsupported OF false ENDOF
    ;MATCH TTRUE ;
 
+: T04 ( -- )
+   s" T04 iOS is a distinct Darwin ARM64 device target" T-LABEL
+   s" ios-aarch64" RTARGET:RESOLVE {: ios :}
+   s" aarch64-apple-ios" RTARGET:RESOLVE ios RTARGET:SAME? TTRUE
+   ios DARWIN RTARGET:SAME? 0= TTRUE
+   ios RTARGET:OS@ RTARGET-OS:IOS RTARGET-OS:EQ TTRUE
+   ios RTARGET:IMAGE@ RTARGET-IMAGE:MACHO RTARGET-IMAGE:EQ TTRUE
+   ios RTARGET:CORE MATCH RTARGET:core-result
+      supported OF CTARGET:ABI@ CTARGET-ABI:AAPCS64-DARWIN CTARGET-ABI:EQ ENDOF
+      unsupported OF false ENDOF
+   ;MATCH TTRUE ;
+
 : ARTIFACT ( -- )
    s" target-resolve profile=" type RTARGET:HOST-TARGET RTARGET:PROFILE$ type cr
    s" target-resolve windows-core=unsupported" type cr ;
 
 : RUN ( -- )
-   T-RESET T01 T03 ARTIFACT T-REPORT ;
+   T-RESET T01 T03 T04 ARTIFACT T-REPORT ;
 RUN
 ;package

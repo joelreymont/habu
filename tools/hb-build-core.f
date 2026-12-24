@@ -923,6 +923,7 @@ TYPED-VARIABLE PRIMS-LOADED? bool       \ PRIMS-BODY's walk has loaded src/habu/
       TARGET @ RTARGET:OS@ MATCH RTARGET:os
          linux OF s" src/os/linux-x86-64/kernel.f" REQUIRE-FILE ENDOF
          macos OF TARGET @ RTARGET:UNSUPPORTED ENDOF
+         ios OF TARGET @ RTARGET:UNSUPPORTED ENDOF
          windows OF s" src/os/windows-x86-64/kernel.f" REQUIRE-FILE ENDOF
          none OF TARGET @ RTARGET:UNSUPPORTED ENDOF
       ;MATCH

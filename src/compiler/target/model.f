@@ -14,6 +14,7 @@ ENUM profile-id DERIVE eq
    x86-64-pc-windows-msvc
    wasm32-unknown-unknown
    wasm64-unknown-unknown
+   aarch64-apple-ios
 ;ENUM
 
 ENUM native-profile-id DERIVE eq
@@ -36,6 +37,7 @@ ENUM os DERIVE eq
    macos
    windows
    none
+   ios
 ;ENUM
 
 STRUCTURE resolved-target
@@ -52,6 +54,7 @@ ENUM core-result
 : PLATFORM-NAME ( profile-id -- str )
    MATCH profile-id
       aarch64-apple-darwin OF s" macos-aarch64" ENDOF
+      aarch64-apple-ios OF s" ios-aarch64" ENDOF
       aarch64-unknown-linux-gnu OF s" linux-aarch64" ENDOF
       x86-64-unknown-linux-gnu OF s" linux-x86-64" ENDOF
       wasm32-unknown-unknown OF s" wasm" ENDOF
@@ -65,6 +68,7 @@ private
 : PROFILE-ARCH ( profile-id -- CTARGET:arch )
    MATCH profile-id
       aarch64-apple-darwin OF CTARGET-ARCH:AARCH64 ENDOF
+      aarch64-apple-ios OF CTARGET-ARCH:AARCH64 ENDOF
       aarch64-unknown-linux-gnu OF CTARGET-ARCH:AARCH64 ENDOF
       x86-64-unknown-linux-gnu OF CTARGET-ARCH:X86-64 ENDOF
       aarch64-pc-windows-msvc OF CTARGET-ARCH:AARCH64 ENDOF
@@ -76,6 +80,7 @@ private
 : PROFILE-OS ( profile-id -- os )
    MATCH profile-id
       aarch64-apple-darwin OF RTARGET-OS:MACOS ENDOF
+      aarch64-apple-ios OF RTARGET-OS:IOS ENDOF
       aarch64-unknown-linux-gnu OF RTARGET-OS:LINUX ENDOF
       x86-64-unknown-linux-gnu OF RTARGET-OS:LINUX ENDOF
       aarch64-pc-windows-msvc OF RTARGET-OS:WINDOWS ENDOF
@@ -89,6 +94,7 @@ private
       wasm32-unknown-unknown OF CTARGET-PTR--WIDTH:BITS32 ENDOF
       wasm64-unknown-unknown OF CTARGET-PTR--WIDTH:BITS64 ENDOF
       aarch64-apple-darwin OF CTARGET-PTR--WIDTH:BITS64 ENDOF
+      aarch64-apple-ios OF CTARGET-PTR--WIDTH:BITS64 ENDOF
       aarch64-unknown-linux-gnu OF CTARGET-PTR--WIDTH:BITS64 ENDOF
       x86-64-unknown-linux-gnu OF CTARGET-PTR--WIDTH:BITS64 ENDOF
       aarch64-pc-windows-msvc OF CTARGET-PTR--WIDTH:BITS64 ENDOF
@@ -98,6 +104,7 @@ private
 : PROFILE-IMAGE ( profile-id -- image )
    MATCH profile-id
       aarch64-apple-darwin OF RTARGET-IMAGE:MACHO ENDOF
+      aarch64-apple-ios OF RTARGET-IMAGE:MACHO ENDOF
       aarch64-unknown-linux-gnu OF RTARGET-IMAGE:ELF ENDOF
       x86-64-unknown-linux-gnu OF RTARGET-IMAGE:ELF ENDOF
       aarch64-pc-windows-msvc OF RTARGET-IMAGE:PE ENDOF
@@ -114,6 +121,7 @@ private
       wasm32-unknown-unknown OF CTARGET:F-BASE CTARGET:F-SCALAR-FP CTARGET:WITH ENDOF
       wasm64-unknown-unknown OF CTARGET:F-BASE CTARGET:F-SCALAR-FP CTARGET:WITH ENDOF
       aarch64-apple-darwin OF CTARGET:F-BASE CTARGET:F-FP CTARGET:WITH ENDOF
+      aarch64-apple-ios OF CTARGET:F-BASE CTARGET:F-FP CTARGET:WITH ENDOF
       aarch64-unknown-linux-gnu OF CTARGET:F-BASE CTARGET:F-FP CTARGET:WITH ENDOF
       x86-64-unknown-linux-gnu OF CTARGET:F-BASE CTARGET:F-FP CTARGET:WITH ENDOF
       aarch64-pc-windows-msvc OF CTARGET:F-BASE CTARGET:F-FP CTARGET:WITH ENDOF
@@ -123,6 +131,7 @@ private
 : LABEL ( profile-id -- str )
    MATCH profile-id
       aarch64-apple-darwin OF s" aarch64-apple-darwin" ENDOF
+      aarch64-apple-ios OF s" aarch64-apple-ios" ENDOF
       aarch64-unknown-linux-gnu OF s" aarch64-unknown-linux-gnu" ENDOF
       x86-64-unknown-linux-gnu OF s" x86_64-unknown-linux-gnu" ENDOF
       aarch64-pc-windows-msvc OF s" aarch64-pc-windows-msvc" ENDOF
@@ -142,7 +151,8 @@ private
    RTARGET-PROFILE--ID:AARCH64-PC-WINDOWS-MSVC q execute
    RTARGET-PROFILE--ID:X86-64-PC-WINDOWS-MSVC q execute
    RTARGET-PROFILE--ID:WASM32-UNKNOWN-UNKNOWN q execute
-   RTARGET-PROFILE--ID:WASM64-UNKNOWN-UNKNOWN q execute ;
+   RTARGET-PROFILE--ID:WASM64-UNKNOWN-UNKNOWN q execute
+   RTARGET-PROFILE--ID:AARCH64-APPLE-IOS q execute ;
 
 \ The profile found and true; else p and true when NAMES spells p as the name.
 : FIND-STEP ( profile-id bool profile-id str [ profile-id -- str ] -- profile-id bool )
@@ -257,6 +267,7 @@ public
    p PROFILE-ARCH
    p MATCH profile-id
       aarch64-apple-darwin OF CTARGET-ABI:AAPCS64-DARWIN ENDOF
+      aarch64-apple-ios OF CTARGET-ABI:AAPCS64-DARWIN ENDOF
       aarch64-unknown-linux-gnu OF CTARGET-ABI:AAPCS64-LINUX ENDOF
       x86-64-unknown-linux-gnu OF CTARGET-ABI:SYSV-AMD64 ENDOF
       wasm32-unknown-unknown OF CTARGET-ABI:HABU-WASM-CELL64-V1 ENDOF
