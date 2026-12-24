@@ -2669,7 +2669,7 @@ package LIBC-OS
 EXPORT CODE:START-CELL
 EXPORT CODE:END-CELL
 
-: SLOT, ( str -- )   16 XREG-RBASE RBASE-CELL LDR,  SLOT-AT, ;
+: SLOT, ( str -- )   HB-TARGET-IOS? 0= if 16 XREG-RBASE RBASE-CELL LDR, then SLOT-AT, ;
 
 \ Copy [x1, x2) of the region to the same offsets x12 bytes away, a cell at a
 \ time; x1 and x2 are 8-byte aligned. Clobbers x1, x3, x4.

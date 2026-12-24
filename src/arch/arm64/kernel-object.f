@@ -52,6 +52,7 @@ variable K0                          \ the kernel's first word position
 : EMIT ( bool -- )
    {: engine:bool :}
    ENGINE-EMIT:OPEN
+   HB-TARGET-IOS? if MACHO:IOS-IMPORTS-RESET then
    engine if ENGINE-EMIT:LINK-SCOPE-ENTRIES then
    engine if 8 else 4 then 0 ?do A64ICODE:LBL i TAIL A64ICODE:LABEL! loop
    A64ICODE:LBL {: entry:label :}
@@ -219,7 +220,9 @@ variable K0                          \ the kernel's first word position
    s" HBKERNEL" SPAN+  4 0 ?do 0 U64+ loop
    CODE+ LABELS+ REFS+ DATA-SPANS+ FIXUPS+ PRIMS+
    engine SCOPES+  engine SYMBOLS+  engine PRESETS+
-   MACHO:IMPORTS ['] MACHO:IMPORT$ IMPORTS+  ELF:IMPORTS ['] ELF:IMPORT$ IMPORTS+
+   HB-TARGET-IOS? if MACHO:IOS-IMPORTS$ NAME+
+   else MACHO:IMPORTS ['] MACHO:IMPORT$ IMPORTS+ then
+   ELF:IMPORTS ['] ELF:IMPORT$ IMPORTS+
    0 U64+                        \ no PE imports
    CHECK-ENTRIES+
    SUM

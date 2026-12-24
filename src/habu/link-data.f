@@ -103,6 +103,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 
 \ Device DATA has no fixed base; the final text extent determines it.
 variable IOS-DATA-BASE
+TYPED-VARIABLE IOS-LIVE-IMPORTS str SCRATCH-ONLY
 : IOS? ( -- bool ) TARGET @ RTARGET:OS@ RTARGET-OS:IOS RTARGET-OS:EQ ;
 
 \ A host address in the open space at its linked DATA address.
@@ -744,9 +745,11 @@ variable MACHO-RUN-BYTES
    image RTARGET-IMAGE:MACHO RTARGET-IMAGE:EQ if
       PREPARE-MACHO-TAIL
       IOS? if
-         NATIVE:TEXT-VA BAND-END @ 7 + -8 and CARRIER-N @ +
-         NATIVE:MACHO-IMPORTS$ MACHO:IOS-DATA-VA IOS-DATA-BASE !
+         NATIVE:MACHO-IMPORTS$ MACHO:LIVE-IMPORTS IOS-LIVE-IMPORTS !
+         BAND-END @ 7 + -8 and CARRIER-N @ + {: textlen:n :}
+         NATIVE:TEXT-VA textlen IOS-LIVE-IMPORTS @ MACHO:IOS-DATA-VA IOS-DATA-BASE !
          NATIVE:TEXT-VA IOS-DATA-BASE @ A64ICODE:DATA-BASE!
+         NATIVE:TEXT-VA dup textlen MACHO:IOS-GOT-VA A64ICODE:IMPORT-BASE!
       then
       ['] DATA-ADDRESS IOS? PLACE-LAID
       MACHO-TAIL, exit

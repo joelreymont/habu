@@ -129,6 +129,7 @@ public
 \ x16 = the named import's address, read from the GOT each run (an image saves
 \ none), from x16 = this run's __text base. Clobbers x15, x17.
 : SLOT-AT, ( str -- ) {: name:str :}
+   HB-TARGET-IOS? if 16 name MACHO:IOS-IMPORT-SLOT IMPORT-ADDRESS, exit then
    15 CODE-OFF LIT64,  16 16 15 SUB,
    17 16 IMAGE-TEXT-SIZE-OFF LDR,
    15 CODE-OFF LIT64,  17 17 15 ADD,  15 $3FFF LIT64,

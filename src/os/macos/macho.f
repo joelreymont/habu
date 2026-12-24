@@ -81,6 +81,75 @@ public
    SB-RESET  s" macho: no such import " SB-APPEND  s SB-APPEND
    SB$ EXIT-STATUS:IMAGE die ;
 
+\ A device kernel records imports while emitting. The original table
+\ travels in its kernel object; the final link retains only live slots.
+DYNAMIC-BUFFER IOS-NAMES u8
+variable IOS-NAMES-U
+DYNAMIC-BUFFER LIVE-NAMES u8
+variable LIVE-NAMES-U
+DYNAMIC-BUFFER LIVE-MAP n
+
+: IOS-IMPORTS-RESET ( -- ) 0 IOS-NAMES-U ! ;
+: IOS-IMPORTS$ ( -- str ) IOS-NAMES-U @ 0= if s" " exit then 0 IOS-NAMES IOS-NAMES-U @ >str ;
+
+: IOS-IMPORT-SLOT ( str -- n )
+   {: name:str :}
+   IOS-IMPORTS$ IMPORT-NAMES:SPAN!
+   0 0
+   begin dup IMPORT-NAMES:END? 0= while
+      dup IMPORT-NAMES:NAME-AT name STR:= if drop exit then
+      IMPORT-NAMES:NEXT-AT swap 1+ swap
+   repeat drop
+   IOS-NAMES-U @ {: at:n :}
+   at name STR:LEN + 1+ IOS-NAMES-RESERVE
+   name STR:DATA at IOS-NAMES name STR:LEN BYTE-COPY
+   0 at name STR:LEN + IOS-NAMES c!
+   name STR:LEN 1+ IOS-NAMES-U +! ;
+
+private
+
+: LIVE-ONE ( n n n -- n n )
+   {: slot:n at:n idx:n :}
+   at IMPORT-NAMES:NAME-AT {: name:str :}
+   idx LIVE-MAP @ -2 = if
+      slot idx LIVE-MAP !
+      LIVE-NAMES-U @ {: dst:n :}
+      dst name STR:LEN + 1+ LIVE-NAMES-RESERVE
+      name STR:DATA dst LIVE-NAMES name STR:LEN BYTE-COPY
+      0 dst name STR:LEN + LIVE-NAMES c!
+      name STR:LEN 1+ LIVE-NAMES-U +!
+      slot 1+
+   else slot then
+   at name STR:LEN + 1+ ;
+
+public
+
+\ Select in original slot order, regardless of the order of live sites.
+\ Retained references get the new slot; deleted code gets no GOT entry.
+: LIVE-IMPORTS ( str -- str )
+   IMPORT-NAMES:SPAN!
+   IMPORT-NAMES:COUNT {: count:n :}
+   count LIVE-MAP-RESERVE
+   count 0 ?do -1 i LIVE-MAP ! loop
+   REFS 0 ?do
+      i REF-KIND FX-IMPORT = if
+         i REF-TARGET {: slot:n :}
+         slot 0< slot count >= or if
+            s" macho: reference to an absent import slot" EXIT-STATUS:IMAGE die
+         then
+         -2 slot LIVE-MAP !
+      then
+   loop
+   0 LIVE-NAMES-U !
+   0 0 count 0 ?do i LIVE-ONE loop 2drop
+   REFS 0 ?do
+      i REF-KIND FX-IMPORT = if
+         i REF-TARGET LIVE-MAP @ i REF-TARGET!
+      then
+   loop
+   LIVE-NAMES-U @ 0= if s" " exit then
+   0 LIVE-NAMES LIVE-NAMES-U @ >str ;
+
 \ Slot n's cell, as a byte offset from the GOT's start.
 : SLOT-OFF ( n -- n ) 8 * ;
 private
@@ -194,6 +263,10 @@ variable NCMDS
 : VA+ ( n -- n ) VMBASE @ + ;
 
 public
+: IOS-GOT-VA ( n n -- n )
+   {: va:n textlen:n :}
+   va CODE-OFF - textlen TEXT-BYTES + ;
+
 : IOS-DATA-VA ( n n str -- n )
    {: va:n textlen:n imports:str :}
    imports IMPORT-NAMES:SPAN!

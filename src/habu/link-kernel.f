@@ -549,7 +549,7 @@ variable N-KEPT
 \ The position of record k's label.
 : REF-POS ( n -- n )
    X64? if X64CODE:REF-LABEL LABEL-K exit then
-   dup A64ICODE:REF-KIND A64ICODE:FX-DATA = if drop -1 exit then
+   dup A64ICODE:REF-LABEL? 0= if drop -1 exit then
    A64ICODE:REF-LABEL LABEL-POS ;
 
 

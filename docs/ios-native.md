@@ -164,6 +164,20 @@ The desktop variable/string ARM64 cross-built images match the earlier
 ones byte-for-byte. The target, linker, spec-cites, task-area and ffi-cabi
 native suites pass.
 
+### Device imports
+
+The device kernel's emitted import references are ADRP/LDR pairs, recorded
+with their original name-table slot and carried through the kernel object.
+Code removal discards the corresponding records. Final placement compacts
+only the names kept by reachable code and resolves the pairs at the exact
+GOT address, including calls before the main DATA register exists. The
+device layout uses that same compact import table to locate DATA. A real
+Mach-O fixture removes a dead fork import, retains calloc and free,
+checks both uses of a duplicate import and the final two-entry chained
+fixups table. Existing desktop ARM64 stripped outputs are byte-identical;
+spec-cites, compiler-target-resolve, and linker pass. The iOS libc ABI and
+unsupported-operation availability remain to be connected to this path.
+
 ## Rebuild the Linux x86 host from the published seed
 
 Use the trusted ee20201c x86-64 seed and the staged host procedure in

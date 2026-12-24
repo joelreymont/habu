@@ -207,11 +207,44 @@ variable FIXUPS-CMD
    $1018 FIELD32 $F9400020 T=
    $101C FIELD32 $D65F03C0 T= ;
 
+\ The final image must not bind the import from a cut routine; retained loads
+\ still name their original functions after the GOT is compacted.
+: T08 ( -- )
+   s" T08 device imports follow retained code" T-LABEL
+   A64ICODE:ASM-INIT
+   MACHO:IOS-IMPORTS-RESET
+   16 s" fork" MACHO:IOS-IMPORT-SLOT A64ICODE:IMPORT-ADDRESS,
+   16 s" calloc" MACHO:IOS-IMPORT-SLOT A64ICODE:IMPORT-ADDRESS,
+   16 s" free" MACHO:IOS-IMPORT-SLOT A64ICODE:IMPORT-ADDRESS,
+   16 s" calloc" MACHO:IOS-IMPORT-SLOT A64ICODE:IMPORT-ADDRESS,
+   A64ICODE:RET,
+   2 0 KEPT !
+   A64ICODE:ASM-CP @ 1 KEPT !
+   0 KEPT 1 0 A64ICODE:CUT
+   MACHO:IOS-IMPORTS$ MACHO:LIVE-IMPORTS {: imports:str :}
+   imports s\" calloc\x00free\x00" STR:= TTRUE
+   $100001000 dup A64ICODE:ASM-LEN MACHO:IOS-GOT-VA A64ICODE:IMPORT-BASE!
+   MACHO:ASM-CODE $100001000 imports $110000 $1B0100 $6008 MACHO:BUILD-IOS-IMAGE IMG-DROP
+   $1000 FIELD32 $F0000010 T=
+   $1004 FIELD32 $F9400210 T=
+   $1008 FIELD32 $F0000010 T=
+   $100C FIELD32 $F9400610 T=
+   $1010 FIELD32 $F0000010 T=
+   $1014 FIELD32 $F9400210 T=
+   $1018 FIELD32 $D65F03C0 T=
+   32 CURSOR !
+   IMAGE-BYTES:MBUF 16 + LE:U32@ 0 ?do
+      CURSOR @ FIELD32 $80000034 = if
+         CURSOR @ 8 + FIELD32 16 + FIELD32 2 T=
+      then
+      CURSOR @ 4 + FIELD32 CURSOR +!
+   loop ;
+
 : ARTIFACT ( -- )
    s" target-resolve profile=" type RTARGET:HOST-TARGET RTARGET:PROFILE$ type cr
    s" target-resolve windows-core=unsupported" type cr ;
 
 : RUN ( -- )
-   T-RESET T01 T03 T04 T05 T06 T07 ARTIFACT T-REPORT ;
+   T-RESET T01 T03 T04 T05 T06 T07 T08 ARTIFACT T-REPORT ;
 RUN
 ;package

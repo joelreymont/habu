@@ -101,6 +101,7 @@ DYNAMIC-BUFFER CUT-MAP n
 public
 
 5 constant FX-DATA                  \ ADRP/ADD: DATA offset, resolved after final placement
+6 constant FX-IMPORT                \ ADRP/LDR: import slot, resolved after cutting
 
 \ Stack only: BR-EMIT reads BKIND and BBASE after it. Callers add records in
 \ ascending site order (REFS).
@@ -152,6 +153,14 @@ public
    {: reg:n off:n :}
    ASM-CP @ off FX-DATA REF-TARGET+
    reg 0 0 ENC-ADRP-ADD swap EMITW EMITW ;
+
+\ A device import's original slot is an external reference. Its GOT
+\ address is PC-relative, including before startup establishes x20.
+: IMPORT-ADDRESS, ( n n -- )
+   {: reg:n slot:n :}
+   ASM-CP @ slot FX-IMPORT REF-TARGET+
+   reg 0 ENC-ADRP EMITW
+   reg reg 0 ENC-LDR EMITW ;
 
 : PATCH ( n n -- )
    I-N ! I-W !
@@ -248,8 +257,11 @@ public
 : REFS ( -- n ) NREF @ ;
 : REF-SITE ( n -- n ) REF-SITES @ ;
 : REF-TARGET ( n -- n ) REF-TARGETS @ ;
+: REF-TARGET! ( n n -- ) REF-TARGETS ! ;
 : REF-LABEL ( n -- label ) REF-TARGET >LABEL ;
 : REF-KIND ( n -- n ) REF-KINDS @ ;
+: REF-LABEL? ( n -- bool )
+   REF-KIND dup FX-DATA <> swap FX-IMPORT <> and ;
 
 \ Data spans ascend and never overlap.
 : DATA-SPANS ( -- n ) NSPAN @ ;
@@ -573,7 +585,7 @@ TYPED-VARIABLE CUT-RANGES nullable<n> SCRATCH-ONLY
 : MAP-CELL ( n -- ^n ) CUT-FROM @ - CUT-MAP ;
 : DATA-REF? ( n -- bool ) REF-KINDS @ FX-DATA = ;
 : REF-POS ( n -- n )
-   dup DATA-REF? if drop -1 exit then
+   dup REF-LABEL? 0= if drop -1 exit then
    REF-TARGETS @ LBLP @ ;
 
 \ A position after the cut: itself outside [CUT-FROM, ASM-CP], else its map
@@ -617,9 +629,10 @@ TYPED-VARIABLE CUT-RANGES nullable<n> SCRATCH-ONLY
    CUT-NEW @ ASM-CP @ MAP-CELL ! ;
 
 
-\ LOFF, DLBL, and a DATA address pair each span two words.
+\ LOFF, DLBL, and DATA/import address pairs each span two words.
 : TWO-WORD? ( n -- bool )
-   REF-KINDS @ dup FX-LOFF = over FX-CELL = or swap FX-DATA = or ;
+   REF-KINDS @ dup FX-LOFF = over FX-CELL = or
+   over FX-DATA = or swap FX-IMPORT = or ;
 
 \ A site's two words are split when only one is kept: kept words stay adjacent.
 : PAIR-SPLIT? ( n -- bool ) dup SITE-KEPT? swap 1 + SITE-KEPT? xor ;
@@ -629,7 +642,7 @@ TYPED-VARIABLE CUT-RANGES nullable<n> SCRATCH-ONLY
 : ?REFS ( -- )
    0 CUT-I !
    BEGIN CUT-I @ NREF @ < WHILE
-      CUT-I @ DATA-REF? 0= if
+      CUT-I @ REF-LABEL? if
          CUT-I @ REF-SITES @ CUT-FROM @ >=  CUT-I @ REF-POS 0 <  and if
             s" icode: a pending reference lies in the cut region" EXIT-STATUS:ENCODE die
          then
@@ -731,6 +744,23 @@ public
          i REF-SITE {: site:n :}
          site CW@ c@ $1F and
          data i REF-TARGET + text site 4 * + ENC-ADRP-ADD
+         $FFFFFFFF site UNPATCH
+         $FFFFFFFF site 1+ UNPATCH
+         site 1+ PATCH site PATCH
+      then
+   loop ;
+
+\ The retained, compacted GOT slots are resolved at final placement.
+\ ADRP/LDR share the image slide and do not need a main-region register.
+: IMPORT-BASE! ( n n -- )
+   {: text:n got:n :}
+   REFS 0 ?do
+      i REF-KIND FX-IMPORT = if
+         i REF-SITE {: site:n :}
+         site CW@ c@ $1F and {: reg:n :}
+         got i REF-TARGET 8 * + {: addr:n :}
+         reg addr 12 rshift text site 4 * + 12 rshift - ENC-ADRP
+         reg reg addr $FFF and ENC-LDR
          $FFFFFFFF site UNPATCH
          $FFFFFFFF site 1+ UNPATCH
          site 1+ PATCH site PATCH

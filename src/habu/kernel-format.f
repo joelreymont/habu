@@ -7,7 +7,7 @@
 \ multiple of 8.
 \   code        its length in bytes, then the bytes padded as a name's
 \   labels      n, then each label's position, -1 while unbound
-\   references  n, then each one's site, label and kind
+\   references  n, then each one's site, target and kind
 \   data spans  n, then each span's first and end position; x86-64 adds the
 \               last byte of each instruction control never passes on from
 \   fixups      n, then each pending one's site, label and kind
