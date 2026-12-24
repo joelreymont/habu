@@ -116,8 +116,10 @@ public
 \ walk that control ends there.
 : OS-EXIT, ( -- )  NR-EXIT-GROUP SYS-CALL,  BRK, ;
 
+\ open(path, O_CLOEXEC, 0): read-only and close-on-exec, so no program a
+\ child execs holds it (O_CLOEXEC $1000000, xnu bsd/sys/fcntl.h).
 : OS-OPEN-RD ( n -- )
-   0 swap 0 ADDI,  1 0 MOVZ,  2 0 MOVZ,  NR-OPEN SYS, ;
+   0 swap 0 ADDI,  1 $1000000 LIT64,  2 0 MOVZ,  NR-OPEN SYS, ;
 
 \ x(n) = this thread's Mach thread port. The trap adds a user reference to the
 \ port on every call; the caller gives it back with OS-THREAD-RELEASE.

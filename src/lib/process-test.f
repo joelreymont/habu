@@ -248,6 +248,27 @@ create PT-RUN-OUT-BUF PATH-CAP allot
    pid >PID PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T=
    PT-FORK-CELL @ 7 T= ;
 
+\ open-rd opens close-on-exec: a forked child that execs a shell leaves the
+\ descriptor behind, so the shell's `test ! -e /dev/fd/N` exits 0.
+: TEST-PROC-FORK-EXEC-OPEN-RD ( -- )
+   s" /dev/null" FS:>PATHZ open-rd {: fd:n :}
+   fd 0 < if E-FS-OPEN throw then
+   SB-RESET  s" test ! -e /dev/fd/" SB-APPEND  fd FMT:SB-INT
+   PROC-ARGV-RESET
+   s" -c" PROC-ARGV+
+   SB$ PROC-ARGV+
+   s" /bin/sh" PROC-ARGV-PREPARE {: path:^ argv:^ :}
+   PROC-ARGV-N @ COUNT>N 1+ >IDX PROC-ARGV-SLOT {: envp:^ :}
+   PROC-FORK:CHECKED PID>N {: pid:n :}
+   pid 0= if
+      path argv envp execve drop
+      127 PT-FORK-EXIT
+   then
+   PROC-ARGV-RESET
+   fd close
+   s" open-rd: a forked child's exec does not keep the descriptor" T-LABEL
+   pid >PID PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T= ;
+
 : TEST-PROC-WAIT-OUTCOME-EXIT ( -- )
    s" /usr/bin/false" -1 >FD -1 >FD -1 >FD PROCESS:SPAWN-IO PROCESS:WAIT
    MATCH PROCESS:status
@@ -1519,6 +1540,7 @@ variable PT-LOOKS                        \ the looks that ran
    TEST-PROC-WAIT-RC
    TEST-PROC-FORK-WAIT
    TEST-PROC-FORK-COW
+   TEST-PROC-FORK-EXEC-OPEN-RD
    TEST-PROC-WAIT-OUTCOME-EXIT
    TEST-PROC-WAIT-OUTCOME-SIGNAL
    TEST-PROC-OUTCOME>RC

@@ -238,12 +238,14 @@ $200 constant AT-REMOVEDIR
    RDI reg >R64 ASM-SINK ENC-MOV-RR  NR-TIMER-DELETE SYS, ;
 
 \ ---- the kernel-argument translators -----------------------------------------
-\ openat(AT_FDCWD, path, 0, 0). The path register is set before AT_FDCWD so a
-\ caller may name rdi itself.
+\ openat(AT_FDCWD, path, O_CLOEXEC, 0): read-only and close-on-exec, so no
+\ program a child execs holds it (O_CLOEXEC $80000, Linux
+\ include/uapi/asm-generic/fcntl.h). The path register is set before AT_FDCWD
+\ so a caller may name rdi itself.
 : OS-OPEN-RD ( n -- ) {: pathreg:n :}
    RSI pathreg >R64 ASM-SINK ENC-MOV-RR         \ mov rsi, path
    RDI AT-FDCWD >IMM32 ASM-SINK ENC-MOV-RI32    \ mov rdi, AT_FDCWD
-   RDX ZERO-REG,                                 \ flags 0
+   RDX $80000 >IMM32 ASM-SINK ENC-MOV-RI32      \ flags O_CLOEXEC
    R10 ZERO-REG,                                 \ mode 0
    NR-OPEN SYS, ;
 

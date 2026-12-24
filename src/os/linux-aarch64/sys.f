@@ -121,9 +121,12 @@ public
 \ Never returns: the brk tells a link's reach walk that control ends there.
 : OS-EXIT, ( -- )  NR-EXIT-GROUP SYS-CALL,  BRK, ;
 
+\ openat(AT_FDCWD, path, O_CLOEXEC, 0): read-only and close-on-exec, so no
+\ program a child execs holds it (O_CLOEXEC $80000, Linux
+\ include/uapi/asm-generic/fcntl.h).
 : OS-OPEN-RD ( n -- )
    {: pathreg :}
-   1 pathreg 0 ADDI,  0 99 MOVN,  2 0 MOVZ,  3 0 MOVZ,  NR-OPEN SYS, ;
+   1 pathreg 0 ADDI,  0 99 MOVN,  2 $80000 LIT64,  3 0 MOVZ,  NR-OPEN SYS, ;
 
 \ x(n) = this thread's tid. Clobbers x0, x8 and x16.
 : OS-THREAD-HANDLE ( n -- )
