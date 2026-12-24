@@ -104,6 +104,8 @@ package HTTP
 : HTTP-TEST:IDLE! ( n -- ) IDLE-MS ! ;
 \ The rest read the newest live record, which the listener gives back once its
 \ connection's task ends: the caller keeps that task from ending.
+\ Its caller also keeps the request from ending: BODY-CLOSE deletes the vector
+\ it reads.
 : HTTP-TEST:BODY-TAKEN ( -- n )
    LIVE @ MATCH nullable
       none OF 0 ENDOF
@@ -126,7 +128,8 @@ package HTTP
 \ LOG has no public undoing: the cases after ACCESS-LOG-CASE run without it.
 : HTTP-TEST:UNLOG ( -- ) 0 LOGGING ! ;
 \ The record of the last request REFUSE answered, none until it runs; the
-\ caller keeps that connection open while it reads the record.
+\ caller keeps that connection open while it reads the record, and that request
+\ from ending while it reads what the request stored.
 TYPED-VARIABLE REFUSER nullable<conn>
 : HTTP-TEST:UNMARK ( -- ) NULLABLE:NONE REFUSER ! ;
 : HTTP-TEST:MARK ( -- ) SELF-CONN NULLABLE:SOME REFUSER ! ;
@@ -141,7 +144,8 @@ TYPED-VARIABLE REFUSER nullable<conn>
       none OF 0 ENDOF
       some OF BODY-GOT ENDOF
    ;MATCH ;
-\ Bytes of that request's body the server has stored, which a drain leaves 0.
+\ Bytes of that request's body the server has stored, which a drain leaves 0,
+\ read while that request has not ended.
 : HTTP-TEST:REFUSED-STORED ( -- n )
    REFUSER @ MATCH nullable
       none OF 0 ENDOF
@@ -5776,8 +5780,9 @@ variable LINES-FOUND
 
 $100000 constant HOARD-MOST       \ the largest hoarded block, past every block a small request takes
 $400 constant HOARD-LEAST         \ under every buffer a request is read into
-$400 constant FULL-DEADLINES      \ fills AIO's doubling heap; its next size is past the body block a request gives back
-70000 constant STARVED-BODY-BYTES \ past the 64 KiB from which a buffer is its own mapping
+$400 constant FULL-DEADLINES      \ fills AIO's doubling heap; its next size is past the body vector's block, all a body within its inline room gives back
+70000 constant STARVED-BODY-BYTES \ past the body vector's inline room: its read grows the vector
+HTTP:BODY-START-CAP constant STARVING-BODY-BYTES \ the body vector's inline room: its read grows nothing
 
 STRUCTURE hoarded DERIVE addr
    FIELD older nullable<hoarded>
@@ -5818,8 +5823,14 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    ;MATCH again ;
 
 
-: BODY-WHOLE ( HTTP:request -- )
-   HTTP:BODY$ STR:LEN STARVED-BODY-BYTES <> if E-BOOM throw then ;
+\ The handler holds every byte its request's Content-Length declared.
+: BODY-WHOLE ( HTTP:request -- ) {: asked:HTTP:request :}
+   asked s" content-length" HTTP:HEADER-OF$ drop STR:PARSE-POS
+   MATCH option
+      some OF ENDOF
+      none OF -1 ENDOF
+   ;MATCH
+   asked HTTP:BODY$ STR:LEN <> if E-BOOM throw then ;
 
 
 : STARVED-ANSWER ( HTTP:response -- )
@@ -5827,7 +5838,9 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    STARVE ;
 
 
-\ The body's block is unmapped as the request ends: the next has none.
+\ A body within the vector's inline room gives back only the vector's block as
+\ the request ends, which the next request's vector takes: a longer body there
+\ finds no room to grow.
 : STARVE-BODY ( HTTP:request HTTP:response -- )
    swap BODY-WHOLE
    STARVED-ANSWER ;
@@ -5843,7 +5856,9 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    FULL-DEADLINES 0 ?do ARM-DEADLINE loop ;
 
 
-\ Reading the body may be an AIO wait too, so it comes before the fill.
+\ Its body is within the vector's inline room, so the request gives back only
+\ the vector's block and the doubled deadline heap finds no room. Reading the
+\ body may be an AIO wait too, so it comes before the fill.
 : STARVE-WAIT ( HTTP:request HTTP:response -- )
    swap BODY-WHOLE
    FILL-DEADLINES
@@ -5873,34 +5888,34 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    s" GET" s" /api/starve-answer" [: STARVE-ANSWER ;] HTTP:ROUTE ;
 
 
-: PING-ASK ( ^VEC:vector<u8> -- )
-   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" swap VEC:APPEND ;
-
-
-: STARVED-HEADED ( str str ^VEC:vector<u8> -- ) {: path:str headers:str ask:^ :}
+: STARVED-HEADED ( str str n ^VEC:vector<u8> -- ) {: path:str headers:str len:n ask:^ :}
    s" POST " ask VEC:APPEND
    path ask VEC:APPEND
    s\"  HTTP/1.1\r\nHost: x\r\n" ask VEC:APPEND
    headers ask VEC:APPEND
    s" Content-Length: " ask VEC:APPEND
-   STARVED-BODY-BYTES FMT:INT$ ask VEC:APPEND
+   len FMT:INT$ ask VEC:APPEND
    s\" \r\n\r\n" ask VEC:APPEND
-   BIG-VALUE STARVED-BODY-BYTES >str ask VEC:APPEND ;
+   BIG-VALUE len >str ask VEC:APPEND ;
 
 
 : STARVED-POST ( str ^VEC:vector<u8> -- ) {: path:str ask:^ :}
-   path s" " ask STARVED-HEADED ;
+   path s" " STARVED-BODY-BYTES ask STARVED-HEADED ;
 
 
 \ The peer asks for the close, so the fault's 500 closes the connection
 \ however the drain of its body ends.
 : STARVE-FAULT-ASK ( ^VEC:vector<u8> -- ) {: ask:^ :}
-   s" /api/starve-fault" s\" Connection: close\r\n" ask STARVED-HEADED ;
+   s" /api/starve-fault" s\" Connection: close\r\n" STARVED-BODY-BYTES ask STARVED-HEADED ;
 
 
 : STARVE-BODY-ASK ( ^VEC:vector<u8> -- ) {: ask:^ :}
-   s" /api/starve-body" ask STARVED-POST
-   ask PING-ASK ;
+   s" /api/starve-body" s" " STARVING-BODY-BYTES ask STARVED-HEADED
+   s" /api/starve-body" ask STARVED-POST ;
+
+
+: STARVE-WAIT-ASK ( ^VEC:vector<u8> -- ) {: ask:^ :}
+   s" /api/starve-wait" s" " STARVING-BODY-BYTES ask STARVED-HEADED ;
 
 
 : STARVE-ANSWER-ASK ( ^VEC:vector<u8> -- )
@@ -5940,12 +5955,14 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    RES$ s" starved" STR:ENDS-WITH? TTRUE
    s" GET" s" /api/ping" FETCH 200 T=
-   [: s" /api/starve-body" swap STARVED-POST ;]
+   \ Its body is within the vector's inline room, so the request gives back only
+   \ the vector's block: the kept connection's wait is held to no block larger.
+   [: >r s" /api/starve-body" s" " STARVING-BODY-BYTES r> STARVED-HEADED ;]
    [: TCP4:SENDING TCP4:SHUTDOWN DROP-TCP-STATUS ;] STARVED-EXCHANGE
    s" a kept connection needs no room until a request begins" T-LABEL
    RESPONSES 1 T=
    RES$ s" starved" STR:ENDS-WITH? TTRUE
-   [: s" /api/starve-wait" swap STARVED-POST ;] [: drop ;] STARVED-EXCHANGE
+   [: STARVE-WAIT-ASK ;] [: drop ;] STARVED-EXCHANGE
    s" a failed wait for a request closes without an answer" T-LABEL
    RESPONSES 1 T=
    RES$ s" starved" STR:ENDS-WITH? TTRUE
@@ -5954,6 +5971,16 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    RESPONSES 1 T=
    s" HTTP/1.1 500 Internal Server Error" BEGINS? TTRUE
    RES$ S\" \qrequest_id\q:\qr6-2\q}" STR:ENDS-WITH? TTRUE
+   \ Part of a next request's head follows the wait's request: reading the rest
+   \ is an AIO wait the full deadline heap has no room for, a throw inside
+   \ READ-REQUEST on a kept connection.
+   [: dup STARVE-WAIT-ASK  s\" GET /api/ping HTTP/1.1\r\n" swap VEC:APPEND ;]
+   [: drop ;] STARVED-EXCHANGE
+   s" a failed head read on a kept connection is answered 500 and closed" T-LABEL
+   RESPONSES 2 T=
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   s" starvedHTTP/1.1 500 Internal Server Error" HAS? TTRUE
+   RES$ S\" \qrequest_id\q:\qr7-3\q}" STR:ENDS-WITH? TTRUE
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
    T-LABEL-CLEAR ;
@@ -5969,16 +5996,18 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    [: STARVED-READS ;] [: STDERR:;CAPTURE HTTP-TEST:UNLOG ;] finally
    READ-STDERR
    s" a failed read's access line names no other request" T-LABEL
-   ACCESS-LINES 13 T=
+   ACCESS-LINES 16 T=
    s" req r0-2 POST /api/starve-body 200 7 B " ACCESS? TTRUE
-   s" req r0-3 - - 500 91 B " ACCESS? TTRUE
+   s" req r0-3 POST /api/starve-body 500 91 B " ACCESS? TTRUE
    s" req r2-2 GET /api/starve-answer 200 7 B " ACCESS? TTRUE
    s" req r6-2 POST /api/starve-fault 500 91 B " ACCESS? TTRUE
+   s" req r7-3 - - 500 91 B " ACCESS? TTRUE
    s" each failure is one fault line and the linger after a 500 fails none" T-LABEL
-   ERR$ s"  error " STR:COUNT-SUB 3 T=
+   ERR$ s"  error " STR:COUNT-SUB 4 T=
    ERR$ s"  error http: request r0-3 failed, throw -3201 " STR:CONTAINS? TTRUE
    ERR$ s"  error http: connection failed, throw -3201 " STR:COUNT-SUB 1 T=
    ERR$ s"  error http: request r6-2 failed, throw -3201 " STR:CONTAINS? TTRUE
+   ERR$ s"  error http: request r7-3 failed, throw -3201 " STR:CONTAINS? TTRUE
    T-LABEL-CLEAR ;
 [then]
 HB-TARGET-LINUX? 0= [if]

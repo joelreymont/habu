@@ -1,11 +1,11 @@
 \ http-arena.f - per-connection storage for the HTTP/1.1 server
 \ (src/lib/net/http.f): one record per accepted connection, holding its task,
 \ its socket and what its request parses and answers, with one OS-backed span
-\ carved into the input buffer, the fixed buffers and the headers of three
-\ growing ones; the JSON vector, the header and segment vectors and the notes
-\ vector are held beside it, the JSON vector taking room only as a response is
-\ written into it and the notes vector only while a request has notes, and the
-\ request body owns a block while a request is live.
+\ carved into the input buffer, the fixed buffers and the headers of two
+\ growing ones; the body, JSON, header, segment and notes vectors are held
+\ beside it, the JSON vector taking room only as a response is written into it,
+\ the notes vector only while a request has notes and the body vector only
+\ while a request is live.
 \ STORAGE CLASS. Records on the heap, made by the listener as it accepts and
 \ freed once the connection's task is joined; the running task's record is a
 \ TASK:+USER slot.
@@ -55,7 +55,9 @@ DEFTYPE RESPONSE
 
 $400 constant STREAM-CAP         \ room past the longest head, for chunk framing
 $100000 constant DEFAULT-BODY-CAP
-$2000 constant BODY-START-CAP    \ small block, grown only for the current request
+\ The body vector's room in its header's block; a longer body grows past it for
+\ its request only.
+$2000 constant BODY-START-CAP
 $18 constant NUM-CAP             \ one number on its way into a buffer
 \ The request id a fault is reported under: r, two numbers and a dash (MAKE-ID).
 NUM-CAP 2 * 2 + constant ID-CAP
@@ -119,6 +121,8 @@ STRUCTURE conn DERIVE addr
    FIELD in-at n              \ bytes of it already consumed
    FIELD body-at n            \ where the current request's head ends
    FIELD given-back n         \ 1: the answer buffers wait for MAKE-ROOM
+   \ The request body read so far; none while no request is live.
+   FIELD body-in nullable<VEC:vector<u8>>
    \ What JSON! writes, or the error text; none while the record has none.
    FIELD json-out nullable<VEC:vector<u8>>
    FIELD json-w JSON:writer
@@ -187,8 +191,7 @@ TASK:+USER MY-CONN nullable<conn>
 : HEAD-ROOM ( -- n )  HEAD-LIMIT @ STREAM-CAP + ;
 \ Two, so a request that begins anywhere in the first still has its room.
 : IN-CAP ( -- n )     HEAD-ROOM 2 * ;
-: BODY-OFF ( -- n )   IN-CAP ;
-: HDR-OFF ( -- n )    BODY-OFF BUF:HDR-BYTES + ;
+: HDR-OFF ( -- n )    IN-CAP ;
 : OUT-OFF ( -- n )    HDR-OFF BUF:HDR-BYTES + ;
 : SEG-OFF ( -- n )    OUT-OFF BUF:HDR-BYTES + ;
 : ID-OFF ( -- n )     SEG-OFF SEG-CAP + ;
@@ -261,7 +264,6 @@ private
    rec CONN-REGION @ off BUF:HDR-BYTES SPAN:SUB SPAN:$ STR:DATA CELL-VIEW ;
 
 
-: BODY-HDR ( ^conn -- ^n )    BODY-OFF BUF-AT ;
 : HDR-BUF ( ^conn -- ^n )     HDR-OFF BUF-AT ;
 : OUT-BUF ( ^conn -- ^n )     OUT-OFF BUF-AT ;
 
@@ -328,8 +330,13 @@ private
    rec MAKE-VECTORS ;
 
 
-: BODY-CLOSE ( ^conn -- )
-   BODY-HDR BUF:DISPOSE ;
+\ The record's body vector deleted, if it has one.
+: BODY-CLOSE ( ^conn -- ) {: rec:^conn :}
+   rec CONN-BODY-IN @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE rec CONN-BODY-IN ! ;
 
 
 \ Everything the record holds and the record itself, given back after its
@@ -352,13 +359,28 @@ private
    CONN-REGION @ IN-CAP SPAN:TAKE ;
 
 
-: BODY-OPEN ( ^conn -- )
-   BODY-HDR BODY-START-CAP BUF:N>BLEN BUF:INIT ;
+\ An empty body vector whose room, BODY-START-CAP bytes, lies in its header's
+\ block, so a body that fits takes one allocation.
+: BODY-OPEN ( ^conn -- ) {: rec:^conn :}
+   HEAP:ALLOCATOR BODY-START-CAP [type] u8 VEC:NEW
+   dup 0 VEC:RESIZE
+   NULLABLE:SOME rec CONN-BODY-IN ! ;
+
+
+\ The record's body vector, which it holds while a request is live: every
+\ writer runs only then.
+: BODY-VEC ( ^conn -- ^VEC:vector<u8> )
+   CONN-BODY-IN @ MATCH nullable
+      none OF
+         s" http-arena.f: the body vector was written while closed"
+         EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 
 : BODY-APPEND ( str ^conn -- ) {: bytes:str rec:^conn :}
-   bytes STR:DATA bytes STR:LEN BUF:N>BLEN
-      rec BODY-HDR BUF:APPEND-SPAN ;
+   bytes rec BODY-VEC VEC:APPEND ;
 
 
 : SEG-BUF ( ^conn -- SPAN:span<u8> )
@@ -379,7 +401,11 @@ private
 : IN-AT! ( n ^conn -- )       CONN-IN-AT ! ;
 : BODY-AT@ ( ^conn -- n )     CONN-BODY-AT @ ;
 : BODY-AT! ( n ^conn -- )     CONN-BODY-AT ! ;
-: BODY-U@ ( ^conn -- n )      BODY-HDR BUF:LEN@ BUF:BLEN>N ;
+: BODY-U@ ( ^conn -- n )
+   CONN-BODY-IN @ MATCH nullable
+      none OF 0 ENDOF
+      some OF VEC:COUNT ENDOF
+   ;MATCH ;
 : SLOT-STATUS@ ( ^conn -- n ) CONN-STATUS @ ;
 : SLOT-STATUS! ( n ^conn -- ) CONN-STATUS ! ;
 : KEEP-ALIVE@ ( ^conn -- n )  CONN-KEEP-ALIVE @ ;
@@ -457,8 +483,12 @@ private
    rec IN-BUF rec CONN-VERSION-AT @ rec CONN-VERSION-N @ SPAN:SUB SPAN:$ ;
 
 
-: SLOT-BODY$ ( ^conn -- str ) {: rec:^conn :}
-   rec BODY-HDR BUF:SPAN$ BUF:BLEN>N >str ;
+\ Empty while the record holds no body vector.
+: SLOT-BODY$ ( ^conn -- str )
+   CONN-BODY-IN @ MATCH nullable
+      none OF s" " ENDOF
+      some OF VEC:BYTES ENDOF
+   ;MATCH ;
 
 
 : SLOT-ID$ ( ^conn -- str ) {: rec:^conn :}

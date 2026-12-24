@@ -812,7 +812,8 @@ private
 
 
 \ Both framings take the body through the input window (BODY-TAKE); its surplus
-\ stays there for a pipelined request, and BUF grows only by bytes received.
+\ stays there for a pipelined request, and the body vector grows only by bytes
+\ received.
 : PUMP-BODY ( TCP4:connection ^conn n -- parse-result )
    {: conn:TCP4:connection rec:^conn end:n :}
    begin
