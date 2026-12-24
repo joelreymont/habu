@@ -3003,20 +3003,18 @@ package ENGINE-EMIT
 
 package NPUBWIN
 
-public
+private
 
-\ code-publish ( src dst len -- ): write a whole emission into the code arena in
-\ one copy. A publication is an append: dst must equal CP or it fails closed,
-\ and CP advances in the same primitive, so a throw never sees CP disagree with
-\ the arena. LFLUSH walks [x9, CP) once CP has advanced.
-: BCODEPUBLISH ( -- )
+\ The copy code-publish and code-place share: CP advanced past it, x9 = len and
+\ x10 = dst, its frame of 48 bytes still held.
+: C-CODE-COPY ( -- )
    A G-POP  B G-POP  C G-POP     \ x9 = len, x10 = dst, x11 = src
    LBL LBL LBL {: loop:label done:label atcp:label :}
    SP SP 48 SUBI,
    A SP 8 STR,  B SP 16 STR,  C SP 24 STR,
    9 SP 8 LDR,  10 SP 16 LDR,
    10 CP CMP,  C-EQ atcp BCOND,
-      s" E-SEAL-VIOLATION habu: code-publish destination is not CP:"
+      s" E-SEAL-VIOLATION habu: code destination is not CP:"
       EXIT-STATUS:SEAL-VIOLATION 10 DIE-LINE-VALUE,
    atcp LBL,
    9 SP 8 LDR,  10 SP 16 LDR,  11 SP 24 LDR,
@@ -3030,16 +3028,34 @@ public
    loop B,
    done LBL,
    9 SP 8 LDR,  10 SP 16 LDR,
-   CP 10 9 ADD,
+   CP 10 9 ADD, ;
+
+public
+
+\ code-publish ( src dst len -- ): write a whole emission into the code arena in
+\ one copy. A publication is an append: dst must equal CP or it fails closed,
+\ and CP advances in the same primitive, so a throw never sees CP disagree with
+\ the arena. LFLUSH walks [x9, CP) once CP has advanced.
+: BCODEPUBLISH ( -- )
+   C-CODE-COPY
    9 10 0 ADDI,  LFLUSH LABEL@ BL,
    SP SP 48 ADDI, ;
+
+\ code-place ( src dst len -- ): code-publish without the flush.
+: BCODEPLACE ( -- )
+   C-CODE-COPY
+   SP SP 48 ADDI, ;
+
+\ code-flush ( start end -- ): LFLUSHTO over [start, end).
+: BCODEFLUSH ( -- )
+   A G-POP  B G-POP              \ x9 = end, x10 = start
+   11 9 0 ADDI,  9 10 0 ADDI,  LFLUSHTO LABEL@ BL, ;
 
 \ xref-retarget ( start len recidx -- ): point one record at one routine. A
 \ record's first two cells (entry address, CODE-SPAN length) mean something
 \ only together; patch32 pokes would tear each cell across two stores, so one
 \ primitive writes both whole. Length first, then the address by STLR: a
-\ reader that LDARs START sees the length that belongs to it and the code
-\ code-publish flushed.
+\ reader that LDARs START sees the length that belongs to it.
 : BXREFRETARGET ( -- )
    LBL LBL LBL LBL LBL {: checked:label pending:label done:label bad:label badlen:label :}
    A G-POP  B G-POP  C G-POP     \ x9 = record index, x10 = len, x11 = start
@@ -4312,6 +4328,8 @@ package ENGINE-EMIT
    s" getdirentries64" ['] BGETDIRENTRIES64 FPRIM
    s" patch32" ['] BPATCH32 FPRIM
    s" code-publish" ['] NPUBWIN:BCODEPUBLISH FPRIM
+   s" code-place" ['] NPUBWIN:BCODEPLACE FPRIM
+   s" code-flush" ['] NPUBWIN:BCODEFLUSH FPRIM
    s" xref-retarget" ['] NPUBWIN:BXREFRETARGET FPRIM
    s" close" ['] BCLOSE FPRIM-L
    s" close-rc" ['] BCLOSE-RC FPRIM-L

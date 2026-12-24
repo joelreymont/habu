@@ -4876,10 +4876,12 @@ EXPORT CHECK:LAY-FACTS
 \ The entries in order, each record's after the FACTS entries due before it (REPLAY-DUE), so a retirement precedes records
 \ made after it and follows a RECORDLESS? entry made before it; then the data. LINK-FACTS replays the rest.
 : LINK-OBJECT ( -- )
+   NPUB:NEXT-SLOT {: code:n :}
    LINK-CLEAR
    0 ALIASES-N !
    REPLAY-FROM  DUE!
    ENTRIES-N @ 0 ?do  i RECORDLESS? 0= if REPLAY-DUE then  i LINK-ENTRY  loop
+   code NPUB:NEXT-SLOT code-flush   \ before LINK-DATA stores the part's xts
    LINK-DATA ;
 
 

@@ -600,12 +600,16 @@ EPPRIM: DEBUG patch32 PE-N PE-IN PE-PTR-U8 PE-IN ECLOSE-PRIVATE
 \ a four-byte instruction word on ARM64 and a 16-byte slot on x86-64. Every CP
 \ writer keeps it one:
 \ `cp!` sets a CP an earlier writer made, the boot starts it past the
-\ breakpoint trampolines at DBASE+DICT-SIZE, `code-publish` moves it to
-\ the first slot at or past dst+len, x86-64 filling the gap with int3,
+\ breakpoint trampolines at DBASE+DICT-SIZE, `code-publish` and `code-place`
+\ move it to the first slot at or past dst+len, x86-64 filling the gap with int3,
 \ `does-record` pads the name it writes at CP to a slot with zeros,
 \ and `namespace-record`, `alias-record` and `def-open` move it past a long
 \ name to the next slot, x86-64 padding with zeros.
 EPPRIM: NPUB code-publish PE-PTR-U8 PE-IN PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE
+\ `code-place ( src dst len -- )` is `code-publish` without its instruction-cache
+\ flush; `code-flush ( start end -- )` is that flush over [start, end).
+EPPRIM: NPUB code-place PE-PTR-U8 PE-IN PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE
+EPPRIM: LINKER code-flush PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE
 EPPRIM: NPUB xref-retarget PE-N PE-IN PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE
 EPPRIM: NPUB wide-mark ECLOSE-PRIVATE
 EPPRIM: CHECK wide-mark ECLOSE-PRIVATE

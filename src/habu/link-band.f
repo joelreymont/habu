@@ -227,6 +227,7 @@ NOTES TYPED-BUFFER NOTE-REC n
    s s" create" STR:=CI
    s s" patch32" STR:=CI or
    s s" code-publish" STR:=CI or
+   s s" code-place" STR:=CI or
    s s" xref-retarget" STR:=CI or
    s s" bare-search-wl" STR:=CI or
    s s" xref-search-wl" STR:=CI or

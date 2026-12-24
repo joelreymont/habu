@@ -2103,8 +2103,9 @@ variable SEAL-TRAP-CELL
 
 \ code-publish ( ^u8 n n -- ): the twin of BCODEPUBLISH. The span is nonzero,
 \ does not wrap and lies in [DBASE+DICT-SIZE, DBASE+REGION), and dst is CP: a
-\ publication is an append. int3 fills [dst+len, slot).
-: PUBLISH, ( -- )
+\ publication is an append. int3 fills [dst+len, slot). Without sync it is
+\ code-place, which leaves the serializing to code-flush.
+: PUBLISH, ( bool -- ) {: sync:bool :}
    ENGINE-GPR:X64-CP >R64 {: cp:r64 :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: copy:label copied:label fill:label filled:label :}
    X64CODE:LBL X64CODE:LBL {: copy-tail:label fill-tail:label :}
@@ -2150,7 +2151,7 @@ variable SEAL-TRAP-CELL
    X64ASM:RAX X64CODE:ASM-SINK X64ASM:ENC-INC
    fill-tail X64CODE:JMP,
    filled X64CODE:LBL,
-   ASM-SINK ENC-CODE-SYNC
+   sync if ASM-SINK ENC-CODE-SYNC then
    cp RSP PUB-SLOT MOV-LOAD,                           \ the slot is claimed
    RSP PUB-FRAME >IMM8 ASM-SINK ENC-ADD-RI8 ;
 
@@ -2328,7 +2329,9 @@ public
    s" (X64-SEAL-TRAP)" SEAL-TRAP-LBL LABEL>N trap-end LABEL>N
       ENGINE-PRIMS:HELPER-REGISTER
    s" patch32" [: PATCH32, ;] FPRIM
-   s" code-publish" [: PUBLISH, ;] FPRIM
+   s" code-publish" [: true PUBLISH, ;] FPRIM
+   s" code-place" [: false PUBLISH, ;] FPRIM
+   s" code-flush" [: DSP 2 CELL * >IMM8 ASM-SINK ENC-SUB-RI8  ASM-SINK ENC-CODE-SYNC ;] FPRIM
    s" xref-retarget" [: RETARGET, ;] FPRIM
    s" does-record" [: DOES-RECORD, ;] FPRIM ;
 

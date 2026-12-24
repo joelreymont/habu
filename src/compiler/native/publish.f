@@ -30,6 +30,11 @@ EXPORT XREF:XREF-EXT?
 : CODE-WINDOW ( str n -- ) {: s:str dst:n :}
    s STR:DATA dst s STR:LEN code-publish ;
 
+\ Unflushed bytes: a trailer, which no fetch reads, and an import's code, which
+\ the link flushes with the rest of its part.
+: PLACE-WINDOW ( str n -- ) {: s:str dst:n :}
+   s STR:DATA dst s STR:LEN code-place ;
+
 \ Retargets only the pending record: a live record keeps the entry its
 \ occurrence was issued with.
 : PUBLISH-REC ( n n -- )
@@ -97,7 +102,7 @@ create TRAILER TRAILER-BYTES allot
 : TRAILER-PLACE ( n n -- ) {: cell:n slot:n :}
    DEFER-MAGIC TRAILER !
    cell TRAILER CELL + !
-   TRAILER TRAILER-BYTES >str slot CODE-WINDOW ;
+   TRAILER TRAILER-BYTES >str slot PLACE-WINDOW ;
 
 \ A record a trailer follows ends at it: its span runs to the trailer's slot.
 : TRAILED ( n -- n ) {: fn:n :}
@@ -112,7 +117,7 @@ create TRAILER TRAILER-BYTES allot
 
 \ A copy word's trailer holds its steps.
 : STEPS-TRAILER ( n n str -- ) {: idx:n fn:n s:str :}
-   s  fn TRAILED  CODE-WINDOW
+   s  fn TRAILED  PLACE-WINDOW
    idx XREF-REC XREF:MARK-COPY ;
 
 \ ---- the units trailer ---------------------------------------------------------
@@ -153,7 +158,7 @@ private
       u  fn offs STR:DATA i 4 * + LE:U32@ +  -  i 1 + 4 * UNIT-BUF LE:U32!
    loop
    in out NDICT:SHAPE-WORD  k 1 + 4 * UNIT-BUF LE:U32!
-   0 UNIT-BUF k NDICT:UNITS-SIZE >str u CODE-WINDOW
+   0 UNIT-BUF k NDICT:UNITS-SIZE >str u PLACE-WINDOW
    idx XREF-REC XREF:MARK-UNITS ;
 
 \ The units trailer of the emission NEMIT holds, with its shape.
@@ -326,7 +331,7 @@ private
    idx PENDING-CK
    size 0 <= size IMPORT-ALIGNED? 0= or if E-NPUB-RELOC throw then
    size pad TRAILED-SIZE ROOM-CK {: fn:n :}
-   code fn CODE-WINDOW
+   code fn PLACE-WINDOW
    fn size PUBLISH-REC
    idx fn ;
 
