@@ -1,8 +1,7 @@
 split-str
-\ split-str-deep.f - included by test/split-str-test.f: under the marker a
-\ signature nested past EFFECT-DEPTH-MAX is rejected by that limit, as it is
-\ unmarked, and one at the limit splits. A rejection ends the load, so each
-\ text runs in a child that inherits the marker.
+\ split-str-deep.f - included by test/split-str-test.f: a signature nested past
+\ EFFECT-DEPTH-MAX is rejected by that limit, and one at the limit loads. A
+\ rejection ends the load, so each text runs unmarked in a child of its own.
 
 require src/lib/process.f
 require src/lib/test/assert.f
@@ -89,11 +88,11 @@ public
    s" 4500 nested quotations reject by the depth limit" T-LABEL
    4500 QUOTATIONS
    s" effect too deep to record (more than 2048 levels)" REJECTS
-   s" a definition's input quotation nested 1024 deep splits" T-LABEL
+   s" a definition's input quotation nested 1024 deep loads" T-LABEL
    1024 DEF-QUOT  LOADS
-   s" a definition's row of 2048 entries splits" T-LABEL
+   s" a definition's row of 2048 entries loads" T-LABEL
    2048 DEF-ROW  LOADS
-   s" a call of a word whose input quotation nests 1023 deep splits" T-LABEL
+   s" a call of a word whose input quotation nests 1023 deep loads" T-LABEL
    1023 QUOT-CALL  LOADS ;
 
 ;package

@@ -8244,6 +8244,8 @@ variable SGIN   variable SGOUT
 \ (term, facts) of each declared quotation; a keep or a loop's back edge in the
 \ body widens a term, and the word is saved with the facts its signature states.
 TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
+\ Per quotation id, the index of its term's first record (OWNQ-FIRST).
+TABLE-BASE OWNQ-IX-P   variable OWNQ-IX-CAP
 }SCRATCH
 
 \ Whether q is type t or stands in an argument of t the body judges; any other is kept as stated.
@@ -8263,18 +8265,23 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
       P>REST
    REPEAT drop RES-FALSE ;
 
+: OWNQ-AT ( n -- ^n ) 2 * cells OWNQ-P @ + ;
+\ The index of term t's first OWNQ record, -1 for none: OWNQ+ points t's OWNQ-IX entry at it, and an
+\ entry naming no record of t below OWNQ-N (unwritten, or an earlier list's) is none.
+: OWNQ-FIRST ( n -- n ) {: t:n :}
+   t PAY {: k:n :}
+   k OWNQ-IX-CAP @ < 0= IF -1 EXIT THEN
+   k cells OWNQ-IX-P @ + @ {: i:n :}
+   i 0<  i OWNQ-N @ < 0=  or IF -1 EXIT THEN
+   i OWNQ-AT @ t = IF i ELSE -1 THEN ;
 \ The statable facts the signature states for q, a quotation the definition's own
 \ inputs bring; 0 for any other term.
 : OWN-STATED ( n -- n ) {: q:n :}
    SGIN @ 0= IF 0 EXIT THEN
    q T-RES {: t:n :}
-   0 BEGIN dup OWNQ-N @ < WHILE
-      dup 2 * cells OWNQ-P @ + {: rec:^ :}
-      rec @ t = IF
-         drop  SGIN @ t ROW-BRINGS? IF rec CELL + @ CTL-STATABLE and ELSE 0 THEN EXIT
-      THEN
-      1 +
-   REPEAT drop 0 ;
+   t OWNQ-FIRST {: i:n :}
+   i 0< IF 0 EXIT THEN
+   SGIN @ t ROW-BRINGS? IF i OWNQ-AT CELL + @ CTL-STATABLE and ELSE 0 THEN ;
 
 \ What q passes along a flow or to an instance: its facts less an own input's stated
 \ ones, which callers pay for through rule B when a run reaches the input.
@@ -18041,9 +18048,14 @@ TABLE-BASE ES-FLOW-P   variable ES-FLOW-CAP   variable ES-FLOW-N
 TABLE-BASE ES-TMP-P   variable ES-TMP-CAP
 TABLE-BASE ES-SEEN-P   variable ES-SEEN-CAP   variable ES-STAMP
 TABLE-BASE ES-STACK-P   variable ES-STACK-CAP   variable ES-STACK-N
-\ A number's rule C tasks, four cells each (ES-TASK+), and the stand-ins one lists (ES-SI+).
+\ A number's rule C tasks, a chained table (ES-TASKS), and the terms a collecting search lists (ES-SI+).
 TABLE-BASE ES-TASK-P   variable ES-TASK-CAP   variable ES-TASK-N
 TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
+\ Per term, what a collecting search from it lists (ES-COLLECTED), three cells each, and
+\ those lists; per number, the stamp its searches as a stand-in share (ES-STAND-REACH).
+TABLE-BASE ES-CM-P   variable ES-CM-CAP   variable ES-CM-STAMP
+TABLE-BASE ES-CL-P   variable ES-CL-CAP   variable ES-CL-N
+TABLE-BASE ES-SS-P   variable ES-SS-CAP   variable ES-EPOCH
 }SCRATCH
 : EC-QN@ ( n -- n ) 1 - cells EC-QN-P @ + @ ;
 \ Whether number k's place is a pointee.
@@ -18086,7 +18098,7 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
    ES-FLOW-N @ ES-AT {: e:^ :}
    f e !  t e cell+ !  o e 2 cells + !  r e 3 cells + !  1 ES-FLOW-N +! ;
 \ A search's saved owner but a number or FLOW-LIMIT: ES-CHARGE saves each number it
-\ meets as charged, owner itself; ES-COLLECT lists it as a stand-in instead.
+\ meets as charged, owner itself; ES-COLLECT lists its term, whose numbers stand in.
 -3 constant ES-CHARGE   -4 constant ES-COLLECT
 : ES-SI+ ( n -- )
    ES-SI-P ES-SI-CAP ES-SI-N @ 1 + 1 ARENA-ENTRIES-ENSURE
@@ -18094,14 +18106,14 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
 : ES-SI@ ( n -- n ) cells ES-SI-P @ + @ ;
 \ Flows from number f to each number of term t, owner number o, role r.
 : ES-ADD-TO ( n n n n -- ) {: f:n t:n o:n r:n :}
+   o ES-COLLECT = IF t ES-SI+ EXIT THEN
    t E-NUM-OF BEGIN dup 0 <> WHILE
-      o ES-COLLECT = IF dup ES-SI+
-      ELSE o ES-CHARGE = IF f over dup 0 ES-ADD ELSE f over o r ES-ADD THEN THEN
+      o ES-CHARGE = IF f over dup 0 ES-ADD ELSE f over o r ES-ADD THEN
       EC-QX @
    REPEAT drop ;
 
-\ Whether this search met term t on a path whose role is inv and whose saved owner
-\ is o already; it has now. Only whether o is FLOW-LIMIT varies within a search.
+\ Whether this stamp's searches met term t on a path whose role is inv and whose saved owner is o
+\ already; it has now. Only whether o is FLOW-LIMIT varies under one stamp (ES-STAND-REACH).
 : ES-SEEN? ( n n n -- bool ) {: t:n inv:n o:n :}
    t PAY 4 *  inv 0 <> IF 1 + THEN  o FLOW-LIMIT = IF 2 + THEN {: i:n :}
    ES-SEEN-P ES-SEEN-CAP i 1 + 1 ARENA-ENTRIES-ENSURE
@@ -18112,19 +18124,34 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
    ES-STACK-P ES-STACK-CAP ES-STACK-N @ 1 + 1 ARENA-ENTRIES-ENSURE
    ES-STACK-N @ cells ES-STACK-P @ + !  1 ES-STACK-N +! ;
 : ES-POP ( -- n ) -1 ES-STACK-N +!  ES-STACK-N @ cells ES-STACK-P @ + @ ;
-: ES-TASK-AT ( n -- ^n ) ES-TASK-P @ ES-IN ;
+\ The tasks' table: each entry its chain's three cells, then the task's owner, target,
+\ role and limit (ES-TASK-AT).
+7 constant ES-TASK-WIDTH
+: ES-TASKS ( -- ^^n ^n ^n n ) ES-TASK-P ES-TASK-CAP ES-TASK-N ES-TASK-WIDTH ;
+: ES-TASK-CELL ( n n -- ^n ) swap ES-TASK-P ES-TASK-WIDTH CHAIN-AT swap cells + ;
+: ES-TASK-AT ( n -- ^n ) 3 ES-TASK-CELL ;
+: ES-TASK-HASH ( n n n n -- n ) {: o:n v:n inv:n l:n :}
+   FNV:BASIS o FNV:STEP v FNV:STEP inv FNV:STEP l FNV:STEP ;
+: ES-TASK-SAME? ( n n n n n -- bool ) {: i:n o:n v:n inv:n l:n :}
+   i ES-TASK-AT {: e:^ :}
+   e @ o =  e cell+ @ v = and  e 2 cells + @ inv = and  e 3 cells + @ l = and ;
 \ Rule C of a flow owned by o into v, met on a path of role inv, limited where a
 \ FLOW-LIMIT flow is on it, is the search's task, once.
 : ES-TASK+ ( n n n bool -- ) {: o:n v:n inv:n lim:bool :}
    lim IF 1 ELSE 0 THEN {: l:n :}
-   0 BEGIN dup ES-TASK-N @ < WHILE
-      dup ES-TASK-AT {: e:^ :}
-      e @ o =  e cell+ @ v = and  e 2 cells + @ inv = and  e 3 cells + @ l = and IF drop EXIT THEN
-      1 +
-   REPEAT drop
-   ES-TASK-P ES-TASK-CAP ES-TASK-N @ 1 + 4 ARENA-ENTRIES-ENSURE
-   ES-TASK-N @ ES-TASK-AT {: e:^ :}
-   o e !  v e cell+ !  inv e 2 cells + !  l e 3 cells + !  1 ES-TASK-N +! ;
+   o v inv l ES-TASK-HASH {: h:n :}
+   ES-TASK-N @ 0 <> IF
+      h ES-TASKS CHAIN-FIRST
+      BEGIN dup 0 <> WHILE
+         1 -
+         dup CHAIN-HASH ES-TASK-CELL @ h = IF
+            dup o v inv l ES-TASK-SAME? IF drop EXIT THEN
+         THEN
+         CHAIN-NEXT ES-TASK-CELL @
+      REPEAT drop
+   THEN
+   h ES-TASKS CHAIN-ADD ES-TASK-AT {: e:^ :}
+   o e !  v e cell+ !  inv e 2 cells + !  l e 3 cells + ! ;
 \ Whether flow j charges its body: the body ran from, or handed it to what runs it.
 : ES-RUNS? ( n -- bool ) {: j:n :}
    j FLOW-OWNER -1 =  j FLOW-TO Q>CAP QC-RUN and 0 <>  and  j FLOW-OWNER FLOW-RAN =  or ;
@@ -18146,21 +18173,64 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
    oj j FLOW-TO =  oj FLOW-LIMIT =  o ES-COLLECT = and  or IF EXIT THEN
    j FLOW-TO ES-PUSH  j FLOW-ROLE@ inv and ES-PUSH
    oj FLOW-LIMIT = IF FLOW-LIMIT ELSE o THEN ES-PUSH ;
-\ Term u met in number f's search: a numbered one takes the flow and ends the path, as f's
-\ own term does. A path is invariant only where each flow is, limited once one is.
+\ Term o's entry: the record's ES-CM-STAMP once ES-COLLECTED searched from it, then
+\ the start and count of what that search met in ES-CL.
+: ES-CM-AT ( n -- ^n ) PAY 3 * cells ES-CM-P @ + ;
+: ES-CL@ ( n -- n ) cells ES-CL-P @ + @ ;
+\ Whether a collecting search from term u is done this record.
+: ES-COLLECTED? ( n -- bool ) {: u:n :}
+   u PAY ES-CM-CAP @ < 0= IF RES-FALSE EXIT THEN
+   u ES-CM-AT @ ES-CM-STAMP @ = ;
+\ A collecting search meets term u, searched from already: it lists what that search met,
+\ each term once.
+: ES-COLLECT-FROM ( n -- ) ES-CM-AT {: e:^ :}
+   e 2 cells + @ 0 ?do
+      e cell+ @ i + ES-CL@ {: m:n :}
+      m 0 ES-COLLECT ES-SEEN? 0= IF m ES-SI+ THEN
+   loop ;
+\ Term u met in number f's search: a numbered one takes the flow and ends the path, as f's own term does
+\ unless the search collects. A path is invariant only where each flow is, limited once one is.
 : ES-STEP ( n n n n -- ) {: f:n u:n inv:n o:n :}
-   u PAY  f EC-QN@ PAY = IF EXIT THEN
+   o ES-COLLECT <> IF  u PAY  f EC-QN@ PAY = IF EXIT THEN  THEN
    u inv o ES-SEEN? IF EXIT THEN
    u E-NUM-OF 0 <> IF f u o inv ES-ADD-TO EXIT THEN
+   o ES-COLLECT = IF  u ES-COLLECTED? IF u ES-COLLECT-FROM EXIT THEN  THEN
    u 0 FLOW-HEAD BEGIN dup FLOW-BASE @ > WHILE  1 -  dup inv o ES-WALK  0 FLOW-NEXT  REPEAT drop ;
 : ES-NEXT ( n -- ) {: f:n :}
    ES-POP {: o:n :}   ES-POP {: inv:n :}   ES-POP {: u:n :}
    f u inv o ES-STEP ;
 \ Number f's flows to the numbered terms the flows reach from term t, through
 \ terms not numbered, the first flow's role inv and saved owner o.
-: ES-REACH ( n n n n -- ) {: f:n t:n inv:n o:n :}
-   1 ES-STAMP +!  0 ES-STACK-N !  t ES-PUSH  inv ES-PUSH  o ES-PUSH
+: ES-SEARCH ( n n n n -- ) {: f:n t:n inv:n o:n :}
+   0 ES-STACK-N !  t ES-PUSH  inv ES-PUSH  o ES-PUSH
    BEGIN ES-STACK-N @ 0 > WHILE f ES-NEXT REPEAT ;
+\ ES-SEARCH under a stamp of its own.
+: ES-REACH ( n n n n -- ) 1 ES-STAMP +!  ES-SEARCH ;
+\ ES-REACH with stand-in s the saved owner, one stamp for s per number: a path's state is its term,
+\ role and saved owner (s or FLOW-LIMIT), so a state met under that stamp already added its flows and tasks.
+: ES-STAND-REACH ( n n n n -- ) {: f:n t:n inv:n s:n :}
+   ES-SS-P ES-SS-CAP s 1 + 2 ARENA-ENTRIES-ENSURE
+   s 2 * cells ES-SS-P @ + {: e:^ :}
+   e @ ES-EPOCH @ <> IF  ES-EPOCH @ e !  1 ES-STAMP +!  ES-STAMP @ e cell+ !  THEN
+   ES-STAMP @ {: top:n :}
+   e cell+ @ ES-STAMP !
+   f t inv s ES-SEARCH
+   top ES-STAMP ! ;
+\ The numbered terms a collecting search from term o meets, at ES-CL@ start and count.
+\ One search serves the record: it adds no flow, so no number changes what it meets.
+: ES-COLLECTED ( n -- n n ) {: o:n :}
+   ES-CM-P ES-CM-CAP o PAY 1 + 3 ARENA-ENTRIES-ENSURE
+   o ES-CM-AT {: e:^ :}
+   e @ ES-CM-STAMP @ = IF e cell+ @  e 2 cells + @ EXIT THEN
+   ES-SI-N @ {: s0:n :}
+   0 o 0 ES-COLLECT ES-REACH
+   ES-CL-N @ {: c0:n :}
+   ES-CL-P ES-CL-CAP c0 ES-SI-N @ s0 - + 1 ARENA-ENTRIES-ENSURE
+   ES-SI-N @ s0 ?do  i ES-SI@  ES-CL-N @ cells ES-CL-P @ + !  1 ES-CL-N +!  loop
+   s0 ES-SI-N !
+   o ES-CM-AT {: m:^ :}
+   ES-CM-STAMP @ m !  c0 m cell+ !  ES-CL-N @ c0 - m 2 cells + !
+   c0  ES-CL-N @ c0 - ;
 \ Flow i from number k's term starts a search, its owner's number, or FLOW-LIMIT,
 \ the saved owner.
 : ES-HOP ( n n -- ) {: k:n i:n :}
@@ -18180,17 +18250,21 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
       k o 0  lim IF FLOW-LIMIT ELSE ES-CHARGE THEN  ES-REACH EXIT
    THEN
    lim IF EXIT THEN
-   ES-SI-N @ {: s0:n :}
-   k o 0 ES-COLLECT ES-REACH
-   ES-SI-N @ s0 ?do  k v inv i ES-SI@ ES-REACH  loop
-   s0 ES-SI-N ! ;
+   k EC-QN@ PAY {: own:n :}
+   o ES-COLLECTED {: c0:n cn:n :}
+   cn 0 ?do
+      c0 i + ES-CL@ {: m:n :}
+      m PAY own <> IF
+         m E-NUM-OF BEGIN dup 0 <> WHILE  dup {: s:n :}  k v inv s ES-STAND-REACH  EC-QX @  REPEAT drop
+      THEN
+   loop ;
 \ The role of the flows between numbers k and j, places of one term.
 : ES-ROLE ( n n -- n ) EC-PTEE? swap EC-PTEE? and IF FLOW-INV ELSE 0 THEN ;
 \ Number k's flows, and both ways to every other number of its term, invariant
 \ where both places are pointees: each place is its own term in an instance.
 : ES-FROM ( n -- ) {: k:n :}
    k EC-QN@ {: q:n :}
-   0 ES-TASK-N !
+   ES-TASKS CHAIN-CLEAR  1 ES-EPOCH +!
    q E-NUM-OF BEGIN dup 0 <> WHILE
       dup k <> IF k over  2dup ES-ROLE  0 swap ES-ADD THEN
       EC-QX @
@@ -18246,7 +18320,7 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
 \ The record's flows, each once, ordered by from, to, owner and role, as its first EN-FLOW
 \ node, 0 for none. A path through unnumbered quotations is saved as its two ends joined.
 : E-FLOWS-SAVE ( -- n )
-   0 ES-FLOW-N !
+   0 ES-FLOW-N !  1 ES-CM-STAMP +!  0 ES-CL-N !
    1 BEGIN dup EC-QN-N @ <= WHILE dup ES-FROM 1 + REPEAT drop
    ES-SORT  ES-DEDUP
    0  ES-FLOW-N @ BEGIN dup 0 > WHILE 1 - tuck ES-NODE swap REPEAT drop ;
@@ -25323,7 +25397,11 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED?
       OWNQ-P @ OWNQ-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW OWNQ-P !
       nc OWNQ-CAP !
    THEN
-   OWNQ-N @ 2 * cells OWNQ-P @ + {: rec:^ :}
+   q OWNQ-FIRST 0< IF
+      OWNQ-IX-P OWNQ-IX-CAP q PAY 1 + 1 ARENA-ENTRIES-ENSURE
+      OWNQ-N @  q PAY cells OWNQ-IX-P @ + !
+   THEN
+   OWNQ-N @ OWNQ-AT {: rec:^ :}
    q rec !  q Q>FACTS rec CELL + !
    OWNQ-N @ 1+ OWNQ-N ! ;
 
