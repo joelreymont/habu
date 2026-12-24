@@ -135,7 +135,7 @@ variable FIXUPS-CMD
 : T05 ( -- )
    s" T05 native Mach-O device platform" T-LABEL
    IMAGE-FIXTURE
-   MACHO:ASM-CODE $100001000 s" " $110000 $1B0100 $6008 MACHO:BUILD-IOS-IMAGE IMG-DROP
+   MACHO:ASM-CODE $100001000 s" " $110000 $1B0100 $6008 s" " MACHO:BUILD-IOS-IMAGE IMG-DROP
    true CHECK-CMDS
    IMAGE-FIXTURE
    MACHO:ASM-CODE $100001000 s" " MACHO:BUILD-IMAGE IMG-DROP
@@ -167,10 +167,10 @@ variable FIXUPS-CMD
 : T06 ( -- )
    s" T06 iOS writable data does not enlarge the file" T-LABEL
    DATA-FIXTURE
-   MACHO:ASM-CODE $100001000 s\" calloc\x00" $110000 $1B0100 0 MACHO:BUILD-IOS-IMAGE IMG-DROP
+   MACHO:ASM-CODE $100001000 s\" calloc\x00" $110000 $1B0100 0 s" " MACHO:BUILD-IOS-IMAGE IMG-DROP
    IMAGE-BYTES:MLEN@ {: before:n :}
    DATA-FIXTURE
-   MACHO:ASM-CODE $100001000 s\" calloc\x00" $110000 $1B0100 $6008 MACHO:BUILD-IOS-IMAGE IMG-DROP
+   MACHO:ASM-CODE $100001000 s\" calloc\x00" $110000 $1B0100 $6008 s" " MACHO:BUILD-IOS-IMAGE IMG-DROP
    IMAGE-BYTES:MLEN@ before T=
    $1000 FIELD32 $90000061 T=
    $1004 FIELD32 $913FE021 T=
@@ -206,7 +206,7 @@ variable FIXUPS-CMD
    0 KEPT 1 0 A64ICODE:CUT
    $100001000 dup A64ICODE:ASM-LEN s" " MACHO:IOS-DATA-VA
    A64ICODE:DATA-BASE!
-   MACHO:ASM-CODE $100001000 s" " $110000 $1B0100 $6008 MACHO:BUILD-IOS-IMAGE IMG-DROP
+   MACHO:ASM-CODE $100001000 s" " $110000 $1B0100 $6008 s" " MACHO:BUILD-IOS-IMAGE IMG-DROP
    $1000 FIELD32 $90000061 T=
    $1004 FIELD32 $913FE021 T=
    $1008 FIELD32 $F0000022 T=
@@ -233,7 +233,7 @@ variable FIXUPS-CMD
    MACHO:IOS-IMPORTS$ MACHO:LIVE-IMPORTS {: imports:str :}
    imports s\" calloc\x00free\x00" STR:= TTRUE
    $100001000 dup A64ICODE:ASM-LEN MACHO:IOS-GOT-VA A64ICODE:IMPORT-BASE!
-   MACHO:ASM-CODE $100001000 imports $110000 $1B0100 $6008 MACHO:BUILD-IOS-IMAGE IMG-DROP
+   MACHO:ASM-CODE $100001000 imports $110000 $1B0100 $6008 s" " MACHO:BUILD-IOS-IMAGE IMG-DROP
    $1000 FIELD32 $F0000010 T=
    $1004 FIELD32 $F9400210 T=
    $1008 FIELD32 $F0000010 T=
@@ -268,7 +268,7 @@ variable FIXUPS-CMD
    MACHO:IOS-IMPORTS$ MACHO:LIVE-IMPORTS {: imports:str :}
    imports s\" write\x00open\x00pipe\x00__error\x00" STR:= TTRUE
    $100001000 dup A64ICODE:ASM-LEN MACHO:IOS-GOT-VA A64ICODE:IMPORT-BASE!
-   MACHO:ASM-CODE $100001000 imports $110000 $1B0100 $6008 MACHO:BUILD-IOS-IMAGE IMG-DROP
+   MACHO:ASM-CODE $100001000 imports $110000 $1B0100 $6008 s" " MACHO:BUILD-IOS-IMAGE IMG-DROP
    $1008 BRANCH-DEST $101C BRANCH-DEST T=
    $1030 BRANCH-DEST $1044 BRANCH-DEST <> TTRUE
    $1008 BRANCH-DEST $1030 BRANCH-DEST <> TTRUE ;
@@ -277,12 +277,13 @@ variable FIXUPS-CMD
 \ can inspect the device executable but cannot execute its Apple imports.
 PATH-CAP BUFFER: IOS-SRC
 PATH-CAP BUFFER: IOS-OUT
+variable DYLIBS
 
 : CHECK-DEVICE ( str -- ) {: bytes:str :}
    bytes STR:DATA LE:U32@ $FEEDFACF T=
    bytes STR:DATA 4 + LE:U32@ $100000C T=
    bytes STR:DATA 12 + LE:U32@ 2 T=
-   0 VERSIONS ! 0 DATA-SEG ! 0 FIXUPS-CMD ! 32 CURSOR !
+   0 VERSIONS ! 0 DATA-SEG ! 0 FIXUPS-CMD ! 0 DYLIBS ! 32 CURSOR !
    bytes STR:DATA 16 + LE:U32@ 0 ?do
       bytes STR:DATA CURSOR @ + {: cmd:^ :}
       cmd LE:U32@ $32 = if
@@ -298,14 +299,28 @@ PATH-CAP BUFFER: IOS-OUT
             1 DATA-SEG +!
          then
       then
+      cmd LE:U32@ $C = if
+         cmd cmd 8 + LE:U32@ + dup ZLEN >str
+         DYLIBS @ case
+            0 of s" /usr/lib/libSystem.B.dylib" endof
+            1 of s" /usr/lib/libobjc.A.dylib" endof
+            2 of s" /System/Library/Frameworks/UIKit.framework/UIKit" endof
+            s" unexpected dylib" swap
+         endcase T$=
+         1 DYLIBS +!
+      then
       cmd LE:U32@ $80000034 = if 1 FIXUPS-CMD +! then
       cmd LE:U32@ $1D <> TTRUE
       cmd 4 + LE:U32@ CURSOR +!
    loop
-   VERSIONS @ 1 T= DATA-SEG @ 1 T= FIXUPS-CMD @ 1 T=
+   VERSIONS @ 1 T= DATA-SEG @ 1 T= FIXUPS-CMD @ 1 T= DYLIBS @ 3 T=
    bytes s" _sigaction" STR:CONTAINS? TTRUE
    bytes s" _mmap" STR:CONTAINS? TTRUE
    bytes s" _dlsym" STR:CONTAINS? TTRUE
+   bytes s" UIApplicationMain" STR:CONTAINS? TTRUE
+   bytes s" objc_msgSend" STR:CONTAINS? TTRUE
+   bytes s" HabuSceneDelegate" STR:CONTAINS? TTRUE
+   bytes s" Habu on iOS" STR:CONTAINS? TTRUE
    bytes s" _fork" STR:CONTAINS? 0= TTRUE ;
 
 : READ-DEVICE ( str n ^u8 NUM:alloc-byte-len -- )
@@ -330,8 +345,7 @@ PATH-CAP BUFFER: IOS-OUT
 : DEVICE-CASE ( CMD:command str -- CMD:command ) {: dir:str :}
    dir s" app.f" IOS-SRC FS:JOIN-PATH IOS-SRC swap >str {: src:str :}
    dir s" app" IOS-OUT FS:JOIN-PATH IOS-OUT swap >str {: out:str :}
-   src S\" require src/lib/ffi-abi.f\nPROCESS-SYMBOLS\nFUNCTION: PID getpid ( -- i32 ) ;FUNCTION\nvariable V : MAIN ( -- ) 42 V ! V @ . PID . .\" exact tail\" cr ;\n" FS:WRITE-ALL
-   src out DEVICE-BUILD {: rc:n :}
+   s" test/fixtures/ios-hello.f" out DEVICE-BUILD {: rc:n :}
    rc 0 T=
    rc 0= if out DEVICE-BYTES then
    src s" : MAIN ( -- ) fork drop ;" FS:WRITE-ALL
@@ -341,7 +355,7 @@ PATH-CAP BUFFER: IOS-OUT
    ;
 
 : T10 ( -- )
-   s" T10 real device AOT and unavailable process primitive" T-LABEL
+   s" T10 UIKit device AOT and unavailable process primitive" T-LABEL
    s" habu-ios-aot" FS:MKTEMP-DIR {: dir:str :}
    [: [: dir DEVICE-CASE ;] CMD:WITH-COMMAND ;] [: dir FS:REMOVE-TREE ;] finally ;
 

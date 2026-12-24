@@ -1,0 +1,118 @@
+\ A real single-window UIKit app, using the native FFI and AOT callback
+\ entries, not a C or Objective-C shim. Its scene is declared in Info.plist.
+require src/lib/ffi-abi.f
+require src/lib/ffi-callback.f
+require src/lib/task.f
+require src/core/exit-status.f
+
+package IOS-HELLO
+private
+
+LIBRARY /usr/lib/libobjc.A.dylib
+FUNCTION: GET-CLASS objc_getClass ( ^u8 -- n ) ;FUNCTION
+FUNCTION: GET-PROTOCOL objc_getProtocol ( ^u8 -- n ) ;FUNCTION
+FUNCTION: SELECTOR sel_registerName ( ^u8 -- n ) ;FUNCTION
+FUNCTION: NEW-CLASS objc_allocateClassPair ( n ^u8 n -- n ) ;FUNCTION
+FUNCTION: REGISTER-CLASS objc_registerClassPair ( n -- ) ;FUNCTION
+FUNCTION: ADD-PROTOCOL class_addProtocol ( n n -- u8 ) ;FUNCTION
+FUNCTION: ADD-METHOD class_addMethod ( n n n ^u8 -- u8 ) ;FUNCTION
+FUNCTION: SEND objc_msgSend ( n n -- n ) ;FUNCTION
+FUNCTION: SEND-OBJECT objc_msgSend ( n n n -- n ) ;FUNCTION
+FUNCTION: SEND-STRING objc_msgSend ( n n ^u8 -- n ) ;FUNCTION
+FUNCTION: SEND-VOID objc_msgSend ( n n -- ) ;FUNCTION
+FUNCTION: SEND-SET objc_msgSend ( n n n -- ) ;FUNCTION
+FUNCTION: SEND-BOOL objc_msgSend ( n n u8 -- ) ;FUNCTION
+
+LIBRARY /System/Library/Frameworks/UIKit.framework/UIKit
+FUNCTION: APPLICATION-MAIN UIApplicationMain ( i32 n n n -- i32 ) ;FUNCTION
+
+\ UIApplicationMain owns the main thread's event loop. The bound callbacks
+\ return through its active FFI context, which is also used for nested sends.
+CALLBACK: CONNECT ( n n n n n -- ) ;CALLBACK
+CALLBACK: GET-WINDOW ( n n -- n ) 0 FALLBACK ;CALLBACK
+CALLBACK: SET-WINDOW ( n n n -- ) ;CALLBACK
+CALLBACK: DISCONNECT ( n n n -- ) ;CALLBACK
+
+variable WINDOW
+
+: RETAIN ( n -- n ) s\" retain\z" STR:DATA SELECTOR SEND ;
+: RELEASE ( n -- ) s\" release\z" STR:DATA SELECTOR SEND-VOID ;
+
+: NONZERO ( n -- n )
+   dup 0= if s" UIKit example: native object or class is missing" EXIT-STATUS:FAILURE die then ;
+
+: CLASS ( ^u8 -- n ) GET-CLASS NONZERO ;
+
+: MAKE ( ^u8 -- n )
+   CLASS s\" new\z" STR:DATA SELECTOR SEND NONZERO ;
+
+: TEXT ( ^u8 -- n ) {: utf8:^ :}
+   s\" NSString\z" STR:DATA CLASS s\" alloc\z" STR:DATA SELECTOR SEND
+   s\" initWithUTF8String:\z" STR:DATA SELECTOR utf8 SEND-STRING NONZERO ;
+
+: WINDOW! ( n -- ) {: w:n :}
+   w RETAIN WINDOW @ RELEASE WINDOW ! ;
+
+: READ-WINDOW ( n n -- n ) 2drop WINDOW @ ;
+: WRITE-WINDOW ( n n n -- ) {: self:n cmd:n w:n :} w WINDOW! ;
+: CLOSE-WINDOW ( n n n -- ) drop 2drop 0 WINDOW! ;
+
+: ALIGN ( n n ^u8 -- ) {: label:n view:n anchor:^ :}
+   anchor SELECTOR {: sel:n :}
+   label sel SEND view sel SEND {: a:n b:n :}
+   a s\" constraintEqualToAnchor:\z" STR:DATA SELECTOR b SEND-OBJECT NONZERO
+   s\" setActive:\z" STR:DATA SELECTOR 1 >U8 SEND-BOOL ;
+
+: UI ( n n n n n -- ) {: self:n cmd:n scene:n session:n options:n :}
+   s\" UIWindow\z" STR:DATA CLASS s\" alloc\z" STR:DATA SELECTOR SEND
+   s\" initWithWindowScene:\z" STR:DATA SELECTOR scene SEND-OBJECT NONZERO {: w:n :}
+   w WINDOW! w RELEASE
+   s\" UIViewController\z" STR:DATA MAKE {: controller:n :}
+   controller s\" view\z" STR:DATA SELECTOR SEND NONZERO {: view:n :}
+   s\" UIColor\z" STR:DATA CLASS s\" systemBackgroundColor\z" STR:DATA SELECTOR SEND {: background:n :}
+   view s\" setBackgroundColor:\z" STR:DATA SELECTOR background SEND-SET
+   s\" UILabel\z" STR:DATA MAKE {: label:n :}
+   s\" Habu on iOS\z" STR:DATA TEXT {: title:n :}
+   label s\" setText:\z" STR:DATA SELECTOR title SEND-SET title RELEASE
+   label s\" setTranslatesAutoresizingMaskIntoConstraints:\z" STR:DATA SELECTOR 0 >U8 SEND-BOOL
+   view s\" addSubview:\z" STR:DATA SELECTOR label SEND-SET
+   label view s\" centerXAnchor\z" STR:DATA ALIGN
+   label view s\" centerYAnchor\z" STR:DATA ALIGN
+   label RELEASE
+   w s\" setRootViewController:\z" STR:DATA SELECTOR controller SEND-SET
+   controller RELEASE
+   w s\" makeKeyAndVisible\z" STR:DATA SELECTOR SEND-VOID ;
+
+: SUBCLASS ( ^u8 ^u8 -- n ) {: name:^ protocol:^ :}
+   s\" NSObject\z" STR:DATA CLASS name 0 NEW-CLASS NONZERO {: c:n :}
+   c protocol GET-PROTOCOL NONZERO ADD-PROTOCOL 0= if
+      s" UIKit example: could not adopt the delegate protocol" EXIT-STATUS:FAILURE die
+   then c ;
+
+: METHOD ( n ^u8 FFI-CB:callback ^u8 -- ) {: c:n sel:^ cb types:^ :}
+   c sel SELECTOR cb TASK:SELF-CONTEXT FFI-CB:ENTRY types ADD-METHOD 0= if
+      s" UIKit example: could not install a delegate method" EXIT-STATUS:FAILURE die
+   then ;
+
+: REGISTER ( -- )
+   ['] UI CONNECT-BODY !
+   ['] READ-WINDOW GET-WINDOW-BODY !
+   ['] WRITE-WINDOW SET-WINDOW-BODY !
+   ['] CLOSE-WINDOW DISCONNECT-BODY !
+   s\" HabuAppDelegate\z" STR:DATA s\" UIApplicationDelegate\z" STR:DATA SUBCLASS REGISTER-CLASS
+   s\" HabuSceneDelegate\z" STR:DATA s\" UIWindowSceneDelegate\z" STR:DATA SUBCLASS {: c:n :}
+   c s\" scene:willConnectToSession:options:\z" STR:DATA CONNECT s\" v@:@@@\z" STR:DATA METHOD
+   c s\" window\z" STR:DATA GET-WINDOW s\" @@:\z" STR:DATA METHOD
+   c s\" setWindow:\z" STR:DATA SET-WINDOW s\" v@:@\z" STR:DATA METHOD
+   c s\" sceneDidDisconnect:\z" STR:DATA DISCONNECT s\" v@:@\z" STR:DATA METHOD
+   c REGISTER-CLASS ;
+
+global
+: MAIN ( -- )
+   s\" NSAutoreleasePool\z" STR:DATA MAKE {: pool:n :}
+   REGISTER
+   s\" HabuAppDelegate\z" STR:DATA TEXT {: delegate:n :}
+   ARGC ARGV-BASE FFI:>CELL 0 delegate APPLICATION-MAIN {: rc:n :}
+   delegate RELEASE pool RELEASE
+   rc 0<> if s" UIApplicationMain failed" rc die then ;
+;package

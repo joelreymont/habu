@@ -315,6 +315,23 @@ private
    s M-BYTES
    56 24 - s STR:LEN - M-LEN M-ZEROS-LEN ;
 
+\ The declared device system libraries follow libSystem, whose ordinal
+\ remains 1 for every kernel GOT import. No version is invented for a
+\ framework the Linux linker has not read from an Apple SDK.
+: IOS-DYLIB, ( str -- ) {: path:str :}
+   path STR:LEN 25 + 7 + -8 and {: size:n :}
+   LC-DYLIB IMG-M32 size IMG-M32 24 IMG-M32
+   0 IMG-M32 0 IMG-M32 0 IMG-M32
+   path M-BYTES size 24 - path STR:LEN - M-ZEROS
+   LC+ ;
+
+: IOS-DYLIBS, ( str -- ) {: names:str :}
+   0 begin dup names STR:LEN < while
+      dup names STR:DATA + dup ZLEN >str {: path:str :}
+      path IOS-DYLIB,
+      path STR:LEN 1+ +
+   repeat drop ;
+
 \ dyld searches these runpaths for basename dlopen calls. System libraries keep
 \ their normal dyld-cache lookup; Homebrew's arm64 prefix is outside that path.
 : RPATH, ( str -- ) {: path:str :}
@@ -417,8 +434,8 @@ private
    LC-BUILD-VERSION IMG-M32 24 IMG-M32
    PLATFORM-IOS IMG-M32 minos IMG-M32 sdk IMG-M32 0 IMG-M32 ;
 
-: MACHO-CMDS, ( n n n n n bool -- )
-   {: textsz:n textlen:n minos:n sdk:n bytes:n ios:bool :}
+: MACHO-CMDS, ( n n n n n str bool -- )
+   {: textsz:n textlen:n minos:n sdk:n bytes:n libs:str ios:bool :}
    s" __PAGEZERO" 0 VMBASE @ 0 0 0 0 0 SEG,  LC+
    s" __TEXT" VMBASE @ textsz 0 textsz 5 1 80 SEG,  LC+
       s" __text" s" __TEXT" VMBASE @ CODE-OFF + textlen CODE-OFF 2 $80000400 SECT,
@@ -430,6 +447,7 @@ private
    CODE-OFF MAIN,  LC+
    DYLIB,  LC+
    ios if
+      libs IOS-DYLIBS,
       minos sdk IOS-VERSION, LC+
    else
       s" /opt/homebrew/lib" RPATH, LC+
@@ -444,11 +462,11 @@ private
    NCMDS @ 16 M-OFF M-LE32!
    M-HERE MH-HDR-SZ - 20 M-OFF M-LE32! ;
 
-: BUILD-MACHO ( n n n bool -- )              \ minos, sdk, DATA bytes, iOS
-   {: minos:n sdk:n bytes:n ios:bool :}
+: BUILD-MACHO ( n n n str bool -- )          \ minos, sdk, DATA bytes, libraries, iOS
+   {: minos:n sdk:n bytes:n libs:str ios:bool :}
    ASM-CODELEN!  MACHO-MSIZE!  M-RESET  0 NCMDS !
    MH-HDR,
-   TEXTSZ CODELEN @ minos sdk bytes ios MACHO-CMDS,
+   TEXTSZ CODELEN @ minos sdk bytes libs ios MACHO-CMDS,
    PATCH-HDR
    CODE-OFF M-OFF M-PAD-OFF
    CODE CODELEN @ >str M-BYTES
@@ -463,7 +481,7 @@ public
    IMPORT-NAMES:SPAN!
    CODE-OFF - VMBASE !
    ASM-DROP
-   0 0 0 false BUILD-MACHO
+   0 0 0 s" " false BUILD-MACHO
    IMG-PHASE ;
 
 \ The unsigned iOS device image of code linked for that platform. The
@@ -471,12 +489,12 @@ public
 \ entry to relabel a macOS program. SDK and minimum version are explicit,
 \ rather than a host version or a guessed default. Apple signing is
 \ performed by the app packaging tool, not the macOS ad hoc signer.
-: BUILD-IOS-IMAGE ( asm n str n n n -- img )
-   {: code:asm va:n imports:str minos:n sdk:n bytes:n :}
+: BUILD-IOS-IMAGE ( asm n str n n n str -- img )
+   {: code:asm va:n imports:str minos:n sdk:n bytes:n libs:str :}
    imports IMPORT-NAMES:SPAN!
    va CODE-OFF - VMBASE !
    code ASM-DROP
-   minos sdk bytes true BUILD-MACHO
+   minos sdk bytes libs true BUILD-MACHO
    IMG-PHASE ;
 
 private

@@ -809,6 +809,17 @@ host
       path ORIGIN? if path ORIGIN-FILE$ xt execute then
    loop ;
 
+\ Device apps explicitly declare public system frameworks and dylibs with
+\ LIBRARY. The linker records their load commands; FFI uses the same paths.
+: EACH-IOS-SYSTEM-LIBRARY ( [ str -- ] -- ) {: xt :}
+   LIB-N @ 0 ?do
+      i 1+ LIB-PATH$ {: path:str :}
+      path s" /System/Library/Frameworks/" STR:STARTS-WITH?
+      path s" /usr/lib/" STR:STARTS-WITH? or
+      path s" /usr/lib/libSystem.B.dylib" STR:= 0= and
+      if path xt execute then
+   loop ;
+
 \ The shared C thunk every callback stub branches to: an immutable code address,
 \ never a Habu xt.
 EXPORT FFI:callback-entry

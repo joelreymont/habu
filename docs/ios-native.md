@@ -254,3 +254,37 @@ spec-cites suite requires the real jj executable and a jj checkout.
 
 Nothing in this branch has been merged or installed. The interactive
 on-device evaluator is separate and does not block AOT app delivery.
+
+## UIKit example
+
+The device linker records public system frameworks and dylibs named in
+existing `LIBRARY` declarations as `LC_LOAD_DYLIB` commands. libSystem
+keeps ordinal 1 for the kernel GOT; no framework version is guessed.
+The app still uses Habu's checked FFI for the C/Objective-C calls.
+
+`test/fixtures/ios-hello.f` is a single-scene UIKit application written
+entirely in Habu. It registers Objective-C app/scene delegate classes
+with checked, statically linked callback entries. The scene creates its
+window and root view controller, and centers a label with native
+Auto Layout. `test/fixtures/ios-hello.plist` declares the corresponding
+UIWindowScene configuration, without a storyboard or an Objective-C shim.
+
+Build the unsigned bundle on Linux, for the selected deployment and SDK
+versions (the fixture uses 18.0 and 18.1):
+
+```sh
+mkdir -p build/HabuHello.app
+bin/hb --load tools/hb-build.f -- --target ios-aarch64 \
+  --ios-minos 120000 --ios-sdk 120100 \
+  test/fixtures/ios-hello.f -o build/HabuHello.app/HabuHello
+mv build/HabuHello.app/HabuHello.map build/HabuHello.map
+cp test/fixtures/ios-hello.plist build/HabuHello.app/Info.plist
+```
+
+Change the bundle identifier to one belonging to the signing development
+team and keep the plist deployment version consistent with the executable.
+The result is an unsigned app bundle, not an installable iPhone build.
+It needs Apple's normal development provisioning/signing and a real device
+launch before execution or rendering can be claimed. The command-line
+integration check cross-builds this same application and checks its Mach-O
+platform, DATA, public imports, framework commands and Objective-C symbols.

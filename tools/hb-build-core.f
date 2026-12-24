@@ -77,6 +77,7 @@ DYNAMIC-BUFFER TEXT u8                  \ the end file's text until it is writte
 variable TEXT-U
 TYPED-VARIABLE OBJECT-CELL nullable<VEC:vector<u8>>   \ the kernel object the last KERNEL-BUILD made
 TYPED-VARIABLE KLOG-CELL nullable<VEC:vector<u8>>     \ that kernel link's INPUTS log
+TYPED-VARIABLE IOS-LIBRARY-CELL nullable<VEC:vector<u8>>
 TYPED-VARIABLE ORIGIN-CELL nullable<VEC:vector<u8>>   \ the files the last image's $ORIGIN libraries name, each before a 0 byte
 
 \ The vector c holds, made when it holds none.
@@ -752,6 +753,10 @@ create END-NAME 80 allot  variable END-NAME-U
    ORIGIN-CELL CELL-VEC {: v:^ :}
    v VEC:APPEND  s\" \z" v VEC:APPEND ;
 
+: IOS-LIBRARY+ ( str -- )
+   IOS-LIBRARY-CELL CELL-VEC {: v:^ :}
+   v VEC:APPEND  s\" \z" v VEC:APPEND ;
+
 \ The tree's FFI:EACH-ORIGIN, which the open build compiled.
 CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
 
@@ -771,6 +776,12 @@ CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
 \ The link writes the primitives' facts texts last, so READ-BACK follows it.
 : WRITE-OUT ( -- )
    ORIGINS
+   s" " LINKER:IOS-LIBRARIES!
+   RTARGET-OS:IOS OS? if
+      IOS-LIBRARY-CELL CELL-DELETE  IOS-LIBRARY-CELL CELL-VEC drop
+      ['] IOS-LIBRARY+ s" FFI" s" EACH-IOS-SYSTEM-LIBRARY" TREE-WORD >EACH-ORIGIN execute
+      IOS-LIBRARY-CELL CELL-VEC VEC:BYTES LINKER:IOS-LIBRARIES!
+   then
    OUT$ LINKER:WRITE
    READ-BACK ;
 
