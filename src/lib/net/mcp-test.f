@@ -46,8 +46,9 @@
 \ for an unknown uri, REQUEST's result for a registered method, the params it was
 \ given beside the _meta it adds, and its logged E-SERVER-ERROR stating a method's
 \ JSON-RPC error, rejections, a reply past the first buffer, the request's first
-\ room back after a call of 4 MiB of arguments, timeouts of CALL
-\ and TOOLS, TOOLS's over
+\ room back after a call of 4 MiB of arguments and as much room for a method's params,
+\ every buffer's first room back at the call after a large list, reply or error, an
+\ answer read right until that call, timeouts of CALL and TOOLS, TOOLS's over
 \ all its pages, the Mcp-Name encoding, event-stream replies, one that is not UTF-8 and
 \ one whose event is a JSON-RPC error with the null id or MCP's -32020 (E-BAD-REQUEST),
 \ a result naming isError twice, TOOLS's limit shared by its pages, CLOSE after a
@@ -153,6 +154,16 @@ $1400 constant BIG-U
 BIG-U BUFFER: BIG
 : BIG-FILL ( -- )
    BIG-U 1- 1 ?do 120 BIG i + c! loop  34 BIG c!  34 BIG BIG-U + 1- c! ;
+
+\ A JSON string that takes a buffer past STACK-ABI:PAGE-BYTES, where BUF's block
+\ is a mapping: a read of room given back faults, where a heap block's old bytes
+\ could still read right.
+$20000 constant SWELL-U
+SWELL-U BUFFER: SWELL
+: SWELL$ ( -- str ) SWELL SWELL-U >str ;
+: SWELL-FILL ( -- )
+   [char] x SWELL SWELL-U SPAN:MAKE SPAN:FILL
+   34 SWELL c!  34 SWELL SWELL-U + 1- c! ;
 
 TYPED-VARIABLE CLIENT MCP:client
 TYPED-VARIABLE STALL-CLIENT MCP:client
@@ -1421,6 +1432,38 @@ $4000000 constant HUGE-BYTES
    answer S\" {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[],\"isError\":false,\"isError\":true}}"
    HTTP:BODY! ;
 
+\ Appends the response member for the request's body: SWELL in the list, in big's
+\ result and in fail's error, small for any other.
+: SWELL-MEMBER+ ( str ^VEC:vector<u8> -- )
+   {: body:str out:^ :}
+   body s" tools/list" STR:CONTAINS? if
+      S\" \"result\":{\"tools\":[{\"name\":\"reject\"},{\"name\":" out VEC:APPEND
+      SWELL$ out VEC:APPEND  s" }]}" out VEC:APPEND exit
+   then
+   body S\" \"name\":\"big\"" STR:CONTAINS? if
+      S\" \"result\":{\"content\":" out VEC:APPEND
+      SWELL$ out VEC:APPEND  s" }" out VEC:APPEND exit
+   then
+   body S\" \"name\":\"fail\"" STR:CONTAINS? if
+      S\" \"error\":{\"code\":-32015,\"message\":" out VEC:APPEND
+      SWELL$ out VEC:APPEND  s" }" out VEC:APPEND exit
+   then
+   body S\" \"name\":\"reject\"" STR:CONTAINS? if
+      S\" \"result\":{\"content\":[{\"type\":\"text\",\"text\":\"nope\"}],\"isError\":true}"
+      out VEC:APPEND exit
+   then
+   S\" \"result\":{\"content\":[]}" out VEC:APPEND ;
+
+\ SWELL-MEMBER+'s response as an event stream, so the client holds it in its
+\ reply and message buffers both.
+: SWELL-ROUTE ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   answer s" Content-Type" s" text/event-stream" HTTP:HEADER!
+   answer [:
+      dup S\" data: {\"jsonrpc\":\"2.0\",\"id\":1," rot VEC:APPEND
+      dup asked HTTP:BODY$ swap SWELL-MEMBER+
+      S\" }\n\n" swap VEC:APPEND ;] HTTP:BYTES! ;
+
 \ A page with a nextCursor after PAGE-MS until PAGES-SENT reaches PAGES-END, then
 \ at once the last, empty page, so a client that held each page to its limit ends.
 : ENDLESS-ROUTE ( HTTP:request HTTP:response -- )
@@ -1521,10 +1564,15 @@ $4000000 constant HUGE-BYTES
    S\" \"structuredContent\":{\"data\":" W+
    BIG BIG-U >str W+ S\" },\"isError\":false," W+ W-SERVER s" }" W+ W$ T$= ;
 
-\ A client's entry, its request vector and that vector's first room.
+\ A client's entry, its request vector and buffers, their first room and the
+\ writer of REQUEST's request.
 EXPORT MCP:LIVE
 EXPORT MCP:REQUEST-VEC
+EXPORT MCP:REPLY-BUF
+EXPORT MCP:LIST-BUF
+EXPORT MCP:MESSAGE-BUF
 EXPORT MCP:FIRST-CAP
+EXPORT MCP:METHOD-REQUEST
 
 $400000 constant LARGE-BYTES
 \ {"t":"aaa..."} of LARGE-BYTES bytes; the caller releases it with
@@ -1542,6 +1590,9 @@ $400000 constant LARGE-BYTES
    s" /large" URL MCP:OPEN {: c:MCP:client :}
    c s" big" args SPAN:$ TIME:FOREVER MCP:CALL TFALSE drop
    c LIVE REQUEST-VEC VEC:CAP FIRST-CAP T=
+   s" a method's request with 4 MiB of params takes no doubled room" T-LABEL
+   c LIVE s" big" args SPAN:$ METHOD-REQUEST
+   c LIVE REQUEST-VEC VEC:CAP LARGE-BYTES FIRST-CAP + <= TTRUE
    c MCP:CLOSE  args MEM:FREE-SPAN ;
 
 create LOG-PATH PATH-CAP allot      \ a case's stderr capture file
@@ -1676,6 +1727,62 @@ $A constant LF
    LOG$ SB$ STR:CONTAINS? TTRUE
    1 RELEASED atomic!
    CLIENT @ s" echo" s" {}" TIME:FOREVER MCP:CALL TFALSE drop SETTLE ;
+
+: ROOM-FIRST ( ^n -- ) BUF:CAP@ BUF:BLEN>N FIRST-CAP T= ;
+
+\ ROUTE-CLIENT holds no more than its first room.
+: ROOMS-FIRST ( -- )
+   ROUTE-CLIENT @ LIVE {: idx:n :}
+   idx REQUEST-VEC VEC:CAP FIRST-CAP T=
+   idx REPLY-BUF ROOM-FIRST
+   idx LIST-BUF ROOM-FIRST
+   idx MESSAGE-BUF ROOM-FIRST ;
+
+: SWELL-SMALL ( -- )
+   ROUTE-CLIENT @ s" echo" s" {}" TIME:FOREVER MCP:CALL TFALSE
+   S\" {\"content\":[]}" T$= ;
+
+: SWELL-LIST ( -- str )
+   ROUTE-CLIENT @ TIME:FOREVER MCP:TOOLS ;
+
+\ The text is SWELL between the head and the tail.
+: SWELLED ( str str str -- )
+   {: got:str head:str tail:str :}
+   got STR:LEN  head STR:LEN SWELL-U + tail STR:LEN +  T=
+   got head STR:STARTS-WITH? TTRUE
+   got STR:DATA head STR:LEN + SWELL-U >str SWELL$ STR:= TTRUE
+   got tail STR:ENDS-WITH? TTRUE ;
+
+\ CLIENT's calls between an answer and its reading take and give back room of
+\ their own, which an answer in room given back too soon would share.
+: CLIENT-ROOMS ( -- )
+   s" /swell" URL MCP:OPEN ROUTE-CLIENT !
+   s" the call after a large list leaves every buffer its first room" T-LABEL
+   SWELL-LIST {: list:str :}
+   s" big" s" {}" ASK TFALSE drop
+   list S\" [{\"name\":\"reject\"},{\"name\":" s" }]" SWELLED
+   SWELL-SMALL ROOMS-FIRST
+   s" the call after a large reply leaves every buffer its first room" T-LABEL
+   ROUTE-CLIENT @ s" big" s" {}" TIME:FOREVER MCP:CALL TFALSE {: reply:str :}
+   s" big" s" {}" ASK TFALSE drop
+   reply S\" {\"content\":" s" }" SWELLED
+   SWELL-SMALL ROOMS-FIRST
+   s" the call after a large error leaves every buffer its first room" T-LABEL
+   [: [: ROUTE-CLIENT @ s" fail" s" {}" TIME:FOREVER MCP:CALL drop drop ;]
+      MCP:E-SERVER-ERROR TTHROWSQ ;] CAPTURED
+   REASON:RELEASE
+   SWELL-SMALL ROOMS-FIRST
+   s" a call that throws before it sends leaves every buffer its first room" T-LABEL
+   SWELL-LIST drop
+   [: ROUTE-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL drop drop ;]
+   MCP:E-TRANSFER TTHROWSQ
+   ROOMS-FIRST
+   s" CALL-STRUCTURED logs the name it was given out of a large list" T-LABEL
+   [: [: ROUTE-CLIENT @ SWELL-LIST STR:DATA 10 + 6 >str s" {}" TIME:FOREVER
+         MCP:CALL-STRUCTURED drop ;] MCP:E-TOOL-ERROR TTHROWSQ ;] CAPTURED
+   REASON:RELEASE
+   LOG$ s"  error mcp: tool reject answered an error result: nope" STR:CONTAINS? TTRUE
+   ROUTE-CLIENT @ MCP:CLOSE ;
 
 8000001 constant PAST-CURL-INPUT          \ CURL_MAX_INPUT_LENGTH + 1
 
@@ -1958,7 +2065,7 @@ TYPED-VARIABLE NEVER MCP:client
    CLIENT-LIST CLIENT-RESULT CLIENT-BLOCKS CLIENT-FAULT CLIENT-STRUCTURED CLIENT-READ
    CLIENT-UNKNOWN CLIENT-INTERNAL CLIENT-READ-UNKNOWN CLIENT-REQUEST CLIENT-REQUEST-ERROR
    CLIENT-TOOL-ERROR
-   CLIENT-BIG CLIENT-LARGE CLIENT-TIMEOUT CLIENT-SECRET CLIENT-LONG CLIENT-PAGES
+   CLIENT-BIG CLIENT-LARGE CLIENT-ROOMS CLIENT-TIMEOUT CLIENT-SECRET CLIENT-LONG CLIENT-PAGES
    CLIENT-NAMES CLIENT-EVENTS CLIENT-TWICE CLIENT-EVENT-TWICE CLIENT-LIST-TIMEOUT CLIENT-LIST-PAGES-TIMEOUT
    CLIENT-LIST-LATE-PAGE
    CLIENT @ MCP:CLOSE
@@ -2805,6 +2912,7 @@ HB-TARGET-WINDOWS? [if]
    s" POST" s" /paged" [: PAGED-ROUTE ;] HTTP:ROUTE
    s" POST" s" /names" [: NAMES-ROUTE ;] HTTP:ROUTE
    s" POST" s" /events" [: EVENTS-ROUTE ;] HTTP:ROUTE
+   s" POST" s" /swell" [: SWELL-ROUTE ;] HTTP:ROUTE
    s" POST" s" /twice" [: TWICE-ROUTE ;] HTTP:ROUTE
    s" POST" s" /slow" [: SLOW-ROUTE ;] HTTP:ROUTE
    s" POST" s" /endless" [: ENDLESS-ROUTE ;] HTTP:ROUTE
@@ -2815,7 +2923,7 @@ HB-TARGET-WINDOWS? [if]
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW REPLIES !
    s" test-server" s" 1.0" MCP:SERVER-INFO!
    GUIDE$ MCP:INSTRUCTIONS!
-   BIG-FILL
+   BIG-FILL SWELL-FILL
    ADD-ECHO ADD-REJECT ADD-RAW ADD-SILENT ADD-BIG ADD-HUGE ADD-STALL ADD-SHAPE ADD-WIDGET ADD-PICK
    ADD-FRAMED ADD-PICTURED ADD-KEYED ADD-STRICT ADD-DATED ADD-WHOLE ADD-NAMED ADD-METHODS
    s" ADD-METHOD rejects a method Habu answers" T-LABEL

@@ -96,8 +96,11 @@
 \ record's request vector holds the request, then, once BODY! has copied it, a
 \ header line, then a JSON-RPC error's text SERVER-TEXT built or an error
 \ result's content[0].text CALL-STRUCTURED decoded, and is made and deleted
-\ with the region's BUFs; SETTLE gives back the room a large request took. The
-\ handle of the exchange in flight, none between exchanges, and the entry's run
+\ with the region's BUFs. The room a large exchange took is given back: the
+\ request's in SETTLE; the reply's and its event's, which an answer borrows, in
+\ the next exchange's TRANSFER; the list's in the next TOOLS or SETTLED-RESULT$;
+\ and all three in SETTLE when the exchange threw. The handle of the exchange in
+\ flight, none between exchanges, and the entry's run
 \ state, which REQUEST-STOP sets from another task (ENTRY-RUN), are read and written
 \ under LOCK. So is a record's region, except that its own client reads it
 \ without LOCK: OPEN sets it only on a free entry, and only that client's CLOSE
@@ -2326,6 +2329,20 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
    held STR:DATA held STR:LEN + buf BUF:CAP@ BUF:BLEN>N held STR:LEN - ;
 
 
+\ Empties the buffer and gives back its room past the first.
+: FIRST-ROOM ( ^n -- )
+   {: buf:^ :}
+   buf BUF:CLEAR
+   buf BUF:CAP@ BUF:BLEN>N FIRST-CAP <= if exit then
+   buf FIRST-CAP BUF:N>BLEN BUF:RESIZE ;
+
+\ FIRST-ROOM of the two buffers a result lies in.
+: EMPTY-REPLY ( n -- )
+   {: idx:n :}
+   idx REPLY-BUF FIRST-ROOM
+   idx MESSAGE-BUF FIRST-ROOM ;
+
+
 \ Collects the end of a transfer CURL:CANCEL has stopped.
 : DRAIN ( n CURL:handle -- )
    {: idx:n h:CURL:handle :}
@@ -2390,12 +2407,12 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
    next STR:LEN 0<> if s" cursor" next JSON:WRITE-FIELD-RAW JSON:WRITE-COMMA then
    REQUEST-END JSON:CLOSE ;
 
-\ More than the bytes CALL-REQUEST writes around the arguments' text once the
-\ name is written: the arguments key, the _meta and the ends.
+\ More than the bytes CALL-REQUEST and METHOD-REQUEST write around the caller's
+\ JSON text: the arguments key, the _meta and the ends.
 $100 constant CALL-REST
 
-\ Room in the request vector for arguments of u bytes and all after them, so
-\ no write after it doubles the room.
+\ Room in the request vector for the caller's JSON text of u bytes and all
+\ after it, so no write after it doubles the room.
 : RESERVE-ARGS ( n n -- )
    {: idx:n u:n :}
    idx REQUEST-VEC {: v:^ :}
@@ -2421,6 +2438,7 @@ $100 constant CALL-REST
    {: idx:n method:str params:str :}
    idx WRITER method REQUEST-START
    params MEMBERS {: inner:str :}
+   idx inner STR:LEN RESERVE-ARGS
    inner STR:LEN 0<> if inner JSON:WRITE-RAW JSON:WRITE-COMMA then
    REQUEST-END JSON:CLOSE ;
 
@@ -2534,11 +2552,13 @@ $100 constant CALL-REST
 
 \ Starts the transfer and receives the whole reply into the reply buffer,
 \ which grows with it: NEXT writes each chunk into the room past the bytes
-\ received, and appending the chunk from where it lies keeps it.
+\ received, and appending the chunk from where it lies keeps it. The answer
+\ before it is let go only here, once the request and the headers have copied the
+\ caller's texts and the page's cursor, which may lie in that answer.
 : TRANSFER ( n CURL:handle -- )
    {: idx:n h:CURL:handle :}
+   idx EMPTY-REPLY
    idx REPLY-BUF {: buf:^ :}
-   buf BUF:CLEAR
    idx h QUEUE idx CHECK
    begin
       buf buf BUF:LEN@ BUF:BLEN>N 1+ BUF:N>BLEN BUF:ENSURE
@@ -2577,13 +2597,17 @@ $100 constant CALL-REST
 
 \ A guarded exchange's code: the entry's exchange is let go and a large
 \ request's room given back whether or not it threw, and a throw passes on, so
-\ the client serves its next call. A halt passes catch by, leaving the entry
+\ the client serves its next call; it answers nothing, so the other buffers'
+\ room is given back at once. A halt passes catch by, leaving the entry
 \ for CLOSE.
 : SETTLE ( n n -- )
    {: idx:n code:n :}
    idx TRIM-REQUEST
    idx RETIRE
-   code 0<> if code throw then ;
+   code 0= if exit then
+   idx EMPTY-REPLY
+   idx LIST-BUF FIRST-ROOM
+   code throw ;
 
 
 \ The id of a response, empty for any other message.
@@ -2787,6 +2811,15 @@ $100 constant CALL-REST
       ;MATCH ENDOF
    ;MATCH ;
 
+\ The result of a CALL's, READ's or REQUEST's guarded exchange, from its code.
+\ The list an earlier TOOLS answered is let go once the exchange has sent the
+\ caller's texts, which may lie in it.
+: SETTLED-RESULT$ ( n n -- str )
+   {: idx:n code:n :}
+   idx code SETTLE
+   idx LIST-BUF FIRST-ROOM
+   idx RESULT$ ;
+
 
 : GATHER ( n str -- )
    {: idx:n raw:str :}
@@ -2838,8 +2871,9 @@ public
 \ are reused through the CURL loop, which the caller has started
 \ (CURL:LOOP-START) and keeps running while the client is used. Answers borrow
 \ the client's buffers until its next TOOLS, CALL, CALL-STRUCTURED, READ,
-\ REQUEST or CLOSE. A throw leaves the client ready for the next call. OPEN that throws
-\ holds nothing.
+\ REQUEST or CLOSE, which gives back the room a large answer took; the texts such
+\ a call is given may lie in the answer it ends. A throw leaves the client ready
+\ for the next call. OPEN that throws holds nothing.
 : OPEN ( str -- client )
    {: url:str :}
    REGION-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN {: region :}
@@ -2902,7 +2936,7 @@ public
    who LIVE {: idx:n :}
    idx REJECT-STOPPED
    idx LIST-BUF {: buf:^ :}
-   buf BUF:CLEAR
+   buf FIRST-ROOM
    91 buf BUF:APPEND-BYTE
    s" " begin idx swap deadline TIME:LEFT PAGE while repeat drop
    93 buf BUF:APPEND-BYTE
@@ -2919,8 +2953,7 @@ public
    idx name args CALL-REQUEST
    idx s" tools/call" name limit [: NAMED-EXCHANGE ;] catch {: code:n :}
    drop drop drop drop
-   idx code SETTLE
-   idx RESULT$ {: result:str :}
+   idx code SETTLED-RESULT$ {: result:str :}
    idx result s" isError" MEMBER if
       {: k:n :} drop
       k JSON:T-TRUE <> k JSON:T-FALSE <> and if
@@ -2932,11 +2965,11 @@ public
    result fault ;
 
 
-\ CALL, answering the result's structuredContent JSON object as the server wrote
-\ it, borrowed as CALL's result is. An error result is logged and is
-\ E-TOOL-ERROR; a result without an object structuredContent is a logged
-\ E-RESPONSE.
-: CALL-STRUCTURED ( client str str ms -- str )
+private
+
+\ CALL-STRUCTURED under a name no buffer of the client holds, which ERROR-RESULT
+\ still reads once the call has let the last answer go.
+: STRUCTURED$ ( client str str ms -- str )
    {: who:client name:str args:str limit:ms :}
    who LIVE {: idx:n :}
    who name args limit CALL {: result:str fault:bool :}
@@ -2948,6 +2981,18 @@ public
       s" has a structuredContent that is not an object" idx E-RESPONSE BAD-REPLY
    then ;
 
+public
+
+\ CALL, answering the result's structuredContent JSON object as the server wrote
+\ it, borrowed as CALL's result is. An error result is logged and is
+\ E-TOOL-ERROR; a result without an object structuredContent is a logged
+\ E-RESPONSE.
+: CALL-STRUCTURED ( client str str ms -- str )
+   {: who:client name:str args:str limit:ms :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: kept:^ :}
+   [: name kept VEC:APPEND  who kept VEC$ args limit STRUCTURED$ ;]
+   [: kept VEC:DELETE ;] finally ;
+
 
 \ resources/read of the uri, within ms for the whole transfer (negative: no
 \ limit): the result object's JSON text, borrowed as CALL's result is.
@@ -2958,8 +3003,7 @@ public
    idx uri READ-REQUEST
    idx s" resources/read" uri limit [: NAMED-EXCHANGE ;] catch {: code:n :}
    drop drop drop drop
-   idx code SETTLE
-   idx RESULT$ ;
+   idx code SETTLED-RESULT$ ;
 
 
 \ The JSON-RPC request of the method with the params' JSON object, which holds
@@ -2975,8 +3019,7 @@ public
    idx method params METHOD-REQUEST
    idx method limit [: METHOD-EXCHANGE ;] catch {: code:n :}
    drop drop drop
-   idx code SETTLE
-   idx RESULT$ ;
+   idx code SETTLED-RESULT$ ;
 
 
 \ From any task, stops the client until CLOSE: a TOOLS, CALL, READ or REQUEST
