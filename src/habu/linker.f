@@ -362,6 +362,9 @@ variable PLACES-N                    \ its filled slots
 \ 0; each check empties it, sized to be at most half full.
 DYNAMIC-BUFFER OWN-PLACES n
 variable OWN-CAP                     \ its slots, a power of two
+\ IDENTIFY's counts by name sum, refilled by each call: slot s holds at 2s the sum plus 1 (0 while empty), then the
+\ records of the running piece with that sum so far; at most half full, so a probe ends.
+DYNAMIC-BUFFER SUMS-SEEN n
 \ Record r's mark: the serial of the object that last gave it a WORDS entry (WORD-ENTRY+), 0 for none.
 \ Each OBJECT-OPEN takes the next of SERIALS, which only grows, so no object takes another's mark.
 DYNAMIC-BUFFER LISTED-BY n
@@ -586,7 +589,7 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    NULLABLE:NONE c ! ;
 
 : DISPOSE-OBJECTS ( -- )
-   WORD-SPANS-RELEASE  EM-SPANS-RELEASE  WORD-TIMES-RELEASE  LISTED-BY-RELEASE  USED-BY-RELEASE  REC-IDS-RELEASE  PLACES-RELEASE  OLD-PLACES-RELEASE  OWN-PLACES-RELEASE  REF-OF-RELEASE  REC-BUILT-RELEASE  TIMES BYTES-DELETE
+   WORD-SPANS-RELEASE  EM-SPANS-RELEASE  WORD-TIMES-RELEASE  LISTED-BY-RELEASE  USED-BY-RELEASE  REC-IDS-RELEASE  PLACES-RELEASE  OLD-PLACES-RELEASE  OWN-PLACES-RELEASE  SUMS-SEEN-RELEASE  REF-OF-RELEASE  REC-BUILT-RELEASE  TIMES BYTES-DELETE
    RAN-BY-RELEASE  WALKED-RELEASE  REACH-RELEASE  REC-SEEN-RELEASE  EM-SEEN-RELEASE  EXT-SEEN-RELEASE  HSTORE-AT-RELEASE  HSTORE-ENTRY-RELEASE  STORERS-RELEASE
    EDGES-RELEASE  REC-EDGES-RELEASE  EM-EDGES-RELEASE  ENTRY-EDGES-RELEASE  EXT-EDGES-RELEASE  LISTED-RELEASE  COPY-CELLS-RELEASE  CARRIER-RELEASE  LAST-HELD-RELEASE  RETIRED-RELEASE  STORED-RELEASE
    ANCHORS-RELEASE  ORDER-RELEASE  EXTS-RELEASE  PICKED-RELEASE  EXT-ENTRIES-RELEASE  BUILT-EXTS-RELEASE  ENTRY-EXTS-RELEASE
@@ -1050,19 +1053,36 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
 
 
 \ The running piece's records from FILE-REC or IDENTIFIED into REC-IDS and PLACES, each counted among part FILE-PART's
-\ records.
+\ records. Every record of the piece below IDENTIFIED took its identity from an earlier call in the piece (MARKS sets
+\ FILE-REC at the piece's start), so SUMS-SEEN, emptied, counts those again from REC-IDS before it counts the new ones.
 : IDENTIFY ( -- )
    FILE-REC @ IDENTIFIED @ max {: start:n :}
    ndict@ 2 * REC-IDS-RESERVE
    FILE-KEY LE:U64@  FILE-KEY 8 + LE:U64@ {: path:n seen:n :}
    ndict@ start - 0 max PLACES-ROOM
-   ndict@ start ?do
-      i XREF-REC XREF-NAME$ {: a:str :}
-      a STR:LEN 0= if 0 else a NAME-SUM then {: sum:n :}
-      0 begin sum over PART-REC 0 >= while 1 + repeat {: count:n :}
-      sum i 2 * REC-IDS !  count i 2 * 1 + REC-IDS !
-      path seen FILE-PART @ sum count i PLACE!
-   loop
+   ndict@ start > if
+      ndict@ FILE-REC @ - 2 * {: need:n :}
+      1 begin dup need < while 2 * repeat {: cap:n :}
+      cap 1 - {: mask:n :}
+      cap 2 * SUMS-SEEN-RESERVE
+      cap 2 * 0 ?do  0 i SUMS-SEEN !  loop
+      ndict@ FILE-REC @ ?do
+         i start < if
+            i 2 * REC-IDS @
+         else
+            i XREF-REC XREF-NAME$ {: a:str :}
+            a STR:LEN 0= if 0 else a NAME-SUM then
+         then {: sum:n :}
+         sum mask and begin dup 2 * SUMS-SEEN @ dup 0<> swap sum 1 + <> and while 1 + mask and repeat
+         2 * {: at:n :}
+         at 1 + SUMS-SEEN @ {: count:n :}
+         sum 1 + at SUMS-SEEN !  count 1 + at 1 + SUMS-SEEN !
+         i start >= if
+            sum i 2 * REC-IDS !  count i 2 * 1 + REC-IDS !
+            path seen FILE-PART @ sum count i PLACE!
+         then
+      loop
+   then
    ndict@ IDENTIFIED ! ;
 
 : SAME? ( n n n n -- bool )
