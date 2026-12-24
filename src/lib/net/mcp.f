@@ -96,9 +96,9 @@
 \ record's request vector holds the request, then, once BODY! has copied it, a
 \ header line, then a JSON-RPC error's text SERVER-TEXT built or an error
 \ result's content[0].text CALL-STRUCTURED decoded, and is made and deleted
-\ with the region's BUFs. The handle of the exchange in
-\ flight, none between exchanges, and the entry's run state,
-\ which REQUEST-STOP sets from another task (ENTRY-RUN), are read and written
+\ with the region's BUFs; SETTLE gives back the room a large request took. The
+\ handle of the exchange in flight, none between exchanges, and the entry's run
+\ state, which REQUEST-STOP sets from another task (ENTRY-RUN), are read and written
 \ under LOCK. So is a record's region, except that its own client reads it
 \ without LOCK: OPEN sets it only on a free entry, and only that client's CLOSE
 \ empties it.
@@ -2390,10 +2390,22 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
    next STR:LEN 0<> if s" cursor" next JSON:WRITE-FIELD-RAW JSON:WRITE-COMMA then
    REQUEST-END JSON:CLOSE ;
 
+\ More than the bytes CALL-REQUEST writes around the arguments' text once the
+\ name is written: the arguments key, the _meta and the ends.
+$100 constant CALL-REST
+
+\ Room in the request vector for arguments of u bytes and all after them, so
+\ no write after it doubles the room.
+: RESERVE-ARGS ( n n -- )
+   {: idx:n u:n :}
+   idx REQUEST-VEC {: v:^ :}
+   v  v VEC:COUNT u + CALL-REST +  VEC:RESERVE-N ;
+
 : CALL-REQUEST ( n str str -- )
    {: idx:n name:str args:str :}
    idx WRITER s" tools/call" REQUEST-START
    s" name" name JSON:WRITE-FIELD-S JSON:WRITE-COMMA
+   idx args STR:LEN RESERVE-ARGS
    s" arguments" args JSON:WRITE-FIELD-RAW JSON:WRITE-COMMA
    REQUEST-END JSON:CLOSE ;
 
@@ -2555,11 +2567,21 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
    idx h TRANSFER
    idx method name limit ;
 
-\ A guarded exchange's code: the entry's exchange is let go whether or not it
-\ threw, and a throw passes on, so the client serves its next call. A halt
-\ passes catch by, leaving the entry for CLOSE.
+\ Gives back the request vector's room past the first, which a large request
+\ took: RESIZE zeroes the bytes it cuts and VEC keeps those past COUNT zero,
+\ so no byte given back holds the request.
+: TRIM-REQUEST ( n -- )
+   REQUEST-VEC {: v:^ :}
+   v VEC:CAP FIRST-CAP <= if exit then
+   v 0 VEC:RESIZE  v FIRST-CAP VEC:TRIM ;
+
+\ A guarded exchange's code: the entry's exchange is let go and a large
+\ request's room given back whether or not it threw, and a throw passes on, so
+\ the client serves its next call. A halt passes catch by, leaving the entry
+\ for CLOSE.
 : SETTLE ( n n -- )
    {: idx:n code:n :}
+   idx TRIM-REQUEST
    idx RETIRE
    code 0<> if code throw then ;
 

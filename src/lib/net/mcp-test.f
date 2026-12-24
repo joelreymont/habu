@@ -45,7 +45,8 @@
 \ status 500), READ's result holding the widget's page and its logged E-BAD-REQUEST
 \ for an unknown uri, REQUEST's result for a registered method, the params it was
 \ given beside the _meta it adds, and its logged E-SERVER-ERROR stating a method's
-\ JSON-RPC error, rejections, a reply past the first buffer, timeouts of CALL
+\ JSON-RPC error, rejections, a reply past the first buffer, the request's first
+\ room back after a call of 4 MiB of arguments, timeouts of CALL
 \ and TOOLS, TOOLS's over
 \ all its pages, the Mcp-Name encoding, event-stream replies, one that is not UTF-8 and
 \ one whose event is a JSON-RPC error with the null id or MCP's -32020 (E-BAD-REQUEST),
@@ -1520,6 +1521,29 @@ $4000000 constant HUGE-BYTES
    S\" \"structuredContent\":{\"data\":" W+
    BIG BIG-U >str W+ S\" },\"isError\":false," W+ W-SERVER s" }" W+ W$ T$= ;
 
+\ A client's entry, its request vector and that vector's first room.
+EXPORT MCP:LIVE
+EXPORT MCP:REQUEST-VEC
+EXPORT MCP:FIRST-CAP
+
+$400000 constant LARGE-BYTES
+\ {"t":"aaa..."} of LARGE-BYTES bytes; the caller releases it with
+\ MEM:FREE-SPAN.
+: LARGE-ARGS ( -- SPAN:span<u8> )
+   LARGE-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN {: args :}
+   [char] a args SPAN:FILL
+   S\" {\"t\":\"" args SPAN:COPY
+   S\" \"}" args LARGE-BYTES 2 - SPAN:SKIP SPAN:COPY
+   args ;
+
+: CLIENT-LARGE ( -- )
+   s" a call with 4 MiB of arguments leaves the request its first room" T-LABEL
+   LARGE-ARGS {: args :}
+   s" /large" URL MCP:OPEN {: c:MCP:client :}
+   c s" big" args SPAN:$ TIME:FOREVER MCP:CALL TFALSE drop
+   c LIVE REQUEST-VEC VEC:CAP FIRST-CAP T=
+   c MCP:CLOSE  args MEM:FREE-SPAN ;
+
 create LOG-PATH PATH-CAP allot      \ a case's stderr capture file
 variable LOG-PATH-U
 create LOG-B BUF:HDR-BYTES allot    \ the capture file's bytes, read back
@@ -1934,7 +1958,7 @@ TYPED-VARIABLE NEVER MCP:client
    CLIENT-LIST CLIENT-RESULT CLIENT-BLOCKS CLIENT-FAULT CLIENT-STRUCTURED CLIENT-READ
    CLIENT-UNKNOWN CLIENT-INTERNAL CLIENT-READ-UNKNOWN CLIENT-REQUEST CLIENT-REQUEST-ERROR
    CLIENT-TOOL-ERROR
-   CLIENT-BIG CLIENT-TIMEOUT CLIENT-SECRET CLIENT-LONG CLIENT-PAGES
+   CLIENT-BIG CLIENT-LARGE CLIENT-TIMEOUT CLIENT-SECRET CLIENT-LONG CLIENT-PAGES
    CLIENT-NAMES CLIENT-EVENTS CLIENT-TWICE CLIENT-EVENT-TWICE CLIENT-LIST-TIMEOUT CLIENT-LIST-PAGES-TIMEOUT
    CLIENT-LIST-LATE-PAGE
    CLIENT @ MCP:CLOSE
@@ -2777,6 +2801,7 @@ HB-TARGET-WINDOWS? [if]
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW BODY !
    HTTP:ROUTES-RESET
    s" POST" s" /mcp" [: MCP:HANDLE ;] HTTP:ROUTE
+   s" POST" s" /large" LARGE-BYTES 2 * [: MCP:HANDLE ;] HTTP:ROUTE-CAPPED
    s" POST" s" /paged" [: PAGED-ROUTE ;] HTTP:ROUTE
    s" POST" s" /names" [: NAMES-ROUTE ;] HTTP:ROUTE
    s" POST" s" /events" [: EVENTS-ROUTE ;] HTTP:ROUTE
