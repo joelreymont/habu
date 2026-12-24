@@ -133,9 +133,13 @@ final DATA-base pass patches the retained ADRP/ADD instructions without
 searching for literals. The device image fixture removes a dead pair
 and verifies the final retained instructions address both offset 0 and
 a nonzero page offset; a macOS cross-built program remains byte-identical.
-The actual main-region sites in habu1.f, habu2.f and crash.f still need
-to select this emission when building the device kernel, including
-signal/callback entry where x20 is not already available. For the stripped product, defer/steps/units
+The actual kernel main-region sites in habu1.f, habu2.f and crash.f
+now use MAIN-ADDRESS, with a DATA offset; it selects the recorded form
+for the distinct HB-TARGET-IOS? flag and preserves the desktop literal
+emission. The fixed-map desktop startup remains separate. Both desktop
+ARM64 cross-builds match byte-for-byte. The device boot selection, high-level
+main-region access from foreign threads, DATA layout and OS calls still
+need to be connected before the CLI accepts iOS executable builds. For the stripped product, defer/steps/units
 trailers are deliberately absent (link-band.f LAY-ONE); the AOT device
 path need not implement a dynamic compiler's dictionary trailers.
 

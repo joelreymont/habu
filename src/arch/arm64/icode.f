@@ -854,6 +854,12 @@ variable LIT-CH  variable LFI  variable LCI
    I-X ! I-RD !
    I-X @ NFC MAX1  I-X @ NZC MAX1  < IF I-RD @ I-X @ LITN ELSE I-RD @ I-X @ LITZ THEN ;
 
+\ Main-region references: desktop addresses are fixed; iOS carries a
+\ recorded DATA offset to the final image link.
+: MAIN-ADDRESS, ( n n -- )
+   HB-TARGET-IOS? if DATA-ADDRESS, exit then
+   DATA-VA + LIT64, ;
+
 : ASM-LEN ( -- n )  ASM-CP @ $4 * ;
 
 ;using

@@ -385,7 +385,7 @@ public
 : FAULT-OPEN, ( str str -- FAULT-RECORD:record )
    FAULT-OPEN
    SP SP FAULT-FRAME SUBI,  14 SP 0 ADDI,
-   17 DATA-VA REJECTION-JSON-CELL + LIT64,  17 17 0 LDR,
+   17 REJECTION-JSON-CELL MAIN-ADDRESS,  17 17 0 LDR,
    PIECE, ;
 
 \ Note `in`: the word whose code holds the address in x3, read from the x6
@@ -520,7 +520,7 @@ private
 \ address DATA-VA + DBASE-CELL and never from the saved x26: in foreign code
 \ x26 is anything, and a forged base would pass a pc in C as Habu code.
 : C-CRASH-REGION>R10 ( -- )
-   10 DATA-VA DBASE-CELL + LIT64,  10 10 0 LDR, ;
+   10 DBASE-CELL MAIN-ADDRESS,  10 10 0 LDR, ;
 
 : C-CRASH-PC-WORD ( n -- )
    CR-OFF !
@@ -531,7 +531,7 @@ private
    \ area's end - 4, the end read at DATA-VA + END-CELL.
    C-CRASH-REGION>R10  10 CR-L1 LABEL@ CBZ,
    9 10 CMP,  C-LT CR-L1 LABEL@ BCOND,
-   10 DATA-VA END-CELL + LIT64,  10 10 0 LDR,  10 10 4 SUBI,
+   10 END-CELL MAIN-ADDRESS,  10 10 0 LDR,  10 10 4 SUBI,
    9 10 CMP,  C-GT CR-L1 LABEL@ BCOND,
    9 9 0 LDRW,  LHEX LABEL@ BL,  CR-L2 LABEL@ B,
    CR-L1 LABEL@ LBL,  9 0 MOVZ,  LHEX LABEL@ BL,
@@ -597,7 +597,7 @@ variable CRS-THROW
    region LBL,
    C-CRASH-REGION>R10  10 none CBZ,
    9 10 CMP,  C-CC none BCOND,
-   10 DATA-VA END-CELL + LIT64,  10 10 0 LDR,  9 10 CMP,  C-CS none BCOND,
+   10 END-CELL MAIN-ADDRESS,  10 10 0 LDR,  9 10 CMP,  C-CS none BCOND,
    in LBL,  9 9 0 LDRW,  RET,
    none LBL,  9 0 MOVZ,  RET, ;
 
@@ -694,7 +694,7 @@ variable CRS-THROW
    region LBL,
    C-CRASH-REGION>R10  10 CRS-SKIP LABEL@ CBZ,
    9 10 CMP,  C-CC CRS-SKIP LABEL@ BCOND,
-   10 DATA-VA END-CELL + LIT64,  10 10 0 LDR,  9 10 CMP,  C-CS CRS-SKIP LABEL@ BCOND,
+   10 END-CELL MAIN-ADDRESS,  10 10 0 LDR,  9 10 CMP,  C-CS CRS-SKIP LABEL@ BCOND,
    habu LBL,
    C-CRASH-PC>R9  9 25 CMP,  C-NE run BCOND,
    C-CRASH-MARK>R9  10 FOREIGN-MARK LIT64,  9 10 CMP,  C-EQ CRS-SKIP LABEL@ BCOND,
@@ -796,7 +796,7 @@ variable CRS-THROW
    C-CRASH-PC>R9
    C-CRASH-REGION>R10  10 CRS-SKIP LABEL@ CBZ,
    9 10 CMP,  C-CC CRS-SKIP LABEL@ BCOND,
-   10 DATA-VA END-CELL + LIT64,  10 10 0 LDR,  10 10 4 SUBI,
+   10 END-CELL MAIN-ADDRESS,  10 10 0 LDR,  10 10 4 SUBI,
    9 10 CMP,  C-HI CRS-SKIP LABEL@ BCOND,
    10 9 0 LDRW,  10 CRS-SKIP LABEL@ CBNZ,
    25 9 0 ADDI,  CRS-CODE LABEL@ B, ;
@@ -1016,7 +1016,7 @@ public
 
 \ x(reg) = the absolute address of the main DATA's word at offset off.
 : ABI-WORD, ( n n -- ) {: reg:n off:n :}
-   reg DATA-VA off + A64ICODE:LIT64, ;
+   reg off A64ICODE:MAIN-ADDRESS, ;
 
 \ LSIGH: the async-signal-safe stub a program installs through sigaction to get
 \ a signal on a file descriptor. No Forth word is async-signal-safe, so this is

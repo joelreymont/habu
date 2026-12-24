@@ -17,6 +17,7 @@ public
 4 constant WASM
 5 constant WINDOWS
 6 constant ARM64
+7 constant IOS
 
 \ Parts: one bit each, so a walk selects any set of them.
 1 constant CHECKER
@@ -65,6 +66,7 @@ private
    CHECKER COMMON s" src/core/does-clause.f" FILE
    CHECKER LINUX s" src/os/linux/target.f" FILE
    CHECKER MACOS s" src/os/macos/target.f" FILE
+   CHECKER IOS s" src/os/ios/target.f" FILE
    CHECKER WINDOWS s" src/os/windows/target.f" FILE
    CHECKER WASM s" src/os/wasm/target.f" FILE
    CHECKER ARM64 s" src/arch/arm64/target.f" FILE

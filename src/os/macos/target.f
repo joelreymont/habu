@@ -10,6 +10,9 @@
 : HB-TARGET-WINDOWS? ( -- bool )
    0 0= 0= ;
 
+: HB-TARGET-IOS? ( -- bool )
+   0 0= 0= ;
+
 : HB-TARGET-OS$ ( -- str )
    s" macos" ;
 

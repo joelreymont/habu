@@ -2463,7 +2463,7 @@ $58 constant CBT-LR                     \ C's x30
    8 0 do i SP CBT-FLOATS i cells + ENC-STRD EMITW loop
    10 SP CBT-BYTES ADDI,  10 SP CBT-STACK STR,
    9 SP CBT-SLOT STR,
-   10 DATA-VA LIT64,                              \ x10 = the main region
+   10 0 MAIN-ADDRESS,                              \ x10 = the main region
    11 CB-BINDINGS MOVZ,  11 10 11 ADD,  11 11 LDAR,
    11 no-table CBZ,
    12 CB-BINDING-BYTES MOVZ,  12 9 12 MUL,  11 11 12 ADD,  \ x11 = the slot
@@ -2556,7 +2556,7 @@ $58 constant CBT-LR                     \ C's x30
       0 10 CB-TLS-KEY LDR,
       11 FOREIGN-BLR,                                   \ C: x0..x18 are lost
       9 SP CBT-SLOT LDR,
-      10 DATA-VA LIT64,
+      10 0 MAIN-ADDRESS,
       12 CB-SELF,
       0 no-region CBZ,
       14 0 0 ADDI,
@@ -2823,7 +2823,7 @@ public
       9 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  9 plain CBZ,
       \ The region's length: the code area's end, main's cell read at DATA-VA,
       \ - DBASE.
-      11 DATA-VA LIT64,  11 11 END-CELL LDR,  11 11 DBASE SUB,  11 SP 24 STR,
+      11 0 MAIN-ADDRESS,  11 11 END-CELL LDR,  11 11 DBASE SUB,  11 SP 24 STR,
       \ Both views are the parent's live pages, so the child's region is a fresh
       \ shared copy, filled before the clone and unmapped by the parent after it.
       0 0 MOVZ,  3 MAP-ANON-SHARED LIT64,  failed REGION-PAIR
@@ -2838,12 +2838,12 @@ public
       \ ACTIVATE took as it went live, and main may have published records and
       \ code past that snapshot since. The high-water is main's
       \ cell, read at DATA-VA: a task region does not hold it.
-      2 DATA-VA LIT64,  2 2 NDICT-HW-CELL LDR,  3 NDICT 1 ADDI,  2 3 CMP,  2 2 3 C-HI CSEL,
+      2 0 MAIN-ADDRESS,  2 2 NDICT-HW-CELL LDR,  3 NDICT 1 ADDI,  2 3 CMP,  2 2 3 C-HI CSEL,
       3 DICT-CAP LIT64,  2 3 CMP,  2 2 3 C-LS CSEL,
       3 DREC MOVZ,  2 2 3 MUL,  2 DBASE 2 ADD,  1 DBASE 0 ADDI,
       ALIAS-COPY,
       9 CP 0 ADDI,
-      2 DATA-VA LIT64,  2 2 NDICT-HW-CELL LDR,  2 NDICT CMP,  2 2 NDICT C-HI CSEL,
+      2 0 MAIN-ADDRESS,  2 2 NDICT-HW-CELL LDR,  2 NDICT CMP,  2 2 NDICT C-HI CSEL,
       10 0 MOVZ,
       scan LBL,
          10 2 CMP,  C-CS scanned BCOND,
@@ -2869,7 +2869,7 @@ public
       4 DBASE 12 ADD,  NR-MREMAP SYS,  C-CS dead BCOND,
       0 SP 0 LDR,  1 SP 24 LDR,  2 SP 24 LDR,  3 MREMAP-MOVE-FIXED MOVZ,
       4 DBASE 0 ADDI,  NR-MREMAP SYS,  C-CS dead BCOND,
-      9 DATA-VA LIT64,  9 9 START-CELL LDR,  11 SP 16 LDR,  LFLUSHTO LABEL@ BL,
+      9 0 MAIN-ADDRESS,  9 9 START-CELL LDR,  11 SP 16 LDR,  LFLUSHTO LABEL@ BL,
       0 0 MOVZ,  done B,
       dead LBL,
          S\" hb: fork: cannot map the child's own region\n" ERR-TEXT,
@@ -2885,7 +2885,7 @@ public
          0 SP 8 LDR,  1 SP 24 LDR,  NR-MUNMAP SYS,
       failed LBL,  0 0 MOVN,
       done LBL,
-      0 out CBNZ,  9 DATA-VA LIT64,  0 9 EXIT-OWNER-CELL STR,
+      0 out CBNZ,  9 0 MAIN-ADDRESS,  0 9 EXIT-OWNER-CELL STR,
       out LBL,
       SP SP 32 ADDI,  0 G-PUSH
       exit
@@ -2905,7 +2905,7 @@ public
       1 1 DBASE ADD,
       \ x11 = the region's length: the code area's end, main's cell read at
       \ DATA-VA, - DBASE; REGION-REMAP keeps it for the mprotect.
-      11 DATA-VA LIT64,  11 11 END-CELL LDR,  11 11 DBASE SUB,
+      11 0 MAIN-ADDRESS,  11 11 END-CELL LDR,  11 11 DBASE SUB,
       0 DBASE 0 ADDI,  16 XREG-RBASE RBASE-CELL LDR,  true dead REGION-REMAP
       0 0 DBASE ADD,  1 11 0 ADDI,  2 3 MOVZ,  NR-MPROTECT SYS,
       C-CS dead BCOND,
@@ -2914,7 +2914,7 @@ public
          S\" hb: fork: cannot map the child's region alias\n" ERR-TEXT,
          0 EXIT-STATUS:SYSTEM MOVZ,  OS-EXIT,
       done LBL,
-      0 out CBNZ,  9 DATA-VA LIT64,  0 9 EXIT-OWNER-CELL STR,
+      0 out CBNZ,  9 0 MAIN-ADDRESS,  0 9 EXIT-OWNER-CELL STR,
       out LBL,
       0 G-PUSH
       exit
@@ -3836,7 +3836,7 @@ package ENGINE-EMIT
 : SHA2-PROBE, ( label -- )
    {: none:label :}
    LBL LBL {: told:label known:label :}
-   8 DATA-VA LIT64,  7 8 SHA256-CELL LDR,  7 known CBNZ,
+   8 0 MAIN-ADDRESS,  7 8 SHA256-CELL LDR,  7 known CBNZ,
    7 SHA256-NO MOVZ,
    told 16 AUX-VALUE,  14 14 $40 ANDI,  14 told CBZ,
    7 SHA256-YES MOVZ,
@@ -3922,10 +3922,10 @@ package ENGINE-EMIT
 : BPAGEBYTES ( -- )
    HB-TARGET-LINUX? IF
       LBL LBL LBL {: none:label told:label known:label :}
-      12 DATA-VA LIT64,  14 12 PAGE-BYTES-CELL LDR,  14 known CBNZ,
+      12 0 MAIN-ADDRESS,  14 12 PAGE-BYTES-CELL LDR,  14 known CBNZ,
       none 6 AUX-VALUE,  told B,
       none LBL,  14 STACK-ABI:PAGE-BYTES LIT64,
-      told LBL,  12 DATA-VA LIT64,  14 12 PAGE-BYTES-CELL STR,
+      told LBL,  12 0 MAIN-ADDRESS,  14 12 PAGE-BYTES-CELL STR,
       known LBL,
    ELSE
       14 16384 LIT64,
