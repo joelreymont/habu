@@ -203,15 +203,22 @@ FILL-VERB
       state state path NODE-A@ RECURSE state state path NODE-B@ RECURSE and exit
    then false ;
 
+\ The operand under the walks on path n.
+: UNDER-WALKS ( ^syntax n -- n )
+   {: state path:n :}
+   path begin state over WALK? while state swap NODE-A@ repeat ;
+
 \ Path n with each walk on it or below its | and walks replaced by its
-\ operand.
+\ operand; a loop on left, as a | chain is as long as the query.
 : UNWALK ( ^syntax n -- n )
    {: state path:n :}
-   state path OP-ALTERNATIVE OP? if
-      state path state state path NODE-A@ RECURSE NODE-A!
-      state path state state path NODE-B@ RECURSE NODE-B! path exit
-   then
-   state path WALK? if state state path NODE-A@ RECURSE exit then path ;
+   state path UNDER-WALKS {: top:n :}
+   top begin state over OP-ALTERNATIVE OP? while
+      {: each:n :}
+      state each state state each NODE-B@ RECURSE NODE-B!
+      state state each NODE-A@ UNDER-WALKS {: left:n :}
+      state each left NODE-A! left
+   repeat drop top ;
 
 \ The walk op of path n: (X a) b is X a where a = b, else X*; and its
 \ operand is UNWALK's under * and +.
@@ -231,17 +238,21 @@ FILL-VERB
       state N-PATH walk path 0 at OPERATOR-NODE exit
    then state N-PATH walk state path UNWALK 0 at OPERATOR-NODE ;
 
-\ The inverse of path n: ^^X is X, ^(X a) is (^X) a, and ^(X|Y) is ^X|^Y.
+\ The inverse of path n: ^^X is X, ^(X a) is (^X) a, and ^(X|Y) is ^X|^Y;
+\ a loop on left, as a | chain is as long as the query.
 : INVERSE-PATH ( ^syntax n n -- n )
    {: state path:n at:n :}
-   state path OP-INVERSE OP? if state path NODE-A@ exit then
-   state path WALK? if
-      state path state state path NODE-A@ at RECURSE NODE-A! path exit
-   then
-   state path OP-ALTERNATIVE OP? if
-      state path state state path NODE-A@ at RECURSE NODE-A!
-      state path state state path NODE-B@ at RECURSE NODE-B! path exit
-   then state N-PATH s" ^" path 0 at OPERATOR-NODE ;
+   0 path begin
+      state over OP-ALTERNATIVE OP? {: either:bool :}
+      state over WALK? either or
+   while
+      nip {: each:n :}
+      either if state each state state each NODE-B@ at RECURSE NODE-B! then
+      each state each NODE-A@
+   repeat {: over:n last:n :}
+   state last OP-INVERSE OP? if state last NODE-A@
+   else state N-PATH s" ^" last 0 at OPERATOR-NODE then {: turned:n :}
+   over 0= if turned else state over turned NODE-A! path then ;
 
 : PATH-ELEMENT ( ^syntax bool -- n )
    {: state nested:bool :}
@@ -478,13 +489,13 @@ FILL-VERB
 \ after an element; a scan.
 : PAST-NODE ( ^syntax n -- n )
    {: state j:n :}
-   s" ^ !" state j TOKEN-AT$ LISTS? if
-      state state j PAST-TOKEN RECURSE exit
-   then
-   state j PAST-ELEMENT {: k:n :}
-   s" / |" state k TOKEN-AT$ LISTS? if
-      state state k PAST-TOKEN RECURSE exit
-   then k ;
+   j begin
+      {: at:n :}
+      s" ^ !" state at TOKEN-AT$ LISTS? if at else
+         state at PAST-ELEMENT {: k:n :}
+         s" / |" state k TOKEN-AT$ LISTS? 0= if k exit then k
+      then {: join:n :} state join PAST-TOKEN
+   again ;
 
 \ Whether the token at decoded offset n ends a triple, a list, a group or
 \ the query; a scan.

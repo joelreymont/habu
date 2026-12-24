@@ -195,14 +195,6 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
    {: t:str c:str :}
    t BRACKET  t c STR:=  UNMATCHED ;
 
-\ Steps the depth over the token text, which is kept when it opens
-\ level k.
-: DEPTH-STEP ( n str str n -- n str )
-   {: depth:n kept:str t:str k:n :}
-   t BRACKET {: b:n :}
-   depth b + 0 max {: new:n :}
-   new  b 1 = new k = and if t else kept then ;
-
 \ The closers of the kind at depth 0 from the current token, up to a
 \ closer of another kind at depth 0; a scan.
 : CLOSERS-AFTER ( ^syntax str -- n )
@@ -213,26 +205,33 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
       token TOKEN-TEXT @ c AFTER-STEP
    while state SYNTAX-POSITION @ repeat drop ;
 
-\ How many brackets are open before the current token, a closer closing
-\ the last one open, and the text of the last opener that opened level
-\ k, empty for none; a scan from the query's start.
-: OPEN-AT ( ^syntax n -- n str )
-   {: state k:n :}
-   0 s" " state FIRST-AT begin dup state SYNTAX-CURSOR @ < while
-      {: at:n :} state at LEX-AT TOKEN-TEXT @ k DEPTH-STEP
+\ Adds the opener to the open ones; a closer closes the last one open.
+: BRACKET-STEP ( ^VEC:vector<str> str -- )
+   {: open:^ t:str :}
+   t BRACKET {: b:n :}
+   b 1 = if t open VEC:PUSH ! exit then
+   b 0 <  open VEC:COUNT 0 >  and if
+      open open VEC:COUNT 1- VEC:RESIZE-N
+   then ;
+
+\ The openers still open before the current token, the last one open last;
+\ a scan from the query's start.
+: OPENERS ( ^syntax -- ^VEC:vector<str> )
+   {: state :}
+   state SYNTAX-WORK @ ARENA:ALLOCATOR 0 [type] str VEC:NEW {: open:^ :}
+   state FIRST-AT begin dup state SYNTAX-CURSOR @ < while
+      {: at:n :} open state at LEX-AT TOKEN-TEXT @ BRACKET-STEP
       state SYNTAX-POSITION @
-   repeat drop ;
+   repeat drop open ;
 
 \ The openers of the closer's kind still open before the current token,
-\ from the last, up to one of another kind; a scan from the query's
-\ start for each open level, deepest first.
+\ from the last, up to one of another kind; a scan.
 : OPENERS-BEFORE ( ^syntax str -- n )
    {: state c:str :}
-   state 0 OPEN-AT drop {: depth:n :}
-   0 depth begin dup 0 > while
-      state over OPEN-AT {: t:str :} drop
-      t c PAIR? 0= if drop exit then
-      swap 1+ swap 1-
+   state OPENERS {: open:^ :}
+   0 open VEC:COUNT begin dup 0 > while
+      1- open over VEC:AT @ c PAIR? 0= if drop exit then
+      swap 1+ swap
    repeat drop ;
 
 \ Whether the closer is ahead: at least one, and as many as the openers
@@ -571,15 +570,17 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
    loop
    old VEC:DELETE  new state SYNTAX-SPELLINGS ! ;
 
-\ Keeps the current token's text as reading as node n.
+\ Keeps the current token's text as reading as node n, unless it ends past
+\ what 32 bits hold.
 : +SPELLED ( ^syntax str n -- )
    {: state text:str node:n :}
+   state SYNTAX-CURSOR @ text STR:LEN + 32 rshift 0<> if exit then
    state SYNTAX-SPELLED @ 1+ 2 *
    state SYNTAX-SPELLINGS @ VEC:COUNT > if state GROW-SPELLINGS then
    1 state SYNTAX-SPELLED +!
    state state SYNTAX-SPELLINGS @ text SPELLING-SLOT {: e:^ :}
-   state SYNTAX-CURSOR @ >U16 e SPELLING-OFFSET !
-   text STR:LEN >U16 e SPELLING-LENGTH !  node >U32 e SPELLING-NODE ! ;
+   state SYNTAX-CURSOR @ >U32 e SPELLING-OFFSET !
+   text STR:LEN >U32 e SPELLING-LENGTH !  node >U32 e SPELLING-NODE ! ;
 
 \ The current token, an IRI or a prefixed name, as an IRI node. Prefixes and
 \ base are fixed before the first, so a text always reads as one node; it is

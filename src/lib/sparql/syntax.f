@@ -55,9 +55,6 @@ private
    s" at most 512 patterns, sources they match and variables"
    s" nest fewer EXISTS and MINUS groups in each other, split the query, or state predicates so that fewer sources match" ;
 
-\ The characters, Unicode scalar values, a query may have.
-16384 constant MOST-CHARS
-
 \ The bytes a query's arena may map while the query parses, and while it
 \ compiles, its parse's included.
 1048576 constant MOST-MAPPED
@@ -137,15 +134,15 @@ private
 \ fields hold its head, datatype, language and number. Any other node's
 \ a, b, c and d hold node indexes or 0, and value its other number.
 \ The packed cell holds, from bit 0, the decoded offset of the token the
-\ node was read at (23 bits: the cut source decodes to at most 65,536
-\ bytes), its operator's or builtin's number (8, else 0), its text's length
-\ (11) and start less that offset (6, signed), a bit for a side text, a bit
-\ for extra cells, flags (8) and kind (6). A text that is no slice of the
-\ decoded source, or does not fit, is a side text. A and b hold a kind's
-\ first two fields below, each a node index or a count of nodes or bytes
-\ the compile holds, so below 2^32; once a later field or a side text is
-\ set, b holds the index of the node's extra cells: the second field, the
-\ later ones in order, then the side text's index.
+\ node was read at (23 bits, FAR for one they do not hold), its operator's
+\ or builtin's number (8, else 0), its text's length (11) and start less
+\ that offset (6, signed), a bit for a side text, a bit for extra cells,
+\ flags (8) and kind (6). A text that is no slice of the decoded source, or
+\ does not fit, is a side text. A and b hold a kind's first two fields
+\ below, each a node index or a count of nodes or bytes the compile holds,
+\ so below 2^32; once a later field, a side text or a FAR offset is set, b
+\ holds the index of the node's extra cells: the second field, the later
+\ ones in order, the side text's index, then the offset.
 \ LIMIT's and OFFSET's value, a number the query writes, is the second
 \ extra cell.
 \   IRI: c d value              literal: a value b
@@ -257,11 +254,11 @@ STRUCTURE interns DERIVE addr
    FIELD sip SIPHASH:state
 ;STRUCTURE
 
-\ An IRI token's text by decoded offset and length, and its node; a kept
-\ token is never the whole decoded source, so both fit 16 bits.
+\ An IRI token's text by decoded offset and length, and its node; a token
+\ that ends past what 32 bits hold is not kept.
 STRUCTURE spelling DERIVE addr
-   FIELD offset u16
-   FIELD length u16
+   FIELD offset u32
+   FIELD length u32
    FIELD node u32
 ;STRUCTURE
 
@@ -392,10 +389,11 @@ STRUCTURE syntax DERIVE addr
    then
    found REASON:SHOWN REASON:QUOTE ;
 
-\ Throws E-QUERY at offset n of the query as written with what was
-\ expected, what was found (empty for the end of the query) and the fix.
-: REJECT-WRITTEN ( ^syntax n str str str -- )
-   {: state spot:n x:str y:str f:str :}
+\ Throws E-QUERY at decoded offset n with what was expected, what was found
+\ (empty for the end of the query) and the fix.
+: REJECTED ( ^syntax n str str str -- )
+   {: state at:n x:str y:str f:str :}
+   state at WRITTEN {: spot:n :}
    state SYNTAX-ORIGINAL @ str> drop {: text :}
    text text spot + 1 1 0 REJECTION:POSITION drop
       {: line:n col:n :}
@@ -405,11 +403,6 @@ STRUCTURE syntax DERIVE addr
    REASON:FIX f REASON:APPEND
    state line spot col 1- - spot SHOW-LINE
    E-QUERY REASON:STOP ;
-
-\ Throws E-QUERY at decoded offset n, as REJECT-WRITTEN does.
-: REJECTED ( ^syntax n str str str -- )
-   {: state at:n x:str y:str f:str :}
-   state state at WRITTEN x y f REJECT-WRITTEN ;
 
 \ The text of the token after the parser's current one, empty past the
 \ last.
@@ -435,13 +428,6 @@ STRUCTURE syntax DERIVE addr
    state SYNTAX-POSITION @ at - {: wide:n :}
    state at x text at + wide >str f REJECTED ;
 
-\ The offset past the character at offset n; a byte not in UTF-8 is one.
-: CHAR-END ( str n -- n )
-   UTF8:NEXT MATCH UTF8:scalar-step
-      scalar OF nip ENDOF
-      raw-byte OF nip ENDOF
-   ;MATCH ;
-
 \ Runs the quotation; when it rejects the query, keeps the rejection as
 \ the one a read past the source's end throws, and answers true.
 : KEEP-PENDING ( ^syntax [ -- ] -- bool )
@@ -461,27 +447,6 @@ STRUCTURE syntax DERIVE addr
 : ENDS-EARLY? ( ^syntax -- bool )
    SYNTAX-PENDING @ STR:LEN 0<> ;
 
-\ Rejects the query at its character at offset n, the first past
-\ MOST-CHARS.
-: REJECT-LENGTH ( ^syntax n -- )
-   {: state at:n :}
-   state SYNTAX-ORIGINAL @ {: text:str :}
-   text at UTF8:SUBPART-END at - {: wide:n :}
-   state at s" at most 16,384 characters"
-   text str> drop at + wide >str s" shorten the query" REJECT-WRITTEN ;
-
-\ Ends the source before the query's first character past MOST-CHARS.
-: CUT-SOURCE ( ^syntax -- )
-   {: state :}
-   state SYNTAX-SOURCE @ {: text:str :}
-   text STR:LEN MOST-CHARS <= if exit then
-   0 MOST-CHARS 0 ?do
-      dup text STR:LEN = if leave then text swap CHAR-END
-   loop {: at:n :}
-   at text STR:LEN = if exit then
-   state [: state at REJECT-LENGTH ;] KEEP-PENDING drop
-   text str> drop at >str state SYNTAX-SOURCE ! ;
-
 : NODE ( ^syntax n -- ^node )
    swap SYNTAX-NODES @ swap [type] node SEG-AT ;
 
@@ -495,6 +460,10 @@ STRUCTURE syntax DERIVE addr
    node NODE-PACKED @ mask invert and
    value at lshift mask and or node NODE-PACKED ! ;
 
+\ What the offset's bits hold for one from this up, which an extra cell holds.
+: FAR ( -- n ) 1 OFFSET-BITS nip lshift 1- ;
+
+: FAR? ( ^node -- bool ) OFFSET-BITS PACKED@ FAR = ;
 : SIDE? ( ^node -- bool ) SIDE-BITS PACKED@ 0<> ;
 : EXTRA? ( ^node -- bool ) EXTRA-BITS PACKED@ 0<> ;
 
@@ -533,8 +502,8 @@ STRUCTURE syntax DERIVE addr
    then
    place IN-B = if node NODE-B @ else 0 then ;
 
-\ Gives node n n new extra cells holding its fields' extra cells, or
-\ else its b.
+\ Gives node n n new extra cells holding its fields' extra cells and its side
+\ text's index, or else its b.
 : MOVE-EXTRAS ( ^syntax n n -- )
    {: state index:n size:n :}
    state index NODE {: node :}
@@ -542,7 +511,7 @@ STRUCTURE syntax DERIVE addr
    cells SEG-COUNT {: at:n :}
    cells at size + [type] n SEG-ENSURE
    node EXTRA? if
-      state index FIELD-CELLS 0 ?do
+      state index FIELD-CELLS node SIDE? if 1+ then 0 ?do
          state node i EXTRA @ cells at i + [type] n SEG-AT !
       loop
    else node NODE-B @ cells at [type] n SEG-AT ! then
@@ -570,23 +539,33 @@ STRUCTURE syntax DERIVE addr
    state state index NODE state index FIELD-CELLS EXTRA @
    [type] str SEG-AT ;
 
+\ Where a FAR node keeps its decoded offset.
+: FAR-CELL ( ^syntax n -- ^n )
+   {: state index:n :}
+   state state index NODE state index FIELD-CELLS 1+ EXTRA ;
+
+: NODE-TOKEN@ ( ^syntax n -- n )
+   {: state index:n :}
+   state index NODE OFFSET-BITS PACKED@ {: at:n :}
+   at FAR = if state index FAR-CELL @ else at then ;
+
 : TEXT$ ( ^syntax n -- str )
    {: state index:n :}
    state index NODE {: node :}
    node SIDE? if state index SIDE @ exit then
    state SYNTAX-SOURCE @ str> drop
-   node OFFSET-BITS PACKED@ + node DELTA@ +
+   state index NODE-TOKEN@ + node DELTA@ +
    node LENGTH-BITS PACKED@ >str ;
 
-\ The text's start less the node's offset, and whether the node holds
-\ the text as a slice of the decoded source.
-: SLICE ( ^syntax ^node str -- n bool )
-   {: state node text:str :}
+\ The text's start less node n's offset, and whether the node holds the
+\ text as a slice of the decoded source.
+: SLICE ( ^syntax n str -- n bool )
+   {: state index:n text:str :}
    text str> {: start length:n :}
    length 0= if 0 true exit then
    state SYNTAX-SOURCE @ str> {: base size:n :}
    start base - {: at:n :}
-   at node OFFSET-BITS PACKED@ - {: delta:n :}
+   at state index NODE-TOKEN@ - {: delta:n :}
    1 DELTA-BITS nip 1- lshift {: reach:n :}
    delta at 0 >= at length + size <= and
    delta reach negate >= and delta reach < and
@@ -597,12 +576,12 @@ STRUCTURE syntax DERIVE addr
    state index NODE {: node :}
    state SYNTAX-SIDE @ {: side:^ :}
    node SIDE? 0= if
-      state node text SLICE if
+      state index text SLICE if
          node swap DELTA-BITS PACKED!
          node text str> nip LENGTH-BITS PACKED! exit
       then drop
       state index FIELD-CELLS {: slot:n :}
-      state index slot 1+ MOVE-EXTRAS
+      node FAR? 0= if state index slot 1+ MOVE-EXTRAS then
       side SEG-COUNT state node slot EXTRA !
       side [type] str SEG-PUSH drop node 1 SIDE-BITS PACKED!
    then text state index SIDE ! ;
@@ -614,7 +593,6 @@ STRUCTURE syntax DERIVE addr
 : NODE-VALUE@ ( ^syntax n -- n ) PART-VALUE PART@ ;
 : NODE-FLAGS@ ( ^syntax n -- n ) NODE FLAGS-BITS PACKED@ ;
 : NODE-OP@ ( ^syntax n -- n ) NODE OP-BITS PACKED@ ;
-: NODE-TOKEN@ ( ^syntax n -- n ) NODE OFFSET-BITS PACKED@ ;
 
 : NODE-A! ( ^syntax n n -- ) PART-A swap PART! ;
 : NODE-B! ( ^syntax n n -- ) PART-B swap PART! ;
@@ -626,13 +604,23 @@ STRUCTURE syntax DERIVE addr
 : NODE-OP! ( ^syntax n n -- )
    rot rot NODE swap OP-BITS PACKED! ;
 
+\ Sets node n's offset n, where a slice text no longer reads.
+: NODE-OFFSET! ( ^syntax n n -- )
+   {: state index:n at:n :}
+   state index NODE {: node :}
+   at FAR < if node at OFFSET-BITS PACKED! exit then
+   node FAR? 0= if
+      state index state index FIELD-CELLS 2 + MOVE-EXTRAS
+      node FAR OFFSET-BITS PACKED!
+   then
+   at state index FAR-CELL ! ;
+
 \ A slice text is held again from the new offset.
 : NODE-TOKEN! ( ^syntax n n -- )
    {: state index:n at:n :}
    state index TEXT$ {: text:str :}
-   state index NODE {: node :}
-   node at OFFSET-BITS PACKED!
-   node SIDE? 0= if state index text TEXT! then ;
+   state index at NODE-OFFSET!
+   state index NODE SIDE? 0= if state index text TEXT! then ;
 
 \ The node's fields and text are placed again as the kind keeps them.
 : NODE-KIND! ( ^syntax n n -- )
@@ -644,10 +632,10 @@ STRUCTURE syntax DERIVE addr
    state index NODE-C@ {: c:n :}
    state index NODE-D@ {: d:n :}
    state index NODE-VALUE@ {: value:n :}
-   node OFFSET-BITS PACKED@ {: at:n :}
+   state index NODE-TOKEN@ {: at:n :}
    node FLAGS-BITS PACKED@ {: flags:n :}
    0 node NODE-PACKED ! 0 node NODE-A ! 0 node NODE-B !
-   node kind KIND-BITS PACKED! node at OFFSET-BITS PACKED!
+   node kind KIND-BITS PACKED! state index at NODE-OFFSET!
    node flags FLAGS-BITS PACKED!
    state index a NODE-A! state index b NODE-B!
    state index c NODE-C! state index d NODE-D!
@@ -660,7 +648,7 @@ STRUCTURE syntax DERIVE addr
    state SYNTAX-NODES @ SEG-COUNT {: index:n :}
    state SYNTAX-NODES @ [type] node SEG-PUSH {: node :}
    node kind KIND-BITS PACKED!
-   node at OFFSET-BITS PACKED! index ;
+   state index at NODE-OFFSET! index ;
 
 : ADD-NODE ( ^syntax n -- n ) over SYNTAX-CURSOR @ PLACED-NODE ;
 
@@ -842,9 +830,9 @@ STRUCTURE syntax DERIVE addr
    state index right NODE-B! index ;
 
 \ A parse's first terms table slot count for a source of n bytes: room for
-\ an entry per 64 bytes before a second table.
+\ an entry per 64 of its first 65,536 bytes before a second table.
 : FIRST-SLOTS ( n -- n )
-   31 + 32 / {: least:n :}
+   65536 min 31 + 32 / {: least:n :}
    16 begin dup least < while 2 * repeat ;
 
 : SYNTAX-NEW ( str ^ARENA:arena -- ^syntax )
@@ -864,7 +852,6 @@ STRUCTURE syntax DERIVE addr
    arena ARENA:ALLOCATOR KNOWN-IRIS [type] n VEC:NEW state SYNTAX-KNOWN !
    text state SYNTAX-SOURCE !
    text state SYNTAX-ORIGINAL !
-   state CUT-SOURCE
    -1 state SYNTAX-CUT-TOKEN !
    arena ARENA:ALLOCATOR 0 [type] escape VEC:NEW
       state SYNTAX-ESCAPES !

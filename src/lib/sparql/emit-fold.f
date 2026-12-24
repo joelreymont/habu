@@ -296,8 +296,7 @@
 \ FROM holds fewer than WIDEST-WINDOW items, whatever joined them but a
 \ `lookup`, a closed head one, else in a new group. A fetch's end closes its
 \ fence only; a stretch's end or an arms union closes the fence, then the
-\ group, into r. Groups do not nest: a query of MOST-CHARS makes a
-\ few dozen at most.
+\ group, into r. Groups do not nest.
 \ An OPTIONAL is placed as one table, its group one table reference however
 \ many it joins: a fence around one derived table only adds a plan level.
 \ It joins r, unless it would pass WIDEST-WINDOW and joins not branch by

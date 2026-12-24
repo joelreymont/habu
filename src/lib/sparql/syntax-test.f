@@ -2580,27 +2580,19 @@ REJECTIONS
    s" and one of the same length on a short base parses" T-LABEL
    [: 1 swap MAPPED-PARSE ;] ARENA:WITH drop 0 T= ;
 
-\ A comment of n bytes, a line break, then the query.
-: COMMENTED ( n str ^ARENA:arena -- str )
-   {: n:n query:str arena :}
-   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: q:^ :}
-   n 0 ?do s" #" q VEC:APPEND loop
-   s\" \n" q VEC:APPEND  query q VEC:APPEND  q VEC:BYTES ;
-
-\ ex:a read three times, the third by its kept text, then ex:ab, which the
-\ length cuts to ex:a.
+\ ex:a read three times, the third by its kept text, then ex:ab, which a byte
+\ not in UTF-8 ends at ex:a.
 : SPELLING-CUT ( ^ARENA:arena -- )
    {: arena :}
-   16332 s" PREFIX ex: <urn:> ASK { ex:a ex:a ex:a . ?s ?p ex:ab }"
-   arena COMMENTED {: q:str :}
-   [: q arena PARSE-IN drop ;] E-QUERY TTHROWSQ
-   E-QUERY REASON:TEXT$
-   s\" 2:52: expected at most 16,384 characters, found `b`; shorten the query\n2 | PREFIX ex: <urn:> ASK { ex:a ex:a ex:a . ?s ?p ex:ab }\n                                                       ^"
-   T$= ;
+   s\" PREFIX ex: <urn:> ASK { ex:a ex:a ex:a . ?s ?p ex:a\xFFb }"
+   arena PARSE-IN drop ;
 
 : SPELLING-KEPT ( -- )
-   s" a name read again by its kept text and then cut short to it is rejected for length" T-LABEL
-   [: SPELLING-CUT ;] ARENA:WITH ;
+   s" a name read again by its kept text and then cut short to it is rejected for the cut" T-LABEL
+   [: [: SPELLING-CUT ;] ARENA:WITH ;] E-QUERY TTHROWSQ
+   E-QUERY REASON:TEXT$
+   s\" 1:52: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | PREFIX ex: <urn:> ASK { ex:a ex:a ex:a . ?s ?p ex:a\\xFFb }\n                                                       ^"
+   T$= ;
 
 SPELLING-KEPT
 LIMITS

@@ -527,14 +527,12 @@ STRUCTURE fixes DERIVE addr
    then
    a state e KIND-WANTED KIND-TEST s" " ;
 
-\ The value of operator or call e of operand values a and b, b undecided
-\ where e takes one operand.
+\ The value of `!`, `=`, `!=` or call e of operand values a and b, b
+\ undecided where e takes one operand.
 : APPLY ( ^syntax n n str n str -- n str )
    {: state e:n a:n s:str b:n t:str :}
    state e NODE-K N-CALL = if state e a s b t CALL-VALUE exit then
    state e OP-NOT OP? if a NOT-TEST s" " exit then
-   state e OP-AND OP? if a b AND-TEST s" " exit then
-   state e OP-OR OP? if a b OR-TEST s" " exit then
    a s b t EQUAL-TEST
    state e OP-NE OP? if NOT-TEST then s" " ;
 
@@ -550,6 +548,11 @@ STRUCTURE fixes DERIVE addr
    state e NODE-OP@ {: op:n :}
    op OP-STR =  op OP-SAMETERM OP-ISLITERAL BETWEEN? or
    op OP-CONTAINS OP-STRENDS BETWEEN? or ;
+
+\ Whether DECIDE evaluates the node, no IN, from its OPERANDS.
+: TAKES-OPERANDS? ( ^syntax n -- bool )
+   {: state e:n :}
+   state e DECIDED? state e IN? 0= and ;
 
 \ The node's first and second operand, 0 for none: a unary's, a
 \ binary's, or a call's first two arguments.
@@ -581,19 +584,26 @@ defer TEST-VAR ( ^plan n -- n )
       >r plan state r@ NODE-A@ TEST-VAR JOIN-VAR r> state swap NODE-B@
    repeat drop ;
 
-: EXPRESSION-VAR ( ^plan n -- n )
+\ TEST-VAR of a node not TAKES-OPERANDS?.
+: LEAF-VAR ( ^plan n -- n )
    {: plan e:n :}
    plan TREE {: state :}
    state e NODE-K {: k:n :}
    k N-VAR = if plan e FOUND-VAR dup 0< if drop -2 then exit then
    k N-IRI = if -1 exit then
    k N-LITERAL = if state e PLAIN? if -1 else -2 then exit then
-   state e DECIDED? 0= if -2 exit then
-   state e IN? if plan e IN-VAR exit then
-   state e OPERANDS {: x:n y:n :}
-   plan x RECURSE
-   y 0= if exit then
-   plan y RECURSE JOIN-VAR ;
+   state e DECIDED? if plan e IN-VAR else -2 then ;
+
+\ A loop on the first operand: an `&&` or `||` chain is as long as the query.
+: EXPRESSION-VAR ( ^plan n -- n )
+   {: plan e:n :}
+   plan TREE {: state :}
+   -1 e begin state over TAKES-OPERANDS? while
+      {: found:n each:n :}
+      state each OPERANDS {: x:n y:n :}
+      y 0= if found else plan y RECURSE found JOIN-VAR then
+      dup -2 = if exit then x
+   repeat plan swap LEAF-VAR JOIN-VAR ;
 
 \ The IRI node's code and whole text, in a buffer of the work arena.
 : IRI-VALUE ( ^plan n -- n str )
@@ -616,6 +626,23 @@ defer DECIDE ( ^plan n n str -- n str )
    repeat drop
    state e OP-NOT-IN OP? if NOT-TEST then s" " ;
 
+\ The value of `&&` or `||` chain e. Its operands are tested from the last,
+\ in a loop, as it is as long as the query: in either test one value, false
+\ or true, wins over undecided, that over an error, and that over the other.
+: CHAIN-VALUE ( ^plan n n str -- n )
+   {: plan e:n c:n t:str :}
+   plan TREE {: state :}
+   state e NODE-OP@ {: op:n :}
+   op OP-AND = {: both:bool :}
+   both if V-TRUE else V-FALSE then e
+   begin
+      {: found:n each:n :}
+      state each op OP? {: more:bool :}
+      plan more if state each NODE-B@ else each then c t DECIDE drop
+      found both if AND-TEST else OR-TEST then
+      more while state each NODE-A@
+   repeat ;
+
 : EXPRESSION-VALUE ( ^plan n n str -- n str )
    {: plan e:n c:n t:str :}
    plan TREE {: state :}
@@ -624,6 +651,7 @@ defer DECIDE ( ^plan n n str -- n str )
    k N-IRI = if plan e IRI-VALUE exit then
    k N-LITERAL = if V-STRING state e TEXT$ exit then
    state e IN? if plan e c t IN-VALUE exit then
+   state e NODE-OP@ OP-OR OP-AND BETWEEN? if plan e c t CHAIN-VALUE s" " exit then
    state e OPERANDS {: x:n y:n :}
    state e plan x c t RECURSE
    y 0= if V-UNSURE s" " else plan y c t RECURSE then APPLY ;

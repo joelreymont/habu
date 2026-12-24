@@ -1,5 +1,5 @@
 \ Tokens retain spans in the codepoint-decoded query: the query as given
-\ when it holds no \u or \U escape or byte not in UTF-8, else an arena copy.
+\ when it holds no \u or \U escape or byte not in UTF-8, else a decoded copy.
 \ String and local-name escapes are decoded later, when reading terms.
 \ The parser lexes each token as it reads on; a token lexed again from its
 \ start reads as it did then. A token is accepted, rejected with the kind the
@@ -7,10 +7,10 @@
 \ A rejected token's text ends past what its rejection found. Its rejection
 \ is thrown when the parser leaves it, asks the kind it lacks, or reads its
 \ text or id when cut, so a parser rejection before it or at its start wins.
-\ A source that ends early, cut for its length or at a bad escape or byte, is
-\ judged only before that end: a parser rejection at the start of the token
-\ lexed to it, or one a look at that token decides, is that token's own,
-\ whatever it might have become.
+\ A source that ends early, at a bad escape or byte, is judged only before
+\ that end: a parser rejection at the start of the token lexed to it, or one
+\ a look at that token decides, is that token's own, whatever it might have
+\ become.
 
 require src/lib/sparql/syntax.f
 require src/lib/sparql-term.f
@@ -372,22 +372,32 @@ FILL-CLASS
       state out shifts DECODE-CHAR
    repeat ;
 
-\ The copy, which has room once decoding starts, is the source the pass
-\ leaves.
-: PASS-SOURCE! ( ^syntax ^VEC:vector<u8> ^VEC:vector<escape> -- )
-   {: state out shifts :}
-   out VEC:CAP 0= if exit then
+CAST: >ARENA-CELL ( ^u8 -- ^^ARENA:arena )
+
+\ An arena of its own for the text decoded and its list of escapes, released
+\ with the owner: like the query as written, no limit of the owner's counts it.
+: TEXT-ARENA ( ^ARENA:arena -- ^ARENA:arena )
+   {: owner:^ :}
+   \ The cell first: an arena no action holds yet would not be released.
+   owner 1 cells [: >ARENA-CELL @ ARENA:RELEASE ;] ARENA:ALLOC-DISPOSE drop
+   >ARENA-CELL {: held:^ :}
+   ARENA:NEW dup held ! ;
+
+\ Makes the source a decoded copy of itself and lists where each escape
+\ ended. A rejection keeps the copy up to it.
+: DECODED-SOURCE ( ^syntax -- )
+   {: state :}
+   state SYNTAX-ARENA @ TEXT-ARENA ARENA:ALLOCATOR {: alloc :}
+   alloc 0 [type] u8 VEC:NEW {: out :}
+   alloc 0 [type] escape VEC:NEW {: shifts :}
+   state [: state out shifts DECODE-ESCAPES ;] KEEP-PENDING drop
    shifts state SYNTAX-ESCAPES !  out VEC:BYTES state SYNTAX-SOURCE ! ;
 
 \ SPARQL 1.1 section 19.2 precedes the grammar, even in comments.
 : CODEPOINT-ESCAPES ( ^syntax -- )
    {: state :}
-   state SYNTAX-ARENA @ ARENA:ALLOCATOR {: alloc :}
-   alloc 0 [type] u8 VEC:NEW {: out :}
-   alloc 0 [type] escape VEC:NEW {: shifts :}
-   state [: state TO-ESCAPE? if state out shifts DECODE-ESCAPES then ;]
-      KEEP-PENDING drop
-   state out shifts PASS-SOURCE!  0 state SYNTAX-POSITION ! ;
+   state TO-ESCAPE? if state DECODED-SOURCE then
+   0 state SYNTAX-POSITION ! ;
 
 : SKIP-COMMENT ( ^syntax -- )
    {: state :}

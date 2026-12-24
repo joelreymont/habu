@@ -3299,8 +3299,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    w $ a UNQUOTE $ JSON:PARSE a ROWS
    doc $ JSON:PARSE a ROWS SAME-ROWS? TTRUE ;
 
-\ A VALUES of 2481 distinct IRIs, the most a query of 16,384 characters
-\ holds here, restricts as one keyed IN.
+\ A VALUES of 2481 distinct IRIs restricts as one keyed IN.
 : DISTINCT-CONSTANTS-IN ( ^ARENA:arena -- )
    {: a:^ :}
    a TEXT-VEC {: q:^ :}

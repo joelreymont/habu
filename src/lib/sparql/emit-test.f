@@ -1359,8 +1359,11 @@ private
    {: k:n q:^ make :}
    q 0 VEC:RESIZE  q k make execute  q VEC:BYTES ;
 
+\ The characters a HEAVY query is built up to.
+16384 constant HEAVY-CHARS
+
 : HEAVY-FITS? ( n ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- bool )
-   HEAVY-TEXT STR:LEN MOST-CHARS <= ;
+   HEAVY-TEXT STR:LEN HEAVY-CHARS <= ;
 
 : HEAVY-ACCEPTS?
    ( n ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- bool )
@@ -1422,14 +1425,6 @@ private
    {: ok:bool peak:n :}
    name k ok peak q HEAVY-LABEL T-LABEL
    ok peak HEAVY-MAP <= and TTRUE ;
-
-: HEAVY-REJECTED
-   ( n str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
-   {: k:n name:str store:^ q:^ sql:^ make :}
-   k q make HEAVY-TEXT store sql HEAVY-COMPILE
-   {: ok:bool peak:n :}
-   name k ok peak q HEAVY-LABEL T-LABEL
-   ok TFALSE ;
 
 \ Runs check once on each distinct size among k, k+1, p and top.
 : HEAVY-SIZES ( n n n [ n -- ] -- )
@@ -3416,23 +3411,11 @@ private
    s\" SELECT * WHERE { ?s ?p \"" q VEC:APPEND
    q s\" \xF0\x9F\x98\x80" k HEAVY-REPEAT  s\" \" }" q VEC:APPEND ;
 
-\ Whether PARSE-IN rejects the query for its length.
-: HEAVY-LONG? ( str ^ARENA:arena -- bool )
-   {: query:str arena:^ :}
-   [: query arena PARSE-IN drop ;] catch {: rc:n :}
-   rc 0= if false exit then
-   rc E-QUERY <> if rc throw then
-   E-QUERY REASON:TEXT$ s" expected at most 16,384 characters"
-   STR:CONTAINS?  REASON:RELEASE ;
-
-\ The longest query of four-byte characters compiles within HEAVY-MAP;
-\ one character more is rejected for its length.
+\ A query of HEAVY-CHARS four-byte characters compiles within HEAVY-MAP.
 : TEST-WIDE ( ^scoped ^VEC:vector<u8> ^VEC:vector<u8> -- )
    {: store:^ q:^ sql:^ :}
-   MOST-CHARS 27 - {: k:n :}
-   k s" four-byte" store q sql [: HEAVY-WIDE ;] HEAVY-ACCEPTED
-   s" four-byte, one character more" T-LABEL
-   k 1+ q [: HEAVY-WIDE ;] HEAVY-TEXT [: HEAVY-LONG? ;] ARENA:WITH TTRUE ;
+   HEAVY-CHARS 27 -
+   s" four-byte" store q sql [: HEAVY-WIDE ;] HEAVY-ACCEPTED ;
 
 \ Appends member x, column x of shape id, not null.
 : NOTNULL-ID ( ^VEC:vector<u8> str -- ) {: d:^ x:str :}
@@ -3694,14 +3677,12 @@ private
    18 s" around values" two q sql [: HEAVY-AROUND-VALUES ;] HEAVY-FAMILY
    \ MOST-MAPPED bounds the empty branches: 1756 of them map past 1 MiB.
    1755 s" empty branches" two q sql [: HEAVY-EMPTY-BRANCHES ;] HEAVY-FAMILY
-   \ 1883 branches, the most whose text fits, compile gated; 1884 are too long.
+   \ 1883 branches compile gated.
    SLOTS-STORE s" {}" arena SCOPED-READ {: slots:^ :}
    1883 s" gated branches" slots q sql [: HEAVY-GATED-BRANCHES ;]
    HEAVY-ACCEPTED
    \ Their OPTIONAL meets ?shown in a lateral.
    sql VEC:BYTES s" LEFT JOIN LATERAL" STR:COUNT-SUB 0<> TTRUE
-   1884 s" gated branches" slots q sql [: HEAVY-GATED-BRANCHES ;]
-   HEAVY-REJECTED
    s" gated branches past 1 MiB compile ungated" T-LABEL
    400 q [: HEAVY-GATED-BRANCHES ;] HEAVY-TEXT slots sql GATED-FALLBACK
    2600 s" 100 GRAPHs deep beside a BIND" slots q sql [: HEAVY-GRAPH-NEST ;]
@@ -4481,7 +4462,7 @@ private
 : PAIR-COMPILE ( str str str ^VEC:vector<u8> ^ARENA:arena -- )
    {: query:str store:str keys:str sql:^ arena:^ :}
    store arena READ-STORE {: st:^ :}
-   query arena PARSE-IN st keys sql sql PARAMETERS COMPILE-IN
+   query arena PARSE-MAPPED st keys sql sql PARAMETERS COMPILE-IN
    sql EMIT-TEST-HIDDEN-CTES ;
 
 \ The statement the query compiles to on the store text and keys text.
@@ -4906,6 +4887,88 @@ private
 \ rdf:langString, fb's one whose shape holds xsd:string.
 : TAGGED-STORE ( -- str )
    s\" {\"bytes\": 1000, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\", \"holds\": \"uri\"}, \"n\": {\"in\": \"ni\", \"out\": \"no\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}, \"str\": {\"in\": \"si\", \"out\": \"so\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"fa\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"n\", \"indexed\": true}}, {\"from\": \"fb\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\", \"indexed\": true}}]}" ;
+
+\ A comment line of n bytes, then the query.
+: BEHIND ( n str ^VEC:vector<u8> -- str ) {: n:n query:str q:^ :}
+   q n VEC:RESIZE-N  n 0 ?do [char] # >U8 q i VEC:AT c! loop
+   s\" \n" q VEC:APPEND  query q VEC:APPEND  q VEC:BYTES ;
+
+\ A query of side texts, names read again, a call named by an IRI and every
+\ kind of term.
+: MIXED ( -- str )
+   s\" PREFIX u: <urn:> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s (COUNT(?o) AS ?n) (GROUP_CONCAT(?o; SEPARATOR=\", \") AS ?g) WHERE { ?s u:a ?o ; u:a \"e\\té\"@en-GB . ?s u:a* [ u:a 1.5e3, -2, true ] . OPTIONAL { ?s ^u:a/u:a _:b } FILTER(xsd:integer(?o) != 5 && ?s NOT IN (u:a, <urn:b>)) BIND(CONCAT(STR(?o), 'x') AS ?c) VALUES (?v ?w) { (u:a UNDEF) (\"1\"^^xsd:integer u:a) } { SELECT DISTINCT ?s { ?s u:a ?z } ORDER BY ?s LIMIT 3 } } GROUP BY ?s HAVING(COUNT(?o) > 1) ORDER BY DESC(?s)" ;
+
+\ MIXED behind a comment of n bytes and the text s compiles to the statement
+\ it makes alone.
+: SAME-BEHIND ( n str ^ALLOC:allocator -- )
+   {: n:n s:str al:^ :}
+   n s al 0 [type] u8 VEC:NEW BEHIND al 0 [type] u8 VEC:NEW {: q:^ :}
+   q VEC:APPEND  MIXED q VEC:APPEND  q VEC:BYTES TAGGED-STORE al PAIR-SQL
+   MIXED TAGGED-STORE al PAIR-SQL T$= ;
+
+\ PARSE-MAPPED rejects the query behind a comment of n bytes with the text.
+: REJECTED-BEHIND ( n str str ^ARENA:arena -- )
+   {: n:n query:str want:str arena:^ :}
+   n query arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW BEHIND {: q:str :}
+   [: q [: PARSE-MAPPED drop ;] ARENA:WITH ;] E-QUERY TTHROWSQ
+   E-QUERY REASON:TEXT$ want T$=  REASON:RELEASE ;
+
+: TEST-LENGTH ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a query past 1,000,000 characters compiles as it does alone" T-LABEL
+   1000000 s" " al SAME-BEHIND
+   s" and one whose offsets its nodes keep in extra cells" T-LABEL
+   9000000 s" " al SAME-BEHIND
+   s" and one some of whose nodes do" T-LABEL
+   FAR MIXED STR:LEN 2 / - s" " al SAME-BEHIND
+   s" so does one of 1,200,000 with an escape, whose decoded copy no limit counts" T-LABEL
+   1200000 s\" # \\u00E9\n" al SAME-BEHIND
+   s" a term past 9,000,000 characters is rejected at its place" T-LABEL
+   9000000 s" SELECT ?s ?x WHERE { ?s ?p ?x } GROUP BY ?s"
+   s\" 2:11: expected a variable in GROUP BY or in an aggregate, found `?x`; add ?x to GROUP BY or wrap it in SAMPLE(?x)\n2 | SELECT ?s ?x WHERE { ?s ?p ?x } GROUP BY ?s\n              ^"
+   arena REJECTED-BEHIND
+   s" one past an escape 1,200,000 characters in is rejected at its place as written" T-LABEL
+   1200000 s\" SELECT ?s WHERE { ?s <urn:\\u00E9> ?o } }"
+   s\" 2:40: expected the end of the query, found `}`; remove it\n2 | SELECT ?s WHERE { ?s <urn:\\u00E9> ?o } }\n                                           ^"
+   arena REJECTED-BEHIND ;
+
+\ open, then n links of text, then close.
+: LINKS ( str str n str ^VEC:vector<u8> -- str )
+   {: open:str link:str n:n close:str q:^ :}
+   open q VEC:APPEND  n 0 ?do link q VEC:APPEND loop
+   close q VEC:APPEND  q VEC:BYTES ;
+
+\ The query of 5,000 links compiles on the store.
+: LINKS-COMPILE ( str str str str str ^ALLOC:allocator -- )
+   {: open:str link:str close:str store:str keys:str al:^ :}
+   open link 5000 close al 0 [type] u8 VEC:NEW LINKS
+   store keys al PAIR-KEYED-SQL STR:LEN 0<> TTRUE ;
+
+\ A chain leans left and is as long as the query: a walk that keeps values
+\ on the data stack for each link runs past it.
+: TEST-LONG-CHAINS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   file VEC:BYTES kf VEC:BYTES {: store:str keys:str :}
+   s" an OR of 5,000 links compiles" T-LABEL
+   s" SELECT ?s WHERE { ?s ?p ?o FILTER(?o" s" ||?o" s" ) }" store keys al LINKS-COMPILE
+   s" an inverse of 5,000 alternatives parses" T-LABEL
+   s" PREFIX : <urn:> SELECT ?s WHERE { ?s ^(:a" s" |:a" 5000 s" ) ?o }"
+   al 0 [type] u8 VEC:NEW LINKS {: inverse:str :}
+   inverse arena PARSE-IN SYNTAX-ROOT @ 0<> TTRUE
+   s" a repeated alternative of 5,000 links is past 1 MiB" T-LABEL
+   s" PREFIX : <urn:> SELECT ?s WHERE { ?s (:a" s" |:a" 5000 s" )* ?o }"
+   al 0 [type] u8 VEC:NEW LINKS {: alt:str :}
+   [: alt TAGGED-STORE al PAIR-SQL drop ;] E-QUERY TTHROWSQ
+   E-QUERY REASON:TEXT$ s"  1 MiB, " STR:CONTAINS? TTRUE  REASON:RELEASE
+   s" a path of 500,000 steps after a whole triple is rejected at its start" T-LABEL
+   s" PREFIX : <urn:> SELECT ?s WHERE { ?s ?p ?o :a" s" /:a" 500000 s"  }"
+   al 0 [type] u8 VEC:NEW LINKS {: q:str :}
+   [: q arena PARSE-IN drop ;] E-QUERY TTHROWSQ
+   E-QUERY REASON:TEXT$ s" 1:44: " STR:STARTS-WITH? TTRUE  REASON:RELEASE ;
 
 \ Each FILTER `=` and IN of a variable narrows, whichever comes first.
 : TEST-EVERY-FIX ( ^ARENA:arena -- ) {: arena:^ :}
@@ -13549,6 +13612,7 @@ private
    [: TEST-PAIR-GUARD ;] ARENA:WITH
    [: TEST-KEYED-FILTER ;] ARENA:WITH
    [: TEST-IN-NARROWS ;] ARENA:WITH [: TEST-EVERY-FIX ;] ARENA:WITH
+   [: TEST-LENGTH ;] ARENA:WITH [: TEST-LONG-CHAINS ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
    [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
    [: TEST-PARAMETERIZED-KEYS ;] ARENA:WITH
@@ -13950,139 +14014,81 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    s" drawn UTF-8 text reads back through PARSE as itself" T-LABEL
    LITERAL-RUN [: [: DRAWN-BACK? ;] ARENA:WITH ;] PROP:CHECK TTRUE ;
 
-\ A comment line of n bytes, then a query of 27 characters.
-: PADDED ( n ^VEC:vector<u8> -- str ) {: n:n q:^ :}
-   n 0 ?do s" #" q VEC:APPEND loop
-   s\" \nSELECT * WHERE { ?s ?p ?o }" q VEC:APPEND  q VEC:BYTES ;
-
-\ A query of 18,016 bytes and 9,016 characters: 9,000 `é` in a literal.
-: ACCENTED ( ^VEC:vector<u8> -- str ) {: q:^ :}
-   s\" ASK { ?s ?p \"" q VEC:APPEND
-   9000 0 ?do s" é" q VEC:APPEND loop
-   s\" \" }" q VEC:APPEND  q VEC:BYTES ;
-
-\ A query of 16,384 characters parses, and one of more bytes in fewer
-\ characters; one of 16,385 is rejected at the last.
-: TEST-LENGTH ( ^ARENA:arena -- ) {: arena:^ :}
-   arena ARENA:ALLOCATOR {: al:^ :}
+\ PARSE rejects the query, leaving the text.
+: PARSE-REJECTS ( str str ^ALLOC:allocator -- )
+   {: query:str want:str al:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   s" a query of 16,384 characters parses" T-LABEL
-   16356 al 0 [type] u8 VEC:NEW PADDED sql [: drop ;] [: drop ;]
-   SPARQL:PARSE TTRUE
-   s" a query of 16,385 characters is rejected" T-LABEL
-   16357 al 0 [type] u8 VEC:NEW PADDED sql [: drop ;] [: drop ;]
-   SPARQL:PARSE TFALSE
-   sql VEC:BYTES
-   s\" 2:27: expected at most 16,384 characters, found `}`; shorten the query\n2 | SELECT * WHERE { ?s ?p ?o }\n                              ^"
-   T$=
-   s" a query of 18,016 bytes and 9,016 characters parses" T-LABEL
-   al 0 [type] u8 VEC:NEW ACCENTED al 0 [type] u8 VEC:NEW
-   [: drop ;] [: drop ;] SPARQL:PARSE TTRUE ;
-
-\ PARSE rejects head, k copies of item and tail, leaving the text.
-: CUT-REJECTS ( n str str str str ^ALLOC:allocator -- )
-   {: k:n head:str item:str tail:str want:str al:^ :}
-   al 0 [type] u8 VEC:NEW {: q:^ :}
-   al 0 [type] u8 VEC:NEW {: sql:^ :}
-   head q VEC:APPEND  k 0 ?do item q VEC:APPEND loop  tail q VEC:APPEND
-   q VEC:BYTES sql [: drop ;] [: drop ;] SPARQL:PARSE TFALSE
+   query sql [: drop ;] [: drop ;] SPARQL:PARSE TFALSE
    sql VEC:BYTES want T$= ;
 
-\ The rejection of a variable as a VALUES value.
-: CUT-VALUES ( -- str )
-   s\" 1:30: expected a value or }, found `?y`; write } here\n1 | SELECT * WHERE { VALUES ?x { ?y <urn:p> }\n                                 ^" ;
-
-\ A query past 16,384 characters is rejected for its first problem: one
-\ before the 16,385th character, else its length there.
-: TEST-CUT ( ^ARENA:arena -- ) {: arena:^ :}
+\ A query with a byte not in UTF-8 is rejected for its first problem: one
+\ before the byte, else the byte, whatever the token it stands in could be.
+: TEST-ENDS-EARLY ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
-   s" a parser rejection before the cut wins" T-LABEL
-   16400 s\" SELECT * WHERE { ?s <urn:p> }\n" s" #" s" "
-   s\" 1:29: expected a variable, IRI, prefixed name, literal or blank node, found `}`; write a term such as ?x or <iri> here\n1 | SELECT * WHERE { ?s <urn:p> }\n                                ^"
-   al CUT-REJECTS
-   s" a byte not in UTF-8 before the cut wins" T-LABEL
-   16400 s\" SELECT * WHERE { ?s ?p \"a\xFFb\" }\n" s" #" s" "
-   s\" 1:26: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | SELECT * WHERE { ?s ?p \"a\\xFFb\" }\n                             ^"
-   al CUT-REJECTS
-   s" a variable across the cut is rejected for length" T-LABEL
-   16357 s" " s" #" s\" \nSELECT * WHERE { ?s ?p ?object }"
-   s\" 2:27: expected at most 16,384 characters, found `j`; shorten the query\n2 | SELECT * WHERE { ?s ?p ?object }\n                              ^"
-   al CUT-REJECTS
-   s" a keyword across the cut is rejected for length" T-LABEL
-   16381 s" " s\" \n" s" SELECT * WHERE { ?s ?p ?o }"
-   s\" 16382:4: expected at most 16,384 characters, found `E`; shorten the query\n16382 | SELECT * WHERE { ?s ?p ?o }\n           ^"
-   al CUT-REJECTS
-   s" a keyword after a whole query across the cut is rejected for length" T-LABEL
-   16354 s" SELECT * WHERE { ?s ?p ?o }" s\" \n" s" LIMIT 1"
-   s\" 16355:4: expected at most 16,384 characters, found `I`; shorten the query\n16355 | LIMIT 1\n           ^"
-   al CUT-REJECTS
-   s" a word no keyword begins across the cut is rejected for length"
-      T-LABEL
-   16366 s" ASK { ?s ?p ?o }" s\" \n" s" ZZZZ"
-   s\" 16367:3: expected at most 16,384 characters, found `Z`; shorten the query\n16367 | ZZZZ\n          ^"
-   al CUT-REJECTS
-   s" a variable across the cut after an object is rejected for length"
-      T-LABEL
-   16365 s" " s" #" s\" \nASK { ?s ?p ?o ?object }"
-   s\" 2:19: expected at most 16,384 characters, found `j`; shorten the query\n2 | ASK { ?s ?p ?o ?object }\n                      ^"
-   al CUT-REJECTS
-   s" EXISTS across the cut after NOT is rejected for length" T-LABEL
-   16350 s" " s" #"
-   s\" \nASK { ?s ?p ?o FILTER(?o) NOT EXISTS { ?s ?p ?o } }"
-   s\" 2:34: expected at most 16,384 characters, found `S`; shorten the query\n2 | ASK { ?s ?p ?o FILTER(?o) NOT EXISTS { ?s ?p ?o } }\n                                     ^"
-   al CUT-REJECTS
-   s" a number across the cut after a sign is rejected for length" T-LABEL
-   16352 s" " s" #" s\" \nSELECT * WHERE { VALUES ?x { +123 } }"
-   s\" 2:32: expected at most 16,384 characters, found `2`; shorten the query\n2 | SELECT * WHERE { VALUES ?x { +123 } }\n                                   ^"
-   al CUT-REJECTS
-   s" an operator across the cut is rejected for length" T-LABEL
-   16368 s" " s" #" s\" \nASK { BIND(?a || ?b AS ?c) }"
-   s\" 2:16: expected at most 16,384 characters, found `|`; shorten the query\n2 | ASK { BIND(?a || ?b AS ?c) }\n                   ^"
-   al CUT-REJECTS
-   s" a word that ends at the cut is rejected for length" T-LABEL
-   16374 s" " s" #" s\" \nCONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }"
-   s\" 2:10: expected at most 16,384 characters, found ` `; shorten the query\n2 | CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }\n             ^"
-   al CUT-REJECTS
-   s" an escape across the cut is rejected for length" T-LABEL
-   16356 s" " s" #" s\" \nSELECT * WHERE { ?s ?p \"\\u00E9\" }"
-   s\" 2:28: expected at most 16,384 characters, found `0`; shorten the query\n2 | SELECT * WHERE { ?s ?p \"\\u00E9\" }\n                               ^"
-   al CUT-REJECTS
-   s" an escape cut at its backslash is rejected for length" T-LABEL
-   16370 s" " s" #" s\" \nASK { ?s ?p \\u003Fo }"
-   s\" 2:14: expected at most 16,384 characters, found `u`; shorten the query\n2 | ASK { ?s ?p \\u003Fo }\n                 ^"
-   al CUT-REJECTS
-   s" an IRI across the cut is rejected for length" T-LABEL
-   16357 s" " s" #" s\" \nSELECT * WHERE { ?s ?p <urn:object> }"
-   s\" 2:27: expected at most 16,384 characters, found `n`; shorten the query\n2 | SELECT * WHERE { ?s ?p <urn:object> }\n                              ^"
-   al CUT-REJECTS
-   s" a bad escape before the cut wins" T-LABEL
-   16400 s\" SELECT * WHERE { ?s ?p \"\\u12\" }\n" s" #" s" "
-   s\" 1:25: expected a hex digit (\\u takes 4, \\U 8), found `\\u12`; write \\u with 4 hex digits, as in \\u00E9\n1 | SELECT * WHERE { ?s ?p \"\\u12\" }\n                            ^"
-   al CUT-REJECTS
-   s" an IRI across the cut after a condition is rejected for length"
-      T-LABEL
-   16356 s" " s" #" s\" \nASK { ?s ?p ?o FILTER(?o) <urn:s> ?p ?o }"
-   s\" 2:28: expected at most 16,384 characters, found `u`; shorten the query\n2 | ASK { ?s ?p ?o FILTER(?o) <urn:s> ?p ?o }\n                               ^"
-   al CUT-REJECTS
-   s" SEPARATOR across the cut is rejected for length" T-LABEL
-   16352 s" " s" #"
-   s\" \nSELECT (GROUP_CONCAT(?x ; SEPARATOR=\", \") AS ?n) WHERE { ?s ?p ?x }"
-   s\" 2:32: expected at most 16,384 characters, found `A`; shorten the query\n2 | SELECT (GROUP_CONCAT(?x ; SEPARATOR=\", \") AS ?n) WHERE { ?s ?p ?x }\n                                   ^"
-   al CUT-REJECTS
-   s" an undeclared prefix wins over its name's escape at the cut" T-LABEL
-   16365 s" " s" #" s\" \nASK { ?s ?p ex:a\\qx }"
-   s\" 2:13: expected a declared prefix, found `ex:a\\q`; declare it with PREFIX ex: <...>\n2 | ASK { ?s ?p ex:a\\qx }\n                ^"
-   al CUT-REJECTS
-   s" a problem before the cut is fixed as if the query ended there" T-LABEL
-   16364 s" " s" #" s\" \nASK { ?s ?p ?o ?x .5 }"
-   s\" 2:16: expected . or } after a triple, found `?x`; write , before it\n2 | ASK { ?s ?p ?o ?x .5 }\n                   ^"
-   al CUT-REJECTS
+   s" a parser rejection before the byte wins" T-LABEL
+   s\" SELECT * WHERE { ?s <urn:p> } # \xFF"
+   s\" 1:29: expected a variable, IRI, prefixed name, literal or blank node, found `}`; write a term such as ?x or <iri> here\n1 | SELECT * WHERE { ?s <urn:p> } # \\xFF\n                                ^"
+   al PARSE-REJECTS
+   s" a bad escape before the byte wins" T-LABEL
+   s\" SELECT * WHERE { ?s ?p \"\\u12\" } # \xFF"
+   s\" 1:25: expected a hex digit (\\u takes 4, \\U 8), found `\\u12`; write \\u with 4 hex digits, as in \\u00E9\n1 | SELECT * WHERE { ?s ?p \"\\u12\" } # \\xFF\n                            ^"
+   al PARSE-REJECTS
+   s" a keyword that ends at the byte is rejected for it" T-LABEL
+   s\" SELECT * WHER\xFFE { ?s ?p ?o }"
+   s\" 1:14: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | SELECT * WHER\\xFFE { ?s ?p ?o }\n                 ^"
+   al PARSE-REJECTS
+   s" and one after a whole query" T-LABEL
+   s\" SELECT * WHERE { ?s ?p ?o } LIM\xFFIT 1"
+   s\" 1:32: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | SELECT * WHERE { ?s ?p ?o } LIM\\xFFIT 1\n                                   ^"
+   al PARSE-REJECTS
+   s" and a word no keyword begins" T-LABEL
+   s\" ASK { ?s ?p ?o } ZZ\xFFZZ"
+   s\" 1:20: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | ASK { ?s ?p ?o } ZZ\\xFFZZ\n                       ^"
+   al PARSE-REJECTS
+   s" and a variable after an object" T-LABEL
+   s\" ASK { ?s ?p ?o ?ob\xFFject }"
+   s\" 1:19: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | ASK { ?s ?p ?o ?ob\\xFFject }\n                      ^"
+   al PARSE-REJECTS
+   s" and EXISTS after NOT" T-LABEL
+   s\" ASK { ?s ?p ?o FILTER(?o) NOT EXI\xFFSTS { ?s ?p ?o } }"
+   s\" 1:34: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | ASK { ?s ?p ?o FILTER(?o) NOT EXI\\xFFSTS { ?s ?p ?o } }\n                                     ^"
+   al PARSE-REJECTS
+   s" and a number after a sign" T-LABEL
+   s\" SELECT * WHERE { VALUES ?x { +1\xFF23 } }"
+   s\" 1:32: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | SELECT * WHERE { VALUES ?x { +1\\xFF23 } }\n                                   ^"
+   al PARSE-REJECTS
+   s" and an operator" T-LABEL
+   s\" ASK { BIND(?a |\xFF| ?b AS ?c) }"
+   s\" 1:16: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | ASK { BIND(?a |\\xFF| ?b AS ?c) }\n                   ^"
+   al PARSE-REJECTS
+   s" and the word CONSTRUCT" T-LABEL
+   s\" CONSTRUCT\xFF { ?s ?p ?o } WHERE { ?s ?p ?o }"
+   s\" 1:10: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | CONSTRUCT\\xFF { ?s ?p ?o } WHERE { ?s ?p ?o }\n             ^"
+   al PARSE-REJECTS
+   s" and an IRI after a condition" T-LABEL
+   s\" ASK { ?s ?p ?o FILTER(?o) <ur\xFFn:s> ?p ?o }"
+   s\" 1:30: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | ASK { ?s ?p ?o FILTER(?o) <ur\\xFFn:s> ?p ?o }\n                                 ^"
+   al PARSE-REJECTS
+   s" and SEPARATOR" T-LABEL
+   s\" SELECT (GROUP_CONCAT(?x ; SEP\xFFARATOR=\", \") AS ?n) WHERE { ?s ?p ?x }"
+   s\" 1:30: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | SELECT (GROUP_CONCAT(?x ; SEP\\xFFARATOR=\", \") AS ?n) WHERE { ?s ?p ?x }\n                                 ^"
+   al PARSE-REJECTS
+   s" an undeclared prefix wins over its name's escape at the byte" T-LABEL
+   s\" ASK { ?s ?p ex:a\\q\xFFx }"
+   s\" 1:13: expected a declared prefix, found `ex:a\\q`; declare it with PREFIX ex: <...>\n1 | ASK { ?s ?p ex:a\\q\\xFFx }\n                ^"
+   al PARSE-REJECTS
+   s" a problem before the byte is fixed as if the query ended there" T-LABEL
+   s\" ASK { ?s ?p ?o ?x .\xFF5 }"
+   s\" 1:16: expected . or } after a triple, found `?x`; write , before it\n1 | ASK { ?s ?p ?o ?x .\\xFF5 }\n                   ^"
+   al PARSE-REJECTS
    s" a variable as a VALUES value is rejected" T-LABEL
-   0 s\" SELECT * WHERE { VALUES ?x { ?y <urn:p> }\n" s" #" s" "
-   CUT-VALUES al CUT-REJECTS
-   s" and so with a comment across the cut after it" T-LABEL
-   16400 s\" SELECT * WHERE { VALUES ?x { ?y <urn:p> }\n" s" #" s" "
-   CUT-VALUES al CUT-REJECTS ;
+   s\" SELECT * WHERE { VALUES ?x { ?y <urn:p> }"
+   s\" 1:30: expected a value or }, found `?y`; write } here\n1 | SELECT * WHERE { VALUES ?x { ?y <urn:p> }\n                                 ^"
+   al PARSE-REJECTS
+   s" and so with the byte in a comment after it" T-LABEL
+   s\" SELECT * WHERE { VALUES ?x { ?y <urn:p> }\n# \xFF"
+   s\" 1:30: expected a value or }, found `?y`; write } here\n1 | SELECT * WHERE { VALUES ?x { ?y <urn:p> }\n                                 ^"
+   al PARSE-REJECTS ;
 
 : TEST-PARSE-REJECTS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -15479,8 +15485,8 @@ PRINT-INSTALL
 
 : TEST-API ( -- )
    [: TEST-NAMES ;] ARENA:WITH [: TEST-HEADS ;] ARENA:WITH
-   [: TEST-PARSE-REJECTS ;] ARENA:WITH [: TEST-LENGTH ;] ARENA:WITH
-   [: TEST-CUT ;] ARENA:WITH
+   [: TEST-PARSE-REJECTS ;] ARENA:WITH
+   [: TEST-ENDS-EARLY ;] ARENA:WITH
    [: TEST-TWICE ;] ARENA:WITH
    [: TEST-LITERAL ;] ARENA:WITH
    [: TEST-TYPED-LITERAL ;] ARENA:WITH [: TEST-WIDE-SLICE ;] ARENA:WITH

@@ -1102,7 +1102,7 @@ STRUCTURE plan DERIVE addr
    FIELD calls ^VEC:vector<call-read>  \ by the place in the store's calls
    \ By the place in the store's heads: its CTE, none until first read.
    FIELD head-ctes ^VEC:vector<nullable<cte>>
-   \ By node PARSE made, each below 65,536 in 16,384 characters.
+   \ By node PARSE made, each below 65,536: 16 bytes of MOST-MAPPED each.
    \ A term's parameter number, a variable or blank node's plan variable
    \ plus 1, an aggregate call's index in its query's aggregates plus 1, 0
    \ for none.

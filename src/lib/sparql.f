@@ -7,26 +7,26 @@
 \ which outlives it, and serves any number of compiles.
 \ SPARQL:PARSE parses a read-only SPARQL query; SPARQL:COMPILE compiles
 \ the parsed query to one PostgreSQL statement on a store. PARSE takes
-\ the query text, a vector and two quotations, and rejects a query past
-\ 16,384 characters, or whose parse would map more than 1 MiB, at the
-\ term being parsed. True: the first quotation is run on each constant's
-\ name, an IRI's whole text or a plain xsd:string literal's lexical
-\ form, a text perhaps twice, then the second on the parsed query, which
-\ lasts until it returns. COMPILE takes the parsed query, a store, the
-\ keys text (store.f), which lists each key set's members for this
-\ compile, a vector and a vector of PG:parameter. True: the statement is
-\ appended to the first and a record of each of its parameters, its text
-\ and PostgreSQL type (a pg_type OID), is pushed to the second, $1's
-\ first, each text a block of that vector's allocator, not freed with the
-\ vector. A string of a `rows` call is of type unknown, 705, which the
-\ call's argument decides as it does a literal's. COMPILE rejects a query
-\ whose arena, its parse included, would map more than 1 MiB while it
-\ compiles, at the part being compiled. False from either: the
-\ query is rejected, the byte vector holds the text `L:C: expected X,
-\ found Y; FIX`, the query's line L and a caret under column C, and no
-\ record is pushed; PARSE has run neither quotation unless the second
-\ rejected the query with REJECT-PART. A description or keys text not in
-\ its format throws JSON:E-MEMBER.
+\ the query text, a vector and two quotations, and rejects a query whose
+\ parse would map more than 1 MiB, at the term being parsed. True: the
+\ first quotation is run on each constant's name, an IRI's whole text or
+\ a plain xsd:string literal's lexical form, a text perhaps twice, then
+\ the second on the parsed query, which lasts until it returns. COMPILE
+\ takes the parsed query, a store, the keys text (store.f), which lists
+\ each key set's members for this compile, a vector and a vector of
+\ PG:parameter. True: the statement is appended to the first and a
+\ record of each of its parameters, its text and PostgreSQL type (a
+\ pg_type OID), is pushed to the second, $1's first, each text a block
+\ of that vector's allocator, not freed with the vector. A string of a
+\ `rows` call is of type unknown, 705, which the call's argument decides
+\ as it does a literal's. COMPILE rejects a query whose arena, its parse
+\ included, would map more than 1 MiB while it compiles, at the part
+\ being compiled. False from either: the query is rejected, the byte
+\ vector holds the text `L:C: expected X, found Y; FIX`, the query's
+\ line L and a caret under column C, and no record is pushed; PARSE has
+\ run neither quotation unless the second rejected the query with
+\ REJECT-PART. A description or keys text not in its format throws
+\ JSON:E-MEMBER.
 \ VIEW. Inside PARSE's second quotation, QUERY-ROOT answers the query as a
 \ part and its highest variable ordinal. A part, a query-part of kind k,
 \ is a query, pattern, expression, term, path, variable, alias, order key,
@@ -482,7 +482,9 @@ public
    [: state store keys sql params COMPILE-IN ;] sql CATCH-REJECTION ;
 
 \ The most bytes the query's arena and its children have mapped since
-\ PARSE began; read inside PARSE's body, while the query lasts.
+\ PARSE began, less the query's text and, for one with a \u escape, its
+\ decoded copy and the list of its escapes; read inside PARSE's body, while
+\ the query lasts.
 : PEAK ( ^query -- n )
    @ QUERY-UNMAKE SYNTAX-ARENA @ ARENA:PEAK ;
 
