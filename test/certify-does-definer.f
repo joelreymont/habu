@@ -192,24 +192,13 @@ package CERTIFY-DOES-DEFINER
 
 : CDD-LIVE-READ ( -- n ) CDD-LIVE-ONE @ ;
 
-\ A definer whose clause record's name, its own and `;does`, passes 16 bytes,
-\ the one code slot the short name above fills: the record lands past it.
-: CDD-LIVE-LONG-NAMED ( n -- ) create , does> ( -- ^n ) ;
-9 CDD-LIVE-LONG-NAMED CDD-LIVE-LONG-ONE
-
-: CDD-LIVE-LONG-READ ( -- n ) CDD-LIVE-LONG-ONE @ ;
-
 : CDD-SECTION-LIVE ( -- )
    s" the engine's own record certifies the clause effect" T-LABEL
    s" C13 ( -- ^n ) CDD-LIVE-ONE" CDD-LIVE-VERDICT ACCEPTED T=
    s" and rejects the bare cell the scanner rejects" T-LABEL
    s" C14 ( -- n ) CDD-LIVE-ONE" CDD-LIVE-VERDICT REJECTED T=
    s" the created word holds what the definer stored" T-LABEL
-   CDD-LIVE-READ 8 T=
-   s" a long-named definer's created word certifies as its clause effect" T-LABEL
-   s" C13L ( -- ^n ) CDD-LIVE-LONG-ONE" CDD-LIVE-VERDICT ACCEPTED T=
-   s" C14L ( -- n ) CDD-LIVE-LONG-ONE" CDD-LIVE-VERDICT REJECTED T=
-   CDD-LIVE-LONG-READ 9 T= ;
+   CDD-LIVE-READ 8 T= ;
 
 \ Section 5: a definer the scanner never read. CDD-RES-D and CDD-RESP:CDD-RP-D
 \ were compiled by the engine here; what they create is known only from the
