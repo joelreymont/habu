@@ -158,7 +158,23 @@ TABLE-BASE KEPT-P   SCRATCH-VARIABLE KEPT-CAP   SCRATCH-VARIABLE KEPT-N
    req STR:LEN e FOUND-REQ-U !
    path STR:LEN e FOUND-PATH-U ! ;
 
-: FOUND-CLEAR ( -- ) FOUND CHAIN-CLEAR  0 KEPT-N ! ;
+\ The length of the identity bytes that start a SOURCE-ROOT:REAL! record's
+\ answer, before its fd.
+12 constant ID-BYTES
+
+\ Drops every entry, closing each held directory: a SOURCE-ROOT:REAL! record,
+\ the empty request with an id of ID-BYTES identity bytes and its fd, while it
+\ is the one FOUND-FIND answers; one shadowed had its fd closed when it was
+\ dropped.
+: FOUND-CLEAR ( -- )
+   FOUND-N @ 0 ?do
+      i FOUND-REQ-U @ 0=  i FOUND-PATH-U @ ID-BYTES CELL + =  and if
+         i FOUND-ROOT$ s" " FOUND-FIND drop STR:DATA  i FOUND-PATH$ STR:DATA = if
+            i FOUND-PATH$ STR:DATA ID-BYTES + cell-view @ close
+         then
+      then
+   loop
+   FOUND CHAIN-CLEAR  0 KEPT-N ! ;
 
 public
 
@@ -290,7 +306,8 @@ public
 ;package
 
 \ Canonical source paths and a dynamically scoped owner root. This bootstrap
-\ layer uses only core bytes, mappings and the bounded realpath OS primitive.
+\ layer uses only core bytes, mappings and the realpath, readlink, lstat64,
+\ access, open-rd and close OS primitives.
 package SOURCE-ROOT
 EXPORT ARENA-PAGES:ARENA-ROOM
 EXPORT BOOT:data-base
@@ -311,6 +328,7 @@ private
 EXPORT SOURCE-INPUT:CANON-XT
 EXPORT SOURCE-INPUT:FOUND-FIND
 EXPORT SOURCE-INPUT:FOUND-KEEP
+EXPORT SOURCE-INPUT:ID-BYTES
 EXPORT ARENA-PAGES:ARENA-ALLOC-BYTES-FOR
 EXPORT ARENA-PAGES:ARENA-BYTES-GROW-FOR
 
@@ -338,6 +356,9 @@ TABLE-BASE WORK-P     SCRATCH-VARIABLE WORK-CAP
 TABLE-BASE Z-P        SCRATCH-VARIABLE Z-CAP
 TABLE-BASE DENIED-P   SCRATCH-VARIABLE DENIED-CAP
 TABLE-BASE REQUEST-P  SCRATCH-VARIABLE REQUEST-CAP
+\ The real path a walk below a kept root has reached, REAL-U bytes, and a byte
+\ after it for readlink's answer, which only tells whether it read a symlink.
+TABLE-BASE REAL-P     SCRATCH-VARIABLE REAL-CAP  SCRATCH-VARIABLE REAL-U
 : NORMAL-BUF ( -- ^u8 ) NORMAL-P @ ;
 : JOIN-BUF ( -- ^u8 ) JOIN-P @ ;
 : WORK-BUF ( -- ^u8 ) WORK-P @ ;
@@ -351,6 +372,9 @@ TABLE-BASE REQUEST-P  SCRATCH-VARIABLE REQUEST-CAP
 : Z-FIT ( n -- ) Z-P Z-CAP rot PATH-FIT ;
 : DENIED-FIT ( n -- ) DENIED-P DENIED-CAP rot PATH-FIT ;
 : REQUEST-FIT ( n -- ) REQUEST-P REQUEST-CAP rot PATH-FIT ;
+: REAL-BUF ( -- ^u8 ) REAL-P @ ;
+: REAL-FIT ( n -- ) REAL-P REAL-CAP rot PATH-FIT ;
+: REAL$ ( -- str ) REAL-BUF REAL-U @ >str ;
 \ The u-byte path a as a C path in ZBUF.
 : ZPATH-OF ( str -- ^u8 ) {: s:str :}
    s STR:LEN 1+ Z-FIT  s ZBUF s STR:LEN 1+ PATHZ  ZBUF ;
@@ -424,14 +448,195 @@ variable ENGINE-READ
    {: s:str :}
    s STR:LEN 0 = if s E-PATH-RANGE s STR:LEN INCLUDE-FALSE PATH-CAP PATH-PASS then ;
 
+create REAL-STAT FS-ABI:STAT-BYTES SCRATCH-ALLOT
+create REAL-KEY ID-BYTES CELL + SCRATCH-ALLOT
+\ The length of the longest d REAL! has kept since the process started, where
+\ REAL-ROOT's scan starts.
+SCRATCH-VARIABLE REAL-MAX
 
-\ realpath of a path of any written length into CANON-BUF: its length, below 0
-\ if it does not resolve; realpath fails on a result CANON-BUF cannot hold.
+\ The file d names as one lstat64 reads it, in REAL-KEY: the low half of its
+\ st_dev, all of it the primitive leaves, then its st_ino; false if lstat64
+\ fails or reads anything but a directory. A kept d is a realpath answer, whose
+\ last segment is no symlink; one put in its place is never d, though it may
+\ link to d's moved directory.
+: REAL-ID ( str -- str bool ) {: d:str :}
+   d ZPATH-OF REAL-STAT lstat64 0 < if REAL-KEY 0 >str INCLUDE-FALSE exit then
+   REAL-STAT FS-ABI:STAT-MODE-OFF + {: m:^ :}
+   m c@  m 1 + c@ 256 * or  FS-ABI:S-IFMT and  FS-ABI:S-IFDIR <> if
+      REAL-KEY 0 >str INCLUDE-FALSE exit
+   then
+   REAL-STAT REAL-KEY 4 BYTE-COPY
+   REAL-STAT 8 + REAL-KEY 4 + 8 BYTE-COPY
+   REAL-KEY ID-BYTES >str INCLUDE-TRUE ;
+
+\ Whether realpath answered d with its own bytes since the canon was replaced:
+\ kept as the found answer for the empty request, which no require spells, under
+\ d, that answer being d's REAL-ID then and the fd that holds d open. A kept d is
+\ used only while its REAL-ID matches the id's first ID-BYTES bytes; one that no
+\ longer does is kept again with an empty id, then its old fd closed.
+\ Only d itself is checked: an ancestor replaced by a link to a directory that
+\ now holds d's directory leaves d's old spelling answered for the same files,
+\ so a file also reached by its new spelling loads twice.
+: REAL? ( str -- bool ) {: d:str :}
+   d s" " FOUND-FIND 0= if drop INCLUDE-FALSE exit then {: id:str :}
+   id STR:LEN 0= if INCLUDE-FALSE exit then
+   d REAL-ID if id STR:DATA ID-BYTES >str STR:= if INCLUDE-TRUE exit then else drop then
+   id STR:DATA ID-BYTES + cell-view @ {: old:n :}
+   d s" " s" " FOUND-KEEP  old close  INCLUDE-FALSE ;
+
+\ Whether d is kept with an id and its fd, which REAL? has yet to check.
+: REAL-KEPT? ( str -- bool ) s" " FOUND-FIND swap STR:LEN 0 > and ;
+
+\ Keeps d, which realpath answered with its own bytes, as REAL? reads it, and
+\ holds it open by open-rd, close-on-exec, until REAL? drops it or FOUND-CLEAR:
+\ a held root keeps its inode from reuse, so its id stays its own once it is
+\ held. Between its lstat64 and its open, a directory swapped in is held under
+\ the old id and a FIFO swapped in blocks the open, as STAMP-SOURCE's
+\ check-then-open does for a source file. On Windows a held root whose removal
+\ leaves it delete-pending, as on FAT, stays until hb closes it or exits. A d
+\ REAL-ID answers false for is not kept and any record it has is left for REAL?
+\ to drop; nor is a d that will not open. A record with another id is replaced
+\ first, by an empty id where d will not open, then its old fd closed. A keep
+\ that throws closes the fd just opened and passes the throw on, the old record
+\ and its fd left as they were.
+: REAL! ( str -- ) {: d:str :}
+   d REAL-ID 0= if drop exit then {: id:str :}
+   d s" " FOUND-FIND 0= if drop s" " then {: was:str :}
+   was STR:LEN 0 > if
+      was STR:DATA ID-BYTES >str id STR:= if exit then
+   then
+   was STR:LEN 0 > if was STR:DATA ID-BYTES + cell-view @ else -1 then {: old:n :}
+   d ZPATH-OF open-rd {: fd:n :}
+   fd 0 < if
+      was STR:LEN 0 > if d s" " s" " FOUND-KEEP  old close then
+      exit
+   then
+   fd REAL-KEY ID-BYTES + cell-view !
+   [: d s" " REAL-KEY ID-BYTES CELL + >str FOUND-KEEP ;] catch {: rc:n :}
+   rc 0= 0= if fd close  rc throw then
+   d STR:LEN REAL-MAX @ max REAL-MAX !
+   was STR:LEN 0 > if old close then ;
+
+\ d, realpath's answer, in CANON-BUF with its NUL as realpath leaves it: its length.
+: REAL-ANSWER ( str -- n ) {: d:str :}
+   d STR:DATA CANON-BUF d STR:LEN BYTE-COPY
+   0 CANON-BUF d STR:LEN + c!
+   d STR:LEN ;
+
+HB-TARGET-LINUX? [if]
+: SLASH? ( str n -- bool ) {: s:str i:n :}
+   i s STR:DATA + c@ 47 = ;
+
+\ The first index at or after i of s that holds a separator, else s's length.
+: SLASH-AT ( str n -- n ) {: s:str i:n :}
+   i begin dup s STR:LEN < while
+      s over SLASH? if exit then
+      1+
+   repeat ;
+
+: REAL-C+ ( u8 -- ) {: c:u8 :}
+   REAL-U @ 2 + REAL-FIT
+   c REAL-BUF REAL-U @ + c!  1 REAL-U +! ;
+
+\ The walk's path with segment g after it, and room for readlink's byte.
+: REAL-PUT ( str -- ) {: g:str :}
+   REAL-U @ 1 > if 47 REAL-C+ then
+   REAL-U @ g STR:LEN + 2 + REAL-FIT
+   g STR:DATA REAL-BUF REAL-U @ + g STR:LEN BYTE-COPY
+   g STR:LEN REAL-U +! ;
+
+\ Whether readlink reads the walk's path as a symlink.
+: REAL-LINK? ( -- bool )
+   REAL$ ZPATH-OF  REAL-BUF REAL-U @ + 1 >span readlink 0 >= ;
+
+\ Segment g put on the walk's path: 1 to go on, 0 where realpath fails, -1 at a
+\ symlink. readlink fails with EINVAL (22) on a path no symlink.
+: REAL-SEG ( str -- n ) {: g:str :}
+   g REAL-PUT
+   REAL-LINK? if -1 exit then
+   data-base FS-ABI:ERRNO-OFF + @ 22 = if 1 else 0 then ;
+
+\ The segment of s after the separator at index i, its end and REAL-SEG's
+\ answer for it; s has no empty segment, so one follows that separator.
+: REAL-NEXT ( str n -- n n ) {: s:str i:n :}
+   i 1+ {: d:n :}
+   s d SLASH-AT {: e:n :}
+   s STR:DATA d +  e d - >str {: g:str :}
+   e  g REAL-SEG ;
+
+\ realpath of s into CANON-BUF, each segment after its first r, a prefix REAL?
+\ checked, read by readlink only: its length, -1 where realpath fails, -2 at a
+\ symlink. s has no empty, `.` or `..` segment, so realpath checks no directory.
+: REAL-WALK ( str n -- n ) {: s:str r:n :}
+   r 2 + REAL-FIT  s STR:DATA REAL-BUF r BYTE-COPY  r REAL-U !
+   r begin dup s STR:LEN < while
+      s swap REAL-NEXT {: e:n go:n :}
+      go 1 <> if go 1- exit then
+      e
+   repeat drop REAL$ REAL-ANSWER ;
+
+\ The length of the longest prefix of s kept with an id that ends before a
+\ separator, 0 if none; none is longer than REAL-MAX.
+: REAL-ROOT ( str -- n ) {: s:str :}
+   s STR:LEN REAL-MAX @ 1+ min begin dup 1 > while
+      1-
+      s over SLASH? if
+         s STR:DATA over >str REAL-KEPT? if exit then
+      then
+   repeat drop 0 ;
+
+\ REAL-WALK of s from the longest prefix kept with an id; -2 when there is none
+\ or REAL? finds it no longer names the directory it named.
+: REAL-BELOW ( str -- n ) {: s:str :}
+   s REAL-ROOT {: r:n :}
+   r 0= if -2 exit then
+   s STR:DATA r >str REAL? 0= if -2 exit then
+   s r REAL-WALK ;
+[then]
+
+\ macOS and Windows realpath read more than each segment's link: a name's
+\ case, a firmlink, a drive's letter.
+HB-TARGET-LINUX? 0= [if]
+: REAL-BELOW ( str -- n ) drop -2 ;
+[then]
+
+: SEG-END ( str n -- n ) {: s:str start:n :}
+   start
+   begin dup s STR:LEN < while
+      dup s STR:DATA + c@ PATH-SEP? if exit then
+      1+
+   repeat ;
+
+\ Whether the segment g is empty or `.`.
+: DOT-SEG? ( str -- bool ) {: g:str :}
+   g STR:LEN 0= if INCLUDE-TRUE exit then
+   g STR:LEN 1 =  g STR:DATA c@ 46 =  and ;
+
+\ Whether s has an empty, `.` or `..` segment after its root; an absolute s's
+\ root ends in a separator unless it is all of s, and a trailing separator ends
+\ an empty one.
+: DOT-SEGMENT? ( str -- bool ) {: s:str :}
+   s PATH-ROOT-END {: r:n :}
+   r s STR:LEN = if INCLUDE-FALSE exit then
+   r begin dup s STR:LEN <= while
+      dup s swap SEG-END {: start:n end:n :}
+      s STR:DATA start +  end start - >str {: g:str :}
+      g DOT-SEG?  g s" .." STR:= or if INCLUDE-TRUE exit then
+      end 1+
+   repeat drop INCLUDE-FALSE ;
+
+\ realpath of a path of any written length into CANON-BUF: a kept one's own, and
+\ one below a kept prefix from it, unless it has an empty, `.` or `..` segment;
+\ its length, below 0 if it does not resolve or CANON-BUF is short.
 : CANON-N ( str -- n )
    {: s:str :}
    s CHECK
    s LOADER:PATH-FAULT {: kind:n len:n :}
    kind 0 <> if s kind len INCLUDE-FALSE PATH-CAP PATH-PASS then
+   s DOT-SEGMENT? 0= if
+      s REAL? if s REAL-ANSWER exit then
+      s REAL-BELOW dup -2 <> if exit then drop
+   then
    s ZPATH-OF CANON-BUF PATH-BYTES >span realpath ;
 
 public
@@ -467,30 +672,6 @@ CAST: XT>N ( [ str -- str bool ] -- n )
    w s LOADER-PATH-AT if why REJECTION:EMIT-STR then
    REJECTION:HELP  help REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
-
-: SEG-END ( str n -- n ) {: s:str start:n :}
-   start
-   begin dup s STR:LEN < while
-      dup s STR:DATA + c@ PATH-SEP? if exit then
-      1+
-   repeat ;
-
-\ Whether the segment g is empty or `.`.
-: DOT-SEG? ( str -- bool ) {: g:str :}
-   g STR:LEN 0= if INCLUDE-TRUE exit then
-   g STR:LEN 1 =  g STR:DATA c@ 46 =  and ;
-
-\ Whether absolute s has an empty, `.` or `..` segment; its root ends in a
-\ separator unless it is all of s, and a trailing separator ends an empty one.
-: DOT-SEGMENT? ( str -- bool ) {: s:str :}
-   s PATH-ROOT-END {: r:n :}
-   r s STR:LEN = if INCLUDE-FALSE exit then
-   r begin dup s STR:LEN <= while
-      dup s swap SEG-END {: start:n end:n :}
-      s STR:DATA start +  end start - >str {: g:str :}
-      g DOT-SEG?  g s" .." STR:= or if INCLUDE-TRUE exit then
-      end 1+
-   repeat drop INCLUDE-FALSE ;
 
 \ Why the canon's found answer c is not canonical, read after "which"; empty
 \ when it is. c is kept byte for byte, so a canon must spell each file one way.
@@ -766,14 +947,15 @@ private
    WORK-BUF CANON-BUF r BYTE-COPY  r CANON-U !  e ;
 
 \ Whether s's first n bytes end at a separator and realpath answers them as they
-\ are, so every prefix of them resolves to itself; they are then in CANON-BUF.
+\ are, so every prefix of them resolves to itself; they are then in CANON-BUF, kept.
 : VERIFIED-ROOT? ( str n -- bool ) {: s:str n:n :}
    n 0 > 0= if INCLUDE-FALSE exit then
    n s STR:LEN > if INCLUDE-FALSE exit then
    n s STR:LEN < if s STR:DATA n + c@ PATH-SEP? 0= if INCLUDE-FALSE exit then then
    OS-CANON? 0= if INCLUDE-FALSE exit then
    s STR:DATA n >str TRY-CANON 0= if INCLUDE-FALSE exit then
-   CANON$ s STR:DATA n >str STR:= ;
+   CANON$ s STR:DATA n >str STR:= 0= if INCLUDE-FALSE exit then
+   CANON$ REAL!  INCLUDE-TRUE ;
 
 \ The length of the longest prefix of the absolute a u, cut at a segment end,
 \ the canon resolves segment by segment, its real path in CANON-BUF; 0 if none.
@@ -925,12 +1107,16 @@ private
    s" name an existing directory this process can search"
    PATH-DIE ;
 
+\ A spelling realpath answers with its own bytes is kept (REAL!), so the
+\ root it names, entered again while it names the same directory, is not
+\ resolved again.
 : ROOT-CANON ( str str -- ) {: w:str s:str :}
    w s GIVEN-CHECK
    s ABSOLUTE!
    JOIN-BUF JOIN-U @ >str ROOT-N {: n:n :}
    n 0 < if w ROOT-DIE then
-   n CANON-U ! ;
+   n CANON-U !
+   CANON$ JOIN-BUF JOIN-U @ >str STR:= if CANON$ REAL! then ;
 
 : OUTSIDE-ROOT ( str str -- ) {: s:str p:str :}
    s" E-POLICY" REJECTION:OPEN
