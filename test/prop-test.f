@@ -17,6 +17,10 @@
 \ Primitive semantic cases compile typed candidates through the production
 \ checker, execute the real operations on valid operands, and compare runtime
 \ output depth while preserving a guard below the declared inputs.
+\
+\ PROP:CHECK's report, read from a subject that runs a property afresh, names
+\ the failure the first failing case met, and how the reduced case's replay
+\ ended when the property's own state made it end otherwise.
 \ Run: bin/hb --load test/prop-test.f
 
 require src/core/exit-status.f
@@ -24,8 +28,11 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/adt/option.f
 require src/lib/test/assert.f
+require src/lib/test/ending.f
 require src/lib/test/eval.f
+require src/lib/test/subject.f
 require src/lib/property.f
+require src/lib/time.f
 
 package PROP-TEST
 private
@@ -503,11 +510,56 @@ variable CASE-EXP
    FLOAT-CASES
    s" prop-test: primitive semantics OK (typed candidates, runtime depth, below-input guard)" type cr ;
 
+\ A subject's text in PBUF starts with the property's library and a run of
+\ five cases from the default seed; P+ adds the definition of SUBJECT-CASE.
+: SUBJECT-START ( -- )
+   0 PBUF-U !
+   s" require src/lib/error.f require src/lib/property.f " P+
+   s" TYPED-VARIABLE RUN PROP:config 5 RUN PROP-CONFIG:COUNT ! " P+
+   s" PROP:DEFAULT-SEED RUN PROP-CONFIG:SEED ! " P+ ;
+
+\ The stdout of the subject in PBUF once it checks SUBJECT-CASE.
+: CHECKED$ ( -- str )
+   s"  : RUN-IT ( -- ) RUN [: SUBJECT-CASE ;] PROP:CHECK drop ; RUN-IT " P+
+   PBUF$ TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   PBUF$ out err oc 0 T-ENDING-EXITED=  out ;
+
+\ The first case throws one code and leaves state that makes every later run
+\ throw another, as a write that fails on a full disk leaves its transaction.
+: FIRST-FAULT ( -- )
+   s" a report names the fault the first failing case met" T-LABEL
+   SUBJECT-START
+   S\" -9985 s\" the first fault\" ERROR:CODE E-FIRST-FAULT " P+
+   S\" -9986 s\" the broken state's fault\" ERROR:CODE E-BROKEN-STATE " P+
+   s" variable BROKEN : SUBJECT-CASE ( -- bool ) 100 PROP:RND% drop " P+
+   s" BROKEN @ 0<> if E-BROKEN-STATE throw then " P+
+   s" 1 BROKEN ! E-FIRST-FAULT throw ; " P+
+   CHECKED$ {: out:str :}
+   out s" prop:   threw -9985 E-FIRST-FAULT" STR:CONTAINS? TTRUE
+   out s" on replay the reduced case threw -9986 E-BROKEN-STATE"
+   STR:CONTAINS? TTRUE ;
+
+\ The first case answers false and every later run passes.
+: PASSED-ON-REPLAY ( -- )
+   s" a report says the reduced case passed on replay" T-LABEL
+   SUBJECT-START
+   s" variable DONE : SUBJECT-CASE ( -- bool ) 100 PROP:RND% drop " P+
+   s" DONE @ 0<> 1 DONE ! ; " P+
+   CHECKED$ {: out:str :}
+   out s" on replay the reduced case passed" STR:CONTAINS? TTRUE
+   out s" threw" STR:CONTAINS? TFALSE ;
+
+: REPORTS ( -- )
+   FIRST-FAULT
+   PASSED-ON-REPLAY
+   T-LABEL-CLEAR ;
+
 : MAIN ( -- )
    T-RESET
    PRIM-RUN
    BAITS
    GEN-PROPERTY
+   REPORTS
    T-REPORT ;
 
 MAIN

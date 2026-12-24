@@ -29,13 +29,17 @@
 \ start; delete drops each run of k draws, k from the largest power of two
 \ that fits down to 1, from the tape's end to its start; lower tries each
 \ draw at rank zero, else halves its rank toward the lowest that still
-\ fails. A candidate replaces BEST only when the property fails and the
-\ tape it drew is shorter than BEST, or as long and of lower rank at the first
-\ difference. That order has no infinite descent, so reduction ends. A value
-\ replays wherever its range still holds it, so a changed draw that picks a
-\ later draw's range, such as a coin, leaves that later value as it was.
-\ BEST is replayed last, so the note and the test's own state are those of the
-\ reported case.
+\ fails. A candidate replaces BEST only when the property fails as the first
+\ failing case did, answering false or throwing its code (E-CASE-FAILED by
+\ code alone, as its reason holds values that change as the case shrinks),
+\ and the tape it drew is shorter than BEST, or as long and of lower rank at
+\ the first difference. That order has no infinite descent, so reduction
+\ ends. A value replays wherever its range still holds it, so a changed draw
+\ that picks a later draw's range, such as a coin, leaves that later value as
+\ it was. BEST is replayed last, so the note and the test's own state are
+\ those of the reported case. The report prints the failure BEST's own run
+\ met; a property that keeps state between runs may pass or fail another way
+\ on that replay, and the report then names how the replay ended.
 \
 \ A generator whose every draw gives its range's simplest value ends and
 \ yields its simplest value: a repeat stops on a draw of rank zero, and a list
@@ -366,18 +370,14 @@ private
    0= ;
 
 \ Keeps the code and reason of the run that drew BEST: a property that keeps
-\ state between runs may pass when BEST is replayed.
+\ state between runs may pass or fail another way when BEST is replayed.
 : HOLD ( -- )
    CODE @ HELD-CODE !
    HELD 0 VEC:RESIZE  REASON VEC:BYTES HELD VEC:APPEND ;
 
-: UNHOLD ( -- )
-   HELD-CODE @ CODE !
-   REASON 0 VEC:RESIZE  HELD VEC:BYTES REASON VEC:APPEND ;
-
 : ACCEPT? ( [ -- bool ] -- bool )
    {: p :}
-   p FAILS? if SEEN BEST SMALLER? else false then
+   p FAILS?  CODE @ HELD-CODE @ =  and if SEEN BEST SMALLER? else false then
    dup if SEEN BEST COPY  HOLD  true CHANGED ! then ;
 
 \ TRY becomes BEST without the n draws from n.
@@ -462,7 +462,7 @@ private
       i BEST VEC:COUNT < if p i LOWER then
    loop ;
 
-\ Whether BEST failed again on its last replay.
+\ Whether BEST failed on its last replay, which leaves its code and reason.
 : REDUCE ( [ -- bool ] -- bool )
    {: p :}
    SEEN BEST COPY  HOLD
@@ -471,32 +471,36 @@ private
       false CHANGED !
       p ELEMENT-PASS  p DELETE-PASS  p LOWER-PASS
    CHANGED @ 0= until
-   BEST TRY COPY  p FAILS?  dup 0= if UNHOLD then ;
+   BEST TRY COPY  p FAILS? ;
 
-\ How the reported case ended: FAIL's reason, or another throw's code.
-: ENDED ( n -- )
-   {: code:n :}
-   code E-CASE-FAILED = if
-      s" prop:   failed: " type REASON VEC:BYTES type cr exit
-   then
-   code 0= if exit then
-   s" prop:   threw " type code FMT:.INT space
-   code ERROR:NAME$ type cr ;
+\ How a failing run ended: FAIL's reason, false answered, or another throw's
+\ code.
+: ENDED ( n str -- )
+   {: code:n why:str :}
+   code E-CASE-FAILED = if s" failed: " type why type exit then
+   code 0= if s" answered false" type exit then
+   s" threw " type code FMT:.INT space
+   code ERROR:NAME$ type ;
 
-: STATEFUL ( -- )
-   s" prop:   the reduced case passed on replay: the property keeps"
-   type s"  state between runs" type cr ;
+\ How BEST's last replay ended, when not as BEST's own run did.
+: STATEFUL ( bool -- )
+   {: failed:bool :}
+   s" prop:   the property keeps state between runs: on replay the reduced"
+   type s"  case " type
+   failed if CODE @ REASON VEC:BYTES ENDED else s" passed" type then cr ;
 
 \ The seed is the LCG's state when the failing case began, so a CHECK from it
 \ draws that case first.
 : REPORT ( n n n bool -- )
-   {: seed:n at:n count:n held:bool :}
+   {: seed:n at:n count:n failed:bool :}
    s" prop: case " type at 1+ FMT:.INT s"  of " type count FMT:.INT
    s"  failed, seed " type seed FMT:.INT
    s" ; its smallest failing form:" type cr
    NOTED VEC:COUNT 0 > if s" prop:   " type NOTED VEC:BYTES type cr then
-   CODE @ ENDED
-   held 0= if STATEFUL then
+   HELD-CODE @ 0<> if
+      s" prop:   " type HELD-CODE @ HELD VEC:BYTES ENDED cr
+   then
+   failed  CODE @ HELD-CODE @ =  and 0= if failed STATEFUL then
    s" prop:   rerun: seed " type seed FMT:.INT cr ;
 
 public
