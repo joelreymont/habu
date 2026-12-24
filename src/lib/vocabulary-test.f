@@ -3,7 +3,7 @@
 \ PACKAGE? runs in this process.
 \ Run: bin/hb --load src/lib/vocabulary-test.f
 
-\ Each child leaves one line in build/vocabulary-run.txt,
+\ Each child types one line to stdout,
 \ `<harness> <case> rc=<n> <first stderr line>`.
 
 require src/lib/error.f
@@ -33,7 +33,6 @@ PTR-VARIABLE STEM-A                    \ the harness the next child loads, as it
 variable STEM-U
 variable CODE                          \ the last child's exit code, -1 when it did not exit
 
-: ARTIFACT$ ( -- str ) s" build/vocabulary-run.txt" ;
 : DIR$ ( -- str ) s" test/policy/" ;
 
 : HARNESS! ( str -- ) dup STR:LEN STEM-U ! STR:DATA STEM-A ! ;
@@ -93,7 +92,7 @@ variable CODE                          \ the last child's exit code, -1 when it 
    name STR:LEN 0 > if name SB-APPEND else s" -" SB-APPEND then
    s"  rc=" SB-APPEND CODE @ FMT:SB-INT s"  " SB-APPEND
    SAID+ LF SB-APPEND-C
-   ARTIFACT$ SB$ FS:APPEND-FILE ;
+   SB$ type ;
 
 : LABEL ( str str -- ) {: name:str what:str :}
    SB-RESET STEM$ SB-APPEND s"  " SB-APPEND name SB-APPEND
@@ -383,8 +382,6 @@ public
 : RUN ( -- )
    T-RESET
    LOOKUP
-   s" build" FS:MAKE-DIRS
-   ARTIFACT$ s" " FS:WRITE-ALL
    ADMITTED
    LOADERS KEYWORDS SCOPES WIDENING
    BODIES MODELED

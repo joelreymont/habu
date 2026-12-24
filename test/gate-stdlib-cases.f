@@ -1363,7 +1363,7 @@ SUITE build-items
 ;SUITE
 
 \ The design seal: each test/policy case loaded sealed at tier 0, one child per
-\ case; writes build/vocabulary-run.txt.
+\ case; each child's line goes to stdout.
 SUITE vocabulary
    src/lib/vocabulary-test.f
 ;SUITE
