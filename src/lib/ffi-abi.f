@@ -1,8 +1,8 @@
 \ ffi-abi.f - checked AAPCS64 and SysV FFI calls, and Microsoft x64 calls of
 \ integer arguments, package FFI. AAPCS64 passes eight integer and
-\ eight float registers, SysV six and eight. FUNCTION: is the only call
+\ eight float registers, SysV six and eight. FUNCTION: is the named call
 \ surface: its word names an entry, never an address, and the entry and staging
-\ words are private. On Windows FFI:ERRNO is the Win32 last-error code, not
+\ words are private. Apple block invocation has a separate fixed ABI shape. On Windows FFI:ERRNO is the Win32 last-error code, not
 \ an errno number. A word has one definition; only the step the loaders'
 \ calls differ in has a form per target, by `[if]`.
 \ STORAGE CLASS. TASK-LOCAL: marshalling buffers and the DLSYM loader block;
@@ -888,6 +888,16 @@ target
 : CALL-6 ( n n n n n n n -- n ) CALLEE ffi-call-6 ;
 : CALL-7 ( n n n n n n n n -- n ) CALLEE ffi-call-7 ;
 : CALL-8 ( n n n n n n n n n -- n ) CALLEE ffi-call-8 ;
+
+\ Apple's block literal carries its C invoke address at byte 16 on ARM64.
+\ https://clang.llvm.org/docs/Block-ABI-Apple.html#high-level
+\ Only this fixed void (^)(id) shape is exposed, not a raw function address.
+HB-TARGET-ARM64? HB-TARGET-IOS? HB-TARGET-MACOS? or and [if]
+public
+: CALL-OBJECT-BLOCK ( n n -- ) {: block:n object:n :}
+   block object block CELL>PTR 16 + LE:U64@ ffi-call-2 drop ;
+private
+[then]
 
 \ Entry idx's function called through the full ABI, with spill stack cells;
 \ spill is the entry's own count, compiled in by the declaration.
