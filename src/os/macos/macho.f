@@ -15,15 +15,16 @@
 \ runpaths, or the explicit iOS device LC_BUILD_VERSION. sign2.f adds
 \ LC_CODE_SIGNATURE in macOS header slack; iOS is signed during packaging.
 \
-\ DETERMINISTIC. The self-rebuild gate compares successive images, so none
-\ carries LC_UUID, a timestamp or another optional command a clang link adds
-\ (exports trie, symbol tables, source version, function starts, data in
-\ code). macOS omits build version; iOS requires the actual platform.
+\ DETERMINISTIC. The self-rebuild gate compares successive images. macOS
+\ omits optional commands; iOS requires LC_BUILD_VERSION and LC_UUID. The
+\ device UUID is derived from the unsigned image with the UUID bytes zeroed,
+\ so identical inputs produce identical images.
 \
 \ OPEN reads the container extents of the signed executable; an unsigned one is
 \ rejected. Offsets come from load commands and section records, never from the
 \ inspecting host.
 require src/core/exit-status.f
+require src/core/sha256.f
 require src/arch/arm64/icode.f
 require src/os/image-bytes.f
 require src/os/import-names.f
@@ -48,6 +49,7 @@ $8000001C constant LC-RPATH
 $80000034 constant LC-DYLD-CHAINED-FIXUPS
 $1D       constant LC-CODE-SIG
 $32       constant LC-BUILD-VERSION
+$1B       constant LC-UUID
 2         constant PLATFORM-IOS
 \ Where the file's first byte maps; BUILD-IMAGE stores it.
 variable VMBASE
@@ -262,6 +264,19 @@ variable LE-OFF                      \ file offset of the __LINKEDIT LC (sign po
 variable LE-BASE-SIZE
 32 constant MH-HDR-SZ
 variable NCMDS
+variable UUID-OFF
+SHA256-CTX-BYTES SCRATCH-BUFFER: UUID-CTX
+32 SCRATCH-BUFFER: UUID-SUM
+
+: IOS-UUID, ( -- )
+   LC-UUID IMG-M32 24 IMG-M32
+   M-HERE UUID-OFF ! 16 M-ZEROS ;
+
+: IOS-UUID! ( -- )
+   UUID-CTX MBUF MLEN@ >str UUID-SUM SHA256-IN
+   UUID-SUM 6 + c@ $0F and $40 or >U8 UUID-SUM 6 + c!
+   UUID-SUM 8 + c@ $3F and $80 or >U8 UUID-SUM 8 + c!
+   UUID-SUM MBUF UUID-OFF @ + 16 BYTE-COPY ;
 
 : LC+ ( -- )
    NCMDS @ 1 + NCMDS ! ;
@@ -449,6 +464,7 @@ private
    ios if
       libs IOS-DYLIBS,
       minos sdk IOS-VERSION, LC+
+      IOS-UUID, LC+
    else
       s" /opt/homebrew/lib" RPATH, LC+
       s" /opt/homebrew/opt/libpq/lib" RPATH, LC+
@@ -472,7 +488,8 @@ private
    CODE CODELEN @ >str M-BYTES
    TEXTSZ M-OFF M-PAD-OFF
    bytes 0 > MACHO-EXTRA,
-   M-HERE MLEN! ;
+   M-HERE MLEN!
+   ios if IOS-UUID! then ;
 
 public
 \ The program in icode's CODE as a Mach-O file whose code maps at the address,

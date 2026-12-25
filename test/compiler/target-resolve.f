@@ -70,6 +70,7 @@ private
    A64ICODE:ASM-INIT 0 0 A64ICODE:MOVZ, A64ICODE:RET, ;
 : FIELD32 ( n -- n ) IMAGE-BYTES:MBUF swap + LE:U32@ ;
 variable VERSIONS
+variable UUIDS
 variable RPATHS
 variable CURSOR
 variable DATA-SEG
@@ -77,7 +78,7 @@ variable LINK-SEG
 variable FIXUPS-CMD
 : CHECK-CMDS ( bool -- )
    {: ios:bool :}
-   0 VERSIONS ! 0 RPATHS ! 32 CURSOR !
+   0 VERSIONS ! 0 UUIDS ! 0 RPATHS ! 32 CURSOR !
    0 DATA-SEG ! 0 LINK-SEG ! 0 FIXUPS-CMD !
    16 FIELD32 0 ?do
       CURSOR @ {: off:n :}
@@ -91,6 +92,12 @@ variable FIXUPS-CMD
          off 16 + FIELD32 $1B0100 T=
          off 20 + FIELD32 0 T=
       then
+      cmd $1B = if
+         1 UUIDS +!
+         size 24 T=
+         IMAGE-BYTES:MBUF off 14 + + c@ $F0 and $40 T=
+         IMAGE-BYTES:MBUF off 16 + + c@ $C0 and $80 T=
+      then
       cmd $19 = if
          IMAGE-BYTES:MBUF off 8 + + {: name:^ :}
          name 6 >str s" __DATA" STR:= name 6 + c@ 0= and if off DATA-SEG ! then
@@ -103,6 +110,7 @@ variable FIXUPS-CMD
    loop
    CURSOR @ 32 - 20 FIELD32 T=
    VERSIONS @ ios if 1 else 0 then T=
+   UUIDS @ ios if 1 else 0 then T=
    RPATHS @ ios if 0 else 2 then T=
    $1000 FIELD32 $D2800000 T=
    $1004 FIELD32 $D65F03C0 T=
