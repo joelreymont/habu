@@ -1948,7 +1948,7 @@ private
       used level branch COUNTS!
       used 0 ?do {: id:n :}
          f id OFFSET child PAGE-BYTES READ-EXACT
-         id child SEALED
+         1 STAT-PAGE-READS STAT+ id child SEALED
          child 0 KEY@ id branch i SLOT! id 1+
       loop
       f branch start i + WRITE-PAGE

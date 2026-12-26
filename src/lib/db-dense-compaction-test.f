@@ -18,7 +18,11 @@ create READER DB:HANDLE-BYTES allot
 
 create BYTES MAX-BYTES allot
 create OUT MAX-BYTES allot
-create MODEL MAX-ROWS 4 * cells allot
+MAX-ROWS 4 * cells constant MODEL-BYTES
+create MODEL MODEL-BYTES allot
+create PIN-MODEL MODEL-BYTES allot
+create AFTER-MODEL MODEL-BYTES allot
+create PIN DB:HANDLE-BYTES allot
 CAST: CELLS-AT ( ^u8 -- ^n )
 create DIR PATH-CAP allot variable DIR-U
 create PAGES PATH-CAP allot variable PAGES-U
@@ -89,9 +93,13 @@ variable CHECKS
    $7FFFFFFFFFFFFFFF DB:GET nip if 1+ then
    0 ROWS @ 0 ?do i ROW @ 0<> if 1+ then loop = CHECK ;
 : SEED ( -- )
-   PATHS DB:CREATE-STORE DB:TX-BEGIN
-   ROWS @ 0 ?do i WRITE-ROW loop
-   DB:COMMIT EXPECT-ALL DB:CLOSE ;
+   PATHS DB:CREATE-STORE
+   [: [: ROWS @ 0 ?do i WRITE-ROW loop ;] DB:WITH-TRANSACTION EXPECT-ALL ;]
+   ['] DB:CLOSE finally ;
+: COPY-ONLY ( -- )
+   COMMITTED-ROOT @ 0 COPY-COST {: predicted:n :}
+   COPY-PATHS [: 6 = CHECK ;] DB:COMPACT-TO
+   COPY-PATHS drop FS:FILE-SIZE predicted 512 * = CHECK ;
 : CHANGE ( -- )
    DB:TX-BEGIN ROWS @ 0 ?do
       4 PROP:RND% {: op:n :}
@@ -100,14 +108,55 @@ variable CHECKS
       then
    loop DB:COMMIT EXPECT-ALL
    \ Abort a replacement before the shadow: the model is unchanged.
-   DB:TX-BEGIN ROWS @ 1 > if 1 KEY 41 s" aborted" DB:PUT-BODY then
+   DB:TX-BEGIN ROWS @ 1 > if 1 KEY 41 37 MAX-BYTES BYTES$ DB:PUT-BODY then
    DB:TX-ABORT EXPECT-ALL
    \ A first-leaf callback may fail; no root may then be published.
    [: FAIL-PATHS [: drop -999 throw ;] DB:COMPACT-TO ;] catch -999 = CHECK
    FAIL-PATHS nip FS:EXISTS? 0= CHECK EXPECT-ALL
-   COMMITTED-ROOT @ 0 COPY-COST {: predicted:n :}
-   COPY-PATHS [: 6 = CHECK ;] DB:COMPACT-TO
-   COPY-PATHS drop FS:FILE-SIZE predicted 512 * = CHECK ;
+   COPY-ONLY ;
+\ The reader pinned before the edits retains all old record bytes while
+\ the writer changes and copies its later committed snapshot.
+: PINNED ( -- )
+   EXPECT-ALL MODEL PIN-MODEL MODEL-BYTES BYTE-COPY
+   WRITER PATHS ['] CHANGE DB:WITH-WRITER
+   MODEL AFTER-MODEL MODEL-BYTES BYTE-COPY
+   PIN-MODEL MODEL MODEL-BYTES BYTE-COPY EXPECT-ALL
+   AFTER-MODEL MODEL MODEL-BYTES BYTE-COPY ;
+: REOPEN ( -- )
+   READER COPY-PATHS ['] EXPECT-ALL DB:WITH-READ
+   READER PATHS ['] EXPECT-ALL DB:WITH-READ ;
+\ Guaranteed post-seed cardinality, without random deletion or churn.
+: BOUNDARY ( n -- )
+   ROWS ! SETUP
+   [: WRITER ['] SEED DB:WITH-HANDLE
+      WRITER PATHS ['] COPY-ONLY DB:WITH-WRITER REOPEN ;]
+   [: DIR$ FS:REMOVE-TREE ;] finally ;
+: PACKED-PAIRS ( -- )
+   DB:VERIFY
+   118 0 do
+      i 128 + DB:GET CHECK {: pos:n :}
+      i 128 + pos OUT 455 DB:READ-BODY 455 = CHECK 1 = CHECK
+      OUT 455 >str 17 455 BYTES$ STR:= CHECK
+      i 246 + DB:GET CHECK {: empty:n :}
+      i 246 + empty DB:BODY-INFO 0= CHECK 1 = CHECK
+   loop ;
+: PACKED-SEED ( -- )
+   PATHS DB:CREATE-STORE
+   [: [: DB:DENSE-BOOTSTRAP
+      118 0 do i 128 + 1 17 455 BYTES$ DB:PUT-BODY
+         i 246 + 1 s" " DB:PUT-BODY loop ;] DB:WITH-TRANSACTION
+      PACKED-PAIRS ;] ['] DB:CLOSE finally ;
+\ Key-order body packing may use one extra page on a source whose
+\ insertion order fills every body frame. The managed profitability
+\ check, not a purported universal size invariant, handles this.
+: PACKING-COUNTEREXAMPLE ( -- )
+   SETUP
+   [: WRITER ['] PACKED-SEED DB:WITH-HANDLE
+      WRITER PATHS ['] COPY-ONLY DB:WITH-WRITER
+      READER COPY-PATHS ['] PACKED-PAIRS DB:WITH-READ
+      READER PATHS ['] PACKED-PAIRS DB:WITH-READ
+      COPY-PATHS drop FS:FILE-SIZE PATHS drop FS:FILE-SIZE > CHECK
+   ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
 : CASE-OK? ( -- bool )
    10 PROP:RND% {: shape:n :}
    shape 0= if 0 else
@@ -116,12 +165,13 @@ variable CHECKS
    then ROWS !
    SETUP
    [: WRITER ['] SEED DB:WITH-HANDLE
-      WRITER PATHS ['] CHANGE DB:WITH-WRITER
-      READER COPY-PATHS ['] EXPECT-ALL DB:WITH-READ
-      READER PATHS ['] EXPECT-ALL DB:WITH-READ
-      COPY-PATHS drop FS:FILE-SIZE PATHS drop FS:FILE-SIZE <= CHECK
+      PIN PATHS ['] PINNED DB:WITH-READ REOPEN
    ;] [: DIR$ FS:REMOVE-TREE ;] finally true ;
 : RUN ( -- )
+   20261226 1 PROP:RUN-RESET
+   0 BOUNDARY 1 BOUNDARY 29 BOUNDARY 30 BOUNDARY
+   58 BOUNDARY 59 BOUNDARY 841 BOUNDARY 842 BOUNDARY
+   PACKING-COUNTEREXAMPLE
    40 CONFIG PROP-CONFIG:COUNT ! 20261226 CONFIG PROP-CONFIG:SEED !
    CONFIG ['] CASE-OK? PROP:CHECK 0= if -1 throw then
    s" dense compaction checks=" type CHECKS @ . cr ;
