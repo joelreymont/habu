@@ -8,13 +8,14 @@
 \ line of /proc/self/cgroup names under /sys/fs/cgroup and of each of its
 \ ancestors, the root included: in a cgroup namespace the root is the
 \ container's cgroup. A cgroup's headroom is memory.max minus its use, at
-\ least 0; its use is memory.current minus memory.stat's `inactive_file
-\ <n>` line, at least 0, so page cache the kernel can reclaim counts as
-\ available, as MemAvailable counts it. A memory.max of `max`, or a
-\ memory.max or memory.current that is missing, cannot be read, holds no
-\ decimal count fitting a cell or has a path past PATH-CAP, sets no limit
-\ at its cgroup; such a memory.stat, or one with no inactive_file line,
-\ subtracts nothing; a /proc/self/cgroup that cannot be read or has no
+\ least 0; its use is memory.current minus memory.stat's `active_file <n>`
+\ and `inactive_file <n>` lines, at least 0, so page cache the kernel can
+\ reclaim counts as available, as MemAvailable counts it. A memory.max of
+\ `max`, or a memory.max or memory.current that is missing, cannot be
+\ read, holds no decimal count fitting a cell or has a path past PATH-CAP,
+\ sets no limit at its cgroup; such a memory.stat subtracts nothing, and
+\ one of its two lines that is missing or holds no such count subtracts
+\ nothing; a /proc/self/cgroup that cannot be read or has no
 \ `0::/` line leaves MemAvailable's answer. Each of these files is read
 \ whole, whatever its size; one that is not a regular file cannot be read.
 \ On Windows it is GlobalMemoryStatusEx's ullAvailPhys. On macOS it is, as
@@ -301,6 +302,7 @@ HB-TARGET-WINDOWS? 0= [if]
 : LIMIT$ ( -- str ) s" memory.max" ;
 : USED$ ( -- str ) s" memory.current" ;
 : STAT$ ( -- str ) s" memory.stat" ;
+: ACTIVE$ ( -- str ) s" active_file " ;
 : INACTIVE$ ( -- str ) s" inactive_file " ;
 \ A cgroup directory's path, then a memory file's path.
 PATH-CAP 2 * constant PATHS-BYTES
@@ -348,23 +350,30 @@ PATH-CAP 2 * constant PATHS-BYTES
 : CGROUP-COUNT ( ^VEC:vector<u8> str str -- option<n> )
    CGROUP-TEXT 0 COUNT-AT ;
 
-\ The bytes of reclaimable page cache memory.stat states for the cgroup
-\ sub, or 0.
-: INACTIVE ( ^VEC:vector<u8> str -- n ) {: v:^ sub:str :}
-   v sub STAT$ CGROUP-TEXT {: text:str :}
-   text INACTIVE$ KEY-AFTER {: at:n :}
+\ The bytes the line of the key states in the memory.stat text, or 0 when
+\ it has no such line or the line holds no decimal count fitting a cell.
+: STAT-BYTES ( str str -- n ) {: text:str key:str :}
+   text key KEY-AFTER {: at:n :}
    at 0 < if 0 exit then
    text at COUNT-AT MATCH option
       none OF 0 ENDOF
       some OF ENDOF
    ;MATCH ;
 
+\ The use of the cgroup sub whose memory.current states n bytes: n less
+\ the page cache the kernel can reclaim, memory.stat's active_file and
+\ inactive_file bytes, at least 0.
+: CGROUP-USE ( n ^VEC:vector<u8> str -- n ) {: used:n v:^ sub:str :}
+   v sub STAT$ CGROUP-TEXT {: text:str :}
+   used text ACTIVE$ STAT-BYTES - 0 max
+   text INACTIVE$ STAT-BYTES - 0 max ;
+
 \ The lesser of n and the headroom left under the limit lim of the cgroup
 \ sub, or n when its memory.current cannot be read.
 : HEADROOM-MIN ( n n ^VEC:vector<u8> str -- n ) {: lim:n best:n v:^ sub:str :}
    v sub USED$ CGROUP-COUNT MATCH option
       none OF best ENDOF
-      some OF v sub INACTIVE - 0 max  lim swap - 0 max  best min ENDOF
+      some OF v sub CGROUP-USE  lim swap - 0 max  best min ENDOF
    ;MATCH ;
 
 \ The lesser of n and the limit lim of the cgroup sub.
