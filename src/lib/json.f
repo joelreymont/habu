@@ -9,6 +9,10 @@
 \ source's start.
 \ PARSE checks a text as one JSON value and answers a JSON:value: one value
 \ inside that text, borrowed, valid while the text is unchanged, as a str is.
+\ INDEXED checks a text as PARSE does and answers its value over a copy made in
+\ an arena with a record of each container, so walks of it take time linear in
+\ the text at any depth: it and every value taken from it borrow the arena
+\ instead, valid while the arena holds the copy.
 \ PARSE rejects malformed text and an object that repeats a member name, at any
 \ depth, with the place. WRITTEN answers the value of text JSON's writer made
 \ without that check. TEXT$ answers the value as written. REJECT rejects a

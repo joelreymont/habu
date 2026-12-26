@@ -9,17 +9,22 @@
 \ levels deep. JSON:REJECT's rejection of a value at its place. JSON:CONTAINS?
 \ by each jsonb `@>` rule, its scalar-in-array case and objects in arrays.
 \ JSON:STRING= and JSON:MEMBER= against a string, false for another kind.
+\ JSON:INDEXED: its value's walks, lookups and rejections answer as PARSE's,
+\ walks at 8 times the depth take under 22 times the time, it takes one block
+\ from the arena, and a JSON:value stays three cells.
 \ Run: bin/hb --load src/lib/json-value-test.f
 
 require src/lib/error.f
 require src/lib/heap.f
 require src/lib/memory.f
+require src/lib/arena.f
 require src/lib/reason.f
 require src/lib/test/assert.f
 require src/lib/vector.f
 require src/lib/json.f
 require src/lib/test/mapped.f
 require src/lib/test/counting-allocator.f
+require src/lib/test/timing.f
 require src/lib/json/value.f
 require src/lib/json/read.f
 require src/lib/json/pointer.f
@@ -739,6 +744,199 @@ variable CLOSES
    JSON:E-MEMBER
    s" 1:6: expected a number, found `{`; write the limit as a number" SAID ;
 
+\ ---- INDEXED ----------------------------------------------------------------
+
+\ Every kind of value with white space in every gap: containers empty, nested
+\ and last in others, and brackets and quotes inside strings and names. It
+\ holds 18 containers.
+: MIXED$ ( -- str )
+   s\" \n{ \"a\" : [ 1 , { \"b\" : [ 2 , [ 3 , { \"c\" : \"x]\" } ] ] ,\n  \"d\" : { } } , [ ] ] ,\n \"e\\\"f\" : { \"g\" : { \"h\" : [ { \"i\" : true } , [ [ ] ] ] } } ,\n \"s\" : \"[{\\\"\" , \"n\" : null ,\n \"t\" : { \"host\" : \"h\" , \"user\" : [ \"u\" ] } ,\n \"z\" : [ { } ] }\n" ;
+
+18 constant MIXED-NESTS
+
+\ Sees a member's name and answers its value.
+: SEE-NAME ( ^VEC:vector<u8> JSON:value JSON:value -- ^VEC:vector<u8> JSON:value )
+   {: name item :}
+   name SEE-TEXT item ;
+
+\ Sees the value, then what it holds at every depth through EACH and
+\ EACH-MEMBER.
+: SEE-ALL ( ^VEC:vector<u8> JSON:value -- ^VEC:vector<u8> ) {: v :}
+   v SEE-TEXT
+   v JSON:ARRAY? if v [: RECURSE ;] JSON:EACH exit then
+   v JSON:OBJECT? if v [: SEE-NAME RECURSE ;] JSON:EACH-MEMBER then ;
+
+\ Sees elements up to the first container.
+: TO-CONTAINER ( ^VEC:vector<u8> JSON:value -- ^VEC:vector<u8> bool ) {: v :}
+   v SEE-TEXT  v JSON:ARRAY? v JSON:OBJECT? or 0= ;
+
+\ Sees members up to the first whose value is an object.
+: TO-OBJECT ( ^VEC:vector<u8> JSON:value JSON:value -- ^VEC:vector<u8> bool )
+   {: name item :}
+   name SEE-TEXT item SEE-TEXT  item JSON:OBJECT? 0= ;
+
+: SEE-FLAG ( ^VEC:vector<u8> bool -- ^VEC:vector<u8> )
+   if s" yes" else s" no" then SEE ;
+
+: SEE-FOUND ( ^VEC:vector<u8> option<JSON:value> -- ^VEC:vector<u8> )
+   OPTION$ SEE ;
+
+\ Sees an object's members `d` and `b` by EACH-LISTED and its `b` by GET, or
+\ any other value's text.
+: SEE-INNER ( ^VEC:vector<u8> JSON:value -- ^VEC:vector<u8> ) {: v :}
+   v JSON:OBJECT? 0= if v SEE-TEXT exit then
+   v s" d b" [: SEE-LISTED ;] JSON:EACH-LISTED
+   v s" b" JSON:GET SEE-TEXT ;
+
+\ Each lookup word and stopping walk on MIXED$'s value.
+: SEE-LOOKUPS ( ^VEC:vector<u8> JSON:value -- ^VEC:vector<u8> ) {: v :}
+   v s" a" JSON:GET [: TO-CONTAINER ;] JSON:EACH-WHILE
+   v [: TO-OBJECT ;] JSON:EACH-MEMBER-WHILE
+   v s" a" JSON:GET [: SEE-INNER ;] JSON:EACH
+   v s\" e\"f" JSON:GET s" g" JSON:GET s" h" JSON:GET [: SEE-TEXT ;] JSON:EACH
+   v s" t" JSON:GET s" user" JSON:GET SEE-TEXT
+   v s" t" JSON:GET s" host" s" h" JSON:MEMBER= SEE-FLAG
+   v s" t" JSON:GET s" user" s" u" JSON:MEMBER= SEE-FLAG
+   v s" s" s\" [{\"" JSON:MEMBER= SEE-FLAG
+   v s" z" JSON:MEMBER? SEE-FLAG
+   v s" q" JSON:MEMBER? SEE-FLAG
+   v s" z" JSON:FIND SEE-FOUND
+   v s" q" JSON:FIND SEE-FOUND
+   v s" n" JSON:FIND SEE-FOUND
+   v s" t" JSON:GET s" user host" [: SEE-LISTED ;] JSON:EACH-LISTED
+   v s" n z a *" [: SEE-LISTED ;] JSON:EACH-LISTED ;
+
+\ What see answers on the text's value from INDEXED equals what it answers
+\ on PARSE's.
+: SAME-SEEN ( str [ ^VEC:vector<u8> JSON:value -- ^VEC:vector<u8> ] -- )
+   {: text:str see :}
+   ARENA:NEW {: a:^ :}
+   SEEN-NEW text JSON:PARSE see execute {: want:^ :}
+   SEEN-NEW text a JSON:INDEXED see execute {: got:^ :}
+   got VEC:BYTES want VEC:BYTES T$=
+   got VEC:DELETE  want VEC:DELETE  a ARENA:RELEASE ;
+
+: TEST-INDEXED-SAME ( -- )
+   s" an INDEXED value's walks at every depth answer as the PARSE value's" T-LABEL
+   MIXED$ [: SEE-ALL ;] SAME-SEEN
+   s" an INDEXED value's lookups and stopping walks answer as the PARSE value's" T-LABEL
+   MIXED$ [: SEE-LOOKUPS ;] SAME-SEEN
+   s" INDEXED answers a scalar as PARSE does" T-LABEL
+   s\"  \"[{\" " [: SEE-ALL ;] SAME-SEEN ;
+
+\ E-MEMBER's rejection text, copied, with a `;`.
+: REJECTION ( -- ^VEC:vector<u8> )
+   SEEN-NEW JSON:E-MEMBER REASON:TEXT$ SEE  REASON:RELEASE ;
+
+\ The body rejects MIXED$'s value from INDEXED in the words and at the place
+\ it rejects the value from PARSE.
+: SAME-PLACE ( [ JSON:value -- ] -- ) {: body :}
+   ARENA:NEW {: a:^ :}
+   [: MIXED$ JSON:PARSE body execute ;] JSON:E-MEMBER TTHROWSQ
+   REJECTION {: want:^ :}
+   [: MIXED$ a JSON:INDEXED body execute ;] JSON:E-MEMBER TTHROWSQ
+   REJECTION {: got:^ :}
+   got VEC:BYTES want VEC:BYTES T$=
+   got VEC:DELETE  want VEC:DELETE  a ARENA:RELEASE ;
+
+: DROP-PAIR ( JSON:value JSON:value -- ) {: name v :} ;
+
+: DROP-LISTED ( JSON:value n -- ) {: v k:n :} ;
+
+: TEST-INDEXED-PLACES ( -- )
+   s" an INDEXED container's rejections are placed as the PARSE value's" T-LABEL
+   [: [: DROP-VALUE ;] JSON:EACH ;] SAME-PLACE
+   [: s" t" JSON:GET [: DROP-VALUE true ;] JSON:EACH-WHILE ;] SAME-PLACE
+   [: s" a" JSON:GET [: DROP-PAIR ;] JSON:EACH-MEMBER ;] SAME-PLACE
+   [: s" z" JSON:GET [: DROP-PAIR true ;] JSON:EACH-MEMBER-WHILE ;] SAME-PLACE
+   [: s" a" JSON:GET s" b" JSON:GET DROP-VALUE ;] SAME-PLACE
+   [: s" a" JSON:GET s" b" JSON:FIND OPTION$ drop ;] SAME-PLACE
+   [: s" t" JSON:GET s" x" JSON:GET DROP-VALUE ;] SAME-PLACE
+   [: s\" e\"f" JSON:GET s" g" JSON:GET s" h" JSON:GET s" k" JSON:GET
+      DROP-VALUE ;] SAME-PLACE
+   [: s\" e\"f" JSON:GET s" g" JSON:GET
+      s" a number" s" write a number" JSON:REJECT ;] SAME-PLACE
+   [: s" t" JSON:GET s" host" [: DROP-LISTED ;] JSON:EACH-LISTED ;] SAME-PLACE
+   [: s" t" JSON:GET s" host user port" [: DROP-LISTED ;] JSON:EACH-LISTED ;]
+   SAME-PLACE
+   [: s" a" JSON:GET s" host" [: DROP-LISTED ;] JSON:EACH-LISTED ;] SAME-PLACE
+   s" a plain value of an INDEXED text is rejected at its place" T-LABEL
+   [: s" n" JSON:GET JSON:>N drop ;] SAME-PLACE ;
+
+\ Arrays n deep around a 1.
+: ARRAYS ( n -- ^VEC:vector<u8> ) {: n:n :}
+   SEEN-NEW {: buf:^ :}
+   n 0 ?do [char] [ buf VEC:PUSH c! loop
+   [char] 1 buf VEC:PUSH c!
+   n 0 ?do [char] ] buf VEC:PUSH c! loop
+   buf ;
+
+\ Objects n deep, each the member `a` of the one around it, around a 1.
+: OBJECTS ( n -- ^VEC:vector<u8> ) {: n:n :}
+   SEEN-NEW {: buf:^ :}
+   n 0 ?do s\" {\"a\":" buf VEC:APPEND loop
+   [char] 1 buf VEC:PUSH c!
+   n 0 ?do [char] } buf VEC:PUSH c! loop
+   buf ;
+
+\ k plus the arrays around the innermost value, by a word that calls itself
+\ through EACH.
+: DIVE ( n JSON:value -- n ) {: k:n v :}
+   v JSON:ARRAY? 0= if k exit then
+   k 1+ v [: RECURSE ;] JSON:EACH ;
+
+\ k plus the objects around the innermost value, by GET.
+: DESCEND ( n JSON:value -- n ) {: k:n v :}
+   v JSON:OBJECT? 0= if k exit then
+   k 1+ v s" a" JSON:GET RECURSE ;
+
+\ The least of five walks of each value, in nanoseconds.
+: WALK-LEASTS ( JSON:value JSON:value [ n JSON:value -- n ] -- n n )
+   {: low high walk :}
+   [: 0 low walk execute drop ;] [: 0 high walk execute drop ;] TIMING:LEASTS ;
+
+\ The depth steps 8 times because a VM's thread CPU clock moves a linear ratio up to 2 times:
+\ a walk linear in the text grows about 8 times and one that reads each child for every
+\ level above it 64 times, so the bound 22 is about 2.8 times from each.
+
+\ Texts 500 and 4000 deep that text makes, read by make into values walk walks: whether the
+\ deeper walk takes under 22 times the time.
+: DEPTH-TIME? ( [ n -- ^VEC:vector<u8> ] [ str ^ARENA:arena -- JSON:value ]
+                [ n JSON:value -- n ] -- bool )
+   {: text make walk :}
+   500 text execute {: low:^ :}  4000 text execute {: high:^ :}
+   ARENA:NEW {: a:^ :}
+   low VEC:BYTES a make execute  high VEC:BYTES a make execute {: vl vh :}
+   0 vl walk execute 500 T=  0 vh walk execute 4000 T=
+   vl vh walk WALK-LEASTS {: tl:n th:n :}
+   a ARENA:RELEASE  high VEC:DELETE  low VEC:DELETE
+   th  tl 22 *  < ;
+
+: TEST-INDEXED-DEPTH ( -- )
+   s" INDEXED arrays 8 times as deep walk through EACH in under 22 times the time" T-LABEL
+   [: ARRAYS ;] [: JSON:INDEXED ;] [: DIVE ;] DEPTH-TIME? TTRUE
+   s" INDEXED objects 8 times as deep walk through GET in under 22 times the time" T-LABEL
+   [: OBJECTS ;] [: JSON:INDEXED ;] [: DESCEND ;] DEPTH-TIME? TTRUE ;
+
+\ A block under 16 KiB comes from the arena's chain, whose positions run on,
+\ so a MARK's growth is the bytes taken since the last.
+: TEST-INDEXED-ARENA ( -- )
+   ARENA:NEW {: a:^ :}
+   a ARENA:MARK {: m0:n :}
+   s" INDEXED takes nothing from the arena for a text PARSE rejects" T-LABEL
+   [: s" [[1]," a JSON:INDEXED DROP-VALUE ;] E-JSON-READ-EOF TTHROWSQ
+   a ARENA:MARK m0 T=
+   s" INDEXED takes one block: the text to a whole cell and 24 bytes per container" T-LABEL
+   MIXED$ a JSON:INDEXED DROP-VALUE
+   a ARENA:MARK m0 -
+   MIXED$ STR:LEN 1 cells 1- + 1 cells negate and  MIXED-NESTS 24 * +  T=
+   a ARENA:RELEASE ;
+
+\ A fourth cell cost flat walks 6.35% instructions (d848a687).
+: TEST-INDEXED-WIDTH ( -- )
+   s" a JSON:value is three cells" T-LABEL
+   [type] JSON:value width>n 3 cells T= ;
+
 : HOLDS ( str str -- )  JSON:CONTAINS? TTRUE ;
 : LACKS ( str str -- )  JSON:CONTAINS? TFALSE ;
 
@@ -836,6 +1034,11 @@ public
    TEST-CONTAINS-ARRAY
    TEST-CONTAINS-TOP
    TEST-CONTAINS-NESTED
+   TEST-INDEXED-SAME
+   TEST-INDEXED-PLACES
+   TEST-INDEXED-DEPTH
+   TEST-INDEXED-ARENA
+   TEST-INDEXED-WIDTH
    WALKED @ VEC:DELETE  WANT @ VEC:DELETE  DOC @ VEC:DELETE ;
 
 ;package

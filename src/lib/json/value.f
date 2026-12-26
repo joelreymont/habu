@@ -3,7 +3,11 @@
 \ JSON (src/lib/json.f).
 \
 \ A value is its document's address, its offset there and its length, so a
-\ cursor opened on it counts places from the document's start.
+\ cursor opened on it counts places from the document's start. A container
+\ INDEXED recorded is held instead by its record's address and the distance
+\ from there back to its first byte, which is negative as the records lie
+\ above the text; the address plus the offset is still the first byte, and
+\ PLAIN turns it back into the document's address and offset.
 \ PARSE reads the text once and keeps the keys of the objects open at the
 \ cursor. At an object's `{` it pushes k, the keys held, as the object's first
 \ index lo, and at its `}` pops lo and drops keys lo..k-1. Keys without an
@@ -15,24 +19,36 @@
 \ object holds a key below an inner object's lo, so the stack stays below the
 \ range a check groups. The repeat earliest in the text is rejected once the
 \ whole text has read well formed.
-\ GET, FIND, EACH, EACH-MEMBER and the -WHILE forms step over a value by its
-\ brackets and strings alone, where a backslash escapes the byte after it and
-\ a quote closes the string; they open a cursor only to reject, or to decode a
-\ name with an escape. Every scan stops at the value's end and steps forward
-\ or throws a reader code: on text PARSE checked it answers as the reader
-\ would, on any other text WRITTEN takes it may answer wrongly or throw, but
-\ reads nothing outside the text. WALK runs its quotation while its cursor is
-\ open. A value a walk gives borrows the text, so it stays valid after the
-\ walk. WALK keeps each open container's start on a stack that grows with its
-\ depth, so a walk of any depth takes constant machine stack.
-\ STORAGE CLASS. CALLER-OWNED: the caller owns the text a value borrows and
-\ the vector APPEND-STRING grows. The cursor and key records live in MEM
-\ scopes, the cursor's depth mapping in a mapping of its own, and the key
-\ storage that grows, WALK's stack of starts, WITH-STRING's decoded text and
-\ AT's decoded token on the heap, all released on return or throw. No module
-\ state.
+\ GET, FIND, EACH, EACH-MEMBER and the -WHILE forms step over a value in a
+\ plain container by its brackets and strings alone, where a backslash escapes
+\ the byte after it and a quote closes the string; they open a cursor only to
+\ reject, or to decode a name with an escape. Every scan stops at the value's
+\ end and steps forward or throws a reader code: on text PARSE checked it
+\ answers as the reader would, on any other text WRITTEN takes it may answer
+\ wrongly or throw, but reads nothing outside the text.
+\ INDEXED checks the text as PARSE does, then copies it into one block from
+\ the arena, followed by one record per container in text order: its place
+\ from the text's start, its length and how many containers it holds at any
+\ depth. A container's first inner record is the next one, and its next
+\ sibling's record is 1 + inner records on. A walk of a recorded container
+\ carries the record of the next container in text order: it steps over a
+\ child container by that record's length, answers the child anchored at it
+\ and moves past the records it holds, so the walks take time linear in the
+\ text at any depth. Any other child is read to its end and is plain.
+\ WALK runs its quotation while its cursor is open. A value a walk gives
+\ borrows the text, so it stays valid after the walk. WALK keeps each open
+\ container's start on a stack that grows with its depth, so a walk of any
+\ depth takes constant machine stack.
+\ STORAGE CLASS. CALLER-OWNED: the caller owns the text a value borrows, the
+\ arena INDEXED takes its block from, which a value from INDEXED borrows in
+\ place of the text, and the vector APPEND-STRING grows. The cursor and key
+\ records live in MEM scopes, the cursor's depth mapping in a mapping of its
+\ own, and the key storage that grows, WALK's stack of starts, WITH-STRING's
+\ decoded text and AT's decoded token on the heap, all released on return or
+\ throw. No module state.
 
 require src/lib/memory.f
+require src/lib/arena.f
 require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/adt/option.f
@@ -54,9 +70,39 @@ STRUCTURE value OPAQUE
 
 private
 
+\ One container of a text INDEXED copied: its place from the text's start,
+\ its length and how many containers it holds at any depth.
+STRUCTURE nest DERIVE addr
+   FIELD start n
+   FIELD len n
+   FIELD inner n
+;STRUCTURE
+
+\ A recorded value's doc is its record's address.
+CAST: >NEST ( ^u8 -- ^nest )
+
+\ Whether the value is a container INDEXED recorded.
+: RECORDED? ( value -- bool )
+   VALUE-UNMAKE {: doc:^ at:n len:n :} at 0< ;
+
+\ The record n records after r.
+: NEST-AFTER ( ^nest n -- ^nest )
+   [type] nest width>n 1 cells / * record-at ;
+
+\ The value of a container anchored at its record r, its first byte at p.
+: ANCHORED ( ^nest ^u8 n -- value ) {: r:^ p:^ len:n :}
+   r byte-view  p r byte-view -  len VALUE-MAKE ;
+
+\ The value as its document's address and its offset there.
+: PLAIN ( value -- value ) {: v :}
+   v VALUE-UNMAKE {: doc:^ at:n len:n :}
+   at 0< 0= if v exit then
+   doc >NEST NEST-START @ {: start:n :}
+   doc at + start - start len VALUE-MAKE ;
+
 \ The record reads to the value's end, so after the value it answers T-END.
 : OPEN-AT ( ^cursor value -- ) {: state:^ v :}
-   v VALUE-UNMAKE {: doc:^ at:n len:n :}
+   v PLAIN VALUE-UNMAKE {: doc:^ at:n len:n :}
    state doc at len + >str INIT-STATE
    at state CURSOR-POS ! ;
 
@@ -432,16 +478,131 @@ private
    s s ke WS-END 1+ WS-END {: i:n :}
    ke i s i VALUE-END ;
 
-\ The value of the bytes from i to e of the value's text.
+\ The value of the bytes from i to e of a plain value's text; a recorded
+\ value's doc is its record, so its walks make their values by CHILD and
+\ PLAIN-PART instead.
 : PART ( value n n -- value ) {: v i:n e:n :}
    v VALUE-UNMAKE {: doc:^ at:n len:n :}
    doc at i + e i - VALUE-MAKE ;
+
+\ The containers outside strings in a checked text.
+: NEST-COUNT ( str -- n ) {: s:str :}
+   s STR:DATA {: p:^ :}  s STR:LEN {: len:n :}
+   0 0 begin dup len < while
+      p over + c@ $20 or
+      dup DQ = if drop s swap NEST-END else
+      LBRACE = if swap 1+ swap then 1+ then
+   repeat drop ;
+
+\ Record k opens at i inside open record up, -1 for none: until it closes,
+\ its inner holds up.
+: NEST-OPEN ( ^nest n n n -- n n ) {: base:^ up:n k:n i:n :}
+   base k NEST-AFTER {: r:^ :}
+   i r NEST-START !  up r NEST-INNER !
+   k k 1+ ;
+
+\ Open record cur closes at i, k records made: it takes its length and the
+\ count made since it, and answers its parent.
+: NEST-CLOSE ( ^nest n n n -- n n ) {: base:^ cur:n k:n i:n :}
+   base cur NEST-AFTER {: r:^ :}
+   r NEST-INNER @ {: up:n :}
+   i 1+ r NEST-START @ - r NEST-LEN !
+   k cur - 1- r NEST-INNER !
+   up k ;
+
+\ Fills one record per container of a checked text, in text order, from the
+\ block at base.
+: NEST-FILL ( str ^nest -- ) {: s:str base:^ :}
+   s STR:DATA {: p:^ :}  s STR:LEN {: len:n :}
+   -1 0 0 begin dup len < while
+      {: cur:n k:n i:n :}
+      p i + c@ $20 or {: b:n :}
+      b DQ = if cur k s i NEST-END else
+      b LBRACE = if base cur k i NEST-OPEN i 1+ else
+      b RBRACE = if base cur k i NEST-CLOSE i 1+ else
+      cur k i 1+ then then then
+   repeat drop drop drop ;
+
+public
+
+\ As PARSE, but the text is copied into one block from the arena, followed by
+\ the records of its containers, so a walk steps over a container without
+\ reading it. The value, and every value taken from it, borrows only the
+\ arena and stays valid while the arena holds the block.
+: INDEXED ( str ^ARENA:arena -- value ) {: text:str a:^ :}
+   text PARSE VALUE-UNMAKE {: doc:^ at:n len:n :}
+   text NEST-COUNT {: count:n :}
+   text STR:LEN {: size:n :}
+   size 1 cells 1- + 1 cells negate and {: pad:n :}
+   a  pad count [type] nest width>n * +  ARENA:ALLOC drop {: blk:^ :}
+   text STR:DATA blk size BYTE-COPY
+   blk pad + >NEST {: base:^ :}
+   blk size >str base NEST-FILL
+   count 0= if blk at len VALUE-MAKE exit then
+   base  blk at +  len ANCHORED ;
+
+private
+
+\ The plain value of bytes i to e of the text s of the container recorded
+\ at r.
+: PLAIN-PART ( str n n ^nest -- value ) {: s:str i:n e:n r:^ :}
+   r NEST-START @ {: start:n :}
+   s STR:DATA start -  start i +  e i -  VALUE-MAKE ;
+
+\ The item at i of the text s of the container recorded at r, given next, the
+\ record of the next container from i: the item, its end and the record of
+\ the next container after it. A container is anchored at next and ends
+\ where next says; any other item is read to its end and is plain.
+: CHILD ( str n ^nest ^nest -- value n ^nest ) {: s:str i:n next:^ r:^ :}
+   s STR:DATA i + {: p:^ :}
+   p c@ $20 or LBRACE = if
+      next NEST-LEN @ {: u:n :}
+      next p u ANCHORED  i u +  next  next NEST-INNER @ 1+  NEST-AFTER exit
+   then
+   s i VALUE-END {: e:n :}
+   s i e r PLAIN-PART  e  next ;
+
+\ From a member's name at k, given next as CHILD: the name, the member's
+\ value, its end and the record of the next container after it.
+: MEMBER-AT ( str n ^nest ^nest -- value value n ^nest )
+   {: s:str k:n next:^ r:^ :}
+   s k NEST-END {: ke:n :}
+   s k ke r PLAIN-PART  s  s s ke WS-END 1+ WS-END  next r CHILD ;
+
+\ A recorded value's text and record.
+: RECORD-OF ( value -- str ^nest )
+   VALUE-UNMAKE {: doc:^ at:n len:n :}
+   doc at + len >str  doc >NEST ;
+
+\ ELEMENTS of a recorded array: INDEXED checked its text, so no item is past
+\ its end.
+: RECORDED-ELEMENTS ( R value [ R value -- R bool ] -- R ) {: v body :}
+   v RECORD-OF {: s:str r:^ :}
+   r 1 NEST-AFTER  s 1 WS-END begin
+      s STR:DATA over + c@ RBRACK <>
+   while
+      {: next:^ i:n :} s i next r CHILD {: item e:n after:^ :}
+      item body execute 0= if exit then
+      after  s e NEXT-ITEM
+   repeat drop drop ;
+
+\ MEMBERS of a recorded object, as RECORDED-ELEMENTS.
+: RECORDED-MEMBERS ( R value [ R value value -- R bool ] -- R ) {: v body :}
+   v RECORD-OF {: s:str r:^ :}
+   r 1 NEST-AFTER  s 1 WS-END begin
+      s STR:DATA over + c@ RBRACE <>
+   while
+      {: next:^ k:n :} s k next r MEMBER-AT {: name item e:n after:^ :}
+      name item body execute 0= if exit then
+      after  s e NEXT-ITEM
+   repeat drop drop ;
 
 \ The str is the fix a wrong kind's rejection gives; it names the caller's
 \ walk.
 : ELEMENTS ( R value str [ R value -- R bool ] -- R )
    {: v fs:str body :}
    v ARRAY? 0= if v s" an array" fs NOT-KIND then
+   v RECORDED? if v body RECORDED-ELEMENTS exit then
    v TEXT$ {: s:str :}
    s 1 WS-END begin
       dup s STR:LEN >= if E-JSON-READ-EOF throw then
@@ -456,6 +617,7 @@ private
 : MEMBERS ( R value str [ R value value -- R bool ] -- R )
    {: v fs:str body :}
    v OBJECT? 0= if v s" an object" fs NOT-KIND then
+   v RECORDED? if v body RECORDED-MEMBERS exit then
    v TEXT$ {: s:str :}
    s 1 WS-END begin
       dup s STR:LEN >= if E-JSON-READ-EOF throw then
@@ -552,7 +714,7 @@ private
    E-MEMBER REASON:STOP ;
 
 : OFFSET-OF ( value -- n )
-   VALUE-UNMAKE {: doc:^ at:n len:n :} at ;
+   PLAIN VALUE-UNMAKE {: doc:^ at:n len:n :} at ;
 
 \ Throws E-MEMBER at the object's `{`: it has no member of that name.
 : ABSENT ( value str -- value ) {: v name:str :}
@@ -602,12 +764,24 @@ private
    found 0= if OPTION:NONE exit then
    state CURSOR-SRC @ at len VALUE-MAKE OPTION:SOME ;
 
+\ FIND in a recorded object, as RECORDED-ELEMENTS.
+: RECORDED-FIND ( value str -- option<value> ) {: v want:str :}
+   v RECORD-OF {: s:str r:^ :}
+   r 1 NEST-AFTER  s 1 WS-END begin
+      s STR:DATA over + c@ RBRACE <>
+   while
+      {: next:^ k:n :} s k next r MEMBER-AT {: name item e:n after:^ :}
+      name want QUOTED= if item OPTION:SOME exit then
+      after  s e NEXT-ITEM
+   repeat drop drop OPTION:NONE ;
+
 public
 
 \ None for an object without the member; a value that is not an object
 \ throws E-MEMBER.
 : FIND ( value str -- option<value> ) {: v name:str :}
    v OBJECT? 0= name BAD-KEY? or if v name LOOKUP-REJECT then
+   v RECORDED? if v name RECORDED-FIND exit then
    v TEXT$ {: s:str :}
    s 1 WS-END begin
       dup s STR:LEN >= if E-JSON-READ-EOF throw then
@@ -654,7 +828,7 @@ private
 
 \ The offset of the object's `}`.
 : CLOSE-OFFSET ( value -- n )
-   VALUE-UNMAKE {: doc:^ at:n len:n :} at len + 1- ;
+   PLAIN VALUE-UNMAKE {: doc:^ at:n len:n :} at len + 1- ;
 
 \ Rejects the name at start when it is required and no member has it;
 \ answers the next name's start.
