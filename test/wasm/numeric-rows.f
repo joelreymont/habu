@@ -1,5 +1,5 @@
 \ numeric-rows.f - the numeric golden rows a Wasm build must print as native
-\ does (N01-N06, W32's `?do` rows), as data: `s" NAME" s" SOURCE" s\" EXPECTED"
+\ does (N01-N07, W32's `?do` rows), as data: `s" NAME" s" SOURCE" s\" EXPECTED"
 \ ROW`. A runner `include`s it (never `require`) with ROW in scope, which
 \ evaluates SOURCE and calls NAME; test/wasm/differential.f runs it natively
 \ and on a Wasm build.
@@ -103,6 +103,27 @@ s\" 3\n4138808057553485824\n9218868437227405312\n4503599627370494\n" ROW
 s" N06-FMA-COPY"
 s" require src/lib/ieee754.f : N06-FMA-COPY-R ( n -- r ) IEEE754:BITS>F64 ; : N06-FMA-COPY-F ( r r r -- r ) fma ; : N06-FMA-COPY ( -- ) $3FF0000000000001 N06-FMA-COPY-R $3FF0000000000001 N06-FMA-COPY-R $BFF0000000000002 N06-FMA-COPY-R N06-FMA-COPY-F depth . .s fdrop ;"
 s\" 1\n4138808057553485824\n" ROW
+
+\ ---- N07 f32 widening and narrowing ----------------------------------------
+\ F32:WIDEN is exact and reads only the low 32 bits; a NaN prints as in
+\ N06-MADE-NAN.
+s" N07-WIDEN"
+s" require src/lib/float32.f require src/lib/ieee754.f : N07-WIDEN-SHOW ( r -- ) fdup fdup f= if 0 else 1 then . f. ; : N07-WIDEN ( -- ) $7FC12345 F32:WIDEN N07-WIDEN-SHOW 1 F32:WIDEN IEEE754:F64>BITS $007FFFFF F32:WIDEN IEEE754:F64>BITS $123456783F800000 F32:WIDEN IEEE754:F64>BITS $FF800000 F32:WIDEN IEEE754:F64>BITS $80000000 F32:WIDEN IEEE754:F64>BITS depth . .s 2drop 2drop drop ;"
+s\" 1\nnan\n5\n3936146074321813504\n4039728864677593088\n4607182418800017408\n-4503599627370496\n-9223372036854775808\n" ROW
+
+\ F32:NARROW rounds to nearest even: the half-gap ties above 1.0, half the least
+\ subnormal and just above it, the tie below the least normal and past the
+\ largest finite, -0.0, and a NaN, unequal to itself once widened back.
+s" N07-NARROW"
+s" require src/lib/float32.f require src/lib/ieee754.f : N07-NARROW-R ( n -- r ) IEEE754:BITS>F64 ; : N07-NARROW ( -- ) $3FF0000010000000 N07-NARROW-R F32:NARROW $3FF0000030000000 N07-NARROW-R F32:NARROW $3690000000000000 N07-NARROW-R F32:NARROW $369000001AD7F29B N07-NARROW-R F32:NARROW $380FFFFFE0000000 N07-NARROW-R F32:NARROW $47EFFFFFF0000000 N07-NARROW-R F32:NARROW $8000000000000000 N07-NARROW-R F32:NARROW $7FF8000000000000 N07-NARROW-R F32:NARROW F32:WIDEN fdup f= depth . .s 2drop 2drop 2drop 2drop ;"
+s\" 8\n1065353216\n1065353218\n0\n1\n8388608\n2139095040\n2147483648\n0\n" ROW
+
+\ Tier 0 inlines F32:WIDEN and F32:NARROW in a definition; an xt's `execute`
+\ calls their records' bodies. A signalling NaN widens quiet, shown by its
+\ exponent and quiet bit alone, and the tie above 1.0 narrows to even.
+s" N07-CALLED"
+s" require src/lib/float32.f require src/lib/ieee754.f : N07-CALL-W ( n [ n -- r ] -- r ) execute ; : N07-CALL-N ( r [ r -- n ] -- n ) execute ; : N07-CALLED ( -- ) $7F800001 ['] F32:WIDEN N07-CALL-W IEEE754:F64>BITS $7FF8000000000000 and $3FF0000030000000 IEEE754:BITS>F64 ['] F32:NARROW N07-CALL-N depth . .s 2drop ;"
+s\" 2\n9221120237041090560\n1065353218\n" ROW
 
 \ ---- W32 ?do enters only below its limit; ?do +loop skips only equal bounds ---
 s" W32-QDO-NEGATIVE"

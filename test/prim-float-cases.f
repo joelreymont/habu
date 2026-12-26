@@ -184,7 +184,8 @@ $7FF0000000000000                 0 $3FF0000000000000 $7FF8000000000000  RRR-R
   $7FF8000000000000                        0  R-N
 ;CASES
 
-\ An f32's bits to a double's: exact, a quiet NaN keeping its sign and payload.
+\ An f32's bits to a double's: exact; a NaN keeps its sign and payload and comes
+\ out quiet.
 0 CASES widen
                   0                        0  N-R
           $80000000        $8000000000000000  N-R
@@ -196,6 +197,7 @@ $7FF0000000000000                 0 $3FF0000000000000 $7FF8000000000000  RRR-R
           $7F800000        $7FF0000000000000  N-R
           $FF800000        $FFF0000000000000  N-R
           $7FC12345        $7FF82468A0000000  N-R
+          $7F800001        $7FF8000020000000  N-R
 ;CASES
 
 \ A double rounded to nearest even to an f32's bits: the half-gap ties above

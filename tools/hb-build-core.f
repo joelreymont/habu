@@ -794,6 +794,9 @@ CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
    s" src/habu/data-floor.f" REQUIRE-FILE
    \ The seal rejects at-exit.f's EXPORT BOOT:EXIT-VECTOR.
    s" src/lib/at-exit.f" REQUIRE-FILE
+   \ F32 exports its own primitives: past the seal a Wasm build's program could
+   \ not reopen F32 to export them.
+   s" src/lib/float32.f" REQUIRE-FILE
    POSIX? 0= TARGET @ TARGET-WINDOWS? 0= and if exit then
    s" src/lib/ffi-abi.f" REQUIRE-FILE
    s" src/lib/task.f" REQUIRE-FILE
