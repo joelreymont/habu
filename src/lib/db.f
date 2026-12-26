@@ -1890,45 +1890,92 @@ private
    [: vec frontier PREPARE-DENSE ;] [: vec VEC:DELETE ;] finally ;
 \ END LEAN GENERATED FLUSH-DENSE
 
-\ Copy reachable pages in child-before-parent order. Repack only live
-\ bodies, remapping their positions before publishing the containing leaf.
-\ Source and its committed frontier remain unchanged. Each page serves a
-\ halt before it is read, so STOP-GC ends a copy at its next page; the
-\ unwind leaves the shadow root unwritten, and COMPACT-TO's and
-\ PREPARE-SHADOW's finally close and remove the shadow pages.
 \ BEGIN LEAN GENERATED COPY-PAGE
-: COPY-PAGE ( fd n n [ n -- ] -- n ) {: f:fd id:n depth:n hook :}
+\ Compute the exact body frontier and row count in source-key order. The
+\ final partially filled body page counts once, across all source leaves.
+: COPY-PLAN-ROW ( n n n n n -- n n n ) {: rows:n pages:n used:n key:n val:n :}
    0 TASK:HALT-UNWIND
-   depth FRAME {: p:^ :}
-   id COMMITTED-END @ p READ-PAGE
-   p LEVEL@ 0= COPY-END @ 0= and {: first:bool :}
-   p LEVEL@ p COUNT@ {: level:n count:n :}
-   -1 begin
-      level count rot NATIVE-COMPACTION:STEP
-      {: op:n next:n off:n :}
-      op 0<>
-   while
-      op 1 = if
-         p off + 8 + {: val:^ :}
-         f val LE:U64@ depth 1+ hook recurse val LE:U64!
-      else op 2 = if
-         p off + {: e:^ :}
-         e LE:U64@ e 8 + LE:U64@ {: key:n pos:n :}
-         ROOT-VERSION @ key pos NATIVE-COMPACTION:BODY-ENTRY if
-            f key pos COPY-BODY e 8 + LE:U64!
-         then
-      else op 3 = if
-         COPY-END @ BODY-END ! 0 BODY-USED !
-      else op 4 = if
-         f FLUSH-BODY BODY-END @ COPY-END !
-      else E-CORRUPT throw
-      then then then then
-      next
-   repeat
-   COPY-END @ NATIVE-COMPACTION:NEXT-PAGE {: new:n :}
-   new 0= if 0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
-   f p new WRITE-PAGE new COPY-END !
-   first if 6 hook execute then new ;
+   key val BODY-ENTRY? if
+      key val BODY-INFO {: kind:n size:n :}
+      key UINT-LEN kind UINT-LEN + size UINT-LEN + {: hdr:n :}
+      rows 1+ used hdr + BODY-ROOM > if pages 1+ 0 else pages used then
+      hdr + size + 1- dup BODY-ROOM / rot + swap BODY-ROOM mod 1+
+   else rows 1+ pages used then ;
+: COPY-PLAN ( n -- n n ) {: id:n :}
+   0 0 0 id COMMITTED-END @ $8000000000000000 $7FFFFFFFFFFFFFFF 0
+   ['] COPY-PLAN-ROW WALK
+   id COMMITTED-END @ $7FFFFFFFFFFFFFFF FIND if
+      $7FFFFFFFFFFFFFFF swap COPY-PLAN-ROW
+   else drop then
+   0<> if 1+ then ;
+
+\ The root must be the final physical page, including for an empty tree.
+: COPY-TREE-PAGES ( n -- n )
+   GROUPS 1 max 0 swap begin dup 1 > while
+      tuck + swap GROUPS
+   repeat + ;
+
+\ Bodies occupy the exact prefix computed by COPY-PLAN. Leaves occupy the
+\ following interval, in key order. Writes may interleave, but a body never
+\ crosses into a tree page. No vector or temporary index grows with the store.
+: COPY-DENSE-ROW ( n n fd n n n [ n -- ] -- )
+   {: key:n val:n f:fd base:n count:n leaves:n hook :}
+   0 TASK:HALT-UNWIND
+   DELETE-LEFT {: leaf:^ :}
+   BULK-ID @ {: group:n :}
+   COPY-END @ {: slot:n :}
+   count leaves group GROUP-SIZE {: used:n :}
+   slot 0= if leaf CLEAR-PAGE used 0 leaf COUNTS! then
+   key key val BODY-ENTRY? if f key val COPY-BODY else val then
+   leaf slot SLOT!
+   slot 1+ used = if
+      f leaf base group + 1+ WRITE-PAGE
+      0 COPY-END ! 1 BULK-ID +!
+      group 0= if 6 hook execute then
+   else 1 COPY-END +! then ;
+
+\ Read completed shadow children, not the source mapping. Every parent
+\ is written above all its children and has their exact minimum keys.
+: COPY-DENSE-BRANCHES ( fd n n n -- n n ) {: f:fd first:n children:n level:n :}
+   children GROUPS {: parents:n :}
+   first children + {: start:n :}
+   DELETE-LEFT {: branch:^ :} DELETE-RIGHT {: child:^ :}
+   first
+   parents 0 ?do
+      0 TASK:HALT-UNWIND
+      branch CLEAR-PAGE
+      children parents i GROUP-SIZE {: used:n :}
+      used level branch COUNTS!
+      used 0 ?do {: id:n :}
+         f id OFFSET child PAGE-BYTES READ-EXACT
+         id child SEALED
+         child 0 KEY@ id branch i SLOT! id 1+
+      loop
+      f branch start i + WRITE-PAGE
+   loop drop start parents ;
+
+: COPY-PAGE ( fd n n [ n -- ] -- n ) {: f:fd id:n depth:n hook :}
+   depth 0<> if E-STATE throw then
+   id COPY-PLAN {: count:n base:n :}
+   base count COPY-TREE-PAGES + MAX-PAGES > if
+      0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
+   count GROUPS 1 max {: leaves:n :}
+   0 BODY-END ! 0 BODY-USED ! 0 BULK-ID ! 0 COPY-END !
+   count 0= if
+      DELETE-LEFT dup CLEAR-PAGE
+      f swap 1 WRITE-PAGE 6 hook execute 1 exit
+   then
+   id COMMITTED-END @ $8000000000000000 $7FFFFFFFFFFFFFFF 0
+   [: f base count leaves hook COPY-DENSE-ROW ;] WALK
+   id COMMITTED-END @ $7FFFFFFFFFFFFFFF FIND if
+      $7FFFFFFFFFFFFFFF swap f base count leaves hook COPY-DENSE-ROW
+   else drop then
+   f FLUSH-BODY
+   BODY-END @ base <> BULK-ID @ leaves <> or COPY-END @ 0<> or if E-CORRUPT throw then
+   base 1+ leaves 1
+   begin over 1 > while {: first:n children:n level:n :}
+      f first children level COPY-DENSE-BRANCHES level 1+
+   repeat drop drop ;
 \ END LEAN GENERATED COPY-PAGE
 
 \ BEGIN LEAN GENERATED SYNC-SELECTED-DIR
@@ -2467,21 +2514,8 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 
 \ BEGIN LEAN GENERATED COPY-COST
 : COPY-COST ( n n -- n ) {: id:n depth:n :}
-   0 TASK:HALT-UNWIND
-   depth FRAME {: p:^ :}
-   id COMMITTED-END @ p READ-PAGE
-   p LEVEL@ 0<> if
-      1 p COUNT@ 0 ?do p i VAL@ depth 1+ recurse + loop exit
-   then
-   1 0 p COUNT@ 0 ?do {: pages:n used:n :}
-      p i KEY@ p i VAL@ BODY-ENTRY? if
-         p i KEY@ {: key:n :} p i VAL@ {: pos:n :}
-         key pos BODY-INFO {: kind:n size:n :}
-         key UINT-LEN kind UINT-LEN + size UINT-LEN + {: hdr:n :}
-         used hdr + BODY-ROOM > if pages 1+ 0 else pages used then
-         hdr + size + 1- dup BODY-ROOM / rot + swap BODY-ROOM mod 1+
-      else pages used then
-   loop 0<> if 1+ then ;
+   depth 0<> if E-STATE throw then
+   id COPY-PLAN swap COPY-TREE-PAGES + ;
 \ END LEAN GENERATED COPY-COST
 
 \ BEGIN LEAN GENERATED GC WORTH
