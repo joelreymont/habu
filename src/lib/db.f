@@ -1764,8 +1764,8 @@ private
 \ Checks the visible tree below id: child levels and minima, disjoint
 \ ordered partitions, non-root occupancy; a halt ends it at its next page.
 \ BEGIN LEAN GENERATED VERIFY-NODE
-: VERIFY-NODE ( n n n n n n bool -- )
-   {: id:n limit:n depth:n min-key:n level:n high:n bounded:bool :}
+: VERIFY-ROWS ( R n n n n n n bool [ R n n -- R ] -- R )
+   {: id:n limit:n depth:n min-key:n level:n high:n bounded:bool visit :}
    0 TASK:HALT-UNWIND
    depth FRAME {: p:^ :}
    id limit p READ-PAGE
@@ -1783,15 +1783,15 @@ private
       count 0 ?do
          p i VAL@ limit depth 1+ p i KEY@ p LEVEL@ 1-
          i 1+ count < if p i 1+ KEY@ true else high bounded then
-         recurse
+         visit recurse
       loop
    else
       count 0 ?do
-         p i KEY@ p i VAL@ BODY-ENTRY? if
-            p i KEY@ p i VAL@ [: drop ;] BODY-CHUNKS
-         then
+         p i KEY@ p i VAL@ visit execute
       loop
    then ;
+: VERIFY-NODE ( n n n n n n bool -- )
+   [: 2dup BODY-ENTRY? if [: drop ;] BODY-CHUNKS else 2drop then ;] VERIFY-ROWS ;
 \ END LEAN GENERATED VERIFY-NODE
 
 \ Distribute pages evenly (for 29 slots, every nonroot page has at least 15).
@@ -1893,21 +1893,32 @@ private
 \ BEGIN LEAN GENERATED COPY-PAGE
 \ Compute the exact body frontier and row count in source-key order. The
 \ final partially filled body page counts once, across all source leaves.
+: COPY-PLAN-DIM ( n n n n n n -- n n n )
+   {: rows:n pages:n used:n key:n kind:n size:n :}
+   key UINT-LEN kind UINT-LEN + size UINT-LEN + {: hdr:n :}
+   rows 1+ used hdr + BODY-ROOM > if pages 1+ 0 else pages used then
+   hdr + size + 1- dup BODY-ROOM / rot + swap BODY-ROOM mod 1+ ;
 : COPY-PLAN-ROW ( n n n n n -- n n n ) {: rows:n pages:n used:n key:n val:n :}
-   0 TASK:HALT-UNWIND
    key val BODY-ENTRY? if
-      key val BODY-INFO {: kind:n size:n :}
-      key UINT-LEN kind UINT-LEN + size UINT-LEN + {: hdr:n :}
-      rows 1+ used hdr + BODY-ROOM > if pages 1+ 0 else pages used then
-      hdr + size + 1- dup BODY-ROOM / rot + swap BODY-ROOM mod 1+
+      rows pages used key key val BODY-INFO COPY-PLAN-DIM
    else rows 1+ pages used then ;
 : COPY-PLAN ( n -- n n ) {: id:n :}
-   0 0 0 id COMMITTED-END @ $8000000000000000 $7FFFFFFFFFFFFFFF 0
-   ['] COPY-PLAN-ROW WALK
-   id COMMITTED-END @ $7FFFFFFFFFFFFFFF FIND if
-      $7FFFFFFFFFFFFFFF swap COPY-PLAN-ROW
-   else drop then
+   0 0 0 id COMMITTED-END @ 0 0 -1 0 false ['] COPY-PLAN-ROW VERIFY-ROWS
    0<> if 1+ then ;
+
+\ Verify and count in one preflight traversal, still before creating the
+\ shadow. Each body head is decoded once; CHUNKS verifies every source
+\ frame. Reuse the bulk scratch cells only while IDLE owns the handle.
+: COPY-VERIFY-ROW ( n n n n n -- n n n ) {: rows:n pages:n used:n key:n val:n :}
+   key val BODY-ENTRY? if
+      key val BODY-HEAD {: kind:n size:n start:n encoding:n :}
+      val size start encoding [: drop ;] CHUNKS
+      rows pages used key kind size COPY-PLAN-DIM
+   else rows 1+ pages used then ;
+: COPY-VERIFY-PLAN ( -- )
+   0 0 0 COMMITTED-ROOT @ COMMITTED-END @ 0 0 -1 0 false
+   ['] COPY-VERIFY-ROW VERIFY-ROWS
+   0<> if 1+ then BULK-LEVEL ! BULK-PREVIOUS ! ;
 
 \ The root must be the final physical page, including for an empty tree.
 : COPY-TREE-PAGES ( n -- n )
@@ -1920,12 +1931,11 @@ private
 \ crosses into a tree page. No vector or temporary index grows with the store.
 : COPY-DENSE-ROW ( n n fd n n n [ n -- ] -- )
    {: key:n val:n f:fd base:n count:n leaves:n hook :}
-   0 TASK:HALT-UNWIND
    DELETE-LEFT {: leaf:^ :}
    BULK-ID @ {: group:n :}
    COPY-END @ {: slot:n :}
-   count leaves group GROUP-SIZE {: used:n :}
-   slot 0= if leaf CLEAR-PAGE used 0 leaf COUNTS! then
+   slot 0= if leaf CLEAR-PAGE count leaves group GROUP-SIZE 0 leaf COUNTS! then
+   leaf COUNT@ {: used:n :}
    key key val BODY-ENTRY? if f key val COPY-BODY else val then
    leaf slot SLOT!
    slot 1+ used = if
@@ -1956,7 +1966,7 @@ private
 
 : COPY-PAGE ( fd n n [ n -- ] -- n ) {: f:fd id:n depth:n hook :}
    depth 0<> if E-STATE throw then
-   id COPY-PLAN {: count:n base:n :}
+   BULK-PREVIOUS @ {: count:n :} BULK-LEVEL @ {: base:n :}
    base count COPY-TREE-PAGES + MAX-PAGES > if
       0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
    count GROUPS 1 max {: leaves:n :}
@@ -1965,11 +1975,8 @@ private
       DELETE-LEFT dup CLEAR-PAGE
       f swap 1 WRITE-PAGE 6 hook execute 1 exit
    then
-   id COMMITTED-END @ $8000000000000000 $7FFFFFFFFFFFFFFF 0
-   [: f base count leaves hook COPY-DENSE-ROW ;] WALK
-   id COMMITTED-END @ $7FFFFFFFFFFFFFFF FIND if
-      $7FFFFFFFFFFFFFFF swap f base count leaves hook COPY-DENSE-ROW
-   else drop then
+   id COMMITTED-END @ 0 0 -1 0 false
+   [: f base count leaves hook COPY-DENSE-ROW ;] VERIFY-ROWS
    f FLUSH-BODY
    BODY-END @ base <> BULK-ID @ leaves <> or COPY-END @ 0<> or if E-CORRUPT throw then
    base 1+ leaves 1
@@ -2042,7 +2049,7 @@ public
    pages STR:DATA n >str root STR:DATA n >str STR:= 0= if pages root APART-STOP then
    0 NATIVE-COMPACTION:SHADOW {: verify:n beforeOpen:n :}
    verify 1 <> if E-STATE throw then
-   COMMITTED-ROOT @ COMMITTED-END @ 0 0 -1 0 false VERIFY-NODE
+   COPY-VERIFY-PLAN
    beforeOpen NATIVE-COMPACTION:SHADOW {: open:n beforeCopy:n :}
    open 2 <> if E-STATE throw then
    pages CREATE-DATA {: f:fd :}

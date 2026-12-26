@@ -1460,6 +1460,8 @@ SUITE db
    src/lib/db-generated-commit-test.f
    src/lib/db-compaction-test.f
    src/lib/db-dense-compaction-test.f
+   src/lib/packed-array-test.f
+   src/lib/packed-types-test.f
    src/lib/db-pinned-point-test.f
    src/lib/db-serve-test.f
    src/lib/db-path-reason-test.f
