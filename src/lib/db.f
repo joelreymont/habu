@@ -474,7 +474,8 @@ ANSWER-CAP HEAD-BYTES + constant SEND-CAP
 \ A token's cache: one unnamed file in the cache directory holding page id
 \ at (id-1) x PAGE-BYTES, as the pages file does; a page is present once a
 \ FETCHED wrote it or this client's own commit of it is COMMITTED, one bit
-\ per page under the cache's gate. Its owner is its served record.
+\ per page under the cache's gate. Its owner is its served record. It
+\ closes once no handle holds it and its token is not the latest.
 STRUCTURE cache DERIVE addr
    FIELD next ^cache
    FIELD owner n              \ the served record, PTR>N
@@ -679,7 +680,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    c CACHE-FD @ OS-FILE:CLOSE  c CACHE-BITS @ VEC:DELETE
    HEAP:ALLOCATOR c ALLOC:DELETE ;
 \ Under the gate: a cache no handle holds closed, unless its token is the
-\ latest (cache rule 7).
+\ latest.
 : RETIRE-CACHE ( ^cache ^remote -- ) {: c:^cache r:^remote :}
    c CACHE-REFS @ 0= c CACHE-TOKEN @ r REMOTE-LATEST @ <> and if
       c r FREE-CACHE
@@ -1087,7 +1088,7 @@ HB-TARGET-LINUX? 0= [if]
    first count c MARK-PRESENT ;
 \ FETCHED's served branch, in the active handle: committed page id, absent
 \ from its token's cache, fetched with the aligned block of FETCH-PAGES
-\ pages around it, clipped to COMMITTED-END (cache rules 2-5).
+\ pages around it, clipped to COMMITTED-END.
 : FETCH-BLOCK ( n -- ) {: id:n :}
    CACHE @ {: c:^cache :}
    id c PRESENT? if exit then
@@ -1100,8 +1101,8 @@ HB-TARGET-LINUX? 0= [if]
 \ The host's boundary before a committed page's read: page id is readable
 \ at its offset in DATA once it returns. A local handle's DATA is the
 \ store's own file, so it returns at once; so does a served handle for a
-\ page above COMMITTED-END, which its writer wrote into the cache (cache
-\ rule 4), and else fetches it (FETCH-BLOCK).
+\ page above COMMITTED-END, which its writer wrote into the cache, and
+\ else fetches it (FETCH-BLOCK).
 : FETCHED ( n -- ) {: id:n :}
    CACHED? 0= if exit then
    id COMMITTED-END @ > if exit then
@@ -2949,7 +2950,7 @@ TASK:FACILITY WAKE-LOCK
 
 private
 \ Under the gate: the cache of token, an unnamed file in the cache
-\ directory made for it where there is none (cache rule 1).
+\ directory made for it where there is none.
 HB-TARGET-LINUX? [if]
 : CACHE-FILE ( n ^remote -- fd ) {: token:n r:^remote :}
    r REMOTE-DIR @ 1- >FD ['] FS:TEMP-AT FILE-CALL ;
