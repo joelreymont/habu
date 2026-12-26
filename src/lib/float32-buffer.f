@@ -1,4 +1,5 @@
 \ float32-buffer.f - raw little-endian F32 byte-buffer conversion.
+\ Each value moves by one 32-bit access, unaligned: every target is little-endian and admits it.
 \
 \ STORE, LOAD, PACK and UNPACK trust the caller for the capacity each needs.
 \
@@ -12,17 +13,9 @@ using F32
 
 public
 
-: STORE ( n ^u8 -- ) {: value:n dst:^ :}
-   value           >U8  dst     c!
-   value 8 rshift  >U8  dst 1 + c!
-   value 16 rshift >U8  dst 2 + c!
-   value 24 rshift >U8  dst 3 + c! ;
+: STORE ( n ^u8 -- ) LE:U32! ;
 
-: LOAD ( ^u8 -- n ) {: src:^ :}
-   src     c@
-   src 1 + c@ 8  lshift or
-   src 2 + c@ 16 lshift or
-   src 3 + c@ 24 lshift or ;
+: LOAD ( ^u8 -- n ) LE:U32@ ;
 
 : PACK ( ^r n ^u8 -- ) {: src:^ count:n dst:^ :}
    count 0 ?do
