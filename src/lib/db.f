@@ -217,7 +217,8 @@ CAST: >BASE-CELL ( ^n -- ^^u8 )
 : SPILL-BASE ( -- ^^u8 ) 11 SCRATCH >BASE-CELL ;
 : SPILL-CAP ( -- ^n ) 12 SCRATCH ;
 \ Committed pages never change, so a kind byte goes only from 0 to the one
-\ kind the page's checked bytes have: plain stores suffice across tasks.
+\ kind the page's checked bytes have: plain stores suffice across tasks, as
+\ for a map's refused, which goes only from 0 to 1.
 \ The pages file mapped from byte 0, with the kinds of ids from+1 to cap (0
 \ unchecked, 1 tree, 2 body); fixed once linked, unmapped only with its map.
 STRUCTURE extent OPAQUE DERIVE addr
@@ -237,6 +238,7 @@ STRUCTURE map OPAQUE DERIVE addr
    FIELD token n      \ the token KEEP gave it, 0 for none: orders the database's keep only
    FIELD pins n       \ handles attached to it, plus one per database keep (map, shadow)
    FIELD next ^map    \ MAPS' link
+   FIELD refused n    \ 0, then 1 once the file refuses a no-wait read (FETCHED)
 ;STRUCTURE
 CAST: >MAP-CELL ( ^n -- ^^map )
 : MAP? ( -- bool ) 6 SCRATCH @ 0<> ;
@@ -268,7 +270,7 @@ CAST: >EXTENT-CELL ( ^n -- ^^extent )
 \ for the writer's handle, whose pin END gives back.
 : CACHED? ( -- bool ) 14 SCRATCH @ 0<> ;
 : PIN-ID ( -- ^n ) 15 SCRATCH ;
-\ The committed root the last FIND descended from and the leaf it reached,
+\ The committed page the last DESCEND began at and the leaf it reached,
 \ valid while DATA is one file: no committed page in it ever changes.
 : LAST-ROOT ( -- ^n ) 16 SCRATCH ;
 : LAST-LEAF ( -- ^n ) 17 SCRATCH ;
@@ -474,7 +476,8 @@ ANSWER-CAP HEAD-BYTES + constant SEND-CAP
 \ A token's cache: one unnamed file in the cache directory holding page id
 \ at (id-1) x PAGE-BYTES, as the pages file does; a page is present once a
 \ FETCHED wrote it or this client's own commit of it is COMMITTED, one bit
-\ per page under the cache's gate. Its owner is its served record.
+\ per page under the cache's gate. Its owner is its served record. It
+\ closes once no handle holds it and its token is not the latest.
 STRUCTURE cache DERIVE addr
    FIELD next ^cache
    FIELD owner n              \ the served record, PTR>N
@@ -679,7 +682,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    c CACHE-FD @ OS-FILE:CLOSE  c CACHE-BITS @ VEC:DELETE
    HEAP:ALLOCATOR c ALLOC:DELETE ;
 \ Under the gate: a cache no handle holds closed, unless its token is the
-\ latest (cache rule 7).
+\ latest.
 : RETIRE-CACHE ( ^cache ^remote -- ) {: c:^cache r:^remote :}
    c CACHE-REFS @ 0= c CACHE-TOKEN @ r REMOTE-LATEST @ <> and if
       c r FREE-CACHE
@@ -1087,7 +1090,7 @@ HB-TARGET-LINUX? 0= [if]
    first count c MARK-PRESENT ;
 \ FETCHED's served branch, in the active handle: committed page id, absent
 \ from its token's cache, fetched with the aligned block of FETCH-PAGES
-\ pages around it, clipped to COMMITTED-END (cache rules 2-5).
+\ pages around it, clipped to COMMITTED-END.
 : FETCH-BLOCK ( n -- ) {: id:n :}
    CACHE @ {: c:^cache :}
    id c PRESENT? if exit then
@@ -1097,15 +1100,32 @@ HB-TARGET-LINUX? 0= [if]
    FETCHED-KIND count PAGE-BYTES * 8 +
    [: first count c r FETCH-INTO ;] WITH-PENDING ;
 
-\ The host's boundary before a committed page's read: page id is readable
-\ at its offset in DATA once it returns. A local handle's DATA is the
-\ store's own file, so it returns at once; so does a served handle for a
-\ page above COMMITTED-END, which its writer wrote into the cache (cache
-\ rule 4), and else fetches it (FETCH-BLOCK).
-: FETCHED ( n -- ) {: id:n :}
-   CACHED? 0= if exit then
-   id COMMITTED-END @ > if exit then
-   id FETCH-BLOCK ;
+\ The pages of the aligned block FETCHED asks the kernel to read around a
+\ page not in memory, 32 KiB: one ask's size, never a bound.
+64 constant PREFETCH-PAGES
+\ The host's boundary before a committed page's read: true once page id's
+\ 512 bytes are at p, else false with page id readable at its offset in
+\ DATA. A local handle on Linux reads them only from memory (PREAD-NOWAIT);
+\ where they are not there, it asks the kernel to start reading the
+\ PREFETCH-PAGES block around the page (PREFETCH-HINT); a file that refuses
+\ the no-wait read marks its map, so it is not asked again. A short read, a
+\ handle with no map yet and other systems answer false. A served handle
+\ fetches a committed page its cache lacks (FETCH-BLOCK); one above
+\ COMMITTED-END its writer wrote into the cache.
+: FETCHED ( n ^u8 -- bool ) {: id:n p:^ :}
+   CACHED? if
+      id COMMITTED-END @ <= if id FETCH-BLOCK then false exit
+   then
+   HB-TARGET-LINUX? 0= MAP? 0= or if false exit then
+   MAP @ MAP-REFUSED @ 0<> if false exit then
+   DATA FD>N p PAGE-BYTES id OFFSET OS-FILE:PREAD-NOWAIT {: got:n :}
+   got PAGE-BYTES = if true exit then
+   got 0 < if
+      OS-FILE:ERRNO OS-FILE:EAGAIN = if
+         DATA FD>N id 1- PREFETCH-PAGES / PREFETCH-PAGES * PAGE-BYTES *
+         PREFETCH-PAGES PAGE-BYTES * OS-FILE:PREFETCH-HINT
+      else 1 MAP @ MAP-REFUSED ! then
+   then false ;
 
 \ BEGIN LEAN GENERATED SEALED
 : SEALED ( n ^u8 -- ) {: id:n p:^ :}
@@ -1118,8 +1138,8 @@ HB-TARGET-LINUX? 0= [if]
 
 \ BEGIN LEAN GENERATED READ-SEALED
 : READ-SEALED ( n ^u8 -- ) {: id:n p:^ :}
-   id FETCHED
-   DATA id OFFSET p PAGE-BYTES READ-EXACT
+   id p FETCHED if PAGE-BYTES STAT-READ-BYTES STAT+
+   else DATA id OFFSET p PAGE-BYTES READ-EXACT then
    1 STAT-PAGE-READS STAT+
    id p SEALED ;
 \ END LEAN GENERATED READ-SEALED
@@ -1522,25 +1542,32 @@ HB-TARGET-LINUX? 0= [if]
    0 false ;
 \ END LEAN GENERATED FIND PATH
 
-\ BEGIN LEAN GENERATED SEEK-IN
-: SEEK-IN ( n n n n n -- n n bool )
-   {: id:n limit:n low:n high:n depth:n :}
-   depth FRAME {: p:^ :}
-   id limit p READ-PAGE
-   p LEVEL@ 0= if
-      p low LOWER {: i:n :}
-      i p COUNT@ < if
-         p i KEY@ {: key:n :}
-         key high < if key p i VAL@ true exit then
-      then
-   else
-      p COUNT@ p low BRANCH-SLOT ?do
-         i 0<> if p i KEY@ high >= if 0 0 false unloop exit then then
-         p i VAL@ limit low high depth 1+ recurse
-         if true unloop exit else 2drop then
-      loop
-   then 0 0 false ;
-\ END LEAN GENERATED SEEK-IN
+\ The leaf of the tree at id where k falls: the last one found, or DESCEND's.
+: LEAF-OF ( n n n -- ^u8 ) {: id:n limit:n k:n :}
+   id LAST-ROOT @ = if
+      LAST-LEAF @ limit POINT-PAGE dup k HOLDS? if exit then drop
+   then id limit k DESCEND ;
+\ The least key past k's leaf and the page it lies under, from the deepest
+\ branch above that leaf with a later child; high and 0 where none has one.
+: NEXT-LEAF ( n n n n -- n n ) {: id:n limit:n k:n high:n :}
+   high 0 id begin limit POINT-PAGE dup LEVEL@ 0<> while
+      {: least:n under:n p:^ :}
+      p k BRANCH-SLOT {: i:n :}
+      i 1+ p COUNT@ < if p i 1+ KEY@ p i 1+ VAL@ else least under then
+      p i VAL@
+   repeat drop ;
+\ The first entry of [low, high), low below high, in the tree at id, looked
+\ at where each page lies. A branch's key is an entry's, its child's least,
+\ so where low's leaf has none the one past that leaf is the answer.
+: FIRST-IN ( n n n n -- n n bool ) {: id:n limit:n low:n high:n :}
+   id limit low LEAF-OF {: p:^ :}
+   p low LOWER {: i:n :}
+   i p COUNT@ < if
+      p i KEY@ {: key:n :}
+      key high < if key p i VAL@ true else 0 0 false then exit
+   then
+   id limit low high NEXT-LEAF {: next:n under:n :}
+   next high < if under limit next high recurse else 0 0 false then ;
 
 \ The frame is pinned; keep only the visitor accumulator on the stack.
 \ BEGIN LEAN GENERATED WALK-LEAF
@@ -2323,13 +2350,11 @@ public
 \ First entry in [low, high), on the same snapshot as GET. There is
 \ no borrowed range frame outside the call, so nested independent
 \ cursor providers may seek between visits without copying a graph.
-\ BEGIN LEAN GENERATED SEEK
 : SEEK ( n n -- n n bool )
    {: low:n high:n :}
    WALKING? @ 0<> if E-STATE throw then
    low high >= if 0 0 false exit then
-   VIEW low high 0 SEEK-IN ;
-\ END LEAN GENERATED SEEK
+   VIEW low high FIRST-IN ;
 
 \ BEGIN LEAN GENERATED VERIFY
 : VERIFY ( -- )
@@ -2990,7 +3015,7 @@ TASK:FACILITY WAKE-LOCK
 
 private
 \ Under the gate: the cache of token, an unnamed file in the cache
-\ directory made for it where there is none (cache rule 1).
+\ directory made for it where there is none.
 HB-TARGET-LINUX? [if]
 : CACHE-FILE ( n ^remote -- fd ) {: token:n r:^remote :}
    r REMOTE-DIR @ 1- >FD ['] FS:TEMP-AT FILE-CALL ;

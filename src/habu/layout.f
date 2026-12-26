@@ -1086,13 +1086,14 @@ public
 256 constant STAT-BYTES
 1 constant PROBE-BYTES
 64 constant TEXT-BYTES
-1 cells STAT-BYTES + PROBE-BYTES + TEXT-BYTES + constant MEMBER-BYTES
+1 cells STAT-BYTES + PROBE-BYTES + TEXT-BYTES + 2 cells + constant MEMBER-BYTES
 MEMBER-BYTES 7 + 8 / 8 * constant BYTES     \ the band base is a cell boundary
 FFI-ABI:END constant START
 START BYTES + constant END
 START constant ERRNO-OFF
 ERRNO-OFF 8 + constant STAT-OFF
-STAT-OFF STAT-BYTES + constant PROBE-OFF
+STAT-OFF STAT-BYTES + constant IOVEC-OFF    \ OS-FILE:PREAD-NOWAIT's struct iovec: base, then length
+IOVEC-OFF 2 cells + constant PROBE-OFF
 PROBE-OFF PROBE-BYTES + constant TEXT-OFF
 
 \ Fields of the buffer the stat64 and lstat64 primitives fill.

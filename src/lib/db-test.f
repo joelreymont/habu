@@ -17,6 +17,8 @@
 \ commits' pages once, and a map that grows keeps its marks; a map a
 \ writer made, kept past its close, leaves the store's lock free. A
 \ transaction reads the body pages it wrote unchecked, past its map's cap too.
+\ On Linux, a store on /dev/shm's tmpfs, which refuses a no-wait read, reads
+\ its values back, its handle's map marked refused at its first read.
 \ Run: bin/hb --load src/lib/db-test.f
 
 require src/lib/test-fsm.f
@@ -27,6 +29,7 @@ require src/lib/task.f
 require src/lib/adt/result.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/ffi-abi.f
 require src/lib/le.f
 require src/lib/reason.f
 require src/lib/string.f
@@ -524,6 +527,60 @@ HB-TARGET-WINDOWS? [if]
 : OWN-CASES ( -- ) ;
 [then]
 
+HB-TARGET-LINUX? [if]
+\ A store on /dev/shm's tmpfs, whose files refuse a no-wait read: FETCHED
+\ marks the handle's map refused at its first refused read and answers
+\ false then and after, so each page is read by READ-EXACT.
+EXPORT DB:MAP?
+EXPORT DB:MAP
+EXPORT DB:MAP-REFUSED
+$01021994 constant TMPFS-MAGIC   \ Linux's statfs f_type of tmpfs
+create SHM-STAT 120 allot        \ struct statfs on 64-bit Linux
+create SHM-MAKER DB:HANDLE-BYTES allot
+\ Never used before its read, so its frame holds no page a skipped READ-EXACT
+\ would leave there to pass SEALED.
+create SHM-READER DB:HANDLE-BYTES allot
+create SHM-DIR PATH-CAP allot
+variable SHM-DIR-U
+create SHM-PAGES PATH-CAP allot
+variable SHM-PAGES-U
+create SHM-ROOT PATH-CAP allot
+variable SHM-ROOT-U
+PROCESS-SYMBOLS
+FUNCTION: STATFS statfs ( ^u8 ^u8 -- i32 ) ;FUNCTION
+: SHM-TMPFS? ( -- bool )
+   S\" /dev/shm\z" STR:DATA SHM-STAT STATFS 0=
+   SHM-STAT LE:U64@ TMPFS-MAGIC = and ;
+: SHM-DIR$ ( -- str ) SHM-DIR SHM-DIR-U @ >str ;
+: SHM-PATHS ( -- str str )
+   SHM-PAGES SHM-PAGES-U @ >str SHM-ROOT SHM-ROOT-U @ >str ;
+: SHM-KEYS ( -- ) MAP-STEP 1+ 1 do i i DB:PUT loop ;
+: SHM-ALL ( -- )
+   true MAP-STEP 1+ 1 ?do i DB:GET swap i = and and loop TTRUE ;
+: SHM-READ ( -- )
+   s" a tmpfs store's first value reads back" T-LABEL
+   1 DB:GET TTRUE 1 T=
+   s" the first read on tmpfs marks the handle's map refused" T-LABEL
+   MAP? TTRUE
+   MAP? if MAP @ MAP-REFUSED @ 1 T= then
+   s" a refused map's pages read back through READ-EXACT" T-LABEL
+   ['] SHM-ALL READS 1 > TTRUE ;
+: SHM-CASES ( -- )
+   SHM-TMPFS? 0= if exit then
+   s" /dev/shm" s" hb-db-shm" FS:MKTEMP-DIR-IN {: made:str :}
+   made STR:DATA SHM-DIR made STR:LEN BYTE-COPY made STR:LEN SHM-DIR-U !
+   SHM-DIR$ s" pages" SHM-PAGES FS:JOIN-PATH SHM-PAGES-U !
+   SHM-DIR$ s" root" SHM-ROOT FS:JOIN-PATH SHM-ROOT-U !
+   [: SHM-MAKER [: SHM-PATHS DB:CREATE-STORE ['] SHM-KEYS DB:WITH-TRANSACTION
+         DB:CLOSE ;] DB:WITH-HANDLE
+      SHM-READER SHM-PATHS ['] SHM-READ DB:WITH-READ ;]
+   [: SHM-DIR$ FS:REMOVE-TREE ;] finally ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+\ PREAD-NOWAIT answers -1 off Linux, so no map is marked refused.
+: SHM-CASES ( -- ) ;
+[then]
+
 : RUN ( -- )
    T-RESET
    FILE-FAULT-CASES
@@ -533,6 +590,7 @@ HB-TARGET-WINDOWS? [if]
    TWIN-CASES
    MAP-CASES
    OWN-CASES
+   SHM-CASES
    s" src/lib/db.f" s" COMMIT-PUBLICATION" s" DbCommit" TEST-FSM:TABLE-IS-MODEL
    TURN-CASES
    T-REPORT ;
