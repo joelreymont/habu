@@ -270,7 +270,7 @@ CAST: >EXTENT-CELL ( ^n -- ^^extent )
 \ for the writer's handle, whose pin END gives back.
 : CACHED? ( -- bool ) 14 SCRATCH @ 0<> ;
 : PIN-ID ( -- ^n ) 15 SCRATCH ;
-\ The committed root the last FIND descended from and the leaf it reached,
+\ The committed page the last DESCEND began at and the leaf it reached,
 \ valid while DATA is one file: no committed page in it ever changes.
 : LAST-ROOT ( -- ^n ) 16 SCRATCH ;
 : LAST-LEAF ( -- ^n ) 17 SCRATCH ;
@@ -1542,25 +1542,32 @@ HB-TARGET-LINUX? 0= [if]
    0 false ;
 \ END LEAN GENERATED FIND PATH
 
-\ BEGIN LEAN GENERATED SEEK-IN
-: SEEK-IN ( n n n n n -- n n bool )
-   {: id:n limit:n low:n high:n depth:n :}
-   depth FRAME {: p:^ :}
-   id limit p READ-PAGE
-   p LEVEL@ 0= if
-      p low LOWER {: i:n :}
-      i p COUNT@ < if
-         p i KEY@ {: key:n :}
-         key high < if key p i VAL@ true exit then
-      then
-   else
-      p COUNT@ p low BRANCH-SLOT ?do
-         i 0<> if p i KEY@ high >= if 0 0 false unloop exit then then
-         p i VAL@ limit low high depth 1+ recurse
-         if true unloop exit else 2drop then
-      loop
-   then 0 0 false ;
-\ END LEAN GENERATED SEEK-IN
+\ The leaf of the tree at id where k falls: the last one found, or DESCEND's.
+: LEAF-OF ( n n n -- ^u8 ) {: id:n limit:n k:n :}
+   id LAST-ROOT @ = if
+      LAST-LEAF @ limit POINT-PAGE dup k HOLDS? if exit then drop
+   then id limit k DESCEND ;
+\ The least key past k's leaf and the page it lies under, from the deepest
+\ branch above that leaf with a later child; high and 0 where none has one.
+: NEXT-LEAF ( n n n n -- n n ) {: id:n limit:n k:n high:n :}
+   high 0 id begin limit POINT-PAGE dup LEVEL@ 0<> while
+      {: least:n under:n p:^ :}
+      p k BRANCH-SLOT {: i:n :}
+      i 1+ p COUNT@ < if p i 1+ KEY@ p i 1+ VAL@ else least under then
+      p i VAL@
+   repeat drop ;
+\ The first entry of [low, high), low below high, in the tree at id, looked
+\ at where each page lies. A branch's key is an entry's, its child's least,
+\ so where low's leaf has none the one past that leaf is the answer.
+: FIRST-IN ( n n n n -- n n bool ) {: id:n limit:n low:n high:n :}
+   id limit low LEAF-OF {: p:^ :}
+   p low LOWER {: i:n :}
+   i p COUNT@ < if
+      p i KEY@ {: key:n :}
+      key high < if key p i VAL@ true else 0 0 false then exit
+   then
+   id limit low high NEXT-LEAF {: next:n under:n :}
+   next high < if under limit next high recurse else 0 0 false then ;
 
 \ The frame is pinned; keep only the visitor accumulator on the stack.
 \ BEGIN LEAN GENERATED WALK-LEAF
@@ -2289,13 +2296,11 @@ public
 \ First entry in [low, high), on the same snapshot as GET. There is
 \ no borrowed range frame outside the call, so nested independent
 \ cursor providers may seek between visits without copying a graph.
-\ BEGIN LEAN GENERATED SEEK
 : SEEK ( n n -- n n bool )
    {: low:n high:n :}
    WALKING? @ 0<> if E-STATE throw then
    low high >= if 0 0 false exit then
-   VIEW low high 0 SEEK-IN ;
-\ END LEAN GENERATED SEEK
+   VIEW low high FIRST-IN ;
 
 \ BEGIN LEAN GENERATED VERIFY
 : VERIFY ( -- )
