@@ -2901,13 +2901,15 @@ the native negative that rejects an underflow mutation before committing.
 
 ### Generated range and seek
 
-`SEEK-IN`, `WALK-LEAF`, `WALK`, `WALK-KEEP`, `SEEK` and `RANGE`
-come from `lean-habu/RangePath.lean`. The marked bodies are checked by
-`lean-habu/test/check-range-path.sh`, which reads `src/lib/db.f` as
-`check-erase.sh` does. The range is ordered and
-half-open. SEEK stops after the first hit; RANGE streams to its visitor and
-does not impose a numeric cap. The shared traversal does not collect rows
-or read a page again for cleanup.
+`LEAF-OF`, `NEXT-LEAF`, `FIRST-IN`, `WALK-LEAF`, `WALK`, `WALK-KEEP`,
+`SEEK` and `RANGE` come from `lean-habu/RangePath.lean`. The marked bodies
+are checked by `lean-habu/test/check-range-path.sh`, which reads
+`src/lib/db.f` as `check-erase.sh` does. The range is ordered and
+half-open. SEEK looks at each page where it lies, as FIND does, and stops
+after the first hit: where low's leaf holds nothing at or above low it
+goes on from the next leaf's least key, which the branches name. RANGE
+streams to its visitor and does not impose a numeric cap; its walk does
+not collect rows or read a page again for cleanup.
 
 The walker releases its active flag before returning or rethrowing the
 visitor's code. Frame acquisition and callback stack/exception semantics
@@ -3133,8 +3135,8 @@ that parks on it, Zen's native worker: the worker's loop (Zen's
 src/jobs/reader.f `LOOP-MACHINE`: `TURN-SENSE` as `TurnBegin`,
 `TurnHalt`, `TurnMore` and `TurnIdle`, `CHECK-SENSE` as `Check`,
 `WAIT-SENSE` as `Wake`), another task's write (src/lib/db.f `WRITE` as
-`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:3007` split into the
-atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3251`
+`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:3020` split into the
+atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3264`
 taking the mark, the worker's other notifiers posting a hint (`Foreign`:
 `COUNT` in Zen's src/chain.f, `WOKEN` in Zen's src/jobs/turns.f and
 the render pool's `POOL-WAKE` in Zen's src/document/read.f,
@@ -3196,33 +3198,33 @@ waiter that loops on it: each turn reads the store as it stands
 (`TurnBegin`, `TurnHalt`, `TurnMore`, `TurnIdle`: a caller's loop, which
 no Habu code runs; `WAITS src/lib/db-commit-notice-test.f:129` calls
 AWAIT-COMMIT at single points of it), and an idle one calls
-`AWAIT-COMMIT src/lib/db.f:3334`. The scope's first call opens the notice,
-`NOTICE-OPEN src/lib/db.f:3213` with the watch
-`WATCH-STORE src/lib/db.f:3198` adds, and answers true at once (`Open`);
-the scope (`WAKE-ON-COMMIT src/lib/db.f:3240`) opens nothing itself, so
+`AWAIT-COMMIT src/lib/db.f:3347`. The scope's first call opens the notice,
+`NOTICE-OPEN src/lib/db.f:3226` with the watch
+`WATCH-STORE src/lib/db.f:3211` adds, and answers true at once (`Open`);
+the scope (`WAKE-ON-COMMIT src/lib/db.f:3253`) opens nothing itself, so
 `Init` has no watch. The queue's capacity is the host's
 `max_queued_events` when the notice opens, 0 among its values. A commit by
 any process, the waiter's own included, renames its root file into the
-store's directory (`PUBLISH-ROOT src/lib/db.f:2237`, `Publish`; the other
+store's directory (`PUBLISH-ROOT src/lib/db.f:2250`, `Publish`; the other
 process is `COMMIT-MAIN src/lib/db-commit-notice-test.f:258` in the test),
 which queues an IN-MOVED-TO event while the watch lives, or at a full
 queue the overflow marker, once. The kernel drops the watch once the
 directory is removed or unmounted and nothing holds it, and a database
 that has read keeps its pages file mapped, which holds it: `Gone` is that
 moment, not the removal. IN-IGNORED goes through the same queue, so at a
-full queue the marker stands in its place. `DRAIN src/lib/db.f:3286`
+full queue the marker stands in its place. `DRAIN src/lib/db.f:3299`
 reads every queued event, the marker among them (`Drain`), setting the
 waker's gone state on IN-IGNORED; at the marker it watches the directory
-again (`REWATCH src/lib/db.f:3269`), and a failed watch or a descriptor
+again (`REWATCH src/lib/db.f:3282`), and a failed watch or a descriptor
 other than the kept one means the watch ended, which also sets it.
 `AWAIT-COMMIT`'s branch on its answer is `Decide`: gone is E-STORE-FILE
-(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3302`
+(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3315`
 waits with `AIO:WAIT-READY` for the descriptor, readable while the queue
 holds an event (`Wake`) or spuriously (`Spurious`, after which it drains
 again), and a halt unwinds it (`ParkHalt`). Every throw but gone's, a
 failed open, read or wait, ends the waiter as failed (`Fault`). The
 deadline is left out, so a wake lost here is a wait that never ends. A
-served database's wait, `AWAIT-MARK src/lib/db.f:3258`, takes the
+served database's wait, `AWAIT-MARK src/lib/db.f:3271`, takes the
 in-process mark `DbCommitWake.tla` models.
 
 `DbCommitNotice.cfg` checks, under weak fairness of the waiter's steps,
