@@ -2895,7 +2895,7 @@ private
 \ The paths are checked set, E-PATH as CREATE-STORE's PATHS answers empty
 \ ones, before any file is made: an empty root names the lock file in the
 \ working directory.
-\ BEGIN LEAN GENERATED WITH-STABLE-WRITER
+\ BEGIN LEAN GENERATED LOCKED-WRITER
 : LOCKED-WRITER ( R ^session [ R -- S ] -- S )
    {: st:^ body :}
    st SESSION-DB @ DATABASE-PAGES @ STR:LEN 0= st DB-ROOT STR:LEN 0= or if
@@ -2913,7 +2913,7 @@ private
    {: lock:fd waited:bool :}
    [: waited if start REPORT-LOCK-WAIT then lock st SESSION-LOCK ! body execute ;]
    [: -1 >FD st SESSION-LOCK ! lock FD>N OS-FILE:CLOSE ;] finally ;
-\ END LEAN GENERATED WITH-STABLE-WRITER
+\ END LEAN GENERATED LOCKED-WRITER
 
 \ ---- the served writer and snapshot ----
 \ The served WITH-STABLE-WRITER's TURN answered into p: GRANTED's token
@@ -2949,6 +2949,7 @@ private
 \ turn in place of the lock (SERVED-WRITER), so two tasks of one client
 \ never ask for the turn on its one session. Whether db is served is read
 \ holding the local turn, which DB:DETACH holds while it closes.
+\ BEGIN LEAN GENERATED WITH-STABLE-WRITER
 : WITH-STABLE-WRITER ( R ^session [ R -- S ] -- S )
    {: st:^ body :}
    st SESSION-DB @ {: db:^database :}
@@ -2957,6 +2958,7 @@ private
       else
          db STORED  st body LOCKED-WRITER
       then ;] WITH-TURN ;
+\ END LEAN GENERATED WITH-STABLE-WRITER
 
 : GC-SIGNAL ( ^database -- )
    {: db:^ :}
