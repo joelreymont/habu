@@ -2093,6 +2093,38 @@ private
    1 G-POP  0 G-POP
    NR-MUNMAP SYS,  SYS-PUSH ;
 
+\ madvise is Linux arm64's syscall 233 (include/uapi/asm-generic/unistd.h) and
+\ Darwin's 75 (xnu bsd/kern/syscalls.master).
+: BMADVISE ( -- )                  \ ( addr len advice -- 0|-1 )
+   2 G-POP  1 G-POP  0 G-POP
+   HB-TARGET-LINUX? IF 233 ELSE 75 THEN SYS,  SYS-PUSH ;
+
+\ Bit 0 of each byte of x12, gathered into its low byte, byte k's at bit k:
+\ the product puts byte k's bit at bit 56+k, and no other term reaches them.
+: RESIDENT-BITS, ( -- )
+   12 12 $0101010101010101 ANDI,  12 12 11 MUL,  12 12 56 LSRI, ;
+
+\ mincore is Linux arm64's syscall 232 and Darwin's 78 (xnu
+\ bsd/kern/syscalls.master); each sets bit 0 of a resident page's byte.
+: BMINCORE ( -- )                  \ ( addr len -- bits|-1 )
+   LBL {: failed:label :}
+   LBL {: done:label :}
+   1 G-POP  0 G-POP
+   SP SP 64 SUBI,
+   31 31 SP 0 STP,  31 31 SP 16 STP,  31 31 SP 32 STP,  31 31 SP 48 STP,
+   2 SP 0 ADDI,
+   HB-TARGET-LINUX? IF 232 ELSE 78 THEN SYS,
+   C-CS failed BCOND,
+   9 0 MOVZ,  11 $0102040810204080 LIT64,
+   8 0 ?do
+      12 SP i 8 * LDR,  RESIDENT-BITS,
+      i 0<> if 12 12 i 8 * LSLI, then
+      9 9 12 ORR,
+   loop
+   0 9 0 ADDI,  done B,
+   failed LBL,  0 0 MOVN,
+   done LBL,  SP SP 64 ADDI,  0 G-PUSH ;
+
 \ A new size not above zero, or a resize the system rejects, leaves the mapping
 \ as it was and answers its address and -1.
 : BMREMAP ( -- )                   \ ( addr old new -- addr' 0|addr -1 )
@@ -4287,6 +4319,8 @@ package ENGINE-EMIT
    s" map-anon" [: ['] BMAPANON 1 PROVIDED-XT:MEM-MAP-ANON HOOKED ;] FPRIM
    s" mmap" [: ['] BMMAP 6 PROVIDED-XT:MEM-MMAP HOOKED ;] FPRIM
    s" munmap" [: ['] BMUNMAP 2 PROVIDED-XT:MEM-MUNMAP HOOKED ;] FPRIM
+   s" madvise" ['] BMADVISE FPRIM-L
+   s" mincore" ['] BMINCORE FPRIM-L
    s" mremap" [: ['] BMREMAP 3 PROVIDED-XT:MEM-MREMAP HOOKED ;] FPRIM
    s" env-match" ['] BENVMATCH FPRIM-L
    s" ffi-call" ['] BFFI-CALL FPRIM
