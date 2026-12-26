@@ -248,11 +248,13 @@ private
    ;MATCH ;
 
 \ Waits until the peer speaks or the deadline passes; a wait STOP's wake ends
-\ waits again.
+\ waits again. A wait that lapses takes the late budget a fill past the
+\ deadline takes: AIO answers timed out when the deadline passed before the
+\ task saw bytes that came in time.
 : WAIT-FILL ( TCP4:connection ^conn n -- fill-outcome ) {: conn:TCP4:connection rec:^conn deadline:n :}
    begin
       conn deadline WAIT-READABLE-WAKE
-      dup 0= mono-ns deadline >= and if drop construct fill-outcome late exit then
+      mono-ns deadline >= or
    until
    mono-ns deadline >= if
       conn rec TAKE-BUDGET 0= if construct fill-outcome broken exit then
