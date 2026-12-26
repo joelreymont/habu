@@ -407,7 +407,12 @@ package entry is the exception: the link takes its record from the running hb's
 kernel (src/habu/linker.f OWNED+), and a build whose hb lacks the primitive lays
 no record for it, so the owner's first use or `EXPORT` of it binds whatever else
 of that name is in scope, or is rejected as undefined. Build such a tree with an
-hb that holds the primitive. The short link checks prims.f and the start-up
+hb that holds the primitive. A Wasm build by such an hb gives the owner package
+the primitive's private record, so a library that still defines a word of that
+name in the package is rejected, E-DUPLICATE-DEFINITION when it loads before
+the package's seal and E-SEALED-PACKAGE after it: the commit that adds such a
+primitive and the commit that moves its library onto it land together.
+The short link checks prims.f and the start-up
 files before it against the running hb's entries: a change to an entry those files
 call needs a stage. An entry whose cells differ from the running hb's entry of that
 name stops the build, since the tree's code runs on hb's body: give the new

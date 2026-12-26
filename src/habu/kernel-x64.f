@@ -4715,6 +4715,13 @@ $8000000000000000 constant SIGN-BIT     \ a double's sign
       RAX XMM0 ASM-SINK ENC-MOVQ-RX
       RAX TOP!, ;] PRIM
    s" f>s" [: F>S-BODY ;] PRIM
+   \ F32's widen reads xmm0's low 32 bits; narrow converts into a zeroed xmm0,
+   \ so the cell's upper 32 bits are zero.
+   s" widen" [: FONE,  XMM0 XMM0 ASM-SINK ENC-CVTSS2SD-RR  FCLOSE, ;] PRIM
+   s" narrow" [:
+      RAX 0 PEEK,  XMM1 RAX ASM-SINK ENC-MOVQ-XR
+      XMM0 XMM0 ASM-SINK ENC-XORPD-RR  XMM0 XMM1 ASM-SINK ENC-CVTSD2SS-RR
+      FCLOSE, ;] PRIM
    s" f." [: FDOT-BODY ;] FPRIM ;
 
 public

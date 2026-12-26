@@ -598,4 +598,10 @@ public
 
 : ENC-FCVTZS ( n n -- n ) DR2 XR2ND $9E780000 RR ;
 
+\ fcvt between precisions: Sn's single to Dd, Dn's double rounded to Sd. An S
+\ register is its D register's low 32 bits; writing Sd zeroes the rest.
+: ENC-FCVTSD ( n n -- n ) DR2 $1E22C000 RR ;   \ S->D
+
+: ENC-FCVTDS ( n n -- n ) DR2 $1E624000 RR ;   \ D->S
+
 ;package

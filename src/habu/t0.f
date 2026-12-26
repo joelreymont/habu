@@ -349,13 +349,13 @@ variable DEAD                        \ nonzero: the fallthrough is unreachable
 \ a float operation's operands are float vregs, an `@` of a cell the checker
 \ filed as a float (FLOAT-CELL?) loads into one, the words that move a whole
 \ cell (a shuffle, a spill, a local's bind and read, a store's value) take the
-\ class the entry has, `s>f` answers a float vreg and `f>s` takes one, and
-\ every other operation wants integer. A wrong guess costs EMIT-MOVs, never a
-\ wrong value: one, or two each turn in a loop whose head keeps the cell
-\ (HEAD-RESTORE). A fill from memory goes to the class the consumer wants, and
-\ a moving word's to integer, except that a fill landing in a float vreg of the
-\ open structure's layout keeps it (STEER), and a float bind's fill goes to
-\ float (BIND-CELLS).
+\ class the entry has, `s>f` and `widen` answer a float vreg and `f>s` and
+\ `narrow` take one, and every other operation wants integer. A wrong guess
+\ costs EMIT-MOVs, never a wrong value: one, or two each turn in a loop whose
+\ head keeps the cell (HEAD-RESTORE). A fill from memory goes to the class the
+\ consumer wants, and a moving word's to integer, except that a fill landing in
+\ a float vreg of the open structure's layout keeps it (STEER), and a float
+\ bind's fill goes to float (BIND-CELLS).
 \ A real literal's constant (K-FCONST) settles at a join in a float vreg. A target
 \ with no float vreg answers integer to every want (CLASS). The stack holds at
 \ most VS-MAX entries, no more than either class has vregs, so each argument
@@ -1327,13 +1327,13 @@ variable PENDING
 \ Against +0.0, whose bits are zero: -0.0 equals it and is not below it.
 : FCMP0 ( fcc -- ) 0 PUSH-CONST FCMP2 ;
 
-\ `s>f` (fl true) takes an integer vreg to a float one, `f>s` a float vreg to
-\ an integer one (THE CLASSES).
-: CONVERT ( bool -- ) {: fl:bool :}
+\ By q ( d s ): `s>f` and `widen` (fl true) take an integer vreg to a float one,
+\ `f>s` and `narrow` a float vreg to an integer one (THE CLASSES).
+: CONVERT ( [ vreg vreg -- ] bool -- ) {: fl:bool :}
    1 fl 0= ENSURE-AS
    TOP fl 0= MAT-AS  TOP REMOVE {: s:vreg :}
    fl ALLOC {: d:vreg :}
-   fl if d s EMIT-S>F else d s EMIT-F>S then
+   d s rot execute
    d PUSH-REG ;
 
 \ ---- opening and closing structures ------------------------------------------
@@ -1770,7 +1770,8 @@ variable THROW-REC                   \ throw's
    s" atomic-add" 81 OP-MAP  s" atomic-cas" 82 OP-MAP  s" fence" 83 OP-MAP
    s" s>f" 84 OP-MAP  s" f>s" 85 OP-MAP  s" +!" 86 OP-MAP  s" 0<>" 87 OP-MAP
    s" max" 88 OP-MAP  s" min" 89 OP-MAP  s" dbase@" 90 OP-MAP  s" abs" 91 OP-MAP
-   s" fnegate" 92 OP-MAP  s" fabs" 93 OP-MAP
+   s" fnegate" 92 OP-MAP  s" fabs" 93 OP-MAP  s" widen" 94 OP-MAP
+   s" narrow" 95 OP-MAP
    s" catch" SEEDED CATCH-REC !  s" throw" SEEDED THROW-REC !
    s" execute" SEEDED XREF-REC XREF-START EXEC-START ! ;
 
@@ -2062,7 +2063,7 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
    code 71 = if 3 exit then
    code 59 >= code 67 <= and if 2 exit then
    code 68 >= code 70 <= and  code 85 = or  code 92 = or  code 93 = or
-   if 1 exit then
+   code 95 = or  if 1 exit then
    0 ;
 
 \ The cells of shuffle token k's outputs in layout outs past position m.
@@ -2116,7 +2117,7 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
    code 41 = or  code 42 = or  code 88 = or  code 89 = or  if 2 exit then
    code 11 = code 12 = or  code 14 = or  code 15 = or
    code 37 >= code 40 <= and or  code 73 = or  code 74 = or
-   code 84 = or  code 87 = or  code 91 = or  if 1 exit then
+   code 84 = or  code 87 = or  code 91 = or  code 94 = or  if 1 exit then
    0 ;
 
 \ Whether the read at token t feeds an operation (INLINE) of class fl: one
@@ -3674,8 +3675,8 @@ variable X-L
       81 of a CELL1 FETCH-ADD2 true endof
       82 of a CELL1 CAS3 true endof
       83 of EMIT-FENCE true endof
-      84 of a CELL1 true CONVERT true endof
-      85 of a CELL1 false CONVERT true endof
+      84 of a CELL1 [: EMIT-S>F ;] true CONVERT true endof
+      85 of a CELL1 [: EMIT-F>S ;] false CONVERT true endof
       86 of a CELL1 TUCK1 CELL-W false FETCH [: + ;] OP-ADD true ALU2 SWAP1 CELL-W STORE
          true endof
       87 of a CELL1 [: 0<> bool>n ;] CC-NE CMP0 true endof
@@ -3686,6 +3687,8 @@ variable X-L
          true endof
       92 of a CELL1 construct fop neg FOP1 true endof
       93 of a CELL1 construct fop abs FOP1 true endof
+      94 of a CELL1 [: EMIT-WIDEN ;] true CONVERT true endof
+      95 of a CELL1 [: EMIT-NARROW ;] false CONVERT true endof
       NO-INLINE
    endcase ;
 

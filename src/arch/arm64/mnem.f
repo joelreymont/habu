@@ -163,6 +163,10 @@ ENGINE-GPR:A64-DSTACK constant XDS  31 constant SP
 
 : FCVTZS, ( n n -- )  ENC-FCVTZS EMITW ;
 
+: FCVTSD, ( n n -- )  ENC-FCVTSD EMITW ;
+
+: FCVTDS, ( n n -- )  ENC-FCVTDS EMITW ;
+
 : LD1V-POST, ( n n -- )  ENC-LD1V-POST EMITW ;
 
 : LD1V4-POST, ( n n -- )  ENC-LD1V4-POST EMITW ;

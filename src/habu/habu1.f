@@ -4459,6 +4459,14 @@ package ENGINE-EMIT
 : BF>S ( -- )
    A G-POP  0 A FMOVXD,  A 0 FCVTZS,  A G-PUSH ;
 
+\ F32's widen and narrow: widen's fcvt reads only s0, the cell's low 32 bits;
+\ narrow's writes s0, which zeroes d0's upper 32.
+: BWIDEN ( -- )
+   A G-POP  0 A FMOVXD,  0 0 FCVTSD,  A 0 FMOVDX,  A G-PUSH ;
+
+: BNARROW ( -- )
+   A G-POP  0 A FMOVXD,  0 0 FCVTDS,  A 0 FMOVDX,  A G-PUSH ;
+
 \ f.: `nan` for any NaN, whatever its sign (the sign of a NaN an operation
 \ makes is the target's), `inf` or `-inf` for an infinity; else `-` when bit 63
 \ is set, the decimal of I = fcvtzs(|x|), `.` and the six low digits of
@@ -4519,6 +4527,7 @@ package ENGINE-EMIT
    s" f<=" ['] BF<= FPRIM-L  s" f>=" ['] BF>= FPRIM-L
    s" f0<" ['] BF0< FPRIM-L  s" f0=" ['] BF0= FPRIM-L
    s" s>f" ['] BS>F FPRIM-L  s" f>s" ['] BF>S FPRIM-L
+   s" widen" ['] BWIDEN FPRIM-L  s" narrow" ['] BNARROW FPRIM-L
    s" f." ['] BFDOT FPRIM-L ;
 
 \ EMIT-BCAP's grow routine at gsub ( x16 = the text length needed -- x16 = 0, or

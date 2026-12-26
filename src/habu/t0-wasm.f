@@ -417,6 +417,14 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : FLOAT>INT ( vreg vreg -- ) {: d:vreg s:vreg :}
    s FGET,  OP-MISC B,  MISC-I64-TRUNC-SAT-F64-S U32,  d SET-REG ;
 
+\ F32's widen and narrow; a NaN's sign and payload are the engine's.
+: F32>FLOAT ( vreg vreg -- ) {: d:vreg s:vreg :}
+   s GET-REG  OP-I32-WRAP-I64 B,  OP-F32-REINTERPRET-I32 B,
+   OP-F64-PROMOTE-F32 B,  d FSET, ;
+: FLOAT>F32 ( vreg vreg -- ) {: d:vreg s:vreg :}
+   s FGET,  OP-F32-DEMOTE-F64 B,  OP-I32-REINTERPRET-F32 B,
+   OP-I64-EXTEND-I32-U B,  d SET-REG ;
+
 \ ---- memory ------------------------------------------------------------------
 \ A load or store adds its offset to the base without wrapping at 32 bits, so a
 \ negative base would trap. Nothing lives below CTX-BASE, so a valid address less
@@ -823,6 +831,8 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    ['] FFLAG k EMIT-FFLAG-XT !
    ['] INT>FLOAT k EMIT-S>F-XT !
    ['] FLOAT>INT k EMIT-F>S-XT !
+   ['] F32>FLOAT k EMIT-WIDEN-XT !
+   ['] FLOAT>F32 k EMIT-NARROW-XT !
    ['] DISP? k EMIT-DISP?-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !

@@ -598,6 +598,13 @@ public
 : ENC-CVTTSD2SI-RR ( r64 xmm ^VEC:vector<u8> -- ) {: d:r64 sr:xmm s:^ :}
    $F2 W64 $0F2C d R64>N sr XMM>N s SSE-RR ;
 
+\ Between precisions: each writes only d's low lane, single or double, and keeps
+\ the rest of d.
+: ENC-CVTSS2SD-RR ( xmm xmm ^VEC:vector<u8> -- ) {: d:xmm sr:xmm s:^ :}
+   $F3 W32 $0F5A d XMM>N sr XMM>N s SSE-RR ;
+: ENC-CVTSD2SS-RR ( xmm xmm ^VEC:vector<u8> -- ) {: d:xmm sr:xmm s:^ :}
+   $F2 W32 $0F5A d XMM>N sr XMM>N s SSE-RR ;
+
 \ The eight bytes moved between the two files unchanged, a NaN's payload and a
 \ signalling NaN included. The XMM register is the ModRM reg field in both
 \ directions and the opcode says which way: 66 REX.W 0F 6E /r into it,

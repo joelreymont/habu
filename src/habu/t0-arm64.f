@@ -836,6 +836,13 @@ variable PEEP-P
 : INT>FLOAT ( vreg vreg -- ) {: d:vreg s:vreg :}  d DREG s REG ENC-SCVTF W ;
 : FLOAT>INT ( vreg vreg -- ) {: d:vreg s:vreg :}  d REG s DREG ENC-FCVTZS W ;
 
+\ F32's widen and narrow: widen's fcvt reads only an S register, its D's low
+\ 32 bits; narrow's writes one, which zeroes the D's upper 32.
+: F32>FLOAT ( vreg vreg -- ) {: d:vreg s:vreg :}
+   d DREG s REG ENC-FMOVXD W  d DREG d DREG ENC-FCVTSD W ;
+: FLOAT>F32 ( vreg vreg -- ) {: d:vreg s:vreg :}
+   FA s DREG ENC-FCVTDS W  d REG FA ENC-FMOVDX W ;
+
 \ Each condition is false on fcmp's unordered flags, NZCV 0011.
 : FCC-COND ( fcc -- n )
    MATCH fcc
@@ -1170,6 +1177,8 @@ variable PEEP-P
    ['] FRAME k EMIT-FRAME-XT !
    ['] INT>FLOAT k EMIT-S>F-XT !
    ['] FLOAT>INT k EMIT-F>S-XT !
+   ['] F32>FLOAT k EMIT-WIDEN-XT !
+   ['] FLOAT>F32 k EMIT-NARROW-XT !
    ['] DISP? k EMIT-DISP?-XT !
    ['] DISP-SPLIT k EMIT-DISP-SPLIT-XT !
    ['] LOAD k EMIT-LOAD-XT !

@@ -6,7 +6,7 @@
 
 \ A runner includes the file (never require) with CASES, ;CASES and the shapes
 \ RRR-R ( n n n n -- ), NN-N NN-F RR-R RR-F ( n n n -- ) and N-N N-F R-R R-F
-\ R-N ( n n -- ) in scope; NN-N, NN-F, N-N and N-F mean what they mean in
+\ R-N N-R ( n n -- ) in scope; NN-N, NN-F, N-N and N-F mean what they mean in
 \ prim-cases.f.
 
 \ RRR-R, RR-R and R-R cases are a double's bits in and out. A NaN answer
@@ -16,6 +16,8 @@
 \ makes by changing only the sign bit included, is checked by its bits.
 \ RR-F cases are two doubles' bits in and a flag out, R-F cases one double's.
 \ R-N cases are a double's bits in and an integer out, checked by its bits.
+\ N-R cases are an integer in, an f32's bits for `widen`, and a double's bits
+\ out, checked as RR-R's answers are.
 
 0 CASES f+
            3           4                   7  NN-N
@@ -180,4 +182,41 @@ $7FF0000000000000                 0 $3FF0000000000000 $7FF8000000000000  RRR-R
   $43E0000000000000                    MAX-N  R-N
   $FFF0000000000000                    MIN-N  R-N
   $7FF8000000000000                        0  R-N
+;CASES
+
+\ An f32's bits to a double's: exact, a quiet NaN keeping its sign and payload.
+0 CASES widen
+                  0                        0  N-R
+          $80000000        $8000000000000000  N-R
+                  1        $36A0000000000000  N-R
+          $007FFFFF        $380FFFFFC0000000  N-R
+          $00800000        $3810000000000000  N-R
+          $3F800000        $3FF0000000000000  N-R
+          $7F7FFFFF        $47EFFFFFE0000000  N-R
+          $7F800000        $7FF0000000000000  N-R
+          $FF800000        $FFF0000000000000  N-R
+          $7FC12345        $7FF82468A0000000  N-R
+;CASES
+
+\ A double rounded to nearest even to an f32's bits: the half-gap ties above
+\ 1.0, the least subnormal and half of it, the tie below the least normal, the
+\ tie past the largest finite; a NaN quiet, keeping its sign and high payload
+\ bits.
+0 CASES narrow
+  $3FF0000000000000                $3F800000  R-N
+  $3FF0000010000000                $3F800000  R-N
+  $3FF0000010000001                $3F800001  R-N
+  $3FF0000030000000                $3F800002  R-N
+  $8000000000000000                $80000000  R-N
+  $36A0000000000000                        1  R-N
+  $3690000000000000                        0  R-N
+  $369000001AD7F29B                        1  R-N
+  $380FFFFFE0000000                $00800000  R-N
+  $47EFFFFFE0000000                $7F7FFFFF  R-N
+  $47EFFFFFEFFFFFFF                $7F7FFFFF  R-N
+  $47EFFFFFF0000000                $7F800000  R-N
+  $7FF0000000000000                $7F800000  R-N
+  $FFF0000000000000                $FF800000  R-N
+  $7FF8000000000000                $7FC00000  R-N
+  $FFF0000000000001                $FFC00000  R-N
 ;CASES

@@ -20,6 +20,7 @@ require src/lib/error.f                    \ E-DIV-ZERO, in the cases switched o
 require src/habu/prim-ref.f
 require src/lib/ieee754.f                  \ the bit shapes' casts
 require src/lib/le.f
+require src/lib/float32.f
 require src/lib/property.f
 require test/t0-spelling.f
 require test/t0-frame.f
@@ -285,8 +286,9 @@ $3A constant COLON-B
    ns s" /mod" STR:= IF a b PRIM-REF:DIVREM EXIT THEN
    s" divmod reference" ns NO-ARM ;
 
-\ RRR-R, RR-R, RR-F, R-R, R-F and R-N cast a double's bits, reaching infinities,
-\ NaN and signed zeros; with no reference case, they run the primitive alone.
+\ RRR-R, RR-R, RR-F, R-R, R-F, R-N and N-R cast a double's bits, reaching
+\ infinities, NaN and signed zeros; with no reference case, they run the
+\ primitive alone.
 : RR-R-PRIM ( n n str -- n ) {: a:n b:n ns:str :}
    a IEEE754:BITS>F64 b IEEE754:BITS>F64 {: x:r y:r :}
    ns s" f+" STR:= IF x y f+ IEEE754:F64>BITS EXIT THEN
@@ -323,7 +325,12 @@ $3A constant COLON-B
 
 : R-N-PRIM ( n str -- n ) {: a:n ns:str :}
    ns s" f>s" STR:= IF a IEEE754:BITS>F64 f>s EXIT THEN
+   ns s" narrow" STR:= IF a IEEE754:BITS>F64 F32:NARROW EXIT THEN
    s" integer bits" ns NO-ARM ;
+
+: N-R-PRIM ( n str -- n ) {: a:n ns:str :}
+   ns s" widen" STR:= IF a F32:WIDEN IEEE754:F64>BITS EXIT THEN
+   s" real bits" ns NO-ARM ;
 
 \ The u bytes from FIX-BYTES's offset 1, little-endian, each read by `c@`.
 : ODD-BYTES ( n -- n ) {: u:n :}
@@ -504,6 +511,10 @@ parses: CASES 1
 : R-N ( n n -- ) {: a:n want:n :}
    BITS-CASE+
    LBL-PRIM a SUBJ$ R-N-PRIM want T= ;
+
+: N-R ( n n -- ) {: a:n want:n :}
+   BITS-CASE+
+   LBL-PRIM a SUBJ$ N-R-PRIM want REAL= ;
 
 : FF-F ( n n n -- ) {: a:n b:n want:n :}
    CASE+

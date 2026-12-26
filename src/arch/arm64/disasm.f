@@ -42,6 +42,7 @@ variable DTB-N
 52 constant K-VL      53 constant K-VMOV    54 constant K-V3B     55 constant K-V3
 56 constant K-V2B     57 constant K-SHAH    58 constant K-V3S     59 constant K-V2S
 60 constant K-DDDD     61 constant K-RR      62 constant K-LDRR
+63 constant K-DS      64 constant K-SD
 
 
 \ Data-processing rows decode the 64-bit forms only. A K-SYS row's name is the
@@ -186,6 +187,8 @@ variable DTB-N
    $FFFFFC00 $9E620000 K-DX s" scvtf" ROW,
    $FFFFFC00 $9E660000 K-XD s" fmov" ROW,
    $FFFFFC00 $9E780000 K-XD s" fcvtzs" ROW,
+   $FFFFFC00 $1E22C000 K-DS s" fcvt" ROW,
+   $FFFFFC00 $1E624000 K-SD s" fcvt" ROW,
 
    $FFFFF000 $4CDF7000 K-VLP s" ld1" ROW,
    $FFFFF000 $4CDF2000 K-VLP s" ld1" ROW,
@@ -320,6 +323,8 @@ create CHB 4 allot
 : .W ( n -- ) {: r :} r 31 = IF s" wzr" type ELSE r s" w" .RNUM THEN ;
 
 : .D ( n -- ) s" d" .RNUM ;
+
+: .S ( n -- ) s" s" .RNUM ;
 
 
 \ Condition names by bits 3-0, two letters each.
@@ -574,6 +579,8 @@ create CHB 4 allot
    kind K-FCSEL = IF w FRD .D CM w FRN .D CM w FRM .D CM w FCOND DCOND EXIT THEN
    kind K-DX = IF w FRD .D CM w FRN .X EXIT THEN
    kind K-XD = IF w FRD .X CM w FRN .D EXIT THEN
+   kind K-DS = IF w FRD .D CM w FRN .S EXIT THEN
+   kind K-SD = IF w FRD .S CM w FRN .D EXIT THEN
    kind K-VMOV = IF w FRD 0 .V CM w FRN 0 .V EXIT THEN
    kind K-V3B = IF w FRD 0 .V CM w FRN 0 .V CM w FRM 0 .V EXIT THEN
    kind K-V3 = IF
@@ -666,6 +673,7 @@ public
    kind K-BCOND = kind K-CB = or kind K-NONE = or kind K-SYS = or
    kind K-DDD = or kind K-DD = or kind K-DDDD = or kind K-FMOVI = or
    kind K-FCMP = or kind K-FCMP0 = or kind K-FCSEL = or kind K-DX = or
+   kind K-DS = or kind K-SD = or
    kind K-VL = or kind K-VMOV = or kind K-V3B = or kind K-V3 = or
    kind K-V2B = or kind K-SHAH = or kind K-V3S = or kind K-V2S = or IF 0 EXIT THEN
    -1 ;

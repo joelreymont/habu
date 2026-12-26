@@ -273,6 +273,18 @@ variable BUF-U
 : FSIGN-BODY ( n -- )  OP-F64-LOAD IN-PLACE,  B,  OP-F64-STORE ;IN-PLACE, ;
 : S>F-BODY ( -- )  OP-I64-LOAD IN-PLACE,  OP-F64-CONVERT-I64-S B,  OP-F64-STORE ;IN-PLACE, ;
 
+\ F32's widen and narrow: the cell's low 32 bits are the f32's; a NaN's sign and
+\ payload are the engine's.
+: WIDEN-BODY ( -- )
+   OP-I64-LOAD IN-PLACE,
+   OP-I32-WRAP-I64 B,  OP-F32-REINTERPRET-I32 B,  OP-F64-PROMOTE-F32 B,
+   OP-F64-STORE ;IN-PLACE, ;
+
+: NARROW-BODY ( -- )
+   OP-F64-LOAD IN-PLACE,
+   OP-F32-DEMOTE-F64 B,  OP-I32-REINTERPRET-F32 B,  OP-I64-EXTEND-I32-U B,
+   OP-I64-STORE ;IN-PLACE, ;
+
 \ The truncation saturates and answers 0 for a NaN, as the engine BF>S's FCVTZS.
 : F>S-BODY ( -- )
    OP-F64-LOAD IN-PLACE,
@@ -920,6 +932,8 @@ public
    name s" fabs" STR:=CI if OP-F64-ABS FSIGN-BODY BODY$ true exit then
    name s" s>f" STR:=CI if S>F-BODY BODY$ true exit then
    name s" f>s" STR:=CI if F>S-BODY BODY$ true exit then
+   name s" widen" STR:=CI if WIDEN-BODY BODY$ true exit then
+   name s" narrow" STR:=CI if NARROW-BODY BODY$ true exit then
    \ ---- map-anon, munmap and mremap
    name s" map-anon" STR:=CI if MAP-BODY BODY$ true exit then
    name s" munmap" STR:=CI if UNMAP-BODY BODY$ true exit then

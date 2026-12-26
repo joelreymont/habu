@@ -491,6 +491,9 @@ variable DQUIET  variable DSEG
    false ;
 
 : SSE-CONVERT ( -- bool )
+   DOP @ $15A = DPFX @ $F3 = and if
+      $F3 SSE-PREFIX s" cvtss2sd" SSE-REG-RM true exit then
+   DOP @ $15A = if $F2 SSE-PREFIX s" cvtsd2ss" SSE-REG-RM true exit then
    DOP @ $12A = if
       $F2 SSE-PREFIX REX-W? 0= if UNKNOWN then MODRM
       s" cvtsi2sd" OUT GAP DREG @ XMM. SEP 64 RM. true exit then

@@ -14,9 +14,9 @@
 \ picks the instruction: EMIT-LIT, EMIT-PUSH, EMIT-POP, EMIT-SPILL, EMIT-FILL,
 \ EMIT-MOV, EMIT-EXCHANGE, EMIT-SLOT-STORE, EMIT-SLOT-LOAD, EMIT-REC-STORE, and
 \ EMIT-LOAD, EMIT-STORE and EMIT-STORE-LAST at CELL-W for the loaded or stored
-\ value. EMIT-FOP's and EMIT-FMA's vregs, EMIT-FFLAG's operands, EMIT-S>F's
-\ result and EMIT-F>S's operand are float vregs on a target that has them;
-\ every other vreg operand is an integer vreg.
+\ value. EMIT-FOP's and EMIT-FMA's vregs, EMIT-FFLAG's operands, EMIT-S>F's and
+\ EMIT-WIDEN's results and EMIT-F>S's and EMIT-NARROW's operands are float vregs
+\ on a target that has them; every other vreg operand is an integer vreg.
 \
 \ `loop` steps while index < limit, signed; `+loop` steps until the index crosses
 \ the boundary between limit - 1 and limit in the step's direction; `?do` enters
@@ -671,6 +671,8 @@ ARCHES TYPED-BUFFER EMIT-FFLAG-XT [ vreg vreg vreg fcc -- ]
 ARCHES TYPED-BUFFER EMIT-FMA-XT [ vreg vreg vreg -- ]
 ARCHES TYPED-BUFFER EMIT-S>F-XT [ vreg vreg -- ]
 ARCHES TYPED-BUFFER EMIT-F>S-XT [ vreg vreg -- ]
+ARCHES TYPED-BUFFER EMIT-WIDEN-XT [ vreg vreg -- ]
+ARCHES TYPED-BUFFER EMIT-NARROW-XT [ vreg vreg -- ]
 
 \ Whether EMIT-OP-LIT, EMIT-ADD, EMIT-MUL-LIT, EMIT-CMP-LIT, EMIT-FLAG-LIT and
 \ EMIT-OF-LIT take n as their immediate; each of them requires n to answer true.
@@ -789,6 +791,15 @@ ARCHES TYPED-BUFFER EMIT-F>S-XT [ vreg vreg -- ]
    d WRITES  d s CUR @ EMIT-S>F-XT @ execute ;
 : EMIT-F>S ( vreg vreg -- ) {: d:vreg s:vreg :}
    d WRITES  d s CUR @ EMIT-F>S-XT @ execute ;
+
+\ F32's widen and narrow: d, of the other class, becomes the double of the f32
+\ in s's low 32 bits (WIDEN), or s rounded to nearest even to an f32's bits with
+\ the upper 32 zero (NARROW), by the target's bare instruction; no other vreg
+\ changes.
+: EMIT-WIDEN ( vreg vreg -- ) {: d:vreg s:vreg :}
+   d WRITES  d s CUR @ EMIT-WIDEN-XT @ execute ;
+: EMIT-NARROW ( vreg vreg -- ) {: d:vreg s:vreg :}
+   d WRITES  d s CUR @ EMIT-NARROW-XT @ execute ;
 
 \ ---- memory ------------------------------------------------------------------
 ARCHES TYPED-BUFFER EMIT-DISP?-XT [ n width -- bool ]

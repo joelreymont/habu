@@ -801,6 +801,16 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 : FLOAT>INT ( vreg vreg -- ) {: d:vreg s:vreg :}
    d REG s XREG RAX XMM0 SINK X64FLOAT:ENC-FLOAT>INT ;
 
+\ F32's widen and narrow. cvtss2sd and cvtsd2ss keep the rest of their
+\ destination: widen converts d onto itself after movq has written all of it;
+\ narrow converts into a zeroed xmm0, which also ends its wait on xmm0's last
+\ writer and makes the cell's upper 32 bits zero.
+: F32>FLOAT ( vreg vreg -- ) {: d:vreg s:vreg :}
+   d XREG s REG SINK ENC-MOVQ-XR  d XREG d XREG SINK ENC-CVTSS2SD-RR ;
+: FLOAT>F32 ( vreg vreg -- ) {: d:vreg s:vreg :}
+   XMM0 XMM0 SINK ENC-XORPD-RR  XMM0 s XREG SINK ENC-CVTSD2SS-RR
+   d REG XMM0 SINK ENC-MOVQ-RX ;
+
 \ d's low byte where c holds for ucomisd x, y. An unordered pair sets ZF, PF
 \ and CF, so A and AE are false when either is a NaN.
 : FSET ( xmm xmm condition vreg -- ) {: x:xmm y:xmm c:condition d:vreg :}
@@ -1153,6 +1163,8 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] FMUL-ADD k EMIT-FMA-XT !
    ['] INT>FLOAT k EMIT-S>F-XT !
    ['] FLOAT>INT k EMIT-F>S-XT !
+   ['] F32>FLOAT k EMIT-WIDEN-XT !
+   ['] FLOAT>F32 k EMIT-NARROW-XT !
    ['] DISP? k EMIT-DISP?-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !

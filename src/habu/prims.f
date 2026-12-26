@@ -886,6 +886,11 @@ EPRIM: f0<     PE-R PE-IN  PE-F PE-OUT EPRIM;
 EPRIM: f0=     PE-R PE-IN  PE-F PE-OUT EPRIM;
 EPRIM: s>f     PE-N PE-IN  PE-R PE-OUT EPRIM;
 EPRIM: f>s     PE-R PE-IN  PE-N PE-OUT EPRIM;
+\ F32's own: the f32 whose bits are a cell's low 32 to the double of equal
+\ value, and a double rounded to nearest even to an f32's bits, the upper 32
+\ zero.
+EPPRIM: F32 widen PE-N PE-IN PE-R PE-OUT ECLOSE-PRIVATE
+EPPRIM: F32 narrow PE-R PE-IN PE-N PE-OUT ECLOSE-PRIVATE
 EPRIM: f.      PE-R PE-IN EPRIM;
 EPRIM: emit   PE-N PE-IN EPRIM;
 EPRIM: cr     EPRIM;
