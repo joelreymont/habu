@@ -131,7 +131,7 @@ public
 \ checkpoints and call this on only the final short suffix.
 : RANK ( u8 n n n str -- n ) {: wanted:u8 first:n last:n count:n input:str :}
    count SIZE? first 0 >= first last <= and last count <= and NEED
-   input STR:LEN 0 > NEED
+   input STR:LEN 0 > NEED first last = if 0 exit then
    0 input TYPE case
       CONSTANT-TYPE of
          input STR:LEN 2 = NEED 1 input TYPE wanted = if last first - else 0 then
@@ -149,9 +149,12 @@ public
       endof
       RUN-TYPES of
          count input RUN-COUNT {: runs:n :}
-         0 0 runs 0 ?do {: total:n prior:n :}
+         first runs input RUN-SLOT {: slot:n :} slot runs < NEED
+         0 slot 0= if 0 else slot 1- input RUN-END then
+         runs slot ?do {: total:n prior:n :}
             i input RUN-END {: finish:n :}
-            i input RUN-VALUE wanted = if finish last min prior first max - 0 max total + else total then finish
+            i input RUN-VALUE wanted = if finish last min prior first max - 0 max total + else total then
+            finish last >= if unloop exit then finish
          loop drop
       endof
       E-TYPES throw
