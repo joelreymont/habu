@@ -793,7 +793,9 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 : FMUL-ADD ( vreg vreg vreg -- ) {: d:vreg a:vreg z:vreg :}
    d XREG a XREG z XREG SINK ENC-VFMADD213SD-RR ;
 
+\ cvtsi2sd writes only d's low lane; zeroing d ends its wait on d's last writer.
 : INT>FLOAT ( vreg vreg -- ) {: d:vreg s:vreg :}
+   d XREG d XREG SINK ENC-XORPD-RR
    d XREG s REG SINK ENC-CVTSI2SD-RR ;
 
 : FLOAT>INT ( vreg vreg -- ) {: d:vreg s:vreg :}
