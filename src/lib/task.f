@@ -999,19 +999,25 @@ variable ENTRY-N
       0 tcb TCB.REGION-U !
    then ;
 
-\ After REGION-RELEASE, which reads the region this unmaps.
-: TASK-UNMAP ( ^n -- ) {: tcb:^ :}
-   tcb DATA-STACK-UNMAP
+: RETURN-STACK-UNMAP ( ^n -- ) {: tcb:^ :}
    tcb TCB.RSTACK-U @ 0 <> if
       tcb TCB.RSTACK @ tcb TCB.RSTACK-U @ OS-TASK:RELEASE-GUARDED
       TASK-NULL tcb TCB.RSTACK !
       0 tcb TCB.RSTACK-U !
-   then
+   then ;
+
+: LOOP-STACK-UNMAP ( ^n -- ) {: tcb:^ :}
    tcb TCB.LSTACK-U @ 0 <> if
       tcb TCB.LSTACK @ tcb TCB.LSTACK-U @ OS-TASK:RELEASE-GUARDED
       TASK-NULL tcb TCB.LSTACK !
       0 tcb TCB.LSTACK-U !
-   then
+   then ;
+
+\ After REGION-RELEASE, which reads the region this unmaps.
+: TASK-UNMAP ( ^n -- ) {: tcb:^ :}
+   tcb DATA-STACK-UNMAP
+   tcb RETURN-STACK-UNMAP
+   tcb LOOP-STACK-UNMAP
    tcb REGION-UNMAP ;
 
 \ Frees what the run's region names, its block heap last: that release frees
@@ -1040,6 +1046,19 @@ variable ENTRY-N
    tcb TCB.REGION-U @ 0= if exit then
    tcb TCB.REGION @ BYTE-VIEW tcb TCB.REGION-U @ >str OS-TASK:REMAP 0= if exit then
    tcb REGION-UNMAP ;
+
+\ Gives back a kept stack's pages by OS-TASK:REMAP, answering its code; the
+\ guards ALLOC-GUARDED placed around the capacity stay.
+: STACK-CLEAR ( ^u8 n -- n ) {: base:^ cap:n :}
+   cap 0= if 0 exit then
+   base cap >str OS-TASK:REMAP ;
+
+\ A stack whose remap failed is unmapped, and TASK-PREPARE-RESOURCES maps a
+\ new one when the record is reused.
+: STACKS-CLEAR ( ^n -- ) {: tcb:^ :}
+   tcb TCB.STACK @ tcb TCB.STACK-U @ STACK-CLEAR 0<> if tcb DATA-STACK-UNMAP then
+   tcb TCB.RSTACK @ tcb TCB.RSTACK-U @ STACK-CLEAR 0<> if tcb RETURN-STACK-UNMAP then
+   tcb TCB.LSTACK @ tcb TCB.LSTACK-U @ STACK-CLEAR 0<> if tcb LOOP-STACK-UNMAP then ;
 
 \ ---- every declared TCB ------------------------------------------------------
 \ Head and links (TASK-LINK) are declared address cells; none ends. Read
@@ -1071,10 +1090,12 @@ CAST: >TASK-LINK ( ^n -- ^nullable<n> )
 \ CLAIM-FREE, CLAIM-HELD while TASK:NEW has handed it out, CLAIM-FREEING while
 \ a TASK:FREE moves it back. POOL never unmaps an entry, so a WAKE or HALT that
 \ read a TCB before TASK:FREE still posts a live park. A record keeps its three
-\ stacks and its region mapped until the process ends, so a process holds them
-\ for its peak count of TASK:NEW tasks; when its task ends, REGION-CLEAR gives
-\ the region's pages back. Only STACK-FIT, for another data-stack size, and
-\ TASK-REGION-FIT, for a region too small, replace one.
+\ stacks and its region mapped from task to task, so a process holds their
+\ address space for its peak count of TASK:NEW tasks; when its task is released
+\ (a join, a kill or a restart), STACKS-CLEAR and REGION-CLEAR give back the
+\ pages its run touched, each stack's guards kept, or drop a span whose remap
+\ failed. Only STACK-FIT, for another data-stack size, and TASK-REGION-FIT, for
+\ a region too small, replace one.
 \ TCBS is scratch, so a program starts with an empty pool. The x86-64 crash
 \ handler walks TASK-CHAIN only, so a guard-page fetch in a NEW task's stack
 \ reaches its generic dump instead of the stack-bounds report.
@@ -1104,7 +1125,7 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
 : TASK-RELEASE-MEM ( ^n -- ) {: tcb:^ :}
    tcb DONE-DESTROY
    tcb REGION-RELEASE
-   tcb TCB-POOLED? if tcb REGION-CLEAR else tcb TASK-UNMAP then
+   tcb TCB-POOLED? if tcb STACKS-CLEAR tcb REGION-CLEAR else tcb TASK-UNMAP then
    0 tcb TCB.THREAD !
    0 tcb TCB.RET !
    0 tcb TCB.DBASE !

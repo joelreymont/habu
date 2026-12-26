@@ -27,6 +27,9 @@ require src/lib/test/ending.f
 require src/lib/test/wait.f
 require src/lib/ffi-abi.f
 require src/lib/fs-list.f
+require src/lib/heap.f
+require src/lib/os-memory.f
+require src/lib/vector.f
 
 package TASK-TEST
 
@@ -2956,6 +2959,63 @@ variable NEW-STRAY
    b TASK:JOIN 0 JOIN-OK=
    b TASK:FREE ;
 
+TASK:MIN-STACK 2 * constant DEEP-STACK
+1024 constant DEEP-LEVELS            \ eight cells each: 64 KiB of data stack
+
+\ Each level leaves eight cells under its call, so n levels hold 8n cells.
+: STACK-DEEP ( n -- )
+   dup 0= if drop exit then
+   1 - dup dup dup dup dup dup dup dup RECURSE
+   drop drop drop drop drop drop drop drop ;
+
+\ The runs of touched pages OS-MEMORY:TOUCHED+ answers over the n bytes.
+: TOUCHED-RUNS ( ^u8 n -- n ) {: at:^ len:n :}
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW {: v:^ :}
+   at len v OS-MEMORY:TOUCHED+
+   v VEC:COUNT 2 /
+   v VEC:DELETE ;
+
+: SPAN-TOUCHED ( ^u8 n -- n )
+   TOUCHED-RUNS 0<> if 1 else 0 then ;
+
+\ How many of the task's data, return and loop stacks hold a touched page.
+: STACKS-TOUCHED ( ^n -- n ) {: tcb:^ :}
+   tcb TASK-ABI:TCB.STACK @ tcb TASK-ABI:TCB.STACK-U @ SPAN-TOUCHED
+   tcb TASK-ABI:TCB.RSTACK @ tcb TASK-ABI:TCB.RSTACK-U @ SPAN-TOUCHED +
+   tcb TASK-ABI:TCB.LSTACK @ tcb TASK-ABI:TCB.LSTACK-U @ SPAN-TOUCHED + ;
+
+\ Touches all three stacks: the data stack 64 KiB deep, the return stack by
+\ >R, the loop stack by a nested ?DO.
+: DEEP-BODY ( -- )
+   DEEP-LEVELS STACK-DEEP
+   7 >r r> drop
+   2 0 ?do 2 0 ?do loop loop
+   TASK:SELF STACKS-TOUCHED TASK:RETURN ;
+
+\ A joined task's pooled record keeps its stacks mapped but gives back the
+\ pages its run touched, and the next task on it runs as deep. TOUCHED+
+\ answers which pages are touched only on Linux (OS-MEMORY): macOS answers
+\ the whole range and Windows every committed page.
+: TASK-TEST-STACK-CLEAR ( -- )
+   DEEP-STACK TASK:NEW {: t:^ :}
+   ['] DEEP-BODY t TASK:ACTIVATE
+   t TASK:JOIN JOIN-UNWRAP {: seen:n arm:n :}
+   s" a task 64 KiB deep touched its three stacks" T-LABEL
+   arm 0 T=  seen 3 T=
+   HB-TARGET-LINUX? if
+      s" once joined, its pooled record's stacks hold no touched page" T-LABEL
+      t STACKS-TOUCHED 0 T=
+   then
+   t TASK:FREE
+   DEEP-STACK TASK:NEW {: u:^ :}
+   s" the next task of that size gets the record" T-LABEL
+   u FFI:>CELL t FFI:>CELL T=
+   ['] DEEP-BODY u TASK:ACTIVATE
+   s" and runs as deep on its three stacks" T-LABEL
+   u TASK:JOIN JOIN-UNWRAP {: again:n arm2:n :}
+   arm2 0 T=  again 3 T=
+   u TASK:FREE ;
+
 : NEW-SLOT-RAN ( n -- ) {: k:n :}
    TASK:SELF-N {: me:n :}
    NEW-HOLD-N 0 ?do
@@ -3323,6 +3383,7 @@ HB-TARGET-LINUX? 0= [if]
    TASK-TEST-NEW-RACE
    TASK-TEST-NEW-LOOP
    TASK-TEST-NEW-REUSE
+   TASK-TEST-STACK-CLEAR
    TASK-TEST-EXIT-GROW
    TASK-TEST-FREE-REJECTED
    TASK-TEST-QUEUE
