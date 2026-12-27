@@ -74,6 +74,7 @@ $80  constant NR-RENAME
 $88  constant NR-MKDIR
 $89  constant NR-RMDIR
 $152 constant NR-STAT64
+$153 constant NR-FSTAT64
 $154 constant NR-LSTAT64
 $158 constant NR-GETDIRENTRIES64
 $1D9 constant NR-READLINKAT

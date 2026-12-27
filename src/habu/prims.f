@@ -563,6 +563,14 @@ EPRIM: mkdir    PE-PTR-U8 PE-IN PE-N PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: rmdir    PE-PTR-U8 PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: stat64   PE-PTR-U8 PE-IN PE-PTR-U8 PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: lstat64  PE-PTR-U8 PE-IN PE-PTR-U8 PE-IN  PE-N PE-OUT EPRIM;
+\ Opens the directory path names, a final symlink followed, read-only and
+\ close-on-exec: fd, or -1 at once for any other file.
+EPPRIM: SOURCE-ROOT open-dir    PE-PTR-U8 PE-IN  PE-N PE-OUT ECLOSE-PRIVATE
+\ Opens path read-only and close-on-exec, never waiting on a FIFO or device
+\ nor making a terminal the controlling one: fd, or -1.
+EPPRIM: SOURCE-ROOT open-nowait PE-PTR-U8 PE-IN  PE-N PE-OUT ECLOSE-PRIVATE
+\ The stat64 layout of the file fd holds, into buf: 0, or -1 and errno.
+EPPRIM: SOURCE-ROOT fstat64     PE-N PE-IN PE-PTR-U8 PE-IN  PE-N PE-OUT ECLOSE-PRIVATE
 EPRIM: getdirentries64
    PE-N PE-IN PE-SPAN-U8 PE-IN PE-PTR-N PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: pipe     PE-N PE-OUT PE-N PE-OUT PE-N PE-OUT EPRIM;

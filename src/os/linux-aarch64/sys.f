@@ -90,6 +90,7 @@ public
 35  constant NR-RMDIR
 79  constant NR-STAT64
 79  constant NR-LSTAT64
+80  constant NR-FSTAT64
 61  constant NR-GETDIRENTRIES64
 78  constant NR-READLINKAT
 36  constant NR-SYMLINKAT

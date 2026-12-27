@@ -120,6 +120,21 @@ using X64RT
    RDX STAT-FIX,
    done X64CODE:LBL, ;
 
+\ ( path -- fd|-1 ) openat(AT_FDCWD, path, flags, 0), read-only with the flags.
+: OPEN-AT-ROW ( n -- ) {: flags:n :}
+   RSI POP,  RDI AT-FDCWD,  RDX flags IMM32,  R10 ZERO-REG,
+   NR-OPEN FS-SYS-PUSH, ;
+
+\ ( fd buf -- 0|-1 ) through fstat, the fix as STAT-ROW's, from the buffer
+\ still in rsi after the trap.
+: FSTAT-ROW ( -- )
+   X64CODE:LBL {: done:label :}
+   RSI POP,  RDI POP,
+   NR-FSTAT64 FS-SYS-PUSH,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE done JCC,
+   RDX RSI ASM-SINK ENC-MOV-RR  RDX STAT-FIX,
+   done X64CODE:LBL, ;
+
 : GTOD ( n -- mem ) {: off:n :} DATA-REG GTOD-SCRATCH off + MEM-OFF ;
 
 \ A time call cannot fail with the arguments these rows give it. One that does
@@ -872,6 +887,10 @@ public
    s" mremap" [: ['] MREMAP-ROW 3 PROVIDED-XT:MEM-MREMAP HOOKED ;] PRIM
    s" env-match" [: ENV-MATCH-ROW ;] PRIM
    s" open-rd" [: RDI POP,  RDI R64>N OS-OPEN-RD  FS-SYS-PUSH ;] PRIM
+   \ O_DIRECTORY $10000|O_CLOEXEC $80000 (include/uapi/asm-generic/fcntl.h).
+   s" open-dir" [: $90000 OPEN-AT-ROW ;] PRIM
+   \ O_NONBLOCK $800|O_NOCTTY $100|O_CLOEXEC: no FIFO wait, no controlling tty.
+   s" open-nowait" [: $80900 OPEN-AT-ROW ;] PRIM
    s" access" [: RDX POP, RSI POP, RDI AT-FDCWD, R10 ZERO-REG,  NR-ACCESS FS-SYS-PUSH, ;] PRIM
    s" unlink" [: RSI POP, RDI AT-FDCWD, RDX ZERO-REG,  NR-UNLINK FS-SYS-PUSH, ;] PRIM
    s" rename" [: R10 POP, RSI POP, RDI AT-FDCWD, RDX AT-FDCWD,  NR-RENAME FS-SYS-PUSH, ;] PRIM
@@ -892,6 +911,7 @@ public
    s" rmdir" [: RSI POP, RDI AT-FDCWD, RDX AT-REMOVEDIR IMM32,  NR-RMDIR FS-SYS-PUSH, ;] PRIM
    s" stat64" [: NR-STAT64 0 STAT-ROW ;] PRIM
    s" lstat64" [: NR-LSTAT64 AT-SYMLINK-NOFOLLOW STAT-ROW ;] PRIM
+   s" fstat64" [: FSTAT-ROW ;] PRIM
    \ getdents64 keeps no base cookie: the pointer is dropped.
    s" getdirentries64" [: DROP,  RDX POP, RSI POP, RDI POP,  NR-GETDIRENTRIES64 FS-SYS-PUSH, ;] PRIM
    s" epoch-seconds" [: EPOCH-ROW ;] PRIM

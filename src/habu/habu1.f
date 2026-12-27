@@ -2640,6 +2640,28 @@ $58 constant CBT-LR                     \ C's x30
 : BOPENRD ( -- )
    A G-POP  A OS-OPEN-RD  FS-SYS-PUSH ;
 
+\ A body ( path -- fd|-1 ) that opens the path read-only with the flags its
+\ target takes: openat(AT_FDCWD, path, linux, 0) or open(path, macos, 0).
+: BOPEN-FLAGGED ( n n -- ) {: linux:n macos:n :}
+   A G-POP
+   HB-TARGET-LINUX? IF
+      1 A 0 ADDI,  0 99 MOVN,  2 linux LIT64,  3 0 MOVZ,  NR-OPEN SYS,  FS-SYS-PUSH
+      exit
+   THEN
+   HB-TARGET-MACOS? IF
+      0 A 0 ADDI,  1 macos LIT64,  2 0 MOVZ,  NR-OPEN SYS,  FS-SYS-PUSH
+      exit
+   THEN
+   ENGINE-EMIT:TARGET-UNKNOWN ;
+
+\ open-dir: O_DIRECTORY|O_CLOEXEC (Linux arm64 O_DIRECTORY $4000, asm/fcntl.h;
+\ xnu $100000 and O_CLOEXEC $1000000, bsd/sys/fcntl.h).
+: BOPENDIR ( -- )  $84000 $1100000 BOPEN-FLAGGED ;
+
+\ open-nowait: O_NONBLOCK|O_NOCTTY|O_CLOEXEC (Linux $800 and $100, xnu 4 and
+\ $20000): no wait on a FIFO with no writer, and no controlling terminal.
+: BOPENNOWAIT ( -- )  $80900 $1020004 BOPEN-FLAGGED ;
+
 : BACCESS ( -- )
    1 G-POP  0 G-POP
    HB-TARGET-LINUX? IF
@@ -3018,6 +3040,25 @@ package ENGINE-EMIT
       exit
    THEN
    HB-TARGET-MACOS? IF NR-LSTAT64 SYS,  FS-SYS-PUSH  exit THEN
+   ENGINE-EMIT:TARGET-UNKNOWN ;
+
+\ fstat64 ( fd buf -- 0|-1 ): Linux's struct stat made the stat64 layout, as
+\ BSTAT64 makes it.
+: BFSTAT64 ( -- )
+   1 G-POP  0 G-POP
+   LBL STAT-OK !
+   LBL STAT-DONE !
+   HB-TARGET-LINUX? IF
+      NR-FSTAT64 SYS,
+      9 C-CS CSET,  9 STAT-OK LABEL@ CBZ,
+         STAT-DONE LABEL@ B,
+      STAT-OK LABEL@ LBL,
+      1 LINUX-STAT-FIX  9 0 MOVZ,
+      STAT-DONE LABEL@ LBL,
+      FS-SYS-PUSH-FLAG
+      exit
+   THEN
+   HB-TARGET-MACOS? IF NR-FSTAT64 SYS,  FS-SYS-PUSH  exit THEN
    ENGINE-EMIT:TARGET-UNKNOWN ;
 
 : BGETDIRENTRIES64 ( -- )
@@ -4347,6 +4388,7 @@ package ENGINE-EMIT
    s" ffi-call-abi" ['] BFFI-CALL-ABI FPRIM
    s" ffi-call-abi-r" ['] BFFI-CALL-ABI-R FPRIM
    s" open-rd" ['] BOPENRD FPRIM-L
+   s" open-dir" ['] BOPENDIR FPRIM-L   s" open-nowait" ['] BOPENNOWAIT FPRIM-L
    s" access" ['] BACCESS FPRIM-L
    s" unlink" ['] BUNLINK FPRIM-L   s" rename" ['] BRENAME FPRIM-L   s" chmod" ['] BCHMOD FPRIM-L
    s" symlink" ['] BSYMLINK FPRIM-L   s" readlink" ['] BREADLINK FPRIM
@@ -4359,6 +4401,7 @@ package ENGINE-EMIT
    s" block-note" [: ['] B2DROP 2 PROVIDED-XT:MEM-BLOCK HOOKED ;] FPRIM
    s" mkdir" ['] BMKDIR FPRIM-L     s" rmdir" ['] BRMDIR FPRIM-L
    s" stat64" ['] BSTAT64 FPRIM   s" lstat64" ['] BLSTAT64 FPRIM
+   s" fstat64" ['] BFSTAT64 FPRIM
    s" getdirentries64" ['] BGETDIRENTRIES64 FPRIM
    s" patch32" ['] BPATCH32 FPRIM
    s" code-publish" ['] NPUBWIN:BCODEPUBLISH FPRIM

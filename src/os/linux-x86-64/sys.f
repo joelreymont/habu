@@ -97,6 +97,7 @@ $1 constant MREMAP-MAYMOVE
 263 constant NR-RMDIR             \ unlinkat(dirfd, path, AT_REMOVEDIR)
 262 constant NR-STAT64            \ newfstatat(dirfd, path, statbuf, flags)
 262 constant NR-LSTAT64           \ the same, with AT_SYMLINK_NOFOLLOW
+5   constant NR-FSTAT64           \ fstat(fd, statbuf)
 217 constant NR-GETDIRENTRIES64   \ getdents64
 267 constant NR-READLINKAT
 266 constant NR-SYMLINKAT

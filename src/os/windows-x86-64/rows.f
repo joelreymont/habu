@@ -1094,6 +1094,33 @@ $005C0043004E0055 constant UNC-UNITS
    done X64CODE:LBL,
    PATH-FRAME-CLOSE,  ERRNO-PUSH, ;
 
+\ ( path -- fd|-1 ) The directory the path names, opened as OPEN-RD-ROW opens
+\ one; a file that is not one is closed again and fails ENOTDIR.
+: OPEN-DIR-ROW ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: failed:label held:label dir:label done:label :}
+   RSI POP,
+   PATH-FRAME-OPEN,
+   done WIDE-PATH,
+   GENERIC-READ BACKUP-SEMANTICS OPEN-WIDE,
+   failed ?INVALID,
+   RAX R10 PF-HANDLE MEM-OFF ASM-SINK ENC-MOV-MR
+   RCX R10 PF-INFO MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
+   RAX ASM-SINK ENC-PUSH
+   s" GetFileInformationByHandle" 2 WIN-CALL,
+   held ?FALSE,
+   8 >R32 R10 PF-INFO MEM-OFF ASM-SINK ENC-MOV32-RM
+   R8 ATTR-DIRECTORY >IMM32 ASM-SINK ENC-TEST-RI32  C-NE dir JCC,
+   RAX ENOTDIR negate >IMM32 ASM-SINK ENC-MOV-RI32  CLOSE-HELD,  done JMP,
+   held X64CODE:LBL,
+   WIN-ERRNO-LBL CALL,  CLOSE-HELD,  done JMP,
+   dir X64CODE:LBL,
+   RAX R10 PF-HANDLE MEM-OFF ASM-SINK ENC-MOV-RM  done JMP,
+   failed X64CODE:LBL,
+   PATH-ERRNO-LBL CALL,
+   done X64CODE:LBL,
+   PATH-FRAME-CLOSE,  ERRNO-PUSH, ;
+
 \ ( fd -- ) CloseHandle of the handle the descriptor names. As Linux's close,
 \ it answers nothing and leaves the errno cell alone.
 : CLOSE-ROW ( -- )
@@ -1245,6 +1272,37 @@ $005C0043004E0055 constant UNC-UNITS
    PATH-ERRNO-LBL CALL,
    done X64CODE:LBL,
    PATH-FRAME-CLOSE,  ERRNO-PUSH, ;
+
+\ ( fd buf -- 0|-1 ) The stat64 layout of the file the descriptor's handle
+\ names, as STAT-ROW fills it, in a frame of the fields below PF-ROOT alone.
+: FSTAT-ROW ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: tagged:label failed:label done:label :}
+   RDX POP,  RDI POP,
+   RSP PF-ROOT >IMM32 ASM-SINK ENC-SUB-RI32
+   R10 RSP ASM-SINK ENC-MOV-RR
+   STD-HANDLE,
+   RAX R10 PF-HANDLE MEM-OFF ASM-SINK ENC-MOV-MR
+   RCX R10 PF-INFO MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
+   RAX ASM-SINK ENC-PUSH
+   s" GetFileInformationByHandle" 2 WIN-CALL,
+   failed ?FALSE,
+   8 >R32 R10 PF-INFO MEM-OFF ASM-SINK ENC-MOV32-RM
+   R8 ATTR-REPARSE >IMM32 ASM-SINK ENC-TEST-RI32  C-E tagged JCC,
+   8 PUSH-IMM,
+   RCX R10 PF-TAG MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
+   ATTRIBUTE-TAG-INFO PUSH-IMM,
+   RCX R10 PF-HANDLE MEM-OFF ASM-SINK ENC-MOV-RM  RCX ASM-SINK ENC-PUSH
+   s" GetFileInformationByHandleEx" 4 WIN-CALL,
+   failed ?FALSE,
+   tagged X64CODE:LBL,
+   RDI RDX ASM-SINK ENC-MOV-RR
+   STAT-FILL,
+   RAX ZERO-REG,  done JMP,
+   failed X64CODE:LBL,
+   WIN-ERRNO-LBL CALL,
+   done X64CODE:LBL,
+   RSP PF-ROOT >IMM32 ASM-SINK ENC-ADD-RI32
+   ERRNO-PUSH, ;
 
 \ rsi = the unit PF-WIDE's DOS path starts at: past `\\?\`; for `\\?\UNC\`,
 \ its C, made `\`, so the path reads `\\server\share`.
@@ -1436,10 +1494,14 @@ public
    s" mono-ns" [: MONO-ROW ;] FPRIM
    s" getpid" [: GETPID-ROW ;] FPRIM
    s" open-rd" [: OPEN-RD-ROW ;] FPRIM
+   s" open-dir" [: OPEN-DIR-ROW ;] FPRIM
+   \ CreateFileW waits for no writer, so open-rd's row serves.
+   s" open-nowait" [: OPEN-RD-ROW ;] FPRIM
    s" close" [: CLOSE-ROW ;] FPRIM
    s" access" [: ACCESS-ROW ;] FPRIM
    s" stat64" [: 0 STAT-ROW ;] FPRIM
    s" lstat64" [: OPEN-REPARSE STAT-ROW ;] FPRIM
+   s" fstat64" [: FSTAT-ROW ;] FPRIM
    s" realpath" [: REALPATH-ROW ;] FPRIM
    \ errno-cell: the thread's last-error value, TEB.LastErrorValue at $68 past
    \ the TEB gs:$30 holds, which GetLastError reads and SetLastError writes;
