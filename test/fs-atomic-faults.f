@@ -4,12 +4,13 @@
 \ E-FS-SYNC, the target holding the new bytes; FS:SYNC-DIR is E-FS-SYNC too.
 \ renameat2 fails with EINVAL, as
 \ on NFS: a claim of a free name is E-FS-IO, the name free and no sibling left,
-\ and FS:ATOMIC-CREATE-FILES publishes none of its group's names.
+\ and FS:ATOMIC-CREATE-FILES publishes none of its group's names. Only an
+\ exchange passes, its syncs failing: FS:EXCHANGE-SYNCED is E-FS-SYNC.
 \ With ATOMIC_FAIL_FILE set a regular file's fsync fails with EIO too, so each
 \ write that syncs is E-FS-IO before its rename and its file keeps its old
 \ bytes and FS:ATOMIC-CREATE-FILES publishes none of its group's names, while
 \ FS:PUBLISH-CACHED, which syncs nothing, renames both files of its group of
-\ two over their targets.
+\ two over their targets; and an exchange fails too, FS:EXCHANGE-SYNCED E-FS-IO.
 \ A second child turns one fault at a time on for a staged write or a reclaim:
 \ a stage directory or the effective user is another's, or the disk is full.
 \ A third asks WEB-SESSION:END again after a removal whose directory fsync
@@ -20,6 +21,9 @@
 \ sessions makes one more than a sign-in that sweeps none. A sixth writes while
 \ every rename and unlink fails, so each write keeps its sibling, named `.tmp-`
 \ and the SHA-256 of its destination's resolved last name.
+\ A seventh exchanges and renames names spelled with and without separators
+\ after them: the directory of each is synced, the second too when the first's
+\ sync fails.
 HB-TARGET-LINUX? ?TARGET
 
 require src/lib/string.f
@@ -107,14 +111,22 @@ variable KEYED
 \ stage_fault turns one fault on: 1 gives the first directory fstat meets
 \ another owner; 2 makes every geteuid another user, 3 only the second; 4
 \ fails the create of a file named f, by path or descriptor, with ENOSPC; 5
-\ lets a directory's fsync pass; 6 fails a directory's open with EMFILE; 7
-\ fails every renameat and unlinkat with EIO.
-\ stage_syncs is how many directory fsyncs were asked since stage_fault.
+\ lets a directory's fsync pass, 8 all but the first asked and 9 all but the
+\ second; 6 fails a directory's open with EMFILE; 7 fails every renameat and
+\ unlinkat with EIO.
+\ stage_syncs is how many directory fsyncs were asked since stage_fault, and
+\ stage_synced whether the directory path names was one.
 : STAGE-SHIM ( -- )
    s" static int calls;" C+
    s" static ino_t first;" C+
    s" void stage_fault(int kind) { fault = kind; calls = 0; syncs = 0; }" C+
    s" int stage_syncs(void) { return syncs; }" C+
+   s" int stage_synced(const char *path) {" C+
+   s"    struct stat st;" C+
+   s"    if (stat(path, &st) != 0) return -1;" C+
+   s"    for (int i = 0; i < syncs && i < 16; i++)" C+
+   s"       if (synced[i] == st.st_ino) return 1;" C+
+   s"    return 0; }" C+
    s" int fstat(int fd, struct stat *st) {" C+
    s"    int (*real)(int, struct stat *) =" C+
    S\"       (int (*)(int, struct stat *))dlsym(RTLD_NEXT, \"fstat\");" C+
@@ -166,30 +178,41 @@ variable KEYED
    s" #include <errno.h>" C+
    s" #include <fcntl.h>" C+
    s" #include <stdarg.h>" C+
+   s" #include <stdio.h>" C+
    s" #include <stdlib.h>" C+
    s" #include <string.h>" C+
    s" #include <sys/stat.h>" C+
    s" #include <unistd.h>" C+
    s" static int fault;" C+
    s" static int syncs;" C+
+   s" static ino_t synced[16];" C+
    s" int fsync(int fd) {" C+
    s"    int (*real)(int) =" C+
    S\"       (int (*)(int))dlsym(RTLD_NEXT, \"fsync\");" C+
    s"    int rc = real(fd);" C+
    s"    struct stat st;" C+
    s"    if (rc != 0 || fstat(fd, &st) != 0) return rc;" C+
-   s"    if (S_ISDIR(st.st_mode)) syncs++;" C+
-   s"    if ((S_ISDIR(st.st_mode) && fault != 5) ||" C+
+   s"    if (S_ISDIR(st.st_mode)) {" C+
+   s"       if (syncs < 16) synced[syncs] = st.st_ino;" C+
+   s"       syncs++; }" C+
+   s"    int pass = fault == 5 || (fault == 8 && syncs != 1) ||" C+
+   s"       (fault == 9 && syncs != 2);" C+
+   s"    if ((S_ISDIR(st.st_mode) && !pass) ||" C+
    S\"        (S_ISREG(st.st_mode) && getenv(\"ATOMIC_FAIL_FILE\"))) {" C+
    s"       errno = EIO; return -1; }" C+
    s"    return rc; }" C+
    s" int renameat2(int olddirfd, const char *oldpath, int newdirfd," C+
    s"               const char *newpath, unsigned int flags) {" C+
+   s"    int (*real)(int, const char *, int, const char *, unsigned int) =" C+
+   s"       (int (*)(int, const char *, int, const char *, unsigned int))" C+
+   S\"          dlsym(RTLD_NEXT, \"renameat2\");" C+
+   S\"    if (flags == RENAME_EXCHANGE && !getenv(\"ATOMIC_FAIL_FILE\"))" C+
+   s"       return real(olddirfd, oldpath, newdirfd, newpath, flags);" C+
    s"    errno = EINVAL; return -1; }" C+
    STAGE-SHIM ;
 
 \ The child prints a pair of lines per call (write, claim, staged, cached, create,
-\ publish, sync): the code it threw, then FS:ERRNO.
+\ publish, sync, exchange): the code it threw, then FS:ERRNO.
 : CHILD-SOURCE ( -- )
    PROG CODEGEN:RESET
    s" require src/lib/fs-mutate.f" P+
@@ -226,7 +249,8 @@ variable KEYED
    s"       g FS:PUBLISH-CACHED ;] catch SHOW" P+
    s"    g VEC:DELETE" P+
    S\"    s\" ATOMIC_DIR\" GETENV drop {: r :}" P+
-   s"    [: r FS:SYNC-DIR ;] catch SHOW ;" P+
+   s"    [: r FS:SYNC-DIR ;] catch SHOW" P+
+   s"    [: pa pb FS:EXCHANGE-SYNCED ;] catch SHOW ;" P+
    s" GO" P+ ;
 
 \ The child prints each call's code, and FS:ERRNO after one that is not 0.
@@ -494,6 +518,9 @@ variable KEYED
 : SYNC-WANT+ ( -- )
    E-FS-SYNC FMT:SB-INT 10 SB-APPEND-C
    EIO FMT:SB-INT 10 SB-APPEND-C ;
+: EXCHANGE-WANT+ ( -- )
+   E-FS-IO FMT:SB-INT 10 SB-APPEND-C
+   EINVAL FMT:SB-INT 10 SB-APPEND-C ;
 
 : WANT$ ( -- str )
    SB-RESET
@@ -509,7 +536,7 @@ variable KEYED
    EINVAL FMT:SB-INT 10 SB-APPEND-C
    0 FMT:SB-INT 10 SB-APPEND-C
    0 FMT:SB-INT 10 SB-APPEND-C
-   SYNC-WANT+
+   SYNC-WANT+ SYNC-WANT+
    SB$ ;
 
 : FILE-WANT$ ( -- str )
@@ -520,7 +547,7 @@ variable KEYED
    loop
    0 FMT:SB-INT 10 SB-APPEND-C
    0 FMT:SB-INT 10 SB-APPEND-C
-   SYNC-WANT+
+   SYNC-WANT+ EXCHANGE-WANT+
    SB$ ;
 
 : COUNT-SIBLING ( str -- )
@@ -549,7 +576,7 @@ variable KEYED
    PROG CODEGEN:CONTENTS false RUN {: outu:n erru:n rc:n :}
    OUT outu >str {: out:str :}
    out WANT$ STR:= 0= rc 0 <> or if ERR erru >str type cr then
-   s" write E-FS-SYNC, EIO; claim E-FS-IO, EINVAL; staged E-FS-SYNC, EIO; cached 0, 0; create E-FS-IO, EINVAL; publish 0, 0; sync E-FS-SYNC, EIO"
+   s" write E-FS-SYNC, EIO; claim E-FS-IO, EINVAL; staged E-FS-SYNC, EIO; cached 0, 0; create E-FS-IO, EINVAL; publish 0, 0; sync E-FS-SYNC, EIO; exchange E-FS-SYNC, EIO"
    T-LABEL
    out WANT$ T$=
    s" the child engine exits cleanly" T-LABEL
@@ -580,7 +607,7 @@ variable KEYED
    PROG CODEGEN:CONTENTS true RUN {: outu:n erru:n rc:n :}
    OUT outu >str {: out:str :}
    out FILE-WANT$ STR:= 0= rc 0 <> or if ERR erru >str type cr then
-   s" a file fsync's EIO: write, claim, staged, cached, create E-FS-IO, EIO; publish 0, 0; sync E-FS-SYNC, EIO"
+   s" a file fsync's EIO: write, claim, staged, cached, create E-FS-IO, EIO; publish 0, 0; sync E-FS-SYNC, EIO; exchange E-FS-IO, EINVAL"
    T-LABEL
    out FILE-WANT$ T$=
    s" the child engine exits cleanly" T-LABEL
@@ -749,6 +776,54 @@ variable KEYED
    s" END of a session nobody holds syncs no directory"
    END-CASE ;
 
+\ The child, in p, swaps its a with b of q beside it, each holding a file, and
+\ renames that b: a line for the code, whether p was synced, whether q was, and
+\ whether a now holds b's file, or c was synced.
+: SYNCED-SOURCE ( -- )
+   END-PROG CODEGEN:RESET
+   s" require src/lib/fs-mutate.f" E+
+   s" require src/lib/fmt.f" E+
+   s" require src/lib/ffi-abi.f" E+
+   s" PROCESS-SYMBOLS" E+
+   s" FUNCTION: FAULT stage_fault ( n -- ) ;FUNCTION" E+
+   s" FUNCTION: SYNCED stage_synced ( ^u8 -- i32 ) ;FUNCTION" E+
+   s" FUNCTION: ENTER chdir ( ^u8 -- i32 ) ;FUNCTION" E+
+   s" create PATH PATH-CAP allot" E+
+   s" : SAY ( n -- ) FMT:INT$ type cr ;" E+
+   s" : SYNCED? ( str -- ) FS:>PATHZ SYNCED SAY ;" E+
+   s" : START ( -- )" E+
+   S\"    s\" ATOMIC_DIR\" GETENV drop s\" p\" PATH FS:JOIN-PATH" E+
+   s"    PATH swap >str FS:>PATHZ ENTER SAY ;" E+
+   s" : BOTH ( n -- )" E+
+   S\"    SAY s\" .\" SYNCED? s\" ../q\" SYNCED? ;" E+
+   s" : TRADE ( str str n -- ) {: a:str b:str kind:n :}" E+
+   s"    kind FAULT [: a b FS:EXCHANGE-SYNCED ;] catch BOTH" E+
+   S\"    s\" a/of-b\" FS:EXISTS? if 1 else 0 then SAY ;" E+
+   s" : MOVE ( str str -- ) {: from:str to:str :}" E+
+   s"    5 FAULT [: from to FS:RENAME-SYNCED ;] catch BOTH" E+
+   S\"    s\" ../q/c\" SYNCED? ;" E+
+   s" START" E+
+   S\" s\" a\" s\" ../q/b\" 5 TRADE" E+
+   S\" s\" a/\" s\" ../q/b//\" 5 TRADE" E+
+   S\" s\" ./a\" s\" ../q/b\" 8 TRADE" E+
+   S\" s\" a\" s\" ../q/b/\" 9 TRADE" E+
+   S\" s\" ../q/b\" s\" ../q/c//\" MOVE" E+ ;
+: SYNCED-FIXTURE ( -- )
+   s" p" IN-ROOT$ FS:MAKE-DIR  s" p/a" IN-ROOT$ FS:MAKE-DIR
+   s" q" IN-ROOT$ FS:MAKE-DIR  s" q/b" IN-ROOT$ FS:MAKE-DIR
+   s" q/b/of-b" IN-ROOT$ s" b" FS:WRITE-ALL ;
+: SYNCED-WANT$ ( -- str )
+   SB-RESET
+   S\" 0\n0\n1\n1\n1\n0\n1\n1\n0\n" SB-APPEND
+   E-FS-SYNC FMT:SB-INT  S\" \n1\n1\n1\n" SB-APPEND
+   E-FS-SYNC FMT:SB-INT  S\" \n1\n1\n0\n" SB-APPEND
+   S\" 0\n0\n1\n0\n" SB-APPEND
+   SB$ ;
+: SYNCED-CASE ( -- )
+   SYNCED-SOURCE SYNCED-FIXTURE
+   SYNCED-WANT$ s" an exchange syncs the directory of each name, a rename its target's"
+   PRINTS ;
+
 : SWEEP-CASE ( -- )
    SWEEP-SOURCE
    S\" 302\n1\n302\n1\n302\n2\n64\n"
@@ -767,6 +842,7 @@ public
    END-UNKNOWN-CASE
    SWEEP-CASE
    KEY-CASE
+   SYNCED-CASE
    FS:CLEANUP-RUN
    T-REPORT
    s" fs-atomic-faults: ok" type cr ;

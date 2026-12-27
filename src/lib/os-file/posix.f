@@ -613,6 +613,7 @@ host
 private
 4 constant RENAME-EXCL                \ renameatx_np's RENAME_EXCL
 1 constant NO-REPLACE                 \ renameat2's RENAME_NOREPLACE
+2 constant EXCHANGE                   \ its RENAME_EXCHANGE, and Darwin's RENAME_SWAP
 PROCESS-SYMBOLS
 FUNCTION: RENAMEAT2 renameat2 ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: RENAMEATX-NP renameatx_np ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
@@ -622,6 +623,10 @@ target
 : RENAME-AT-NOREPLACE ( n ^u8 n ^u8 -- n ) {: from src:^ to dst:^ :}
    HB-TARGET-MACOS? if from src to dst RENAME-EXCL RENAMEATX-NP
    else from src to dst NO-REPLACE RENAMEAT2 then ;
+\ The two entries, which must both stand, exchanged in one step.
+: RENAME-AT-EXCHANGE ( n ^u8 n ^u8 -- n ) {: from src:^ to dst:^ :}
+   HB-TARGET-MACOS? if from src to dst EXCHANGE RENAMEATX-NP
+   else from src to dst EXCHANGE RENAMEAT2 then ;
 
 \ Whether SYNCFS exists: Linux's syncfs; Darwin has none.
 : SYNCFS? ( -- bool ) HB-TARGET-LINUX? ;

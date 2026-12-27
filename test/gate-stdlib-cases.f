@@ -1404,6 +1404,7 @@ SUITE span
 SUITE fs-mutate
    src/lib/fs-mutate-test.f
    src/lib/fs-rename-noreplace-test.f
+   src/lib/fs-exchange-test.f
 ;SUITE
 
 \ Host failures come from an LD_PRELOAD shim of glibc's calls.

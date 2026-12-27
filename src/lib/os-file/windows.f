@@ -1826,6 +1826,8 @@ public
    AT-CWD src AT-CWD dst REPLACE RENAME-ENTRY ROW ;
 : RENAME-AT ( n ^u8 n ^u8 -- n ) REPLACE RENAME-ENTRY LIBC ;
 : RENAME-AT-NOREPLACE ( n ^u8 n ^u8 -- n ) 0 RENAME-ENTRY LIBC ;
+\ Win32 has no call that exchanges two entries.
+: RENAME-AT-EXCHANGE ( n ^u8 n ^u8 -- n ) 2drop 2drop -1 ENOSYS LIBC ;
 
 private
 6 constant END-OF-FILE-INFO
