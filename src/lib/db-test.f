@@ -488,20 +488,30 @@ create OWN-POS OWN-BODIES cells allot
 \ Round r's bodies written, then read; the pages the reads read and checked.
 : OWN-ROUND ( n -- n ) {: r:n :}
    DB:TX-BEGIN r OWN-PUT [: OWN-BODIES 0 do i r OWN-READ loop ;] READS ;
-2000 constant OWN-LONG-LEN
+10000 constant OWN-LONG-LEN
 create OWN-LONG OWN-LONG-LEN allot
 create OWN-LONG-GOT OWN-LONG-LEN allot
 : OWN-LONG$ ( -- str ) OWN-LONG OWN-LONG-LEN >str ;
-\ A new store's map spans two pages, so most of a body on pages 2 to 6 lies
-\ past it.
+: OWN-LONG-POS ( -- n ) OWN-KEY DB:GET TTRUE ;
+: OWN-LONG-READ ( n -- ) {: pos:n :}
+   OWN-KEY pos OWN-LONG-GOT OWN-LONG-LEN DB:READ-BODY
+   OWN-LONG-LEN T= OWN-KIND T=
+   OWN-LONG-GOT OWN-LONG-LEN >str OWN-LONG$ T$=
+   OWN-KEY pos OWN-LONG$ DB:BODY-MATCH? TTRUE ;
+\ A new store's map spans two slots, so most of the first page of a body from
+\ slot 2 on, and all of the next two, lie past it.
 : OWN-PAST ( -- n )
    OWN-LONG-LEN 0 do i 11 * 251 mod >U8 OWN-LONG i + c! loop
    DB:TX-BEGIN OWN-KEY OWN-KIND OWN-LONG$ DB:PUT-BODY
-   OWN-KEY DB:GET TTRUE {: pos:n :}
-   [: OWN-KEY pos OWN-LONG-GOT OWN-LONG-LEN DB:READ-BODY
-      OWN-LONG-LEN T= OWN-KIND T=
-      OWN-LONG-GOT OWN-LONG-LEN >str OWN-LONG$ T$=
-      OWN-KEY pos OWN-LONG$ DB:BODY-MATCH? TTRUE ;] READS DB:TX-ABORT ;
+   OWN-LONG-POS {: pos:n :} [: pos OWN-LONG-READ ;] READS DB:TX-ABORT ;
+\ The same body committed to a new store by the handle whose map ends in its
+\ first page, read at the position its transaction had, as a GET would grow the
+\ map to the root first: the pages a second read of it reads.
+: OWN-KEPT ( -- n )
+   OWN-PATHS FS:REMOVE-FILE FS:REMOVE-FILE OWN-PATHS DB:CREATE-STORE
+   [: OWN-KEY OWN-KIND OWN-LONG$ DB:PUT-BODY OWN-LONG-POS ;]
+   DB:WITH-TRANSACTION {: pos:n :}
+   pos OWN-LONG-READ [: pos OWN-LONG-READ ;] READS ;
 : OWN-STEPS ( -- )
    OWN-PATHS DB:CREATE-STORE
    s" a transaction reads its own body pages past its map unchecked" T-LABEL
@@ -511,8 +521,9 @@ create OWN-LONG-GOT OWN-LONG-LEN allot
    s" a transaction reads its own body pages unchecked" T-LABEL
    1 OWN-ROUND 0 T= DB:TX-ABORT
    s" after an abort a transaction reads its own new bodies unchecked" T-LABEL
-   2 OWN-ROUND 0 T= DB:TX-ABORT
-   DB:CLOSE ;
+   2 OWN-ROUND 0 T= DB:TX-ABORT DB:CLOSE
+   s" a body page across the end of its handle's map is checked once" T-LABEL
+   OWN-KEPT 0 T= DB:CLOSE ;
 : OWN-CASES ( -- )
    s" hb-db-own" FS:MKTEMP-DIR {: made:str :}
    made STR:DATA OWN-DIR made STR:LEN BYTE-COPY made STR:LEN OWN-DIR-U !

@@ -1,10 +1,13 @@
-\ db-page-check-test.f - what a page's check finds, on the pages of a store
-\ in a fresh private directory: any two flipped bits, a page torn between two
-\ contents, a page of zeros, a page moved, and a damaged pages file; for a page
-\ of each length from 1 to 8 slots any one or two flipped bits, any change to
-\ one word and one change to two words of a lane; and a store whose pages carry the check written before
-\ PAGE-VERSION reads whole, keeps those pages as they are and writes the rest
-\ with the new check, neither check standing for the other.
+\ db-page-check-test.f - what a page's check finds. For a page of each length
+\ from 1 to 8 slots: any one or two flipped bits, any change to one word and
+\ one change to two words of a lane. On the pages of a store in a fresh
+\ private directory: a tree page with any two bits flipped, torn between two
+\ contents, of zeros or moved; a body page of several slots with any bit or
+\ any two of its head's flipped; any word of that body page or any tree page
+\ damaged on disk; and the file cut inside the body page. A store whose tree
+\ pages carry the check written before PAGE-VERSION reads whole, keeps those
+\ pages as they are and writes the rest with the new check, neither check
+\ standing for the other; a body page from before it is refused.
 \ Run: bin/hb --load src/lib/db-page-check-test.f
 require src/lib/test/assert.f
 require src/lib/db.f
@@ -19,6 +22,10 @@ require src/lib/sort.f
 package DB-PAGE-CHECK-TEST
 private
 EXPORT DB:SEALED
+EXPORT DB:SEALED-PAGES
+EXPORT DB:PAGES@
+EXPORT DB:BODY-LEVEL
+EXPORT DB:LEVEL-OF
 EXPORT DB:PAGE-CHECK
 EXPORT DB:PAGE-BYTES
 EXPORT DB:PAGE-WORDS
@@ -29,9 +36,12 @@ $5A42505041474531 constant OLD-MAGIC
 PAGE-BYTES 1 cells - constant CHECK-AT
 CHECK-AT 1 cells / constant WORDS
 PAGE-BYTES 8 * constant PAGE-BITS
-\ The page the cases change; page 1, the empty root the store began with, is
-\ one no root refers to any longer.
-2 constant ID
+\ Page 1, the empty root the store began with, is one no root refers to any
+\ longer; the bodies, one page of BODY-SLOTS slots, follow it, then the tree,
+\ whose first leaf is the page the one-slot cases change.
+2 constant BODY-ID
+variable BODY-SLOTS
+: ID ( -- n ) BODY-ID BODY-SLOTS @ + ;
 300 constant KEYS
 40 constant BODIES
 131072 constant IMAGE-CAP
@@ -209,31 +219,65 @@ MOST-BITS TYPED-BUFFER ORDERED n
    first OLD-VERSION MARKED TFALSE TFALSE
    OLD-MAGIC PAGE-VERSION MARKED TFALSE TFALSE
    first 1+ PAGE-VERSION 1+ MARKED TFALSE TFALSE ;
+\ LONG holds the store's body page.
+: BODY-PASSES? ( -- bool )
+   [: BODY-ID LONG BODY-SLOTS @ SEALED-PAGES ;] catch {: code:n :}
+   code 0= if true exit then
+   code DB:E-CORRUPT <> if code throw then false ;
+320 constant HEAD-BITS
+: BODY-CASE ( -- )
+   s" a body page with a bit or two bits of its head flipped is refused" T-LABEL
+   BODY-ID IMAGE-PAGE LONG BODY-SLOTS @ PAGE-BYTES * BYTE-COPY
+   BODY-SLOTS @ 1 > TTRUE  BODY-PASSES? TTRUE
+   0 BODY-SLOTS @ PAGE-BITS * 0 do
+      LONG i FLIP-IN
+      BODY-PASSES? if 1+ then
+      HEAD-BITS i 1+ ?do
+         LONG i FLIP-IN BODY-PASSES? if 1+ then LONG i FLIP-IN
+      loop
+      LONG i FLIP-IN
+   loop 0 T= ;
+\ LONG is a page of three slots whose data holds, at the end of its second
+\ slot, the check of its first two with bits 9 of its count and 0 of the first
+\ copy of its slots flipped: that head states a page of two.
+1000 constant SHORTENED
+: SHORTEN ( -- ) LONG 32 8 * 9 + FLIP-IN  LONG 32 8 * 40 + FLIP-IN ;
+: LENGTH-GUARD-CASE ( -- )
+   s" a body page whose data stands for a shorter one's check is refused so cut" T-LABEL
+   3 LEVEL-OF 32 lshift SHORTENED or LONG 32 + LE:U64!
+   SHORTEN  LONG 2 PAGE-CHECK LONG PAGE-BYTES 2 * 8 - + LE:U64!  SHORTEN
+   LONG 3 PAGE-CHECK LONG PAGE-BYTES 3 * 8 - + LE:U64!
+   3 BODY-SLOTS !  BODY-PASSES? TTRUE
+   SHORTEN  2 BODY-SLOTS !  BODY-PASSES? TFALSE ;
 \ In a read of the store, for its tree's identity.
 : PAGE-CASES ( -- )
    STORE-WHOLE
    ID IMAGE-PAGE PAGE COPY  ID PAGE PASSES? TTRUE
-   FLIP-CASE TEAR-CASE PLACE-CASE MARK-CASE ;
+   FLIP-CASE TEAR-CASE PLACE-CASE MARK-CASE BODY-CASE
+   BODY-SLOTS @ LENGTH-GUARD-CASE BODY-SLOTS ! ;
 
 : READ-STORE ( [ -- ] -- ) {: body :} STORE PATHS body DB:WITH-READ ;
-: SPOIL ( n -- ) IMAGE-PAGE 100 + dup c@ 1 xor >U8 swap c! ;
+: SPOIL ( n -- ) IMAGE + dup c@ 1 xor >U8 swap c! ;
+: SLOT-AT ( n -- n ) 1- PAGE-BYTES * ;
+: REFUSED ( -- ) [: ['] STORE-WHOLE READ-STORE ;] DB:E-CORRUPT TTHROWS ;
+: SPOILED ( n -- ) {: at:n :} at SPOIL SAVE-IMAGE REFUSED at SPOIL ;
 : DAMAGE-CASE ( -- )
-   s" a damaged pages file reads as E-CORRUPT" T-LABEL
-   PAGE-COUNT 1+ ID do
-      i SPOIL SAVE-IMAGE
-      [: ['] STORE-WHOLE READ-STORE ;] DB:E-CORRUPT TTHROWS
-      i SPOIL
-   loop SAVE-IMAGE ;
-\ The pages from first to last whose version is version.
+   s" a word changed in a body page's file reads as E-CORRUPT" T-LABEL
+   ID SLOT-AT BODY-ID SLOT-AT do i SPOILED 8 +loop
+   s" a changed tree page's file reads as E-CORRUPT" T-LABEL
+   PAGE-COUNT 1+ ID do i SLOT-AT 100 + SPOILED loop
+   s" a pages file cut inside a body page reads as E-CORRUPT" T-LABEL
+   IMAGE-U @ BODY-ID 1+ SLOT-AT IMAGE-U ! SAVE-IMAGE REFUSED IMAGE-U !
+   SAVE-IMAGE ;
+\ The tree pages of one slot from first to last whose version is version.
 : VERSIONED ( n n n -- n ) {: first:n last:n version:n :}
    0 last 1+ first ?do
       i IMAGE-PAGE 8 + LE:U64@ version = if 1+ then loop ;
-\ Every page the store holds, packed ones too, sealed as before.
 : OLD-STORE-CASE ( -- )
-   s" a store from before PAGE-VERSION reads whole" T-LABEL
-   PAGE-COUNT {: count:n :}
-   1 count PAGE-VERSION VERSIONED count T=
-   count 1+ 1 do i IMAGE-PAGE SEAL-OLD loop SAVE-IMAGE
+   s" a store with tree pages from before PAGE-VERSION reads whole" T-LABEL
+   PAGE-COUNT {: count:n :} count ID - 1+ {: tree:n :}
+   ID count PAGE-VERSION VERSIONED tree T=
+   count 1+ ID do i IMAGE-PAGE SEAL-OLD loop SAVE-IMAGE
    ['] STORE-WHOLE READ-STORE
    s" its next write keeps those pages and adds pages of PAGE-VERSION" T-LABEL
    STORE PATHS [: [: -5 4 7919 * 1+ DB:PUT -5 4 7919 * DB:PUT
@@ -241,13 +285,16 @@ MOST-BITS TYPED-BUFFER ORDERED n
       STORE-WHOLE ;] DB:WITH-WRITER
    LOAD-IMAGE
    PAGE-COUNT count > TTRUE
-   1 count OLD-VERSION VERSIONED count T=
+   ID count OLD-VERSION VERSIONED tree T=
    count 1+ PAGE-COUNT PAGE-VERSION VERSIONED PAGE-COUNT count - T=
-   [: STORE-WHOLE BODIES 1+ BODY-WHOLE? TTRUE ;] READ-STORE ;
+   [: STORE-WHOLE BODIES 1+ BODY-WHOLE? TTRUE ;] READ-STORE
+   s" a body page from before PAGE-VERSION is refused" T-LABEL
+   BODY-LEVEL 32 lshift 464 or BODY-ID IMAGE-PAGE 32 + LE:U64!
+   BODY-ID IMAGE-PAGE SEAL-OLD SAVE-IMAGE REFUSED ;
 : CASES ( -- )
    STORE [: PATHS DB:CREATE-STORE
       ['] FILL-STORE DB:WITH-TRANSACTION DB:CLOSE ;] DB:WITH-HANDLE
-   LOAD-IMAGE
+   LOAD-IMAGE  BODY-ID IMAGE-PAGE PAGES@ BODY-SLOTS !
    ['] PAGE-CASES READ-STORE DAMAGE-CASE OLD-STORE-CASE ;
 : RUN ( -- )
    T-RESET LENGTH-CASES SETUP ['] CASES [: DIR$ FS:REMOVE-TREE ;] finally T-REPORT ;

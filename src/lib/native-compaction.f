@@ -1,4 +1,6 @@
 \ Generated from lean-habu CompactionStep.lean and Compactor.lean. Do not edit.
+\ NEXT-PAGE, HEADER-FITS, POSITION, CHUNK and READ-CHUNK are written by hand:
+\ lean-habu states body pages of one slot, 464 bytes of data at 512 a page.
 package NATIVE-COMPACTION public
 : STEP ( n n n -- n n n )
    {: v0:n v1:n v2:n :} 
@@ -14,19 +16,19 @@ package NATIVE-COMPACTION public
    1 v0 < if 3 else v0 then ;
 : NEXT-PAGE ( n -- n )
    {: v0:n :} 
-   v0 18014398509481983 < if v0 1 + else 0 then ;
+   v0 2251799813685247 < if v0 1 + else 0 then ;
 : HEADER-FITS ( n n -- bool )
    {: v0:n v1:n :} 
-   v1 464 v0 - <= ;
+   v1 4048 v0 - <= ;
 : POSITION ( n n n -- n n )
    {: v0:n v1:n v2:n :} 
-   v0 1 + 512 * v1 + v1 v2 + ;
+   v0 1 + 4096 * v1 + v1 v2 + ;
 : CHUNK ( n n -- n )
    {: v0:n v1:n :} 
-   464 v0 - {: v2:n :} v1 v2 < if v1 else v2 then ;
+   4048 v0 - {: v2:n :} v1 v2 < if v1 else v2 then ;
 : READ-CHUNK ( n n n -- n )
    {: v0:n v1:n v2:n :} 
-   v0 v1 < if 1 negate else v0 v1 - {: v3:n :} v2 v3 < if v2 else v3 then {: v4:n :} v4 v2 < if v0 464 = if v4 else 1 negate then else v4 then then ;
+   v0 v1 < if 1 negate else v0 v1 - {: v3:n :} v2 v3 < if v2 else v3 then {: v4:n :} v4 v2 < if v0 4048 = if v4 else 1 negate then else v4 then then ;
 : NEXT-TOKEN ( n -- n )
    {: v0:n :} 
    v0 9223372036854775807 < if v0 1 + else 0 then ;

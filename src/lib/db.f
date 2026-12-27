@@ -146,13 +146,15 @@ private
 9 constant STAT-RANGES
 10 constant STAT-COUNT
 
-\ Little-endian, 512 bytes per page. The scratch overflow slot is cleared
-\ and never persisted. Page IDs are one-based byte positions.
+\ Little-endian, in slots of PAGE-BYTES numbered from one. A tree page is one
+\ slot; a body page is as many as its bytes need, up to BODY-PAGES, under one
+\ head and one check, and its first slot's number is its id. The scratch
+\ overflow slot is cleared and never persisted.
 \ A page's version says which check it carries (CHECK-DUE): PAGE-VERSION on
-\ every page written, VERSION on the pages of a store from before it. It
-\ stands twice in the head, added to PAGE-MAGIC in the first word and alone
-\ in the second, so neither one changed word nor two flipped bits turn one
-\ version into the other.
+\ every page written, VERSION on the tree pages of a store from before it,
+\ whose body pages are refused (BODY-PAGES@). It stands twice in the head,
+\ added to PAGE-MAGIC in the first word and alone in the second, so neither
+\ one changed word nor two flipped bits turn one version into the other.
 $5A42505041474530 constant PAGE-MAGIC
 2 constant PAGE-VERSION
 $5A4250524F4F5431 constant ROOT-MAGIC
@@ -160,6 +162,8 @@ $5A4250524F4F5431 constant ROOT-MAGIC
 2 constant RECORD-VERSION
 3 constant COMPACT-RECORD-VERSION
 512 constant PAGE-BYTES
+8 constant BODY-PAGES
+BODY-PAGES PAGE-BYTES * constant BODY-BYTES
 40 constant ENTRY-OFF
 16 constant ENTRY-BYTES
 29 constant MAX-COUNT
@@ -167,7 +171,9 @@ MAX-COUNT 1+ constant OVERFLOW
 520 constant FRAME-BYTES
 32 constant HEIGHT-LIMIT
 48 constant ROOT-BYTES
-$3FFFFFFFFFFFFF constant MAX-PAGES
+\ A body's position, its page's id times BODY-BYTES plus an offset, fits a
+\ positive cell for every id up to here.
+$7FFFFFFFFFFFF constant MAX-PAGES
 
 TASK:+USER ACTIVE-HANDLE ^u8
 \ A word that holds throw is never copied into its callers: ACTIVE holds none.
@@ -285,17 +291,9 @@ CAST: >EXTENT-CELL ( ^n -- ^^extent )
 : ATTACHMENT ( -- ^n ) 18 SCRATCH ;
 SCRATCH-OFFSET 19 cells + constant BODY-OFFSET
 : BODY-OUT ( -- ^u8 ) ACTIVE BODY-OFFSET + ;
-: BODY-IN ( -- ^u8 ) BODY-OUT PAGE-BYTES + ;
-\ The sealed pages WRITE-SEALED holds, RUN-COUNT of them for ids from
-\ RUN-FIRST on descriptor RUN-FD, EMPTY at zero (FLUSH-RUN). RUN-PAGES is
-\ one write's size, never a bound: a longer run goes out as several writes.
-8 constant RUN-PAGES
-: RUN ( -- ^u8 ) BODY-IN PAGE-BYTES + ;
-: RUN-FD ( -- ^n ) RUN RUN-PAGES PAGE-BYTES * + CELL-VIEW ;
-: RUN-FIRST ( -- ^n ) RUN RUN-PAGES PAGE-BYTES * + 1 cells + CELL-VIEW ;
-: RUN-COUNT ( -- ^n ) RUN RUN-PAGES PAGE-BYTES * + 2 cells + CELL-VIEW ;
+: BODY-IN ( -- ^u8 ) BODY-OUT BODY-BYTES + ;
 public
-BODY-OFFSET PAGE-BYTES 2 RUN-PAGES + * + 3 cells + constant HANDLE-BYTES
+BODY-OFFSET BODY-BYTES 2 * + constant HANDLE-BYTES
 \ The state is borrowed only during the call. Nested independent stores
 \ restore the caller's binding even if the inner storage operation throws.
 \ BEGIN LEAN GENERATED WITH-HANDLE
@@ -381,7 +379,7 @@ TYPED-VARIABLE MAPS ^map SCRATCH-ONLY \ the first map, NULL-PTR for none
    -1 m MAP-PINS +! m MAP-PINS @ 0= if m FREE-MAP then ;
 \ ---- the served store's wire, and its client's session ----
 \ The wire, after the 101 DB:SERVE writes: frames of a kind (u8), the body's
-\ length (u32 LE) and the body; integers are u64 LE, pages their 512 stored
+\ length (u32 LE) and the body; integers are u64 LE, slots their 512 stored
 \ bytes. HELLO comes first; the others once the session serves an attach.
 \   HELLO   protocol, PAGE-VERSION, op (u8: attach, create, drop or copy),
 \           name (u8 length, bytes), and for a copy the target's name
@@ -390,17 +388,18 @@ TYPED-VARIABLE MAPS ^map SCRATCH-ONLY \ the first map, NULL-PTR for none
 \           PAGE-VERSION
 \   PIN     id: PINNED, id, token, root record (ROOT-BYTES)
 \   UNPIN   id of the PIN; no answer
-\   FETCH   id, token, first page, count: FETCHED, id, then the pages
+\   FETCH   id, token, first slot, count: FETCHED, id, then the slots
 \   TURN    id: GRANTED, id, token, root record, once the session's writer
 \           task holds the store's writer turn; the token is pinned for id
 \           until END
-\   PAGES   first page, then whole pages: no answer
+\   PAGES   first slot, then whole pages of FETCH-PAGES slots at most: no
+\           answer
 \   COMMIT  id, root record: COMMITTED, id, generation
 \   END     (empty): no answer
 \ PROTOCOL changes with any change to the frames, the root record or the page
 \ layout; a HELLO with any other number, or another PAGE-VERSION, is refused.
 private
-2 constant PROTOCOL
+3 constant PROTOCOL
 1 constant HELLO-KIND
 2 constant WELCOME-KIND
 3 constant REFUSED-KIND
@@ -427,13 +426,13 @@ private
 5 constant HEAD-BYTES      \ a frame's kind and body length
 18 constant HELLO-FIXED    \ HELLO's body before the name's bytes
 HELLO-FIXED 511 + constant HELLO-MOST \ a copy's, with two names of 255
-\ A client's FETCH asks for the aligned block of FETCH-PAGES pages around an
-\ absent page, 4 KiB, which one local round trip carries; its SYNC-PAGES
-\ sends PAGES of as many. A FETCH of more is a violation, so a FETCHED sends at
-\ most 4 KiB under the send gate, where a halt waits; a client that stops
-\ reading with its socket full holds that send, and a server's stop behind it,
-\ until its socket ends.
-8 constant FETCH-PAGES
+\ A client's FETCH asks for the aligned block of FETCH-PAGES slots around
+\ an absent one, 4 KiB, which one local round trip carries; its SYNC-PAGES
+\ sends PAGES of as many at most. A FETCH of more is a violation, so a
+\ FETCHED sends at most 4 KiB under the send gate, where a halt waits; a
+\ client that stops reading with its socket full holds that send, and a
+\ server's stop behind it, until its socket ends.
+BODY-PAGES constant FETCH-PAGES
 \ The longest answer body a client takes, FETCHED's id and block, and the
 \ longest frame it sends, PAGES' head, first page id and block.
 FETCH-PAGES PAGE-BYTES * 8 + constant ANSWER-CAP
@@ -483,10 +482,10 @@ ANSWER-CAP HEAD-BYTES + constant SEND-CAP
 0 constant Q-WAITING
 1 constant Q-ANSWERED
 
-\ A token's cache: one unnamed file in the cache directory holding page id
-\ at (id-1) x PAGE-BYTES, as the pages file does; a page is present once a
+\ A token's cache: one unnamed file in the cache directory holding slot id
+\ at (id-1) x PAGE-BYTES, as the pages file does; a slot is present once a
 \ FETCHED wrote it or this client's own commit of it is COMMITTED, one bit
-\ per page under the cache's gate. Its owner is its served record. It
+\ per slot under the cache's gate. Its owner is its served record. It
 \ closes once no handle holds it and its token is not the latest.
 STRUCTURE cache DERIVE addr
    FIELD next ^cache
@@ -604,11 +603,11 @@ CAST: >REMOTE ( n -- ^remote )
 \ holds it, so a halt that comes before or in that wait cuts the sender
 \ ahead of it (PUT-OUT). senders changes under the gate, taken alone or
 \ under the send gate, never the reverse, so neither waits on the other;
-\ nothing between the link and the unlink throws or serves a halt. body
-\ answers PUT-OUT's: true when it lost the live session, whose warn line
+\ nothing between the link and the unlink throws or serves a halt. body's
+\ last answer is PUT-OUT's: true when it lost the live session, whose warn line
 \ (LOSS-LINE) is then written once the send gate is released, so no task
 \ waiting for the gate waits for this one's write to stderr.
-: OUTGOING ( ^remote [ -- bool ] -- ) {: r:^remote body :}
+: OUTGOING ( R ^remote [ R -- S bool ] -- S ) {: r:^remote body :}
    r [: r LINK-SENDER ;] GUARDED
    r REMOTE-SEND-GATE span> drop CELL-VIEW
    [: r [: r UNLINK-SENDER ;] GUARDED body execute ;] GATE-HELD
@@ -743,42 +742,47 @@ variable ATTACHES
          dup COMMITTED-END @ GROW 1 over MAP-PINS +! dup MAP ! MAP-NEWEST @ EXTENT !
          1 ATTACHES +! ATTACHES @ ATTACHMENT !
       else drop then ;] GATED ;
-\ Page id's kinds byte, NULL-PTR past COMMITTED-END or where no map covers
-\ it; the first call attaches the handle, and an id past EXTENT REACHes.
-: KIND-AT ( n -- ^u8 ) {: id:n :}
+\ The kinds byte of page id, which ends at slot last or before, NULL-PTR past
+\ COMMITTED-END or where no map covers last; the first call attaches the
+\ handle, and a last past EXTENT REACHes.
+: KIND-AT ( n n -- ^u8 ) {: id:n last:n :}
    id 0 > id COMMITTED-END @ <= and 0= if NULL-PTR exit then
    EXTENT @ dup NULL-PTR = if
       drop TAKE-MAP EXTENT @
       dup NULL-PTR = if drop NULL-PTR exit then
    then
-   id over EXTENT-CAP @ > if
-      drop id REACH EXTENT @
-      id over EXTENT-CAP @ > if drop NULL-PTR exit then
+   last over EXTENT-CAP @ > if
+      drop last REACH EXTENT @
+      last over EXTENT-CAP @ > if drop NULL-PTR exit then
    then
    begin dup EXTENT-FROM @ dup id >=
    while drop EXTENT-OLDER @ repeat
    {: e:^extent from:n :} e EXTENT-KINDS @ id from - 1- + ;
-\ Asked only for a page the handle's EXTENT covers, one KIND-AT or OWN?
-\ answered.
+\ Asked only for a page the handle's EXTENT covers to its last slot, one
+\ KIND-AT or OWN? answered.
 : MAPPED ( n -- ^u8 ) 1- PAGE-BYTES * EXTENT @ EXTENT-BASE @ swap + ;
-\ The kind of page id, 0 where KIND-AT has no byte for it.
-: KIND ( n -- n ) KIND-AT dup NULL-PTR = if drop 0 else c@ then ;
+\ The kind of the page KIND-AT is asked for, 0 where it has no byte.
+: KIND ( n n -- n ) KIND-AT dup NULL-PTR = if drop 0 else c@ then ;
 \ Two handles of one process may check one unmarked page at once and both
 \ store its kind: the bytes are equal, and a claim would make readers wait.
-: KIND! ( n u8 -- ) {: id:n kind:u8 :}
-   id KIND-AT dup NULL-PTR = if drop else kind swap c! then ;
-: TREE? ( n -- bool ) KIND 1 = ;
-: TREE! ( n -- ) 1 KIND! ;
-: BODY? ( n -- bool ) KIND 2 = ;
-: BODY! ( n -- ) 2 KIND! ;
-\ Within BODY-LIMIT a page past COMMITTED-END is one the open transaction
-\ wrote whole and nothing rewrites, so the map answers it with no check. A
-\ Windows extent stops at COMMITTED-END, so there no map holds such a page.
+: KIND! ( n n u8 -- ) {: id:n last:n kind:u8 :}
+   id last KIND-AT dup NULL-PTR = if drop else kind swap c! then ;
+: TREE? ( n -- bool ) dup KIND 1 = ;
+: TREE! ( n -- ) dup 1 KIND! ;
+\ Body page id and the last slot it can have; its marks are at its id.
+: BODY-SPAN ( n -- n n ) dup BODY-PAGES + 1- COMMITTED-END @ min ;
+: BODY? ( n -- bool ) BODY-SPAN KIND 2 = ;
+: BODY! ( n -- ) BODY-SPAN 2 KIND! ;
+\ Up to BODY-LAST a page past COMMITTED-END is one the open transaction
+\ wrote whole and nothing rewrites, so the map answers it with no check once
+\ it covers the last slot the page can have. A Windows extent stops at
+\ COMMITTED-END, so there no map holds such a page.
 : OWN? ( n -- bool ) {: id:n :}
    HB-TARGET-WINDOWS? if false exit then
    id COMMITTED-END @ > EXTENT? and 0= if false exit then
-   id EXTENT @ EXTENT-CAP @ > if id REACH then
-   id EXTENT @ EXTENT-CAP @ <= ;
+   id BODY-PAGES + 1- {: last:n :}
+   last EXTENT @ EXTENT-CAP @ > if last REACH then
+   last EXTENT @ EXTENT-CAP @ <= ;
 
 \ BEGIN LEAN GENERATED DROP-DATA
 : DROP-DATA ( -- )
@@ -1134,9 +1138,9 @@ HB-TARGET-LINUX? 0= [if]
    c CACHE-FD @ >FD first OFFSET p ANSWER-BUF 8 + count PAGE-BYTES * >str
    PWRITE-EXACT
    first count c MARK-PRESENT ;
-\ FETCHED's served branch, in the active handle: committed page id, absent
-\ from its token's cache, fetched with the aligned block of FETCH-PAGES
-\ pages around it, clipped to COMMITTED-END.
+\ In the active handle: committed slot id, where it is absent from its
+\ token's cache, fetched with the aligned block of FETCH-PAGES slots around
+\ it, clipped to COMMITTED-END.
 : FETCH-BLOCK ( n -- ) {: id:n :}
    CACHE @ {: c:^cache :}
    id c PRESENT? if exit then
@@ -1146,26 +1150,31 @@ HB-TARGET-LINUX? 0= [if]
    FETCHED-KIND count PAGE-BYTES * 8 +
    [: first count c r FETCH-INTO ;] WITH-PENDING ;
 
-\ The pages of the aligned block FETCHED asks the kernel to read around a
-\ page not in memory, 32 KiB: one ask's size, never a bound.
+\ FETCHED's served branch: slots first to last, at most FETCH-PAGES, so in
+\ two blocks at most.
+: FETCH-SPAN ( n n -- ) {: first:n last:n :}
+   first FETCH-BLOCK  last first <> if last FETCH-BLOCK then ;
+
+\ The slots of the aligned block FETCHED asks the kernel to read around one
+\ not in memory, 32 KiB: one ask's size, never a bound.
 64 constant PREFETCH-PAGES
-\ The host's boundary before a committed page's read: true once page id's
-\ 512 bytes are at p, else false with page id readable at its offset in
-\ DATA. A local handle on Linux reads them only from memory (PREAD-NOWAIT);
-\ where they are not there, it asks the kernel to start reading the
-\ PREFETCH-PAGES block around the page (PREFETCH-HINT); a file that refuses
-\ the no-wait read marks its map, so it is not asked again. A short read, a
+\ The host's boundary before a read of count slots from id: true once their
+\ bytes are at p, else false with them readable at their offset in DATA. A
+\ local handle on Linux reads them only from memory (PREAD-NOWAIT); where
+\ the first is not there, it asks the kernel to start reading the
+\ PREFETCH-PAGES block around it (PREFETCH-HINT); a file that refuses the
+\ no-wait read marks its map, so it is not asked again. A short read, a
 \ handle with no map yet and other systems answer false. A served handle
-\ fetches a committed page its cache lacks (FETCH-BLOCK); one above
+\ fetches the committed slots its cache lacks (FETCH-SPAN); those above
 \ COMMITTED-END its writer wrote into the cache.
-: FETCHED ( n ^u8 -- bool ) {: id:n p:^ :}
+: FETCHED ( n n ^u8 -- bool ) {: id:n count:n p:^ :}
    CACHED? if
-      id COMMITTED-END @ <= if id FETCH-BLOCK then false exit
+      id COMMITTED-END @ <= if id id count + 1- FETCH-SPAN then false exit
    then
    HB-TARGET-LINUX? 0= MAP? 0= or if false exit then
    MAP @ MAP-REFUSED @ 0<> if false exit then
-   DATA FD>N p PAGE-BYTES id OFFSET OS-FILE:PREAD-NOWAIT {: got:n :}
-   got PAGE-BYTES = if true exit then
+   DATA FD>N p count PAGE-BYTES * id OFFSET OS-FILE:PREAD-NOWAIT {: got:n :}
+   got count PAGE-BYTES * = if true exit then
    got 0 < if
       OS-FILE:ERRNO OS-FILE:EAGAIN = if
          DATA FD>N id 1- PREFETCH-PAGES / PREFETCH-PAGES * PAGE-BYTES *
@@ -1173,27 +1182,65 @@ HB-TARGET-LINUX? 0= [if]
       else 1 MAP @ MAP-REFUSED ! then
    then false ;
 
-\ The check the page at p must carry, by the version in its head.
-: CHECK-DUE ( ^u8 -- n ) {: p:^ :}
+\ The check the page at p, pages slots long, must carry, by the version in
+\ its head.
+: CHECK-DUE ( ^u8 n -- n ) {: p:^ pages:n :}
    p 8 + LE:U64@ {: version:n :}
    p LE:U64@ PAGE-MAGIC version + <> if E-CORRUPT throw then
-   version PAGE-VERSION = if p 1 PAGE-CHECK exit then
+   version PAGE-VERSION = if p pages PAGE-CHECK exit then
    version VERSION <> if E-CORRUPT throw then
    p PAGE-BYTES 8 - CHECKSUM ;
+\ The slots of a page whose head and data are used bytes, its check after them.
+: PAGES-OF ( n -- n ) 8 + PAGE-BYTES 1- + PAGE-BYTES / ;
+\ A body page has a tree page's head; its level, BODY-LEVEL with its slots
+\ twice above it, is no tree page's. Its count is bytes, the data follows the
+\ head without a break, zeros fill the last slot up to the check in its last
+\ word. A body's position is its first page's id times BODY-BYTES plus its
+\ offset into the data.
+BODY-BYTES ENTRY-OFF - 8 - constant BODY-ROOM
+HEIGHT-LIMIT 1+ constant BODY-LEVEL
+: LEVEL-OF ( n -- n ) dup 8 lshift swap 16 lshift or BODY-LEVEL or ;
+\ The slots of the body page whose head is at p, which its count and its
+\ level's two copies must agree on, so no two flipped bits make a reader check
+\ other slots than were written; a page of VERSION has no copies.
+: BODY-PAGES@ ( ^u8 -- n ) {: p:^ :}
+   p COUNT@ {: used:n :} used ENTRY-OFF + PAGES-OF {: pages:n :}
+   used 0= used BODY-ROOM > or p LEVEL@ pages LEVEL-OF <> or
+   if E-CORRUPT throw then pages ;
+\ The slots of the tree or body page whose head is at p.
+: PAGES@ ( ^u8 -- n ) dup LEVEL@ HEIGHT-LIMIT < if drop 1 else BODY-PAGES@ then ;
+\ Of the count slots at p, a page's head first, those of whole pages.
+: WHOLE-PAGES ( ^u8 n -- n ) {: p:^ count:n :}
+   0 begin dup count < while {: at:n :}
+      at at PAGE-BYTES * p + PAGES@ + {: next:n :}
+      next count > if at exit then next
+   repeat ;
+\ The page at p, pages slots long, is this tree's page id and whole.
 \ BEGIN LEAN GENERATED SEALED
-: SEALED ( n ^u8 -- ) {: id:n p:^ :}
+: SEALED-OVER ( n n ^u8 -- ) {: id:n pages:n p:^ :}
    p 16 + LE:U64@ TREE-ID @ <>
    p 24 + LE:U64@ id <> or
-   p CHECK-DUE p PAGE-BYTES 8 - + LE:U64@ <> or
+   p pages CHECK-DUE p pages PAGE-BYTES * 8 - + LE:U64@ <> or
    if E-CORRUPT throw then ;
+: SEALED ( n ^u8 -- ) 1 swap SEALED-OVER ;
 \ END LEAN GENERATED SEALED
+\ The count slots at p are whole pages, sealed as those from id on.
+: SEALED-PAGES ( n ^u8 n -- ) {: id:n p:^ count:n :}
+   0 begin dup count < while {: at:n :}
+      at PAGE-BYTES * p + {: q:^ :} q PAGES@ {: pages:n :}
+      at pages + count > if E-CORRUPT throw then
+      id at + pages q SEALED-OVER at pages +
+   repeat drop ;
 
+\ count slots from id read into p, unchecked.
+: READ-SLOTS ( n n ^u8 -- ) {: id:n count:n p:^ :}
+   count PAGE-BYTES * {: len:n :}
+   id count p FETCHED if len STAT-READ-BYTES STAT+
+   else DATA id OFFSET p len READ-EXACT then
+   count STAT-PAGE-READS STAT+ ;
 \ BEGIN LEAN GENERATED READ-SEALED
 : READ-SEALED ( n ^u8 -- ) {: id:n p:^ :}
-   id p FETCHED if PAGE-BYTES STAT-READ-BYTES STAT+
-   else DATA id OFFSET p PAGE-BYTES READ-EXACT then
-   1 STAT-PAGE-READS STAT+
-   id p SEALED ;
+   id 1 p READ-SLOTS id p SEALED ;
 \ END LEAN GENERATED READ-SEALED
 
 \ BEGIN LEAN GENERATED READ-PAGE
@@ -1217,34 +1264,22 @@ HB-TARGET-LINUX? 0= [if]
 
 : CLEAR-PAGE ( ^u8 -- ) {: p:^ :} FRAME-BYTES 0 ?do 0 p i + c! loop ;
 
-\ Cleared before the write, tallied after it: a failed write holds no
-\ page and tallies none.
-\ BEGIN LEAN GENERATED FLUSH-RUN
-: FLUSH-RUN ( -- ) RUN-COUNT @ {: n:n :}
-   n 0= if exit then
-   0 RUN-COUNT !
-   RUN-FD @ >FD RUN-FIRST @ OFFSET RUN n PAGE-BYTES * >str PWRITE-EXACT
-   n STAT-PAGE-WRITES STAT+ n PAGE-BYTES * STAT-WRITE-BYTES STAT+ ;
-\ END LEAN GENERATED FLUSH-RUN
-
+\ The page at p, used bytes of head and data, cleared to its last slot's end,
+\ sealed as page id and written.
 \ BEGIN LEAN GENERATED WRITE-SEALED
 : WRITE-SEALED ( fd ^u8 n n -- ) {: f:fd p:^ id:n used:n :}
-   id MAX-PAGES > if 0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
+   used PAGES-OF {: pages:n :} pages PAGE-BYTES * {: len:n :}
+   id pages + 1- MAX-PAGES > if 0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
    PAGE-MAGIC PAGE-VERSION + p LE:U64! PAGE-VERSION p 8 + LE:U64!
    TREE-ID @ p 16 + LE:U64! id p 24 + LE:U64!
-   PAGE-BYTES used - {: left:n :}
+   len used - {: left:n :}
    p used + {: end:^ :}
    left 7 and 0 ?do 0 end i + c! loop
    end left 7 and + {: cells-at:^ :}
    left 3 rshift 0 ?do 0 cells-at i cells + LE:U64! loop
-   p 1 PAGE-CHECK p PAGE-BYTES 8 - + LE:U64!
-   RUN-COUNT @ 0<> if
-      RUN-FD @ f FD>N <> RUN-FIRST @ RUN-COUNT @ + id <> or if FLUSH-RUN then
-   then
-   RUN-COUNT @ 0= if f FD>N RUN-FD ! id RUN-FIRST ! then
-   p RUN RUN-COUNT @ PAGE-BYTES * + PAGE-BYTES BYTE-COPY 1 RUN-COUNT +!
-   RUN-COUNT @ RUN-PAGES = if FLUSH-RUN then
-   FLUSH-RUN ;
+   p pages PAGE-CHECK p len 8 - + LE:U64!
+   f id OFFSET p len >str PWRITE-EXACT
+   pages STAT-PAGE-WRITES STAT+ len STAT-WRITE-BYTES STAT+ ;
 \ END LEAN GENERATED WRITE-SEALED
 
 \ BEGIN LEAN GENERATED WRITE-PAGE
@@ -1360,18 +1395,21 @@ HB-TARGET-LINUX? 0= [if]
    code 0<> if code FILE-THROW then ;
 \ END LEAN GENERATED DURABLE
 
-\ Under the send gate: PAGES of k pages from first, read back from the
-\ cache f, sent (PUT-OUT).
-: PAGES-FRAME ( fd n n ^remote -- bool ) {: f:fd first:n k:n r:^remote :}
-   PAGES-KIND k PAGE-BYTES * 8 + r OUT-BUF HEAD!
+\ Under the send gate: PAGES of the whole pages among the k slots from first,
+\ read back from the cache f, sent (PUT-OUT); their slots counted.
+: PAGES-FRAME ( fd n n ^remote -- n bool ) {: f:fd first:n k:n r:^remote :}
+   r OUT-BUF HEAD-BYTES 8 + + {: at:^u8 :}
+   f first OFFSET at k PAGE-BYTES * PREAD-EXACT
+   at k WHOLE-PAGES {: n:n :}
+   PAGES-KIND n PAGE-BYTES * 8 + r OUT-BUF HEAD!
    first r OUT-BUF HEAD-BYTES + LE:U64!
-   f first OFFSET r OUT-BUF HEAD-BYTES 8 + + k PAGE-BYTES * PREAD-EXACT
-   HEAD-BYTES 8 + k PAGE-BYTES * + r PUT-OUT ;
-\ The served SYNC-PAGES (spec Commit's PAGES): the pages after
+   n  HEAD-BYTES 8 + n PAGE-BYTES * + r PUT-OUT ;
+\ The served SYNC-PAGES (spec Commit's PAGES): the slots after
 \ COMMITTED-END up to WORK-END, which SYNC-APPEND wrote into the cache f,
-\ sent FETCH-PAGES at a time, awaiting no answer. A halt due before a
-\ frame is served there, so the writer's END aborts the transaction. A
-\ lost session sends nothing, and the COMMIT that follows throws E-SESSION.
+\ sent in whole pages, at most FETCH-PAGES slots a frame, awaiting no
+\ answer. A halt due before a frame is served there, so the writer's END
+\ aborts the transaction. A lost session sends nothing, and the COMMIT that
+\ follows throws E-SESSION.
 : SEND-PAGES ( fd -- ) {: f:fd :}
    CACHE @ OWNER {: r:^remote :}
    COMMITTED-END @ 1+
@@ -1379,8 +1417,7 @@ HB-TARGET-LINUX? 0= [if]
       {: first:n :}
       0 TASK:HALT-UNWIND
       WORK-END @ first - 1+ FETCH-PAGES min {: k:n :}
-      r [: f first k r PAGES-FRAME ;] OUTGOING
-      first k +
+      first r [: f first k r PAGES-FRAME ;] OUTGOING +
    repeat drop ;
 \ The pages step's sync: a served handle's sends its pages (SEND-PAGES), so
 \ pages-synced means the server holds every page.
@@ -1656,14 +1693,8 @@ HB-TARGET-LINUX? 0= [if]
    id limit low high depth visit WALK id limit low high depth visit ;
 \ END LEAN GENERATED WALK-KEEP
 
-\ A packed page has the usual identity and checksum; its otherwise
-\ impossible level distinguishes it from a tree page. The count is bytes.
-\ A position is the one-based page number times PAGE-BYTES plus an offset
-\ into those bytes. A header (owner, kind, length) never straddles a page.
-PAGE-BYTES ENTRY-OFF - 8 - constant BODY-ROOM
-24 constant LEGACY-BODY-HEADER
-HEIGHT-LIMIT 1+ constant COMPACT-BODY-LEVEL
-
+\ A header (owner, kind, length) lies in one page, and every page of a body
+\ but its last is full.
 \ BEGIN LEAN GENERATED COMPACT HEADER
 : UINT-LEN ( n -- n )
    1 swap begin dup 128 >= while 7 rshift swap 1+ swap repeat drop ;
@@ -1686,9 +1717,10 @@ HEIGHT-LIMIT 1+ constant COMPACT-BODY-LEVEL
    BODY-USED @ 0= if exit then
    BODY-END @ NATIVE-COMPACTION:NEXT-PAGE {: new:n :}
    new 0= if 0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
-   BODY-USED @ COMPACT-BODY-LEVEL BODY-OUT COUNTS!
-   f BODY-OUT new ENTRY-OFF BODY-USED @ + WRITE-SEALED
-   new BODY-END ! 0 BODY-USED ! ;
+   ENTRY-OFF BODY-USED @ + {: used:n :} used PAGES-OF {: pages:n :}
+   BODY-USED @ pages LEVEL-OF BODY-OUT COUNTS!
+   f BODY-OUT new used WRITE-SEALED
+   new pages + 1- BODY-END ! 0 BODY-USED ! ;
 \ END LEAN GENERATED FLUSH-BODY
 
 \ BEGIN LEAN GENERATED START-BODY
@@ -1719,82 +1751,88 @@ HEIGHT-LIMIT 1+ constant COMPACT-BODY-LEVEL
    TX @ 1 = BODY-END @ 0<> and or and ;
 \ END LEAN GENERATED BODY-ENTRY?
 
-\ BEGIN LEAN GENERATED BODY-LIMIT
-: BODY-LIMIT ( -- n )
-   TX @ 1 = BODY-END @ 0<> and if
-      BODY-END @ BODY-USED @ 0<> if 1+ then
-   else COMMITTED-END @ 1- then ;
-\ END LEAN GENERATED BODY-LIMIT
+\ Whether the open transaction holds a body page not yet written, which will
+\ have the id after BODY-END.
+: OPEN-BODY? ( -- bool ) TX @ 1 = BODY-USED @ 0<> and ;
+\ The last slot written that a body page can have.
+\ BEGIN LEAN GENERATED BODY-LAST
+: BODY-LAST ( -- n )
+   TX @ 1 = BODY-END @ 0<> and if BODY-END @ else COMMITTED-END @ 1- then ;
+\ END LEAN GENERATED BODY-LAST
 
-\ BEGIN LEAN GENERATED BODY-PAGE
-: BODY-PAGE ( n -- ^u8 n n ) {: id:n :}
-   id 0 <= id BODY-LIMIT > or if E-CORRUPT throw then
-   TX @ 1 = id BODY-END @ 1+ = and BODY-USED @ 0<> and if
-      BODY-OUT ENTRY-OFF + BODY-USED @ COMPACT-BODY-LEVEL exit
+\ Body page id read into p and checked. A local handle's one read takes the
+\ slots the page can have; a served one's takes the first, whose head says
+\ how many more to fetch. A committed page ends by COMMITTED-END, whatever its
+\ head says, so no served read asks for a slot its pin does not reach.
+: READ-BODY-PAGE ( n ^u8 -- ) {: id:n p:^ :}
+   id COMMITTED-END @ > if BODY-LAST else COMMITTED-END @ then
+   id - 1+ {: most:n :}
+   CACHED? if 1 else BODY-PAGES most min then {: first:n :}
+   id first p READ-SLOTS
+   p BODY-PAGES@ {: pages:n :}
+   pages most > if E-CORRUPT throw then
+   pages first > if
+      id first + pages first - p first PAGE-BYTES * + READ-SLOTS
    then
+   id pages p SEALED-OVER ;
+\ The data of body page id, where it is lent until the next read, and its
+\ bytes.
+\ BEGIN LEAN GENERATED BODY-PAGE
+: BODY-PAGE ( n -- ^u8 n ) {: id:n :}
+   OPEN-BODY? id BODY-END @ 1+ = and if BODY-OUT ENTRY-OFF + BODY-USED @ exit then
+   id 0 <= id BODY-LAST > or if E-CORRUPT throw then
    id BODY? id OWN? or if id MAPPED else
       BODY-IN {: buf:^ :}
       buf 24 + LE:U64@ id <> if
-         [: id buf READ-SEALED ;] catch dup 0<> if 0 buf 24 + LE:U64! throw then drop
-         buf LEVEL@ HEIGHT-LIMIT >= if id BODY! then
+         [: id buf READ-BODY-PAGE ;] catch dup 0<> if 0 buf 24 + LE:U64! throw then drop
+         id BODY!
       then buf
    then {: p:^ :}
-   p LEVEL@ dup HEIGHT-LIMIT <> if
-      COMPACT-BODY-LEVEL <> ROOT-VERSION @ COMPACT-RECORD-VERSION =
-      TX @ 1 = BODY-END @ 0<> and or 0= or if E-CORRUPT throw then
-   else drop then
-   p COUNT@ dup 0= swap BODY-ROOM > or if E-CORRUPT throw then
-   p ENTRY-OFF + p COUNT@ p LEVEL@ ;
+   p ENTRY-OFF + p COUNT@ ;
 \ END LEAN GENERATED BODY-PAGE
 
-\ Return kind, payload length, offset of first byte, and page encoding.
+\ Return kind, payload length and offset of first byte.
 \ BEGIN LEAN GENERATED BODY-HEAD
-: BODY-HEAD ( n n -- n n n n ) {: key:n pos:n :}
+: BODY-HEAD ( n n -- n n n ) {: key:n pos:n :}
    VIEW 2drop key pos BODY-ENTRY? 0= if E-CORRUPT throw then
-   pos PAGE-BYTES / BODY-PAGE {: p:^ used:n level:n :}
-   pos PAGE-BYTES mod {: off:n :}
+   pos BODY-BYTES / {: id:n :} pos BODY-BYTES mod {: off:n :}
+   id BODY-PAGE {: p:^ used:n :}
    used off <= if E-CORRUPT throw then
    p off + {: h:^ :} used off - {: room:n :}
-   level COMPACT-BODY-LEVEL = if
-      h room UINT@ {: owner:n a:n :}
-      owner key <> if E-CORRUPT throw then
-      h a + room a - UINT@ {: kind:n b:n :} a b + {: at:n :}
-      h at + room at - UINT@ {: size:n c:n :}
-      kind size off at c + +
-   else
-      room LEGACY-BODY-HEADER < if E-CORRUPT throw then
-      h LE:U64@ key <> if E-CORRUPT throw then
-      h 8 + LE:U64@ h 16 + LE:U64@ off LEGACY-BODY-HEADER +
-   then {: kind:n size:n start:n :}
+   h room UINT@ {: owner:n a:n :}
+   owner key <> if E-CORRUPT throw then
+   h a + room a - UINT@ {: kind:n b:n :} a b + {: at:n :}
+   h at + room at - UINT@ {: size:n c:n :}
+   off at c + + {: start:n :}
    kind 0 <= size 0< or if E-CORRUPT throw then
    size used start - > if
-      used BODY-ROOM <> size BODY-LIMIT pos PAGE-BYTES / - BODY-ROOM * used start - + > or
+      BODY-LAST OPEN-BODY? if 1+ then id - BODY-PAGES / {: later:n :}
+      used BODY-ROOM <> size later BODY-ROOM * used start - + > or
       if E-CORRUPT throw then
    then
-   kind size start level ;
+   kind size start ;
 \ END LEAN GENERATED BODY-HEAD
 
 public
-: BODY-INFO ( n n -- n n ) BODY-HEAD 2drop ;
+: BODY-INFO ( n n -- n n ) BODY-HEAD drop ;
 
 private
 \ BEGIN LEAN GENERATED CHUNKS
-: CHUNKS ( R n n n n [ R str -- R ] -- R ) {: pos:n size:n start:n encoding:n visit :}
-   pos PAGE-BYTES / start size
+: CHUNKS ( R n n n [ R str -- R ] -- R ) {: pos:n size:n start:n visit :}
+   pos BODY-BYTES / start size
    begin dup 0 > while {: id:n off:n left:n :}
-      id BODY-PAGE {: p:^ used:n level:n :}
-      level encoding <> if E-CORRUPT throw then
+      id BODY-PAGE {: p:^ used:n :}
       used off left NATIVE-COMPACTION:READ-CHUNK {: take:n :}
       take 0< if E-CORRUPT throw then
       take 0<> if p off + take >str visit execute then
-      id 1+ 0 left take -
+      id BODY-PAGES + 0 left take -
    repeat 2drop drop ;
 \ END LEAN GENERATED CHUNKS
 
 \ BEGIN LEAN GENERATED BODY-CHUNKS
 : BODY-CHUNKS ( R n n [ R str -- R ] -- R ) {: key:n pos:n visit :}
-   key pos BODY-HEAD {: kind:n size:n start:n encoding:n :}
-   pos size start encoding visit CHUNKS ;
+   key pos BODY-HEAD {: kind:n size:n start:n :}
+   pos size start visit CHUNKS ;
 \ END LEAN GENERATED BODY-CHUNKS
 
 \ BEGIN LEAN GENERATED COPY-BODY
@@ -1818,8 +1856,8 @@ public
 
 \ BEGIN LEAN GENERATED READ-BODY
 : READ-BODY ( n n ^u8 n -- n n ) {: key:n pos:n dst:^ cap:n :}
-   key pos BODY-HEAD {: kind:n size:n start:n encoding:n :}
-   size cap <= if 0 pos size start encoding [: dst READ-PART ;] CHUNKS drop then
+   key pos BODY-HEAD {: kind:n size:n start:n :}
+   size cap <= if 0 pos size start [: dst READ-PART ;] CHUNKS drop then
    kind size ;
 \ END LEAN GENERATED READ-BODY
 
@@ -1829,7 +1867,7 @@ public
 \ page and place follow from its offset. A negative offset or length, or a
 \ range past the body's end, is E-RANGE, its text the range and the length.
 : BODY-RANGE ( R n n n n [ R str -- R ] -- R ) {: key:n pos:n off:n len:n visit :}
-   key pos BODY-HEAD {: kind:n size:n start:n encoding:n :}
+   key pos BODY-HEAD {: kind:n size:n start:n :}
    off 0< len 0< or off size len - > or if
       REASON:OPEN s" asked bytes " REASON:APPEND off FMT:INT$ REASON:APPEND
       s"  to " REASON:APPEND off len + FMT:INT$ REASON:APPEND
@@ -1837,10 +1875,10 @@ public
       s"  bytes" REASON:APPEND E-RANGE REASON:STOP
    then
    BODY-ROOM start - {: first:n :}
-   pos PAGE-BYTES / {: id:n :}
+   pos BODY-BYTES / {: id:n :}
    off first < if id start off +
-   else off first - BODY-ROOM /mod id 1+ + swap then {: page:n at:n :}
-   page PAGE-BYTES * len at encoding visit CHUNKS ;
+   else off first - BODY-ROOM /mod 1+ BODY-PAGES * id + swap then {: page:n at:n :}
+   page BODY-BYTES * len at visit CHUNKS ;
 
 private
 \ Checks the visible tree below id: child levels and minima, disjoint
@@ -1877,7 +1915,7 @@ private
 \ END LEAN GENERATED VERIFY-NODE
 
 \ Distribute pages evenly (for 29 slots, every nonroot page has at least 15).
-\ Input count is at most 2^54-1 (MAX-PAGES), so the ceiling addition
+\ Input count is at most 2^51-1 (MAX-PAGES), so the ceiling addition
 \ cannot overflow a signed machine cell; 30 rows split evenly as 15 + 15.
 \ BEGIN LEAN GENERATED GROUPS
 : GROUPS ( n -- n ) MAX-COUNT 1- + MAX-COUNT / ;
@@ -1973,34 +2011,38 @@ private
 \ END LEAN GENERATED FLUSH-DENSE
 
 \ BEGIN LEAN GENERATED COPY-PAGE
-\ Compute the exact body frontier and row count in source-key order. The
-\ final partially filled body page counts once, across all source leaves.
+\ Compute the exact body frontier and row count in source-key order: the full
+\ body pages behind, and the bytes in the one being filled. A page START-BODY
+\ ends with no room for a header needs BODY-PAGES slots as a full one does.
 : COPY-PLAN-DIM ( n n n n n n -- n n n )
    {: rows:n pages:n used:n key:n kind:n size:n :}
    key UINT-LEN kind UINT-LEN + size UINT-LEN + {: hdr:n :}
    rows 1+ used hdr + BODY-ROOM > if pages 1+ 0 else pages used then
    hdr + size + 1- dup BODY-ROOM / rot + swap BODY-ROOM mod 1+ ;
+\ The slots of that many full body pages and a last one of used bytes, if any.
+: COPY-BODY-SLOTS ( n n -- n ) {: pages:n used:n :}
+   pages BODY-PAGES * used 0<> if used ENTRY-OFF + PAGES-OF + then ;
 : COPY-PLAN-ROW ( n n n n n -- n n n ) {: rows:n pages:n used:n key:n val:n :}
    key val BODY-ENTRY? if
       rows pages used key key val BODY-INFO COPY-PLAN-DIM
    else rows 1+ pages used then ;
 : COPY-PLAN ( n -- n n ) {: id:n :}
    0 0 0 id COMMITTED-END @ 0 0 -1 0 false ['] COPY-PLAN-ROW VERIFY-ROWS
-   0<> if 1+ then ;
+   COPY-BODY-SLOTS ;
 
 \ Verify and count in one preflight traversal, still before creating the
 \ shadow. Each body head is decoded once; CHUNKS verifies every source
 \ frame. Reuse the bulk scratch cells only while IDLE owns the handle.
 : COPY-VERIFY-ROW ( n n n n n -- n n n ) {: rows:n pages:n used:n key:n val:n :}
    key val BODY-ENTRY? if
-      key val BODY-HEAD {: kind:n size:n start:n encoding:n :}
-      val size start encoding [: drop ;] CHUNKS
+      key val BODY-HEAD {: kind:n size:n start:n :}
+      val size start [: drop ;] CHUNKS
       rows pages used key kind size COPY-PLAN-DIM
    else rows 1+ pages used then ;
 : COPY-VERIFY-PLAN ( -- )
    0 0 0 COMMITTED-ROOT @ COMMITTED-END @ 0 0 -1 0 false
    ['] COPY-VERIFY-ROW VERIFY-ROWS
-   0<> if 1+ then BULK-LEVEL ! BULK-PREVIOUS ! ;
+   COPY-BODY-SLOTS BULK-LEVEL ! BULK-PREVIOUS ! ;
 
 \ The root must be the final physical page, including for an empty tree.
 : COPY-TREE-PAGES ( n -- n )
@@ -3775,7 +3817,7 @@ public
 \ ---- the served store: DB:SERVE, the server's side of a client's session ----
 \ Its wire is stated with its constants, before the client's words.
 private
-\ The session's buffer: each frame read, a PAGES chunk of FETCH-PAGES pages
+\ The session's buffer: each frame read, the FETCH-PAGES slots of a PAGES
 \ the longest, and each FETCHED sent, its head before its pages.
 FETCH-PAGES PAGE-BYTES * 32 + constant CLIENT-BUF-BYTES
 \ The session's names: the store's name, then its directory, pages and root;
@@ -3872,8 +3914,8 @@ STRUCTURE pair DERIVE addr
 \     the pair pinned for the TURN's id; holding stored, then GRANTED
 \     sent--> holding
 \   waiting --END: the task halted, joined and freed--> none
-\   holding --PAGES: each chunk handed to the task, the connection waiting
-\     until the state is no longer paging--> paging
+\   holding --PAGES: its slots, one chunk, handed to the task, the
+\     connection waiting until the state is no longer paging--> paging
 \   paging --TX-BEGIN when TX = 0; each page passing SEALED at the id after
 \     WORK-END; the chunk written with pwrite, WORK-END advanced--> holding
 \   holding --COMMIT handed to the task; no wait--> committing
@@ -4551,8 +4593,8 @@ TASK:FACILITY RELEASES-LOCK
    c CLIENT-LEASES @ i VEC:AT LEASE-TOKEN @ {: token:n :}
    i c CUT-LEASE
    c [: token c DROP-PAIR ;] PINNING ;
-\ FETCHED for id under the send gate: count pages, at most FETCH-PAGES, of
-\ descriptor f from page first, read with pread into the buffer after the
+\ FETCHED for id under the send gate: count slots, at most FETCH-PAGES, of
+\ descriptor f from slot first, read with pread into the buffer after the
 \ frame's head and written with it.
 : STREAM ( n n n n ^client -- ) {: id:n f:n first:n count:n c:^ :}
    c CLIENT-BUF @ {: p:^u8 :}
@@ -4560,14 +4602,14 @@ TASK:FACILITY RELEASES-LOCK
    f >FD first OFFSET p HEAD-BYTES 8 + + count PAGE-BYTES * PREAD-EXACT
    p HEAD-BYTES 8 + count PAGE-BYTES * + >str c TRANSMIT ;
 \ Under the pin gate: the descriptor of the pair at token, held for one
-\ more lease while it streams, once the FETCH of count pages from first
+\ more lease while it streams, once the FETCH of count slots from first
 \ passes its checks.
 : FETCH-HOLD ( n n n ^client -- n ) {: token:n first:n count:n c:^ :}
    token c PAIR-INDEX {: i:n :}
    i 0 < if s" protocol violation: FETCH names a token no pin holds" VIOLATION then
    c CLIENT-PAIRS @ i VEC:AT {: pr:^pair :}
    first 1 < count 1 < or count FETCH-PAGES > or if
-      s" protocol violation: FETCH asks for no page, or more than FETCH-PAGES pages" VIOLATION
+      s" protocol violation: FETCH asks for no slot, or more than FETCH-PAGES slots" VIOLATION
    then
    first pr PAIR-END @ > first count + 1- pr PAIR-END @ > or if
       s" protocol violation: FETCH reaches past the end its pins gave" VIOLATION
@@ -4628,8 +4670,8 @@ TASK:FACILITY RELEASES-LOCK
    code E-CORRUPT = if check VIOLATION then
    code 0<> if code throw then ;
 \ paging, in the writer's handle: TX-BEGIN when TX = 0; each page of the
-\ chunk at the buffer's start passing SEALED at its id, from the one after
-\ WORK-END; the chunk written there with pwrite, WORK-END advanced.
+\ chunk at the buffer's start whole and passing SEALED at its id, from the
+\ one after WORK-END; the chunk written there with pwrite, WORK-END advanced.
 : TAKE-PAGES ( ^client -- ) {: c:^ :}
    TX @ 0= if TX-BEGIN then
    c CLIENT-WFIRST @ WORK-END @ 1+ <> if
@@ -4637,8 +4679,8 @@ TASK:FACILITY RELEASES-LOCK
    then
    c CLIENT-WCOUNT @ {: k:n :}  c CLIENT-BUF @ {: p:^u8 :}
    WORK-END @ k + MAX-PAGES > if 0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
-   [: k 0 ?do WORK-END @ 1+ i + p i PAGE-BYTES * + SEALED loop ;]
-   s" protocol violation: a page PAGES sent fails SEALED at its id" CHECKED
+   [: WORK-END @ 1+ p k SEALED-PAGES ;]
+   s" protocol violation: a page PAGES sent is cut or fails SEALED at its id" CHECKED
    DATA WORK-END @ PAGE-BYTES * p k PAGE-BYTES * >str PWRITE-EXACT
    k WORK-END +!  k STAT-PAGE-WRITES STAT+  k PAGE-BYTES * STAT-WRITE-BYTES STAT+ ;
 \ committing, in the writer's handle: the record at p, ROOT-BYTES long by
@@ -4763,29 +4805,22 @@ TASK:FACILITY RELEASES-LOCK
    c CLIENT-BUF @ LE:U64@ c CLIENT-WID !  c TURN-LINE
    s W-NONE = if c START-WRITER exit then
    W-IDLE W-WAITING c HAND 0= if c THREW then ;
-\ PAGES: each chunk of at most FETCH-PAGES pages read into the buffer and
-\ handed to the holding writer task, the connection waiting until it is
-\ written or the task has gone.
+\ PAGES: its slots read into the buffer and handed to the holding writer
+\ task, the connection waiting until they are written or the task has gone.
 : SERVE-PAGES ( n ^client -- ) {: len:n c:^ :}
-   len 8 PAGE-BYTES + < len 8 - PAGE-BYTES mod 0<> or if
-      s" protocol violation: PAGES is not a first page id and whole pages" VIOLATION
+   len 8 - PAGE-BYTES / {: count:n :}
+   count 1 < count FETCH-PAGES > or len count PAGE-BYTES * 8 + <> or if
+      s" protocol violation: PAGES is not a first slot and 1 to FETCH-PAGES slots" VIOLATION
    then
    c WSTATE@ W-HOLDING <> if
       s" protocol violation: PAGES while the session's writer does not hold the turn" c UNTAKEN
    then
    c CLIENT-BUF @ 8 c RECEIVE 0= if exit then
-   c CLIENT-BUF @ LE:U64@ {: first:n :}
-   len 8 - PAGE-BYTES / {: count:n :}
-   0 begin dup count < while
-      {: done:n :}
-      count done - FETCH-PAGES min {: k:n :}
-      c CLIENT-BUF @ k PAGE-BYTES * c RECEIVE 0= if exit then
-      first done + c CLIENT-WFIRST !  k c CLIENT-WCOUNT !
-      W-HOLDING W-PAGING c HAND 0= if c THREW then
-      W-PAGING c AWAIT-NOT  c THREW
-      k c CLIENT-RECEIVED +!
-      done k +
-   repeat drop ;
+   c CLIENT-BUF @ LE:U64@ c CLIENT-WFIRST !  count c CLIENT-WCOUNT !
+   c CLIENT-BUF @ count PAGE-BYTES * c RECEIVE 0= if exit then
+   W-HOLDING W-PAGING c HAND 0= if c THREW then
+   W-PAGING c AWAIT-NOT  c THREW
+   count c CLIENT-RECEIVED +! ;
 \ COMMIT: its id and record handed to the holding writer task.
 : SERVE-COMMIT ( ^client -- ) {: c:^ :}
    c WSTATE@ W-HOLDING <> if

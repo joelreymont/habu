@@ -11,7 +11,7 @@ private
 EXPORT DB:COPY-COST
 EXPORT DB:COMMITTED-ROOT
 1024 constant MAX-ROWS
-8192 constant MAX-BYTES
+12288 constant MAX-BYTES
 TYPED-VARIABLE CONFIG PROP:config
 create WRITER DB:HANDLE-BYTES allot
 create READER DB:HANDLE-BYTES allot
@@ -58,10 +58,10 @@ variable CHECKS
    draw 1 = if 1 exit then
    draw 2 = if 127 exit then
    draw 3 = if 128 exit then
-   draw 4 = if 457 exit then
-   draw 5 = if 464 exit then
-   draw 6 = if 465 exit then
-   draw 7 = if 928 exit then
+   draw 4 = if 4041 exit then
+   draw 5 = if 4048 exit then
+   draw 6 = if 4049 exit then
+   draw 7 = if 8096 exit then
    MAX-BYTES 1+ PROP:RND% ;
 : BYTES$ ( n n -- str ) {: seed:n len:n :}
    len 0 ?do seed i 131 * + i 7 / xor 255 and >U8 BYTES i + c! loop
@@ -135,15 +135,15 @@ variable CHECKS
    DB:VERIFY
    118 0 do
       i 128 + DB:GET CHECK {: pos:n :}
-      i 128 + pos OUT 455 DB:READ-BODY 455 = CHECK 1 = CHECK
-      OUT 455 >str 17 455 BYTES$ STR:= CHECK
+      i 128 + pos OUT 4039 DB:READ-BODY 4039 = CHECK 1 = CHECK
+      OUT 4039 >str 17 4039 BYTES$ STR:= CHECK
       i 246 + DB:GET CHECK {: empty:n :}
       i 246 + empty DB:BODY-INFO 0= CHECK 1 = CHECK
    loop ;
 : PACKED-SEED ( -- )
    PATHS DB:CREATE-STORE
    [: [: DB:DENSE-BOOTSTRAP
-      118 0 do i 128 + 1 17 455 BYTES$ DB:PUT-BODY
+      118 0 do i 128 + 1 17 4039 BYTES$ DB:PUT-BODY
          i 246 + 1 s" " DB:PUT-BODY loop ;] DB:WITH-TRANSACTION
       PACKED-PAIRS ;] ['] DB:CLOSE finally ;
 \ Key-order body packing may use one extra page on a source whose
