@@ -183,14 +183,6 @@ create MAKER DB:HANDLE-BYTES allot
 
 variable CALLS     \ the maintenance callback's calls
 variable HELD      \ set once the case's write holds the turn
-create ORPHAN-AT PATH-CAP allot
-variable ORPHAN-U
-: ORPHAN$ ( -- str ) ORPHAN-AT ORPHAN-U @ >str ;
-
-\ The pages file of the pair a store with no selector does not use, which a
-\ collection removes (RETIRE-INACTIVE).
-: ORPHAN-SETUP ( -- )
-   DIR$ s" root.native-1.pages" ORPHAN-AT FS:JOIN-PATH ORPHAN-U ! ;
 
 \ Answers more work on its first call, so the collector calls it again on
 \ its next pass, after its first collection; that call writes once the
@@ -218,18 +210,21 @@ variable ORPHAN-U
 \ The bulk write's GC-SIGNAL wakes the collector while its callback waits
 \ for HELD; the callback's write then queues behind HOLD-BODY's, and
 \ AWAIT's TASK:WAIT takes that wake before it parks. The collection the
-\ signal asked for still runs on the collector's same pass and removes the
-\ orphan; a collector that took the wake as the request does not collect
-\ until another wake reaches its park, and the case hangs at its last POLL.
+\ signal asked for still runs on the collector's same pass and publishes its
+\ copy of the bulk write's half-full leaves, so the store's root becomes the
+\ selector, which it stays; a collector that took the wake as the request does
+\ not collect until another wake reaches its park, and the case hangs at its
+\ last POLL.
+32 constant SELECTOR-SIZE
 : SIGNAL-CASE ( -- )
    s" a collection request outlives a wake the turn's wait takes" T-LABEL
-   0 CALLS !  0 HELD !  ORPHAN-SETUP
+   0 CALLS !  0 HELD !
    TDB ['] MAINT DB:START-GC-WITH
    [: [: CALLS atomic@ 2 >= ;] TEST-WAIT:POLL
-      ORPHAN$ s" " FS:WRITE-ALL
+      ROOT$ FS:FILE-SIZE SELECTOR-SIZE <> TTRUE
       ['] BULK-BODY TURN-UPDATE
       ['] HOLD-BODY TURN-WRITE
-      [: ORPHAN$ FS:EXISTS? 0= ;] TEST-WAIT:POLL ;]
+      [: ROOT$ FS:FILE-SIZE SELECTOR-SIZE = ;] TEST-WAIT:POLL ;]
    [: TDB DB:STOP-GC ;] finally ;
 
 \ A write whose body throws gives the turn back: the next write runs.
