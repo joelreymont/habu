@@ -274,7 +274,10 @@ CAST: >EXTENT-CELL ( ^n -- ^^extent )
 \ valid while DATA is one file: no committed page in it ever changes.
 : LAST-ROOT ( -- ^n ) 16 SCRATCH ;
 : LAST-LEAF ( -- ^n ) 17 SCRATCH ;
-SCRATCH-OFFSET 18 cells + constant BODY-OFFSET
+\ Which attachment to a map this is, no other's in this process; 0 while the
+\ handle has none.
+: ATTACHMENT ( -- ^n ) 18 SCRATCH ;
+SCRATCH-OFFSET 19 cells + constant BODY-OFFSET
 : BODY-OUT ( -- ^u8 ) ACTIVE BODY-OFFSET + ;
 : BODY-IN ( -- ^u8 ) BODY-OUT PAGE-BYTES + ;
 \ The sealed pages WRITE-SEALED holds, RUN-COUNT of them for ids from
@@ -707,7 +710,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    then
    MAP? 0= if exit then
    MAP @ {: m:^map :}
-   0 13 SCRATCH ! 0 6 SCRATCH !
+   0 13 SCRATCH ! 0 6 SCRATCH ! 0 ATTACHMENT !
    [: m DROP-PIN ;] GATED ;
 \ GROW of the handle's map for page id; its EXTENT then the map's newest.
 : REACH ( n -- ) {: id:n :}
@@ -723,12 +726,15 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    repeat drop
    COMMITTED-END @ EXTENT-PAGES 0 > 0= if NULL-PTR exit then
    COMMITTED-END @ TREE-ID @ dev ino MAKE-MAP MAPS @ over MAP-NEXT ! dup MAPS ! ;
+\ The attachments made so far, under MAP-GATE.
+variable ATTACHES
 \ The handle, which has no map, attached to its file's map (FILE-MAP), if
 \ any, and pinned, GROW asked to cover COMMITTED-END.
 : TAKE-MAP ( -- )
    DATA ['] FS:FD-STAT FILE-CALL FS:STAT-DEV@ FS:STAT-INO@ {: dev:n ino:n :}
    [: dev ino FILE-MAP dup NULL-PTR <> if
          dup COMMITTED-END @ GROW 1 over MAP-PINS +! dup MAP ! MAP-NEWEST @ EXTENT !
+         1 ATTACHES +! ATTACHES @ ATTACHMENT !
       else drop then ;] GATED ;
 \ Page id's kinds byte, NULL-PTR past COMMITTED-END or where no map covers
 \ it; the first call attaches the handle, and an id past EXTENT REACHes.
