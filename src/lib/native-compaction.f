@@ -1,6 +1,4 @@
 \ Generated from lean-habu CompactionStep.lean and Compactor.lean. Do not edit.
-\ NEXT-PAGE, HEADER-FITS, POSITION, CHUNK and READ-CHUNK are written by hand:
-\ lean-habu states body pages of one slot, 464 bytes of data at 512 a page.
 package NATIVE-COMPACTION public
 : STEP ( n n n -- n n n )
    {: v0:n v1:n v2:n :} 
