@@ -31,6 +31,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/fs-lock.f
 require src/lib/fs-list.f
+require src/lib/fs-anchored.f
 require src/lib/time.f
 require src/lib/net/tcp4.f                          \ the bound socket's listener
 require src/lib/net/unix.f                          \ the bound Unix socket
@@ -1392,6 +1393,95 @@ public
    s" boxed" FMT-MODE-0600 PRIVATE-IS
    PRIVATE-OUT$ FS:REMOVE-FILE
    PRIVATE-DIR$ FS:REMOVE-DIR ;
+
+private
+create MOVED-DIR-BUF PATH-CAP allot
+variable MOVED-DIR-U
+create MOVED-OUT-BUF PATH-CAP allot
+variable MOVED-OUT-U
+variable PUBLISH-FD
+create DEST-BUF PATH-CAP allot
+variable DEST-U
+
+: MOVED-DIR$ ( -- str ) MOVED-DIR-BUF MOVED-DIR-U @ >str ;
+: MOVED-OUT$ ( -- str ) MOVED-OUT-BUF MOVED-OUT-U @ >str ;
+: DEST$ ( -- str ) DEST-BUF DEST-U @ >str ;
+
+: PUBLISH-SLASHED ( -- )
+   PUBLISH-FD @ >FD s" sub/out.txt" s" slashed" FS:PUBLISH-AT ;
+
+\ The mode is restored before any assert.
+: PUBLISH-DENIED ( -- )
+   s" FS:PUBLISH-AT in a 0500 directory: E-FS-OPEN, EACCES" T-LABEL
+   PRIVATE-DIR$ FMT-MODE-0500 FS:CHMOD-MODE
+   [: PUBLISH-FD @ >FD s" out.txt" s" denied" FS:PUBLISH-AT ;] catch FS:ERRNO
+   {: code:n cause:n :}
+   PRIVATE-DIR$ FMT-MODE-0755 FS:CHMOD-MODE
+   code E-FS-OPEN T=
+   cause FMT-EACCES T=
+   E-FS-OPEN
+   s" cannot make a temporary file for `out.txt` in an open directory: Permission denied"
+   FMT-STATED ;
+
+: PUBLISH-ONTO-DIR ( -- )
+   s" FS:PUBLISH-AT onto a directory: E-FS-IO, EISDIR" T-LABEL
+   PRIVATE-DIR$ s" dest" DEST-BUF FS:JOIN-PATH DEST-U !
+   DEST$ FS:MAKE-DIR
+   [: PUBLISH-FD @ >FD s" dest" s" over" FS:PUBLISH-AT ;] E-FS-IO TTHROWSQ
+   FS:ERRNO FS:EISDIR T=
+   E-FS-IO s" cannot rename the temporary file onto `dest`: Is a directory"
+   FMT-STATED
+   DEST$ FS:REMOVE-DIR ;
+
+public
+\ FS:PUBLISH-AT replaces a file in a directory FS:OPEN-DIR opened, whole
+\ and 0600, and rejects a name with a separator, . and .., and on Windows one
+\ holding :. Once the directory is renamed and a new one made at its old path,
+\ a publish lands in the renamed one only.
+\ Each directory's removal proves no sibling stayed.
+: PUBLISH-IN-DIR ( -- )
+   FMT-ROOT$ s" publish" PRIVATE-DIR-BUF FS:JOIN-PATH PRIVATE-DIR-U !
+   PRIVATE-DIR$ s" out.txt" PRIVATE-OUT-BUF FS:JOIN-PATH PRIVATE-OUT-U !
+   FMT-ROOT$ s" published" MOVED-DIR-BUF FS:JOIN-PATH MOVED-DIR-U !
+   MOVED-DIR$ s" out.txt" MOVED-OUT-BUF FS:JOIN-PATH MOVED-OUT-U !
+   PRIVATE-DIR$ FS:MAKE-DIR
+   PRIVATE-DIR$ FS:ATOMIC-TARGET FS:OPEN-DIR {: dir:fd :}
+   dir FD>N PUBLISH-FD !
+   s" FS:PUBLISH-AT makes a new file 0600" T-LABEL
+   dir s" out.txt" s" first" FS:PUBLISH-AT
+   s" first" FMT-MODE-0600 PRIVATE-IS
+   s" FS:PUBLISH-AT replaces a longer 0644 file whole, 0600" T-LABEL
+   PRIVATE-OUT$ s" an older and longer body" FS:WRITE-ALL
+   PRIVATE-OUT$ FS:MODE-0644 FS:CHMOD-MODE
+   dir s" out.txt" s" second" FS:PUBLISH-AT
+   s" second" FMT-MODE-0600 PRIVATE-IS
+   s" FS:PUBLISH-AT rejects a name with a separator: E-FS-PATH" T-LABEL
+   [: PUBLISH-SLASHED ;] E-FS-PATH TTHROWSQ
+   E-FS-PATH s" the name `sub/out.txt` is not one component" FMT-STATED
+   s" FS:PUBLISH-AT rejects the name .: E-FS-PATH" T-LABEL
+   [: PUBLISH-FD @ >FD s" ." s" dot" FS:PUBLISH-AT ;] E-FS-PATH TTHROWSQ
+   s" FS:PUBLISH-AT rejects the name ..: E-FS-PATH" T-LABEL
+   [: PUBLISH-FD @ >FD s" .." s" dots" FS:PUBLISH-AT ;] E-FS-PATH TTHROWSQ
+   HB-TARGET-WINDOWS? if
+      s" FS:PUBLISH-AT rejects a name holding : on Windows: E-FS-PATH" T-LABEL
+      [: PUBLISH-FD @ >FD s" a:b" s" stream" FS:PUBLISH-AT ;] E-FS-PATH
+      TTHROWSQ
+   then
+   HB-TARGET-WINDOWS? 0= if PUBLISH-DENIED then
+   PUBLISH-ONTO-DIR
+   s" FS:PUBLISH-AT lands in the renamed directory, not at its old path" T-LABEL
+   PRIVATE-DIR$ MOVED-DIR$ FS:RENAME-FILE
+   PRIVATE-DIR$ FS:MAKE-DIR
+   dir s" out.txt" s" moved" FS:PUBLISH-AT
+   PRIVATE-OUT$ FS:EXISTS? TFALSE
+   MOVED-OUT$ FMT-READ-BUF 64 FS:READ-ALL 5 T=
+   FMT-READ-BUF 5 >str s" moved" T$=
+   MOVED-OUT$ FS:STAT-MODE FMT-MODE-PERM and FMT-MODE-0600 T=
+   T-LABEL-CLEAR
+   dir FD>N FS:CLOSE-FD 0 T=
+   PRIVATE-DIR$ FS:REMOVE-DIR
+   MOVED-OUT$ FS:REMOVE-FILE
+   MOVED-DIR$ FS:REMOVE-DIR ;
 ;package
 
 package FS-TEST
@@ -3339,6 +3429,7 @@ public
    FS-TEST:ATOMIC-SEARCH-DIR
    FS-TEST:ATOMIC-PRIVATE
    FS-TEST:ATOMIC-CREATE
+   FS-TEST:PUBLISH-IN-DIR
    FS-TEST:CREATE-MANY
    FS-TEST:CREATE-MANY-THROW
    FS-TEST:CREATE-MANY-KEYED

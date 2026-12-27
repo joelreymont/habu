@@ -7,7 +7,8 @@
 \ An atomic write stages its file as `.tmp-<key>-<seed>-<attempt>` in its
 \ destination D's directory, FS:STAGE-CACHED in its dir: key the SHA-256 of D's
 \ last name as FS:ATOMIC-TARGET answers it (FS:RESERVE-SIBLING's and
-\ FS:STAGE-CACHED's path as given) in 64 lowercase hex digits, then 19 seed and
+\ FS:STAGE-CACHED's path and FS:PUBLISH-AT's name as given) in 64 lowercase
+\ hex digits, then 19 seed and
 \ 2 attempt digits, zero-padded: 92 bytes for every seed and name. A writer
 \ killed mid-write leaves its sibling. An owner that keeps every other write
 \ into a directory out may remove every `.tmp-` entry there; one that keeps
@@ -791,10 +792,24 @@ private
    OS-FILE:ERRNO {: e:n :}
    e EMFILE = e ENFILE = or ;
 
-\ Create the sibling in dir, which path names, exclusively, its name staged
-\ for SIBLING-Z: its length and descriptor; with spare?, 0 -1 if none is free.
-: ATOMIC-RESERVE ( n str str n n bool -- n n )
-   {: dir path:str key:str seed mode spare?:bool :}
+\ After a failed create of a sibling, OS-FILE:ERRNO its cause: the code with
+\ "cannot make a temporary file in `PATH`: why" or, for an empty path, a
+\ descriptor's, "cannot make a temporary file for `NAME` in an open directory:
+\ why".
+: RESERVE-FAIL ( str str n -- ) {: path:str name:str code:n :}
+   OS-FILE:ERRNO {: cause:n :}
+   path STR:LEN 0<> if
+      s" make a temporary file in" path cause code CANNOT-STOP
+   then
+   s" make a temporary file for" name CANNOT-BEGIN
+   s"  in an open directory" REASON:APPEND
+   cause code CANNOT-END ;
+
+\ Create base's sibling in dir exclusively, its name staged for SIBLING-Z: its
+\ length and descriptor; with spare?, 0 -1 if none is free. Its errors name
+\ path, or base as RESERVE-FAIL says.
+: ATOMIC-RESERVE ( n str str str n n bool -- n n )
+   {: dir path:str base:str key:str seed mode spare?:bool :}
    0 begin dup ATOMIC-RETRIES < while
       dup {: attempt:n :}
       s" " key seed attempt BUILD-SIBLING {: name:str :}
@@ -802,10 +817,10 @@ private
       dir name STR:DATA EXCL-WRITE-FLAGS mode OS-FILE:OPEN-AT {: fd:n :}
       fd 0 >= if drop name STR:LEN fd exit then
       spare? NO-DESCRIPTOR? and if drop 0 -1 exit then
-      OS-FILE:ERRNO EEXIST <> if path SIBLING-AT-FAIL then
+      OS-FILE:ERRNO EEXIST <> if path base E-FS-OPEN RESERVE-FAIL then
       1+
    repeat drop
-   s" make a temporary file in" path OS-FILE:ERRNO E-FS-IO CANNOT-STOP ;
+   path base E-FS-IO RESERVE-FAIL ;
 
 : ATOMIC-SYNC ( n -- n ) dup OS-FILE:FULL-SYNC 0<> if E-FS-IO ERRNO-FAIL then ;
 
@@ -939,10 +954,12 @@ private
    0= if exit then
    s" sync the rename onto" dst OS-FILE:ERRNO E-FS-SYNC CANNOT-STOP ;
 
-\ The WITH-BYTES body: name's sibling in dir, which pre names for its errors.
+\ The WITH-BYTES body: name's sibling in dir, which pre names for its errors;
+\ for an empty pre, a descriptor's, they name name in an open directory.
 : WRITE-RESERVE ( n str str n n ^u8 NUMBER:alloc-byte-len -- n n )
    drop {: dir pre:str name:str seed mode buf:^ :}
-   dir pre PREFIX-DIR name buf NAME-KEY seed mode false ATOMIC-RESERVE ;
+   pre STR:LEN 0= if pre else pre PREFIX-DIR then {: where:str :}
+   dir where name name buf NAME-KEY seed mode false ATOMIC-RESERVE ;
 
 \ Stack-preserving under `catch`; a throw after the publish leaves the new file.
 \ Answers whether it published; a claim on a taken name unlinks the sibling.
@@ -1065,6 +1082,38 @@ public
    path src ATOMIC-SEED true true true ATOMIC-WRITE-SEED ;
 
 private
+\ Whether path's bytes from up to stop are a name: not empty, . or .., nor
+\ on Windows holding :, where x:y names stream y of entry x.
+: A-COMPONENT? ( ^u8 n n -- bool ) {: path:^ from:n stop:n :}
+   stop from - {: u:n :}
+   u 0= if false exit then
+   path from + {: name:^ :}
+   HB-TARGET-WINDOWS? if
+      name u >str [char] : STR:COUNT-CHAR 0<> if false exit then
+   then
+   u 1 = if name c@ DOT <> exit then
+   u 2 = if name c@ DOT = name 1 + c@ DOT = and 0= exit then
+   true ;
+
+\ E-FS-PATH, FS:ERRNO 0, unless name is one component: no separator or root,
+\ and a name by A-COMPONENT?.
+: ONE-NAME-CHECK ( str -- ) {: name:str :}
+   name ATOMIC-BASE-OFF 0=
+   name STR:DATA 0 name STR:LEN A-COMPONENT? and if exit then
+   CAUSE-CLEAR  REASON:OPEN  s" the name " REASON:APPEND
+   name false REASON:QUOTE  s"  is not one component" REASON:APPEND
+   E-FS-PATH REASON:STOP ;
+
+public
+\ ATOMIC-WRITE-PRIVATE-SYNCED onto name, one component, in directory fd open to
+\ read and kept open; a link at name is replaced. A throw sets FS:ERRNO.
+: PUBLISH-AT ( fd str str -- ) {: dir:fd name:str src:str :}
+   name ONE-NAME-CHECK
+   name >PATHZ2 name STR:LEN >str {: dst:str :}
+   dir FD>N dst src MODE-PRIVATE-FILE ATOMIC-SEED false true ATOMIC-IN-DIR
+   drop 2drop 2drop drop ;
+
+private
 \ FS:ATOMIC-CREATE-FILES is a machine over groups of files, each as many as
 \ free descriptors hold open: a sibling's descriptor stays open from its
 \ write to its fsync, since a write error is reported to the descriptor open
@@ -1131,11 +1180,11 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
 \ File idx's sibling: its name's length and descriptor; held?, the group holds a sibling.
 : SLOT-RESERVE ( n str str ^n ^u8 n bool -- n n )
    {: dir path:str key:str pub:^ slots:^ idx held?:bool :}
-   dir path key ATOMIC-SEED MODE-0644 held? ATOMIC-RESERVE {: sibu fd :}
+   dir path s" " key ATOMIC-SEED MODE-0644 held? ATOMIC-RESERVE {: sibu fd :}
    fd 0 >= if sibu fd exit then
    dir pub slots pub PUB-FIRST @ idx GROUP-FLUSH
    idx pub PUB-FIRST !
-   dir path key ATOMIC-SEED MODE-0644 false ATOMIC-RESERVE ;
+   dir path s" " key ATOMIC-SEED MODE-0644 false ATOMIC-RESERVE ;
 
 \ FILL for file idx: a taken name is skipped. Answers whether the group
 \ holds a sibling, held? before.

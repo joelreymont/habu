@@ -92,18 +92,6 @@ A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
       path STR:DATA over + c@ SEPARATOR? if exit then
       1+
    repeat ;
-\ Whether path's bytes from up to stop are a name: not empty, . or .., nor
-\ on Windows holding :, where x:y names stream y of entry x.
-: A-COMPONENT? ( ^u8 n n -- bool ) {: path:^ from:n stop:n :}
-   stop from - {: u:n :}
-   u 0= if false exit then
-   path from + {: name:^ :}
-   HB-TARGET-WINDOWS? if
-      name u >str [char] : STR:COUNT-CHAR 0<> if false exit then
-   then
-   u 1 = if name c@ DOT <> exit then
-   u 2 = if name c@ DOT = name 1 + c@ DOT = and 0= exit then
-   true ;
 \ E-FS-PATH, FS:ERRNO 0, for path's bytes from up to stop that are no name.
 : A-COMPONENT-OK ( ^u8 n n -- ) {: path:^ from:n stop:n :}
    path from stop A-COMPONENT? if exit then
