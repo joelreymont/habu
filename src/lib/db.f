@@ -146,9 +146,15 @@ private
 9 constant STAT-RANGES
 10 constant STAT-COUNT
 
-\ Version 1, little-endian, 512 bytes per page. The scratch overflow slot
-\ is cleared and never persisted. Page IDs are one-based byte positions.
-$5A42505041474531 constant PAGE-MAGIC
+\ Little-endian, 512 bytes per page. The scratch overflow slot is cleared
+\ and never persisted. Page IDs are one-based byte positions.
+\ A page's version says which check it carries (CHECK-DUE): PAGE-VERSION on
+\ every page written, VERSION on the pages of a store from before it. It
+\ stands twice in the head, added to PAGE-MAGIC in the first word and alone
+\ in the second, so neither one changed word nor two flipped bits turn one
+\ version into the other.
+$5A42505041474530 constant PAGE-MAGIC
+2 constant PAGE-VERSION
 $5A4250524F4F5431 constant ROOT-MAGIC
 1 constant VERSION
 2 constant RECORD-VERSION
@@ -377,10 +383,11 @@ TYPED-VARIABLE MAPS ^map SCRATCH-ONLY \ the first map, NULL-PTR for none
 \ The wire, after the 101 DB:SERVE writes: frames of a kind (u8), the body's
 \ length (u32 LE) and the body; integers are u64 LE, pages their 512 stored
 \ bytes. HELLO comes first; the others once the session serves an attach.
-\   HELLO   protocol, page VERSION, op (u8: attach, create, drop or copy),
+\   HELLO   protocol, PAGE-VERSION, op (u8: attach, create, drop or copy),
 \           name (u8 length, bytes), and for a copy the target's name
 \           (u8 length, bytes):
-\           WELCOME (empty), or REFUSED: reason (u8), PROTOCOL, VERSION
+\           WELCOME (empty), or REFUSED: reason (u8), PROTOCOL,
+\           PAGE-VERSION
 \   PIN     id: PINNED, id, token, root record (ROOT-BYTES)
 \   UNPIN   id of the PIN; no answer
 \   FETCH   id, token, first page, count: FETCHED, id, then the pages
@@ -390,10 +397,10 @@ TYPED-VARIABLE MAPS ^map SCRATCH-ONLY \ the first map, NULL-PTR for none
 \   PAGES   first page, then whole pages: no answer
 \   COMMIT  id, root record: COMMITTED, id, generation
 \   END     (empty): no answer
-\ PROTOCOL changes with any change to the frames, the root record or the
-\ page layout; a HELLO with any other number, or another VERSION, is refused.
+\ PROTOCOL changes with any change to the frames, the root record or the page
+\ layout; a HELLO with any other number, or another PAGE-VERSION, is refused.
 private
-1 constant PROTOCOL
+2 constant PROTOCOL
 1 constant HELLO-KIND
 2 constant WELCOME-KIND
 3 constant REFUSED-KIND
@@ -842,6 +849,30 @@ variable ATTACHES
 : CHECKSUM ( ^u8 n -- n ) {: addr:^ len:n :}
    $CBF29CE484222325 len 0 ?do addr i + c@ xor $100000001B3 * loop ;
 
+\ Three lanes take a page's 63 words before its check in turn, three words
+\ each a pass, none waiting for another, and are joined at the end. Every
+\ step is one-to-one in the lane and in what it takes, so one changed word
+\ always changes the check. Every step is linear over xor, so what a change
+\ does to the check is the same on every page, and db-page-check-test.f's try
+\ of every two bits of one page holds for all: with these shifts no two
+\ flipped bits cancel, nor does one change made to two words of a lane.
+\ Without the shifts, or with a multiply in their place, the top bits of any
+\ two words of a lane would.
+9 cells constant LANES-PASS
+PAGE-BYTES 1 cells - LANES-PASS / constant LANES-PASSES
+: LANE ( n ^u8 -- n )
+   LE:U64@ xor dup 6 lshift xor dup 7 rshift xor ;
+: MIXED ( n -- n ) dup 17 rshift xor dup 16 lshift xor ;
+\ The check of a page of PAGE-VERSION.
+: PAGE-CHECK ( ^u8 -- n ) {: p:^ :}
+   0 0 0 LANES-PASSES 0 do {: a:n b:n c:n :}
+      p i LANES-PASS * + {: q:^ :}
+      a q LANE  q 24 + LANE  q 48 + LANE
+      b q 8 + LANE  q 32 + LANE  q 56 + LANE
+      c q 16 + LANE  q 40 + LANE  q 64 + LANE
+   loop {: a:n b:n c:n :}
+   a MIXED b xor MIXED c xor MIXED ;
+
 : FRAME ( n -- ^u8 )
    dup HEIGHT-LIMIT >= if E-CORRUPT throw then FRAME-BYTES * FRAMES + ;
 : LEVEL@ ( ^u8 -- n ) 32 + LE:U64@ 32 rshift ;
@@ -1133,12 +1164,18 @@ HB-TARGET-LINUX? 0= [if]
       else 1 MAP @ MAP-REFUSED ! then
    then false ;
 
+\ The check the page at p must carry, by the version in its head.
+: CHECK-DUE ( ^u8 -- n ) {: p:^ :}
+   p 8 + LE:U64@ {: version:n :}
+   p LE:U64@ PAGE-MAGIC version + <> if E-CORRUPT throw then
+   version PAGE-VERSION = if p PAGE-CHECK exit then
+   version VERSION <> if E-CORRUPT throw then
+   p PAGE-BYTES 8 - CHECKSUM ;
 \ BEGIN LEAN GENERATED SEALED
 : SEALED ( n ^u8 -- ) {: id:n p:^ :}
-   p LE:U64@ PAGE-MAGIC <> p 8 + LE:U64@ VERSION <> or
-   p 16 + LE:U64@ TREE-ID @ <> or
+   p 16 + LE:U64@ TREE-ID @ <>
    p 24 + LE:U64@ id <> or
-   p PAGE-BYTES 8 - CHECKSUM p PAGE-BYTES 8 - + LE:U64@ <> or
+   p CHECK-DUE p PAGE-BYTES 8 - + LE:U64@ <> or
    if E-CORRUPT throw then ;
 \ END LEAN GENERATED SEALED
 
@@ -1184,11 +1221,14 @@ HB-TARGET-LINUX? 0= [if]
 \ BEGIN LEAN GENERATED WRITE-SEALED
 : WRITE-SEALED ( fd ^u8 n n -- ) {: f:fd p:^ id:n used:n :}
    id MAX-PAGES > if 0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
-   PAGE-MAGIC p LE:U64! VERSION p 8 + LE:U64!
+   PAGE-MAGIC PAGE-VERSION + p LE:U64! PAGE-VERSION p 8 + LE:U64!
    TREE-ID @ p 16 + LE:U64! id p 24 + LE:U64!
+   PAGE-BYTES used - {: left:n :}
    p used + {: end:^ :}
-   PAGE-BYTES used - 0 ?do 0 end i + c! loop
-   p PAGE-BYTES 8 - CHECKSUM p PAGE-BYTES 8 - + LE:U64!
+   left 7 and 0 ?do 0 end i + c! loop
+   end left 7 and + {: cells-at:^ :}
+   left 3 rshift 0 ?do 0 cells-at i cells + LE:U64! loop
+   p PAGE-CHECK p PAGE-BYTES 8 - + LE:U64!
    RUN-COUNT @ 0<> if
       RUN-FD @ f FD>N <> RUN-FIRST @ RUN-COUNT @ + id <> or if FLUSH-RUN then
    then
@@ -1208,7 +1248,7 @@ HB-TARGET-LINUX? 0= [if]
    WORK-END @ 1+ {: id:n :} DATA p id WRITE-PAGE id WORK-END ! id ;
 \ END LEAN GENERATED APPEND-PAGE
 
-\ Assign real v1 page IDs once, children first, visiting only the
+\ Assign page IDs once, children first, visiting only the
 \ changed paths still reachable from the final transaction root.
 \ BEGIN LEAN GENERATED FLUSH-PAGE
 : FLUSH-PAGE ( n n -- n ) {: id:n depth:n :}
@@ -1498,7 +1538,7 @@ HB-TARGET-LINUX? 0= [if]
    b 0 KEY@ b p right VAL@ STAGE p right SLOT! ;
 \ END LEAN GENERATED REPAIR PAIR
 
-\ A singleton root reloads its child because v1 also uses the root as frontier.
+\ A singleton root reloads its child because the root is also the frontier.
 \ BEGIN LEAN GENERATED ERASE
 : ERASE ( n n n -- n n n ) {: id:n key:n depth:n :}
    depth FRAME {: p:^ :}
@@ -4065,7 +4105,7 @@ STRUCTURE client DERIVE addr
    s" refused " LOG:TEXT+ c CLIENT-REFUSED @ REASON$ LOG:TEXT+
    s" , store " LOG:TEXT+ c NAME$ LOG:TEXT+ s" , client " LOG:TEXT+
    c CLIENT-PROTOCOL @ c CLIENT-VERSION @ NUMBERS+
-   s" , server " LOG:TEXT+ PROTOCOL VERSION NUMBERS+ LOG:;LINE ;
+   s" , server " LOG:TEXT+ PROTOCOL PAGE-VERSION NUMBERS+ LOG:;LINE ;
 : WHY$ ( n ^client -- str ) {: code:n c:^ :}
    c CLIENT-WCODE @ 0<> if s" by a throw in the writer task" exit then
    code 0<> if s" by a throw" exit then
@@ -4096,7 +4136,8 @@ STRUCTURE client DERIVE addr
 : REFUSE ( u8 ^client -- ) {: reason:u8 c:^ :}
    c CLIENT-BUF @ {: p:^u8 :}
    REFUSED-KIND 17 p HEAD!  reason p HEAD-BYTES + c!
-   PROTOCOL p HEAD-BYTES 1 + + LE:U64!  VERSION p HEAD-BYTES 9 + + LE:U64!
+   PROTOCOL p HEAD-BYTES 1 + + LE:U64!
+   PAGE-VERSION p HEAD-BYTES 9 + + LE:U64!
    17 c SEND
    reason c CLIENT-REFUSED ! c REFUSED-LINE BY-ANSWER c ENDS ;
 : WELCOME ( ^client -- ) {: c:^ :}
@@ -4413,7 +4454,7 @@ TASK:FACILITY RELEASES-LOCK
    c CLIENT-BUF @ len CLIENT-BUF-BYTES min c RECEIVE 0= if exit then
    c CLIENT-BUF @ {: p:^u8 :}
    p LE:U64@ c CLIENT-PROTOCOL !  p 8 + LE:U64@ c CLIENT-VERSION !
-   c CLIENT-PROTOCOL @ PROTOCOL <> c CLIENT-VERSION @ VERSION <> or if
+   c CLIENT-PROTOCOL @ PROTOCOL <> c CLIENT-VERSION @ PAGE-VERSION <> or if
       MISMATCH-REASON c REFUSE exit
    then
    len c HELLO@ c START-LINE
@@ -5063,7 +5104,7 @@ private
    protocol FMT:INT$ REASON:APPEND s"  on page version " REASON:APPEND
    version FMT:INT$ REASON:APPEND s" , this client protocol " REASON:APPEND
    PROTOCOL FMT:INT$ REASON:APPEND s"  on page version " REASON:APPEND
-   VERSION FMT:INT$ REASON:APPEND
+   PAGE-VERSION FMT:INT$ REASON:APPEND
    s" : install a server and client of one protocol" REASON:APPEND
    E-SESSION REASON:STOP ;
 \ REFUSED's other reasons: E-STORE-NAME stating which, for the name.
@@ -5083,7 +5124,7 @@ private
    p HEAD-BYTES HELLO-FIXED + + name STR:LEN + {: q:^u8 :}
    op COPY-OP = if target STR:LEN 1+ else 0 then {: extra:n :}
    HELLO-KIND HELLO-FIXED name STR:LEN + extra + p HEAD!
-   PROTOCOL p HEAD-BYTES + LE:U64!  VERSION p HEAD-BYTES 8 + + LE:U64!
+   PROTOCOL p HEAD-BYTES + LE:U64!  PAGE-VERSION p HEAD-BYTES 8 + + LE:U64!
    op p HEAD-BYTES 16 + + c!  name STR:LEN >U8 p HEAD-BYTES 17 + + c!
    name STR:DATA p HEAD-BYTES HELLO-FIXED + + name STR:LEN BYTE-COPY
    extra 0<> if

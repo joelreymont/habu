@@ -1,7 +1,7 @@
 \ db-serve-test.f - DB:SERVE over a unix socket in TEST-SOCKET:DIR, each
 \ session on a task of the
 \ test's that accepts one connection, driven by a raw-frame client of the
-\ test's own that speaks protocol 1 over page version 1: a create, its HELLO
+\ test's own that speaks protocol 2 over page version 2: a create, its HELLO
 \ partly in the early bytes, over a pages file a create cut short left with
 \ no root, then an attach; a second attach refused busy,
 \ then granted once the first connection has ended; a HELLO of another
@@ -166,8 +166,8 @@ EXPORT DB:MAP-GATE
 
 $7F000001 constant LOOPBACK
 \ The wire this client speaks.
-1 constant PROTOCOL
-1 constant PAGE-VERSION
+2 constant PROTOCOL
+2 constant PAGE-VERSION
 1 constant HELLO-KIND
 2 constant WELCOME-KIND
 3 constant REFUSED-KIND
@@ -374,14 +374,15 @@ TYPED-VARIABLE STORE DB:database
 : GRANTED ( n -- n ) {: id:n :}
    TURN-KIND id REQUEST ANSWER 16 ROOT-BYTES + T= GRANTED-KIND T=
    0 BODY@ id T= KEEP 8 BODY@ ;
-\ The store's checksum, FNV-1a, of n bytes at p.
+\ The checksum of a root record and of a page of version 1, FNV-1a, of n
+\ bytes at p.
 : FNV ( ^u8 n -- n ) {: p:^u8 len:n :}
    $CBF29CE484222325 len 0 ?do p i + c@ xor $100000001B3 * loop ;
 \ A sealed leaf of the kept tree at p for page id, its one entry the
-\ leaf's key and value.
+\ leaf's key and value: a page of version 1, which a store still takes.
 : LEAF ( n ^u8 -- ) {: id:n p:^u8 :}
    PAGE-BYTES 0 ?do 0 p i + c! loop
-   PAGE-MAGIC p LE:U64! PAGE-VERSION p 8 + LE:U64! REC-TREE @ p 16 + LE:U64!
+   PAGE-MAGIC p LE:U64! 1 p 8 + LE:U64! REC-TREE @ p 16 + LE:U64!
    id p 24 + LE:U64! 1 p 32 + LE:U64!
    LEAF-KEY p 40 + LE:U64! LEAF-VALUE p 48 + LE:U64!
    p PAGE-BYTES 8 - FNV p PAGE-BYTES 8 - + LE:U64! ;
@@ -399,7 +400,7 @@ TYPED-VARIABLE STORE DB:database
 \ page root, its checksum broken when bad.
 : COMMIT-FRAME ( n n n bool -- ) {: id:n gen:n root:n bad:bool :}
    COMMIT-KIND 56 HEAD! id 0 FIELD!
-   ROOT-MAGIC 8 FIELD! PAGE-VERSION 16 FIELD! REC-TREE @ 24 FIELD!
+   ROOT-MAGIC 8 FIELD! 1 16 FIELD! REC-TREE @ 24 FIELD!
    gen 32 FIELD! root 40 FIELD!
    OUT 13 + 40 FNV bad if 1 xor then 48 FIELD!
    61 SEND ;
@@ -840,8 +841,8 @@ HB-TARGET-WINDOWS? [if] : OWN-UID ( -- n ) 0 ; [then]
 : SERVE-CLOSED ( -- )
    ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
    conn TCP4:CLOSE OK? 0 TASK:RETURN ;
-\ A server of protocol 2: the upgrade granted, then HELLO for beta refused
-\ as a mismatch, naming protocol 2 on page version 1.
+\ A server of protocol 1: the upgrade granted, then HELLO for beta refused
+\ as a mismatch, naming protocol 1 on page version 1.
 : SERVE-MISMATCH ( -- )
    ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
    conn RESPONSE$ WRITE-ALL
@@ -853,7 +854,7 @@ HB-TARGET-WINDOWS? [if] : OWN-UID ( -- n ) 0 ; [then]
    ;MATCH
    READ-OUT c@ HELLO-KIND T=  READ-OUT 13 + LE:U64@ PAGE-VERSION T=
    REFUSED-KIND >U8 READ-OUT c!  17 READ-OUT 1 + LE:U32!  MISMATCH-REASON >U8 READ-OUT 5 + c!
-   2 READ-OUT 6 + LE:U64!  1 READ-OUT 14 + LE:U64!
+   1 READ-OUT 6 + LE:U64!  1 READ-OUT 14 + LE:U64!
    conn READ-OUT 22 >str WRITE-ALL
    conn TCP4:CLOSE OK? 0 TASK:RETURN ;
 
@@ -1415,7 +1416,7 @@ variable MARK-SEEN    \ what its wait answered
    ['] SERVE-MISMATCH FIRST-TASK TASK:ACTIVATE
    [: ROUTE s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: refused:n :}
    refused REASON:TEXT$
-   s" protocol 2 on page version 1, this client protocol 1 on page version 1"
+   s" protocol 1 on page version 1, this client protocol 2 on page version 2"
    STR:COUNT-SUB 1 T=
    refused DB:E-SESSION T=
    FIRST-TASK JOINED ;
