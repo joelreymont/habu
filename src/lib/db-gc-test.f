@@ -6,6 +6,7 @@
 \ collector: it sets the baseline a later write signals past. When a
 \ collection that published a copy ends, the retired pair is unmapped and the
 \ copy's first open reads none of its pages, which the collector's check marked.
+\ REQUEST-GC has a store collected that has not grown enough for a write to ask.
 require src/lib/db.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -201,7 +202,23 @@ variable COPY-ROOT-U
    RAW COPY-PATHS [: DB:VERIFY STAT-PAGE-READS DB:TELEMETRY@ ;] DB:WITH-READ
    0= CHECK
    s" a collection's end unmaps the retired pair, and the copy's first open reads none of its pages" type cr ;
+\ Rewrites that take some 700 pages, fewer than the 1024 a write asks after.
+: REWRITTEN ( -- ) KEPT [: 70 0 do dup i STEP loop drop ;] DB:WITH-SESSION ;
+\ The first pass finds the store KEPT-CASE collected and one REWRITTEN, too small
+\ to copy; after another it is worth a copy, which only the request asks for.
+: REQUESTED ( -- )
+   [: CALLS atomic@ 2 >= ;] TEST-WAIT:POLL
+   REWRITTEN
+   KEPT DATABASE-GC-DUE atomic@ 0= COPY-PAGES$ FS:EXISTS? and CHECK
+   KEPT DB:REQUEST-GC
+   [: COPY-PAGES$ FS:EXISTS? 0= ;] TEST-WAIT:POLL ;
+: REQUEST-CASE ( -- )
+   REWRITTEN  KEPT DB:REQUEST-GC  KEPT DATABASE-GC-DUE atomic@ 0= CHECK
+   0 CALLS !  KEPT ['] COUNTED DB:START-GC-WITH
+   ['] REQUESTED [: KEPT DB:STOP-GC ;] finally
+   KEPT [: [: DB:VERIFY BEFORE EXPECT ;] DB:SNAPSHOT ;] DB:WITH-SESSION
+   s" a request collects what no growth would, and does nothing with no collector" type cr ;
 : RUN ( -- )
-   SETUP [: CASES BASELINE KEPT-CASE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
+   SETUP [: CASES BASELINE KEPT-CASE REQUEST-CASE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
 RUN
 ;package

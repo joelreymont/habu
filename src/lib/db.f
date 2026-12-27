@@ -2603,7 +2603,7 @@ STRUCTURE database OPAQUE DERIVE addr
    FIELD gc-task ^n
    FIELD gc-next n      \ GC-SIGNAL's threshold in pages, 0 for no baseline yet
    FIELD gc-stop n
-   FIELD gc-due n       \ GC-SIGNAL's request, 1 until GC-WORK takes it
+   FIELD gc-due n       \ REQUEST-GC's request, 1 until GC-WORK takes it
    FIELD gc-maintenance [ ^database -- bool ]
    FIELD gc-scheduled bool
    FIELD wakers ^waker
@@ -2977,15 +2977,27 @@ private
          db STORED  st body LOCKED-WRITER
       then ;] WITH-TURN ;
 
-: GC-SIGNAL ( ^database -- )
+public
+\ Asks db's collector for a collection at its next pass, whatever the store has
+\ grown: for the end of work that leaves much of it dead. That pass still copies
+\ only a store that WORTH-COPY? takes. Any task may ask, the maintenance callback
+\ too. Nothing where no collector runs here, as for a served database, whose
+\ collector is DB:SERVE's.
+: REQUEST-GC ( ^database -- )
    {: db:^ :}
    db DATABASE-GC-TASK @ {: task:^ :}
    task NULL-PTR = if exit then
+   1 db DATABASE-GC-DUE atomic!  task TASK:WAKE ;
+private
+
+: GC-SIGNAL ( ^database -- )
+   {: db:^ :}
+   db DATABASE-GC-TASK @ NULL-PTR = if exit then
    0 COMMITTED-END @ NEXT-GC-CHECK db DATABASE-GC-NEXT atomic-cas {: next:n :}
    next 0= if exit then
    COMMITTED-END @ next >= if
       COMMITTED-END @ NEXT-GC-CHECK db DATABASE-GC-NEXT atomic!
-      1 db DATABASE-GC-DUE atomic!  task TASK:WAKE
+      db REQUEST-GC
    then ;
 
 TASK:FACILITY WAKE-LOCK
