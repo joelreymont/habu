@@ -2732,7 +2732,9 @@ private
       ;MATCH NULLABLE:NONE db DATABASE-MAP ! ;] GATED ;
 
 public
-\ Before any session of db opens: drops the database's map (DROP-MAP).
+\ Before any session of db opens: drops the database's map (DROP-MAP). A
+\ session already open on a local store is E-STATE once it names a file beside
+\ a new root path longer than the one it began with.
 \ Also frees the writer turn: no holder, no waiter, so it never runs while a
 \ WITH-TURN on the database does. The database is local, and no longer
 \ detached (DB:DETACH): DB:ATTACH configures a served one.

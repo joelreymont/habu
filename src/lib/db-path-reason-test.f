@@ -7,10 +7,11 @@
 \ of another size than its tag or of other bytes (CHECK-TAG), and a shadow
 \ pair file found without the lock file (ENSURE-LOCK), which makes no lock
 \ file; a snapshot's unset paths; and COMPACT-TO's unset, equal, existing
-\ and apart paths. Not reached: INITIAL-ROOT's root record made by another
-\ process between CREATE-STORE's check and its create, and a collector's
-\ shadow root found made already (CREATE-DURABLE), each a race with
-\ another process.
+\ and apart paths. Also a session's E-STATE once its database is configured
+\ with a longer root path (SUFFIX). Not reached: INITIAL-ROOT's root record
+\ made by another process between CREATE-STORE's check and its create, and a
+\ collector's shadow root found made already (CREATE-DURABLE), each a race
+\ with another process.
 \ Run: bin/hb --load src/lib/db-path-reason-test.f
 
 require src/lib/test/assert.f
