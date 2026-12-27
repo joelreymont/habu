@@ -1,11 +1,11 @@
 \ zip.f - indexed ZIP reading and byte-preserving replacement, removal and
-\ addition; ZLIB inflates a deflated member. Every word checks the archive
-\ is live (ZIP:E-HANDLE) and the entry its own (ZIP:E-ENTRY). No error quotes a
-\ member. ZIP:E-OPEN, E-READ and E-SIZE reject the archive's bytes, and E-SIZE
-\ a caller's length too; E-LOCKED (encrypted) and E-METHOD (neither stored nor
-\ deflated) reject a member, not the archive, and E-LOCKED a stamped COMMIT. A
-\ host fault ZIP sees keeps the host's code (FS:TEMP-FILE's, E-FS-OPEN, E-FS-IO),
-\ and a libz fault ZLIB's.
+\ addition; ZLIB inflates a deflated member and deflates what replaces it. Every
+\ word checks the archive is live (ZIP:E-HANDLE) and the entry its own
+\ (ZIP:E-ENTRY). No error quotes a member. ZIP:E-OPEN, E-READ and E-SIZE reject
+\ the archive's bytes, and E-SIZE a caller's length too; E-LOCKED (encrypted)
+\ and E-METHOD (neither stored nor deflated) reject a member, not the archive,
+\ and E-LOCKED a stamped COMMIT. A host fault ZIP sees keeps the host's code
+\ (FS:TEMP-FILE's, E-FS-OPEN, E-FS-IO), and a libz fault ZLIB's.
 \ STORAGE CLASS. TASK-LOCAL: the drain bytes, src/lib/zip-state.f's TASK:+USER
 \ slot. A handle owns its buffers, entries and inputs and has one task owner; an
 \ input owns its inflater. PROCESS-WIDE: the identity registry and serial,
@@ -14,6 +14,7 @@ require src/lib/fs.f
 require src/lib/fs-anchored.f
 require src/lib/zip-raw.f
 require src/lib/zlib.f
+require src/lib/heap.f
 require src/lib/span.f
 require src/core/compile-reads.f
 require src/lib/fd.f
@@ -491,13 +492,28 @@ $7FFFFFFF constant PIECE-MAX
 : WRITABLE ( ^archive-rec -- )
    ARCHIVE-REC-MODE @ READONLY-FLAG and 0 <> if E-READONLY throw then ;
 
+\ Past it libz's bound on a deflated length may not fit its 32 bits.
+$7FFFFFFF constant DEFLATE-MOST
+
+\ What COMMIT writes for data in a member's place: deflated when the member is.
+: PACK ( ^archive-rec ^n str -- str ) {: node:^ member:^ data:str :}
+   node member CENTRAL-PTR $A + U16@ 8 = data STR:LEN DEFLATE-MOST <= and
+      0= if data exit then
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   [: data v ZLIB:DEFLATE-RAW node v VEC:BYTES COPY-IN ;]
+      [: v VEC:DELETE ;] finally ;
+
+: STAGE ( str str ^n -- ) {: data:str packed:str member:^ :}
+   data STR:DATA member REPLACEMENT ! data STR:LEN member REPLACE-LEN !
+   data CRC32 member REPLACE-CRC !
+   packed STR:DATA member PACKED ! packed STR:LEN member PACKED-LEN ! ;
+
 : REPLACE-COPY ( ^archive-rec n str -- ) {: node:^ idx:n data:str :}
    node WRITABLE
    node idx MEMBER-AT {: member:^ :}
    member REMOVED? if E-ENTRY throw then
    node data COPY-IN {: copy:str :}
-   copy STR:DATA member REPLACEMENT ! copy STR:LEN member REPLACE-LEN !
-   copy CRC32 member REPLACE-CRC ! 1 node ARCHIVE-REC-DIRTY ! ;
+   copy node member copy PACK member STAGE 1 node ARCHIVE-REC-DIRTY ! ;
 
 : ADDED-TAIL ( ^archive-rec -- ^^n )
    ARCHIVE-REC-ADDED begin dup @ NULL? 0= while @ ADDED-LINK repeat ;
@@ -508,8 +524,7 @@ $7FFFFFFF constant PIECE-MAX
    node name BYTES-COPY {: kept:str :}
    kept STR:DATA added ADDED-NAME-PTR ! kept STR:LEN added ADDED-NAME-LEN !
    node data COPY-IN {: copy:str :}
-   copy STR:DATA added REPLACEMENT ! copy STR:LEN added REPLACE-LEN !
-   copy CRC32 added REPLACE-CRC ! NULL-PTR added ADDED-LINK !
+   copy copy added STAGE NULL-PTR added ADDED-LINK !
    added node ADDED-TAIL ! 1 node ARCHIVE-REC-DIRTY ! ;
 
 : FILL-BUFFER ( a str [ a SPAN:span<u8> -- ] -- a str [ a SPAN:span<u8> -- ] )
@@ -524,8 +539,8 @@ $7FFFFFFF constant PIECE-MAX
    node len BUFFER-ALLOC {: buf:^ :}
    ctx buf len >str fill [: FILL-BUFFER ;] catch >r drop drop drop r> {: code:n :}
    code 0<> if node buf BUFFER-RELEASE code throw then
-   buf member REPLACEMENT ! len member REPLACE-LEN !
-   buf len >str CRC32 member REPLACE-CRC ! 1 node ARCHIVE-REC-DIRTY ! ;
+   buf len >str {: data:str :}
+   data node member data PACK member STAGE 1 node ARCHIVE-REC-DIRTY ! ;
 
 \ The snapshot, mapped once and kept until the archive is discarded.
 : MAPPED ( ^archive-rec -- ^u8 ) {: node:^ :}
@@ -579,7 +594,7 @@ public
    swap ARCHIVE-NODE dup rot ENTRY-INDEX READ-COPY ;
 
 \ The central directory size OPEN validated, ZIP64 included; a pending
-\ replacement answers its stored length, the bytes COMMIT writes.
+\ replacement answers the bytes COMMIT writes for it.
 : COMPRESSED-SIZE ( archive entry -- n )
    swap ARCHIVE-NODE dup rot ENTRY-INDEX MEMBER-AT OUTPUT-COMPRESSED ;
 
@@ -643,8 +658,9 @@ public
    archive ARCHIVE-NODE {: node:^ :}
    node node entry ENTRY-INDEX len ctx fill REPLACE-FILL ;
 
-\ Replaces path, compact: mode and untouched local records kept, the rest STORE,
-\ ADD's last. Success retires it; ZIP:E-COMMIT, E-FS-SYNC and E-LOCKED do not.
+\ Replaces path, compact: mode and untouched local records kept, a replacement
+\ deflated when its member was, the rest STORE, ADD's last. Success retires it;
+\ ZIP:E-COMMIT, E-FS-SYNC and E-LOCKED do not.
 : COMMIT ( archive -- )
    ARCHIVE-NODE dup COMMIT-RAW DISCARD-NODE ;
 
