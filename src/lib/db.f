@@ -788,6 +788,31 @@ CAST: BLEN>N ( NUMBER:byte-len -- n )
 : PARENT ( str -- str )
    dup PARENT-LEN dup 0= if 2drop s" ." else >r STR:DATA r> >str then ;
 
+\ The reasons of a store file that failed a check, opened only on the
+\ throwing path; the caller's `E-CORRUPT REASON:STOP` throws each, so a
+\ word's E-CORRUPT stays in its text.
+\ Appends to the open reason the active handle's store: its root path, or,
+\ for a served handle, whose root path `<dir>/root` names no file, `served
+\ store <name> (cache directory <dir>)`.
+: STORE+ ( -- )
+   CACHED? 0= if ROOT$ REASON:APPEND exit then
+   s" served store " REASON:APPEND CACHE @ OWNER STORE-NAME$ REASON:APPEND
+   s"  (cache directory " REASON:APPEND
+   ROOT-NAME ROOT$ PARENT-LEN 1- 1 max >str REASON:APPEND s" )" REASON:APPEND ;
+\ Appends to the open reason `: <check>`.
+: CHECK+ ( str -- ) s" : " REASON:APPEND REASON:APPEND ;
+\ Opens the reason `<path>: <check>` of the file at path.
+: PATH-REASON ( str str -- ) {: path:str check:str :}
+   REASON:OPEN path REASON:APPEND check CHECK+ ;
+\ Opens the reason `<store>: <check>` of the active handle's store (STORE+).
+: FILE-REASON ( str -- ) {: check:str :} REASON:OPEN STORE+ check CHECK+ ;
+\ Opens the reason `page <n> of `, its subject the caller's to append.
+: PAGE-OPEN ( n -- ) {: id:n :}
+   REASON:OPEN s" page " REASON:APPEND id FMT:INT$ REASON:APPEND s"  of " REASON:APPEND ;
+\ Opens the reason `page <n> of <store>: <check>` of the active handle's
+\ page n (STORE+).
+: PAGE-REASON ( n str -- ) {: id:n check:str :} id PAGE-OPEN STORE+ check CHECK+ ;
+
 : PATHS ( str str -- ) {: pages:str root:str :}
    LIVE? @ 0<> if E-STATE throw then
    pages STR:LEN 0= root STR:LEN 0= or if
@@ -844,7 +869,9 @@ CAST: BLEN>N ( NUMBER:byte-len -- n )
    $CBF29CE484222325 len 0 ?do addr i + c@ xor $100000001B3 * loop ;
 
 : FRAME ( n -- ^u8 )
-   dup HEIGHT-LIMIT >= if E-CORRUPT throw then FRAME-BYTES * FRAMES + ;
+   dup HEIGHT-LIMIT >= if
+      s" the tree is deeper than its height limit" FILE-REASON E-CORRUPT REASON:STOP
+   then FRAME-BYTES * FRAMES + ;
 : LEVEL@ ( ^u8 -- n ) 32 + LE:U64@ 32 rshift ;
 : COUNT@ ( ^u8 -- n ) 32 + LE:U64@ $FFFFFFFF and ;
 : COUNTS! ( n n ^u8 -- ) {: count:n level:n p:^ :}
@@ -860,22 +887,22 @@ CAST: BLEN>N ( NUMBER:byte-len -- n )
 : OFFSET ( n -- n ) 1- PAGE-BYTES * ;
 
 \ BEGIN LEAN GENERATED PREAD-EXACT
-: PREAD-EXACT ( fd n ^u8 n -- ) {: f:fd off:n p:^ len:n :}
+: PREAD-EXACT ( fd n ^u8 n -- bool ) {: f:fd off:n p:^ len:n :}
    0 begin dup len < while
       {: done:n :}
       f FD>N p done + len done - off done + OS-FILE:PREAD {: got:n :}
       got 0 < if
          OS-FILE:ERRNO OS-FILE:EINTR <> if OS-FILE:ERRNO s" a store file read failed" STORE-FAULT then done
       else
-         got 0= if E-CORRUPT throw then
+         got 0= if false exit then
          done got +
       then
-   repeat drop ;
+   repeat drop true ;
 \ END LEAN GENERATED PREAD-EXACT
 
 \ BEGIN LEAN GENERATED READ-EXACT
-: READ-EXACT ( fd n ^u8 n -- ) {: f:fd off:n p:^ len:n :}
-   f off p len PREAD-EXACT len STAT-READ-BYTES STAT+ ;
+: READ-EXACT ( fd n ^u8 n -- bool ) {: f:fd off:n p:^ len:n :}
+   f off p len PREAD-EXACT dup if len STAT-READ-BYTES STAT+ then ;
 \ END LEAN GENERATED READ-EXACT
 
 HB-TARGET-LINUX? [if]
@@ -1147,31 +1174,33 @@ HB-TARGET-LINUX? 0= [if]
    p 16 + LE:U64@ TREE-ID @ <> or
    p 24 + LE:U64@ id <> or
    p PAGE-BYTES 8 - CHECKSUM p PAGE-BYTES 8 - + LE:U64@ <> or
-   if E-CORRUPT throw then ;
+   if id s" its magic, version, tree, page id or checksum does not match" PAGE-REASON E-CORRUPT REASON:STOP then ;
 \ END LEAN GENERATED SEALED
 
 \ BEGIN LEAN GENERATED READ-SEALED
 : READ-SEALED ( n ^u8 -- ) {: id:n p:^ :}
    id p FETCHED if PAGE-BYTES STAT-READ-BYTES STAT+
-   else DATA id OFFSET p PAGE-BYTES READ-EXACT then
+   else DATA id OFFSET p PAGE-BYTES READ-EXACT 0= if
+      id s" the pages file ends before this page" PAGE-REASON E-CORRUPT REASON:STOP
+   then then
    1 STAT-PAGE-READS STAT+
    id p SEALED ;
 \ END LEAN GENERATED READ-SEALED
 
 \ BEGIN LEAN GENERATED READ-PAGE
 : READ-PAGE ( n n ^u8 -- ) {: id:n limit:n p:^ :}
-   id 0 <= id limit > or if E-CORRUPT throw then
+   id 0 <= id limit > or if id s" its id lies outside the store's committed pages" PAGE-REASON E-CORRUPT REASON:STOP then
    id PRIVATE? if id p PRIVATE@ exit then
    id TREE? if id MAPPED p PAGE-BYTES BYTE-COPY exit then
    id p READ-SEALED
-   p LEVEL@ HEIGHT-LIMIT >= p COUNT@ MAX-COUNT > or if E-CORRUPT throw then
-   p LEVEL@ 0<> p COUNT@ 1 < and if E-CORRUPT throw then
+   p LEVEL@ HEIGHT-LIMIT >= p COUNT@ MAX-COUNT > or if id s" its level or entry count is past its limit" PAGE-REASON E-CORRUPT REASON:STOP then
+   p LEVEL@ 0<> p COUNT@ 1 < and if id s" it is a branch with no entries" PAGE-REASON E-CORRUPT REASON:STOP then
    p COUNT@ 1 max 1 ?do
-      p i 1- KEY@ p i KEY@ >= if E-CORRUPT throw then
+      p i 1- KEY@ p i KEY@ >= if id s" its keys are out of order" PAGE-REASON E-CORRUPT REASON:STOP then
    loop
    p LEVEL@ 0<> if
       p COUNT@ 0 ?do
-         p i VAL@ dup 0 <= swap id >= or if E-CORRUPT throw then
+         p i VAL@ dup 0 <= swap id >= or if id s" a child's id is not above 0 and below its own" PAGE-REASON E-CORRUPT REASON:STOP then
       loop
    then
    id TREE! ;
@@ -1243,8 +1272,8 @@ HB-TARGET-LINUX? 0= [if]
 
 \ BEGIN LEAN GENERATED READ-MANIFEST
 : READ-MANIFEST ( fd -- ) {: f:fd :}
-   f ['] FS:FD-STAMP FILE-CALL nip nip ROOT-BYTES <> if E-CORRUPT throw then
-   f 0 MANIFEST ROOT-BYTES READ-EXACT ;
+   f ['] FS:FD-STAMP FILE-CALL nip nip ROOT-BYTES <> if s" the root record has the wrong size" FILE-REASON E-CORRUPT REASON:STOP then
+   f 0 MANIFEST ROOT-BYTES READ-EXACT 0= if s" the root record ends before its bytes" FILE-REASON E-CORRUPT REASON:STOP then ;
 \ END LEAN GENERATED READ-MANIFEST
 
 \ BEGIN LEAN GENERATED ADMIT-ROOT
@@ -1253,12 +1282,12 @@ HB-TARGET-LINUX? 0= [if]
    MANIFEST LE:U64@ ROOT-MAGIC <> version VERSION <> version RECORD-VERSION <> and
    version COMPACT-RECORD-VERSION <> and or
    MANIFEST ROOT-BYTES 8 - CHECKSUM MANIFEST ROOT-BYTES 8 - + LE:U64@ <> or
-   if E-CORRUPT throw then
+   if s" the root record's magic, version or checksum is wrong" FILE-REASON E-CORRUPT REASON:STOP then
    version ROOT-VERSION ! 0 BODY-IN 24 + LE:U64!
    MANIFEST 16 + LE:U64@ TREE-ID !
-   MANIFEST 24 + LE:U64@ dup 0< if E-CORRUPT throw then GENERATION !
+   MANIFEST 24 + LE:U64@ dup 0< if s" the root record's generation is below 0" FILE-REASON E-CORRUPT REASON:STOP then GENERATION !
    MANIFEST 32 + LE:U64@ {: id:n :}
-   id 0 <= id MAX-PAGES > or if E-CORRUPT throw then
+   id 0 <= id MAX-PAGES > or if s" the root record's root page id is out of range" FILE-REASON E-CORRUPT REASON:STOP then
    id COMMITTED-END !
    id id 0 FRAME READ-PAGE
    id COMMITTED-ROOT ! 1 STAT-ROOT-OPENS STAT+ ;
@@ -1324,7 +1353,10 @@ HB-TARGET-LINUX? 0= [if]
 : PAGES-FRAME ( fd n n ^remote -- bool ) {: f:fd first:n k:n r:^remote :}
    PAGES-KIND k PAGE-BYTES * 8 + r OUT-BUF HEAD!
    first r OUT-BUF HEAD-BYTES + LE:U64!
-   f first OFFSET r OUT-BUF HEAD-BYTES 8 + + k PAGE-BYTES * PREAD-EXACT
+   f first OFFSET r OUT-BUF HEAD-BYTES 8 + + k PAGE-BYTES * PREAD-EXACT 0= if
+      first s" the cache file ends before the pages to send from it" PAGE-REASON
+      E-CORRUPT REASON:STOP
+   then
    HEAD-BYTES 8 + k PAGE-BYTES * + r PUT-OUT ;
 \ The served SYNC-PAGES (spec Commit's PAGES): the pages after
 \ COMMITTED-END up to WORK-END, which SYNC-APPEND wrote into the cache f,
@@ -1492,7 +1524,7 @@ HB-TARGET-LINUX? 0= [if]
    p left VAL@ WORK-END @ a READ-PAGE
    p right VAL@ WORK-END @ b READ-PAGE
    a LEVEL@ {: level:n :} a COUNT@ {: na:n :} b COUNT@ {: nb:n :}
-   b LEVEL@ level <> na 14 < or nb 14 < or if E-CORRUPT throw then
+   b LEVEL@ level <> na 14 < or nb 14 < or if p left VAL@ s" it and its right sibling differ in level or hold too few entries to repair" PAGE-REASON E-CORRUPT REASON:STOP then
    na nb + {: total:n :}
    na 0 ?do a i q i COPY-SLOT loop
    nb 0 ?do b i q na i + COPY-SLOT loop
@@ -1641,10 +1673,10 @@ HEIGHT-LIMIT 1+ constant COMPACT-BODY-LEVEL
       src i + c@ {: b:n :}
       b 127 and i 7 * lshift or
       b 128 < if
-         b 0= i 0<> and if E-CORRUPT throw then
+         b 0= i 0<> and if s" a compact number ends in a needless zero byte" FILE-REASON E-CORRUPT REASON:STOP then
          i 1+ unloop exit
       then
-   loop E-CORRUPT throw ;
+   loop s" a compact number runs past its room or its longest width" FILE-REASON E-CORRUPT REASON:STOP ;
 \ END LEAN GENERATED COMPACT HEADER
 \ BEGIN LEAN GENERATED FLUSH-BODY
 : FLUSH-BODY ( fd -- ) {: f:fd :}
@@ -1658,7 +1690,7 @@ HEIGHT-LIMIT 1+ constant COMPACT-BODY-LEVEL
 
 \ BEGIN LEAN GENERATED START-BODY
 : START-BODY ( fd n n n -- n ) {: f:fd key:n kind:n size:n :}
-   key 0 <= kind 0 <= or size 0< or if E-CORRUPT throw then
+   key 0 <= kind 0 <= or size 0< or if s" a body's key, kind or size is out of range" FILE-REASON E-CORRUPT REASON:STOP then
    key UINT-LEN kind UINT-LEN + size UINT-LEN + {: header:n :}
    BODY-USED @ header NATIVE-COMPACTION:HEADER-FITS 0= if f FLUSH-BODY then
    BODY-END @ MAX-PAGES >= if 0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
@@ -1693,7 +1725,7 @@ HEIGHT-LIMIT 1+ constant COMPACT-BODY-LEVEL
 
 \ BEGIN LEAN GENERATED BODY-PAGE
 : BODY-PAGE ( n -- ^u8 n n ) {: id:n :}
-   id 0 <= id BODY-LIMIT > or if E-CORRUPT throw then
+   id 0 <= id BODY-LIMIT > or if id s" its id lies outside the store's body pages" PAGE-REASON E-CORRUPT REASON:STOP then
    TX @ 1 = id BODY-END @ 1+ = and BODY-USED @ 0<> and if
       BODY-OUT ENTRY-OFF + BODY-USED @ COMPACT-BODY-LEVEL exit
    then
@@ -1706,35 +1738,35 @@ HEIGHT-LIMIT 1+ constant COMPACT-BODY-LEVEL
    then {: p:^ :}
    p LEVEL@ dup HEIGHT-LIMIT <> if
       COMPACT-BODY-LEVEL <> ROOT-VERSION @ COMPACT-RECORD-VERSION =
-      TX @ 1 = BODY-END @ 0<> and or 0= or if E-CORRUPT throw then
+      TX @ 1 = BODY-END @ 0<> and or 0= or if id s" its encoding does not suit the store's version" PAGE-REASON E-CORRUPT REASON:STOP then
    else drop then
-   p COUNT@ dup 0= swap BODY-ROOM > or if E-CORRUPT throw then
+   p COUNT@ dup 0= swap BODY-ROOM > or if id s" its byte count is 0 or past a page's room" PAGE-REASON E-CORRUPT REASON:STOP then
    p ENTRY-OFF + p COUNT@ p LEVEL@ ;
 \ END LEAN GENERATED BODY-PAGE
 
 \ Return kind, payload length, offset of first byte, and page encoding.
 \ BEGIN LEAN GENERATED BODY-HEAD
 : BODY-HEAD ( n n -- n n n n ) {: key:n pos:n :}
-   VIEW 2drop key pos BODY-ENTRY? 0= if E-CORRUPT throw then
+   VIEW 2drop key pos BODY-ENTRY? 0= if s" a body's key or position is not a body entry" FILE-REASON E-CORRUPT REASON:STOP then
    pos PAGE-BYTES / BODY-PAGE {: p:^ used:n level:n :}
    pos PAGE-BYTES mod {: off:n :}
-   used off <= if E-CORRUPT throw then
+   used off <= if pos PAGE-BYTES / s" a body starts past the page's bytes" PAGE-REASON E-CORRUPT REASON:STOP then
    p off + {: h:^ :} used off - {: room:n :}
    level COMPACT-BODY-LEVEL = if
       h room UINT@ {: owner:n a:n :}
-      owner key <> if E-CORRUPT throw then
+      owner key <> if pos PAGE-BYTES / s" the body at its position belongs to another key" PAGE-REASON E-CORRUPT REASON:STOP then
       h a + room a - UINT@ {: kind:n b:n :} a b + {: at:n :}
       h at + room at - UINT@ {: size:n c:n :}
       kind size off at c + +
    else
-      room LEGACY-BODY-HEADER < if E-CORRUPT throw then
-      h LE:U64@ key <> if E-CORRUPT throw then
+      room LEGACY-BODY-HEADER < if pos PAGE-BYTES / s" a body's legacy header runs past the page's bytes" PAGE-REASON E-CORRUPT REASON:STOP then
+      h LE:U64@ key <> if pos PAGE-BYTES / s" the body at its position belongs to another key" PAGE-REASON E-CORRUPT REASON:STOP then
       h 8 + LE:U64@ h 16 + LE:U64@ off LEGACY-BODY-HEADER +
    then {: kind:n size:n start:n :}
-   kind 0 <= size 0< or if E-CORRUPT throw then
+   kind 0 <= size 0< or if pos PAGE-BYTES / s" a body's kind or size is out of range" PAGE-REASON E-CORRUPT REASON:STOP then
    size used start - > if
       used BODY-ROOM <> size BODY-LIMIT pos PAGE-BYTES / - BODY-ROOM * used start - + > or
-      if E-CORRUPT throw then
+      if pos PAGE-BYTES / s" a body runs past the store's body pages" PAGE-REASON E-CORRUPT REASON:STOP then
    then
    kind size start level ;
 \ END LEAN GENERATED BODY-HEAD
@@ -1748,9 +1780,9 @@ private
    pos PAGE-BYTES / start size
    begin dup 0 > while {: id:n off:n left:n :}
       id BODY-PAGE {: p:^ used:n level:n :}
-      level encoding <> if E-CORRUPT throw then
+      level encoding <> if id s" its encoding differs from its body's first page" PAGE-REASON E-CORRUPT REASON:STOP then
       used off left NATIVE-COMPACTION:READ-CHUNK {: take:n :}
-      take 0< if E-CORRUPT throw then
+      take 0< if id s" a body's bytes run past the page's" PAGE-REASON E-CORRUPT REASON:STOP then
       take 0<> if p off + take >str visit execute then
       id 1+ 0 left take -
    repeat 2drop drop ;
@@ -1818,13 +1850,13 @@ private
    id limit p READ-PAGE
    p COUNT@ {: count:n :}
    level 0 >= if
-      p LEVEL@ level <> count 15 < or if E-CORRUPT throw then
-      p 0 KEY@ min-key <> if E-CORRUPT throw then
+      p LEVEL@ level <> count 15 < or if id s" its level is wrong or it holds fewer than 15 entries" PAGE-REASON E-CORRUPT REASON:STOP then
+      p 0 KEY@ min-key <> if id s" its first key is not its parent's key for it" PAGE-REASON E-CORRUPT REASON:STOP then
    else
-      p LEVEL@ 0<> count 2 < and if E-CORRUPT throw then
+      p LEVEL@ 0<> count 2 < and if id s" the root is a branch of fewer than 2 entries" PAGE-REASON E-CORRUPT REASON:STOP then
    then
    count 0<> bounded and if
-      p count 1- KEY@ high >= if E-CORRUPT throw then
+      p count 1- KEY@ high >= if id s" its last key is not below its parent's next key" PAGE-REASON E-CORRUPT REASON:STOP then
    then
    p LEVEL@ 0<> if
       count 0 ?do
@@ -1968,7 +2000,7 @@ private
          COPY-END @ BODY-END ! 0 BODY-USED !
       else op 4 = if
          f FLUSH-BODY BODY-END @ COPY-END !
-      else E-CORRUPT throw
+      else id s" it holds a slot the copy cannot place" PAGE-REASON E-CORRUPT REASON:STOP
       then then then then
       next
    repeat
@@ -2433,23 +2465,23 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
    ext STR:DATA p stem STR:LEN + ext STR:LEN BYTE-COPY p length >str ;
 
 \ BEGIN LEAN GENERATED SELECTOR-READ
-: SELECTOR-READ ( fd -- n )
-   {: f:fd :}
+: SELECTOR-READ ( fd str -- n )
+   {: f:fd root:str :}
    f ['] FS:FD-STAMP FILE-CALL nip nip {: size:n :}
-   size ROOT-BYTES <> size SELECTOR-BYTES <> and if E-CORRUPT throw then
-   f 0 MANIFEST size READ-EXACT size ;
+   size ROOT-BYTES <> size SELECTOR-BYTES <> and if root s" it holds neither a root record nor a selector: its size is neither's" PATH-REASON E-CORRUPT REASON:STOP then
+   f 0 MANIFEST size READ-EXACT 0= if root s" the file ends before the bytes its size gave" PATH-REASON E-CORRUPT REASON:STOP then size ;
 \ END LEAN GENERATED SELECTOR-READ
 
 \ BEGIN LEAN GENERATED SELECTED
 : SELECTED ( str -- n ) {: root:str :}
    root OPEN-READ-FD {: f:fd :}
-   [: f SELECTOR-READ ;] [: f FD>N OS-FILE:CLOSE ;] finally {: size:n :}
+   [: f root SELECTOR-READ ;] [: f FD>N OS-FILE:CLOSE ;] finally {: size:n :}
    MANIFEST LE:U64@ {: magic:n :}
    size ROOT-BYTES = magic ROOT-MAGIC = and if 0 exit then
-   size SELECTOR-BYTES <> magic SELECTOR-MAGIC <> or if E-CORRUPT throw then
+   size SELECTOR-BYTES <> magic SELECTOR-MAGIC <> or if root s" it holds neither a root record nor a selector: its magic is neither's" PATH-REASON E-CORRUPT REASON:STOP then
    MANIFEST 8 + LE:U64@ {: token:n :}
    token 0 <= token invert MANIFEST 16 + LE:U64@ <> or
-   MANIFEST 24 CHECKSUM MANIFEST 24 + LE:U64@ <> or if E-CORRUPT throw then
+   MANIFEST 24 CHECKSUM MANIFEST 24 + LE:U64@ <> or if root s" the selector's token, its complement or its checksum is wrong" PATH-REASON E-CORRUPT REASON:STOP then
    token ;
 \ END LEAN GENERATED SELECTED
 
@@ -2491,8 +2523,8 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 \ writer holds it lets that engine write the store again.
 \ A failed sync of the lock file ends the process (DURABLE), never a retry.
 \ BEGIN LEAN GENERATED CHECK-TAG
-: CHECK-TAG ( fd -- )
-   {: f:fd :}
+: CHECK-TAG ( fd str -- )
+   {: f:fd name:str :}
    LOCK-TAG STR:LEN {: size:n :}
    f ['] FS:FD-STAMP FILE-CALL nip nip {: held:n :}
    held 0= if
@@ -2507,7 +2539,7 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
       s" , so it is not a store's lock file: move that file away and put back the store's own" REASON:APPEND
       E-PATH REASON:STOP
    then
-   f 0 MANIFEST size READ-EXACT
+   f 0 MANIFEST size READ-EXACT 0= if name s" the lock file ends before its tag" PATH-REASON E-CORRUPT REASON:STOP then
    MANIFEST size >str LOCK-TAG STR:= 0= if
       REASON:OPEN s" the store's lock file holds other bytes than its tag " REASON:APPEND
       LOCK-TAG REASON:APPEND
@@ -2517,9 +2549,12 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 \ END LEAN GENERATED CHECK-TAG
 
 \ BEGIN LEAN GENERATED GC RECORD
-: CHECKED@ ( fd n -- n ) {: f:fd token:n :}
+: CHECKED@ ( fd n str -- n ) {: f:fd token:n root:str :}
    f ['] FS:FD-STAMP FILE-CALL nip nip LOCK-TAG STR:LEN 16 + <> if 0 exit then
-   f LOCK-TAG STR:LEN MANIFEST 16 READ-EXACT
+   f LOCK-TAG STR:LEN MANIFEST 16 READ-EXACT 0= if
+      REASON:OPEN root REASON:APPEND s" .native-lock" REASON:APPEND
+      s" the lock file ends before its check record's 16 bytes" CHECK+ E-CORRUPT REASON:STOP
+   then
    MANIFEST LE:U64@ token = if MANIFEST 8 + LE:U64@ else 0 then ;
 : CHECKED! ( fd n n -- ) {: f:fd token:n pages:n :}
    f LOCK-TAG STR:LEN ['] FD:RESIZE FILE-CALL
@@ -2531,9 +2566,9 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 \ END LEAN GENERATED GC RECORD
 
 \ BEGIN LEAN GENERATED STABLE-LOCK
-: STABLE-LOCK ( str -- fd bool )
-   ['] FS:OPEN-RDWR-NOFOLLOW FILE-CALL {: f:fd :}
-   false [: drop f FS-LOCK:TRY dup if f CHECK-TAG then ;] catch
+: STABLE-LOCK ( str -- fd bool ) {: name:str :}
+   name ['] FS:OPEN-RDWR-NOFOLLOW FILE-CALL {: f:fd :}
+   false [: drop f FS-LOCK:TRY dup if f name CHECK-TAG then ;] catch
    dup 0<> if f FD>N OS-FILE:CLOSE FILE-THROW then drop
    if f true exit then f FD>N OS-FILE:CLOSE 0 >FD false ;
 \ END LEAN GENERATED STABLE-LOCK
@@ -2923,7 +2958,7 @@ private
 : AWAIT-LOCK ( str -- fd ) {: name:str :}
    name ['] FS:OPEN-RDWR-NOFOLLOW FILE-CALL {: f:fd :}
    f name WAIT-LOCK
-   [: f CHECK-TAG ;] catch
+   [: f name CHECK-TAG ;] catch
    dup 0<> if f FD>N OS-FILE:CLOSE FILE-THROW then drop f ;
 \ END LEAN GENERATED AWAIT-LOCK
 
@@ -3623,7 +3658,7 @@ HB-TARGET-LINUX? 0= [if]
 : GC-ON-HANDLE ( ^session -- bool )
    {: st:^ :}
    st [: st STABLE-SELECTED dup st swap RETIRE-INACTIVE
-      st SESSION-LOCK @ over CHECKED@ ;] WITH-STABLE-WRITER
+      st SESSION-LOCK @ over st DB-ROOT CHECKED@ ;] WITH-STABLE-WRITER
    {: held:n checked:n :}
    st held checked ESTIMATE {: token:n generation:n root:n pages:n projected:n :}
    projected -1 = if false exit then
@@ -4352,7 +4387,9 @@ TASK:FACILITY RELEASES-LOCK
 \ leaving the target with no root; answers the next chunk's first page.
 : COPY-CHUNK ( n fd ^u8 -- n ) {: first:n f:fd buf:^u8 :}
    COMMITTED-END @ first - 1+ COPY-PAGES min PAGE-BYTES * {: len:n :}
-   DATA first OFFSET buf len PREAD-EXACT
+   DATA first OFFSET buf len PREAD-EXACT 0= if
+      first s" the pages file ends before the committed end" PAGE-REASON E-CORRUPT REASON:STOP
+   then
    f first OFFSET buf len >str PWRITE-EXACT
    0 TASK:HALT-UNWIND  first COPY-PAGES + ;
 \ Pages [1..COMMITTED-END] copied into f a chunk at a time (COPY-CHUNK),
@@ -4549,7 +4586,11 @@ TASK:FACILITY RELEASES-LOCK
 : STREAM ( n n n n ^client -- ) {: id:n f:n first:n count:n c:^ :}
    c CLIENT-BUF @ {: p:^u8 :}
    FETCHED-KIND count PAGE-BYTES * 8 + p HEAD!  id p HEAD-BYTES + LE:U64!
-   f >FD first OFFSET p HEAD-BYTES 8 + + count PAGE-BYTES * PREAD-EXACT
+   f >FD first OFFSET p HEAD-BYTES 8 + + count PAGE-BYTES * PREAD-EXACT 0= if
+      first PAGE-OPEN c STORE-ROOT$ REASON:APPEND
+      s" the pinned pages file ends before the pages to fetch" CHECK+
+      E-CORRUPT REASON:STOP
+   then
    p HEAD-BYTES 8 + count PAGE-BYTES * + >str c TRANSMIT ;
 \ Under the pin gate: the descriptor of the pair at token, held for one
 \ more lease while it streams, once the FETCH of count pages from first

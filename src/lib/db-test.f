@@ -12,6 +12,8 @@
 \ it, and CHANGED? answers whether COMMIT will publish.
 \ A handle that found a key in one store finds it from another's pages
 \ when that store's last root has the same page id.
+\ A damaged page or root record leaves DB as E-CORRUPT stating the store's root path,
+\ the page where there is one, and the check that failed.
 \ A database's handles share its pages file's map: a page one snapshot
 \ checked is read by no later snapshot or writer, a writer reads its own
 \ commits' pages once, and a map that grows keeps its marks; a map a
@@ -31,6 +33,7 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/ffi-abi.f
 require src/lib/le.f
+require src/lib/fmt.f
 require src/lib/reason.f
 require src/lib/string.f
 require src/lib/heap.f
@@ -377,6 +380,48 @@ create TWIN-RECORD 64 allot
       GEN-HANDLE COPY-PATHS [: 1 DB:GET TTRUE 99 T= ;] DB:WITH-READ ;]
    [: GEN-DIR$ FS:REMOVE-TREE ;] finally ;
 
+create CORRUPT-BUF 65536 allot
+\ Byte n of the file at path flipped.
+: FLIP-BYTE ( str n -- ) {: path:str at:n :}
+   path CORRUPT-BUF 65536 FS:READ-ALL {: len:n :}
+   CORRUPT-BUF at + c@ 255 xor >U8 CORRUPT-BUF at + c!
+   path CORRUPT-BUF len >str FS:WRITE-ALL ;
+\ A read of the store at pages and root is E-CORRUPT.
+: CORRUPT-READ ( str str -- ) {: pages:str root:str :}
+   [: GEN-HANDLE pages root [: 1 DB:GET 2drop ;] DB:WITH-READ ;] DB:E-CORRUPT TTHROWS ;
+\ E-CORRUPT's stated text is the vector's bytes; the vector is deleted.
+: CORRUPT-SAYS ( ^VEC:vector<u8> -- ) {: want:^ :}
+   [: DB:E-CORRUPT REASON:TEXT$ want VEC:BYTES T$= ;] [: want VEC:DELETE ;] finally ;
+\ The root page's byte 100 flipped fails its seal: the reason names that
+\ page, the store's root path and the check.
+: PAGE-CORRUPT ( -- )
+   GEN-ROOT GEN-ROOT-U @ >str {: root:str :}
+   root ROOT-PAGE {: id:n :}
+   GEN-PAGES GEN-PAGES-U @ >str id 1- 512 * 100 + FLIP-BYTE
+   s" a damaged page is E-CORRUPT naming the page, the store's root path and the check" T-LABEL
+   GEN-PATHS CORRUPT-READ
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: want:^ :}
+   s" page " want VEC:APPEND id FMT:INT$ want VEC:APPEND
+   s"  of " want VEC:APPEND root want VEC:APPEND
+   s" : its magic, version, tree, page id or checksum does not match" want VEC:APPEND
+   want CORRUPT-SAYS ;
+\ The root record's checksum flipped: the reason names its path and the check.
+: ROOT-CORRUPT ( -- )
+   COPY-ROOT COPY-ROOT-U @ >str {: root:str :}
+   root 40 FLIP-BYTE
+   s" a damaged root record is E-CORRUPT naming its path and the check" T-LABEL
+   COPY-PATHS CORRUPT-READ
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: want:^ :}
+   root want VEC:APPEND
+   s" : the root record's magic, version or checksum is wrong" want VEC:APPEND
+   want CORRUPT-SAYS ;
+: CORRUPT-CASES ( -- )
+   GEN-SETUP
+   [: GEN-HANDLE [: GEN-PATHS 64 640 TWIN-STORE COPY-PATHS 1 99 TWIN-STORE ;]
+         DB:WITH-HANDLE
+      PAGE-CORRUPT ROOT-CORRUPT ;]
+   [: GEN-DIR$ FS:REMOVE-TREE ;] finally ;
+
 \ Telemetry v1's counter of pages read and checked.
 1 constant PAGE-READS
 TYPED-VARIABLE MDB DB:database
@@ -588,6 +633,7 @@ HB-TARGET-LINUX? 0= [if]
    COMMITS-CASES
    CUT-CASES
    TWIN-CASES
+   CORRUPT-CASES
    MAP-CASES
    OWN-CASES
    SHM-CASES

@@ -103,6 +103,8 @@
 \ name makes it anew, empty; one while another session holds the store is
 \ E-BUSY and leaves it whole; one of a name no store has is E-STORE-NAME;
 \ one at once after a DETACH of the store, its session so held, succeeds. A
+\ page damaged in the server's pages file makes a GET that fetches it
+\ E-CORRUPT naming the page and the served store with its cache directory. A
 \ DETACH while the session's collector verifies the store (Linux), copies
 \ it or checks the new tree ends that step: its files as they were, no
 \ pair left, nothing published, no warning.
@@ -1960,6 +1962,36 @@ variable LEFT-ROOT-U
    s" a copy onto a directory a drop cut short left" T-LABEL
    s" lambda" LEFTOVER  SECOND-TASK s" eta" s" lambda" COPIED-ON 0 T=
    s" lambda" s" leftover-copy.log" LEFTOVER-USED ;
+\ ---- a page damaged in the server's pages file ----
+\ iota, written with 100 keys and detached, its root a branch: the first
+\ child of its root, the leaf holding key 1, has byte 100 flipped in the
+\ server's pages file. Attached again, a GET of key 1 fetches that leaf
+\ and is E-CORRUPT naming the page and the served store, not the cache's
+\ root path, which no file has.
+: SERVED-CORRUPT-CASE ( -- )
+   s" a damaged served page is E-CORRUPT naming the served store" T-LABEL
+   FIRST-TASK s" iota" CREATED-ON
+   FIRST-TASK s" iota" ATTACHED-ON TTRUE
+   REATTACHED [: [: 101 1 do i i DB:PUT loop ;] DB:UPDATE ;] DB:WITH-SESSION
+   REATTACHED DB:DETACH FIRST-TASK JOINED
+   s" iota" s" root" IN-STORE$ ROOT-FILE 64 FS:READ-ALL ROOT-BYTES T=
+   ROOT-FILE 32 + LE:U64@ {: root:n :}
+   s" iota" s" pages" IN-STORE$ {: pages:str :}
+   pages FILE FILE-CAP FS:READ-ALL {: len:n :}
+   FILE root 1- PAGE-BYTES * + {: at:^u8 :}
+   at 32 + LE:U64@ 32 rshift 0<> TTRUE
+   at 48 + LE:U64@ {: leaf:n :}
+   FILE leaf 1- PAGE-BYTES * 100 + + {: b:^u8 :}  b c@ 255 xor >U8 b c!
+   pages FILE len >str FS:WRITE-ALL
+   FIRST-TASK s" iota" ATTACHED-ON TTRUE
+   [: 1 REATTACHED-GET 2drop ;] DB:E-CORRUPT TTHROWS
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: want:^ :}
+   s" page " want VEC:APPEND leaf FMT:INT$ want VEC:APPEND
+   s"  of served store iota (cache directory " want VEC:APPEND CACHE-DIR$ want VEC:APPEND
+   s" ): its magic, version, tree, page id or checksum does not match" want VEC:APPEND
+   [: DB:E-CORRUPT REASON:TEXT$ want VEC:BYTES T$= ;] [: want VEC:DELETE ;] finally
+   REATTACHED DB:DETACH FIRST-TASK JOINED
+   FIRST-TASK s" iota" DROPPED-ON ;
 \ ---- DB:SERVE in the route of the HTTP server's unix listener ----
 TYPED-VARIABLE HTTP-CFG HTTP:config
 TYPED-VARIABLE HTTP-ROUTE DB:route
@@ -1997,7 +2029,8 @@ variable VIA-UNIX     \ 1 when the route's request came over the unix socket
    EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE AWAIT-MARK-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE HALT-PAGES-CASE
    HALT-CLEANUP-CASE KILLED-CASE REFUSED-ATTACH-CASES SILENT-CASES
    LOST-CASE
-   DETACH-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE COPY-HALT-CASE COPY-DROP-CASE
+   DETACH-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE SERVED-CORRUPT-CASE
+   COPY-HALT-CASE COPY-DROP-CASE
    COPY-WRITTEN-CASE COPY-ONTO-CASE COPY-GONE-CASE
    LEFTOVER-CREATE-CASE LEFTOVER-COPY-CASE HTTP-CASE ;
 
