@@ -728,6 +728,7 @@ SUITE http-param
 \ tools/call, and the protocol's rejections, answered to CURL.
 SUITE mcp
    src/lib/net/mcp-test.f
+   src/lib/net/mcp-part-test.f
 ;SUITE
 
 \ BEARER:ADMIT? on a loopback port that serves its own key set.
