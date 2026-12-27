@@ -2547,7 +2547,9 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 512 constant MIN-RECLAIM
 : NEXT-GC-CHECK ( n -- n ) dup 4 / RECHECK-PAGES max + ;
 
-: SUFFIX ( str str ^u8 -- str ) {: stem:str ext:str p:^ :}
+\ stem and ext joined in p, whose room bytes hold them for the root path the
+\ session began with: E-STATE once its database is configured with a longer one.
+: SUFFIX ( str str ^u8 n -- str ) {: stem:str ext:str p:^ room:n :}
    stem STR:LEN ext STR:LEN + {: length:n :}
    length PATH-CAP > if
       REASON:OPEN s" the root path " REASON:APPEND stem REASON:APPEND
@@ -2555,6 +2557,7 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
       s" : a store's file paths are at most " REASON:APPEND PATH-CAP FMT:INT$ REASON:APPEND
       s"  bytes, so give a shorter root path" REASON:APPEND E-PATH REASON:STOP
    then
+   length room > if E-STATE throw then
    stem STR:DATA p stem STR:LEN BYTE-COPY
    ext STR:DATA p stem STR:LEN + ext STR:LEN BYTE-COPY p length >str ;
 
@@ -2589,14 +2592,14 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 
 
 \ BEGIN LEAN GENERATED SLOT-PATHS
-: SLOT-PATHS ( n str str ^u8 -- str str ) {: token:n base:str root:str work:^ :}
+: SLOT-PATHS ( n str str ^u8 n -- str str ) {: token:n base:str root:str work:^ room:n :}
    token 0= if base root exit then
    token 1 and 0<> if
-      root s" .native-1.pages" work SUFFIX
-      root s" .native-1.root" work PATH-CAP + SUFFIX
+      root s" .native-1.pages" work room SUFFIX
+      root s" .native-1.root" work room + room SUFFIX
    else
-      root s" .native-2.pages" work SUFFIX
-      root s" .native-2.root" work PATH-CAP + SUFFIX
+      root s" .native-2.pages" work room SUFFIX
+      root s" .native-2.root" work room + room SUFFIX
    then ;
 \ END LEAN GENERATED SLOT-PATHS
 
@@ -2712,7 +2715,8 @@ STRUCTURE database OPAQUE DERIVE addr
 STRUCTURE session OPAQUE DERIVE addr
    FIELD db ^database
    FIELD storage ^u8
-   FIELD paths ^u8
+   FIELD paths ^u8      \ its MADE-PATHS rooms, one after another
+   FIELD room n         \ each one's bytes, PATH-ROOM of the root path it began with
 ;STRUCTURE
 
 private
@@ -2750,22 +2754,26 @@ private
 \ collector is DB:SERVE's.
 : LOCAL-STORE ( ^database -- )
    dup STORED DATABASE-SERVED @ NULL-PTR <> if E-STATE throw then ;
-\ BEGIN LEAN GENERATED SESSION-STORAGE-CALL
-: SESSION-STORAGE-CALL ( R ^session ^database [ R ^session -- S ] -- S )
-   {: st:^ db:^ body :}
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: storage:^ :}
-   [: storage HANDLE-BYTES PATH-CAP 4 * + >U32 VEC:RESIZE
-      db st SESSION-DB ! storage VEC:BYTES STR:DATA dup st SESSION-STORAGE !
-      HANDLE-BYTES + st SESSION-PATHS ! st body execute ;]
-   [: storage VEC:DELETE ;] finally ;
-\ END LEAN GENERATED SESSION-STORAGE-CALL
+\ The paths a session makes, a selected pair's two and the lock's, each the root
+\ path and at most MOST-SUFFIX bytes: PATH-ROOM of a root path holds one.
+\ BEGIN LEAN GENERATED PATH-ROOM
+3 constant MADE-PATHS
+s" .native-1.pages" STR:LEN constant MOST-SUFFIX
+: PATH-ROOM ( str -- n ) STR:LEN MOST-SUFFIX + PATH-CAP min ;
+\ END LEAN GENERATED PATH-ROOM
+\ A session's block: its record, its handle, then its path rooms.
+CAST: >SESSION ( ^u8 -- ^session )
 
 public
 \ BEGIN LEAN GENERATED WITH-SESSION
 : WITH-SESSION ( R ^database [ R ^session -- S ] -- S ) {: db:^ body :}
-   HEAP:ALLOCATOR [type] session ALLOC:NEW {: st:^ :}
-   [: st db body SESSION-STORAGE-CALL ;]
-   [: HEAP:ALLOCATOR st ALLOC:DELETE ;] finally ;
+   db DATABASE-ROOT @ PATH-ROOM {: room:n :}
+   HEAP:ALLOCATOR SESSION-BYTES HANDLE-BYTES + room MADE-PATHS * + ALLOC:BYTES drop {: block:^ :}
+   block >SESSION {: st:^ :}
+   db st SESSION-DB ! block SESSION-BYTES + st SESSION-STORAGE !
+   st SESSION-STORAGE @ HANDLE-BYTES + st SESSION-PATHS ! room st SESSION-ROOM !
+   [: st body execute ;]
+   [: HEAP:ALLOCATOR block ALLOC:FREE ;] finally ;
 \ END LEAN GENERATED WITH-SESSION
 
 \ ---- the writer turn: spec/DbTurn.tla ----
@@ -2885,8 +2893,13 @@ private
    db body HOLD-CALL ;
 
 : DB-ROOT ( ^session -- str ) SESSION-DB @ DATABASE-ROOT @ ;
+\ The session's path room k and its bytes.
+\ BEGIN LEAN GENERATED PATH-AT
+: PATH-AT ( n ^session -- ^u8 n ) {: k:n st:^ :}
+   st SESSION-ROOM @ {: room:n :} st SESSION-PATHS @ k room * + room ;
+\ END LEAN GENERATED PATH-AT
 : DB-SLOT ( n ^session -- str str ) {: token:n st:^ :}
-   token st SESSION-DB @ DATABASE-PAGES @ st DB-ROOT st SESSION-PATHS @ SLOT-PATHS ;
+   token st SESSION-DB @ DATABASE-PAGES @ st DB-ROOT 0 st PATH-AT SLOT-PATHS ;
 
 \ BEGIN LEAN GENERATED CHECK-RESERVED
 : CHECK-RESERVED ( ^session -- )
@@ -3012,7 +3025,7 @@ private
       s" the database's pages and root paths are both set: configure it with a path for each" E-PATH REASON:THROW
    then
    st CHECK-RESERVED
-   st DB-ROOT s" .native-lock" st SESSION-PATHS @ PATH-CAP 2 * + SUFFIX {: name:str :}
+   st DB-ROOT s" .native-lock" 2 st PATH-AT SUFFIX {: name:str :}
    st SESSION-DB @ DATABASE-PAGES @ name STR:= if
       s" the pages file " name
       s"  has the name of the store's lock file: give the pages file another name" PATH-STOP

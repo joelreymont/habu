@@ -132,6 +132,12 @@ create TEXT-AT PATH-CAP allot
    [: s" p" PATH-CAP 6 - LONG$ WROTE ;]
    s" the root path rrr" s"  leaves no room for its sibling's suffix .native-1.pages"
    s" give a shorter root path" STATES ;
+: LONGER-CASE ( -- )
+   s" longer" IN-CASE  PAGES$ ROOT$ CREATED  PAGES$ ROOT$ TDB DB:CONFIGURE
+   s" a session writes no path past the room of the root path it began with" T-LABEL
+   ROOT$ s" -longer" PAIR-AT JOINED {: longer:str :}
+   [: TDB [: PAGES$ longer TDB DB:CONFIGURE [: ;] DB:WRITE ;] DB:WITH-SESSION ;]
+   DB:E-STATE TTHROWSQ ;
 : TAG-CASES ( -- )
    s" tag" IN-CASE  PAGES$ ROOT$ CREATED
    s" a lock file of another size than its tag states both sizes" T-LABEL
@@ -182,7 +188,7 @@ create TEXT-AT PATH-CAP allot
    STATES ;
 
 : CASES ( -- )
-   CREATE-CASES UNSET-CASES NAME-CASES TAG-CASES LOCKLESS-CASE COMPACT-CASES ;
+   CREATE-CASES UNSET-CASES NAME-CASES LONGER-CASE TAG-CASES LOCKLESS-CASE COMPACT-CASES ;
 : SETUP ( -- )
    s" hb-db-path-reason" FS:MKTEMP-DIR {: made:str :}
    made STR:DATA DIR made STR:LEN BYTE-COPY made STR:LEN DIR-U ! ;
