@@ -3082,13 +3082,16 @@ collector takes at most the one hint that ends the wait the halt found it in
 and then unwinds; Unwind stands for both, since no hint is read after it; a
 callback or a collection that is not halted returns: its turn waits end, as
 DbTurn's Served gives once every holder's body ends, and so does WAIT-LOCK's
-wait for another process's flock; a collection that begins sees every write whose
-signal came before it, since GC-SIGNAL runs inside the writer's turn, and every
-write committed before a REQUEST-GC that came before it. Left
-out: the store, the turn (DbTurn) and what a collection does; GC-SIGNAL's
-throttle (GC-NEXT), which decides only whether a write signals; which day it
-is, so a scheduled pass may maintain on any pass; an activation that fails,
-after which no pass runs; a second run of the task. It does not prove how soon a collection follows a signal.
+wait for another process's flock; a collection that begins sees every write
+whose signal came before it, since GC-SIGNAL runs inside the writer's turn,
+and every write committed before a REQUEST-GC that came before it. Left out:
+the store, the turn (DbTurn), what a collection does, and REQUEST-GC's other
+flag (DATABASE-GC-ASKED), stored before the request, which decides only
+whether a collection walks a store that has grown little (DROP-RECORD);
+GC-SIGNAL's throttle (GC-NEXT), which decides only whether a write signals;
+which day it is, so a scheduled pass may maintain on any pass; an activation
+that fails, after which no pass runs; a second run of the task. It does not
+prove how soon a collection follows a signal.
 
 The bounds are two signals and one stray wake, in both modes (Init picks
 scheduled), with STOP-GC called at any point or never: two signals are the

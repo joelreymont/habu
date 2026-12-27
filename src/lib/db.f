@@ -3145,10 +3145,10 @@ private
 
 public
 \ Asks db's collector for a collection at its next pass, whatever the store has
-\ grown: for the end of work that leaves much of it dead. That pass still copies
-\ only a store that WORTH-COPY? takes. Any task may ask, the maintenance callback
-\ too. Nothing where no collector runs here, as for a served database, whose
-\ collector is DB:SERVE's.
+\ grown: for the end of work that leaves much of it dead. That pass copies only
+\ a store of RECHECK-PAGES or more that WORTH-COPY? takes; a process that ends
+\ first forgets it. Any task may ask, the maintenance callback too. Nothing where
+\ no collector runs here, as for a served database, whose collector is DB:SERVE's.
 : REQUEST-GC ( ^database -- )
    {: db:^ :}
    db DATABASE-GC-TASK @ {: task:^ :}
@@ -3787,12 +3787,14 @@ HB-TARGET-LINUX? 0= [if]
    [: pages projected start result REPORT-RECLAIM ;] catch drop false ;
 \ END LEAN GENERATED RECLAIM CURRENT
 \ Once REQUEST-GC has asked, cuts the lock file to its tag, so that this pass
-\ walks a store grown less than WALK-DUE? waits for. Asked is set before due,
-\ so the pass that takes the request finds it.
+\ walks a store grown less than WALK-DUE? waits for. Asked is cleared after the
+\ cut: a pass that fails or is halted before it leaves the request to the next,
+\ and this pass's walk, which comes later, serves one made in between.
 : DROP-RECORD ( ^session -- ) {: st:^ :}
-   1 0 st SESSION-DB @ DATABASE-GC-ASKED atomic-cas 1 = if
-      st [: st SESSION-LOCK @ LOCK-TAG STR:LEN ['] FD:RESIZE FILE-CALL ;] WITH-STABLE-WRITER
-   then ;
+   st SESSION-DB @ DATABASE-GC-ASKED {: asked:^n :}
+   asked atomic@ 0= if exit then
+   st [: st SESSION-LOCK @ LOCK-TAG STR:LEN ['] FD:RESIZE FILE-CALL
+      0 asked atomic! ;] WITH-STABLE-WRITER ;
 : GC-ON ( ^session -- bool )
    {: st:^ :}
    st SESSION-STORAGE @

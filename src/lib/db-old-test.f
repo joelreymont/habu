@@ -213,9 +213,6 @@ create OTHER PATH-CAP allot
       [: 1 2 s" x" DB:PUT-BODY ;] DB:WITH-TRANSACTION
       [: 1 dup POSITION NULL-PTR 0 DB:OLD-READ-BODY 2drop ;] DB:E-STATE TTHROWSQ
       [: [: 2drop drop ;] DB:OLD-EACH ;] DB:E-STATE TTHROWSQ ;] READ-OLD UNWRITTEN ;
-\ The code of a session's write of a collected store, whose lock file holds the
-\ collector's check record.
-DB:E-FORMAT constant COLLECTED-WRITE
 : COLLECTED ( str -- ) {: name:str :}
    s" test/fixtures/db-old/collected" name IN-DIR
    GOT @ {: v:^ :} v IMAGE-CAP VEC:RESIZE-N
@@ -231,8 +228,8 @@ DB:E-FORMAT constant COLLECTED-WRITE
    DIR$ FS:REMOVE-TREE  DIR$ FS:MAKE-DIR
    ['] COLLECTED EACH-FILE  s" root.native-lock" COLLECTED  DIR$ STORE-IN
    ['] ANOTHER DB:E-FORMAT TTHROWS
-   [: STORE [: [: ;] DB:WRITE ;] DB:WITH-SESSION ;] COLLECTED-WRITE TTHROWSQ
-   [: STORE [: [: ;] DB:UPDATE ;] DB:WITH-SESSION ;] COLLECTED-WRITE TTHROWSQ
+   [: STORE [: [: ;] DB:WRITE ;] DB:WITH-SESSION ;] DB:E-FORMAT TTHROWSQ
+   [: STORE [: [: ;] DB:UPDATE ;] DB:WITH-SESSION ;] DB:E-FORMAT TTHROWSQ
    ['] ANOTHER DB:E-FORMAT TTHROWS
    ['] UNCHANGED EACH-FILE ;
 : NEW-FORM-CASE ( -- )
