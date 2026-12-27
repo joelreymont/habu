@@ -42,6 +42,8 @@
 \ cases' sessions pass a stopping test that answers false. An attach at
 \ once after a session's end, its end read and its release held open
 \ (the test holds DB's MAP-GATE), waits for that release and is granted.
+\ A PIN and a TURN of a store of the page form before each end the session
+\ as DB:E-FORMAT.
 \ Then the client, DB:ATTACH and its kin, against DB:SERVE behind a task
 \ that reads the upgrade's request as Zen's route does, each route stating
 \ the socket and this process's uid: CREATE-SERVED makes beta, its request
@@ -1994,13 +1996,28 @@ variable VIA-UNIX     \ 1 when the route's request came over the unix socket
    COPY-WRITTEN-CASE COPY-ONTO-CASE COPY-GONE-CASE
    LEFTOVER-CREATE-CASE LEFTOVER-COPY-CASE HTTP-CASE ;
 
+\ The file name of the store of the page form before put in store `before`.
+: OLD-FILE ( str -- ) {: name:str :}
+   s" test/fixtures/db-old/open" name LOG-AT FS:JOIN-PATH {: from:n :}
+   LOG-AT from >str FILE FILE-CAP FS:READ-ALL {: len:n :}
+   s" before" LOG$ name FD-AT FS:JOIN-PATH FD-AT swap >str FILE len >str FS:WRITE-ALL ;
+: OLD-ASKED ( u8 -- ) {: kind:u8 :}
+   FIRST-TASK PROTOCOL PAGE-VERSION ATTACH-OP s" before" OPEN WELCOMED
+   kind 1 REQUEST  ENDED HANG-UP FIRST-TASK JOINED ;
+: OLD-CASE ( -- )
+   s" a PIN and a TURN of a store of the page form before end the session, saying so" T-LABEL
+   s" before" LOG$ FS:MAKE-DIR  s" pages" OLD-FILE  s" root" OLD-FILE
+   s" old.log" LOG$ STDERR:CAPTURE
+   [: PIN-KIND OLD-ASKED TURN-KIND OLD-ASKED ;] [: STDERR:;CAPTURE ;] finally
+   s" old.log" LOG$ s" by a throw: -10354 DB:E-FORMAT" LOGGED 1 T=
+   s" old.log" LOG$ s" by a throw in the writer task: -10354 DB:E-FORMAT" LOGGED 1 T= ;
 : CASES ( -- )
    LISTEN CREATE-CASE
    FIRST-TASK ATTACH WELCOMED
    FETCH-CASE BUSY-CASE UNPIN-CASE
    DROP-CASE PAST-END-CASE FETCH-CAP-CASE
    COMMIT-CASE ABORT-CASE JOIN-CASE WAIT-CASE CHECK-CASES HOLD-DROP-CASE PAGES-THROW-CASE
-   HALT-CASE STOP-CASE HOLD-STOP-CASE STOP-FRAME-CASE
+   HALT-CASE STOP-CASE HOLD-STOP-CASE STOP-FRAME-CASE OLD-CASE
    REFUSALS RELEASE-CASE
    HB-TARGET-WINDOWS? 0= if ATTACH-CASES then
    LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER OK? ;

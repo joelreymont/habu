@@ -4,10 +4,10 @@
 \ private directory: a tree page with any two bits flipped, torn between two
 \ contents, of zeros or moved; a body page of several slots with any bit or
 \ any two of its head's flipped; any word of that body page or any tree page
-\ damaged on disk; and the file cut inside the body page. A store whose tree
-\ pages carry the check written before PAGE-VERSION reads whole, keeps those
-\ pages as they are and writes the rest with the new check, neither check
-\ standing for the other; a body page from before it is refused.
+\ damaged on disk; and the file cut inside the body page. A store of scalars
+\ whose tree pages carry the check written before PAGE-VERSION reads whole,
+\ keeps those pages as they are and writes the rest with the new check, a
+\ body's among them, neither check standing for the other.
 \ Run: bin/hb --load src/lib/db-page-check-test.f
 require src/lib/test/assert.f
 require src/lib/db.f
@@ -24,7 +24,6 @@ private
 EXPORT DB:SEALED
 EXPORT DB:SEALED-PAGES
 EXPORT DB:PAGES@
-EXPORT DB:BODY-LEVEL
 EXPORT DB:LEVEL-OF
 EXPORT DB:PAGE-CHECK
 EXPORT DB:PAGE-BYTES
@@ -44,6 +43,7 @@ variable BODY-SLOTS
 : ID ( -- n ) BODY-ID BODY-SLOTS @ + ;
 300 constant KEYS
 40 constant BODIES
+variable BODIES-U          \ those the open store holds: BODIES or none
 131072 constant IMAGE-CAP
 create STORE DB:HANDLE-BYTES allot
 create DIR PATH-CAP allot
@@ -78,7 +78,7 @@ MOST-BITS TYPED-BUFFER ORDERED n
 : TEXT$ ( -- str ) s" a body long enough that forty of them take some pages" ;
 : FILL-STORE ( -- )
    KEYS 0 do i 1+ negate i 7919 * DB:PUT loop
-   BODIES 0 do i 1+ 7 TEXT$ DB:PUT-BODY loop ;
+   BODIES-U @ 0 ?do i 1+ 7 TEXT$ DB:PUT-BODY loop ;
 : BODY-WHOLE? ( n -- bool ) {: key:n :}
    key DB:GET 0= if drop false exit then {: head:n :}
    key head TORN PAGE-BYTES DB:READ-BODY {: kind:n size:n :}
@@ -86,7 +86,7 @@ MOST-BITS TYPED-BUFFER ORDERED n
 : STORE-WHOLE ( -- )
    DB:VERIFY
    KEYS 0 do i 1+ negate DB:GET TTRUE i 7919 * T= loop
-   BODIES 0 do i 1+ BODY-WHOLE? TTRUE loop ;
+   BODIES-U @ 0 ?do i 1+ BODY-WHOLE? TTRUE loop ;
 
 : LOAD-IMAGE ( -- ) PATHS drop IMAGE IMAGE-CAP FS:READ-ALL IMAGE-U ! ;
 : SAVE-IMAGE ( -- ) PATHS drop IMAGE IMAGE-U @ >str FS:WRITE-ALL ;
@@ -273,7 +273,12 @@ MOST-BITS TYPED-BUFFER ORDERED n
 : VERSIONED ( n n n -- n ) {: first:n last:n version:n :}
    0 last 1+ first ?do
       i IMAGE-PAGE 8 + LE:U64@ version = if 1+ then loop ;
+: MADE ( -- )
+   STORE [: PATHS DB:CREATE-STORE
+      ['] FILL-STORE DB:WITH-TRANSACTION DB:CLOSE ;] DB:WITH-HANDLE
+   LOAD-IMAGE ;
 : OLD-STORE-CASE ( -- )
+   PATHS FS:REMOVE-FILE FS:REMOVE-FILE  0 BODIES-U !  0 BODY-SLOTS !  MADE
    s" a store with tree pages from before PAGE-VERSION reads whole" T-LABEL
    PAGE-COUNT {: count:n :} count ID - 1+ {: tree:n :}
    ID count PAGE-VERSION VERSIONED tree T=
@@ -287,14 +292,9 @@ MOST-BITS TYPED-BUFFER ORDERED n
    PAGE-COUNT count > TTRUE
    ID count OLD-VERSION VERSIONED tree T=
    count 1+ PAGE-COUNT PAGE-VERSION VERSIONED PAGE-COUNT count - T=
-   [: STORE-WHOLE BODIES 1+ BODY-WHOLE? TTRUE ;] READ-STORE
-   s" a body page from before PAGE-VERSION is refused" T-LABEL
-   BODY-LEVEL 32 lshift 464 or BODY-ID IMAGE-PAGE 32 + LE:U64!
-   BODY-ID IMAGE-PAGE SEAL-OLD SAVE-IMAGE REFUSED ;
+   [: STORE-WHOLE BODIES 1+ BODY-WHOLE? TTRUE ;] READ-STORE ;
 : CASES ( -- )
-   STORE [: PATHS DB:CREATE-STORE
-      ['] FILL-STORE DB:WITH-TRANSACTION DB:CLOSE ;] DB:WITH-HANDLE
-   LOAD-IMAGE  BODY-ID IMAGE-PAGE PAGES@ BODY-SLOTS !
+   BODIES BODIES-U !  MADE  BODY-ID IMAGE-PAGE PAGES@ BODY-SLOTS !
    ['] PAGE-CASES READ-STORE DAMAGE-CASE OLD-STORE-CASE ;
 : RUN ( -- )
    T-RESET LENGTH-CASES SETUP ['] CASES [: DIR$ FS:REMOVE-TREE ;] finally T-REPORT ;

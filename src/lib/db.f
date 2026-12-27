@@ -60,6 +60,7 @@ public
 -10351 s" the served store's route refused the bearer token, answering the upgrade 401 or 403: admit this client to the route, or give a token it accepts" ERROR:CODE E-DENIED
 -10352 s" a served store's route states an absolute socket path a unix address can hold and an HTTP path that is '/' then printable ASCII with no space: give the socket the server binds and the HTTP path it routes, such as /client-store" ERROR:CODE E-ROUTE
 -10353 s" the served store's socket is served by another uid than the route states: state the uid the server runs as, or stop the process that bound the socket" ERROR:CODE E-PEER
+-10354 s" the store's pages are whole but of another form than this open reads: a store of the form before is carried into a new one, read by DB:OLD-SNAPSHOT, and only the new one is opened to be served or written" ERROR:CODE E-FORMAT
 \ Whether a throw is the store's rather than the work's that met it: the
 \ store's own codes only, E-STORE-FILE among them, which DB throws for every
 \ failure of its own files (FILE-CALL). A file code (E-FS-IO, E-FS-OPEN and
@@ -71,7 +72,7 @@ public
 : FAULT? ( n -- bool ) {: code:n :}
    code E-STATE = code E-CORRUPT = or code E-PATH = or code E-BUSY = or
    code E-READ-ONLY = or code E-BULK = or code E-STORE-FILE = or
-   code E-SESSION = or ;
+   code E-SESSION = or code E-FORMAT = or ;
 \ Run first after a CATCH around one of the store's own FS or FD calls, on the
 \ code it caught: 0 does nothing; a file code (E-FS-IO, E-FS-SYNC, E-FS-OPEN,
 \ E-FS-STAT, E-FS-CAPACITY, E-FS-LIST-OPEN, E-FS-LIST-READ or E-FS-LIST-ENTRY)
@@ -151,10 +152,13 @@ private
 \ head and one check, and its first slot's number is its id. The scratch
 \ overflow slot is cleared and never persisted.
 \ A page's version says which check it carries (CHECK-DUE): PAGE-VERSION on
-\ every page written, VERSION on the tree pages of a store from before it,
-\ whose body pages are refused (BODY-PAGES@). It stands twice in the head,
-\ added to PAGE-MAGIC in the first word and alone in the second, so neither
-\ one changed word nor two flipped bits turn one version into the other.
+\ every page written, VERSION on the pages of a store from before it. Such a
+\ store that holds bodies is E-FORMAT at its open (OLD-CHECK), OLD-SNAPSHOT's
+\ to read aside; one without is read and written, its tree pages kept as they
+\ are.
+\ A version stands twice in the head, added to PAGE-MAGIC in the first word
+\ and alone in the second, so neither one changed word nor two flipped bits
+\ turn one version into the other.
 $5A42505041474530 constant PAGE-MAGIC
 2 constant PAGE-VERSION
 $5A4250524F4F5431 constant ROOT-MAGIC
@@ -232,7 +236,8 @@ CAST: >BASE-CELL ( ^n -- ^^u8 )
 \ kind the page's checked bytes have: plain stores suffice across tasks, as
 \ for a map's refused, which goes only from 0 to 1.
 \ The pages file mapped from byte 0, with the kinds of ids from+1 to cap (0
-\ unchecked, 1 tree, 2 body); fixed once linked, unmapped only with its map.
+\ unchecked, 1 tree, 2 body, 3 a body page of the form before, OLD's); fixed
+\ once linked, unmapped only with its map.
 STRUCTURE extent OPAQUE DERIVE addr
    FIELD base ^u8
    FIELD cap n        \ pages mapped
@@ -240,8 +245,9 @@ STRUCTURE extent OPAQUE DERIVE addr
    FIELD kinds ^u8    \ page id's at kinds + id - from - 1
    FIELD older ^extent \ NULL-PTR for the first
 ;STRUCTURE
-\ One map per pages file, found in MAPS by dev, ino and tree; it holds the
-\ file, so dev and ino are not reused while a mark in it stands.
+\ One map per pages file, and another while OLD-SNAPSHOT reads it (TAKE-MAP),
+\ found in MAPS by dev, ino and tree; it holds the file, so dev and ino are
+\ not reused while a mark in it stands.
 STRUCTURE map OPAQUE DERIVE addr
    FIELD newest ^extent
    FIELD dev n
@@ -289,7 +295,12 @@ CAST: >EXTENT-CELL ( ^n -- ^^extent )
 \ Which attachment to a map this is, no other's in this process; 0 while the
 \ handle has none.
 : ATTACHMENT ( -- ^n ) 18 SCRATCH ;
-SCRATCH-OFFSET 19 cells + constant BODY-OFFSET
+\ 1 while OLD-SNAPSHOT holds the handle, else 0.
+: OLD? ( -- ^n ) 19 SCRATCH ;
+\ Whether the handle's open is OLD-SNAPSHOT's to read, not a writer's that its
+\ body put in the place of it.
+: OLD-READ? ( -- bool ) OLD? @ READER? @ and 0<> ;
+SCRATCH-OFFSET 20 cells + constant BODY-OFFSET
 : BODY-OUT ( -- ^u8 ) ACTIVE BODY-OFFSET + ;
 : BODY-IN ( -- ^u8 ) BODY-OUT BODY-BYTES + ;
 public
@@ -735,9 +746,11 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 \ The attachments made so far, under MAP-GATE.
 variable ATTACHES
 \ The handle, which has no map, attached to its file's map (FILE-MAP), if
-\ any, and pinned, GROW asked to cover COMMITTED-END.
+\ any, and pinned, GROW asked to cover COMMITTED-END. An OLD-READ?'s map
+\ is of the inverted ino, so a root it marked lets no other open past
+\ OLD-CHECK.
 : TAKE-MAP ( -- )
-   DATA ['] FS:FD-STAT FILE-CALL FS:STAT-DEV@ FS:STAT-INO@ {: dev:n ino:n :}
+   DATA ['] FS:FD-STAT FILE-CALL FS:STAT-DEV@ FS:STAT-INO@ OLD-READ? if invert then {: dev:n ino:n :}
    [: dev ino FILE-MAP dup NULL-PTR <> if
          dup COMMITTED-END @ GROW 1 over MAP-PINS +! dup MAP ! MAP-NEWEST @ EXTENT !
          1 ATTACHES +! ATTACHES @ ATTACHMENT !
@@ -1182,6 +1195,17 @@ HB-TARGET-LINUX? 0= [if]
       else 1 MAP @ MAP-REFUSED ! then
    then false ;
 
+\ The check p, a page of VERSION, must carry; E-FORMAT where it is the committed
+\ root of a store that holds bodies, which are then of VERSION too, as every
+\ write makes a new root. An open that finds its root marked needs no check.
+: OLD-CHECK ( ^u8 -- n ) {: p:^ :}
+   p 24 + LE:U64@ COMMITTED-END @ = ROOT-VERSION @ RECORD-VERSION >= and
+   OLD-READ? 0= and if
+      REASON:OPEN s" the store whose root record is " REASON:APPEND ROOT$ REASON:APPEND
+      s"  holds bodies in the page form before this one: carry it into a new store and open that"
+      REASON:APPEND E-FORMAT REASON:STOP
+   then
+   p PAGE-BYTES 8 - CHECKSUM ;
 \ The check the page at p, pages slots long, must carry, by the version in
 \ its head.
 : CHECK-DUE ( ^u8 n -- n ) {: p:^ pages:n :}
@@ -1189,7 +1213,7 @@ HB-TARGET-LINUX? 0= [if]
    p LE:U64@ PAGE-MAGIC version + <> if E-CORRUPT throw then
    version PAGE-VERSION = if p pages PAGE-CHECK exit then
    version VERSION <> if E-CORRUPT throw then
-   p PAGE-BYTES 8 - CHECKSUM ;
+   p OLD-CHECK ;
 \ The slots of a page whose head and data are used bytes, its check after them.
 : PAGES-OF ( n -- n ) 8 + PAGE-BYTES 1- + PAGE-BYTES / ;
 \ A body page has a tree page's head; its level, BODY-LEVEL with its slots

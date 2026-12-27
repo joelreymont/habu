@@ -1467,6 +1467,7 @@ SUITE db
    src/lib/db-serve-test.f
    src/lib/db-path-reason-test.f
    src/lib/db-page-check-test.f
+   src/lib/db-old-test.f
 ;SUITE
 
 \ DB:SERVE's and DB:ATTACH's processes, and a local writer's spill, killed
