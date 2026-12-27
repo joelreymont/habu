@@ -47,7 +47,14 @@
 \ path holds blanks and after the file moves its root, and is told a file only
 \ the working directory holds by its name there, unless the engine root holds
 \ that name. It is told a file hb carries by its name from a root that lacks
-\ that name where the engine root's src is a symlink. An entry below its tree
+\ that name where the engine root's src is a symlink. A require through a
+\ symlinked directory below its root resolves as realpath does, a `..` after
+\ the link included, and one of a missing file, through the link too, loads
+\ once the file is made. A path below a root it entered, the root then
+\ replaced by a symlink or removed, resolves as realpath does, and a policy
+\ root so replaced rejects a path outside it. On Linux a root it entered is
+\ held by one descriptor until a lookup after its removal or SOURCE-INPUT:RESET
+\ drops it, and one replaced by a FIFO is not opened. An entry below its tree
 \ that sets its root to the tree by a literal loads the tree's files
 \ tree-relative from any directory, and check.f --verify-only follows that
 \ root into them, suggests the require that root resolves, and ends a root a
@@ -62,6 +69,9 @@ require src/lib/adt/option.f
 require src/lib/test/assert.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/fs-list.f
+require src/lib/span.f
+require src/lib/ffi-abi.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/engine-candidate.f
@@ -1267,6 +1277,185 @@ PATH-CAP BUFFER: SAVED   variable SAVED-U
    e STR:DATA SAVED e STR:LEN BYTE-COPY  e STR:LEN SAVED-U !
    [: ENGINE-MOVED-HELP ;] [: SAVED$ SOURCE-ROOT:ENGINE!  REMOVE ;] finally ;
 
+\ A require of req under canon resolves to DIR$'s file name, loaded.
+: CANON-RESOLVES ( str str -- ) {: req:str name:str :}
+   SB-RESET  name NAME+
+   req SOURCE-ROOT:RESOLVE TTRUE  SB$ STR:= TTRUE ;
+
+\ A require of req under canon rejects as missing, searched at DIR$'s file
+\ name; once name is made, it loads and resolves there.
+: CANON-LATE ( str str -- ) {: req:str name:str :}
+   REJECTION:CAPTURE  [: req required ;] catch  REJECTION:BUFFER-OFF
+   EXIT-STATUS:REJECTED T=
+   SB-RESET  s" error[E-MISSING-SOURCE]: cannot open `" SB-APPEND
+   req SB-APPEND  s" `" SB-APPEND  SB$ HAS
+   SB-RESET  name NAME+  SB$ HAS
+   name IN-DIR s\" \\ made after its first require\n" FS:WRITE-ALL
+   req required
+   req name CANON-RESOLVES ;
+
+\ DIR$'s canon/ln is a symlink to deep/real, so ln/../peer.f is deep/peer.f, as
+\ realpath reads it, never canon/peer.f; canon/main.f requires both through it.
+: CANON-HELP ( -- )
+   s" canon/deep/real" IN-DIR FS:MAKE-DIRS
+   s" canon/deep/real/lib.f" IN-DIR s\" : RQC-CANON-LIB ( -- n ) 7 ;\n" FS:WRITE-ALL
+   s" canon/deep/peer.f" IN-DIR s\" : RQC-CANON-PEER ( -- n ) 8 ;\n" FS:WRITE-ALL
+   s" canon/peer.f" IN-DIR s\" : RQC-CANON-LEX ( -- n ) 9 ;\n" FS:WRITE-ALL
+   s" deep/real" s" canon/ln" IN-DIR FS:MAKE-SYMLINK
+   s" canon/main.f" IN-DIR
+   s\" require ln/lib.f\nrequire ln/../peer.f\n" FS:WRITE-ALL
+   s" canon/main.f" IN-DIR required
+   s" canon" IN-DIR [:
+      s" ln/lib.f" s" canon/deep/real/lib.f" CANON-RESOLVES
+      s" deep/real/lib.f" s" canon/deep/real/lib.f" CANON-RESOLVES
+      s" ln/../peer.f" s" canon/deep/peer.f" CANON-RESOLVES
+      s" and a missing file's once it is made" T-LABEL
+      s" late.f" s" canon/late.f" CANON-LATE
+      s" ln/later.f" s" canon/deep/real/later.f" CANON-LATE
+   ;] SOURCE-ROOT:WITH ;
+
+: CANON-CASE ( -- )
+   s" a require through a symlinked directory resolves as realpath does"
+   T-LABEL
+   s" habu-require-canon" FS:MKTEMP-DIR {: d:str :}
+   d STR:DATA DIR d STR:LEN BYTE-COPY  d STR:LEN DIR-U !
+   [: CANON-HELP ;] ['] REMOVE finally ;
+
+\ DIR$'s swap/kept, entered as a root, then replaced by a symlink to
+\ swap/other: a path below it resolves into swap/other, as realpath reads it.
+: SWAP-HELP ( -- )
+   s" swap/kept" IN-DIR FS:MAKE-DIRS
+   s" swap/other" IN-DIR FS:MAKE-DIRS
+   s" swap/other/f.f" IN-DIR s\" \\ reached through the link\n" FS:WRITE-ALL
+   s" swap/kept" IN-DIR [: ;] SOURCE-ROOT:WITH
+   s" swap/kept" IN-DIR FS:REMOVE-TREE
+   s" other" s" swap/kept" IN-DIR FS:MAKE-SYMLINK
+   SB-RESET  s" swap/other/f.f" NAME+
+   s" swap/kept/f.f" IN-DIR SOURCE-ROOT:CANONICAL TTRUE  SB$ STR:= TTRUE ;
+
+PATH-CAP BUFFER: MOVE-TO
+
+\ DIR$'s swap/k, entered as a root, moved to swap/k0 and replaced by a symlink
+\ to k0: the link reaches the same directory, so stat64 of k reads k's old
+\ st_dev and st_ino, yet a path below k resolves into k0, as realpath reads it.
+: MOVE-HELP ( -- )
+   s" swap/k" IN-DIR FS:MAKE-DIRS
+   s" swap/k/f.f" IN-DIR s\" \\ reached through the link to its own directory\n"
+   FS:WRITE-ALL
+   s" swap/k" IN-DIR [: ;] SOURCE-ROOT:WITH
+   DIR$ s" swap/k0" MOVE-TO FS:JOIN-PATH {: n:n :}
+   s" swap/k" IN-DIR  MOVE-TO n >str  FS:RENAME-FILE
+   s" k0" s" swap/k" IN-DIR FS:MAKE-SYMLINK
+   SB-RESET  s" swap/k0/f.f" NAME+
+   s" swap/k/f.f" IN-DIR SOURCE-ROOT:CANONICAL TTRUE  SB$ STR:= TTRUE ;
+
+\ DIR$'s pol, the policy root, replaced by a symlink to out: pol/x.f, which is
+\ out/x.f, lies outside the root.
+: POLICY-SWAPPED ( -- )
+   s" pol" IN-DIR FS:REMOVE-TREE
+   s" out" s" pol" IN-DIR FS:MAKE-SYMLINK
+   REJECTION:CAPTURE
+   [: s" pol/x.f" IN-DIR SOURCE-ROOT:CONFINE drop ;] catch
+   REJECTION:BUFFER-OFF
+   EXIT-STATUS:REJECTED T=  s" lies outside the source root" HAS ;
+
+: POLICY-SWAP-HELP ( -- )
+   s" pol" IN-DIR FS:MAKE-DIRS
+   s" out" IN-DIR FS:MAKE-DIRS
+   s" out/x.f" IN-DIR s\" \\ outside the policy root\n" FS:WRITE-ALL
+   s" pol" IN-DIR [: POLICY-SWAPPED ;] [: ;] SOURCE-ROOT:POLICY-WITH-ROOT ;
+
+\ DIR$'s swap/gone, entered as a root, then removed and not replaced: it and a
+\ path below it are missing, as realpath reads them.
+: GONE-HELP ( -- )
+   s" swap/gone" IN-DIR FS:MAKE-DIRS
+   s" swap/gone" IN-DIR [: ;] SOURCE-ROOT:WITH
+   s" swap/gone" IN-DIR FS:REMOVE-TREE
+   SB-RESET  s" swap/gone" NAME+
+   s" swap/gone" IN-DIR SOURCE-ROOT:CANONICAL TFALSE  SB$ STR:= TTRUE
+   SB-RESET  s" swap/gone/f.f" NAME+
+   s" swap/gone/f.f" IN-DIR SOURCE-ROOT:CANONICAL TFALSE  SB$ STR:= TTRUE ;
+
+HB-TARGET-LINUX? [if]
+PROCESS-SYMBOLS
+FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
+
+PATH-CAP BUFFER: FD-AT   PATH-CAP BUFFER: FD-LINK
+variable LINKS
+
+\ A descriptor of this process's, counted when its link reads s; one closed
+\ since the listing is not.
+: LINK-ENTRY ( str str -- ) {: name:str s:str :}
+   s" /proc/self/fd" name FD-AT FS:JOIN-PATH {: n:n :}
+   0 [: drop FD-AT n >str FD-LINK PATH-CAP SPAN:MAKE FS:READ-LINK ;] catch
+   {: code:n :}
+   code 0<> if drop exit then
+   FD-LINK swap >str s STR:= if 1 LINKS +! then ;
+
+\ This process's descriptors whose /proc/self/fd links read s.
+: LINKS-TO ( str -- n ) {: s:str :}
+   0 LINKS !  s" /proc/self/fd" [: s LINK-ENTRY ;] FS-LIST:EACH  LINKS @ ;
+
+\ This process's descriptors on DIR$'s directory of that name, and on it once
+\ removed, whose link the kernel then ends with " (deleted)".
+: HELD ( str -- n ) SB-RESET NAME+ SB$ LINKS-TO ;
+: HELD-GONE ( str -- n ) SB-RESET NAME+ s"  (deleted)" SB-APPEND SB$ LINKS-TO ;
+
+\ DIR$'s hold/a, entered as a root, is held by one descriptor until a lookup
+\ after its removal, as GONE-HELP removes swap/gone, makes REAL? drop it;
+\ hold/b, live, until SOURCE-INPUT:RESET drops every kept root.
+: HELD-HELP ( -- )
+   s" hold/a" IN-DIR FS:MAKE-DIRS
+   s" hold/a" IN-DIR [: ;] SOURCE-ROOT:WITH
+   s" hold/a" HELD 1 T=
+   s" hold/a" IN-DIR FS:REMOVE-TREE
+   s" hold/a" IN-DIR SOURCE-ROOT:CANONICAL TFALSE drop
+   s" hold/a" HELD-GONE 0 T=
+   s" hold/b" IN-DIR FS:MAKE-DIRS
+   s" hold/b" IN-DIR [: ;] SOURCE-ROOT:WITH
+   s" hold/b" HELD 1 T=
+   SOURCE-INPUT:RESET
+   s" hold/b" HELD 0 T= ;
+
+\ Inside hold/f, entered as a root: hold/f replaced by a FIFO this test holds
+\ open read-write, so no open of it waits; a missing request below it leaves
+\ no descriptor on the FIFO but the test's own.
+: FIFO-SWAPPED ( -- )
+   s" hold/f" IN-DIR FS:REMOVE-TREE
+   s" hold/f" IN-DIR FS:>PATHZ $180 MKFIFO-CALL 0 T=
+   s" hold/f" IN-DIR FS:OPEN-RDWR-NOFOLLOW {: fifo:fd :}
+   s" missing.f" SOURCE-ROOT:RESOLVE drop drop
+   s" hold/f" HELD 1 T=
+   fifo FD>N close ;
+
+: FIFO-HELP ( -- )
+   s" hold/f" IN-DIR FS:MAKE-DIRS
+   s" hold/f" IN-DIR [: FIFO-SWAPPED ;] SOURCE-ROOT:WITH ;
+
+: HELD-CASE ( -- )
+   s" a kept root is held by one descriptor until it is dropped" T-LABEL
+   s" habu-require-held" FS:MKTEMP-DIR {: d:str :}
+   d STR:DATA DIR d STR:LEN BYTE-COPY  d STR:LEN DIR-U !
+   [: HELD-HELP
+      s" and one replaced by a FIFO is not opened" T-LABEL
+      FIFO-HELP ;] ['] REMOVE finally ;
+[then]
+
+: SWAP-CASE ( -- )
+   s" a path below a root replaced by a symlink resolves as realpath does"
+   T-LABEL
+   s" habu-require-swap" FS:MKTEMP-DIR {: d:str :}
+   d STR:DATA DIR d STR:LEN BYTE-COPY  d STR:LEN DIR-U !
+   [: SWAP-HELP
+      s" and one moved and replaced by a symlink to itself resolves as realpath does"
+      T-LABEL
+      MOVE-HELP
+      s" and one removed and not replaced is missing, as realpath reads it"
+      T-LABEL
+      GONE-HELP
+      s" and a policy root so replaced rejects a path outside it" T-LABEL
+      POLICY-SWAP-HELP ;] ['] REMOVE finally ;
+
 : TYPE-CASE ( -- )
    s" a family named in a stack effect only another file's require loaded is rejected"
    T-LABEL
@@ -1342,4 +1531,7 @@ RQC-TEST:PATH-CASE
 RQC-TEST:VERIFY-CASE
 RQC-TEST:LINKED-CASE
 RQC-TEST:ENGINE-MOVED-CASE
+RQC-TEST:CANON-CASE
+RQC-TEST:SWAP-CASE
+HB-TARGET-LINUX? [if] RQC-TEST:HELD-CASE [then]
 T-REPORT

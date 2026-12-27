@@ -44,6 +44,9 @@ $14 constant LOCATOR-BYTES
 : REMOVED ( ^n -- ^n ) 12 cells + ;
 : REMOVED? ( ^n -- bool ) REMOVED @ 0<> ;
 : MEMBER-DISK ( ^n -- ^n ) 13 cells + ;
+\ The replacement as COMMIT writes it: deflated, or the same bytes.
+: PACKED ( ^n -- ^^u8 ) 14 ptr-field ;
+: PACKED-LEN ( ^n -- ^n ) 15 cells + ;
 
 \ A member ADD staged: a member's cells, only the replacement's and NEW-LOCAL in
 \ use, then the next one staged and its name.
@@ -478,7 +481,7 @@ $7075 constant UNICODE-PATH-TAG
 : OUTPUT-SIZE ( ^n -- n )
    dup REPLACED? if REPLACE-LEN else PLAIN-SIZE then @ ;
 : OUTPUT-COMPRESSED ( ^n -- n )
-   dup REPLACED? if REPLACE-LEN else PACKED-SIZE then @ ;
+   dup REPLACED? if PACKED-LEN else PACKED-SIZE then @ ;
 : SIZE64? ( ^n -- bool )
    dup OUTPUT-SIZE U32-MAX >= swap OUTPUT-COMPRESSED U32-MAX >= or ;
 : OFFSET64? ( ^n -- bool ) NEW-LOCAL @ U32-MAX >= ;
@@ -531,11 +534,14 @@ $5455 constant TIMESTAMP-TAG
    extra-len >str EMIT-EXTRAS
    node member LOCAL-WIDE ;
 
+: PACKED-METHOD ( ^n -- n )
+   dup PACKED @ swap REPLACEMENT @ = if 0 else 8 then ;
+
 : PATCH-CONTENT ( ^n ^u8 n -- ) {: member:^ data:^ delta:n :}
    data 6 delta + + U16@ $800 and data 6 delta + + U16!
-   0 data 8 delta + + U16!
+   member PACKED-METHOD data 8 delta + + U16!
    member REPLACE-CRC @ data $E delta + + U32!
-   member REPLACE-LEN @ U32-MAX min data $12 delta + + U32!
+   member PACKED-LEN @ U32-MAX min data $12 delta + + U32!
    member REPLACE-LEN @ U32-MAX min data $16 delta + + U32! ;
 
 : WIDE-VERSION ( bool -- n ) if $2D else $14 then ;
@@ -579,7 +585,7 @@ $5455 constant TIMESTAMP-TAG
    member SIZE64? WIDE-VERSION header 4 + U16!
    node header $A + STAMP-TIME
    node start LOCAL-BYTES PATCH-FLUSH
-   node member REPLACEMENT @ member REPLACE-LEN @ >str EMIT-BYTES ;
+   node member PACKED @ member PACKED-LEN @ >str EMIT-BYTES ;
 
 \ The bytes of a central record's ZIP64 field: none, or its tag and length,
 \ then the sizes and the offset the record's own fields cannot hold.

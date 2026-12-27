@@ -1446,12 +1446,12 @@ the tasks that wake it (`PARK-NONE src/lib/task.f:400-490`, the park machine;
 the cell is `TCB.HINT src/habu/task-abi.f:64`, or `MAIN-HINT` for the main
 thread). The cell is NONE (no park), OWED (no park, a hint owed), LIVE (the
 park, no hint) or HINTED (one hint outstanding). A waker
-(`TASK-WAKE src/lib/task.f:484-490`; `HALT src/lib/task.f:1529-1532`) changes
+(`TASK-WAKE src/lib/task.f:484-490`; `HALT src/lib/task.f:1550-1553`) changes
 the owner's state, then sets the hint bit by one CAS that always stores
 (`PARK-HINT src/lib/task.f:418-420`, by `HINT-TRY src/lib/task.f:413-416`),
 posting the park only when it met LIVE. The owner re-checks its state, then
 waits (`TASK-STOP src/lib/task.f:477-480`;
-`TASK-STOP-UNTIL src/lib/task.f:1940-1942`); its first wait makes the park
+`TASK-STOP-UNTIL src/lib/task.f:1961-1963`); its first wait makes the park
 when the cell holds none (`PARK-SELF src/lib/task.f:467-473`;
 `MAIN-PARK-CREATE src/lib/task.f:459-463`; `PARK-MAKE src/lib/task.f:427-431`),
 moving NONE to LIVE or OWED to HINTED with one post of its own, and a host
@@ -1460,7 +1460,7 @@ count moves HINTED to LIVE (`PARK-TAKE src/lib/task.f:433-434`) before the
 caller re-checks; a timed wait may end at its deadline having taken nothing.
 A task's run may end and the next one start, whose activation takes a posted
 count and clears the cell (`PARK-DRAIN src/lib/task.f:445-446`, from
-TASK-START's `PARK-DRAIN src/lib/task.f:1415`). A task's park is made by
+TASK-START's `PARK-DRAIN src/lib/task.f:1436`). A task's park is made by
 PREPARE's `PARK-CREATE src/lib/task.f:438-441` before any waker can find the
 task running, and a task whose PREPARE fails never runs; the model lets
 wakers come first, as they do for the main thread. It proves that the
@@ -1486,9 +1486,9 @@ why one atomic step per CAS, store or load is sound on arm64 and x86-64. Left
 out: a forked child, which forgets main's park and its hint and, except on
 macOS, where fork copies no Mach port, sets each task's cell to LIVE where its
 park holds no count, before any other thread runs: no post of the parent's
-lands there (`HINTS-SETTLE src/lib/task.f:1151-1156`, with
-`HINT-SETTLE src/lib/task.f:1135-1140`, from
-`CHILD-RESET src/lib/task.f:2133-2137`). The bounds are two wakers, each
+lands there (`HINTS-SETTLE src/lib/task.f:1172-1177`, with
+`HINT-SETTLE src/lib/task.f:1156-1161`, from
+`CHILD-RESET src/lib/task.f:2154-2158`). The bounds are two wakers, each
 changing the state twice: 912 distinct states.
 
 Check it from the repository root:
@@ -3136,8 +3136,8 @@ that parks on it, Zen's native worker: the worker's loop (Zen's
 src/jobs/reader.f `LOOP-MACHINE`: `TURN-SENSE` as `TurnBegin`,
 `TurnHalt`, `TurnMore` and `TurnIdle`, `CHECK-SENSE` as `Check`,
 `WAIT-SENSE` as `Wake`), another task's write (src/lib/db.f `WRITE` as
-`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:3137` split into the
-atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3381`
+`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:3173` split into the
+atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3417`
 taking the mark, the worker's other notifiers posting a hint (`Foreign`:
 `COUNT` in Zen's src/chain.f, `WOKEN` in Zen's src/jobs/turns.f and
 the render pool's `POOL-WAKE` in Zen's src/document/read.f,
@@ -3150,8 +3150,8 @@ Zen's src/jobs/turns.f and `POOL-TAKE` in Zen's src/document/read.f, and
 `TASK:WAIT src/lib/net/curl.f:3543` and
 `TASK:WAIT-MS src/lib/net/model.f:7297`) and the worker's stop, `TASK:HALT`
 (`Halt`). The worker's park holds at most one hint, as `TaskPark.tla`
-states: `TASK:WAKE src/lib/task.f:2052` leaves one, a wake while it holds one
-changes nothing, and `TASK:WAIT-MS src/lib/task.f:2042` takes it, then
+states: `TASK:WAKE src/lib/task.f:2073` leaves one, a wake while it holds one
+changes nothing, and `TASK:WAIT-MS src/lib/task.f:2063` takes it, then
 clears it. The model takes and clears in one step: a wake between
 the two, which the code drops, is the one that met the hint just before the
 take, since the worker reads the mark and the halt only after the clear. A
@@ -3199,10 +3199,10 @@ waiter that loops on it: each turn reads the store as it stands
 (`TurnBegin`, `TurnHalt`, `TurnMore`, `TurnIdle`: a caller's loop, which
 no Habu code runs; `WAITS src/lib/db-commit-notice-test.f:129` calls
 AWAIT-COMMIT at single points of it), and an idle one calls
-`AWAIT-COMMIT src/lib/db.f:3464`. The scope's first call opens the notice,
-`NOTICE-OPEN src/lib/db.f:3343` with the watch
-`WATCH-STORE src/lib/db.f:3328` adds, and answers true at once (`Open`);
-the scope (`WAKE-ON-COMMIT src/lib/db.f:3370`) opens nothing itself, so
+`AWAIT-COMMIT src/lib/db.f:3500`. The scope's first call opens the notice,
+`NOTICE-OPEN src/lib/db.f:3379` with the watch
+`WATCH-STORE src/lib/db.f:3364` adds, and answers true at once (`Open`);
+the scope (`WAKE-ON-COMMIT src/lib/db.f:3406`) opens nothing itself, so
 `Init` has no watch. The queue's capacity is the host's
 `max_queued_events` when the notice opens, 0 among its values. A commit by
 any process, the waiter's own included, renames its root file into the
@@ -3213,19 +3213,19 @@ queue the overflow marker, once. The kernel drops the watch once the
 directory is removed or unmounted and nothing holds it, and a database
 that has read keeps its pages file mapped, which holds it: `Gone` is that
 moment, not the removal. IN-IGNORED goes through the same queue, so at a
-full queue the marker stands in its place. `DRAIN src/lib/db.f:3416`
+full queue the marker stands in its place. `DRAIN src/lib/db.f:3452`
 reads every queued event, the marker among them (`Drain`), setting the
 waker's gone state on IN-IGNORED; at the marker it watches the directory
-again (`REWATCH src/lib/db.f:3399`), and a failed watch or a descriptor
+again (`REWATCH src/lib/db.f:3435`), and a failed watch or a descriptor
 other than the kept one means the watch ended, which also sets it.
 `AWAIT-COMMIT`'s branch on its answer is `Decide`: gone is E-STORE-FILE
-(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3432`
+(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3468`
 waits with `AIO:WAIT-READY` for the descriptor, readable while the queue
 holds an event (`Wake`) or spuriously (`Spurious`, after which it drains
 again), and a halt unwinds it (`ParkHalt`). Every throw but gone's, a
 failed open, read or wait, ends the waiter as failed (`Fault`). The
 deadline is left out, so a wake lost here is a wait that never ends. A
-served database's wait, `AWAIT-MARK src/lib/db.f:3388`, takes the
+served database's wait, `AWAIT-MARK src/lib/db.f:3424`, takes the
 in-process mark `DbCommitWake.tla` models.
 
 `DbCommitNotice.cfg` checks, under weak fairness of the waiter's steps,

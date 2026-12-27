@@ -2634,7 +2634,15 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 : LOCK-TAG ( -- str ) s" zen-native-pair/v1" ;
 \ END LEAN GENERATED LOCK-TAG
 \ The lock file holds LOCK-TAG, or nothing until its first holder writes it;
-\ only a holder reads or writes it.
+\ after the tag, once the collector has checked the store, its check record:
+\ the token of the pair it checked and the page count it was checked at, two
+\ LE u64 (CHECKED!). Only a holder reads or writes it; the collector does so
+\ through SESSION-LOCK. The record is advisory: a token other than the
+\ selected one reads as 0, and a count above the store's size makes it due
+\ (WALK-DUE?). An engine that accepts only the tag refuses a lock file
+\ holding a record (E-PATH, 34 bytes); truncating it to the tag while no
+\ writer holds it lets that engine write the store again.
+\ A failed sync of the lock file ends the process (DURABLE), never a retry.
 \ BEGIN LEAN GENERATED CHECK-TAG
 : CHECK-TAG ( fd -- )
    {: f:fd :}
@@ -2644,10 +2652,11 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
       [: f LOCK-TAG FD:WRITE-FULL f FD:SYNC ;] s" lock file creation failed" DURABLE
       exit
    then
-   held size <> if
+   held size <> held size 16 + <> and if
       REASON:OPEN s" the store's lock file holds " REASON:APPEND held FMT:INT$ REASON:APPEND
       s"  bytes, not the " REASON:APPEND size FMT:INT$ REASON:APPEND
       s"  of its tag " REASON:APPEND LOCK-TAG REASON:APPEND
+      s" , alone or followed by its 16-byte check record" REASON:APPEND
       s" , so it is not a store's lock file: move that file away and put back the store's own" REASON:APPEND
       E-PATH REASON:STOP
    then
@@ -2659,6 +2668,20 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
       E-PATH REASON:STOP
    then ;
 \ END LEAN GENERATED CHECK-TAG
+
+\ BEGIN LEAN GENERATED GC RECORD
+: CHECKED@ ( fd n -- n ) {: f:fd token:n :}
+   f ['] FS:FD-STAMP FILE-CALL nip nip LOCK-TAG STR:LEN 16 + <> if 0 exit then
+   f LOCK-TAG STR:LEN MANIFEST 16 READ-EXACT
+   MANIFEST LE:U64@ token = if MANIFEST 8 + LE:U64@ else 0 then ;
+: CHECKED! ( fd n n -- ) {: f:fd token:n pages:n :}
+   f LOCK-TAG STR:LEN ['] FD:RESIZE FILE-CALL
+   f LOCK-TAG STR:LEN 16 + ['] FD:RESIZE FILE-CALL
+   [: f FD:SYNC ;] s" check record clear sync failed" DURABLE
+   token MANIFEST LE:U64! pages MANIFEST 8 + LE:U64!
+   f LOCK-TAG STR:LEN MANIFEST 16 >str PWRITE-EXACT
+   [: f FD:SYNC ;] s" check record sync failed" DURABLE ;
+\ END LEAN GENERATED GC RECORD
 
 \ BEGIN LEAN GENERATED STABLE-LOCK
 : STABLE-LOCK ( str -- fd bool )
@@ -2678,6 +2701,13 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 : WORTH-COPY? ( n -- bool )
    COMMITTED-END @ swap NATIVE-COMPACTION:WORTHWHILE 0<> ;
 \ END LEAN GENERATED GC WORTH
+
+\ Whether a store of pages pages is due a walk against the count it was
+\ last checked at (0 for none): below it, or grown to NEXT-GC-CHECK of it.
+\ BEGIN LEAN GENERATED GC DUE
+: WALK-DUE? ( n n -- bool ) {: pages:n checked:n :}
+   pages checked < pages checked NEXT-GC-CHECK >= or ;
+\ END LEAN GENERATED GC DUE
 
 \ A task waiting for the database's writer turn (WITH-TURN, spec/DbTurn.tla),
 \ linked in its FIFO from its arrival until it is granted or leaves. Made
@@ -2722,6 +2752,7 @@ STRUCTURE database OPAQUE DERIVE addr
    FIELD gc-next n      \ GC-SIGNAL's threshold in pages, 0 for no baseline yet
    FIELD gc-stop n
    FIELD gc-due n       \ REQUEST-GC's request, 1 until GC-WORK takes it
+   FIELD gc-asked n     \ REQUEST-GC's too, 1 until GC-ON drops the check record
    FIELD gc-maintenance [ ^database -- bool ]
    FIELD gc-scheduled bool
    FIELD wakers ^waker
@@ -2741,6 +2772,9 @@ STRUCTURE session OPAQUE DERIVE addr
    FIELD storage ^u8
    FIELD paths ^u8      \ its MADE-PATHS rooms, one after another
    FIELD room n         \ each one's bytes, PATH-ROOM of the root path it began with
+   \ The lock file's descriptor while LOCKED-WRITER holds it: set for its
+   \ body, cleared in its finally before the release; read only in a hold.
+   FIELD lock fd
 ;STRUCTURE
 
 private
@@ -2766,7 +2800,7 @@ public
    root db DATABASE-ROOT ! pages db DATABASE-PAGES !
    NULL-PTR db DATABASE-GC-TASK ! 0 db DATABASE-GC-NEXT ! 0 db DATABASE-GC-STOP !
    NULL-PTR db DATABASE-WAKERS !
-   0 db DATABASE-GC-DUE !
+   0 db DATABASE-GC-DUE ! 0 db DATABASE-GC-ASKED !
    db GATE TASK:FACILITY-INIT  0 db DATABASE-TURN !
    NULL-PTR db DATABASE-FIRST !  NULL-PTR db DATABASE-LAST !
    NULL-PTR db DATABASE-SERVED !  false db DATABASE-DETACHED !
@@ -3044,7 +3078,7 @@ private
 \ The paths are checked set, E-PATH as CREATE-STORE's PATHS answers empty
 \ ones, before any file is made: an empty root names the lock file in the
 \ working directory.
-\ BEGIN LEAN GENERATED WITH-STABLE-WRITER
+\ BEGIN LEAN GENERATED LOCKED-WRITER
 : LOCKED-WRITER ( R ^session [ R -- S ] -- S )
    {: st:^ body :}
    st SESSION-DB @ DATABASE-PAGES @ STR:LEN 0= st DB-ROOT STR:LEN 0= or if
@@ -3060,9 +3094,9 @@ private
    mono-ns {: start:n :}
    name STABLE-LOCK 0= if drop name AWAIT-LOCK true else false then
    {: lock:fd waited:bool :}
-   [: waited if start REPORT-LOCK-WAIT then body execute ;]
-   [: lock FD>N OS-FILE:CLOSE ;] finally ;
-\ END LEAN GENERATED WITH-STABLE-WRITER
+   [: waited if start REPORT-LOCK-WAIT then lock st SESSION-LOCK ! body execute ;]
+   [: -1 >FD st SESSION-LOCK ! lock FD>N OS-FILE:CLOSE ;] finally ;
+\ END LEAN GENERATED LOCKED-WRITER
 
 \ ---- the served writer and snapshot ----
 \ The served WITH-STABLE-WRITER's TURN answered into p: GRANTED's token
@@ -3098,6 +3132,7 @@ private
 \ turn in place of the lock (SERVED-WRITER), so two tasks of one client
 \ never ask for the turn on its one session. Whether db is served is read
 \ holding the local turn, which DB:DETACH holds while it closes.
+\ BEGIN LEAN GENERATED WITH-STABLE-WRITER
 : WITH-STABLE-WRITER ( R ^session [ R -- S ] -- S )
    {: st:^ body :}
    st SESSION-DB @ {: db:^database :}
@@ -3106,6 +3141,7 @@ private
       else
          db STORED  st body LOCKED-WRITER
       then ;] WITH-TURN ;
+\ END LEAN GENERATED WITH-STABLE-WRITER
 
 public
 \ Asks db's collector for a collection at its next pass, whatever the store has
@@ -3117,7 +3153,7 @@ public
    {: db:^ :}
    db DATABASE-GC-TASK @ {: task:^ :}
    task NULL-PTR = if exit then
-   1 db DATABASE-GC-DUE atomic!  task TASK:WAKE ;
+   1 db DATABASE-GC-ASKED atomic!  1 db DATABASE-GC-DUE atomic!  task TASK:WAKE ;
 private
 
 : GC-SIGNAL ( ^database -- )
@@ -3591,6 +3627,7 @@ HB-TARGET-LINUX? 0= [if]
       op 0<>
    while
       op 2 = if
+         st SESSION-LOCK @ fresh pages-now CHECKED!
          [: st DB-ROOT fresh SELECTOR$ FS:ATOMIC-WRITE-PRIVATE-SYNCED ;]
          s" selector publication failed" DURABLE
       else op 3 = if
@@ -3693,29 +3730,36 @@ HB-TARGET-LINUX? 0= [if]
 \ Estimate on the same pinned read used by ordinary requests. The
 \ append-only committed pages remain valid even if the selector rotates.
 \ BEGIN LEAN GENERATED GC ESTIMATE
-: ESTIMATE-OPEN ( ^session n -- n n n n n )
-   {: st:^ token:n :}
+: ESTIMATE-OPEN ( ^session n n -- n n n n n )
+   {: st:^ token:n checked:n :}
    COMMITTED-END @ {: pages:n :}
-   pages NEXT-GC-CHECK st SESSION-DB @ DATABASE-GC-NEXT atomic!
    token GENERATION @ COMMITTED-ROOT @ pages
-   pages RECHECK-PAGES >= if
+   pages checked WALK-DUE? if
+      pages NEXT-GC-CHECK st SESSION-DB @ DATABASE-GC-NEXT atomic!
       COMMITTED-ROOT @ 0 COPY-COST dup WORTH-COPY? 0= if drop 0 then
-   else 0 then ;
-: ESTIMATE ( ^session -- n n n n n )
-   {: st:^ :}
+   else
+      checked NEXT-GC-CHECK st SESSION-DB @ DATABASE-GC-NEXT atomic!
+      -1
+   then ;
+: ESTIMATE ( ^session n n -- n n n n n )
+   {: st:^ held:n checked:n :}
    st OPEN-SELECTED-MODE {: token:n :}
-   [: st token ESTIMATE-OPEN ;] ['] CLOSE finally ;
+   [: st token token held = if checked else 0 then ESTIMATE-OPEN ;] ['] CLOSE finally ;
 \ END LEAN GENERATED GC ESTIMATE
 
 \ BEGIN LEAN GENERATED RECLAIM CURRENT
 : RECLAIM-CURRENT ( ^session n n n n n -- n )
    {: st:^ token:n generation:n root:n pages:n projected:n :}
    st STABLE-SELECTED token <> if -3 exit then
-   token st DB-SLOT OPEN
-   [: generation root pages GENERATION @ COMMITTED-ROOT @ COMMITTED-END @
-      NATIVE-COMPACTION:SAME-STAMP if st token projected RECLAIM
-      else -3 then ;]
-   ['] CLOSE finally ;
+   projected 0= if -1 else
+      token st DB-SLOT OPEN
+      [: generation root pages GENERATION @ COMMITTED-ROOT @ COMMITTED-END @
+         NATIVE-COMPACTION:SAME-STAMP if st token projected RECLAIM
+         else -3 then ;]
+      ['] CLOSE finally
+   then {: result:n :}
+   result 0< result -3 <> and if st SESSION-LOCK @ token pages CHECKED! then
+   result ;
 
 : REPORT-RECLAIM ( n n n n -- )
    {: pages:n projected:n start:n result:n :}
@@ -3731,18 +3775,28 @@ HB-TARGET-LINUX? 0= [if]
 
 : GC-ON-HANDLE ( ^session -- bool )
    {: st:^ :}
-   st [: st st STABLE-SELECTED RETIRE-INACTIVE ;] WITH-STABLE-WRITER
-   st ESTIMATE {: token:n generation:n root:n pages:n projected:n :}
-   projected 0= if false exit then
+   st [: st STABLE-SELECTED dup st swap RETIRE-INACTIVE
+      st SESSION-LOCK @ over CHECKED@ ;] WITH-STABLE-WRITER
+   {: held:n checked:n :}
+   st held checked ESTIMATE {: token:n generation:n root:n pages:n projected:n :}
+   projected -1 = if false exit then
    st [: mono-ns st token generation root pages projected RECLAIM-CURRENT ;] WITH-STABLE-WRITER
    {: start:n result:n :}
    result -3 = if true exit then
+   projected 0= if false exit then
    [: pages projected start result REPORT-RECLAIM ;] catch drop false ;
 \ END LEAN GENERATED RECLAIM CURRENT
+\ Once REQUEST-GC has asked, cuts the lock file to its tag, so that this pass
+\ walks a store grown less than WALK-DUE? waits for. Asked is set before due,
+\ so the pass that takes the request finds it.
+: DROP-RECORD ( ^session -- ) {: st:^ :}
+   1 0 st SESSION-DB @ DATABASE-GC-ASKED atomic-cas 1 = if
+      st [: st SESSION-LOCK @ LOCK-TAG STR:LEN ['] FD:RESIZE FILE-CALL ;] WITH-STABLE-WRITER
+   then ;
 : GC-ON ( ^session -- bool )
    {: st:^ :}
    st SESSION-STORAGE @
-   [: [: st GC-ON-HANDLE ;] [: st SETTLE-SHADOW ;] finally ;] WITH-HANDLE ;
+   [: [: st DROP-RECORD  st GC-ON-HANDLE ;] [: st SETTLE-SHADOW ;] finally ;] WITH-HANDLE ;
 
 \ BEGIN LEAN GENERATED GC-ATTEMPT
 : GC-ATTEMPT ( ^database -- bool ) {: db:^ :}

@@ -54,6 +54,14 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
    scalar $300 >= scalar $36F <= and or
    scalar $203F >= scalar $2040 <= and or ;
 
+\ A name's characters below $80.
+: NAME-BYTE? ( n -- bool )
+   {: byte:n :}
+   byte $61 >= byte $7A <= and if true exit then
+   byte $41 >= byte $5A <= and if true exit then
+   byte $30 >= byte $3A <= and if true exit then
+   byte $5F = byte $2D = or byte $2E = or ;
+
 : NAME-CONTINUES? ( ^cursor -- bool )
    {: state :}
    state EOF? if false exit then
@@ -68,8 +76,27 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
       state start s" a name" s" start the name with a letter, `_` or `:`"
       E-MALFORMED REJECT
    then
-   begin state NAME-CONTINUES? while state SCAN-SCALAR drop repeat
+   begin
+      state MAX-SIZE [: NAME-BYTE? ;] PASS-PLAIN
+      state NAME-CONTINUES?
+   while state SCAN-SCALAR drop repeat
    start state CURSOR-POSITION @ start - ;
+
+\ Passes a reference to a name that only the DTD the document names can declare:
+\ no reader reads that DTD, so the reference stands for its own letters.
+\ Answers false, nothing passed, at anything else.
+: PASS-UNDECLARED ( ^cursor -- bool )
+   {: state :}
+   state CURSOR-DTD @ 0= if false exit then
+   state PEEK $26 <> if false exit then
+   state CURSOR-POSITION @ {: amp:n :}
+   state ADVANCE
+   state NAME-CONTINUES? if
+      state SCAN-NAME 2drop
+      state PEEK $3B = state SOURCE$ amp REF? 0= and if state ADVANCE true exit then
+   then
+   amp state CURSOR-POSITION !
+   false ;
 
 : QNAME-CHECK ( ^cursor n n -- )
    {: state start:n size:n :}
@@ -80,7 +107,7 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
    then
    0
    size 0 ?do
-      state start i + AT $3A = if
+      state CURSOR-SOURCE @ start i + + c@ $3A = if
          1+
          dup 1 > i size 1- = or if
             state start s" a name with at most one `:`, between a prefix and a local name"
@@ -121,6 +148,13 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
 : QUOTE? ( n -- bool )
    dup $22 = swap $27 = or ;
 
+\ A byte of a value or of text that stands for itself: printed ASCII but the
+\ quotes, `&`, `<` and the `]` of a `]]>`.
+: PLAIN-BYTE? ( n -- bool )
+   {: byte:n :}
+   byte $20 < byte $7F > or if false exit then
+   byte $22 = byte $26 = or byte $27 = or byte $3C = or byte $5D = or 0= ;
+
 : SCAN-VALUE ( ^cursor -- n n )
    {: state :}
    state PEEK {: quote:n :}
@@ -130,14 +164,15 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
    then
    state ADVANCE
    state CURSOR-POSITION @ {: start:n :}
-   begin state PEEK quote <> while
+   begin state MAX-SIZE [: PLAIN-BYTE? ;] PASS-PLAIN state PEEK quote <> while
       state PEEK $3C = if
          state state CURSOR-POSITION @ s" the attribute value's closing quote"
          s" close the value with its quote, or write `&lt;` for a literal `<`"
          E-MALFORMED REJECT
       then
-      state DECODE-ATTR SCAN-DECODE
-      state CURSOR-POSITION ! drop
+      state PASS-UNDECLARED 0= if
+         state DECODE-ATTR SCAN-DECODE state CURSOR-POSITION ! drop
+      then
    repeat
    start state CURSOR-POSITION @ start -
    state ADVANCE ;
@@ -254,7 +289,7 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
    0
    begin dup source STR:LEN < while
       {: cursor:n :}
-      source WHOLE cursor DECODE-ATTR DECODE-AT
+      source cursor DECODE-ATTR VALUE-AT
       {: scalar:n next:n :}
       sip scalar SIPHASH:ABSORB-WORD next
    repeat

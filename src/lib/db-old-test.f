@@ -213,10 +213,9 @@ create OTHER PATH-CAP allot
       [: 1 2 s" x" DB:PUT-BODY ;] DB:WITH-TRANSACTION
       [: 1 dup POSITION NULL-PTR 0 DB:OLD-READ-BODY 2drop ;] DB:E-STATE TTHROWSQ
       [: [: 2drop drop ;] DB:OLD-EACH ;] DB:E-STATE TTHROWSQ ;] READ-OLD UNWRITTEN ;
-\ The code of a session's write of a collected store, whose lock file master's
-\ collector gave a record that CHECK-TAG here takes for another program's.
-\ With master's CHECK-TAG it is DB:E-FORMAT, as for a store never collected.
-DB:E-PATH constant COLLECTED-WRITE
+\ The code of a session's write of a collected store, whose lock file holds the
+\ collector's check record.
+DB:E-FORMAT constant COLLECTED-WRITE
 : COLLECTED ( str -- ) {: name:str :}
    s" test/fixtures/db-old/collected" name IN-DIR
    GOT @ {: v:^ :} v IMAGE-CAP VEC:RESIZE-N

@@ -6,7 +6,16 @@
 \ collector: it sets the baseline a later write signals past. When a
 \ collection that published a copy ends, the retired pair is unmapped and the
 \ copy's first open reads none of its pages, which the collector's check marked.
-\ REQUEST-GC has a store collected that has not grown enough for a write to ask.
+\ That first collection starts on a lock file holding the tag alone, as an
+\ unchecked store's does, and records the new pair. A start
+\ walks the store only when it has grown past its check record's threshold:
+\ under 1024 pages of garbage since the record keep the selection, though the
+\ store is past 1024 pages and the copy worth making; the same store with
+\ the record removed collects; a checked store grown past the threshold
+\ with no collector running collects at its next start; one grown past it
+\ with live bodies only walks, publishes nothing and records the size it walked.
+\ REQUEST-GC has a store collected that has not grown enough for a write
+\ or a start to.
 require src/lib/db.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -48,6 +57,12 @@ create COPY-PAGES-AT PATH-CAP allot
 variable COPY-PAGES-U
 create COPY-ROOT-AT PATH-CAP allot
 variable COPY-ROOT-U
+create OTHER-PAGES-AT PATH-CAP allot
+variable OTHER-PAGES-U
+create LOCK-AT PATH-CAP allot
+variable LOCK-U
+create FILE-BUF 64 allot
+variable STEPS
 : DIR$ ( -- str ) DIR DIR-U @ >str ;
 \ The path DIR/name into at, its length into len.
 : PLACE ( str ^u8 ^n -- ) {: name:str at:^u8 len:^n :}
@@ -67,7 +82,9 @@ variable COPY-ROOT-U
    s" kept-pages" KEPT-PAGES-AT KEPT-PAGES-U PLACE
    s" kept-root" KEPT-ROOT-AT KEPT-ROOT-U PLACE
    s" kept-root.native-1.pages" COPY-PAGES-AT COPY-PAGES-U PLACE
-   s" kept-root.native-1.root" COPY-ROOT-AT COPY-ROOT-U PLACE ;
+   s" kept-root.native-1.root" COPY-ROOT-AT COPY-ROOT-U PLACE
+   s" kept-root.native-2.pages" OTHER-PAGES-AT OTHER-PAGES-U PLACE
+   s" kept-root.native-lock" LOCK-AT LOCK-U PLACE ;
 : PATHS ( -- str str ) PAGES$ ROOT$ ;
 : CHECK ( bool -- ) 0= if -1 throw then ;
 \ The kind and size of the body at id, copied into out.
@@ -202,23 +219,65 @@ variable COPY-ROOT-U
    RAW COPY-PATHS [: DB:VERIFY STAT-PAGE-READS DB:TELEMETRY@ ;] DB:WITH-READ
    0= CHECK
    s" a collection's end unmaps the retired pair, and the copy's first open reads none of its pages" type cr ;
-\ Rewrites that take some 700 pages, fewer than the 1024 a write asks after.
-: REWRITTEN ( -- ) KEPT [: 70 0 do dup i STEP loop drop ;] DB:WITH-SESSION ;
-\ The first pass finds the store KEPT-CASE collected and one REWRITTEN, too small
-\ to copy; after another it is worth a copy, which only the request asks for.
+: LOCK$ ( -- str ) LOCK-AT LOCK-U @ >str ;
+\ KEPT's selected token, from the selector its root path holds.
+: TOKEN ( -- n ) KEPT-ROOT$ FILE-BUF 64 FS:READ-ALL 32 = CHECK FILE-BUF 8 + LE:U64@ ;
+\ KEPT's check record: the tag, then the token and page count it names.
+: RECORD ( -- n n )
+   LOCK$ FILE-BUF 64 FS:READ-ALL 34 = CHECK
+   FILE-BUF 18 >str s" zen-native-pair/v1" STR:= CHECK
+   FILE-BUF 18 + LE:U64@ FILE-BUF 26 + LE:U64@ ;
+\ The selected pair's size in pages.
+: SIZE ( -- n )
+   TOKEN 1 and 0<> if COPY-PAGES$ else OTHER-PAGES-AT OTHER-PAGES-U @ >str then
+   FS:FILE-SIZE 512 / ;
+\ Body 1 rewritten until the selected pair holds n pages.
+: GARBAGE-TO ( n -- ) {: n:n :}
+   KEPT [: begin SIZE n < while dup STEPS @ STEP 1 STEPS +! repeat drop ;] DB:WITH-SESSION ;
+\ Sixty more bodies of 4096 bytes, all live: some 600 pages.
+: LIVE ( -- )
+   KEPT [: 2 0 do dup [: 30 0 do
+         LAST-ID @ 1+ dup LAST-ID ! 41 BEFORE 4096 >str DB:PUT-BODY
+      loop ;] DB:UPDATE loop drop ;] DB:WITH-SESSION ;
+\ A start's collection; whether it published a new pair.
+: PUBLISHED? ( -- bool ) TOKEN COLLECT TOKEN <> ;
+: CHECKED-CASES ( -- )
+   200 STEPS !  5000 LAST-ID !
+   RECORD drop TOKEN = CHECK
+   LIVE  RECORD nip 1224 + GARBAGE-TO  PUBLISHED? CHECK
+   RECORD {: token:n pages:n :}  token TOKEN = CHECK  pages 224 >= CHECK
+   pages 800 + GARBAGE-TO  SIZE 1024 >= CHECK  PUBLISHED? 0= CHECK
+   RECORD pages = CHECK token = CHECK
+   s" under 1024 pages of garbage since the check record keep the selection" type cr
+   LOCK$ s" zen-native-pair/v1" FS:ATOMIC-WRITE-FILE  PUBLISHED? CHECK
+   RECORD drop TOKEN = CHECK
+   s" a lock file holding the tag alone collects as an unchecked store" type cr
+   RECORD nip 1224 + GARBAGE-TO  PUBLISHED? CHECK
+   s" a checked store grown past its threshold collects at its next start" type cr
+   RECORD nip dup 4 / 1024 max + {: due:n :}
+   begin SIZE due < while LIVE repeat
+   SIZE {: walked:n :}  PUBLISHED? 0= CHECK
+   RECORD walked = CHECK TOKEN = CHECK
+   s" a walk that finds no copy worth making records the size it walked" type cr ;
+\ Rewrites that make a copy worth making and stay under the 1024 pages past
+\ the check record that a write and a start ask after.
+: REWRITTEN ( -- ) RECORD nip 800 + GARBAGE-TO ;
+\ The first pass finds the store too little grown to walk; only the request has
+\ it collected.
 : REQUESTED ( -- )
+   TOKEN {: held:n :}
    [: CALLS atomic@ 2 >= ;] TEST-WAIT:POLL
-   REWRITTEN
-   KEPT DATABASE-GC-DUE atomic@ 0= COPY-PAGES$ FS:EXISTS? and CHECK
+   KEPT DATABASE-GC-DUE atomic@ 0= TOKEN held = and CHECK
    KEPT DB:REQUEST-GC
-   [: COPY-PAGES$ FS:EXISTS? 0= ;] TEST-WAIT:POLL ;
+   [: TOKEN held <> ;] TEST-WAIT:POLL ;
 : REQUEST-CASE ( -- )
    REWRITTEN  KEPT DB:REQUEST-GC  KEPT DATABASE-GC-DUE atomic@ 0= CHECK
    0 CALLS !  KEPT ['] COUNTED DB:START-GC-WITH
    ['] REQUESTED [: KEPT DB:STOP-GC ;] finally
-   KEPT [: [: DB:VERIFY BEFORE EXPECT ;] DB:SNAPSHOT ;] DB:WITH-SESSION
+   KEPT [: [: DB:VERIFY  STEPS @ 1 and 0= if BEFORE else AFTER then EXPECT ;]
+      DB:SNAPSHOT ;] DB:WITH-SESSION
    s" a request collects what no growth would, and does nothing with no collector" type cr ;
 : RUN ( -- )
-   SETUP [: CASES BASELINE KEPT-CASE REQUEST-CASE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
+   SETUP [: CASES BASELINE KEPT-CASE CHECKED-CASES REQUEST-CASE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
 RUN
 ;package

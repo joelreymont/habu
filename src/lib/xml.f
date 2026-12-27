@@ -38,9 +38,12 @@ require src/lib/xml/write.f
 \ encoding word is given: a line ends at LF, and a column counts bytes in UTF-8
 \ and US-ASCII and 16-bit units in UTF-16, a byte order mark counted on line 1.
 \ Decoders validate the whole result before appending it to the caller's
-\ vector, whose earlier bytes stay. A DTD is E-DTD (not a validating
-\ processor); an unsupported encoding is E-ENCODING. Qualify XML:CLOSE and
-\ XML:DEPTH: those tails are also global words.
+\ vector, whose earlier bytes stay. A DOCTYPE before the root gives no event,
+\ and the DTD it names is never read (not a validating processor): a reference
+\ to an entity such a DTD may declare reads as its own letters, `&` and `;`
+\ included. One that holds declarations is E-DTD. An unsupported encoding is
+\ E-ENCODING. Qualify XML:CLOSE and XML:DEPTH: those tails are also global
+\ words.
 package XML
 seal-package
 ;package

@@ -153,6 +153,34 @@ CAST: TOKEN>N ( XML:kind -- n )
    XML-KIND:EOF NEXT= 4 0 RAW= XML:DEPTH 0 T=
    XML-KIND:EOF NEXT= XML:CLOSE ;
 
+\ A DOCTYPE that holds no declarations gives no event, and what follows it
+\ keeps its place.
+: DOCTYPES ( -- )
+   s\" <?xml version='1.0'?>\n<!DOCTYPE a SYSTEM 'http://x/\"&<a.dtd' ><!--c-->\n<a/>" OPEN
+   XML-KIND:PI NEXT= XML-KIND:TEXT NEXT= XML-KIND:COMMENT NEXT= 62 8 RAW=
+   XML-KIND:TEXT NEXT= XML-KIND:START NEXT= 71 4 RAW= s" a" NAME=
+   DRAIN XML:CLOSE
+   s\" <!DOCTYPE a PUBLIC \"-//X//DTD a//EN\"\n'a.dtd'><a/>" 1 $7FFFFFFFFFFFFFFF INPUT-SET
+   INPUT-FAILURE 0 T=
+   s" <!DOCTYPE b><a/>" 1 $7FFFFFFFFFFFFFFF INPUT-SET
+   INPUT-FAILURE 0 T= ;
+
+\ An entity only the unread DTD may declare reads as its letters, in text and in
+\ a value, beside predefined ones; what is no reference to a name is no entity
+\ there either, and a DOCTYPE that names no DTD declares none.
+: DTD-ENTITIES ( -- )
+   s" <!DOCTYPE a SYSTEM 'a.dtd'><a k='&nbsp;&lt;&x;'>C:&backslash;b &amp;&quot;&é;&#65;</a>" OPEN
+   XML-KIND:START NEXT= ATTR-NEXT TTRUE s" &nbsp;<&x;" ATTR-TEXT=
+   XML-KIND:TEXT NEXT= s\" C:&backslash;b &\"&é;A" TEXT=
+   DRAIN XML:CLOSE
+   s" <!DOCTYPE a SYSTEM 'a.dtd'><a k='&nbsp;'>&backslash;</a>" 1 $7FFFFFFFFFFFFFFF INPUT-SET
+   INPUT-FAILURE 0 T=
+   s" <!DOCTYPE a SYSTEM 'a.dtd'><a>AT&T Ltd</a>" E-ENTITY BAD
+   s" <!DOCTYPE a SYSTEM 'a.dtd'><a>&amp</a>" E-ENTITY BAD
+   s" <!DOCTYPE a SYSTEM 'a.dtd'><a>a & b</a>" E-ENTITY BAD
+   s" <!DOCTYPE a SYSTEM 'a.dtd'><a>&#x;</a>" E-ENTITY BAD
+   s" <!DOCTYPE a><a>&nbsp;</a>" E-ENTITY BAD ;
+
 : NAMESPACE-SCOPES ( -- )
    s\" <a xmlns='urn:outer' xmlns:p='urn:p' plain='x' p:id='1'><p:b xmlns:p='urn:inner'><c xmlns=''/></p:b></a>" OPEN
    XML-KIND:START NEXT= s" urn:outer" URI=
@@ -812,7 +840,7 @@ variable SEEN
    s" <a/><b/>" E-MALFORMED INPUT-BAD
    s" " E-MALFORMED INPUT-BAD
    s" <a>&amp" E-TRUNCATED INPUT-BAD
-   s" <!DOCTYPE a><a/>" E-DTD INPUT-BAD
+   s" <!DOCTYPE a [<!ELEMENT a ANY>]><a/>" E-DTD INPUT-BAD
    s\" \xFF\xFE<a/>" E-ENCODING INPUT-BAD
    s" <?xml version='1.0' encoding='UTF-16'?><a/>" E-ENCODING INPUT-BAD
    s" <a>&#12<later" 1 8 INPUT-SET
@@ -1062,9 +1090,22 @@ variable SEEN
    s" a target joined to its content counts columns in bytes" T-LABEL
    s\" <a>\n\xC3\xA9<?p/?></a>" E-MALFORMED BAD
    E-MALFORMED s" 2:6: expected white space or `?>` after the target, found `/`; put a space between the target and the instruction's content" SAID
-   s" a DOCTYPE is rejected where it starts" T-LABEL
-   s" <!DOCTYPE a><a/>" E-DTD BAD
-   E-DTD s" 1:1: expected an element, a comment or a processing instruction, found `<`; remove the `<!DOCTYPE`: the reader reads no DTD" SAID
+   s" a DOCTYPE that holds declarations is rejected at them" T-LABEL
+   s" <!DOCTYPE a [<!ENTITY b 'c'>]><a/>" E-DTD BAD
+   E-DTD s" 1:13: expected `>` to end the `<!DOCTYPE`, found `[`; remove the declarations between `[` and `]`: the reader reads no DTD" SAID
+   s" a second DOCTYPE, and one inside or after the root" T-LABEL
+   s" <!DOCTYPE a><!DOCTYPE a><a/>" E-MALFORMED BAD
+   E-MALFORMED s" 1:13: expected one `<!DOCTYPE`, before the root element, found `<`; remove this `<!DOCTYPE`" SAID
+   s" <a><!DOCTYPE a></a>" E-MALFORMED BAD
+   s" <a/><!DOCTYPE a>" E-MALFORMED BAD
+   s" a DOCTYPE's DTD named without quotes, by half or not at all" T-LABEL
+   s" <!DOCTYPE a SYSTEM a.dtd><a/>" E-MALFORMED BAD
+   E-MALFORMED s\" 1:20: expected the DTD's name in quotes, found `a.dtd`; write the name between `\"` or `'` quotes" SAID
+   s" <!DOCTYPE a PUBLIC 'x'><a/>" E-MALFORMED BAD
+   s" <!DOCTYPE a SYSTEM><a/>" E-MALFORMED BAD
+   s" <!DOCTYPE a 'a.dtd'><a/>" E-MALFORMED BAD
+   s" <!DOCTYPEa><a/>" E-MALFORMED BAD
+   s" <!DOCTYPE a" E-TRUNCATED BAD
    s" `<!` that opens neither a comment nor CDATA" T-LABEL
    s" <a><!x></a>" E-MALFORMED BAD
    E-MALFORMED s" 1:4: expected `<!--` or `<![CDATA[`, found `<`; write `<!--` for a comment or `<![CDATA[` for character data" SAID ;
@@ -1508,6 +1549,8 @@ TYPED-VARIABLE FILL-CONFIG PROP:config
 DECODED-NEW
 T-RESET
 EMPTY-ELEMENT
+DOCTYPES
+DTD-ENTITIES
 NAMESPACE-SCOPES
 NAMESPACE-ENTITIES
 PREFIX-VALUES

@@ -681,21 +681,34 @@ $10000 constant WIDE-COUNT
 : WRONG-SIZE ( ZIP:archive ZIP:entry -- ZIP:archive ZIP:entry )
    2dup ZIP:COMPRESSED-SIZE drop ;
 
-\ Stored, deflated, pending and ZIP64 entries. The ZIP64 case marks only the
+: RUN$ ( -- str )
+   s" ================================================================" ;
+
+: SIZE-OF ( ZIP:archive n -- n ) {: archive:ZIP:archive idx:n :}
+   archive archive idx ENTRY ZIP:COMPRESSED-SIZE ;
+
+\ Stored, deflated, pending and ZIP64 entries; what replaces a deflated member
+\ is deflated, a stored one's stored. The ZIP64 case marks only the
 \ central compressed field (offset 97) U32-MAX; its extra field holds 32. The
 \ last case's local header says 31 where the central directory says 32.
 : COMPRESSED-SIZES ( -- )
-   INPUT$ ORIGINAL$ FS:WRITE-ALL
-   INPUT$ ZIP:EDIT {: archive:ZIP:archive :}
+   s" sizes.zip" PATH$ ORIGINAL$ FS:WRITE-ALL
+   s" sizes.zip" PATH$ ZIP:EDIT {: archive:ZIP:archive :}
    archive archive 0 ENTRY ZIP:COMPRESSED-SIZE 12 T=
    archive 1 ENTRY {: member:ZIP:entry :}
    archive member ZIP:COMPRESSED-SIZE 24 T=
-   archive member s" replacement" REPLACE
-   archive member ZIP:COMPRESSED-SIZE 11 T=
+   archive member RUN$ REPLACE
+   archive member ZIP:COMPRESSED-SIZE {: packed:n :}
+   packed RUN$ STR:LEN < TTRUE
+   archive archive 0 ENTRY RUN$ REPLACE archive 0 SIZE-OF RUN$ STR:LEN T=
    OTHER$ ZIP:OPEN {: other:ZIP:archive :}
    other member [: WRONG-SIZE ;] catch E-ENTRY T= 2drop
-   other ZIP:CLOSE archive ZIP:CLOSE
+   other ZIP:CLOSE archive COMMIT
    archive member [: WRONG-SIZE ;] catch E-HANDLE T= 2drop
+   s" sizes.zip" PATH$ ZIP:OPEN {: result:ZIP:archive :}
+   result 0 RUN$ MEMBER= result 0 SIZE-OF RUN$ STR:LEN T=
+   result 1 RUN$ MEMBER= result 1 SIZE-OF packed T=
+   result ZIP:CLOSE
    8 false BOUNDARY-ZIP64 $FFFFFFFF 97 4 BOUNDARY-NUM! BOUNDARY-SAVE
    BOUNDARY-PATH$ ZIP:OPEN {: big:ZIP:archive :}
    big big 0 ENTRY ZIP:COMPRESSED-SIZE 32 T=
