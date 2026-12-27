@@ -1,7 +1,8 @@
 \ db-page-check-test.f - what a page's check finds, on the pages of a store
-\ in a fresh private directory: any change to one word, any two flipped bits,
-\ a page torn between two contents, a page of zeros, a page moved, and a
-\ damaged pages file; and a store whose pages carry the check written before
+\ in a fresh private directory: any two flipped bits, a page torn between two
+\ contents, a page of zeros, a page moved, and a damaged pages file; for a page
+\ of each length from 1 to 8 slots any one or two flipped bits, any change to
+\ one word and one change to two words of a lane; and a store whose pages carry the check written before
 \ PAGE-VERSION reads whole, keeps those pages as they are and writes the rest
 \ with the new check, neither check standing for the other.
 \ Run: bin/hb --load src/lib/db-page-check-test.f
@@ -9,14 +10,18 @@ require src/lib/test/assert.f
 require src/lib/db.f
 require src/lib/le.f
 require src/lib/string.f
+require src/lib/string-option.f
+require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/sort.f
 
 package DB-PAGE-CHECK-TEST
 private
 EXPORT DB:SEALED
 EXPORT DB:PAGE-CHECK
 EXPORT DB:PAGE-BYTES
+EXPORT DB:PAGE-WORDS
 EXPORT DB:PAGE-VERSION
 \ The first two words of a page from before PAGE-VERSION.
 $5A42505041474531 constant OLD-MAGIC
@@ -42,7 +47,14 @@ PAGE-BYTES BUFFER: OTHER
 PAGE-BYTES BUFFER: TORN
 IMAGE-CAP BUFFER: IMAGE     \ the pages file, IMAGE-U bytes
 variable IMAGE-U
-WORDS 64 * TYPED-BUFFER CHANGE n
+\ The longest page the check is tried on, its bits before the check, and what
+\ flipping each of them, then each of the check's own 64, does to the check.
+8 constant MOST-PAGES
+MOST-PAGES PAGE-BYTES * BUFFER: LONG
+variable LONG-WORDS
+MOST-PAGES PAGE-BITS * constant MOST-BITS
+MOST-BITS TYPED-BUFFER CHANGE n
+MOST-BITS TYPED-BUFFER ORDERED n
 64 TYPED-BUFFER LEAD n
 : DIR$ ( -- str ) DIR DIR-U @ >str ;
 : PATHS ( -- str str ) PAGES-AT PAGES-U @ >str ROOT-AT ROOT-U @ >str ;
@@ -77,22 +89,27 @@ WORDS 64 * TYPED-BUFFER CHANGE n
    [: id p SEALED ;] catch {: code:n :}
    code 0= if true exit then
    code DB:E-CORRUPT <> if code throw then false ;
-: SEAL ( ^u8 -- ) {: p:^u8 :} p PAGE-CHECK p CHECK-AT + LE:U64! ;
+: SEAL ( ^u8 -- ) {: p:^u8 :} p 1 PAGE-CHECK p CHECK-AT + LE:U64! ;
 \ p's check made FNV-1a, as before PAGE-VERSION; SEAL-OLD, its head too.
 : SEAL-FNV ( ^u8 -- ) {: p:^u8 :}
    $CBF29CE484222325 CHECK-AT 0 do p i + c@ xor $100000001B3 * loop
    p CHECK-AT + LE:U64! ;
 : SEAL-OLD ( ^u8 -- ) {: p:^u8 :}
    OLD-MAGIC p LE:U64! OLD-VERSION p 8 + LE:U64! p SEAL-FNV ;
-: FLIP ( n -- ) {: bit:n :}
-   PAGE bit 3 rshift + {: at:^u8 :}
+: FLIP-IN ( ^u8 n -- ) {: p:^u8 bit:n :}
+   p bit 3 rshift + {: at:^u8 :}
    at c@ 1 bit 7 and lshift xor >U8 at c! ;
+: FLIP ( n -- ) PAGE swap FLIP-IN ;
 
-\ What flipping each bit before the check does to the check. PAGE-CHECK is
-\ linear over xor, so a change of many bits does the xor of theirs.
-: CHANGES ( -- )
-   PAGE PAGE-CHECK {: whole:n :}
-   WORDS 64 * 0 do i FLIP PAGE PAGE-CHECK whole xor i CHANGE ! i FLIP loop ;
+\ PAGE-CHECK is linear over xor, so a change of many bits does to the check
+\ the xor of what each does, on this page as on any of its length.
+: CHANGES ( n -- ) {: pages:n :}
+   LONG pages PAGE-CHECK {: whole:n :}
+   LONG-WORDS @ 64 * {: bits:n :}
+   bits 0 do
+      LONG i FLIP-IN  LONG pages PAGE-CHECK whole xor i CHANGE !  LONG i FLIP-IN
+   loop
+   64 0 do 1 i lshift bits i + CHANGE ! loop ;
 : LEADS-CLEAR ( -- ) 64 0 do 0 i LEAD ! loop ;
 \ Whether x is no xor of the numbers taken since LEADS-CLEAR; x taken.
 : FRESH? ( n -- bool )
@@ -111,14 +128,37 @@ WORDS 64 * TYPED-BUFFER CHANGE n
       a b <> if b 64 * i + CHANGE @ xor then
       FRESH? 0= if false unloop exit then
    loop true ;
-: WORD-CASE ( -- )
-   s" any change to one word changes the check" T-LABEL
-   CHANGES
-   0 WORDS 0 do i i SURE? if 1+ then loop WORDS T=
-   s" one change to two words of a lane changes the check" T-LABEL
-   0 WORDS 0 do
-      WORDS i 1+ ?do i j - 3 mod 0= if j i SURE? 0= if 1+ then then loop
-   loop 0 T= ;
+: SURE-WORDS ( -- n )
+   0 LONG-WORDS @ 0 do i i SURE? if 1+ then loop ;
+\ The pairs of words of a lane that one change made to both can leave.
+: LANE-MISSES ( -- n )
+   0 LONG-WORDS @ 0 do
+      LONG-WORDS @ i 1+ ?do i j - 3 mod 0= if j i SURE? 0= if 1+ then then loop
+   loop ;
+\ The flips and pairs of flips that leave the check: a change of 0, or two
+\ that are the same.
+: FLIP-MISSES ( -- n )
+   LONG-WORDS @ 1+ 64 * {: bits:n :}
+   bits 0 do i CHANGE @ i ORDERED ! loop
+   0 ORDERED bits [: < ;] SORT:SORT!
+   0 bits 0 do
+      i CHANGE @ 0= if 1+ then
+      i 0<> if i ORDERED @ i 1- ORDERED @ = if 1+ then then
+   loop ;
+: LENGTH-LABEL ( n str -- ) {: pages:n what:str :}
+   SB-RESET s" a page of " SB-APPEND pages FMT:SB-INT
+   s"  slots: " SB-APPEND what SB-APPEND SB$ T-LABEL ;
+: LENGTH-CASE ( n -- ) {: pages:n :}
+   pages PAGE-WORDS * 1- LONG-WORDS !  pages CHANGES
+   pages s" one or two flipped bits change the check" LENGTH-LABEL
+   FLIP-MISSES 0 T=
+   pages s" any change to one word changes the check" LENGTH-LABEL
+   SURE-WORDS LONG-WORDS @ T=
+   pages s" one change to two words of a lane changes the check" LENGTH-LABEL
+   LANE-MISSES 0 T= ;
+: LENGTH-CASES ( -- )
+   MOST-PAGES PAGE-WORDS * 0 do i 7919 * LONG i cells + LE:U64! loop
+   MOST-PAGES 1+ 1 do i LENGTH-CASE loop ;
 
 \ Every two bits of the page, its check's own included, and every one.
 : FLIP-CASE ( -- )
@@ -173,7 +213,7 @@ WORDS 64 * TYPED-BUFFER CHANGE n
 : PAGE-CASES ( -- )
    STORE-WHOLE
    ID IMAGE-PAGE PAGE COPY  ID PAGE PASSES? TTRUE
-   WORD-CASE FLIP-CASE TEAR-CASE PLACE-CASE MARK-CASE ;
+   FLIP-CASE TEAR-CASE PLACE-CASE MARK-CASE ;
 
 : READ-STORE ( [ -- ] -- ) {: body :} STORE PATHS body DB:WITH-READ ;
 : SPOIL ( n -- ) IMAGE-PAGE 100 + dup c@ 1 xor >U8 swap c! ;
@@ -210,6 +250,6 @@ WORDS 64 * TYPED-BUFFER CHANGE n
    LOAD-IMAGE
    ['] PAGE-CASES READ-STORE DAMAGE-CASE OLD-STORE-CASE ;
 : RUN ( -- )
-   T-RESET SETUP ['] CASES [: DIR$ FS:REMOVE-TREE ;] finally T-REPORT ;
+   T-RESET LENGTH-CASES SETUP ['] CASES [: DIR$ FS:REMOVE-TREE ;] finally T-REPORT ;
 RUN
 ;package

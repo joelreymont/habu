@@ -849,28 +849,37 @@ variable ATTACHES
 : CHECKSUM ( ^u8 n -- n ) {: addr:^ len:n :}
    $CBF29CE484222325 len 0 ?do addr i + c@ xor $100000001B3 * loop ;
 
-\ Three lanes take a page's 63 words before its check in turn, three words
-\ each a pass, none waiting for another, and are joined at the end. Every
-\ step is one-to-one in the lane and in what it takes, so one changed word
-\ always changes the check. Every step is linear over xor, so what a change
-\ does to the check is the same on every page, and db-page-check-test.f's try
-\ of every two bits of one page holds for all: with these shifts no two
-\ flipped bits cancel, nor does one change made to two words of a lane.
-\ Without the shifts, or with a multiply in their place, the top bits of any
-\ two words of a lane would.
-9 cells constant LANES-PASS
-PAGE-BYTES 1 cells - LANES-PASS / constant LANES-PASSES
+\ Three lanes take the words before the check of a page of 1 to 8 slots of
+\ PAGE-BYTES in turn, word i to lane i mod 3, none waiting for another, and
+\ are joined at the end. Every step is one-to-one in the lane and in what it
+\ takes, so one changed word always changes the check. Every step is linear
+\ over xor, so what a change does to the check is the same on every page of a
+\ length, and what db-page-check-test.f tries on one page of each length holds
+\ for all: with these shifts no two flipped bits cancel, nor does one change
+\ made to two words of a lane. Shifts 6 and 7 lose the second from three slots
+\ on; without the shifts, or with a multiply in their place, the top bits of
+\ any two words of a lane would cancel.
+PAGE-BYTES 1 cells / constant PAGE-WORDS
+9 constant PASS-WORDS
 : LANE ( n ^u8 -- n )
-   LE:U64@ xor dup 6 lshift xor dup 7 rshift xor ;
+   LE:U64@ xor dup 7 lshift xor dup 9 rshift xor ;
 : MIXED ( n -- n ) dup 17 rshift xor dup 16 lshift xor ;
-\ The check of a page of PAGE-VERSION.
-: PAGE-CHECK ( ^u8 -- n ) {: p:^ :}
-   0 0 0 LANES-PASSES 0 do {: a:n b:n c:n :}
-      p i LANES-PASS * + {: q:^ :}
+\ The lanes after p's words from from, a multiple of 3, up to words, each word
+\ turning them by one: lane words mod 3 lies deepest at the end.
+: LAST-WORDS ( n n n ^u8 n n -- n n n ) {: p:^ from:n words:n :}
+   words from ?do rot p i cells + LANE loop ;
+\ The check of a page of PAGE-VERSION, pages slots long.
+: PAGE-CHECK ( ^u8 n -- n ) {: p:^ pages:n :}
+   pages PAGE-WORDS * 1- {: words:n :}
+   words PASS-WORDS / {: passes:n :}
+   0 0 0 passes 0 do {: a:n b:n c:n :}
+      p i PASS-WORDS * cells + {: q:^ :}
       a q LANE  q 24 + LANE  q 48 + LANE
       b q 8 + LANE  q 32 + LANE  q 56 + LANE
       c q 16 + LANE  q 40 + LANE  q 64 + LANE
-   loop {: a:n b:n c:n :}
+   loop
+   p passes PASS-WORDS * words LAST-WORDS
+   words 3 mod 0 ?do rot rot loop {: a:n b:n c:n :}
    a MIXED b xor MIXED c xor MIXED ;
 
 : FRAME ( n -- ^u8 )
@@ -1168,7 +1177,7 @@ HB-TARGET-LINUX? 0= [if]
 : CHECK-DUE ( ^u8 -- n ) {: p:^ :}
    p 8 + LE:U64@ {: version:n :}
    p LE:U64@ PAGE-MAGIC version + <> if E-CORRUPT throw then
-   version PAGE-VERSION = if p PAGE-CHECK exit then
+   version PAGE-VERSION = if p 1 PAGE-CHECK exit then
    version VERSION <> if E-CORRUPT throw then
    p PAGE-BYTES 8 - CHECKSUM ;
 \ BEGIN LEAN GENERATED SEALED
@@ -1228,7 +1237,7 @@ HB-TARGET-LINUX? 0= [if]
    left 7 and 0 ?do 0 end i + c! loop
    end left 7 and + {: cells-at:^ :}
    left 3 rshift 0 ?do 0 cells-at i cells + LE:U64! loop
-   p PAGE-CHECK p PAGE-BYTES 8 - + LE:U64!
+   p 1 PAGE-CHECK p PAGE-BYTES 8 - + LE:U64!
    RUN-COUNT @ 0<> if
       RUN-FD @ f FD>N <> RUN-FIRST @ RUN-COUNT @ + id <> or if FLUSH-RUN then
    then
