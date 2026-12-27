@@ -103,6 +103,7 @@ STRUCTURE cursor OPAQUE DERIVE addr
    FIELD uri-len n
    FIELD pending pending
    FIELD root-count n
+   FIELD doctype bool
    FIELD failed bool
    FIELD html-voids bool
    FIELD source-mode mode
@@ -580,6 +581,7 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    0 state CURSOR-VALUE-OFF !  0 state CURSOR-VALUE-LEN !
    0 state CURSOR-URI-OFF !  0 state CURSOR-URI-LEN !
    PENDING-NONE state CURSOR-PENDING !  0 state CURSOR-ROOT-COUNT !
+   false state CURSOR-DOCTYPE !
    false state CURSOR-FAILED !  false state CURSOR-HTML-VOIDS !
    MODE-LEGACY-UTF8 state CURSOR-SOURCE-MODE !
    NULLABLE:NONE state CURSOR-STREAM !

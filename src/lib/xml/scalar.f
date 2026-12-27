@@ -22,7 +22,7 @@ public
    ERROR:CODE E-NAMESPACE
 -9212 s" an XML reader word ran out of turn: on a failed reader, with no current name, start tag or open element"
    ERROR:FAULT E-STATE
--9213 s" the document holds a DOCTYPE, which the reader does not read" ERROR:CODE E-DTD
+-9213 s" the document's DOCTYPE holds declarations, which the reader does not read" ERROR:CODE E-DTD
 -9214 s" the document's encoding or XML declaration is not one the reader takes" ERROR:CODE E-ENCODING
 
 private

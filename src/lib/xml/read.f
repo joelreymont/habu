@@ -561,16 +561,62 @@ private
    state 2 ADVANCE-N
    state XML-KIND:PI EVENT-FINISH ;
 
+\ Requires white space before the part of a DOCTYPE that s names, and skips it.
+: DOCTYPE-GAP ( ^cursor str -- )
+   {: state es:str :}
+   state WHITE? 0= if
+      state state CURSOR-POSITION @ es
+      s" separate the parts of the `<!DOCTYPE` with white space" E-MALFORMED REJECT
+   then
+   state SKIP-WHITE ;
+
+\ Passes a quoted name of a DTD.
+: DOCTYPE-LITERAL ( ^cursor -- )
+   {: state :}
+   state s" white space and a quoted name of the DTD" DOCTYPE-GAP
+   state PEEK {: quote:n :}
+   quote QUOTE? 0= if
+      state state CURSOR-POSITION @ s" the DTD's name in quotes"
+      s\" write the name between `\"` or `'` quotes" E-MALFORMED REJECT
+   then
+   state ADVANCE
+   begin state PEEK quote <> while state SCAN-SCALAR drop repeat
+   state ADVANCE ;
+
+\ Passes a DOCTYPE, which gives no event. It may name a DTD, which is not
+\ read; one that holds declarations is rejected, as they may change what the
+\ document says.
+: SKIP-DOCTYPE ( ^cursor -- )
+   {: state :}
+   state CURSOR-ROOT-COUNT @ 0<> state CURSOR-DOCTYPE @ or if
+      state state CURSOR-POSITION @ s" one `<!DOCTYPE`, before the root element"
+      s" remove this `<!DOCTYPE`" E-MALFORMED REJECT
+   then
+   true state CURSOR-DOCTYPE !
+   state 9 ADVANCE-N
+   state s" white space after `<!DOCTYPE`" DOCTYPE-GAP
+   state SCAN-NAME 2drop
+   state SKIP-WHITE
+   state s" SYSTEM" MATCH$ if
+      state 6 ADVANCE-N state DOCTYPE-LITERAL
+   else
+      state s" PUBLIC" MATCH$ if
+         state 6 ADVANCE-N state DOCTYPE-LITERAL state DOCTYPE-LITERAL
+      then
+   then
+   state SKIP-WHITE
+   state PEEK $5B = if
+      state state CURSOR-POSITION @ s" `>` to end the `<!DOCTYPE`"
+      s" remove the declarations between `[` and `]`: the reader reads no DTD"
+      E-DTD REJECT
+   then
+   state $3E REQUIRE-BYTE ;
+
 : READ-MARKUP ( ^cursor -- )
    {: state :}
    state s" <!--" MATCH$ if state READ-COMMENT exit then
    state s" <![CDATA[" MATCH$ if state READ-CDATA exit then
    state s" <?" MATCH$ if state READ-PI exit then
-   state s" <!DOCTYPE" MATCH$ if
-      state state CURSOR-POSITION @
-      s" an element, a comment or a processing instruction"
-      s" remove the `<!DOCTYPE`: the reader reads no DTD" E-DTD REJECT
-   then
    state s" <!" MATCH$ if
       state state CURSOR-POSITION @ s" `<!--` or `<![CDATA[`"
       s" write `<!--` for a comment or `<![CDATA[` for character data"
@@ -602,7 +648,8 @@ private
    then
    state INPUT-REBASE ;
 
-\ Reads the next item; false when it skipped an end tag, which gives no event.
+\ Reads the next item; false when it skipped an end tag or a DOCTYPE, which
+\ give no event.
 : READ-ITEM ( ^cursor -- bool )
    {: state :}
    state INPUT-PREPARE
@@ -614,6 +661,7 @@ private
    state EOF? if state READ-EOF true exit then
    state PEEK $3C <> if state READ-TEXT true exit then
    state s" </" MATCH$ if state READ-END exit then
+   state s" <!DOCTYPE" MATCH$ if state SKIP-DOCTYPE false exit then
    state READ-MARKUP true ;
 
 : READ-EVENT ( ^cursor -- )
