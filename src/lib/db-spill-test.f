@@ -1,6 +1,6 @@
-\ db-spill-test.f - one transaction changes some 6,000 pages, so its changed
+\ db-spill-test.f - one transaction changes some 5,000 pages, so its changed
 \ pages outgrow their heap block and move into the spill; another changes
-\ some 12,000, so the spill's mapping grows too. Between growths GETs read
+\ some 10,000, so the spill's mapping grows too. Between growths GETs read
 \ pages changed before the latest one, and a second pass changes pages first
 \ changed before every later growth again. The store then verifies and,
 \ opened afresh, reads every key's last value. A page read or written at a
@@ -58,8 +58,8 @@ variable ROOT-U
    STORE PATHS ['] EXPECT DB:WITH-READ ;
 : RUN ( n n -- ) {: count:n least:n :}
    SETUP [: count least SPILL ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
-\ Scattered inserts leave leaves two-thirds full: some 6,000 changed pages,
-\ past a heap block's 4,096, and some 12,000, past the spill's first 8,192.
+\ Scattered inserts leave leaves four-fifths full: some 5,000 changed pages,
+\ past a heap block's 4,096, and some 10,000, past the spill's first 8,192.
 120011 4096 RUN
 250007 8192 RUN
 ;package

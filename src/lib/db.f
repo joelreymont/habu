@@ -913,6 +913,8 @@ PAGE-BYTES 1 cells / constant PAGE-WORDS
    p slot ENTRY {: e:^ :} key e LE:U64! val e 8 + LE:U64! ;
 : COPY-SLOT ( ^u8 n ^u8 n -- ) {: p:^ i:n q:^ j:n :}
    p i ENTRY q j ENTRY 16 BYTE-COPY ;
+: COPY-SLOTS ( ^u8 n ^u8 n n -- ) {: p:^ i:n q:^ j:n count:n :}
+   p i ENTRY q j ENTRY count ENTRY-BYTES * BYTE-COPY ;
 : OFFSET ( n -- n ) 1- PAGE-BYTES * ;
 
 \ BEGIN LEAN GENERATED PREAD-EXACT
@@ -1558,28 +1560,6 @@ HEIGHT-LIMIT 1+ constant BODY-LEVEL
    p old STAGE left-key q 0 STAGE q 0 KEY@ ;
 \ END LEAN GENERATED STAGE PAGES
 
-\ BEGIN LEAN GENERATED INSERT PATH
-: INSERT ( n n n n -- n n n n ) {: id:n k:n v:n depth:n :}
-   depth FRAME {: p:^ :}
-   id WORK-END @ p READ-PAGE
-   p LEVEL@ 0<> if
-      p k BRANCH-SLOT {: i:n :}
-      p i VAL@ k v depth 1+ recurse {: left:n left-key:n right:n right-key:n :}
-      left-key left p i SLOT!
-      right 0<> if right-key right p i 1+ ADD-SLOT then
-   else
-      p k LOWER {: i:n :}
-      i p COUNT@ < if
-         p i KEY@ k = if k v p i SLOT! p id STAGE-PAGES exit then
-      then
-      k v p i ADD-SLOT
-   then
-   p id STAGE-PAGES ;
-\ END LEAN GENERATED INSERT PATH
-
-\ Store child minima in the parent, even on the no-rebalance path. Pair
-\ an underflowed child with an adjacent sibling; merge if they fit, otherwise
-\ redistribute evenly. Old pages remain immutable and readable.
 \ BEGIN LEAN GENERATED CUT SLOT
 : CUT-SLOT ( ^u8 n -- ) {: p:^ slot:n :}
    p COUNT@ 1- {: last:n :}
@@ -1587,26 +1567,71 @@ HEIGHT-LIMIT 1+ constant BODY-LEVEL
    last p COUNT! ;
 \ END LEAN GENERATED CUT SLOT
 
+\ Two pages of one level at hand, in a and b, the children left and left+1 of
+\ p: merged into the left one if they fit, otherwise dealt out evenly, and the
+\ children's least keys stored in p. Old pages remain immutable and readable.
+\ ERASE pairs an underflowed child with an adjacent sibling, INSERT one that
+\ overflowed with a sibling that has room.
 \ BEGIN LEAN GENERATED REPAIR PAIR
-: REPAIR-PAIR ( ^u8 n -- ) {: p:^ slot:n :}
-   slot 0 max {: left:n :} left 1+ {: right:n :}
-   DELETE-LEFT {: a:^ :} DELETE-RIGHT {: b:^ :} DELETE-PACK {: q:^ :}
-   p left VAL@ WORK-END @ a READ-PAGE
-   p right VAL@ WORK-END @ b READ-PAGE
+: REPACK-PAIR ( ^u8 n ^u8 ^u8 -- ) {: p:^ left:n a:^ b:^ :}
+   left 1+ {: right:n :} DELETE-PACK {: q:^ :}
    a LEVEL@ {: level:n :} a COUNT@ {: na:n :} b COUNT@ {: nb:n :}
    b LEVEL@ level <> na 14 < or nb 14 < or if E-CORRUPT throw then
    na nb + {: total:n :}
-   na 0 ?do a i q i COPY-SLOT loop
-   nb 0 ?do b i q na i + COPY-SLOT loop
+   a 0 q 0 na COPY-SLOTS
+   b 0 q na nb COPY-SLOTS
    total MAX-COUNT <= if total else total 2 / then {: split:n :}
-   split 0 ?do q i a i COPY-SLOT loop
+   q 0 a 0 split COPY-SLOTS
    split level a COUNTS!
    a 0 KEY@ a p left VAL@ STAGE p left SLOT!
    split total = if p right CUT-SLOT exit then
-   total split - 0 ?do q split i + b i COPY-SLOT loop
+   q split b 0 total split - COPY-SLOTS
    total split - level b COUNTS!
    b 0 KEY@ b p right VAL@ STAGE p right SLOT! ;
+: REPAIR-PAIR ( ^u8 n -- ) {: p:^ slot:n :}
+   slot 0 max {: left:n :}
+   DELETE-LEFT {: a:^ :} DELETE-RIGHT {: b:^ :}
+   p left VAL@ WORK-END @ a READ-PAGE
+   p left 1+ VAL@ WORK-END @ b READ-PAGE
+   p left a b REPACK-PAIR ;
 \ END LEAN GENERATED REPAIR PAIR
+
+\ BEGIN LEAN GENERATED INSERT PATH
+\ The page at slot j of p read into q; whether there is one and it has room.
+: ROOM-AT? ( ^u8 n ^u8 -- bool ) {: p:^ j:n q:^ :}
+   j 0 < j p COUNT@ >= or if false exit then
+   p j VAL@ WORK-END @ q READ-PAGE  q COUNT@ MAX-COUNT < ;
+\ A page of thirty at slot i of p, dealt out anew with a neighbour that has
+\ room, the left one first; false, and nothing staged, where neither has.
+: SPREAD-CHILD ( ^u8 n ^u8 -- bool ) {: p:^ i:n c:^ :}
+   p i 1- DELETE-LEFT ROOM-AT? if
+      p i 1- DELETE-LEFT c REPACK-PAIR true exit then
+   p i 1+ DELETE-LEFT ROOM-AT? if
+      p i c DELETE-LEFT REPACK-PAIR true exit then
+   false ;
+\ Stages c, the page INSERT left unstaged for slot i of p, whose slot still
+\ holds its old ID and least key.
+: KEEP-CHILD ( ^u8 n ^u8 -- ) {: p:^ i:n c:^ :}
+   c COUNT@ MAX-COUNT > if p i c SPREAD-CHILD if exit then then
+   c p i VAL@ STAGE-PAGES {: left:n left-key:n right:n right-key:n :}
+   left-key left p i SLOT!
+   right 0<> if right-key right p i 1+ ADD-SLOT then ;
+\ Leaves the edited page in its frame, unstaged, of OVERFLOW slots at most.
+: INSERT ( n n n n -- ) {: id:n k:n v:n depth:n :}
+   depth FRAME {: p:^ :}
+   id WORK-END @ p READ-PAGE
+   p LEVEL@ 0<> if
+      p k BRANCH-SLOT {: i:n :}
+      p i VAL@ k v depth 1+ recurse
+      p i depth 1+ FRAME KEEP-CHILD
+   else
+      p k LOWER {: i:n :}
+      i p COUNT@ < if
+         p i KEY@ k = if k v p i SLOT! exit then
+      then
+      k v p i ADD-SLOT
+   then ;
+\ END LEAN GENERATED INSERT PATH
 
 \ A singleton root reloads its child because the root is also the frontier.
 \ BEGIN LEAN GENERATED ERASE
@@ -2257,9 +2282,10 @@ public
 private
 : PUT-ENTRY ( n n -- ) {: key:n val:n :}
    2 TX !
-   WORK-ROOT @ key val 0 INSERT {: left:n lk:n right:n rk:n :}
+   WORK-ROOT @ key val 0 INSERT
+   0 FRAME {: p:^ :}
+   p WORK-ROOT @ STAGE-PAGES {: left:n lk:n right:n rk:n :}
    right 0= if left WORK-ROOT ! else
-      0 FRAME {: p:^ :}
       p LEVEL@ 1+ {: level:n :}
       level HEIGHT-LIMIT >= if 0 s" a store's tree is at most HEIGHT-LIMIT levels high" STORE-FAULT then
       p CLEAR-PAGE 2 level p COUNTS!

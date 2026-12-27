@@ -195,9 +195,13 @@ variable HELD      \ set once the case's write holds the turn
       [: HELD atomic@ 0<> ;] TEST-WAIT:POLL [: ;] TURN-WRITE
    then false ;
 
-\ Ascending keys whose commit passes NEXT-GC-CHECK's 1024 pages.
-24000 constant BULK-KEYS
-: BULK-BODY ( -- ) BULK-KEYS 0 do i 100 + i DB:PUT loop ;
+\ Ascending keys fill their leaves; erasing 13 of every 29 then leaves 16 in
+\ each, so the commit passes NEXT-GC-CHECK's 1024 pages and a copy takes back
+\ more than a quarter of them.
+48000 constant BULK-KEYS
+: BULK-BODY ( -- )
+   BULK-KEYS 0 do i 100 + i DB:PUT loop
+   BULK-KEYS 0 do i 29 mod 16 >= if i 100 + DB:DELETE TTRUE then loop ;
 
 \ Holds the turn until the callback's write waits parked in it: the
 \ collector, inside MAINT's second call, polls until HELD, yielding and in
@@ -211,7 +215,7 @@ variable HELD      \ set once the case's write holds the turn
 \ for HELD; the callback's write then queues behind HOLD-BODY's, and
 \ AWAIT's TASK:WAIT takes that wake before it parks. The collection the
 \ signal asked for still runs on the collector's same pass and publishes its
-\ copy of the bulk write's half-full leaves, so the store's root becomes the
+\ copy of the bulk write's thinned leaves, so the store's root becomes the
 \ selector, which it stays; a collector that took the wake as the request does
 \ not collect until another wake reaches its park, and the case hangs at its
 \ last POLL.

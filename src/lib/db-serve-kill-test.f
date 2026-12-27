@@ -113,9 +113,9 @@ EXPORT DB:REMOTE-SEND-GATE
 \ holds itself, a committed one itself plus NEW-OFFSET.
 400 constant KEYS
 1000 constant NEW-OFFSET
-\ The keys case 12's writer changes: in order, 15 to a leaf, some 14,000
+\ The keys case 12's writer changes: in order, 29 to a leaf, some 14,000
 \ pages, past the 4,096 a heap block holds and the spill's first 8,192.
-200000 constant SPILL-KEYS
+400000 constant SPILL-KEYS
 \ A store within one FETCH block (the client's FETCH-PAGES, 8 pages).
 40 constant FEW-KEYS
 5000 constant LATER-KEY
