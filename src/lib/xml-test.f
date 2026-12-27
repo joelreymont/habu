@@ -165,6 +165,22 @@ CAST: TOKEN>N ( XML:kind -- n )
    s" <!DOCTYPE b><a/>" 1 $7FFFFFFFFFFFFFFF INPUT-SET
    INPUT-FAILURE 0 T= ;
 
+\ An entity only the unread DTD may declare reads as its letters, in text and in
+\ a value, beside predefined ones; what is no reference to a name is no entity
+\ there either, and a DOCTYPE that names no DTD declares none.
+: DTD-ENTITIES ( -- )
+   s" <!DOCTYPE a SYSTEM 'a.dtd'><a k='&nbsp;&lt;&x;'>C:&backslash;b &amp;&quot;&é;&#65;</a>" OPEN
+   XML-KIND:START NEXT= ATTR-NEXT TTRUE s" &nbsp;<&x;" ATTR-TEXT=
+   XML-KIND:TEXT NEXT= s\" C:&backslash;b &\"&é;A" TEXT=
+   DRAIN XML:CLOSE
+   s" <!DOCTYPE a SYSTEM 'a.dtd'><a k='&nbsp;'>&backslash;</a>" 1 $7FFFFFFFFFFFFFFF INPUT-SET
+   INPUT-FAILURE 0 T=
+   s" <!DOCTYPE a SYSTEM 'a.dtd'><a>AT&T Ltd</a>" E-ENTITY BAD
+   s" <!DOCTYPE a SYSTEM 'a.dtd'><a>&amp</a>" E-ENTITY BAD
+   s" <!DOCTYPE a SYSTEM 'a.dtd'><a>a & b</a>" E-ENTITY BAD
+   s" <!DOCTYPE a SYSTEM 'a.dtd'><a>&#x;</a>" E-ENTITY BAD
+   s" <!DOCTYPE a><a>&nbsp;</a>" E-ENTITY BAD ;
+
 : NAMESPACE-SCOPES ( -- )
    s\" <a xmlns='urn:outer' xmlns:p='urn:p' plain='x' p:id='1'><p:b xmlns:p='urn:inner'><c xmlns=''/></p:b></a>" OPEN
    XML-KIND:START NEXT= s" urn:outer" URI=
@@ -1534,6 +1550,7 @@ DECODED-NEW
 T-RESET
 EMPTY-ELEMENT
 DOCTYPES
+DTD-ENTITIES
 NAMESPACE-SCOPES
 NAMESPACE-ENTITIES
 PREFIX-VALUES

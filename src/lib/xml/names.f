@@ -82,6 +82,22 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
    while state SCAN-SCALAR drop repeat
    start state CURSOR-POSITION @ start - ;
 
+\ Passes a reference to a name that only the DTD the document names can declare:
+\ no reader reads that DTD, so the reference stands for its own letters.
+\ Answers false, nothing passed, at anything else.
+: PASS-UNDECLARED ( ^cursor -- bool )
+   {: state :}
+   state CURSOR-DTD @ 0= if false exit then
+   state PEEK $26 <> if false exit then
+   state CURSOR-POSITION @ {: amp:n :}
+   state ADVANCE
+   state NAME-CONTINUES? if
+      state SCAN-NAME 2drop
+      state PEEK $3B = state SOURCE$ amp REF? 0= and if state ADVANCE true exit then
+   then
+   amp state CURSOR-POSITION !
+   false ;
+
 : QNAME-CHECK ( ^cursor n n -- )
    {: state start:n size:n :}
    state SOURCE$ state WINDOW-PLACE start SCALAR-AT drop
@@ -154,8 +170,9 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
          s" close the value with its quote, or write `&lt;` for a literal `<`"
          E-MALFORMED REJECT
       then
-      state DECODE-ATTR SCAN-DECODE
-      state CURSOR-POSITION ! drop
+      state PASS-UNDECLARED 0= if
+         state DECODE-ATTR SCAN-DECODE state CURSOR-POSITION ! drop
+      then
    repeat
    start state CURSOR-POSITION @ start -
    state ADVANCE ;
@@ -272,7 +289,7 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
    0
    begin dup source STR:LEN < while
       {: cursor:n :}
-      source WHOLE cursor DECODE-ATTR DECODE-AT
+      source cursor DECODE-ATTR VALUE-AT
       {: scalar:n next:n :}
       sip scalar SIPHASH:ABSORB-WORD next
    repeat

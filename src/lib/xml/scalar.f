@@ -16,7 +16,7 @@ public
 -9204 s" the input ended inside a construct or with an element still open" ERROR:CODE E-TRUNCATED
 -9205 s" the input holds a byte sequence that is not valid UTF-8" ERROR:CODE E-UTF8
 -9206 s" the input holds a character XML 1.0 does not allow" ERROR:CODE E-SCALAR
--9207 s" a character or entity reference is malformed, out of range or names no predefined entity"
+-9207 s" a character or entity reference is malformed, out of range or names an entity the document does not declare"
    ERROR:CODE E-ENTITY
 -9208 s" a name breaks XML namespaces: a malformed qualified name, an undeclared prefix, a reserved prefix or uri bound wrongly, a prefix bound to the empty uri, or two attributes with one expanded name"
    ERROR:CODE E-NAMESPACE
@@ -160,16 +160,33 @@ $7FFFFFFFFFFFFFFF constant MAX-SIZE
    again ;
 
 \ The scalar a predefined entity names, given the reference at amp and its `;`
-\ at end.
-: NAMED-SCALAR ( str place n n -- n )
-   {: source:str at:place amp:n end:n :}
+\ at end; 0 for another name.
+: PREDEFINED ( str n n -- n )
+   {: source:str amp:n end:n :}
    source STR:DATA amp 1+ + end amp - 1- >str {: name:str :}
    name s" lt" BYTES= if $3C exit then
    name s" gt" BYTES= if $3E exit then
    name s" amp" BYTES= if $26 exit then
    name s" apos" BYTES= if $27 exit then
    name s" quot" BYTES= if $22 exit then
-   source at amp NAME-REJECT ;
+   0 ;
+
+: NAMED-SCALAR ( str place n n -- n )
+   {: source:str at:place amp:n end:n :}
+   source amp end PREDEFINED {: scalar:n :}
+   scalar 0= if source at amp NAME-REJECT then
+   scalar ;
+
+\ Whether the `&` at amp starts a reference to a character or a predefined
+\ entity.
+: REF? ( str n -- bool )
+   {: source:str amp:n :}
+   source STR:LEN amp 6 + min amp 1+ ?do
+      source STR:DATA i + c@ {: byte:n :}
+      byte $23 = if true unloop exit then
+      byte $3B = if source amp i PREDEFINED 0<> unloop exit then
+   loop
+   false ;
 
 : SEMICOLON? ( n str place -- bool )
    {: cursor:n source:str at:place :}
@@ -213,12 +230,21 @@ $7FFFFFFFFFFFFFFF constant MAX-SIZE
    then
    source mode source at cursor SCALAR-AT NORMALIZED ;
 
+\ DECODE-AT for a value NEXT has read, which rejects nothing: an `&` that starts
+\ no reference names what only an unread DTD declares and stands for itself.
+: VALUE-AT ( str n n -- n n )
+   {: source:str cursor:n mode:n :}
+   mode DECODE-RAW <> source STR:DATA cursor + c@ $26 = and if
+      source cursor REF? 0= if $26 cursor 1+ exit then
+   then
+   source WHOLE cursor mode DECODE-AT ;
+
 : DECODED-SIZE ( str n -- n )
    {: source:str mode:n :}
    0 0
    begin dup source STR:LEN < while
       {: total:n cursor:n :}
-      source WHOLE cursor mode DECODE-AT
+      source cursor mode VALUE-AT
       {: scalar:n next:n :}
       total scalar UTF8:SCALAR-WIDTH + next
    repeat
@@ -234,13 +260,12 @@ $7FFFFFFFFFFFFFFF constant MAX-SIZE
    destination 0
    begin dup source STR:LEN < while
       {: next-output cursor:n :}
-      source WHOLE cursor mode DECODE-AT
+      source cursor mode VALUE-AT
       {: scalar:n next:n :}
       scalar next-output UTF8:SCALAR! next
    repeat
    2drop ;
 
-\ A reader's value was checked when NEXT read it, so it rejects nothing here.
 : DECODE-INTO ( str n ^VEC:vector<u8> -- )
    {: source:str mode:n v:^ :}
    source mode DECODED-SIZE {: needed:n :}
@@ -257,10 +282,9 @@ $7FFFFFFFFFFFFFFF constant MAX-SIZE
       first-index first STR:LEN = second-index second STR:LEN = or if
          first-index first STR:LEN = second-index second STR:LEN = and exit
       then
-      first WHOLE first-index DECODE-ATTR DECODE-AT
+      first first-index DECODE-ATTR VALUE-AT
       {: first-scalar:n first-next:n :}
-      second WHOLE second-index DECODE-ATTR
-      DECODE-AT
+      second second-index DECODE-ATTR VALUE-AT
       {: second-scalar:n second-next:n :}
       first-scalar second-scalar <> if false exit then
       first-next second-next

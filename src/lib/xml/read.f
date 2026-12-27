@@ -265,6 +265,7 @@ private
          E-MALFORMED REJECT
       then
    then
+   state PASS-UNDECLARED if exit then
    state DECODE-TEXT SCAN-DECODE
    state CURSOR-POSITION ! drop ;
 
@@ -570,7 +571,7 @@ private
    then
    state SKIP-WHITE ;
 
-\ Passes a quoted name of a DTD.
+\ Passes a quoted name of a DTD, which the document then has.
 : DOCTYPE-LITERAL ( ^cursor -- )
    {: state :}
    state s" white space and a quoted name of the DTD" DOCTYPE-GAP
@@ -581,7 +582,8 @@ private
    then
    state ADVANCE
    begin state PEEK quote <> while state SCAN-SCALAR drop repeat
-   state ADVANCE ;
+   state ADVANCE
+   true state CURSOR-DTD ! ;
 
 \ Passes a DOCTYPE, which gives no event. It may name a DTD, which is not
 \ read; one that holds declarations is rejected, as they may change what the
