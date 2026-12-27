@@ -54,11 +54,13 @@
 \ replaced by a symlink or removed, resolves as realpath does, and a policy
 \ root so replaced rejects a path outside it. On Linux a root it entered is
 \ held by one descriptor until a lookup after its removal or SOURCE-INPUT:RESET
-\ drops it, and one replaced by a FIFO is not opened. An entry below its tree
-\ that sets its root to the tree by a literal loads the tree's files
-\ tree-relative from any directory, and check.f --verify-only follows that
-\ root into them, suggests the require that root resolves, and ends a root a
-\ file it requires sets with that file.
+\ drops it, and one replaced by a FIFO is not opened. Off Windows a source file
+\ that is a FIFO is rejected at once as no regular file, with a byte from a
+\ writer in it or with no writer. An entry below its tree that sets its root to
+\ the tree by a literal loads the tree's files tree-relative from any
+\ directory, and check.f --verify-only follows that root into them, suggests
+\ the require that root resolves, and ends a root a file it requires sets with
+\ that file.
 \ hb-build.f and check.f read their argv, so they are spawned, one process per
 \ file.
 
@@ -66,6 +68,7 @@ require src/core/exit-status.f
 require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/adt/option.f
+require src/lib/adt/result.f
 require src/lib/test/assert.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -77,6 +80,9 @@ require src/lib/process-command.f
 require src/lib/engine-candidate.f
 require src/habu/verify-source.f
 require src/lib/time.f
+require src/lib/task.f
+require src/lib/test/wait.f
+require src/lib/fd.f
 
 package RQC-TEST
 
@@ -1376,10 +1382,48 @@ PATH-CAP BUFFER: MOVE-TO
    SB-RESET  s" swap/gone/f.f" NAME+
    s" swap/gone/f.f" IN-DIR SOURCE-ROOT:CANONICAL TFALSE  SB$ STR:= TTRUE ;
 
-HB-TARGET-LINUX? [if]
+HB-TARGET-WINDOWS? 0= [if]
 PROCESS-SYMBOLS
 FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 
+PATH-CAP BUFFER: WAKE-AT   variable WAKE-U
+variable CALL-DONE   variable WAKE-FD
+TASK:MIN-STACK TASK:TASK WAKE-TASK
+
+: WAKE-TRY ( -- bool )
+   CALL-DONE atomic@ 0<> if true exit then
+   WAKE-AT WAKE-U @ >str FD:TRY-FIFO-WRITER MATCH option
+      none OF false ENDOF
+      some OF FD>N WAKE-FD !  true ENDOF
+   ;MATCH ;
+
+\ Once a reader has WAKE-AT open, writes it a byte and holds its write end until
+\ CALL-DONE: an open that waits for a writer returns, and its read takes the
+\ byte, so a case whose call would block fails and does not hang.
+: WAKE-READER ( -- )
+   ['] WAKE-TRY TEST-WAIT:POLL
+   WAKE-FD @ 0 >= if
+      WAKE-FD @ s" x" write drop
+      [: CALL-DONE atomic@ 0<> ;] TEST-WAIT:POLL
+      WAKE-FD @ close
+   then
+   0 TASK:RETURN ;
+
+\ WAKE-READER on the FIFO at path, for the call before WAKE-END.
+: WAKE-START ( str -- ) {: path:str :}
+   path STR:DATA WAKE-AT path STR:LEN BYTE-COPY  path STR:LEN WAKE-U !
+   0 CALL-DONE atomic!  -1 WAKE-FD !
+   ['] WAKE-READER WAKE-TASK TASK:ACTIVATE ;
+
+: WAKE-END ( -- )
+   1 CALL-DONE atomic!
+   WAKE-TASK TASK:JOIN MATCH result
+      ok OF 0 T= ENDOF
+      err OF 0 T= ENDOF
+   ;MATCH ;
+[then]
+
+HB-TARGET-LINUX? [if]
 PATH-CAP BUFFER: FD-AT   PATH-CAP BUFFER: FD-LINK
 variable LINKS
 
@@ -1417,16 +1461,14 @@ variable LINKS
    SOURCE-INPUT:RESET
    s" hold/b" HELD 0 T= ;
 
-\ Inside hold/f, entered as a root: hold/f replaced by a FIFO this test holds
-\ open read-write, so no open of it waits; a missing request below it leaves
-\ no descriptor on the FIFO but the test's own.
+\ Inside hold/f, entered as a root: hold/f replaced by a FIFO, a missing
+\ request below it leaves no descriptor on the FIFO.
 : FIFO-SWAPPED ( -- )
    s" hold/f" IN-DIR FS:REMOVE-TREE
    s" hold/f" IN-DIR FS:>PATHZ $180 MKFIFO-CALL 0 T=
-   s" hold/f" IN-DIR FS:OPEN-RDWR-NOFOLLOW {: fifo:fd :}
-   s" missing.f" SOURCE-ROOT:RESOLVE drop drop
-   s" hold/f" HELD 1 T=
-   fifo FD>N close ;
+   s" hold/f" IN-DIR WAKE-START
+   [: s" missing.f" SOURCE-ROOT:RESOLVE drop drop ;] ['] WAKE-END finally
+   s" hold/f" HELD 0 T= ;
 
 : FIFO-HELP ( -- )
    s" hold/f" IN-DIR FS:MAKE-DIRS
@@ -1439,6 +1481,34 @@ variable LINKS
    [: HELD-HELP
       s" and one replaced by a FIFO is not opened" T-LABEL
       FIFO-HELP ;] ['] REMOVE finally ;
+[then]
+
+HB-TARGET-WINDOWS? 0= [if]
+1 BUFFER: FIFO-SINK
+
+\ 0 0 0: an empty file's stamp.
+: FIFO-READ-RC ( -- n )
+   REJECTION:CAPTURE
+   [: s" " s" pipe.f" IN-DIR FIFO-SINK 0 0 0 SOURCE-ROOT:READ-STAMPED ;] catch
+   REJECTION:BUFFER-OFF ;
+
+\ DIR$'s pipe.f is read with a byte in it from a writer this test holds open,
+\ which a read would take as the file changing, and with no writer until a
+\ reader waits on it.
+: FIFO-SOURCE ( -- )
+   s" pipe.f" IN-DIR FS:>PATHZ $180 MKFIFO-CALL 0 T=
+   s" pipe.f" IN-DIR FS:OPEN-RDWR-NOFOLLOW {: fifo:fd :}
+   fifo FD>N s" x" write 1 T=
+   FIFO-READ-RC EXIT-STATUS:IOERR T=  s" is not a regular file" HAS
+   fifo FD>N close
+   s" pipe.f" IN-DIR WAKE-START  FIFO-READ-RC  WAKE-END
+   EXIT-STATUS:IOERR T=  s" is not a regular file" HAS ;
+
+: FIFO-CASE ( -- )
+   s" a source file that is a FIFO is rejected at once, before any read" T-LABEL
+   s" habu-require-fifo" FS:MKTEMP-DIR {: d:str :}
+   d STR:DATA DIR d STR:LEN BYTE-COPY  d STR:LEN DIR-U !
+   ['] FIFO-SOURCE ['] REMOVE finally ;
 [then]
 
 : SWAP-CASE ( -- )
@@ -1534,4 +1604,5 @@ RQC-TEST:ENGINE-MOVED-CASE
 RQC-TEST:CANON-CASE
 RQC-TEST:SWAP-CASE
 HB-TARGET-LINUX? [if] RQC-TEST:HELD-CASE [then]
+HB-TARGET-WINDOWS? 0= [if] RQC-TEST:FIFO-CASE [then]
 T-REPORT

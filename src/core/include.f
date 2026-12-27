@@ -307,7 +307,7 @@ public
 
 \ Canonical source paths and a dynamically scoped owner root. This bootstrap
 \ layer uses only core bytes, mappings and the realpath, readlink, lstat64,
-\ access, open-rd and close OS primitives.
+\ access, open-dir, open-nowait, fstat64 and close OS primitives.
 package SOURCE-ROOT
 EXPORT ARENA-PAGES:ARENA-ROOM
 EXPORT BOOT:data-base
@@ -454,26 +454,28 @@ create REAL-KEY ID-BYTES CELL + SCRATCH-ALLOT
 \ REAL-ROOT's scan starts.
 SCRATCH-VARIABLE REAL-MAX
 
-\ The file d names as one lstat64 reads it, in REAL-KEY: the low half of its
-\ st_dev, all of it the primitive leaves, then its st_ino; false if lstat64
-\ fails or reads anything but a directory. A kept d is a realpath answer, whose
-\ last segment is no symlink; one put in its place is never d, though it may
-\ link to d's moved directory.
+\ REAL-KEY's first ID-BYTES bytes take the id of the file REAL-STAT holds: the
+\ low half of its st_dev, all of it the stat primitives leave, then its st_ino.
+: STAT>KEY ( -- )
+   REAL-STAT REAL-KEY 4 BYTE-COPY
+   REAL-STAT 8 + REAL-KEY 4 + 8 BYTE-COPY ;
+
+\ lstat64, not stat64: a kept d is a realpath answer, whose last segment is no
+\ symlink, so a symlink put in its place is never d, though it may link to d's
+\ moved directory.
 : REAL-ID ( str -- str bool ) {: d:str :}
    d ZPATH-OF REAL-STAT lstat64 0 < if REAL-KEY 0 >str INCLUDE-FALSE exit then
    REAL-STAT FS-ABI:STAT-MODE-OFF + {: m:^ :}
    m c@  m 1 + c@ 256 * or  FS-ABI:S-IFMT and  FS-ABI:S-IFDIR <> if
       REAL-KEY 0 >str INCLUDE-FALSE exit
    then
-   REAL-STAT REAL-KEY 4 BYTE-COPY
-   REAL-STAT 8 + REAL-KEY 4 + 8 BYTE-COPY
-   REAL-KEY ID-BYTES >str INCLUDE-TRUE ;
+   STAT>KEY  REAL-KEY ID-BYTES >str INCLUDE-TRUE ;
 
 \ Whether realpath answered d with its own bytes since the canon was replaced:
 \ kept as the found answer for the empty request, which no require spells, under
-\ d, that answer being d's REAL-ID then and the fd that holds d open. A kept d is
-\ used only while its REAL-ID matches the id's first ID-BYTES bytes; one that no
-\ longer does is kept again with an empty id, then its old fd closed.
+\ d, that answer being the id fstat64 read of the fd that holds d open, then
+\ that fd. A kept d is used only while its REAL-ID matches the id's first
+\ ID-BYTES bytes.
 \ Only d itself is checked: an ancestor replaced by a link to a directory that
 \ now holds d's directory leaves d's old spelling answered for the same files,
 \ so a file also reached by its new spelling loads twice.
@@ -487,30 +489,28 @@ SCRATCH-VARIABLE REAL-MAX
 \ Whether d is kept with an id and its fd, which REAL? has yet to check.
 : REAL-KEPT? ( str -- bool ) s" " FOUND-FIND swap STR:LEN 0 > and ;
 
+\ The record goes before its fd closes: a keep that throws leaves it naming an
+\ open fd.
+: REAL-DROP ( str str n -- ) {: d:str was:str old:n :}
+   was STR:LEN 0 > if d s" " s" " FOUND-KEEP  old close then ;
+
 \ Keeps d, which realpath answered with its own bytes, as REAL? reads it, and
-\ holds it open by open-rd, close-on-exec, until REAL? drops it or FOUND-CLEAR:
-\ a held root keeps its inode from reuse, so its id stays its own once it is
-\ held. Between its lstat64 and its open, a directory swapped in is held under
-\ the old id and a FIFO swapped in blocks the open, as STAMP-SOURCE's
-\ check-then-open does for a source file. On Windows a held root whose removal
-\ leaves it delete-pending, as on FAT, stays until hb closes it or exits. A d
-\ REAL-ID answers false for is not kept and any record it has is left for REAL?
-\ to drop; nor is a d that will not open. A record with another id is replaced
-\ first, by an empty id where d will not open, then its old fd closed. A keep
-\ that throws closes the fd just opened and passes the throw on, the old record
-\ and its fd left as they were.
+\ holds it open, close-on-exec, until REAL? drops it or FOUND-CLEAR: a held
+\ root keeps its inode from reuse, so the id fstat64 reads from its fd stays its
+\ own. open-dir fails at once on anything but a directory, so nothing put in
+\ d's place blocks the open or is held under another file's id. On Windows a
+\ held root whose removal leaves it delete-pending, as on FAT, stays until hb
+\ closes it or exits.
 : REAL! ( str -- ) {: d:str :}
-   d REAL-ID 0= if drop exit then {: id:str :}
    d s" " FOUND-FIND 0= if drop s" " then {: was:str :}
    was STR:LEN 0 > if
-      was STR:DATA ID-BYTES >str id STR:= if exit then
+      d REAL-ID if was STR:DATA ID-BYTES >str STR:= if exit then else drop then
    then
    was STR:LEN 0 > if was STR:DATA ID-BYTES + cell-view @ else -1 then {: old:n :}
-   d ZPATH-OF open-rd {: fd:n :}
-   fd 0 < if
-      was STR:LEN 0 > if d s" " s" " FOUND-KEEP  old close then
-      exit
-   then
+   d ZPATH-OF open-dir {: fd:n :}
+   fd 0 < if d was old REAL-DROP exit then
+   fd REAL-STAT fstat64 0 < if fd close  d was old REAL-DROP exit then
+   STAT>KEY
    fd REAL-KEY ID-BYTES + cell-view !
    [: d s" " REAL-KEY ID-BYTES CELL + >str FOUND-KEEP ;] catch {: rc:n :}
    rc 0= 0= if fd close  rc throw then
@@ -2103,7 +2103,7 @@ public
    s" load a regular file, whose bytes a stamp can name" REJECTION:EMIT-STR
    EXIT-STATUS:IOERR REJECTION:STOP ;
 
-\ A stream is rejected at t here, before the open that would block on it.
+\ READ-STAMPED rejects a stream put at path after this stamp.
 : STAMP-SOURCE ( str str -- n n n )
    {: t:str path:str :}
    path ZPATH-OF COMPILE-READS:STAMP {: sec:n ns:n size:n :}
@@ -2113,6 +2113,18 @@ public
 private
 
 : INCLUDE-ERRNO ( -- n )   data-base FS-ABI:ERRNO-OFF + @ ;
+
+create OPEN-STAT FS-ABI:STAT-BYTES SCRATCH-ALLOT
+
+\ 21 is EISDIR, the errno a read of a directory answers.
+: REGULAR-ONLY ( str str n -- ) {: t:str path:str fd:n :}
+   fd OPEN-STAT fstat64 0 < if INCLUDE-ERRNO fd close t path rot UNREADABLE-SOURCE then
+   OPEN-STAT FS-ABI:STAT-MODE-OFF + {: m:^ :}
+   m c@  m 1 + c@ 256 * or  FS-ABI:S-IFMT and {: k:n :}
+   k FS-ABI:S-IFREG = if exit then
+   fd close
+   k FS-ABI:S-IFDIR = if t path 21 UNREADABLE-SOURCE then
+   t path UNSTAMPED-SOURCE ;
 
 create PAST-BYTE 1 allot
 
@@ -2133,11 +2145,14 @@ create PAST-BYTE 1 allot
 public
 
 \ Reads path's size bytes into dst; a file whose bytes or stamp are not the
-\ ones sec ns size names is rejected at t as changed while it was read.
+\ ones sec ns size names is rejected at t as changed while it was read. A FIFO
+\ or a device put at path since its stamp blocks no open; O_NONBLOCK changes no
+\ read of a regular file.
 : READ-STAMPED ( str str ^u8 n n n -- )
    {: t:str path:str dst:^ sec:n ns:n size:n :}
-   path ZPATH-OF open-rd {: fd:n :}
+   path ZPATH-OF open-nowait {: fd:n :}
    fd 0 < if t path INCLUDE-ERRNO UNREADABLE-SOURCE then
+   t path fd REGULAR-ONLY
    0 begin dup size < while t path fd dst size FILL-STEP repeat drop
    t path fd PAST-BYTE 1 READ-SOME 0 > if t path fd CLOSE-CHANGED then
    fd close
