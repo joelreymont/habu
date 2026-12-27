@@ -7,10 +7,11 @@
 \ of another size than its tag or of other bytes (CHECK-TAG), and a shadow
 \ pair file found without the lock file (ENSURE-LOCK), which makes no lock
 \ file; a snapshot's unset paths; and COMPACT-TO's unset, equal, existing
-\ and apart paths. Not reached: INITIAL-ROOT's root record made by another
-\ process between CREATE-STORE's check and its create, and a collector's
-\ shadow root found made already (CREATE-DURABLE), each a race with
-\ another process.
+\ and apart paths. Also a session's E-STATE once its database is configured
+\ with a longer root path (SUFFIX). Not reached: INITIAL-ROOT's root record
+\ made by another process between CREATE-STORE's check and its create, and a
+\ collector's shadow root found made already (CREATE-DURABLE), each a race
+\ with another process.
 \ Run: bin/hb --load src/lib/db-path-reason-test.f
 
 require src/lib/test/assert.f
@@ -160,6 +161,12 @@ create TEXT-AT PATH-CAP allot
    s" the lockless store's write makes no lock file" T-LABEL
    LOCK$ FS:EXISTS? TFALSE ;
 
+: LONGER-CASE ( -- )
+   s" longer" IN-CASE  PAGES$ ROOT$ CREATED  PAGES$ ROOT$ TDB DB:CONFIGURE
+   s" a session writes no path past the room of the root path it began with" T-LABEL
+   ROOT$ s" -longer" PAIR-AT JOINED {: longer:str :}
+   [: TDB [: PAGES$ longer TDB DB:CONFIGURE [: ;] DB:WRITE ;] DB:WITH-SESSION ;]
+   DB:E-STATE TTHROWSQ ;
 \ ---- COMPACT-TO ----
 : COMPACTED ( str str -- ) {: pages:str root:str :}
    RAW PAGES$ ROOT$ [: pages root [: drop ;] DB:COMPACT-TO ;] DB:WITH-WRITER ;
@@ -182,7 +189,7 @@ create TEXT-AT PATH-CAP allot
    STATES ;
 
 : CASES ( -- )
-   CREATE-CASES UNSET-CASES NAME-CASES TAG-CASES LOCKLESS-CASE COMPACT-CASES ;
+   CREATE-CASES UNSET-CASES NAME-CASES LONGER-CASE TAG-CASES LOCKLESS-CASE COMPACT-CASES ;
 : SETUP ( -- )
    s" hb-db-path-reason" FS:MKTEMP-DIR {: made:str :}
    made STR:DATA DIR made STR:LEN BYTE-COPY made STR:LEN DIR-U ! ;
