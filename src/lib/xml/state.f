@@ -332,7 +332,10 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
 : AT ( ^cursor n -- n )
    {: state index:n :}
    state INPUT? if state index 1+ INPUT-ENSURE drop then
-   state SOURCE$ state WINDOW-PLACE index BYTE@ ;
+   index 0 < index state CURSOR-SOURCE-LEN @ >= or if
+      state SOURCE$ state WINDOW-PLACE index BYTE@ exit
+   then
+   state CURSOR-SOURCE @ index + c@ ;
 
 : EOF? ( ^cursor -- bool )
    {: state :}
@@ -348,6 +351,16 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
 \ Skips count bytes the caller has already matched, so the reader holds them.
 : ADVANCE-N ( ^cursor n -- )
    swap CURSOR-POSITION +! ;
+
+\ Passes the PLAIN? bytes at the position, at most `most` and none past the
+\ window. A byte is plain where the reader would pass it alone and note nothing.
+: PASS-PLAIN ( ^cursor n [ n -- bool ] -- )
+   {: state most:n plain? :}
+   state CURSOR-POSITION @ {: start:n :}
+   state CURSOR-SOURCE-LEN @ start - most min {: limit:n :}
+   state CURSOR-SOURCE @ start + {: from:^ :}
+   0 begin dup limit < if from over + c@ plain? execute else false then while 1+ repeat
+   start + state CURSOR-POSITION ! ;
 
 : SPAN$ ( ^cursor n n -- str )
    {: state start:n size:n :}

@@ -92,7 +92,8 @@ $7FFFFFFFFFFFFFFF constant MAX-SIZE
 
 : SCALAR-AT ( str place n -- n n )
    {: source:str at:place cursor:n :}
-   source at cursor BYTE@ drop
+   source at cursor BYTE@ {: byte:n :}
+   byte $20 >= byte $80 < and if byte cursor 1+ exit then
    source cursor
    UTF8:NEXT MATCH UTF8:scalar-step
       scalar OF ENDOF

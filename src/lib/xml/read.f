@@ -268,10 +268,21 @@ private
    state DECODE-TEXT SCAN-DECODE
    state CURSOR-POSITION ! drop ;
 
+\ How many bytes of text the event still takes: an input reader ends it at
+\ CHUNK. None outside the root, where TEXT-SCALAR rejects all but white space.
+: TEXT-ROOM ( ^cursor -- n )
+   {: state :}
+   state CURSOR-OPEN-DEPTH @ 0= if 0 exit then
+   state INPUT? 0= if MAX-SIZE exit then
+   CHUNK state CURSOR-POSITION @ state CURSOR-VALUE-OFF @ - - 0 max ;
+
 : READ-TEXT ( ^cursor -- )
    {: state :}
    state VALUE-BEGIN
-   begin state TEXT-CONTINUES? while state TEXT-SCALAR repeat
+   begin
+      state dup TEXT-ROOM [: PLAIN-BYTE? ;] PASS-PLAIN
+      state TEXT-CONTINUES?
+   while state TEXT-SCALAR repeat
    state VALUE-END
    state XML-KIND:TEXT EVENT-FINISH ;
 
