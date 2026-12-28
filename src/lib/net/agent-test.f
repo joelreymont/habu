@@ -892,7 +892,7 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
 TASK:SEMAPHORE PUT-ENTERED          \ signalled once the first put waits
 variable PUTS                       \ the journal puts begun
 
-: MISSES ( n str ^n -- bool ) drop drop drop false ;
+: MISSES ( n str ^VEC:vector<u8> -- bool ) drop drop drop false ;
 
 \ The first put waits, as on a database lock, until its task is halted; the
 \ put run again fails.

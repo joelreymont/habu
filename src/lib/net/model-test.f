@@ -2936,11 +2936,11 @@ variable LANDED
 
 
 \ A hit requires the stored journal input, so a hit is that exact request.
-: JOURNAL-GET ( n str ^n -- bool )
+: JOURNAL-GET ( n str ^VEC:vector<u8> -- bool )
    {: ctx:n input:str out:^ :}
    JOURNAL-READY @ 0= if false exit then
    input JOURNAL-INPUT JOURNAL-INPUT-U @ >str STR:= ASSERT
-   JOURNAL-RECORD JOURNAL-RECORD-U @ BUF:N>BLEN out BUF:REPLACE
+   JOURNAL-RECORD JOURNAL-RECORD-U @ >str out VEC:APPEND
    true ;
 
 
@@ -2956,7 +2956,7 @@ variable LANDED
 
 
 \ A journal that never hits and keeps the last input and record put.
-: CAPTURE-GET ( n str ^n -- bool ) drop drop drop false ;
+: CAPTURE-GET ( n str ^VEC:vector<u8> -- bool ) drop drop drop false ;
 
 
 : CAPTURE-PUT ( n str str -- )
@@ -3752,10 +3752,10 @@ variable CUT-ANSWER    \ CUT-RECORD's CANCEL answer
 : ONCE-RECORD ( n str -- n ) TEST-RECORD true RECORDER-FAIL ! ;
 variable LOOKUPS    \ COUNT-GET's lookups
 \ A journal that never hits and counts its lookups.
-: COUNT-GET ( n str ^n -- bool ) CAPTURE-GET 1 LOOKUPS +! ;
+: COUNT-GET ( n str ^VEC:vector<u8> -- bool ) CAPTURE-GET 1 LOOKUPS +! ;
 \ A journal that never hits and stops the call at its second lookup, a
 \ resend's after its tier-out's record.
-: STOP-GET ( n str ^n -- bool )
+: STOP-GET ( n str ^VEC:vector<u8> -- bool )
    COUNT-GET
    LOOKUPS @ 2 = if
       RECORDS-SINCE 1 = ASSERT
@@ -4267,7 +4267,7 @@ variable GET-PURPOSE-U
 create PUT-PURPOSE 64 allot    \ M's PURPOSE$ as PURPOSE-PUT last ran
 variable PUT-PURPOSE-U
 \ A journal getter that never hits and keeps M's purpose.
-: PURPOSE-GET ( n str ^n -- bool )
+: PURPOSE-GET ( n str ^VEC:vector<u8> -- bool )
    drop drop drop
    M MODEL:PURPOSE$ {: s:str :}
    s STR:LEN 64 <= ASSERT
@@ -4347,7 +4347,7 @@ variable GOT-U
 variable GOT-NS           \ TIME:MONO-NS as KEEP-GET last ran
 : GOT$ ( -- str ) GOT GOT-U @ >str ;
 \ A journal getter that never hits and keeps the input it receives and when.
-: KEEP-GET ( n str ^n -- bool )
+: KEEP-GET ( n str ^VEC:vector<u8> -- bool )
    {: ctx:n input:str out:^ :}
    input STR:LEN 32768 <= ASSERT
    input GOT 32768 SPAN:MAKE SPAN:COPY input STR:LEN GOT-U !
@@ -4904,7 +4904,7 @@ variable SAVED-ERR   \ fd 2's capture file while the pipe holds fd 2
    0 M MODEL:RESEND-WAIT! ;
 
 
-: UNAVAILABLE-GET ( n str ^n -- bool )
+: UNAVAILABLE-GET ( n str ^VEC:vector<u8> -- bool )
    drop drop drop SECRET:E-UNAVAILABLE throw ;
 
 
@@ -4949,7 +4949,7 @@ variable SAVED-ERR   \ fd 2's capture file while the pipe holds fd 2
 
 variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 \ A journal getter that CANCELs M, started with nothing sent, and misses.
-: CANCEL-GET ( n str ^n -- bool )
+: CANCEL-GET ( n str ^VEC:vector<u8> -- bool )
    drop drop drop M MODEL:CANCEL GET-CANCELLED ! false ;
 
 
@@ -5549,13 +5549,13 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 \ REQUEST-LAST runs in the journal get of the LAST-AT-th send.
 variable LAST-GETS
 variable LAST-AT
-: LAST-GET ( n str ^n -- bool )
+: LAST-GET ( n str ^VEC:vector<u8> -- bool )
    drop drop drop
    1 LAST-GETS +!
    LAST-GETS @ LAST-AT @ = if M MODEL:REQUEST-LAST then
    false ;
 \ REQUEST-LAST in a journal get that hits lands the call E-CANCELLED.
-: LAST-HIT ( n str ^n -- bool ) M MODEL:REQUEST-LAST JOURNAL-GET ;
+: LAST-HIT ( n str ^VEC:vector<u8> -- bool ) M MODEL:REQUEST-LAST JOURNAL-GET ;
 : REPLAY-LAST ( -- )
    RENEW
    false JOURNAL-READY !
@@ -5844,7 +5844,7 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
 
 \ As TIER-LOST-WAKE, but M's journal get at START lets the reply go and lands
 \ call 1: the park after M's START returns at once.
-: GATE-GET ( n str ^n -- bool ) drop drop drop GATE-WAIT false ;
+: GATE-GET ( n str ^VEC:vector<u8> -- bool ) drop drop drop GATE-WAIT false ;
 : START-LOST-WAKE ( -- )
    1 SETUP-CALL
    false GATE-OPENED !
@@ -6650,12 +6650,12 @@ variable COUNTED-U
    M MODEL:EMBEDDING-CONFIG$ s" base_url" MEMBER want STR-IS ;
 
 
-: OPENAI-GET ( n str ^n -- bool )
+: OPENAI-GET ( n str ^VEC:vector<u8> -- bool )
    {: ctx:n input:str out:^ :}
    input s" configuration" MEMBER
    s" endpoint" FOUND
    s" https://api.openai.com/v1/responses" STR-IS
-   JOURNAL-RECORD JOURNAL-RECORD-U @ BUF:N>BLEN out BUF:REPLACE
+   JOURNAL-RECORD JOURNAL-RECORD-U @ >str out VEC:APPEND
    true ;
 
 

@@ -128,7 +128,7 @@ require src/lib/adt/result.f
 \ transfer and its window charge until its task ends.
 
 \ A journal's and a recorder's callbacks each get the caller's ctx unchanged.
-\ get fills the MODEL-owned buffer with one record on a hit, which restores
+\ get appends one record to MODEL's vector, empty, on a hit, which restores
 \ the record's content, vectors and producing configuration without a
 \ provider call; put commits a newly accepted record before returning. After
 \ each request dispatched to a backend, served or failed, and each later send
@@ -257,7 +257,7 @@ STRUCTURE call DERIVE addr
    FIELD incomplete-u n
    FIELD embedding-kind n
    FIELD journal-context n
-   FIELD journal-get [ n str ^n -- bool ]
+   FIELD journal-get [ n str ^VEC:vector<u8> -- bool ]
    FIELD journal-put [ n str str -- ]
    FIELD journal-ready bool
    FIELD tier-resend bool
@@ -566,8 +566,8 @@ BASE-URL-HDR-AT BUF:HDR-BYTES + constant URL-HDR-AT
 URL-HDR-AT BUF:HDR-BYTES + constant GEN-CONFIG-AT
 GEN-CONFIG-AT 1 cells + constant EMBED-CONFIG-AT
 EMBED-CONFIG-AT 1 cells + constant JOURNAL-RECORD-AT
-JOURNAL-RECORD-AT 1 cells + constant JOURNAL-OUT-HDR-AT
-JOURNAL-OUT-HDR-AT BUF:HDR-BYTES + constant REPLAY-CONTENT-HDR-AT
+JOURNAL-RECORD-AT 1 cells + constant JOURNAL-OUT-AT
+JOURNAL-OUT-AT 1 cells + constant REPLAY-CONTENT-HDR-AT
 REPLAY-CONTENT-HDR-AT BUF:HDR-BYTES + constant RESPONSE-HDR-AT
 RESPONSE-HDR-AT BUF:HDR-BYTES + constant CONTENT-HDR-AT
 CONTENT-HDR-AT BUF:HDR-BYTES + constant ERROR-HDR-AT
@@ -795,7 +795,7 @@ SHARED-LOCK TASK:FACILITY-INIT
    base GEN-CONFIG-AT + BYTES-MAKE
    base EMBED-CONFIG-AT + BYTES-MAKE
    base JOURNAL-RECORD-AT + BYTES-MAKE
-   base JOURNAL-OUT-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
+   base JOURNAL-OUT-AT + BYTES-MAKE
    base REPLAY-CONTENT-HDR-AT + CELL-VIEW 256 BUF:N>BLEN BUF:INIT
    base RESPONSE-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
    base CONTENT-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
@@ -839,7 +839,7 @@ SHARED-LOCK TASK:FACILITY-INIT
    base GEN-CONFIG-AT + BYTES-DELETE
    base EMBED-CONFIG-AT + BYTES-DELETE
    base JOURNAL-RECORD-AT + BYTES-DELETE
-   base JOURNAL-OUT-HDR-AT + CELL-VIEW BUF:DISPOSE
+   base JOURNAL-OUT-AT + BYTES-DELETE
    base REPLAY-CONTENT-HDR-AT + CELL-VIEW BUF:DISPOSE
    base RESPONSE-HDR-AT + CELL-VIEW BUF:DISPOSE
    base CONTENT-HDR-AT + CELL-VIEW BUF:DISPOSE
@@ -908,7 +908,7 @@ SHARED-LOCK TASK:FACILITY-INIT
    EMBED-CONFIG-AT BYTES-AT ;
 : JOURNAL-RECORD-BYTES ( ^call -- ^VEC:vector<u8> )
    JOURNAL-RECORD-AT BYTES-AT ;
-: JOURNAL-OUT-BUF ( ^call -- ^n ) JOURNAL-OUT-HDR-AT HEADER ;
+: JOURNAL-OUT-BYTES ( ^call -- ^VEC:vector<u8> ) JOURNAL-OUT-AT BYTES-AT ;
 : REPLAY-CONTENT-BUF ( ^call -- ^n ) REPLAY-CONTENT-HDR-AT HEADER ;
 : RESPONSE-BUF ( ^call -- ^n ) RESPONSE-HDR-AT HEADER ;
 : CONTENT-BUF ( ^call -- ^n ) CONTENT-HDR-AT HEADER ;
@@ -1134,7 +1134,7 @@ SHARED-LOCK TASK:FACILITY-INIT
       some OF a MODEL-ALLOCATION:SIZE @ >str ENDOF
    ;MATCH ;
 : JOURNAL-RECORD$ ( ^call -- str ) JOURNAL-RECORD-BYTES VEC:BYTES ;
-: JOURNAL-OUT$ ( ^call -- str ) JOURNAL-OUT-BUF BUFFER$ ;
+: JOURNAL-OUT$ ( ^call -- str ) JOURNAL-OUT-BYTES VEC:BYTES ;
 : REPLAY-CONTENT$ ( ^call -- str ) REPLAY-CONTENT-BUF BUFFER$ ;
 : RESPONSE$ ( ^call -- str )
    {: c :}
@@ -1610,7 +1610,7 @@ public
 \ Each gets the request's journal input as its str, built for it: get's stands
 \ until get answers false, else until the call's next request or CLOSE; put's
 \ is the same bytes built again and stands until the next request or CLOSE.
-: JOURNAL! ( n [ n str ^n -- bool ] [ n str str -- ] ^call -- )
+: JOURNAL! ( n [ n str ^VEC:vector<u8> -- bool ] [ n str str -- ] ^call -- )
    {: ctx:n get put c :}
    c REQUIRE-REST
    ctx c MODEL-CALL:JOURNAL-CONTEXT !
@@ -5205,9 +5205,9 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
 
 : JOURNAL-GET? ( ^call -- bool )
    {: c :}
-   c JOURNAL-OUT-BUF c RESET-SCRATCH
+   c JOURNAL-OUT-BYTES c RESET-BYTES
    c MODEL-CALL:JOURNAL-CONTEXT @ c JOURNAL-INPUT-SPAN$
-   c JOURNAL-OUT-BUF c MODEL-CALL:JOURNAL-GET @ execute ;
+   c JOURNAL-OUT-BYTES c MODEL-CALL:JOURNAL-GET @ execute ;
 
 : JOURNAL-STRING-BUF ( JSON:value str ^n ^call -- )
    {: rec key:str buf:^ c :}
@@ -6326,7 +6326,7 @@ ENUM build-event built faulted ;ENUM
 ENUM pace-event clear short ;ENUM
 ENUM dispatch-event armed faulted ;ENUM
 
-\ Restores the journal record in JOURNAL-OUT-BUF as the call's reply.
+\ Restores the journal record in JOURNAL-OUT-BYTES as the call's reply.
 : RESTORE ( ^call -- )
    {: c :}
    true c RECEIPT RECEIPT-REPLAYED !
@@ -7755,8 +7755,8 @@ public
    c CLEAR-COUNTS
    c START-LEDGER
    c REQUIRE-GOING
-   c JOURNAL-OUT-BUF c RESET-SCRATCH
-   s c JOURNAL-OUT-BUF REPLACE$
+   c JOURNAL-OUT-BYTES c RESET-BYTES
+   s c JOURNAL-OUT-BYTES VEC:APPEND
    construct call-kind chat c MODEL-CALL:KIND !
    c BEGIN-CALL
    c RECEIPT-RESET
