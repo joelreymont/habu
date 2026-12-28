@@ -20,7 +20,8 @@
 \ against TEST-ISSUER and counts directory fsyncs: a sign-in that sweeps two idle
 \ sessions makes one more than a sign-in that sweeps none. A sixth writes while
 \ every rename and unlink fails, so each write keeps its sibling, named `.tmp-`
-\ and the SHA-256 of its destination's resolved last name.
+\ and the SHA-256 of its destination's resolved last name, and says so; one whose
+\ sibling another process removed before the rename has nothing to say.
 \ A seventh exchanges and renames names spelled with and without separators
 \ after them: the directory of each is synced, the second too when the first's
 \ sync fails.
@@ -113,7 +114,7 @@ variable KEYED
 \ fails the create of a file named f, by path or descriptor, with ENOSPC; 5
 \ lets a directory's fsync pass, 8 all but the first asked and 9 all but the
 \ second; 6 fails a directory's open with EMFILE; 7 fails every renameat and
-\ unlinkat with EIO.
+\ unlinkat with EIO; 10 removes the file a renameat is to move first.
 \ stage_syncs is how many directory fsyncs were asked since stage_fault, and
 \ stage_synced whether the directory path names was one.
 : STAGE-SHIM ( -- )
@@ -163,6 +164,7 @@ variable KEYED
    s"       (int (*)(int, const char *, int, const char *))" C+
    S\"          dlsym(RTLD_NEXT, \"renameat\");" C+
    s"    if (fault == 7) { errno = EIO; return -1; }" C+
+   s"    if (fault == 10) unlinkat(from, old, 0);" C+
    s"    return real(from, old, to, new); }" C+
    s" int unlinkat(int dir, const char *path, int flags) {" C+
    s"    int (*real)(int, const char *, int) =" C+
@@ -681,7 +683,8 @@ variable KEYED
    s" other/.habu-stage-0000000a" IN-ROOT$ FS:MODE-PRIVATE-DIR FS:CHMOD-MODE ;
 
 \ The child writes plain/out, then link/alias, a final symlink to target, under
-\ fault 7 and prints each write's code and FS:ERRNO.
+\ fault 7, and gone/out under fault 10, and prints each write's code and
+\ FS:ERRNO.
 : KEY-SOURCE ( -- )
    KEY-PROG CODEGEN:RESET
    s" require src/lib/fs-mutate.f" K+
@@ -690,23 +693,26 @@ variable KEYED
    s" PROCESS-SYMBOLS" K+
    s" FUNCTION: FAULT stage_fault ( n -- ) ;FUNCTION" K+
    s" create PATH PATH-CAP allot" K+
-   s" : KEPT ( str -- ) {: name:str :}" K+
+   s" : KEPT ( str n -- ) {: name:str kind:n :}" K+
    S\"    s\" ATOMIC_DIR\" GETENV drop name PATH FS:JOIN-PATH" K+
    s"    PATH swap >str {: path:str :}" K+
-   s"    7 FAULT" K+
+   s"    kind FAULT" K+
    S\"    [: path s\" new bytes\" FS:ATOMIC-WRITE-FILE ;] catch" K+
    s"    FS:ERRNO {: code:n e:n :}" K+
    s"    0 FAULT" K+
    s"    code FMT:INT$ type cr" K+
    s"    e FMT:INT$ type cr ;" K+
-   S\" s\" plain/out\" KEPT" K+
-   S\" s\" link/alias\" KEPT" K+ ;
+   S\" s\" plain/out\" 7 KEPT" K+
+   S\" s\" link/alias\" 7 KEPT" K+
+   S\" s\" gone/out\" 10 KEPT" K+ ;
 
 : KEY-FIXTURE ( -- )
    s" plain" IN-ROOT$ FS:MAKE-DIR
    s" link" IN-ROOT$ FS:MAKE-DIR
    s" link/target" IN-ROOT$ s" old bytes" FS:WRITE-ALL
-   s" target" s" link/alias" IN-ROOT$ FS:MAKE-SYMLINK ;
+   s" target" s" link/alias" IN-ROOT$ FS:MAKE-SYMLINK
+   s" gone" IN-ROOT$ FS:MAKE-DIR
+   s" gone/out" IN-ROOT$ s" old bytes" FS:WRITE-ALL ;
 
 : KEY-WANT$ ( -- str )
    SB-RESET
@@ -714,6 +720,8 @@ variable KEYED
       E-FS-IO FMT:SB-INT 10 SB-APPEND-C
       EIO FMT:SB-INT 10 SB-APPEND-C
    loop
+   E-FS-IO FMT:SB-INT 10 SB-APPEND-C
+   FS:ENOENT FMT:SB-INT 10 SB-APPEND-C
    SB$ ;
 
 : SEE-SIBLING ( str str -- ) {: name:str want:str :}
@@ -735,8 +743,15 @@ variable KEYED
    KEY-PROG CODEGEN:CONTENTS false RUN {: outu:n erru:n rc:n :}
    OUT outu >str {: out:str :}
    out KEY-WANT$ STR:= 0= rc 0 <> or if ERR erru >str type cr then
-   s" writes whose rename and cleanup fail: E-FS-IO, EIO each" T-LABEL
+   s" writes whose rename and cleanup fail: E-FS-IO, EIO each; one whose sibling is gone: E-FS-IO, ENOENT" T-LABEL
    out KEY-WANT$ T$=
+   s" ... and each cleanup that failed is told, that of a sibling gone is not" T-LABEL
+   ERR erru >str {: said:str :}
+   said s" : atomic replacement cleanup failed, errno 5" STR:COUNT-SUB 2 T=
+   said s" cleanup" STR:COUNT-SUB 2 T=
+   s" ... and gone/out holds its old bytes, beside no sibling" T-LABEL
+   s" gone/out" IN-ROOT$ HOLDS-OLD
+   s" gone" s" .tmp-" KEYED-IN 0 T= 0 T=
    s" the child engine exits cleanly" T-LABEL
    rc 0 T=
    s" ... and plain/out's one sibling is keyed by out" T-LABEL

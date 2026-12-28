@@ -15,7 +15,8 @@
 \ with no collector running collects at its next start; one grown past it
 \ with live bodies only walks, publishes nothing and records the size it walked.
 \ REQUEST-GC has a store collected that has not grown enough for a write
-\ or a start to.
+\ or a start to. A lock file an earlier Habu left empty is read, written,
+\ collected and asked for a collection, and stays empty.
 require src/lib/db.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -270,14 +271,31 @@ variable STEPS
    KEPT DATABASE-GC-DUE atomic@ 0= TOKEN held = and CHECK
    KEPT DB:REQUEST-GC
    [: TOKEN held <> ;] TEST-WAIT:POLL ;
+\ KEPT passes every check and holds the last step's body.
+: WHOLE ( -- )
+   KEPT [: [: DB:VERIFY  STEPS @ 1 and 0= if BEFORE else AFTER then EXPECT ;]
+      DB:SNAPSHOT ;] DB:WITH-SESSION ;
 : REQUEST-CASE ( -- )
    REWRITTEN  KEPT DB:REQUEST-GC  KEPT DATABASE-GC-DUE atomic@ 0= CHECK
    0 CALLS !  KEPT ['] COUNTED DB:START-GC-WITH
    ['] REQUESTED [: KEPT DB:STOP-GC ;] finally
-   KEPT [: [: DB:VERIFY  STEPS @ 1 and 0= if BEFORE else AFTER then EXPECT ;]
-      DB:SNAPSHOT ;] DB:WITH-SESSION
+   WHOLE
    s" a request collects what no growth would, and does nothing with no collector" type cr ;
+\ A start's collection of a store no record speaks for, then one asked for.
+: UNTAGGED-PASSES ( -- )
+   [: CALLS atomic@ 2 >= ;] TEST-WAIT:POLL
+   SIZE 800 + GARBAGE-TO  TOKEN {: held:n :}
+   KEPT DB:REQUEST-GC
+   [: TOKEN held <> ;] TEST-WAIT:POLL ;
+: UNTAGGED-CASE ( -- )
+   LOCK$ s" " FS:WRITE-ALL
+   SIZE 1224 + GARBAGE-TO  TOKEN {: held:n :}
+   0 CALLS !  KEPT ['] COUNTED DB:START-GC-WITH
+   ['] UNTAGGED-PASSES [: KEPT DB:STOP-GC ;] finally
+   TOKEN held 2 + = CHECK  LOCK$ FS:FILE-SIZE 0= CHECK
+   WHOLE
+   s" a lock file an earlier Habu left empty is a store's, and stays empty" type cr ;
 : RUN ( -- )
-   SETUP [: CASES BASELINE KEPT-CASE CHECKED-CASES REQUEST-CASE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
+   SETUP [: CASES BASELINE KEPT-CASE CHECKED-CASES REQUEST-CASE UNTAGGED-CASE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
 RUN
 ;package

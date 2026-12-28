@@ -931,12 +931,13 @@ private
    dir SIBLING-Z 0 OS-FILE:UNLINK-AT 0<> if E-FS-IO ERRNO-FAIL then
    dir ;
 
-\ Unlinks sib, a NUL-terminated name in dir; a failure is reported under the
-\ prefix pre and never thrown, so the error that called the cleanup stands
-\ with the text it stated.
+\ Unlinks sib, a NUL-terminated name in dir, or finds it gone; a failure is
+\ reported under the prefix pre and never thrown, so the error that called the
+\ cleanup stands with the text it stated.
 : ATOMIC-DISCARD ( n str str -- ) {: dir pre:str sib:str :}
    CAUSE-CLEAR
    dir sib STR:DATA 0 OS-FILE:UNLINK-AT 0= if exit then
+   OS-FILE:ERRNO ENOENT = if exit then
    OS-FILE:ERRNO CAUSE!
    s" atomic replacement" s" cleanup" E-FS-IO pre sib STAGED-REPORT ;
 

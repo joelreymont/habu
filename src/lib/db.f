@@ -99,6 +99,8 @@ private
 \ E-STORE-FILE (FILE-FAULT).
 : FILE-CALL ( R [ R -- S ] -- S ) {: body :}
    body catch {: code:n :} code 0<> if code FILE-THROW then ;
+\ The bytes the open file f holds.
+: FD-SIZE ( fd -- n ) ['] FS:FD-STAMP FILE-CALL nip nip ;
 \ Appends to the open reason errno n's text and number on the next line,
 \ `Input/output error (errno 5)`; nothing for 0.
 : ERRNO+ ( n -- ) {: cause:n :}
@@ -1335,7 +1337,7 @@ HB-TARGET-LINUX? 0= [if]
 
 \ BEGIN LEAN GENERATED READ-MANIFEST
 : READ-MANIFEST ( fd -- ) {: f:fd :}
-   f ['] FS:FD-STAMP FILE-CALL nip nip ROOT-BYTES <> if E-CORRUPT throw then
+   f FD-SIZE ROOT-BYTES <> if E-CORRUPT throw then
    f 0 MANIFEST ROOT-BYTES READ-EXACT ;
 \ END LEAN GENERATED READ-MANIFEST
 
@@ -1380,7 +1382,7 @@ HB-TARGET-LINUX? 0= [if]
 : OPEN-HELD ( -- )
    OPEN-ROOT
    COMMITTED-END @ PAGE-BYTES * {: end:n :}
-   DATA ['] FS:FD-STAMP FILE-CALL nip nip end - {: suffix:n :}
+   DATA FD-SIZE end - {: suffix:n :}
    0 suffix < if
       DATA end ['] FD:RESIZE FILE-CALL
       1 STAT-RECOVERY-TRIMS STAT+ suffix STAT-RECOVERY-BYTES STAT+
@@ -2638,7 +2640,7 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 \ BEGIN LEAN GENERATED SELECTOR-READ
 : SELECTOR-READ ( fd -- n )
    {: f:fd :}
-   f ['] FS:FD-STAMP FILE-CALL nip nip {: size:n :}
+   f FD-SIZE {: size:n :}
    size ROOT-BYTES <> size SELECTOR-BYTES <> and if E-CORRUPT throw then
    f 0 MANIFEST size READ-EXACT size ;
 \ END LEAN GENERATED SELECTOR-READ
@@ -2683,25 +2685,24 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 \ BEGIN LEAN GENERATED LOCK-TAG
 : LOCK-TAG ( -- str ) s" zen-native-pair/v1" ;
 \ END LEAN GENERATED LOCK-TAG
-\ The lock file holds LOCK-TAG, or nothing until its first holder writes it;
+\ The lock file holds LOCK-TAG from before it has its name (MAKE-LOCK);
 \ after the tag, once the collector has checked the store, its check record:
 \ the token of the pair it checked and the page count it was checked at, two
-\ LE u64 (CHECKED!). Only a holder reads or writes it; the collector does so
+\ LE u64 (CHECKED!). An empty one is a store's too, left by an earlier Habu,
+\ which made the file empty and tagged it under the lock; it stays empty and
+\ takes no record. Only a holder reads or writes it; the collector does so
 \ through SESSION-LOCK. The record is advisory: a token other than the
 \ selected one reads as 0, and a count above the store's size makes it due
 \ (WALK-DUE?). An engine that accepts only the tag refuses a lock file
 \ holding a record (E-PATH, 34 bytes); truncating it to the tag while no
 \ writer holds it lets that engine write the store again.
-\ A failed sync of the lock file ends the process (DURABLE), never a retry.
+\ A failed sync of its check record ends the process (DURABLE), never a retry.
 \ BEGIN LEAN GENERATED CHECK-TAG
 : CHECK-TAG ( fd -- )
    {: f:fd :}
    LOCK-TAG STR:LEN {: size:n :}
-   f ['] FS:FD-STAMP FILE-CALL nip nip {: held:n :}
-   held 0= if
-      [: f LOCK-TAG FD:WRITE-FULL f FD:SYNC ;] s" lock file creation failed" DURABLE
-      exit
-   then
+   f FD-SIZE {: held:n :}
+   held 0= if exit then
    held size <> held size 16 + <> and if
       REASON:OPEN s" the store's lock file holds " REASON:APPEND held FMT:INT$ REASON:APPEND
       s"  bytes, not the " REASON:APPEND size FMT:INT$ REASON:APPEND
@@ -2721,10 +2722,11 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 
 \ BEGIN LEAN GENERATED GC RECORD
 : CHECKED@ ( fd n -- n ) {: f:fd token:n :}
-   f ['] FS:FD-STAMP FILE-CALL nip nip LOCK-TAG STR:LEN 16 + <> if 0 exit then
+   f FD-SIZE LOCK-TAG STR:LEN 16 + <> if 0 exit then
    f LOCK-TAG STR:LEN MANIFEST 16 READ-EXACT
    MANIFEST LE:U64@ token = if MANIFEST 8 + LE:U64@ else 0 then ;
 : CHECKED! ( fd n n -- ) {: f:fd token:n pages:n :}
+   f FD-SIZE 0= if exit then
    f LOCK-TAG STR:LEN ['] FD:RESIZE FILE-CALL
    f LOCK-TAG STR:LEN 16 + ['] FD:RESIZE FILE-CALL
    [: f FD:SYNC ;] s" check record clear sync failed" DURABLE
@@ -3024,10 +3026,24 @@ private
    loop ;
 \ END LEAN GENERATED CHECK-RESERVED
 
-\ The lock file is made empty with O_EXCL, so a creation killed at any step
-\ leaves neither a temporary sibling nor part of a tag, and a lost race finds
-\ the winner's file; the directory is synced either way before any pair can
-\ be made under the lock.
+\ Gives name a lock file whose tag is on the disk already: a sibling written
+\ and synced, then renamed to the name only while it is free, so processes
+\ that make one store at once hold their locks on one file. Where this fails
+\ and the name stands, another process made that file; its holder may have
+\ taken this sibling for a killed one's (RETIRE-SIBLINGS).
+\ BEGIN LEAN GENERATED MAKE-LOCK
+: MAKE-LOCK ( str -- )
+   {: name:str :}
+   [: name LOCK-TAG FS:ATOMIC-CREATE-PRIVATE-SYNCED drop ;] catch {: code:n :}
+   code 0= if exit then
+   code E-FS-SYNC = if code s" lock file creation failed" FAULT then
+   FS:ERRNO {: cause:n :}
+   name ['] FS:EXISTS? FILE-CALL if exit then
+   cause FS:CAUSE! code FILE-THROW ;
+\ END LEAN GENERATED MAKE-LOCK
+
+\ The lock file made where none is (MAKE-LOCK); the directory is synced
+\ whoever made it, before any pair can be made under the lock.
 \ BEGIN LEAN GENERATED ENSURE-LOCK
 : ENSURE-LOCK ( ^session str -- )
    {: st:^ name:str :}
@@ -3043,8 +3059,7 @@ private
          s"  does not: a store makes that file before its first shadow pair, so this store was copied without it, or the pair is another program's; copy the lock file from the store this one was copied from" PATHS-STOP
       then
    loop
-   [: name 384 FS:CREATE-NEW FD>N OS-FILE:CLOSE ;] catch {: code:n :}
-   code 0<> if FS:ERRNO FS:EEXIST <> if code FILE-THROW then then
+   name MAKE-LOCK
    [: name PARENT FS:SYNC-DIR ;] s" lock file creation failed" DURABLE ;
 \ END LEAN GENERATED ENSURE-LOCK
 
@@ -3107,6 +3122,10 @@ private
    loop E-BUSY throw ;
 \ END LEAN GENERATED OPEN-SELECTED-MODE
 
+\ The session's lock file, in its path room 2.
+: LOCK-PATH ( ^session -- str ) {: st:^ :}
+   st DB-ROOT s" .native-lock" 2 st PATH-AT SUFFIX ;
+
 \ Generated from lean-habu/StableWriter.lean. Its own descriptor, which
 \ WAIT-LOCK holds the lock on, goes directly to LOCKED-WRITER's finally;
 \ even logging must run inside that scope.
@@ -3135,7 +3154,7 @@ private
       s" the database's pages and root paths are both set: configure it with a path for each" E-PATH REASON:THROW
    then
    st CHECK-RESERVED
-   st DB-ROOT s" .native-lock" 2 st PATH-AT SUFFIX {: name:str :}
+   st LOCK-PATH {: name:str :}
    st SESSION-DB @ DATABASE-PAGES @ name STR:= if
       s" the pages file " name
       s"  has the name of the store's lock file: give the pages file another name" PATH-STOP
@@ -3701,11 +3720,14 @@ HB-TARGET-LINUX? 0= [if]
    token 1 xor dup 0= if drop 2 then st DB-SLOT RETIRE ;
 \ END LEAN GENERATED RETIRE-PAIRS
 
-\ Removes dir/name, w its scratch, if name begins pre.
+\ Removes dir/name, w its scratch, if name begins pre and is still there: the
+\ lock file's sibling is its maker's to remove too.
 : SIBLING-ENTRY ( str str str ^VEC:vector<u8> -- )
    {: name:str dir:str pre:str w:^ :}
    name pre STR:STARTS-WITH? 0= if exit then
-   w 0 VEC:RESIZE-N dir w VEC:APPEND name w VEC:APPEND w VEC:BYTES ['] FS:REMOVE-FILE FILE-CALL
+   w 0 VEC:RESIZE-N dir w VEC:APPEND name w VEC:APPEND
+   [: w VEC:BYTES FS:REMOVE-FILE ;] catch {: code:n :}
+   code 0<> if FS:ERRNO FS:ENOENT <> if code FILE-THROW then exit then
    LOG:WARN s" native-gc" LOG:LINE s" removed a killed write's sibling " LOG:TEXT+ name LOG:TEXT+ LOG:;LINE ;
 
 \ Removes the siblings that atomic writes of path left when their process was
@@ -3726,11 +3748,12 @@ HB-TARGET-LINUX? 0= [if]
    all STR:DATA end + all STR:LEN end - >str {: pre:str :}
    dir [: dir pre w SIBLING-ENTRY ;] ['] FS-LIST:EACH FILE-CALL ;
 
-\ SIBLINGS-OF the root and each pair's root.
+\ SIBLINGS-OF the root, each pair's root and the lock file.
 : ROOTS-SIBLINGS ( ^session ^VEC:vector<u8> ^VEC:vector<u8> -- )
    {: st:^ v:^ w:^ :}
    st DB-ROOT v w SIBLINGS-OF
-   3 1 do i st DB-SLOT nip v w SIBLINGS-OF loop ;
+   3 1 do i st DB-SLOT nip v w SIBLINGS-OF loop
+   st LOCK-PATH v w SIBLINGS-OF ;
 
 \ BEGIN LEAN GENERATED ROOTS-SIBLINGS-IN
 : ROOTS-SIBLINGS-IN ( ^session ^VEC:vector<u8> -- )
@@ -3739,13 +3762,14 @@ HB-TARGET-LINUX? 0= [if]
    [: st v w ROOTS-SIBLINGS ;] [: w VEC:DELETE ;] finally ;
 \ END LEAN GENERATED ROOTS-SIBLINGS-IN
 
-\ A process killed during an atomic write of the root or a pair's root leaves
-\ its sibling beside it. The managed store writes those names only in WRITE's
-\ commits and the collector, both under the stable writer's lock, so its
-\ holder may remove their siblings; like RETIRE-PAIRS it relies on no
-\ unmanaged writer (CREATE-STORE, WITH-WRITER) running beside it. The lock
-\ keeps no other write into the directory out: the directory is the caller's,
-\ so no other `.tmp-` goes.
+\ A process killed during an atomic write of the root or a pair's root, or in
+\ MAKE-LOCK, leaves its sibling beside it. The managed store writes a root
+\ only in WRITE's commits and the collector, both under the stable writer's
+\ lock, so its holder may remove their siblings; like RETIRE-PAIRS it relies
+\ on no unmanaged writer (CREATE-STORE, WITH-WRITER) running beside it. The
+\ lock file's may be a live maker's, which then finds the holder's file under
+\ the name and goes on. The lock keeps no other write into the directory out:
+\ the directory is the caller's, so no other `.tmp-` goes.
 \ BEGIN LEAN GENERATED RETIRE-SIBLINGS
 : RETIRE-SIBLINGS ( ^session -- )
    {: st:^ :}
@@ -3836,6 +3860,9 @@ HB-TARGET-LINUX? 0= [if]
    projected 0= if false exit then
    [: pages projected start result REPORT-RECLAIM ;] catch drop false ;
 \ END LEAN GENERATED RECLAIM CURRENT
+\ Cuts the lock file f, held, to its tag; an empty one stays empty.
+: CUT-RECORD ( fd -- ) {: f:fd :}
+   f  f FD-SIZE LOCK-TAG STR:LEN min ['] FD:RESIZE FILE-CALL ;
 \ Once REQUEST-GC has asked, cuts the lock file to its tag, so that this pass
 \ walks a store grown less than WALK-DUE? waits for. Asked is cleared after the
 \ cut: a pass that fails or is halted before it leaves the request to the next,
@@ -3843,8 +3870,7 @@ HB-TARGET-LINUX? 0= [if]
 : DROP-RECORD ( ^session -- ) {: st:^ :}
    st SESSION-DB @ DATABASE-GC-ASKED {: asked:^n :}
    asked atomic@ 0= if exit then
-   st [: st SESSION-LOCK @ LOCK-TAG STR:LEN ['] FD:RESIZE FILE-CALL
-      0 asked atomic! ;] WITH-STABLE-WRITER ;
+   st [: st SESSION-LOCK @ CUT-RECORD  0 asked atomic! ;] WITH-STABLE-WRITER ;
 : GC-ON ( ^session -- bool )
    {: st:^ :}
    st SESSION-STORAGE @
