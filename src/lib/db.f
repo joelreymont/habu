@@ -2775,20 +2775,23 @@ STRUCTURE waiter DERIVE addr
 public
 \ A task WAKE-ON-COMMIT marks and wakes, linked into its database's wakers
 \ under WAKE-LOCK while the scope runs; pending is its mark, set and taken
-\ with atomic-cas. notice, wd, lost, gone and dir are the scope task's
-\ alone: the inotify descriptor AWAIT-COMMIT waits on, -1 until its first
-\ call on Linux opens it; its watch's descriptor; whether DRAIN read the
-\ overflow marker; whether its watch ended; and the store's directory that
-\ call watches, empty for a served database.
+\ with atomic-cas. notice, wd, heard, lost, gone, dir and root are the scope
+\ task's alone: the inotify descriptor AWAIT-COMMIT waits on, -1 until its
+\ first call on Linux opens it; its watch's descriptor; whether DRAIN read a
+\ rename onto a name of the store's root (ROOT-NAMED?); whether it read the
+\ overflow marker; whether its watch ended; the store's directory that call
+\ watches, empty for a served database; and its root path's last name.
 STRUCTURE waker OPAQUE DERIVE addr
    FIELD task ^n
    FIELD pending n
    FIELD next ^waker
    FIELD notice n
    FIELD wd n
+   FIELD heard bool
    FIELD lost bool
    FIELD gone bool
    FIELD dir str
+   FIELD root str
 ;STRUCTURE
 \ Configuration borrows the paths, not a descriptor or a shared reader.
 \ Each request or worker leases its own session. Only a snapshot or write
@@ -3430,6 +3433,7 @@ public
 \ END LEAN GENERATED UPDATE
 private
 HB-TARGET-LINUX? [if]
+EXPORT INOTIFY:EACH-NAMED
 : WATCH-STORE ( fd str -- n ) {: inst:fd path:str :}
    path ['] FS-LOCK:OPEN-DIR FILE-CALL {: dir:fd :}
    INOTIFY:IN-MOVED-TO INOTIFY:IN-MOVE-SELF or INOTIFY:IN-ONLYDIR or {: mask:n :}
@@ -3478,6 +3482,7 @@ public
    TASK:SELF w WAKER-TASK ! 0 w WAKER-PENDING !
    -1 w WAKER-NOTICE ! false w WAKER-GONE !
    db DATABASE-SERVED @ NULL-PTR = if st DB-ROOT PARENT else s" " then w WAKER-DIR !
+   st DB-ROOT FS:BASENAME w WAKER-ROOT !
    db w LINK-WAKER
    w body
    [: db w UNLINK-WAKER w WAKER-NOTICE @ NOTICE-CLOSE HEAP:ALLOCATOR w ALLOC:DELETE ;]
@@ -3505,22 +3510,35 @@ HB-TARGET-LINUX? [if]
    [: w WAKER-NOTICE @ >FD w WAKER-DIR @ WATCH-STORE ;] catch {: code:n :}
    code 0<> if drop true w WAKER-GONE ! exit then
    w WAKER-WD @ <> if true w WAKER-GONE ! then ;
-\ Notes one event's mask in w: IN-IGNORED, IN-UNMOUNT or IN-MOVE-SELF ended
-\ the watch, and IN-Q-OVERFLOW is the overflow marker.
-: NOTE ( ^waker n -- ) {: w:^ mask:n :}
+\ Whether name is one a commit to a store with that root renames its root
+\ record onto: the root itself, or the root of either pair a collection makes
+\ (SLOT-PATHS), which holds the record while the pair is selected.
+: ROOT-NAMED? ( str str -- bool ) {: name:str root:str :}
+   name root STR:STARTS-WITH? 0= if false exit then
+   name STR:DATA root STR:LEN + name STR:LEN root STR:LEN - >str {: rest:str :}
+   rest STR:LEN 0= rest s" .native-1.root" STR:= or rest s" .native-2.root" STR:= or ;
+\ Notes one event in w, given its watch, mask and name: IN-IGNORED, IN-UNMOUNT or
+\ IN-MOVE-SELF ended the watch, IN-Q-OVERFLOW is the overflow marker, and
+\ IN-MOVED-TO counts for the root's names alone, as the lock file and other
+\ programs' files are renamed into the directory too.
+: NOTE ( n n str ^waker -- ) {: wd:n mask:n name:str w:^ :}
    INOTIFY:IN-IGNORED INOTIFY:IN-UNMOUNT or INOTIFY:IN-MOVE-SELF or {: ends:n :}
    mask ends and 0<> if true w WAKER-GONE ! then
-   mask INOTIFY:IN-Q-OVERFLOW and 0<> if true w WAKER-LOST ! then ;
-\ Reads every event w's notice holds and answers whether one came. One whose
-\ mask holds IN-IGNORED, IN-UNMOUNT or IN-MOVE-SELF ended the watch: the
+   mask INOTIFY:IN-Q-OVERFLOW and 0<> if true w WAKER-LOST ! then
+   mask INOTIFY:IN-MOVED-TO and 0<> if
+      name w WAKER-ROOT @ ROOT-NAMED? if true w WAKER-HEARD ! then
+   then ;
+\ Reads every event w's notice holds and answers whether one was a rename
+\ onto the root's names or the overflow marker, which may stand for one. One
+\ whose mask holds IN-IGNORED, IN-UNMOUNT or IN-MOVE-SELF ended the watch: the
 \ store's directory went, and this call and every later one is
 \ E-STORE-FILE. The overflow marker may stand for a lost IN-IGNORED: DRAIN
 \ then watches the directory again, and a failed watch or another
 \ descriptor ended the watch. A failed read is E-STORE-FILE stating its
 \ errno.
 : DRAIN ( ^waker -- bool ) {: w:^ :}
-   false w WAKER-LOST !
-   [: w WAKER-NOTICE @ >FD [: nip w swap NOTE ;] INOTIFY:EACH ;]
+   false w WAKER-HEARD !  false w WAKER-LOST !
+   [: w WAKER-NOTICE @ >FD [: w NOTE ;] EACH-NAMED drop ;]
    catch {: code:n :}
    code 0<> if
       code INOTIFY:E-INOTIFY = if FS:ERRNO s" the store's commit notice could not be read" STORE-FAULT then
@@ -3530,7 +3548,7 @@ HB-TARGET-LINUX? [if]
    w WAKER-GONE @ if
       0 s" the store's directory was removed, moved or its filesystem unmounted, ending its commit notice" STORE-FAULT
    then
-   0<> ;
+   w WAKER-HEARD @ w WAKER-LOST @ or ;
 \ Waits until w's notice holds an event, answering true, or the deadline
 \ passes, answering false; a failed wait is E-STORE-FILE stating its errno.
 \ AIO:WAIT-READY serves a TASK:HALT, which unwinds it.
@@ -3547,7 +3565,9 @@ public
 \ answered true, or since the scope began before its first true; waits for
 \ one up to ms, a negative ms without end and 0 looking without waiting,
 \ and answers false when ms passed first. Many commits may answer one true,
-\ so the caller reads the store as it stands. Only the scope's task calls
+\ so the caller reads the store as it stands. A collection answers true too,
+\ with no commit: it makes its pair's root and the selector under names a
+\ commit uses. Only the scope's task calls
 \ it; a TASK:HALT unwinds it. On a local database a commit by any process
 \ counts, the calling task's own included. The scope's first call opens
 \ the notice the later ones wait on and answers true at once, so the
