@@ -573,11 +573,15 @@ lookup or a journal put's fault never rests, and that a journal put's E-TIER
 is never sent again, are facts about REST-OUT? and TIER-OUT?, which the spec
 does not check.
 SENT-SENSE chooses the rest, BEGIN-REST then publishes it under
-the gate, and REST-SENSE senses the rest just begun before SERVE or AWAIT
-returns. A resting or held call is started with no transfer, record or read,
-and its resend machine holds a rest or hold that has ended only inside the action that ends
-it or after a halt cut that action's ACCOUNT (RestIdle). The tier machine's
-resend comes first. A rest keeps the tier its send went out at: a fact about
+the gate, and DUE-SENSE senses the rest just begun before SERVE or AWAIT
+returns. While the store holds the last key the provider refused as unknown,
+REST-SENSE finds a rest past its due early and moves the due: the spec's early
+rest, which stays. Its read of the store may take the owner's hints, so SERVE
+posts the park, a wake the spec has as a park that times out. A resting or
+held call is started with no transfer, record or read, and its resend machine
+holds a rest or hold that has ended only inside the action that ends it or
+after a halt cut that action's ACCOUNT (RestIdle). The tier machine's resend
+comes first. A rest keeps the tier its send went out at: a fact about
 the code that src/lib/net/model-test.f shows and the spec, which does not
 model RECEIPT-SENT, does not check. SERVE of a resting call answers false
 until it is due, then sends it again, and a send that lands at once (a
@@ -700,7 +704,7 @@ for TIER-STEP's second TIER-MOVE, TIER-STANDARD's hold (BEGIN-AGAIN,
 RESEND-LOCKED); Resent for
 RESEND-MOVE's store after SEND-AGAIN's or SEND-HELD's send landed at once or RESEND's begin
 faulted; Sense for SENT-SENSE of a send that landed at once; Publish for
-BEGIN-REST; BegunSense for REST-SENSE of a rest just begun; Cut for
+BEGIN-REST; BegunSense for DUE-SENSE of a rest just begun; Cut for
 CANCEL-RECORD after LAND-CANCELLED's or RESUME-LOCKED's REST-END-LOCKED, whose
 gate hold stored the outcome E-CANCELLED; RestServe and RestAwait for SERVE's
 and AWAIT's RESEND-STEP of a resting call (REST-SENSE, SERVE-HALT's
@@ -1477,9 +1481,9 @@ MAIN-PARK-CREATE, which main's PARK-SELF calls only where TASK-SELF-N is 0;
 only the main thread runs main-region code, since another thread entering a
 callback bound to the main region dies in the thunk, on the owner another
 thread holds (CB-OWNER-BUSY) or on a region with no foreign call open
-(CB-NO-FRAME) (`BCB-ENTER src/habu/habu1.f:2201-2229`,
-`region-found src/habu/habu1.f:2489-2502`,
-`CB-OWNER-BUSY$ src/habu/habu1.f:2574-2576`; the ffi-callback suite's
+(CB-NO-FRAME) (`BCB-ENTER src/habu/habu1.f:2233-2261`,
+`region-found src/habu/habu1.f:2521-2534`,
+`CB-OWNER-BUSY$ src/habu/habu1.f:2606-2608`; the ffi-callback suite's
 `SLEEPING test/ffi-callback-child.f:40-44` and
 `OUTSIDE test/ffi-callback-child.f:34-38` cases show both). The header says
 why one atomic step per CAS, store or load is sound on arm64 and x86-64. Left
@@ -3145,19 +3149,19 @@ that parks on it, Zen's native worker: the worker's loop (Zen's
 src/jobs/reader.f `LOOP-MACHINE`: `TURN-SENSE` as `TurnBegin`,
 `TurnHalt`, `TurnMore` and `TurnIdle`, `CHECK-SENSE` as `Check`,
 `WAIT-SENSE` as `Wake`), another task's write (src/lib/db.f `WRITE` as
-`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:3245` split into the
-atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3491`
+`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:3256` split into the
+atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3502`
 taking the mark, the worker's other notifiers posting a hint (`Foreign`:
 `COUNT` in Zen's src/chain.f, `WOKEN` in Zen's src/jobs/turns.f and
 the render pool's `POOL-WAKE` in Zen's src/document/read.f,
-`WAKE-STARTER src/lib/net/model.f:7331`, and curl's transfer loop waking a
+`WAKE-STARTER src/lib/net/model.f:7479`, and curl's transfer loop waking a
 transfer's owner in src/lib/net/curl.f), a wait inside a turn that takes a
 hint (`InnerTake`: `OWN-JOINED` in Zen's src/chain.f, `JOIN` in Zen's
 src/chain.f, `TURN` in Zen's src/model-step.f, `AWAITED` in
 Zen's src/jobs/turns.f and `POOL-TAKE` in Zen's src/document/read.f, and
 `TASK:WAIT src/lib/net/curl.f:3100`, `TASK:WAIT src/lib/net/curl.f:3503`,
 `TASK:WAIT src/lib/net/curl.f:3543` and
-`TASK:WAIT-MS src/lib/net/model.f:7326`) and the worker's stop, `TASK:HALT`
+`TASK:WAIT-MS src/lib/net/model.f:7474`) and the worker's stop, `TASK:HALT`
 (`Halt`). The worker's park holds at most one hint, as `TaskPark.tla`
 states: `TASK:WAKE src/lib/task.f:2073` leaves one, a wake while it holds one
 changes nothing, and `TASK:WAIT-MS src/lib/task.f:2063` takes it, then
@@ -3208,27 +3212,27 @@ waiter that loops on it: each turn reads the store as it stands
 (`TurnBegin`, `TurnHalt`, `TurnMore`, `TurnIdle`: a caller's loop, which
 no Habu code runs; `WAITS src/lib/db-commit-notice-test.f:137` calls
 AWAIT-COMMIT at single points of it), and an idle one calls
-`AWAIT-COMMIT src/lib/db.f:3589`. The scope's first call opens the notice,
-`NOTICE-OPEN src/lib/db.f:3452` with the watch
-`WATCH-STORE src/lib/db.f:3437` adds, and answers true at once (`Open`);
-the scope (`WAKE-ON-COMMIT src/lib/db.f:3479`) opens nothing itself, so
+`AWAIT-COMMIT src/lib/db.f:3600`. The scope's first call opens the notice,
+`NOTICE-OPEN src/lib/db.f:3463` with the watch
+`WATCH-STORE src/lib/db.f:3448` adds, and answers true at once (`Open`);
+the scope (`WAKE-ON-COMMIT src/lib/db.f:3490`) opens nothing itself, so
 `Init` has no watch. The queue's capacity is the host's
 `max_queued_events` when the notice opens, 0 among its values. A commit by
 any process, the waiter's own included, renames its root file into the
-store's directory (`PUBLISH-ROOT src/lib/db.f:2460`, `Publish`; the other
+store's directory (`PUBLISH-ROOT src/lib/db.f:2471`, `Publish`; the other
 process is `COMMIT-MAIN src/lib/db-commit-notice-test.f:338` in the test),
 which queues an IN-MOVED-TO event while the watch lives, or at a full
 queue the overflow marker, once. The kernel drops the watch once the
 directory is removed or unmounted and nothing holds it, and a database
 that has read keeps its pages file mapped, which holds it: `Gone` is that
 moment, not the removal. IN-IGNORED goes through the same queue, so at a
-full queue the marker stands in its place. `DRAIN src/lib/db.f:3539`
+full queue the marker stands in its place. `DRAIN src/lib/db.f:3550`
 reads every queued event, the marker among them (`Drain`), setting the
 waker's gone state on IN-IGNORED; at the marker it watches the directory
-again (`REWATCH src/lib/db.f:3509`), and a failed watch or a descriptor
+again (`REWATCH src/lib/db.f:3520`), and a failed watch or a descriptor
 other than the kept one means the watch ended, which also sets it.
 `AWAIT-COMMIT`'s branch on its answer is `Decide`: gone is E-STORE-FILE
-(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3555`
+(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3566`
 waits with `AIO:WAIT-READY` for the descriptor, readable while the queue
 holds an event (`Wake`) or spuriously (`Spurious`, after which it drains
 again), and a halt unwinds it (`ParkHalt`). Every throw but gone's, a
@@ -3238,7 +3242,7 @@ renames that publish nothing: DRAIN passes over one onto a name a commit does
 not use, as a `Drain` after `Spurious` finds nothing, and where such ones fill
 the queue the marker answers true. A collection's own two, onto its pair's
 root and onto the selector, answer true, one more turn that finds nothing new. A
-served database's wait, `AWAIT-MARK src/lib/db.f:3498`, takes the
+served database's wait, `AWAIT-MARK src/lib/db.f:3509`, takes the
 in-process mark `DbCommitWake.tla` models.
 
 `DbCommitNotice.cfg` checks, under weak fairness of the waiter's steps,
@@ -3380,7 +3384,7 @@ holder's end assumes the stall away.
 | Recv, Eof | the client's reader task: an answer to its waiter by id (DELIVER), dropped when none waits for it; the end of stream waking every waiter with E-SESSION |
 | Loss | a kill, FIN or RST, a write error |
 | SPin, SFetch, SUnpin, STurn, SCommit, SPages, SEnd, Violation, Joined, Ended, Paged | DB:SERVE's connection task: its dispatch, the cancel (TASK:HALT, JOIN, FREE), PAGES', COMMIT's and END's hand-over, the waits for a PAGES chunk's write and END's give back |
-| Stop | Zen's HTTP:STOP halt of the connection task, a wake its stopping test answers true while nothing is in flight (the session's normal end at the server's stop, by the same finally), or a throw in its dispatch (PIN's E-BUSY or open, FETCH's pread): the finally's shutdown of the socket and its halt of the writer task |
+| Stop | Zen's HTTP:STOP halt of the connection task, at its wait for a frame, at a frame's start or, in a send, before its next slice (TRANSMIT), a wake its stopping test answers true while nothing is in flight (the session's normal end at the server's stop, by the same finally), or a throw in its dispatch (PIN's E-BUSY or open, FETCH's pread): the finally's shutdown of the socket and its halt of the writer task |
 | SEof, FinJoin, FinClose, FinGC | DB:SERVE's finally, at the end of stream (after the client's own shutdown, once the frames before it are read): halt and join the writer task, close the pin descriptors, STOP-GC |
 | SFail | the writer task's kept throw thrown by the connection: by AWAIT-READABLE at WRITER-FAIL's wake of its queue, or by SERVE-FRAMES at a frame's start; then the finally, whose shutdown of the socket comes after RELEASING+ |
 | WTake, WGrant, WCommit, WPages, WUnwind, WEnd, WGone | the writer task's `session [: ... ;] DB:WRITE`: WITH-TURN, the pin and GRANTED, the commit run and COMMITTED, a chunk of tree pages' SEALED check, and its write (one of bodies is checked when a body is read), the finally, END, WRITER-TASK's catch of a throw before the body (WRITER-FAIL) |
@@ -3391,7 +3395,9 @@ Assumptions: the local turn and the store turn are locks whose waits serve a
 halt and pass a raced grant on (DbTurn); the client sends each frame whole
 under its send gate; the connection task and the writer task send under one
 send gate with halts deferred, so each frame is whole and s2c is one ordered
-channel even when a cancel's halt meets GRANTED's send; each request registers
+channel even when a cancel's halt meets GRANTED's send; only a halt of the
+connection task cuts a frame (TRANSMIT), and nothing is sent after it, so the
+client reads a part frame and then the end of stream; each request registers
 its waiter before it sends its frame; the writer task's waits (the turn's,
 AWAIT-LOCK, the next handed-over frame) serve a halt, and its take of a free
 turn (ARRIVE) and its grant serve none; PIN's open of the selected pair

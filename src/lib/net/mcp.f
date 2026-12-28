@@ -5,7 +5,7 @@
 \ ADD-TOOL-NAMED as the MCP Tool object tools/list shows, annotations and _meta included, each
 \ resource, such as an app's ui:// page, with ADD-RESOURCE, each method of its own
 \ with ADD-METHOD and each capability member beside tools and resources with
-\ ADD-CAPABILITY. RESET forgets all of these, LOG, VISIBLE!'s hook and ORIGIN!'s
+\ ADD-CAPABILITY. RESET forgets all of these, LOG, VISIBLE!'s and PART-SIZE!'s hooks and ORIGIN!'s
 \ origins, so a host that stopped HTTP states them anew before it starts again. It authenticates each
 \ request, validates its Origin (403 when one is present and not allowed) and passes it
 \ to HANDLE; a route guarded by bearer tokens is ROUTES, in mcp-routes.f. HANDLE logs
@@ -43,6 +43,16 @@
 \ ANSWER answers one JSON-RPC message that came by another transport into a vector, as
 \ HANDLE answers a 2026-07-28 request with no transport headers, its account a line of
 \ its own.
+\ PART-SIZE!'s hook says how many bytes of a result its caller reads: a longer one is
+\ given in parts, whatever the tool. A part is an object that holds, in order, what the
+\ result holds from a place on, whole values for as far as they have room, with the
+\ scalars before that place of each object it stands in, while they leave half of those
+\ bytes; its last member `more` is the RFC 6901 pointer the next part starts from, absent
+\ from the last part. A tool whose annotations say readOnlyHint takes that pointer as its
+\ argument `from`, which its body does not see; a call of any other tool with `from` is a
+\ tool error, so reading on repeats no work. tools/list shows `from` and `more`, and an
+\ outputSchema without its required lists, as a part may lack any member, and its oneOf,
+\ whose branches those may tell apart. Content blocks and _meta are never divided.
 \ VISIBLE! hides a tool from a caller its hook rejects; it does not apply to resources,
 \ which every caller may list and read. A tools/call of a tool the caller cannot call,
 \ unknown or hidden, is -32602, as UNKNOWN-TOOL states.
@@ -77,7 +87,7 @@
 \ sessions to tell them apart.
 \ STORAGE CLASS. PROCESS-WIDE: the server info and instructions, tool, resource,
 \ method and capability registries, the input schemas each compiled into an arena of
-\ its own kept until RESET, the visibility hook and ORIGIN!'s origins, written
+\ its own kept until RESET, the visibility and part-size hooks and ORIGIN!'s origins, written
 \ before HTTP serves;
 \ and the client table, an entry per open client, read and written under its own lock.
 \ TASK-LOCAL: the record of the message a task answers, made for the
@@ -136,14 +146,16 @@ require src/lib/net/http-request.f
 require src/lib/net/http-response.f
 require src/lib/json/read.f
 require src/lib/json/write.f
+require src/lib/json/pointer.f
 require src/lib/json/value.f
 require src/lib/fsm.f
+require src/lib/net/mcp/excerpt.f
 
 package MCP
 public
 -9420 constant E-FIRST
 -9439 constant E-LAST
--9421 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-TOOL-NAMED, ADD-RESOURCE, VISIBLE!, ADD-METHOD, ADD-CAPABILITY, RESET, ORIGIN! or ROUTES while HTTP serves, HANDLE or ANSWER before SERVER-INFO!, a body that does not give its result exactly once, METHOD-PARAMS or METHOD-ERROR outside a method's body before its result, RESULT-META, RESULT-CONTENT or RESULT-ERROR in one, or a client word given a closed client"
+-9421 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-TOOL-NAMED, ADD-RESOURCE, VISIBLE!, PART-SIZE!, ADD-METHOD, ADD-CAPABILITY, RESET, ORIGIN! or ROUTES while HTTP serves, PART-SIZE! after a tool, HANDLE or ANSWER before SERVER-INFO!, a body that does not give its result exactly once, METHOD-PARAMS or METHOD-ERROR outside a method's body before its result, RESULT-META, RESULT-CONTENT or RESULT-ERROR in one, or a client word given a closed client"
    ERROR:FAULT E-STATE
 -9422 s" ADD-TOOL or ADD-TOOL-NAMED was given a registered name or ADD-RESOURCE a registered uri, compared decoded, ADD-METHOD a method Habu answers or one registered, or ADD-CAPABILITY a member Habu writes or one added"
    ERROR:CODE E-DUPLICATE
@@ -241,7 +253,7 @@ DYNAMIC-BUFFER TOOL-TEXT str                \ the descriptor
 DYNAMIC-BUFFER TOOL-OUTPUT str              \ the descriptor's outputSchema
 DYNAMIC-BUFFER TOOL-WHOLE bool              \ TOOL-OUTPUT's "type" is "object"
 DYNAMIC-BUFFER TOOL-INPUT JSON-SCHEMA:schema \ the descriptor's inputSchema
-DYNAMIC-BUFFER TOOL-ARENA ^ARENA:arena      \ TOOL-INPUT's
+DYNAMIC-BUFFER TOOL-ARENA ^ARENA:arena      \ TOOL-INPUT's and, IN-PARTS?, TOOL-TEXT's
 DYNAMIC-BUFFER TOOL-BODY tool-body
 
 \ An entry to each resource, in ADD-RESOURCE order.
@@ -266,12 +278,21 @@ TYPED-VARIABLE VISIBILITY [ str -- bool ]   \ VISIBLE!'s hook
 
 variable LOGGING                              \ LOG's: nonzero once it ran
 
+: NO-LIMIT ( -- n ) 0 ;
+TYPED-VARIABLE PART-SIZE [ -- n ]           \ PART-SIZE!'s hook
+' NO-LIMIT PART-SIZE !
+variable PARTING                            \ nonzero once PART-SIZE! ran
+
+\ Whether results come in parts.
+: IN-PARTS? ( -- bool ) PARTING @ 0<> ;
+
 \ The origins ORIGIN! (mcp-routes.f) lists, one space apart; made at the first
 \ ORIGIN!, so a built program keeps none.
 TYPED-VARIABLE ORIGINS nullable<VEC:vector<u8>> SCRATCH-ONLY
 
 \ REGISTER's and ADD-RESOURCE's: both run before HTTP serves.
 TYPED-VARIABLE SCHEMA-READER JSON:cursor SCRATCH-ONLY
+TYPED-VARIABLE DESCRIPTOR-W JSON:writer SCRATCH-ONLY   \ REGISTER's
 
 \ The message's carrier: response under HANDLE, whose 2025-11-25 notification is
 \ answered 202; vector under ANSWER.
@@ -324,6 +345,14 @@ STRUCTURE exchange DERIVE addr
    FIELD names nullable<VEC:vector<u8>>
    \ Where HANDLE's note for its request's access line is written.
    FIELD note nullable<VEC:vector<u8>>
+   \ IN-PARTS?, a tools/call's `from`, decoded, and its other arguments; the
+   \ result as structuredContent has it, and the part of it given; and the
+   \ writer of each in turn.
+   FIELD place nullable<VEC:vector<u8>>
+   FIELD others nullable<VEC:vector<u8>>
+   FIELD wrapped nullable<VEC:vector<u8>>
+   FIELD part nullable<VEC:vector<u8>>
+   FIELD part-w JSON:writer
 ;STRUCTURE
 
 HEAP EXCHANGES exchange
@@ -365,7 +394,11 @@ TASK:+USER OWN nullable<exchange>
    w EXCHANGE-CHECKED DROP-VEC
    w EXCHANGE-TOOL-ERRORS DROP-VEC
    w EXCHANGE-NAMES DROP-VEC
-   w EXCHANGE-NOTE DROP-VEC ;
+   w EXCHANGE-NOTE DROP-VEC
+   w EXCHANGE-PLACE DROP-VEC
+   w EXCHANGE-OTHERS DROP-VEC
+   w EXCHANGE-WRAPPED DROP-VEC
+   w EXCHANGE-PART DROP-VEC ;
 
 \ The message's record, made for it and given back with all it holds however it ends.
 : WITH-RECORD ( [ -- ] -- )
@@ -563,7 +596,7 @@ TASK:+USER OWN nullable<exchange>
 : TOOL-ENTRY ( ^JSON:writer n -- ^JSON:writer )
    {: w idx:n :}
    idx TOOL-TEXT @ {: text:str :}
-   idx TOOL-WHOLE @ if w text JSON:WRITE-RAW exit then
+   idx TOOL-WHOLE @ IN-PARTS? or if w text JSON:WRITE-RAW exit then
    w JSON:WRITE-OBJECT-START drop
    CURSOR text JSON:READ-INIT JSON:READ-NEXT drop JSON:READ-NEXT drop
    w idx WRITE-MEMBER
@@ -657,7 +690,7 @@ TASK:+USER OWN nullable<exchange>
    JSON:WRITE-ARRAY-END
    RECORD EXCHANGE-FAULT @ 0= if
       JSON:WRITE-COMMA
-      RECORD EXCHANGE-CALLED @ TOOL-WHOLE @ if
+      RECORD EXCHANGE-CALLED @ TOOL-WHOLE @ IN-PARTS? or if
          s" structuredContent" TEXT$ JSON:WRITE-FIELD-RAW
       else
          s" structuredContent" JSON:WRITE-KEY
@@ -1418,6 +1451,69 @@ TASK:+USER OWN nullable<exchange>
    text RECORD EXCHANGE-TEXT !
    METHOD-REPLY GOOD SEND ;
 
+\ The result as structuredContent has it.
+: RESULT-OBJECT$ ( str -- str ) {: text:str :}
+   RECORD EXCHANGE-CALLED @ TOOL-WHOLE @ if text exit then
+   RECORD EXCHANGE-PART-W RECORD EXCHANGE-WRAPPED MADE-VEC JSON:OPEN
+   JSON:WRITE-OBJECT-START s" data" text JSON:WRITE-FIELD-RAW JSON:WRITE-OBJECT-END
+   JSON:WRITTEN$ ;
+
+\ The bytes of `from`, empty for none.
+: PLACE$ ( -- str )
+   RECORD EXCHANGE-PLACE @ MATCH nullable
+      none OF s" " ENDOF
+      some OF VEC:BYTES ENDOF
+   ;MATCH ;
+
+\ The result whole, or from the call's place on as far as its caller reads.
+: PARTED$ ( str -- str ) {: text:str :}
+   text RESULT-OBJECT$ {: all:str :}
+   PART-SIZE @ execute dup 0= if drop all STR:LEN then {: limit:n :}
+   PLACE$ STR:LEN 0= all STR:LEN limit <= and if all exit then
+   RECORD EXCHANGE-PART-W RECORD EXCHANGE-PART MADE-VEC JSON:OPEN {: w:^ :}
+   w all JSON:PARSE PLACE$ limit EXCERPT:WRITE
+   w JSON:WRITTEN$ ;
+
+: NO-PLACE ( -- )
+   s" arguments.from names no place in this reply: give the `more` of the part before, or leave `from` out to begin again" TOOL-ERROR ;
+
+\ A body's result, with its _meta and its content blocks, in parts when IN-PARTS?.
+: RESULT-PARTED ( str str str -- )
+   {: text:str meta:str extra:str :}
+   IN-PARTS? 0= if text meta extra false RESULT! exit then
+   STAGE-CALLING STAGE? 0= if E-STATE throw then
+   text RESULT-SHAPE
+   [: text PARTED$ ;] catch {: code:n :}
+   code E-JSON-POINTER = if drop NO-PLACE exit then
+   code 0<> if code throw then
+   meta extra false RESULT! ;
+
+\ An argument other than `from`.
+: OTHER-ARGUMENT ( ^JSON:writer JSON:value JSON:value -- ^JSON:writer )
+   {: name item :}
+   name s" from" JSON:STRING= if exit then
+   JSON:WRITE-COMMA name JSON:TEXT$ JSON:WRITE-RAW s" :" JSON:WRITE-RAW
+   item JSON:TEXT$ JSON:WRITE-RAW ;
+
+\ The arguments without `from`, its place kept for the result, and whether
+\ the tool may be called with them; false gives a tool error.
+: PLACED? ( str n -- str bool )
+   {: args:str idx:n :}
+   IN-PARTS? 0= if args true exit then
+   args s" arguments" s" from" FIELD? 0= if drop args true exit then {: from:str :}
+   idx TOOL-TEXT @ JSON:WRITTEN EXCERPT:READS? 0= if
+      s" arguments.from: this tool does more than read, so it is not called again to read on; read the rest with a tool that only reads"
+      TOOL-ERROR args false exit
+   then
+   from KIND JSON:T-STR <> if NO-PLACE args false exit then
+   RECORD EXCHANGE-PLACE MADE-VEC {: place:^ :}
+   place 0 VEC:RESIZE  from JSON:WRITTEN [: place VEC:APPEND ;] JSON:WITH-STRING
+   place VEC:BYTES JSON:POINTER? 0= if NO-PLACE args false exit then
+   RECORD EXCHANGE-PART-W RECORD EXCHANGE-OTHERS MADE-VEC JSON:OPEN
+   JSON:WRITE-OBJECT-START
+   args JSON:WRITTEN [: OTHER-ARGUMENT ;] JSON:EACH-MEMBER
+   JSON:WRITE-OBJECT-END JSON:WRITTEN$ true ;
+
 \ The message's vector its tools/call's arguments are checked in.
 : CHECKED ( -- ^VEC:vector<u8> ) RECORD EXCHANGE-CHECKED MADE-VEC ;
 
@@ -1455,7 +1551,8 @@ TASK:+USER OWN nullable<exchange>
    ARGUMENTS {: sent:str :}
    idx RECORD EXCHANGE-CALLED !
    TURN-CALL MOVE-STAGE
-   sent idx ADMITTED? 0= if drop exit then
+   sent idx PLACED? 0= if drop exit then
+   idx ADMITTED? 0= if drop exit then
    idx RUN-BODY
    STAGE-CALLING STAGE? if E-STATE throw then ;
 
@@ -1829,6 +1926,34 @@ TASK:+USER OWN nullable<exchange>
    STAGE-SENT STAGE? 0= if exit then
    answer RECORD EXCHANGE-STATUS @ HTTP:STATUS! ;
 
+\ Rejects a schema with a property of that name at its root, one PART-SIZE! gives tools.
+: UNOWNED-IN ( str str -- )
+   {: schema:str name:str :}
+   schema JSON:PARSE s" properties" JSON:FIND MATCH option
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH
+   name JSON:FIND MATCH option
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH
+   s" no property of that name, as the server gives the tool its own" s" rename it" JSON:REJECT ;
+
+: UNOWNED ( str str str -- )
+   {: schema:str what:str name:str :}
+   [: schema name UNOWNED-IN ;] catch {: code:n :}
+   what code SAY-FAULT
+   code 0<> if code throw then ;
+
+\ A descriptor as tools/list shows it when IN-PARTS?, made in ar.
+: IN-PARTS$ ( str str str bool ^ARENA:arena -- str )
+   {: desc:str input:str output:str whole:bool ar:^ :}
+   input s" inputSchema" s" from" UNOWNED
+   whole if output s" outputSchema" s" more" UNOWNED then
+   DESCRIPTOR-W ar ARENA:ALLOCATOR VEC:NEW-BYTES JSON:OPEN {: w:^ :}
+   w desc JSON:PARSE whole EXCERPT:DESCRIPTOR
+   w JSON:WRITTEN$ ;
+
 \ ADD-TOOL's and ADD-TOOL-NAMED's registration of a descriptor and its body.
 : REGISTER ( str tool-body -- )
    {: desc:str body:tool-body :}
@@ -1846,7 +1971,7 @@ TASK:+USER OWN nullable<exchange>
    {: ar:^ :}
    [: input idx ar INPUT-SCHEMA
       name SPAN:$ idx TOOL-NAME !
-      desc idx TOOL-TEXT !
+      IN-PARTS? if desc input output whole ar IN-PARTS$ else desc then idx TOOL-TEXT !
       output idx TOOL-OUTPUT !
       whole idx TOOL-WHOLE !
       ar idx TOOL-ARENA !
@@ -1893,6 +2018,16 @@ public
    VISIBILITY ! ;
 
 
+\ How many bytes of a tool's structuredContent the caller of HANDLE's or ANSWER's request
+\ reads, 0 for all of it; a longer result comes in parts. It may ask BEARER:CLAIM$. Given before
+\ the first tool, since each tool's descriptor then says so; E-STATE after it and while
+\ HTTP serves. No tool may have `from` among its inputSchema's root properties or `more`
+\ among its outputSchema's.
+: PART-SIZE! ( [ -- n ] -- )
+   HTTP:RUNNING? TOOL-COUNT @ 0<> or if E-STATE throw then
+   PART-SIZE !  1 PARTING ! ;
+
+
 \ A borrowed MCP Tool descriptor, which must outlive the server, and its body. It needs a
 \ non-empty string name and object schemas; an outputSchema typed "object" needs object results.
 \ A built program keeps none: it adds them at run time.
@@ -1928,12 +2063,12 @@ public
 \ or after its result; else the reader's E-JSON-READ-* code or E-SCHEMA, answered -32603.
 : RESULT ( str -- )
    METHOD? if METHOD-RESULT exit then
-   s" " s" []" false RESULT! ;
+   s" " s" []" RESULT-PARTED ;
 
 \ RESULT, plus the result's _meta object, which reaches the host's widget and not the
 \ model (OpenAI Apps SDK); empty meta adds none, and E-SCHEMA names the meta it rejects.
 : RESULT-META ( str str -- )
-   s" []" false RESULT! ;
+   s" []" RESULT-PARTED ;
 
 
 \ RESULT, plus a JSON array of MCP content blocks, such as a text of the tool's own, an
@@ -1941,7 +2076,7 @@ public
 \ blocks is one JSON array of objects, each with one string "type".
 : RESULT-CONTENT ( str str -- )
    {: text:str extra:str :}
-   text s" " extra false RESULT! ;
+   text s" " extra RESULT-PARTED ;
 
 
 \ A body's tool error: the message as text content, isError true.
@@ -2000,7 +2135,7 @@ public
 
 
 \ Forgets what the host stated: the server info, the instructions, LOG, the
-\ visibility hook, every tool, resource, method and capability member and
+\ visibility hook, the part size, every tool, resource, method and capability member and
 \ ORIGIN!'s origins, giving back what ADD-TOOL, ADD-TOOL-NAMED, ADD-RESOURCE and
 \ ORIGIN! took, so a host that stopped HTTP states them again, as at load, and
 \ starts it anew. No HANDLE or ANSWER may run meanwhile. E-STATE while HTTP serves.
@@ -2013,6 +2148,7 @@ public
    0 TOOL-COUNT !  0 RESOURCE-COUNT !  0 METHOD-COUNT !  0 CAPABILITY-COUNT !
    s" " SERVER-NAME !  s" " SERVER-VERSION !  s" " INSTRUCTIONS !
    0 LOGGING !  ['] EVERY VISIBILITY !
+   0 PARTING !  ['] NO-LIMIT PART-SIZE !
    ORIGINS DROP-VEC ;
 
 
@@ -2283,13 +2419,13 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
    from end from ?do s STR:DATA i + c@ [char] @ = if drop i 1+ then loop {: start:n :}
    s STR:DATA start + end start - >str ;
 
-\ Curl's failure on the entry's exchange, logged with the entry's host, unless
-\ REQUEST-STOP stopped the entry: then the program ended it.
+\ Curl's failure on the entry's exchange, logged with the entry's host as a
+\ warning, since the caller may recover, unless REQUEST-STOP stopped the entry.
 : CURL-FAULT ( CURL:code n -- )
    {: rc:CURL:code idx:n :}
    idx STOP@ if E-TRANSFER throw then
    idx URL-BUF BUF$ HOST$ {: host:str :}
-   LOG:ERROR s" mcp" LOG:LINE  s" exchange" LOG:TEXT+
+   LOG:WARN s" mcp" LOG:LINE  s" exchange" LOG:TEXT+
    host STR:LEN 0<> if s"  with " LOG:TEXT+  host LOG:TEXT+ then
    s"  failed: curl " LOG:TEXT+  rc CURL:CODE>N LOG:INT+
    s" : " LOG:TEXT+  rc CURL:ERROR$ LOG:TEXT+

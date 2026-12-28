@@ -430,13 +430,14 @@ TYPED-VARIABLE MAPS ^map SCRATCH-ONLY \ the first map, NULL-PTR for none
 \           task holds the store's writer turn; the token is pinned for id
 \           until END
 \   PAGES   first slot, negated where the slots are of bodies, then the
-\           slots, all of bodies or none, FETCH-PAGES at most: no answer
+\           slots, all of bodies or none, CHUNK-PAGES at most: no answer
 \   COMMIT  id, root record: COMMITTED, id, generation
 \   END     (empty): no answer
-\ PROTOCOL changes with any change to the frames, the root record or the page
-\ layout; a HELLO with any other number, or another PAGE-VERSION, is refused.
+\ PROTOCOL changes with any change to the frames, their limits, the root
+\ record or the page layout; a HELLO with any other number, or another
+\ PAGE-VERSION, is refused.
 private
-4 constant PROTOCOL
+5 constant PROTOCOL
 1 constant HELLO-KIND
 2 constant WELCOME-KIND
 3 constant REFUSED-KIND
@@ -463,17 +464,20 @@ private
 5 constant HEAD-BYTES      \ a frame's kind and body length
 18 constant HELLO-FIXED    \ HELLO's body before the name's bytes
 HELLO-FIXED 511 + constant HELLO-MOST \ a copy's, with two names of 255
-\ A client's FETCH asks for the aligned block of FETCH-PAGES slots around
-\ an absent one, 4 KiB, which one local round trip carries; its SYNC-PAGES
-\ sends PAGES of as many at most. A FETCH of more is a violation, so a
-\ FETCHED sends at most 4 KiB under the send gate, where a halt waits; a
-\ client that stops reading with its socket full holds that send, and a
-\ server's stop behind it, until its socket ends.
-8 constant FETCH-PAGES
+\ A client's FETCH asks for the aligned block of FETCH-PAGES slots around an
+\ absent one, 64 KiB, as its reader waits a round trip for each, a
+\ millisecond where another host serves; one of more is a violation. Its
+\ FETCHED holds the send gate until the socket has taken it all; a halt of
+\ the server's session waits for one send slice of it at most, whether or
+\ not the client reads (TRANSMIT).
+128 constant FETCH-PAGES
+\ The most slots of each PAGES SYNC-PAGES sends, 4 KiB: nobody waits for one,
+\ so more would save no round trip. One of more is a violation.
+8 constant CHUNK-PAGES
 \ The longest answer body a client takes, FETCHED's id and block, and the
-\ longest frame it sends, PAGES' head, first page id and block.
+\ longest frame it sends, PAGES' head, first page id and pages.
 FETCH-PAGES PAGE-BYTES * 8 + constant ANSWER-CAP
-ANSWER-CAP HEAD-BYTES + constant SEND-CAP
+CHUNK-PAGES PAGE-BYTES * 8 + HEAD-BYTES + constant SEND-CAP
 \ GRANTED's body: id, token and root record.
 16 ROOT-BYTES + constant GRANTED-BYTES
 : HEAD! ( u8 n ^u8 -- ) {: kind:u8 len:n p:^u8 :} kind p c! len p 1 + LE:U32! ;
@@ -544,7 +548,7 @@ STRUCTURE pending DERIVE addr
    FIELD kind n
    FIELD want n
    FIELD state n              \ Q-WAITING or Q-ANSWERED
-   BUFFER answer ANSWER-CAP
+   FIELD answer ^u8           \ want bytes
 ;STRUCTURE
 \ A task waiting for a session's send gate (OUTGOING), held in its own
 \ OWN-SENDER slot: a task waits for one send gate at a time, and its slot
@@ -595,7 +599,7 @@ CAST: >REMOTE ( n -- ^remote )
 : ROOT-AT$ ( ^remote -- ^u8 ) REMOTE-NAMES @ ;
 : PAGES-AT$ ( ^remote -- ^u8 ) REMOTE-NAMES @ PATH-CAP + ;
 : GRANTED-BUF ( ^remote -- ^u8 ) REMOTE-GRANTED span> drop ;
-: ANSWER-BUF ( ^pending -- ^u8 ) PENDING-ANSWER span> drop ;
+: ANSWER-BUF ( ^pending -- ^u8 ) PENDING-ANSWER @ ;
 
 : GUARDED ( R ^remote [ R -- S ] -- S ) {: r:^remote body :}
    r REMOTE-GATE span> drop CELL-VIEW body GATE-HELD ;
@@ -1089,12 +1093,14 @@ HB-TARGET-LINUX? 0= [if]
 
 \ ---- the client's requests and its fetch ----
 \ A pending request of the calling task, answered by kind with a body of
-\ want bytes, made for body and freed after it.
+\ want bytes, made with that body's buffer for body and freed after it.
 : WITH-PENDING ( R n n [ R ^pending -- S ] -- S ) {: kind:n want:n body :}
    HEAP:ALLOCATOR [type] pending ALLOC:NEW {: p:^pending :}
    kind p PENDING-KIND !  want p PENDING-WANT !  TASK:SELF p PENDING-TASK !
    Q-WAITING p PENDING-STATE !
-   [: p body execute ;] [: HEAP:ALLOCATOR p ALLOC:DELETE ;] finally ;
+   [: HEAP:ALLOCATOR want ALLOC:BYTES drop p PENDING-ANSWER !  p body execute ;]
+   [: HEAP:ALLOCATOR p PENDING-ANSWER @ ALLOC:FREE  HEAP:ALLOCATOR p ALLOC:DELETE ;]
+   finally ;
 \ Under the gate: p linked with the session's next id while it is live;
 \ false when it is not.
 : LINK-PENDING ( ^pending ^remote -- bool ) {: p:^pending r:^remote :}
@@ -1200,7 +1206,12 @@ HB-TARGET-LINUX? 0= [if]
    first count c MARK-PRESENT ;
 \ In the active handle: committed slot id, where it is absent from its
 \ token's cache, fetched with the aligned block of FETCH-PAGES slots around
-\ it, clipped to COMMITTED-END.
+\ it, clipped to COMMITTED-END. A slot of it already present is written again
+\ with the same bytes, as no committed slot changes. That is rare, as a
+\ writer fetches the block of its store's end to read the root there and its
+\ commit marks the slots after it: only when two tasks want an absent block
+\ at once, or a snapshot is pinned after the server published a commit and
+\ before its writer marked its slots.
 : FETCH-BLOCK ( n -- ) {: id:n :}
    CACHE @ {: c:^cache :}
    id c PRESENT? if exit then
@@ -1438,7 +1449,7 @@ HB-TARGET-LINUX? 0= [if]
    first BODY-BASE @ > if BODY-END @ true else BODY-BASE @ false then ;
 \ The served SYNC-PAGES (spec Commit's PAGES): the slots after
 \ COMMITTED-END up to WORK-END, which SYNC-APPEND wrote into the cache f,
-\ sent at most FETCH-PAGES a frame, awaiting no answer. A halt due before a
+\ sent at most CHUNK-PAGES a frame, awaiting no answer. A halt due before a
 \ frame is served there, so the writer's END aborts the transaction. A lost
 \ session sends nothing, and the COMMIT that follows throws E-SESSION.
 : SEND-PAGES ( fd -- ) {: f:fd :}
@@ -1448,7 +1459,7 @@ HB-TARGET-LINUX? 0= [if]
       {: first:n :}
       0 TASK:HALT-UNWIND
       first SAME-KIND {: last:n bodies:bool :}
-      last first - 1+ FETCH-PAGES min {: k:n :}
+      last first - 1+ CHUNK-PAGES min {: k:n :}
       first r [: f bodies if first negate else first then k r PAGES-FRAME ;] OUTGOING +
    repeat drop ;
 \ The pages step's sync: a served handle's sends its pages (SEND-PAGES), so
@@ -4008,7 +4019,7 @@ public
 \ ---- the served store: DB:SERVE, the server's side of a client's session ----
 \ Its wire is stated with its constants, before the client's words.
 private
-\ The session's buffer: each frame read, the FETCH-PAGES slots of a PAGES
+\ The session's buffer: each frame read, the CHUNK-PAGES slots of a PAGES
 \ the longest, and each FETCHED sent, its head before its pages.
 FETCH-PAGES PAGE-BYTES * 32 + constant CLIENT-BUF-BYTES
 \ The session's names: the store's name, then its directory, pages and root;
@@ -4218,14 +4229,31 @@ STRUCTURE client DERIVE addr
 : SEND-GATE ( ^client -- ^n ) CLIENT-GATE span> drop CELL-VIEW ;
 \ Runs body holding the connection's send gate, which every task sending
 \ on it takes, so frames stay whole and in order; a halt waits for its
-\ release, so none cuts a frame.
+\ release, and only the connection's cuts a frame (TRANSMIT).
 : SENDING ( R ^client [ R -- S ] -- S ) {: c:^ body :} c SEND-GATE body GATE-HELD ;
-\ Under the send gate: bytes written on the connection.
+\ Whether the connection's task is halted while the session serves, which
+\ ends the session (spec/DbServe.tla's Stop) at its next frame's start
+\ (SERVE-FRAMES), if not before.
+: STOPPED? ( ^client -- bool ) {: c:^ :}
+   c CLIENT-STATE @ SERVING = c CLIENT-CONN-TASK @ TASK:HALT-REQUESTED? and ;
+\ Under the send gate: bytes written on the connection in send slices
+\ (TCP4:SEND-SLICE), a TASK:PAUSE after each that leaves bytes. A session
+\ STOPPED? sends no more, the rest of a frame included, so its halt waits
+\ for one slice, SEND-SLICE-MS at most, whether or not the client reads; and
+\ as neither task sends after it, no later frame completes a cut one: the
+\ client reads part of a frame, then the session's end.
 : TRANSMIT ( str ^client -- ) {: bytes:str c:^ :}
-   c CLIENT-CONN @ bytes TCP4:WRITE MATCH TCP4:status
-      ok OF ENDOF
-      failed OF s" the connection's write failed" LOST ENDOF
-   ;MATCH ;
+   0 begin {: sent:n :}
+      c STOPPED? if exit then
+      c CLIENT-CONN @ bytes STR:DATA sent + bytes STR:LEN sent - >str TCP4:SEND-SLICE
+      MATCH TCP4:slice-result
+         moved OF BLEN>N sent + ENDOF
+         empty OF sent ENDOF
+         failed OF s" the connection's write failed" LOST ENDOF
+      ;MATCH
+      dup bytes STR:LEN >= if drop exit then
+      TASK:PAUSE
+   again ;
 \ The frame of n body bytes at p sent.
 : SEND-FROM ( ^u8 n ^client -- ) {: p:^u8 len:n c:^ :}
    c [: p len HEAD-BYTES + >str c TRANSMIT ;] SENDING ;
@@ -4686,10 +4714,10 @@ TASK:FACILITY RELEASES-LOCK
    c CLIENT-OP @ COPY-OP <> if true exit then
    c SOURCE$ NAME? ;
 \ greeting: HELLO read and answered. Its numbers, its first 16 bytes, are
-\ compared before any other check, so a HELLO of another protocol, of
-\ whatever length, is refused as a mismatch; its body is read whole where
-\ the buffer holds it, so the session's close finds no unread byte and its
-\ REFUSED reaches the client.
+\ compared before any other check, so a HELLO of a protocol it does not
+\ take, of whatever length, is refused as a mismatch; its body is read whole
+\ where the buffer holds it, so the session's close finds no unread byte and
+\ its REFUSED reaches the client.
 : GREET ( ^client -- ) {: c:^ :}
    c NEXT-HEAD 0= if 2drop exit then {: kind:n len:n :}
    kind HELLO-KIND <> if s" protocol violation: the first frame is not HELLO" VIOLATION then
@@ -5005,8 +5033,8 @@ TASK:FACILITY RELEASES-LOCK
 \ task, the connection waiting until they are written or the task has gone.
 : SERVE-PAGES ( n ^client -- ) {: len:n c:^ :}
    len 8 - PAGE-BYTES / {: count:n :}
-   count 1 < count FETCH-PAGES > or len count PAGE-BYTES * 8 + <> or if
-      s" protocol violation: PAGES is not a first slot and 1 to FETCH-PAGES slots" VIOLATION
+   count 1 < count CHUNK-PAGES > or len count PAGE-BYTES * 8 + <> or if
+      s" protocol violation: PAGES is not a first slot and 1 to CHUNK-PAGES slots" VIOLATION
    then
    c WSTATE@ W-HOLDING <> if
       s" protocol violation: PAGES while the session's writer does not hold the turn" c UNTAKEN
@@ -5057,11 +5085,14 @@ TASK:FACILITY RELEASES-LOCK
 : ASK-STOP ( ^client -- ) {: c:^ :}
    c CLIENT-STATE @ SERVING = c QUIET? and 0= if exit then
    c CLIENT-STOPPING @ execute if BY-STOP c ENDS then ;
-\ Frames served until the session ends; a throw that ended the writer task
-\ ends it too, thrown here at a frame's start or by the read at
-\ WRITER-FAIL's wake (AWAIT-READABLE).
+\ Frames served until the session ends, a halt of its task served before
+\ each, as TRANSMIT may have cut the last answer; a throw that ended the
+\ writer task ends it too, thrown here at a frame's start or by the read
+\ at WRITER-FAIL's wake (AWAIT-READABLE).
 : SERVE-FRAMES ( ^session ^client -- ) {: st:^session c:^ :}
-   begin c ASK-STOP c CLIENT-STATE @ SERVING = while c THREW st c SERVE-FRAME repeat
+   begin 0 TASK:HALT-UNWIND c ASK-STOP c CLIENT-STATE @ SERVING = while
+      c THREW st c SERVE-FRAME
+   repeat
    c THREW ;
 : PARTS ( ^client -- ) {: c:^ :}
    TASK:SELF c CLIENT-CONN-TASK !

@@ -1,5 +1,6 @@
 \ model-test.f - MODEL's HTTP transport, input bounds and journal against one
-\ in-process OpenAI- and Ollama-shaped peer on a loopback port. Its key and
+\ in-process OpenAI- and Ollama-shaped peer on a loopback port. It takes two of
+\ MODEL's private words with EXPORT, to look for a key left in them. Its key and
 \ settings items live in a store the test binds with SECRET:STORE!, so no item
 \ reaches the desktop store. The run's stderr goes to a file in a private temp
 \ directory, where cases read MODEL's log lines. The first failed assertion ends
@@ -64,6 +65,8 @@ ITEMS TYPED-BUFFER SERVICE-US n
 ITEMS TYPED-BUFFER ACCOUNT-US n
 ITEMS TYPED-BUFFER VALUE-US n
 variable READ-FAULT    \ the code each read throws, 0 for none
+variable NEXT-FAULT    \ the code the next read alone throws, 0 for none
+variable STORE-READS   \ how often the store was read
 
 : SERVICE-AT ( n -- str ) {: i:n :} SERVICES i ID-CAP * + i SERVICE-US @ >str ;
 : ACCOUNT-AT ( n -- str ) {: i:n :} ACCOUNTS i ID-CAP * + i ACCOUNT-US @ >str ;
@@ -86,7 +89,9 @@ variable READ-FAULT    \ the code each read throws, 0 for none
 
 : STORE-READ ( str str ^VEC:vector<u8> -- bool )
    {: s:str a:str dest:^ :}
-   READ-FAULT @ {: fault:n :}
+   1 STORE-READS +!
+   READ-FAULT @ NEXT-FAULT @ or {: fault:n :}
+   0 NEXT-FAULT !
    fault 0<> if fault throw then
    s a FIND {: i:n :}
    i 0< if false exit then
@@ -142,6 +147,9 @@ public
 
 \ Each store read throws the code until it is 0 again.
 : READ-FAULT! ( n -- ) READ-FAULT ! ;
+\ The next store read alone throws the code.
+: NEXT-FAULT! ( n -- ) NEXT-FAULT ! ;
+: STORE-READS@ ( -- n ) STORE-READS @ ;
 : KEY-SERVICE$ ( -- str ) s" habu-test" ;
 : KEY-ACCOUNT$ ( -- str ) s" model" ;
 : KEY$ ( -- str ) s" local-test-key" ;
@@ -1147,6 +1155,12 @@ $20 constant EPIPE
       response [: S\" {\qdetail\q:\qbad field\q}" JSON:WRITE-RAW ;] HTTP:JSON!
       exit
    then
+   \ A 401 for the address a known key is sent from.
+   t s" http-address" STR:= if
+      response 401 HTTP:STATUS!
+      response [: S\" {\qerror\q:{\qmessage\q:\qaddress not on the list\q,\qcode\q:\qip_not_authorized\q}}" JSON:WRITE-RAW ;] HTTP:JSON!
+      exit
+   then
    t s" forbidden" STR:= if response 403 HTTP:STATUS! exit then
    t s" too-large" STR:= if response TOO-LARGE exit then
    t s" oversized" STR:= if response 413 HTTP:STATUS! exit then
@@ -1595,6 +1609,8 @@ EXPORT WIDE-DIMS
 package MODEL-TEST
 using MODEL-FIXTURE
 private
+EXPORT MODEL:HASH-WORK
+EXPORT MODEL:KEY-LINE-BUF
 4 TYPED-BUFFER CALL MODEL:call
 $10000 TASK:TASK WORK-TASK
 TASK:SEMAPHORE STOP-READY
@@ -2936,11 +2952,11 @@ variable LANDED
 
 
 \ A hit requires the stored journal input, so a hit is that exact request.
-: JOURNAL-GET ( n str ^n -- bool )
+: JOURNAL-GET ( n str ^VEC:vector<u8> -- bool )
    {: ctx:n input:str out:^ :}
    JOURNAL-READY @ 0= if false exit then
    input JOURNAL-INPUT JOURNAL-INPUT-U @ >str STR:= ASSERT
-   JOURNAL-RECORD JOURNAL-RECORD-U @ BUF:N>BLEN out BUF:REPLACE
+   JOURNAL-RECORD JOURNAL-RECORD-U @ >str out VEC:APPEND
    true ;
 
 
@@ -2956,7 +2972,7 @@ variable LANDED
 
 
 \ A journal that never hits and keeps the last input and record put.
-: CAPTURE-GET ( n str ^n -- bool ) drop drop drop false ;
+: CAPTURE-GET ( n str ^VEC:vector<u8> -- bool ) drop drop drop false ;
 
 
 : CAPTURE-PUT ( n str str -- )
@@ -3752,10 +3768,10 @@ variable CUT-ANSWER    \ CUT-RECORD's CANCEL answer
 : ONCE-RECORD ( n str -- n ) TEST-RECORD true RECORDER-FAIL ! ;
 variable LOOKUPS    \ COUNT-GET's lookups
 \ A journal that never hits and counts its lookups.
-: COUNT-GET ( n str ^n -- bool ) CAPTURE-GET 1 LOOKUPS +! ;
+: COUNT-GET ( n str ^VEC:vector<u8> -- bool ) CAPTURE-GET 1 LOOKUPS +! ;
 \ A journal that never hits and stops the call at its second lookup, a
 \ resend's after its tier-out's record.
-: STOP-GET ( n str ^n -- bool )
+: STOP-GET ( n str ^VEC:vector<u8> -- bool )
    COUNT-GET
    LOOKUPS @ 2 = if
       RECORDS-SINCE 1 = ASSERT
@@ -4267,7 +4283,7 @@ variable GET-PURPOSE-U
 create PUT-PURPOSE 64 allot    \ M's PURPOSE$ as PURPOSE-PUT last ran
 variable PUT-PURPOSE-U
 \ A journal getter that never hits and keeps M's purpose.
-: PURPOSE-GET ( n str ^n -- bool )
+: PURPOSE-GET ( n str ^VEC:vector<u8> -- bool )
    drop drop drop
    M MODEL:PURPOSE$ {: s:str :}
    s STR:LEN 64 <= ASSERT
@@ -4347,7 +4363,7 @@ variable GOT-U
 variable GOT-NS           \ TIME:MONO-NS as KEEP-GET last ran
 : GOT$ ( -- str ) GOT GOT-U @ >str ;
 \ A journal getter that never hits and keeps the input it receives and when.
-: KEEP-GET ( n str ^n -- bool )
+: KEEP-GET ( n str ^VEC:vector<u8> -- bool )
    {: ctx:n input:str out:^ :}
    input STR:LEN 32768 <= ASSERT
    input GOT 32768 SPAN:MAKE SPAN:COPY input STR:LEN GOT-U !
@@ -4830,6 +4846,30 @@ variable REST-NTH    \ and the resend it names
    REST-COUNT same before 1 NEW-LINES ;
 
 
+\ Whether a captured line, after its stamp, is the pattern, then the wait for
+\ another key, `, waits for another key, <sum> ms in rests` with REST-IS's ms
+\ as the sum, then PLACE+'s place.
+: WAIT-LINE? ( str str -- bool )
+   {: line:str want:str :}
+   line STR:LEN DATE:TIME-LEN < if false exit then
+   line UNSTAMPED {: text:str :}
+   text text want PATTERN-LEN s" , waits for another key, " AFTER {: sum-at:n :}
+   text sum-at NUMBER-END {: sum-end:n :}
+   sum-end 0 < if false exit then
+   text sum-at sum-end DIGITS-VALUE {: sum:n :}
+   sum REST-LOW @ < sum REST-HIGH @ > or if false exit then
+   text text sum-end s"  ms in rests" AFTER PLACED? ;
+
+
+: WAIT-COUNT ( -- n ) [: WAIT-LINE? ;] COUNT-BY ;
+
+
+\ WAIT-COUNT is one more than `same` and LINES one more than `before`.
+: ONE-WAIT ( n n -- )
+   {: same:n before:n :}
+   WAIT-COUNT same before 1 NEW-LINES ;
+
+
 : NOTE$ ( -- str ) s" job 9 assemble" ;
 
 
@@ -5223,7 +5263,7 @@ variable SAVED-ERR   \ fd 2's capture file while the pipe holds fd 2
    0 M MODEL:RESEND-WAIT! ;
 
 
-: UNAVAILABLE-GET ( n str ^n -- bool )
+: UNAVAILABLE-GET ( n str ^VEC:vector<u8> -- bool )
    drop drop drop SECRET:E-UNAVAILABLE throw ;
 
 
@@ -5268,7 +5308,7 @@ variable SAVED-ERR   \ fd 2's capture file while the pipe holds fd 2
 
 variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 \ A journal getter that CANCELs M, started with nothing sent, and misses.
-: CANCEL-GET ( n str ^n -- bool )
+: CANCEL-GET ( n str ^VEC:vector<u8> -- bool )
    drop drop drop M MODEL:CANCEL GET-CANCELLED ! false ;
 
 
@@ -5373,10 +5413,16 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    s" , a person must act, then the call goes on by itself" SB-APPEND ;
 
 
-\ Waits until M's rest is due, then serves the resend until it rests too.
-: SERVE-RESENT ( -- )
+\ Waits until M's rest is due, and answers when it was.
+: REST-OVER ( -- n )
    M MODEL:RESEND-DUE {: due:n :}
    begin mono-ns due < while 1 >MS TASK:SLEEP repeat
+   due ;
+
+
+\ Waits until M's rest is due, then serves the resend until it rests too.
+: SERVE-RESENT ( -- )
+   REST-OVER drop
    M MODEL:SERVE 0= ASSERT
    SERVE-TO-REST ;
 
@@ -5453,24 +5499,286 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    s" key" PERSON+ ;
 
 
-\ Stores a key the provider rejects, which it tells the next request as the
-\ scenario.
-: KEY-TOLD ( str -- ) s" rejected-key" STORE MODEL-PEER:FAIL-NEXT ;
+\ A 401 that names another code than an unknown key's.
+: ADDRESS-LINE ( str -- )
+   s" MODEL:E-KEY key service " KEY-NOTED ACCOUNT$ SB-APPEND
+   s" : rejected by the provider status 401 code ip_not_authorized: address not on the list in # ms" SB-APPEND
+   s" key" PERSON+ ;
 
 
-\ The provider rejects the stored key, with a 401, a stream's error event or a
-\ failed response, until another is stored: each resend reads the item again.
-\ No line holds the key.
+: FORBIDDEN-LINE ( str -- )
+   s" MODEL:E-KEY key service " KEY-NOTED ACCOUNT$ SB-APPEND
+   s" : rejected by the provider status 403 in # ms" SB-APPEND
+   s" key" PERSON+ ;
+
+
+\ The line of a refused key a send read again and kept from leaving.
+: KEPT-KEY-LINE ( str -- )
+   s" MODEL:E-KEY key service " KEY-NOTED ACCOUNT$ SB-APPEND
+   s" : rejected by the provider" SB-APPEND
+   s" key" PERSON+ ;
+
+
+: WRONG$ ( -- str ) s" rejected-key" ;
+: WRONG2$ ( -- str ) s" second-rejected-key" ;
+
+
+\ Every byte of the text is 0.
+: BLANK? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ 0<> if false unloop exit then
+   loop true ;
+
+
+\ M keeps no byte of the key it last read, where it read and hashed it.
+: KEY-WIPED ( -- )
+   M HASH-WORK SHA256-CTX-BYTES 96 + >str BLANK? ASSERT
+   M KEY-LINE-BUF VEC:COUNT 0= ASSERT ;
+
+
+SHA256-CTX-BYTES 96 + BUFFER: DIGEST-WORK
+\ The SHA-256 hex of the text, until the next.
+: DIGEST$ ( str -- str )
+   {: s:str :}
+   DIGEST-WORK SHA256-CTX-BYTES + {: d:^ :}
+   DIGEST-WORK s d SHA256-IN
+   d d 32 + SHA256>HEX
+   d 32 + 64 >str ;
+
+
+\ Neither a line nor the last record holds the key or its digest, as bytes or
+\ as hex.
+: KEY-UNTOLD ( str -- )
+   {: key:str :}
+   LOG$ key STR:CONTAINS? 0= ASSERT
+   RECORDER$ key STR:CONTAINS? 0= ASSERT
+   key DIGEST$ {: hex:str :}
+   LOG$ hex STR:CONTAINS? 0= ASSERT
+   RECORDER$ hex STR:CONTAINS? 0= ASSERT
+   DIGEST-WORK SHA256-CTX-BYTES + 32 >str {: d:str :}
+   LOG$ d STR:CONTAINS? 0= ASSERT
+   RECORDER$ d STR:CONTAINS? 0= ASSERT ;
+
+
+\ Waits until M's rest is due and serves it: M looks at its key, rests on with
+\ a later due, and has posted this task's park. Answers mono-ns before it.
+: LOOKED ( -- n )
+   REST-OVER {: due:n :}
+   DRAIN-HINTS
+   mono-ns
+   M MODEL:SERVE 0= ASSERT
+   M MODEL:RESEND-DUE due > ASSERT
+   0 >MS TASK:WAIT-MS ASSERT
+   KEY-WIPED ;
+: LOOKS ( n -- ) 0 ?do LOOKED drop loop ;
+
+
+\ A look at the key that puts the next one ms later.
+: LOOKS-IN ( n -- )
+   {: ms:n :}
+   LOOKED {: t0:n :}
+   M MODEL:RESEND-DUE {: due:n :}
+   due t0 - ms 1000000 * >= ASSERT
+   due mono-ns - ms 1000000 * <= ASSERT ;
+
+
+\ Starts M's recorded chat, which the provider refuses its key and which rests
+\ with one line, `line`'s text for an error; `told` stores the key and has the
+\ peer refuse it. Answers LINES from before the start.
+: REFUSED-START ( [ str -- ] [ str -- ] -- n )
+   {: line told :}
+   TEST-RECORDER
+   s" error" line execute
+   WAIT-COUNT LINES {: same:n before:n :}
+   RESEND-MARK
+   WRONG$ told execute
+   PURPOSE s" valid" PREP M MODEL:START
+   KEY-WIPED
+   SERVE-TO-REST
+   same before ONE-WAIT
+   before ;
+
+
+\ M has sent n requests and recorded each since RESEND-MARK, and written n
+\ lines past `before`.
+: SENT-TIMES ( n n -- )
+   {: before:n n:n :}
+   SENDS-SINCE n = ASSERT
+   RECORDS-SINCE n = ASSERT
+   LINES before n + = ASSERT ;
+
+
+\ The provider refuses a key it does not know, as `line` and `told` say. The
+\ call sends once, then looks at the store many times with no request, line or
+\ record. Another key is sent once, refused with a warning, and waited out the
+\ same way; a third is served. No line or record tells a key.
+: KEY-WAITS ( [ str -- ] [ str -- ] -- )
+   {: line told :}
+   1 M MODEL:RESEND-WAIT!
+   0 1 1 REST-IS
+   line told REFUSED-START {: before:n :}
+   20 LOOKS
+   before 1 SENT-TIMES
+   WRONG$ KEY-UNTOLD
+   s" warn" line execute  20 22 2 REST-IS
+   WAIT-COUNT {: again:n :}
+   WRONG2$ told execute
+   SERVE-RESENT
+   again before 1+ ONE-WAIT
+   20 LOOKS
+   before 2 SENT-TIMES
+   WRONG2$ KEY-UNTOLD
+   KEY$ STORE
+   AWAIT-CODE 0= ASSERT
+   M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   SENDS-SINCE 3 = ASSERT
+   RECORDS-SINCE 3 = ASSERT
+   LINES before 2 + = ASSERT
+   M MODEL:RESENDS 2 = ASSERT
+   KEY$ KEY-UNTOLD
+   60000 M MODEL:RESEND-WAIT! ;
+
+
+\ A step past M's rest that rests it again reads the store once, however short
+\ the new rest: a fault read ahead would be told once the store answers.
+: READ-ONCE ( -- )
+   STORE-READS@ {: before:n :}
+   SERVE-RESENT
+   STORE-READS@ before 1+ = ASSERT ;
+
+
+\ The store stops answering while the call waits for another key: the call
+\ says so, and once the store answers with the refused key again it waits on.
+: KEY-STORE-AWAY ( -- )
+   1 M MODEL:RESEND-WAIT!
+   0 1 1 REST-IS
+   [: REJECTED-LINE ;] [: STORE ;] REFUSED-START {: before:n :}
+   3 LOOKS
+   s" warn" s" SECRET:E-UNAVAILABLE key service " KEY-NOTED ACCOUNT$ SB-APPEND
+   s" : store unavailable, secret" SB-APPEND
+   0 1 2 REST-IS
+   REST-COUNT {: same:n :}
+   SECRET:E-UNAVAILABLE READ-FAULT!
+   READ-ONCE
+   same before 1+ ONE-REST
+   19 0 ?do READ-ONCE loop
+   0 READ-FAULT!
+   20 LOOKS
+   SENDS-SINCE 1 = ASSERT
+   LINES before 21 + = ASSERT
+   \ The provider away between two reads of the store does not lose the key.
+   KEY$ STORE
+   s" http-busy" MODEL-PEER:FAIL-NEXT
+   SERVE-RESENT
+   SENDS-SINCE 2 = ASSERT
+   WRONG$ STORE
+   20 LOOKS
+   SENDS-SINCE 2 = ASSERT
+   LINES before 22 + = ASSERT
+   KEY$ STORE
+   AWAIT-CODE 0= ASSERT
+   SENDS-SINCE 3 = ASSERT
+   60000 M MODEL:RESEND-WAIT! ;
+
+
+\ A code the store's read throws once, at a look, lands the call at that
+\ SERVE and is AWAIT's: a stop hook's would be lost if the call read again.
+: KEY-LOOK-THROWN ( -- )
+   1 M MODEL:RESEND-WAIT!
+   0 1 1 REST-IS
+   [: REJECTED-LINE ;] [: STORE ;] REFUSED-START drop
+   REST-OVER drop
+   E-RECORDER NEXT-FAULT!
+   M MODEL:SERVE ASSERT
+   AWAIT-CODE E-RECORDER = ASSERT
+   SENDS-SINCE 1 = ASSERT
+   60000 M MODEL:RESEND-WAIT! ;
+
+
+\ A recorder that records the call, then puts the refused key back: it runs in
+\ ACCOUNT, after a send has landed and before the tier machine sends again.
+: SPOILING-RECORD ( n str -- n ) TEST-RECORD WRONG$ STORE ;
+
+
+\ The refused key is back between a send that ends E-TIER and its standard
+\ one, which no look comes before: that send reads it and does not leave, and
+\ the call waits for another key, sent at the standard tier.
+: KEY-BACK ( -- )
+   1 M MODEL:RESEND-WAIT!
+   true M MODEL:TIER-RESEND!
+   s" flex" M MODEL:SERVICE-TIER!
+   0 [: SPOILING-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
+   RESEND-MARK
+   WRONG$ STORE
+   PURPOSE s" flex-then" PREP M MODEL:START
+   SERVE-TO-REST
+   3 LOOKS
+   s" warn" KEPT-KEY-LINE  3 5 2 REST-IS
+   WAIT-COUNT LINES {: same:n before:n :}
+   KEY$ STORE
+   SERVE-RESENT
+   WAIT-COUNT same 1+ = ASSERT
+   LINES before 2 + = ASSERT
+   10 LOOKS
+   SENDS-SINCE 2 = ASSERT
+   LINES before 2 + = ASSERT
+   KEY$ STORE
+   AWAIT-CODE 0= ASSERT
+   M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   SENDS-SINCE 3 = ASSERT
+   s" requested_tier" RECORDED NULL-IS
+   KEY$ STORE
+   TEST-RECORDER
+   false M MODEL:TIER-RESEND!
+   s" " M MODEL:SERVICE-TIER!
+   60000 M MODEL:RESEND-WAIT! ;
+
+
+\ The looks come 1 s, then 2 s apart, and from 1 s again once another key was
+\ refused. A CANCEL while the call waits lands it E-CANCELLED with no request.
+: KEY-LOOKS-CUT ( -- )
+   60000 M MODEL:RESEND-WAIT!
+   0 1000 1 REST-IS
+   [: REJECTED-LINE ;] [: STORE ;] REFUSED-START {: before:n :}
+   1000 LOOKS-IN
+   2000 LOOKS-IN
+   WRONG2$ STORE
+   SERVE-RESENT
+   1000 LOOKS-IN
+   before 2 SENT-TIMES
+   M MODEL:CANCEL ASSERT
+   M MODEL:SERVE ASSERT
+   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   M MODEL:RESEND-DUE 0= ASSERT
+   SENDS-SINCE 2 = ASSERT
+   RECORDS-SINCE 3 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS
+   LINES before 2 + = ASSERT ;
+
+
+\ A key the provider does not know, told with a 401, a stream's error event or
+\ a failed response, is sent once and waited out (KEY-WAITS). A new START
+\ sends it again.
 : KEY-MENDED ( -- )
    SERVICE$ ACCOUNT$ M MODEL:API-KEY!
-   [: REJECTED-LINE ;] [: s" rejected-key" STORE ;] [: KEY$ STORE ;] 1
+   [: REJECTED-LINE ;] [: STORE ;] KEY-WAITS
+   [: EVENT-KEY-LINE ;] [: STORE s" error-key" MODEL-PEER:FAIL-NEXT ;] KEY-WAITS
+   [: FAILED-KEY-LINE ;] [: STORE s" failed-key" MODEL-PEER:FAIL-NEXT ;] KEY-WAITS
+   KEY-STORE-AWAY
+   KEY-LOOK-THROWN
+   KEY-BACK
+   KEY-LOOKS-CUT
+   0 1000 1 REST-IS
+   [: REJECTED-LINE ;] [: STORE ;] REFUSED-START drop
+   M MODEL:CANCEL ASSERT
+   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   SENDS-SINCE 1 = ASSERT
+   KEY$ STORE
+   [: ADDRESS-LINE ;] [: s" http-address" MODEL-PEER:FAIL-NEXT ;] [: ;] 1
    RESTS-TWICE
-   [: EVENT-KEY-LINE ;] [: s" error-key" KEY-TOLD ;] [: KEY$ STORE ;] 1
+   [: FORBIDDEN-LINE ;] [: s" forbidden" MODEL-PEER:FAIL-NEXT ;] [: ;] 1
    RESTS-TWICE
-   [: FAILED-KEY-LINE ;] [: s" failed-key" KEY-TOLD ;] [: KEY$ STORE ;] 1
-   RESTS-TWICE
-   LOG$ s" rejected-key" STR:CONTAINS? 0= ASSERT
-   LOG$ KEY$ STR:CONTAINS? 0= ASSERT
    FIXTURE-KEY ;
 
 
@@ -5493,7 +5801,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 \ With RESEND-WAIT! on, a send that fails for want of the transport or the
 \ key's store rests, its one line a rest line. So does one the provider
 \ refuses for its account or key, a spent quota (a 429 or an error in a
-\ stream) or a rejected key (a 401, a 403 or an error in a response), and one
+\ stream) or a rejected key (KEY-MENDED), and one
 \ whose key store refuses the read, until a person has settled it. A missing
 \ key and a store that is not set up settle after no send with their one error
 \ line, as do a model the provider does not serve (a 404, or a 403 coded
@@ -5528,11 +5836,6 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    RESTS-TWICE
    KEY-MENDED
    LATE-ALERT
-   s" forbidden" MODEL-PEER:FAIL-NEXT
-   s" error" s" MODEL:E-KEY key service " KEY-NOTED
-   KEY-ACCOUNT$ SB-APPEND s" : rejected by the provider status 403 in # ms" SB-APPEND
-   s" key" PERSON+
-   1 RESTS-ON
    KEY-SERVICE$ s" missing" M MODEL:API-KEY!
    s" error" s" MODEL:E-KEY key service " KEY-NOTED
    s" missing: not found" SB-APPEND PLACE+
@@ -5807,6 +6110,26 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    s" outcome" RECORDED s" cancelled" STR-IS ;
 
 
+\ A REQUEST-STOP from another task while the call waits for another key wakes
+\ the AWAIT parked on it, which lands it E-CANCELLED with a cancelled record.
+: KEY-STOP ( -- )
+   M MODEL:CLOSE SETUP
+   SERVICE$ ACCOUNT$ M MODEL:API-KEY!
+   NOTE$ M MODEL:LOG-NOTE!
+   60000 M MODEL:RESEND-WAIT!
+   0 1000 1 REST-IS
+   [: REJECTED-LINE ;] [: STORE ;] REFUSED-START {: before:n :}
+   1000 LOOKS-IN
+   DRAIN-HINTS
+   ['] STOP-WORK-LATER WORK-TASK TASK:ACTIVATE
+   [: 0= ;] AWAIT-WOKEN
+   SENDS-SINCE 1 = ASSERT
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS
+   LINES before 1+ = ASSERT
+   KEY$ STORE ;
+
+
 \ A line naming a resend, whatever SB holds.
 : RESEND-LINE? ( str str -- bool ) drop s" before resend" STR:CONTAINS? ;
 \ REQUEST-LAST as a send in flight fails 503 under RESEND-WAIT!: no rest
@@ -5868,13 +6191,13 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 \ REQUEST-LAST runs in the journal get of the LAST-AT-th send.
 variable LAST-GETS
 variable LAST-AT
-: LAST-GET ( n str ^n -- bool )
+: LAST-GET ( n str ^VEC:vector<u8> -- bool )
    drop drop drop
    1 LAST-GETS +!
    LAST-GETS @ LAST-AT @ = if M MODEL:REQUEST-LAST then
    false ;
 \ REQUEST-LAST in a journal get that hits lands the call E-CANCELLED.
-: LAST-HIT ( n str ^n -- bool ) M MODEL:REQUEST-LAST JOURNAL-GET ;
+: LAST-HIT ( n str ^VEC:vector<u8> -- bool ) M MODEL:REQUEST-LAST JOURNAL-GET ;
 : REPLAY-LAST ( -- )
    RENEW
    false JOURNAL-READY !
@@ -6163,7 +6486,7 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
 
 \ As TIER-LOST-WAKE, but M's journal get at START lets the reply go and lands
 \ call 1: the park after M's START returns at once.
-: GATE-GET ( n str ^n -- bool ) drop drop drop GATE-WAIT false ;
+: GATE-GET ( n str ^VEC:vector<u8> -- bool ) drop drop drop GATE-WAIT false ;
 : START-LOST-WAKE ( -- )
    1 SETUP-CALL
    false GATE-OPENED !
@@ -6969,12 +7292,12 @@ variable COUNTED-U
    M MODEL:EMBEDDING-CONFIG$ s" base_url" MEMBER want STR-IS ;
 
 
-: OPENAI-GET ( n str ^n -- bool )
+: OPENAI-GET ( n str ^VEC:vector<u8> -- bool )
    {: ctx:n input:str out:^ :}
    input s" configuration" MEMBER
    s" endpoint" FOUND
    s" https://api.openai.com/v1/responses" STR-IS
-   JOURNAL-RECORD JOURNAL-RECORD-U @ BUF:N>BLEN out BUF:REPLACE
+   JOURNAL-RECORD JOURNAL-RECORD-U @ >str out VEC:APPEND
    true ;
 
 
@@ -7680,7 +8003,8 @@ variable KEY-U
    CUT-REST HALT-AT-DUE CANCELLED-TWICE
    LOOKUP-FAULT PUT-FAULT CUT-KEY PROVIDER-KEY
    WHAT-RESTS UNRECORDED-REST RESTS-AGAIN RETRY-AFTER-REST EVENT-REST SLOW-BODY
-   FIRST-REST SLOW-DOWN STOP-REST LAST-REST QUOTA-STOP LAST-SENT-REST
+   FIRST-REST SLOW-DOWN STOP-REST LAST-REST QUOTA-STOP KEY-STOP
+   LAST-SENT-REST
    M MODEL:CLOSE
    SETUP ITEM-TURNS ITEM-ORDER ITEMS-ONLY ITEM-REJECTIONS PINNED
    M MODEL:CLOSE

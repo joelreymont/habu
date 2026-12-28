@@ -400,7 +400,7 @@ TYPED-VARIABLE URL-TEXT ^VEC:vector<u8>
 : STORE-WRITE ( str str str -- ) 2drop drop SECRET:E-CONFIG throw ;
 : STORE-ERASE ( str str -- bool ) 2drop SECRET:E-CONFIG throw ;
 
-: MISSES ( n str ^n -- bool ) drop 2drop false ;
+: MISSES ( n str ^VEC:vector<u8> -- bool ) drop 2drop false ;
 : NO-PUT ( n str str -- ) 2drop drop ;
 
 \ A chat with OWN-LEN bytes of its own, sent on the call.

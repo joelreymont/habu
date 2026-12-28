@@ -244,11 +244,13 @@ public
 \ relay, mounts it in a sandboxed iframe, answers its host requests or
 \ relays them, and calls the tool once the app page is initialized,
 \ posting its result to it. Each load of the page calls the tool, and again
-\ when the call failed, so it must be one that may be called again. A relative
-\ relay URL is resolved against the page's. The app page, an iframe's srcdoc, inherits the page's
+\ when the call failed, so it must be one that may be called again. When the
+\ relay answers 401, the page GETs its own address and goes on with the relay
+\ URL of the page that answers. A relative relay URL is resolved against the
+\ page's. The app page, an iframe's srcdoc, inherits the page's
 \ Content-Security-Policy, so a policy sent with the page allows inline
-\ scripts and all the app page needs. A value that is not XML text is
-\ rejected and appends nothing.
+\ scripts and all the app page needs, and its connect-src the page's origin.
+\ A value that is not XML text is rejected and appends nothing.
 : TAB-PAGE+ ( str str str str ^VEC:vector<u8> -- )
    [: TAB-ESCAPED ;] ARENA:WITH ;
 

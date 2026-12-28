@@ -1,14 +1,15 @@
 \ db-serve-test.f - DB:SERVE over a unix socket in TEST-SOCKET:DIR, each
 \ session on a task of the
 \ test's that accepts one connection, driven by a raw-frame client of the
-\ test's own that speaks protocol 4 over page version 2: a create, its HELLO
+\ test's own that speaks protocol 5 over page version 2: a create, its HELLO
 \ partly in the early bytes, over a pages file a create cut short left with
 \ no root, then an attach; a second attach refused busy,
 \ then granted once the first connection has ended; a HELLO of another
 \ protocol, one of another protocol and a length no HELLO of this one has,
 \ and one of another page version each refused with the server's
-\ numbers; a bad name refused; PIN answered with the root file's record and
-\ FETCH of FETCH-PAGES pages with the pages file's bytes; UNPIN, after which
+\ numbers, as is a HELLO of protocol 1, 2 or 4; a bad name
+\ refused; PIN answered with the root
+\ file's record and FETCH of FETCH-PAGES pages with the pages file's bytes; UNPIN, after which
 \ a FETCH of its token is a violation, as is a FETCH past its pin's end and
 \ one of more than FETCH-PAGES pages, each ending the
 \ session, which the client reads as the end of stream; a connection
@@ -32,7 +33,8 @@
 \ SEALED), each give back the store's lock, every pin's descriptor and
 \ map, and the turn: a new attach is granted a TURN; so does a session's
 \ task halted and killed as HTTP:STOP halts and kills it, at once, its end
-\ line naming the halt.
+\ line naming the halt, one halted while its client reads none of the
+\ FETCHED it asked for included.
 \ The server's stop: an idle pinned session whose stopping test answers
 \ true, woken as HTTP:STOP's WAKE-LIVE wakes it, ends well within the
 \ stop's grace, releases everything and logs its end at info as at the
@@ -59,7 +61,10 @@
 \ random operations and their oracle, with bodies and a collection under a
 \ pinned snapshot, run through sessions on a local store and on beta
 \ attached, both agreeing with the oracle and every answer the same;
-\ START-GC on it is E-STATE; a second ATTACH answers false, then true once
+\ START-GC on it is E-STATE; bodies longer than a FETCH block, put before
+\ beta was attached, read whole under a snapshot once other commits put
+\ others at their keys and a collection dropped them, and those others read
+\ after it; a second ATTACH answers false, then true once
 \ the first DETACHes, which closes its caches, after which SNAPSHOT, WRITE,
 \ START-GC and DETACH on it are E-STATE, and once configured as a local
 \ store it reads again; a local database configured with empty paths is
@@ -173,7 +178,7 @@ EXPORT DB:COMMITTED-END
 
 $7F000001 constant LOOPBACK
 \ The wire this client speaks.
-4 constant PROTOCOL
+5 constant PROTOCOL
 2 constant PAGE-VERSION
 1 constant HELLO-KIND
 2 constant WELCOME-KIND
@@ -194,9 +199,11 @@ $5A4250524F4F5431 constant ROOT-MAGIC
 \ The one entry of each leaf page the writer cases send.
 5 constant LEAF-KEY
 55 constant LEAF-VALUE
-\ The most slots a FETCH asks for and a PAGES holds, and one more.
-8 constant FETCH-PAGES
-FETCH-PAGES 1+ constant MOST-PAGES
+\ The most slots a FETCH asks for.
+128 constant FETCH-PAGES
+\ The most slots a PAGES holds, and one more.
+8 constant CHUNK-PAGES
+CHUNK-PAGES 1+ constant MOST-PAGES
 1 constant ATTACH-OP
 2 constant CREATE-OP
 1 constant MISMATCH-REASON
@@ -209,6 +216,8 @@ FETCH-PAGES 1+ constant MOST-PAGES
 \ server reads past the request: the head and part of the body.
 9 constant EARLY-BYTES
 1048576 constant FILE-CAP
+
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
 variable LISTENER
 variable CLIENT       \ the client's connection
@@ -417,10 +426,10 @@ TYPED-VARIABLE STORE DB:database
    ANSWER 16 T= COMMITTED-KIND T= 0 BODY@ id T= 8 BODY@ ;
 : END-FRAME ( -- ) END-KIND 0 HEAD! 5 SEND ;
 
-\ Bodies across more pages than FETCHED streams at once, and plain values
+\ Bodies across more pages than one FETCH asks for, and plain values
 \ at keys below 0, where a store holding bodies takes them.
 : SEED ( -- )
-   [: 14 1 do i 41 BODY-BYTES 4096 >str DB:PUT-BODY loop
+   [: 20 1 do i 41 BODY-BYTES 4096 >str DB:PUT-BODY loop
       200 100 do i negate i 7 * DB:PUT loop ;] DB:WITH-TRANSACTION ;
 
 \ This process's descriptors on alpha's pages file, read through
@@ -587,7 +596,7 @@ HB-TARGET-LINUX? 0= [if]
    s" PAGES with a page failing SEALED" T-LABEL
    OPENED REC-END @ 1+ 1 REC-END @ 1+ PAGES
    UNCHANGED
-   s" PAGES of more than FETCH-PAGES slots" T-LABEL
+   s" PAGES of more than CHUNK-PAGES slots" T-LABEL
    OPENED REC-END @ 1+ MOST-PAGES 0 PAGES
    UNCHANGED ;
 \ The session's end left no descriptor or map of the pages file, and a new
@@ -608,8 +617,8 @@ HB-TARGET-LINUX? 0= [if]
    FIRST-TASK ATTACH WELCOMED
    61 PINNED drop 62 GRANTED drop
    REC-END @ {: end:n :}
-   end 1+ FETCH-PAGES 0 PAGES
-   end FETCH-PAGES + 1+ FETCH-PAGES end FETCH-PAGES 2 * + PAGES
+   end 1+ CHUNK-PAGES 0 PAGES
+   end CHUNK-PAGES + 1+ CHUNK-PAGES end CHUNK-PAGES 2 * + PAGES
    ENDED HANG-UP FIRST-TASK JOINED RELEASED ;
 \ A session pinned and holding the turn, its task halted and killed as
 \ HTTP:STOP does a connection's: before its client reads anything, the end
@@ -627,6 +636,30 @@ HB-TARGET-LINUX? 0= [if]
    FILE len >str s" ended by a halt of its task" STR:COUNT-SUB 1 T=
    CLIENT @ HELD !  RELEASED  HELD @ CLIENT !
    ENDED HANG-UP ;
+\ FETCHes a client sends at once, their answers, 1 MiB, more than its
+\ socket holds.
+16 constant UNREAD-FETCHES
+\ The answer bytes the client's socket holds unread.
+: UNREAD ( -- n )
+   CONN TCP4:UNREAD MATCH TCP4:queue-result
+      queued OF BLEN>N ENDOF
+      failed OF drop s" the socket's unread bytes could not be asked" STOP ENDOF
+   ;MATCH ;
+\ Whether some have come and 20 ms bring no more: the server's send waits
+\ for room.
+: STALLED? ( -- bool )
+   UNREAD {: had:n :} 20 >MS TASK:SLEEP  had 0 > UNREAD had = and ;
+\ A pinned session whose client sends UNREAD-FETCHES FETCHes and reads
+\ none of their answers, its task halted and killed once its send waits for
+\ room, ends, so KILL returns, and RELEASED holds.
+: UNREAD-HALT-CASE ( -- )
+   s" a halt ends a session whose client reads none of its FETCHED" T-LABEL
+   FIRST-TASK ATTACH WELCOMED
+   83 PINNED {: token:n :} KEEP
+   UNREAD-FETCHES 0 do 84 i + token 1 FETCH-PAGES FETCH loop
+   [: STALLED? ;] TEST-WAIT:POLL
+   FIRST-TASK TASK:HALT FIRST-TASK TASK:KILL
+   CLIENT @ HELD !  RELEASED  HELD @ CLIENT !  HANG-UP ;
 \ A SERVE-STOPPABLE session on FIRST-TASK attached, the stop not yet asked.
 : ATTACH-STOPPABLE ( -- )
    0 STOP-ASKED !
@@ -719,7 +752,12 @@ HB-TARGET-LINUX? 0= [if]
 \ A HELLO of protocol and page version whose body is those numbers alone.
 : NUMBERS-HELLO ( n n -- ) {: protocol:n version:n :}
    HELLO-KIND 16 HEAD! protocol 0 FIELD! version 8 FIELD! 21 SEND ;
+\ An attach by a client of an earlier protocol on page version version.
+: EARLIER ( n n -- ) {: protocol:n version:n :}
+   protocol version ATTACH-OP s" alpha" MISMATCH-REASON REFUSED-CASE ;
 : REFUSALS ( -- )
+   s" earlier protocols refused: 1 and 2 on page version 1, 4 on 2" T-LABEL
+   1 1 EARLIER  2 1 EARLIER  4 2 EARLIER
    s" another protocol refused" T-LABEL
    PROTOCOL 1+ PAGE-VERSION ATTACH-OP s" alpha" MISMATCH-REASON REFUSED-CASE
    s" another protocol's HELLO of a length no HELLO of this one has refused" T-LABEL
@@ -854,8 +892,8 @@ HB-TARGET-WINDOWS? [if] : OWN-UID ( -- n ) 0 ; [then]
 : SERVE-CLOSED ( -- )
    ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
    conn TCP4:CLOSE OK? 0 TASK:RETURN ;
-\ A server of protocol 1: the upgrade granted, then HELLO for beta refused
-\ as a mismatch, naming protocol 1 on page version 1.
+\ A server of protocol 2: the upgrade granted, then HELLO for beta refused
+\ as a mismatch, naming protocol 2 on page version 1.
 : SERVE-MISMATCH ( -- )
    ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
    conn RESPONSE$ WRITE-ALL
@@ -867,7 +905,7 @@ HB-TARGET-WINDOWS? [if] : OWN-UID ( -- n ) 0 ; [then]
    ;MATCH
    READ-OUT c@ HELLO-KIND T=  READ-OUT 13 + LE:U64@ PAGE-VERSION T=
    REFUSED-KIND >U8 READ-OUT c!  17 READ-OUT 1 + LE:U32!  MISMATCH-REASON >U8 READ-OUT 5 + c!
-   1 READ-OUT 6 + LE:U64!  1 READ-OUT 14 + LE:U64!
+   2 READ-OUT 6 + LE:U64!  1 READ-OUT 14 + LE:U64!
    conn READ-OUT 22 >str WRITE-ALL
    conn TCP4:CLOSE OK? 0 TASK:RETURN ;
 
@@ -1149,6 +1187,41 @@ create LONG-AT 200 allot
    HB-TARGET-LINUX? if CACHE-FDS 0 > TTRUE then
    s" START-GC on an attached database" T-LABEL
    [: SERVED DB:START-GC ;] DB:E-STATE TTHROWSQ ;
+\ LONG-BODIES bodies from LONG-KEY on, each longer than a FETCH block's 64
+\ KiB; a pass's bytes repeat at no power of two, so none of its blocks or
+\ pieces is another's.
+1101 constant LONG-KEY
+3 constant LONG-BODIES
+: LONG-SIZE ( n -- n ) LONG-KEY - 1+ 70000 * ;
+: LONG-FILL ( n n -- ) {: key:n pass:n :}
+   key LONG-SIZE 0 ?do i 251 mod key + pass 7 * + 255 and >U8 FILE i + c! loop ;
+: LONG-PUTS ( n -- ) {: pass:n :}
+   LONG-KEY LONG-BODIES + LONG-KEY do
+      i pass LONG-FILL  i 3 FILE i LONG-SIZE >str DB:PUT-BODY
+   loop ;
+: LONG-READ ( n n -- ) {: key:n pass:n :}
+   key DB:GET TTRUE {: pos:n :}
+   key pos IN FILE-CAP DB:READ-BODY {: kind:n size:n :}
+   kind 3 T=  size key LONG-SIZE T=
+   key pass LONG-FILL  IN size >str FILE size >str STR:= TTRUE ;
+: LONG-READS ( n -- ) {: pass:n :}
+   LONG-KEY LONG-BODIES + LONG-KEY do i pass LONG-READ loop ;
+: LONG-PASS ( n -- ) {: pass:n :}
+   SERVED [: [: pass LONG-PUTS ;] DB:UPDATE ;] DB:WITH-SESSION ;
+\ In a snapshot of pass 1: passes 2 to 4 committed and beta collected, then
+\ pass 1 read, its slots fetched only now.
+: LONG-HELD ( -- )
+   BETA-ROOT$ ROOT-TOKEN {: before:n :}
+   5 2 do i LONG-PASS loop
+   HOLDER DB:START-GC
+   [: BETA-ROOT$ before WAIT-CUTOVER 1 LONG-READS ;] [: HOLDER DB:STOP-GC ;] finally ;
+: LONG-CASE ( -- )
+   s" bodies longer than a FETCH block read under a snapshot" T-LABEL
+   1 LONG-PASS
+   SERVED DB:DETACH FIRST-TASK JOINED  FIRST-TASK SERVED ATTACH-AS TTRUE
+   SERVED [: [: LONG-HELD ;] DB:SNAPSHOT ;] DB:WITH-SESSION
+   s" and those put after it" T-LABEL
+   SERVED [: [: 4 LONG-READS ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;
 \ A second attach of beta answers false; true once the first detaches.
 : BUSY-ATTACH-CASE ( -- )
    s" a second ATTACH of beta answers false" T-LABEL
@@ -1429,7 +1502,7 @@ variable MARK-SEEN    \ what its wait answered
    ['] SERVE-MISMATCH FIRST-TASK TASK:ACTIVATE
    [: ROUTE s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: refused:n :}
    refused REASON:TEXT$
-   s" protocol 1 on page version 1, this client protocol 4 on page version 2"
+   s" protocol 2 on page version 1, this client protocol 5 on page version 2"
    STR:COUNT-SUB 1 T=
    refused DB:E-SESSION T=
    FIRST-TASK JOINED ;
@@ -1992,7 +2065,7 @@ variable VIA-UNIX     \ 1 when the route's request came over the unix socket
    s" theta" STORE-DIR$ FS:EXISTS? TFALSE ;
 : ATTACH-CASES ( -- )
    CLIENT-SETUP SOCK$ OWN-UID 1+ s" /client-store" STRANGER ROUTE!
-   CREATE-SERVED-CASE ROUTE-CASES ORACLE-CASE BUSY-ATTACH-CASE
+   CREATE-SERVED-CASE ROUTE-CASES ORACLE-CASE LONG-CASE BUSY-ATTACH-CASE
    EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE AWAIT-MARK-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE HALT-PAGES-CASE
    HALT-CLEANUP-CASE KILLED-CASE REFUSED-ATTACH-CASES SILENT-CASES
    LOST-CASE
@@ -2021,7 +2094,7 @@ variable VIA-UNIX     \ 1 when the route's request came over the unix socket
    FETCH-CASE BUSY-CASE UNPIN-CASE
    DROP-CASE PAST-END-CASE FETCH-CAP-CASE
    COMMIT-CASE ABORT-CASE JOIN-CASE WAIT-CASE CHECK-CASES HOLD-DROP-CASE PAGES-THROW-CASE
-   HALT-CASE STOP-CASE HOLD-STOP-CASE STOP-FRAME-CASE OLD-CASE
+   HALT-CASE UNREAD-HALT-CASE STOP-CASE HOLD-STOP-CASE STOP-FRAME-CASE OLD-CASE
    REFUSALS RELEASE-CASE
    HB-TARGET-WINDOWS? 0= if ATTACH-CASES then
    LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER OK? ;

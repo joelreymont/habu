@@ -57,6 +57,8 @@ FUNCTION: MACH-SEM-TIMEDWAIT semaphore_timedwait ( n n -- i32 ) ;FUNCTION
 FUNCTION: NANOSLEEP-CALL nanosleep ( ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SCHED-YIELD-CALL sched_yield ( -- i32 ) ;FUNCTION
 FUNCTION: MUNMAP-CALL munmap ( ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: MADVISE-CALL madvise ( ^u8 n i32 -- i32 ) ;FUNCTION
+4 constant MADV-DONTNEED   \ Linux's, include/uapi/asm-generic/mman-common.h
 
 \ pthread_create writes the pthread_t into the TCB's THREAD cell and passes the
 \ TCB to the entry (TASK-ABI's code address, null attribute); pthread_join
@@ -200,10 +202,16 @@ $80 constant LOCK-BYTES
 : UNMAP ( str -- n )
    dup STR:DATA swap STR:LEN MUNMAP-CALL LIBC-RC ;
 
-\ Maps fresh anonymous read-write pages over the span at its address and
-\ length: the kernel takes the old pages back and the new ones read as zero.
-\ The engine's mmap keeps no cause, so a failure answers -1.
+\ Gives back the pages of the span at its address and length, so they read as
+\ zero at their next touch; a failure answers -1. On Linux madvise
+\ MADV_DONTNEED drops them and they stay mapped: a failure leaves the mapping
+\ whole. macOS's MADV_DONTNEED need not zero them, so there fresh anonymous
+\ read-write pages are mapped over the span; the engine's mmap keeps no cause.
 : REMAP ( str -- n )
+   HB-TARGET-LINUX? if
+      dup STR:DATA swap STR:LEN MADV-DONTNEED MADVISE-CALL 0= if 0 exit then
+      -1 exit
+   then
    dup STR:DATA PTR>N swap STR:LEN {: at:n len:n :}
    at len MEM-PROT-RW MEM-MAP-PRIVATE-ANON-FIXED MEM-ANON-FD MEM-OFF-ZERO mmap
    at = if 0 exit then

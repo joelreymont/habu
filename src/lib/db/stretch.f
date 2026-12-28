@@ -53,9 +53,11 @@ STRUCTURE survivor DERIVE addr
 private
 
 \ ---- the stretch as it is read
-\ Room for less than a piece still wanted and the slots one read takes, as many
-\ as a served handle can ask for at once (FETCHED).
-PIECE-BYTES FETCH-PAGES PAGE-BYTES * + constant WINDOW-ROOM
+\ The slots one read takes, 4 KiB. A served handle's come from its cache, which
+\ FETCHED fills FETCH-PAGES at a time.
+8 constant READ-PAGES
+\ Room for less than a piece still wanted and the slots of one read.
+PIECE-BYTES READ-PAGES PAGE-BYTES * + constant WINDOW-ROOM
 STRUCTURE reader DERIVE addr
    FIELD from n      \ the place of the window's first byte
    FIELD next n      \ of the first slot not read yet
@@ -73,7 +75,7 @@ HEAP READERS reader
    r READER-NEXT @ {: next:n :}
    at r WINDOW-AT r READER-WINDOW span> drop next at - BYTE-COPY
    at r READER-FROM !
-   r READER-END @ next - PAGE-BYTES / FETCH-PAGES min {: count:n :}
+   r READER-END @ next - PAGE-BYTES / READ-PAGES min {: count:n :}
    next PAGE-BYTES / count next r WINDOW-AT READ-SLOTS
    next count PAGE-BYTES * + r READER-NEXT ! ;
 \ The len bytes at `at`, a piece's at most, lent until the next ones are asked
