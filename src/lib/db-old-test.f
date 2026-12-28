@@ -10,7 +10,8 @@
 \ take for its own page. Every other open of such a store is DB:E-FORMAT and
 \ leaves the selected pages and root as they are, even beside an open that reads
 \ it and in the place of that one, and DB:OLD-SNAPSHOT of a store of this form
-\ is too.
+\ is too. So is every open, OLD-SNAPSHOT's too, of a store whose bodies end in
+\ a fill without a check.
 \ Run: bin/hb --load src/lib/db-old-test.f
 require src/lib/test/assert.f
 require src/lib/db.f
@@ -114,10 +115,13 @@ variable CAP            \ the room READ-LONG gives: less than LONG-LEN reads the
 : LONG-HERE? ( -- bool )
    READS? GOT @ VEC:BYTES LONG-KEY LONG-LEN true DB-OLD-CASE:BODY-OF STR:= and ;
 : PAGE-AT ( n -- ^u8 ) PAGE-BYTES * HEAD-AT + IMAGE + ;
+\ The check of a root record, or a page of its form, of len bytes, put in its
+\ last 8.
+: SEALED ( ^u8 n -- ) {: p:^u8 len:n :}
+   $CBF29CE484222325 len 8 - 0 do p i + c@ xor $100000001B3 * loop
+   p len + 8 - LE:U64! ;
 \ Page k of LONG-KEY's body given the check of its form.
-: SEAL ( n -- ) PAGE-AT {: p:^u8 :}
-   $CBF29CE484222325 PAGE-BYTES 8 - 0 do p i + c@ xor $100000001B3 * loop
-   p PAGE-BYTES + 8 - LE:U64! ;
+: SEAL ( n -- ) PAGE-AT PAGE-BYTES SEALED ;
 variable HURT           \ the page of the body FLIP changes
 : FLIP ( n n -- ) {: at:n bit:n :}
    HURT @ PAGE-AT at + dup c@ 1 bit lshift xor >U8 swap c! ;
@@ -232,6 +236,12 @@ create OTHER PATH-CAP allot
    [: STORE [: [: ;] DB:UPDATE ;] DB:WITH-SESSION ;] DB:E-FORMAT TTHROWSQ
    ['] ANOTHER DB:E-FORMAT TTHROWS
    ['] UNCHANGED EACH-FILE ;
+\ The root of a store of this form given the version of the form whose fill had
+\ no check.
+: UNSEALED ( -- )
+   PATHS nip {: root:str :}
+   root IMAGE IMAGE-CAP FS:READ-ALL {: len:n :}
+   4 IMAGE 8 + LE:U64!  IMAGE len SEALED  root IMAGE len >str FS:WRITE-ALL ;
 : NEW-FORM-CASE ( -- )
    s" a store of this form is refused as one of the form before" T-LABEL
    DIR$ FS:REMOVE-TREE  DIR$ FS:MAKE-DIR  DIR$ STORE-IN
@@ -242,7 +252,9 @@ create OTHER PATH-CAP allot
    STORE [: [: [: 1 dup POSITION NULL-PTR 0 DB:OLD-READ-BODY 2drop ;]
       DB:E-STATE TTHROWSQ
       [: [: 2drop drop ;] DB:OLD-EACH ;] DB:E-STATE TTHROWSQ ;] DB:SNAPSHOT ;]
-   DB:WITH-SESSION ;
+   DB:WITH-SESSION
+   s" a store whose fill has no check is refused by every open" T-LABEL
+   UNSEALED REFUSALS [: [: ;] READ-OLD ;] DB:E-FORMAT TTHROWSQ ;
 : KEPT-CASES ( -- )
    s" a store never collected reads whole" T-LABEL
    s" test/fixtures/db-old/open" false WHOLE

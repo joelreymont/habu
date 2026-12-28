@@ -153,11 +153,13 @@ private
 \ PAGE-BYTES, so above 0. It is its head (owner, kind and length, by UINT!),
 \ its bytes and zeros to the next 8 bytes, cut into pieces of PIECE-BYTES, the
 \ last one shorter, each ending in its own check word (PIECE-CHECK). The
-\ bodies of a commit follow one another, and zeros fill their last slot. The
-\ scratch overflow slot is cleared and never persisted.
+\ bodies of a commit follow one another, and a fill takes what they leave of
+\ their last slot: zeros, and in its last 8 bytes their check at their own
+\ place (FILL-CHECK). The scratch overflow slot is cleared and never persisted.
 \ A root record's version says the form: VERSION on a store without bodies,
 \ BODY-VERSION on one with them. One of an earlier form's versions is E-FORMAT
-\ at its open (ADMIT-ROOT), OLD-SNAPSHOT's to read aside.
+\ at its open (ADMIT-ROOT): RECORD-VERSION's and COMPACT-RECORD-VERSION's,
+\ bodies in pages, are OLD-SNAPSHOT's to read aside; 4's fill had no check.
 \ A tree page's version says which check it carries (CHECK-DUE): PAGE-VERSION
 \ on every page written, VERSION on those of a store from before it, which are
 \ kept as they are.
@@ -170,7 +172,7 @@ $5A4250524F4F5431 constant ROOT-MAGIC
 1 constant VERSION
 2 constant RECORD-VERSION
 3 constant COMPACT-RECORD-VERSION
-4 constant BODY-VERSION
+5 constant BODY-VERSION
 512 constant PAGE-BYTES
 4096 constant PIECE-BYTES
 PIECE-BYTES 8 - constant PIECE-ROOM
@@ -931,9 +933,14 @@ PAGE-BYTES 1 cells / constant PAGE-WORDS
 \ The check of a tree page of PAGE-VERSION.
 : PAGE-CHECK ( ^u8 -- n ) PAGE-WORDS 1- 0 0 WORDS-CHECK ;
 \ That of the piece of a body at place (MARKED), len bytes, a multiple of 8,
-\ before its check: one of another store or place never passes for it.
+\ before its check. One of another place of the store, or of another store at
+\ this place, never passes for it; one of another store and place passes only
+\ where two checks agree by chance.
 : PIECE-CHECK ( ^u8 n n -- n ) {: p:^ len:n place:n :}
    p len 8 / TREE-ID @ place WORDS-CHECK ;
+\ The check of the fill at place, whose len bytes before it are zeros; its
+\ first byte is 0, as no body's is.
+: FILL-CHECK ( ^u8 n n -- n ) PIECE-CHECK 8 lshift ;
 
 : FRAME ( n -- ^u8 )
    dup HEIGHT-LIMIT >= if E-CORRUPT throw then FRAME-BYTES * FRAMES + ;
@@ -1334,9 +1341,10 @@ HB-TARGET-LINUX? 0= [if]
 
 \ Whether a root record's version says this form.
 : FORM? ( n -- bool ) dup VERSION = swap BODY-VERSION = or ;
-\ A root of version, no FORM?, is one of an earlier form, OLD-SNAPSHOT's alone.
+\ A root of version, no FORM?, is one of an earlier form, which no open but
+\ OLD-SNAPSHOT's takes; that one refuses what it cannot read.
 : OLD-FORM ( n -- ) {: version:n :}
-   version RECORD-VERSION <> version COMPACT-RECORD-VERSION <> and if E-CORRUPT throw then
+   version RECORD-VERSION < version BODY-VERSION > or if E-CORRUPT throw then
    OLD-READ? if exit then
    REASON:OPEN s" the store whose root record is " REASON:APPEND ROOT$ REASON:APPEND
    s"  holds bodies in an earlier page form: open it with the release that wrote it, or carry it into a new store with a program that reads that form (DB:OLD-SNAPSHOT)"
@@ -1769,11 +1777,14 @@ HB-TARGET-LINUX? 0= [if]
    BODY-OUT len + BODY-OUT BODY-USED @ BYTE-COPY ;
 \ BEGIN LEAN GENERATED FLUSH-BODY
 : FLUSH-BODY ( fd -- ) {: f:fd :}
-   BODY-USED @ PAGE-BYTES 1- + PAGE-BYTES / {: slots:n :}
+   BODY-USED @ {: at:n :}  at PAGE-BYTES 1- + PAGE-BYTES / {: slots:n :}
    slots 0= if exit then
-   slots PAGE-BYTES * {: len:n :}
-   len BODY-USED @ ?do 0 BODY-OUT i + LE:U64! 8 +loop
-   len BODY-USED ! f slots WRITE-BODIES ;
+   slots PAGE-BYTES * 8 - {: last:n :}
+   at last <= if
+      last at ?do 0 BODY-OUT i + LE:U64! 8 +loop
+      BODY-OUT at + last at - OUT-AT at + FILL-CHECK BODY-OUT last + LE:U64!
+   then
+   last 8 + BODY-USED !  f slots WRITE-BODIES ;
 \ END LEAN GENERATED FLUSH-BODY
 
 \ The piece being written ended, and once a piece's bytes wait in BODY-OUT its

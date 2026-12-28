@@ -240,7 +240,7 @@ $9E3779B97F4A7C15 constant CHANGED
 : SPOILED ( n -- ) {: at:n :} at SPOIL SAVE-IMAGE REFUSED at SPOIL ;
 : DAMAGE-CASE ( -- )
    s" a word changed in the bodies' slots reads as E-CORRUPT" T-LABEL
-   \ 64 bytes a body, the zeros after the last one left.
+   \ 64 bytes a body, the fill after the last one left.
    BODIES 64 * BODY-ID SLOT-AT + BODY-ID SLOT-AT do i SPOILED 8 +loop
    s" a changed tree page's file reads as E-CORRUPT" T-LABEL
    PAGE-COUNT 1+ ID do i SLOT-AT 100 + SPOILED loop
