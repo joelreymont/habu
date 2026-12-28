@@ -1450,7 +1450,8 @@ SUITE fs-lock
 \ Library DB, the copy-on-write store: its commit table against spec/Db.tla's,
 \ Zen's tests of it, DB:BODY-RANGE's and DB:SERVE's, each E-PATH's stated
 \ issue and what a stretch of its file still holds, each on its own private
-\ directory, and the old room's rule, no file.
+\ directory, the old room's rule, no file, and the store after a power cut in
+\ a commit (off Linux that file does nothing).
 SUITE db
    src/lib/db-test.f
    src/lib/db-session-allocation-test.f
@@ -1473,6 +1474,7 @@ SUITE db
    src/lib/db-old-test.f
    src/lib/db/room-test.f
    src/lib/db/stretch-test.f
+   src/lib/db-crash-test.f
 ;SUITE
 
 \ DB:SERVE's and DB:ATTACH's processes, and a local writer's spill, killed
