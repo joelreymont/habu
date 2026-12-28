@@ -1787,10 +1787,11 @@ ES-SFPID @ wait-status 0 T=
 \ slot a from fd b and then slot b from fd a would hand both slots one pipe.
 s" spawn-fds-crossing-map" T-LABEL
 pipe 0 T=  ES-W1 !  ES-R1 !
-pipe 0 T=  ES-W2 !  ES-R2 !
-3 ES-FREE-FD ES-FA !  ES-FA @ 1+ ES-FREE-FD ES-FB !
-ES-FB @ 10 < TTRUE
+3 ES-FREE-FD ES-FA !
 ES-W1 @ ES-FA @ dup2 ES-FA @ T=  ES-W1 @ close
+pipe 0 T=  ES-W2 !  ES-R2 !
+ES-FA @ 1+ ES-FREE-FD ES-FB !
+ES-FB @ 10 < TTRUE
 ES-W2 @ ES-FB @ dup2 ES-FB @ T=  ES-W2 @ close
 ES-FB @ 1+ ES-SFUNMAP
 ES-FB @ ES-FA @ ES-SFMAP!  ES-FA @ ES-FB @ ES-SFMAP!
