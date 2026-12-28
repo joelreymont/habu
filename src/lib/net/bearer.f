@@ -2313,7 +2313,7 @@ private
 
 \ The entry for the scope and the assertion's SHA-256, handed out; the
 \ scratch holds the digest's context, then the digest, zero-filled after.
-: PERSON-ENTRY ( str str ^u8 NUM:alloc-byte-len -- ^entry )
+: PERSON-ENTRY ( str str ^u8 NUMBER:alloc-byte-len -- ^entry )
    drop {: scope:str a:str at:^ :}
    at SHA256-CTX-BYTES + {: dg:^ :}
    at a dg SHA256-IN

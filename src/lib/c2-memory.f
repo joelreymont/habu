@@ -11,14 +11,14 @@ split-str
 require src/lib/error.f
 require src/lib/task.f
 require src/lib/memory.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/heap.f
 require src/lib/vector.f
 
 package C2-MEM
 private
 
-CAST: INIT-LEN>N ( NUM:alloc-byte-len -- n )
+CAST: INIT-LEN>N ( NUMBER:alloc-byte-len -- n )
 
 0 constant CLOSED
 1 constant PENDING
@@ -32,7 +32,7 @@ CAST: INIT-LEN>N ( NUM:alloc-byte-len -- n )
 STRUCTURE append DERIVE addr
    FIELD next nullable<append>
    FIELD length n
-   FIELD disposer [ ^u8 NUM:alloc-byte-len -- ]
+   FIELD disposer [ ^u8 NUMBER:alloc-byte-len -- ]
 ;STRUCTURE
 
 : APPEND-HEADER-BYTES ( -- n ) [type] append width>n ;
@@ -44,7 +44,7 @@ STRUCTURE frame DERIVE addr
    FIELD prev n
    FIELD resource nullable<u8>
    FIELD length n
-   FIELD disposer [ ^u8 NUM:alloc-byte-len -- ]
+   FIELD disposer [ ^u8 NUMBER:alloc-byte-len -- ]
    FIELD original-bound n
    FIELD kind n
    FIELD append-head nullable<append>
@@ -142,7 +142,7 @@ CAST: >APPEND ( ^u8 -- ^append )
       ENDOF
    ;MATCH ;
 
-: RELEASE-APPEND-CHUNK ( ^u8 NUM:alloc-byte-len -- )
+: RELEASE-APPEND-CHUNK ( ^u8 NUMBER:alloc-byte-len -- )
    swap APPEND-HEADER-BYTES - swap MEM:RELEASE-BYTES ;
 
 : FIRST-ERROR ( n n -- n ) {: first:n rc:n :}
@@ -237,7 +237,7 @@ CAST: >APPEND ( ^u8 -- ^append )
    DEPTH-CELL @ 1+ dup DEPTH-CELL ! HEAD-CELL ! ;
 
 \ Straight-line, nonthrowing transfer immediately after MEM returns the pair.
-: RECORD ( ^u8 NUM:alloc-byte-len [ ^u8 NUM:alloc-byte-len -- ] -- )
+: RECORD ( ^u8 NUMBER:alloc-byte-len [ ^u8 NUMBER:alloc-byte-len -- ] -- )
    {: resource:^ size dispose :}
    HEAD-FRAME {: frame:^ :}
    resource NULLABLE:SOME frame FRAME-RESOURCE !
@@ -279,7 +279,7 @@ CAST: >NODE-CELL ( ^u8 -- ^^frame )
 \ Answers the new chunk's first free byte.
 : APPEND-CHUNK ( ^frame n -- ^u8 ) {: frame:^ record-bytes:n :}
    record-bytes APPEND-HEADER-BYTES + MEM-64K max
-   MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES {: bytes:^ length:NUM:alloc-byte-len :}
+   MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES {: bytes:^ length:NUMBER:alloc-byte-len :}
    bytes >APPEND {: chunk:^ :}
    \ Register ownership before any further fallible operation or yield.
    frame FRAME-APPEND-HEAD @ chunk APPEND-NEXT !
@@ -302,8 +302,8 @@ CAST: >NODE-CELL ( ^u8 -- ^^frame )
    then
    frame record-bytes APPEND-CHUNK ;
 
-: APPEND-BODY ( ^frame NUM:alloc-byte-len [ ^u8 NUM:alloc-byte-len -- ] -- str )
-   {: frame:^ size:NUM:alloc-byte-len dispose :}
+: APPEND-BODY ( ^frame NUMBER:alloc-byte-len [ ^u8 NUMBER:alloc-byte-len -- ] -- str )
+   {: frame:^ size:NUMBER:alloc-byte-len dispose :}
    size INIT-LEN>N {: bytes:n :}
    bytes APPEND-RECORD-BYTES {: record-bytes:n :}
    frame record-bytes APPEND-ROOM {: at:^ :}
@@ -316,7 +316,7 @@ CAST: >NODE-CELL ( ^u8 -- ^^frame )
    frame FRAME-APPEND-REMAIN @ record-bytes - frame FRAME-APPEND-REMAIN !
    at APPEND-HEADER-BYTES + bytes ;
 
-: APPEND ( ^frame NUM:alloc-byte-len [ ^u8 NUM:alloc-byte-len -- ] -- ^u8 n )
+: APPEND ( ^frame NUMBER:alloc-byte-len [ ^u8 NUMBER:alloc-byte-len -- ] -- ^u8 n )
    TASK:DEFER-ENTER
    [: APPEND-BODY ;] [: TASK:DEFER-LEAVE ;] finally ;
 
@@ -338,7 +338,7 @@ CAST: >NODE-CELL ( ^u8 -- ^^frame )
 : INIT-RESTORE ( R str -- R str )
    drop INIT-BOUND-CELL @ ;
 
-: ACQUIRE-BYTES ( NUM:alloc-byte-len [ ^u8 NUM:alloc-byte-len -- ] -- ^u8 NUM:alloc-byte-len )
+: ACQUIRE-BYTES ( NUMBER:alloc-byte-len [ ^u8 NUMBER:alloc-byte-len -- ] -- ^u8 NUMBER:alloc-byte-len )
    {: size dispose :}
    size MEM:ALLOC-BYTES {: resource:^ actual :}
    resource actual dispose RECORD
@@ -370,11 +370,11 @@ CAST: >NODE-CELL ( ^u8 -- ^^frame )
    OPEN
    INVOKE ;
 
-CAST: ALLOC-LEN>N ( NUM:alloc-byte-len -- n )
+CAST: ALLOC-LEN>N ( NUMBER:alloc-byte-len -- n )
 
-: ALLOC-RUN ( R NUM:alloc-byte-len [ R str -- S str | U -- U ] | U -- S | U )
+: ALLOC-RUN ( R NUMBER:alloc-byte-len [ R str -- S str | U -- U ] | U -- S | U )
    {: body :}
-   [: MEM:RELEASE-BYTES ;] ACQUIRE-BYTES {: resource:^ size:NUM:alloc-byte-len :}
+   [: MEM:RELEASE-BYTES ;] ACQUIRE-BYTES {: resource:^ size:NUMBER:alloc-byte-len :}
    resource size ALLOC-LEN>N body execute 2drop ;
 
 \ A child callback's returned control cells carry no disposal authority.
@@ -395,7 +395,7 @@ CAST: MUT-PACK ( ^u8 n -- mut-view<p,q,a,u8> )
 
 public
 
-: WITH-MUT ( R NUM:alloc-byte-len [ R ^u8 n -- S ^u8 n | U -- U ] | U -- S | U )
+: WITH-MUT ( R NUMBER:alloc-byte-len [ R ^u8 n -- S ^u8 n | U -- U ] | U -- S | U )
    [: ALLOC-RUN ;] RUN ;
 
 : WITH-READ ( R ^u8 n [ R ^u8 n -- S ^u8 n | U -- U ] | U -- S ^u8 n | U )
@@ -494,25 +494,25 @@ CAST: OWNER-VIEW-PACK ( ^u8 n -- mut-view<p,i,a,init<i,owner-state>> )
 \ APPEND stores a raw disposer and calls it with the allocation's base and
 \ length; calling the cast disposer packs those cells into the view it takes.
 CAST: >CELL-DISPOSER ( [ mut-view<p,q,a,u8> -- ] -- [ ^u8 n -- ] )
-CAST: >ALLOC-DISPOSER ( [ ^u8 n -- ] -- [ ^u8 NUM:alloc-byte-len -- ] )
+CAST: >ALLOC-DISPOSER ( [ ^u8 n -- ] -- [ ^u8 NUMBER:alloc-byte-len -- ] )
 
 public
 
-: OWNER-SIZE ( -- NUM:alloc-byte-len ) 8 MEM:BYTES-ALLOC-LEN ;
+: OWNER-SIZE ( -- NUMBER:alloc-byte-len ) 8 MEM:BYTES-ALLOC-LEN ;
 : SEED-OWNER ( -- owner-state ) NULLABLE:NONE OWNER-STATE-MAKE ;
 : BIND ( mut-view<p,i,root<a>,init<i,owner-state>> -- owner<p,i,root<a>> ) OWNER-VIEW-UNPACK BIND-STATE OWNER-VIEW-PACK OWNER-MAKE ;
 : UNBIND ( owner<p,i,a> -- mut-view<p,i,a,init<i,owner-state>> ) OWNER-UNMAKE ;
 
 \ The disposer consumes the allocation's unique view at the owner's close.
-: ALLOC-DISPOSE ( owner<p,i,a> NUM:alloc-byte-len [ mut-view<p,p,fresh-region-b,u8> -- ] -- owner<p,i,a> mut-view<p,p,fresh-region-b,u8> )
-   >CELL-DISPOSER >ALLOC-DISPOSER {: size:NUM:alloc-byte-len dispose :}
+: ALLOC-DISPOSE ( owner<p,i,a> NUMBER:alloc-byte-len [ mut-view<p,p,fresh-region-b,u8> -- ] -- owner<p,i,a> mut-view<p,p,fresh-region-b,u8> )
+   >CELL-DISPOSER >ALLOC-DISPOSER {: size:NUMBER:alloc-byte-len dispose :}
    OWNER-UNMAKE OWNER-VIEW-UNPACK {: base:^ bound:n :}
    base OWNER-FRAME size dispose APPEND {: resource:^ extent:n :}
    base bound OWNER-VIEW-PACK OWNER-MAKE resource extent MUT-PACK ;
 
 : PUBLISH ( mut-view<p,l,a,u8> -- read-view<p,l,u8> ) MUT-UNPACK READ-PACK ;
 
-: ALLOC ( owner<p,i,a> NUM:alloc-byte-len -- owner<p,i,a> mut-view<p,p,fresh-region-a,u8> )
+: ALLOC ( owner<p,i,a> NUMBER:alloc-byte-len -- owner<p,i,a> mut-view<p,p,fresh-region-a,u8> )
    [: PUBLISH drop ;] ALLOC-DISPOSE ;
 
 \ Only C2-MEM's private section packs a view, so no later source may reopen it.

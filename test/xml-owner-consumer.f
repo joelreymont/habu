@@ -29,7 +29,7 @@ variable STREAM-POS
 
 DYNAMIC-BUFFER OWNERS XML:source-owner
 DYNAMIC-BUFFER ORIGINALS ^u8
-DYNAMIC-BUFFER ORIGINAL-SIZES NUM:alloc-byte-len
+DYNAMIC-BUFFER ORIGINAL-SIZES NUMBER:alloc-byte-len
 DYNAMIC-BUFFER ATTR-OFF off
 DYNAMIC-BUFFER ATTR-LEN len
 DYNAMIC-BUFFER TEXT-OFF off
@@ -129,7 +129,7 @@ variable INVALID-LAST
    index index COUNT @ 1- = BAD-LAST @ 0<> and PART$
    {: wire:str :}
    wire STR:LEN MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES
-   {: original original-size:NUM:alloc-byte-len :}
+   {: original original-size:NUMBER:alloc-byte-len :}
    wire STR:DATA original wire STR:LEN >LEN BYTE-COPY-LEN
    original index ORIGINALS ! original-size index ORIGINAL-SIZES !
    ORIGINAL-COUNT @ 1+ ORIGINAL-COUNT !

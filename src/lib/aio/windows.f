@@ -102,7 +102,7 @@ TASK:+USER ROW-CAP n
    LOG:;LINE ;
 
 \ ---- the socket rows -----------------------------------------------------------
-: ROW-BYTES ( n -- NUM:alloc-byte-len )
+: ROW-BYTES ( n -- NUMBER:alloc-byte-len )
    OS-SOCKET:POLLFD-BYTES 1 cells + * MEM:BYTES-ALLOC-LEN ;
 
 \ Row n's WSAPOLLFD.

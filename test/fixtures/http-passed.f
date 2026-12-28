@@ -10,7 +10,7 @@ require src/lib/string-option.f
 require src/lib/fmt.f
 require src/lib/task.f
 require src/lib/time.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/os/env-base.f
 require src/lib/net/tcp4.f
 require src/lib/net/http.f
@@ -28,7 +28,7 @@ ANSWER-CAP BUFFER: ANSWER-BUF
 TYPED-VARIABLE CFG HTTP:config
 TASK:SEMAPHORE ANSWERED
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
 : PASSED ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}

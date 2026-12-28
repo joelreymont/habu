@@ -327,7 +327,7 @@ private
 : FIONREAD ( -- n ) HB-TARGET-LINUX? if $541B else $4004667F then ;
 
 \ FIONREAD writes a C int.
-: QUEUED-INTO ( n ^u8 NUM:alloc-byte-len -- n ) drop {: fd buf:^ :}
+: QUEUED-INTO ( n ^u8 NUMBER:alloc-byte-len -- n ) drop {: fd buf:^ :}
    fd FIONREAD buf ioctl {: rc :}
    rc 0 < if rc exit then
    buf LE:U32@ ;
@@ -696,7 +696,7 @@ host
 
 \ Darwin reserves blocks only past the file's physical end: the bytes from
 \ its size to len, all or none, which ftruncate then makes the file's.
-: MACOS-RESERVE-INTO ( n n ^u8 NUM:alloc-byte-len -- n ) drop
+: MACOS-RESERVE-INTO ( n n ^u8 NUMBER:alloc-byte-len -- n ) drop
    {: fd len buf:^ :}
    fd buf FSTAT 0<> if -1 exit then
    buf LIBC-SIZE@ {: size :}

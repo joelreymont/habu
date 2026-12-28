@@ -30,8 +30,8 @@ MEM-MAX-N constant MAX-BYTES              \ largest byte extent (one cell); the 
 
 public
 \ Project a length for byte-offset arithmetic, and a raw count back to a length.
-CAST: BLEN>N ( NUM:byte-len -- n )
-CAST: N>BLEN ( n -- NUM:byte-len )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
+CAST: N>BLEN ( n -- NUMBER:byte-len )
 private
 
 : DATA-FIELD ( ^a -- ^^u8 )  DATA-OFF ptr-field ;
@@ -181,7 +181,7 @@ public
 
 : HDR-BYTES ( -- n )  HDR-SIZE ;
 
-: INIT ( ^a NUM:byte-len -- ) {: buf:^ cap:NUM:byte-len :}
+: INIT ( ^a NUMBER:byte-len -- ) {: buf:^ cap:NUMBER:byte-len :}
    buf cap BLEN>N INIT-RAW ;
 : DISPOSE ( ^a -- )  DISPOSE-RAW ;
 : CLEAR ( ^a -- )  CLEAR-RAW ;
@@ -191,11 +191,11 @@ public
    0 buf BUF-SPAN SPAN:FILL
    buf CLEAR-RAW ;
 
-: LEN@ ( ^a -- NUM:byte-len )  LEN-RAW@ N>BLEN ;
-: CAP@ ( ^a -- NUM:byte-len )  CAP-RAW@ N>BLEN ;
+: LEN@ ( ^a -- NUMBER:byte-len )  LEN-RAW@ N>BLEN ;
+: CAP@ ( ^a -- NUMBER:byte-len )  CAP-RAW@ N>BLEN ;
 \ Any length from zero through the capacity. The capacity stays, and bytes a
 \ longer length takes in are unspecified until written.
-: LEN! ( NUM:byte-len ^a -- ) {: n:NUM:byte-len buf:^ :}
+: LEN! ( NUMBER:byte-len ^a -- ) {: n:NUMBER:byte-len buf:^ :}
    n BLEN>N buf SET-LEN ;
 \ SPAN and SPAN$ borrow exactly the active prefix until the next mutation or
 \ disposal; the span enforces neither that lifetime nor read-only use, and the
@@ -203,18 +203,18 @@ public
 : SPAN ( ^a -- SPAN:span<u8> )
    {: buf:^ :}
    buf BUF-SPAN buf LEN-RAW@ SPAN:TAKE ;
-: SPAN$ ( ^a -- ^u8 NUM:byte-len ) {: buf:^ :}
+: SPAN$ ( ^a -- ^u8 NUMBER:byte-len ) {: buf:^ :}
    buf DATA@  buf LEN-RAW@ N>BLEN ;
 
 \ RESERVE grows to exactly the requested capacity, ENSURE and GROW by checked
 \ doubling; all keep the active bytes. GROW answers a writable span over the n
 \ new bytes, unspecified until written and valid until the next mutation or
 \ disposal; a length past one cell is E-BUF-CAPACITY before the length moves.
-: RESERVE ( ^a NUM:byte-len -- ) {: buf:^ n:NUM:byte-len :}
+: RESERVE ( ^a NUMBER:byte-len -- ) {: buf:^ n:NUMBER:byte-len :}
    buf n BLEN>N RESERVE-RAW ;
-: ENSURE ( ^a NUM:byte-len -- ) {: buf:^ n:NUM:byte-len :}
+: ENSURE ( ^a NUMBER:byte-len -- ) {: buf:^ n:NUMBER:byte-len :}
    buf n BLEN>N ENSURE-RAW ;
-: GROW ( ^a NUM:byte-len -- SPAN:span<u8> ) {: buf:^ n:NUM:byte-len :}
+: GROW ( ^a NUMBER:byte-len -- SPAN:span<u8> ) {: buf:^ n:NUMBER:byte-len :}
    buf LEN-RAW@ n BLEN>N {: at:n u:n :}
    buf at u + ENSURE-RAW
    at u + buf SET-LEN
@@ -224,21 +224,21 @@ public
 \ and keeps the active bytes; zero is E-BUF-CAPACITY. The new block is made and
 \ filled before the old one is released, so a failed allocation throws with the
 \ buffer as it was.
-: RESIZE ( ^a NUM:byte-len -- ) {: buf:^ n:NUM:byte-len :}
+: RESIZE ( ^a NUMBER:byte-len -- ) {: buf:^ n:NUMBER:byte-len :}
    buf n BLEN>N RESIZE-RAW ;
 
 \ n zero leaves the buffer empty with whatever block it has; a failed growth
 \ leaves it empty at its old capacity.
-: RESET ( ^a NUM:byte-len -- ) {: buf:^ n:NUM:byte-len :}
+: RESET ( ^a NUMBER:byte-len -- ) {: buf:^ n:NUMBER:byte-len :}
    buf CLEAR  buf n RESERVE ;
 
 \ Appends keep saved offsets valid; CLEAR and REPLACE do not. APPEND-SPAN
 \ accepts input borrowed from the buffer's own bytes: growth copies the input
 \ before releasing the old block.
 : APPEND-BYTE ( n ^a -- )  APPEND-BYTE-RAW ;
-: APPEND-SPAN ( ^u8 NUM:byte-len ^a -- ) {: src:^ u:NUM:byte-len buf:^ :}
+: APPEND-SPAN ( ^u8 NUMBER:byte-len ^a -- ) {: src:^ u:NUMBER:byte-len buf:^ :}
    src u BLEN>N >str buf APPEND-SPAN-RAW ;
-: REPLACE ( ^u8 NUM:byte-len ^a -- ) {: src:^ u:NUM:byte-len buf:^ :}
+: REPLACE ( ^u8 NUMBER:byte-len ^a -- ) {: src:^ u:NUMBER:byte-len buf:^ :}
    src u BLEN>N >str buf REPLACE-RAW ;
 
 \ The text with every non-overlapping old replaced by new, appended; answers the

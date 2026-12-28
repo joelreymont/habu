@@ -28495,8 +28495,8 @@ defer SCOPE-EXTERIOR-XT ( n -- bool )
    base s" mut-view" C2-MUT-FAM @ MK-PARAM ;
 
 : SCOPE-ALLOC-LEN ( -- n )
-   s" NUM:alloc-byte-len" SIG-FAM? drop
-   >r PARAM-SCR-N @ s" NUM:alloc-byte-len" r> MK-PARAM ;
+   s" NUMBER:alloc-byte-len" SIG-FAM? drop
+   >r PARAM-SCR-N @ s" NUMBER:alloc-byte-len" r> MK-PARAM ;
 
 : SCOPE-MUT-ROOT-SHAPE? ( n -- bool ) {: scheme:n :}
    scheme F>DOMAIN BIND-SCOPE =

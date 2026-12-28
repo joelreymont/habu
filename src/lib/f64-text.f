@@ -163,7 +163,7 @@ BIG-AT FORMAT-LIMBS BIGNUM:BYTES + constant FORMAT-BYTES
    bits mant width work FORMAT-LENGTH work 112 + CELL-VIEW ! bits work ;
 
 \ The output is copied out before the scope releases the work buffer.
-: FORMAT-COPY ( n n n ^u8 n ^u8 NUM:alloc-byte-len -- result<n,fault> )
+: FORMAT-COPY ( n n n ^u8 n ^u8 NUMBER:alloc-byte-len -- result<n,fault> )
    drop {: bits:n mant:n width:n out:^ capacity:n work:^ :}
    bits mant width work FORMAT-WORK 2drop
    work 112 + CELL-VIEW @ {: len:n :}
@@ -214,7 +214,7 @@ private
    first text text first DIGITS FRACTION-END ;
 
 
-: CONVERT ( str n n n ^u8 NUM:alloc-byte-len -- n )
+: CONVERT ( str n n n ^u8 NUMBER:alloc-byte-len -- n )
    drop {: digits:str exponent:n mant:n width:n work:^ :}
    digits exponent work CELL-VIEW mant width F64-DECIMAL:BINARY-BITS ;
 

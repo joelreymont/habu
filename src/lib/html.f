@@ -242,7 +242,7 @@ CALLBACK: UNPRINTED ( ^u8 ^u8 -- ) ;CALLBACK
       some OF ENDOF
    ;MATCH ;
 
-: EVALUATE-IN ( node str ^u8 NUM:alloc-byte-len -- ^u8 )
+: EVALUATE-IN ( node str ^u8 NUMBER:alloc-byte-len -- ^u8 )
    drop {: x:node path:str z:^ :}
    path STR:DATA z path STR:LEN BYTE-COPY  0 z path STR:LEN + c!
    x NODE> NODE-DOC POINTER@ C-XPATH-NEW MADE {: ctx:^ :}
@@ -488,7 +488,7 @@ CALLBACK: PARSE-NOTED ( ^u8 ^u8 -- ) ;CALLBACK
    e ERROR-NAME LINK@ C$ s" form" STR:= if FORMS-ASTRAY notes c! then ;
 ' NOTE-ERROR PARSE-NOTED-BODY !
 
-: PARSE-IN ( str ^u8 ^u8 NUM:alloc-byte-len -- document )
+: PARSE-IN ( str ^u8 ^u8 NUMBER:alloc-byte-len -- document )
    drop {: text:str ctx:^ notes:^ :}
    0 notes c!
    ctx PARSE-NOTED TASK:CALLER-CONTEXT FFI-CB:ENTRY notes C-PARSE-HANDLER

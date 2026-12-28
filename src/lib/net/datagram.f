@@ -10,7 +10,7 @@
 require src/lib/error.f
 require src/lib/memory.f
 require src/lib/type/deftype.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/task.f
 require src/lib/aio.f
 require src/lib/le.f
@@ -38,8 +38,8 @@ SUMTYPE status
 ;SUMTYPE
 
 SUMTYPE receive-result
-   VARIANT packet NUM:byte-len ;VARIANT
-   VARIANT truncated NUM:byte-len ;VARIANT
+   VARIANT packet NUMBER:byte-len ;VARIANT
+   VARIANT truncated NUMBER:byte-len ;VARIANT
    VARIANT timeout ;VARIANT
    VARIANT failed errno ;VARIANT
 ;SUMTYPE
@@ -49,9 +49,9 @@ SUMTYPE receive-result
 
 private
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 \ Each caller has shown the cell nonnegative.
-CAST: N>BLEN ( n -- NUM:byte-len )
+CAST: N>BLEN ( n -- NUMBER:byte-len )
 
 : LAST-ERROR ( -- errno )
    OS-SOCKET:ERRNO >ERRNO ;
@@ -96,7 +96,7 @@ HB-TARGET-LINUX? 0= [if]
    {: fd:n v:^ most:n from from-len :}
    v  v VEC:COUNT most +  VEC:RESERVE-N
    OPTION-VALUE LE:U32@ {: size:n :}
-   size MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES {: buf:^ extent:NUM:alloc-byte-len :}
+   size MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES {: buf:^ extent:NUMBER:alloc-byte-len :}
    fd buf size >str OS-SOCKET:MSG-DONTWAIT from from-len
    OS-SOCKET:RECEIVE-FROM {: got:n :}
    LAST-ERROR {: error:errno :}
@@ -114,7 +114,7 @@ HB-TARGET-LINUX? 0= [if]
    fd >FD AIO:READABLE left AIO:WAIT-READY ;
 
 
-: RECEIVED ( n NUM:byte-len -- receive-result ) {: got:n most:NUM:byte-len :}
+: RECEIVED ( n NUMBER:byte-len -- receive-result ) {: got:n most:NUMBER:byte-len :}
    got most BLEN>N > if
       got N>BLEN DATAGRAM-RECEIVE--RESULT:TRUNCATED
    else
@@ -175,8 +175,8 @@ public
 \ datagram's own length. On timeout, failure or a throw COUNT is as it was.
 \ The cell from-len enters as from's size; NULL-PTR for from and from-len
 \ wants no sender.
-: RECEIVE ( n ^VEC:vector<u8> NUM:byte-len ms ^u8 ^u8 -- receive-result )
-   {: fd:n v:^ most:NUM:byte-len timeout:ms from from-len :}
+: RECEIVE ( n ^VEC:vector<u8> NUMBER:byte-len ms ^u8 ^u8 -- receive-result )
+   {: fd:n v:^ most:NUMBER:byte-len timeout:ms from from-len :}
    fd PREPARE 0 < if LAST-ERROR DATAGRAM-RECEIVE--RESULT:FAILED exit then
    timeout TIME:DEADLINE {: deadline:n :}
    begin

@@ -32,7 +32,7 @@ require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/fmt.f
 require src/lib/le.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/task.f
 require src/lib/test/assert.f
 require src/lib/test/wait.f
@@ -55,7 +55,7 @@ package HTTPC-TEST
 
 private
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
 PROCESS-SYMBOLS
 FUNCTION: PEEK-CALL recv ( n ^u8 n n -- n ) ;FUNCTION

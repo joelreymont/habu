@@ -25,12 +25,12 @@ $1000 constant BUFT-PAGE-MIN                 \ the smallest page any target maps
 create BUFT-SMALL BUFT-SMALL-N BUF:HDR-BYTES * allot
 create BUFT-BASES BUFT-SMALL-N cells allot
 
-CAST: BUFT-BL>RAW ( NUM:byte-len -- n )
+CAST: BUFT-BL>RAW ( NUMBER:byte-len -- n )
 
 : BUFT-TLEN ( ^a -- n )  BUF:LEN@ BUFT-BL>RAW ;
 : BUFT-TCAP ( ^a -- n )  BUF:CAP@ BUFT-BL>RAW ;
 
-: BUFT-BLEN ( str -- ^u8 NUM:byte-len ) {: s:str :}
+: BUFT-BLEN ( str -- ^u8 NUMBER:byte-len ) {: s:str :}
    s STR:DATA s STR:LEN BUF:N>BLEN ;
 
 : BUFT-CHECK-REJECTS ( str -- )
@@ -435,15 +435,15 @@ TYPED-VARIABLE BUFT-PROP-RUN PROP:config
    s" a buffer matches its model through random operations across a page" T-LABEL
    BUFT-PROPERTY
    s" init and append-span accept a typed byte length" T-LABEL
-   s" BOK-INIT ( ^a NUM:byte-len -- ) BUF:INIT" CHECK-QUIET-CANDIDATE! -1 T=
-   s" BOK-SPAN ( ^u8 NUM:byte-len ^a -- ) BUF:APPEND-SPAN" CHECK-QUIET-CANDIDATE! -1 T=
+   s" BOK-INIT ( ^a NUMBER:byte-len -- ) BUF:INIT" CHECK-QUIET-CANDIDATE! -1 T=
+   s" BOK-SPAN ( ^u8 NUMBER:byte-len ^a -- ) BUF:APPEND-SPAN" CHECK-QUIET-CANDIDATE! -1 T=
    s" init, append-span, reserve and ensure reject a raw cell for a byte length" T-LABEL
    s" BSWAP-RAW-CAP ( ^a n -- ) BUF:INIT" BUFT-CHECK-REJECTS
    s" BSWAP-RAW-SPAN ( ^u8 n ^a -- ) BUF:APPEND-SPAN" BUFT-CHECK-REJECTS
    s" BSWAP-RAW-RESERVE ( ^a n -- ) BUF:RESERVE" BUFT-CHECK-REJECTS
    s" BSWAP-RAW-ENSURE ( ^a n -- ) BUF:ENSURE" BUFT-CHECK-REJECTS
    s" storing a length accepts a typed byte length" T-LABEL
-   s" BOK-LEN ( NUM:byte-len ^a -- ) BUF:LEN!" CHECK-QUIET-CANDIDATE! -1 T=
+   s" BOK-LEN ( NUMBER:byte-len ^a -- ) BUF:LEN!" CHECK-QUIET-CANDIDATE! -1 T=
    s" storing a length rejects a raw cell" T-LABEL
    s" BSWAP-RAW-LEN ( n ^a -- ) BUF:LEN!" BUFT-CHECK-REJECTS
    T-REPORT ;

@@ -10,7 +10,7 @@ require src/lib/ffi-abi.f
 require src/lib/le.f
 require src/lib/type/deftype.f
 require src/lib/adt/option.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/task.f
 require src/lib/memory.f
 require src/lib/aio.f
@@ -37,7 +37,7 @@ SUMTYPE status
 ;SUMTYPE
 
 SUMTYPE io-result
-   VARIANT transferred NUM:byte-len ;VARIANT
+   VARIANT transferred NUMBER:byte-len ;VARIANT
    VARIANT timeout ;VARIANT
    VARIANT closed ;VARIANT
    VARIANT failed errno ;VARIANT
@@ -61,9 +61,9 @@ $100018B0 constant RAW-CONTROL   \ BOTHER both ways, CS8 | CREAD | CLOCAL.
 : TERM ( -- ^u8 ) 0 TERM-SLOT ;
 : SAVED ( -- ^u8 ) 0 SAVED-SLOT ;
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 \ Each caller has shown the cell nonnegative.
-CAST: N>BLEN ( n -- NUM:byte-len )
+CAST: N>BLEN ( n -- NUMBER:byte-len )
 
 
 : RANGE ( n n n -- ) {: value:n minimum:n maximum:n :}
@@ -113,8 +113,8 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 
 \ COUNT grows by what read answers, and not at all for none or a failure.
 \ Shrinking COUNT calls no libc, so errno survives it.
-: APPEND-RAW ( handle ^VEC:vector<u8> NUM:byte-len -- n )
-   {: handle:handle v:^ capacity:NUM:byte-len :}
+: APPEND-RAW ( handle ^VEC:vector<u8> NUMBER:byte-len -- n )
+   {: handle:handle v:^ capacity:NUMBER:byte-len :}
    v VEC:COUNT {: old:n :}
    handle v capacity BLEN>N VEC:EXTEND-N READ-RAW {: got:n :}
    v old got 0 max + VEC:RESIZE-N
@@ -211,8 +211,8 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 public
 
 : BAUD ( n -- baud ) dup 1 $FFFFFFFF RANGE >BAUD ;
-: BYTES ( n -- NUM:byte-len )
-   NUM:BYTE-LEN MATCH option
+: BYTES ( n -- NUMBER:byte-len )
+   NUMBER:BYTE-LEN MATCH option
       none OF E-OPERAND throw ENDOF
       some OF ENDOF
    ;MATCH ;
@@ -237,8 +237,8 @@ public
 \ request transfers nothing at once. Any answer but `transferred` leaves COUNT
 \ as it was. Timeout is milliseconds: at 0 it checks once, at a negative one
 \ it waits without end.
-: READ ( handle ^VEC:vector<u8> NUM:byte-len ms -- io-result )
-   {: handle:handle v:^ capacity:NUM:byte-len timeout:ms :}
+: READ ( handle ^VEC:vector<u8> NUMBER:byte-len ms -- io-result )
+   {: handle:handle v:^ capacity:NUMBER:byte-len timeout:ms :}
    capacity BLEN>N 0= if capacity SERIAL-IO--RESULT:TRANSFERRED exit then
    timeout TIME:DEADLINE >NS {: deadline:ns :}
    begin

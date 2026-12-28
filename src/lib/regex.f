@@ -1517,9 +1517,9 @@ CAST: >VM ( ^u8 -- ^vm )
    arrays size 2 * cells + v VM-MARKS !
    arrays size 3 * cells + v VM-STACK !
    0 v VM-WIDTH ! v ;
-: SCAN ( str regex n n ^u8 NUM:alloc-byte-len -- bool ) drop INITIALIZE RUN ;
+: SCAN ( str regex n n ^u8 NUMBER:alloc-byte-len -- bool ) drop INITIALIZE RUN ;
 
-: SEARCH ( str regex n SPAN:span<n> n ^u8 NUM:alloc-byte-len -- bool )
+: SEARCH ( str regex n SPAN:span<n> n ^u8 NUMBER:alloc-byte-len -- bool )
    drop {: text:str re start:n result deadline:n base:^ :}
    text re text STR:LEN 0 base INITIALIZE {: v:^ :}
    re REGEX-UNMAKE nip {: size:n :} result SPAN:CELL-LEN {: width:n :}

@@ -1811,7 +1811,7 @@ STRUCTURE sieve DERIVE addr
 
 \ Each patch's box measured once, then the nearest patch sifted, then
 \ each other.
-: HUNT ( ^knots ^knots ^net ^u8 NUM:alloc-byte-len ^sieve -- )
+: HUNT ( ^knots ^knots ^net ^u8 NUMBER:alloc-byte-len ^sieve -- )
    {: s:^ :}
    drop >REALS {: a:^ :}
    {: ku:^ kv:^ nt:^ :}
@@ -2375,7 +2375,7 @@ DEEPEST 2 * 2 + constant SLOT-COUNT
    1+ {: m:n :}
    m 80 *  m 9 * SLOT-COUNT * +  2 * cells ;
 
-: WALK ( ^knots ^net r bool ^u8 NUM:alloc-byte-len ^turning -- bool )
+: WALK ( ^knots ^net r bool ^u8 NUMBER:alloc-byte-len ^turning -- bool )
    {: t:^ :}
    drop >REALS {: a:^ :}
    {: k:^ nt:^ r:r left:bool :}
@@ -3020,7 +3020,7 @@ FSM:DEFINE PLACES ( ^crossing ) run-state breakpoint
 \ CUT-BLOCK's block for degree p.
 : SIDE-BYTES ( n -- n ) dup 4 + swap 1+ * cells ;
 
-: CROSS-SPANS ( ^knots ^net r r r r ^VEC:vector<r> ^u8 NUM:alloc-byte-len ^crossing -- )
+: CROSS-SPANS ( ^knots ^net r r r r ^VEC:vector<r> ^u8 NUMBER:alloc-byte-len ^crossing -- )
    {: c:^ :}
    drop >REALS {: a:^ :}
    {: k:^ nt:^ x:r y:r u:r v:r out:^ :}

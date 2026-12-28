@@ -788,6 +788,9 @@ CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
    s" src/lib/fmt.f" REQUIRE-FILE
    s" src/lib/byte-buffer.f" REQUIRE-FILE
    s" src/lib/reason.f" REQUIRE-FILE
+   \ number.f opens NUMBER, whose number/types.f and number/arithmetic.f are
+   \ start-up files.
+   s" src/lib/number.f" REQUIRE-FILE
    s" src/habu/data-floor.f" REQUIRE-FILE
    \ The seal rejects at-exit.f's EXPORT BOOT:EXIT-VECTOR.
    s" src/lib/at-exit.f" REQUIRE-FILE

@@ -159,7 +159,7 @@ TASK:SEMAPHORE PET-ENV-START
    0 T= 0 T= 0 T= ;
 
 : PET-HAS-ENV-LINE-BODY
-   ( str str str n ^u8 NUM:alloc-byte-len -- bool )
+   ( str str str n ^u8 NUMBER:alloc-byte-len -- bool )
    drop
    {: out:str name:str val:str lineu:n expected:^ :}
    $0A expected c!

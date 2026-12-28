@@ -5,7 +5,7 @@
 \ (SOCKADDR-SLOT, ADDRLEN-SLOT); the payload is caller-owned.
 require src/lib/error.f
 require src/lib/type/deftype.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/task.f
 require src/lib/le.f                  \ the socklen cell the endpoint carries
 require src/lib/net/datagram.f

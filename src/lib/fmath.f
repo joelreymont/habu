@@ -1072,7 +1072,7 @@ $3FE921FB54442D18 , $3C81A62633145C07 ,
    work PREC true work R-HI BIGNUM:ROUND-F64 {: hi:n :}
    lo  lo hi = ;
 
-: ATAN2-PASS ( r r n ^u8 NUM:alloc-byte-len -- n bool )
+: ATAN2-PASS ( r r n ^u8 NUMBER:alloc-byte-len -- n bool )
    drop {: y:r x:r g:n work:^ :}
    g work SLOTS-INIT  y x work W-BOUNDS
    y x QUADRANT {: c:n plus:bool :}
@@ -1746,7 +1746,7 @@ $BE3202F686000000 , $3FE68ED1E0990551 , $3FE6B25CF728C350 ,
    work ENDS ;
 
 \ ( x g work len -- bits agreed ): one pass at g fraction bits.
-: TAN-PASS ( r n ^u8 NUM:alloc-byte-len -- n bool )
+: TAN-PASS ( r n ^u8 NUMBER:alloc-byte-len -- n bool )
    drop {: x:r g:n work:^ :}
    g work SLOTS-INIT
    work PI-QUARTER  work FOUR-BY-PI  x work OCTANT-Z
@@ -2203,7 +2203,7 @@ $3E57137449123EF6 constant ASIN-TINY-BITS   \ below: asin x rounds to x
 
 \ ( x mid q g work len -- n ): 1 when sin m > |x| for m = mid 2^-q, -1 when
 \ sin m < |x|, 0 when g bits do not decide.
-: SIN-PASS ( r n n n ^u8 NUM:alloc-byte-len -- n )
+: SIN-PASS ( r n n n ^u8 NUMBER:alloc-byte-len -- n )
    drop {: x:r mid:n q:n g:n work:^ :}
    g work SLOTS-INIT
    mid work MID-NAT BIGNUM:SET

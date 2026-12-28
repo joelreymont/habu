@@ -1317,7 +1317,7 @@ SHARED-LOCK TASK:FACILITY-INIT
    {: s:str :}
    0 s STR:LEN 0 ?do s STR:DATA i + c@ [char] @ = if drop i 1+ then loop ;
 
-: REDACTED-SCOPE ( str str n n n n str ^u8 NUM:alloc-byte-len -- )
+: REDACTED-SCOPE ( str str n n n n str ^u8 NUMBER:alloc-byte-len -- )
    drop {: es:str fs:str at:n end:n q0:n q:n xs:str buf:^ :}
    buf end 0<> if fs STR:DATA at >str PUT$ REDACTED$ PUT$ s" @" PUT$ then
    fs STR:DATA end + q end - >str PUT$

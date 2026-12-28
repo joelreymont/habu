@@ -31,7 +31,7 @@ require src/lib/net/unix.f
 require src/os/env-base.f
 require src/lib/net/curl.f
 require src/lib/json.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/span.f
 require src/lib/heap.f
 require src/lib/allocator.f
@@ -190,7 +190,7 @@ TYPED-VARIABLE CFG HTTP:config
 : SERVE-ON ( n n n -- )
    CONFIG! CFG HTTP:START ;
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
 REQ-CAP SPAN-BUFFER: REQ-BUF
 PATH-CAP SPAN-BUFFER: ROOT-BUF

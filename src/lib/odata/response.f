@@ -62,7 +62,7 @@ require src/lib/memory.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/date.f
-require src/lib/decimal.f
+require src/lib/number.f
 require src/lib/fmt.f
 require src/lib/uuid.f
 require src/lib/base64.f
@@ -1458,7 +1458,7 @@ private
    h 24 < m 60 < and sec 60 < and ;
 
 \ Standard base64 with its padding, V2's Edm.Binary.
-: STANDARD-CHECK ( str ^u8 NUM:alloc-byte-len -- )
+: STANDARD-CHECK ( str ^u8 NUMBER:alloc-byte-len -- )
    MEM:ALLOCATION>SPAN [: BASE64:DECODE ;] DECODED-LEN drop ;
 
 : BASE64? ( str -- bool )
@@ -1806,20 +1806,20 @@ CAST: >WIRE ( ^u8 -- ^wire )
    {: a b lo:n hi:n :}
    a b [: lo hi RANGE-OTHER? ;] TEXTS ;
 
-\ Whether text B's number differs from X's; a text DECIMAL:FROM rejects
+\ Whether text B's number differs from X's; a text NUMBER:FROM rejects
 \ throws.
-: NUMBER-OTHER? ( ^DECIMAL:number str -- bool )
+: NUMBER-OTHER? ( ^NUMBER:number str -- bool )
    {: x:^ b:str :}
-   b HEAP:ALLOCATOR DECIMAL:FROM {: y:^ :}
-   x y DECIMAL:SAME? 0=  y DECIMAL:DELETE ;
+   b HEAP:ALLOCATOR NUMBER:FROM {: y:^ :}
+   x y NUMBER:SAME? 0=  y NUMBER:DELETE ;
 
 : NUMBERS-OTHER? ( str str -- bool )
    {: a:str b:str :}
-   a HEAP:ALLOCATOR DECIMAL:FROM {: x:^ :}
-   [: x b NUMBER-OTHER? ;] [: x DECIMAL:DELETE ;] finally ;
+   a HEAP:ALLOCATOR NUMBER:FROM {: x:^ :}
+   [: x b NUMBER-OTHER? ;] [: x NUMBER:DELETE ;] finally ;
 
 \ Whether both are Edm.Decimal numerals, and of other values; false for
-\ one DECIMAL:FROM rejects as E-TEXT.
+\ one NUMBER:FROM rejects as E-TEXT.
 : DECIMALS-OTHER? ( str str -- bool )
    {: a:str b:str :}
    a [: DECIMAL ;] FITS? b [: DECIMAL ;] FITS? and 0= if
@@ -1827,7 +1827,7 @@ CAST: >WIRE ( ^u8 -- ^wire )
    then
    false [: drop a b NUMBERS-OTHER? ;] catch {: code:n :}
    code 0= if exit then
-   drop code DECIMAL:E-TEXT <> if code throw then
+   drop code NUMBER:E-TEXT <> if code throw then
    false ;
 
 \ The UTC milliseconds of a date yyyy-mm-dd, at midnight, or of a
@@ -2653,7 +2653,7 @@ private
    o [: o pr text v ARGS-PART ;] EACH-PARAMETER
    pr PREDICATE-V2 @ 0= if pr s" )" RAW then ;
 
-: WRITE-ARGS ( JSON:value ^operation ^VEC:vector<u8> ^u8 NUM:alloc-byte-len -- )
+: WRITE-ARGS ( JSON:value ^operation ^VEC:vector<u8> ^u8 NUMBER:alloc-byte-len -- )
    drop {: v o:^ out:^ at:^ :}
    at >PREDICATE {: pr:^ :}
    out pr PREDICATE-OUT !

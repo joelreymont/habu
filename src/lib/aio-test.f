@@ -14,7 +14,7 @@ require src/lib/pool.f
 require src/lib/memory.f
 require src/lib/heap.f
 require src/lib/vector.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/ffi-abi.f
 require src/lib/test/fd-limit.f
 require test/host-threads.f
@@ -500,7 +500,7 @@ AIO:GROUP PASS-GROUP
    loop
    0 0= ;
 
-: BUF-ALLOC ( -- ^u8 NUM:alloc-byte-len )
+: BUF-ALLOC ( -- ^u8 NUMBER:alloc-byte-len )
    BUF-N MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES ;
 
 : CASE-BAD-FD ( -- )
@@ -806,7 +806,7 @@ HB-TARGET-WINDOWS? [if]
    STREAM-PAIR {: new-peer:n :}
    XC @ TCP4:CONNECTION-FD FD>N num TOOK-NUMBER
    XC @ TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER AIO:POLL {: px:AIO:ticket :}
-   BUF-ALLOC {: sbuf scap:NUM:alloc-byte-len :}
+   BUF-ALLOC {: sbuf scap:NUMBER:alloc-byte-len :}
    sbuf PAT-FILL
    new-peer sbuf REUSE-N >str write REUSE-N T=
    px AWAIT>N 0 > TTRUE
@@ -815,7 +815,7 @@ HB-TARGET-WINDOWS? [if]
    REUSE-TASK TASK:KILL
    XC @ TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER AIO:POLL AWAIT>N {: got:n :}
    got 0 > TTRUE
-   BUF-ALLOC {: rbuf rcap:NUM:alloc-byte-len :}
+   BUF-ALLOC {: rbuf rcap:NUMBER:alloc-byte-len :}
    got 0 > if
       XC @ TCP4:CONNECTION-FD FD>N rbuf BUF-N SPAN:MAKE read REUSE-N T=
       rbuf REUSE-N >str 0 PAT-CHECK TTRUE

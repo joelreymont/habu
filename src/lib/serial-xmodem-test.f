@@ -29,7 +29,7 @@ package SERIAL-XMODEM-TEST
 private
 using TEST-XMODEM
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
 115200 constant SPEED
 20 constant SHORT-MS               \ a window the case wants to end

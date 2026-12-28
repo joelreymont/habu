@@ -104,7 +104,7 @@ T-REPORT
 \ The returned alloc role's raw projection is MEM-private, so the tests touch
 \ memory over the KNOWN raw extent and drop the role.
 \ The body is a named word because a quotation cannot hold locals.
-: MEMT-TYPED-BYTES-BODY ( ^u8 NUM:alloc-byte-len -- ) {: a:^ len :}
+: MEMT-TYPED-BYTES-BODY ( ^u8 NUMBER:alloc-byte-len -- ) {: a:^ len :}
    MEMT-MARK-A a c!  MEMT-MARK-Z a MEM-64K 1 - + c!
    a c@ MEMT-MARK-A T=  a MEM-64K 1 - + c@ MEMT-MARK-Z T= ;
 : MEMT-TYPED-BYTES ( -- )
@@ -272,7 +272,7 @@ TYPED-VARIABLE WRT-SAVED ^wrt-pair
 : WBT-ALLOC-FAIL ( -- )
    MEM-MAX-N 2 / BYTES-ALLOC-LEN [: 2drop ;] WITH-BYTES ;
 
-: WBT-ALLOC-RETRY ( ^u8 NUM:alloc-byte-len -- )
+: WBT-ALLOC-RETRY ( ^u8 NUMBER:alloc-byte-len -- )
    drop {: outer:^ :}
    MEMT-MARK-A outer c!
    [: WBT-ALLOC-FAIL ;] E-MEM-MAP TTHROWSQ
@@ -369,41 +369,41 @@ private
 
 : STAT ( -- )
    T-RESET
-   s" G-ALLOC ( NUM:alloc-byte-len -- ^u8 NUM:alloc-byte-len ) MEM:ALLOC-BYTES"
+   s" G-ALLOC ( NUMBER:alloc-byte-len -- ^u8 NUMBER:alloc-byte-len ) MEM:ALLOC-BYTES"
       CHECK-QUIET-CANDIDATE! -1 T=
-   s" G-ALLOC-CELLS ( NUM:alloc-cell-count -- ^n ) MEM:ALLOC-CELLS"
+   s" G-ALLOC-CELLS ( NUMBER:alloc-cell-count -- ^n ) MEM:ALLOC-CELLS"
       CHECK-QUIET-CANDIDATE! -1 T=
-   s" B-ALLOC-CELLS-ANY ( NUM:alloc-cell-count -- ^a ) MEM:ALLOC-CELLS"
+   s" B-ALLOC-CELLS-ANY ( NUMBER:alloc-cell-count -- ^a ) MEM:ALLOC-CELLS"
       CHECK-QUIET-CANDIDATE! 0 T=
-   s" G-BYTES-ALLOC-LEN ( n -- NUM:alloc-byte-len ) MEM:BYTES-ALLOC-LEN"
+   s" G-BYTES-ALLOC-LEN ( n -- NUMBER:alloc-byte-len ) MEM:BYTES-ALLOC-LEN"
       CHECK-QUIET-CANDIDATE! -1 T=
-   s" G-CELLS-ALLOC-COUNT ( n -- NUM:alloc-cell-count ) MEM:CELLS-ALLOC-COUNT"
+   s" G-CELLS-ALLOC-COUNT ( n -- NUMBER:alloc-cell-count ) MEM:CELLS-ALLOC-COUNT"
       CHECK-QUIET-CANDIDATE! -1 T=
-   s" B-ZEROABLE-ALLOC ( NUM:byte-len -- ^u8 NUM:alloc-byte-len ) MEM:ALLOC-BYTES"
+   s" B-ZEROABLE-ALLOC ( NUMBER:byte-len -- ^u8 NUMBER:alloc-byte-len ) MEM:ALLOC-BYTES"
       CHECK-QUIET-CANDIDATE! 0 T=
-   s" B-CELL-ROLE-BYTES ( NUM:alloc-cell-count -- ^u8 NUM:alloc-byte-len ) MEM:ALLOC-BYTES"
+   s" B-CELL-ROLE-BYTES ( NUMBER:alloc-cell-count -- ^u8 NUMBER:alloc-byte-len ) MEM:ALLOC-BYTES"
       CHECK-QUIET-CANDIDATE! 0 T=
-   s" B-BYTE-ROLE-CELLS ( NUM:alloc-byte-len -- ^a ) MEM:ALLOC-CELLS"
+   s" B-BYTE-ROLE-CELLS ( NUMBER:alloc-byte-len -- ^a ) MEM:ALLOC-CELLS"
       CHECK-QUIET-CANDIDATE! 0 T=
    \ RELEASE-BYTES admits only the ^u8 + alloc-byte-len ALLOC-BYTES mints, so no
    \ forged address or unvalidated size reaches munmap.
-   s" G-RELEASE ( ^u8 NUM:alloc-byte-len -- ) MEM:RELEASE-BYTES"
+   s" G-RELEASE ( ^u8 NUMBER:alloc-byte-len -- ) MEM:RELEASE-BYTES"
       CHECK-QUIET-CANDIDATE! -1 T=
-   s" B-RELEASE-RAW-PTR ( n NUM:alloc-byte-len -- ) MEM:RELEASE-BYTES"
+   s" B-RELEASE-RAW-PTR ( n NUMBER:alloc-byte-len -- ) MEM:RELEASE-BYTES"
       CHECK-QUIET-CANDIDATE! 0 T=
    s" B-RELEASE-RAW-LEN ( ^u8 n -- ) MEM:RELEASE-BYTES"
       CHECK-QUIET-CANDIDATE! 0 T=
-   s" B-RELEASE-ZEROABLE-LEN ( ^u8 NUM:byte-len -- ) MEM:RELEASE-BYTES"
+   s" B-RELEASE-ZEROABLE-LEN ( ^u8 NUMBER:byte-len -- ) MEM:RELEASE-BYTES"
       CHECK-QUIET-CANDIDATE! 0 T=
-   s" B-RELEASE-CELL-LEN ( ^u8 NUM:alloc-cell-count -- ) MEM:RELEASE-BYTES"
+   s" B-RELEASE-CELL-LEN ( ^u8 NUMBER:alloc-cell-count -- ) MEM:RELEASE-BYTES"
       CHECK-QUIET-CANDIDATE! 0 T=
    \ WITH-BYTES types the body row, so a caller cannot scope a mapping over an
    \ unvalidated size or a byte/cell role swap.
-   s" G-WITH-BYTES ( R NUM:alloc-byte-len [ R ^u8 NUM:alloc-byte-len -- S ] -- S ) MEM:WITH-BYTES"
+   s" G-WITH-BYTES ( R NUMBER:alloc-byte-len [ R ^u8 NUMBER:alloc-byte-len -- S ] -- S ) MEM:WITH-BYTES"
       CHECK-QUIET-CANDIDATE! -1 T=
-   s" B-WB-RAW-LEN ( R n [ R ^u8 NUM:alloc-byte-len -- S ] -- S ) MEM:WITH-BYTES"
+   s" B-WB-RAW-LEN ( R n [ R ^u8 NUMBER:alloc-byte-len -- S ] -- S ) MEM:WITH-BYTES"
       CHECK-QUIET-CANDIDATE! 0 T=
-   s" B-WB-CELL-LEN ( R NUM:alloc-cell-count [ R ^u8 NUM:alloc-cell-count -- S ] -- S ) MEM:WITH-BYTES"
+   s" B-WB-CELL-LEN ( R NUMBER:alloc-cell-count [ R ^u8 NUMBER:alloc-cell-count -- S ] -- S ) MEM:WITH-BYTES"
       CHECK-QUIET-CANDIDATE! 0 T=
    T-REPORT ;
 

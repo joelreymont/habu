@@ -70,7 +70,7 @@ require src/lib/memory.f
 require src/lib/allocator.f
 require src/lib/heap.f
 require src/lib/ffi-abi.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/task.f
 require src/lib/pool.f
 require src/lib/fd.f
@@ -235,7 +235,7 @@ TASK:+USER PASSES n
 : G-AT ( n n -- ^n ) {: c:n k:n :}
    c CHUNK-HEAD + k G-BYTES * + AIO-N>PTR ;
 
-: G-CHUNK-LEN ( -- NUM:alloc-byte-len )
+: G-CHUNK-LEN ( -- NUMBER:alloc-byte-len )
    GROUPS-FIRST G-BYTES * CHUNK-HEAD + MEM:BYTES-ALLOC-LEN ;
 
 \ Links a chunk after the last one. Two tasks appending at the same moment each
@@ -479,7 +479,7 @@ TASK:+USER PASSES n
    fd 0 < fd FD-CAP @ >= or if 0 exit then
    fd FD-SLOT @ ;
 
-: FD-BYTES ( n -- NUM:alloc-byte-len )
+: FD-BYTES ( n -- NUMBER:alloc-byte-len )
    cells MEM:BYTES-ALLOC-LEN ;
 
 : FD-RELEASE ( -- )

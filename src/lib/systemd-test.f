@@ -13,7 +13,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/engine-candidate.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/net/udp.f
@@ -29,8 +29,8 @@ $40 constant GOT-CAP
 2 constant ENOENT
 22 constant EINVAL
 
-: CAP-LEN ( n -- NUM:byte-len )
-   NUM:BYTE-LEN MATCH option
+: CAP-LEN ( n -- NUMBER:byte-len )
+   NUMBER:BYTE-LEN MATCH option
       none OF
          s" systemd-test: negative capacity" EXIT-STATUS:FAILURE die
       ENDOF

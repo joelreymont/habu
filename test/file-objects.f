@@ -2349,7 +2349,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" : DONE ( TCP4:status -- ) MATCH TCP4:status ok OF ENDOF failed OF drop 1 throw ENDOF ;MATCH ;\n" SRC+
    s\" : GET ( TCP4:connection -- )\n" SRC+
    s\"    s\\\" GET /hi HTTP/1.1\\r\\nHost: h\\r\\nConnection: close\\r\\n\\r\\n\" TCP4:WRITE DONE ;\n" SRC+
-   s\" 256 SCRATCH-BUFFER: ANSWER  CAST: BLEN>N ( NUM:byte-len -- n )\n" SRC+
+   s\" 256 SCRATCH-BUFFER: ANSWER  CAST: BLEN>N ( NUMBER:byte-len -- n )\n" SRC+
    s\" : HEAR ( TCP4:connection -- ) ANSWER 256 TCP4:TRANSFER-BYTES TCP4:READ-EXACT\n" SRC+
    s\"    MATCH TCP4:read-result data OF drop 2 throw ENDOF failed OF drop 1 throw ENDOF\n" SRC+
    s\"       closed OF BLEN>N ANSWER + 5 - 5 >str type cr ENDOF ;MATCH ;\n" SRC+

@@ -1,12 +1,12 @@
-\ num-types.f - package NUM: one-cell nominal numeric roles and their checked
-\ validators. A role value comes from its validator, or from a cast declared by a
-\ package that has shown the cell is the role. The arithmetic is
-\ src/lib/num-arithmetic.f.
+\ types.f - package NUMBER's one-cell nominal roles for sizes, counts and
+\ positions and their checked validators. A role value comes from its validator,
+\ or from a cast declared by a package that has shown the cell is the role. The
+\ arithmetic is src/lib/number/arithmetic.f.
 \ STORAGE CLASS. CALLER-OWNED: the module keeps no state.
 
 require src/lib/adt/option.f
 
-package NUM
+package NUMBER
 public
 
 \ Raw storage cannot forge a role: a variable, create or constant cell is
@@ -22,8 +22,11 @@ NEWTYPE alloc-cell-count      \ positive cell count accepted by a cell allocator
 
 private
 
-\ NUM cannot require src/lib/memory.f, whose allocators take NUM roles, so the
-\ largest cell is stated here.
+package TYPES
+public
+
+\ This file cannot require src/lib/memory.f, whose allocators take its roles,
+\ so the largest cell is stated here.
 $7FFFFFFFFFFFFFFF constant MAX-CELL-N              \ largest nonnegative machine cell
 
 \ The checker cannot infer that a predicate-checked n has become the family, so
@@ -38,6 +41,9 @@ CAST: MINT-ALLOC-BYTE-LEN ( n -- alloc-byte-len )
 \ consumer of another role declares its own erasure cast.
 CAST: BYTE-LEN>N ( byte-len -- n )
 
+;package
+
+using TYPES
 public
 
 \ Zero is valid for ordinary extents, counts and offsets: empty strings, vectors
@@ -56,4 +62,5 @@ public
 : AS-ALLOC-BYTE-LEN ( byte-len -- option<alloc-byte-len> )
    BYTE-LEN>N dup 0= if drop OPTION:NONE else MINT-ALLOC-BYTE-LEN OPTION:SOME then ;
 
+;using
 ;package

@@ -9,7 +9,7 @@ HB-TARGET-LINUX? ?TARGET
 require src/lib/string.f
 require src/lib/le.f
 require src/lib/be.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/time.f
@@ -36,7 +36,7 @@ $7F000001 constant LOOPBACK
 1 constant F-GETFD
 64 constant FD-SCAN                     \ above every descriptor this holds
 
-CAST: N>BLEN ( n -- NUM:byte-len )
+CAST: N>BLEN ( n -- NUMBER:byte-len )
 
 create ROOM ROOM-CAP allot
 create SPAN SPAN-CAP allot

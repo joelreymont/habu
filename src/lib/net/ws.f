@@ -100,7 +100,7 @@ EXPORT HTTP:AFTER-TAKE!
 
 CAST: >SOCKET ( n -- socket )
 CAST: SOCKET>N ( socket -- n )
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
 \ The numbers the wake's wait and the timer's carry in WAITERS; a slot's wait
 \ carries its index.

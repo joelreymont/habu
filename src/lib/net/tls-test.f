@@ -21,7 +21,7 @@ require src/lib/net/test-tls-peer.f
 package TLS-TEST
 private
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
 $4000 constant ANSWER-ROOM
 ANSWER-ROOM BUFFER: ANSWER          \ the server's answer to GET /

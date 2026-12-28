@@ -9,7 +9,7 @@ HB-TARGET-WINDOWS? 0= [if]
 require src/lib/test/assert.f
 require src/lib/test/socket.f
 require src/lib/string.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/span.f
 require src/lib/heap.f
 require src/lib/vector.f
@@ -24,10 +24,10 @@ package UDP-TEST
 private
 EXPORT UNIX:SOCKADDR-BYTES
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
-: CAP-LEN ( n -- NUM:byte-len )
-   NUM:BYTE-LEN MATCH option
+: CAP-LEN ( n -- NUMBER:byte-len )
+   NUMBER:BYTE-LEN MATCH option
       none OF
          s" udp-test: negative capacity" EXIT-STATUS:FAILURE die
       ENDOF

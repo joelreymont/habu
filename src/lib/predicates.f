@@ -488,7 +488,7 @@ CAST: >NAT ( ^u8 -- ^n )
    a f0< bool>n b f0< bool>n xor c f0< bool>n xor d f0< bool>n xor
    0<> if w TERM w NEG else w TERM w POS then BIGNUM:SUM ;
 
-: ORIENT-WIDE-SUM ( r r r r r r ^u8 NUM:alloc-byte-len -- n )
+: ORIENT-WIDE-SUM ( r r r r r r ^u8 NUMBER:alloc-byte-len -- n )
    drop {: ax:r ay:r bx:r by:r cx:r cy:r w:^ :}
    w WIDE-INIT
    -52 -4096 ax WIDEN ay WIDEN bx WIDEN by WIDEN cx WIDEN cy WIDEN
@@ -530,7 +530,7 @@ CAST: >NAT ( ^u8 -- ^n )
 
 \ The 4 by 4 determinant equals INCIRCLE's: subtracting d's row leaves
 \ lifts that differ from La, Lb, Lc by multiples of the first two columns.
-: CIRCLE-WIDE-SUM ( r r r r r r r r ^u8 NUM:alloc-byte-len -- n )
+: CIRCLE-WIDE-SUM ( r r r r r r r r ^u8 NUMBER:alloc-byte-len -- n )
    drop {: ax:r ay:r bx:r by:r cx:r cy:r dx:r dy:r w:^ :}
    w WIDE-INIT
    w POINTS {: pts:^ :}

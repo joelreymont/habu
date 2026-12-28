@@ -67,7 +67,7 @@ FUNCTION: AFFINITY-CALL GetProcessAffinityMask ( n ^u8 ^u8 -- i32 )
       got LOG:INT+ LOG:;LINE ;
 
 HB-TARGET-WINDOWS? 0= [if]
-: SAMPLE ( ^u8 NUM:alloc-byte-len -- r )
+: SAMPLE ( ^u8 NUMBER:alloc-byte-len -- r )
    drop {: buf :}
    buf 1 GETLOADAVG-CALL {: got :}
    got 1 < if s" getloadavg" got REJECTED E-LOAD throw then
@@ -98,7 +98,7 @@ HB-TARGET-WINDOWS? [if]
 16 constant MASKS-BYTES    \ the process's and the system's DWORD_PTR masks
 
 \ The set bits of the process's mask, read with the system's into buf.
-: PROCESS-MASK ( ^u8 NUM:alloc-byte-len -- n )
+: PROCESS-MASK ( ^u8 NUMBER:alloc-byte-len -- n )
    drop {: buf :}
    CURRENT-PROCESS buf buf CELL + AFFINITY-CALL FFI:ERRNO {: ok err:n :}
    ok 0= if

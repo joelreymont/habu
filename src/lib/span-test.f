@@ -10,7 +10,7 @@ require src/lib/span.f
 8 SPAN-BUFFER: ST-TINY          \ exactly one cell wide
 131072 constant ST-LARGE-BYTES
 ST-LARGE-BYTES 16 + SPAN-BUFFER: ST-LARGE
-4 TYPED-BUFFER ST-IDX NUM:index
+4 TYPED-BUFFER ST-IDX NUMBER:index
 
 package SPANT
 
@@ -108,7 +108,7 @@ package SPANT
    ST-BUF SPAN:$ str> SPAN:MAKE SPAN:LEN 64 T=
    ST-BUF SPAN:$ STR:DATA 0 SPAN:MAKE SPAN:LEN 0 T= ;
 
-: T-ALLOCATION ( ^u8 NUM:alloc-byte-len -- ) {: base:^ bytes :}
+: T-ALLOCATION ( ^u8 NUMBER:alloc-byte-len -- ) {: base:^ bytes :}
    base bytes MEM:ALLOCATION>SPAN {: s :}
    s SPAN:LEN 37 T=
    s SPAN:$ STR:DATA base = TTRUE
@@ -125,8 +125,8 @@ package SPANT
    s 64 SPAN:SKIP SPAN:LEN 64 T=
    s MEM:FREE-SPAN ;
 
-\ u8, cell and a nominal family element (NUM:index, from a TYPED-BUFFER, the
-\ only checked way to hold a `^NUM:index`): the generic words are the same
+\ u8, cell and a nominal family element (NUMBER:index, from a TYPED-BUFFER, the
+\ only checked way to hold a `^NUMBER:index`): the generic words are the same
 \ words in all three.
 : T-GENERIC ( -- )
    ST-BUF 8 SPAN:SKIP SPAN:LEN 56 T=

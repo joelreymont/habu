@@ -43,7 +43,7 @@ FUNCTION: CLOCK-GET clock_gettime ( n ^u8 -- i32 ) ;FUNCTION
    pid buf CPUCLOCKID 0<> if E-PROC-OUTPUT throw then
    buf LE:S32@ ;
 
-: READ ( n ^u8 NUM:alloc-byte-len -- n )
+: READ ( n ^u8 NUMBER:alloc-byte-len -- n )
    drop {: pid:n buf:^ :}
    pid buf CLOCK buf CLOCK-GET 0<> if E-PROC-OUTPUT throw then
    buf LE:U64@ TIME:NS-PER-S * buf 8 + LE:U64@ + ;
@@ -64,7 +64,7 @@ TIMEBASE-AT 8 + constant BUF-BYTES  \ then u32 numer, u32 denom
    pid RUSAGE-V0 buf PID-RUSAGE 0<> if E-PROC-OUTPUT throw then
    buf RU-USER + LE:U64@ buf RU-SYSTEM + LE:U64@ + ;
 
-: READ ( n ^u8 NUM:alloc-byte-len -- n )
+: READ ( n ^u8 NUMBER:alloc-byte-len -- n )
    drop {: pid:n buf:^ :}
    pid buf UNITS {: units:n :}
    buf TIMEBASE-AT + {: base:^ :}
@@ -89,7 +89,7 @@ $1000 constant QUERY-LIMITED        \ PROCESS_QUERY_LIMITED_INFORMATION
 : TIMES ( n ^u8 -- n ) {: handle:n buf:^ :}
    handle buf buf EXIT-AT + buf KERNEL-AT + buf USER-AT + PROCESS-TIMES ;
 
-: READ ( n ^u8 NUM:alloc-byte-len -- n )
+: READ ( n ^u8 NUMBER:alloc-byte-len -- n )
    drop {: pid:n buf:^ :}
    QUERY-LIMITED 0 pid OPEN-PROCESS {: handle:n :}
    handle 0= if E-PROC-OUTPUT throw then

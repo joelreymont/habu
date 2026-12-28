@@ -120,7 +120,7 @@ APP-AT APP-MARK STR:LEN + constant APP-END
 
 \ The scratch bytes hold the SHA-256 context, then the digest; the vector
 \ grows only once the digest is done.
-: HASHED ( str ^VEC:vector<u8> ^u8 NUM:alloc-byte-len -- )
+: HASHED ( str ^VEC:vector<u8> ^u8 NUMBER:alloc-byte-len -- )
    drop {: m:str v:^ sha:^ :}
    sha SHA256-BEGIN  sha m SHA256-FEED  sha FILES-FED
    sha SHA256-CTX-BYTES + {: dg:^ :}

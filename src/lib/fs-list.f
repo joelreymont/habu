@@ -50,7 +50,7 @@ STRUCTURE listing DERIVE addr
    fd 0 >= if fd OS-FILE:CLOSE then ;
 
 
-: OPEN-IN ( str ^u8 NUM:alloc-byte-len -- n )
+: OPEN-IN ( str ^u8 NUMBER:alloc-byte-len -- n )
    MEM:ALLOCATION>SPAN {: path:str buf :}
    path buf FS:PATHZ-INTO COMPILE-READS:FILE+ OS-FILE:OPEN-RD ;
 

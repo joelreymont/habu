@@ -32,7 +32,7 @@ create MPT-STATIC MPT-SPAN allot
 
 1 TYPED-BUFFER MPT-KEPT ^u8
 
-: MPT-PAGE ( -- NUM:alloc-byte-len ) 4096 MEM:BYTES-ALLOC-LEN ;
+: MPT-PAGE ( -- NUMBER:alloc-byte-len ) 4096 MEM:BYTES-ALLOC-LEN ;
 
 \ A body that keeps one page is caught; one that frees the page it maps is not.
 : MPT-RELEASES ( -- )

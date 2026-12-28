@@ -6,7 +6,7 @@
 require src/lib/error.f
 require src/lib/type/deftype.f
 require src/lib/adt/option.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/task.f
 require src/lib/aio.f
 require src/lib/le.f
@@ -67,14 +67,14 @@ SUMTYPE status
 \ buffer before the peer's end of stream, which READ-EXACT reports as a partial;
 \ it and a zero-byte request are the only ways a transfer answers zero bytes.
 SUMTYPE read-result
-   VARIANT data NUM:byte-len ;VARIANT
-   VARIANT closed NUM:byte-len ;VARIANT
+   VARIANT data NUMBER:byte-len ;VARIANT
+   VARIANT closed NUMBER:byte-len ;VARIANT
    VARIANT failed errno ;VARIANT
 ;SUMTYPE
 
 SUMTYPE try-read-result
-   VARIANT data NUM:byte-len ;VARIANT
-   VARIANT closed NUM:byte-len ;VARIANT
+   VARIANT data NUMBER:byte-len ;VARIANT
+   VARIANT closed NUMBER:byte-len ;VARIANT
    VARIANT empty ;VARIANT
    VARIANT failed errno ;VARIANT
 ;SUMTYPE
@@ -90,7 +90,7 @@ SUMTYPE ready-result
 \ even once a wait of SEND-SLICE-MS for some had ended; `failed` carries the
 \ errno.
 ENUM slice-result
-   VARIANT moved FIELD sent NUM:byte-len ;VARIANT
+   VARIANT moved FIELD sent NUMBER:byte-len ;VARIANT
    VARIANT empty ;VARIANT
    VARIANT failed FIELD cause errno ;VARIANT
 ;ENUM
@@ -105,7 +105,7 @@ SUMTYPE socket-result
 
 \ How many bytes one of a connection's two queues holds, as the OS counts them.
 SUMTYPE queue-result
-   VARIANT queued NUM:byte-len ;VARIANT
+   VARIANT queued NUMBER:byte-len ;VARIANT
    VARIANT failed errno ;VARIANT
 ;SUMTYPE
 
@@ -149,17 +149,17 @@ $10 TASK:+USERS SOCKADDR-SLOT u8
 : ADDRLEN ( -- ^u8 ) 0 ADDRLEN-SLOT ;
 : OPTION ( -- ^u8 ) 0 OPTION-SLOT ;
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 \ Each caller has shown the cell nonnegative.
-CAST: N>BLEN ( n -- NUM:byte-len )
+CAST: N>BLEN ( n -- NUMBER:byte-len )
 
 
 : WITHIN-RANGE ( n n n -- ) {: value:n minimum:n maximum:n :}
    value minimum < value maximum > or if E-OPERAND throw then ;
 
 
-: LENGTH ( n -- NUM:byte-len )
-   NUM:BYTE-LEN MATCH option
+: LENGTH ( n -- NUMBER:byte-len )
+   NUMBER:BYTE-LEN MATCH option
       none OF E-OPERAND throw ENDOF
       some OF ENDOF
    ;MATCH ;
@@ -394,8 +394,8 @@ HB-TARGET-WINDOWS? [if]
    again ;
 
 
-: EXACT-STEP ( n connection ^u8 NUM:byte-len -- read-result )
-   {: got:n conn:connection bytes want:NUM:byte-len :}
+: EXACT-STEP ( n connection ^u8 NUMBER:byte-len -- read-result )
+   {: got:n conn:connection bytes want:NUMBER:byte-len :}
    conn CONNECTION>N bytes got + want BLEN>N got - >str READ-CHUNK ;
 
 
@@ -501,7 +501,7 @@ public
 
 
 \ A span's length for the reads below.
-: TRANSFER-BYTES ( n -- NUM:byte-len )
+: TRANSFER-BYTES ( n -- NUMBER:byte-len )
    LENGTH ;
 
 
@@ -589,8 +589,8 @@ public
 \ One partial read of up to capacity bytes, waiting in poll(2) on the task's own
 \ thread, with no AIO or deadline, until the stream answers. The caller owns
 \ the writable span. `closed` carries zero bytes.
-: READ ( connection ^u8 NUM:byte-len -- read-result )
-   {: conn:connection bytes capacity:NUM:byte-len :}
+: READ ( connection ^u8 NUMBER:byte-len -- read-result )
+   {: conn:connection bytes capacity:NUMBER:byte-len :}
    conn CONNECTION>N bytes capacity BLEN>N >str READ-CHUNK ;
 
 
@@ -599,15 +599,15 @@ public
 \ readiness loop even where the OS reports readiness spuriously, as Linux may.
 \ The caller owns the writable span. `closed` carries zero bytes. The connection
 \ must be non-blocking.
-: TRY-READ ( connection ^u8 NUM:byte-len -- try-read-result )
-   {: conn:connection bytes capacity:NUM:byte-len :}
+: TRY-READ ( connection ^u8 NUMBER:byte-len -- try-read-result )
+   {: conn:connection bytes capacity:NUMBER:byte-len :}
    conn CONNECTION>N bytes capacity BLEN>N >str TRY-CHUNK ;
 
 
 \ Blocks until the whole span is filled. An end of stream before that is
 \ `closed` carrying the bytes already written into the span.
-: READ-EXACT ( connection ^u8 NUM:byte-len -- read-result )
-   {: conn:connection bytes want:NUM:byte-len :}
+: READ-EXACT ( connection ^u8 NUMBER:byte-len -- read-result )
+   {: conn:connection bytes want:NUMBER:byte-len :}
    0
    begin
       dup want BLEN>N < 0= if drop want TCP4-READ--RESULT:DATA exit then

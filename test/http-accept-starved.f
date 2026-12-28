@@ -52,7 +52,7 @@ TYPED-VARIABLE CFG HTTP:config
    IDLE-MS >MS CFG HTTP-CONFIG:IDLE !
    CFG ;
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
 PROCESS-SYMBOLS
 FUNCTION: DUP2 dup2 ( n n -- i32 ) ;FUNCTION

@@ -15,7 +15,7 @@ package SERIAL-XMODEM
 public
 
 SUMTYPE transfer-result
-   VARIANT completed NUM:byte-len ;VARIANT
+   VARIANT completed NUMBER:byte-len ;VARIANT
    VARIANT timeout ;VARIANT
    VARIANT closed ;VARIANT
    VARIANT failed SERIAL:errno ;VARIANT
@@ -55,10 +55,10 @@ using XMODEM
 
 : PACKET ( ^session -- ^VEC:vector<u8> ) SESSION-PACKET @ ;
 
-CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
 
-: CHECK-LENGTH ( NUM:byte-len -- )
+: CHECK-LENGTH ( NUMBER:byte-len -- )
    BLEN>N 0 < if E-OPERAND throw then ;
 
 
@@ -273,7 +273,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    repeat session SEND-EOT ;
 
 
-: FRAME-SIZE ( n ^session -- NUM:byte-len ) {: header:n session:^ :}
+: FRAME-SIZE ( n ^session -- NUMBER:byte-len ) {: header:n session:^ :}
    header SOH = if 128 else 1024 then >PAYLOAD-SIZE
    session SESSION-KIND @ PACKET-BYTES ;
 
@@ -368,8 +368,8 @@ public
 
 \ The output is a caller-owned vector, disjoint from the session. The limit
 \ includes whole padded packets.
-: RECEIVE ( NUM:byte-len ^VEC:vector<u8> ms ^session -- transfer-result )
-   {: maximum:NUM:byte-len output:^ timeout:ms session:^ :}
+: RECEIVE ( NUMBER:byte-len ^VEC:vector<u8> ms ^session -- transfer-result )
+   {: maximum:NUMBER:byte-len output:^ timeout:ms session:^ :}
    maximum CHECK-LENGTH timeout session START
    output session SESSION-OUTPUT ! maximum BLEN>N session SESSION-MAXIMUM !
    session [: dup RECEIVE-RUN ;] catch RESULT ;

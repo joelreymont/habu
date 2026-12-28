@@ -557,7 +557,7 @@ JOB-LOCK TASK:FACILITY-INIT
    req area count START-CHILD
    area LIST-AT + LIST-DELETE ;
 
-: LAUNCH ( ^n ^u8 NUM:alloc-byte-len -- n ) drop {: req:^ area:^ :}
+: LAUNCH ( ^n ^u8 NUMBER:alloc-byte-len -- n ) drop {: req:^ area:^ :}
    req area WIDEN dup 0<> if negate exit then drop
    req area ENVIRON dup 0<> if negate exit then drop
    req area DUP-SLOTS dup 0<> if exit then drop
@@ -615,7 +615,7 @@ private
    code >SIGNAL {: sig :}
    sig 0= if code 8 lshift else sig then buf LE:U64! ;
 
-: REAP ( n ^u8 NUM:alloc-byte-len -- n ) drop {: h buf:^ :}
+: REAP ( n ^u8 NUMBER:alloc-byte-len -- n ) drop {: h buf:^ :}
    h INFINITE WAIT-ONE 0<> if FAILED exit then
    h buf EXIT-CODE 0= if FAILED exit then
    h CLOSE-CHILD
@@ -691,7 +691,7 @@ COUNTERS-AT COUNTERS-BYTES + constant USAGE-CAP   \ bytes of a usage record
 : CATCHES? ( n n -- bool ) 2drop false ;
 
 private
-: DUPLICATED ( n n ^u8 NUM:alloc-byte-len -- n ) drop {: h inherit cell:^ :}
+: DUPLICATED ( n n ^u8 NUMBER:alloc-byte-len -- n ) drop {: h inherit cell:^ :}
    SELF h SELF cell 0 inherit SAME-ACCESS DUPLICATE 0= if FAILED exit then
    cell LE:U64@ ;
 
@@ -716,7 +716,7 @@ $2000 constant KILL-ON-CLOSE            \ JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 
 \ The job with KILL-ON-CLOSE set: the job, or the cause negated with the job
 \ closed.
-: LIMITED ( ^u8 NUM:alloc-byte-len -- n ) drop {: buf:^ :}
+: LIMITED ( ^u8 NUMBER:alloc-byte-len -- n ) drop {: buf:^ :}
    0 0 NEW-JOB {: job :}
    job 0= if FAILED exit then
    0 buf LIMITS-BYTES SPAN:MAKE SPAN:FILL
@@ -743,7 +743,7 @@ private
    len 0 ?do buf i + c@ 92 = if 47 buf i + c! then loop ;
 
 \ The area holds IMAGE-NAME's size at 0 and the name from 8.
-: IMAGE-PATH ( ^u8 n ^u8 NUM:alloc-byte-len -- n ) drop {: buf:^ cap w:^ :}
+: IMAGE-PATH ( ^u8 n ^u8 NUMBER:alloc-byte-len -- n ) drop {: buf:^ cap w:^ :}
    cap 1+ w LE:U32!
    SELF 0 w 8 + w IMAGE-NAME 0= if
       FFI:ERRNO SHORT-BUFFER = if cap exit then

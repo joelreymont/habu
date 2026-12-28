@@ -313,7 +313,7 @@ require src/os/env-base.f
 -9440 constant E-HTTP-GROWTH-FIRST
 -9449 constant E-HTTP-GROWTH-LAST
 
-\ SSE owns -9450..-9459. DECIMAL owns -9460..-9469.
+\ SSE owns -9450..-9459. NUMBER owns -9460..-9469.
 \ JSONL framing (package JSONL, src/lib/jsonl.f): -9470..-9479.
 \ SVG to PDF (package SVG-PDF): -9490..-9499, minted in src/lib/svg-pdf.f.
 \ Secret store, native or host-bound: -9500..-9509, minted in src/lib/secret.f.

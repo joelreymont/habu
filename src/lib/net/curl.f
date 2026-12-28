@@ -127,7 +127,7 @@ require src/lib/ffi-callback.f
 require src/lib/type/deftype.f
 require src/lib/memory.f
 require src/lib/span.f
-require src/lib/num-types.f
+require src/lib/number/types.f
 require src/lib/task.f
 require src/lib/time.f
 require src/lib/fs.f
@@ -513,7 +513,7 @@ CAST: >BYTES ( n -- ^u8 )
 
 \ libcurl reads a NUL-terminated copy and duplicates it for itself, so the copy
 \ is a scope that lasts only for the call.
-: TEXT-ROOM ( n -- NUM:alloc-byte-len )
+: TEXT-ROOM ( n -- NUMBER:alloc-byte-len )
    {: u:n :}
    u FFI:CSTR-ROOM MEM:BYTES-ALLOC-LEN ;
 
