@@ -300,7 +300,7 @@ WCheck == LET synced == Mutant = "nobound" /\ phase = "append-synced"
           /\ maps' = [maps EXCEPT ![m] = Marked(x, e)]
           /\ wmap' = m /\ wfile' = f /\ wend' = e
           /\ UNCHANGED <<core,rvars,dbmap,smap,filevars>>
-\* OWN?, a transaction's read of a body page it wrote past COMMITTED-END:
+\* OWN?, a transaction's read of a body it wrote past COMMITTED-END:
 \* past the map's cap it REACHes the page under MAP-GATE, then reads it
 \* unchecked, marking nothing. The page is the one the write adds; the
 \* handle's file is the selected pair's, as no pass starts while it is open.

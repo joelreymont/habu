@@ -1,20 +1,18 @@
-\ db-page-check-test.f - what a page's check finds. For a page of each length
-\ from 1 to 8 slots: any one or two flipped bits, any change to one word and
-\ one change to two words of a lane. On the pages of a store in a fresh
-\ private directory: a tree page with any two bits flipped, torn between two
-\ contents, of zeros or moved; a body page of several slots with any bit or
-\ any two of its head's flipped; any word of that body page or any tree page
-\ damaged on disk; and the file cut inside the body page. A store of scalars
-\ whose tree pages carry the check written before PAGE-VERSION reads whole,
-\ keeps those pages as they are and writes the rest with the new check, a
-\ body's among them, neither check standing for the other.
+\ db-page-check-test.f - what the check of a tree page or of a piece of a body
+\ finds. On the words of the longest piece: any one or two flipped bits, any
+\ change to one word and one change to two words of a lane; and that a word's
+\ change does the same to the check of fewer words, so that this holds for
+\ every length. On the pages of a store in a fresh private directory: a tree
+\ page with any two bits flipped, torn between two contents, of zeros or
+\ moved; any word of the bodies or any tree page damaged on disk; and the file
+\ cut inside the bodies. A store of scalars whose tree pages carry the check
+\ written before PAGE-VERSION reads whole, keeps those pages as they are and
+\ writes the rest with the new check, neither check standing for the other.
 \ Run: bin/hb --load src/lib/db-page-check-test.f
 require src/lib/test/assert.f
 require src/lib/db.f
 require src/lib/le.f
 require src/lib/string.f
-require src/lib/string-option.f
-require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/sort.f
@@ -22,12 +20,10 @@ require src/lib/sort.f
 package DB-PAGE-CHECK-TEST
 private
 EXPORT DB:SEALED
-EXPORT DB:SEALED-PAGES
-EXPORT DB:PAGES@
-EXPORT DB:LEVEL-OF
+EXPORT DB:WORDS-CHECK
 EXPORT DB:PAGE-CHECK
 EXPORT DB:PAGE-BYTES
-EXPORT DB:PAGE-WORDS
+EXPORT DB:PIECE-ROOM
 EXPORT DB:PAGE-VERSION
 \ The first two words of a page from before PAGE-VERSION.
 $5A42505041474531 constant OLD-MAGIC
@@ -36,7 +32,7 @@ PAGE-BYTES 1 cells - constant CHECK-AT
 CHECK-AT 1 cells / constant WORDS
 PAGE-BYTES 8 * constant PAGE-BITS
 \ Page 1, the empty root the store began with, is one no root refers to any
-\ longer; the bodies, one page of BODY-SLOTS slots, follow it, then the tree,
+\ longer; the bodies, BODY-SLOTS slots, follow it, then the tree,
 \ whose first leaf is the page the one-slot cases change.
 2 constant BODY-ID
 variable BODY-SLOTS
@@ -57,12 +53,11 @@ PAGE-BYTES BUFFER: OTHER
 PAGE-BYTES BUFFER: TORN
 IMAGE-CAP BUFFER: IMAGE     \ the pages file, IMAGE-U bytes
 variable IMAGE-U
-\ The longest page the check is tried on, its bits before the check, and what
-\ flipping each of them, then each of the check's own 64, does to the check.
-8 constant MOST-PAGES
-MOST-PAGES PAGE-BYTES * BUFFER: LONG
-variable LONG-WORDS
-MOST-PAGES PAGE-BITS * constant MOST-BITS
+\ The most words that a check is of, its bits, and what flipping each of them,
+\ then each of the check's own 64, does to the check.
+PIECE-ROOM 1 cells / constant LONG-WORDS
+PIECE-ROOM BUFFER: LONG
+LONG-WORDS 1+ 64 * constant MOST-BITS
 MOST-BITS TYPED-BUFFER CHANGE n
 MOST-BITS TYPED-BUFFER ORDERED n
 64 TYPED-BUFFER LEAD n
@@ -99,7 +94,7 @@ MOST-BITS TYPED-BUFFER ORDERED n
    [: id p SEALED ;] catch {: code:n :}
    code 0= if true exit then
    code DB:E-CORRUPT <> if code throw then false ;
-: SEAL ( ^u8 -- ) {: p:^u8 :} p 1 PAGE-CHECK p CHECK-AT + LE:U64! ;
+: SEAL ( ^u8 -- ) {: p:^u8 :} p PAGE-CHECK p CHECK-AT + LE:U64! ;
 \ p's check made FNV-1a, as before PAGE-VERSION; SEAL-OLD, its head too.
 : SEAL-FNV ( ^u8 -- ) {: p:^u8 :}
    $CBF29CE484222325 CHECK-AT 0 do p i + c@ xor $100000001B3 * loop
@@ -111,13 +106,14 @@ MOST-BITS TYPED-BUFFER ORDERED n
    at c@ 1 bit 7 and lshift xor >U8 at c! ;
 : FLIP ( n -- ) PAGE swap FLIP-IN ;
 
-\ PAGE-CHECK is linear over xor, so a change of many bits does to the check
-\ the xor of what each does, on this page as on any of its length.
-: CHANGES ( n -- ) {: pages:n :}
-   LONG pages PAGE-CHECK {: whole:n :}
-   LONG-WORDS @ 64 * {: bits:n :}
+\ The check is linear over xor, so a change of many bits does to it the xor of
+\ what each does, on these words as on any as many.
+: CHECK-OF ( n -- n ) LONG swap 5 7 WORDS-CHECK ;
+: CHANGES ( -- )
+   LONG-WORDS CHECK-OF {: whole:n :}
+   LONG-WORDS 64 * {: bits:n :}
    bits 0 do
-      LONG i FLIP-IN  LONG pages PAGE-CHECK whole xor i CHANGE !  LONG i FLIP-IN
+      LONG i FLIP-IN  LONG-WORDS CHECK-OF whole xor i CHANGE !  LONG i FLIP-IN
    loop
    64 0 do 1 i lshift bits i + CHANGE ! loop ;
 : LEADS-CLEAR ( -- ) 64 0 do 0 i LEAD ! loop ;
@@ -139,36 +135,48 @@ MOST-BITS TYPED-BUFFER ORDERED n
       FRESH? 0= if false unloop exit then
    loop true ;
 : SURE-WORDS ( -- n )
-   0 LONG-WORDS @ 0 do i i SURE? if 1+ then loop ;
+   0 LONG-WORDS 0 do i i SURE? if 1+ then loop ;
 \ The pairs of words of a lane that one change made to both can leave.
 : LANE-MISSES ( -- n )
-   0 LONG-WORDS @ 0 do
-      LONG-WORDS @ i 1+ ?do i j - 3 mod 0= if j i SURE? 0= if 1+ then then loop
+   0 LONG-WORDS 0 do
+      LONG-WORDS i 1+ ?do i j - 3 mod 0= if j i SURE? 0= if 1+ then then loop
    loop ;
 \ The flips and pairs of flips that leave the check: a change of 0, or two
 \ that are the same.
 : FLIP-MISSES ( -- n )
-   LONG-WORDS @ 1+ 64 * {: bits:n :}
+   MOST-BITS {: bits:n :}
    bits 0 do i CHANGE @ i ORDERED ! loop
    0 ORDERED bits [: < ;] SORT:SORT!
    0 bits 0 do
       i CHANGE @ 0= if 1+ then
       i 0<> if i ORDERED @ i 1- ORDERED @ = if 1+ then then
    loop ;
-: LENGTH-LABEL ( n str -- ) {: pages:n what:str :}
-   SB-RESET s" a page of " SB-APPEND pages FMT:SB-INT
-   s"  slots: " SB-APPEND what SB-APPEND SB$ T-LABEL ;
-: LENGTH-CASE ( n -- ) {: pages:n :}
-   pages PAGE-WORDS * 1- LONG-WORDS !  pages CHANGES
-   pages s" one or two flipped bits change the check" LENGTH-LABEL
-   FLIP-MISSES 0 T=
-   pages s" any change to one word changes the check" LENGTH-LABEL
-   SURE-WORDS LONG-WORDS @ T=
-   pages s" one change to two words of a lane changes the check" LENGTH-LABEL
-   LANE-MISSES 0 T= ;
+\ What one change to word at does to the check of the first words.
+$9E3779B97F4A7C15 constant CHANGED
+: EFFECT ( n n -- n ) {: words:n at:n :}
+   LONG at cells + {: p:^u8 :}  p LE:U64@ {: was:n :}
+   words CHECK-OF  was CHANGED xor p LE:U64!  words CHECK-OF xor  was p LE:U64! ;
+\ The words of each shorter length whose change does not do what it does to
+\ the word of the same lane that as many of the lane follow in the longest.
+: LENGTH-MISSES ( -- n )
+   0 LONG-WORDS 1 do
+      i 0 do
+         j 1- i - 3 / 3 * {: past:n :}
+         LONG-WORDS 1- dup i - 3 mod - past - {: twin:n :}
+         j i EFFECT LONG-WORDS twin EFFECT <> if 1+ then
+      loop
+   loop ;
 : LENGTH-CASES ( -- )
-   MOST-PAGES PAGE-WORDS * 0 do i 7919 * LONG i cells + LE:U64! loop
-   MOST-PAGES 1+ 1 do i LENGTH-CASE loop ;
+   LONG-WORDS 0 do i 7919 * LONG i cells + LE:U64! loop  CHANGES
+   s" one or two flipped bits change the check" T-LABEL  FLIP-MISSES 0 T=
+   s" any change to one word changes the check" T-LABEL  SURE-WORDS LONG-WORDS T=
+   s" one change to two words of a lane changes the check" T-LABEL  LANE-MISSES 0 T=
+   s" and so it is at every shorter length" T-LABEL  LENGTH-MISSES 0 T=
+   s" and so are the words the check starts from, however few follow" T-LABEL
+   4 0 do
+      LONG i 5 7 WORDS-CHECK {: was:n :}
+      LONG i 6 7 WORDS-CHECK was <> TTRUE  LONG i 5 8 WORDS-CHECK was <> TTRUE
+   loop ;
 
 \ Every two bits of the page, its check's own included, and every one.
 : FLIP-CASE ( -- )
@@ -219,42 +227,11 @@ MOST-BITS TYPED-BUFFER ORDERED n
    first OLD-VERSION MARKED TFALSE TFALSE
    OLD-MAGIC PAGE-VERSION MARKED TFALSE TFALSE
    first 1+ PAGE-VERSION 1+ MARKED TFALSE TFALSE ;
-\ LONG holds the store's body page.
-: BODY-PASSES? ( -- bool )
-   [: BODY-ID LONG BODY-SLOTS @ SEALED-PAGES ;] catch {: code:n :}
-   code 0= if true exit then
-   code DB:E-CORRUPT <> if code throw then false ;
-320 constant HEAD-BITS
-: BODY-CASE ( -- )
-   s" a body page with a bit or two bits of its head flipped is refused" T-LABEL
-   BODY-ID IMAGE-PAGE LONG BODY-SLOTS @ PAGE-BYTES * BYTE-COPY
-   BODY-SLOTS @ 1 > TTRUE  BODY-PASSES? TTRUE
-   0 BODY-SLOTS @ PAGE-BITS * 0 do
-      LONG i FLIP-IN
-      BODY-PASSES? if 1+ then
-      HEAD-BITS i 1+ ?do
-         LONG i FLIP-IN BODY-PASSES? if 1+ then LONG i FLIP-IN
-      loop
-      LONG i FLIP-IN
-   loop 0 T= ;
-\ LONG is a page of three slots whose data holds, at the end of its second
-\ slot, the check of its first two with bits 9 of its count and 0 of the first
-\ copy of its slots flipped: that head states a page of two.
-1000 constant SHORTENED
-: SHORTEN ( -- ) LONG 32 8 * 9 + FLIP-IN  LONG 32 8 * 40 + FLIP-IN ;
-: LENGTH-GUARD-CASE ( -- )
-   s" a body page whose data stands for a shorter one's check is refused so cut" T-LABEL
-   3 LEVEL-OF 32 lshift SHORTENED or LONG 32 + LE:U64!
-   SHORTEN  LONG 2 PAGE-CHECK LONG PAGE-BYTES 2 * 8 - + LE:U64!  SHORTEN
-   LONG 3 PAGE-CHECK LONG PAGE-BYTES 3 * 8 - + LE:U64!
-   3 BODY-SLOTS !  BODY-PASSES? TTRUE
-   SHORTEN  2 BODY-SLOTS !  BODY-PASSES? TFALSE ;
 \ In a read of the store, for its tree's identity.
 : PAGE-CASES ( -- )
    STORE-WHOLE
    ID IMAGE-PAGE PAGE COPY  ID PAGE PASSES? TTRUE
-   FLIP-CASE TEAR-CASE PLACE-CASE MARK-CASE BODY-CASE
-   BODY-SLOTS @ LENGTH-GUARD-CASE BODY-SLOTS ! ;
+   FLIP-CASE TEAR-CASE PLACE-CASE MARK-CASE ;
 
 : READ-STORE ( [ -- ] -- ) {: body :} STORE PATHS body DB:WITH-READ ;
 : SPOIL ( n -- ) IMAGE + dup c@ 1 xor >U8 swap c! ;
@@ -262,11 +239,12 @@ MOST-BITS TYPED-BUFFER ORDERED n
 : REFUSED ( -- ) [: ['] STORE-WHOLE READ-STORE ;] DB:E-CORRUPT TTHROWS ;
 : SPOILED ( n -- ) {: at:n :} at SPOIL SAVE-IMAGE REFUSED at SPOIL ;
 : DAMAGE-CASE ( -- )
-   s" a word changed in a body page's file reads as E-CORRUPT" T-LABEL
-   ID SLOT-AT BODY-ID SLOT-AT do i SPOILED 8 +loop
+   s" a word changed in the bodies' slots reads as E-CORRUPT" T-LABEL
+   \ 64 bytes a body, the zeros after the last one left.
+   BODIES 64 * BODY-ID SLOT-AT + BODY-ID SLOT-AT do i SPOILED 8 +loop
    s" a changed tree page's file reads as E-CORRUPT" T-LABEL
    PAGE-COUNT 1+ ID do i SLOT-AT 100 + SPOILED loop
-   s" a pages file cut inside a body page reads as E-CORRUPT" T-LABEL
+   s" a pages file cut inside the bodies reads as E-CORRUPT" T-LABEL
    IMAGE-U @ BODY-ID 1+ SLOT-AT IMAGE-U ! SAVE-IMAGE REFUSED IMAGE-U !
    SAVE-IMAGE ;
 \ The tree pages of one slot from first to last whose version is version.
@@ -291,10 +269,12 @@ MOST-BITS TYPED-BUFFER ORDERED n
    LOAD-IMAGE
    PAGE-COUNT count > TTRUE
    ID count OLD-VERSION VERSIONED tree T=
-   count 1+ PAGE-COUNT PAGE-VERSION VERSIONED PAGE-COUNT count - T=
+   \ The body's slot comes first.
+   count 2 + PAGE-COUNT PAGE-VERSION VERSIONED PAGE-COUNT count - 1- T=
    [: STORE-WHOLE BODIES 1+ BODY-WHOLE? TTRUE ;] READ-STORE ;
 : CASES ( -- )
-   BODIES BODIES-U !  MADE  BODY-ID IMAGE-PAGE PAGES@ BODY-SLOTS !
+   BODIES BODIES-U !  MADE
+   BODIES 64 * PAGE-BYTES / BODY-SLOTS !  ID IMAGE-PAGE LE:U64@ OLD-MAGIC 1+ T=
    ['] PAGE-CASES READ-STORE DAMAGE-CASE OLD-STORE-CASE ;
 : RUN ( -- )
    T-RESET LENGTH-CASES SETUP ['] CASES [: DIR$ FS:REMOVE-TREE ;] finally T-REPORT ;

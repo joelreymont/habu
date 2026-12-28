@@ -58,10 +58,10 @@ variable CHECKS
    draw 1 = if 1 exit then
    draw 2 = if 127 exit then
    draw 3 = if 128 exit then
-   draw 4 = if 4041 exit then
-   draw 5 = if 4048 exit then
-   draw 6 = if 4049 exit then
-   draw 7 = if 8096 exit then
+   draw 4 = if 4080 exit then
+   draw 5 = if 4088 exit then
+   draw 6 = if 4089 exit then
+   draw 7 = if 8176 exit then
    MAX-BYTES 1+ PROP:RND% ;
 : BYTES$ ( n n -- str ) {: seed:n len:n :}
    len 0 ?do seed i 131 * + i 7 / xor 255 and >U8 BYTES i + c! loop
@@ -146,16 +146,15 @@ variable CHECKS
       118 0 do i 128 + 1 17 4039 BYTES$ DB:PUT-BODY
          i 246 + 1 s" " DB:PUT-BODY loop ;] DB:WITH-TRANSACTION
       PACKED-PAIRS ;] ['] DB:CLOSE finally ;
-\ Key-order body packing may use one extra page on a source whose
-\ insertion order fills every body frame. The managed profitability
-\ check, not a purported universal size invariant, handles this.
-: PACKING-COUNTEREXAMPLE ( -- )
+\ Bodies take the same room in every order, so a copy, which lays them by key,
+\ is never longer than a store its one bulk write filled.
+: ORDER-CASE ( -- )
    SETUP
    [: WRITER ['] PACKED-SEED DB:WITH-HANDLE
       WRITER PATHS ['] COPY-ONLY DB:WITH-WRITER
       READER COPY-PATHS ['] PACKED-PAIRS DB:WITH-READ
       READER PATHS ['] PACKED-PAIRS DB:WITH-READ
-      COPY-PATHS drop FS:FILE-SIZE PATHS drop FS:FILE-SIZE > CHECK
+      COPY-PATHS drop FS:FILE-SIZE PATHS drop FS:FILE-SIZE > 0= CHECK
    ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
 : CASE-OK? ( -- bool )
    10 PROP:RND% {: shape:n :}
@@ -171,7 +170,7 @@ variable CHECKS
    20261226 1 PROP:RUN-RESET
    0 BOUNDARY 1 BOUNDARY 29 BOUNDARY 30 BOUNDARY
    58 BOUNDARY 59 BOUNDARY 841 BOUNDARY 842 BOUNDARY
-   PACKING-COUNTEREXAMPLE
+   ORDER-CASE
    40 CONFIG PROP-CONFIG:COUNT ! 20261226 CONFIG PROP-CONFIG:SEED !
    CONFIG ['] CASE-OK? PROP:CHECK 0= if -1 throw then
    s" dense compaction checks=" type CHECKS @ . cr ;

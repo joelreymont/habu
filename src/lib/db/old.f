@@ -35,7 +35,7 @@ HEIGHT-LIMIT 1+ constant PACKED-LEVEL
    level PACKED-LEVEL = ROOT-VERSION @ COMPACT-RECORD-VERSION = and or ;
 \ The map's kind of a body page checked here, not the one DB's body words read
 \ unchecked.
-3 constant OLD-KIND
+TREE-KIND 1+ constant OLD-KIND
 \ The committed body page id, checked once, then answered from the map; read
 \ into a writer's buffer, since DB's own words trust the page BODY-IN holds.
 : PAGE ( n -- ^u8 ) {: id:n :}
@@ -94,8 +94,9 @@ public
 : ROOT-FORM ( -- )
    0 FRAME 8 + LE:U64@ VERSION = if exit then
    REASON:OPEN s" the store whose root record is " REASON:APPEND ROOT$ REASON:APPEND
-   s"  is of this Habu's own page form: read it with DB:SNAPSHOT" REASON:APPEND
-   E-FORMAT REASON:STOP ;
+   ROOT-VERSION @ FORM? if s"  is of this Habu's own page form: read it with DB:SNAPSHOT"
+   else s"  is of a page form this Habu does not read: open it with the release that wrote it" then
+   REASON:APPEND E-FORMAT REASON:STOP ;
 ;package
 
 public

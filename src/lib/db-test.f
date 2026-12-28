@@ -16,7 +16,7 @@
 \ checked is read by no later snapshot or writer, a writer reads its own
 \ commits' pages once, and a map that grows keeps its marks; a map a
 \ writer made, kept past its close, leaves the store's lock free. A
-\ transaction reads the body pages it wrote unchecked, past its map's cap too.
+\ transaction reads the bodies it wrote unchecked, past its map's cap too.
 \ On Linux, a store on /dev/shm's tmpfs, which refuses a no-wait read, reads
 \ its values back, its handle's map marked refused at its first read.
 \ Run: bin/hb --load src/lib/db-test.f
@@ -513,15 +513,15 @@ create OWN-LONG-GOT OWN-LONG-LEN allot
    pos OWN-LONG-READ [: pos OWN-LONG-READ ;] READS ;
 : OWN-STEPS ( -- )
    OWN-PATHS DB:CREATE-STORE
-   s" a transaction reads its own body pages past its map unchecked" T-LABEL
+   s" a transaction reads its own bodies past its map unchecked" T-LABEL
    OWN-PAST 0 T=
    ['] OWN-TREE DB:WITH-TRANSACTION DB:CLOSE
    OWN-PATHS DB:OPEN
-   s" a transaction reads its own body pages unchecked" T-LABEL
+   s" a transaction reads its own bodies unchecked" T-LABEL
    1 OWN-ROUND 0 T= DB:TX-ABORT
    s" after an abort a transaction reads its own new bodies unchecked" T-LABEL
    2 OWN-ROUND 0 T= DB:TX-ABORT DB:CLOSE
-   s" a body page across the end of its handle's map is checked once" T-LABEL
+   s" a body across the end of its handle's map is checked once" T-LABEL
    OWN-KEPT 0 T= DB:CLOSE ;
 : OWN-CASES ( -- )
    s" hb-db-own" FS:MKTEMP-DIR {: made:str :}

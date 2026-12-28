@@ -9,24 +9,6 @@ package NATIVE-COMPACTION public
 : SHADOW ( n -- n n )
    {: v0:n :} 
    v0 0 = if 1 1 else v0 1 = if 2 2 else v0 2 = if 3 3 else v0 3 = if 4 4 else v0 4 = if 5 5 else v0 5 = if 0 5 else 1 negate v0 then then then then then then ;
-: SHADOW-VERSION ( n -- n )
-   {: v0:n :} 
-   1 v0 < if 3 else v0 then ;
-: NEXT-PAGE ( n -- n )
-   {: v0:n :} 
-   v0 2251799813685247 < if v0 1 + else 0 then ;
-: HEADER-FITS ( n n -- bool )
-   {: v0:n v1:n :} 
-   v1 4048 v0 - <= ;
-: POSITION ( n n n -- n n )
-   {: v0:n v1:n v2:n :} 
-   v0 1 + 4096 * v1 + v1 v2 + ;
-: CHUNK ( n n -- n )
-   {: v0:n v1:n :} 
-   4048 v0 - {: v2:n :} v1 v2 < if v1 else v2 then ;
-: READ-CHUNK ( n n n -- n )
-   {: v0:n v1:n v2:n :} 
-   v0 v1 < if 1 negate else v0 v1 - {: v3:n :} v2 v3 < if v2 else v3 then {: v4:n :} v4 v2 < if v0 4048 = if v4 else 1 negate then else v4 then then ;
 : NEXT-TOKEN ( n -- n )
    {: v0:n :} 
    v0 9223372036854775807 < if v0 1 + else 0 then ;
