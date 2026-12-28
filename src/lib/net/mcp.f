@@ -2283,13 +2283,13 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
    from end from ?do s STR:DATA i + c@ [char] @ = if drop i 1+ then loop {: start:n :}
    s STR:DATA start + end start - >str ;
 
-\ Curl's failure on the entry's exchange, logged with the entry's host, unless
-\ REQUEST-STOP stopped the entry: then the program ended it.
+\ Curl's failure on the entry's exchange, logged with the entry's host as a
+\ warning, since the caller may recover, unless REQUEST-STOP stopped the entry.
 : CURL-FAULT ( CURL:code n -- )
    {: rc:CURL:code idx:n :}
    idx STOP@ if E-TRANSFER throw then
    idx URL-BUF BUF$ HOST$ {: host:str :}
-   LOG:ERROR s" mcp" LOG:LINE  s" exchange" LOG:TEXT+
+   LOG:WARN s" mcp" LOG:LINE  s" exchange" LOG:TEXT+
    host STR:LEN 0<> if s"  with " LOG:TEXT+  host LOG:TEXT+ then
    s"  failed: curl " LOG:TEXT+  rc CURL:CODE>N LOG:INT+
    s" : " LOG:TEXT+  rc CURL:ERROR$ LOG:TEXT+

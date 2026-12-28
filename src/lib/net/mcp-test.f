@@ -1722,7 +1722,7 @@ $A constant LF
       MCP:E-TRANSFER TTHROWSQ ;] CAPTURED
    s" the call past its limit logs curl's timeout once, tagged mcp" T-LABEL
    LINES 1 T=
-   SB-RESET s"  error mcp: exchange with 127.0.0.1:" SB-APPEND
+   SB-RESET s"  warn mcp: exchange with 127.0.0.1:" SB-APPEND
    HTTP:PORT FMT:SB-U s"  failed: curl 28: Timeout was reached" SB-APPEND
    LOG$ SB$ STR:CONTAINS? TTRUE
    1 RELEASED atomic!
@@ -1797,7 +1797,7 @@ $A constant LF
 
 : SECRET-CUT ( str -- )
    {: s:str :}
-   s s"  error mcp: exchange with 127.0.0.1:1 failed: curl " STR:CONTAINS? TTRUE
+   s s"  warn mcp: exchange with 127.0.0.1:1 failed: curl " STR:CONTAINS? TTRUE
    s s" user" STR:CONTAINS? TFALSE
    s s" SECRET" STR:CONTAINS? TFALSE
    s s" api_key" STR:CONTAINS? TFALSE
@@ -1805,7 +1805,7 @@ $A constant LF
 
 : HOST-HIDDEN ( str -- )
    {: s:str :}
-   s s"  error mcp: exchange failed: curl " STR:CONTAINS? TTRUE
+   s s"  warn mcp: exchange failed: curl " STR:CONTAINS? TTRUE
    s s" user" STR:CONTAINS? TFALSE
    s s" PASS" STR:CONTAINS? TFALSE
    s s" WORD" STR:CONTAINS? TFALSE ;
@@ -1834,7 +1834,7 @@ $A constant LF
    T-LABEL
    LONG-URL {: url :}
    url SPAN:$ FAILED-ON {: s:str :}
-   s s"  error mcp: exchange with 127.0.0.1:1 failed: curl 43: "
+   s s"  warn mcp: exchange with 127.0.0.1:1 failed: curl 43: "
    STR:CONTAINS? TTRUE
    s s" LONGPW" STR:CONTAINS? TFALSE
    url MEM:FREE-SPAN ;
