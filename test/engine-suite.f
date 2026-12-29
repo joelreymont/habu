@@ -1726,18 +1726,27 @@ s" CBAD-LOCAL-SCOPE ( i64 bool -- i64 ) if {: drop:i64 :} drop else drop 0 then 
 s" CBAD-LOCAL-DEAD ( i64 -- i64 ) exit {: x:i64 :} x" T-CHECK-REJECTS
 
 \ spawn-fds: the child's descriptor table is exactly the request's map, through
-\ the primitive itself, its answer read as every caller reads it.
+\ the primitive itself, its answer read as every caller reads it. A case takes
+\ the lowest free descriptors at or above 3, whatever the engine holds, so each
+\ slot equals the descriptor on it; the map and the script are sized for it, and
+\ the script names a descriptor as /dev/fd/N, which fails to open once N is
+\ closed.
 require src/habu/spawn-abi.f
 require src/lib/fs.f
 require src/lib/os-process.f
+require src/lib/memory.f
+require src/lib/string-option.f
+require src/lib/fmt.f
 1 constant ES-F-GETFD
-16 constant ES-SF-SCRIPT
-create ES-SFZ 64 allot
+create ES-SFZ 16 allot
 create ES-SFARGV 4 cells allot
 create ES-SFENV 1 cells allot
-create ES-SFMAP 10 cells allot
 create ES-SFREQ SPAWN-ABI:BYTES allot
 create ES-SFBUF 16 allot
+TYPED-VARIABLE ES-SFMAP ^n
+variable ES-SFMAP-N
+TYPED-VARIABLE ES-SFTXT ^u8
+variable ES-SFTXT-LEN
 variable ES-SFPID
 variable ES-R1  variable ES-W1  variable ES-R2  variable ES-W2
 variable ES-FA  variable ES-FB
@@ -1746,12 +1755,10 @@ variable ES-FA  variable ES-FB
 : ES-SFZ! ( str n -- ) {: s:str off:n :}
    0 begin dup s STR:LEN < while  dup s STR:DATA + c@  over off + ES-SFZ + c!  1 + repeat drop
    0 ES-SFZ off s STR:LEN + + c! ;
-: ES-SFDIGIT ( n n -- ) {: fd:n off:n :}  fd 48 + >U8  ES-SFZ ES-SF-SCRIPT off + + c! ;
 : ES-SFSETUP ( -- )
    s" /bin/sh" 0 ES-SFZ!  s" -c" 8 ES-SFZ!
    ES-SFZ ES-ADDR ES-SFARGV !
    ES-SFZ 8 + ES-ADDR ES-SFARGV cell+ !
-   ES-SFZ ES-SF-SCRIPT + ES-ADDR ES-SFARGV cell+ cell+ !
    0 ES-SFARGV 3 cells + !
    0 ES-SFENV !
    ES-SFZ ES-ADDR SPAWN-ABI:PATH ES-REQ!
@@ -1760,12 +1767,20 @@ variable ES-FA  variable ES-FB
    0 SPAWN-ABI:CWD ES-REQ!
    0 SPAWN-ABI:PGROUP ES-REQ!
    0 SPAWN-ABI:BLOCKED ES-REQ!
-   0 SPAWN-ABI:DATA-LIMIT ES-REQ!
-   ES-SFMAP ES-ADDR SPAWN-ABI:FDS ES-REQ! ;
-: ES-SFMAP! ( n n -- ) cells ES-SFMAP + ! ;       \ ( parent-fd slot -- )
-: ES-SFUNMAP ( n -- ) {: n:n :}                    \ slots 0 .. n-1 closed
+   0 SPAWN-ABI:DATA-LIMIT ES-REQ! ;
+: ES-SFMAP! ( n n -- ) cells ES-SFMAP @ + ! ;     \ ( parent-fd slot -- )
+: ES-SFUNMAP ( n -- ) {: n:n :}                    \ a map of n slots, all closed
+   ES-SFMAP-N @ 0 > if  ES-SFMAP @ ES-SFMAP-N @ MEM:CELLS-ALLOC-COUNT MEM:RELEASE-CELLS  then
+   n MEM:CELLS-ALLOC-COUNT MEM:ALLOC-CELLS ES-SFMAP !  n ES-SFMAP-N !
+   ES-SFMAP @ ES-ADDR SPAWN-ABI:FDS ES-REQ!
    0 begin dup n < while  -1 over ES-SFMAP!  1+ repeat drop ;
-: ES-SFSCRIPT ( str -- ) ES-SF-SCRIPT ES-SFZ! ;
+: ES-SFSCRIPT ( str -- ) {: s:str :}               \ argv[2]: a NUL-ended copy
+   ES-SFTXT-LEN @ 0 > if  ES-SFTXT @ ES-SFTXT-LEN @ MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES  then
+   s STR:LEN 1+ MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop ES-SFTXT !  s STR:LEN 1+ ES-SFTXT-LEN !
+   s STR:DATA ES-SFTXT @ s STR:LEN BYTE-COPY
+   0 ES-SFTXT @ s STR:LEN + c!
+   ES-SFTXT @ ES-ADDR ES-SFARGV cell+ cell+ ! ;
+: ES-SFFD ( n -- ) s" /dev/fd/" SB-APPEND FMT:SB-INT ;
 : ES-SFSPAWN ( n -- n ) SPAWN-ABI:NFDS ES-REQ!  ES-SFREQ dup spawn-fds OS-PROCESS:STARTED ;
 : ES-FREE-FD ( n -- n ) begin dup ES-F-GETFD 0 fcntl 0 < 0= while 1+ repeat ;
 : ES-SFREAD ( n -- n ) ES-SFBUF 16 SPAN:MAKE read ;
@@ -1775,6 +1790,7 @@ ES-SFSETUP
 
 s" spawn-fds-pipe-on-stdout" T-LABEL
 pipe 0 T=  ES-W1 !  ES-R1 !
+3 ES-SFUNMAP
 0 0 ES-SFMAP!  ES-W1 @ 1 ES-SFMAP!  2 2 ES-SFMAP!
 s" echo out" ES-SFSCRIPT  3 ES-SFSPAWN ES-SFPID !
 ES-W1 @ close
@@ -1791,11 +1807,11 @@ pipe 0 T=  ES-W1 !  ES-R1 !
 ES-W1 @ ES-FA @ dup2 ES-FA @ T=  ES-W1 @ close
 pipe 0 T=  ES-W2 !  ES-R2 !
 ES-FA @ 1+ ES-FREE-FD ES-FB !
-ES-FB @ 10 < TTRUE
 ES-W2 @ ES-FB @ dup2 ES-FB @ T=  ES-W2 @ close
 ES-FB @ 1+ ES-SFUNMAP
 ES-FB @ ES-FA @ ES-SFMAP!  ES-FA @ ES-FB @ ES-SFMAP!
-s" echo a >&_; echo b >&_" ES-SFSCRIPT  ES-FA @ 9 ES-SFDIGIT  ES-FB @ 21 ES-SFDIGIT
+SB-RESET  s" echo a >" SB-APPEND  ES-FA @ ES-SFFD  s" ; echo b >" SB-APPEND  ES-FB @ ES-SFFD
+SB$ ES-SFSCRIPT
 ES-FB @ 1+ ES-SFSPAWN ES-SFPID !
 ES-FA @ close  ES-FB @ close
 s" b" ES-R1 @ ES-SFREAD ES-SFLINE? TTRUE
@@ -1808,10 +1824,9 @@ ES-SFPID @ wait-status 0 T=
 s" spawn-fds-closes-unmapped" T-LABEL
 pipe 0 T=  ES-W1 !  ES-R1 !
 3 ES-FREE-FD ES-FA !
-ES-FA @ 10 < TTRUE
 ES-W1 @ ES-FA @ dup2 ES-FA @ T=  ES-W1 @ close
 3 ES-SFUNMAP
-s" echo x >&_ || exit 9" ES-SFSCRIPT  ES-FA @ 9 ES-SFDIGIT
+SB-RESET  s" echo x >" SB-APPEND  ES-FA @ ES-SFFD  s"  || exit 9" SB-APPEND  SB$ ES-SFSCRIPT
 3 ES-SFSPAWN ES-SFPID !
 ES-FA @ close
 ES-R1 @ ES-SFREAD 0 T=
@@ -1822,10 +1837,9 @@ ES-SFPID @ wait-status $900 T=
 s" spawn-fds-closes-minus-one" T-LABEL
 pipe 0 T=  ES-W1 !  ES-R1 !
 3 ES-FREE-FD ES-FA !
-ES-FA @ 10 < TTRUE
 ES-W1 @ ES-FA @ dup2 ES-FA @ T=  ES-W1 @ close
 ES-FA @ 1+ ES-SFUNMAP
-s" echo x >&_ || exit 9" ES-SFSCRIPT  ES-FA @ 9 ES-SFDIGIT
+SB-RESET  s" echo x >" SB-APPEND  ES-FA @ ES-SFFD  s"  || exit 9" SB-APPEND  SB$ ES-SFSCRIPT
 ES-FA @ 1+ ES-SFSPAWN ES-SFPID !
 ES-FA @ close
 ES-R1 @ ES-SFREAD 0 T=
@@ -1833,6 +1847,7 @@ ES-R1 @ close
 ES-SFPID @ wait-status $900 T=
 
 s" spawn-fds-missing-path" T-LABEL
+3 ES-SFUNMAP
 0 0 ES-SFMAP!  1 1 ES-SFMAP!  2 2 ES-SFMAP!
 s" /nonexistent-habu-x" PATH0 ES-ADDR SPAWN-ABI:PATH ES-REQ!
 3 ES-SFSPAWN -2 T=
