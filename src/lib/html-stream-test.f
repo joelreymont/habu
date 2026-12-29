@@ -80,13 +80,27 @@ private
    s"  A='x>y' a=lost b=/x/ bare>" s" b" HTML-STREAM:ATTR TTRUE s" /x/" T$=
    s"  A='x>y' a=lost b=/x/ bare>" s" bare" HTML-STREAM:ATTR TTRUE s" " T$=
    s"  A='x>y' a=lost b=/x/ bare>" s" nope" HTML-STREAM:ATTR TFALSE s" " T$= ;
+\ Length-framed event receipt: punctuation and control-like delimiters in
+\ generated names/attributes/text cannot make distinct events compare equal.
+: BYTE+ ( n ^VEC:vector<u8> -- ) {: b:n v:^ :} b >U8 v VEC:PUSH c! ;
+: FRAME$ ( str ^VEC:vector<u8> -- ) {: s:str v:^ :}
+   8 0 do s STR:LEN i 8 * rshift $FF and v BYTE+ loop s v ADD ;
+: F-START ( str str bool ^VEC:vector<u8> -- ) {: name:str attrs:str empty:bool v:^ :}
+   1 v BYTE+ name v FRAME$ attrs v FRAME$ empty if 1 else 0 then v BYTE+ ;
+: F-END ( str ^VEC:vector<u8> -- ) {: name:str v:^ :} 2 v BYTE+ name v FRAME$ ;
+: F-TEXT ( str bool ^VEC:vector<u8> -- ) {: value:str raw:bool v:^ :}
+   3 v BYTE+ value v FRAME$ raw if 1 else 0 then v BYTE+ ;
+: FRAMED ( HTML-STREAM:stream-event ^VEC:vector<u8> -- ) {: event:HTML-STREAM:stream-event v:^ :}
+   event MATCH HTML-STREAM:stream-event
+      start OF v F-START ENDOF end OF v F-END ENDOF text OF v F-TEXT ENDOF
+   ;MATCH ;
  : DRAIN ( ^HTML-STREAM:reader ^VEC:vector<u8> -- ) {: c:^ v:^ :}
-   begin c HTML-STREAM:NEXT while c HTML-STREAM:EVENT v SHOW repeat ;
+   begin c HTML-STREAM:NEXT while c HTML-STREAM:EVENT v FRAMED repeat ;
 : CURSOR ( str -- bool ) {: source:str :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: expected:^ :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: actual:^ :}
    source HTML-STREAM:OPEN {: c:^ :}
-   [: source [: expected SHOW ;] HTML-STREAM:READ
+   [: source [: expected FRAMED ;] HTML-STREAM:READ
       c actual DRAIN actual VEC:BYTES expected VEC:BYTES STR:= ;]
    [: c HTML-STREAM:CLOSE expected VEC:DELETE actual VEC:DELETE ;] finally ;
  : LOOK-CHECK ( ^HTML-STREAM:reader -- ) {: c:^ :}
@@ -119,26 +133,95 @@ private
    s" <p>Привіт 🌍" {: original:str :}
    [: original s" " v HTML-STREAM:SOURCE STR:DATA original STR:DATA = TTRUE v VEC:COUNT 0 T= ;]
    [: v VEC:DELETE ;] finally ;
+: P-NAME ( ^VEC:vector<u8> -- ) {: v:^ :}
+   v 0 VEC:RESIZE 1 32 PROP:BETWEEN 0 ?do
+      52 PROP:RND% dup 26 >= if 26 - 97 + else 65 + then v BYTE+
+   loop s" -x" v ADD ;
+: P-SPACE ( ^VEC:vector<u8> -- ) {: v:^ :}
+   1 4 PROP:BETWEEN 0 ?do
+      3 PROP:RND% case 0 of 32 v BYTE+ endof 1 of 9 v BYTE+ endof 2 of 10 v BYTE+ endof endcase
+   loop ;
+: P-TEXT ( ^VEC:vector<u8> -- ) {: v:^ :}
+   v 0 VEC:RESIZE
+   1 32 PROP:BETWEEN 0 ?do
+      6 PROP:RND% case
+        0 of s" Привіт" v ADD endof 1 of s" 你好" v ADD endof 2 of s" 🌍" v ADD endof
+        3 of s" |;+:!" v ADD endof 4 of s" &amp;" v ADD endof 5 of s" one two " v ADD endof
+      endcase
+   loop ;
+: P-ATTRS ( ^VEC:vector<u8> -- ) {: v:^ :}
+   v 0 VEC:RESIZE v P-SPACE s" title=" v ADD
+   2 PROP:RND% 0<> if s" 'a|;!<b>🌍'" else s\" \"x > y &amp;\"" then v ADD
+   v P-SPACE s" data-x=/path/a" v ADD v P-SPACE s" disabled" v ADD ;
+: P-ELEMENT ( ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: page:^ expected:^ name:^ attrs:^ body:^ :}
+   name P-NAME attrs P-ATTRS body P-TEXT
+   s" <" page ADD name VEC:BYTES page ADD
+   3 PROP:RND% {: mode:n :}
+   attrs VEC:BYTES page ADD
+   mode 0= if s" />" attrs ADD s" />" page ADD else s" >" attrs ADD s" >" page ADD then
+   name VEC:BYTES attrs VEC:BYTES mode 0= expected F-START
+   mode 0<> if
+      body VEC:BYTES page ADD body VEC:BYTES false expected F-TEXT
+      s" </" page ADD name VEC:BYTES page ADD s" >" page ADD
+      name VEC:BYTES expected F-END
+   then ;
+: P-SUFFIX ( ^VEC:vector<u8> ^VEC:vector<u8> -- ) {: page:^ expected:^ :}
+   6 PROP:RND% case
+      0 of s" <!--unfinished" page ADD endof
+      1 of s\" <P x='lost" page ADD endof
+      2 of s" </>" page ADD endof
+      3 of s" <textarea>x</textare" page ADD
+         s" textarea" s" >" false expected F-START
+         s" x</textare" false expected F-TEXT endof
+      4 of s" <script>z</script" page ADD
+         s" script" s" >" false expected F-START
+         s" z</script" true expected F-TEXT endof
+      5 of s" </1unknown>" page ADD endof
+   endcase ;
+: P-RUN ( ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- bool )
+   {: page:^ expected:^ actual:^ name:^ attrs:^ body:^ :}
+   0 64 PROP:BETWEEN 0 ?do
+      4 PROP:RND% case
+         0 of page expected name attrs body P-ELEMENT endof
+         1 of s" <!-- <p> -->" page ADD endof
+         2 of s" <script>1</scriptx>2</SCRIPT>" page ADD
+            s" script" s" >" false expected F-START
+            s" 1</scriptx>2" true expected F-TEXT
+            s" SCRIPT" expected F-END endof
+         3 of s" <textarea>&x;<p></textarea>" page ADD
+            s" textarea" s" >" false expected F-START
+            s" &x;<p>" false expected F-TEXT
+            s" textarea" expected F-END endof
+      endcase
+   loop page expected P-SUFFIX
+   page VEC:BYTES [: actual FRAMED ;] HTML-STREAM:SCAN
+   actual VEC:BYTES expected VEC:BYTES STR:= page VEC:BYTES CURSOR and ;
+\ A token can exceed any fixed scratch size; no truncation or arbitrary cap.
+: LONG-TOKEN ( -- )
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: page:^ :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: expected:^ :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: actual:^ :}
+   [: s" <x q='" page ADD
+      262144 0 ?do 97 page BYTE+ loop s" '>" page ADD
+      s" x" page VEC:BYTES 2 262150 STR:SLICE false expected F-START
+      page VEC:BYTES [: actual FRAMED ;] HTML-STREAM:SCAN
+      expected VEC:BYTES actual VEC:BYTES T$= ;]
+   [: page VEC:DELETE expected VEC:DELETE actual VEC:DELETE ;] finally ;
 TYPED-VARIABLE CONFIG PROP:config
 : PROPERTY ( -- bool )
    HEAP:ALLOCATOR VEC:NEW-BYTES {: page:^ :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: expected:^ :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: actual:^ :}
-   [: 0 64 PROP:BETWEEN 0 ?do
-         5 PROP:RND% case
-            0 of s" <p/>" page ADD s" +p|/>!;" expected ADD endof
-            1 of s\" <a x='<>/' >" page ADD s\" +a| x='<>/' >;" expected ADD endof
-            2 of s" <script>1</scriptx>2</SCRIPT>" page ADD s" +script|>;R:1</scriptx>2;-SCRIPT;" expected ADD endof
-            3 of s" <!-- <p> -->" page ADD endof
-            4 of s" <textarea>&x;<p></textarea>" page ADD s" +textarea|>;T:&x;<p>;-textarea;" expected ADD endof
-         endcase
-      loop
-      page VEC:BYTES [: actual SHOW ;] HTML-STREAM:SCAN
-      actual VEC:BYTES expected VEC:BYTES STR:= page VEC:BYTES CURSOR and ;]
-   [: page VEC:DELETE expected VEC:DELETE actual VEC:DELETE ;] finally ;
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: name:^ :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: attrs:^ :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: body:^ :}
+   [: page expected actual name attrs body P-RUN ;]
+   [: page VEC:DELETE expected VEC:DELETE actual VEC:DELETE name VEC:DELETE attrs VEC:DELETE body VEC:DELETE ;] finally ;
+
 public
 : RUN ( -- )
-   T-RESET CASES MALFORMED REFERENCES REPAIR LOOKING ENCODINGS
+   T-RESET CASES MALFORMED REFERENCES REPAIR LOOKING ENCODINGS LONG-TOKEN
    2000 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    s" lexical events of generated concatenated independent tokens" T-LABEL
    CONFIG [: PROPERTY ;] PROP:CHECK TTRUE T-REPORT ;
