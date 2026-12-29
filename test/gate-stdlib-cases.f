@@ -621,6 +621,7 @@ SUITE webp
 SUITE html
    src/lib/html-test.f
    src/lib/html/form-test.f
+   src/lib/html-stream-test.f
 ;SUITE
 
 \ FONT on the host's installed fonts; HarfBuzz and the fonts are a gate
