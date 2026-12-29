@@ -61,7 +61,8 @@ require src/lib/adt/result.f
 \ The caller starts Habu's AIO and CURL loops before HTTP calls and keeps model
 \ work outside PostgreSQL transactions. No API key reaches a request body,
 \ response, error, log line or producer record: a key is read only into the
-\ HTTP header, which is wiped once libcurl copies it.
+\ HTTP header line, which is wiped once libcurl copies it or a resting call has
+\ looked at it, and of it the call keeps only its SHA-256.
 \ A caller that looks its journal up itself, such as on another task, finishes
 \ the request with JOURNAL-INPUT$, looks that input up, then sends the request
 \ with CHAT or restores the saved record with REPLAY. COUNT-INPUT counts a
@@ -78,8 +79,9 @@ require src/lib/adt/result.f
 \ and parks no longer than the earliest RESEND-DUE of its resting and held
 \ calls. A wait inside START, START-EMBED or SERVE, in a journal lookup, a
 \ recorder, a journal put or CURL's ABANDON, may take the CURL loop's hint
-\ for another call, so START, START-EMBED, and a SERVE that answers false
-\ after sending its call again or resting it, post the task's park: its next
+\ for another call, and so may the read of a key a resting call looks at. So
+\ START, START-EMBED, and a SERVE that answers false after sending its call
+\ again, resting it or looking at its key, post the task's park: its next
 \ TASK:WAIT returns at once.
 \ On the main thread of a program that answers stops (PROCESS:STOP-FD), the
 \ task calls CURL:STOP-ASK before each TASK:WAIT: a SERVE hears a stop only
@@ -96,7 +98,10 @@ require src/lib/adt/result.f
 \ Retry-After asked and a random time after it, whose bound doubles with each
 \ resend; SERVE answers false until RESEND-DUE, then it or AWAIT sends the
 \ same request again: journal input, purpose, model and cache key as last
-\ sent, its body and tier too.
+\ sent, its body and tier too. While the store holds the last key the
+\ provider refused the call as unknown, nothing is sent: at each RESEND-DUE
+\ the call looks at the store's item and rests on, with no request, record or
+\ line.
 \ With PACE!, a chat or embedding send that the rate-limit
 \ window its provider reported has no room for is held, started with no
 \ transfer: SERVE answers false and senses the window again, until it has
@@ -182,7 +187,7 @@ public
 \ is `expected <e>, found <f>; <fix>`, or `<argument> L:C: …` for JSON or base64.
 -9700 s" a setter, builder or key spec was given an invalid argument, or the provider answered 404, or 403 with the error code model_not_found, for an unknown model"
    ERROR:CODE E-CONFIG
--9701 s" the provider rejected the key, with 401 or 403 or the error code invalid_api_key in a response, or the key item is missing, empty or not printable: a person must act, and with RESEND-WAIT! a call whose key was rejected waits and is sent again until then"
+-9701 s" the provider rejected the key, with 401 or 403 or the error code invalid_api_key in a response, or the key item is missing, empty or not printable: a person must act, and with RESEND-WAIT! a call whose key was rejected waits until then and goes on: one refused as invalid_api_key, or with a 401 that names no code, is not sent again until the store holds another key"
    ERROR:CODE E-KEY
 -9702 s" the provider rejected the request for its size, or an OpenAI embed call held more than INPUT-MAX inputs"
    ERROR:CODE E-CAPACITY
@@ -374,9 +379,10 @@ ENUM tier-event settled tier-out halted ;ENUM
 \ resting, a send RESENDS? accepts waits its rest out; resuming, a due rest's
 \ resend begins; held, a paced send waits for its window; done sends no more.
 \ A landed send is settled, outside the work or stopped, and a send that
-\ never went out held; a rest is early, due or stopped; a held send's window
-\ is short or clear, or it is stopped. A landed call's next send is begun,
-\ rejected by a stop or CANCEL, or faulted.
+\ never went out held; a rest is early, due or stopped, early too while the
+\ store holds the last key the provider refused the call; a held send's
+\ window is short or clear, or it is stopped. A landed call's next send is
+\ begun, rejected by a stop or CANCEL, or faulted.
 ENUM resend-step sending begun resting resuming held done ;ENUM
 ENUM sent-event settled outside stopped held ;ENUM
 ENUM rest-event early due stopped ;ENUM
@@ -388,10 +394,11 @@ ENUM send-step looking building pacing sending out held ended ;ENUM
 \ How the send's key failed: none when it did not; the item missing, empty
 \ or not printable (E-KEY); the store's access denied (SECRET:E-ACCESS), the
 \ store not answering for now (SECRET:E-UNAVAILABLE), or no store set up or
-\ the service or account invalid (SECRET:E-CONFIG); or the provider rejected
-\ the key it was sent (E-KEY).
-ENUM key-fault
-   none missing empty unprintable denied unavailable config rejected
+\ the service or account invalid (SECRET:E-CONFIG); or the provider refused
+\ the key (E-KEY): wrong when it does not know the key, so only another one
+\ mends it, else rejected, which a person may mend at the provider.
+ENUM key-fault DERIVE eq
+   none missing empty unprintable denied unavailable config rejected wrong
 ;ENUM
 
 \ A meter's last report: limit and left at TIME:MONO-NS told, gain per span ms
@@ -431,21 +438,26 @@ STRUCTURE charge DERIVE addr
 \ throws; step, the land machine's next; tier, the tier machine's; sent, the
 \ tier step the last send went out at; resend, the resend machine's state;
 \ send, the send machine's last; due, the TIME:MONO-NS a resting call is sent
-\ again or a held send senses its window again, 0 when it is neither; held,
-\ the TIME:MONO-NS the send was held at; charge, the send's on its window;
-\ resends, how many rests this start has begun; rested, the ms they sum to;
-\ begun, the call's
-\ sends and rests begun since START; retry-after, the seconds the last send's
-\ reply asked to wait, in its header or its error object, 0 for none or no
-\ reply; report, the fault of a failed send whose line is still to be
-\ written, 0 when none; outer, the LANDING ACCOUNT replaced; key-read, how
-\ the send's key failed, in its read or at the provider; ending, the land
+\ again or looks at its key, or a held send senses its window again, 0 when it
+\ is neither; held, the TIME:MONO-NS the send was held at; charge, the send's
+\ on its window; resends, how many rests this start has begun; rested, the ms
+\ they sum to; looks, how often the current rest has looked at the key and
+\ gone on; begun, the call's sends, rests and looks at the key begun since
+\ START; retry-after, the seconds the last send's reply asked to wait, in its
+\ header or its error object, 0 for none or no reply; report, the fault of a
+\ failed send whose line is still to be written, 0 when none; outer, the
+\ LANDING ACCOUNT replaced; key-read, how the send's key failed, in its read
+\ or at the provider; key-digest, the SHA-256 of the key last read, for a send
+\ or a rest's look; refused, whether the provider refused a key of this start
+\ as wrong, and refused-digest, the last such key's; look-fault, the code the
+\ last look's read threw, which the send it leads to throws instead of reading
+\ the key, 0 for none; ending, the land
 \ machine's ending, none until the call lands and again once a resend's begin
-\ faults; connection, connects, sent-bytes, uploaded, response-status, version,
-\ received, first-byte, os-errno and cause, CURL's CONNECTION-ID, CONNECTS,
-\ SENT, UPLOADED, RESPONSE-STATUS, HTTP-VERSION, RECEIVED, FIRST-BYTE-US,
-\ OS-ERRNO and CAUSE$ of the last transfer that ended, connection below 0 and
-\ cause empty while none has.
+\ faults; connection, connects, sent-bytes, uploaded, response-status,
+\ version, received, first-byte, os-errno and cause, CURL's CONNECTION-ID,
+\ CONNECTS, SENT, UPLOADED, RESPONSE-STATUS, HTTP-VERSION, RECEIVED,
+\ FIRST-BYTE-US, OS-ERRNO and CAUSE$ of the last transfer that ended,
+\ connection below 0 and cause empty while none has.
 STRUCTURE receipt DERIVE addr
    FIELD status CURL:http-status
    FIELD code n
@@ -463,12 +475,17 @@ STRUCTURE receipt DERIVE addr
    FIELD charge charge
    FIELD resends n
    FIELD rested n
+   FIELD looks n
    FIELD alerted bool
    FIELD begun n
    FIELD retry-after n
    FIELD report n
    FIELD outer n
    FIELD key-read key-fault
+   BUFFER key-digest 32
+   FIELD refused bool
+   BUFFER refused-digest 32
+   FIELD look-fault n
    FIELD ending option<ending>
    FIELD connection n
    FIELD connects n
@@ -990,8 +1007,9 @@ SHARED-LOCK TASK:FACILITY-INIT
    fault 0= if exit then
    c OUTCOME-TEXT-BUF BUF:SPAN$ BUF:BLEN>N >str fault REASON:THROW ;
 \ A sha256 context, then the digest, then its hex.
-: HASH-WORK ( ^call -- ^u8 )
-   HASH-AT SHA256-CTX-BYTES 96 + REGION SPAN:$ STR:DATA ;
+: HASH-SPAN ( ^call -- SPAN:span<u8> )
+   HASH-AT SHA256-CTX-BYTES 96 + REGION ;
+: HASH-WORK ( ^call -- ^u8 ) HASH-SPAN SPAN:$ STR:DATA ;
 : LABEL$ ( ^call -- str )
    {: c :}
    c PURPOSE-BUF HELD c LEDGER LEDGER-LABEL-U @ SPAN:TAKE SPAN:$ ;
@@ -1798,7 +1816,13 @@ public
 \ it. The resends have no cap: each send is recorded and its line names the
 \ rest. A spent quota (E-QUOTA), a key the provider rejected or one its store
 \ refuses rests too, though a person must act, and its line says so: the
-\ call then goes on by itself.
+\ call then goes on by itself. A key the provider does not know (coded
+\ invalid_api_key, or a 401 with no code) is not sent again: after its rest
+\ the call reads the store's item, 1 s apart, then doubling up to the ms, and
+\ is sent again once that is another key or cannot be read. Under a store
+\ that gives one value for the process's life (a systemd unit's credentials
+\ under SECRET:DIR-BIND, SECRET:AZURE-BIND's held item) such a call waits
+\ until the program starts again.
 \ A stop or CANCEL during it ends the call E-CANCELLED. 0, OPEN's, is off;
 \ below 0 is E-CONFIG.
 : RESEND-WAIT! ( n ^call -- )
@@ -2977,17 +3001,55 @@ private
    loop ;
 
 
-\ Appends the store's item to the header line after its prefix; a missing,
-\ empty or non-printable item is E-KEY.
-: KEY-READ ( ^call -- )
+\ Fills the header line with its prefix and the store's item; false when the
+\ item is missing.
+: KEY-LOAD ( ^call -- bool )
    {: c :}
+   c KEY-LINE-BUF {: line:^ :}
+   KEY-PREFIX$ line VEC:APPEND
    c KEY-SPEC$ {: spec:str :}
    c MODEL-CALL:KEY-SPLIT @ {: su:n :}
-   c KEY-LINE-BUF {: line:^ :}
    spec STR:DATA su >str spec STR:DATA su + spec STR:LEN su - >str
-   line SECRET:READ
-   0= if construct key-fault missing c KEY-REJECT then
-   line VEC:SPAN KEY-PREFIX$ STR:LEN SPAN:SKIP SPAN:$ c KEY-CHECK ;
+   line SECRET:READ ;
+
+\ The key in the header line KEY-LOAD filled.
+: LINE-KEY$ ( ^call -- str )
+   KEY-LINE-BUF VEC:SPAN KEY-PREFIX$ STR:LEN SPAN:SKIP SPAN:$ ;
+
+\ Keeps the digest of the header line's key and zeroes the hash's work area,
+\ which holds the key's bytes after it.
+: KEY-DIGEST ( ^call -- )
+   {: c :}
+   [: c HASH-WORK c LINE-KEY$
+      c RECEIPT RECEIPT-KEY-DIGEST SPAN:$ STR:DATA SHA256-IN ;]
+   [: 0 c HASH-SPAN SPAN:FILL ;] finally ;
+
+\ Whether the key last read is the one the provider refused the call.
+: KEY-REFUSED? ( ^call -- bool )
+   RECEIPT {: r :}
+   r RECEIPT-REFUSED @ 0= if false exit then
+   r RECEIPT-KEY-DIGEST SPAN:$ r RECEIPT-REFUSED-DIGEST SPAN:$ STR:= ;
+
+\ Keeps the key last read as the one the provider refused the call.
+: KEEP-REFUSED ( ^call -- )
+   RECEIPT {: r :}
+   r RECEIPT-KEY-DIGEST SPAN:$ r RECEIPT-REFUSED-DIGEST SPAN:COPY
+   true r RECEIPT-REFUSED ! ;
+
+\ Throws what the read of the look that led to this send threw, once.
+: LOOK-THROW ( ^call -- )
+   RECEIPT RECEIPT-LOOK-FAULT {: at:^ :}
+   at @ {: code:n :}
+   0 at !
+   code 0<> if code throw then ;
+
+\ Reads the store's item into the header line; a missing, empty or
+\ non-printable item is E-KEY.
+: KEY-READ ( ^call -- )
+   {: c :}
+   c LOOK-THROW
+   c KEY-LOAD 0= if construct key-fault missing c KEY-REJECT then
+   c LINE-KEY$ c KEY-CHECK ;
 
 
 \ How the store's rejection failed the key read; none for another fault.
@@ -3008,6 +3070,9 @@ private
    fault throw ;
 
 
+\ The header line of a send. The last key the provider refused the call fails
+\ here as it did there, so it leaves in no request: a store may answer a
+\ rest's look and the send that follows it differently.
 : KEY-LINE ( ^call -- str )
    {: c :}
    c KEY-SPEC$ {: spec:str :}
@@ -3016,8 +3081,9 @@ private
       s" pass API-KEY! the service and account of the store item holding the key"
       CONFIG-REJECT
    then
-   KEY-PREFIX$ c KEY-LINE-BUF VEC:APPEND
    c KEY-FETCH
+   c KEY-DIGEST
+   c KEY-REFUSED? if construct key-fault wrong c KEY-REJECT then
    c KEY-LINE-BUF VEC:BYTES ;
 
 : KEY-HEADER-KEEP ( CURL:handle ^call -- CURL:handle ^call )
@@ -3770,13 +3836,29 @@ TASK:+USER CHARGES nullable<charge>
    s" a generation model the provider serves" c GEN$
    s" GENERATION-MODEL! or PURPOSE-MODEL!" c MODEL-REJECT ;
 
-\ Keeps, for the fault E-KEY of a reply to a call that sent its key, that the
-\ provider rejected the key.
+\ OpenAI's code for a key it rejects, which its error-code guide does not list
+\ and its own client reads:
+\ https://github.com/openai/openai-cli/blob/main/internal/app/api_auth_guidance.go
+: KEY-CODE$ ( -- str ) s" invalid_api_key" ;
+
+\ Whether an E-KEY reply says the provider does not know the key: by its code,
+\ or by a 401 that names none, which only other credentials mend (RFC 9110
+\ 15.5.2). A 403, or a 401 with another code, is mended at the provider.
+: WRONG-KEY? ( ^call -- bool )
+   {: c :}
+   c ERROR-CODE-BYTES VEC:BYTES {: named:str :}
+   named KEY-CODE$ STR:= if true exit then
+   named STR:LEN 0= c MODEL-CALL:HTTP-STATUS @ 401 = and ;
+
+\ Keeps, for the fault E-KEY of a reply to a call that sent its key, how the
+\ provider refused the key, and a wrong key's digest. The reply's code and
+\ status are kept before this.
 : KEEP-REJECTED-KEY ( n ^call -- )
    {: fault:n c :}
-   fault E-KEY = c KEYED? and if
-      construct key-fault rejected c KEY-FAULT!
-   then ;
+   fault E-KEY = c KEYED? and 0= if exit then
+   c WRONG-KEY? 0= if construct key-fault rejected c KEY-FAULT! exit then
+   construct key-fault wrong c KEY-FAULT!
+   c KEEP-REFUSED ;
 
 \ Throws the fault of a rejected reply's status, E-QUOTA when its body says
 \ the quota is spent; a key the provider rejected keeps that it did, and a
@@ -3961,10 +4043,7 @@ TASK:+USER CHARGES nullable<charge>
    c CONTENT-BUF BUF:LEN@ BUF:BLEN>N c MODEL-CALL:INCOMPLETE-U !
    E-INCOMPLETE throw ;
 
-\ OpenAI's code for a key it rejects, which its error-code guide does not list
-\ and its own client reads:
-\ https://github.com/openai/openai-cli/blob/main/internal/app/api_auth_guidance.go
-: KEY-CODE? ( JSON:value -- bool ) s" invalid_api_key" JSON:STRING= ;
+: KEY-CODE? ( JSON:value -- bool ) KEY-CODE$ JSON:STRING= ;
 
 \ The fault a failed reply's error object names: a spent quota, else by its
 \ code; an error that names no code, absent or null, is the provider's own
@@ -5575,6 +5654,8 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    0 l LEDGER-HELD-MS !
    0 c RECEIPT RECEIPT-RESENDS !
    0 c RECEIPT RECEIPT-RESTED !
+   false c RECEIPT RECEIPT-REFUSED !
+   0 c RECEIPT RECEIPT-LOOK-FAULT !
    false c RECEIPT RECEIPT-ALERTED !
    0 c RECEIPT RECEIPT-BEGUN !
    l LEDGER-READY @ u 0= and if E-STATE throw then ;
@@ -5873,6 +5954,7 @@ private
       unavailable OF s" store unavailable" ENDOF
       config OF s" store not set up, or service or account invalid" ENDOF
       rejected OF s" rejected by the provider" ENDOF
+      wrong OF s" rejected by the provider" ENDOF
    ;MATCH ;
 
 : KEY-FAILED? ( ^call -- bool )
@@ -5937,11 +6019,13 @@ private
       unavailable OF false ENDOF
       config OF false ENDOF
       rejected OF true ENDOF
+      wrong OF true ENDOF
    ;MATCH ;
 
 \ Whether the call's fault n is a refusal of its account or key, which a
 \ person clears and RESEND-WAIT! rests until then: a spent quota, a key the
-\ provider rejected, a key store that refused the read.
+\ provider rejected, waited out until the store holds another when it does not
+\ know the key, a key store that refused the read.
 : PERSON-CLEARS? ( n ^call -- bool )
    {: code:n c :}
    code E-QUOTA = code SECRET:E-ACCESS = or if true exit then
@@ -5989,11 +6073,23 @@ private
    true c RECEIPT RECEIPT-ALERTED !
    true ;
 
+\ Whether the call's last send failed for a key the provider does not know.
+: KEY-WRONG? ( ^call -- bool )
+   RECEIPT RECEIPT-KEY-READ @ construct key-fault wrong KEY-FAULT-EQ ;
+
+\ Writes what a call that rests ms waits for: another key, or the ms and which
+\ resend follows them, 1 the first.
+: WAITS+ ( n ^call -- )
+   {: ms:n c :}
+   c KEY-WRONG? if s" , waits for another key" LOG:TEXT+ exit then
+   s" , rests " LOG:TEXT+ ms LOG:INT+ s"  ms before resend " LOG:TEXT+
+   c RECEIPT RECEIPT-RESENDS @ LOG:INT+ ;
+
 \ The line of a send that rests ms: its class and, when it PERSON-CLEARS?,
-\ that a person must act, the rest, which resend follows it, 1 the first, the
-\ ms of the call's rests so far, this one included, and a throttled WINDOWED?
-\ call's window, joined by commas. A warning, but an error at the call's
-\ first rest a person must end, so an alert on errors comes once a call.
+\ that a person must act, what it waits for (WAITS+), the ms of the call's
+\ rests so far, this one included, and a throttled WINDOWED? call's window,
+\ joined by commas. A warning, but an error at the call's first rest a person
+\ must end, so an alert on errors comes once a call.
 : REST-REPORT ( n n ^call -- )
    {: ms:n code:n c :}
    code c ALERTS? if LOG:ERROR else LOG:WARN then s" model" LOG:LINE
@@ -6002,8 +6098,7 @@ private
    code c PERSON-CLEARS? if
       s" , a person must act, then the call goes on by itself" LOG:TEXT+
    then
-   s" , rests " LOG:TEXT+ ms LOG:INT+ s"  ms before resend " LOG:TEXT+
-   c RECEIPT RECEIPT-RESENDS @ LOG:INT+
+   ms c WAITS+
    s" , " LOG:TEXT+ c RECEIPT RECEIPT-RESTED @ LOG:INT+ s"  ms in rests" LOG:TEXT+
    c THROTTLE+
    c PLACE+
@@ -6896,7 +6991,8 @@ public
 \ stream (E-TRANSPORT), or the key store not answering for now
 \ (SECRET:E-UNAVAILABLE) at the key read at dispatch. Or a refusal of the
 \ account or key a person clears, whose rest line says so: a spent quota
-\ (E-QUOTA), a key the provider rejected (E-KEY), or the key store refusing
+\ (E-QUOTA), a key the provider rejected (E-KEY), which rests until the store
+\ holds another when the provider does not know it, or the key store refusing
 \ the read (SECRET:E-ACCESS). Any other fault ends the call at once with its
 \ line, among them a missing, empty or non-printable key (E-KEY), the key
 \ store's SECRET:E-CONFIG, and a transfer that failed other than by being
@@ -6907,8 +7003,9 @@ public
    {: code:n c :}
    code c CLEARS? code c PERSON-CLEARS? or ;
 
-\ The TIME:MONO-NS at which a resting call is sent again or a held one
-\ senses its window again, 0 when the call is neither.
+\ The TIME:MONO-NS at which a resting call is sent again, or one waiting for
+\ another key looks at the store's again, or a held one senses its window
+\ again, 0 when the call is none of these.
 : RESEND-DUE ( ^call -- n )
    {: c :}
    c REQUIRE-OPEN
@@ -6978,11 +7075,15 @@ private
    c STOP-ASKED? if construct sent-event stopped exit then
    construct sent-event outside ;
 
+\ The first rest's ms doubled n times, at most RESEND-WAIT!'s.
+: DOUBLED-REST ( n ^call -- n )
+   {: n:n c :}
+   FIRST-REST-MS n DOUBLINGS-MAX min lshift
+   c MODEL-CALL:RESEND-WAIT @ min ;
+
 \ The most ms the next rest's random part takes.
 : REST-BOUND ( ^call -- n )
-   {: c :}
-   FIRST-REST-MS c RECEIPT RECEIPT-RESENDS @ DOUBLINGS-MAX min lshift
-   c MODEL-CALL:RESEND-WAIT @ min ;
+   dup RECEIPT RECEIPT-RESENDS @ swap DOUBLED-REST ;
 
 \ A random ms of 0 to the bound; the bound, a legal rest, when the draw
 \ fails (E-FILL), whose stated text this drops.
@@ -7002,6 +7103,7 @@ private
    c REST-BOUND JITTER + {: ms:n :}
    1 r RECEIPT-RESENDS +!
    ms r RECEIPT-RESTED +!
+   0 r RECEIPT-LOOKS !
    1 r RECEIPT-BEGUN +!
    r RECEIPT-REPORT @ {: code:n :}
    code 0<> if 0 r RECEIPT-REPORT ! ms code c REST-REPORT then
@@ -7011,12 +7113,47 @@ private
       construct call-state started c MODEL-CALL:STATE ! ;]
    [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
 
+\ Whether the store's item is the key the provider refused the call. The
+\ header line is wiped in a finally, which a halt in the read runs too.
+: SAME-KEY? ( ^call -- bool )
+   {: c :}
+   [: c KEY-LOAD if c KEY-DIGEST c KEY-REFUSED? else false then ;]
+   [: c HEADER-WIPE ;] finally ;
+
+\ Whether the call waits for another key than the store holds. A read that
+\ throws answers no, and its code, a stop hook's included, is the resend's
+\ (LOOK-THROW). The read may wait and take the CURL loop's hint, so it counts as
+\ begun and SERVE posts the park.
+: KEY-AWAITED? ( ^call -- bool )
+   {: c :}
+   c RECEIPT RECEIPT-REFUSED @ 0= if false exit then
+   c RECEIPT RECEIPT-LOOK-FAULT @ 0<> if false exit then
+   1 c RECEIPT RECEIPT-BEGUN +!
+   [: c SAME-KEY? ;] catch {: same code:n :}
+   code 0= if same exit then
+   code c RECEIPT RECEIPT-LOOK-FAULT !
+   false ;
+
+\ Moves a rest's due to the call's next look at the key. Nothing is sent then,
+\ so the wait takes no random part.
+: LOOK-LATER ( ^call -- )
+   {: c :}
+   c RECEIPT {: r :}
+   r RECEIPT-LOOKS @ c DOUBLED-REST {: ms:n :}
+   1 r RECEIPT-LOOKS +!
+   ms r RECEIPT-RESTED +!
+   TIME:MONO-NS ms TIME:NS-PER-MS * + {: due:n :}
+   c MODEL-CALL:GATE @ TASK:WAIT-SEM
+   [: due r RECEIPT-DUE ! ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
+
 : REST-SENSE ( ^call -- rest-event )
    {: c :}
    c STOP-ASKED? if construct rest-event stopped exit then
    TIME:MONO-NS c RECEIPT RECEIPT-DUE @ - 0< if
       construct rest-event early exit
    then
+   c KEY-AWAITED? if c LOOK-LATER construct rest-event early exit then
    construct rest-event due ;
 
 \ Ends a rest or a hold under the gate: the call lands as its send left it.
@@ -7109,7 +7246,9 @@ private
 
 \ Rests a send that failed in RESENDS?'s class, for want of the provider, the
 \ transport, the quota, the key or its store, and sends it again when due,
-\ until it is settled or stopped.
+\ until it is settled or stopped. A rest past its due is early again while the
+\ store holds the key the provider refused the call: nothing is sent, and its
+\ due moves on.
 \ A stop or CANCEL that keeps a send from being sent again, before the rest
 \ or during it, lands the call E-CANCELLED, with a cancelled record when the
 \ call has a record (RECORDS?). A rest just begun is sensed once more, so one
@@ -7438,8 +7577,8 @@ public
 \ CURL's loop heard one, and a code it throws is the take's fault: SERVE lands
 \ the call with it rather than throw it, so the code reaches the caller only
 \ at that call's AWAIT. A resting call answers false, and is sent again by the
-\ SERVE that finds it due; a held one, by the SERVE that finds its window with
-\ room for it.
+\ SERVE that finds it due, unless the store still holds the key the provider
+\ refused it; a held one, by the SERVE that finds its window with room for it.
 : SERVE ( ^call -- bool )
    {: c :}
    c REQUIRE-OPEN

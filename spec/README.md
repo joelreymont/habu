@@ -574,10 +574,14 @@ is never sent again, are facts about REST-OUT? and TIER-OUT?, which the spec
 does not check.
 SENT-SENSE chooses the rest, BEGIN-REST then publishes it under
 the gate, and REST-SENSE senses the rest just begun before SERVE or AWAIT
-returns. A resting or held call is started with no transfer, record or read,
-and its resend machine holds a rest or hold that has ended only inside the action that ends
-it or after a halt cut that action's ACCOUNT (RestIdle). The tier machine's
-resend comes first. A rest keeps the tier its send went out at: a fact about
+returns. While the store holds the last key the provider refused as unknown,
+REST-SENSE finds a rest past its due early and moves the due: the spec's early
+rest, which stays. Its read of the store may take the owner's hints, so SERVE
+posts the park, a wake the spec has as a park that times out. A resting or
+held call is started with no transfer, record or read, and its resend machine
+holds a rest or hold that has ended only inside the action that ends it or
+after a halt cut that action's ACCOUNT (RestIdle). The tier machine's resend
+comes first. A rest keeps the tier its send went out at: a fact about
 the code that src/lib/net/model-test.f shows and the spec, which does not
 model RECEIPT-SENT, does not check. SERVE of a resting call answers false
 until it is due, then sends it again, and a send that lands at once (a
@@ -3134,14 +3138,14 @@ atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3237`
 taking the mark, the worker's other notifiers posting a hint (`Foreign`:
 `COUNT` in Zen's src/chain.f, `WOKEN` in Zen's src/jobs/turns.f and
 the render pool's `POOL-WAKE` in Zen's src/document/read.f,
-`WAKE-STARTER src/lib/net/model.f:7302`, and curl's transfer loop waking a
+`WAKE-STARTER src/lib/net/model.f:7441`, and curl's transfer loop waking a
 transfer's owner in src/lib/net/curl.f), a wait inside a turn that takes a
 hint (`InnerTake`: `OWN-JOINED` in Zen's src/chain.f, `JOIN` in Zen's
 src/chain.f, `TURN` in Zen's src/model-step.f, `AWAITED` in
 Zen's src/jobs/turns.f and `POOL-TAKE` in Zen's src/document/read.f, and
 `TASK:WAIT src/lib/net/curl.f:3100`, `TASK:WAIT src/lib/net/curl.f:3503`,
 `TASK:WAIT src/lib/net/curl.f:3543` and
-`TASK:WAIT-MS src/lib/net/model.f:7297`) and the worker's stop, `TASK:HALT`
+`TASK:WAIT-MS src/lib/net/model.f:7436`) and the worker's stop, `TASK:HALT`
 (`Halt`). The worker's park holds at most one hint, as `TaskPark.tla`
 states: `TASK:WAKE src/lib/task.f:2073` leaves one, a wake while it holds one
 changes nothing, and `TASK:WAIT-MS src/lib/task.f:2063` takes it, then
