@@ -81,7 +81,9 @@ HB-TARGET-LINUX? [if]
 private
 
 \ A thread's syscall file holds "running", or the number of the syscall the
-\ thread is blocked in and that call's arguments in hex.
+\ thread is blocked in and that call's arguments in hex. A wait with a time
+\ limit that a stop, a debugger's attach or a freeze interrupted goes on as
+\ restart_syscall(2): its number, before the interrupted call's own arguments.
 $100 constant SYSCALL-CAP
 PATH-CAP BUFFER: TID-DIR-BUF
 PATH-CAP BUFFER: SYSCALL-PATH-BUF
@@ -99,6 +101,14 @@ variable WORD-END     \ WORD-AT to before WORD-END; any while WORD-END is 0
 : FUTEX-NR ( -- n )
    HB-TARGET-X86-64? if 202 else 98 then ;
 
+\ The syscall clock_nanosleep(2), which nanosleep(3) enters.
+: SLEEP-NR ( -- n )
+   HB-TARGET-X86-64? if 230 else 115 then ;
+
+\ The syscall restart_syscall(2).
+: RESTART-NR ( -- n )
+   HB-TARGET-X86-64? if 219 else 128 then ;
+
 \ The syscall a writer waiting for a store's lock (FS-LOCK:WAIT) is blocked in.
 : FLOCK-NR ( -- n )
    HB-TARGET-X86-64? if 73 else 32 then ;
@@ -108,27 +118,52 @@ variable WORD-END     \ WORD-AT to before WORD-END; any while WORD-END is 0
    TID-DIR-BUF n >str s" syscall" SYSCALL-PATH-BUF FS:JOIN-PATH {: m:n :}
    SYSCALL-PATH-BUF m >str ;
 
-: CALL-NR? ( str -- bool )
+\ The number a field of the text spells in decimal, -1 for "running".
+: CALL-NR ( str -- n )
    STR:>NUMBER? MATCH option
-      some OF BLOCKED-NR @ = ENDOF
-      none OF false ENDOF
+      some OF ENDOF
+      none OF -1 ENDOF
    ;MATCH ;
 
-\ Whether the field, an address in hex after 0x, lies in the word range.
-: WORD-IN? ( str -- bool ) {: at:str :}
-   at s" 0x" STR:STARTS-WITH? 0= if false exit then
-   at 2 at STR:LEN 2 - STR:SLICE STR:HEX>NUMBER? MATCH option
-      some OF dup WORD-AT @ < 0= swap WORD-END @ < and ENDOF
-      none OF false ENDOF
+\ The argument a field of the text spells in hex after 0x, -1 for none.
+: CALL-ARG ( str -- n ) {: arg:str :}
+   arg s" 0x" STR:STARTS-WITH? 0= if -1 exit then
+   arg 2 arg STR:LEN 2 - STR:SLICE STR:HEX>NUMBER? MATCH option
+      some OF ENDOF
+      none OF -1 ENDOF
    ;MATCH ;
+
+\ Whether futex(2)'s second argument is a wait that restarts: FUTEX_WAIT_BITSET
+\ under any flags, or FUTEX_WAIT with FUTEX_PRIVATE_FLAG alone.
+: FUTEX-WAIT-OP? ( n -- bool ) {: op:n :}
+   op $7F and 9 =  op $80 = or ;
+
+\ Whether a restarted call's first two arguments are those of the call a count
+\ looks for. A sleep's are its clock, 0 from nanosleep(3), and its flags, 0
+\ for a relative time, the only kind that restarts.
+: RESTARTED? ( n n -- bool ) {: first:n second:n :}
+   BLOCKED-NR @ FUTEX-NR = if second FUTEX-WAIT-OP? exit then
+   BLOCKED-NR @ SLEEP-NR = if first 0= second 0= and exit then
+   false ;
+
+: SAME-CALL? ( n n n -- bool ) {: nr:n first:n second:n :}
+   nr RESTART-NR = if first second RESTARTED? exit then
+   nr BLOCKED-NR @ = ;
+
+\ Whether the address lies in the word range.
+: WORD-IN? ( n -- bool ) {: at:n :}
+   at WORD-AT @ >=  at WORD-END @ < and ;
 
 \ Whether the syscall file's text names the call a count looks for and, with
 \ a word range, a first argument in it: futex(2)'s first is its word.
 : IN-CALL? ( str -- bool ) {: line:str :}
-   line STR:SPACE 0 STR:SPLIT-NEXT drop {: nr:str next:n :}
-   nr CALL-NR? 0= if false exit then
+   line STR:SPACE 0 STR:SPLIT-NEXT drop {: nr:str at1:n :}
+   line STR:SPACE at1 STR:SPLIT-NEXT drop {: arg1:str at2:n :}
+   line STR:SPACE at2 STR:SPLIT-NEXT 2drop {: arg2:str :}
+   arg1 CALL-ARG {: first:n :}
+   nr CALL-NR first arg2 CALL-ARG SAME-CALL? 0= if false exit then
    WORD-END @ 0= if true exit then
-   line STR:SPACE next STR:SPLIT-NEXT drop drop WORD-IN? ;
+   first WORD-IN? ;
 
 : TID-COUNT ( str -- )
    SYSCALL-PATH SYSCALL-BUF SYSCALL-CAP FS:READ-ALL {: len:n :}
@@ -327,10 +362,6 @@ public
 
 HB-TARGET-LINUX? [if]
 private
-
-\ The syscall clock_nanosleep(2), which nanosleep(3) enters.
-: SLEEP-NR ( -- n )
-   HB-TARGET-X86-64? if 230 else 115 then ;
 
 \ The syscall the engine's poll primitive enters: ppoll on both targets
 \ (src/os/linux-x86-64/sys.f NR-POLL; arm64 has only ppoll).

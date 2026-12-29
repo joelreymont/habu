@@ -2049,6 +2049,38 @@ variable STOP-FOR-SEEN
    STOP-FOR-SEEN @ 1 T=
    STOP-FOR-HALTED TASK:KILL ;
 
+HB-TARGET-LINUX? [if]
+\ Stops this process, waits until every thread of it has stopped, since a
+\ sooner SIGCONT cancels the stop, and continues it.
+: SELF-STOP$ ( -- str )
+   SB-RESET
+   s" kill -STOP $PPID" SB-APPEND TASK-LF
+   s" while grep -L '^State:.T' /proc/$PPID/task/*/status | grep -q ." SB-APPEND TASK-LF
+   s" do :; done" SB-APPEND TASK-LF
+   s" kill -CONT $PPID" SB-APPEND TASK-LF
+   SB$ ;
+
+: SELF-STOP ( -- )
+   PROC-ARGV-RESET
+   s" /bin/sh" SELF-STOP$ TASK-OUT TASK-CAP >LEN TASK-ERR TASK-CAP >LEN
+   TIME:FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
+   SELF-STOP$ TASK-OUT outu LEN>N >str TASK-ERR erru LEN>N >str
+   oc 0 T-ENDING-EXITED= ;
+
+\ A task parked with a deadline still counts as parked after a stop.
+: TASK-TEST-STOP-FOR-STOPPED ( -- )
+   s" a stop leaves a timed park a park" T-LABEL
+   ['] STOP-FOR-HALT-WORK STOP-FOR-HALTED TASK:ACTIVATE
+   STOP-FOR-HALTED TASK-PARKS
+   SELF-STOP
+   STOP-FOR-HALTED TASK-PARKS
+   STOP-FOR-HALTED TASK:DONE? TFALSE
+   STOP-FOR-HALTED TASK:KILL ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: TASK-TEST-STOP-FOR-STOPPED ( -- ) ;
+[then]
+
 10000 constant SEM-UNTIL-FAR-MS        \ a deadline the signal comes well before
 
 TASK:MIN-STACK TASK:TASK SEM-UNTIL-SIGNALER
@@ -3366,6 +3398,7 @@ HB-TARGET-LINUX? 0= [if]
    TASK-TEST-STOP-FOR-MAIN
    TASK-TEST-STOP-FOR-EDGE
    TASK-TEST-STOP-FOR-HALT
+   TASK-TEST-STOP-FOR-STOPPED
    TASK-TEST-SEM-UNTIL
    TASK-TEST-KILL-ENDED
    TASK-TEST-HALT-ENDED
