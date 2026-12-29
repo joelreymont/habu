@@ -426,6 +426,11 @@ STRUCTURE stream-state DERIVE addr
    state name id owned attrs slash id R-VOID? or emit R-OPEN ;
 : R-WHITE-END ( str -- n ) 0 [: S-WHITE? 0= ;] S-TO ;
 : R-TEXT ( ^stream-state str bool [ &stream-event -- ] -- ) {: state:^ text:str raw:bool emit :}
+   \ Raw and RCDATA parsing emits character data directly. In particular
+   \ a script following an explicit head must never imply a body inside it.
+   raw state R-DEPTH 0<> if state R-TOP STREAM-FRAME-NAME @ S-RCDATA? or then if
+      text raw construct stream-event text emit execute exit
+   then
    text R-WHITE-END {: first:n :}
    state R-DEPTH 0= if text first text STR:LEN S-SLICE else text then {: t:str :}
    t STR:LEN 0= if exit then

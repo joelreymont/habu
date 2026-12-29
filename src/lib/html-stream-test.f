@@ -71,6 +71,11 @@ private
    s" <meta charset=utf8><title>T</title> <p>x<br>y" s" +html|;+head|;+meta| charset=utf8>!;+title|>;T:T;-title;T: ;-head;+body|;+p|>;T:x;+br|>!;T:y;-p;-body;-html;" TREE
    s" priority barrier prevents malformed outer close" T-LABEL
    s" <p><div>x</p>y</div>" s" +html|;+body|;+p|>;-p;+div|>;T:x;T:y;-div;-body;-html;" TREE
+   s" raw and RCDATA after an explicit head cannot create a body in themselves" T-LABEL
+   s" <head></head><script>x</script><body><table><tr><td>42</table>"
+   s" +html|;+head|>;-head;+script|>;R:x;-script;+body|>;+table|>;+tr|>;+td|>;T:42;-td;-tr;-table;-body;-html;" TREE
+   s" <head></head><title>x</title><p>42"
+   s" +html|;+head|>;-head;+title|>;T:x;-title;+body|;+p|>;T:42;-p;-body;-html;" TREE
    s" unknown mixed-case tags canonicalized and nested" T-LABEL
    s" <CUSTOM><Custom>x</cUSTOM>y</CUSTOM>" s" +html|;+body|;+custom|>;+custom|>;T:x;-custom;T:y;-custom;-body;-html;" TREE
    s" an empty or whitespace-only page remains empty" T-LABEL
