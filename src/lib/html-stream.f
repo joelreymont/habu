@@ -51,6 +51,13 @@ private
    i t STR:LEN + s STR:LEN > if false exit then
    s i t STR:LEN STR:SLICE t STR:=CI ;
 : S-FIND ( str n str -- n ) {: s:str i:n t:str :}
+   \ Most lexical searches are one delimiter byte; the library's bounded
+   \ byte index needs no two-way substring preprocessing.
+   t STR:LEN 1 = if
+      i 0< i s STR:LEN >= or if s STR:LEN exit then
+      s i s STR:LEN i - STR:SLICE t STR:DATA c@ STR:INDEX-OF MATCH option
+         none OF s STR:LEN ENDOF some OF IDX>N i + ENDOF ;MATCH exit
+   then
    s t i STR:FIND-SUB-FROM MATCH option none OF s STR:LEN ENDOF some OF IDX>N ENDOF ;MATCH ;
 : S-PASS ( str n str -- n ) {: s:str i:n t:str :}
    s i t S-FIND t STR:LEN + s STR:LEN min ;
