@@ -83,9 +83,9 @@
 //   reading       resources/read is with the relay
 //   read-waiting  the last read failed and its backoff runs
 //   read-resting  the backoff passed in a hidden page
-//   mounted       the iframe runs and has the keyboard's focus, which it takes
-//                 once it is in the page, so the app page's keys work with no
-//                 click first
+//   mounted       the iframe runs and takes the keyboard's focus once the app
+//                 page has loaded, and again whenever this page gets it in the
+//                 iframe's place, so its keys work with no click first
 //   calling       the stated tool's call is with the relay
 //   call-waiting  the last call failed and its backoff runs
 //   call-resting  the backoff passed in a hidden page
@@ -237,7 +237,21 @@ function mount(html) {
   frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-scripts allow-forms");
   frame.srcdoc = html;
+  // Chrome runs the sandboxed srcdoc in a process of its own. That process,
+  // when it learns that the page has the focus before it learns which frame has
+  // it, takes it to be the main frame and tells the browser so: the keys then
+  // go to this page, though the iframe stays its active element. So the iframe
+  // is focused at its load, once the process is there to be told, and again
+  // when this window's focus event shows that the process's word came last; in
+  // the next frame, since Chrome drops a frame's focus made during the event.
+  frame.onload = () => frame.focus();
+  window.addEventListener("focus", () => requestAnimationFrame(refocused));
   document.body.replaceChildren(frame);
+}
+
+function refocused() {
+  if (document.activeElement !== frame) return;
+  frame.blur(); // focus() does nothing to an active element
   frame.focus();
 }
 

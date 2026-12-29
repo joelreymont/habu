@@ -22,8 +22,9 @@
 // the host context and display mode the tab answers, and the error the tab
 // answers down with, running on; that a form's submit
 // event fires in it, that the echo reaches the relay and its answer comes back,
-// as the context update that carries it shows; that a key pressed with no
-// click after the mount reaches the view; that three requests answered 401 at
+// as the context update that carries it shows; that three keys
+// pressed with no click after the mount, a renewal and a reload each reach the
+// view; that three requests answered 401 at
 // once share one GET of the page, and one answered 401 after it asks for none,
 // each made once more on the page's new relay URL with the app page kept; that
 // a request whose GET is cut off or answered 502 fails and is never made again,
@@ -193,17 +194,23 @@ try {
     "the tab answers ui/initialize and ui/request-display-mode itself");
   console.log(`Headless Chrome: tab: relayed ${first.map((m) => m.params?.name ?? m.method).join(", ")}`);
 
-  // A key pressed with no click after the mount reaches the view: the tab
-  // focused its frame. CDP delivers a key to the page's focused frame.
-  for (const type of ["keyDown", "keyUp"])
-    await call("Input.dispatchKeyEvent", { type, key: "1", code: "Digit1", text: type === "keyDown" ? "1" : undefined,
-      windowsVirtualKeyCode: 49 });
-  const keyed = () => named(relay.log.filter((l) => l.load === 1).map((l) => l.m), "key");
-  await until(() => keyed().length > 0).catch((error) => {
-    throw new Error("a key pressed after the mount, with no click, did not reach the view's keydown", { cause: error });
-  });
-  assert.deepEqual(keyed().map((m) => m.params.arguments), [{ key: "1" }], "the view receives the key once");
-  console.log("Headless Chrome: tab: a key pressed with no click reached the view");
+  // Keys pressed with no click reach the view of the page now loaded: the tab
+  // gave its frame the focus. CDP delivers a key to the page's focused frame.
+  // Three keys, since a tab that lost the focus can still pass on the first.
+  const typed = async (after) => {
+    const [before, keys] = [relay.log.length, ["1", "2", "3"]];
+    for (const key of keys) for (const type of ["keyDown", "keyUp"])
+      await call("Input.dispatchKeyEvent", { type, key, code: `Digit${key}`, text: type === "keyDown" ? key : undefined,
+        windowsVirtualKeyCode: key.charCodeAt(0) });
+    const keyed = () => named(relay.log.slice(before).filter((l) => l.admitted).map((l) => l.m), "key").map((m) => m.params.arguments.key);
+    await until(() => keyed().length >= keys.length).catch((error) => {
+      throw new Error(`of the keys ${keys} pressed after ${after}, with no click, the view received ${JSON.stringify(keyed())}`, { cause: error });
+    });
+    // Each key is a POST of its own, so they may arrive in any order.
+    assert.deepEqual(keyed().sort(), keys, `the view receives each key pressed after ${after} once`);
+    console.log(`Headless Chrome: tab: keys pressed with no click after ${after} reached the view`);
+  };
+  await typed("the mount");
 
   // Ends the session, answers the page's own GETs by renewal and clicks at
   // each x, a request of the view's; then, once done, checks that each was
@@ -223,7 +230,7 @@ try {
         `relay ${JSON.stringify(relay.log.slice(before).map((l) => [l.load, l.m.params?.name ?? l.m.method, l.admitted]))}`, { cause: error });
     });
     const asked = relay.log.slice(before).filter((l) => l.load === load);
-    assert.deepEqual(asked.filter((l) => !l.admitted).slice(0, xs.length).map((l) => l.m.params.arguments.x), xs, "each request is answered 401");
+    assert.deepEqual(asked.filter((l) => !l.admitted).slice(0, xs.length).map((l) => l.m.params.arguments.x).sort(), xs, "each request is answered 401");
     assert.equal(relay.gets.length, gets, `the page asks for itself ${gets} times`);
     return asked.slice(xs.length).map((l) => l.m.params.arguments.x);
   };
@@ -236,8 +243,9 @@ try {
   // The GET is answered once the three requests got their 401.
   const three = [20, 30, 40];
   const again = await lapse(three, async () => { await until(() => clicked(false).length === 3); }, () => clicked(true).length === 3, 1);
-  assert.deepEqual(again, three, "each request is made once more");
+  assert.deepEqual(again.sort(), three, "each request is made once more");
   await kept("a renewal");
+  await typed("a renewal");
   console.log("Headless Chrome: tab: three requests answered 401 shared one GET, each made once more, the view kept");
 
   // wait, made before that renewal, answered 401 after it.
@@ -277,6 +285,7 @@ try {
     assert.deepEqual(await lapse([x], renewal, () => relay.loads === load, 1), again, "the request is made once more only on a renewed URL");
     assert.deepEqual(names(await loaded(load)), names(first), "the reloaded page runs the view again");
     assert.deepEqual([relay.loads, relay.gets.length], [load, 1], "the page is reloaded once");
+    await typed("a reload");
   };
   await reloads(2, 60, () => new Response(null, { status: 302, headers: { Location: "/signin" } }), []);
   console.log("Headless Chrome: tab: a GET redirected to a sign-in reloaded the page once, which ran the view again");
