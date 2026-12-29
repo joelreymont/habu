@@ -66,6 +66,7 @@ ITEMS TYPED-BUFFER ACCOUNT-US n
 ITEMS TYPED-BUFFER VALUE-US n
 variable READ-FAULT    \ the code each read throws, 0 for none
 variable NEXT-FAULT    \ the code the next read alone throws, 0 for none
+variable STORE-READS   \ how often the store was read
 
 : SERVICE-AT ( n -- str ) {: i:n :} SERVICES i ID-CAP * + i SERVICE-US @ >str ;
 : ACCOUNT-AT ( n -- str ) {: i:n :} ACCOUNTS i ID-CAP * + i ACCOUNT-US @ >str ;
@@ -88,6 +89,7 @@ variable NEXT-FAULT    \ the code the next read alone throws, 0 for none
 
 : STORE-READ ( str str ^VEC:vector<u8> -- bool )
    {: s:str a:str dest:^ :}
+   1 STORE-READS +!
    READ-FAULT @ NEXT-FAULT @ or {: fault:n :}
    0 NEXT-FAULT !
    fault 0<> if fault throw then
@@ -147,6 +149,7 @@ public
 : READ-FAULT! ( n -- ) READ-FAULT ! ;
 \ The next store read alone throws the code.
 : NEXT-FAULT! ( n -- ) NEXT-FAULT ! ;
+: STORE-READS@ ( -- n ) STORE-READS @ ;
 : KEY-SERVICE$ ( -- str ) s" habu-test" ;
 : KEY-ACCOUNT$ ( -- str ) s" model" ;
 : KEY$ ( -- str ) s" local-test-key" ;
@@ -5318,6 +5321,14 @@ SHA256-CTX-BYTES 96 + BUFFER: DIGEST-WORK
    60000 M MODEL:RESEND-WAIT! ;
 
 
+\ A step past M's rest that rests it again reads the store once, however short
+\ the new rest: a fault read ahead would be told once the store answers.
+: READ-ONCE ( -- )
+   STORE-READS@ {: before:n :}
+   SERVE-RESENT
+   STORE-READS@ before 1+ = ASSERT ;
+
+
 \ The store stops answering while the call waits for another key: the call
 \ says so, and once the store answers with the refused key again it waits on.
 : KEY-STORE-AWAY ( -- )
@@ -5330,12 +5341,13 @@ SHA256-CTX-BYTES 96 + BUFFER: DIGEST-WORK
    0 1 2 REST-IS
    REST-COUNT {: same:n :}
    SECRET:E-UNAVAILABLE READ-FAULT!
-   SERVE-RESENT
+   READ-ONCE
    same before 1+ ONE-REST
+   19 0 ?do READ-ONCE loop
    0 READ-FAULT!
    20 LOOKS
    SENDS-SINCE 1 = ASSERT
-   LINES before 2 + = ASSERT
+   LINES before 21 + = ASSERT
    \ The provider away between two reads of the store does not lose the key.
    KEY$ STORE
    s" http-busy" MODEL-PEER:FAIL-NEXT
@@ -5344,7 +5356,7 @@ SHA256-CTX-BYTES 96 + BUFFER: DIGEST-WORK
    WRONG$ STORE
    20 LOOKS
    SENDS-SINCE 2 = ASSERT
-   LINES before 3 + = ASSERT
+   LINES before 22 + = ASSERT
    KEY$ STORE
    AWAIT-CODE 0= ASSERT
    SENDS-SINCE 3 = ASSERT

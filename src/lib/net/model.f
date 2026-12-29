@@ -7147,14 +7147,24 @@ private
    [: due r RECEIPT-DUE ! ;]
    [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
 
-: REST-SENSE ( ^call -- rest-event )
+: DUE-SENSE ( ^call -- rest-event )
    {: c :}
    c STOP-ASKED? if construct rest-event stopped exit then
    TIME:MONO-NS c RECEIPT RECEIPT-DUE @ - 0< if
       construct rest-event early exit
    then
-   c KEY-AWAITED? if c LOOK-LATER construct rest-event early exit then
    construct rest-event due ;
+
+\ DUE-SENSE, but early again, the due moved on, while the call waits for
+\ another key.
+: REST-SENSE ( ^call -- rest-event )
+   {: c :}
+   c DUE-SENSE MATCH rest-event
+      early OF construct rest-event early ENDOF
+      due OF c KEY-AWAITED? if c LOOK-LATER construct rest-event early
+         else construct rest-event due then ENDOF
+      stopped OF construct rest-event stopped ENDOF
+   ;MATCH ;
 
 \ Ends a rest or a hold under the gate: the call lands as its send left it.
 : REST-END-LOCKED ( ^call -- ^call )
@@ -7254,7 +7264,9 @@ private
 \ call has a record (RECORDS?). A rest just begun is sensed once more, so one
 \ that came after the send was sensed and before the rest's start was
 \ published lands it in that step; a due one is sent at the next step, a halt
-\ of its starter due there served first. A fault beginning the resend becomes
+\ of its starter due there served first. That step alone looks at the key: a
+\ fault of a look here would be the send's there, though the store may answer
+\ again by then. A fault beginning the resend becomes
 \ its outcome, recorded when the call has a record (FAULT-RECORD), and is
 \ sensed as a landed send's. A send its window held waits, started with no
 \ transfer, until the window has room for it, then is built and paced again
@@ -7267,7 +7279,7 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
       outside  BEGIN-REST      >begun
       stopped  LAND-CANCELLED  >done
       held     -               >held
-   IN begun    REST-SENSE ( rest-event )
+   IN begun    DUE-SENSE ( rest-event )
       early    -               >resting
       due      -               >resting
       stopped  LAND-CANCELLED  >done

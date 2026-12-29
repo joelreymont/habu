@@ -186,7 +186,7 @@ Accounts == {"receive", "settle", "sense", "resent"}
 (* cut send SEND-AGAIN began, landed by END-RUN, LAND-CUT not yet run;     *)
 (* resent, a rest's resend landed at once or its begin faulted, the move   *)
 (* to sending not yet stored; sense, SENT-SENSE of a send landed at once;  *)
-(* publish, BEGIN-REST chosen and not yet published; begun, REST-SENSE of  *)
+(* publish, BEGIN-REST chosen and not yet published; begun, DUE-SENSE of   *)
 (* a rest just published; cut, LAND-STOPPED or a rejected RESEND,          *)
 (* E-CANCELLED stored as the outcome under the gate, past the gate and     *)
 (* before UNBEGUN-RECORD; standard, TIER-STANDARD's hold, the tier machine *)
@@ -797,7 +797,7 @@ Publish(c) ==
                        ends, wroteFreed, wokeEnded, rule, tier, tierOut, seen,
                        quiet, charged>>
 
-(* REST-SENSE of a rest just begun, in the same RESEND-STEP: a stop or     *)
+(* DUE-SENSE of a rest just begun, in the same RESEND-STEP: a stop or      *)
 (* CANCEL since the send was sensed lands the call (LAND-CANCELLED:        *)
 (* REST-END-LOCKED and the outcome E-CANCELLED under the gate, then Cut);  *)
 (* else the call rests, early or due, until the next SERVE or AWAIT step.  *)
