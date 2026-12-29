@@ -64,7 +64,9 @@
 \* its read (AWAIT-READABLE). Any other frame is a protocol violation: the
 \* server shuts the socket down. The connection task and the writer task send
 \* under one send gate with halts deferred, so each frame is whole and s2c is
-\* one ordered channel even when a cancel's halt meets GRANTED's send.
+\* one ordered channel even when a cancel's halt meets GRANTED's send; only a
+\* halt of the connection task cuts a frame (TRANSMIT), and nothing is sent
+\* after it, so the client reads a part frame and then the end of stream.
 \*
 \* The connection ends by a loss, a throw in the writer task, or Zen's stop
 \* or a throw in the dispatch; each clears both channels, a writer task's
@@ -521,9 +523,10 @@ SFail ==
     /\ live' = FALSE /\ c2s' = <<>> /\ s2c' = <<>>
     /\ UNCHANGED <<cvars, losses, wtask, wfor, wcode, store, ghost>>
 
-\* Zen's stop halts the connection task at any of its waits, or a throw ends
-\* its dispatch (PIN's E-BUSY or open, FETCH's pread): the finally shuts the
-\* socket down first, then runs as at the end of stream. It uses a loss.
+\* Zen's stop halts the connection task at any of its waits, a send's between
+\* slices included, or a throw ends its dispatch (PIN's E-BUSY or open,
+\* FETCH's pread): the finally shuts the socket down first, then runs as at
+\* the end of stream. It uses a loss.
 Stop ==
     /\ live /\ losses > 0 /\ conn \in {"serve", "cancel", "ending", "paging"}
     /\ losses' = losses - 1

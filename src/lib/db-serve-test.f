@@ -1,14 +1,15 @@
 \ db-serve-test.f - DB:SERVE over a unix socket in TEST-SOCKET:DIR, each
 \ session on a task of the
 \ test's that accepts one connection, driven by a raw-frame client of the
-\ test's own that speaks protocol 1 over page version 1: a create, its HELLO
+\ test's own that speaks protocol 2 over page version 1: a create, its HELLO
 \ partly in the early bytes, over a pages file a create cut short left with
 \ no root, then an attach; a second attach refused busy,
 \ then granted once the first connection has ended; a HELLO of another
 \ protocol, one of another protocol and a length no HELLO of this one has,
 \ and one of another page version each refused with the server's
-\ numbers; a bad name refused; PIN answered with the root file's record and
-\ FETCH of FETCH-PAGES pages with the pages file's bytes; UNPIN, after which
+\ numbers; a client of protocol 1 welcomed, every page of its pin answered
+\ by FETCHes of 8 pages; a bad name refused; PIN answered with the root
+\ file's record and FETCH of FETCH-PAGES pages with the pages file's bytes; UNPIN, after which
 \ a FETCH of its token is a violation, as is a FETCH past its pin's end and
 \ one of more than FETCH-PAGES pages, each ending the
 \ session, which the client reads as the end of stream; a connection
@@ -31,7 +32,8 @@
 \ later chunk), each give back the store's lock, every pin's descriptor and
 \ map, and the turn: a new attach is granted a TURN; so does a session's
 \ task halted and killed as HTTP:STOP halts and kills it, at once, its end
-\ line naming the halt.
+\ line naming the halt, one halted while its client reads none of the
+\ FETCHED it asked for included.
 \ The server's stop: an idle pinned session whose stopping test answers
 \ true, woken as HTTP:STOP's WAKE-LIVE wakes it, ends well within the
 \ stop's grace, releases everything and logs its end at info as at the
@@ -166,7 +168,10 @@ EXPORT DB:MAP-GATE
 
 $7F000001 constant LOOPBACK
 \ The wire this client speaks.
-1 constant PROTOCOL
+2 constant PROTOCOL
+\ The oldest protocol the server takes, and the most pages its FETCH asks for.
+1 constant OLDEST-PROTOCOL
+8 constant OLDEST-FETCH-PAGES
 1 constant PAGE-VERSION
 1 constant HELLO-KIND
 2 constant WELCOME-KIND
@@ -187,8 +192,8 @@ $5A4250524F4F5431 constant ROOT-MAGIC
 \ The one entry of each leaf page the writer cases send.
 5 constant LEAF-KEY
 55 constant LEAF-VALUE
-\ The most pages a FETCH asks for, and so the server's chunk of PAGES.
-8 constant FETCH-PAGES
+\ The most pages a FETCH asks for.
+128 constant FETCH-PAGES
 \ The most pages one PAGES of these cases sends: past several chunks of
 \ the server's.
 65 constant MOST-PAGES
@@ -204,6 +209,8 @@ $5A4250524F4F5431 constant ROOT-MAGIC
 \ server reads past the request: the head and part of the body.
 9 constant EARLY-BYTES
 1048576 constant FILE-CAP
+
+CAST: BLEN>N ( NUMBER:byte-len -- n )
 
 variable LISTENER
 variable CLIENT       \ the client's connection
@@ -408,10 +415,10 @@ TYPED-VARIABLE STORE DB:database
    ANSWER 16 T= COMMITTED-KIND T= 0 BODY@ id T= 8 BODY@ ;
 : END-FRAME ( -- ) END-KIND 0 HEAD! 5 SEND ;
 
-\ Bodies across more pages than FETCHED streams at once, and plain values
+\ Bodies across more pages than one FETCH asks for, and plain values
 \ at keys below 0, where a store holding bodies takes them.
 : SEED ( -- )
-   [: 14 1 do i 41 BODY-BYTES 4096 >str DB:PUT-BODY loop
+   [: 20 1 do i 41 BODY-BYTES 4096 >str DB:PUT-BODY loop
       200 100 do i negate i 7 * DB:PUT loop ;] DB:WITH-TRANSACTION ;
 
 \ This process's descriptors on alpha's pages file, read through
@@ -613,6 +620,30 @@ HB-TARGET-LINUX? 0= [if]
    FILE len >str s" ended by a halt of its task" STR:COUNT-SUB 1 T=
    CLIENT @ HELD !  RELEASED  HELD @ CLIENT !
    ENDED HANG-UP ;
+\ FETCHes a client sends at once, their answers, 1 MiB, more than its
+\ socket holds.
+16 constant UNREAD-FETCHES
+\ The answer bytes the client's socket holds unread.
+: UNREAD ( -- n )
+   CONN TCP4:UNREAD MATCH TCP4:queue-result
+      queued OF BLEN>N ENDOF
+      failed OF drop s" the socket's unread bytes could not be asked" STOP ENDOF
+   ;MATCH ;
+\ Whether some have come and 20 ms bring no more: the server's send waits
+\ for room.
+: STALLED? ( -- bool )
+   UNREAD {: had:n :} 20 >MS TASK:SLEEP  had 0 > UNREAD had = and ;
+\ A pinned session whose client sends UNREAD-FETCHES FETCHes and reads
+\ none of their answers, its task halted and killed once its send waits for
+\ room, ends, so KILL returns, and RELEASED holds.
+: UNREAD-HALT-CASE ( -- )
+   s" a halt ends a session whose client reads none of its FETCHED" T-LABEL
+   FIRST-TASK ATTACH WELCOMED
+   83 PINNED {: token:n :} KEEP
+   UNREAD-FETCHES 0 do 84 i + token 1 FETCH-PAGES FETCH loop
+   [: STALLED? ;] TEST-WAIT:POLL
+   FIRST-TASK TASK:HALT FIRST-TASK TASK:KILL
+   CLIENT @ HELD !  RELEASED  HELD @ CLIENT !  HANG-UP ;
 \ A SERVE-STOPPABLE session on FIRST-TASK attached, the stop not yet asked.
 : ATTACH-STOPPABLE ( -- )
    0 STOP-ASKED !
@@ -705,7 +736,21 @@ HB-TARGET-LINUX? 0= [if]
 \ A HELLO of protocol and page version whose body is those numbers alone.
 : NUMBERS-HELLO ( n n -- ) {: protocol:n version:n :}
    HELLO-KIND 16 HEAD! protocol 0 FIELD! version 8 FIELD! 21 SEND ;
+\ An OLDEST-PROTOCOL client's reads: every page its pin holds, in FETCHes of
+\ OLDEST-FETCH-PAGES, as the pages file has it.
+: OLDEST-READS ( -- )
+   121 PINNED {: token:n :} END@ {: end:n :}
+   PAGES$ FILE FILE-CAP FS:READ-ALL end PAGE-BYTES * T=
+   end 0 ?do
+      end i - OLDEST-FETCH-PAGES min {: count:n :}  count PAGE-BYTES * {: bytes:n :}
+      122 token i 1+ count FETCH
+      ANSWER bytes 8 + T= FETCHED-KIND T= 0 BODY@ 122 T=
+      IN 13 + bytes >str FILE i PAGE-BYTES * + bytes >str STR:= TTRUE
+   OLDEST-FETCH-PAGES +loop ;
 : REFUSALS ( -- )
+   s" the oldest protocol served" T-LABEL
+   FIRST-TASK OLDEST-PROTOCOL PAGE-VERSION ATTACH-OP s" alpha" OPEN WELCOMED
+   OLDEST-READS HANG-UP FIRST-TASK JOINED
    s" another protocol refused" T-LABEL
    PROTOCOL 1+ PAGE-VERSION ATTACH-OP s" alpha" MISMATCH-REASON REFUSED-CASE
    s" another protocol's HELLO of a length no HELLO of this one has refused" T-LABEL
@@ -840,8 +885,8 @@ HB-TARGET-WINDOWS? [if] : OWN-UID ( -- n ) 0 ; [then]
 : SERVE-CLOSED ( -- )
    ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
    conn TCP4:CLOSE OK? 0 TASK:RETURN ;
-\ A server of protocol 2: the upgrade granted, then HELLO for beta refused
-\ as a mismatch, naming protocol 2 on page version 1.
+\ A server of protocol 3: the upgrade granted, then HELLO for beta refused
+\ as a mismatch, naming protocol 3 on page version 1.
 : SERVE-MISMATCH ( -- )
    ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
    conn RESPONSE$ WRITE-ALL
@@ -853,7 +898,7 @@ HB-TARGET-WINDOWS? [if] : OWN-UID ( -- n ) 0 ; [then]
    ;MATCH
    READ-OUT c@ HELLO-KIND T=  READ-OUT 13 + LE:U64@ PAGE-VERSION T=
    REFUSED-KIND >U8 READ-OUT c!  17 READ-OUT 1 + LE:U32!  MISMATCH-REASON >U8 READ-OUT 5 + c!
-   2 READ-OUT 6 + LE:U64!  1 READ-OUT 14 + LE:U64!
+   PROTOCOL 1+ READ-OUT 6 + LE:U64!  1 READ-OUT 14 + LE:U64!
    conn READ-OUT 22 >str WRITE-ALL
    conn TCP4:CLOSE OK? 0 TASK:RETURN ;
 
@@ -1415,7 +1460,7 @@ variable MARK-SEEN    \ what its wait answered
    ['] SERVE-MISMATCH FIRST-TASK TASK:ACTIVATE
    [: ROUTE s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: refused:n :}
    refused REASON:TEXT$
-   s" protocol 2 on page version 1, this client protocol 1 on page version 1"
+   s" protocol 3 on page version 1, this client protocol 2 on page version 1"
    STR:COUNT-SUB 1 T=
    refused DB:E-SESSION T=
    FIRST-TASK JOINED ;
@@ -1962,7 +2007,7 @@ variable VIA-UNIX     \ 1 when the route's request came over the unix socket
    FETCH-CASE BUSY-CASE UNPIN-CASE
    DROP-CASE PAST-END-CASE FETCH-CAP-CASE
    COMMIT-CASE ABORT-CASE JOIN-CASE WAIT-CASE CHECK-CASES HOLD-DROP-CASE PAGES-THROW-CASE
-   HALT-CASE STOP-CASE HOLD-STOP-CASE STOP-FRAME-CASE
+   HALT-CASE UNREAD-HALT-CASE STOP-CASE HOLD-STOP-CASE STOP-FRAME-CASE
    REFUSALS RELEASE-CASE
    HB-TARGET-WINDOWS? 0= if ATTACH-CASES then
    LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER OK? ;

@@ -116,7 +116,7 @@ EXPORT DB:REMOTE-SEND-GATE
 \ The keys case 12's writer changes: in order, 15 to a leaf, some 14,000
 \ pages, past the 4,096 a heap block holds and the spill's first 8,192.
 200000 constant SPILL-KEYS
-\ A store within one FETCH block (the client's FETCH-PAGES, 8 pages).
+\ A store within one FETCH block (the client's FETCH-PAGES).
 40 constant FEW-KEYS
 5000 constant LATER-KEY
 \ The pinning client's commits: enough pages past the collector's first

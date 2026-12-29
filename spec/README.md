@@ -3133,8 +3133,8 @@ that parks on it, Zen's native worker: the worker's loop (Zen's
 src/jobs/reader.f `LOOP-MACHINE`: `TURN-SENSE` as `TurnBegin`,
 `TurnHalt`, `TurnMore` and `TurnIdle`, `CHECK-SENSE` as `Check`,
 `WAIT-SENSE` as `Wake`), another task's write (src/lib/db.f `WRITE` as
-`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:2993` split into the
-atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3237`
+`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:3007` split into the
+atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3251`
 taking the mark, the worker's other notifiers posting a hint (`Foreign`:
 `COUNT` in Zen's src/chain.f, `WOKEN` in Zen's src/jobs/turns.f and
 the render pool's `POOL-WAKE` in Zen's src/document/read.f,
@@ -3196,33 +3196,33 @@ waiter that loops on it: each turn reads the store as it stands
 (`TurnBegin`, `TurnHalt`, `TurnMore`, `TurnIdle`: a caller's loop, which
 no Habu code runs; `WAITS src/lib/db-commit-notice-test.f:129` calls
 AWAIT-COMMIT at single points of it), and an idle one calls
-`AWAIT-COMMIT src/lib/db.f:3320`. The scope's first call opens the notice,
-`NOTICE-OPEN src/lib/db.f:3199` with the watch
-`WATCH-STORE src/lib/db.f:3184` adds, and answers true at once (`Open`);
-the scope (`WAKE-ON-COMMIT src/lib/db.f:3226`) opens nothing itself, so
+`AWAIT-COMMIT src/lib/db.f:3334`. The scope's first call opens the notice,
+`NOTICE-OPEN src/lib/db.f:3213` with the watch
+`WATCH-STORE src/lib/db.f:3198` adds, and answers true at once (`Open`);
+the scope (`WAKE-ON-COMMIT src/lib/db.f:3240`) opens nothing itself, so
 `Init` has no watch. The queue's capacity is the host's
 `max_queued_events` when the notice opens, 0 among its values. A commit by
 any process, the waiter's own included, renames its root file into the
-store's directory (`PUBLISH-ROOT src/lib/db.f:2223`, `Publish`; the other
+store's directory (`PUBLISH-ROOT src/lib/db.f:2237`, `Publish`; the other
 process is `COMMIT-MAIN src/lib/db-commit-notice-test.f:258` in the test),
 which queues an IN-MOVED-TO event while the watch lives, or at a full
 queue the overflow marker, once. The kernel drops the watch once the
 directory is removed or unmounted and nothing holds it, and a database
 that has read keeps its pages file mapped, which holds it: `Gone` is that
 moment, not the removal. IN-IGNORED goes through the same queue, so at a
-full queue the marker stands in its place. `DRAIN src/lib/db.f:3272`
+full queue the marker stands in its place. `DRAIN src/lib/db.f:3286`
 reads every queued event, the marker among them (`Drain`), setting the
 waker's gone state on IN-IGNORED; at the marker it watches the directory
-again (`REWATCH src/lib/db.f:3255`), and a failed watch or a descriptor
+again (`REWATCH src/lib/db.f:3269`), and a failed watch or a descriptor
 other than the kept one means the watch ended, which also sets it.
 `AWAIT-COMMIT`'s branch on its answer is `Decide`: gone is E-STORE-FILE
-(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3288`
+(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3302`
 waits with `AIO:WAIT-READY` for the descriptor, readable while the queue
 holds an event (`Wake`) or spuriously (`Spurious`, after which it drains
 again), and a halt unwinds it (`ParkHalt`). Every throw but gone's, a
 failed open, read or wait, ends the waiter as failed (`Fault`). The
 deadline is left out, so a wake lost here is a wait that never ends. A
-served database's wait, `AWAIT-MARK src/lib/db.f:3244`, takes the
+served database's wait, `AWAIT-MARK src/lib/db.f:3258`, takes the
 in-process mark `DbCommitWake.tla` models.
 
 `DbCommitNotice.cfg` checks, under weak fairness of the waiter's steps,
@@ -3364,7 +3364,7 @@ holder's end assumes the stall away.
 | Recv, Eof | the client's reader task: an answer to its waiter by id (DELIVER), dropped when none waits for it; the end of stream waking every waiter with E-SESSION |
 | Loss | a kill, FIN or RST, a write error |
 | SPin, SFetch, SUnpin, STurn, SCommit, SPages, SEnd, Violation, Joined, Ended, Paged | DB:SERVE's connection task: its dispatch, the cancel (TASK:HALT, JOIN, FREE), PAGES', COMMIT's and END's hand-over, the waits for a PAGES chunk's write and END's give back |
-| Stop | Zen's HTTP:STOP halt of the connection task, a wake its stopping test answers true while nothing is in flight (the session's normal end at the server's stop, by the same finally), or a throw in its dispatch (PIN's E-BUSY or open, FETCH's pread): the finally's shutdown of the socket and its halt of the writer task |
+| Stop | Zen's HTTP:STOP halt of the connection task, at its wait for a frame, at a frame's start or, in a send, before its next slice (TRANSMIT), a wake its stopping test answers true while nothing is in flight (the session's normal end at the server's stop, by the same finally), or a throw in its dispatch (PIN's E-BUSY or open, FETCH's pread): the finally's shutdown of the socket and its halt of the writer task |
 | SEof, FinJoin, FinClose, FinGC | DB:SERVE's finally, at the end of stream (after the client's own shutdown, once the frames before it are read): halt and join the writer task, close the pin descriptors, STOP-GC |
 | SFail | the writer task's kept throw thrown by the connection: by AWAIT-READABLE at WRITER-FAIL's wake of its queue, or by SERVE-FRAMES at a frame's start; then the finally, whose shutdown of the socket comes after RELEASING+ |
 | WTake, WGrant, WCommit, WPages, WUnwind, WEnd, WGone | the writer task's `session [: ... ;] DB:WRITE`: WITH-TURN, the pin and GRANTED, the commit run and COMMITTED, a chunk's SEALED check and write, the finally, END, WRITER-TASK's catch of a throw before the body (WRITER-FAIL) |
@@ -3375,7 +3375,9 @@ Assumptions: the local turn and the store turn are locks whose waits serve a
 halt and pass a raced grant on (DbTurn); the client sends each frame whole
 under its send gate; the connection task and the writer task send under one
 send gate with halts deferred, so each frame is whole and s2c is one ordered
-channel even when a cancel's halt meets GRANTED's send; each request registers
+channel even when a cancel's halt meets GRANTED's send; only a halt of the
+connection task cuts a frame (TRANSMIT), and nothing is sent after it, so the
+client reads a part frame and then the end of stream; each request registers
 its waiter before it sends its frame; the writer task's waits (the turn's,
 AWAIT-LOCK, the next handed-over frame) serve a halt, and its take of a free
 turn (ARRIVE) and its grant serve none; PIN's open of the selected pair
