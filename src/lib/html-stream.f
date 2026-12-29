@@ -20,8 +20,8 @@ require src/lib/vector.f
 require src/lib/allocator.f
 require src/lib/encoding.f
 require src/lib/encoding/data.f
-require src/lib/html.f
 require src/lib/html/encoding.f
+require src/lib/html/source.f
 
 package HTML-STREAM
 public
@@ -592,16 +592,16 @@ private
 \ Reuse the established Habu (not libxml2) character decoder, label table,
 \ prescan and declaration rules. The UTF-8 path borrows input rather than
 \ making the old DOM path's full UTF-8 copy.
-EXPORT HTML:CHOSEN
-EXPORT HTML:DECODED
-EXPORT HTML:BARRED-FROM
+EXPORT HTML-SOURCE:CHOSEN
+EXPORT HTML-SOURCE:DECODED
+EXPORT HTML-SOURCE:BARRED-FROM
 EXPORT HTML:UTF-16?
 EXPORT HTML:PRAGMA
 EXPORT HTML:META-READ
 : D-UTF8 ( str -- str ) {: page:str :}
    page s\" \xEF\xBB\xBF" STR:STARTS-WITH? if page 3 page STR:LEN 3 - STR:SLICE else page then {: text:str :}
-   text UTF8:VALID? 0= if HTML:E-BYTES throw then
-   text 0 BARRED-FROM text STR:LEN <> if HTML:E-BYTES throw then text ;
+   text UTF8:VALID? 0= if HTML-SOURCE:E-BYTES throw then
+   text 0 BARRED-FROM text STR:LEN <> if HTML-SOURCE:E-BYTES throw then text ;
 : D-READ ( str ENCODING:encoding ^VEC:vector<u8> -- str ) {: page:str enc:ENCODING:encoding v:^ :}
    enc ENCODING-ENCODING:UTF-8 ENCODING-ENCODING:EQ if page D-UTF8 else page enc false v DECODED then ;
 : D-ATTR ( str str ^VEC:vector<u8> -- str ) {: attrs:str name:str v:^ :}
