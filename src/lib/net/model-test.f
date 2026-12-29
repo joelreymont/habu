@@ -199,8 +199,9 @@ TASK:SEMAPHORE HELD
 \ The handlers share this package's buffers, so one runs at a time
 \ (ALONE); the held stream gives its turn up while it waits.
 TASK:SEMAPHORE TURN
-\ LET-GO lets a gated reply go.
+\ LET-GO lets a gated reply go, and the reply says it has gone.
 TASK:SEMAPHORE GO
+TASK:SEMAPHORE GONE
 \ Each task's event stream and its writer, the stream made on the task's first
 \ reply and deleted as it ends: a reply's bytes stay unchanged until its task
 \ has sent them, after the turn is given up.
@@ -500,12 +501,12 @@ $20 constant EPIPE
 : PARTS-GAP ( -- ) PARTS-GAP-MS >MS TASK:SLEEP ;
 
 
-\ Waits, with the turn given up, up to wait for the client to close the
-\ connection, then closes it.
-: CLOSED-WITHIN ( TCP4:connection ms -- )
-   {: conn:TCP4:connection wait:ms :}
+\ Waits, with the turn given up, for the client to close the connection, then
+\ closes it.
+: AWAIT-CLOSE ( TCP4:connection -- )
+   {: conn:TCP4:connection :}
    TURN TASK:SIGNAL-SEM
-   conn [: TCP4:CONNECTION-FD AIO:READABLE wait AIO:WAIT-READY ;]
+   conn [: TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER AIO:WAIT-READY ;]
    [: TURN TASK:WAIT-SEM ;] finally
    MATCH AIO:readiness
       ready OF drop ENDOF
@@ -517,18 +518,14 @@ $20 constant EPIPE
 \ Signals HELD and keeps the connection open until the client closes it,
 \ with the turn given up.
 : HOLD-OPEN ( TCP4:connection -- )
-   HELD TASK:SIGNAL-SEM TIME:FOREVER CLOSED-WITHIN ;
-
-
-\ The ms a held stream waits for the client to close it.
-3000 constant CLOSE-WAIT-MS
+   HELD TASK:SIGNAL-SEM AWAIT-CLOSE ;
 
 
 \ Signals HELD and waits, with the turn given up, until LET-GO.
 : GATE ( -- )
    HELD TASK:SIGNAL-SEM
    TURN TASK:SIGNAL-SEM
-   [: GO TAKE ;] [: TURN TASK:WAIT-SEM ;] finally ;
+   [: GO TAKE GONE TASK:SIGNAL-SEM ;] [: TURN TASK:WAIT-SEM ;] finally ;
 
 
 \ A reply's usage member, its fixed counts, after a member before it.
@@ -898,7 +895,9 @@ $20 constant EPIPE
 
 
 \ Writes the window the scenario names and answers whether it names one:
-\ empty refills in 1 s, dry in 6 minutes, pair holds a second 1000 for minutes.
+\ empty refills in 1 s, dry in DRY-MS, full has its whole limit left; pair has
+\ room for a send of 1000, and for a second only once the first gives its own
+\ back, however long that takes, as both pass its limit.
 : WINDOW-HEADERS? ( HTTP:response str -- bool )
    {: answer:HTTP:response t:str :}
    t s" window-first" STR:= t s" window-same" STR:= or if
@@ -915,8 +914,11 @@ $20 constant EPIPE
    t s" window-dry" STR:= if
       answer s" 1000" s" 0" s" 6m0s" TOKEN-WINDOW! true exit
    then
+   t s" window-full" STR:= if
+      answer s" 1000" s" 1000" s" 0s" TOKEN-WINDOW! true exit
+   then
    t s" window-pair" STR:= if
-      answer s" 2000" s" 1500" s" 6m0s" TOKEN-WINDOW! true exit
+      answer s" 1900" s" 1500" s" 6m0s" TOKEN-WINDOW! true exit
    then
    false ;
 
@@ -1053,7 +1055,7 @@ $20 constant EPIPE
    t s" flex-held" STR:= if
       r STREAM-OPEN s" resp_1" OPENING
       s" data: " JSON:WRITE-RAW FLEX-OUT$ JSON:WRITE-RAW S\" \n\n" JSON:WRITE-RAW
-      RAW-STREAM CLOSE-WAIT-MS >MS CLOSED-WITHIN exit
+      RAW-STREAM AWAIT-CLOSE exit
    then
    \ flex-out to a request that names a service tier, else hold's stream.
    t s" flex-hold" STR:= if
@@ -1573,8 +1575,12 @@ EXPORT WIDE-DIMS
 : FAIL-NEXT ( str -- ) s" " FAIL-AFTER ;
 \ Waits until the peer has sent the held response's in_progress event.
 : AWAIT-HOLD ( -- ) HELD TAKE ;
-\ Lets the reply flex-gate holds go.
-: LET-GO ( -- ) GO TASK:SIGNAL-SEM ;
+\ Lets the reply flex-gate holds go, and returns once that reply has taken it,
+\ so no later one can.
+: LET-GO ( -- ) GO TASK:SIGNAL-SEM GONE TASK:WAIT-SEM ;
+\ Asserts that no case has left a hold it did not await, which would answer a
+\ later case's AWAIT-HOLD before its own reply is held.
+: NONE-LEFT ( -- ) HELD TASK:TRY-WAIT-SEM 0= ASSERT ;
 
 
 : START ( -- )
@@ -1584,6 +1590,7 @@ EXPORT WIDE-DIMS
    0 HELD TASK:SEMAPHORE-INIT
    1 TURN TASK:SEMAPHORE-INIT
    0 GO TASK:SEMAPHORE-INIT
+   0 GONE TASK:SEMAPHORE-INIT
    0 CALLS atomic!
    HTTP:ROUTES-RESET
    s" POST" s" /responses" [: [: CHAT ;] ALONE ;] HTTP:ROUTE
@@ -1598,9 +1605,11 @@ EXPORT WIDE-DIMS
 
 : STOP ( -- )
    HTTP:STOP
+   NONE-LEFT
    HELD TASK:SEMAPHORE-DESTROY
    TURN TASK:SEMAPHORE-DESTROY
    GO TASK:SEMAPHORE-DESTROY
+   GONE TASK:SEMAPHORE-DESTROY
    BIG @ STR:DATA BIG-U MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 ;using
 ;package
@@ -1653,7 +1662,9 @@ variable CHAT-NS    \ TIME:MONO-NS as the last CHAT-CODE began
 : CHAT ( -- ) s" valid" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT ;
 : FAILS ( str n -- ) {: a:str want:n :} a PREP CHAT-CODE want = ASSERT ;
 : INPUT-LEN ( n -- n ) {: u:n :} PAD u >str M MODEL:INPUT+ u ;
-: DIMS ( n -- n ) {: d:n :} s" test-embedding" d 60000 M MODEL:EMBEDDING-MODEL! d ;
+\ The deadline of an embedding whose case is not of one: none.
+: UNTIMED ( -- n ) TIME:FOREVER MS>N ;
+: DIMS ( n -- n ) {: d:n :} s" test-embedding" d UNTIMED M MODEL:EMBEDDING-MODEL! d ;
 
 
 : XS ( ^u8 n -- ) {: a:^ u:n :} u 0 ?do [char] x a i + c! loop ;
@@ -1913,11 +1924,12 @@ variable NOTE-U
 
 \ Opens call n against the peer with the fixture key, system text and schema.
 : SETUP-CALL ( n -- )
+   MODEL-PEER:NONE-LEFT
    CALL {: c:^ :}
    c MODEL:OPEN
    MODEL-PEER:BASE-URL$ c MODEL:BASE-URL!
    s" test-generation" c MODEL:GENERATION-MODEL!
-   s" test-embedding" 3 60000 c MODEL:EMBEDDING-MODEL!
+   s" test-embedding" 3 UNTIMED c MODEL:EMBEDDING-MODEL!
    KEY-SERVICE$ KEY-ACCOUNT$ c MODEL:API-KEY!
    s" Read source evidence." c MODEL:SYSTEM!
    SCHEMA$ c MODEL:SCHEMA! ;
@@ -2908,7 +2920,7 @@ variable LANDED
 
 \ The call answers the embedding model it was last given.
 : EMBEDDING-NAMED ( -- )
-   s" named-embedding" 3 60000 M MODEL:EMBEDDING-MODEL!
+   s" named-embedding" 3 UNTIMED M MODEL:EMBEDDING-MODEL!
    M MODEL:EMBEDDING-MODEL$ s" named-embedding" STR:= ASSERT
    3 DIMS drop
    M MODEL:EMBEDDING-MODEL$ s" test-embedding" STR:= ASSERT ;
@@ -3711,11 +3723,18 @@ variable RECORDS-AT     \ RECORDS-MADE at RESEND-MARK
 : SENDS-SINCE ( -- n ) MODEL-PEER:CALLS@ SENDS-AT @ - ;
 : RECORDS-SINCE ( -- n ) RECORDS-MADE @ RECORDS-AT @ - ;
 50 constant NAP-MS    \ how long NAP-RECORD holds a tier-out's record
+variable NAP-NS       \ TIME:MONO-NS as that hold ended
+variable NAP-AT       \ EPOCH-MS then
+variable RECORD-NS    \ TIME:MONO-NS as NAP-RECORD last received a record
 \ A recorder that holds the first record since RESEND-MARK, a tier-out's, NAP-MS
-\ before the resend begins.
+\ before the resend begins, and notes when that hold ended.
 : NAP-RECORD ( n str -- n )
+   TIME:MONO-NS RECORD-NS !
    TEST-RECORD
-   RECORDS-SINCE 1 = if NAP-MS >MS TASK:SLEEP then ;
+   RECORDS-SINCE 1 = if
+      NAP-MS >MS TASK:SLEEP
+      TIME:MONO-NS NAP-NS !  EPOCH-MS NAP-AT !
+   then ;
 \ A recorder that stops the call as it records; the first record since
 \ RESEND-MARK is a FLEX-FAILED tier-out's, with its served tier and usage.
 : STOP-RECORD ( n str -- n )
@@ -3728,7 +3747,8 @@ variable RECORDS-AT     \ RECORDS-MADE at RESEND-MARK
    M MODEL:REQUEST-STOP ;
 \ The last record is of a resend that never went out: a start but no HTTP
 \ status, first byte, tier, bytes, usage or incomplete reason, timed from its
-\ own begin, after NAP-RECORD's hold.
+\ own begin: it starts no sooner than NAP-RECORD's hold ended, and lasts at
+\ most from then to its record.
 : UNSENT-RECORD ( -- )
    s" http_status" RECORDED NULL-IS
    s" first_byte_ms" RECORDED NULL-IS
@@ -3743,8 +3763,8 @@ variable RECORDS-AT     \ RECORDS-MADE at RESEND-MARK
    s" output_tokens" RECORDED NULL-IS
    s" reasoning_tokens" RECORDED NULL-IS
    s" incomplete_reason" RECORDED NULL-IS
-   s" duration_ms" RECORDED JSON:>N NAP-MS < ASSERT
-   STARTED-AT 0 > ASSERT ;
+   s" duration_ms" RECORDED JSON:>N NAP-NS @ RECORD-NS @ SPAN-MS <= ASSERT
+   STARTED-AT NAP-AT @ >= ASSERT ;
 \ A recorder that makes every key read after the tier-out's record, the first
 \ since RESEND-MARK, fail SECRET:E-ACCESS.
 : DENY-RECORD ( n str -- n )
@@ -5793,14 +5813,17 @@ SHA256-CTX-BYTES 96 + BUFFER: DIGEST-WORK
 
 \ A REQUEST-STOP from another task while the call waits for another key wakes
 \ the AWAIT parked on it, which lands it E-CANCELLED with a cancelled record.
+\ The longest Retry-After keeps the AWAIT parked, away from its next look at
+\ the key, until the stop comes.
 : KEY-STOP ( -- )
    M MODEL:CLOSE SETUP
    SERVICE$ ACCOUNT$ M MODEL:API-KEY!
    NOTE$ M MODEL:LOG-NOTE!
    60000 M MODEL:RESEND-WAIT!
-   0 1000 1 REST-IS
-   [: REJECTED-LINE ;] [: STORE ;] REFUSED-START {: before:n :}
-   1000 LOOKS-IN
+   900000 901000 1 REST-IS
+   [: EVENT-KEY-LINE ;]
+   [: STORE s" error-key" s" 900" MODEL-PEER:FAIL-AFTER ;]
+   REFUSED-START {: before:n :}
    DRAIN-HINTS
    ['] STOP-WORK-LATER WORK-TASK TASK:ACTIVATE
    [: 0= ;] AWAIT-WOKEN
@@ -7013,11 +7036,13 @@ variable COUNTED-U
    {: d:n deadline:n :}
    MODEL-PEER:OLLAMA-URL$ d deadline OLLAMA-ON ;
 
-: OLLAMA-DIMS ( n -- n ) {: d:n :} d 60000 OLLAMA-AT d ;
+: OLLAMA-DIMS ( n -- n ) {: d:n :} d UNTIMED OLLAMA-AT d ;
 
 
 \ With RESEND-WAIT! on, a held embedding reply ends the call at its 300 ms
-\ deadline, not before it, E-TIMEOUT after its one send, with no rest.
+\ deadline, not before it, E-TIMEOUT after its one send, with no rest. A send
+\ the deadline cuts before its request has left whole, as on a busy host,
+\ rests and goes again, so a rest here means the peer has had no request.
 : DEADLINE-ENDS ( -- )
    3 300 OLLAMA-AT
    60000 M MODEL:RESEND-WAIT!
@@ -7025,11 +7050,14 @@ variable COUNTED-U
    RESEND-MARK
    mono-ns {: t0:n :}
    M MODEL:START-EMBED
-   SERVE-SETTLED ASSERT
+   begin SERVE-SETTLED 0= while
+      SENDS-SINCE 0= ASSERT
+      REST-OVER drop
+   repeat
    AWAIT-CODE MODEL:E-TIMEOUT = ASSERT
    mono-ns t0 - 300 1000000 * >= ASSERT
-   SENDS-SINCE 1 = ASSERT
    MODEL-PEER:AWAIT-HOLD
+   SENDS-SINCE 1 = ASSERT
    0 M MODEL:RESEND-WAIT! ;
 
 
@@ -7058,7 +7086,7 @@ $2000000 constant STALL-U
 : REFUSED-RESTS ( -- )
    SB-RESET s" http://127.0.0.1:" SB-APPEND CLOSED-PORT FMT:SB-INT
    s" /api/embed" SB-APPEND
-   SB$ s" bge-m3:567m" IDENTITY$ 3 60000 M MODEL:OLLAMA!
+   SB$ s" bge-m3:567m" IDENTITY$ 3 UNTIMED M MODEL:OLLAMA!
    1 M MODEL:RESEND-WAIT!
    s" one" INPUTS
    M MODEL:START-EMBED
@@ -7341,49 +7369,80 @@ variable KEY-U
    WINDOW-CHAT
    true M MODEL:PACE! ;
 
+\ What window-dry's reset gives, 6m0s.
+360000 constant DRY-MS
+
+\ The due of a send held for window-dry, asked for after t0: DRY-MS after the
+\ peer's report.
+: DRY-DUE ( n n -- )
+   {: due:n t0:n :}
+   due t0 - DRY-MS 1000000 * >= ASSERT
+   due mono-ns - DRY-MS 1000000 * <= ASSERT ;
+
+\ M's due has not come, but its window has room again: the SERVE that finds
+\ it so sends it.
+: M-LEAVES ( -- )
+   M MODEL:SERVE drop
+   M MODEL:RESEND-DUE 0= ASSERT ;
+
+\ SB's line, so far to the model's name, for a send of 1000 tokens held until
+\ window-full was reported.
 : HELD-LOGGED ( -- )
-   SB-RESET
-   s"  info model: test-pacing held for its window in # ms, " SB-APPEND
-   s" 1000 tokens, tokens 0 of 1000, requests 499 of 500" SB-APPEND
+   s"  held for its window in # ms, " SB-APPEND
+   s" 1000 tokens, tokens 1000 of 1000, requests 499 of 500" SB-APPEND
    SB-LOGGED ;
 
-\ A held chat's record and call answer the ms it was held, at least from its
-\ start to the time it was due, as its first send.
+\ How long a case leaves a held chat held, to find it in the ms answered.
+50 constant KEPT-MS
+: KEEP-HELD ( -- )
+   mono-ns KEPT-MS 1000000 * + {: ends:n :}
+   begin mono-ns ends >= until ;
+
+\ A held chat's record and call answer the ms it was held, at least the time
+\ it was kept so and at most its own, as its first send.
 : HELD-RECORDED ( -- )
-   s" window-empty" REPORTS
+   s" window-dry" REPORTS
    1 PACED-CALL
    1 CALL {: c:^ :}
    0 [: TEST-RECORD ;] [: TEST-REJECT ;] c MODEL:RECORDER!
    s" assemble" c MODEL:PURPOSE!
+   mono-ns {: t0:n :}
    s" valid" c START-CHAT
-   mono-ns {: t1:n :}
-   c MODEL:RESEND-DUE {: due:n :}
-   due 0<> ASSERT
+   c MODEL:RESEND-DUE 0<> ASSERT
+   KEEP-HELD
+   s" window-full" REPORTS
    c MODEL:AWAIT
    s" held_ms" RECORDED JSON:>N {: held:n :}
-   held due t1 - 1000000 / >= ASSERT
+   held KEPT-MS >= ASSERT
+   held t0 mono-ns SPAN-MS <= ASSERT
    c MODEL:HELD-MS held = ASSERT
    s" resend" RECORDED 0 INT-IS
    c MODEL:CLOSE ;
 
-\ A paced chat its window is short for is held, unsent, until the window
-\ refills, then sent with its held line; an unpaced one is sent at once.
+\ A paced chat its window is short for is held, unsent, until the window has
+\ room, here by a report of another call's, then sent with its held line; an
+\ unpaced one is sent at once.
 : PACED-HELD ( -- )
    HELD-LINES {: before:n :}
-   s" window-empty" REPORTS
+   1 PACED-CALL
+   1 CALL {: c:^ :}
+   false c MODEL:PACE!
+   mono-ns {: t0:n :}
+   s" window-dry" REPORTS
    MODEL-PEER:CALLS@ {: calls:n :}
    s" valid" PREP M MODEL:START
-   M MODEL:RESEND-DUE {: due:n :}
-   due 0<> ASSERT
+   M MODEL:RESEND-DUE t0 DRY-DUE
    M MODEL:SERVE 0= ASSERT
    MODEL-PEER:CALLS@ calls = ASSERT
+   s" window-full" c START-CHAT c MODEL:AWAIT
+   c MODEL:CLOSE
+   M-LEAVES
    M MODEL:AWAIT
-   mono-ns due >= ASSERT
    M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
-   MODEL-PEER:CALLS@ calls 1+ = ASSERT
-   HELD-LOGGED
+   MODEL-PEER:CALLS@ calls 2 + = ASSERT
+   SB-RESET s"  info model: test-pacing" SB-APPEND HELD-LOGGED
    HELD-LINES before 1+ = ASSERT
-   s" window-empty" REPORTS
+   s" window-dry" REPORTS
    false M MODEL:PACE!
    s" valid" PREP M MODEL:START
    M MODEL:RESEND-DUE 0= ASSERT
@@ -7392,6 +7451,19 @@ variable KEY-U
    HELD-LINES before 1+ = ASSERT
    true M MODEL:PACE!
    HELD-RECORDED ;
+
+\ Whether window-empty's 1 s has passed since t0.
+: REFILLED? ( n -- bool ) mono-ns swap - 1000 1000000 * >= ;
+
+\ A window refills by itself: an AWAIT of a paced chat sends it no sooner than
+\ window-empty's reset after the report.
+: REFILL-AWAITED ( -- )
+   mono-ns {: t0:n :}
+   s" window-empty" REPORTS
+   s" valid" PREP M MODEL:START
+   M MODEL:AWAIT
+   t0 REFILLED? ASSERT
+   M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT ;
 
 \ Two paced chats on a window with room for one: the second is held while
 \ the first's reply head has not come, and sent once the first has landed.
@@ -7542,13 +7614,10 @@ variable KEY-U
    MODEL-PEER:CALLS@ calls = ASSERT
    c MODEL:CLOSE ;
 
-\ How long a held chat is held before CANCEL lands it.
-50 constant CANCEL-AFTER-MS
-
-\ A held chat CANCELled after CANCEL-AFTER-MS lands with no record and answers
-\ the ms it was held, at least that; window-empty's 1 s refill keeps it held.
+\ A held chat CANCELled after KEPT-MS lands with no record and answers the ms
+\ it was held, at least that.
 : CANCELLED-HOLD-MS ( -- )
-   PURPOSE s" window-empty" REPORTS
+   PURPOSE s" window-dry" REPORTS
    1 PACED-CALL
    1 CALL {: c:^ :}
    0 [: TEST-RECORD ;] [: TEST-REJECT ;] c MODEL:RECORDER!
@@ -7556,19 +7625,18 @@ variable KEY-U
    s" assemble" c MODEL:PURPOSE!
    s" valid" c START-CHAT
    c MODEL:RESEND-DUE 0<> ASSERT
-   mono-ns CANCEL-AFTER-MS 1000000 * + {: ends:n :}
-   begin mono-ns ends >= until
+   KEEP-HELD
    c MODEL:CANCEL ASSERT
    AWAIT-CODE-1 MODEL:E-CANCELLED = ASSERT
    RECORDS-MADE @ made = ASSERT
-   c MODEL:HELD-MS CANCEL-AFTER-MS >= ASSERT
+   c MODEL:HELD-MS KEPT-MS >= ASSERT
    c MODEL:CLOSE ;
 
 \ The embedding cases run after HELD-CANCELLED installed M's recorder, so each
 \ send names its PURPOSE.
 
 \ Gives M the embedding model so named, of 3 dimensions.
-: EMBED-MODEL ( str -- ) 3 60000 M MODEL:EMBEDDING-MODEL! ;
+: EMBED-MODEL ( str -- ) 3 UNTIMED M MODEL:EMBEDDING-MODEL! ;
 
 \ An unpaced embedding on M whose reply reports the window the scenario names.
 : EMBED-REPORTS ( str -- )
@@ -7580,44 +7648,61 @@ variable KEY-U
 \ 1000 tokens.
 4000 constant WHOLE-U
 
-\ A paced embedding that a window with no room charges whole is held, unsent,
-\ until the window's reset, then sent with its held line.
-: EMBED-HELD ( -- )
-   s" test-embed-held" EMBED-MODEL
-   HELD-LINES {: before:n :}
-   mono-ns {: t0:n :}
-   s" window-empty" EMBED-REPORTS
-   MODEL-PEER:CALLS@ {: calls:n :}
+\ Builds M's embedding of WHOLE-U bytes and starts it.
+: START-WHOLE ( -- )
    PAD WHOLE-U XS
    PAD WHOLE-U >str INPUTS
-   PURPOSE M MODEL:START-EMBED
-   M MODEL:RESEND-DUE {: due:n :}
-   due t0 - 1000 1000000 * >= ASSERT
+   PURPOSE M MODEL:START-EMBED ;
+
+: WHOLE-VECTOR ( -- )
+   0 M MODEL:VECTOR@ WHOLE-U s>f F32:NARROW 0 0 VECTOR-IS ;
+
+\ A paced embedding that a window with no room charges whole is held, unsent,
+\ until the window has room, here by a report of another call's, then sent
+\ with its held line; an AWAIT of one sends it no sooner than window-empty's
+\ reset after the report.
+: EMBED-HELD ( -- )
+   s" test-embed-held" EMBED-MODEL
+   1 SETUP-CALL
+   1 CALL {: c:^ :}
+   s" test-embed-held" 3 UNTIMED c MODEL:EMBEDDING-MODEL!
+   HELD-LINES {: before:n :}
+   mono-ns {: t0:n :}
+   s" window-dry" EMBED-REPORTS
+   MODEL-PEER:CALLS@ {: calls:n :}
+   START-WHOLE
+   M MODEL:RESEND-DUE t0 DRY-DUE
    M MODEL:SERVE 0= ASSERT
    MODEL-PEER:CALLS@ calls = ASSERT
+   c MODEL:INPUT-RESET s" window-full" c MODEL:INPUT+
+   c MODEL:EMBED
+   c MODEL:CLOSE
+   M-LEAVES
    M MODEL:AWAIT
-   mono-ns due >= ASSERT
-   0 M MODEL:VECTOR@ WHOLE-U s>f F32:NARROW 0 0 VECTOR-IS
-   MODEL-PEER:CALLS@ calls 1+ = ASSERT
-   SB-RESET
-   s"  info model: test-embed-held held for its window in # ms, " SB-APPEND
-   s" 1000 tokens, tokens 0 of 1000, requests 499 of 500" SB-APPEND
-   SB-LOGGED
-   HELD-LINES before 1+ = ASSERT ;
+   WHOLE-VECTOR
+   MODEL-PEER:CALLS@ calls 2 + = ASSERT
+   SB-RESET s"  info model: test-embed-held" SB-APPEND HELD-LOGGED
+   HELD-LINES before 1+ = ASSERT
+   mono-ns {: t1:n :}
+   s" window-empty" EMBED-REPORTS
+   START-WHOLE
+   M MODEL:AWAIT
+   t1 REFILLED? ASSERT
+   WHOLE-VECTOR ;
 
-\ A paced embedding answered 429 with a Retry-After of 2 s holds the next
-\ paced embedding, unsent, for those 2 s.
+\ A paced embedding answered 429 with a Retry-After of 10 minutes holds the
+\ next paced embedding, unsent, for those.
 : EMBED-THROTTLED ( -- )
    s" test-embed-throttled" EMBED-MODEL
    s" x" INPUTS
-   s" http-error" s" 2" MODEL-PEER:FAIL-AFTER
+   s" http-error" s" 600" MODEL-PEER:FAIL-AFTER
    mono-ns {: t0:n :}
    PURPOSE EMBED-CODE MODEL:E-UNAVAILABLE = ASSERT
    MODEL-PEER:CALLS@ {: calls:n :}
    PURPOSE M MODEL:START-EMBED
    M MODEL:RESEND-DUE {: due:n :}
-   due t0 - 2000 1000000 * >= ASSERT
-   due mono-ns - 2000 1000000 * <= ASSERT
+   due t0 - 600000 1000000 * >= ASSERT
+   due mono-ns - 600000 1000000 * <= ASSERT
    M MODEL:SERVE 0= ASSERT
    MODEL-PEER:CALLS@ calls = ASSERT
    M MODEL:CANCEL ASSERT
@@ -7640,7 +7725,7 @@ variable KEY-U
    WINDOW-LINES before = ASSERT ;
 
 : PACING ( -- )
-   PACED-HELD PAIR-HELD WINDOWS-KEPT HEAD-RETURNED ENDED-UNCHARGED
+   PACED-HELD REFILL-AWAITED PAIR-HELD WINDOWS-KEPT HEAD-RETURNED ENDED-UNCHARGED
    HELD-CANCELLED HELD-LAST
    CANCELLED-HOLD-MS
    EMBED-HELD EMBED-THROTTLED UNREPORTED-EMBEDS ;
