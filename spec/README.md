@@ -2302,14 +2302,14 @@ group, each with its tree
 process holds the write end: the parent gives its end up by
 `REAPER-STOP src/lib/process-reaper.f:147-150` or by dying, SIGKILL included.
 On Linux the spawn is clone(CLONE_VM | CLONE_VFORK | SIGCHLD) with no
-CLONE_FILES (`LINUX-CLONE-VFORK src/habu/habu1.f:570`, the clone's
-`LINUX-CLONE-VFORK src/habu/habu1.f:621`), so the child holds a copy of the
+CLONE_FILES (`LINUX-CLONE-VFORK src/habu/habu1.f:567`, the clone's
+`LINUX-CLONE-VFORK src/habu/habu1.f:618`), so the child holds a copy of the
 write end, close-on-exec since `FD:PIPE src/lib/fd.f:398`
-(`HOLD-ENDS src/lib/fd.f:302-306`), from its clone until its exec: it calls
-setpgid into the reaper's group (`NR-SETPGID src/habu/habu1.f:686`), marks
-every descriptor close-on-exec
-(`LINUX-CLOSE-RANGE-CLOEXEC src/habu/habu1.f:691-692`) and execs, or fails
-and exits. On macOS posix_spawn with POSIX_SPAWN_SETPGROUP and
+(`HOLD-ENDS src/lib/fd.f:302-306`), from its clone until just before its
+exec: it calls setpgid into the reaper's group
+(`NR-SETPGID src/habu/habu1.f:684`), closes every descriptor it does not
+place, the write end among them (`NR-CLOSE-RANGE src/habu/habu1.f:714`), and
+execs, or fails and exits. On macOS posix_spawn with POSIX_SPAWN_SETPGROUP and
 POSIX_SPAWN_CLOEXEC_DEFAULT
 (`POSIX-SPAWN-SETPGROUP src/habu/habu1.f:1383`) makes the child exec'd in the
 group with no copy, one step (`Fused`). The child forks, may call setsid and

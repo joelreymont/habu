@@ -26,13 +26,19 @@
 \ SIGPIPE back to its default and takes the parent's mask with BLOCKED's
 \ signals added, then setpgid(0, PGROUP) puts it in the request's group, or
 \ setsid() in a session of its own where PGROUP is 0 and PLACE is DETACHED.
-\ Every descriptor is then marked close-on-exec, so a -1 slot and every fd at
-\ or above NFDS close at exec. Each source is then lifted to a fresh fd at or
-\ above the floor in the cell past the request, kept in a scratch array, before
-\ any slot is placed, so a source that is another slot's target (map [0 2 1])
-\ survives until it is read, and no lifted copy takes the number of a later
-\ source the parent has closed; dup3 with no flags places each one and clears
-\ its mark. Then a DATA-LIMIT other than 0 becomes its RLIMIT_DATA, soft and
+\ Each source is then lifted to a fresh fd at or above the floor in the cell
+\ past the request, kept in a scratch array, before any slot is placed, so a
+\ source that is another slot's target (map [0 2 1]) survives until it is
+\ read, and no lifted copy takes the number of a later source the parent has
+\ closed; dup3 with no flags places each one, and a -1 slot is closed. Then
+\ every fd at or above NFDS, the lifted copies among them, is closed. The
+\ child closes these itself rather than leave them to exec: Linux wakes a
+\ CLONE_VFORK parent when the exec replaces the child's memory, before it
+\ closes close-on-exec descriptors (fs/exec.c: exec_mmap's exec_mm_release,
+\ then begin_new_exec's do_close_on_exec), so a flock held through one could
+\ outlive the parent's close of its copy and refuse the parent's next flock of
+\ that file after the spawn answered.
+\ Then a DATA-LIMIT other than 0 becomes its RLIMIT_DATA, soft and
 \ hard, through the frame's limit pair. Then an OPEN-FILES other than 0, at
 \ most the hard RLIMIT_NOFILE read and kept, unsigned, becomes its soft one.
 \ Then, where LISTEN-PID is not 0, getpid's decimal digits and a NUL are
@@ -437,29 +443,22 @@ variable FIND-FOUND
       9 SP LINUX-SPAWN-PID-OFF LDR,
    done LBL, ;
 
-: LINUX-SKIP-SAME ( n label -- )
-   {: off:n skip:label :}
-   10 SP off LDR,  9 10 CMP,  C-EQ skip BCOND, ;
-
-\ Close the stdio source in the frame cell at n (32, 40, 48: stdin, stdout,
-\ stderr; the three roles sit on 0, 1 and 2). Nothing is closed for a
-\ source at or below 2 (-1 or already a stdio number), for one an earlier cell
-\ also holds (that cell's step closes it), or for the exec-failure pipe's write
-\ end.
-: LINUX-CLOSE-SOURCE ( n -- )
-   {: off:n :}
-   LBL {: skip:label :}
-   9 SP off LDR,
-   9 2 CMPI,  C-LE skip BCOND,
-   32 BEGIN dup off < WHILE
-      dup skip LINUX-SKIP-SAME
-      8 +
-   REPEAT drop
-   14 SP LINUX-SPAWN-PIPE-W-OFF LDRW,  9 14 CMP,  C-EQ skip BCOND,
-   0 9 0 ADDI,  NR-CLOSE SYS,
-   9 C-CS CSET,  9 skip CBZ,
+\ Close every fd above 2 but the exec-failure pipe's write end, in x14 and at
+\ LINUX-SPAWN-MIN-ERRFD or above, the stdio sources among them, before the
+\ exec. Left to exec, a close-on-exec fd is released only as the exec returns,
+\ in one batch with the write end (fs/file_table.c fput's task_work), so the
+\ parent could read the pipe's end of file while the child still holds one;
+\ any other would outlive the exec.
+: LINUX-SPAWN-CLOSE-REST ( -- )
+   LBL {: fail:label :}
+   LBL {: done:label :}
+   0 14 1 ADDI,  1 0 MOVN,  2 0 MOVZ,  NR-CLOSE-RANGE SYS,  C-CS fail BCOND,
+   14 LINUX-SPAWN-MIN-ERRFD CMPI,  C-EQ done BCOND,
+   0 LINUX-SPAWN-MIN-ERRFD MOVZ,  1 14 1 SUBI,  2 0 MOVZ,
+   NR-CLOSE-RANGE SYS,  C-CC done BCOND,
+   fail LBL,
       14 LINUX-SPAWN-FAIL-N
-   skip LBL, ;
+   done LBL, ;
 
 13 constant LINUX-SIGPIPE
 0 constant LINUX-SIG-DFL
@@ -500,9 +499,8 @@ private
    9 SP 40 LDR,  9 >REG 1 >FD 14 >REG LINUX-DUP2-FD
    14 SP LINUX-SPAWN-PIPE-W-OFF LDRW,
    9 SP 48 LDR,  9 >REG 2 >FD 14 >REG LINUX-DUP2-FD
-   32 LINUX-CLOSE-SOURCE
-   40 LINUX-CLOSE-SOURCE
-   48 LINUX-CLOSE-SOURCE
+   14 SP LINUX-SPAWN-PIPE-W-OFF LDRW,
+   LINUX-SPAWN-CLOSE-REST
    0 SP 0 LDR,  1 SP 8 LDR,  2 SP 16 LDR,
    NR-EXECVE SYS,
    14 SP LINUX-SPAWN-PIPE-W-OFF LDRW,
@@ -560,7 +558,6 @@ private
 \ parent's runs in it, and puts the parent's mask back with BLOCKED's signals
 \ added before it applies the request. Its lifted descriptors sit on the
 \ stack's mapping, above the frame.
-4 constant LINUX-CLOSE-RANGE-CLOEXEC
 3 constant SPAWN-PROT-RW                \ PROT_READ | PROT_WRITE
 22 constant SPAWN-EINVAL
 2 constant LINUX-SIG-SETMASK
@@ -669,7 +666,8 @@ $4111 constant LINUX-CLONE-VFORK        \ CLONE_VM | CLONE_VFORK | SIGCHLD
    LBL {: keep:label :}
    LBL {: lifted:label :}
    LBL {: place:label :}
-   LBL {: skip:label :}
+   LBL {: shut:label :}
+   LBL {: next:label :}
    LBL {: placed:label :}
    LBL {: unlimited:label :}
    LBL {: nofiles:label :}
@@ -688,8 +686,6 @@ $4111 constant LINUX-CLONE-VFORK        \ CLONE_VM | CLONE_VFORK | SIGCHLD
    0 SP SPAWN-ABI:CWD LDR,  0 nocwd CBZ,
       NR-CHDIR SYS,  C-CS fail BCOND,
    nocwd LBL,
-   0 0 MOVZ,  1 0 MOVN,  2 LINUX-CLOSE-RANGE-CLOEXEC MOVZ,
-   NR-CLOSE-RANGE SYS,  C-CS fail BCOND,
    13 SP LINUX-SPAWN-FRAME ADDI,
    10 SP SPAWN-ABI:NFDS LDR,  11 SP SPAWN-ABI:FDS LDR,  15 13 0 ADDI,
    lift LBL,
@@ -706,12 +702,16 @@ $4111 constant LINUX-CLONE-VFORK        \ CLONE_VM | CLONE_VFORK | SIGCHLD
    10 0 MOVZ,  12 SP SPAWN-ABI:NFDS LDR,  15 13 0 ADDI,
    place LBL,
       10 12 CMP,  C-GE placed BCOND,
-      0 15 0 LDR,  0 0 CMPI,  C-LT skip BCOND,
+      0 15 0 LDR,  0 0 CMPI,  C-LT shut BCOND,
       1 10 0 ADDI,  2 0 MOVZ,  NR-DUP2 SYS,  C-CS fail BCOND,
-   skip LBL,
+      next B,
+   shut LBL,
+      0 10 0 ADDI,  1 10 0 ADDI,  2 0 MOVZ,  NR-CLOSE-RANGE SYS,  C-CS fail BCOND,
+   next LBL,
       15 15 8 ADDI,  10 10 1 ADDI,
       place B,
    placed LBL,
+   0 12 0 ADDI,  1 0 MOVN,  2 0 MOVZ,  NR-CLOSE-RANGE SYS,  C-CS fail BCOND,
    0 SP SPAWN-ABI:DATA-LIMIT LDR,  0 unlimited CBZ,
       0 SP LINUX-SPAWN-LIMIT-OFF STR,  0 SP LINUX-SPAWN-LIMIT-OFF 8 + STR,
       0 0 MOVZ,  1 RLIMIT-DATA MOVZ,  2 SP LINUX-SPAWN-LIMIT-OFF ADDI,  3 0 MOVZ,

@@ -97,7 +97,7 @@ HB-TARGET-WINDOWS? 0= [if]
 \ A spawned process stays alive after the parent closes its hold. It must not
 \ keep the directory locked through exec. The child is cat reading a pipe whose
 \ only write end the parent holds, so it lives until the parent closes that end.
-: EXEC-DOES-NOT-INHERIT ( -- )
+: EXEC-ONCE ( -- )
    ROOT$ FS-LOCK:OPEN-DIR {: fd:fd :}
    fd FS-LOCK:TRY TTRUE
    FD:PIPE-PAIR {: r:fd w:fd :}
@@ -111,6 +111,13 @@ HB-TARGET-WINDOWS? 0= [if]
    again FD>N close
    w FD>N close
    child EXPECT-CLEAN ;
+
+\ A spawn that answers while its child still holds copies of the parent's
+\ descriptors, left for the exec to close, fails the TRY in a few exchanges in
+\ a hundred, so the case runs enough of them that such a spawn fails nearly
+\ every run.
+300 constant EXCHANGES
+: EXEC-DOES-NOT-INHERIT ( -- ) EXCHANGES 0 do EXEC-ONCE loop ;
 [then]
 HB-TARGET-WINDOWS? [if]
 : DEATH-RELEASES ( -- ) ;

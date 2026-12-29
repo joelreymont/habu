@@ -1873,6 +1873,18 @@ ES-W1 @ close
 ES-SFZ ES-R1 @ -1 -1 spawn-io ES-SFPID !
 ES-R1 @ close
 ES-SFPID @ wait-status $600 T=
+\ dup2's copy is not close-on-exec, so only the spawn's own closing keeps it
+\ from the child.
+s" spawn-io: a descriptor the parent holds above 2 is closed in the child" T-LABEL
+pipe 0 T=  ES-W1 !  ES-R1 !
+3 ES-FREE-FD ES-FA !
+ES-R1 @ ES-FA @ dup2 ES-FA @ T=
+SB-RESET  s" test -e " SB-APPEND  ES-FA @ ES-SFFD  s"  && exit 7; exit 6" SB-APPEND
+ES-W1 @ SB$ write SB$ STR:LEN T=
+ES-W1 @ close
+ES-SFZ ES-R1 @ -1 -1 spawn-io ES-SFPID !
+ES-R1 @ close  ES-FA @ close
+ES-SFPID @ wait-status $600 T=
 s" spawn-io: a missing file answers -1 and starts nothing" T-LABEL
 s" /nonexistent-habu-x" PATH0 -1 -1 -1 spawn-io -1 T=
 s" spawn-argv-io: sh runs the argv it is given" T-LABEL

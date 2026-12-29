@@ -6,10 +6,12 @@
 \ every caught signal and SIGPIPE back to its default and takes the parent's
 \ mask with BLOCKED's signals added, then setpgid(0, PGROUP) puts it in the
 \ request's group, or setsid() in a session of its own where PGROUP is 0 and
-\ PLACE is DETACHED. Every descriptor is marked close-on-exec, each source is
-\ lifted to a fresh fd at or above the floor in the cell past the request, in a
-\ scratch array on its stack's mapping, before any slot is placed, and dup3
-\ with no flags places each one. Then a DATA-LIMIT other than 0 becomes its
+\ PLACE is DETACHED. Each source is lifted to a fresh fd at or above the floor
+\ in the cell past the request, in a scratch array on its stack's mapping,
+\ before any slot is placed, dup3 with no flags places each one, a -1 slot is
+\ closed, and then every fd at or above NFDS: the child closes what it does not
+\ place before execve, for the reason habu1.f's note on spawn-fds's Linux child
+\ gives. Then a DATA-LIMIT other than 0 becomes its
 \ RLIMIT_DATA, soft and hard, through the frame's SPN-LIMIT pair. Then an
 \ OPEN-FILES other than 0, at most the hard RLIMIT_NOFILE read and kept,
 \ unsigned, becomes its soft one. Then, where LISTEN-PID is not 0, getpid's
@@ -396,19 +398,17 @@ SPN-ACTION 4 CELL * + 15 + -16 and constant SPN-FRAME
    RSI F-SETFD IMM32,  RDX ZERO-REG,  NR-FCNTL SYS,  C-B fail JCC,
    skip X64CODE:LBL, ;
 
-\ Close the child's copy of the source in the stdio cell at off once all three
-\ are on 0, 1 and 2, as LINUX-CLOSE-SOURCE: not at or below 2, not when an
-\ earlier stdio cell holds it, and never the exec-failure pipe.
-: CLOSE-SOURCE, ( n label -- ) {: off:n fail:label :}
-   X64CODE:LBL {: skip:label :}
-   RDI off FRAME@,
-   RDI 2 >IMM8 ASM-SINK ENC-CMP-RI8  C-LE skip JCC,
-   off SPN-IN ?do
-      RAX i FRAME@,  RDI RAX ASM-SINK ENC-CMP-RR  C-E skip JCC,
-   CELL +loop
-   RAX SPN-PIPE-W FRAME32@,  RDI RAX ASM-SINK ENC-CMP-RR  C-E skip JCC,
-   NR-CLOSE SYS,  C-B fail JCC,
-   skip X64CODE:LBL, ;
+\ Close every fd above 2 but the exec-failure pipe's write end, at
+\ SPAWN-MIN-FD or above, the stdio sources among them, for the reason habu1.f's
+\ LINUX-SPAWN-CLOSE-REST gives.
+: CLOSE-REST, ( label -- ) {: fail:label :}
+   X64CODE:LBL {: done:label :}
+   RDI SPN-PIPE-W FRAME32@,  RDI ASM-SINK ENC-INC  RSI MINUS-1,  RDX ZERO-REG,
+   NR-CLOSE-RANGE SYS,  C-B fail JCC,
+   RSI SPN-PIPE-W FRAME32@,  RSI SPAWN-MIN-FD >IMM8 ASM-SINK ENC-CMP-RI8  C-E done JCC,
+   RDI SPAWN-MIN-FD IMM32,  RSI ASM-SINK ENC-DEC  RDX ZERO-REG,
+   NR-CLOSE-RANGE SYS,  C-B fail JCC,
+   done X64CODE:LBL, ;
 
 \ SIGPIPE's disposition becomes its default, by a struct sigaction on the stack.
 \ CF answers as SYS, leaves it: the lea that frees the stack keeps it.
@@ -436,7 +436,7 @@ SPN-ACTION 4 CELL * + 15 + -16 and constant SPN-FRAME
    NR-CHDIR SYS,  C-B fail JCC,
    nocwd X64CODE:LBL,
    SPN-IN 0 fail CHILD-DUP,  SPN-OUT 1 fail CHILD-DUP,  SPN-ERR 2 fail CHILD-DUP,
-   SPN-IN fail CLOSE-SOURCE,  SPN-OUT fail CLOSE-SOURCE,  SPN-ERR fail CLOSE-SOURCE,
+   fail CLOSE-REST,
    RDI SPN-PATH FRAME@,  RSI SPN-ARGV FRAME@,  RDX SPN-ENV FRAME@,
    NR-EXECVE SYS,
    fail X64CODE:LBL,
@@ -496,7 +496,6 @@ SPN-ACTION 4 CELL * + 15 + -16 and constant SPN-FRAME
 \ stack of its own, its lifted descriptors' array sits on the same mapping
 \ above the frame, and the parent's thread has every signal blocked from
 \ before the clone until the child has exec'd or exited.
-4 constant CLOSE-RANGE-CLOEXEC
 22 constant SPAWN-EINVAL
 2 constant SIG-SETMASK
 1 constant SIG-IGN
@@ -587,7 +586,8 @@ $4111 constant CLONE-VFORK              \ CLONE_VM | CLONE_VFORK | SIGCHLD
 \ EXIT-STATUS:EXEC.
 : SPAWN-FDS-CHILD, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: fail:label nocwd:label lift:label keep:label :}
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: lifted:label place:label skip:label placed:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: lifted:label place:label shut:label placed:label :}
+   X64CODE:LBL {: next:label :}
    X64CODE:LBL X64CODE:LBL {: unlimited:label nofiles:label :}
    X64CODE:LBL X64CODE:LBL {: group:label joined:label :}
    X64CODE:LBL {: nopid:label :}
@@ -604,8 +604,6 @@ $4111 constant CLONE-VFORK              \ CLONE_VM | CLONE_VFORK | SIGCHLD
    RDI SPAWN-ABI:CWD FRAME@,  RDI RDI ASM-SINK ENC-TEST-RR  C-E nocwd JCC,
    NR-CHDIR SYS,  C-B fail JCC,
    nocwd X64CODE:LBL,
-   RDI ZERO-REG,  RSI MINUS-1,  RDX CLOSE-RANGE-CLOEXEC IMM32,
-   NR-CLOSE-RANGE SYS,  C-B fail JCC,
    R9 SPN-FRAME FRAME-AT,  R8 SPAWN-ABI:FDS FRAME@,  R10 NFDS@,
    lift X64CODE:LBL,
    R10 R10 ASM-SINK ENC-TEST-RR  C-E lifted JCC,
@@ -622,11 +620,16 @@ $4111 constant CLONE-VFORK              \ CLONE_VM | CLONE_VFORK | SIGCHLD
    place X64CODE:LBL,
    R10 SPAWN-ABI:NFDS RP ASM-SINK ENC-CMP-RM  C-GE placed JCC,
    RDI R9 MEM-AT ASM-SINK ENC-MOV-RM
-   RDI RDI ASM-SINK ENC-TEST-RR  C-S skip JCC,
+   RDI RDI ASM-SINK ENC-TEST-RR  C-S shut JCC,
    RSI R10 ASM-SINK ENC-MOV-RR  RDX ZERO-REG,  NR-DUP2 SYS,  C-B fail JCC,
-   skip X64CODE:LBL,
+   next JMP,
+   shut X64CODE:LBL,
+   RDI R10 ASM-SINK ENC-MOV-RR  RSI R10 ASM-SINK ENC-MOV-RR  RDX ZERO-REG,
+   NR-CLOSE-RANGE SYS,  C-B fail JCC,
+   next X64CODE:LBL,
    R9 CELL >IMM8 ASM-SINK ENC-ADD-RI8  R10 ASM-SINK ENC-INC  place JMP,
    placed X64CODE:LBL,
+   RDI NFDS@,  RSI MINUS-1,  RDX ZERO-REG,  NR-CLOSE-RANGE SYS,  C-B fail JCC,
    RSI SPAWN-ABI:DATA-LIMIT FRAME@,  RSI RSI ASM-SINK ENC-TEST-RR  C-E unlimited JCC,
    RSI SPN-LIMIT FRAME!,  RSI SPN-LIMIT CELL + FRAME!,
    RDI ZERO-REG,  RSI RLIMIT-DATA IMM32,  RDX SPN-LIMIT FRAME-AT,  R10 ZERO-REG,

@@ -9,16 +9,15 @@
 \* closes a dead process's descriptors.
 \*
 \* On Linux the spawn is clone(CLONE_VM | CLONE_VFORK | SIGCHLD) with no
-\* CLONE_FILES (LINUX-CLONE-VFORK src/habu/habu1.f:570, the clone's
-\* LINUX-CLONE-VFORK src/habu/habu1.f:621; on x86-64
-\* CLONE-VFORK src/os/linux-x86-64/rows.f:505), so C starts with a copy of
+\* CLONE_FILES (LINUX-CLONE-VFORK src/habu/habu1.f:567, the clone's
+\* LINUX-CLONE-VFORK src/habu/habu1.f:618; on x86-64
+\* CLONE-VFORK src/os/linux-x86-64/rows.f:504), so C starts with a copy of
 \* P's descriptor table, the write end included. C then calls setpgid into
-\* R's group (NR-SETPGID src/habu/habu1.f:686; on x86-64
-\* NR-SETPGID src/os/linux-x86-64/rows.f:602) and marks every descriptor
-\* close-on-exec (LINUX-CLOSE-RANGE-CLOEXEC src/habu/habu1.f:691-692; on
-\* x86-64 CLOSE-RANGE-CLOEXEC src/os/linux-x86-64/rows.f:607-608), and the
-\* write end, close-on-exec since FD:PIPE src/lib/fd.f:398
-\* (HOLD-ENDS src/lib/fd.f:302-306), closes at exec. On macOS posix_spawn
+\* R's group (NR-SETPGID src/habu/habu1.f:684; on x86-64
+\* NR-SETPGID src/os/linux-x86-64/rows.f:602) and, just before its exec,
+\* closes every descriptor it does not place, the write end among them
+\* (NR-CLOSE-RANGE src/habu/habu1.f:714; on x86-64
+\* NR-CLOSE-RANGE src/os/linux-x86-64/rows.f:632). On macOS posix_spawn
 \* with POSIX_SPAWN_SETPGROUP and POSIX_SPAWN_CLOEXEC_DEFAULT
 \* (POSIX-SPAWN-SETPGROUP src/habu/habu1.f:1383) makes C in R's group,
 \* exec'd, holding no write end: one step.
@@ -89,13 +88,15 @@ Join ==
     /\ c = "cloned" /\ c' = "joined"
     /\ UNCHANGED <<parent, stopped, writers, r, g, orphan>>
 
-\* The exec closes C's copy of the write end.
+\* C closes its copy of the write end just before its exec; a step after the
+\* close that fails, the exec included, ends C as ChildExit does.
 Exec ==
     /\ c = "joined" /\ c' = "running"
     /\ writers' = IF Mutant = "leak" THEN writers ELSE writers \ {"C"}
     /\ UNCHANGED <<parent, stopped, r, g, orphan>>
 
-\* A setpgid, close_range or exec that fails: C exits, its copy closed.
+\* A step before the close that fails, setpgid or close_range included: C
+\* exits, its copy closed.
 FailBeforeExec ==
     /\ c \in {"cloned", "joined"} /\ c' = "exited"
     /\ writers' = writers \ {"C"}
