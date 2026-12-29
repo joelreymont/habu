@@ -76,6 +76,9 @@ private
    s" +html|;+head|>;-head;+script|>;R:x;-script;+body|>;+table|>;+tr|>;+td|>;T:42;-td;-tr;-table;-body;-html;" TREE
    s" <head></head><title>x</title><p>42"
    s" +html|;+head|>;-head;+title|>;T:x;-title;+body|;+p|>;T:42;-p;-body;-html;" TREE
+   s" misplaced root starts preserve legacy recovery of their matching ends" T-LABEL
+   s" <p><html>x</html>y" s" +html|;+body|;+p|>;T:x;T:y;-p;-body;-html;" TREE
+   s" <div><html/>x" s" +html|;+body|;+div|>;-div;T:x;-body;-html;" TREE
    s" unknown mixed-case tags canonicalized and nested" T-LABEL
    s" <CUSTOM><Custom>x</cUSTOM>y</CUSTOM>" s" +html|;+body|;+custom|>;+custom|>;T:x;-custom;T:y;-custom;-body;-html;" TREE
    s" an empty or whitespace-only page remains empty" T-LABEL

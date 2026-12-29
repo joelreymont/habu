@@ -336,6 +336,7 @@ STRUCTURE stream-state DERIVE addr
    FIELD known ^VEC:vector<n>
    FIELD ranks ^VEC:vector<n>
    FIELD phase n
+   FIELD discarded n
    FIELD retired ^VEC:vector<str>
 ;STRUCTURE
 : R-DEPTH ( ^stream-state -- n ) STREAM-STATE-FRAMES @ VEC:COUNT ;
@@ -421,7 +422,13 @@ STRUCTURE stream-state DERIVE addr
    state id emit R-AUTO state tag emit R-IMPLIED
    tag s" html" STR:= state R-DEPTH 0<> and
    tag s" head" STR:= state R-DEPTH 1 <> and or
-   tag s" body" STR:= state s" body" R-LIVE 0<> and or if exit then
+   tag s" body" STR:= state s" body" R-LIVE 0<> and or if
+      \ Misplaced html/head/body tags are discarded. The legacy reader
+      \ pairs their later end tags by a single count; a self-closing
+      \ discarded start still closes the current active element.
+      1 state STREAM-STATE-DISCARDED +!
+      slash state R-DEPTH 0<> and if state emit R-POP then exit
+   then
    state id R-ROOM spelling id R-KEY {: name:str owned:bool :}
    state name id owned attrs slash id R-VOID? or emit R-OPEN ;
 : R-WHITE-END ( str -- n ) 0 [: S-WHITE? 0= ;] S-TO ;
@@ -443,6 +450,11 @@ STRUCTURE stream-state DERIVE addr
    event MATCH stream-event
       start OF {: name:str attrs:str slash:bool :} state name attrs slash emit R-START ENDOF
       end OF {: spelling:str :}
+         state STREAM-STATE-DISCARDED @ 0<> if
+            spelling s" html" STR:=CI spelling s" head" STR:=CI or spelling s" body" STR:=CI or if
+               -1 state STREAM-STATE-DISCARDED +! exit
+            then
+         then
          spelling R-ID {: id:n :} spelling id R-KEY {: name:str owned:bool :}
          [: state name id emit R-END ;] [: owned if HEAP:ALLOCATOR name STR:DATA ALLOC:FREE then ;] finally
       ENDOF
@@ -559,6 +571,7 @@ private
    old READER-SERIAL @ new READER-SERIAL ! old READER-ENDED @ new READER-ENDED !
    old READER-STATE @ {: from:^ :} new READER-STATE @ {: dest:^ :}
    from STREAM-STATE-PHASE @ dest STREAM-STATE-PHASE !
+   from STREAM-STATE-DISCARDED @ dest STREAM-STATE-DISCARDED !
    from R-DEPTH 0 ?do
       from i R-FRAME {: f:^ :}
       dest f STREAM-FRAME-IDENT @ R-ROOM dest f STREAM-FRAME-NAME @ false f STREAM-FRAME-IDENT @ R-PUSH
