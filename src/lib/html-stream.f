@@ -326,6 +326,7 @@ R-MATRIX @ R-COUNT dup * + R-NAMES !
       key hash = if mid R-NAME name STR:=CI if mid else 0 then exit then
       key hash < if mid 1+ hi else lo mid then
    repeat 2drop 0 ;
+s" head" R-ID constant R-HEAD-ID
 public
 \ Stable IDs within this reader's immutable tag table; zero is unknown.
 : TAG-ID ( str -- n ) R-ID ;
@@ -356,6 +357,7 @@ STRUCTURE stream-state DERIVE addr
    FIELD parent ^stream-state
    FIELD prefix n
    FIELD names ^n
+   FIELD borrowed-names ^n
    FIELD known ^VEC:vector<n>
    FIELD ranks ^VEC:vector<n>
    FIELD phase n
@@ -371,17 +373,17 @@ STRUCTURE stream-state DERIVE addr
    again ;
 : R-TOP ( ^stream-state -- ^stream-frame ) dup R-DEPTH 1- R-FRAME ;
 : R-KNOWN ( ^stream-state n -- ^n ) {: state:^ id:n :} state STREAM-STATE-KNOWN @ id VEC:AT ;
-: R-OWNED-NAME ( ^stream-state str -- n ) {: state:^ name:str :}
-   state STREAM-STATE-NAMES @ dup NULL-PTR = if drop 0 exit then
-   name MAP:GET MATCH option none OF 0 ENDOF some OF ENDOF ;MATCH ;
+: R-FIND-MAP ( ^n str -- option<n> ) {: map:^ name:str :}
+   map NULL-PTR = if OPTION:NONE exit then map name MAP:GET ;
+: R-OWNED-NAME ( ^stream-state str -- option<n> ) {: state:^ name:str :}
+   state STREAM-STATE-NAMES @ name R-FIND-MAP MATCH option
+      some OF OPTION:SOME exit ENDOF none OF ENDOF ;MATCH
+   state STREAM-STATE-BORROWED-NAMES @ name R-FIND-MAP ;
 : R-FIND-UNKNOWN ( ^stream-state str -- n ) {: state:^ name:str :}
    state state R-DEPTH begin {: at:^ limit:n :}
-      at name R-OWNED-NAME {: found:n :}
-      found 0<> if
-         \ A borrowed prefix may have been shortened. Follow the active
-         \ records' same-name links rather than copy or mutate its map.
-         found begin dup limit > while 1- at swap R-FRAME STREAM-FRAME-PREVIOUS @ repeat exit
-      then
+      at name R-OWNED-NAME MATCH option
+         some OF begin dup limit > while 1- at swap R-FRAME STREAM-FRAME-PREVIOUS @ repeat exit ENDOF
+         none OF ENDOF ;MATCH
       at STREAM-STATE-PARENT @ dup NULL-PTR = if drop 0 exit then
       limit at STREAM-STATE-PREFIX @ min
    again ;
@@ -409,11 +411,17 @@ STRUCTURE stream-state DERIVE addr
    state R-DEPTH state id R-RANK R-RANK-AT ! ;
 : R-POP ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
    state R-TOP @ STREAM-FRAME-UNMAKE {: name:str owned:bool id:n prev:n prior:n :}
+   id 0= state R-LOCAL 0= and if
+      \ A borrowed name's remaining occurrence (including none) is remembered
+      \ in the fork only. Repeated closes need not retraverse its parent.
+      state STREAM-STATE-BORROWED-NAMES state STREAM-STATE-ALLOCATOR @ MAP:ROOM
+   then
    name construct stream-event end emit execute
    id 0<> if prev state id R-KNOWN ! else
       state R-LOCAL 0<> if
          prev state STREAM-STATE-PREFIX @ > if prev state STREAM-STATE-NAMES @ name MAP:SET
          else state STREAM-STATE-NAMES @ name MAP:REMOVE drop then
+      else prev state STREAM-STATE-BORROWED-NAMES @ name MAP:SET
       then
    then
    prior state id R-RANK R-RANK-AT !
@@ -499,7 +507,11 @@ STRUCTURE stream-state DERIVE addr
    \ Once a body has been entered, ordinary character data cannot insert
    \ another body. Avoid decoding merely to classify such content.
    state STREAM-STATE-PHASE @ 2 >= state R-DEPTH 0<> and if
-      text false construct stream-event text emit execute exit
+      \ A malformed second head may still be accepted after the first body;
+      \ ordinary character data closes that head before being visible.
+      state R-TOP STREAM-FRAME-IDENT @ R-HEAD-ID <> if
+         text false construct stream-event text emit execute exit
+      then
    then
    text R-WHITE-END {: first:n :}
    first text STR:LEN = if
@@ -508,7 +520,7 @@ STRUCTURE stream-state DERIVE addr
    state R-DEPTH 0<> first 0<> and if
       text 0 first STR:SLICE false construct stream-event text emit execute
    then
-   state R-DEPTH 0<> if state R-TOP STREAM-FRAME-NAME @ s" head" STR:= if state s" p" R-ID emit R-AUTO then then
+   state R-DEPTH 0<> if state R-TOP STREAM-FRAME-IDENT @ R-HEAD-ID = if state s" p" R-ID emit R-AUTO then then
    state s" p" emit R-IMPLIED
    text first text STR:LEN S-SLICE false construct stream-event text emit execute ;
 : R-EVENT ( ^stream-state stream-event [ &stream-event -- ] -- ) {: state:^ event:stream-event emit :}
@@ -527,6 +539,7 @@ STRUCTURE stream-state DERIVE addr
    ;MATCH ;
 : R-RELEASE ( ^stream-state -- ) {: state:^ :}
    state STREAM-STATE-NAMES @ dup NULL-PTR <> if BYTE-VIEW state STREAM-STATE-ALLOCATOR @ swap ALLOC:FREE else drop then
+   state STREAM-STATE-BORROWED-NAMES @ dup NULL-PTR <> if BYTE-VIEW state STREAM-STATE-ALLOCATOR @ swap ALLOC:FREE else drop then
    state STREAM-STATE-FRAMES @ dup NULL-PTR <> if {: frames:^ :}
       frames VEC:COUNT 0 ?do frames i VEC:AT {: f:^ :}
          f STREAM-FRAME-OWNED @ if state STREAM-STATE-ALLOCATOR @ f STREAM-FRAME-NAME @ STR:DATA ALLOC:FREE then
@@ -641,11 +654,12 @@ public
 \ A lexical start's position and document repair state. A structural
 \ consumer can save this with the already-required ancestor path, and
 \ resume a deferred subtree without scanning the preceding document.
-: SITE ( ^reader -- n n n ) {: c:^ :}
+: SITE ( ^reader -- n n n n ) {: c:^ :}
    c EVENT MATCH stream-event
       start OF {: name:str attrs:str empty:bool :}
-         attrs STR:DATA PTR>N c READER-SOURCE @ STR:DATA PTR>N - name STR:LEN - 1-
-         c READER-STATE @ STREAM-STATE-PHASE @ c READER-STATE @ STREAM-STATE-DISCARDED @ ENDOF
+         attrs STR:DATA PTR>N c READER-SOURCE @ STR:DATA PTR>N - name STR:LEN - 1- {: pos:n :}
+         pos 0< pos c READER-SOURCE @ STR:LEN >= or if E-STR-BOUNDS throw then
+         pos c READER-STATE @ STREAM-STATE-PHASE @ c READER-STATE @ STREAM-STATE-DISCARDED @ c READER-SERIAL @ 1- ENDOF
       end OF drop E-STR-BOUNDS throw ENDOF text OF 2drop E-STR-BOUNDS throw ENDOF
    ;MATCH ;
 \ Known canonical names and source-backed bytes do not need retaining.
@@ -655,9 +669,9 @@ public
    name STR:DATA PTR>N source STR:DATA PTR>N - {: offset:n :}
    offset 0< 0= offset name STR:LEN + source STR:LEN <= and ;
 private
-: Q-RESUME ( ^reader n n n n [ n -- str ] -- ^reader ) {: c:^ pos:n phase:n discarded:n parents:n names :}
+: Q-RESUME ( ^reader n n n n n [ n -- str ] -- ^reader ) {: c:^ pos:n phase:n discarded:n before:n parents:n names :}
    pos 0< pos c READER-SOURCE @ STR:LEN >= or if E-STR-BOUNDS throw then
-   pos c READER-POSITION !
+   pos c READER-POSITION ! before c READER-SERIAL !
    c READER-STATE @ {: state:^ :}
    phase state STREAM-STATE-PHASE ! discarded state STREAM-STATE-DISCARDED !
    parents 0 ?do
@@ -667,12 +681,12 @@ private
 public
 \ Resume at an exact lexical start from SITE. `names` supplies its canonical
 \ ancestors, 0 through parents-1 (borrowed until the cursor closes).
-: RESUME-WITH ( str n n n n [ n -- str ] ^ALLOC:allocator -- ^reader ) {: source:str pos:n phase:n discarded:n parents:n names al:^ :}
+: RESUME-WITH ( str n n n n n [ n -- str ] ^ALLOC:allocator -- ^reader ) {: source:str pos:n phase:n discarded:n before:n parents:n names al:^ :}
    source al OPEN-WITH {: c:^ :}
-   c [: pos phase discarded parents names Q-RESUME ;] catch {: fault:n :}
+   c [: pos phase discarded before parents names Q-RESUME ;] catch {: fault:n :}
    fault 0<> if drop c CLOSE fault throw then ;
 
-: RESUME ( str n n n n [ n -- str ] -- ^reader ) HEAP:ALLOCATOR RESUME-WITH ;
+: RESUME ( str n n n n n [ n -- str ] -- ^reader ) HEAP:ALLOCATOR RESUME-WITH ;
 
 private
 : Q-COPY ( ^reader ^reader -- ^reader ) {: old:^ new:^ :}

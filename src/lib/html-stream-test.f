@@ -87,6 +87,8 @@ private
    s" +html|;+head|>;-head;+script|>;R:x;-script;+body|>;+table|>;+tr|>;+td|>;T:42;-td;-tr;-table;-body;-html;" TREE
    s" <head></head><title>x</title><p>42"
    s" +html|;+head|>;-head;+title|>;T:x;-title;+body|;+p|>;T:42;-p;-body;-html;" TREE
+   s" a late head's ordinary text is visible, despite an earlier body" T-LABEL
+   s" <body>A</body><head>B</head>" s" +html|;+body|>;T:A;-body;+head|>;-head;T:B;-html;" TREE
    s" misplaced root starts preserve legacy recovery of their matching ends" T-LABEL
    s" <p><html>x</html>y" s" +html|;+body|;+p|>;T:x;T:y;-p;-body;-html;" TREE
    s" <div><html/>x" s" +html|;+body|;+div|>;-div;T:x;-body;-html;" TREE
@@ -113,8 +115,13 @@ private
    event MATCH HTML-STREAM:stream-event
       start OF v F-START ENDOF end OF v F-END ENDOF text OF v F-TEXT ENDOF
    ;MATCH ;
- : DRAIN ( ^HTML-STREAM:reader ^VEC:vector<u8> -- ) {: c:^ v:^ :}
-   begin c HTML-STREAM:NEXT while c HTML-STREAM:EVENT v FRAMED repeat ;
+ : ID-CHECK ( ^HTML-STREAM:reader -- ) {: c:^ :}
+   c HTML-STREAM:EVENT MATCH HTML-STREAM:stream-event
+      start OF {: name:str attrs:str empty:bool :} name HTML-STREAM:TAG-ID ENDOF
+      end OF HTML-STREAM:TAG-ID ENDOF text OF 2drop 0 ENDOF
+   ;MATCH c HTML-STREAM:EVENT-TAG-ID T= ;
+: DRAIN ( ^HTML-STREAM:reader ^VEC:vector<u8> -- ) {: c:^ v:^ :}
+   begin c HTML-STREAM:NEXT while c ID-CHECK c HTML-STREAM:EVENT v FRAMED repeat ;
 : CURSOR ( str -- bool ) {: source:str :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: expected:^ :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: actual:^ :}
@@ -153,19 +160,33 @@ private
    s" <OUTER><INNER><INNER>x</INNER></INNER><INNER><OUTER>y</OUTER></INNER></OUTER><p>end" HTML-STREAM:OPEN {: c:^ :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: a:^ :} HEAP:ALLOCATOR VEC:NEW-BYTES {: b:^ :}
    [: c a b LOOK-CHAIN-ON ;] [: c HTML-STREAM:CLOSE a VEC:DELETE b VEC:DELETE ;] finally ;
+\ Repeated closes of the same borrowed name, then a new local occurrence.
+: MANY-LOOK-ON ( ^VEC:vector<u8> -- ) {: page:^ :}
+   1000 0 do s" <UNKNOWN>" page ADD loop s" x" page ADD
+   1000 0 do s" </UNKNOWN>" page ADD loop s" <UNKNOWN>y</UNKNOWN>" page ADD
+   page VEC:BYTES HTML-STREAM:OPEN {: c:^ :}
+   [: 1002 0 do c HTML-STREAM:NEXT TTRUE loop ;] catch {: fault:n :}
+   fault 0<> if c HTML-STREAM:CLOSE fault throw then
+   c HTML-STREAM:LOOK {: look:^ :}
+   [: begin look HTML-STREAM:NEXT while look ID-CHECK repeat
+      look HTML-STREAM:SERIAL 2008 T= c HTML-STREAM:SERIAL 1002 T= ;]
+   [: look HTML-STREAM:CLOSE c HTML-STREAM:CLOSE ;] finally ;
+: MANY-LOOK ( -- )
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: page:^ :}
+   [: page MANY-LOOK-ON ;] [: page VEC:DELETE ;] finally ;
 \ Resume starts at the same lexical table, with a saved ancestor path and
 \ the same duplicate-root recovery state. Compare events and exact depths.
 : DEPTH-DRAIN ( ^HTML-STREAM:reader ^VEC:vector<u8> -- ) {: c:^ v:^ :}
    begin c HTML-STREAM:NEXT while
-      c HTML-STREAM:DEPTH v BYTE+ c HTML-STREAM:EVENT v FRAMED
+      c HTML-STREAM:DEPTH v BYTE+ c HTML-STREAM:SERIAL v BYTE+ c HTML-STREAM:EVENT v FRAMED
    repeat ;
 : SAVED-ANCESTOR ( n -- str ) {: i:n :}
    i 0= if s" html" exit then i 1 = if s" body" exit then s" outer" ;
 : RESUME-ON ( str ^HTML-STREAM:reader ^VEC:vector<u8> ^VEC:vector<u8> -- ) {: source:str c:^ a:^ b:^ :}
    4 0 do c HTML-STREAM:NEXT TTRUE loop
-   c HTML-STREAM:SITE {: pos:n phase:n discarded:n :}
-   source pos phase discarded 3 ['] SAVED-ANCESTOR HTML-STREAM:RESUME {: resumed:^ :}
-   c HTML-STREAM:DEPTH a BYTE+ c HTML-STREAM:EVENT a FRAMED c a DEPTH-DRAIN
+   c HTML-STREAM:SITE {: pos:n phase:n discarded:n before:n :}
+   source pos phase discarded before 3 ['] SAVED-ANCESTOR HTML-STREAM:RESUME {: resumed:^ :}
+   c HTML-STREAM:DEPTH a BYTE+ c HTML-STREAM:SERIAL a BYTE+ c HTML-STREAM:EVENT a FRAMED c a DEPTH-DRAIN
    [: resumed b DEPTH-DRAIN ;] [: resumed HTML-STREAM:CLOSE ;] finally
    a VEC:BYTES b VEC:BYTES T$= ;
 : RESUMING ( -- )
@@ -279,21 +300,26 @@ private
 : LIMITED-CURSOR ( ^ALLOC:allocator -- ) {: al:^ :}
    s" <ONE><TWO><THREE><FOUR><FIVE><SIX><SEVEN><EIGHT><NINE>x</ONE><TEN/><TEN>y</TEN>" al HTML-STREAM:OPEN-WITH {: c:^ :}
    [: c LIMITED-DRAIN ;] [: c HTML-STREAM:CLOSE ;] finally ;
-: LIMITED-ON ( ^ARENA:arena n -- ) {: a:^ room:n :}
+: LIMITED-RESUME ( ^ALLOC:allocator -- ) {: al:^ :}
+   s" <html><body><outer><table>x</table></outer></body></html>" {: source:str :}
+   source 19 2 0 3 3 ['] SAVED-ANCESTOR al HTML-STREAM:RESUME-WITH {: c:^ :}
+   [: c LIMITED-DRAIN ;] [: c HTML-STREAM:CLOSE ;] finally ;
+: LIMITED-ON ( ^ARENA:arena n bool -- ) {: a:^ room:n resume:bool :}
    a ARENA:ALLOCATOR [type] ALLOC:allocator ALLOC:NEW {: al:^ :}
    a al ARENA:ACCOUNTED-HEAP
    a ARENA:PEAK {: baseline:n :}
    a baseline room + ARENA:LIMIT!
-   [: al LIMITED-CURSOR ;] catch {: fault:n :}
+   [: resume if al LIMITED-RESUME else al LIMITED-CURSOR then ;] catch {: fault:n :}
    fault 0= fault ARENA:E-LIMIT = or TTRUE
    \ This allocation fits only if all prior accounted bytes were freed.
    a baseline 17 + ARENA:LIMIT!
    al 1 ALLOC:BYTES drop al swap ALLOC:FREE ;
+: LIMITED-CASE ( n bool -- ) {: room:n resume:bool :}
+   ARENA:NEW {: a:^ :}
+   [: a room resume LIMITED-ON ;] [: a ARENA:RELEASE ;] finally ;
 : LIMITED ( -- )
-   s" all partial cursor and fork allocations unwind under existing reading room" T-LABEL
-   160 0 do ARENA:NEW i 64 * {: a:^ room:n :}
-      [: a room LIMITED-ON ;] [: a ARENA:RELEASE ;] finally
-   loop ;
+   s" every partial cursor, fork and resume allocation unwinds with the existing room" T-LABEL
+   160 0 do i 64 * false LIMITED-CASE i 64 * true LIMITED-CASE loop ;
 TYPED-VARIABLE CONFIG PROP:config
 : PROPERTY ( -- bool )
    HEAP:ALLOCATOR VEC:NEW-BYTES {: page:^ :}
@@ -307,7 +333,7 @@ TYPED-VARIABLE CONFIG PROP:config
 
 public
 : RUN ( -- )
-   T-RESET CASES MALFORMED REFERENCES REPAIR LOOKING LOOK-CHAIN RESUMING ENCODINGS LONG-TOKEN LIMITED
+   T-RESET CASES MALFORMED REFERENCES REPAIR LOOKING LOOK-CHAIN MANY-LOOK RESUMING ENCODINGS LONG-TOKEN LIMITED
    2000 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    s" lexical events of generated concatenated independent tokens" T-LABEL
    CONFIG [: PROPERTY ;] PROP:CHECK TTRUE T-REPORT ;
