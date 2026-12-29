@@ -326,6 +326,11 @@ R-MATRIX @ R-COUNT dup * + R-NAMES !
       key hash = if mid R-NAME name STR:=CI if mid else 0 then exit then
       key hash < if mid 1+ hi else lo mid then
    repeat 2drop 0 ;
+public
+\ Stable IDs within this reader's immutable tag table; zero is unknown.
+: TAG-ID ( str -- n ) R-ID ;
+: TAG-COUNT ( -- n ) R-COUNT ;
+private
 \ Unknown uppercase names are copied only for the lifetime of their open
 \ frames. Known names use static canonical spellings; lowercase unknown
 \ names borrow the stable source. The map never retains closed element names.
@@ -550,6 +555,7 @@ private
 STRUCTURE stream-queued DERIVE addr
    FIELD event stream-event
    FIELD depth n
+   FIELD tag-id n
 ;STRUCTURE
 public
 STRUCTURE reader OPAQUE DERIVE addr
@@ -563,15 +569,16 @@ STRUCTURE reader OPAQUE DERIVE addr
    FIELD ended bool
 ;STRUCTURE
 private
-: Q-ADD ( ^reader stream-event n -- ) {: c:^ event:stream-event depth:n :}
-   event depth STREAM-QUEUED-MAKE c READER-QUEUE @ VEC:PUSH ! ;
+: Q-ADD ( ^reader stream-event n n -- ) {: c:^ event:stream-event depth:n id:n :}
+   event depth id STREAM-QUEUED-MAKE c READER-QUEUE @ VEC:PUSH ! ;
 : Q-EVENT ( ^reader stream-event -- ) {: c:^ event:stream-event :}
-   c READER-STATE @ R-DEPTH {: depth:n :}
+   c READER-STATE @ {: state:^ :} state R-DEPTH {: depth:n :}
    event MATCH stream-event
       start OF {: name:str attrs:str empty:bool :}
-         c name attrs empty construct stream-event start depth empty 0= if 1- then Q-ADD ENDOF
-      end OF {: name:str :} c name construct stream-event end depth 1- Q-ADD ENDOF
-      text OF {: value:str raw:bool :} c value raw construct stream-event text depth Q-ADD ENDOF
+         c name attrs empty construct stream-event start depth empty 0= if 1- then
+         empty if name R-ID else state R-TOP STREAM-FRAME-IDENT @ then Q-ADD ENDOF
+      end OF {: name:str :} c name construct stream-event end depth 1- state R-TOP STREAM-FRAME-IDENT @ Q-ADD ENDOF
+      text OF {: value:str raw:bool :} c value raw construct stream-event text depth 0 Q-ADD ENDOF
    ;MATCH ;
 : Q-RAW ( ^reader stream-event -- ) {: c:^ event:stream-event :}
    c READER-STATE @ event [: c swap Q-EVENT ;] R-EVENT ;
@@ -629,6 +636,7 @@ public
 \ and its stable ordinal among this source's normalized events.
 : EVENT ( ^reader -- stream-event ) Q-CURRENT STREAM-QUEUED-EVENT @ ;
 : DEPTH ( ^reader -- n ) Q-CURRENT STREAM-QUEUED-DEPTH @ ;
+: EVENT-TAG-ID ( ^reader -- n ) Q-CURRENT STREAM-QUEUED-TAG-ID @ ;
 : SERIAL ( ^reader -- n ) READER-SERIAL @ ;
 \ A lexical start's position and document repair state. A structural
 \ consumer can save this with the already-required ancestor path, and
