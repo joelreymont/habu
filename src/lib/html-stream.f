@@ -176,29 +176,24 @@ public
 
 private
 \ The immutable generated trie: no dictionary allocation at load or at read.
-s" ../../data/html/entities.bin" EMBED:FILE S-ENTITIES
-\ Immutable addresses are resolved once when the module loads, rather
-\ than execute the EMBED definer on every trie edge.
-PTR-VARIABLE S-TABLE
-PTR-VARIABLE S-EDGES
-PTR-VARIABLE S-VALUES
-S-ENTITIES STR:DATA S-TABLE !
-S-TABLE @ LE:U32@ constant S-NODES
-: S-NODE ( n -- ^u8 ) 8 * S-TABLE @ + 8 + ;
-S-NODES S-NODE S-EDGES !
-S-EDGES @ S-TABLE @ 4 + LE:U32@ 4 * + S-VALUES !
+s" ../../data/html/entities.bin" EMBED:DATA S-ENTITIES
+: S-TABLE ( -- ^u8 ) S-ENTITIES cell+ BYTE-VIEW ;
+: S-NODES ( -- n ) S-TABLE LE:U32@ ;
+: S-NODE ( n -- ^u8 ) 8 * S-TABLE + 8 + ;
+: S-EDGES ( -- ^u8 ) S-NODES S-NODE ;
+: S-VALUES ( -- ^u8 ) S-EDGES S-TABLE 4 + LE:U32@ 4 * + ;
 : S-EDGE ( n n -- n ) {: node:n byte:n :}
    node S-NODE LE:U32@ {: word:n :}
    word $FFFFFF and {: first:n :} word 24 rshift {: count:n :}
    0 count begin over over < while
       {: lo:n hi:n :} lo hi + 2 / {: mid:n :}
-      S-EDGES @ first mid + 4 * + LE:U32@ {: edge:n :}
+      S-EDGES first mid + 4 * + LE:U32@ {: edge:n :}
       edge 24 rshift {: key:n :}
       key byte = if edge $FFFFFF and exit then
       key byte < if mid 1+ hi else lo mid then
    repeat 2drop -1 ;
 : S-ENTITY-VALUE ( n -- str ) S-NODE 4 + LE:U32@ {: word:n :}
-   S-VALUES @ word $FFFFFF and + word 24 rshift >str ;
+   S-VALUES word $FFFFFF and + word 24 rshift >str ;
 \ Longest matching named reference. Legacy no-semicolon spellings must not
 \ be read from an attribute before an ASCII alphanumeric or '='.
 : S-NAMED ( str n bool -- str n ) {: s:str i:n attr:bool :}
@@ -301,19 +296,16 @@ public
 private
 \ The legacy repair data is kept independently of the parser implementation.
 \ ID 0 is an unknown element and has no implicit close or special priority.
-s" ../../data/html/recovery.bin" EMBED:FILE S-RECOVERY
-PTR-VARIABLE R-TABLE
-PTR-VARIABLE R-MATRIX
-PTR-VARIABLE R-NAMES
-S-RECOVERY STR:DATA R-TABLE !
-R-TABLE @ LE:U32@ constant R-COUNT
-: R-ENTRY ( n -- ^u8 ) 12 * R-TABLE @ + 4 + ;
-R-COUNT R-ENTRY R-MATRIX !
-R-MATRIX @ R-COUNT dup * + R-NAMES !
-: R-NAME ( n -- str ) R-ENTRY {: p:^ :} R-NAMES @ p 4 + LE:U16@ + p 6 + c@ >str ;
+s" ../../data/html/recovery.bin" EMBED:DATA S-RECOVERY
+: R-TABLE ( -- ^u8 ) S-RECOVERY cell+ BYTE-VIEW ;
+: R-COUNT ( -- n ) R-TABLE LE:U32@ ;
+: R-ENTRY ( n -- ^u8 ) 12 * R-TABLE + 4 + ;
+: R-MATRIX ( -- ^u8 ) R-COUNT R-ENTRY ;
+: R-NAMES ( -- ^u8 ) R-MATRIX R-COUNT dup * + ;
+: R-NAME ( n -- str ) R-ENTRY {: p:^ :} R-NAMES p 4 + LE:U16@ + p 6 + c@ >str ;
 : R-RANK ( n -- n ) R-ENTRY 7 + c@ ;
 : R-VOID? ( n -- bool ) R-ENTRY 8 + c@ 0<> ;
-: R-CLOSE? ( n n -- bool ) R-COUNT rot * + R-MATRIX @ + c@ 0<> ;
+: R-CLOSE? ( n n -- bool ) R-COUNT rot * + R-MATRIX + c@ 0<> ;
 : R-HASH ( str -- n ) {: name:str :}
    2166136261 name STR:LEN 0 ?do
       name STR:DATA i + c@ STR:ASCII-LOWER xor 16777619 * $FFFFFFFF and
@@ -326,7 +318,6 @@ R-MATRIX @ R-COUNT dup * + R-NAMES !
       key hash = if mid R-NAME name STR:=CI if mid else 0 then exit then
       key hash < if mid 1+ hi else lo mid then
    repeat 2drop 0 ;
-s" head" R-ID constant R-HEAD-ID
 public
 \ Stable IDs within this reader's immutable tag table; zero is unknown.
 : TAG-ID ( str -- n ) R-ID ;
@@ -509,7 +500,7 @@ STRUCTURE stream-state DERIVE addr
    state STREAM-STATE-PHASE @ 2 >= state R-DEPTH 0<> and if
       \ A malformed second head may still be accepted after the first body;
       \ ordinary character data closes that head before being visible.
-      state R-TOP STREAM-FRAME-IDENT @ R-HEAD-ID <> if
+      state R-TOP STREAM-FRAME-NAME @ s" head" STR:= 0= if
          text false construct stream-event text emit execute exit
       then
    then
@@ -520,7 +511,7 @@ STRUCTURE stream-state DERIVE addr
    state R-DEPTH 0<> first 0<> and if
       text 0 first STR:SLICE false construct stream-event text emit execute
    then
-   state R-DEPTH 0<> if state R-TOP STREAM-FRAME-IDENT @ R-HEAD-ID = if state s" p" R-ID emit R-AUTO then then
+   state R-DEPTH 0<> if state R-TOP STREAM-FRAME-NAME @ s" head" STR:= if state s" p" R-ID emit R-AUTO then then
    state s" p" emit R-IMPLIED
    text first text STR:LEN S-SLICE false construct stream-event text emit execute ;
 : R-EVENT ( ^stream-state stream-event [ &stream-event -- ] -- ) {: state:^ event:stream-event emit :}

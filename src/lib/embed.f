@@ -36,4 +36,9 @@ public
    create LAY
    does> ( -- str ) dup @ >r cell+ byte-view r> >str ;
 
+\ A raw length-prefixed data block, for tables whose caller only needs an
+\ address. Like FILE, it lays immutable source bytes in the dictionary;
+\ the cell at its start holds their byte length, then the bytes follow.
+: DATA ( str -- ) create LAY ;
+
 ;package

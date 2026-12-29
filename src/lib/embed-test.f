@@ -17,12 +17,15 @@ package EMBED-TEST
 private
 
 s" embed-test.txt" EMBED:FILE FIXTURE
+s" embed-test.txt" EMBED:DATA FIXTURE-DATA
 
 : WANT$ ( -- str )  S\" EMBED:FILE fixture\n\ta tab, a quote \" and \xC3\xA9\n" ;
 
 : LOADED ( -- )
    s" EMBED:FILE answers embed-test.txt's bytes" T-LABEL
-   FIXTURE WANT$ T$= ;
+   FIXTURE WANT$ T$=
+   s" EMBED:DATA retains its byte length and raw data" T-LABEL
+   FIXTURE-DATA cell+ BYTE-VIEW FIXTURE-DATA CELL-VIEW @ >str WANT$ T$= ;
 
 PATH-CAP BUFFER: DATA-BUF
 variable DATA-U
