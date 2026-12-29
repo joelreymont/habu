@@ -5483,6 +5483,68 @@ SHA256-CTX-BYTES 96 + BUFFER: DIGEST-WORK
    FIXTURE-KEY ;
 
 
+\ What M answers of its refused key once the store holds the text.
+: REFUSED? ( str -- bool ) STORE M MODEL:KEY-REFUSED? ;
+
+
+\ KEY-REFUSED? while M's chat rests on a refused key, on another refused after
+\ it, and while the chat is sent again, held by the peer.
+: ASKED-SENDING ( -- )
+   1 M MODEL:RESEND-WAIT!
+   0 1 1 REST-IS
+   [: REJECTED-LINE ;] [: STORE ;] REFUSED-START drop
+   WRONG$ REFUSED? ASSERT
+   WRONG2$ REFUSED? 0= ASSERT
+   SERVE-RESENT
+   WRONG$ REFUSED? 0= ASSERT
+   WRONG2$ REFUSED? ASSERT
+   KEY$ STORE
+   s" hold" MODEL-PEER:FAIL-NEXT
+   REST-OVER drop
+   M MODEL:SERVE 0= ASSERT
+   MODEL-PEER:AWAIT-HOLD
+   M MODEL:RESEND-DUE 0= ASSERT
+   WRONG2$ REFUSED? 0= ASSERT
+   M MODEL:CANCEL ASSERT
+   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   60000 M MODEL:RESEND-WAIT! ;
+
+
+\ KEY-REFUSED? after a refusal of a key the provider does not know, by what
+\ the store holds then; of a call never started, after a served one and after a
+\ refusal of another kind. It sends nothing.
+: KEY-ASKED ( -- )
+   1 SETUP-CALL
+   1 CALL MODEL:KEY-REFUSED? 0= ASSERT
+   1 CALL MODEL:CLOSE
+   SERVICE$ ACCOUNT$ M MODEL:API-KEY!
+   0 M MODEL:RESEND-WAIT!
+   RESEND-MARK
+   WRONG$ STORE
+   PURPOSE s" valid" MODEL:E-KEY FAILS
+   WRONG$ REFUSED? ASSERT
+   KEY-WIPED
+   WRONG2$ REFUSED? 0= ASSERT
+   WRONG$ REFUSED? ASSERT
+   E-RECORDER NEXT-FAULT!
+   [: M MODEL:KEY-REFUSED? drop ;] E-RECORDER TTHROWSQ
+   KEY-WIPED
+   WRONG$ REFUSED? ASSERT
+   KEY$ REFUSED? 0= ASSERT
+   SENDS-SINCE 1 = ASSERT
+   PURPOSE s" valid" PREP CHAT-CODE 0= ASSERT
+   KEY$ REFUSED? 0= ASSERT
+   WRONG$ REFUSED? 0= ASSERT
+   KEY$ STORE
+   s" http-address" MODEL-PEER:FAIL-NEXT
+   PURPOSE s" valid" MODEL:E-KEY FAILS
+   KEY$ REFUSED? 0= ASSERT
+   SENDS-SINCE 3 = ASSERT
+   60000 M MODEL:RESEND-WAIT!
+   ASKED-SENDING
+   FIXTURE-KEY ;
+
+
 \ A call that rested on a 503 before its quota was spent has its error line
 \ at its first rest on the quota.
 : LATE-ALERT ( -- )
@@ -5536,6 +5598,7 @@ SHA256-CTX-BYTES 96 + BUFFER: DIGEST-WORK
    [: CREDIT-LINE ;] [: s" error-quota" MODEL-PEER:FAIL-NEXT ;] [: ;] 1
    RESTS-TWICE
    KEY-MENDED
+   KEY-ASKED
    LATE-ALERT
    KEY-SERVICE$ s" missing" M MODEL:API-KEY!
    s" error" s" MODEL:E-KEY key service " KEY-NOTED

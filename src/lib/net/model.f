@@ -61,8 +61,8 @@ require src/lib/adt/result.f
 \ The caller starts Habu's AIO and CURL loops before HTTP calls and keeps model
 \ work outside PostgreSQL transactions. No API key reaches a request body,
 \ response, error, log line or producer record: a key is read only into the
-\ HTTP header line, which is wiped once libcurl copies it or a resting call has
-\ looked at it, and of it the call keeps only its SHA-256.
+\ HTTP header line, which is wiped once libcurl copies it or a resting call or
+\ KEY-REFUSED? has looked at it, and of it the call keeps only its SHA-256.
 \ A caller that looks its journal up itself, such as on another task, finishes
 \ the request with JOURNAL-INPUT$, looks that input up, then sends the request
 \ with CHAT or restores the saved record with REPLAY. COUNT-INPUT counts a
@@ -448,7 +448,7 @@ STRUCTURE charge DERIVE addr
 \ failed send whose line is still to be written, 0 when none; outer, the
 \ LANDING ACCOUNT replaced; key-read, how the send's key failed, in its read
 \ or at the provider; key-digest, the SHA-256 of the key last read, for a send
-\ or a rest's look; refused, whether the provider refused a key of this start
+\ or by KEY-REFUSED?; refused, whether the provider refused a key of this start
 \ as wrong, and refused-digest, the last such key's; look-fault, the code the
 \ last look's read threw, which the send it leads to throws instead of reading
 \ the key, 0 for none; ending, the land
@@ -3025,7 +3025,7 @@ private
    [: 0 c HASH-SPAN SPAN:FILL ;] finally ;
 
 \ Whether the key last read is the one the provider refused the call.
-: KEY-REFUSED? ( ^call -- bool )
+: READ-REFUSED? ( ^call -- bool )
    RECEIPT {: r :}
    r RECEIPT-REFUSED @ 0= if false exit then
    r RECEIPT-KEY-DIGEST SPAN:$ r RECEIPT-REFUSED-DIGEST SPAN:$ STR:= ;
@@ -3083,7 +3083,7 @@ private
    then
    c KEY-FETCH
    c KEY-DIGEST
-   c KEY-REFUSED? if construct key-fault wrong c KEY-REJECT then
+   c READ-REFUSED? if construct key-fault wrong c KEY-REJECT then
    c KEY-LINE-BUF VEC:BYTES ;
 
 : KEY-HEADER-KEEP ( CURL:handle ^call -- CURL:handle ^call )
@@ -7011,6 +7011,23 @@ public
    c REQUIRE-OPEN
    c RECEIPT RECEIPT-DUE @ ;
 
+\ Whether the provider refused a key of the last call as one it does not know
+\ (coded invalid_api_key, or a 401 with no code) and the store still holds the
+\ last such key. A program that sends the work again by itself, in a new call,
+\ asks this first, on the starter's task: that key would be refused again. It
+\ reads the store, throws what the read throws, and may take the CURL loop's
+\ hint for another call, so a task that drives calls SERVEs each again before
+\ it TASK:WAITs. False, with no read, before a refusal, so for a call never
+\ started, and while a transfer is out.
+: KEY-REFUSED? ( ^call -- bool )
+   {: c :}
+   c RECEIPT RECEIPT-REFUSED @ 0= if false exit then
+   \ The digest of the key a transfer carries is kept until its reply.
+   c STARTED? c RECEIPT RECEIPT-DUE @ 0= and if false exit then
+   \ A halt in the read wipes the header line too.
+   [: c KEY-LOAD if c KEY-DIGEST c READ-REFUSED? else false then ;]
+   [: c HEADER-WIPE ;] finally ;
+
 private
 
 \ Whether a stop or CANCEL was asked for, read under the call's gate.
@@ -7113,23 +7130,15 @@ private
       construct call-state started c MODEL-CALL:STATE ! ;]
    [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
 
-\ Whether the store's item is the key the provider refused the call. The
-\ header line is wiped in a finally, which a halt in the read runs too.
-: SAME-KEY? ( ^call -- bool )
-   {: c :}
-   [: c KEY-LOAD if c KEY-DIGEST c KEY-REFUSED? else false then ;]
-   [: c HEADER-WIPE ;] finally ;
-
 \ Whether the call waits for another key than the store holds. A read that
 \ throws answers no, and its code, a stop hook's included, is the resend's
 \ (LOOK-THROW). The read may wait and take the CURL loop's hint, so it counts as
 \ begun and SERVE posts the park.
 : KEY-AWAITED? ( ^call -- bool )
    {: c :}
-   c RECEIPT RECEIPT-REFUSED @ 0= if false exit then
    c RECEIPT RECEIPT-LOOK-FAULT @ 0<> if false exit then
    1 c RECEIPT RECEIPT-BEGUN +!
-   [: c SAME-KEY? ;] catch {: same code:n :}
+   [: c KEY-REFUSED? ;] catch {: same code:n :}
    code 0= if same exit then
    code c RECEIPT RECEIPT-LOOK-FAULT !
    false ;
