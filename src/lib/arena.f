@@ -89,6 +89,7 @@
 require src/lib/error.f
 require src/lib/span.f
 require src/lib/allocator.f
+require src/lib/heap.f
 require src/lib/memory.f
 require src/lib/adt/nullable.f
 
@@ -1064,6 +1065,35 @@ public
 
 
 : ALLOCATOR ( ^arena -- ^ALLOC:allocator ) ARENA-ALLOCATOR ;
+
+
+private
+\ A heap block's accounted extent precedes its aligned payload. Unlike the
+\ bump allocator, these blocks actually release small allocations. Account
+\ both blocks while resizing; the limit is still the arena's existing one.
+16 constant HEAP-HEADER
+: CHARGED-ALLOC ( ^u8 n -- ^u8 ) {: st:^ len:n :}
+   st >ARENA {: a:^ :}
+   len MEM-MAX-N HEAP-HEADER - > if E-LIMIT throw then
+   len HEAP-HEADER + {: total:n :}
+   a total CHECK-LIMIT
+   HEAP:ALLOCATOR total ALLOC:BYTES drop {: block:^ :}
+   total block CELL-VIEW ! a total ADD-MAPPED block HEAP-HEADER + ;
+: CHARGED-FREE ( ^u8 ^u8 -- ) {: st:^ p:^ :}
+   p HEAP-HEADER - {: block:^ :} block CELL-VIEW @ {: total:n :}
+   HEAP:ALLOCATOR block ALLOC:FREE st >ARENA total negate ADD-MAPPED ;
+: CHARGED-RESIZE ( ^u8 ^u8 n n -- ^u8 ) {: st:^ p:^ old:n new:n :}
+   st new CHARGED-ALLOC {: moved:^ :}
+   p moved old new min BYTE-COPY st p CHARGED-FREE moved ;
+public
+\ Initialise the caller's allocator record over the system heap, counting
+\ its live requested bytes (including its header) in this arena's LIMIT and
+\ PEAK. The caller must delete all blocks before ending or resetting the
+\ arena; no bump records accumulate. This is the same reading limit, not a
+\ separate allowance.
+: ACCOUNTED-HEAP ( ^arena ^ALLOC:allocator -- ) {: a:^ al:^ :}
+   a BYTE-VIEW [: CHARGED-ALLOC ;] [: CHARGED-RESIZE ;] [: CHARGED-FREE ;] al ALLOC:INIT ;
+
 
 
 \ Answers `len`, 0 or more, as asked; the bytes are rounded up to a cell, and

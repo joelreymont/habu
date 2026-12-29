@@ -3,6 +3,8 @@ require src/lib/test/assert.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/property.f
+require src/lib/arena.f
+require src/lib/allocator.f
 
 package HTML-STREAM-TEST
 private
@@ -35,6 +37,12 @@ private
    s" <!--><p>x" s" +p|>;T:x;" CHECK
    s" <!---><p>x" s" +p|>;T:x;" CHECK
    s" <!--a--!><p>x" s" +p|>;T:x;" CHECK
+   s" opening comment hyphens cannot terminate malformed --!>" T-LABEL
+   s" <p>A<!--!><meta charset=windows-1252>-->für" s" +p|>;T:A;T:für;" CHECK
+   s" <p>A<!---!>hidden-->B" s" +p|>;T:A;T:B;" CHECK
+   s" script escape ends can overlap the opening delimiter" T-LABEL
+   s" <script><!--><script></script><p>PAY" s" +script|>;R:<!--><script>;-script;+p|>;T:PAY;" CHECK
+   s" <script><!---><script></script><p>PAY" s" +script|>;R:<!---><script>;-script;+p|>;T:PAY;" CHECK
    s" escaped/double-escaped script keeps markup as script data" T-LABEL
    s" <script><!--<script></script><p>--></script>" s" +script|>;R:<!--<script></script><p>-->;-script;" CHECK
    s" truncated raw-text end tags without a delimiter remain literal" T-LABEL
@@ -69,6 +77,9 @@ private
    s" <table><tr><td>a<td>b<tr><td>c</table>" s" +html|;+body|;+table|>;+tr|>;+td|>;T:a;-td;+td|>;T:b;-td;-tr;+tr|>;+td|>;T:c;-td;-tr;-table;-body;-html;" TREE
    s" implied head; an HTML void need not end in a slash" T-LABEL
    s" <meta charset=utf8><title>T</title> <p>x<br>y" s" +html|;+head|;+meta| charset=utf8>!;+title|>;T:T;-title;T: ;-head;+body|;+p|>;T:x;+br|>!;T:y;-p;-body;-html;" TREE
+   s" decoded whitespace in head stays within head" T-LABEL
+   s" <head>&#32;<meta charset=utf8></head><p>PAY"
+   s" +html|;+head|>;T:&#32;;+meta| charset=utf8>!;-head;+body|;+p|>;T:PAY;-p;-body;-html;" TREE
    s" priority barrier prevents malformed outer close" T-LABEL
    s" <p><div>x</p>y</div>" s" +html|;+body|;+p|>;-p;+div|>;T:x;T:y;-div;-body;-html;" TREE
    s" raw and RCDATA after an explicit head cannot create a body in themselves" T-LABEL
@@ -126,6 +137,42 @@ private
    s" lookahead preserves its original cursor and active names" T-LABEL
    s" <CUSTOM><CUSTOM>x</CUSTOM></CUSTOM><br><span>y</span>" HTML-STREAM:OPEN {: c:^ :}
    [: c LOOK-CHECK ;] [: c HTML-STREAM:CLOSE ;] finally ;
+\ A fork can close borrowed ancestors, open a same-named local element,
+\ and fork again while its parent remains stationary.
+: LOOK-CHAIN-FORK ( ^HTML-STREAM:reader ^VEC:vector<u8> ^VEC:vector<u8> -- ) {: first:^ a:^ b:^ :}
+   6 0 do first HTML-STREAM:NEXT TTRUE loop
+   first HTML-STREAM:LOOK {: second:^ :}
+   [: second a DRAIN ;] [: second HTML-STREAM:CLOSE ;] finally
+   first b DRAIN a VEC:BYTES b VEC:BYTES T$= ;
+: LOOK-CHAIN-ON ( ^HTML-STREAM:reader ^VEC:vector<u8> ^VEC:vector<u8> -- ) {: original:^ a:^ b:^ :}
+   5 0 do original HTML-STREAM:NEXT TTRUE loop
+   original HTML-STREAM:LOOK {: first:^ :}
+   [: first a b LOOK-CHAIN-FORK ;] [: first HTML-STREAM:CLOSE ;] finally
+   original HTML-STREAM:SERIAL 5 T= ;
+: LOOK-CHAIN ( -- )
+   s" <OUTER><INNER><INNER>x</INNER></INNER><INNER><OUTER>y</OUTER></INNER></OUTER><p>end" HTML-STREAM:OPEN {: c:^ :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: a:^ :} HEAP:ALLOCATOR VEC:NEW-BYTES {: b:^ :}
+   [: c a b LOOK-CHAIN-ON ;] [: c HTML-STREAM:CLOSE a VEC:DELETE b VEC:DELETE ;] finally ;
+\ Resume starts at the same lexical table, with a saved ancestor path and
+\ the same duplicate-root recovery state. Compare events and exact depths.
+: DEPTH-DRAIN ( ^HTML-STREAM:reader ^VEC:vector<u8> -- ) {: c:^ v:^ :}
+   begin c HTML-STREAM:NEXT while
+      c HTML-STREAM:DEPTH v BYTE+ c HTML-STREAM:EVENT v FRAMED
+   repeat ;
+: SAVED-ANCESTOR ( n -- str ) {: i:n :}
+   i 0= if s" html" exit then i 1 = if s" body" exit then s" outer" ;
+: RESUME-ON ( str ^HTML-STREAM:reader ^VEC:vector<u8> ^VEC:vector<u8> -- ) {: source:str c:^ a:^ b:^ :}
+   4 0 do c HTML-STREAM:NEXT TTRUE loop
+   c HTML-STREAM:SITE {: pos:n phase:n discarded:n :}
+   source pos phase discarded 3 ['] SAVED-ANCESTOR HTML-STREAM:RESUME {: resumed:^ :}
+   c HTML-STREAM:DEPTH a BYTE+ c HTML-STREAM:EVENT a FRAMED c a DEPTH-DRAIN
+   [: resumed b DEPTH-DRAIN ;] [: resumed HTML-STREAM:CLOSE ;] finally
+   a VEC:BYTES b VEC:BYTES T$= ;
+: RESUMING ( -- )
+   s" <!--prefix--><OUTER><html><table><tr><td>z</td></tr></table></html></OUTER><p>end" {: source:str :}
+   source HTML-STREAM:OPEN {: c:^ :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: a:^ :} HEAP:ALLOCATOR VEC:NEW-BYTES {: b:^ :}
+   [: source c a b RESUME-ON ;] [: c HTML-STREAM:CLOSE a VEC:DELETE b VEC:DELETE ;] finally ;
  : DECODED-SOURCE ( str str str -- ) {: original:str label:str expected:str :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    [: original label v HTML-STREAM:SOURCE expected T$= ;] [: v VEC:DELETE ;] finally ;
@@ -136,6 +183,10 @@ private
    s" real meta outranks a raw-text lookalike" T-LABEL
    s\" <title><meta charset=windows-1252></title><meta charset=windows-1250><p>\xF8" s" "
    s" <title><meta charset=windows-1252></title><meta charset=windows-1250><p>ř" DECODED-SOURCE
+   s" one decoded BOM is consumed by the markup reader; further BOMs remain" T-LABEL
+   s\" \xEF\xBB\xBF\xEF\xBB\xBF<p>X" s" " s" <p>X" DECODED-SOURCE
+   s\" \xEF\xBB\xBF\xEF\xBB\xBF\xEF\xBB\xBF<p>X" s" " s\" \xEF\xBB\xBF<p>X" DECODED-SOURCE
+   s\" \xFF\xFE\xFF\xFE<\x00p\x00>\x00X\x00" s" " s" <p>X" DECODED-SOURCE
    s" UTF-8 input can be borrowed without allocating a decoded copy" T-LABEL
    HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    s" <p>Привіт 🌍" {: original:str :}
@@ -216,6 +267,33 @@ private
       page VEC:BYTES [: actual FRAMED ;] HTML-STREAM:SCAN
       expected VEC:BYTES actual VEC:BYTES T$= ;]
    [: page VEC:DELETE expected VEC:DELETE actual VEC:DELETE ;] finally ;
+\ A room rejection may happen on any allocation of a cursor, name, queue,
+\ lookahead or resume. After unwinding, the old room is available again.
+: LIMITED-LOOK ( ^HTML-STREAM:reader -- ) {: current:^ :}
+   current HTML-STREAM:LOOK {: look:^ :}
+   [: begin look HTML-STREAM:NEXT while repeat ;] [: look HTML-STREAM:CLOSE ;] finally ;
+: LIMITED-DRAIN ( ^HTML-STREAM:reader -- ) {: current:^ :}
+   begin current HTML-STREAM:NEXT while
+      current HTML-STREAM:SERIAL 7 = if current LIMITED-LOOK then
+   repeat ;
+: LIMITED-CURSOR ( ^ALLOC:allocator -- ) {: al:^ :}
+   s" <ONE><TWO><THREE><FOUR><FIVE><SIX><SEVEN><EIGHT><NINE>x</ONE><TEN/><TEN>y</TEN>" al HTML-STREAM:OPEN-WITH {: c:^ :}
+   [: c LIMITED-DRAIN ;] [: c HTML-STREAM:CLOSE ;] finally ;
+: LIMITED-ON ( ^ARENA:arena n -- ) {: a:^ room:n :}
+   a ARENA:ALLOCATOR [type] ALLOC:allocator ALLOC:NEW {: al:^ :}
+   a al ARENA:ACCOUNTED-HEAP
+   a ARENA:PEAK {: baseline:n :}
+   a baseline room + ARENA:LIMIT!
+   [: al LIMITED-CURSOR ;] catch {: fault:n :}
+   fault 0= fault ARENA:E-LIMIT = or TTRUE
+   \ This allocation fits only if all prior accounted bytes were freed.
+   a baseline 17 + ARENA:LIMIT!
+   al 1 ALLOC:BYTES drop al swap ALLOC:FREE ;
+: LIMITED ( -- )
+   s" all partial cursor and fork allocations unwind under existing reading room" T-LABEL
+   160 0 do ARENA:NEW i 64 * {: a:^ room:n :}
+      [: a room LIMITED-ON ;] [: a ARENA:RELEASE ;] finally
+   loop ;
 TYPED-VARIABLE CONFIG PROP:config
 : PROPERTY ( -- bool )
    HEAP:ALLOCATOR VEC:NEW-BYTES {: page:^ :}
@@ -229,7 +307,7 @@ TYPED-VARIABLE CONFIG PROP:config
 
 public
 : RUN ( -- )
-   T-RESET CASES MALFORMED REFERENCES REPAIR LOOKING ENCODINGS LONG-TOKEN
+   T-RESET CASES MALFORMED REFERENCES REPAIR LOOKING LOOK-CHAIN RESUMING ENCODINGS LONG-TOKEN LIMITED
    2000 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    s" lexical events of generated concatenated independent tokens" T-LABEL
    CONFIG [: PROPERTY ;] PROP:CHECK TTRUE T-REPORT ;

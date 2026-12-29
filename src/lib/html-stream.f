@@ -92,7 +92,7 @@ private
       {: at:n mode:n :}
       at source STR:LEN >= if at exit then
       source at S-BYTE [char] < = if
-         mode 0= source at s" <!--" S-PREFIX? and if at 4 + 1 else
+         mode 0= source at s" <!--" S-PREFIX? and if at 2 + 1 else
             source at s" </" S-PREFIX? if
                source at 2 + name S-RAW-MATCH? if
                   mode 2 = if at 2 + name STR:LEN + 1 else at exit then
@@ -120,8 +120,8 @@ private
    i begin
       {: p:n :} s p s" >" S-FIND {: e:n :}
       e s STR:LEN = if e exit then
-      e 2 >= if s e 2 - s" -->" S-PREFIX? if e 1+ exit then then
-      e 3 >= if s e 3 - s" --!>" S-PREFIX? if e 1+ exit then then
+      e i 2 + >= if s e 2 - s" -->" S-PREFIX? if e 1+ exit then then
+      e i 3 + >= if s e 3 - s" --!>" S-PREFIX? if e 1+ exit then then
       e 1+
    again ;
 : S-END ( str n -- str n bool ) {: s:str i:n :}
@@ -314,11 +314,11 @@ s" ../../data/html/recovery.bin" EMBED:FILE S-RECOVERY
 \ Unknown uppercase names are copied only for the lifetime of their open
 \ frames. Known names use static canonical spellings; lowercase unknown
 \ names borrow the stable source. The map never retains closed element names.
-: R-KEY ( str n -- str bool ) {: spelling:str id:n :}
+: R-KEY ( str n ^ALLOC:allocator -- str bool ) {: spelling:str id:n al:^ :}
    id 0<> if id R-NAME false exit then
    spelling STR:LEN 0 ?do
       spelling STR:DATA i + c@ dup STR:ASCII-LOWER <> if
-         HEAP:ALLOCATOR spelling STR:LEN ALLOC:BYTES drop {: p:^ :}
+         al spelling STR:LEN ALLOC:BYTES drop {: p:^ :}
          spelling STR:LEN 0 ?do spelling STR:DATA i + c@ STR:ASCII-LOWER p i + c! loop
          p spelling STR:LEN >str true unloop exit
       then
@@ -331,7 +331,10 @@ STRUCTURE stream-frame DERIVE addr
    FIELD prior-rank n
 ;STRUCTURE
 STRUCTURE stream-state DERIVE addr
+   FIELD allocator ^ALLOC:allocator
    FIELD frames ^VEC:vector<stream-frame>
+   FIELD parent ^stream-state
+   FIELD prefix n
    FIELD names ^n
    FIELD known ^VEC:vector<n>
    FIELD ranks ^VEC:vector<n>
@@ -339,26 +342,44 @@ STRUCTURE stream-state DERIVE addr
    FIELD discarded n
    FIELD retired ^VEC:vector<str>
 ;STRUCTURE
-: R-DEPTH ( ^stream-state -- n ) STREAM-STATE-FRAMES @ VEC:COUNT ;
-: R-FRAME ( ^stream-state n -- ^stream-frame ) {: state:^ i:n :} state STREAM-STATE-FRAMES @ i VEC:AT ;
+: R-LOCAL ( ^stream-state -- n ) STREAM-STATE-FRAMES @ VEC:COUNT ;
+: R-DEPTH ( ^stream-state -- n ) dup STREAM-STATE-PREFIX @ swap R-LOCAL + ;
+: R-FRAME ( ^stream-state n -- ^stream-frame ) {: state:^ i:n :}
+   state begin {: at:^ :}
+      i at STREAM-STATE-PREFIX @ >= if at STREAM-STATE-FRAMES @ i at STREAM-STATE-PREFIX @ - VEC:AT exit then
+      at STREAM-STATE-PARENT @
+   again ;
 : R-TOP ( ^stream-state -- ^stream-frame ) dup R-DEPTH 1- R-FRAME ;
 : R-KNOWN ( ^stream-state n -- ^n ) {: state:^ id:n :} state STREAM-STATE-KNOWN @ id VEC:AT ;
-: R-FOUND ( ^stream-state str n -- n ) {: state:^ name:str id:n :}
-   id 0<> if state id R-KNOWN @ exit then
+: R-OWNED-NAME ( ^stream-state str -- n ) {: state:^ name:str :}
    state STREAM-STATE-NAMES @ dup NULL-PTR = if drop 0 exit then
    name MAP:GET MATCH option none OF 0 ENDOF some OF ENDOF ;MATCH ;
+: R-FIND-UNKNOWN ( ^stream-state str -- n ) {: state:^ name:str :}
+   state state R-DEPTH begin {: at:^ limit:n :}
+      at name R-OWNED-NAME {: found:n :}
+      found 0<> if
+         \ A borrowed prefix may have been shortened. Follow the active
+         \ records' same-name links rather than copy or mutate its map.
+         found begin dup limit > while 1- at swap R-FRAME STREAM-FRAME-PREVIOUS @ repeat exit
+      then
+      at STREAM-STATE-PARENT @ dup NULL-PTR = if drop 0 exit then
+      limit at STREAM-STATE-PREFIX @ min
+   again ;
+: R-FOUND ( ^stream-state str n -- n ) {: state:^ name:str id:n :}
+   id 0<> if state id R-KNOWN @ exit then
+   state name R-FIND-UNKNOWN ;
 : R-LIVE ( ^stream-state str -- n ) dup R-ID R-FOUND ;
 : R-RANK-AT ( ^stream-state n -- ^n ) {: state:^ rank:n :} state STREAM-STATE-RANKS @ rank VEC:AT ;
 : R-ROOM ( ^stream-state n -- ) {: state:^ id:n :}
-   id 0= if state STREAM-STATE-NAMES HEAP:ALLOCATOR MAP:ROOM then
-   state STREAM-STATE-FRAMES @ state R-DEPTH 1+ VEC:RESERVE-N
+   id 0= if state STREAM-STATE-NAMES state STREAM-STATE-ALLOCATOR @ MAP:ROOM then
+   state STREAM-STATE-FRAMES @ state R-LOCAL 1+ VEC:RESERVE-N
    state STREAM-STATE-RETIRED @ dup NULL-PTR <> if
-      dup VEC:COUNT state R-DEPTH + 2 + VEC:RESERVE-N else drop then ;
+      dup VEC:COUNT state R-LOCAL + 2 + VEC:RESERVE-N else drop then ;
 : R-GIVE ( ^stream-state str -- ) {: state:^ name:str :}
-   state STREAM-STATE-RETIRED @ dup NULL-PTR = if drop HEAP:ALLOCATOR name STR:DATA ALLOC:FREE else name swap VEC:PUSH ! then ;
+   state STREAM-STATE-RETIRED @ dup NULL-PTR = if drop state STREAM-STATE-ALLOCATOR @ name STR:DATA ALLOC:FREE else name swap VEC:PUSH ! then ;
 : R-RETIRE ( ^stream-state -- ) {: state:^ :}
    state STREAM-STATE-RETIRED @ dup NULL-PTR = if drop exit then {: retired:^ :}
-   retired VEC:COUNT 0 ?do HEAP:ALLOCATOR retired i VEC:AT @ STR:DATA ALLOC:FREE loop
+   retired VEC:COUNT 0 ?do state STREAM-STATE-ALLOCATOR @ retired i VEC:AT @ STR:DATA ALLOC:FREE loop
    retired 0 VEC:RESIZE ;
 : R-PUSH ( ^stream-state str bool n -- ) {: state:^ name:str owned:bool id:n :}
    state name id R-FOUND {: prev:n :}
@@ -370,13 +391,16 @@ STRUCTURE stream-state DERIVE addr
    state R-TOP @ STREAM-FRAME-UNMAKE {: name:str owned:bool id:n prev:n prior:n :}
    name construct stream-event end emit execute
    id 0<> if prev state id R-KNOWN ! else
-      prev 0= if state STREAM-STATE-NAMES @ name MAP:REMOVE drop else
-         prev state STREAM-STATE-NAMES @ name MAP:SET
+      state R-LOCAL 0<> if
+         prev state STREAM-STATE-PREFIX @ > if prev state STREAM-STATE-NAMES @ name MAP:SET
+         else state STREAM-STATE-NAMES @ name MAP:REMOVE drop then
       then
    then
    prior state id R-RANK R-RANK-AT !
-   state STREAM-STATE-FRAMES @ dup VEC:COUNT 1- VEC:RESIZE-N
-   owned if state name R-GIVE then ;
+   state R-LOCAL 0<> if
+      state STREAM-STATE-FRAMES @ dup VEC:COUNT 1- VEC:RESIZE-N
+      owned if state name R-GIVE then
+   else -1 state STREAM-STATE-PREFIX +! then ;
 : R-UNTIL ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ depth:n emit :}
    begin state R-DEPTH depth > while state emit R-POP repeat ;
 : R-END ( ^stream-state str n [ &stream-event -- ] -- ) {: state:^ name:str id:n emit :}
@@ -429,23 +453,44 @@ STRUCTURE stream-state DERIVE addr
       1 state STREAM-STATE-DISCARDED +!
       slash state R-DEPTH 0<> and if state emit R-POP then exit
    then
-   state id R-ROOM spelling id R-KEY {: name:str owned:bool :}
+   state id R-ROOM spelling id state STREAM-STATE-ALLOCATOR @ R-KEY {: name:str owned:bool :}
    state name id owned attrs slash id R-VOID? or emit R-OPEN ;
-: R-WHITE-END ( str -- n ) 0 [: S-WHITE? 0= ;] S-TO ;
+\ Raw byte offset of the first character that is not decoded HTML whitespace.
+: R-REF-WHITE ( str n -- n bool ) {: text:str at:n :}
+   text at S-BYTE [char] # = if
+      text at 1+ S-NUMBER {: cp:n next:n found:bool :}
+      next found cp S-WHITE? and exit
+   then
+   text at false S-NAMED {: decoded:str next:n :}
+   next decoded STR:LEN 0<> decoded 0 [: S-WHITE? 0= ;] S-TO decoded STR:LEN = and ;
+: R-WHITE-END ( str -- n ) {: text:str :}
+   0 begin
+      text swap [: S-WHITE? 0= ;] S-TO {: at:n :}
+      text at S-BYTE [char] & <> if at exit then
+      text at 1+ R-REF-WHITE {: next:n white:bool :}
+      white 0= if at exit then next
+   again ;
 : R-TEXT ( ^stream-state str bool [ &stream-event -- ] -- ) {: state:^ text:str raw:bool emit :}
    \ Raw and RCDATA parsing emits character data directly. In particular
    \ a script following an explicit head must never imply a body inside it.
    raw state R-DEPTH 0<> if state R-TOP STREAM-FRAME-NAME @ S-RCDATA? or then if
       text raw construct stream-event text emit execute exit
    then
-   text R-WHITE-END {: first:n :}
-   state R-DEPTH 0= if text first text STR:LEN S-SLICE else text then {: t:str :}
-   t STR:LEN 0= if exit then
-   first text STR:LEN <> if
-      state R-DEPTH 0<> if state R-TOP STREAM-FRAME-NAME @ s" head" STR:= if state s" p" R-ID emit R-AUTO then then
-      state s" p" emit R-IMPLIED
+   \ Once a body has been entered, ordinary character data cannot insert
+   \ another body. Avoid decoding merely to classify such content.
+   state STREAM-STATE-PHASE @ 2 >= state R-DEPTH 0<> and if
+      text false construct stream-event text emit execute exit
    then
-   t raw construct stream-event text emit execute ;
+   text R-WHITE-END {: first:n :}
+   first text STR:LEN = if
+      state R-DEPTH 0<> if text false construct stream-event text emit execute then exit
+   then
+   state R-DEPTH 0<> first 0<> and if
+      text 0 first STR:SLICE false construct stream-event text emit execute
+   then
+   state R-DEPTH 0<> if state R-TOP STREAM-FRAME-NAME @ s" head" STR:= if state s" p" R-ID emit R-AUTO then then
+   state s" p" emit R-IMPLIED
+   text first text STR:LEN S-SLICE false construct stream-event text emit execute ;
 : R-EVENT ( ^stream-state stream-event [ &stream-event -- ] -- ) {: state:^ event:stream-event emit :}
    event MATCH stream-event
       start OF {: name:str attrs:str slash:bool :} state name attrs slash emit R-START ENDOF
@@ -455,16 +500,16 @@ STRUCTURE stream-state DERIVE addr
                -1 state STREAM-STATE-DISCARDED +! exit
             then
          then
-         spelling R-ID {: id:n :} spelling id R-KEY {: name:str owned:bool :}
-         [: state name id emit R-END ;] [: owned if HEAP:ALLOCATOR name STR:DATA ALLOC:FREE then ;] finally
+         spelling R-ID {: id:n :} spelling id state STREAM-STATE-ALLOCATOR @ R-KEY {: name:str owned:bool :}
+         [: state name id emit R-END ;] [: owned if state STREAM-STATE-ALLOCATOR @ name STR:DATA ALLOC:FREE then ;] finally
       ENDOF
       text OF {: value:str raw:bool :} state value raw emit R-TEXT ENDOF
    ;MATCH ;
 : R-RELEASE ( ^stream-state -- ) {: state:^ :}
-   state STREAM-STATE-NAMES @ dup NULL-PTR <> if BYTE-VIEW HEAP:ALLOCATOR swap ALLOC:FREE else drop then
+   state STREAM-STATE-NAMES @ dup NULL-PTR <> if BYTE-VIEW state STREAM-STATE-ALLOCATOR @ swap ALLOC:FREE else drop then
    state STREAM-STATE-FRAMES @ dup NULL-PTR <> if {: frames:^ :}
       frames VEC:COUNT 0 ?do frames i VEC:AT {: f:^ :}
-         f STREAM-FRAME-OWNED @ if HEAP:ALLOCATOR f STREAM-FRAME-NAME @ STR:DATA ALLOC:FREE then
+         f STREAM-FRAME-OWNED @ if state STREAM-STATE-ALLOCATOR @ f STREAM-FRAME-NAME @ STR:DATA ALLOC:FREE then
       loop frames VEC:DELETE
    else drop then
    state STREAM-STATE-KNOWN @ dup NULL-PTR <> if VEC:DELETE else drop then
@@ -472,6 +517,7 @@ STRUCTURE stream-state DERIVE addr
    state R-RETIRE state STREAM-STATE-RETIRED @ dup NULL-PTR <> if VEC:DELETE else drop then ;
 : R-READ ( str [ &stream-event -- ] ^ARENA:arena -- ) {: source:str emit arena:^ :}
    arena ARENA:ALLOCATOR [type] stream-state ALLOC:NEW {: state:^ :}
+   HEAP:ALLOCATOR state STREAM-STATE-ALLOCATOR !
    [: HEAP:ALLOCATOR 0 [type] stream-frame VEC:NEW state STREAM-STATE-FRAMES !
       HEAP:ALLOCATOR R-COUNT >U32 [type] n VEC:NEW state STREAM-STATE-KNOWN !
    HEAP:ALLOCATOR 8 [type] n VEC:NEW state STREAM-STATE-RANKS !
@@ -492,6 +538,7 @@ STRUCTURE stream-queued DERIVE addr
 ;STRUCTURE
 public
 STRUCTURE reader OPAQUE DERIVE addr
+   FIELD allocator ^ALLOC:allocator
    FIELD source str
    FIELD position n
    FIELD state ^stream-state
@@ -528,30 +575,33 @@ private
    repeat ;
 public
 \ Close a cursor. All event spans except source-backed bytes are invalid.
+: ALLOCATOR ( ^reader -- ^ALLOC:allocator ) READER-ALLOCATOR @ ;
 : CLOSE ( ^reader -- ) {: c:^ :}
    c READER-STATE @ dup NULL-PTR <> if {: state:^ :}
-      state R-RELEASE HEAP:ALLOCATOR state ALLOC:DELETE
+      state R-RELEASE c ALLOCATOR state ALLOC:DELETE
    else drop then
    c READER-QUEUE @ dup NULL-PTR <> if VEC:DELETE else drop then
-   HEAP:ALLOCATOR c ALLOC:DELETE ;
+   c ALLOCATOR c ALLOC:DELETE ;
 private
 : Q-INIT ( ^reader -- ^reader ) {: c:^ :}
-   HEAP:ALLOCATOR [type] stream-state ALLOC:NEW {: state:^ :}
-   state c READER-STATE !
-   HEAP:ALLOCATOR 0 [type] stream-frame VEC:NEW state STREAM-STATE-FRAMES !
-   HEAP:ALLOCATOR R-COUNT >U32 [type] n VEC:NEW state STREAM-STATE-KNOWN !
-   HEAP:ALLOCATOR 8 [type] n VEC:NEW state STREAM-STATE-RANKS !
-   HEAP:ALLOCATOR 0 [type] str VEC:NEW state STREAM-STATE-RETIRED !
-   HEAP:ALLOCATOR 0 [type] stream-queued VEC:NEW c READER-QUEUE !
+   c ALLOCATOR {: al:^ :}
+   al [type] stream-state ALLOC:NEW {: state:^ :}
+   state c READER-STATE ! al state STREAM-STATE-ALLOCATOR !
+   al 0 [type] stream-frame VEC:NEW state STREAM-STATE-FRAMES !
+   al R-COUNT >U32 [type] n VEC:NEW state STREAM-STATE-KNOWN !
+   al 8 [type] n VEC:NEW state STREAM-STATE-RANKS !
+   al 0 [type] str VEC:NEW state STREAM-STATE-RETIRED !
+   al 0 [type] stream-queued VEC:NEW c READER-QUEUE !
    c ;
 public
 \ A cursor over borrowed UTF-8 bytes. At most one lexical token's normalized
 \ events are queued; a single closing tag may close the entire active stack.
-: OPEN ( str -- ^reader ) {: source:str :}
-   HEAP:ALLOCATOR [type] reader ALLOC:NEW {: c:^ :}
-   source c READER-SOURCE !
+: OPEN-WITH ( str ^ALLOC:allocator -- ^reader ) {: source:str al:^ :}
+   al [type] reader ALLOC:NEW {: c:^ :}
+   al c READER-ALLOCATOR ! source c READER-SOURCE !
    c [: Q-INIT ;] catch {: fault:n :}
    fault 0<> if drop c CLOSE fault throw then ;
+: OPEN ( str -- ^reader ) HEAP:ALLOCATOR OPEN-WITH ;
 : NEXT ( ^reader -- bool ) {: c:^ :}
    c READER-OFFSET @ c READER-QUEUE @ VEC:COUNT >= if c Q-FILL then
    c READER-OFFSET @ c READER-QUEUE @ VEC:COUNT >= if false exit then
@@ -565,26 +615,64 @@ public
 : EVENT ( ^reader -- stream-event ) Q-CURRENT STREAM-QUEUED-EVENT @ ;
 : DEPTH ( ^reader -- n ) Q-CURRENT STREAM-QUEUED-DEPTH @ ;
 : SERIAL ( ^reader -- n ) READER-SERIAL @ ;
+\ A lexical start's position and document repair state. A structural
+\ consumer can save this with the already-required ancestor path, and
+\ resume a deferred subtree without scanning the preceding document.
+: SITE ( ^reader -- n n n ) {: c:^ :}
+   c EVENT MATCH stream-event
+      start OF {: name:str attrs:str empty:bool :}
+         attrs STR:DATA PTR>N c READER-SOURCE @ STR:DATA PTR>N - name STR:LEN - 1-
+         c READER-STATE @ STREAM-STATE-PHASE @ c READER-STATE @ STREAM-STATE-DISCARDED @ ENDOF
+      end OF drop E-STR-BOUNDS throw ENDOF text OF 2drop E-STR-BOUNDS throw ENDOF
+   ;MATCH ;
+\ Known canonical names and source-backed bytes do not need retaining.
+: STABLE-NAME? ( ^reader str -- bool ) {: c:^ name:str :}
+   name R-ID 0<> if true exit then
+   c READER-SOURCE @ {: source:str :}
+   name STR:DATA PTR>N source STR:DATA PTR>N - {: offset:n :}
+   offset 0< 0= offset name STR:LEN + source STR:LEN <= and ;
+private
+: Q-RESUME ( ^reader n n n n [ n -- str ] -- ^reader ) {: c:^ pos:n phase:n discarded:n parents:n names :}
+   pos 0< pos c READER-SOURCE @ STR:LEN >= or if E-STR-BOUNDS throw then
+   pos c READER-POSITION !
+   c READER-STATE @ {: state:^ :}
+   phase state STREAM-STATE-PHASE ! discarded state STREAM-STATE-DISCARDED !
+   parents 0 ?do
+      i names execute {: name:str :}
+      name R-ID {: id:n :} state id R-ROOM state name false id R-PUSH
+   loop c ;
+public
+\ Resume at an exact lexical start from SITE. `names` supplies its canonical
+\ ancestors, 0 through parents-1 (borrowed until the cursor closes).
+: RESUME-WITH ( str n n n n [ n -- str ] ^ALLOC:allocator -- ^reader ) {: source:str pos:n phase:n discarded:n parents:n names al:^ :}
+   source al OPEN-WITH {: c:^ :}
+   c [: pos phase discarded parents names Q-RESUME ;] catch {: fault:n :}
+   fault 0<> if drop c CLOSE fault throw then ;
+
+: RESUME ( str n n n n [ n -- str ] -- ^reader ) HEAP:ALLOCATOR RESUME-WITH ;
+
 private
 : Q-COPY ( ^reader ^reader -- ^reader ) {: old:^ new:^ :}
-   old READER-POSITION @ new READER-POSITION ! old READER-OFFSET @ new READER-OFFSET !
+   old READER-POSITION @ new READER-POSITION !
    old READER-SERIAL @ new READER-SERIAL ! old READER-ENDED @ new READER-ENDED !
    old READER-STATE @ {: from:^ :} new READER-STATE @ {: dest:^ :}
    from STREAM-STATE-PHASE @ dest STREAM-STATE-PHASE !
    from STREAM-STATE-DISCARDED @ dest STREAM-STATE-DISCARDED !
-   from R-DEPTH 0 ?do
-      from i R-FRAME {: f:^ :}
-      dest f STREAM-FRAME-IDENT @ R-ROOM dest f STREAM-FRAME-NAME @ false f STREAM-FRAME-IDENT @ R-PUSH
-   loop
+   from dest STREAM-STATE-PARENT ! from R-DEPTH dest STREAM-STATE-PREFIX !
+   R-COUNT 0 ?do from i R-KNOWN @ dest i R-KNOWN ! loop
+   8 0 ?do from i R-RANK-AT @ dest i R-RANK-AT ! loop
    old READER-QUEUE @ {: events:^ :}
-   events VEC:COUNT 0 ?do events i VEC:AT @ new READER-QUEUE @ VEC:PUSH ! loop
-   new ;
+   old READER-OFFSET @ {: offset:n :}
+   events VEC:COUNT offset 0 > if offset 1- else 0 then ?do
+      events i VEC:AT @ new READER-QUEUE @ VEC:PUSH ! loop
+   offset 0 > if 1 new READER-OFFSET ! then new ;
+
 public
 \ A look-ahead cursor, including the current event. The original must remain
 \ untouched and open until this copy is closed: it borrows its queued and
 \ active name spans. The copy may independently go forward and close.
 : LOOK ( ^reader -- ^reader ) {: old:^ :}
-   old READER-SOURCE @ OPEN {: new:^ :}
+   old READER-SOURCE @ old ALLOCATOR OPEN-WITH {: new:^ :}
    new [: old swap Q-COPY ;] catch {: fault:n :}
    fault 0<> if drop new CLOSE fault throw then ;
 
@@ -603,7 +691,11 @@ EXPORT HTML:META-READ
    text UTF8:VALID? 0= if HTML-SOURCE:E-BYTES throw then
    text 0 BARRED-FROM text STR:LEN <> if HTML-SOURCE:E-BYTES throw then text ;
 : D-READ ( str ENCODING:encoding ^VEC:vector<u8> -- str ) {: page:str enc:ENCODING:encoding v:^ :}
-   enc ENCODING-ENCODING:UTF-8 ENCODING-ENCODING:EQ if page D-UTF8 else page enc false v DECODED then ;
+   enc ENCODING-ENCODING:UTF-8 ENCODING-ENCODING:EQ if page D-UTF8 else page enc false v DECODED then
+   {: text:str :}
+   \ A second leading decoded BOM is consumed by the markup reader; further
+   \ BOMs and embedded U+FEFF remain literal characters.
+   text s\" \xEF\xBB\xBF" STR:STARTS-WITH? if text 3 text STR:LEN 3 - STR:SLICE else text then ;
 : D-ATTR ( str str ^VEC:vector<u8> -- str ) {: attrs:str name:str v:^ :}
    v 0 VEC:RESIZE attrs name ATTR drop true [: v VEC:APPEND ;] TEXT v VEC:BYTES ;
 : D-META ( str ^VEC:vector<u8> ^VEC:vector<u8> -- option<ENCODING:encoding> ) {: attrs:str a:^ b:^ :}
@@ -621,13 +713,13 @@ EXPORT HTML:META-READ
       ;MATCH
    repeat OPTION:NONE ;
 : D-PRESCAN ( ^reader ^VEC:vector<u8> -- option<ENCODING:encoding> ) {: reader:^ a:^ :}
-   HEAP:ALLOCATOR VEC:NEW-BYTES {: b:^ :}
+   reader ALLOCATOR VEC:NEW-BYTES {: b:^ :}
    [: reader a b D-METAS ;] [: b VEC:DELETE ;] finally ;
 : D-PRESCAN-A ( ^reader -- option<ENCODING:encoding> ) {: reader:^ :}
-   HEAP:ALLOCATOR VEC:NEW-BYTES {: a:^ :}
+   reader ALLOCATOR VEC:NEW-BYTES {: a:^ :}
    [: reader a D-PRESCAN ;] [: a VEC:DELETE ;] finally ;
-: D-DECLARED ( str -- option<ENCODING:encoding> )
-   OPEN {: reader:^ :}
+: D-DECLARED ( str ^ALLOC:allocator -- option<ENCODING:encoding> )
+   OPEN-WITH {: reader:^ :}
    [: reader D-PRESCAN-A ;] [: reader CLOSE ;] finally ;
 public
 \ Bytes and the served charset label (empty for none). UTF-8 may borrow the
@@ -638,7 +730,7 @@ public
    page label false CHOSEN {: enc:ENCODING:encoding certain:bool :}
    page enc v D-READ {: text:str :}
    certain enc UTF-16? or if text exit then
-   text D-DECLARED MATCH option
+   text v VEC:ALLOCATOR D-DECLARED MATCH option
       none OF text ENDOF
       some OF {: declared:ENCODING:encoding :}
          enc declared ENCODING-ENCODING:EQ if text else page declared v D-READ then ENDOF
