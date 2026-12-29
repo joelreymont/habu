@@ -443,10 +443,23 @@ TASK:MIN-STACK TASK:TASK TASK1
 
 : GIVE ( str n n bool -- ) SAY-FRAME ACK HEAR ;
 
-: RECEIVE-DEADLINE-CASE ( n -- )
-   >MS {: total:ms :}
-   s" RECEIVE: a silent peer is asked once, even at a passed deadline" T-LABEL
-   LAY total LINE LINE-TOTAL !
+\ Hears the request, or the whole cancel in its place, and answers whether it
+\ was the request. A deadline still to come may pass inside the wait to write
+\ the request, and AIO then ends that wait timed out, the line ready or not.
+: ASKED? ( -- bool )
+   HEAR-BYTE {: got:n :}
+   got CAN = if CAN 2 HEAR-TIMES false exit then
+   got REQUEST-CRC T=  true ;
+
+: RECEIVE-SHORT-CASE ( -- )
+   s" RECEIVE: a silent peer ends the transfer at its deadline" T-LABEL
+   LAY SHORT-MS >MS LINE LINE-TOTAL !
+   [: ASKED? if HEAR-CANCEL then ;] ['] RECEIVING EXCHANGE
+   R-TIMEOUT WANT  s" " WANT-KEPT ;
+
+: RECEIVE-PASSED-CASE ( -- )
+   s" RECEIVE: a silent peer is asked once at a passed deadline" T-LABEL
+   LAY 0 >MS LINE LINE-TOTAL !
    [: REQUEST-CRC HEAR HEAR-CANCEL ;] ['] RECEIVING EXCHANGE
    R-TIMEOUT WANT  s" " WANT-KEPT ;
 
@@ -588,8 +601,7 @@ TASK:MIN-STACK TASK:TASK TASK1
 
 \ The packet's end never comes; its bytes do, until the deadline.
 : DRIP-PEER ( -- )
-   REQUEST-CRC HEAR
-   S\" \x02\x01\xFE" SAY-LATE  NOISE HEAR-CANCEL ;
+   ASKED? if S\" \x02\x01\xFE" SAY-LATE  NOISE HEAR-CANCEL then ;
 
 : SILENT-PEER ( -- )
    REQUEST-CRC 3 HEAR-TIMES
@@ -709,8 +721,8 @@ TASK:MIN-STACK TASK:TASK TASK1
    LINE LINE-KEPT @ VEC:DELETE  LINE LINE-RESULTS @ VEC:DELETE ;
 
 : RECEIVE-CASES ( -- )
-   SHORT-MS RECEIVE-DEADLINE-CASE
-   0 RECEIVE-DEADLINE-CASE
+   RECEIVE-SHORT-CASE
+   RECEIVE-PASSED-CASE
    FRAGMENTS-CASE
    REPAIR-CASE
    NAK-CASES
