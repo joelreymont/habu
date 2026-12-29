@@ -333,6 +333,7 @@ STRUCTURE stream-frame DERIVE addr
 STRUCTURE stream-state DERIVE addr
    FIELD frames ^VEC:vector<stream-frame>
    FIELD names ^n
+   FIELD known ^VEC:vector<n>
    FIELD ranks ^VEC:vector<n>
    FIELD phase n
    FIELD retired ^VEC:vector<str>
@@ -340,12 +341,15 @@ STRUCTURE stream-state DERIVE addr
 : R-DEPTH ( ^stream-state -- n ) STREAM-STATE-FRAMES @ VEC:COUNT ;
 : R-FRAME ( ^stream-state n -- ^stream-frame ) {: state:^ i:n :} state STREAM-STATE-FRAMES @ i VEC:AT ;
 : R-TOP ( ^stream-state -- ^stream-frame ) dup R-DEPTH 1- R-FRAME ;
-: R-LIVE ( ^stream-state str -- n ) {: state:^ name:str :}
+: R-KNOWN ( ^stream-state n -- ^n ) {: state:^ id:n :} state STREAM-STATE-KNOWN @ id VEC:AT ;
+: R-FOUND ( ^stream-state str n -- n ) {: state:^ name:str id:n :}
+   id 0<> if state id R-KNOWN @ exit then
    state STREAM-STATE-NAMES @ dup NULL-PTR = if drop 0 exit then
    name MAP:GET MATCH option none OF 0 ENDOF some OF ENDOF ;MATCH ;
+: R-LIVE ( ^stream-state str -- n ) dup R-ID R-FOUND ;
 : R-RANK-AT ( ^stream-state n -- ^n ) {: state:^ rank:n :} state STREAM-STATE-RANKS @ rank VEC:AT ;
-: R-ROOM ( ^stream-state -- ) {: state:^ :}
-   state STREAM-STATE-NAMES HEAP:ALLOCATOR MAP:ROOM
+: R-ROOM ( ^stream-state n -- ) {: state:^ id:n :}
+   id 0= if state STREAM-STATE-NAMES HEAP:ALLOCATOR MAP:ROOM then
    state STREAM-STATE-FRAMES @ state R-DEPTH 1+ VEC:RESERVE-N
    state STREAM-STATE-RETIRED @ dup NULL-PTR <> if
       dup VEC:COUNT state R-DEPTH + 2 + VEC:RESERVE-N else drop then ;
@@ -356,16 +360,18 @@ STRUCTURE stream-state DERIVE addr
    retired VEC:COUNT 0 ?do HEAP:ALLOCATOR retired i VEC:AT @ STR:DATA ALLOC:FREE loop
    retired 0 VEC:RESIZE ;
 : R-PUSH ( ^stream-state str bool n -- ) {: state:^ name:str owned:bool id:n :}
-   state name R-LIVE {: prev:n :}
+   state name id R-FOUND {: prev:n :}
    state id R-RANK R-RANK-AT @ {: prior:n :}
    name owned id prev prior STREAM-FRAME-MAKE state STREAM-STATE-FRAMES @ VEC:PUSH !
-   state R-DEPTH state STREAM-STATE-NAMES @ name MAP:SET
+   id 0<> if state R-DEPTH state id R-KNOWN ! else state R-DEPTH state STREAM-STATE-NAMES @ name MAP:SET then
    state R-DEPTH state id R-RANK R-RANK-AT ! ;
 : R-POP ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
    state R-TOP @ STREAM-FRAME-UNMAKE {: name:str owned:bool id:n prev:n prior:n :}
    name construct stream-event end emit execute
-   prev 0= if state STREAM-STATE-NAMES @ name MAP:REMOVE drop else
-      prev state STREAM-STATE-NAMES @ name MAP:SET
+   id 0<> if prev state id R-KNOWN ! else
+      prev 0= if state STREAM-STATE-NAMES @ name MAP:REMOVE drop else
+         prev state STREAM-STATE-NAMES @ name MAP:SET
+      then
    then
    prior state id R-RANK R-RANK-AT !
    state STREAM-STATE-FRAMES @ dup VEC:COUNT 1- VEC:RESIZE-N
@@ -373,8 +379,9 @@ STRUCTURE stream-state DERIVE addr
 : R-UNTIL ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ depth:n emit :}
    begin state R-DEPTH depth > while state emit R-POP repeat ;
 : R-END ( ^stream-state str n [ &stream-event -- ] -- ) {: state:^ name:str id:n emit :}
-   state name R-LIVE {: count:n :}
+   state name id R-FOUND {: count:n :}
    count 0= if exit then
+   count state R-DEPTH = if state emit R-POP exit then
    8 id R-RANK 1+ ?do
       state i R-RANK-AT @ count > if unloop exit then
    loop
@@ -394,7 +401,7 @@ STRUCTURE stream-state DERIVE addr
    state name owned id R-PUSH
    name attrs false construct stream-event start emit execute ;
 : R-IMPLY ( ^stream-state str [ &stream-event -- ] -- ) {: state:^ name:str emit :}
-   state R-ROOM state name name R-ID false s" " false emit R-OPEN ;
+   state name R-ID R-ROOM state name name R-ID false s" " false emit R-OPEN ;
 : R-HEAD? ( str -- bool ) {: s:str :}
    s s" script" STR:= s s" style" STR:= or s s" meta" STR:= or s s" link" STR:= or s s" title" STR:= or s s" base" STR:= or ;
 : R-FRAMESET? ( str -- bool ) {: s:str :}
@@ -415,7 +422,7 @@ STRUCTURE stream-state DERIVE addr
    tag s" html" STR:= state R-DEPTH 0<> and
    tag s" head" STR:= state R-DEPTH 1 <> and or
    tag s" body" STR:= state s" body" R-LIVE 0<> and or if exit then
-   state R-ROOM spelling id R-KEY {: name:str owned:bool :}
+   state id R-ROOM spelling id R-KEY {: name:str owned:bool :}
    state name id owned attrs slash id R-VOID? or emit R-OPEN ;
 : R-WHITE-END ( str -- n ) 0 [: S-WHITE? 0= ;] S-TO ;
 : R-TEXT ( ^stream-state str bool [ &stream-event -- ] -- ) {: state:^ text:str raw:bool emit :}
@@ -443,12 +450,14 @@ STRUCTURE stream-state DERIVE addr
          f STREAM-FRAME-OWNED @ if HEAP:ALLOCATOR f STREAM-FRAME-NAME @ STR:DATA ALLOC:FREE then
       loop frames VEC:DELETE
    else drop then
+   state STREAM-STATE-KNOWN @ dup NULL-PTR <> if VEC:DELETE else drop then
    state STREAM-STATE-RANKS @ dup NULL-PTR <> if VEC:DELETE else drop then
    state R-RETIRE state STREAM-STATE-RETIRED @ dup NULL-PTR <> if VEC:DELETE else drop then ;
 : R-READ ( str [ &stream-event -- ] ^ARENA:arena -- ) {: source:str emit arena:^ :}
    arena ARENA:ALLOCATOR [type] stream-state ALLOC:NEW {: state:^ :}
    [: HEAP:ALLOCATOR 0 [type] stream-frame VEC:NEW state STREAM-STATE-FRAMES !
-      HEAP:ALLOCATOR 8 [type] n VEC:NEW state STREAM-STATE-RANKS !
+      HEAP:ALLOCATOR R-COUNT >U32 [type] n VEC:NEW state STREAM-STATE-KNOWN !
+   HEAP:ALLOCATOR 8 [type] n VEC:NEW state STREAM-STATE-RANKS !
       source [: state swap emit R-EVENT ;] SCAN
       state 0 emit R-UNTIL ;]
    [: state R-RELEASE ;] finally ;
@@ -513,6 +522,7 @@ private
    HEAP:ALLOCATOR [type] stream-state ALLOC:NEW {: state:^ :}
    state c READER-STATE !
    HEAP:ALLOCATOR 0 [type] stream-frame VEC:NEW state STREAM-STATE-FRAMES !
+   HEAP:ALLOCATOR R-COUNT >U32 [type] n VEC:NEW state STREAM-STATE-KNOWN !
    HEAP:ALLOCATOR 8 [type] n VEC:NEW state STREAM-STATE-RANKS !
    HEAP:ALLOCATOR 0 [type] str VEC:NEW state STREAM-STATE-RETIRED !
    HEAP:ALLOCATOR 0 [type] stream-queued VEC:NEW c READER-QUEUE !
@@ -546,7 +556,7 @@ private
    from STREAM-STATE-PHASE @ dest STREAM-STATE-PHASE !
    from R-DEPTH 0 ?do
       from i R-FRAME {: f:^ :}
-      dest R-ROOM dest f STREAM-FRAME-NAME @ false f STREAM-FRAME-IDENT @ R-PUSH
+      dest f STREAM-FRAME-IDENT @ R-ROOM dest f STREAM-FRAME-NAME @ false f STREAM-FRAME-IDENT @ R-PUSH
    loop
    old READER-QUEUE @ {: events:^ :}
    events VEC:COUNT 0 ?do events i VEC:AT @ new READER-QUEUE @ VEC:PUSH ! loop
