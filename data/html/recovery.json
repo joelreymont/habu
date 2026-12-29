@@ -1,0 +1,1317 @@
+{
+  "source": "https://github.com/GNOME/libxml2/blob/v2.15.4/HTMLparser.c",
+  "start_close": [
+    [
+      "a",
+      "a"
+    ],
+    [
+      "a",
+      "fieldset"
+    ],
+    [
+      "a",
+      "table"
+    ],
+    [
+      "a",
+      "td"
+    ],
+    [
+      "a",
+      "th"
+    ],
+    [
+      "address",
+      "dd"
+    ],
+    [
+      "address",
+      "dl"
+    ],
+    [
+      "address",
+      "dt"
+    ],
+    [
+      "address",
+      "form"
+    ],
+    [
+      "address",
+      "li"
+    ],
+    [
+      "address",
+      "ul"
+    ],
+    [
+      "b",
+      "center"
+    ],
+    [
+      "b",
+      "p"
+    ],
+    [
+      "b",
+      "td"
+    ],
+    [
+      "b",
+      "th"
+    ],
+    [
+      "big",
+      "p"
+    ],
+    [
+      "caption",
+      "col"
+    ],
+    [
+      "caption",
+      "colgroup"
+    ],
+    [
+      "caption",
+      "tbody"
+    ],
+    [
+      "caption",
+      "tfoot"
+    ],
+    [
+      "caption",
+      "thead"
+    ],
+    [
+      "caption",
+      "tr"
+    ],
+    [
+      "col",
+      "col"
+    ],
+    [
+      "col",
+      "colgroup"
+    ],
+    [
+      "col",
+      "tbody"
+    ],
+    [
+      "col",
+      "tfoot"
+    ],
+    [
+      "col",
+      "thead"
+    ],
+    [
+      "col",
+      "tr"
+    ],
+    [
+      "colgroup",
+      "colgroup"
+    ],
+    [
+      "colgroup",
+      "tbody"
+    ],
+    [
+      "colgroup",
+      "tfoot"
+    ],
+    [
+      "colgroup",
+      "thead"
+    ],
+    [
+      "colgroup",
+      "tr"
+    ],
+    [
+      "dd",
+      "dt"
+    ],
+    [
+      "dir",
+      "dd"
+    ],
+    [
+      "dir",
+      "dl"
+    ],
+    [
+      "dir",
+      "dt"
+    ],
+    [
+      "dir",
+      "form"
+    ],
+    [
+      "dir",
+      "ul"
+    ],
+    [
+      "dl",
+      "form"
+    ],
+    [
+      "dl",
+      "li"
+    ],
+    [
+      "dt",
+      "dd"
+    ],
+    [
+      "dt",
+      "dl"
+    ],
+    [
+      "font",
+      "center"
+    ],
+    [
+      "font",
+      "td"
+    ],
+    [
+      "font",
+      "th"
+    ],
+    [
+      "form",
+      "form"
+    ],
+    [
+      "h1",
+      "fieldset"
+    ],
+    [
+      "h1",
+      "form"
+    ],
+    [
+      "h1",
+      "li"
+    ],
+    [
+      "h1",
+      "p"
+    ],
+    [
+      "h1",
+      "table"
+    ],
+    [
+      "h2",
+      "fieldset"
+    ],
+    [
+      "h2",
+      "form"
+    ],
+    [
+      "h2",
+      "li"
+    ],
+    [
+      "h2",
+      "p"
+    ],
+    [
+      "h2",
+      "table"
+    ],
+    [
+      "h3",
+      "fieldset"
+    ],
+    [
+      "h3",
+      "form"
+    ],
+    [
+      "h3",
+      "li"
+    ],
+    [
+      "h3",
+      "p"
+    ],
+    [
+      "h3",
+      "table"
+    ],
+    [
+      "h4",
+      "fieldset"
+    ],
+    [
+      "h4",
+      "form"
+    ],
+    [
+      "h4",
+      "li"
+    ],
+    [
+      "h4",
+      "p"
+    ],
+    [
+      "h4",
+      "table"
+    ],
+    [
+      "h5",
+      "fieldset"
+    ],
+    [
+      "h5",
+      "form"
+    ],
+    [
+      "h5",
+      "li"
+    ],
+    [
+      "h5",
+      "p"
+    ],
+    [
+      "h5",
+      "table"
+    ],
+    [
+      "h6",
+      "fieldset"
+    ],
+    [
+      "h6",
+      "form"
+    ],
+    [
+      "h6",
+      "li"
+    ],
+    [
+      "h6",
+      "p"
+    ],
+    [
+      "h6",
+      "table"
+    ],
+    [
+      "head",
+      "a"
+    ],
+    [
+      "head",
+      "abbr"
+    ],
+    [
+      "head",
+      "acronym"
+    ],
+    [
+      "head",
+      "address"
+    ],
+    [
+      "head",
+      "b"
+    ],
+    [
+      "head",
+      "bdo"
+    ],
+    [
+      "head",
+      "big"
+    ],
+    [
+      "head",
+      "blockquote"
+    ],
+    [
+      "head",
+      "body"
+    ],
+    [
+      "head",
+      "br"
+    ],
+    [
+      "head",
+      "center"
+    ],
+    [
+      "head",
+      "cite"
+    ],
+    [
+      "head",
+      "code"
+    ],
+    [
+      "head",
+      "dd"
+    ],
+    [
+      "head",
+      "dfn"
+    ],
+    [
+      "head",
+      "dir"
+    ],
+    [
+      "head",
+      "div"
+    ],
+    [
+      "head",
+      "dl"
+    ],
+    [
+      "head",
+      "dt"
+    ],
+    [
+      "head",
+      "em"
+    ],
+    [
+      "head",
+      "fieldset"
+    ],
+    [
+      "head",
+      "font"
+    ],
+    [
+      "head",
+      "form"
+    ],
+    [
+      "head",
+      "frameset"
+    ],
+    [
+      "head",
+      "h1"
+    ],
+    [
+      "head",
+      "h2"
+    ],
+    [
+      "head",
+      "h3"
+    ],
+    [
+      "head",
+      "h4"
+    ],
+    [
+      "head",
+      "h5"
+    ],
+    [
+      "head",
+      "h6"
+    ],
+    [
+      "head",
+      "hr"
+    ],
+    [
+      "head",
+      "i"
+    ],
+    [
+      "head",
+      "iframe"
+    ],
+    [
+      "head",
+      "img"
+    ],
+    [
+      "head",
+      "kbd"
+    ],
+    [
+      "head",
+      "li"
+    ],
+    [
+      "head",
+      "listing"
+    ],
+    [
+      "head",
+      "map"
+    ],
+    [
+      "head",
+      "menu"
+    ],
+    [
+      "head",
+      "ol"
+    ],
+    [
+      "head",
+      "p"
+    ],
+    [
+      "head",
+      "pre"
+    ],
+    [
+      "head",
+      "q"
+    ],
+    [
+      "head",
+      "s"
+    ],
+    [
+      "head",
+      "samp"
+    ],
+    [
+      "head",
+      "small"
+    ],
+    [
+      "head",
+      "span"
+    ],
+    [
+      "head",
+      "strike"
+    ],
+    [
+      "head",
+      "strong"
+    ],
+    [
+      "head",
+      "sub"
+    ],
+    [
+      "head",
+      "sup"
+    ],
+    [
+      "head",
+      "table"
+    ],
+    [
+      "head",
+      "tt"
+    ],
+    [
+      "head",
+      "u"
+    ],
+    [
+      "head",
+      "ul"
+    ],
+    [
+      "head",
+      "var"
+    ],
+    [
+      "head",
+      "xmp"
+    ],
+    [
+      "hr",
+      "form"
+    ],
+    [
+      "i",
+      "center"
+    ],
+    [
+      "i",
+      "p"
+    ],
+    [
+      "i",
+      "td"
+    ],
+    [
+      "i",
+      "th"
+    ],
+    [
+      "legend",
+      "fieldset"
+    ],
+    [
+      "li",
+      "li"
+    ],
+    [
+      "link",
+      "body"
+    ],
+    [
+      "link",
+      "frameset"
+    ],
+    [
+      "listing",
+      "dd"
+    ],
+    [
+      "listing",
+      "dl"
+    ],
+    [
+      "listing",
+      "dt"
+    ],
+    [
+      "listing",
+      "fieldset"
+    ],
+    [
+      "listing",
+      "form"
+    ],
+    [
+      "listing",
+      "li"
+    ],
+    [
+      "listing",
+      "table"
+    ],
+    [
+      "listing",
+      "ul"
+    ],
+    [
+      "menu",
+      "dd"
+    ],
+    [
+      "menu",
+      "dl"
+    ],
+    [
+      "menu",
+      "dt"
+    ],
+    [
+      "menu",
+      "form"
+    ],
+    [
+      "menu",
+      "ul"
+    ],
+    [
+      "ol",
+      "form"
+    ],
+    [
+      "option",
+      "optgroup"
+    ],
+    [
+      "option",
+      "option"
+    ],
+    [
+      "p",
+      "address"
+    ],
+    [
+      "p",
+      "blockquote"
+    ],
+    [
+      "p",
+      "body"
+    ],
+    [
+      "p",
+      "caption"
+    ],
+    [
+      "p",
+      "center"
+    ],
+    [
+      "p",
+      "col"
+    ],
+    [
+      "p",
+      "colgroup"
+    ],
+    [
+      "p",
+      "dd"
+    ],
+    [
+      "p",
+      "dir"
+    ],
+    [
+      "p",
+      "div"
+    ],
+    [
+      "p",
+      "dl"
+    ],
+    [
+      "p",
+      "dt"
+    ],
+    [
+      "p",
+      "fieldset"
+    ],
+    [
+      "p",
+      "form"
+    ],
+    [
+      "p",
+      "frameset"
+    ],
+    [
+      "p",
+      "h1"
+    ],
+    [
+      "p",
+      "h2"
+    ],
+    [
+      "p",
+      "h3"
+    ],
+    [
+      "p",
+      "h4"
+    ],
+    [
+      "p",
+      "h5"
+    ],
+    [
+      "p",
+      "h6"
+    ],
+    [
+      "p",
+      "head"
+    ],
+    [
+      "p",
+      "hr"
+    ],
+    [
+      "p",
+      "li"
+    ],
+    [
+      "p",
+      "listing"
+    ],
+    [
+      "p",
+      "menu"
+    ],
+    [
+      "p",
+      "ol"
+    ],
+    [
+      "p",
+      "p"
+    ],
+    [
+      "p",
+      "pre"
+    ],
+    [
+      "p",
+      "table"
+    ],
+    [
+      "p",
+      "tbody"
+    ],
+    [
+      "p",
+      "td"
+    ],
+    [
+      "p",
+      "tfoot"
+    ],
+    [
+      "p",
+      "th"
+    ],
+    [
+      "p",
+      "title"
+    ],
+    [
+      "p",
+      "tr"
+    ],
+    [
+      "p",
+      "ul"
+    ],
+    [
+      "p",
+      "xmp"
+    ],
+    [
+      "pre",
+      "dd"
+    ],
+    [
+      "pre",
+      "dl"
+    ],
+    [
+      "pre",
+      "dt"
+    ],
+    [
+      "pre",
+      "fieldset"
+    ],
+    [
+      "pre",
+      "form"
+    ],
+    [
+      "pre",
+      "li"
+    ],
+    [
+      "pre",
+      "table"
+    ],
+    [
+      "pre",
+      "ul"
+    ],
+    [
+      "s",
+      "p"
+    ],
+    [
+      "script",
+      "noscript"
+    ],
+    [
+      "small",
+      "p"
+    ],
+    [
+      "span",
+      "td"
+    ],
+    [
+      "span",
+      "th"
+    ],
+    [
+      "strike",
+      "p"
+    ],
+    [
+      "style",
+      "body"
+    ],
+    [
+      "style",
+      "frameset"
+    ],
+    [
+      "tbody",
+      "tbody"
+    ],
+    [
+      "tbody",
+      "tfoot"
+    ],
+    [
+      "td",
+      "tbody"
+    ],
+    [
+      "td",
+      "td"
+    ],
+    [
+      "td",
+      "tfoot"
+    ],
+    [
+      "td",
+      "th"
+    ],
+    [
+      "td",
+      "tr"
+    ],
+    [
+      "tfoot",
+      "tbody"
+    ],
+    [
+      "th",
+      "tbody"
+    ],
+    [
+      "th",
+      "td"
+    ],
+    [
+      "th",
+      "tfoot"
+    ],
+    [
+      "th",
+      "th"
+    ],
+    [
+      "th",
+      "tr"
+    ],
+    [
+      "thead",
+      "tbody"
+    ],
+    [
+      "thead",
+      "tfoot"
+    ],
+    [
+      "title",
+      "body"
+    ],
+    [
+      "title",
+      "frameset"
+    ],
+    [
+      "tr",
+      "tbody"
+    ],
+    [
+      "tr",
+      "tfoot"
+    ],
+    [
+      "tr",
+      "tr"
+    ],
+    [
+      "tt",
+      "p"
+    ],
+    [
+      "u",
+      "p"
+    ],
+    [
+      "u",
+      "td"
+    ],
+    [
+      "u",
+      "th"
+    ],
+    [
+      "ul",
+      "address"
+    ],
+    [
+      "ul",
+      "form"
+    ],
+    [
+      "ul",
+      "menu"
+    ],
+    [
+      "ul",
+      "pre"
+    ],
+    [
+      "xmp",
+      "dd"
+    ],
+    [
+      "xmp",
+      "dl"
+    ],
+    [
+      "xmp",
+      "dt"
+    ],
+    [
+      "xmp",
+      "fieldset"
+    ],
+    [
+      "xmp",
+      "form"
+    ],
+    [
+      "xmp",
+      "li"
+    ],
+    [
+      "xmp",
+      "table"
+    ],
+    [
+      "xmp",
+      "ul"
+    ]
+  ],
+  "tags": {
+    "a": {
+      "void": 0
+    },
+    "abbr": {
+      "void": 0
+    },
+    "acronym": {
+      "void": 0
+    },
+    "address": {
+      "void": 0
+    },
+    "applet": {
+      "void": 0
+    },
+    "area": {
+      "void": 1
+    },
+    "b": {
+      "void": 0
+    },
+    "base": {
+      "void": 1
+    },
+    "basefont": {
+      "void": 1
+    },
+    "bdo": {
+      "void": 0
+    },
+    "bgsound": {
+      "void": 1
+    },
+    "big": {
+      "void": 0
+    },
+    "blockquote": {
+      "void": 0
+    },
+    "body": {
+      "priority": 200,
+      "void": 0
+    },
+    "br": {
+      "void": 1
+    },
+    "button": {
+      "void": 0
+    },
+    "caption": {
+      "void": 0
+    },
+    "center": {
+      "void": 0
+    },
+    "cite": {
+      "void": 0
+    },
+    "code": {
+      "void": 0
+    },
+    "col": {
+      "void": 1
+    },
+    "colgroup": {
+      "void": 0
+    },
+    "dd": {
+      "void": 0
+    },
+    "del": {
+      "void": 0
+    },
+    "dfn": {
+      "void": 0
+    },
+    "dir": {
+      "void": 0
+    },
+    "div": {
+      "priority": 150,
+      "void": 0
+    },
+    "dl": {
+      "void": 0
+    },
+    "dt": {
+      "void": 0
+    },
+    "em": {
+      "void": 0
+    },
+    "embed": {
+      "void": 1
+    },
+    "fieldset": {
+      "void": 0
+    },
+    "font": {
+      "void": 0
+    },
+    "form": {
+      "void": 0
+    },
+    "frame": {
+      "void": 1
+    },
+    "frameset": {
+      "void": 0
+    },
+    "h1": {
+      "void": 0
+    },
+    "h2": {
+      "void": 0
+    },
+    "h3": {
+      "void": 0
+    },
+    "h4": {
+      "void": 0
+    },
+    "h5": {
+      "void": 0
+    },
+    "h6": {
+      "void": 0
+    },
+    "head": {
+      "priority": 200,
+      "void": 0
+    },
+    "hr": {
+      "void": 1
+    },
+    "html": {
+      "priority": 220,
+      "void": 0
+    },
+    "i": {
+      "void": 0
+    },
+    "iframe": {
+      "void": 0
+    },
+    "img": {
+      "void": 1
+    },
+    "input": {
+      "void": 1
+    },
+    "ins": {
+      "void": 0
+    },
+    "isindex": {
+      "void": 1
+    },
+    "kbd": {
+      "void": 0
+    },
+    "keygen": {
+      "void": 1
+    },
+    "label": {
+      "void": 0
+    },
+    "legend": {
+      "void": 0
+    },
+    "li": {
+      "void": 0
+    },
+    "link": {
+      "void": 1
+    },
+    "listing": {
+      "void": 0
+    },
+    "map": {
+      "void": 0
+    },
+    "menu": {
+      "void": 0
+    },
+    "meta": {
+      "void": 1
+    },
+    "noembed": {
+      "void": 0
+    },
+    "noframes": {
+      "void": 0
+    },
+    "noscript": {
+      "void": 0
+    },
+    "object": {
+      "void": 0
+    },
+    "ol": {
+      "void": 0
+    },
+    "optgroup": {
+      "void": 0
+    },
+    "option": {
+      "void": 0
+    },
+    "p": {
+      "void": 0
+    },
+    "param": {
+      "void": 1
+    },
+    "plaintext": {
+      "void": 0
+    },
+    "pre": {
+      "void": 0
+    },
+    "q": {
+      "void": 0
+    },
+    "s": {
+      "void": 0
+    },
+    "samp": {
+      "void": 0
+    },
+    "script": {
+      "void": 0
+    },
+    "select": {
+      "void": 0
+    },
+    "small": {
+      "void": 0
+    },
+    "source": {
+      "void": 1
+    },
+    "span": {
+      "void": 0
+    },
+    "strike": {
+      "void": 0
+    },
+    "strong": {
+      "void": 0
+    },
+    "style": {
+      "void": 0
+    },
+    "sub": {
+      "void": 0
+    },
+    "sup": {
+      "void": 0
+    },
+    "table": {
+      "priority": 190,
+      "void": 0
+    },
+    "tbody": {
+      "priority": 180,
+      "void": 0
+    },
+    "td": {
+      "priority": 160,
+      "void": 0
+    },
+    "textarea": {
+      "void": 0
+    },
+    "tfoot": {
+      "priority": 180,
+      "void": 0
+    },
+    "th": {
+      "priority": 160,
+      "void": 0
+    },
+    "thead": {
+      "priority": 180,
+      "void": 0
+    },
+    "title": {
+      "void": 0
+    },
+    "tr": {
+      "priority": 170,
+      "void": 0
+    },
+    "track": {
+      "void": 1
+    },
+    "tt": {
+      "void": 0
+    },
+    "u": {
+      "void": 0
+    },
+    "ul": {
+      "void": 0
+    },
+    "var": {
+      "void": 0
+    },
+    "wbr": {
+      "void": 1
+    },
+    "xmp": {
+      "void": 0
+    }
+  }
+}
