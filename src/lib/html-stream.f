@@ -21,7 +21,7 @@ require src/lib/allocator.f
 require src/lib/encoding.f
 require src/lib/encoding/data.f
 require src/lib/html/encoding.f
-require src/lib/html/source.f
+require src/lib/html-source.f
 
 package HTML-STREAM
 public
