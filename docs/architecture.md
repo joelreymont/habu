@@ -84,13 +84,8 @@ the MMU enforces its bounds and compiled code carries no bounds check.
 
 ### Heap
 
-On Linux the heap is glibc's malloc on every thread. A program's start-up fixes
-malloc's trim threshold before any thread allocates (src/os/linux/elf.f
-`HEAP-TRIM-BYTES`), so freed memory goes back to the system from every thread's
-arena and idle memory does not depend on which thread freed last. The trim
-threshold alone is fixed: malloc's mmap threshold then stays at its 128 KiB
-start, so each block of 128 KiB or more is mapped and unmapped on its own, and
-a program that allocates and frees such blocks often reuses them instead.
+On Linux the heap is glibc's malloc on every thread; src/os/linux/elf.f
+`HEAP-TRIM-BYTES` says what its arenas give back and what they keep.
 Raising the mmap threshold as well makes idle memory depend on the order of
 frees again.
 

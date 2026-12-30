@@ -183,15 +183,17 @@ public
 \ every thread, and glibc's own threshold rises to twice the largest freed
 \ mmapped chunk (up to 64 MiB), so each non-main arena keeps that much free
 \ memory resident in its top chunk, which malloc_trim does not shrink, and how
-\ much depends on which thread freed last. A fixed threshold hands each top
-\ back past it on every free, so idle memory does not depend on the order of
-\ frees. It also stops glibc raising the mmap threshold above its 128 KiB
-\ start, so each block of 128 KiB or more is its own mmap and munmap, with
-\ fresh pages to fault in: a program that allocates and frees such blocks
-\ often keeps and reuses them instead. The mmap threshold stays at its start:
-\ raised, it puts those blocks back in the arenas, where a trim frees only the
-\ memory above the highest block in use, and idle memory again depends on the
-\ order of frees.
+\ much depends on which thread freed last. A fixed threshold trims a top past
+\ it down to glibc's top pad (128 KiB), but glibc trims only on a free that
+\ coalesces to 64 KiB or more (malloc.c _int_free_maybe_consolidate): until
+\ then freed chunks of 128 B or less stay in fastbins, splitting the free
+\ memory around them, and glibc frees no arena, so an ended thread's arena
+\ keeps what its last frees left. It also stops glibc raising the mmap
+\ threshold above its 128 KiB start, so each block of 128 KiB or more is its
+\ own mmap and munmap, with fresh pages to fault in: a program that allocates
+\ and frees such blocks often keeps and reuses them instead. The mmap threshold
+\ stays at its start: raised, it puts those blocks back in the arenas, where a
+\ trim frees only the memory above the highest block in use.
 131072 constant HEAP-TRIM-BYTES
 
 \ The slot whose C name this is; the build dies on a name the table lacks.
