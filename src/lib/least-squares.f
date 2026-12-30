@@ -53,7 +53,8 @@
 \ space, three in four with 2^40 between columns, three in eight with some
 \ parallel to within 2^-10: none of 690,000 unknowns of one value was taken
 \ for free. 13 of 14 million free ones were taken for not, each in a system
-\ with both; with columns of like size none came within 2^13 of that.
+\ with both; with columns of like size none came within 2^13 of that, but
+\ parallel to within 2^-20, 296 of 1.1 million were.
 \ A and b are each scaled by the power of 2 that brings the largest entry
 \ into [1, 2), so no square overflows; what remains of a column at 2^-400
 \ of the longest or less counts as 0, so no square that counts underflows.
@@ -94,7 +95,8 @@ STRUCTURE factor DERIVE addr
    FIELD taken ^r         \ that length when last taken from the cells
    FIELD change ^r        \ what rounding and FORGET make of it
    FIELD noise ^r
-   FIELD tau ^r           \ a reflection is 1 - tau v v', v's head 1
+   FIELD tau ^r           \ Q's; a reflection is 1 - tau v v', v's head 1
+   FIELD turn ^r          \ Z's
    FIELD sum ^r           \ v' times the cells right of v
 ;STRUCTURE
 
@@ -112,6 +114,7 @@ STRUCTURE system OPAQUE DERIVE addr
    FIELD placed ^r        \ x, scaled, in the columns' pivot order
    FIELD by-column factor \ of A
    FIELD by-row factor    \ of the transpose of Q's first k columns
+   FIELD chosen bool      \ whether by-row is made (PIVOT-ROW)
 ;STRUCTURE
 
 private
@@ -303,7 +306,7 @@ private
    f FACTOR-WIDTH @ r - {: n:n :}
    f k r AT {: v:^ :}
    row k NTH {: head:^ :}
-   v row r NTH n DOT head @ f+ f FACTOR-TAU @ k NTH@ fnegate f* {: s:r :}
+   v row r NTH n DOT head @ f+ f FACTOR-TURN @ k NTH@ fnegate f* {: s:r :}
    head @ s f+ head !
    row r NTH v s n ADD-TIMES ;
 
@@ -314,12 +317,11 @@ private
    f FACTOR-WIDTH @ r - {: n:n :}
    f k r AT {: v:^ :}
    f k k AT @  v v n DOT fsqrt  REFLECTION {: beta:r tau:r part:r :}
-   beta f k k AT !  tau f FACTOR-TAU @ k NTH !
+   beta f k k AT !  tau f FACTOR-TURN @ k NTH !
    n 0 ?do v i NTH@ part f* v i NTH ! loop
    k 0 ?do f k f i 0 AT REFLECT-ROW loop ;
 
-\ [R1 R2] turned into [T 0], the last row first. Q's reflections lose their
-\ tau to Z's.
+\ [R1 R2] turned into [T 0], the last row first.
 : TURN-ROWS ( ^factor -- )
    {: f:^ :}
    f FACTOR-RANK @ {: r:n :}
@@ -352,6 +354,7 @@ private
    width CARVE swap f FACTOR-CHANGE !
    width CARVE swap f FACTOR-NOISE !
    width CARVE swap f FACTOR-TAU !
+   width CARVE swap f FACTOR-TURN !
    width CARVE swap f FACTOR-SUM ! ;
 
 public
@@ -359,7 +362,7 @@ public
 \ How many cells a system of m rows and n columns takes.
 : ROOM ( n n -- n )
    {: m:n n:n :}
-   m n * 2 *  m n min m * +  m 10 * +  n 9 * + ;
+   m n * 2 *  m n min m * +  m 11 * +  n 10 * + ;
 
 \ Makes sys a system of m rows and n columns, A and b 0, in the caller's
 \ space, which holds ROOM cells or more, is the caller's to keep, and is
@@ -417,7 +420,7 @@ private
    sys SYSTEM-BY-ROW {: g:^ :}
    f FACTOR-RANK @ g FACTOR-HEIGHT !
    f FACTOR-RANK @ 0 ?do f g i BASIS-ROW loop
-   g 0.0 FACTORED ;
+   g 0.0 FACTORED  true sys SYSTEM-CHOSEN ! ;
 
 \ Q'b in turned, and the shortest x, in pivot order, in placed.
 : PLACE ( ^system -- )
@@ -469,7 +472,7 @@ public
    sys SYSTEM-MATRIX @ f FACTOR-ENTRIES @ m n * ea SCALED
    sys SYSTEM-RIGHT @ sys SYSTEM-TURNED @ m eb SCALED
    f bound FACTORED
-   sys CHOOSE-ROWS  sys PLACE  sys PUT-BACK
+   false sys SYSTEM-CHOSEN !  sys PLACE  sys PUT-BACK
    sys ea eb MEASURE
    sys SYSTEM-SOLUTION @ dup n ea eb - SCALED
    sys SYSTEM-SOLUTION @ n EXPONENT drop
@@ -483,9 +486,11 @@ public
 
 \ After SOLVE: the row at a place in pivot order. The rank rests on those at
 \ places below it; each other row depends on them. Rounding decides between
-\ rows that would serve alike.
+\ rows that would serve alike. The first asked for factors to choose them all.
 : PIVOT-ROW ( ^system n -- n )
-   cells swap SYSTEM-BY-ROW FACTOR-PLACES @ + @ ;
+   {: sys:^ at:n :}
+   sys SYSTEM-CHOSEN @ 0= if sys CHOOSE-ROWS then
+   sys SYSTEM-BY-ROW FACTOR-PLACES @ at cells + @ ;
 
 \ After SOLVE: the column at a place in pivot order, as PIVOT-ROW's; an
 \ unknown whose column lies at the rank or after may take any value, the
