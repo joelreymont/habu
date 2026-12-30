@@ -2,14 +2,17 @@
 \ come back zeroed where a freed block's were dirty; small records share
 \ pages; RESIZE keeps a block's bytes as it grows and shrinks and zeroes the
 \ added ones, bytes a shrink cut and a freed block's dirty bytes included, and
-\ on Linux makes none of a large growth's fresh pages resident; a rejected
-\ request is E-MEM-MAP and leaves the block.
+\ on Linux makes none of a large growth's fresh pages resident; on Linux an
+\ ended task's freed blocks go back to the system; a rejected request is
+\ E-MEM-MAP and leaves the block.
 require src/lib/test/assert.f
 require src/lib/allocator.f
 require src/lib/span.f
 require src/lib/string.f
 require src/lib/fs.f
 require src/lib/heap.f
+require src/lib/task.f
+require src/lib/adt/result.f
 require src/lib/test/allocator-cases.f
 
 package HEAP-ALLOC-TEST
@@ -17,7 +20,13 @@ package HEAP-ALLOC-TEST
 1000 constant RECORDS
 RECORDS TYPED-BUFFER KEPT ^u8
 $7FFFFFFFFFFFFFF0 constant HUGE
-8192 BUFFER: STATUS
+32 constant TASKS                   \ glibc gives up to 8 arenas a processor
+256 constant HOLDS                  \ 4 KiB blocks each task holds at once
+TASKS HOLDS * TYPED-BUFFER HELD ^u8
+TASKS TYPED-BUFFER HOLDERS ^n
+TASK:SEMAPHORE TAKEN
+TASK:SEMAPHORE GO
+8192 BUFFER: ROLLUP
 variable ANON-KB
 
 : AL ( -- ^ALLOC:allocator ) HEAP:ALLOCATOR ;
@@ -116,10 +125,10 @@ variable ANON-KB
    $1000 SPREAD OVER-FREED ;
 
 
-\ The kB of an RssAnon line, into ANON-KB.
+\ The kB of the Anonymous line, into ANON-KB.
 : ANON-LINE ( str -- )
    {: line:str :}
-   line s" RssAnon:" STR:STARTS-WITH? 0= if exit then
+   line s" Anonymous:" STR:STARTS-WITH? 0= if exit then
    0 line STR:LEN 0 ?do
       line STR:DATA i + c@ dup STR:DIGIT? if
          STR:DIGIT-VALUE swap 10 * +
@@ -127,15 +136,16 @@ variable ANON-KB
    loop ANON-KB ! ;
 
 
-\ The process's resident anonymous memory, in kB.
+\ The process's resident anonymous memory, in kB, which the kernel counts from
+\ the page tables at the read.
 : ANON ( -- n )
-   s" /proc/self/status" STATUS 8192 FS:READ-ALL {: len:n :}
-   STATUS len >str STR:LF [: ANON-LINE ;] STR:EACH-SPLIT
+   s" /proc/self/smaps_rollup" ROLLUP 8192 FS:READ-ALL {: len:n :}
+   ROLLUP len >str STR:LF [: ANON-LINE ;] STR:EACH-SPLIT
    ANON-KB @ ;
 
 
 \ glibc maps a block past 32 MiB fresh, so the 64 MiB grown read zero: a store
-\ over them would add 65536 kB, a few kB of counter slack aside.
+\ over them would add 65536 kB.
 HB-TARGET-LINUX? [if]
 : UNTOUCHED ( -- )
    s" and makes none of a 64 MiB growth's fresh pages resident" T-LABEL
@@ -144,8 +154,42 @@ HB-TARGET-LINUX? [if]
    AL block 16 $4000000 ALLOC:RESIZE drop {: grown:^ :}
    ANON before - 16384 < TTRUE
    AL grown ALLOC:FREE ;
+
+
+\ Holds its blocks in the cells from at until every task does, so that no two
+\ share an arena, then frees them.
+: HOLDER ( ^^u8 -- )
+   {: at:^ :}
+   HOLDS 0 ?do AL 4096 ALLOC:BYTES drop at i cells + ! loop
+   TAKEN TASK:SIGNAL-SEM  GO TASK:WAIT-SEM
+   HOLDS 0 ?do AL at i cells + @ ALLOC:FREE loop
+   0 TASK:RETURN ;
+
+
+: JOIN-HOLDER ( ^n -- )
+   {: t:^ :}
+   t TASK:JOIN MATCH result ok OF ENDOF err OF ENDOF ;MATCH 0 T=
+   t TASK:FREE ;
+
+
+: HOLD-ALL ( -- )
+   0 TAKEN TASK:SEMAPHORE-INIT  0 GO TASK:SEMAPHORE-INIT
+   TASKS 0 ?do TASK:MIN-STACK TASK:NEW i HOLDERS ! loop
+   TASKS 0 ?do i HOLDS * HELD ['] HOLDER i HOLDERS @ TASK:ACTIVATE-WITH loop
+   TASKS 0 ?do TAKEN TASK:WAIT-SEM loop
+   TASKS 0 ?do GO TASK:SIGNAL-SEM loop
+   TASKS 0 ?do i HOLDERS @ JOIN-HOLDER loop
+   TAKEN TASK:SEMAPHORE-DESTROY  GO TASK:SEMAPHORE-DESTROY ;
+
+
+\ glibc's own top pad would leave 128 KiB in each task's arena.
+: GIVEN-BACK ( -- )
+   s" an ended task's arena keeps under 32 KiB of its 1 MiB freed" T-LABEL
+   ANON {: before:n :}
+   HOLD-ALL
+   ANON before - TASKS 32 * < TTRUE ;
 [then]
-HB-TARGET-LINUX? 0= [if] : UNTOUCHED ( -- ) ; [then]
+HB-TARGET-LINUX? 0= [if] : UNTOUCHED ( -- ) ;  : GIVEN-BACK ( -- ) ; [then]
 
 
 : RESIZES ( -- )
@@ -165,7 +209,7 @@ HB-TARGET-LINUX? 0= [if] : UNTOUCHED ( -- ) ; [then]
 
 : RUN ( -- )
    T-RESET
-   AL ALLOC-TEST:TURNS DIRTY PAGES RESIZES REJECTED ;
+   AL ALLOC-TEST:TURNS DIRTY PAGES RESIZES GIVEN-BACK REJECTED ;
 
 RUN
 T-REPORT

@@ -184,7 +184,7 @@ public
 \ mmapped chunk (up to 64 MiB), so each non-main arena keeps that much free
 \ memory resident in its top chunk, which malloc_trim does not shrink, and how
 \ much depends on which thread freed last. A fixed threshold trims a top past
-\ it down to glibc's top pad (128 KiB), but glibc trims only on a free that
+\ it down to the top pad, HEAP-PAD-BYTES, but glibc trims only on a free that
 \ coalesces to 64 KiB or more (malloc.c _int_free_maybe_consolidate): until
 \ then freed chunks of 128 B or less stay in fastbins, splitting the free
 \ memory around them, and glibc frees no arena, so an ended thread's arena
@@ -195,6 +195,15 @@ public
 \ stays at its start: raised, it puts those blocks back in the arenas, where a
 \ trim frees only the memory above the highest block in use.
 131072 constant HEAP-TRIM-BYTES
+private
+\ The top pad, mallopt(M_TOP_PAD, this): what a trim leaves at an arena's top,
+\ kept for good once its threads have ended; glibc's own is 128 KiB. A thread's
+\ arena grows page by page whatever the pad, and only the main thread's by
+\ fewer calls with one: at 0, 1 to 16 threads that take and free 400000 small
+\ blocks each and a load of a large program take the processor time they take
+\ at 128 KiB, to 3 %, and the main thread's 400000 blocks 65 ms for 61.
+0 constant HEAP-PAD-BYTES
+public
 
 \ The slot whose C name this is; the build dies on a name the table lacks.
 : IMPORT-SLOT ( str -- n )

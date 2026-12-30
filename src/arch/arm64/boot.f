@@ -1,7 +1,7 @@
 \ boot.f - the arm64 start-up at offset 0 of a product's code. Both start-ups
-\ first fix glibc's trim threshold on Linux (HEAP-TRIM,). START, maps the
-\ stacks and DATA and places the DATA image in it: on Linux it stores the
-\ carrier's cell runs, then moves the carrier's bytes to each page run the
+\ first fix glibc's trim threshold and top pad on Linux (HEAP-TRIM,). START,
+\ maps the stacks and DATA and places the DATA image in it: on Linux it stores
+\ the carrier's cell runs, then moves the carrier's bytes to each page run the
 \ table names; on macOS it stores the table's cell runs. It adds the load
 \ offset to each cell the DATA list names, writes the run-time cells and
 \ branches to the kernel's CALL-EXIT,, which calls the entry the build stored.
@@ -52,6 +52,7 @@ using ENGINE-EMIT
 using SYSCALL
 EXPORT CODE:START-CELL
 EXPORT CODE:END-CELL
+HB-TARGET-LINUX? [if] EXPORT ELF:HEAP-PAD-BYTES [then]
 
 \ x9 = the runtime address of the boot's first word, which is code offset 0.
 : TEXT-BASE, ( label -- ) 9 swap ADR, ;
@@ -96,14 +97,20 @@ HB-TARGET-LINUX? [if]
       10 10 1 ADD,  more B,
    done LBL, ;
 
-\ mallopt(M_TRIM_THRESHOLD, ELF:HEAP-TRIM-BYTES) through the GOT, the process's
-\ first act, before any thread allocates (elf.f says why). sp is the initial
-\ one, 16-byte aligned; x0 and the other registers a C call clobbers hold
-\ nothing yet. mallopt answers 1 for a known option, so its answer is dropped.
+\ mallopt(option, value) through the GOT; x9, x15 and x16 are its scratch. It
+\ answers 1 for a known option, so its answer is dropped.
+: MALLOPT, ( label n n -- )
+   {: text0:label option:n value:n :}
+   text0 TEXT-BASE,  16 9 0 ADDI,  s" mallopt" SLOT-AT,
+   0 option LIT64,  1 value LIT64,  16 FOREIGN-BLR, ;
+
+\ glibc's trim threshold and top pad (elf.f says why), the process's first act,
+\ before any thread allocates. sp is the initial one, 16-byte aligned; x0 and
+\ the other registers a C call clobbers hold nothing yet.
 : HEAP-TRIM, ( label -- )
    {: text0:label :}
-   text0 TEXT-BASE,  16 9 0 ADDI,  s" mallopt" SLOT-AT,
-   0 0 MOVN,  1 ELF:HEAP-TRIM-BYTES LIT64,  16 FOREIGN-BLR, ;
+   text0 -1 ELF:HEAP-TRIM-BYTES MALLOPT,    \ M_TRIM_THRESHOLD
+   text0 -2 HEAP-PAD-BYTES MALLOPT, ;       \ M_TOP_PAD
 [then]
 
 HB-TARGET-MACOS? [if]
@@ -156,9 +163,9 @@ HB-TARGET-MACOS? [if]
    13 XREG-RBASE ARGC-CELL STR,  14 XREG-RBASE ARGV-CELL STR,  15 XREG-RBASE ENVP-CELL STR, ;
 
 
-\ The process's entry: the heap's trim threshold, argc/argv/envp into x13-x15,
-\ which RUNTIME-CELLS, keeps, the crash handler's stack and the boot data stack
-\ (x19).
+\ The process's entry: the heap's trim threshold and top pad, argc/argv/envp
+\ into x13-x15, which RUNTIME-CELLS, keeps, the crash handler's stack and the
+\ boot data stack (x19).
 : ENTRY, ( label -- )
    {: text0:label :}
    ASM-LEN 0<> if s" boot: the start-up must sit at code offset 0" EXIT-STATUS:INTERNAL die then

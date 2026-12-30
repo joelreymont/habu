@@ -27,6 +27,7 @@ package X64BOOT
 using X64ASM
 using X64CODE
 using FIXED-LAYOUT   \ the guard
+EXPORT ELF:HEAP-PAD-BYTES
 
 \ mmap(rdi, len, prot, flags, -1, 0) with the address already in rdi, which the
 \ syscall keeps. SYS, leaves CF set when the call failed.
@@ -121,19 +122,25 @@ private
    RAX FIXED-LAYOUT:IMAGE-TEXT-CONTENT-ADJ >IMM32 ASM-SINK ENC-SUB-RI32
    RAX TEXT-SIZE-CELL CELL! ;
 
-\ The twin of src/arch/arm64/boot.f HEAP-TRIM,: mallopt(M_TRIM_THRESHOLD,
-\ ELF:HEAP-TRIM-BYTES) through the GOT, the process's first act, before any
-\ thread allocates (elf.f says why). rsp is the initial one, 16-byte aligned,
-\ and the registers the call clobbers (rax, rcx, rdx, rsi, rdi, r8-r11) hold
-\ nothing yet. mallopt answers 1 for a known option, so its answer is dropped.
-: HEAP-TRIM, ( -- )
+\ mallopt(option, value) through the GOT; rax holds the function. It answers 1
+\ for a known option, so its answer is dropped.
+: MALLOPT, ( n n -- )
+   {: option:n value:n :}
    s" mallopt" ELF:IMPORT-SLOT ELF:SLOT-OFF {: slot:n :}
    RAX TEXT-BASE,
    RAX FIXED-LAYOUT:CODE-OFF >IMM32 ASM-SINK ENC-SUB-RI32
    RAX RAX FIXED-LAYOUT:IMAGE-TAIL-VA-OFF MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX slot MEM-OFF ASM-SINK ENC-MOV-RM
-   RDI -1 IMM64,  RSI ELF:HEAP-TRIM-BYTES IMM64,
+   RDI option IMM64,  RSI value IMM64,
    RAX FOREIGN-CALL, ;
+
+\ The twin of src/arch/arm64/boot.f HEAP-TRIM,: glibc's trim threshold and top
+\ pad (elf.f says why), the process's first act, before any thread allocates.
+\ rsp is the initial one, 16-byte aligned, and the registers a C call clobbers
+\ (rax, rcx, rdx, rsi, rdi, r8-r11) hold nothing yet.
+: HEAP-TRIM, ( -- )
+   -1 ELF:HEAP-TRIM-BYTES MALLOPT,          \ M_TRIM_THRESHOLD
+   -2 HEAP-PAD-BYTES MALLOPT, ;             \ M_TOP_PAD
 
 \ The argument vector off the initial stack: [rsp] = argc, argv at rsp + 8,
 \ envp past argv's null. Clobbers rax and rcx.
