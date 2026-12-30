@@ -30,6 +30,7 @@ require src/lib/task.f
 require src/lib/adt/result.f
 require src/lib/arena.f
 require src/lib/test/stderr.f
+require src/lib/test/wait.f
 require src/lib/time.f
 require src/lib/os-limit.f
 
@@ -47,6 +48,8 @@ create ERR CAP allot
 create SANDBOX PATH-CAP allot
 variable VICTIM
 variable TARGET
+variable READER-HOLD                 \ the write end of the reader's stdin
+PROCESS:NO-FD READER-HOLD !
 
 : KILLED-BY? ( PROCESS:status n -- bool ) {: sig:n :}
    MATCH PROCESS:status
@@ -65,10 +68,20 @@ variable TARGET
 \ SIGCONT, which end it even if it was left stopped, and reaps it; a victim that
 \ was not killed is then reaped as dead of SIGTERM.
 
-: VICTIM-START ( -- )
+\ A reader of a pipe this process holds open until READER-END: it lives until
+\ it is killed or the hold closes, never past this process.
+: READER-START ( -- n )
+   FD:PIPE-PAIR {: in:fd hold:fd :}
+   in FD:FD-CLOEXEC!
+   hold FD:FD-CLOEXEC!
+   hold FD>N READER-HOLD !
    PROC-ARGV-RESET
-   s" 30" PROC-ARGV+
-   s" /bin/sleep" -1 >FD -1 >FD -1 >FD PROC-SPAWN-ARGV-IO PID>N VICTIM ! ;
+   s" /bin/cat" in -1 >FD -1 >FD PROC-SPAWN-ARGV-IO PID>N
+   in FD>N close ;
+
+: READER-END ( -- ) READER-HOLD PROCESS:CLOSE-CELL ;
+
+: VICTIM-START ( -- ) READER-START VICTIM ! ;
 
 : VICTIM-KILL-TREE ( -- )
    VICTIM @ >PID PROC-TREE:KILL-TREE ;
@@ -82,6 +95,7 @@ variable TARGET
    VICTIM @ >PID SIGCONT-MACOS PROCESS:KILL-RAW drop
    s" rejected: the named process died of SIGKILL" T-LABEL
    VICTIM @ >PID PROCESS:WAIT PROCESS:SIGKILL KILLED-BY? TTRUE
+   READER-END
    T-REPORT ;
 
 \ The capture walker runs, under the listing denial, two captures of a sleeper
@@ -140,7 +154,7 @@ variable TARGET
    TARGET @ 0 kill-errno PROCESS:ESRCH# negate T=
    T-REPORT ;
 
-\ CROWD: a root, /bin/sh, starts DESCENDANTS sleepers, more than a fixed table
+\ CROWD: a root, /bin/sh, starts DESCENDANTS readers, more than a fixed table
 \ of 1,024 holds, and KILL-TREE must end every one, on any host.
 
 1100 constant DESCENDANTS
@@ -151,33 +165,48 @@ variable LISTING-U
 variable ROOT                        \ the root's pid until ROOT-END reaps it
 variable ROOT-RD
 variable ROOT-WR
+variable ROOT-IN                     \ the root's stdin, until it is spawned
+variable ROOT-HOLD                   \ its write end, held until ROOT-END
 variable PID-ACC                     \ the pid TALLY is reading
 variable SEEN                        \ pids TALLY read
 variable ALIVE                       \ of those, still there
 PROCESS:NO-PID ROOT !
 PROCESS:NO-FD ROOT-RD !
 PROCESS:NO-FD ROOT-WR !
+PROCESS:NO-FD ROOT-IN !
+PROCESS:NO-FD ROOT-HOLD !
 
-\ The sleepers hold no end of the pipe: its end of file says all have started.
+\ The children read the root's stdin, whose write end ROOT-END closes; they
+\ hold no end of the output pipe: its end of file says all have started.
 : CROWD-SCRIPT$ ( -- str )
    SB-RESET
-   s" i=0; while [ $i -lt " SB-APPEND
+   s" exec 3<&0; i=0; while [ $i -lt " SB-APPEND
    DESCENDANTS FMT:SB-INT
-   s"  ]; do sleep 30 </dev/null >/dev/null 2>&1 & echo $!; i=$((i+1)); done; exec >&-; wait" SB-APPEND
+   s"  ]; do cat <&3 >/dev/null 2>&1 & echo $!; i=$((i+1)); done; exec >&-; wait" SB-APPEND
    SB$ ;
 
+\ The root's stdin is a pipe this process holds open until ROOT-END, so a
+\ reader of it lives until it is killed or ROOT-END, never past this process.
+\ With job control off sh gives an & list /dev/null as stdin, so a script
+\ keeps the pipe as fd 3 for its readers.
 : ROOT-START ( str -- ) {: script:str :}
    FD:PIPE-PAIR {: r:fd w:fd :}
    r FD:FD-CLOEXEC!
    w FD:FD-CLOEXEC!
    r FD>N ROOT-RD !
    w FD>N ROOT-WR !
+   FD:PIPE-PAIR {: in:fd hold:fd :}
+   in FD:FD-CLOEXEC!
+   hold FD:FD-CLOEXEC!
+   in FD>N ROOT-IN !
+   hold FD>N ROOT-HOLD !
    0 LISTING-U !
    PROC-ARGV-RESET
    s" -c" PROC-ARGV+
    script PROC-ARGV+
-   s" /bin/sh" -1 >FD w -1 >FD PROC-SPAWN-ARGV-IO PID>N ROOT !
-   ROOT-WR PROCESS:CLOSE-CELL ;
+   s" /bin/sh" in w -1 >FD PROC-SPAWN-ARGV-IO PID>N ROOT !
+   ROOT-WR PROCESS:CLOSE-CELL
+   ROOT-IN PROCESS:CLOSE-CELL ;
 
 \ Everything the root writes, until it closes the pipe.
 : ROOT-READ ( -- )
@@ -234,6 +263,8 @@ PROCESS:NO-FD ROOT-WR !
 : ROOT-END ( -- )
    ROOT-WR PROCESS:CLOSE-CELL
    ROOT-RD PROCESS:CLOSE-CELL
+   ROOT-IN PROCESS:CLOSE-CELL
+   ROOT-HOLD PROCESS:CLOSE-CELL
    ROOT @ PROCESS:NO-PID <> if
       ROOT @ negate PROCESS:SIGKILL kill drop
       ROOT @ >PID PROCESS:WAIT drop
@@ -252,7 +283,7 @@ PROCESS:NO-FD ROOT-WR !
 create PING-BYTE 1 allot
 create WALK-LOG PATH-CAP allot
 variable WALK-LOG-U
-variable RESUMED                     \ the tree, one /bin/sleep, until reaped
+variable RESUMED                     \ the tree, one reader, until reaped
 variable PINGER
 variable PING-RD
 variable PING-WR
@@ -273,9 +304,7 @@ PROCESS:NO-FD PING-WR !
    SB$ ;
 
 : RESUME-START ( -- )
-   PROC-ARGV-RESET
-   s" 30" PROC-ARGV+
-   s" /bin/sleep" -1 >FD -1 >FD -1 >FD PROC-SPAWN-ARGV-IO PID>N RESUMED !
+   READER-START RESUMED !
    FD:PIPE-PAIR {: r:fd w:fd :}
    r FD:FD-CLOEXEC!
    w FD:FD-CLOEXEC!
@@ -337,7 +366,8 @@ PROCESS:NO-FD PING-WR !
    PROCESS:NO-PID PINGER !
    s" resume: the member died of SIGKILL" T-LABEL
    RESUMED @ >PID PROCESS:WAIT PROCESS:SIGKILL KILLED-BY? TTRUE
-   PROCESS:NO-PID RESUMED ! ;
+   PROCESS:NO-PID RESUMED !
+   READER-END ;
 
 \ The pinger, which signals the member's pid, is reaped before the member is,
 \ so that pid is not handed on while it runs.
@@ -353,7 +383,8 @@ PROCESS:NO-FD PING-WR !
       RESUMED @ PROCESS:SIGKILL kill drop
       RESUMED @ >PID PROCESS:WAIT drop
       PROCESS:NO-PID RESUMED !
-   then ;
+   then
+   READER-END ;
 
 : RESUME ( -- )
    [: RESUME-BODY ;] [: RESUME-END ;] finally ;
@@ -618,14 +649,14 @@ PROCESS:NO-PID LATE-ROOT !
    VICTIM-START
    VICTIM @ PROCESS:SIGKILL kill drop
    VICTIM @ >PID PROCESS:WAIT drop
+   READER-END
    s" ended: CATCHES? of a reaped process answers FALSE" T-LABEL
    VICTIM @ >PID SIGTERM PROC-TREE:CATCHES? TFALSE
    s" ended: CPU-NS of a reaped process answers 0" T-LABEL
    VICTIM @ >PID PROC-TREE:CPU-NS 0 T= ;
 
-\ GROUP-LIVE: a sleeper leading its own group is live; SIGKILLed and left
+\ GROUP-LIVE: a reader leading its own group is live; SIGKILLed and left
 \ unreaped, a zombie kill(2) still finds, it is not.
-5000 constant ZOMBIE-MS              \ a SIGKILLed sleeper is a zombie long before
 1 constant EPERM
 
 \ Darwin's kill(2) answers EPERM while a group's last members are zombies.
@@ -635,25 +666,18 @@ PROCESS:NO-PID LATE-ROOT !
    then
    VICTIM @ s" ) Z " IN-STATE? ;
 
-\ FALSE past ZOMBIE-MS.
-: ZOMBIE-WAIT ( -- bool )
-   ZOMBIE-MS >MS TIME:DEADLINE {: deadline:n :}
-   begin ZOMBIE? 0= while
-      deadline TIME:LEFT MS>N 0= if false exit then
-      1 >MS TASK:SLEEP
-   repeat
-   true ;
+: ZOMBIE-WAIT ( -- ) [: ZOMBIE? ;] TEST-WAIT:POLL ;
 
 : GROUP-LIVE ( -- )
    VICTIM-START
-   s" group-live: a sleeper leading its own group is live" T-LABEL
+   s" group-live: a reader leading its own group is live" T-LABEL
    VICTIM @ PROC-TREE:GROUP-LIVE? TTRUE
    VICTIM @ PROCESS:SIGKILL kill drop
-   s" group-live: the SIGKILLed sleeper turns zombie unreaped" T-LABEL
-   ZOMBIE-WAIT TTRUE
+   ZOMBIE-WAIT
    s" group-live: a group of one zombie is not live" T-LABEL
    VICTIM @ PROC-TREE:GROUP-LIVE? TFALSE
    VICTIM @ >PID PROCESS:WAIT drop
+   READER-END
    s" group-live: group 0 throws E-PROC-OUTPUT" T-LABEL
    [: 0 PROC-TREE:GROUP-LIVE? drop ;] E-PROC-OUTPUT TTHROWSQ ;
 
@@ -701,7 +725,8 @@ variable FDS-HARD
    UNFILL
    FDS-SOFT @ FDS-HARD @ OS-LIMIT:OPEN-FILES OS-LIMIT:SET
    VICTIM @ PROCESS:SIGKILL kill drop
-   VICTIM @ >PID PROCESS:WAIT drop ;
+   VICTIM @ >PID PROCESS:WAIT drop
+   READER-END ;
 
 : ONE-FD ( -- )
    OS-LIMIT:OPEN-FILES OS-LIMIT:GET FDS-HARD ! FDS-SOFT !
@@ -713,9 +738,7 @@ variable FDS-HARD
 \ another of its threads sleeps is live.
 : LEADERLESS-BODY ( -- )
    s" leaderless" TREE PROCESS:SPAWN PID>N VICTIM !
-   s" leaderless: the child's main thread ended" T-LABEL
-   ZOMBIE-WAIT dup TTRUE
-   0= if exit then
+   ZOMBIE-WAIT
    s" leaderless: a group whose main thread ended beside a sleeping one is live"
    T-LABEL
    VICTIM @ PROC-TREE:GROUP-LIVE? TTRUE ;
@@ -776,10 +799,11 @@ variable IDLE-COPY-U
 : NESTED ( -- )
    [: NESTED-BODY ;] [: ROOT-END ;] finally ;
 
-\ DESCRIBE: a root, /bin/sh, waits on its sleeping child: one line each, the
-\ root's first, each naming its parent, and neither stopped by the reading.
+\ DESCRIBE: a root, /bin/sh, waits on its child, a reader of its stdin: one
+\ line each, the root's first, each naming its parent, and neither stopped by
+\ the reading.
 : DESCRIBE-SCRIPT$ ( -- str )
-   s" sleep 30 </dev/null >/dev/null 2>&1 & echo $!; exec >&-; wait" ;
+   s" exec 3<&0; cat <&3 >/dev/null 2>&1 & echo $!; exec >&-; wait" ;
 
 \ What DESCRIBE writes for the root's tree.
 : DESCRIBED ( -- str )
@@ -842,52 +866,23 @@ variable IDLE-COPY-U
 : DESCRIBE-TREE ( -- )
    [: DESCRIBE-BODY ;] [: ROOT-END ;] finally ;
 
-\ DESCRIBE-ORPHAN: the root, /bin/sh, has a subshell background a sleep, write
-\ its pid to a file and exit, which leaves the sleep to a parent outside the
-\ tree, in the root's group, where KILL-TREE's tree reaches it; then it runs a
-\ sleep of its own in the foreground, before an exit that keeps bash from
-\ running that sleep in its place. DESCRIBE lists all three, as KILL-TREE ends
-\ all three, and no line for the orphan's parent.
-5000 constant ORPHAN-MS              \ well inside the sleeps' 6 s
-32 constant PID-TEXT-CAP
-
-create ORPHAN-FILE PATH-CAP allot
-variable ORPHAN-FILE-U
-create PID-TEXT PID-TEXT-CAP allot
-variable ORPHAN                      \ the backgrounded sleep's pid, 0 until read
+\ DESCRIBE-ORPHAN: the root, /bin/sh, has a subshell background a reader of
+\ the root's stdin, report its pid and exit, which leaves the reader to a parent
+\ outside the tree, in the root's group, where KILL-TREE's tree reaches it; then
+\ it runs a reader of its own in the foreground, before an exit that keeps bash
+\ from running that reader in its place. DESCRIBE lists all three, as
+\ KILL-TREE ends all three, and no line for the orphan's parent.
+variable ORPHAN                      \ the backgrounded reader's pid, 0 until read
 variable ORPHAN-PARENT               \ its line's parent, 0 while it has no line
 variable ORPHAN-LINES
 variable ROOT-LINES
 variable FOREGROUND                  \ a live line's pid whose parent is the root
 variable PARENT-LINES                \ lines for the orphan's parent
 
-: ORPHAN-FILE$ ( -- str ) ORPHAN-FILE ORPHAN-FILE-U @ >str ;
-
+\ The pid comes back over the output pipe, whose end follows the root's reap of
+\ the subshell.
 : ORPHAN-SCRIPT$ ( -- str )
-   SB-RESET
-   s" (sleep 6 & echo $! > '" SB-APPEND
-   ORPHAN-FILE$ SB-APPEND
-   s" '); sleep 6; exit" SB-APPEND
-   SB$ ;
-
-\ TRUE once the file holds a whole line, its pid in ORPHAN.
-: ORPHAN-READ? ( -- bool )
-   ORPHAN-FILE$ FS:>PATHZ open-rd {: fd:n :}
-   fd 0 < if false exit then
-   fd PID-TEXT PID-TEXT-CAP SPAN:MAKE read {: got:n :}
-   fd close
-   got 1 < if false exit then
-   PID-TEXT got + 1- c@ $0A <> if false exit then
-   PID-TEXT got 1- >str FIELD-NUMBER ORPHAN !
-   ORPHAN @ 0 > ;
-
-\ FALSE past the deadline.
-: ORPHAN-WAIT ( n -- bool ) {: deadline:n :}
-   begin ORPHAN-READ? 0= while
-      deadline TIME:LEFT MS>N 0= if false exit then
-      1 >MS TASK:SLEEP
-   repeat
-   true ;
+   s" exec 3<&0; (cat <&3 >/dev/null 2>&1 & echo $!); exec >&-; cat <&3 >/dev/null; exit" ;
 
 : ORPHAN-LINE ( str -- ) {: line:str :}
    line STR:LEN 0= if exit then
@@ -913,35 +908,23 @@ variable PARENT-LINES                \ lines for the orphan's parent
    text $0A [: PARENT-LINE ;] STR:EACH-SPLIT ;
 
 \ TRUE once a reading lists a live child of the root that is not the
-\ orphan's parent: the foreground sleep, the subshell gone. FALSE past the
-\ deadline.
-: FOREGROUND-WAIT ( n -- bool ) {: deadline:n :}
-   begin
-      ORPHAN-SCAN
-      FOREGROUND @ 0= FOREGROUND @ ORPHAN-PARENT @ = or
-   while
-      deadline TIME:LEFT MS>N 0= if false exit then
-      1 >MS TASK:SLEEP
-   repeat
-   true ;
+\ orphan's parent: the foreground reader.
+: FOREGROUND? ( -- bool )
+   ORPHAN-SCAN FOREGROUND @ 0<> FOREGROUND @ ORPHAN-PARENT @ <> and ;
 
 : DESCRIBE-ORPHAN-BODY ( -- )
-   s" proc-tree-orphan" FS:MKTEMP-DIR {: dir:str :}
-   dir FS:CLEANUP-TREE+
-   dir s" pid" ORPHAN-FILE FS:JOIN-PATH ORPHAN-FILE-U !
    ORPHAN-SCRIPT$ ROOT-START
-   ORPHAN-MS >MS TIME:DEADLINE {: deadline:n :}
-   s" describe-orphan: the subshell wrote its sleep's pid" T-LABEL
-   deadline ORPHAN-WAIT dup TTRUE
+   ROOT-READ
+   REPORTED-PID ORPHAN !
+   s" describe-orphan: the subshell reported its reader's pid" T-LABEL
+   ORPHAN @ 0 > dup TTRUE
    0= if exit then
-   s" describe-orphan: DESCRIBE lists the root's foreground sleep" T-LABEL
-   deadline FOREGROUND-WAIT dup TTRUE
-   0= if exit then
+   [: FOREGROUND? ;] TEST-WAIT:POLL
    s" describe-orphan: DESCRIBE lists the root once" T-LABEL
    ROOT-LINES @ 1 T=
-   s" describe-orphan: DESCRIBE lists the sleep left in the root's group" T-LABEL
+   s" describe-orphan: DESCRIBE lists the reader left in the root's group" T-LABEL
    ORPHAN-LINES @ 1 T=
-   s" describe-orphan: no line is that sleep's parent" T-LABEL
+   s" describe-orphan: no line is that reader's parent" T-LABEL
    PARENT-LINES @ 0 T= ;
 
 \ KILL-TREE ends the orphan with the rest and waits for it; the root, which it
