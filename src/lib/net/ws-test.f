@@ -1656,7 +1656,9 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn true WS-OPCODE:TEXT s SAY ;
 
 \ A socket lost behind a stalled queue while its call is out is told `closed`
-\ only once that call has ended, and leaves no call out.
+\ only once that call has ended, and leaves no call out. WS's one task answers
+\ another socket after the loss, so a `closed` queued too soon is queued by the
+\ end of that exchange.
 : LOSS-CASE ( -- )
    s" a socket lost with a call out" SECTION
    HANDLER-RESET
@@ -1670,17 +1672,22 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    [: HOLDING atomic@ ;] AWAITED drop
    stuck STALL-PUSH PUSH-BYTES / PUSHES 0 T=
    short WS-TEST:STALL !
-   stuck 1 PUSHES drop
+   WS-TEST:WAKE
    stuck 0 WATCH !
    [: stuck WS-TEST:QUEUED 0= bool>n ;] AWAITED drop
-   SHORT-MS >MS TASK:SLEEP
+   long WS-TEST:STALL !
+   OPENS {: conn:TCP4:connection sock:WS:socket :}
+   conn WS-OPCODE:TEXT s" after" EXCHANGE
    s" no closed told while hold is out" T-LABEL
    WATCHED 0 T=
    CLOSE-SAW atomic@ -1 T=
    UNHELD TASK:SIGNAL-SEM
    stuck LOST CLOSED-WITH
+   s" closed told once hold had ended" T-LABEL
+   CLOSE-SAW atomic@ 0 T=
    s" no call out of the slot once every call ended" T-LABEL
    [: stuck WS-TEST:OUT 0= bool>n ;] AWAITED drop
+   conn FAREWELL
    still TCP4:CLOSE DROP-STATUS ;
 
 \ A peer that leaves the handler's close unanswered loses its socket under
@@ -2350,6 +2357,9 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" < end of stream" W
    s" == a socket lost with a call out" W
    s" > text 4 686f6c64" W
+   s" > text 5 6166746572" W
+   s" < text 5 6166746572" W
+   W-FAREWELL
    s" == a close its peer leaves unanswered" W
    s" > text 3 627965" W
    s" < close 2 0fa0" W
