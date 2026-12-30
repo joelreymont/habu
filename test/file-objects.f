@@ -1711,34 +1711,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" and writes a new end file's object" LABEL  END-N @ 1 T=
    s" the object it rewrites is s.f's" LABEL  FOUND$ s" /s..f.hfo" STR:ENDS-WITH? TTRUE ;
 
-\ The clause sequence: h.f's definer FILE-OBJECTS-CL has a does> clause, w.f defines a word of the
-\ clause's name, one.f requires h.f, and two.f w.f then h.f.
-: WRITE-CLAUSE ( -- )
-   L$ s" clause" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s\" : FILE-OBJECTS-CL ( -- ) create does> ( -- ) drop ;\n" SRC+  s" h.f" NEST-WRITE
-   s\" : FILE-OBJECTS-CL;does ( -- ) ;\n" SRC+  s" w.f" NEST-WRITE
-   s" h.f" REQUIRE+  s\" : MAIN ( -- ) ;\n" SRC+  s" one.f" NEST-WRITE
-   s" w.f" REQUIRE+  s" h.f" REQUIRE+  s\" : MAIN ( -- ) ;\n" SRC+  s" two.f" NEST-WRITE ;
-
-\ two.f's build, rejected at h.f's FILE-OBJECTS-CL since w.f's word holds the name of its
-\ clause. Answers its exit code.
-: CLAUSE-REJECTED ( CMD:command -- CMD:command n )
-   s" two.f" s" prog-c" NEST-RC {: rc:n :}
-   CMD:ERR$ s" error[E-DUPLICATE-DEFINITION]: `FILE-OBJECTS-CL;does`" STR:CONTAINS? {: coded:bool :}
-   CMD:ERR$ S\" /h.f:1:3\n" STR:CONTAINS? coded and {: named:bool :}
-   named  rc 0<>  and 0= if rc SHOW then
-   s" the build rejects the clause's name" LABEL  named TTRUE
-   rc ;
-
-\ Guards a does> clause a link places: CL2 compiles h.f with no word of its clause's name live. h.f's
-\ object records that name, so in CL3 w.f's word makes it not hold: h.f compiles and is rejected as in CL.
-: CLAUSE-CASE ( CMD:command -- CMD:command )
-   WRITE-CLAUSE
-   s" CL" WHICH!  CLAUSE-REJECTED {: cold:n :}
-   s" CL2" WHICH!  s" one.f" s" prog-c" NEST-BUILD 0= if exit then
-   s" CL3" WHICH!  CLAUSE-REJECTED {: warm:n :}
-   s" the build exits as CL does" LABEL  warm cold T= ;
-
 \ The derived sequence: h.f's definer FILE-OBJECTS-DV defines its argument's name plus "-W", spelled
 \ nowhere, w.f defines a word of that name, one.f requires h.f, and two.f w.f then h.f.
 : WRITE-DERIVED ( -- )
@@ -2111,64 +2083,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" VR2" WHICH!
    s" the build links vr.f" VREC-DECL LINKED
    s" the build compiles vr-mid.f" VREC-MID COMPILED ;
-
-\ The divisor sequence's dz-callee.f: package FILE-OBJECTS-DIVISOR's public
-\ HALVE, which divides by its top input when the flag is true, else drops it.
-: WRITE-HALVE ( bool -- )
-   {: div:bool :}
-   s\" package FILE-OBJECTS-DIVISOR\npublic\n: HALVE ( n n -- n ) " SRC+
-   div if s" /" SRC+ else s" drop" SRC+ then
-   s\"  ;\n;package\n" SRC+  s" dz-callee.f" NEST-WRITE ;
-
-\ dz-main.f's MAIN prints 7 D H2, D the text given.
-: WRITE-DZ-MAIN ( str -- ) {: d:str :}
-   s" dz-mid.f" REQUIRE+
-   s" : MAIN ( -- ) 7 " SRC+  d SRC+  s\"  H2 . ;\n" SRC+
-   s" dz-main.f" NEST-WRITE ;
-
-\ dz-mid.f's H2 calls HALVE, and dz-main.f's MAIN prints 7 0 H2.
-: WRITE-DIVISOR ( -- )
-   L$ s" divisor" NEST-DIR FS:JOIN-PATH NEST-DIR-U !
-   NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   true WRITE-HALVE
-   s" dz-callee.f" REQUIRE+
-   s\" : H2 ( n n -- n ) FILE-OBJECTS-DIVISOR:HALVE ;\n" SRC+
-   s" dz-mid.f" NEST-WRITE
-   s" 0" WRITE-DZ-MAIN ;
-
-\ dz-main.f's build, rejected where MAIN compiles: a part the build linked
-\ would not be checked again. Answers its exit code.
-: DIVISOR-REJECTED ( CMD:command -- CMD:command n )
-   s" dz-main.f" s" prog-dz" NEST-RC {: rc:n :}
-   CMD:ERR$ s" error[E-DIV-ZERO]: zero divisor: a literal 0 divisor has no quotient"
-      STR:CONTAINS? {: said:bool :}
-   CMD:ERR$ s" 2 | : MAIN ( -- ) 7 0 H2 . ;"
-      STR:CONTAINS? {: compiled:bool :}
-   CMD:ERR$ s" dz-main.f" NEST-PATH$ STR:CONTAINS? {: named:bool :}
-   said compiled and named and  rc 0<> and 0= if rc SHOW then
-   s" the build fails" LABEL  rc 0<> TTRUE
-   s" the rejection gives the zero divisor's reason" LABEL  said TTRUE
-   s" the build compiles dz-main.f's MAIN" LABEL  compiled TTRUE
-   s" the rejection names dz-main.f" LABEL  named TTRUE
-   rc ;
-
-\ Guards that a definition's facts text carries the inputs its body divides
-\ by: H2's source never changes, so in DZ3, where HALVE divides again, only
-\ H2's facts text has MAIN, linked in DZ2 against a HALVE that drops, compiled
-\ again; DZ5 edits only MAIN, whose call H2's facts text rejects.
-: DIVISOR-CASE ( CMD:command -- CMD:command )
-   WRITE-DIVISOR
-   s" DZ" WHICH!  DIVISOR-REJECTED {: cold:n :}
-   false WRITE-HALVE
-   s" DZ2" WHICH!  s" dz-main.f" s" prog-dz" NEST-BUILD 0= if exit then
-   true WRITE-HALVE
-   s" DZ3" WHICH!  DIVISOR-REJECTED {: warm:n :}
-   s" the build exits as DZ does" LABEL  warm cold T=
-   s" 1" WRITE-DZ-MAIN
-   s" DZ4" WHICH!  s" dz-main.f" s" prog-dz" NEST-BUILD 0= if exit then
-   s" 0" WRITE-DZ-MAIN
-   s" DZ5" WHICH!  DIVISOR-REJECTED {: edit:n :}
-   s" the build exits as DZ does" LABEL  edit cold T= ;
 
 \ The route sequence's f.f: its top level makes D, a device whose emit and write add their byte
 \ counts to N, the output, types to it and leaves it there, and stores 7 into the user variable U.
@@ -2813,8 +2727,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    [: WARM-A WARM-B SEQ-CASE SEQR-CASE WARM-E BOUNDARY-CASE
       PIECE-CASE SEAL-CASE SQUAT-CASE CAUGHT-CASE
       CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE CAUGHT-NONE-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE PARSES-CASE BOUNDARY-REPL-CASE
-      HB-RETIRE-CASE CLAUSE-CASE DERIVED-CASE ARENA-CASE
-      DIVISOR-CASE ROUTE-CASE CALLS-CASE FOLDED-TOP-CASE CAST-CASE CROSS-CASE ;]
+      HB-RETIRE-CASE DERIVED-CASE ARENA-CASE
+      ROUTE-CASE CALLS-CASE FOLDED-TOP-CASE CAST-CASE CROSS-CASE ;]
    CMD:WITH-COMMAND ;
 
 

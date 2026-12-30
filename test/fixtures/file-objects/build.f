@@ -542,6 +542,73 @@ variable OPEN-NDICT
    s" large-target" FULL-BUILD 0 s" large target: warm build links the saved object" EXPECT
    TARGET-A-RECS @ 65536 > bool>n -1 s" large target: warm record count below boundary" EXPECT ;
 
+\ A saved object records names even when a definer derives them. These
+\ checks concern cache placement, not startup, the registry or CLI policy:
+\ run the actual linker with the same explicit load order. The cold and
+\ warm rejection must be byte-identical, and the independent cold object
+\ must really have compiled. No application image is needed.
+: NAME-H$ ( -- str ) SEQ-DIR$ s" h.f" FIRST-BUF FILE-IN ;
+: NAME-W$ ( -- str ) SEQ-DIR$ s" w.f" SECOND-BUF FILE-IN ;
+: NAME-H ( -- ) NAME-H$ included ;
+: NAME-WH ( -- ) NAME-W$ included NAME-H ;
+: NAME-SOLO ( -- ) s" app" RTARGET:HOST-TARGET ['] NAME-H LINKER:WITH ;
+: NAME-CLASH ( -- ) s" app" RTARGET:HOST-TARGET ['] NAME-WH LINKER:WITH ;
+: NAME-RECORD ( -- n ) REJECTION:QUIET@ {: q:n :} 0 REJECTION:QUIET! REJECTION:CAPTURE ['] NAME-CLASH catch REJECTION:BUFFER-OFF q REJECTION:QUIET! ;
+: NAME-CASES ( str str -- ) {: name:str place:str :}
+   NAME-RECORD 70 s" name clash: cold rejection" EXPECT
+   REJECTION:BUFFER$ {: record:str :}
+   record name STR:CONTAINS? bool>n -1 s" name clash: diagnostic name" EXPECT
+   record place STR:CONTAINS? bool>n -1 s" name clash: diagnostic source" EXPECT
+   record STR:LEN RECORD-CAP <= bool>n -1 s" name clash: diagnostic fits" EXPECT
+   record STR:DATA WARM-RECORD record STR:LEN BYTE-COPY
+   record STR:LEN WARM-RECORD-U !
+   NAME-SOLO
+   LINKER:COMPILED 1 s" name clash: initial uncontested definition compiled" EXPECT
+   NAME-RECORD 70 s" name clash: cached definition rejected" EXPECT
+   LINKER:LINKED 1 s" name clash: prior name really linked" EXPECT
+   REJECTION:BUFFER$ WARM-RECORD WARM-RECORD-U @ >str STR:= bool>n -1
+   s" name clash: warm diagnostic differs" EXPECT ;
+
+: NAME-CLAUSE ( -- )
+   s" clause" SEQ-DIR! SEQ-DIR$ DIR$ FS:MAKE-DIR
+   NAME-H$ s\" : FILE-OBJECTS-CL ( -- ) create does> ( -- ) drop ;\n" FS:WRITE-ALL
+   NAME-W$ s\" : FILE-OBJECTS-CL;does ( -- ) ;\n" FS:WRITE-ALL
+   s" error[E-DUPLICATE-DEFINITION]: `FILE-OBJECTS-CL;does`" s" /h.f:1:3" NAME-CASES ;
+\ The inherited divisor fact propagates through H2's unchanged source.
+\ Explicit predecessor loads are the real linker cache boundary; the
+\ application loader and process exit are covered elsewhere.
+: DZ-C$ ( -- str ) SEQ-DIR$ s" dz-callee.f" FIRST-BUF FILE-IN ;
+: DZ-M$ ( -- str ) SEQ-DIR$ s" dz-mid.f" SECOND-BUF FILE-IN ;
+: DZ-R$ ( -- str ) SEQ-DIR$ s" dz-main.f" THIRD-BUF FILE-IN ;
+: DZ-HALVE ( bool -- ) {: div:bool :}
+   DZ-C$ s\" package FILE-OBJECTS-DIVISOR\npublic\n: HALVE ( n n -- n ) " FS:WRITE-ALL
+   DZ-C$ div if s" /" else s" drop" then FS:APPEND-FILE
+   DZ-C$ s\"  ;\n;package\n" FS:APPEND-FILE ;
+: DZ-MAIN! ( str -- ) {: d:str :}
+   DZ-R$ s\" \\ predecessor loaded first\n: MAIN ( -- ) 7 " FS:WRITE-ALL
+   DZ-R$ d FS:APPEND-FILE DZ-R$ s\"  H2 . ;\n" FS:APPEND-FILE ;
+: DZ-BODY ( -- ) DZ-C$ included DZ-M$ included DZ-R$ included ;
+: DZ-BUILD ( -- ) s" app" RTARGET:HOST-TARGET ['] DZ-BODY LINKER:WITH ;
+: DZ-REJECT ( -- )
+   REJECTION:CAPTURE ['] DZ-BUILD catch REJECTION:BUFFER-OFF
+   70 s" divisor: real cached/cold rejection" EXPECT
+   REJECTION:BUFFER$ {: r:str :}
+   r s" error[E-DIV-ZERO]: zero divisor: a literal 0 divisor has no quotient" STR:CONTAINS? bool>n -1
+   s" divisor: zero divisor reason" EXPECT
+   r s" 2 | : MAIN ( -- ) 7 0 H2 . ;" STR:CONTAINS? bool>n -1
+   s" divisor: rejects MAIN" EXPECT
+   r DZ-R$ STR:CONTAINS? bool>n -1 s" divisor: source path" EXPECT ;
+: DZ-CASE ( -- )
+   s" divisor" SEQ-DIR! SEQ-DIR$ DIR$ FS:MAKE-DIR
+   true DZ-HALVE
+   DZ-M$ s\" \\ predecessor loaded first\n: H2 ( n n -- n ) FILE-OBJECTS-DIVISOR:HALVE ;\n" FS:WRITE-ALL
+   s" 0" DZ-MAIN!
+   DZ-REJECT
+   false DZ-HALVE DZ-BUILD
+   true DZ-HALVE DZ-REJECT
+   s" 1" DZ-MAIN! DZ-BUILD
+   s" 0" DZ-MAIN! DZ-REJECT ;
+
 : STOPS ( -- )
    s" app" RTARGET:HOST-TARGET [: STOP-FILE ;] LINKER:WITH
    s" app" RTARGET:HOST-TARGET [: STOP-BODY ;] LINKER:WITH
@@ -551,6 +618,7 @@ variable OPEN-NDICT
    s" app" RTARGET:HOST-TARGET [: STOP-WORDLIST ;] LINKER:WITH
    MIXED EDITS TAILS HATS LENTS GLOBAL-HATS SHARES LAIDS PARTS TWINS NONES
    s" app" RTARGET:HOST-TARGET [: STOP-OLDER ;] LINKER:WITH
+   NAME-CLAUSE DZ-CASE
    LARGE-TARGET FULL-PREPARE BY-FULL
    s" stopped" type cr ;
 
