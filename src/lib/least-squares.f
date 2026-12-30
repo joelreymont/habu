@@ -1,7 +1,7 @@
 \ least-squares.f - a dense linear system A x = b in binary64 solved by least
 \ squares, with its rank, package LEAST-SQUARES. Of the x that make
 \ |A x - b| least it answers the shortest, the residual b - A x, the rank,
-\ and the rows and the columns the rank rests on.
+\ the rows and the columns the rank rests on, and the unknowns b leaves free.
 \ A caller gives SYSTEM! a space of ROOM cells for m rows and n columns,
 \ writes A and b through ENTRY and RIGHT, which SOLVE leaves as they are, and
 \ reads the answer's words after SOLVE. m and n may each be 0 and either the
@@ -40,6 +40,20 @@
 \ shortest by more than rounding explains (570 of the systems made at 2^-13).
 \ The rows the rank rests on come from the same factoring of the transpose of
 \ Q's first k columns, whose rows depend on one another as A's do.
+\ Free unknowns. Z's columns past the rank, in the columns' own order, are
+\ a basis of what A takes to 0, so an unknown whose row of them is 0 has one
+\ value and any other is free. w is the part in that space of the unknown's
+\ unit vector, its own entry the square of w's length. Changing A by E takes
+\ from that entry the unknown's row of the matrix that takes b to x, times
+\ E w, to first order; so the entry counts as 0 when it is no longer than
+\ that row is, times |E w|, E's column being the rounding a column of A
+\ starts with, twice what was made 0 of it, and the stated bound's part.
+\ Twice, since that remainder alone can be the whole entry and its length
+\ is only about right. Measured over 480,000 systems made with a known null
+\ space, three in four with 2^40 between columns, three in eight with some
+\ parallel to within 2^-10: none of 690,000 unknowns of one value was taken
+\ for free. 13 of 14 million free ones were taken for not, each in a system
+\ with both; with columns of like size none came within 2^13 of that.
 \ A and b are each scaled by the power of 2 that brings the largest entry
 \ into [1, 2), so no square overflows; what remains of a column at 2^-400
 \ of the longest or less counts as 0, so no square that counts underflows.
@@ -74,9 +88,11 @@ STRUCTURE factor DERIVE addr
    FIELD height n
    FIELD width n
    FIELD rank n
+   FIELD least r          \ what of a column counts as 0 for its size
    FIELD places ^n        \ the column that stands at a place
    FIELD left ^r          \ the length that remains of a column
    FIELD taken ^r         \ that length when last taken from the cells
+   FIELD change ^r        \ what rounding and FORGET make of it
    FIELD noise ^r
    FIELD tau ^r           \ a reflection is 1 - tau v v', v's head 1
    FIELD sum ^r           \ v' times the cells right of v
@@ -145,7 +161,8 @@ private
    f FACTOR-WIDTH @ 0 ?do
       i f FACTOR-PLACES @ i cells + !
       f 0 i TAKE-LENGTH
-      f FACTOR-LEFT @ i NTH@ part f* f FACTOR-NOISE @ i NTH !
+      f FACTOR-LEFT @ i NTH@ part f* {: noise:r :}
+      noise f FACTOR-CHANGE @ i NTH !  noise f FACTOR-NOISE @ i NTH !
    loop ;
 
 \ The place from k on of the longest remaining column, the first of equals.
@@ -159,7 +176,9 @@ private
 : FORGET ( ^factor n n -- )
    {: f:^ k:n col:n :}
    f FACTOR-HEIGHT @ k ?do 0.0 f i col AT ! loop
-   0.0 f FACTOR-LEFT @ col NTH ! ;
+   f FACTOR-LEFT @ col NTH {: left:^ :}
+   f FACTOR-CHANGE @ col NTH {: change:^ :}
+   left @ 2.0 f* change @ f+ change !  0.0 left ! ;
 
 \ Makes 0 what remains from row k down of each column no longer than its
 \ noise or than least: left in R2, it could outweigh a shorter column's
@@ -182,6 +201,7 @@ private
    f FACTOR-HEIGHT @ 0 ?do f i a AT f i b AT SWAP-REALS loop
    f FACTOR-LEFT @ a NTH  f FACTOR-LEFT @ b NTH  SWAP-REALS
    f FACTOR-TAKEN @ a NTH  f FACTOR-TAKEN @ b NTH  SWAP-REALS
+   f FACTOR-CHANGE @ a NTH  f FACTOR-CHANGE @ b NTH  SWAP-REALS
    f FACTOR-NOISE @ a NTH  f FACTOR-NOISE @ b NTH  SWAP-REALS
    f FACTOR-PLACES @ a cells + {: p:^ :}
    f FACTOR-PLACES @ b cells + {: q:^ :}
@@ -250,10 +270,11 @@ private
 \ Factors f. bound is the part of its longest column that counts as 0.
 : FACTORED ( ^factor r -- )
    {: f:^ bound:r :}
-   f START-COLUMNS  0 f FACTOR-RANK !
+   f START-COLUMNS  0 f FACTOR-RANK !  0.0 f FACTOR-LEAST !
    f FACTOR-WIDTH @ 0= if exit then
    f FACTOR-LEFT @ f 0 LONGEST NTH@
    bound 1.0 -400 FMATH:LDEXP FMATH:FMAX f* {: least:r :}
+   least f FACTOR-LEAST !
    f FACTOR-HEIGHT @ f FACTOR-WIDTH @ min 0 ?do
       f i least FORGET-NOISE
       f i LONGEST {: p:n :}
@@ -328,6 +349,7 @@ private
    width CARVE swap >INDICES f FACTOR-PLACES !
    width CARVE swap f FACTOR-LEFT !
    width CARVE swap f FACTOR-TAKEN !
+   width CARVE swap f FACTOR-CHANGE !
    width CARVE swap f FACTOR-NOISE !
    width CARVE swap f FACTOR-TAU !
    width CARVE swap f FACTOR-SUM ! ;
@@ -337,7 +359,7 @@ public
 \ How many cells a system of m rows and n columns takes.
 : ROOM ( n n -- n )
    {: m:n n:n :}
-   m n * 2 *  m n min m * +  m 9 * +  n 8 * + ;
+   m n * 2 *  m n min m * +  m 10 * +  n 9 * + ;
 
 \ Makes sys a system of m rows and n columns, A and b 0, in the caller's
 \ space, which holds ROOM cells or more, is the caller's to keep, and is
@@ -470,5 +492,49 @@ public
 \ others making up for it.
 : PIVOT-COLUMN ( ^system n -- n )
    cells swap SYSTEM-BY-COLUMN FACTOR-PLACES @ + @ ;
+
+private
+
+: PLACE-OF ( ^system n -- n )
+   {: sys:^ col:n :}
+   0 begin sys over PIVOT-COLUMN col <> while 1+ repeat ;
+
+\ The first rank cells of y become those of T's transpose's solution for them.
+: BACK-ACROSS ( ^factor ^r -- )
+   {: f:^ y:^ :}
+   f FACTOR-RANK @ {: r:n :}
+   r 0 ?do
+      y i NTH@ f i i AT @ f/ {: x:r :}
+      x y i NTH !
+      y i 1+ NTH  f i i 1+ AT  x fnegate  r i 1+ -  ADD-TIMES
+   loop ;
+
+: SQUARED ( ^r n -- r ) {: a:^ n:n :} a a n DOT ;
+
+\ |E w|, w's cells in the columns' pivot order.
+: DOUBT ( ^factor ^r -- r )
+   {: f:^ w:^ :}
+   0.0 f FACTOR-WIDTH @ 0 ?do
+      {: sum:r :}
+      f FACTOR-CHANGE @ i NTH@ f FACTOR-LEAST @ f+ w i NTH@ f* {: part:r :}
+      part part sum fma
+   loop fsqrt ;
+
+public
+
+\ After SOLVE: whether the unknown of a column is free, so that x's of the
+\ same residual give it different values. SOLVE's other answers stay.
+: FREE? ( ^system n -- bool )
+   {: sys:^ col:n :}
+   sys SYSTEM-BY-COLUMN {: f:^ :}
+   sys SYSTEM-PLACED @ {: w:^ :}
+   f FACTOR-RANK @ f FACTOR-WIDTH @ {: r:n n:n :}
+   sys col PLACE-OF {: p:n :}
+   w n CLEAR  1.0 w p NTH !
+   r 0 ?do f r 1- i - w REFLECT-ROW loop
+   f w BACK-ACROSS  w r SQUARED fsqrt {: reach:r :}
+   w r NTH n r - SQUARED {: own:r :}
+   w r CLEAR  r 0 ?do f i w REFLECT-ROW loop
+   own  reach f w DOUBT f*  f> ;
 
 ;package

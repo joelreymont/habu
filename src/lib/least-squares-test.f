@@ -8,11 +8,12 @@
 \ bits, scaled. Then 2,000 random systems up to 60 by 60 with a rank made,
 \ 2^-20 to 2^20 between columns, one in two with columns parallel to within
 \ 2^-10: each entry is exact, so the rank and the vectors A takes to 0 are
-\ too. For each the rank is the made one; the pivot rows and columns are a
-\ permutation each, and the first of them a square system of full rank; the
-\ residual is b - A x; and A'r and x's
-\ product with each vector A takes to 0 are 0, each within the bound at
-\ WITHIN. Each rejection by its code.
+\ too. For each the rank is the made one; the free unknowns are those some
+\ vector A takes to 0 reaches; the pivot rows and columns are a permutation
+\ each, and the first of them a square system of full rank; the residual is
+\ b - A x; and A'r and x's product with each vector A takes to 0 are 0, each
+\ within the bound at WITHIN. 2,000 sparse ones for the rank and the free
+\ unknowns. Each rejection by its code.
 require src/lib/test/assert.f
 require src/lib/least-squares.f
 require src/lib/fmath.f
@@ -122,6 +123,43 @@ create NOTHING  0 , 0 , 0 , 1 ,
    S 0 PIVOT-ROW 3 T<>  S 1 PIVOT-ROW 3 T<>
    S 0 PIVOT-COLUMN 2 T<>  S 1 PIVOT-COLUMN 2 T<> ;
 
+\ The free unknowns, an unknown in each bit.
+: FREE-BITS ( n -- n )
+   {: n:n :}
+   0 n 0 ?do S i FREE? if 1 i lshift or then loop ;
+
+: FREED-OF ( ^n n -- )
+   {: t:^ want:n :}
+   t 0 0 LOAD drop  S 0.0 SOLVE drop
+   t 1 WORD@ FREE-BITS want T= ;
+
+\ The second unknown moves 2^-40 for the first's 1, but it moves.
+create LOPSIDED  1 , 2 , 1 , 1 ,  1 , 1 LONG ,  0 ,
+\ The first row alone settles the first unknown, though its column is nearly
+\ all in the second row, which three free ones share.
+create SETTLED  3 , 4 , 3 , 1 ,
+   1 , 0 , 0 , 0 ,  1024 , 128 , 4 , 0 ,  0 , 65536 , 0 , 16384 ,
+   0 , 0 , 0 ,
+
+\ The second unknown moves 2^-31 for the others' 1, by one entry of 2^-30:
+\ free, but not under a stated bound of 2^-20, by which that entry may be 0.
+\ No column is made 0 under it.
+: BESIDE-ROUNDING ( r -- )
+   {: bound:r :}
+   2 3 NEW-S
+   1.0 S 0 0 ENTRY !  1.0 S 0 2 ENTRY !
+   2.0 S 1 1 ENTRY !  1.0 -30 FMATH:LDEXP S 1 2 ENTRY !
+   S bound SOLVE 2 T= ;
+
+: FREES ( -- )
+   s" the free unknowns" T-LABEL
+   LINE-FIT 0 FREED-OF  WIDE 7 FREED-OF  SHORT-OF-RANK 7 FREED-OF
+   ZEROS-IN 15 FREED-OF  PARALLEL 3 FREED-OF  NOUGHT 7 FREED-OF
+   NO-ROWS 3 FREED-OF  NO-COLUMNS 0 FREED-OF  LOPSIDED 3 FREED-OF
+   SETTLED 14 FREED-OF
+   0.0 BESIDE-ROUNDING 3 FREE-BITS 7 T=
+   1.0 -20 FMATH:LDEXP BESIDE-ROUNDING 3 FREE-BITS 5 T= ;
+
 \ The rank of rows 1 1 and 1 1 + 2^e under a bound.
 : TWIN-RANK ( n r -- n )
    {: e:n bound:r :}
@@ -173,6 +211,7 @@ variable M#
 variable N#
 variable RANK#
 variable PAIRED
+variable SPARSE
 TYPED-VARIABLE WORST r
 
 : A-AT ( n n -- ^r ) swap MOST * + A ;
@@ -187,10 +226,12 @@ TYPED-VARIABLE WORST r
       p @ q @ p ! q !
    loop ;
 
-\ Row or column k of a factor: the unit one, else drawn from -3 to 3.
+\ Row or column k of a factor: the unit one, else drawn from -3 to 3, five
+\ in six of a sparse one 0, so that some unknowns have one value.
 : DRAW-FACTOR ( n n -- n )
    {: k:n unit:n :}
    k RANK# @ < if k unit = if 1 else 0 then exit then
+   SPARSE @ 0<> if 0 5 PROP:BETWEEN 0<> if 0 exit then then
    -3 3 PROP:BETWEEN ;
 
 \ L U's entry.
@@ -210,7 +251,9 @@ TYPED-VARIABLE WORST r
    1 MOST PROP:BETWEEN M# !  1 MOST PROP:BETWEEN N# !
    0 M# @ N# @ min PROP:BETWEEN RANK# !  0 1 PROP:BETWEEN PAIRED !
    [: ROW-PLACE ;] M# @ SHUFFLE  [: COLUMN-PLACE ;] N# @ SHUFFLE
-   N# @ 0 ?do -20 20 PROP:BETWEEN i SHIFT ! loop
+   N# @ 0 ?do
+      SPARSE @ 0= if -20 20 PROP:BETWEEN else 0 then i SHIFT !
+   loop
    M# @ 0 ?do RANK# @ 0 ?do j i DRAW-FACTOR j i L-AT ! loop loop
    N# @ 0 ?do RANK# @ 0 ?do j i DRAW-FACTOR i j U-AT ! loop loop
    M# @ 0 ?do N# @ 0 ?do
@@ -284,13 +327,26 @@ TYPED-VARIABLE WORST r
    k col = if 1 exit then
    k RANK# @ < if k col U-AT @ negate else 0 then ;
 
+\ The same of the vector L U with its pairs takes to 0.
+: PAIR-ENTRY ( n n -- n )
+   {: k:n col:n :}
+   k col NULL-ENTRY
+   k 1+ PAIRED? k 1+ N# @ < and if
+      k 1+ col NULL-ENTRY PAIR-BITS lshift -
+   then ;
+
 : NULL! ( n -- )
    {: col:n :}
+   N# @ 0 ?do i col PAIR-ENTRY s>f i PUT-NULL loop ;
+
+\ Whether some vector A takes to 0 reaches column col before the shuffle.
+: REACHED? ( n -- bool )
+   {: col:n :}
+   false N# @ RANK# @ ?do col i PAIR-ENTRY 0<> or loop ;
+
+: FREE-ONES ( -- )
    N# @ 0 ?do
-      i col NULL-ENTRY
-      i 1+ PAIRED? i 1+ N# @ < and if
-         i 1+ col NULL-ENTRY PAIR-BITS lshift -
-      then s>f i PUT-NULL
+      S i COLUMN-PLACE @ FREE? i REACHED? xor 0= TTRUE
    loop ;
 
 : W-LENGTH ( -- r )
@@ -327,6 +383,7 @@ TYPED-VARIABLE WORST r
    DRAW FILL-S
    S 0.0 SOLVE RANK# @ T=
    N# @ 0 ?do S i SOLUTION i X ! loop
+   FREE-ONES
    REACH B-LENGTH f+ {: terms:r :}
    terms RESIDUALS  terms SQUARE-TO-COLUMNS
    FILL-TRANSPOSE  W 0.0 SOLVE RANK# @ T=
@@ -334,9 +391,18 @@ TYPED-VARIABLE WORST r
 
 : RANDOMS ( -- )
    s" random systems" T-LABEL
-   20261230 PROP:SEED!  0.0 WORST !
+   20261230 PROP:SEED!  0.0 WORST !  0 SPARSE !
    2000 0 ?do RANDOM loop
    WORST @ 1.0 f<= TTRUE ;
+
+\ Sparse ones, where about one unknown in 17 has one value beside free ones.
+\ Their columns are of like size: with 2^40 between them a free unknown can
+\ be lost in rounding (least-squares.f, Free unknowns). The seed is one whose
+\ systems need both FORGET's part and the bound entries of w.
+: SPARSES ( -- )
+   s" random sparse systems" T-LABEL
+   7 PROP:SEED!  1 SPARSE !
+   2000 0 ?do DRAW FILL-S  S 0.0 SOLVE RANK# @ T=  FREE-ONES loop ;
 
 \ ---- rejections
 
@@ -359,7 +425,7 @@ TYPED-VARIABLE WORST r
 public
 
 : RUN ( -- )
-   T-RESET EXACTS NAMED TWINS SCALES RANDOMS REJECTIONS T-REPORT ;
+   T-RESET EXACTS NAMED FREES TWINS SCALES RANDOMS SPARSES REJECTIONS T-REPORT ;
 
 ;package
 
