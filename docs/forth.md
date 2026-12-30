@@ -2502,12 +2502,13 @@ answers alike.
 
   Write `if CHILD-MAIN then`: the rest of the definition runs only on paths that
   can return. `execute` of a `[: … ;]` literal or a tick `['] W` whose body
-  never returns ends the branch the same way, and so do `finally` when its
-  body or cleanup never returns and `catch` when its body dies (a `throw`
-  returns to `catch`). The checker follows the literal itself through stack
-  words and locals of one definition; a word's result, a `then` joining two
-  different literals and a cell carried into a loop are quotations that may
-  return. A call to a word whose result row its inputs name only as
+  never returns ends the branch the same way, and so does `finally` when its
+  body or cleanup never returns, since after a throw it throws again; `catch`
+  returns even when its body never does, since a fault or an overflow in the
+  body returns to it as a `throw` does. The checker follows the literal itself
+  through stack words and locals of one definition; a word's result, a `then`
+  joining two different literals and a cell carried into a loop are quotations
+  that may return. A call to a word whose result row its inputs name only as
   quotations' outputs, such as `MEM:WITH-BYTES`'s
   `( … [ R ^u8 NUMBER:alloc-byte-len -- S ] -- S )`, ends the branch when each of
   those quotations is such a literal: `[: REJECT-SCOPE ;] MEM:WITH-BYTES ;`

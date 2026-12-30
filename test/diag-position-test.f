@@ -4000,15 +4000,18 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    3 5 27 177 182 CATCH-AT
    4 6 23 212 217 CATCH-AT
    s" E-STALE-READ" s" :5:33" 70 LOADED-AT
-   s" and which throws nothing" T-LABEL
+   \ DD dies after LATE, which the check cannot follow; a fault in DD returns to
+   \ the catch as a throw does, so the catch leaves DD's input and its code.
+   s" and which throws nothing: the catch returns, so its code is on the stack" T-LABEL
    s" drop 7" CATCH-LINES
    s" : D ( n -- ) [: DD ;] catch ;" SB-APPEND LF+
    s" catch-left-returns.f" FIXTURE!
-   s" --verify-only" 0 CHECK-EXIT
+   s" --verify-only" CHECK
    GJA-LINE# @ 5 T=
    3 5 27 171 176 CATCH-AT
-   4 6 23 206 211 CATCH-AT
-   s" " 0 LOADED
+   4 s" code" s" E-MISMATCH" FIELD=
+   4 s" catch" 6 23 206 211 AT
+   s" E-MISMATCH" s" :6:23" 70 LOADED-AT
    s" a catch of a literal that runs such a body only by a later RECURSE" T-LABEL
    MADE-LINES
    s" : X ( -- ) MADE drop ;" SB-APPEND LF+
@@ -4100,7 +4103,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    GJA-LINE# @ 3 T=
    2 s" 1" 4 21 130 131 MAYDIE-AT
    s" E-DEAD-CODE" s" :4:21" 70 LOADED-AT
-   s" a token after a call of a catch that may never return" T-LABEL
+   \ A catch returns even when its body never does, so the token after C9 runs.
+   s" a token after a call of a catch whose body may never return" T-LABEL
    MADE-THEN-DIES
    s" : LATE ( n -- n ) MADE ;" SB-APPEND LF+
    s\" : DD ( n -- ) LATE drop s\" x\" 1 die ;" SB-APPEND LF+
@@ -4108,11 +4112,10 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : E ( n -- n ) C9 drop ;" SB-APPEND LF+
    s" maydie-catch.f" FIXTURE!
    s" --verify-only" 0 CHECK-EXIT
-   GJA-LINE# @ 5 T=
+   GJA-LINE# @ 4 T=
    2 s" drop" 4 20 112 116 MAYDIE-AT
    3 5 28 158 163 CATCH-AT
-   4 s" drop" 6 19 184 188 MAYDIE-AT
-   s" E-DEAD-CODE" s" :6:19" 70 LOADED-AT ;
+   s" " 0 LOADED ;
 
 \ The load decides a 0 handed to DV or passed on to it: the check cannot follow
 \ MADE. It judges W (no load marks a type variable) and SU (ST stores first).

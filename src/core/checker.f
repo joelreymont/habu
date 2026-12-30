@@ -10860,8 +10860,9 @@ variable UNSEEN           \ a token that leaves the rest of the body to the run
 : UNCK-RAISE ( -- )
    PIN-OPEN? IF -1 UNCK ! THEN ;
 
-\ A name a rendering statement may define, or a catch only the run knows to return,
-\ leaves the definition to the run only while no failure is pinned: a pinned one decides it.
+\ A name a rendering statement may define, or a join whose two paths may both have
+\ ended (MAY-JOIN), leaves the definition to the run only while no failure is pinned:
+\ a pinned one decides it.
 : UNSEEN-RAISE ( -- )
    PIN-OPEN? IF -1 UNSEEN ! THEN
    UNCK-RAISE ;
@@ -31505,8 +31506,8 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variable CLOSED-LIT-MARK
 
 : RSCATCH
-   \ Catchable `throw` is not process no-return. `die` remains separate
-   \ no-return metadata because it cannot be recovered by a quotation catch.
+   \ A catch returns even when its body never does, `die` included: a fault or
+   \ an overflow in the body returns to the catch as a `throw` does.
    DCUR @ ROW-NORET? {: noret:bool :}
    DCUR @ {: pre:n :}
    pre TOP-OWN? {: mine:bool :}
@@ -31524,10 +31525,8 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
    QTT @ TAG T-QUOT = IF
      QTT @ QUOT-APPLY-INST QTT !
      QTT @ Q>DIN QUOT-TAIL-OWN?  QTT @ Q>RIN QUOT-TAIL-OWN?
-     noret  own Q>XHAS 0=  and {: dead:bool :}
      QTT @ Q>FACTS CTL-OPAQUE and 0 <> IF DW-CATCH LEFT-CALL! THEN
-     dead 0=
-   ELSE RES-FALSE RES-FALSE RES-TRUE THEN {: dmine:bool rmine:bool returns:bool :}
+   ELSE RES-FALSE RES-FALSE THEN {: dmine:bool rmine:bool :}
    QTT @ TAG T-QUOT = IF
      mine 0= IF FLOW-LEFT FLOW-ROLE !  QTT @ INH-CHARGE  0 FLOW-ROLE ! THEN
      QUOT-WINDOW
@@ -31555,9 +31554,7 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
         QTT @ Q>DIN CALL-DIN !  QTT @ Q>DOUT CALL-DOUT !  -1 CALL-DIN-N !  -1 CALL-DOUT-N !
         CALL-FREEZE
      THEN
-     noret IF
-        returns 0= IF TOKEN-DEAD! THEN
-     ELSE split reshape or IF
+     noret 0= IF split reshape or IF
         CATCH-RESHAPE-REJECT
      ELSE fit 0=  miss 0= and IF   \ this unify would type miss's outputs from the live row
         DCUR @ QTT @ Q>DOUT  CATCH-MEET nip {: fits:bool :}
@@ -31577,7 +31574,7 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
      RCUR @ CWIN-RTERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS RCUR !
      \ Normal output loss is per occurrence, including when this quotation
      \ has no exceptional edge of its own. Only consumed-input loss is shared.
-     OK @ 0 <> returns and IF
+     OK @ IF
         noret IF 0 ELSE QTT @ Q>ROUT THEN {: nr:n :}
         split IF
            \ a throw leaves the input row's depth, the output's cells off the stack
@@ -31600,20 +31597,15 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
         THEN THEN
         RCUR @ nr RCUR @ CWIN-RTERMS @ own Q>XRMASK own Q>XHAS ropen ifloor imark ROW-STALE-TOP RCUR !
      THEN
-     \ Only a throw the walk did not see gets past this catch; the catch's own
-     \ failure decides the body first.
-     returns 0=  QTT @ Q>FACTS CTL-OPAQUE and 0 <> and  OK @ and IF UNSEEN-RAISE THEN
    ELSE QTT @ TAG T-VAR =  QTT @ OPAQUE-XT? or IF
      \ Opaque xt, as RSEXEC judges it: catching it launders whatever the xt does
      \ past the checker just as executing it would.
      0 OK !  -1 CATCH-OPAQUE !
    ELSE QTT @ XT-MISMATCH THEN THEN
-   returns IF
-      1 MK-CON DCUR @ MK-PUSH {: status:n :}
-      CP-CODE CATCH-N @ REC-IX @ 0 CP-NEW status P-PROOF!
-      QUOT-LOSS @ status P-LOST!
-      status DCUR !
-   THEN ;
+   1 MK-CON DCUR @ MK-PUSH {: status:n :}
+   CP-CODE CATCH-N @ REC-IX @ 0 CP-NEW status P-PROOF!
+   QUOT-LOSS @ status P-LOST!
+   status DCUR ! ;
 
 \ Cleanup cannot borrow from either the body's input or its result row. Its
 \ own data/return windows must be empty and neutral, unless it never returns.
@@ -31644,11 +31636,8 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
    cpre ROW-QUOT {: cown:n :}   \ a cleanup quotation: the unify held
    cpre ROW-TOP-PROOF {: cpf:n :}
    cmine 0= IF cleanup INH-CHARGE THEN
-   DCUR @ ROW-NORET? {: bdead:bool :}
-   DCUR @ {: bpre:n :}
    RSEXEC
    OK @ 0= IF EXIT THEN
-   bdead bpre ROW-QUOT Q>XHAS 0= and IF EXIT THEN
    \ an open cleanup's row variable binds the whole row the body leaves
    copen IF DCUR @ DCUR @ cpf cleanup ROW-RUN-CUT DCUR ! THEN
    cown Q>XHAS IF DCUR @ RCUR @ THROW-EDGE-ROWS THEN   \ a cleanup borrows nothing: its own entry row
@@ -31690,11 +31679,8 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
    cpre ROW-QUOT {: cown:n :}   \ a cleanup quotation: the unify held
    cpre ROW-TOP-PROOF {: cpf:n :}
    fmine 0= IF finish INH-CHARGE THEN  cmine 0= IF cleanup INH-CHARGE THEN
-   DCUR @ ROW-NORET? {: bdead:bool :}
-   DCUR @ {: bpre:n :}
    RSEXEC
    OK @ 0= IF EXIT THEN
-   bdead bpre ROW-QUOT Q>XHAS 0= and IF EXIT THEN
    \ an open cleanup's or finish's row variable binds the whole row the body leaves
    copen IF DCUR @ DCUR @ cpf cleanup ROW-RUN-CUT DCUR ! THEN
    fopen IF DCUR @ DCUR @ fpf finish ROW-RUN-CUT DCUR ! THEN

@@ -4,8 +4,8 @@
 \ whatever its spelling: a package's own `throw` returns. `execute`,
 \ `finally` and a word whose result row only its quotations' outputs name end
 \ it when the quotation cells they take hold `[: … ;]` literals or ticks of
-\ words that never return; `catch` only when its literal never throws either, as a throw
-\ returns to it. The fact rides on the cell, so a word's result, a join of
+\ words that never return; `catch` never, as a throw, a fault and an overflow
+\ return to it. The fact rides on the cell, so a word's result, a join of
 \ two different literals and a cell carried into a loop do not carry it.
 
 require src/lib/prelude.f
@@ -196,18 +196,26 @@ s" the dead path throws the code the arm named" T-LABEL
 
 \ ---- 5. a cell holding a never-returning literal ends the path ---------------
 \ The fact is on the cell `[: ;]` pushed, not its type: a value sharing only a
-\ term with it returns. Each candidate declares one more value than it leaves.
+\ term with it returns. Each candidate declares one more value than it leaves,
+\ so a path that goes on is rejected.
 s" a literal straight to execute ends the path" T-LABEL
 s" DN-A ( -- n ) [: 5 throw ;] execute" CHECK-QUIET-CANDIDATE! -1 T=
 
-s" a dying literal straight to catch ends the path" T-LABEL
-s\" DN-B ( -- n n ) [: s\q x\q 3 die ;] catch" CHECK-QUIET-CANDIDATE! -1 T=
+\ A fault or an overflow in the body returns to `catch` as a throw does.
+s" a dying literal straight to catch returns its code: the path goes on" T-LABEL
+s\" DN-B ( -- n n ) [: s\q x\q 3 die ;] catch" CHECK-QUIET-CANDIDATE! 0 T=
 
 s" a literal straight to finally as the body ends the path" T-LABEL
 s" DN-C ( -- n ) [: 5 throw ;] [: ;] finally" CHECK-QUIET-CANDIDATE! -1 T=
 
 s" a literal straight to finally as the cleanup ends the path" T-LABEL
 s" DN-D ( -- n ) [: ;] [: 5 throw ;] finally" CHECK-QUIET-CANDIDATE! -1 T=
+
+\ A fault in a body that never returns runs the cleanup, whose throw reaches the
+\ catch: the cell the caught body dropped before the `finally` is stale. DN-Y
+\ declares the cells the catch leaves, and is rejected for leaving the stale one.
+s" a cleanup's throw after a body that never returns is a throw edge" T-LABEL
+s\" DN-Y ( n -- n n ) [: drop [: s\q x\q 3 die ;] [: 5 throw ;] finally ;] catch" CHECK-QUIET-CANDIDATE! 0 T=
 
 s" the fact follows dup" T-LABEL
 s" DN-E ( -- n ) [: 5 throw ;] dup drop execute" CHECK-QUIET-CANDIDATE! -1 T=
