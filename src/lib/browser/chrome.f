@@ -588,14 +588,16 @@ FSM:DEFINE WAITS ( ^state ) wait look
 : SPAWNED? ( ^state -- bool )
    STATE-PHASE @ construct phase spawned PHASE-EQ ;
 
-\ No reply within the limit, stated on the throw and not logged: callers go
-\ on from it. Before any SEND got its reply, the launch failed and the text
-\ holds Chrome's last output.
-: SILENT ( ^state str -- )
-   {: s:^ method:str :}
-   s" no reply within the time limit" {: why:str :}
-   s SPAWNED? if s why TOLD else why then {: told:str :}
-   method told E-FS-TIMEOUT STATED ;
+\ No reply within the limit, its milliseconds stated on the throw and not
+\ logged: callers go on from it. Before any SEND got its reply, the launch
+\ failed and the text holds Chrome's last output.
+: SILENT ( ^state str ms -- )
+   {: s:^ method:str limit:ms :}
+   s SPAWNED? if s s" " TOLD else s" " then {: told:str :}
+   REASON:OPEN  s" CHROME: " REASON:APPEND  method REASON:APPEND
+   s" : no reply within " REASON:APPEND  limit MS>N FMT:INT$ REASON:APPEND
+   s"  ms" REASON:APPEND  told REASON:VISIBLE
+   E-FS-TIMEOUT REASON:STOP ;
 
 \ Whether the params object's sessionId is the string.
 : NAMES? ( JSON:reader str -- JSON:reader bool )
@@ -670,10 +672,10 @@ FSM:DEFINE WAITS ( ^state ) wait look
 
 \ Reads until the reply to the last command, queueing events; any other
 \ reply, as the late one to a SEND that ran out of time, is dropped.
-: AWAIT ( ^state str str -- str )
-   {: s:^ sid:str method:str :}
+: AWAIT ( ^state str str ms -- str )
+   {: s:^ sid:str method:str limit:ms :}
    begin
-      s RECEIVE 0= if s method SILENT then
+      s RECEIVE 0= if s method limit SILENT then
       s STATE-REPLY-ID @ s STATE-ID @ <>
    while
       s STATE-REPLY-ID @ 0< if s sid method QUEUED else s DROP-SPENT then
@@ -860,13 +862,13 @@ public
 
 \ Sends method and params object to the session, the browser's when empty;
 \ the result within ms, borrowed until the next call. No reply within ms
-\ throws E-FS-TIMEOUT, its reason naming the method, and leaves the Chrome
-\ usable; a command Chrome answers with an error throws E-COMMAND, its reason
-\ naming the method and Chrome's message, and so does one whose session
-\ detaches, or whose target crashes, before its reply, its reason naming the
-\ method and the detach or the crash; one whose session's detach, or its
-\ target's crash with no reload after it, was read but not yet answered by
-\ EVENT is not written.
+\ throws E-FS-TIMEOUT, its reason naming the method and ms, and leaves the
+\ Chrome usable; a command Chrome answers with an error throws E-COMMAND, its
+\ reason naming the method and Chrome's message, and so does one whose
+\ session detaches, or whose target crashes, before its reply, its reason
+\ naming the method and the detach or the crash; one whose session's detach,
+\ or its target's crash with no reload after it, was read but not yet
+\ answered by EVENT is not written.
 \ Neither logs a line: the caller that ends on it logs. A command Chrome does
 \ not take within ms breaks the pipe: E-CLOSED, logged, its reason naming the
 \ pipe.
@@ -885,7 +887,7 @@ public
    s SETTLE
    s v VEC:BYTES method UNENDED
    s deadline POST
-   s v VEC:BYTES method AWAIT ;
+   s v VEC:BYTES method limit AWAIT ;
 
 \ Writes method and params object to the session, the browser's when empty,
 \ within ms, and answers without awaiting the reply, which is dropped when it

@@ -854,16 +854,18 @@ SUITE chrome
    src/lib/browser/chrome-test.f
 ;SUITE
 
-\ CLEARANCE:CLEAR against a local server: an open page, also after a Chrome
-\ launch slower than the limit, a challenge cleared once navigator.webdriver
-\ reads false and its cookie lines as curl sends them, a service worker's
-\ challenge and its request, a navigation a service worker answers, one held
-\ to the limit, a checkbox in a challenge's cross-site frame ticked once,
-\ cleared when its trusted click clears the challenge and held when it
-\ stands, a site that answers nothing, a crash and a refused navigation, and
-\ nothing of Chrome left after each; and the STAGES table equal to
-\ spec/ClearanceTable.tla. Chrome is a suite requirement (docs/bootstrap.md
-\ "Requirements").
+\ CLEARANCE:CLEAR against a local server: an open page, the limit starting at
+\ the navigation, a challenge cleared once navigator.webdriver reads false
+\ and its cookie lines as curl sends them, a service worker's challenge and
+\ its request, a navigation a service worker answers, one held to the limit,
+\ a checkbox in a challenge's cross-site frame ticked once, cleared when its
+\ trusted click clears the challenge and held when it stands, a site that
+\ answers nothing, a crash and a refused navigation, and nothing of Chrome
+\ left after each; the cases held to the limit step CLEAR's machine to the
+\ limit's transition, those with a limit of 0 end in Page.navigate's wait,
+\ and every other runs with no limit, so no clock decides a case; and the
+\ STAGES table equal to spec/ClearanceTable.tla. Chrome is a suite
+\ requirement (docs/bootstrap.md "Requirements").
 SUITE clearance
    src/lib/browser/clearance-test.f
 ;SUITE

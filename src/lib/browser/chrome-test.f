@@ -599,7 +599,7 @@ TYPED-VARIABLE CUR2 JSON:cursor
    s" a method Chrome rejects logs no line" T-LABEL
    err s" Habu.unknown" STR:CONTAINS? TFALSE
    s" a SEND past its limit logs no line" T-LABEL
-   err s" no reply within the time limit" STR:CONTAINS? TFALSE
+   err s" no reply within" STR:CONTAINS? TFALSE
    code 0<> if code throw then ;
 
 : DEAF$ ( -- str ) DEAF DEAF-U @ >str ;

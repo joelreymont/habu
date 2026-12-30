@@ -3,7 +3,8 @@
 \* CHROME's pipe (src/lib/browser/chrome.f). CLEAR's side is the STAGES table
 \* as MOVE steps it on each cue, the request records (req: known, sent, hops;
 \* FIND-REQ) that WILL, SENT and ANSWER keep, DECIDE and SETTLED, and the
-\* deadline set just before Page.navigate (FOLLOW) that STEP reads first.
+\* deadline set just before Page.navigate (GO) that the loop reads between
+\* STEPs (DRIVE, LIMIT).
 \* Chrome's side is free: Page.navigate's reply, main-frame navigations with
 \* their hops' events in any order CDP allows, the page's crash or detach,
 \* events CLEAR ignores, a challenge's checkbox shown in a frame, and time
@@ -16,10 +17,16 @@
 \* deadline answers held. A look that finds no box, a shown box missed as
 \* its frame's command erred included, moves nothing; any other error of a
 \* look's command, and any error of a tick's, throws. The look's and the
-\* tick's commands are one step, and the deadline passing during them is
-\* Tick's step after it: STEP reads the deadline next. When a look is due is
-\* free; EVENT's false before the deadline, at a look's time, moves nothing,
-\* as the next STEP looks.
+\* tick's commands are one step; the deadline passing during them passed
+\* before the STEP that next waits on EVENT (The deadline). When a look is
+\* due is free; EVENT's false moves nothing but in refused, where it is the
+\* expired cue.
+\*
+\* The deadline. The loop reads it after each STEP that waited on EVENT,
+\* never after a look, so it reads it before the next EVENT, as Expire does.
+\* A deadline that passed before or during that STEP, which CLEAR cannot tell
+\* from one that passed after it, is Tick's step after that STEP: the event
+\* the STEP read, one an earlier command's wait queued included, moves first.
 \*
 \* Messages. Chrome writes one message at a time onto the pipe (pipe) and
 \* CLEAR's reader takes it. More waiting in the pipe changes nothing CLEAR
@@ -77,7 +84,7 @@
 \* Constants are TRUE in the code; each FALSE is a mutant (README).
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS DeadlineFirst, \* STEP reads the deadline before EVENT waits
+CONSTANTS DeadlineFirst, \* the loop reads the deadline before the next EVENT
           ClearWait,     \* EVENT's false before the deadline moves nothing but in refused
           CrashCue,      \* ON-EVENT moves on Inspector.targetCrashed
           LastHopCheck,  \* LAST-HOP? asks for the last hop's lines
@@ -359,8 +366,8 @@ NavLate ==
     /\ Throw(reqs)
     /\ UNCHANGED <<late, chromeV, planV>>
 
-\* STEP: the deadline first, then one EVENT. Mutant: no deadline
-\* check, so EVENT runs past the deadline while events keep coming.
+\* The loop's read of the deadline before the next EVENT (LIMIT). Mutant: no
+\* deadline read, so EVENT runs past the deadline while events keep coming.
 Expire ==
     /\ pc = "loop"
     /\ DeadlineFirst /\ late
@@ -497,10 +504,10 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(Clear) /\ WF_vars(Event) /\ WF_vars(Tic
 (* ---- Properties                                                         *)
 
 \* Every run ends, returned or thrown, once time reaches the deadline, which
-\* STEP reads first, and each command's wait ends within its limit: CLEAR's
-\* steps, EVENT's on its own, and time are fair, Chrome's are not. Mutants
-\* DeadlineFirst and ExpiredThrows fail it, the latter as a run that only
-\* stutters, which no fairness forces on.
+\* the loop reads before each EVENT, and each command's wait ends within its
+\* limit: CLEAR's steps, EVENT's on its own, and time are fair, Chrome's are
+\* not. Mutants DeadlineFirst and ExpiredThrows fail it, the latter as a run
+\* that only stutters, which no fairness forces on.
 Ends == <>(pc \in Over)
 
 \* held only from challenged or ticked at the deadline. Mutant ClearWait

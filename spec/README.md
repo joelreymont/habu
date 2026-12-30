@@ -2525,7 +2525,8 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/Agent-free.cfg spec/Agent.
 `Clearance.tla` models one CLEAR (`src/lib/browser/clearance.f`) with the
 Chrome it drives over CHROME's pipe: its STAGES table as MOVE steps it on each
 cue, the request records WILL, SENT and ANSWER keep, DECIDE and SETTLED, the
-deadline set just before Page.navigate that STEP reads first, and the look:
+deadline set just before Page.navigate that the loop reads after each STEP
+that waited on EVENT, and so before the next EVENT, and the look:
 before the deadline, in any stage, STEP may look for a checkbox in the page's
 frames, and a box it finds is the cue box, which in challenged ticks it with
 the mouse and moves to ticked, where a plain answer decides cleared and the
@@ -2570,8 +2571,8 @@ It finds 35,554 distinct states, depth 25, in seconds. A pass ends "Model
 checking completed. No error has been found."
 
 Six mutants, each a cfg with one constant made FALSE, must fail:
-`Clearance-deadline.cfg` (DeadlineFirst), a STEP that waits on EVENT without
-reading the deadline first, so events that keep coming keep the run going,
+`Clearance-deadline.cfg` (DeadlineFirst), a loop that waits on EVENT without
+reading the deadline before it, so events that keep coming keep the run going,
 violates Ends, on a cycle in which Chrome writes noise and EVENT reads it;
 `Clearance-stays.cfg` (ExpiredThrows), the expired cue in waiting, refused or
 decided staying instead of throwing, violates Ends, on a run that only

@@ -949,17 +949,35 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    s construct stage refused STAGE? if 0 >MS exit then
    s STATE-DEADLINE @ s STATE-LOOK @ min TIME:LEFT ;
 
-\ A wait that ends with no event at a look's time moves nothing: the next
-\ STEP looks.
-: STEP ( ^state -- )
+\ A look when one is due, else one EVENT: true when it waited on EVENT, after
+\ which DRIVE may take the limit. A wait that ends with no event moves nothing
+\ but once the navigation was refused, when it is the expired cue.
+: STEP ( ^state -- bool )
    {: s:^ :}
-   s STATE-DEADLINE @ mono-ns <= if s construct cue expired MOVE exit then
-   s DUE? if s LOOK exit then
+   s DUE? if s LOOK false exit then
    s STATE-CHROME @ s WAIT CHROME:EVENT
    {: sid:str method:str params:str ok:bool :}
-   ok if s sid method params ON-EVENT exit then
-   s DUE? if exit then
-   s construct cue expired MOVE ;
+   ok if s sid method params ON-EVENT true exit then
+   s construct stage refused STAGE? if s construct cue expired MOVE then
+   true ;
+
+\ The limit's transition: the expired cue.
+: EXPIRE ( ^state -- ) construct cue expired MOVE ;
+
+\ The limit taken once the deadline has passed in a run not done.
+: LIMIT ( ^state -- )
+   {: s:^ :}
+   s construct stage done STAGE? if exit then
+   s STATE-DEADLINE @ mono-ns <= if s EXPIRE then ;
+
+\ STEP until done, the limit taken only after a STEP that waited on EVENT:
+\ the event it read, one an earlier command's wait queued included, moves
+\ before the limit.
+: DRIVE ( ^state -- )
+   {: s:^ :}
+   begin s construct stage done STAGE? 0= while
+      s STEP if s LIMIT then
+   repeat ;
 
 
 \ The field, a tab, appended to the vector.
@@ -1061,16 +1079,33 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    s s STATE-REQUEST @ VEC:BYTES FIND-REQ {: r:^ :}
    r REQ-LINES @ VEC:BYTES heads VEC:APPEND ;
 
-: FOLLOW ( ^state str ^VEC:vector<u8> ^VEC:vector<u8> -- outcome )
-   {: s:^ url:str jar:^ heads:^ :}
+\ A record for one CLEAR in the Chrome within the limit, waiting.
+: NEW ( CHROME:chrome ms -- ^state )
+   {: c:CHROME:chrome limit:ms :}
+   STATES-NEW {: s:^ :}
+   c s STATE-CHROME !  limit s STATE-LIMIT !
+   construct stage waiting s STATE-STAGE !
+   s ;
+
+\ The page set up, before the limit starts.
+: SETUP ( ^state -- )
+   {: s:^ :}
    s VECTORS
    s VERSION
-   s PAGE
+   s PAGE ;
+
+\ The limit started, then the page sent to the address.
+: GO ( ^state str -- )
+   {: s:^ url:str :}
    s STATE-LIMIT @ TIME:DEADLINE s STATE-DEADLINE !
    TIME:MONO-NS s STATE-START !
    LOOK-MS >MS TIME:DEADLINE s STATE-LOOK !
-   s url NAVIGATE
-   begin s construct stage done STAGE? 0= while s STEP repeat
+   s url NAVIGATE ;
+
+\ The verdict of a run done, for cleared and open with what carries it
+\ appended.
+: HANDED ( ^state ^VEC:vector<u8> ^VEC:vector<u8> -- outcome )
+   {: s:^ jar:^ heads:^ :}
    s STATE-VERDICT @ MATCH outcome
       held OF ENDOF
       cleared OF s jar heads HAND ENDOF
@@ -1078,11 +1113,16 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    ;MATCH
    s STATE-VERDICT @ ;
 
+: FOLLOW ( ^state str ^VEC:vector<u8> ^VEC:vector<u8> -- outcome )
+   {: s:^ url:str jar:^ heads:^ :}
+   s SETUP
+   s url GO
+   s DRIVE
+   s jar heads HANDED ;
+
 : CLEARING ( CHROME:chrome ms str ^VEC:vector<u8> ^VEC:vector<u8> -- outcome )
    {: c:CHROME:chrome limit:ms url:str jar:^ heads:^ :}
-   STATES-NEW {: s:^ :}
-   c s STATE-CHROME !  limit s STATE-LIMIT !
-   construct stage waiting s STATE-STAGE !
+   c limit NEW {: s:^ :}
    [: s url jar heads FOLLOW ;] [: s FREE ;] finally ;
 
 public

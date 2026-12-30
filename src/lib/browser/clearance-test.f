@@ -17,27 +17,29 @@
 \ the site's. Chrome takes Secure cookies over http from localhost and its
 \ subdomains, which it holds secure contexts.
 \ /open is sent the Accept-Language Chrome makes of the override's,
-\ en-US,en;q=0.9. Chrome started by a script that first sleeps past the limit
-\ still answers /open open: the limit starts at the navigation. /worker
+\ en-US,en;q=0.9. The limit starts at the navigation: a limit of 0, whose
+\ deadline is its start, ends after the page's setup and by the
+\ navigation's start, as CLEAR's record holds them. /worker
 \ answers the 403 with a page that registers a service worker, which asks
 \ for /worker-saw as it starts, then sets cf_clearance and reloads: cleared,
 \ the worker's request naming Chrome, not HeadlessChrome. /answering
 \ registers a service worker that answers the reload itself: CLEAR throws
-\ CHROME:E-COMMAND before the limit, Chrome having sent no headers for that
-\ answer. /held always answers the 403, with no script: held at the limit.
+\ CHROME:E-COMMAND, Chrome having sent no headers for that answer. /held
+\ always answers the 403, with no script: held at the limit.
 \ /quiet reads the request and writes nothing until the case ends: CLEAR
-\ throws CLEARANCE:E-SILENT at the limit, its reason naming Page.navigate.
+\ throws CLEARANCE:E-SILENT at the limit, its reason naming Page.navigate and
+\ the 0 ms its wait was given.
 \ /box answers the 403 with a page that puts a frame from 127.0.0.1, another
 \ site, which Chrome runs in a process of its own, in a closed shadow root;
 \ the frame shows a checkbox in a closed shadow root BOX-MS after it loads,
 \ past one of CLEAR's looks, and each click on it asks /box-click, which
 \ counts it and whether it was trusted. Only a trusted click makes the frame
-\ post to the page, which sets cf_clearance and reloads: CLEAR ticks the box
-\ once and answers cleared, cf_clearance in its cookie lines. /box-stands'
-\ frame never posts: held at the limit, the box clicked once.
+\ post 'ok' to the page, which sets cf_clearance and reloads: CLEAR ticks the
+\ box once and answers cleared, cf_clearance in its cookie lines. /box-stands'
+\ frame never posts 'ok': held at the limit, the box clicked once.
 \ /crashing answers the 403 with a script that fetches /crash, whose handler
 \ SIGKILLs the renderers of Chrome's group: the page crashes, and CLEAR throws
-\ CHROME:E-COMMAND naming the crash, before the limit. /frame-crashing
+\ CHROME:E-COMMAND naming the crash. /frame-crashing
 \ answers the box's 403 with a frame, showing no checkbox, that fills 512 MiB
 \ and fetches /crash-frame, whose handler SIGKILLs the one renderer of
 \ Chrome's group holding more than 256 MiB, the frame's: CLEAR looks no more
@@ -49,15 +51,12 @@
 \ stops, its port is bound by nothing: CLEAR of it throws CHROME:E-NAVIGATE.
 \ After each CLEAR no live process of Chrome's group and no /tmp directory of
 \ its is left.
-\ The cases that time CLEAR run it in a Chrome they open and close themselves
-\ and time it from the page's request to its answer, without Chrome's close,
-\ which a loaded host stretches past any bound. Before the limit is before
-\ LIMIT-MS. A case held to its limit waits a limit of its own instead, past
-\ what must happen before it on a loaded host, and at the limit is nearer its
-\ limit than COMMAND-MS, when a wait the limit did not end would answer: the
-\ half between is the time left for hb's own steps after the limit on a
-\ starved host. A local page's navigation took up to about 2 s at load
-\ 80-180; a limit past a navigation is twice that.
+\ HELD, STANDS and FELL drive CLEAR's machine themselves, in a Chrome they
+\ open and close: each steps it until what must come before the limit came,
+\ then puts its deadline in the past and drives it on, so the loop takes the
+\ limit's transition and no clock decides what it reads. LATE and QUIET give
+\ a limit of 0, which ends Page.navigate's wait at once. Every other case runs
+\ CLEAR with no limit: a regression hangs, named by its WAIT line.
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements"); it runs
 \ sandboxed, which a host restricting user namespaces must allow it.
 \ Run: bin/hb --load src/lib/browser/clearance-test.f
@@ -92,22 +91,26 @@ require test/browser/find-chrome.f
 
 package CLEARANCE-TEST
 private
-EXPORT CLEARANCE:CLEARING
-EXPORT CLEARANCE:COMMAND-MS
+EXPORT CLEARANCE:NEW
+EXPORT CLEARANCE:FREE
+EXPORT CLEARANCE:SETUP
+EXPORT CLEARANCE:GO
+EXPORT CLEARANCE:STEP
+EXPORT CLEARANCE:LOOK
+EXPORT CLEARANCE:DRIVE
+EXPORT CLEARANCE:HANDED
+EXPORT CLEARANCE:STAGE?
+EXPORT CLEARANCE:STAGE-CHALLENGED
+EXPORT CLEARANCE:STAGE-TICKED
+EXPORT CLEARANCE:STATE-FRAMES
+EXPORT CLEARANCE:FRAME-LIFE
+EXPORT CLEARANCE:LIFE-CRASHED
+EXPORT CLEARANCE:LIFE-EQ
+EXPORT CLEARANCE:STATE-DEADLINE
+EXPORT CLEARANCE:STATE-START
 
 $7F000001 constant LOOPBACK
 500 constant IDLE-MS
-20000 constant LIMIT-MS                 \ far past a local challenge's reload, well short of COMMAND-MS
-\ LATE's window. Chrome sleeps SLOW-S before it starts, as long as LATE-MS,
-\ so a limit started before the launch ends before Chrome starts and the
-\ navigation after it; the navigation of /open must end within LATE-MS; and
-\ the sleep and Chrome's start after it both fall in the first command's
-\ wait, so SLOW-S plus that start must stay under COMMAND-MS, 30 s, which the
-\ product sets and a test does not. LATE-MS is past a navigation; at load
-\ 108-139 Chrome took up to 10.3 s to start after the sleep, which the 26 s
-\ left passes by 2.5 times.
-4 constant SLOW-S
-4000 constant LATE-MS
 1500 constant BOX-MS
 $40000 constant FAT-KB                  \ 256 MiB: far past a renderer's own
 256 constant SEEN-CAP
@@ -116,22 +119,14 @@ PATH-CAP BUFFER: EXE
 variable EXE-U
 PATH-CAP BUFFER: WRAP                   \ Chrome behind a script that notes its pid
 variable WRAP-U
-PATH-CAP BUFFER: SLOW                   \ WRAP behind a script that sleeps first
-variable SLOW-U
 PATH-CAP BUFFER: PID-FILE
 variable PID-U
-variable HELD-AT                        \ when /held was asked for
-variable STANDS-AT                      \ when /box-stands was asked for
-variable ANSWERING-AT                   \ when /answering was asked for
-variable CRASHING-AT                    \ when /crashing was asked for
-variable FALLING-AT                     \ when /frame-crashing was asked for
 variable SHOT-N                         \ renderers /crash-frame killed
 variable RSS-KB                         \ the resident size RSS read
 variable CLICK-N                        \ clicks /box-click counted
 variable TRUSTED-N                      \ those of them trusted
-variable QUIET-AT                       \ when /quiet was asked for
-variable ANSWERED-AT                    \ when the last TIMED's CLEAR answered, before Chrome's close
 TASK:SEMAPHORE HUSH                     \ holds /quiet's handler
+TASK:SEMAPHORE ASKED                    \ the worker's fetch reached /worker-saw
 SEEN-CAP BUFFER: SEEN                   \ the User-Agent the cleared request sent
 variable SEEN-U
 SEEN-CAP BUFFER: LANG                   \ the Accept-Language /open was sent
@@ -140,7 +135,7 @@ variable LANG-U
 variable DIR-N
 variable OTHER-SEEN                     \ localhost's cookie came back to /other
 variable PORT-N                         \ the server's port, kept past its stop
-variable OUT-N                          \ the last RUN-AT's outcome, else -1
+variable OUT-N                          \ THROWN's or a driven case's outcome, else -1
 TYPED-VARIABLE CFG HTTP:config
 TYPED-VARIABLE JAR ^VEC:vector<u8>
 TYPED-VARIABLE HEADS ^VEC:vector<u8>
@@ -178,16 +173,16 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    r s" <html><body>open</body></html>" PAGE ;
 
 : HELD-PAGE ( HTTP:request HTTP:response -- )
-   nip  mono-ns HELD-AT !  s" <html><body>held</body></html>" CHALLENGE ;
+   nip  s" <html><body>held</body></html>" CHALLENGE ;
 
 \ Writes nothing until the case lets it go; its connection's task alone
 \ waits.
 : QUIET-PAGE ( HTTP:request HTTP:response -- )
-   2drop  mono-ns QUIET-AT !  HUSH TASK:WAIT-SEM ;
+   2drop  HUSH TASK:WAIT-SEM ;
 
 \ A challenge whose script asks for /crash once the page runs.
 : CRASHING-PAGE ( HTTP:request HTTP:response -- )
-   nip  mono-ns CRASHING-AT !
+   nip
    s" <html><body><script>fetch('/crash')</script></body></html>"
    CHALLENGE ;
 
@@ -327,12 +322,12 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    nip s" fetch('/worker-saw')" SCRIPT ;
 
 : WORKER-SAW ( HTTP:request HTTP:response -- )
-   drop SAW ;
+   drop SAW  ASKED TASK:SIGNAL-SEM ;
 
 \ /answering: a challenge whose page registers /answering.js, which answers the
 \ reload itself, from no network request.
 : ANSWERING-PAGE ( HTTP:request HTTP:response -- )
-   nip  mono-ns ANSWERING-AT !  s" /answering.js" WORKER$ CHALLENGE ;
+   nip  s" /answering.js" WORKER$ CHALLENGE ;
 
 : ANSWERING-JS ( HTTP:request HTTP:response -- )
    nip
@@ -350,7 +345,7 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" f.src='http://127.0.0.1:'+location.port+'" v VEC:APPEND  frame v VEC:APPEND
    s" ';document.getElementById('h').attachShadow({mode:'closed'}).appendChild(f);" v VEC:APPEND
    more v VEC:APPEND
-   s" addEventListener('message',function(){document.cookie='cf_clearance=ok; path=/';" v VEC:APPEND
+   s" addEventListener('message',function(e){if(e.data!=='ok')return;document.cookie='cf_clearance=ok; path=/';" v VEC:APPEND
    s" location.reload()})</script></body></html>" v VEC:APPEND
    v VEC:BYTES ;
 
@@ -365,16 +360,17 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
 : BOX-PAGE ( HTTP:request HTTP:response -- ) s" /box-frame" BOXED ;
 
 : STANDS-PAGE ( HTTP:request HTTP:response -- )
-   mono-ns STANDS-AT !  s" /box-frame?stands" BOXED ;
+   s" /box-frame?stands" BOXED ;
 
 \ /frame-crashing: the box's challenge page, its frame /crashing-frame.
 : FALLING-PAGE ( HTTP:request HTTP:response -- )
-   mono-ns FALLING-AT !  s" /crashing-frame" BOXED ;
+   s" /crashing-frame" BOXED ;
 
-\ Once /fell answers 1, resets f's src until it loads, 500 ms apart, doubling:
-\ a reset before Chrome sees the crash is lost; one too soon cuts a reload.
+\ Once /fell answers 1, resets f's src until its frame says it was shown, 500
+\ ms apart, doubling: a reset before Chrome sees the crash is lost, and the
+\ crash fires f's onload for the reset it cuts; one too soon cuts a reload.
 : REVIVE$ ( -- str )
-   s" var shot=0,wait=500,again=0,poll=setInterval(function(){fetch('/fell').then(function(r){return r.text()}).then(function(t){if(t!=='1'||shot)return;shot=1;clearInterval(poll);var next=function(){again=setTimeout(function(){f.src=f.src;wait*=2;next()},wait)};f.onload=function(){clearTimeout(again)};next();f.src=f.src})},100);" ;
+   s" var shot=0,wait=500,again=0,poll=setInterval(function(){fetch('/fell').then(function(r){return r.text()}).then(function(t){if(t!=='1'||shot)return;shot=1;clearInterval(poll);var next=function(){again=setTimeout(function(){f.src=f.src;wait*=2;next()},wait)};addEventListener('message',function(e){if(e.data==='shown')clearTimeout(again)});next();f.src=f.src})},100);" ;
 
 \ /frame-reviving: the box's challenge page, its frame /reviving-frame,
 \ whose src it resets once /crash-frame killed the frame's renderer.
@@ -395,14 +391,14 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" ).fill(1);fetch('/crash-frame')</script></body></html>" v VEC:APPEND
    r v VEC:BYTES PAGE ;
 
-\ The frame posts to the page only once /box-click has answered, so the click
-\ is counted before the page reloads.
+\ The frame posts 'shown' to the page as it loads, and 'ok' only once
+\ /box-click has answered, so the click is counted before the page reloads.
 : FRAME-PAGE ( HTTP:request HTTP:response -- )
    {: q:HTTP:request r:HTTP:response :}
    q HTTP:QUERY$ s" stands" STR:= {: stands:bool :}
    TEXT @ {: v:^ :}
    v 0 VEC:RESIZE
-   s\" <html><body><div id=h></div><script>setTimeout(function(){" v VEC:APPEND
+   s\" <html><body><div id=h></div><script>parent.postMessage('shown','*');setTimeout(function(){" v VEC:APPEND
    s" var r=document.getElementById('h').attachShadow({mode:'closed'});" v VEC:APPEND
    s" r.innerHTML='<label><input type=checkbox>Verify you are human</label>';" v VEC:APPEND
    s" r.querySelector('input').addEventListener('click',function(e){var t=e.isTrusted;" v VEC:APPEND
@@ -489,18 +485,6 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    WRAP WRAP-U @ >str v VEC:BYTES FS:WRITE-ALL
    WRAP WRAP-U @ >str FS:CHMOD-X ;
 
-\ A script that sleeps SLOW-S, then runs WRAP.
-: SLOW! ( str -- )
-   {: dir:str :}
-   dir s" slow" SLOW FS:JOIN-PATH SLOW-U !
-   TEXT @ {: v:^ :}
-   v 0 VEC:RESIZE
-   s\" #!/bin/sh\nsleep " v VEC:APPEND  SLOW-S FMT:INT$ v VEC:APPEND
-   s\" \nexec '" v VEC:APPEND  WRAP WRAP-U @ >str v VEC:APPEND
-   s\" ' \"$@\"\n" v VEC:APPEND
-   SLOW SLOW-U @ >str v VEC:BYTES FS:WRITE-ALL
-   SLOW SLOW-U @ >str FS:CHMOD-X ;
-
 : OUTCOME>N ( CLEARANCE:outcome -- n )
    MATCH CLEARANCE:outcome
       cleared OF 0 ENDOF
@@ -520,45 +504,43 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" after CLEAR no directory of Chrome's is left in /tmp" T-LABEL
    DIRS before T= ;
 
-\ CLEAR of the path within the limit, its outcome; nothing of Chrome left.
-: CLEARED ( str ms -- n )
-   {: path:str limit:ms :}
+\ CLEAR of the path with no limit, its outcome; nothing of Chrome left.
+: CLEARED ( str -- n )
+   {: path:str :}
    JAR @ 0 VEC:RESIZE  HEADS @ 0 VEC:RESIZE
    DIRS {: before:n :}
-   WRAP WRAP-U @ >str  path URL  limit  JAR @ HEADS @  CLEARANCE:CLEAR
+   WRAP WRAP-U @ >str  path URL  TIME:FOREVER  JAR @ HEADS @  CLEARANCE:CLEAR
    OUTCOME>N {: o:n :}
    before LEFT
    o ;
 
-\ CLEAR by the Chrome at the path of the address within the limit, the code
-\ it threw, else 0; its outcome in OUT-N, the throw's text in WHY; nothing
-\ of Chrome left.
-: RUN-AT ( str str ms -- n )
-   {: path:str url:str limit:ms :}
+\ CLEAR of the address within the limit, the code it threw, else 0; its
+\ outcome in OUT-N, the throw's text in WHY; nothing of Chrome left.
+: THROWN ( str ms -- n )
+   {: url:str limit:ms :}
    JAR @ 0 VEC:RESIZE  HEADS @ 0 VEC:RESIZE  WHY @ 0 VEC:RESIZE
    -1 OUT-N !
    DIRS {: before:n :}
-   [: path url limit JAR @ HEADS @ CLEARANCE:CLEAR OUTCOME>N OUT-N ! ;]
+   [: WRAP WRAP-U @ >str url limit JAR @ HEADS @ CLEARANCE:CLEAR
+      OUTCOME>N OUT-N ! ;]
    catch {: code:n :}
    code REASON:TEXT$ WHY @ VEC:APPEND
    before LEFT
    code ;
 
-: THROWN ( str ms -- n )
-   {: url:str limit:ms :}
-   WRAP WRAP-U @ >str url limit RUN-AT ;
-
-\ THROWN's CLEAR of the address within the limit, run in a Chrome opened and
-\ closed here, with the time CLEAR answered, before that close, in ANSWERED-AT.
-: TIMED ( str ms -- n )
-   {: url:str limit:ms :}
+\ The engine's directories in /tmp, then a Chrome for a case that drives
+\ CLEAR's machine, the vectors emptied and no outcome in OUT-N.
+: LAUNCH ( -- n CHROME:chrome )
    JAR @ 0 VEC:RESIZE  HEADS @ 0 VEC:RESIZE  WHY @ 0 VEC:RESIZE
    -1 OUT-N !
-   DIRS {: before:n :}
-   WRAP WRAP-U @ >str CHROME:OPEN-SANDBOXED {: c:CHROME:chrome :}
-   [: c limit url JAR @ HEADS @ CLEARING OUTCOME>N OUT-N ! ;]
-   catch {: code:n :}
-   mono-ns ANSWERED-AT !
+   DIRS
+   WRAP WRAP-U @ >str CHROME:OPEN-SANDBOXED ;
+
+\ The case's body, then free, which frees its record: the code they threw,
+\ else 0, its text in WHY; then the Chrome closed and nothing of it left.
+: DRIVEN ( n CHROME:chrome [ -- ] [ -- ] -- n )
+   {: before:n c:CHROME:chrome body free :}
+   [: body free finally ;] catch {: code:n :}
    code REASON:TEXT$ WHY @ VEC:APPEND
    c CHROME:CLOSE
    before LEFT
@@ -566,17 +548,37 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
 
 : OPENED ( -- )
    0 LANG-U !
-   s" /open" LIMIT-MS >MS CLEARED
+   s" /open" CLEARED
    s" a page answered 200 at once is open" T-LABEL
    1 T=
    s" the page was sent the override's Accept-Language" T-LABEL
    LANG LANG-U @ >str s" en-US,en;q=0.9" T$= ;
 
+\ A reading taken once the page was set up, then, as the record holds them,
+\ the deadline of a limit of 0, which is when the limit started, and the
+\ navigation's start: the limit starts after the first and by the last.
+: BEGUN ( n n n -- )
+   {: ready:n deadline:n start:n :}
+   s" the limit starts after the page's setup, which Chrome's launch precedes"
+   T-LABEL
+   ready deadline <= TTRUE
+   s" the limit starts by the navigation's start" T-LABEL
+   deadline start <= TTRUE ;
+
+\ A limit of 0 ends Page.navigate's wait at once: E-SILENT; /quiet, which
+\ never answers, makes a wait that ignored the limit hang.
 : LATE ( -- )
-   SLOW SLOW-U @ >str s" /open" URL LATE-MS >MS RUN-AT
-   s" a launch slower than the limit leaves /open open" T-LABEL
-   0 T=
-   OUT-N @ 1 T= ;
+   LAUNCH {: before:n c:CHROME:chrome :}
+   c 0 >MS NEW {: s:^ :}
+   before c
+   [: s SETUP  TIME:MONO-NS
+      [: s s" /quiet" URL GO ;] catch
+      swap s STATE-DEADLINE @ s STATE-START @ BEGUN
+      throw ;]
+   [: s FREE ;] DRIVEN {: code:n :}
+   HUSH TASK:SIGNAL-SEM
+   s" a limit of 0 on a site that answers nothing throws E-SILENT" T-LABEL
+   code CLEARANCE:E-SILENT T= ;
 
 \ Whether a cookie line starts with the text.
 : LINE? ( str -- bool )
@@ -588,7 +590,7 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
 
 : SOLVED ( -- )
    false OTHER-SEEN !
-   s" /challenge" LIMIT-MS >MS CLEARED
+   s" /challenge" CLEARED
    s" a challenge the page's script solves is cleared" T-LABEL
    0 T=
    s" Chrome held localhost's cookie: the frame's second request carried it"
@@ -616,22 +618,26 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    SEEN SEEN-U @ >str s" Chrome/" STR:CONTAINS? TTRUE
    SEEN SEEN-U @ >str s" HeadlessChrome" STR:CONTAINS? TFALSE ;
 
-4000 constant HELD-MS                   \ past the navigation's 403, before which the limit throws E-SILENT
-
+\ /held stepped until its challenge is read, then the limit's transition.
 : HELD ( -- )
-   s" /held" URL HELD-MS >MS TIMED drop  OUT-N @ {: o:n :}
-   ANSWERED-AT @ HELD-AT @ - 1000000 / {: took:n :}
+   LAUNCH {: before:n c:CHROME:chrome :}
+   c TIME:FOREVER NEW {: s:^ :}
+   before c
+   [: s SETUP  s s" /held" URL GO
+      begin s STAGE-CHALLENGED STAGE? 0= while s STEP drop repeat
+      s STATE-START @ s STATE-DEADLINE !  s DRIVE
+      s JAR @ HEADS @ HANDED OUTCOME>N OUT-N ! ;]
+   [: s FREE ;] DRIVEN {: code:n :}
    s" a challenge that stands to the limit is held" T-LABEL
-   o 2 T=
-   s" held answers at the limit of its request" T-LABEL
-   took HELD-MS COMMAND-MS + 2 / < TTRUE
+   code 0 T=
+   OUT-N @ 2 T=
    s" held writes no cookie or header line" T-LABEL
    JAR @ VEC:COUNT 0 T=
    HEADS @ VEC:COUNT 0 T= ;
 
 : TICKED ( -- )
    0 CLICK-N !  0 TRUSTED-N !
-   s" /box" LIMIT-MS >MS CLEARED
+   s" /box" CLEARED
    s" a challenge whose frame shows a checkbox is cleared once CLEAR ticks it"
    T-LABEL
    0 T=
@@ -641,66 +647,72 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" the cookie lines hold cf_clearance" T-LABEL
    JAR @ VEC:BYTES s\" \tcf_clearance\t" STR:CONTAINS? TTRUE ;
 
-\ Past the navigation, the frame's load, BOX-MS, the next look and the click
-\ reaching /box-click, on a loaded host.
-10000 constant STANDS-MS
-
+\ /box-stands stepped until its box is ticked and the click reached
+\ /box-click, then the limit's transition.
 : STANDS ( -- )
    0 CLICK-N !
-   s" /box-stands" URL STANDS-MS >MS TIMED drop  OUT-N @ {: o:n :}
-   ANSWERED-AT @ STANDS-AT @ - 1000000 / {: took:n :}
+   LAUNCH {: before:n c:CHROME:chrome :}
+   c TIME:FOREVER NEW {: s:^ :}
+   before c
+   [: s SETUP  s s" /box-stands" URL GO
+      begin s STAGE-TICKED STAGE? CLICK-N @ 0 > and 0= while
+         s STEP drop
+      repeat
+      s STATE-START @ s STATE-DEADLINE !  s DRIVE
+      s JAR @ HEADS @ HANDED OUTCOME>N OUT-N ! ;]
+   [: s FREE ;] DRIVEN {: code:n :}
    s" a challenge that stands after its checkbox is ticked is held" T-LABEL
-   o 2 T=
-   s" held answers at the limit of its request" T-LABEL
-   took STANDS-MS COMMAND-MS + 2 / < TTRUE
+   code 0 T=
+   OUT-N @ 2 T=
    s" the checkbox was clicked once" T-LABEL
    CLICK-N @ 1 T= ;
 
-4000 constant QUIET-MS                  \ past /quiet's request reaching the server, which sets QUIET-AT
-
 : QUIET ( -- )
-   0 QUIET-AT !
-   s" /quiet" URL QUIET-MS >MS TIMED {: code:n :}
-   ANSWERED-AT @ QUIET-AT @ - 1000000 / {: took:n :}
+   s" /quiet" URL 0 >MS THROWN {: code:n :}
    HUSH TASK:SIGNAL-SEM
    s" a site that answers nothing throws E-SILENT" T-LABEL
    code CLEARANCE:E-SILENT T=
    s" its text names Page.navigate" T-LABEL
    WHY @ VEC:BYTES s" Page.navigate" STR:CONTAINS? TTRUE
-   s" E-SILENT answers at the limit of its request" T-LABEL
-   took QUIET-MS COMMAND-MS + 2 / < TTRUE ;
+   s" its text states the limit of 0 it was given" T-LABEL
+   WHY @ VEC:BYTES s" within 0 ms" STR:CONTAINS? TTRUE ;
 
 : CRASH ( -- )
-   0 CRASHING-AT !
-   s" /crashing" URL LIMIT-MS >MS TIMED {: code:n :}
-   ANSWERED-AT @ CRASHING-AT @ - 1000000 / {: took:n :}
+   s" /crashing" URL TIME:FOREVER THROWN {: code:n :}
    s" a page that crashes throws E-COMMAND" T-LABEL
    code CHROME:E-COMMAND T=
    s" the crash's text names it" T-LABEL
-   WHY @ VEC:BYTES s" crashed" STR:CONTAINS? TTRUE
-   s" the crash answers before the limit" T-LABEL
-   took LIMIT-MS < TTRUE ;
+   WHY @ VEC:BYTES s" crashed" STR:CONTAINS? TTRUE ;
 
-\ Past the navigation, the frame's load, its fill and kill, and a look after
-\ the crash, which must pass it by, on a loaded host.
-10000 constant FELL-MS
-
+\ /frame-crashing stepped until its challenge is read and its frame's crash
+\ is held, then a look, which passes the crashed frame by, and the limit's
+\ transition: a look in that frame would wait out COMMAND-MS and throw.
 : FELL ( -- )
-   0 FALLING-AT !  0 SHOT-N !
-   s" /frame-crashing" URL FELL-MS >MS TIMED {: code:n :}
-   ANSWERED-AT @ FALLING-AT @ - 1000000 / {: took:n :}
+   0 SHOT-N !
+   LAUNCH {: before:n c:CHROME:chrome :}
+   c TIME:FOREVER NEW {: s:^ :}
+   before c
+   [: s SETUP  s s" /frame-crashing" URL GO
+      begin
+         false s STATE-FRAMES @ dup VEC:COUNT 0 ?do
+            dup i VEC:AT FRAME-LIFE @ LIFE-CRASHED LIFE-EQ rot or swap
+         loop drop
+         s STAGE-CHALLENGED STAGE? and 0=
+      while s STEP drop repeat
+      s LOOK
+      s STATE-START @ s STATE-DEADLINE !  s DRIVE
+      s JAR @ HEADS @ HANDED OUTCOME>N OUT-N ! ;]
+   [: s FREE ;] DRIVEN {: code:n :}
    s" the frame's renderer, and it alone, was killed" T-LABEL
    SHOT-N @ 1 T=
    s" a challenge whose frame crashes throws nothing" T-LABEL
    code 0 T=
    s" it is held" T-LABEL
-   OUT-N @ 2 T=
-   s" held answers at the limit of its request" T-LABEL
-   took FELL-MS COMMAND-MS + 2 / < TTRUE ;
+   OUT-N @ 2 T= ;
 
 : REVIVED ( -- )
    0 SHOT-N !  0 CLICK-N !
-   s" /frame-reviving" URL LIMIT-MS >MS TIMED {: code:n :}
+   s" /frame-reviving" URL TIME:FOREVER THROWN {: code:n :}
    s" the frame's renderer, and it alone, was killed" T-LABEL
    SHOT-N @ 1 T=
    s" a challenge whose crashed frame reloads with a checkbox is cleared once CLEAR ticks it"
@@ -711,13 +723,16 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    CLICK-N @ 1 T= ;
 
 : REFUSED ( -- )
-   s" /open" URL LIMIT-MS >MS THROWN
+   s" /open" URL TIME:FOREVER THROWN
    s" a navigation to a port bound by nothing throws E-NAVIGATE" T-LABEL
    CHROME:E-NAVIGATE T= ;
 
 : WORKED ( -- )
    0 SEEN-U !
-   s" /worker" LIMIT-MS >MS CLEARED
+   s" /worker" CLEARED
+   \ The worker's request is its own fetch, unordered with the reload, so
+   \ the case waits for it; a hang is named by the suite's WAIT line.
+   ASKED TASK:WAIT-SEM
    s" a challenge whose page starts a service worker is cleared" T-LABEL
    0 T=
    s" the service worker's request names Chrome, not HeadlessChrome" T-LABEL
@@ -725,28 +740,25 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    SEEN SEEN-U @ >str s" HeadlessChrome" STR:CONTAINS? TFALSE ;
 
 : UNSENT ( -- )
-   0 ANSWERING-AT !
-   s" /answering" URL LIMIT-MS >MS TIMED {: code:n :}
-   ANSWERED-AT @ ANSWERING-AT @ - 1000000 / {: took:n :}
+   s" /answering" URL TIME:FOREVER THROWN {: code:n :}
    s" an answer no request was sent for throws E-COMMAND" T-LABEL
    code CHROME:E-COMMAND T=
    s" its text says Chrome stated no headers it sent" T-LABEL
-   WHY @ VEC:BYTES s" no headers it sent" STR:CONTAINS? TTRUE
-   s" it answers before the limit" T-LABEL
-   took LIMIT-MS < TTRUE ;
+   WHY @ VEC:BYTES s" no headers it sent" STR:CONTAINS? TTRUE ;
 
 : SERVED ( -- )
    0 HUSH TASK:SEMAPHORE-INIT
+   0 ASKED TASK:SEMAPHORE-INIT
    SERVE
    [: OPENED LATE SOLVED WORKED UNSENT HELD QUIET TICKED STANDS
       HB-TARGET-LINUX? if CRASH FELL REVIVED then ;]
-   [: HTTP:STOP  HUSH TASK:SEMAPHORE-DESTROY ;] finally ;
+   [: HTTP:STOP  HUSH TASK:SEMAPHORE-DESTROY  ASKED TASK:SEMAPHORE-DESTROY ;]
+   finally ;
 
 : CASES ( -- )
    s" clearance-test" FS:MKTEMP-DIR {: dir:str :}
    dir FS:CLEANUP-TREE+
    dir WRAP!
-   dir SLOW!
    [: SERVED REFUSED ;] [: FS:CLEANUP-RUN ;] finally ;
 
 \ The STAGES table is spec/ClearanceTable.tla whole, so a model that reads
