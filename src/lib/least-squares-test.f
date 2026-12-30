@@ -1,0 +1,366 @@
+\ least-squares-test.f - least squares with rank, against exact answers and
+\ against the identities that define the answer.
+\ Small integer systems whose answers are integers or rationals: more rows
+\ than columns, fewer, as many, ranks from 0 to full, rows and columns of 0,
+\ no rows, no columns, two parallel columns beside a far shorter one. Two
+\ nearly equal rows on either side of the rank's bound, by rounding and as
+\ stated. A system scaled by powers of 2 to binary64's ends answers the same
+\ bits, scaled. Then 2,000 random systems up to 60 by 60 with a rank made,
+\ 2^-20 to 2^20 between columns, one in two with columns parallel to within
+\ 2^-10: each entry is exact, so the rank and the vectors A takes to 0 are
+\ too. For each the rank is the made one; the pivot rows and columns are a
+\ permutation each, and the first of them a square system of full rank; the
+\ residual is b - A x; and A'r and x's
+\ product with each vector A takes to 0 are 0, each within the bound at
+\ WITHIN. Each rejection by its code.
+require src/lib/test/assert.f
+require src/lib/least-squares.f
+require src/lib/fmath.f
+require src/lib/ieee754.f
+require src/lib/property.f
+require src/lib/span.f
+
+package LEAST-SQUARES-TEST
+
+using LEAST-SQUARES
+
+60 constant MOST
+MOST MOST * constant ENTRIES
+
+10 constant PAIR-BITS
+
+MOST MOST ROOM constant ROOM-CELLS
+ROOM-CELLS SPAN-CELLS: SPACE-S
+ROOM-CELLS SPAN-CELLS: SPACE-W
+TYPED-VARIABLE S LEAST-SQUARES:system
+\ The transpose of S's system, or its pivot rows and columns alone.
+TYPED-VARIABLE W LEAST-SQUARES:system
+
+: NEW-S ( n n -- ) {: m:n n:n :} SPACE-S SPAN:BYTES SPAN:$ m n S SYSTEM! ;
+: NEW-W ( n n -- ) {: m:n n:n :} SPACE-W SPAN:BYTES SPAN:$ m n W SYSTEM! ;
+
+\ Whether got lies within tol of want.
+: NEAR ( r r r -- )
+   {: got:r want:r tol:r :}
+   got want f- fabs tol f<= TTRUE ;
+
+\ ---- exact answers
+
+\ m n rank d, then A, b, d x and d r: d the denominator of x and r.
+create LINE-FIT  3 , 2 , 2 , 1 ,
+   1 , 0 ,  1 , 1 ,  1 , 2 ,   6 , 0 , 0 ,   5 , -3 ,   1 , -2 , 1 ,
+create WIDE  2 , 3 , 2 , 1 ,
+   1 , 1 , 0 ,  0 , 1 , 1 ,   1 , 5 ,   -1 , 2 , 3 ,   0 , 0 ,
+create SHORT-OF-RANK  3 , 3 , 2 , 12 ,
+   1 , 2 , 3 ,  4 , 5 , 6 ,  7 , 8 , 9 ,   1 , 2 , 4 ,
+   3 , 2 , 1 ,   2 , -4 , 2 ,
+create CONFLICT  2 , 2 , 1 , 1 ,
+   1 , 1 ,  1 , 1 ,   1 , 3 ,   1 , 1 ,   -1 , 1 ,
+create ZEROS-IN  4 , 4 , 2 , 3 ,
+   1 , 0 , 0 , 1 ,  0 , 1 , 0 , 1 ,  1 , 1 , 0 , 2 ,  0 , 0 , 0 , 0 ,
+   1 , 2 , 6 , 5 ,   1 , 4 , 0 , 5 ,   -3 , -3 , 3 , 15 ,
+create SQUARE  3 , 3 , 3 , 4 ,
+   2 , -1 , 0 ,  -1 , 2 , -1 ,  0 , -1 , 2 ,   1 , 0 , 0 ,
+   3 , 2 , 1 ,   0 , 0 , 0 ,
+\ Two columns in the ratio 3 to 7 beside one 2^40 times shorter, which alone
+\ reaches b: what rounding leaves of the second is not to be used for it.
+: LONG ( n -- n ) 40 lshift ;
+create PARALLEL  3 , 3 , 2 , 1 ,
+   3 LONG , 7 LONG , 0 ,  6 LONG , 14 LONG , 1 ,  3 LONG , 7 LONG , 0 ,
+   0 , 5 , 0 ,   0 , 0 , 5 ,   0 , 0 , 0 ,
+create SINGLE  1 , 1 , 1 , 3 ,  3 ,  2 ,  2 ,  0 ,
+create NOUGHT  2 , 3 , 0 , 1 ,
+   0 , 0 , 0 ,  0 , 0 , 0 ,   4 , 5 ,   0 , 0 , 0 ,   4 , 5 ,
+create NO-ROWS  0 , 2 , 0 , 1 ,  0 , 0 ,
+create NO-COLUMNS  2 , 0 , 0 , 1 ,  4 , 5 ,  4 , 5 ,
+create NOTHING  0 , 0 , 0 , 1 ,
+
+: WORD@ ( ^n n -- n ) cells + @ ;
+
+\ S made from a table, A times 2^ea and b times 2^eb; what follows b.
+: LOAD ( ^n n n -- ^n )
+   {: t:^ ea:n eb:n :}
+   t 0 WORD@ t 1 WORD@ {: m:n n:n :}
+   m n NEW-S
+   m 0 ?do n 0 ?do
+      t 4 j n * + i + WORD@ s>f ea FMATH:LDEXP S j i ENTRY !
+   loop loop
+   m 0 ?do t 4 m n * + i + WORD@ s>f eb FMATH:LDEXP S i RIGHT ! loop
+   t 4 m n * + m + cells + ;
+
+: EXACT ( ^n str -- )
+   T-LABEL {: t:^ :}
+   t 0 0 LOAD {: want:^ :}
+   t 1 WORD@ t 3 WORD@ s>f {: n:n d:r :}
+   S 0.0 SOLVE t 2 WORD@ T=
+   n 0 ?do
+      S i SOLUTION want i WORD@ s>f d f/ 1.0 -48 FMATH:LDEXP NEAR
+   loop
+   t 0 WORD@ 0 ?do
+      S i RESIDUAL want n i + WORD@ s>f d f/ 1.0 -48 FMATH:LDEXP NEAR
+   loop ;
+
+: EXACTS ( -- )
+   LINE-FIT s" a line through three points" EXACT
+   WIDE s" fewer rows than columns" EXACT
+   SHORT-OF-RANK s" rank 2 of 3" EXACT
+   CONFLICT s" two rows in conflict" EXACT
+   ZEROS-IN s" a row and a column of 0" EXACT
+   SQUARE s" a square system" EXACT
+   PARALLEL s" two parallel columns and a short one" EXACT
+   SINGLE s" one unknown" EXACT
+   NOUGHT s" all 0" EXACT
+   NO-ROWS s" no rows" EXACT
+   NO-COLUMNS s" no columns" EXACT
+   NOTHING s" no rows and no columns" EXACT ;
+
+\ Of ZEROS-IN's rows the third is the sum of the first two and the fourth
+\ is 0, and its third column is 0.
+: NAMED ( -- )
+   s" the rows and columns left over" T-LABEL
+   ZEROS-IN 0 0 LOAD drop  S 0.0 SOLVE drop
+   S 0 PIVOT-ROW 3 T<>  S 1 PIVOT-ROW 3 T<>
+   S 0 PIVOT-COLUMN 2 T<>  S 1 PIVOT-COLUMN 2 T<> ;
+
+\ The rank of rows 1 1 and 1 1 + 2^e under a bound.
+: TWIN-RANK ( n r -- n )
+   {: e:n bound:r :}
+   2 2 NEW-S
+   1.0 S 0 0 ENTRY !  1.0 S 0 1 ENTRY !
+   1.0 S 1 0 ENTRY !  1.0 1.0 e FMATH:LDEXP f+ S 1 1 ENTRY !
+   S bound SOLVE ;
+
+\ What remains of a column is 2^e/sqrt 2, and the columns are sqrt 2 long:
+\ a stated bound is met at 2 bound, and rounding's 8 2^-52, once the two
+\ columns' noise is joined, at 16 sqrt 2 2^-52.
+: TWINS ( -- )
+   s" two nearly equal rows" T-LABEL
+   -47 0.0 TWIN-RANK 2 T=  -48 0.0 TWIN-RANK 1 T=
+   1.0 -20 FMATH:LDEXP {: bound:r :}
+   -18 bound TWIN-RANK 2 T=  -20 bound TWIN-RANK 1 T= ;
+
+: SAME ( r r -- ) IEEE754:F64>BITS swap IEEE754:F64>BITS swap T= ;
+
+3 TYPED-BUFFER PLAIN r
+
+: SCALED-BY ( n n -- )
+   {: ea:n eb:n :}
+   SHORT-OF-RANK ea eb LOAD drop
+   S 0.0 SOLVE 2 T=
+   3 0 ?do S i SOLUTION i PLAIN @ eb ea - FMATH:LDEXP SAME loop ;
+
+: SCALES ( -- )
+   s" binary64's ends" T-LABEL
+   SHORT-OF-RANK 0 0 LOAD drop  S 0.0 SOLVE drop
+   3 0 ?do S i SOLUTION i PLAIN ! loop
+   -1070 -1060 SCALED-BY  1020 1021 SCALED-BY  600 -300 SCALED-BY ;
+
+\ ---- random systems
+
+ENTRIES TYPED-BUFFER A r
+MOST TYPED-BUFFER B r
+MOST TYPED-BUFFER X r
+MOST TYPED-BUFFER NULL-VECTOR r
+MOST TYPED-BUFFER ROW-PLACE n
+MOST TYPED-BUFFER COLUMN-PLACE n
+MOST TYPED-BUFFER SHIFT n
+\ A before its columns are scaled and its rows and columns shuffled is L U,
+\ L of m by rank and U of rank by n, each with the unit matrix first.
+ENTRIES TYPED-BUFFER L n
+ENTRIES TYPED-BUFFER U n
+MOST TYPED-BUFFER SEEN n
+variable M#
+variable N#
+variable RANK#
+variable PAIRED
+TYPED-VARIABLE WORST r
+
+: A-AT ( n n -- ^r ) swap MOST * + A ;
+: L-AT ( n n -- ^n ) swap MOST * + L ;
+: U-AT ( n n -- ^n ) swap MOST * + U ;
+
+: SHUFFLE ( [ n -- ^n ] n -- )
+   {: at n:n :}
+   n 0 ?do i i at execute ! loop
+   n 0 ?do
+      i n 1- PROP:BETWEEN at execute  i at execute {: p:^ q:^ :}
+      p @ q @ p ! q !
+   loop ;
+
+\ Row or column k of a factor: the unit one, else drawn from -3 to 3.
+: DRAW-FACTOR ( n n -- n )
+   {: k:n unit:n :}
+   k RANK# @ < if k unit = if 1 else 0 then exit then
+   -3 3 PROP:BETWEEN ;
+
+\ L U's entry.
+: PRODUCT ( n n -- n )
+   {: row:n col:n :}
+   0 RANK# @ 0 ?do row i L-AT @ i col U-AT @ * + loop ;
+
+\ Whether column col has 2^PAIR-BITS times the one before it added.
+: PAIRED? ( n -- bool ) 1 and 0<> PAIRED @ 0<> and ;
+
+: UNSCALED ( n n -- n )
+   {: row:n col:n :}
+   row col PRODUCT
+   col PAIRED? if row col 1- PRODUCT PAIR-BITS lshift + then ;
+
+: DRAW ( -- )
+   1 MOST PROP:BETWEEN M# !  1 MOST PROP:BETWEEN N# !
+   0 M# @ N# @ min PROP:BETWEEN RANK# !  0 1 PROP:BETWEEN PAIRED !
+   [: ROW-PLACE ;] M# @ SHUFFLE  [: COLUMN-PLACE ;] N# @ SHUFFLE
+   N# @ 0 ?do -20 20 PROP:BETWEEN i SHIFT ! loop
+   M# @ 0 ?do RANK# @ 0 ?do j i DRAW-FACTOR j i L-AT ! loop loop
+   N# @ 0 ?do RANK# @ 0 ?do j i DRAW-FACTOR i j U-AT ! loop loop
+   M# @ 0 ?do N# @ 0 ?do
+      j i UNSCALED s>f i SHIFT @ FMATH:LDEXP
+      j ROW-PLACE @ i COLUMN-PLACE @ A-AT !
+   loop loop
+   M# @ 0 ?do -9 9 PROP:BETWEEN s>f i B ! loop ;
+
+\ got against its bound, max(m, n) 2^-52 times what its terms add up to.
+\ Backward stable steps make the answer that of a matrix whose columns are
+\ each within such a part of A's, so a_j . r is off by |a_j| (|r| + sum
+\ |a_l| |x_l|) of them, and z . x, x being A'w, by |w| sum |a_l| |z_l|.
+: WITHIN ( r r -- )
+   {: got:r terms:r :}
+   got f0= if exit then
+   M# @ N# @ max s>f -52 FMATH:LDEXP terms f* {: bound:r :}
+   got fabs bound f/ WORST @ FMATH:FMAX WORST ! ;
+
+: COLUMN-LENGTH ( n -- r )
+   {: col:n :}
+   0.0 M# @ 0 ?do {: sum:r :} i col A-AT @ {: a:r :} a a sum fma loop fsqrt ;
+
+: FILL-S ( -- )
+   M# @ N# @ NEW-S
+   M# @ 0 ?do i B @ S i RIGHT !
+      N# @ 0 ?do j i A-AT @ S j i ENTRY ! loop loop ;
+
+\ x's entry for column col before the shuffle, times the column's scale.
+: X-SCALED ( n -- r )
+   {: col:n :}
+   col COLUMN-PLACE @ X @ col SHIFT @ negate FMATH:LDEXP ;
+
+\ L U transposed, its unpaired columns the rows: its answer w has A'w = x
+\ for a right side that undoes A's scales and pairs in x.
+: FILL-TRANSPOSE ( -- )
+   N# @ M# @ NEW-W
+   N# @ 0 ?do
+      i X-SCALED
+      i PAIRED? if i 1- X-SCALED PAIR-BITS FMATH:LDEXP f- then W i RIGHT !
+      M# @ 0 ?do i j PRODUCT s>f W j i ENTRY ! loop
+   loop ;
+
+\ sum |a_l| |x_l|
+: REACH ( -- r )
+   0.0 N# @ 0 ?do i COLUMN-LENGTH i X @ fabs f* f+ loop ;
+
+: B-LENGTH ( -- r )
+   0.0 M# @ 0 ?do {: sum:r :} i B @ {: b:r :} b b sum fma loop fsqrt ;
+
+: RESIDUALS ( r -- )
+   {: terms:r :}
+   M# @ 0 ?do
+      i B @ N# @ 0 ?do {: rest:r :} j i A-AT @ fnegate i X @ rest fma loop
+      S i RESIDUAL f- terms WITHIN
+   loop ;
+
+: SQUARE-TO-COLUMNS ( r -- )
+   {: terms:r :}
+   N# @ 0 ?do
+      0.0 M# @ 0 ?do {: sum:r :} i j A-AT @ S i RESIDUAL sum fma loop
+      i COLUMN-LENGTH terms f* WITHIN
+   loop ;
+
+: PUT-NULL ( r n -- )
+   {: z:r col:n :}
+   z col SHIFT @ negate FMATH:LDEXP  col COLUMN-PLACE @ NULL-VECTOR ! ;
+
+\ Entry k of the vector U takes to 0 that has 1 at col, col past the rank.
+: NULL-ENTRY ( n n -- n )
+   {: k:n col:n :}
+   k col = if 1 exit then
+   k RANK# @ < if k col U-AT @ negate else 0 then ;
+
+: NULL! ( n -- )
+   {: col:n :}
+   N# @ 0 ?do
+      i col NULL-ENTRY
+      i 1+ PAIRED? i 1+ N# @ < and if
+         i 1+ col NULL-ENTRY PAIR-BITS lshift -
+      then s>f i PUT-NULL
+   loop ;
+
+: W-LENGTH ( -- r )
+   0.0 M# @ 0 ?do {: sum:r :} W i SOLUTION {: w:r :} w w sum fma loop fsqrt ;
+
+: SQUARE-TO-NULL ( -- )
+   W-LENGTH {: w:r :}
+   N# @ RANK# @ ?do
+      i NULL!
+      0.0 0.0 N# @ 0 ?do
+         {: dot:r terms:r :}
+         i NULL-VECTOR @ {: z:r :}
+         z i X @ dot fma
+         terms  i COLUMN-LENGTH w f*  i X @ fabs f+  z fabs f*  f+
+      loop WITHIN
+   loop ;
+
+: PERMUTATION ( [ n -- n ] n -- )
+   {: at n:n :}
+   n 0 ?do 0 i SEEN ! loop
+   n 0 ?do 1 i at execute SEEN +! loop
+   n 0 ?do i SEEN @ 1 <> if s" not a permutation" T-ASSERT-DETAIL then loop ;
+
+: PIVOTS ( -- )
+   [: S swap PIVOT-ROW ;] M# @ PERMUTATION
+   [: S swap PIVOT-COLUMN ;] N# @ PERMUTATION
+   RANK# @ RANK# @ NEW-W
+   RANK# @ 0 ?do RANK# @ 0 ?do
+      S j PIVOT-ROW S i PIVOT-COLUMN A-AT @ W j i ENTRY !
+   loop loop
+   W 0.0 SOLVE RANK# @ T= ;
+
+: RANDOM ( -- )
+   DRAW FILL-S
+   S 0.0 SOLVE RANK# @ T=
+   N# @ 0 ?do S i SOLUTION i X ! loop
+   REACH B-LENGTH f+ {: terms:r :}
+   terms RESIDUALS  terms SQUARE-TO-COLUMNS
+   FILL-TRANSPOSE  W 0.0 SOLVE RANK# @ T=
+   SQUARE-TO-NULL  PIVOTS ;
+
+: RANDOMS ( -- )
+   s" random systems" T-LABEL
+   20261230 PROP:SEED!  0.0 WORST !
+   2000 0 ?do RANDOM loop
+   WORST @ 1.0 f<= TTRUE ;
+
+\ ---- rejections
+
+: INF ( -- r ) $7FF0000000000000 IEEE754:BITS>F64 ;
+: NAN ( -- r ) $7FF8000000000000 IEEE754:BITS>F64 ;
+
+: REJECTIONS ( -- )
+   s" rejections" T-LABEL
+   [: SPACE-S SPAN:BYTES SPAN:$ -1 2 S SYSTEM! ;] E-SPACE TTHROWSQ
+   [: SPACE-S SPAN:BYTES 3 2 ROOM cells 1- SPAN:TAKE SPAN:$ 3 2 S SYSTEM! ;]
+   E-SPACE TTHROWSQ
+   LINE-FIT 0 0 LOAD drop
+   [: S NAN SOLVE drop ;] E-NOT-FINITE TTHROWSQ
+   NAN S 2 1 ENTRY !  [: S 0.0 SOLVE drop ;] E-NOT-FINITE TTHROWSQ
+   LINE-FIT 0 0 LOAD drop
+   INF fnegate S 1 RIGHT !  [: S 0.0 SOLVE drop ;] E-NOT-FINITE TTHROWSQ
+   LINE-FIT -600 600 LOAD drop
+   [: S 0.0 SOLVE drop ;] E-NOT-FINITE TTHROWSQ ;
+
+public
+
+: RUN ( -- )
+   T-RESET EXACTS NAMED TWINS SCALES RANDOMS REJECTIONS T-REPORT ;
+
+;package
+
+LEAST-SQUARES-TEST:RUN
