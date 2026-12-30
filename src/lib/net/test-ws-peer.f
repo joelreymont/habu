@@ -1,7 +1,8 @@
 \ test-ws-peer.f - a WebSocket client for tests, never a production one: one
 \ connection at a time to a server on an IPv4 literal. DIAL takes
-\ ws://<ipv4>:<port><path>?<query> and shakes hands within ms; the TCP
-\ connect before it is TCP4:CONNECT's, which ms does not bound. It sends RFC
+\ ws://<ipv4>:<port><path>?<query> and shakes hands within ms; a window of
+\ TIME:FOREVER, there or in NEXT, waits with no deadline. The TCP connect
+\ before the handshake is TCP4:CONNECT's, which ms does not bound. It sends RFC
 \ 6455 section 1.3's sample key, so a 101 must carry the Accept of that key,
 \ and SHA1 and BASE64 compute it. SEND sends one text frame, masked under one
 \ fixed key: the RFC's unpredictable key guards proxies a test never
@@ -17,7 +18,8 @@
 \ SEND and HANG-UP do nothing and NEXT answers close 1006. A write that fails
 \ is not reported: the read after it finds the end.
 \ Rejections: a URL not of that form is TCP4:E-OPERAND; a failed connect
-\ E-FS-IO with its errno; ms passing in DIAL or NEXT E-FS-TIMEOUT; a server
+\ E-FS-IO with its errno; ms passing in DIAL or NEXT E-FS-TIMEOUT, never
+\ for a window of TIME:FOREVER, which waits with no deadline; a server
 \ that breaks RFC 6455 E-PROTOCOL, stating the status line or the frame;
 \ a frame header the codec rejects its WS code, and a message past
 \ MESSAGE-MAX E-WS-TOO-BIG. A DIAL that throws leaves no connection.

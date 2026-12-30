@@ -1,12 +1,15 @@
 \ test-ws-peer-test.f - TEST-WS-PEER against WS on a loopback HTTP server: a
 \ handshake answered 101 opens and one answered 404 is E-PROTOCOL naming the
 \ status, as is a 101 with a wrong Accept; text echoes, one message past the
-\ 16-bit length form and a read included; a server's ping is answered, so a
-\ wait past its pong bound ends in E-FS-TIMEOUT with the socket open; a
-\ server's close is read through NEXT; HANG-UP closes under 1000; and a
-\ continuation outside a message or a text frame inside one is E-PROTOCOL.
-\ The handshakes and frames WS never sends come from routes that take the
-\ connection and write them raw.
+\ 16-bit length form and a read included; a server's close is read through
+\ NEXT; HANG-UP closes under 1000; a continuation outside a message or a text
+\ frame inside one is E-PROTOCOL; a ping is answered by a pong of its payload
+\ and an unsolicited pong let pass, neither returned; and a NEXT whose window
+\ passes with nothing to read is E-FS-TIMEOUT with the socket open. The
+\ handshakes and frames WS never sends come from routes that take the
+\ connection and write them raw; the ping's route reads the answer and
+\ writes its payload back as text only when it is a pong. Every other wait
+\ is TIME:FOREVER: a hang is named by its WAIT line, never ended by a clock.
 \ Run: bin/hb --load src/lib/net/test-ws-peer-test.f
 
 require src/lib/net/http-arena.f
@@ -33,14 +36,8 @@ private
 
 $7F000001 constant LOOPBACK
 $7FFFFFFF constant IDLE-MS        \ 24 days: no request comes late
-1000 constant DIAL-MS
-1000 constant READ-MS
 10 constant POLL-MS
-\ The ping case's bounds: a socket silent for PING-MS is pinged and lost
-\ PONG-MS later without a pong, well inside WAIT-MS.
-100 constant PING-MS
-1000 constant PONG-MS
-2000 constant WAIT-MS
+125 constant CONTROL-MAX          \ a control frame's longest payload
 70000 constant LONG               \ past the 16-bit length form and one read
 $61 constant LONG-BYTE            \ 'a'
 
@@ -51,6 +48,12 @@ LONG SPAN-BUFFER: LONG-BUF
 2 SPAN-BUFFER: STATUS
 variable OPENED-N                 \ the sockets the handler saw open
 variable CLOSED-STATUS            \ the last socket's closing status; 0 while open
+WS:HEADER-MAX SPAN-BUFFER: IN-HEAD    \ the header of the frame the ping's route reads
+CONTROL-MAX SPAN-BUFFER: IN-BODY      \ its payload
+WS:HEADER-MAX SPAN-BUFFER: OUT-HEAD   \ the header of the text it writes
+TYPED-VARIABLE IN-OP WS:opcode
+variable IN-LEN
+variable IN-KEY
 
 : SERVER-CONFIG ( -- ^HTTP:config )
    LOOPBACK SERVER-CFG HTTP-CONFIG:ADDRESS !
@@ -81,6 +84,16 @@ variable CLOSED-STATUS            \ the last socket's closing status; 0 while op
       close OF 8 ENDOF
       ping OF 9 ENDOF
       pong OF 10 ENDOF
+   ;MATCH ;
+
+: OP$ ( WS:opcode -- str )
+   MATCH WS:opcode
+      continuation OF s" continuation" ENDOF
+      text OF s" text" ENDOF
+      binary OF s" binary" ENDOF
+      close OF s" close" ENDOF
+      ping OF s" ping" ENDOF
+      pong OF s" pong" ENDOF
    ;MATCH ;
 
 : STATUS$ ( n -- str ) {: code:n :}
@@ -135,20 +148,78 @@ variable CLOSED-STATUS            \ the last socket's closing status; 0 while op
 : INSIDE ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
    asked SWITCHED$ S\" \x01\x01a\x81\x01b" RAW ;
 
+\ Fills the span from the connection: false when the stream ends or fails
+\ first.
+: READ-ALL ( TCP4:connection SPAN:span<u8> -- bool ) {: conn:TCP4:connection dst :}
+   conn dst SPAN:$ str> TCP4:TRANSFER-BYTES TCP4:READ-EXACT
+   MATCH TCP4:read-result
+      data OF drop true ENDOF
+      closed OF drop false ENDOF
+      failed OF drop false ENDOF
+   ;MATCH ;
+
+: KEPT ( WS:header n -- ) {: h size:n :}
+   h WS-HEADER:UNMAKE {: fin:bool op len:n key:n :}
+   op IN-OP !
+   len IN-LEN !
+   key IN-KEY ! ;
+
+\ True once the n bytes held are a whole client header, kept in IN-OP, IN-LEN
+\ and IN-KEY; until then the count it takes.
+: DECODED? ( n -- n bool ) {: held:n :}
+   IN-HEAD SPAN:$ STR:DATA held >str WS-SENDER:CLIENT CONTROL-MAX WS:DECODE-HEADER
+   MATCH WS:decoded
+      need OF false ENDOF
+      frame OF KEPT held true ENDOF
+   ;MATCH ;
+
+\ The next frame's header read whole: false when the stream ends first.
+: HEARD? ( TCP4:connection -- bool ) {: conn:TCP4:connection :}
+   conn IN-HEAD 2 SPAN:TAKE READ-ALL 0= if false exit then
+   2 DECODED? if drop true exit then {: size:n :}
+   conn IN-HEAD 2 size 2 - SPAN:SUB READ-ALL 0= if false exit then
+   size DECODED? nip ;
+
+\ The payload of the frame heard, unmasked, when it is a pong; else the name
+\ of what came.
+: ANSWER$ ( TCP4:connection -- str ) {: conn:TCP4:connection :}
+   IN-BODY IN-LEN @ SPAN:TAKE {: body :}
+   conn body READ-ALL 0= if s" end of stream" exit then
+   IN-KEY @ body WS:MASK
+   IN-OP @ KIND 10 <> if IN-OP @ OP$ exit then
+   body SPAN:$ ;
+
+\ One text frame, as a server sends it.
+: TEXT-OUT ( TCP4:connection str -- ) {: conn:TCP4:connection s:str :}
+   true WS-OPCODE:TEXT s STR:LEN 0 WS-HEADER:MAKE WS-SENDER:SERVER OUT-HEAD WS:ENCODE-HEADER {: size:n :}
+   conn OUT-HEAD size SPAN:TAKE SPAN:$ TCP4:WRITE DROP-STATUS
+   conn s TCP4:WRITE DROP-STATUS ;
+
+\ A 101, an unsolicited pong "x" and a ping "hb"; then the peer's answer,
+\ written back as a text frame, and the connection closed.
+: PINGS ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   asked HTTP:TAKE-OVER drop {: conn:TCP4:connection :}
+   conn SWITCHED$ TCP4:WRITE DROP-STATUS
+   conn S\" \x8A\x01x\x89\x02hb" TCP4:WRITE DROP-STATUS
+   conn HEARD? if conn ANSWER$ else s" end of stream" then {: said:str :}
+   conn said TEXT-OUT
+   conn TCP4:CLOSE DROP-STATUS ;
+
 : ROUTES ( -- )
    HTTP:ROUTES-RESET
    s" GET" s" /ws" [: OPEN ;] HTTP:ROUTE
    s" GET" s" /wrong-accept" [: WRONG-ACCEPT ;] HTTP:ROUTE
    s" GET" s" /stray" [: STRAY ;] HTTP:ROUTE
-   s" GET" s" /inside" [: INSIDE ;] HTTP:ROUTE ;
+   s" GET" s" /inside" [: INSIDE ;] HTTP:ROUTE
+   s" GET" s" /ping" [: PINGS ;] HTTP:ROUTE ;
 
 
 \ Steps.
 
-: DIAL ( str -- ) URL$ DIAL-MS >MS TEST-WS-PEER:DIAL ;
+: DIAL ( str -- ) URL$ TIME:FOREVER TEST-WS-PEER:DIAL ;
 
 : GOT ( n str -- ) {: kind:n want:str :}
-   READ-MS >MS TEST-WS-PEER:NEXT {: op:WS:opcode got:str :}
+   TIME:FOREVER TEST-WS-PEER:NEXT {: op:WS:opcode got:str :}
    op KIND kind T=
    got want T$= ;
 
@@ -164,8 +235,7 @@ variable CLOSED-STATUS            \ the last socket's closing status; 0 while op
 
 : NONE ( -- ) s" /none" DIAL ;
 : WRONG ( -- ) s" /wrong-accept" DIAL ;
-: QUIET ( -- ) WAIT-MS >MS TEST-WS-PEER:NEXT drop drop ;
-: READ-ONE ( -- ) READ-MS >MS TEST-WS-PEER:NEXT drop drop ;
+: READ-ONE ( -- ) TIME:FOREVER TEST-WS-PEER:NEXT drop drop ;
 
 
 \ Cases.
@@ -215,19 +285,22 @@ variable CLOSED-STATUS            \ the last socket's closing status; 0 while op
    [: READ-ONE ;] TEST-WS-PEER:E-PROTOCOL TTHROWS
    TEST-WS-PEER:HANG-UP ;
 
-\ WS restarted to ping a silent socket at once: the socket outlives the pong
-\ bound because NEXT answers each ping.
+\ The /ping route writes back as text the payload of the peer's answer only
+\ when it is a pong, so "hb" says the ping was answered by a pong of its
+\ payload and neither the ping nor the pong before it was returned.
 : PING-CASE ( -- )
-   WS:STOP
-   WS-CFG WS:DEFAULTS
-   PING-MS >MS WS-CFG WS-CONFIG:PING !
-   PONG-MS >MS WS-CFG WS-CONFIG:PONG !
-   WS-CFG WS:START
-   s" a wait past the pong bound ends in E-FS-TIMEOUT, no ping returned" T-LABEL
+   s" a ping is answered by a pong of its payload, no ping or pong returned" T-LABEL
+   s" /ping" DIAL
+   1 s" hb" GOT
+   TEST-WS-PEER:HANG-UP ;
+
+\ NEXT's own deadline: the server writes nothing until it reads the peer's
+\ next frame, so a window of 0 ms passes with nothing to read.
+: DEADLINE-CASE ( -- )
+   s" a NEXT whose window passes with nothing read is E-FS-TIMEOUT" T-LABEL
    OPEN-WS
-   [: QUIET ;] E-FS-TIMEOUT TTHROWS
-   s" the pinged socket is still open" T-LABEL
-   CLOSED-STATUS atomic@ 0 T=
+   [: 0 >MS TEST-WS-PEER:NEXT drop drop ;] E-FS-TIMEOUT TTHROWS
+   s" the socket is still open after it" T-LABEL
    s" after" TEST-WS-PEER:SEND
    1 s" after" GOT
    TEST-WS-PEER:HANG-UP
@@ -240,6 +313,7 @@ variable CLOSED-STATUS            \ the last socket's closing status; 0 while op
    WS-CFG WS:DEFAULTS
    WS-CFG WS:START
    HANDSHAKE-CASES ECHO-CASE SERVER-CLOSE-CASE FRAGMENT-CASES PING-CASE
+   DEADLINE-CASE
    WS:STOP
    HTTP:STOP ;
 
