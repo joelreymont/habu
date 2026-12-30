@@ -7,11 +7,15 @@
 \ and E-LOCKED a stamped COMMIT. A host fault ZIP sees keeps the host's code
 \ (FS:TEMP-FILE's, E-FS-OPEN, E-FS-IO), and a libz fault ZLIB's.
 \ STORAGE CLASS. TASK-LOCAL: the drain bytes, src/lib/zip-state.f's TASK:+USER
-\ slot. A handle owns its buffers, entries and inputs and has one task owner; an
-\ input owns its inflater. PROCESS-WIDE: the identity registry and serial,
-\ src/lib/zip-state.f.
+\ slot. A handle owns its buffers, entries, inputs and unnamed files, the
+\ snapshot's and the staged one, and has one task owner; an input owns its
+\ inflater. PROCESS-WIDE: the identity registry and serial, src/lib/zip-state.f.
 require src/lib/fs.f
 require src/lib/fs-anchored.f
+require src/lib/arena.f
+require src/lib/map.f
+require src/lib/map-core.f
+require src/lib/adt/option.f
 require src/lib/zip-raw.f
 require src/lib/zlib.f
 require src/lib/heap.f
@@ -273,19 +277,37 @@ create CP852-HIGH
    node idx page NAME-DECODE
    node node idx MEMBER-AT CENTRAL-PTR DOS-HOST? if SLASHES then ;
 
-: HELD? ( ^archive-rec str -- bool ) {: node:^ name:str :}
+: NAME-COUNT ( ^n str -- n )
+   MAP:GET MATCH option none OF 0 ENDOF some OF ENDOF ;MATCH ;
+
+\ A name new to the map must live as long as the map.
+: COUNT-NAME ( ^n str n -- ) {: names:^ name:str by:n :}
+   names name NAME-COUNT by + names name MAP:SET ;
+
+\ One more than the members: MAP:ROOM cannot double a capacity of 0.
+: KEPT-NAMES ( ^archive-rec -- ^n ) {: node:^ :}
+   node ARCHIVE-REC-ARENA @ ARENA:ALLOCATOR
+      node ARCHIVE-REC-MEMBER-COUNT @ 1+ 2 * >COUNT MAP:IN {: names:^ :}
    node ARCHIVE-REC-MEMBER-COUNT @ 0 ?do
       node i MEMBER-AT REMOVED? 0= if
-         node i ZIP-CODE--PAGE:CP437 NAME-COPY name STR:=
-         if true unloop exit then
+         names node i ZIP-CODE--PAGE:CP437 NAME-COPY 1 COUNT-NAME
       then
-   loop false ;
+   loop names ;
 
-: STAGED? ( ^archive-rec str -- bool ) {: node:^ name:str :}
-   node ARCHIVE-REC-ADDED @ begin dup NULL? 0= while
-      dup ADDED-NAME name STR:= if drop true exit then
-      ADDED-LINK @
-   repeat drop false ;
+: NAMES ( ^archive-rec -- ^n ) {: node:^ :}
+   node ARCHIVE-REC-NAMES @ NULL? if
+      node KEPT-NAMES node ARCHIVE-REC-NAMES !
+   then node ARCHIVE-REC-NAMES @ ;
+
+: NAME-ADD ( ^archive-rec str -- ) {: node:^ name:str :}
+   node ARCHIVE-REC-NAMES node ARCHIVE-REC-ARENA @ ARENA:ALLOCATOR MAP:ROOM
+   node ARCHIVE-REC-NAMES @ name 1 COUNT-NAME ;
+
+\ Names not yet counted need no change: the count leaves removed members out.
+: NAME-DROP ( ^archive-rec n -- ) {: node:^ idx:n :}
+   node ARCHIVE-REC-NAMES @ NULL? if exit then
+   node ARCHIVE-REC-NAMES @
+      node idx ZIP-CODE--PAGE:CP437 NAME-COPY -1 COUNT-NAME ;
 
 \ OPEN rejects a flagged name that is not UTF-8, and APPNOTE 4.4.17.1 bars a
 \ leading slash.
@@ -294,10 +316,7 @@ create CP852-HIGH
    name STR:LEN 0= if E-ENTRY throw then
    name STR:DATA c@ [char] / = if E-ENTRY throw then
    name UTF8:VALID? 0= if E-ENTRY throw then
-   node name HELD? if E-ENTRY throw then
-   node name STAGED? if E-ENTRY throw then ;
-
-: MEMBER-SIZE ( ^archive-rec n -- n ) MEMBER-AT PLAIN-SIZE @ ;
+   node NAMES name NAME-COUNT 0<> if E-ENTRY throw then ;
 
 \ The central record's flags and method (APPNOTE 4.4.4, 4.4.5): flag bit 0
 \ marks an encrypted member, method 0 a stored one, 8 a deflated one.
@@ -328,7 +347,7 @@ create CP852-HIGH
    0 node INPUT-REC-CRC !
    kind node INPUT-REC-KIND !
    member REPLACED? if
-      member REPLACEMENT @ node INPUT-REC-DATA !
+      member REPLACE-OFF @ node INPUT-REC-PAYLOAD !
       member REPLACE-LEN @ node INPUT-REC-LEN !
       member REPLACE-CRC @ node INPUT-REC-EXPECT !
    else
@@ -392,11 +411,15 @@ create CP852-HIGH
       used 0= if 0 exit then
    repeat 0 ;
 
-\ The snapshot's bytes, kind 1's from its start, are read at the input's own
-\ offset, so inputs share the archive's descriptor.
-: SNAPSHOT-BYTES ( ^input-rec ^u8 n n -- n ) {: node:^ dst:^ len:n at:n :}
+\ The snapshot's bytes, kind 1's from its start, and the staged file's are read
+\ at the input's own offset, so inputs share the archive's descriptors.
+: BYTES-AT ( n ^u8 n n -- n ) {: fd:n dst:^ len:n at:n :}
    len 0= if 0 exit then
-   node INPUT-REC-OWNER @ ARCHIVE-REC-SNAP-FD @ dst len at OS-FILE:PREAD ;
+   fd dst len at OS-FILE:PREAD ;
+: SNAPSHOT-BYTES ( ^input-rec ^u8 n n -- n ) {: node:^ dst:^ len:n at:n :}
+   node INPUT-REC-OWNER @ ARCHIVE-REC-SNAP-FD @ dst len at BYTES-AT ;
+: STAGED-BYTES ( ^input-rec ^u8 n n -- n ) {: node:^ dst:^ len:n at:n :}
+   node INPUT-REC-OWNER @ ARCHIVE-REC-STAGED-FD @ dst len at BYTES-AT ;
 
 : INPUT-BYTES ( ^input-rec ^u8 n -- n ) {: node:^ dst:^ cap:n :}
    node INPUT-REC-KIND @ 1 = if
@@ -410,8 +433,8 @@ create CP852-HIGH
          SNAPSHOT-BYTES exit
    then
    node INPUT-REC-KIND @ 3 = if node dst cap INFLATE-BYTES exit then
-   node INPUT-REC-LEN @ node INPUT-REC-OFF @ - cap min {: got:n :}
-   node INPUT-REC-DATA @ node INPUT-REC-OFF @ + dst got BYTE-COPY got ;
+   node dst node INPUT-REC-LEN @ node INPUT-REC-OFF @ - cap min
+      node INPUT-REC-PAYLOAD @ node INPUT-REC-OFF @ + STAGED-BYTES ;
 
 
 \ The most one read takes: macOS read and pread answer -1 (EINVAL) to a count
@@ -426,7 +449,7 @@ $7FFFFFFF constant PIECE-MAX
    whole STR:DATA whole STR:LEN PIECE-MAX min {: data:^ cap:n :}
    cap 0= if 0 exit then
    node data cap INPUT-BYTES {: got:n :}
-   \ Only kinds 1 and 2 answer a negative count: the host's.
+   \ Only pread, for every kind but 3, answers a negative count: the host's.
    got 0 < if E-FS-IO throw then
    got cap > if E-READ throw then
    got 0= if node INPUT-END 0 exit then
@@ -479,9 +502,8 @@ $7FFFFFFF constant PIECE-MAX
 
 : READ-COPY ( ^archive-rec n -- str ) {: node:^ idx:n :}
    node idx MEMBER-AT {: member:^ :}
-   member REPLACED? if member REPLACEMENT @ member REPLACE-LEN @ >str exit then
    node member MEMBER-KIND drop
-   node idx MEMBER-SIZE {: len:n :}
+   member OUTPUT-SIZE {: len:n :}
    node len BUFFER-ALLOC {: buf:^ :}
    node idx OPEN-INPUT INPUT-NODE {: input:^ :}
    input buf len >str [: COPY-INPUT ;] catch >r drop drop r>
@@ -492,55 +514,74 @@ $7FFFFFFF constant PIECE-MAX
 : WRITABLE ( ^archive-rec -- )
    ARCHIVE-REC-MODE @ READONLY-FLAG and 0 <> if E-READONLY throw then ;
 
+: STAGED-FD ( ^archive-rec -- n ) {: node:^ :}
+   node ARCHIVE-REC-STAGED-FD @ 0 < if
+      s" habu-zip-staged" FS:TEMP-FILE FD>N node ARCHIVE-REC-STAGED-FD !
+   then node ARCHIVE-REC-STAGED-FD @ ;
+
+\ The length moves last, so bytes a failed write left are written over.
+: STAGE-BYTES ( ^archive-rec str -- n ) {: node:^ bytes:str :}
+   node ARCHIVE-REC-STAGED-LEN @ {: off:n :}
+   off bytes STR:LEN SAFE+ {: next:n :}
+   node STAGED-FD bytes off WRITE-AT
+   next node ARCHIVE-REC-STAGED-LEN ! off ;
+
 \ Past it libz's bound on a deflated length may not fit its 32 bits.
 $7FFFFFFF constant DEFLATE-MOST
 
-\ What COMMIT writes for data in a member's place: deflated when the member is.
-: PACK ( ^archive-rec ^n str -- str ) {: node:^ member:^ data:str :}
-   node member CENTRAL-PTR $A + U16@ 8 = data STR:LEN DEFLATE-MOST <= and
-      0= if data exit then
+\ Whether COMMIT writes data in a member's place deflated: when the member is.
+: DEFLATES? ( ^archive-rec ^n str -- bool ) {: node:^ member:^ data:str :}
+   node member CENTRAL-PTR $A + U16@ 8 = data STR:LEN DEFLATE-MOST <= and ;
+
+\ Data deflated into the staged file: its offset and length there.
+: PACK ( ^archive-rec str -- n n ) {: node:^ data:str :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
-   [: data v ZLIB:DEFLATE-RAW node v VEC:BYTES COPY-IN ;]
+   [: data v ZLIB:DEFLATE-RAW node v VEC:BYTES STAGE-BYTES v VEC:COUNT ;]
       [: v VEC:DELETE ;] finally ;
 
-: STAGE ( str str ^n -- ) {: data:str packed:str member:^ :}
-   data STR:DATA member REPLACEMENT ! data STR:LEN member REPLACE-LEN !
+\ Stages data in a member's place: the cells change once its bytes, and their
+\ deflated form where method is 8, are in the staged file.
+: STAGE ( ^archive-rec ^n str n -- )
+   {: node:^ member:^ data:str method:n :}
+   node data STAGE-BYTES {: off:n :}
+   method 8 = if node data PACK else off data STR:LEN then
+      member PACKED-LEN ! member PACKED-OFF !
+   method member PACKED-METHOD !
+   off member REPLACE-OFF ! data STR:LEN member REPLACE-LEN !
    data CRC32 member REPLACE-CRC !
-   packed STR:DATA member PACKED ! packed STR:LEN member PACKED-LEN ! ;
+   1 member REPLACED ! 1 node ARCHIVE-REC-DIRTY ! ;
+
+: STAGE-REPLACE ( ^archive-rec ^n str -- ) {: node:^ member:^ data:str :}
+   node member data
+      node member data DEFLATES? if 8 else 0 then STAGE ;
 
 : REPLACE-COPY ( ^archive-rec n str -- ) {: node:^ idx:n data:str :}
    node WRITABLE
    node idx MEMBER-AT {: member:^ :}
    member REMOVED? if E-ENTRY throw then
-   node data COPY-IN {: copy:str :}
-   copy node member copy PACK member STAGE 1 node ARCHIVE-REC-DIRTY ! ;
+   node member data STAGE-REPLACE ;
 
-: ADDED-TAIL ( ^archive-rec -- ^^n )
-   ARCHIVE-REC-ADDED begin dup @ NULL? 0= while @ ADDED-LINK repeat ;
+: ADDED-TAIL ( ^archive-rec -- ^^n ) {: node:^ :}
+   node ARCHIVE-REC-LAST-ADDED @ NULL? if node ARCHIVE-REC-ADDED exit then
+   node ARCHIVE-REC-LAST-ADDED @ ADDED-LINK ;
 
 : ADD-COPY ( ^archive-rec str str -- ) {: node:^ name:str data:str :}
    node WRITABLE node name NAME-CHECK
    node ADDED-CELLS cells ARENA-RESERVE CELL-VIEW {: added:^ :}
    node name BYTES-COPY {: kept:str :}
    kept STR:DATA added ADDED-NAME-PTR ! kept STR:LEN added ADDED-NAME-LEN !
-   node data COPY-IN {: copy:str :}
-   copy copy added STAGE NULL-PTR added ADDED-LINK !
-   added node ADDED-TAIL ! 1 node ARCHIVE-REC-DIRTY ! ;
-
-: FILL-BUFFER ( a str [ a SPAN:span<u8> -- ] -- a str [ a SPAN:span<u8> -- ] )
-   {: ctx buf:str fill :}
-   ctx buf STR:DATA buf STR:LEN SPAN:MAKE fill execute
-   ctx buf fill ;
+   node added data 0 STAGE node kept NAME-ADD
+   NULL-PTR added ADDED-LINK ! added node ADDED-TAIL !
+   added node ARCHIVE-REC-LAST-ADDED ! ;
 
 : REPLACE-FILL ( ^archive-rec n n a [ a SPAN:span<u8> -- ] -- )
    {: node:^ idx:n len:n ctx fill :}
    node WRITABLE node idx MEMBER-AT {: member:^ :}
    member REMOVED? if E-ENTRY throw then
    node len BUFFER-ALLOC {: buf:^ :}
-   ctx buf len >str fill [: FILL-BUFFER ;] catch >r drop drop drop r> {: code:n :}
-   code 0<> if node buf BUFFER-RELEASE code throw then
-   buf len >str {: data:str :}
-   data node member data PACK member STAGE 1 node ARCHIVE-REC-DIRTY ! ;
+   [: ctx buf len SPAN:MAKE fill execute
+      node member buf len >str STAGE-REPLACE ;]
+      [: node buf BUFFER-RELEASE ;] finally ;
 
 \ The snapshot, mapped once and kept until the archive is discarded.
 : MAPPED ( ^archive-rec -- ^u8 ) {: node:^ :}
@@ -629,8 +670,9 @@ public
 : REMOVE ( archive entry -- ) {: archive:archive entry:entry :}
    archive ARCHIVE-NODE {: node:^ :}
    node entry ENTRY-INDEX {: idx:n :}
-   node WRITABLE
-   1 node idx MEMBER-AT REMOVED !
+   node WRITABLE node idx MEMBER-AT {: member:^ :}
+   member REMOVED? 0= if node idx NAME-DROP then
+   1 member REMOVED !
    1 node ARCHIVE-REC-DIRTY ! ;
 
 \ Copies name and bytes at once; the opened view gains no entry. ZIP:E-ENTRY for
@@ -652,7 +694,7 @@ public
    stamp node ARCHIVE-REC-STAMP ! 1 node ARCHIVE-REC-STAMPED !
    1 node ARCHIVE-REC-DIRTY ! ;
 
-\ Hands the callback an archive-owned span of exactly the length asked.
+\ Hands the callback a span of exactly the length asked, freed after it ends.
 : REPLACE-WITH ( archive entry n a [ a SPAN:span<u8> -- ] -- )
    {: archive:archive entry:entry len:n ctx fill :}
    archive ARCHIVE-NODE {: node:^ :}

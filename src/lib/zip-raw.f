@@ -27,7 +27,7 @@ $2E constant CENTRAL-BYTES
 $16 constant END-BYTES
 $38 constant END64-BYTES
 $14 constant LOCATOR-BYTES
-16 constant MEMBER-CELLS
+18 constant MEMBER-CELLS
 
 : CENTRAL-OFF ( ^n -- ^n ) 0 cells + ;
 : CENTRAL-LEN ( ^n -- ^n ) 1 cells + ;
@@ -36,7 +36,9 @@ $14 constant LOCATOR-BYTES
 : PACKED-SIZE ( ^n -- ^n ) 4 cells + ;
 : PLAIN-SIZE ( ^n -- ^n ) 5 cells + ;
 : ZIP64-OFFSET ( ^n -- ^n ) 6 cells + ;
-: REPLACEMENT ( ^n -- ^^u8 ) 7 ptr-field ;
+\ A replacement's bytes, plain and as COMMIT writes them, by their offsets in
+\ the staged file: the same bytes under method 0, deflated under method 8.
+: REPLACE-OFF ( ^n -- ^n ) 7 cells + ;
 : REPLACE-LEN ( ^n -- ^n ) 8 cells + ;
 : REPLACE-CRC ( ^n -- ^n ) 9 cells + ;
 : NEW-LOCAL ( ^n -- ^n ) 10 cells + ;
@@ -44,9 +46,11 @@ $14 constant LOCATOR-BYTES
 : REMOVED ( ^n -- ^n ) 12 cells + ;
 : REMOVED? ( ^n -- bool ) REMOVED @ 0<> ;
 : MEMBER-DISK ( ^n -- ^n ) 13 cells + ;
-\ The replacement as COMMIT writes it: deflated, or the same bytes.
-: PACKED ( ^n -- ^^u8 ) 14 ptr-field ;
+: PACKED-OFF ( ^n -- ^n ) 14 cells + ;
 : PACKED-LEN ( ^n -- ^n ) 15 cells + ;
+: PACKED-METHOD ( ^n -- ^n ) 16 cells + ;
+: REPLACED ( ^n -- ^n ) 17 cells + ;
+: REPLACED? ( ^n -- bool ) REPLACED @ 0<> ;
 
 \ A member ADD staged: a member's cells, only the replacement's and NEW-LOCAL in
 \ use, then the next one staged and its name.
@@ -436,17 +440,23 @@ $7075 constant UNICODE-PATH-TAG
    node ARCHIVE-REC-OUT-LEN @ data STR:LEN SAFE+ {: next:n :}
    node ARCHIVE-REC-TEMP-FD @ >FD data FD:WRITE-FULL
    next node ARCHIVE-REC-OUT-LEN ! ;
-: EMIT-RAW ( ^archive-rec n n -- )
-   {: node:^ off:n len:n :}
-   node off len RAW-RANGE
+: EMIT-FILE ( ^archive-rec n n n -- )
+   {: node:^ fd:n off:n len:n :}
    0 begin dup len < while
       dup {: cursor:n :}
       len cursor - $4000 min {: want:n :}
-      node ARCHIVE-REC-SNAP-FD @ node ARCHIVE-REC-COPY-BUF @ want off cursor +
+      fd node ARCHIVE-REC-COPY-BUF @ want off cursor +
       OS-FILE:PREAD {: got:n :}
       got 0 <= got want > or if E-COMMIT throw then
       node node ARCHIVE-REC-COPY-BUF @ got >str EMIT-BYTES got +
    repeat drop ;
+: EMIT-RAW ( ^archive-rec n n -- )
+   {: node:^ off:n len:n :}
+   node off len RAW-RANGE
+   node node ARCHIVE-REC-SNAP-FD @ off len EMIT-FILE ;
+: EMIT-PACKED ( ^archive-rec ^n -- ) {: node:^ member:^ :}
+   node node ARCHIVE-REC-STAGED-FD @
+      member PACKED-OFF @ member PACKED-LEN @ EMIT-FILE ;
 : EMIT-NUMBER ( ^archive-rec n n -- )
    {: node:^ value:n width:n :}
    value PATCH width LE!
@@ -463,21 +473,21 @@ $7075 constant UNICODE-PATH-TAG
       got 0 <= got len done - > or if E-COMMIT throw then
       got +
    repeat drop ;
-: WRITE-PATCH ( ^archive-rec n n -- ) {: node:^ off:n len:n :}
-   0 begin dup len < while
+: WRITE-AT ( n str n -- ) {: fd:n bytes:str off:n :}
+   0 begin dup bytes STR:LEN < while
       dup {: done:n :}
-      node ARCHIVE-REC-TEMP-FD @ PATCH done + len done - >str off done +
-      OS-FILE:PWRITE
-      {: got:n :}
-      got 0 <= got len done - > or if E-COMMIT throw then
+      bytes STR:LEN done - {: ask:n :}
+      fd bytes STR:DATA done + ask >str off done + OS-FILE:PWRITE {: got:n :}
+      got 0 < if OS-FILE:ERRNO E-FS-IO FS:ERRNO-STOP then
+      got 0= got ask > or if E-FS-IO throw then
       got +
    repeat drop ;
 : OUT-AT ( ^archive-rec n n -- ^u8 )
    {: node:^ off:n len:n :}
    len SCRATCH-BYTES > if E-COMMIT throw then
    node off len READ-PATCH PATCH ;
-: PATCH-FLUSH ( ^archive-rec n n -- ) WRITE-PATCH ;
-: REPLACED? ( ^n -- bool ) REPLACEMENT @ NULL? 0= ;
+: PATCH-FLUSH ( ^archive-rec n n -- ) {: node:^ off:n len:n :}
+   node ARCHIVE-REC-TEMP-FD @ PATCH len >str off WRITE-AT ;
 : OUTPUT-SIZE ( ^n -- n )
    dup REPLACED? if REPLACE-LEN else PLAIN-SIZE then @ ;
 : OUTPUT-COMPRESSED ( ^n -- n )
@@ -534,12 +544,9 @@ $5455 constant TIMESTAMP-TAG
    extra-len >str EMIT-EXTRAS
    node member LOCAL-WIDE ;
 
-: PACKED-METHOD ( ^n -- n )
-   dup PACKED @ swap REPLACEMENT @ = if 0 else 8 then ;
-
 : PATCH-CONTENT ( ^n ^u8 n -- ) {: member:^ data:^ delta:n :}
    data 6 delta + + U16@ $800 and data 6 delta + + U16!
-   member PACKED-METHOD data 8 delta + + U16!
+   member PACKED-METHOD @ data 8 delta + + U16!
    member REPLACE-CRC @ data $E delta + + U32!
    member PACKED-LEN @ U32-MAX min data $12 delta + + U32!
    member REPLACE-LEN @ U32-MAX min data $16 delta + + U32! ;
@@ -585,7 +592,7 @@ $5455 constant TIMESTAMP-TAG
    member SIZE64? WIDE-VERSION header 4 + U16!
    node header $A + STAMP-TIME
    node start LOCAL-BYTES PATCH-FLUSH
-   node member PACKED @ member PACKED-LEN @ >str EMIT-BYTES ;
+   node member EMIT-PACKED ;
 
 \ The bytes of a central record's ZIP64 field: none, or its tag and length,
 \ then the sizes and the offset the record's own fields cannot hold.
@@ -726,7 +733,7 @@ $21 constant FIRST-DATE
    added SIZE64? if $14 else 0 then PATCH $1C + U16!
    node PATCH LOCAL-BYTES >str EMIT-BYTES
    node added ADDED-NAME EMIT-BYTES node added LOCAL-WIDE
-   node added REPLACEMENT @ added REPLACE-LEN @ >str EMIT-BYTES ;
+   node added EMIT-PACKED ;
 
 \ APPNOTE 4.4.2's host 3, whose external attributes hold the mode in their high
 \ 16 bits: a regular file, 0644.

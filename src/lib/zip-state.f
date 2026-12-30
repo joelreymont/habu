@@ -1,6 +1,6 @@
 \ zip-state.f - checked archive identities and owned storage.
-\ Copies returned by NAME$/READ, and copies of what REPLACE and ADD are given,
-\ remain owned by the archive until COMMIT or CLOSE. Failed COMMIT stays live.
+\ Copies returned by NAME$/READ remain owned by the archive until COMMIT or
+\ CLOSE. Failed COMMIT stays live.
 \ Handles are inspectable identities, validated on every operation, not pointers.
 \ STORAGE CLASS. Read scratch is task-local; archive buffers and entries belong
 \ to their handle, an inflater to its input; the identity registry and serial
@@ -57,11 +57,6 @@ STRUCTURE buffer-rec DERIVE addr
    FIELD data ^u8
 ;STRUCTURE
 
-\ A split archive's part-starts hold each part's first byte's offset in the
-\ snapshot, which holds them in order, and part-count how many; 0 for one
-\ file. Added holds the members ADD staged, in its order, each linked to the
-\ next. Stamped is 1 once STAMP staged stamp, the DOS date and time COMMIT
-\ gives every entry.
 STRUCTURE archive-rec DERIVE addr
    FIELD link nullable<archive-rec>
    FIELD id n
@@ -87,22 +82,24 @@ STRUCTURE archive-rec DERIVE addr
    FIELD dirty n
    FIELD source-fd n
    FIELD snap-fd n
+   FIELD staged-fd n   \ the unnamed file of what is staged, -1 until its first
+   FIELD staged-len n  \ only grows, so an offset below it stays good
    FIELD copy-buf ^u8
    FIELD directory-ptr ^u8
    FIELD raw-scratch ^u8
    FIELD arena ^ARENA:arena
-   FIELD part-starts SPAN:span<n>
-   FIELD part-count n
-   FIELD added ^n
-   FIELD stamped n
-   FIELD stamp n
+   FIELD part-starts SPAN:span<n>  \ each part's first offset in the snapshot
+   FIELD part-count n  \ 0 for an archive in one file
+   FIELD added ^n      \ the first member ADD staged, linked to the next
+   FIELD last-added ^n
+   FIELD names ^n      \ how many members COMMIT writes hold a name; null
+                       \ until the first ADD
+   FIELD stamped n     \ 1 once STAMP staged stamp
+   FIELD stamp n       \ the DOS date and time COMMIT gives every entry
 ;STRUCTURE
 
 \ Phase: a new input is LIVE; libz's stream end moves a deflated one to
-\ STREAM-ENDED; INPUT-END's checks move any input to DONE. Kind: 0 a pending
-\ replacement, 1 the snapshot, 2 a stored member, 3 a deflated one. A deflated
-\ input's compressed bytes are read into packed, PACKED-ROOM of them; fed
-\ counts those read, and pos to fill is the span libz has not taken.
+\ STREAM-ENDED; INPUT-END's checks move any input to DONE.
 STRUCTURE input-rec DERIVE addr
    FIELD link nullable<input-rec>
    FIELD id n
@@ -112,16 +109,16 @@ STRUCTURE input-rec DERIVE addr
    FIELD len n
    FIELD crc n
    FIELD expect n
-   FIELD data ^u8
    FIELD phase n
    FIELD last n
+   \ 0 a pending replacement, 1 the snapshot, 2 a stored member, 3 deflated
    FIELD kind n
-   FIELD payload n
+   FIELD payload n     \ in the staged file for kind 0, else in the snapshot
    FIELD compressed n
-   FIELD fed n
-   FIELD pos n
+   FIELD fed n         \ compressed bytes read so far
+   FIELD pos n         \ pos to fill is the span libz has not taken
    FIELD fill n
-   FIELD packed nullable<u8>
+   FIELD packed nullable<u8>  \ kind 3's PACKED-ROOM compressed bytes
 ;STRUCTURE
 0 constant LIVE
 1 constant STREAM-ENDED
@@ -246,6 +243,7 @@ variable SERIAL
    NEXT-ID ARCHIVE-RECS-NEW {: ident:n node:^ :}
    ident node ARCHIVE-REC-ID !
    -1 node ARCHIVE-REC-SOURCE-FD ! -1 node ARCHIVE-REC-SNAP-FD !
+   -1 node ARCHIVE-REC-STAGED-FD !
    ARENA:NEW node ARCHIVE-REC-ARENA !
    STATE-GET
    ARCHIVES @ node ARCHIVE-REC-LINK ! node NULLABLE:SOME ARCHIVES !
@@ -340,6 +338,7 @@ variable SERIAL
    false
    node ARCHIVE-REC-SOURCE-FD @ dup 0 >= if CLOSE-FAILED? or else drop then
    node ARCHIVE-REC-SNAP-FD @ dup 0 >= if CLOSE-FAILED? or else drop then
+   node ARCHIVE-REC-STAGED-FD @ dup 0 >= if CLOSE-FAILED? or else drop then
    node UNMAP-FAILED? or
    node FORGET-ARCHIVE
    inputs 0<> if inputs throw then
