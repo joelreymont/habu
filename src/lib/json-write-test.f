@@ -623,6 +623,21 @@ create JWT-SURROGATE $ED c, $A0 c, $80 c,
    JSON:WRITE-COMMA 1 JSON:WRITE-U JSON:WRITE-ARRAY-END
    JSON:WRITTEN$ s\" [\n  \"a,b\",\n  1\n]" T$= ;
 
+\ A caller may empty the output between any two writes, inside an open string
+\ too: the pieces drained in order are the document written whole.
+: JWT-DRAIN ( ^JSON:writer -- ^JSON:writer )
+   JWT-OUT-A @ VEC:BYTES JWT-OUT-B @ VEC:APPEND  JWT-OUT-A @ 0 VEC:RESIZE ;
+
+: JWT-TEST-DRAINED ( -- )
+   JWT-OUT-B @ 0 VEC:RESIZE
+   JWT-OPEN-A 2 JSON:WRITE-INDENT! JSON:WRITE-OBJECT-START JWT-DRAIN
+   s" a" JSON:WRITE-KEY JSON:WRITE-STRING-START s" x," JSON:WRITE-STRING-PART JWT-DRAIN
+   s" y" JSON:WRITE-STRING-PART JSON:WRITE-STRING-END JSON:WRITE-COMMA JWT-DRAIN
+   s" b" JSON:WRITE-KEY JSON:WRITE-ARRAY-START 1 JSON:WRITE-U JWT-DRAIN
+   JSON:WRITE-COMMA 2 JSON:WRITE-U JSON:WRITE-ARRAY-END JSON:WRITE-OBJECT-END JWT-DRAIN drop
+   s" a writer emptied between writes drains its document in order" T-LABEL
+   JWT-OUT-B @ VEC:BYTES s\" {\n  \"a\": \"x,y\",\n  \"b\": [\n    1,\n    2\n  ]\n}" T$= ;
+
 \ RESET right after a START keeps the width and forgets the open object
 \ and its due break.
 : JWT-TEST-INDENT-RESET ( -- )
@@ -765,6 +780,7 @@ $EE constant JWT-FENCE
    JWT-TEST-INDENTED
    JWT-TEST-COMPACT
    JWT-TEST-PART-LAYOUT
+   JWT-TEST-DRAINED
    JWT-TEST-INDENT-RESET
    JWT-TEST-END-UNMATCHED
    JWT-TEST-ASCII

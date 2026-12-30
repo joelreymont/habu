@@ -5,6 +5,12 @@
 \ the output may relocate it. A word that takes a source records the span's
 \ offset with JW-ALIAS first and recomputes its address with JW-REBASE after
 \ each such step, before reading it.
+\
+\ The writer keeps its layout and depth in its own record and only appends to
+\ the output, so a caller may empty the vector between any two writes, inside
+\ an open string too, as one that sends a large document in pieces does: a
+\ span WRITTEN$ answered is gone then, as after any write, and a source span
+\ must not lie in the bytes emptied.
 
 require src/core/exit-status.f
 require src/lib/adt/nullable.f
