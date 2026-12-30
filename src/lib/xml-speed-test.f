@@ -1,6 +1,6 @@
 \ xml-speed-test.f - a sheet's plain rows, read through INIT-INPUT by NEXT
-\ alone, take at most ROW-COST instructions a byte. A host whose instructions
-\ cannot be counted says so and checks nothing.
+\ alone, take at most ROW-COST instructions a byte. Where a host counts no
+\ instructions it fails with PERF's reason.
 \ Run: bin/hb --load src/lib/xml-speed-test.f
 
 HB-TARGET-LINUX? ?TARGET
@@ -54,12 +54,7 @@ public
    T-RESET
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW SHEET !
    ROWS-WRITE
-   [: COST ;] catch {: code:n :}
-   code PERF:E-PMU = code PERF:E-DENIED = or if
-      drop s" xml-speed-test: the host counts no instructions" type cr exit
-   then
-   code 0<> if drop code throw then
-   {: cost:n :}
+   COST {: cost:n :}
    s" a plain row's bytes" T-LABEL
    cost ROW-COST <= 0= if s" instructions a byte: " type cost . cr then
    cost ROW-COST <= TTRUE
