@@ -4,9 +4,9 @@
 \ Runs tools/check.f on test/check-signal-subject.f as a child with a private
 \ TMPDIR; check.f's run stage runs the subject in a child of its own, which
 \ starts a sleeper and reports. Each case signals check.f once the report is in,
-\ or gives it a deadline the subject's wait on its sleeper outlasts. The
-\ sleeper is held: it reads a FIFO whose write end this test alone holds, so
-\ under a live test only a kill ends it.
+\ or gives it a deadline that may pass before the report or after it, the case
+\ asserting the same either way. The sleeper is held: it reads a FIFO whose
+\ write end this test alone holds, so under a live test only a kill ends it.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -28,7 +28,7 @@ require src/lib/time.f
 
 package CHECK-SIGNAL-TEST
 
-2000 constant DEADLINE-MS            \ past the subject's report, at most 0.6 s after check.f began at load 15; the sleeper outlasts it
+1 constant DEADLINE-MS               \ the run's: no pre-pass verifier meets it, and the held sleeper outlasts it
 1 cells constant REPORT-BYTES        \ the subject's pid
 512 constant FEED-CHUNK              \ PIPE_BUF on macOS: a write poll admitted cannot block
 $20000 constant PAD-BYTES            \ twice the 64 KiB a pipe holds on either host
@@ -55,7 +55,6 @@ variable KEPT-U                      \ bytes of KEPT-TEXT kept so far
 variable FIFO-U
 variable FIFO-RD
 variable HOLD-U
-variable LATE-MS                     \ the deadline the case gives check.f
 variable HOLD-WR                     \ the write end of the FIFO the sleeper reads
 variable CHECK-PID
 variable CHECK-WATCH
@@ -245,12 +244,12 @@ PROCESS:NO-FD FEED-WR !
    s" --" PROC-ARGV+
    SUBJECT-START ;
 
-\ check.f with a deadline of LATE-MS, in --json-errors mode or its default.
+\ check.f with a deadline of DEADLINE-MS, in --json-errors mode or its default.
 : LATE-START ( bool -- ) {: json:bool :}
    CHECK-BEGIN
    s" --" PROC-ARGV+
    s" --deadline-ms" PROC-ARGV+
-   LATE-MS @ FD-TEXT$ PROC-ARGV+
+   DEADLINE-MS FD-TEXT$ PROC-ARGV+
    json if s" --json-errors" PROC-ARGV+ then
    SUBJECT-START ;
 
@@ -427,56 +426,43 @@ PROCESS:NO-FD FEED-WR !
    s" : the run passed its deadline" SB-APPEND
    json if
       s\" \",\"notes\":{\"deadline\":\"" SB-APPEND
-      LATE-MS @ FMT:SB-INT
+      DEADLINE-MS FMT:SB-INT
       s\"  ms\"},\"help\":\"check it with a longer `--deadline-ms`, up to 2147483647\"}\n" SB-APPEND
    else
       s\" \n  = deadline: " SB-APPEND
-      LATE-MS @ FMT:SB-INT
+      DEADLINE-MS FMT:SB-INT
       s\"  ms\n  = help: check it with a longer `--deadline-ms`, up to 2147483647\n\n" SB-APPEND
    then
    SB$ ;
 
-\ The capture that waits on check.f's child kills it at the deadline and throws
-\ E-PROC-TIMEOUT. Uncaught, that is exit 85 and a bare code, and its kill ends
-\ the child alone, leaving the sleeper under init. check.f must exit 70, its
-\ rejection, with one record on stderr naming the subject and the deadline and
-\ nothing on stdout, and leak nothing:
-\ in its default mode with the run's output open and in --json-errors with it
-\ closed, so a deadline that passes after the subject's report passes in each
-\ wait. The sleeper had ended when check.f ended, and a check.f that kept no
-\ deadline waits on it and never ends. The deadline, counted from the run's
-\ start, must pass after the report: before it there may be no sleeper to kill
-\ and, with the output closed, no reap's wait to cut.
+\ The capture that waits on check.f's child ends its tree at the deadline and
+\ throws E-PROC-TIMEOUT. Uncaught, that is exit 85 and a bare code. check.f must
+\ exit 70, its rejection, with one record on stderr naming the subject and the
+\ run's deadline and nothing on stdout, and leak nothing, in its default mode and
+\ in --json-errors. The deadline bounds the run alone: the pre-pass verifier
+\ cannot meet it, and a check.f that gave it the verifier exits 69 with the
+\ verifier's record. Whether it passes before the subject reports or after, what
+\ the subject started had ended when check.f ended, and a check.f that kept no
+\ deadline waits on the held sleeper and never ends. That the kill reaches a
+\ running sleeper is the signal cases' claim, through the same
+\ PROCESS:KILL-CAPTURE; that the deadline cuts the capture's wait with the
+\ child's output open or closed is src/lib/process-test.f's.
 \ The record is asserted less the kill's own lines (LOG-RECORDS$): a host that
 \ holds a killed member in the kernel adds one, and how fast the kill ends is
 \ no claim of this case.
 : LATE-BODY ( bool -- )
    {: json:bool :}
    json LATE-START
-   s" deadline: the subject reported before the deadline" T-LABEL
-   REPORT-READ? TTRUE
    CHECK-ENDED-SLEEPER
-   s" deadline: check.f exits its rejection status" T-LABEL
+   s" deadline: check.f exits its rejection status, the run's and not the verifier's" T-LABEL
    CHECK-REAP PROCESS:STATUS>RC RC>N 70 T=
-   s" deadline: one record on stderr names the subject and the deadline" T-LABEL
+   s" deadline: one record on stderr names the subject and the run's deadline" T-LABEL
    LOG-RECORDS$ json LATE-RECORD$ T$=
    s" deadline: stdout holds no record" T-LABEL
    OUT$ FS:FILE-SIZE 0 T=
    s" deadline: the scratch is gone when check.f has ended" T-LABEL
    TMP-ENTRIES 0 T=
    CHECK-END ;
-
-\ A deadline the pre-pass verifier cannot meet bounds the run alone: check.f
-\ exits 70 with the run's record, never the verifier's (exit 69).
-: SHORT-BODY ( -- )
-   false CASE-CLOSED !
-   1 LATE-MS !
-   false LATE-START
-   CHECK-ENDED-SLEEPER
-   s" short: the deadline bounds the run, not the pre-pass verifier" T-LABEL
-   CHECK-REAP PROCESS:STATUS>RC RC>N 70 T=
-   s" short: one record on stderr names the run's deadline" T-LABEL
-   LOG-RECORDS$ false LATE-RECORD$ T$= ;
 
 \ A stand-in engine that, given the verifier child's file, writes more stderr
 \ than the verifier's capture holds, with no newline, then runs as hb.
@@ -639,11 +625,9 @@ PROCESS:NO-FD FEED-WR !
    closed CASE-CLOSED !
    sig [: CASE-BODY ;] [: CASE-END ;] finally ;
 
-\ Whether check.f runs in --json-errors mode, and whether the subject closes its
-\ output.
-: LATE-CASE ( bool bool -- ) {: json:bool closed:bool :}
-   closed CASE-CLOSED !
-   DEADLINE-MS LATE-MS !
+\ Whether check.f runs in --json-errors mode.
+: LATE-CASE ( bool -- ) {: json:bool :}
+   false CASE-CLOSED !
    json [: LATE-BODY ;] [: CASE-END ;] finally ;
 
 public
@@ -659,12 +643,10 @@ public
    SIGNAL:SIGTERM true SIGNAL-CASE
    s" check-signal: SIGTERM before any child, a rejected program on stdin" type cr
    [: STDIN-BODY ;] [: CASE-END ;] finally
-   s" check-signal: a run past its deadline" type cr
-   false false LATE-CASE
-   s" check-signal: a run past its deadline, --json-errors, the child's output closed" type cr
-   true true LATE-CASE
-   s" check-signal: a deadline no verifier meets bounds the run alone" type cr
-   [: SHORT-BODY ;] [: CASE-END ;] finally
+   s" check-signal: a run past its deadline, which bounds the run alone" type cr
+   false LATE-CASE
+   s" check-signal: a run past its deadline, --json-errors" type cr
+   true LATE-CASE
    s" check-signal: a verifier that writes past its capture" type cr
    [: TRUNCATED-BODY ;] [: CASE-END ;] finally
    s" check-signal: a run that writes past its stdout capture" type cr
