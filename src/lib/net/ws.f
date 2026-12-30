@@ -82,9 +82,10 @@ $100000 constant MESSAGE-MAX
 \ lost under 1006 once pong ms more pass with none, counted from when the
 \ ping left the queue for the kernel. The count runs only while its read is
 \ armed: bytes sent while the socket's call is out are not read until it
-\ ends, so TCP holds the peer back and that time says nothing of it. Bytes
-\ written say nothing of it either, since a vanished peer's kernel buffer
-\ still takes them.
+\ ends, nor bytes sent while the kernel has no room for the socket's queue
+\ until the queue is written, so TCP holds the peer back and that time says
+\ nothing of it. Bytes written say nothing of it either, since a vanished
+\ peer's kernel buffer still takes them.
 \ stall is how many ms a peer may take no byte of a waiting queue before its
 \ socket closes under 1006. A peer that leaves this end's close unanswered
 \ for 5 s, whatever the stall, loses its socket under 1006 too.
@@ -211,6 +212,13 @@ ENUM pinging
    VARIANT sent FIELD at n ;VARIANT
 ;ENUM
 
+\ Whether the kernel takes the queue: flowing, or backed once a write leaves
+\ bytes of it unwritten, until a write empties it (WRITTEN) or the queue is
+\ dropped (CLEAR-OUT); appends leave it as it is. A slot is backed only while
+\ its queue holds bytes. Read and written under LOCK once the slot is
+\ published; zero-filled storage reads as flowing.
+ENUM flow flowing backed ;ENUM
+
 \ The slots: one entry each of SLOTS, claimed and opened by RESERVE and
 \ retired and given back by VACATE, both under LOCK, so under LOCK a number
 \ is in use (IN-USE?) exactly while it holds a socket, reserved or published.
@@ -231,6 +239,7 @@ STRUCTURE slot DERIVE addr
    FIELD out SPAN:span<u8>              \ the outgoing queue
    FIELD out-at n                       \ its first byte not yet written
    FIELD out-u n                        \ its bytes queued
+   FIELD flow flow                      \ whether the kernel left it unwritten
    FIELD since n                        \ when the queue last moved, or was first filled
    FIELD close-by n                     \ when a CLOSE gives up on the peer's answer
    FIELD heard n                        \ when the quiet spell began: bytes read or read armed
@@ -273,6 +282,7 @@ TYPED-VARIABLE SLOTS POOL:pool<slot> SCRATCH-ONLY
 : OUT ( n -- ^SPAN:span<u8> ) SLOT-OF SLOT-OUT ;
 : OUT-AT ( n -- ^n ) SLOT-OF SLOT-OUT-AT ;
 : OUT-U ( n -- ^n ) SLOT-OF SLOT-OUT-U ;
+: FLOW ( n -- ^flow ) SLOT-OF SLOT-FLOW ;
 : SINCE ( n -- ^n ) SLOT-OF SLOT-SINCE ;
 : CLOSE-BY ( n -- ^n ) SLOT-OF SLOT-CLOSE-BY ;
 : HEARD ( n -- ^n ) SLOT-OF SLOT-HEARD ;
@@ -483,12 +493,19 @@ LOCK TASK:FACILITY-INIT
    u idx OUT-U +! ;
 
 
+\ Under LOCK, or before ADOPT publishes the slot (FILL): the queue made,
+\ dropped or written out is empty, so the slot is flowing.
+: CLEAR-OUT ( n -- ) {: idx:n :}
+   0 idx OUT-AT !
+   0 idx OUT-U !
+   construct flow flowing idx FLOW ! ;
+
+
 \ The socket ends under 1006 with its queue dropped; the task finishes it.
 : LOST ( n -- ) {: idx:n :}
    STATUS-LOST idx STATUS !
    PHASE-CLOSED idx PHASE !
-   0 idx OUT-AT !
-   0 idx OUT-U ! ;
+   idx CLEAR-OUT ;
 
 
 : OVERFLOW? ( n -- bool ) {: idx:n :}
@@ -572,6 +589,40 @@ LOCK TASK:FACILITY-INIT
    ;MATCH ;
 
 
+\ Under LOCK: the quiet clock starts again, and the spell has no ping.
+: HEARD-NOW ( n -- ) {: idx:n :}
+   mono-ns idx HEARD !
+   construct pinging none idx PINGED ! ;
+
+
+\ Under LOCK: a closing socket's peer has the close wait, CLOSE-WAIT-NS, from
+\ when its read is armed again, to answer, since nothing was read while it was
+\ not.
+: EXTEND-CLOSE ( n -- ) {: idx:n :}
+   idx PHASE @ PHASE-CLOSING <> if exit then
+   mono-ns CLOSE-WAIT-NS @ + idx CLOSE-BY @ max idx CLOSE-BY ! ;
+
+
+\ Under LOCK: the read is armed again after a time it was not, so the quiet
+\ clock and a closing peer's time to answer start over.
+: READ-AGAIN ( n -- ) {: idx:n :}
+   idx EXTEND-CLOSE
+   idx HEARD-NOW ;
+
+
+\ Under LOCK: the queue is written out. A backed slot's input waited for it,
+\ so its read is armed again.
+: WRITTEN ( n -- ) {: idx:n :}
+   idx FLOW @
+   MATCH flow
+      flowing OF ENDOF
+      backed OF idx READ-AGAIN ENDOF
+   ;MATCH
+   idx CLEAR-OUT ;
+
+
+\ Under LOCK: what the kernel takes of the queue is written; bytes it leaves
+\ make the slot backed. False when the write fails.
 : FLUSH ( n -- bool ) {: idx:n :}
    idx QUEUED 0= if true exit then
    idx LINK @ idx OUT @ idx OUT-AT @ idx QUEUED SPAN:SUB SPAN:$ TCP4:TRY-SEND
@@ -580,7 +631,7 @@ LOCK TASK:FACILITY-INIT
       empty OF ENDOF
       failed OF drop false exit ENDOF
    ;MATCH
-   idx QUEUED 0= if 0 idx OUT-AT ! 0 idx OUT-U ! then
+   idx QUEUED 0= if idx WRITTEN else construct flow backed idx FLOW ! then
    true ;
 
 
@@ -606,13 +657,6 @@ LOCK TASK:FACILITY-INIT
       idx CLOSE-BY @ over 0= if nip else min then
    then
    STOP-AT @ 0 <> if STOP-AT @ over 0= if nip else min then then ;
-
-
-\ Under LOCK, by the task on bytes read and by the socket's task whose call's
-\ end arms the read: the quiet clock starts again, and the spell has no ping.
-: HEARD-NOW ( n -- ) {: idx:n :}
-   mono-ns idx HEARD !
-   construct pinging none idx PINGED ! ;
 
 
 \ When an open socket's ping is due, or once the ping has left the queue,
@@ -699,8 +743,7 @@ LOCK TASK:FACILITY-INIT
    CALL-FREE idx CALL-STATE !
    0 idx ARMED !
    idx OUT @ DROP-SPAN idx OUT !
-   0 idx OUT-AT !
-   0 idx OUT-U !
+   idx CLEAR-OUT
    idx REGION @ DROP-SPAN idx REGION !
    idx IN @ DROP-SPAN idx IN ! ;
 
@@ -728,14 +771,6 @@ LOCK TASK:FACILITY-INIT
    UNLOCK ;
 
 
-\ Under LOCK: a closing socket's peer has the close wait, CLOSE-WAIT-NS, from
-\ when its read is armed again, to answer, since nothing was read while it was
-\ not.
-: EXTEND-CLOSE ( n -- ) {: idx:n :}
-   idx PHASE @ PHASE-CLOSING <> if exit then
-   mono-ns CLOSE-WAIT-NS @ + idx CLOSE-BY @ max idx CLOSE-BY ! ;
-
-
 \ Under LOCK, at the end of `opened`: the slot is taking.
 : CALL-OFF ( n -- ) {: idx:n :}
    idx DELIVERY @ DELIVERY-OPENING <> if exit then
@@ -757,8 +792,7 @@ LOCK TASK:FACILITY-INIT
    idx CALL-OFF
    LEFT @ 0 <> if idx LEFT-OFF exit then
    failed if idx STATUS-INTERNAL PHASE-CLOSED SHUT drop then
-   idx EXTEND-CLOSE
-   idx HEARD-NOW ;
+   idx READ-AGAIN ;
 
 
 \ Under LOCK: the end of `closed` retires the slot, and any other is
@@ -1046,7 +1080,7 @@ LOCK TASK:FACILITY-INIT
 \ unwritten queue dropped; any other is lost.
 : HUNG-UP ( n -- ) {: idx:n :}
    LOCK TASK:GET
-   idx LIVE? if idx LOST else 0 idx OUT-AT ! 0 idx OUT-U ! then
+   idx LIVE? if idx LOST else idx CLEAR-OUT then
    UNLOCK
    idx FINISH ;
 
@@ -1125,12 +1159,13 @@ LOCK TASK:FACILITY-INIT
 
 
 \ What SYNC does next with a slot: nothing, since it holds no socket the task
-\ serves; parse the bytes read; end a socket that gave up, or one closed with
-\ its queue written; arm nothing while its handler call runs; or poll for that
-\ mask, with no deadline, the task's timer bounding the wait by that due.
+\ serves; parse the bytes read once that many queued bytes are written; end a
+\ socket that gave up, or one closed with its queue written; arm nothing while
+\ its handler call runs; or poll for that mask, with no deadline, the task's
+\ timer bounding the wait by that due.
 ENUM course
    VARIANT vacant ;VARIANT
-   VARIANT unparsed ;VARIANT
+   VARIANT unparsed FIELD queued n ;VARIANT
    VARIANT given-up ;VARIANT
    VARIANT spent ;VARIANT
    VARIANT held ;VARIANT
@@ -1143,19 +1178,20 @@ ENUM course
    STOP-AT @ 0 <> idx PHASE @ PHASE-OPEN = and if idx STATUS-AWAY PHASE-CLOSED SHUT drop then ;
 
 
-\ The course of a slot whose read is not armed, under LOCK: its queue is
-\ written, and lost when it gives up, as a reading slot's is, but nothing is
-\ read, parsed or finished until a call's end arms the read.
+\ The course of a slot whose read is not armed, as while its call is out, or
+\ whose queue the kernel left unwritten, under LOCK: its queue is written, and
+\ lost when it gives up, as a reading slot's is, but nothing is read or
+\ parsed while its call is out or its queue is backed.
 : HELD ( n -- course ) {: idx:n :}
    idx AWAY
-   idx QUEUED 0 > idx GIVE-UP? and if idx LOST then
+   idx QUEUED 0 > idx GIVE-UP? and if construct course given-up exit then
    idx QUEUED 0= if construct course held exit then
    AIO:WRITABLE idx DUE construct course waiting ;
 
 
 \ The slot's course, under LOCK: its phase first, since LINK, IN and HANDLER
 \ are the task's to read only once the slot is published, then whether its
-\ read is armed.
+\ read is armed and the kernel takes its queue.
 \ Bytes held unparsed, the ones that rode behind the handshake or behind a
 \ message handed on, come next, since no poll reports them. A socket closed
 \ with its queue written is spent before it may give up, so a stop's deadline
@@ -1163,7 +1199,12 @@ ENUM course
 : COURSE ( n -- course ) {: idx:n :}
    idx PHASE-SET? 0= if construct course vacant exit then
    idx READING? 0= if idx HELD exit then
-   idx IN-U @ 0 > if construct course unparsed exit then
+   idx FLOW @
+   MATCH flow
+      flowing OF ENDOF
+      backed OF idx HELD exit ENDOF
+   ;MATCH
+   idx IN-U @ 0 > if idx QUEUED construct course unparsed exit then
    idx AWAY
    idx PROBE
    idx PHASE @ PHASE-CLOSED = idx QUEUED 0= and if construct course spent exit then
@@ -1185,13 +1226,20 @@ ENUM course
 
 
 \ The slot taken through its course; the due its wait is bounded by, 0 for
-\ none.
+\ none. Bytes held unparsed wait while the course finds the queue holding
+\ bytes: it is written first, and the next course holds them once the kernel
+\ leaves it unwritten. Bytes queued after the course ride ahead of the parse,
+\ since only a backed queue holds input.
 : SYNC ( n -- n ) {: idx:n :}
    begin
       idx LOCKED-COURSE
       MATCH course
          vacant OF 0 exit ENDOF
-         unparsed OF idx PARSE ENDOF
+         unparsed OF
+            0 > if
+               idx LOCKED-FLUSH 0= if idx LOSE 0 exit then
+            else idx PARSE then
+         ENDOF
          given-up OF idx LOSE 0 exit ENDOF
          spent OF idx FINISH 0 exit ENDOF
          held OF idx DISARM 0 exit ENDOF
@@ -1222,14 +1270,32 @@ ENUM course
 
 \ The poll's readiness: room is written to, and anything else is read, which
 \ is how an end of stream or an error is learnt, while the slot's read is
-\ armed. Linux reports a TCP hang-up or error with POLLOUT, so a held slot's
-\ write-only poll fails its write and is lost instead of polled again.
+\ armed and the kernel takes its queue: a queue that holds bytes is written
+\ first, and one the kernel leaves unwritten holds the input back. Linux
+\ reports a TCP hang-up or error with POLLOUT, so a held slot's write-only
+\ poll fails its write and is lost instead of polled again.
 : READY ( n n -- ) {: idx:n rev:n :}
    rev AIO:WRITABLE and 0 <> if
       idx LOCKED-FLUSH 0= if idx LOSE exit then
    then
    rev AIO:WRITABLE invert and 0= if exit then
-   idx LOCKED-READING? 0= if exit then
+   LOCK TASK:GET
+   idx READING? idx QUEUED idx FLOW @
+   UNLOCK {: reading:bool queued:n f:flow :}
+   reading 0= if exit then
+   queued 0 > if
+      f
+      MATCH flow
+         flowing OF ENDOF
+         backed OF exit ENDOF
+      ;MATCH
+      idx LOCKED-FLUSH 0= if idx LOSE exit then
+      LOCK TASK:GET idx FLOW @ UNLOCK
+      MATCH flow
+         flowing OF ENDOF
+         backed OF exit ENDOF
+      ;MATCH
+   then
    idx INPUT ;
 
 
@@ -1448,8 +1514,7 @@ ENUM course
 : FILL ( n -- ) {: idx:n :}
    REGION-BYTES NEW-SPAN idx REGION !
    TX-CAP NEW-SPAN idx OUT !
-   0 idx OUT-AT !
-   0 idx OUT-U !
+   idx CLEAR-OUT
    idx FRAME-RESET
    0 idx MSG-U !
    0 idx MSG-WIRE ! ;

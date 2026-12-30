@@ -88,6 +88,14 @@ package WS
    LOCK TASK:GET
    idx QUEUED
    LOCK TASK:RELEASE ;
+\ 1 once the socket's ping has gone unanswered for the run's pong, else 0.
+: WS-TEST:SILENT ( socket -- n )
+   SOCKET>N >SLOT {: idx:n :}
+   LOCK TASK:GET
+   idx IN-USE? if idx SILENT? bool>n else 0 then
+   LOCK TASK:RELEASE ;
+: WS-TEST:PING ( -- ^n ) PING-NS ;
+: WS-TEST:PONG ( -- ^n ) PONG-NS ;
 : WS-TEST:STOP-MARGIN ( -- ^n ) STOP-MARGIN-MS ;
 : WS-TEST:GOODBYE ( -- ^n ) GOODBYE-MS ;
 : WS-TEST:STALL ( -- ^n ) STALL-NS ;
@@ -206,6 +214,7 @@ variable PUSHED-N                 \ whole frames the client read from this task
 variable HANDLER-N                \ and from the handler
 variable TORN                     \ frames that were neither
 variable PONGS                    \ whole pongs read of those the burst is owed
+variable QUEUED-SAW               \ what the socket had queued when the handler of `queued` ran
 LOG-CAP TYPED-BUFFER CLOSED-SOCK WS:socket  \ each socket that closed, in order
 LOG-CAP TYPED-BUFFER CLOSED-CODE n          \ and the status it closed under
 variable CLOSED-N                 \ entries logged; written last, under CLOSED-LOCK
@@ -749,6 +758,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s s" hold" STR:= if HOLD exit then
    s s" brief" STR:= if PROBE exit then
    s s" next" STR:= if FIRST-DONE atomic@ NEXT-SAW atomic! then
+   s s" queued" STR:= if sock WS-TEST:QUEUED QUEUED-SAW atomic! then
    sock s WS:SEND-TEXT ;
 
 : BINARY-IN ( str WS:socket -- ) {: s:str sock:WS:socket :}
@@ -1545,6 +1555,45 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn FAREWELL
    still TCP4:CLOSE DROP-STATUS ;
 
+\ A peer that sends while it reads nothing: once the kernel leaves its
+\ socket's queue unwritten, the socket's input waits, so the handler is handed
+\ the text sent behind the pushes only once the client has read them all and
+\ the queue is written out.
+: UNREAD-CASE ( -- )
+   s" a peer that sends but never reads" SECTION
+   PING-LONG RESTART
+   -1 QUEUED-SAW atomic!
+   DIAL-SMALL OPENS-OVER {: conn:TCP4:connection sock:WS:socket :}
+   sock STALL-PUSH PUSH-BYTES / PUSHES 0 T=
+   conn true WS-OPCODE:TEXT s" queued" SAY
+   STALL-PUSH PUSH-BYTES / 0 ?do conn NEXT-FRAME loop
+   conn HEAR WS-OPCODE:TEXT s" queued" GOT
+   s" the handler had its text once the queue was written out" T-LABEL
+   QUEUED-SAW atomic@ 0 T=
+   conn FAREWELL ;
+
+\ A pong that arrives while the kernel leaves its socket's queue unwritten
+\ waits unread past the pong's bound. Once the queue is written out the quiet
+\ clock starts over, so the socket reads the pong and talks on. The ping is
+\ made rare once it is heard, so no second one comes.
+: HELD-PONG-CASE ( -- )
+   s" a pong unread through a hold" SECTION
+   PING-SHORT
+   NO-DEADLINE-MS >MS CFG WS-CONFIG:PONG !
+   NO-DEADLINE-MS >MS CFG WS-CONFIG:STALL !
+   RESTART
+   DIAL-SMALL OPENS-OVER {: conn:TCP4:connection sock:WS:socket :}
+   conn HEAR WS-OPCODE:PING s" " GOT
+   NO-DEADLINE-MS TIME:NS-PER-MS * WS-TEST:PING !
+   sock STALL-PUSH PUSH-BYTES / PUSHES 0 T=
+   conn true WS-OPCODE:PONG s" " SAY
+   SHORT-MS TIME:NS-PER-MS * WS-TEST:PONG !
+   [: sock WS-TEST:SILENT ;] AWAITED drop
+   STALL-PUSH PUSH-BYTES / 0 ?do conn NEXT-FRAME loop
+   s" the socket talks on once its queue is written out" T-LABEL
+   conn WS-OPCODE:TEXT s" after" EXCHANGE
+   conn FAREWELL ;
+
 \ A peer that sends nothing and answers no ping is lost: it reads the ping,
 \ then the end of the stream, and its handler is told `closed` 1006.
 : SILENT-CASE ( -- )
@@ -2236,6 +2285,16 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" > text 5 6166746572" W
    s" < text 5 6166746572" W
    W-FAREWELL
+   s" == a peer that sends but never reads" W
+   s" > text 6 717565756564" W
+   s" < text 6 717565756564" W
+   W-FAREWELL
+   s" == a pong unread through a hold" W
+   s" < ping 0" W
+   s" > pong 0" W
+   s" > text 5 6166746572" W
+   s" < text 5 6166746572" W
+   W-FAREWELL
    s" == a peer that falls silent" W
    s" < ping 0" W
    s" < end of stream" W
@@ -2304,6 +2363,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    HEADER-FAULTS MESSAGE-FAULTS BOUND-CASES
    CLOSE-STATUS-CASES CLOSE-CASES SERVER-CLOSE-CASE TWICE-CASE THROW-CASE
    BLOCK-CASE PUSH-CASE BOTH-CASE BURST-CASE HELD-CASE OVERFLOW-CASE STALL-CASE
+   UNREAD-CASE HELD-PONG-CASE
    SILENT-CASE LOSS-CASE CLOSE-WAIT-CASE ;
 
 public
