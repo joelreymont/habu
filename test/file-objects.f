@@ -1392,7 +1392,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    CMD:RESET
    L$ prog IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:OUT$ want STR:=  rc 0 =  and 0= if rc SHOW then
-   label LABEL  CMD:OUT$ want T$= ;
+   label LABEL  CMD:OUT$ want T$=
+   s" the program exits 0" LABEL  rc 0 T= ;
 
 \ The moved sequence's a.f and b.f: one defines FILE-OBJECTS-MOVED-W:W, answering the text, and
 \ the other FILE-OBJECTS-MOVED-V:V; W's is b.f when the flag is true, else a.f.
