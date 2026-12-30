@@ -1,36 +1,13 @@
-\ warm-engine.f - a warm engine build writes the engine a cold build does. A
-\ copy of the checkout's sources is built cold, reading back every facts text
-\ against its original (--read-back-facts). Its checker.f then gains data at its
-\ end, which moves every later file's data, and the copy is built again, warm
-\ over the first build's out root and cold into a fresh one. Then its linker.f
-\ gains a comment line, which changes only the engine's record of its sources,
-\ and is built warm again and cold into another fresh root: linker.f exports
-\ CHECK's private words while the checker files are linked from their objects.
-\ The kernel and engine builds load util.f at startup, where their loads agree,
-\ so the first build keeps one object of it; they load icode.f after startup,
-\ where their loads differ, so the padded warm build, which reruns the kernel
-\ build, rewrites no object of icode.f the first build wrote. Last, the copy's
-\ realpath entry gains a data cell, and its warm build is rejected: build-time
-\ code typed by the tree's entry would run hb's body.
-\ Every build takes a bundle under the test's directory holding one library
-\ and one licence text for the host, and writes its engine in that directory,
-\ so each places them beside it (docs/bootstrap.md "Bundle directory"); no
-\ build needs one of its own for that. The first build places both and
-\ records the text in LICENSES/.habu-bundle, keeping a text already in
-\ LICENSES/ that no record names. The bundle then drops its text while the
-\ record gains a line of another target, as that target's engine build into
-\ the directory writes, and the padded warm build removes the dropped text and
-\ keeps the other target's text, its line and the unrecorded text. The bundle
-\ takes its text back for the padded cold build, then drops it again while
-\ another target's line names it, and the noted warm build keeps it and
-\ removes a stage directory a killed build left in LICENSES/. A build
-\ whose LICENSES/ beside its engine is a link is refused before it writes its
-\ engine. With its text back in the bundle, a build is refused, naming the
-\ path, before it writes its engine, for a directory where that text goes in
-\ LICENSES/ beside it, and another for one where the bundle's library goes
-\ beside it. A build whose bundle LICENSES/ holds a directory is refused before
-\ it writes its engine. macOS places no bundle file, so there the first build
-\ checks only that, and the noted warm build the stage's removal.
+\ Warm-engine public contracts: the real cold engine records all facts, and
+\ a warm comment-only change updates precisely its source stamp. A subsequent
+\ checker data edit moves actual records; a single fresh cold build of both
+\ edits must be byte-identical to that warm engine. Each edit uses the same
+\ normal compiler and persistent cache. The source-only stage also runs a
+\ checked program through the resulting engine.
+\ The already-built engine variants cover all bundle lifecycle transitions;
+\ separate rejection invocations reuse the same warm cache. No additional
+\ successful engine is built solely to restore a licence file.
+\ The changed primitive ABI still fails a real warm-engine build.
 
 require src/lib/error.f
 require src/core/exit-status.f
@@ -46,6 +23,9 @@ require src/lib/tree-copy.f
 require tools/chain-run.f
 require src/lib/time.f
 require src/compiler/target/model.f
+require src/lib/arena.f
+require src/lib/memory.f
+require src/core/sha256.f
 
 package WARM-ENGINE-TEST
 private
@@ -375,35 +355,66 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    ROOT$ b JOINED-2 FS:JOIN-PATH {: ku:n :}
    JOINED ju >str JOINED-2 ku >str CHAIN-RUN:SAME-FILES? ;
 
+create HASH-CONTEXT SHA256-FILE-CTX-BYTES allot
+create NOTE-HEX 64 allot
+: SOURCE-LINES ( str -- str ) {: text:str :}
+   text 10 0 STR:SPLIT-NEXT drop {: digest:str first:n :}
+   digest STR:LEN 64 T=
+   text first text STR:LEN first - STR:SLICE ;
+: SOURCES$ ( CMD:command str -- CMD:command str ) {: exe:str :}
+   CMD:RESET s" --sources" CMD:ARG+ exe AT$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N 0 T=
+   CMD:OUT$ ;
+: SAVE-FIRST-SOURCES ( CMD:command -- CMD:command )
+   s" first-hb" SOURCES$ s" first-sources" AT$ swap FS:WRITE-ALL ;
+: WHOLE ( ^ARENA:arena str -- str ) {: arena:^ path:str :}
+   arena path FS:FILE-SIZE ARENA:ALLOC {: buf:^ cap:n :}
+   buf path buf cap FS:READ-ALL >str ;
+: LOCATE-LINKER ( str -- n ) {: text:str :}
+   text s\"  src/habu/linker.f\n" STR:COUNT-SUB 1 T=
+   text s\"  src/habu/linker.f\n" STR:FIND-SUB MATCH option
+      none OF -1 ENDOF some OF IDX>N ENDOF
+   ;MATCH ;
+: SOURCES-COMPARE ( str str -- ) {: new:str old:str :}
+   s" a comment changes exactly its recorded source hash" T-LABEL
+   old 0 64 STR:SLICE new 0 64 STR:SLICE STR:= TFALSE
+   old SOURCE-LINES {: a:str :} new SOURCE-LINES {: b:str :}
+   a LOCATE-LINKER {: ai:n :} b LOCATE-LINKER {: bi:n :}
+   ai 64 >= bi 64 >= and TTRUE ai 64 < bi 64 < or if exit then
+   ai bi T= a STR:LEN b STR:LEN T=
+   a 0 ai 64 - STR:SLICE b 0 bi 64 - STR:SLICE T$=
+   a ai a STR:LEN ai - STR:SLICE b bi b STR:LEN bi - STR:SLICE T$=
+   a ai 64 - 64 STR:SLICE b bi 64 - 64 STR:SLICE STR:= TFALSE
+   HASH-CONTEXT s" tree/src/habu/linker.f" AT$ NOTE-HEX SHA256-FILE-HEX-IN 0 T=
+   b bi 64 - 64 STR:SLICE NOTE-HEX 64 >str T$= ;
+: NOTE-CHECK ( CMD:command -- CMD:command )
+   s" noted-warm" SOURCES$
+   [: s" first-sources" AT$ WHOLE SOURCES-COMPARE ;] ARENA:WITH
+   s" the source-only warm engine executes checked code" T-LABEL
+   CMD:RESET s\" : WARM-NOTE-TEST ( n -- n ) 1 + ; 41 WARM-NOTE-TEST .\n" CMD:IN!
+   s" noted-warm" AT$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N 0 T=
+   CMD:OUT$ s\" 42\n" T$= ;
+
 : BUILDS ( CMD:command -- CMD:command )
    s" the copy builds cold" T-LABEL
    s" out-warm" s" first-hb" true BUILD
-   PLACED
-   SHARED-UTIL
-   KEEP-ICODES
-   PAD
-   DROP-TEXT
-   s" the padded copy builds warm" T-LABEL
-   s" out-warm" s" warm-hb" false BUILD
-   DROPPED
-   SAME-ICODES
-   RESTORE-TEXT
-   s" the padded copy builds cold" T-LABEL
-   s" out-cold" s" cold-hb" false BUILD
-   NOTE
-   SHARE-TEXT
-   STAGE
+   PLACED SHARED-UTIL KEEP-ICODES SAVE-FIRST-SOURCES
+   NOTE DROP-TEXT
    s" the noted copy builds warm" T-LABEL
-   s" out-warm" s" warm-hb-2" false BUILD
-   SHARED
-   RECLAIMED
-   s" the noted copy builds cold" T-LABEL
-   s" out-noted" s" noted-hb" false BUILD
-   LINKED
-   MISRECORDED
-   BLOCKED
-   LIB-BLOCKED
-   REFUSED
+   s" out-warm" s" noted-warm" false BUILD
+   DROPPED NOTE-CHECK
+   PAD RESTORE-TEXT
+   s" the padded noted copy builds warm" T-LABEL
+   s" out-warm" s" warm-hb" false BUILD
+   SAME-ICODES
+   HB-TARGET-MACOS? 0= if
+      s" the next real build restores the bundle's licence text" T-LABEL
+      OUT-LIC$ TEXT$ s" its licence text" HOLDS
+   then
+   SHARE-TEXT STAGE
+   s" the padded noted copy builds cold" T-LABEL
+   s" out-cold" s" cold-hb" false BUILD
+   SHARED RECLAIMED
+   LINKED MISRECORDED BLOCKED LIB-BLOCKED REFUSED
    WIDEN
    s" an entry whose cells differ from hb's is rejected" T-LABEL
    s" out-warm" s" wide-hb" REJECTED ;
@@ -417,10 +428,8 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    [: BUILDS ;] CMD:WITH-COMMAND
    s" the warm build writes the cold build's engine" T-LABEL
    s" warm-hb" s" cold-hb" SAME? TTRUE
-   s" the pad changes the engine" T-LABEL
-   s" first-hb" s" cold-hb" SAME? 0= TTRUE
-   s" the warm build after a linker.f comment writes the cold build's engine" T-LABEL
-   s" warm-hb-2" s" noted-hb" SAME? TTRUE ;
+   s" the data edit changes the source-only engine" T-LABEL
+   s" noted-warm" s" cold-hb" SAME? 0= TTRUE ;
 
 : REMOVE-ROOT ( -- ) ROOT$ FS:REMOVE-TREE ;
 
