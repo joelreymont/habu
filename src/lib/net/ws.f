@@ -75,9 +75,10 @@ ENUM accepted
 $100000 constant MESSAGE-MAX
 
 \ How a WS run is bounded; WS:START reads it once. A socket maps REGION-BYTES,
-\ queues up to QUEUE-MAX and costs one AIO record, its poll, beside the task's
-\ two, the wake's and the timer's, and one descriptor, beside the run's four,
-\ its waker's pipe and its task's queue's two.
+\ an input of at least RX-CAP and its queue, which holds whatever its senders
+\ give it, and costs one AIO record, its poll, beside the task's two, the
+\ wake's and the timer's, and one descriptor, beside the run's four, its
+\ waker's pipe and its task's queue's two.
 \ An open socket from which no byte has arrived for ping ms is pinged, and
 \ lost under 1006 once pong ms more pass with none, counted from when the
 \ ping left the queue for the kernel. The count runs only while its read is
@@ -87,8 +88,11 @@ $100000 constant MESSAGE-MAX
 \ nothing of it. Bytes written say nothing of it either, since a vanished
 \ peer's kernel buffer still takes them.
 \ stall is how many ms a peer may take no byte of a waiting queue before its
-\ socket closes under 1006. A peer that leaves this end's close unanswered
-\ for 5 s, whatever the stall, loses its socket under 1006 too.
+\ socket closes under 1006, a loss logged as a warning. A peer that leaves
+\ this end's close unanswered for 5 s, whatever the stall, loses its socket
+\ under 1006 too. Those 5 s run from the close and start over whenever the
+\ read is armed again; while bytes are queued, the stall bounds the peer
+\ instead.
 STRUCTURE config DERIVE addr
    FIELD ping ms
    FIELD pong ms
@@ -189,7 +193,6 @@ $18 constant NONCE-CAP            \ what 24 characters can decode to, to the cel
 $1C constant ACCEPT-CHARS         \ a twenty-byte digest in base64
 $4000 constant RX-CAP             \ the most one read takes
 $1000 constant TX-CAP             \ a queue's first mapping
-$400000 constant QUEUE-MAX        \ unwritten bytes a socket's queue holds before a frame loses it
 
 \ One socket's mapping: its message buffer, then a tail of a control frame's
 \ payload, the header being read, and the digest behind the accept value; the
@@ -507,12 +510,6 @@ LOCK TASK:FACILITY-INIT
    PHASE-CLOSED idx PHASE !
    idx CLEAR-OUT ;
 
-
-: OVERFLOW? ( n -- bool ) {: idx:n :}
-   idx QUEUED QUEUE-MAX < if false exit then
-   idx LOST
-   true ;
-
 \ The sections below run with LOCK held, given back by UNLOCK however they end.
 
 : UNLOCK ( -- )
@@ -531,7 +528,6 @@ LOCK TASK:FACILITY-INIT
    h CURRENT? 0= if 0 exit then
    h >SLOT {: idx:n :}
    idx wire WIRE>OPCODE TAKES? 0= if 0 exit then
-   idx OVERFLOW? if 0 exit then
    idx wire WIRE>OPCODE s FRAME-OUT
    1 ;
 
@@ -546,27 +542,23 @@ LOCK TASK:FACILITY-INIT
 \ The socket moves toward its end under that status. An open one sends the
 \ close frame the status calls for. By the phase asked for: closing, an open
 \ socket awaits the peer's close; closed, a socket not closed already reports
-\ the status. True when the close frame overflowed the queue and the socket
-\ was lost instead.
-: SHUT ( n n n -- bool ) {: idx:n code:n after:n :}
+\ the status.
+: SHUT ( n n n -- ) {: idx:n code:n after:n :}
    idx PHASE @ {: phase:n :}
-   phase PHASE-OPEN = if
-      idx OVERFLOW? if true exit then
-      idx code CLOSE-OUT
-   then
-   phase PHASE-CLOSED = if false exit then
+   phase PHASE-OPEN = if idx code CLOSE-OUT then
+   phase PHASE-CLOSED = if exit then
    after PHASE-CLOSING = if
-      phase PHASE-OPEN <> if false exit then
+      phase PHASE-OPEN <> if exit then
       mono-ns CLOSE-WAIT-NS @ + idx CLOSE-BY !
-      PHASE-CLOSING idx PHASE ! false exit
+      PHASE-CLOSING idx PHASE ! exit
    then
    code idx STATUS !
-   PHASE-CLOSED idx PHASE ! false ;
+   PHASE-CLOSED idx PHASE ! ;
 
 
 : LOCKED-SHUT ( n n n -- ) {: idx:n code:n after:n :}
    LOCK TASK:GET
-   idx code after [: SHUT ;] [: UNLOCK ;] finally drop ;
+   idx code after [: SHUT ;] [: UNLOCK ;] finally ;
 
 
 \ A ping with that many bytes still to be written before it has left; one
@@ -641,10 +633,18 @@ LOCK TASK:FACILITY-INIT
    idx [: FLUSH ;] [: UNLOCK ;] finally ;
 
 
-\ Under LOCK.
+\ Under LOCK: the peer took no byte of a waiting queue for the run's stall.
+: STALLED? ( n -- bool ) {: idx:n :}
+   idx QUEUED 0 > mono-ns idx SINCE @ - STALL-NS @ >= and ;
+
+
+\ Under LOCK: the stall, a closing peer's time to answer, or a stop's deadline
+\ has passed. The close wait applies only once the queue is written out:
+\ until then the stall bounds the peer.
 : GIVE-UP? ( n -- bool ) {: idx:n :}
-   idx QUEUED 0 > mono-ns idx SINCE @ - STALL-NS @ >= and if true exit then
-   idx PHASE @ PHASE-CLOSING = mono-ns idx CLOSE-BY @ >= and if true exit then
+   idx STALLED? if true exit then
+   idx QUEUED 0= idx PHASE @ PHASE-CLOSING = and mono-ns idx CLOSE-BY @ >= and
+   if true exit then
    STOP-AT @ 0 <> mono-ns STOP-AT @ >= and ;
 
 
@@ -653,7 +653,7 @@ LOCK TASK:FACILITY-INIT
 : DUE ( n -- n ) {: idx:n :}
    0
    idx QUEUED 0 > if drop idx SINCE @ STALL-NS @ + then
-   idx PHASE @ PHASE-CLOSING = if
+   idx QUEUED 0= idx PHASE @ PHASE-CLOSING = and if
       idx CLOSE-BY @ over 0= if nip else min then
    then
    STOP-AT @ 0 <> if STOP-AT @ over 0= if nip else min then then ;
@@ -695,7 +695,6 @@ LOCK TASK:FACILITY-INIT
 : PROBE ( n -- ) {: idx:n :}
    idx UNPINGED? 0= if exit then
    idx QUIET-DUE PASSED? 0= if exit then
-   idx OVERFLOW? if exit then
    idx QUEUED {: before:n :}
    idx WS-OPCODE:PING 0 HEADER-OUT
    before 0 > if idx QUEUED else 0 then PING-AHEAD idx PINGED ! ;
@@ -738,6 +737,17 @@ LOCK TASK:FACILITY-INIT
    LOG:;LINE ;
 
 
+\ The slot's socket is lost to the stall rule with that many bytes queued.
+: REPORT-STALL ( n n -- )
+   {: idx:n queued:n :}
+   LOG:WARN s" ws" LOG:LINE
+   s" socket " LOG:TEXT+  idx HANDLE LOG:INT+
+   s"  lost: its peer took none of " LOG:TEXT+  queued LOG:INT+
+   s"  queued bytes in " LOG:TEXT+  STALL-NS @ TIME:NS-PER-MS / LOG:INT+
+   s"  ms" LOG:TEXT+
+   LOG:;LINE ;
+
+
 : CLEAR-SLOT ( n -- ) {: idx:n :}
    DELIVERY-FREE idx DELIVERY !
    CALL-FREE idx CALL-STATE !
@@ -753,8 +763,8 @@ LOCK TASK:FACILITY-INIT
    SLOTS idx HANDLE [: drop ;] [: ;] [: drop idx CLEAR-SLOT ;] POOL:RETIRE ;
 
 
-: CLOSE-SHUT ( n n -- bool ) {: h:n code:n :}
-   h CURRENT? 0= if false exit then
+: CLOSE-SHUT ( n n -- ) {: h:n code:n :}
+   h CURRENT? 0= if exit then
    h >SLOT code PHASE-CLOSING SHUT ;
 
 
@@ -791,7 +801,7 @@ LOCK TASK:FACILITY-INIT
    CALL-FREE idx CALL-STATE !
    idx CALL-OFF
    LEFT @ 0 <> if idx LEFT-OFF exit then
-   failed if idx STATUS-INTERNAL PHASE-CLOSED SHUT drop then
+   failed if idx STATUS-INTERNAL PHASE-CLOSED SHUT then
    idx READ-AGAIN ;
 
 
@@ -1160,12 +1170,14 @@ LOCK TASK:FACILITY-INIT
 
 \ What SYNC does next with a slot: nothing, since it holds no socket the task
 \ serves; parse the bytes read once that many queued bytes are written; end a
-\ socket that gave up, or one closed with its queue written; arm nothing while
-\ its handler call runs; or poll for that mask, with no deadline, the task's
-\ timer bounding the wait by that due.
+\ socket whose peer took none of that many queued bytes for the stall, and
+\ log it; end a socket that gave up otherwise, or one closed with its queue
+\ written; arm nothing while its handler call runs; or poll for that mask,
+\ with no deadline, the task's timer bounding the wait by that due.
 ENUM course
    VARIANT vacant ;VARIANT
    VARIANT unparsed FIELD queued n ;VARIANT
+   VARIANT stalled FIELD queued n ;VARIANT
    VARIANT given-up ;VARIANT
    VARIANT spent ;VARIANT
    VARIANT held ;VARIANT
@@ -1175,7 +1187,7 @@ ENUM course
 
 \ Under LOCK: an open socket a stop has reached is closed under 1001.
 : AWAY ( n -- ) {: idx:n :}
-   STOP-AT @ 0 <> idx PHASE @ PHASE-OPEN = and if idx STATUS-AWAY PHASE-CLOSED SHUT drop then ;
+   STOP-AT @ 0 <> idx PHASE @ PHASE-OPEN = and if idx STATUS-AWAY PHASE-CLOSED SHUT then ;
 
 
 \ The course of a slot whose read is not armed, as while its call is out, or
@@ -1184,6 +1196,7 @@ ENUM course
 \ parsed while its call is out or its queue is backed.
 : HELD ( n -- course ) {: idx:n :}
    idx AWAY
+   idx STALLED? if idx QUEUED construct course stalled exit then
    idx QUEUED 0 > idx GIVE-UP? and if construct course given-up exit then
    idx QUEUED 0= if construct course held exit then
    AIO:WRITABLE idx DUE construct course waiting ;
@@ -1208,6 +1221,7 @@ ENUM course
    idx AWAY
    idx PROBE
    idx PHASE @ PHASE-CLOSED = idx QUEUED 0= and if construct course spent exit then
+   idx STALLED? if idx QUEUED construct course stalled exit then
    idx GIVE-UP? idx SILENT? or if construct course given-up exit then
    idx WANTED idx READY-DUE construct course waiting ;
 
@@ -1240,6 +1254,7 @@ ENUM course
                idx LOCKED-FLUSH 0= if idx LOSE 0 exit then
             else idx PARSE then
          ENDOF
+         stalled OF idx swap REPORT-STALL idx LOSE 0 exit ENDOF
          given-up OF idx LOSE 0 exit ENDOF
          spent OF idx FINISH 0 exit ENDOF
          held OF idx DISARM 0 exit ENDOF
@@ -1897,11 +1912,10 @@ public
 
 \ SEND-TEXT, SEND-BINARY and CLOSE may be called from any task, the handler
 \ included: each appends whole frames to the socket's queue under LOCK and pokes
-\ the wake pipe, so a sender never waits for the peer. A frame queued behind
-\ QUEUE-MAX unwritten bytes loses the socket (1006, its queue dropped) and is
-\ E-WS-CLOSED; a frame is never rejected for its own size. A send on a socket
-\ closing, closed or gone is E-WS-CLOSED, and text that is not UTF-8 is
-\ E-WS-TEXT before anything is queued (section 5.6).
+\ the wake pipe, so a sender never waits for the peer. No frame is refused for
+\ its own size or for what is queued before it. A send on a socket closing,
+\ closed or gone is E-WS-CLOSED, and text that is not UTF-8 is E-WS-TEXT
+\ before anything is queued (section 5.6).
 : SEND-TEXT ( socket str -- ) {: sock s:str :}
    s UTF8:VALID? 0= if E-WS-TEXT throw then
    sock SOCKET>N WS-OPCODE:TEXT OPCODE>WIRE s SEND ;
@@ -1913,16 +1927,14 @@ public
 
 \ Starts the closing handshake under that status, from any task: the close
 \ frame is queued, nothing may be sent behind it, and the handler goes on
-\ receiving until the peer's close arrives, or for 5 s. A socket already
-\ closing or closed, or gone, is left as it is. A status no frame may carry
-\ is E-WS-CODE, and a close frame behind QUEUE-MAX unwritten bytes loses the
-\ socket and is E-WS-CLOSED.
+\ receiving until the peer's close arrives, or for the 5 s the config's doc
+\ counts. A socket already closing or closed, or gone, is left as it is. A
+\ status no frame may carry is E-WS-CODE.
 : CLOSE ( socket n -- ) {: sock code:n :}
    code WIRE-STATUS? 0= if E-WS-CODE throw then
    sock SOCKET>N {: h:n :}
    LOCK TASK:GET
-   h code [: CLOSE-SHUT ;] [: UNLOCK ;] finally {: lost:bool :}
-   POKE
-   lost if E-WS-CLOSED throw then ;
+   h code [: CLOSE-SHUT ;] [: UNLOCK ;] finally
+   POKE ;
 
 ;package

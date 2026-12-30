@@ -88,12 +88,21 @@ package WS
    LOCK TASK:GET
    idx QUEUED
    LOCK TASK:RELEASE ;
+\ The mono-ns by which the socket's closing peer is to answer its close.
+: WS-TEST:CLOSE-BY ( socket -- n )
+   SOCKET>N >SLOT {: idx:n :}
+   LOCK TASK:GET
+   idx CLOSE-BY @
+   LOCK TASK:RELEASE ;
 \ 1 once the socket's ping has gone unanswered for the run's pong, else 0.
 : WS-TEST:SILENT ( socket -- n )
    SOCKET>N >SLOT {: idx:n :}
    LOCK TASK:GET
    idx IN-USE? if idx SILENT? bool>n else 0 then
    LOCK TASK:RELEASE ;
+\ WS's task takes every slot through its course again, as after a push, with
+\ nothing queued.
+: WS-TEST:WAKE ( -- ) POKE ;
 : WS-TEST:PING ( -- ^n ) PING-NS ;
 : WS-TEST:PONG ( -- ^n ) PONG-NS ;
 : WS-TEST:STOP-MARGIN ( -- ^n ) STOP-MARGIN-MS ;
@@ -116,18 +125,18 @@ $7FFFFFFF constant IDLE-MS          \ 24 days: no request comes late
 10 constant POLL-MS
 $5265C00 constant NO-DEADLINE-MS  \ a bound past any run: a day
 $10000 constant PUSH-BYTES
-$200000 constant STALL-PUSH       \ what a stalled peer's socket queues: half of QUEUE-MAX, far past both ends' pinned buffers
+10 constant PUSH-HEAD             \ a pushed frame's header: its length takes the 64-bit form
+$200000 constant STALL-PUSH       \ what a stalled peer's socket queues: far past both ends' pinned buffers
 $1000 constant PEER-RCVBUF       \ the stalled peer's receive buffer, fixed before it connects; macOS lo0 rounds it up
 $1000 constant SERVER-SNDBUF     \ the stalled peer's server end's send buffer
 $10 constant SOCKADDR-N          \ sockaddr_in
-$2000000 constant FLOOD-PUSH      \ what the overflow case may push: QUEUE-MAX and every kernel buffer, many times over
 $200 constant CROWD               \ the sockets CROWD-CASE holds open at once, past SLOTS's first three chunks (448 entries)
 $800 constant LOG-CAP             \ the sockets one run may close
 8 constant STRAYS                 \ the wake pipe's two, the only ones a stale send's POKE writes, with room to spare
 $12000 constant BUF-CAP           \ the longest frame a case sends or is sent, with its header
 $11170 constant BIG               \ 70000 bytes: past the 16-bit length form
 5000 constant BLAST-BYTES         \ one frame of a task that sends while another does
-200 constant BLAST-N              \ the frames each of those two tasks sends, far under QUEUE-MAX in all
+200 constant BLAST-N              \ the frames each of those two tasks sends
 $50 constant PUSH-BYTE            \ 'P', what this task's frames are full of
 $48 constant HANDLER-BYTE         \ 'H', what the handler's are
 4000 constant BURST-PINGS         \ empty pings the client sends in one write
@@ -1533,11 +1542,26 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn WS-OPCODE:TEXT s" only mine" EXCHANGE
    conn FAREWELL ;
 
-\ A peer that takes no bytes loses its socket under 1006 once the config's
-\ stall passes, while another still talks. That stall holds only while the
-\ other is idle; the push after it is set wakes WS's task to it.
-: STALL-CASE ( -- )
-   s" a stalled peer" SECTION
+\ Every byte the server sent before it ended the stream: what its kernel
+\ took of the queue.
+: DRAINED ( TCP4:connection -- n ) {: conn:TCP4:connection :}
+   0 begin conn CLIENT-RX READ-SOME dup 0 > while + repeat drop ;
+
+\ The line WS logs after its stamp when this socket is lost to a stall of
+\ SHORT-MS with that many bytes queued.
+: STALL-LINE ( WS:socket n -- ) {: sock:WS:socket queued:n :}
+   SB-RESET
+   s"  warn ws: socket " SB-APPEND
+   sock SOCK>N FMT:SB-U
+   s"  lost: its peer took none of " SB-APPEND
+   queued FMT:SB-U
+   s"  queued bytes in " SB-APPEND
+   SHORT-MS FMT:SB-U
+   s"  ms" SB-APPEND
+   LF SB-APPEND-C
+   SB$ ERR-W ;
+
+: STALL-LOSS ( -- )
    STALL-SHORT RESTART
    WS-TEST:STALL @ {: short:n :}
    NO-DEADLINE-MS TIME:NS-PER-MS * {: long:n :}
@@ -1547,13 +1571,31 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    stuck STALL-PUSH PUSH-BYTES / PUSHES 0 T=
    conn WS-OPCODE:TEXT s" meanwhile" EXCHANGE
    short WS-TEST:STALL !
-   stuck 1 PUSHES drop
+   WS-TEST:WAKE
    stuck LOST CLOSED-WITH
    long WS-TEST:STALL !
+   STALL-PUSH PUSH-BYTES / PUSH-BYTES PUSH-HEAD + * {: pushed:n :}
+   stuck pushed still DRAINED - STALL-LINE
    s" the other socket still talks and closes" T-LABEL
    conn WS-OPCODE:TEXT s" after" EXCHANGE
    conn FAREWELL
    still TCP4:CLOSE DROP-STATUS ;
+
+\ A peer that takes no bytes loses its socket under 1006 once the config's
+\ stall passes, while another still talks. That stall holds only while the
+\ other is idle; the wake that shows it to WS's task queues nothing, since a
+\ push accepted as the socket is lost would miss the count. The loss is one
+\ warn line on stderr with the socket's handle and the bytes left queued: all
+\ those pushed but what the peer read once the stream ended.
+: STALL-CASE ( -- )
+   s" a stalled peer" SECTION
+   0 ERR-WANT-U !
+   ERR-PATH$ STDERR:CAPTURE
+   [: STALL-LOSS ;] [: STDERR:;CAPTURE ;] finally
+   s" the loss logged" T-LABEL
+   ERR-READ UNSTAMP
+   ERR$ ERR-WANT$ T$=
+   ERR-PATH$ FS:REMOVE-FILE ;
 
 \ A peer that sends while it reads nothing: once the kernel leaves its
 \ socket's queue unwritten, the socket's input waits, so the handler is handed
@@ -1661,15 +1703,27 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" given up once the close wait passed" T-LABEL
    took short >= TTRUE ;
 
-: OVERFLOW-CASE ( -- )
-   s" a queue past its bound" SECTION
-   OPENS {: still:TCP4:connection stuck:WS:socket :}
-   OPENS {: conn:TCP4:connection sock:WS:socket :}
-   stuck FLOOD-PUSH PUSH-BYTES / PUSHES E-WS-CLOSED T=
-   stuck LOST CLOSED-WITH
-   conn WS-OPCODE:TEXT s" unhindered" EXCHANGE
-   conn FAREWELL
-   still TCP4:CLOSE DROP-STATUS ;
+\ A close queued behind a backlog its peer has not read waits for it: the
+\ close wait passes while the peer reads nothing, and the socket stays open,
+\ since that wait runs only once the close frame has been written. The wait
+\ is then made a day long, which only its start over at that write takes up,
+\ so the peer's answer races no bound: the peer reads the backlog and the
+\ close and answers it, and the socket ends under the peer's answer.
+: BACKLOG-CLOSE-CASE ( -- )
+   s" a close behind a backlog its peer has not read" SECTION
+   PING-LONG RESTART
+   SHORT-MS TIME:NS-PER-MS * WS-TEST:CLOSE-WAIT !
+   DIAL-SMALL OPENS-OVER {: conn:TCP4:connection sock:WS:socket :}
+   sock STALL-PUSH PUSH-BYTES / PUSHES 0 T=
+   sock 1000 WS:CLOSE
+   [: mono-ns sock WS-TEST:CLOSE-BY >= bool>n ;] AWAITED drop
+   NO-DEADLINE-MS TIME:NS-PER-MS * WS-TEST:CLOSE-WAIT !
+   STALL-PUSH PUSH-BYTES / 0 ?do conn NEXT-FRAME loop
+   conn HEAR 1000 GOT-CLOSE
+   conn true WS-OPCODE:CLOSE 1000 STATUS$ SAY
+   conn ENDS
+   s" the socket ended under the peer's answer" T-LABEL
+   sock 1000 CLOSED-WITH ;
 
 \ CROWD sockets open at once: each is accepted, the first and the last
 \ answer, and each handler is told `closed`.
@@ -2275,10 +2329,6 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" > text 9 6f6e6c79206d696e65" W
    s" < text 9 6f6e6c79206d696e65" W
    W-FAREWELL
-   s" == a queue past its bound" W
-   s" > text 10 756e68696e6465726564" W
-   s" < text 10 756e68696e6465726564" W
-   W-FAREWELL
    s" == a stalled peer" W
    s" > text 9 6d65616e7768696c65" W
    s" < text 9 6d65616e7768696c65" W
@@ -2303,6 +2353,10 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" == a close its peer leaves unanswered" W
    s" > text 3 627965" W
    s" < close 2 0fa0" W
+   s" < end of stream" W
+   s" == a close behind a backlog its peer has not read" W
+   s" < close 2 03e8" W
+   s" > close 2 03e8" W
    s" < end of stream" W
    s" == a stop" W
    s" < close 2 03e9" W-FAILED
@@ -2362,9 +2416,9 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    FIRST-CALL-CASE TASK-CASE
    HEADER-FAULTS MESSAGE-FAULTS BOUND-CASES
    CLOSE-STATUS-CASES CLOSE-CASES SERVER-CLOSE-CASE TWICE-CASE THROW-CASE
-   BLOCK-CASE PUSH-CASE BOTH-CASE BURST-CASE HELD-CASE OVERFLOW-CASE STALL-CASE
+   BLOCK-CASE PUSH-CASE BOTH-CASE BURST-CASE HELD-CASE STALL-CASE
    UNREAD-CASE HELD-PONG-CASE
-   SILENT-CASE LOSS-CASE CLOSE-WAIT-CASE ;
+   SILENT-CASE LOSS-CASE CLOSE-WAIT-CASE BACKLOG-CLOSE-CASE ;
 
 public
 
