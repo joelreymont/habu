@@ -1,8 +1,8 @@
 \ x86-64-frame-census.f - walks every code unit of this x86-64 engine and
 \ prints each unit and offset that breaks its frame records: push rbp; mov
-\ rbp, rsp past a unit's first instruction, or past the one after DATA-CLEARS for a unit
-\ that opens with it, in a linear sweep; a ret, or a jump to a unit's start
-\ or a ret byte, with a record open; a close (leave or
+\ rbp, rsp past a unit's first instruction, or past the one after
+\ DATA-CLEARS for a unit that opens with it, in a linear sweep; a ret, or a
+\ jump to a unit's start or a ret byte, with a record open; a close (leave or
 \ pop rbp) not directly followed by one of them or a jump through a register;
 \ a jump through a register after a 5D or C9 byte that is no close; a unit
 \ with no record that moves rsp, but for the entries C or a signal enter. A

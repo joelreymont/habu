@@ -1165,8 +1165,8 @@ private
 
 \ SAVE-VM,'s six cells for the callback thunk, r13 cleared as there, rbp's
 \ first as a frame record opened just after that clearing, so its pop, the
-\ last, closes it just before the ret. The profilers know the clearing's bytes
-\ (profiler.f DATA-CLEARS, memory-profiler.f DATA-CLEARS).
+\ last, closes it just before the ret. The clearing's bytes are DATA-CLEARS
+\ in profiler.f, memory-profiler.f and test/x86-64-frame-census.f.
 : CB-SAVE-VM, ( -- )
    R11 DATA-REG ASM-SINK ENC-MOV-RR  DATA-REG ZERO-REG,
    RECORD-OPEN,  INDEX-REG ASM-SINK ENC-PUSH  DSP ASM-SINK ENC-PUSH
