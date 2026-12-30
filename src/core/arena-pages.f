@@ -16,6 +16,7 @@
 \ --- growable checker arenas --------------------------------------------
 package ARENA-PAGES
 private EXPORT BOOT:data-base
+EXPORT SPAN:fill-bytes
 \ An address's DATA offset, measured from the null so neither pointer is viewed.
 : DATA-OFF ( ^a -- n ) PTR>N data-base PTR>N - ;
 global
@@ -33,16 +34,7 @@ global
    repeat
    drop ;
 
-: ARENA-ZERO ( SPAN:span<u8> -- )
-   span> {: dst:^ u:n :}
-   u CELL / CELL * {: bulk:n :}
-   0
-   begin dup bulk < while
-      0 over dst + CELL-VIEW ! CELL +
-   repeat
-   begin dup u < while
-      0 over dst + c! 1+
-   repeat drop ;
+: ARENA-ZERO ( SPAN:span<u8> -- ) {: s :} 0 s fill-bytes ;
 
 \ A caller of either copy holding a byte count passes it rounded up to cells.
 \ The rounded read stays mapped because every source is a page-granular map-anon
