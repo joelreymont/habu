@@ -54,30 +54,32 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
    scalar $300 >= scalar $36F <= and or
    scalar $203F >= scalar $2040 <= and or ;
 
-\ A name's characters below $80.
-: NAME-BYTE? ( n -- bool )
-   {: byte:n :}
-   byte $61 >= byte $7A <= and if true exit then
-   byte $41 >= byte $5A <= and if true exit then
-   byte $30 >= byte $3A <= and if true exit then
-   byte $5F = byte $2D = or byte $2E = or ;
-
+\ Whether a name goes on at the position; rejects a byte no document may hold.
 : NAME-CONTINUES? ( ^cursor -- bool )
    {: state :}
-   state EOF? if false exit then
+   state BYTE-HERE {: byte:n :}
+   byte ENDS-NAME IS? if false exit then
+   byte IN-NAME IS? if true exit then
    state INPUT? if state INPUT-SCALAR-ENSURE then
    state SOURCE$ state WINDOW-PLACE state CURSOR-POSITION @ SCALAR-AT
    drop NAME-CHAR? ;
 
-: SCAN-NAME ( ^cursor -- n n )
+\ Passes a name's first character, or rejects what starts none.
+: NAME-START ( ^cursor -- )
    {: state :}
    state CURSOR-POSITION @ {: start:n :}
    state SCAN-SCALAR dup NC-INITIAL? swap $3A = or 0= if
       state start s" a name" s" start the name with a letter, `_` or `:`"
       E-MALFORMED REJECT
-   then
+   then ;
+
+: SCAN-NAME ( ^cursor -- n n )
+   {: state :}
+   state CURSOR-POSITION @ {: start:n :}
+   state BYTE-HERE NAME-FIRST IS? if state ADVANCE else state NAME-START then
    begin
-      state MAX-SIZE [: NAME-BYTE? ;] PASS-PLAIN
+      state SOURCE$ state CURSOR-POSITION @ IN-NAME RUN-PAST
+      state CURSOR-POSITION !
       state NAME-CONTINUES?
    while state SCAN-SCALAR drop repeat
    start state CURSOR-POSITION @ start - ;
@@ -98,107 +100,152 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
    amp state CURSOR-POSITION !
    false ;
 
-: QNAME-CHECK ( ^cursor n n -- )
-   {: state start:n size:n :}
-   state SOURCE$ state WINDOW-PLACE start SCALAR-AT drop
-   NC-INITIAL? 0= if
+\ The offset of the first `:` of the span from at on, its length for none.
+: COLON-FROM ( str n -- n )
+   {: name:str at:n :}
+   at begin dup name STR:LEN < while
+      dup name STR:DATA + c@ $3A = if exit then
+      1+
+   repeat ;
+
+: COLONS-REJECT ( ^cursor n -- )
+   {: state start:n :}
+   state start s" a name with at most one `:`, between a prefix and a local name"
+   s" write the name as `prefix:local` or `local`" E-NAMESPACE REJECT ;
+
+\ Whether the character at off, read as one of a name, may start a local name.
+: LOCAL-START? ( ^cursor n -- bool )
+   {: state off:n :}
+   state CURSOR-SOURCE @ off + c@ NAME-FIRST IS? if true exit then
+   state SOURCE$ state WINDOW-PLACE off SCALAR-AT drop NC-INITIAL? ;
+
+\ Checks a name whose first `:` is at its byte at.
+: COLON-CHECK ( ^cursor n n n -- )
+   {: state start:n size:n at:n :}
+   at 0= if
       state start s" a name that starts with a letter or `_`"
       s" write a prefix before the leading `:`, or remove it" E-NAMESPACE REJECT
    then
-   0
-   size 0 ?do
-      state CURSOR-SOURCE @ start i + + c@ $3A = if
-         1+
-         dup 1 > i size 1- = or if
-            state start s" a name with at most one `:`, between a prefix and a local name"
-            s" write the name as `prefix:local` or `local`" E-NAMESPACE REJECT
-         then
-         state SOURCE$ state WINDOW-PLACE start i + 1+ SCALAR-AT
-         drop NC-INITIAL? 0= if
-            state start s" a local name after `:` that starts with a letter or `_`"
-            s" start the part after `:` with a letter or `_`" E-NAMESPACE REJECT
-         then
-      then
-   loop
-   drop ;
+   at size 1- = if state start COLONS-REJECT then
+   state start at + 1+ LOCAL-START? 0= if
+      state start s" a local name after `:` that starts with a letter or `_`"
+      s" start the part after `:` with a letter or `_`" E-NAMESPACE REJECT
+   then
+   state CURSOR-SOURCE @ start + size >str at 1+ COLON-FROM size <> if
+      state start COLONS-REJECT
+   then ;
 
-\ One tag's attributes and the live bindings are hashed into buckets, so the
-\ duplicate checks and each prefix lookup compare only within one bucket. The
-\ hash is SipHash-2-4 under the reader's secret key, drawn per reader at INIT,
-\ so a document cannot aim its names at one bucket: an element is expected to
-\ cost time linear in its attributes and bindings. That is an expectation over
-\ the key, not a worst-case guarantee. A collision costs only time: a full-hash
-\ match is confirmed by comparing the names.
-: KEY@ ( ^cursor -- n n )
-   {: state :}
-   state CURSOR-HASH-K0 @ state CURSOR-HASH-K1 @ ;
+\ Checks a name SCAN-NAME read as a qualified one and answers its prefix's
+\ length, 0 for none.
+: QNAME-CHECK ( ^cursor n n -- n )
+   {: state start:n size:n :}
+   state CURSOR-SOURCE @ start + size >str 0 COLON-FROM {: at:n :}
+   at size = if 0 exit then
+   state start size at COLON-CHECK
+   at ;
 
-: BYTES-HASH ( ^cursor str -- n )
+\ One tag's attributes, when they are more than FEW, and the bindings, once their
+\ table has grown past FEW, are hashed into buckets, so the duplicate checks and
+\ each prefix lookup compare only within one bucket. The hash is SipHash-2-4 under
+\ the reader's secret key, drawn per reader at INIT, so a document cannot aim its
+\ names at one bucket: an element is expected to cost time linear in its attributes
+\ and bindings. That is an expectation over the key, not a worst-case guarantee. A
+\ collision costs only time: a full-hash match is confirmed by comparing the names.
+\ A shorter table is walked instead: for attributes, and for the nearest bindings,
+\ that costs less than the keyed hash of a name.
+16 constant FEW
+
+: KEYED-HASH ( ^cursor str -- n )
    {: state source:str :}
-   state KEY@ source SIPHASH:BYTES ;
+   state CURSOR-HASH-K0 @ state CURSOR-HASH-K1 @ source SIPHASH:BYTES ;
 
-: HASH-START ( ^cursor -- ^SIPHASH:state )
-   {: state :}
-   state CURSOR-SIP {: sip :}
-   sip state KEY@ SIPHASH:INIT
-   sip ;
+\ The hash of one of count names; for at most FEW, its length and end bytes.
+: NAME-HASH ( ^cursor str n -- n )
+   {: state name:str count:n :}
+   count FEW > if state name KEYED-HASH exit then
+   name STR:LEN {: size:n :}
+   name STR:DATA dup c@ 8 lshift swap size 1- + c@ or size 16 lshift or ;
 
 : BUCKET ( n n -- n ) {: hash:n count:n :} hash 1 rshift count mod ;
 
 : QUOTE? ( n -- bool )
    dup $22 = swap $27 = or ;
 
-\ A byte of a value or of text that stands for itself: printed ASCII but the
-\ quotes, `&`, `<` and the `]` of a `]]>`.
-: PLAIN-BYTE? ( n -- bool )
-   {: byte:n :}
-   byte $20 < byte $7F > or if false exit then
-   byte $22 = byte $26 = or byte $27 = or byte $3C = or byte $5D = or 0= ;
-
-: SCAN-VALUE ( ^cursor -- n n )
-   {: state :}
-   state PEEK {: quote:n :}
-   quote QUOTE? 0= if
-      state state CURSOR-POSITION @ s\" a value in `\"` or `'` quotes"
-      s\" write the value between `\"` or `'` quotes" E-MALFORMED REJECT
+\ Passes the character of a value at the position, byte its first.
+: VALUE-CHARACTER ( ^cursor n -- )
+   {: state byte:n :}
+   byte $3C = if
+      state state CURSOR-POSITION @ s" the attribute value's closing quote"
+      s" close the value with its quote, or write `&lt;` for a literal `<`"
+      E-MALFORMED REJECT
    then
+   state PASS-UNDECLARED if exit then
+   state DECODE-ATTR SCAN-DECODE state CURSOR-POSITION ! drop ;
+
+: VALUE-REJECT ( ^cursor -- )
+   {: state :}
+   state PEEK drop
+   state state CURSOR-POSITION @ s\" a value in `\"` or `'` quotes"
+   s\" write the value between `\"` or `'` quotes" E-MALFORMED REJECT ;
+
+\ Reads a value whose first byte, at the position, is quote.
+: SCAN-VALUE ( ^cursor n -- n n )
+   {: state quote:n :}
+   quote QUOTE? 0= if state VALUE-REJECT then
    state ADVANCE
    state CURSOR-POSITION @ {: start:n :}
-   begin state MAX-SIZE [: PLAIN-BYTE? ;] PASS-PLAIN state PEEK quote <> while
-      state PEEK $3C = if
-         state state CURSOR-POSITION @ s" the attribute value's closing quote"
-         s" close the value with its quote, or write `&lt;` for a literal `<`"
-         E-MALFORMED REJECT
-      then
-      state PASS-UNDECLARED 0= if
-         state DECODE-ATTR SCAN-DECODE state CURSOR-POSITION ! drop
-      then
-   repeat
+   begin state IN-VALUE PASS state PEEK dup quote <> while
+      state swap VALUE-CHARACTER
+   repeat drop
    start state CURSOR-POSITION @ start -
    state ADVANCE ;
 
-: SAVE-ATTRIBUTE ( ^cursor n n n n -- )
-   {: state name:n name-size:n value:n value-size:n :}
-   state state CURSOR-ATTR-COUNT @ 1+ ATTRS-GROW
-   state state CURSOR-ATTR-COUNT @ ATTRIBUTE {: attr :}
-   name attr ATTRIBUTE-NAME !
-   name-size attr ATTRIBUTE-NAME-U !
-   value attr ATTRIBUTE-VALUE !
-   value-size attr ATTRIBUTE-VALUE-U !
-   name attr ATTRIBUTE-RAW !
-   state CURSOR-POSITION @ name - attr ATTRIBUTE-RAW-U !
-   0 attr ATTRIBUTE-URI !
-   0 attr ATTRIBUTE-URI-U !
-   1 state CURSOR-ATTR-COUNT +! ;
+\ The end of a value whose `=` is the span's byte at, when the span holds both
+\ quotes, the first right after the `=`, and each byte between stands for
+\ itself; at itself for anything else.
+: VALUE-RUN ( str n -- n )
+   {: s:str at:n :}
+   at 2 + s STR:LEN >= if at exit then
+   s STR:DATA at + {: from:^ :}
+   from c@ $3D <> if at exit then
+   from 1+ c@ {: quote:n :}
+   quote QUOTE? 0= if at exit then
+   s at 2 + IN-VALUE PLAIN-PAST {: end:n :}
+   end s STR:LEN >= if at exit then
+   s STR:DATA end + c@ quote = if end else at then ;
+
+\ Reads the `=` and the value after an attribute's name.
+: SCAN-ASSIGNED ( ^cursor -- n n )
+   {: state :}
+   state CURSOR-POSITION @ {: at:n :}
+   state SOURCE$ at VALUE-RUN {: end:n :}
+   end at > if
+      end 1+ state CURSOR-POSITION !
+      at 2 + end over - exit
+   then
+   state $3D REQUIRE-AFTER-WHITE
+   state state AFTER-WHITE SCAN-VALUE ;
+
+\ The record after the last attribute's, with no namespace.
+: NEXT-ATTRIBUTE ( ^cursor -- ^attribute )
+   {: state :}
+   state ATTRS {: table :}
+   state CURSOR-ATTR-COUNT @ {: count:n :}
+   table count 1+ GROW
+   table count VEC:AT {: attr :}
+   NO-NS attr ATTRIBUTE-NS !
+   attr ;
 
 : SCAN-ATTRIBUTE ( ^cursor -- )
    {: state :}
+   state NEXT-ATTRIBUTE {: attr :}
    state SCAN-NAME {: name:n size:n :}
-   state name size QNAME-CHECK
-   state SKIP-WHITE
-   state $3D REQUIRE-BYTE
-   state SKIP-WHITE
-   state name size state SCAN-VALUE SAVE-ATTRIBUTE ;
+   name attr ATTRIBUTE-NAME !
+   size attr ATTRIBUTE-NAME-U !
+   state name size QNAME-CHECK attr ATTRIBUTE-PREFIX-U !
+   state SCAN-ASSIGNED attr ATTRIBUTE-VALUE-U ! attr ATTRIBUTE-VALUE !
+   state CURSOR-POSITION @ name - attr ATTRIBUTE-RAW-U !
+   1 state CURSOR-ATTR-COUNT +! ;
 
 : ATTRIBUTE-NAME$ ( ^cursor ^attribute -- str )
    {: state attr :}
@@ -208,61 +255,52 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
    {: state attr :}
    state attr ATTRIBUTE-VALUE @ attr ATTRIBUTE-VALUE-U @ SPAN$ ;
 
-: PREFIX-SIZE ( str -- n )
-   {: source:str :}
-   source STR:LEN 0 ?do
-      source STR:DATA i + c@ $3A = if i unloop exit then
-   loop
-   0 ;
-
 : NAME-MATCH? ( ^cursor ^attribute str -- bool )
    {: state attr expected:str :}
    state attr ATTRIBUTE-NAME$ expected BYTES= ;
 
+\ Whether the attribute is `xmlns` or `xmlns:` and a prefix.
 : NS-ATTRIBUTE? ( ^cursor ^attribute -- bool )
    {: state attr :}
-   state attr s" xmlns" NAME-MATCH? if true exit then
-   state attr ATTRIBUTE-NAME$ {: name:str :}
-   name STR:LEN 6 < if false exit then
-   name STR:DATA 6 >str s" xmlns:" BYTES= ;
+   attr ATTRIBUTE-PREFIX-U @ {: prefix:n :}
+   prefix 0= if attr ATTRIBUTE-NAME-U @ else prefix then 5 <> if
+      false exit
+   then
+   state attr ATTRIBUTE-NAME @ 5 SPAN$ s" xmlns" BYTES= ;
 
-: NS-PREFIX ( ^cursor ^attribute -- n n )
-   {: state attr :}
-   state attr s" xmlns" NAME-MATCH? if 0 0 exit then
+: NS-PREFIX ( ^attribute -- n n )
+   {: attr :}
+   attr ATTRIBUTE-PREFIX-U @ 0= if 0 0 exit then
    attr ATTRIBUTE-NAME @ 6 + attr ATTRIBUTE-NAME-U @ 6 - ;
 
-: RESERVED-URI? ( ^cursor ^attribute n -- bool )
-   {: state attr uri:n :}
-   state attr ATTRIBUTE-VALUE$
-   state uri 0 URI$ NORMAL-EQUAL? ;
-
-: XMLNS-CHECK ( ^cursor ^attribute str -- )
-   {: state attr prefix:str :}
+: XMLNS-CHECK ( ^cursor ^attribute str str -- )
+   {: state attr prefix:str uri:str :}
    attr ATTRIBUTE-NAME @ {: at:n :}
    prefix s" xmlns" BYTES= if
       state at s" a prefix other than `xmlns`"
       s" remove the declaration: XML binds `xmlns` itself"
       E-NAMESPACE REJECT
    then
-   state attr XMLNS-URI RESERVED-URI? if
+   uri state XMLNS-NS URI$ BYTES= if
       state at
       s" a namespace other than `http://www.w3.org/2000/xmlns/`"
       s" declare another namespace URI, or remove the declaration"
       E-NAMESPACE REJECT
    then ;
 
-: XML-PREFIX-CHECK ( ^cursor ^attribute str -- )
-   {: state attr prefix:str :}
+: XML-PREFIX-CHECK ( ^cursor ^attribute str str -- )
+   {: state attr prefix:str uri:str :}
    attr ATTRIBUTE-NAME @ {: at:n :}
+   uri state XML-NS URI$ BYTES= {: reserved:bool :}
    prefix s" xml" BYTES= if
-      state attr XML-URI RESERVED-URI? 0= if
+      reserved 0= if
          state at
          s" `xml` bound to `http://www.w3.org/XML/1998/namespace`"
          s" remove the declaration: XML binds `xml` itself"
          E-NAMESPACE REJECT
       then
    else
-      state attr XML-URI RESERVED-URI? if
+      reserved if
          state at
          s" a namespace other than `http://www.w3.org/XML/1998/namespace`"
          s" write the `xml` prefix for that namespace, and remove this declaration"
@@ -270,61 +308,37 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
       then
    then ;
 
-: NS-BINDING-CHECK ( ^cursor ^attribute -- )
-   {: state attr :}
-   state state attr NS-PREFIX SPAN$ {: prefix:str :}
-   state attr prefix XMLNS-CHECK
-   state attr prefix XML-PREFIX-CHECK
-   prefix STR:LEN 0 > attr ATTRIBUTE-VALUE-U @ 0= and if
+\ Checks a declaration of the prefix for the decoded uri.
+: NS-BINDING-CHECK ( ^cursor ^attribute str str -- )
+   {: state attr prefix:str uri:str :}
+   state attr prefix uri XMLNS-CHECK
+   state attr prefix uri XML-PREFIX-CHECK
+   prefix STR:LEN 0 > uri STR:LEN 0= and if
       state attr ATTRIBUTE-NAME @ s" a prefix declaration with a URI"
       s" write the prefix's URI: XML 1.0 cannot undeclare a prefix"
       E-NAMESPACE REJECT
    then ;
 
-\ A URI hashes its decoded scalars, one word each: the units NORMAL-EQUAL?
-\ compares, so URIs it calls equal hash equal however they are spelled.
-: URI-HASH ( ^cursor str -- n )
-   {: state source:str :}
-   state HASH-START {: sip :}
-   0
-   begin dup source STR:LEN < while
-      {: cursor:n :}
-      source cursor DECODE-ATTR VALUE-AT
-      {: scalar:n next:n :}
-      sip scalar SIPHASH:ABSORB-WORD next
-   repeat
-   drop
-   sip SIPHASH:FINISH ;
-
-\ An expanded name hashes its URI's hash, then its local name's bytes. Each
-\ binding keeps its URI's hash, so an attribute costs its local name, not its
-\ URI, and equal expanded names hash equal.
-: EXPANDED-HASH ( ^cursor n str -- n )
-   {: state uri:n local:str :}
-   state HASH-START {: sip :}
-   sip uri SIPHASH:ABSORB-WORD
-   local STR:LEN 0 ?do sip local STR:DATA i + c@ SIPHASH:ABSORB-BYTE loop
-   sip SIPHASH:FINISH ;
-
-: EMPTY-URI-HASH ( ^cursor -- n ) s" " URI-HASH ;
-
 : PREFIX-HEAD ( ^cursor str -- ^n )
    {: state prefix:str :}
-   state prefix BYTES-HASH
-   state NAMESPACES VEC:COUNT BUCKET {: bucket:n :}
-   state bucket NAMESPACE BINDING-HEAD ;
+   state NAMESPACES {: table :}
+   table VEC:COUNT {: count:n :}
+   table state prefix KEYED-HASH count BUCKET VEC:AT BINDING-HEAD ;
 
 : BINDING-PREFIX$ ( ^cursor ^binding -- str )
    {: state binding :}
    state binding BINDING-PREFIX @ binding BINDING-PREFIX-U @ SPAN$ ;
 
+\ Whether the bindings are in buckets.
+: NS-BUCKETS? ( ^cursor -- bool ) NAMESPACES VEC:COUNT FEW > ;
+
 : LINK-BINDING ( ^cursor n -- )
    {: state index:n :}
+   state NS-BUCKETS? 0= if exit then
    state index NAMESPACE {: binding :}
    state state binding BINDING-PREFIX$ PREFIX-HEAD {: head :}
    head @ binding BINDING-LINK !
    index head ! ;
-
 
 \ Make room for one more binding. The bucket count is the table's capacity, so
 \ a growth relinks every live binding oldest first, keeping the newest of each
@@ -337,73 +351,141 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
    state NS-HEADS-CLEAR
    state CURSOR-NS-COUNT @ 0 ?do state i LINK-BINDING loop ;
 
+\ The bindings last found may no longer be those in scope.
+: NS-FORGET ( ^cursor -- )
+   {: state :}
+   UNSOUGHT state CURSOR-DEFAULT-NS !
+   NO-NS state CURSOR-PREFIX-NS ! ;
+
+\ Gives a binding a URI that decodes to other bytes than its own. What was
+\ declared before it goes into the scope storage first, as KEEP-SCOPE orders.
+: BIND-DECODED ( ^cursor ^attribute ^binding -- )
+   {: state attr binding :}
+   state KEEP-SCOPE
+   state attr NS-PREFIX SCOPE-COPY binding BINDING-PREFIX !
+   state SCOPE {: scope :}
+   scope VEC:COUNT {: at:n :}
+   state attr ATTRIBUTE-VALUE$ DECODE-ATTR scope DECODE-INTO
+   at invert binding BINDING-URI !
+   scope VEC:COUNT at - binding BINDING-URI-U !
+   1 state CURSOR-KEPT-NS +! ;
 
 : SAVE-NAMESPACE ( ^cursor ^attribute -- )
    {: state attr :}
-   state attr NS-BINDING-CHECK
    state NS-ENSURE
    state CURSOR-NS-COUNT @ {: index:n :}
    state index NAMESPACE {: binding :}
-   state state attr NS-PREFIX SCOPE-REF
-   binding BINDING-PREFIX-U ! binding BINDING-PREFIX !
-   state attr ATTRIBUTE-VALUE @ attr ATTRIBUTE-VALUE-U @ SCOPE-REF
-   binding BINDING-URI-U ! binding BINDING-URI !
-   state state attr ATTRIBUTE-VALUE$ URI-HASH binding BINDING-URI-HASH !
+   attr NS-PREFIX binding BINDING-PREFIX-U ! binding BINDING-PREFIX !
+   attr ATTRIBUTE-VALUE @ binding BINDING-URI !
+   attr ATTRIBUTE-VALUE-U @ binding BINDING-URI-U !
+   state index URI$ 0 KEPT-ATTR RUN-PAST binding BINDING-URI-U @ <> if
+      state attr binding BIND-DECODED
+   then
+   state index URI$ {: uri:str :}
+   state attr state binding BINDING-PREFIX$ uri NS-BINDING-CHECK
+   0 binding BINDING-URI-HASH !
    state index LINK-BINDING
-   1 state CURSOR-NS-COUNT +! ;
+   1 state CURSOR-NS-COUNT +!
+   state NS-FORGET ;
 
-\ Drop the bindings above count, newest first: each is its bucket's head.
+\ Takes the newest binding, its bucket's head, out of its bucket.
+: UNLINK-BINDING ( ^cursor -- )
+   {: state :}
+   state state CURSOR-NS-COUNT @ 1- NAMESPACE {: binding :}
+   binding BINDING-LINK @ state state binding BINDING-PREFIX$ PREFIX-HEAD ! ;
+
 : POP-BINDINGS ( ^cursor n -- )
    {: state count:n :}
+   state CURSOR-NS-COUNT @ count = if exit then
+   state NS-FORGET
    begin state CURSOR-NS-COUNT @ count > while
+      state NS-BUCKETS? if state UNLINK-BINDING then
       -1 state CURSOR-NS-COUNT +!
-      state state CURSOR-NS-COUNT @ NAMESPACE {: binding :}
-      binding BINDING-LINK @
-      state state binding BINDING-PREFIX$ PREFIX-HEAD !
    repeat ;
 
 : CLEAR-ATTR-HEADS ( ^cursor -- )
    {: state :}
-   state CURSOR-ATTR-COUNT @ 0 ?do -1 state i ATTRIBUTE ATTRIBUTE-HEAD ! loop ;
+   state CURSOR-ATTR-COUNT @ {: count:n :}
+   count FEW <= if exit then
+   count 0 ?do -1 state i ATTRIBUTE ATTRIBUTE-HEAD ! loop ;
 
-: ATTR-ENTER ( ^cursor n n [ ^cursor ^attribute ^attribute -- bool ] -- )
-   {: state index:n hash:n same :}
+: REPEAT-REJECT ( ^cursor ^attribute -- )
+   {: state attr :}
+   state attr ATTRIBUTE-NAME @
+   s" an attribute the element does not already have"
+   s" remove the repeated attribute, or give it another name or namespace"
+   E-NAMESPACE REJECT ;
+
+\ Rejects the attribute at index when an older one has its hash and is the same.
+: ATTR-WALK ( ^cursor n [ ^cursor ^attribute ^attribute -- bool ] -- )
+   {: state index:n same :}
+   state ATTRS {: table :}
+   table index VEC:AT {: attr :}
+   attr ATTRIBUTE-NAME-HASH @ {: hash:n :}
+   0 begin dup index < while
+      table over VEC:AT {: other :}
+      other ATTRIBUTE-NAME-HASH @ hash = if
+         state attr other same execute if state attr REPEAT-REJECT then
+      then
+      1+
+   repeat drop ;
+
+\ ATTR-WALK within the attribute's bucket, which it then heads.
+: ATTR-LINK ( ^cursor n [ ^cursor ^attribute ^attribute -- bool ] -- )
+   {: state index:n same :}
    state index ATTRIBUTE {: attr :}
-   hash attr ATTRIBUTE-NAME-HASH !
+   attr ATTRIBUTE-NAME-HASH @ {: hash:n :}
    state hash state CURSOR-ATTR-COUNT @ BUCKET ATTRIBUTE ATTRIBUTE-HEAD {: head :}
    head @
    begin dup 0 >= while
       state swap ATTRIBUTE {: other :}
       other ATTRIBUTE-NAME-HASH @ hash = if
-         state attr other same execute if
-            state attr ATTRIBUTE-NAME @
-            s" an attribute the element does not already have"
-            s" remove the repeated attribute, or give it another name or namespace"
-            E-NAMESPACE REJECT
-         then
+         state attr other same execute if state attr REPEAT-REJECT then
       then
       other ATTRIBUTE-LINK @
-   repeat
-   drop
+   repeat drop
    head @ attr ATTRIBUTE-LINK !
    index head ! ;
+
+: ATTR-ENTER ( ^cursor n [ ^cursor ^attribute ^attribute -- bool ] -- )
+   {: state index:n same :}
+   state index same
+   state CURSOR-ATTR-COUNT @ FEW <= if ATTR-WALK else ATTR-LINK then ;
 
 : SAME-RAW-NAME? ( ^cursor ^attribute ^attribute -- bool )
    {: state first second :}
    state first ATTRIBUTE-NAME$ state second ATTRIBUTE-NAME$ BYTES= ;
 
-: COLLECT-NAMESPACES ( ^cursor -- )
+\ Files the attributes under their names, binds the namespaces they declare and
+\ counts the others that have a prefix.
+: COLLECT-NAMESPACES ( ^cursor -- n )
    {: state :}
    state CLEAR-ATTR-HEADS
-   state CURSOR-ATTR-COUNT @ 0 ?do
+   state CURSOR-ATTR-COUNT @ {: count:n :}
+   0 count 0 ?do
       state i ATTRIBUTE {: attr :}
-      state state attr ATTRIBUTE-NAME$ BYTES-HASH {: hash:n :}
-      state i hash [: SAME-RAW-NAME? ;] ATTR-ENTER
-      state attr NS-ATTRIBUTE? if state attr SAVE-NAMESPACE then
+      state state attr ATTRIBUTE-NAME$ count NAME-HASH
+      attr ATTRIBUTE-NAME-HASH !
+      state i [: SAME-RAW-NAME? ;] ATTR-ENTER
+      state attr NS-ATTRIBUTE? if
+         XMLNS-NS attr ATTRIBUTE-NS !
+         state attr SAVE-NAMESPACE
+      else
+         attr ATTRIBUTE-PREFIX-U @ 0<> if 1+ then
+      then
    loop ;
 
-: BINDING-INDEX ( ^cursor str -- n )
+\ The index of the newest binding of the prefix, or NO-NS.
+: NS-WALK ( ^cursor str -- n )
    {: state prefix:str :}
+   state CURSOR-NS-COUNT @
+   begin 1- dup 0 >= while
+      state over state swap NAMESPACE BINDING-PREFIX$ prefix BYTES= if exit then
+   repeat ;
+
+: NS-SEEK ( ^cursor str -- n )
+   {: state prefix:str :}
+   state NS-BUCKETS? 0= if state prefix NS-WALK exit then
    state prefix PREFIX-HEAD @
    begin dup 0 >= while
       state over NAMESPACE {: binding :}
@@ -411,79 +493,108 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
       drop binding BINDING-LINK @
    repeat ;
 
-: PREFIX-BINDING ( ^cursor str -- n n n bool )
+: DEFAULT-INDEX ( ^cursor -- n )
+   {: state :}
+   state CURSOR-DEFAULT-NS @ {: found:n :}
+   found UNSOUGHT <> if found exit then
+   state s" " NS-SEEK dup state CURSOR-DEFAULT-NS ! ;
+
+\ Whether the binding last found is the prefix's.
+: PREFIX-FOUND? ( ^cursor str -- bool )
    {: state prefix:str :}
-   prefix s" xml" BYTES= if
-      XML-URI 0 state state XML-URI 0 URI$ URI-HASH true exit
-   then
-   prefix s" xmlns" BYTES= if 0 0 0 false exit then
-   state prefix BINDING-INDEX {: index:n :}
-   index 0 >= if
-      state index NAMESPACE {: binding :}
-      binding BINDING-URI @ binding BINDING-URI-U @ binding BINDING-URI-HASH @ true exit
-   then
-   0 0 state EMPTY-URI-HASH prefix STR:LEN 0= ;
+   state CURSOR-PREFIX-NS @ {: found:n :}
+   found 0 < if false exit then
+   state state found NAMESPACE BINDING-PREFIX$ prefix BYTES= ;
 
-: BOUND-URI ( ^cursor str -- n n bool )
-   PREFIX-BINDING {: start:n size:n hash:n bound:bool :}
-   start size bound ;
+: PREFIX-INDEX ( ^cursor str -- n )
+   {: state prefix:str :}
+   state prefix PREFIX-FOUND? 0= if
+      state prefix NS-SEEK state CURSOR-PREFIX-NS !
+   then
+   state CURSOR-PREFIX-NS @ ;
 
-: LOOKUP-URI ( ^cursor n n -- n n n )
+: BINDING-INDEX ( ^cursor str -- n )
+   {: state prefix:str :}
+   prefix STR:LEN 0= if state DEFAULT-INDEX else state prefix PREFIX-INDEX then ;
+
+\ The binding of a prefix and whether it has one, which no prefix always does.
+: PREFIX-NS ( ^cursor str -- n bool )
+   {: state prefix:str :}
+   prefix s" xml" BYTES= if XML-NS true exit then
+   prefix s" xmlns" BYTES= if NO-NS false exit then
+   state prefix BINDING-INDEX dup NO-NS <> prefix STR:LEN 0= or ;
+
+: LOOKUP-NS ( ^cursor n n -- n )
    {: state prefix:n size:n :}
-   state state prefix size SPAN$ PREFIX-BINDING if exit then
+   state state prefix size SPAN$ PREFIX-NS if exit then
    state prefix s" a prefix an `xmlns:` declaration binds in scope"
    s" declare it with `xmlns:` on this element or an enclosing one"
    E-NAMESPACE REJECT ;
 
-: RESOLVE-NAME ( ^cursor n n bool -- n n n )
-   {: state name:n size:n attr:bool :}
-   state name size SPAN$ PREFIX-SIZE {: prefix-size:n :}
-   prefix-size 0= attr and if 0 0 state EMPTY-URI-HASH exit then
-   state name prefix-size SPAN$ s" xmlns" BYTES= if
-      state name s" an element name without the `xmlns` prefix"
-      s" rename the element: `xmlns` marks only namespace declarations"
-      E-NAMESPACE REJECT
-   then
-   state name prefix-size LOOKUP-URI ;
-
-: RESOLVE-ATTRIBUTE ( ^cursor ^attribute -- n )
+: ATTRIBUTE-LOCAL$ ( ^cursor ^attribute -- str )
    {: state attr :}
-   state attr NS-ATTRIBUTE? if
-      XMLNS-URI 0 state state XMLNS-URI 0 URI$ URI-HASH
-   else
-      state attr ATTRIBUTE-NAME @ attr ATTRIBUTE-NAME-U @ true RESOLVE-NAME
-   then
-   {: start:n size:n hash:n :}
-   start attr ATTRIBUTE-URI !
-   size attr ATTRIBUTE-URI-U !
-   hash ;
-
-: ATTRIBUTE-URI$ ( ^cursor ^attribute -- str )
-   {: state attr :}
-   state attr ATTRIBUTE-URI @ attr ATTRIBUTE-URI-U @ URI$ ;
+   attr ATTRIBUTE-PREFIX-U @ dup 0<> if 1+ then {: skip:n :}
+   state attr ATTRIBUTE-NAME @ skip + attr ATTRIBUTE-NAME-U @ skip - SPAN$ ;
 
 : SAME-EXPANDED-NAME? ( ^cursor ^attribute ^attribute -- bool )
    {: state first second :}
-   state first ATTRIBUTE-NAME$ LOCAL-SPAN
-   state second ATTRIBUTE-NAME$ LOCAL-SPAN BYTES= 0= if false exit then
-   state first ATTRIBUTE-URI$ state second ATTRIBUTE-URI$ NORMAL-EQUAL? ;
+   state first ATTRIBUTE-LOCAL$ state second ATTRIBUTE-LOCAL$ BYTES= 0= if
+      false exit
+   then
+   state first ATTRIBUTE-NS @ URI$ state second ATTRIBUTE-NS @ URI$ BYTES= ;
 
+\ Only the prefix `xml` has XML's own URI, whose hash is so any constant.
+: URI-HASH ( ^cursor n -- n )
+   {: state ns:n :}
+   ns 0 < if 0 exit then
+   state ns NAMESPACE BINDING-URI-HASH {: kept :}
+   kept @ 0= if state state ns URI$ KEYED-HASH kept ! then
+   kept @ ;
+
+\ A binding keeps its URI's hash, so an attribute costs its local name, not its
+\ URI.
+: EXPANDED-HASH ( ^cursor ^attribute -- n )
+   {: state attr :}
+   state attr ATTRIBUTE-NS @ URI-HASH 3 *
+   state state attr ATTRIBUTE-LOCAL$ state CURSOR-ATTR-COUNT @ NAME-HASH + ;
+
+: RESOLVE-ATTRIBUTE ( ^cursor n -- )
+   {: state index:n :}
+   state index ATTRIBUTE {: attr :}
+   state attr ATTRIBUTE-NAME @ attr ATTRIBUTE-PREFIX-U @ LOOKUP-NS
+   attr ATTRIBUTE-NS !
+   state attr EXPANDED-HASH attr ATTRIBUTE-NAME-HASH !
+   state index [: SAME-EXPANDED-NAME? ;] ATTR-ENTER ;
+
+\ Resolves each attribute that has a prefix and is no declaration. No other
+\ can repeat an expanded name without repeating a raw one.
 : RESOLVE-ATTRIBUTES ( ^cursor -- )
    {: state :}
    state CLEAR-ATTR-HEADS
    state CURSOR-ATTR-COUNT @ 0 ?do
       state i ATTRIBUTE {: attr :}
-      state state attr RESOLVE-ATTRIBUTE
-      state attr ATTRIBUTE-NAME$ LOCAL-SPAN EXPANDED-HASH {: hash:n :}
-      state i hash [: SAME-EXPANDED-NAME? ;] ATTR-ENTER
+      attr ATTRIBUTE-PREFIX-U @ 0<> attr ATTRIBUTE-NS @ XMLNS-NS <> and if
+         state i RESOLVE-ATTRIBUTE
+      then
    loop ;
+
+: RESOLVE-NAME ( ^cursor -- )
+   {: state :}
+   state CURSOR-NAME-OFF @ {: name:n :}
+   state CURSOR-PREFIX-LEN @ {: size:n :}
+   state name size SPAN$ s" xmlns" BYTES= if
+      state name s" an element name without the `xmlns` prefix"
+      s" rename the element: `xmlns` marks only namespace declarations"
+      E-NAMESPACE REJECT
+   then
+   state name size LOOKUP-NS state CURSOR-NS ! ;
 
 : RESOLVE-ELEMENT ( ^cursor -- )
    {: state :}
-   state COLLECT-NAMESPACES
-   state state CURSOR-NAME-OFF @ state CURSOR-NAME-LEN @ false RESOLVE-NAME drop
-   state CURSOR-URI-LEN ! state CURSOR-URI-OFF !
-   state RESOLVE-ATTRIBUTES ;
+   state CURSOR-ATTR-COUNT @ 0= if state RESOLVE-NAME exit then
+   state COLLECT-NAMESPACES {: prefixed:n :}
+   state RESOLVE-NAME
+   prefixed 0<> if state RESOLVE-ATTRIBUTES then ;
 
 : PREFIX-URI-ARGS ( XML:reader str ^VEC:vector<u8> -- XML:reader ^cursor str ^VEC:vector<u8> )
    {: prefix:str v:^ :}
@@ -493,11 +604,9 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
    {: state prefix:str v:^ :}
    state LIVE
    state CURSOR-OPEN-DEPTH @ 0= if E-STATE throw then
-   state prefix BOUND-URI if
-      state -rot URI$ v URI-INTO true
-   else
-      2drop false
-   then ;
+   state prefix PREFIX-NS {: ns:n bound:bool :}
+   bound if state ns URI$ v VEC:APPEND then
+   bound ;
 
 public
 \ An unknown nonempty prefix, xmlns included, answers false and appends

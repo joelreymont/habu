@@ -1,13 +1,13 @@
 \ state.f - XML reader state: INIT, INIT-INPUT, INIT-SOURCE, CLOSE, DISPOSE and the
 \ accessors; part of package XML (src/lib/xml.f). Offsets are absolute bytes of the
 \ stream, a BOM included. Open frames' names and live bindings are copied once into
-\ scope storage, so releasing consumed bytes never revisits them.
+\ scope storage: by an input reader when it first releases the bytes they were read
+\ from, by any reader before it keeps a decoded URI after them.
 
 require src/lib/xml/source.f
 require src/lib/utf8-scalar.f
 require src/lib/vector.f
 require src/lib/allocator.f
-require src/lib/siphash.f
 require src/lib/map.f
 require src/lib/xml/reject.f
 require src/lib/xml/scalar.f
@@ -20,32 +20,35 @@ DEFLINEAR XML:reader
 ENUM kind DERIVE eq start end text comment pi cdata eof ;ENUM
 
 private
+\ ns-count is the count of bindings before the element's own, and ns the binding
+\ of its name.
 STRUCTURE frame DERIVE addr
    FIELD name n
    FIELD name-u n
    FIELD ns-count n
-   FIELD uri n
-   FIELD uri-u n
+   FIELD ns n
 ;STRUCTURE
 
-\ link is the older attribute in its bucket, and head the head of the bucket
-\ its own index numbers.
+\ The raw span starts at the name; prefix-u is 0 for a name without a prefix.
+\ ns is the binding of its prefix.
+\ In a tag of more than FEW (names.f), link is the older attribute in its bucket,
+\ and head the head of the bucket its own index numbers.
 STRUCTURE attribute DERIVE addr
    FIELD name n
    FIELD name-u n
+   FIELD prefix-u n
    FIELD value n
    FIELD value-u n
-   FIELD raw n
    FIELD raw-u n
-   FIELD uri n
-   FIELD uri-u n
+   FIELD ns n
    FIELD name-hash n
    FIELD link n
    FIELD head n
 ;STRUCTURE
 
-\ link is the older binding in its prefix bucket, and head the head of the
-\ bucket its own index numbers.
+\ The uri is decoded, and uri-hash is 0 until it is asked for. In a table of more
+\ than FEW, link is the older binding in its prefix bucket, and head the head of
+\ the bucket its own index numbers.
 STRUCTURE binding DERIVE addr
    FIELD prefix n
    FIELD prefix-u n
@@ -71,7 +74,6 @@ STRUCTURE stream DERIVE addr
    FIELD started n
    FIELD input ^VEC:vector<u8>
    FIELD token ^VEC:vector<u8>
-   FIELD scope ^VEC:vector<u8>
    FIELD line n
    FIELD column n
 ;STRUCTURE
@@ -82,7 +84,9 @@ ENUM mode DERIVE eq legacy-utf8 source-utf8 source-utf16-le-bom
 ;ENUM
 
 \ The reader's whole fixed state. The tables and an input reader's stream it
-\ points to are storage the reader owns; sip is scratch for one hash.
+\ points to are storage the reader owns. default-ns and prefix-ns are the
+\ bindings last found for no prefix and for a prefix. The first kept-frames
+\ frames and the first kept-ns bindings lie in the scope storage.
 public
 STRUCTURE cursor OPAQUE DERIVE addr
    FIELD source ^u8
@@ -97,10 +101,10 @@ STRUCTURE cursor OPAQUE DERIVE addr
    FIELD token-kind kind
    FIELD name-off n
    FIELD name-len n
+   FIELD prefix-len n
    FIELD value-off n
    FIELD value-len n
-   FIELD uri-off n
-   FIELD uri-len n
+   FIELD ns n
    FIELD pending pending
    FIELD root-count n
    FIELD doctype bool
@@ -115,20 +119,22 @@ STRUCTURE cursor OPAQUE DERIVE addr
    FIELD frames nullable<VEC:vector<frame>>
    FIELD attrs nullable<VEC:vector<attribute>>
    FIELD namespaces nullable<VEC:vector<binding>>
+   FIELD scope nullable<VEC:vector<u8>>
+   FIELD kept-frames n
+   FIELD kept-ns n
+   FIELD default-ns n
+   FIELD prefix-ns n
    FIELD hash-k0 n
    FIELD hash-k1 n
-   FIELD sip SIPHASH:state
 ;STRUCTURE
 
 private
 8 constant TABLE-START
 
 : INPUT? ( ^cursor -- bool )
-   CURSOR-SOURCE-MODE @ dup MODE-INPUT-UTF8 MODE-EQ
-   swap MODE-INPUT-ASCII MODE-EQ or ;
+   CURSOR-STREAM @ NULLABLE:NONE <> ;
 
-\ An input mode is set only once the stream is in the record, and every read
-\ of the stream is under an INPUT? test.
+\ Every read of the stream is under an INPUT? test.
 : INPUT-STREAM ( ^cursor -- ^stream )
    CURSOR-STREAM @ MATCH nullable
       none OF
@@ -180,6 +186,17 @@ private
       some OF ENDOF
    ;MATCH ;
 
+\ What an input reader keeps of released bytes, and each URI that decodes to
+\ other bytes than its own, whatever the reader.
+: SCOPE ( ^cursor -- ^VEC:vector<u8> )
+   {: state :}
+   state CURSOR-SCOPE @ MATCH nullable
+      none OF
+         state ALLOCATOR VEC:NEW-BYTES dup NULLABLE:SOME state CURSOR-SCOPE !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
 : TABLE-FREE ( ^nullable<VEC:vector<t>> -- )
    {: cell:^ :}
    cell @ MATCH nullable
@@ -194,25 +211,19 @@ private
 
 : INPUT-VEC ( ^stream -- ^VEC:vector<u8> ) STREAM-INPUT @ ;
 : TOKEN-VEC ( ^stream -- ^VEC:vector<u8> ) STREAM-TOKEN @ ;
-: SCOPE-VEC ( ^stream -- ^VEC:vector<u8> ) STREAM-SCOPE @ ;
-
-: SCOPE$ ( ^cursor -- str )
-   INPUT-STREAM SCOPE-VEC VEC:BYTES ;
 
 \ A vector not yet made is zero, which DELETE ignores.
 : STREAM-CLOSE ( ^ALLOC:allocator ^stream -- )
    {: al:^ stream :}
    stream INPUT-VEC VEC:DELETE
    stream TOKEN-VEC VEC:DELETE
-   stream SCOPE-VEC VEC:DELETE
    al stream ALLOC:DELETE ;
 
 : STREAM-OPEN-VECS ( ^ALLOC:allocator ^stream -- )
    {: al:^ stream :}
    al CHUNK [type] u8 VEC:NEW stream STREAM-INPUT !
    al 0 [type] u8 VEC:NEW stream STREAM-TOKEN !
-   stream TOKEN-VEC CHUNK VEC:RESERVE
-   al 0 [type] u8 VEC:NEW stream STREAM-SCOPE ! ;
+   stream TOKEN-VEC CHUNK VEC:RESERVE ;
 
 : STREAM-OPEN ( ^ALLOC:allocator ^n [ ^n SPAN:span<u8> -- n ]
                 -- ^stream )
@@ -226,8 +237,13 @@ private
    code 0<> if al stream STREAM-CLOSE code throw then
    stream ;
 
--1 constant XML-URI
--2 constant XMLNS-URI
+\ What stands for a binding's index where there is none: no namespace, XML's own
+\ two, which no element declares, and a binding not looked for since the scope
+\ changed.
+-1 constant NO-NS
+-2 constant XML-NS
+-3 constant XMLNS-NS
+-4 constant UNSOUGHT
 
 \ A reader token is its cursor record; only these declarations cross it.
 LINEAR: MINT ( ^cursor -- XML:reader )
@@ -254,7 +270,6 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    table cap 2 * TABLE-START max want max VEC:RESIZE-N ;
 
 : FRAMES-GROW ( ^cursor n -- ) swap FRAMES swap GROW ;
-: ATTRS-GROW ( ^cursor n -- ) swap ATTRS swap GROW ;
 : NS-GROW ( ^cursor n -- ) swap NAMESPACES swap GROW ;
 
 \ Empty every prefix bucket: src/lib/xml/names.f relinks the bindings.
@@ -331,18 +346,28 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    repeat
    true ;
 
-: AT ( ^cursor n -- n )
-   {: state index:n :}
-   state INPUT? if state index 1+ INPUT-ENSURE drop then
-   index 0 < index state CURSOR-SOURCE-LEN @ >= or if
-      state SOURCE$ state WINDOW-PLACE index BYTE@ exit
+\ The byte at off of the window, or -1 past the input's end. A refill may move
+\ the window.
+: BYTE-AHEAD ( ^cursor n -- n )
+   {: state off:n :}
+   off state CURSOR-SOURCE-LEN @ >= if
+      state INPUT? 0= if -1 exit then
+      state off 1+ INPUT-ENSURE 0= if -1 exit then
    then
-   state CURSOR-SOURCE @ index + c@ ;
+   state CURSOR-SOURCE @ off + c@ ;
 
-: EOF? ( ^cursor -- bool )
-   {: state :}
-   state INPUT? if state state CURSOR-POSITION @ 1+ INPUT-ENSURE drop then
-   state CURSOR-POSITION @ state CURSOR-SOURCE-LEN @ = ;
+\ The byte at the position, or -1 at the input's end.
+: BYTE-HERE ( ^cursor -- n )
+   dup CURSOR-POSITION @ BYTE-AHEAD ;
+
+\ BYTE-AHEAD, but rejects the input's end.
+: AT ( ^cursor n -- n )
+   {: state off:n :}
+   state off BYTE-AHEAD {: byte:n :}
+   byte 0 >= if byte exit then
+   state SOURCE$ state WINDOW-PLACE off BYTE@ ;
+
+: EOF? ( ^cursor -- bool ) BYTE-HERE 0 < ;
 
 : PEEK ( ^cursor -- n )
    dup CURSOR-POSITION @ AT ;
@@ -354,38 +379,28 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
 : ADVANCE-N ( ^cursor n -- )
    swap CURSOR-POSITION +! ;
 
-\ Passes the PLAIN? bytes at the position, at most `most` and none past the
-\ window. A byte is plain where the reader would pass it alone and note nothing.
-: PASS-PLAIN ( ^cursor n [ n -- bool ] -- )
-   {: state most:n plain? :}
-   state CURSOR-POSITION @ {: start:n :}
-   state CURSOR-SOURCE-LEN @ start - most min {: limit:n :}
-   state CURSOR-SOURCE @ start + {: from:^ :}
-   0 begin dup limit < if from over + c@ plain? execute else false then while 1+ repeat
-   start + state CURSOR-POSITION ! ;
+\ Passes the window's bytes from the position on that PLAIN-PAST does.
+: PASS ( ^cursor n -- )
+   {: state class:n :}
+   state SOURCE$ state CURSOR-POSITION @ class PLAIN-PAST
+   state CURSOR-POSITION ! ;
 
+\ An offset below 0 is the complement of one in the scope storage.
 : SPAN$ ( ^cursor n n -- str )
    {: state start:n size:n :}
-   start -2 < if
-      state SCOPE$ STR:DATA start negate 3 - + size >str exit
+   start 0 < if
+      state SCOPE VEC:BYTES STR:DATA start invert + size >str exit
    then
    state CURSOR-SOURCE @ start + size >str ;
 
 : MATCH$ ( ^cursor str -- bool )
    {: state value:str :}
-   value STR:LEN 0 ?do
-      state INPUT? if
-         state state CURSOR-POSITION @ i + 1+ INPUT-ENSURE 0= if
-            false unloop exit
-         then
-      then
-      state CURSOR-POSITION @ i + state CURSOR-SOURCE-LEN @ >= if
-         false unloop exit
-      then
-      state CURSOR-SOURCE @ state CURSOR-POSITION @ i + + c@
-      value STR:DATA i + c@ <> if false unloop exit then
-   loop
-   true ;
+   state CURSOR-POSITION @ {: at:n :}
+   0 begin dup value STR:LEN < while
+      state over at + BYTE-AHEAD
+      over value STR:DATA + c@ <> if drop false exit then
+      1+
+   repeat drop true ;
 
 \ The expected text is the byte in backticks, written in the scope's three bytes.
 : BYTE-SCOPE ( ^cursor u8 ^u8 NUMBER:alloc-byte-len -- )
@@ -401,12 +416,19 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    then
    state ADVANCE ;
 
-: WHITE? ( ^cursor -- bool )
-   dup EOF? if drop false exit then
-   PEEK XML-SPACE? ;
+: WHITE? ( ^cursor -- bool ) BYTE-HERE XML-SPACE? ;
 
-: SKIP-WHITE ( ^cursor -- )
-   begin dup WHITE? while dup ADVANCE repeat drop ;
+\ Passes white space and answers the byte after it, or -1 at the input's end.
+: AFTER-WHITE ( ^cursor -- n )
+   {: state :}
+   begin state BYTE-HERE dup XML-SPACE? while drop state ADVANCE repeat ;
+
+: SKIP-WHITE ( ^cursor -- ) AFTER-WHITE drop ;
+
+\ Passes white space and then the byte.
+: REQUIRE-AFTER-WHITE ( ^cursor u8 -- )
+   {: state byte:u8 :}
+   state AFTER-WHITE byte = if state ADVANCE else state byte REQUIRE-BYTE then ;
 
 \ Only fills the window: the read after it rejects what UTF8:NEXT does not decode.
 : INPUT-SCALAR-ENSURE ( ^cursor -- )
@@ -472,17 +494,58 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    state SOURCE$ state WINDOW-PLACE state CURSOR-POSITION @ mode
    DECODE-AT ;
 
-\ An input reader keeps each open frame's name and each live binding's prefix and
-\ URI in the scope buffer: SCOPE-REF appends them when the frame opens or the
-\ binding is declared, SCOPE-CUT drops a frame's strings and its bindings' when it
-\ pops. A reference below -2 is a scope offset.
-: SCOPE-REF ( ^cursor n n -- n n )
+\ Copies a span of the window into the scope storage and answers its offset there.
+: SCOPE-COPY ( ^cursor n n -- n )
    {: state start:n size:n :}
-   state INPUT? 0= if start size exit then
-   state INPUT-STREAM SCOPE-VEC {: scope :}
-   scope VEC:COUNT {: index:n :}
+   state SCOPE {: scope :}
+   scope VEC:COUNT {: at:n :}
    state start size SPAN$ scope VEC:APPEND
-   index negate 3 - size ;
+   at invert ;
+
+: KEEP-BINDING ( ^cursor n -- )
+   {: state index:n :}
+   state index NAMESPACE {: binding :}
+   state binding BINDING-PREFIX @ binding BINDING-PREFIX-U @ SCOPE-COPY
+   binding BINDING-PREFIX !
+   state binding BINDING-URI @ binding BINDING-URI-U @ SCOPE-COPY
+   binding BINDING-URI ! ;
+
+: KEEP-BINDINGS ( ^cursor n -- )
+   {: state count:n :}
+   begin state CURSOR-KEPT-NS @ count < while
+      state state CURSOR-KEPT-NS @ KEEP-BINDING
+      1 state CURSOR-KEPT-NS +!
+   repeat ;
+
+\ Moves what still lies in the window into the scope storage, each frame's name
+\ before its bindings and after every outer frame's, so a frame's strings are
+\ the last ones when it closes.
+: KEEP-SCOPE ( ^cursor -- )
+   {: state :}
+   begin state CURSOR-KEPT-FRAMES @ state CURSOR-OPEN-DEPTH @ < while
+      state state CURSOR-KEPT-FRAMES @ FRAME {: frame :}
+      state frame FRAME-NS-COUNT @ KEEP-BINDINGS
+      state frame FRAME-NAME @ frame FRAME-NAME-U @ SCOPE-COPY
+      frame FRAME-NAME !
+      1 state CURSOR-KEPT-FRAMES +!
+   repeat
+   state state CURSOR-NS-COUNT @ KEEP-BINDINGS ;
+
+: SCOPE-TRIM ( ^VEC:vector<u8> -- )
+   {: scope :}
+   scope VEC:COUNT 16 max {: need:n :}
+   scope VEC:CAP 4 / need <= if exit then
+   scope need VEC:TRIM-N ;
+
+\ Drops the innermost frame's strings, its bindings already gone.
+: DROP-KEPT ( ^cursor ^frame -- )
+   {: state frame :}
+   state CURSOR-KEPT-FRAMES @ state CURSOR-OPEN-DEPTH @ < if exit then
+   state SCOPE {: scope :}
+   scope frame FRAME-NAME @ invert VEC:RESIZE-N
+   scope SCOPE-TRIM
+   -1 state CURSOR-KEPT-FRAMES +!
+   state CURSOR-NS-COUNT @ state CURSOR-KEPT-NS ! ;
 
 : TOKEN-TRIM ( ^stream -- )
    {: stream :}
@@ -490,33 +553,20 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    stream TOKEN-VEC VEC:CAP 4 / need <= if exit then
    stream TOKEN-VEC need VEC:TRIM-N ;
 
-: SCOPE-TRIM ( ^stream -- )
-   {: stream :}
-   stream SCOPE-VEC VEC:COUNT {: used:n :}
-   used 16 max {: need:n :}
-   stream SCOPE-VEC VEC:CAP 4 / need <= if exit then
-   stream SCOPE-VEC need VEC:TRIM-N ;
-
-: SCOPE-CUT ( ^cursor n -- )
-   {: state ref:n :}
-   state INPUT? 0= if exit then
-   state INPUT-STREAM {: stream :}
-   stream SCOPE-VEC ref negate 3 - VEC:RESIZE-N
-   stream SCOPE-TRIM ;
-
 \ Before an event, drop the consumed bytes only when the next refill would not
 \ fit or the buffer is four times what it keeps, and only once at least as many
 \ bytes were consumed as remain: each move copies fewer bytes than were read
 \ since the last one, so streaming costs time linear in the input.
 : INPUT-REBASE ( ^cursor -- )
    {: state :}
-   state INPUT-STREAM {: stream :}
    state CURSOR-POSITION @ {: consumed:n :}
    state CURSOR-SOURCE-LEN @ consumed - {: tail:n :}
    consumed 0= consumed tail < or if exit then
+   state INPUT-STREAM {: stream :}
    stream TOKEN-VEC VEC:CAP {: cap:n :}
    state CURSOR-SOURCE-LEN @ CHUNK + cap <=
    cap 4 / CHUNK tail max <= and if exit then
+   state KEEP-SCOPE
    state SOURCE$ state WINDOW-PLACE consumed PLACE-POSITION
    stream STREAM-COLUMN ! stream STREAM-LINE !
    state CURSOR-SOURCE @ consumed + tail >str
@@ -528,38 +578,28 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    stream STREAM-BASE @ consumed + stream STREAM-BASE !
    0 state CURSOR-POSITION ! ;
 
-: URI$ ( ^cursor n n -- str )
-   {: state start:n size:n :}
-   start XML-URI = if s" http://www.w3.org/XML/1998/namespace" exit then
-   start XMLNS-URI = if s" http://www.w3.org/2000/xmlns/" exit then
-   state start size SPAN$ ;
-
-\ A value of bytes $20..$7F other than `&` decodes to itself.
-: PLAIN-VALUE? ( str -- bool )
-   {: source:str :}
-   source STR:LEN 0 ?do
-      source STR:DATA i + c@ {: byte:n :}
-      byte $20 < byte $26 = or byte $7F > or if false unloop exit then
-   loop
-   true ;
-
-: URI-INTO ( str ^VEC:vector<u8> -- )
-   {: source:str v:^ :}
-   source PLAIN-VALUE? 0= if
-      source DECODE-ATTR v DECODE-INTO exit
+\ The decoded URI of a binding's index, or of what stands for one.
+: URI$ ( ^cursor n -- str )
+   {: state ns:n :}
+   ns 0 >= if
+      state ns NAMESPACE {: binding :}
+      state binding BINDING-URI @ binding BINDING-URI-U @ SPAN$ exit
    then
-   source v VEC:APPEND ;
+   ns XML-NS = if s" http://www.w3.org/XML/1998/namespace" exit then
+   ns XMLNS-NS = if s" http://www.w3.org/2000/xmlns/" exit then
+   s" " ;
 
 : CURRENT-FRAME ( ^cursor -- ^frame )
    dup CURSOR-OPEN-DEPTH @ 1- FRAME ;
 
-\ Release the three tables and an input reader's stream, leaving the record owning
+\ Release the tables and an input reader's stream, leaving the record owning
 \ nothing and the mode MODE-LEGACY-UTF8.
 : RECORD-FREE ( ^cursor -- )
    {: state :}
    state CURSOR-FRAMES TABLE-FREE
    state CURSOR-ATTRS TABLE-FREE
    state CURSOR-NAMESPACES TABLE-FREE
+   state CURSOR-SCOPE TABLE-FREE
    state INPUT? if
       state ALLOCATOR state INPUT-STREAM
       MODE-LEGACY-UTF8 state CURSOR-SOURCE-MODE !
@@ -568,8 +608,8 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    then ;
 
 
-\ An abandoned record still holds its tables: release them, then reset every field but
-\ sip, which each hash sets before use, so a failed build releases exactly what it made.
+\ An abandoned record still holds its tables: release them, then reset every
+\ field, so a failed build releases exactly what it made.
 : INIT-STATE ( ^cursor -- )
    {: state :}
    state RECORD-FREE
@@ -579,8 +619,9 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    0 state CURSOR-ATTR-INDEX !  0 state CURSOR-RAW-OFF !
    0 state CURSOR-RAW-LEN !  XML-KIND:START state CURSOR-TOKEN-KIND !
    0 state CURSOR-NAME-OFF !  0 state CURSOR-NAME-LEN !
+   0 state CURSOR-PREFIX-LEN !
    0 state CURSOR-VALUE-OFF !  0 state CURSOR-VALUE-LEN !
-   0 state CURSOR-URI-OFF !  0 state CURSOR-URI-LEN !
+   NO-NS state CURSOR-NS !
    PENDING-NONE state CURSOR-PENDING !  0 state CURSOR-ROOT-COUNT !
    false state CURSOR-DOCTYPE !
    false state CURSOR-DTD !
@@ -591,7 +632,9 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    COUNTING-BYTES state CURSOR-WINDOW-KIND !
    NULLABLE:NONE state CURSOR-ALLOCATOR !
    NULLABLE:NONE state CURSOR-FRAMES !  NULLABLE:NONE state CURSOR-ATTRS !
-   NULLABLE:NONE state CURSOR-NAMESPACES !
+   NULLABLE:NONE state CURSOR-NAMESPACES !  NULLABLE:NONE state CURSOR-SCOPE !
+   0 state CURSOR-KEPT-FRAMES !  0 state CURSOR-KEPT-NS !
+   UNSOUGHT state CURSOR-DEFAULT-NS !  UNSOUGHT state CURSOR-PREFIX-NS !
    0 state CURSOR-HASH-K0 !  0 state CURSOR-HASH-K1 ! ;
 
 
@@ -781,8 +824,7 @@ private
 : URI-STATE ( ^cursor ^VEC:vector<u8> -- )
    {: state v:^ :}
    state NAMED
-   state state CURSOR-URI-OFF @ state CURSOR-URI-LEN @ URI$
-   v URI-INTO ;
+   state state CURSOR-NS @ URI$ v VEC:APPEND ;
 
 : ATTR-RESET-STATE ( ^cursor -- )
    {: state :}
@@ -801,7 +843,7 @@ private
 : ATTR-RAW-STATE ( ^cursor -- off len )
    {: state :}
    state ACTIVE-ATTRIBUTE {: attr :}
-   state attr ATTRIBUTE-RAW @ ABS-OFF >OFF attr ATTRIBUTE-RAW-U @ >LEN ;
+   state attr ATTRIBUTE-NAME @ ABS-OFF >OFF attr ATTRIBUTE-RAW-U @ >LEN ;
 
 : ATTR-NAME$-STATE ( ^cursor -- str )
    {: state :}
@@ -820,9 +862,7 @@ private
 
 : ATTR-URI-STATE ( ^cursor ^VEC:vector<u8> -- )
    {: state v:^ :}
-   state ACTIVE-ATTRIBUTE {: attr :}
-   state attr ATTRIBUTE-URI @ attr ATTRIBUTE-URI-U @ URI$
-   v URI-INTO ;
+   state state ACTIVE-ATTRIBUTE ATTRIBUTE-NS @ URI$ v VEC:APPEND ;
 
 : ATTR-TEXT-STATE ( ^cursor ^VEC:vector<u8> -- )
    {: state v:^ :}

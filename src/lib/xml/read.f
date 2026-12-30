@@ -17,8 +17,7 @@ private
    0 state CURSOR-RAW-LEN !
    0 state CURSOR-NAME-LEN !
    0 state CURSOR-VALUE-LEN !
-   0 state CURSOR-URI-OFF !
-   0 state CURSOR-URI-LEN !
+   NO-NS state CURSOR-NS !
    0 state CURSOR-ATTR-COUNT !
    -1 state CURSOR-ATTR-INDEX ! ;
 
@@ -37,30 +36,33 @@ private
 : SCAN-ELEMENT-NAME ( ^cursor -- )
    {: state :}
    state SCAN-NAME {: start:n size:n :}
-   state start size QNAME-CHECK
+   state start size QNAME-CHECK state CURSOR-PREFIX-LEN !
    start state CURSOR-NAME-OFF !
    size state CURSOR-NAME-LEN ! ;
 
-: OPEN-END? ( ^cursor -- bool )
-   {: state :}
-   state PEEK $3E = state s" />" MATCH$ or ;
+\ The length of the `>` or `/>` at the position, byte its first; else 0.
+: TAG-END ( ^cursor n -- n )
+   {: state byte:n :}
+   byte $3E = if 1 exit then
+   byte $2F <> if 0 exit then
+   state state CURSOR-POSITION @ 1+ BYTE-AHEAD $3E = if 2 else 0 then ;
 
+\ Reads the attributes and the end of a start tag, and answers whether the tag
+\ is an empty element's.
 : SCAN-OPEN-ATTRIBUTES ( ^cursor -- bool )
    {: state :}
-   begin state OPEN-END? 0= while
-      state WHITE? 0= if
+   begin
+      state PEEK {: byte:n :}
+      state byte TAG-END {: size:n :}
+      size 0<> if state size ADVANCE-N size 2 = exit then
+      byte XML-SPACE? 0= if
          state state CURSOR-POSITION @
          s" white space, `>` or `/>` after the element name or an attribute"
          s" separate attributes with white space, and end the start tag with `>` or `/>`"
          E-MALFORMED REJECT
       then
-      state SKIP-WHITE
-      state OPEN-END? 0= if state SCAN-ATTRIBUTE then
-   repeat
-   state PEEK $2F = {: empty:bool :}
-   empty if state ADVANCE then
-   state $3E REQUIRE-BYTE
-   empty ;
+      state state AFTER-WHITE TAG-END 0= if state SCAN-ATTRIBUTE then
+   again ;
 
 : PUSH-CHECK ( ^cursor -- )
    {: state :}
@@ -75,19 +77,18 @@ private
    then
    state state CURSOR-OPEN-DEPTH @ 1+ FRAMES-GROW ;
 
-: SAVE-FRAME ( ^cursor -- )
-   {: state :}
-   state state CURSOR-OPEN-DEPTH @ FRAME {: frame :}
-   state state CURSOR-NAME-OFF @ state CURSOR-NAME-LEN @ SCOPE-REF
-   frame FRAME-NAME-U ! frame FRAME-NAME !
-   state CURSOR-NS-COUNT @ frame FRAME-NS-COUNT ! ;
-
+\ Opens the element whose name was just read; RESOLVE-ELEMENT finds its binding.
 : PUSH-FRAME ( ^cursor -- )
    {: state :}
    state state CURSOR-OPEN-DEPTH @ FRAME {: frame :}
-   state CURSOR-URI-OFF @ frame FRAME-URI !
-   state CURSOR-URI-LEN @ frame FRAME-URI-U !
+   state CURSOR-NAME-OFF @ frame FRAME-NAME !
+   state CURSOR-NAME-LEN @ frame FRAME-NAME-U !
+   state CURSOR-NS-COUNT @ frame FRAME-NS-COUNT !
    1 state CURSOR-OPEN-DEPTH +! ;
+
+: FRAME-NAME$ ( ^cursor ^frame -- str )
+   {: state frame :}
+   state frame FRAME-NAME @ frame FRAME-NAME-U @ SPAN$ ;
 
 \ HTML's void elements, separated by spaces.
 : VOIDS$ ( -- str )
@@ -102,13 +103,6 @@ private
       more 0= if false exit then
       rest
    again ;
-
-\ The byte at off of the window, or -1 past the input's end.
-: BYTE-AHEAD ( ^cursor n -- n )
-   {: state off:n :}
-   state INPUT? if state off 1+ INPUT-ENSURE drop then
-   off state CURSOR-SOURCE-LEN @ >= if -1 exit then
-   state CURSOR-SOURCE @ off + c@ ;
 
 \ Whether the element name just read lies again at off of the window.
 \ A refill may move the window, so each byte is fetched after it.
@@ -136,11 +130,11 @@ private
    state at state CURSOR-NAME-LEN @ + WHITE-AHEAD {: past:n :}
    state past BYTE-AHEAD $3E = ;
 
-\ Whether the element name just read, its namespace URI at off for len,
-\ is a void element's of HTML.
-: VOID-NAMED? ( ^cursor n n -- bool )
-   {: state off:n len:n :}
-   state off len URI$ STR:LEN 0<> if false exit then
+\ Whether the element name just read, bound to ns, is a void
+\ element's of HTML.
+: VOID-NAMED? ( ^cursor n -- bool )
+   {: state ns:n :}
+   state ns URI$ STR:LEN 0<> if false exit then
    state state CURSOR-NAME-OFF @ state CURSOR-NAME-LEN @ SPAN$
    VOID-NAME? ;
 
@@ -149,8 +143,7 @@ private
 : VOID? ( ^cursor -- bool )
    {: state :}
    state CURSOR-HTML-VOIDS @ 0= if false exit then
-   state state CURSOR-URI-OFF @ state CURSOR-URI-LEN @ VOID-NAMED?
-   0= if false exit then
+   state state CURSOR-NS @ VOID-NAMED? 0= if false exit then
    state OWN-END? 0= ;
 
 : READ-START ( ^cursor -- )
@@ -159,9 +152,9 @@ private
    state ADVANCE
    state SCAN-ELEMENT-NAME
    state SCAN-OPEN-ATTRIBUTES {: empty:bool :}
-   state SAVE-FRAME
-   state RESOLVE-ELEMENT
    state PUSH-FRAME
+   state RESOLVE-ELEMENT
+   state CURSOR-NS @ state CURRENT-FRAME FRAME-NS !
    empty state VOID? or if PENDING-EMPTY-END state CURSOR-PENDING ! then
    state XML-KIND:START EVENT-FINISH ;
 
@@ -169,8 +162,7 @@ private
 \ The expected text `</NAME>` names the open element, cut as a found token is.
 : END-TAG-REJECT ( ^cursor n str n -- )
    {: state off:n fs:str code:n :}
-   state CURRENT-FRAME {: frame :}
-   state frame FRAME-NAME @ frame FRAME-NAME-U @ SPAN$ {: name:str :}
+   state state CURRENT-FRAME FRAME-NAME$ {: name:str :}
    name CAPPED {: len:n form:n :}
    state off REJECT-HEAD
    s" `</" REASON:APPEND
@@ -182,20 +174,16 @@ private
 \ Whether the end tag just read names the open element.
 : CLOSES-OPEN? ( ^cursor -- bool )
    {: state :}
-   state CURRENT-FRAME {: frame :}
-   state frame FRAME-NAME @ frame FRAME-NAME-U @ SPAN$
+   state state CURRENT-FRAME FRAME-NAME$
    state state CURSOR-NAME-OFF @ state CURSOR-NAME-LEN @ SPAN$ BYTES= ;
 
 : MATCH-END-NAME ( ^cursor -- )
    {: state :}
-   state CURRENT-FRAME {: frame :}
    state CLOSES-OPEN? 0= if
       state state CURSOR-NAME-OFF @
       s" close elements in the reverse of the order they were opened"
       E-MALFORMED END-TAG-REJECT
-   then
-   frame FRAME-URI @ state CURSOR-URI-OFF !
-   frame FRAME-URI-U @ state CURSOR-URI-LEN ! ;
+   then ;
 
 \ Whether a reader set by HTML-VOIDS skips the end tag just read: one of a
 \ void element with no namespace that does not close the open element.
@@ -203,8 +191,31 @@ private
    {: state :}
    state CURSOR-HTML-VOIDS @ 0= if false exit then
    state CLOSES-OPEN? if false exit then
-   state state CURSOR-NAME-OFF @ 0 LOOKUP-URI drop {: off:n len:n :}
-   state off len VOID-NAMED? ;
+   state state state CURSOR-NAME-OFF @ 0 LOOKUP-NS VOID-NAMED? ;
+
+\ Passes the open element's name, checked when it was read, where the window
+\ holds it at the position and ends it with `>` or white space.
+: PASS-OPEN-NAME ( ^cursor ^frame -- bool )
+   {: state frame :}
+   state frame FRAME-NAME$ {: name:str :}
+   state CURSOR-POSITION @ {: at:n :}
+   at name STR:LEN + {: end:n :}
+   end state CURSOR-SOURCE-LEN @ >= if false exit then
+   state CURSOR-SOURCE @ {: from:^ :}
+   from end + c@ dup $3E = swap XML-SPACE? or 0= if false exit then
+   from at + name STR:LEN >str name BYTES= 0= if false exit then
+   at state CURSOR-NAME-OFF !
+   name STR:LEN state CURSOR-NAME-LEN !
+   end state CURSOR-POSITION !
+   true ;
+
+\ Reads an end tag's name; false when the reader skips the tag.
+: END-NAME ( ^cursor ^frame -- bool )
+   {: state frame :}
+   state frame PASS-OPEN-NAME if true exit then
+   state SCAN-ELEMENT-NAME
+   state STRAY-VOID? if false exit then
+   state MATCH-END-NAME true ;
 
 \ Reads an end tag; false when a reader set by HTML-VOIDS skipped it.
 : READ-END ( ^cursor -- bool )
@@ -215,12 +226,11 @@ private
       E-MALFORMED REJECT
    then
    state 2 ADVANCE-N
-   state SCAN-ELEMENT-NAME
-   state STRAY-VOID? 0= {: closes:bool :}
-   closes if state MATCH-END-NAME then
-   state SKIP-WHITE
-   state $3E REQUIRE-BYTE
+   state CURRENT-FRAME {: frame :}
+   state frame END-NAME {: closes:bool :}
+   state $3E REQUIRE-AFTER-WHITE
    closes 0= if false exit then
+   frame FRAME-NS @ state CURSOR-NS !
    PENDING-POP-NEXT state CURSOR-PENDING !
    state XML-KIND:END EVENT-FINISH
    true ;
@@ -229,7 +239,7 @@ private
    {: state :}
    state CURRENT-FRAME {: frame :}
    state frame FRAME-NS-COUNT @ POP-BINDINGS
-   state frame FRAME-NAME @ SCOPE-CUT
+   state frame DROP-KEPT
    -1 state CURSOR-OPEN-DEPTH +!
    PENDING-NONE state CURSOR-PENDING ! ;
 
@@ -238,8 +248,7 @@ private
    state CURRENT-FRAME {: frame :}
    frame FRAME-NAME @ state CURSOR-NAME-OFF !
    frame FRAME-NAME-U @ state CURSOR-NAME-LEN !
-   frame FRAME-URI @ state CURSOR-URI-OFF !
-   frame FRAME-URI-U @ state CURSOR-URI-LEN !
+   frame FRAME-NS @ state CURSOR-NS !
    PENDING-POP-NEXT state CURSOR-PENDING !
    state XML-KIND:END EVENT-FINISH ;
 
@@ -249,8 +258,8 @@ private
       state CURSOR-POSITION @ state CURSOR-VALUE-OFF @ -
       CHUNK >= if false exit then
    then
-   state EOF? if false exit then
-   state PEEK $3C <> ;
+   state BYTE-HERE {: byte:n :}
+   byte 0 >= byte $3C <> and ;
 
 : TEXT-SCALAR ( ^cursor -- )
    {: state :}
@@ -277,11 +286,19 @@ private
    state INPUT? 0= if MAX-SIZE exit then
    CHUNK state CURSOR-POSITION @ state CURSOR-VALUE-OFF @ - - 0 max ;
 
+\ Passes the bytes of text that stand for themselves, as far as the event may go.
+: PASS-TEXT ( ^cursor -- )
+   {: state :}
+   state CURSOR-POSITION @ {: start:n :}
+   state CURSOR-SOURCE-LEN @ start - state TEXT-ROOM min {: size:n :}
+   state CURSOR-SOURCE @ start + size >str 0 IN-TEXT PLAIN-PAST
+   state CURSOR-POSITION +! ;
+
 : READ-TEXT ( ^cursor -- )
    {: state :}
    state VALUE-BEGIN
    begin
-      state dup TEXT-ROOM [: PLAIN-BYTE? ;] PASS-PLAIN
+      state PASS-TEXT
       state TEXT-CONTINUES?
    while state TEXT-SCALAR repeat
    state VALUE-END
@@ -291,7 +308,7 @@ private
    {: state :}
    state 4 ADVANCE-N
    state VALUE-BEGIN
-   begin state s" -->" MATCH$ 0= while
+   begin state IN-MARKUP PASS state s" -->" MATCH$ 0= while
       state s" --" MATCH$ if
          state state CURSOR-POSITION @ s" `-->` or comment text without `--`"
          s" remove `--` from the comment, or end the comment with `-->`"
@@ -312,7 +329,9 @@ private
    then
    state 9 ADVANCE-N
    state VALUE-BEGIN
-   begin state s" ]]>" MATCH$ 0= while state SCAN-SCALAR drop repeat
+   begin state IN-MARKUP PASS state s" ]]>" MATCH$ 0= while
+      state SCAN-SCALAR drop
+   repeat
    state VALUE-END
    state 3 ADVANCE-N
    state XML-KIND:CDATA EVENT-FINISH ;
@@ -466,9 +485,11 @@ private
 
 : BOMLESS-DECLARATION ( ^cursor -- )
    {: state :}
+   state CURSOR-POSITION @ 0<> if exit then
    state CURSOR-SOURCE-MODE @ MODE-SOURCE-UTF16-LE-DECL MODE-EQ
-   state CURSOR-SOURCE-MODE @ MODE-SOURCE-UTF16-BE-DECL MODE-EQ or
-   state CURSOR-POSITION @ 0= and 0= if exit then
+   state CURSOR-SOURCE-MODE @ MODE-SOURCE-UTF16-BE-DECL MODE-EQ or 0= if
+      exit
+   then
    state DECLARATION-START? 0= if
       state state CURSOR-POSITION @
       s" an XML declaration, which a UTF-16 document without a byte order mark begins with"
@@ -545,7 +566,9 @@ private
       state SKIP-WHITE
    then
    state VALUE-BEGIN
-   begin state s" ?>" MATCH$ 0= while state SCAN-SCALAR drop repeat
+   begin state IN-MARKUP PASS state s" ?>" MATCH$ 0= while
+      state SCAN-SCALAR drop
+   repeat
    state VALUE-END ;
 
 : READ-PI ( ^cursor -- )
@@ -614,17 +637,24 @@ private
    then
    state $3E REQUIRE-BYTE ;
 
-: READ-MARKUP ( ^cursor -- )
+\ Reads the `<!` at the position; false for a DOCTYPE, which gives no event.
+: READ-DECLARED ( ^cursor -- bool )
    {: state :}
-   state s" <!--" MATCH$ if state READ-COMMENT exit then
-   state s" <![CDATA[" MATCH$ if state READ-CDATA exit then
-   state s" <?" MATCH$ if state READ-PI exit then
-   state s" <!" MATCH$ if
-      state state CURSOR-POSITION @ s" `<!--` or `<![CDATA[`"
-      s" write `<!--` for a comment or `<![CDATA[` for character data"
-      E-MALFORMED REJECT
-   then
-   state READ-START ;
+   state s" <!DOCTYPE" MATCH$ if state SKIP-DOCTYPE false exit then
+   state s" <!--" MATCH$ if state READ-COMMENT true exit then
+   state s" <![CDATA[" MATCH$ if state READ-CDATA true exit then
+   state state CURSOR-POSITION @ s" `<!--` or `<![CDATA[`"
+   s" write `<!--` for a comment or `<![CDATA[` for character data"
+   E-MALFORMED REJECT ;
+
+\ Reads the markup whose `<` is at the position; false when it gives no event.
+: READ-MARKUP ( ^cursor -- bool )
+   {: state :}
+   state state CURSOR-POSITION @ 1+ BYTE-AHEAD {: byte:n :}
+   byte $2F = if state READ-END exit then
+   byte $21 = if state READ-DECLARED exit then
+   byte $3F = if state READ-PI true exit then
+   state READ-START true ;
 
 : READ-EOF ( ^cursor -- )
    {: state :}
@@ -643,10 +673,12 @@ private
 : INPUT-PREPARE ( ^cursor -- )
    {: state :}
    state INPUT? 0= if exit then
-   state INPUT-STREAM {: stream :}
-   stream STREAM-STARTED @ 0= if
-      state BOM
-      state CURSOR-POSITION @ 1+ stream STREAM-STARTED !
+   state CURSOR-POSITION @ 0= if
+      state INPUT-STREAM {: stream :}
+      stream STREAM-STARTED @ 0= if
+         state BOM
+         state CURSOR-POSITION @ 1+ stream STREAM-STARTED !
+      then
    then
    state INPUT-REBASE ;
 
@@ -660,11 +692,10 @@ private
    state CURSOR-PENDING @ PENDING-EMPTY-END PENDING-EQ if
       state READ-EMPTY-END true exit
    then
-   state EOF? if state READ-EOF true exit then
-   state PEEK $3C <> if state READ-TEXT true exit then
-   state s" </" MATCH$ if state READ-END exit then
-   state s" <!DOCTYPE" MATCH$ if state SKIP-DOCTYPE false exit then
-   state READ-MARKUP true ;
+   state BYTE-HERE {: byte:n :}
+   byte 0 < if state READ-EOF true exit then
+   byte $3C <> if state READ-TEXT true exit then
+   state READ-MARKUP ;
 
 : READ-EVENT ( ^cursor -- )
    {: state :}

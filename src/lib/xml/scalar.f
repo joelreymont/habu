@@ -45,13 +45,105 @@ $7FFFFFFFFFFFFFFF constant MAX-SIZE
 : BYTES= ( str str -- bool )
    {: first:str second:str :}
    first STR:LEN second STR:LEN <> if false exit then
-   first STR:LEN 0 ?do
-      first STR:DATA i + c@ second STR:DATA i + c@ <> if false unloop exit then
-   loop
-   true ;
+   0 begin dup first STR:LEN < while
+      dup first STR:DATA + c@ over second STR:DATA + c@ <> if
+         drop false exit
+      then
+      1+
+   repeat drop true ;
 
 : XML-SPACE? ( n -- bool )
+   dup $20 > if drop false exit then
    dup $20 = over $9 = or over $A = or swap $D = or ;
+
+\ What a byte may be passed as without decoding a character, one bit each: a
+\ name's first byte, a name's byte, a byte that stands for itself in a quoted
+\ value, in text, and in a comment, CDATA or a processing instruction where it
+\ also starts no end mark, and one DECODE-INTO copies in each mode. The last
+\ two take every byte from $80 on, which NEXT has checked by then. ENDS-NAME is
+\ of the input's end and of each byte below $80 XML 1.0 allows but in no name.
+1 constant NAME-FIRST
+2 constant IN-NAME
+4 constant IN-VALUE
+8 constant IN-TEXT
+16 constant IN-MARKUP
+32 constant KEPT-ATTR
+64 constant KEPT-TEXT
+128 constant ENDS-NAME
+
+: LETTER-BIT ( n -- n )
+   {: byte:n :}
+   byte $20 or $61 >= byte $20 or $7A <= and byte $5F = or
+   if NAME-FIRST else 0 then ;
+
+: NAME-BITS ( n -- n )
+   {: byte:n :}
+   byte $30 >= byte $3A <= and byte $2D = or byte $2E = or
+   byte LETTER-BIT 0<> or if IN-NAME else 0 then
+   byte LETTER-BIT or ;
+
+: PLAIN-BITS ( n -- n )
+   {: byte:n :}
+   byte $2D = byte $3F = or byte $5D = or if 0 else IN-MARKUP then
+   byte $26 = byte $3C = or if exit then
+   byte $22 = byte $27 = or if 0 else IN-VALUE then or
+   byte $5D = if 0 else IN-TEXT then or ;
+
+: BYTE-BITS ( n -- n )
+   {: byte:n :}
+   byte $9 = byte $A = or if
+      IN-TEXT IN-MARKUP or KEPT-TEXT or ENDS-NAME or exit
+   then
+   byte $D = if ENDS-NAME exit then
+   byte $20 < if 0 exit then
+   byte $26 = if 0 else KEPT-ATTR KEPT-TEXT or then
+   byte $80 >= if exit then
+   byte PLAIN-BITS or
+   byte NAME-BITS dup 0= if drop ENDS-NAME then or ;
+
+\ The bits of -1, which stands for the input's end, then of each byte.
+: BITS, ( -- ) ENDS-NAME c, 256 0 do i BYTE-BITS c, loop ;
+create BITS BITS,
+
+\ Whether the byte, or -1, is of the class.
+: IS? ( n n -- bool ) {: byte:n class:n :}
+   BITS 1+ byte + c@ class and 0<> ;
+
+\ The offset of the first byte of the span from at on that is not of the
+\ class, the span's length when there is none.
+: RUN-PAST ( str n n -- n )
+   {: s:str at:n class:n :}
+   s STR:LEN {: end:n :}
+   BITS 1+ {: bits:^ :}
+   at begin dup end < while
+      dup s STR:DATA + c@ bits + c@ class and 0= if exit then
+      1+
+   repeat ;
+
+\ The offset after the character of two or three bytes at at when the span goes
+\ on for three bytes and the first two show that UTF-8 and XML 1.0 allow it; at
+\ itself for anything else, the leads $ED and $EF of some neither allows included.
+: WIDE-PAST ( str n -- n )
+   {: s:str at:n :}
+   at 3 + s STR:LEN > if at exit then
+   s STR:DATA at + {: from:^ :}
+   from c@ {: lead:n :}
+   lead $C2 < lead $ED = or lead $EE > or if at exit then
+   from 1+ c@ {: second:n :}
+   second lead $E0 = if $A0 else $80 then < second $BF > or if at exit then
+   lead $E0 < if at 2 + exit then
+   from 2 + c@ $C0 and $80 = if at 3 + else at then ;
+
+\ RUN-PAST that passes the characters WIDE-PAST does too.
+: PLAIN-PAST ( str n n -- n )
+   {: s:str at:n class:n :}
+   at begin
+      s swap class RUN-PAST {: end:n :}
+      end s STR:LEN >= if end exit then
+      s STR:DATA end + c@ $80 < if end exit then
+      s end WIDE-PAST
+      dup end = if exit then
+   again ;
 
 : XML-SCALAR? ( n -- bool )
    {: scalar:n :}
@@ -239,55 +331,25 @@ $7FFFFFFFFFFFFFFF constant MAX-SIZE
    then
    source WHOLE cursor mode DECODE-AT ;
 
-: DECODED-SIZE ( str n -- n )
-   {: source:str mode:n :}
-   0 0
-   begin dup source STR:LEN < while
-      {: total:n cursor:n :}
-      source cursor mode VALUE-AT
-      {: scalar:n next:n :}
-      total scalar UTF8:SCALAR-WIDTH + next
-   repeat
-   drop ;
-
 : PUT-BYTE ( n ^u8 -- ^u8 )
    {: byte:n destination :}
    byte >U8 destination c!
    destination 1+ ;
 
-: DECODE-WRITE ( str n ^u8 -- )
-   {: source:str mode:n destination :}
-   destination 0
-   begin dup source STR:LEN < while
-      {: next-output cursor:n :}
-      source cursor mode VALUE-AT
-      {: scalar:n next:n :}
-      scalar next-output UTF8:SCALAR! next
-   repeat
-   2drop ;
-
+\ Appends a value NEXT has read, decoded. No character decodes to more bytes
+\ than it is written in, so the vector grows before the first is appended.
 : DECODE-INTO ( str n ^VEC:vector<u8> -- )
    {: source:str mode:n v:^ :}
-   source mode DECODED-SIZE {: needed:n :}
-   v VEC:COUNT {: at:n :}
-   v at needed + VEC:ENSURE-N
-   v VEC:BYTES STR:DATA at + {: out:^ :}
-   source mode out DECODE-WRITE ;
-
-: NORMAL-EQUAL? ( str str -- bool )
-   {: first:str second:str :}
-   0 0
-   begin
-      {: first-index:n second-index:n :}
-      first-index first STR:LEN = second-index second STR:LEN = or if
-         first-index first STR:LEN = second-index second STR:LEN = and exit
-      then
-      first first-index DECODE-ATTR VALUE-AT
-      {: first-scalar:n first-next:n :}
-      second second-index DECODE-ATTR VALUE-AT
-      {: second-scalar:n second-next:n :}
-      first-scalar second-scalar <> if false exit then
-      first-next second-next
+   v v VEC:COUNT source STR:LEN + VEC:RESERVE-N
+   mode DECODE-ATTR = if KEPT-ATTR else KEPT-TEXT then {: class:n :}
+   0 begin
+      {: at:n :}
+      source at class RUN-PAST {: end:n :}
+      source STR:DATA at + end at - >str v VEC:APPEND
+      end source STR:LEN = if exit then
+      source end mode VALUE-AT {: scalar:n next:n :}
+      scalar v UTF8:APPEND-SCALAR
+      next
    again ;
 
 ;package

@@ -19,6 +19,7 @@ require src/lib/prelude.f
 require src/lib/utf8-scalar.f
 require src/lib/utf16.f
 require src/lib/fmt.f
+require src/lib/le.f
 require src/lib/reason.f
 require src/core/rejection.f
 
@@ -45,12 +46,43 @@ STRUCTURE place
    line l = if 0 c else off col - 1+ 1 then {: from:n base:n :}
    line base s STR:DATA from + off from - >str UTF16:UNITS + ;
 
+$0101010101010101 constant EACH-1
+$8080808080808080 constant EACH-80
+$0A0A0A0A0A0A0A0A constant EACH-LF
+
+\ Whether one of the eight bytes is an LF.
+: LF-AMONG? ( n -- bool )
+   EACH-LF xor dup EACH-1 - swap invert and EACH-80 and 0<> ;
+
+\ The offset of the span's first LF from at on, its length for none.
+: LF-FROM ( str n -- n )
+   {: s:str at:n :}
+   s STR:LEN {: len:n :}
+   at begin dup 8 + len <= while
+      dup s STR:DATA + LE:U64@ LF-AMONG? if
+         begin dup s STR:DATA + c@ $0A <> while 1+ repeat exit
+      then
+      8 +
+   repeat
+   begin dup len < while
+      dup s STR:DATA + c@ $0A = if exit then
+      1+
+   repeat ;
+
 \ The line and column of byte off of the span s, whose first byte sits at
 \ the place at.
 : PLACE-POSITION ( str place n -- n n ) {: s:str at:place off:n :}
    at PLACE-UNMAKE {: l:n c:n kind:counting :}
    kind COUNTING-UNITS COUNTING-EQ if s off l c UTF16-POSITION exit then
-   s STR:DATA s STR:DATA off + l c 0 REJECTION:POSITION drop ;
+   s STR:DATA off >str {: before:str :}
+   l 0 begin
+      {: line:n from:n :}
+      before from LF-FROM {: end:n :}
+      end off = if
+         line line l = if c off + else off from - 1+ then exit
+      then
+      line 1+ end 1+
+   again ;
 
 0 constant FOUND-END
 1 constant FOUND-BYTE

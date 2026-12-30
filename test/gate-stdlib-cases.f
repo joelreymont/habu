@@ -1507,6 +1507,10 @@ HB-TARGET-LINUX? [if]
 SUITE perf
    src/lib/perf-test.f
 ;SUITE
+
+SUITE xml-speed
+   src/lib/xml-speed-test.f
+;SUITE
 [then]
 
 SUITE fs-list
