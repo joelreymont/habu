@@ -26,8 +26,8 @@
 \ end and steps forward or throws a reader code: on text PARSE checked it
 \ answers as the reader would, on any other text WRITTEN takes it may answer
 \ wrongly or throw, but reads nothing outside the text.
-\ INDEXED checks the text as PARSE does, then copies it into one block from
-\ the arena, followed by one record per container in text order: its place
+\ INDEXED checks the text as PARSE does, then copies it into an arena block
+\ with one directory cell and one record per container in text order: its place
 \ from the text's start, its length and how many containers it holds at any
 \ depth. A container's first inner record is the next one, and its next
 \ sibling's record is 1 + inner records on. A walk of a recorded container
@@ -35,6 +35,8 @@
 \ child container by that record's length, answers the child anchored at it
 \ and moves past the records it holds, so the walks take time linear in the
 \ text at any depth. Any other child is read to its end and is plain.
+\ Wide arrays have sparse item and record offsets: AT jumps to a checkpoint
+\ and returns the child's recorded value, not a cursor's plain copy.
 \ WALK runs its quotation while its cursor is open. A value a walk gives
 \ borrows the text, so it stays valid after the walk. WALK keeps each open
 \ container's start on a stack that grows with its depth, so a walk of any
@@ -523,24 +525,6 @@ private
       cur k i 1+ then then then
    repeat drop drop drop ;
 
-public
-
-\ As PARSE, but the text is copied into one block from the arena, followed by
-\ the records of its containers, so a walk steps over a container without
-\ reading it. The value, and every value taken from it, borrows only the
-\ arena and stays valid while the arena holds the block.
-: INDEXED ( str ^ARENA:arena -- value ) {: text:str a:^ :}
-   text PARSE VALUE-UNMAKE {: doc:^ at:n len:n :}
-   text NEST-COUNT {: count:n :}
-   text STR:LEN {: size:n :}
-   size 1 cells 1- + 1 cells negate and {: pad:n :}
-   a  pad count [type] nest width>n * +  ARENA:ALLOC drop {: blk:^ :}
-   text STR:DATA blk size BYTE-COPY
-   blk pad + >NEST {: base:^ :}
-   blk size >str base NEST-FILL
-   count 0= if blk at len VALUE-MAKE exit then
-   base  blk at +  len ANCHORED ;
-
 private
 
 \ The plain value of bytes i to e of the text s of the container recorded
@@ -573,6 +557,148 @@ private
 : RECORD-OF ( value -- str ^nest )
    VALUE-UNMAKE {: doc:^ at:n len:n :}
    doc at + len >str  doc >NEST ;
+
+\ Array pointers jump to a recorded checkpoint, then walk only the rest of
+\ its short interval. Small arrays need no table. Each directory row is the
+\ array's start, its item count, and the checkpoint's first cell in the table.
+\ Each pair is the item's byte offset and the next container's record index.
+\ One cell before the copied text locates the directory, or zero for none.
+32 constant ARRAY-STRIDE
+3 constant ARRAY-DIR-CELLS
+2 constant ARRAY-SLOT-CELLS
+
+: CELL@-AT ( ^u8 n -- n ) cells + CELL-VIEW @ ;
+: CELL!-AT ( n ^u8 n -- ) cells + CELL-VIEW ! ;
+
+: ARRAY-CHECKPOINT ( n ^nest ^nest ^VEC:vector<n> -- )
+   {: i:n next:^ r:^ slots:^ :}
+   i slots VEC:PUSH !
+   next byte-view r byte-view - [type] nest width>n / slots VEC:PUSH ! ;
+
+: ARRAY-ROWS ( str ^nest ^VEC:vector<n> ^VEC:vector<n> -- )
+   {: s:str r:^ dirs:^ slots:^ :}
+   slots VEC:COUNT {: first:n :}
+   0 r 1 NEST-AFTER s 1 WS-END begin
+      s STR:DATA over + c@ RBRACK <>
+   while
+      {: k:n next:^ i:n :}
+      k 0 > k ARRAY-STRIDE mod 0= and if i next r slots ARRAY-CHECKPOINT then
+      s i next r CHILD {: item e:n after:^ :}
+      k 1+ after s e NEXT-ITEM
+   repeat drop drop {: count:n :}
+   slots VEC:COUNT first = if exit then
+   r NEST-START @ dirs VEC:PUSH !
+   count dirs VEC:PUSH ! first dirs VEC:PUSH ! ;
+
+: NEST-ARRAYS ( ^u8 ^nest n ^VEC:vector<n> ^VEC:vector<n> -- )
+   {: doc:^ base:^ count:n dirs:^ slots:^ :}
+   count 0 ?do
+      base i NEST-AFTER {: r:^ :}
+      doc r NEST-START @ + {: p:^ :}
+      p c@ LBRACK = r NEST-LEN @ ARRAY-STRIDE 2 * 3 + >= and if
+         p r NEST-LEN @ >str r dirs slots ARRAY-ROWS
+      then
+   loop ;
+
+: COPY-CELLS ( ^VEC:vector<n> ^u8 -- ) {: v dest:^ :}
+   v VEC:COUNT 0 > if v 0 VEC:AT byte-view dest v VEC:COUNT cells BYTE-COPY then ;
+
+\ Store the directory in one arena block, ahead of the checkpoint pairs.
+: ARRAY-DIRECTORY ( ^u8 ^ARENA:arena ^VEC:vector<n> ^VEC:vector<n> -- )
+   {: doc:^ a:^ dirs:^ slots:^ :}
+   dirs VEC:COUNT 0= if exit then
+   dirs VEC:COUNT {: dc:n :}
+   a dc slots VEC:COUNT + 2 + cells ARENA:ALLOC drop {: blk:^ :}
+   dc ARRAY-DIR-CELLS / blk 0 CELL!-AT
+   dc 2 + blk 1 CELL!-AT
+   dirs blk 2 cells + COPY-CELLS
+   slots blk dc 2 + cells + COPY-CELLS
+   blk doc - doc 1 cells - CELL-VIEW ! ;
+
+\ An array with a checkpoint has more than ARRAY-STRIDE items, hence at
+\ least 2 * ARRAY-STRIDE + 3 bytes even if every item is one byte.
+: WIDE-ARRAY? ( ^u8 ^nest n -- bool ) {: doc:^ base:^ count:n :}
+   count 0 ?do
+      base i NEST-AFTER {: r:^ :}
+      r NEST-LEN @ ARRAY-STRIDE 2 * 3 + >= if
+         doc r NEST-START @ + c@ LBRACK = if true unloop exit then
+      then
+   loop false ;
+
+: INDEX-ARRAY-SLOTS ( ^u8 ^nest n ^ARENA:arena ^VEC:vector<n> -- )
+   {: doc:^ base:^ count:n a:^ dirs:^ :}
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW {: slots:^ :}
+   [: doc base count dirs slots NEST-ARRAYS doc a dirs slots ARRAY-DIRECTORY ;]
+   [: slots VEC:DELETE ;] finally ;
+
+: INDEX-ARRAYS ( ^u8 ^nest n ^ARENA:arena -- ) {: doc:^ base:^ count:n a:^ :}
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW {: dirs:^ :}
+   [: doc base count a dirs INDEX-ARRAY-SLOTS ;]
+   [: dirs VEC:DELETE ;] finally ;
+
+public
+
+\ As PARSE, but the text is copied into the arena with its container records
+\ and sparse array checkpoints. Values borrow only that arena.
+: INDEXED ( str ^ARENA:arena -- value ) {: text:str a:^ :}
+   text PARSE VALUE-UNMAKE {: doc:^ at:n len:n :}
+   text NEST-COUNT {: count:n :}
+   text STR:LEN {: size:n :}
+   size 1 cells 1- + 1 cells negate and {: pad:n :}
+   a 1 cells pad + count [type] nest width>n * + ARENA:ALLOC drop {: block:^ :}
+   0 block CELL-VIEW !
+   block 1 cells + {: blk:^ :}
+   text STR:DATA blk size BYTE-COPY
+   blk pad + >NEST {: base:^ :}
+   blk size >str base NEST-FILL
+   count 0= if blk at len VALUE-MAKE exit then
+   blk base count WIDE-ARRAY? if blk base count a INDEX-ARRAYS then
+   base blk at + len ANCHORED ;
+
+private
+
+\ Look up this array by its start in the directory's ascending rows.
+\ Answer its count and first checkpoint cell, or -1 and zero for no row.
+: ARRAY-DIR ( ^u8 n -- n n ) {: block:^ start:n :}
+   0 block 0 CELL@-AT begin 2dup < while
+      2dup + 2 / {: lo:n hi:n mid:n :}
+      mid ARRAY-DIR-CELLS * 2 + {: j:n :}
+      block j CELL@-AT start < if mid 1+ hi else lo mid then
+   repeat drop {: k:n :}
+   k block 0 CELL@-AT >= if -1 0 exit then
+   k ARRAY-DIR-CELLS * 2 + {: j:n :}
+   block j CELL@-AT start <> if -1 0 exit then
+   block j 1+ CELL@-AT block j 2 + CELL@-AT ;
+
+\ Walk only the remaining items after a checkpoint (or from the first).
+: ARRAY-WALK ( n str ^nest n ^nest n -- option<value> )
+   {: k:n s:str r:^ walked:n next:^ i:n :}
+   walked next i begin s STR:DATA over + c@ RBRACK <> while
+      {: seen:n cursor:^ at:n :}
+      s at cursor r CHILD {: item e:n after:^ :}
+      seen k = if item OPTION:SOME exit then
+      seen 1+ after s e NEXT-ITEM
+   repeat drop drop drop OPTION:NONE ;
+
+: ARRAY-FIRST ( n str ^nest -- option<value> ) {: k:n s:str r:^ :}
+   k s r 0 r 1 NEST-AFTER s 1 WS-END ARRAY-WALK ;
+
+\ A large array's checkpoint provides both the text offset and the next
+\ container record, without visiting preceding items.
+: ARRAY-POINT ( value n -- option<value> ) {: v k:n :}
+   v RECORD-OF {: s:str r:^ :}
+   s STR:DATA r NEST-START @ - {: doc:^ :}
+   doc 1 cells - CELL-VIEW @ {: index:n :}
+   index 0= if k s r ARRAY-FIRST exit then
+   doc index + {: block:^ :}
+   block r NEST-START @ ARRAY-DIR {: count:n first:n :}
+   count 0< if k s r ARRAY-FIRST exit then
+   k count >= if OPTION:NONE exit then
+   k ARRAY-STRIDE / {: slot:n :}
+   slot 0= if k s r ARRAY-FIRST exit then
+   block 1 CELL@-AT first + slot 1- ARRAY-SLOT-CELLS * + {: j:n :}
+   k s r slot ARRAY-STRIDE *
+   r block j 1+ CELL@-AT NEST-AFTER block j CELL@-AT ARRAY-WALK ;
 
 \ ELEMENTS of a recorded array: INDEXED checked its text, so no item is past
 \ its end.
@@ -808,12 +934,40 @@ public
      some OF drop true ENDOF
    ;MATCH ;
 
+private
+
+\ Follow a validated pointer token on a recorded container. Its child keeps
+\ the existing record anchor, including when that child is the result.
+: RECORDED-DESCEND ( value str -- option<value> ) {: v token:str :}
+   v OBJECT? if v token RECORDED-FIND exit then
+   v ARRAY? 0= if OPTION:NONE exit then
+   token v TEXT$ STR:LEN POINTER-INDEX? 0= if drop OPTION:NONE exit then
+   v swap ARRAY-POINT ;
+
+\ Once a pointer reaches a plain scalar there can be no further location.
+\ The token bounds/escape validation was done once by AT, not each suffix.
+: RECORDED-POINTED ( value str ^VEC:vector<u8> -- option<value> )
+   {: v s:str out:^ :}
+   v 0 begin dup s STR:LEN < while
+      {: current at:n :}
+      s at 1+ TOKEN-END {: end:n :}
+      current RECORDED? 0= if OPTION:NONE exit then
+      current s STR:DATA at 1+ end out UNESCAPE RECORDED-DESCEND
+      MATCH option
+         none OF OPTION:NONE exit ENDOF
+         some OF ENDOF
+      ;MATCH end
+   repeat drop OPTION:SOME ;
+
+public
+
 \ The value the RFC 6901 pointer names from this one, none for no such place.
 \ A pointer POINTER? rejects throws E-JSON-POINTER before anything is read.
 : AT ( value str -- option<value> ) {: v s:str :}
    s POINTER? 0= if E-JSON-POINTER throw then
    HEAP:ALLOCATOR s STR:LEN [type] u8 VEC:NEW-N {: out:^ :}
-   [: v [: s out POINTED ;] WITH-CURSOR ;]
+   [: v RECORDED? if v s out RECORDED-POINTED else
+         v [: s out POINTED ;] WITH-CURSOR then ;]
    [: out VEC:DELETE ;] finally ;
 
 private

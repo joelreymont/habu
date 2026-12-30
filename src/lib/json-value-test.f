@@ -29,6 +29,7 @@ require src/lib/json/value.f
 require src/lib/json/read.f
 require src/lib/json/pointer.f
 require src/lib/property.f
+require src/lib/fmt.f
 
 package JSON-VALUE-TEST
 private
@@ -926,11 +927,116 @@ variable CLOSES
    s" INDEXED takes nothing from the arena for a text PARSE rejects" T-LABEL
    [: s" [[1]," a JSON:INDEXED DROP-VALUE ;] E-JSON-READ-EOF TTHROWSQ
    a ARENA:MARK m0 T=
-   s" INDEXED takes one block: the text to a whole cell and 24 bytes per container" T-LABEL
+   s" INDEXED without large arrays takes a directory cell, text and 24 bytes per container" T-LABEL
    MIXED$ a JSON:INDEXED DROP-VALUE
    a ARENA:MARK m0 -
-   MIXED$ STR:LEN 1 cells 1- + 1 cells negate and  MIXED-NESTS 24 * +  T=
+   MIXED$ STR:LEN 1 cells 1- + 1 cells negate and  MIXED-NESTS 24 * +  1 cells + T=
    a ARENA:RELEASE ;
+
+\ An indexed pointer and a plain pointer name the same bytes or no value.
+: SAME-AT ( JSON:value JSON:value str -- ) {: plain indexed pointer:str :}
+   indexed pointer JSON:AT OPTION$ plain pointer JSON:AT OPTION$ T$= ;
+
+: TEST-INDEXED-POINTERS ( -- )
+   s" INDEXED pointers keep nested records and decode keys as plain pointers" T-LABEL
+   ARENA:NEW {: a:^ :}
+   s\"  {\"a/b\": [{\"x~y\": [true, null, \"escaped\\\"\"]}],\"\": 0} " {: text:str :}
+   text JSON:PARSE text a JSON:INDEXED {: plain indexed :}
+   plain indexed s" " SAME-AT
+   plain indexed s" /a~1b/0/x~0y" SAME-AT
+   plain indexed s" /a~1b/0/x~0y/2" SAME-AT
+   plain indexed s" /a~1b/00" SAME-AT
+   plain indexed s" /a~1b/-" SAME-AT
+   plain indexed s" /a~1b/999999999999999999999999999" SAME-AT
+   plain indexed s" /a~1b/0/x~0y/0/missing" SAME-AT
+   plain indexed s" /" SAME-AT
+   [: indexed s" /a~2" JSON:AT OPTION$ drop ;] E-JSON-POINTER TTHROWSQ
+   a ARENA:RELEASE ;
+
+\ Accounts for checkpoint boundaries, mixtures of scalars and nested
+\ subtrees, and escaped member names. Each chosen width and element kind
+\ comes from the property's generator.
+: DRAW-POINTER-ARRAY ( n ^VEC:vector<u8> -- ) {: n:n buf:^ :}
+   s" [" buf VEC:APPEND
+   n 0 ?do
+      i 0 > if s" , " buf VEC:APPEND then
+      4 PROP:RND% {: kind:n :}
+      kind 0= if i FMT:INT$ buf VEC:APPEND else
+      kind 1 = if s\" {\"x/y\": [false, null]}" buf VEC:APPEND else
+      kind 2 = if s\" \"a,]\\\"b\"" buf VEC:APPEND else
+      s" [[1],[],{}]" buf VEC:APPEND then then then
+   loop s" ]" buf VEC:APPEND ;
+
+: POINTER-DRAW? ( -- bool )
+   145 PROP:RND% {: width:n :}
+   SEEN-NEW {: text:^ :}
+   width text DRAW-POINTER-ARRAY
+   ARENA:NEW {: a:^ :}
+   text VEC:BYTES JSON:PARSE text VEC:BYTES a JSON:INDEXED {: plain indexed :}
+   SEEN-NEW {: pointer:^ :}
+   width 2 + 0 ?do
+      pointer 0 VEC:RESIZE
+      s" /" pointer VEC:APPEND i FMT:INT$ pointer VEC:APPEND
+      plain indexed pointer VEC:BYTES SAME-AT
+      s" /x~1y/0" pointer VEC:APPEND
+      plain indexed pointer VEC:BYTES SAME-AT
+   loop
+   pointer VEC:DELETE a ARENA:RELEASE text VEC:DELETE true ;
+
+\ Multiple wide siblings and a nested wide array have distinct directory rows.
+: NESTED-ARRAY-DRAW? ( -- bool )
+   SEEN-NEW {: text:^ :}
+   s" [" text VEC:APPEND  65 text DRAW-POINTER-ARRAY
+   s" ,[" text VEC:APPEND  97 text DRAW-POINTER-ARRAY
+   s" ]," text VEC:APPEND  33 text DRAW-POINTER-ARRAY
+   s" ]" text VEC:APPEND
+   ARENA:NEW {: a:^ :}
+   text VEC:BYTES JSON:PARSE text VEC:BYTES a JSON:INDEXED {: plain indexed :}
+   plain indexed s" /0/64" SAME-AT
+   plain indexed s" /0/65" SAME-AT
+   plain indexed s" /1/0/96" SAME-AT
+   plain indexed s" /1/0/97" SAME-AT
+   plain indexed s" /2/32" SAME-AT
+   plain indexed s" /2/33" SAME-AT
+   plain indexed s" /1/0/32/x~1y/0" SAME-AT
+   a ARENA:RELEASE text VEC:DELETE true ;
+
+: TEST-INDEXED-POINTER-DRAWS ( -- )
+   s" INDEXED pointer lookup matches plain for drawn mixed arrays" T-LABEL
+   100 ROUND-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED ROUND-RUN PROP-CONFIG:SEED !
+   ROUND-RUN [: POINTER-DRAW? ;] PROP:CHECK TTRUE
+   ROUND-RUN [: NESTED-ARRAY-DRAW? ;] PROP:CHECK TTRUE ;
+
+\ An indexed pointer near the end must not scale like the number of items.
+: NUMBERS ( n -- ^VEC:vector<u8> ) {: count:n :}
+   SEEN-NEW {: text:^ :}
+   s" [" text VEC:APPEND
+   count 0 ?do
+      i 0 > if s" ," text VEC:APPEND then
+      i FMT:INT$ text VEC:APPEND
+   loop s" ]" text VEC:APPEND text ;
+
+: POINTED-SUM ( JSON:value str -- n ) {: v pointer:str :}
+   0 200 0 ?do
+      v pointer JSON:AT MATCH option
+         none OF -1 ENDOF
+         some OF JSON:>N ENDOF
+      ;MATCH +
+   loop ;
+
+: TEST-INDEXED-POINTER-SCALE ( -- )
+   ARENA:NEW {: a:^ :}
+   1024 NUMBERS {: low:^ :} 4096 NUMBERS {: high:^ :}
+   low VEC:BYTES a JSON:INDEXED high VEC:BYTES a JSON:INDEXED {: vl vh :}
+   vl s" /1023" POINTED-SUM 1023 200 * T=
+   vh s" /4095" POINTED-SUM 4095 200 * T=
+   \ Allow clock variation while rejecting the former fourfold scan.
+   [: vl s" /1023" POINTED-SUM drop ;]
+   [: vh s" /4095" POINTED-SUM drop ;] TIMING:LEASTS
+   {: tl:n th:n :}
+   th 2 * tl 5 * < TTRUE
+   high VEC:DELETE low VEC:DELETE a ARENA:RELEASE ;
 
 \ A fourth cell cost flat walks 6.35% instructions (d848a687).
 : TEST-INDEXED-WIDTH ( -- )
@@ -1035,6 +1141,9 @@ public
    TEST-CONTAINS-TOP
    TEST-CONTAINS-NESTED
    TEST-INDEXED-SAME
+   TEST-INDEXED-POINTERS
+   TEST-INDEXED-POINTER-DRAWS
+   TEST-INDEXED-POINTER-SCALE
    TEST-INDEXED-PLACES
    TEST-INDEXED-DEPTH
    TEST-INDEXED-ARENA
