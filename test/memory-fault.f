@@ -450,7 +450,8 @@ PATH-CAP BUFFER: BUILT-OUT    variable BUILT-OUT-U
    s" PASS: an illegal instruction in the code area dies by the signal" type cr ;
 
 \ Loads at the machine stack's end, under a limit above the depth in use (macOS
-\ rejects a lower one): one read finds no room; each catch that returns prints a c.
+\ rejects a lower one): each catch that returns, on a fault or on an overflow it
+\ took, prints a c; the last overflow, which no catch took, exits 102.
 : STACK-END ( -- )
    s" loads at the machine stack's end" {: label:str :}
    GE-SRC-RESET
@@ -462,7 +463,9 @@ PATH-CAP BUFFER: BUILT-OUT    variable BUILT-OUT-U
    102 label GE-EXPECT-RC
    s" the machine stack ran past its bounds" label GE-EXPECT-ERR-HAS
    GT-ERR$ s" error[E-MEMORY-FAULT]" STR:COUNT-SUB {: faults:n :}
-   faults 0=  GT-OUT$ STR:LEN faults <>  or if label GE-FAIL then
+   GT-ERR$ s" error[E-STACK-BOUNDS]" STR:COUNT-SUB {: overflows:n :}
+   faults 0=  overflows 0= or
+   GT-OUT$ STR:LEN  faults overflows + 1-  <> or  if label GE-FAIL then
    s" PASS: a load at the machine stack's end throws 110" type cr ;
 
 \ An execution token that is no canonical address: x86-64 raises a #GP at the

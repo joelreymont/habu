@@ -849,16 +849,20 @@ $2850 constant PENDTKA-CELL
 \ FLOORREC-CELL: runtime address of the underdepth throw entry, stored at
 \ startup because the crash handler that jumps there cannot name an emit-time
 \ label: a stripped image bakes the same handler. Zero means no entry, and the
-\ fault keeps the named bounds exit: a stripped image leaves the cell at its
-\ mapping's zero, and a task region reads zero because src/lib/task.f copies
-\ only the cells it names. It and CODE-END-CELL hold this process's addresses,
-\ so boot stores them.
+\ fault takes the data stack's bounds case, a throw of 102 where a catch frame
+\ exists and the named exit where none does: a stripped image leaves the cell
+\ at its mapping's zero, and a task region reads zero because src/lib/task.f
+\ copies only the cells it names. It and CODE-END-CELL hold this process's
+\ addresses, so boot stores them.
 $2CD0 constant FLOORREC-CELL
 \ FAULT-MARK-CELL: nonzero from the crash handler's delivery of a memory fault
-\ as a throw until a catch resumes; a fault while it is set dies by the signal.
+\ or a stack overflow as a throw until a catch resumes; a fault while it is set
+\ dies by the signal, but for a machine-stack overflow, which writes its record
+\ and exits 102.
 \ A task's region starts it zero: src/lib/task.f copies only the cells it names.
 $2D48 constant FAULT-MARK-CELL
-\ FAULT-THROW-CELL: the throw a delivered memory fault began, 0 for no text pending.
+\ FAULT-THROW-CELL: the throw a delivered memory fault or stack overflow began,
+\ 0 for no text pending.
 $2D10 constant FAULT-THROW-CELL
 \ FAULT-ADDRESS-CELL: the address that fault read, wrote or jumped to.
 $2D18 constant FAULT-ADDRESS-CELL

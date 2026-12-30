@@ -13,8 +13,13 @@
 \ goes where NOT-OURS sends it.
 \ 0. a saved rip in the crash handler's own code: FAULT-DIE,, no dump;
 \ 1. not a fetch (rip = fault address), and the fault address within
-\    STACK-ABI:MACHINE-REACH of the saved rsp, either side, whatever code
-\    faulted: crash.f's machine-stack record, `at` the saved rip, and exit
+\    STACK-ABI:MACHINE-REACH of the saved rsp, either side: the machine
+\    stack's overflow. Where row 2's test finds Habu code, FAULT-MARK-CELL is
+\    clear and HND-CELL holds a catch frame, the throw of
+\    EXIT-STATUS:STACK-BOUNDS as row 6 delivers it, on Linux; otherwise, and
+\    on Windows, whose overflow uses up the thread's guard page, crash.f's
+\    machine-stack record, `in` the word at the saved rip where Habu code
+\    faulted and `at` the rip where other code did, and exit
 \    EXIT-STATUS:STACK-BOUNDS;
 \ 2. not Habu code -- a saved r13 of 0, code interrupted on this thread's
 \    Linux signal stack, or a code pc in the handlers FAULT-STUBS, lays out
@@ -34,9 +39,11 @@
 \ 4. the data stack's low guard page and FLOORREC-CELL set: the thread resumes
 \    at FLOORREC-CELL's entry, the underdepth throw, as RESUME-AT, leaves it;
 \ 5. the page below a data, return or loop stack's base or the page at its
-\    capacity: that stack's record, `in` the word at the saved rip, and exit
-\    EXIT-STATUS:STACK-BOUNDS; a base that is zero or not PAGE-BYTES aligned
-\    is no stack;
+\    capacity: with a catch frame in HND-CELL, the throw of
+\    EXIT-STATUS:STACK-BOUNDS as row 6 delivers it, with that stack's record
+\    and its message as the kind's text; with none, that stack's record, `in`
+\    the word at the saved rip, and exit EXIT-STATUS:STACK-BOUNDS; a base that
+\    is zero or not PAGE-BYTES aligned is no stack;
 \ 6. anything else, a fetch included: it sets FAULT-MARK-CELL, writes the
 \    E-MEMORY-FAULT record, a jump's for a fetch or for a #GP at any
 \    `call rax`, as a target that is not canonical raises, with the target as
@@ -194,10 +201,22 @@ $F constant NIBBLE
 \ faulted, 0 otherwise. The interrupted rbp stays in the ucontext.
 : DICT-REG ( -- r64 ) RBP ;
 
-\ A VM stack's record's entry at the label: Habu code faulted, so DICT-REG is
-\ the code region's.
+\ A stack record's entry at the label, a VM stack's or the machine stack's:
+\ Habu code faulted, so DICT-REG is the code region's.
 : HIT, ( label -- )
    X64CODE:LBL,  DICT-REG REGION-REG ASM-SINK ENC-MOV-RR ;
+
+\ rdi = DATA: with a catch frame in HND-CELL, the stack's message stored in
+\ the REASON text cells as the kind's and a jump to `bounds`, the throw; with
+\ none, on to `none`. It clobbers rax.
+: BOUNDS, ( str label label -- ) {: msg:str none:label bounds:label :}
+   X64CODE:LBL {: text:label :}
+   RAX RDI HND-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E none JCC,
+   RAX text MOVABS,  RAX RDI REASON-ABI:TEXT-A-OFF MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX msg STR:LEN IMM64,  RAX RDI REASON-ABI:TEXT-U-OFF MEM-OFF ASM-SINK ENC-MOV-MR
+   bounds JMP,
+   text msg X64CODE:DATA-AFTER ;
 
 \ A stack's overflow record: `in` the word at the saved rip, read from the
 \ records at DICT-REG, which the saved r14 counts; `at` the rip when DICT-REG
@@ -209,6 +228,13 @@ $F constant NIBBLE
    X64ASM:RDX UC-REG ENGINE-GPR:X64-NDICT X64ASM:>R64 UC-GREG X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-MOV-RM
    X64CRASH:FAULT-IN,
    FAULT-RECORD:CRS-HELP$ EXIT-STATUS:STACK-BOUNDS X64CRASH:FAULT-STOP, ;
+
+\ Row 5 for the guard page hit at `hit`, rdi = DATA, which Habu code hit with
+\ FAULT-MARK-CELL clear: the throw at `bounds`, or the record.
+: STACK-HIT, ( str label label -- ) {: msg:str hit:label bounds:label :}
+   X64CODE:LBL {: none:label :}
+   hit X64CODE:LBL,  msg none bounds BOUNDS,
+   none HIT,  msg STACK-RECORD, ;
 
 \ rax = the code pc of row 2. It clobbers nothing else.
 : CODE-PC, ( -- )
@@ -287,66 +313,114 @@ $F constant NIBBLE
    RCX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM  RCX RSI ASM-SINK ENC-SUB-RR
    done X64CODE:LBL, ;
 
-\ Row 6, rdi = DATA and rsp at the handler's entry: the mark; the kind's text
-\ stated under k, the number of the throw LFAULTREC begins; k, the address,
-\ the record's code address and its word's record kept in the FAULT- cells;
-\ the record, from that one scan FAULT-IN, makes; then the saved rax = the
-\ code and the saved rip = LFAULTREC, and FAULT-RESUME, resumes the thread
-\ there. DATA is reread from the saved r13 once the record's parts clobber
-\ rdi. MARK,'s routine is at the label.
-: FAULT-THROW, ( label -- ) {: marks:label :}
+\ Row 2's test, from the saved registers, its code pc by CODE-PC,: falls
+\ through when Habu code faulted and branches to `other` when other code did.
+\ The crash handler's own code starts at `at`, and the handlers FAULT-STUBS,
+\ lays out run from there to the instruction at `last`; MARK,'s routine is at
+\ `marks`. Leaves rdi = DATA, the saved r13.
+: HABU-CODE, ( label label label label -- )
+   {: at:label last:label marks:label other:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+      {: text:label region:label owned:label kept:label :}
+   other ON-SIGNAL-STACK,
+   RAX UC-REG RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E other JCC,
+   CODE-PC,
+   RCX at MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-B text JCC,
+   RCX last MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-BE other JCC,
+   text X64CODE:LBL,
+   RAX TEXT-REG ASM-SINK ENC-CMP-RR  C-B region JCC,
+   RDI FIXED-LAYOUT:DATA-VA IMM64,
+   RCX RDI TEXT-SIZE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX TEXT-REG ASM-SINK ENC-ADD-RR
+   RAX RCX ASM-SINK ENC-CMP-RR  C-B owned JCC,
+   region X64CODE:LBL,
+   RCX REGION-REG DICT-SIZE MEM-OFF ASM-SINK ENC-LEA
+   RAX RCX ASM-SINK ENC-CMP-RR  C-B other JCC,
+   RCX REGION-REG REGION MEM-OFF ASM-SINK ENC-LEA
+   RAX RCX ASM-SINK ENC-CMP-RR  C-AE other JCC,
+   owned X64CODE:LBL,
+   RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-CMP-RM  C-NE kept JCC,
+   RAX UC-REG RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX MEM-AT ASM-SINK ENC-MOV-RM
+   marks CALL,  RCX 16 >IMM8 ASM-SINK ENC-SHR-RI8
+   RCX FOREIGN-MARK >IMM32 ASM-SINK ENC-CMP-RI32  C-E other JCC,
+   kept X64CODE:LBL,
+   RDI UC-REG RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM ;
+
+\ The throw of a fault, rdi = DATA and rsp at the handler's entry: for a
+\ memory fault, row 6's, of MEMORY-FAULT with its kind by OWNER-PC,, a read or
+\ write or a jump, and the address noted in its record; for a stack's
+\ overflow, row 1's and row 5's, of STACK-BOUNDS with the kind BOUNDS, stored,
+\ the stack's message, and the help. The mark; the kind's text stated under k,
+\ the number of the throw LFAULTREC begins; k, the address, the record's code
+\ address and its word's record kept in the FAULT- cells; the record, from
+\ that one scan FAULT-IN, makes; then the saved rax = the code and the saved
+\ rip = LFAULTREC, and FAULT-RESUME, resumes the thread there. DATA is reread
+\ from the saved r13 once the record's parts clobber rdi. MARK,'s routine is
+\ at the label.
+: FAULT-THROW, ( bool label -- ) {: fault:bool marks:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: rw:label jump:label put:label :}
    s" a read or write faulted" {: rw-text:str :}
    s" a jump to an address holding no code" {: jump-text:str :}
-   rw rw-text X64CODE:DATA-AFTER  jump jump-text X64CODE:DATA-AFTER
+   fault if EXIT-STATUS:MEMORY-FAULT else EXIT-STATUS:STACK-BOUNDS then {: code:n :}
+   fault if s" E-MEMORY-FAULT" else s" E-STACK-BOUNDS" then {: err:str :}
+   fault if s" " else FAULT-RECORD:CRS-HELP$ then {: help:str :}
+   fault if rw rw-text X64CODE:DATA-AFTER  jump jump-text X64CODE:DATA-AFTER then
    RAX 1 IMM64,  RAX RDI FAULT-MARK-CELL MEM-OFF ASM-SINK ENC-MOV-MR
    RAX RDI THROWS-CELL MEM-OFF ASM-SINK ENC-MOV-RM  RAX ASM-SINK ENC-INC
    RAX RDI FAULT-THROW-CELL MEM-OFF ASM-SINK ENC-MOV-MR
    RAX RDI TEXT-STAMP-CELL MEM-OFF ASM-SINK ENC-MOV-MR
    RAX RDI TEXT-ORIGIN-CELL MEM-OFF ASM-SINK ENC-MOV-MR
-   RAX EXIT-STATUS:MEMORY-FAULT IMM64,
+   RAX code IMM64,
    RAX RDI REASON-ABI:CODE-OFF MEM-OFF ASM-SINK ENC-MOV-MR
-   s" E-MEMORY-FAULT" s" " X64CRASH:FAULT-OPEN,
+   err s" " X64CRASH:FAULT-OPEN,
    marks OWNER-PC,
    RDX UC-REG RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
    RSI RDX FAULT-ADDRESS-CELL MEM-OFF ASM-SINK ENC-MOV-MR
    RAX RDX FAULT-AT-CELL MEM-OFF ASM-SINK ENC-MOV-MR
    RAX ASM-SINK ENC-PUSH  RSI ASM-SINK ENC-PUSH
-   RSI rw MOVABS,  RDX rw-text STR:LEN IMM32,
-   RCX RCX ASM-SINK ENC-TEST-RR  C-NE put JCC,
-   RSI jump MOVABS,  RDX jump-text STR:LEN IMM32,
-   put X64CODE:LBL,
    RDI UC-REG RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
-   RSI RDI REASON-ABI:TEXT-A-OFF MEM-OFF ASM-SINK ENC-MOV-MR
-   RDX RDI REASON-ABI:TEXT-U-OFF MEM-OFF ASM-SINK ENC-MOV-MR
+   fault if
+      RSI rw MOVABS,  RDX rw-text STR:LEN IMM32,
+      RCX RCX ASM-SINK ENC-TEST-RR  C-NE put JCC,
+      RSI jump MOVABS,  RDX jump-text STR:LEN IMM32,
+      put X64CODE:LBL,
+      RSI RDI REASON-ABI:TEXT-A-OFF MEM-OFF ASM-SINK ENC-MOV-MR
+      RDX RDI REASON-ABI:TEXT-U-OFF MEM-OFF ASM-SINK ENC-MOV-MR
+   else
+      RSI RDI REASON-ABI:TEXT-A-OFF MEM-OFF ASM-SINK ENC-MOV-RM
+      RDX RDI REASON-ABI:TEXT-U-OFF MEM-OFF ASM-SINK ENC-MOV-RM
+   then
    X64CRASH:FAULT-PUT,
-   RSI ASM-SINK ENC-POP  s" address" RSI X64CRASH:FAULT-ADDRESS,
+   RSI ASM-SINK ENC-POP
+   fault if s" address" RSI X64CRASH:FAULT-ADDRESS, then
    RDI ASM-SINK ENC-POP
    RSI REGION-REG ASM-SINK ENC-MOV-RR
    RDX UC-REG ENGINE-GPR:X64-NDICT >R64 UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
    X64CRASH:FAULT-IN,
    RAX UC-REG RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
    RCX RAX FAULT-OWNER-CELL MEM-OFF ASM-SINK ENC-MOV-MR
-   s" " X64CRASH:FAULT-KEEP,
-   RAX EXIT-STATUS:MEMORY-FAULT IMM64,
+   help X64CRASH:FAULT-KEEP,
+   RAX code IMM64,
    RAX UC-REG RAX UC-GREG MEM-OFF ASM-SINK ENC-MOV-MR
    R8 LFAULTREC @ >LABEL MOVABS,
    RESUME-AT,
-   FAULT-RESUME,
-   marks MARK, ;
+   FAULT-RESUME, ;
 
 \ Rows 0 to 6 of the handler's list. The crash handler's own code is [at,
 \ rest) and the handlers FAULT-STUBS, lays out run from at to the
 \ instruction at last; only a fault that passes row 2 has the saved r13 read,
 \ as its DATA. What is not Habu code's, and a fault while one is delivered, goes
-\ to theirs.
+\ to theirs, but for the machine stack's overflow, which keeps its record.
 : GUARDS, ( label label label label label -- )
    {: raise:label at:label rest:label last:label theirs:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
-      {: other:label fault:label text:label region:label owned:label :}
+      {: other:label fault:label code:label marks:label throw:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
-      {: dhit:label rhit:label lhit:label mhit:label throw:label :}
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: code:label kept:label marks:label :}
+      {: dhit:label rhit:label lhit:label mhit:label bounds:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: min:label mat:label mrec:label :}
    RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
    RCX at MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-B other JCC,
    RCX rest MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-B raise JCC,
@@ -362,32 +436,7 @@ $F constant NIBBLE
    RAX STACK-ABI:MACHINE-REACH >IMM32 ASM-SINK ENC-ADD-RI32       \ fault - rsp + reach
    RAX STACK-ABI:MACHINE-REACH 2 * >IMM32 ASM-SINK ENC-CMP-RI32  C-B mhit JCC,
    code X64CODE:LBL,
-   theirs ON-SIGNAL-STACK,
-   RAX UC-REG RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E theirs JCC,
-   CODE-PC,
-   RCX at MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-B text JCC,
-   RCX last MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-BE theirs JCC,
-   text X64CODE:LBL,
-   RAX TEXT-REG ASM-SINK ENC-CMP-RR  C-B region JCC,
-   RDI FIXED-LAYOUT:DATA-VA IMM64,
-   RCX RDI TEXT-SIZE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
-   RCX TEXT-REG ASM-SINK ENC-ADD-RR
-   RAX RCX ASM-SINK ENC-CMP-RR  C-B owned JCC,
-   region X64CODE:LBL,
-   RCX REGION-REG DICT-SIZE MEM-OFF ASM-SINK ENC-LEA
-   RAX RCX ASM-SINK ENC-CMP-RR  C-B theirs JCC,
-   RCX REGION-REG REGION MEM-OFF ASM-SINK ENC-LEA
-   RAX RCX ASM-SINK ENC-CMP-RR  C-AE theirs JCC,
-   owned X64CODE:LBL,
-   RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-CMP-RM  C-NE kept JCC,
-   RAX UC-REG RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX RAX MEM-AT ASM-SINK ENC-MOV-RM
-   marks CALL,  RCX 16 >IMM8 ASM-SINK ENC-SHR-RI8
-   RCX FOREIGN-MARK >IMM32 ASM-SINK ENC-CMP-RI32  C-E theirs JCC,
-   kept X64CODE:LBL,
-   RDI UC-REG RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   at last marks theirs HABU-CODE,
    RAX RDI FAULT-MARK-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE theirs JCC,
    RSI INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-MOV-RM
@@ -395,12 +444,24 @@ $F constant NIBBLE
    RAX RSI ASM-SINK ENC-CMP-RR  C-E throw JCC,       \ a fetch is no stack's
    DATA-RECOVER,
    dhit rhit lhit STACK-GUARDS,
-   throw X64CODE:LBL,
-   marks FAULT-THROW,
-   dhit HIT,  FAULT-RECORD:CRS-DATA$ STACK-RECORD,
-   rhit HIT,  FAULT-RECORD:CRS-RET$ STACK-RECORD,
-   lhit HIT,  FAULT-RECORD:CRS-LOOP$ STACK-RECORD,
-   mhit X64CODE:LBL,  DICT-REG ZERO-REG,  FAULT-RECORD:CRS-MACHINE$ STACK-RECORD, ;
+   throw X64CODE:LBL,  true marks FAULT-THROW,
+   bounds X64CODE:LBL,  false marks FAULT-THROW,
+   FAULT-RECORD:CRS-DATA$ dhit bounds STACK-HIT,
+   FAULT-RECORD:CRS-RET$ rhit bounds STACK-HIT,
+   FAULT-RECORD:CRS-LOOP$ lhit bounds STACK-HIT,
+   mhit X64CODE:LBL,
+   at last marks mat HABU-CODE,
+   \ Windows uses up the machine stack's guard page on its overflow, so a
+   \ caught one would leave the thread's next overflow unnamed.
+   HB-TARGET-WINDOWS? 0= if
+      RAX RDI FAULT-MARK-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+      RAX RAX ASM-SINK ENC-TEST-RR  C-NE min JCC,
+      FAULT-RECORD:CRS-MACHINE$ min bounds BOUNDS,
+   then
+   min HIT,  mrec JMP,
+   mat X64CODE:LBL,  DICT-REG ZERO-REG,
+   mrec X64CODE:LBL,  FAULT-RECORD:CRS-MACHINE$ STACK-RECORD,
+   marks MARK, ;
 
 \ One code line: the cell at the saved rip plus `off`, in memory order, when
 \ all eight of its bytes lie in the code region at REGION-REG; 0 otherwise.

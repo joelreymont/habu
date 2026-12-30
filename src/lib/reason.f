@@ -160,9 +160,10 @@ TYPED-VARIABLE DROP-MARK VEC:vector<u8>
    then
    s" , in " t VEC:APPEND  owner XREF-ADDR>REC XREF-NAME$ t VEC:APPEND ;
 
-\ When code n's carried text is the kind a delivered memory fault stated,
-\ states the kind, address and word, or code address, as the last text; a heap
-\ refusal leaves the kind, carried to the throw the refusal began.
+\ When code n's carried text is the kind a delivered memory fault or stack
+\ overflow stated, states the kind, address and word, or code address, as the
+\ last text; a heap refusal leaves the kind, carried to the throw the refusal
+\ began.
 : FAULT-TEXT ( n -- ) {: code:n :}
    FAULT-THROW-CELL FAULT-CELL {: pending:^ :}
    pending @ {: k:n :}
@@ -196,8 +197,8 @@ public
 
 \ The text the task's newest throw stated, or carries on by the CONTRACT, when
 \ that threw code n, else empty; the bytes stay until the next THROW,
-\ THROW-STAMPED or STOP, or a caught memory fault's first TEXT$, which writes
-\ that fault's kind, address and word as the task's last text.
+\ THROW-STAMPED or STOP, or the first TEXT$ of a caught memory fault or stack
+\ overflow, which writes its kind, address and word as the task's last text.
 : TEXT$ ( n -- str )  dup FAULT-TEXT  REJECTION:CARRIED-TEXT$ ;
 
 \ The stamp of the throw that stated the text TEXT$ n answers, read when TEXT$

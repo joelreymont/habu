@@ -312,14 +312,22 @@ so the message names the mechanism that caught the fault
   defined with checking off, or a `TRUSTED:` body that drops more than it
   declares.
 - `error[E-STACK-BOUNDS]: the data|return|loop stack ran past its bounds`
-  (exit 102): an overflow or a below-base access where no throw entry exists
-  (a task's own stack, a stripped AOT image). The note `in` names the word
+  (exit 102): an overflow, or a below-base access where no underdepth throw
+  applies (a task's own stack, a stripped AOT image). The record is written
+  and the code thrown: a `catch` receives 102, `EXIT-STATUS:STACK-BOUNDS`,
+  and a task ends with it; with no catch frame, or in a callback before its
+  dispatch's catch, the process exits 102. The note `in` names the word
   whose code ran; `at` gives the address instead when no dictionary record
   holds it or the image is stripped.
   Match the prefix `error[E-STACK-BOUNDS]` unless the stack matters.
 - `error[E-STACK-BOUNDS]: the machine stack ran past its bounds` (exit 102):
-  the OS thread's own stack overflowed, typically unbounded recursion; `catch`
-  does not receive it. Its note is `at`, the interrupted pc.
+  the OS thread's own stack overflowed, typically unbounded recursion. Where
+  a Habu word overflowed it with a catch frame on the thread, the record is
+  written and a `catch` receives 102, `EXIT-STATUS:STACK-BOUNDS`, except on
+  Windows and in a callback before its dispatch's catch, which hides its
+  caller's; otherwise the process exits 102. Its note is `in`, the word at the
+  pc, where a Habu word overflowed it, and `at`, the interrupted pc, where
+  other code did or no dictionary record holds the pc.
 - `error[E-MEMORY-FAULT]: a read or write faulted`, or for a jump `a jump to
   an address holding no code` (exit 110), notes `address` and `in`: Habu code
   read, wrote or jumped to unmapped, unwritable or not executable memory, or

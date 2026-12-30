@@ -419,8 +419,14 @@ $9E3779B97F4A7C15 constant MIX     \ 2^64 over the golden ratio, odd
    os @ ;
 
 HB-TARGET-ARM64? 0= [if]
+$E5894855 constant RECORD-OPENS     \ push rbp; mov rbp, rsp, as a little-endian u32
+\ mov r11, r13; xor r13d, r13d, the six bytes linux-x86-64/rows.f CB-SAVE-VM,
+\ puts before its RECORD-OPENS, as a little-endian 48-bit value.
+$ED3145EB894D constant DATA-CLEARS
+
 \ Whether the code unit holding pc in record ord keeps no frame record: it
-\ does not start push rbp; mov rbp, rsp. Its units trailer gives the starts.
+\ starts neither push rbp; mov rbp, rsp nor DATA-CLEARS and then those. Its
+\ units trailer gives the starts.
 : UNRECORDED? ( n n -- bool ) {: pc:n ord:n :}
    ord XREF-REC {: rec:^ :}
    rec XREF-START {: start:n :}
@@ -432,7 +438,10 @@ HB-TARGET-ARM64? 0= [if]
          s start >=  s pc <= and if drop s then
       loop
    then
-   >CELL @ $FFFFFFFF and $E5894855 <> ;
+   {: at:n :}
+   at >CELL @ $FFFFFFFF and RECORD-OPENS = if false exit then
+   at >CELL @ $FFFFFFFFFFFF and DATA-CLEARS =
+   at 6 + >CELL @ $FFFFFFFF and RECORD-OPENS =  and 0= ;
 [then]
 HB-TARGET-ARM64? [if]
 : UNRECORDED? ( n n -- bool ) 2drop false ;

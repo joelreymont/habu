@@ -1641,11 +1641,13 @@ private
 \ its fault handler's stack before the body (X64BOOT:SIGNAL-STACK,). As on
 \ Linux it writes the TCB address into the task's region and, once the body
 \ returns, DONE into the status through xchg's release; never RUNNING, which
-\ TASK:ACTIVATE stores before the thread starts.
+\ TASK:ACTIVATE stores before the thread starts. As on Linux, r13 is 0 from
+\ before the first push, C's r13 reaching its cell through r11.
 : SAVE-VM, ( -- )
+   R11 DATA-REG ASM-SINK ENC-MOV-RR  DATA-REG ZERO-REG,
    RSI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH
    INDEX-REG ASM-SINK ENC-PUSH  RBP ASM-SINK ENC-PUSH  DSP ASM-SINK ENC-PUSH
-   DATA-REG ASM-SINK ENC-PUSH  NDICT-REG ASM-SINK ENC-PUSH  CP-REG ASM-SINK ENC-PUSH ;
+   R11 ASM-SINK ENC-PUSH  NDICT-REG ASM-SINK ENC-PUSH  CP-REG ASM-SINK ENC-PUSH ;
 : RESTORE-VM, ( -- )
    CP-REG ASM-SINK ENC-POP  NDICT-REG ASM-SINK ENC-POP  DATA-REG ASM-SINK ENC-POP
    DSP ASM-SINK ENC-POP  RBP ASM-SINK ENC-POP  INDEX-REG ASM-SINK ENC-POP
@@ -1757,6 +1759,7 @@ $A0 constant CBT-ROW-CLAIM
 $A8 constant CBT-OWNER-CLAIM
 $B0 constant CBT-OUTER
 $B8 constant CBT-SELF
+$C0 constant CBT-HANDLER            \ the HND-CELL this entry replaced
 $C8 constant CBT-BYTES              \ entry rsp becomes 16-byte aligned
 \ C's return address, above the band, the saved xmm and the eight pushes.
 CBT-BYTES XMM-KEPT-N XMM-BYTES * + 8 cells + constant CBT-LR
@@ -1796,6 +1799,8 @@ CBT-BYTES XMM-KEPT-N XMM-BYTES * + 8 cells + constant CBT-LR
 \ A caller row is entered by adding 4 to its owner, claim 2, and left by
 \ subtracting 4; its region is this thread's own, which CB-TLS-GET answers.
 \ A thread that claims the owner keeps its fault handler's stack from then on.
+\ HND-CELL holds 0 from before DATA loads, and the way out puts the caller's
+\ back, as at habu1.f BCALLBACK-THUNK.
 : CB-THUNK, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
@@ -1861,6 +1866,9 @@ CBT-BYTES XMM-KEPT-N XMM-BYTES * + 8 cells + constant CBT-LR
    R10 R11 CB-FRAME MEM-OFF ASM-SINK ENC-MOV-RM
    R10 RSP CBT-OUTER MEM-OFF ASM-SINK ENC-MOV-MR
    RSP R11 CB-FRAME MEM-OFF ASM-SINK ENC-MOV-MR
+   R10 R11 HND-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 RSP CBT-HANDLER MEM-OFF ASM-SINK ENC-MOV-MR
+   R10 ZERO-REG,  R10 R11 HND-CELL MEM-OFF ASM-SINK ENC-MOV-MR
    DSP R11 CB-XDS MEM-OFF ASM-SINK ENC-MOV-RM
    DATA-REG R11 ASM-SINK ENC-MOV-RR
    NDICT-REG R11 CB-NDICT MEM-OFF ASM-SINK ENC-MOV-RM
@@ -1874,6 +1882,8 @@ CBT-BYTES XMM-KEPT-N XMM-BYTES * + 8 cells + constant CBT-LR
    R10 CP-REG ASM-SINK ENC-CMP-RR  C-NE defined JCC,
    R10 RSP CBT-OUTER MEM-OFF ASM-SINK ENC-MOV-RM
    R10 R11 CB-FRAME MEM-OFF ASM-SINK ENC-MOV-MR
+   R10 RSP CBT-HANDLER MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 R11 HND-CELL MEM-OFF ASM-SINK ENC-MOV-MR
    R10 RSP CBT-OWNER-CLAIM MEM-OFF ASM-SINK ENC-MOV-RM
    R10 R10 ASM-SINK ENC-TEST-RR  C-E owner-kept JCC,
    R10 ZERO-REG,

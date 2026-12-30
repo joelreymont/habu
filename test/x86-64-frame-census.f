@@ -1,7 +1,8 @@
 \ x86-64-frame-census.f - walks every code unit of this x86-64 engine and
 \ prints each unit and offset that breaks its frame records: push rbp; mov
-\ rbp, rsp past a unit's first instruction, in a linear sweep; a ret, or a
-\ jump to a unit's start or a ret byte, with a record open; a close (leave or
+\ rbp, rsp past a unit's first instruction, or past the one after DATA-CLEARS for a unit
+\ that opens with it, in a linear sweep; a ret, or a jump to a unit's start
+\ or a ret byte, with a record open; a close (leave or
 \ pop rbp) not directly followed by one of them or a jump through a register;
 \ a jump through a register after a 5D or C9 byte that is no close; a unit
 \ with no record that moves rsp, but for the entries C or a signal enter. A
@@ -247,12 +248,26 @@ variable LEN
 : RECORDED? ( n -- bool ) {: a:n :}
    a B@ $55 =  a 1+ B@ $48 = and  a 2 + B@ $89 = and  a 3 + B@ $E5 = and ;
 
+\ mov r11, r13; xor r13d, r13d, the six bytes linux-x86-64/rows.f CB-SAVE-VM,
+\ puts before its push rbp; mov rbp, rsp, as a little-endian 48-bit value.
+$ED3145EB894D constant DATA-CLEARS
+
+\ The push rbp of the record the unit at start opens: start, or the one after
+\ DATA-CLEARS; 0 when it opens none.
+: PUSH-AT ( n -- n ) {: start:n :}
+   start RECORDED? if start exit then
+   start 6 + {: push:n :}
+   start N>U8 LE:U64@ $FFFFFFFFFFFF and DATA-CLEARS =
+   push RECORDED? and if push exit then
+   0 ;
+
 \ Every instruction of the unit in order, from its start: no record opens
-\ past the start.
+\ past the start, or past the instruction after DATA-CLEARS there.
 : SWEEP ( -- )
+   U-START @ PUSH-AT {: push:n :}
    U-START @ PA !  false DONE !
    begin PA @ U-END @ <  DONE @ 0= and while
-      PA @ U-START @ <>  PA @ RECORDED? and if s" : a frame record opens inside the unit" FAIL then
+      PA @ push <>  PA @ RECORDED? and if s" : a frame record opens inside the unit" FAIL then
       SPAN-AT {: len:n :}
       len PA +!
    repeat ;
@@ -264,7 +279,8 @@ variable LEN
    len SEEN-RESERVE
    len 0 ?do 0 >U8 i SEEN c! loop
    0 NWORK !
-   start RECORDED? if start 4 + OPEN else start NONE then PUSH-WORK
+   start PUSH-AT {: push:n :}
+   push 0<> if push 4 + OPEN else start NONE then PUSH-WORK
    begin NWORK @ 0 > while
       -1 NWORK +!  NWORK @ WORK @ PATH
    repeat

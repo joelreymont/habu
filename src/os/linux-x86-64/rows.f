@@ -1153,19 +1153,24 @@ public
 
 private
 
+\ r13 is 0 from before the first push, C's r13 reaching its cell through r11,
+\ so an overflow at a push reads as other code (fault.f HABU-CODE,).
 : SAVE-VM, ( -- )
+   R11 DATA-REG ASM-SINK ENC-MOV-RR  DATA-REG ZERO-REG,
    INDEX-REG ASM-SINK ENC-PUSH  RBP ASM-SINK ENC-PUSH  DSP ASM-SINK ENC-PUSH
-   DATA-REG ASM-SINK ENC-PUSH  NDICT-REG ASM-SINK ENC-PUSH  CP-REG ASM-SINK ENC-PUSH ;
+   R11 ASM-SINK ENC-PUSH  NDICT-REG ASM-SINK ENC-PUSH  CP-REG ASM-SINK ENC-PUSH ;
 : RESTORE-VM, ( -- )
    CP-REG ASM-SINK ENC-POP  NDICT-REG ASM-SINK ENC-POP  DATA-REG ASM-SINK ENC-POP
    DSP ASM-SINK ENC-POP  RBP ASM-SINK ENC-POP  INDEX-REG ASM-SINK ENC-POP ;
 
-\ SAVE-VM,'s six cells for the callback thunk, rbp's first as a frame record
-\ opened at its first instruction, so its pop, the last, closes it just
-\ before the ret.
+\ SAVE-VM,'s six cells for the callback thunk, r13 cleared as there, rbp's
+\ first as a frame record opened just after that clearing, so its pop, the
+\ last, closes it just before the ret. The profilers know the clearing's bytes
+\ (profiler.f DATA-CLEARS, memory-profiler.f DATA-CLEARS).
 : CB-SAVE-VM, ( -- )
+   R11 DATA-REG ASM-SINK ENC-MOV-RR  DATA-REG ZERO-REG,
    RECORD-OPEN,  INDEX-REG ASM-SINK ENC-PUSH  DSP ASM-SINK ENC-PUSH
-   DATA-REG ASM-SINK ENC-PUSH  NDICT-REG ASM-SINK ENC-PUSH  CP-REG ASM-SINK ENC-PUSH ;
+   R11 ASM-SINK ENC-PUSH  NDICT-REG ASM-SINK ENC-PUSH  CP-REG ASM-SINK ENC-PUSH ;
 : CB-RESTORE-VM, ( -- )
    CP-REG ASM-SINK ENC-POP  NDICT-REG ASM-SINK ENC-POP  DATA-REG ASM-SINK ENC-POP
    DSP ASM-SINK ENC-POP  INDEX-REG ASM-SINK ENC-POP  RECORD-CLOSE, ;
@@ -1217,6 +1222,7 @@ $A0 constant CBT-ROW-CLAIM
 $A8 constant CBT-OWNER-CLAIM
 $B0 constant CBT-OUTER
 $B8 constant CBT-SELF
+$C0 constant CBT-HANDLER            \ the HND-CELL this entry replaced
 $C8 constant CBT-BYTES              \ entry rsp becomes 16-byte aligned
 CBT-BYTES 6 cells + constant CBT-LR  \ above the six saved VM registers
 16 constant CBT-STUB-BYTES
@@ -1256,6 +1262,8 @@ CBT-BYTES 6 cells + constant CBT-LR  \ above the six saved VM registers
 \ by X64BOOT:SIGNAL-STACK, and recorded in a 16-byte cell at the call's rsp.
 \ A caller row is entered by adding 4 to its owner, claim 2, and left by
 \ subtracting 4; its region is this thread's own, which CB-TLS-GET answers.
+\ HND-CELL holds 0 from before DATA loads, and the way out puts the caller's
+\ back, as at habu1.f BCALLBACK-THUNK.
 : CB-THUNK, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
@@ -1333,6 +1341,9 @@ CBT-BYTES 6 cells + constant CBT-LR  \ above the six saved VM registers
    R10 R11 CB-FRAME MEM-OFF ASM-SINK ENC-MOV-RM
    R10 RSP CBT-OUTER MEM-OFF ASM-SINK ENC-MOV-MR
    RSP R11 CB-FRAME MEM-OFF ASM-SINK ENC-MOV-MR
+   R10 R11 HND-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 RSP CBT-HANDLER MEM-OFF ASM-SINK ENC-MOV-MR
+   R10 ZERO-REG,  R10 R11 HND-CELL MEM-OFF ASM-SINK ENC-MOV-MR
    DSP R11 CB-XDS MEM-OFF ASM-SINK ENC-MOV-RM
    DATA-REG R11 ASM-SINK ENC-MOV-RR
    NDICT-REG R11 CB-NDICT MEM-OFF ASM-SINK ENC-MOV-RM
@@ -1360,6 +1371,8 @@ CBT-BYTES 6 cells + constant CBT-LR  \ above the six saved VM registers
    R10 CP-REG ASM-SINK ENC-CMP-RR  C-NE defined JCC,
    R10 RSP CBT-OUTER MEM-OFF ASM-SINK ENC-MOV-RM
    R10 R11 CB-FRAME MEM-OFF ASM-SINK ENC-MOV-MR
+   R10 RSP CBT-HANDLER MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 R11 HND-CELL MEM-OFF ASM-SINK ENC-MOV-MR
    R10 RSP CBT-OWNER-CLAIM MEM-OFF ASM-SINK ENC-MOV-RM
    R10 R10 ASM-SINK ENC-TEST-RR  C-E owner-kept JCC,
    R10 ZERO-REG,

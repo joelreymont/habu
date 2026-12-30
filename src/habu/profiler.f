@@ -216,7 +216,7 @@ target
 
 HB-TARGET-ARM64? 0= [if]
 \ THE RETURN ADDRESS on x86-64 of the word whose indexed unit pc lies in: at
-\ [rsp] in a unit with no frame record, at its first instruction, and where
+\ [rsp] in a unit with no frame record, up to and at its push rbp, and where
 \ pc leaves a closed record (a ret, a jump to a unit's start or a ret byte, a
 \ jump through a register right after a leave or pop rbp); at [rsp + 8] just
 \ past the push rbp; else at [rbp + 8]. A return address into a unit with no
@@ -224,6 +224,9 @@ HB-TARGET-ARM64? 0= [if]
 \ own is in the cell above it.
 CAST: N>U8S ( n -- ^u8 )
 $E5894855 constant RECORD-OPENS     \ push rbp; mov rbp, rsp, as a little-endian u32
+\ mov r11, r13; xor r13d, r13d, the six bytes linux-x86-64/rows.f CB-SAVE-VM,
+\ puts before its RECORD-OPENS, as a little-endian 48-bit value.
+$ED3145EB894D constant DATA-CLEARS
 
 : BYTE@ ( n -- n ) N>U8S c@ ;
 
@@ -256,17 +259,27 @@ $E5894855 constant RECORD-OPENS     \ push rbp; mov rbp, rsp, as a little-endian
    pc 1- BYTE@ {: c:n :}
    c $5D =  c $C9 = or ;
 
+\ The push rbp of entry e's frame record: the unit's first instruction, or
+\ the one after DATA-CLEARS; 0 when the unit opens none.
+: PUSH-AT ( n -- n )
+   ENT-START ENT-FIELD @ {: start:n :}
+   start N>U8S LE:U32@ RECORD-OPENS = if start exit then
+   start 6 + {: push:n :}
+   start N>CELL @ $FFFFFFFFFFFF and DATA-CLEARS =
+   push N>U8S LE:U32@ RECORD-OPENS =  and if push exit then
+   0 ;
+
 \ Whether entry e's unit opens a frame record.
-: RECORDED? ( n -- bool ) ENT-START ENT-FIELD @ N>U8S LE:U32@ RECORD-OPENS = ;
+: RECORDED? ( n -- bool ) PUSH-AT 0<> ;
 
 \ The cell holding the return address of the word pc lies in, in entry e's
 \ unit: 0 for [rsp], 1 for [rsp + 8], 2 for [rbp + 8].
 : LINK-CELL ( n n -- n )
    {: pc:n e:n :}
-   e RECORDED? 0= if 0 exit then
-   e ENT-START ENT-FIELD @ {: start:n :}
-   pc start = if 0 exit then
-   pc start 1+ = if 1 exit then
+   e PUSH-AT {: push:n :}
+   push 0= if 0 exit then
+   pc push <= if 0 exit then
+   pc push 1+ = if 1 exit then
    pc LEAVING? if 0 exit then
    2 ;
 

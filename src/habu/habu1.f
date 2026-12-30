@@ -2393,14 +2393,16 @@ private
 \ create window. DONE is release-published by STLR: it is the task's last write
 \ another thread reads, so an owner polling TASK:DONE? (an acquire load) sees
 \ the body's writes without joining. STLR takes no offset, so the status address
-\ is formed first, in x11.
+\ is formed first, in x11. x20 is 0 from before the frame's first store, C's x20
+\ reaching its slot through x10, so an overflow at a store reads as other code
+\ (crash.f C-CRASH-DATA>R24).
 : BTASK-ENTRY ( -- )
    LBL LBL {: entry:label done:label :}
    A entry ADR, A G-PUSH done B,
    entry LBL,
+   10 XREG-RBASE 0 ADDI,  XREG-RBASE 0 MOVZ,
    SP SP $A0 SUBI,
-   29 19 do i SP i 19 - cells STR, loop
-   XREG-RBASE 0 MOVZ,
+   29 19 do i dup XREG-RBASE = if drop 10 then SP i 19 - cells STR, loop
    29 SP $50 STR, 30 SP $58 STR,
    16 8 do i SP i 8 - cells $60 + ENC-STRD EMITW loop
    29 SP $50 ADDI,                         \ previous FP/LR form the C frame
@@ -2440,6 +2442,7 @@ $138 constant CBT-SLOT-CLAIM            \ 0 none, 1 the slot, 2 a caller count
 $140 constant CBT-OWNER-CLAIM           \ 1 when this entry claimed CB-OWNER
 $148 constant CBT-OUTER                 \ the CB-FRAME this entry replaced
 $150 constant CBT-SLOT
+$158 constant CBT-HANDLER               \ the HND-CELL this entry replaced
 $160 constant CBT-BYTES                 \ sp stays 16-byte aligned
 $50 constant CBT-FP                     \ C's x29
 $58 constant CBT-LR                     \ C's x30
@@ -2475,7 +2478,11 @@ $58 constant CBT-LR                     \ C's x30
 \ entry can be on one (an owner already its own means a registered thread), so
 \ it queries before the branch and carves one below the frame when none is
 \ registered; a 16-byte cell at the branch's sp records that, so the way out
-\ gives the band back before reading the frame.
+\ gives the band back before reading the frame. x20 is 0 from before the frame's
+\ first store until DATA loads, as at BTASK-ENTRY.
+\ HND-CELL holds 0 from before DATA loads, so the dispatch's catch links to no
+\ frame below this C entry, and the way out puts the caller's back: an overflow
+\ before that catch ends the process with its record.
 : BCALLBACK-THUNK ( -- )
    LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL
    LBL LBL LBL LBL
@@ -2484,10 +2491,10 @@ $58 constant CBT-LR                     \ C's x30
       unbound:label owner-busy:label no-frame:label no-xt:label
       defined:label signal-had:label signal-kept:label caller-slot:label
       region-found:label caller-leave:label no-region:label :}
+   10 XREG-RBASE 0 ADDI,  XREG-RBASE 0 MOVZ,
    SP SP CBT-BYTES SUBI,
    \ C's callee-saved set is saved and restored in this body.
-   29 19 do i SP i 19 - cells STR, loop
-   XREG-RBASE 0 MOVZ,
+   29 19 do i dup XREG-RBASE = if drop 10 then SP i 19 - cells STR, loop
    29 SP CBT-FP STR, 30 SP CBT-LR STR,
    16 8 do i SP i 8 - cells $60 + ENC-STRD EMITW loop
    29 SP CBT-FP ADDI,                                  \ previous FP/LR form the C frame
@@ -2539,6 +2546,8 @@ $58 constant CBT-LR                     \ C's x30
    13 no-xt CBZ,
    12 14 CB-FRAME LDR,  12 SP CBT-OUTER STR,
    12 SP CBT-MARSHAL ADDI,  12 14 CB-FRAME STR,
+   12 14 HND-CELL LDR,  12 SP CBT-HANDLER STR,
+   12 0 MOVZ,  12 14 HND-CELL STR,
    XDS 15 0 ADDI,
    XREG-RBASE 14 0 ADDI,
    DBASE 14 CB-DBASE LDR,
@@ -2562,6 +2571,7 @@ $58 constant CBT-LR                     \ C's x30
    12 14 CB-NDICT LDR,  12 NDICT CMP,  C-NE defined BCOND,
    12 14 CB-CP LDR,  12 CP CMP,  C-NE defined BCOND,
    12 SP CBT-OUTER LDR,  12 14 CB-FRAME STR,
+   12 SP CBT-HANDLER LDR,  12 14 HND-CELL STR,
    10 0 MOVZ,
    12 SP CBT-OWNER-CLAIM LDR,  12 owner-kept CBZ,
       13 CB-OWNER MOVZ,  13 14 13 ADD,  10 13 STLR,

@@ -2470,11 +2470,23 @@ answers alike.
   word; a task ends with 110 recorded while the others run, and an uncaught one
   exits 110. A fault in C code, a jump made inside a foreign call and a
   second fault while one is delivered still dump the registers and die by the
-  signal; a stack guard keeps its named exit 102. The throw recovers the
-  thread, not the memory: a stray store into mapped memory does not fault and
-  stays written. A fault unwinds past any lock or guard a word holds without
-  `finally`, so a word that holds one across loads or stores releases it in
-  `finally`. `src/habu/crash.f` states the cases in order.
+  signal. A stack overflow in Habu code is a throw too: an overflow of the
+  data, return, loop or machine stack writes its record, such as
+  `error[E-STACK-BOUNDS]: the data stack ran past its bounds` with note `in`
+  and its help, and throws `EXIT-STATUS:STACK-BOUNDS`, 102, on its thread,
+  where a `catch` or the task's join answers it and `REASON:TEXT$` of 102
+  answers the stack, the address and the word. An overflow in C code, a
+  machine-stack overflow while a fault is delivered, one on a thread with no
+  catch frame, such as a stripped program's `MAIN` with none, one in a
+  callback before its dispatch's catch, which reaches no catch of its
+  caller's, and a machine-stack overflow on Windows keep the record and exit
+  102. The throw recovers the thread, not the memory: a stray store into
+  mapped memory does not fault and stays written. A fault is thrown from a
+  load, a store or a jump and an overflow from any push or call, so a lock
+  or guard taken without `finally` stays taken after either and the
+  half-done work of the word that faulted stays half done: a word that holds
+  a lock or guard releases it in `finally`. `src/habu/crash.f` states the
+  cases in order.
 - **`die` consumes a real message and code**, `( str n -- )`, never `0 0`
   as a fake string; model exits as no-return only at certified wrappers.
 - **`die` writes its message as one line**: the span and then exactly one

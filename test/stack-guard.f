@@ -1,5 +1,5 @@
 \ The guard-page contract itself: filling a guarded stack to its real
-\ capacity, the three named overflow faults, and a task's own guarded stack.
+\ capacity and the three named overflow faults.
 require test/engine-stack-lifecycle-lib.f
 require src/lib/test/assert.f
 
@@ -44,22 +44,11 @@ create LIT-SRC LIT-SRC-CAP allot
    s" : Z ( -- ) 1 0 do recurse loop ; Z"
    REJECTED-LOOP ;
 
-\ src/lib/task.f PREPARE gives each task guarded stacks (TASK-STACK-BYTES rounds
-\ up to whole guard pages). A task's overflow faults like the main thread's and
-\ the crash handler's exit_group ends the process: exit 102, no per-task exit.
-\ TASK:ACTIVATE needs a zero-effect quotation, so a zero-arg starter seeds the
-\ ( n -- ) overflow word.
-: TASK-OVERFLOW ( -- )
-   s" a task that overflows its own data stack exits 102 (data)" T-LABEL
-   s" require src/lib/task.f require src/lib/test/wait.f : X ( n -- ) begin dup recurse again ; : X0 ( -- ) 0 X ; TASK:MIN-STACK TASK:TASK WORKER : GO ( -- ) ['] X0 WORKER TASK:ACTIVATE [: WORKER TASK:DONE? ;] TEST-WAIT:POLL ; GO"
-   REJECTED-DATA ;
-
 public
 : RUN-GUARD ( -- )
    T-RESET
    PAGE-CAPACITY
    OVERFLOW-NAMES
-   TASK-OVERFLOW
    T-REPORT ;
 
 ;package

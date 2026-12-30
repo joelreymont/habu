@@ -1482,8 +1482,8 @@ only the main thread runs main-region code, since another thread entering a
 callback bound to the main region dies in the thunk, on the owner another
 thread holds (CB-OWNER-BUSY) or on a region with no foreign call open
 (CB-NO-FRAME) (`BCB-ENTER src/habu/habu1.f:2233-2261`,
-`region-found src/habu/habu1.f:2521-2534`,
-`CB-OWNER-BUSY$ src/habu/habu1.f:2606-2608`; the ffi-callback suite's
+`region-found src/habu/habu1.f:2528-2541`,
+`CB-OWNER-BUSY$ src/habu/habu1.f:2616-2618`; the ffi-callback suite's
 `SLEEPING test/ffi-callback-child.f:40-44` and
 `OUTSIDE test/ffi-callback-child.f:34-38` cases show both). The header says
 why one atomic step per CAS, store or load is sound on arm64 and x86-64. Left
