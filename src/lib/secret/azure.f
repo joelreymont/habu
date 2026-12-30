@@ -6,29 +6,32 @@
 \ throws E-ACCESS for ERASE. An account that is not 1 to 127 letters, digits
 \ or hyphens, Key Vault's secret names, is E-CONFIG before any request, and
 \ so is a value to write that is not UTF-8, which a vault secret cannot hold.
-\ The first value read for an item is held and served from memory after, so
-\ a secret rotated elsewhere takes effect at the next restart; a miss or a
+\ A value read is held and served from memory for AZURE-HOLD-MS. The first
+\ read after that asks the vault again, while others are served the held
+\ value, so a secret rotated in the vault takes effect without a restart: a
+\ found value takes the held one's place, a miss drops it, and a failure,
+\ logged, leaves it served as long again. For an item not held, a miss or a
 \ failure holds nothing, so the next read asks again. Each request takes
 \ BEARER:IDENTITY-TOKEN's token for the vault from the metadata service at
 \ the bound origin and sends it as Bearer on a handle of its own. A read
 \ GETs <vault>/secrets/<account>?api-version=7.4: a 200's "value" string is
 \ appended unless it holds a lone surrogate escape, a 404 is a miss. A write
 \ PUTs there {"value":"<value>"} as application/json: a 200 holds the value
-\ written, replacing a held one; any other answer leaves the held value,
-\ though the vault may have stored a write whose answer was lost. Two writes
-\ of one item at once leave either's value held. For either, a lost transfer
-\ or a status a retry may change is E-UNAVAILABLE, and anything else
-\ E-ACCESS, each logged once tagged secret. The token's E-TRANSFER and
-\ E-UNAVAILABLE are E-UNAVAILABLE, its E-REJECTED and E-RESPONSE E-ACCESS,
-\ which BEARER logged.
+\ written in place of a held one, and the answer to a read begun before then
+\ never replaces it; any other answer leaves the held value, though the vault
+\ may have stored a write whose answer was lost. Two writes of one item at
+\ once leave either's value held. For either, a lost transfer or a status a
+\ retry may change is E-UNAVAILABLE, and anything else E-ACCESS, each logged
+\ once tagged secret. The token's E-TRANSFER and E-UNAVAILABLE are
+\ E-UNAVAILABLE, its E-REJECTED and E-RESPONSE E-ACCESS, which BEARER logged.
 \ Contract: src/lib/secret.f. The vault URL is an origin alone, https or http
 \ to a loopback IP literal, one trailing `/` allowed; the metadata origin is
 \ an origin alone.
 \ STORAGE CLASS. PROCESS-WIDE, held for the process's life: each bound
 \ service's vault, its URL, service and metadata origin written by AZURE-BIND
 \ before use; under AZURE-LOCK, the table of them and each one's held items,
-\ a found or written item's account and value; AZURE-TIMEOUT-MS, set at load
-\ and changed only by tests.
+\ a found or written item's account, value and the time its hold runs from;
+\ AZURE-TIMEOUT-MS and AZURE-HOLD-MS, set at load and changed only by tests.
 \ CALLER-OWNED: each request's staging vector, holding the token's line, the
 \ URL and the answer, a read's fetched copy and a write's body, each over
 \ HEAP:WIPING and deleted whatever the request does, its CURL handle, a
@@ -43,6 +46,7 @@ require src/lib/log.f
 require src/lib/heap.f
 require src/lib/string.f
 require src/lib/task.f
+require src/lib/time.f
 require src/lib/vector.f
 require src/lib/json/read.f
 require src/lib/json/write.f
@@ -54,15 +58,27 @@ private
 127 constant AZURE-NAME-MAX         \ Key Vault's longest secret name
 variable AZURE-TIMEOUT-MS           \ protective: the bound on one vault answer
 10000 AZURE-TIMEOUT-MS !
+variable AZURE-HOLD-MS              \ how long a value is served before the vault is asked again
+300000 AZURE-HOLD-MS !
 $40000 constant AZURE-ANSWER-CAP    \ protective: a 25 KB value as \u00XX escapes fits
 HEAP AZURE-CURSOR JSON:cursor
 HEAP AZURE-WRITER JSON:writer
 
-\ A held item, each vector its own.
+\ A held item, each vector its own, and the TIME:MONO-NS its hold runs from:
+\ when its value was held or, if later, when a read last asked for it again.
 STRUCTURE azure-item DERIVE addr
    FIELD account ^VEC:vector<u8>
    FIELD value ^VEC:vector<u8>
+   FIELD asked n
 ;STRUCTURE
+
+\ What a read finds of an item: a value in its time, which it is given, none,
+\ or one past its time, which this read marked at the instant and asks again.
+ENUM azure-found
+   VARIANT served ;VARIANT
+   VARIANT absent ;VARIANT
+   VARIANT due FIELD at n ;VARIANT
+;ENUM
 
 \ A bound service's vault; its items are searched in order, as a store serves
 \ a handful.
@@ -279,7 +295,8 @@ AZURE-LOCK TASK:FACILITY-INIT
    {: copy:^ :}
    items VEC:PUSH {: item:^ :}
    account item AZURE-ITEM-ACCOUNT !
-   copy item AZURE-ITEM-VALUE ! ;
+   copy item AZURE-ITEM-VALUE !
+   TIME:MONO-NS item AZURE-ITEM-ASKED ! ;
 
 
 \ Holds the fetched value unless another task held the item meanwhile;
@@ -298,6 +315,85 @@ AZURE-LOCK TASK:FACILITY-INIT
    vault name got AZURE-STAGED 0= if false exit then
    [: vault name got dest AZURE-KEEP ;] AZURE-LOCKED
    true ;
+
+
+\ What the read finds of the item, its held value appended to dest unless it
+\ is due.
+: AZURE-LOOK ( ^azure-vault str ^VEC:vector<u8> -- azure-found )
+   {: vault:^ name:str dest:^ :}
+   vault name AZURE-FIND {: k:n :}
+   k 0 < if construct azure-found absent exit then
+   vault AZURE-VAULT-ITEMS @ k VEC:AT AZURE-ITEM-ASKED {: asked:^ :}
+   asked @ TIME:ELAPSED-MS AZURE-HOLD-MS @ < if
+      vault name dest AZURE-SERVED? drop construct azure-found served exit
+   then
+   TIME:MONO-NS dup asked !  construct azure-found due ;
+
+
+\ Holds the value for the item, in place of a held one; the copy comes first,
+\ so a failed one leaves the held value.
+: AZURE-REPLACE ( ^azure-vault str str -- )
+   {: vault:^ name:str value:str :}
+   vault name AZURE-FIND {: k:n :}
+   k 0 < if vault name value AZURE-HOLD exit then
+   value HEAP:WIPING AZURE-COPY {: copy:^ :}
+   vault AZURE-VAULT-ITEMS @ k VEC:AT {: item:^ :}
+   item AZURE-ITEM-VALUE @ VEC:DELETE  copy item AZURE-ITEM-VALUE !
+   TIME:MONO-NS item AZURE-ITEM-ASKED ! ;
+
+
+\ The held item at the index let go, the last one taking its place.
+: AZURE-DROP ( ^azure-vault n -- )
+   {: vault:^ k:n :}
+   vault AZURE-VAULT-ITEMS @ {: items:^ :}
+   items k VEC:AT {: item:^ :}
+   item AZURE-ITEM-ACCOUNT @ VEC:DELETE  item AZURE-ITEM-VALUE @ VEC:DELETE
+   items VEC:COUNT 1- {: end:n :}
+   items end VEC:AT {: last:^ :}
+   last AZURE-ITEM-ACCOUNT @ item AZURE-ITEM-ACCOUNT !
+   last AZURE-ITEM-VALUE @ item AZURE-ITEM-VALUE !
+   last AZURE-ITEM-ASKED @ item AZURE-ITEM-ASKED !
+   items end VEC:RESIZE-N ;
+
+
+\ Takes the vault's answer for the item asked for again at the instant, found
+\ with the value or a miss, unless it was written or asked for again since.
+: AZURE-RENEW ( ^azure-vault str n bool str -- )
+   {: vault:^ name:str at:n found:bool value:str :}
+   vault name AZURE-FIND {: k:n :}
+   k 0 < if exit then
+   vault AZURE-VAULT-ITEMS @ k VEC:AT AZURE-ITEM-ASKED @ at <> if exit then
+   found if vault name value AZURE-REPLACE else vault k AZURE-DROP then ;
+
+
+\ Whether the code is the request's failure, which its thrower logged and
+\ which leaves a held value served.
+: AZURE-FAILED? ( n -- bool ) dup E-UNAVAILABLE = swap E-ACCESS = or ;
+
+
+\ Asks the vault again for the item marked at the instant, and appends the
+\ value held then; the request's failure is thrown only when none is.
+: AZURE-ASK-AGAIN ( ^azure-vault str n ^VEC:vector<u8> ^VEC:vector<u8> -- bool )
+   {: vault:^ name:str at:n got:^ dest:^ :}
+   [: vault name got AZURE-STAGED ;] catch {: found code:n :}
+   code 0= if found {: hit:bool :}
+      [: vault name at hit got VEC:BYTES AZURE-RENEW ;] AZURE-LOCKED
+   else
+      code AZURE-FAILED? 0= if code throw then
+   then
+   [: vault name dest AZURE-SERVED? ;] AZURE-LOCKED
+   dup code 0= or 0= if code throw then ;
+
+
+\ Appends the item's value to dest, held or asked of the vault, got staging
+\ its answer; false for a miss.
+: AZURE-SERVE ( ^azure-vault str ^VEC:vector<u8> ^VEC:vector<u8> -- bool )
+   {: vault:^ name:str got:^ dest:^ :}
+   [: vault name dest AZURE-LOOK ;] AZURE-LOCKED MATCH azure-found
+      served OF true ENDOF
+      absent OF vault name got dest AZURE-ASKED ENDOF
+      due OF {: at:n :} vault name at got dest AZURE-ASK-AGAIN ENDOF
+   ;MATCH ;
 
 
 \ The index of the vault bound for the service, or -1.
@@ -328,10 +424,8 @@ AZURE-LOCK TASK:FACILITY-INIT
 : AZURE-READ ( str str ^VEC:vector<u8> -- bool )
    {: svc:str name:str dest:^ :}
    svc name AZURE-SERVING {: vault:^ :}
-   [: vault name dest AZURE-SERVED? ;] AZURE-LOCKED
-   if true exit then
    HEAP:WIPING 0 [type] u8 VEC:NEW {: got:^ :}
-   [: vault name got dest AZURE-ASKED ;] [: got VEC:DELETE ;] finally ;
+   [: vault name got dest AZURE-SERVE ;] [: got VEC:DELETE ;] finally ;
 
 
 \ Key Vault's set-secret body, the value escaped.
@@ -402,16 +496,6 @@ AZURE-LOCK TASK:FACILITY-INIT
    HEAP:WIPING 0 [type] u8 VEC:NEW {: body:^ :}
    [: value body AZURE-BODY  vault name body AZURE-STAGED-PUT ;]
    [: body VEC:DELETE ;] finally ;
-
-
-\ The copy comes first, so a failed one leaves the held value.
-: AZURE-REPLACE ( ^azure-vault str str -- )
-   {: vault:^ name:str value:str :}
-   vault name AZURE-FIND {: k:n :}
-   k 0 < if vault name value AZURE-HOLD exit then
-   value HEAP:WIPING AZURE-COPY {: copy:^ :}
-   vault AZURE-VAULT-ITEMS @ k VEC:AT AZURE-ITEM-VALUE {: cell:^ :}
-   cell @ VEC:DELETE  copy cell ! ;
 
 
 : AZURE-HOLD-WRITTEN ( ^azure-vault str str -- )

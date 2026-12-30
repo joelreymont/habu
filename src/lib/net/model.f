@@ -1819,10 +1819,10 @@ public
 \ call then goes on by itself. A key the provider does not know (coded
 \ invalid_api_key, or a 401 with no code) is not sent again: after its rest
 \ the call reads the store's item, 1 s apart, then doubling up to the ms, and
-\ is sent again once that is another key or cannot be read. Under a store
-\ that gives one value for the process's life (a systemd unit's credentials
-\ under SECRET:DIR-BIND, SECRET:AZURE-BIND's held item) such a call waits
-\ until the program starts again.
+\ is sent again once that is another key or cannot be read.
+\ Under a store that gives one value for the process's life (a systemd unit's
+\ credentials under SECRET:DIR-BIND) such a call waits until the program
+\ starts again.
 \ A stop or CANCEL during it ends the call E-CANCELLED. 0, OPEN's, is off;
 \ below 0 is E-CONFIG.
 : RESEND-WAIT! ( n ^call -- )

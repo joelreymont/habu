@@ -6,12 +6,18 @@
 \ vault route answers 401 unless that token comes as Bearer with api-version
 \ 7.4, then a GET by account, a PUT, also 401 unless it is application/json,
 \ with the status the case sets, a 200 echoing its body. Each case that
-\ expects a request reads an account no earlier read found. While the tasks
+\ expects a request reads an account no earlier read found, or one whose
+\ held value's time is over. While the tasks
 \ read, the vault route holds each answer until two vault requests have been
 \ in flight at once, so tasks that never overlap hang there. Fails on: a
 \ metadata origin with a trailing `/` bound; a vault URL with a trailing `/`
 \ rejected; a value with JSON escapes read wrong or not after the vector's
 \ bytes; a found item read again sending a request or answering other bytes;
+\ a value replaced in the vault not served by the first read after the held
+\ one's time, or a read made meanwhile not served the held one; the vault
+\ failing then not leaving the held value, or asked again within its time; a
+\ miss then leaving it held, or changing another item; a value written
+\ meanwhile replaced by the vault's older answer;
 \ a 404 not a miss, changing the vector or not asked again; a 403, or a
 \ metadata 400 during a read, not E-ACCESS; a 503, or a metadata 410 during
 \ a read, not E-UNAVAILABLE; another service, an account with `/` or of 128
@@ -45,6 +51,7 @@ require src/lib/fmt.f
 require src/lib/heap.f
 require src/lib/string.f
 require src/lib/task.f
+require src/lib/time.f
 require src/lib/vector.f
 require src/lib/net/http.f
 require src/lib/net/http-arena.f
@@ -54,10 +61,18 @@ require src/lib/reason.f
 require src/lib/json/read.f
 require src/lib/adt/result.f
 
-\ White-box: reopens SECRET to lift its bound on a vault answer and to read
-\ the most bytes of one it reads.
+\ White-box: reopens SECRET to lift its bounds on a vault answer and on a held
+\ value's time, to end that time and to read the most bytes of an answer it
+\ reads.
 package SECRET
-: SECRET-AZURE-TEST:NO-BOUND ( -- ) $7FFFFFFF AZURE-TIMEOUT-MS ! ;
+: SECRET-AZURE-TEST:NO-BOUND ( -- )
+   $7FFFFFFF AZURE-TIMEOUT-MS !  $7FFFFFFF AZURE-HOLD-MS ! ;
+
+\ The time of each value held for the service is over.
+: SECRET-AZURE-TEST:AGED ( str -- )
+   AZURE-BOUND AZURE-VAULT-ITEMS @ {: items:^ :}
+   TIME:MONO-NS AZURE-HOLD-MS @ TIME:NS-PER-MS * - {: at:n :}
+   items VEC:COUNT 0 ?do at items i VEC:AT AZURE-ITEM-ASKED ! loop ;
 : SECRET-AZURE-TEST:ANSWER-CAP ( -- n ) AZURE-ANSWER-CAP ;
 ;package
 
@@ -82,6 +97,10 @@ variable IMDS-STATUS                \ the metadata route's status for a good ask
 variable IMDS-MALFORMED             \ nonzero: the metadata route's 200 is malformed
 variable PUT-STATUS                 \ the vault route's status for a good PUT; 0 cuts its answer
 TYPED-VARIABLE PUT-VEC ^VEC:vector<u8>   \ the last body a PUT answered 200 had
+variable ROTATED                    \ nonzero: the account rotated has its new value
+variable ROTATED-STATUS             \ the vault route's status for a GET of rotated
+TYPED-VARIABLE MEANWHILE [ -- ]     \ run once, before such a GET is answered
+TYPED-VARIABLE SEEN-VEC ^VEC:vector<u8>  \ what a read made meanwhile appended
 variable IN-FLIGHT                  \ vault requests being answered
 variable PEAK                       \ the most IN-FLIGHT has been
 variable HOLDING                    \ nonzero: the vault route holds answers
@@ -167,7 +186,8 @@ TASK:MIN-STACK TASK:TASK READER-7
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW OUT-VEC !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ORIGIN-VEC !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PUT-VEC !
-   200 PUT-STATUS !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW SEEN-VEC !
+   200 PUT-STATUS !  200 ROTATED-STATUS !  0 ROTATED !  [: ;] MEANWHILE !
    200 IMDS-STATUS !  0 IMDS-MALFORMED !  0 ASKS ! ;
 
 
@@ -255,8 +275,17 @@ TASK:MIN-STACK TASK:TASK READER-7
    then
    false ;
 
+: ROTATED-ANSWER ( HTTP:response -- )
+   {: answer:HTTP:response :}
+   MEANWHILE @ [: ;] MEANWHILE !  execute
+   ROTATED-STATUS @ 200 <> if answer ROTATED-STATUS @ HTTP:STATUS! exit then
+   answer
+   ROTATED @ if S\" {\"value\":\"new\"}" else S\" {\"value\":\"old\"}" then
+   HTTP:BODY! ;
+
 : ITEM ( str HTTP:response -- )
    {: name:str answer:HTTP:response :}
+   name s" rotated" STR:= if answer ROTATED-ANSWER exit then
    name FIXED {: fixed:str found:bool :}
    found if answer fixed HTTP:BODY! exit then
    name answer BUILT if exit then
@@ -359,6 +388,10 @@ TASK:MIN-STACK TASK:TASK READER-7
    [: SERVICE$ account OUT SECRET:READ drop ;] code TTHROWSQ ;
 
 
+: WRITES ( str str -- )
+   {: account:str value:str :}
+   SERVICE$ account value SECRET:WRITE ;
+
 : TEST-READS ( -- )
    s" a metadata origin with a trailing / is E-CONFIG" T-LABEL
    ORIGIN$ OUT VEC:APPEND  s" /" OUT VEC:APPEND
@@ -383,10 +416,6 @@ TASK:MIN-STACK TASK:TASK READER-7
    s" token-rejected" SECRET:E-ACCESS READS-ITEM
    200 IMDS-STATUS ! ;
 
-
-: WRITES ( str str -- )
-   {: account:str value:str :}
-   SERVICE$ account value SECRET:WRITE ;
 
 : WRITES-ITEM ( str str n -- )
    {: account:str value:str code:n :}
@@ -433,6 +462,43 @@ TASK:MIN-STACK TASK:TASK READER-7
    ASKS @ {: asked:n :}
    SERVICE$ s" missing" OUT SECRET:READ TFALSE
    ASKS @ asked 2 + T= ;
+
+
+\ The quotation runs once, before the next GET of rotated is answered.
+: DURING ( [ -- ] -- ) MEANWHILE ! ;
+
+: TEST-ROTATED ( -- )
+   s" a value replaced in the vault is served once the held one's time is over" T-LABEL
+   s" rotated" s" old" FOUND
+   1 ROTATED !  s" rotated" s" old" FOUND
+   s" a read meanwhile is served the held value" T-LABEL
+   [: SERVICE$ s" rotated" SEEN-VEC @ SECRET:READ drop ;] DURING
+   SERVICE$ AGED  s" rotated" s" new" FOUND
+   SEEN-VEC @ VEC:BYTES s" old" T$= ;
+
+: TEST-ROTATED-FAULTS ( -- )
+   s" the vault failing then leaves the held value for its time again" T-LABEL
+   503 ROTATED-STATUS !  SERVICE$ AGED  s" rotated" s" new" FOUND
+   403 ROTATED-STATUS !  SERVICE$ AGED  s" rotated" s" new" FOUND
+   ASKS @ {: seen:n :}
+   s" rotated" s" new" FOUND  ASKS @ seen T=
+   200 ROTATED-STATUS ! ;
+
+: TEST-ROTATED-WRITE ( -- )
+   s" a value written meanwhile stays, the vault's older answer dropped" T-LABEL
+   [: SERVICE$ s" rotated" s" written" SECRET:WRITE ;] DURING
+   SERVICE$ AGED
+   s" rotated" s" written" FOUND  s" rotated" s" written" FOUND ;
+
+: TEST-ROTATED-MISS ( -- )
+   s" a miss then drops the held value and leaves the others" T-LABEL
+   404 ROTATED-STATUS !  SERVICE$ AGED  s" after" WRITTEN$ WRITES
+   SERVICE$ s" rotated" OUT SECRET:READ TFALSE
+   s" escaped" s\" a\"b\\c\xC3\xA9/d" FOUND
+   ASKS @ {: seen:n :}
+   s" escaped" s\" a\"b\\c\xC3\xA9/d" FOUND  s" after" WRITTEN$ FOUND
+   ASKS @ seen T=
+   200 ROTATED-STATUS !  0 ROTATED !  s" rotated" s" old" FOUND ;
 
 
 \ Reading the account is E-ACCESS, which carries the JSON fault's text; that
@@ -634,7 +700,9 @@ TYPED-VARIABLE KEPT-ERASE [ str str -- bool ]
 
 
 : CASES ( -- )
-   SERVE TEST-READS TEST-HELD TEST-WRITES TEST-WRITE-FAULTS
+   SERVE TEST-READS TEST-HELD
+   TEST-ROTATED TEST-ROTATED-FAULTS TEST-ROTATED-WRITE TEST-ROTATED-MISS
+   TEST-WRITES TEST-WRITE-FAULTS
    TEST-HIDDEN TEST-ANSWERS TEST-VALUES TEST-REJECTIONS TEST-TASKS
    TEST-SERVICES TEST-KEPT ;
 
@@ -648,6 +716,7 @@ TYPED-VARIABLE KEPT-ERASE [ str str -- bool ]
    s" PUT" s" /secrets/{name}" [: PUT-ROUTE ;] HTTP:ROUTE
    [: CASES ;] [: HTTP:STOP ;] finally
    OUT VEC:DELETE ORIGIN-VEC @ VEC:DELETE PUT-OUT VEC:DELETE
+   SEEN-VEC @ VEC:DELETE
    T-REPORT ;
 TEST-MAIN
 ;package
