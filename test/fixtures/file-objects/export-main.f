@@ -27,5 +27,3 @@ undefine KEPT
 ;package
 
 undefine FILE-OBJECTS-EXP:GONE
-
-: MAIN ( -- ) ;

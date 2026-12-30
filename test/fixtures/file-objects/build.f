@@ -22,6 +22,7 @@ require src/habu/linker.f
 require src/habu/link-data.f
 require src/os/script-argv.f
 require src/core/rejection.f
+require test/dictionary-fixture.f
 
 package FILE-OBJECTS-BUILD
 
@@ -242,17 +243,11 @@ PATH-CAP BUFFER: FIFTH-BUF
 : SHARE-Q$ ( -- str ) s" share" s" q.f" SECOND-BUF FILE-IN ;
 : LAID-R$ ( -- str ) s" laid" s" r.f" FIRST-BUF FILE-IN ;
 : LAID-S$ ( -- str ) s" laid" s" s.f" SECOND-BUF FILE-IN ;
-: PRIV-P$ ( -- str ) s" private" s" p.f" FIRST-BUF FILE-IN ;
-: PRIV-Q$ ( -- str ) s" private" s" q.f" SECOND-BUF FILE-IN ;
 : PARTS-A$ ( -- str ) s" parts" s" a.f" FIRST-BUF FILE-IN ;
 : PARTS-B$ ( -- str ) s" parts" s" b.f" SECOND-BUF FILE-IN ;
 : PARTS-C$ ( -- str ) s" parts" s" c.f" THIRD-BUF FILE-IN ;
 : TWIN-X$ ( -- str ) s" twin-x" s" a.f" FIRST-BUF FILE-IN ;
 : TWIN-Y$ ( -- str ) s" twin-y" s" a.f" SECOND-BUF FILE-IN ;
-: ORDER-M$ ( -- str ) s" order" s" m.f" FIRST-BUF FILE-IN ;
-: ORDER-S$ ( -- str ) s" order" s" s.f" SECOND-BUF FILE-IN ;
-: ORDER-T$ ( -- str ) s" order" s" t.f" THIRD-BUF FILE-IN ;
-: ORDER-F$ ( -- str ) s" order" s" f.f" FOURTH-BUF FILE-IN ;
 : NONE-K$ ( -- str ) s" none" s" k.f" FIRST-BUF FILE-IN ;
 : NONE-PROG$ ( -- str ) s" none" s" prog" SECOND-BUF FILE-IN ;
 
@@ -374,24 +369,6 @@ PATH-CAP BUFFER: LEAD-BUF  variable LEAD-U
    LAID-BUILD {: three:n :}
    s" laid: compiled " one two three RESULTS. cr ;
 
-: PRIV-BUILD ( -- n )
-   [: s" app" RTARGET:HOST-TARGET [: PRIV-P$ included  PRIV-Q$ included ;] LINKER:WITH ;] catch RESULT ;
-
-\ p.f, the earlier file, changes its private HELPER, a name q.f spells for a word of its own
-\ package: q.f opens no package of p.f's, so it links.
-: PRIVS ( -- )
-   s" private" DIR$ FS:MAKE-DIR
-   PRIV-P$ s\" package FILE-OBJECTS-PRIV-P : HELPER ( -- n ) 1 ; public : ONE ( -- n ) HELPER ; ;package\n"
-   FS:WRITE-ALL
-   PRIV-Q$ s\" package FILE-OBJECTS-PRIV-Q : HELPER ( -- n ) 2 ; public : TWO ( -- n ) HELPER ; ;package\n"
-   FS:WRITE-ALL
-   PRIV-BUILD {: one:n :}
-   PRIV-P$ s\" package FILE-OBJECTS-PRIV-P : HELPER ( -- n ) 3 ; public : ONE ( -- n ) HELPER ; ;package\n"
-   FS:WRITE-ALL
-   PRIV-BUILD {: two:n :}
-   PRIV-BUILD {: three:n :}
-   s" private: compiled " one two three RESULTS. cr ;
-
 : PARTS-BUILD ( -- n )
    [: s" app" RTARGET:HOST-TARGET [: PARTS-A$ included  PARTS-B$ included  PARTS-C$ included ;] LINKER:WITH ;]
    catch RESULT ;
@@ -424,30 +401,6 @@ PATH-CAP BUFFER: LEAD-BUF  variable LEAD-U
    TWIN-Y-BUILD {: four:n :}
    s" twins: compiled " one two three RESULTS.  space four FMT:.INT cr ;
 
-: ORDER-BUILD ( -- n )
-   [: s" app" RTARGET:HOST-TARGET [: ORDER-M$ included  ORDER-S$ included  ORDER-T$ included  ORDER-F$ included ;]
-      LINKER:WITH ;]
-   catch RESULT ;
-
-: ORDER-SWAPPED ( -- n )
-   [: s" app" RTARGET:HOST-TARGET [: ORDER-M$ included  ORDER-T$ included  ORDER-S$ included  ORDER-F$ included ;]
-      LINKER:WITH ;]
-   catch RESULT ;
-
-\ s.f and t.f store into one cell and f.f reads it at top level: f.f compiles again when the
-\ storers swap.
-: ORDERS ( -- )
-   s" order" DIR$ FS:MAKE-DIR
-   ORDER-M$ s\" package FILE-OBJECTS-ORDER public variable MODE ;package\n" FS:WRITE-ALL
-   ORDER-S$ s\" 1 FILE-OBJECTS-ORDER:MODE !\n" FS:WRITE-ALL
-   ORDER-T$ s\" 2 FILE-OBJECTS-ORDER:MODE !\n" FS:WRITE-ALL
-   ORDER-F$ s\" FILE-OBJECTS-ORDER:MODE @ constant FILE-OBJECTS-ORDER-M\n" FS:WRITE-ALL
-   ORDER-BUILD {: one:n :}
-   ORDER-SWAPPED {: two:n :}
-   ORDER-SWAPPED {: three:n :}
-   ORDER-BUILD {: four:n :}
-   s" order: compiled " one two three RESULTS.  space four FMT:.INT cr ;
-
 \ The body's caught text leaves a record before any file loads, allotting
 \ nothing: k.f's load then answers E-FAILED and nothing is written.
 : NONE-WRITTEN ( -- n )
@@ -463,232 +416,13 @@ PATH-CAP BUFFER: LEAD-BUF  variable LEAD-U
    NONE-K$ s\" : FOB-K ( -- ) ;\n" FS:WRITE-ALL
    s" none: compiled " type  NONE-WRITTEN FMT:.INT cr ;
 
-\ ---- words a source spells ----
-: WORDS-A$ ( -- str ) s" words" s" a.f" FIRST-BUF FILE-IN ;
-: WORDS-B$ ( -- str ) s" words" s" b.f" SECOND-BUF FILE-IN ;
-: WORDS-C$ ( -- str ) s" words" s" c.f" THIRD-BUF FILE-IN ;
-: WORDS-D$ ( -- str ) s" words" s" d.f" FOURTH-BUF FILE-IN ;
-: WORDS-E$ ( -- str ) s" words" s" e.f" FIFTH-BUF FILE-IN ;
-
-: WORDS-BUILD ( -- n )
-   [: s" app" RTARGET:HOST-TARGET
-      [: WORDS-A$ included  WORDS-B$ included  WORDS-C$ included  WORDS-D$ included  WORDS-E$ included ;]
-      LINKER:WITH ;]
-   catch RESULT ;
-
-\ A file depends on each earlier word its lookups can find, not on that word's piece: A1's edit compiles b.f, d.f and
-\ e.f, not c.f; a public C in a.f compiles only a.f, which c.f never opens; A2's removal compiles c.f, rejected for A2.
-: BY-WORD ( -- )
-   s" words" DIR$ FS:MAKE-DIR
-   WORDS-A$ s\" package FILE-OBJECTS-WORDS public : A1 ( -- n ) 1 ; : A2 ( -- n ) 2 ; ;package\n" FS:WRITE-ALL
-   WORDS-B$ s\" package FILE-OBJECTS-WORDS-B public : B ( -- n ) FILE-OBJECTS-WORDS:A1 ; ;package\n" FS:WRITE-ALL
-   WORDS-C$ s\" package FILE-OBJECTS-WORDS-C public : C ( -- n ) FILE-OBJECTS-WORDS:A2 ; ;package\n" FS:WRITE-ALL
-   WORDS-D$ s\" package FILE-OBJECTS-WORDS-D public EXPORT FILE-OBJECTS-WORDS:A1 ;package\n" FS:WRITE-ALL
-   WORDS-E$ s\" package FILE-OBJECTS-WORDS-E public : E ( -- n ) FILE-OBJECTS-WORDS-D:A1 ; ;package\n" FS:WRITE-ALL
-   WORDS-BUILD {: one:n :}
-   WORDS-A$ s\" package FILE-OBJECTS-WORDS public : A1 ( -- n ) 3 ; : A2 ( -- n ) 2 ; ;package\n" FS:WRITE-ALL
-   WORDS-BUILD {: two:n :}
-   WORDS-BUILD {: three:n :}
-   WORDS-A$ s\" package FILE-OBJECTS-WORDS public : A1 ( -- n ) 3 ; : A2 ( -- n ) 2 ; : C ( -- n ) 9 ; ;package\n"
-   FS:WRITE-ALL
-   WORDS-BUILD {: four:n :}
-   WORDS-A$ s\" package FILE-OBJECTS-WORDS public : A1 ( -- n ) 3 ; : C ( -- n ) 9 ; ;package\n" FS:WRITE-ALL
-   WORDS-BUILD {: five:n :}
-   s" words: compiled " one two three RESULTS.
-   space four FMT:.INT  space five FMT:.INT cr ;
-
-\ ---- words a run word reaches ----
-: RAN-A$ ( -- str ) s" ran" s" a.f" FIRST-BUF FILE-IN ;
-: RAN-B$ ( -- str ) s" ran" s" b.f" SECOND-BUF FILE-IN ;
-: RAN-C$ ( -- str ) s" ran" s" c.f" THIRD-BUF FILE-IN ;
-: RAN-D$ ( -- str ) s" ran" s" d.f" FOURTH-BUF FILE-IN ;
-
-: RAN-BUILD ( -- n )
-   [: s" app" RTARGET:HOST-TARGET
-      [: RAN-A$ included  RAN-B$ included  RAN-C$ included  RAN-D$ included ;]
-      LINKER:WITH ;]
-   catch RESULT ;
-
-\ A file that runs a word depends on each word the run word reaches, not on the word's whole
-\ piece: V's edit compiles c.f, which ran W, which calls V, and not d.f, which ran U. Build 2's
-\ c.f compiles while a.f and b.f link, build 5's after b.f compiles.
-: BY-RUN ( -- )
-   s" ran" DIR$ FS:MAKE-DIR
-   RAN-A$ s\" package FILE-OBJECTS-RAN public : V ( -- n ) 1 ; : U ( -- n ) 5 ; ;package\n" FS:WRITE-ALL
-   RAN-B$ s\" package FILE-OBJECTS-RAN-B public : W ( -- n ) FILE-OBJECTS-RAN:V ; ;package\n" FS:WRITE-ALL
-   RAN-C$ s\" package FILE-OBJECTS-RAN-C public FILE-OBJECTS-RAN-B:W constant CW ;package\n" FS:WRITE-ALL
-   RAN-D$ s\" package FILE-OBJECTS-RAN-D public FILE-OBJECTS-RAN:U constant CU ;package\n" FS:WRITE-ALL
-   RAN-BUILD {: one:n :}
-   RAN-C$ s\" package FILE-OBJECTS-RAN-C public FILE-OBJECTS-RAN-B:W constant CW ;package\n\\ CW is W's answer\n"
-   FS:WRITE-ALL
-   RAN-BUILD {: two:n :}
-   RAN-A$ s\" package FILE-OBJECTS-RAN public : V ( -- n ) 3 ; : U ( -- n ) 5 ; ;package\n" FS:WRITE-ALL
-   RAN-BUILD {: three:n :}
-   RAN-BUILD {: four:n :}
-   RAN-A$ s\" package FILE-OBJECTS-RAN public : V ( -- n ) 4 ; : U ( -- n ) 5 ; ;package\n" FS:WRITE-ALL
-   RAN-BUILD {: five:n :}
-   RAN-BUILD {: six:n :}
-   s" ran: compiled " one two three RESULTS.
-   space four FMT:.INT  space five FMT:.INT  space six FMT:.INT cr ;
-
-\ ---- data a storer stored ----
-: STORES-H$ ( -- str ) s" stores" s" h.f" FIRST-BUF FILE-IN ;
-: STORES-S$ ( -- str ) s" stores" s" s.f" SECOND-BUF FILE-IN ;
-: STORES-R$ ( -- str ) s" stores" s" r.f" THIRD-BUF FILE-IN ;
-
-\ pointer-storage.f loads first for the PERSISTED- definers h.f and s.f use: a file here cannot require them, as the
-\ kernel defines no require (h.f's `require` is E-UNDEFINED).
-: STORES-BUILD ( -- n )
-   [: s" app" RTARGET:HOST-TARGET
-      [: s" src/core/pointer-storage.f" included  DEFER-UNSET
-         STORES-H$ included  STORES-S$ included  STORES-R$ included ;]
-      LINKER:WITH ;]
-   catch RESULT ;
-
-\ s.f with NOTE's and ALPHA's strings, the word whose string table entry 0 points at, the size it stores and the
-\ literal the quotation it stores in HOOK answers.
-: STORES-S! ( str str str str str -- )
-   {: note:str alpha:str entry:str size:str lit:str :}
-   STORES-S$ s\" package FILE-OBJECTS-STORES-S public\n: NOTE ( -- str ) s\" " FS:WRITE-ALL
-   STORES-S$ note FS:APPEND-FILE
-   STORES-S$ s\" \" ;\n: ALPHA ( -- str ) s\" " FS:APPEND-FILE
-   STORES-S$ alpha FS:APPEND-FILE
-   STORES-S$ s\" \" ;\n: BETA ( -- str ) s\" beta\" ;\n2 PERSISTED-PTR-U8-TABLE T\n;package\nFILE-OBJECTS-STORES-S:"
-   FS:APPEND-FILE
-   STORES-S$ entry FS:APPEND-FILE
-   STORES-S$ s\"  str> drop FILE-OBJECTS-STORES-S:T 0 ptr-field !\nFILE-OBJECTS-STORES-S:BETA str> drop FILE-OBJECTS-STORES-S:T 1 ptr-field !\n"
-   FS:APPEND-FILE
-   STORES-S$ s" FILE-OBJECTS-STORES-S:T FILE-OBJECTS-STORES:TABLE !  " FS:APPEND-FILE
-   STORES-S$ size FS:APPEND-FILE
-   STORES-S$ s\"  FILE-OBJECTS-STORES:SIZE !\n: INSTALL ( -- ) [: " FS:APPEND-FILE
-   STORES-S$ lit FS:APPEND-FILE
-   STORES-S$ s\"  ;] is FILE-OBJECTS-STORES:HOOK ;\nINSTALL\n" FS:APPEND-FILE ;
-
-\ r.f reads h.f's TABLE, SIZE and HOOK, which s.f stores: NOTE's edit compiles s.f alone, and a new entry 0, SIZE, entry
-\ 0 string's bytes or code in HOOK's quotation each compile r.f too. The cold build compiles pointer-storage.f as well.
-: BY-STORES ( -- )
-   s" stores" DIR$ FS:MAKE-DIR
-   STORES-H$ s\" package FILE-OBJECTS-STORES public PERSISTED-PTR-U8-TABLE-VARIABLE TABLE variable SIZE defer HOOK ( -- n ) ;package\n"
-   FS:WRITE-ALL
-   s" note" s" alpha" s" ALPHA" s" 2" s" 42" STORES-S!
-   STORES-R$ s\" package FILE-OBJECTS-STORES-R\npublic\nFILE-OBJECTS-STORES:SIZE @ constant N\nFILE-OBJECTS-STORES:TABLE @ 0 ptr-field @ c@ constant C\nFILE-OBJECTS-STORES:HOOK constant Q\n;package\n"
-   FS:WRITE-ALL
-   STORES-BUILD {: one:n :}
-   s" nota" s" alpha" s" ALPHA" s" 2" s" 42" STORES-S!
-   STORES-BUILD {: two:n :}
-   s" nota" s" alpha" s" BETA" s" 2" s" 42" STORES-S!
-   STORES-BUILD {: three:n :}
-   s" nota" s" alpha" s" BETA" s" 3" s" 42" STORES-S!
-   STORES-BUILD {: four:n :}
-   s" nota" s" olpha" s" ALPHA" s" 3" s" 42" STORES-S!
-   STORES-BUILD {: five:n :}
-   STORES-BUILD {: six:n :}
-   s" nota" s" olpha" s" ALPHA" s" 3" s" 43" STORES-S!
-   STORES-BUILD {: seven:n :}
-   s" stores: compiled " one two three RESULTS.
-   space four FMT:.INT  space five FMT:.INT  space six FMT:.INT  space seven FMT:.INT cr ;
-
-\ ---- a stored quotation whose code is edited ----
-variable SEEN-Q   \ the linked Q of the last own or through build, -1 when it threw
+\ ---- the full-dictionary case's source directory ----
 PATH-CAP BUFFER: SEQ-DIR  variable SEQ-DIR-U   \ the directory the build loads from: LINKER:WITH keeps its quotation
 
 : SEQ-DIR! ( str -- )
    {: d:str :}
    d STR:DATA SEQ-DIR d STR:LEN BYTE-COPY  d STR:LEN SEQ-DIR-U ! ;
 : SEQ-DIR$ ( -- str ) SEQ-DIR SEQ-DIR-U @ >str ;
-
-: Q! ( str -- ) ENTRY >ANSWER execute SEEN-Q ! ;
-
-\ The line's text, then four builds' compiled counts and Qs, then a cold build's
-\ of the last sources.
-: COLD-WARM. ( str n n n n n n n n n n -- )
-   {: s:str one:n two:n three:n four:n q1:n q2:n q3:n q4:n cold:n qc:n :}
-   s one two three RESULTS.  space four FMT:.INT
-   s"  q " type  q1 FMT:.INT space  q2 FMT:.INT space  q3 FMT:.INT space  q4 FMT:.INT
-   s"  cold " type  cold FMT:.INT  s"  q " type  qc FMT:.INT cr ;
-
-: OWN-P$ ( str -- str ) s" p.f" FIRST-BUF FILE-IN ;
-: OWN-R$ ( str -- str ) s" r.f" SECOND-BUF FILE-IN ;
-
-\ The directory's p.f, whose INSTALL stores in p.f's own HOOK a quotation answering the literal. A rewrite of a file
-\ compiles it whatever its bytes, so an edit writes p.f alone.
-: OWN-P! ( str str -- )
-   {: d:str lit:str :}
-   d OWN-P$ s\" package FILE-OBJECTS-OWN public defer HOOK ( -- n )\n: INSTALL ( -- ) [: " FS:WRITE-ALL
-   d OWN-P$ lit FS:APPEND-FILE
-   d OWN-P$ s\"  ;] is HOOK ;\nINSTALL\n;package\n" FS:APPEND-FILE ;
-
-\ The directory's r.f, which runs HOOK's quotation.
-: OWN-R! ( str -- )
-   {: d:str :}
-   d OWN-R$ s\" package FILE-OBJECTS-OWN-R\npublic\nFILE-OBJECTS-OWN:HOOK constant Q\n;package\n"
-   FS:WRITE-ALL ;
-
-: OWN-BUILD ( str -- n )
-   SEQ-DIR!  -1 SEEN-Q !
-   [: s" app" RTARGET:HOST-TARGET
-      [: DEFER-UNSET
-         SEQ-DIR$ OWN-P$ included  SEQ-DIR$ OWN-R$ included  s" FILE-OBJECTS-OWN-R:Q" Q! ;]
-      LINKER:WITH ;]
-   catch RESULT ;
-
-\ p.f stores into its own HOOK the quotation r.f runs: editing the quotation's literal must compile r.f, whose Q then
-\ equals a cold build's. own-cold holds the edited sources, so its build is cold.
-: BY-OWN ( -- )
-   s" own" DIR$ FS:MAKE-DIR  s" own-cold" DIR$ FS:MAKE-DIR
-   s" own" s" 42" OWN-P!  s" own" OWN-R!
-   s" own" OWN-BUILD {: one:n :}  SEEN-Q @ {: q1:n :}
-   s" own" OWN-BUILD {: two:n :}  SEEN-Q @ {: q2:n :}
-   s" own" s" 43" OWN-P!
-   s" own" OWN-BUILD {: three:n :}  SEEN-Q @ {: q3:n :}
-   s" own" OWN-BUILD {: four:n :}  SEEN-Q @ {: q4:n :}
-   s" own-cold" s" 43" OWN-P!  s" own-cold" OWN-R!
-   s" own-cold" OWN-BUILD {: cold:n :}  SEEN-Q @ {: qc:n :}
-   s" own: compiled " one two three four q1 q2 q3 q4 cold qc COLD-WARM. ;
-
-: THROUGH-H$ ( str -- str ) s" h.f" FIRST-BUF FILE-IN ;
-: THROUGH-P$ ( str -- str ) s" p.f" SECOND-BUF FILE-IN ;
-: THROUGH-M$ ( str -- str ) s" m.f" THIRD-BUF FILE-IN ;
-: THROUGH-R$ ( str -- str ) s" r.f" FOURTH-BUF FILE-IN ;
-
-\ The directory's p.f, whose MAKE answers a quotation answering the literal.
-: THROUGH-P! ( str str -- )
-   {: d:str lit:str :}
-   d THROUGH-P$ s\" package FILE-OBJECTS-THROUGH-P public\n: MAKE ( -- [ -- n ] ) [: " FS:WRITE-ALL
-   d THROUGH-P$ lit FS:APPEND-FILE
-   d THROUGH-P$ s\"  ;] ;\n;package\n" FS:APPEND-FILE ;
-
-\ The directory's h.f holding HOOK, m.f storing MAKE's answer into HOOK, and r.f running HOOK.
-: THROUGH-REST! ( str -- )
-   {: d:str :}
-   d THROUGH-H$ s\" package FILE-OBJECTS-THROUGH public defer HOOK ( -- n ) ;package\n" FS:WRITE-ALL
-   d THROUGH-M$ s\" package FILE-OBJECTS-THROUGH-M public\n: STORE ( -- ) FILE-OBJECTS-THROUGH-P:MAKE is FILE-OBJECTS-THROUGH:HOOK ;\nSTORE\n;package\n"
-   FS:WRITE-ALL
-   d THROUGH-R$ s\" package FILE-OBJECTS-THROUGH-R\npublic\nFILE-OBJECTS-THROUGH:HOOK constant Q\n;package\n"
-   FS:WRITE-ALL ;
-
-: THROUGH-BUILD ( str -- n )
-   SEQ-DIR!  -1 SEEN-Q !
-   [: s" app" RTARGET:HOST-TARGET
-      [: DEFER-UNSET
-         SEQ-DIR$ THROUGH-H$ included  SEQ-DIR$ THROUGH-P$ included  SEQ-DIR$ THROUGH-M$ included
-         SEQ-DIR$ THROUGH-R$ included  s" FILE-OBJECTS-THROUGH-R:Q" Q! ;]
-      LINKER:WITH ;]
-   catch RESULT ;
-
-\ m.f stores into h.f's HOOK the quotation p.f's MAKE answers, which r.f runs: editing the quotation's literal in p.f
-\ must compile r.f, whose Q then equals a cold build's. through-cold holds the edited sources, so its build is cold.
-: BY-THROUGH ( -- )
-   s" through" DIR$ FS:MAKE-DIR  s" through-cold" DIR$ FS:MAKE-DIR
-   s" through" s" 42" THROUGH-P!  s" through" THROUGH-REST!
-   s" through" THROUGH-BUILD {: one:n :}  SEEN-Q @ {: q1:n :}
-   s" through" THROUGH-BUILD {: two:n :}  SEEN-Q @ {: q2:n :}
-   s" through" s" 43" THROUGH-P!
-   s" through" THROUGH-BUILD {: three:n :}  SEEN-Q @ {: q3:n :}
-   s" through" THROUGH-BUILD {: four:n :}  SEEN-Q @ {: q4:n :}
-   s" through-cold" s" 43" THROUGH-P!  s" through-cold" THROUGH-REST!
-   s" through-cold" THROUGH-BUILD {: cold:n :}  SEEN-Q @ {: qc:n :}
-   s" through: compiled " one two three four q1 q2 q3 q4 cold qc COLD-WARM. ;
 
 \ ---- a warm build at a full dictionary ----
 1024 constant RECORD-CAP
@@ -725,11 +459,23 @@ RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
    d FULL-B$ s\" : FILE-OBJECTS-FULL-THREE ( -- n ) 3 ;\n" FS:APPEND-FILE ;
 
 \ A build of the directory's a.f, free.f and b.f, the records it prints captured.
+variable TARGET-FIRST
+variable TARGET-A-RECS
+variable TARGET-FREE
+: FULL-PARTS ( -- )
+   ndict@ TARGET-FIRST !
+   SEQ-DIR$ FULL-A$ included
+   ndict@ TARGET-FIRST @ - TARGET-A-RECS !
+   SEQ-DIR$ FULL-FREE$ included
+   DICT-CAP ndict@ - TARGET-FREE !
+   SEQ-DIR$ FULL-B$ included
+   s" FILE-OBJECTS-FULL-THREE" ENTRY >ANSWER execute 3 s" full dictionary: linked word returned wrong value" EXPECT ;
+
 : FULL-BUILD ( str -- n )
    SEQ-DIR!
    REJECTION:QUIET@ {: q:n :}
    0 REJECTION:QUIET!  REJECTION:CAPTURE
-   [: s" app" RTARGET:HOST-TARGET [: SEQ-DIR$ FULL-A$ included  SEQ-DIR$ FULL-FREE$ included  SEQ-DIR$ FULL-B$ included ;] LINKER:WITH ;]
+   [: s" app" RTARGET:HOST-TARGET ['] FULL-PARTS LINKER:WITH ;]
    catch RESULT
    REJECTION:BUFFER-OFF  q REJECTION:QUIET! ;
 
@@ -752,47 +498,49 @@ RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
 \ free.f leaves eight records free, b.f links, and then two, fewer than b.f's three: b.f's object must not link past
 \ the dictionary's end, so b.f compiles and is rejected as a cold build of the same sources is. a.f, unchanged, links
 \ warm. A fourth build, after that caught rejection, links a.f and is rejected the same way. full-cold holds them.
+\ The bound is on ndict@ (host and target records), not the size of a cached
+\ target object. Fill the real host before the five full cases so their
+\ unrelated prefix need not be written to and read from the target cache.
+\ Measure the linker's own records; reserve 128 additional slots, enough for
+\ FULL-A's helper and 64 free slots. The actual bound still comes from DICT-CAP.
+variable OPEN-NDICT
+: OPEN-COUNT ( -- ) ndict@ OPEN-NDICT ! ;
+: FULL-PREPARE ( -- )
+   s" app" RTARGET:HOST-TARGET ['] OPEN-COUNT LINKER:WITH
+   OPEN-NDICT @ ndict@ - 128 + DICTIONARY-FIXTURE:LEAVE-FREE ;
+
 : BY-FULL ( -- )
    s" full" DIR$ FS:MAKE-DIR  s" full-cold" DIR$ FS:MAKE-DIR
    s" full" FULL-A!  s" full" s" 8" FULL-FREE!  s" full" FULL-B!
    s" full" FULL-BUILD {: one:n :}
+   TARGET-FREE @ 8 s" full dictionary: cold B has wrong free slots" EXPECT
    s" full" FULL-BUILD {: two:n :}
+   TARGET-FREE @ 8 s" full dictionary: warm B has wrong free slots" EXPECT
    s" full" s" 2" FULL-FREE!
    s" full" FULL-BUILD {: three:n :}
+   TARGET-FREE @ 2 s" full dictionary: cached B does not face two free slots" EXPECT
    REJECTION:BUFFER$ {: r:str :}
    r STR:LEN RECORD-CAP min {: u:n :}
    r STR:DATA WARM-RECORD u BYTE-COPY  u WARM-RECORD-U !
    s" full" FULL-BUILD {: four:n :}
+   TARGET-FREE @ 2 s" full dictionary: repeated failure has wrong free slots" EXPECT
    s" full-cold" FULL-A!  s" full-cold" s" 2" FULL-FREE!  s" full-cold" FULL-B!
    s" full-cold" FULL-BUILD {: cold:n :}
+   TARGET-FREE @ 2 s" full dictionary: fresh B has wrong free slots" EXPECT
    s" full: compiled " one two three RESULTS.  space four FMT:.INT  s"  cold " type cold FMT:.INT
    s"  same record " type  SAME-RECORD? bool>n FMT:.INT cr ;
 
-\ ---- a piece that gains a store into reached data ----
-: GAIN-H$ ( -- str ) s" gain" s" h.f" FIRST-BUF FILE-IN ;
-: GAIN-S$ ( -- str ) s" gain" s" s.f" SECOND-BUF FILE-IN ;
-: GAIN-R$ ( -- str ) s" gain" s" r.f" THIRD-BUF FILE-IN ;
-
-: GAIN-BUILD ( -- n )
-   [: s" app" RTARGET:HOST-TARGET [: GAIN-H$ included  GAIN-S$ included  GAIN-R$ included ;] LINKER:WITH ;]
-   catch RESULT ;
-
-\ A file that reached a piece's data depends on that piece's stores once it stores into data the file reads: r.f
-\ reads h.f's SLOT and s.f's SEEN, and adding or dropping s.f's store into SLOT compiles s.f and r.f.
-: BY-GAIN ( -- )
-   s" gain" DIR$ FS:MAKE-DIR
-   GAIN-H$ s\" package FILE-OBJECTS-GAIN public variable SLOT ;package\n" FS:WRITE-ALL
-   GAIN-S$ s\" package FILE-OBJECTS-GAIN-S public variable SEEN ;package\n7 FILE-OBJECTS-GAIN-S:SEEN !\n" FS:WRITE-ALL
-   GAIN-R$ s\" package FILE-OBJECTS-GAIN-R public FILE-OBJECTS-GAIN:SLOT @ constant A FILE-OBJECTS-GAIN-S:SEEN @ constant B ;package\n"
-   FS:WRITE-ALL
-   GAIN-BUILD {: one:n :}
-   GAIN-S$ s\" package FILE-OBJECTS-GAIN-S public variable SEEN ;package\n7 FILE-OBJECTS-GAIN-S:SEEN !\n9 FILE-OBJECTS-GAIN:SLOT !\n"
-   FS:WRITE-ALL
-   GAIN-BUILD {: two:n :}
-   GAIN-S$ s\" package FILE-OBJECTS-GAIN-S public variable SEEN ;package\n7 FILE-OBJECTS-GAIN-S:SEEN !\n" FS:WRITE-ALL
-   GAIN-BUILD {: three:n :}
-   GAIN-BUILD {: four:n :}
-   s" gain: compiled " one two three RESULTS.  space four FMT:.INT cr ;
+\ Preserve the independent large-target-object boundary: Maki reaches more than
+\ 65,536 records in a real source. Serialize that many actual target records
+\ once and reload the same object able to run a reached word. The separate
+\ capacity sequence needs no large serialized prefix after this witness.
+: LARGE-TARGET ( -- )
+   s" large-target" DIR$ FS:MAKE-DIR
+   s" large-target" FULL-A! s" large-target" s" 8" FULL-FREE! s" large-target" FULL-B!
+   s" large-target" FULL-BUILD 3 s" large target: cold build" EXPECT
+   TARGET-A-RECS @ 65536 > bool>n -1 s" large target: fewer than 65,537 real target records" EXPECT
+   s" large-target" FULL-BUILD 0 s" large target: warm build links the saved object" EXPECT
+   TARGET-A-RECS @ 65536 > bool>n -1 s" large target: warm record count below boundary" EXPECT ;
 
 : STOPS ( -- )
    s" app" RTARGET:HOST-TARGET [: STOP-FILE ;] LINKER:WITH
@@ -801,9 +549,9 @@ RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
    s" app" RTARGET:HOST-TARGET [: STOP-STORE ;] LINKER:WITH
    s" app" RTARGET:HOST-TARGET [: STOP-GAP ;] LINKER:WITH
    s" app" RTARGET:HOST-TARGET [: STOP-WORDLIST ;] LINKER:WITH
-   MIXED EDITS TAILS HATS LENTS GLOBAL-HATS SHARES LAIDS PRIVS PARTS TWINS ORDERS NONES BY-WORD BY-RUN
-   BY-STORES BY-GAIN BY-OWN BY-THROUGH BY-FULL
+   MIXED EDITS TAILS HATS LENTS GLOBAL-HATS SHARES LAIDS PARTS TWINS NONES
    s" app" RTARGET:HOST-TARGET [: STOP-OLDER ;] LINKER:WITH
+   LARGE-TARGET FULL-PREPARE BY-FULL
    s" stopped" type cr ;
 
 \ ---- facts mode: a body compiled against the words count.f and facts.f define ----

@@ -1,5 +1,7 @@
-\ zero-main.f - a program whose MAIN throws a computed 0, built by
-\ tools/hb-build.f.
-
+\ computed zero throw through a compiled application
+package FILE-OBJECTS-ZERO
+private
 : Z ( n -- ) throw ;
-: MAIN ( -- ) s" " STR:LEN Z ;
+public
+: RAISE ( -- ) s" " STR:LEN Z ;
+;package

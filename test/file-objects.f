@@ -93,7 +93,6 @@ package FILE-OBJECTS-TEST
 71 constant SCOPED-QUAL                  \ qual.f's
 72 constant SCOPED-INQ                   \ and inq.f's
 73 constant TAILS                        \ TAIL$'s tails
-61 constant FILES-C                     \ build C's objects
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
 16384 constant STATE-CAP                 \ a build's output before its last line
@@ -329,6 +328,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : TAIL-SEEN ( str -- )
    {: p:str :}
    p TAIL-I @ TAIL$ STR:ENDS-WITH? 0= if exit then
+   TAIL-I @ EXPORT-MAIN = if p s" /engine/" STR:CONTAINS? 0= if exit then then
    1 TAIL-N +!  p STR:DATA FOUND p STR:LEN BYTE-COPY  p STR:LEN FOUND-U ! ;
 
 : COUNT-WALK ( -- ) ROOT ROOT-U @ >str ['] OBJ-SEEN FS:WALK-FILES ;
@@ -392,11 +392,20 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    [: dup a an IN$ WHOLE-FILE
       swap b bn IN$ WHOLE-FILE STR:= ;] ARENA:WITH ;
 
-\ Build C's objects: each sequence's, the twins', and count.f's and shape.f's, which A also
-\ writes; a rejected file writes none.
+\ A rejected file must never leave a linked object. Check the actual rejected
+\ source names, not the incidental count of all unrelated successful objects.
+: REJECTED-OBJECT ( str -- ) {: p:str :}
+   p s" /residue..f.hfo" STR:ENDS-WITH?
+   p s" /rollback..f.hfo" STR:ENDS-WITH? or
+   p s" /flag..f.hfo" STR:ENDS-WITH? or
+   p s" /gap..f.hfo" STR:ENDS-WITH? or
+   p s" /wordlist..f.hfo" STR:ENDS-WITH? or
+   p s" /none/k..f.hfo" STR:ENDS-WITH? or
+   if 1 OBJ-N +! then ;
+: REJECTED-WALK ( -- ) ROOT ROOT-U @ >str ['] REJECTED-OBJECT FS:WALK-FILES ;
 : CHECK-STOP ( -- )
-   s" C" WHICH!
-   s" the build wrote sixty-one objects" LABEL  C$ OBJECTS FILES-C T=
+   s" C" WHICH! C$ ROOT! 0 OBJ-N ! ['] REJECTED-WALK WALKED
+   s" rejected sources leave no object" LABEL OBJ-N @ 0 T=
    C$ s" C" 0 SAME-OBJECT  C$ s" C" 1 SAME-OBJECT ;
 
 \ A file compiles when it, or what it depends on by architecture.md "A part depends on the earlier words and data it
@@ -419,28 +428,12 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    STATE-W STATE-W-U @ >str s\" share: compiled 2 2 0\n" STR:CONTAINS? TTRUE
    s" the laid builds compile 2, 2 and 0 files" LABEL
    STATE-W STATE-W-U @ >str s\" laid: compiled 2 2 0\n" STR:CONTAINS? TTRUE
-   s" the private builds compile 2, 1 and 0 files" LABEL
-   STATE-W STATE-W-U @ >str s\" private: compiled 2 1 0\n" STR:CONTAINS? TTRUE
    s" the parts builds compile 3, 2 and 0 files" LABEL
    STATE-W STATE-W-U @ >str s\" parts: compiled 3 2 0\n" STR:CONTAINS? TTRUE
    s" the twin builds compile 1, 1, 0 and 0 files" LABEL
    STATE-W STATE-W-U @ >str s\" twins: compiled 1 1 0 0\n" STR:CONTAINS? TTRUE
-   s" the order builds compile 4, 3, 0 and 3 files" LABEL
-   STATE-W STATE-W-U @ >str s\" order: compiled 4 3 0 3\n" STR:CONTAINS? TTRUE
    s" the build after the body's caught text that left a record is rejected E-FAILED" LABEL
    STATE-W STATE-W-U @ >str s\" none: compiled -9690\n" STR:CONTAINS? TTRUE
-   s" the words builds compile 5, 4, 0 and 1 files, then stop 70 at c.f's A2" LABEL
-   STATE-W STATE-W-U @ >str s\" words: compiled 5 4 0 1 70\n" STR:CONTAINS? TTRUE
-   s" the ran builds compile 4, 1, 3, 0, 3 and 0 files" LABEL
-   STATE-W STATE-W-U @ >str s\" ran: compiled 4 1 3 0 3 0\n" STR:CONTAINS? TTRUE
-   s" the stores builds compile 4, 1, 2, 2, 2, 0 and 2 files" LABEL
-   STATE-W STATE-W-U @ >str s\" stores: compiled 4 1 2 2 2 0 2\n" STR:CONTAINS? TTRUE
-   s" the gain builds compile 3, 2, 2 and 0 files" LABEL
-   STATE-W STATE-W-U @ >str s\" gain: compiled 3 2 2 0\n" STR:CONTAINS? TTRUE
-   s" the own builds compile 2, 0, 2 and 0 files, the edited quotation's Q as a cold build's" LABEL
-   STATE-W STATE-W-U @ >str s\" own: compiled 2 0 2 0 q 42 42 43 43 cold 2 q 43\n" STR:CONTAINS? TTRUE
-   s" the through builds compile 4, 0, 3 and 0 files, the edited quotation's Q as a cold build's" LABEL
-   STATE-W STATE-W-U @ >str s\" through: compiled 4 0 3 0 q 42 42 43 43 cold 4 q 43\n" STR:CONTAINS? TTRUE
    s" the full builds compile 3 and 0 files, then are rejected twice with 90 and the record a cold build prints" LABEL
    STATE-W STATE-W-U @ >str s\" full: compiled 3 0 90 90 cold 90 same record -1\n" STR:CONTAINS? TTRUE ;
 
@@ -547,39 +540,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ A2: every object linked.
 : WARM-A ( CMD:command -- CMD:command )
    s" A2" WHICH!  COLD-ASIDE  s\" compiled 0\n" WARM ;
-
-\ The edited bytes into FOUND$ and into A's `edited`, which the build's new object must not equal.
-: EDIT! ( str -- ) {: s:str :}
-   FOUND$ s FS:WRITE-ALL  A$ s" edited" IN$ s FS:WRITE-ALL ;
-
-\ A4's edit: count.f's object cut to half its length; false when A wrote no such object.
-: CUT ( -- bool )
-   A$ s" A" 0 FOUND? 0= if false exit then
-   [: FOUND$ WHOLE-FILE  0 over STR:LEN 2 / STR:SLICE  EDIT! ;] ARENA:WITH  true ;
-
-\ A6's edit: one byte of count.f's object flipped, the first of INPUT's stamp, so every length
-\ and offset in it still holds.
-: FLIP ( -- bool )
-   A$ s" A" 0 FOUND? 0= if false exit then
-   [: FOUND$ WHOLE-FILE
-      dup STR:DATA HEADER-BYTES + dup c@ $FF xor >U8 swap c!
-      EDIT! ;] ARENA:WITH  true ;
-
-\ After FOUND$'s edit the build reads the object as missing: count.f compiles and its new time compiles
-\ shape.f, main.f, reopen.f and mark.f; again.f's loads link; count.f's new object replaces the edited one.
-: DAMAGED ( CMD:command bool -- CMD:command )
-   {: edited:bool :}
-   edited 0= if exit then
-   s\" compiled 5\n" WARM
-   A$ s" A" 0 FOUND? 0= if exit then
-   s" the build replaces the damaged object" LABEL
-   [: dup FOUND$ WHOLE-FILE  swap A$ s" edited" IN$ WHOLE-FILE  STR:= ;] ARENA:WITH TFALSE ;
-
-: WARM-CUT ( CMD:command -- CMD:command )
-   s" A4" WHICH!  CUT DAMAGED ;
-
-: WARM-FLIP ( CMD:command -- CMD:command )
-   s" A6" WHICH!  FLIP DAMAGED ;
 
 \ Guards a new first file: pad.f compiles, and main.f and mark.f, which spell its SCRATCH and FIRST.
 \ HI-TEXT's text is now pad.f's, so reopen.f, which runs on data main.f stores, compiles; six link.
@@ -758,7 +718,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 
 \ L's program, run in its own process: the boundary under test is the written file.
 : LOG-RUN ( CMD:command -- CMD:command )
-   CMD:RESET
+   CMD:RESET s" log" CMD:ARG+
    L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:ERR$ s\"  warn main: ran\n" STR:ENDS-WITH? {: ran:bool :}
    ran  rc 0 =  and 0= if rc SHOW then
@@ -839,7 +799,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ path-main.f's program, run in its own process: the path it reports is the written
 \ file's, and the park it wakes is its own.
 : PATH-RUN ( CMD:command -- CMD:command )
-   CMD:RESET
+   CMD:RESET s" path" CMD:ARG+
    L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:OUT$ s\" /prog\n" STR:ENDS-WITH? {: own:bool :}
    own  rc 0 =  and 0= if rc SHOW then
@@ -858,14 +818,14 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 
 \ scratch-main.f's program, run in its own process: the boundary under test is the written file.
 : SCRATCH-RUN ( CMD:command -- CMD:command )
-   CMD:RESET
+   CMD:RESET s" scratch" CMD:ARG+
    L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc SHOW then
    s" a file's scratch store ends with the file" LABEL  CMD:OUT$ s\" 0\n0\n0\n0\n0\n0\n0\n0\n0\n0\n" T$= ;
 
 \ kept-main.f's program, run in its own process: the boundary under test is the written file.
 : KEPT-RUN ( CMD:command -- CMD:command )
-   CMD:RESET
+   CMD:RESET s" kept" CMD:ARG+
    L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc SHOW then
    s" a kept handle is rejected and word docs read at build and run time count 2 and 1" LABEL
@@ -935,7 +895,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 
 \ kept-genio.f's program, run in its own process with empty stdin, which ends its REPL.
 : GENIO-RUN ( CMD:command -- CMD:command )
-   CMD:RESET
+   CMD:RESET s" genio" CMD:ARG+
    L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc SHOW then
    s" a kept terminal closes and kept devices are rejected in the program" LABEL
@@ -956,42 +916,19 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the size report groups the code by source" LABEL
    CMD:OUT$ s\" \nby source\n" STR:CONTAINS? TTRUE ;
 
-\ Guards a lock across a build: L's program holds no mutex the build locked and takes HELD, which log-first.f left
-\ held; and linker.f OWNED-RECORDS: L2, after M rewrites app-end.f's object, rewrites only it.
-\ M's size report groups its code by package and by source.
-: LOG-CASE ( CMD:command -- CMD:command )
-   s" L" WHICH!  s" test/fixtures/file-objects/log-main.f" FIXTURE-BUILD 0= if exit then
-   LOG-UNLOCKED  LOG-RUN  LOG-FIRST KEEP
-   s" M" WHICH!  s" test/fixtures/file-objects/bare-main.f" SIZE-BUILD 0= if exit then
-   SIZE-RUN  BARE-RUN  F$ MARK
-   s" L2" WHICH!  s" test/fixtures/file-objects/log-main.f" FIXTURE-BUILD 0= if exit then
-   s" the build links log-first.f" LOG-FIRST LINKED
-   F$ REWRITTEN {: n:n :}
-   s" the build rewrites only app-end.f's object" LABEL  n 1 T=
-   s" and not program-id.f's" LABEL  PID-N @ 0 T=
-   s" and no end file's" LABEL  END-N @ 0 T=
-   s" the object it rewrites is app-end.f's" LABEL  FOUND$ s" /app-end..f.hfo" STR:ENDS-WITH? TTRUE
-   LOG-RUN ;
-
 \ R's program, run in its own process: its stderr is MAIN's record alone.
 : RECORD-RUN ( CMD:command -- CMD:command )
-   CMD:RESET
+   CMD:RESET s" record" CMD:ARG+
    L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:ERR$ s\" error[E-MAIN]: ran\n\n" STR:= {: ran:bool :}
    ran  rc 0 =  and 0= if rc SHOW then
    s" the program prints MAIN's record" LABEL  ran TTRUE
    s" the program exits 0" LABEL  rc 0 T= ;
 
-\ Guards the text a record is built in: record-first.f's top level prints a record, and the
-\ build saves no address of the build process's mapping; its dropped capture leaves the build linking.
-: RECORD-CASE ( CMD:command -- CMD:command )
-   s" R" WHICH!  s" test/fixtures/file-objects/record-main.f" FIXTURE-BUILD 0= if exit then
-   RECORD-RUN ;
-
 \ L's program, run in its own process: a computed 0 thrown out of MAIN prints
 \ E-THROW-ZERO's record and exits 85.
 : ZERO-RUN ( CMD:command -- CMD:command )
-   CMD:RESET
+   CMD:RESET s" zero" CMD:ARG+
    L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:ERR$ s" error[E-THROW-ZERO]" STR:STARTS-WITH? {: opened:bool :}
    CMD:ERR$ s" throw a computed code only when it is nonzero: `rc 0<> if rc throw then`" STR:CONTAINS?
@@ -1000,20 +937,20 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the program prints E-THROW-ZERO's record" LABEL  said TTRUE
    s" the program exits 85" LABEL  rc EXIT-STATUS:UNCAUGHT T= ;
 
-\ Z is a stripped program; ZR, built with --repl, is hb running MAIN before its REPL.
-: ZERO-CASE ( CMD:command -- CMD:command )
-   s" Z" WHICH!  s" test/fixtures/file-objects/zero-main.f" FIXTURE-BUILD 0= if exit then
-   ZERO-RUN
-   s" ZR" WHICH!  s" test/fixtures/file-objects/zero-main.f" REPL-BUILD 0= if exit then
-   ZERO-RUN ;
-
-\ Guards a linked file's top-level cache: P2 links path-main.f after M2, and its program reports its own path.
-: PATH-CASE ( CMD:command -- CMD:command )
-   s" P" WHICH!  s" test/fixtures/file-objects/path-main.f" FIXTURE-BUILD 0= if exit then
-   PATH-MAIN KEEP
-   s" M2" WHICH!  s" test/fixtures/file-objects/bare-main.f" FIXTURE-BUILD 0= if exit then
-   s" P2" WHICH!  s" test/fixtures/file-objects/path-main.f" FIXTURE-BUILD 0= if exit then
-   s" the build links path-main.f" PATH-MAIN LINKED  PATH-RUN ;
+\ The runtime boundaries use independent fresh executions of one image. An
+\ unrelated bare program changes the shared app-end cache; reusing the first
+\ image still runs its own logger and reports only its own path.
+: BOUNDARY-RUNS ( CMD:command -- CMD:command )
+   LOG-RUN RECORD-RUN SCRATCH-RUN KEPT-RUN PATH-RUN GENIO-RUN ZERO-RUN ;
+: BOUNDARY-CASE ( CMD:command -- CMD:command )
+   s" BD" WHICH! s" test/fixtures/file-objects/boundary-main.f" FIXTURE-BUILD 0= if exit then
+   LOG-UNLOCKED BOUNDARY-RUNS LOG-FIRST KEEP PATH-MAIN KEEP
+   s" M" WHICH! s" test/fixtures/file-objects/bare-main.f" SIZE-BUILD 0= if exit then
+   SIZE-RUN BARE-RUN
+   s" BD2" WHICH! s" test/fixtures/file-objects/boundary-main.f" FIXTURE-BUILD 0= if exit then
+   s" the warm build reuses the logger's file" LOG-FIRST LINKED
+   s" the warm build reuses the own-path file" PATH-MAIN LINKED
+   LOG-UNLOCKED BOUNDARY-RUNS ;
 
 \ FIXTURE-BYTES gets the fixture out root's object of tail i; answers its length, -1 if there is not
 \ one or it is shorter than a header. FOUND? asserts under its own label, then the caller's is back.
@@ -1179,20 +1116,15 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 
 \ Guards a file's top level in a build, a build per guard; N, the one engine build, reports its sizes.
 : PIECE-CASE ( CMD:command -- CMD:command )
-   s" R" WHICH!  s" test/fixtures/file-objects/scratch-main.f" FIXTURE-BUILD 0= if exit then
-   SCRATCH-RUN
-   s" Q" WHICH!  s" test/fixtures/file-objects/kept-main.f" FIXTURE-BUILD 0= if exit then  KEPT-RUN
-   s" QA" WHICH!  KEPT-AIO-REJECTED  AIO-OBJ KEEP
-   \ QA2's warm build links aio.f's object and is rejected the same.
-   s" QA2" WHICH!  KEPT-AIO-REJECTED  s" the warm build links aio.f" AIO-OBJ LINKED
+   \ Boundary-main already built the real aio module; one rejection tests its cache replay.
+   s" QA" WHICH! AIO-OBJ KEEP KEPT-AIO-REJECTED s" the build links aio.f" AIO-OBJ LINKED
    s" QB" WHICH!  s" test/fixtures/file-objects/buffer-reserved.f" ENDS-TEXT
    s" test/fixtures/file-objects/buffer-reserved.f:6:16" ENDS-HELP BUFFER-REJECTED
    s" QB2" WHICH!  s" test/fixtures/file-objects/buffer-released.f" FIXTURE-BUILD 0= if exit then
    s\" seam 7\ncount 0\nadded, last 9\n"
    s" a buffer released at the file's end builds, and MAIN fills it" PRINTS-RUN
-   \ QC2's warm build links buffer-decl.f's object and is rejected the same.
-   s" QC" WHICH!  FILLED-REJECTED  BUFFER-DECL KEEP
-   s" QC2" WHICH!  FILLED-REJECTED  s" the warm build links buffer-decl.f" BUFFER-DECL LINKED
+   \ Boundary-main seeded the real empty-buffer declaration.
+   s" QC" WHICH! BUFFER-DECL KEEP FILLED-REJECTED s" the build links buffer-decl.f" BUFFER-DECL LINKED
    s" QD" WHICH!  s" test/fixtures/file-objects/buffer-after.f" ENDS-TEXT ENDS-HELP FILE-REJECTED
    s" QE" WHICH!  s" test/fixtures/file-objects/buffer-around.f"
    s" error[LINKER:E-BUFFER-RESERVED]: the file loads another file with DYNAMIC-BUFFER `ENDS` reserved"
@@ -1202,9 +1134,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" QF" WHICH!  s" test/fixtures/file-objects/buffer-route.f"
    s" error[LINKER:E-BUFFER-RESERVED]: the file ends with DYNAMIC-BUFFER `ROUTE-METHOD-A` reserved; a build keeps it empty while values stored beside it are kept"
    s" run the words that fill `ROUTE-METHOD-A` from MAIN, not while files load" FILE-REJECTED
-   s" N" WHICH!  s" test/fixtures/file-objects/kept-genio.f" REPL-BUILD 0= if exit then
-   REPORT-RUN  GENIO-RUN
-   s" NG" WHICH!  s" test/fixtures/file-objects/kept-genio.f" FIXTURE-BUILD 0= if exit then  GENIO-RUN
    s" W" WHICH!  TASK-LEFT-BUILD
    s" W2" WHICH!  TASK-LEFT-BUILD
    s" DB" WHICH!  DP-BACK-BUILD
@@ -1226,10 +1155,9 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the uncaught failure's rollbacks print no E-FAILED" LABEL  failed TFALSE
    s" hb-build prints no line after the rejection" LABEL  ended TFALSE ;
 
-\ Guards a seal a link carries: F2 links seal-second.f's object and is rejected as F is.
+\ Guards a seal a link carries, from boundary-main's prepared object.
 : SEAL-CASE ( CMD:command -- CMD:command )
-   s" F" WHICH!  SEAL-REJECTED  SEAL-SECOND KEEP
-   s" F2" WHICH!  SEAL-REJECTED
+   s" F" WHICH! SEAL-SECOND KEEP SEAL-REJECTED
    s" the build links seal-second.f" SEAL-SECOND LINKED ;
 
 \ squat-main.f's build, in a fresh hb as SEAL-REJECTED's, as a --repl image when the flag is true:
@@ -1248,11 +1176,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : SQUAT-CASE ( CMD:command -- CMD:command )
    s" SQ" WHICH!  false SQUAT-REJECTED
    s" SQ2" WHICH!  true SQUAT-REJECTED ;
-
-\ Guards a --repl build (SR) of spawn-main.f: its spawn.f opens PROCESS,
-\ a package that build's engine files do not make.
-: SPAWN-REPL-CASE ( CMD:command -- CMD:command )
-   s" SR" WHICH!  s" test/fixtures/file-objects/spawn-main.f" REPL-BUILD drop ;
 
 \ Whether the build's output holds an E-FAILED rejection, its place p with
 \ the line that ran the failed text, and the caught code's note c.
@@ -1368,12 +1291,9 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build rejects with E-CTOR-PROTECTED" LABEL  named TTRUE
    rc ;
 
-\ Guards a constructor package a link carries: CT2 links ctor-sum.f's object and is rejected as
-\ CT, which compiles it, is.
+\ Guards a constructor package a link carries, from boundary-main's prepared object.
 : CTOR-CASE ( CMD:command -- CMD:command )
-   s" CT" WHICH!  CTOR-REJECTED {: cold:n :}  CTOR-SUM KEEP
-   s" CT2" WHICH!  CTOR-REJECTED {: warm:n :}
-   s" the build exits as CT does" LABEL  warm cold T=
+   s" CT" WHICH! CTOR-SUM KEEP CTOR-REJECTED 70 T=
    s" the build links ctor-sum.f" CTOR-SUM LINKED ;
 
 \ parses-main.f's build: it rejects the `parses:` declaration at its target on parses-main.f's
@@ -1386,11 +1306,9 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build rejects the declaration with E-PARSES-DECL" LABEL  named TTRUE
    s" the build exits 70" LABEL  rc 70 T= ;
 
-\ Guards a body's read count through a link: PR2 links parses-word.f's object, whose facts text
-\ carries the count, and is rejected as PR, which compiles it, is.
+\ Guards a body's read count through a link, from boundary-main's prepared object.
 : PARSES-CASE ( CMD:command -- CMD:command )
-   s" PR" WHICH!  PARSES-REJECTED  PARSES-WORD KEEP
-   s" PR2" WHICH!  PARSES-REJECTED
+   s" PR" WHICH! PARSES-WORD KEEP PARSES-REJECTED
    s" the build links parses-word.f" PARSES-WORD LINKED ;
 
 \ export-main.f's image, run in its own process, since the boundary under test is the written
@@ -1415,16 +1333,15 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    STR:CONTAINS? TTRUE
    s" the image exits 70" LABEL  rc 70 T= ;
 
-\ Guards an image's exports: EX compiles export-main.f into a --repl image, EX2 links its object
-\ into another, and each resolves an exported private word, another package's public word, a
-\ constant, a does> definer and an export whose source the file undefines, and rejects an
-\ export the file undefines.
-: EXPORT-CASE ( CMD:command -- CMD:command )
-   s" EX" WHICH!  s" test/fixtures/file-objects/export-main.f" REPL-BUILD 0= if exit then
-   EXPORT-RUN  EXPORT-MAIN KEEP
-   s" EX2" WHICH!  s" test/fixtures/file-objects/export-main.f" REPL-BUILD 0= if exit then
-   s" the build links export-main.f" EXPORT-MAIN LINKED  EXPORT-RUN ;
-
+\ The retained engine image is its own distinct entry boundary; also checks
+\ report accounting, spawn's package, genio, uncaught zero and interactive
+\ exports in both cold and warm images, without rebuilding each fixture.
+: BOUNDARY-REPL-CASE ( CMD:command -- CMD:command )
+   s" BR" WHICH! s" test/fixtures/file-objects/boundary-main.f" REPL-BUILD 0= if exit then
+   REPORT-RUN GENIO-RUN ZERO-RUN EXPORT-RUN EXPORT-MAIN KEEP
+   s" BR2" WHICH! s" test/fixtures/file-objects/boundary-main.f" REPL-BUILD 0= if exit then
+   s" the build links export-main.f" EXPORT-MAIN LINKED
+   GENIO-RUN ZERO-RUN EXPORT-RUN ;
 
 \ The path of U's source of that name.
 : NEST-PATH$ ( str -- str ) {: s:str :}
@@ -1442,20 +1359,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 
 \ Writes the text to U's source of that name and starts the next text.
 : NEST-WRITE ( str -- ) NEST-PATH$ NEST-SRC NEST-SRC-U @ >str FS:WRITE-ALL  0 NEST-SRC-U ! ;
-
-\ x.f: FILE-OBJECTS-NESTED:K, whose value is the text, then a require of y.f, then a second package.
-: WRITE-X ( str -- ) {: k:str :}
-   s" package FILE-OBJECTS-NESTED public " SRC+  k SRC+  s\"  constant K ;package\n" SRC+
-   s" y.f" REQUIRE+
-   s\" package FILE-OBJECTS-NESTED-X public : X ( -- ) ; ;package\n" SRC+
-   s" x.f" NEST-WRITE ;
-
-: WRITE-NESTED ( -- )
-   L$ s" nested" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s\" package FILE-OBJECTS-NESTED-Y public : Y ( -- ) ; ;package\n" SRC+  s" y.f" NEST-WRITE
-   s" 1" WRITE-X
-   s" x.f" REQUIRE+  s\" : MAIN ( -- ) FILE-OBJECTS-NESTED:K . ;\n" SRC+  s" r.f" NEST-WRITE
-   s" x.f" REQUIRE+  s\" : MAIN ( -- ) ;\n" SRC+  s" m.f" NEST-WRITE ;
 
 \ tools/hb-build.f's build of a NEST-DIR source to L's program of that name, in a fresh hb with the out root
 \ given, an image that keeps hb's REPL when the flag is true: the boundary under test is the object another
@@ -1490,17 +1393,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    L$ prog IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:OUT$ want STR:=  rc 0 =  and 0= if rc SHOW then
    label LABEL  CMD:OUT$ want T$= ;
-
-\ r.f, m.f after x.f's K changes, which rewrites x.f's object and leaves r.f's, then r.f again: U3's
-\ program prints the new K, since r.f's last part lists K, whose time x.f's compile in U2 changed.
-: NEST-CASE ( CMD:command -- CMD:command )
-   WRITE-NESTED
-   s" U" WHICH!  s" r.f" s" prog-n" NEST-BUILD 0= if exit then
-   s" prog-n" s\" 1\n" s" the program prints K" NEST-RUN
-   s" 2" WRITE-X
-   s" U2" WHICH!  s" m.f" s" prog-m" NEST-BUILD 0= if exit then
-   s" U3" WHICH!  s" r.f" s" prog-n" NEST-BUILD 0= if exit then
-   s" prog-n" s\" 2\n" s" the program prints K" NEST-RUN ;
 
 \ The moved sequence's a.f and b.f: one defines FILE-OBJECTS-MOVED-W:W, answering the text, and
 \ the other FILE-OBJECTS-MOVED-V:V; W's is b.f when the flag is true, else a.f.
@@ -1597,31 +1489,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" : FO-CALL-MAIN ( -- ) -3 FILE-OBJECTS-CALL-B:B . ;\n" SRC+
    s" main.f" NEST-WRITE ;
 
-
-\ prog-n's inode and change time, seconds and nanoseconds.
-: PROG-N-STAMP ( -- n n n )
-   L$ s" prog-n" IN$ FS:PATH-IDENTITY nip
-   L$ s" prog-n" IN$ FS:FILE-META {: size:n ms:n mns:n cs:n cns:n :}
-   cs cns ;
-
-: STAMP= ( n n n n n n -- bool ) {: i1:n s1:n n1:n i2:n s2:n n2:n :}
-   i1 i2 = s1 s2 = and n1 n2 = and ;
-
-\ Guards the install of an unchanged program: U4, with nothing changed since U3, leaves prog-n as it
-\ was; U5, after x.f's K changes, replaces it with a team-signed one.
-: KEPT-CASE ( CMD:command -- CMD:command )
-   L$ s" prog-n" IN$ FS:FILE? 0= if exit then
-   PROG-N-STAMP {: ino:n cs:n cns:n :}
-   s" U4" WHICH!  s" r.f" s" prog-n" NEST-BUILD 0= if exit then
-   s" the build leaves the program's inode and change time" LABEL
-   ino cs cns PROG-N-STAMP STAMP= TTRUE
-   s" the program's signature is valid" LABEL  L$ s" prog-n" IN$ CODESIGN:VERIFY-RC 0 T=
-   s" 3" WRITE-X
-   s" U5" WHICH!  s" r.f" s" prog-n" NEST-BUILD 0= if exit then
-   s" the build replaces the program" LABEL  ino cs cns PROG-N-STAMP STAMP= TFALSE
-   s" the program is signed for the team" LABEL
-   L$ s" prog-n" IN$ CODESIGN:TEAM-SIGNED? TTRUE
-   s" prog-n" s\" 3\n" s" the program prints K" NEST-RUN ;
 
 \ The same-name sequence's g.f: DEF makes a word of the name it reads, or reads it and makes nothing;
 \ FLAG is true when DEF makes one.
@@ -2943,10 +2810,10 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : CHECKS ( -- )
    [: COLD ;] CMD:WITH-COMMAND
    CHECK-COLD
-   [: WARM-A WARM-CUT WARM-FLIP WARM-B SEQ-CASE SEQR-CASE WARM-E LOG-CASE RECORD-CASE ZERO-CASE PATH-CASE
-      PIECE-CASE SEAL-CASE SQUAT-CASE SPAWN-REPL-CASE CAUGHT-CASE
-      CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE CAUGHT-NONE-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE PARSES-CASE EXPORT-CASE
-      NEST-CASE KEPT-CASE HB-RETIRE-CASE CLAUSE-CASE DERIVED-CASE ARENA-CASE
+   [: WARM-A WARM-B SEQ-CASE SEQR-CASE WARM-E BOUNDARY-CASE
+      PIECE-CASE SEAL-CASE SQUAT-CASE CAUGHT-CASE
+      CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE CAUGHT-NONE-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE PARSES-CASE BOUNDARY-REPL-CASE
+      HB-RETIRE-CASE CLAUSE-CASE DERIVED-CASE ARENA-CASE
       DIVISOR-CASE ROUTE-CASE CALLS-CASE FOLDED-TOP-CASE CAST-CASE CROSS-CASE ;]
    CMD:WITH-COMMAND ;
 

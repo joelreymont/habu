@@ -12,5 +12,3 @@ public
    PROCESS:OWN-PATH type cr
    TASK:SELF TASK:WAKE ;
 ;package
-
-: MAIN ( -- ) FILE-OBJECTS-PATH-MAIN:SHOW ;

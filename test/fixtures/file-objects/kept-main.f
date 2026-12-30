@@ -5,5 +5,7 @@
 require test/fixtures/file-objects/kept-zip.f
 require test/fixtures/file-objects/kept-docs.f
 
-: MAIN ( -- )
-   FILE-OBJECTS-KEPT-ZIP:CHECK FILE-OBJECTS-KEPT-DOCS:CHECK ;
+package FILE-OBJECTS-KEPT-MAIN
+public
+: CHECK ( -- ) FILE-OBJECTS-KEPT-ZIP:CHECK FILE-OBJECTS-KEPT-DOCS:CHECK ;
+;package
