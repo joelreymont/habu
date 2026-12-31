@@ -17,6 +17,8 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/log.f
 require src/lib/memory.f
+require src/lib/heap.f
+require src/lib/allocator.f
 require src/lib/span.f
 require src/lib/task.f
 require src/lib/adt/nullable.f
@@ -74,11 +76,12 @@ ENUM accepted
 
 $100000 constant MESSAGE-MAX
 
-\ How a WS run is bounded; WS:START reads it once. A socket maps REGION-BYTES,
-\ an input of at least RX-CAP and its queue, which holds whatever its senders
-\ give it, and costs one AIO record, its poll, beside the task's two, the
-\ wake's and the timer's, and one descriptor, beside the run's four, its
-\ waker's pipe and its task's queue's two.
+\ How a WS run is bounded; WS:START reads it once. A socket maps REGION-BYTES
+\ and an input of at least RX-CAP, takes its queue from the heap, TX-CAP and,
+\ until it is written out, whatever more its senders give it, and costs one
+\ AIO record, its poll, beside the task's two, the wake's and the timer's,
+\ and one descriptor, beside the run's four, its waker's pipe and its task's
+\ queue's two.
 \ An open socket from which no byte has arrived for ping ms is pinged, and
 \ lost under 1006 once pong ms more pass with none, counted from when the
 \ ping left the queue for the kernel. The count runs only while its read is
@@ -192,7 +195,7 @@ $10 constant NONCE-BYTES
 $18 constant NONCE-CAP            \ what 24 characters can decode to, to the cell
 $1C constant ACCEPT-CHARS         \ a twenty-byte digest in base64
 $4000 constant RX-CAP             \ the most one read takes
-$1000 constant TX-CAP             \ a queue's first mapping
+$1000 constant TX-CAP             \ a queue's first block
 
 \ One socket's mapping: its message buffer, then a tail of a control frame's
 \ payload, the header being read, and the digest behind the accept value; the
@@ -228,8 +231,8 @@ ENUM flow flowing backed ;ENUM
 \ Entries never move, so a task may keep a slot's number across a release of
 \ LOCK. The scans walk every number POOL:BOUNDS spans and read only the
 \ slots in use. A socket's message buffer and scratch are one mapping
-\ (REGION), its input and outgoing queue two more; ACCEPT makes them and the
-\ task gives them back as the socket ends.
+\ (REGION) and its input another; its queue's first block is the heap's.
+\ ACCEPT makes them and they are given back as the socket ends.
 STRUCTURE slot DERIVE addr
    FIELD link TCP4:connection
    FIELD handler [ socket n message -- ]
@@ -239,7 +242,8 @@ STRUCTURE slot DERIVE addr
    FIELD in SPAN:span<u8>               \ bytes read and not yet parsed
    FIELD in-at n
    FIELD in-u n
-   FIELD out SPAN:span<u8>              \ the outgoing queue
+   FIELD out SPAN:span<u8>              \ the outgoing queue, in its first block or a longer one
+   FIELD out-first SPAN:span<u8>        \ that first block, TX-CAP bytes, held until the socket ends
    FIELD out-at n                       \ its first byte not yet written
    FIELD out-u n                        \ its bytes queued
    FIELD flow flow                      \ whether the kernel left it unwritten
@@ -284,6 +288,7 @@ TYPED-VARIABLE SLOTS POOL:pool<slot> SCRATCH-ONLY
 : IN-AT ( n -- ^n ) SLOT-OF SLOT-IN-AT ;
 : IN-U ( n -- ^n ) SLOT-OF SLOT-IN-U ;
 : OUT ( n -- ^SPAN:span<u8> ) SLOT-OF SLOT-OUT ;
+: OUT-FIRST ( n -- ^SPAN:span<u8> ) SLOT-OF SLOT-OUT-FIRST ;
 : OUT-AT ( n -- ^n ) SLOT-OF SLOT-OUT-AT ;
 : OUT-U ( n -- ^n ) SLOT-OF SLOT-OUT-U ;
 : FLOW ( n -- ^flow ) SLOT-OF SLOT-FLOW ;
@@ -423,6 +428,15 @@ LOCK TASK:FACILITY-INIT
    s 0 SPAN:TAKE ;
 
 
+: NEW-BLOCK ( n -- SPAN:span<u8> )
+   HEAP:ALLOCATOR swap ALLOC:BYTES SPAN:MAKE ;
+
+
+: FREE-BLOCK ( SPAN:span<u8> -- ) {: s :}
+   s SPAN:LEN 0= if exit then
+   HEAP:ALLOCATOR s SPAN:$ STR:DATA ALLOC:FREE ;
+
+
 \ Once STOP has closed the pipe a poke writes nothing, since its descriptor
 \ may name another file by then.
 : POKE ( -- )
@@ -459,12 +473,20 @@ LOCK TASK:FACILITY-INIT
    idx OUT-U @ idx OUT-AT @ - ;
 
 
+\ The queue in its first block again and a longer one freed. Nothing is
+\ allocated, so it cannot fail.
+: FIRST-OUT ( n -- ) {: idx:n :}
+   idx OUT @ SPAN:LEN TX-CAP <= if exit then
+   idx OUT @ FREE-BLOCK
+   idx OUT-FIRST @ idx OUT ! ;
+
+
 : ROOM ( n n -- ) {: idx:n more:n :}
    idx OUT-U @ more + idx OUT @ SPAN:LEN <= if exit then
    idx QUEUED {: live:n :}
-   idx OUT @ SPAN:LEN 2 * live more + max NEW-SPAN {: fresh :}
+   idx OUT @ SPAN:LEN 2 * live more + max NEW-BLOCK {: fresh :}
    idx OUT @ idx OUT-AT @ live SPAN:SUB SPAN:$ fresh SPAN:COPY
-   idx OUT @ DROP-SPAN drop
+   idx FIRST-OUT
    fresh idx OUT !
    0 idx OUT-AT !
    live idx OUT-U ! ;
@@ -499,8 +521,10 @@ LOCK TASK:FACILITY-INIT
 
 
 \ Under LOCK, or before ADOPT publishes the slot (FILL): the queue made,
-\ dropped or written out is empty, so the slot is flowing.
+\ dropped or written out is empty, so the slot is flowing and the queue is
+\ back in its first block.
 : CLEAR-OUT ( n -- ) {: idx:n :}
+   idx FIRST-OUT
    0 idx OUT-AT !
    0 idx OUT-U !
    construct flow flowing idx FLOW ! ;
@@ -662,7 +686,7 @@ LOCK TASK:FACILITY-INIT
    true ;
 
 
-\ Appenders may move the queue's mapping, so it is written under the lock.
+\ Appenders may move the queue's block, so it is written under the lock.
 : LOCKED-FLUSH ( n -- bool ) {: idx:n :}
    LOCK TASK:GET
    idx [: FLUSH ;] [: UNLOCK ;] finally ;
@@ -787,8 +811,9 @@ LOCK TASK:FACILITY-INIT
    DELIVERY-FREE idx DELIVERY !
    CALL-FREE idx CALL-STATE !
    0 idx ARMED !
-   idx OUT @ DROP-SPAN idx OUT !
    idx CLEAR-OUT
+   idx OUT-FIRST @ FREE-BLOCK
+   idx OUT @ 0 SPAN:TAKE dup idx OUT ! idx OUT-FIRST !
    idx REGION @ DROP-SPAN idx REGION !
    idx IN @ DROP-SPAN idx IN ! ;
 
@@ -1424,7 +1449,7 @@ ENUM course
    LOG:;LINE ;
 
 
-\ WS's task. A throw from its loop, such as a mapping the task cannot get, is
+\ WS's task. A throw from its loop, such as memory the task cannot get, is
 \ reported and rethrown, so TASK:THROW@ keeps it and CLEANUP closes every
 \ socket: each handshake is then 503 until STOP and START. A halt passes the
 \ catch unreported.
@@ -1546,11 +1571,11 @@ ENUM course
    [: UNLOCK ;] finally ;
 
 
-\ A mapping that fails throws with the ones before it in the slot, for
+\ Memory that fails throws with what was made before it in the slot, for
 \ GIVE-BACK to give back.
 : FILL ( n -- ) {: idx:n :}
    REGION-BYTES NEW-SPAN idx REGION !
-   TX-CAP NEW-SPAN idx OUT !
+   TX-CAP NEW-BLOCK dup idx OUT-FIRST ! idx OUT !
    idx CLEAR-OUT
    idx FRAME-RESET
    0 idx MSG-U !
@@ -1677,8 +1702,8 @@ ENUM turn
 \ The reserved slot becomes the request's socket, its calls run on this task
 \ once the route handler has returned (HTTP:AFTER-TAKE!), or, when WS began
 \ stopping since RESERVE, is given back and the request rejected with 503. A
-\ throw, from a request already taken or from a mapping, gives the slot back
-\ before it goes on, so no slot stays reserved and no connection open.
+\ throw, from a request already taken or memory it cannot get, gives the slot
+\ back before it goes on, so no slot stays reserved and no connection open.
 : OPEN-SOCKET ( HTTP:request HTTP:response [ socket n message -- ] n n -- accepted )
    {: asked:HTTP:request answer:HTTP:response q arg:n idx:n :}
    idx HANDLE {: h:n :}

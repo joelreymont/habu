@@ -88,6 +88,14 @@ package WS
    LOCK TASK:GET
    idx QUEUED
    LOCK TASK:RELEASE ;
+\ The bytes the block of the socket's queue holds, and those of a queue's
+\ first block.
+: WS-TEST:QUEUE-CAP ( socket -- n )
+   SOCKET>N >SLOT {: idx:n :}
+   LOCK TASK:GET
+   idx OUT @ SPAN:LEN
+   LOCK TASK:RELEASE ;
+: WS-TEST:FIRST-CAP ( -- n ) TX-CAP ;
 \ The mono-ns by which the socket's closing peer is to answer its close.
 : WS-TEST:CLOSE-BY ( socket -- n )
    SOCKET>N >SLOT {: idx:n :}
@@ -144,6 +152,8 @@ $5265C00 constant NO-DEADLINE-MS  \ a bound past any run: a day
 $10000 constant PUSH-BYTES
 10 constant PUSH-HEAD             \ a pushed frame's header: its length takes the 64-bit form
 $200000 constant STALL-PUSH       \ what a stalled peer's socket queues: far past both ends' pinned buffers
+$10 constant LONG-PARTS           \ a long frame is this many runs of PUSH-BYTES, each of its own byte
+LONG-PARTS PUSH-BYTES * constant LONG-BYTES
 $1000 constant PEER-RCVBUF       \ the stalled peer's receive buffer, fixed before it connects; macOS lo0 rounds it up
 $1000 constant SERVER-SNDBUF     \ the stalled peer's server end's send buffer
 $10 constant SOCKADDR-N          \ sockaddr_in
@@ -1632,6 +1642,47 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    QUEUED-SAW atomic@ 0 T=
    conn FAREWELL ;
 
+\ The lent LONG-BYTES filled and sent to the socket as one frame.
+: LONG-OUT ( WS:socket ^u8 NUMBER:alloc-byte-len -- )
+   drop LONG-BYTES SPAN:MAKE {: sock:WS:socket buf :}
+   LONG-PARTS 0 ?do
+      i >U8 buf i PUSH-BYTES * PUSH-BYTES SPAN:SUB SPAN:FILL
+   loop
+   sock buf SPAN:$ WS:SEND-BINARY ;
+
+\ Whether the next PUSH-BYTES the client reads are that run of a long frame.
+: LONG-PART? ( TCP4:connection n -- bool ) {: conn:TCP4:connection part:n :}
+   CLIENT-RX PUSH-BYTES SPAN:TAKE {: got :}
+   conn got READ-N 0= if false exit then
+   got 0 SPAN:U8@ part = got SPAN:$ UNIFORM? and ;
+
+: LONG-IN ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   RX-HEAD PUSH-HEAD SPAN:TAKE {: head :}
+   conn head READ-N TTRUE
+   head SPAN:$ s" 827f0000000000100000" BYTES T$=
+   LONG-PARTS 0 ?do conn i LONG-PART? TTRUE loop ;
+
+\ A queue a long frame grew goes back to its first block once its peer has
+\ read it all, and what is sent next arrives whole, past that block's size or
+\ within it.
+: LONG-CASE ( -- )
+   s" a long frame's queue memory given back" SECTION
+   PING-LONG RESTART
+   DIAL-SMALL OPENS-OVER {: conn:TCP4:connection sock:WS:socket :}
+   sock LONG-BYTES MEM:BYTES-ALLOC-LEN [: LONG-OUT ;] MEM:WITH-BYTES
+   s" the queue grew to hold the frame" T-LABEL
+   sock WS-TEST:QUEUE-CAP LONG-BYTES >= TTRUE
+   s" the frame arrives whole" T-LABEL
+   conn LONG-IN
+   s" the queue is back in its first block" T-LABEL
+   sock WS-TEST:QUEUE-CAP WS-TEST:FIRST-CAP T=
+   s" the frames after it arrive whole" T-LABEL
+   sock BLAST-BYTES PATTERN$ WS:SEND-BINARY
+   sock 10 PATTERN$ WS:SEND-BINARY
+   conn NEXT-FRAME WS-OPCODE:BINARY BLAST-BYTES PATTERN$ GOT
+   conn NEXT-FRAME WS-OPCODE:BINARY 10 PATTERN$ GOT
+   conn FAREWELL ;
+
 \ A pong that arrives while the kernel leaves its socket's queue unwritten
 \ waits unread past the pong's bound. Once the queue is written out the quiet
 \ clock starts over, so the socket reads the pong and talks on. The ping is
@@ -2454,6 +2505,8 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" > text 6 717565756564" W
    s" < text 6 717565756564" W
    W-FAREWELL
+   s" == a long frame's queue memory given back" W
+   W-FAREWELL
    s" == a pong unread through a hold" W
    s" < ping 0" W
    s" > pong 0" W
@@ -2547,7 +2600,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    HEADER-FAULTS MESSAGE-FAULTS BOUND-CASES
    CLOSE-STATUS-CASES CLOSE-CASES SERVER-CLOSE-CASE TWICE-CASE THROW-CASE
    BLOCK-CASE PUSH-CASE BOTH-CASE BURST-CASE HELD-CASE STALL-CASE
-   UNREAD-CASE HELD-PONG-CASE
+   UNREAD-CASE LONG-CASE HELD-PONG-CASE
    SILENT-CASE LOSS-CASE CLOSE-WAIT-CASE CHAT-CASE BACKLOG-CLOSE-CASE
    PONGS-CLOSE-CASE HELD-CLOSE-CASE ;
 
