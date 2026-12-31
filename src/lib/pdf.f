@@ -1,0 +1,888 @@
+\ PDF object syntax on borrowed bytes, with incremental lexical state for
+\ streamed content. Cross references and streams are read by location, never
+\ by scanning for "obj" in data.
+require src/lib/cursor.f
+require src/lib/error.f
+require src/lib/string.f
+require src/lib/arena.f
+require src/lib/allocator.f
+require src/lib/vector.f
+require src/lib/sort.f
+require src/lib/span.f
+require src/lib/zlib.f
+require src/lib/spool.f
+require src/lib/fd.f
+
+package PDF
+public
+-9485 s" invalid PDF object syntax" ERROR:CODE E-SYNTAX
+ENUM token-kind
+   eof word name literal hex-string array-open array-close dict-open dict-close
+;ENUM
+
+private
+: SPACE? ( n -- bool ) {: ch:n :} ch 0= ch 9 = or ch 10 = or ch 12 = or ch 13 = or ch 32 = or ;
+: DELIMITER? ( n -- bool )
+   {: ch:n :} ch -1 = ch SPACE? or ch 40 = or ch 41 = or
+   ch 60 = or ch 62 = or ch 91 = or ch 93 = or
+   ch 123 = or ch 125 = or ch 47 = or ch 37 = or ;
+: LAYOUT ( ^CURSOR:cursor -- )
+   {: c:^ :}
+   begin c CURSOR:PEEK {: ch:n :}
+      ch SPACE? if c CURSOR:NEXT drop true
+      else ch 37 = if
+         begin c CURSOR:PEEK dup 0 >= over 10 <> and swap 13 <> and while c CURSOR:NEXT drop repeat true
+      else false then then
+   while repeat ;
+: UNTIL-DELIMITER ( ^CURSOR:cursor -- )
+   {: c:^ :} begin c CURSOR:PEEK DELIMITER? 0= while c CURSOR:NEXT drop repeat ;
+: BALANCED ( ^CURSOR:cursor -- )
+   {: c:^ :}
+   1 begin dup 0 > while {: depth:n :}
+      c CURSOR:NEXT {: ch:n :}
+      ch 92 = if c CURSOR:NEXT drop depth
+      else ch 40 = if depth 1+ else ch 41 = if depth 1- else depth then then then
+   repeat drop ;
+: HEX? ( n -- bool ) {: ch:n :} ch 48 >= ch 57 <= and ch 65 >= ch 70 <= and or ch 97 >= ch 102 <= and or ;
+: HEX-END ( ^CURSOR:cursor -- )
+   {: c:^ :} begin c CURSOR:NEXT dup 62 <> while
+      dup HEX? swap SPACE? or 0= if E-SYNTAX throw then
+   repeat drop ;
+: KIND ( ^CURSOR:cursor -- token-kind )
+   {: c:^ :} c CURSOR:PEEK -1 = if construct token-kind eof exit then
+   c CURSOR:NEXT {: ch:n :}
+   ch 47 = if c UNTIL-DELIMITER construct token-kind name exit then
+   ch 40 = if c BALANCED construct token-kind literal exit then
+   ch 60 = if c CURSOR:PEEK 60 = if c CURSOR:NEXT drop construct token-kind dict-open
+      else c HEX-END construct token-kind hex-string then exit then
+   ch 62 = if c CURSOR:NEXT 62 <> if E-SYNTAX throw then construct token-kind dict-close exit then
+   ch 91 = if construct token-kind array-open exit then
+   ch 93 = if construct token-kind array-close exit then
+   ch DELIMITER? if E-SYNTAX throw then
+   c UNTIL-DELIMITER construct token-kind word ;
+
+public
+\ Returns the exact input spelling, including string and name delimiters,
+\ borrowed until its immutable source ends. Comments and whitespace are
+\ skipped. EOF is an empty token; an incomplete token is a failure.
+: TOKEN ( ^CURSOR:cursor -- str token-kind )
+   {: c:^ :}
+   c LAYOUT c CURSOR:POSITION {: at:n :}
+   c KIND {: kind :} c at c CURSOR:POSITION at - CURSOR:SLICE kind ;
+
+private
+ENUM lex-mode idle comment bare named literal less hex greater ;ENUM
+public
+\ A feed lexer borrows tokens within the current chunk; only unfinished
+\ tokens crossing chunks enter its reusable scratch vector.
+STRUCTURE lexer OPAQUE DERIVE addr
+   FIELD mode lex-mode
+   FIELD depth n
+   FIELD escaped bool
+   FIELD pending ^VEC:vector<u8>
+;STRUCTURE
+: LEXER ( ^ARENA:arena -- ^lexer )
+   {: a:^ :} a ARENA:ALLOCATOR [type] lexer ALLOC:NEW {: l:^ :}
+   construct lex-mode idle l LEXER-MODE !
+   a ARENA:ALLOCATOR VEC:NEW-BYTES l LEXER-PENDING ! l ;
+private
+: LEX-EMIT ( ^lexer str token-kind [ str token-kind -- ] -- )
+   {: l:^ part:str kind:token-kind sink :}
+   l LEXER-PENDING @ {: pend:^ :}
+   pend VEC:COUNT 0= if part kind sink execute
+   else part pend VEC:APPEND pend VEC:BYTES kind sink execute pend 0 VEC:RESIZE-N then
+   construct lex-mode idle l LEXER-MODE ! ;
+: LEX-END ( ^lexer str n n token-kind [ str token-kind -- ] -- n n )
+   {: l:^ chunk:str start:n end:n kind:token-kind sink :}
+   l chunk start end start - STR:SLICE kind sink LEX-EMIT end end ;
+: LEX-START ( ^lexer str n [ str token-kind -- ] -- n n )
+   {: l:^ chunk:str at:n sink :}
+   chunk STR:DATA at + c@ {: ch:n :} at 1+ {: next:n :}
+   ch SPACE? if next next exit then
+   ch 37 = if construct lex-mode comment l LEXER-MODE ! next next exit then
+   ch 91 = if l chunk at next construct token-kind array-open sink LEX-END exit then
+   ch 93 = if l chunk at next construct token-kind array-close sink LEX-END exit then
+   ch 47 = if construct lex-mode named
+   else ch 40 = if 1 l LEXER-DEPTH ! false l LEXER-ESCAPED ! construct lex-mode literal
+   else ch 60 = if construct lex-mode less
+   else ch 62 = if construct lex-mode greater
+   else ch DELIMITER? if E-SYNTAX throw then construct lex-mode bare then then then then
+   l LEXER-MODE ! next at ;
+: LEX-STEP ( ^lexer str n n [ str token-kind -- ] -- n n )
+   {: l:^ chunk:str at:n start:n sink :}
+   chunk STR:DATA at + c@ {: ch:n :} at 1+ {: next:n :}
+   l LEXER-MODE @ MATCH lex-mode
+      idle of l chunk at sink LEX-START endof
+      comment of
+         ch 10 = ch 13 = or if construct lex-mode idle l LEXER-MODE ! then next next
+      endof
+      bare of
+         ch DELIMITER? if l chunk start at construct token-kind word sink LEX-END else next start then
+      endof
+      named of
+         ch DELIMITER? if l chunk start at construct token-kind name sink LEX-END else next start then
+      endof
+      literal of
+         l LEXER-ESCAPED @ if false l LEXER-ESCAPED ! next start
+         else ch 92 = if true l LEXER-ESCAPED ! next start
+         else ch 40 = if 1 l LEXER-DEPTH +! next start
+         else ch 41 = if -1 l LEXER-DEPTH +!
+            l LEXER-DEPTH @ 0= if l chunk start next construct token-kind literal sink LEX-END else next start then
+         else next start then then then then
+      endof
+      less of
+         ch 60 = if l chunk start next construct token-kind dict-open sink LEX-END
+         else construct lex-mode hex l LEXER-MODE ! at start then
+      endof
+      hex of
+         ch 62 = if l chunk start next construct token-kind hex-string sink LEX-END
+         else ch HEX? ch SPACE? or 0= if E-SYNTAX throw then next start then
+      endof
+      greater of
+         ch 62 <> if E-SYNTAX throw then l chunk start next construct token-kind dict-close sink LEX-END
+      endof
+   ;MATCH ;
+: LEX-ACTIVE? ( ^lexer -- bool )
+   LEXER-MODE @ MATCH lex-mode
+      idle of false endof comment of false endof
+      bare of true endof named of true endof literal of true endof
+      less of true endof hex of true endof greater of true endof
+   ;MATCH ;
+public
+\ Arbitrary input boundaries, including inside escapes, literals, names,
+\ numbers and dictionary delimiters. Token spelling is borrowed only during
+\ the sink call; no output is retained. Comments never enter scratch.
+: FEED ( ^lexer str [ str token-kind -- ] -- )
+   {: l:^ chunk:str sink :}
+   0 0 begin over chunk STR:LEN < while {: at:n start:n :}
+      l chunk at start sink LEX-STEP
+   repeat {: at:n start:n :}
+   l LEX-ACTIVE? if chunk start at start - STR:SLICE l LEXER-PENDING @ VEC:APPEND then ;
+: FINISH ( ^lexer [ str token-kind -- ] -- )
+   {: l:^ sink :}
+   l LEXER-MODE @ MATCH lex-mode
+      bare of l s" " construct token-kind word sink LEX-EMIT endof
+      named of l s" " construct token-kind name sink LEX-EMIT endof
+      idle of endof comment of construct lex-mode idle l LEXER-MODE ! endof
+      literal of E-SYNTAX throw endof less of E-SYNTAX throw endof
+      hex of E-SYNTAX throw endof greater of E-SYNTAX throw endof
+   ;MATCH ;
+
+\ A nonnegative decimal integer for object numbers, offsets and counts.
+\ Leading zeros are legal in PDF. Never silently overflow a machine cell.
+: UNSIGNED ( str -- n )
+   {: s:str :} s STR:LEN 0= if E-SYNTAX throw then
+   0 s STR:LEN 0 ?do {: value:n :}
+      s STR:DATA i + c@ 48 - {: digit:n :}
+      digit 0< digit 9 > or if E-SYNTAX throw then
+      value 9223372036854775807 digit - 10 / > if E-SYNTAX throw then
+      value 10 * digit +
+   loop ;
+
+\ Classic cross-reference index. Only offsets and generations are kept;
+\ object bodies remain in their seekable source. No recovery scan through
+\ stream bytes. Incremental and compressed xrefs follow in the same index.
+public
+-9486 s" unsupported PDF cross-reference form" ERROR:CODE E-XREF-FORM
+-9487 s" PDF indirect object does not match its cross reference" ERROR:CODE E-REFERENCE
+-9488 s" unsupported PDF stream filter or parameters" ERROR:CODE E-STREAM-FORM
+STRUCTURE reference FIELD number n FIELD generation n ;STRUCTURE
+STRUCTURE object-slot OPAQUE DERIVE addr
+   FIELD number n
+   FIELD offset n
+;STRUCTURE
+STRUCTURE object-stream OPAQUE DERIVE addr
+   FIELD data str
+   FIELD slots ^VEC:vector<object-slot>
+;STRUCTURE
+STRUCTURE entry OPAQUE DERIVE addr
+   FIELD number n
+   FIELD generation n
+   FIELD offset n
+   FIELD kind n
+   FIELD section n
+   FIELD decoded nullable<object-stream>
+;STRUCTURE
+STRUCTURE index OPAQUE DERIVE addr
+   FIELD arena ^ARENA:arena
+   FIELD source str
+   FIELD entries ^VEC:vector<entry>
+   FIELD root reference
+   FIELD size n
+   FIELD section n
+;STRUCTURE
+
+private
+: AT ( str n -- n ) {: s:str i:n :} s STR:DATA i + c@ ;
+: BACK-SPACE ( str n -- n )
+   {: s:str i:n :} i begin dup 0 > if s over 1- AT SPACE? else false then while 1- repeat ;
+: BACK-NUMBER ( str n -- n )
+   {: s:str i:n :} i begin dup 0 > if s over 1- AT dup 48 >= swap 57 <= and else false then while 1- repeat ;
+: TAIL-OFFSET ( str -- n )
+   {: s:str :}
+   s STR:LEN 8 < if E-SYNTAX throw then
+   s 0 5 STR:SLICE s" %PDF-" STR:= 0= if E-SYNTAX throw then
+   s s STR:LEN BACK-SPACE {: last:n :}
+   last 5 < if E-SYNTAX throw then
+   s last 5 - 5 STR:SLICE s" %%EOF" STR:= 0= if E-SYNTAX throw then
+   s last 5 - BACK-SPACE {: end:n :} end last 5 - = if E-SYNTAX throw then
+   s end BACK-NUMBER {: start:n :}
+   start end = if E-SYNTAX throw then
+   s start BACK-SPACE {: marker:n :}
+   marker start = marker 9 < or if E-SYNTAX throw then
+   marker 9 > if s marker 10 - AT SPACE? 0= if E-SYNTAX throw then then
+   s marker 9 - 9 STR:SLICE s" startxref" STR:= 0= if E-SYNTAX throw then
+   s start end start - STR:SLICE UNSIGNED ;
+: TEXT ( ^CURSOR:cursor -- str ) TOKEN drop ;
+: EXPECT ( ^CURSOR:cursor str -- )
+   {: c:^ wanted:str :} c TEXT wanted STR:= 0= if E-SYNTAX throw then ;
+: INTEGER ( ^CURSOR:cursor -- n ) TEXT UNSIGNED ;
+: REF ( ^CURSOR:cursor -- reference )
+   {: c:^ :} c INTEGER c INTEGER {: num:n gen:n :}
+   gen 65535 > num 0= or if E-REFERENCE throw then
+   c s" R" EXPECT num gen PDF-REFERENCE:MAKE ;
+: SUBSECTION ( ^CURSOR:cursor ^index n n -- )
+   {: c:^ ix:^ first:n count:n :}
+   count c CURSOR:LEFT > first 9223372036854775807 count - > or if E-SYNTAX throw then
+   count 0 ?do
+      c INTEGER {: offset:n :} c INTEGER {: gen:n :} c TEXT {: flag:str :}
+      flag s" f" STR:= {: free:bool :}
+      free 0= flag s" n" STR:= 0= and if E-SYNTAX throw then
+      gen 65535 > if E-SYNTAX throw then
+      free 0= offset ix INDEX-SOURCE @ STR:LEN >= and if E-REFERENCE throw then
+      ix INDEX-ENTRIES @ VEC:PUSH {: e:^ :}
+      first i + e ENTRY-NUMBER ! gen e ENTRY-GENERATION ! offset e ENTRY-OFFSET ! free if 0 else 1 then e ENTRY-KIND !
+      ix INDEX-SECTION @ e ENTRY-SECTION ! NULLABLE:NONE e ENTRY-DECODED !
+   loop ;
+\ All effective entries stand in increasing object-number order. Newest
+\ sections are read first, and an explicit free entry hides an older one.
+: INDEX-ROW ( ^index n -- ^entry ) {: ix:^ at:n :} ix INDEX-ENTRIES @ at VEC:AT ;
+: ENTRY-INDEX ( ^index n -- n )
+   {: ix:^ num:n :}
+   ix INDEX-ENTRIES @ VEC:COUNT {: count:n :}
+   0 count [: ix swap INDEX-ROW ENTRY-NUMBER @ num < ;] SORT:PARTITION-POINT {: at:n :}
+   at count >= if E-REFERENCE throw then
+   ix at INDEX-ROW ENTRY-NUMBER @ num <> if E-REFERENCE throw then at ;
+: LOOKUP ( ^index n -- ^entry ) over swap ENTRY-INDEX INDEX-ROW ;
+: BEFORE? ( ^VEC:vector<entry> n n -- bool )
+   {: es:^ a:n b:n :}
+   es a VEC:AT ENTRY-NUMBER @ {: x:n :} es b VEC:AT ENTRY-NUMBER @ {: y:n :}
+   x y = if es a VEC:AT ENTRY-SECTION @ {: sa:n :} es b VEC:AT ENTRY-SECTION @ {: sb:n :}
+      sa sb = if a b < else sa sb < then else x y < then ;
+: MERGE ( ^VEC:vector<entry> ^VEC:vector<n> ^VEC:vector<entry> -- )
+   {: es:^ sorted:^ out:^ :}
+   -1 -1 sorted VEC:COUNT 0 ?do {: last:n section:n :}
+      sorted i VEC:AT @ es swap VEC:AT {: e:^ :}
+      e ENTRY-NUMBER @ {: num:n :} e ENTRY-SECTION @ {: sec:n :}
+      num last <> if e @ out VEC:PUSH !
+      else section sec = if E-SYNTAX throw then then
+      num sec
+   loop 2drop ;
+: ORDER ( ^index ^ARENA:arena -- )
+   {: ix:^ a:^ :} ix INDEX-ENTRIES @ {: es:^ :}
+   true es VEC:COUNT 1 > if es VEC:COUNT 1 ?do
+      es i 1- VEC:AT ENTRY-NUMBER @ es i VEC:AT ENTRY-NUMBER @ < and loop then
+   if exit then
+   a ARENA:ALLOCATOR 0 [type] n VEC:NEW {: sorted:^ :}
+   es VEC:COUNT 0 ?do i sorted VEC:PUSH ! loop
+   sorted VEC:COUNT 1 > if sorted 0 VEC:AT sorted VEC:COUNT
+      [: es -rot BEFORE? ;] SORT:SORT! then
+   a ARENA:ALLOCATOR 0 [type] entry VEC:NEW {: out:^ :}
+   es sorted out MERGE
+   out ix INDEX-ENTRIES ! es VEC:DELETE sorted VEC:DELETE ;
+: TABLE ( ^CURSOR:cursor ^index -- )
+   {: c:^ ix:^ :}
+   c TEXT s" xref" STR:= 0= if E-XREF-FORM throw then
+   begin c TEXT dup s" trailer" STR:= 0= while
+      UNSIGNED c INTEGER {: first:n count:n :} c ix first count SUBSECTION
+   repeat drop ;
+\ Skip one already-read value. Containers are balanced iteratively; an
+\ indirect reference is recognized without consuming the next dictionary key.
+: DIGITS? ( str -- bool )
+   {: s:str :} s STR:LEN 0= if false exit then
+   s STR:LEN 0 ?do s i AT dup 48 < swap 57 > or if false unloop exit then loop true ;
+: VALUE-REST ( ^CURSOR:cursor str -- )
+   {: c:^ first:str :}
+   first s" [" STR:= first s" <<" STR:= or if
+      1 begin dup 0 > while {: depth:n :}
+         c TOKEN {: tok:str kind :} tok STR:LEN 0= if E-SYNTAX throw then
+         tok s" [" STR:= tok s" <<" STR:= or if depth 1+
+         else tok s" ]" STR:= tok s" >>" STR:= or if depth 1- else depth then then
+      repeat drop exit
+   then
+   first DIGITS? if c CURSOR:POSITION {: at:n :} c TEXT DIGITS? if
+      c TEXT s" R" STR:= if exit then then c at CURSOR:SEEK then ;
+public
+\ Borrow the next complete object value, not its enclosing whitespace.
+\ Containers and indirect references are consumed in one traversal.
+: VALUE ( ^CURSOR:cursor -- str )
+   {: c:^ :} c TOKEN drop {: first:str :}
+   first STR:LEN 0= first s" ]" STR:= or first s" >>" STR:= or if E-SYNTAX throw then
+   c CURSOR:POSITION first STR:LEN - {: at:n :}
+   c first VALUE-REST c at c CURSOR:POSITION at - CURSOR:SLICE ;
+\ Stream a dictionary's top-level key/value pairs. Both spans borrow
+\ the immutable object; the callback must not move the dictionary cursor.
+: DICT-EACH ( ^CURSOR:cursor [ str str -- ] -- )
+   {: c:^ sink :} c s" <<" EXPECT
+   begin c TEXT dup s" >>" STR:= 0= while {: key:str :}
+      key STR:LEN 1 < if E-SYNTAX throw then key 0 AT 47 <> if E-SYNTAX throw then
+      key c VALUE sink execute
+   repeat drop ;
+private
+: HEX-VALUE ( n -- n )
+   {: digit:n :} digit HEX? 0= if E-SYNTAX throw then
+   digit 57 <= if digit 48 - exit then digit 32 or 97 - 10 + ;
+: NAME-BYTE ( str n -- n n )
+   {: name:str at:n :} name at AT {: byte:n :}
+   byte 35 <> if byte at 1+ exit then
+   at 2 + name STR:LEN >= if E-SYNTAX throw then
+   name at 1+ AT HEX-VALUE 16 * name at 2 + AT HEX-VALUE + at 3 + ;
+public
+\ Compare a PDF name spelling to an ordinary, unescaped name.
+: NAME= ( str str -- bool )
+   {: raw:str wanted:str :} raw wanted STR:= if true exit then
+   0 wanted STR:LEN 0 ?do {: at:n :}
+      at raw STR:LEN >= if false unloop exit then
+      raw at NAME-BYTE {: byte:n next:n :}
+      byte wanted i AT <> if false unloop exit then next
+   loop raw STR:LEN = ;
+private
+STRUCTURE directory OPAQUE DERIVE addr
+   FIELD root reference
+   FIELD rooted bool
+   FIELD total n
+   FIELD previous n
+   FIELD supplement n
+   FIELD typed bool
+   FIELD object-stream bool
+   FIELD objects n
+   FIELD first n
+   FIELD length n
+   FIELD w0 n
+   FIELD w1 n
+   FIELD w2 n
+   FIELD widths bool
+   FIELD ranges ^VEC:vector<n>
+   FIELD flate bool
+   FIELD predictor n
+   FIELD columns n
+;STRUCTURE
+: NEW-DIRECTORY ( ^ARENA:arena -- ^directory )
+   {: a:^ :} a ARENA:ALLOCATOR [type] directory ALLOC:NEW {: d:^ :}
+   -1 d DIRECTORY-PREVIOUS ! -1 d DIRECTORY-SUPPLEMENT ! -1 d DIRECTORY-LENGTH !
+   -1 d DIRECTORY-OBJECTS ! -1 d DIRECTORY-FIRST !
+   1 d DIRECTORY-PREDICTOR ! -1 d DIRECTORY-COLUMNS !
+   a ARENA:ALLOCATOR 0 [type] n VEC:NEW d DIRECTORY-RANGES ! d ;
+: FILTER ( ^CURSOR:cursor ^directory -- )
+   {: c:^ d:^ :} c TEXT {: value:str :}
+   value s" [" STR:= if c s" /FlateDecode" EXPECT c s" ]" EXPECT
+   else value s" /FlateDecode" STR:= 0= if E-XREF-FORM throw then then
+   true d DIRECTORY-FLATE ! ;
+: PARAMS ( ^CURSOR:cursor ^directory -- )
+   {: c:^ d:^ :} c TEXT {: first:str :}
+   first s" null" STR:= if exit then
+   first s" [" STR:= {: array:bool :} array if c TEXT else first then s" <<" STR:= 0= if E-XREF-FORM throw then
+   begin c TEXT dup s" >>" STR:= 0= while {: key:str :}
+      key s" /Predictor" STR:= if c INTEGER d DIRECTORY-PREDICTOR !
+      else key s" /Columns" STR:= if c INTEGER d DIRECTORY-COLUMNS !
+      else key s" /Colors" STR:= if c INTEGER 1 <> if E-XREF-FORM throw then
+      else key s" /BitsPerComponent" STR:= if c INTEGER 8 <> if E-XREF-FORM throw then
+      else c c TEXT VALUE-REST then then then then
+   repeat drop array if c s" ]" EXPECT then ;
+: RANGES ( ^CURSOR:cursor ^directory -- )
+   {: c:^ d:^ :} c s" [" EXPECT
+   begin c TEXT dup s" ]" STR:= 0= while UNSIGNED d DIRECTORY-RANGES @ VEC:PUSH ! repeat drop
+   d DIRECTORY-RANGES @ VEC:COUNT dup 0= swap 2 mod 0<> or if E-SYNTAX throw then ;
+: WIDTHS ( ^CURSOR:cursor ^directory -- )
+   {: c:^ d:^ :} d DIRECTORY-WIDTHS @ if E-SYNTAX throw then
+   c s" [" EXPECT c INTEGER d DIRECTORY-W0 ! c INTEGER d DIRECTORY-W1 ! c INTEGER d DIRECTORY-W2 ! c s" ]" EXPECT
+   true d DIRECTORY-WIDTHS ! ;
+: FIELD-VALUE ( ^CURSOR:cursor ^directory str -- )
+   {: c:^ d:^ key:str :}
+   key s" /Root" NAME= if d DIRECTORY-ROOTED @ if E-SYNTAX throw then c REF d DIRECTORY-ROOT ! true d DIRECTORY-ROOTED ! exit then
+   key s" /Size" NAME= if d DIRECTORY-TOTAL @ 0<> if E-SYNTAX throw then c INTEGER dup 1 < if E-SYNTAX throw then d DIRECTORY-TOTAL ! exit then
+   key s" /Prev" NAME= if d DIRECTORY-PREVIOUS @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-PREVIOUS ! exit then
+   key s" /XRefStm" NAME= if d DIRECTORY-SUPPLEMENT @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-SUPPLEMENT ! exit then
+   key s" /W" NAME= if c d WIDTHS exit then
+   key s" /Index" NAME= if d DIRECTORY-RANGES @ VEC:COUNT 0<> if E-SYNTAX throw then c d RANGES exit then
+   key s" /Length" NAME= if d DIRECTORY-LENGTH @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-LENGTH ! exit then
+   key s" /Type" NAME= if c TEXT {: type:str :}
+      type s" /XRef" NAME= d DIRECTORY-TYPED ! type s" /ObjStm" NAME= d DIRECTORY-OBJECT-STREAM ! exit then
+   key s" /N" NAME= if d DIRECTORY-OBJECTS @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-OBJECTS ! exit then
+   key s" /First" NAME= if d DIRECTORY-FIRST @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-FIRST ! exit then
+   key s" /Filter" NAME= if c d FILTER exit then
+   key s" /DecodeParms" NAME= if c d PARAMS exit then
+   c c TEXT VALUE-REST ;
+: DICTIONARY ( ^CURSOR:cursor ^directory -- )
+   {: c:^ d:^ :} c s" <<" EXPECT
+   begin c TEXT dup s" >>" STR:= 0= while {: key:str :}
+      key STR:LEN 1 < if E-SYNTAX throw then key 0 AT 47 <> if E-SYNTAX throw then c d key FIELD-VALUE
+   repeat drop ;
+: TRAILER ( ^index ^directory -- n )
+   {: ix:^ d:^ :}
+   d DIRECTORY-TOTAL @ 1 < if E-SYNTAX throw then
+   d DIRECTORY-ROOTED @ if ix INDEX-ROOT @ PDF-REFERENCE:UNMAKE drop 0= if d DIRECTORY-ROOT @ ix INDEX-ROOT ! then then
+   ix INDEX-SECTION @ 2 / 0= if d DIRECTORY-TOTAL @ ix INDEX-SIZE ! then
+   d DIRECTORY-PREVIOUS @ ;
+\ Stream rows are decoded into the same numeric index as classic rows.
+\ /W widths describe integer fields, /Index the sparse row numbers.
+STRUCTURE rows OPAQUE DERIVE addr
+   FIELD directory ^directory
+   FIELD index ^index
+   FIELD next n
+   FIELD remaining n
+   FIELD range n
+   FIELD width n
+   FIELD stride n
+   FIELD prior SPAN:span<u8>
+;STRUCTURE
+: RANGE-NEXT ( ^rows -- )
+   {: r:^ :} r ROWS-DIRECTORY @ {: d:^ :} d DIRECTORY-RANGES @ {: ranges:^ :}
+   r ROWS-RANGE @ {: at:n :}
+   at ranges VEC:COUNT >= if 0 r ROWS-REMAINING ! exit then
+   ranges at VEC:AT @ {: first:n :} ranges at 1+ VEC:AT @ {: count:n :}
+   first d DIRECTORY-TOTAL @ > count d DIRECTORY-TOTAL @ first - > or count 0= or if E-SYNTAX throw then
+   first r ROWS-NEXT ! count r ROWS-REMAINING ! at 2 + r ROWS-RANGE ! ;
+: ROWS-NEW ( ^index ^directory ^ARENA:arena -- ^rows )
+   {: ix:^ d:^ a:^ :}
+   d DIRECTORY-TYPED @ d DIRECTORY-WIDTHS @ and 0= d DIRECTORY-LENGTH @ 0< or d DIRECTORY-TOTAL @ 1 < or if E-XREF-FORM throw then
+   d DIRECTORY-W0 @ {: w0:n :} d DIRECTORY-W1 @ {: w1:n :} d DIRECTORY-W2 @ {: w2:n :}
+   w0 8 > w1 8 > or w2 8 > or if E-XREF-FORM throw then
+   w0 w1 + w2 + {: width:n :} width 0= if E-XREF-FORM throw then
+   d DIRECTORY-PREDICTOR @ {: predictor:n :}
+   predictor 1 <> if predictor 10 < predictor 15 > or d DIRECTORY-FLATE @ 0= or
+      d DIRECTORY-COLUMNS @ width <> or if E-XREF-FORM throw then then
+   d DIRECTORY-RANGES @ VEC:COUNT 0= if 0 d DIRECTORY-RANGES @ VEC:PUSH ! d DIRECTORY-TOTAL @ d DIRECTORY-RANGES @ VEC:PUSH ! then
+   a ARENA:ALLOCATOR [type] rows ALLOC:NEW {: r:^ :}
+   d r ROWS-DIRECTORY ! ix r ROWS-INDEX ! width r ROWS-WIDTH !
+   width predictor 1 <> if 1+ then r ROWS-STRIDE !
+   a width ARENA:ALLOC SPAN:MAKE r ROWS-PRIOR ! r RANGE-NEXT r ;
+: PAETH ( n n n -- n )
+   {: l:n u:n ul:n :} l u + ul - {: p:n :}
+   p l - abs {: a:n :} p u - abs {: b:n :} p ul - abs {: c:n :}
+   a b <= a c <= and if l else b c <= if u else ul then then ;
+: FILTER-VALUE ( n n n n -- n )
+   {: f:n l:n u:n ul:n :}
+   f 0= if 0 exit then f 1 = if l exit then f 2 = if u exit then
+   f 3 = if l u + 2 / exit then f 4 = if l u ul PAETH exit then E-SYNTAX throw ;
+: PREDICT ( str ^rows -- str )
+   {: s:str r:^ :} r ROWS-DIRECTORY @ DIRECTORY-PREDICTOR @ 1 = if s exit then
+   s 0 AT {: f:n :} s 1 r ROWS-WIDTH @ STR:SLICE {: row:str :}
+   r ROWS-PRIOR @ {: prior :}
+   0 0 r ROWS-WIDTH @ 0 ?do {: l:n ul:n :}
+      prior i SPAN:U8@ {: up:n :}
+      row i AT f l up ul FILTER-VALUE + 255 and {: value:n :}
+      value >U8 row STR:DATA i + c! value >U8 prior i SPAN:U8!
+      value up
+   loop 2drop row ;
+: FIELD-N ( str n n -- n )
+   {: row:str at:n width:n :}
+   0 width 0 ?do {: value:n :}
+      row at i + AT {: byte:n :}
+      value 9223372036854775807 byte - 256 / > if E-XREF-FORM throw then
+      value 256 * byte +
+   loop ;
+: STREAM-ROW ( str ^rows -- )
+   {: s:str r:^ :} r ROWS-REMAINING @ 0= if E-SYNTAX throw then
+   s r PREDICT {: row:str :} r ROWS-DIRECTORY @ {: d:^ :}
+   d DIRECTORY-W0 @ {: w0:n :} d DIRECTORY-W1 @ {: w1:n :} d DIRECTORY-W2 @ {: w2:n :}
+   w0 0= if 1 else row 0 w0 FIELD-N then {: kind:n :}
+   row w0 w1 FIELD-N {: offset:n :} row w0 w1 + w2 FIELD-N {: gen:n :}
+   kind 2 > if E-XREF-FORM throw then
+   r ROWS-INDEX @ {: ix:^ :}
+   kind 1 = offset ix INDEX-SOURCE @ STR:LEN >= and if E-REFERENCE throw then
+   kind 2 <> gen 65535 > and if E-SYNTAX throw then
+   ix INDEX-ENTRIES @ VEC:PUSH {: e:^ :}
+   r ROWS-NEXT @ e ENTRY-NUMBER ! offset e ENTRY-OFFSET ! gen e ENTRY-GENERATION ! kind e ENTRY-KIND ! ix INDEX-SECTION @ e ENTRY-SECTION ! NULLABLE:NONE e ENTRY-DECODED !
+   r ROWS-NEXT dup @ 1+ swap ! r ROWS-REMAINING dup @ 1- swap !
+   r ROWS-REMAINING @ 0= if r RANGE-NEXT then ;
+: COMPLETE-ROWS ( str ^rows -- n )
+   {: s:str r:^ :} r ROWS-STRIDE @ {: width:n :}
+   s STR:LEN width / {: count:n :}
+   count 0 ?do s i width * width STR:SLICE r STREAM-ROW loop count width * ;
+: INFLATED-ROWS ( str ^rows ^ARENA:arena ^ZLIB:zstream -- )
+   {: data:str r:^ a:^ z:^ :}
+   a 8192 ARENA:ALLOC SPAN:MAKE {: buffer :}
+   0 0 begin {: in:n tail:n :}
+      data STR:LEN in - 65536 min {: wanted:n :}
+      data in wanted STR:SLICE {: part:str :}
+      z part buffer tail SPAN:SKIP ZLIB:INFLATE-STEP {: used:n made:n done:bool :}
+      buffer tail made + SPAN:TAKE SPAN:$ r COMPLETE-ROWS {: consumed:n :}
+      tail made + consumed - {: rest:n :}
+      rest 0<> if buffer consumed rest SPAN:SUB SPAN:$ buffer rest SPAN:TAKE SPAN:COPY then
+      done if rest 0<> in used + data STR:LEN <> or if E-SYNTAX throw then exit then
+      used made + 0= if E-SYNTAX throw then in used + rest
+   again ;
+: STREAM-DATA ( ^CURSOR:cursor n -- str )
+   {: c:^ len:n :} c s" stream" EXPECT
+   c CURSOR:NEXT dup 13 = if drop c CURSOR:NEXT then 10 <> if E-SYNTAX throw then
+   c len CURSOR:TAKE c s" endstream" EXPECT c s" endobj" EXPECT ;
+: STREAM-XREF ( ^CURSOR:cursor ^index ^directory ^ARENA:arena -- )
+   {: c:^ ix:^ d:^ a:^ :}
+   c INTEGER drop c INTEGER 65535 > if E-SYNTAX throw then c s" obj" EXPECT
+   c d DICTIONARY ix d a ROWS-NEW {: r:^ :} c d DIRECTORY-LENGTH @ STREAM-DATA {: data:str :}
+   d DIRECTORY-FLATE @ if data r a [: INFLATED-ROWS ;] ZLIB:WITH-INFLATE-FRAMED
+   else data r COMPLETE-ROWS data STR:LEN <> if E-SYNTAX throw then then
+   r ROWS-REMAINING @ 0<> if E-SYNTAX throw then ;
+\ Hybrid files take their table as the main section. Its supplemental
+\ stream outranks any duplicate in the table, and both outrank /Prev.
+\ A supplemental /Prev is ambiguous across implementations; refuse it.
+: SECTIONS-IN ( ^CURSOR:cursor ^index n ^ARENA:arena -- )
+   {: c:^ ix:^ latest:n scratch:^ :}
+   0 ix INDEX-SECTION ! latest begin dup 0 >= while {: offset:n :}
+      ix INDEX-SECTION @ {: section:n :}
+      c offset CURSOR:SEEK c TEXT s" xref" STR:= {: classic:bool :} c offset CURSOR:SEEK
+      scratch NEW-DIRECTORY {: d:^ :}
+      classic if section 1+ ix INDEX-SECTION ! c ix TABLE c d DICTIONARY
+      else c ix d scratch STREAM-XREF then
+      ix d TRAILER {: prev:n :}
+      d DIRECTORY-SUPPLEMENT @ {: supplement:n :}
+      supplement -1 <> if
+         classic 0= supplement offset = or if E-XREF-FORM throw then
+         section ix INDEX-SECTION ! c supplement CURSOR:SEEK
+         scratch NEW-DIRECTORY {: extra:^ :} c ix extra scratch STREAM-XREF
+         extra DIRECTORY-PREVIOUS @ -1 <> extra DIRECTORY-SUPPLEMENT @ -1 <> or
+         extra DIRECTORY-TOTAL @ d DIRECTORY-TOTAL @ <> or if E-XREF-FORM throw then
+      then
+      prev offset >= if E-XREF-FORM throw then
+      scratch ARENA:RESET section 2 + ix INDEX-SECTION ! prev
+   repeat drop ;
+: SECTIONS ( ^CURSOR:cursor ^index n -- )
+   {: c:^ ix:^ latest:n :} ARENA:NEW {: scratch:^ :}
+   [: c ix latest scratch SECTIONS-IN ;] [: scratch ARENA:RELEASE ;] finally ;
+
+public
+\ Read a classic cross-reference index including previous revisions. Its
+\ immutable source must outlive the caller's arena.
+: INDEX ( str ^ARENA:arena -- ^index )
+   {: s:str a:^ :}
+   a ARENA:ALLOCATOR [type] index ALLOC:NEW {: ix:^ :}
+   s ix INDEX-SOURCE ! a ix INDEX-ARENA !
+   a ARENA:ALLOCATOR 0 [type] entry VEC:NEW ix INDEX-ENTRIES !
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   s c CURSOR:INIT c ix s TAIL-OFFSET SECTIONS ix a ORDER
+   ix INDEX-SIZE @ 1 < if E-SYNTAX throw then
+   ix INDEX-ENTRIES @ VEC:COUNT 0 ?do ix i INDEX-ROW ENTRY-NUMBER @ ix INDEX-SIZE @ >= if E-SYNTAX throw then loop
+   ix INDEX-ROOT @ PDF-REFERENCE:UNMAKE {: number:n generation:n :}
+   ix number LOOKUP {: e:^ :}
+   e ENTRY-KIND @ 0= if E-REFERENCE throw then
+   e ENTRY-KIND @ 2 = if generation 0<> if E-REFERENCE throw then
+   else e ENTRY-GENERATION @ generation <> if E-REFERENCE throw then then ix ;
+: ROOT ( ^index -- reference ) INDEX-ROOT @ ;
+private
+: ENTRY-OF ( ^index reference -- ^entry )
+   {: ix:^ ref:reference :} ref PDF-REFERENCE:UNMAKE {: num:n gen:n :}
+   ix num LOOKUP {: e:^ :}
+   e ENTRY-KIND @ 0= if E-REFERENCE throw then
+   e ENTRY-KIND @ 2 = if gen 0<> if E-REFERENCE throw then
+   else e ENTRY-GENERATION @ gen <> if E-REFERENCE throw then then e ;
+public
+\ A live object is either at a file offset (index 0, false) or in an
+\ object stream (stream object number, ordinal in that stream, true).
+: LOCATION ( ^index reference -- n n bool )
+   ENTRY-OF {: e:^ :} e ENTRY-OFFSET @ e ENTRY-KIND @ 2 = if e ENTRY-GENERATION @ true else 0 false then ;
+private
+: RAW-OBJECT ( ^index ^entry ^CURSOR:cursor -- )
+   {: ix:^ e:^ c:^ :}
+   e ENTRY-KIND @ 1 <> if E-REFERENCE throw then
+   ix INDEX-SOURCE @ c CURSOR:INIT c e ENTRY-OFFSET @ CURSOR:SEEK
+   c INTEGER e ENTRY-NUMBER @ <> c INTEGER e ENTRY-GENERATION @ <> or if E-REFERENCE throw then
+   c s" obj" EXPECT ;
+: DECODE-TO ( fd str -- )
+   {: file:fd data:str :} data [: file swap FD:WRITE-FULL ;] ZLIB:INFLATE-FRAMED-EACH drop ;
+: DECODING ( str ^ARENA:arena -- str )
+   {: data:str a:^ :} a [: data DECODE-TO ;] SPOOL:MAP ;
+: OBJECT-SLOTS ( str n n ^ARENA:arena ^ARENA:arena -- ^object-stream )
+   {: data:str count:n first:n a:^ scratch:^ :}
+   first 0< first data STR:LEN >= or count 1 < or if E-SYNTAX throw then
+   count first 2 / > if E-SYNTAX throw then
+   a ARENA:ALLOCATOR [type] object-stream ALLOC:NEW {: stream:^ :}
+   a ARENA:ALLOCATOR count [type] object-slot VEC:NEW-N stream OBJECT-STREAM-SLOTS !
+   data first data STR:LEN first - STR:SLICE stream OBJECT-STREAM-DATA !
+   scratch ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :} data 0 first STR:SLICE c CURSOR:INIT
+   -1 count 0 ?do {: prior:n :}
+      c INTEGER {: num:n :} c INTEGER {: offset:n :}
+      num 0= offset prior <= or offset stream OBJECT-STREAM-DATA @ STR:LEN >= or if E-SYNTAX throw then
+      i 0= offset 0<> and if E-SYNTAX throw then
+      stream OBJECT-STREAM-SLOTS @ i VEC:AT {: row:^ :}
+      num row OBJECT-SLOT-NUMBER ! offset row OBJECT-SLOT-OFFSET ! offset
+   loop drop
+   c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then stream ;
+: STREAM-IN ( ^index ^entry ^ARENA:arena ^ARENA:arena -- ^object-stream )
+   {: ix:^ e:^ a:^ scratch:^ :}
+   scratch ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   ix e c RAW-OBJECT scratch NEW-DIRECTORY {: d:^ :} c d DICTIONARY
+   d DIRECTORY-OBJECT-STREAM @ 0= d DIRECTORY-PREDICTOR @ 1 <> or
+   d DIRECTORY-LENGTH @ 0< or if E-XREF-FORM throw then
+   c d DIRECTORY-LENGTH @ STREAM-DATA {: raw:str :}
+   d DIRECTORY-FLATE @ if raw a DECODING else raw then
+   d DIRECTORY-OBJECTS @ d DIRECTORY-FIRST @ a scratch OBJECT-SLOTS ;
+: READ-OBJECT-STREAM ( ^index ^entry ^ARENA:arena -- ^object-stream )
+   {: ix:^ e:^ a:^ :} ARENA:NEW {: scratch:^ :}
+   [: ix e a scratch STREAM-IN ;] [: scratch ARENA:RELEASE ;] finally ;
+: STORED ( ^index n -- ^object-stream )
+   {: ix:^ number:n :}
+   ix number LOOKUP {: e:^ :}
+   e ENTRY-DECODED @ MATCH nullable
+      some OF ENDOF
+      none OF
+         ix INDEX-ARENA @ {: a:^ :} a ARENA:MARK {: mark:n :}
+         [: ix e a READ-OBJECT-STREAM ;] catch {: code:n :}
+         code 0<> if drop a mark ARENA:CUT code throw then
+         dup NULLABLE:SOME e ENTRY-DECODED !
+      ENDOF
+   ;MATCH ;
+: COMPRESSED-OBJECT ( ^index ^entry ^CURSOR:cursor -- )
+   {: ix:^ e:^ c:^ :}
+   ix e ENTRY-OFFSET @ STORED {: stream:^ :}
+   stream OBJECT-STREAM-SLOTS @ {: slots:^ :}
+   e ENTRY-GENERATION @ {: ordinal:n :} ordinal slots VEC:COUNT >= if E-REFERENCE throw then
+   slots ordinal VEC:AT {: row:^ :}
+   row OBJECT-SLOT-NUMBER @ e ENTRY-NUMBER @ <> if E-REFERENCE throw then
+   row OBJECT-SLOT-OFFSET @ {: at:n :}
+   stream OBJECT-STREAM-DATA @ {: bytes:str :}
+   ordinal 1+ slots VEC:COUNT < if slots ordinal 1+ VEC:AT OBJECT-SLOT-OFFSET @
+   else bytes STR:LEN then {: end:n :}
+   bytes at end at - STR:SLICE c CURSOR:INIT ;
+
+public
+\ Borrow an ordinary object body. Compressed objects borrow only their
+\ exact extent in a once-decoded object stream; they have no endobj.
+\ Cache and backing mappings belong to the index's arena, not the cursor.
+: OBJECT ( ^index reference ^CURSOR:cursor -- )
+   {: ix:^ ref:reference c:^ :} ix ref ENTRY-OF {: e:^ :}
+   e ENTRY-KIND @ 2 = if ix e c COMPRESSED-OBJECT else ix e c RAW-OBJECT then ;
+public
+\ Borrowed page metadata. Inheritable values name the exact source object
+\ value; equal inherited resources share the same immutable span. An
+\ absent contents or rotate is empty (blank page or default zero).
+STRUCTURE page DERIVE addr
+   FIELD ref reference
+   FIELD ordinal n
+   FIELD resources str
+   FIELD media-box str
+   FIELD crop-box str
+   FIELD rotate str
+   FIELD contents str
+;STRUCTURE
+private
+STRUCTURE page-frame DERIVE addr
+   FIELD view page
+   FIELD parent reference
+   FIELD parent-set bool
+   FIELD kind n
+   FIELD kids str
+   FIELD next n
+   FIELD count n
+   FIELD start n
+;STRUCTURE
+: REF= ( reference reference -- bool )
+   PDF-REFERENCE:UNMAKE {: b:n bg:n :} PDF-REFERENCE:UNMAKE {: a:n ag:n :} a b = ag bg = and ;
+: REF-VALUE ( str ^CURSOR:cursor -- reference )
+   {: raw:str c:^ :} raw c CURSOR:INIT c REF {: ref:reference :}
+   c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then ref ;
+STRUCTURE catalog OPAQUE DERIVE addr
+   FIELD pages reference
+   FIELD typed bool
+;STRUCTURE
+: CATALOG-FIELD ( str str ^catalog ^CURSOR:cursor -- )
+   {: key:str value:str cat:^ c:^ :}
+   key s" /Type" NAME= if cat CATALOG-TYPED @ if E-SYNTAX throw then
+      value s" /Catalog" NAME= 0= if E-SYNTAX throw then true cat CATALOG-TYPED ! exit then
+   key s" /Pages" NAME= if cat CATALOG-PAGES @ PDF-REFERENCE:UNMAKE drop 0<> if E-SYNTAX throw then
+      value c REF-VALUE cat CATALOG-PAGES ! then ;
+: PAGE-ROOT ( ^index ^CURSOR:cursor ^CURSOR:cursor ^ARENA:arena -- reference )
+   {: ix:^ c:^ value:^ a:^ :}
+   a ARENA:ALLOCATOR [type] catalog ALLOC:NEW {: cat:^ :}
+   ix ix ROOT c OBJECT c [: cat value CATALOG-FIELD ;] DICT-EACH
+   cat CATALOG-PAGES @ PDF-REFERENCE:UNMAKE drop 0= cat CATALOG-TYPED @ 0= or if E-SYNTAX throw then
+   cat CATALOG-PAGES @ ;
+: PAGE-FIELD ( str str ^page-frame ^CURSOR:cursor -- )
+   {: key:str value:str f:^ c:^ :} f PAGE-FRAME-VIEW {: p:^ :}
+   key s" /Type" NAME= if
+      f PAGE-FRAME-KIND @ 0<> if E-SYNTAX throw then
+      value s" /Page" NAME= if 1 else value s" /Pages" NAME= if 2 else E-SYNTAX throw then then f PAGE-FRAME-KIND ! exit then
+   key s" /Parent" NAME= if f PAGE-FRAME-PARENT-SET @ if E-SYNTAX throw then
+      value c REF-VALUE f PAGE-FRAME-PARENT ! true f PAGE-FRAME-PARENT-SET ! exit then
+   key s" /Kids" NAME= if f PAGE-FRAME-KIDS @ STR:LEN 0<> if E-SYNTAX throw then value f PAGE-FRAME-KIDS ! exit then
+   key s" /Count" NAME= if f PAGE-FRAME-COUNT @ -1 <> if E-SYNTAX throw then value UNSIGNED f PAGE-FRAME-COUNT ! exit then
+   value s" null" STR:= if exit then
+   key s" /Resources" NAME= if value p PDF-PAGE:RESOURCES ! exit then
+   key s" /MediaBox" NAME= if value p PDF-PAGE:MEDIA-BOX ! exit then
+   key s" /CropBox" NAME= if value p PDF-PAGE:CROP-BOX ! exit then
+   key s" /Rotate" NAME= if value p PDF-PAGE:ROTATE ! exit then
+   key s" /Contents" NAME= if value p PDF-PAGE:CONTENTS ! exit then ;
+: CURSOR-IN ( ^ARENA:arena -- ^CURSOR:cursor ) ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW ;
+: SEEN ( ^index reference SPAN:span<u8> -- )
+   {: ix:^ ref:reference bits :}
+   ref PDF-REFERENCE:UNMAKE drop ix swap ENTRY-INDEX {: at:n :}
+   at 8 / {: byte:n :} 1 at 7 and lshift {: mask:n :}
+   bits byte SPAN:U8@ {: prior:n :}
+   prior mask and 0<> if E-REFERENCE throw then prior mask or >U8 bits byte SPAN:U8! ;
+: LOAD-NODE ( ^index reference reference page n ^page-frame ^CURSOR:cursor ^CURSOR:cursor -- )
+   {: ix:^ ref:reference parent:reference inherited:page total:n f:^ c:^ value:^ :}
+   inherited f PAGE-FRAME-VIEW ! f PAGE-FRAME-VIEW {: p:^ :}
+   ref p PDF-PAGE:REF ! s" " p PDF-PAGE:CONTENTS !
+   0 f PAGE-FRAME-KIND ! false f PAGE-FRAME-PARENT-SET ! -1 f PAGE-FRAME-COUNT !
+   s" " f PAGE-FRAME-KIDS ! total f PAGE-FRAME-START !
+   ix ref c OBJECT c [: f value PAGE-FIELD ;] DICT-EACH
+   parent PDF-REFERENCE:UNMAKE drop 0= if f PAGE-FRAME-PARENT-SET @ if E-REFERENCE throw then
+   else f PAGE-FRAME-PARENT-SET @ 0= if E-REFERENCE throw then
+      f PAGE-FRAME-PARENT @ parent REF= 0= if E-REFERENCE throw then then
+   f PAGE-FRAME-KIND @ 1 = if
+      f PAGE-FRAME-KIDS @ STR:LEN 0<> if E-SYNTAX throw then
+      p PDF-PAGE:MEDIA-BOX @ STR:LEN 0= if E-SYNTAX throw then
+      p PDF-PAGE:CROP-BOX @ STR:LEN 0= if p PDF-PAGE:MEDIA-BOX @ p PDF-PAGE:CROP-BOX ! then exit then
+   f PAGE-FRAME-KIND @ 2 <> f PAGE-FRAME-COUNT @ 0< or if E-SYNTAX throw then
+   f PAGE-FRAME-KIDS @ c CURSOR:INIT c s" [" EXPECT c CURSOR:POSITION f PAGE-FRAME-NEXT ! ;
+: EMPTY-PAGE ( -- page )
+   0 0 PDF-REFERENCE:MAKE 0 s" " s" " s" " s" " s" " PDF-PAGE:MAKE ;
+: STACK-LAST ( ^VEC:vector<page-frame> -- ^page-frame ) dup VEC:COUNT 1- VEC:AT ;
+: PAGES-IN ( ^index [ ^page -- ] ^ARENA:arena -- n )
+   {: ix:^ sink a:^ :}
+   a CURSOR-IN {: c:^ :} a CURSOR-IN {: value:^ :}
+   a ARENA:ALLOCATOR 0 [type] page-frame VEC:NEW {: stack:^ :}
+   a ix INDEX-ENTRIES @ VEC:COUNT 7 + 8 / ARENA:ALLOC SPAN:MAKE {: seen :}
+   0 >U8 seen SPAN:FILL
+   ix c value a PAGE-ROOT {: root:reference :} ix root seen SEEN
+   ix root 0 0 PDF-REFERENCE:MAKE EMPTY-PAGE 0 stack VEC:PUSH c value LOAD-NODE
+   stack STACK-LAST PAGE-FRAME-KIND @ 2 <> if E-SYNTAX throw then
+   0 begin stack VEC:COUNT 0<> while {: total:n :}
+      stack STACK-LAST {: f:^ :}
+      f PAGE-FRAME-KIND @ 1 = if
+         total 1+ f PAGE-FRAME-VIEW PDF-PAGE:ORDINAL ! f PAGE-FRAME-VIEW sink execute
+         stack stack VEC:COUNT 1- VEC:RESIZE-N total 1+
+      else
+         f PAGE-FRAME-KIDS @ c CURSOR:INIT c f PAGE-FRAME-NEXT @ CURSOR:SEEK
+         c LAYOUT c CURSOR:PEEK 93 = if
+            c CURSOR:NEXT drop c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then
+            total f PAGE-FRAME-START @ - f PAGE-FRAME-COUNT @ <> if E-SYNTAX throw then
+            stack stack VEC:COUNT 1- VEC:RESIZE-N total
+         else
+            c REF {: child:reference :} c CURSOR:POSITION f PAGE-FRAME-NEXT !
+            ix child seen SEEN
+            f PAGE-FRAME-VIEW @ {: inherited:page :}
+            f PAGE-FRAME-VIEW PDF-PAGE:REF @ {: parent:reference :}
+            ix child parent inherited total stack VEC:PUSH c value LOAD-NODE total
+         then
+      then
+   repeat ;
+public
+\ Iterative ordered traversal with inherited values and one callback per
+\ leaf. The lent page record is reused; its spans live with the index.
+\ Malformed links/counts throw, so a caller commits output only after
+\ completion. Scratch is a depth stack plus one bit per index entry.
+: PAGES-EACH ( ^index [ ^page -- ] -- n )
+   {: ix:^ sink :} ARENA:NEW {: a:^ :}
+   [: ix sink a PAGES-IN ;] [: a ARENA:RELEASE ;] finally ;
+private
+STRUCTURE stream-fields OPAQUE DERIVE addr
+   FIELD length str
+   FIELD filter str
+   FIELD parms str
+;STRUCTURE
+: STREAM-FIELD ( str str ^stream-fields -- )
+   {: key:str value:str f:^ :}
+   key s" /Length" NAME= if f STREAM-FIELDS-LENGTH @ STR:LEN 0<> if E-SYNTAX throw then
+      value f STREAM-FIELDS-LENGTH ! exit then
+   key s" /Filter" NAME= if f STREAM-FIELDS-FILTER @ STR:LEN 0<> if E-SYNTAX throw then
+      value f STREAM-FIELDS-FILTER ! exit then
+   key s" /DecodeParms" NAME= if f STREAM-FIELDS-PARMS @ STR:LEN 0<> if E-SYNTAX throw then
+      value f STREAM-FIELDS-PARMS ! then ;
+: STREAM-LENGTH ( ^index str ^CURSOR:cursor -- n )
+   {: ix:^ raw:str c:^ :}
+   raw DIGITS? if raw UNSIGNED exit then
+   raw c REF-VALUE {: ref:reference :}
+   ix ref c OBJECT c INTEGER {: len:n :}
+   ix ref ENTRY-OF ENTRY-KIND @ 1 = if c s" endobj" EXPECT
+   else c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then then len ;
+: STREAM-FLATE? ( str ^CURSOR:cursor -- bool )
+   {: raw:str c:^ :}
+   raw STR:LEN 0= raw s" null" STR:= or if false exit then
+   raw c CURSOR:INIT c TEXT {: first:str :}
+   first s" [" STR:= if c TEXT s" /FlateDecode" NAME= 0= if E-STREAM-FORM throw then c s" ]" EXPECT
+   else first s" /FlateDecode" NAME= 0= if E-STREAM-FORM throw then then
+   c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then true ;
+: PREDICTOR-ONE ( str str -- )
+   {: key:str value:str :}
+   key s" /Predictor" NAME= if value UNSIGNED 1 <> if E-STREAM-FORM throw then then ;
+: STREAM-PARMS ( str ^CURSOR:cursor -- )
+   {: raw:str c:^ :}
+   raw STR:LEN 0= if exit then raw c CURSOR:INIT
+   c TEXT {: first:str :} first s" [" STR:= {: array:bool :}
+   array if c CURSOR:POSITION {: pos:n :} c TEXT {: next:str :}
+      next s" null" STR:= 0= if c pos CURSOR:SEEK c ['] PREDICTOR-ONE DICT-EACH then c s" ]" EXPECT
+   else first s" null" STR:= 0= if c 0 CURSOR:SEEK c ['] PREDICTOR-ONE DICT-EACH then then
+   c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then ;
+: RAW-EACH ( str [ str -- ] -- n )
+   {: raw:str sink :}
+   0 begin dup raw STR:LEN < while {: at:n :}
+      raw STR:LEN at - 16384 min {: len:n :}
+      raw at len STR:SLICE sink execute at len +
+   repeat ;
+: CONTENT-STREAM ( ^index reference [ str -- ] ^ARENA:arena -- n )
+   {: ix:^ ref:reference sink a:^ :}
+   a CURSOR-IN {: c:^ :} a CURSOR-IN {: value:^ :}
+   a ARENA:ALLOCATOR [type] stream-fields ALLOC:NEW {: f:^ :}
+   ix ix ref ENTRY-OF c RAW-OBJECT
+   c [: f STREAM-FIELD ;] DICT-EACH
+   ix f STREAM-FIELDS-LENGTH @ value STREAM-LENGTH {: len:n :}
+   f STREAM-FIELDS-FILTER @ value STREAM-FLATE? {: flate:bool :}
+   f STREAM-FIELDS-PARMS @ value STREAM-PARMS
+   c len STREAM-DATA {: raw:str :}
+   flate if raw sink ZLIB:INFLATE-FRAMED-EACH else raw sink RAW-EACH then ;
+public
+\ Read one ordinary stream by reference; decoded chunks are borrowed only
+\ during the sink call. Length may be an indirect integer. No decoded body
+\ is retained. The exact serialized object extent is checked before output.
+: STREAM-EACH ( ^index reference [ str -- ] -- n )
+   {: ix:^ ref:reference sink :} ARENA:NEW {: a:^ :}
+   [: ix ref sink a CONTENT-STREAM ;] [: a ARENA:RELEASE ;] finally ;
+private
+: ARRAY-CONTENTS ( ^index ^CURSOR:cursor [ str -- ] -- n )
+   {: ix:^ c:^ sink :}
+   0 true begin {: total:n first:bool :}
+      c CURSOR:POSITION {: at:n :}
+      c TEXT dup s" ]" STR:= if drop total exit then
+      STR:LEN 0= if E-SYNTAX throw then
+      c at CURSOR:SEEK c REF {: ref:reference :}
+      first if total else S\" \n" sink execute total 1+ then
+      ix ref sink STREAM-EACH + false
+   again ;
+: CONTENT-END ( ^index reference ^CURSOR:cursor -- )
+   {: ix:^ ref:reference c:^ :}
+   ix ref ENTRY-OF ENTRY-KIND @ 1 = if c s" endobj" EXPECT
+   else c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then then ;
+: CONTENTS-IN ( ^index str [ str -- ] ^ARENA:arena -- n )
+   {: ix:^ contents:str sink a:^ :}
+   contents STR:LEN 0= contents s" null" STR:= or if 0 exit then
+   a CURSOR-IN {: c:^ :} contents c CURSOR:INIT
+   c TEXT s" [" STR:= if
+      ix c sink ARRAY-CONTENTS c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then exit
+   then
+   contents c REF-VALUE {: ref:reference :} ix ref c OBJECT
+   c TEXT {: first:str :}
+   first s" [" STR:= if ix c sink ARRAY-CONTENTS ix ref c CONTENT-END exit then
+   first s" null" STR:= if ix ref c CONTENT-END 0 exit then
+   first s" <<" STR:= 0= if E-SYNTAX throw then ix ref sink STREAM-EACH ;
+public
+\ Feed a page's Contents in declared order, whether one stream or an
+\ array of streams, with LF between members (ISO 32000-2 Table 31).
+\ The count includes these separators; arbitrary decoder chunks add none.
+\ Keep one interpreter state across every member of the page.
+: CONTENTS-EACH ( ^index ^page [ str -- ] -- n )
+   {: ix:^ p:^ sink :} ARENA:NEW {: a:^ :}
+   [: ix p PDF-PAGE:CONTENTS @ sink a CONTENTS-IN ;] [: a ARENA:RELEASE ;] finally ;
+private
+: CONTENT-TOKENS-IN ( ^index ^page [ str token-kind -- ] ^ARENA:arena -- )
+   {: ix:^ p:^ sink a:^ :} a LEXER {: l:^ :}
+   ix p [: l swap sink FEED ;] CONTENTS-EACH drop l sink FINISH ;
+public
+\ Page tokens share one lexer across decoder chunks and logical members.
+\ The caller supplies the semantic interpreter; inline-image payloads are
+\ not lexical tokens and require their own downstream decoder.
+: CONTENT-TOKENS ( ^index ^page [ str token-kind -- ] -- )
+   {: ix:^ p:^ sink :} ARENA:NEW {: a:^ :}
+   [: ix p sink a CONTENT-TOKENS-IN ;]
+   [: a ARENA:RELEASE ;] finally ;
+;package

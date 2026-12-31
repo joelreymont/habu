@@ -20,6 +20,7 @@ require src/lib/allocator.f
 require src/lib/heap.f
 require src/lib/span.f
 require src/lib/vector.f
+require src/lib/arena.f
 
 package ZLIB
 public
@@ -278,12 +279,18 @@ public
 \ preset dictionary is rejected.
 : INFLATE-FRAMED ( str ^VEC:vector<u8> n -- ) FRAMED-WINDOW INFLATE-FOR ;
 
-\ A stream opened as a raw inflater, window bits -15; a failed open frees
-\ what it took.
-: INFLATE-RAW-OPEN ( -- ^zstream )
+private
+: OPEN-INFLATER ( n -- ^zstream )
+   {: window:n :}
    HEAP:ALLOCATOR [type] zstream ALLOC:NEW {: z:^ :}
-   [: z RAW-WINDOW INFLATE-OPEN ;] catch {: code:n :}
+   [: z window INFLATE-OPEN ;] catch {: code:n :}
    code 0<> if HEAP:ALLOCATOR z ALLOC:DELETE code throw then z ;
+
+public
+\ Incremental inflater, with framing owned by libz. Its caller supplies
+\ bounded input and output spans to INFLATE-STEP and checks completion.
+: INFLATE-RAW-OPEN ( -- ^zstream ) RAW-WINDOW OPEN-INFLATER ;
+: INFLATE-FRAMED-OPEN ( -- ^zstream ) FRAMED-WINDOW OPEN-INFLATER ;
 
 \ Ends a stream INFLATE-RAW-OPEN answered and frees it, even when libz
 \ reports the end failed.
@@ -299,6 +306,12 @@ public
    INFLATE-RAW-OPEN {: z:^ :}
    z body [: RUN-BODY ;] [: z INFLATE-CLOSE ;] finally ;
 
+\ As WITH-INFLATE-RAW, for one zlib-framed stream.
+: WITH-INFLATE-FRAMED ( R [ R &^zstream -- S ] -- S )
+   {: body :}
+   INFLATE-FRAMED-OPEN {: z:^ :}
+   z body [: RUN-BODY ;] [: z INFLATE-CLOSE ;] finally ;
+
 \ Answers the source bytes used, the bytes made and true at the stream's end,
 \ using no byte past it. 0 0 false: libz cannot move without more input or room.
 : INFLATE-STEP ( ^zstream str SPAN:span<u8> -- n n bool )
@@ -310,5 +323,26 @@ public
    src STR:LEN z AVAIL-IN@ -
    dst STR:LEN z AVAIL-OUT@ -
    status Z-STREAM-END = ;
+
+private
+: EACH-CHUNK ( str [ str -- ] SPAN:span<u8> ^zstream -- n )
+   {: source:str sink buffer z:^ :}
+   0 0 begin {: at:n total:n :}
+      source STR:LEN at - 65536 min {: wanted:n :}
+      z source at wanted STR:SLICE buffer INFLATE-STEP {: used:n made:n done:bool :}
+      total 9223372036854775807 made - > if E-SIZE throw then
+      made 0<> if buffer made SPAN:TAKE SPAN:$ sink execute then
+      done if at used + source STR:LEN <> if E-DATA throw then total made + exit then
+      used made + 0= if E-DATA throw then at used + total made +
+   again ;
+
+public
+\ Deliver a complete framed stream to a synchronous sink in borrowed chunks.
+\ The sink must consume each chunk before returning; the buffer is reused.
+\ The result counts expanded bytes. No complete output is allocated here.
+: INFLATE-FRAMED-EACH ( str [ str -- ] -- n )
+   {: data:str sink :} ARENA:NEW {: a:^ :}
+   [: data sink a 16384 ARENA:ALLOC SPAN:MAKE [: EACH-CHUNK ;] WITH-INFLATE-FRAMED ;]
+   [: a ARENA:RELEASE ;] finally ;
 
 ;package

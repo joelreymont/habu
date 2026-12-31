@@ -1,0 +1,299 @@
+\ Ordinary PDF generator. The fixture writer computes its offsets from the
+\ bytes it emits; it neither calls nor depends on the PDF reader. The caller
+\ owns its arena. All page and object identities are known before reading.
+require src/lib/arena.f
+require src/lib/vector.f
+require src/lib/fmt.f
+require src/lib/string.f
+require src/lib/property.f
+require src/lib/zlib.f
+
+package PDF-FIXTURE
+private
+: +$ ( str ^VEC:vector<u8> -- ) VEC:APPEND ;
+: NUMBER+ ( n ^VEC:vector<u8> -- ) {: n:n v:^ :} n FMT:INT$ v +$ ;
+: PAD+ ( n n ^VEC:vector<u8> -- )
+   {: n:n width:n v:^ :} n FMT:INT$ {: digits:str :}
+   width digits STR:LEN - 0 ?do 48 v VEC:PUSH c! loop digits v +$ ;
+: REF+ ( n ^VEC:vector<u8> -- ) {: n:n v:^ :} n v NUMBER+ s"  0 R" v +$ ;
+: OBJ+ ( n ^VEC:vector<u8> ^VEC:vector<n> -- )
+   {: num:n v:^ offsets:^ :}
+   v VEC:COUNT offsets num VEC:AT ! num v NUMBER+ S\"  0 obj\n" v +$ ;
+: CATALOG+ ( ^VEC:vector<u8> ^VEC:vector<n> -- )
+   {: v:^ offsets:^ :} 1 v offsets OBJ+
+   S\" << /Type /Catalog /Pages 2 0 R >>\nendobj\n" v +$ ;
+: PAGES+ ( ^VEC:vector<u8> ^VEC:vector<n> n -- )
+   {: v:^ offsets:^ pages:n :} 2 v offsets OBJ+
+   s" << /Type /Pages /Count " v +$ pages v NUMBER+ s"  /Kids [ " v +$
+   pages 0 ?do i 3 + v REF+ s"  " v +$ loop S\" ] >>\nendobj\n" v +$ ;
+: PAGE+ ( ^VEC:vector<u8> ^VEC:vector<n> n -- )
+   {: v:^ offsets:^ num:n :} num v offsets OBJ+
+   s" << /Type /Page /Parent 2 0 R /Resources << >> /MediaBox [0 0 " v +$
+   1 800 PROP:BETWEEN v NUMBER+ s"  " v +$ 1 800 PROP:BETWEEN v NUMBER+
+   S\" ] >>\nendobj\n" v +$ ;
+: ROW+ ( ^VEC:vector<u8> ^VEC:vector<n> n -- )
+   {: v:^ offsets:^ id:n :} id v NUMBER+ S\"  1\n" v +$
+   id 0= if S\" 0000000000 65535 f \n" v +$ exit then
+   offsets id VEC:AT @ 10 v PAD+ S\"  00000 n \n" v +$ ;
+
+public
+\ Standalone classic PDF: 1..N are consecutive objects, catalog 1,
+\ Pages 2, blank Page objects 3..N, with independently varied media boxes.
+\ Vary physical object order independently from subsection order.
+: DOCUMENT ( ^ARENA:arena -- ^VEC:vector<u8> n )
+   {: a:^ :} 1 8 PROP:BETWEEN {: pages:n :} pages 2 + {: count:n :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   a ARENA:ALLOCATOR count 1+ [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$
+   0 1 PROP:BETWEEN 0= if
+      v offsets CATALOG+ v offsets pages PAGES+
+      pages 0 ?do v offsets i 3 + PAGE+ loop
+   else pages 0 ?do v offsets count i - PAGE+ loop v offsets pages PAGES+ v offsets CATALOG+ then
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   0 1 PROP:BETWEEN 0= if count 1+ 0 ?do v offsets i ROW+ loop
+   else count 1+ 0 ?do v offsets count i - ROW+ loop then
+   s" trailer" v +$ S\" \n<< /Size " v +$ count 1+ v NUMBER+
+   S\"  /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$
+   v pages ;
+private
+: PAIR+ ( ^VEC:vector<u8> ^VEC:vector<n> n -- )
+   {: v:^ offsets:^ second:n :} 2 v offsets OBJ+
+   s" << /Type /Pages /Count 2 /Resources 6 0 R /Kids [ 3 0 R " v +$
+   second v REF+ S\"  ] >>\nendobj\n" v +$ ;
+: WIDTH+ ( ^VEC:vector<u8> ^VEC:vector<n> n n -- )
+   {: v:^ offsets:^ num:n width:n :} num v offsets OBJ+
+   s" << /Type /Page /Parent 2 0 R /MediaBox [0 0 " v +$ width v NUMBER+
+   S\"  300] >>\nendobj\n" v +$ ;
+: SHARED+ ( ^VEC:vector<u8> ^VEC:vector<n> -- )
+   {: v:^ offsets:^ :} 6 v offsets OBJ+ S\" << >>\nendobj\n" v +$ ;
+: FREE+ ( ^VEC:vector<u8> n n n -- )
+   {: v:^ id:n next:n gen:n :}
+   id v NUMBER+ S\"  1\n" v +$ next 10 v PAD+ 32 v VEC:PUSH c!
+   gen 5 v PAD+ S\"  f \n" v +$ ;
+: TRAILER+ ( ^VEC:vector<u8> n n -- )
+   {: v:^ cross:n prev:n :} S\" trailer\n<< /Size 7 /Root 1 0 R" v +$
+   prev 0 >= if s"  /Prev " v +$ prev v NUMBER+ then
+   S\"  >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ ;
+: OPEN+ ( ^ARENA:arena -- ^VEC:vector<u8> ^VEC:vector<n> )
+   {: a:^ :} a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   a ARENA:ALLOCATOR 7 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets ;
+: BASE+ ( ^ARENA:arena n -- ^VEC:vector<u8> ^VEC:vector<n> n )
+   {: a:^ width:n :} a OPEN+ {: v:^ offsets:^ :}
+   v offsets CATALOG+ v offsets 4 PAIR+ v offsets 3 width WIDTH+
+   v offsets 4 400 WIDTH+ v offsets SHARED+
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   v 0 5 65535 FREE+ 5 1 ?do v offsets i ROW+ loop
+   v 5 0 0 FREE+ v offsets 6 ROW+ v cross -1 TRAILER+ v offsets cross ;
+: FINAL+ ( ^ARENA:arena n -- ^VEC:vector<u8> )
+   {: a:^ width:n :} a OPEN+ {: v:^ offsets:^ :}
+   v offsets CATALOG+ v offsets 5 PAIR+ v offsets 3 width WIDTH+
+   v offsets 5 500 WIDTH+ v offsets SHARED+
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   v 0 4 65535 FREE+ 4 1 ?do v offsets i ROW+ loop
+   v 4 0 1 FREE+ v offsets 5 ROW+ v offsets 6 ROW+
+   v cross -1 TRAILER+ v ;
+
+public
+\ A base PDF and a normal appended update; the other returned file is the
+\ independently authored fresh document of the same final logical state.
+: REVISED ( ^ARENA:arena -- ^VEC:vector<u8> ^VEC:vector<u8> n )
+   {: a:^ :} 1 800 PROP:BETWEEN {: width:n :}
+   1 4 PROP:BETWEEN {: revisions:n :}
+   a width revisions + BASE+ {: v:^ offsets:^ prev:n :}
+   v offsets 5 PAIR+ v offsets 3 width revisions + 1- WIDTH+ v offsets 5 500 WIDTH+
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   v 0 4 65535 FREE+ v offsets 2 ROW+ v offsets 3 ROW+
+   v 4 0 1 FREE+ v offsets 5 ROW+ v cross prev TRAILER+
+   cross revisions 1 ?do {: prior:n :}
+      v offsets 3 width revisions + 1- i - WIDTH+
+      v VEC:COUNT {: here:n :} S\" xref\n" v +$ v offsets 3 ROW+ v here prior TRAILER+ here
+   loop drop
+   v a width FINAL+ width ;
+private
+: BYTE+ ( n ^VEC:vector<u8> -- ) {: n:n v:^ :} n 255 and >U8 v VEC:PUSH c! ;
+: BE+ ( n n ^VEC:vector<u8> -- )
+   {: n:n width:n v:^ :} width 0 ?do n width i - 1- 8 * rshift v BYTE+ loop ;
+: XROW+ ( ^VEC:vector<u8> ^VEC:vector<n> n bool -- )
+   {: rows:^ offsets:^ id:n omitted:bool :}
+   omitted 0= if id 0= if 0 else 1 then rows BYTE+ then
+   offsets id VEC:AT @ 4 rows BE+ id 0= if 65535 else 0 then 2 rows BE+ ;
+: UP+ ( ^VEC:vector<u8> n ^VEC:vector<u8> -- )
+   {: rows:^ columns:n out:^ :}
+   rows VEC:COUNT columns / 0 ?do i {: row:n :}
+      2 out BYTE+ columns 0 ?do
+         rows row columns * i + VEC:AT c@ {: byte:n :}
+         row 0= if 0 else rows row 1- columns * i + VEC:AT c@ then
+         byte swap - out BYTE+
+      loop
+   loop ;
+: ENCODE ( ^VEC:vector<u8> n n ^ARENA:arena -- str )
+   {: rows:^ mode:n columns:n a:^ :}
+   mode 0= if rows VEC:BYTES exit then
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: packed:^ :}
+   mode 2 = if a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: predicted:^ :}
+      rows columns predicted UP+ predicted VEC:BYTES
+   else rows VEC:BYTES then packed ZLIB:DEFLATE-FRAMED packed VEC:BYTES ;
+
+public
+\ Complete, ordinary PDF with a cross-reference stream. Choose framing
+\ independently of physical object order. The logical tree agrees with
+\ DOCUMENT, with all page objects again numbered from 3.
+: STREAM-DOCUMENT ( ^ARENA:arena -- ^VEC:vector<u8> n )
+   {: a:^ :} 1 8 PROP:BETWEEN {: pages:n :} pages 3 + {: last:n :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   a ARENA:ALLOCATOR last 1+ [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.5\n" v +$
+   0 1 PROP:BETWEEN 0= if v offsets CATALOG+ v offsets pages PAGES+ pages 0 ?do v offsets i 3 + PAGE+ loop
+   else pages 0 ?do v offsets last 1- i - PAGE+ loop v offsets pages PAGES+ v offsets CATALOG+ then
+   v VEC:COUNT {: cross:n :} last v offsets OBJ+
+   0 1 PROP:BETWEEN 0<> {: omitted:bool :} omitted if 1 else 0 then {: first:n :}
+   omitted if 6 else 7 then {: columns:n :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: rows:^ :}
+   last 1+ first ?do rows offsets i omitted XROW+ loop
+   0 2 PROP:BETWEEN {: mode:n :} rows mode columns a ENCODE {: encoded:str :}
+   s" << /Type /XRef /Size " v +$ last 1+ v NUMBER+ s"  /Root 1 0 R /W [ " v +$
+   omitted if s" 0 4 2" else s" 1 4 2" then v +$ s" ] /Index [ " v +$
+   first v NUMBER+ s"  " v +$ last 1+ first - v NUMBER+ s" ] /Length " v +$ encoded STR:LEN v NUMBER+
+   mode 0<> if s"  /Filter /FlateDecode" v +$ then
+   mode 2 = if s"  /DecodeParms << /Predictor 12 /Columns " v +$ columns v NUMBER+ s"  >>" v +$ then
+   S\"  >>\nstream\n" v +$ encoded v +$ S\" \nendstream\nendobj\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$
+   v pages ;
+private
+: OBJECT-STREAM+ ( ^VEC:vector<u8> ^VEC:vector<n> ^ARENA:arena -- )
+   {: v:^ offsets:^ a:^ :}
+   5 v offsets OBJ+ s" 4 0 << /Producer (Habu) >>" {: plain:str :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: packed:^ :}
+   plain packed ZLIB:DEFLATE-FRAMED packed VEC:BYTES {: encoded:str :}
+   s" << /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length " v +$
+   encoded STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$ encoded v +$ S\" \nendstream\nendobj\n" v +$ ;
+: COMPRESSED-ROW+ ( ^VEC:vector<u8> -- )
+   {: rows:^ :} 2 rows BYTE+ 5 4 rows BE+ 0 2 rows BE+ ;
+
+public
+\ Equivalent ordinary hybrid and pure cross-reference streams. The table
+\ declares object 4 free for old readers; the supplemental stream maps its
+\ metadata dictionary to compressed object stream 5, ordinal zero.
+: COMPRESSED-DOCUMENT ( ^ARENA:arena bool -- ^VEC:vector<u8> )
+   {: a:^ hybrid:bool :} a OPEN+ {: v:^ offsets:^ :}
+   v VEC:BYTES STR:DATA 7 + 53 swap c! \ PDF 1.5, same byte length
+   v offsets CATALOG+ v offsets 1 PAGES+ v offsets 3 PAGE+ v offsets a OBJECT-STREAM+
+   v VEC:COUNT {: cross:n :} 6 v offsets OBJ+
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: rows:^ :}
+   hybrid if rows COMPRESSED-ROW+ else 7 0 ?do i 4 = if rows COMPRESSED-ROW+ else rows offsets i false XROW+ then loop then
+   s" << /Type /XRef /Size 7 /Root 1 0 R /Info 4 0 R /W [1 4 2] /Index " v +$
+   hybrid if s" [4 1]" else s" [0 7]" then v +$ s"  /Length " v +$ rows VEC:COUNT v NUMBER+
+   S\"  >>\nstream\n" v +$ rows VEC:BYTES v +$ S\" \nendstream\nendobj\n" v +$
+   hybrid if v VEC:COUNT {: table:n :} S\" xref\n" v +$
+      v 0 4 65535 FREE+ 4 1 ?do v offsets i ROW+ loop v 4 0 0 FREE+ v offsets 5 ROW+ v offsets 6 ROW+
+      s" trailer" v +$ S\" \n<< /Size 7 /Root 1 0 R /XRefStm " v +$ cross v NUMBER+ S\"  >>\nstartxref\n" v +$ table v NUMBER+
+   else S\" startxref\n" v +$ cross v NUMBER+ then S\" \n%%EOF\n" v +$ v ;
+private
+: OBJECT-TEXT+ ( n n ^VEC:vector<u8> -- )
+   {: id:n marker:n v:^ :}
+   id 1 = if s" << /Type /Catalog /Pages 2 0 R >>" v +$ exit then
+   id 2 = if s" << /Type /Pages /Count 1 /Kids [3 0 R] >>" v +$ exit then
+   s" << /Producer (Habu) /Marker " v +$ marker v NUMBER+ s"  /Note (" v +$
+   marker 17 mod 0= if 40000 else marker 64 mod then 0 ?do 120 v VEC:PUSH c! loop
+   s" ) >>" v +$ ;
+: MULTI-ROW+ ( ^VEC:vector<n> ^VEC:vector<n> ^VEC:vector<u8> n -- )
+   {: offsets:^ ordinals:^ rows:^ id:n :}
+   id 1 = id 2 = or id 4 = or if
+      2 rows BYTE+ 5 4 rows BE+ ordinals id VEC:AT @ 2 rows BE+
+   else rows offsets id false XROW+ then ;
+public
+\ Catalog, page-tree root and metadata in a single object stream, in a
+\ generated order independent of object number; body offsets are authored.
+\ Raw and zlib-framed streams use the same expected logical graph.
+: MULTI-OBJECT-DOCUMENT ( ^ARENA:arena -- ^VEC:vector<u8> n )
+   {: a:^ :} 1 1000000 PROP:BETWEEN {: marker:n :}
+   a OPEN+ {: v:^ offsets:^ :}
+   v VEC:BYTES STR:DATA 7 + 53 swap c!
+   v offsets 3 PAGE+
+   a ARENA:ALLOCATOR 7 [type] n VEC:NEW-N {: ordinals:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: header:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: body:^ :}
+   0 2 PROP:BETWEEN {: start:n :} 0 1 PROP:BETWEEN 0<> if 1 else 2 then {: step:n :}
+   3 0 ?do
+      start i step * + 3 mod 1+ dup 3 = if drop 4 then {: id:n :}
+      i ordinals id VEC:AT ! id header NUMBER+ s"  " header +$
+      body VEC:COUNT header NUMBER+ s"  " header +$
+      id marker body OBJECT-TEXT+ s"  " body +$
+   loop
+   header VEC:COUNT {: first:n :} body VEC:BYTES header +$
+   0 1 PROP:BETWEEN {: mode:n :} header mode 0 a ENCODE {: encoded:str :}
+   5 v offsets OBJ+
+   s" << /Type /ObjStm /N 3 /First " v +$ first v NUMBER+
+   s"  /Length " v +$ encoded STR:LEN v NUMBER+
+   mode 1 = if s"  /Filter /FlateDecode" v +$ then
+   S\"  >>\nstream\n" v +$ encoded v +$ S\" \nendstream\nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} 6 v offsets OBJ+
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: rows:^ :}
+   7 0 ?do offsets ordinals rows i MULTI-ROW+ loop
+   s" << /Type /XRef /Size 7 /Root 1 0 R /Info 4 0 R /W [1 4 2] /Length " v +$
+   rows VEC:COUNT v NUMBER+ S\"  >>\nstream\n" v +$ rows VEC:BYTES v +$
+   S\" \nendstream\nendobj\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$
+   v marker ;
+private
+: BRANCH+ ( ^VEC:vector<u8> ^VEC:vector<n> n n n -- )
+   {: v:^ offsets:^ id:n first:n count:n :}
+   id v offsets OBJ+ s" << /Type /Pages /Parent 2 0 R /Count " v +$ count v NUMBER+
+   id 3 = if s"  /MediaBox [0 0 500 700] /Rotate 0" v +$
+   else s"  /CropBox [0 0 400 600]" v +$ then
+   s"  /Kids [" v +$ count 0 ?do s"  " v +$ first i + v REF+ loop
+   S\"  ] >>\nendobj\n" v +$ ;
+: INHERITED-PAGE+ ( ^VEC:vector<u8> ^VEC:vector<n> n n -- )
+   {: v:^ offsets:^ id:n parent:n :}
+   id v offsets OBJ+ s" << /Type /Page /Parent " v +$ parent v REF+
+   id 2 mod 0= if s"  /Res#6furces << >>" v +$ else s"  /Resources null" v +$ then
+   S\"  >>\nendobj\n" v +$ ;
+public
+\ A two-level page tree with inheritance and independent physical order.
+\ Root and branch defaults differ, some leaves override shared resources.
+: NESTED-DOCUMENT ( ^ARENA:arena -- ^VEC:vector<u8> n n )
+   {: a:^ :} 1 6 PROP:BETWEEN {: left:n :} 1 6 PROP:BETWEEN {: right:n :}
+   left right + {: pages:n :} pages 4 + {: last:n :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   a ARENA:ALLOCATOR last 1+ [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$
+   0 1 PROP:BETWEEN 0= if
+      pages 0 ?do i 5 + v offsets rot i left < if 3 else 4 then INHERITED-PAGE+ loop
+   else pages 0 ?do v offsets last i - dup left 5 + < if 3 else 4 then INHERITED-PAGE+ loop then
+   v offsets 3 5 left BRANCH+ v offsets 4 left 5 + right BRANCH+
+   2 v offsets OBJ+ s" << /Type /P#61ges /Count " v +$ pages v NUMBER+
+   S\"  /Kids [3 0 R 4 0 R] /Resources << /ProcSet [/PDF] >> /MediaBox [0 0 600 800] /Rotate 90 >>\nendobj\n" v +$
+   1 v offsets OBJ+ S\" << /Type /C#61talog /P#61ges 2 0 R >>\nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   last 1+ 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size " v +$ last 1+ v NUMBER+ S\"  /Root 1 0 R >>\nstartxref\n" v +$
+   cross v NUMBER+ S\" \n%%EOF\n" v +$ v left right ;
+private
+: CONTENT+ ( str n n ^VEC:vector<u8> ^VEC:vector<n> ^ARENA:arena -- )
+   {: raw:str id:n mode:n v:^ offsets:^ a:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: compressed:^ :}
+   mode 1 and 0<> if raw compressed ZLIB:DEFLATE-FRAMED compressed VEC:BYTES else raw then {: bytes:str :}
+   id v offsets OBJ+ s" << /Length " v +$
+   mode 2 and 0<> if id 2 + v REF+ else bytes STR:LEN v NUMBER+ then
+   mode 1 and 0<> if
+      mode 4 and 0<> if s"  /Filter [/FlateDecode] /DecodeParms [null]" else s"  /Filter /FlateDecode /DecodeParms << /Predictor 1 >>" then v +$
+   then
+   S\"  >>\nstream\n" v +$ bytes v +$ S\" \nendstream\nendobj\n" v +$
+   id 2 + v offsets OBJ+ bytes STR:LEN v NUMBER+ S\" \nendobj\n" v +$ ;
+public
+\ Independent two-stream page author. The expected bytes are supplied by the
+\ property and never queried from the encoded file. Both lengths may be
+\ references, while stream filters and array order vary independently.
+: CONTENT-DOCUMENT ( str str n n n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: first:str second:str form:n m1:n m2:n a:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   a ARENA:ALLOCATOR 9 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ s" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents " v +$
+   form 0= if s" 4 0 R" else form 1 = if s" [4 0 R 5 0 R]" else s" 8 0 R" then then v +$
+   S\"  >>\nendobj\n" v +$
+   second 5 m2 v offsets a CONTENT+ first 4 m1 v offsets a CONTENT+
+   8 v offsets OBJ+ S\" [4 0 R 5 0 R]\nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   9 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+;package

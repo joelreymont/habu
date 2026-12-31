@@ -1,0 +1,597 @@
+require test/pdf-fixture.f
+require src/lib/pdf-text.f
+require src/lib/pdf-content.f
+require src/lib/pdf.f
+require src/lib/cursor.f
+require src/lib/arena.f
+require src/lib/allocator.f
+require src/lib/vector.f
+require src/lib/string.f
+require src/lib/property.f
+require src/lib/test/assert.f
+require src/lib/zlib.f
+require src/lib/span.f
+require src/lib/fmt.f
+
+package PDF-TEST
+TYPED-VARIABLE CONFIG PROP:config
+31 SPAN-BUFFER: CHUNK
+: ASSERT-TOKEN ( ^CURSOR:cursor str -- bool ) {: c:^ wanted:str :} c PDF:TOKEN drop wanted STR:= ;
+: CHECK-OBJECTS ( ^VEC:vector<u8> n ^ARENA:arena -- bool )
+   {: v:^ pages:n a:^ :}
+   v VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   ix PDF:ROOT PDF-REFERENCE:UNMAKE {: root:n gen:n :}
+   root 1 = gen 0= and 0= if false exit then
+   ix ix PDF:ROOT c PDF:OBJECT
+   c s" <<" ASSERT-TOKEN c s" /Type" ASSERT-TOKEN and c s" /Catalog" ASSERT-TOKEN and 0= if false exit then
+   ix 2 0 PDF-REFERENCE:MAKE c PDF:OBJECT
+   c s" <<" ASSERT-TOKEN c s" /Type" ASSERT-TOKEN and c s" /Pages" ASSERT-TOKEN and 0= if false exit then
+   c s" /Count" ASSERT-TOKEN 0= if false exit then c PDF:TOKEN drop PDF:UNSIGNED pages <> if false exit then
+   pages 0 ?do
+      ix i 3 + 0 PDF-REFERENCE:MAKE c PDF:OBJECT
+      c s" <<" ASSERT-TOKEN c s" /Type" ASSERT-TOKEN and c s" /Page" ASSERT-TOKEN and 0= if false unloop exit then
+   loop true ;
+: CHECK-DOCUMENT ( ^ARENA:arena -- bool ) {: a:^ :} a PDF-FIXTURE:DOCUMENT a CHECK-OBJECTS ;
+: DOCUMENT? ( -- bool ) ARENA:NEW {: a:^ :} [: a CHECK-DOCUMENT ;] [: a ARENA:RELEASE ;] finally ;
+: CHECK-STREAM ( ^ARENA:arena -- bool ) {: a:^ :} a PDF-FIXTURE:STREAM-DOCUMENT a CHECK-OBJECTS ;
+: STREAM? ( -- bool ) ARENA:NEW {: a:^ :} [: a CHECK-STREAM ;] [: a ARENA:RELEASE ;] finally ;
+
+: TOKENS ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   S\" % a comment that is not a token\r\n" v VEC:APPEND
+   v VEC:COUNT {: at:n :} 40 v VEC:PUSH c!
+   1 14 PROP:BETWEEN {: depth:n :}
+   depth 0 ?do 40 v VEC:PUSH c! loop
+   1 120 PROP:BETWEEN 0 ?do 97 122 PROP:BETWEEN >U8 v VEC:PUSH c! loop
+   S\" \\(\\) % / [] <> " v VEC:APPEND
+   depth 1+ 0 ?do 41 v VEC:PUSH c! loop
+   v VEC:COUNT at - {: len:n :}
+   S\"  /N#61me <0123456789abcdef ABCDEF> [ ] << >>\n" v VEC:APPEND
+   v VEC:BYTES {: source:str :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   source c CURSOR:INIT c PDF:TOKEN drop {: token:str :}
+   token source at len STR:SLICE STR:= token STR:DATA source STR:DATA at + = and
+   c s" /N#61me" ASSERT-TOKEN and c s" <0123456789abcdef ABCDEF>" ASSERT-TOKEN and
+   c s" [" ASSERT-TOKEN and c s" ]" ASSERT-TOKEN and
+   c s" <<" ASSERT-TOKEN and c s" >>" ASSERT-TOKEN and
+   c PDF:TOKEN drop STR:LEN 0= and c CURSOR:LEFT 0= and ;
+: TOKENS? ( -- bool ) ARENA:NEW {: a:^ :} [: a TOKENS ;] [: a ARENA:RELEASE ;] finally ;
+
+\ Independently known bytes, compressed as an ordinary zlib stream, then
+\ consumed in separately generated input/output chunks. No whole output.
+: DECODE ( str str ^ZLIB:zstream -- bool )
+   {: plain:str packed:str z:^ :}
+   0 0 begin {: in:n out:n :}
+      packed STR:LEN in - 1 17 PROP:BETWEEN min {: want:n :}
+      packed in want STR:SLICE {: part:str :}
+      z part CHUNK 1 31 PROP:BETWEEN SPAN:TAKE ZLIB:INFLATE-STEP {: used:n made:n done:bool :}
+      out made + plain STR:LEN > if false exit then
+      CHUNK made SPAN:TAKE SPAN:$ plain out made STR:SLICE STR:= 0= if false exit then
+      done if in used + packed STR:LEN = out made + plain STR:LEN = and exit then
+      used made + 0= if false exit then in used + out made +
+   again ;
+: COMPRESSED ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: plain:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: packed:^ :}
+   0 256 PROP:BETWEEN 0 ?do 0 255 PROP:BETWEEN >U8 plain VEC:PUSH c! loop
+   plain VEC:BYTES packed ZLIB:DEFLATE-FRAMED
+   plain VEC:BYTES packed VEC:BYTES [: DECODE ;] ZLIB:WITH-INFLATE-FRAMED ;
+: COMPRESSED? ( -- bool ) ARENA:NEW {: a:^ :} [: a COMPRESSED ;] [: a ARENA:RELEASE ;] finally ;
+
+\ The effective indexed graph agrees with a freshly authored document,
+\ not just with a round trip from the reader. The old free object is dead.
+: FREED-OBJECT ( ^PDF:index ^CURSOR:cursor -- )
+   {: ix:^ c:^ :} ix 4 0 PDF-REFERENCE:MAKE c PDF:OBJECT ;
+: PAGE-WIDTH ( ^PDF:index ^CURSOR:cursor -- n )
+   {: ix:^ c:^ :} ix 3 0 PDF-REFERENCE:MAKE c PDF:OBJECT
+   c s" <<" ASSERT-TOKEN c s" /Type" ASSERT-TOKEN and c s" /Page" ASSERT-TOKEN and 0= if PDF:E-SYNTAX throw then
+   c s" /Parent" ASSERT-TOKEN c s" 2" ASSERT-TOKEN and c s" 0" ASSERT-TOKEN and c s" R" ASSERT-TOKEN and 0= if PDF:E-SYNTAX throw then
+   c s" /MediaBox" ASSERT-TOKEN c s" [" ASSERT-TOKEN and c s" 0" ASSERT-TOKEN and c s" 0" ASSERT-TOKEN and 0= if PDF:E-SYNTAX throw then
+   c PDF:TOKEN drop PDF:UNSIGNED ;
+: SHARED-PAGE? ( ^PDF:index ^CURSOR:cursor -- bool )
+   {: ix:^ c:^ :}
+   ix 6 0 PDF-REFERENCE:MAKE c PDF:OBJECT c s" <<" ASSERT-TOKEN c s" >>" ASSERT-TOKEN and
+   ix 5 0 PDF-REFERENCE:MAKE c PDF:OBJECT c s" <<" ASSERT-TOKEN and c s" /Type" ASSERT-TOKEN and c s" /Page" ASSERT-TOKEN and
+   ix ix PDF:ROOT c PDF:OBJECT c s" <<" ASSERT-TOKEN and c s" /Type" ASSERT-TOKEN and c s" /Catalog" ASSERT-TOKEN and
+   ix 2 0 PDF-REFERENCE:MAKE c PDF:OBJECT c s" <<" ASSERT-TOKEN and c s" /Type" ASSERT-TOKEN and c s" /Pages" ASSERT-TOKEN and
+   c s" /Count" ASSERT-TOKEN and c s" 2" ASSERT-TOKEN and c s" /Resources" ASSERT-TOKEN and c s" 6" ASSERT-TOKEN and c s" 0" ASSERT-TOKEN and c s" R" ASSERT-TOKEN and
+   c s" /Kids" ASSERT-TOKEN and c s" [" ASSERT-TOKEN and
+   c s" 3" ASSERT-TOKEN and c s" 0" ASSERT-TOKEN and c s" R" ASSERT-TOKEN and
+   c s" 5" ASSERT-TOKEN and c s" 0" ASSERT-TOKEN and c s" R" ASSERT-TOKEN and c s" ]" ASSERT-TOKEN and ;
+: EFFECTIVE? ( ^PDF:index ^CURSOR:cursor n -- bool )
+   {: ix:^ c:^ width:n :}
+   ix c PAGE-WIDTH width = ix c SHARED-PAGE? and
+   ix c [: FREED-OBJECT ;] catch PDF:E-REFERENCE = and ;
+: REVISIONS ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF-FIXTURE:REVISED {: appended:^ fresh:^ width:n :}
+   appended VEC:BYTES a PDF:INDEX {: ix:^ :}
+   fresh VEC:BYTES a PDF:INDEX {: iy:^ :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   ix c width EFFECTIVE? iy c width EFFECTIVE? and ;
+: REVISIONS? ( -- bool ) ARENA:NEW {: a:^ :} [: a REVISIONS ;] [: a ARENA:RELEASE ;] finally ;
+\ Compare the same intended effective object graph encoded differently.
+: LOCATION? ( ^PDF:index -- bool )
+   {: ix:^ :} ix 4 0 PDF-REFERENCE:MAKE PDF:LOCATION {: container:n ordinal:n compressed:bool :}
+   container 5 = ordinal 0= and compressed and
+   ix 3 0 PDF-REFERENCE:MAKE PDF:LOCATION {: offset:n slot:n compressed:bool :}
+   offset 0 > slot 0= and compressed 0= and and ;
+: HYBRID ( ^ARENA:arena -- bool )
+   {: a:^ :} a true PDF-FIXTURE:COMPRESSED-DOCUMENT VEC:BYTES a PDF:INDEX {: hybrid:^ :}
+   a false PDF-FIXTURE:COMPRESSED-DOCUMENT VEC:BYTES a PDF:INDEX {: pure:^ :}
+   hybrid LOCATION? pure LOCATION? and
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   hybrid 4 0 PDF-REFERENCE:MAKE c PDF:OBJECT
+   c s" <<" ASSERT-TOKEN and c s" /Producer" ASSERT-TOKEN and c s" (Habu)" ASSERT-TOKEN and c s" >>" ASSERT-TOKEN and
+   c PDF:TOKEN drop STR:LEN 0= and ;
+: HYBRID? ( -- bool ) ARENA:NEW {: a:^ :} [: a HYBRID ;] [: a ARENA:RELEASE ;] finally ;
+: MULTI ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF-FIXTURE:MULTI-OBJECT-DOCUMENT {: data:^ marker:n :}
+   data VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   ix ix PDF:ROOT c PDF:OBJECT c PDF:TOKEN drop {: root:str :}
+   root s" <<" STR:= c s" /Type" ASSERT-TOKEN and c s" /Catalog" ASSERT-TOKEN and
+   c s" /Pages" ASSERT-TOKEN and c s" 2" ASSERT-TOKEN and c s" 0" ASSERT-TOKEN and c s" R" ASSERT-TOKEN and
+   c s" >>" ASSERT-TOKEN and c PDF:TOKEN drop STR:LEN 0= and
+   ix 2 0 PDF-REFERENCE:MAKE c PDF:OBJECT
+   c s" <<" ASSERT-TOKEN and c s" /Type" ASSERT-TOKEN and c s" /Pages" ASSERT-TOKEN and
+   c s" /Count" ASSERT-TOKEN and c s" 1" ASSERT-TOKEN and
+   ix 4 0 PDF-REFERENCE:MAKE c PDF:OBJECT
+   c s" <<" ASSERT-TOKEN and c s" /Producer" ASSERT-TOKEN and c s" (Habu)" ASSERT-TOKEN and
+   c s" /Marker" ASSERT-TOKEN and c PDF:TOKEN drop PDF:UNSIGNED marker = and
+   c s" /Note" ASSERT-TOKEN and c PDF:TOKEN drop {: note:str :}
+   note STR:LEN marker 17 mod 0= if 40000 else marker 64 mod then 2 + = and
+   note STR:DATA c@ 40 = and note STR:DATA note STR:LEN 1- + c@ 41 = and
+   c s" >>" ASSERT-TOKEN and c PDF:TOKEN drop STR:LEN 0= and
+   a ARENA:MARK {: stable:n :}
+   ix ix PDF:ROOT c PDF:OBJECT c PDF:TOKEN drop STR:DATA root STR:DATA = and
+   a ARENA:MARK stable = and ;
+: MULTI? ( -- bool ) ARENA:NEW {: a:^ :} [: a MULTI ;] [: a ARENA:RELEASE ;] finally ;
+: PAGE-VALID? ( ^PDF:page -- bool )
+   {: p:^ :}
+   p PDF-PAGE:REF @ PDF-REFERENCE:UNMAKE {: id:n gen:n :}
+   gen 0= id p PDF-PAGE:ORDINAL @ 2 + = and
+   p PDF-PAGE:RESOURCES @ s" << >>" STR:= and
+   p PDF-PAGE:MEDIA-BOX @ STR:LEN 0<> and
+   p PDF-PAGE:CROP-BOX @ STR:DATA p PDF-PAGE:MEDIA-BOX @ STR:DATA = and ;
+: PAGE-COUNT ( ^VEC:vector<u8> n ^ARENA:arena -- bool )
+   {: v:^ expected:n a:^ :}
+   v VEC:BYTES a PDF:INDEX [: PAGE-VALID? 0= if PDF:E-SYNTAX throw then ;] PDF:PAGES-EACH expected = ;
+: TREE ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF-FIXTURE:DOCUMENT a PAGE-COUNT
+   a PDF-FIXTURE:STREAM-DOCUMENT a PAGE-COUNT and
+   a PDF-FIXTURE:MULTI-OBJECT-DOCUMENT drop 1 a PAGE-COUNT and ;
+: TREE? ( -- bool ) ARENA:NEW {: a:^ :} [: a TREE ;] [: a ARENA:RELEASE ;] finally ;
+: INHERITED? ( ^PDF:page n ^str -- bool )
+   {: p:^ left:n shared:^ :}
+   p PDF-PAGE:REF @ PDF-REFERENCE:UNMAKE {: id:n gen:n :}
+   p PDF-PAGE:ORDINAL @ {: ordinal:n :}
+   gen 0= id ordinal 4 + = and
+   ordinal left <= if
+      p PDF-PAGE:MEDIA-BOX @ s" [0 0 500 700]" STR:= and
+      p PDF-PAGE:CROP-BOX @ STR:DATA p PDF-PAGE:MEDIA-BOX @ STR:DATA = and
+      p PDF-PAGE:ROTATE @ s" 0" STR:= and
+   else
+      p PDF-PAGE:MEDIA-BOX @ s" [0 0 600 800]" STR:= and
+      p PDF-PAGE:CROP-BOX @ s" [0 0 400 600]" STR:= and
+      p PDF-PAGE:ROTATE @ s" 90" STR:= and
+   then
+   id 2 mod 0= if p PDF-PAGE:RESOURCES @ s" << >>" STR:= and
+   else
+      p PDF-PAGE:RESOURCES @ {: resources:str :}
+      resources s" << /ProcSet [/PDF] >>" STR:= and
+      shared @ STR:LEN 0= if resources shared ! then
+      shared @ STR:DATA resources STR:DATA = and
+   then
+   p PDF-PAGE:CONTENTS @ STR:LEN 0= and ;
+: NESTED ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF-FIXTURE:NESTED-DOCUMENT {: v:^ left:n right:n :}
+   a ARENA:ALLOCATOR [type] str ALLOC:NEW {: shared:^ :} s" " shared !
+   v VEC:BYTES a PDF:INDEX
+   [: left shared INHERITED? 0= if PDF:E-SYNTAX throw then ;] PDF:PAGES-EACH left right + = ;
+: NESTED? ( -- bool ) ARENA:NEW {: a:^ :} [: a NESTED ;] [: a ARENA:RELEASE ;] finally ;
+: IGNORE-PAGES ( ^PDF:index -- ) [: drop ;] PDF:PAGES-EACH drop ;
+: DUPLICATE ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF-FIXTURE:NESTED-DOCUMENT 2drop VEC:BYTES {: source:str :}
+   source s" [3 0 R 4 0 R]" STR:FIND-SUB MATCH option
+      none OF false exit ENDOF
+      some OF IDX>N 7 + source STR:DATA + 51 swap c! ENDOF
+   ;MATCH
+   source a PDF:INDEX [: IGNORE-PAGES ;] catch PDF:E-REFERENCE = ;
+: DUPLICATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a DUPLICATE ;] [: a ARENA:RELEASE ;] finally ;
+: REVISED-PAGE? ( ^PDF:page -- bool )
+   {: p:^ :} p PDF-PAGE:REF @ PDF-REFERENCE:UNMAKE {: id:n gen:n :}
+   gen 0= id p PDF-PAGE:ORDINAL @ 2 * 1+ = and
+   p PDF-PAGE:RESOURCES @ s" 6 0 R" STR:= and ;
+: REVISED-TREE ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF-FIXTURE:REVISED {: appended:^ fresh:^ width:n :}
+   appended VEC:BYTES a PDF:INDEX [: REVISED-PAGE? 0= if PDF:E-SYNTAX throw then ;] PDF:PAGES-EACH 2 =
+   fresh VEC:BYTES a PDF:INDEX [: REVISED-PAGE? 0= if PDF:E-SYNTAX throw then ;] PDF:PAGES-EACH 2 = and ;
+: REVISED-TREE? ( -- bool ) ARENA:NEW {: a:^ :} [: a REVISED-TREE ;] [: a ARENA:RELEASE ;] finally ;
+: COUNT-ERROR ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF-FIXTURE:NESTED-DOCUMENT 2drop VEC:BYTES {: source:str :}
+   s" /Type /P#61ges /Count " {: marker:str :}
+   source marker STR:FIND-SUB MATCH option
+      none OF false exit ENDOF
+      some OF IDX>N marker STR:LEN + source STR:DATA + {: p:^ :}
+         p c@ 57 = if 56 else 57 then p c! ENDOF
+   ;MATCH
+   source a PDF:INDEX [: IGNORE-PAGES ;] catch PDF:E-SYNTAX = ;
+: COUNT-ERROR? ( -- bool ) ARENA:NEW {: a:^ :} [: a COUNT-ERROR ;] [: a ARENA:RELEASE ;] finally ;
+
+: KNOWN-CONTENT ( n ^ARENA:arena -- str )
+   {: size:n a:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   size 0= if s" " exit then
+   s" %" v VEC:APPEND
+   size 0 ?do 32 126 PROP:BETWEEN >U8 v VEC:PUSH c! loop
+   S\" \nq Q\n" v VEC:APPEND
+   v VEC:BYTES ;
+: READ-CONTENT ( ^PDF:index ^PDF:page ^VEC:vector<u8> -- )
+   {: ix:^ p:^ read:^ :}
+   ix p [: read VEC:APPEND ;] PDF:CONTENTS-EACH read VEC:COUNT <> if PDF:E-SYNTAX throw then ;
+
+: CONTENT-RESULT ( str str n n n ^ARENA:arena -- str )
+   {: first:str second:str form:n m1:n m2:n a:^ :}
+   first second form m1 m2 a PDF-FIXTURE:CONTENT-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: read:^ :}
+   ix [: ix swap read READ-CONTENT ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
+   read VEC:BYTES ;
+: CONTENTS ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   0 17 PROP:BETWEEN {: size:n :}
+   size 0= if 33000 else size 19 * then a KNOWN-CONTENT {: first:str :}
+   0 500 PROP:BETWEEN a KNOWN-CONTENT {: second:str :}
+   0 2 PROP:BETWEEN {: form:n :} form 0<> {: array:bool :}
+   first second form 0 7 PROP:BETWEEN 0 7 PROP:BETWEEN a CONTENT-RESULT {: result:str :}
+   first STR:LEN array if second STR:LEN + 1+ then result STR:LEN <> if false exit then
+   result 0 first STR:LEN STR:SLICE first STR:=
+   array if result first STR:LEN 1 STR:SLICE S\" \n" STR:= and
+      result first STR:LEN 1+ second STR:LEN STR:SLICE second STR:= and then ;
+\ Adjacent member streams divide at lexical token boundaries, but an
+\ arbitrary decoder/raw chunk may divide inside the same number.
+: BOUNDARIES ( ^ARENA:arena -- bool )
+   {: a:^ :} S\" q 20\n40 m 50 60 l S Q" {: expected:str :}
+   expected s" " 0 0 0 a CONTENT-RESULT expected STR:=
+   s" q 20" s" 40 m 50 60 l S Q" 1 0 3 a CONTENT-RESULT expected STR:= and
+   s" q 20" s" 40 m 50 60 l S Q" 2 3 0 a CONTENT-RESULT expected STR:= and
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   16383 0 ?do 32 v VEC:PUSH c! loop s" 20 40 m n" v VEC:APPEND
+   v VEC:BYTES {: program:str :}
+   program s" " 0 0 0 a CONTENT-RESULT program STR:= and
+   program s" " 0 1 0 a CONTENT-RESULT program STR:= and ;
+: BOUNDARIES? ( -- bool ) ARENA:NEW {: a:^ :} [: a BOUNDARIES ;] [: a ARENA:RELEASE ;] finally ;
+: CONTENTS? ( -- bool ) ARENA:NEW {: a:^ :} [: a CONTENTS ;] [: a ARENA:RELEASE ;] finally ;
+
+STRUCTURE expected-token DERIVE addr
+   FIELD text str
+   FIELD kind n
+;STRUCTURE
+: KIND-ID ( PDF:token-kind -- n )
+   MATCH PDF:token-kind
+      eof of 0 endof word of 1 endof name of 2 endof literal of 3 endof
+      hex-string of 4 endof array-open of 5 endof array-close of 6 endof
+      dict-open of 7 endof dict-close of 8 endof
+   ;MATCH ;
+: EXPECT-TOKEN ( str n ^VEC:vector<u8> ^VEC:vector<expected-token> -- )
+   {: text:str kind:n bytes:^ wants:^ :}
+   wants VEC:PUSH {: want:^ :} text want EXPECTED-TOKEN-TEXT ! kind want EXPECTED-TOKEN-KIND !
+   text bytes VEC:APPEND
+   0 2 PROP:BETWEEN {: sep:n :}
+   sep 0= if s"  " else sep 1 = if S\" \r\n" else S\" % lexical layout\r" then then bytes VEC:APPEND ;
+: LITERAL-TOKEN ( ^ARENA:arena -- str )
+   {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   1 15 PROP:BETWEEN {: depth:n :}
+   depth 0 ?do 40 v VEC:PUSH c! loop
+   S\" \\(\\) / % " v VEC:APPEND
+   0 200 PROP:BETWEEN 0 ?do 97 122 PROP:BETWEEN >U8 v VEC:PUSH c! loop
+   depth 0 ?do 41 v VEC:PUSH c! loop v VEC:BYTES ;
+: TOKEN-CHOICE ( ^ARENA:arena -- str n )
+   {: a:^ :} 0 9 PROP:BETWEEN {: choice:n :}
+   choice 0= if s" 20.125" 1 exit then
+   choice 1 = if s" Tf" 1 exit then
+   choice 2 = if s" /F#31" 2 exit then
+   choice 3 = if a LITERAL-TOKEN 3 exit then
+   choice 4 = if s" <Af 01 2>" 4 exit then
+   choice 5 = if s" [" 5 exit then
+   choice 6 = if s" ]" 6 exit then
+   choice 7 = if s" <<" 7 exit then
+   choice 8 = if s" >>" 8 exit then
+   s" -" 1 ;
+: LEX-CHECK ( str PDF:token-kind ^VEC:vector<expected-token> ^n -- )
+   {: text:str kind:PDF:token-kind wants:^ at:^ :}
+   at @ wants VEC:COUNT >= if PDF:E-SYNTAX throw then
+   wants at @ VEC:AT {: expected:^ :}
+   text expected EXPECTED-TOKEN-TEXT @ STR:= kind KIND-ID expected EXPECTED-TOKEN-KIND @ = and 0= if PDF:E-SYNTAX throw then
+   1 at +! ;
+: LEX-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
+   a ARENA:ALLOCATOR 0 [type] expected-token VEC:NEW {: wants:^ :}
+   10 70 PROP:BETWEEN 0 ?do
+      a TOKEN-CHOICE bytes wants EXPECT-TOKEN
+   loop
+   \ No trailing layout on the final word exercises EOF flushing.
+   wants VEC:PUSH {: last:^ :} s" Q" last EXPECTED-TOKEN-TEXT ! 1 last EXPECTED-TOKEN-KIND !
+   s" Q" bytes VEC:APPEND bytes VEC:BYTES {: source:str :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: at:^ :} 0 at !
+   a PDF:LEXER {: l:^ :}
+   0 begin dup source STR:LEN < while {: pos:n :}
+      1 31 PROP:BETWEEN source STR:LEN pos - min {: len:n :}
+      l source pos len STR:SLICE [: wants at LEX-CHECK ;] PDF:FEED pos len +
+   repeat drop
+   l [: wants at LEX-CHECK ;] PDF:FINISH at @ wants VEC:COUNT = ;
+: LEX-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a LEX-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+
+: CHECK-NEXT ( str PDF:token-kind ^CURSOR:cursor -- )
+   {: text:str kind:PDF:token-kind expected:^ :}
+   expected PDF:TOKEN {: want:str wanted:PDF:token-kind :}
+   text want STR:= kind KIND-ID wanted KIND-ID = and 0= if PDF:E-SYNTAX throw then ;
+: CHECK-SPLIT ( str ^CURSOR:cursor ^ARENA:arena n -- bool )
+   {: raw:str expected:^ a:^ split:n :}
+   raw expected CURSOR:INIT a PDF:LEXER {: l:^ :}
+   [: expected CHECK-NEXT ;] {: sink :}
+   l raw 0 split STR:SLICE sink PDF:FEED l s" " sink PDF:FEED
+   l raw split raw STR:LEN split - STR:SLICE sink PDF:FEED l sink PDF:FINISH
+   expected PDF:TOKEN drop STR:LEN 0= ;
+: EVERY-SPLIT ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   S\" % comment\r<< /A#20B [(-nested (literal) \\(x\\) \\n) <Af 0>] >> 20 Tf" {: raw:str :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: expected:^ :}
+   raw STR:LEN 1+ 0 ?do
+      a ARENA:MARK {: mark:n :}
+      raw expected a i CHECK-SPLIT {: ok:bool :}
+      a mark ARENA:CUT ok 0= if false unloop exit then
+   loop true ;
+: EVERY-SPLIT? ( -- bool ) ARENA:NEW {: a:^ :} [: a EVERY-SPLIT ;] [: a ARENA:RELEASE ;] finally ;
+: LEX-LIFETIME ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF:LEXER {: l:^ :}
+   \ A partial token is copied once; subsequent same-size tokens reuse it.
+   l s" 20" [: 2drop ;] PDF:FEED l s"  " [: 2drop ;] PDF:FEED
+   a ARENA:MARK {: before:n :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: calls:^ :} 0 calls !
+   a ARENA:MARK {: mark:n :}
+   1000 0 ?do
+      l s" 20" [: 2drop ;] PDF:FEED
+      l s"  " [: drop s" 20" STR:= 0= if PDF:E-SYNTAX throw then 1 calls +! ;] PDF:FEED
+      s" q " {: raw:str :}
+      l raw [: drop STR:DATA raw STR:DATA <> if PDF:E-SYNTAX throw then 1 calls +! ;] PDF:FEED
+   loop
+   l [: 2drop ;] PDF:FINISH
+   a ARENA:MARK mark = calls @ 2000 = and before mark <= and ;
+: LEX-LIFETIME? ( -- bool ) ARENA:NEW {: a:^ :} [: a LEX-LIFETIME ;] [: a ARENA:RELEASE ;] finally ;
+: CONTENT-LEX ( ^ARENA:arena -- bool )
+   {: a:^ :} s" q 20" s" 40 m 50 60 l S Q" 2 3 0 a PDF-FIXTURE:CONTENT-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: expected:^ :}
+   s" q 20 40 m 50 60 l S Q" expected CURSOR:INIT
+   ix [: ix swap [: expected CHECK-NEXT ;] PDF:CONTENT-TOKENS ;] PDF:PAGES-EACH 1 =
+   expected PDF:TOKEN drop STR:LEN 0= and ;
+: CONTENT-LEX? ( -- bool ) ARENA:NEW {: a:^ :} [: a CONTENT-LEX ;] [: a ARENA:RELEASE ;] finally ;
+
+: OPERANDS-CHECK ( str ^PDF-CONTENT:operands ^CURSOR:cursor ^n -- )
+   {: op:str operands:^ expected:^ count:^ :}
+   expected PDF:TOKEN {: want:str kind:PDF:token-kind :}
+   want op STR:= kind KIND-ID 1 = and 0= if PDF:E-SYNTAX throw then
+   expected PDF:TOKEN drop {: raw:str :}
+   raw STR:DATA c@ 48 - {: n-ops:n :}
+   n-ops operands PDF-CONTENT:OPERANDS# <> if PDF:E-SYNTAX throw then
+   n-ops 0 ?do
+      expected PDF:TOKEN {: text:str k:PDF:token-kind :}
+      operands i PDF-CONTENT:OPERAND {: seen:str got:PDF:token-kind :}
+      text seen STR:= k KIND-ID got KIND-ID = and 0= if PDF:E-SYNTAX throw then
+   loop 1 count +! ;
+: OP-CASE ( n -- str str )
+   case
+      0 of s" q " s" q 0 " endof
+      1 of s" -1.25 +.5 m " s" m 2 -1.25 +.5 " endof
+      2 of s" /F1 12 Tf " s" Tf 2 /F1 12 " endof
+      3 of s" [(AB) -10 <cD>] TJ " s" TJ 5 [ (AB) -10 <cD> ] " endof
+      4 of s" /Span << /A true >> DP " s" DP 5 /Span << /A true >> " endof
+      5 of s" Q " s" Q 0 " endof
+      s" (x) Tj " s" Tj 1 (x) " rot
+   endcase ;
+: OPS-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: source:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: wants:^ :}
+   1 100 PROP:BETWEEN {: n-ops:n :}
+   0 n-ops 1- PROP:BETWEEN {: cut:n :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: cut-pos:^ :} 0 cut-pos !
+   n-ops 0 ?do i cut = if source VEC:COUNT cut-pos ! then
+      0 6 PROP:BETWEEN OP-CASE wants VEC:APPEND source VEC:APPEND
+   loop
+   source VEC:BYTES {: body:str :} cut-pos @ {: split:n :}
+   body 0 split STR:SLICE body split body STR:LEN split - STR:SLICE
+   1 2 PROP:BETWEEN 0 7 PROP:BETWEEN 0 7 PROP:BETWEEN a PDF-FIXTURE:CONTENT-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: expected:^ :}
+   wants VEC:BYTES expected CURSOR:INIT
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :} 0 count !
+   ix [: ix swap [: expected count OPERANDS-CHECK ;] PDF-CONTENT:OPERATORS-EACH ;] PDF:PAGES-EACH 1 =
+   count @ n-ops = and expected PDF:TOKEN drop STR:LEN 0= and ;
+: OPS-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a OPS-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+: HEX-DIGIT ( n -- u8 ) dup 10 < if 48 + else 55 + then >U8 ;
+: STRINGS-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: raw:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: expected:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: actual:^ :}
+   60 raw VEC:PUSH c!
+   0 150 PROP:BETWEEN 0 ?do
+      0 255 PROP:BETWEEN {: n-byte:n :}
+      n-byte >U8 expected VEC:PUSH c!
+      n-byte 16 / HEX-DIGIT raw VEC:PUSH c!
+      0 1 PROP:BETWEEN 0<> if 32 raw VEC:PUSH c! then
+      n-byte 15 and HEX-DIGIT raw VEC:PUSH c!
+   loop
+   0 1 PROP:BETWEEN 0<> if
+      0 15 PROP:BETWEEN {: last:n :}
+      last HEX-DIGIT raw VEC:PUSH c! last 16 * >U8 expected VEC:PUSH c!
+   then
+   62 raw VEC:PUSH c!
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   raw VEC:BYTES c CURSOR:INIT c PDF:TOKEN actual PDF-CONTENT:STRING+
+   actual VEC:BYTES expected VEC:BYTES STR:= ;
+: STRINGS-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a STRINGS-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+
+: LITERAL-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: raw:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: expected:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: actual:^ :}
+   40 raw VEC:PUSH c!
+   0 200 PROP:BETWEEN 0 ?do
+      0 255 PROP:BETWEEN {: byte:n :}
+      byte >U8 expected VEC:PUSH c!
+      92 raw VEC:PUSH c!
+      byte 64 / 48 + >U8 raw VEC:PUSH c!
+      byte 8 / 7 and 48 + >U8 raw VEC:PUSH c!
+      byte 7 and 48 + >U8 raw VEC:PUSH c!
+      0 4 PROP:BETWEEN 0= if 92 raw VEC:PUSH c! 13 raw VEC:PUSH c! 10 raw VEC:PUSH c! then
+   loop
+   41 raw VEC:PUSH c!
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   raw VEC:BYTES c CURSOR:INIT c PDF:TOKEN actual PDF-CONTENT:STRING+
+   actual VEC:BYTES expected VEC:BYTES STR:= ;
+: LITERAL-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a LITERAL-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+: LITERAL-FORMS ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: actual:^ :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   S\" (a\\n\\r\\t\\b\\f\\(\\)\\\\(x)\r\nZ\rW)" c CURSOR:INIT
+   c PDF:TOKEN actual PDF-CONTENT:STRING+
+   actual VEC:BYTES S\" a\n\r\t\b\f()\\(x)\nZ\nW" STR:= ;
+: LITERAL-FORMS? ( -- bool ) ARENA:NEW {: a:^ :} [: a LITERAL-FORMS ;] [: a ARENA:RELEASE ;] finally ;
+
+: IGNORE-OPERATORS ( ^PDF:index -- )
+   {: ix:^ :} ix [: ix swap [: 2drop ;] PDF-CONTENT:OPERATORS-EACH ;] PDF:PAGES-EACH drop ;
+: OPS-ERROR ( str n ^ARENA:arena -- bool )
+   {: raw:str code:n a:^ :}
+   raw s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX
+   [: IGNORE-OPERATORS ;] catch code = ;
+: OPS-ERRORS ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   s" [1 2 m" PDF:E-SYNTAX a OPS-ERROR
+   s" 1 2" PDF:E-SYNTAX a OPS-ERROR and
+   s" [>>" PDF:E-SYNTAX a OPS-ERROR and
+   s" BI" PDF:E-STREAM-FORM a OPS-ERROR and ;
+: OPS-ERRORS? ( -- bool ) ARENA:NEW {: a:^ :} [: a OPS-ERRORS ;] [: a ARENA:RELEASE ;] finally ;
+
+: FONT-ID ( str -- n ) s" /F1" STR:= if 17 else -1 then ;
+: NUMBER+ ( n ^VEC:vector<u8> -- ) {: n:n v:^ :} n FMT:INT$ v VEC:APPEND 32 v VEC:PUSH c! ;
+: NEAR? ( r r -- bool ) f- fabs 0.000000001 f< ;
+: CHECK-SHOW ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^n n n -- r )
+   {: bytes:str g:^ m:PDF-TEXT:matrix at:^ x:n y:n :}
+   at @ {: ix:n :} ix 5 >= if PDF:E-SYNTAX throw then
+   bytes STR:LEN 1 <> if PDF:E-SYNTAX throw then
+   bytes STR:DATA c@ 65 ix + <> if PDF:E-SYNTAX throw then
+   g PDF--TEXT-TEXT--STATE:FONT @ 17 <>
+   g PDF--TEXT-TEXT--STATE:SIZE @ 10.0 f= 0= or
+   g PDF--TEXT-TEXT--STATE:SCALE @ 0.5 f= 0= or
+   g PDF--TEXT-TEXT--STATE:RISE @ 1.0 f= 0= or if PDF:E-SYNTAX throw then
+   g PDF--TEXT-TEXT--STATE:CHAR-SPACE @ ix 4 = if 1.0 else 2.0 then f= 0= if PDF:E-SYNTAX throw then
+   g PDF--TEXT-TEXT--STATE:WORD-SPACE @ ix 4 = if 9.0 else 3.0 then f= 0= if PDF:E-SYNTAX throw then
+   g m PDF-TEXT:POSITION {: px:r py:r :}
+   x 2 * 5 + s>f ix 1 = if 7.0 f+ then ix 2 = if 12.0 f+ then
+   px NEAR? 0= if PDF:E-SYNTAX throw then
+   y 1+ 3 * -6 + s>f ix 3 = if 12.0 f- then ix 4 = if 24.0 f- then
+   py NEAR? 0= if PDF:E-SYNTAX throw then
+   1 at +! 5.0 g PDF--TEXT-TEXT--STATE:CHAR-SPACE @ f+ ;
+: TEXT-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :} -1000 1000 PROP:BETWEEN {: x:n :} -1000 1000 PROP:BETWEEN {: y:n :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: body:^ :}
+   s" q 2 0 0 3 5 -6 cm BT /F1 10 Tf 2 Tc 3 Tw 50 Tz 4 TL 1 Ts 1 0 0 1 " body VEC:APPEND
+   x body NUMBER+ y body NUMBER+
+   s" Tm (A) Tj [<42> 200 (C)] TJ (D) ' " body VEC:APPEND
+   body VEC:BYTES S\" 9 1 (E) \" ET Q" 1 2 PROP:BETWEEN 0 7 PROP:BETWEEN 0 7 PROP:BETWEEN a PDF-FIXTURE:CONTENT-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: at:^ :} 0 at !
+   ix [: ix swap [: FONT-ID ;] [: at x y CHECK-SHOW ;] PDF-TEXT:TEXT-EACH ;] PDF:PAGES-EACH 1 = at @ 5 = and ;
+: TEXT-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a TEXT-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+
+: TWO-FONTS ( str -- n )
+   dup s" /F1" STR:= if drop 17 exit then s" /F2" STR:= if 23 else -1 then ;
+: STATE-CHECK ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^n -- r )
+   {: bytes:str g:^ m:PDF-TEXT:matrix at:^ :}
+   at @ {: ix:n :}
+   ix 3 >= if PDF:E-SYNTAX throw then
+   bytes STR:LEN 1 <> if PDF:E-SYNTAX throw then
+   bytes STR:DATA c@ 65 ix + <> if PDF:E-SYNTAX throw then
+   g PDF--TEXT-TEXT--STATE:FONT @ ix 1 = if 23 else 17 then <> if PDF:E-SYNTAX throw then
+   g PDF--TEXT-TEXT--STATE:SIZE @ ix 1 = if 7.5 else 10.0 then NEAR? 0= if PDF:E-SYNTAX throw then
+   g PDF--TEXT-TEXT--STATE:MODE @ ix 1 = if 3 else 0 then <> if PDF:E-SYNTAX throw then
+   g m PDF-TEXT:POSITION {: x:r y:r :}
+   ix 1 = if x 6.25 NEAR? y 5.75 NEAR? and else x 2.25 NEAR? y -0.5 NEAR? and then 0= if PDF:E-SYNTAX throw then
+   1 at +! 0.0 ;
+: TEXT-STATE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   s" /F1 10 Tf BT 1 0 0 1 +2.25 -.5 Tm (A) Tj ET q /F2 7.5 Tf 3 Tr 1 0 0 1 4 6.25 cm BT 1 0 0 1 2.25 -.5 Tm (B) Tj ET Q"
+   s" BT 1 0 0 1 2.25 -.5 Tm (C) Tj ET" 1 3 6 a PDF-FIXTURE:CONTENT-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: at:^ :} 0 at !
+   ix [: ix swap [: TWO-FONTS ;] [: at STATE-CHECK ;] PDF-TEXT:TEXT-EACH ;] PDF:PAGES-EACH 1 = at @ 3 = and ;
+: TEXT-STATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a TEXT-STATE ;] [: a ARENA:RELEASE ;] finally ;
+: IGNORE-TEXT ( ^PDF:index -- )
+   {: ix:^ :} ix [: ix swap [: FONT-ID ;] [: drop 2drop 0.0 ;] PDF-TEXT:TEXT-EACH ;] PDF:PAGES-EACH drop ;
+: TEXT-ERROR ( str n ^ARENA:arena -- bool )
+   {: raw:str code:n a:^ :}
+   raw s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX
+   [: IGNORE-TEXT ;] catch code = ;
+: TEXT-ERRORS ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   s" BT (A) Tj ET" PDF:E-SYNTAX a TEXT-ERROR
+   s" Q" PDF:E-SYNTAX a TEXT-ERROR and
+   s" q" PDF:E-SYNTAX a TEXT-ERROR and
+   s" BT" PDF:E-SYNTAX a TEXT-ERROR and
+   s" /F2 10 Tf" PDF:E-REFERENCE a TEXT-ERROR and
+   s" /Form Do" PDF:E-STREAM-FORM a TEXT-ERROR and
+   s" /S gs" PDF:E-STREAM-FORM a TEXT-ERROR and ;
+: TEXT-ERRORS? ( -- bool ) ARENA:NEW {: a:^ :} [: a TEXT-ERRORS ;] [: a ARENA:RELEASE ;] finally ;
+
+EXPORT PDF-TEXT:TEXT-IN
+: TEXT-NOOP ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^n -- r )
+   {: bytes:str g:^ m:PDF-TEXT:matrix seen:^ :}
+   bytes s" a" STR:= 0= if PDF:E-SYNTAX throw then 1 seen +! 5.0 ;
+: TEXT-LIFETIME ( n ^ARENA:arena ^ARENA:arena -- n )
+   {: count:n a:^ work:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: body:^ :}
+   s" BT /F1 10 Tf " body VEC:APPEND
+   count 0 ?do s" (a) Tj " body VEC:APPEND loop
+   s" ET" body VEC:APPEND
+   body VEC:BYTES s" " 0 1 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: seen:^ :} 0 seen !
+   ix [: ix swap [: FONT-ID ;] [: seen TEXT-NOOP ;] work TEXT-IN ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
+   seen @ count <> if PDF:E-SYNTAX throw then work ARENA:PEAK ;
+: TEXT-LIFETIME? ( -- bool )
+   ARENA:NEW {: a:^ :} ARENA:NEW {: work:^ :} ARENA:NEW {: large:^ :}
+   [: 100 a work TEXT-LIFETIME dup 65536 <= swap 10000 a large TEXT-LIFETIME = and ;]
+   [: large ARENA:RELEASE work ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+: RUN ( -- )
+   300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
+   CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
+   CONFIG [: TOKENS? ;] PROP:CHECK TTRUE
+   CONFIG [: COMPRESSED? ;] PROP:CHECK TTRUE
+   CONFIG [: REVISIONS? ;] PROP:CHECK TTRUE
+   CONFIG [: STREAM? ;] PROP:CHECK TTRUE
+   CONFIG [: HYBRID? ;] PROP:CHECK TTRUE
+   CONFIG [: MULTI? ;] PROP:CHECK TTRUE
+   CONFIG [: TREE? ;] PROP:CHECK TTRUE
+   CONFIG [: NESTED? ;] PROP:CHECK TTRUE
+   CONFIG [: DUPLICATE? ;] PROP:CHECK TTRUE
+   CONFIG [: REVISED-TREE? ;] PROP:CHECK TTRUE
+   CONFIG [: COUNT-ERROR? ;] PROP:CHECK TTRUE
+   BOUNDARIES? TTRUE
+   CONFIG [: CONTENTS? ;] PROP:CHECK TTRUE
+   CONFIG [: LEX-GENERATE? ;] PROP:CHECK TTRUE
+   EVERY-SPLIT? TTRUE LEX-LIFETIME? TTRUE CONTENT-LEX? TTRUE
+   CONFIG [: OPS-GENERATE? ;] PROP:CHECK TTRUE
+   CONFIG [: STRINGS-GENERATE? ;] PROP:CHECK TTRUE
+   CONFIG [: LITERAL-GENERATE? ;] PROP:CHECK TTRUE
+   LITERAL-FORMS? TTRUE OPS-ERRORS? TTRUE
+   CONFIG [: TEXT-GENERATE? ;] PROP:CHECK TTRUE TEXT-STATE? TTRUE TEXT-ERRORS? TTRUE TEXT-LIFETIME? TTRUE T-REPORT ;
+RUN
+;package

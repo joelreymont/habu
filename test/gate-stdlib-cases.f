@@ -577,6 +577,10 @@ SUITE svg-pdf
    test/svg-pdf-e2e.f
 ;SUITE
 
+SUITE pdf-source
+   test/pdf-source.f
+;SUITE
+
 SUITE zip
    src/lib/zip-test.f
    src/lib/zip-lifecycle-test.f
