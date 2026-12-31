@@ -342,6 +342,8 @@ STRUCTURE stream-frame DERIVE addr
    FIELD previous n
    FIELD prior-rank n
 ;STRUCTURE
+\ phase is how far the page has come: 0 nothing, 1 a head, 2 a frameset and no
+\ body, 3 a body.
 STRUCTURE stream-state DERIVE addr
    FIELD allocator ^ALLOC:allocator
    FIELD frames ^VEC:vector<stream-frame>
@@ -437,7 +439,8 @@ STRUCTURE stream-state DERIVE addr
 : R-OPEN ( ^stream-state str n bool str bool [ &stream-event -- ] -- )
    {: state:^ name:str id:n owned:bool attrs:str empty:bool emit :}
    name s" head" STR:= if state STREAM-STATE-PHASE @ 1 max state STREAM-STATE-PHASE ! then
-   name s" body" STR:= if state STREAM-STATE-PHASE @ 2 max state STREAM-STATE-PHASE ! then
+   name s" frameset" STR:= if state STREAM-STATE-PHASE @ 2 max state STREAM-STATE-PHASE ! then
+   name s" body" STR:= if state STREAM-STATE-PHASE @ 3 max state STREAM-STATE-PHASE ! then
    empty if
       [: name attrs true construct stream-event start emit execute ;]
       [: owned if state name R-GIVE then ;] finally exit
@@ -457,7 +460,7 @@ STRUCTURE stream-state DERIVE addr
    state R-DEPTH 1 <= name R-HEAD? and if
       state STREAM-STATE-PHASE @ 1 < if state s" head" emit R-IMPLY then exit
    then
-   name R-FRAMESET? state STREAM-STATE-PHASE @ 2 >= or if exit then
+   name R-FRAMESET? state STREAM-STATE-PHASE @ 3 >= or if exit then
    state s" head" R-LIVE state s" body" R-LIVE or 0<> if exit then
    state s" body" emit R-IMPLY ;
  : R-START ( ^stream-state str str bool [ &stream-event -- ] -- ) {: state:^ spelling:str attrs:str slash:bool emit :}
@@ -489,6 +492,14 @@ STRUCTURE stream-state DERIVE addr
       text at 1+ R-REF-WHITE {: next:n white:bool :}
       white 0= if at exit then next
    again ;
+\ Whether text is straight in a frameset, or after it before any body, where a
+\ browser shows none. It drops the elements there too, with their text; that
+\ text is kept here, as a person wrote it, and losing it is worse than showing
+\ what a browser hides.
+: R-FRAMED? ( ^stream-state -- bool ) {: state:^ :}
+   state STREAM-STATE-PHASE @ 2 <> if false exit then
+   state R-DEPTH 0= if true exit then
+   state R-TOP STREAM-FRAME-NAME @ {: top:str :} top s" frameset" STR:= top s" html" STR:= or ;
 : R-TEXT ( ^stream-state str bool [ &stream-event -- ] -- ) {: state:^ text:str raw:bool emit :}
    \ Raw and RCDATA parsing emits character data directly. In particular
    \ a script following an explicit head must never imply a body inside it.
@@ -497,7 +508,7 @@ STRUCTURE stream-state DERIVE addr
    then
    \ Once a body has been entered, ordinary character data cannot insert
    \ another body. Avoid decoding merely to classify such content.
-   state STREAM-STATE-PHASE @ 2 >= state R-DEPTH 0<> and if
+   state STREAM-STATE-PHASE @ 3 >= state R-DEPTH 0<> and if
       \ A malformed second head may still be accepted after the first body;
       \ ordinary character data closes that head before being visible.
       state R-TOP STREAM-FRAME-NAME @ s" head" STR:= 0= if
@@ -511,6 +522,7 @@ STRUCTURE stream-state DERIVE addr
    state R-DEPTH 0<> first 0<> and if
       text 0 first STR:SLICE false construct stream-event text emit execute
    then
+   state R-FRAMED? if exit then
    state R-DEPTH 0<> if state R-TOP STREAM-FRAME-NAME @ s" head" STR:= if state s" p" R-ID emit R-AUTO then then
    state s" p" emit R-IMPLIED
    text first text STR:LEN S-SLICE false construct stream-event text emit execute ;

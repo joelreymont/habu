@@ -92,6 +92,16 @@ private
    s" misplaced root starts preserve legacy recovery of their matching ends" T-LABEL
    s" <p><html>x</html>y" s" +html|;+body|;+p|>;T:x;T:y;-p;-body;-html;" TREE
    s" <div><html/>x" s" +html|;+body|;+div|>;-div;T:x;-body;-html;" TREE
+   \ html.spec.whatwg.org, 13.2.6.4.18 "in frameset" and 13.2.6.4.19 "after frameset".
+   s" text straight in a frameset is dropped" T-LABEL
+   s" <frameset>x" s" +html|;+frameset|>;-frameset;-html;" TREE
+   s" <head></head><frameset> x<frame src=a>y</frameset>" s" +html|;+head|>;-head;+frameset|>;T: ;+frame| src=a>!;-frameset;-html;" TREE
+   s" and so is text after it, its frameset in another or not, the page ended or not" T-LABEL
+   s" <frameset><frameset>x</frameset>y</frameset> z</html>w" s" +html|;+frameset|>;+frameset|>;-frameset;-frameset;T: ;-html;" TREE
+   s" text in an element there or in a body stays" T-LABEL
+   s" <frameset></frameset><p>x" s" +html|;+frameset|>;-frameset;+body|;+p|>;T:x;-p;-body;-html;" TREE
+   s" <frameset></frameset><body>x" s" +html|;+frameset|>;-frameset;+body|>;T:x;-body;-html;" TREE
+   s" x<frameset>y</frameset>z" s" +html|;+body|;T:x;+frameset|>;T:y;-frameset;T:z;-body;-html;" TREE
    s" unknown mixed-case tags canonicalized and nested" T-LABEL
    s" <CUSTOM><Custom>x</cUSTOM>y</CUSTOM>" s" +html|;+body|;+custom|>;+custom|>;T:x;-custom;T:y;-custom;-body;-html;" TREE
    s" an empty or whitespace-only page remains empty" T-LABEL
@@ -231,7 +241,9 @@ private
    s" so is an element an outer end ends, misplaced roots in it" T-LABEL
    s" <div><OUTER><html><table><tr><td>x<html></div></html>y</OUTER>z</html>w" PASS-EACH
    s" and one with raw text, one text ends and those the page's end ends" T-LABEL
-   s" <head><title>t&amp;</title><script>s<b></script> u<table><td>v<textarea><i>" PASS-EACH ;
+   s" <head><title>t&amp;</title><script>s<b></script> u<table><td>v<textarea><i>" PASS-EACH
+   s" and a frameset with text in it and after it" T-LABEL
+   s" <frameset>a<frameset>b</frameset>c<noframes>d</noframes></frameset>e<p>f" PASS-EACH ;
  : DECODED-SOURCE ( str str str -- ) {: original:str label:str expected:str :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    [: original label v HTML-STREAM:SOURCE expected T$= ;] [: v VEC:DELETE ;] finally ;
@@ -340,7 +352,7 @@ private
    [: c LIMITED-DRAIN ;] [: c HTML-STREAM:CLOSE ;] finally ;
 : LIMITED-RESUME ( ^ALLOC:allocator -- ) {: al:^ :}
    s" <html><body><outer><table>x</table></outer></body></html>" {: source:str :}
-   source 19 2 0 3 3 ['] SAVED-ANCESTOR al HTML-STREAM:RESUME-WITH {: c:^ :}
+   source 19 3 0 3 3 ['] SAVED-ANCESTOR al HTML-STREAM:RESUME-WITH {: c:^ :}
    [: c LIMITED-DRAIN ;] [: c HTML-STREAM:CLOSE ;] finally ;
 : LIMITED-ON ( ^ARENA:arena n bool -- ) {: a:^ room:n resume:bool :}
    a ARENA:ALLOCATOR [type] ALLOC:allocator ALLOC:NEW {: al:^ :}
