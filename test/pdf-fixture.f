@@ -188,4 +188,50 @@ public
       v 0 4 65535 FREE+ 4 1 ?do v offsets i ROW+ loop v 4 0 0 FREE+ v offsets 5 ROW+ v offsets 6 ROW+
       s" trailer" v +$ S\" \n<< /Size 7 /Root 1 0 R /XRefStm " v +$ cross v NUMBER+ S\"  >>\nstartxref\n" v +$ table v NUMBER+
    else S\" startxref\n" v +$ cross v NUMBER+ then S\" \n%%EOF\n" v +$ v ;
+private
+: OBJECT-TEXT+ ( n n ^VEC:vector<u8> -- )
+   {: id:n marker:n v:^ :}
+   id 1 = if s" << /Type /Catalog /Pages 2 0 R >>" v +$ exit then
+   id 2 = if s" << /Type /Pages /Count 1 /Kids [3 0 R] >>" v +$ exit then
+   s" << /Producer (Habu) /Marker " v +$ marker v NUMBER+ s"  /Note (" v +$
+   marker 17 mod 0= if 40000 else marker 64 mod then 0 ?do 120 v VEC:PUSH c! loop
+   s" ) >>" v +$ ;
+: MULTI-ROW+ ( ^VEC:vector<n> ^VEC:vector<n> ^VEC:vector<u8> n -- )
+   {: offsets:^ ordinals:^ rows:^ id:n :}
+   id 1 = id 2 = or id 4 = or if
+      2 rows BYTE+ 5 4 rows BE+ ordinals id VEC:AT @ 2 rows BE+
+   else rows offsets id false XROW+ then ;
+public
+\ Catalog, page-tree root and metadata in a single object stream, in a
+\ generated order independent of object number; body offsets are authored.
+\ Raw and zlib-framed streams use the same expected logical graph.
+: MULTI-OBJECT-DOCUMENT ( ^ARENA:arena -- ^VEC:vector<u8> n )
+   {: a:^ :} 1 1000000 PROP:BETWEEN {: marker:n :}
+   a OPEN+ {: v:^ offsets:^ :}
+   v VEC:BYTES STR:DATA 7 + 53 swap c!
+   v offsets 3 PAGE+
+   a ARENA:ALLOCATOR 7 [type] n VEC:NEW-N {: ordinals:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: header:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: body:^ :}
+   0 2 PROP:BETWEEN {: start:n :} 0 1 PROP:BETWEEN 0<> if 1 else 2 then {: step:n :}
+   3 0 ?do
+      start i step * + 3 mod 1+ dup 3 = if drop 4 then {: id:n :}
+      i ordinals id VEC:AT ! id header NUMBER+ s"  " header +$
+      body VEC:COUNT header NUMBER+ s"  " header +$
+      id marker body OBJECT-TEXT+ s"  " body +$
+   loop
+   header VEC:COUNT {: first:n :} body VEC:BYTES header +$
+   0 1 PROP:BETWEEN {: mode:n :} header mode 0 a ENCODE {: encoded:str :}
+   5 v offsets OBJ+
+   s" << /Type /ObjStm /N 3 /First " v +$ first v NUMBER+
+   s"  /Length " v +$ encoded STR:LEN v NUMBER+
+   mode 1 = if s"  /Filter /FlateDecode" v +$ then
+   S\"  >>\nstream\n" v +$ encoded v +$ S\" \nendstream\nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} 6 v offsets OBJ+
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: rows:^ :}
+   7 0 ?do offsets ordinals rows i MULTI-ROW+ loop
+   s" << /Type /XRef /Size 7 /Root 1 0 R /Info 4 0 R /W [1 4 2] /Length " v +$
+   rows VEC:COUNT v NUMBER+ S\"  >>\nstream\n" v +$ rows VEC:BYTES v +$
+   S\" \nendstream\nendobj\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$
+   v marker ;
 ;package

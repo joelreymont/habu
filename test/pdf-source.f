@@ -118,8 +118,34 @@ TYPED-VARIABLE CONFIG PROP:config
 : HYBRID ( ^ARENA:arena -- bool )
    {: a:^ :} a true PDF-FIXTURE:COMPRESSED-DOCUMENT VEC:BYTES a PDF:INDEX {: hybrid:^ :}
    a false PDF-FIXTURE:COMPRESSED-DOCUMENT VEC:BYTES a PDF:INDEX {: pure:^ :}
-   hybrid LOCATION? pure LOCATION? and ;
+   hybrid LOCATION? pure LOCATION? and
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   hybrid 4 0 PDF-REFERENCE:MAKE c PDF:OBJECT
+   c s" <<" ASSERT-TOKEN and c s" /Producer" ASSERT-TOKEN and c s" (Habu)" ASSERT-TOKEN and c s" >>" ASSERT-TOKEN and
+   c PDF:TOKEN drop STR:LEN 0= and ;
 : HYBRID? ( -- bool ) ARENA:NEW {: a:^ :} [: a HYBRID ;] [: a ARENA:RELEASE ;] finally ;
+: MULTI ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF-FIXTURE:MULTI-OBJECT-DOCUMENT {: data:^ marker:n :}
+   data VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   ix ix PDF:ROOT c PDF:OBJECT c PDF:TOKEN drop {: root:str :}
+   root s" <<" STR:= c s" /Type" ASSERT-TOKEN and c s" /Catalog" ASSERT-TOKEN and
+   c s" /Pages" ASSERT-TOKEN and c s" 2" ASSERT-TOKEN and c s" 0" ASSERT-TOKEN and c s" R" ASSERT-TOKEN and
+   c s" >>" ASSERT-TOKEN and c PDF:TOKEN drop STR:LEN 0= and
+   ix 2 0 PDF-REFERENCE:MAKE c PDF:OBJECT
+   c s" <<" ASSERT-TOKEN and c s" /Type" ASSERT-TOKEN and c s" /Pages" ASSERT-TOKEN and
+   c s" /Count" ASSERT-TOKEN and c s" 1" ASSERT-TOKEN and
+   ix 4 0 PDF-REFERENCE:MAKE c PDF:OBJECT
+   c s" <<" ASSERT-TOKEN and c s" /Producer" ASSERT-TOKEN and c s" (Habu)" ASSERT-TOKEN and
+   c s" /Marker" ASSERT-TOKEN and c PDF:TOKEN drop PDF:UNSIGNED marker = and
+   c s" /Note" ASSERT-TOKEN and c PDF:TOKEN drop {: note:str :}
+   note STR:LEN marker 17 mod 0= if 40000 else marker 64 mod then 2 + = and
+   note STR:DATA c@ 40 = and note STR:DATA note STR:LEN 1- + c@ 41 = and
+   c s" >>" ASSERT-TOKEN and c PDF:TOKEN drop STR:LEN 0= and
+   a ARENA:MARK {: stable:n :}
+   ix ix PDF:ROOT c PDF:OBJECT c PDF:TOKEN drop STR:DATA root STR:DATA = and
+   a ARENA:MARK stable = and ;
+: MULTI? ( -- bool ) ARENA:NEW {: a:^ :} [: a MULTI ;] [: a ARENA:RELEASE ;] finally ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -127,6 +153,7 @@ TYPED-VARIABLE CONFIG PROP:config
    CONFIG [: COMPRESSED? ;] PROP:CHECK TTRUE
    CONFIG [: REVISIONS? ;] PROP:CHECK TTRUE
    CONFIG [: STREAM? ;] PROP:CHECK TTRUE
-   CONFIG [: HYBRID? ;] PROP:CHECK TTRUE T-REPORT ;
+   CONFIG [: HYBRID? ;] PROP:CHECK TTRUE
+   CONFIG [: MULTI? ;] PROP:CHECK TTRUE T-REPORT ;
 RUN
 ;package

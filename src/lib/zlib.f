@@ -20,6 +20,7 @@ require src/lib/allocator.f
 require src/lib/heap.f
 require src/lib/span.f
 require src/lib/vector.f
+require src/lib/arena.f
 
 package ZLIB
 public
@@ -322,5 +323,26 @@ public
    src STR:LEN z AVAIL-IN@ -
    dst STR:LEN z AVAIL-OUT@ -
    status Z-STREAM-END = ;
+
+private
+: EACH-CHUNK ( str [ str -- ] SPAN:span<u8> ^zstream -- n )
+   {: source:str sink buffer z:^ :}
+   0 0 begin {: at:n total:n :}
+      source STR:LEN at - 65536 min {: wanted:n :}
+      z source at wanted STR:SLICE buffer INFLATE-STEP {: used:n made:n done:bool :}
+      total 9223372036854775807 made - > if E-SIZE throw then
+      made 0<> if buffer made SPAN:TAKE SPAN:$ sink execute then
+      done if at used + source STR:LEN <> if E-DATA throw then total made + exit then
+      used made + 0= if E-DATA throw then at used + total made +
+   again ;
+
+public
+\ Deliver a complete framed stream to a synchronous sink in borrowed chunks.
+\ The sink must consume each chunk before returning; the buffer is reused.
+\ The result counts expanded bytes. No complete output is allocated here.
+: INFLATE-FRAMED-EACH ( str [ str -- ] -- n )
+   {: data:str sink :} ARENA:NEW {: a:^ :}
+   [: data sink a 16384 ARENA:ALLOC SPAN:MAKE [: EACH-CHUNK ;] WITH-INFLATE-FRAMED ;]
+   [: a ARENA:RELEASE ;] finally ;
 
 ;package

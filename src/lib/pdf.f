@@ -10,6 +10,8 @@ require src/lib/vector.f
 require src/lib/sort.f
 require src/lib/span.f
 require src/lib/zlib.f
+require src/lib/spool.f
+require src/lib/fd.f
 
 package PDF
 public
@@ -86,14 +88,24 @@ public
 -9486 s" unsupported PDF cross-reference form" ERROR:CODE E-XREF-FORM
 -9487 s" PDF indirect object does not match its cross reference" ERROR:CODE E-REFERENCE
 STRUCTURE reference FIELD number n FIELD generation n ;STRUCTURE
+STRUCTURE object-slot OPAQUE DERIVE addr
+   FIELD number n
+   FIELD offset n
+;STRUCTURE
+STRUCTURE object-stream OPAQUE DERIVE addr
+   FIELD data str
+   FIELD slots ^VEC:vector<object-slot>
+;STRUCTURE
 STRUCTURE entry OPAQUE DERIVE addr
    FIELD number n
    FIELD generation n
    FIELD offset n
    FIELD kind n
    FIELD section n
+   FIELD decoded nullable<object-stream>
 ;STRUCTURE
 STRUCTURE index OPAQUE DERIVE addr
+   FIELD arena ^ARENA:arena
    FIELD source str
    FIELD entries ^VEC:vector<entry>
    FIELD root reference
@@ -141,7 +153,7 @@ private
       free 0= offset ix INDEX-SOURCE @ STR:LEN >= and if E-REFERENCE throw then
       ix INDEX-ENTRIES @ VEC:PUSH {: e:^ :}
       first i + e ENTRY-NUMBER ! gen e ENTRY-GENERATION ! offset e ENTRY-OFFSET ! free if 0 else 1 then e ENTRY-KIND !
-      ix INDEX-SECTION @ e ENTRY-SECTION !
+      ix INDEX-SECTION @ e ENTRY-SECTION ! NULLABLE:NONE e ENTRY-DECODED !
    loop ;
 \ All effective entries stand in increasing object-number order. Newest
 \ sections are read first, and an explicit free entry hides an older one.
@@ -207,6 +219,9 @@ STRUCTURE directory OPAQUE DERIVE addr
    FIELD previous n
    FIELD supplement n
    FIELD typed bool
+   FIELD object-stream bool
+   FIELD objects n
+   FIELD first n
    FIELD length n
    FIELD w0 n
    FIELD w1 n
@@ -220,6 +235,7 @@ STRUCTURE directory OPAQUE DERIVE addr
 : NEW-DIRECTORY ( ^ARENA:arena -- ^directory )
    {: a:^ :} a ARENA:ALLOCATOR [type] directory ALLOC:NEW {: d:^ :}
    -1 d DIRECTORY-PREVIOUS ! -1 d DIRECTORY-SUPPLEMENT ! -1 d DIRECTORY-LENGTH !
+   -1 d DIRECTORY-OBJECTS ! -1 d DIRECTORY-FIRST !
    1 d DIRECTORY-PREDICTOR ! -1 d DIRECTORY-COLUMNS !
    a ARENA:ALLOCATOR 0 [type] n VEC:NEW d DIRECTORY-RANGES ! d ;
 : FILTER ( ^CURSOR:cursor ^directory -- )
@@ -255,7 +271,10 @@ STRUCTURE directory OPAQUE DERIVE addr
    key s" /W" STR:= if c d WIDTHS exit then
    key s" /Index" STR:= if d DIRECTORY-RANGES @ VEC:COUNT 0<> if E-SYNTAX throw then c d RANGES exit then
    key s" /Length" STR:= if d DIRECTORY-LENGTH @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-LENGTH ! exit then
-   key s" /Type" STR:= if c TEXT s" /XRef" STR:= d DIRECTORY-TYPED ! exit then
+   key s" /Type" STR:= if c TEXT {: type:str :}
+      type s" /XRef" STR:= d DIRECTORY-TYPED ! type s" /ObjStm" STR:= d DIRECTORY-OBJECT-STREAM ! exit then
+   key s" /N" STR:= if d DIRECTORY-OBJECTS @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-OBJECTS ! exit then
+   key s" /First" STR:= if d DIRECTORY-FIRST @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-FIRST ! exit then
    key s" /Filter" STR:= if c d FILTER exit then
    key s" /DecodeParms" STR:= if c d PARAMS exit then
    c c TEXT VALUE-REST ;
@@ -263,10 +282,10 @@ STRUCTURE directory OPAQUE DERIVE addr
    {: c:^ d:^ :} c s" <<" EXPECT
    begin c TEXT dup s" >>" STR:= 0= while {: key:str :}
       key STR:LEN 1 < if E-SYNTAX throw then key 0 AT 47 <> if E-SYNTAX throw then c d key FIELD-VALUE
-   repeat drop
-   d DIRECTORY-TOTAL @ 1 < if E-SYNTAX throw then ;
+   repeat drop ;
 : TRAILER ( ^index ^directory -- n )
    {: ix:^ d:^ :}
+   d DIRECTORY-TOTAL @ 1 < if E-SYNTAX throw then
    d DIRECTORY-ROOTED @ if ix INDEX-ROOT @ PDF-REFERENCE:UNMAKE drop 0= if d DIRECTORY-ROOT @ ix INDEX-ROOT ! then then
    ix INDEX-SECTION @ 2 / 0= if d DIRECTORY-TOTAL @ ix INDEX-SIZE ! then
    d DIRECTORY-PREVIOUS @ ;
@@ -291,7 +310,7 @@ STRUCTURE rows OPAQUE DERIVE addr
    first r ROWS-NEXT ! count r ROWS-REMAINING ! at 2 + r ROWS-RANGE ! ;
 : ROWS-NEW ( ^index ^directory ^ARENA:arena -- ^rows )
    {: ix:^ d:^ a:^ :}
-   d DIRECTORY-TYPED @ d DIRECTORY-WIDTHS @ and 0= d DIRECTORY-LENGTH @ 0< or if E-XREF-FORM throw then
+   d DIRECTORY-TYPED @ d DIRECTORY-WIDTHS @ and 0= d DIRECTORY-LENGTH @ 0< or d DIRECTORY-TOTAL @ 1 < or if E-XREF-FORM throw then
    d DIRECTORY-W0 @ {: w0:n :} d DIRECTORY-W1 @ {: w1:n :} d DIRECTORY-W2 @ {: w2:n :}
    w0 8 > w1 8 > or w2 8 > or if E-XREF-FORM throw then
    w0 w1 + w2 + {: width:n :} width 0= if E-XREF-FORM throw then
@@ -339,7 +358,7 @@ STRUCTURE rows OPAQUE DERIVE addr
    kind 1 = offset ix INDEX-SOURCE @ STR:LEN >= and if E-REFERENCE throw then
    kind 2 <> gen 65535 > and if E-SYNTAX throw then
    ix INDEX-ENTRIES @ VEC:PUSH {: e:^ :}
-   r ROWS-NEXT @ e ENTRY-NUMBER ! offset e ENTRY-OFFSET ! gen e ENTRY-GENERATION ! kind e ENTRY-KIND ! ix INDEX-SECTION @ e ENTRY-SECTION !
+   r ROWS-NEXT @ e ENTRY-NUMBER ! offset e ENTRY-OFFSET ! gen e ENTRY-GENERATION ! kind e ENTRY-KIND ! ix INDEX-SECTION @ e ENTRY-SECTION ! NULLABLE:NONE e ENTRY-DECODED !
    r ROWS-NEXT dup @ 1+ swap ! r ROWS-REMAINING dup @ 1- swap !
    r ROWS-REMAINING @ 0= if r RANGE-NEXT then ;
 : COMPLETE-ROWS ( str ^rows -- n )
@@ -403,7 +422,7 @@ public
 : INDEX ( str ^ARENA:arena -- ^index )
    {: s:str a:^ :}
    a ARENA:ALLOCATOR [type] index ALLOC:NEW {: ix:^ :}
-   s ix INDEX-SOURCE !
+   s ix INDEX-SOURCE ! a ix INDEX-ARENA !
    a ARENA:ALLOCATOR 0 [type] entry VEC:NEW ix INDEX-ENTRIES !
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
    s c CURSOR:INIT c ix s TAIL-OFFSET SECTIONS ix a ORDER
@@ -427,12 +446,75 @@ public
 \ object stream (stream object number, ordinal in that stream, true).
 : LOCATION ( ^index reference -- n n bool )
    ENTRY-OF {: e:^ :} e ENTRY-OFFSET @ e ENTRY-KIND @ 2 = if e ENTRY-GENERATION @ true else 0 false then ;
-\ A cursor at an uncompressed object's body; verify header identity before
-\ answering. Compressed objects need a separate decoded-data lifetime.
-: OBJECT ( ^index reference ^CURSOR:cursor -- )
-   {: ix:^ ref:reference c:^ :}
-   ix ref ENTRY-OF {: e:^ :} e ENTRY-KIND @ 2 = if E-XREF-FORM throw then
-   ref PDF-REFERENCE:UNMAKE {: num:n gen:n :}
+private
+: RAW-OBJECT ( ^index ^entry ^CURSOR:cursor -- )
+   {: ix:^ e:^ c:^ :}
+   e ENTRY-KIND @ 1 <> if E-REFERENCE throw then
    ix INDEX-SOURCE @ c CURSOR:INIT c e ENTRY-OFFSET @ CURSOR:SEEK
-   c INTEGER num <> c INTEGER gen <> or if E-REFERENCE throw then c s" obj" EXPECT ;
+   c INTEGER e ENTRY-NUMBER @ <> c INTEGER e ENTRY-GENERATION @ <> or if E-REFERENCE throw then
+   c s" obj" EXPECT ;
+: DECODE-TO ( fd str -- )
+   {: file:fd data:str :} data [: file swap FD:WRITE-FULL ;] ZLIB:INFLATE-FRAMED-EACH drop ;
+: DECODING ( str ^ARENA:arena -- str )
+   {: data:str a:^ :} a [: data DECODE-TO ;] SPOOL:MAP ;
+: OBJECT-SLOTS ( str n n ^ARENA:arena ^ARENA:arena -- ^object-stream )
+   {: data:str count:n first:n a:^ scratch:^ :}
+   first 0< first data STR:LEN >= or count 1 < or if E-SYNTAX throw then
+   count first 2 / > if E-SYNTAX throw then
+   a ARENA:ALLOCATOR [type] object-stream ALLOC:NEW {: stream:^ :}
+   a ARENA:ALLOCATOR count [type] object-slot VEC:NEW-N stream OBJECT-STREAM-SLOTS !
+   data first data STR:LEN first - STR:SLICE stream OBJECT-STREAM-DATA !
+   scratch ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :} data 0 first STR:SLICE c CURSOR:INIT
+   -1 count 0 ?do {: prior:n :}
+      c INTEGER {: num:n :} c INTEGER {: offset:n :}
+      num 0= offset prior <= or offset stream OBJECT-STREAM-DATA @ STR:LEN >= or if E-SYNTAX throw then
+      i 0= offset 0<> and if E-SYNTAX throw then
+      stream OBJECT-STREAM-SLOTS @ i VEC:AT {: row:^ :}
+      num row OBJECT-SLOT-NUMBER ! offset row OBJECT-SLOT-OFFSET ! offset
+   loop drop
+   c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then stream ;
+: STREAM-IN ( ^index ^entry ^ARENA:arena ^ARENA:arena -- ^object-stream )
+   {: ix:^ e:^ a:^ scratch:^ :}
+   scratch ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   ix e c RAW-OBJECT scratch NEW-DIRECTORY {: d:^ :} c d DICTIONARY
+   d DIRECTORY-OBJECT-STREAM @ 0= d DIRECTORY-PREDICTOR @ 1 <> or
+   d DIRECTORY-LENGTH @ 0< or if E-XREF-FORM throw then
+   c d STREAM-DATA {: raw:str :}
+   d DIRECTORY-FLATE @ if raw a DECODING else raw then
+   d DIRECTORY-OBJECTS @ d DIRECTORY-FIRST @ a scratch OBJECT-SLOTS ;
+: READ-OBJECT-STREAM ( ^index ^entry ^ARENA:arena -- ^object-stream )
+   {: ix:^ e:^ a:^ :} ARENA:NEW {: scratch:^ :}
+   [: ix e a scratch STREAM-IN ;] [: scratch ARENA:RELEASE ;] finally ;
+: STORED ( ^index n -- ^object-stream )
+   {: ix:^ number:n :}
+   ix number LOOKUP {: e:^ :}
+   e ENTRY-DECODED @ MATCH nullable
+      some OF ENDOF
+      none OF
+         ix INDEX-ARENA @ {: a:^ :} a ARENA:MARK {: mark:n :}
+         [: ix e a READ-OBJECT-STREAM ;] catch {: code:n :}
+         code 0<> if drop a mark ARENA:CUT code throw then
+         dup NULLABLE:SOME e ENTRY-DECODED !
+      ENDOF
+   ;MATCH ;
+: COMPRESSED-OBJECT ( ^index ^entry ^CURSOR:cursor -- )
+   {: ix:^ e:^ c:^ :}
+   ix e ENTRY-OFFSET @ STORED {: stream:^ :}
+   stream OBJECT-STREAM-SLOTS @ {: slots:^ :}
+   e ENTRY-GENERATION @ {: ordinal:n :} ordinal slots VEC:COUNT >= if E-REFERENCE throw then
+   slots ordinal VEC:AT {: row:^ :}
+   row OBJECT-SLOT-NUMBER @ e ENTRY-NUMBER @ <> if E-REFERENCE throw then
+   row OBJECT-SLOT-OFFSET @ {: at:n :}
+   stream OBJECT-STREAM-DATA @ {: bytes:str :}
+   ordinal 1+ slots VEC:COUNT < if slots ordinal 1+ VEC:AT OBJECT-SLOT-OFFSET @
+   else bytes STR:LEN then {: end:n :}
+   bytes at end at - STR:SLICE c CURSOR:INIT ;
+
+public
+\ Borrow an ordinary object body. Compressed objects borrow only their
+\ exact extent in a once-decoded object stream; they have no endobj.
+\ Cache and backing mappings belong to the index's arena, not the cursor.
+: OBJECT ( ^index reference ^CURSOR:cursor -- )
+   {: ix:^ ref:reference c:^ :} ix ref ENTRY-OF {: e:^ :}
+   e ENTRY-KIND @ 2 = if ix e c COMPRESSED-OBJECT else ix e c RAW-OBJECT then ;
 ;package
