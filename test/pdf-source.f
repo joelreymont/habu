@@ -229,20 +229,38 @@ TYPED-VARIABLE CONFIG PROP:config
 : READ-CONTENT ( ^PDF:index ^PDF:page ^VEC:vector<u8> -- )
    {: ix:^ p:^ read:^ :}
    ix p [: read VEC:APPEND ;] PDF:CONTENTS-EACH read VEC:COUNT <> if PDF:E-SYNTAX throw then ;
+
+: CONTENT-RESULT ( str str n n n ^ARENA:arena -- str )
+   {: first:str second:str form:n m1:n m2:n a:^ :}
+   first second form m1 m2 a PDF-FIXTURE:CONTENT-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: read:^ :}
+   ix [: ix swap read READ-CONTENT ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
+   read VEC:BYTES ;
 : CONTENTS ( ^ARENA:arena -- bool )
    {: a:^ :}
    0 17 PROP:BETWEEN {: size:n :}
    size 0= if 33000 else size 19 * then a KNOWN-CONTENT {: first:str :}
    0 500 PROP:BETWEEN a KNOWN-CONTENT {: second:str :}
    0 2 PROP:BETWEEN {: form:n :} form 0<> {: array:bool :}
-   first second form 0 7 PROP:BETWEEN 0 7 PROP:BETWEEN a PDF-FIXTURE:CONTENT-DOCUMENT
-   VEC:BYTES a PDF:INDEX {: ix:^ :}
-   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: read:^ :}
-   ix [: ix swap read READ-CONTENT ;] PDF:PAGES-EACH 1 = {: ok:bool :}
-   read VEC:BYTES {: result:str :}
-   first STR:LEN array if second STR:LEN + then result STR:LEN <> if false exit then
-   ok result 0 first STR:LEN STR:SLICE first STR:= and
-   array if result first STR:LEN second STR:LEN STR:SLICE second STR:= and then ;
+   first second form 0 7 PROP:BETWEEN 0 7 PROP:BETWEEN a CONTENT-RESULT {: result:str :}
+   first STR:LEN array if second STR:LEN + 1+ then result STR:LEN <> if false exit then
+   result 0 first STR:LEN STR:SLICE first STR:=
+   array if result first STR:LEN 1 STR:SLICE S\" \n" STR:= and
+      result first STR:LEN 1+ second STR:LEN STR:SLICE second STR:= and then ;
+\ Adjacent member streams divide at lexical token boundaries, but an
+\ arbitrary decoder/raw chunk may divide inside the same number.
+: BOUNDARIES ( ^ARENA:arena -- bool )
+   {: a:^ :} S\" q 20\n40 m 50 60 l S Q" {: expected:str :}
+   expected s" " 0 0 0 a CONTENT-RESULT expected STR:=
+   s" q 20" s" 40 m 50 60 l S Q" 1 0 3 a CONTENT-RESULT expected STR:= and
+   s" q 20" s" 40 m 50 60 l S Q" 2 3 0 a CONTENT-RESULT expected STR:= and
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   16383 0 ?do 32 v VEC:PUSH c! loop s" 20 40 m n" v VEC:APPEND
+   v VEC:BYTES {: program:str :}
+   program s" " 0 0 0 a CONTENT-RESULT program STR:= and
+   program s" " 0 1 0 a CONTENT-RESULT program STR:= and ;
+: BOUNDARIES? ( -- bool ) ARENA:NEW {: a:^ :} [: a BOUNDARIES ;] [: a ARENA:RELEASE ;] finally ;
 : CONTENTS? ( -- bool ) ARENA:NEW {: a:^ :} [: a CONTENTS ;] [: a ARENA:RELEASE ;] finally ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
@@ -258,6 +276,7 @@ TYPED-VARIABLE CONFIG PROP:config
    CONFIG [: DUPLICATE? ;] PROP:CHECK TTRUE
    CONFIG [: REVISED-TREE? ;] PROP:CHECK TTRUE
    CONFIG [: COUNT-ERROR? ;] PROP:CHECK TTRUE
+   BOUNDARIES? TTRUE
    CONFIG [: CONTENTS? ;] PROP:CHECK TTRUE T-REPORT ;
 RUN
 ;package

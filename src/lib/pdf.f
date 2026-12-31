@@ -743,13 +743,14 @@ public
 private
 : ARRAY-CONTENTS ( ^index ^CURSOR:cursor [ str -- ] -- n )
    {: ix:^ c:^ sink :}
-   0 begin
+   0 true begin {: total:n first:bool :}
       c CURSOR:POSITION {: at:n :}
-      c TEXT dup s" ]" STR:= 0= while
+      c TEXT dup s" ]" STR:= if drop total exit then
       STR:LEN 0= if E-SYNTAX throw then
       c at CURSOR:SEEK c REF {: ref:reference :}
-      ix ref sink STREAM-EACH +
-   repeat drop ;
+      first if total else S\" \n" sink execute total 1+ then
+      ix ref sink STREAM-EACH + false
+   again ;
 : CONTENT-END ( ^index reference ^CURSOR:cursor -- )
    {: ix:^ ref:reference c:^ :}
    ix ref ENTRY-OF ENTRY-KIND @ 1 = if c s" endobj" EXPECT
@@ -768,8 +769,9 @@ private
    first s" <<" STR:= 0= if E-SYNTAX throw then ix ref sink STREAM-EACH ;
 public
 \ Feed a page's Contents in declared order, whether one stream or an
-\ array of streams. Empty contents emit nothing. A sink can keep its token
-\ state across calls; chunk and stream boundaries are not token boundaries.
+\ array of streams, with LF between members (ISO 32000-2 Table 31).
+\ The count includes these separators; arbitrary decoder chunks add none.
+\ Keep one interpreter state across every member of the page.
 : CONTENTS-EACH ( ^index ^page [ str -- ] -- n )
    {: ix:^ p:^ sink :} ARENA:NEW {: a:^ :}
    [: ix p PDF-PAGE:CONTENTS @ sink a CONTENTS-IN ;] [: a ARENA:RELEASE ;] finally ;
