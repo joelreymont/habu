@@ -21,13 +21,14 @@ package HEAP-ALLOC-TEST
 RECORDS TYPED-BUFFER KEPT ^u8
 $7FFFFFFFFFFFFFF0 constant HUGE
 32 constant TASKS                   \ glibc gives up to 8 arenas a processor
-256 constant HOLDS                  \ 4 KiB blocks each task holds at once
+256 constant HOLDS                  \ the most 4 KiB blocks a task holds at once
 TASKS HOLDS * TYPED-BUFFER HELD ^u8
 TASKS TYPED-BUFFER HOLDERS ^n
 TASK:SEMAPHORE TAKEN
 TASK:SEMAPHORE GO
 8192 BUFFER: ROLLUP
 variable ANON-KB
+variable EACH                       \ blocks each task holds
 
 : AL ( -- ^ALLOC:allocator ) HEAP:ALLOCATOR ;
 
@@ -160,9 +161,9 @@ HB-TARGET-LINUX? [if]
 \ share an arena, then frees them.
 : HOLDER ( ^^u8 -- )
    {: at:^ :}
-   HOLDS 0 ?do AL 4096 ALLOC:BYTES drop at i cells + ! loop
+   EACH @ 0 ?do AL 4096 ALLOC:BYTES drop at i cells + ! loop
    TAKEN TASK:SIGNAL-SEM  GO TASK:WAIT-SEM
-   HOLDS 0 ?do AL at i cells + @ ALLOC:FREE loop
+   EACH @ 0 ?do AL at i cells + @ ALLOC:FREE loop
    0 TASK:RETURN ;
 
 
@@ -182,12 +183,17 @@ HB-TARGET-LINUX? [if]
    TAKEN TASK:SEMAPHORE-DESTROY  GO TASK:SEMAPHORE-DESTROY ;
 
 
-\ glibc's own top pad would leave 128 KiB in each task's arena.
+\ The kB that tasks each holding n blocks leave resident once ended.
+: LEFT ( n -- n ) EACH !  ANON {: before:n :}  HOLD-ALL  ANON before - ;
+
+
+\ glibc's own top pad would leave 128 KiB in each task's arena, and a trim
+\ threshold of 128 KiB all of the 112.
 : GIVEN-BACK ( -- )
    s" an ended task's arena keeps under 32 KiB of its 1 MiB freed" T-LABEL
-   ANON {: before:n :}
-   HOLD-ALL
-   ANON before - TASKS 32 * < TTRUE ;
+   HOLDS LEFT TASKS 32 * < TTRUE
+   s" an ended task's arena keeps under 32 KiB of its 112 KiB freed" T-LABEL
+   28 LEFT TASKS 32 * < TTRUE ;
 [then]
 HB-TARGET-LINUX? 0= [if] : UNTOUCHED ( -- ) ;  : GIVEN-BACK ( -- ) ; [then]
 
