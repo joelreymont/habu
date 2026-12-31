@@ -21,7 +21,8 @@
 // view_socket ask, that both notifications reach the module in the order
 // sent, that the tree gives way to the canvas in the 507 px frame, opened over
 // it by its toggle with a row pressed while it was closed in view, and is
-// docked at 900 px, that each button of the module's toolbar reaches the
+// docked at 900 px, where its dragged edge resizes the canvas and its width
+// holds in a later view and after a reload, that each button of the module's toolbar reaches the
 // module as a key turn, that the zoom buttons show only over a drawing, where
 // "+" scales it by 1.25, "f" fits it and a drag pans it with no key turn sent,
 // and once the drawing is gone the toolbar's "+" sends its key again, that a message from a window
@@ -543,6 +544,41 @@ try {
   assert.ok(wide.side === "visible" && wide.toggle === "none", `in a 900 px frame the tree is docked and the toggle hidden: ${JSON.stringify(wide)}`);
   assert.ok(wide.left >= wide.sideWidth && wide.left + wide.width === wide.frame,
     `in a 900 px frame the canvas sits beside the tree: ${JSON.stringify(wide)}`);
+  const mouse = (type, x, y) => call("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  // The tree's right edge dragged: the canvas takes the rest of the frame and
+  // draws at its new size, and past two thirds of the frame the edge stays.
+  const treed = (at) => evaluate(`(() => { const w = ${at}, d = w.document, c = d.querySelector('canvas');
+    return { tree: d.querySelector('#side').offsetWidth, canvas: c.clientWidth,
+      drawn: c.width / w.devicePixelRatio }; })()`);
+  const dragEdge = async (to) => {
+    const at = await evaluate(`(() => { const i = document.querySelector('iframe'), f = i.getBoundingClientRect();
+      const s = frames[0].document.querySelector('#side').getBoundingClientRect();
+      return { x: f.left + i.clientLeft + s.right, y: f.top + i.clientTop + 300, left: f.left + i.clientLeft }; })()`);
+    await mouse("mousePressed", at.x, at.y);
+    await mouse("mouseMoved", (at.x + at.left + to) / 2, at.y);
+    await mouse("mouseMoved", at.left + to, at.y);
+    await mouse("mouseReleased", at.left + to, at.y);
+  };
+  for (const [to, tree] of [[700, 600], [440, 440]]) {
+    await dragEdge(to);
+    const want = { tree, canvas: 900 - tree, drawn: 900 - tree };
+    let got;
+    await until(async () => { got = await treed("frames[0]"); return Bun.deepEquals(got, want); }).catch((error) => {
+      throw new Error(`in a 900 px frame the tree's edge dragged to ${to} px gives ${JSON.stringify(got)}, not ${JSON.stringify(want)}`, { cause: error });
+    });
+  }
+  // The width holds in a view opened later and after that view's reload.
+  await evaluate(`(addLive("again", ${JSON.stringify({ error: NO_TOOL })}), Object.assign(again.frame.style, { width: "900px", height: "700px" }))`);
+  const started = () => until(() => evaluate("again.frame.contentDocument?.querySelector('form input')?.disabled === false"));
+  await started();
+  const later900 = await treed("again.frame.contentWindow");
+  await evaluate("(again.frame.contentDocument.body.id = 'left', again.frame.contentWindow.location.reload())");
+  await until(() => evaluate("again.frame.contentDocument?.body?.id === ''"));
+  await started();
+  assert.deepEqual([later900.tree, (await treed("again.frame.contentWindow")).tree], [440, 440],
+    "the width the tree was dragged to holds in a later view and after its reload");
+  await evaluate("again.frame.remove()");
+  console.log("Headless Chrome: in a 900 px frame the tree's edge dragged to 440 px leaves a 460 px canvas drawn at that size, dragged to 700 px it stops at 600, and 440 px holds in a later view and after a reload");
   await widen(507);
   await until(async () => (await layout()).width === narrow.width);
   console.log(`Headless Chrome: a 507 px frame's canvas is ${narrow.width} px wide and its toggled tree lies over it; a 900 px frame docks the tree beside a ${wide.width} px canvas`);
@@ -587,7 +623,6 @@ try {
     return { x: f.left + i.clientLeft + ${fitted.left} + ${fitted.width} / 2,
       y: f.top + i.clientTop + ${fitted.top} + ${fitted.height} / 2 }; })()`);
   at.x = Math.round(at.x); at.y = Math.round(at.y);
-  const mouse = (type, x, y) => call("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
   await mouse("mousePressed", at.x, at.y);
   await mouse("mouseMoved", at.x + 30, at.y + 20);
   await mouse("mouseReleased", at.x + 30, at.y + 20);

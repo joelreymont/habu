@@ -2,7 +2,7 @@
 // (index.html) and view.js (view.html): both pages hold a canvas and a
 // #toolbar under a #viewport, a #tree whose parent #side scrolls it, a #text
 // and a form's input, and no file picker; view.html also holds #keys, buttons under #viewport whose data-key
-// names a zoom of a shown image. This file shows the module's text, tree,
+// names a zoom of a shown image, and #edge, the tree's right edge (treeEdge). This file shows the module's text, tree,
 // toolbar, labels and SVG images and whether its view is at rest, zooms and
 // pans a shown image, enables its field, and sends the view the field's text,
 // each toolbar press, value and shortcut, and each file dropped on the page. It imports nothing, so view.js
@@ -196,6 +196,107 @@ export function sceneTree(onControl, onScrolled, signal) {
   };
 }
 
+// The tree's width, --tree-width on the document's root, which outlives a
+// restart's new body, and which view.html holds within its bounds; WIDTH_KEY is
+// its key in localStorage. EDGE_STEPS is how far a key moves the edge, in px.
+const WIDTH = "--tree-width";
+const WIDTH_KEY = "tree-width";
+const EDGE_STEPS = { ArrowLeft: -16, ArrowRight: 16 };
+
+// #edge, the tree's right edge: a drag moves it with the pointer, the left and
+// right arrow keys by EDGE_STEPS while it has focus, and a double click to the
+// least width that cuts no label of the lines #side shows. The width a person
+// leaves it at holds for the page's later views and, through localStorage,
+// after a reload; a frame denied storage keeps it for the page's life. A frame
+// too narrow for the width shows less and keeps the width for when it grows.
+// aria-valuenow is the tree's share of the frame in percent, aria-valuetext its
+// width. signal ends a drag, removes the listeners and stops the observer once
+// it aborts.
+export function treeEdge(signal) {
+  const side = tree.parentElement;
+  const edge = document.querySelector("#edge");
+  const root = document.documentElement;
+  let held = null; // the dragging pointer's id and x at its press, with the widths then (now), or null
+
+  const widen = (px) => root.style.setProperty(WIDTH, `${px}px`);
+  // The width shown and the one chosen, which a narrow frame shows less of.
+  const now = () => ({ shown: side.offsetWidth, chosen: root.style.getPropertyValue(WIDTH) });
+  // Ends a move of the edge from start: the width shown is the one chosen, not
+  // one past the bounds the move asked for; a move that ends where it started,
+  // or while the edge is not shown (a hidden frame, or one under 720 px),
+  // leaves the one chosen before.
+  const keep = (start) => {
+    if (!edge.offsetWidth || side.offsetWidth === start.shown) {
+      root.style.setProperty(WIDTH, start.chosen);
+      return;
+    }
+    widen(side.offsetWidth);
+    try { localStorage.setItem(WIDTH_KEY, String(side.offsetWidth)); } catch { /* denied: the root keeps it */ }
+  };
+  const fit = () => {
+    const box = side.getBoundingClientRect();
+    const seen = [...tree.querySelectorAll(".tree-label")].filter((label) => {
+      const r = label.getBoundingClientRect();
+      return r.bottom > box.top && r.top < box.bottom;
+    });
+    if (!seen.length) return;
+    const start = now();
+    // The width the widest line needs at the present one. An indent is capped
+    // at a share of the width (view.html), so a narrower tree may need less
+    // still: from the greatest width down until it needs all it has.
+    const need = () => Math.ceil(Math.max(...seen.map((label) => label.getBoundingClientRect().right)) -
+      box.left + side.offsetWidth - side.clientWidth);
+    tree.classList.add("fitting");
+    widen(innerWidth);
+    for (let has = side.offsetWidth, next; (next = need()) < has; has = next) widen(next);
+    tree.classList.remove("fitting");
+    keep(start);
+  };
+
+  if (root.style.getPropertyValue(WIDTH) === "") {
+    let stored = 0;
+    try { stored = parseInt(localStorage.getItem(WIDTH_KEY)); } catch { /* denied */ }
+    if (stored > 0) widen(stored);
+  }
+  // Tells the width at each change of the tree's or the frame's, and as a
+  // hidden frame shows.
+  const sized = new ResizeObserver(() => {
+    edge.setAttribute("aria-valuenow", String(Math.round(100 * side.offsetWidth / innerWidth)));
+    edge.setAttribute("aria-valuetext", `${side.offsetWidth} px`);
+  });
+  sized.observe(side);
+  sized.observe(document.body);
+  const drop = () => {
+    if (held) keep(held);
+    held = null;
+  };
+  signal.addEventListener("abort", () => {
+    drop();
+    sized.disconnect();
+  });
+  edge.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || held) return;
+    edge.setPointerCapture(e.pointerId);
+    held = { id: e.pointerId, x: e.clientX, ...now() };
+  }, { signal });
+  edge.addEventListener("pointermove", (e) => {
+    if (held?.id === e.pointerId) widen(held.shown + e.clientX - held.x);
+  }, { signal });
+  // Capture ends with the pointer's release or cancellation.
+  edge.addEventListener("lostpointercapture", (e) => {
+    if (held?.id === e.pointerId) drop();
+  }, { signal });
+  edge.addEventListener("dblclick", fit, { signal });
+  edge.addEventListener("keydown", (e) => {
+    const step = EDGE_STEPS[e.key];
+    if (step === undefined || e.ctrlKey || e.altKey || e.metaKey) return;
+    e.preventDefault();
+    const start = now();
+    widen(start.shown + step);
+    keep(start);
+  }, { signal });
+}
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 // The help button's icon: a question mark in a circle.
 const HELP_ICON = "M12 22a10 10 0 1 0 0-20a10 10 0 1 0 0 20M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01";
@@ -297,8 +398,8 @@ const openHelp = () => {
 // A key pressed anywhere in the page, seen before its target sees it. A key
 // the focused control uses is that control's alone: any key in a field that
 // takes typed text (typing), so typing in a text entry's field never fires a
-// shortcut, and a range's moving keys (RANGE_KEYS) in a range, whose other
-// keys still reach the shortcuts. While the help screen is open, ? and
+// shortcut, and a range's moving keys (RANGE_KEYS) in a range and the tree's
+// edge's (EDGE_STEPS) on that edge, whose other keys still reach the shortcuts. While the help screen is open, ? and
 // Escape close it and reach nothing else. Elsewhere, ? opens it while an entry
 // has a shortcut, and away from the canvas, which sends its own keys to the
 // module, a key with no Control, Alt or Meta held that is an entry's shortcut
@@ -307,6 +408,7 @@ const RANGE_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "
 const keyed = (e) => {
   if (e.isComposing) return;
   if (e.target instanceof HTMLInputElement && e.target.type === "range" && RANGE_KEYS.has(e.key)) return;
+  if (e.target.id === "edge" && e.key in EDGE_STEPS) return;
   if (help) {
     if (e.key === "?" || e.key === "Escape") {
       e.preventDefault();

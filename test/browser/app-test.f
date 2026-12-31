@@ -30,7 +30,7 @@ require src/lib/time.f
 package BROWSER-APP-TEST
 private
 
-4096 constant CAP
+16384 constant CAP
 CAP BUFFER: OUT
 CAP BUFFER: ERR
 variable OUT-U

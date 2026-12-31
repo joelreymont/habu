@@ -5,10 +5,10 @@
 // the page's body, imports turn.js, viewport.js, page.js and socket.js from
 // blob: URLs after it, since page.js reads the document as it loads, opens the view's
 // socket (socket.js), mounts the module with an rpc bridge, and listens to the
-// page's field, toolbar, keys, zoom buttons and drops and to its tree toggle, which in a
+// page's field, toolbar, keys, zoom buttons and drops, to its tree's edge, and to its tree toggle, which in a
 // narrow frame opens and closes the tree over the canvas (view.html). It
 // resolves with the viewport, whose dispose also ends the socket and removes
-// the page's listeners and the tree's observer, so a restart leaves none of
+// the page's listeners and the tree's observers, so a restart leaves none of
 // this view's.
 //
 //   viewHit  once the module is mounted, the page's window holds
@@ -123,7 +123,7 @@ export async function start({ meta, files, request, ask, restart, carried, initi
   window.addEventListener("blur", leave);
   try {
     const [{ Module }, { mount }, page, { open }] = await Promise.all(scripts.map(load));
-    const { canvas, show, enable, sceneTree, toolbar, svg, labels, busy, listen } = page;
+    const { canvas, show, enable, sceneTree, treeEdge, toolbar, svg, labels, busy, listen } = page;
     let mounted = null;
     let held = []; // the socket's notifications before the module is mounted, then null
     const notify = (method, paramsJSON) => {
@@ -190,6 +190,7 @@ export async function start({ meta, files, request, ask, restart, carried, initi
     };
     const listening = new AbortController();
     try {
+      treeEdge(listening.signal); // before the mount, so the canvas starts at its size
       mounted = await mount(canvas, {
         Module,
         module: MODULE,
