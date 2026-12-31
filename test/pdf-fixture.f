@@ -328,4 +328,33 @@ public
    {: body:str map:str mode:n form:n a:^ :}
    body map s" << /Type /Font /Subtype /Type0 /BaseFont /Example /Encoding /Identity-H /DescendantFonts [9 0 R] "
    s" << /Type /Font /Subtype /CIDFontType2 /DW 900 /W [10 12 700 1 [500 600]] >>" mode form a FONT-DOCUMENT-IN ;
+
+private
+: FORM+ ( str str n n ^VEC:vector<u8> ^VEC:vector<n> ^ARENA:arena -- )
+   {: dictionary:str raw:str id:n mode:n v:^ offsets:^ a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: packed:^ :}
+   mode 1 and 0<> if raw packed ZLIB:DEFLATE-FRAMED packed VEC:BYTES else raw then {: bytes:str :}
+   id v offsets OBJ+ s" << /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Length " v +$
+   id 2 + v REF+ mode 1 and 0<> if s"  /Filter /FlateDecode " v +$ then
+   dictionary v +$ S\"  >>\nstream\n" v +$ bytes v +$ S\" \nendstream\nendobj\n" v +$
+   id 2 + v offsets OBJ+ bytes STR:LEN v NUMBER+ S\" \nendobj\n" v +$ ;
+public
+: FORM-DOCUMENT ( n bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: mode:n cycle:bool a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ARENA:ALLOCATOR 16 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R >> /XObject << /Fm 10 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
+   s" " 5 0 v offsets a CONTENT+
+   s" BT /F1 10 Tf 1 0 0 1 1 2 Tm (A) Tj ET /Fm Do /Fm Do BT /F1 10 Tf 1 0 0 1 3 4 Tm (C) Tj ET" 4 mode v offsets a CONTENT+
+   8 v offsets OBJ+ S\" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 0 /LastChar 0 /Widths [500] /FontDescriptor << /MissingWidth 500 >> /Encoding /WinAnsiEncoding >>\nendobj\n" v +$
+   9 v offsets OBJ+ S\" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 0 /LastChar 0 /Widths [800] /FontDescriptor << /MissingWidth 800 >> /Encoding /WinAnsiEncoding >>\nendobj\n" v +$
+   s" /Matrix [2 0 0 3 10 20] /Resources << /Font << /F1 9 0 R >> /XObject << /Nested 13 0 R >> >>"
+   s" BT /F1 10 Tf 1 0 0 1 1 2 Tm (B) Tj ET /Nested Do" 10 mode v offsets a FORM+
+   11 v offsets OBJ+ S\" null\nendobj\n" v +$
+   s" /Matrix [1 0 0 1 5 6]" cycle if s" /Nested Do" else s" BT /F1 10 Tf 1 0 0 1 1 2 Tm (N) Tj ET" then 13 mode v offsets a FORM+
+   14 v offsets OBJ+ S\" null\nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   16 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 16 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 ;package

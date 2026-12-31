@@ -91,6 +91,19 @@ public
    [: ix p sink a OPERATORS-IN ;] [: a ARENA:RELEASE ;] finally ;
 
 private
+: STREAM-IN ( ^PDF:index PDF:reference [ str ^operands -- ] ^ARENA:arena -- )
+   {: ix:^ ref:PDF:reference sink a:^ :} a NEW {: o:^ :} a PDF:LEXER {: l:^ :}
+   ix ref [: l swap [: o sink TOKEN-IN ;] PDF:FEED ;] PDF:STREAM-EACH drop
+   l [: o sink TOKEN-IN ;] PDF:FINISH
+   o OPERANDS# 0<> o OPERANDS-OPEN @ VEC:COUNT 0<> or if PDF:E-SYNTAX throw then ;
+public
+\ A Form XObject is an ordinary content stream; it uses the same
+\ lexical/operator ownership as page contents.
+: STREAM-OPERATORS ( ^PDF:index PDF:reference [ str ^operands -- ] -- )
+   {: ix:^ ref:PDF:reference sink :} ARENA:NEW {: a:^ :}
+   [: ix ref sink a STREAM-IN ;] [: a ARENA:RELEASE ;] finally ;
+
+private
 : SPACE? ( n -- bool ) {: c:n :} c 0= c 9 = or c 10 = or c 12 = or c 13 = or c 32 = or ;
 : HEX ( n -- n )
    {: c:n :} c DIGIT? if c 48 - exit then

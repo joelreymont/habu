@@ -25,6 +25,7 @@ STRUCTURE width-range OPAQUE DERIVE addr
 ;STRUCTURE
 STRUCTURE face OPAQUE DERIVE addr
    FIELD name str
+   FIELD scope str
    FIELD value str
    FIELD widths ^VEC:vector<r>
    FIELD first n
@@ -41,38 +42,37 @@ STRUCTURE fonts OPAQUE DERIVE addr
    FIELD owner ^ARENA:arena
    FIELD index ^PDF:index
    FIELD faces ^VEC:vector<^face>
+   FIELD scopes ^VEC:vector<str>
    FIELD cursor ^CURSOR:cursor
 ;STRUCTURE
 private
-: FIELD$ ( ^CURSOR:cursor str -- str )
-   {: c:^ key:str :}
-   c PDF:TOKEN drop s" <<" STR:= 0= if PDF:E-SYNTAX throw then
-   s" " begin {: found:str :} c PDF:TOKEN drop {: name:str :}
-      name s" >>" STR:= if found exit then
-      name STR:LEN 0= if PDF:E-SYNTAX throw then
-      c PDF:VALUE {: value:str :}
-      name key PDF:NAME= if found STR:LEN 0<> if PDF:E-SYNTAX throw then value else found then
-   again ;
 : CURSOR ( ^fonts -- ^CURSOR:cursor ) FONTS-CURSOR @ ;
 : LOOK ( str str ^fonts -- str )
    {: dict:str key:str f:^ :}
-   dict STR:LEN 0= if s" " exit then
-   f FONTS-INDEX @ dict f CURSOR PDF:RESOLVE f CURSOR key FIELD$ ;
-: ADD ( str str ^fonts -- )
-   {: name:str value:str f:^ :}
+   f FONTS-INDEX @ dict key f CURSOR PDF:MEMBER ;
+: ADD ( str str str ^fonts -- )
+   {: name:str value:str scope:str f:^ :}
    f FONTS-FACES @ {: faces:^ :}
-   faces VEC:COUNT 0 ?do faces i VEC:AT @ FACE-NAME @ name PDF:NAME= if PDF:E-SYNTAX throw then loop
+   faces VEC:COUNT 0 ?do faces i VEC:AT @ {: old:^ :} old FACE-SCOPE @ scope STR:= old FACE-NAME @ name PDF:NAME= and if PDF:E-SYNTAX throw then loop
    f FONTS-OWNER @ ARENA:ALLOCATOR [type] face ALLOC:NEW {: p:^ :}
-   name p FACE-NAME ! value p FACE-VALUE ! false p FACE-READY ! NULL-PTR p FACE-UNICODE !
+   name p FACE-NAME ! scope p FACE-SCOPE ! value p FACE-VALUE ! false p FACE-READY ! NULL-PTR p FACE-UNICODE !
    NULL-PTR p FACE-WIDTHS ! p faces VEC:PUSH ! ;
+ : ENSURE ( str ^fonts -- )
+   {: scope:str f:^ :}
+   f FONTS-SCOPES @ {: scopes:^ :}
+   scopes VEC:COUNT 0 ?do scopes i VEC:AT @ scope STR:= if unloop exit then loop
+   scope s" /Font" f LOOK {: raw:str :}
+   raw STR:LEN 0<> if f FONTS-INDEX @ raw f CURSOR PDF:RESOLVE
+      f CURSOR [: scope f ADD ;] PDF:DICT-EACH then
+   scope scopes VEC:PUSH ! ;
 public
 : OPEN ( ^PDF:index ^PDF:page ^ARENA:arena -- ^fonts )
    {: ix:^ page:^ a:^ :} a ARENA:ALLOCATOR [type] fonts ALLOC:NEW {: f:^ :}
    a f FONTS-OWNER ! ix f FONTS-INDEX !
    a ARENA:ALLOCATOR 0 [type] ^face VEC:NEW f FONTS-FACES !
+   a ARENA:ALLOCATOR 0 [type] str VEC:NEW f FONTS-SCOPES !
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW f FONTS-CURSOR !
-   page PDF-PAGE:RESOURCES @ s" /Font" f LOOK {: raw:str :}
-   raw STR:LEN 0<> if ix raw f CURSOR PDF:RESOLVE f CURSOR [: f ADD ;] PDF:DICT-EACH then f ;
+   page PDF-PAGE:RESOURCES @ f ENSURE f ;
 private
 : WIDTHS ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
@@ -176,10 +176,10 @@ private
 public
 \ Resolve a borrowed PDF name to a stable resource index. Unused entries
 \ remain unopened. Thus repeated Tf never reparses font object dictionaries.
-: RESOLVE ( str ^fonts -- n )
-   {: name:str f:^ :}
+: RESOLVE ( str str ^fonts -- n )
+   {: name:str scope:str f:^ :} scope f ENSURE
    f FONTS-FACES @ VEC:COUNT 0 ?do
-      f i FONT-AT {: p:^ :} name p FACE-NAME @ PDF:NAME= if p f LOAD i unloop exit then
+      f i FONT-AT {: p:^ :} scope p FACE-SCOPE @ STR:= name p FACE-NAME @ PDF:NAME= and if p f LOAD i unloop exit then
    loop -1 ;
 private
 : WIDTH ( ^face n -- r )

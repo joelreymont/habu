@@ -691,6 +691,19 @@ public
       ix raw c REF-VALUE c OBJECT exit then then then
    raw c CURSOR:INIT ;
 : REF-OF ( str ^CURSOR:cursor -- reference ) REF-VALUE ;
+\ Return a top-level dictionary member by its PDF name. Direct and
+\ indirect dictionaries share the same immutable object view.
+: MEMBER ( ^index str str ^CURSOR:cursor -- str )
+   {: ix:^ raw:str key:str c:^ :}
+   raw STR:LEN 0= if s" " exit then ix raw c RESOLVE
+   c TEXT s" <<" STR:= 0= if E-SYNTAX throw then
+   s" " begin {: found:str :} c TEXT {: name:str :}
+      name s" >>" STR:= if found exit then
+      name STR:LEN 0= if E-SYNTAX throw then
+      c VALUE {: value:str :}
+      name key NAME= if found STR:LEN 0<> if E-SYNTAX throw then value else found then
+   again ;
+
 private
 STRUCTURE catalog OPAQUE DERIVE addr
    FIELD pages reference

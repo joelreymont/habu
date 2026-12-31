@@ -3,6 +3,7 @@
 \ and word spacing but before horizontal scaling. No display list is kept.
 require src/lib/pdf-content.f
 require src/lib/pdf.f
+require src/lib/cursor.f
 require src/lib/arena.f
 require src/lib/allocator.f
 require src/lib/vector.f
@@ -31,7 +32,20 @@ STRUCTURE text-state DERIVE addr
    FIELD mode n
 ;STRUCTURE
 private
+STRUCTURE form OPAQUE DERIVE addr
+   FIELD scope str
+   FIELD name str
+   FIELD ref PDF:reference
+   FIELD resources str
+   FIELD transform matrix
+;STRUCTURE
 STRUCTURE page-state DERIVE addr
+   FIELD owner ^ARENA:arena
+   FIELD forms ^VEC:vector<^form>
+   FIELD index ^PDF:index
+   FIELD resources str
+   FIELD ancestors ^VEC:vector<PDF:reference>
+   FIELD cursor ^CURSOR:cursor
    FIELD graphics text-state
    FIELD text-matrix matrix
    FIELD line-matrix matrix
@@ -72,9 +86,12 @@ private
 : MAT ( ^PDF-CONTENT:operands -- matrix )
    {: o:^ :} o 6 COUNT=
    o 0 NUM o 1 NUM o 2 NUM o 3 NUM o 4 NUM o 5 NUM PDF--TEXT-MATRIX:MAKE ;
-: NEW ( ^ARENA:arena -- ^page-state )
-   {: a:^ :}
+: NEW ( ^PDF:index str ^VEC:vector<PDF:reference> ^VEC:vector<^form> ^ARENA:arena ^ARENA:arena -- ^page-state )
+   {: ix:^ resources:str ancestors:^ forms:^ owner:^ a:^ :}
    a ARENA:ALLOCATOR [type] page-state ALLOC:NEW {: s:^ :}
+   ix s PAGE-STATE-INDEX ! resources s PAGE-STATE-RESOURCES ! ancestors s PAGE-STATE-ANCESTORS !
+   forms s PAGE-STATE-FORMS ! owner s PAGE-STATE-OWNER !
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW s PAGE-STATE-CURSOR !
    IDENTITY -1 0.0 0.0 0.0 1.0 0.0 0.0 0 PDF--TEXT-TEXT--STATE:MAKE s PAGE-STATE-GRAPHICS !
    IDENTITY s PAGE-STATE-TEXT-MATRIX ! IDENTITY s PAGE-STATE-LINE-MATRIX !
    a ARENA:ALLOCATOR 0 [type] text-state VEC:NEW s PAGE-STATE-STACK !
@@ -115,14 +132,85 @@ private
       else tag 1 = if s raw PDF:REAL fnegate 1000.0 f/ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:SIZE @ f* ADVANCE
       else PDF:E-SYNTAX throw then then
    loop ;
-: FONT ( ^PDF-CONTENT:operands ^text-state [ str -- n ] -- )
-   {: o:^ g:^ resolve :} o 2 COUNT=
+: FONT ( ^PDF-CONTENT:operands ^page-state [ str str -- n ] -- )
+   {: o:^ s:^ resolve :} s PAGE-STATE-GRAPHICS {: g:^ :} o 2 COUNT=
    o 0 PDF-CONTENT:OPERAND {: raw:str kind:PDF:token-kind :}
    kind KIND 2 <> if PDF:E-SYNTAX throw then
-   raw resolve execute dup 0< if PDF:E-REFERENCE throw then g PDF--TEXT-TEXT--STATE:FONT !
+   raw s PAGE-STATE-RESOURCES @ resolve execute dup 0< if PDF:E-REFERENCE throw then g PDF--TEXT-TEXT--STATE:FONT !
    o 1 NUM g PDF--TEXT-TEXT--STATE:SIZE ! ;
 : TEXT-OPEN? ( ^page-state -- ) PAGE-STATE-INSIDE @ 0= if PDF:E-SYNTAX throw then ;
-: OP ( str ^PDF-CONTENT:operands ^page-state [ str -- n ] [ str ^text-state matrix -- r ] -- )
+: CHECK-END ( ^page-state -- )
+   {: s:^ :} s PAGE-STATE-INSIDE @ s PAGE-STATE-STACK @ VEC:COUNT 0<> or if PDF:E-SYNTAX throw then ;
+: GET ( str str ^page-state -- str )
+   {: raw:str key:str s:^ :}
+   s PAGE-STATE-INDEX @ raw key s PAGE-STATE-CURSOR @ PDF:MEMBER ;
+: REF= ( PDF:reference PDF:reference -- bool )
+   PDF-REFERENCE:UNMAKE {: b:n bg:n :} PDF-REFERENCE:UNMAKE {: a:n ag:n :} a b = ag bg = and ;
+: FORM-MATRIX ( str ^page-state -- matrix )
+   {: raw:str s:^ :}
+   raw STR:LEN 0= if IDENTITY exit then
+   s PAGE-STATE-CURSOR @ {: c:^ :}
+   s PAGE-STATE-INDEX @ raw c PDF:RESOLVE
+   c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL
+   c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL
+   c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL
+   c PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then PDF--TEXT-MATRIX:MAKE ;
+
+: BBOX-CHECK ( str ^page-state -- )
+   {: raw:str s:^ :}
+   raw STR:LEN 0= if PDF:E-SYNTAX throw then
+   s PAGE-STATE-CURSOR @ {: c:^ :}
+   s PAGE-STATE-INDEX @ raw c PDF:RESOLVE
+   c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL
+   c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL {: x0:r y0:r x1:r y1:r :}
+   x0 x1 f> y0 y1 f> or if PDF:E-SYNTAX throw then
+   c PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then ;
+: FORM-CACHE ( str ^page-state -- ^form )
+   {: name:str s:^ :} s PAGE-STATE-FORMS @ {: forms:^ :}
+   s PAGE-STATE-RESOURCES @ {: scope:str :}
+   forms VEC:COUNT 0 ?do
+      forms i VEC:AT @ {: old:^ :}
+      old FORM-SCOPE @ scope STR:= old FORM-NAME @ name PDF:NAME= and if old unloop exit then
+   loop
+   scope s" /XObject" s GET name s GET {: raw:str :}
+   raw STR:LEN 0= if PDF:E-REFERENCE throw then
+   raw s" /Subtype" s GET s" /Form" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
+   raw s" /BBox" s GET s BBOX-CHECK
+   raw s" /Resources" s GET dup STR:LEN 0= if drop scope then {: resources:str :}
+   raw s" /Matrix" s GET s FORM-MATRIX {: transform:matrix :}
+   raw s PAGE-STATE-CURSOR @ PDF:REF-OF {: ref:PDF:reference :}
+   s PAGE-STATE-OWNER @ {: a:^ :}
+   a ARENA:ALLOCATOR [type] form ALLOC:NEW {: row:^ :}
+   scope row FORM-SCOPE ! name a ARENA:COPY row FORM-NAME !
+   ref row FORM-REF ! resources row FORM-RESOURCES ! transform row FORM-TRANSFORM !
+   row forms VEC:PUSH ! row ;
+: FORM-SPEC ( ^PDF-CONTENT:operands ^page-state -- PDF:reference str matrix )
+   {: o:^ s:^ :}
+   o 1 COUNT= s PAGE-STATE-INSIDE @ if PDF:E-SYNTAX throw then
+   o 0 PDF-CONTENT:OPERAND {: name:str kind:PDF:token-kind :}
+   kind KIND 2 <> if PDF:E-SYNTAX throw then
+   name s FORM-CACHE {: row:^ :} row FORM-REF @ {: ref:PDF:reference :}
+   s PAGE-STATE-ANCESTORS @ {: path:^ :}
+   path VEC:COUNT 0 ?do path i VEC:AT @ ref REF= if PDF:E-REFERENCE throw then loop
+   ref row FORM-RESOURCES @ row FORM-TRANSFORM @ ;
+: FORM-IN ( ^page-state PDF:reference str matrix [ str ^PDF-CONTENT:operands ^page-state -- ] ^ARENA:arena -- )
+   {: parent:^ ref:PDF:reference resources:str transform:matrix dispatch a:^ :}
+   parent PAGE-STATE-INDEX @ {: ix:^ :}
+   ix resources parent PAGE-STATE-ANCESTORS @ parent PAGE-STATE-FORMS @ parent PAGE-STATE-OWNER @ a NEW {: s:^ :}
+   parent PAGE-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
+   s PAGE-STATE-GRAPHICS {: g:^ :}
+   g PDF--TEXT-TEXT--STATE:CTM @ transform PRODUCT g PDF--TEXT-TEXT--STATE:CTM !
+   ix ref [: s dispatch execute ;] PDF-CONTENT:STREAM-OPERATORS s CHECK-END ;
+ : WITH-FORM ( ^PDF-CONTENT:operands ^page-state [ str ^PDF-CONTENT:operands ^page-state -- ] -- )
+   {: o:^ s:^ dispatch :}
+   o s FORM-SPEC {: ref:PDF:reference resources:str transform:matrix :}
+   s PAGE-STATE-ANCESTORS @ {: path:^ :} path VEC:COUNT {: depth:n :}
+   ref path VEC:PUSH ! ARENA:NEW {: tmp:^ :}
+   [: s ref resources transform dispatch tmp FORM-IN ;]
+   [: tmp ARENA:RELEASE path depth VEC:RESIZE-N ;] finally ;
+: OP ( str ^PDF-CONTENT:operands ^page-state [ str str -- n ] [ str ^text-state matrix -- r ] -- )
    {: op:str o:^ s:^ resolve sink :}
    s PAGE-STATE-GRAPHICS {: g:^ :}
    op s" q" STR:= if o 0 COUNT= s SAVE exit then
@@ -130,7 +218,7 @@ private
    op s" cm" STR:= if g PDF--TEXT-TEXT--STATE:CTM @ o MAT PRODUCT g PDF--TEXT-TEXT--STATE:CTM ! exit then
    op s" BT" STR:= if o 0 COUNT= s PAGE-STATE-INSIDE @ if PDF:E-SYNTAX throw then true s PAGE-STATE-INSIDE ! IDENTITY s PAGE-STATE-TEXT-MATRIX ! IDENTITY s PAGE-STATE-LINE-MATRIX ! exit then
    op s" ET" STR:= if o 0 COUNT= s TEXT-OPEN? false s PAGE-STATE-INSIDE ! exit then
-   op s" Tf" STR:= if o g resolve FONT exit then
+   op s" Tf" STR:= if o s resolve FONT exit then
    op s" Tc" STR:= if o 1 COUNT= o 0 NUM g PDF--TEXT-TEXT--STATE:CHAR-SPACE ! exit then
    op s" Tw" STR:= if o 1 COUNT= o 0 NUM g PDF--TEXT-TEXT--STATE:WORD-SPACE ! exit then
    op s" Tz" STR:= if o 1 COUNT= o 0 NUM 100.0 f/ g PDF--TEXT-TEXT--STATE:SCALE ! exit then
@@ -147,16 +235,20 @@ private
    op S\" \"" STR:= if s TEXT-OPEN? o 3 COUNT= o 0 NUM g PDF--TEXT-TEXT--STATE:WORD-SPACE ! o 1 NUM g PDF--TEXT-TEXT--STATE:CHAR-SPACE ! s NEXT-LINE o 2 s sink SHOW exit then
    \ Unknown external graphics states or form XObjects can affect text.
    \ Until resolved, report unsupported rather than lose their content.
-   op s" Do" STR:= op s" gs" STR:= or if PDF:E-STREAM-FORM throw then ;
-: TEXT-IN ( ^PDF:index ^PDF:page [ str -- n ] [ str ^text-state matrix -- r ] ^ARENA:arena -- )
-   {: ix:^ p:^ resolve sink a:^ :} a NEW {: s:^ :}
-   ix p [: s resolve sink OP ;] PDF-CONTENT:OPERATORS-EACH
-   s PAGE-STATE-INSIDE @ s PAGE-STATE-STACK @ VEC:COUNT 0<> or if PDF:E-SYNTAX throw then ;
+   op s" Do" STR:= if o s [: resolve sink recurse ;] WITH-FORM exit then
+   op s" gs" STR:= if PDF:E-STREAM-FORM throw then ;
+
+: TEXT-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state matrix -- r ] ^ARENA:arena -- )
+   {: ix:^ p:^ resolve sink a:^ :}
+   a ARENA:ALLOCATOR 0 [type] PDF:reference VEC:NEW {: path:^ :}
+   a ARENA:ALLOCATOR 0 [type] ^form VEC:NEW {: forms:^ :}
+   ix p PDF-PAGE:RESOURCES @ path forms a a NEW {: s:^ :}
+   ix p [: s resolve sink OP ;] PDF-CONTENT:OPERATORS-EACH s CHECK-END ;
 public
-\ The page's font resolver maps a borrowed resource name to a stable ID.
+\ The font resolver maps a borrowed resource name and its current resource dictionary to a stable ID.
 \ The synchronous sink sees borrowed decoded glyph bytes and text state;
 \ it returns horizontal advance before scaling. No text is retained.
-: TEXT-EACH ( ^PDF:index ^PDF:page [ str -- n ] [ str ^text-state matrix -- r ] -- )
+: TEXT-EACH ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state matrix -- r ] -- )
    {: ix:^ p:^ resolve sink :} ARENA:NEW {: a:^ :}
    [: ix p resolve sink a TEXT-IN ;] [: a ARENA:RELEASE ;] finally ;
 ;package

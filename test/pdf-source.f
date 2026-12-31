@@ -513,7 +513,7 @@ STRUCTURE expected-token DERIVE addr
    body VEC:BYTES S\" 9 1 (E) \" ET Q" 1 2 PROP:BETWEEN 0 7 PROP:BETWEEN 0 7 PROP:BETWEEN a PDF-FIXTURE:CONTENT-DOCUMENT
    VEC:BYTES a PDF:INDEX {: ix:^ :}
    a ARENA:ALLOCATOR [type] n ALLOC:NEW {: at:^ :} 0 at !
-   ix [: ix swap [: FONT-ID ;] [: at x y CHECK-SHOW ;] PDF-TEXT:TEXT-EACH ;] PDF:PAGES-EACH 1 = at @ 5 = and ;
+   ix [: ix swap [: drop FONT-ID ;] [: at x y CHECK-SHOW ;] PDF-TEXT:TEXT-EACH ;] PDF:PAGES-EACH 1 = at @ 5 = and ;
 : TEXT-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a TEXT-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
 
 : TWO-FONTS ( str -- n )
@@ -536,10 +536,10 @@ STRUCTURE expected-token DERIVE addr
    s" BT 1 0 0 1 2.25 -.5 Tm (C) Tj ET" 1 3 6 a PDF-FIXTURE:CONTENT-DOCUMENT
    VEC:BYTES a PDF:INDEX {: ix:^ :}
    a ARENA:ALLOCATOR [type] n ALLOC:NEW {: at:^ :} 0 at !
-   ix [: ix swap [: TWO-FONTS ;] [: at STATE-CHECK ;] PDF-TEXT:TEXT-EACH ;] PDF:PAGES-EACH 1 = at @ 3 = and ;
+   ix [: ix swap [: drop TWO-FONTS ;] [: at STATE-CHECK ;] PDF-TEXT:TEXT-EACH ;] PDF:PAGES-EACH 1 = at @ 3 = and ;
 : TEXT-STATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a TEXT-STATE ;] [: a ARENA:RELEASE ;] finally ;
 : IGNORE-TEXT ( ^PDF:index -- )
-   {: ix:^ :} ix [: ix swap [: FONT-ID ;] [: drop 2drop 0.0 ;] PDF-TEXT:TEXT-EACH ;] PDF:PAGES-EACH drop ;
+   {: ix:^ :} ix [: ix swap [: drop FONT-ID ;] [: drop 2drop 0.0 ;] PDF-TEXT:TEXT-EACH ;] PDF:PAGES-EACH drop ;
 : TEXT-ERROR ( str n ^ARENA:arena -- bool )
    {: raw:str code:n a:^ :}
    raw s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX
@@ -551,7 +551,7 @@ STRUCTURE expected-token DERIVE addr
    s" q" PDF:E-SYNTAX a TEXT-ERROR and
    s" BT" PDF:E-SYNTAX a TEXT-ERROR and
    s" /F2 10 Tf" PDF:E-REFERENCE a TEXT-ERROR and
-   s" /Form Do" PDF:E-STREAM-FORM a TEXT-ERROR and
+   s" /Form Do" PDF:E-REFERENCE a TEXT-ERROR and
    s" /S gs" PDF:E-STREAM-FORM a TEXT-ERROR and ;
 : TEXT-ERRORS? ( -- bool ) ARENA:NEW {: a:^ :} [: a TEXT-ERRORS ;] [: a ARENA:RELEASE ;] finally ;
 
@@ -567,7 +567,7 @@ EXPORT PDF-TEXT:TEXT-IN
    s" ET" body VEC:APPEND
    body VEC:BYTES s" " 0 1 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
    a ARENA:ALLOCATOR [type] n ALLOC:NEW {: seen:^ :} 0 seen !
-   ix [: ix swap [: FONT-ID ;] [: seen TEXT-NOOP ;] work TEXT-IN ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
+   ix [: ix swap [: drop FONT-ID ;] [: seen TEXT-NOOP ;] work TEXT-IN ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
    seen @ count <> if PDF:E-SYNTAX throw then work ARENA:PEAK ;
 : TEXT-LIFETIME? ( -- bool )
    ARENA:NEW {: a:^ :} ARENA:NEW {: work:^ :} ARENA:NEW {: large:^ :}
@@ -673,6 +673,30 @@ EXPORT PDF-TEXT:TEXT-IN
    ix [: ix swap a text count CID-PAGE ;] PDF:PAGES-EACH 1 = count @ 2 = and
    text VEC:BYTES s" ABC 😀" STR:= and ;
 : CID-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a CID-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+
+: FORM-SHOW-CHECK ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^PDF-FONT:fonts ^VEC:vector<u8> ^n -- r )
+   {: raw:str g:^ m:PDF-TEXT:matrix f:^ out:^ count:^ :}
+   count @ {: n:n :} n 6 >= if PDF:E-SYNTAX throw then
+   g m PDF-TEXT:POSITION {: x:r y:r :}
+   n case 0 of 1.0 2.0 endof 1 of 12.0 26.0 endof 2 of 22.0 44.0 endof 3 of 12.0 26.0 endof 4 of 22.0 44.0 endof 5 of 3.0 4.0 endof 0.0 0.0 rot endcase
+   {: want-x:r want-y:r :}
+   x want-x NEAR? 0= y want-y NEAR? 0= or if PDF:E-SYNTAX throw then
+   1 count +! raw g f out PDF-FONT:SHOW+ dup n 0 > n 5 < and if 8.0 else 5.0 then NEAR? 0= if PDF:E-SYNTAX throw then ;
+: FORM-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena ^VEC:vector<u8> ^n -- )
+   {: ix:^ page:^ a:^ out:^ count:^ :}
+   ix page a PDF-FONT:OPEN {: f:^ :}
+   ix page [: f PDF-FONT:RESOLVE ;] [: f out count FORM-SHOW-CHECK ;] PDF-TEXT:TEXT-EACH ;
+: FORM-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :} 0 1 PROP:BETWEEN false a PDF-FIXTURE:FORM-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: text:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :} 0 count !
+   ix [: ix swap a text count FORM-PAGE ;] PDF:PAGES-EACH 1 = count @ 6 = and
+   text VEC:BYTES s" ABNBNC" STR:= and ;
+: FORM-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a FORM-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+: FORM-CYCLE ( ^ARENA:arena -- bool )
+   {: a:^ :} 1 true a PDF-FIXTURE:FORM-DOCUMENT VEC:BYTES a PDF:INDEX
+   [: IGNORE-TEXT ;] catch PDF:E-REFERENCE = ;
+: FORM-CYCLE? ( -- bool ) ARENA:NEW {: a:^ :} [: a FORM-CYCLE ;] [: a ARENA:RELEASE ;] finally ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -699,6 +723,7 @@ EXPORT PDF-TEXT:TEXT-IN
    CMAP-FORMS? TTRUE CONFIG [: CMAP-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: FONT-GENERATE? ;] PROP:CHECK TTRUE
    CMAP-ERRORS? TTRUE ANSI-SOURCE? TTRUE
-   CONFIG [: CID-GENERATE? ;] PROP:CHECK TTRUE T-REPORT ;
+   CONFIG [: CID-GENERATE? ;] PROP:CHECK TTRUE
+   CONFIG [: FORM-GENERATE? ;] PROP:CHECK TTRUE FORM-CYCLE? TTRUE T-REPORT ;
 RUN
 ;package
