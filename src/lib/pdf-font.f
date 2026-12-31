@@ -1,7 +1,7 @@
 \ Page font resources, lazy resolution and exact declared simple-font
 \ widths. ToUnicode maps glyph codes; WinAnsi is decoded by ENCODING.
-\ Composite font metrics, font-specific encodings and other missing
-\ representations are explicit unsupported cases, never guessed.
+\ Identity-H composite fonts keep declared CID widths. Font-specific
+\ encodings and other missing representations are explicit errors.
 require src/lib/pdf.f
 require src/lib/pdf-cmap.f
 require src/lib/pdf-text.f
@@ -13,9 +13,16 @@ require src/lib/string.f
 require src/lib/encoding.f
 require src/lib/encoding/data.f
 require src/lib/utf8-scalar.f
+require src/lib/sort.f
 
 package PDF-FONT
 private
+STRUCTURE width-range OPAQUE DERIVE addr
+   FIELD low n
+   FIELD high n
+   FIELD value r
+   FIELD list ^VEC:vector<r>
+;STRUCTURE
 STRUCTURE face OPAQUE DERIVE addr
    FIELD name str
    FIELD value str
@@ -26,6 +33,8 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD ansi bool
    FIELD encoding ENCODING:encoding
    FIELD ready bool
+   FIELD composite bool
+   FIELD cid-widths ^VEC:vector<^width-range>
 ;STRUCTURE
 public
 STRUCTURE fonts OPAQUE DERIVE addr
@@ -84,17 +93,78 @@ private
    v VEC:COUNT hi lo - 1+ <> if PDF:E-SYNTAX throw then v p FACE-WIDTHS !
    dict s" /FontDescriptor" f LOOK s" /MissingWidth" f LOOK
    dup STR:LEN 0= if drop 0.0 else PDF:REAL then p FACE-MISSING ! ;
+ : CID-ADD ( n n r ^VEC:vector<^width-range> ^ARENA:arena -- )
+   {: lo:n hi:n w:r v:^ a:^ :}
+   lo hi > hi 65535 > or if PDF:E-SYNTAX throw then
+   a ARENA:ALLOCATOR [type] width-range ALLOC:NEW {: row:^ :}
+   lo row WIDTH-RANGE-LOW ! hi row WIDTH-RANGE-HIGH ! w row WIDTH-RANGE-VALUE ! NULL-PTR row WIDTH-RANGE-LIST !
+   row v VEC:PUSH ! ;
+: CID-ARRAY ( n ^CURSOR:cursor ^VEC:vector<^width-range> ^ARENA:arena -- )
+   {: lo:n c:^ v:^ a:^ :}
+   a ARENA:ALLOCATOR 0 [type] r VEC:NEW {: widths:^ :}
+   begin c PDF:TOKEN drop dup s" ]" STR:= 0= while
+      PDF:REAL widths VEC:PUSH !
+      widths VEC:COUNT lo + 65536 > if PDF:E-SYNTAX throw then
+   repeat drop
+   widths VEC:COUNT dup 0= if PDF:E-SYNTAX throw then lo + 1- {: hi:n :}
+   lo hi 0.0 v a CID-ADD
+   widths v v VEC:COUNT 1- VEC:AT @ WIDTH-RANGE-LIST ! ;
+: CID-BEFORE? ( ^width-range ^width-range -- bool ) {: left:^ right:^ :} left WIDTH-RANGE-LOW @ right WIDTH-RANGE-LOW @ < ;
+: CID-WIDTHS ( str ^face ^fonts -- )
+   {: dict:str p:^ f:^ :}
+   dict s" /DW" f LOOK dup STR:LEN 0= if drop 1000.0 else PDF:REAL then p FACE-MISSING !
+   f FONTS-OWNER @ {: a:^ :}
+   a ARENA:ALLOCATOR 0 [type] ^width-range VEC:NEW {: v:^ :} v p FACE-CID-WIDTHS !
+   dict s" /W" f LOOK {: raw:str :} raw STR:LEN 0= if exit then
+   f FONTS-INDEX @ raw f CURSOR PDF:RESOLVE
+   f CURSOR {: c:^ :}
+   c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   begin c PDF:TOKEN drop dup s" ]" STR:= 0= while
+      PDF:UNSIGNED {: lo:n :} c PDF:TOKEN drop {: item:str :}
+      item s" [" STR:= if
+         lo c v a CID-ARRAY
+      else item PDF:UNSIGNED {: hi:n :} c PDF:TOKEN drop PDF:REAL {: w:r :}
+         lo hi w v a CID-ADD
+      then
+   repeat drop
+   v VEC:COUNT {: n:n :}
+   n 2 < if exit then
+   v 0 VEC:AT n [: CID-BEFORE? ;] SORT:SORT!
+   n 1 ?do v i 1- VEC:AT @ WIDTH-RANGE-HIGH @ v i VEC:AT @ WIDTH-RANGE-LOW @ >= if PDF:E-SYNTAX throw then loop ;
+: COMPOSITE ( str ^face ^fonts -- )
+   {: dict:str p:^ f:^ :}
+   dict s" /Encoding" f LOOK s" /Identity-H" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
+   dict s" /DescendantFonts" f LOOK {: raw:str :}
+   f FONTS-INDEX @ raw f CURSOR PDF:RESOLVE
+   f CURSOR PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   f CURSOR PDF:VALUE {: child:str :}
+   f CURSOR PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then
+   child s" /Subtype" f LOOK {: subtype:str :}
+   subtype s" /CIDFontType0" PDF:NAME= subtype s" /CIDFontType2" PDF:NAME= or 0= if PDF:E-STREAM-FORM throw then
+   child p f CID-WIDTHS true p FACE-COMPOSITE ! ;
+: CID-WIDTH ( ^face n -- r )
+   {: p:^ code:n :} p FACE-CID-WIDTHS @ {: v:^ :}
+   0 v VEC:COUNT begin 2dup < while {: lo:n hi:n :}
+      lo hi + 2 / {: mid:n :} v mid VEC:AT @ {: row:^ :}
+      code row WIDTH-RANGE-LOW @ < if lo mid
+      else code row WIDTH-RANGE-HIGH @ > if mid 1+ hi else
+         row WIDTH-RANGE-LIST @ dup NULL-PTR = if drop row WIDTH-RANGE-VALUE @
+         else code row WIDTH-RANGE-LOW @ - VEC:AT @ then exit then then
+   repeat 2drop p FACE-MISSING @ ;
 : LOAD ( ^face ^fonts -- )
    {: p:^ f:^ :} p FACE-READY @ if exit then
    p FACE-VALUE @ {: dict:str :} dict s" /Subtype" f LOOK {: subtype:str :}
-   subtype s" /Type1" PDF:NAME= subtype s" /TrueType" PDF:NAME= or
-   subtype s" /MMType1" PDF:NAME= or 0= if PDF:E-STREAM-FORM throw then
-   dict p f WIDTHS
+   false p FACE-COMPOSITE !
+   subtype s" /Type0" PDF:NAME= if dict p f COMPOSITE
+   else subtype s" /Type1" PDF:NAME= subtype s" /TrueType" PDF:NAME= or
+      subtype s" /MMType1" PDF:NAME= or 0= if PDF:E-STREAM-FORM throw then
+      dict p f WIDTHS then
    dict s" /ToUnicode" f LOOK {: cmap:str :}
    cmap STR:LEN 0<> if
       f FONTS-INDEX @ cmap f CURSOR PDF:REF-OF f FONTS-OWNER @ PDF-CMAP:READ p FACE-UNICODE !
       false p FACE-ANSI !
    else
+      p FACE-COMPOSITE @ if PDF:E-STREAM-FORM throw then
       dict s" /Encoding" f LOOK s" /WinAnsiEncoding" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
       s" windows-1252" ENCODING:LABEL MATCH option
          none OF PDF:E-STREAM-FORM throw ENDOF
@@ -113,7 +183,8 @@ public
    loop -1 ;
 private
 : WIDTH ( ^face n -- r )
-   {: p:^ code:n :} code p FACE-FIRST @ - {: idx:n :}
+   {: p:^ code:n :} p FACE-COMPOSITE @ if p code CID-WIDTH exit then
+   code p FACE-FIRST @ - {: idx:n :}
    idx 0< idx p FACE-WIDTHS @ VEC:COUNT >= or if p FACE-MISSING @ else p FACE-WIDTHS @ idx VEC:AT @ then ;
 \ PDF Reference Appendix D, Table D.1: the WinAnsi glyph names
 \ at 160 and 173 are space and hyphen; unused high codes are bullets.
@@ -128,7 +199,7 @@ private
 : GLYPH ( ^face str n ^VEC:vector<u8> -- )
    {: p:^ raw:str i:n out:^ :}
    p FACE-ANSI @ if raw i 1 STR:SLICE p out ANSI+ exit then
-   p FACE-UNICODE @ raw i out PDF-CMAP:NEXT i 1+ <> if PDF:E-STREAM-FORM throw then ;
+   p FACE-UNICODE @ raw i out PDF-CMAP:NEXT i p FACE-COMPOSITE @ if 2 else 1 then + <> if PDF:E-STREAM-FORM throw then ;
 public
 \ Append each decoded glyph's Unicode and supply its exact horizontal
 \ advance before Tz. Word spacing is by source code 32, not decoded text.
@@ -136,11 +207,14 @@ public
    {: raw:str g:^ f:^ out:^ :}
    f g PDF--TEXT-TEXT--STATE:FONT @ FONT-AT {: p:^ :}
    p FACE-READY @ 0= if PDF:E-REFERENCE throw then
-   0.0 raw STR:LEN 0 ?do {: total:r :}
+   p FACE-COMPOSITE @ if 2 else 1 then {: stride:n :}
+   raw STR:LEN stride mod 0<> if PDF:E-SYNTAX throw then
+   0.0 0 begin dup raw STR:LEN < while {: total:r i:n :}
       p raw i out GLYPH
-      raw STR:DATA i + c@ {: code:n :}
+      raw STR:DATA i + c@ stride 2 = if 256 * raw STR:DATA i 1+ + c@ + then {: code:n :}
       p code WIDTH 1000.0 f/ g PDF--TEXT-TEXT--STATE:SIZE @ f*
       g PDF--TEXT-TEXT--STATE:CHAR-SPACE @ f+
-      code 32 = if g PDF--TEXT-TEXT--STATE:WORD-SPACE @ f+ then total f+
-   loop ;
+      stride 1 = code 32 = and if g PDF--TEXT-TEXT--STATE:WORD-SPACE @ f+ then total f+
+      i stride +
+   repeat drop ;
 ;package

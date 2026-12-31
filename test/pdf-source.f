@@ -652,6 +652,27 @@ EXPORT PDF-TEXT:TEXT-IN
    ix [: ix swap a text ANSI-PAGE ;] PDF:PAGES-EACH 1 =
    text VEC:BYTES s"  -•€" STR:= and ;
 : ANSI-SOURCE? ( -- bool ) ARENA:NEW {: a:^ :} [: a ANSI-SOURCE ;] [: a ARENA:RELEASE ;] finally ;
+
+: CID-SHOW-CHECK ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^PDF-FONT:fonts ^VEC:vector<u8> ^n -- r )
+   {: raw:str g:^ m:PDF-TEXT:matrix f:^ out:^ count:^ :}
+   g m PDF-TEXT:POSITION {: x:r y:r :}
+   count @ 0= if 1.0 else 30.0 then x NEAR? 0= y 2.0 NEAR? 0= or if PDF:E-SYNTAX throw then
+   1 count +! raw g f out PDF-FONT:SHOW+ ;
+: CID-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena ^VEC:vector<u8> ^n -- )
+   {: ix:^ page:^ a:^ out:^ count:^ :}
+   ix page a PDF-FONT:OPEN {: f:^ :}
+   ix page [: f PDF-FONT:RESOLVE ;] [: f out count CID-SHOW-CHECK ;] PDF-TEXT:TEXT-EACH ;
+: CID-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   s" BT /F1 10 Tf 0.5 Tc 100 Tw 1 0 0 1 1 2 Tm <00010002000A0020> Tj <000C> Tj ET"
+   s" 1 begincodespacerange <0000><FFFF> endcodespacerange 1 beginbfchar <0020><0020> endbfchar 2 beginbfrange <0001><0002><0041> <000A><000C> [<0043><0044><D83DDE00>] endbfrange"
+   0 7 PROP:BETWEEN 0 1 PROP:BETWEEN a PDF-FIXTURE:CID-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: text:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :} 0 count !
+   ix [: ix swap a text count CID-PAGE ;] PDF:PAGES-EACH 1 = count @ 2 = and
+   text VEC:BYTES s" ABC 😀" STR:= and ;
+: CID-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a CID-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -677,6 +698,7 @@ EXPORT PDF-TEXT:TEXT-IN
    CONFIG [: TEXT-GENERATE? ;] PROP:CHECK TTRUE TEXT-STATE? TTRUE TEXT-ERRORS? TTRUE TEXT-LIFETIME? TTRUE
    CMAP-FORMS? TTRUE CONFIG [: CMAP-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: FONT-GENERATE? ;] PROP:CHECK TTRUE
-   CMAP-ERRORS? TTRUE ANSI-SOURCE? TTRUE T-REPORT ;
+   CMAP-ERRORS? TTRUE ANSI-SOURCE? TTRUE
+   CONFIG [: CID-GENERATE? ;] PROP:CHECK TTRUE T-REPORT ;
 RUN
 ;package

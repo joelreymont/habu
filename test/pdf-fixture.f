@@ -298,8 +298,8 @@ public
    S\" trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 
 public
-: FONT-DOCUMENT ( str str n n ^ARENA:arena -- ^VEC:vector<u8> )
-   {: body:str cmap:str mode:n form:n a:^ :}
+: FONT-DOCUMENT-IN ( str str str str n n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str cmap:str font:str child:str mode:n form:n a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    a ARENA:ALLOCATOR 14 [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
@@ -309,14 +309,23 @@ public
    S\"  /Contents 4 0 R >>\nendobj\n" v +$
    s" " 5 0 v offsets a CONTENT+ body 4 mode v offsets a CONTENT+
    8 v offsets OBJ+
-   s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 67 /Widths 9 0 R " v +$
+   font v +$
    cmap STR:LEN 0= if s" /Encoding /WinAnsiEncoding" else s" /ToUnicode 10 0 R" then v +$
    S\"  >>\nendobj\n" v +$
-   9 v offsets OBJ+ S\" [500 600 700]\nendobj\n" v +$
+   9 v offsets OBJ+ child v +$ S\" \nendobj\n" v +$
    cmap 10 mode v offsets a CONTENT+
    11 v offsets OBJ+ S\" null\nendobj\n" v +$
    13 v offsets OBJ+ S\" << /Font << /F1 8 0 R >> >>\nendobj\n" v +$
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
    14 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 14 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+
+: FONT-DOCUMENT ( str str n n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str map:str mode:n form:n a:^ :}
+   body map s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 67 /Widths 9 0 R "
+   s" [500 600 700]" mode form a FONT-DOCUMENT-IN ;
+: CID-DOCUMENT ( str str n n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str map:str mode:n form:n a:^ :}
+   body map s" << /Type /Font /Subtype /Type0 /BaseFont /Example /Encoding /Identity-H /DescendantFonts [9 0 R] "
+   s" << /Type /Font /Subtype /CIDFontType2 /DW 900 /W [10 12 700 1 [500 600]] >>" mode form a FONT-DOCUMENT-IN ;
 ;package
