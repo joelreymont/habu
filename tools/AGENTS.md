@@ -27,3 +27,5 @@ also a library; `-core.f` and `-lib.f` hold what tests and other tools reuse;
   `-- NAME` or `-- PKG:NAME`.
 - `unicode/` generates and verifies the generated `src/lib/unicode/*-data.f`
   tables.
+- `encoding/` and `html/` generate the tables of `src/lib/encoding/` and
+  `src/lib/html/` from the pinned files of `data/`.

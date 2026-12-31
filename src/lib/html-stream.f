@@ -185,7 +185,7 @@ public
    repeat drop ;
 
 private
-\ The trie of named character references that data/html/generate.py makes.
+\ The trie of named character references that tools/html/generate.f makes.
 s" html/entities.bin" EMBED:DATA S-ENTITIES
 : S-TABLE ( -- ^u8 ) S-ENTITIES cell+ BYTE-VIEW ;
 : S-NODES ( -- n ) S-TABLE LE:U32@ ;

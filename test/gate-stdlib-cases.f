@@ -1061,6 +1061,10 @@ TEST:SUITE encoding-exhaustive
    tools/encoding/verify-main.f
 TEST:;SUITE
 
+TEST:SUITE html-tables
+   tools/html/generate-test.f
+TEST:;SUITE
+
 TEST:SUITE argv-stdlib-mocks
    src/lib/argv-test.f
 ;SUITE
