@@ -1,7 +1,13 @@
-\ metadata.f - METADATA and the model's accessors; part of package ODATA
-\ (src/lib/odata.f), which states the contract. METADATA reads the document
-\ in one pass of phases; an element it does not read is skipped whole,
-\ counting the open elements, and reading resumes in the phase it left.
+\ metadata.f - METADATA, METADATA-INPUT and the model's accessors; part of
+\ package ODATA (src/lib/odata.f), which states the contract. The two differ
+\ in the XML reader they open; one pass of phases then reads either's events:
+\ an element it does not read is skipped whole, counting the open elements,
+\ and reading resumes in the phase it left. The pass reads the document's bytes
+\ beside the events through `window`, METADATA's text or what the fill has
+\ given from about the last event on. A record keeps its element's offset, and
+\ `lines` each line that holds a kept offset, for PLACE: lines are counted in
+\ the window, a DOCTYPE's among them, which gives no event, and only before a
+\ fill's bytes leave it or for a rejection.
 \ While METADATA reads, every name it looks up or checks for a duplicate is
 \ found in one MAP of keys, each the name's kind as one byte and what makes
 \ the name unique (a record's address, a namespace, the name). Where several
@@ -24,7 +30,10 @@
 \ A type or set declared again in its Schema or container is read as the
 \ first when it contradicts nothing: each attribute the reader keeps has the
 \ first's text, a type's or set's annotation attributes agree with the
-\ first's of their names or join them, and its content has the first's bytes.
+\ first's of their names or join them, and its content has the first's bytes:
+\ their SHA-256, taken as they pass, is all that is kept of a first's. An
+\ XML fault inside a repeat's content is thrown only where the content goes on
+\ as the first's does to its end tag; elsewhere the repeat differs.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -42,8 +51,11 @@ require src/lib/adt/nullable.f
 require src/lib/sort.f
 require src/lib/vector.f
 require src/lib/map-core.f
+require src/lib/xml/scalar.f
+require src/lib/xml/source.f
 require src/lib/xml/read.f
 require src/lib/xml/state.f
+require src/lib/span.f
 
 package ODATA
 public
@@ -135,6 +147,13 @@ ENUM key-kind DERIVE eq
    enumeration undeclared
 ;ENUM
 
+\ The content of a type or set, from its start tag to its end tag: the count
+\ of its bytes and their SHA-256.
+STRUCTURE body DERIVE addr
+   FIELD len n
+   FIELD sha str
+;STRUCTURE
+
 STRUCTURE enum-member DERIVE addr
    FIELD name str
    FIELD next nullable<enum-member>
@@ -209,8 +228,7 @@ STRUCTURE entity-set OPAQUE DERIVE addr
    FIELD update nullable<restriction>
    FIELD insert nullable<restriction>
    FIELD inserts nullable<restriction>
-   FIELD body-start n
-   FIELD body-end n
+   FIELD body ^body
    FIELD offset n
    FIELD next nullable<entity-set>
 ;STRUCTURE
@@ -234,8 +252,7 @@ STRUCTURE entity-type OPAQUE DERIVE addr
    FIELD navigations nullable<navigation>
    FIELD key nullable<key-ref>
    FIELD annotations nullable<annotation>
-   FIELD body-start n
-   FIELD body-end n
+   FIELD body ^body
    FIELD offset n
    FIELD next nullable<entity-type>
 ;STRUCTURE
@@ -371,15 +388,26 @@ ENUM kind DERIVE tag
    binding-second link-second singleton-name enum-name definition-name
 ;ENUM
 
-\ The open CSDL element; `skip` is any element the table does not name.
+\ The open CSDL element; `skip` is any element the table does not name, and
+\ `repeated` a type or set declared again, read past but for its bytes.
 ENUM phase DERIVE eq
    document edmx reference data-services schema type-body key property-body
    container set-body association-body set-pairs annotations enum-body
    restriction-body record paths-value paths path-text bool-value bool-text
    navigation-body navigation-record restricted-value restricted
    restricted-record navigation-value navigation-text
-   operation-body parameter-body annotation-body skip
+   operation-body parameter-body annotation-body repeated skip
 ;ENUM
+
+\ The fill: `open` may give more, `ended` has answered 0, or is none, and
+\ `broken` threw or answered a count it may not.
+ENUM supply DERIVE eq open ended broken ;ENUM
+
+\ A line of the document: its first byte's offset and its number, from 1.
+STRUCTURE text-line DERIVE addr
+   FIELD start n
+   FIELD number n
+;STRUCTURE
 
 \ An element's namespace: EDMX of V2 or V4, CSDL of V2 (1.0, 1.1, 2.0) or
 \ V4, or another, V3's CSDL among them.
@@ -392,6 +420,14 @@ ENUM space DERIVE eq edmx2 edmx4 edm2 edm4 other ;ENUM
 \ phase a NavigationRestrictions' end returns to, `nested` the list its
 \ entries' InsertRestrictions go onto, `mark` that list's head when the open
 \ entry began, and `nested-path` the entry's NavigationProperty.
+\ `offset` and `event-len` are the last event's place and length. `window` is
+\ the document's bytes from the offset `window-at` on, in `ahead` for a fill.
+\ `line-start` and `line-number` are of the line the byte at `counted` is on,
+\ and `unplaced` holds the kept offsets whose lines `lines` lacks, rising.
+\ While `hashing`, a type's or set's content from `body-start` on is open, and
+\ `sha`, a SHA-256 context with a digest's room after it, holds it up to
+\ `hashed`. The `first-` fields are of the declaration `repeated` repeats and
+\ `repeat-at` is the repeat's offset.
 STRUCTURE doc DERIVE addr
    FIELD model ^metadata
    FIELD arena ^ARENA:arena
@@ -402,6 +438,26 @@ STRUCTURE doc DERIVE addr
    FIELD depth n
    FIELD resume phase
    FIELD offset n
+   FIELD event-len n
+   FIELD window str
+   FIELD window-at n
+   FIELD ahead ^VEC:vector<u8>
+   FIELD supply supply
+   FIELD fill [ ^n SPAN:span<u8> -- n ]
+   FIELD fill-ctx ^n
+   FIELD counted n
+   FIELD line-start n
+   FIELD line-number n
+   FIELD lines ^VEC:vector<text-line>
+   FIELD unplaced ^VEC:vector<n>
+   FIELD hashing bool
+   FIELD body-start n
+   FIELD hashed n
+   FIELD sha ^u8
+   FIELD first-body ^body
+   FIELD first-element str
+   FIELD first-name str
+   FIELD repeat-at n
    FIELD namespace str
    FIELD alias str
    FIELD container str
@@ -447,7 +503,6 @@ STRUCTURE doc DERIVE addr
    FIELD key-len n
    FIELD seconds ^^set-end
    FIELD second-count n
-   FIELD source str
 ;STRUCTURE
 
 ARENA DOCS doc
@@ -475,6 +530,7 @@ ARENA NAMEDS named
 ARENA OPERATIONS operation
 ARENA PARAMETERS parameter
 ARENA IMPORTS operation-import
+ARENA BODIES body
 
 CAST: >PROPS ( ^u8 -- ^^property )
 CAST: >NAVS ( ^u8 -- ^^navigation )
@@ -482,6 +538,9 @@ CAST: >SET-ENDS ( ^u8 -- ^^set-end )
 CAST: >TYPES ( ^u8 -- ^^entity-type )
 \ A record's address a map holds.
 CAST: >RECORD ( n -- ^t )
+\ The record as the XML reader's fill context.
+CAST: DOC>CTX ( ^doc -- ^n )
+CAST: CTX>DOC ( ^n -- ^doc )
 
 \ Each WALK- word runs its action on each record of a list, from the first,
 \ reading a record's next after the action ran on it.
@@ -698,14 +757,76 @@ CAST: >RECORD ( n -- ^t )
 
 : QUOTE ( str -- )  CUT REASON:QUOTE ;
 
-\ PLACE opens a rejection at a byte of the document, the caller adds what was
-\ expected, and FOUND or FOUND-QUOTED adds what was found and the fix and
+\ The last index below COUNT whose rank, as Q answers it, is at most RANK,
+\ -1 for none; the ranks rise with the index.
+: AT-OR-BELOW ( n n [ n -- n ] -- n )
+   {: rank:n count:n q :}
+   -1 count begin 2dup swap 1+ > while
+      {: lo:n hi:n :}
+      lo hi + 2 / {: mid:n :}
+      mid q execute rank <= if mid hi else lo mid then
+   repeat drop ;
+
+\ The document's bytes from the offset FROM to the offset TO, in the window.
+: WINDOW-PART ( ^doc n n -- str )
+   {: d:^ from:n to:n :}
+   d DOC-WINDOW @ STR:DATA from d DOC-WINDOW-AT @ - + to from - >str ;
+
+: WINDOW-END ( ^doc -- n )
+   {: d:^ :}
+   d DOC-WINDOW-AT @ d DOC-WINDOW @ STR:LEN + ;
+
+\ Counts the lines up to the offset TO.
+: COUNT-TO ( ^doc n -- )
+   {: d:^ to:n :}
+   d DOC-COUNTED @ {: from:n :}
+   d from to WINDOW-PART {: s:str :}
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ STR:LF = if
+         from i + 1+ d DOC-LINE-START !  1 d DOC-LINE-NUMBER +!
+      then
+   loop
+   to d DOC-COUNTED ! ;
+
+\ The last event's offset, for a record or PLACE.
+: HERE-AT ( ^doc -- n )
+   {: d:^ :}
+   d DOC-OFFSET @ {: at:n :}
+   d DOC-UNPLACED @ {: v:^ :}
+   v VEC:COUNT {: k:n :}
+   k 0= if true else v k 1- VEC:AT @ at <> then if at v VEC:PUSH ! then
+   at ;
+
+\ The line of the offset AT onto `lines`, once.
+: LINE-OF ( ^doc n -- )
+   {: d:^ at:n :}
+   d at COUNT-TO
+   d DOC-LINES @ {: v:^ :}
+   v VEC:COUNT {: k:n :}
+   k 0= if true
+   else v k 1- VEC:AT TEXT-LINE-START @ d DOC-LINE-START @ < then if
+      d DOC-LINE-START @ d DOC-LINE-NUMBER @ v VEC:PUSH {: l:^ :}
+      l TEXT-LINE-NUMBER ! l TEXT-LINE-START !
+   then ;
+
+\ The lines of the offsets HERE-AT has answered, while the window holds them.
+: LINES-OF ( ^doc -- )
+   {: d:^ :}
+   d DOC-UNPLACED @ {: v:^ :}
+   v VEC:COUNT 0 ?do d v i VEC:AT @ LINE-OF loop
+   v 0 VEC:RESIZE ;
+
+\ PLACE opens a rejection at an offset HERE-AT answered, the caller adds what
+\ was expected, and FOUND or FOUND-QUOTED adds what was found and the fix and
 \ throws.
 : PLACE ( ^doc n -- )
    {: d:^ at:n :}
-   d DOC-SOURCE @ STR:DATA {: src:^ :}
+   d LINES-OF
+   d DOC-LINES @ {: v:^ :}
+   at v VEC:COUNT [: v swap VEC:AT TEXT-LINE-START @ ;] AT-OR-BELOW
+   v swap VEC:AT {: l:^ :}
    REASON:OPEN
-   src src at + 1 1 0 REJECTION:POSITION drop REASON:AT
+   l TEXT-LINE-NUMBER @ at l TEXT-LINE-START @ - 1+ REASON:AT
    REASON:EXPECTED ;
 
 : FIX ( str -- )  REASON:FIX REASON:APPEND E-METADATA REASON:STOP ;
@@ -721,7 +842,7 @@ CAST: >RECORD ( n -- ^t )
 
 : PLACE-HERE ( XML:reader ^doc -- XML:reader )
    {: d:^ :}
-   d d DOC-OFFSET @ PLACE ;
+   d d HERE-AT PLACE ;
 
 : NONE$ ( -- str ) s" none" ;
 
@@ -828,6 +949,7 @@ CAST: >RECORD ( n -- ^t )
          d DOC-V2? if PHASE-CONTAINER else PHASE-SCHEMA then
       ENDOF
       parameter-body OF PHASE-OPERATION-BODY ENDOF
+      repeated OF d DOC-RESUME @ ENDOF
       skip OF PHASE-SKIP ENDOF
    ;MATCH ;
 
@@ -977,16 +1099,6 @@ CAST: >RECORD ( n -- ^t )
       some OF NAMED-SET @ ENDOF
    ;MATCH ;
 
-\ The last index below COUNT whose owner's rank, as Q answers it, is at most
-\ RANK, -1 for none; the ranks rise with the index.
-: AT-OR-BELOW ( n n [ n -- n ] -- n )
-   {: rank:n count:n q :}
-   -1 count begin 2dup swap 1+ > while
-      {: lo:n hi:n :}
-      lo hi + 2 / {: mid:n :}
-      mid q execute rank <= if mid hi else lo mid then
-   repeat drop ;
-
 \ T's member in the array PS of COUNT members of one name.
 : PROPERTY-IN ( ^entity-type ^^property n -- nullable<property> )
    {: t:^ ps:^ count:n :}
@@ -1058,7 +1170,7 @@ CAST: >RECORD ( n -- ^t )
    ns a ANNOTATION-NAMESPACE !
    nm a ANNOTATION-NAME !
    tx a ANNOTATION-TEXT !
-   d DOC-OFFSET @ a ANNOTATION-OFFSET !
+   d HERE-AT a ANNOTATION-OFFSET !
    a ;
 
 \ A onto LIST.
@@ -1309,12 +1421,18 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ name:str :}
    d PLACE-HERE XML:LOCAL$ {: el:str :} el name NOT-NEW ;
 
-\ Opens the rejection of a repeat that differs from its first declaration.
-: REPEAT-PLACE ( XML:reader ^doc str -- XML:reader )
-   {: d:^ name:str :}
-   d PLACE-HERE XML:LOCAL$ {: el:str :}
+\ Opens the rejection of the repeat of the element EL named NAME at AT, which
+\ differs from its first declaration.
+: REPEAT-AT ( ^doc n str str -- )
+   {: d:^ at:n el:str name:str :}
+   d at PLACE
    s" the repeated `" REASON:APPEND el REASON:APPEND s" ` " REASON:APPEND
    name QUOTE s"  to repeat its first declaration" REASON:APPEND ;
+
+: REPEAT-PLACE ( XML:reader ^doc str -- XML:reader )
+   {: d:^ name:str :}
+   XML:LOCAL$ {: el:str :}
+   d d HERE-AT el name REPEAT-AT ;
 
 : SAME$ ( -- str ) s" make the two the same or remove one" ;
 
@@ -1363,28 +1481,60 @@ CAST: >RECORD ( n -- ^t )
       d name list REPEAT-ANNOTATION
    repeat ;
 
-: BODY-START ( XML:reader ^doc -- XML:reader n )
+32 constant SHA-BYTES
+
+\ The content of the type or set whose start tag was just read opens.
+: BODY-OPEN ( ^doc -- )
    {: d:^ :}
-   XML:RAW LEN>N {: tag:n :} drop
-   d DOC-OFFSET @ tag + ;
+   d DOC-OFFSET @ d DOC-EVENT-LEN @ + {: at:n :}
+   at d DOC-BODY-START !
+   at d DOC-HASHED !
+   d DOC-SHA @ SHA256-BEGIN
+   true d DOC-HASHING ! ;
 
-\ Whether the repeat's content is the bytes FROM to END, none after `/>`:
-\ bytes equal to a first's content close every element they open.
-: SAME-BODY? ( XML:reader ^doc n n -- XML:reader bool )
-   {: d:^ from:n end:n :}
-   d DOC-SOURCE @ {: text:str :}
-   text STR:DATA {: src:^ :}
-   d BODY-START {: at:n :}
-   end from - {: len:n :}
-   src at + 2 - c@ [char] / = if len 0= exit then
-   at len + 2 + text STR:LEN > if false exit then
-   src from + len >str src at + len >str STR:=
-   src at + len + 2 >str s" </" STR:= and ;
+\ The open content, if any, up to the offset TO goes into its SHA-256.
+: HASH-TO ( ^doc n -- )
+   {: d:^ to:n :}
+   d DOC-HASHED @ {: from:n :}
+   d DOC-HASHING @ from to < and 0= if exit then
+   d DOC-SHA @ d from to WINDOW-PART SHA256-FEED
+   to d DOC-HASHED ! ;
 
-: SAME-BODY ( XML:reader ^doc str n n -- XML:reader )
-   {: d:^ name:str from:n end:n :}
-   d from end SAME-BODY? if exit then
-   d name REPEAT-PLACE s" a different body" SAME$ FOUND ;
+\ The open content closes at the offset TO: its SHA-256, a view of its room.
+: BODY-CLOSE ( ^doc n -- str )
+   {: d:^ to:n :}
+   d to HASH-TO
+   false d DOC-HASHING !
+   d DOC-SHA @ SHA256-CTX-BYTES + {: out:^ :}
+   d DOC-SHA @ out SHA256-END
+   out SHA-BYTES >str ;
+
+\ The repeat of the element EL named NAME, whose first content is B, read past
+\ until its end.
+: REPEAT-START ( XML:reader ^doc str str ^body -- XML:reader )
+   {: d:^ el:str name:str b:^ :}
+   d SKIP-START
+   d PHASE-REPEATED ENTER
+   el d DOC-FIRST-ELEMENT !
+   name d DOC-FIRST-NAME !
+   b d DOC-FIRST-BODY !
+   d HERE-AT d DOC-REPEAT-AT !
+   d BODY-OPEN ;
+
+: REPEAT-DIFFERS ( ^doc -- )
+   {: d:^ :}
+   d d DOC-REPEAT-AT @ d DOC-FIRST-ELEMENT @ d DOC-FIRST-NAME @ REPEAT-AT
+   s" a different body" SAME$ FOUND ;
+
+\ An element inside the repeat ends, or the repeat itself, whose content must
+\ then be the first's.
+: REPEAT-END ( ^doc -- )
+   {: d:^ :}
+   d SHALLOWER
+   d DOC-DEPTH @ 0<> if exit then
+   d d DOC-OFFSET @ BODY-CLOSE d DOC-FIRST-BODY @ BODY-SHA @ STR:= 0= if
+      d REPEAT-DIFFERS
+   then ;
 
 : NAME-BYTE? ( n -- bool )
    dup 127 > if drop true exit then
@@ -1430,13 +1580,15 @@ CAST: >RECORD ( n -- ^t )
       ENDOF
    ;MATCH ;
 
+: TYPE-ELEMENT$ ( ^entity-type -- str )
+   ENTITY-TYPE-COMPLEX @ if s" ComplexType" exit then s" EntityType" ;
+
 : TYPE-REPEAT ( XML:reader ^doc ^entity-type -- XML:reader )
    {: d:^ t:^ :}
    t ENTITY-TYPE-NAME @ {: name:str :}
    d name s" BaseType" t ENTITY-TYPE-BASE-NAME @ SAME-ATTR
    d name t ENTITY-TYPE-ANNOTATIONS REPEAT-ANNOTATIONS
-   d name t ENTITY-TYPE-BODY-START @ t ENTITY-TYPE-BODY-END @ SAME-BODY
-   d SKIP-START ;
+   d t TYPE-ELEMENT$ name t ENTITY-TYPE-BODY @ REPEAT-START ;
 
 \ A schema's entity, complex, enumeration and defined types share one name
 \ space.
@@ -1454,8 +1606,7 @@ CAST: >RECORD ( n -- ^t )
    d DOC-NAMESPACE @ t ENTITY-TYPE-NAMESPACE !
    complex t ENTITY-TYPE-COMPLEX !
    d DOC-MODEL @ METADATA-VERSION @ t ENTITY-TYPE-VERSION !
-   d DOC-OFFSET @ t ENTITY-TYPE-OFFSET !
-   d BODY-START t ENTITY-TYPE-BODY-START !
+   d HERE-AT t ENTITY-TYPE-OFFSET !
    d s" BaseType" OPTIONAL t ENTITY-TYPE-BASE-NAME !
    d t ENTITY-TYPE-ANNOTATIONS ATTR-ANNOTATIONS
    d DOC-TYPES @ t ENTITY-TYPE-NEXT !  t NULLABLE:SOME d DOC-TYPES !
@@ -1466,6 +1617,7 @@ CAST: >RECORD ( n -- ^t )
    NULLABLE:NONE d DOC-PROPERTY-LAST !
    NULLABLE:NONE d DOC-NAVIGATION-LAST !
    NULLABLE:NONE d DOC-KEY-REF-LAST !
+   d BODY-OPEN
    d PHASE-TYPE-BODY ENTER ;
 
 : TYPE-START ( XML:reader ^doc bool -- XML:reader )
@@ -1502,7 +1654,7 @@ CAST: >RECORD ( n -- ^t )
    d name ATTR$ 0= if drop default exit then
    {: v:str :}
    XML:LOCAL$ {: el:str :}
-   d d DOC-OFFSET @ name el v BOOL-OF ;
+   d d HERE-AT name el v BOOL-OF ;
 
 : NULLABLE ( XML:reader ^doc -- XML:reader bool )
    s" Nullable" true BOOL-ATTR ;
@@ -1527,7 +1679,7 @@ CAST: >RECORD ( n -- ^t )
    v WHOLE-NUMBER MATCH option
       none OF
          XML:LOCAL$ {: el:str :}
-         d d DOC-OFFSET @ PLACE
+         d d HERE-AT PLACE
          s" `MaxLength` of `" REASON:APPEND el REASON:APPEND
          s" ` to be a whole number or `max`" REASON:APPEND
          REASON:FOUND v QUOTE
@@ -1556,7 +1708,7 @@ CAST: >RECORD ( n -- ^t )
    d DOC-ARENA @ PROPERTIES-NEW {: p:^ :}
    name p PROPERTY-NAME !
    d DOC-TYPE @ p PROPERTY-OWNER !
-   d DOC-OFFSET @ p PROPERTY-OFFSET !
+   d HERE-AT p PROPERTY-OFFSET !
    d s" Type" NEED p PROPERTY-TYPE !
    d NULLABLE p PROPERTY-NULLABLE !
    d MAX-LENGTH p PROPERTY-MAX-LENGTH !
@@ -1586,7 +1738,7 @@ CAST: >RECORD ( n -- ^t )
    d DOC-ARENA @ NAVIGATIONS-NEW {: n:^ :}
    name n NAVIGATION-NAME !
    d DOC-TYPE @ n NAVIGATION-OWNER !
-   d DOC-OFFSET @ n NAVIGATION-OFFSET !
+   d HERE-AT n NAVIGATION-OFFSET !
    d DOC-V2? if
       d s" Relationship" NEED n NAVIGATION-RELATIONSHIP !
       d s" FromRole" NEED n NAVIGATION-FROM-ROLE !
@@ -1601,7 +1753,7 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ :}
    d DOC-ARENA @ KEY-REFS-NEW {: k:^ :}
    d s" Name" NEED k KEY-REF-NAME !
-   d DOC-OFFSET @ k KEY-REF-OFFSET !
+   d HERE-AT k KEY-REF-OFFSET !
    k NULLABLE:SOME {: it :}
    d DOC-KEY-REF-LAST @ MATCH nullable
       none OF it d DOC-TYPE @ ENTITY-TYPE-KEY ! ENDOF
@@ -1643,7 +1795,7 @@ CAST: >RECORD ( n -- ^t )
    d DOC-ARENA @ ASSOCIATIONS-NEW {: a:^ :}
    name a ASSOCIATION-NAME !
    d DOC-NAMESPACE @ a ASSOCIATION-NAMESPACE !
-   d DOC-OFFSET @ a ASSOCIATION-OFFSET !
+   d HERE-AT a ASSOCIATION-OFFSET !
    d DOC-ASSOCIATIONS @ a ASSOCIATION-NEXT !  a NULLABLE:SOME d DOC-ASSOCIATIONS !
    d KIND-ASSOCIATION-NAME name DECLARED-KEY d a REMEMBER-AT
    a d DOC-ASSOCIATION !
@@ -1676,7 +1828,7 @@ CAST: >RECORD ( n -- ^t )
    role e ASSOCIATION-END-ROLE !
    d s" Type" NEED e ASSOCIATION-END-TYPE !
    d MULTIPLICITY e ASSOCIATION-END-MANY !
-   d DOC-OFFSET @ e ASSOCIATION-END-OFFSET !
+   d HERE-AT e ASSOCIATION-END-OFFSET !
    a ASSOCIATION-ENDS @ e ASSOCIATION-END-NEXT !  e NULLABLE:SOME a ASSOCIATION-ENDS !
    d KIND-END-ROLE a role OWNED-KEY d e REMEMBER-AT
    d SKIP-START ;
@@ -1713,7 +1865,7 @@ CAST: >RECORD ( n -- ^t )
    d DOC-ARENA @ SINGLETONS-NEW {: s:^ :}
    name s SINGLETON-NAME !
    d s" Type" NEED s SINGLETON-TYPE-NAME !
-   d DOC-OFFSET @ s SINGLETON-OFFSET !
+   d HERE-AT s SINGLETON-OFFSET !
    d DOC-SINGLETONS @ s SINGLETON-NEXT !
    s NULLABLE:SOME d DOC-SINGLETONS ! ;
 
@@ -1772,7 +1924,7 @@ CAST: >RECORD ( n -- ^t )
    d DOC-NAMESPACE @ o OPERATION-NAMESPACE !
    d DOC-ALIAS @ o OPERATION-ALIAS !
    action o OPERATION-ACTION !
-   d DOC-OFFSET @ o OPERATION-OFFSET !
+   d HERE-AT o OPERATION-OFFSET !
    d name PARAMETER-HOLDER o OPERATION-HOLDER !
    d o ADD-OPERATION
    o d DOC-OPERATION !
@@ -1853,7 +2005,7 @@ private
    d MAX-LENGTH p PROPERTY-MAX-LENGTH !
    o OPERATION-HOLDER @ p PROPERTY-OWNER !
    true p PROPERTY-PARAMETER !
-   d DOC-OFFSET @ p PROPERTY-OFFSET !
+   d HERE-AT p PROPERTY-OFFSET !
    d DOC-ARENA @ PARAMETERS-NEW {: r:^ :}
    p r PARAMETER-PROPERTY !
    d r ADD-PARAMETER
@@ -1887,8 +2039,7 @@ private
    s ENTITY-SET-NAME @ {: name:str :}
    d name s" EntityType" s ENTITY-SET-TYPE-NAME @ SAME-ATTR
    d name s ENTITY-SET-ANNOTATIONS REPEAT-ANNOTATIONS
-   d name s ENTITY-SET-BODY-START @ s ENTITY-SET-BODY-END @ SAME-BODY
-   d SKIP-START ;
+   d s" EntitySet" name s ENTITY-SET-BODY @ REPEAT-START ;
 
 : NEW-SET ( XML:reader ^doc str -- XML:reader )
    {: d:^ name:str :}
@@ -1896,11 +2047,11 @@ private
    d DOC-ARENA @ SETS-NEW {: s:^ :}
    name s ENTITY-SET-NAME !
    d s" EntityType" NEED s ENTITY-SET-TYPE-NAME !
-   d DOC-OFFSET @ s ENTITY-SET-OFFSET !
-   d BODY-START s ENTITY-SET-BODY-START !
+   d HERE-AT s ENTITY-SET-OFFSET !
    d s ENTITY-SET-ANNOTATIONS ATTR-ANNOTATIONS
    d s ADD-SET
    s d DOC-SET !
+   d BODY-OPEN
    d PHASE-SET-BODY ENTER ;
 
 : SET-START ( XML:reader ^doc -- XML:reader )
@@ -1920,7 +2071,7 @@ private
    d DOC-ARENA @ ASSOCIATION-SETS-NEW {: a:^ :}
    name a ASSOCIATION-SET-NAME !
    d s" Association" NEED a ASSOCIATION-SET-ASSOCIATION-NAME !
-   d DOC-OFFSET @ a ASSOCIATION-SET-OFFSET !
+   d HERE-AT a ASSOCIATION-SET-OFFSET !
    d DOC-ASSOCIATION-SETS @ a ASSOCIATION-SET-NEXT !
    a NULLABLE:SOME d DOC-ASSOCIATION-SETS !
    a d DOC-ASSOCIATION-SET !
@@ -1955,7 +2106,7 @@ private
    d DOC-SET @ b BINDING-SET !
    d s" Path" NEED b BINDING-PATH !
    d s" Target" NEED b BINDING-TARGET-NAME !
-   d DOC-OFFSET @ b BINDING-OFFSET !
+   d HERE-AT b BINDING-OFFSET !
    d DOC-BINDINGS @ b BINDING-NEXT !  b NULLABLE:SOME d DOC-BINDINGS !
    d b ADD-BINDING
    d SKIP-START ;
@@ -2071,7 +2222,7 @@ private
    d DOC-ARENA @ SET-ENDS-NEW {: e:^ :}
    d s" Role" NEED e SET-END-ROLE !
    d s" EntitySet" NEED e SET-END-SET-NAME !
-   d DOC-OFFSET @ e SET-END-OFFSET !
+   d HERE-AT e SET-END-OFFSET !
    d DOC-ASSOCIATION-SET @ {: a:^ :}
    a ASSOCIATION-SET-ENDS @ e SET-END-NEXT !  e NULLABLE:SOME a ASSOCIATION-SET-ENDS !
    d SKIP-START ;
@@ -2216,9 +2367,9 @@ private
    {: m:member :}
    m d DOC-MEMBER !
    r m GIVEN-AT @ 0<> r RESTRICTION-TWICE-AT @ 0= and if
-      d DOC-OFFSET @ r RESTRICTION-TWICE-AT ! m r RESTRICTION-TWICE !
+      d HERE-AT r RESTRICTION-TWICE-AT ! m r RESTRICTION-TWICE !
    then
-   r m GIVEN-AT @ 0= if d DOC-OFFSET @ r m GIVEN-AT ! then
+   r m GIVEN-AT @ 0= if d HERE-AT r m GIVEN-AT ! then
    m MATCH member
       allowed OF d FLAG-START ENDOF
       required OF d FLAG-START ENDOF
@@ -2376,6 +2527,7 @@ private
       operation-body OF d IN-OPERATION ENDOF
       parameter-body OF d IN-PARAMETER ENDOF
       annotation-body OF d IN-ANNOTATION ENDOF
+      repeated OF d DEEPER ENDOF
       skip OF d DEEPER ENDOF
    ;MATCH ;
 
@@ -2437,24 +2589,28 @@ private
 
 : BOOL-END ( ^doc -- )
    {: d:^ :}
-   d d DOC-OFFSET @ s" Bool" s" PropertyValue" d SCRATCH$ BOOL-OF
+   d d HERE-AT s" Bool" s" PropertyValue" d SCRATCH$ BOOL-OF
    d FLAG! ;
 
-\ A type's or set's content ends where its end event starts.
+\ The content, which closes where its end event starts, kept.
+: BODY-KEPT ( ^doc -- ^body )
+   {: d:^ :}
+   d DOC-ARENA @ BODIES-NEW {: b:^ :}
+   d DOC-OFFSET @ {: at:n :}
+   at d DOC-BODY-START @ - b BODY-LEN !
+   d d at BODY-CLOSE KEEP b BODY-SHA !
+   b ;
+
 : BODY-END ( ^doc phase -- )
    {: d:^ p:phase :}
-   d DOC-OFFSET @ {: at:n :}
-   p PHASE-TYPE-BODY PHASE-EQ if
-      at d DOC-TYPE @ ENTITY-TYPE-BODY-END !
-   then
-   p PHASE-SET-BODY PHASE-EQ if
-      at d DOC-SET @ ENTITY-SET-BODY-END !
-   then ;
+   p PHASE-TYPE-BODY PHASE-EQ if d BODY-KEPT d DOC-TYPE @ ENTITY-TYPE-BODY ! then
+   p PHASE-SET-BODY PHASE-EQ if d BODY-KEPT d DOC-SET @ ENTITY-SET-BODY ! then ;
 
 : ON-END ( ^doc -- )
    {: d:^ :}
    d DOC-PHASE @ {: p:phase :}
    p PHASE-SKIP PHASE-EQ if d SHALLOWER exit then
+   p PHASE-REPEATED PHASE-EQ if d REPEAT-END exit then
    d p BODY-END
    p PHASE-PATH-TEXT PHASE-EQ if d PATH-END then
    p PHASE-BOOL-TEXT PHASE-EQ if d BOOL-END then
@@ -2470,7 +2626,7 @@ private
 : STEP ( XML:reader ^doc -- XML:reader bool )
    {: d:^ :}
    XML:NEXT {: k:XML:kind :}
-   XML:RAW drop OFF>N d DOC-OFFSET !
+   XML:RAW LEN>N d DOC-EVENT-LEN ! OFF>N d DOC-OFFSET !
    k MATCH XML:kind
       start OF d ON-START true ENDOF
       end OF d ON-END true ENDOF
@@ -2487,9 +2643,6 @@ private
 
 \ RESOLVE: every name the document gives resolves to its record, or the
 \ document is rejected at the element that holds the name.
-: TYPE-ELEMENT$ ( ^entity-type -- str )
-   ENTITY-TYPE-COMPLEX @ if s" ComplexType" exit then s" EntityType" ;
-
 \ Opens the text at the type T with its `BaseType`.
 : BASE-PLACE ( ^doc ^entity-type -- )
    {: d:^ t:^ :}
@@ -3848,14 +4001,82 @@ private
    d RESOLVE-RESTRICTIONS
    d RESOLVE-TERMS ;
 
-: PARSE ( ^doc str -- )
-   {: d:^ src:str :}
-   src d DOC-SOURCE !
-   d DOC-NAMES @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW d DOC-SCRATCH !
-   d 16 MAP-NEW
-   d DOC-CURSOR @ HEAP:ALLOCATOR src XML:INIT
+: PARSE ( XML:reader ^doc -- )
+   {: d:^ :}
    d EVENTS XML:CLOSE
    d RESOLVE ;
+
+\ Drops the window's bytes before the last event, counted and hashed, once they
+\ are as many as those after them: each move copies fewer bytes than were read
+\ since the last.
+: AHEAD-TRIM ( ^doc -- )
+   {: d:^ :}
+   d DOC-OFFSET @ {: at:n :}
+   d at d WINDOW-END WINDOW-PART {: s:str :}
+   at d DOC-WINDOW-AT @ - s STR:LEN < if exit then
+   d LINES-OF
+   d at COUNT-TO
+   d at HASH-TO
+   d DOC-AHEAD @ {: v:^ :}
+   s STR:DATA v VEC:BYTES STR:DATA s STR:LEN BYTE-COPY
+   v s STR:LEN VEC:RESIZE-N
+   v VEC:BYTES d DOC-WINDOW !
+   at d DOC-WINDOW-AT ! ;
+
+\ The fill's next bytes, at most ROOM, onto the window; none once it has ended.
+: PULL ( ^doc n -- str )
+   {: d:^ room:n :}
+   d WINDOW-END {: end:n :}
+   d DOC-SUPPLY @ SUPPLY-OPEN SUPPLY-EQ 0= if d end end WINDOW-PART exit then
+   d AHEAD-TRIM
+   SUPPLY-BROKEN d DOC-SUPPLY !
+   d DOC-AHEAD @ {: v:^ :}
+   d DOC-FILL-CTX @ v room VEC:EXTEND-N d DOC-FILL @ execute {: got:n :}
+   got 0 < got room > or if XML:E-RANGE throw then
+   got 0= if SUPPLY-ENDED else SUPPLY-OPEN then d DOC-SUPPLY !
+   v d DOC-WINDOW @ STR:LEN got + VEC:RESIZE-N
+   v VEC:BYTES d DOC-WINDOW !
+   d end end got + WINDOW-PART ;
+
+\ The XML reader's fill.
+: SUPPLIED ( ^n SPAN:span<u8> -- n )
+   {: ctx:^ out :}
+   ctx CTX>DOC out SPAN:LEN PULL {: s:str :}
+   s out SPAN:COPY
+   s STR:LEN ;
+
+\ The most bytes one step of REACHES? asks the fill for.
+4096 constant PIECE
+
+\ Whether the document goes on to the offset TO, the fill asked for more; the
+\ bytes before FROM count as passed, so a long content is never held whole.
+: REACHES? ( ^doc n n -- bool )
+   {: d:^ from:n to:n :}
+   begin d WINDOW-END to < while
+      d WINDOW-END from min d DOC-OFFSET !
+      d PIECE PULL STR:LEN 0= if false exit then
+   repeat true ;
+
+\ Whether the repeat's content, read to the last event's end, goes on as the
+\ first's does to its end tag.
+: GOES-ON? ( ^doc -- bool )
+   {: d:^ :}
+   d DOC-FIRST-BODY @ {: b:^ :}
+   d DOC-BODY-START @ b BODY-LEN @ + {: end:n :}
+   end d DOC-OFFSET @ d DOC-EVENT-LEN @ + < if false exit then
+   d end end 2 + REACHES? 0= if false exit then
+   d end BODY-CLOSE b BODY-SHA @ STR:= 0= if false exit then
+   d end end 2 + WINDOW-PART s" </" STR:= ;
+
+\ CODE, thrown while the document was read: a fault of the document inside a
+\ repeat that differs from its first is the difference. E-ENCODING may be of
+\ bytes past the repeat, and a `broken` fill's code is its own.
+: REPEAT-FAULT ( ^doc n -- )
+   {: d:^ code:n :}
+   d DOC-PHASE @ PHASE-REPEATED PHASE-EQ 0= if exit then
+   code XML:INPUT-FAULT? 0= code XML:E-ENCODING = or if exit then
+   d DOC-SUPPLY @ SUPPLY-BROKEN SUPPLY-EQ if exit then
+   d GOES-ON? 0= if d REPEAT-DIFFERS then ;
 
 \ The types from T up that declare properties, collected in BUF, a cell per
 \ base type and T, so the callback runs over them from the top down.
@@ -4093,21 +4314,61 @@ private
 : ANY-FIXED? ( nullable<property> -- bool )
    false swap [: PROPERTY-FIXED @ or ;] WALK-PROPERTIES ;
 
-public
+: SCRATCH-NEW ( ^doc -- )
+   {: d:^ :}
+   d DOC-NAMES @ ARENA:ALLOCATOR {: al:^ :}
+   al [type] XML:cursor ALLOC:NEW d DOC-CURSOR !
+   al 0 [type] u8 VEC:NEW d DOC-SCRATCH !
+   al 0 [type] u8 VEC:NEW d DOC-AHEAD !
+   SUPPLY-ENDED d DOC-SUPPLY !
+   al 0 [type] text-line VEC:NEW d DOC-LINES !
+   al 0 [type] n VEC:NEW d DOC-UNPLACED !
+   1 d DOC-LINE-NUMBER !
+   d DOC-NAMES @ SHA256-CTX-BYTES SHA-BYTES + ARENA:ALLOC drop d DOC-SHA !
+   d 16 MAP-NEW ;
 
-: METADATA ( ^ARENA:arena str -- ^metadata )
-   {: arena:^ src:str :}
+\ A document not yet read, its scratch in `names`, which MODEL-READ releases.
+: DOC-NEW ( ^ARENA:arena -- ^doc )
+   {: arena:^ :}
    arena DOCS-NEW {: d:^ :}
    arena MODELS-NEW d DOC-MODEL !
    arena d DOC-ARENA !
    ARENA:NEW d DOC-NAMES !
-   d DOC-NAMES @ ARENA:ALLOCATOR [type] XML:cursor ALLOC:NEW d DOC-CURSOR !
-   [: d src PARSE ;] catch {: code:n :}
+   [: d SCRATCH-NEW ;] catch {: code:n :}
+   code 0<> if d DOC-NAMES @ ARENA:RELEASE code throw then
+   d ;
+
+\ The model of D, read with the code CODE, its scratch released.
+: MODEL-READ ( ^doc n -- ^metadata )
+   {: d:^ code:n :}
+   [: d code REPEAT-FAULT ;] catch {: differs:n :}
    d DOC-CURSOR @ XML:DISPOSE
    d DOC-NAMES @ ARENA:RELEASE
+   differs 0<> if differs throw then
    code 0<> if code throw then
    d DOC-TYPES @ d DOC-MODEL @ METADATA-TYPES !
    d DOC-MODEL @ ;
+
+public
+
+: METADATA ( ^ARENA:arena str -- ^metadata )
+   {: arena:^ src:str :}
+   arena DOC-NEW {: d:^ :}
+   src d DOC-WINDOW !
+   [: d DOC-CURSOR @ HEAP:ALLOCATOR src XML:INIT d PARSE ;] catch
+   d swap MODEL-READ ;
+
+\ METADATA of the document the fill gives, called with ctx as XML:INIT-INPUT
+\ calls it.
+: METADATA-INPUT ( ^ARENA:arena ^n [ ^n SPAN:span<u8> -- n ] -- ^metadata )
+   {: arena:^ ctx:^ fill :}
+   arena DOC-NEW {: d:^ :}
+   ctx d DOC-FILL-CTX !
+   fill d DOC-FILL !
+   SUPPLY-OPEN d DOC-SUPPLY !
+   [: d DOC-CURSOR @ HEAP:ALLOCATOR d DOC>CTX [: SUPPLIED ;] XML:INIT-INPUT
+      d PARSE ;] catch
+   d swap MODEL-READ ;
 
 : ENTITY-SET ( ^metadata str -- nullable<entity-set> ) INDEXED-SET ;
 

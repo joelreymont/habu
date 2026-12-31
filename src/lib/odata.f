@@ -4,7 +4,12 @@
 \ responses read by that model, its $batch requests written and their
 \ responses read.
 \ METADATA reads the document once and resolves every name it gives to the
-\ record it names, so the accessors answer without checking. The version comes
+\ record it names, so the accessors answer without checking. METADATA-INPUT
+\ does the same for a document its fill gives, a quotation called with ctx and
+\ a span as XML:INIT-INPUT calls it: it writes bytes into the span and answers
+\ their count, 0 at the document's end; a count below 0 or past the span is
+\ XML:E-RANGE, and a throw of the fill passes on. Below, METADATA is either
+\ word. The version comes
 \ from the Edmx namespace: V2 takes the CSDL 1.0, 1.1 and 2.0 namespaces, V4
 \ Edmx Version 4.0 and 4.01; V3 is rejected. Complex types are kept as types
 \ no set names; a singleton is read past but for its name and type, a V4
@@ -59,7 +64,11 @@
 \ parameter's type that resolve to nothing load, and OPERATION finds nothing
 \ by them; a parameter of a type the document does not declare loads, and
 \ CALL-ARGS and CALL-BODY reject any value for it. A body the XML reader rejects
-\ throws the reader's code with its text. A rejected JSON response is
+\ throws the reader's code with its text, where METADATA-INPUT's found token
+\ may end early in `...`, as an input reader's does when the bytes given so far
+\ end in the token. In a document declared US-ASCII, METADATA rejects a byte
+\ above 127 before any other fault, METADATA-INPUT the fault it reads first.
+\ A rejected JSON response is
 \ E-RESPONSE with text of the same form, L:C counted in the text JSON:PARSE
 \ was given.
 \ No count, size or depth is limited but by memory, a count past 18 digits
@@ -340,14 +349,17 @@
 \ or a value holding CR, LF or NUL is E-RESPONSE, L:C counted in the head.
 \ STORAGE CLASS. CALLER-OWNED: the model lives in the arena METADATA is given
 \ and is freed with it; a rejection leaves partial records there until the
-\ caller resets or releases it. METADATA's scratch, as large as the document,
-\ its table of names and its XML reader are freed before it returns on every
-\ path. EACH-PROPERTY's and EACH-NAVIGATION's scratch, a cell for the type and
+\ caller resets or releases it. METADATA's scratch, its table of names and its
+\ XML reader are freed before it returns on every path. Of the document they
+\ hold only names and places; METADATA-INPUT holds the bytes the fill has
+\ given from about the last tag or text on, twice, and never the whole
+\ document. EACH-PROPERTY's and EACH-NAVIGATION's scratch, a cell for the type and
 \ each base type, and NAVIGATION-TARGET's, two cells, are freed before they
 \ return on every path, the callback's throw included. The model also holds,
 \ in the caller's arena, an index of the names of its sets and members, at
 \ most 16 cells for each set and member and 9 more, and a map of navigation
-\ targets sized once by its bindings and association set Ends, and for each
+\ targets sized once by its bindings and association set Ends, the 32-byte
+\ SHA-256 of each type's and set's content, and for each
 \ operation a complex type record no Schema declares, which owns its
 \ parameters' property records, and a V2 import's sap:action-for text;
 \ ACTION-FOR, ENTITY-TYPE-NAME$ and TOKENED? take no scratch. The model is

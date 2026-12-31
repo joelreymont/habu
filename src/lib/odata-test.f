@@ -1,6 +1,9 @@
 \ odata-test.f - ODATA over the hand-written documents and responses in
-\ test/fixtures/odata/: each model printed as one canonical text and compared
-\ with the expected text beside it; a V2 and a V4 page and record of the same
+\ test/fixtures/odata/: every document read by METADATA read the same, model or
+\ rejection, by METADATA-INPUT from pieces of 1, 7 and 4096 bytes and of drawn
+\ sizes, whose fill's throws pass on and leave nothing held; each model
+\ printed as one canonical text and compared with the expected text beside it;
+\ a V2 and a V4 page and record of the same
 \ records written plain and compared with one expected text, the V4 page
 \ also in 4.01's spelling; a binding to a singleton leading to no set; each
 \ corrupted copy rejected with its reason text, two with document text cut, a
@@ -26,7 +29,8 @@
 \ NonInsertableProperties what they name, a set with neither leaving each
 \ property its own, and with no set a property ruled out by its set's
 \ terms alone settable and one ruled out by its own sap: attribute or
-\ Core terms not; a type and its set each declared twice read as one; the
+\ Core terms not; a type and its set each declared twice read as one, and
+\ a repeat one byte off, cut or malformed in its content rejected; the
 \ records of expanded navigations given in order, or rejected with
 \ COPY-ENTITY's texts; records' key objects, read back by KEY, or rejected; V2 date-time texts written and
 \ read back, zoned ones read as UTC, and ones out of range or malformed read
@@ -91,6 +95,9 @@ require src/lib/property.f
 require src/lib/xml/scalar.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/span.f
+require src/lib/ffi-abi.f
+require src/lib/test/mapped.f
 require src/lib/json.f
 require src/lib/xml.f
 require src/lib/vector.f
@@ -177,9 +184,75 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    path dst CAP FS:READ-ALL {: got:n :}
    dst got >str ;
 
+\ METADATA-INPUT beside METADATA: PIECES gives the text TEXT-AT, TEXT-LEN in
+\ pieces of at most MOST bytes, or of 1 to 64 drawn when MOST is 0, and throws
+\ THROWN once THROW-AT bytes are given.
+PTR-VARIABLE TEXT-AT
+variable TEXT-LEN
+variable GIVEN
+variable MOST
+variable THROW-AT
+variable THROWN
+$7FFFFFFFFFFFFFFF constant NEVER
+TYPED-VARIABLE WHOLE ^VEC:vector<u8>   \ TEST-MAIN makes and deletes these two
+TYPED-VARIABLE PIECED ^VEC:vector<u8>
+
+: PIECES ( ^n SPAN:span<u8> -- n )
+   {: given:^ out :}
+   given @ THROW-AT @ >= if THROWN @ throw then
+   MOST @ 0= if 64 PROP:RND% 1+ else MOST @ then
+   TEXT-LEN @ given @ - min out SPAN:LEN min {: count:n :}
+   TEXT-AT @ given @ + count >str out SPAN:COPY
+   count given +!
+   count ;
+
+: BY-PIECES ( ^ARENA:arena str n -- ^ODATA:metadata )
+   {: a:^ src:str most:n :}
+   src STR:DATA TEXT-AT !  src STR:LEN TEXT-LEN !
+   most MOST !  0 GIVEN !
+   a GIVEN [: PIECES ;] ODATA:METADATA-INPUT ;
+
+\ The sets of the model Q gives, or its code and reason text, into V; DESC and
+\ SET stay as they were.
+: OUTCOME ( ^VEC:vector<u8> [ ^ARENA:arena -- ^ODATA:metadata ] -- )
+   {: v:^ q :}
+   v 0 VEC:RESIZE
+   DESC-LEN @ {: from:n :}
+   SET @ {: set:^ :}
+   ARENA:NEW {: a:^ :}
+   [: a q execute [: SHOW-SET ;] ODATA:EACH-ENTITY-SET ;] catch {: code:n :}
+   code 0= if DESC from + DESC-LEN @ from - >str v VEC:APPEND
+   else
+      code FMT:INT$ v VEC:APPEND  s"  " v VEC:APPEND
+      code REASON:TEXT$ v VEC:APPEND  REASON:RELEASE
+   then
+   from DESC-LEN !  set SET !
+   a ARENA:RELEASE ;
+
+: SAME-IN-PIECES ( str n -- )
+   {: src:str most:n :}
+   PIECED @ [: src most BY-PIECES ;] OUTCOME
+   PIECED @ VEC:BYTES WHOLE @ VEC:BYTES T$= ;
+
+\ METADATA-INPUT reads the document SOURCE as METADATA does, however it is cut.
+: SAME-BY-FILL ( str -- )
+   {: src:str :}
+   NEVER THROW-AT !
+   WHOLE @ [: src ODATA:METADATA ;] OUTCOME
+   src 1 SAME-IN-PIECES
+   src 7 SAME-IN-PIECES
+   src 4096 SAME-IN-PIECES
+   src 0 SAME-IN-PIECES ;
+
+\ METADATA's model of a document METADATA-INPUT reads the same.
+: MODEL-OF ( ^ARENA:arena str -- ^ODATA:metadata )
+   {: a:^ src:str :}
+   src SAME-BY-FILL
+   a src ODATA:METADATA ;
+
 : MODEL ( ^ARENA:arena str -- ^ODATA:metadata )
    {: a:^ path:str :}
-   a path SRC READ ODATA:METADATA ;
+   a path SRC READ MODEL-OF ;
 
 : TEST-V2 ( -- )
    0 DESC-LEN !
@@ -209,7 +282,7 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    {: src:str text:str :}
    0 DESC-LEN !
    ARENA:NEW {: a:^ :}
-   a src ODATA:METADATA [: SHOW-SET ;] ODATA:EACH-ENTITY-SET
+   a src MODEL-OF [: SHOW-SET ;] ODATA:EACH-ENTITY-SET
    DESC$ text T$=
    a ARENA:RELEASE ;
 
@@ -245,6 +318,7 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
 \ The document SOURCE is rejected with CODE and TEXT.
 : SOURCE-REJECTS ( str str n -- )
    {: src:str text:str code:n :}
+   src SAME-BY-FILL
    ARENA:NEW {: a:^ :}
    [: a src ODATA:METADATA drop ;] code TTHROWSQ
    code REASON:TEXT$ text T$=
@@ -403,6 +477,123 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
       some OF ENDOF
    ;MATCH ODATA:ENTITY-TYPE
    ODATA:SAP-DATA$ s" value-list" ODATA:TYPE-ANNOTATION$ TTRUE s" true" T$=
+   a ARENA:RELEASE ;
+
+TYPED-VARIABLE DOC ^VEC:vector<u8>   \ TEST-MAIN makes and deletes it
+TYPED-VARIABLE AFTER ^VEC:vector<u8>   \ and this one
+: DOC+ ( str -- ) DOC @ VEC:APPEND ;
+: PADDING ( n -- ) 0 ?do s" <!-- pad -->" DOC+ loop ;
+
+: REST-V4$ ( -- str )
+   s\" \n<EntityContainer Name=\qC\q><EntitySet Name=\qTs\q EntityType=\qN.T\q/></EntityContainer>\n</Schema>\n</e:DataServices>\n</e:Edmx>\n" ;
+
+\ Line 4 declares the type T, N comments in its content, and line 5 is START,
+\ the comments and AFTER.
+: REPEATED$ ( str str n -- str )
+   {: start:str after:str n:n :}
+   DOC @ 0 VEC:RESIZE
+   s\" <e:Edmx Version=\q4.0\q xmlns:e=\qhttp://docs.oasis-open.org/odata/ns/edmx\q>\n<e:DataServices>\n<Schema Namespace=\qN\q xmlns=\qhttp://docs.oasis-open.org/odata/ns/edm\q>\n<EntityType Name=\qT\q xmlns:p=\qu\q><p:X/>" DOC+
+   n PADDING
+   s\" <Key><PropertyRef Name=\qP\q/></Key><Property Name=\qP\q Type=\qEdm.String\q Nullable=\qfalse\q/></EntityType>\n" DOC+
+   start DOC+  n PADDING  after DOC+
+   DOC @ VEC:BYTES ;
+
+: START$ ( -- str ) s\" <EntityType Name=\qT\q xmlns:p=\qu\q><p:X/>" ;
+: CONTENT$ ( -- str )
+   s\" <Key><PropertyRef Name=\qP\q/></Key><Property Name=\qP\q Type=\qEdm.String\q Nullable=\qfalse\q/>" ;
+
+\ The type's content repeated byte for byte, its end and the document's rest.
+: AGAIN$ ( -- str )
+   AFTER @ 0 VEC:RESIZE
+   CONTENT$ AFTER @ VEC:APPEND  s" </EntityType>" AFTER @ VEC:APPEND
+   REST-V4$ AFTER @ VEC:APPEND
+   AFTER @ VEC:BYTES ;
+
+: DIFFERS ( str str n -- )
+   REPEATED$
+   s" 5:1: expected the repeated `EntityType` `T` to repeat its first declaration, found a different body; make the two the same or remove one"
+   ODATA:E-METADATA SOURCE-REJECTS ;
+
+\ A content of N comments: the same bytes read as one type; other bytes, a cut
+\ or a fault in the content or after a same content is a different body.
+: REPEATS ( n -- )
+   {: n:n :}
+   START$ AGAIN$ n REPEATED$
+   s\" set Ts\n type\n key P\n property P Edm.String not-null\n" SOURCE-DESCRIBES
+   START$ s\" <Key><PropertyRef Name=\qP\q/></Key><Property Name=\qP\q Type=\qEdm.String\q Nullable=\qfalse\q /></EntityType>" n DIFFERS
+   START$ s\" <Key><PropertyRef Name=\qP\q/></Key><Property Name=\qP\q Type=\qEdm.Stream\q Nullable=\qfalse\q/></EntityType>" n DIFFERS
+   s\" <EntityType Name=\qT\q/>" s" " n DIFFERS
+   START$ s\" <Key><Prop" n DIFFERS
+   START$ CONTENT$ n DIFFERS
+   START$ s\" <Key><PropertyRef Name=P/></Key></EntityType>" n DIFFERS
+   s\" <EntityType Name=\qT\q><p:Y/>" AGAIN$ n DIFFERS ;
+
+\ A fault past the same content is the document's, and so is a prefix the
+\ first's start tag binds and the repeat's does not.
+: REPEAT-FAULTS ( -- )
+   START$ s\" <Key><PropertyRef Name=\qP\q/></Key><Property Name=\qP\q Type=\qEdm.String\q Nullable=\qfalse\q/></EntityTypo>" 0 REPEATED$
+   s" 5:131: expected `</EntityType>`, found `EntityTypo`; close elements in the reverse of the order they were opened"
+   XML:E-MALFORMED SOURCE-REJECTS
+   s\" <EntityType Name=\qT\q><p:X/>" AGAIN$ 0 REPEATED$
+   s" 5:23: expected a prefix an `xmlns:` declaration binds in scope, found `p:X`; declare it with `xmlns:` on this element or an enclosing one"
+   XML:E-NAMESPACE SOURCE-REJECTS ;
+
+: TEST-REPEATED-CONTENT ( -- )
+   0 REPEATS  1000 REPEATS  REPEAT-FAULTS ;
+
+\ A byte order mark counts on line 1, and a DOCTYPE's lines count.
+: TEST-PROLOG-PLACE ( -- )
+   s\" \xEF\xBB\xBF<x/>"
+   s" 1:4: expected `edmx:Edmx` in the EDMX namespace of OData V2 or V4, found `x` in no namespace; make the root element `edmx:Edmx` in that namespace"
+   ODATA:E-METADATA SOURCE-REJECTS
+   s\" <?xml version=\q1.0\q?>\n<!-- a\nb -->\n<!DOCTYPE x\n SYSTEM\n \qa\nb\q>\n\n  <x/>"
+   s" 9:3: expected `edmx:Edmx` in the EDMX namespace of OData V2 or V4, found `x` in no namespace; make the root element `edmx:Edmx` in that namespace"
+   ODATA:E-METADATA SOURCE-REJECTS ;
+
+\ A fill's throw at each byte of a document that repeats a type passes on,
+\ an XML code of its own too, and nothing stays held.
+: THROW-EACH ( str n -- )
+   {: src:str code:n :}
+   code THROWN !
+   src STR:LEN 1+ 0 ?do
+      i THROW-AT !
+      ARENA:NEW {: a:^ :}
+      [: a src 7 BY-PIECES drop ;] code TTHROWSQ
+      a ARENA:RELEASE
+   loop ;
+
+: THROWS ( -- )
+   START$ AGAIN$ 0 REPEATED$ {: src:str :}
+   src -9299 THROW-EACH
+   src XML:E-TRUNCATED THROW-EACH ;
+
+32 constant LEAST-BLOCK
+HB-TARGET-LINUX? [if]
+PROCESS-SYMBOLS
+FUNCTION: MALLINFO mallinfo2 ( ^u8 -- ) 80 STRUCT-RESULT ;FUNCTION
+10 TYPED-BUFFER INFO n
+\ The heap's bytes in use, in mapped blocks and in the others, some freed into
+\ malloc's thread cache among them: a round of throws may add those, but a
+\ block lost by each throw adds LEAST-BLOCK at least a throw.
+: HEAP-HELD ( -- n )
+   0 INFO BYTE-VIEW MALLINFO  4 INFO @ 7 INFO @ + ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: HEAP-HELD ( -- n ) 0 ;
+[then]
+
+: TEST-FILL-THROWS ( -- )
+   THROWS
+   s" a fill's throws leave no mapping" T-LABEL
+   [: THROWS ;] MAPPED:RELEASED? TTRUE
+   s" and no heap" T-LABEL
+   HEAP-HELD {: held:n :}
+   THROWS
+   HEAP-HELD held - DOC @ VEC:COUNT 2 * LEAST-BLOCK * < TTRUE
+   T-LABEL-CLEAR
+   ARENA:NEW {: a:^ :}
+   [: a GIVEN [: nip SPAN:LEN 1+ ;] ODATA:METADATA-INPUT drop ;]
+   XML:E-RANGE TTHROWSQ
    a ARENA:RELEASE ;
 
 \ A constant annotation whose term is named like a restriction is kept.
@@ -1515,7 +1706,7 @@ variable PARTS
    {: a:^ :}
    a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW DRAWN !
    a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW DECODED !
-   a PARTS-V4$ ODATA:METADATA 2 KEY-MODELS !
+   a PARTS-V4$ MODEL-OF 2 KEY-MODELS !
    STRING-KEY-CASES STRING-KEY-RUN PROP-CONFIG:COUNT !
    PROP:DEFAULT-SEED STRING-KEY-RUN PROP-CONFIG:SEED !
    s" string keys read back" T-LABEL
@@ -1650,7 +1841,7 @@ variable PARTS
 
 : TEST-TIME-OF-DAY ( -- )
    ARENA:NEW {: a:^ :}
-   a CLOCKED-V2$ ODATA:METADATA {: m:^ :}
+   a CLOCKED-V2$ MODEL-OF {: m:^ :}
    a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
    m v s\" \"PT10H29M27S\"" s\" \"10:29:27\"" TIME-READS
    m v s\" \"PT0S\"" s\" \"00:00:00\"" TIME-READS
@@ -1746,8 +1937,8 @@ variable PARTS
 
 : TEST-COPY-KEY ( -- )
    ARENA:NEW {: a:^ :}
-   a KEYED-V2$ ODATA:METADATA V2-KEY-OBJECTS
-   a TIME-KEYED-V2$ ODATA:METADATA {: tm:^ :}
+   a KEYED-V2$ MODEL-OF V2-KEY-OBJECTS
+   a TIME-KEYED-V2$ MODEL-OF {: tm:^ :}
    tm s\" {\"At\":\"PT10H29M27S\"}" KEY-OBJECT$ s\" {\"At\":\"10:29:27\"}" T$=
    tm s\" {\"At\":\"PT24H\"}" KEY-OBJECT$ s\" {\"At\":\"24:00:00\"}" T$=
    tm s\" {\"At\":\"PT25H\"}"
@@ -1756,7 +1947,7 @@ variable PARTS
    tm s\" {\"At\":\"PT0 H  M  S\"}"
    s\" 1:7: expected PThhHmmMssS for member `At` of type Edm.Time, found `\"PT0 H  M  S\"`; write the value as a duration of 24 hours at most, such as PT10H29M27S"
    KEY-REJECTS
-   a KEYED-V4$ ODATA:METADATA
+   a KEYED-V4$ MODEL-OF
    s\" {\"Name\":\"x\",\"Id\":42}" KEY-OBJECT$
    s\" {\"Id\":\"42\",\"Name\":\"x\"}" T$=
    a ARENA:RELEASE ;
@@ -2489,7 +2680,7 @@ variable PARTS
 
 : TEST-TYPE-FACTS ( -- )
    ARENA:NEW {: a:^ :}
-   a TOKENED-V2$ ODATA:METADATA {: m:^ :}
+   a TOKENED-V2$ MODEL-OF {: m:^ :}
    m s" Orders" SET-TYPE ODATA:ENTITY-TYPE-NAME$ s" Order" T$=
    m s" Rushes" SET-TYPE ODATA:ENTITY-TYPE-NAME$ s" Rush" T$=
    m s" Orders" SET-TYPE ODATA:TOKENED? TTRUE
@@ -2749,6 +2940,10 @@ variable PARTS
    T-RESET
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW OUT !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW LINK !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW WHOLE !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PIECED !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW DOC !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW AFTER !
    TEST-V2
    TEST-V4
    TEST-EXPAND
@@ -2757,6 +2952,9 @@ variable PARTS
    TEST-SINGLETON-TARGET
    TEST-REJECTIONS
    TEST-REPEATED-TYPE
+   TEST-REPEATED-CONTENT
+   TEST-PROLOG-PLACE
+   TEST-FILL-THROWS
    TEST-CONSTANT-RESTRICTION
    TEST-VALUELESS-TERM
    TEST-SETTABLE
@@ -2807,6 +3005,10 @@ variable PARTS
    TEST-OTHER-VALUE
    OUT @ VEC:DELETE
    LINK @ VEC:DELETE
+   WHOLE @ VEC:DELETE
+   PIECED @ VEC:DELETE
+   DOC @ VEC:DELETE
+   AFTER @ VEC:DELETE
    T-REPORT
    s" odata-test: ok" type cr ;
 
