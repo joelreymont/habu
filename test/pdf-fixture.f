@@ -401,6 +401,30 @@ public
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
    16 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 16 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+\ A single image appears directly and through a nested form alias.
+\ Width is indirect; the stream contains real sample bytes.
+public
+: IMAGE-DOCUMENT ( n n bool n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: w:n h:n mask:bool repeat:n a:^ :}
+   a ARENA:ALLOCATOR {: al:^ :}
+   al VEC:NEW-BYTES {: v:^ :}
+   al 16 [type] n VEC:NEW-N {: offsets:^ :}
+   al VEC:NEW-BYTES {: ops:^ :}
+   repeat 0 ?do s" q 2 0 0 3 11 17 cm /Im Do Q /Fm Do " ops +$ loop
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Im 8 0 R /Fm 10 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
+   ops VEC:BYTES 4 1 v offsets a CONTENT+
+   7 v offsets OBJ+ w v NUMBER+ S\" \nendobj\n" v +$
+   8 v offsets OBJ+ s" << /Type /XObject /Subtype /Image /Width 7 0 R /Height " v +$ h v NUMBER+
+   mask if s"  /ImageMask true /BitsPerComponent 1" v +$ w 7 + 8 / h * else
+      s"  /ColorSpace /DeviceRGB /BitsPerComponent 8" v +$ w h * 3 * then {: size:n :}
+   s"  /Length " v +$ size v NUMBER+ S\"  >>\nstream\n" v +$
+   size 0 ?do 0 v VEC:PUSH c! loop S\" \nendstream\nendobj\n" v +$
+   s" /Matrix [4 0 0 5 23 29] /Resources << /XObject << /A 8 0 R >> >>"
+   s" /A Do" 10 1 v offsets a FORM+
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   16 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 16 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 private
 : RECT+ ( n n n n ^VEC:vector<u8> -- )
    {: x0:n y0:n x1:n y1:n v:^ :}

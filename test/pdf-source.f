@@ -787,11 +787,42 @@ EXPORT PDF-TEXT:PAGE-IN
    body VEC:BYTES s" " 0 1 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
    a ARENA:ALLOCATOR [type] n ALLOC:NEW {: seen:^ :} 0 seen !
    ix [: ix swap [: drop FONT-ID ;] [: drop 2drop 0.0 ;]
-      [: drop drop 2drop 1 seen +! ;] work PAGE-IN ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
+      [: drop drop 2drop 1 seen +! ;] [: 2drop PDF:E-SYNTAX throw ;] work PAGE-IN ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
    seen @ count <> if PDF:E-SYNTAX throw then work ARENA:PEAK ;
 : PAINT-LIFETIME? ( -- bool )
    ARENA:NEW {: a:^ :} ARENA:NEW {: work:^ :} ARENA:NEW {: large:^ :}
    [: 100 a work PAINT-LIFETIME dup 65536 <= swap 10000 a large PAINT-LIFETIME = and ;]
+   [: large ARENA:RELEASE work ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+
+\ Images are borrowed from the index, not decoded or retained per paint.
+: IMAGE-CHECK ( PDF-TEXT:image PDF-GRAPHICS:matrix n n bool ^n ^str -- )
+   {: info:PDF-TEXT:image m:PDF-GRAPHICS:matrix w:n h:n mask:bool seen:^ first:^ :}
+   info PDF--TEXT-IMAGE:UNMAKE {: ref:PDF:reference dict:str width:n height:n stencil:bool :}
+   ref PDF-REFERENCE:UNMAKE {: id:n generation:n :}
+   id 8 <> generation 0<> or w width <> or h height <> or mask stencil xor or if PDF:E-SYNTAX throw then
+   seen @ 0= if dict first ! else dict STR:DATA first @ STR:DATA <> if PDF:E-SYNTAX throw then then
+   m PDF--GRAPHICS-MATRIX:UNMAKE {: a:r b:r c:r d:r e:r f:r :}
+   b f0= c f0= and 0= if PDF:E-SYNTAX throw then
+   seen @ 2 mod 0= if
+      a 2.0 f= d 3.0 f= and e 11.0 f= and f 17.0 f= and
+   else
+      a 4.0 f= d 5.0 f= and e 23.0 f= and f 29.0 f= and
+   then 0= if PDF:E-SYNTAX throw then 1 seen +! ;
+: IMAGES ( n n bool n ^ARENA:arena ^ARENA:arena -- n )
+   {: width:n height:n mask:bool count:n a:^ work:^ :}
+   width height mask count a PDF-FIXTURE:IMAGE-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: seen:^ :} 0 seen !
+   a ARENA:ALLOCATOR [type] str ALLOC:NEW {: first:^ :}
+   ix [: ix swap [: drop FONT-ID ;] [: drop 2drop 0.0 ;]
+      [: drop drop 2drop ;] [: width height mask seen first IMAGE-CHECK ;] work PAGE-IN ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
+   seen @ count 2 * <> if PDF:E-SYNTAX throw then work ARENA:PEAK ;
+: IMAGE-GENERATE? ( -- bool )
+   ARENA:NEW {: a:^ :} ARENA:NEW {: work:^ :}
+   [: 1 24 PROP:BETWEEN 1 24 PROP:BETWEEN 0 1 PROP:BETWEEN 0<> 1 12 PROP:BETWEEN a work IMAGES 0 > ;]
+   [: work ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+: IMAGE-LIFETIME? ( -- bool )
+   ARENA:NEW {: a:^ :} ARENA:NEW {: work:^ :} ARENA:NEW {: large:^ :}
+   [: 17 19 false 100 a work IMAGES 17 19 false 2000 a large IMAGES = ;]
    [: large ARENA:RELEASE work ARENA:RELEASE a ARENA:RELEASE ;] finally ;
 
 : METRIC-CHECK ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> bool -- r )
@@ -978,6 +1009,7 @@ TYPED-VARIABLE GEOMETRY-BYTES str
    CONFIG [: CID-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: FORM-GENERATE? ;] PROP:CHECK TTRUE FORM-CYCLE? TTRUE
    CONFIG [: PAINT-GENERATE? ;] PROP:CHECK TTRUE FORM-PAINT? TTRUE PAINT-LIFETIME? TTRUE
+   CONFIG [: IMAGE-GENERATE? ;] PROP:CHECK TTRUE IMAGE-LIFETIME? TTRUE
    CONFIG [: METRIC-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: PAGE-GEOMETRY? ;] PROP:CHECK TTRUE
    CONFIG [: SHARED-FONT? ;] PROP:CHECK TTRUE 1000 false SHARED-FONT-CASE TTRUE

@@ -25,6 +25,14 @@ STRUCTURE text-state DERIVE addr
    FIELD rise r
    FIELD mode n
 ;STRUCTURE
+\ A borrowed image XObject description, independent of its encoded pixel bytes.
+STRUCTURE image DERIVE addr
+   FIELD ref PDF:reference
+   FIELD dictionary str
+   FIELD width n
+   FIELD height n
+   FIELD mask bool
+;STRUCTURE
 private
 STRUCTURE box DERIVE addr
    FIELD x0 r
@@ -32,17 +40,19 @@ STRUCTURE box DERIVE addr
    FIELD x1 r
    FIELD y1 r
 ;STRUCTURE
-STRUCTURE form OPAQUE DERIVE addr
+STRUCTURE xobject OPAQUE DERIVE addr
    FIELD scope str
    FIELD name str
    FIELD ref PDF:reference
    FIELD resources str
    FIELD transform PDF-GRAPHICS:matrix
    FIELD bounds box
+   FIELD image image
+   FIELD is-image bool
 ;STRUCTURE
 STRUCTURE page-state DERIVE addr
    FIELD owner ^ARENA:arena
-   FIELD forms ^VEC:vector<^form>
+   FIELD objects ^VEC:vector<^xobject>
    FIELD index ^PDF:index
    FIELD resources str
    FIELD ancestors ^VEC:vector<PDF:reference>
@@ -87,11 +97,11 @@ private
 : MAT ( ^PDF-CONTENT:operands -- PDF-GRAPHICS:matrix )
    {: o:^ :} o 6 COUNT=
    o 0 NUM o 1 NUM o 2 NUM o 3 NUM o 4 NUM o 5 NUM PDF--GRAPHICS-MATRIX:MAKE ;
-: NEW ( ^PDF:index str ^VEC:vector<PDF:reference> ^VEC:vector<^form> ^ARENA:arena ^ARENA:arena -- ^page-state )
-   {: ix:^ resources:str ancestors:^ forms:^ owner:^ a:^ :}
+: NEW ( ^PDF:index str ^VEC:vector<PDF:reference> ^VEC:vector<^xobject> ^ARENA:arena ^ARENA:arena -- ^page-state )
+   {: ix:^ resources:str ancestors:^ objects:^ owner:^ a:^ :}
    a ARENA:ALLOCATOR [type] page-state ALLOC:NEW {: s:^ :}
    ix s PAGE-STATE-INDEX ! resources s PAGE-STATE-RESOURCES ! ancestors s PAGE-STATE-ANCESTORS !
-   forms s PAGE-STATE-FORMS ! owner s PAGE-STATE-OWNER !
+   objects s PAGE-STATE-OBJECTS ! owner s PAGE-STATE-OWNER !
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW s PAGE-STATE-CURSOR !
    PDF-GRAPHICS:IDENTITY PDF-GRAPHICS:DEFAULT -1 0.0 0.0 0.0 1.0 0.0 0.0 0 PDF--TEXT-TEXT--STATE:MAKE s PAGE-STATE-GRAPHICS !
    PDF-GRAPHICS:IDENTITY s PAGE-STATE-TEXT-MATRIX ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-LINE-MATRIX !
@@ -169,38 +179,63 @@ private
    c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL {: x0:r y0:r x1:r y1:r :}
    x0 x1 f> y0 y1 f> or if PDF:E-SYNTAX throw then
    c PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then x0 y0 x1 y1 BOX-MAKE ;
-: FORM-CACHE ( str ^page-state -- ^form )
-   {: name:str s:^ :} s PAGE-STATE-FORMS @ {: forms:^ :}
+: IMAGE-SIDE ( str ^page-state -- n )
+   {: raw:str s:^ :} raw STR:LEN 0= if PDF:E-SYNTAX throw then
+   s PAGE-STATE-CURSOR @ {: c:^ :} s PAGE-STATE-INDEX @ raw c PDF:RESOLVE
+   c PDF:INTEGER dup 0= if PDF:E-SYNTAX throw then ;
+: IMAGE-MASK? ( str ^page-state -- bool )
+   {: raw:str s:^ :} raw STR:LEN 0= if false exit then
+   s PAGE-STATE-CURSOR @ {: c:^ :} s PAGE-STATE-INDEX @ raw c PDF:RESOLVE
+   c PDF:TOKEN drop dup s" true" STR:= if drop true exit then
+   s" false" STR:= 0= if PDF:E-SYNTAX throw then false ;
+: IMAGE-OF ( str PDF:reference ^page-state -- image )
+   {: raw:str ref:PDF:reference s:^ :}
+   s PAGE-STATE-INDEX @ {: ix:^ :} s PAGE-STATE-CURSOR @ {: c:^ :}
+   ix ref c PDF:OBJECT c PDF:VALUE {: dictionary:str :}
+   c PDF:TOKEN drop s" stream" STR:= 0= if PDF:E-SYNTAX throw then
+   raw s" /Width" s GET s IMAGE-SIDE {: w:n :}
+   raw s" /Height" s GET s IMAGE-SIDE {: h:n :}
+   raw s" /ImageMask" s GET s IMAGE-MASK? {: mask:bool :}
+   ref dictionary w h mask PDF--TEXT-IMAGE:MAKE ;
+: OBJECT-CACHE ( str ^page-state -- ^xobject )
+   {: name:str s:^ :} s PAGE-STATE-OBJECTS @ {: objects:^ :}
    s PAGE-STATE-RESOURCES @ {: scope:str :}
-   forms VEC:COUNT 0 ?do
-      forms i VEC:AT @ {: old:^ :}
-      old FORM-SCOPE @ scope STR:= old FORM-NAME @ name PDF:NAME= and if old unloop exit then
+   objects VEC:COUNT 0 ?do
+      objects i VEC:AT @ {: old:^ :}
+      old XOBJECT-SCOPE @ scope STR:= old XOBJECT-NAME @ name PDF:NAME= and if old unloop exit then
    loop
    scope s" /XObject" s GET name s GET {: raw:str :}
    raw STR:LEN 0= if PDF:E-REFERENCE throw then
-   raw s" /Subtype" s GET s" /Form" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
-   raw s" /BBox" s GET s BBOX {: bounds:box :}
-   raw s" /Resources" s GET dup STR:LEN 0= if drop scope then {: resources:str :}
-   raw s" /Matrix" s GET s FORM-MATRIX {: transform:PDF-GRAPHICS:matrix :}
+   raw s" /Subtype" s GET {: kind:str :}
    raw s PAGE-STATE-CURSOR @ PDF:REF-OF {: ref:PDF:reference :}
    s PAGE-STATE-OWNER @ {: a:^ :}
-   a ARENA:ALLOCATOR [type] form ALLOC:NEW {: row:^ :}
-   scope row FORM-SCOPE ! name a ARENA:COPY row FORM-NAME !
-   ref row FORM-REF ! resources row FORM-RESOURCES ! transform row FORM-TRANSFORM ! bounds row FORM-BOUNDS !
-   row forms VEC:PUSH ! row ;
-: FORM-SPEC ( ^PDF-CONTENT:operands ^page-state -- PDF:reference str PDF-GRAPHICS:matrix box )
+   a ARENA:ALLOCATOR [type] xobject ALLOC:NEW {: row:^ :}
+   scope row XOBJECT-SCOPE ! name a ARENA:COPY row XOBJECT-NAME !
+   ref row XOBJECT-REF !
+   kind s" /Image" PDF:NAME= if
+      raw ref s IMAGE-OF row XOBJECT-IMAGE ! true row XOBJECT-IS-IMAGE !
+   else
+      kind s" /Form" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
+      raw s" /BBox" s GET s BBOX row XOBJECT-BOUNDS !
+      raw s" /Resources" s GET dup STR:LEN 0= if drop scope then row XOBJECT-RESOURCES !
+      raw s" /Matrix" s GET s FORM-MATRIX row XOBJECT-TRANSFORM !
+      false row XOBJECT-IS-IMAGE !
+   then
+   row objects VEC:PUSH ! row ;
+: OBJECT-SPEC ( ^PDF-CONTENT:operands ^page-state -- ^xobject )
    {: o:^ s:^ :}
    o 1 COUNT= s PAGE-STATE-INSIDE @ if PDF:E-SYNTAX throw then
    o 0 PDF-CONTENT:OPERAND {: name:str kind:PDF:token-kind :}
-   kind KIND 2 <> if PDF:E-SYNTAX throw then
-   name s FORM-CACHE {: row:^ :} row FORM-REF @ {: ref:PDF:reference :}
+   kind KIND 2 <> if PDF:E-SYNTAX throw then name s OBJECT-CACHE ;
+: FORM-SPEC ( ^xobject ^page-state -- PDF:reference str PDF-GRAPHICS:matrix box )
+   {: row:^ s:^ :} row XOBJECT-REF @ {: ref:PDF:reference :}
    s PAGE-STATE-ANCESTORS @ {: path:^ :}
    path VEC:COUNT 0 ?do path i VEC:AT @ ref REF= if PDF:E-REFERENCE throw then loop
-   ref row FORM-RESOURCES @ row FORM-TRANSFORM @ row FORM-BOUNDS @ ;
+   ref row XOBJECT-RESOURCES @ row XOBJECT-TRANSFORM @ row XOBJECT-BOUNDS @ ;
 : FORM-IN ( ^page-state PDF:reference str PDF-GRAPHICS:matrix box [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] ^ARENA:arena -- )
    {: parent:^ ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box dispatch paint a:^ :}
    parent PAGE-STATE-INDEX @ {: ix:^ :}
-   ix resources parent PAGE-STATE-ANCESTORS @ parent PAGE-STATE-FORMS @ parent PAGE-STATE-OWNER @ a NEW {: s:^ :}
+   ix resources parent PAGE-STATE-ANCESTORS @ parent PAGE-STATE-OBJECTS @ parent PAGE-STATE-OWNER @ a NEW {: s:^ :}
    parent PAGE-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
    s PAGE-STATE-GRAPHICS {: g:^ :}
    g PDF--TEXT-TEXT--STATE:CTM @ transform PDF-GRAPHICS:PRODUCT g PDF--TEXT-TEXT--STATE:CTM !
@@ -210,15 +245,15 @@ private
    ctm bounds BOX-UNMAKE path style paint PDF-GRAPHICS:CLIP-BOX
    ix ref [: s dispatch execute ;] PDF-CONTENT:STREAM-OPERATORS s CHECK-END
    path style ctm 16 paint execute ;
- : WITH-FORM ( ^PDF-CONTENT:operands ^page-state [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
-   {: o:^ s:^ dispatch paint :}
-   o s FORM-SPEC {: ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box :}
+ : WITH-FORM ( ^xobject ^page-state [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
+   {: row:^ s:^ dispatch paint :}
+   row s FORM-SPEC {: ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box :}
    s PAGE-STATE-ANCESTORS @ {: path:^ :} path VEC:COUNT {: depth:n :}
    ref path VEC:PUSH ! ARENA:NEW {: tmp:^ :}
    [: s ref resources transform bounds dispatch paint tmp FORM-IN ;]
    [: tmp ARENA:RELEASE path depth VEC:RESIZE-N ;] finally ;
-: OP ( str ^PDF-CONTENT:operands ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
-   {: op:str o:^ s:^ resolve sink paint :}
+: OP ( str ^PDF-CONTENT:operands ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] -- )
+   {: op:str o:^ s:^ resolve sink paint images :}
    s PAGE-STATE-GRAPHICS {: g:^ :}
    op s" q" STR:= if o 0 COUNT= s SAVE s PAGE-STATE-PAINT-PATH @ g PDF--TEXT-TEXT--STATE:PAINT g PDF--TEXT-TEXT--STATE:CTM @ 8 paint execute exit then
    op s" Q" STR:= if o 0 COUNT= s RESTORE s PAGE-STATE-PAINT-PATH @ g PDF--TEXT-TEXT--STATE:PAINT g PDF--TEXT-TEXT--STATE:CTM @ 16 paint execute exit then
@@ -243,27 +278,32 @@ private
    op S\" \"" STR:= if s TEXT-OPEN? o 3 COUNT= o 0 NUM g PDF--TEXT-TEXT--STATE:WORD-SPACE ! o 1 NUM g PDF--TEXT-TEXT--STATE:CHAR-SPACE ! s NEXT-LINE o 2 s sink SHOW exit then
    \ Unknown external graphics states or form XObjects can affect text.
    \ Until resolved, report unsupported rather than lose their content.
-   op s" Do" STR:= if o s [: resolve sink paint recurse ;] paint WITH-FORM exit then
+   op s" Do" STR:= if o s OBJECT-SPEC {: row:^ :}
+      row XOBJECT-IS-IMAGE @ if row XOBJECT-IMAGE @ g PDF--TEXT-TEXT--STATE:CTM @ images execute
+      else row s [: resolve sink paint images recurse ;] paint WITH-FORM then exit then
    op s" gs" STR:= op s" d" STR:= or op s" CS" STR:= or op s" cs" STR:= or
    op s" SC" STR:= or op s" SCN" STR:= or op s" sc" STR:= or op s" scn" STR:= or op s" sh" STR:= or if PDF:E-STREAM-FORM throw then ;
 
  : IGNORE-PAINT ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ) drop drop 2drop ;
-: PAGE-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] ^ARENA:arena -- )
-   {: ix:^ p:^ resolve sink paint a:^ :}
+: PAGE-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] ^ARENA:arena -- )
+   {: ix:^ p:^ resolve sink paint images a:^ :}
    a ARENA:ALLOCATOR 0 [type] PDF:reference VEC:NEW {: path:^ :}
-   a ARENA:ALLOCATOR 0 [type] ^form VEC:NEW {: forms:^ :}
-   ix p PDF-PAGE:RESOURCES @ path forms a a NEW {: s:^ :}
-   ix p [: s resolve sink paint OP ;] PDF-CONTENT:OPERATORS-EACH s CHECK-END ;
+   a ARENA:ALLOCATOR 0 [type] ^xobject VEC:NEW {: objects:^ :}
+   ix p PDF-PAGE:RESOURCES @ path objects a a NEW {: s:^ :}
+   ix p [: s resolve sink paint images OP ;] PDF-CONTENT:OPERATORS-EACH s CHECK-END ;
 : TEXT-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] ^ARENA:arena -- )
-   {: ix:^ p:^ resolve sink a:^ :} ix p resolve sink [: IGNORE-PAINT ;] a PAGE-IN ;
+   {: ix:^ p:^ resolve sink a:^ :}
+   ix p resolve sink [: IGNORE-PAINT ;] [: 2drop PDF:E-STREAM-FORM throw ;] a PAGE-IN ;
 public
 \ Synchronous text and paint visitors share the current transform and
 \ save/restore state. Paint flags 8 and 16 mark graphics scope entry/exit.
 \ A font resolver maps a name and resource dictionary
 \ to a stable ID. The glyph sink returns advance before horizontal scaling.
+: PAGE-VISIT ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] -- )
+   {: ix:^ p:^ resolve sink paint images :} ARENA:NEW {: a:^ :}
+   [: ix p resolve sink paint images a PAGE-IN ;] [: a ARENA:RELEASE ;] finally ;
 : PAGE-EACH ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
-   {: ix:^ p:^ resolve sink paint :} ARENA:NEW {: a:^ :}
-   [: ix p resolve sink paint a PAGE-IN ;] [: a ARENA:RELEASE ;] finally ;
+   [: drop drop PDF:E-STREAM-FORM throw ;] PAGE-VISIT ;
 \ Text-only clients use the same interpreter without retaining paint events.
 : TEXT-EACH ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
    [: IGNORE-PAINT ;] PAGE-EACH ;

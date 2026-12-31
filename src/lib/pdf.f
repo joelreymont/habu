@@ -238,7 +238,9 @@ private
 : TEXT ( ^CURSOR:cursor -- str ) TOKEN drop ;
 : EXPECT ( ^CURSOR:cursor str -- )
    {: c:^ wanted:str :} c TEXT wanted STR:= 0= if E-SYNTAX throw then ;
+public
 : INTEGER ( ^CURSOR:cursor -- n ) TEXT UNSIGNED ;
+private
 : REF ( ^CURSOR:cursor -- reference )
    {: c:^ :} c INTEGER c INTEGER {: num:n gen:n :}
    gen 65535 > num 0= or if E-REFERENCE throw then
