@@ -9,6 +9,9 @@
 \ throws E-DECODE in fatal mode, leaving what was appended before, and in
 \ replacement mode writes U+FFFD; its action then gives back the bytes the
 \ Standard restores to its queue.
+\ A part of a text that is not the last stops the table where its bytes end,
+\ before a SENSE would find no byte, and answers what the next part goes on
+\ from.
 \ STORAGE CLASS. CALLER-OWNED: the decoder's record lives for one call.
 
 require src/lib/adt/option.f
@@ -241,5 +244,45 @@ FSM:DEFINE ISO-2022-JP ( ^jp-decoder ) jp-state ascii-byte
 
 : DECODE-ISO-2022-JP ( str ^VEC:vector<u8> bool -- )
    [type] jp-decoder [: JP-RUN ;] MEM:WITH-RECORD ;
+
+\ What the decoder keeps between two bytes, all zero before the first.
+STRUCTURE jp-kept
+   FIELD state jp-state
+   FIELD lead n
+   FIELD output bool
+   FIELD set jp-set
+;STRUCTURE
+
+: JP-START ( -- jp-kept )
+   construct jp-state ascii 0 false construct jp-set ascii JP-KEPT-MAKE ;
+
+: JP-LOAD ( jp-kept ^jp-decoder -- jp-state )
+   {: d :}
+   JP-KEPT-UNMAKE
+   d JP-DECODER-SET !  d JP-DECODER-OUTPUT !  d JP-DECODER-LEAD ! ;
+
+: JP-SAVE ( jp-state ^jp-decoder -- jp-kept )
+   {: d :} d JP-LEAD@ d JP-OUTPUT@ d JP-SET@ JP-KEPT-MAKE ;
+
+: JP-LEFT? ( ^jp-decoder -- bool )
+   {: d :} d JP-DECODER-CURSOR @ d JP-DECODER-TEXT @ STR:LEN < ;
+
+\ No row's SENSE takes more than one byte.
+: JP-STEPS ( jp-state ^jp-decoder -- jp-state )
+   {: d :}
+   begin d JP-LEFT? while d swap ISO-2022-JP-STEP drop repeat ;
+
+: JP-PART
+   ( str ^VEC:vector<u8> bool jp-kept ^jp-decoder -- jp-kept )
+   {: s:str v:^ last:bool kept d :}
+   s d JP-DECODER-TEXT !  v d JP-DECODER-OUT !
+   kept d JP-LOAD {: state :}
+   last if d state ISO-2022-JP JP-START exit then
+   state d JP-STEPS d JP-SAVE ;
+
+\ Decodes a part in fatal mode from what the parts before it kept; the flag
+\ says it is the last.
+: DECODE-ISO-2022-JP-PART ( str ^VEC:vector<u8> bool jp-kept -- jp-kept )
+   [type] jp-decoder [: JP-PART ;] MEM:WITH-RECORD ;
 
 ;package

@@ -3,8 +3,6 @@ title: Read an HTML page in pieces
 status: open
 priority: 2
 issue-type: task
-blocks:
-  - habu-decode-a-text-93aa00fc
 created-at: "2026-12-31T13:58:37.109902+01:00"
 ---
 

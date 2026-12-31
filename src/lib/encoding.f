@@ -11,7 +11,13 @@
 \ checked whole before it is appended. A sequence the input's end cuts off is
 \ one error. The indexes (src/lib/encoding/data.f) hold no surrogate, 0 or
 \ scalar past U+10FFFF, so the output is valid UTF-8.
-\ STORAGE CLASS. PROCESS-WIDE read-only tables; CALLER-OWNED output.
+\ DECODE-PART decodes a text given in parts cut anywhere to what DECODE makes
+\ of them joined, its throw included, holding between two parts the at most 3
+\ bytes of a sequence that may be cut and what ISO-2022-JP selected. DECODE
+\ appends nothing of UTF-8 with an error in it or of UTF-16 of odd length;
+\ DECODE-PART may by then have appended characters before the error.
+\ STORAGE CLASS. PROCESS-WIDE read-only tables; CALLER-OWNED output and
+\ decoder.
 
 require src/lib/adt/option.f
 require src/lib/arena.f
@@ -20,6 +26,7 @@ require src/lib/encoding/data.f
 require src/lib/encoding/fault.f
 require src/lib/encoding/iso-2022-jp.f
 require src/lib/le.f
+require src/lib/span.f
 require src/lib/utf16.f
 require src/lib/utf8-lossy.f
 require src/lib/utf8-scalar.f
@@ -48,12 +55,17 @@ private
 \ A step is given a cursor below the input's length. It appends the character
 \ there and answers the cursor after it and true, or appends nothing and
 \ answers the cursor the Standard goes on from after its error, and false.
+\ EACH-BELOW takes the steps from cursors below n and answers the one after.
+: EACH-BELOW
+   ( str n ^VEC:vector<u8> bool [ n str ^VEC:vector<u8> -- n bool ] -- n )
+   {: s:str end:n v:^ lossy:bool step :}
+   0 begin dup end < while
+      s v step execute 0= if v lossy UNDECODED then
+   repeat ;
+
 : EACH ( str ^VEC:vector<u8> bool [ n str ^VEC:vector<u8> -- n bool ] -- )
    {: s:str v:^ lossy:bool step :}
-   0 begin dup s STR:LEN < while
-      s v step execute 0= if v lossy UNDECODED then
-   repeat
-   drop ;
+   s s STR:LEN v lossy step EACH-BELOW drop ;
 
 \ A step's answer for the code point of the sequence whose last byte is at the
 \ cursor, or is the end that cuts it off; 0 is no code point. The Standard
@@ -77,10 +89,9 @@ private
 \ The Standard's errors are the maximal subparts REPAIR replaces.
 : DECODE-UTF8 ( str ^VEC:vector<u8> bool -- )
    {: s:str v:^ lossy:bool :}
-   s UTF8-MARK UNMARKED {: t:str :}
-   t UTF8:VALID? if t v VEC:APPEND exit then
+   s UTF8:VALID? if s v VEC:APPEND exit then
    lossy 0= if E-DECODE throw then
-   [: t swap UTF8-LOSSY:REPAIR v VEC:APPEND ;] ARENA:WITH ;
+   [: s swap UTF8-LOSSY:REPAIR v VEC:APPEND ;] ARENA:WITH ;
 
 \ The UTF-16 words below take READ, which answers the unit at a byte in the
 \ input's byte order, and DECODE, the strict decoder of that order.
@@ -124,13 +135,13 @@ private
 
 : DECODE-UTF16BE ( str ^VEC:vector<u8> bool -- )
    {: s:str v:^ lossy:bool :}
-   s BE-MARK UNMARKED v
+   s v
    lossy if [: BE:U16@ ;] [: UTF16:APPEND-BE>UTF8 ;] UTF16-LOSSY exit then
    UTF16:APPEND-BE>UTF8 ;
 
 : DECODE-UTF16LE ( str ^VEC:vector<u8> bool -- )
    {: s:str v:^ lossy:bool :}
-   s LE-MARK UNMARKED v
+   s v
    lossy if [: LE:U16@ ;] [: UTF16:APPEND-LE>UTF8 ;] UTF16-LOSSY exit then
    UTF16:APPEND-LE>UTF8 ;
 
@@ -368,8 +379,18 @@ public
 
 private
 
-\ Decodes in the Standard's replacement mode when the flag is true, else in its
-\ fatal mode.
+: IS? ( encoding encoding -- bool ) ENCODING-ENCODING:EQ ;
+
+\ The mark DECODE drops, empty where the encoding has none.
+: MARK ( encoding -- str )
+   {: e:encoding :}
+   e ENCODING-ENCODING:UTF-8 IS? if UTF8-MARK exit then
+   e ENCODING-ENCODING:UTF-16BE IS? if BE-MARK exit then
+   e ENCODING-ENCODING:UTF-16LE IS? if LE-MARK exit then
+   s" " ;
+
+\ Decodes text past its mark in the Standard's replacement mode when the flag is
+\ true, else in its fatal mode.
 : DECODE-IN ( str encoding ^VEC:vector<u8> bool -- )
    {: s:str e:encoding v:^ lossy:bool :}
    s v lossy e MATCH encoding
@@ -419,9 +440,167 @@ public
 
 \ One leading byte-order mark of UTF-8, UTF-16BE or UTF-16LE is dropped, as
 \ TextDecoder does by default; another encoding's mark is text.
-: DECODE ( str ENCODING:encoding ^VEC:vector<u8> -- ) false DECODE-IN ;
+: DECODE ( str ENCODING:encoding ^VEC:vector<u8> -- )
+   {: s:str e:encoding v:^ :}
+   s e MARK UNMARKED e v false DECODE-IN ;
 
 \ DECODE, writing U+FFFD for each of the errors DECODE throws at the first of.
-: DECODE-LOSSY ( str ENCODING:encoding ^VEC:vector<u8> -- ) true DECODE-IN ;
+: DECODE-LOSSY ( str ENCODING:encoding ^VEC:vector<u8> -- )
+   {: s:str e:encoding v:^ :}
+   s e MARK UNMARKED e v true DECODE-IN ;
+
+private
+
+\ ---- a text in parts -------------------------------------------------------
+
+\ A sequence is at most four bytes, so three more complete any a part's end
+\ cut.
+3 constant HELD-MOST
+6 constant JOINED-BYTES
+
+ENUM text-state start text ;ENUM
+
+public
+
+\ What a part's end left: the state, the count of bytes held at the front of
+\ `joined`, where the next part's first bytes go after them, and what
+\ ISO-2022-JP's decoder keeps. Zero-filled storage is ready for a text.
+STRUCTURE decoder OPAQUE DERIVE addr
+   FIELD state text-state
+   FIELD held n
+   BUFFER joined JOINED-BYTES
+   FIELD jp jp-kept
+;STRUCTURE
+
+private
+
+: READY ( ^decoder -- )
+   {: d :}
+   construct text-state start d DECODER-STATE !
+   0 d DECODER-HELD !
+   JP-START d DECODER-JP ! ;
+
+: AFTER ( str n -- str )
+   {: s:str at:n :}
+   s STR:DATA at + s STR:LEN at - >str ;
+
+: HOLD ( str ^decoder -- )
+   {: s:str d :}
+   s d DECODER-JOINED SPAN:COPY
+   s STR:LEN d DECODER-HELD ! ;
+
+\ The held bytes and the part's first ones.
+: JOIN ( str ^decoder -- str )
+   {: s:str d :}
+   d DECODER-HELD @  s STR:LEN HELD-MOST min {: held:n more:n :}
+   s STR:DATA more >str  d DECODER-JOINED held SPAN:SKIP  SPAN:COPY
+   d DECODER-JOINED held more + SPAN:TAKE SPAN:$ ;
+
+\ The bytes of the mark at a text's start, or -1 while more bytes may make one.
+: MARK-END ( str encoding bool -- n )
+   {: s:str e:encoding last:bool :}
+   e MARK {: mark:str :}
+   s mark STR:STARTS-WITH? if mark STR:LEN exit then
+   last 0=  mark s STR:STARTS-WITH?  and if -1 else 0 then ;
+
+\ The bytes up to a character the end cuts.
+: UTF8-UNCUT ( str -- n )
+   {: s:str :}
+   s STR:LEN {: len:n :}
+   len HELD-MOST min 1+ 1 ?do
+      s len i - UTF8:CUT? if len i - unloop exit then
+   loop
+   len ;
+
+: UTF16-UNCUT ( str [ ^u8 -- n ] -- n )
+   {: s:str read :}
+   s STR:LEN dup 2 mod - {: len:n :}
+   len 0= if 0 exit then
+   len  len 2 - s read UNIT@ UTF16:HIGH? if 2 - then ;
+
+: UNCUT ( str encoding -- n )
+   {: s:str e:encoding :}
+   e ENCODING-ENCODING:UTF-8 IS? if s UTF8-UNCUT exit then
+   e ENCODING-ENCODING:UTF-16BE IS? if s [: BE:U16@ ;] UTF16-UNCUT exit then
+   e ENCODING-ENCODING:UTF-16LE IS? if s [: LE:U16@ ;] UTF16-UNCUT exit then
+   s STR:LEN ;
+
+\ The -UPTO words decode a text up to a sequence its end may cut, all of it when
+\ the flag says no part follows, and answer the bytes read, all but at most
+\ HELD-MOST.
+
+: STEP-UPTO
+   ( str bool ^VEC:vector<u8> [ n str ^VEC:vector<u8> -- n bool ] -- n )
+   {: s:str last:bool v:^ step :}
+   s STR:LEN last 0= if HELD-MOST - then {: end:n :}
+   s end v false step EACH-BELOW ;
+
+: DECODE-UPTO ( str encoding bool ^VEC:vector<u8> -- n )
+   {: s:str e:encoding last:bool v:^ :}
+   e ENCODING-ENCODING:GBK IS?  e ENCODING-ENCODING:GB18030 IS?  or if
+      s last v [: GB18030-STEP ;] STEP-UPTO exit
+   then
+   e ENCODING-ENCODING:BIG5 IS? if
+      s last v [: BIG5-STEP ;] STEP-UPTO exit
+   then
+   e ENCODING-ENCODING:EUC-JP IS? if
+      s last v [: EUC-JP-STEP ;] STEP-UPTO exit
+   then
+   e ENCODING-ENCODING:SHIFT-JIS IS? if
+      s last v [: SHIFT-JIS-STEP ;] STEP-UPTO exit
+   then
+   e ENCODING-ENCODING:EUC-KR IS? if
+      s last v [: EUC-KR-STEP ;] STEP-UPTO exit
+   then
+   last if s STR:LEN else s e UNCUT then {: end:n :}
+   s STR:DATA end >str e v false DECODE-IN
+   end ;
+
+\ DECODE-UPTO, with ISO-2022-JP going on from what its decoder kept.
+: DECODE-ON
+   ( str encoding bool ^VEC:vector<u8> jp-kept ^decoder -- n )
+   {: s:str e:encoding last:bool v:^ kept d :}
+   e ENCODING-ENCODING:ISO-2022-JP IS? 0= if s e last v DECODE-UPTO exit then
+   s v last kept DECODE-ISO-2022-JP-PART d DECODER-JP !
+   s STR:LEN ;
+
+\ The machine of a text in parts, one move: in `start` no byte but a mark's
+\ first ones has come, in `text` the mark is dropped or there is none. A part
+\ goes from `start` to `start` while more bytes may make a mark, else to
+\ `text`, and from `text` to `text`; the last part and a throw go to `start`
+\ from either, so the decoder is made ready before a byte is decoded. The
+\ bytes a part does not decode are held; the answer is how many it did.
+: ADVANCE ( str encoding bool ^VEC:vector<u8> ^decoder -- n )
+   {: s:str e:encoding last:bool v:^ d :}
+   d DECODER-STATE @  d DECODER-JP @ {: state kept :}
+   d READY
+   state MATCH text-state
+      start OF s e last MARK-END ENDOF
+      text OF 0 ENDOF
+   ;MATCH {: at:n :}
+   at 0 < if s d HOLD 0 exit then
+   s at AFTER e last v kept d DECODE-ON at + {: end:n :}
+   last if end exit then
+   construct text-state text d DECODER-STATE !
+   s end AFTER d HOLD
+   end ;
+
+public
+
+\ Appends what a part adds to its text; the flag says the part is the last. The
+\ decoder is then ready for another text, as it is after a throw. While every
+\ byte given was below $80 and none was ESC, SO or SI, the encoding may change
+\ between any two but UTF-16 and `replacement`, which do not read those bytes as
+\ ASCII: held bytes are read in the encoding of the part after them.
+: DECODE-PART
+   ( ^ENCODING:decoder str ENCODING:encoding bool ^VEC:vector<u8> -- )
+   {: d s:str e:encoding last:bool v:^ :}
+   s STR:LEN 0=  last 0=  and if exit then
+   d DECODER-HELD @ {: held:n :}
+   held 0= if s e last v d ADVANCE drop exit then
+   s d JOIN {: joined:str :}
+   joined STR:LEN held - s STR:LEN = if joined e last v d ADVANCE drop exit then
+   joined e false v d ADVANCE held - {: at:n :}
+   s at AFTER e last v d ADVANCE drop ;
 
 ;package
