@@ -27,6 +27,10 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD name str
    FIELD scope str
    FIELD value str
+   FIELD base-name str
+   FIELD ascent r
+   FIELD descent r
+   FIELD metrics bool
    FIELD widths ^VEC:vector<r>
    FIELD first n
    FIELD missing r
@@ -44,6 +48,7 @@ STRUCTURE fonts OPAQUE DERIVE addr
    FIELD faces ^VEC:vector<^face>
    FIELD scopes ^VEC:vector<str>
    FIELD cursor ^CURSOR:cursor
+   FIELD glyph ^VEC:vector<u8>
 ;STRUCTURE
 private
 : CURSOR ( ^fonts -- ^CURSOR:cursor ) FONTS-CURSOR @ ;
@@ -72,8 +77,20 @@ public
    a ARENA:ALLOCATOR 0 [type] ^face VEC:NEW f FONTS-FACES !
    a ARENA:ALLOCATOR 0 [type] str VEC:NEW f FONTS-SCOPES !
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW f FONTS-CURSOR !
+   a ARENA:ALLOCATOR VEC:NEW-BYTES f FONTS-GLYPH !
    page PDF-PAGE:RESOURCES @ f ENSURE f ;
 private
+: METRICS! ( str ^face ^fonts -- )
+   {: dict:str p:^ f:^ :}
+   false p FACE-METRICS ! 0.0 p FACE-ASCENT ! 0.0 p FACE-DESCENT !
+   dict s" /FontDescriptor" f LOOK {: descriptor:str :}
+   descriptor STR:LEN 0= if exit then
+   descriptor s" /Ascent" f LOOK {: up:str :}
+   descriptor s" /Descent" f LOOK {: down:str :}
+   up STR:LEN 0= down STR:LEN 0= or if exit then
+   up PDF:REAL {: ascent:r :} down PDF:REAL {: descent:r :}
+   ascent descent f< if PDF:E-SYNTAX throw then
+   ascent p FACE-ASCENT ! descent p FACE-DESCENT ! true p FACE-METRICS ! ;
 : WIDTHS ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
    dict s" /FirstChar" f LOOK {: first:str :}
@@ -141,7 +158,7 @@ private
    f CURSOR PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then
    child s" /Subtype" f LOOK {: subtype:str :}
    subtype s" /CIDFontType0" PDF:NAME= subtype s" /CIDFontType2" PDF:NAME= or 0= if PDF:E-STREAM-FORM throw then
-   child p f CID-WIDTHS true p FACE-COMPOSITE ! ;
+   child p f CID-WIDTHS child p f METRICS! true p FACE-COMPOSITE ! ;
 : CID-WIDTH ( ^face n -- r )
    {: p:^ code:n :} p FACE-CID-WIDTHS @ {: v:^ :}
    0 v VEC:COUNT begin 2dup < while {: lo:n hi:n :}
@@ -154,11 +171,12 @@ private
 : LOAD ( ^face ^fonts -- )
    {: p:^ f:^ :} p FACE-READY @ if exit then
    p FACE-VALUE @ {: dict:str :} dict s" /Subtype" f LOOK {: subtype:str :}
+   dict s" /BaseFont" f LOOK p FACE-BASE-NAME !
    false p FACE-COMPOSITE !
    subtype s" /Type0" PDF:NAME= if dict p f COMPOSITE
    else subtype s" /Type1" PDF:NAME= subtype s" /TrueType" PDF:NAME= or
       subtype s" /MMType1" PDF:NAME= or 0= if PDF:E-STREAM-FORM throw then
-      dict p f WIDTHS then
+      dict p f WIDTHS dict p f METRICS! then
    dict s" /ToUnicode" f LOOK {: cmap:str :}
    cmap STR:LEN 0<> if
       f FONTS-INDEX @ cmap f CURSOR PDF:REF-OF f FONTS-OWNER @ PDF-CMAP:READ p FACE-UNICODE !
@@ -181,6 +199,12 @@ public
    f FONTS-FACES @ VEC:COUNT 0 ?do
       f i FONT-AT {: p:^ :} scope p FACE-SCOPE @ STR:= name p FACE-NAME @ PDF:NAME= and if p f LOAD i unloop exit then
    loop -1 ;
+\ The exact source font name and declared vertical font metrics in
+\ thousandths of an em. A false result means no metrics were declared;
+\ zero is never substituted for a missing ascent or descent.
+: METRICS ( ^fonts n -- str r r bool )
+   FONT-AT {: p:^ :} p FACE-READY @ 0= if PDF:E-REFERENCE throw then
+   p FACE-BASE-NAME @ p FACE-ASCENT @ p FACE-DESCENT @ p FACE-METRICS @ ;
 private
 : WIDTH ( ^face n -- r )
    {: p:^ code:n :} p FACE-COMPOSITE @ if p code CID-WIDTH exit then
@@ -200,6 +224,36 @@ private
    {: p:^ raw:str i:n out:^ :}
    p FACE-ANSI @ if raw i 1 STR:SLICE p out ANSI+ exit then
    p FACE-UNICODE @ raw i out PDF-CMAP:NEXT i p FACE-COMPOSITE @ if 2 else 1 then + <> if PDF:E-STREAM-FORM throw then ;
+: CODE ( str n n -- n )
+   {: raw:str i:n stride:n :}
+   raw STR:DATA i + c@ stride 2 = if 256 * raw STR:DATA i 1+ + c@ + then ;
+: GLYPH-WIDTH ( ^face n ^PDF-TEXT:text-state -- r )
+   {: p:^ code:n g:^ :} p code WIDTH 1000.0 f/ g PDF--TEXT-TEXT--STATE:SIZE @ f* ;
+: ADVANCE ( r n n ^PDF-TEXT:text-state -- r )
+   {: width:r code:n stride:n g:^ :}
+   width g PDF--TEXT-TEXT--STATE:CHAR-SPACE @ f+
+   stride 1 = code 32 = and if g PDF--TEXT-TEXT--STATE:WORD-SPACE @ f+ then ;
+public
+\ Visit glyphs with borrowed Unicode text, original source code, unscaled
+\ offset from the show origin, declared glyph width and spacing-inclusive
+\ advance. The scratch buffer is reused for every glyph; the callback
+\ must not keep the text pointer after returning. No glyph boxes are
+\ invented from font ascent/descent.
+: GLYPHS-EACH ( str ^PDF-TEXT:text-state ^fonts [ str n r r r -- ] -- r )
+   {: raw:str g:^ f:^ sink :}
+   f g PDF--TEXT-TEXT--STATE:FONT @ FONT-AT {: p:^ :}
+   p FACE-READY @ 0= if PDF:E-REFERENCE throw then
+   p FACE-COMPOSITE @ if 2 else 1 then {: stride:n :}
+   raw STR:LEN stride mod 0<> if PDF:E-SYNTAX throw then
+   f FONTS-GLYPH @ {: buf:^ :}
+   0.0 0 begin dup raw STR:LEN < while {: total:r i:n :}
+      buf 0 VEC:RESIZE-N p raw i buf GLYPH
+      raw i stride CODE {: code:n :}
+      p code g GLYPH-WIDTH {: width:r :}
+      width code stride g ADVANCE {: step:r :}
+      buf VEC:BYTES code total width step sink execute
+      total step f+ i stride +
+   repeat drop ;
 public
 \ Append each decoded glyph's Unicode and supply its exact horizontal
 \ advance before Tz. Word spacing is by source code 32, not decoded text.
@@ -211,10 +265,8 @@ public
    raw STR:LEN stride mod 0<> if PDF:E-SYNTAX throw then
    0.0 0 begin dup raw STR:LEN < while {: total:r i:n :}
       p raw i out GLYPH
-      raw STR:DATA i + c@ stride 2 = if 256 * raw STR:DATA i 1+ + c@ + then {: code:n :}
-      p code WIDTH 1000.0 f/ g PDF--TEXT-TEXT--STATE:SIZE @ f*
-      g PDF--TEXT-TEXT--STATE:CHAR-SPACE @ f+
-      stride 1 = code 32 = and if g PDF--TEXT-TEXT--STATE:WORD-SPACE @ f+ then total f+
+      raw i stride CODE {: code:n :}
+      p code g GLYPH-WIDTH code stride g ADVANCE total f+
       i stride +
    repeat drop ;
 ;package

@@ -613,11 +613,19 @@ EXPORT PDF-TEXT:TEXT-IN
    out VEC:BYTES expected VEC:BYTES STR:= ;
 : CMAP-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a CMAP-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
 
+: GLYPH-CHECK ( str n r r r ^VEC:vector<u8> -- )
+   {: text:str code:n offset:r width:r advance:r out:^ :}
+   code 65 < code 67 > or if PDF:E-SYNTAX throw then
+   code 60 - s>f width NEAR? 0= width 0.5 f+ advance NEAR? 0= or if PDF:E-SYNTAX throw then
+   offset code 66 = if 5.5 else 0.0 then NEAR? 0= if PDF:E-SYNTAX throw then
+   text out VEC:APPEND ;
 : FONT-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> ^n -- r )
    {: raw:str g:^ matrix:PDF-GRAPHICS:matrix f:^ out:^ count:^ :}
    g matrix PDF-TEXT:POSITION {: x:r y:r :}
    count @ 0= if 1.0 else 13.0 then x NEAR? 0= y 2.0 NEAR? 0= or if PDF:E-SYNTAX throw then
-   1 count +! raw g f out PDF-FONT:SHOW+ ;
+   f g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:METRICS {: name:str ascent:r descent:r declared:bool :}
+   name s" /Helvetica" PDF:NAME= 0= declared or if PDF:E-SYNTAX throw then
+   1 count +! raw g f [: out GLYPH-CHECK ;] PDF-FONT:GLYPHS-EACH ;
 : FONT-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena ^VEC:vector<u8> ^n -- )
    {: ix:^ page:^ a:^ out:^ count:^ :}
    ix page a PDF-FONT:OPEN {: f:^ :}
@@ -656,11 +664,19 @@ EXPORT PDF-TEXT:TEXT-IN
    text VEC:BYTES s"  -•€" STR:= and ;
 : ANSI-SOURCE? ( -- bool ) ARENA:NEW {: a:^ :} [: a ANSI-SOURCE ;] [: a ARENA:RELEASE ;] finally ;
 
+: CID-GLYPH-CHECK ( str n r r r ^VEC:vector<u8> -- )
+   {: raw:str code:n offset:r width:r advance:r out:^ :}
+   code case
+      1 of 0.0 5.0 endof 2 of 5.5 6.0 endof 10 of 12.0 7.0 endof
+      32 of 19.5 9.0 endof 12 of 0.0 7.0 endof PDF:E-SYNTAX throw
+   endcase {: want-offset:r want-width:r :}
+   offset want-offset NEAR? 0= width want-width NEAR? 0= or advance want-width 0.5 f+ NEAR? 0= or if PDF:E-SYNTAX throw then
+   raw out VEC:APPEND ;
 : CID-SHOW-CHECK ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> ^n -- r )
    {: raw:str g:^ m:PDF-GRAPHICS:matrix f:^ out:^ count:^ :}
    g m PDF-TEXT:POSITION {: x:r y:r :}
    count @ 0= if 1.0 else 30.0 then x NEAR? 0= y 2.0 NEAR? 0= or if PDF:E-SYNTAX throw then
-   1 count +! raw g f out PDF-FONT:SHOW+ ;
+   1 count +! raw g f [: out CID-GLYPH-CHECK ;] PDF-FONT:GLYPHS-EACH ;
 : CID-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena ^VEC:vector<u8> ^n -- )
    {: ix:^ page:^ a:^ out:^ count:^ :}
    ix page a PDF-FONT:OPEN {: f:^ :}
@@ -774,6 +790,32 @@ EXPORT PDF-TEXT:PAGE-IN
    [: 100 a work PAINT-LIFETIME dup 65536 <= swap 10000 a large PAINT-LIFETIME = and ;]
    [: large ARENA:RELEASE work ARENA:RELEASE a ARENA:RELEASE ;] finally ;
 
+: METRIC-CHECK ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> bool -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix f:^ out:^ composite:bool :}
+   f g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:METRICS {: name:str ascent:r descent:r known:bool :}
+   known 0= ascent 750.0 NEAR? 0= or descent -250.0 NEAR? 0= or if PDF:E-SYNTAX throw then
+   name composite if s" /Example" else s" /Helvetica" then PDF:NAME= 0= if PDF:E-SYNTAX throw then
+   raw g f out PDF-FONT:SHOW+ ;
+: METRIC-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena ^VEC:vector<u8> bool -- )
+   {: ix:^ p:^ a:^ out:^ composite:bool :}
+   ix p a PDF-FONT:OPEN {: f:^ :}
+   ix p [: f PDF-FONT:RESOLVE ;] [: f out composite METRIC-CHECK ;] PDF-TEXT:TEXT-EACH ;
+: METRIC-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :} 0 1 PROP:BETWEEN 0<> {: composite:bool :}
+   composite if
+      s" BT /F1 10 Tf <0001> Tj ET"
+      s" 1 begincodespacerange <0000><FFFF> endcodespacerange 1 beginbfchar <0001><0041> endbfchar"
+      s" << /Type /Font /Subtype /Type0 /BaseFont /Example /Encoding /Identity-H /DescendantFonts [9 0 R]"
+      s" << /Type /Font /Subtype /CIDFontType2 /DW 500 /FontDescriptor << /Ascent 750 /Descent -250 >> >>"
+   else
+      s" BT /F1 10 Tf (A) Tj ET" s" "
+      s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 65 /Widths 9 0 R /FontDescriptor << /Ascent 750 /Descent -250 >>"
+      s" [500]"
+   then
+   0 7 PROP:BETWEEN 0 1 PROP:BETWEEN a PDF-FIXTURE:FONT-DOCUMENT-IN VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   ix [: ix swap a out composite METRIC-PAGE ;] PDF:PAGES-EACH 1 = out VEC:BYTES s" A" STR:= and ;
+: METRIC-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a METRIC-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -802,6 +844,7 @@ EXPORT PDF-TEXT:PAGE-IN
    CMAP-ERRORS? TTRUE ANSI-SOURCE? TTRUE
    CONFIG [: CID-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: FORM-GENERATE? ;] PROP:CHECK TTRUE FORM-CYCLE? TTRUE
-   CONFIG [: PAINT-GENERATE? ;] PROP:CHECK TTRUE FORM-PAINT? TTRUE PAINT-LIFETIME? TTRUE T-REPORT ;
+   CONFIG [: PAINT-GENERATE? ;] PROP:CHECK TTRUE FORM-PAINT? TTRUE PAINT-LIFETIME? TTRUE
+   CONFIG [: METRIC-GENERATE? ;] PROP:CHECK TTRUE T-REPORT ;
 RUN
 ;package
