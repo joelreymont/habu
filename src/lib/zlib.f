@@ -278,12 +278,18 @@ public
 \ preset dictionary is rejected.
 : INFLATE-FRAMED ( str ^VEC:vector<u8> n -- ) FRAMED-WINDOW INFLATE-FOR ;
 
-\ A stream opened as a raw inflater, window bits -15; a failed open frees
-\ what it took.
-: INFLATE-RAW-OPEN ( -- ^zstream )
+private
+: OPEN-INFLATER ( n -- ^zstream )
+   {: window:n :}
    HEAP:ALLOCATOR [type] zstream ALLOC:NEW {: z:^ :}
-   [: z RAW-WINDOW INFLATE-OPEN ;] catch {: code:n :}
+   [: z window INFLATE-OPEN ;] catch {: code:n :}
    code 0<> if HEAP:ALLOCATOR z ALLOC:DELETE code throw then z ;
+
+public
+\ Incremental inflater, with framing owned by libz. Its caller supplies
+\ bounded input and output spans to INFLATE-STEP and checks completion.
+: INFLATE-RAW-OPEN ( -- ^zstream ) RAW-WINDOW OPEN-INFLATER ;
+: INFLATE-FRAMED-OPEN ( -- ^zstream ) FRAMED-WINDOW OPEN-INFLATER ;
 
 \ Ends a stream INFLATE-RAW-OPEN answered and frees it, even when libz
 \ reports the end failed.
@@ -297,6 +303,12 @@ public
 : WITH-INFLATE-RAW ( R [ R &^zstream -- S ] -- S )
    {: body :}
    INFLATE-RAW-OPEN {: z:^ :}
+   z body [: RUN-BODY ;] [: z INFLATE-CLOSE ;] finally ;
+
+\ As WITH-INFLATE-RAW, for one zlib-framed stream.
+: WITH-INFLATE-FRAMED ( R [ R &^zstream -- S ] -- S )
+   {: body :}
+   INFLATE-FRAMED-OPEN {: z:^ :}
    z body [: RUN-BODY ;] [: z INFLATE-CLOSE ;] finally ;
 
 \ Answers the source bytes used, the bytes made and true at the stream's end,
