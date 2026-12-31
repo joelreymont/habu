@@ -75,10 +75,42 @@ TYPED-VARIABLE CONFIG PROP:config
    plain VEC:BYTES packed VEC:BYTES [: DECODE ;] ZLIB:WITH-INFLATE-FRAMED ;
 : COMPRESSED? ( -- bool ) ARENA:NEW {: a:^ :} [: a COMPRESSED ;] [: a ARENA:RELEASE ;] finally ;
 
+\ The effective indexed graph agrees with a freshly authored document,
+\ not just with a round trip from the reader. The old free object is dead.
+: FREED-OBJECT ( ^PDF:index ^CURSOR:cursor -- )
+   {: ix:^ c:^ :} ix 4 0 PDF-REFERENCE:MAKE c PDF:OBJECT ;
+: PAGE-WIDTH ( ^PDF:index ^CURSOR:cursor -- n )
+   {: ix:^ c:^ :} ix 3 0 PDF-REFERENCE:MAKE c PDF:OBJECT
+   c s" <<" ASSERT-TOKEN c s" /Type" ASSERT-TOKEN and c s" /Page" ASSERT-TOKEN and 0= if PDF:E-SYNTAX throw then
+   c s" /Parent" ASSERT-TOKEN c s" 2" ASSERT-TOKEN and c s" 0" ASSERT-TOKEN and c s" R" ASSERT-TOKEN and 0= if PDF:E-SYNTAX throw then
+   c s" /MediaBox" ASSERT-TOKEN c s" [" ASSERT-TOKEN and c s" 0" ASSERT-TOKEN and c s" 0" ASSERT-TOKEN and 0= if PDF:E-SYNTAX throw then
+   c PDF:TOKEN drop PDF:UNSIGNED ;
+: SHARED-PAGE? ( ^PDF:index ^CURSOR:cursor -- bool )
+   {: ix:^ c:^ :}
+   ix 6 0 PDF-REFERENCE:MAKE c PDF:OBJECT c s" <<" ASSERT-TOKEN c s" >>" ASSERT-TOKEN and
+   ix 5 0 PDF-REFERENCE:MAKE c PDF:OBJECT c s" <<" ASSERT-TOKEN and c s" /Type" ASSERT-TOKEN and c s" /Page" ASSERT-TOKEN and
+   ix ix PDF:ROOT c PDF:OBJECT c s" <<" ASSERT-TOKEN and c s" /Type" ASSERT-TOKEN and c s" /Catalog" ASSERT-TOKEN and
+   ix 2 0 PDF-REFERENCE:MAKE c PDF:OBJECT c s" <<" ASSERT-TOKEN and c s" /Type" ASSERT-TOKEN and c s" /Pages" ASSERT-TOKEN and
+   c s" /Count" ASSERT-TOKEN and c s" 2" ASSERT-TOKEN and c s" /Resources" ASSERT-TOKEN and c s" 6" ASSERT-TOKEN and c s" 0" ASSERT-TOKEN and c s" R" ASSERT-TOKEN and
+   c s" /Kids" ASSERT-TOKEN and c s" [" ASSERT-TOKEN and
+   c s" 3" ASSERT-TOKEN and c s" 0" ASSERT-TOKEN and c s" R" ASSERT-TOKEN and
+   c s" 5" ASSERT-TOKEN and c s" 0" ASSERT-TOKEN and c s" R" ASSERT-TOKEN and c s" ]" ASSERT-TOKEN and ;
+: EFFECTIVE? ( ^PDF:index ^CURSOR:cursor n -- bool )
+   {: ix:^ c:^ width:n :}
+   ix c PAGE-WIDTH width = ix c SHARED-PAGE? and
+   ix c [: FREED-OBJECT ;] catch PDF:E-REFERENCE = and ;
+: REVISIONS ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF-FIXTURE:REVISED {: appended:^ fresh:^ width:n :}
+   appended VEC:BYTES a PDF:INDEX {: ix:^ :}
+   fresh VEC:BYTES a PDF:INDEX {: iy:^ :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   ix c width EFFECTIVE? iy c width EFFECTIVE? and ;
+: REVISIONS? ( -- bool ) ARENA:NEW {: a:^ :} [: a REVISIONS ;] [: a ARENA:RELEASE ;] finally ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
    CONFIG [: TOKENS? ;] PROP:CHECK TTRUE
-   CONFIG [: COMPRESSED? ;] PROP:CHECK TTRUE T-REPORT ;
+   CONFIG [: COMPRESSED? ;] PROP:CHECK TTRUE
+   CONFIG [: REVISIONS? ;] PROP:CHECK TTRUE T-REPORT ;
 RUN
 ;package

@@ -54,4 +54,59 @@ public
    s" trailer" v +$ S\" \n<< /Size " v +$ count 1+ v NUMBER+
    S\"  /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$
    v pages ;
+private
+: PAIR+ ( ^VEC:vector<u8> ^VEC:vector<n> n -- )
+   {: v:^ offsets:^ second:n :} 2 v offsets OBJ+
+   s" << /Type /Pages /Count 2 /Resources 6 0 R /Kids [ 3 0 R " v +$
+   second v REF+ S\"  ] >>\nendobj\n" v +$ ;
+: WIDTH+ ( ^VEC:vector<u8> ^VEC:vector<n> n n -- )
+   {: v:^ offsets:^ num:n width:n :} num v offsets OBJ+
+   s" << /Type /Page /Parent 2 0 R /MediaBox [0 0 " v +$ width v NUMBER+
+   S\"  300] >>\nendobj\n" v +$ ;
+: SHARED+ ( ^VEC:vector<u8> ^VEC:vector<n> -- )
+   {: v:^ offsets:^ :} 6 v offsets OBJ+ S\" << >>\nendobj\n" v +$ ;
+: FREE+ ( ^VEC:vector<u8> n n n -- )
+   {: v:^ id:n next:n gen:n :}
+   id v NUMBER+ S\"  1\n" v +$ next 10 v PAD+ 32 v VEC:PUSH c!
+   gen 5 v PAD+ S\"  f \n" v +$ ;
+: TRAILER+ ( ^VEC:vector<u8> n n -- )
+   {: v:^ cross:n prev:n :} S\" trailer\n<< /Size 7 /Root 1 0 R" v +$
+   prev 0 >= if s"  /Prev " v +$ prev v NUMBER+ then
+   S\"  >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ ;
+: OPEN+ ( ^ARENA:arena -- ^VEC:vector<u8> ^VEC:vector<n> )
+   {: a:^ :} a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   a ARENA:ALLOCATOR 7 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets ;
+: BASE+ ( ^ARENA:arena n -- ^VEC:vector<u8> ^VEC:vector<n> n )
+   {: a:^ width:n :} a OPEN+ {: v:^ offsets:^ :}
+   v offsets CATALOG+ v offsets 4 PAIR+ v offsets 3 width WIDTH+
+   v offsets 4 400 WIDTH+ v offsets SHARED+
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   v 0 5 65535 FREE+ 5 1 ?do v offsets i ROW+ loop
+   v 5 0 0 FREE+ v offsets 6 ROW+ v cross -1 TRAILER+ v offsets cross ;
+: FINAL+ ( ^ARENA:arena n -- ^VEC:vector<u8> )
+   {: a:^ width:n :} a OPEN+ {: v:^ offsets:^ :}
+   v offsets CATALOG+ v offsets 5 PAIR+ v offsets 3 width WIDTH+
+   v offsets 5 500 WIDTH+ v offsets SHARED+
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   v 0 4 65535 FREE+ 4 1 ?do v offsets i ROW+ loop
+   v 4 0 1 FREE+ v offsets 5 ROW+ v offsets 6 ROW+
+   v cross -1 TRAILER+ v ;
+
+public
+\ A base PDF and a normal appended update; the other returned file is the
+\ independently authored fresh document of the same final logical state.
+: REVISED ( ^ARENA:arena -- ^VEC:vector<u8> ^VEC:vector<u8> n )
+   {: a:^ :} 1 800 PROP:BETWEEN {: width:n :}
+   1 4 PROP:BETWEEN {: revisions:n :}
+   a width revisions + BASE+ {: v:^ offsets:^ prev:n :}
+   v offsets 5 PAIR+ v offsets 3 width revisions + 1- WIDTH+ v offsets 5 500 WIDTH+
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   v 0 4 65535 FREE+ v offsets 2 ROW+ v offsets 3 ROW+
+   v 4 0 1 FREE+ v offsets 5 ROW+ v cross prev TRAILER+
+   cross revisions 1 ?do {: prior:n :}
+      v offsets 3 width revisions + 1- i - WIDTH+
+      v VEC:COUNT {: here:n :} S\" xref\n" v +$ v offsets 3 ROW+ v here prior TRAILER+ here
+   loop drop
+   v a width FINAL+ width ;
 ;package

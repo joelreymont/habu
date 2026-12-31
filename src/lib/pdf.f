@@ -89,13 +89,14 @@ STRUCTURE entry OPAQUE DERIVE addr
    FIELD generation n
    FIELD offset n
    FIELD free bool
+   FIELD section n
 ;STRUCTURE
 STRUCTURE index OPAQUE DERIVE addr
    FIELD source str
    FIELD entries ^VEC:vector<entry>
-   FIELD ordinals ^VEC:vector<n>
    FIELD root reference
    FIELD size n
+   FIELD section n
 ;STRUCTURE
 
 private
@@ -138,11 +139,11 @@ private
       free 0= offset ix INDEX-SOURCE @ STR:LEN >= and if E-REFERENCE throw then
       ix INDEX-ENTRIES @ VEC:PUSH {: e:^ :}
       first i + e ENTRY-NUMBER ! gen e ENTRY-GENERATION ! offset e ENTRY-OFFSET ! free e ENTRY-FREE !
+      ix INDEX-SECTION @ e ENTRY-SECTION !
    loop ;
-\ Entries already ordered by object number need no second vector at all.
-: INDEX-ROW ( ^index n -- ^entry )
-   {: ix:^ at:n :} ix INDEX-ORDINALS @ {: order:^ :}
-   ix INDEX-ENTRIES @ order VEC:COUNT 0= if at else order at VEC:AT @ then VEC:AT ;
+\ All effective entries stand in increasing object-number order. Newest
+\ sections are read first, and an explicit free entry hides an older one.
+: INDEX-ROW ( ^index n -- ^entry ) {: ix:^ at:n :} ix INDEX-ENTRIES @ at VEC:AT ;
 : LOOKUP ( ^index n -- ^entry )
    {: ix:^ num:n :}
    ix INDEX-ENTRIES @ VEC:COUNT {: count:n :}
@@ -150,24 +151,36 @@ private
    at count >= if E-REFERENCE throw then ix at INDEX-ROW {: e:^ :}
    e ENTRY-NUMBER @ num <> if E-REFERENCE throw then e ;
 : BEFORE? ( ^VEC:vector<entry> n n -- bool )
-   {: es:^ a:n b:n :} es a VEC:AT ENTRY-NUMBER @ es b VEC:AT ENTRY-NUMBER @ < ;
-: ORDER ( ^index -- )
-   {: ix:^ :} ix INDEX-ENTRIES @ {: es:^ :} ix INDEX-ORDINALS @ {: order:^ :}
-   true es VEC:COUNT 1 > if es VEC:COUNT 1 ?do es i 1- i BEFORE? and loop then
+   {: es:^ a:n b:n :}
+   es a VEC:AT ENTRY-NUMBER @ {: x:n :} es b VEC:AT ENTRY-NUMBER @ {: y:n :}
+   x y = if a b < else x y < then ;
+: MERGE ( ^VEC:vector<entry> ^VEC:vector<n> ^VEC:vector<entry> -- )
+   {: es:^ sorted:^ out:^ :}
+   -1 -1 sorted VEC:COUNT 0 ?do {: last:n section:n :}
+      sorted i VEC:AT @ es swap VEC:AT {: e:^ :}
+      e ENTRY-NUMBER @ {: num:n :} e ENTRY-SECTION @ {: sec:n :}
+      num last <> if e @ out VEC:PUSH !
+      else section sec = if E-SYNTAX throw then then
+      num sec
+   loop 2drop ;
+: ORDER ( ^index ^ARENA:arena -- )
+   {: ix:^ a:^ :} ix INDEX-ENTRIES @ {: es:^ :}
+   true es VEC:COUNT 1 > if es VEC:COUNT 1 ?do
+      es i 1- VEC:AT ENTRY-NUMBER @ es i VEC:AT ENTRY-NUMBER @ < and loop then
    if exit then
-   es VEC:COUNT 0 ?do i order VEC:PUSH ! loop
-   order VEC:COUNT 1 > if order 0 VEC:AT order VEC:COUNT
+   a ARENA:ALLOCATOR 0 [type] n VEC:NEW {: sorted:^ :}
+   es VEC:COUNT 0 ?do i sorted VEC:PUSH ! loop
+   sorted VEC:COUNT 1 > if sorted 0 VEC:AT sorted VEC:COUNT
       [: es -rot BEFORE? ;] SORT:SORT! then
-   -1 order VEC:COUNT 0 ?do {: last:n :}
-      order i VEC:AT @ es swap VEC:AT ENTRY-NUMBER @ dup last = if E-SYNTAX throw then
-   loop drop ;
+   a ARENA:ALLOCATOR 0 [type] entry VEC:NEW {: out:^ :}
+   es sorted out MERGE
+   out ix INDEX-ENTRIES ! es VEC:DELETE sorted VEC:DELETE ;
 : TABLE ( ^CURSOR:cursor ^index -- )
    {: c:^ ix:^ :}
    c TEXT s" xref" STR:= 0= if E-XREF-FORM throw then
    begin c TEXT dup s" trailer" STR:= 0= while
       UNSIGNED c INTEGER {: first:n count:n :} c ix first count SUBSECTION
-   repeat drop
-   ix ORDER ;
+   repeat drop ;
 \ Skip one already-read value. Containers are balanced iteratively; an
 \ indirect reference is recognized without consuming the next dictionary key.
 : DIGITS? ( str -- bool )
@@ -184,28 +197,40 @@ private
    then
    first DIGITS? if c CURSOR:POSITION {: at:n :} c TEXT DIGITS? if
       c TEXT s" R" STR:= if exit then then c at CURSOR:SEEK then ;
-: TRAILER ( ^CURSOR:cursor ^index -- )
+: TRAILER ( ^CURSOR:cursor ^index -- n )
    {: c:^ ix:^ :} c s" <<" EXPECT
-   false false begin {: rooted:bool sized:bool :}
+   false false -1 begin {: rooted:bool sized:bool prev:n :}
       c TEXT {: key:str :}
-      key s" >>" STR:= if rooted sized and 0= if E-SYNTAX throw then exit then
+      key s" >>" STR:= if sized 0= if E-SYNTAX throw then prev exit then
       key STR:LEN 1 < if E-SYNTAX throw then key 0 AT 47 <> if E-SYNTAX throw then
-      key s" /Prev" STR:= key s" /XRefStm" STR:= or if E-XREF-FORM throw then
-      key s" /Root" STR:= if rooted if E-SYNTAX throw then c REF ix INDEX-ROOT ! true sized
-      else key s" /Size" STR:= if sized if E-SYNTAX throw then c INTEGER ix INDEX-SIZE ! rooted true
-      else c c TEXT VALUE-REST rooted sized then then
+      key s" /XRefStm" STR:= if E-XREF-FORM throw then
+      key s" /Prev" STR:= if prev -1 <> if E-SYNTAX throw then rooted sized c INTEGER
+      else key s" /Root" STR:= if rooted if E-SYNTAX throw then
+         c REF {: root :} ix INDEX-ROOT @ PDF-REFERENCE:UNMAKE drop 0= if root ix INDEX-ROOT ! then
+         true sized prev
+      else key s" /Size" STR:= if sized if E-SYNTAX throw then c INTEGER {: size:n :}
+         size 1 < if E-SYNTAX throw then ix INDEX-SECTION @ 0= if size ix INDEX-SIZE ! then
+         rooted true prev
+      else c c TEXT VALUE-REST rooted sized prev then then then
    again ;
+: SECTIONS ( ^CURSOR:cursor ^index n -- )
+   {: c:^ ix:^ latest:n :}
+   0 ix INDEX-SECTION ! latest begin dup 0 >= while {: offset:n :}
+      c offset CURSOR:SEEK c ix TABLE c ix TRAILER {: prev:n :}
+      prev offset >= if E-XREF-FORM throw then
+      ix INDEX-SECTION dup @ 1+ swap ! prev
+   repeat drop ;
 
 public
-\ Read the classic xref index; its source must outlive the caller's arena.
+\ Read a classic cross-reference index including previous revisions. Its
+\ immutable source must outlive the caller's arena.
 : INDEX ( str ^ARENA:arena -- ^index )
    {: s:str a:^ :}
    a ARENA:ALLOCATOR [type] index ALLOC:NEW {: ix:^ :}
    s ix INDEX-SOURCE !
    a ARENA:ALLOCATOR 0 [type] entry VEC:NEW ix INDEX-ENTRIES !
-   a ARENA:ALLOCATOR 0 [type] n VEC:NEW ix INDEX-ORDINALS !
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
-   s c CURSOR:INIT c s TAIL-OFFSET CURSOR:SEEK c ix TABLE c ix TRAILER
+   s c CURSOR:INIT c ix s TAIL-OFFSET SECTIONS ix a ORDER
    ix INDEX-SIZE @ 1 < if E-SYNTAX throw then
    ix INDEX-ENTRIES @ VEC:COUNT 0 ?do ix i INDEX-ROW ENTRY-NUMBER @ ix INDEX-SIZE @ >= if E-SYNTAX throw then loop
    ix INDEX-ROOT @ PDF-REFERENCE:UNMAKE {: number:n generation:n :}
