@@ -1118,6 +1118,10 @@ SUITE json-value
    src/lib/json-written-test.f
 ;SUITE
 
+SUITE json-feed
+   src/lib/json-feed-test.f
+;SUITE
+
 SUITE byte-buffer
    src/lib/byte-buffer-test.f
 ;SUITE

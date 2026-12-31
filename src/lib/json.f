@@ -70,11 +70,18 @@
 \ NUMBER-COMPARE orders two number lexemes by value, none when an exponent
 \ leaves a signed cell.
 \ POINTER-SPAN finds the value an RFC 6901 JSON Pointer names in a text.
+\ FEED reads one text in pieces cut anywhere, a text of any size in the memory
+\ of its longest name or number, its depth and one piece, handing its body each
+\ token as WALK does each event but a string value in parts and a close with no
+\ value; the body answers false to pass over what a token begins. It checks
+\ what PARSE checks but for a repeated member name. FEED-CLOSE frees what its
+\ parser holds.
 \ STORAGE CLASS. CALLER-OWNED: the caller owns the JSON:cursor record
 \ (zero-filled typed storage owns nothing, and READ-DISPOSE leaves it so) and the
 \ source span, and keeps both live and exclusive until READ-CLOSE or
 \ READ-FINISH: a promise the checker cannot prove. The caller owns the writer
-\ record and its output. A JSON:value owns nothing.
+\ record and its output, and the parser record and each piece fed to it, which
+\ is read only during its FEED. A JSON:value owns nothing.
 \ No module state.
 \ In a task, any advance of a reader may serve a pending TASK:HALT, which passes
 \ every catch: a caller gives back what it holds around a read in a finally.
@@ -84,6 +91,7 @@ require src/lib/json/copy.f
 require src/lib/json/equal.f
 require src/lib/json/pointer.f
 require src/lib/json/value.f
+require src/lib/json/feed.f
 
 package JSON
 seal-package
