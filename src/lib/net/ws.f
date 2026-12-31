@@ -90,9 +90,9 @@ $100000 constant MESSAGE-MAX
 \ stall is how many ms a peer may take no byte of a waiting queue before its
 \ socket closes under 1006, a loss logged as a warning. A peer that leaves
 \ this end's close unanswered for 5 s, whatever the stall, loses its socket
-\ under 1006 too. Those 5 s run from the close and start over whenever the
-\ read is armed again; while bytes are queued, the stall bounds the peer
-\ instead.
+\ under 1006 too. Those 5 s are given once and run from the close, counting
+\ only while the read is armed, whatever the peer sends meanwhile; while bytes
+\ are queued, the stall bounds the peer instead.
 STRUCTURE config DERIVE addr
    FIELD ping ms
    FIELD pong ms
@@ -244,7 +244,8 @@ STRUCTURE slot DERIVE addr
    FIELD out-u n                        \ its bytes queued
    FIELD flow flow                      \ whether the kernel left it unwritten
    FIELD since n                        \ when the queue last moved, or was first filled
-   FIELD close-by n                     \ when a CLOSE gives up on the peer's answer
+   FIELD close-by n                     \ when a CLOSE gives up on the peer's answer, while the read is armed
+   FIELD close-left n                   \ what is left of the peer's close wait, in ns, while it is not
    FIELD heard n                        \ when the quiet spell began: bytes read or read armed
    FIELD pinged pinging                 \ where that spell's ping is
    FIELD handle n                       \ the socket's handle, which OPEN answered
@@ -288,6 +289,7 @@ TYPED-VARIABLE SLOTS POOL:pool<slot> SCRATCH-ONLY
 : FLOW ( n -- ^flow ) SLOT-OF SLOT-FLOW ;
 : SINCE ( n -- ^n ) SLOT-OF SLOT-SINCE ;
 : CLOSE-BY ( n -- ^n ) SLOT-OF SLOT-CLOSE-BY ;
+: CLOSE-LEFT ( n -- ^n ) SLOT-OF SLOT-CLOSE-LEFT ;
 : HEARD ( n -- ^n ) SLOT-OF SLOT-HEARD ;
 : PINGED ( n -- ^pinging ) SLOT-OF SLOT-PINGED ;
 : PHASE ( n -- ^n ) SLOT-OF SLOT-PHASE ;
@@ -539,6 +541,40 @@ LOCK TASK:FACILITY-INIT
    got 0= if E-WS-CLOSED throw then ;
 
 
+\ Under LOCK: the slot's frames may be read and parsed: it is taking and no
+\ call is out.
+: READING? ( n -- bool ) {: idx:n :}
+   idx DELIVERY @ DELIVERY-TAKING <> if false exit then
+   idx CALL-STATE @ CALL-FREE = ;
+
+
+\ Under LOCK: the slot's read is armed: no call is out and no queue backed.
+: READ-ARMED? ( n -- bool ) {: idx:n :}
+   idx READING? 0= if false exit then
+   idx FLOW @
+   MATCH flow
+      flowing OF true ENDOF
+      backed OF false ENDOF
+   ;MATCH ;
+
+
+\ Under LOCK, as the wait is given or the read may be armed again: once it is
+\ armed, a closing socket's peer has what is left of its wait from now.
+: EXTEND-CLOSE ( n -- ) {: idx:n :}
+   idx PHASE @ PHASE-CLOSING <> if exit then
+   idx READ-ARMED? 0= if exit then
+   mono-ns idx CLOSE-LEFT @ + idx CLOSE-BY ! ;
+
+
+\ Under LOCK, before what stops the read being armed, a call queued or a queue
+\ backed: what is left of a closing peer's wait is kept for EXTEND-CLOSE. One
+\ already stopped keeps what it has.
+: READ-OFF ( n -- ) {: idx:n :}
+   idx PHASE @ PHASE-CLOSING <> if exit then
+   idx READ-ARMED? 0= if exit then
+   idx CLOSE-BY @ mono-ns - idx CLOSE-LEFT ! ;
+
+
 \ The socket moves toward its end under that status. An open one sends the
 \ close frame the status calls for. By the phase asked for: closing, an open
 \ socket awaits the peer's close; closed, a socket not closed already reports
@@ -549,8 +585,9 @@ LOCK TASK:FACILITY-INIT
    phase PHASE-CLOSED = if exit then
    after PHASE-CLOSING = if
       phase PHASE-OPEN <> if exit then
-      mono-ns CLOSE-WAIT-NS @ + idx CLOSE-BY !
-      PHASE-CLOSING idx PHASE ! exit
+      PHASE-CLOSING idx PHASE !
+      CLOSE-WAIT-NS @ idx CLOSE-LEFT !
+      idx EXTEND-CLOSE exit
    then
    code idx STATUS !
    PHASE-CLOSED idx PHASE ! ;
@@ -587,30 +624,28 @@ LOCK TASK:FACILITY-INIT
    construct pinging none idx PINGED ! ;
 
 
-\ Under LOCK: a closing socket's peer has the close wait, CLOSE-WAIT-NS, from
-\ when its read is armed again, to answer, since nothing was read while it was
-\ not.
-: EXTEND-CLOSE ( n -- ) {: idx:n :}
-   idx PHASE @ PHASE-CLOSING <> if exit then
-   mono-ns CLOSE-WAIT-NS @ + idx CLOSE-BY @ max idx CLOSE-BY ! ;
-
-
-\ Under LOCK: the read is armed again after a time it was not, so the quiet
-\ clock and a closing peer's time to answer start over.
+\ Under LOCK, after a call's end or a backed queue's, each of which may arm the
+\ read again: the quiet clock starts over, and a closing peer's wait goes on
+\ from what was left of it.
 : READ-AGAIN ( n -- ) {: idx:n :}
    idx EXTEND-CLOSE
    idx HEARD-NOW ;
 
 
-\ Under LOCK: the queue is written out. A backed slot's input waited for it,
-\ so its read is armed again.
+\ Under LOCK: the queue is written out. A backed slot's input waited for it.
 : WRITTEN ( n -- ) {: idx:n :}
    idx FLOW @
+   idx CLEAR-OUT
    MATCH flow
       flowing OF ENDOF
       backed OF idx READ-AGAIN ENDOF
-   ;MATCH
-   idx CLEAR-OUT ;
+   ;MATCH ;
+
+
+\ Under LOCK: the kernel left bytes of the queue unwritten.
+: BACK-UP ( n -- ) {: idx:n :}
+   idx READ-OFF
+   construct flow backed idx FLOW ! ;
 
 
 \ Under LOCK: what the kernel takes of the queue is written; bytes it leaves
@@ -623,7 +658,7 @@ LOCK TASK:FACILITY-INIT
       empty OF ENDOF
       failed OF drop false exit ENDOF
    ;MATCH
-   idx QUEUED 0= if idx WRITTEN else construct flow backed idx FLOW ! then
+   idx QUEUED 0= if idx WRITTEN else idx BACK-UP then
    true ;
 
 
@@ -768,13 +803,6 @@ LOCK TASK:FACILITY-INIT
    h >SLOT code PHASE-CLOSING SHUT ;
 
 
-\ Under LOCK: the slot's read is armed, its frames read and parsed: it is
-\ taking and no call is out.
-: READING? ( n -- bool ) {: idx:n :}
-   idx DELIVERY @ DELIVERY-TAKING <> if false exit then
-   idx CALL-STATE @ CALL-FREE = ;
-
-
 : LOCKED-READING? ( n -- bool ) {: idx:n :}
    LOCK TASK:GET
    idx READING?
@@ -795,8 +823,7 @@ LOCK TASK:FACILITY-INIT
 
 
 \ Under LOCK: `opened` or a message call ended, or was dropped. A failed call
-\ closes the socket under 1011. The end arms the read again, so the quiet
-\ clock and a closing peer's time to answer start over.
+\ closes the socket under 1011.
 : MESSAGE-ENDED ( n bool -- ) {: idx:n failed:bool :}
    CALL-FREE idx CALL-STATE !
    idx CALL-OFF
@@ -844,6 +871,7 @@ LOCK TASK:FACILITY-INIT
 
 \ Under LOCK: the slot's call is queued with that message.
 : CALL! ( n message -- ) {: idx:n msg :}
+   idx READ-OFF
    msg idx CALL-MSG !
    CALL-QUEUED idx CALL-STATE ! ;
 
@@ -1071,8 +1099,8 @@ LOCK TASK:FACILITY-INIT
    phase PHASE-OPEN = phase PHASE-CLOSING = or ;
 
 
-\ The parse ends once the slot's read is not armed, as while a call is out,
-\ and takes up again from IN-AT once the call's end has armed it.
+\ The parse ends once a call is out, and takes up again from IN-AT once the
+\ read is armed again.
 : PARSE ( n -- ) {: idx:n :}
    begin
       idx LOCKED-READING? 0= if exit then
@@ -1190,10 +1218,9 @@ ENUM course
    STOP-AT @ 0 <> idx PHASE @ PHASE-OPEN = and if idx STATUS-AWAY PHASE-CLOSED SHUT then ;
 
 
-\ The course of a slot whose read is not armed, as while its call is out, or
-\ whose queue the kernel left unwritten, under LOCK: its queue is written, and
-\ lost when it gives up, as a reading slot's is, but nothing is read or
-\ parsed while its call is out or its queue is backed.
+\ The course of a slot whose read is not armed, under LOCK: its queue is
+\ written, and lost when it gives up, as a reading slot's is, but nothing is
+\ read or parsed.
 : HELD ( n -- course ) {: idx:n :}
    idx AWAY
    idx STALLED? if idx QUEUED construct course stalled exit then
@@ -1204,19 +1231,14 @@ ENUM course
 
 \ The slot's course, under LOCK: its phase first, since LINK, IN and HANDLER
 \ are the task's to read only once the slot is published, then whether its
-\ read is armed and the kernel takes its queue.
+\ read is armed.
 \ Bytes held unparsed, the ones that rode behind the handshake or behind a
 \ message handed on, come next, since no poll reports them. A socket closed
 \ with its queue written is spent before it may give up, so a stop's deadline
 \ that passed during a call leaves its 1001 the status.
 : COURSE ( n -- course ) {: idx:n :}
    idx PHASE-SET? 0= if construct course vacant exit then
-   idx READING? 0= if idx HELD exit then
-   idx FLOW @
-   MATCH flow
-      flowing OF ENDOF
-      backed OF idx HELD exit ENDOF
-   ;MATCH
+   idx READ-ARMED? 0= if idx HELD exit then
    idx IN-U @ 0 > if idx QUEUED construct course unparsed exit then
    idx AWAY
    idx PROBE
@@ -1285,10 +1307,10 @@ ENUM course
 
 \ The poll's readiness: room is written to, and anything else is read, which
 \ is how an end of stream or an error is learnt, while the slot's read is
-\ armed and the kernel takes its queue: a queue that holds bytes is written
-\ first, and one the kernel leaves unwritten holds the input back. Linux
-\ reports a TCP hang-up or error with POLLOUT, so a held slot's write-only
-\ poll fails its write and is lost instead of polled again.
+\ armed: a queue that holds bytes is written first, and one the kernel leaves
+\ unwritten holds the input back. Linux reports a TCP hang-up or error with
+\ POLLOUT, so a held slot's write-only poll fails its write and is lost
+\ instead of polled again.
 : READY ( n n -- ) {: idx:n rev:n :}
    rev AIO:WRITABLE and 0 <> if
       idx LOCKED-FLUSH 0= if idx LOSE exit then

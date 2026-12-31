@@ -94,6 +94,23 @@ package WS
    LOCK TASK:GET
    idx CLOSE-BY @
    LOCK TASK:RELEASE ;
+\ 1 while the socket's read is not armed, else 0.
+: WS-TEST:READ-HELD ( socket -- n )
+   SOCKET>N >SLOT {: idx:n :}
+   LOCK TASK:GET
+   idx READ-ARMED? 0= bool>n
+   LOCK TASK:RELEASE ;
+\ What is left of the close wait of a socket whose read is not armed, in ns;
+\ and that many given it.
+: WS-TEST:CLOSE-LEFT ( socket -- n )
+   SOCKET>N >SLOT {: idx:n :}
+   LOCK TASK:GET
+   idx CLOSE-LEFT @
+   LOCK TASK:RELEASE ;
+: WS-TEST:CLOSE-LEFT! ( n socket -- ) {: left:n sock:socket :}
+   LOCK TASK:GET
+   left sock SOCKET>N >SLOT CLOSE-LEFT !
+   LOCK TASK:RELEASE ;
 \ 1 once the socket's ping has gone unanswered for the run's pong, else 0.
 : WS-TEST:SILENT ( socket -- n )
    SOCKET>N >SLOT {: idx:n :}
@@ -142,6 +159,7 @@ $48 constant HANDLER-BYTE         \ 'H', what the handler's are
 4000 constant BURST-PINGS         \ empty pings the client sends in one write
 6 constant PING-FRAME             \ an empty masked ping: its header and mask key
 BURST-PINGS PING-FRAME * constant VOLLEY-CAP
+1000 constant BACKING-PINGS       \ 125-byte pings the kernel takes unread, whose pongs pass both ends' pinned buffers
 $400 constant HEAD-CAP
 $10000 constant STREAM-CAP        \ what one read takes of the server's stream
 $3000 constant SCRIPT-CAP
@@ -1710,23 +1728,113 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" given up once the close wait passed" T-LABEL
    took short >= TTRUE ;
 
+\ Whether the socket's closing peer has more than that many ns to answer.
+: MORE-WAIT? ( WS:socket n -- bool ) {: sock:WS:socket wait:n :}
+   sock WS-TEST:CLOSE-BY mono-ns - wait > ;
+
+\ A text whose handler returns, then a ping, whose pong comes only once that
+\ call has ended. Unlogged, since how many the peer sends is the scheduler's.
+: CHAT ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   conn true WS-OPCODE:TEXT s" go" FRAME$ SEND-RAW
+   conn true WS-OPCODE:PING s" x" FRAME$ SEND-RAW
+   conn NEXT-FRAME ;
+
+\ A peer that goes on sending past the handler's close, never answering it,
+\ loses its socket under 1006 once it has had the close wait. The wait is
+\ made a day long once the close is out, so one given again would show.
+: CHAT-CASE ( -- )
+   s" a close its peer talks past" SECTION
+   PING-LONG RESTART
+   SHORT-MS TIME:NS-PER-MS * {: short:n :}
+   short WS-TEST:CLOSE-WAIT !
+   OPENS {: conn:TCP4:connection sock:WS:socket :}
+   mono-ns {: began:n :}
+   conn true WS-OPCODE:TEXT s" bye" SAY
+   conn HEAR 4000 GOT-CLOSE
+   NO-DEADLINE-MS TIME:NS-PER-MS * WS-TEST:CLOSE-WAIT !
+   begin conn CHAT  RX-EOF @ 0 <> sock short MORE-WAIT? or until
+   mono-ns began - {: took:n :}
+   s" no message gave the peer its wait again" T-LABEL
+   sock short MORE-WAIT? TFALSE
+   GOT-END
+   conn TCP4:CLOSE DROP-STATUS
+   sock LOST CLOSED-WITH
+   s" it had the whole wait" T-LABEL
+   took short >= TTRUE ;
+
+\ The close wait passes while the closing socket's read is not armed, and none
+\ of it is spent. What is left is then made a day, so the peer's answer races
+\ no bound.
+: UNSPENT ( WS:socket -- ) {: sock:WS:socket :}
+   WS-TEST:CLOSE-WAIT @ {: wait:n :}
+   mono-ns wait + {: due:n :}
+   [: mono-ns due >= bool>n ;] AWAITED drop
+   s" none of the wait was spent" T-LABEL
+   sock WS-TEST:CLOSE-LEFT wait T=
+   NO-DEADLINE-MS TIME:NS-PER-MS * sock WS-TEST:CLOSE-LEFT! ;
+
 \ A close queued behind a backlog its peer has not read waits for it: the
 \ close wait passes while the peer reads nothing, and the socket stays open,
-\ since that wait runs only once the close frame has been written. The wait
-\ is then made a day long, which only its start over at that write takes up,
-\ so the peer's answer races no bound: the peer reads the backlog and the
-\ close and answers it, and the socket ends under the peer's answer.
+\ since that wait runs only once the close frame has been written. The peer
+\ then reads the backlog and the close and answers it, and the socket ends
+\ under the peer's answer.
 : BACKLOG-CLOSE-CASE ( -- )
    s" a close behind a backlog its peer has not read" SECTION
    PING-LONG RESTART
    SHORT-MS TIME:NS-PER-MS * WS-TEST:CLOSE-WAIT !
    DIAL-SMALL OPENS-OVER {: conn:TCP4:connection sock:WS:socket :}
    sock STALL-PUSH PUSH-BYTES / PUSHES 0 T=
+   [: sock WS-TEST:OUT 0= bool>n ;] AWAITED drop
+   [: sock WS-TEST:READ-HELD ;] AWAITED drop
    sock 1000 WS:CLOSE
-   [: mono-ns sock WS-TEST:CLOSE-BY >= bool>n ;] AWAITED drop
-   NO-DEADLINE-MS TIME:NS-PER-MS * WS-TEST:CLOSE-WAIT !
+   sock UNSPENT
    STALL-PUSH PUSH-BYTES / 0 ?do conn NEXT-FRAME loop
    conn HEAR 1000 GOT-CLOSE
+   conn true WS-OPCODE:CLOSE 1000 STATUS$ SAY
+   conn ENDS
+   s" the socket ended under the peer's answer" T-LABEL
+   sock 1000 CLOSED-WITH ;
+
+\ A closing peer that pings and reads no pong backs the queue up, and the wait
+\ it had spent by then stays spent: once it has read every pong, its answer
+\ ends the socket. The pings go unlogged, as their pongs do, and the wait is a
+\ day, so the answer races no bound.
+: PONGS-CLOSE-CASE ( -- )
+   s" a close whose peer backs its pongs up" SECTION
+   PING-LONG RESTART
+   NO-DEADLINE-MS TIME:NS-PER-MS * {: wait:n :}
+   wait WS-TEST:CLOSE-WAIT !
+   DIAL-SMALL OPENS-OVER {: conn:TCP4:connection sock:WS:socket :}
+   [: sock WS-TEST:OUT 0= bool>n ;] AWAITED drop
+   sock 1000 WS:CLOSE
+   conn HEAR 1000 GOT-CLOSE
+   true WS-OPCODE:PING 125 PATTERN$ FRAME$ {: ping:str :}
+   BACKING-PINGS 0 ?do conn ping SEND-RAW loop
+   [: sock WS-TEST:READ-HELD ;] AWAITED drop
+   s" the wait spent before the queue backed up stays spent" T-LABEL
+   sock WS-TEST:CLOSE-LEFT wait < TTRUE
+   BACKING-PINGS 0 ?do conn NEXT-FRAME loop
+   conn true WS-OPCODE:CLOSE 1000 STATUS$ SAY
+   conn ENDS
+   s" the socket ended under the peer's answer" T-LABEL
+   sock 1000 CLOSED-WITH ;
+
+\ A handler that runs longer than the close wait on a closing socket costs its
+\ peer none of it: the peer answers once the call has ended, and the socket
+\ ends under that answer.
+: HELD-CLOSE-CASE ( -- )
+   s" a close while a handler outlasts its wait" SECTION
+   HANDLER-RESET
+   PING-LONG RESTART
+   SHORT-MS TIME:NS-PER-MS * WS-TEST:CLOSE-WAIT !
+   OPENS {: conn:TCP4:connection sock:WS:socket :}
+   conn s" hold" TEXT-OUT
+   [: HOLDING atomic@ ;] AWAITED drop
+   sock 1000 WS:CLOSE
+   conn HEAR 1000 GOT-CLOSE
+   sock UNSPENT
+   UNHELD TASK:SIGNAL-SEM
+   [: sock WS-TEST:OUT 0= bool>n ;] AWAITED drop
    conn true WS-OPCODE:CLOSE 1000 STATUS$ SAY
    conn ENDS
    s" the socket ended under the peer's answer" T-LABEL
@@ -2364,7 +2472,19 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" > text 3 627965" W
    s" < close 2 0fa0" W
    s" < end of stream" W
+   s" == a close its peer talks past" W
+   s" > text 3 627965" W
+   s" < close 2 0fa0" W
    s" == a close behind a backlog its peer has not read" W
+   s" < close 2 03e8" W
+   s" > close 2 03e8" W
+   s" < end of stream" W
+   s" == a close whose peer backs its pongs up" W
+   s" < close 2 03e8" W
+   s" > close 2 03e8" W
+   s" < end of stream" W
+   s" == a close while a handler outlasts its wait" W
+   s" > text 4 686f6c64" W
    s" < close 2 03e8" W
    s" > close 2 03e8" W
    s" < end of stream" W
@@ -2428,7 +2548,8 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    CLOSE-STATUS-CASES CLOSE-CASES SERVER-CLOSE-CASE TWICE-CASE THROW-CASE
    BLOCK-CASE PUSH-CASE BOTH-CASE BURST-CASE HELD-CASE STALL-CASE
    UNREAD-CASE HELD-PONG-CASE
-   SILENT-CASE LOSS-CASE CLOSE-WAIT-CASE BACKLOG-CLOSE-CASE ;
+   SILENT-CASE LOSS-CASE CLOSE-WAIT-CASE CHAT-CASE BACKLOG-CLOSE-CASE
+   PONGS-CLOSE-CASE HELD-CLOSE-CASE ;
 
 public
 
