@@ -61,6 +61,17 @@ public
    {: g:^ m:PDF-GRAPHICS:matrix :}
    g PDF--TEXT-TEXT--STATE:CTM @ m 0.0 g PDF--TEXT-TEXT--STATE:RISE @ PDF-GRAPHICS:MOVE PDF-GRAPHICS:PRODUCT
    PDF--GRAPHICS-MATRIX:UNMAKE {: a:r b:r c:r d:r e:r f:r :} e f ;
+\ Map a font's design units to default PDF user space, for a glyph at
+\ the unscaled offset returned by the font visitor. Text rise and scale
+\ belong before the text matrix and CTM, not after them.
+: GLYPH-MATRIX ( ^text-state PDF-GRAPHICS:matrix r n -- PDF-GRAPHICS:matrix )
+   {: g:^ m:PDF-GRAPHICS:matrix offset:r units:n :}
+   units 0 <= if PDF:E-SYNTAX throw then
+   g PDF--TEXT-TEXT--STATE:SIZE @ units s>f f/ {: scale:r :}
+   g PDF--TEXT-TEXT--STATE:SCALE @ {: horizontal:r :}
+   g PDF--TEXT-TEXT--STATE:CTM @ m PDF-GRAPHICS:PRODUCT
+   scale horizontal f* 0.0 0.0 scale offset horizontal f* g PDF--TEXT-TEXT--STATE:RISE @
+   PDF--GRAPHICS-MATRIX:MAKE PDF-GRAPHICS:PRODUCT ;
 private
 : COUNT= ( ^PDF-CONTENT:operands n -- )
    swap PDF-CONTENT:OPERANDS# <> if PDF:E-SYNTAX throw then ;

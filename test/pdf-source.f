@@ -502,6 +502,8 @@ STRUCTURE expected-token DERIVE addr
    g PDF--TEXT-TEXT--STATE:CHAR-SPACE @ ix 4 = if 1.0 else 2.0 then f= 0= if PDF:E-SYNTAX throw then
    g PDF--TEXT-TEXT--STATE:WORD-SPACE @ ix 4 = if 9.0 else 3.0 then f= 0= if PDF:E-SYNTAX throw then
    g m PDF-TEXT:POSITION {: px:r py:r :}
+   g m 2.0 1000 PDF-TEXT:GLYPH-MATRIX 100.0 200.0 PDF-GRAPHICS:POINT {: gx:r gy:r :}
+   gx px 3.0 f+ NEAR? 0= gy py 6.0 f+ NEAR? 0= or if PDF:E-SYNTAX throw then
    x 2 * 5 + s>f ix 1 = if 7.0 f+ then ix 2 = if 12.0 f+ then
    px NEAR? 0= if PDF:E-SYNTAX throw then
    y 1+ 3 * -6 + s>f ix 3 = if 12.0 f- then ix 4 = if 24.0 f- then
@@ -863,6 +865,33 @@ TYPED-VARIABLE GEOMETRY-BYTES str
    [: GEOMETRY-FONT @ FONT:CLOSE ;] finally ;
 : GEOMETRY-TESTS ( -- ) ARENA:NEW {: a:^ :} [: a GEOMETRY-PROPERTIES ;] [: a ARENA:RELEASE ;] finally ;
 
+ : CORNER? ( PDF-GRAPHICS:matrix n n n n -- bool )
+   {: m:PDF-GRAPHICS:matrix x:n y:n dx:n dy:n :}
+   m x s>f y s>f PDF-GRAPHICS:POINT {: xx:r yy:r :} xx dx s>f NEAR? yy dy s>f NEAR? and ;
+: PAGE-GEOMETRY-CHECK ( ^PDF:index ^PDF:page ^CURSOR:cursor n n n n n n -- )
+   {: ix:^ p:^ c:^ x:n y:n w:n h:n q:n unit:n :}
+   ix p c PDF-GRAPHICS:PAGE-MATRIX {: m:PDF-GRAPHICS:matrix width:r height:r :}
+   w unit * {: a:n :} h 5 - unit * {: b:n :}
+   q 2 mod 0<> if b a else a b then {: wi:n hi:n :}
+   width wi s>f NEAR? 0= height hi s>f NEAR? 0= or if PDF:E-SYNTAX throw then
+   q 4 mod 4 + 4 mod {: rotation:n :}
+   rotation case
+      0 of m x y h + 0 0 CORNER? m x w + y 5 + a b CORNER? endof
+      1 of m x y 5 + 0 0 CORNER? m x w + y h + b a CORNER? endof
+      2 of m x w + y 5 + 0 0 CORNER? m x y h + a b CORNER? endof
+      3 of m x w + y h + 0 0 CORNER? m x y 5 + b a CORNER? endof
+      false false rot
+   endcase and 0= if PDF:E-SYNTAX throw then ;
+: PAGE-GEOMETRY ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   -1000 1000 PROP:BETWEEN {: x:n :} -1000 1000 PROP:BETWEEN {: y:n :}
+   10 800 PROP:BETWEEN {: w:n :} 10 800 PROP:BETWEEN {: h:n :}
+   -8 8 PROP:BETWEEN {: q:n :} 1 4 PROP:BETWEEN {: unit:n :}
+   x y w h q unit 0 1 PROP:BETWEEN 0<> a PDF-FIXTURE:PAGE-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   ix [: ix swap c x y w h q unit PAGE-GEOMETRY-CHECK ;] PDF:PAGES-EACH 1 = ;
+: PAGE-GEOMETRY? ( -- bool ) ARENA:NEW {: a:^ :} [: a PAGE-GEOMETRY ;] [: a ARENA:RELEASE ;] finally ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -892,6 +921,7 @@ TYPED-VARIABLE GEOMETRY-BYTES str
    CONFIG [: CID-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: FORM-GENERATE? ;] PROP:CHECK TTRUE FORM-CYCLE? TTRUE
    CONFIG [: PAINT-GENERATE? ;] PROP:CHECK TTRUE FORM-PAINT? TTRUE PAINT-LIFETIME? TTRUE
-   CONFIG [: METRIC-GENERATE? ;] PROP:CHECK TTRUE GEOMETRY-TESTS T-REPORT ;
+   CONFIG [: METRIC-GENERATE? ;] PROP:CHECK TTRUE
+   CONFIG [: PAGE-GEOMETRY? ;] PROP:CHECK TTRUE GEOMETRY-TESTS T-REPORT ;
 RUN
 ;package

@@ -187,6 +187,7 @@ public
 -9486 s" unsupported PDF cross-reference form" ERROR:CODE E-XREF-FORM
 -9487 s" PDF indirect object does not match its cross reference" ERROR:CODE E-REFERENCE
 -9488 s" unsupported PDF stream filter or parameters" ERROR:CODE E-STREAM-FORM
+-9489 s" encrypted PDF" ERROR:CODE E-ENCRYPTED
 STRUCTURE reference FIELD number n FIELD generation n ;STRUCTURE
 STRUCTURE object-slot OPAQUE DERIVE addr
    FIELD number n
@@ -400,6 +401,7 @@ STRUCTURE directory OPAQUE DERIVE addr
    true d DIRECTORY-WIDTHS ! ;
 : FIELD-VALUE ( ^CURSOR:cursor ^directory str -- )
    {: c:^ d:^ key:str :}
+   key s" /Encrypt" NAME= if c VALUE s" null" STR:= 0= if E-ENCRYPTED throw then exit then
    key s" /Root" NAME= if d DIRECTORY-ROOTED @ if E-SYNTAX throw then c REF d DIRECTORY-ROOT ! true d DIRECTORY-ROOTED ! exit then
    key s" /Size" NAME= if d DIRECTORY-TOTAL @ 0<> if E-SYNTAX throw then c INTEGER dup 1 < if E-SYNTAX throw then d DIRECTORY-TOTAL ! exit then
    key s" /Prev" NAME= if d DIRECTORY-PREVIOUS @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-PREVIOUS ! exit then

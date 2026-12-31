@@ -380,4 +380,28 @@ public
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
    16 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 16 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+private
+: RECT+ ( n n n n ^VEC:vector<u8> -- )
+   {: x0:n y0:n x1:n y1:n v:^ :}
+   s" [" v +$ x0 v NUMBER+ s"  " v +$ y0 v NUMBER+ s"  " v +$ x1 v NUMBER+ s"  " v +$ y1 v NUMBER+ s" ]" v +$ ;
+public
+\ One page with an inherited media box and rotation, page-local crop and
+\ scale. The media box's own origin need not be the crop origin.
+: PAGE-DOCUMENT ( n n n n n n bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: x:n y:n w:n h:n quarter:n unit:n indirect:bool a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ARENA:ALLOCATOR 6 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.6\n" v +$ v offsets CATALOG+
+   2 v offsets OBJ+ s" << /Type /Pages /Count 1 /Kids [3 0 R] /MediaBox " v +$
+   x y x w + y h + v RECT+ s"  /Rotate " v +$
+   indirect if s" 4 0 R" v +$ else quarter 90 * v NUMBER+ then
+   S\"  >>\nendobj\n" v +$
+   3 v offsets OBJ+ s" << /Type /Page /Parent 2 0 R /CropBox " v +$
+   x 10 - y 5 + x w + y h + 10 + v RECT+ s"  /UserUnit " v +$
+   indirect if s" 5 0 R" v +$ else unit v NUMBER+ then
+   S\"  >>\nendobj\n" v +$
+   4 v offsets OBJ+ quarter 90 * v NUMBER+ S\" \nendobj\n" v +$
+   5 v offsets OBJ+ unit v NUMBER+ S\" \nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 6 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 ;package
