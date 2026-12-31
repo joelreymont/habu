@@ -9,11 +9,10 @@
 \ it holds (SEAL-ENGINE); then --repl loads the program's source, hb and --repl
 \ their registry and installs, and a stripped program its source and its
 \ entry. The build loads src/core/source-reset.f and src/habu/app-end.f from
-\ the tree. It writes an end file (END-WRITE, PROGRAM-END-WRITE), hb's under
-\ <out>/hb-build/<target>/ and a program's in the building hb's object tree
-\ (SOURCE-END!), and loads it like a source, so a warm build links the end
-\ file's object. A program's superseded end files stay while that hb's object
-\ tree does and go with it.
+\ the tree. It writes an end file (END-WRITE, PROGRAM-END-WRITE) in the building
+\ hb's object tree (ENGINE-END!, SOURCE-END!), and loads it like a source, so a
+\ warm build links the end file's object. Superseded end files stay while that
+\ hb's object tree does and go with it.
 \ Every native build runs its prims and kernel links, which link warm from their
 \ files' objects like any build; the kernel object and the kernel link's log stay
 \ in memory (KERNEL-TAKE), never in a file. Builds sharing an out root write an
@@ -67,12 +66,11 @@ TYPED-VARIABLE FILE-PATH str            \ the file a loading build loads
 create WHERE-BUF 64 allot  variable WHERE-U
 TYPED-VARIABLE SRC-PATH str
 TYPED-VARIABLE OUT-Q [ -- str ]
-create DIR PATH-CAP allot  variable DIR-U
 create END-PATH PATH-CAP allot  variable END-U
-create END-DIR PATH-CAP allot  variable END-DIR-U   \ a program's end file's directory (SOURCE-END!)
+create END-DIR PATH-CAP allot  variable END-DIR-U   \ the end file's directory
 TYPED-VARIABLE KERNEL-ENGINE? bool
 TYPED-VARIABLE READ-BACK? bool
-\ the build's target, which every build stores before PATHS
+\ the build's target, which every build stores before it names its end file's directory
 TYPED-VARIABLE TARGET RTARGET:resolved-target
 DYNAMIC-BUFFER TEXT u8                  \ the end file's text until it is written
 variable TEXT-U
@@ -168,14 +166,6 @@ TYPED-VARIABLE ORIGIN-CELL nullable<VEC:vector<u8>>   \ the files the last image
    [: dir FS-LOCK:WAIT
       ps s SAME-FILE? 0= if ps s STAGED-WRITE then ;]
    [: dir FD>N OS-FILE:CLOSE ;] finally ;
-
-
-\ The tool's files sit under the target's name, since their text follows from the target.
-\ END-PATH holds <out>/hb-build until ENGINE-END! or TEXT-END! fills it.
-: PATHS ( -- )
-   BUILD-OUT:BASE$ s" hb-build" END-PATH FS:JOIN-PATH {: u:n :}
-   END-PATH u >str  TARGET @ RTARGET:PROFILE$  DIR FS:JOIN-PATH DIR-U !
-   DIR DIR-U @ >str FS:MAKE-DIRS ;
 
 
 : TARGET-WASM? ( RTARGET:resolved-target -- bool )
@@ -346,28 +336,29 @@ TYPED-VARIABLE ORIGIN-CELL nullable<VEC:vector<u8>>   \ the files the last image
    from end h SPAN+ ;
 
 
-\ hb's end file is <out>/hb-build/<target>/end.f: its text follows from the tree
-\ and the target.
-: ENGINE-END! ( -- )
-   DIR DIR-U @ >str s" end.f" END-PATH FS:JOIN-PATH END-U ! ;
-
 \ s appended to the first u bytes of END-DIR: the new length.
 : END-DIR+ ( n str -- n ) {: u:n s:str :}
    u s STR:LEN + PATH-CAP > if E-FS-CAPACITY throw then
    s STR:DATA  END-DIR u +  s STR:LEN BYTE-COPY
    u s STR:LEN + ;
 
-\ A program's end files sit in BUILD-OUT:OBJ$ of <profile>/end/<its source's
-\ canonical path>: their text folds the building hb's fingerprint, so no other
-\ hb reads them, and they go with that hb's object tree.
-: SOURCE-END! ( -- )
-   SRC$ SOURCE-ROOT:CANONICAL drop PATH-ROOT-NAME {: root:str rest:str :}
-   0 TARGET @ RTARGET:PROFILE$ END-DIR+  s" /end" END-DIR+
-   root STR:LEN 0 > if  s" /" END-DIR+  root END-DIR+  then
-   rest END-DIR+ {: u:n :}
+\ The end files sit in BUILD-OUT:OBJ$ of <profile>/end, so no other hb reads
+\ them and they go with that hb's object tree.
+: PROFILE-END ( -- n ) 0 TARGET @ RTARGET:PROFILE$ END-DIR+  s" /end" END-DIR+ ;
+
+: END-DIR! ( n -- ) {: u:n :}
    END-DIR u >str BUILD-OUT:OBJ$ {: d:str :}
    d STR:DATA END-DIR d STR:LEN BYTE-COPY  d STR:LEN END-DIR-U !
    END-DIR END-DIR-U @ >str FS:MAKE-DIRS ;
+
+: ENGINE-END! ( -- ) PROFILE-END END-DIR! ;
+
+\ A program's sit below that by its source's canonical path.
+: SOURCE-END! ( -- )
+   SRC$ SOURCE-ROOT:CANONICAL drop PATH-ROOT-NAME {: root:str rest:str :}
+   PROFILE-END
+   root STR:LEN 0 > if  s" /" END-DIR+  root END-DIR+  then
+   rest END-DIR+ END-DIR! ;
 
 
 create GIT-PATH PATH-CAP allot
@@ -637,7 +628,7 @@ create HOT-STAMP 24 allot               \ the list's stamp before TAKE-HOT-WORDS
 
 \ Each source's line and the fingerprint into the end file.
 : SOURCES-WRITE ( -- )
-   s" " DIR DIR-U @ >str SRCS-TAKE
+   s" " END-DIR END-DIR-U @ >str SRCS-TAKE
    SRCS-U @ 0= if NO-SRCS then
    [: FOLD-SOURCES SOURCES-HEX CONTENT-KEY:FINAL-HEX ;] CONTENT-KEY:WITH-FOLD
    s\" s\" " TEXT+  SOURCES-HEX 64 >str TEXT+  s\" \" COMMAND-LINE:SOURCES!\n" TEXT+ ;
@@ -679,8 +670,8 @@ create END-NAME 80 allot  variable END-NAME-U
    s STR:DATA  END-NAME END-NAME-U @ +  s STR:LEN BYTE-COPY
    s STR:LEN END-NAME-U +! ;
 
-\ A program's end file is <kind>-<its text's SHA-256 in hex>.f in SOURCE-END!'s
-\ directory: builds whose texts differ never share it; an unchanged text links warm.
+\ The end file is <kind>-<its text's SHA-256 in hex>.f: builds whose texts differ
+\ never share it; an unchanged text links warm.
 : TEXT-END! ( str -- ) {: kind:str :}
    END-CTX  0 TEXT TEXT-U @ >str  END-DG SHA256-IN
    0 END-NAME-U !  kind END-NAME+  s" -" END-NAME+
@@ -710,7 +701,7 @@ create END-NAME 80 allot  variable END-NAME-U
    entry if PROGRAM-WRITE then
    POSIX? if s\" PROFILER:INSTALL\n" TEXT+ then
    entry if s\" ' MAIN APP-ENTRY:XT-CELL!\n" TEXT+ then
-   entry if s" end" TEXT-END! then
+   entry if s" end" else s" engine" then TEXT-END!
    END$ 0 TEXT TEXT-U @ >str WRITE-CHANGED
    TEXT-RELEASE ;
 
@@ -988,7 +979,6 @@ public
 : KERNEL-BUILD ( bool RTARGET:resolved-target -- )
    {: engine:bool target:RTARGET:resolved-target :}
    engine KERNEL-ENGINE? !  target TARGET !
-   PATHS
    OBJECT-VEC 0 VEC:RESIZE  KLOG-VEC 0 VEC:RESIZE
    SOURCE-ROOT:ENGINE$ [:
       s" prims" target ['] PRIMS-BODY LINK
