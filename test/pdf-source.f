@@ -892,6 +892,31 @@ TYPED-VARIABLE GEOMETRY-BYTES str
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
    ix [: ix swap c x y w h q unit PAGE-GEOMETRY-CHECK ;] PDF:PAGES-EACH 1 = ;
 : PAGE-GEOMETRY? ( -- bool ) ARENA:NEW {: a:^ :} [: a PAGE-GEOMETRY ;] [: a ARENA:RELEASE ;] finally ;
+ : SHARED-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> n -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix f:^ text:^ want:n :}
+   g PDF--TEXT-TEXT--STATE:FONT @ want <> if PDF:E-SYNTAX throw then
+   raw g f text PDF-FONT:SHOW+ dup want 0= if 5.0 else 7.5 then NEAR? 0= if PDF:E-SYNTAX throw then ;
+: SHARED-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena ^^PDF-FONT:fonts ^n ^VEC:vector<u8> bool -- )
+   {: ix:^ p:^ owner:^ cache:^ mark:^ text:^ varied:bool :}
+   cache @ NULL-PTR = if ix p owner PDF-FONT:OPEN cache ! then
+   cache @ {: f:^ :} text 0 VEC:RESIZE-N
+   varied if p PDF-PAGE:ORDINAL @ 1- 1 and else 0 then {: want:n :}
+   ix p [: f PDF-FONT:RESOLVE ;] [: f text want SHARED-SHOW ;] PDF-TEXT:TEXT-EACH
+   text VEC:BYTES s" A" STR:= 0= if PDF:E-SYNTAX throw then
+   varied 0= if p PDF-PAGE:ORDINAL @ 1 = if owner ARENA:MARK mark !
+      else owner ARENA:MARK mark @ <> if PDF:E-SYNTAX throw then then then ;
+: SHARED-FONTS ( n bool ^ARENA:arena ^ARENA:arena -- bool )
+   {: pages:n varied:bool a:^ owner:^ :}
+   pages varied a PDF-FIXTURE:SHARED-FONT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   owner ARENA:ALLOCATOR [type] ^PDF-FONT:fonts ALLOC:NEW {: cache:^ :} NULL-PTR cache !
+   owner ARENA:ALLOCATOR [type] n ALLOC:NEW {: mark:^ :} 0 mark !
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: text:^ :}
+   [: ix [: ix swap owner cache mark text varied SHARED-PAGE ;] PDF:PAGES-EACH pages = ;]
+   [: cache @ dup NULL-PTR <> if PDF-FONT:CLOSE else drop then ;] finally ;
+: SHARED-FONT-CASE ( n bool -- bool )
+   {: pages:n varied:bool :} ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
+   [: pages varied a owner SHARED-FONTS ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+: SHARED-FONT? ( -- bool ) 2 20 PROP:BETWEEN true SHARED-FONT-CASE ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -922,6 +947,8 @@ TYPED-VARIABLE GEOMETRY-BYTES str
    CONFIG [: FORM-GENERATE? ;] PROP:CHECK TTRUE FORM-CYCLE? TTRUE
    CONFIG [: PAINT-GENERATE? ;] PROP:CHECK TTRUE FORM-PAINT? TTRUE PAINT-LIFETIME? TTRUE
    CONFIG [: METRIC-GENERATE? ;] PROP:CHECK TTRUE
-   CONFIG [: PAGE-GEOMETRY? ;] PROP:CHECK TTRUE GEOMETRY-TESTS T-REPORT ;
+   CONFIG [: PAGE-GEOMETRY? ;] PROP:CHECK TTRUE
+   CONFIG [: SHARED-FONT? ;] PROP:CHECK TTRUE 1000 false SHARED-FONT-CASE TTRUE
+   GEOMETRY-TESTS T-REPORT ;
 RUN
 ;package

@@ -15,6 +15,8 @@ require src/lib/encoding/data.f
 require src/lib/utf8-scalar.f
 require src/lib/sort.f
 require src/lib/font.f
+require src/lib/map.f
+require src/lib/map-core.f
 
 package PDF-FONT
 private
@@ -24,9 +26,16 @@ STRUCTURE width-range OPAQUE DERIVE addr
    FIELD value r
    FIELD list ^VEC:vector<r>
 ;STRUCTURE
-STRUCTURE face OPAQUE DERIVE addr
+STRUCTURE binding OPAQUE DERIVE addr
    FIELD name str
-   FIELD scope str
+   FIELD value str
+   FIELD face n
+;STRUCTURE
+STRUCTURE scope OPAQUE DERIVE addr
+   FIELD value str
+   FIELD bindings ^VEC:vector<binding>
+;STRUCTURE
+STRUCTURE face OPAQUE DERIVE addr
    FIELD value str
    FIELD base-name str
    FIELD ascent r
@@ -51,7 +60,10 @@ STRUCTURE fonts OPAQUE DERIVE addr
    FIELD owner ^ARENA:arena
    FIELD index ^PDF:index
    FIELD faces ^VEC:vector<^face>
-   FIELD scopes ^VEC:vector<str>
+   FIELD scopes ^VEC:vector<^scope>
+   FIELD scope-map ^n
+   FIELD face-map ^n
+   FIELD last ^scope
    FIELD cursor ^CURSOR:cursor
    FIELD glyph ^VEC:vector<u8>
 ;STRUCTURE
@@ -60,31 +72,59 @@ private
 : LOOK ( str str ^fonts -- str )
    {: dict:str key:str f:^ :}
    f FONTS-INDEX @ dict key f CURSOR PDF:MEMBER ;
-: ADD ( str str str ^fonts -- )
-   {: name:str value:str scope:str f:^ :}
-   f FONTS-FACES @ {: faces:^ :}
-   faces VEC:COUNT 0 ?do faces i VEC:AT @ {: old:^ :} old FACE-SCOPE @ scope STR:= old FACE-NAME @ name PDF:NAME= and if PDF:E-SYNTAX throw then loop
-   f FONTS-OWNER @ ARENA:ALLOCATOR [type] face ALLOC:NEW {: p:^ :}
-   name p FACE-NAME ! scope p FACE-SCOPE ! value p FACE-VALUE ! false p FACE-READY ! NULL-PTR p FACE-UNICODE !
+: ADD ( str str ^scope -- )
+   {: name:str value:str s:^ :}
+   s SCOPE-BINDINGS @ {: bindings:^ :}
+   bindings VEC:COUNT 0 ?do bindings i VEC:AT BINDING-NAME @ name PDF:NAME= if PDF:E-SYNTAX throw then loop
+   name value -1 BINDING-MAKE bindings VEC:PUSH ! ;
+: MAP-ID ( ^n str -- n )
+   {: map:^ key:str :}
+   map NULL-PTR = if -1 exit then
+   map key MAP:GET MATCH option none OF -1 ENDOF some OF ENDOF ;MATCH ;
+: SAME-SOURCE? ( str str -- bool )
+   {: a:str b:str :} a STR:DATA b STR:DATA = a STR:LEN b STR:LEN = and ;
+: ENSURE ( str ^fonts -- ^scope )
+   {: raw:str f:^ :}
+   f FONTS-LAST @ {: last:^ :}
+   last NULL-PTR <> if last SCOPE-VALUE @ raw SAME-SOURCE? if last exit then then
+   f FONTS-SCOPE-MAP @ raw MAP-ID {: found:n :}
+   found 0 >= if f FONTS-SCOPES @ found VEC:AT @ dup f FONTS-LAST ! exit then
+   f FONTS-OWNER @ ARENA:ALLOCATOR {: al:^ :}
+   al [type] scope ALLOC:NEW {: s:^ :}
+   raw s SCOPE-VALUE ! al 0 [type] binding VEC:NEW s SCOPE-BINDINGS !
+   raw s" /Font" f LOOK {: dict:str :}
+   dict STR:LEN 0<> if
+      f FONTS-INDEX @ dict f CURSOR PDF:RESOLVE f CURSOR [: s ADD ;] PDF:DICT-EACH
+   then
+   f FONTS-SCOPES @ {: scopes:^ :} scopes VEC:COUNT {: id:n :}
+   f FONTS-SCOPE-MAP al MAP:ROOM id f FONTS-SCOPE-MAP @ raw MAP:SET
+   s scopes VEC:PUSH ! s f FONTS-LAST ! s ;
+: FACE-ID ( str ^fonts -- n )
+   {: raw:str f:^ :}
+   f FONTS-INDEX @ raw f CURSOR PDF:RESOLVE f CURSOR PDF:VALUE {: value:str :}
+   f FONTS-FACE-MAP @ value MAP-ID {: known:n :}
+   known 0 >= if known exit then
+   f FONTS-OWNER @ ARENA:ALLOCATOR {: al:^ :}
+   al [type] face ALLOC:NEW {: p:^ :}
+   value p FACE-VALUE ! false p FACE-READY ! NULL-PTR p FACE-UNICODE !
    NULL-PTR p FACE-WIDTHS ! s" " p FACE-FONT-FILE ! s" " p FACE-CID-MAP !
-   s" " p FACE-GIDS ! OPTION:NONE p FACE-NATIVE ! p faces VEC:PUSH ! ;
- : ENSURE ( str ^fonts -- )
-   {: scope:str f:^ :}
-   f FONTS-SCOPES @ {: scopes:^ :}
-   scopes VEC:COUNT 0 ?do scopes i VEC:AT @ scope STR:= if unloop exit then loop
-   scope s" /Font" f LOOK {: raw:str :}
-   raw STR:LEN 0<> if f FONTS-INDEX @ raw f CURSOR PDF:RESOLVE
-      f CURSOR [: scope f ADD ;] PDF:DICT-EACH then
-   scope scopes VEC:PUSH ! ;
+   s" " p FACE-GIDS ! OPTION:NONE p FACE-NATIVE !
+   f FONTS-FACES @ {: faces:^ :} faces VEC:COUNT {: id:n :}
+   f FONTS-FACE-MAP al MAP:ROOM id f FONTS-FACE-MAP @ value MAP:SET
+   p faces VEC:PUSH ! id ;
 public
+\ The owner may span all pages of one document. The resource name is page
+\ scoped, but a selected indirect font's dictionary and immutable face
+\ are shared across pages and Form XObjects. The index outlives the owner.
 : OPEN ( ^PDF:index ^PDF:page ^ARENA:arena -- ^fonts )
    {: ix:^ page:^ a:^ :} a ARENA:ALLOCATOR [type] fonts ALLOC:NEW {: f:^ :}
    a f FONTS-OWNER ! ix f FONTS-INDEX !
    a ARENA:ALLOCATOR 0 [type] ^face VEC:NEW f FONTS-FACES !
-   a ARENA:ALLOCATOR 0 [type] str VEC:NEW f FONTS-SCOPES !
+   a ARENA:ALLOCATOR 0 [type] ^scope VEC:NEW f FONTS-SCOPES !
+   NULL-PTR f FONTS-SCOPE-MAP ! NULL-PTR f FONTS-FACE-MAP ! NULL-PTR f FONTS-LAST !
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW f FONTS-CURSOR !
    a ARENA:ALLOCATOR VEC:NEW-BYTES f FONTS-GLYPH !
-   page PDF-PAGE:RESOURCES @ f ENSURE f ;
+   page PDF-PAGE:RESOURCES @ f ENSURE drop f ;
 private
 : METRICS! ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
@@ -206,9 +246,14 @@ public
 \ Resolve a borrowed PDF name to a stable resource index. Unused entries
 \ remain unopened. Thus repeated Tf never reparses font object dictionaries.
 : RESOLVE ( str str ^fonts -- n )
-   {: name:str scope:str f:^ :} scope f ENSURE
-   f FONTS-FACES @ VEC:COUNT 0 ?do
-      f i FONT-AT {: p:^ :} scope p FACE-SCOPE @ STR:= name p FACE-NAME @ PDF:NAME= and if p f LOAD i unloop exit then
+   {: name:str raw:str f:^ :}
+   raw f ENSURE SCOPE-BINDINGS @ {: bindings:^ :}
+   bindings VEC:COUNT 0 ?do
+      bindings i VEC:AT {: b:^ :}
+      b BINDING-NAME @ name PDF:NAME= if
+         b BINDING-FACE @ dup 0< if drop b BINDING-VALUE @ f FACE-ID dup b BINDING-FACE ! then {: id:n :}
+         f id FONT-AT f LOAD id unloop exit
+      then
    loop -1 ;
 \ The exact source font name and declared vertical font metrics in
 \ thousandths of an em. A false result means no metrics were declared;
@@ -265,7 +310,7 @@ public
          p code GID if native swap FONT:GLYPH-BOUNDS else drop 0 0 0 0 0 false then
       ENDOF
    ;MATCH ;
-\ Release native face handles before releasing the owning page arena.
+\ Release native face handles before releasing the owning arena.
 : CLOSE ( ^fonts -- )
    {: f:^ :}
    f FONTS-FACES @ VEC:COUNT 0 ?do f i FONT-AT {: p:^ :}

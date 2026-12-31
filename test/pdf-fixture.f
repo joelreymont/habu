@@ -404,4 +404,31 @@ public
    5 v offsets OBJ+ unit v NUMBER+ S\" \nendobj\n" v +$
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 6 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+\ All pages show one glyph. In the inherited case they refer to the
+\ same resources; the varied case has one distinct resource dictionary
+\ per page but only two distinct indirect font objects.
+: SHARED-FONT-DOCUMENT ( n bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: pages:n varied:bool a:^ :}
+   pages 3 + {: font:n :} pages 5 + {: stream:n :} pages 7 + {: last:n :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ARENA:ALLOCATOR last 1+ [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+
+   2 v offsets OBJ+ s" << /Type /Pages /Count " v +$ pages v NUMBER+ s"  /Kids [" v +$
+   pages 0 ?do i 3 + v REF+ s"  " v +$ loop
+   s" ] /MediaBox [0 0 200 200] /Resources << /Font << /F1 " v +$ font v REF+ S\"  >> >> >>\nendobj\n" v +$
+   pages 0 ?do
+      i 3 + v offsets OBJ+ s" << /Type /Page /Parent 2 0 R /Contents " v +$ stream v REF+
+      varied if s"  /Resources << /Font << /F1 " v +$ font i 1 and + v REF+
+         s"  >> /Properties << /Key << /Ordinal " v +$ i v NUMBER+ s"  >> >> >>" v +$ then
+      S\"  >>\nendobj\n" v +$
+   loop
+   2 0 ?do font i + v offsets OBJ+
+      s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 65 /Widths [" v +$
+      i 250 * 500 + v NUMBER+ S\" ] /Encoding /WinAnsiEncoding >>\nendobj\n" v +$
+   loop
+   s" BT /F1 10 Tf (A) Tj ET" stream 1 v offsets a CONTENT+
+   stream 1+ v offsets OBJ+ S\" null\nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ last 1+ 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size " v +$ last 1+ v NUMBER+ S\"  /Root 1 0 R >>\nstartxref\n" v +$
+   cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 ;package
