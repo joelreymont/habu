@@ -7,7 +7,9 @@
 \ each open answered false in turn leaves out what it began. A text stopped
 \ part way, a failed parser before and after FEED-CLOSE, a body's own throw, a
 \ text's last piece empty, nesting past the depth record's first levels, and a
-\ halted task's FEED.
+\ halted task's FEED. WRITE-TOKEN writes a drawn text's tokens back equal to it
+\ however it is cut, its writer emptied after each, the members a body keeps
+\ and a string a body cuts.
 \ Run: bin/hb --load src/lib/json-feed-test.f
 
 require src/lib/error.f
@@ -21,6 +23,8 @@ require src/lib/vector.f
 require src/lib/property.f
 require src/lib/json.f
 require src/lib/json/read.f
+require src/lib/json/write.f
+require src/lib/json/equal.f
 require src/lib/json/value.f
 require src/lib/json/feed.f
 require src/lib/adt/result.f
@@ -40,6 +44,10 @@ TYPED-VARIABLE WANT ^VEC:vector<u8>     \ WALK's events
 TYPED-VARIABLE GOT ^VEC:vector<u8>      \ FEED's tokens
 TYPED-VARIABLE SAID ^VEC:vector<u8>     \ PARSE's rejection
 TYPED-VARIABLE REFUSED ^VEC:vector<u8>  \ FEED's rejection
+TYPED-VARIABLE OUT ^VEC:vector<u8>      \ the writer's
+TYPED-VARIABLE KEPT ^VEC:vector<u8>     \ all the writer wrote
+TYPED-VARIABLE W JSON:writer
+TYPED-VARIABLE BODY [ JSON:token -- bool ]
 
 : EMPTY ( ^VEC:vector<u8> -- )  0 VEC:RESIZE ;
 
@@ -92,7 +100,9 @@ variable IN-TEXT        \ whether a string value's last text is due
       ENDOF
       close OF {: v :}
          -1 LEVEL +!
-         OUTSIDE @ 0< if s" close" s" " WANT @ LOG else AT-END then
+         OUTSIDE @ 0< if
+            v JSON:OBJECT? if s" }" else s" ]" then s" " WANT @ LOG
+         else AT-END then
       ENDOF
    ;MATCH
    true ;
@@ -114,16 +124,17 @@ variable IN-TEXT        \ whether a string value's last text is due
       name OF {: v :} s" name " v JSON:TEXT$ GOT @ LOG ASKED? ENDOF
       scalar OF {: v :} s" scalar " v JSON:TEXT$ GOT @ LOG false ENDOF
       text OF {: part:str more:bool :} part more SEE-TEXT more ENDOF
-      close OF s" close" s" " GOT @ LOG false ENDOF
+      close-object OF s" }" s" " GOT @ LOG false ENDOF
+      close-array OF s" ]" s" " GOT @ LOG false ENDOF
    ;MATCH ;
 
 \ ---- feeding -----------------------------------------------------------------
 
-\ Feeds a copy, spoiled afterwards, so nothing the parser kept may lie in it.
+\ Feeds BODY a copy, spoiled afterwards, so nothing the parser kept may lie in it.
 : FEED-PIECE ( str bool -- ) {: s:str last:bool :}
    PIECE @ {: v:^ :}
    v EMPTY  s v VEC:APPEND
-   P v VEC:BYTES last [: SEE-TOKEN ;] JSON:FEED
+   P v VEC:BYTES last BODY @ JSON:FEED
    v VEC:COUNT 0 ?do [char] X >U8 v i VEC:AT c! loop ;
 
 : PART-OF ( str n n -- str ) {: s:str at:n u:n :}
@@ -148,6 +159,7 @@ variable IN-TEXT        \ whether a string value's last text is due
 \ FEED's code for the text, 0 for one it takes, its tokens in GOT.
 : FED ( str bool n [ n n -- n ] -- n ) {: t:str after:bool out:n cut :}
    GOT @ out START-LOG
+   [: SEE-TOKEN ;] BODY !
    [: t after cut FEED-CUT ;] catch ;
 
 : PARSED ( str -- )  JSON:PARSE {: v :} ;
@@ -331,6 +343,40 @@ variable IN-TEXT        \ whether a string value's last text is due
       t 0 false i [: BYTEWISE ;] AGREES
    loop ;
 
+\ ---- the tokens written back --------------------------------------------------
+
+\ Writes the token, then takes the writer's bytes and empties it.
+: WRITE-ONE ( JSON:token -- ) {: t :}
+   W t JSON:WRITE-TOKEN JSON:WRITTEN$ KEPT @ VEC:APPEND
+   OUT @ EMPTY ;
+
+: WRITE-EACH ( JSON:token -- bool )
+   WRITE-ONE true ;
+
+\ Leaves what the body writes of the text in KEPT.
+: KEEP ( str [ JSON:token -- bool ] [ n n -- n ] -- )
+   {: t:str body cut :}
+   KEPT @ EMPTY  W OUT @ JSON:OPEN drop
+   body BODY !
+   t false cut FEED-CUT
+   W JSON:CLOSE ;
+
+: SAME-BACK ( str [ n n -- n ] -- ) {: t:str cut :}
+   t [: WRITE-EACH ;] cut KEEP
+   KEPT @ VEC:BYTES t JSON:VALUE= bool>n -1 s" written back" PROP:AGREE ;
+
+: BACK-ALL ( str -- ) {: t:str :}
+   t [: BYTEWISE ;] SAME-BACK
+   t STR:LEN SHORT-MOST > if exit then
+   t STR:LEN 1 ?do
+      i {: first:n :}
+      t [: swap 0= if drop first then ;] SAME-BACK
+   loop ;
+
+\ VALUE= equals no text that repeats a member name.
+: REPEATS? ( str -- bool ) {: t:str :}
+   [: t PARSED ;] catch 0<> ;
+
 \ One piece has the whole of PARSE's text, and a text cut anywhere its place.
 : FEEDS-AS-PARSE? ( -- bool )
    DRAW-DOC
@@ -348,6 +394,7 @@ variable IN-TEXT        \ whether a string value's last text is due
       true exit
    then
    asks ASKED !  t PASS-EACH
+   t REPEATS? 0= if t BACK-ALL then
    true ;
 
 2000 constant CASES
@@ -375,7 +422,8 @@ variable TEXTS
       text OF {: part:str more:bool :}
          1 TEXTS +!  s" text " part GOT @ LOG false
       ENDOF
-      close OF s" close" s" " GOT @ LOG true ENDOF
+      close-object OF true ENDOF
+      close-array OF s" ]" s" " GOT @ LOG true ENDOF
    ;MATCH ;
 
 : FEED-HEAD ( str bool -- )
@@ -389,7 +437,7 @@ variable TEXTS
    s\" def\\u00" false FEED-HEAD
    s\" e9\\" false FEED-HEAD
    s\" \"g\",\"x\"],2]" true FEED-HEAD
-   s" text abc;text x;close;scalar 2;close;" GOT=
+   s" text abc;text x;];scalar 2;];" GOT=
    TEXTS @ 2 T= ;
 
 variable BORROWED
@@ -404,7 +452,8 @@ variable BORROWED
          part STR:DATA piece STR:DATA - {: at:n :}
          at 0 >=  at piece STR:LEN <  and if part STR:LEN BORROWED +! then
       ENDOF
-      close OF ENDOF
+      close-object OF ENDOF
+      close-array OF ENDOF
    ;MATCH true ;
 
 : TEST-LENT ( -- )
@@ -424,7 +473,8 @@ $100000007 constant E-BODY
       name OF {: v :} ENDOF
       scalar OF {: v :} s" the body stopped" E-JSON-READ-EOF REASON:THROW ENDOF
       text OF {: part:str more:bool :} E-BODY throw ENDOF
-      close OF ENDOF
+      close-object OF ENDOF
+      close-array OF ENDOF
    ;MATCH true ;
 
 : FEED-STOP ( str -- ) {: s:str :}
@@ -441,7 +491,7 @@ $100000007 constant E-BODY
    [: s" ]" FEED-STOP ;] E-BODY TTHROWSQ
    P JSON:FEED-CLOSE  P JSON:FEED-CLOSE
    s" [1]" true -1 [: WHOLE ;] FED 0 T=
-   s" [;scalar 1;close;" GOT= ;
+   s" [;scalar 1;];" GOT= ;
 
 : TEST-PLACE ( -- )
    s" a rejection's line and column count every piece of its own text" T-LABEL
@@ -458,6 +508,57 @@ $100000007 constant E-BODY
    s\" {\"a\":]" false -1 [: BYTEWISE ;] FED E-JSON-READ-MALFORMED T=
    E-JSON-READ-MALFORMED REASON:TEXT$ FIX$ s" write the member's value" T$=
    P JSON:FEED-CLOSE ;
+
+: KEPT= ( str -- )  KEPT @ VEC:BYTES swap T$= ;
+
+variable DEPTH          \ containers open in what KEEP-TWO keeps
+
+\ Keeps the members b and e of the text's object.
+: KEEP-TWO ( JSON:token -- bool ) {: t :}
+   t MATCH JSON:token
+      open-object OF 1 DEPTH +! true ENDOF
+      open-array OF 1 DEPTH +! true ENDOF
+      name OF {: v :}
+         DEPTH @ 1 >  v s" b" JSON:STRING= or  v s" e" JSON:STRING= or
+      ENDOF
+      scalar OF {: v :} true ENDOF
+      text OF {: part:str more:bool :} true ENDOF
+      close-object OF -1 DEPTH +! true ENDOF
+      close-array OF -1 DEPTH +! true ENDOF
+   ;MATCH {: keep:bool :}
+   keep if t WRITE-ONE then
+   keep ;
+
+: TEST-KEEP ( -- )
+   s" the tokens of two members of five make an object of those two" T-LABEL
+   0 DEPTH !
+   s\" {\"a\":[1,{}], \"b\": {\"a\":[1, {\"c\":\"d\"}, []]}, \"c\":\"no\", \"d\":{\"b\":2}, \"e\":\"\\u0065nd\"}"
+   [: KEEP-TWO ;] [: BYTEWISE ;] KEEP
+   s\" {\"b\":{\"a\":[1,{\"c\":\"d\"},[]]},\"e\":\"end\"}" KEPT= ;
+
+: WRITE-PART ( str bool -- ) {: part:str more:bool :}
+   W part more JSON-TOKEN:TEXT JSON:WRITE-TOKEN
+   more if JSON:WRITE-STRING-END then drop ;
+
+\ Keeps each string's first text alone.
+: KEEP-HEAD ( JSON:token -- bool ) {: t :}
+   t MATCH JSON:token
+      open-object OF W t JSON:WRITE-TOKEN drop true ENDOF
+      open-array OF W t JSON:WRITE-TOKEN drop true ENDOF
+      name OF {: v :} W t JSON:WRITE-TOKEN drop true ENDOF
+      scalar OF {: v :} W t JSON:WRITE-TOKEN drop true ENDOF
+      text OF {: part:str more:bool :} part more WRITE-PART false ENDOF
+      close-object OF W t JSON:WRITE-TOKEN drop true ENDOF
+      close-array OF W t JSON:WRITE-TOKEN drop true ENDOF
+   ;MATCH ;
+
+: TEST-KEEP-HEAD ( -- )
+   s" a string its body cuts and ends is what the body kept" T-LABEL
+   W OUT @ JSON:OPEN drop
+   P s\" {\"a\":[\"abc" false [: KEEP-HEAD ;] JSON:FEED
+   P s\" def\\n\",\"g\"]}" true [: KEEP-HEAD ;] JSON:FEED
+   W JSON:WRITTEN$ s\" {\"a\":[\"abc\",\"g\"]}" T$=
+   W JSON:CLOSE ;
 
 \ Past the depth record's 64 levels the parser owns a mapping, which the next
 \ text reuses and FEED-CLOSE frees.
@@ -526,15 +627,19 @@ public
 
 : RUN ( -- )
    DOC MAKE  PIECE MAKE  WANT MAKE  GOT MAKE  SAID MAKE  REFUSED MAKE
+   OUT MAKE  KEPT MAKE
    TEST-HEAD
    TEST-LENT
    TEST-BODY-THROW
    TEST-PLACE
    TEST-FIX
+   TEST-KEEP
+   TEST-KEEP-HEAD
    TEST-FAR
    TEST-HALT
    TEST-DRAWN
    P JSON:FEED-CLOSE
+   KEPT DELETE  OUT DELETE
    REFUSED DELETE  SAID DELETE  GOT DELETE  WANT DELETE  PIECE DELETE  DOC DELETE ;
 
 ;package

@@ -1,5 +1,6 @@
 \ feed.f - JSON:FEED, a JSON text read in pieces cut anywhere: a parser keeps
-\ the text's place between them. The part FEED of package JSON.
+\ the text's place between them; and JSON:WRITE-TOKEN, which writes its tokens
+\ back. The part FEED of package JSON.
 \
 \ The structure is read.f's: its states, its depth and its STEP. This file
 \ owns the lexical states, which say what a piece's end cut. The parser's
@@ -45,6 +46,8 @@ require src/lib/string.f
 require src/lib/vector.f
 require src/lib/adt/nullable.f
 require src/lib/json/read.f
+require src/lib/json/write.f
+require src/lib/json/copy.f
 require src/lib/json/value.f
 
 package JSON
@@ -81,7 +84,8 @@ ENUM token
    VARIANT name FIELD value value ;VARIANT
    VARIANT scalar FIELD value value ;VARIANT
    VARIANT text FIELD part str FIELD more bool ;VARIANT
-   VARIANT close ;VARIANT
+   VARIANT close-object ;VARIANT
+   VARIANT close-array ;VARIANT
 ;ENUM
 
 private
@@ -183,7 +187,8 @@ package FEED
 
 \ The scalar or close the cursor is on.
 : ENDED ( ^cursor n -- token ) {: c:^ tok:n :}
-   tok CLOSER? if JSON-TOKEN:CLOSE exit then
+   tok T-OBJ-END = if JSON-TOKEN:CLOSE-OBJECT exit then
+   tok T-ARR-END = if JSON-TOKEN:CLOSE-ARRAY exit then
    c CURSOR-SRC @ c CURSOR-TOK-AT @ c CURSOR-TOK-LEN @ VALUE-MAKE
    JSON-TOKEN:SCALAR ;
 
@@ -611,5 +616,46 @@ public
 \ leaves it ready for a new text.
 : FEED-CLOSE ( ^parser -- )
    FEED:RELEASE ;
+
+private
+
+: WRITE-DUE-COMMA ( ^writer -- ^writer ) {: w :}
+   w  w COMMA-DUE? COPY-COMMA ;
+
+\ Whether the writer is inside a string it began in parts.
+: IN-PARTS? ( ^writer -- bool )
+   JW-LAYOUT@ {: indent:n depth:n layout:writer-layout :}
+   layout MATCH writer-layout
+      fresh OF false ENDOF
+      valued OF false ENDOF
+      opened OF false ENDOF
+      separated OF false ENDOF
+      keyed OF false ENDOF
+      quoting OF true ENDOF
+   ;MATCH ;
+
+: WRITE-TEXT ( ^writer str bool -- ^writer ) {: w part:str more:bool :}
+   w IN-PARTS? 0= if w WRITE-DUE-COMMA WRITE-STRING-START drop then
+   w part WRITE-STRING-PART
+   more 0= if WRITE-STRING-END then ;
+
+public
+
+\ Writes one token as the writer's own, after the comma due there, so the
+\ tokens of a text a body writes make a JSON text of exactly those. A body
+\ that passes over the rest of a string it began ends it with
+\ WRITE-STRING-END.
+: WRITE-TOKEN ( ^writer token -- ^writer ) {: w t :}
+   t MATCH token
+      open-object OF w WRITE-DUE-COMMA WRITE-OBJECT-START ENDOF
+      open-array OF w WRITE-DUE-COMMA WRITE-ARRAY-START ENDOF
+      name OF {: v :}
+         w WRITE-DUE-COMMA v [: WRITE-KEY ;] WITH-STRING
+      ENDOF
+      scalar OF {: v :} w WRITE-DUE-COMMA v TEXT$ WRITE-RAW ENDOF
+      text OF {: part:str more:bool :} w part more WRITE-TEXT ENDOF
+      close-object OF w WRITE-OBJECT-END ENDOF
+      close-array OF w WRITE-ARRAY-END ENDOF
+   ;MATCH ;
 
 ;package

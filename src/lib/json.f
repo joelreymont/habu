@@ -75,7 +75,8 @@
 \ token as WALK does each event but a string value in parts and a close with no
 \ value; the body answers false to pass over what a token begins. It checks
 \ what PARSE checks but for a repeated member name. FEED-CLOSE frees what its
-\ parser holds.
+\ parser holds. WRITE-TOKEN writes such a token through the writer, with the
+\ comma it needs.
 \ STORAGE CLASS. CALLER-OWNED: the caller owns the JSON:cursor record
 \ (zero-filled typed storage owns nothing, and READ-DISPOSE leaves it so) and the
 \ source span, and keeps both live and exclusive until READ-CLOSE or
