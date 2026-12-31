@@ -1,7 +1,7 @@
-\ font.f - one selected font face and one LTR SVG glyph run through HarfBuzz
-\ 14.2+ (libharfbuzz and libharfbuzz-vector), in `package FONT`. FONT never
-\ searches for a font, replaces a missing glyph or splits a run. The font file
-\ and HarfBuzz version are inputs to the SVG bytes: pin both for byte-identical
+\ font.f - one selected font face and one LTR line of SVG glyphs through
+\ HarfBuzz 14.2+ (libharfbuzz and libharfbuzz-vector), in `package FONT`. FONT
+\ never searches for a font or replaces a missing glyph. The font file and
+\ HarfBuzz version are inputs to the SVG bytes: pin both for byte-identical
 \ replay. Tests: test/font-native.f. STORAGE CLASS.
 \ TASK-LOCAL scratch slots; PROCESS-WIDE registries, which a build leaves out.
 require src/lib/error.f
@@ -28,10 +28,10 @@ $7B00 constant E-FIRST
 $7BFF constant E-LAST
 $7B00 s" a font file HarfBuzz cannot open, or a size or face index out of range" ERROR:CODE E-OPEN
 $7B01 s" a font or image handle that is closed or was never made" ERROR:CODE E-HANDLE
-$7B02 s" text FONT does not shape: bad UTF-8, a control, mixed scripts, not left to right, or a bad size" ERROR:CODE E-TEXT
+$7B02 s" text FONT does not shape: bad UTF-8, a control, an unknown script, not left to right, or a bad size" ERROR:CODE E-TEXT
 $7B03 s" a glyph the font lacks or draws only from color data" ERROR:CODE E-GLYPH
-$7B04 s" a run HarfBuzz could not draw, or a box outside exact binary32 integers" ERROR:CODE E-RENDER
-$7B05 s" a run whose ink is larger than FONT's coordinates hold: shorten the text or lower the size" ERROR:CODE E-EXTENT
+$7B04 s" a line HarfBuzz could not draw, or a box outside exact binary32 integers" ERROR:CODE E-RENDER
+$7B05 s" a line whose ink is larger than FONT's coordinates hold: shorten the text or lower the size" ERROR:CODE E-EXTENT
 
 private
 CAST: >FONT ( n -- font )
@@ -67,6 +67,8 @@ FUNCTION: FONT-DESTROY hb_font_destroy ( ^u8 -- ) ;FUNCTION
 FUNCTION: FONT-SCALE hb_font_set_scale ( ^u8 n n -- ) ;FUNCTION
 FUNCTION: BUF-CREATE hb_buffer_create ( -- nullable<u8> ) ;FUNCTION
 FUNCTION: BUF-DESTROY hb_buffer_destroy ( ^u8 -- ) ;FUNCTION
+FUNCTION: BUF-CLEAR hb_buffer_clear_contents ( ^u8 -- ) ;FUNCTION
+FUNCTION: BUF-APPEND hb_buffer_append ( ^u8 ^u8 n n -- ) ;FUNCTION
 FUNCTION: BUF-ADD hb_buffer_add_utf8
    ( ^u8 str n n -- ) ;FUNCTION
 FUNCTION: BUF-GUESS hb_buffer_guess_segment_properties ( ^u8 -- ) ;FUNCTION
@@ -113,6 +115,7 @@ SCRATCH-VARIABLE LOCK-CELL
 TASK:+USER REF-CELL nullable<u8>
 TASK:+USER FONT-CELL nullable<u8>
 TASK:+USER BUF-CELL nullable<u8>
+TASK:+USER LINE-CELL nullable<u8>
 TASK:+USER DRAW-CELL nullable<u8>
 TASK:+USER BLOB-CELL nullable<u8>
 TASK:+USER OPEN-CELL nullable<u8>
@@ -231,38 +234,58 @@ CAST: >LINK ( ^n -- ^nullable<n> )
    dup 0 <= if E-TEXT throw then
    dup $1FFFFFF > if E-TEXT throw then ;
 
-: SCRIPT-CHECK ( n n n -- n n )
-   {: selected:n ink:n scalar:n :}
+\ 0 for a scalar of no script of its own: a digit, a blank, punctuation or a
+\ combining mark.
+: OWN-SCRIPT ( n -- n )
+   UNICODE-DEFAULT swap UNICODE-SCRIPT {: script:n :}
+   script SCRIPT-COMMON = script SCRIPT-INHERITED = or
+   if 0 else script then ;
+
+: SCALAR-CHECK ( n n -- n )
+   {: ink:n scalar:n :}
    UNICODE-DEFAULT scalar UNICODE-CATEGORY {: category:n :}
    category 0= category 1 = or if E-TEXT throw then
    scalar $2028 = scalar $2029 = or if E-TEXT throw then
-   ink 0<> category 29 <> or if 1 else 0 then {: visible:n :}
-   UNICODE-DEFAULT scalar UNICODE-SCRIPT {: script:n :}
-   script SCRIPT-COMMON = script SCRIPT-INHERITED = or if
-      selected visible exit
-   then
+   scalar OWN-SCRIPT {: script:n :}
    script SCRIPT-UNKNOWN = if E-TEXT throw then
-   script SCRIPT-DIRECTION 4 <> if E-TEXT throw then
-   selected 0= if script visible exit then
-   selected script <> if E-TEXT throw then
-   selected visible ;
+   script 0<> if
+      script SCRIPT-DIRECTION 4 <> if E-TEXT throw then
+   then
+   ink 0<> category 29 <> or if 1 else 0 then ;
 
-: TEXT-STEP ( n n str n -- n n n )
-   {: script:n ink:n data:str cursor:n :}
-   data cursor UTF8:NEXT MATCH UTF8:scalar-step
-      scalar OF {: codepoint:n next:n :}
-         script ink codepoint SCRIPT-CHECK next
-      ENDOF
+\ The scalar at a cursor and the cursor after it.
+: SCALAR-AT ( str n -- n n )
+   UTF8:NEXT MATCH UTF8:scalar-step
+      scalar OF ENDOF
       raw-byte OF 2drop E-TEXT throw ENDOF
    ;MATCH ;
 
-: STEP-IN ( n n n str -- n n n )
-   {: script:n ink:n cursor:n data:str :}
-   script ink data cursor TEXT-STEP ;
+: CHECK-STEP ( n n str -- n n )
+   {: ink:n cursor:n data:str :}
+   data cursor SCALAR-AT {: scalar:n next:n :}
+   ink scalar SCALAR-CHECK next ;
 
 : TEXT-CHECK ( str -- n ) {: data:str :}
    data STR:LEN MAX-TEXT > if E-TEXT throw then
-   0 0 0 begin dup data STR:LEN < while data STEP-IN repeat drop nip ;
+   0 0 begin dup data STR:LEN < while data CHECK-STEP repeat drop ;
+
+\ Takes the run's script (0 before its first letter) and a cursor past the
+\ scalar there; false, the cursor kept, at a letter of another script.
+: RUN-STEP ( n n str -- n n bool )
+   {: script:n cursor:n data:str :}
+   data cursor SCALAR-AT {: scalar:n next:n :}
+   scalar OWN-SCRIPT {: own:n :}
+   own 0= if script next true exit then
+   script 0= script own = or if own next true exit then
+   script cursor false ;
+
+\ The end of the one-script run at a cursor, by UAX 24: a scalar of no script
+\ stays with the run before it, at the text's start with the run after it.
+: RUN-END ( str n -- n )
+   {: data:str start:n :}
+   0 start begin
+      dup data STR:LEN < if data RUN-STEP else false then
+   while repeat nip ;
 
 : BLOB-PRESENT? ( ^u8 -- bool )
    dup BLOB-LEN 0<> swap BLOB-DESTROY ;
@@ -428,7 +451,7 @@ CAST: >LINK ( ^n -- ^nullable<n> )
    box DROP-BOX
 
    \ The first render contains the exact decimal path coordinates. Rendering
-   \ clears the draw context, so the shaped run is drawn once more below.
+   \ clears the draw context, so the shaped line is drawn once more below.
    draw DRAW-RENDER dup BLOB-CELL ! E-RENDER MADE {: first:^ :}
    first NULLABLE:NONE BLOB-DATA first BLOB-LEN >str SCAN-SVG
    first BLOB-DESTROY NULLABLE:NONE BLOB-CELL !
@@ -448,25 +471,37 @@ CAST: >LINK ( ^n -- ^nullable<n> )
    draw DRAW-RENDER
    x0 s>f y1 negate s>f x1 x0 - s>f y1 y0 - s>f ;
 
-: DRAW-RUN ( ^u8 ^u8 ^u8 str n n -- nullable<u8> r r r r )
-   {: font:^ buf:^ draw:^ data:str em:n ink:n :}
-   font em 64 * dup FONT-SCALE
-   buf data 0 data STR:LEN BUF-ADD
+\ Shapes the run from start to stop, the text round it as its context, and
+\ appends its glyphs to the line.
+: SHAPE-RUN ( ^u8 ^u8 ^u8 str n n -- )
+   {: font:^ buf:^ line:^ data:str start:n stop:n :}
+   buf BUF-CLEAR
+   buf data start stop start - BUF-ADD
    buf BUF-GUESS
    buf BUF-DIRECTION 4 <> if E-TEXT throw then
    font buf NULLABLE:NONE 0 SHAPE
-   draw 4 DRAW-PRECISION
-   font buf draw DRAW-ALL
-   font buf draw ink BOX-RENDER ;
+   line buf 0 buf BUF-LEN BUF-APPEND ;
+
+: NEXT-RUN ( n ^u8 ^u8 ^u8 str -- n )
+   {: start:n font:^ buf:^ line:^ data:str :}
+   data start RUN-END {: stop:n :}
+   font buf line data start stop SHAPE-RUN stop ;
+
+: SHAPE-LINE ( ^u8 ^u8 ^u8 str -- )
+   {: font:^ buf:^ line:^ data:str :}
+   0 begin dup data STR:LEN < while
+      font buf line data NEXT-RUN
+   repeat drop ;
 
 : CLEAR-STATE ( -- )
    NULLABLE:NONE REF-CELL ! NULLABLE:NONE FONT-CELL !
-   NULLABLE:NONE BUF-CELL ! NULLABLE:NONE DRAW-CELL !
-   NULLABLE:NONE BLOB-CELL ! ;
+   NULLABLE:NONE BUF-CELL ! NULLABLE:NONE LINE-CELL !
+   NULLABLE:NONE DRAW-CELL ! NULLABLE:NONE BLOB-CELL ! ;
 
 : RELEASE-STATE ( -- )
    BLOB-CELL [: BLOB-DESTROY ;] RELEASE-CELL
    DRAW-CELL [: DRAW-DESTROY ;] RELEASE-CELL
+   LINE-CELL [: BUF-DESTROY ;] RELEASE-CELL
    BUF-CELL [: BUF-DESTROY ;] RELEASE-CELL
    FONT-CELL [: FONT-DESTROY ;] RELEASE-CELL
    REF-CELL [: FACE-DESTROY ;] RELEASE-CELL ;
@@ -477,8 +512,13 @@ CAST: >LINK ( ^n -- ^nullable<n> )
    {: face:^ data:str em:n ink:n :}
    face FONT-CREATE dup FONT-CELL ! E-RENDER MADE {: font:^ :}
    BUF-CREATE dup BUF-CELL ! E-RENDER MADE {: buf:^ :}
+   BUF-CREATE dup LINE-CELL ! E-RENDER MADE {: line:^ :}
    SVG-FORMAT DRAW-CREATE dup DRAW-CELL ! E-RENDER MADE {: draw:^ :}
-   font buf draw data em ink DRAW-RUN
+   font em 64 * dup FONT-SCALE
+   font buf line data SHAPE-LINE
+   draw 4 DRAW-PRECISION
+   font line draw DRAW-ALL
+   font line draw ink BOX-RENDER
    {: blob x:r y:r w:r h:r :}
    blob BLOB-CELL !
    blob E-RENDER MADE x y w h KEEP-IMAGE
@@ -509,12 +549,13 @@ public
    LOCK [: FONT-NODE dup FONTS REMOVE ;] [: UNLOCK ;] finally
       {: node:^ :}
    node OBJECT @ FACE-DESTROY node DROP-NODE ;
-\ The em size is 1..$1FFFFFF, else E-TEXT; the scale uses 26.6 coordinates. A
-\ run is one left-to-right script with its common punctuation and combining
-\ marks: malformed UTF-8, controls, format characters and mixed or right-to-left
+\ Draws a text as one line. It may mix left-to-right scripts: each run of one
+\ script is shaped by its own rules and the pen carries on from run to run. The
+\ em size is 1..$1FFFFFF, else E-TEXT; the scale uses 26.6 coordinates.
+\ Malformed UTF-8, controls, format characters and unknown or right-to-left
 \ scripts throw E-TEXT; a missing glyph or one drawn only from COLR, SVG or
-\ sbix/CBDT color data throws E-GLYPH; a run whose ink passes 2^24 units
-\ throws E-EXTENT. A whitespace-only run is a valid zero-size SVG.
+\ sbix/CBDT color data throws E-GLYPH; a line whose ink passes 2^24 units
+\ throws E-EXTENT. A whitespace-only text is a valid zero-size SVG.
 : RENDER ( font str n -- image )
    {: handle:font data:str em:n :}
    data TEXT-CHECK {: ink:n :}

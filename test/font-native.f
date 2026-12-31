@@ -153,6 +153,47 @@ variable WANT-U
    small IMAGE !
    small FONT:FREE ;
 
+: LOWER ( r r -- r ) {: a:r b:r :} a b f< if a else b then ;
+: UPPER ( r r -- r ) {: a:r b:r :} a b f> if a else b then ;
+: ADVANCE ( n n -- n )
+   {: linux:n macos:n :}
+   HB-TARGET-MACOS? if macos else linux then ;
+
+\ The box and glyph count of a text at the em of both faces' units, so that
+\ an advance is a whole number.
+: INK ( str -- r r r r n )
+   FACE @ swap 2048 FONT:RENDER {: img:FONT:image :}
+   img FONT:BOUNDS {: x:r y:r w:r h:r :}
+   x y x w f+ y h f+ img FONT:SVG$ PATH-COUNT
+   img FONT:FREE ;
+
+\ A line's ink is its head's drawn alone and its tail's drawn alone, moved by
+\ the head's advance.
+: LINE-CHECK ( str n str str -- )
+   {: head:str step:n tail:str line:str :}
+   head INK {: hl:r ht:r hr:r hb:r hn:n :}
+   tail INK {: tl:r tt:r tr:r tb:r tn:n :}
+   line INK {: l:r t:r r:r b:r count:n :}
+   line T-LABEL
+   l hl step s>f tl f+ LOWER f= T-ASSERT
+   t ht tt LOWER f= T-ASSERT
+   r hr step s>f tr f+ UPPER f= T-ASSERT
+   b hb tb UPPER f= T-ASSERT
+   count hn tn + T=
+   T-LABEL-CLEAR ;
+
+\ Each head's advance is the sum of its glyphs' as HarfBuzz shapes them in
+\ DejaVu Sans, then in Liberation Sans, whose advances are Arial's.
+: MIXED-CHECK ( -- )
+   s" M8-" 3809 3527 ADVANCE s" Ж-12 " s" M8-Ж-12 " LINE-CHECK
+   s" M8-Ж-12 " 10011 8947 ADVANCE s" XL" s" M8-Ж-12 XL"
+      LINE-CHECK
+   s" АБВ-12-" 8295 7718 ADVANCE s" XL" s" АБВ-12-XL" LINE-CHECK
+   s" Δ" 1401 1368 ADVANCE s" L" s" ΔL" LINE-CHECK
+   s" 12-Ж" 5551 4851 ADVANCE s" L" s" 12-ЖL" LINE-CHECK
+   s" A" 1401 1366 ADVANCE s\" \xD0\x95\xCC\x81"
+      s\" A\xD0\x95\xCC\x81" LINE-CHECK ;
+
 : LIGATURE-CHECK ( -- )
    LIGATURE-PATH$ READ-FONT {: data:^ size:n :}
    size 0= if exit then
@@ -195,8 +236,8 @@ variable WANT-U
 : BAD-UTF8 ( -- )
    FACE @ s\" \xFF" 1000 FONT:RENDER FONT:FREE ;
 
-: MIXED-SCRIPT ( -- )
-   FACE @ s\" A\xCE\xA9" 1000 FONT:RENDER FONT:FREE ;
+: MIXED-RTL ( -- )
+   FACE @ s\" A\xD0\x96\xD7\x90" 1000 FONT:RENDER FONT:FREE ;
 
 : RTL-TEXT ( -- )
    FACE @ s\" \xD7\x90" 1000 FONT:RENDER FONT:FREE ;
@@ -218,6 +259,7 @@ variable WANT-U
    data size MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES
    face FACE !
    face DRAW-CHECK
+   MIXED-CHECK
    LIGATURE-CHECK
    CFF-BOUNDS-CHECK
    COLOR-CHECK
@@ -226,7 +268,7 @@ variable WANT-U
    FONT:E-GLYPH ERROR:TEXT$ STR:LEN 0<> TTRUE
    [: TOO-LARGE ;] FONT:E-EXTENT TTHROWSQ
    [: BAD-UTF8 ;] FONT:E-TEXT TTHROWSQ
-   [: MIXED-SCRIPT ;] FONT:E-TEXT TTHROWSQ
+   [: MIXED-RTL ;] FONT:E-TEXT TTHROWSQ
    [: RTL-TEXT ;] FONT:E-TEXT TTHROWSQ
    [: BIDI-CONTROL ;] FONT:E-TEXT TTHROWSQ
    [: BAD-FONT ;] FONT:E-OPEN TTHROWSQ
