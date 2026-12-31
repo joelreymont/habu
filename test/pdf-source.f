@@ -14,8 +14,8 @@ package PDF-TEST
 TYPED-VARIABLE CONFIG PROP:config
 31 SPAN-BUFFER: CHUNK
 : ASSERT-TOKEN ( ^CURSOR:cursor str -- bool ) {: c:^ wanted:str :} c PDF:TOKEN drop wanted STR:= ;
-: CHECK-DOCUMENT ( ^ARENA:arena -- bool )
-   {: a:^ :} a PDF-FIXTURE:DOCUMENT {: v:^ pages:n :}
+: CHECK-OBJECTS ( ^VEC:vector<u8> n ^ARENA:arena -- bool )
+   {: v:^ pages:n a:^ :}
    v VEC:BYTES a PDF:INDEX {: ix:^ :}
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
    ix PDF:ROOT PDF-REFERENCE:UNMAKE {: root:n gen:n :}
@@ -29,7 +29,10 @@ TYPED-VARIABLE CONFIG PROP:config
       ix i 3 + 0 PDF-REFERENCE:MAKE c PDF:OBJECT
       c s" <<" ASSERT-TOKEN c s" /Type" ASSERT-TOKEN and c s" /Page" ASSERT-TOKEN and 0= if false unloop exit then
    loop true ;
+: CHECK-DOCUMENT ( ^ARENA:arena -- bool ) {: a:^ :} a PDF-FIXTURE:DOCUMENT a CHECK-OBJECTS ;
 : DOCUMENT? ( -- bool ) ARENA:NEW {: a:^ :} [: a CHECK-DOCUMENT ;] [: a ARENA:RELEASE ;] finally ;
+: CHECK-STREAM ( ^ARENA:arena -- bool ) {: a:^ :} a PDF-FIXTURE:STREAM-DOCUMENT a CHECK-OBJECTS ;
+: STREAM? ( -- bool ) ARENA:NEW {: a:^ :} [: a CHECK-STREAM ;] [: a ARENA:RELEASE ;] finally ;
 
 : TOKENS ( ^ARENA:arena -- bool )
    {: a:^ :}
@@ -106,11 +109,24 @@ TYPED-VARIABLE CONFIG PROP:config
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
    ix c width EFFECTIVE? iy c width EFFECTIVE? and ;
 : REVISIONS? ( -- bool ) ARENA:NEW {: a:^ :} [: a REVISIONS ;] [: a ARENA:RELEASE ;] finally ;
+\ Compare the same intended effective object graph encoded differently.
+: LOCATION? ( ^PDF:index -- bool )
+   {: ix:^ :} ix 4 0 PDF-REFERENCE:MAKE PDF:LOCATION {: container:n ordinal:n compressed:bool :}
+   container 5 = ordinal 0= and compressed and
+   ix 3 0 PDF-REFERENCE:MAKE PDF:LOCATION {: offset:n slot:n compressed:bool :}
+   offset 0 > slot 0= and compressed 0= and and ;
+: HYBRID ( ^ARENA:arena -- bool )
+   {: a:^ :} a true PDF-FIXTURE:COMPRESSED-DOCUMENT VEC:BYTES a PDF:INDEX {: hybrid:^ :}
+   a false PDF-FIXTURE:COMPRESSED-DOCUMENT VEC:BYTES a PDF:INDEX {: pure:^ :}
+   hybrid LOCATION? pure LOCATION? and ;
+: HYBRID? ( -- bool ) ARENA:NEW {: a:^ :} [: a HYBRID ;] [: a ARENA:RELEASE ;] finally ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
    CONFIG [: TOKENS? ;] PROP:CHECK TTRUE
    CONFIG [: COMPRESSED? ;] PROP:CHECK TTRUE
-   CONFIG [: REVISIONS? ;] PROP:CHECK TTRUE T-REPORT ;
+   CONFIG [: REVISIONS? ;] PROP:CHECK TTRUE
+   CONFIG [: STREAM? ;] PROP:CHECK TTRUE
+   CONFIG [: HYBRID? ;] PROP:CHECK TTRUE T-REPORT ;
 RUN
 ;package
