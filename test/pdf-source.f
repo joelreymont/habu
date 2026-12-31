@@ -2,6 +2,7 @@ require test/pdf-fixture.f
 require src/lib/pdf-cmap.f
 require src/lib/pdf-font.f
 require src/lib/pdf-text.f
+require src/lib/pdf-graphics.f
 require src/lib/pdf-content.f
 require src/lib/pdf.f
 require src/lib/cursor.f
@@ -487,8 +488,8 @@ STRUCTURE expected-token DERIVE addr
 : FONT-ID ( str -- n ) s" /F1" STR:= if 17 else -1 then ;
 : NUMBER+ ( n ^VEC:vector<u8> -- ) {: n:n v:^ :} n FMT:INT$ v VEC:APPEND 32 v VEC:PUSH c! ;
 : NEAR? ( r r -- bool ) f- fabs 0.000000001 f< ;
-: CHECK-SHOW ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^n n n -- r )
-   {: bytes:str g:^ m:PDF-TEXT:matrix at:^ x:n y:n :}
+: CHECK-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^n n n -- r )
+   {: bytes:str g:^ m:PDF-GRAPHICS:matrix at:^ x:n y:n :}
    at @ {: ix:n :} ix 5 >= if PDF:E-SYNTAX throw then
    bytes STR:LEN 1 <> if PDF:E-SYNTAX throw then
    bytes STR:DATA c@ 65 ix + <> if PDF:E-SYNTAX throw then
@@ -518,8 +519,8 @@ STRUCTURE expected-token DERIVE addr
 
 : TWO-FONTS ( str -- n )
    dup s" /F1" STR:= if drop 17 exit then s" /F2" STR:= if 23 else -1 then ;
-: STATE-CHECK ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^n -- r )
-   {: bytes:str g:^ m:PDF-TEXT:matrix at:^ :}
+: STATE-CHECK ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^n -- r )
+   {: bytes:str g:^ m:PDF-GRAPHICS:matrix at:^ :}
    at @ {: ix:n :}
    ix 3 >= if PDF:E-SYNTAX throw then
    bytes STR:LEN 1 <> if PDF:E-SYNTAX throw then
@@ -552,12 +553,14 @@ STRUCTURE expected-token DERIVE addr
    s" BT" PDF:E-SYNTAX a TEXT-ERROR and
    s" /F2 10 Tf" PDF:E-REFERENCE a TEXT-ERROR and
    s" /Form Do" PDF:E-REFERENCE a TEXT-ERROR and
-   s" /S gs" PDF:E-STREAM-FORM a TEXT-ERROR and ;
+   s" /S gs" PDF:E-STREAM-FORM a TEXT-ERROR and
+   s" 0 0 m 1 1 l" PDF:E-SYNTAX a TEXT-ERROR and
+   s" [2 3] 0 d" PDF:E-STREAM-FORM a TEXT-ERROR and ;
 : TEXT-ERRORS? ( -- bool ) ARENA:NEW {: a:^ :} [: a TEXT-ERRORS ;] [: a ARENA:RELEASE ;] finally ;
 
 EXPORT PDF-TEXT:TEXT-IN
-: TEXT-NOOP ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^n -- r )
-   {: bytes:str g:^ m:PDF-TEXT:matrix seen:^ :}
+: TEXT-NOOP ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^n -- r )
+   {: bytes:str g:^ m:PDF-GRAPHICS:matrix seen:^ :}
    bytes s" a" STR:= 0= if PDF:E-SYNTAX throw then 1 seen +! 5.0 ;
 : TEXT-LIFETIME ( n ^ARENA:arena ^ARENA:arena -- n )
    {: count:n a:^ work:^ :}
@@ -610,8 +613,8 @@ EXPORT PDF-TEXT:TEXT-IN
    out VEC:BYTES expected VEC:BYTES STR:= ;
 : CMAP-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a CMAP-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
 
-: FONT-SHOW ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^PDF-FONT:fonts ^VEC:vector<u8> ^n -- r )
-   {: raw:str g:^ matrix:PDF-TEXT:matrix f:^ out:^ count:^ :}
+: FONT-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> ^n -- r )
+   {: raw:str g:^ matrix:PDF-GRAPHICS:matrix f:^ out:^ count:^ :}
    g matrix PDF-TEXT:POSITION {: x:r y:r :}
    count @ 0= if 1.0 else 13.0 then x NEAR? 0= y 2.0 NEAR? 0= or if PDF:E-SYNTAX throw then
    1 count +! raw g f out PDF-FONT:SHOW+ ;
@@ -639,8 +642,8 @@ EXPORT PDF-TEXT:TEXT-IN
    s" 1 begincodespacerange <00><FF> endcodespacerange 2 beginbfchar <01><0041> <01><0042> endbfchar" PDF:E-SYNTAX a CMAP-ERROR and
    s" /Other usecmap" PDF:E-STREAM-FORM a CMAP-ERROR and ;
 : CMAP-ERRORS? ( -- bool ) ARENA:NEW {: a:^ :} [: a CMAP-ERRORS ;] [: a ARENA:RELEASE ;] finally ;
-: ANSI-SHOW ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^PDF-FONT:fonts ^VEC:vector<u8> -- r )
-   {: raw:str g:^ m:PDF-TEXT:matrix f:^ text:^ :} raw g f text PDF-FONT:SHOW+ ;
+: ANSI-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix f:^ text:^ :} raw g f text PDF-FONT:SHOW+ ;
  : ANSI-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena ^VEC:vector<u8> -- )
    {: ix:^ page:^ a:^ text:^ :} ix page a PDF-FONT:OPEN {: f:^ :}
    ix page [: f PDF-FONT:RESOLVE ;] [: f text ANSI-SHOW ;] PDF-TEXT:TEXT-EACH ;
@@ -653,8 +656,8 @@ EXPORT PDF-TEXT:TEXT-IN
    text VEC:BYTES s"  -•€" STR:= and ;
 : ANSI-SOURCE? ( -- bool ) ARENA:NEW {: a:^ :} [: a ANSI-SOURCE ;] [: a ARENA:RELEASE ;] finally ;
 
-: CID-SHOW-CHECK ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^PDF-FONT:fonts ^VEC:vector<u8> ^n -- r )
-   {: raw:str g:^ m:PDF-TEXT:matrix f:^ out:^ count:^ :}
+: CID-SHOW-CHECK ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> ^n -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix f:^ out:^ count:^ :}
    g m PDF-TEXT:POSITION {: x:r y:r :}
    count @ 0= if 1.0 else 30.0 then x NEAR? 0= y 2.0 NEAR? 0= or if PDF:E-SYNTAX throw then
    1 count +! raw g f out PDF-FONT:SHOW+ ;
@@ -674,8 +677,8 @@ EXPORT PDF-TEXT:TEXT-IN
    text VEC:BYTES s" ABC 😀" STR:= and ;
 : CID-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a CID-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
 
-: FORM-SHOW-CHECK ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^PDF-FONT:fonts ^VEC:vector<u8> ^n -- r )
-   {: raw:str g:^ m:PDF-TEXT:matrix f:^ out:^ count:^ :}
+: FORM-SHOW-CHECK ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> ^n -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix f:^ out:^ count:^ :}
    count @ {: n:n :} n 6 >= if PDF:E-SYNTAX throw then
    g m PDF-TEXT:POSITION {: x:r y:r :}
    n case 0 of 1.0 2.0 endof 1 of 12.0 26.0 endof 2 of 22.0 44.0 endof 3 of 12.0 26.0 endof 4 of 22.0 44.0 endof 5 of 3.0 4.0 endof 0.0 0.0 rot endcase
@@ -697,6 +700,80 @@ EXPORT PDF-TEXT:TEXT-IN
    {: a:^ :} 1 true a PDF-FIXTURE:FORM-DOCUMENT VEC:BYTES a PDF:INDEX
    [: IGNORE-TEXT ;] catch PDF:E-REFERENCE = ;
 : FORM-CYCLE? ( -- bool ) ARENA:NEW {: a:^ :} [: a FORM-CYCLE ;] [: a ARENA:RELEASE ;] finally ;
+
+: PAINT-CHECK ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n ^n n n -- )
+   {: p:^ g:^ m:PDF-GRAPHICS:matrix flags:n at:^ x:n y:n :}
+   at @ {: ix:n :} 1 at +!
+   ix 0= if flags 8 <> p PDF-GRAPHICS:COUNT 0<> or if PDF:E-SYNTAX throw then exit then
+   ix 2 = if flags 16 <> p PDF-GRAPHICS:COUNT 0<> or if PDF:E-SYNTAX throw then exit then
+   ix 3 = if
+      flags 1 <> p PDF-GRAPHICS:COUNT 2 <> or
+      g PDF--GRAPHICS-STYLE:WIDTH @ 1.0 f= 0= or if PDF:E-SYNTAX throw then
+      p 1 PDF-GRAPHICS:ELEMENT {: e:^ :}
+      e PDF--GRAPHICS-ELEMENT:X1 @ 1.0 NEAR? 0= e PDF--GRAPHICS-ELEMENT:Y1 @ 1.0 NEAR? 0= or if PDF:E-SYNTAX throw then exit
+   then
+   ix 1 <> flags 5 <> or p PDF-GRAPHICS:COUNT 4 <> or p PDF-GRAPHICS:CLIP 1 <> or if PDF:E-SYNTAX throw then
+   g PDF--GRAPHICS-STYLE:WIDTH @ 2.0 NEAR? 0= g PDF--GRAPHICS-STYLE:CAP @ 1 <> or
+   g PDF--GRAPHICS-STYLE:JOIN @ 2 <> or if PDF:E-SYNTAX throw then
+   g PDF--GRAPHICS-STYLE:STROKE {: c:^ :}
+   c PDF--GRAPHICS-COLOUR:COMPONENTS @ 3 <> c PDF--GRAPHICS-COLOUR:A @ .5 NEAR? 0= or
+   c PDF--GRAPHICS-COLOUR:B @ .25 NEAR? 0= or c PDF--GRAPHICS-COLOUR:C @ .75 NEAR? 0= or if PDF:E-SYNTAX throw then
+   p 0 PDF-GRAPHICS:ELEMENT {: start:^ :}
+   start PDF--GRAPHICS-ELEMENT:X1 @ x 2 + s>f NEAR? 0=
+   start PDF--GRAPHICS-ELEMENT:Y1 @ y 6 + s>f NEAR? 0= or if PDF:E-SYNTAX throw then
+   p 2 PDF-GRAPHICS:ELEMENT {: curve:^ :}
+   curve PDF--GRAPHICS-ELEMENT:X1 @ x 10 + s>f NEAR? 0=
+   curve PDF--GRAPHICS-ELEMENT:Y1 @ y 18 + s>f NEAR? 0= or
+   curve PDF--GRAPHICS-ELEMENT:X2 @ x 14 + s>f NEAR? 0= or
+   curve PDF--GRAPHICS-ELEMENT:Y2 @ y 24 + s>f NEAR? 0= or
+   curve PDF--GRAPHICS-ELEMENT:X3 @ x 18 + s>f NEAR? 0= or
+   curve PDF--GRAPHICS-ELEMENT:Y3 @ y 30 + s>f NEAR? 0= or if PDF:E-SYNTAX throw then ;
+: PAINT-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :} -1000 1000 PROP:BETWEEN {: x:n :} -1000 1000 PROP:BETWEEN {: y:n :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: body:^ :}
+   s" q 2 0 0 3 " body VEC:APPEND x body NUMBER+ y body NUMBER+
+   s" cm 2 w 1 J 2 j .5 .25 .75 RG .8 g 1 2 m 3 4 l 5 6 7 8 9 10 c h W B* Q " body VEC:APPEND
+   body VEC:BYTES s" 0 0 m 1 1 l S" 1 2 PROP:BETWEEN 0 7 PROP:BETWEEN 0 7 PROP:BETWEEN a PDF-FIXTURE:CONTENT-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: at:^ :} 0 at !
+   ix [: ix swap [: drop FONT-ID ;] [: drop 2drop 0.0 ;] [: at x y PAINT-CHECK ;] PDF-TEXT:PAGE-EACH ;] PDF:PAGES-EACH 1 = at @ 4 = and ;
+: PAINT-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a PAINT-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+
+
+: FORM-PAINT ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n ^n -- )
+   {: p:^ g:^ m:PDF-GRAPHICS:matrix flags:n seen:^ :}
+   seen @ 6 mod {: step:n :} 1 seen +!
+   step 0= step 2 = or if flags 8 <> if PDF:E-SYNTAX throw then exit then
+   step 4 >= if flags 16 <> if PDF:E-SYNTAX throw then exit then
+   flags 0<> p PDF-GRAPHICS:COUNT 5 <> or p PDF-GRAPHICS:CLIP 1 <> or if PDF:E-SYNTAX throw then
+   p 0 PDF-GRAPHICS:ELEMENT {: first:^ :} p 2 PDF-GRAPHICS:ELEMENT {: third:^ :}
+   step 1 = if 10.0 20.0 else 20.0 38.0 then {: x:r y:r :}
+   first PDF--GRAPHICS-ELEMENT:X1 @ x NEAR? 0= first PDF--GRAPHICS-ELEMENT:Y1 @ y NEAR? 0= or
+   third PDF--GRAPHICS-ELEMENT:X1 @ x 200.0 f+ NEAR? 0= or third PDF--GRAPHICS-ELEMENT:Y1 @ y 300.0 f+ NEAR? 0= or if PDF:E-SYNTAX throw then ;
+: FORM-PAINT-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena ^n -- )
+   {: ix:^ p:^ a:^ seen:^ :} ix p a PDF-FONT:OPEN {: f:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   ix p [: f PDF-FONT:RESOLVE ;] [: drop f out PDF-FONT:SHOW+ ;] [: seen FORM-PAINT ;] PDF-TEXT:PAGE-EACH ;
+: FORM-PAINT-CASE ( ^ARENA:arena -- bool )
+   {: a:^ :} 1 false a PDF-FIXTURE:FORM-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: seen:^ :} 0 seen !
+   ix [: ix swap a seen FORM-PAINT-PAGE ;] PDF:PAGES-EACH 1 = seen @ 12 = and ;
+: FORM-PAINT? ( -- bool ) ARENA:NEW {: a:^ :} [: a FORM-PAINT-CASE ;] [: a ARENA:RELEASE ;] finally ;
+EXPORT PDF-TEXT:PAGE-IN
+: PAINT-LIFETIME ( n ^ARENA:arena ^ARENA:arena -- n )
+   {: count:n a:^ work:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: body:^ :}
+   count 0 ?do s" 1 2 m 3 4 l 5 6 7 8 9 10 c h W B* " body VEC:APPEND loop
+   body VEC:BYTES s" " 0 1 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: seen:^ :} 0 seen !
+   ix [: ix swap [: drop FONT-ID ;] [: drop 2drop 0.0 ;]
+      [: drop drop 2drop 1 seen +! ;] work PAGE-IN ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
+   seen @ count <> if PDF:E-SYNTAX throw then work ARENA:PEAK ;
+: PAINT-LIFETIME? ( -- bool )
+   ARENA:NEW {: a:^ :} ARENA:NEW {: work:^ :} ARENA:NEW {: large:^ :}
+   [: 100 a work PAINT-LIFETIME dup 65536 <= swap 10000 a large PAINT-LIFETIME = and ;]
+   [: large ARENA:RELEASE work ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -724,6 +801,7 @@ EXPORT PDF-TEXT:TEXT-IN
    CONFIG [: FONT-GENERATE? ;] PROP:CHECK TTRUE
    CMAP-ERRORS? TTRUE ANSI-SOURCE? TTRUE
    CONFIG [: CID-GENERATE? ;] PROP:CHECK TTRUE
-   CONFIG [: FORM-GENERATE? ;] PROP:CHECK TTRUE FORM-CYCLE? TTRUE T-REPORT ;
+   CONFIG [: FORM-GENERATE? ;] PROP:CHECK TTRUE FORM-CYCLE? TTRUE
+   CONFIG [: PAINT-GENERATE? ;] PROP:CHECK TTRUE FORM-PAINT? TTRUE PAINT-LIFETIME? TTRUE T-REPORT ;
 RUN
 ;package
