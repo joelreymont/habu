@@ -853,6 +853,37 @@ TYPED-VARIABLE GEOMETRY-BYTES str
    VEC:BYTES a PDF:INDEX {: ix:^ :}
    ix [: ix swap a code gid mode GEOMETRY-PAGE ;] PDF:PAGES-EACH 1 = ;
 : GEOMETRY-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a GEOMETRY-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+
+: SIMPLE-BOX? ( ^PDF-FONT:fonts n n n -- bool )
+   {: f:^ id:n code:n scalar:n :}
+   GEOMETRY-FONT @ scalar FONT:GLYPH-ID if {: gid:n :}
+      f id code gid SAME-BOX?
+   else drop false then ;
+: SIMPLE-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix f:^ out:^ :}
+   raw g f out PDF-FONT:SHOW+ ;
+: SIMPLE-CHECK ( ^PDF:index ^PDF:page ^ARENA:arena n bool ^PDF-FONT:fonts -- )
+   {: ix:^ page:^ a:^ flags:n mapped:bool f:^ :}
+   s" /F1" page PDF-PAGE:RESOURCES @ f PDF-FONT:RESOLVE {: id:n :}
+   flags 32 = if
+      f id 65 65 SIMPLE-BOX? f id 106 106 SIMPLE-BOX? and
+      f id 128 $20AC SIMPLE-BOX? and f id 160 32 SIMPLE-BOX? and
+      f id 173 45 SIMPLE-BOX? and f id 127 $2022 SIMPLE-BOX? and 0= if PDF:E-SYNTAX throw then
+   else f id 65 PDF-FONT:GLYPH-BOUNDS if PDF:E-SYNTAX throw then 2drop 2drop drop then
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   ix page [: f PDF-FONT:RESOLVE ;] [: f out SIMPLE-SHOW ;] PDF-TEXT:TEXT-EACH
+   mapped if s" XXXXXX" else s" Aj€ -•" then out VEC:BYTES STR:= 0= if PDF:E-SYNTAX throw then ;
+: SIMPLE-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n bool -- )
+   {: ix:^ page:^ a:^ flags:n mapped:bool :}
+   ix page a PDF-FONT:OPEN {: f:^ :}
+   [: ix page a flags mapped f SIMPLE-CHECK ;] [: f PDF-FONT:CLOSE ;] finally ;
+: SIMPLE-GEOMETRY-IN ( n bool ^ARENA:arena -- bool )
+   {: flags:n mapped:bool a:^ :}
+   GEOMETRY-BYTES @ flags mapped a PDF-FIXTURE:SIMPLE-GEOMETRY-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a flags mapped SIMPLE-PAGE ;] PDF:PAGES-EACH 1 = ;
+: SIMPLE-GEOMETRY ( n bool -- bool )
+   {: flags:n mapped:bool :} ARENA:NEW {: a:^ :}
+   [: flags mapped a SIMPLE-GEOMETRY-IN ;] [: a ARENA:RELEASE ;] finally ;
 : GEOMETRY-PROPERTIES ( ^ARENA:arena -- )
    {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
    HB-TARGET-MACOS? if s" /System/Library/Fonts/Supplemental/Arial.ttf"
@@ -861,7 +892,8 @@ TYPED-VARIABLE GEOMETRY-BYTES str
    bytes FS:READ-FILE+ TTRUE
    bytes VEC:BYTES GEOMETRY-BYTES !
    GEOMETRY-BYTES @ 0 FONT:OPEN GEOMETRY-FONT !
-   [: 24 CONFIG PROP-CONFIG:COUNT ! CONFIG [: GEOMETRY-GENERATE? ;] PROP:CHECK TTRUE ;]
+   [: 24 CONFIG PROP-CONFIG:COUNT ! CONFIG [: GEOMETRY-GENERATE? ;] PROP:CHECK TTRUE
+      32 false SIMPLE-GEOMETRY TTRUE 32 true SIMPLE-GEOMETRY TTRUE 4 true SIMPLE-GEOMETRY TTRUE ;]
    [: GEOMETRY-FONT @ FONT:CLOSE ;] finally ;
 : GEOMETRY-TESTS ( -- ) ARENA:NEW {: a:^ :} [: a GEOMETRY-PROPERTIES ;] [: a ARENA:RELEASE ;] finally ;
 

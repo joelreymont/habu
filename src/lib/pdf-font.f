@@ -49,6 +49,7 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD encoding ENCODING:encoding
    FIELD ready bool
    FIELD composite bool
+   FIELD simple bool
    FIELD cid-widths ^VEC:vector<^width-range>
    FIELD font-file str
    FIELD cid-map str
@@ -106,7 +107,7 @@ private
    known 0 >= if known exit then
    f FONTS-OWNER @ ARENA:ALLOCATOR {: al:^ :}
    al [type] face ALLOC:NEW {: p:^ :}
-   value p FACE-VALUE ! false p FACE-READY ! NULL-PTR p FACE-UNICODE !
+   value p FACE-VALUE ! false p FACE-READY ! false p FACE-SIMPLE ! NULL-PTR p FACE-UNICODE !
    NULL-PTR p FACE-WIDTHS ! s" " p FACE-FONT-FILE ! s" " p FACE-CID-MAP !
    s" " p FACE-GIDS ! OPTION:NONE p FACE-NATIVE !
    f FONTS-FACES @ {: faces:^ :} faces VEC:COUNT {: id:n :}
@@ -219,6 +220,22 @@ private
          row WIDTH-RANGE-LIST @ dup NULL-PTR = if drop row WIDTH-RANGE-VALUE @
          else code row WIDTH-RANGE-LOW @ - VEC:AT @ then exit then then
    repeat 2drop p FACE-MISSING @ ;
+: WINANSI! ( ^face -- )
+   {: p:^ :}
+   s" windows-1252" ENCODING:LABEL MATCH option
+      none OF PDF:E-STREAM-FORM throw ENDOF
+      some OF p FACE-ENCODING ! ENDOF
+   ;MATCH ;
+: SIMPLE-FILE! ( str ^face ^fonts -- )
+   {: dict:str p:^ f:^ :}
+   dict s" /Encoding" f LOOK s" /WinAnsiEncoding" PDF:NAME= 0= if exit then
+   dict s" /FontDescriptor" f LOOK {: descriptor:str :}
+   descriptor s" /Flags" f LOOK {: flags:str :}
+   flags STR:LEN 0= if exit then
+   flags PDF:UNSIGNED 36 and 32 <> if exit then
+   descriptor s" /FontFile2" f LOOK {: file:str :}
+   file STR:LEN 0= if exit then
+   p WINANSI! true p FACE-SIMPLE ! file p FACE-FONT-FILE ! ;
 : LOAD ( ^face ^fonts -- )
    {: p:^ f:^ :} p FACE-READY @ if exit then
    p FACE-VALUE @ {: dict:str :} dict s" /Subtype" f LOOK {: subtype:str :}
@@ -227,7 +244,8 @@ private
    subtype s" /Type0" PDF:NAME= if dict p f COMPOSITE
    else subtype s" /Type1" PDF:NAME= subtype s" /TrueType" PDF:NAME= or
       subtype s" /MMType1" PDF:NAME= or 0= if PDF:E-STREAM-FORM throw then
-      dict p f WIDTHS dict p f METRICS! then
+      dict p f WIDTHS dict p f METRICS!
+      subtype s" /TrueType" PDF:NAME= if dict p f SIMPLE-FILE! then then
    dict s" /ToUnicode" f LOOK {: cmap:str :}
    cmap STR:LEN 0<> if
       f FONTS-INDEX @ cmap f CURSOR PDF:REF-OF f FONTS-OWNER @ PDF-CMAP:READ p FACE-UNICODE !
@@ -235,10 +253,7 @@ private
    else
       p FACE-COMPOSITE @ if PDF:E-STREAM-FORM throw then
       dict s" /Encoding" f LOOK s" /WinAnsiEncoding" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
-      s" windows-1252" ENCODING:LABEL MATCH option
-         none OF PDF:E-STREAM-FORM throw ENDOF
-         some OF p FACE-ENCODING ! ENDOF
-      ;MATCH true p FACE-ANSI !
+      p WINANSI! true p FACE-ANSI !
    then true p FACE-READY ! ;
 : FONT-AT ( ^fonts n -- ^face )
    {: f:^ id:n :} id 0< id f FONTS-FACES @ VEC:COUNT >= or if PDF:E-REFERENCE throw then f FONTS-FACES @ id VEC:AT @ ;
@@ -275,13 +290,44 @@ private
    [: bytes GIDS+ ;] PDF:STREAM-EACH drop
    bytes VEC:COUNT dup 0= swap 2 mod 0<> or if PDF:E-SYNTAX throw then
    bytes VEC:BYTES f FONTS-OWNER @ ARENA:COPY p FACE-GIDS ! ;
+\ PDF Reference Appendix D, Table D.1: the WinAnsi glyph names
+\ at 160 and 173 are space and hyphen; unused high codes are bullets.
+: ANSI+ ( str ^face ^VEC:vector<u8> -- )
+   {: raw:str p:^ out:^ :} raw STR:DATA c@ {: code:n :}
+   code 32 < if PDF:E-REFERENCE throw then
+   code 160 = if 32 out UTF8:APPEND-SCALAR exit then
+   code 173 = if 45 out UTF8:APPEND-SCALAR exit then
+   code 127 = code 129 = or code 141 = or code 143 = or code 144 = or code 157 = or
+   if $2022 out UTF8:APPEND-SCALAR exit then
+   raw p FACE-ENCODING @ out ENCODING:DECODE ;
+: ANSI-GID ( FONT:font str ^face ^VEC:vector<u8> -- n )
+   {: native:FONT:font raw:str p:^ buf:^ :}
+   buf 0 VEC:RESIZE-N raw p buf ANSI+
+   buf VEC:BYTES 0 UTF8:NEXT MATCH UTF8:scalar-step
+      scalar OF drop native swap FONT:GLYPH-ID drop ENDOF
+      raw-byte OF 2drop PDF:E-SYNTAX throw ENDOF
+   ;MATCH ;
+: SIMPLE-GIDS ( ^face ^fonts ^ARENA:arena FONT:font -- )
+   {: p:^ f:^ tmp:^ native:FONT:font :}
+   f FONTS-OWNER @ ARENA:ALLOCATOR 512 [type] u8 VEC:NEW-N {: map:^ :}
+   tmp ARENA:ALLOCATOR 1 [type] u8 VEC:NEW-N {: raw:^ :}
+   tmp ARENA:ALLOCATOR VEC:NEW-BYTES {: decoded:^ :}
+   32 256 swap ?do
+      i >U8 raw 0 VEC:AT c!
+      native raw VEC:BYTES p decoded ANSI-GID {: gid:n :}
+      gid 8 rshift >U8 map i 2 * VEC:AT c! gid 255 and >U8 map i 2 * 1+ VEC:AT c!
+   loop map VEC:BYTES p FACE-GIDS ! ;
 : OPEN-GEOMETRY ( ^face ^fonts ^ARENA:arena -- FONT:font )
    {: p:^ f:^ tmp:^ :}
    p f tmp GID-MAP
    tmp ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
    f FONTS-INDEX @ p FACE-FONT-FILE @ f CURSOR PDF:REF-OF
    [: bytes VEC:APPEND ;] PDF:STREAM-EACH drop
-   bytes VEC:BYTES 0 FONT:OPEN ;
+   bytes VEC:BYTES 0 FONT:OPEN {: native:FONT:font :}
+   p FACE-SIMPLE @ if
+      [: p f tmp native SIMPLE-GIDS ;] catch {: code:n :}
+      code 0<> if native FONT:CLOSE code throw then
+   then native ;
 : GEOMETRY ( ^face ^fonts -- option<FONT:font> )
    {: p:^ f:^ :}
    p FACE-NATIVE @ MATCH option
@@ -293,14 +339,15 @@ private
 : GID ( ^face n -- n bool )
    {: p:^ code:n :}
    code 0< code 65535 > or if 0 false exit then
+   p FACE-SIMPLE @ if code 32 < code 255 > or if 0 false exit then then
    p FACE-GIDS @ {: mapping:str :}
    mapping STR:LEN 0= if code true exit then
    code 2 * {: i:n :}
    i 2 + mapping STR:LEN > if 0 false exit then
    mapping STR:DATA i + dup c@ 8 lshift swap 1+ c@ or true ;
 public
-\ Exact design-unit glyph bounds when an embedded horizontal CIDFontType2
-\ supplies the glyph. The source CID selects the GID, never ToUnicode.
+\ Glyph geometry follows the declared CID map or the nonsymbolic embedded
+\ TrueType font’s WinAnsi cmap, never the text-extraction ToUnicode map.
 : GLYPH-BOUNDS ( ^fonts n n -- n n n n n bool )
    {: f:^ id:n code:n :} f id FONT-AT {: p:^ :}
    p FACE-READY @ 0= if PDF:E-REFERENCE throw then
@@ -324,16 +371,6 @@ private
    {: p:^ code:n :} p FACE-COMPOSITE @ if p code CID-WIDTH exit then
    code p FACE-FIRST @ - {: idx:n :}
    idx 0< idx p FACE-WIDTHS @ VEC:COUNT >= or if p FACE-MISSING @ else p FACE-WIDTHS @ idx VEC:AT @ then ;
-\ PDF Reference Appendix D, Table D.1: the WinAnsi glyph names
-\ at 160 and 173 are space and hyphen; unused high codes are bullets.
-: ANSI+ ( str ^face ^VEC:vector<u8> -- )
-   {: raw:str p:^ out:^ :} raw STR:DATA c@ {: code:n :}
-   code 32 < if PDF:E-REFERENCE throw then
-   code 160 = if 32 out UTF8:APPEND-SCALAR exit then
-   code 173 = if 45 out UTF8:APPEND-SCALAR exit then
-   code 127 = code 129 = or code 141 = or code 143 = or code 144 = or code 157 = or
-   if $2022 out UTF8:APPEND-SCALAR exit then
-   raw p FACE-ENCODING @ out ENCODING:DECODE ;
 : GLYPH ( ^face str n ^VEC:vector<u8> -- )
    {: p:^ raw:str i:n out:^ :}
    p FACE-ANSI @ if raw i 1 STR:SLICE p out ANSI+ exit then
