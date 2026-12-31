@@ -1,9 +1,9 @@
 ---
-title: Read and write JSON in pieces
-status: open
+title: Read JSON in pieces
+status: active
 priority: 2
 issue-type: task
 created-at: "2026-12-30T05:58:10.798670+01:00"
 ---
 
-Problem: JSON:PARSE needs the whole text and JSON:APPEND-STRING decodes a whole string; Ondo's 30 MB JSON line costs +29 to +59 MB (bob, /tmp/bob-habu-pieces-1230.md items 1-2); the writer fills only the caller's vector (census items 1-3). Acceptance: a JSON text of any size is read in pieces keeping only the members asked for; a decoded string can be cut at N bytes on a whole character, saying whether it was all; a writer drains to a sink. Depends: none. Claim: unassigned (design /tmp/jerry-bugs/design-jsonpieces-out.md).
+Problem: JSON:PARSE needs the whole text, so a program that reads JSON from a file or a socket holds all of it: Ondo's 30 MB JSON line costs +29 to +59 MB, and Zen reads a JSON file whole to walk it (src/document/json.f). Acceptance: a program gives a JSON text of any size in pieces cut anywhere and gets each name, scalar, string part, open and close in order, able to pass a member over; the text is checked as PARSE checks it, a repeated member name aside, with the same place in a rejection; memory follows the longest name or number, not the text; drawn texts and cuts show it equal to PARSE and WALK; PARSE and the writer cost what they did. Depends: none. Claim: agent=jerry workspace=.jj-ws.noindex/jb-jsonfeed.
