@@ -19,6 +19,7 @@ require src/lib/log.f
 require src/lib/memory.f
 require src/lib/heap.f
 require src/lib/allocator.f
+require src/lib/fs.f
 require src/lib/span.f
 require src/lib/task.f
 require src/lib/adt/nullable.f
@@ -49,16 +50,20 @@ NEWTYPE socket
 \ first (STOP), with its status: the close frame's, 1005 when it carried
 \ none, 1006 when the stream ended without one (section 7.1.5). Once the
 \ connection's task ends, as HTTP:STOP ends it, the socket is lost and its
-\ handler told nothing more. A handler runs on the task of the connection
-\ that ACCEPTed the socket and may block: each of the socket's calls waits
-\ for the one before. Its throw is one LOG
-\ line, tag ws, `socket <handle> failed, throw <code> <name>: <text>`, name
-\ and text when the code is declared, and a throw on `opened` or a message
-\ also closes the socket under 1011. A peer that
-\ breaks the protocol fails the connection: 1002 for a frame the codec
-\ rejects or one out of order, 1007 for text that is not UTF-8, 1009 for a
-\ message past MESSAGE-MAX. A ping is answered with a pong even once this end
-\ has sent its close.
+\ handler told nothing more. Each socket lost while open, or while this end's
+\ close awaits the peer's, is one LOG warning, tag ws, `socket <handle> lost:
+\ <cause>`. One already closed, by its peer's close, by a fault or by STOP,
+\ writes none, though it reports 1006 when its last frames could not be
+\ written, and neither does one a STOP gives up on, nor one still open when
+\ WS's task fails, which is one line for them all.
+\ A handler runs on the task of the connection that ACCEPTed the socket and
+\ may block: each of the socket's calls waits for the one before. Its throw is
+\ one LOG line, tag ws, `socket <handle> failed, throw <code> <name>: <text>`,
+\ name and text when the code is declared, and a throw on `opened` or a
+\ message also closes the socket under 1011. A peer that breaks the protocol
+\ fails the connection: 1002 for a frame the codec rejects or one out of
+\ order, 1007 for text that is not UTF-8, 1009 for a message past MESSAGE-MAX.
+\ A ping is answered with a pong even once this end has sent its close.
 ENUM message
    VARIANT opened ;VARIANT
    VARIANT text FIELD chars str ;VARIANT
@@ -91,11 +96,11 @@ $100000 constant MESSAGE-MAX
 \ nothing of it. Bytes written say nothing of it either, since a vanished
 \ peer's kernel buffer still takes them.
 \ stall is how many ms a peer may take no byte of a waiting queue before its
-\ socket closes under 1006, a loss logged as a warning. A peer that leaves
-\ this end's close unanswered for 5 s, whatever the stall, loses its socket
-\ under 1006 too. Those 5 s are given once and run from the close, counting
-\ only while the read is armed, whatever the peer sends meanwhile; while bytes
-\ are queued, the stall bounds the peer instead.
+\ socket closes under 1006. A peer that leaves this end's close unanswered
+\ for 5 s, whatever the stall, loses its socket under 1006 too. Those 5 s are
+\ given once and run from the close, counting only while the read is armed,
+\ whatever the peer sends meanwhile; while bytes are queued, the stall bounds
+\ the peer instead.
 STRUCTURE config DERIVE addr
    FIELD ping ms
    FIELD pong ms
@@ -673,21 +678,21 @@ LOCK TASK:FACILITY-INIT
 
 
 \ Under LOCK: what the kernel takes of the queue is written; bytes it leaves
-\ make the slot backed. False when the write fails.
-: FLUSH ( n -- bool ) {: idx:n :}
-   idx QUEUED 0= if true exit then
+\ make the slot backed.
+: FLUSH ( n -- TCP4:status ) {: idx:n :}
+   idx QUEUED 0= if TCP4-STATUS:OK exit then
    idx LINK @ idx OUT @ idx OUT-AT @ idx QUEUED SPAN:SUB SPAN:$ TCP4:TRY-SEND
    MATCH TCP4:slice-result
       moved OF BLEN>N idx swap MOVED ENDOF
       empty OF ENDOF
-      failed OF drop false exit ENDOF
+      failed OF TCP4-STATUS:FAILED exit ENDOF
    ;MATCH
    idx QUEUED 0= if idx WRITTEN else idx BACK-UP then
-   true ;
+   TCP4-STATUS:OK ;
 
 
 \ Appenders may move the queue's block, so it is written under the lock.
-: LOCKED-FLUSH ( n -- bool ) {: idx:n :}
+: LOCKED-FLUSH ( n -- TCP4:status ) {: idx:n :}
    LOCK TASK:GET
    idx [: FLUSH ;] [: UNLOCK ;] finally ;
 
@@ -697,14 +702,10 @@ LOCK TASK:FACILITY-INIT
    idx QUEUED 0 > mono-ns idx SINCE @ - STALL-NS @ >= and ;
 
 
-\ Under LOCK: the stall, a closing peer's time to answer, or a stop's deadline
-\ has passed. The close wait applies only once the queue is written out:
-\ until then the stall bounds the peer.
-: GIVE-UP? ( n -- bool ) {: idx:n :}
-   idx STALLED? if true exit then
-   idx QUEUED 0= idx PHASE @ PHASE-CLOSING = and mono-ns idx CLOSE-BY @ >= and
-   if true exit then
-   STOP-AT @ 0 <> mono-ns STOP-AT @ >= and ;
+\ Under LOCK: a closing peer's time to answer has passed. That wait applies
+\ only once the queue is written out: until then the stall bounds the peer.
+: UNANSWERED? ( n -- bool ) {: idx:n :}
+   idx QUEUED 0= idx PHASE @ PHASE-CLOSING = and mono-ns idx CLOSE-BY @ >= and ;
 
 
 \ The earliest moment the socket may give up, or 0 when nothing bounds it.
@@ -720,7 +721,7 @@ LOCK TASK:FACILITY-INIT
 
 \ When an open socket's ping is due, or once the ping has left the queue,
 \ when the socket is lost; 0 for one not open or whose ping is still queued,
-\ since the stall rule (GIVE-UP?) bounds a queue that stops moving. Under
+\ since the stall rule (STALLED?) bounds a queue that stops moving. Under
 \ LOCK, while its read is armed.
 : QUIET-DUE ( n -- n ) {: idx:n :}
    idx PHASE @ PHASE-OPEN <> if 0 exit then
@@ -735,6 +736,11 @@ LOCK TASK:FACILITY-INIT
 \ A due, 0 being none, has come.
 : PASSED? ( n -- bool ) {: due:n :}
    due 0 <> mono-ns due >= and ;
+
+
+\ A stop's deadline has passed.
+: STOP-PASSED? ( -- bool )
+   STOP-AT @ PASSED? ;
 
 
 \ Under LOCK: the spell has no ping yet.
@@ -796,14 +802,57 @@ LOCK TASK:FACILITY-INIT
    LOG:;LINE ;
 
 
-\ The slot's socket is lost to the stall rule with that many bytes queued.
-: REPORT-STALL ( n n -- )
-   {: idx:n queued:n :}
+\ Why a live socket is lost, as its line says; each errno is the failed call's.
+ENUM loss
+   VARIANT hung-up ;VARIANT
+   VARIANT unread FIELD errno n ;VARIANT
+   VARIANT unwritten FIELD errno n ;VARIANT
+   VARIANT unpolled FIELD errno n ;VARIANT
+   VARIANT stalled FIELD queued n ;VARIANT
+   VARIANT unanswered-ping ;VARIANT
+   VARIANT unanswered-close ;VARIANT
+   VARIANT task-ended ;VARIANT
+;ENUM
+
+
+: ERRNO+ ( n str -- ) {: e:n call:str :}
+   call LOG:TEXT+
+   s"  failed, errno " LOG:TEXT+  e LOG:INT+
+   s" : " LOG:TEXT+  e FS:ERRNO$ LOG:TEXT+ ;
+
+
+: BOUND+ ( n -- ) {: ns:n :}
+   ns TIME:NS-PER-MS / LOG:INT+  s"  ms" LOG:TEXT+ ;
+
+
+: STALL+ ( n -- ) {: queued:n :}
+   s" its peer took none of " LOG:TEXT+  queued LOG:INT+
+   s"  queued bytes in " LOG:TEXT+  STALL-NS @ BOUND+ ;
+
+
+: CAUSE+ ( loss -- )
+   MATCH loss
+      hung-up OF s" its peer hung up without a close" LOG:TEXT+ ENDOF
+      unread OF s" its read" ERRNO+ ENDOF
+      unwritten OF s" its write" ERRNO+ ENDOF
+      unpolled OF s" its poll" ERRNO+ ENDOF
+      stalled OF STALL+ ENDOF
+      unanswered-ping OF
+         s" its peer left a ping unanswered for " LOG:TEXT+  PONG-NS @ BOUND+
+      ENDOF
+      unanswered-close OF
+         s" its peer left a close unanswered for " LOG:TEXT+  CLOSE-WAIT-NS @ BOUND+
+      ENDOF
+      task-ended OF s" its connection's task ended" LOG:TEXT+ ENDOF
+   ;MATCH ;
+
+
+\ That handle's live socket is lost. Not under LOCK, since the line's write
+\ waits for LOG's.
+: REPORT-LOSS ( n loss -- ) {: h:n why :}
    LOG:WARN s" ws" LOG:LINE
-   s" socket " LOG:TEXT+  idx HANDLE LOG:INT+
-   s"  lost: its peer took none of " LOG:TEXT+  queued LOG:INT+
-   s"  queued bytes in " LOG:TEXT+  STALL-NS @ TIME:NS-PER-MS / LOG:INT+
-   s"  ms" LOG:TEXT+
+   s" socket " LOG:TEXT+  h LOG:INT+
+   s"  lost: " LOG:TEXT+  why CAUSE+
    LOG:;LINE ;
 
 
@@ -930,10 +979,28 @@ LOCK TASK:FACILITY-INIT
    UNLOCK ;
 
 
-: LOSE ( n -- ) {: idx:n :}
+: LIVE? ( n -- bool ) {: idx:n :}
+   idx PHASE @ {: phase:n :}
+   phase PHASE-OPEN = phase PHASE-CLOSING = or ;
+
+
+\ The socket ends under 1006; true when it was live until now.
+: END-LOST ( n -- bool ) {: idx:n :}
    LOCK TASK:GET
+   idx LIVE?
    idx LOST
-   UNLOCK
+   UNLOCK ;
+
+
+\ The socket ends under 1006, logged as a loss unless it was already closed.
+: LOSE ( n loss -- ) {: idx:n why :}
+   idx END-LOST if idx HANDLE why REPORT-LOSS then
+   idx FINISH ;
+
+
+\ A stop ends the socket, which is no loss.
+: GIVE-UP ( n -- ) {: idx:n :}
+   idx END-LOST drop
    idx FINISH ;
 
 
@@ -1119,11 +1186,6 @@ LOCK TASK:FACILITY-INIT
    idx FRAME-RESET ;
 
 
-: LIVE? ( n -- bool ) {: idx:n :}
-   idx PHASE @ {: phase:n :}
-   phase PHASE-OPEN = phase PHASE-CLOSING = or ;
-
-
 \ The parse ends once a call is out, and takes up again from IN-AT once the
 \ read is armed again.
 : PARSE ( n -- ) {: idx:n :}
@@ -1143,8 +1205,9 @@ LOCK TASK:FACILITY-INIT
 \ unwritten queue dropped; any other is lost.
 : HUNG-UP ( n -- ) {: idx:n :}
    LOCK TASK:GET
-   idx LIVE? if idx LOST else idx CLEAR-OUT then
+   idx LIVE? dup if idx LOST else idx CLEAR-OUT then
    UNLOCK
+   if idx HANDLE construct loss hung-up REPORT-LOSS then
    idx FINISH ;
 
 
@@ -1158,7 +1221,7 @@ LOCK TASK:FACILITY-INIT
       ENDOF
       empty OF ENDOF
       closed OF drop idx HUNG-UP ENDOF
-      failed OF drop idx LOSE ENDOF
+      failed OF TCP4:ERRNO>N construct loss unread idx swap LOSE ENDOF
    ;MATCH ;
 
 
@@ -1222,15 +1285,14 @@ LOCK TASK:FACILITY-INIT
 
 
 \ What SYNC does next with a slot: nothing, since it holds no socket the task
-\ serves; parse the bytes read once that many queued bytes are written; end a
-\ socket whose peer took none of that many queued bytes for the stall, and
-\ log it; end a socket that gave up otherwise, or one closed with its queue
-\ written; arm nothing while its handler call runs; or poll for that mask,
-\ with no deadline, the task's timer bounding the wait by that due.
+\ serves; parse the bytes read once that many queued bytes are written; lose a
+\ socket for that cause; end one a stop gives up on, or one closed with its
+\ queue written; arm nothing while its handler call runs; or poll for that
+\ mask, with no deadline, the task's timer bounding the wait by that due.
 ENUM course
    VARIANT vacant ;VARIANT
    VARIANT unparsed FIELD queued n ;VARIANT
-   VARIANT stalled FIELD queued n ;VARIANT
+   VARIANT losing FIELD why loss ;VARIANT
    VARIANT given-up ;VARIANT
    VARIANT spent ;VARIANT
    VARIANT held ;VARIANT
@@ -1248,8 +1310,8 @@ ENUM course
 \ read or parsed.
 : HELD ( n -- course ) {: idx:n :}
    idx AWAY
-   idx STALLED? if idx QUEUED construct course stalled exit then
-   idx QUEUED 0 > idx GIVE-UP? and if construct course given-up exit then
+   idx STALLED? if idx QUEUED construct loss stalled construct course losing exit then
+   idx QUEUED 0 > STOP-PASSED? and if construct course given-up exit then
    idx QUEUED 0= if construct course held exit then
    AIO:WRITABLE idx DUE construct course waiting ;
 
@@ -1268,8 +1330,10 @@ ENUM course
    idx AWAY
    idx PROBE
    idx PHASE @ PHASE-CLOSED = idx QUEUED 0= and if construct course spent exit then
-   idx STALLED? if idx QUEUED construct course stalled exit then
-   idx GIVE-UP? idx SILENT? or if construct course given-up exit then
+   idx STALLED? if idx QUEUED construct loss stalled construct course losing exit then
+   idx UNANSWERED? if construct loss unanswered-close construct course losing exit then
+   idx SILENT? if construct loss unanswered-ping construct course losing exit then
+   STOP-PASSED? if construct course given-up exit then
    idx WANTED idx READY-DUE construct course waiting ;
 
 
@@ -1286,6 +1350,16 @@ ENUM course
    idx mask ARM ;
 
 
+\ What the kernel takes of the queue is written; false when the write failed,
+\ which loses the socket.
+: WRITTEN? ( n -- bool ) {: idx:n :}
+   idx LOCKED-FLUSH
+   MATCH TCP4:status
+      ok OF true ENDOF
+      failed OF TCP4:ERRNO>N construct loss unwritten idx swap LOSE false ENDOF
+   ;MATCH ;
+
+
 \ The slot taken through its course; the due its wait is bounded by, 0 for
 \ none. Bytes held unparsed wait while the course finds the queue holding
 \ bytes: it is written first, and the next course holds them once the kernel
@@ -1297,12 +1371,10 @@ ENUM course
       MATCH course
          vacant OF 0 exit ENDOF
          unparsed OF
-            0 > if
-               idx LOCKED-FLUSH 0= if idx LOSE 0 exit then
-            else idx PARSE then
+            0 > if idx WRITTEN? 0= if 0 exit then else idx PARSE then
          ENDOF
-         stalled OF idx swap REPORT-STALL idx LOSE 0 exit ENDOF
-         given-up OF idx LOSE 0 exit ENDOF
+         losing OF idx swap LOSE 0 exit ENDOF
+         given-up OF idx GIVE-UP 0 exit ENDOF
          spent OF idx FINISH 0 exit ENDOF
          held OF idx DISARM 0 exit ENDOF
          waiting OF swap idx swap REARM exit ENDOF
@@ -1337,9 +1409,7 @@ ENUM course
 \ POLLOUT, so a held slot's write-only poll fails its write and is lost
 \ instead of polled again.
 : READY ( n n -- ) {: idx:n rev:n :}
-   rev AIO:WRITABLE and 0 <> if
-      idx LOCKED-FLUSH 0= if idx LOSE exit then
-   then
+   rev AIO:WRITABLE and 0 <> if idx WRITTEN? 0= if exit then then
    rev AIO:WRITABLE invert and 0= if exit then
    LOCK TASK:GET
    idx READING? idx QUEUED idx FLOW @
@@ -1351,7 +1421,7 @@ ENUM course
          flowing OF ENDOF
          backed OF exit ENDOF
       ;MATCH
-      idx LOCKED-FLUSH 0= if idx LOSE exit then
+      idx WRITTEN? 0= if exit then
       LOCK TASK:GET idx FLOW @ UNLOCK
       MATCH flow
          flowing OF ENDOF
@@ -1370,7 +1440,7 @@ ENUM course
       ready OF idx swap READY ENDOF
       timed-out OF ENDOF
       cancelled OF ENDOF
-      rejected OF drop idx LOSE ENDOF
+      rejected OF construct loss unpolled idx swap LOSE ENDOF
    ;MATCH
    idx SYNC BOUND ;
 
@@ -1666,12 +1736,14 @@ ENUM turn
 \ from here on, so no wake reaches it. Its socket is lost, as a peer's loss
 \ loses it, and a call still queued dropped, as DROP-QUEUED drops one; WS's
 \ task, poked, closes it and retires the slot, or, once that task has left,
-\ the slot is retired here (LEFT-OFF).
-: ABANDON ( n -- ) {: h:n :}
-   h CURRENT? 0= if exit then
+\ the slot is retired here (LEFT-OFF). True when a live socket is lost, not
+\ when a stop or the end of WS's task was ending it.
+: ABANDON ( n -- bool ) {: h:n :}
+   h CURRENT? 0= if false exit then
    h >SLOT {: idx:n :}
    NULLABLE:NONE idx RUNNER !
-   idx LIVE? if idx LOST then
+   idx LIVE? dup if idx LOST then
+   STOP-FLAG? LEFT @ 0 <> or 0= and
    idx CALL-STATE @ CALL-FREE <> if idx false CALL-ENDED exit then
    LEFT @ 0 <> if idx LEFT-OFF then ;
 
@@ -1679,7 +1751,8 @@ ENUM turn
 : LOCKED-ABANDON ( n -- ) {: h:n :}
    LOCK TASK:GET
    h [: ABANDON ;] [: UNLOCK ;] finally
-   POKE ;
+   POKE
+   if h construct loss task-ended REPORT-LOSS then ;
 
 
 \ The socket's task gives its slot up when it ends, however it ends and

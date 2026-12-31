@@ -125,6 +125,13 @@ package WS
    LOCK TASK:GET
    idx IN-USE? if idx SILENT? bool>n else 0 then
    LOCK TASK:RELEASE ;
+\ The socket's connection, that one taking its place.
+: WS-TEST:SWAP-LINK ( TCP4:connection socket -- TCP4:connection )
+   SOCKET>N >SLOT {: conn:TCP4:connection idx:n :}
+   LOCK TASK:GET
+   idx LINK @
+   conn idx LINK !
+   LOCK TASK:RELEASE ;
 \ WS's task takes every slot through its course again, as after a push, with
 \ nothing queued.
 : WS-TEST:WAKE ( -- ) POKE ;
@@ -174,10 +181,14 @@ $400 constant HEAD-CAP
 $10000 constant STREAM-CAP        \ what one read takes of the server's stream
 $3000 constant SCRIPT-CAP
 $40 constant RAW-CAP
-$100 constant ERR-CAP
+$10000 constant ERR-CAP           \ past a line for each of CROWD's sockets
 $18 constant HEX-MAX              \ the longest payload a transcript line spells out
 $37FA213D constant MASK-KEY       \ the masking key of RFC 6455 section 5.7's examples
 1006 constant LOST                \ the status of a socket that ended with no close frame
+$7FFFFFFF constant NO-FD          \ a descriptor number no process has open
+9 constant EBADF
+32 constant EPIPE
+: ECONNRESET ( -- n ) HB-TARGET-MACOS? if 54 else 104 then ;
 $1F4 constant SHORT-MS            \ a bound a case waits out, far under its other waits
 13 constant CR
 10 constant LF
@@ -1380,8 +1391,8 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" the rejected accept keeps no slot" T-LABEL
    WS-TEST:RESERVED 0 T= ;
 
-\ WS reports each handler fault on fd 2. For THROW-CASE fd 2 is a file, read
-\ back after it.
+\ WS logs each handler fault and each lost socket on fd 2. While a case is
+\ CAPTURED, fd 2 is a file, read back after it.
 : ERR-PATH$ ( -- str )
    ERR-PATH-BUF ERR-PATH-U @ >str ;
 
@@ -1400,6 +1411,44 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    LF SB-APPEND-C
    SB$ ERR-W ;
 
+\ The line WS logs after its stamp when this socket is lost, LOSS-END behind
+\ its cause.
+: LOSS-START ( WS:socket -- ) {: sock:WS:socket :}
+   SB-RESET
+   s"  warn ws: socket " SB-APPEND
+   sock SOCK>N FMT:SB-U
+   s"  lost: " SB-APPEND ;
+
+: LOSS-END ( -- )
+   LF SB-APPEND-C
+   SB$ ERR-W ;
+
+: LOSS-LINE ( WS:socket str -- ) {: sock:WS:socket cause:str :}
+   sock LOSS-START
+   cause SB-APPEND
+   LOSS-END ;
+
+\ LOSS-LINE, the cause ending with that many ms.
+: BOUND-LINE ( WS:socket str n -- ) {: sock:WS:socket cause:str bound:n :}
+   sock LOSS-START
+   cause SB-APPEND
+   bound FMT:SB-U
+   s"  ms" SB-APPEND
+   LOSS-END ;
+
+\ LOSS-LINE, the cause a call the host rejected with that errno.
+: ERRNO-LINE ( WS:socket str n -- ) {: sock:WS:socket cause:str e:n :}
+   sock LOSS-START
+   cause SB-APPEND
+   s"  failed, errno " SB-APPEND
+   e FMT:SB-U
+   s" : " SB-APPEND
+   e FS:ERRNO$ SB-APPEND
+   LOSS-END ;
+
+: HANG-UP-LINE ( WS:socket -- )
+   s" its peer hung up without a close" LOSS-LINE ;
+
 \ The line WS logs after its stamp when this socket's handler throws E-HANDLER.
 : FAULT-LINE ( WS:socket -- )
    {: sock:WS:socket :}
@@ -1414,11 +1463,6 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    ERR-PATH$ ERR-BUF SPAN:$ str> FS:READ-ALL ERR-U ! ;
 
 
-: ERR-WRITTEN ( -- n )
-   ERR-READ
-   ERR$ LF STR:COUNT-CHAR ERR-WANT$ LF STR:COUNT-CHAR >= if 1 else 0 then ;
-
-
 \ Drops each line's LOG stamp from what was read back, in place.
 : UNSTAMP ( -- )
    0 0 ERR-U @ 0 ?do
@@ -1430,6 +1474,20 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    loop
    drop ERR-U ! ;
 
+\ ERR$ is what the case had WS log.
+: CAPTURED ( [ -- ] -- )
+   ERR-PATH$ STDERR:CAPTURE
+   [: STDERR:;CAPTURE ;] finally
+   ERR-READ UNSTAMP
+   ERR-PATH$ FS:REMOVE-FILE ;
+
+\ The case has WS log the lines it puts in ERR-WANT$ and no other.
+: LOGS ( [ -- ] -- )
+   0 ERR-WANT-U !
+   CAPTURED
+   s" the lines logged" T-LABEL
+   ERR$ ERR-WANT$ T$= ;
+
 
 : THROWING ( -- )
    OPENS {: conn:TCP4:connection sock:WS:socket :}
@@ -1438,24 +1496,20 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn sock 1011 FAILED
    s" a `closed` handler that throws" T-LABEL
    OPENS {: gone:TCP4:connection gone-sock:WS:socket :}
+   gone-sock HANG-UP-LINE
    gone-sock FAULT-LINE
    1 THROW-ARMED !
    gone TCP4:CLOSE DROP-STATUS
    gone-sock LOST CLOSED-WITH
-   [: ERR-WRITTEN ;] AWAITED drop ;
+   s" its throw logged once its call has ended" T-LABEL
+   [: gone-sock WS-TEST:OUT 0= bool>n ;] AWAITED drop ;
 
 \ A handler that throws closes its socket under 1011, and one that throws on
 \ `closed` has no socket left to close: each throw is one line on stderr with
-\ the socket's handle and the code.
+\ the socket's handle and the code, the second behind the line of its loss.
 : THROW-CASE ( -- )
    s" a throwing handler" SECTION
-   0 ERR-WANT-U !
-   ERR-PATH$ STDERR:CAPTURE
-   [: THROWING ;] [: STDERR:;CAPTURE ;] finally
-   s" each fault reported" T-LABEL
-   ERR-READ UNSTAMP
-   ERR$ ERR-WANT$ T$=
-   ERR-PATH$ FS:REMOVE-FILE ;
+   [: THROWING ;] LOGS ;
 
 \ A handler that blocks holds its own socket alone: another socket is answered
 \ meanwhile, and the message sent behind the blocked one reaches the handler
@@ -1575,19 +1629,15 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 : DRAINED ( TCP4:connection -- n ) {: conn:TCP4:connection :}
    0 begin conn CLIENT-RX READ-SOME dup 0 > while + repeat drop ;
 
-\ The line WS logs after its stamp when this socket is lost to a stall of
-\ SHORT-MS with that many bytes queued.
+\ LOSS-LINE for a stall of SHORT-MS with that many bytes queued.
 : STALL-LINE ( WS:socket n -- ) {: sock:WS:socket queued:n :}
-   SB-RESET
-   s"  warn ws: socket " SB-APPEND
-   sock SOCK>N FMT:SB-U
-   s"  lost: its peer took none of " SB-APPEND
+   sock LOSS-START
+   s" its peer took none of " SB-APPEND
    queued FMT:SB-U
    s"  queued bytes in " SB-APPEND
    SHORT-MS FMT:SB-U
    s"  ms" SB-APPEND
-   LF SB-APPEND-C
-   SB$ ERR-W ;
+   LOSS-END ;
 
 : STALL-LOSS ( -- )
    STALL-SHORT RESTART
@@ -1617,13 +1667,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 \ those pushed but what the peer read once the stream ended.
 : STALL-CASE ( -- )
    s" a stalled peer" SECTION
-   0 ERR-WANT-U !
-   ERR-PATH$ STDERR:CAPTURE
-   [: STALL-LOSS ;] [: STDERR:;CAPTURE ;] finally
-   s" the loss logged" T-LABEL
-   ERR-READ UNSTAMP
-   ERR$ ERR-WANT$ T$=
-   ERR-PATH$ FS:REMOVE-FILE ;
+   [: STALL-LOSS ;] LOGS ;
 
 \ A peer that sends while it reads nothing: once the kernel leaves its
 \ socket's queue unwritten, the socket's input waits, so the handler is handed
@@ -1705,16 +1749,6 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn WS-OPCODE:TEXT s" after" EXCHANGE
    conn FAREWELL ;
 
-\ A peer that sends nothing and answers no ping is lost: it reads the ping,
-\ then the end of the stream, and its handler is told `closed` 1006.
-: SILENT-CASE ( -- )
-   s" a peer that falls silent" SECTION
-   PING-SHORT RESTART
-   OPENS {: conn:TCP4:connection sock:WS:socket :}
-   sock LOST CLOSED-WITH
-   conn HEAR WS-OPCODE:PING s" " GOT
-   conn ENDS ;
-
 : HANDLER-RESET ( -- )
    0 BLOCKING atomic!
    0 FIRST-DONE atomic!
@@ -1723,6 +1757,72 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 
 : TEXT-OUT ( TCP4:connection str -- ) {: conn:TCP4:connection s:str :}
    conn true WS-OPCODE:TEXT s SAY ;
+
+\ A peer that sends nothing and answers no ping is lost: it reads the ping,
+\ then the end of the stream, and its handler is told `closed` 1006.
+: SILENT-CASE ( -- )
+   s" a peer that falls silent" SECTION
+   PING-SHORT RESTART
+   OPENS {: conn:TCP4:connection sock:WS:socket :}
+   sock LOST CLOSED-WITH
+   sock s" its peer left a ping unanswered for " SHORT-MS BOUND-LINE
+   conn HEAR WS-OPCODE:PING s" " GOT
+   conn ENDS ;
+
+\ The client closes with bytes of the server's unread, so its kernel resets
+\ the connection.
+: RESETS ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   conn AWAIT
+   conn TCP4:CLOSE DROP-STATUS ;
+
+\ A peer that resets its connection loses its socket at the server's read.
+: RESET-CASE ( -- )
+   s" a peer that resets" SECTION
+   PING-LONG RESTART
+   OPENS {: conn:TCP4:connection sock:WS:socket :}
+   sock s" unread" WS:SEND-TEXT
+   conn RESETS
+   sock LOST CLOSED-WITH
+   sock s" its read" ECONNRESET ERRNO-LINE ;
+
+\ The errno of the write logged so far: a reset leaves EPIPE or ECONNRESET.
+: WRITE-ERRNO ( -- n )
+   ERR-READ
+   ERR$ s" errno 32: " STR:FIND-SUB
+   MATCH option
+      some OF drop EPIPE ENDOF
+      none OF ECONNRESET ENDOF
+   ;MATCH ;
+
+\ With its handler's call out, the socket is only written: a peer that resets
+\ behind a full queue loses it there, and it is logged at once, not again as
+\ the call ends.
+: UNWRITTEN-CASE ( -- )
+   s" a peer that resets while a handler runs" SECTION
+   HANDLER-RESET
+   PING-LONG RESTART
+   DIAL-SMALL OPENS-OVER {: conn:TCP4:connection sock:WS:socket :}
+   conn s" hold" TEXT-OUT
+   [: HOLDING atomic@ ;] AWAITED drop
+   sock STALL-PUSH PUSH-BYTES / PUSHES 0 T=
+   conn RESETS
+   [: sock WS-TEST:QUEUED 0= bool>n ;] AWAITED drop
+   UNHELD TASK:SIGNAL-SEM
+   sock LOST CLOSED-WITH
+   sock s" its write" WRITE-ERRNO ERRNO-LINE ;
+
+\ A poll the host rejects loses its socket: the slot is given a descriptor
+\ that is not open, which the poll for the queued text then names.
+: UNPOLLED-CASE ( -- )
+   s" a poll the host rejects" SECTION
+   PING-LONG RESTART
+   OPENS {: conn:TCP4:connection sock:WS:socket :}
+   NO-FD TCP4:>CONNECTION sock WS-TEST:SWAP-LINK {: link:TCP4:connection :}
+   sock s" unsent" WS:SEND-TEXT
+   sock LOST CLOSED-WITH
+   sock s" its poll" EBADF ERRNO-LINE
+   link TCP4:CLOSE DROP-STATUS
+   conn ENDS ;
 
 \ A socket lost behind a stalled queue while its call is out is told `closed`
 \ only once that call has ended, and leaves no call out. WS's one task answers
@@ -1775,6 +1875,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn HEAR 4000 GOT-CLOSE
    sock LOST CLOSED-WITH
    mono-ns began - {: took:n :}
+   sock s" its peer left a close unanswered for " SHORT-MS BOUND-LINE
    conn ENDS
    s" given up once the close wait passed" T-LABEL
    took short >= TTRUE ;
@@ -1892,13 +1993,16 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    sock 1000 CLOSED-WITH ;
 
 \ CROWD sockets open at once: each is accepted, the first and the last
-\ answer, and each handler is told `closed`.
+\ answer, and each handler is told `closed` once its peer has hung up, which
+\ is logged once for each.
 : CROWD-CASE ( -- )
    s" many sockets at once" SECTION
    OPEN-ALL
    0 CONNS @ WS-OPCODE:TEXT s" first" EXCHANGE
    CROWD 1- CONNS @ WS-OPCODE:TEXT s" last" EXCHANGE
-   CLOSE-ALL ;
+   [: CLOSE-ALL ;] CAPTURED
+   s" each hang-up logged once" T-LABEL
+   ERR$ LF STR:COUNT-CHAR CROWD T= ;
 
 \ WS:STOP sends 1001 to an open socket and tells its handler so before it
 \ returns.
@@ -2188,6 +2292,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    HTTP:KILLED-TASKS 0 T=
    s" WS:STOP had no socket to wait for" T-LABEL
    [: sock WS-TEST:CURRENT 0= bool>n ;] AWAITED drop
+   sock s" its connection's task ended" LOSS-LINE
    UNHURRIED {: margin:n :}
    WS:STOP
    margin WS-TEST:STOP-MARGIN !
@@ -2516,6 +2621,11 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" == a peer that falls silent" W
    s" < ping 0" W
    s" < end of stream" W
+   s" == a peer that resets" W
+   s" == a peer that resets while a handler runs" W
+   s" > text 4 686f6c64" W
+   s" == a poll the host rejects" W
+   s" < end of stream" W
    s" == a socket lost with a call out" W
    s" > text 4 686f6c64" W
    s" > text 5 6166746572" W
@@ -2598,10 +2708,13 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    ECHO-CASE BAD-TEXT-CASE LENGTH-CASES FRAGMENT-CASES PING-CASES EARLY-CASE
    FIRST-CALL-CASE TASK-CASE
    HEADER-FAULTS MESSAGE-FAULTS BOUND-CASES
-   CLOSE-STATUS-CASES CLOSE-CASES SERVER-CLOSE-CASE TWICE-CASE THROW-CASE
+   CLOSE-STATUS-CASES [: CLOSE-CASES ;] LOGS [: SERVER-CLOSE-CASE ;] LOGS
+   TWICE-CASE THROW-CASE
    BLOCK-CASE PUSH-CASE BOTH-CASE BURST-CASE HELD-CASE STALL-CASE
    UNREAD-CASE LONG-CASE HELD-PONG-CASE
-   SILENT-CASE LOSS-CASE CLOSE-WAIT-CASE CHAT-CASE BACKLOG-CLOSE-CASE
+   [: SILENT-CASE ;] LOGS [: RESET-CASE ;] LOGS [: UNWRITTEN-CASE ;] LOGS
+   [: UNPOLLED-CASE ;] LOGS
+   LOSS-CASE [: CLOSE-WAIT-CASE ;] LOGS CHAT-CASE BACKLOG-CLOSE-CASE
    PONGS-CLOSE-CASE HELD-CLOSE-CASE ;
 
 public
@@ -2625,10 +2738,11 @@ public
    PING-LONG WS:START
    CASES
    PING-LONG RESTART
-   STOP-CASE STALE-CASE STALLED-STOP-CASE IDLE-STOP-CASE CLOSING-STOP-CASE
+   [: STOP-CASE ;] LOGS STALE-CASE [: STALLED-STOP-CASE ;] LOGS
+   IDLE-STOP-CASE [: CLOSING-STOP-CASE ;] LOGS
    STRAGGLER-CASE STOP-TWICE-CASE START-RACE-CASE HANDLER-STOP-CASE
    BLOCKED-STOP-CASE BRIEF-STOP-CASE
-   TASK-END-CASE DROPPED-CALL-CASE HTTP-STOP-CASE KILLED-ROUTE-CASE
+   TASK-END-CASE DROPPED-CALL-CASE [: HTTP-STOP-CASE ;] LOGS KILLED-ROUTE-CASE
    STOPPED-CASE
    HTTP:STOP
    s" every handler returned" T-LABEL
