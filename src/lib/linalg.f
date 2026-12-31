@@ -1,11 +1,12 @@
-\ least-squares.f - a dense linear system A x = b in binary64 solved by least
-\ squares, with its rank, package LEAST-SQUARES. Of the x that make
+\ linalg.f - linear algebra: a dense linear system A x = b in binary64 solved
+\ by least squares, with its rank, package LINALG. Of the x that make
 \ |A x - b| least it answers the shortest, the residual b - A x, the rank,
-\ the rows and the columns the rank rests on, and the unknowns b leaves free.
-\ A caller gives SYSTEM! a space of ROOM cells for m rows and n columns,
-\ writes A and b through ENTRY and RIGHT, which SOLVE leaves as they are, and
-\ reads the answer's words after SOLVE. m and n may each be 0 and either the
-\ larger, and a row or a column may be 0 throughout.
+\ the equations whose coefficients repeat others', and the unknowns b leaves
+\ free.
+\ A caller gives PROBLEM! a space of SIZE bytes for m rows and n columns,
+\ writes A and b through COEFFICIENT and RHS, which SOLVE leaves as they are,
+\ and reads the answer's words after SOLVE. m and n may each be 0 and either
+\ the larger, and a row or a column may be 0 throughout.
 \ The method is LAPACK's xGELSY: A P = Q R by Householder reflections, the
 \ longest remaining column taken at each step. R's first k rows, k the rank,
 \ are [R1 R2]; reflections from the right, Z, take R2 away and leave [T 0].
@@ -38,8 +39,9 @@
 \ Of columns nearer to parallel than about 2^-12 whose lengths differ by up to
 \ 2^40 the rank still comes out right, but x can then be longer than the
 \ shortest by more than rounding explains (570 of the systems made at 2^-13).
-\ The rows the rank rests on come from the same factoring of the transpose of
-\ Q's first k columns, whose rows depend on one another as A's do.
+\ The equations whose coefficients repeat others' come from the same
+\ factoring of the transpose of Q's first k columns, whose rows depend on one
+\ another as A's do: they are the rows past the first k in its pivot order.
 \ Free unknowns. Z's columns past the rank, in the columns' own order, are
 \ a basis of what A takes to 0, so an unknown whose row of them is 0 has one
 \ value and any other is free. w is the part in that space of the unknown's
@@ -58,23 +60,23 @@
 \ A and b are each scaled by the power of 2 that brings the largest entry
 \ into [1, 2), so no square overflows; what remains of a column at 2^-400
 \ of the longest or less counts as 0, so no square that counts underflows.
-\ STORAGE CLASS. CALLER-OWNED: the system record and its space; the module
+\ STORAGE CLASS. CALLER-OWNED: the problem record and its space; the module
 \ keeps no state.
 
 require src/lib/error.f
 require src/lib/fmath.f
 require src/lib/ieee754.f
 
-\ Least squares: -10370..-10379, minted here.
--10370 constant E-LEAST-SQUARES-FIRST
--10379 constant E-LEAST-SQUARES-LAST
+\ Linear algebra: -10370..-10379, minted here.
+-10370 constant E-LINALG-FIRST
+-10379 constant E-LINALG-LAST
 
-package LEAST-SQUARES
+package LINALG
 
 public
 
--10370 s" a linear system of fewer than 0 rows or columns, or a space too small for it; give a space of LEAST-SQUARES:ROOM cells"
-   ERROR:CODE E-SPACE
+-10370 s" a linear system of fewer than 0 rows or columns, or a space too small for it; give a space of LINALG:SIZE bytes"
+   ERROR:CODE E-CAPACITY
 -10371 s" a number in a linear system, or the bound for its rank, that is not finite, or an unknown too large for binary64; give finite numbers, and a bound that takes coefficients that are only rounding for 0"
    ERROR:CODE E-NOT-FINITE
 
@@ -102,19 +104,20 @@ STRUCTURE factor DERIVE addr
 
 public
 
-\ SYSTEM! fills one, ENTRY and RIGHT give it A and b, and SOLVE answers in it.
-STRUCTURE system OPAQUE DERIVE addr
+\ PROBLEM! fills one, COEFFICIENT and RHS give it A and b, and SOLVE answers
+\ in it.
+STRUCTURE problem OPAQUE DERIVE addr
    FIELD rows n
    FIELD columns n
    FIELD matrix ^r
-   FIELD right ^r
+   FIELD rhs ^r
    FIELD solution ^r
    FIELD residual ^r
    FIELD turned ^r        \ Q'b
    FIELD placed ^r        \ x, scaled, in the columns' pivot order
    FIELD by-column factor \ of A
    FIELD by-row factor    \ of the transpose of Q's first k columns
-   FIELD chosen bool      \ whether by-row is made (PIVOT-ROW)
+   FIELD chosen bool      \ whether by-row is made (REDUNDANT?)
 ;STRUCTURE
 
 private
@@ -337,7 +340,7 @@ private
       cell @  f k k 1+ AT y k 1+ NTH i DOT  f-  f k k AT @ f/ cell !
    loop ;
 
-\ ---- a system
+\ ---- a problem
 
 : CARVE ( ^r n -- ^r ^r )
    {: at:^ n:n :}
@@ -359,37 +362,37 @@ private
 
 public
 
-\ How many cells a system of m rows and n columns takes.
-: ROOM ( n n -- n )
+\ How many bytes a problem of m rows and n columns takes.
+: SIZE ( n n -- n )
    {: m:n n:n :}
-   m n * 2 *  m n min m * +  m 11 * +  n 10 * + ;
+   m n * 2 *  m n min m * +  m 11 * +  n 10 * +  cells ;
 
-\ Makes sys a system of m rows and n columns, A and b 0, in the caller's
-\ space, which holds ROOM cells or more, is the caller's to keep, and is
-\ sys's alone while it is used.
-: SYSTEM! ( str n n ^system -- )
-   {: space:str m:n n:n sys:^ :}
-   m 0 < n 0 < or if E-SPACE throw then
-   space STR:LEN m n ROOM cells < if E-SPACE throw then
-   m sys SYSTEM-ROWS !  n sys SYSTEM-COLUMNS !
+\ Makes prob a problem of m rows and n columns, A and b 0, in the caller's
+\ space, which holds SIZE bytes or more, is the caller's to keep, and is
+\ prob's alone while it is used.
+: PROBLEM! ( str n n ^problem -- )
+   {: space:str m:n n:n prob:^ :}
+   m 0 < n 0 < or if E-CAPACITY throw then
+   space STR:LEN m n SIZE < if E-CAPACITY throw then
+   m prob PROBLEM-ROWS !  n prob PROBLEM-COLUMNS !
    space STR:DATA >REALS
-   m n * CARVE swap sys SYSTEM-MATRIX !
-   m CARVE swap sys SYSTEM-RIGHT !
-   n CARVE swap sys SYSTEM-SOLUTION !
-   m CARVE swap sys SYSTEM-RESIDUAL !
-   m CARVE swap sys SYSTEM-TURNED !
-   n CARVE swap sys SYSTEM-PLACED !
-   sys SYSTEM-BY-COLUMN m n LAY-FACTOR
-   sys SYSTEM-BY-ROW m n min m LAY-FACTOR drop
-   sys SYSTEM-MATRIX @ m n * CLEAR  sys SYSTEM-RIGHT @ m CLEAR ;
+   m n * CARVE swap prob PROBLEM-MATRIX !
+   m CARVE swap prob PROBLEM-RHS !
+   n CARVE swap prob PROBLEM-SOLUTION !
+   m CARVE swap prob PROBLEM-RESIDUAL !
+   m CARVE swap prob PROBLEM-TURNED !
+   n CARVE swap prob PROBLEM-PLACED !
+   prob PROBLEM-BY-COLUMN m n LAY-FACTOR
+   prob PROBLEM-BY-ROW m n min m LAY-FACTOR drop
+   prob PROBLEM-MATRIX @ m n * CLEAR  prob PROBLEM-RHS @ m CLEAR ;
 
-\ The cell of A's entry in a row and a column, each counted from 0.
-: ENTRY ( ^system n n -- ^r )
-   {: sys:^ row:n col:n :}
-   sys SYSTEM-MATRIX @  row sys SYSTEM-COLUMNS @ * col +  NTH ;
+\ The cell of A's coefficient in a row and a column, each counted from 0.
+: COEFFICIENT ( ^problem n n -- ^r )
+   {: prob:^ row:n col:n :}
+   prob PROBLEM-MATRIX @  row prob PROBLEM-COLUMNS @ * col +  NTH ;
 
 \ The cell of b's entry in a row.
-: RIGHT ( ^system n -- ^r ) swap SYSTEM-RIGHT @ swap NTH ;
+: RHS ( ^problem n -- ^r ) swap PROBLEM-RHS @ swap NTH ;
 
 private
 
@@ -414,95 +417,101 @@ private
    t 1+ 0 ?do f t i - row REFLECT loop ;
 
 \ Factors that transpose, whose pivot columns are the rows A's rank rests on.
-: CHOOSE-ROWS ( ^system -- )
-   {: sys:^ :}
-   sys SYSTEM-BY-COLUMN {: f:^ :}
-   sys SYSTEM-BY-ROW {: g:^ :}
+: CHOOSE-ROWS ( ^problem -- )
+   {: prob:^ :}
+   prob PROBLEM-BY-COLUMN {: f:^ :}
+   prob PROBLEM-BY-ROW {: g:^ :}
    f FACTOR-RANK @ g FACTOR-HEIGHT !
    f FACTOR-RANK @ 0 ?do f g i BASIS-ROW loop
-   g 0.0 FACTORED  true sys SYSTEM-CHOSEN ! ;
+   g 0.0 FACTORED  true prob PROBLEM-CHOSEN ! ;
 
 \ Q'b in turned, and the shortest x, in pivot order, in placed.
-: PLACE ( ^system -- )
-   {: sys:^ :}
-   sys SYSTEM-BY-COLUMN {: f:^ :}
-   sys SYSTEM-TURNED @ {: c:^ :}
-   sys SYSTEM-PLACED @ {: y:^ :}
+: PLACE ( ^problem -- )
+   {: prob:^ :}
+   prob PROBLEM-BY-COLUMN {: f:^ :}
+   prob PROBLEM-TURNED @ {: c:^ :}
+   prob PROBLEM-PLACED @ {: y:^ :}
    f FACTOR-RANK @ {: r:n :}
    r 0 ?do f i c REFLECT loop
-   y sys SYSTEM-COLUMNS @ CLEAR  r 0 ?do c i NTH@ y i NTH ! loop
+   y prob PROBLEM-COLUMNS @ CLEAR  r 0 ?do c i NTH@ y i NTH ! loop
    f TURN-ROWS  f y BACK
    r 0 ?do f i y REFLECT-ROW loop ;
 
 \ x in the columns' own order, still scaled.
-: PUT-BACK ( ^system -- )
-   {: sys:^ :}
-   sys SYSTEM-BY-COLUMN FACTOR-PLACES @ {: order:^ :}
-   sys SYSTEM-COLUMNS @ 0 ?do
-      sys SYSTEM-PLACED @ i NTH@
-      sys SYSTEM-SOLUTION @ order i cells + @ NTH !
+: PUT-BACK ( ^problem -- )
+   {: prob:^ :}
+   prob PROBLEM-BY-COLUMN FACTOR-PLACES @ {: order:^ :}
+   prob PROBLEM-COLUMNS @ 0 ?do
+      prob PROBLEM-PLACED @ i NTH@
+      prob PROBLEM-SOLUTION @ order i cells + @ NTH !
    loop ;
 
 \ b - A x from A, b and x scaled by 2^ea, 2^eb and 2^(eb - ea).
-: MEASURE ( ^system n n -- )
-   {: sys:^ ea:n eb:n :}
-   sys SYSTEM-ROWS @ 0 ?do
-      sys i RIGHT @ eb FMATH:LDEXP
-      sys SYSTEM-COLUMNS @ 0 ?do
+: MEASURE ( ^problem n n -- )
+   {: prob:^ ea:n eb:n :}
+   prob PROBLEM-ROWS @ 0 ?do
+      prob i RHS @ eb FMATH:LDEXP
+      prob PROBLEM-COLUMNS @ 0 ?do
          {: rest:r :}
-         sys j i ENTRY @ ea FMATH:LDEXP fnegate
-         sys SYSTEM-SOLUTION @ i NTH@ rest fma
+         prob j i COEFFICIENT @ ea FMATH:LDEXP fnegate
+         prob PROBLEM-SOLUTION @ i NTH@ rest fma
       loop
-      eb negate FMATH:LDEXP sys SYSTEM-RESIDUAL @ i NTH !
+      eb negate FMATH:LDEXP prob PROBLEM-RESIDUAL @ i NTH !
    loop ;
 
 public
 
-\ Solves sys and answers its rank. bound is the part of A's longest column
+\ Solves prob and answers its rank. bound is the part of A's longest column
 \ that counts as 0 beside rounding, 0 for none. A number not finite, in A,
-\ in b, as the bound or in x, is E-NOT-FINITE, and sys then holds no answer.
-: SOLVE ( ^system r -- n )
-   {: sys:^ bound:r :}
+\ in b, as the bound or in x, is E-NOT-FINITE, and prob then holds no answer.
+: SOLVE ( ^problem r -- n )
+   {: prob:^ bound:r :}
    bound FMATH:FINITE? 0= if E-NOT-FINITE throw then
-   sys SYSTEM-ROWS @ {: m:n :}
-   sys SYSTEM-COLUMNS @ {: n:n :}
-   sys SYSTEM-MATRIX @ m n * EXPONENT negate {: ea:n :}
-   sys SYSTEM-RIGHT @ m EXPONENT negate {: eb:n :}
-   sys SYSTEM-BY-COLUMN {: f:^ :}
-   sys SYSTEM-MATRIX @ f FACTOR-ENTRIES @ m n * ea SCALED
-   sys SYSTEM-RIGHT @ sys SYSTEM-TURNED @ m eb SCALED
+   prob PROBLEM-ROWS @ {: m:n :}
+   prob PROBLEM-COLUMNS @ {: n:n :}
+   prob PROBLEM-MATRIX @ m n * EXPONENT negate {: ea:n :}
+   prob PROBLEM-RHS @ m EXPONENT negate {: eb:n :}
+   prob PROBLEM-BY-COLUMN {: f:^ :}
+   prob PROBLEM-MATRIX @ f FACTOR-ENTRIES @ m n * ea SCALED
+   prob PROBLEM-RHS @ prob PROBLEM-TURNED @ m eb SCALED
    f bound FACTORED
-   false sys SYSTEM-CHOSEN !  sys PLACE  sys PUT-BACK
-   sys ea eb MEASURE
-   sys SYSTEM-SOLUTION @ dup n ea eb - SCALED
-   sys SYSTEM-SOLUTION @ n EXPONENT drop
+   false prob PROBLEM-CHOSEN !  prob PLACE  prob PUT-BACK
+   prob ea eb MEASURE
+   prob PROBLEM-SOLUTION @ dup n ea eb - SCALED
+   prob PROBLEM-SOLUTION @ n EXPONENT drop
    f FACTOR-RANK @ ;
 
 \ After SOLVE: x's entry for a column.
-: SOLUTION ( ^system n -- r ) swap SYSTEM-SOLUTION @ swap NTH@ ;
+: SOLUTION ( ^problem n -- r ) swap PROBLEM-SOLUTION @ swap NTH@ ;
 
 \ After SOLVE: b - A x in a row.
-: RESIDUAL ( ^system n -- r ) swap SYSTEM-RESIDUAL @ swap NTH@ ;
-
-\ After SOLVE: the row at a place in pivot order. The rank rests on those at
-\ places below it; each other row depends on them. Rounding decides between
-\ rows that would serve alike. The first asked for factors to choose them all.
-: PIVOT-ROW ( ^system n -- n )
-   {: sys:^ at:n :}
-   sys SYSTEM-CHOSEN @ 0= if sys CHOOSE-ROWS then
-   sys SYSTEM-BY-ROW FACTOR-PLACES @ at cells + @ ;
-
-\ After SOLVE: the column at a place in pivot order, as PIVOT-ROW's; an
-\ unknown whose column lies at the rank or after may take any value, the
-\ others making up for it.
-: PIVOT-COLUMN ( ^system n -- n )
-   cells swap SYSTEM-BY-COLUMN FACTOR-PLACES @ + @ ;
+: RESIDUAL ( ^problem n -- r ) swap PROBLEM-RESIDUAL @ swap NTH@ ;
 
 private
 
-: PLACE-OF ( ^system n -- n )
-   {: sys:^ col:n :}
-   0 begin sys over PIVOT-COLUMN col <> while 1+ repeat ;
+\ The place at which a column stands in f's pivot order.
+: PLACE-OF ( ^factor n -- n )
+   {: f:^ col:n :}
+   0 begin f FACTOR-PLACES @ over cells + @ col <> while 1+ repeat ;
+
+public
+
+\ After SOLVE: whether the coefficients of the equation in a row only repeat
+\ what the others' say. As many equations as the rank are not redundant, and
+\ they alone have that rank, so all the redundant ones can be left out at
+\ once without changing it. A redundant one's right side may still contradict
+\ the others: RESIDUAL is then more than rounding in some row, not always in
+\ its own. Which of those that could stand in for one another is redundant
+\ follows the factoring's pivot order, not the order they stand in, and
+\ between equals rounding decides. The first asked for factors to choose
+\ them all.
+: REDUNDANT? ( ^problem n -- bool )
+   {: prob:^ row:n :}
+   prob PROBLEM-CHOSEN @ 0= if prob CHOOSE-ROWS then
+   prob PROBLEM-BY-ROW row PLACE-OF
+   prob PROBLEM-BY-COLUMN FACTOR-RANK @ >= ;
+
+private
 
 \ The first rank cells of y become those of T's transpose's solution for them.
 : BACK-ACROSS ( ^factor ^r -- )
@@ -529,12 +538,12 @@ public
 
 \ After SOLVE: whether the unknown of a column is free, so that x's of the
 \ same residual give it different values. SOLVE's other answers stay.
-: FREE? ( ^system n -- bool )
-   {: sys:^ col:n :}
-   sys SYSTEM-BY-COLUMN {: f:^ :}
-   sys SYSTEM-PLACED @ {: w:^ :}
+: FREE? ( ^problem n -- bool )
+   {: prob:^ col:n :}
+   prob PROBLEM-BY-COLUMN {: f:^ :}
+   prob PROBLEM-PLACED @ {: w:^ :}
    f FACTOR-RANK @ f FACTOR-WIDTH @ {: r:n n:n :}
-   sys col PLACE-OF {: p:n :}
+   f col PLACE-OF {: p:n :}
    w n CLEAR  1.0 w p NTH !
    r 0 ?do f r 1- i - w REFLECT-ROW loop
    f w BACK-ACROSS  w r SQUARED fsqrt {: reach:r :}

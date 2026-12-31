@@ -964,8 +964,8 @@ SUITE delaunay
 
 \ Least squares with rank against exact answers and the identities that
 \ define the answer.
-SUITE least-squares
-   src/lib/least-squares-test.f
+SUITE linalg
+   src/lib/linalg-test.f
 ;SUITE
 
 \ The stretch of a segment inside an axis-aligned box.

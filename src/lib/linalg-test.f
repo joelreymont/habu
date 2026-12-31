@@ -1,5 +1,5 @@
-\ least-squares-test.f - least squares with rank, against exact answers and
-\ against the identities that define the answer.
+\ linalg-test.f - least squares with rank, against exact answers and against
+\ the identities that define the answer.
 \ Small integer systems whose answers are integers or rationals: more rows
 \ than columns, fewer, as many, ranks from 0 to full, rows and columns of 0,
 \ no rows, no columns, two parallel columns beside a far shorter one. Two
@@ -9,36 +9,36 @@
 \ 2^-20 to 2^20 between columns, one in two with columns parallel to within
 \ 2^-10: each entry is exact, so the rank and the vectors A takes to 0 are
 \ too. For each the rank is the made one; the free unknowns are those some
-\ vector A takes to 0 reaches; the pivot rows and columns are a permutation
-\ each, and the first of them a square system of full rank; the residual is
-\ b - A x; and A'r and x's product with each vector A takes to 0 are 0, each
-\ within the bound at WITHIN. 2,000 sparse ones for the rank and the free
-\ unknowns. Each rejection by its code.
+\ vector A takes to 0 reaches; the rows that are not redundant are as many as
+\ the rank, and alone have it again; the residual is b - A x; and A'r and x's
+\ product with each vector A takes to 0 are 0, each within the bound at
+\ WITHIN. 2,000 sparse ones for the rank and the free unknowns. Each rejection
+\ by its code.
 require src/lib/test/assert.f
-require src/lib/least-squares.f
+require src/lib/linalg.f
 require src/lib/fmath.f
 require src/lib/ieee754.f
 require src/lib/property.f
 require src/lib/span.f
 
-package LEAST-SQUARES-TEST
+package LINALG-TEST
 
-using LEAST-SQUARES
+using LINALG
 
 60 constant MOST
 MOST MOST * constant ENTRIES
 
 10 constant PAIR-BITS
 
-MOST MOST ROOM constant ROOM-CELLS
-ROOM-CELLS SPAN-CELLS: SPACE-S
-ROOM-CELLS SPAN-CELLS: SPACE-W
-TYPED-VARIABLE S LEAST-SQUARES:system
-\ The transpose of S's system, or its pivot rows and columns alone.
-TYPED-VARIABLE W LEAST-SQUARES:system
+MOST MOST SIZE 1 cells / constant SPACE-CELLS
+SPACE-CELLS SPAN-CELLS: SPACE-S
+SPACE-CELLS SPAN-CELLS: SPACE-W
+TYPED-VARIABLE S LINALG:problem
+\ The transpose of S's problem, or its rows that are not redundant alone.
+TYPED-VARIABLE W LINALG:problem
 
-: NEW-S ( n n -- ) {: m:n n:n :} SPACE-S SPAN:BYTES SPAN:$ m n S SYSTEM! ;
-: NEW-W ( n n -- ) {: m:n n:n :} SPACE-W SPAN:BYTES SPAN:$ m n W SYSTEM! ;
+: NEW-S ( n n -- ) {: m:n n:n :} SPACE-S SPAN:BYTES SPAN:$ m n S PROBLEM! ;
+: NEW-W ( n n -- ) {: m:n n:n :} SPACE-W SPAN:BYTES SPAN:$ m n W PROBLEM! ;
 
 \ Whether got lies within tol of want.
 : NEAR ( r r r -- )
@@ -84,9 +84,9 @@ create NOTHING  0 , 0 , 0 , 1 ,
    t 0 WORD@ t 1 WORD@ {: m:n n:n :}
    m n NEW-S
    m 0 ?do n 0 ?do
-      t 4 j n * + i + WORD@ s>f ea FMATH:LDEXP S j i ENTRY !
+      t 4 j n * + i + WORD@ s>f ea FMATH:LDEXP S j i COEFFICIENT !
    loop loop
-   m 0 ?do t 4 m n * + i + WORD@ s>f eb FMATH:LDEXP S i RIGHT ! loop
+   m 0 ?do t 4 m n * + i + WORD@ s>f eb FMATH:LDEXP S i RHS ! loop
    t 4 m n * + m + cells + ;
 
 : EXACT ( ^n str -- )
@@ -115,13 +115,23 @@ create NOTHING  0 , 0 , 0 , 1 ,
    NO-COLUMNS s" no columns" EXACT
    NOTHING s" no rows and no columns" EXACT ;
 
+\ How many of S's m rows are not redundant.
+: KEPT ( n -- n )
+   {: m:n :}
+   0 m 0 ?do S i REDUNDANT? 0= if 1+ then loop ;
+
 \ Of ZEROS-IN's rows the third is the sum of the first two and the fourth
-\ is 0, and its third column is 0.
+\ is 0; CONFLICT's two have equal coefficients and right sides that differ.
 : NAMED ( -- )
-   s" the rows and columns left over" T-LABEL
+   s" the equations whose coefficients repeat others'" T-LABEL
    ZEROS-IN 0 0 LOAD drop  S 0.0 SOLVE drop
-   S 0 PIVOT-ROW 3 T<>  S 1 PIVOT-ROW 3 T<>
-   S 0 PIVOT-COLUMN 2 T<>  S 1 PIVOT-COLUMN 2 T<> ;
+   S 3 REDUNDANT? TTRUE  4 KEPT 2 T=
+   CONFLICT 0 0 LOAD drop  S 0.0 SOLVE drop  2 KEPT 1 T=
+   \ Solved again with other coefficients, the rows are ordered anew.
+   2 1 NEW-S  1.0 S 0 0 COEFFICIENT !  S 0.0 SOLVE drop
+   S 1 REDUNDANT? TTRUE
+   0.0 S 0 0 COEFFICIENT !  1.0 S 1 0 COEFFICIENT !  S 0.0 SOLVE drop
+   S 0 REDUNDANT? TTRUE ;
 
 \ The free unknowns, an unknown in each bit.
 : FREE-BITS ( n -- n )
@@ -147,8 +157,8 @@ create SETTLED  3 , 4 , 3 , 1 ,
 : BESIDE-ROUNDING ( r -- )
    {: bound:r :}
    2 3 NEW-S
-   1.0 S 0 0 ENTRY !  1.0 S 0 2 ENTRY !
-   2.0 S 1 1 ENTRY !  1.0 -30 FMATH:LDEXP S 1 2 ENTRY !
+   1.0 S 0 0 COEFFICIENT !  1.0 S 0 2 COEFFICIENT !
+   2.0 S 1 1 COEFFICIENT !  1.0 -30 FMATH:LDEXP S 1 2 COEFFICIENT !
    S bound SOLVE 2 T= ;
 
 : FREES ( -- )
@@ -164,8 +174,8 @@ create SETTLED  3 , 4 , 3 , 1 ,
 : TWIN-RANK ( n r -- n )
    {: e:n bound:r :}
    2 2 NEW-S
-   1.0 S 0 0 ENTRY !  1.0 S 0 1 ENTRY !
-   1.0 S 1 0 ENTRY !  1.0 1.0 e FMATH:LDEXP f+ S 1 1 ENTRY !
+   1.0 S 0 0 COEFFICIENT !  1.0 S 0 1 COEFFICIENT !
+   1.0 S 1 0 COEFFICIENT !  1.0 1.0 e FMATH:LDEXP f+ S 1 1 COEFFICIENT !
    S bound SOLVE ;
 
 \ What remains of a column is 2^e/sqrt 2, and the columns are sqrt 2 long:
@@ -206,7 +216,6 @@ MOST TYPED-BUFFER SHIFT n
 \ L of m by rank and U of rank by n, each with the unit matrix first.
 ENTRIES TYPED-BUFFER L n
 ENTRIES TYPED-BUFFER U n
-MOST TYPED-BUFFER SEEN n
 variable M#
 variable N#
 variable RANK#
@@ -278,8 +287,8 @@ TYPED-VARIABLE WORST r
 
 : FILL-S ( -- )
    M# @ N# @ NEW-S
-   M# @ 0 ?do i B @ S i RIGHT !
-      N# @ 0 ?do j i A-AT @ S j i ENTRY ! loop loop ;
+   M# @ 0 ?do i B @ S i RHS !
+      N# @ 0 ?do j i A-AT @ S j i COEFFICIENT ! loop loop ;
 
 \ x's entry for column col before the shuffle, times the column's scale.
 : X-SCALED ( n -- r )
@@ -292,8 +301,8 @@ TYPED-VARIABLE WORST r
    N# @ M# @ NEW-W
    N# @ 0 ?do
       i X-SCALED
-      i PAIRED? if i 1- X-SCALED PAIR-BITS FMATH:LDEXP f- then W i RIGHT !
-      M# @ 0 ?do i j PRODUCT s>f W j i ENTRY ! loop
+      i PAIRED? if i 1- X-SCALED PAIR-BITS FMATH:LDEXP f- then W i RHS !
+      M# @ 0 ?do i j PRODUCT s>f W j i COEFFICIENT ! loop
    loop ;
 
 \ sum |a_l| |x_l|
@@ -364,20 +373,19 @@ TYPED-VARIABLE WORST r
       loop WITHIN
    loop ;
 
-: PERMUTATION ( [ n -- n ] n -- )
-   {: at n:n :}
-   n 0 ?do 0 i SEEN ! loop
-   n 0 ?do 1 i at execute SEEN +! loop
-   n 0 ?do i SEEN @ 1 <> if s" not a permutation" T-ASSERT-DETAIL then loop ;
+\ The rows that are not redundant, each laid in W at its own place, the
+\ others' left 0.
+: LAY-KEPT ( -- )
+   M# @ N# @ NEW-W
+   M# @ 0 ?do
+      S i REDUNDANT? 0= if
+         N# @ 0 ?do j i A-AT @ W j i COEFFICIENT ! loop
+      then
+   loop ;
 
-: PIVOTS ( -- )
-   [: S swap PIVOT-ROW ;] M# @ PERMUTATION
-   [: S swap PIVOT-COLUMN ;] N# @ PERMUTATION
-   RANK# @ RANK# @ NEW-W
-   RANK# @ 0 ?do RANK# @ 0 ?do
-      S j PIVOT-ROW S i PIVOT-COLUMN A-AT @ W j i ENTRY !
-   loop loop
-   W 0.0 SOLVE RANK# @ T= ;
+: KEEPS-RANK ( -- )
+   M# @ KEPT RANK# @ T=
+   LAY-KEPT  W 0.0 SOLVE RANK# @ T= ;
 
 : RANDOM ( -- )
    DRAW FILL-S
@@ -387,7 +395,7 @@ TYPED-VARIABLE WORST r
    REACH B-LENGTH f+ {: terms:r :}
    terms RESIDUALS  terms SQUARE-TO-COLUMNS
    FILL-TRANSPOSE  W 0.0 SOLVE RANK# @ T=
-   SQUARE-TO-NULL  PIVOTS ;
+   SQUARE-TO-NULL  KEEPS-RANK ;
 
 : RANDOMS ( -- )
    s" random systems" T-LABEL
@@ -397,8 +405,8 @@ TYPED-VARIABLE WORST r
 
 \ Sparse ones, where about one unknown in 17 has one value beside free ones.
 \ Their columns are of like size: with 2^40 between them a free unknown can
-\ be lost in rounding (least-squares.f, Free unknowns). The seed is one whose
-\ systems need both FORGET's part and the bound entries of w.
+\ be lost in rounding (linalg.f, Free unknowns). The seed is one whose systems
+\ need both FORGET's part and the bound entries of w.
 : SPARSES ( -- )
    s" random sparse systems" T-LABEL
    7 PROP:SEED!  1 SPARSE !
@@ -411,14 +419,14 @@ TYPED-VARIABLE WORST r
 
 : REJECTIONS ( -- )
    s" rejections" T-LABEL
-   [: SPACE-S SPAN:BYTES SPAN:$ -1 2 S SYSTEM! ;] E-SPACE TTHROWSQ
-   [: SPACE-S SPAN:BYTES 3 2 ROOM cells 1- SPAN:TAKE SPAN:$ 3 2 S SYSTEM! ;]
-   E-SPACE TTHROWSQ
+   [: SPACE-S SPAN:BYTES SPAN:$ -1 2 S PROBLEM! ;] E-CAPACITY TTHROWSQ
+   [: SPACE-S SPAN:BYTES 3 2 SIZE 1- SPAN:TAKE SPAN:$ 3 2 S PROBLEM! ;]
+   E-CAPACITY TTHROWSQ
    LINE-FIT 0 0 LOAD drop
    [: S NAN SOLVE drop ;] E-NOT-FINITE TTHROWSQ
-   NAN S 2 1 ENTRY !  [: S 0.0 SOLVE drop ;] E-NOT-FINITE TTHROWSQ
+   NAN S 2 1 COEFFICIENT !  [: S 0.0 SOLVE drop ;] E-NOT-FINITE TTHROWSQ
    LINE-FIT 0 0 LOAD drop
-   INF fnegate S 1 RIGHT !  [: S 0.0 SOLVE drop ;] E-NOT-FINITE TTHROWSQ
+   INF fnegate S 1 RHS !  [: S 0.0 SOLVE drop ;] E-NOT-FINITE TTHROWSQ
    LINE-FIT -600 600 LOAD drop
    [: S 0.0 SOLVE drop ;] E-NOT-FINITE TTHROWSQ ;
 
@@ -429,4 +437,4 @@ public
 
 ;package
 
-LEAST-SQUARES-TEST:RUN
+LINALG-TEST:RUN

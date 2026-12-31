@@ -423,8 +423,7 @@ require src/os/env-base.f
 \ in src/lib/db.f.
 \ Signed webhook calls (package WEBHOOK): -10360..-10369, minted in
 \ src/lib/net/webhook.f.
-\ Least squares (package LEAST-SQUARES): -10370..-10379, minted in
-\ src/lib/least-squares.f.
+\ Linear algebra (package LINALG): -10370..-10379, minted in src/lib/linalg.f.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST
