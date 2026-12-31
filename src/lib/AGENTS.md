@@ -11,7 +11,8 @@ it as `<name>-test.f`.
   and embeddings, an agent loop on model chat), `crypto/`, `json/` (the
   reader, the reader of a text in pieces, the writer, pointers, copy,
   equality and values of `json.f`), `xml/`, `html/`
-  (how `html.f` finds the encoding a page declares; the request a form makes), `unicode/`, `encoding/` (the
+  (how a page's declared encoding is found; the tables `html-stream.f` reads;
+  the request a form makes), `unicode/`, `encoding/` (the
   Encoding Standard's encodings, labels and index tables), `adt/` (option,
   result, nullable), `type/` (`deftype.f`), `secret/` (per-OS backends of
   `secret.f`), `power/` (per-OS backends of `power.f`), and `browser/` (the browser host and its JavaScript

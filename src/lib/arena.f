@@ -63,7 +63,8 @@
 \ the mark.
 \ A child is an arena with a chain of its own, linked to its parent only to
 \ end with it and to count in its PEAK: PEAK is the most bytes the arena, its
-\ blocks alone and its children have mapped at once.
+\ blocks alone and its children have mapped at once, the live blocks
+\ ACCOUNTED-HEAP counts to them included.
 \ LIMIT! sets the most those may map at once: a mapping that would pass the
 \ limit of the arena or of one above it is not made, and the request throws
 \ E-LIMIT. CUT leaves children; it unmaps each block alone born at or above its
@@ -1089,8 +1090,7 @@ public
 \ Initialise the caller's allocator record over the system heap, counting
 \ its live requested bytes (including its header) in this arena's LIMIT and
 \ PEAK. The caller must delete all blocks before ending or resetting the
-\ arena; no bump records accumulate. This is the same reading limit, not a
-\ separate allowance.
+\ arena; no bump records accumulate.
 : ACCOUNTED-HEAP ( ^arena ^ALLOC:allocator -- ) {: a:^ al:^ :}
    a BYTE-VIEW [: CHARGED-ALLOC ;] [: CHARGED-RESIZE ;] [: CHARGED-FREE ;] al ALLOC:INIT ;
 

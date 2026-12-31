@@ -14,6 +14,5 @@ any source code.
 [HTMLparser.c](https://github.com/GNOME/libxml2/blob/v2.15.4/HTMLparser.c),
 whose license is retained in `src/lib/html/LICENSE-libxml2`. It records the
 known tag names, voidness, malformed-end priorities and start-tag auto-closing
-pairs. This is not a claim that Zen's historical parser implements the browser
-tree algorithm; the data exists to preserve the established ingestion
-semantics. The Habu reader's implementation does not execute libxml2.
+pairs. `listing` is named only by `htmlStartClose`. The Habu reader's
+implementation does not execute libxml2.

@@ -1,6 +1,8 @@
 require src/lib/html-stream.f
+require src/lib/html.f
 require src/lib/test/assert.f
 require src/lib/heap.f
+require src/lib/string.f
 require src/lib/vector.f
 require src/lib/property.f
 require src/lib/arena.f
@@ -158,6 +160,7 @@ private
 \ and fork again while its parent remains stationary.
 : LOOK-CHAIN-FORK ( ^HTML-STREAM:reader ^VEC:vector<u8> ^VEC:vector<u8> -- ) {: first:^ a:^ b:^ :}
    6 0 do first HTML-STREAM:NEXT TTRUE loop
+   first HTML-STREAM:LOOK HTML-STREAM:CLOSE
    first HTML-STREAM:LOOK {: second:^ :}
    [: second a DRAIN ;] [: second HTML-STREAM:CLOSE ;] finally
    first b DRAIN a VEC:BYTES b VEC:BYTES T$= ;
@@ -170,6 +173,11 @@ private
    s" <OUTER><INNER><INNER>x</INNER></INNER><INNER><OUTER>y</OUTER></INNER></OUTER><p>end" HTML-STREAM:OPEN {: c:^ :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: a:^ :} HEAP:ALLOCATOR VEC:NEW-BYTES {: b:^ :}
    [: c a b LOOK-CHAIN-ON ;] [: c HTML-STREAM:CLOSE a VEC:DELETE b VEC:DELETE ;] finally ;
+: LOOK-QUEUED ( -- )
+   s" a copy read to its end leaves the ends its original has queued" T-LABEL
+   s" <a><b>x" HTML-STREAM:OPEN {: c:^ :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: a:^ :} HEAP:ALLOCATOR VEC:NEW-BYTES {: b:^ :}
+   [: c a b LOOK-CHAIN-FORK ;] [: c HTML-STREAM:CLOSE a VEC:DELETE b VEC:DELETE ;] finally ;
 \ Repeated closes of the same borrowed name, then a new local occurrence.
 : MANY-LOOK-ON ( ^VEC:vector<u8> -- ) {: page:^ :}
    1000 0 do s" <UNKNOWN>" page ADD loop s" x" page ADD
@@ -381,11 +389,225 @@ TYPED-VARIABLE CONFIG PROP:config
    [: page expected actual name attrs body P-RUN ;]
    [: page VEC:DELETE expected VEC:DELETE actual VEC:DELETE name VEC:DELETE attrs VEC:DELETE body VEC:DELETE ;] finally ;
 
+\ ---- drawn pages against HTML:OPEN's tree --------------------------------
+
+\ A page is written as its elements' starts, with their attributes, its texts
+\ and its elements' ends in document order. The marks are bytes no drawn page's
+\ text holds, so texts between two tags join.
+: FRESH ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR VEC:NEW-BYTES ;
+TYPED-VARIABLE PAGE ^VEC:vector<u8>
+TYPED-VARIABLE WANT ^VEC:vector<u8>
+TYPED-VARIABLE GOT ^VEC:vector<u8>
+\ The page's text in UTF-8, and an attribute's value.
+TYPED-VARIABLE SOURCED ^VEC:vector<u8>
+TYPED-VARIABLE VALUE ^VEC:vector<u8>
+FRESH PAGE !  FRESH WANT !  FRESH GOT !  FRESH SOURCED !  FRESH VALUE !
+
+: PAGE$ ( -- str ) PAGE @ VEC:BYTES ;
+
+\ The attributes drawn pages write, looked up by name in every element.
+: ATTRIBUTES$ ( -- str )
+   s" id href charset content http-equiv name checked class disabled" ;
+
+\ A boolean attribute without a value has its name as its value in the tree
+\ and none in an event: both are written empty.
+: ATTRIBUTE+ ( str str ^VEC:vector<u8> -- )
+   {: name:str value:str v:^ :}
+   s\" \x03" v ADD name v ADD s\" \x04" v ADD
+   value name STR:= 0= if value v ADD then ;
+
+\ The start of an element; the quotation looks an attribute up.
+: START+ ( str ^VEC:vector<u8> [ str -- str bool ] -- )
+   {: name:str v:^ find :}
+   s\" \x01" v ADD name v ADD
+   ATTRIBUTES$ 32 [:
+      dup find execute if v ATTRIBUTE+ else 2drop then
+   ;] STR:EACH-SPLIT
+   s\" \x05" v ADD ;
+
+: END+ ( str ^VEC:vector<u8> -- )
+   {: name:str v:^ :}
+   s\" \x02" v ADD name v ADD s\" \x05" v ADD ;
+
+\ The node, a text or an element with the elements and texts in it.
+: NODE+ ( HTML:node -- )
+   {: x:HTML:node :}
+   x HTML:NAME$ {: name:str :}
+   name STR:LEN 0= if x WANT @ HTML:TEXT exit then
+   name WANT @ [: x swap HTML:ATTR$ ;] START+
+   x s" *|text()" [: RECURSE ;] HTML:EACH
+   name WANT @ END+ ;
+
+: WALK ( HTML:document -- )
+   {: d:HTML:document :}
+   [: d HTML:ROOT s" *|text()" [: NODE+ ;] HTML:EACH ;]
+   [: d HTML:DELETE ;] finally ;
+
+\ OPEN's code for the page, and the walk of its tree.
+: OPENED ( -- n )
+   WANT @ 0 VEC:RESIZE
+   [: PAGE$ s" " HTML:OPEN WALK ;] catch ;
+
+: VALUE$ ( str str -- str bool )
+   HTML-STREAM:ATTR {: raw:str has:bool :}
+   VALUE @ 0 VEC:RESIZE
+   raw true [: VALUE @ ADD ;] HTML-STREAM:TEXT
+   VALUE @ VEC:BYTES has ;
+
+: EVENT+ ( HTML-STREAM:stream-event -- )
+   MATCH HTML-STREAM:stream-event
+      start OF {: name:str attrs:str empty:bool :}
+         name GOT @ [: attrs swap VALUE$ ;] START+
+         empty if name GOT @ END+ then ENDOF
+      end OF GOT @ END+ ENDOF
+      text OF {: value:str raw:bool :}
+         raw if value GOT @ ADD else
+            value false [: GOT @ ADD ;] HTML-STREAM:TEXT
+         then ENDOF
+   ;MATCH ;
+
+: STEPPED ( str -- )
+   HTML-STREAM:OPEN {: c:^ :}
+   [: begin c HTML-STREAM:NEXT while c HTML-STREAM:EVENT EVENT+ repeat ;]
+   [: c HTML-STREAM:CLOSE ;] finally ;
+
+\ The reader's code for the page, and its events.
+: READ ( -- n )
+   GOT @ 0 VEC:RESIZE
+   [: PAGE$ s" " SOURCED @ HTML-STREAM:SOURCE STEPPED ;] catch ;
+
+\ No carriage return, which the tree holds as a line feed, and no frameset,
+\ whose own text the tree holds and a browser drops, is drawn.
+: TAGS ( n -- str )
+   case
+      0 of s" <p>" endof
+      1 of s" </p>" endof
+      2 of s" <b class='x &amp; y' ID=q>" endof
+      3 of s" </b>" endof
+      4 of s" <table><tr><td>" endof
+      5 of s" <td>" endof
+      6 of s" </table>" endof
+      7 of s" <ul><li>" endof
+      8 of s" <li>" endof
+      9 of s" </ul>" endof
+      10 of s\" <a href=\"?a>b&copy=1\">" endof
+      11 of s" </a>" endof
+      12 of s" <input checked disabled=no class>" endof
+      13 of s" <br/>" endof
+      14 of s" <div/>" endof
+      15 of s" <title>t &lt; <b></title>" endof
+      16 of s" <script>if (a<b) '</b>' <!-- <script> </script> --></script>" endof
+      17 of s" <style>a>b{}" endof
+      18 of s" </style>" endof
+      19 of s" <html id=h>" endof
+      20 of s" <head>" endof
+      21 of s" </head>" endof
+      22 of s" <body class=c>" endof
+      23 of s" </body>" endof
+      24 of s" </html>" endof
+      25 of s" <textarea>&amp;<p></textarea>" endof
+      26 of s" <svg><path/></svg>" endof
+      27 of s" <plaintext>" endof
+      28 of s" <a id=1 id=2 href>" endof
+      s" <option>o" swap
+   endcase ;
+
+: TEXTS ( n -- str )
+   case
+      0 of s" a" endof
+      1 of s"  " endof
+      2 of s\" \n" endof
+      3 of s" &amp;" endof
+      4 of s" &eacute" endof
+      5 of s" &#233;" endof
+      6 of s" &#x20AC" endof
+      7 of s" &notit;&" endof
+      8 of s" <" endof
+      9 of s" </" endof
+      10 of s" </>" endof
+      11 of s" <!-- a -- <p> -->" endof
+      12 of s" <!-->" endof
+      13 of s" <!DOCTYPE html>" endof
+      14 of s" <!x>" endof
+      15 of s" <?xml version='1.0'?>" endof
+      16 of s" <p class='" endof
+      17 of s" >" endof
+      18 of s" <meta name=charset>" endof
+      s" '" swap
+   endcase ;
+
+\ Characters of UTF-8, windows-1250 and -1252, Shift_JIS, Big5 and
+\ ISO-2022-JP, and bytes a page or an encoding refuses.
+: CHARACTERS ( n -- str )
+   case
+      0 of s\" \xC3\xA9" endof
+      1 of s\" \xE6\x97\xA5" endof
+      2 of s\" \xF0\x9F\x98\x80" endof
+      3 of s\" \xF8" endof
+      4 of s\" \xC2\xA0" endof
+      5 of s\" \x93\xFA" endof
+      6 of s\" \xA4\x40" endof
+      7 of s\" \x1B$B\x46\x7C\x1B(B" endof
+      8 of s\" \xEF\xBF\xBF" endof
+      9 of s\" \xEF\xBB\xBF" endof
+      10 of s\" \xFF" endof
+      11 of s\" \x01" endof
+      s\" \x81" swap
+   endcase ;
+
+: METAS ( n -- str )
+   case
+      0 of s" <meta charset=windows-1250>" endof
+      1 of s" <meta charset=windows-1252>" endof
+      2 of s" <META charset='UTF-8'/>" endof
+      3 of s" <meta charset=shift_jis>" endof
+      4 of s" <meta charset=iso-2022-jp>" endof
+      5 of s" <meta charset=utf-16le>" endof
+      6 of s" <meta charset=x-user-defined>" endof
+      7 of s" <meta charset=none content='text/html; charset=big5' http-equiv=content-type>" endof
+      8 of s" <meta charset=iso-2022-kr>" endof
+      9 of s" <title><meta charset=big5></title><metadata charset=big5>" endof
+      10 of s" <?xml version='1.0' encoding='windows-1250'?>" endof
+      s" <meta name=a content=b>" swap
+   endcase ;
+
+\ Blanks that put what follows past the bytes the prescan reads.
+: PADDING ( -- ) 1024 0 ?do s"  " PAGE @ ADD loop ;
+
+: DRAW-FRAGMENT ( -- )
+   16 PROP:RND%
+   case
+      0 of 12 PROP:RND% METAS PAGE @ ADD endof
+      1 of PADDING endof
+      2 of 13 PROP:RND% CHARACTERS PAGE @ ADD endof
+      3 of 13 PROP:RND% CHARACTERS PAGE @ ADD endof
+      dup 9 < if 20 PROP:RND% TEXTS else 30 PROP:RND% TAGS then PAGE @ ADD
+   endcase ;
+
+\ Every page ends by closing a tag left open, in its quotes or not: the tree may
+\ show a trace of a tag the page ends in, which gives no event. So no page is
+\ two byte-order marks alone, of which the tree keeps one.
+: FINISH ( -- ) s" '>'>" PAGE @ ADD ;
+
+: PAGE-AGREES? ( -- bool )
+   PAGE @ 0 VEC:RESIZE
+   begin 24 PROP:MORE? while DRAW-FRAGMENT repeat FINISH
+   PAGE$ PROP:NOTE
+   READ {: code:n :} code OPENED s" code" PROP:AGREE
+   code 0= if GOT @ VEC:BYTES WANT @ VEC:BYTES s" events" PROP:AGREE$ then
+   true ;
+
+: DRAWN-PAGES ( -- )
+   4000 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
+   s" a drawn page's events are a walk of HTML:OPEN's tree" T-LABEL
+   CONFIG [: PAGE-AGREES? ;] PROP:CHECK TTRUE ;
+
 public
 : RUN ( -- )
-   T-RESET CASES MALFORMED REFERENCES REPAIR LOOKING LOOK-CHAIN MANY-LOOK RESUMING PASSING ENCODINGS LONG-TOKEN LIMITED
+   T-RESET CASES MALFORMED REFERENCES REPAIR LOOKING LOOK-CHAIN LOOK-QUEUED MANY-LOOK RESUMING PASSING ENCODINGS LONG-TOKEN LIMITED
    2000 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    s" lexical events of generated concatenated independent tokens" T-LABEL
-   CONFIG [: PROPERTY ;] PROP:CHECK TTRUE T-REPORT ;
+   CONFIG [: PROPERTY ;] PROP:CHECK TTRUE
+   DRAWN-PAGES T-REPORT ;
 ;package
 HTML-STREAM-TEST:RUN

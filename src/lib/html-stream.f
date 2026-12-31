@@ -1,10 +1,20 @@
-\ Native HTML lexical event reader. It borrows the caller's UTF-8 bytes; no
-\ DOM, string interning, recursive descent or allocation proportional to the
-\ number of tags. A token contains byte slices of the source. Start and end
-\ names retain their spelling; compare them using STR:=CI. Attribute values,
-\ entity text and tree repair are deliberately separate from lexical scanning.
-\ RAW-TEXT marks text in script/style/etc., as opposed to normal or RCDATA.
-\ The event quotation may consume or copy borrowed spans during its call.
+\ html-stream.f - an HTML page read as events, package HTML-STREAM, with no
+\ tree and no libxml2. SOURCE settles a page's encoding and gives its text in
+\ UTF-8; NEXT steps a cursor over that text to each element's start, each text
+\ and each element's end, in document order: the elements HTML:OPEN's tree has,
+\ those the page leaves out or unclosed included. SCAN gives the tags and texts
+\ as the page writes them.
+\ EVENTS. A cursor's names are in lower case, SCAN's as written. A start's
+\ attributes are raw: ATTR finds one and TEXT reads its character references.
+\ An element whose start is marked empty has no end event. A text marked raw,
+\ such as a script's or a style's, has no references to read.
+\ WHERE OPEN DIFFERS. CR and CR LF stay as written, a boolean attribute without
+\ a value is empty, a frameset's own text and the text after it are dropped, a
+\ tag the page ends in gives no event, and neither a name's length nor the open
+\ elements are limited.
+\ STORAGE CLASS. CALLER-OWNED: the caller keeps the text whole while a cursor
+\ reads it and closes each cursor, which holds its open elements and the events
+\ of one tag or text. The tables are only read after load.
 require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/adt/option.f
@@ -175,7 +185,7 @@ public
    repeat drop ;
 
 private
-\ The immutable generated trie: no dictionary allocation at load or at read.
+\ The trie of named character references that data/html/generate.py makes.
 s" html/entities.bin" EMBED:DATA S-ENTITIES
 : S-TABLE ( -- ^u8 ) S-ENTITIES cell+ BYTE-VIEW ;
 : S-NODES ( -- n ) S-TABLE LE:U32@ ;
@@ -294,8 +304,8 @@ public
    again ;
 
 private
-\ The legacy repair data is kept independently of the parser implementation.
-\ ID 0 is an unknown element and has no implicit close or special priority.
+\ libxml2's repair table (data/html/PROVENANCE.md). ID 0 is an unknown element,
+\ which closes nothing and has the lowest priority.
 s" html/recovery.bin" EMBED:DATA S-RECOVERY
 : R-TABLE ( -- ^u8 ) S-RECOVERY cell+ BYTE-VIEW ;
 : R-COUNT ( -- n ) R-TABLE LE:U32@ ;
@@ -319,13 +329,13 @@ s" html/recovery.bin" EMBED:DATA S-RECOVERY
       key hash < if mid 1+ hi else lo mid then
    repeat 2drop 0 ;
 public
-\ Stable IDs within this reader's immutable tag table; zero is unknown.
+\ A tag's ID in the table this build carries, 0 for a tag not in it.
 : TAG-ID ( str -- n ) R-ID ;
 : TAG-COUNT ( -- n ) R-COUNT ;
 private
-\ Unknown uppercase names are copied only for the lifetime of their open
-\ frames. Known names use static canonical spellings; lowercase unknown
-\ names borrow the stable source. The map never retains closed element names.
+\ An unknown name with a capital is copied, and the copy lasts until the
+\ cursor's next tag or text after its element closes; a known name is the
+\ table's and any other the page's.
 : R-KEY ( str n ^ALLOC:allocator -- str bool ) {: spelling:str id:n al:^ :}
    id 0<> if id R-NAME false exit then
    spelling STR:LEN 0 ?do
@@ -372,13 +382,12 @@ STRUCTURE stream-state DERIVE addr
    state STREAM-STATE-NAMES @ name R-FIND-MAP MATCH option
       some OF OPTION:SOME exit ENDOF none OF ENDOF ;MATCH
    state STREAM-STATE-BORROWED-NAMES @ name R-FIND-MAP ;
+\ A fork notes each inherited unknown name it closes, so the nearest state that
+\ knows the name answers its newest open element.
 : R-FIND-UNKNOWN ( ^stream-state str -- n ) {: state:^ name:str :}
-   state state R-DEPTH begin {: at:^ limit:n :}
-      at name R-OWNED-NAME MATCH option
-         some OF begin dup limit > while 1- at swap R-FRAME STREAM-FRAME-PREVIOUS @ repeat exit ENDOF
-         none OF ENDOF ;MATCH
+   state begin {: at:^ :}
+      at name R-OWNED-NAME MATCH option some OF exit ENDOF none OF ENDOF ;MATCH
       at STREAM-STATE-PARENT @ dup NULL-PTR = if drop 0 exit then
-      limit at STREAM-STATE-PREFIX @ min
    again ;
 : R-FOUND ( ^stream-state str n -- n ) {: state:^ name:str id:n :}
    id 0<> if state id R-KNOWN @ exit then
@@ -469,9 +478,9 @@ STRUCTURE stream-state DERIVE addr
    tag s" html" STR:= state R-DEPTH 0<> and
    tag s" head" STR:= state R-DEPTH 1 <> and or
    tag s" body" STR:= state s" body" R-LIVE 0<> and or if
-      \ Misplaced html/head/body tags are discarded. The legacy reader
-      \ pairs their later end tags by a single count; a self-closing
-      \ discarded start still closes the current active element.
+      \ Misplaced html/head/body tags are discarded: one count pairs their
+      \ later end tags, and a self-closing one still closes the current
+      \ active element.
       1 state STREAM-STATE-DISCARDED +!
       slash state R-DEPTH 0<> and if state emit R-POP then exit
    then
@@ -562,8 +571,8 @@ STRUCTURE stream-state DERIVE addr
    [: state R-RELEASE ;] finally ;
 public
 \ Repaired HTML events. Names are canonical lower case for the lifetime of
-\ each open element. Implied html/head/body, void tags and the established
-\ reader's legacy close table are applied. Consumers may process the pairs
+\ each open element. Implied html/head/body, void tags and the closes of
+\ html/recovery.bin are applied. Consumers may process the pairs
 \ with a stack, never a document tree. Empty tags emit only a start event.
 : READ ( str [ &stream-event -- ] -- ) ['] R-READ ARENA:WITH ;
 
@@ -574,6 +583,8 @@ STRUCTURE stream-queued DERIVE addr
    FIELD tag-id n
 ;STRUCTURE
 public
+\ queue holds the events of the token at hand: own, or in a copy, until its
+\ first fill or SEEK, the queue its original reads.
 STRUCTURE reader OPAQUE DERIVE addr
    FIELD allocator ^ALLOC:allocator
    FIELD source str
@@ -583,6 +594,7 @@ STRUCTURE reader OPAQUE DERIVE addr
    FIELD token-discarded n
    FIELD state ^stream-state
    FIELD queue ^VEC:vector<stream-queued>
+   FIELD own ^VEC:vector<stream-queued>
    FIELD offset n
    FIELD serial n
    FIELD ended bool
@@ -613,11 +625,13 @@ private
    state R-DEPTH 0= if p exit then
    state R-TOP STREAM-FRAME-NAME @ s" head" STR:= 0= if p exit then
    c READER-SOURCE @ i p S-SLICE R-WHITE-END {: blanks:n :} blanks 0= if p else i blanks + then ;
+\ No event is queued, and the next go into the reader's own queue.
+: Q-EMPTY ( ^reader -- ) {: c:^ :}
+   c READER-OWN @ dup 0 VEC:RESIZE c READER-QUEUE ! 0 c READER-OFFSET ! ;
 \ Queues the next token's events, passing the tokens that bring none.
 : Q-FILL ( ^reader -- ) {: c:^ :}
-   c READER-STATE @ R-RETIRE
-   c READER-QUEUE @ 0 VEC:RESIZE 0 c READER-OFFSET !
-   begin c READER-QUEUE @ VEC:COUNT 0= c READER-ENDED @ 0= and while
+   c READER-STATE @ R-RETIRE c Q-EMPTY
+   begin c READER-ENDED @ if exit then
       c READER-SOURCE @ {: s:str :} c READER-POSITION @ {: i:n :} c i Q-TOKEN
       i s STR:LEN >= if
          c READER-STATE @ 0 [: c swap Q-EVENT ;] R-UNTIL true c READER-ENDED !
@@ -625,15 +639,16 @@ private
          s i s" <" S-FIND {: p:n :}
          p i > if c i p Q-TEXT-END {: e:n :} s i e false [: c swap Q-RAW ;] S-TEXT e else s i [: c swap Q-RAW ;] S-MARKUP then c READER-POSITION !
       then
-   repeat ;
+   c READER-QUEUE @ VEC:COUNT 0<> until ;
 public
-\ Close a cursor. All event spans except source-backed bytes are invalid.
 : ALLOCATOR ( ^reader -- ^ALLOC:allocator ) READER-ALLOCATOR @ ;
+\ Ends the cursor; of its events' texts those in the page and a known tag's
+\ name stay valid.
 : CLOSE ( ^reader -- ) {: c:^ :}
    c READER-STATE @ dup NULL-PTR <> if {: state:^ :}
       state R-RELEASE c ALLOCATOR state ALLOC:DELETE
    else drop then
-   c READER-QUEUE @ dup NULL-PTR <> if VEC:DELETE else drop then
+   c READER-OWN @ dup NULL-PTR <> if VEC:DELETE else drop then
    c ALLOCATOR c ALLOC:DELETE ;
 private
 : Q-INIT ( ^reader -- ^reader ) {: c:^ :}
@@ -644,7 +659,7 @@ private
    al R-COUNT >U32 [type] n VEC:NEW state STREAM-STATE-KNOWN !
    al 8 [type] n VEC:NEW state STREAM-STATE-RANKS !
    al 0 [type] str VEC:NEW state STREAM-STATE-RETIRED !
-   al 0 [type] stream-queued VEC:NEW c READER-QUEUE !
+   al 0 [type] stream-queued VEC:NEW dup c READER-OWN ! c READER-QUEUE !
    c ;
 public
 \ A cursor over borrowed UTF-8 bytes. At most one lexical token's normalized
@@ -656,38 +671,40 @@ public
    fault 0<> if drop c CLOSE fault throw then ;
 : OPEN ( str -- ^reader ) HEAP:ALLOCATOR OPEN-WITH ;
 : NEXT ( ^reader -- bool ) {: c:^ :}
-   c READER-OFFSET @ c READER-QUEUE @ VEC:COUNT >= if c Q-FILL then
-   c READER-OFFSET @ c READER-QUEUE @ VEC:COUNT >= if false exit then
+   c READER-OFFSET @ c READER-QUEUE @ VEC:COUNT >= if
+      c Q-FILL c READER-QUEUE @ VEC:COUNT 0= if false exit then
+   then
    1 c READER-OFFSET +! 1 c READER-SERIAL +! true ;
 private
 : Q-CURRENT ( ^reader -- ^stream-queued ) {: c:^ :}
    c READER-QUEUE @ c READER-OFFSET @ 1- VEC:AT ;
 public
 \ Current event, its element-relative depth (text is one level deeper),
-\ and its stable ordinal among this source's normalized events.
+\ and its stable ordinal among this source's normalized events. Valid from a
+\ NEXT that answered true until the next NEXT or SEEK.
 : EVENT ( ^reader -- stream-event ) Q-CURRENT STREAM-QUEUED-EVENT @ ;
 : DEPTH ( ^reader -- n ) Q-CURRENT STREAM-QUEUED-DEPTH @ ;
 : EVENT-TAG-ID ( ^reader -- n ) Q-CURRENT STREAM-QUEUED-TAG-ID @ ;
 : SERIAL ( ^reader -- n ) READER-SERIAL @ ;
-\ A lexical start's position and document repair state. A structural
-\ consumer can save this with the already-required ancestor path, and
-\ resume a deferred subtree without scanning the preceding document. At an
-\ element's end, the place SEEK passes the element to: the token that ends it,
-\ an end tag, a start tag that implies the end, or the source's end.
+\ A start's byte offset, repair phase, discarded root tags and the events before
+\ it, in the order RESUME-WITH takes them. At an element's end, the place SEEK
+\ passes the element to: the token that ends it, an end tag, a start tag that
+\ implies the end, or the source's end. A text, and a start the page does not
+\ write, is E-STR-BOUNDS.
 : SITE ( ^reader -- n n n n ) {: c:^ :}
    c EVENT MATCH stream-event
       start OF {: name:str attrs:str empty:bool :}
-         attrs STR:DATA PTR>N c READER-SOURCE @ STR:DATA PTR>N - name STR:LEN - 1- {: pos:n :}
-         pos 0< pos c READER-SOURCE @ STR:LEN >= or if E-STR-BOUNDS throw then
-         pos c READER-STATE @ STREAM-STATE-PHASE @ c READER-STATE @ STREAM-STATE-DISCARDED @ c READER-SERIAL @ 1- ENDOF
+         \ What a written start holds after its name ends in `>`.
+         attrs STR:LEN 0= if E-STR-BOUNDS throw then
+         attrs STR:DATA PTR>N c READER-SOURCE @ STR:DATA PTR>N - name STR:LEN - 1-
+         c READER-STATE @ STREAM-STATE-PHASE @ c READER-STATE @ STREAM-STATE-DISCARDED @ c READER-SERIAL @ 1- ENDOF
       end OF drop c READER-TOKEN @ c READER-TOKEN-PHASE @ c READER-TOKEN-DISCARDED @ c READER-SERIAL @ 1- ENDOF
       text OF 2drop E-STR-BOUNDS throw ENDOF
    ;MATCH ;
 private
 \ The reader goes on at a place SITE answered, with the elements open now.
 : Q-PLACE ( ^reader n n n n -- ) {: c:^ pos:n phase:n discarded:n before:n :}
-   c READER-QUEUE @ 0 VEC:RESIZE 0 c READER-OFFSET !
-   pos c READER-POSITION ! before c READER-SERIAL !
+   c Q-EMPTY pos c READER-POSITION ! before c READER-SERIAL !
    c READER-STATE @ {: state:^ :}
    phase state STREAM-STATE-PHASE ! discarded state STREAM-STATE-DISCARDED ! ;
 public
@@ -706,7 +723,6 @@ public
    offset 0< 0= offset name STR:LEN + source STR:LEN <= and ;
 private
 : Q-RESUME ( ^reader n n n n n [ n -- str ] -- ^reader ) {: c:^ pos:n phase:n discarded:n before:n parents:n names :}
-   pos 0< pos c READER-SOURCE @ STR:LEN >= or if E-STR-BOUNDS throw then
    c pos phase discarded before Q-PLACE c READER-STATE @ {: state:^ :}
    parents 0 ?do
       i names execute {: name:str :}
@@ -734,25 +750,18 @@ private
    from dest STREAM-STATE-PARENT ! from R-DEPTH dest STREAM-STATE-PREFIX !
    R-COUNT 0 ?do from i R-KNOWN @ dest i R-KNOWN ! loop
    8 0 ?do from i R-RANK-AT @ dest i R-RANK-AT ! loop
-   old READER-QUEUE @ {: events:^ :}
-   old READER-OFFSET @ {: offset:n :}
-   events VEC:COUNT offset 0 > if offset 1- else 0 then ?do
-      events i VEC:AT @ new READER-QUEUE @ VEC:PUSH ! loop
-   offset 0 > if 1 new READER-OFFSET ! then new ;
+   old READER-QUEUE @ new READER-QUEUE ! old READER-OFFSET @ new READER-OFFSET !
+   new ;
 
 public
 \ A look-ahead cursor, including the current event. The original must remain
-\ untouched and open until this copy is closed: it borrows its queued and
-\ active name spans. The copy may independently go forward and close.
+\ untouched and open until this copy is closed: the copy reads its queued events
+\ and its open elements. The copy may independently go forward and close.
 : LOOK ( ^reader -- ^reader ) {: old:^ :}
-   old READER-SOURCE @ old ALLOCATOR OPEN-WITH {: new:^ :}
-   new [: old swap Q-COPY ;] catch {: fault:n :}
-   fault 0<> if drop new CLOSE fault throw then ;
+   old READER-SOURCE @ old ALLOCATOR OPEN-WITH {: new:^ :} old new Q-COPY ;
 
 private
-\ Reuse the established Habu (not libxml2) character decoder, label table,
-\ prescan and declaration rules. The UTF-8 path borrows input rather than
-\ making the old DOM path's full UTF-8 copy.
+\ The encoding is settled by HTML:OPEN's rules. A UTF-8 page is not copied.
 EXPORT HTML-SOURCE:CHOSEN
 EXPORT HTML-SOURCE:DECODED
 EXPORT HTML-SOURCE:BARRED-FROM
@@ -769,31 +778,32 @@ EXPORT HTML:META-READ
    \ A second leading decoded BOM is consumed by the markup reader; further
    \ BOMs and embedded U+FEFF remain literal characters.
    text s\" \xEF\xBB\xBF" STR:STARTS-WITH? if text 3 text STR:LEN 3 - STR:SLICE else text then ;
-: D-ATTR ( str str ^VEC:vector<u8> -- str ) {: attrs:str name:str v:^ :}
-   v 0 VEC:RESIZE attrs name ATTR drop true [: v VEC:APPEND ;] TEXT v VEC:BYTES ;
-: D-META ( str ^VEC:vector<u8> ^VEC:vector<u8> -- option<ENCODING:encoding> ) {: attrs:str a:^ b:^ :}
-   attrs s" charset" a D-ATTR ENCODING:LABEL MATCH option
+\ The attribute's value, its character references read, appended.
+: D-ATTR ( str str ^VEC:vector<u8> -- ) {: attrs:str name:str v:^ :}
+   attrs name ATTR drop true [: v VEC:APPEND ;] TEXT ;
+: D-META ( str ^VEC:vector<u8> -- option<ENCODING:encoding> ) {: attrs:str v:^ :}
+   v 0 VEC:RESIZE attrs s" charset" v D-ATTR v VEC:BYTES ENCODING:LABEL MATCH option
       some OF OPTION:SOME exit ENDOF none OF ENDOF ;MATCH
-   attrs s" http-equiv" a D-ATTR attrs s" content" b D-ATTR PRAGMA ;
-: D-METAS ( ^reader ^VEC:vector<u8> ^VEC:vector<u8> -- option<ENCODING:encoding> ) {: reader:^ a:^ b:^ :}
-   begin reader NEXT while
-      reader EVENT MATCH stream-event
-         start OF {: name:str attrs:str empty:bool :}
-            name s" meta" STR:= if attrs a b D-META MATCH option
-               some OF META-READ OPTION:SOME exit ENDOF none OF ENDOF ;MATCH
-            then ENDOF
-         end OF drop ENDOF text OF 2drop ENDOF
-      ;MATCH
-   repeat OPTION:NONE ;
-: D-PRESCAN ( ^reader ^VEC:vector<u8> -- option<ENCODING:encoding> ) {: reader:^ a:^ :}
-   reader ALLOCATOR VEC:NEW-BYTES {: b:^ :}
-   [: reader a b D-METAS ;] [: b VEC:DELETE ;] finally ;
-: D-PRESCAN-A ( ^reader -- option<ENCODING:encoding> ) {: reader:^ :}
-   reader ALLOCATOR VEC:NEW-BYTES {: a:^ :}
-   [: reader a D-PRESCAN ;] [: a VEC:DELETE ;] finally ;
+   v 0 VEC:RESIZE attrs s" http-equiv" v D-ATTR v VEC:COUNT {: k:n :}
+   attrs s" content" v D-ATTR v VEC:BYTES {: both:str :}
+   both 0 k S-SLICE both k both STR:LEN S-SLICE PRAGMA ;
+\ What the tag at a `<` declares, if it is a whole meta start tag.
+: D-TAG ( str n ^VEC:vector<u8> -- option<ENCODING:encoding> ) {: text:str i:n v:^ :}
+   text i 1+ s" meta" S-PREFIX-CI? 0= if OPTION:NONE exit then
+   text i S-START {: name:str attrs:str next:n empty:bool complete:bool :}
+   name s" meta" STR:=CI complete and if attrs v D-META else OPTION:NONE then ;
+\ What the first meta element to declare an encoding names. Every meta start tag
+\ S-MARKUP does not pass over is an element, so no repair is needed.
+: D-METAS ( str ^VEC:vector<u8> -- option<ENCODING:encoding> ) {: text:str v:^ :}
+   text 0 s" <" S-FIND begin dup text STR:LEN < while
+      {: i:n :}
+      text i v D-TAG MATCH option
+         some OF META-READ OPTION:SOME exit ENDOF none OF ENDOF ;MATCH
+      text text i [: drop ;] S-MARKUP s" <" S-FIND
+   repeat drop OPTION:NONE ;
 : D-DECLARED ( str ^ALLOC:allocator -- option<ENCODING:encoding> )
-   OPEN-WITH {: reader:^ :}
-   [: reader D-PRESCAN-A ;] [: reader CLOSE ;] finally ;
+   VEC:NEW-BYTES {: text:str v:^ :}
+   [: text v D-METAS ;] [: v VEC:DELETE ;] finally ;
 public
 \ Bytes and the served charset label (empty for none). UTF-8 may borrow the
 \ original bytes; other encodings are transcoded into the caller's vector.

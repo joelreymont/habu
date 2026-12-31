@@ -1,4 +1,5 @@
 \ HTML charset choice and native UTF-8 conversion, independent of any tree parser.
+\ STORAGE CLASS. CALLER-OWNED: the caller's vector; the module keeps no state.
 require src/lib/error.f
 require src/lib/reason.f
 require src/lib/utf16.f
@@ -17,11 +18,11 @@ public
    ERROR:CODE E-LABEL
 -10241 s" bytes their encoding cannot decode, or a control character or noncharacter in a page; HTML:OPEN-LOSSY reads a page's as U+FFFD"
    ERROR:CODE E-BYTES
--10242 s" a page libxml2 stopped reading, at one of its limits or at a fault of its own"
+-10242 s" a page its parser stopped reading, at one of its limits or at a fault of its own"
    ERROR:CODE E-PARSE
--10243 s" an XPath expression libxml2 cannot read, or one whose answer is no set of a page's nodes"
+-10243 s" an XPath expression that cannot be read, or one whose answer is no set of a page's nodes"
    ERROR:CODE E-PATH
--10244 s" a libxml2 call that found no memory" ERROR:CODE E-MEMORY
+-10244 s" no memory was found to read a page, select from it or write it" ERROR:CODE E-MEMORY
 
 private
 EXPORT HTML:BYTE-AT
@@ -124,7 +125,7 @@ EXPORT HTML:PRESCAN
    UTF8:VALID? if ENCODING-ENCODING:UTF-8 else ENCODING-ENCODING:WINDOWS-1252 then ;
 
 \ As far as the standard advises. A declaration past it that a script or a title
-\ spells names nothing, and a meta element's is found in the tree.
+\ spells names nothing, and a meta element's is found as the page is read.
 1024 constant PRESCAN-BYTES
 
 : TENTATIVE ( str -- ENCODING:encoding )
