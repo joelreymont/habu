@@ -45,11 +45,9 @@ private
 PATH-CAP BUFFER: DIR   variable DIR-U
 PATH-CAP BUFFER: SRC   variable SRC-U
 PATH-CAP BUFFER: PROG  variable PROG-U
-PATH-CAP BUFFER: OUT   variable OUT-U
 : DIR$ ( -- str ) DIR DIR-U @ >str ;
 : SRC$ ( -- str ) SRC SRC-U @ >str ;
 : PROG$ ( -- str ) PROG PROG-U @ >str ;
-: OUT$ ( -- str ) OUT OUT-U @ >str ;
 
 \ The build stores a quotation and the address of a cell it set to 7.
 : PROGRAM-SOURCE$ ( -- str )
@@ -64,7 +62,6 @@ PATH-CAP BUFFER: OUT   variable OUT-U
    CMD:RESET
    s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+  s" --" CMD:ARG+
    SRC$ CMD:ARG+  s" -o" CMD:ARG+  PROG$ CMD:ARG+
-   s" HABU_OUT" OUT$ CMD:ENV+
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
@@ -88,7 +85,6 @@ PATH-CAP BUFFER: OUT   variable OUT-U
    d STR:DATA DIR d STR:LEN BYTE-COPY  d STR:LEN DIR-U !
    DIR$ s" cells.f" SRC FS:JOIN-PATH SRC-U !
    DIR$ s" cells" PROG FS:JOIN-PATH PROG-U !
-   DIR$ s" out" OUT FS:JOIN-PATH OUT-U !
    [: [: LINKED-CASE ;] CMD:WITH-COMMAND ;] ['] REMOVE finally ;
 
 LINKED

@@ -51,38 +51,30 @@ create REJECTED PATH-CAP allot
 create PROBE PATH-CAP allot
 create PROBE-ROOT PATH-CAP allot
 create PROBE-INNER PATH-CAP allot
-create PROBE-OUT PATH-CAP allot
 create PROBE-IMAGE PATH-CAP allot
 create RESOLVES PATH-CAP allot
-create RESOLVES-OUT PATH-CAP allot
 create RESOLVES-IMAGE PATH-CAP allot
 create ENVTOP PATH-CAP allot
-create ENVTOP-OUT PATH-CAP allot
 create ENVTOP-IMAGE PATH-CAP allot
 create ROOTED PATH-CAP allot
 create ROOTED-DIR PATH-CAP allot
 create ROOTED-HELPER PATH-CAP allot
 create ROOTED-SHARED PATH-CAP allot
-create ROOTED-OUT PATH-CAP allot
 create ROOTED-IMAGE PATH-CAP allot
 variable RECORD-U
 variable REJECTED-U
 variable PROBE-U
 variable PROBE-ROOT-U
 variable PROBE-INNER-U
-variable PROBE-OUT-U
 variable PROBE-IMAGE-U
 variable RESOLVES-U
-variable RESOLVES-OUT-U
 variable RESOLVES-IMAGE-U
 variable ENVTOP-U
-variable ENVTOP-OUT-U
 variable ENVTOP-IMAGE-U
 variable ROOTED-U
 variable ROOTED-DIR-U
 variable ROOTED-HELPER-U
 variable ROOTED-SHARED-U
-variable ROOTED-OUT-U
 variable ROOTED-IMAGE-U
 \ what `hb --load` printed, which the build must print too
 4096 constant LOADED-CAP
@@ -94,20 +86,16 @@ variable LOADED-U
 : PROBE$ ( -- str ) PROBE PROBE-U @ >str ;
 : PROBE-ROOT$ ( -- str ) PROBE-ROOT PROBE-ROOT-U @ >str ;
 : PROBE-INNER$ ( -- str ) PROBE-INNER PROBE-INNER-U @ >str ;
-: PROBE-OUT$ ( -- str ) PROBE-OUT PROBE-OUT-U @ >str ;
 : PROBE-IMAGE$ ( -- str ) PROBE-IMAGE PROBE-IMAGE-U @ >str ;
 : RESOLVES$ ( -- str ) RESOLVES RESOLVES-U @ >str ;
-: RESOLVES-OUT$ ( -- str ) RESOLVES-OUT RESOLVES-OUT-U @ >str ;
 : RESOLVES-IMAGE$ ( -- str ) RESOLVES-IMAGE RESOLVES-IMAGE-U @ >str ;
 : LOADED$ ( -- str ) LOADED LOADED-U @ >str ;
 : ENVTOP$ ( -- str ) ENVTOP ENVTOP-U @ >str ;
-: ENVTOP-OUT$ ( -- str ) ENVTOP-OUT ENVTOP-OUT-U @ >str ;
 : ENVTOP-IMAGE$ ( -- str ) ENVTOP-IMAGE ENVTOP-IMAGE-U @ >str ;
 : ROOTED$ ( -- str ) ROOTED ROOTED-U @ >str ;
 : ROOTED-DIR$ ( -- str ) ROOTED-DIR ROOTED-DIR-U @ >str ;
 : ROOTED-HELPER$ ( -- str ) ROOTED-HELPER ROOTED-HELPER-U @ >str ;
 : ROOTED-SHARED$ ( -- str ) ROOTED-SHARED ROOTED-SHARED-U @ >str ;
-: ROOTED-OUT$ ( -- str ) ROOTED-OUT ROOTED-OUT-U @ >str ;
 : ROOTED-IMAGE$ ( -- str ) ROOTED-IMAGE ROOTED-IMAGE-U @ >str ;
 \ a line the probe's --load output must hold, naming its canonical directory
 create WANT PATH-CAP 2 * allot
@@ -208,11 +196,10 @@ variable WANT-U
    s" hb probe.f, a program file whose loads read the loader" GE-EXPECT-OK
    LOADED$ s" the loader's lines under hb probe.f, as under hb --load" GE-EXPECT-OUT-HAS ;
 
-\ The build caches objects under its out root, and a cached probe runs none of
-\ its top-level code, so each run builds under its own.
+\ The probe's directory is this run's own, so no build before this one left an
+\ object of it, which would run none of its top-level code.
 : PROBE-BUILD ( -- )
    GE-HB-RESET
-   s" HABU_OUT" PROBE-OUT$ PROC-ENV-SET
    PROBE$ PROBE-IMAGE$ BUILD-ARGV BUILD-RUN
    s" stripped build of a file whose loads read the loader" GE-EXPECT-OK
    LOADED$ s" the loader's lines in the build, as under hb --load" GE-EXPECT-OUT-HAS ;
@@ -227,21 +214,18 @@ variable WANT-U
    s" resolves dir " s" " WANT!
    WANT$ s" the directory the word resolves under hb --load" GE-EXPECT-OUT-HAS ;
 
-\ Its own out root: a cached object runs no top-level code. RESOLVES-LOAD left
-\ in WANT the line hb --load printed.
+\ RESOLVES-LOAD left in WANT the line hb --load printed.
 : RESOLVES-BUILD ( -- )
    GE-HB-RESET
-   s" HABU_OUT" RESOLVES-OUT$ PROC-ENV-SET
    RESOLVES$ RESOLVES-IMAGE$ BUILD-ARGV BUILD-RUN
    s" stripped build of a file whose word resolves its own path" GE-EXPECT-OK
    WANT$ s" the directory the word resolves in the build, as under hb --load" GE-EXPECT-OUT-HAS ;
 
-\ A build into ENVTOP-OUT with HABU_TEST_SIDE set to the value when set is true,
+\ A build with HABU_TEST_SIDE set to the value when set is true,
 \ that compiles the top level when fresh is true, then a run printing want.
 : ENVTOP-BUILD ( str bool bool str -- )
    {: val:str set:bool fresh:bool want:str :}
    GE-HB-RESET
-   s" HABU_OUT" ENVTOP-OUT$ PROC-ENV-SET
    set if s" HABU_TEST_SIDE" val PROC-ENV-SET then
    ENVTOP$ ENVTOP-IMAGE$ BUILD-ARGV BUILD-RUN
    s" build of a file whose top level reads HABU_TEST_SIDE" GE-EXPECT-OK
@@ -283,7 +267,6 @@ variable WANT-U
 
 : ROOTED-BUILD ( -- )
    GE-HB-RESET
-   s" HABU_OUT" ROOTED-OUT$ PROC-ENV-SET
    ROOTED$ ROOTED-IMAGE$ BUILD-ARGV BUILD-RUN
    s" stripped build of a file that requires a file only its ROOT! reaches" GE-EXPECT-OK
    s" rooted top level" s" the first build runs the file's top level" GE-EXPECT-OUT-HAS
@@ -291,7 +274,6 @@ variable WANT-U
 
 : ROOTED-REBUILD ( -- )
    GE-HB-RESET
-   s" HABU_OUT" ROOTED-OUT$ PROC-ENV-SET
    ROOTED$ ROOTED-IMAGE$ BUILD-ARGV BUILD-RUN
    s" second build of it into the same out root" GE-EXPECT-OK
    s" rooted top level" s" the second build reuses the cached object, running no top-level code" GE-EXPECT-OUT-LACKS
@@ -300,7 +282,6 @@ variable WANT-U
 : ROOTED-CHANGED ( -- )
    ROOTED-HELPER$ HELPER-CHANGED-SOURCE$ FS:WRITE-ALL
    GE-HB-RESET
-   s" HABU_OUT" ROOTED-OUT$ PROC-ENV-SET
    ROOTED$ ROOTED-IMAGE$ BUILD-ARGV BUILD-RUN
    s" third build of it into the same out root, after its required file changed" GE-EXPECT-OK
    S\" rooted main from beside, changed and shared\n" ROOTED-RUN ;
@@ -308,7 +289,6 @@ variable WANT-U
 \ Each build and run is its own process: the out root and the file tree between builds are the boundary under test.
 create C-DIR PATH-CAP allot
 create C-MAIN PATH-CAP allot
-create C-OUT PATH-CAP allot
 create C-IMAGE PATH-CAP allot
 create C-A PATH-CAP allot
 create C-B PATH-CAP allot
@@ -317,7 +297,6 @@ create C-LINK PATH-CAP allot
 create C-REL PATH-CAP allot
 variable C-DIR-U
 variable C-MAIN-U
-variable C-OUT-U
 variable C-IMAGE-U
 variable C-A-U
 variable C-B-U
@@ -326,7 +305,6 @@ variable C-LINK-U
 variable C-REL-U
 : C-DIR$ ( -- str ) C-DIR C-DIR-U @ >str ;
 : C-MAIN$ ( -- str ) C-MAIN C-MAIN-U @ >str ;
-: C-OUT$ ( -- str ) C-OUT C-OUT-U @ >str ;
 : C-IMAGE$ ( -- str ) C-IMAGE C-IMAGE-U @ >str ;
 : C-A$ ( -- str ) C-A C-A-U @ >str ;
 : C-H$ ( -- str ) C-H C-H-U @ >str ;
@@ -362,7 +340,6 @@ variable LBL-U
    0 C-NAME-U !  name C-NAME C-NAME-U NAME-CAP APPEND
    name C-DIR GT-PATH C-DIR-U !  C-DIR$ FS:MAKE-DIRS
    s" main.f" C-MAIN IN-CASE C-MAIN-U !
-   s" out" C-OUT IN-CASE C-OUT-U !
    s" program" C-IMAGE IN-CASE C-IMAGE-U ! ;
 
 : HELPER-DIR ( str ^u8 ^n str -- ) {: name:str dst:^ up:^ text:str :}
@@ -377,11 +354,11 @@ variable LBL-U
    S\"  SOURCE-ROOT:ROOT!\nrequire " TXT+  h TXT+  S\" \n: MAIN ( -- ) HELPER-K . ;\n" TXT+
    C-MAIN$ TXT$ FS:WRITE-ALL ;
 
-: CASE-BUILD ( str str -- ) {: out:str image:str :}
-   GE-HB-RESET
-   s" HABU_OUT" out PROC-ENV-SET
+: CASE-BUILT ( str -- ) {: image:str :}
    C-MAIN$ image BUILD-ARGV BUILD-RUN
    s" the build of main.f" LABEL GE-EXPECT-OK ;
+
+: CASE-BUILD ( str -- ) GE-HB-RESET CASE-BUILT ;
 
 : CASE-RUN ( str str -- ) {: image:str want:str :}
    GE-HB-RESET
@@ -390,7 +367,7 @@ variable LBL-U
    s" the program built from main.f" LABEL GE-EXPECT-OK
    want s" the program prints the value of the helper its root reaches" LABEL GE-EXPECT-OUT ;
 
-: WARM ( -- ) C-OUT$ C-IMAGE$ CASE-BUILD ;
+: WARM ( -- ) C-IMAGE$ CASE-BUILD ;
 : WARM-RUN ( str -- ) {: want:str :} C-IMAGE$ want CASE-RUN ;
 
 : SYMLINK-CASE ( -- )
@@ -453,15 +430,22 @@ variable G-IMAGE-U
    p b bu FS:READ-ALL {: got:n :}
    b got >str ;
 
-\ lib.f as the text, built into the out root and run.
-: GAP-BUILD ( str str str -- ) {: lib:str out:str image:str :}
-   G-LIB G-LIB-U @ >str lib FS:WRITE-ALL
-   out image CASE-BUILD
+: GAP-LIB! ( str -- ) {: lib:str :}
+   G-LIB G-LIB-U @ >str lib FS:WRITE-ALL ;
+
+: GAP-RUN ( str -- ) {: image:str :}
    GE-HB-RESET
    image GE-ARGV+
    image GE-RUN-ENV
    s" the program built from main.f" LABEL GE-EXPECT-OK
    S\" 7\n9\n" s" the program prints LIVE-V and the cell below STK-END's pointer" LABEL GE-EXPECT-OUT ;
+
+\ An out root of its own, so both files compile again.
+: LEAN-BUILD ( -- )
+   G-OUT$ GE-WARM-ROOT
+   GE-HB-RESET
+   s" HABU_OUT" G-OUT$ PROC-ENV-SET
+   G-IMAGE$ CASE-BUILT ;
 
 : GAP-CASE ( -- )
    s" gap" CASE-OPEN
@@ -469,19 +453,18 @@ variable G-IMAGE-U
    s" lean-out" G-OUT IN-CASE G-OUT-U !
    s" lean-program" G-IMAGE IN-CASE G-IMAGE-U !
    C-MAIN$ GAP-MAIN$ FS:WRITE-ALL
-   GAP-LIB$ C-OUT$ C-IMAGE$ GAP-BUILD
-   GAP-LEAN$ G-OUT$ G-IMAGE$ GAP-BUILD
+   GAP-LIB$ GAP-LIB!  WARM  C-IMAGE$ GAP-RUN
+   GAP-LEAN$ GAP-LIB!  LEAN-BUILD  G-IMAGE$ GAP-RUN
    C-IMAGE$ PROGRAM-BYTES G-IMAGE$ PROGRAM-BYTES STR:= 0= if
       s" dead variables around the data MAIN reads leave the program's bytes as they are" LABEL GE-FAIL
    then ;
 
-\ lib.f as lib's text and main.f as main's, built into the out root and rejected.
+\ lib.f as lib's text and main.f as main's, built and rejected.
 : ADDRESS-REJECTED ( str str -- ) {: lib:str main:str :}
    s" lib.f" G-LIB IN-CASE G-LIB-U !
    G-LIB G-LIB-U @ >str lib FS:WRITE-ALL
    C-MAIN$ main FS:WRITE-ALL
    GE-HB-RESET
-   s" HABU_OUT" C-OUT$ PROC-ENV-SET
    C-MAIN$ C-IMAGE$ BUILD-ARGV BUILD-RUN
    70 s" the build of main.f" LABEL GE-EXPECT-RC
    s" LINKER:E-ADDRESS" s" the build's error" LABEL GE-EXPECT-ERR-HAS ;
@@ -557,19 +540,15 @@ variable G-IMAGE-U
    s" probe.f" PROBE GT-PATH PROBE-U !
    s" sub/root" PROBE-ROOT GT-PATH PROBE-ROOT-U !
    s" sub/inner.f" PROBE-INNER GT-PATH PROBE-INNER-U !
-   s" out" PROBE-OUT GT-PATH PROBE-OUT-U !
    s" probe" PROBE-IMAGE GT-PATH PROBE-IMAGE-U !
    s" resolves.f" RESOLVES GT-PATH RESOLVES-U !
-   s" resolves-out" RESOLVES-OUT GT-PATH RESOLVES-OUT-U !
    s" resolves" RESOLVES-IMAGE GT-PATH RESOLVES-IMAGE-U !
    s" envtop.f" ENVTOP GT-PATH ENVTOP-U !
-   s" envtop-out" ENVTOP-OUT GT-PATH ENVTOP-OUT-U !
    s" envtop" ENVTOP-IMAGE GT-PATH ENVTOP-IMAGE-U !
    s" rooted.f" ROOTED GT-PATH ROOTED-U !
    s" beside" ROOTED-DIR GT-PATH ROOTED-DIR-U !
    s" beside/helper.f" ROOTED-HELPER GT-PATH ROOTED-HELPER-U !
    s" beside/shared.f" ROOTED-SHARED GT-PATH ROOTED-SHARED-U !
-   s" rooted-out" ROOTED-OUT GT-PATH ROOTED-OUT-U !
    s" rooted" ROOTED-IMAGE GT-PATH ROOTED-IMAGE-U !
    BUILD-RECORD
    PROBE-WRITE PROBE-LOAD PROBE-PLAIN PROBE-BUILD

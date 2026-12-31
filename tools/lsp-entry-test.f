@@ -59,8 +59,6 @@ create BODY 4096 allot
 : STAGE ( CMD:command str -- CMD:command )
    {: entry:str :}
    PROJECT PROJECT-U @ >str CMD:CWD!
-   \ Exercise a cold image build here, then reuse it for the nested entry.
-   s" HABU_OUT" s" out" PROJECT-PATH CMD:ENV+
    s" --load" CMD:ARG+
    entry CMD:ARG+ ;
 
@@ -117,8 +115,7 @@ create BODY 4096 allot
    SB-RESET name SB-APPEND suffix SB-APPEND
    SB$ PROJECT-PATH ;
 
-\ A child has no deadline: its cold image build takes as long as the host's
-\ load makes it, and a hung server is named by its WAIT line.
+\ A child has no deadline: a hung server is named by its WAIT line.
 : SERVER-RUN ( str str CMD:command -- CMD:command )
    >r {: entry:str name:str :} r>
    entry STAGE

@@ -51,6 +51,7 @@ require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/engine-candidate.f
+require test/gate-common.f
 require src/lib/codesign.f
 require tools/gate-json-assert-core.f
 require src/lib/time.f
@@ -615,8 +616,9 @@ BITEM:EVALUATED-CHILD
 BITEM:LNEG-CHILD
 BITEM:UNREAD-CHILD
 
-\ A fresh hb runs each build, since the build is under test; each case has its
-\ own out under DIR, and the warm build reuses the cold one's.
+\ A fresh hb runs each build, since the build is under test. A case that builds
+\ cold, then warm has its own out under DIR: its source may have an object in
+\ the run's root.
 package BITEM-BUILD
 private
 PATH-CAP BUFFER: DIR  variable DIR-U
@@ -625,13 +627,14 @@ PATH-CAP BUFFER: PATH
 \ NAME's path in DIR, in bytes the next call reuses.
 : IN$ ( str -- str ) DIR$ swap PATH FS:JOIN-PATH PATH swap >str ;
 
-\ Builds SRC into DIR's PROG under DIR's OUT.
+\ Builds SRC into DIR's PROG under DIR's OUT, or the run's root when OUT is
+\ empty.
 : BUILD ( CMD:command str str str -- CMD:command n )
    {: src:str out:str prog:str :}
    CMD:RESET
    s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+  s" --" CMD:ARG+
    src CMD:ARG+  s" -o" CMD:ARG+  prog IN$ CMD:ARG+
-   s" HABU_OUT" out IN$ CMD:ENV+
+   out STR:LEN 0<> if s" HABU_OUT" out IN$ CMD:ENV+ then
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
@@ -644,7 +647,7 @@ PATH-CAP BUFFER: PATH
    rc ;
 
 : STORED ( CMD:command -- CMD:command )
-   s" test/fixtures/postpone-stored-use.f" s" stored" s" stored-app" BUILD
+   s" test/fixtures/postpone-stored-use.f" s" " s" stored-app" BUILD
    70 SHOW {: rc:n :}
    CMD:ERR$ s" a definer's type ends with the load that built it: build it where it is used"
    STR:CONTAINS? TTRUE
@@ -667,6 +670,7 @@ PATH-CAP BUFFER: PATH
    a b CODESIGN:SAME-IMAGE? TTRUE
    a PROG-FREE  b PROG-FREE ;
 
+\ Its out starts empty, so the cold build compiles src/lib/c2-memory.f.
 : C2-BYTES ( CMD:command -- CMD:command )
    s" test/fixtures/build-items/c2-bytes.f" s" c2-bytes" s" c2-bytes-cold" BUILD 0 SHOW {: cold:n :}
    cold 0 T=  cold 0<> if exit then
@@ -687,6 +691,7 @@ PATH-CAP BUFFER: PATH
 \ reads: three quotation cells and the variable's as xt, the number's none, each
 \ pair's u32 cell none and its pointer cell data.
 : BUILT-CELLS ( CMD:command -- CMD:command )
+   s" cells" IN$ GE-WARM-ROOT
    s" cells-cold" CELLS-BUILD 0= if exit then
    s" cells-warm" CELLS-BUILD 0= if exit then
    s" cells-cold" s" cells-warm" SAME-PROGS
@@ -697,7 +702,7 @@ PATH-CAP BUFFER: PATH
 
 \ The build's own C2-MEM entries are scoped entries too.
 : TICK ( CMD:command -- CMD:command )
-   s" test/fixtures/build-items/scoped-tick.f" s" tick" s" tick-app" BUILD
+   s" test/fixtures/build-items/scoped-tick.f" s" " s" tick-app" BUILD
    70 SHOW {: rc:n :}
    CMD:ERR$ s" `C2-MEM:WITH-INIT` is a scoped entry, which only a direct call may reach"
    STR:CONTAINS? TTRUE

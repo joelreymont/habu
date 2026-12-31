@@ -22,6 +22,7 @@ private
 
 PATH-CAP BUFFER: ROOT     variable ROOT-U
 PATH-CAP BUFFER: TMP      variable TMP-U
+\ hb's 2 GiB move the start of a build's data, so its objects serve no other build.
 PATH-CAP BUFFER: OUTR     variable OUTR-U
 PATH-CAP BUFFER: NAMED    variable NAMED-U
 

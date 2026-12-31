@@ -9,6 +9,7 @@ require src/lib/process-env.f
 require test/gate-pool.f
 require test/load-graph.f
 require test/gate-entry-guard.f
+require tools/lint/text.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/content-key.f
@@ -157,6 +158,33 @@ create FILE-CTX SHA256-FILE-CTX-BYTES allot
    SUITE-ENV
    PRODUCT-SPAWN$ label GT-POOL-START ;
 
+\ The text runs tools/hb-build.f or holds its builder.
+: BUILDER? ( str -- bool ) {: t:str :}
+   t s\" s\" tools/hb-build.f\"" STR:CONTAINS?
+   t s" require tools/hb-build-core.f" STR:CONTAINS? or ;
+
+\ A file a chosen suite loads builds.
+: BUILDS? ( -- bool )
+   LOAD-GRAPH:FILE-COUNT 0 ?do
+      i LOAD-GRAPH:FILE$ LINT-SOURCE:LOAD
+      LINT-SOURCE:TEXT BUILDER? if unloop true exit then
+   loop
+   false ;
+
+create FILL-EXE PATH-CAP allot
+
+\ Compiles Habu's own files into the run's out root, which suites that start
+\ together would each compile. Into a root that holds them it only links.
+: FILL ( CMD:command -- CMD:command )
+   s" fill" FILL-EXE GT-PATH {: u:n :}
+   s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+  s" --" CMD:ARG+
+   s" test/fixtures/file-objects/bare-main.f" CMD:ARG+
+   s" -o" CMD:ARG+  FILL-EXE u >str CMD:ARG+
+   PRODUCT-ENGINE$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N
+   0= if exit then
+   CMD:OUT$ ERR  CMD:ERR$ ERR
+   s" test/run.f: the build that fills the run's out root failed" EXIT-STATUS:FAILURE die ;
+
 \ The entry guard walks the load graph LOAD-GRAPH:READ read and rejects the
 \ registry before anything starts: this hook runs outside the catch around the
 \ suites.
@@ -168,7 +196,8 @@ create FILE-CTX SHA256-FILE-CTX-BYTES allot
    ENTRY-GUARD:CHECK
    GT-POOL-CATCH-SIGNALS
    s" habu-native-suite" GT-START
-   GT-POOL-RESET ;
+   GT-POOL-RESET
+   BUILDS? if [: FILL ;] CMD:WITH-COMMAND then ;
 
 : SUITE-DRAIN ( -- )
    GT-POOL-DRAIN ;

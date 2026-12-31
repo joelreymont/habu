@@ -3,6 +3,7 @@
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/fs.f
+require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/spawn.f
 require src/lib/process-argv.f
@@ -13,6 +14,9 @@ require src/lib/test/subject.f
 require src/lib/fd.f
 require src/lib/fmt.f
 require src/lib/engine-candidate.f
+require src/lib/engine-id.f
+require src/lib/build-out.f
+require src/compiler/target/model.f
 require src/core/exit-status.f
 require src/lib/time.f
 
@@ -300,3 +304,55 @@ variable GE-ARGV-U
    GE-EVAL-CAPTURE
    label GE-EXPECT-OK
    label GT-PROGRESS-PASS ;
+
+PATH-CAP BUFFER: GE-WARM   variable GE-WARM-U     \ the out root GE-WARM-ROOT fills
+PATH-CAP BUFFER: GE-FROM                          \ the run's objects for the host
+PATH-CAP BUFFER: GE-TO                            \ a copy
+PATH-CAP 2 * BUFFER: GE-OWN   variable GE-OWN-U   \ Habu's src/ in an object's path
+
+: GE-OWN+ ( n -- )
+   >U8 GE-OWN GE-OWN-U @ + c!
+   1 GE-OWN-U +! ;
+
+\ An object's path holds its source's, each `.` and `+` twice.
+: GE-OWN! ( -- )
+   0 GE-OWN-U !
+   SOURCE-ROOT:ENGINE$ s" src/" GE-TO FS:JOIN-PATH {: u:n :}
+   u 0 ?do
+      GE-TO i + c@ {: c:n :}
+      c GE-OWN+
+      c [char] . =  c [char] + =  or if c GE-OWN+ then
+   loop ;
+
+\ Copies an object of Habu's src/ to its path in the warm root.
+: GE-WARM-COPY ( str -- ) {: p:str :}
+   p s" .hfo" STR:ENDS-WITH? 0= if exit then
+   p GE-OWN GE-OWN-U @ >str STR:CONTAINS? 0= if exit then
+   BUILD-OUT:BASE$ STR:LEN 1+ {: at:n :}
+   GE-WARM GE-WARM-U @ >str  p at p STR:LEN at - STR:SLICE
+   GE-TO FS:JOIN-PATH {: u:n :}
+   GE-TO u >str {: to:str :}
+   to SOURCE-ROOT:DIRNAME FS:MAKE-DIRS
+   p to FS:COPY-FILE-STREAM ;
+
+\ BUILD-OUT:BASE$'s obj/<the candidate's stamp>/<the host's profile>.
+: GE-FROM$ ( -- str )
+   SB-RESET s" obj/" SB-APPEND
+   ENGINE-CANDIDATE:PATH$ ENGINE-ID:PATH-KEY$ SB-APPEND
+   s" /" SB-APPEND
+   RTARGET:HOST-TARGET RTARGET:PROFILE$ SB-APPEND
+   BUILD-OUT:BASE$ SB$ GE-FROM FS:JOIN-PATH
+   GE-FROM swap >str ;
+
+\ Makes a private out root at the path from the run's: a build for the host into
+\ it compiles only the files outside src/. An image's objects, `engine`, stay out.
+: GE-WARM-ROOT ( str -- ) {: root:str :}
+   root STR:LEN PATH-CAP > if E-FS-CAPACITY throw then
+   root STR:DATA GE-WARM root STR:LEN BYTE-COPY
+   root STR:LEN GE-WARM-U !
+   GE-WARM GE-WARM-U @ >str FS:MAKE-DIRS
+   GE-FROM$ {: from:str :}
+   from FS:DIR? 0= if exit then
+   GE-OWN!
+   from [: FS:BASENAME s" engine" STR:= 0= ;] [: GE-WARM-COPY ;]
+   FS:WALK-FILES-IF ;

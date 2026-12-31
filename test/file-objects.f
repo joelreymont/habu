@@ -18,6 +18,7 @@ require src/lib/json.f
 require src/lib/process-command.f
 require src/lib/pty.f
 require src/lib/engine-candidate.f
+require test/gate-common.f
 require src/compiler/target/model.f
 require tools/hb-build-core.f
 require src/lib/process.f
@@ -106,8 +107,8 @@ PATH-CAP BUFFER: OUT-E   variable OUT-E-U
 PATH-CAP BUFFER: OUT-L   variable OUT-L-U
 variable TMP-N                           \ TOOL-RUN's runs; run n's TMPDIR is tmp-<n> in L's directory
 PATH-CAP BUFFER: OUT-F   variable OUT-F-U    \ the fixture builds' out root, in L's directory
-\ The reference builds' out root, in L's directory: they share hb's objects, and each builds a
-\ fixture whose objects no earlier build wrote there.
+\ The reference builds' out root, in L's directory, whose first build compiles hb's files too: they
+\ share hb's objects, and each builds a fixture whose objects no earlier build wrote there.
 PATH-CAP BUFFER: OUT-R   variable OUT-R-U
 PATH-CAP BUFFER: NEST-DIR  variable NEST-DIR-U  \ U's or I's sources: L's directory's nested or same-name
 PATH-CAP BUFFER: NEST-PATH                      \ one of them
@@ -2963,6 +2964,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    l STR:DATA OUT-L l STR:LEN BYTE-COPY  l STR:LEN OUT-L-U !
    L$ s" out" OUT-F FS:JOIN-PATH OUT-F-U !
    L$ s" ref" OUT-R FS:JOIN-PATH OUT-R-U !
+   L$ GE-WARM-ROOT  F$ GE-WARM-ROOT
    L$ s" seq" IN$ FS:MAKE-DIR  L$ s" tmp-seq" IN$ FS:MAKE-DIR
    L$ s" kernel" IN$ HB-BUILD-CORE:KERNEL$ FS:WRITE-ALL
    ['] CHECKS ['] REMOVE-L finally ;

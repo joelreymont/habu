@@ -78,6 +78,7 @@ require src/lib/ffi-abi.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/engine-candidate.f
+require test/gate-common.f
 require src/habu/verify-source.f
 require src/lib/time.f
 require src/lib/task.f
@@ -455,6 +456,7 @@ PATH-CAP BUFFER: JOINED   PATH-CAP BUFFER: FIX-PATH
    a a COPY-AS ;
 
 : WARM-SETUP ( -- )
+   s" out" IN-DIR GE-WARM-ROOT
    s" m.f" COPY-IN  s" sib.f" COPY-IN
    s" inc-main.f" COPY-IN  s" inc.f" COPY-IN
    s" drop-main.f" COPY-IN  s" drop-part.f" COPY-IN

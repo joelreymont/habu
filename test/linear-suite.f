@@ -13,6 +13,7 @@ require src/lib/test/subject.f
 require src/lib/test/subject-report.f
 require src/habu/verify-source.f
 require src/lib/engine-candidate.f
+require test/gate-common.f
 require test/pcap-result.f
 require src/lib/process.f
 require src/lib/process-env.f
@@ -530,10 +531,11 @@ variable PROG-U
    S\" : MAIN ( -- ) ;\n" PROG+
    s" lb-twice.f" WRITE-PROG ;
 
-\ Builds a source under ROOT to ROOT/lb over the objects directory ROOT/<objs>. Each build is a
-\ fresh hb because the build of a program is what is under test.
+\ Builds a source under ROOT to ROOT/lb over the objects directory ROOT/<objs>, warm
+\ with Habu's own. Each build is a fresh hb, since the build is what is under test.
 : LINK-BUILD ( str str -- ) {: src:str objs:str :}
    ROOT-BUF ROOT-U @ >str objs OBJ-BUF FS:JOIN-PATH OBJ-U !
+   OBJ$ FS:EXISTS? 0= if OBJ$ GE-WARM-ROOT then
    ROOT-BUF ROOT-U @ >str s" lb" IMAGE-BUF FS:JOIN-PATH IMAGE-U !
    src AT-ROOT
    0 PROG-U !
@@ -551,7 +553,6 @@ variable PROG-U
 \ Builds a source under ROOT as a Wasm module, whose build declares no linear type
 \ before the program's own.
 : WASM-BUILD ( str -- ) {: src:str :}
-   ROOT-BUF ROOT-U @ >str s" wasm-objs" OBJ-BUF FS:JOIN-PATH OBJ-U !
    ROOT-BUF ROOT-U @ >str s" lw.wasm" IMAGE-BUF FS:JOIN-PATH IMAGE-U !
    src AT-ROOT
    0 PROG-U !
@@ -559,7 +560,6 @@ variable PROG-U
    s" --load" PROC-ARGV+  s" tools/hb-build.f" PROC-ARGV+  s" --" PROC-ARGV+
    s" --target" PROC-ARGV+  s" wasm" PROC-ARGV+
    PATH$ PROC-ARGV+  s" -o" PROC-ARGV+  IMAGE$ PROC-ARGV+
-   s" HABU_OUT" OBJ$ PROC-ENV+
    ENGINE-CANDIDATE:PATH$ RUN ;
 
 \ A generic word with the body, checked before the program declares a linear

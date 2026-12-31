@@ -22,7 +22,6 @@ private
 
 PATH-CAP BUFFER: ROOT     variable ROOT-U
 PATH-CAP BUFFER: TMP      variable TMP-U
-PATH-CAP BUFFER: OUTR     variable OUTR-U   \ the builds' out root, one so the second is warm
 PATH-CAP BUFFER: NAMED    variable NAMED-U
 
 : ROOT$ ( -- str ) ROOT ROOT-U @ >str ;
@@ -37,7 +36,6 @@ PATH-CAP BUFFER: NAMED    variable NAMED-U
 
 : RUN ( CMD:command str -- CMD:command n ) {: path:str :}
    s" TMPDIR" TMP TMP-U @ >str CMD:ENV+
-   s" HABU_OUT" OUTR OUTR-U @ >str CMD:ENV+
    path TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
@@ -80,7 +78,6 @@ PATH-CAP BUFFER: NAMED    variable NAMED-U
 
 : CHECKS ( -- )
    ROOT$ s" tmp" TMP FS:JOIN-PATH TMP-U !  TMP TMP-U @ >str FS:MAKE-DIRS
-   ROOT$ s" out" OUTR FS:JOIN-PATH OUTR-U !  OUTR OUTR-U @ >str FS:MAKE-DIRS
    WRITE-PROGRAM
    [: CASES ;] CMD:WITH-COMMAND ;
 

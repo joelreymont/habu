@@ -6,8 +6,8 @@
 \ records against its own base, and the build stops at a false
 \ E-BAD-STORED-SIGNATURE for `dup`. The program builds for the host, whose
 \ build runs the tree's code in hb's process, and for one other target, whose
-\ build runs a copy compiled apart, each in a fresh output directory, since a
-\ warm build does not run the program's top level again; each build prints the
+\ build runs a copy compiled apart, each from a fresh directory, since a build
+\ does not run the top level of a program it has an object of; each prints the
 \ verdicts its probes gave and stops at nothing.
 require src/core/exit-status.f
 require src/lib/test/assert.f
@@ -37,8 +37,7 @@ PATH-CAP BUFFER: EXE  variable EXE-U
 : PROGRAM-SRC ( -- str )
    s\" : T ( -- ) s\" X ( n -- n n ) dup\" CHECK-CANDIDATE! . s\" Y ( n -- n n n ) dup\" CHECK-QUIET-CANDIDATE! . s\" Z ( n -- n n ) dup\" CHECK! . ;\nT\n: MAIN ( -- ) ;\n" ;
 
-\ The target's directory under the root, which holds its source, its program
-\ and its HABU_OUT.
+\ The target's directory under the root, which holds its source and program.
 : CASE-DIR! ( str -- ) {: target:str :}
    ROOT$ target DIR FS:JOIN-PATH DIR-U !
    DIR$ FS:MAKE-DIRS
@@ -54,7 +53,6 @@ PATH-CAP BUFFER: EXE  variable EXE-U
    s" --load" CMD:ARG+ s" tools/hb-build.f" CMD:ARG+ s" --" CMD:ARG+
    target STR:LEN 0 > if s" --target" CMD:ARG+ target CMD:ARG+ then
    SOURCE$ CMD:ARG+ s" -o" CMD:ARG+ EXE$ CMD:ARG+
-   s" HABU_OUT" DIR$ CMD:ENV+
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 

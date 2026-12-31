@@ -14,6 +14,7 @@ require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/engine-candidate.f
+require test/gate-common.f
 require src/lib/time.f
 
 package PROGRAM-ID-TEST
@@ -136,6 +137,7 @@ create LONG LONG-U allot
 \ Two versions built from one source into one out root keep separate end files, and each image prints its own version.
 : VERSIONS ( CMD:command -- CMD:command )
    ROOT$ s" out" OUTR FS:JOIN-PATH OUTR-U !
+   OUTR OUTR-U @ >str GE-WARM-ROOT
    s" --program-version is VERSION and leaves FINGERPRINT" T-LABEL
    s" p" PATHS  s" prog-abc" OUT!
    s" 0.3.0+abc" BUILT {: fp:str ver:str :}
