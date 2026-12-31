@@ -228,6 +228,17 @@ OPT-LONG 98 + constant OPT-BUFFER-SIZE    \ CURLOPT_BUFFERSIZE
    subject OPT-BUFFER-SIZE 1024 SET-NUM-RAW CODE>STATUS ;
 
 
+\ The next bytes of the handle's body in parts, as libcurl's read of room bytes
+\ gets them; and the next read from the body's start again.
+: CURL-TEST:READ-PARTS ( CURL:handle ^u8 n -- n )
+   {: subject:CURL:handle dst:^ room:n :}
+   dst room subject HANDLE-CELL STATE-GET TEXTS-READ ;
+
+: CURL-TEST:REWIND-PARTS ( CURL:handle -- )
+   {: subject:CURL:handle :}
+   0 subject HANDLE-CELL STATE-GET TEXTS-FROM ;
+
+
 $2600 constant SLOW-RATE                  \ bytes a second
 TYPED-VARIABLE PIECE-HOOK [ -- ]
 
@@ -411,6 +422,9 @@ create RETRY-POLLS 16 allot             \ two pollfds: pooled socket and listene
 create CAPTURE-BUF PATH-CAP allot       \ the path the rejected start's stderr goes to
 create BORROWED-BUF 3 allot             \ FORM$'s length
 TYPED-VARIABLE TEXTS-VEC ^VEC:vector<str>   \ BORROW-PARTS!'s texts
+TYPED-VARIABLE CODED-VEC ^VEC:vector<bool>  \ ... and which are sent as base64
+$40 constant PARTS-CAP
+create PARTS-BUF PARTS-CAP allot        \ CODED-BODY$ as short reads give it
 create ADDR-BUF 16 allot                \ an address's bytes, network order
 $40 constant SOFT-LIMIT                 \ the descriptor limit the starved start sets
 0 constant F-DUPFD                      \ the same number on Linux and macOS
@@ -2527,11 +2541,19 @@ TASK:MIN-STACK TASK:TASK READY-TASK
    TEXTS-VEC @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] str VEC:NEW TEXTS-VEC ! then
    TEXTS-VEC @ ;
 
-: TEXT+ ( str -- ) TEXTS VEC:PUSH ! ;
+: CODED ( -- ^VEC:vector<bool> )
+   CODED-VEC @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] bool VEC:NEW CODED-VEC ! then
+   CODED-VEC @ ;
+
+: NO-TEXTS ( -- ) TEXTS 0 VEC:RESIZE CODED 0 VEC:RESIZE ;
+
+: TEXT+ ( str -- ) TEXTS VEC:PUSH ! false CODED VEC:PUSH ! ;
+
+: CODED+ ( str -- ) TEXTS VEC:PUSH ! true CODED VEC:PUSH ! ;
 
 \ BORROWED-BUF as a text a byte, an empty one among them.
 : FORM-TEXTS ( -- )
-   TEXTS 0 VEC:RESIZE
+   NO-TEXTS
    FORM$ STR:LEN 0 ?do
       BORROWED-BUF i + 1 >str TEXT+  s" " TEXT+
    loop ;
@@ -2548,11 +2570,45 @@ TASK:MIN-STACK TASK:TASK READY-TASK
    first STR:DATA BORROWED-BUF first STR:LEN BYTE-COPY
    PATH-ECHO$ GET-READY {: subject:CURL:handle :}
    FORM-TEXTS
-   subject TEXTS BORROW-PARTS! EXPECT-OK
+   subject TEXTS CODED BORROW-PARTS! EXPECT-OK
    FORM$ STR:DATA BORROWED-BUF FORM$ STR:LEN BYTE-COPY
    subject s" a body in parts is its texts, sent as they are when the transfer runs"
    PARTS-ECHO
    subject s" the handle's next transfer sends the parts again" PARTS-ECHO
+   subject CURL:CLEANUP ;
+
+\ Texts of 3n, 3n+1, 3n+2 and no bytes sent as base64, among ones sent as they are.
+: CODED-TEXTS ( -- )
+   NO-TEXTS
+   s" x=" TEXT+  s" hello" CODED+  s" &y=" TEXT+
+   s" " CODED+  s" habu" CODED+  s" sixsix" CODED+  s" &" TEXT+ ;
+
+: CODED-BODY$ ( -- str ) s" x=aGVsbG8=&y=aGFidQ==c2l4c2l4&" ;
+
+: CODED-ECHO ( CURL:handle str -- ) {: subject:CURL:handle label:str :}
+   subject ECHO-FETCH
+   label T-LABEL
+   s" Content-Length: 30" ECHO-HAS? TTRUE
+   BODY$ CODED-BODY$ STR:ENDS-WITH? TTRUE ;
+
+\ The body's bytes, read room at a time.
+: PARTS-READ$ ( CURL:handle n -- str ) {: subject:CURL:handle room:n :}
+   subject CURL-TEST:REWIND-PARTS
+   0 begin {: have:n :}
+      subject PARTS-BUF have + room CURL-TEST:READ-PARTS {: got:n :}
+      have got +
+      got 0<>
+   while repeat {: u:n :}
+   PARTS-BUF u >str ;
+
+: TEST-CODED-PARTS ( -- )
+   PATH-ECHO$ GET-READY {: subject:CURL:handle :}
+   CODED-TEXTS
+   subject TEXTS CODED BORROW-PARTS! EXPECT-OK
+   subject s" a coded part is sent as its base64" CODED-ECHO
+   subject s" the handle's next transfer codes it again" CODED-ECHO
+   s" a read of any room goes on where the last ended" T-LABEL
+   10 1 do subject i PARTS-READ$ CODED-BODY$ T$= loop
    subject CURL:CLEANUP ;
 
 
@@ -2597,8 +2653,8 @@ TASK:MIN-STACK TASK:TASK READY-TASK
 \ BORROW-PARTS!, b BORROW-BODY!, c BODY!, else GET!'s none. No two are as long.
 : BODY-FORM! ( CURL:handle n -- str ) {: subject:CURL:handle form:n :}
    form [char] p = if
-      TEXTS 0 VEC:RESIZE  s" par" TEXT+  s" ts=1" TEXT+
-      subject TEXTS BORROW-PARTS! EXPECT-OK  s" parts=1" exit
+      NO-TEXTS  s" par" TEXT+  s" ts=1" TEXT+
+      subject TEXTS CODED BORROW-PARTS! EXPECT-OK  s" parts=1" exit
    then
    form [char] b = if subject s" b=22" CURL:BORROW-BODY! EXPECT-OK s" b=22" exit then
    form [char] c = if subject s" c=333" CURL:BODY! EXPECT-OK s" c=333" exit then
@@ -5374,7 +5430,7 @@ create RESENT-BUF RESENT-U allot
 
 \ A body several of libcurl's reads take, in texts that end nowhere near one's end.
 : RESENT-TEXTS ( -- n )
-   TEXTS 0 VEC:RESIZE
+   NO-TEXTS
    RESENT-U 0 ?do i 251 mod >U8 RESENT-BUF i + c! loop
    RESENT-BUF 1 >str TEXT+
    RESENT-BUF 1+ 40000 >str TEXT+
@@ -5388,7 +5444,7 @@ create RESENT-BUF RESENT-U allot
    PATH-RESENT$ GET-READY {: subject:CURL:handle :}
    subject BODY-CAP >LEN MULTI-FETCH
    RESENT-TEXTS {: sum:n :}
-   subject TEXTS BORROW-PARTS! EXPECT-OK
+   subject TEXTS CODED BORROW-PARTS! EXPECT-OK
    subject BODY-CAP >LEN MULTI-FETCH
    subject CURL:UPLOADED {: sent:n :}
    subject CURL:CLEANUP
@@ -7199,6 +7255,7 @@ HB-TARGET-MACOS? 0= [if]
    TEST-NO-EXPECT-WAIT
    TEST-BORROWED-POST
    TEST-PARTS-POST
+   TEST-CODED-PARTS
    TEST-BODY-FORMS
    TEST-METHOD
    TEST-REDIRECT-VERBS
@@ -7280,6 +7337,7 @@ HB-TARGET-MACOS? [if]
    TEST-NO-EXPECT-WAIT
    TEST-BORROWED-POST
    TEST-PARTS-POST
+   TEST-CODED-PARTS
    TEST-BODY-FORMS
    TEST-METHOD
    TEST-REDIRECT-VERBS

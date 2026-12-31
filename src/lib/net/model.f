@@ -184,7 +184,7 @@ ENUM input-state none building broken finished ;ENUM
 ENUM reply-form none schema search tools offered ;ENUM
 public
 \ HTTP-STATUS keeps the status of a 404, 401 or 403. E-CONFIG's REASON:TEXT$
-\ is `expected <e>, found <f>; <fix>`, or `<argument> L:C: …` for JSON or base64.
+\ is `expected <e>, found <f>; <fix>`, or `<argument> L:C: …` for JSON.
 -9700 s" a setter, builder or key spec was given an invalid argument, or the provider answered 404, or 403 with the error code model_not_found, for an unknown model"
    ERROR:CODE E-CONFIG
 -9701 s" the provider rejected the key, with 401 or 403 or the error code invalid_api_key in a response, or the key item is missing, empty or not printable: a person must act, and with RESEND-WAIT! a call whose key was rejected waits until then and goes on: one refused as invalid_api_key, or with a 401 that names no code, is not sent again until the store holds another key"
@@ -514,31 +514,32 @@ STRUCTURE shared DERIVE addr
 \ plain and cached: a text, cached with the prompt cache's breakpoint.
 ENUM part-kind plain cached image ;ENUM
 
-\ An input part: text, the quoted text or image data URL; noted, an image's
-\ object in the journal input, none for a text.
+\ An input part: text, the quoted text or the image's bytes; mime, an image's
+\ media type, and noted, its object in the journal input, none for a text.
 STRUCTURE part DERIVE addr
    FIELD kind part-kind
    FIELD text nullable<shared>
+   FIELD mime nullable<shared>
    FIELD noted nullable<shared>
 ;STRUCTURE
 
-\ A text the draft's JSON leaves out: it belongs before the draft's byte off.
+\ A text the draft's JSON leaves out: it belongs before the draft's byte off,
+\ as its base64 when coded.
 STRUCTURE splice DERIVE addr
    FIELD off n
    FIELD text str
+   FIELD coded bool
 ;STRUCTURE
 
-\ A call's request: the quoted instructions; the schema or the tools, as the
-\ call's form names; the parts; the draft's splices; its pieces, the draft and
-\ its splices in order, which CURL sends from; body-u, the bytes of the body
-\ last built; journal, the journal input, no base while there is none.
+\ A call's request; journal has no base while there is no journal input.
 STRUCTURE request DERIVE addr
-   FIELD system nullable<shared>
-   FIELD form nullable<shared>
+   FIELD system nullable<shared>   \ quoted
+   FIELD form nullable<shared>     \ the schema or the tools, as the call's form names
    FIELD parts ^VEC:vector<part>
    FIELD splices ^VEC:vector<splice>
-   FIELD pieces ^VEC:vector<str>
-   FIELD body-u n
+   FIELD pieces ^VEC:vector<str>   \ the draft and its splices in order, CURL's body
+   FIELD coded ^VEC:vector<bool>   \ which pieces are sent as base64
+   FIELD body-u n                  \ the bytes sent of the body last built
    FIELD journal allocation
 ;STRUCTURE
 
@@ -573,8 +574,7 @@ KEY-SPEC-HDR-AT BUF:HDR-BYTES + constant ITEMS-HDR-AT
 ITEMS-HDR-AT BUF:HDR-BYTES + constant DRAFT-AT
 DRAFT-AT 1 cells + constant MESSAGE-AT
 MESSAGE-AT REQUEST-BYTES + constant INPUT-HDR-AT
-INPUT-HDR-AT BUF:HDR-BYTES + constant URI-HDR-AT
-URI-HDR-AT BUF:HDR-BYTES + constant EFFORT-HDR-AT
+INPUT-HDR-AT BUF:HDR-BYTES + constant EFFORT-HDR-AT
 EFFORT-HDR-AT BUF:HDR-BYTES + constant TIER-HDR-AT
 TIER-HDR-AT BUF:HDR-BYTES + constant ENDPOINT-HDR-AT
 ENDPOINT-HDR-AT BUF:HDR-BYTES + constant IDENTITY-HDR-AT
@@ -752,6 +752,7 @@ SHARED-LOCK TASK:FACILITY-INIT
    {: v:^ :}
    v VEC:COUNT 0 ?do
       v i VEC:AT PART-TEXT SLOT-GIVE
+      v i VEC:AT PART-MIME SLOT-GIVE
       v i VEC:AT PART-NOTED SLOT-GIVE
    loop
    v 0 VEC:RESIZE ;
@@ -770,7 +771,8 @@ SHARED-LOCK TASK:FACILITY-INIT
    >REQUEST {: q :}
    HEAP:ALLOCATOR 0 [type] part VEC:NEW q REQUEST-PARTS !
    HEAP:ALLOCATOR 0 [type] splice VEC:NEW q REQUEST-SPLICES !
-   HEAP:ALLOCATOR 0 [type] str VEC:NEW q REQUEST-PIECES ! ;
+   HEAP:ALLOCATOR 0 [type] str VEC:NEW q REQUEST-PIECES !
+   HEAP:ALLOCATOR 0 [type] bool VEC:NEW q REQUEST-CODED ! ;
 
 : DELETE-REQUEST ( ^u8 -- )
    >REQUEST {: q :}
@@ -781,6 +783,7 @@ SHARED-LOCK TASK:FACILITY-INIT
    v VEC:DELETE
    q REQUEST-SPLICES @ VEC:DELETE
    q REQUEST-PIECES @ VEC:DELETE
+   q REQUEST-CODED @ VEC:DELETE
    q JOURNAL-DROP ;
 
 \ A call is open while its arena has a base.
@@ -800,7 +803,6 @@ SHARED-LOCK TASK:FACILITY-INIT
    base DRAFT-AT + BYTES-MAKE
    base MESSAGE-AT + MAKE-REQUEST
    base INPUT-HDR-AT + CELL-VIEW 256 BUF:N>BLEN BUF:INIT
-   base URI-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
    base EFFORT-HDR-AT + CELL-VIEW 32 BUF:N>BLEN BUF:INIT
    base TIER-HDR-AT + CELL-VIEW 32 BUF:N>BLEN BUF:INIT
    base ENDING-AT + MAKE-CAUSE
@@ -844,7 +846,6 @@ SHARED-LOCK TASK:FACILITY-INIT
    base DRAFT-AT + BYTES-DELETE
    base MESSAGE-AT + DELETE-REQUEST
    base INPUT-HDR-AT + CELL-VIEW BUF:DISPOSE
-   base URI-HDR-AT + CELL-VIEW BUF:DISPOSE
    base EFFORT-HDR-AT + CELL-VIEW BUF:DISPOSE
    base TIER-HDR-AT + CELL-VIEW BUF:DISPOSE
    base ENDING-AT + DELETE-CAUSE
@@ -911,7 +912,6 @@ SHARED-LOCK TASK:FACILITY-INIT
 : DRAFT-BYTES ( ^call -- ^VEC:vector<u8> )
    DRAFT-AT BYTES-AT ;
 : INPUT-BUF ( ^call -- ^n ) INPUT-HDR-AT HEADER ;
-: URI-BUF ( ^call -- ^n ) URI-HDR-AT HEADER ;
 : EFFORT-BUF ( ^call -- ^n ) EFFORT-HDR-AT HEADER ;
 \ The service tier generation requests without a purpose entry name.
 : TIER-BUF ( ^call -- ^n ) TIER-HDR-AT HEADER ;
@@ -2232,6 +2232,7 @@ private
    c REQUEST REQUEST-PARTS @ VEC:PUSH {: p :}
    k p PART-KIND !
    NULLABLE:NONE p PART-TEXT !
+   NULLABLE:NONE p PART-MIME !
    NULLABLE:NONE p PART-NOTED !
    p ;
 
@@ -2241,31 +2242,47 @@ private
    c REQUEST REQUEST-SPLICES @ 0 VEC:RESIZE
    c WRITER c DRAFT-BYTES JSON:OPEN drop ;
 
-\ Writes the text, one JSON value or several joined by commas, as a splice: the
-\ draft keeps its place, and the text stays until the draft's pieces are used.
-: SPLICE ( ^JSON:writer str ^call -- ^JSON:writer )
-   {: s:str c :}
+\ Writes the text, its base64 when coded, as a splice: the draft keeps its
+\ place, and the text stays until the draft's pieces are used.
+: SPLICE-AS ( ^JSON:writer str bool ^call -- ^JSON:writer )
+   {: s:str coded:bool c :}
    s" " JSON:WRITE-RAW
    c REQUEST REQUEST-SPLICES @ VEC:PUSH {: p :}
    c DRAFT-BYTES VEC:COUNT p SPLICE-OFF !
-   s p SPLICE-TEXT ! ;
+   s p SPLICE-TEXT !
+   coded p SPLICE-CODED ! ;
+
+\ Splices the text, one JSON value or several joined by commas, as it is.
+: SPLICE ( ^JSON:writer str ^call -- ^JSON:writer )
+   {: c :} false c SPLICE-AS ;
+
+: PIECE+ ( str bool ^request -- )
+   {: s:str coded:bool q :}
+   s q REQUEST-PIECES @ VEC:PUSH !
+   coded q REQUEST-CODED @ VEC:PUSH ! ;
+
+\ The bytes sent of the pieces.
+: PIECES-LEN ( ^request -- n )
+   {: q :}
+   q REQUEST-PIECES @ q REQUEST-CODED @ TEXTS-LEN ;
 
 \ Ends the draft and lists its pieces.
 : DRAFT-DONE ( ^call -- )
    {: c :}
    c WRITER JSON:CLOSE
-   c REQUEST REQUEST-SPLICES @ {: cuts:^ :}
-   c REQUEST REQUEST-PIECES @ {: v:^ :}
+   c REQUEST {: q :}
+   q REQUEST-SPLICES @ {: cuts:^ :}
    c DRAFT-BYTES VEC:BYTES {: own:str :}
-   v 0 VEC:RESIZE
+   q REQUEST-PIECES @ 0 VEC:RESIZE
+   q REQUEST-CODED @ 0 VEC:RESIZE
    0 cuts VEC:COUNT 0 ?do
       cuts i VEC:AT {: from:n p :}
       p SPLICE-OFF @ {: to:n :}
-      own STR:DATA from + to from - >str v VEC:PUSH !
-      p SPLICE-TEXT @ v VEC:PUSH !
+      own STR:DATA from + to from - >str false q PIECE+
+      p SPLICE-TEXT @ p SPLICE-CODED @ q PIECE+
       to
    loop {: from:n :}
-   own STR:DATA from + own STR:LEN from - >str v VEC:PUSH ! ;
+   own STR:DATA from + own STR:LEN from - >str false q PIECE+ ;
 
 : BREAKPOINT-MEMBER ( ^JSON:writer -- ^JSON:writer )
    JSON:WRITE-COMMA s" prompt_cache_breakpoint" JSON:WRITE-KEY
@@ -2283,21 +2300,25 @@ private
    bp if BREAKPOINT-MEMBER then
    JSON:WRITE-OBJECT-END ;
 
-: IMAGE-PART ( ^JSON:writer str ^call -- ^JSON:writer )
-   {: url:str c :}
+\ The media types IMAGE+ takes and base64 hold no byte JSON escapes.
+: IMAGE-PART ( ^JSON:writer ^part ^call -- ^JSON:writer )
+   {: p c :}
    JSON:WRITE-OBJECT-START
    s" type" s" input_image" JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA
-   s" image_url" JSON:WRITE-KEY url c SPLICE
+   s" image_url" JSON:WRITE-KEY
+   S\" \qdata:" JSON:WRITE-RAW p PART-MIME SLOT$ JSON:WRITE-RAW
+   s" ;base64," JSON:WRITE-RAW
+   p PART-TEXT SLOT$ true c SPLICE-AS
+   S\" \q" JSON:WRITE-RAW
    JSON:WRITE-OBJECT-END ;
 
 : SENT-PART ( ^JSON:writer ^part ^call -- ^JSON:writer )
    {: p c :}
-   p PART-TEXT SLOT$ {: s:str :}
    p PART-KIND @ MATCH part-kind
-      plain OF s false c TEXT-PART ENDOF
-      cached OF s true c TEXT-PART ENDOF
-      image OF s c IMAGE-PART ENDOF
+      plain OF p PART-TEXT SLOT$ false c TEXT-PART ENDOF
+      cached OF p PART-TEXT SLOT$ true c TEXT-PART ENDOF
+      image OF p c IMAGE-PART ENDOF
    ;MATCH ;
 
 \ The part as the journal input names it: an image by its digest, a text with
@@ -2366,29 +2387,16 @@ private
    s s" image/webp" STR:= if true exit then
    s s" image/gif" STR:= ;
 
-: DIGEST-KEEP ( str ^call -- str ^call )
-   {: data:str c :}
-   data data STR:LEN 4 / 3 * c URI-BUF ROOM BASE64:DECODE {: n:n :}
-   c HASH-WORK {: w:^ :}
-   w c URI-BUF BUF:SPAN$ drop n >str w SHA256-CTX-BYTES + SHA256-IN
-   w SHA256-CTX-BYTES + w SHA256-CTX-BYTES + 32 + SHA256>HEX
-   data c ;
-
-\ The SHA-256 hex of the bytes non-empty base64 data encodes.
-: IMAGE-DIGEST ( str ^call -- str )
-   {: data:str c :}
-   data STR:LEN 0= if
-      s" IMAGE+'s image data in base64" s" "
-      s" pass the image's bytes as BASE64:ENCODE writes them" CONFIG-REJECT
-   then
-   data c [: DIGEST-KEEP ;] catch {: code:n :} drop drop
-   code REASON:TEXT$ {: t:str :}
-   code 0<> if c URI-BUF c RESET-SCRATCH then
-   code E-BASE64-FIRST <= code E-BASE64-LAST >= and if
-      s" IMAGE+'s image data" t NAMED-THROW
-   then
-   code 0<> if code throw then
-   c HASH-WORK SHA256-CTX-BYTES + 32 + 64 >str ;
+\ The SHA-256 hex of the bytes the cell's text was given as, which its key
+\ holds, valid until HASH-WORK's next use.
+: IMAGE-DIGEST ( ^nullable<shared> ^call -- str )
+   {: at:^ c :}
+   c HASH-WORK SHA256-CTX-BYTES + 32 + {: hex:^ :}
+   at @ MATCH nullable
+      none OF E-STATE throw ENDOF
+      some OF SHARED-KEY SPAN:$ STR:DATA hex SHA256>HEX ENDOF
+   ;MATCH
+   hex 64 >str ;
 
 \ The image's object in the journal input, in the draft until its next use.
 : IMAGE-NOTE$ ( str str ^call -- str )
@@ -2403,9 +2411,8 @@ private
 
 public
 
-\ The request carries the image inline; the journal input names it by media
-\ type and the SHA-256 of its bytes, so a saved step stays small and the same
-\ image replays it.
+\ An image's media type and its file's bytes, sent inline as base64. The journal
+\ input holds their SHA-256, so a saved step stays small and the same image replays it.
 : IMAGE+ ( str str ^call -- )
    {: mime:str data:str c :}
    c UNPREPARE drop
@@ -2414,18 +2421,15 @@ public
       s" IMAGE+'s media type image/png, image/jpeg, image/webp or image/gif"
       mime s" pass one of those media types" CONFIG-REJECT
    then
-   data c IMAGE-DIGEST {: hex:str :}
-   c URI-BUF BUF:CLEAR
-   s" data:" c URI-BUF APPEND$
-   mime c URI-BUF APPEND$
-   s" ;base64," c URI-BUF APPEND$
-   data c URI-BUF APPEND$
+   data STR:LEN 0= if
+      s" IMAGE+'s image bytes" s" "
+      s" pass the image file's bytes" CONFIG-REJECT
+   then
    construct input-state broken c MODEL-CALL:CHAT-INPUT !
    construct part-kind image c PART+ {: p :}
-   mime hex c IMAGE-NOTE$ false p PART-NOTED c SLOT!
-   c URI-BUF BUFFER$ true p PART-TEXT c SLOT!
-   c URI-BUF BUF:CLEAR
-   c URI-BUF c RESET-SCRATCH
+   mime false p PART-MIME c SLOT!
+   data false p PART-TEXT c SLOT!
+   mime p PART-TEXT c IMAGE-DIGEST c IMAGE-NOTE$ false p PART-NOTED c SLOT!
    c PART-ADDED ;
 
 private
@@ -2540,7 +2544,7 @@ private
 : BODY-DONE ( ^call -- )
    {: c :}
    c DRAFT-DONE
-   c REQUEST REQUEST-PIECES @ TEXTS-LEN c REQUEST REQUEST-BODY-U ! ;
+   c REQUEST PIECES-LEN c REQUEST REQUEST-BODY-U ! ;
 
 \ The members after a schema call's input: its strict JSON schema format.
 : SCHEMA-TAIL ( ^JSON:writer ^call -- ^JSON:writer )
@@ -2873,12 +2877,12 @@ private
    ;MATCH ;
 
 \ Ends the draft of a journal input and keeps it whole, in a mapping of its own
-\ that goes back to the system when it is dropped.
+\ that goes back to the system when it is dropped. No piece of it is coded.
 : JOURNAL-DONE ( ^call -- )
    {: c :}
    c DRAFT-DONE
    c REQUEST REQUEST-PIECES @ {: v:^ :}
-   v TEXTS-LEN {: len:n :}
+   c REQUEST PIECES-LEN {: len:n :}
    len MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop {: to:^ :}
    to v VEC:COUNT 0 ?do v i VEC:AT @ PUT$ loop drop
    c REQUEST REQUEST-JOURNAL {: a :}
@@ -3925,7 +3929,8 @@ TASK:+USER CHARGES nullable<charge>
    c CALL-HANDLE {: h:CURL:handle :}
    h url CURL:URL! c CHECK-STATUS
    h s" POST" dup STR:DATA swap STR:LEN CURL:METHOD! c CHECK-STATUS
-   h c REQUEST REQUEST-PIECES @ BORROW-PARTS! c CHECK-STATUS ;
+   c REQUEST {: q :}
+   h q REQUEST-PIECES @ q REQUEST-CODED @ BORROW-PARTS! c CHECK-STATUS ;
 
 \ The object's member under the name; none is E-RESPONSE.
 : MEMBER ( JSON:value str -- JSON:value )

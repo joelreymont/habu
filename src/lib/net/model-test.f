@@ -9,6 +9,7 @@
 \ it SIGTERM.
 \ Run: bin/hb --load src/lib/net/model-test.f
 require src/lib/aio.f
+require src/lib/base64.f
 require src/lib/byte-buffer.f
 require src/lib/date.f
 require src/lib/float32.f
@@ -1940,8 +1941,35 @@ variable NOTE-U
 
 : IMAGE ( -- )
    s" image" PREP
-   s" image/png" s" aGVsbG8=" M MODEL:IMAGE+
+   s" image/png" s" hello" M MODEL:IMAGE+
+   M MODEL:JOURNAL-INPUT$
+   S\" {\qtype\q:\qimage\q,\qmedia_type\q:\qimage/png\q,\qsha256\q:\q2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\q}"
+   STR:CONTAINS? ASSERT
    M MODEL:CHAT S\" {\qimages\q:[\qdata:image/png;base64,aGVsbG8=\q]}" STR:= ASSERT ;
+
+
+: PICTURE-SENT ( ^VEC:vector<u8> ^VEC:vector<u8> n -- )
+   {: raw:^ want:^ u:n :}
+   raw u VEC:EXTEND-N drop
+   u 0 ?do i 251 mod >U8 raw i VEC:AT c! loop
+   S\" \qdata:image/png;base64," want VEC:APPEND
+   raw VEC:BYTES want BASE64:ENCODE+
+   S\" \q" want VEC:APPEND
+   s" valid" PREP
+   s" image/png" raw VEC:BYTES M MODEL:IMAGE+
+   M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
+   MODEL-PEER:SENT$ want VEC:BYTES STR:CONTAINS? ASSERT ;
+
+\ Sends a picture of n bytes, which the peer receives whole as its base64.
+: PICTURE ( n -- )
+   {: u:n :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: raw:^ :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: want:^ :}
+   [: raw want u PICTURE-SENT ;]
+   [: raw VEC:DELETE want VEC:DELETE ;] finally ;
+
+\ 3n, 3n+1 and 3n+2 bytes, past the 16384 libcurl reads of a body at a time.
+: PICTURES ( -- ) 20001 PICTURE 20002 PICTURE 20003 PICTURE ;
 
 
 : SERVICE$ ( -- str ) KEY-SERVICE$ ;
@@ -2036,19 +2064,15 @@ variable NOTE-U
    c MODEL:CLOSE ;
 
 
-: BAD-IMAGE ( n -- n ) s" image/png" s" invalid!" M MODEL:IMAGE+ ;
 : EMPTY-IMAGE ( n -- n ) s" image/png" s" " M MODEL:IMAGE+ ;
-: TEXT-IMAGE ( n -- n ) s" text/plain" s" aGVsbG8=" M MODEL:IMAGE+ ;
-: HIDDEN-IMAGE ( n -- n ) S\" text/\xE2\x80\xAEplain" s" aGVsbG8=" M MODEL:IMAGE+ ;
+: TEXT-IMAGE ( n -- n ) s" text/plain" s" hello" M MODEL:IMAGE+ ;
+: HIDDEN-IMAGE ( n -- n ) S\" text/\xE2\x80\xAEplain" s" hello" M MODEL:IMAGE+ ;
 
 
 : INVALID-IMAGE ( -- )
    M MODEL:PARTS-RESET
-   0 [: BAD-IMAGE ;]
-   s" IMAGE+'s image data 1:8: expected a character of A-Z, a-z, 0-9, + or /, found `!`; write the data as BASE64:ENCODE writes it"
-   CONFIG-SAYS
    0 [: EMPTY-IMAGE ;]
-   s" expected IMAGE+'s image data in base64, found an empty text; pass the image's bytes as BASE64:ENCODE writes them"
+   s" expected IMAGE+'s image bytes, found an empty text; pass the image file's bytes"
    CONFIG-SAYS
    0 [: TEXT-IMAGE ;]
    s" expected IMAGE+'s media type image/png, image/jpeg, image/webp or image/gif, found `text/plain`; pass one of those media types"
@@ -7797,7 +7821,8 @@ variable KEY-U
 : CASES ( -- )
    SETUP
    M MODEL:CANCEL 0= ASSERT
-   BASES CHAT-REQUEST IMAGE STORE-KEY KEYLESS-CHAT KEYLESS-AWAIT INVALID-IMAGE CACHE-TEXT
+   BASES CHAT-REQUEST IMAGE PICTURES STORE-KEY KEYLESS-CHAT KEYLESS-AWAIT
+   INVALID-IMAGE CACHE-TEXT
    CACHE-SYSTEM
    INVALID-SCHEMA
    REPLIES UNCOUNTED-REPLY EMPTY-USAGE EARLY-ENDS UNREADABLE REJECTED [: CANCELLATION ;] QUIET

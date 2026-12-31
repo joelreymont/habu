@@ -119,6 +119,7 @@
 \ certificates alone; IDN is Windows'; and there is no impersonating handle. No
 \ target checks a certificate's revocation.
 require src/lib/error.f
+require src/lib/base64.f
 require src/lib/string.f
 require src/lib/le.f
 require src/lib/be.f
@@ -664,10 +665,12 @@ HB-TARGET-MACOS? 0= [if]
 128 constant S.PERFORM      \ PERFORM's record while its transfer runs, else 0
 136 constant S.BODY         \ 1 once BODY!, BORROW-BODY! or BORROW-PARTS! set a body
 144 constant S.TEXTS       \ BORROW-PARTS!'s vector of texts
-152 constant S.TEXT        \ the text libcurl's next read of them starts in
-160 constant S.TEXT-AT     \ ... and the offset there, which may lie past its end
-168 constant S.MULTI        \ PERFORM's CURLM*, 0 before its first PERFORM
-176 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
+152 constant S.CODED       \ its vector of which of them are sent as base64
+160 constant S.TEXT        \ the text libcurl's next read of them starts in
+168 constant S.TEXT-AT     \ ... and the offset in what is sent of it, or past that
+176 constant S.GROUP       \ the base64 of a group a read starts or ends inside
+184 constant S.MULTI        \ PERFORM's CURLM*, 0 before its first PERFORM
+192 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
 [then]
 \ System class (macOS): the record keeps the transfer's errno and its mark.
 HB-TARGET-MACOS? [if]
@@ -690,10 +693,12 @@ HB-TARGET-MACOS? [if]
 144 constant S.PERFORM      \ PERFORM's record while its transfer runs, else 0
 152 constant S.BODY         \ 1 once BODY!, BORROW-BODY! or BORROW-PARTS! set a body
 160 constant S.TEXTS       \ BORROW-PARTS!'s vector of texts
-168 constant S.TEXT        \ the text libcurl's next read of them starts in
-176 constant S.TEXT-AT     \ ... and the offset there, which may lie past its end
-184 constant S.MULTI        \ PERFORM's CURLM*, 0 before its first PERFORM
-192 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
+168 constant S.CODED       \ its vector of which of them are sent as base64
+176 constant S.TEXT        \ the text libcurl's next read of them starts in
+184 constant S.TEXT-AT     \ ... and the offset in what is sent of it, or past that
+192 constant S.GROUP       \ the base64 of a group a read starts or ends inside
+200 constant S.MULTI        \ PERFORM's CURLM*, 0 before its first PERFORM
+208 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
 [then]
 256 constant CAUSE-BYTES    \ CURL_ERROR_SIZE
 S.CAUSE CAUSE-BYTES + constant STATE-BYTES
@@ -703,6 +708,7 @@ S.CAUSE CAUSE-BYTES + constant STATE-BYTES
 CAST: VEC-SLOT ( ^n -- ^^VEC:vector<u8> )
 CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
 CAST: TEXTS-SLOT ( ^n -- ^^VEC:vector<str> )
+CAST: CODED-SLOT ( ^n -- ^^VEC:vector<bool> )
 CAST: GATE-SLOT ( ^n -- ^[ ^x http-status str -- bool ] )
 CAST: GATE-ARG-SLOT ( ^n -- ^^x )
 
@@ -757,6 +763,9 @@ CAST: GATE-ARG-SLOT ( ^n -- ^^x )
 
 : BODY-TEXTS ( n -- ^^VEC:vector<str> )
    S.TEXTS STATE-FIELD CELL-VIEW TEXTS-SLOT ;
+
+: BODY-CODED ( n -- ^^VEC:vector<bool> )
+   S.CODED STATE-FIELD CELL-VIEW CODED-SLOT ;
 
 \ libcurl's next read of the borrowed texts starts at that offset of the body.
 : TEXTS-FROM ( n n -- ) {: offset:n state:n :}
@@ -1369,14 +1378,45 @@ CALLBACK: BODY-READ ( ^u8 n n n -- n ) $10000000 FALLBACK ;CALLBACK
 \ body again; it seeks only from the body's start. 1 fails the transfer.
 CALLBACK: BODY-SEEK ( n n i32 -- i32 ) 1 FALLBACK ;CALLBACK
 
+EXPORT BASE64:ENCODE-LEN
+
+\ The bytes sent of a text, as its padded base64 when coded.
+: TEXT-LEN ( str bool -- n ) {: t:str coded:bool :}
+   t STR:LEN coded if ENCODE-LEN then ;
+
+\ The bytes of t from offset at, at most room, copied to out; how many.
+: PLAIN-COPY ( str n ^u8 n -- n ) {: t:str at:n out:^ room:n :}
+   room t STR:LEN at - min {: k:n :}
+   t STR:DATA at + out k BYTE-COPY
+   k ;
+
+\ The bytes of at most k groups of three of t, from group g.
+: GROUPS$ ( str n n -- str ) {: t:str g:n k:n :}
+   g 3 * {: from:n :}
+   t STR:DATA from +  k 3 * t STR:LEN from - min >str ;
+
+\ PLAIN-COPY of t's base64: whole groups are encoded at out, and one that at or
+\ room cuts in S.GROUP.
+: CODED-COPY ( str n ^u8 n n -- n )
+   {: t:str at:n out:^ room:n state:n :}
+   at 4 /mod {: cut:n g:n :}
+   cut 0= room 4 >= and if
+      t g room 4 / GROUPS$ out room SPAN:MAKE BASE64:ENCODE exit
+   then
+   state S.GROUP STATE-FIELD {: cell:^ :}
+   t g 1 GROUPS$ cell 4 SPAN:MAKE BASE64:ENCODE {: u:n :}
+   cell u >str cut out room PLAIN-COPY ;
+
 \ One text's part of a read: put bytes of room are filled, and the next lies at
-\ offset at of text idx, or past its end.
-: TEXT-TAKE-STEP ( n n n ^VEC:vector<str> ^u8 n -- n n n )
-   {: idx:n at:n put:n v:^ dst:^ room:n :}
-   v idx VEC:AT @ {: t:str :}
-   at t STR:LEN >= if idx 1+ at t STR:LEN - put exit then
-   room put - t STR:LEN at - min {: k:n :}
-   t STR:DATA at + dst put + k BYTE-COPY
+\ offset at of what is sent of text idx, or past its end.
+: TEXT-TAKE-STEP ( n n n n ^u8 n -- n n n )
+   {: idx:n at:n put:n state:n dst:^ room:n :}
+   state BODY-TEXTS @ idx VEC:AT @ {: t:str :}
+   state BODY-CODED @ idx VEC:AT @ {: coded:bool :}
+   t coded TEXT-LEN {: len:n :}
+   at len >= if idx 1+ at len - put exit then
+   t at dst put + room put -
+   coded if state CODED-COPY else PLAIN-COPY then {: k:n :}
    idx at k + put k + ;
 
 : TEXTS-READ ( ^u8 n n -- n ) {: dst:^ room:n state:n :}
@@ -1386,7 +1426,7 @@ CALLBACK: BODY-SEEK ( n n i32 -- i32 ) 1 FALLBACK ;CALLBACK
    0
    begin {: idx:n at:n put:n :} idx at put
       idx v VEC:COUNT < put room < and
-   while v dst room TEXT-TAKE-STEP repeat
+   while state dst room TEXT-TAKE-STEP repeat
    {: idx:n at:n put:n :}
    idx state S.TEXT STATE-FIELD LE:U64!
    at state S.TEXT-AT STATE-FIELD LE:U64!
@@ -1648,8 +1688,12 @@ public
 
 private
 
-: TEXTS-LEN ( ^VEC:vector<str> -- n ) {: v:^ :}
-   0 v VEC:COUNT 0 ?do v i VEC:AT @ STR:LEN + loop ;
+\ The bytes sent of the texts, each as base64 where the second vector is true.
+: TEXTS-LEN ( ^VEC:vector<str> ^VEC:vector<bool> -- n )
+   {: v:^ coded:^ :}
+   0 v VEC:COUNT 0 ?do
+      v i VEC:AT @ coded i VEC:AT @ TEXT-LEN +
+   loop ;
 
 : CB-SET ( n FFI-CB:callback n -- n ) {: easy:n cb opt:n :}
    easy opt cb TASK:CALLER-CONTEXT FFI-CB:ENTRY SETOPT-NUM ;
@@ -1664,17 +1708,16 @@ private
    [: easy BODY-SEEK OPT-SEEK-FUNCTION CB-SET ;] OK-THEN
    [: easy OPT-SEEK-DATA state SETOPT-NUM ;] OK-THEN ;
 
-\ BORROW-BODY! of the vector's texts one after another. No copy: each transfer
-\ the handle runs before RESET or a new body reads the vector and its texts,
-\ again when libcurl sends the request again, so neither changes nor is freed in
-\ flight, not even by a task's cleanup.
-: BORROW-PARTS! ( handle ^VEC:vector<str> -- status )
-   {: subject:handle texts:^ :}
-   subject texts TEXTS-LEN BODY-LEN! dup CURLE-OK <> if CODE>STATUS exit then drop
+\ BORROW-BODY! of the texts one after another, each as its base64 where coded is
+\ true; both vectors are borrowed as long as the texts are.
+: BORROW-PARTS! ( handle ^VEC:vector<str> ^VEC:vector<bool> -- status )
+   {: subject:handle texts:^ coded:^ :}
+   subject texts coded TEXTS-LEN BODY-LEN! dup CURLE-OK <> if CODE>STATUS exit then drop
    subject true BODY-SET!
    subject HANDLE-CELL {: easy:n :}
    easy STATE-GET {: state:n :}
    texts state BODY-TEXTS !
+   coded state BODY-CODED !
    0 state TEXTS-FROM
    easy state TEXTS-SINK CODE>STATUS ;
 
