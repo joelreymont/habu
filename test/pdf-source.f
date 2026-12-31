@@ -262,6 +262,112 @@ TYPED-VARIABLE CONFIG PROP:config
    program s" " 0 1 0 a CONTENT-RESULT program STR:= and ;
 : BOUNDARIES? ( -- bool ) ARENA:NEW {: a:^ :} [: a BOUNDARIES ;] [: a ARENA:RELEASE ;] finally ;
 : CONTENTS? ( -- bool ) ARENA:NEW {: a:^ :} [: a CONTENTS ;] [: a ARENA:RELEASE ;] finally ;
+
+STRUCTURE expected-token DERIVE addr
+   FIELD text str
+   FIELD kind n
+;STRUCTURE
+: KIND-ID ( PDF:token-kind -- n )
+   MATCH PDF:token-kind
+      eof of 0 endof word of 1 endof name of 2 endof literal of 3 endof
+      hex-string of 4 endof array-open of 5 endof array-close of 6 endof
+      dict-open of 7 endof dict-close of 8 endof
+   ;MATCH ;
+: EXPECT-TOKEN ( str n ^VEC:vector<u8> ^VEC:vector<expected-token> -- )
+   {: text:str kind:n bytes:^ wants:^ :}
+   wants VEC:PUSH {: want:^ :} text want EXPECTED-TOKEN-TEXT ! kind want EXPECTED-TOKEN-KIND !
+   text bytes VEC:APPEND
+   0 2 PROP:BETWEEN {: sep:n :}
+   sep 0= if s"  " else sep 1 = if S\" \r\n" else S\" % lexical layout\r" then then bytes VEC:APPEND ;
+: LITERAL-TOKEN ( ^ARENA:arena -- str )
+   {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   1 15 PROP:BETWEEN {: depth:n :}
+   depth 0 ?do 40 v VEC:PUSH c! loop
+   S\" \\(\\) / % " v VEC:APPEND
+   0 200 PROP:BETWEEN 0 ?do 97 122 PROP:BETWEEN >U8 v VEC:PUSH c! loop
+   depth 0 ?do 41 v VEC:PUSH c! loop v VEC:BYTES ;
+: TOKEN-CHOICE ( ^ARENA:arena -- str n )
+   {: a:^ :} 0 9 PROP:BETWEEN {: choice:n :}
+   choice 0= if s" 20.125" 1 exit then
+   choice 1 = if s" Tf" 1 exit then
+   choice 2 = if s" /F#31" 2 exit then
+   choice 3 = if a LITERAL-TOKEN 3 exit then
+   choice 4 = if s" <Af 01 2>" 4 exit then
+   choice 5 = if s" [" 5 exit then
+   choice 6 = if s" ]" 6 exit then
+   choice 7 = if s" <<" 7 exit then
+   choice 8 = if s" >>" 8 exit then
+   s" -" 1 ;
+: LEX-CHECK ( str PDF:token-kind ^VEC:vector<expected-token> ^n -- )
+   {: text:str kind:PDF:token-kind wants:^ at:^ :}
+   at @ wants VEC:COUNT >= if PDF:E-SYNTAX throw then
+   wants at @ VEC:AT {: expected:^ :}
+   text expected EXPECTED-TOKEN-TEXT @ STR:= kind KIND-ID expected EXPECTED-TOKEN-KIND @ = and 0= if PDF:E-SYNTAX throw then
+   1 at +! ;
+: LEX-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
+   a ARENA:ALLOCATOR 0 [type] expected-token VEC:NEW {: wants:^ :}
+   10 70 PROP:BETWEEN 0 ?do
+      a TOKEN-CHOICE bytes wants EXPECT-TOKEN
+   loop
+   \ No trailing layout on the final word exercises EOF flushing.
+   wants VEC:PUSH {: last:^ :} s" Q" last EXPECTED-TOKEN-TEXT ! 1 last EXPECTED-TOKEN-KIND !
+   s" Q" bytes VEC:APPEND bytes VEC:BYTES {: source:str :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: at:^ :} 0 at !
+   a PDF:LEXER {: l:^ :}
+   0 begin dup source STR:LEN < while {: pos:n :}
+      1 31 PROP:BETWEEN source STR:LEN pos - min {: len:n :}
+      l source pos len STR:SLICE [: wants at LEX-CHECK ;] PDF:FEED pos len +
+   repeat drop
+   l [: wants at LEX-CHECK ;] PDF:FINISH at @ wants VEC:COUNT = ;
+: LEX-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a LEX-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+
+: CHECK-NEXT ( str PDF:token-kind ^CURSOR:cursor -- )
+   {: text:str kind:PDF:token-kind expected:^ :}
+   expected PDF:TOKEN {: want:str wanted:PDF:token-kind :}
+   text want STR:= kind KIND-ID wanted KIND-ID = and 0= if PDF:E-SYNTAX throw then ;
+: CHECK-SPLIT ( str ^CURSOR:cursor ^ARENA:arena n -- bool )
+   {: raw:str expected:^ a:^ split:n :}
+   raw expected CURSOR:INIT a PDF:LEXER {: l:^ :}
+   [: expected CHECK-NEXT ;] {: sink :}
+   l raw 0 split STR:SLICE sink PDF:FEED l s" " sink PDF:FEED
+   l raw split raw STR:LEN split - STR:SLICE sink PDF:FEED l sink PDF:FINISH
+   expected PDF:TOKEN drop STR:LEN 0= ;
+: EVERY-SPLIT ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   S\" % comment\r<< /A#20B [(-nested (literal) \\(x\\) \\n) <Af 0>] >> 20 Tf" {: raw:str :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: expected:^ :}
+   raw STR:LEN 1+ 0 ?do
+      a ARENA:MARK {: mark:n :}
+      raw expected a i CHECK-SPLIT {: ok:bool :}
+      a mark ARENA:CUT ok 0= if false unloop exit then
+   loop true ;
+: EVERY-SPLIT? ( -- bool ) ARENA:NEW {: a:^ :} [: a EVERY-SPLIT ;] [: a ARENA:RELEASE ;] finally ;
+: LEX-LIFETIME ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF:LEXER {: l:^ :}
+   \ A partial token is copied once; subsequent same-size tokens reuse it.
+   l s" 20" [: 2drop ;] PDF:FEED l s"  " [: 2drop ;] PDF:FEED
+   a ARENA:MARK {: before:n :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: calls:^ :} 0 calls !
+   a ARENA:MARK {: mark:n :}
+   1000 0 ?do
+      l s" 20" [: 2drop ;] PDF:FEED
+      l s"  " [: drop s" 20" STR:= 0= if PDF:E-SYNTAX throw then 1 calls +! ;] PDF:FEED
+      s" q " {: raw:str :}
+      l raw [: drop STR:DATA raw STR:DATA <> if PDF:E-SYNTAX throw then 1 calls +! ;] PDF:FEED
+   loop
+   l [: 2drop ;] PDF:FINISH
+   a ARENA:MARK mark = calls @ 2000 = and before mark <= and ;
+: LEX-LIFETIME? ( -- bool ) ARENA:NEW {: a:^ :} [: a LEX-LIFETIME ;] [: a ARENA:RELEASE ;] finally ;
+: CONTENT-LEX ( ^ARENA:arena -- bool )
+   {: a:^ :} s" q 20" s" 40 m 50 60 l S Q" 2 3 0 a PDF-FIXTURE:CONTENT-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: expected:^ :}
+   s" q 20 40 m 50 60 l S Q" expected CURSOR:INIT
+   ix [: ix swap [: expected CHECK-NEXT ;] PDF:CONTENT-TOKENS ;] PDF:PAGES-EACH 1 =
+   expected PDF:TOKEN drop STR:LEN 0= and ;
+: CONTENT-LEX? ( -- bool ) ARENA:NEW {: a:^ :} [: a CONTENT-LEX ;] [: a ARENA:RELEASE ;] finally ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -277,6 +383,8 @@ TYPED-VARIABLE CONFIG PROP:config
    CONFIG [: REVISED-TREE? ;] PROP:CHECK TTRUE
    CONFIG [: COUNT-ERROR? ;] PROP:CHECK TTRUE
    BOUNDARIES? TTRUE
-   CONFIG [: CONTENTS? ;] PROP:CHECK TTRUE T-REPORT ;
+   CONFIG [: CONTENTS? ;] PROP:CHECK TTRUE
+   CONFIG [: LEX-GENERATE? ;] PROP:CHECK TTRUE
+   EVERY-SPLIT? TTRUE LEX-LIFETIME? TTRUE CONTENT-LEX? TTRUE T-REPORT ;
 RUN
 ;package

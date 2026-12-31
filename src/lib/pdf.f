@@ -1,6 +1,6 @@
-\ PDF object syntax on borrowed bytes. The lexer owns no token text and
-\ uses no recursive calls even for balanced literal strings. Cross references
-\ and streams are read by location, never by scanning for "obj" in data.
+\ PDF object syntax on borrowed bytes, with incremental lexical state for
+\ streamed content. Cross references and streams are read by location, never
+\ by scanning for "obj" in data.
 require src/lib/cursor.f
 require src/lib/error.f
 require src/lib/string.f
@@ -69,6 +69,104 @@ public
    {: c:^ :}
    c LAYOUT c CURSOR:POSITION {: at:n :}
    c KIND {: kind :} c at c CURSOR:POSITION at - CURSOR:SLICE kind ;
+
+private
+ENUM lex-mode idle comment bare named literal less hex greater ;ENUM
+public
+\ A feed lexer borrows tokens within the current chunk; only unfinished
+\ tokens crossing chunks enter its reusable scratch vector.
+STRUCTURE lexer OPAQUE DERIVE addr
+   FIELD mode lex-mode
+   FIELD depth n
+   FIELD escaped bool
+   FIELD pending ^VEC:vector<u8>
+;STRUCTURE
+: LEXER ( ^ARENA:arena -- ^lexer )
+   {: a:^ :} a ARENA:ALLOCATOR [type] lexer ALLOC:NEW {: l:^ :}
+   construct lex-mode idle l LEXER-MODE !
+   a ARENA:ALLOCATOR VEC:NEW-BYTES l LEXER-PENDING ! l ;
+private
+: LEX-EMIT ( ^lexer str token-kind [ str token-kind -- ] -- )
+   {: l:^ part:str kind:token-kind sink :}
+   l LEXER-PENDING @ {: pend:^ :}
+   pend VEC:COUNT 0= if part kind sink execute
+   else part pend VEC:APPEND pend VEC:BYTES kind sink execute pend 0 VEC:RESIZE-N then
+   construct lex-mode idle l LEXER-MODE ! ;
+: LEX-END ( ^lexer str n n token-kind [ str token-kind -- ] -- n n )
+   {: l:^ chunk:str start:n end:n kind:token-kind sink :}
+   l chunk start end start - STR:SLICE kind sink LEX-EMIT end end ;
+: LEX-START ( ^lexer str n [ str token-kind -- ] -- n n )
+   {: l:^ chunk:str at:n sink :}
+   chunk STR:DATA at + c@ {: ch:n :} at 1+ {: next:n :}
+   ch SPACE? if next next exit then
+   ch 37 = if construct lex-mode comment l LEXER-MODE ! next next exit then
+   ch 91 = if l chunk at next construct token-kind array-open sink LEX-END exit then
+   ch 93 = if l chunk at next construct token-kind array-close sink LEX-END exit then
+   ch 47 = if construct lex-mode named
+   else ch 40 = if 1 l LEXER-DEPTH ! false l LEXER-ESCAPED ! construct lex-mode literal
+   else ch 60 = if construct lex-mode less
+   else ch 62 = if construct lex-mode greater
+   else ch DELIMITER? if E-SYNTAX throw then construct lex-mode bare then then then then
+   l LEXER-MODE ! next at ;
+: LEX-STEP ( ^lexer str n n [ str token-kind -- ] -- n n )
+   {: l:^ chunk:str at:n start:n sink :}
+   chunk STR:DATA at + c@ {: ch:n :} at 1+ {: next:n :}
+   l LEXER-MODE @ MATCH lex-mode
+      idle of l chunk at sink LEX-START endof
+      comment of
+         ch 10 = ch 13 = or if construct lex-mode idle l LEXER-MODE ! then next next
+      endof
+      bare of
+         ch DELIMITER? if l chunk start at construct token-kind word sink LEX-END else next start then
+      endof
+      named of
+         ch DELIMITER? if l chunk start at construct token-kind name sink LEX-END else next start then
+      endof
+      literal of
+         l LEXER-ESCAPED @ if false l LEXER-ESCAPED ! next start
+         else ch 92 = if true l LEXER-ESCAPED ! next start
+         else ch 40 = if 1 l LEXER-DEPTH +! next start
+         else ch 41 = if -1 l LEXER-DEPTH +!
+            l LEXER-DEPTH @ 0= if l chunk start next construct token-kind literal sink LEX-END else next start then
+         else next start then then then then
+      endof
+      less of
+         ch 60 = if l chunk start next construct token-kind dict-open sink LEX-END
+         else construct lex-mode hex l LEXER-MODE ! at start then
+      endof
+      hex of
+         ch 62 = if l chunk start next construct token-kind hex-string sink LEX-END
+         else ch HEX? ch SPACE? or 0= if E-SYNTAX throw then next start then
+      endof
+      greater of
+         ch 62 <> if E-SYNTAX throw then l chunk start next construct token-kind dict-close sink LEX-END
+      endof
+   ;MATCH ;
+: LEX-ACTIVE? ( ^lexer -- bool )
+   LEXER-MODE @ MATCH lex-mode
+      idle of false endof comment of false endof
+      bare of true endof named of true endof literal of true endof
+      less of true endof hex of true endof greater of true endof
+   ;MATCH ;
+public
+\ Arbitrary input boundaries, including inside escapes, literals, names,
+\ numbers and dictionary delimiters. Token spelling is borrowed only during
+\ the sink call; no output is retained. Comments never enter scratch.
+: FEED ( ^lexer str [ str token-kind -- ] -- )
+   {: l:^ chunk:str sink :}
+   0 0 begin over chunk STR:LEN < while {: at:n start:n :}
+      l chunk at start sink LEX-STEP
+   repeat {: at:n start:n :}
+   l LEX-ACTIVE? if chunk start at start - STR:SLICE l LEXER-PENDING @ VEC:APPEND then ;
+: FINISH ( ^lexer [ str token-kind -- ] -- )
+   {: l:^ sink :}
+   l LEXER-MODE @ MATCH lex-mode
+      bare of l s" " construct token-kind word sink LEX-EMIT endof
+      named of l s" " construct token-kind name sink LEX-EMIT endof
+      idle of endof comment of construct lex-mode idle l LEXER-MODE ! endof
+      literal of E-SYNTAX throw endof less of E-SYNTAX throw endof
+      hex of E-SYNTAX throw endof greater of E-SYNTAX throw endof
+   ;MATCH ;
 
 \ A nonnegative decimal integer for object numbers, offsets and counts.
 \ Leading zeros are legal in PDF. Never silently overflow a machine cell.
@@ -775,4 +873,16 @@ public
 : CONTENTS-EACH ( ^index ^page [ str -- ] -- n )
    {: ix:^ p:^ sink :} ARENA:NEW {: a:^ :}
    [: ix p PDF-PAGE:CONTENTS @ sink a CONTENTS-IN ;] [: a ARENA:RELEASE ;] finally ;
+private
+: CONTENT-TOKENS-IN ( ^index ^page [ str token-kind -- ] ^ARENA:arena -- )
+   {: ix:^ p:^ sink a:^ :} a LEXER {: l:^ :}
+   ix p [: l swap sink FEED ;] CONTENTS-EACH drop l sink FINISH ;
+public
+\ Page tokens share one lexer across decoder chunks and logical members.
+\ The caller supplies the semantic interpreter; inline-image payloads are
+\ not lexical tokens and require their own downstream decoder.
+: CONTENT-TOKENS ( ^index ^page [ str token-kind -- ] -- )
+   {: ix:^ p:^ sink :} ARENA:NEW {: a:^ :}
+   [: ix p sink a CONTENT-TOKENS-IN ;]
+   [: a ARENA:RELEASE ;] finally ;
 ;package
