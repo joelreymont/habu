@@ -158,12 +158,13 @@ private
 \ All effective entries stand in increasing object-number order. Newest
 \ sections are read first, and an explicit free entry hides an older one.
 : INDEX-ROW ( ^index n -- ^entry ) {: ix:^ at:n :} ix INDEX-ENTRIES @ at VEC:AT ;
-: LOOKUP ( ^index n -- ^entry )
+: ENTRY-INDEX ( ^index n -- n )
    {: ix:^ num:n :}
    ix INDEX-ENTRIES @ VEC:COUNT {: count:n :}
    0 count [: ix swap INDEX-ROW ENTRY-NUMBER @ num < ;] SORT:PARTITION-POINT {: at:n :}
-   at count >= if E-REFERENCE throw then ix at INDEX-ROW {: e:^ :}
-   e ENTRY-NUMBER @ num <> if E-REFERENCE throw then e ;
+   at count >= if E-REFERENCE throw then
+   ix at INDEX-ROW ENTRY-NUMBER @ num <> if E-REFERENCE throw then at ;
+: LOOKUP ( ^index n -- ^entry ) over swap ENTRY-INDEX INDEX-ROW ;
 : BEFORE? ( ^VEC:vector<entry> n n -- bool )
    {: es:^ a:n b:n :}
    es a VEC:AT ENTRY-NUMBER @ {: x:n :} es b VEC:AT ENTRY-NUMBER @ {: y:n :}
@@ -212,6 +213,41 @@ private
    then
    first DIGITS? if c CURSOR:POSITION {: at:n :} c TEXT DIGITS? if
       c TEXT s" R" STR:= if exit then then c at CURSOR:SEEK then ;
+public
+\ Borrow the next complete object value, not its enclosing whitespace.
+\ Containers and indirect references are consumed in one traversal.
+: VALUE ( ^CURSOR:cursor -- str )
+   {: c:^ :} c TOKEN drop {: first:str :}
+   first STR:LEN 0= first s" ]" STR:= or first s" >>" STR:= or if E-SYNTAX throw then
+   c CURSOR:POSITION first STR:LEN - {: at:n :}
+   c first VALUE-REST c at c CURSOR:POSITION at - CURSOR:SLICE ;
+\ Stream a dictionary's top-level key/value pairs. Both spans borrow
+\ the immutable object; the callback must not move the dictionary cursor.
+: DICT-EACH ( ^CURSOR:cursor [ str str -- ] -- )
+   {: c:^ sink :} c s" <<" EXPECT
+   begin c TEXT dup s" >>" STR:= 0= while {: key:str :}
+      key STR:LEN 1 < if E-SYNTAX throw then key 0 AT 47 <> if E-SYNTAX throw then
+      key c VALUE sink execute
+   repeat drop ;
+private
+: HEX-VALUE ( n -- n )
+   {: digit:n :} digit HEX? 0= if E-SYNTAX throw then
+   digit 57 <= if digit 48 - exit then digit 32 or 97 - 10 + ;
+: NAME-BYTE ( str n -- n n )
+   {: name:str at:n :} name at AT {: byte:n :}
+   byte 35 <> if byte at 1+ exit then
+   at 2 + name STR:LEN >= if E-SYNTAX throw then
+   name at 1+ AT HEX-VALUE 16 * name at 2 + AT HEX-VALUE + at 3 + ;
+public
+\ Compare a PDF name spelling to an ordinary, unescaped name.
+: NAME= ( str str -- bool )
+   {: raw:str wanted:str :} raw wanted STR:= if true exit then
+   0 wanted STR:LEN 0 ?do {: at:n :}
+      at raw STR:LEN >= if false unloop exit then
+      raw at NAME-BYTE {: byte:n next:n :}
+      byte wanted i AT <> if false unloop exit then next
+   loop raw STR:LEN = ;
+private
 STRUCTURE directory OPAQUE DERIVE addr
    FIELD root reference
    FIELD rooted bool
@@ -264,19 +300,19 @@ STRUCTURE directory OPAQUE DERIVE addr
    true d DIRECTORY-WIDTHS ! ;
 : FIELD-VALUE ( ^CURSOR:cursor ^directory str -- )
    {: c:^ d:^ key:str :}
-   key s" /Root" STR:= if d DIRECTORY-ROOTED @ if E-SYNTAX throw then c REF d DIRECTORY-ROOT ! true d DIRECTORY-ROOTED ! exit then
-   key s" /Size" STR:= if d DIRECTORY-TOTAL @ 0<> if E-SYNTAX throw then c INTEGER dup 1 < if E-SYNTAX throw then d DIRECTORY-TOTAL ! exit then
-   key s" /Prev" STR:= if d DIRECTORY-PREVIOUS @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-PREVIOUS ! exit then
-   key s" /XRefStm" STR:= if d DIRECTORY-SUPPLEMENT @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-SUPPLEMENT ! exit then
-   key s" /W" STR:= if c d WIDTHS exit then
-   key s" /Index" STR:= if d DIRECTORY-RANGES @ VEC:COUNT 0<> if E-SYNTAX throw then c d RANGES exit then
-   key s" /Length" STR:= if d DIRECTORY-LENGTH @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-LENGTH ! exit then
-   key s" /Type" STR:= if c TEXT {: type:str :}
-      type s" /XRef" STR:= d DIRECTORY-TYPED ! type s" /ObjStm" STR:= d DIRECTORY-OBJECT-STREAM ! exit then
-   key s" /N" STR:= if d DIRECTORY-OBJECTS @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-OBJECTS ! exit then
-   key s" /First" STR:= if d DIRECTORY-FIRST @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-FIRST ! exit then
-   key s" /Filter" STR:= if c d FILTER exit then
-   key s" /DecodeParms" STR:= if c d PARAMS exit then
+   key s" /Root" NAME= if d DIRECTORY-ROOTED @ if E-SYNTAX throw then c REF d DIRECTORY-ROOT ! true d DIRECTORY-ROOTED ! exit then
+   key s" /Size" NAME= if d DIRECTORY-TOTAL @ 0<> if E-SYNTAX throw then c INTEGER dup 1 < if E-SYNTAX throw then d DIRECTORY-TOTAL ! exit then
+   key s" /Prev" NAME= if d DIRECTORY-PREVIOUS @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-PREVIOUS ! exit then
+   key s" /XRefStm" NAME= if d DIRECTORY-SUPPLEMENT @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-SUPPLEMENT ! exit then
+   key s" /W" NAME= if c d WIDTHS exit then
+   key s" /Index" NAME= if d DIRECTORY-RANGES @ VEC:COUNT 0<> if E-SYNTAX throw then c d RANGES exit then
+   key s" /Length" NAME= if d DIRECTORY-LENGTH @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-LENGTH ! exit then
+   key s" /Type" NAME= if c TEXT {: type:str :}
+      type s" /XRef" NAME= d DIRECTORY-TYPED ! type s" /ObjStm" NAME= d DIRECTORY-OBJECT-STREAM ! exit then
+   key s" /N" NAME= if d DIRECTORY-OBJECTS @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-OBJECTS ! exit then
+   key s" /First" NAME= if d DIRECTORY-FIRST @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-FIRST ! exit then
+   key s" /Filter" NAME= if c d FILTER exit then
+   key s" /DecodeParms" NAME= if c d PARAMS exit then
    c c TEXT VALUE-REST ;
 : DICTIONARY ( ^CURSOR:cursor ^directory -- )
    {: c:^ d:^ :} c s" <<" EXPECT
@@ -517,4 +553,127 @@ public
 : OBJECT ( ^index reference ^CURSOR:cursor -- )
    {: ix:^ ref:reference c:^ :} ix ref ENTRY-OF {: e:^ :}
    e ENTRY-KIND @ 2 = if ix e c COMPRESSED-OBJECT else ix e c RAW-OBJECT then ;
+public
+\ Borrowed page metadata. Inheritable values name the exact source object
+\ value; equal inherited resources share the same immutable span. An
+\ absent contents or rotate is empty (blank page or default zero).
+STRUCTURE page DERIVE addr
+   FIELD ref reference
+   FIELD ordinal n
+   FIELD resources str
+   FIELD media-box str
+   FIELD crop-box str
+   FIELD rotate str
+   FIELD contents str
+;STRUCTURE
+private
+STRUCTURE page-frame DERIVE addr
+   FIELD view page
+   FIELD parent reference
+   FIELD parent-set bool
+   FIELD kind n
+   FIELD kids str
+   FIELD next n
+   FIELD count n
+   FIELD start n
+;STRUCTURE
+: REF= ( reference reference -- bool )
+   PDF-REFERENCE:UNMAKE {: b:n bg:n :} PDF-REFERENCE:UNMAKE {: a:n ag:n :} a b = ag bg = and ;
+: REF-VALUE ( str ^CURSOR:cursor -- reference )
+   {: raw:str c:^ :} raw c CURSOR:INIT c REF {: ref:reference :}
+   c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then ref ;
+STRUCTURE catalog OPAQUE DERIVE addr
+   FIELD pages reference
+   FIELD typed bool
+;STRUCTURE
+: CATALOG-FIELD ( str str ^catalog ^CURSOR:cursor -- )
+   {: key:str value:str cat:^ c:^ :}
+   key s" /Type" NAME= if cat CATALOG-TYPED @ if E-SYNTAX throw then
+      value s" /Catalog" NAME= 0= if E-SYNTAX throw then true cat CATALOG-TYPED ! exit then
+   key s" /Pages" NAME= if cat CATALOG-PAGES @ PDF-REFERENCE:UNMAKE drop 0<> if E-SYNTAX throw then
+      value c REF-VALUE cat CATALOG-PAGES ! then ;
+: PAGE-ROOT ( ^index ^CURSOR:cursor ^CURSOR:cursor ^ARENA:arena -- reference )
+   {: ix:^ c:^ value:^ a:^ :}
+   a ARENA:ALLOCATOR [type] catalog ALLOC:NEW {: cat:^ :}
+   ix ix ROOT c OBJECT c [: cat value CATALOG-FIELD ;] DICT-EACH
+   cat CATALOG-PAGES @ PDF-REFERENCE:UNMAKE drop 0= cat CATALOG-TYPED @ 0= or if E-SYNTAX throw then
+   cat CATALOG-PAGES @ ;
+: PAGE-FIELD ( str str ^page-frame ^CURSOR:cursor -- )
+   {: key:str value:str f:^ c:^ :} f PAGE-FRAME-VIEW {: p:^ :}
+   key s" /Type" NAME= if
+      f PAGE-FRAME-KIND @ 0<> if E-SYNTAX throw then
+      value s" /Page" NAME= if 1 else value s" /Pages" NAME= if 2 else E-SYNTAX throw then then f PAGE-FRAME-KIND ! exit then
+   key s" /Parent" NAME= if f PAGE-FRAME-PARENT-SET @ if E-SYNTAX throw then
+      value c REF-VALUE f PAGE-FRAME-PARENT ! true f PAGE-FRAME-PARENT-SET ! exit then
+   key s" /Kids" NAME= if f PAGE-FRAME-KIDS @ STR:LEN 0<> if E-SYNTAX throw then value f PAGE-FRAME-KIDS ! exit then
+   key s" /Count" NAME= if f PAGE-FRAME-COUNT @ -1 <> if E-SYNTAX throw then value UNSIGNED f PAGE-FRAME-COUNT ! exit then
+   value s" null" STR:= if exit then
+   key s" /Resources" NAME= if value p PDF-PAGE:RESOURCES ! exit then
+   key s" /MediaBox" NAME= if value p PDF-PAGE:MEDIA-BOX ! exit then
+   key s" /CropBox" NAME= if value p PDF-PAGE:CROP-BOX ! exit then
+   key s" /Rotate" NAME= if value p PDF-PAGE:ROTATE ! exit then
+   key s" /Contents" NAME= if value p PDF-PAGE:CONTENTS ! exit then ;
+: CURSOR-IN ( ^ARENA:arena -- ^CURSOR:cursor ) ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW ;
+: SEEN ( ^index reference SPAN:span<u8> -- )
+   {: ix:^ ref:reference bits :}
+   ref PDF-REFERENCE:UNMAKE drop ix swap ENTRY-INDEX {: at:n :}
+   at 8 / {: byte:n :} 1 at 7 and lshift {: mask:n :}
+   bits byte SPAN:U8@ {: prior:n :}
+   prior mask and 0<> if E-REFERENCE throw then prior mask or >U8 bits byte SPAN:U8! ;
+: LOAD-NODE ( ^index reference reference page n ^page-frame ^CURSOR:cursor ^CURSOR:cursor -- )
+   {: ix:^ ref:reference parent:reference inherited:page total:n f:^ c:^ value:^ :}
+   inherited f PAGE-FRAME-VIEW ! f PAGE-FRAME-VIEW {: p:^ :}
+   ref p PDF-PAGE:REF ! s" " p PDF-PAGE:CONTENTS !
+   0 f PAGE-FRAME-KIND ! false f PAGE-FRAME-PARENT-SET ! -1 f PAGE-FRAME-COUNT !
+   s" " f PAGE-FRAME-KIDS ! total f PAGE-FRAME-START !
+   ix ref c OBJECT c [: f value PAGE-FIELD ;] DICT-EACH
+   parent PDF-REFERENCE:UNMAKE drop 0= if f PAGE-FRAME-PARENT-SET @ if E-REFERENCE throw then
+   else f PAGE-FRAME-PARENT-SET @ 0= if E-REFERENCE throw then
+      f PAGE-FRAME-PARENT @ parent REF= 0= if E-REFERENCE throw then then
+   f PAGE-FRAME-KIND @ 1 = if
+      f PAGE-FRAME-KIDS @ STR:LEN 0<> if E-SYNTAX throw then
+      p PDF-PAGE:MEDIA-BOX @ STR:LEN 0= if E-SYNTAX throw then
+      p PDF-PAGE:CROP-BOX @ STR:LEN 0= if p PDF-PAGE:MEDIA-BOX @ p PDF-PAGE:CROP-BOX ! then exit then
+   f PAGE-FRAME-KIND @ 2 <> f PAGE-FRAME-COUNT @ 0< or if E-SYNTAX throw then
+   f PAGE-FRAME-KIDS @ c CURSOR:INIT c s" [" EXPECT c CURSOR:POSITION f PAGE-FRAME-NEXT ! ;
+: EMPTY-PAGE ( -- page )
+   0 0 PDF-REFERENCE:MAKE 0 s" " s" " s" " s" " s" " PDF-PAGE:MAKE ;
+: STACK-LAST ( ^VEC:vector<page-frame> -- ^page-frame ) dup VEC:COUNT 1- VEC:AT ;
+: PAGES-IN ( ^index [ ^page -- ] ^ARENA:arena -- n )
+   {: ix:^ sink a:^ :}
+   a CURSOR-IN {: c:^ :} a CURSOR-IN {: value:^ :}
+   a ARENA:ALLOCATOR 0 [type] page-frame VEC:NEW {: stack:^ :}
+   a ix INDEX-ENTRIES @ VEC:COUNT 7 + 8 / ARENA:ALLOC SPAN:MAKE {: seen :}
+   0 >U8 seen SPAN:FILL
+   ix c value a PAGE-ROOT {: root:reference :} ix root seen SEEN
+   ix root 0 0 PDF-REFERENCE:MAKE EMPTY-PAGE 0 stack VEC:PUSH c value LOAD-NODE
+   stack STACK-LAST PAGE-FRAME-KIND @ 2 <> if E-SYNTAX throw then
+   0 begin stack VEC:COUNT 0<> while {: total:n :}
+      stack STACK-LAST {: f:^ :}
+      f PAGE-FRAME-KIND @ 1 = if
+         total 1+ f PAGE-FRAME-VIEW PDF-PAGE:ORDINAL ! f PAGE-FRAME-VIEW sink execute
+         stack stack VEC:COUNT 1- VEC:RESIZE-N total 1+
+      else
+         f PAGE-FRAME-KIDS @ c CURSOR:INIT c f PAGE-FRAME-NEXT @ CURSOR:SEEK
+         c LAYOUT c CURSOR:PEEK 93 = if
+            c CURSOR:NEXT drop c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then
+            total f PAGE-FRAME-START @ - f PAGE-FRAME-COUNT @ <> if E-SYNTAX throw then
+            stack stack VEC:COUNT 1- VEC:RESIZE-N total
+         else
+            c REF {: child:reference :} c CURSOR:POSITION f PAGE-FRAME-NEXT !
+            ix child seen SEEN
+            f PAGE-FRAME-VIEW @ {: inherited:page :}
+            f PAGE-FRAME-VIEW PDF-PAGE:REF @ {: parent:reference :}
+            ix child parent inherited total stack VEC:PUSH c value LOAD-NODE total
+         then
+      then
+   repeat ;
+public
+\ Iterative ordered traversal with inherited values and one callback per
+\ leaf. The lent page record is reused; its spans live with the index.
+\ Malformed links/counts throw, so a caller commits output only after
+\ completion. Scratch is a depth stack plus one bit per index entry.
+: PAGES-EACH ( ^index [ ^page -- ] -- n )
+   {: ix:^ sink :} ARENA:NEW {: a:^ :}
+   [: ix sink a PAGES-IN ;] [: a ARENA:RELEASE ;] finally ;
 ;package

@@ -146,6 +146,77 @@ TYPED-VARIABLE CONFIG PROP:config
    ix ix PDF:ROOT c PDF:OBJECT c PDF:TOKEN drop STR:DATA root STR:DATA = and
    a ARENA:MARK stable = and ;
 : MULTI? ( -- bool ) ARENA:NEW {: a:^ :} [: a MULTI ;] [: a ARENA:RELEASE ;] finally ;
+: PAGE-VALID? ( ^PDF:page -- bool )
+   {: p:^ :}
+   p PDF-PAGE:REF @ PDF-REFERENCE:UNMAKE {: id:n gen:n :}
+   gen 0= id p PDF-PAGE:ORDINAL @ 2 + = and
+   p PDF-PAGE:RESOURCES @ s" << >>" STR:= and
+   p PDF-PAGE:MEDIA-BOX @ STR:LEN 0<> and
+   p PDF-PAGE:CROP-BOX @ STR:DATA p PDF-PAGE:MEDIA-BOX @ STR:DATA = and ;
+: PAGE-COUNT ( ^VEC:vector<u8> n ^ARENA:arena -- bool )
+   {: v:^ expected:n a:^ :}
+   v VEC:BYTES a PDF:INDEX [: PAGE-VALID? 0= if PDF:E-SYNTAX throw then ;] PDF:PAGES-EACH expected = ;
+: TREE ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF-FIXTURE:DOCUMENT a PAGE-COUNT
+   a PDF-FIXTURE:STREAM-DOCUMENT a PAGE-COUNT and
+   a PDF-FIXTURE:MULTI-OBJECT-DOCUMENT drop 1 a PAGE-COUNT and ;
+: TREE? ( -- bool ) ARENA:NEW {: a:^ :} [: a TREE ;] [: a ARENA:RELEASE ;] finally ;
+: INHERITED? ( ^PDF:page n ^str -- bool )
+   {: p:^ left:n shared:^ :}
+   p PDF-PAGE:REF @ PDF-REFERENCE:UNMAKE {: id:n gen:n :}
+   p PDF-PAGE:ORDINAL @ {: ordinal:n :}
+   gen 0= id ordinal 4 + = and
+   ordinal left <= if
+      p PDF-PAGE:MEDIA-BOX @ s" [0 0 500 700]" STR:= and
+      p PDF-PAGE:CROP-BOX @ STR:DATA p PDF-PAGE:MEDIA-BOX @ STR:DATA = and
+      p PDF-PAGE:ROTATE @ s" 0" STR:= and
+   else
+      p PDF-PAGE:MEDIA-BOX @ s" [0 0 600 800]" STR:= and
+      p PDF-PAGE:CROP-BOX @ s" [0 0 400 600]" STR:= and
+      p PDF-PAGE:ROTATE @ s" 90" STR:= and
+   then
+   id 2 mod 0= if p PDF-PAGE:RESOURCES @ s" << >>" STR:= and
+   else
+      p PDF-PAGE:RESOURCES @ {: resources:str :}
+      resources s" << /ProcSet [/PDF] >>" STR:= and
+      shared @ STR:LEN 0= if resources shared ! then
+      shared @ STR:DATA resources STR:DATA = and
+   then
+   p PDF-PAGE:CONTENTS @ STR:LEN 0= and ;
+: NESTED ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF-FIXTURE:NESTED-DOCUMENT {: v:^ left:n right:n :}
+   a ARENA:ALLOCATOR [type] str ALLOC:NEW {: shared:^ :} s" " shared !
+   v VEC:BYTES a PDF:INDEX
+   [: left shared INHERITED? 0= if PDF:E-SYNTAX throw then ;] PDF:PAGES-EACH left right + = ;
+: NESTED? ( -- bool ) ARENA:NEW {: a:^ :} [: a NESTED ;] [: a ARENA:RELEASE ;] finally ;
+: IGNORE-PAGES ( ^PDF:index -- ) [: drop ;] PDF:PAGES-EACH drop ;
+: DUPLICATE ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF-FIXTURE:NESTED-DOCUMENT 2drop VEC:BYTES {: source:str :}
+   source s" [3 0 R 4 0 R]" STR:FIND-SUB MATCH option
+      none OF false exit ENDOF
+      some OF IDX>N 7 + source STR:DATA + 51 swap c! ENDOF
+   ;MATCH
+   source a PDF:INDEX [: IGNORE-PAGES ;] catch PDF:E-REFERENCE = ;
+: DUPLICATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a DUPLICATE ;] [: a ARENA:RELEASE ;] finally ;
+: REVISED-PAGE? ( ^PDF:page -- bool )
+   {: p:^ :} p PDF-PAGE:REF @ PDF-REFERENCE:UNMAKE {: id:n gen:n :}
+   gen 0= id p PDF-PAGE:ORDINAL @ 2 * 1+ = and
+   p PDF-PAGE:RESOURCES @ s" 6 0 R" STR:= and ;
+: REVISED-TREE ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF-FIXTURE:REVISED {: appended:^ fresh:^ width:n :}
+   appended VEC:BYTES a PDF:INDEX [: REVISED-PAGE? 0= if PDF:E-SYNTAX throw then ;] PDF:PAGES-EACH 2 =
+   fresh VEC:BYTES a PDF:INDEX [: REVISED-PAGE? 0= if PDF:E-SYNTAX throw then ;] PDF:PAGES-EACH 2 = and ;
+: REVISED-TREE? ( -- bool ) ARENA:NEW {: a:^ :} [: a REVISED-TREE ;] [: a ARENA:RELEASE ;] finally ;
+: COUNT-ERROR ( ^ARENA:arena -- bool )
+   {: a:^ :} a PDF-FIXTURE:NESTED-DOCUMENT 2drop VEC:BYTES {: source:str :}
+   s" /Type /P#61ges /Count " {: marker:str :}
+   source marker STR:FIND-SUB MATCH option
+      none OF false exit ENDOF
+      some OF IDX>N marker STR:LEN + source STR:DATA + {: p:^ :}
+         p c@ 57 = if 56 else 57 then p c! ENDOF
+   ;MATCH
+   source a PDF:INDEX [: IGNORE-PAGES ;] catch PDF:E-SYNTAX = ;
+: COUNT-ERROR? ( -- bool ) ARENA:NEW {: a:^ :} [: a COUNT-ERROR ;] [: a ARENA:RELEASE ;] finally ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -154,6 +225,11 @@ TYPED-VARIABLE CONFIG PROP:config
    CONFIG [: REVISIONS? ;] PROP:CHECK TTRUE
    CONFIG [: STREAM? ;] PROP:CHECK TTRUE
    CONFIG [: HYBRID? ;] PROP:CHECK TTRUE
-   CONFIG [: MULTI? ;] PROP:CHECK TTRUE T-REPORT ;
+   CONFIG [: MULTI? ;] PROP:CHECK TTRUE
+   CONFIG [: TREE? ;] PROP:CHECK TTRUE
+   CONFIG [: NESTED? ;] PROP:CHECK TTRUE
+   CONFIG [: DUPLICATE? ;] PROP:CHECK TTRUE
+   CONFIG [: REVISED-TREE? ;] PROP:CHECK TTRUE
+   CONFIG [: COUNT-ERROR? ;] PROP:CHECK TTRUE T-REPORT ;
 RUN
 ;package

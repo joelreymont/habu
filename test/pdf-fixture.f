@@ -234,4 +234,37 @@ public
    rows VEC:COUNT v NUMBER+ S\"  >>\nstream\n" v +$ rows VEC:BYTES v +$
    S\" \nendstream\nendobj\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$
    v marker ;
+private
+: BRANCH+ ( ^VEC:vector<u8> ^VEC:vector<n> n n n -- )
+   {: v:^ offsets:^ id:n first:n count:n :}
+   id v offsets OBJ+ s" << /Type /Pages /Parent 2 0 R /Count " v +$ count v NUMBER+
+   id 3 = if s"  /MediaBox [0 0 500 700] /Rotate 0" v +$
+   else s"  /CropBox [0 0 400 600]" v +$ then
+   s"  /Kids [" v +$ count 0 ?do s"  " v +$ first i + v REF+ loop
+   S\"  ] >>\nendobj\n" v +$ ;
+: INHERITED-PAGE+ ( ^VEC:vector<u8> ^VEC:vector<n> n n -- )
+   {: v:^ offsets:^ id:n parent:n :}
+   id v offsets OBJ+ s" << /Type /Page /Parent " v +$ parent v REF+
+   id 2 mod 0= if s"  /Res#6furces << >>" v +$ else s"  /Resources null" v +$ then
+   S\"  >>\nendobj\n" v +$ ;
+public
+\ A two-level page tree with inheritance and independent physical order.
+\ Root and branch defaults differ, some leaves override shared resources.
+: NESTED-DOCUMENT ( ^ARENA:arena -- ^VEC:vector<u8> n n )
+   {: a:^ :} 1 6 PROP:BETWEEN {: left:n :} 1 6 PROP:BETWEEN {: right:n :}
+   left right + {: pages:n :} pages 4 + {: last:n :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   a ARENA:ALLOCATOR last 1+ [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$
+   0 1 PROP:BETWEEN 0= if
+      pages 0 ?do i 5 + v offsets rot i left < if 3 else 4 then INHERITED-PAGE+ loop
+   else pages 0 ?do v offsets last i - dup left 5 + < if 3 else 4 then INHERITED-PAGE+ loop then
+   v offsets 3 5 left BRANCH+ v offsets 4 left 5 + right BRANCH+
+   2 v offsets OBJ+ s" << /Type /P#61ges /Count " v +$ pages v NUMBER+
+   S\"  /Kids [3 0 R 4 0 R] /Resources << /ProcSet [/PDF] >> /MediaBox [0 0 600 800] /Rotate 90 >>\nendobj\n" v +$
+   1 v offsets OBJ+ S\" << /Type /C#61talog /P#61ges 2 0 R >>\nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   last 1+ 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size " v +$ last 1+ v NUMBER+ S\"  /Root 1 0 R >>\nstartxref\n" v +$
+   cross v NUMBER+ S\" \n%%EOF\n" v +$ v left right ;
 ;package
