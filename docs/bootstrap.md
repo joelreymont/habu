@@ -543,10 +543,10 @@ main follows Habu's master, so where it has re-pinned for a Habu commit the
 candidate lacks, the check runs at lean-habu's last commit before that re-pin,
 and the failure at its main lies only in the checks the re-pin changed.
 
-A suite a qualifying host cannot run for a tool it lacks (db-serve-kill
-without strace on pulsar) is recorded as not run, with the test's own reason,
-never as a pass; the test keeps failing there, and nothing is installed on a
-host to make it run without Joel.
+A suite a qualifying host cannot run for something it lacks (perf and
+xml-speed on pulsar, whose WSL2 kernel has no CPU counters) is recorded as not
+run, with the test's own reason, never as a pass; the test keeps failing there,
+and nothing is installed on a host to make it run without Joel.
 
 Libraries loaded from source must match the installed engine. Relative paths
 resolve by the source-root rule in [forth.md](forth.md#packages), so an
