@@ -194,6 +194,44 @@ private
    source HTML-STREAM:OPEN {: c:^ :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: a:^ :} HEAP:ALLOCATOR VEC:NEW-BYTES {: b:^ :}
    [: source c a b RESUME-ON ;] [: c HTML-STREAM:CLOSE a VEC:DELETE b VEC:DELETE ;] finally ;
+\ An element passed by SEEK gives the events that reading through it gives
+\ from its end on, with their depths and ordinals; a copy that passes it
+\ leaves the reader it was made of where it stood.
+: HERE+ ( ^HTML-STREAM:reader ^VEC:vector<u8> -- ) {: c:^ v:^ :}
+   c HTML-STREAM:DEPTH v BYTE+ c HTML-STREAM:SERIAL v BYTE+ c HTML-STREAM:EVENT v FRAMED ;
+: READ-THROUGH ( ^HTML-STREAM:reader ^VEC:vector<u8> -- n n n n ) {: c:^ v:^ :}
+   c HTML-STREAM:DEPTH {: depth:n :}
+   begin c HTML-STREAM:NEXT TTRUE c HTML-STREAM:DEPTH depth = until
+   c HTML-STREAM:SITE c v HERE+ c v DEPTH-DRAIN ;
+: PASS-ON ( ^HTML-STREAM:reader ^VEC:vector<u8> ^VEC:vector<u8> -- ) {: c:^ a:^ b:^ :}
+   c HTML-STREAM:SERIAL {: serial:n :}
+   c HTML-STREAM:LOOK {: look:^ :} [: look a READ-THROUGH ;] [: look HTML-STREAM:CLOSE ;] finally
+   {: pos:n phase:n discarded:n before:n :}
+   c HTML-STREAM:LOOK {: copy:^ :}
+   [: copy pos phase discarded before HTML-STREAM:SEEK copy b DEPTH-DRAIN ;] [: copy HTML-STREAM:CLOSE ;] finally
+   b VEC:BYTES a VEC:BYTES T$= c HTML-STREAM:SERIAL serial T=
+   b 0 VEC:RESIZE c pos phase discarded before HTML-STREAM:SEEK c b DEPTH-DRAIN b VEC:BYTES a VEC:BYTES T$= ;
+: HOLDS? ( HTML-STREAM:stream-event -- bool )
+   MATCH HTML-STREAM:stream-event
+      start OF {: name:str attrs:str empty:bool :} empty 0= ENDOF end OF drop false ENDOF text OF 2drop false ENDOF
+   ;MATCH ;
+\ The page's event n, when it starts an element that has an end, and whether there is one.
+: PASS-AT ( str n -- bool ) {: page:str n:n :}
+   page HTML-STREAM:OPEN {: c:^ :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: a:^ :} HEAP:ALLOCATOR VEC:NEW-BYTES {: b:^ :}
+   [: true n 0 ?do c HTML-STREAM:NEXT and loop
+      dup if c HTML-STREAM:EVENT HOLDS? if c a b PASS-ON then then ;]
+   [: c HTML-STREAM:CLOSE a VEC:DELETE b VEC:DELETE ;] finally ;
+: PASS-EACH ( str -- ) {: page:str :} 1 begin page over PASS-AT while 1+ repeat 1 > TTRUE ;
+: PASSING ( -- )
+   s" tables in tables are passed as they are read" T-LABEL
+   s" <p>a<table><tr><td>b<table><tr><td><b>c</table>d<table><td>e</table></td></tr></table>f<br>g" PASS-EACH
+   s" a dl is passed to the start tag that ends it" T-LABEL
+   s" <ul><li>a<dl><dt>b<dd><table><tr><td>c</table>d<li>e<dl>f<form>g</form>h</ul>i" PASS-EACH
+   s" so is an element an outer end ends, misplaced roots in it" T-LABEL
+   s" <div><OUTER><html><table><tr><td>x<html></div></html>y</OUTER>z</html>w" PASS-EACH
+   s" and one with raw text, one text ends and those the page's end ends" T-LABEL
+   s" <head><title>t&amp;</title><script>s<b></script> u<table><td>v<textarea><i>" PASS-EACH ;
  : DECODED-SOURCE ( str str str -- ) {: original:str label:str expected:str :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    [: original label v HTML-STREAM:SOURCE expected T$= ;] [: v VEC:DELETE ;] finally ;
@@ -333,7 +371,7 @@ TYPED-VARIABLE CONFIG PROP:config
 
 public
 : RUN ( -- )
-   T-RESET CASES MALFORMED REFERENCES REPAIR LOOKING LOOK-CHAIN MANY-LOOK RESUMING ENCODINGS LONG-TOKEN LIMITED
+   T-RESET CASES MALFORMED REFERENCES REPAIR LOOKING LOOK-CHAIN MANY-LOOK RESUMING PASSING ENCODINGS LONG-TOKEN LIMITED
    2000 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    s" lexical events of generated concatenated independent tokens" T-LABEL
    CONFIG [: PROPERTY ;] PROP:CHECK TTRUE T-REPORT ;

@@ -566,6 +566,9 @@ STRUCTURE reader OPAQUE DERIVE addr
    FIELD allocator ^ALLOC:allocator
    FIELD source str
    FIELD position n
+   FIELD token n
+   FIELD token-phase n
+   FIELD token-discarded n
    FIELD state ^stream-state
    FIELD queue ^VEC:vector<stream-queued>
    FIELD offset n
@@ -586,17 +589,29 @@ private
    ;MATCH ;
 : Q-RAW ( ^reader stream-event -- ) {: c:^ event:stream-event :}
    c READER-STATE @ event [: c swap Q-EVENT ;] R-EVENT ;
+\ The next token starts at byte i, or the source ends there: what SITE answers
+\ at an end the token brings.
+: Q-TOKEN ( ^reader n -- ) {: c:^ i:n :}
+   c READER-STATE @ {: state:^ :} i c READER-TOKEN !
+   state STREAM-STATE-PHASE @ c READER-TOKEN-PHASE ! state STREAM-STATE-DISCARDED @ c READER-TOKEN-DISCARDED ! ;
+\ Where the text token from i ends, a tag or the source's end at p. The blanks
+\ that head keeps of a text that ends it are a token before it.
+: Q-TEXT-END ( ^reader n n -- n ) {: c:^ i:n p:n :}
+   c READER-STATE @ {: state:^ :}
+   state R-DEPTH 0= if p exit then
+   state R-TOP STREAM-FRAME-NAME @ s" head" STR:= 0= if p exit then
+   c READER-SOURCE @ i p S-SLICE R-WHITE-END {: blanks:n :} blanks 0= if p else i blanks + then ;
+\ Queues the next token's events, passing the tokens that bring none.
 : Q-FILL ( ^reader -- ) {: c:^ :}
    c READER-STATE @ R-RETIRE
    c READER-QUEUE @ 0 VEC:RESIZE 0 c READER-OFFSET !
    begin c READER-QUEUE @ VEC:COUNT 0= c READER-ENDED @ 0= and while
-      c READER-SOURCE @ {: s:str :} c READER-POSITION @ {: i:n :}
+      c READER-SOURCE @ {: s:str :} c READER-POSITION @ {: i:n :} c i Q-TOKEN
       i s STR:LEN >= if
          c READER-STATE @ 0 [: c swap Q-EVENT ;] R-UNTIL true c READER-ENDED !
       else
          s i s" <" S-FIND {: p:n :}
-         s i p false [: c swap Q-RAW ;] S-TEXT
-         p s STR:LEN < if s p [: c swap Q-RAW ;] S-MARKUP else p then c READER-POSITION !
+         p i > if c i p Q-TEXT-END {: e:n :} s i e false [: c swap Q-RAW ;] S-TEXT e else s i [: c swap Q-RAW ;] S-MARKUP then c READER-POSITION !
       then
    repeat ;
 public
@@ -644,15 +659,33 @@ public
 : SERIAL ( ^reader -- n ) READER-SERIAL @ ;
 \ A lexical start's position and document repair state. A structural
 \ consumer can save this with the already-required ancestor path, and
-\ resume a deferred subtree without scanning the preceding document.
+\ resume a deferred subtree without scanning the preceding document. At an
+\ element's end, the place SEEK passes the element to: the token that ends it,
+\ an end tag, a start tag that implies the end, or the source's end.
 : SITE ( ^reader -- n n n n ) {: c:^ :}
    c EVENT MATCH stream-event
       start OF {: name:str attrs:str empty:bool :}
          attrs STR:DATA PTR>N c READER-SOURCE @ STR:DATA PTR>N - name STR:LEN - 1- {: pos:n :}
          pos 0< pos c READER-SOURCE @ STR:LEN >= or if E-STR-BOUNDS throw then
          pos c READER-STATE @ STREAM-STATE-PHASE @ c READER-STATE @ STREAM-STATE-DISCARDED @ c READER-SERIAL @ 1- ENDOF
-      end OF drop E-STR-BOUNDS throw ENDOF text OF 2drop E-STR-BOUNDS throw ENDOF
+      end OF drop c READER-TOKEN @ c READER-TOKEN-PHASE @ c READER-TOKEN-DISCARDED @ c READER-SERIAL @ 1- ENDOF
+      text OF 2drop E-STR-BOUNDS throw ENDOF
    ;MATCH ;
+private
+\ The reader goes on at a place SITE answered, with the elements open now.
+: Q-PLACE ( ^reader n n n n -- ) {: c:^ pos:n phase:n discarded:n before:n :}
+   c READER-QUEUE @ 0 VEC:RESIZE 0 c READER-OFFSET !
+   pos c READER-POSITION ! before c READER-SERIAL !
+   c READER-STATE @ {: state:^ :}
+   phase state STREAM-STATE-PHASE ! discarded state STREAM-STATE-DISCARDED ! ;
+public
+\ The reader, at an element's start, passes what the element holds: the next
+\ event is its end, whose SITE a reader of the same source has answered. What
+\ the element's own token opened in it, as a tag that implies it does, is
+\ closed untold.
+: SEEK ( ^reader n n n n -- ) {: c:^ pos:n phase:n discarded:n before:n :}
+   c READER-STATE @ c DEPTH 1+ [: drop ;] R-UNTIL
+   c pos phase discarded before Q-PLACE ;
 \ Known canonical names and source-backed bytes do not need retaining.
 : STABLE-NAME? ( ^reader str -- bool ) {: c:^ name:str :}
    name R-ID 0<> if true exit then
@@ -662,9 +695,7 @@ public
 private
 : Q-RESUME ( ^reader n n n n n [ n -- str ] -- ^reader ) {: c:^ pos:n phase:n discarded:n before:n parents:n names :}
    pos 0< pos c READER-SOURCE @ STR:LEN >= or if E-STR-BOUNDS throw then
-   pos c READER-POSITION ! before c READER-SERIAL !
-   c READER-STATE @ {: state:^ :}
-   phase state STREAM-STATE-PHASE ! discarded state STREAM-STATE-DISCARDED !
+   c pos phase discarded before Q-PLACE c READER-STATE @ {: state:^ :}
    parents 0 ?do
       i names execute {: name:str :}
       name R-ID {: id:n :} state id R-ROOM state name false id R-PUSH
@@ -683,6 +714,8 @@ private
 : Q-COPY ( ^reader ^reader -- ^reader ) {: old:^ new:^ :}
    old READER-POSITION @ new READER-POSITION !
    old READER-SERIAL @ new READER-SERIAL ! old READER-ENDED @ new READER-ENDED !
+   old READER-TOKEN @ new READER-TOKEN !
+   old READER-TOKEN-PHASE @ new READER-TOKEN-PHASE ! old READER-TOKEN-DISCARDED @ new READER-TOKEN-DISCARDED !
    old READER-STATE @ {: from:^ :} new READER-STATE @ {: dest:^ :}
    from STREAM-STATE-PHASE @ dest STREAM-STATE-PHASE !
    from STREAM-STATE-DISCARDED @ dest STREAM-STATE-DISCARDED !
