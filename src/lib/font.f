@@ -61,9 +61,14 @@ FUNCTION: BLOB-DATA hb_blob_get_data ( ^u8 nullable<u8> -- ^u8 ) ;FUNCTION
 FUNCTION: FACE-CREATE hb_face_create_or_fail ( ^u8 n -- nullable<u8> ) ;FUNCTION
 FUNCTION: FACE-REF hb_face_reference ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: FACE-DESTROY hb_face_destroy ( ^u8 -- ) ;FUNCTION
+FUNCTION: FACE-UPEM hb_face_get_upem ( ^u8 -- u32 ) ;FUNCTION
+FUNCTION: FACE-GLYPHS hb_face_get_glyph_count ( ^u8 -- u32 ) ;FUNCTION
 FUNCTION: FONT-CREATE hb_font_create ( ^u8 -- nullable<u8> ) ;FUNCTION
 FUNCTION: FONT-FACE hb_font_get_face ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: FONT-DESTROY hb_font_destroy ( ^u8 -- ) ;FUNCTION
+FUNCTION: FONT-REFERENCE hb_font_reference ( ^u8 -- ^u8 ) ;FUNCTION
+FUNCTION: NOMINAL-GLYPH hb_font_get_nominal_glyph ( ^u8 n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: GLYPH-EXTENTS hb_font_get_glyph_extents ( ^u8 n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: FONT-SCALE hb_font_set_scale ( ^u8 n n -- ) ;FUNCTION
 FUNCTION: BUF-CREATE hb_buffer_create ( -- nullable<u8> ) ;FUNCTION
 FUNCTION: BUF-DESTROY hb_buffer_destroy ( ^u8 -- ) ;FUNCTION
@@ -119,6 +124,9 @@ TASK:+USER LINE-CELL nullable<u8>
 TASK:+USER DRAW-CELL nullable<u8>
 TASK:+USER BLOB-CELL nullable<u8>
 TASK:+USER OPEN-CELL nullable<u8>
+TASK:+USER GEOMETRY-CELL nullable<u8>
+STRUCTURE glyph-box DERIVE addr BUFFER raw 16 ;STRUCTURE
+TASK:+USER GLYPH-BOX glyph-box
 TASK:+USER H-MINX n
 TASK:+USER H-MINY n
 TASK:+USER H-MAXX n
@@ -149,6 +157,11 @@ CAST: >LINK ( ^n -- ^nullable<n> )
 : LINK ( ^n -- ^nullable<n> ) >LINK ;
 : IDENT ( ^n -- ^n ) 1 cells + ;
 : OBJECT ( ^n -- ^^u8 ) 2 ptr-field ;
+\ Font nodes use the otherwise image-only cells for their immutable
+\ design-unit font and its units-per-em and glyph count.
+: GEOMETRY ( ^n -- ^^u8 ) 3 ptr-field ;
+: UPEM ( ^n -- ^n ) 4 cells + ;
+: GLYPHS ( ^n -- ^n ) 5 cells + ;
 : BX ( ^n -- ^n ) 3 cells + ;
 : BY ( ^n -- ^n ) 4 cells + ;
 : BW ( ^n -- ^n ) 5 cells + ;
@@ -196,11 +209,15 @@ CAST: >LINK ( ^n -- ^nullable<n> )
 : KEEP-FONT ( ^u8 -- font )
    {: face:^ :}
    LOCK [: NEXT-ID ;] [: UNLOCK ;] finally {: ident:n :}
+   face FACE-UPEM {: units:n :} units 0 <= if E-OPEN throw then
+   face FONT-CREATE dup GEOMETRY-CELL ! E-OPEN MADE {: geometry:^ :}
+   geometry units units FONT-SCALE
    face NEW-NODE {: node:^ :}
+   geometry node GEOMETRY ! units node UPEM ! face FACE-GLYPHS node GLYPHS !
    ident node IDENT !
    LOCK
    FONTS @ node LINK ! node NULLABLE:SOME FONTS !
-   UNLOCK ident >FONT ;
+   UNLOCK NULLABLE:NONE GEOMETRY-CELL ! ident >FONT ;
 : KEEP-IMAGE ( ^u8 r r r r -- image )
    {: blob:^ x:r y:r w:r h:r :}
    LOCK [: NEXT-ID ;] [: UNLOCK ;] finally {: ident:n :}
@@ -228,8 +245,41 @@ CAST: >LINK ( ^n -- ^nullable<n> )
 : KEEP-OPEN ( ^u8 -- font )
    KEEP-FONT
    NULLABLE:NONE OPEN-CELL ! ;
-: RELEASE-OPEN ( -- ) OPEN-CELL [: FACE-DESTROY ;] RELEASE-CELL ;
+: RELEASE-OPEN ( -- )
+   GEOMETRY-CELL [: FONT-DESTROY ;] RELEASE-CELL OPEN-CELL [: FACE-DESTROY ;] RELEASE-CELL ;
 
+: METRIC-REF ( font -- ^u8 n n )
+   FONT-NODE {: node:^ :}
+   node GEOMETRY @ FONT-REFERENCE node UPEM @ node GLYPHS @ ;
+: GEOMETRY-REF ( font -- ^u8 n n )
+   LOCK [: METRIC-REF ;] [: UNLOCK ;] finally ;
+: NOMINAL ( ^u8 n -- n bool )
+   {: f:^ scalar:n :} f scalar GLYPH-BOX GLYPH-BOX-RAW SPAN:$ STR:DATA NOMINAL-GLYPH 0<>
+   if GLYPH-BOX GLYPH-BOX-RAW SPAN:$ STR:DATA LE:U32@ true else 0 false then ;
+: EXTENT ( ^u8 n n -- n n n n n bool )
+   {: f:^ glyph:n units:n :}
+   GLYPH-BOX GLYPH-BOX-RAW SPAN:$ STR:DATA {: box:^ :}
+   f glyph box GLYPH-EXTENTS 0= if 0 0 0 0 units false exit then
+   box LE:S32@ {: x:n :} box 4 + LE:S32@ {: y:n :}
+   box 8 + LE:S32@ x + {: x2:n :} box 12 + LE:S32@ y + {: y2:n :}
+   x x2 min y y2 min x x2 max y y2 max units true ;
+public
+\ Direct Unicode cmap lookup, not shaping or a guessed PDF code mapping.
+: GLYPH-ID ( font n -- n bool )
+   {: handle:font scalar:n :}
+   scalar 0< scalar $10FFFF > or if 0 false exit then
+   handle GEOMETRY-REF 2drop {: geometry:^ :}
+   [: geometry scalar NOMINAL ;] [: geometry FONT-DESTROY ;] finally ;
+\ Exact native glyph extents, y increasing upwards, design-unit coordinates
+\ and units per em. One immutable native font per open face; no shaping.
+: GLYPH-BOUNDS ( font n -- n n n n n bool )
+   {: handle:font glyph:n :}
+   handle GEOMETRY-REF {: geometry:^ units:n count:n :}
+   glyph 0< glyph count >= or if
+      geometry FONT-DESTROY 0 0 0 0 units false exit
+   then
+   [: geometry glyph units EXTENT ;] [: geometry FONT-DESTROY ;] finally ;
+private
 : EM-CHECK ( n -- n )
    dup 0 <= if E-TEXT throw then
    dup $1FFFFFF > if E-TEXT throw then ;
@@ -548,7 +598,7 @@ public
 : CLOSE ( font -- )
    LOCK [: FONT-NODE dup FONTS REMOVE ;] [: UNLOCK ;] finally
       {: node:^ :}
-   node OBJECT @ FACE-DESTROY node DROP-NODE ;
+   node GEOMETRY @ FONT-DESTROY node OBJECT @ FACE-DESTROY node DROP-NODE ;
 \ Draws a text as one line. It may mix left-to-right scripts: each run of one
 \ script is shaped by its own rules and the pen carries on from run to run. The
 \ em size is 1..$1FFFFFF, else E-TEXT; the scale uses 26.6 coordinates.
