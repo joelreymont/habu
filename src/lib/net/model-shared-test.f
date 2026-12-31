@@ -1,9 +1,10 @@
 \ model-shared-test.f - the one copy MODEL's open calls hold of each text they
 \ share: a property of tasks that take and give back drawn texts at once, the
-\ setters and CLOSE that hold and release one, the chunk a chat reads its reply
-\ through, and, on Linux, the memory of calls that wait for a reply. It takes
-\ MODEL's private words with EXPORT. A peer task reads each request whole and
-\ answers the one chat, and none of the waiting calls.
+\ setters and CLOSE that hold and release one, the journal input a discarded
+\ request gives back, the chunk a chat reads its reply through, and, on Linux,
+\ the memory of calls that wait for a reply. It takes MODEL's private words with
+\ EXPORT. A peer task reads each request whole and answers the one chat, and
+\ none of the waiting calls.
 \ Run: bin/hb --load src/lib/net/model-shared-test.f
 require src/lib/adt/option.f
 require src/lib/adt/result.f
@@ -36,6 +37,7 @@ EXPORT MODEL:N>SHARED
 EXPORT MODEL:SHARED>N
 EXPORT MODEL:SHARED-MAP
 EXPORT MODEL:SHARED-USES
+EXPORT MODEL:REQUEST-JOURNAL
 EXPORT MODEL:REQUEST-SYSTEM
 EXPORT MODEL:REQUEST
 EXPORT MODEL:SHARED$
@@ -403,8 +405,8 @@ TYPED-VARIABLE URL-TEXT ^VEC:vector<u8>
 : MISSES ( n str ^VEC:vector<u8> -- bool ) drop 2drop false ;
 : NO-PUT ( n str str -- ) 2drop drop ;
 
-\ A chat with OWN-LEN bytes of its own, sent on the call.
-: ASK ( n ^call -- )
+\ Builds on the call a chat with OWN-LEN bytes of its own.
+: BUILD ( n ^call -- )
    {: k:n c :}
    s" test-generation" c GENERATION-MODEL!
    URL-TEXT @ VEC:BYTES c BASE-URL!
@@ -418,8 +420,30 @@ TYPED-VARIABLE URL-TEXT ^VEC:vector<u8>
    [char] A k 26 / + >U8 own 0 VEC:AT c!
    [char] A k 26 mod + >U8 own 1 VEC:AT c!
    own VEC:BYTES c TEXT+
-   own VEC:DELETE
-   c START ;
+   own VEC:DELETE ;
+
+\ Sends the chat BUILD builds.
+: ASK ( n ^call -- )
+   {: k:n c :}
+   k c BUILD  c START ;
+
+\ ---- the journal input of a request no one sends ----
+
+: JOURNAL-HELD? ( ^call -- bool )
+   REQUEST REQUEST-JOURNAL MODEL-ALLOCATION:BASE @ MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
+
+: TEST-JOURNAL ( -- )
+   NEW-CALL {: c :}
+   0 c BUILD  c JOURNAL-INPUT$ drop
+   s" a finished request holds its journal input" T-LABEL
+   c JOURNAL-HELD? TTRUE
+   c PARTS-RESET
+   s" a discarded request gives its journal input back" T-LABEL
+   c JOURNAL-HELD? 0= TTRUE
+   c DROP-CALL ;
 
 \ ---- the chunk a chat reads its reply through ----
 
@@ -539,6 +563,8 @@ TYPED-VARIABLE CONNS ^VEC:vector<TCP4:connection>
    TOLD-LEN PROSE TOLD !
    HEAP:ALLOCATOR VEC:NEW-BYTES URL-TEXT !
    HEAP:ALLOCATOR VEC:NEW-BYTES REPLY-TEXT !
+   s" http://127.0.0.1:1/v1" URL-TEXT @ VEC:APPEND
+   TEST-JOURNAL
    TEST-CHUNK
    HB-TARGET-LINUX? if TEST-WAITING then
    TOLD @ VEC:DELETE  URL-TEXT @ VEC:DELETE  REPLY-TEXT @ VEC:DELETE

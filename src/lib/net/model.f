@@ -1252,14 +1252,14 @@ SHARED-LOCK TASK:FACILITY-INIT
    ;MATCH
    c IDLE! ;
 
-\ Drops the request JOURNAL-INPUT$ finished, leaving no input, and answers
-\ whether there was one; JOURNAL-INPUT$ names the words that discard it.
+\ Drops the request JOURNAL-INPUT$ finished, if any, and the journal input, and
+\ answers whether there was one; JOURNAL-INPUT$ names the words that discard it.
 : UNPREPARE ( ^call -- bool )
    {: c :}
    c TAKE-PREPARED dup if
       construct input-state none c MODEL-CALL:CHAT-INPUT !
-   then ;
-
+   then
+   c REQUEST JOURNAL-DROP ;
 
 : PUT$ ( ^u8 str -- ^u8 ) {: at:^ s:str :} s STR:DATA at s STR:LEN BYTE-COPY  at s STR:LEN + ;
 
@@ -7800,19 +7800,19 @@ public
 
 \ Finishes the chat request built since PARTS-RESET as CHAT does before its
 \ journal lookup and answers the journal input a journal's get and put receive
-\ for it, valid until the next JOURNAL-INPUT$, CHAT, START, COUNT-INPUT, COMPACT,
-\ EMBED, START-EMBED or CLOSE. The pending purpose selects the model and effort
-\ as at CHAT, so PURPOSE! comes first. A second call answers the same input.
-\ The next CHAT or START sends that request, or REPLAY restores a saved reply
-\ for it. Until then a call that changes the chat request (PARTS-RESET, TEXT+,
-\ CACHE-TEXT+, IMAGE+, ITEM+, PURPOSE!, PURPOSE-MODEL! and the generation
-\ model, base URL, system, schema, web search, tools, effort, service tier,
-\ cache key, cache mode, output limit and compaction threshold setters) or
-\ EMBED or START-EMBED discards it, and it is built again from PARTS-RESET.
-\ Once CHAT, START or REPLAY takes it, one that faults leaves it finished and
-\ only PARTS-RESET discards it:
-\ PURPOSE! then JOURNAL-INPUT$, CHAT or START answer or send it again under
-\ the settings then in force, the same input when none changed.
+\ for it, valid until a call below discards the request, or the next
+\ JOURNAL-INPUT$, CHAT, START, COUNT-INPUT, COMPACT or CLOSE. The pending
+\ purpose selects the model and effort as at CHAT, so PURPOSE! comes first.
+\ A second call answers the same input. The next CHAT or START sends that
+\ request, or REPLAY restores a saved reply for it. Until then a call that
+\ changes the chat request (PARTS-RESET, TEXT+, CACHE-TEXT+, IMAGE+, ITEM+,
+\ PURPOSE!, PURPOSE-MODEL! and the generation model, base URL, system, schema,
+\ web search, tools, effort, service tier, cache key, cache mode, output limit
+\ and compaction threshold setters) or EMBED or START-EMBED discards it, and it
+\ is built again from PARTS-RESET. Once CHAT, START or REPLAY takes it, one
+\ that faults leaves it finished and only PARTS-RESET discards it: PURPOSE!
+\ then JOURNAL-INPUT$, CHAT or START answer or send it again under the
+\ settings then in force, the same input when none changed.
 : JOURNAL-INPUT$ ( ^call -- str )
    {: c :}
    c REQUIRE-OPEN
