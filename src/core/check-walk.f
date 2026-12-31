@@ -1887,8 +1887,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
 \ throws and none is assumed; WALK-NONE again once both rejected, so its rejection renders;
 \ DONE publishes the last walk.
 \ The assumption only takes throw edges away, which leaves cells fresh, inputs kept and
-\ proofs whole. A join of a cell left fresh so with one another `catch` left stale is
-\ E-STALE-READ, which WALK-ALL need not raise.
+\ proofs whole.
 : CHECK   \ ( a u -- -1=certified | 0=rejected | 1=uncheckable | 2=deferred )
    {: s:str :}
    WALK-MARK {: ix:n cw:n bw:n pu:n rn:n cb:n done:n :}

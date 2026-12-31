@@ -3339,9 +3339,10 @@ sections above.
   that exact value in place. Other cells become `stale<t>`;
   `E-STALE-READ` (`keep_value_before_catch`) rejects `@`, `c@`, arithmetic,
   typed locals, a declared output and other typed reads. A stale value may be
-  moved, dropped (unless linear), or bound to an untyped local. An open row
-  in the caught window, one the body can reach through a declared row or a
-  window cell typed over it, is stale like a fixed cell outside the evidence:
+  moved, dropped (unless linear), or bound to an untyped local. A cell stale
+  on either path into a join is stale after it: the join reads nothing. An
+  open row in the caught window, one the body can reach through a declared row
+  or a window cell typed over it, is stale like a fixed cell outside the evidence:
   every cell in it and its tail (`stale<A>`), on the data and the return
   stack. It may be moved whole; a declared output row, a typed read or a
   drop of a cell from it is rejected. So a helper that catches its quotation

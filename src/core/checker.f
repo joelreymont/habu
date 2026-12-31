@@ -3557,6 +3557,7 @@ private
 
 SCRATCH{
 variable JOIN-FACTS
+variable JOIN-MAY       \ whether an input of the join tried may never return (MAY-LEFT?)
 }SCRATCH
 
 : STALE-NEW ( n n -- n ) {: inner:n catch:n :}
@@ -9903,13 +9904,14 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    th T-WIDTH {: w:n :}
    w 1 >  th HIDDEN-SLOT@ w 1 - =  and ;
 : MOVE-VAR-BIND ( n n n -- ) {: rh:n rv:n mask:n :}
-   rh P>TYPE T-RES MK-LOGICAL  rv P>TYPE T-RES PAY  mask TV-BIND ;
+   rh P>TYPE T-UNSTALE MK-LOGICAL  rv P>TYPE T-UNSTALE PAY  mask TV-BIND ;
 
-\ A move var facing a group MOVE-VAR-AT? accepts takes it, provided (mask 0).
+\ A move var facing a group MOVE-VAR-AT? accepts takes it, provided (mask 0). Either
+\ may be stale: a join reads no cell.
 : MOVE-VAR-MEET ( n n -- )
    R-RES swap R-RES swap
    BEGIN over TAG S-PUSH =  over TAG S-PUSH =  and WHILE
-      over P>TYPE T-RES  over P>TYPE T-RES
+      over P>TYPE T-UNSTALE  over P>TYPE T-UNSTALE
       2dup MOVE-VAR-AT? IF 2drop 2dup 0 MOVE-VAR-BIND ELSE
          swap MOVE-VAR-AT? IF 2dup swap 0 MOVE-VAR-BIND THEN THEN
       swap VALUE-REST 0= IF 2drop EXIT THEN R-RES
@@ -10034,9 +10036,17 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    ac bc INT-BELOW?  bc ac INT-BELOW? and IF ac bc min MK-CON EXIT THEN
    ac bc 0 INT-JOIN dup 0<> IF MK-CON THEN ;
 
-\ CELL-COPIES, each copy keeping a number's fact as LIT-MEET does.
+\ CELL-COPIES, each copy keeping a number's fact as LIT-MEET does. A cell either path
+\ holds stale joins stale over the join of what both hold: a join reads no cell. With an
+\ input that may never return it does not fit, for the other path may still hold it fresh.
 : CELL-MEETS ( n n -- n n ) {: a:n b:n :}
-   a T-RES b T-RES <> IF a b JOIN-INTEGER dup 0<> IF dup EXIT THEN drop THEN
+   a T-RES b T-RES {: x:n y:n :}
+   x y <> IF
+      x TAG T-STALE =  y TAG T-STALE =  or  JOIN-MAY @ 0= and IF
+         a T-UNSTALE b T-UNSTALE RECURSE  MK-STALE swap MK-STALE swap EXIT
+      THEN
+      a b JOIN-INTEGER dup 0<> IF dup EXIT THEN drop
+   THEN
    a b CELL-COPIES {: at:n bt:n :}
    at b LIT-MEET  bt a LIT-MEET ;
 
@@ -10086,8 +10096,8 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    an P>PROOF CP-NUM?  bn P>PROOF CP-NUM? or 0= IF 0 EXIT THEN
    an NUM-SIDE bn NUM-SIDE NUM-JOIN ;
 
-\ A logical cell meeting its group joins as its W fields merged with the group's,
-\ so the row holds the group; differing facts join by QUOT-JOIN, NUM-MEET or none.
+\ A logical cell meeting its group, stale or not, joins as its W fields merged with the
+\ group's, so the row holds the group; differing facts join by QUOT-JOIN, NUM-MEET or none.
 : ROW-JOIN-PREP ( n n -- n n )
    {: a:n b:n :}
    a R-RES {: an:n :}  b R-RES {: bn:n :}
@@ -10095,8 +10105,8 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
       an bn JOIN-TAIL swap ROW-NO-PROOF swap ROW-NO-PROOF EXIT
    THEN
    an P>TYPE T-RES {: ta:n :}  bn P>TYPE T-RES {: tb:n :}
-   tb ta LOGHID-JOIN? IF an an P>REST CELL-FIELDS bn RECURSE EXIT THEN
-   ta tb LOGHID-JOIN? IF an bn bn P>REST CELL-FIELDS RECURSE EXIT THEN
+   tb ta T-UNSTALE LOGHID-JOIN? IF an an P>REST CELL-FIELDS bn RECURSE EXIT THEN
+   ta tb T-UNSTALE LOGHID-JOIN? IF an bn bn P>REST CELL-FIELDS RECURSE EXIT THEN
    an P>REST bn P>REST RECURSE {: ar:n br:n :}
    an P>PROOF bn P>PROOF CP-SAME? IF
       an JOIN-FACTS @ P-VIEW-TYPE  bn JOIN-FACTS @ P-VIEW-TYPE  CELL-MEETS {: at:n bt:n :}
@@ -10497,7 +10507,7 @@ TABLE-BASE DEAD-STK   variable DEAD-STK-CAP   variable DEAD-STK-N
    -1 OK ! 0 UNCK ! 0 CATCH-PF-N ! 0 CATCH-N ! 0 FACTS ! 0 XFACT ! 0 USP !
    0 LAYOUT-XPORT !
    0 COPY-MODE !  0 COPY-BASE !  0 PAIR-BASE !  0 BIND-TO !
-   TRAIL-RESET   FLOWS-RESET   0 UTRY-N !   0 TRIAL-DEPTH !   LIN-TAINT-RESET
+   TRAIL-RESET   FLOWS-RESET   0 UTRY-N !   0 TRIAL-DEPTH !   0 JOIN-MAY !   LIN-TAINT-RESET
    FRESH MK-ROW dup BROW ! DCUR !
    FRESH MK-ROW dup RBROW ! RCUR ! ;
 
@@ -31907,7 +31917,9 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
    PATH-DEAD?  other PATH-DEAD = or IF RES-FALSE EXIT THEN
    PATH-MAY?  other PATH-MAY = or 0= IF RES-FALSE EXIT THEN
    OK @ 0= IF RES-FALSE EXIT THEN
-   [: rows execute  OK @ 0 <> ;] RES-FALSE TRIAL? 0= ;
+   -1 JOIN-MAY !
+   [: rows execute  OK @ 0 <> ;] RES-FALSE TRIAL?
+   0 JOIN-MAY !  0= ;
 
 \ That join: answers OTHER as it takes it and sets PATH so.
 : MAY-JOIN ( [ -- ] n -- n ) {: rows other:n :}

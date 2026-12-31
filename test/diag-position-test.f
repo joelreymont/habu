@@ -4042,6 +4042,66 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" catch-left-mismatch.f" FIXTURE!
    4 s" E-MISMATCH" s" catch" s" :6:27" 6 27 210 215 REJECTED-BOTH ;
 
+\ NK's catch leaves its cell stale; the other path into V's join keeps it.
+: STALE-JOIN-LINES ( -- )
+   SB-RESET
+   s" : NK ( n -- n ) drop 5 9 = if 5 throw then 7 ;" SB-APPEND LF+ ;
+
+: TEST-STALE-JOIN ( -- )
+   s" a stale cell joined with one the other path keeps, then dropped" T-LABEL
+   STALE-JOIN-LINES
+   s" : V ( n bool -- ) if [: NK ;] catch drop then drop ;" SB-APPEND LF+
+   s" stale-join-if.f" FIXTURE!
+   ACCEPTED-ALL
+   s" the same with the arms swapped" T-LABEL
+   STALE-JOIN-LINES
+   s" : V ( n bool -- ) if else [: NK ;] catch drop then drop ;" SB-APPEND LF+
+   s" stale-join-else.f" FIXTURE!
+   ACCEPTED-ALL
+   s" a read after the join is rejected at the read" T-LABEL
+   STALE-JOIN-LINES
+   s" : V ( n bool -- n ) if [: NK ;] catch drop else then 1 + ;" SB-APPEND LF+
+   s" stale-join-read.f" FIXTURE!
+   s" E-STALE-READ" s" :2:56" 70 LOADED-AT
+   s" the same with the arms swapped" T-LABEL
+   STALE-JOIN-LINES
+   s" : V ( n bool -- n ) if else [: NK ;] catch drop then 1 + ;" SB-APPEND LF+
+   s" stale-join-read-if.f" FIXTURE!
+   s" E-STALE-READ" s" :2:56" 70 LOADED-AT
+   s" a recursive word's stale read is named, not its join" T-LABEL
+   STALE-JOIN-LINES
+   s" : Q8 ( n -- n ) dup 0= if [: NK ;] catch drop else [: recurse ;] catch drop then drop 5 dup 7 = if 9 throw then [: recurse ;] catch drop 1 + ;" SB-APPEND LF+
+   s" stale-join-recurse.f" FIXTURE!
+   s" E-STALE-READ" s" :2:140" 70 LOADED-AT ;
+
+\ An undeclared V, one of whose arms FIRST and SECOND catches over the inputs the other gives
+\ their types; DROPS drops them.
+: STALE-INFER ( str str str str -- ) {: first:str second:str drops:str name:str :}
+   SB-RESET
+   s" require src/lib/adt/option.f" SB-APPEND LF+
+   s" : RS ( str -- str ) dup type ;" SB-APPEND LF+
+   s" : RO ( option<n> -- option<n> ) ;" SB-APPEND LF+
+   s" : RP ( ^n -- ^n ) ;" SB-APPEND LF+
+   s" variable HELD" SB-APPEND LF+
+   s" : V {: b:bool :} b if " SB-APPEND  first SB-APPEND  s"  else " SB-APPEND
+   second SB-APPEND  s"  then " SB-APPEND  drops SB-APPEND  s"  ;" SB-APPEND LF+
+   name FIXTURE!
+   ACCEPTED-ALL ;
+
+: STALE-INFER-BOTH ( str str str str -- ) {: caught:str typed:str drops:str name:str :}
+   caught typed drops name STALE-INFER
+   typed caught drops name STALE-INFER ;
+
+: TEST-STALE-JOIN-INFER ( -- )
+   s" a stale input joined with a string, in either order" T-LABEL
+   s\" [: drop s\" x\" 9 throw ;] catch drop" s" RS" s" drop" s" stale-join-str.f" STALE-INFER-BOTH
+   s" the same of an option" T-LABEL
+   s" [: drop 5 OPTION:SOME 9 throw ;] catch drop" s" RO" s" drop" s" stale-join-option.f" STALE-INFER-BOTH
+   s" the same of a pointer" T-LABEL
+   s" [: drop HELD 9 throw ;] catch drop" s" RP" s" drop" s" stale-join-ptr.f" STALE-INFER-BOTH
+   s" two stale inputs joined with two strings" T-LABEL
+   s" [: swap 9 throw ;] catch drop" s\" 2drop s\" x\" s\" y\"" s" 2drop" s" stale-join-two.f" STALE-INFER-BOTH ;
+
 \ MADE is made while the file loads, so the check cannot tell whether LATE
 \ returns: the load judges the token after a call of LATE, or of a word that
 \ only calls it, a join where an arm ending in that call leaves other rows, an
@@ -7215,6 +7275,8 @@ HB-TARGET-LINUX? 0= [if]
    TEST-RENDER-PATH
    TEST-VAR-QUOT
    TEST-CATCH-LEFT
+   TEST-STALE-JOIN
+   TEST-STALE-JOIN-INFER
    TEST-MAYDIE-LEFT
    TEST-ZERO-LEFT
    TEST-ZERO-UNSETTLED
