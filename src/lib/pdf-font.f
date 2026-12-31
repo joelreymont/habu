@@ -14,6 +14,7 @@ require src/lib/encoding.f
 require src/lib/encoding/data.f
 require src/lib/utf8-scalar.f
 require src/lib/sort.f
+require src/lib/font.f
 
 package PDF-FONT
 private
@@ -40,6 +41,10 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD ready bool
    FIELD composite bool
    FIELD cid-widths ^VEC:vector<^width-range>
+   FIELD font-file str
+   FIELD cid-map str
+   FIELD gids str
+   FIELD native option<FONT:font>
 ;STRUCTURE
 public
 STRUCTURE fonts OPAQUE DERIVE addr
@@ -61,7 +66,8 @@ private
    faces VEC:COUNT 0 ?do faces i VEC:AT @ {: old:^ :} old FACE-SCOPE @ scope STR:= old FACE-NAME @ name PDF:NAME= and if PDF:E-SYNTAX throw then loop
    f FONTS-OWNER @ ARENA:ALLOCATOR [type] face ALLOC:NEW {: p:^ :}
    name p FACE-NAME ! scope p FACE-SCOPE ! value p FACE-VALUE ! false p FACE-READY ! NULL-PTR p FACE-UNICODE !
-   NULL-PTR p FACE-WIDTHS ! p faces VEC:PUSH ! ;
+   NULL-PTR p FACE-WIDTHS ! s" " p FACE-FONT-FILE ! s" " p FACE-CID-MAP !
+   s" " p FACE-GIDS ! OPTION:NONE p FACE-NATIVE ! p faces VEC:PUSH ! ;
  : ENSURE ( str ^fonts -- )
    {: scope:str f:^ :}
    f FONTS-SCOPES @ {: scopes:^ :}
@@ -158,7 +164,12 @@ private
    f CURSOR PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then
    child s" /Subtype" f LOOK {: subtype:str :}
    subtype s" /CIDFontType0" PDF:NAME= subtype s" /CIDFontType2" PDF:NAME= or 0= if PDF:E-STREAM-FORM throw then
-   child p f CID-WIDTHS child p f METRICS! true p FACE-COMPOSITE ! ;
+   child p f CID-WIDTHS child p f METRICS! true p FACE-COMPOSITE !
+   subtype s" /CIDFontType2" PDF:NAME= if
+      child s" /FontDescriptor" f LOOK {: descriptor:str :}
+      descriptor STR:LEN 0<> if descriptor s" /FontFile2" f LOOK p FACE-FONT-FILE ! then
+      child s" /CIDToGIDMap" f LOOK p FACE-CID-MAP !
+   then ;
 : CID-WIDTH ( ^face n -- r )
    {: p:^ code:n :} p FACE-CID-WIDTHS @ {: v:^ :}
    0 v VEC:COUNT begin 2dup < while {: lo:n hi:n :}
@@ -205,6 +216,64 @@ public
 : METRICS ( ^fonts n -- str r r bool )
    FONT-AT {: p:^ :} p FACE-READY @ 0= if PDF:E-REFERENCE throw then
    p FACE-BASE-NAME @ p FACE-ASCENT @ p FACE-DESCENT @ p FACE-METRICS @ ;
+private
+: GIDS+ ( str ^VEC:vector<u8> -- )
+   {: raw:str out:^ :}
+   raw STR:LEN out VEC:COUNT + 131072 > if PDF:E-SYNTAX throw then
+   raw out VEC:APPEND ;
+: GID-MAP ( ^face ^fonts ^ARENA:arena -- )
+   {: p:^ f:^ tmp:^ :}
+   p FACE-CID-MAP @ {: mapping:str :}
+   mapping STR:LEN 0= mapping s" /Identity" PDF:NAME= or if exit then
+   tmp ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
+   f FONTS-INDEX @ mapping f CURSOR PDF:REF-OF
+   [: bytes GIDS+ ;] PDF:STREAM-EACH drop
+   bytes VEC:COUNT dup 0= swap 2 mod 0<> or if PDF:E-SYNTAX throw then
+   bytes VEC:BYTES f FONTS-OWNER @ ARENA:COPY p FACE-GIDS ! ;
+: OPEN-GEOMETRY ( ^face ^fonts ^ARENA:arena -- FONT:font )
+   {: p:^ f:^ tmp:^ :}
+   p f tmp GID-MAP
+   tmp ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
+   f FONTS-INDEX @ p FACE-FONT-FILE @ f CURSOR PDF:REF-OF
+   [: bytes VEC:APPEND ;] PDF:STREAM-EACH drop
+   bytes VEC:BYTES 0 FONT:OPEN ;
+: GEOMETRY ( ^face ^fonts -- option<FONT:font> )
+   {: p:^ f:^ :}
+   p FACE-NATIVE @ MATCH option
+      some OF OPTION:SOME exit ENDOF none OF ENDOF ;MATCH
+   p FACE-FONT-FILE @ STR:LEN 0= if OPTION:NONE exit then
+   ARENA:NEW {: tmp:^ :}
+   [: p f tmp OPEN-GEOMETRY ;] [: tmp ARENA:RELEASE ;] finally
+   OPTION:SOME dup p FACE-NATIVE ! ;
+: GID ( ^face n -- n bool )
+   {: p:^ code:n :}
+   code 0< code 65535 > or if 0 false exit then
+   p FACE-GIDS @ {: mapping:str :}
+   mapping STR:LEN 0= if code true exit then
+   code 2 * {: i:n :}
+   i 2 + mapping STR:LEN > if 0 false exit then
+   mapping STR:DATA i + dup c@ 8 lshift swap 1+ c@ or true ;
+public
+\ Exact design-unit glyph bounds when an embedded horizontal CIDFontType2
+\ supplies the glyph. The source CID selects the GID, never ToUnicode.
+: GLYPH-BOUNDS ( ^fonts n n -- n n n n n bool )
+   {: f:^ id:n code:n :} f id FONT-AT {: p:^ :}
+   p FACE-READY @ 0= if PDF:E-REFERENCE throw then
+   p f GEOMETRY MATCH option
+      none OF 0 0 0 0 0 false ENDOF
+      some OF {: native:FONT:font :}
+         p code GID if native swap FONT:GLYPH-BOUNDS else drop 0 0 0 0 0 false then
+      ENDOF
+   ;MATCH ;
+\ Release native face handles before releasing the owning page arena.
+: CLOSE ( ^fonts -- )
+   {: f:^ :}
+   f FONTS-FACES @ VEC:COUNT 0 ?do f i FONT-AT {: p:^ :}
+      p FACE-NATIVE @ MATCH option
+         none OF ENDOF
+         some OF OPTION:NONE p FACE-NATIVE ! FONT:CLOSE ENDOF
+      ;MATCH
+   loop ;
 private
 : WIDTH ( ^face n -- r )
    {: p:^ code:n :} p FACE-COMPOSITE @ if p code CID-WIDTH exit then

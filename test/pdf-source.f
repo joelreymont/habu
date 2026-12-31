@@ -16,6 +16,8 @@ require src/lib/zlib.f
 require src/lib/span.f
 require src/lib/fmt.f
 require src/lib/utf8-scalar.f
+require src/lib/font.f
+require src/lib/fs.f
 
 package PDF-TEST
 TYPED-VARIABLE CONFIG PROP:config
@@ -816,6 +818,51 @@ EXPORT PDF-TEXT:PAGE-IN
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
    ix [: ix swap a out composite METRIC-PAGE ;] PDF:PAGES-EACH 1 = out VEC:BYTES s" A" STR:= and ;
 : METRIC-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a METRIC-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+TYPED-VARIABLE GEOMETRY-FONT FONT:font
+TYPED-VARIABLE GEOMETRY-BYTES str
+: SAME-BOX? ( ^PDF-FONT:fonts n n n -- bool )
+   {: f:^ id:n code:n gid:n :}
+   GEOMETRY-FONT @ gid FONT:GLYPH-BOUNDS {: x:n y:n x1:n y1:n units:n found:bool :}
+   f id code PDF-FONT:GLYPH-BOUNDS {: a:n b:n c:n d:n em:n here:bool :}
+   found here and x a = and y b = and x1 c = and y1 d = and units em = and ;
+: GEOMETRY-CHECK ( ^PDF-FONT:fonts ^PDF:page n n n -- )
+   {: f:^ page:^ code:n gid:n mode:n :}
+   s" /F1" page PDF-PAGE:RESOURCES @ f PDF-FONT:RESOLVE {: id:n :}
+   f id code gid SAME-BOX? 0= if PDF:E-SYNTAX throw then
+   f id code gid SAME-BOX? 0= if PDF:E-SYNTAX throw then
+   mode 2 >= if f id code 1+ PDF-FONT:GLYPH-BOUNDS
+      if PDF:E-SYNTAX throw then 2drop 2drop drop then ;
+: GEOMETRY-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n n n -- )
+   {: ix:^ page:^ a:^ code:n gid:n mode:n :}
+   ix page a PDF-FONT:OPEN {: f:^ :}
+   [: f page code gid mode GEOMETRY-CHECK ;] [: f PDF-FONT:CLOSE ;] finally ;
+: GEOMETRY-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   GEOMETRY-FONT @ 0 1 PROP:BETWEEN 0<> if 65 else 106 then FONT:GLYPH-ID
+   0= if drop false exit then {: gid:n :}
+   0 3 PROP:BETWEEN {: mode:n :}
+   mode 2 >= if 1 32 PROP:BETWEEN else gid then {: code:n :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: map:^ :}
+   mode 2 >= if
+      code 1+ 2 * 0 ?do 0 map VEC:PUSH c! loop
+      gid 8 rshift >U8 map code 2 * VEC:AT c! gid 255 and >U8 map code 2 * 1+ VEC:AT c!
+   then
+   GEOMETRY-BYTES @ map VEC:BYTES mode a PDF-FIXTURE:CID-GEOMETRY-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a code gid mode GEOMETRY-PAGE ;] PDF:PAGES-EACH 1 = ;
+: GEOMETRY-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a GEOMETRY-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+: GEOMETRY-PROPERTIES ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
+   HB-TARGET-MACOS? if s" /System/Library/Fonts/Supplemental/Arial.ttf"
+   else s" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" dup FS:FILE? 0= if
+      drop s" /usr/share/fonts/TTF/DejaVuSans.ttf" then then
+   bytes FS:READ-FILE+ TTRUE
+   bytes VEC:BYTES GEOMETRY-BYTES !
+   GEOMETRY-BYTES @ 0 FONT:OPEN GEOMETRY-FONT !
+   [: 24 CONFIG PROP-CONFIG:COUNT ! CONFIG [: GEOMETRY-GENERATE? ;] PROP:CHECK TTRUE ;]
+   [: GEOMETRY-FONT @ FONT:CLOSE ;] finally ;
+: GEOMETRY-TESTS ( -- ) ARENA:NEW {: a:^ :} [: a GEOMETRY-PROPERTIES ;] [: a ARENA:RELEASE ;] finally ;
+
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -845,6 +892,6 @@ EXPORT PDF-TEXT:PAGE-IN
    CONFIG [: CID-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: FORM-GENERATE? ;] PROP:CHECK TTRUE FORM-CYCLE? TTRUE
    CONFIG [: PAINT-GENERATE? ;] PROP:CHECK TTRUE FORM-PAINT? TTRUE PAINT-LIFETIME? TTRUE
-   CONFIG [: METRIC-GENERATE? ;] PROP:CHECK TTRUE T-REPORT ;
+   CONFIG [: METRIC-GENERATE? ;] PROP:CHECK TTRUE GEOMETRY-TESTS T-REPORT ;
 RUN
 ;package
