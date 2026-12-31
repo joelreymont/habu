@@ -1,6 +1,6 @@
-\ response.f - PAGE, COUNT-OPTION$, V2?, RECORD, COPY-ENTITY, WIRE-ENTITY,
-\ EACH-WIRED, EACH-MISSING, CALL-ARGS, CALL-BODY, EACH-EXPANDED, COPY-KEY,
-\ DATE-TIME>MS, MS>DATE-TIME, OTHER-VALUE?, part, BATCH-BODY,
+\ response.f - PAGE, EACH-RECORD, COUNT-OPTION$, V2?, RECORD, COPY-ENTITY,
+\ WIRE-ENTITY, EACH-WIRED, EACH-MISSING, CALL-ARGS, CALL-BODY, EACH-EXPANDED,
+\ COPY-KEY, DATE-TIME>MS, MS>DATE-TIME, OTHER-VALUE?, part, BATCH-BODY,
 \ EACH-BATCH-PART, PART-HEADER and EACH-BATCH-RESPONSE; part of package
 \ ODATA (src/lib/odata.f), which states the contract.
 \ COPY-ENTITY uses no recursion: JSON:WALK gives the record's events in text
@@ -76,6 +76,8 @@ require src/lib/json/value.f
 require src/lib/json/read.f
 require src/lib/json/write.f
 require src/lib/json/copy.f
+require src/lib/json/feed.f
+require src/lib/xml/scalar.f
 require src/lib/net/http-param.f
 
 package ODATA
@@ -1044,7 +1046,7 @@ private
    v JSON:OBJECT? 0= if v RECORD-REJECT then
    v body execute ;
 
-: EACH-RECORD ( JSON:value [ JSON:value -- ] -- )
+: EACH-OBJECT ( JSON:value [ JSON:value -- ] -- )
    {: v body :}
    v [: body ONE-RECORD ;] JSON:EACH ;
 
@@ -1070,7 +1072,7 @@ private
       some OF
          {: r :}
          r JSON:ARRAY? 0= if r RESULTS-REJECT then
-         r body EACH-RECORD
+         r body EACH-OBJECT
       ENDOF
    ;MATCH ;
 
@@ -1094,7 +1096,7 @@ private
 
 : EXPANDED-MANY ( JSON:value ^navigation [ JSON:value -- ] -- )
    {: v n:^ body :}
-   v JSON:ARRAY? if v body EACH-RECORD exit then
+   v JSON:ARRAY? if v body EACH-OBJECT exit then
    v JSON:OBJECT? n V2-NAV? and if v body EACH-RESULT exit then
    v n NAV-REJECT ;
 
@@ -2377,6 +2379,368 @@ public
    s ENTITY-SET-TYPE @ {: t:^ :}
    v JSON:OBJECT? 0= if v t NOT-RECORD then
    t [: v [: s body MISSING-EVENT ;] EACH-WALK ;] WITH-WIRE ;
+
+\ EACH-RECORD, a page read from a fill a piece at a time. JSON:FEED checks
+\ every byte, so the bytes kept or stepped over below are sound; PAGE reads
+\ the envelope, the page's text without its records, and JSON:PARSE each
+\ record, which rejects its repeated names.
+\
+\   stage     input                          output              next
+\   outside   bytes past a `[` or to the
+\             piece's end                    to the envelope     outside
+\             the records array's `[`        PAGE on what the
+\                                            envelope holds      between
+\   between   white space and commas                             between
+\             `]`, not taken                                     outside
+\             a value's first byte           to the record       nested, scalar
+\   nested    bytes to the close or closing
+\             quote that ends the value      to the record,
+\                                            which is given      between
+\             bytes to the piece's end       to the record       nested
+\   scalar    bytes before a blank, `,` or
+\             `]`                            to the record,
+\                                            which is given      between
+\             bytes to the piece's end       to the record       scalar
+\   any       a byte FEED rejects, the page's
+\             end but in `outside` past the
+\             body's close                   the throw           none
+\
+\ A byte FEED rejects past a nested record's first is rejected again by PARSE
+\ in the record; every other place is the page's, for which RESTATE adds the
+\ records' lines and bytes to one PAGE counts in the envelope.
+
+private
+
+ENUM stage DERIVE eq outside between nested scalar ;ENUM
+
+STRUCTURE intake DERIVE addr
+   FIELD model ^metadata
+   FIELD parser JSON:parser
+   FIELD stage stage
+   FIELD depth n       \ the envelope's open containers
+   FIELD opened bool   \ the records array's `[` was the last byte fed
+   FIELD piece ^VEC:vector<u8>
+   FIELD envelope ^VEC:vector<u8>
+   FIELD record ^VEC:vector<u8>
+   FIELD nesting n     \ the record's open containers
+   FIELD quoted bool   \ in a string of the record
+   FIELD escaped bool  \ on the byte after a backslash
+   FIELD gap n         \ the records' offset in the envelope, 0 before them
+   FIELD lines n       \ the line ends in the records left out
+   FIELD tail n        \ the bytes left out after the last of them
+;STRUCTURE
+
+10 constant LINE-FEED
+$4000 constant PIECE-BYTES
+
+: WHITE? ( n -- bool )
+   dup 32 = over 9 = or over LINE-FEED = or swap 13 = or ;
+
+\ The name leading to the records from the envelope's innermost object.
+: STEP$ ( ^intake -- str )
+   {: w:^ :}
+   w INTAKE-MODEL @ V2? 0= if s" value" exit then
+   w INTAKE-DEPTH @ 1 = if s" d" else s" results" then ;
+
+\ Whether an object may lead to the records: the body, and V2's `d`.
+: LEADS? ( ^intake -- bool )
+   {: w:^ :}
+   w INTAKE-DEPTH @  w INTAKE-MODEL @ V2? if 2 else 1 then < ;
+
+: LEAD-ON ( ^intake -- ) 1 swap INTAKE-DEPTH +! ;
+
+\ Follows the envelope down to an array the records may lie in; everything
+\ else is passed over.
+: ENVELOPE-TOKEN ( JSON:token ^intake -- bool )
+   {: t w:^ :}
+   t MATCH JSON:token
+      open-object OF w LEADS? dup if w LEAD-ON then ENDOF
+      open-array OF w LEAD-ON true w INTAKE-OPENED ! true ENDOF
+      name OF w STEP$ JSON:STRING= ENDOF
+      scalar OF drop false ENDOF
+      text OF 2drop false ENDOF
+      close OF -1 w INTAKE-DEPTH +! false ENDOF
+   ;MATCH ;
+
+: OUTSIDE? ( ^intake -- bool )
+   INTAKE-STAGE @ STAGE-OUTSIDE STAGE-EQ ;
+
+: PAGE-TOKEN ( JSON:token ^intake -- bool )
+   {: t w:^ :}
+   w OUTSIDE? if t w ENVELOPE-TOKEN else false then ;
+
+\ Checks the page's next bytes; the bool is true with its last.
+: FED ( ^intake str bool -- )
+   {: w:^ s:str last:bool :}
+   w INTAKE-PARSER s last [: w PAGE-TOKEN ;] JSON:FEED ;
+
+\ FED for bytes of a nested record, rejected in the record's text.
+: RECORD-FED ( ^intake str bool -- )
+   {: w:^ s:str last:bool :}
+   [: w s last FED ;] catch {: code:n :}
+   code 0= if exit then
+   code JSON:INPUT-FAULT? if
+      s w INTAKE-RECORD @ VEC:APPEND
+      w INTAKE-RECORD @ VEC:BYTES JSON:PARSE drop
+   then
+   code throw ;
+
+\ Counts the lines and bytes the envelope leaves out.
+: LEAVE-OUT ( ^intake str -- )
+   {: w:^ s:str :}
+   s STR:DATA s STR:LEN {: p:^ len:n :}
+   len w INTAKE-TAIL +!
+   len 0 ?do
+      p i + c@ LINE-FEED = if
+         1 w INTAKE-LINES +!  len i - 1- w INTAKE-TAIL !
+      then
+   loop ;
+
+\ The number the text starts with and what follows the byte after it.
+: PLACE-PART ( str -- n str )
+   {: s:str :}
+   0 0 begin
+      {: n:n i:n :}
+      s STR:DATA i + c@ {: c:n :}
+      c STR:DIGIT? 0= if n  s i 1+  s STR:LEN i - 1-  STR:SLICE exit then
+      n 10 * c [char] 0 - +  i 1+
+   again ;
+
+\ The page's place of a place in the envelope.
+: PAGE-PLACE ( ^intake n n -- n n )
+   {: w:^ line:n col:n :}
+   w INTAKE-ENVELOPE @ VEC:BYTES STR:DATA {: p:^ :}
+   p  p w INTAKE-GAP @ +  1 1 0 REJECTION:POSITION drop
+   {: gline:n gcol:n :}
+   line gline <  line gline = col gcol < and  or if line col exit then
+   line w INTAKE-LINES @ +
+   line gline <> if col exit then
+   w INTAKE-TAIL @ col +  w INTAKE-LINES @ 0<> if gcol - 1+ then ;
+
+\ Throws the code PARSE or PAGE rejected the envelope with, its text placed
+\ in the page.
+: RESTATE ( ^intake n -- )
+   {: w:^ code:n :}
+   code JSON:E-MEMBER = code E-RESPONSE = or 0= if code throw then
+   w INTAKE-GAP @ 0= if code throw then
+   code REASON:TEXT$ PLACE-PART {: line:n more:str :}
+   more PLACE-PART {: col:n rest:str :}
+   REASON:OPEN
+   w line col PAGE-PLACE REASON:AT
+   rest STR:LTRIM REASON:APPEND
+   code REASON:STOP ;
+
+\ PAGE's link and count of a page's text.
+: PAGE-COUNT ( ^metadata str ^VEC:vector<u8> -- option<n> )
+   {: m:^ s:str link:^ :}
+   m s JSON:PARSE link PAGE {: records total:option<n> :} total ;
+
+: ENVELOPE-READ ( ^intake ^VEC:vector<u8> -- option<n> )
+   {: w:^ link:^ :}
+   OPTION:NONE [: drop
+      w INTAKE-MODEL @  w INTAKE-ENVELOPE @ VEC:BYTES  link PAGE-COUNT ;]
+   catch {: code:n :}
+   code 0= if exit then
+   drop w code RESTATE ;
+
+: CLOSER ( ^intake n -- )
+   >U8 swap INTAKE-ENVELOPE @ VEC:PUSH c! ;
+
+\ Rejects what PAGE would before the records, whose `[` the envelope ends in:
+\ it is read closed, then left open again.
+: ENTER-RECORDS ( ^intake ^VEC:vector<u8> -- )
+   {: w:^ link:^ :}
+   false w INTAKE-OPENED !
+   w INTAKE-ENVELOPE @ VEC:COUNT {: at:n :}
+   w [char] ] CLOSER
+   w INTAKE-DEPTH @ 1- 0 ?do w [char] } CLOSER loop
+   w link ENVELOPE-READ {: total:option<n> :}
+   w INTAKE-ENVELOPE @ at VEC:RESIZE-N
+   at w INTAKE-GAP !
+   STAGE-BETWEEN w INTAKE-STAGE ! ;
+
+\ Each stage's word takes the piece from the byte at the index and answers the
+\ index it stopped at.
+
+: ENVELOPE-PART ( ^intake str n ^VEC:vector<u8> -- n )
+   {: w:^ s:str i:n link:^ :}
+   s i  s STR:LEN i -  STR:SLICE {: left:str :}
+   left [char] [ STR:INDEX-OF MATCH option
+      none OF left STR:LEN ENDOF
+      some OF idx>n 1+ ENDOF
+   ;MATCH {: u:n :}
+   left 0 u STR:SLICE {: part:str :}
+   w part false FED
+   part w INTAKE-ENVELOPE @ VEC:APPEND
+   w INTAKE-OPENED @ if w link ENTER-RECORDS then
+   i u + ;
+
+\ Begins a record with its first byte.
+: BEGIN-RECORD ( ^intake n -- )
+   {: w:^ b:n :}
+   w INTAKE-RECORD @ {: v:^ :}
+   v 0 VEC:RESIZE  b >U8 v VEC:PUSH c!
+   b [char] { = b [char] [ = or {: open:bool :}
+   b [char] " = {: quote:bool :}
+   open if 1 else 0 then w INTAKE-NESTING !
+   quote w INTAKE-QUOTED !
+   false w INTAKE-ESCAPED !
+   open quote or if STAGE-NESTED else STAGE-SCALAR then w INTAKE-STAGE ! ;
+
+\ The index of the first byte from i on that is no white space or comma.
+: GAP-END ( str n -- n )
+   {: s:str i:n :}
+   s STR:DATA s STR:LEN {: p:^ len:n :}
+   i begin
+      dup len < if p over + c@ dup WHITE? swap [char] , = or else false then
+   while 1+ repeat ;
+
+: BETWEEN-PART ( ^intake str n -- n )
+   {: w:^ s:str i:n :}
+   s i GAP-END {: k:n :}
+   k s STR:LEN = if 0 else s STR:DATA k + c@ then {: b:n :}
+   k s STR:LEN =  b [char] ] =  or if k else k 1+ then {: end:n :}
+   s i end i - STR:SLICE {: part:str :}
+   w part false FED
+   w part LEAVE-OUT
+   end k > if w b BEGIN-RECORD end exit then
+   b [char] ] = if STAGE-OUTSIDE w INTAKE-STAGE ! then
+   end ;
+
+\ The index after the closing quote of the string i is in, or the length.
+: QUOTED-END ( ^intake str n -- n )
+   {: w:^ s:str i:n :}
+   s STR:DATA s STR:LEN {: p:^ len:n :}
+   i w INTAKE-ESCAPED @ if 1+ false w INTAKE-ESCAPED ! then
+   begin dup len < while
+      p over + c@ {: b:n :}
+      b [char] " = if 1+ false w INTAKE-QUOTED ! exit then
+      b [char] \ = if 2 + else 1+ then
+   repeat
+   len > w INTAKE-ESCAPED !
+   len ;
+
+\ The index after the nested record's end, or the length, and whether it ends
+\ there. Or-ing $20 reads `[` as `{` and `]` as `}`.
+: NESTED-END ( ^intake str n -- n bool )
+   {: w:^ s:str i:n :}
+   s STR:DATA s STR:LEN {: p:^ len:n :}
+   w INTAKE-NESTING @ i begin
+      {: deep:n at:n :}
+      deep 0= w INTAKE-QUOTED @ 0= and if at true exit then
+      at len >= if deep w INTAKE-NESTING ! len false exit then
+      w INTAKE-QUOTED @ if deep  w s at QUOTED-END else
+         p at + c@ $20 or {: b:n :}
+         b [char] " = if true w INTAKE-QUOTED ! then
+         deep  b [char] { = if 1+ then  b [char] } = if 1- then
+         at 1+
+      then
+   again ;
+
+\ Runs the quotation on the record, whole and checked by FEED.
+: GIVE-RECORD ( R ^intake [ R JSON:value -- R ] -- R )
+   {: w:^ body :}
+   STAGE-BETWEEN w INTAKE-STAGE !
+   w INTAKE-RECORD @ VEC:BYTES JSON:PARSE body execute ;
+
+: NESTED-PART ( R ^intake str n [ R JSON:value -- R ] -- R n )
+   {: w:^ s:str i:n body :}
+   w s i NESTED-END {: end:n ended:bool :}
+   s i end i - STR:SLICE {: part:str :}
+   w part false RECORD-FED
+   part w INTAKE-RECORD @ VEC:APPEND
+   w part LEAVE-OUT
+   ended if w body GIVE-RECORD then
+   end ;
+
+: SCALAR-END ( str n -- n )
+   {: s:str i:n :}
+   s STR:DATA s STR:LEN {: p:^ len:n :}
+   i begin
+      dup len < if
+         p over + c@ {: b:n :}
+         b WHITE? b [char] , = or b [char] ] = or 0=
+      else false then
+   while 1+ repeat ;
+
+: SCALAR-PART ( R ^intake str n [ R JSON:value -- R ] -- R n )
+   {: w:^ s:str i:n body :}
+   s i SCALAR-END {: end:n :}
+   s i end i - STR:SLICE {: part:str :}
+   w part false FED
+   part w INTAKE-RECORD @ VEC:APPEND
+   w part LEAVE-OUT
+   end s STR:LEN < if w body GIVE-RECORD then
+   end ;
+
+: STAGE-PART ( R ^intake str n ^VEC:vector<u8> [ R JSON:value -- R ] -- R n )
+   {: w:^ s:str i:n link:^ body :}
+   w INTAKE-STAGE @ MATCH stage
+      outside OF w s i link ENVELOPE-PART ENDOF
+      between OF w s i BETWEEN-PART ENDOF
+      nested OF w s i body NESTED-PART ENDOF
+      scalar OF w s i body SCALAR-PART ENDOF
+   ;MATCH ;
+
+\ The page's end, which FEED takes only past the body's close.
+: END-PAGE ( ^intake ^VEC:vector<u8> -- option<n> )
+   {: w:^ link:^ :}
+   w s" " true
+   w INTAKE-STAGE @ STAGE-NESTED STAGE-EQ if RECORD-FED else FED then
+   w link ENVELOPE-READ ;
+
+\ The fill's next bytes, none at the page's end.
+: NEXT-PIECE ( ^intake ^n [ ^n &SPAN:span<u8> -- n ] -- str )
+   {: w:^ ctx:^ fill :}
+   w INTAKE-PIECE @ VEC:SPAN {: room:SPAN:span<u8> :}
+   ctx room fill execute {: u:n :}
+   u 0< u room SPAN:LEN > or if XML:E-RANGE throw then
+   room SPAN:$ STR:DATA u >str ;
+
+: INTAKE-OPEN ( ^metadata ^intake -- )
+   {: m:^ w:^ :}
+   m w INTAKE-MODEL !
+   STAGE-OUTSIDE w INTAKE-STAGE !
+   HEAP:ALLOCATOR VEC:NEW-BYTES w INTAKE-PIECE !
+   HEAP:ALLOCATOR VEC:NEW-BYTES w INTAKE-ENVELOPE !
+   HEAP:ALLOCATOR VEC:NEW-BYTES w INTAKE-RECORD !
+   w INTAKE-PIECE @ PIECE-BYTES VEC:RESIZE ;
+
+\ A vector not made is zero, which DELETE ignores.
+: INTAKE-CLOSE ( ^intake -- )
+   {: w:^ :}
+   w INTAKE-PARSER JSON:FEED-CLOSE
+   w INTAKE-PIECE @ VEC:DELETE
+   w INTAKE-ENVELOPE @ VEC:DELETE
+   w INTAKE-RECORD @ VEC:DELETE ;
+
+: RECORDS-IN ( R ^intake ^n [ ^n &SPAN:span<u8> -- n ] ^VEC:vector<u8> [ R JSON:value -- R ] -- R option<n> )
+   {: w:^ ctx:^ fill link:^ body :}
+   begin
+      w ctx fill NEXT-PIECE {: s:str :}
+      s STR:LEN 0<>
+   while
+      0 begin dup s STR:LEN < while
+         {: i:n :} w s i link body STAGE-PART
+      repeat drop
+   repeat
+   w link END-PAGE ;
+
+\ The vectors are made where finally frees them.
+: INTAKE-RUN ( R ^metadata ^intake ^n [ ^n &SPAN:span<u8> -- n ] ^VEC:vector<u8> [ R JSON:value -- R ] -- R option<n> )
+   {: m:^ w:^ ctx:^ fill link:^ body :}
+   [: m w INTAKE-OPEN  w ctx fill link body RECORDS-IN ;]
+   [: w INTAKE-CLOSE ;] finally ;
+
+public
+
+\ Runs the quotation on each record of the collection response the fill gives,
+\ in order, the value lent for that call; then the next link written into the
+\ vector and the count, as PAGE answers them.
+: EACH-RECORD ( R ^metadata ^n [ ^n &SPAN:span<u8> -- n ] ^VEC:vector<u8> [ R &JSON:value -- R ] -- R option<n> )
+   {: m:^ ctx:^ fill link:^ body :}
+   [type] intake
+   [: m swap ctx fill link body INTAKE-RUN ;] MEM:WITH-RECORD ;
 
 \ CALL-ARGS and CALL-BODY, an operation's arguments in its call's URL or
 \ body. A parameter's value is checked as WIRE-ENTITY checks a property of

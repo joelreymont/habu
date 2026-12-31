@@ -5,7 +5,10 @@
 \ printed as one canonical text and compared with the expected text beside it;
 \ a V2 and a V4 page and record of the same
 \ records written plain and compared with one expected text, the V4 page
-\ also in 4.01's spelling; a binding to a singleton leading to no set; each
+\ also in 4.01's spelling, and each page PAGE reads or rejects here, and
+\ drawn ones, read the same by EACH-RECORD from pieces however cut, with the
+\ places of its rejections, and a throw of its quotation or its fill passed
+\ on with its storage freed; a binding to a singleton leading to no set; each
 \ corrupted copy rejected with its reason text, two with document text cut, a
 \ MaxLength that is no whole number among them; and
 \ ODATA:KEY's literal for each type a key may hold, and its rejection naming the
@@ -90,7 +93,10 @@ require src/lib/odata/filter.f
 require src/lib/odata/key.f
 require src/lib/odata/metadata.f
 require src/lib/odata/response.f
+require src/lib/span.f
+require src/lib/adt/option.f
 require src/lib/test/assert.f
+require src/lib/test/mapped.f
 require src/lib/property.f
 require src/lib/xml/scalar.f
 require src/lib/heap.f
@@ -102,6 +108,7 @@ require src/lib/json.f
 require src/lib/xml.f
 require src/lib/vector.f
 require src/lib/odata.f
+require src/lib/json/read.f
 require src/lib/json/write.f
 require src/lib/json/value.f
 
@@ -879,6 +886,86 @@ HB-TARGET-LINUX? 0= [if]
    records [: t PLAIN-ONE ;] JSON:EACH
    JSON:WRITE-ARRAY-END JSON:WRITTEN$ ;
 
+\ A page given by PAGE-FILL in pieces of FILL-CUT bytes, or of 1 to 9 drawn
+\ ones for 0, is read by EACH-RECORD as PAGE reads it whole.
+TYPED-VARIABLE PAGE-SAID ^VEC:vector<u8>   \ what PAGE answers, or its rejection
+TYPED-VARIABLE FILL-SAID ^VEC:vector<u8>   \ and EACH-RECORD
+PTR-VARIABLE FILL-FROM
+variable FILL-LEN
+variable FILL-AT
+variable FILL-CUT
+
+: PIECE-LEN ( -- n )
+   FILL-CUT @ {: u:n :}
+   u 0= if 9 PROP:RND% 1+ else u then ;
+
+: PAGE-FILL ( ^n SPAN:span<u8> -- n )
+   {: at:^ room :}
+   FILL-LEN @ at @ -  room SPAN:LEN min  PIECE-LEN min {: u:n :}
+   FILL-FROM @ at @ + u >str room SPAN:COPY
+   u at +!  u ;
+
+: FILL-SET ( str n -- )
+   {: s:str cut:n :}
+   s STR:DATA FILL-FROM !  s STR:LEN FILL-LEN !
+   0 FILL-AT !  cut FILL-CUT ! ;
+
+: SAY-RECORD ( JSON:value ^VEC:vector<u8> -- )
+   {: v out:^ :}
+   v JSON:TEXT$ out VEC:APPEND  s\" \n" out VEC:APPEND ;
+
+: SAY-END ( option<n> ^VEC:vector<u8> -- )
+   {: total:option<n> out:^ :}
+   s" count " out VEC:APPEND  total TOTAL FMT:INT$ out VEC:APPEND
+   s"  link " out VEC:APPEND  LINK @ VEC:BYTES out VEC:APPEND ;
+
+: PAGE-WHOLE ( ^ODATA:metadata str -- )
+   {: m:^ s:str :}
+   PAGE-SAID @ {: out:^ :}
+   out 0 VEC:RESIZE
+   m s JSON:PARSE LINK @ ODATA:PAGE {: records total:option<n> :}
+   records [: out SAY-RECORD ;] JSON:EACH
+   total out SAY-END ;
+
+: PAGE-PIECES ( ^ODATA:metadata str n -- )
+   {: m:^ s:str cut:n :}
+   FILL-SAID @ {: out:^ :}
+   out 0 VEC:RESIZE
+   s cut FILL-SET
+   m FILL-AT [: PAGE-FILL ;] LINK @ [: out SAY-RECORD ;] ODATA:EACH-RECORD
+   out SAY-END ;
+
+\ The code of what was caught, its text in the vector when it threw.
+: STATED ( n ^VEC:vector<u8> -- n )
+   {: code:n out:^ :}
+   code 0<> if out 0 VEC:RESIZE  code REASON:TEXT$ out VEC:APPEND then
+   code ;
+
+: WHOLE-CODE ( ^ODATA:metadata str -- n )
+   {: m:^ s:str :}
+   [: m s PAGE-WHOLE ;] catch PAGE-SAID @ STATED ;
+
+: PIECES-CODE ( ^ODATA:metadata str n -- n )
+   {: m:^ s:str cut:n :}
+   [: m s cut PAGE-PIECES ;] catch FILL-SAID @ STATED ;
+
+\ The code is the whole page's, and so is what was said, the text of a
+\ rejection PARSE makes aside.
+: CUT-AGREES ( ^ODATA:metadata str n n -- )
+   {: m:^ s:str code:n cut:n :}
+   m s cut PIECES-CODE code s" code" PROP:AGREE
+   code 0= code ODATA:E-RESPONSE = or if
+      FILL-SAID @ VEC:BYTES PAGE-SAID @ VEC:BYTES s" said" PROP:AGREE$
+   then ;
+
+: PIECES-AGREE ( ^ODATA:metadata str -- )
+   {: m:^ s:str :}
+   m s WHOLE-CODE {: code:n :}
+   m s code 1 CUT-AGREES
+   m s code 7 CUT-AGREES
+   m s code 4096 CUT-AGREES
+   m s code 0 CUT-AGREES ;
+
 \ A page of Customers: its count, its next link and its records written
 \ plain, against page.txt.
 : PAGE-OF ( str str -- )
@@ -892,6 +979,7 @@ HB-TARGET-LINUX? 0= [if]
    LINK @ VEC:BYTES
    s" https://h.example/svc/Customers?$skiptoken='C2'" T$=
    t records PLAIN s" test/fixtures/odata/page.txt" WANT READ T$=
+   m body BODY PIECES-AGREE
    a ARENA:RELEASE ;
 
 : TEST-PAGES ( -- )
@@ -908,6 +996,7 @@ HB-TARGET-LINUX? 0= [if]
    total TOTAL -1 T=
    LINK @ VEC:COUNT 0 T=
    t records PLAIN s\" [{\"OrderID\":\"1003\",\"Year\":2024,\"Placed\":null}]" T$=
+   m s" test/fixtures/odata/v2-array-page.json" BODY PIECES-AGREE
    a ARENA:RELEASE ;
 
 \ The record of the single-entity response BODY written plain as one of SET.
@@ -943,6 +1032,7 @@ HB-TARGET-LINUX? 0= [if]
    [: m path BODY JSON:PARSE RECORDS JSON:TEXT$ drop ;]
    ODATA:E-RESPONSE TTHROWSQ
    want SAID
+   m path BODY PIECES-AGREE
    a ARENA:RELEASE ;
 
 \ PAGE takes the page of the set; COPY-ENTITY rejects one of its records,
@@ -956,11 +1046,266 @@ HB-TARGET-LINUX? 0= [if]
    [: t records JSON:TEXT$ JSON:PARSE PLAIN drop ;]
    ODATA:E-RESPONSE TTHROWSQ
    want SAID
+   m path BODY PIECES-AGREE
    a ARENA:RELEASE ;
 
 : V2$ ( -- str ) s" test/fixtures/odata/v2.xml" ;
 : V2-BASE-ROLE$ ( -- str ) s" test/fixtures/odata/v2-base-role.xml" ;
 : V4$ ( -- str ) s" test/fixtures/odata/v4.xml" ;
+
+\ EACH-RECORD's code for the page and the start of its text, however cut.
+: PIECES-REJECT ( ^ODATA:metadata str n str -- )
+   {: m:^ s:str code:n want:str :}
+   m s 1 PIECES-CODE code T=
+   FILL-SAID @ VEC:BYTES want STR:STARTS-WITH? TTRUE
+   m s 4096 PIECES-CODE code T=
+   FILL-SAID @ VEC:BYTES want STR:STARTS-WITH? TTRUE ;
+
+\ A page PARSE rejects for a repeated name of its envelope.
+: REPEAT-AGREES ( ^ODATA:metadata str -- )
+   {: m:^ s:str :}
+   m s WHOLE-CODE JSON:E-MEMBER T=
+   m s 1 PIECES-CODE JSON:E-MEMBER T=
+   FILL-SAID @ VEC:BYTES PAGE-SAID @ VEC:BYTES T$= ;
+
+: TEST-PIECE-PAGES ( -- )
+   ARENA:NEW {: a:^ :}
+   a V2$ MODEL {: v2:^ :}
+   a V4$ MODEL {: v4:^ :}
+   v2 s\" {\"d\":[]}" PIECES-AGREE
+   v2 s\" {\"d\":[{\"a\":1},{\"b\":[{}]}]}" PIECES-AGREE
+   v2 s\" {\"d\":{\"results\":[ ]}}" PIECES-AGREE
+   v2 s\" {\"\\u0064\":{\"x\":[1],\"results\":[{}\n,\n{}],\"__next\":\"n\",\"__count\":\"2\"}}"
+   PIECES-AGREE
+   v4 s\" {\"value\":[]}" PIECES-AGREE
+   v4 s\" {\"value\":[{\"a\":\"]}\\\"\\\\\"},1,\"s\",null,[2]],\"@odata.count\":5,\"@odata.nextLink\":\"n\"}"
+   PIECES-AGREE
+   v4 s\" {\"x\":{\"value\":[1]},\"value\":[ {} ],\"y\":[{\"value\":[2]}]}"
+   PIECES-AGREE
+   a ARENA:RELEASE ;
+
+\ A fault of the envelope, a line below the records' first, has its place in
+\ the page; a record's has it in the record.
+: TEST-PIECE-PLACES ( -- )
+   ARENA:NEW {: a:^ :}
+   a V4$ MODEL {: m:^ :}
+   m s\" {\"value\":[{}\n,{}] ,\"@count\":-3}" PIECES-AGREE
+   m s\" {\"value\":[{}\n,{}] ,\n\"@count\":-3}" PIECES-AGREE
+   m s\" {\"value\":[{},{}] ,\"@count\":-3}" PIECES-AGREE
+   m s\" {\"value\":[{}\n,{}],\"x\":1,\"x\":2}" REPEAT-AGREES
+   m s\" {\"value\":[{}],\"x\":{\"y\":1,\"y\":2}}" REPEAT-AGREES
+   m s\" {\"value\":[{}],\"value\":[{}]}" REPEAT-AGREES
+   m s\" {\"value\":[{}\n,{} {}]}" E-JSON-READ-COMMA
+   s" 2:5: expected `,` or the close" PIECES-REJECT
+   m s\" {\"value\":[{},]}" E-JSON-READ-MALFORMED
+   s" 1:14: expected a value, found `]`" PIECES-REJECT
+   m s\" {\"value\":[{}]" E-JSON-READ-EOF
+   s" 1:14: expected `,` or the close" PIECES-REJECT
+   m s\" {\"value\":[{}\n]}\n]" E-JSON-READ-TRAILING
+   s" 3:1: expected the end of the input" PIECES-REJECT
+   m s\" {\"value\":[{},\n{\"a\":1,\n\"a\":2}]}" JSON:E-MEMBER
+   s\" 2:1: expected a member name not used before in this object, found `\"a\"`"
+   PIECES-REJECT
+   m s\" {\"value\":[{},\n{\"a\":01}]}" E-JSON-READ-NUMBER
+   s" 1:6: expected a number" PIECES-REJECT
+   m s\" {\"value\":[{},\n{\"a\":" E-JSON-READ-EOF
+   s" 1:6: expected a value" PIECES-REJECT
+   a ARENA:RELEASE ;
+
+-9299 constant E-STOP
+
+: STOP-SECOND ( n JSON:value -- n )
+   {: seen:n v :}
+   seen 1 = if E-STOP throw then
+   v FILL-SAID @ SAY-RECORD  seen 1+ ;
+
+: BAD-FILL ( ^n SPAN:span<u8> -- n )
+   {: at:^ room :}
+   at @ 0<> if E-STOP throw then
+   s\" {\"value\":[{}" {: s:str :}
+   s room SPAN:COPY  s STR:LEN dup at ! ;
+
+: LONG-FILL ( ^n SPAN:span<u8> -- n )
+   {: at:^ room :}  room SPAN:LEN 1+ ;
+
+$40000 constant LONG-RECORD
+
+\ A page whose first record is a string of LONG-RECORD bytes.
+: LONG-PAGE$ ( -- str )
+   PAGE-SAID @ {: v:^ :}
+   v 0 VEC:RESIZE
+   s\" {\"value\":[\"" v VEC:APPEND
+   LONG-RECORD 0 ?do [char] x >U8 v VEC:PUSH c! loop
+   s\" \",2,3]}" v VEC:APPEND
+   v VEC:BYTES ;
+
+: STOPPED ( ^ODATA:metadata -- )
+   {: m:^ :}
+   FILL-SAID @ 0 VEC:RESIZE
+   LONG-PAGE$ 4096 FILL-SET
+   [: 0 m FILL-AT [: PAGE-FILL ;] LINK @ [: STOP-SECOND ;] ODATA:EACH-RECORD
+      drop drop ;] E-STOP TTHROWSQ
+   FILL-SAID @ VEC:COUNT LONG-RECORD 3 + T= ;
+
+: READ-BY ( ^ODATA:metadata [ ^n SPAN:span<u8> -- n ] -- )
+   {: m:^ fill :}
+   0 FILL-AT !
+   m FILL-AT fill LINK @ [: FILL-SAID @ SAY-RECORD ;] ODATA:EACH-RECORD
+   {: total:option<n> :} ;
+
+\ A throw of the quotation or the fill passes on after the records before it,
+\ and the storage read into is given back.
+: TEST-PIECE-THROWS ( -- )
+   ARENA:NEW {: a:^ :}
+   a V4$ MODEL {: m:^ :}
+   m STOPPED
+   [: m STOPPED ;] MAPPED:RELEASED? TTRUE
+   FILL-SAID @ 0 VEC:RESIZE
+   [: m [: BAD-FILL ;] READ-BY ;] E-STOP TTHROWSQ
+   FILL-SAID @ VEC:BYTES s\" {}\n" T$=
+   [: m [: LONG-FILL ;] READ-BY ;] XML:E-RANGE TTHROWSQ
+   a ARENA:RELEASE ;
+
+\ Drawn pages with no fault or with one kind: a byte broken, a member PAGE or
+\ PARSE rejects, or names repeated in the records.
+TYPED-VARIABLE DRAWN-PAGE ^VEC:vector<u8>
+0 constant PAGE-SOUND
+1 constant PAGE-BROKEN
+2 constant PAGE-ODD
+3 constant PAGE-REPEATS
+
+: PAGE+ ( str -- ) DRAWN-PAGE @ VEC:APPEND ;
+
+: DRAW-GAP ( -- )
+   begin 3 PROP:MORE? while
+      s\"  \t\n\r" 4 PROP:RND% 1 STR:SLICE PAGE+
+   repeat ;
+
+: LEAF$ ( n -- str )
+   case
+      0 of s" 1" endof
+      1 of s" null" endof
+      2 of s" -2.5e3" endof
+      3 of s" false" endof
+      4 of s\" \"\"" endof
+      5 of s\" \"]}\\\"[{\"" endof
+      6 of s\" \"\\\\\"" endof
+      s\" \"\xC3\xA9,\\u00e9\"" swap
+   endcase ;
+
+\ The I-th member's name, any of four where names repeat.
+: DRAW-NAME ( n n -- )
+   {: way:n i:n :}
+   s\" \"" PAGE+
+   s" abcd" way PAGE-REPEATS = if 4 PROP:RND% else i then 1 STR:SLICE PAGE+
+   s\" \"" PAGE+  DRAW-GAP s" :" PAGE+  DRAW-GAP ;
+
+: DRAW-VALUE-IN ( n n -- )
+   {: way:n deep:n :}
+   deep 0= if 1 else 3 then PROP:RND% {: kind:n :}
+   kind 0= if 8 PROP:RND% LEAF$ PAGE+ exit then
+   kind 1 = if s" [" else s" {" then PAGE+  DRAW-GAP
+   0 begin dup 4 <  3 PROP:MORE?  and while
+      dup 0<> if s" ," PAGE+ DRAW-GAP then
+      kind 2 = if way over DRAW-NAME then
+      way deep 1- RECURSE  DRAW-GAP  1+
+   repeat drop
+   kind 1 = if s" ]" else s" }" then PAGE+ ;
+
+: DRAW-RECORDS ( n -- )
+   {: way:n :}
+   s" [" PAGE+ DRAW-GAP
+   0 begin 4 PROP:MORE? while
+      dup 0<> if s" ," PAGE+ DRAW-GAP then
+      way 3 DRAW-VALUE-IN  DRAW-GAP  1+
+   repeat drop
+   s" ]" PAGE+ ;
+
+\ The envelope's members beside the records: three sound ones, then for each
+\ one an odd page holds in its place.
+: V2-MEMBER$ ( n -- str )
+   case
+      0 of s\" \"__count\":\"2\"" endof
+      1 of s\" \"__next\":\"n\\/1\"" endof
+      2 of s\" \"x\":{\"results\":[1]}" endof
+      3 of s\" \"__count\":2" endof
+      4 of s\" \"__next\":null" endof
+      s\" \"results\":3" swap
+   endcase ;
+
+: V4-MEMBER$ ( n -- str )
+   case
+      0 of s\" \"@odata.count\":2" endof
+      1 of s\" \"@nextLink\":\"n\\/1\"" endof
+      2 of s\" \"x\":{\"value\":[1]}" endof
+      3 of s\" \"@count\":2.5" endof
+      4 of s\" \"@odata.nextLink\":5" endof
+      s\" \"value\":{}" swap
+   endcase ;
+
+\ Member I, or for the odd one its other.
+: DRAW-MEMBER ( bool n n -- )
+   {: v2:bool i:n odd:n :}
+   i odd = if i 3 + else i then
+   v2 if V2-MEMBER$ else V4-MEMBER$ then PAGE+ DRAW-GAP ;
+
+\ Some of the members before the records and the others, or some, after.
+: DRAW-ENVELOPE ( bool n -- )
+   {: v2:bool way:n :}
+   way PAGE-ODD = if 3 PROP:RND% else -1 then {: odd:n :}
+   3 PROP:RND% {: before:n :}
+   s" {" PAGE+ DRAW-GAP
+   before 0 ?do v2 i odd DRAW-MEMBER s" ," PAGE+ DRAW-GAP loop
+   v2 if s\" \"results\"" else s\" \"value\"" then PAGE+
+   DRAW-GAP s" :" PAGE+ DRAW-GAP  way DRAW-RECORDS  DRAW-GAP
+   3 before ?do
+      i odd =  2 PROP:RND% 0<>  or if
+         s" ," PAGE+ DRAW-GAP v2 i odd DRAW-MEMBER
+      then
+   loop
+   s" }" PAGE+ ;
+
+: DRAW-PAGE ( bool n -- )
+   {: v2:bool way:n :}
+   DRAWN-PAGE @ 0 VEC:RESIZE
+   v2 if s\" {\"d\":" PAGE+ then
+   v2 2 PROP:RND% 0<> and if way DRAW-RECORDS else v2 way DRAW-ENVELOPE then
+   v2 if s" }" PAGE+ then
+   DRAW-GAP ;
+
+\ Writes a byte JSON turns on over one past the body's `{`, or cuts the page.
+: BREAK-PAGE ( -- )
+   DRAWN-PAGE @ {: v:^ :}
+   v VEC:COUNT 1- PROP:RND% 1+ {: at:n :}
+   s\" \"\\{}[]:,0-.eut \n\x01\x80\xC3" {: s:str :}
+   s STR:LEN 1+ PROP:RND% {: k:n :}
+   k 0= if v at VEC:RESIZE-N exit then
+   s STR:DATA k 1- + c@ >U8 v at VEC:AT c! ;
+
+TYPED-VARIABLE PAGE-V2 ^ODATA:metadata
+TYPED-VARIABLE PAGE-V4 ^ODATA:metadata
+
+: PIECES-AS-PAGE? ( -- bool )
+   2 PROP:RND% 0<> {: v2:bool :}
+   4 PROP:RND% {: way:n :}
+   v2 way DRAW-PAGE
+   way PAGE-BROKEN = if BREAK-PAGE then
+   DRAWN-PAGE @ VEC:BYTES {: s:str :}
+   s PROP:NOTE
+   v2 if PAGE-V2 @ else PAGE-V4 @ then s PIECES-AGREE
+   true ;
+
+2000 constant PAGE-CASES
+TYPED-VARIABLE PAGE-RUN PROP:config
+
+: TEST-DRAWN-PAGES ( -- )
+   ARENA:NEW {: a:^ :}
+   a V2$ MODEL PAGE-V2 !
+   a V4$ MODEL PAGE-V4 !
+   PAGE-CASES PAGE-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PAGE-RUN PROP-CONFIG:SEED !
+   PAGE-RUN [: PIECES-AS-PAGE? ;] PROP:CHECK TTRUE
+   a ARENA:RELEASE ;
 
 : TEST-RESPONSE-REJECTIONS ( -- )
    V2$ s" test/fixtures/odata/no-records.json"
@@ -2944,6 +3289,9 @@ variable PARTS
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PIECED !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW DOC !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW AFTER !
+   HEAP:ALLOCATOR VEC:NEW-BYTES PAGE-SAID !
+   HEAP:ALLOCATOR VEC:NEW-BYTES FILL-SAID !
+   HEAP:ALLOCATOR VEC:NEW-BYTES DRAWN-PAGE !
    TEST-V2
    TEST-V4
    TEST-EXPAND
@@ -2965,6 +3313,10 @@ variable PARTS
    TEST-RESOLVE-SITE-TEXTS
    TEST-PAGES
    TEST-ARRAY-PAGE
+   TEST-PIECE-PAGES
+   TEST-PIECE-PLACES
+   TEST-PIECE-THROWS
+   TEST-DRAWN-PAGES
    TEST-RECORDS
    TEST-RESPONSE-REJECTIONS
    TEST-RESPONSE-SITE-TEXTS
@@ -3009,6 +3361,9 @@ variable PARTS
    PIECED @ VEC:DELETE
    DOC @ VEC:DELETE
    AFTER @ VEC:DELETE
+   PAGE-SAID @ VEC:DELETE
+   FILL-SAID @ VEC:DELETE
+   DRAWN-PAGE @ VEC:DELETE
    T-REPORT
    s" odata-test: ok" type cr ;
 

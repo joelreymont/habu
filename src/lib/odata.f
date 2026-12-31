@@ -70,7 +70,7 @@
 \ above 127 before any other fault, METADATA-INPUT the fault it reads first.
 \ A rejected JSON response is
 \ E-RESPONSE with text of the same form, L:C counted in the text JSON:PARSE
-\ was given.
+\ was given, or for EACH-RECORD as below.
 \ No count, size or depth is limited but by memory, a count past 18 digits
 \ aside.
 \ A navigation's target depends on the source set: NAVIGATION-TARGET takes a
@@ -89,7 +89,17 @@
 \ `@count` and `@nextLink` the same members as `@odata.count` and
 \ `@odata.nextLink`; other members are read past. It answers the records
 \ array, the decoded next link written into the caller's vector, left empty
-\ for none, and the count, none when absent. COUNT-OPTION$ answers the query
+\ for none, and the count, none when absent. EACH-RECORD reads the same page
+\ from a fill, which it calls with the given context as XML:INIT-INPUT calls
+\ its own, a count outside its span being XML:E-RANGE, and runs a quotation on
+\ each value of the records array, in order, parsed alone and lent for that
+\ call; then it answers the link and the count as PAGE does, wherever in the
+\ page they stand. It rejects what JSON:PARSE and PAGE reject, with their
+\ codes, and passes a throw of the fill or the quotation on. A fault before
+\ the records is thrown before the first is given, a later one after the
+\ records before it. The L:C of a fault inside a record is counted in the
+\ record's text, any other's in the page; a syntax fault's found part may be
+\ cut short. COUNT-OPTION$ answers the query
 \ option that asks for that count: V2 `$inlinecount=allpages`, V4
 \ `$count=true`. V2? answers whether the model is a V2 service's.
 \ EXPAND appends the $expand value of comma-separated paths of /-separated
@@ -367,7 +377,10 @@
 \ one-task rule covers METADATA. The source bytes are not kept.
 \ PAGE and RECORD answer values of the caller's body, which borrow its text;
 \ PAGE's scratch, COPY-ENTITY's and COPY-KEY's are freed before they return
-\ on every path, and so are WIRE-ENTITY's, its frames and a vector for the
+\ on every path. EACH-RECORD's, a piece of 16 KiB, the longest record and the
+\ page's text outside the records, whose other members it holds whole, is
+\ freed before it returns on every path, a throw of the fill or the quotation
+\ included. So are WIRE-ENTITY's, its frames and a vector for the
 \ texts it writes, CALL-BODY's, the same as WIRE-ENTITY's, and
 \ CALL-ARGS's, the key predicate's record and a vector for the texts it
 \ reads. EACH-WIRED's scratch, and EACH-MISSING's, WIRE-ENTITY's, a writer
