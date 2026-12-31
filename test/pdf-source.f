@@ -217,6 +217,33 @@ TYPED-VARIABLE CONFIG PROP:config
    ;MATCH
    source a PDF:INDEX [: IGNORE-PAGES ;] catch PDF:E-SYNTAX = ;
 : COUNT-ERROR? ( -- bool ) ARENA:NEW {: a:^ :} [: a COUNT-ERROR ;] [: a ARENA:RELEASE ;] finally ;
+
+: KNOWN-CONTENT ( n ^ARENA:arena -- str )
+   {: size:n a:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   size 0= if s" " exit then
+   s" %" v VEC:APPEND
+   size 0 ?do 32 126 PROP:BETWEEN >U8 v VEC:PUSH c! loop
+   S\" \nq Q\n" v VEC:APPEND
+   v VEC:BYTES ;
+: READ-CONTENT ( ^PDF:index ^PDF:page ^VEC:vector<u8> -- )
+   {: ix:^ p:^ read:^ :}
+   ix p [: read VEC:APPEND ;] PDF:CONTENTS-EACH read VEC:COUNT <> if PDF:E-SYNTAX throw then ;
+: CONTENTS ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   0 17 PROP:BETWEEN {: size:n :}
+   size 0= if 33000 else size 19 * then a KNOWN-CONTENT {: first:str :}
+   0 500 PROP:BETWEEN a KNOWN-CONTENT {: second:str :}
+   0 2 PROP:BETWEEN {: form:n :} form 0<> {: array:bool :}
+   first second form 0 7 PROP:BETWEEN 0 7 PROP:BETWEEN a PDF-FIXTURE:CONTENT-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: read:^ :}
+   ix [: ix swap read READ-CONTENT ;] PDF:PAGES-EACH 1 = {: ok:bool :}
+   read VEC:BYTES {: result:str :}
+   first STR:LEN array if second STR:LEN + then result STR:LEN <> if false exit then
+   ok result 0 first STR:LEN STR:SLICE first STR:= and
+   array if result first STR:LEN second STR:LEN STR:SLICE second STR:= and then ;
+: CONTENTS? ( -- bool ) ARENA:NEW {: a:^ :} [: a CONTENTS ;] [: a ARENA:RELEASE ;] finally ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -230,6 +257,7 @@ TYPED-VARIABLE CONFIG PROP:config
    CONFIG [: NESTED? ;] PROP:CHECK TTRUE
    CONFIG [: DUPLICATE? ;] PROP:CHECK TTRUE
    CONFIG [: REVISED-TREE? ;] PROP:CHECK TTRUE
-   CONFIG [: COUNT-ERROR? ;] PROP:CHECK TTRUE T-REPORT ;
+   CONFIG [: COUNT-ERROR? ;] PROP:CHECK TTRUE
+   CONFIG [: CONTENTS? ;] PROP:CHECK TTRUE T-REPORT ;
 RUN
 ;package

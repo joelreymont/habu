@@ -87,6 +87,7 @@ public
 public
 -9486 s" unsupported PDF cross-reference form" ERROR:CODE E-XREF-FORM
 -9487 s" PDF indirect object does not match its cross reference" ERROR:CODE E-REFERENCE
+-9488 s" unsupported PDF stream filter or parameters" ERROR:CODE E-STREAM-FORM
 STRUCTURE reference FIELD number n FIELD generation n ;STRUCTURE
 STRUCTURE object-slot OPAQUE DERIVE addr
    FIELD number n
@@ -414,14 +415,14 @@ STRUCTURE rows OPAQUE DERIVE addr
       done if rest 0<> in used + data STR:LEN <> or if E-SYNTAX throw then exit then
       used made + 0= if E-SYNTAX throw then in used + rest
    again ;
-: STREAM-DATA ( ^CURSOR:cursor ^directory -- str )
-   {: c:^ d:^ :} c s" stream" EXPECT
+: STREAM-DATA ( ^CURSOR:cursor n -- str )
+   {: c:^ len:n :} c s" stream" EXPECT
    c CURSOR:NEXT dup 13 = if drop c CURSOR:NEXT then 10 <> if E-SYNTAX throw then
-   c d DIRECTORY-LENGTH @ CURSOR:TAKE c s" endstream" EXPECT c s" endobj" EXPECT ;
+   c len CURSOR:TAKE c s" endstream" EXPECT c s" endobj" EXPECT ;
 : STREAM-XREF ( ^CURSOR:cursor ^index ^directory ^ARENA:arena -- )
    {: c:^ ix:^ d:^ a:^ :}
    c INTEGER drop c INTEGER 65535 > if E-SYNTAX throw then c s" obj" EXPECT
-   c d DICTIONARY ix d a ROWS-NEW {: r:^ :} c d STREAM-DATA {: data:str :}
+   c d DICTIONARY ix d a ROWS-NEW {: r:^ :} c d DIRECTORY-LENGTH @ STREAM-DATA {: data:str :}
    d DIRECTORY-FLATE @ if data r a [: INFLATED-ROWS ;] ZLIB:WITH-INFLATE-FRAMED
    else data r COMPLETE-ROWS data STR:LEN <> if E-SYNTAX throw then then
    r ROWS-REMAINING @ 0<> if E-SYNTAX throw then ;
@@ -515,7 +516,7 @@ private
    ix e c RAW-OBJECT scratch NEW-DIRECTORY {: d:^ :} c d DICTIONARY
    d DIRECTORY-OBJECT-STREAM @ 0= d DIRECTORY-PREDICTOR @ 1 <> or
    d DIRECTORY-LENGTH @ 0< or if E-XREF-FORM throw then
-   c d STREAM-DATA {: raw:str :}
+   c d DIRECTORY-LENGTH @ STREAM-DATA {: raw:str :}
    d DIRECTORY-FLATE @ if raw a DECODING else raw then
    d DIRECTORY-OBJECTS @ d DIRECTORY-FIRST @ a scratch OBJECT-SLOTS ;
 : READ-OBJECT-STREAM ( ^index ^entry ^ARENA:arena -- ^object-stream )
@@ -676,4 +677,100 @@ public
 : PAGES-EACH ( ^index [ ^page -- ] -- n )
    {: ix:^ sink :} ARENA:NEW {: a:^ :}
    [: ix sink a PAGES-IN ;] [: a ARENA:RELEASE ;] finally ;
+private
+STRUCTURE stream-fields OPAQUE DERIVE addr
+   FIELD length str
+   FIELD filter str
+   FIELD parms str
+;STRUCTURE
+: STREAM-FIELD ( str str ^stream-fields -- )
+   {: key:str value:str f:^ :}
+   key s" /Length" NAME= if f STREAM-FIELDS-LENGTH @ STR:LEN 0<> if E-SYNTAX throw then
+      value f STREAM-FIELDS-LENGTH ! exit then
+   key s" /Filter" NAME= if f STREAM-FIELDS-FILTER @ STR:LEN 0<> if E-SYNTAX throw then
+      value f STREAM-FIELDS-FILTER ! exit then
+   key s" /DecodeParms" NAME= if f STREAM-FIELDS-PARMS @ STR:LEN 0<> if E-SYNTAX throw then
+      value f STREAM-FIELDS-PARMS ! then ;
+: STREAM-LENGTH ( ^index str ^CURSOR:cursor -- n )
+   {: ix:^ raw:str c:^ :}
+   raw DIGITS? if raw UNSIGNED exit then
+   raw c REF-VALUE {: ref:reference :}
+   ix ref c OBJECT c INTEGER {: len:n :}
+   ix ref ENTRY-OF ENTRY-KIND @ 1 = if c s" endobj" EXPECT
+   else c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then then len ;
+: STREAM-FLATE? ( str ^CURSOR:cursor -- bool )
+   {: raw:str c:^ :}
+   raw STR:LEN 0= raw s" null" STR:= or if false exit then
+   raw c CURSOR:INIT c TEXT {: first:str :}
+   first s" [" STR:= if c TEXT s" /FlateDecode" NAME= 0= if E-STREAM-FORM throw then c s" ]" EXPECT
+   else first s" /FlateDecode" NAME= 0= if E-STREAM-FORM throw then then
+   c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then true ;
+: PREDICTOR-ONE ( str str -- )
+   {: key:str value:str :}
+   key s" /Predictor" NAME= if value UNSIGNED 1 <> if E-STREAM-FORM throw then then ;
+: STREAM-PARMS ( str ^CURSOR:cursor -- )
+   {: raw:str c:^ :}
+   raw STR:LEN 0= if exit then raw c CURSOR:INIT
+   c TEXT {: first:str :} first s" [" STR:= {: array:bool :}
+   array if c CURSOR:POSITION {: pos:n :} c TEXT {: next:str :}
+      next s" null" STR:= 0= if c pos CURSOR:SEEK c ['] PREDICTOR-ONE DICT-EACH then c s" ]" EXPECT
+   else first s" null" STR:= 0= if c 0 CURSOR:SEEK c ['] PREDICTOR-ONE DICT-EACH then then
+   c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then ;
+: RAW-EACH ( str [ str -- ] -- n )
+   {: raw:str sink :}
+   0 begin dup raw STR:LEN < while {: at:n :}
+      raw STR:LEN at - 16384 min {: len:n :}
+      raw at len STR:SLICE sink execute at len +
+   repeat ;
+: CONTENT-STREAM ( ^index reference [ str -- ] ^ARENA:arena -- n )
+   {: ix:^ ref:reference sink a:^ :}
+   a CURSOR-IN {: c:^ :} a CURSOR-IN {: value:^ :}
+   a ARENA:ALLOCATOR [type] stream-fields ALLOC:NEW {: f:^ :}
+   ix ix ref ENTRY-OF c RAW-OBJECT
+   c [: f STREAM-FIELD ;] DICT-EACH
+   ix f STREAM-FIELDS-LENGTH @ value STREAM-LENGTH {: len:n :}
+   f STREAM-FIELDS-FILTER @ value STREAM-FLATE? {: flate:bool :}
+   f STREAM-FIELDS-PARMS @ value STREAM-PARMS
+   c len STREAM-DATA {: raw:str :}
+   flate if raw sink ZLIB:INFLATE-FRAMED-EACH else raw sink RAW-EACH then ;
+public
+\ Read one ordinary stream by reference; decoded chunks are borrowed only
+\ during the sink call. Length may be an indirect integer. No decoded body
+\ is retained. The exact serialized object extent is checked before output.
+: STREAM-EACH ( ^index reference [ str -- ] -- n )
+   {: ix:^ ref:reference sink :} ARENA:NEW {: a:^ :}
+   [: ix ref sink a CONTENT-STREAM ;] [: a ARENA:RELEASE ;] finally ;
+private
+: ARRAY-CONTENTS ( ^index ^CURSOR:cursor [ str -- ] -- n )
+   {: ix:^ c:^ sink :}
+   0 begin
+      c CURSOR:POSITION {: at:n :}
+      c TEXT dup s" ]" STR:= 0= while
+      STR:LEN 0= if E-SYNTAX throw then
+      c at CURSOR:SEEK c REF {: ref:reference :}
+      ix ref sink STREAM-EACH +
+   repeat drop ;
+: CONTENT-END ( ^index reference ^CURSOR:cursor -- )
+   {: ix:^ ref:reference c:^ :}
+   ix ref ENTRY-OF ENTRY-KIND @ 1 = if c s" endobj" EXPECT
+   else c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then then ;
+: CONTENTS-IN ( ^index str [ str -- ] ^ARENA:arena -- n )
+   {: ix:^ contents:str sink a:^ :}
+   contents STR:LEN 0= contents s" null" STR:= or if 0 exit then
+   a CURSOR-IN {: c:^ :} contents c CURSOR:INIT
+   c TEXT s" [" STR:= if
+      ix c sink ARRAY-CONTENTS c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then exit
+   then
+   contents c REF-VALUE {: ref:reference :} ix ref c OBJECT
+   c TEXT {: first:str :}
+   first s" [" STR:= if ix c sink ARRAY-CONTENTS ix ref c CONTENT-END exit then
+   first s" null" STR:= if ix ref c CONTENT-END 0 exit then
+   first s" <<" STR:= 0= if E-SYNTAX throw then ix ref sink STREAM-EACH ;
+public
+\ Feed a page's Contents in declared order, whether one stream or an
+\ array of streams. Empty contents emit nothing. A sink can keep its token
+\ state across calls; chunk and stream boundaries are not token boundaries.
+: CONTENTS-EACH ( ^index ^page [ str -- ] -- n )
+   {: ix:^ p:^ sink :} ARENA:NEW {: a:^ :}
+   [: ix p PDF-PAGE:CONTENTS @ sink a CONTENTS-IN ;] [: a ARENA:RELEASE ;] finally ;
 ;package

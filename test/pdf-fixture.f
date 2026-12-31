@@ -267,4 +267,33 @@ public
    last 1+ 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size " v +$ last 1+ v NUMBER+ S\"  /Root 1 0 R >>\nstartxref\n" v +$
    cross v NUMBER+ S\" \n%%EOF\n" v +$ v left right ;
+private
+: CONTENT+ ( str n n ^VEC:vector<u8> ^VEC:vector<n> ^ARENA:arena -- )
+   {: raw:str id:n mode:n v:^ offsets:^ a:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: compressed:^ :}
+   mode 1 and 0<> if raw compressed ZLIB:DEFLATE-FRAMED compressed VEC:BYTES else raw then {: bytes:str :}
+   id v offsets OBJ+ s" << /Length " v +$
+   mode 2 and 0<> if id 2 + v REF+ else bytes STR:LEN v NUMBER+ then
+   mode 1 and 0<> if
+      mode 4 and 0<> if s"  /Filter [/FlateDecode] /DecodeParms [null]" else s"  /Filter /FlateDecode /DecodeParms << /Predictor 1 >>" then v +$
+   then
+   S\"  >>\nstream\n" v +$ bytes v +$ S\" \nendstream\nendobj\n" v +$
+   id 2 + v offsets OBJ+ bytes STR:LEN v NUMBER+ S\" \nendobj\n" v +$ ;
+public
+\ Independent two-stream page author. The expected bytes are supplied by the
+\ property and never queried from the encoded file. Both lengths may be
+\ references, while stream filters and array order vary independently.
+: CONTENT-DOCUMENT ( str str n n n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: first:str second:str form:n m1:n m2:n a:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   a ARENA:ALLOCATOR 9 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ s" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents " v +$
+   form 0= if s" 4 0 R" else form 1 = if s" [4 0 R 5 0 R]" else s" 8 0 R" then then v +$
+   S\"  >>\nendobj\n" v +$
+   second 5 m2 v offsets a CONTENT+ first 4 m1 v offsets a CONTENT+
+   8 v offsets OBJ+ S\" [4 0 R 5 0 R]\nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   9 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 ;package
