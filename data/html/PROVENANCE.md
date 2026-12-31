@@ -4,15 +4,16 @@
 (derived from the WHATWG HTML Living Standard's
 [named character references](https://html.spec.whatwg.org/entities.json)).
 It includes both semicolon-terminated names and the Standard's legacy names.
-`generate.py` regenerates the data; no Python or external parser is needed at
-runtime. Generated trie entries contain only the entity spellings and Unicode
-scalar values, not any source code.
+`generate.py` writes it and `recovery.bin` into `src/lib/html/`, which an
+install carries; no Python or external parser is needed at runtime. Generated
+trie entries contain only the entity spellings and Unicode scalar values, not
+any source code.
 
 `recovery.json` is compatibility data taken from `html40ElementTable`,
 `htmlStartClose` and `htmlEndPriority` in libxml2 2.15.4's
 [HTMLparser.c](https://github.com/GNOME/libxml2/blob/v2.15.4/HTMLparser.c),
-whose license is retained in `LICENSE-libxml2`. It records the known tag names,
-voidness, malformed-end priorities and start-tag auto-closing pairs. This is
-not a claim that Zen's historical parser implements the browser tree algorithm;
-the data exists to preserve the established ingestion semantics. The Habu
-reader's implementation does not execute libxml2.
+whose license is retained in `src/lib/html/LICENSE-libxml2`. It records the
+known tag names, voidness, malformed-end priorities and start-tag auto-closing
+pairs. This is not a claim that Zen's historical parser implements the browser
+tree algorithm; the data exists to preserve the established ingestion
+semantics. The Habu reader's implementation does not execute libxml2.

@@ -1,9 +1,14 @@
 \ embed-test.f - EMBED:FILE answers the bytes of embed-test.txt, the file beside
 \ this one, and a program built from source that embeds a file prints its bytes
-\ after the file is deleted.
+\ after the file is deleted. Each file the sources under src/ and tools/ embed
+\ lies under one of the two, which an install carries whole.
 \ Run: bin/hb --load src/lib/embed-test.f </dev/null
 
 require src/lib/string.f
+require src/lib/string-option.f
+require src/lib/adt/option.f
+require src/lib/heap.f
+require src/lib/vector.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
@@ -91,8 +96,55 @@ variable IMAGE-U
 : MISSING ( -- )
    [: MISSING-BODY ;] [: GT-CLEANUP ;] finally ;
 
+: FROM ( str n -- str )
+   {: s:str n:n :}
+   s n s STR:LEN n - STR:SLICE ;
+
+\ Whether the canonical path lies below the directory of the tree.
+: BELOW? ( str str -- bool )
+   {: path:str dir:str :}
+   dir SOURCE-ROOT:CANONICAL drop {: d:str :}
+   path d STR:STARTS-WITH? 0= if false exit then
+   path d STR:LEN FROM s" /" STR:STARTS-WITH? ;
+
+: CARRIED? ( str -- bool )
+   {: path:str :}
+   path s" src" BELOW?  path s" tools" BELOW? or ;
+
+variable EMBEDS
+
+\ One line of the source file, `s" <path>" EMBED:FILE <name>` or EMBED:DATA's.
+: EMBED-LINE ( str str -- )
+   {: line:str file:str :}
+   line s\" s\" " STR:STARTS-WITH?  line s\" \" EMBED:" STR:CONTAINS? and 0= if exit then
+   line 3 FROM {: rest:str :}
+   rest s\" \"" STR:FIND-SUB MATCH option
+      none OF exit ENDOF
+      some OF IDX>N ENDOF
+   ;MATCH {: u:n :}
+   1 EMBEDS +!
+   file SOURCE-ROOT:DIRNAME  rest STR:DATA u >str  SOURCE-ROOT:JOIN
+   SOURCE-ROOT:CANONICAL drop {: at:str :}
+   at STR:DATA DATA-BUF at STR:LEN BYTE-COPY  at STR:LEN DATA-U !
+   file T-LABEL  DATA$ CARRIED? TTRUE ;
+
+: EMBED-FILE ( str -- )
+   {: file:str :}
+   file s" .f" STR:ENDS-WITH? 0= if exit then
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   [: file v FS:READ-FILE+ drop
+      v VEC:BYTES STR:LF [: file EMBED-LINE ;] STR:EACH-SPLIT ;]
+   [: v VEC:DELETE ;] finally ;
+
+: INSTALLED ( -- )
+   0 EMBEDS !
+   s" src" [: EMBED-FILE ;] FS:WALK-FILES
+   s" tools" [: EMBED-FILE ;] FS:WALK-FILES
+   s" the walk reads the embedding lines" T-LABEL  EMBEDS @ 0 > TTRUE ;
+
 T-RESET
 LOADED
+INSTALLED
 BUILT
 MISSING
 T-REPORT

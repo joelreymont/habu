@@ -176,7 +176,7 @@ public
 
 private
 \ The immutable generated trie: no dictionary allocation at load or at read.
-s" ../../data/html/entities.bin" EMBED:DATA S-ENTITIES
+s" html/entities.bin" EMBED:DATA S-ENTITIES
 : S-TABLE ( -- ^u8 ) S-ENTITIES cell+ BYTE-VIEW ;
 : S-NODES ( -- n ) S-TABLE LE:U32@ ;
 : S-NODE ( n -- ^u8 ) 8 * S-TABLE + 8 + ;
@@ -296,7 +296,7 @@ public
 private
 \ The legacy repair data is kept independently of the parser implementation.
 \ ID 0 is an unknown element and has no implicit close or special priority.
-s" ../../data/html/recovery.bin" EMBED:DATA S-RECOVERY
+s" html/recovery.bin" EMBED:DATA S-RECOVERY
 : R-TABLE ( -- ^u8 ) S-RECOVERY cell+ BYTE-VIEW ;
 : R-COUNT ( -- n ) R-TABLE LE:U32@ ;
 : R-ENTRY ( n -- ^u8 ) 12 * R-TABLE + 4 + ;

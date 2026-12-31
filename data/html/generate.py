@@ -36,7 +36,8 @@ for kids, value in zip(children, values):
     for key, dst in sorted(kids.items()):
         assert dst < 1<<24
         edges += pack('<I', key<<24 | dst)
-path = Path(__file__).with_name('entities.bin')
+OUT = Path(__file__).parents[2] / 'src/lib/html'
+path = OUT / 'entities.bin'
 path.write_bytes(pack('<II', len(children),len(edges)//4)+records+edges+blob)
 print(f'{len(html5)} references, {len(children)} nodes, {path.stat().st_size} bytes')
 
@@ -51,7 +52,7 @@ def name_hash(name):
         n = ((n ^ b) * 16777619) & 0xFFFFFFFF
     return n
 
-compat = json.loads(path.with_name('recovery.json').read_text())
+compat = json.loads(Path(__file__).with_name('recovery.json').read_text())
 names = sorted(compat['tags'], key=name_hash)
 hashes = [name_hash(n) for n in names]
 assert len(set(hashes)) == len(names)

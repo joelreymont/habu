@@ -134,8 +134,9 @@ Each library module's header states its contract and storage class.
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
 [MIT license](LICENSE-MIT) at your option. The Unicode data in
 [`data/unicode/`](data/unicode/16.0.0/LICENSE.txt), the CLDR collation data in
-[`data/cldr/`](data/cldr/46.0/LICENSE.txt) and the Encoding Standard data in
-[`data/encoding/`](data/encoding/LICENSE) each keep their own licence.
+[`data/cldr/`](data/cldr/46.0/LICENSE.txt), the Encoding Standard data in
+[`data/encoding/`](data/encoding/LICENSE) and libxml2's HTML repair table in
+[`src/lib/html/`](src/lib/html/LICENSE-libxml2) each keep their own licence.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted
 for inclusion in Habu by you, as defined in the Apache-2.0 license, shall be
