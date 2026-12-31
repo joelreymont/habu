@@ -12,6 +12,8 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/fs-identity.f
 require src/lib/fs-list.f
+require src/lib/fs-lock.f
+require src/lib/os-file.f
 require src/lib/ffi-abi.f
 require src/lib/codesign.f
 require src/lib/json.f
@@ -22,6 +24,8 @@ require test/gate-common.f
 require src/compiler/target/model.f
 require tools/hb-build-core.f
 require src/lib/process.f
+require src/lib/spawn.f
+require src/lib/task.f
 require src/lib/le.f
 require src/lib/json/read.f
 require src/lib/time.f
@@ -2941,6 +2945,96 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" repl.f" s" prog-seqr-cold" R$ true SEQ-BUILD 0= if exit then
    s" the image has a cold build's bytes" LABEL  L$ s" prog-seqr" L$ s" prog-seqr-cold" SAME-FILE? TTRUE ;
 
+\ Off elsewhere: only Linux lists the processes that wait for a lock.
+HB-TARGET-LINUX? [if]
+TYPED-VARIABLE LINE-SEEN bool           \ a line of /proc/locks holds the waiter WAITER? looks for
+
+\ Whether the path is below hb's own target's directory, not that of CROSS-CASE's Wasm builds.
+: HOST-BUILT? ( str -- bool )
+   SB-RESET  s" /" SB-APPEND  RTARGET:HOST-TARGET RTARGET:PROFILE$ SB-APPEND  s" /end/" SB-APPEND
+   SB$ STR:CONTAINS? ;
+
+: END-SEEN ( str -- )
+   {: p:str :}
+   p s" /bare-main.f/" STR:CONTAINS?  p s" .f" STR:ENDS-WITH? and  p HOST-BUILT? and 0= if exit then
+   1 TAIL-N +!  p STR:DATA FOUND p STR:LEN BYTE-COPY  p STR:LEN FOUND-U ! ;
+
+: END-WALK ( -- ) ROOT ROOT-U @ >str ['] END-SEEN FS:WALK-FILES ;
+
+\ Whether F's builds of bare-main.f for hb's target wrote one end file; FOUND$ is its path.
+: END-FOUND? ( -- bool )
+   F$ ROOT!  0 TAIL-N !  0 FOUND-U !  ['] END-WALK WALKED
+   s" the build wrote one end file" LABEL  TAIL-N @ 1 T=
+   TAIL-N @ 1 = ;
+
+: END-DIR$ ( -- str )
+   FOUND$ STR:DATA  FOUND-U @ FOUND$ FS:BASENAME STR:LEN - 1- >str ;
+
+: INODE ( str -- n ) FS:PATH-IDENTITY nip ;
+
+\ A line of /proc/locks: `1: -> FLOCK  ADVISORY  WRITE <pid> <major>:<minor>:<inode> 0 EOF`, the
+\ arrow a waiter's.
+: LOCK-LINE ( str n -- )
+   {: line:str inode:n :}
+   SB-RESET  s" :" SB-APPEND  inode FMT:SB-U  s"  0 EOF" SB-APPEND
+   line s" -> FLOCK " STR:CONTAINS?  line SB$ STR:CONTAINS? and if true LINE-SEEN ! then ;
+
+\ Whether a process waits for the lock on the file or directory of that inode.
+: WAITER? ( n -- bool )
+   {: inode:n :}
+   false LINE-SEEN !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   [: s" /proc/locks" v FS:READ-FILE+ drop
+      v VEC:BYTES STR:LF [: inode LOCK-LINE ;] STR:EACH-SPLIT ;]
+   [: v VEC:DELETE ;] finally
+   LINE-SEEN @ ;
+
+\ True once a process waits for the inode's lock, false once the build has ended, reaped here.
+: WAITS? ( pid n -- bool )
+   {: build:pid inode:n :}
+   begin
+      inode WAITER? if true exit then
+      build PROCESS:WAIT-PROBE if false exit then
+      1 >MS TASK:SLEEP
+   again ;
+
+\ bare-main.f's build in F, started and not waited for: the case holds it between two of its steps.
+: START-BARE ( -- pid )
+   ENGINE-CANDIDATE:PATH$ PROCESS:NEW
+   s" --load" PROCESS:ARG  s" tools/hb-build.f" PROCESS:ARG  s" --" PROCESS:ARG
+   s" test/fixtures/file-objects/bare-main.f" PROCESS:ARG
+   s" -o" PROCESS:ARG  L$ s" prog-second" IN$ PROCESS:ARG
+   s" HABU_OUT" F$ PROCESS:ENV
+   PROCESS:SPAWN ;
+
+\ The case is the first build: it holds the lock and writes the file once the second waits.
+: SECOND-BUILD ( fd -- )
+   {: dir:fd :}
+   dir FS-LOCK:WAIT
+   FOUND$ L$ s" end-held" IN$ FS:RENAME-FILE
+   START-BARE {: build:pid :}
+   build END-DIR$ INODE WAITS? {: waits:bool :}
+   s" a second build waits for the first" LABEL  waits TTRUE
+   waits 0= if exit then
+   L$ s" end-held" IN$ FOUND$ FS:RENAME-FILE
+   FOUND$ INODE {: first:n :}
+   dir FS-LOCK:RELEASE
+   s" the second build exits 0" LABEL
+   build PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T=
+   s" the second build leaves the first's end file" LABEL  FOUND$ INODE first T= ;
+
+\ Guards two builds of one program started together: the second replacing the end file the first
+\ wrote and is reading ends the first, rejected as changed while it was read.
+: END-CASE ( CMD:command -- CMD:command )
+   s" END" WHICH!  s" test/fixtures/file-objects/bare-main.f" FIXTURE-BUILD 0= if exit then
+   END-FOUND? 0= if exit then
+   END-DIR$ FS-LOCK:OPEN-DIR {: dir:fd :}
+   [: dir SECOND-BUILD ;] [: dir FD>N OS-FILE:CLOSE ;] finally ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: END-CASE ( CMD:command -- CMD:command ) ;
+[then]
+
 : CHECKS ( -- )
    [: COLD ;] CMD:WITH-COMMAND
    CHECK-COLD
@@ -2948,7 +3042,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
       PIECE-CASE SEAL-CASE SQUAT-CASE SPAWN-REPL-CASE CAUGHT-CASE
       CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE CAUGHT-NONE-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE PARSES-CASE EXPORT-CASE
       NEST-CASE KEPT-CASE HB-RETIRE-CASE CLAUSE-CASE DERIVED-CASE ARENA-CASE
-      DIVISOR-CASE ROUTE-CASE CALLS-CASE FOLDED-TOP-CASE CAST-CASE CROSS-CASE ;]
+      DIVISOR-CASE ROUTE-CASE CALLS-CASE FOLDED-TOP-CASE CAST-CASE CROSS-CASE END-CASE ;]
    CMD:WITH-COMMAND ;
 
 

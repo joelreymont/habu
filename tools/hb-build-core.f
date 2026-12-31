@@ -17,7 +17,7 @@
 \ Every native build runs its prims and kernel links, which link warm from their
 \ files' objects like any build; the kernel object and the kernel link's log stay
 \ in memory (KERNEL-TAKE), never in a file. Builds sharing an out root write an
-\ end file whole, and only when it changes (WRITE-CHANGED).
+\ end file whole, and only when it changes, one build at a time (WRITE-CHANGED).
 \ An engine's end file lists the files its kernel and engine builds read below
 \ the tree and outside the end file's directory, each once, by its path under
 \ the tree, in the builds' log order, then the hot-word list when the tree has one.
@@ -33,6 +33,7 @@ require src/lib/reason.f
 require src/lib/string.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/fs-lock.f
 require src/lib/os-file.f
 require src/lib/build-out.f
 require src/lib/le.f
@@ -151,12 +152,22 @@ TYPED-VARIABLE ORIGIN-CELL nullable<VEC:vector<u8>>   \ the files the last image
 : STAGED-WRITE ( str str -- )
    BUILD-OUT:STAGE$ FS:PUBLISH-FILE ;
 
+\ The path before its last name's separator, the root's own `/` kept.
+: PARENT$ ( str -- str )
+   {: c:str :}
+   c STR:LEN c FS:BASENAME STR:LEN - 1- 1 max {: u:n :}
+   c STR:DATA u >str ;
+
 \ A file the build loads keeps its inode and change time while its bytes stay
-\ the same, so a later build that stamps it sees it unchanged.
+\ the same, so a build that stamps it, then reads it, sees it unchanged. The
+\ directory's lock makes the comparison and the write one step among builds;
+\ its holder may wait for <out>/obj's lock (STAGE$), whose holder waits for none.
 : WRITE-CHANGED ( str str -- )
    {: ps:str s:str :}
-   ps s SAME-FILE? if exit then
-   ps s STAGED-WRITE ;
+   ps PARENT$ FS-LOCK:OPEN-DIR {: dir:fd :}
+   [: dir FS-LOCK:WAIT
+      ps s SAME-FILE? 0= if ps s STAGED-WRITE then ;]
+   [: dir FD>N OS-FILE:CLOSE ;] finally ;
 
 
 \ The tool's files sit under the target's name, since their text follows from the target.
@@ -635,9 +646,7 @@ DYNAMIC-BUFFER PROG-VERSION u8  variable PROG-VERSION-U
 
 \ The program's source directory, canonical: its path before its last name.
 : SRC-DIR$ ( -- str )
-   SRC$ SOURCE-ROOT:CANONICAL drop {: c:str :}
-   c STR:LEN c FS:BASENAME STR:LEN - 1- 1 max {: u:n :}
-   c STR:DATA u >str ;
+   SRC$ SOURCE-ROOT:CANONICAL drop PARENT$ ;
 
 \ A version byte inside the end file's s\" literal: any but printable ASCII
 \ other than `"` and `\` as `\xHH`.
