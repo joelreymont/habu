@@ -58,22 +58,6 @@ public
    g PDF--TEXT-TEXT--STATE:CTM @ m 0.0 g PDF--TEXT-TEXT--STATE:RISE @ MOVE PRODUCT
    PDF--TEXT-MATRIX:UNMAKE {: a:r b:r c:r d:r e:r f:r :} e f ;
 private
-: BYTE ( str n -- n ) {: s:str i:n :} s STR:DATA i + c@ ;
-: DIGIT? ( n -- bool ) dup 48 >= swap 57 <= and ;
-: NUMBER ( str -- r )
-   {: raw:str :} raw STR:LEN 0= if PDF:E-SYNTAX throw then
-   raw 0 BYTE {: first:n :}
-   first 43 = first 45 = or if 1 else 0 then {: start:n :}
-   0.0 1.0 false false raw STR:LEN start ?do
-      {: value:r factor:r dot:bool digit:bool :}
-      raw i BYTE {: c:n :}
-      c DIGIT? if
-         dot if value c 48 - s>f factor f* f+ factor 0.1 f* dot true
-         else value 10.0 c 48 - s>f fma factor dot true then
-      else c 46 = dot 0= and if value 0.1 true digit else PDF:E-SYNTAX throw then then
-   loop {: value:r factor:r dot:bool digit:bool :}
-   digit 0= value FMATH:FINITE? 0= or if PDF:E-SYNTAX throw then
-   first 45 = if value fnegate else value then ;
 : COUNT= ( ^PDF-CONTENT:operands n -- )
    swap PDF-CONTENT:OPERANDS# <> if PDF:E-SYNTAX throw then ;
 : KIND ( PDF:token-kind -- n )
@@ -84,7 +68,7 @@ private
    ;MATCH ;
 : NUM ( ^PDF-CONTENT:operands n -- r )
    PDF-CONTENT:OPERAND {: raw:str kind:PDF:token-kind :}
-   kind KIND 1 <> if PDF:E-SYNTAX throw then raw NUMBER ;
+   kind KIND 1 <> if PDF:E-SYNTAX throw then raw PDF:REAL ;
 : MAT ( ^PDF-CONTENT:operands -- matrix )
    {: o:^ :} o 6 COUNT=
    o 0 NUM o 1 NUM o 2 NUM o 3 NUM o 4 NUM o 5 NUM PDF--TEXT-MATRIX:MAKE ;
@@ -128,7 +112,7 @@ private
       o i PDF-CONTENT:OPERAND {: raw:str kind:PDF:token-kind :}
       kind KIND {: tag:n :}
       tag 3 = tag 4 = or if o i s sink SHOW
-      else tag 1 = if s raw NUMBER fnegate 1000.0 f/ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:SIZE @ f* ADVANCE
+      else tag 1 = if s raw PDF:REAL fnegate 1000.0 f/ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:SIZE @ f* ADVANCE
       else PDF:E-SYNTAX throw then then
    loop ;
 : FONT ( ^PDF-CONTENT:operands ^text-state [ str -- n ] -- )

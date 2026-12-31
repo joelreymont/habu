@@ -4,6 +4,7 @@
 require src/lib/cursor.f
 require src/lib/error.f
 require src/lib/string.f
+require src/lib/fmath.f
 require src/lib/arena.f
 require src/lib/allocator.f
 require src/lib/vector.f
@@ -681,6 +682,16 @@ STRUCTURE page-frame DERIVE addr
 : REF-VALUE ( str ^CURSOR:cursor -- reference )
    {: raw:str c:^ :} raw c CURSOR:INIT c REF {: ref:reference :}
    c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then ref ;
+public
+\ Open either a direct value or the indirect reference it names. The
+\ cursor borrows its immutable source; no new object tree is made.
+: RESOLVE ( ^index str ^CURSOR:cursor -- )
+   {: ix:^ raw:str c:^ :} raw c CURSOR:INIT
+   c TEXT DIGITS? if c TEXT DIGITS? if c TEXT s" R" STR:= if
+      ix raw c REF-VALUE c OBJECT exit then then then
+   raw c CURSOR:INIT ;
+: REF-OF ( str ^CURSOR:cursor -- reference ) REF-VALUE ;
+private
 STRUCTURE catalog OPAQUE DERIVE addr
    FIELD pages reference
    FIELD typed bool
@@ -885,4 +896,22 @@ public
    {: ix:^ p:^ sink :} ARENA:NEW {: a:^ :}
    [: ix p sink a CONTENT-TOKENS-IN ;]
    [: a ARENA:RELEASE ;] finally ;
+private
+: REAL-BYTE ( str n -- n ) {: s:str i:n :} s STR:DATA i + c@ ;
+: REAL-DIGIT? ( n -- bool ) dup 48 >= swap 57 <= and ;
+public
+: REAL ( str -- r )
+   {: raw:str :} raw STR:LEN 0= if PDF:E-SYNTAX throw then
+   raw 0 REAL-BYTE {: first:n :}
+   first 43 = first 45 = or if 1 else 0 then {: start:n :}
+   0.0 1.0 false false raw STR:LEN start ?do
+      {: value:r factor:r dot:bool digit:bool :}
+      raw i REAL-BYTE {: c:n :}
+      c REAL-DIGIT? if
+         dot if value c 48 - s>f factor f* f+ factor 0.1 f* dot true
+         else value 10.0 c 48 - s>f fma factor dot true then
+      else c 46 = dot 0= and if value 0.1 true digit else PDF:E-SYNTAX throw then then
+   loop {: value:r factor:r dot:bool digit:bool :}
+   digit 0= value FMATH:FINITE? 0= or if PDF:E-SYNTAX throw then
+   first 45 = if value fnegate else value then ;
 ;package

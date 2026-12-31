@@ -1,4 +1,6 @@
 require test/pdf-fixture.f
+require src/lib/pdf-cmap.f
+require src/lib/pdf-font.f
 require src/lib/pdf-text.f
 require src/lib/pdf-content.f
 require src/lib/pdf.f
@@ -12,6 +14,7 @@ require src/lib/test/assert.f
 require src/lib/zlib.f
 require src/lib/span.f
 require src/lib/fmt.f
+require src/lib/utf8-scalar.f
 
 package PDF-TEST
 TYPED-VARIABLE CONFIG PROP:config
@@ -570,6 +573,85 @@ EXPORT PDF-TEXT:TEXT-IN
    ARENA:NEW {: a:^ :} ARENA:NEW {: work:^ :} ARENA:NEW {: large:^ :}
    [: 100 a work TEXT-LIFETIME dup 65536 <= swap 10000 a large TEXT-LIFETIME = and ;]
    [: large ARENA:RELEASE work ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+
+: CMAP-FORMS ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   s" 2 begincodespacerange <00> <7F> <8100> <81FF> endcodespacerange 3 beginbfchar <01> <0041> <02> <00660069> <03> <D83DDE00> endbfchar 3 beginbfrange <10> <1F> <0061> <20> <22> [<0042> <0043> <0044>] <8100> <8103> <03FF> endbfrange" a PDF-CMAP:PARSE {: m:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: in:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   1 in VEC:PUSH c! 2 in VEC:PUSH c! 3 in VEC:PUSH c!
+   16 in VEC:PUSH c! 31 in VEC:PUSH c! 32 in VEC:PUSH c! 34 in VEC:PUSH c!
+   $81 in VEC:PUSH c! 1 in VEC:PUSH c!
+   in VEC:BYTES {: raw:str :}
+   0 begin dup raw STR:LEN < while m raw rot out PDF-CMAP:NEXT repeat drop
+   out VEC:BYTES s" Afi😀apBDЀ" STR:= ;
+: CMAP-FORMS? ( -- bool ) ARENA:NEW {: a:^ :} [: a CMAP-FORMS ;] [: a ARENA:RELEASE ;] finally ;
+: HEX+ ( n ^VEC:vector<u8> -- )
+   {: v:n out:^ :} v 16 / HEX-DIGIT out VEC:PUSH c! v 15 and HEX-DIGIT out VEC:PUSH c! ;
+: CMAP-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: raw:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: in:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: expected:^ :}
+   0 32 PROP:BETWEEN {: lo:n :} 1 63 PROP:BETWEEN {: len:n :}
+   0 12000 PROP:BETWEEN {: base:n :}
+   s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfrange <" raw VEC:APPEND
+   lo raw HEX+ s" ><" raw VEC:APPEND lo len + raw HEX+ s" ><" raw VEC:APPEND
+   base 256 / raw HEX+ base 255 and raw HEX+ s" > endbfrange" raw VEC:APPEND
+   0 1 PROP:BETWEEN 0= if raw VEC:BYTES a PDF-CMAP:PARSE
+   else raw VEC:BYTES s" " 0 0 7 PROP:BETWEEN 0 a PDF-FIXTURE:CONTENT-DOCUMENT
+      VEC:BYTES a PDF:INDEX 4 0 PDF-REFERENCE:MAKE a PDF-CMAP:READ then {: m:^ :}
+   1 80 PROP:BETWEEN 0 ?do
+      0 len PROP:BETWEEN {: off:n :} lo off + >U8 in VEC:PUSH c!
+      base off + expected UTF8:APPEND-SCALAR
+   loop
+   in VEC:BYTES {: codes:str :} 0 begin dup codes STR:LEN < while m codes rot out PDF-CMAP:NEXT repeat drop
+   out VEC:BYTES expected VEC:BYTES STR:= ;
+: CMAP-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a CMAP-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+
+: FONT-SHOW ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^PDF-FONT:fonts ^VEC:vector<u8> ^n -- r )
+   {: raw:str g:^ matrix:PDF-TEXT:matrix f:^ out:^ count:^ :}
+   g matrix PDF-TEXT:POSITION {: x:r y:r :}
+   count @ 0= if 1.0 else 13.0 then x NEAR? 0= y 2.0 NEAR? 0= or if PDF:E-SYNTAX throw then
+   1 count +! raw g f out PDF-FONT:SHOW+ ;
+: FONT-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena ^VEC:vector<u8> ^n -- )
+   {: ix:^ page:^ a:^ out:^ count:^ :}
+   ix page a PDF-FONT:OPEN {: f:^ :}
+   ix page [: f PDF-FONT:RESOLVE ;] [: f out count FONT-SHOW ;] PDF-TEXT:TEXT-EACH ;
+: FONT-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :} 0 1 PROP:BETWEEN 0<> {: mapped:bool :}
+   s" BT /F1 10 Tf 0.5 Tc 1 0 0 1 1 2 Tm (AB) Tj <43> Tj ET"
+   mapped if s" 1 begincodespacerange <00><FF> endcodespacerange 3 beginbfchar <41><0041> <42><00660069> <43><D83DDE00> endbfchar" else s" " then
+   0 7 PROP:BETWEEN 0 1 PROP:BETWEEN a PDF-FIXTURE:FONT-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: text:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :} 0 count !
+   ix [: ix swap a text count FONT-PAGE ;] PDF:PAGES-EACH 1 = count @ 2 = and
+   text VEC:BYTES mapped if s" Afi😀" else s" ABC" then STR:= and ;
+: FONT-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a FONT-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+
+: CMAP-ERROR ( str n ^ARENA:arena -- bool )
+   {: raw:str code:n a:^ :} raw a [: PDF-CMAP:PARSE drop ;] catch code = ;
+: CMAP-ERRORS ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfrange <10><12> [<0041>] endbfrange" PDF:E-SYNTAX a CMAP-ERROR
+   s" 1 begincodespacerange <00><FF> endcodespacerange 2 beginbfchar <01><0041> <01><0042> endbfchar" PDF:E-SYNTAX a CMAP-ERROR and
+   s" /Other usecmap" PDF:E-STREAM-FORM a CMAP-ERROR and ;
+: CMAP-ERRORS? ( -- bool ) ARENA:NEW {: a:^ :} [: a CMAP-ERRORS ;] [: a ARENA:RELEASE ;] finally ;
+: ANSI-SHOW ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^PDF-FONT:fonts ^VEC:vector<u8> -- r )
+   {: raw:str g:^ m:PDF-TEXT:matrix f:^ text:^ :} raw g f text PDF-FONT:SHOW+ ;
+ : ANSI-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena ^VEC:vector<u8> -- )
+   {: ix:^ page:^ a:^ text:^ :} ix page a PDF-FONT:OPEN {: f:^ :}
+   ix page [: f PDF-FONT:RESOLVE ;] [: f text ANSI-SHOW ;] PDF-TEXT:TEXT-EACH ;
+: ANSI-SOURCE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   s" BT /F1 10 Tf <A0AD8180> Tj ET" s" " 3 1 a PDF-FIXTURE:FONT-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: text:^ :}
+   ix [: ix swap a text ANSI-PAGE ;] PDF:PAGES-EACH 1 =
+   text VEC:BYTES s"  -•€" STR:= and ;
+: ANSI-SOURCE? ( -- bool ) ARENA:NEW {: a:^ :} [: a ANSI-SOURCE ;] [: a ARENA:RELEASE ;] finally ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -592,6 +674,9 @@ EXPORT PDF-TEXT:TEXT-IN
    CONFIG [: STRINGS-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: LITERAL-GENERATE? ;] PROP:CHECK TTRUE
    LITERAL-FORMS? TTRUE OPS-ERRORS? TTRUE
-   CONFIG [: TEXT-GENERATE? ;] PROP:CHECK TTRUE TEXT-STATE? TTRUE TEXT-ERRORS? TTRUE TEXT-LIFETIME? TTRUE T-REPORT ;
+   CONFIG [: TEXT-GENERATE? ;] PROP:CHECK TTRUE TEXT-STATE? TTRUE TEXT-ERRORS? TTRUE TEXT-LIFETIME? TTRUE
+   CMAP-FORMS? TTRUE CONFIG [: CMAP-GENERATE? ;] PROP:CHECK TTRUE
+   CONFIG [: FONT-GENERATE? ;] PROP:CHECK TTRUE
+   CMAP-ERRORS? TTRUE ANSI-SOURCE? TTRUE T-REPORT ;
 RUN
 ;package
