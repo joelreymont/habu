@@ -1,4 +1,5 @@
 require test/pdf-fixture.f
+require src/lib/pdf-text.f
 require src/lib/pdf-content.f
 require src/lib/pdf.f
 require src/lib/cursor.f
@@ -10,6 +11,7 @@ require src/lib/property.f
 require src/lib/test/assert.f
 require src/lib/zlib.f
 require src/lib/span.f
+require src/lib/fmt.f
 
 package PDF-TEST
 TYPED-VARIABLE CONFIG PROP:config
@@ -478,6 +480,96 @@ STRUCTURE expected-token DERIVE addr
    s" [>>" PDF:E-SYNTAX a OPS-ERROR and
    s" BI" PDF:E-STREAM-FORM a OPS-ERROR and ;
 : OPS-ERRORS? ( -- bool ) ARENA:NEW {: a:^ :} [: a OPS-ERRORS ;] [: a ARENA:RELEASE ;] finally ;
+
+: FONT-ID ( str -- n ) s" /F1" STR:= if 17 else -1 then ;
+: NUMBER+ ( n ^VEC:vector<u8> -- ) {: n:n v:^ :} n FMT:INT$ v VEC:APPEND 32 v VEC:PUSH c! ;
+: NEAR? ( r r -- bool ) f- fabs 0.000000001 f< ;
+: CHECK-SHOW ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^n n n -- r )
+   {: bytes:str g:^ m:PDF-TEXT:matrix at:^ x:n y:n :}
+   at @ {: ix:n :} ix 5 >= if PDF:E-SYNTAX throw then
+   bytes STR:LEN 1 <> if PDF:E-SYNTAX throw then
+   bytes STR:DATA c@ 65 ix + <> if PDF:E-SYNTAX throw then
+   g PDF--TEXT-TEXT--STATE:FONT @ 17 <>
+   g PDF--TEXT-TEXT--STATE:SIZE @ 10.0 f= 0= or
+   g PDF--TEXT-TEXT--STATE:SCALE @ 0.5 f= 0= or
+   g PDF--TEXT-TEXT--STATE:RISE @ 1.0 f= 0= or if PDF:E-SYNTAX throw then
+   g PDF--TEXT-TEXT--STATE:CHAR-SPACE @ ix 4 = if 1.0 else 2.0 then f= 0= if PDF:E-SYNTAX throw then
+   g PDF--TEXT-TEXT--STATE:WORD-SPACE @ ix 4 = if 9.0 else 3.0 then f= 0= if PDF:E-SYNTAX throw then
+   g m PDF-TEXT:POSITION {: px:r py:r :}
+   x 2 * 5 + s>f ix 1 = if 7.0 f+ then ix 2 = if 12.0 f+ then
+   px NEAR? 0= if PDF:E-SYNTAX throw then
+   y 1+ 3 * -6 + s>f ix 3 = if 12.0 f- then ix 4 = if 24.0 f- then
+   py NEAR? 0= if PDF:E-SYNTAX throw then
+   1 at +! 5.0 g PDF--TEXT-TEXT--STATE:CHAR-SPACE @ f+ ;
+: TEXT-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :} -1000 1000 PROP:BETWEEN {: x:n :} -1000 1000 PROP:BETWEEN {: y:n :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: body:^ :}
+   s" q 2 0 0 3 5 -6 cm BT /F1 10 Tf 2 Tc 3 Tw 50 Tz 4 TL 1 Ts 1 0 0 1 " body VEC:APPEND
+   x body NUMBER+ y body NUMBER+
+   s" Tm (A) Tj [<42> 200 (C)] TJ (D) ' " body VEC:APPEND
+   body VEC:BYTES S\" 9 1 (E) \" ET Q" 1 2 PROP:BETWEEN 0 7 PROP:BETWEEN 0 7 PROP:BETWEEN a PDF-FIXTURE:CONTENT-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: at:^ :} 0 at !
+   ix [: ix swap [: FONT-ID ;] [: at x y CHECK-SHOW ;] PDF-TEXT:TEXT-EACH ;] PDF:PAGES-EACH 1 = at @ 5 = and ;
+: TEXT-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a TEXT-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+
+: TWO-FONTS ( str -- n )
+   dup s" /F1" STR:= if drop 17 exit then s" /F2" STR:= if 23 else -1 then ;
+: STATE-CHECK ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^n -- r )
+   {: bytes:str g:^ m:PDF-TEXT:matrix at:^ :}
+   at @ {: ix:n :}
+   ix 3 >= if PDF:E-SYNTAX throw then
+   bytes STR:LEN 1 <> if PDF:E-SYNTAX throw then
+   bytes STR:DATA c@ 65 ix + <> if PDF:E-SYNTAX throw then
+   g PDF--TEXT-TEXT--STATE:FONT @ ix 1 = if 23 else 17 then <> if PDF:E-SYNTAX throw then
+   g PDF--TEXT-TEXT--STATE:SIZE @ ix 1 = if 7.5 else 10.0 then NEAR? 0= if PDF:E-SYNTAX throw then
+   g PDF--TEXT-TEXT--STATE:MODE @ ix 1 = if 3 else 0 then <> if PDF:E-SYNTAX throw then
+   g m PDF-TEXT:POSITION {: x:r y:r :}
+   ix 1 = if x 6.25 NEAR? y 5.75 NEAR? and else x 2.25 NEAR? y -0.5 NEAR? and then 0= if PDF:E-SYNTAX throw then
+   1 at +! 0.0 ;
+: TEXT-STATE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   s" /F1 10 Tf BT 1 0 0 1 +2.25 -.5 Tm (A) Tj ET q /F2 7.5 Tf 3 Tr 1 0 0 1 4 6.25 cm BT 1 0 0 1 2.25 -.5 Tm (B) Tj ET Q"
+   s" BT 1 0 0 1 2.25 -.5 Tm (C) Tj ET" 1 3 6 a PDF-FIXTURE:CONTENT-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: at:^ :} 0 at !
+   ix [: ix swap [: TWO-FONTS ;] [: at STATE-CHECK ;] PDF-TEXT:TEXT-EACH ;] PDF:PAGES-EACH 1 = at @ 3 = and ;
+: TEXT-STATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a TEXT-STATE ;] [: a ARENA:RELEASE ;] finally ;
+: IGNORE-TEXT ( ^PDF:index -- )
+   {: ix:^ :} ix [: ix swap [: FONT-ID ;] [: drop 2drop 0.0 ;] PDF-TEXT:TEXT-EACH ;] PDF:PAGES-EACH drop ;
+: TEXT-ERROR ( str n ^ARENA:arena -- bool )
+   {: raw:str code:n a:^ :}
+   raw s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX
+   [: IGNORE-TEXT ;] catch code = ;
+: TEXT-ERRORS ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   s" BT (A) Tj ET" PDF:E-SYNTAX a TEXT-ERROR
+   s" Q" PDF:E-SYNTAX a TEXT-ERROR and
+   s" q" PDF:E-SYNTAX a TEXT-ERROR and
+   s" BT" PDF:E-SYNTAX a TEXT-ERROR and
+   s" /F2 10 Tf" PDF:E-REFERENCE a TEXT-ERROR and
+   s" /Form Do" PDF:E-STREAM-FORM a TEXT-ERROR and
+   s" /S gs" PDF:E-STREAM-FORM a TEXT-ERROR and ;
+: TEXT-ERRORS? ( -- bool ) ARENA:NEW {: a:^ :} [: a TEXT-ERRORS ;] [: a ARENA:RELEASE ;] finally ;
+
+EXPORT PDF-TEXT:TEXT-IN
+: TEXT-NOOP ( str ^PDF-TEXT:text-state PDF-TEXT:matrix ^n -- r )
+   {: bytes:str g:^ m:PDF-TEXT:matrix seen:^ :}
+   bytes s" a" STR:= 0= if PDF:E-SYNTAX throw then 1 seen +! 5.0 ;
+: TEXT-LIFETIME ( n ^ARENA:arena ^ARENA:arena -- n )
+   {: count:n a:^ work:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: body:^ :}
+   s" BT /F1 10 Tf " body VEC:APPEND
+   count 0 ?do s" (a) Tj " body VEC:APPEND loop
+   s" ET" body VEC:APPEND
+   body VEC:BYTES s" " 0 1 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: seen:^ :} 0 seen !
+   ix [: ix swap [: FONT-ID ;] [: seen TEXT-NOOP ;] work TEXT-IN ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
+   seen @ count <> if PDF:E-SYNTAX throw then work ARENA:PEAK ;
+: TEXT-LIFETIME? ( -- bool )
+   ARENA:NEW {: a:^ :} ARENA:NEW {: work:^ :} ARENA:NEW {: large:^ :}
+   [: 100 a work TEXT-LIFETIME dup 65536 <= swap 10000 a large TEXT-LIFETIME = and ;]
+   [: large ARENA:RELEASE work ARENA:RELEASE a ARENA:RELEASE ;] finally ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -499,6 +591,7 @@ STRUCTURE expected-token DERIVE addr
    CONFIG [: OPS-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: STRINGS-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: LITERAL-GENERATE? ;] PROP:CHECK TTRUE
-   LITERAL-FORMS? TTRUE OPS-ERRORS? TTRUE T-REPORT ;
+   LITERAL-FORMS? TTRUE OPS-ERRORS? TTRUE
+   CONFIG [: TEXT-GENERATE? ;] PROP:CHECK TTRUE TEXT-STATE? TTRUE TEXT-ERRORS? TTRUE TEXT-LIFETIME? TTRUE T-REPORT ;
 RUN
 ;package
