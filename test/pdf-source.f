@@ -1,4 +1,5 @@
 require test/pdf-fixture.f
+require src/lib/pdf-content.f
 require src/lib/pdf.f
 require src/lib/cursor.f
 require src/lib/arena.f
@@ -368,6 +369,115 @@ STRUCTURE expected-token DERIVE addr
    ix [: ix swap [: expected CHECK-NEXT ;] PDF:CONTENT-TOKENS ;] PDF:PAGES-EACH 1 =
    expected PDF:TOKEN drop STR:LEN 0= and ;
 : CONTENT-LEX? ( -- bool ) ARENA:NEW {: a:^ :} [: a CONTENT-LEX ;] [: a ARENA:RELEASE ;] finally ;
+
+: OPERANDS-CHECK ( str ^PDF-CONTENT:operands ^CURSOR:cursor ^n -- )
+   {: op:str operands:^ expected:^ count:^ :}
+   expected PDF:TOKEN {: want:str kind:PDF:token-kind :}
+   want op STR:= kind KIND-ID 1 = and 0= if PDF:E-SYNTAX throw then
+   expected PDF:TOKEN drop {: raw:str :}
+   raw STR:DATA c@ 48 - {: n-ops:n :}
+   n-ops operands PDF-CONTENT:OPERANDS# <> if PDF:E-SYNTAX throw then
+   n-ops 0 ?do
+      expected PDF:TOKEN {: text:str k:PDF:token-kind :}
+      operands i PDF-CONTENT:OPERAND {: seen:str got:PDF:token-kind :}
+      text seen STR:= k KIND-ID got KIND-ID = and 0= if PDF:E-SYNTAX throw then
+   loop 1 count +! ;
+: OP-CASE ( n -- str str )
+   case
+      0 of s" q " s" q 0 " endof
+      1 of s" -1.25 +.5 m " s" m 2 -1.25 +.5 " endof
+      2 of s" /F1 12 Tf " s" Tf 2 /F1 12 " endof
+      3 of s" [(AB) -10 <cD>] TJ " s" TJ 5 [ (AB) -10 <cD> ] " endof
+      4 of s" /Span << /A true >> DP " s" DP 5 /Span << /A true >> " endof
+      5 of s" Q " s" Q 0 " endof
+      s" (x) Tj " s" Tj 1 (x) " rot
+   endcase ;
+: OPS-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: source:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: wants:^ :}
+   1 100 PROP:BETWEEN {: n-ops:n :}
+   0 n-ops 1- PROP:BETWEEN {: cut:n :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: cut-pos:^ :} 0 cut-pos !
+   n-ops 0 ?do i cut = if source VEC:COUNT cut-pos ! then
+      0 6 PROP:BETWEEN OP-CASE wants VEC:APPEND source VEC:APPEND
+   loop
+   source VEC:BYTES {: body:str :} cut-pos @ {: split:n :}
+   body 0 split STR:SLICE body split body STR:LEN split - STR:SLICE
+   1 2 PROP:BETWEEN 0 7 PROP:BETWEEN 0 7 PROP:BETWEEN a PDF-FIXTURE:CONTENT-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: expected:^ :}
+   wants VEC:BYTES expected CURSOR:INIT
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :} 0 count !
+   ix [: ix swap [: expected count OPERANDS-CHECK ;] PDF-CONTENT:OPERATORS-EACH ;] PDF:PAGES-EACH 1 =
+   count @ n-ops = and expected PDF:TOKEN drop STR:LEN 0= and ;
+: OPS-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a OPS-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+: HEX-DIGIT ( n -- u8 ) dup 10 < if 48 + else 55 + then >U8 ;
+: STRINGS-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: raw:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: expected:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: actual:^ :}
+   60 raw VEC:PUSH c!
+   0 150 PROP:BETWEEN 0 ?do
+      0 255 PROP:BETWEEN {: n-byte:n :}
+      n-byte >U8 expected VEC:PUSH c!
+      n-byte 16 / HEX-DIGIT raw VEC:PUSH c!
+      0 1 PROP:BETWEEN 0<> if 32 raw VEC:PUSH c! then
+      n-byte 15 and HEX-DIGIT raw VEC:PUSH c!
+   loop
+   0 1 PROP:BETWEEN 0<> if
+      0 15 PROP:BETWEEN {: last:n :}
+      last HEX-DIGIT raw VEC:PUSH c! last 16 * >U8 expected VEC:PUSH c!
+   then
+   62 raw VEC:PUSH c!
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   raw VEC:BYTES c CURSOR:INIT c PDF:TOKEN actual PDF-CONTENT:STRING+
+   actual VEC:BYTES expected VEC:BYTES STR:= ;
+: STRINGS-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a STRINGS-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+
+: LITERAL-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: raw:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: expected:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: actual:^ :}
+   40 raw VEC:PUSH c!
+   0 200 PROP:BETWEEN 0 ?do
+      0 255 PROP:BETWEEN {: byte:n :}
+      byte >U8 expected VEC:PUSH c!
+      92 raw VEC:PUSH c!
+      byte 64 / 48 + >U8 raw VEC:PUSH c!
+      byte 8 / 7 and 48 + >U8 raw VEC:PUSH c!
+      byte 7 and 48 + >U8 raw VEC:PUSH c!
+      0 4 PROP:BETWEEN 0= if 92 raw VEC:PUSH c! 13 raw VEC:PUSH c! 10 raw VEC:PUSH c! then
+   loop
+   41 raw VEC:PUSH c!
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   raw VEC:BYTES c CURSOR:INIT c PDF:TOKEN actual PDF-CONTENT:STRING+
+   actual VEC:BYTES expected VEC:BYTES STR:= ;
+: LITERAL-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a LITERAL-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+: LITERAL-FORMS ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: actual:^ :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   S\" (a\\n\\r\\t\\b\\f\\(\\)\\\\(x)\r\nZ\rW)" c CURSOR:INIT
+   c PDF:TOKEN actual PDF-CONTENT:STRING+
+   actual VEC:BYTES S\" a\n\r\t\b\f()\\(x)\nZ\nW" STR:= ;
+: LITERAL-FORMS? ( -- bool ) ARENA:NEW {: a:^ :} [: a LITERAL-FORMS ;] [: a ARENA:RELEASE ;] finally ;
+
+: IGNORE-OPERATORS ( ^PDF:index -- )
+   {: ix:^ :} ix [: ix swap [: 2drop ;] PDF-CONTENT:OPERATORS-EACH ;] PDF:PAGES-EACH drop ;
+: OPS-ERROR ( str n ^ARENA:arena -- bool )
+   {: raw:str code:n a:^ :}
+   raw s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX
+   [: IGNORE-OPERATORS ;] catch code = ;
+: OPS-ERRORS ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   s" [1 2 m" PDF:E-SYNTAX a OPS-ERROR
+   s" 1 2" PDF:E-SYNTAX a OPS-ERROR and
+   s" [>>" PDF:E-SYNTAX a OPS-ERROR and
+   s" BI" PDF:E-STREAM-FORM a OPS-ERROR and ;
+: OPS-ERRORS? ( -- bool ) ARENA:NEW {: a:^ :} [: a OPS-ERRORS ;] [: a ARENA:RELEASE ;] finally ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -385,6 +495,10 @@ STRUCTURE expected-token DERIVE addr
    BOUNDARIES? TTRUE
    CONFIG [: CONTENTS? ;] PROP:CHECK TTRUE
    CONFIG [: LEX-GENERATE? ;] PROP:CHECK TTRUE
-   EVERY-SPLIT? TTRUE LEX-LIFETIME? TTRUE CONTENT-LEX? TTRUE T-REPORT ;
+   EVERY-SPLIT? TTRUE LEX-LIFETIME? TTRUE CONTENT-LEX? TTRUE
+   CONFIG [: OPS-GENERATE? ;] PROP:CHECK TTRUE
+   CONFIG [: STRINGS-GENERATE? ;] PROP:CHECK TTRUE
+   CONFIG [: LITERAL-GENERATE? ;] PROP:CHECK TTRUE
+   LITERAL-FORMS? TTRUE OPS-ERRORS? TTRUE T-REPORT ;
 RUN
 ;package
