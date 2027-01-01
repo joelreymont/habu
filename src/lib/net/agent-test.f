@@ -20,10 +20,7 @@
 \ limit ends and the call of a tool that throws among them; a halt
 \ of the run's task while its call rests leaving CLOSE nothing to throw, and
 \ one while its journal put waits leaving CLOSE to throw the fault of that
-\ put run again; a send refused for a spent quota asked again once the account
-\ may be, unchanged, the run's lines, entries, turns and spend those of a run
-\ never refused, and a halt of the run's task while it rests for the quota
-\ ending it at once, CLOSE throwing nothing;
+\ put run again;
 \ a lead and its worker on two models at two efforts, their lines, entries,
 \ tokens and spend told apart, the entries of both handed the lead's
 \ context; a worker that stops, its reason the lead's
@@ -74,6 +71,9 @@ require src/lib/utf8-scalar.f
 require src/lib/reason.f
 
 package AGENT-TEST
+EXPORT MODEL:RECEIPT
+EXPORT MODEL:RECEIPT-QUOTA-WAITING
+EXPORT MODEL-CALL:GATE
 private
 
 $7F000001 constant LOOPBACK
@@ -91,12 +91,12 @@ TYPED-VARIABLE CFG HTTP:config
 
 : KEY$ ( -- str ) s" agent-test-key" ;
 
-\ Every item holds KEY$.
+\ The budget and direct-stop fixtures use their own accounts.
 : STORE-READ ( str str ^VEC:vector<u8> -- bool )
-   {: dest:^ :}
-   drop drop
-   KEY$ dest VEC:APPEND
-   true ;
+   {: service:str name:str dest:^ :}
+   name s" quota-budget" STR:= if s" agent-test-budget-key" else
+      name s" quota-stop" STR:= if s" agent-test-stop-key" else KEY$ then
+   then dest VEC:APPEND true ;
 
 : STORE-WRITE ( str str str -- )
    drop drop drop SECRET:E-CONFIG throw ;
@@ -215,22 +215,6 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    k 0= if r LOOK-CALL$ TEST-MODEL:OUTPUT! exit then
    r DONE-CALL$ TEST-MODEL:WRITTEN-OUTPUT! ;
 
-\ A send refused for the account's spent quota.
-: REFUSED! ( HTTP:response -- ) {: r:HTTP:response :}
-   r 429 HTTP:STATUS!
-   r [: S\" {\qerror\q:{\qmessage\q:\qquota spent\q,\qcode\q:\qinsufficient_quota\q}}" JSON:WRITE-RAW ;] HTTP:JSON! ;
-
-\ Refused, then TWO's replies.
-: SPENT ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
-   STEP @ {: k:n :}  q SEEN
-   k 0= if r REFUSED! exit then
-   k 1 = if r LOOK-CALL$ TEST-MODEL:OUTPUT! exit then
-   r DONE-CALL$ TEST-MODEL:WRITTEN-OUTPUT! ;
-
-\ Refused for a minute, far past the time HALTED's halt takes to come.
-: SPENT-ON ( HTTP:request HTTP:response -- )
-   swap SEEN  dup s" Retry-After" s" 60" HTTP:HEADER!  REFUSED! ;
-
 \ a tool no agent has, then done.
 : ASTRAY ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
    STEP @ {: k:n :}  q SEEN
@@ -253,6 +237,24 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 \ the rest is seen, comes while it rests.
 : CUTS ( HTTP:request HTTP:response -- )
    swap SEEN  dup s" Retry-After" s" 60" HTTP:HEADER!  TEST-MODEL:CUT! ;
+
+: QUOTA-REFUSED ( HTTP:response -- ) {: r :}
+   r 429 HTTP:STATUS!
+   r s\" {\qerror\q:{\qmessage\q:\qquota spent\q,\qcode\q:\qinsufficient_quota\q}}" HTTP:BODY! ;
+
+: QUOTA-RECOVERY ( HTTP:request HTTP:response -- ) {: q r :}
+   STEP @ {: k:n :} q SEEN
+   k 0= k 2 = or if r QUOTA-REFUSED exit then
+   k 1 = if r LOOK-CALL$ TEST-MODEL:OUTPUT! exit then
+   r DONE-CALL$ TEST-MODEL:WRITTEN-OUTPUT! ;
+
+: QUOTA-ALWAYS ( HTTP:request HTTP:response -- )
+   swap SEEN dup s" Retry-After" s" 5" HTTP:HEADER! QUOTA-REFUSED ;
+
+: QUOTA-BILLED ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
+   q SEEN
+   r s" Content-Type" s" text/event-stream" HTTP:HEADER!
+   r S\" event: response.created\ndata: {\qtype\q:\qresponse.created\q,\qsequence_number\q:0,\qresponse\q:{\qid\q:\qresp_1\q,\qstatus\q:\qqueued\q,\qoutput\q:[]}}\n\nevent: response.failed\ndata: {\qtype\q:\qresponse.failed\q,\qsequence_number\q:1,\qresponse\q:{\qid\q:\qresp_1\q,\qstatus\q:\qfailed\q,\qoutput\q:[],\qerror\q:{\qcode\q:\qinsufficient_quota\q,\qmessage\q:\qquota spent\q},\qusage\q:{\qinput_tokens\q:11,\qinput_tokens_details\q:{\qcached_tokens\q:4},\qoutput_tokens\q:6,\qoutput_tokens_details\q:{\qreasoning_tokens\q:2},\qtotal_tokens\q:17}}}\n\n" HTTP:BODY! ;
 
 \ The reply of a run's request k when the script's k-th letter is b for
 \ brief, l for look, m for look after commentary, a for an answer message
@@ -294,8 +296,6 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    HTTP:ROUTES-RESET
    s" POST" s" /free/responses" [: FREE-CUT ;] HTTP:ROUTE
    s" POST" s" /two/responses" [: TWO ;] HTTP:ROUTE
-   s" POST" s" /spent/responses" [: SPENT ;] HTTP:ROUTE
-   s" POST" s" /spent-on/responses" [: SPENT-ON ;] HTTP:ROUTE
    s" POST" s" /astray/responses" [: ASTRAY ;] HTTP:ROUTE
    s" POST" s" /looks/responses" [: LOOKS ;] HTTP:ROUTE
    s" POST" s" /stops/responses" [: STOPS ;] HTTP:ROUTE
@@ -316,7 +316,10 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" POST" s" /tells-twice/responses" [: s" aad" SCRIPTED ;] HTTP:ROUTE
    s" POST" s" /tells-on/responses" [: s" aaaa" SCRIPTED ;] HTTP:ROUTE
    s" POST" s" /filtered/responses" [: s" xd" SCRIPTED ;] HTTP:ROUTE
-   s" POST" s" /cut-on/responses" [: s" cccc" SCRIPTED ;] HTTP:ROUTE ;
+   s" POST" s" /cut-on/responses" [: s" cccc" SCRIPTED ;] HTTP:ROUTE
+   s" POST" s" /quota-recovery/responses" [: QUOTA-RECOVERY ;] HTTP:ROUTE
+   s" POST" s" /quota-always/responses" [: QUOTA-ALWAYS ;] HTTP:ROUTE
+   s" POST" s" /quota-billed/responses" [: QUOTA-BILLED ;] HTTP:ROUTE ;
 
 
 \ ---- the agent ----
@@ -880,28 +883,7 @@ TYPED-VARIABLE WORKER ^AGENT:agent  \ the last worker setup got, for its address
    s" /cut-on" 50 AGENT-OUTCOME:LIMITED [: CUT-ON-CHECKED ;] RAN ;
 
 
-\ ---- a send refused for a spent quota ----
-
-: SPENT-CALL$ ( -- str )
-   S\" {\qturn\q:1,\qtool\q:\qlook\q,\qarguments\q:\q{\\\qq\\\q:\\\qx\\\q}\q}\n" ;
-
-: REFUSAL-CHECKED ( ^AGENT:agent -- ) {: a :}
-   s" a send refused for a spent quota is sent again unchanged" T-LABEL
-   STEP @ 3 T=
-   SECOND-SENT @ VEC:BYTES FIRST-SENT @ VEC:BYTES T$=
-   s" the refused send is no turn, costs nothing and writes no line or entry" T-LABEL
-   LINES @ VEC:BYTES TWO-LINES$ T$=
-   ENTRIES @ VEC:BYTES SPENT-CALL$ STR:STARTS-WITH? TTRUE
-   a AGENT:TURNS 2 T=  a AGENT:SPEND TWO-SPEND T= ;
-
-: RESUMED ( -- )
-   FRESH  s" /spent" LIMIT MADE {: a :}
-   [: [: ENTER ;] a AGENT:TRANSCRIPT!
-      a [: REPORT ;] AGENT:RUN AGENT-OUTCOME:DONE ANSWERED  a REFUSAL-CHECKED ;]
-   [: a AGENT:CLOSE ;] finally ;
-
-
-\ ---- a halt while the run rests ----
+\ ---- a halt while the call rests ----
 
 $10000 TASK:TASK RUN-TASK
 TYPED-VARIABLE HELD ^AGENT:agent    \ the agent RUN-TASK runs
@@ -915,37 +897,21 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
    0 TASK:RETURN ;
 
 : RESTED? ( -- bool ) HELD @ AGENT:CALL MODEL:RESEND-DUE 0<> ;
-: QUOTA-RESTED? ( -- bool ) HELD @ AGENT:CALL MODEL:QUOTA-REST-MS 0<> ;
 
-\ A run on the path halted once it rests, and whether the halt ended its
-\ task; CLOSE settles the call.
-: HALT-ENDS? ( str [ -- bool ] -- bool ) {: path:str resting :}
+\ The run's task halted while its call rests; CLOSE settles the call.
+: HALTED ( -- )
    FRESH  -1 CLOSE-CODE !
-   path LIMIT MADE HELD !
+   s" /cuts" LIMIT MADE HELD !
    60000 HELD @ AGENT:CALL MODEL:RESEND-WAIT!
    [: REST-WORK ;] RUN-TASK TASK:ACTIVATE
-   resting TEST-WAIT:POLL
+   [: RESTED? ;] TEST-WAIT:POLL
    RUN-TASK TASK:HALT
+   s" a halt while the call rests ends the run's task" T-LABEL
    RUN-TASK TASK:JOIN MATCH result
       ok OF drop false ENDOF
       err OF drop true ENDOF
-   ;MATCH ;
-
-: HALTED ( -- )
-   s" a halt while the call rests ends the run's task" T-LABEL
-   s" /cuts" [: RESTED? ;] HALT-ENDS? TTRUE
+   ;MATCH TTRUE
    s" CLOSE settles the call a halt left resting, throwing nothing" T-LABEL
-   CLOSE-CODE @ 0 T= ;
-
-\ Leaves the account of every agent here resting for a minute, so no case
-\ that sends comes after it.
-: QUOTA-HALTED ( -- )
-   TIME:MONO-NS {: from:n :}
-   s" a halt while the run rests for a spent quota ends its task" T-LABEL
-   s" /spent-on" [: QUOTA-RESTED? ;] HALT-ENDS? TTRUE
-   s" ... before the rest is over" T-LABEL
-   TIME:MONO-NS from - TIME:NS-PER-MS / 30000 < TTRUE
-   s" ... and CLOSE throws nothing" T-LABEL
    CLOSE-CODE @ 0 T= ;
 
 TASK:SEMAPHORE PUT-ENTERED          \ signalled once the first put waits
@@ -1037,6 +1003,97 @@ variable PUTS                       \ the journal puts begun
    s" src/lib/net/agent.f" s" SETTLING" s" AgentClose"
    TEST-FSM:TABLE-IS-MODEL ;
 
+variable QUOTA-NOTICES
+variable QUOTA-CALLS
+variable QUOTA-DEADLINE
+TASK:SEMAPHORE QUOTA-ENTERED
+
+: QUOTA-NOTICED ( n ^MODEL:call -- ) {: ctx:n c :}
+   ctx CTX T=  c MODEL:QUOTA-REST-MS 0 > TTRUE
+   1 QUOTA-NOTICES +! ;
+
+: QUOTA-RESUMED ( -- )
+   FRESH 0 QUOTA-NOTICES !
+   s" /quota-recovery" LIMIT MADE {: a :}
+   [: [: QUOTA-NOTICED ;] a AGENT:QUOTA!
+      [: ENTER ;] a AGENT:TRANSCRIPT!
+      a [: REPORT ;] AGENT:RUN AGENT-OUTCOME:DONE ANSWERED
+      s" initial and later quota refusal keep each wire input and tool" T-LABEL
+      QUOTA-NOTICES @ 2 T=  STEP @ 4 T=
+      FIRST-SENT @ VEC:BYTES SECOND-SENT @ VEC:BYTES T$=
+      THIRD-SENT @ VEC:BYTES FOURTH-SENT @ VEC:BYTES T$=
+      SEEN-ARGS @ VEC:BYTES S\" {\qq\q:\qx\q}" T$=
+      LINES @ VEC:BYTES TWO-LINES$ T$=
+      ENTRIES @ VEC:BYTES S\" \qtool\q:\qlook\q" STR:COUNT-SUB 1 T=
+      ENTRIES @ VEC:BYTES S\" \qended\q:" STR:COUNT-SUB 1 T=
+      a AGENT:TURNS 2 T= a AGENT:INPUT-TOKENS 22 T=
+      a AGENT:SPEND TWO-SPEND T= ;]
+   [: a AGENT:CLOSE ;] finally ;
+
+: QUOTA-PARKED ( n ^MODEL:call -- ) {: ctx:n c :}
+   c MODEL:QUOTA-REST-MS 1000000 * TIME:MONO-NS + QUOTA-DEADLINE !
+   STEP @ QUOTA-CALLS ! QUOTA-ENTERED TASK:SIGNAL-SEM ;
+
+: QUOTA-HALTED ( -- )
+   FRESH -1 CLOSE-CODE !
+   0 QUOTA-ENTERED TASK:SEMAPHORE-INIT
+   s" /quota-always" LIMIT MADE HELD !
+   [: QUOTA-PARKED ;] HELD @ AGENT:QUOTA!
+   [: REST-WORK ;] RUN-TASK TASK:ACTIVATE
+   QUOTA-ENTERED TASK:WAIT-SEM
+   RUN-TASK TASK:HALT
+   s" a quota park is cooperatively halted without another request" T-LABEL
+   RUN-TASK TASK:JOIN MATCH result
+      ok OF drop false ENDOF
+      err OF drop true ENDOF
+   ;MATCH TTRUE
+   CLOSE-CODE @ 0 T=  STEP @ QUOTA-CALLS @ T=
+   TIME:MONO-NS QUOTA-DEADLINE @ < TTRUE
+   QUOTA-ENTERED TASK:SEMAPHORE-DESTROY ;
+
+: QUOTA-DEFAULT ( -- )
+   FRESH s" /quota-always" LIMIT MADE {: a :}
+   [: s" an unopted agent fails immediately on an exhausted account" T-LABEL
+      [: a [: REPORT ;] AGENT:RUN drop ;] MODEL:E-QUOTA TTHROWSQ
+      STEP @ 1 T= ;]
+   [: a AGENT:CLOSE ;] finally ;
+
+: QUOTA-WAITER? ( -- bool )
+   HELD @ AGENT:CALL {: c :}
+   c MODEL-CALL:GATE @ TASK:WAIT-SEM
+   [: c RECEIPT RECEIPT-QUOTA-WAITING @ ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
+
+: QUOTA-STOPPED ( -- )
+   FRESH -1 CLOSE-CODE !
+   0 QUOTA-ENTERED TASK:SEMAPHORE-INIT
+   s" /quota-always" LIMIT MADE HELD !
+   s" agent-test" s" quota-stop" HELD @ AGENT:CALL MODEL:API-KEY!
+   [: QUOTA-PARKED ;] HELD @ AGENT:QUOTA!
+   [: REST-WORK ;] RUN-TASK TASK:ACTIVATE
+   QUOTA-ENTERED TASK:WAIT-SEM
+   [: QUOTA-WAITER? ;] TEST-WAIT:POLL
+   HELD @ AGENT:CALL MODEL:REQUEST-STOP
+   s" a direct call stop wakes the idle quota waiter before its deadline" T-LABEL
+   RUN-TASK TASK:JOIN MATCH result
+      ok OF drop false ENDOF
+      err OF MODEL:E-CANCELLED = ENDOF
+   ;MATCH TTRUE
+   TIME:MONO-NS QUOTA-DEADLINE @ < TTRUE
+   CLOSE-CODE @ 0 T= STEP @ QUOTA-CALLS @ T=
+   QUOTA-ENTERED TASK:SEMAPHORE-DESTROY ;
+
+: QUOTA-BUDGET ( -- )
+   FRESH 0 QUOTA-NOTICES !
+   s" /quota-billed" 1 MADE {: a :}
+   s" agent-test" s" quota-budget" a AGENT:CALL MODEL:API-KEY!
+   [: [: QUOTA-NOTICED ;] a AGENT:QUOTA!
+      s" a billed quota refusal exhausts the actual run budget" T-LABEL
+      [: a [: REPORT ;] AGENT:RUN drop ;] MODEL:E-QUOTA TTHROWSQ
+      STEP @ 1 T= QUOTA-NOTICES @ 0 T=
+      a AGENT:TURNS 1 T= a AGENT:SPEND 37200000 T= ;]
+   [: a AGENT:CLOSE ;] finally ;
+
 : MADE-ALL ( -- )
    BYTES-NEW FIRST-SENT !  BYTES-NEW SECOND-SENT !  BYTES-NEW LINES !
    BYTES-NEW SEEN-ARGS !  BYTES-NEW OUT !  BYTES-NEW ABOUT !
@@ -1052,7 +1109,8 @@ variable PUTS                       \ the journal puts begun
       TWICE ASTRAYED LIMITED STOPPED LENGTHY FAILED SQUEEZED
       SPILLED SPOKE WHOLE CUT-SHORT THROWN
       TIERED REBRIEFED UNFITTED BROKE BREAKS-FREED TOLD CUT-AGAIN FILTERED UNCHARGED
-      STATED RESUMED HALTED PUT-FAULTED QUOTA-HALTED REFUSED DIGESTED TABLES
+      STATED HALTED PUT-FAULTED REFUSED DIGESTED TABLES
+      QUOTA-RESUMED QUOTA-DEFAULT QUOTA-HALTED QUOTA-STOPPED QUOTA-BUDGET
       HTTP:STOP ;] CURL:WITH-LOOP ;
 
 T-RESET

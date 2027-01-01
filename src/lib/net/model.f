@@ -487,6 +487,7 @@ STRUCTURE receipt DERIVE addr
    FIELD quota-next nullable<receipt>
    FIELD quota-first bool
    FIELD quota-cleared bool
+   FIELD quota-waiting bool          \ idle quota waiter registered under the gate
    BUFFER quota-key 32
    FIELD resends n
    FIELD rested n
@@ -6970,6 +6971,7 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    0 r RECEIPT-RETRY-AFTER !
    false r RECEIPT-QUOTA-FIRST !
    false r RECEIPT-QUOTA-CLEARED !
+   false r RECEIPT-QUOTA-WAITING !
    OPTION:NONE r RECEIPT-ENDING !
    r NO-CONNECTION ;
 
@@ -7706,10 +7708,11 @@ CAST: N>TASK ( n -- ^n )
    0 TASK:HALT-UNWIND ;
 
 \ Releases the call's gate, then wakes its starter if the due read under the
-\ gate shows the call resting.
+\ gate shows the call resting or registered as a quota waiter.
 : GATE-WAKE ( ^call -- )
    {: c :}
-   c RECEIPT RECEIPT-DUE @ 0<>
+   c RECEIPT {: r :}
+   r RECEIPT-DUE @ 0<> r RECEIPT-QUOTA-WAITING @ or
    c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
    if c WAKE-STARTER then ;
 
@@ -7720,6 +7723,36 @@ CAST: N>TASK ( n -- ^n )
    [: c stop catch nip
       dup 0<> over CURL:E-STATE <> and if throw then drop ;]
    [: c GATE-WAKE ;] finally ;
+
+\ Registers the idle caller while it parks; GATE-WAKE then reaches it
+\ on REQUEST-STOP or REQUEST-LAST, without changing RESEND-DUE.
+: QUOTA-WAITING ( bool ^call -- ) {: on:bool c :}
+   c MODEL-CALL:GATE @ TASK:WAIT-SEM
+   [: on c RECEIPT RECEIPT-QUOTA-WAITING ! ;]
+   [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
+
+: QUOTA-PARKED ( ^call -- ) {: c :}
+   begin
+      0 TASK:HALT-UNWIND  CURL:STOP-ASK
+      c STOP-ASKED? if E-CANCELLED throw then
+      c QUOTA-REST-MS dup 0 > while >MS TASK:WAIT-MS drop
+   repeat drop ;
+
+public
+
+\ Waits on the idle caller's quota result until eligible, stopped or halted.
+\ Neither sends a request nor changes its retained input.
+: QUOTA-WAIT ( ^call -- ) {: c :}
+   c REQUIRE-OPEN  c REQUIRE-STARTER
+   c MODEL-CALL:STATE @ MATCH call-state
+      idle OF ENDOF
+      prepared OF E-STATE throw ENDOF
+      started OF E-STATE throw ENDOF
+      landed OF E-STATE throw ENDOF
+   ;MATCH
+   c RECEIPT RECEIPT-OUTCOME @ E-QUOTA <> if E-STATE throw then
+   [: true c QUOTA-WAITING  c QUOTA-PARKED ;]
+   [: false c QUOTA-WAITING ;] finally ;
 
 public
 

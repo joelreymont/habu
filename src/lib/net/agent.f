@@ -55,10 +55,9 @@
 \ same again. Only the limit bounds how often, so a cut that cost nothing
 \ throws; so does the turn after a cut on a call with a journal, which finds
 \ the cut there. A reply incomplete for any other reason throws, as MODEL's
-\ other failures do but one: a send the provider refuses for the account's
-\ spent quota (MODEL:E-QUOTA) is no turn. The run rests until
-\ MODEL:QUOTA-REST-MS says the account may be asked, then sends the same
-\ again, as often as it takes; a stop or a halt ends the rest.
+\ other failures do.
+\ QUOTA! lets a background run wait on its account and retry the same
+\ request without repeating a tool or counting an unbilled refusal as a turn.
 \ A turn's tokens are charged at OpenAI's Standard-tier prices for the
 \ model, each class the reply's usage reports at its own rate: input,
 \ cached input, input written to the cache for 30 minutes or for 12 hours,
@@ -78,12 +77,10 @@ require src/lib/span.f
 require src/lib/vector.f
 require src/lib/fsm.f
 require src/lib/utf8-scalar.f
-require src/lib/time.f
-require src/lib/task.f
 require src/lib/json.f
 require src/lib/json/value.f
 require src/lib/json/write.f
-require src/lib/net/curl.f
+require src/lib/adt/option.f
 require src/lib/net/model.f
 
 package AGENT
@@ -196,6 +193,7 @@ STRUCTURE agent OPAQUE DERIVE addr
    FIELD ctx n                      \ the caller's, given to each tool body and entry
    FIELD report [ str -- ]          \ RUN's caller's, given each line
    FIELD transcript [ n str -- ]    \ the caller's, given the context and each entry
+   FIELD quota option<[ n ^MODEL:call -- ]>  \ the optional background wait notice
    FIELD ended outcome              \ the run's, set by its ending
    FIELD lead nullable<agent>       \ the agent a worker works for
    FIELD mark ^VEC:vector<u8>       \ a worker's tool's name, empty for no worker
@@ -497,10 +495,11 @@ HEAP CALL-MEM MODEL:call
    ;MATCH ;
 
 \ The last turn added to the agent's own and to the leads' above it.
-: CHARGED ( ^agent -- ) {: a :}
-   a METERED
+: CHARGE ( ^agent -- ) {: a :}
    a AGENT-LAST a AGENT-OWN TALLIED
    a AGENT-LAST a AGENT-LEAD @ LEAD-CHARGED ;
+
+: CHARGED ( ^agent -- ) dup METERED CHARGE ;
 
 \ The purpose set for the call's next request.
 : PURPOSED ( ^agent -- ) {: a :}
@@ -672,32 +671,41 @@ HEAP CALL-MEM MODEL:call
    a LIMITED? if construct reply ungiven exit then
    construct reply worker ;
 
-\ Parks the run's task until the account whose spent quota refused the call
-\ may be asked again. The call is idle, so no wait of MODEL's hears a halt or
-\ a stop here.
-: QUOTA-RESTED ( ^agent -- ) {: a :}
-   begin a AGENT-CALL @ MODEL:QUOTA-REST-MS dup 0<> while
-      0 TASK:HALT-UNWIND
-      CURL:STOP-ASK
-      >MS TASK:WAIT-MS drop
-   repeat drop ;
+\ A quota refusal billed no logical turn when no tokens were used.
+: QUOTA-CHARGED ( ^agent -- ) {: a :}
+   a METERED  a AGENT-LAST {: t :}
+   t AGENT-TALLY:INPUT @ t AGENT-TALLY:OUTPUT @ or
+   t AGENT-TALLY:CACHED @ or t AGENT-TALLY:WRITTEN @ or 0<> if
+      a CHARGE
+   then ;
 
-\ The request built sent and its reply awaited; one refused for a spent
-\ quota is rested for, built anew and sent again.
-: SENT ( ^agent -- ) {: a :}
-   begin
-      [: a AGENT-CALL @ MODEL:CHAT drop ;] catch {: code:n :}
+: SENT ( ^agent -- n ) {: a :}
+   0 a AGENT-FAULT !
+   [: [: a AGENT-CALL @ MODEL:CHAT drop ;] catch
+      dup 0<> if dup a FAULT! then ;]
+   [: a AGENT-FAULT @ MODEL:E-QUOTA = if a QUOTA-CHARGED
+      else a CHARGED then ;] finally ;
+
+
+\ The idle model call retains the failed input; retry the request, never
+\ the prior tool or the agent run. The notice is given before parking.
+: ASK-QUOTA ( ^agent [ n ^MODEL:call -- ] -- ) {: a notice :}
+   begin a SENT {: code:n :}
       code 0= if exit then
-      code MODEL:E-QUOTA <> if code throw then
-      a QUOTA-RESTED  a BUILT
+      code MODEL:E-QUOTA <> a LIMITED? or if a FAILED then
+      a AGENT-CALL @ {: c :}
+      a AGENT-CTX @ c notice execute
+      c MODEL:QUOTA-WAIT  a PURPOSED
    again ;
 
 \ The request built and sent and the reply awaited, its tokens charged
-\ however the call ends; a failure throws. The charge counts a turn, so it
-\ stands outside SENT, whose refused sends are none.
+\ however the call ends; a failure throws.
 : ASK ( ^agent -- reply ) {: a :}
    a BUILT
-   [: a SENT ;] [: a CHARGED ;] finally
+   a AGENT-QUOTA @ MATCH option
+      none OF [: a AGENT-CALL @ MODEL:CHAT drop ;] [: a CHARGED ;] finally ENDOF
+      some OF a swap ASK-QUOTA ENDOF
+   ;MATCH
    a WHOLE ;
 
 \ The caught failure as a reply: E-INCOMPLETE at max_messages is cut when
@@ -950,6 +958,7 @@ FSM:DEFINE SETTLING ( ^agent ) settle mark
    k a AGENT-RATED !  ctx a AGENT-CTX !  limit a AGENT-LIMIT !
    0 a AGENT-COMPACTED !
    [: ( n str -- ) drop drop ;] a AGENT-TRANSCRIPT !
+   OPTION:NONE a AGENT-QUOTA !
    [: a VECTORS-MADE  model effort a CALL-MADE ;] catch {: code:n :}
    code 0<> if a FREED code throw then
    a ;
@@ -1095,11 +1104,19 @@ public
 \ line end, valid until the word returns.
 : TRANSCRIPT! ( [ n &str -- ] ^agent -- ) AGENT-TRANSCRIPT ! ;
 
+\ A background caller may opt in to wait for exhausted account credits.
+\ The notice gets the caller context and the idle model call after each
+\ typed refusal, before the shared account gate parks the same request.
+\ It must leave the model call and its retained input unchanged.
+\ With no notice installed, RUN throws E-QUOTA as for any other fault.
+: QUOTA! ( [ n ^MODEL:call -- ] ^agent -- )
+   swap OPTION:SOME swap AGENT-QUOTA ! ;
+
 \ The agent's turns run to their outcome, which RUN answers: done, stopped or
 \ limited; each turn's line, then the ending's, is handed to the word. A
-\ MODEL failure, a worker's too, throws, its tokens charged, and so does a stop
-\ hook's code, the call idle; a cut reply is asked again, and a spent quota
-\ waited out.
+\ failed MODEL call, a worker's too, throws with its tokens charged, unless
+\ QUOTA! waits out the account within the spending limit. A stop hook's
+\ code passes on, the call idle; a cut reply is asked again.
 \ An agent runs once: after RUN returns or throws, CLOSE it. A task that may
 \ be halted CLOSEs it in a finally around RUN: only RUN's task can settle the
 \ call a halt left started.
