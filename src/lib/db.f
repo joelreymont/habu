@@ -52,11 +52,11 @@ public
 -10323 s" another writer has the durable tree open, another session holds the served store to drop, or this task already holds the database's writer turn" ERROR:CODE E-BUSY
 -10324 s" durable tree snapshot is read-only" ERROR:CODE E-READ-ONLY
 -10325 s" bulk build requires an empty tree, strictly increasing keys and a count from 0 to MAX-PAGES" ERROR:CODE E-BULK
--10326 s" a body range starts before the body or ends past it; give an offset and length within the body" ERROR:CODE E-RANGE
+-10326 s" a range or a piece goes past the end of its body, or starts before it; give what lies within the body's length" ERROR:CODE E-RANGE
 -10327 s" the store's own file work failed or met one of the store's limits, its stated reason saying which and why: the store or its host failed, not what the caller gave" ERROR:FAULT E-STORE-FILE
 -10328 s" the served store's session ended or could not begin: its connection failed, or one side broke the protocol or runs another protocol or page version, its stated reason saying which; the connection, the socket's server or a side failed" ERROR:FAULT E-SESSION
 -10329 s" a store name is 1 to 255 lowercase letters, digits and '-', and names a store that exists to attach, drop or copy it, or none that exists to create it or copy onto it: give such a name" ERROR:CODE E-STORE-NAME
--10350 s" a store that holds bodies reads a value above 0 at a key above 0 as a body's position, so it holds no plain value there: give a plain value a key below 0, or write a body with PUT-BODY" ERROR:CODE E-PLAIN-VALUE
+-10350 s" a store that holds bodies reads a value above 0 at a key above 0 as a body's position, so it holds no plain value there: give a plain value a key below 0, or write a body with PUT-BODY or PUT-STREAM" ERROR:CODE E-PLAIN-VALUE
 -10351 s" the served store's route refused the bearer token, answering the upgrade 401 or 403: admit this client to the route, or give a token it accepts" ERROR:CODE E-DENIED
 -10352 s" a served store's route states an absolute socket path a unix address can hold and an HTTP path that is '/' then printable ASCII with no space: give the socket the server binds and the HTTP path it routes, such as /client-store" ERROR:CODE E-ROUTE
 -10353 s" the served store's socket is served by another uid than the route states: state the uid the server runs as, or stop the process that bound the socket" ERROR:CODE E-PEER
