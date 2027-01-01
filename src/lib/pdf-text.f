@@ -24,6 +24,7 @@ STRUCTURE text-state DERIVE addr
    FIELD leading r
    FIELD rise r
    FIELD mode n
+   FIELD knockout bool
 ;STRUCTURE
 \ A borrowed image XObject description, independent of its encoded pixel bytes.
 STRUCTURE image DERIVE addr
@@ -68,6 +69,9 @@ STRUCTURE ext-state OPAQUE DERIVE addr
    FIELD join n
    FIELD miter r
    FIELD flatness r
+   FIELD stroke-alpha r
+   FIELD fill-alpha r
+   FIELD knockout bool
 ;STRUCTURE
 STRUCTURE page-state DERIVE addr
    FIELD owner ^ARENA:arena
@@ -130,7 +134,7 @@ private
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW s PAGE-STATE-DICT-CURSOR !
    a ARENA:ALLOCATOR VEC:NEW-BYTES s PAGE-STATE-NAME-BYTES !
    a ARENA:ALLOCATOR 0 [type] ^ext-state VEC:NEW s PAGE-STATE-EXT-STATES !
-   PDF-GRAPHICS:IDENTITY PDF-GRAPHICS:DEFAULT -1 0.0 0.0 0.0 1.0 0.0 0.0 0 PDF--TEXT-TEXT--STATE:MAKE s PAGE-STATE-GRAPHICS !
+   PDF-GRAPHICS:IDENTITY PDF-GRAPHICS:DEFAULT -1 0.0 0.0 0.0 1.0 0.0 0.0 0 true PDF--TEXT-TEXT--STATE:MAKE s PAGE-STATE-GRAPHICS !
    PDF-GRAPHICS:IDENTITY s PAGE-STATE-TEXT-MATRIX ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-LINE-MATRIX !
    a ARENA:ALLOCATOR 0 [type] text-state VEC:NEW s PAGE-STATE-STACK !
    a ARENA:ALLOCATOR VEC:NEW-BYTES s PAGE-STATE-GLYPHS !
@@ -199,6 +203,7 @@ private
    value STR:LEN 0= value s" null" STR:= or if exit then
    value expected PDF:NAME= 0= if PDF:E-STREAM-FORM throw then ;
 : EXT-DEFAULT ( bool -- ) 0= if PDF:E-STREAM-FORM throw then ;
+: EXT-ALPHA ( str -- r ) PDF:REAL dup 0.0 f< over 1.0 f> or if PDF:E-SYNTAX throw then ;
 : EXT-ENUM ( str -- n ) PDF:UNSIGNED dup 2 > if PDF:E-SYNTAX throw then ;
 : EXT-BLEND? ( str ^CURSOR:cursor -- bool )
    {: raw:str c:^ :}
@@ -231,12 +236,14 @@ private
    key s" /LJ" PDF:NAME= if value EXT-ENUM ext EXT-STATE-JOIN ! 4 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
    key s" /ML" PDF:NAME= if value PDF:REAL dup 1.0 f< if PDF:E-SYNTAX throw then ext EXT-STATE-MITER ! 8 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
    key s" /FL" PDF:NAME= if value PDF:REAL dup 0.0 f< over 100.0 f> or if PDF:E-SYNTAX throw then ext EXT-STATE-FLATNESS ! 16 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
-   key s" /CA" PDF:NAME= key s" /ca" PDF:NAME= or if value PDF:REAL 1.0 f= EXT-DEFAULT exit then
+   key s" /CA" PDF:NAME= if value EXT-ALPHA ext EXT-STATE-STROKE-ALPHA ! 64 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
+   key s" /ca" PDF:NAME= if value EXT-ALPHA ext EXT-STATE-FILL-ALPHA ! 128 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
    key s" /BM" PDF:NAME= if value s PAGE-STATE-CURSOR @ EXT-BLEND? EXT-DEFAULT exit then
    key s" /SMask" PDF:NAME= if value s" /None" PDF:NAME= EXT-DEFAULT exit then
    key s" /AIS" PDF:NAME= key s" /OP" PDF:NAME= or key s" /op" PDF:NAME= or key s" /SA" PDF:NAME= or
    if value s" false" STR:= EXT-DEFAULT exit then
    key s" /TK" PDF:NAME= if value s" true" STR:= value s" false" STR:= or EXT-DEFAULT
+      value s" true" STR:= ext EXT-STATE-KNOCKOUT !
       32 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
    key s" /OPM" PDF:NAME= if value PDF:UNSIGNED 0= EXT-DEFAULT exit then
    key s" /RI" PDF:NAME= if value s" /RelativeColorimetric" PDF:NAME= EXT-DEFAULT exit then
@@ -274,7 +281,9 @@ private
    changed 4 and 0<> if ext EXT-STATE-JOIN @ paint PDF--GRAPHICS-STYLE:JOIN ! then
    changed 8 and 0<> if ext EXT-STATE-MITER @ paint PDF--GRAPHICS-STYLE:MITER ! then
    changed 16 and 0<> if ext EXT-STATE-FLATNESS @ paint PDF--GRAPHICS-STYLE:FLATNESS ! then
-   changed 32 and 0<> s PAGE-STATE-INSIDE @ and if PDF:E-SYNTAX throw then ;
+   changed 32 and 0<> if s PAGE-STATE-INSIDE @ if PDF:E-SYNTAX throw then ext EXT-STATE-KNOCKOUT @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:KNOCKOUT ! then
+   changed 64 and 0<> if ext EXT-STATE-STROKE-ALPHA @ paint PDF--GRAPHICS-STYLE:STROKE-ALPHA ! then
+   changed 128 and 0<> if ext EXT-STATE-FILL-ALPHA @ paint PDF--GRAPHICS-STYLE:FILL-ALPHA ! then ;
 : CHECK-SCOPE ( str ^page-state -- )
    {: scope:str s:^ :}
    scope s" /ColorSpace" s GET s RESOLVED {: colors:str :}
