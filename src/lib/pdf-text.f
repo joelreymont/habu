@@ -50,6 +50,15 @@ STRUCTURE xobject OPAQUE DERIVE addr
    FIELD image image
    FIELD is-image bool
 ;STRUCTURE
+STRUCTURE streaming OPAQUE DERIVE addr
+   FIELD operands ^PDF-CONTENT:operands
+   FIELD decoder ^PDF-CONTENT:decoder
+   FIELD scalar ^VEC:vector<u8>
+   FIELD position n
+   FIELD count n
+   FIELD mode n
+   FIELD active bool
+;STRUCTURE
 STRUCTURE page-state DERIVE addr
    FIELD owner ^ARENA:arena
    FIELD objects ^VEC:vector<^xobject>
@@ -63,6 +72,7 @@ STRUCTURE page-state DERIVE addr
    FIELD paint-path ^PDF-GRAPHICS:path
    FIELD stack ^VEC:vector<text-state>
    FIELD glyphs ^VEC:vector<u8>
+   FIELD streaming ^streaming
    FIELD inside bool
 ;STRUCTURE
 public
@@ -232,8 +242,8 @@ private
    s PAGE-STATE-ANCESTORS @ {: path:^ :}
    path VEC:COUNT 0 ?do path i VEC:AT @ ref REF= if PDF:E-REFERENCE throw then loop
    ref row XOBJECT-RESOURCES @ row XOBJECT-TRANSFORM @ row XOBJECT-BOUNDS @ ;
-: FORM-IN ( ^page-state PDF:reference str PDF-GRAPHICS:matrix box [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] ^ARENA:arena -- )
-   {: parent:^ ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box dispatch paint a:^ :}
+: FORM-START ( ^page-state str PDF-GRAPHICS:matrix box [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] ^ARENA:arena -- ^page-state PDF-GRAPHICS:matrix )
+   {: parent:^ resources:str transform:PDF-GRAPHICS:matrix bounds:box paint a:^ :}
    parent PAGE-STATE-INDEX @ {: ix:^ :}
    ix resources parent PAGE-STATE-ANCESTORS @ parent PAGE-STATE-OBJECTS @ parent PAGE-STATE-OWNER @ a NEW {: s:^ :}
    parent PAGE-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
@@ -243,15 +253,24 @@ private
    g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :} g PDF--TEXT-TEXT--STATE:CTM @ {: ctm:PDF-GRAPHICS:matrix :}
    path style ctm 8 paint execute
    ctm bounds BOX-UNMAKE path style paint PDF-GRAPHICS:CLIP-BOX
-   ix ref [: s dispatch execute ;] PDF-CONTENT:STREAM-OPERATORS s CHECK-END
-   path style ctm 16 paint execute ;
- : WITH-FORM ( ^xobject ^page-state [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
-   {: row:^ s:^ dispatch paint :}
+   s ctm ;
+: FORM-DONE ( ^page-state PDF-GRAPHICS:matrix [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
+   {: s:^ ctm:PDF-GRAPHICS:matrix paint :} s CHECK-END
+   s PAGE-STATE-PAINT-PATH @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT ctm 16 paint execute ;
+: FORM-IN ( ^page-state PDF:reference str PDF-GRAPHICS:matrix box [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] ^ARENA:arena -- )
+   {: parent:^ ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box dispatch paint a:^ :}
+   parent resources transform bounds paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
+   s PAGE-STATE-INDEX @ ref [: s dispatch execute ;] PDF-CONTENT:STREAM-OPERATORS s ctm paint FORM-DONE ;
+: FORM-WITH ( ^xobject ^page-state [ ^page-state PDF:reference str PDF-GRAPHICS:matrix box ^ARENA:arena -- ] -- )
+   {: row:^ s:^ run :}
    row s FORM-SPEC {: ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box :}
    s PAGE-STATE-ANCESTORS @ {: path:^ :} path VEC:COUNT {: depth:n :}
    ref path VEC:PUSH ! ARENA:NEW {: tmp:^ :}
-   [: s ref resources transform bounds dispatch paint tmp FORM-IN ;]
+   [: s ref resources transform bounds tmp run execute ;]
    [: tmp ARENA:RELEASE path depth VEC:RESIZE-N ;] finally ;
+: WITH-FORM ( ^xobject ^page-state [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
+   {: row:^ s:^ dispatch paint :}
+   row s [: dispatch paint rot FORM-IN ;] FORM-WITH ;
 : OP ( str ^PDF-CONTENT:operands ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] -- )
    {: op:str o:^ s:^ resolve sink paint images check :}
    op check execute
@@ -314,4 +333,109 @@ public
 \ Text-only clients use the same interpreter without retaining paint events.
 : TEXT-EACH ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
    [: IGNORE-PAINT ;] PAGE-EACH ;
+private
+: STREAM-INIT ( ^page-state ^ARENA:arena -- )
+   {: s:^ a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al [type] streaming ALLOC:NEW {: z:^ :}
+   a PDF-CONTENT:OPERANDS z STREAMING-OPERANDS !
+   a PDF-CONTENT:DECODER z STREAMING-DECODER !
+   al VEC:NEW-BYTES z STREAMING-SCALAR ! z s PAGE-STATE-STREAMING ! ;
+: SHOW-CHUNK ( str ^page-state [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
+   {: part:str s:^ sink :}
+   part s PAGE-STATE-GRAPHICS s PAGE-STATE-TEXT-MATRIX @ sink execute {: advance:r :}
+   advance FMATH:FINITE? 0= if PDF:E-SYNTAX throw then s advance ADVANCE ;
+: STRING-PIECE ( str PDF:token-kind bool ^page-state ^streaming [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
+   {: part:str kind:PDF:token-kind final:bool s:^ z:^ sink :}
+   kind KIND dup 3 = swap 4 = or 0= if PDF:E-SYNTAX throw then
+   z STREAMING-ACTIVE @ 0= if
+      z STREAMING-MODE @ 3 = if s NEXT-LINE then
+      kind z STREAMING-DECODER @ PDF-CONTENT:DECODE-START true z STREAMING-ACTIVE !
+   then
+   part final z STREAMING-DECODER @ [: s sink SHOW-CHUNK ;] PDF-CONTENT:DECODE-FEED
+   final if false z STREAMING-ACTIVE ! then ;
+: SCALAR-PIECE ( str bool ^streaming -- option<r> )
+   {: part:str final:bool z:^ :} z STREAMING-SCALAR @ {: v:^ :}
+   part v VEC:APPEND
+   final if v VEC:BYTES PDF:REAL v 0 VEC:RESIZE-N OPTION:SOME else OPTION:NONE then ;
+: ARRAY-PIECE ( str PDF:token-kind bool ^page-state ^streaming [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
+   {: part:str kind:PDF:token-kind final:bool s:^ z:^ sink :}
+   z STREAMING-POSITION @ {: at:n :}
+   at 0= if kind KIND 5 = final and 0= if PDF:E-SYNTAX throw then exit then
+   at z STREAMING-COUNT @ 1- = if kind KIND 6 = final and 0= if PDF:E-SYNTAX throw then exit then
+   kind KIND 1 = if
+      part final z SCALAR-PIECE MATCH option
+         some OF fnegate 1000.0 f/ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:SIZE @ f* s swap ADVANCE ENDOF
+         none OF ENDOF
+      ;MATCH exit
+   then part kind final s z sink STRING-PIECE ;
+: DOUBLE-PIECE ( str PDF:token-kind bool ^page-state ^streaming [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
+   {: part:str kind:PDF:token-kind final:bool s:^ z:^ sink :}
+   z STREAMING-POSITION @ 2 < if
+      kind KIND 1 <> if PDF:E-SYNTAX throw then
+      part final z SCALAR-PIECE MATCH option
+         some OF
+            z STREAMING-POSITION @ 0= if s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:WORD-SPACE !
+            else s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:CHAR-SPACE ! then
+         ENDOF
+         none OF ENDOF
+      ;MATCH exit
+   then part kind final s z sink STRING-PIECE ;
+: SHOW-PIECE ( str PDF:token-kind bool ^page-state ^streaming [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
+   {: part:str kind:PDF:token-kind final:bool s:^ z:^ sink :}
+   z STREAMING-MODE @ case
+      1 of part kind final s z sink ARRAY-PIECE endof
+      3 of part kind final s z sink DOUBLE-PIECE endof
+      part kind final s z sink STRING-PIECE
+   endcase
+   final if 1 z STREAMING-POSITION +! then ;
+: SHOW-MODE ( str -- n )
+   {: op:str :}
+   op s" Tj" STR:= if 0 exit then op s" TJ" STR:= if 1 exit then
+   op s" '" STR:= if 2 exit then op S\" \"" STR:= if 3 exit then -1 ;
+: SHOW-STREAM ( ^PDF-CONTENT:stream n ^page-state [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
+   {: o:^ mode:n s:^ sink :}
+   s TEXT-OPEN? s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:FONT @ 0< if PDF:E-SYNTAX throw then
+   o PDF-CONTENT:STREAM# {: n:n :}
+   mode case 1 of n 2 >= endof 3 of n 3 = endof n 1 = swap endcase
+   0= if PDF:E-SYNTAX throw then
+   s PAGE-STATE-STREAMING @ {: z:^ :}
+   mode z STREAMING-MODE ! n z STREAMING-COUNT ! 0 z STREAMING-POSITION !
+   false z STREAMING-ACTIVE ! z STREAMING-SCALAR @ 0 VEC:RESIZE-N
+   mode 2 = if s NEXT-LINE then
+   o [: s z sink SHOW-PIECE ;] PDF-CONTENT:STREAM-EACH
+   z STREAMING-POSITION @ n <> z STREAMING-ACTIVE @ or if PDF:E-SYNTAX throw then ;
+: FORM-STREAMED ( ^page-state PDF:reference str PDF-GRAPHICS:matrix box [ str ^PDF-CONTENT:stream ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] ^ARENA:arena -- )
+   {: parent:^ ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box dispatch paint a:^ :}
+   parent resources transform bounds paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
+   s a STREAM-INIT
+   s PAGE-STATE-INDEX @ ref [: s dispatch execute ;] PDF-CONTENT:FORM-OPERATORS-STREAMED
+   s ctm paint FORM-DONE ;
+: STREAMED-OP ( str ^PDF-CONTENT:stream ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] -- )
+   {: op:str o:^ s:^ resolve sink paint images check :}
+   op check execute
+   op SHOW-MODE dup 0 >= if o swap s sink SHOW-STREAM exit then drop
+   \ All supported nonshow operators have at most six word/name operands;
+   \ arrays and strings are not materialised into ordinary operator storage.
+   o PDF-CONTENT:STREAM# 6 > if PDF:E-STREAM-FORM throw then
+   s PAGE-STATE-STREAMING @ {: z:^ :} z STREAMING-OPERANDS @ {: fixed:^ :}
+   o fixed z STREAMING-SCALAR @ PDF-CONTENT:FIXED-OPERANDS
+   op s" Do" STR:= if
+      fixed s OBJECT-SPEC {: row:^ :}
+      row XOBJECT-IS-IMAGE @ if row XOBJECT-IMAGE @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:CTM @ images execute
+      else row s [: [: resolve sink paint images check recurse ;] paint rot FORM-STREAMED ;] FORM-WITH then exit
+   then
+   op fixed s resolve sink paint images [: drop ;] OP ;
+: STREAMED-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] ^ARENA:arena -- )
+   {: ix:^ p:^ resolve sink paint images check a:^ :}
+   a ARENA:ALLOCATOR 0 [type] PDF:reference VEC:NEW {: path:^ :}
+   a ARENA:ALLOCATOR 0 [type] ^xobject VEC:NEW {: objects:^ :}
+   ix p PDF-PAGE:RESOURCES @ path objects a a NEW {: s:^ :} s a STREAM-INIT
+   ix p [: s resolve sink paint images check STREAMED-OP ;] PDF-CONTENT:OPERATORS-STREAMED s CHECK-END ;
+public
+\ Checked page visitor with bounded string and TJ operand storage. Glyph
+\ input is delivered in even chunks (except the final chunk of a string).
+\ The operator check runs before any of its effects, including nested Forms.
+: PAGE-VISIT-STREAMED ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] -- )
+   {: ix:^ p:^ resolve sink paint images check :} ARENA:NEW {: a:^ :}
+   [: ix p resolve sink paint images check a STREAMED-IN ;] [: a ARENA:RELEASE ;] finally ;
 ;package

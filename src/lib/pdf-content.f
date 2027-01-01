@@ -7,6 +7,8 @@ require src/lib/allocator.f
 require src/lib/vector.f
 require src/lib/string.f
 require src/lib/span.f
+require src/lib/spool.f
+require src/lib/le.f
 
 package PDF-CONTENT
 private
@@ -157,4 +159,265 @@ public
       array-close OF PDF:E-SYNTAX throw ENDOF dict-open OF PDF:E-SYNTAX throw ENDOF
       dict-close OF PDF:E-SYNTAX throw ENDOF
    ;MATCH ;
+private
+10 constant RECORD-SIZE
+: KIND-ID ( PDF:token-kind -- n )
+   MATCH PDF:token-kind
+      eof OF 0 ENDOF word OF 1 ENDOF name OF 2 ENDOF literal OF 3 ENDOF
+      hex-string OF 4 ENDOF array-open OF 5 ENDOF array-close OF 6 ENDOF
+      dict-open OF 7 ENDOF dict-close OF 8 ENDOF
+   ;MATCH ;
+: KIND-OF ( n -- PDF:token-kind )
+   case
+      1 of PDF-TOKEN--KIND:WORD endof 2 of PDF-TOKEN--KIND:NAME endof
+      3 of PDF-TOKEN--KIND:LITERAL endof 4 of PDF-TOKEN--KIND:HEX-STRING endof
+      5 of PDF-TOKEN--KIND:ARRAY-OPEN endof 6 of PDF-TOKEN--KIND:ARRAY-CLOSE endof
+      7 of PDF-TOKEN--KIND:DICT-OPEN endof 8 of PDF-TOKEN--KIND:DICT-CLOSE endof
+      PDF:E-SYNTAX throw
+   endcase ;
+public
+private
+STRUCTURE replay OPAQUE DERIVE addr
+   FIELD header ^VEC:vector<u8>
+   FIELD remain n
+   FIELD kind PDF:token-kind
+   FIELD final bool
+;STRUCTURE
+: REPLAY-NEW ( ^ARENA:arena -- ^replay )
+   {: a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al [type] replay ALLOC:NEW {: r:^ :}
+   al VEC:NEW-BYTES r REPLAY-HEADER ! -1 r REPLAY-REMAIN ! r ;
+public
+STRUCTURE stream OPAQUE DERIVE addr
+   FIELD spool ^SPOOL:stream
+   FIELD count n
+   FIELD open ^VEC:vector<n>
+   FIELD header ^VEC:vector<u8>
+   FIELD replay ^replay
+;STRUCTURE
+private
+: STREAM-NEW ( ^ARENA:arena -- ^stream )
+   {: a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al [type] stream ALLOC:NEW {: s:^ :}
+   a SPOOL:OPEN s STREAM-SPOOL ! 0 s STREAM-COUNT !
+   al 0 [type] n VEC:NEW s STREAM-OPEN !
+   al VEC:NEW-BYTES {: h:^ :} h RECORD-SIZE VEC:RESIZE-N h s STREAM-HEADER ! a REPLAY-NEW s STREAM-REPLAY ! s ;
+: RECORD ( str PDF:token-kind bool ^stream -- )
+   {: part:str kind:PDF:token-kind final:bool s:^ :}
+   s STREAM-HEADER @ VEC:BYTES {: header:str :}
+   header STR:DATA {: p:^ :}
+   part STR:LEN p LE:U64! kind KIND-ID >U8 p 8 + c!
+   final if 1 else 0 then >U8 p 9 + c!
+   s STREAM-SPOOL @ {: spool:^ :}
+   header spool SPOOL:APPEND part spool SPOOL:APPEND
+   final if 1 s STREAM-COUNT +! then ;
+: STREAM-CLOSE ( ^stream n -- )
+   {: s:^ kind:n :} s STREAM-OPEN @ {: opens:^ :}
+   opens VEC:COUNT dup 0= if PDF:E-SYNTAX throw then 1- {: at:n :}
+   opens at VEC:AT @ kind <> if PDF:E-SYNTAX throw then opens at VEC:RESIZE-N ;
+: STREAM-OP ( str ^stream [ str ^stream -- ] -- )
+   {: op:str s:^ sink :}
+   s STREAM-OPEN @ VEC:COUNT 0<> if PDF:E-SYNTAX throw then
+   op s" BI" STR:= if PDF:E-STREAM-FORM throw then
+   op s sink execute s STREAM-SPOOL @ SPOOL:RESET 0 s STREAM-COUNT ! ;
+: STREAM-TOKEN ( str PDF:token-kind bool ^stream [ str ^stream -- ] -- )
+   {: part:str kind:PDF:token-kind final:bool s:^ sink :}
+   kind MATCH PDF:token-kind
+      word OF part VALUE-WORD? if part kind final s RECORD else part s sink STREAM-OP then ENDOF
+      name OF part kind final s RECORD ENDOF
+      literal OF part kind final s RECORD ENDOF
+      hex-string OF part kind final s RECORD ENDOF
+      array-open OF 1 s STREAM-OPEN @ VEC:PUSH ! part kind final s RECORD ENDOF
+      array-close OF s 1 STREAM-CLOSE part kind final s RECORD ENDOF
+      dict-open OF 2 s STREAM-OPEN @ VEC:PUSH ! part kind final s RECORD ENDOF
+      dict-close OF s 2 STREAM-CLOSE part kind final s RECORD ENDOF
+      eof OF PDF:E-SYNTAX throw ENDOF
+   ;MATCH ;
+: REPLAY-HEAD ( str ^replay [ str PDF:token-kind bool -- ] -- )
+   {: header:str r:^ sink :} header STR:DATA {: p:^ :}
+   p LE:U64@ dup 0< if PDF:E-SYNTAX throw then r REPLAY-REMAIN !
+   p 8 + c@ KIND-OF r REPLAY-KIND ! p 9 + c@ 0<> r REPLAY-FINAL !
+   r REPLAY-REMAIN @ 0= if
+      s" " r REPLAY-KIND @ r REPLAY-FINAL @ sink execute -1 r REPLAY-REMAIN !
+   then ;
+: REPLAY-PIECE ( str ^replay [ str PDF:token-kind bool -- ] -- )
+   {: data:str r:^ sink :}
+   r REPLAY-HEADER @ {: h:^ :}
+   0 begin dup data STR:LEN < while {: at:n :}
+      r REPLAY-REMAIN @ 0< if
+         h VEC:COUNT 0= data STR:LEN at - RECORD-SIZE >= and if
+            data at RECORD-SIZE STR:SLICE r sink REPLAY-HEAD at RECORD-SIZE +
+         else
+            RECORD-SIZE h VEC:COUNT - data STR:LEN at - min {: n:n :}
+            data at n STR:SLICE h VEC:APPEND
+            h VEC:COUNT RECORD-SIZE = if h VEC:BYTES r sink REPLAY-HEAD h 0 VEC:RESIZE-N then
+            at n +
+         then
+      else
+         r REPLAY-REMAIN @ data STR:LEN at - min {: n:n :}
+         n negate r REPLAY-REMAIN +!
+         data at n STR:SLICE r REPLAY-KIND @ r REPLAY-REMAIN @ 0= r REPLAY-FINAL @ and sink execute
+         r REPLAY-REMAIN @ 0= if -1 r REPLAY-REMAIN ! then
+         at n +
+      then
+   repeat drop ;
+: REPLAY-IN ( ^stream [ str PDF:token-kind bool -- ] -- )
+   {: s:^ sink :} s STREAM-REPLAY @ {: r:^ :}
+   r REPLAY-HEADER @ 0 VEC:RESIZE-N -1 r REPLAY-REMAIN !
+   s STREAM-SPOOL @ [: r sink REPLAY-PIECE ;] SPOOL:EACH
+   r REPLAY-REMAIN @ -1 <> r REPLAY-HEADER @ VEC:COUNT 0<> or if PDF:E-SYNTAX throw then ;
+public
+\ The token count is independent of fragment boundaries, as for OPERANDS#.
+: STREAM# ( ^stream -- n ) STREAM-COUNT @ ;
+\ Replay raw lexical spellings in order with the last-fragment flag. A
+\ token may cross both decoder and spool chunks. The source is valid only
+\ during the operator callback; an ordinary short operator stays in memory.
+: STREAM-EACH ( ^stream [ str PDF:token-kind bool -- ] -- )
+   {: s:^ sink :}
+   s sink REPLAY-IN ;
+private
+: STREAM-DONE ( ^stream -- )
+   {: s:^ :}
+   s STREAM-COUNT @ 0<> s STREAM-OPEN @ VEC:COUNT 0<> or if PDF:E-SYNTAX throw then ;
+: STREAM-PAGE ( ^PDF:index ^PDF:page [ str ^stream -- ] ^ARENA:arena -- )
+   {: ix:^ p:^ sink a:^ :} a STREAM-NEW {: s:^ :}
+   ix p [: s sink STREAM-TOKEN ;] PDF:CONTENT-FRAGMENTS s STREAM-DONE ;
+public
+\ The postfix operator arrives only after all its operands have been
+\ lexically validated. No operand or glyph is emitted before the callback.
+: OPERATORS-STREAMED ( ^PDF:index ^PDF:page [ str ^stream -- ] -- )
+   {: ix:^ p:^ sink :} ARENA:NEW {: a:^ :}
+   [: ix p sink a STREAM-PAGE ;] [: a ARENA:RELEASE ;] finally ;
+private
+: STREAM-FORM ( ^PDF:index PDF:reference [ str ^stream -- ] ^ARENA:arena -- )
+   {: ix:^ ref:PDF:reference sink a:^ :} a STREAM-NEW {: s:^ :} a PDF:LEXER {: l:^ :}
+   ix ref [: l swap [: s sink STREAM-TOKEN ;] PDF:FEED-FRAGMENTS ;] PDF:STREAM-EACH drop
+   l [: s sink STREAM-TOKEN ;] PDF:FINISH-FRAGMENTS s STREAM-DONE ;
+public
+: FORM-OPERATORS-STREAMED ( ^PDF:index PDF:reference [ str ^stream -- ] -- )
+   {: ix:^ ref:PDF:reference sink :} ARENA:NEW {: a:^ :}
+   [: ix ref sink a STREAM-FORM ;] [: a ARENA:RELEASE ;] finally ;
+private
+8192 constant DECODE-PIECE
+ENUM decode-mode normal escaped octal cr escaped-cr ;ENUM
+public
+STRUCTURE decoder OPAQUE DERIVE addr
+   FIELD chunk ^VEC:vector<u8>
+   FIELD kind PDF:token-kind
+   FIELD mode decode-mode
+   FIELD first bool
+   FIELD active bool
+   FIELD value n
+   FIELD digits n
+;STRUCTURE
+: DECODER ( ^ARENA:arena -- ^decoder )
+   {: a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al [type] decoder ALLOC:NEW {: d:^ :}
+   al VEC:NEW-BYTES d DECODER-CHUNK ! false d DECODER-ACTIVE ! d ;
+: DECODE-START ( PDF:token-kind ^decoder -- )
+   {: kind:PDF:token-kind d:^ :}
+   kind MATCH PDF:token-kind
+      literal OF ENDOF hex-string OF ENDOF
+      eof OF PDF:E-SYNTAX throw ENDOF word OF PDF:E-SYNTAX throw ENDOF
+      name OF PDF:E-SYNTAX throw ENDOF array-open OF PDF:E-SYNTAX throw ENDOF
+      array-close OF PDF:E-SYNTAX throw ENDOF dict-open OF PDF:E-SYNTAX throw ENDOF
+      dict-close OF PDF:E-SYNTAX throw ENDOF
+   ;MATCH
+   kind d DECODER-KIND ! construct decode-mode normal d DECODER-MODE !
+   true d DECODER-FIRST ! true d DECODER-ACTIVE ! -1 d DECODER-VALUE ! 0 d DECODER-DIGITS !
+   d DECODER-CHUNK @ 0 VEC:RESIZE-N ;
+private
+: DECODE-FLUSH ( ^decoder [ str -- ] -- )
+   {: d:^ sink :} d DECODER-CHUNK @ {: v:^ :}
+   v VEC:COUNT 0<> if v VEC:BYTES sink execute v 0 VEC:RESIZE-N then ;
+: DECODE-BYTE ( n ^decoder [ str -- ] -- )
+   {: byte:n d:^ sink :}
+   byte d DECODER-CHUNK @ APPEND
+   d DECODER-CHUNK @ VEC:COUNT DECODE-PIECE = if d sink DECODE-FLUSH then ;
+: ESCAPED-BYTE ( n -- n )
+   {: c:n :} c 110 = if 10 else c 114 = if 13 else c 116 = if 9 else
+      c 98 = if 8 else c 102 = if 12 else c then then then then then ;
+: OCTAL-OUT ( ^decoder [ str -- ] -- )
+   {: d:^ sink :} d DECODER-VALUE @ d sink DECODE-BYTE construct decode-mode normal d DECODER-MODE ! ;
+: LITERAL-BYTE ( n ^decoder [ str -- ] -- )
+   {: c:n d:^ sink :}
+   begin
+      d DECODER-MODE @ MATCH decode-mode
+         normal OF
+            c 92 = if construct decode-mode escaped d DECODER-MODE ! exit then
+            c 13 = if 10 d sink DECODE-BYTE construct decode-mode cr d DECODER-MODE ! exit then
+            c d sink DECODE-BYTE exit
+         ENDOF
+         escaped OF
+            c OCTAL? if c 48 - d DECODER-VALUE ! 1 d DECODER-DIGITS !
+               construct decode-mode octal d DECODER-MODE ! exit then
+            c 13 = if construct decode-mode escaped-cr d DECODER-MODE ! exit then
+            construct decode-mode normal d DECODER-MODE !
+            c 10 <> if c ESCAPED-BYTE d sink DECODE-BYTE then exit
+         ENDOF
+         octal OF
+            c OCTAL? if
+               d DECODER-VALUE @ 8 * c 48 - + d DECODER-VALUE ! 1 d DECODER-DIGITS +!
+               d DECODER-DIGITS @ 3 = if d sink OCTAL-OUT then exit
+            then d sink OCTAL-OUT
+         ENDOF
+         cr OF construct decode-mode normal d DECODER-MODE ! c 10 = if exit then ENDOF
+         escaped-cr OF construct decode-mode normal d DECODER-MODE ! c 10 = if exit then ENDOF
+      ;MATCH
+   again ;
+: HEX-BYTE ( n ^decoder [ str -- ] -- )
+   {: c:n d:^ sink :} c SPACE? if exit then c HEX {: low:n :}
+   d DECODER-VALUE @ dup 0< if drop low d DECODER-VALUE ! exit then
+   16 * low + d sink DECODE-BYTE -1 d DECODER-VALUE ! ;
+: LITERAL-END ( ^decoder [ str -- ] -- )
+   {: d:^ sink :}
+   d DECODER-MODE @ MATCH decode-mode
+      octal OF d sink OCTAL-OUT ENDOF escaped OF PDF:E-SYNTAX throw ENDOF
+      normal OF ENDOF cr OF ENDOF escaped-cr OF ENDOF
+   ;MATCH ;
+: HEADER-BYTE ( ^decoder -- n )
+   DECODER-KIND @ KIND-ID 3 = if 40 else 60 then ;
+: END-BYTE ( ^decoder -- n )
+   DECODER-KIND @ KIND-ID 3 = if 41 else 62 then ;
+public
+\ Decode borrowed fragments of one lexical literal/hex spelling. Octal
+\ escapes, CRLF continuations and hex half bytes carry across boundaries.
+\ All nonfinal output pieces contain 8192 bytes, so 1- and 2-byte font codes
+\ cannot be split. The final short piece is the only possible odd length.
+: DECODE-FEED ( str bool ^decoder [ str -- ] -- )
+   {: part:str final:bool d:^ sink :}
+   d DECODER-ACTIVE @ 0= if PDF:E-SYNTAX throw then
+   part STR:LEN 0= if PDF:E-SYNTAX throw then
+   d DECODER-FIRST @ if
+      part 0 BYTE d HEADER-BYTE <> if PDF:E-SYNTAX throw then
+      false d DECODER-FIRST ! 1
+   else 0 then {: start:n :}
+   part STR:LEN final if
+      1- dup part swap BYTE d END-BYTE <> if PDF:E-SYNTAX throw then
+   then {: end:n :}
+   end start < if PDF:E-SYNTAX throw then
+   d DECODER-KIND @ KIND-ID 3 = if
+      end start ?do part i BYTE d sink LITERAL-BYTE loop
+      final if d sink LITERAL-END then
+   else
+      end start ?do part i BYTE d sink HEX-BYTE loop
+      final if d DECODER-VALUE @ dup 0< if drop else 16 * d sink DECODE-BYTE then then
+   then
+   final if d sink DECODE-FLUSH false d DECODER-ACTIVE ! then ;
+public
+: OPERANDS ( ^ARENA:arena -- ^operands ) NEW ;
+private
+: FIXED-PIECE ( str PDF:token-kind bool ^operands ^VEC:vector<u8> -- )
+   {: part:str kind:PDF:token-kind final:bool o:^ scratch:^ :}
+   kind KIND-ID dup 1 = swap 2 = or 0= if PDF:E-SYNTAX throw then
+   final scratch VEC:COUNT 0= and if part kind o HOLD exit then
+   part scratch VEC:APPEND
+   final if scratch VEC:BYTES kind o HOLD scratch 0 VEC:RESIZE-N then ;
+public
+\ For ordinary fixed-arity operators only: recover word/name operands in
+\ reusable storage. Strings and arrays keep their streamed representation.
+: FIXED-OPERANDS ( ^stream ^operands ^VEC:vector<u8> -- )
+   {: s:^ o:^ scratch:^ :}
+   o OPERANDS-BUF @ 0 VEC:RESIZE-N o OPERANDS-ITEMS @ 0 VEC:RESIZE-N scratch 0 VEC:RESIZE-N
+   s [: o scratch FIXED-PIECE ;] STREAM-EACH ;
 ;package
