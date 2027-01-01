@@ -632,6 +632,8 @@ private
    code 32 < if -1 exit then
    p FACE-STANDARD-ENCODING @ 0<> if p code STANDARD-SCALAR exit then
    tmp 0 VEC:RESIZE-N raw p tmp ANSI+ tmp VEC:BYTES ONE-SCALAR ;
+\ The map entry of a code that shows nothing; no font holds a glyph 65535.
+65535 constant NO-GLYPH
 : BASE-GLYPH-NAME ( ^face n -- str )
    {: p:^ code:n :}
    p FACE-STANDARD-ENCODING @ 1 = if code PDF-ENCODING:STANDARD-NAME exit then
@@ -641,7 +643,7 @@ private
    {: native:FONT:font raw:str p:^ tmp:^ table:str mac:bool :}
    raw STR:DATA c@ {: code:n :} p code DIFF-NAME {: difference:str :}
    difference STR:LEN 0= if p code BASE-GLYPH-NAME else difference then {: name:str :}
-   name STR:LEN 0= if 0 exit then
+   name STR:LEN 0= if NO-GLYPH exit then
    mac if name PDF-ENCODING:MACOS-CODE table swap PDF-SFNT:GLYPH
    else
       \ A variant or ligature name is not a single base glyph merely because AGL strips syntax.
@@ -676,6 +678,11 @@ private
    else cmap 1 0 PDF-SFNT:SUBTABLE {: roman:str :}
       roman STR:LEN 0<> if 256 0 ?do roman i PDF-SFNT:GLYPH map i MAP-GID loop then
    then ;
+: MAPPED? ( ^VEC:vector<u8> -- bool )
+   VEC:BYTES STR:DATA {: bytes:^ :}
+   256 0 ?do bytes i 2 * + BE:U16@ dup 0<> swap NO-GLYPH <> and if true unloop exit then loop false ;
+\ A font that gives no code a glyph has a cmap these rules do not read, and is
+\ an error: its codes would all show glyph 0.
 : EMBEDDED-GIDS ( str ^face ^fonts ^ARENA:arena FONT:font -- )
    {: bytes:str p:^ f:^ tmp:^ native:FONT:font :}
    bytes PDF-SFNT:CMAP {: cmap:str :}
@@ -688,7 +695,8 @@ private
       256 0 ?do i >U8 raw 0 VEC:AT c!
          native raw VEC:BYTES p decoded table mac EMBEDDED-ID map i MAP-GID
       loop
-   then map VEC:BYTES p FACE-GIDS ! ;
+   then map MAPPED? 0= if PDF:E-STREAM-FORM throw then
+   map VEC:BYTES p FACE-GIDS ! ;
 : FONT-WRITE ( str fd ^n -- )
    {: bytes:str file:fd count:^ :}
    count @ bytes STR:LEN FONT:SIZE+ count ! file bytes FD:WRITE-FULL ;
@@ -785,17 +793,18 @@ private
    repeat drop {: at:n :}
    at v VEC:COUNT >= if 0 false exit then
    v at VEC:AT @ dup 16 rshift code = if 65535 and true else drop 0 false then ;
+\ A code of a simple font that finds no glyph has glyph 0, the font's .notdef
+\ (ISO 32000-1 9.6.6.2; a TrueType cmap answers the same), and a code that a
+\ nonsymbolic TrueType font's encoding does not name has none.
 : GID ( ^face n -- n bool )
    {: p:^ code:n :}
    code 0< code 65535 > or if 0 false exit then
    p FACE-POSTSCRIPT @ 4 = if p FACE-CID-GIDS @ code CID-GID exit then
-   p FACE-SIMPLE @ if code 255 > if 0 false exit then code 32 < p code DIFF-NAME STR:LEN 0= and p FACE-SYMBOLIC @ 0= and p FACE-BUILTIN @ 0= and if 0 false exit then then
    p FACE-GIDS @ {: mapping:str :}
    mapping STR:LEN 0= if code true exit then
    code 2 * {: i:n :}
    i 2 + mapping STR:LEN > if 0 false exit then
-   mapping STR:DATA i + dup c@ 8 lshift swap 1+ c@ or
-   p FACE-SIMPLE @ p code DIFF-NAME STR:LEN 0<> or if dup 0<> else true then ;
+   mapping STR:DATA i + BE:U16@ dup NO-GLYPH <> ;
 private
 : RAW-CID-PRESENT? ( ^face n FONT:font ^fonts -- bool )
    {: p:^ cid:n native:FONT:font f:^ :}
@@ -947,7 +956,7 @@ private
    al VEC:NEW-BYTES {: decoded:^ :} owner 256 ARENA:ALLOC SPAN:MAKE {: name:SPAN:span<u8> :}
    256 0 ?do
       p i DIFF-NAME STR:LEN 0<> if p i DIFF-TEXT texts i VEC:AT !
-      else p i GID if native swap name FONT:GLYPH-NAME if
+      else p i GID over 0<> and if native swap name FONT:GLYPH-NAME if
          name SPAN:$ swap 0 swap STR:SLICE decoded 0 VEC:RESIZE-N
          decoded GLYPH-NAMES:APPEND if decoded VEC:BYTES owner ARENA:COPY texts i VEC:AT ! then
       else drop then else drop then then

@@ -13,6 +13,8 @@ require src/lib/pdf-text.f
 require src/lib/pdf-graphics.f
 require src/lib/span.f
 require src/lib/pdf-font.f
+require src/lib/pdf-sfnt.f
+require src/lib/be.f
 require src/lib/font.f
 require src/lib/pdf.f
 require src/lib/raster.f
@@ -835,13 +837,7 @@ EXPORT FONT:FONT>N
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /bullet 67 /Aacute] >> >>"
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
    a PDF-FIXTURE:DIFFERENT-FONTS VEC:BYTES a PDF:INDEX {: ix:^ :}
-   ix [: ix swap a S" •AÁ" 7.0 13.34 13.34 DIFF-SHARED-PAGE ;] PDF:PAGES-EACH 1 T=
-   [: s" BT /F1 20 Tf 20 20 Td (A) Tj ET" s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /nonsenseglyph] >> >>"
-      a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
-   [: s" BT /F1 20 Tf 20 20 Td (A) Tj ET" s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /a1] >> >>"
-      a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
-   [: s" BT /F1 20 Tf 20 20 Td (A) Tj ET" s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /A.swash] >> >>"
-      a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
+   ix [: ix swap a S" •AÁ" 7.0 13.34 13.34 DIFF-SHARED-PAGE ;] PDF:PAGES-EACH 1 T= ;
 : MAC-SHARED ( ^ARENA:arena -- )
    {: a:^ :}
    s" BT /F1 20 Tf 20 20 Td <80> Tj /F2 20 Tf 35 0 Td <80> Tj /F1 20 Tf 30 0 Td <8E> Tj ET"
@@ -909,14 +905,92 @@ EXPORT FONT:FONT>N
       font s" [500 600 700]" 0 0 a PDF-FIXTURE:FONT-DOCUMENT-IN VEC:BYTES a PDF:INDEX a RENDER {: whole:^ :}
    whole WHITE-COUNT 40000 < TTRUE
    part RASTER:PIXELS 2drop drop whole RASTER:PIXELS 2drop drop T$= ;
+: PICTURE ( ^VEC:vector<u8> ^ARENA:arena -- str )
+   {: doc:^ a:^ :} doc VEC:BYTES a PDF:INDEX a RENDER RASTER:PIXELS 2drop drop ;
+: ABC-FONT ( str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str encoding:str a:^ :}
+   SB-RESET s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 67 /Widths [700 1000 700] /Encoding " SB-APPEND
+   encoding SB-APPEND s"  >>" SB-APPEND
+   body SB$ a PDF-FIXTURE:STANDARD-DOCUMENT ;
+: ABC$ ( -- str ) s" BT /F1 40 Tf 20 100 Td (ABC) Tj ET" ;
+\ The standard fonts' .notdef is empty: A and C stand as if shown alone.
+: ABSENT-STANDARD ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" BT /F1 40 Tf 20 100 Td (A) Tj 68 0 Td (C) Tj ET" s" /WinAnsiEncoding" a ABC-FONT a PICTURE {: wide:str :}
+   ABC$ s" << /Differences [66 /g17] >>" a ABC-FONT a PICTURE wide T$=
+   ABC$ s" << /Differences [66 /nonsenseglyph] >>" a ABC-FONT a PICTURE wide T$=
+   ABC$ s" << /Differences [66 /a1] >>" a ABC-FONT a PICTURE wide T$=
+   ABC$ s" << /Differences [66 /A.swash] >>" a ABC-FONT a PICTURE wide T$=
+   s" BT /F1 40 Tf 20 100 Td (A) Tj 28 0 Td (C) Tj ET" s" /WinAnsiEncoding" a ABC-FONT a PICTURE {: narrow:str :}
+   s" BT /F1 40 Tf 20 100 Td <410143> Tj ET" s" /WinAnsiEncoding" a ABC-FONT a PICTURE narrow T$=
+   s" BT /F1 40 Tf 20 100 Td <417F43> Tj ET" s" /MacRomanEncoding" a ABC-FONT a PICTURE narrow T$= ;
+: ABSENT-POSTSCRIPT ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: otf:^ :} al VEC:NEW-BYTES {: pfb:^ :}
+   s" /usr/share/fonts/opentype/urw-base35/NimbusSans-Regular.otf" otf FS:READ-FILE+ TTRUE
+   s" /usr/share/fonts/X11/Type1/NimbusSans-Regular.pfb" pfb FS:READ-FILE+ TTRUE
+   s" BT /F1 40 Tf 20 100 Td (A) Tj 40 0 Td (C) Tj ET" {: apart:str :}
+   s" << /BaseEncoding /WinAnsiEncoding /Differences [66 /g17] >>" {: g17:str :}
+   pfb VEC:BYTES a PDF-FIXTURE:TYPE1-PARTS {: type1:str fields:str :}
+   type1 g17 ABC$ s" " false s" /FontFile" fields a PDF-FIXTURE:POSTSCRIPT-DOCUMENT a PICTURE
+   type1 g17 apart s" " false s" /FontFile" fields a PDF-FIXTURE:POSTSCRIPT-DOCUMENT a PICTURE T$=
+   otf VEC:BYTES PDF-FIXTURE:CFF-DATA {: cff:str :}
+   cff g17 ABC$ s" " false s" /FontFile3" s"  /Subtype /Type1C" a PDF-FIXTURE:POSTSCRIPT-DOCUMENT a PICTURE
+   cff g17 apart s" " false s" /FontFile3" s"  /Subtype /Type1C" a PDF-FIXTURE:POSTSCRIPT-DOCUMENT a PICTURE T$=
+   \ The font program's own encoding names A, B and C alone.
+   pfb VEC:BYTES a PDF-FIXTURE:TYPE1-CUSTOM {: custom:str lengths:str :}
+   custom s" " s" BT /F1 40 Tf 20 100 Td (ADC) Tj ET" s" " false s" /FontFile" lengths a PDF-FIXTURE:POSTSCRIPT-DOCUMENT a PICTURE
+   custom s" " apart s" " false s" /FontFile" lengths a PDF-FIXTURE:POSTSCRIPT-DOCUMENT a PICTURE T$= ;
+\ Takes the font's (1, 0) cmap subtable, the one a symbolic font is read by,
+\ out of its platform.
+: HIDE-ROMAN ( str -- )
+   PDF-SFNT:CMAP STR:DATA {: cmap:^ :}
+   cmap 2 + BE:U16@ 0 ?do cmap 4 + i 8 * + {: row:^ :}
+      row BE:U16@ 1 = if 9 >U8 row 1+ c! then loop ;
+: ABSENT-TRUETYPE ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
+   FONT$ bytes FS:READ-FILE+ TTRUE bytes VEC:BYTES {: font:str :}
+   s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><0041> endbfchar" {: map:str :}
+   \ DejaVu Sans A and C are its glyphs 36 and 38; its .notdef is a box.
+   s" BT /F1 40 Tf 20 100 Td <002400000026> Tj ET" font s" " 1 a PDF-FIXTURE:CID-GEOMETRY-CONTENT a PICTURE {: boxed:str :}
+   s" BT /F1 40 Tf 20 100 Td <0024> Tj 40 0 Td <0026> Tj ET" font s" " 1 a PDF-FIXTURE:CID-GEOMETRY-CONTENT a PICTURE {: bare:str :}
+   boxed bare STR:= TFALSE
+   font 32 s" << /BaseEncoding /WinAnsiEncoding /Differences [66 /g17] >>" ABC$ s" " a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT a PICTURE boxed T$=
+   s" BT /F1 40 Tf 20 100 Td <410143> Tj ET" {: low:str :}
+   font 4 s" " low map a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT a PICTURE boxed T$=
+   font 32 s" /WinAnsiEncoding" low s" " a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT a PICTURE bare T$=
+   \ CID 2 takes CID 0, whose glyph is past the font's last.
+   s" BT /F1 40 Tf 20 100 Td <000100020001> Tj ET" font S\" \xff\xf0\x00\x24" 2 a PDF-FIXTURE:CID-GEOMETRY-CONTENT a PICTURE
+   s" BT /F1 40 Tf 20 100 Td <0001> Tj 40 0 Td <0001> Tj ET" font S\" \xff\xf0\x00\x24" 2 a PDF-FIXTURE:CID-GEOMETRY-CONTENT a PICTURE T$=
+   font HIDE-ROMAN
+   [: font 4 s" " ABC$ map a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT a PICTURE drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
+: EVENT+ ( str n r r r ^VEC:vector<u8> -- )
+   {: text:str code:n off:r width:r step:r out:^ :}
+   SB-RESET text SB-APPEND code N+ off FMATH:FROUND N+ width FMATH:FROUND N+ step FMATH:FROUND N+ SB$ out VEC:APPEND ;
+: BOTH-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^PDF-RENDER:page ^VEC:vector<u8> ^VEC:vector<u8> -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix fonts:^ render:^ drawn:^ read:^ :}
+   raw g fonts [: read EVENT+ ;] PDF-FONT:GLYPHS-EACH drop
+   raw g m render [: drop drawn EVENT+ ;] PDF-RENDER:SHOW-EACH ;
+: ABSENT-EVENTS ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: drawn:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: read:^ :}
+   ix p fonts 200 a PDF-RENDER:OPEN-VISIBLE {: render:^ :}
+   [: ix p [: fonts PDF-FONT:RESOLVE ;] [: fonts render drawn read BOTH-SHOW ;]
+      [: render PDF-RENDER:PAINT ;] [: render PDF-RENDER:IMAGE ;] [: render PDF-RENDER:OPERATOR ;] PDF-TEXT:PAGE-VISIT-PAINTED
+      drawn VEC:BYTES s" A65 0 28 28 66 28 40 40 C67 68 28 28 " T$= read VEC:BYTES drawn VEC:BYTES T$=
+      render 1 PDF-RENDER:VISIBLE? TTRUE render 2 PDF-RENDER:VISIBLE? TFALSE render 3 PDF-RENDER:VISIBLE? TTRUE
+      fonts 0 66 PDF-FONT:GLYPH-BOUNDS TTRUE 1000 T= 0 T= 0 T= 0 T= 0 T= ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+\ A code its font has no glyph for shows the font's .notdef or nothing, and
+\ leaves the glyphs beside it in their places.
+: ABSENT-CASES ( ^ARENA:arena -- )
+   {: a:^ :} a ABSENT-STANDARD a ABSENT-POSTSCRIPT a ABSENT-TRUETYPE
+   ABC$ s" << /Differences [66 /g17] >>" a ABC-FONT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a ABSENT-EVENTS ;] PDF:PAGES-EACH 1 T= ;
 : STANDARD-CASES ( ^ARENA:arena -- )
    {: a:^ :}
-   a POSTSCRIPT-RENDER a EMBEDDED-RENDER a SHARED-STANDARD a DIFF-SHARED a MAC-SHARED a ESCAPED-FONTS a UNMAPPED-RENDER
+   a POSTSCRIPT-RENDER a EMBEDDED-RENDER a SHARED-STANDARD a DIFF-SHARED a MAC-SHARED a ESCAPED-FONTS a UNMAPPED-RENDER a ABSENT-CASES
    s" BT /F1 20 Tf 20 20 Td <DB> Tj 35 0 Td <8E> Tj 30 0 Td <80> Tj ET"
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /MacRomanEncoding >>"
    S" ¤éÄ" 11.12 a STANDARD-CASE
-   [: s" BT /F1 20 Tf 20 20 Td <AD> Tj ET" s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /MacRomanEncoding >>"
-      a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
    s" BT /F1 20 Tf 20 20 Td (A) Tj 35 0 Td (B) Tj 30 0 Td (C) Tj ET"
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [65 /unknown 65 /bull#65t /f_i /Aacute] >> >>"
    S" •fiÁ" 7.0 a STANDARD-CASE

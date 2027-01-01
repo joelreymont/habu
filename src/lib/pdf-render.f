@@ -285,13 +285,14 @@ private
          p style mode id i GROUP-SIDE * j GROUP-SIDE * TEXT-TILE
       loop
    loop ;
+\ The font has outlines, so a code without one shows nothing.
 : GLYPH ( n r ^PDF-TEXT:text-state PDF-GRAPHICS:matrix n n ^page -- )
    {: code:n off:r g:^ m:PDF-GRAPHICS:matrix units:n id:n p:^ :}
    p PAGE-RASTER @ {: s:^ :} p PAGE-FONTS @ {: fonts:^ :}
    p PAGE-MATRIX @ g m off units PDF-TEXT:GLYPH-MATRIX PDF-GRAPHICS:PRODUCT
    s swap MATRIX s RASTER:PATH
    fonts g PDF--TEXT-TEXT--STATE:FONT @ code p PAGE-OUTLINE @ p BYTE-VIEW ['] GLYPH-SEGMENT PDF-FONT:GLYPH-OUTLINE
-   0= if drop PDF:E-STREAM-FORM throw then units <> if PDF:E-SYNTAX throw then
+   0= if drop exit then units <> if PDF:E-SYNTAX throw then
    g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
    fonts g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:TYPE3? if 0 else g PDF--TEXT-TEXT--STATE:MODE @ then {: mode:n :}
    p PAGE-TEXT-MODE @ 1 = if p style g PDF--TEXT-TEXT--STATE:CTM @ mode id TEXT-KNOCKOUT s RASTER:PATH exit then
