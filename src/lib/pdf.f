@@ -884,24 +884,36 @@ STRUCTURE stream-fields OPAQUE DERIVE addr
       raw STR:LEN at - 16384 min {: len:n :}
       raw at len STR:SLICE sink execute at len +
    repeat ;
-: CONTENT-STREAM ( ^index reference [ str -- ] ^ARENA:arena -- n )
-   {: ix:^ ref:reference sink a:^ :}
+public
+: STREAM-SOURCE ( ^index reference ^ARENA:arena -- str str str )
+   {: ix:^ ref:reference a:^ :}
    a CURSOR-IN {: c:^ :} a CURSOR-IN {: value:^ :}
    a ARENA:ALLOCATOR [type] stream-fields ALLOC:NEW {: f:^ :}
    ix ix ref ENTRY-OF c RAW-OBJECT
    c [: f STREAM-FIELD ;] DICT-EACH
    ix f STREAM-FIELDS-LENGTH @ value STREAM-LENGTH {: len:n :}
-   f STREAM-FIELDS-FILTER @ value STREAM-FLATE? {: flate:bool :}
-   f STREAM-FIELDS-PARMS @ value STREAM-PARMS
-   c len STREAM-DATA {: raw:str :}
+   c len STREAM-DATA f STREAM-FIELDS-FILTER @ f STREAM-FIELDS-PARMS @ ;
+public
+\ The exact encoded bytes and filter/parameter spans, all borrowed from the
+\ index. No decoding or copy, including for image codecs not handled here.
+: ENCODED-STREAM ( ^index reference -- str str str )
+   {: ix:^ ref:reference :} ARENA:NEW {: a:^ :}
+   [: ix ref a STREAM-SOURCE ;] [: a ARENA:RELEASE ;] finally ;
+private
+: DECODE-IN ( str str str [ str -- ] ^ARENA:arena -- n )
+   {: raw:str filter:str parms:str sink a:^ :}
+   a CURSOR-IN {: c:^ :} filter c STREAM-FLATE? {: flate:bool :} parms c STREAM-PARMS
    flate if raw sink ZLIB:INFLATE-FRAMED-EACH else raw sink RAW-EACH then ;
 public
+: DECODE-STREAM ( str str str [ str -- ] -- n )
+   {: raw:str filter:str parms:str sink :} ARENA:NEW {: a:^ :}
+   [: raw filter parms sink a DECODE-IN ;] [: a ARENA:RELEASE ;] finally ;
 \ Read one ordinary stream by reference; decoded chunks are borrowed only
 \ during the sink call. Length may be an indirect integer. No decoded body
 \ is retained. The exact serialized object extent is checked before output.
 : STREAM-EACH ( ^index reference [ str -- ] -- n )
    {: ix:^ ref:reference sink :} ARENA:NEW {: a:^ :}
-   [: ix ref sink a CONTENT-STREAM ;] [: a ARENA:RELEASE ;] finally ;
+   [: ix ref a STREAM-SOURCE sink a DECODE-IN ;] [: a ARENA:RELEASE ;] finally ;
 private
 : ARRAY-CONTENTS ( ^index ^CURSOR:cursor [ str -- ] -- n )
    {: ix:^ c:^ sink :}

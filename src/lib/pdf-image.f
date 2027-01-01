@@ -10,6 +10,7 @@ require src/lib/cursor.f
 require src/lib/vector.f
 require src/lib/string.f
 require src/lib/fmath.f
+require src/lib/jpeg.f
 
 package PDF-IMAGE
 private
@@ -28,6 +29,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
    FIELD start-x n
    FIELD start-y n
    FIELD target n
+   FIELD used n
    FIELD pixels ^VEC:vector<u8>
 ;STRUCTURE
 : VALUE ( ^PDF:index str str ^CURSOR:cursor -- str )
@@ -78,21 +80,22 @@ STRUCTURE decoder OPAQUE DERIVE addr
    channels 0= if colour d MASK-COLOUR then
    0 d DECODER-SAMPLE ! 0 d DECODER-X ! 0 d DECODER-Y ! 0 d DECODER-START-X ! 0 d DECODER-START-Y !
    w TILE-PIXELS <= if TILE-PIXELS w / w * else TILE-PIXELS then 4 * d DECODER-TARGET !
-   al VEC:NEW-BYTES d DECODER-PIXELS ! d ;
+   al d DECODER-TARGET @ [type] u8 VEC:NEW-N d DECODER-PIXELS ! d ;
 : FLUSH ( ^decoder [ str n n n n -- ] -- )
-   {: d:^ sink :} d DECODER-PIXELS @ {: v:^ :} v VEC:COUNT 0= if exit then
+   {: d:^ sink :} d DECODER-PIXELS @ {: v:^ :} d DECODER-USED @ {: used:n :} used 0= if exit then
    d DECODER-WIDTH @ {: w:n :}
-   w TILE-PIXELS <= if w v VEC:COUNT 4 / w / else v VEC:COUNT 4 / 1 then {: tw:n th:n :}
-   v VEC:BYTES d DECODER-START-X @ d DECODER-START-Y @ tw th sink execute
-   v 0 VEC:RESIZE-N d DECODER-X @ d DECODER-START-X ! d DECODER-Y @ d DECODER-START-Y ! ;
+   w TILE-PIXELS <= if w used 4 / w / else used 4 / 1 then {: tw:n th:n :}
+   v VEC:BYTES 0 used STR:SLICE d DECODER-START-X @ d DECODER-START-Y @ tw th sink execute
+   0 d DECODER-USED ! d DECODER-X @ d DECODER-START-X ! d DECODER-Y @ d DECODER-START-Y ! ;
 : PIXEL ( n n n n ^decoder [ str n n n n -- ] -- )
    {: r:n g:n b:n alpha:n d:^ sink :}
    d DECODER-Y @ d DECODER-HEIGHT @ >= if PDF:E-SYNTAX throw then
-   d DECODER-PIXELS @ {: v:^ :}
-   b >U8 v VEC:PUSH c! g >U8 v VEC:PUSH c! r >U8 v VEC:PUSH c! alpha >U8 v VEC:PUSH c!
+   d DECODER-PIXELS @ VEC:BYTES STR:DATA d DECODER-USED @ + {: dst:^ :}
+   b >U8 dst c! g >U8 dst 1+ c! r >U8 dst 2 + c! alpha >U8 dst 3 + c!
+   4 d DECODER-USED +!
    1 d DECODER-X +!
    d DECODER-X @ d DECODER-WIDTH @ = if 0 d DECODER-X ! 1 d DECODER-Y +! then
-   v VEC:COUNT d DECODER-TARGET @ = d DECODER-WIDTH @ TILE-PIXELS > d DECODER-X @ 0= and or
+   d DECODER-USED @ d DECODER-TARGET @ = d DECODER-WIDTH @ TILE-PIXELS > d DECODER-X @ 0= and or
    if d sink FLUSH then ;
 : MASK-BYTE ( n ^decoder [ str n n n n -- ] -- )
    {: raw:n d:^ sink :}
@@ -116,10 +119,34 @@ STRUCTURE decoder OPAQUE DERIVE addr
 : PIECE ( str ^decoder [ str n n n n -- ] -- )
    {: raw:str d:^ sink :}
    raw STR:LEN 0 ?do raw STR:DATA i + c@ d sink SAMPLE loop ;
+: DCT? ( str ^CURSOR:cursor -- bool )
+   {: filter:str c:^ :} filter STR:LEN 0= if false exit then
+   filter c CURSOR:INIT c PDF:TOKEN drop {: first:str :}
+   first s" /DCTDecode" PDF:NAME= if c PDF:TOKEN drop STR:LEN 0= exit then
+   first s" [" STR:= if c PDF:TOKEN drop s" /DCTDecode" PDF:NAME= 0= if false exit then
+      c PDF:TOKEN drop s" ]" STR:= c PDF:TOKEN drop STR:LEN 0= and exit then false ;
+: COLOR-TRANSFORM ( ^PDF:index str ^CURSOR:cursor -- n )
+   {: ix:^ parms:str c:^ :}
+   parms STR:LEN 0= parms s" null" STR:= or if -1 exit then
+   parms c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= if
+      c PDF:VALUE {: value:str :}
+      c PDF:TOKEN drop s" ]" STR:= 0= c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-STREAM-FORM throw then
+      value
+   else parms then {: dict:str :}
+   dict s" null" STR:= if -1 exit then
+   ix dict s" /ColorTransform" c PDF:MEMBER dup STR:LEN 0= if drop -1 else
+      PDF:UNSIGNED dup 1 > if PDF:E-STREAM-FORM throw then then ;
+: DIMENSIONS ( n n ^decoder -- )
+   {: w:n h:n d:^ :} w d DECODER-WIDTH @ <> h d DECODER-HEIGHT @ <> or if PDF:E-SYNTAX throw then ;
 : TILES-IN ( ^PDF:index PDF-TEXT:image ^PDF-GRAPHICS:colour [ str n n n n -- ] ^ARENA:arena -- )
    {: ix:^ image:PDF-TEXT:image colour:^ sink a:^ :}
    ix image colour a NEW {: d:^ :}
-   ix image PDF--TEXT-IMAGE:UNMAKE 2drop 2drop [: d sink PIECE ;] PDF:STREAM-EACH drop
+   ix image PDF--TEXT-IMAGE:UNMAKE 2drop 2drop PDF:ENCODED-STREAM {: raw:str filter:str parms:str :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   filter c DCT? if
+      d DECODER-CHANNELS @ dup 0= if drop PDF:E-STREAM-FORM throw then {: channels:n :}
+      raw channels ix parms c COLOR-TRANSFORM [: d DIMENSIONS ;] [: d sink PIECE ;] JPEG:ROWS
+   else raw filter parms [: d sink PIECE ;] PDF:DECODE-STREAM drop then
    d DECODER-Y @ d DECODER-HEIGHT @ <> d DECODER-X @ 0<> or d DECODER-SAMPLE @ 0<> or
    if PDF:E-SYNTAX throw then d sink FLUSH ;
 public

@@ -1,5 +1,6 @@
 \ Native PDF paint events and actual lossless rendered page bytes.
 require test/pdf-fixture.f
+require test/jpeg-fixture.f
 require src/lib/pdf-render.f
 require src/lib/pdf-image.f
 require src/lib/pdf-text.f
@@ -121,7 +122,9 @@ TYPED-VARIABLE CONFIG PROP:config
    s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET 1 g 9 49 31 31 re f" font s" " s" " 0 1 a VISIBILITY-CASE
    s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET q 45 0 0 45 0 40 cm /Im Do Q" font S\" \xff" s" /Width 1 /Height 1 /ImageMask true /BitsPerComponent 1" 1 1 a VISIBILITY-CASE
    s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET 1 g q 45 0 0 45 0 40 cm /Im Do Q" font S\" \x00" s" /Width 1 /Height 1 /ImageMask true /BitsPerComponent 1" 0 1 a VISIBILITY-CASE
-   s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET q 45 0 0 45 0 40 cm /Fm Do /Fm Do /Fm Do Q" font S\" \xff\xff\xff" s" /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8" 0 1 a VISIBILITY-CASE ;
+   s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET q 45 0 0 45 0 40 cm /Fm Do /Fm Do /Fm Do Q" font S\" \xff\xff\xff" s" /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8" 0 1 a VISIBILITY-CASE
+   s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET q 45 0 0 45 0 40 cm /Im Do Q" font
+   8 8 3 240 a JPEG-FIXTURE:GRAY VEC:BYTES s" /Width 8 /Height 8 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode" 0 1 a VISIBILITY-CASE ;
 : IMAGE-DOC ( str str str bool ^ARENA:arena -- ^PDF:index )
    {: body:str raw:str dict:str flate:bool a:^ :}
    body raw dict flate a PDF-FIXTURE:IMAGE-PAINT-DOCUMENT VEC:BYTES a PDF:INDEX ;
@@ -157,8 +160,18 @@ TYPED-VARIABLE CONFIG PROP:config
    s" q 200 0 0 10 0 0 cm /Im Do Q" bytes VEC:BYTES
    s" /Width 20000 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8" false a IMAGE-DOC a RENDER {: s:^ :}
    200 0 ?do s i 195 PIX i 100 < if 0 else 255 then dup dup RGB= TTRUE loop ;
+: JPEG-IMAGE ( ^ARENA:arena -- )
+   {: a:^ :}
+   200 200 3 80 a JPEG-FIXTURE:GRAY VEC:BYTES {: raw:str :}
+   s" q 200 0 0 200 0 0 cm /Im Do Q" raw
+   s" /Width 200 /Height 200 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode" false a IMAGE-DOC a RENDER {: s:^ :}
+   200 0 ?do 200 0 ?do s i j PIX 80 80 80 RGB= TTRUE loop loop
+   s" q 200 0 0 200 0 0 cm /Im Do Q" raw
+   s" /Width 200 /Height 200 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/DCTDecode] /DecodeParms [<< /ColorTransform 0 >>]" false a IMAGE-DOC a RENDER {: rgb:^ :}
+   rgb 20 30 PIX 80 128 128 RGB= TTRUE
+   [: s" /Im Do" raw s" /Width 201 /Height 200 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : IMAGE-CASES ( ^ARENA:arena -- )
-   {: a:^ :} a RGB-IMAGE false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
+   {: a:^ :} a RGB-IMAGE a JPEG-IMAGE false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
    17 19 true 3 a PDF-FIXTURE:IMAGE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: repeated:^ :}
    repeated 11 181 PIX 0 0 0 RGB= TTRUE repeated 24 167 PIX 0 0 0 RGB= TTRUE
    [: s" /Im Do" s" " s" /Width 8 /Height 8 /ImageMask true" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
