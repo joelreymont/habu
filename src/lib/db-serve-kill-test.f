@@ -3,9 +3,9 @@
 \ strace's fault and signal injection, by a line a child writes or by the
 \ test's own commit, never by a sleep; each outcome is read by attaching
 \ afresh. Every case runs on a fresh store alpha, seeded through a local
-\ database (which makes its lock file, so a served writer's fsyncs are the
+\ database, whose collector checks it, so the server's fsyncs are the
 \ commit's alone: the pages file, the root's temporary file, the store's
-\ directory), and a fresh server.
+\ directory; and a fresh server.
 \ 1. A client killed holding the turn (its line `holding`): the session
 \    ends at its end of stream, and a new attach commits at once.
 \ 2. A client killed by strace at the send of its COMMIT, after its PAGES
@@ -156,6 +156,7 @@ create FILE FILE-CAP allot
 create SAVED 64 allot
 create ROOT-FILE 64 allot
 TYPED-VARIABLE LINE ^VEC:vector<u8>  \ NEXT-LINE's line
+TYPED-VARIABLE PASSED ^VEC:vector<u8>  \ the lines AWAIT-LINE passed over
 create REQUEST-HEAD 4096 allot
 create ONE 1 allot
 create RAW DB:HANDLE-BYTES allot
@@ -164,6 +165,7 @@ TYPED-VARIABLE SERVED DB:database
 TYPED-VARIABLE ROUTE DB:route
 variable LISTENER
 variable FOUND
+variable PASSES        \ the passes COUNTED counts
 variable SERVER-GROUP  \ the server's group leader, strace or the engine
 variable SERVER-PID    \ the serving engine, from its ready line
 variable SERVER-LIFE   \ the write end of the server's standard input
@@ -390,12 +392,15 @@ READ-LOCK TASK:FACILITY-INIT
       ;MATCH
    repeat drop LINE @ VEC:BYTES true ;
 \ Lines read until one holds text, which is answered; the pipe's end
-\ first fails the case, naming what was awaited. A hang here is this
-\ case's WAIT.
+\ first fails the case, naming what was awaited after the lines read for it.
+\ A hang here is this case's WAIT.
 : AWAIT-LINE ( ^reader str str -- str ) {: r:^reader text:str what:str :}
+   PASSED @ 0 VEC:RESIZE-N
    begin r NEXT-LINE while
-      dup text STR:COUNT-SUB 0<> if exit then drop
+      dup text STR:COUNT-SUB 0<> if exit then
+      PASSED @ VEC:APPEND  s\" \n" PASSED @ VEC:APPEND
    repeat drop
+   s" read: " type PASSED @ VEC:BYTES type  r UNTAKEN type cr
    what FAILED ;
 
 \ ---- the test's processes ----
@@ -506,13 +511,22 @@ READ-LOCK TASK:FACILITY-INIT
    DIR$ s" trace" TRACE FS:JOIN-PATH TRACE-U !
    DIR$ s" client.log" LOG-AT FS:JOIN-PATH LOG-U !
    TEST-SOCKET:DIR s" s" SOCK-AT FS:JOIN-PATH SOCK-U !  SOCK$ ROUTE!
-   HEAP:ALLOCATOR VEC:NEW-BYTES LINE ! ;
-\ alpha made anew, its keys below count each holding itself.
+   HEAP:ALLOCATOR VEC:NEW-BYTES LINE !
+   HEAP:ALLOCATOR VEC:NEW-BYTES PASSED ! ;
+\ Counts the collector's passes; only the first is due.
+: COUNTED ( ^DB:database -- bool ) drop PASSES atomic@ 1+ dup PASSES atomic! 1 = ;
+\ LOCAL's collector stopped at its second pass, so after the first's walk,
+\ which leaves a check record: a server's start then walks nothing.
+: CHECKED ( -- )
+   0 PASSES !  LOCAL ['] COUNTED DB:START-GC-WITH
+   [: [: PASSES atomic@ 2 >= ;] TEST-WAIT:POLL ;] [: LOCAL DB:STOP-GC ;] finally ;
+\ alpha made anew, its keys below count each holding itself, and checked.
 : FRESH ( n -- ) {: count:n :}
    ALPHA$ FS:EXISTS? if ALPHA$ FS:REMOVE-TREE then ALPHA$ FS:MAKE-DIR
    RAW [: PAGES$ ROOT$ DB:CREATE-STORE DB:CLOSE ;] DB:WITH-HANDLE
    PAGES$ ROOT$ LOCAL DB:CONFIGURE
-   LOCAL [: [: count 0 ?do i i DB:PUT loop ;] DB:UPDATE ;] DB:WITH-SESSION ;
+   LOCAL [: [: count 0 ?do i i DB:PUT loop ;] DB:UPDATE ;] DB:WITH-SESSION
+   CHECKED ;
 : ATTACHED ( -- ) ROUTE s" alpha" CACHE$ TOKEN$ SERVED DB:ATTACH TTRUE ;
 \ How many keys below count hold themselves plus offset.
 : HOLDING ( n n -- n ) {: count:n offset:n :}
