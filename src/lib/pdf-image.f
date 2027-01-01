@@ -12,6 +12,7 @@ require src/lib/vector.f
 require src/lib/string.f
 require src/lib/fmath.f
 require src/lib/jpeg.f
+require src/lib/ccitt.f
 require src/lib/pdf-image-stream.f
 require src/lib/span.f
 
@@ -250,11 +251,11 @@ STRUCTURE decoder OPAQUE DERIVE addr
       d DECODER-Y @ d DECODER-HEIGHT @ >= if PDF:E-SYNTAX throw then
       raw STR:DATA i + c@ d sink PACKED
    loop ;
-: DCT? ( str ^CURSOR:cursor -- bool )
-   {: filter:str c:^ :} filter STR:LEN 0= if false exit then
+: FILTER? ( str str ^CURSOR:cursor -- bool )
+   {: filter:str name:str c:^ :} filter STR:LEN 0= if false exit then
    filter c CURSOR:INIT c PDF:TOKEN drop {: first:str :}
-   first s" /DCTDecode" PDF:NAME= if c PDF:TOKEN drop STR:LEN 0= exit then
-   first s" [" STR:= if c PDF:TOKEN drop s" /DCTDecode" PDF:NAME= 0= if false exit then
+   first name PDF:NAME= if c PDF:TOKEN drop STR:LEN 0= exit then
+   first s" [" STR:= if c PDF:TOKEN drop name PDF:NAME= 0= if false exit then
       c PDF:TOKEN drop s" ]" STR:= c PDF:TOKEN drop STR:LEN 0= and exit then false ;
 : COLOR-TRANSFORM ( ^PDF:index str ^CURSOR:cursor -- n )
    {: ix:^ parms:str c:^ :}
@@ -269,17 +270,62 @@ STRUCTURE decoder OPAQUE DERIVE addr
       PDF:UNSIGNED dup 1 > if PDF:E-STREAM-FORM throw then then ;
 : DIMENSIONS ( n n ^decoder -- )
    {: w:n h:n d:^ :} w d DECODER-WIDTH @ <> h d DECODER-HEIGHT @ <> or if PDF:E-SYNTAX throw then ;
+: FAX-DICT ( ^PDF:index str ^CURSOR:cursor -- str )
+   {: ix:^ raw:str c:^ :} raw STR:LEN 0= raw s" null" STR:= or if s" " exit then
+   ix raw c PDF:RESOLVE c PDF:VALUE {: dict:str :}
+   dict c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= if
+      c PDF:VALUE {: value:str :} c PDF:TOKEN drop s" ]" STR:= 0= c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-STREAM-FORM throw then
+      value
+   else dict then dup s" null" STR:= if drop s" " then ;
+: FAX-N ( ^PDF:index str str n ^CURSOR:cursor -- n )
+   {: ix:^ dict:str key:str default:n c:^ :}
+   dict STR:LEN 0= if default exit then ix dict key c VALUE dup STR:LEN 0= if drop default else PDF:UNSIGNED then ;
+: FAX-BOOL ( ^PDF:index str str bool ^CURSOR:cursor -- bool )
+   {: ix:^ dict:str key:str default:bool c:^ :}
+   dict STR:LEN 0= if default exit then ix dict key c VALUE {: raw:str :}
+   raw STR:LEN 0= if default exit then raw s" true" STR:= if true exit then raw s" false" STR:= if false exit then PDF:E-SYNTAX throw ;
+: FAX-K ( ^PDF:index str ^CURSOR:cursor -- n )
+   {: ix:^ dict:str c:^ :}
+   dict STR:LEN 0= if 0 exit then ix dict s" /K" c VALUE {: raw:str :}
+   raw STR:LEN 0= if 0 exit then raw STR:DATA c@ {: first:n :}
+   first 45 = first 43 = or if raw 1 raw STR:LEN 1- STR:SLICE PDF:UNSIGNED first 45 = if negate then
+   else raw PDF:UNSIGNED then ;
+: FAX-RUN ( bool n bool ^decoder [ str n n n n -- ] -- )
+   {: black:bool count:n black1:bool d:^ sink :}
+   black if black1 else black1 0= then {: sample:bool :}
+   d DECODER-CHANNELS @ 0= if
+      d DECODER-INVERTED @ if sample else sample 0= then {: paints:bool :}
+      count 0 ?do paints if d DECODER-RED @ d DECODER-GREEN @ d DECODER-BLUE @ 255 else 0 0 0 0 then d sink PIXEL loop
+   else sample if 255 else 0 then {: value:n :} count 0 ?do value d sink SAMPLE loop then ;
+: FAX ( ^PDF:index str str ^decoder ^CURSOR:cursor [ str n n n n -- ] -- )
+   {: ix:^ raw:str parms:str d:^ c:^ sink :}
+   d DECODER-BITS @ 1 <> d DECODER-CHANNELS @ 1 > or d DECODER-PALETTE @ STR:LEN 0<> or if PDF:E-STREAM-FORM throw then
+   ix parms c FAX-DICT {: dict:str :}
+   ix dict s" /Columns" 1728 c FAX-N d DECODER-WIDTH @ <> if PDF:E-SYNTAX throw then
+   ix dict s" /Rows" 0 c FAX-N {: rows:n :}
+   ix dict s" /EndOfBlock" true c FAX-BOOL {: eob:bool :}
+   rows 0<> eob 0= and rows d DECODER-HEIGHT @ <> and if PDF:E-SYNTAX throw then
+   ix dict s" /DamagedRowsBeforeError" 0 c FAX-N 0<> if PDF:E-STREAM-FORM throw then
+   ix dict c FAX-K {: k:n :}
+   ix dict s" /EndOfLine" false c FAX-BOOL {: eol:bool :}
+   ix dict s" /EncodedByteAlign" false c FAX-BOOL {: align:bool :}
+   ix dict s" /BlackIs1" false c FAX-BOOL {: black1:bool :}
+   [: raw d DECODER-WIDTH @ d DECODER-HEIGHT @ k eol align eob
+      [: black1 d sink FAX-RUN ;] CCITT:RUNS ;] catch {: code:n :}
+   code CCITT:E-DATA = if PDF:E-SYNTAX throw then code CCITT:E-MODE = if PDF:E-STREAM-FORM throw then
+   code 0<> if code throw then ;
 : TILES-IN ( ^PDF:index PDF-TEXT:image ^PDF-GRAPHICS:colour [ str n n n n -- ] ^ARENA:arena -- )
    {: ix:^ image:PDF-TEXT:image colour:^ sink a:^ :}
    ix image colour a NEW {: d:^ :}
    ix image PDF--TEXT-IMAGE:UNMAKE 2drop 2drop PDF:ENCODED-STREAM {: raw:str filter:str parms:str :}
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
-   filter c DCT? if
+   filter s" /DCTDecode" c FILTER? if
       d DECODER-BITS @ 8 <> d DECODER-PALETTE @ STR:LEN 0<> or if PDF:E-STREAM-FORM throw then
       d DECODER-CHANNELS @ dup 0= if drop PDF:E-STREAM-FORM throw then {: channels:n :}
       raw channels ix parms c COLOR-TRANSFORM [: d DIMENSIONS ;] [: d sink PIECE ;] JPEG:ROWS
+   else filter s" /CCITTFaxDecode" c FILTER? if ix raw parms d c sink FAX
    else ix raw filter parms d DECODER-WIDTH @ d DECODER-CHANNELS @ dup 0= if drop 1 then d DECODER-BITS @
-      a PDF-IMAGE-STREAM:OPEN [: d sink PIECE ;] a PDF-IMAGE-STREAM:EACH then
+      a PDF-IMAGE-STREAM:OPEN [: d sink PIECE ;] a PDF-IMAGE-STREAM:EACH then then
    d DECODER-Y @ d DECODER-HEIGHT @ <> d DECODER-X @ 0<> or d DECODER-SAMPLE @ 0<> or d DECODER-HALF @ or
    if PDF:E-SYNTAX throw then d sink FLUSH d ALPHA-END ;
 public

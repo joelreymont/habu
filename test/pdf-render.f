@@ -302,8 +302,31 @@ TYPED-VARIABLE CONFIG PROP:config
       false a IMAGE-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" /Im Do" S\" \x03\x00\x00\x40\x80\x80" s" /Width 3 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /RunLengthDecode /DecodeParms << /Predictor 15 /Columns 3 >>"
       false a IMAGE-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
+: FAX-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \x93\x51\x71\x00\x10\x01"
+   s" /Width 8 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 8 >>"
+   false a IMAGE-DOC a RENDER {: page:^ :}
+   page 100 25 255 GRAY-PIX page 100 75 0 GRAY-PIX page 100 125 0 GRAY-PIX page 100 175 255 GRAY-PIX
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \x93\x51\x71\x00\x10\x01"
+   s" /Width 8 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter [/CCITTFaxDecode] /DecodeParms [<< /K -1 /Columns 8 /BlackIs1 true >>] /Decode [1 0]"
+   false a IMAGE-DOC a RENDER {: inverted:^ :}
+   inverted 100 25 255 GRAY-PIX inverted 100 75 0 GRAY-PIX inverted 100 125 0 GRAY-PIX inverted 100 175 255 GRAY-PIX
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \x93\x51\x71\x00\x10\x01"
+   s" /Width 8 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 8 /BlackIs1 true >>"
+   false a IMAGE-DOC a RENDER {: black1:^ :}
+   black1 100 25 0 GRAY-PIX black1 100 75 255 GRAY-PIX black1 100 125 255 GRAY-PIX black1 100 175 0 GRAY-PIX
+   s" 1 0 0 rg q 200 0 0 200 0 0 cm /Im Do Q" S\" \x93\x51\x71\x00\x10\x01"
+   s" /Width 8 /Height 4 /ImageMask true /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 8 >>"
+   false a IMAGE-DOC a RENDER {: stencil:^ :}
+   stencil 100 25 PIX 255 255 255 RGB= TTRUE stencil 100 75 PIX 255 0 0 RGB= TTRUE
+   stencil 100 125 PIX 255 0 0 RGB= TTRUE stencil 100 175 PIX 255 255 255 RGB= TTRUE
+   [: s" /Im Do" S\" \x80" s" /Width 8 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 9 >>"
+      false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" /Im Do" S\" \x80" s" /Width 8 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 8 >>"
+      false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : IMAGE-CASES ( ^ARENA:arena -- )
-   {: a:^ :} a RGB-IMAGE a PACKED-CASES a INDEXED-CASES a ARMORED-IMAGE a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
+   {: a:^ :} a RGB-IMAGE a PACKED-CASES a INDEXED-CASES a ARMORED-IMAGE a FAX-CASES a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
    17 19 true 3 a PDF-FIXTURE:IMAGE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: repeated:^ :}
    repeated 11 181 PIX 0 0 0 RGB= TTRUE repeated 24 167 PIX 0 0 0 RGB= TTRUE
    [: s" /Im Do" s" " s" /Width 8 /Height 8 /ImageMask true" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ

@@ -102,6 +102,17 @@ public
          b FLUSH [: file b sink READ ;] [: v 0 VEC:RESIZE-N file FD>N 0 2 OS-FILE:LSEEK 0< if IO then ;] finally
       ENDOF
    ;MATCH ;
+\ Borrow neither the spool's staging buffer nor its file position after a
+\ positioned read. Only the caller's bounded destination is changed.
+: READ-AT ( ^stream n SPAN:span<u8> -- )
+   {: b:^ at:n dst:SPAN:span<u8> :}
+   at 0< at b SIZE > or dst SPAN:$ STR:LEN b SIZE at - > or if E-SPAN-CAPACITY throw then
+   b STREAM-FILE @ MATCH option
+      none OF b STREAM-CHUNK @ VEC:BYTES STR:DATA at + dst SPAN:$ STR:DATA dst SPAN:$ STR:LEN BYTE-COPY ENDOF
+      some OF {: file:fd :} b FLUSH
+         [: file at FD:SEEK file dst FD:READ-EXACT MATCH FD:fill full OF ENDOF eof OF IO ENDOF ;MATCH ;]
+         [: file FD>N 0 2 OS-FILE:LSEEK 0< if IO then ;] finally ENDOF
+   ;MATCH ;
 : RESET ( ^stream -- )
    {: b:^ :} b DROP-FILE b STREAM-CHUNK @ 0 VEC:RESIZE-N 0 b STREAM-LENGTH ! ;
 ;package

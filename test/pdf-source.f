@@ -1294,15 +1294,18 @@ CAST: >OUTLINE-POINTS ( ^u8 -- ^VEC:vector<n> )
 : SPOOL-REUSE ( ^ARENA:arena -- bool )
    {: a:^ :} a SPOOL:OPEN {: s:^ :}
    a ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :}
-   s 32 FILL-SPOOL s count REPLAY {: small:bool :} s SPOOL:RESET
+   s 32 FILL-SPOOL s count REPLAY {: small:bool :}
+   a 16 ARENA:ALLOC SPAN:MAKE {: dst:SPAN:span<u8> :}
+   s 15 dst SPOOL:READ-AT dst SPAN:$ s" f0123456789abcde" STR:= {: small-read:bool :} s SPOOL:RESET
    s 2048 FILL-SPOOL a ARENA:MARK {: warm:n :}
    s 32768 FILL-SPOOL a ARENA:MARK warm = {: bounded:bool :}
+   s 16383 dst SPOOL:READ-AT dst SPAN:$ s" f0123456789abcde" STR:= {: big-read:bool :} s 1 FILL-SPOOL
    s count REPLAY s count REPLAY and {: exact:bool :}
    [: s [: drop PDF:E-SYNTAX throw ;] SPOOL:EACH ;] catch PDF:E-SYNTAX =
    s 1 FILL-SPOOL
    s count REPLAY and a ARENA:MARK warm = and {: recovery:bool :}
    s SPOOL:RESET s SPOOL:SIZE 0= s 3 FILL-SPOOL s count REPLAY and
-   small and bounded and exact and recovery and ;
+   small and small-read and big-read and bounded and exact and recovery and ;
 : SPOOL-REUSE? ( -- bool ) ARENA:NEW {: a:^ :} [: a SPOOL-REUSE ;] [: a ARENA:RELEASE ;] finally ;
 : FILTER-PULL-IN ( str str str str n ^ARENA:arena -- )
    {: raw:str filter:str parms:str expected:str chunk:n a:^ :}
