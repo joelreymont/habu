@@ -894,6 +894,33 @@ EXPORT FONT:FONT>N
 : EXTRA ( str str str str str str ^ARENA:arena -- ^RASTER:surface )
    {: body:str cat:str page:str colors:str form:str child:str a:^ :}
    body cat page colors form child a PDF-FIXTURE:PAINT-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER ;
+: ANNOTATED ( str str ^ARENA:arena -- ^RASTER:surface )
+   {: annots:str annotation:str a:^ :} annots annotation a PDF-FIXTURE:ANNOTATED VEC:BYTES a PDF:INDEX a RENDER ;
+: LINK ( str ^ARENA:arena -- ^RASTER:surface )
+   {: body:str a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: dict:^ :}
+   s" << /Type /Annot /Subtype /Link /Rect [0 0 200 200] " dict VEC:APPEND body dict VEC:APPEND s"  >>" dict VEC:APPEND
+   s" [6 0 R]" dict VEC:BYTES a ANNOTATED ;
+: ANNOTATION-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" []" s" null" a ANNOTATED {: empty:^ :}
+   empty 1 199 PIX 0 0 0 RGB= TTRUE empty 100 100 PIX 255 255 255 RGB= TTRUE
+   s" /Border [0 0 0] /A << /S /URI /URI (https://example.invalid/) >>" a LINK 100 100 PIX 255 255 255 RGB= TTRUE
+   s" /BS << /W 0 >> /Border [0 0 1]" a LINK 100 100 PIX 255 255 255 RGB= TTRUE
+   s" /C []" a LINK 100 100 PIX 255 255 255 RGB= TTRUE
+   s" [6 0 R]" s" << /Type /Annot /Subtype /Widget /Rect [0 0 200 200] /F 2 /AP << /N 7 0 R >> >>" a ANNOTATED
+   100 100 PIX 255 255 255 RGB= TTRUE
+   s" [6 0 R]" s" << /Type /Annot /Subtype /Text /Rect [0 0 200 200] /F 32 /AP << /N 7 0 R >> >>" a ANNOTATED
+   100 100 PIX 255 255 255 RGB= TTRUE
+   s" [6 0 R]" s" << /Type /Annot /Subtype /Widget /Rect [0 0 200 200] /F 290 /AP << /N 7 0 R >> >>" a ANNOTATED
+   100 100 PIX 255 255 255 RGB= TTRUE
+   [: s" [6 0 R]" s" << /Type /Annot /Subtype /Text /Rect [0 0 200 200] /F 288 /AP << /N 7 0 R >> >>" a ANNOTATED drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /Border [0 0 1]" a LINK drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /BS << /W 1 >> /Border [0 0 0]" a LINK drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /Border [0 0 0] /AP << /N 7 0 R >>" a LINK drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" [6 0 R]" s" << /Type /Annot /Subtype /Text /Rect [0 0 200 200] /F 1 >>" a ANNOTATED drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" [6 0 R]" s" << /Type /Annot /Subtype /Widget /Rect [0 0 200 200] >>" a ANNOTATED drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" [6 0 R]" s" << /Type /Annot /Subtype /Link /Border [0 0 0] >>" a ANNOTATED drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : DASH-FORM ( ^ARENA:arena -- )
    {: a:^ :}
    s" [10 5] 0 d 2 w /Fm Do 10 150 m 90 150 l S" s" " s" " s" " s" "
@@ -962,7 +989,7 @@ EXPORT FONT:FONT>N
    {: a:^ :} s" 0 G 3 w 12 15 m 190 180 l S" a DOC {: ix:^ :}
    ix [: ix swap a DIAGONAL-PAGE ix [: ix swap a EXTREME-PAGE ;] PDF:PAGES-EACH 1 T= ;] PDF:PAGES-EACH 1 T= ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a IMAGE-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a ANNOTATION-CASES a IMAGE-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE

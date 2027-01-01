@@ -329,11 +329,94 @@ public
    then
    p PAGE-INSIDE @ if op s" Do" STR:= if PDF:E-STREAM-FORM throw then then ;
 private
+\ The renderer has no annotation appearance engine. Accept only annotation
+\ states that provably add no screen paint (PDF 1.7 §8.4); never silently
+\ discard a visible widget, markup or appearance stream.
+STRUCTURE annotation OPAQUE DERIVE addr
+   FIELD subtype str
+   FIELD flags str
+   FIELD rect str
+   FIELD appearance str
+   FIELD border str
+   FIELD style str
+   FIELD colour str
+;STRUCTURE
+: ANNOTATION-RESET ( ^annotation -- )
+   {: p:^ :} s" " p ANNOTATION-SUBTYPE ! s" " p ANNOTATION-FLAGS ! s" " p ANNOTATION-RECT !
+   s" " p ANNOTATION-APPEARANCE ! s" " p ANNOTATION-BORDER ! s" " p ANNOTATION-STYLE ! s" " p ANNOTATION-COLOUR ! ;
+: ANNOTATION! ( str ^str -- )
+   {: value:str slot:^ :} slot @ STR:LEN 0<> if PDF:E-SYNTAX throw then value slot ! ;
+: ANNOTATION-FIELD ( str str ^annotation -- )
+   {: key:str value:str p:^ :}
+   key s" /Subtype" PDF:NAME= if value p ANNOTATION-SUBTYPE ANNOTATION! exit then
+   key s" /F" PDF:NAME= if value p ANNOTATION-FLAGS ANNOTATION! exit then
+   key s" /Rect" PDF:NAME= if value p ANNOTATION-RECT ANNOTATION! exit then
+   key s" /AP" PDF:NAME= if value p ANNOTATION-APPEARANCE ANNOTATION! exit then
+   key s" /Border" PDF:NAME= if value p ANNOTATION-BORDER ANNOTATION! exit then
+   key s" /BS" PDF:NAME= if value p ANNOTATION-STYLE ANNOTATION! exit then
+   key s" /C" PDF:NAME= if value p ANNOTATION-COLOUR ANNOTATION! then ;
+: ANNOTATION-VALUE ( ^PDF:index str ^CURSOR:cursor -- str )
+   {: ix:^ raw:str c:^ :} raw STR:LEN 0= raw s" null" STR:= or if s" " exit then
+   ix raw c PDF:RESOLVE c PDF:VALUE dup s" null" STR:= if drop s" " then ;
+: FINITE-REAL ( ^CURSOR:cursor -- r )
+   PDF:TOKEN drop PDF:REAL dup FMATH:FINITE? 0= if PDF:E-SYNTAX throw then ;
+: ANNOTATION-RECT-CHECK ( str ^CURSOR:cursor -- )
+   {: raw:str c:^ :} raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   4 0 ?do c FINITE-REAL drop loop c PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then ;
+: ZERO-BORDER? ( ^PDF:index ^annotation ^CURSOR:cursor -- bool )
+   {: ix:^ p:^ c:^ :}
+   ix p ANNOTATION-COLOUR @ c ANNOTATION-VALUE {: colour:str :}
+   colour STR:LEN 0<> if colour c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+      c PDF:TOKEN drop s" ]" STR:= if true exit then then
+   ix p ANNOTATION-STYLE @ c ANNOTATION-VALUE {: style:str :}
+   style STR:LEN 0<> if
+      ix ix style s" /W" c PDF:MEMBER c ANNOTATION-VALUE
+      dup STR:LEN 0= if drop false exit then PDF:REAL
+      dup FMATH:FINITE? 0= over 0.0 f< or if PDF:E-SYNTAX throw then 0.0 f= exit
+   then
+   ix p ANNOTATION-BORDER @ c ANNOTATION-VALUE {: border:str :}
+   border STR:LEN 0= if false exit then border c CURSOR:INIT
+   c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   2 0 ?do c FINITE-REAL 0.0 f< if PDF:E-SYNTAX throw then loop
+   c FINITE-REAL dup 0.0 f< if PDF:E-SYNTAX throw then 0.0 f= {: zero:bool :}
+   c PDF:TOKEN drop s" ]" STR:= zero and ;
+: ANNOTATION-CHECK ( ^PDF:index str ^annotation ^CURSOR:cursor -- )
+   {: ix:^ raw:str p:^ c:^ :} p ANNOTATION-RESET
+   ix raw c PDF:RESOLVE c [: p ANNOTATION-FIELD ;] PDF:DICT-EACH
+   ix p ANNOTATION-RECT @ c ANNOTATION-VALUE c ANNOTATION-RECT-CHECK
+   ix p ANNOTATION-SUBTYPE @ c ANNOTATION-VALUE {: subtype:str :}
+   subtype STR:LEN 1 <= if PDF:E-SYNTAX throw then subtype STR:DATA c@ 47 <> if PDF:E-SYNTAX throw then
+   ix p ANNOTATION-FLAGS @ c ANNOTATION-VALUE dup STR:LEN 0= if drop 0 else PDF:UNSIGNED then {: flags:n :}
+   flags 2 and 0<> if exit then
+   flags 32 and 0<> if
+      flags 256 and 0<> if PDF:E-STREAM-FORM throw then exit then
+   \ Invisible alone is not sufficient; ToggleNoView can depend on interaction.
+   subtype s" /Link" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
+   ix p ANNOTATION-APPEARANCE @ c ANNOTATION-VALUE STR:LEN 0<> if PDF:E-STREAM-FORM throw then
+   ix p c ZERO-BORDER? 0= if PDF:E-STREAM-FORM throw then ;
+: ANNOTATIONS-IN ( ^PDF:index ^PDF:page ^CURSOR:cursor ^ARENA:arena -- )
+   {: ix:^ p:^ c:^ a:^ :}
+   ix p PDF-PAGE:REF @ c PDF:OBJECT c PDF:VALUE {: dict:str :}
+   ix dict s" /Annots" c PDF:MEMBER {: raw:str :}
+   raw STR:LEN 0= raw s" null" STR:= or if exit then
+   ix raw c PDF:RESOLVE
+   c PDF:TOKEN drop {: first:str :} first s" null" STR:= if exit then
+   first s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   a ARENA:ALLOCATOR {: al:^ :}
+   al [type] CURSOR:cursor ALLOC:NEW {: value:^ :}
+   al [type] annotation ALLOC:NEW {: record:^ :}
+   begin c CURSOR:POSITION {: at:n :}
+      c PDF:TOKEN drop s" ]" STR:= if exit then c at CURSOR:SEEK
+      ix c PDF:VALUE record value ANNOTATION-CHECK
+   again ;
+public
+: CHECK-ANNOTATIONS ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   {: ix:^ p:^ a:^ :} ix p a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW a ANNOTATIONS-IN ;
+private
 : PAGE-BOX ( ^PDF:index ^PDF:page ^ARENA:arena -- PDF-GRAPHICS:matrix r r )
    {: ix:^ p:^ a:^ :}
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
-   ix p PDF-PAGE:REF @ c PDF:OBJECT c PDF:VALUE {: dict:str :}
-   ix dict s" /Annots" c PDF:MEMBER STR:LEN 0<> if PDF:E-STREAM-FORM throw then
+   ix p c a ANNOTATIONS-IN
    ix p c PDF-GRAPHICS:PAGE-MATRIX ;
 : FINITE-MATRIX? ( PDF-GRAPHICS:matrix -- bool )
    PDF--GRAPHICS-MATRIX:UNMAKE {: a:r b:r c:r d:r e:r f:r :}
