@@ -269,8 +269,21 @@ TYPED-VARIABLE CONFIG PROP:config
    gray16 33 100 0 GRAY-PIX gray16 100 100 128 GRAY-PIX gray16 166 100 255 GRAY-PIX
    [: s" /Im Do" S\" \x00" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 16" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
    [: s" /Im Do" S\" \x00\x00" s" /Width 3 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
+: INDEXED-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \x1b" s" /Width 4 /Height 1 /BitsPerComponent 2 /ColorSpace [/Indexed /DeviceRGB 2 <FF0000 00FF00 0000FF>]" false a IMAGE-DOC a RENDER {: rgb:^ :}
+   rgb 25 100 PIX 255 0 0 RGB= TTRUE rgb 75 100 PIX 0 255 0 RGB= TTRUE rgb 125 100 PIX 0 0 255 RGB= TTRUE rgb 175 100 PIX 0 0 255 RGB= TTRUE
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \x1b" s" /Width 4 /Height 1 /BitsPerComponent 2 /Decode [3 0] /ColorSpace [/Indexed /DeviceGray 3 (\000\100\200\377)]" false a IMAGE-DOC a RENDER {: gray:^ :}
+   gray 25 100 255 GRAY-PIX gray 75 100 128 GRAY-PIX gray 125 100 64 GRAY-PIX gray 175 100 0 GRAY-PIX
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \x00\x01\x02\x03" s" /Width 4 /Height 1 /BitsPerComponent 8 /ColorSpace [/Indexed /DeviceGray 3 9 0 R]" true
+   S\" \x00\x40\x80\xff" s" /Palette true" true a PDF-FIXTURE:IMAGE-MASKED-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: stream:^ :}
+   stream 25 100 0 GRAY-PIX stream 75 100 64 GRAY-PIX stream 125 100 128 GRAY-PIX stream 175 100 255 GRAY-PIX
+   [: s" /Im Do" S\" \x00" s" /Width 1 /Height 1 /BitsPerComponent 1 /ColorSpace [/Indexed /DeviceRGB 1 <FF0000>]"
+      false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" /Im Do" S\" \x00" s" /Width 1 /Height 1 /BitsPerComponent 1 /ColorSpace [/Indexed /DeviceGray 1 <010203>]"
+      false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : IMAGE-CASES ( ^ARENA:arena -- )
-   {: a:^ :} a RGB-IMAGE a PACKED-CASES a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
+   {: a:^ :} a RGB-IMAGE a PACKED-CASES a INDEXED-CASES a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
    17 19 true 3 a PDF-FIXTURE:IMAGE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: repeated:^ :}
    repeated 11 181 PIX 0 0 0 RGB= TTRUE repeated 24 167 PIX 0 0 0 RGB= TTRUE
    [: s" /Im Do" s" " s" /Width 8 /Height 8 /ImageMask true" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ

@@ -3,6 +3,7 @@
 \ and partial colour samples are released when this visit ends.
 require src/lib/pdf.f
 require src/lib/pdf-text.f
+require src/lib/pdf-content.f
 require src/lib/pdf-graphics.f
 require src/lib/arena.f
 require src/lib/allocator.f
@@ -22,6 +23,12 @@ STRUCTURE decoder OPAQUE DERIVE addr
    FIELD height n
    FIELD channels n
    FIELD bits n
+   FIELD palette str
+   FIELD palette-colors n
+   FIELD palette-high n
+   FIELD decode-lo r
+   FIELD decode-hi r
+   FIELD decode-default bool
    FIELD high-byte n
    FIELD half bool
    FIELD inverted bool
@@ -61,6 +68,44 @@ STRUCTURE decoder OPAQUE DERIVE addr
    loop {: inverted:bool :}
    c PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then inverted ;
 : COMPONENT ( r -- n ) 255.0 f* FMATH:FROUND ;
+: PALETTE+ ( str ^VEC:vector<u8> n -- )
+   {: part:str out:^ size:n :}
+   part STR:LEN size out VEC:COUNT - > if PDF:E-SYNTAX throw then part out VEC:APPEND ;
+: LOOKUP-PALETTE ( ^PDF:index str n ^CURSOR:cursor ^ARENA:arena -- str )
+   {: ix:^ raw:str size:n c:^ a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   ix raw c PDF:RESOLVE c PDF:TOKEN {: value:str kind:PDF:token-kind :}
+   kind MATCH PDF:token-kind
+      literal OF ENDOF hex-string OF ENDOF
+      dict-open OF ix raw c PDF:REF-OF [: out size PALETTE+ ;] PDF:STREAM-EACH drop
+         out VEC:COUNT size <> if PDF:E-SYNTAX throw then out VEC:BYTES exit ENDOF
+      eof OF PDF:E-SYNTAX throw ENDOF word OF PDF:E-SYNTAX throw ENDOF
+      name OF PDF:E-SYNTAX throw ENDOF array-open OF PDF:E-SYNTAX throw ENDOF
+      array-close OF PDF:E-SYNTAX throw ENDOF dict-close OF PDF:E-SYNTAX throw ENDOF
+   ;MATCH
+   a PDF-CONTENT:DECODER {: decoder:^ :}
+   kind decoder PDF-CONTENT:DECODE-START value true decoder [: out size PALETTE+ ;] PDF-CONTENT:DECODE-FEED
+   out VEC:COUNT size <> if PDF:E-SYNTAX throw then out VEC:BYTES ;
+: COLORSPACE ( ^PDF:index str n ^decoder ^CURSOR:cursor ^ARENA:arena -- n )
+   {: ix:^ raw:str bits:n d:^ c:^ a:^ :}
+   raw s" /DeviceRGB" PDF:NAME= if 3 exit then raw s" /DeviceGray" PDF:NAME= if 1 exit then
+   raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-STREAM-FORM throw then
+   c PDF:TOKEN drop s" /Indexed" PDF:NAME= 0= bits 8 > or if PDF:E-STREAM-FORM throw then
+   c PDF:VALUE {: base:str :} c PDF:VALUE {: high:str :} c PDF:VALUE {: lookup:str :}
+   c PDF:TOKEN drop s" ]" STR:= 0= c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-SYNTAX throw then
+   ix base c PDF:RESOLVE c PDF:VALUE {: name:str :}
+   name s" /DeviceGray" PDF:NAME= if 1 else name s" /DeviceRGB" PDF:NAME= if 3 else PDF:E-STREAM-FORM throw then then {: colors:n :}
+   ix high c PDF:RESOLVE c PDF:VALUE PDF:UNSIGNED {: hival:n :} hival 255 > if PDF:E-SYNTAX throw then
+   ix lookup hival 1+ colors * c a LOOKUP-PALETTE d DECODER-PALETTE !
+   colors d DECODER-PALETTE-COLORS ! hival d DECODER-PALETTE-HIGH ! 1 ;
+: INDEX-DECODE ( str ^decoder ^CURSOR:cursor -- )
+   {: raw:str d:^ c:^ :}
+   raw STR:LEN 0= if 0.0 1 d DECODER-BITS @ lshift 1- s>f
+   else raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+      c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL
+      c PDF:TOKEN drop s" ]" STR:= 0= c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-SYNTAX throw then
+   then d DECODER-DECODE-HI ! d DECODER-DECODE-LO !
+   d DECODER-DECODE-LO @ 0.0 f= d DECODER-DECODE-HI @ 1 d DECODER-BITS @ lshift 1- s>f f= and d DECODER-DECODE-DEFAULT ! ;
 : MASK-COLOUR ( ^PDF-GRAPHICS:colour ^decoder -- )
    {: c:^ d:^ :}
    c PDF--GRAPHICS-COLOUR:COMPONENTS @ case
@@ -97,12 +142,12 @@ STRUCTURE decoder OPAQUE DERIVE addr
    raw STR:LEN 0= mask and if 1 else raw PDF:UNSIGNED then {: bits:n :}
    mask if bits 1 <> if PDF:E-STREAM-FORM throw then 0
    else bits 1 = bits 2 = or bits 4 = or bits 8 = or bits 16 = or 0= if PDF:E-STREAM-FORM throw then
-      ix dict s" /ColorSpace" c VALUE
-      dup s" /DeviceRGB" PDF:NAME= if drop 3 else s" /DeviceGray" PDF:NAME= if 1 else PDF:E-STREAM-FORM throw then then
+      ix ix dict s" /ColorSpace" c VALUE bits d c a COLORSPACE
    then {: channels:n :}
-   ix dict s" /Decode" c VALUE channels c POLARITY d DECODER-INVERTED !
    w d DECODER-WIDTH ! h d DECODER-HEIGHT ! channels d DECODER-CHANNELS !
    bits d DECODER-BITS ! false d DECODER-HALF !
+   ix dict s" /Decode" c VALUE d DECODER-PALETTE @ STR:LEN 0<> if d c INDEX-DECODE
+   else channels c POLARITY d DECODER-INVERTED ! then
    channels 0= if colour d MASK-COLOUR then
    0 d DECODER-SAMPLE ! 0 d DECODER-X ! 0 d DECODER-Y ! 0 d DECODER-START-X ! 0 d DECODER-START-Y !
    w TILE-PIXELS <= if TILE-PIXELS w / w * else TILE-PIXELS then 4 * d DECODER-TARGET !
@@ -157,8 +202,21 @@ STRUCTURE decoder OPAQUE DERIVE addr
       if d DECODER-RED @ d DECODER-GREEN @ d DECODER-BLUE @ 255 else 0 0 0 0 then
       d sink PIXEL
    loop ;
+: INDEX-SAMPLE ( n ^decoder [ str n n n n -- ] -- )
+   {: raw:n d:^ sink :}
+   d DECODER-DECODE-DEFAULT @ if raw d DECODER-PALETTE-HIGH @ min else
+      raw s>f 1 d DECODER-BITS @ lshift 1- s>f f/ {: t:r :}
+      1.0 t f- d DECODER-DECODE-LO @ f* t d DECODER-DECODE-HI @ f* f+ {: decoded:r :}
+      decoded 0.0 f< if 0 else
+         decoded d DECODER-PALETTE-HIGH @ s>f f> if d DECODER-PALETTE-HIGH @
+         else decoded FMATH:FROUND then
+      then then {: index:n :}
+   d DECODER-PALETTE @ STR:DATA d DECODER-PALETTE-COLORS @ index * + {: p:^ :}
+   d DECODER-PALETTE-COLORS @ 1 = if p c@ dup dup
+   else p c@ p 1+ c@ p 2 + c@ then 255 d sink PIXEL ;
 : SAMPLE ( n ^decoder [ str n n n n -- ] -- )
    {: byte:n d:^ sink :}
+   d DECODER-PALETTE @ STR:LEN 0<> if byte d sink INDEX-SAMPLE exit then
    d DECODER-CHANNELS @ case
       0 of byte d sink MASK-BYTE endof
       1 of byte d DECODER-INVERTED @ if 255 swap - then dup dup 255 d sink PIXEL endof
@@ -173,7 +231,8 @@ STRUCTURE decoder OPAQUE DERIVE addr
    1 bits lshift 1- {: mask:n :}
    d DECODER-WIDTH @ d DECODER-X @ - 8 min d DECODER-CHANNELS @ * d DECODER-SAMPLE @ -
    8 bits / min 0 ?do
-      raw 8 bits i 1+ * - rshift mask and 255 * mask 2 / + mask / d sink SAMPLE
+      raw 8 bits i 1+ * - rshift mask and
+      d DECODER-PALETTE @ STR:LEN 0= if 255 * mask 2 / + mask / then d sink SAMPLE
    loop ;
 : WIDE-SAMPLE ( n ^decoder [ str n n n n -- ] -- )
    {: byte:n d:^ sink :}
@@ -216,7 +275,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
    ix image PDF--TEXT-IMAGE:UNMAKE 2drop 2drop PDF:ENCODED-STREAM {: raw:str filter:str parms:str :}
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
    filter c DCT? if
-      d DECODER-BITS @ 8 <> if PDF:E-STREAM-FORM throw then
+      d DECODER-BITS @ 8 <> d DECODER-PALETTE @ STR:LEN 0<> or if PDF:E-STREAM-FORM throw then
       d DECODER-CHANNELS @ dup 0= if drop PDF:E-STREAM-FORM throw then {: channels:n :}
       raw channels ix parms c COLOR-TRANSFORM [: d DIMENSIONS ;] [: d sink PIECE ;] JPEG:ROWS
    else ix raw filter parms d DECODER-WIDTH @ d DECODER-CHANNELS @ dup 0= if drop 1 then d DECODER-BITS @
@@ -226,7 +285,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
 public
 \ Borrow each top-down tile's BGRA bytes and its x/y origin, width, height
 \ in image samples. Supported: raw/Flate DeviceGray, DeviceRGB at 1, 2, 4, 8 or 16 bits,
-\ and 1-bit image stencils. No full decoded image is kept.
+\ Indexed Gray/RGB palettes and 1-bit image stencils. No full decoded image is kept.
 : TILES ( ^PDF:index PDF-TEXT:image ^PDF-GRAPHICS:colour [ str n n n n -- ] -- )
    {: ix:^ image:PDF-TEXT:image colour:^ sink :} ARENA:NEW {: a:^ :}
    [: ix image colour sink a TILES-IN ;] [: a ARENA:RELEASE ;] finally ;
