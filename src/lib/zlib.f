@@ -146,10 +146,12 @@ FUNCTION: C-BOUND deflateBound ( ^u8 n -- u32 ) ;FUNCTION
 \ code is the report: abandoning an unfinished deflater ends with Z_DATA_ERROR.
 : END-CHECK ( n -- ) Z-OK <> if E-ABI throw then ;
 
-: DEFLATE-OPEN ( n -- ) {: window:n :}
-   STREAM BYTE-VIEW Z-DEFAULT-COMPRESSION Z-DEFLATED window MEM-LEVEL
+: DEFLATER-INIT ( ^zstream n -- ) {: z:^ window:n :}
+   z BYTE-VIEW Z-DEFAULT-COMPRESSION Z-DEFLATED window MEM-LEVEL
    Z-DEFAULT-STRATEGY C-VERSION [type] zstream width>n C-DEFLATE-INIT
    INIT-CHECK ;
+
+: DEFLATE-OPEN ( n -- ) STREAM swap DEFLATER-INIT ;
 
 : INFLATE-OPEN ( ^zstream n -- ) {: z:^ window:n :}
    z BYTE-VIEW window C-VERSION [type] zstream width>n C-INFLATE-INIT
@@ -312,8 +314,37 @@ public
    INFLATE-FRAMED-OPEN {: z:^ :}
    z body [: RUN-BODY ;] [: z INFLATE-CLOSE ;] finally ;
 
-\ Answers the source bytes used, the bytes made and true at the stream's end,
-\ using no byte past it. 0 0 false: libz cannot move without more input or room.
+private
+: OPEN-DEFLATER ( n -- ^zstream ) {: window:n :}
+   HEAP:ALLOCATOR [type] zstream ALLOC:NEW {: z:^ :}
+   [: z window DEFLATER-INIT ;] catch {: code:n :}
+   code 0<> if HEAP:ALLOCATOR z ALLOC:DELETE code throw then z ;
+public
+: DEFLATE-RAW-OPEN ( -- ^zstream ) RAW-WINDOW OPEN-DEFLATER ;
+: DEFLATE-FRAMED-OPEN ( -- ^zstream ) FRAMED-WINDOW OPEN-DEFLATER ;
+\ End may report DATA_ERROR when a live compressor is abandoned after a
+\ failing sink. That is normal cleanup, not a second error or leaked state.
+: DEFLATE-CLOSE ( ^zstream -- ) {: z:^ :}
+   z BYTE-VIEW C-DEFLATE-END {: code:n :}
+   HEAP:ALLOCATOR z ALLOC:DELETE
+   code Z-DATA-ERROR <> if code END-CHECK then ;
+: WITH-DEFLATE-RAW ( R [ R &^zstream -- S ] -- S ) {: body :}
+   DEFLATE-RAW-OPEN {: z:^ :}
+   z body [: RUN-BODY ;] [: z DEFLATE-CLOSE ;] finally ;
+: WITH-DEFLATE-FRAMED ( R [ R &^zstream -- S ] -- S ) {: body :}
+   DEFLATE-FRAMED-OPEN {: z:^ :}
+   z body [: RUN-BODY ;] [: z DEFLATE-CLOSE ;] finally ;
+\ Incremental compression into caller-owned output, the same framing and
+\ lifetime as the inflater. Pass finish only for the last input, repeating
+\ with its unused suffix or empty input until done. No source is retained.
+: DEFLATE-STEP ( ^zstream str SPAN:span<u8> bool -- n n bool )
+   {: z:^ src:str dst:SPAN:span<u8> finish:bool :}
+   src SPAN-CHECK dst SPAN:$ {: out:str :} out SPAN-CHECK
+   z src out AIM
+   z BYTE-VIEW finish if Z-FINISH else Z-NO-FLUSH then C-DEFLATE {: status:n :}
+   status Z-STREAM-END = status STALLED? or 0= if status FAIL then
+   src STR:LEN z AVAIL-IN@ - out STR:LEN z AVAIL-OUT@ - status Z-STREAM-END = ;
+\ Answers bytes used/made and true at the stream end; 0 0 false means stalled.
 : INFLATE-STEP ( ^zstream str SPAN:span<u8> -- n n bool )
    SPAN:$ {: z:^ src:str dst:str :}
    src SPAN-CHECK dst SPAN-CHECK

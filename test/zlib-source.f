@@ -408,6 +408,34 @@ TYPED-VARIABLE STEP-DONE bool
    [: STEP-IDLE ;] ZLIB:WITH-INFLATE-RAW {: used:n made:n done:bool :}
    used 0 T= made 0 T= done TFALSE ;
 
+: OUT-STEP ( ^ZLIB:zstream str ^VEC:vector<u8> n bool -- n bool ) {: z:^ in:str out:^ room:n finish:bool :}
+   z in STEP-OUT room SPAN:MAKE finish ZLIB:DEFLATE-STEP {: used:n made:n done:bool :}
+   STEP-OUT made >str out VEC:APPEND
+   finish 0= if done TFALSE then
+   used made + 0<> done or TTRUE used done ;
+: COMPRESS ( ^ZLIB:zstream str ^VEC:vector<u8> n n -- ) {: z:^ plain:str out:^ feed:n room:n :}
+   0 begin dup plain STR:LEN < while {: at:n :}
+      plain at plain STR:LEN at - feed min STR:SLICE {: input:str :}
+      z input out room false OUT-STEP drop at +
+   repeat drop
+   begin z NOTHING$ out room true OUT-STEP nip until ;
+: ROUND-STREAM ( str n n -- ) {: plain:str feed:n room:n :}
+   FRESH {: packed:^ :} FRESH {: back:^ :}
+   [: [: plain packed feed room COMPRESS ;] ZLIB:WITH-DEFLATE-FRAMED
+      packed VEC:BYTES back plain STR:LEN ZLIB:INFLATE-FRAMED
+      back VEC:BYTES plain T$= ;]
+   [: packed VEC:DELETE back VEC:DELETE ;] finally ;
+: ABANDON ( ^ZLIB:zstream -- ) {: z:^ :}
+   z HELLO$ STEP-OUT STEP-ROOM SPAN:MAKE false ZLIB:DEFLATE-STEP drop 2drop
+   -9522 throw ;
+: STREAMS ( -- )
+   s" streamed deflation across independent input/output boundaries" T-LABEL
+   STEP-PLAIN STEP-BYTES $400 FILL
+   STEP-PLAIN STEP-BYTES >str {: plain:str :}
+   13 1 do plain i i ROUND-STREAM loop
+   NOTHING$ 1 1 ROUND-STREAM
+   [: [: ABANDON ;] ZLIB:WITH-DEFLATE-FRAMED ;] ZLIB:E-DATA TTHROWSQ
+   plain 7 13 ROUND-STREAM ;
 PTR-VARIABLE PLAIN
 
 : PLAIN$ ( -- str ) PLAIN @ PAYLOAD-BYTES >str ;
@@ -449,7 +477,7 @@ public
    T-RESET
    CRC-CASES LITERAL-CASES STREAM-FAILURES TRUNCATION
    KEEPS SPAN-REJECTIONS
-   SMALL-DEFLATE FRAMED-CASES STEP-CASES LARGE
+   SMALL-DEFLATE FRAMED-CASES STEP-CASES STREAMS LARGE
    T-REPORT
    s" zlib-source: ok" type cr ;
 ;package
