@@ -1595,6 +1595,8 @@ EXPORT PDF-FONT:FONT-WRITE
    {: raw:str g:^ m:PDF-GRAPHICS:matrix f:^ text:^ want:n :}
    g PDF--TEXT-TEXT--STATE:FONT @ want <> if PDF:E-SYNTAX throw then
    raw g f text PDF-FONT:SHOW+ dup want 0= if 5.0 else 7.5 then NEAR? 0= if PDF:E-SYNTAX throw then ;
+\ Pages that share one Resources add nothing to the owner; a page's own Font
+\ dictionary adds the map of its names.
 : SHARED-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena ^^PDF-FONT:fonts ^n ^VEC:vector<u8> bool -- )
    {: ix:^ p:^ owner:^ cache:^ mark:^ text:^ varied:bool :}
    cache @ NULL-PTR = if ix p owner PDF-FONT:OPEN cache ! then
@@ -1602,9 +1604,9 @@ EXPORT PDF-FONT:FONT-WRITE
    varied if p PDF-PAGE:ORDINAL @ 1- 1 and else 0 then {: want:n :}
    ix p [: f PDF-FONT:RESOLVE ;] [: f text want SHARED-SHOW ;] PDF-TEXT:TEXT-EACH
    text VEC:BYTES s" A" STR:= 0= if PDF:E-SYNTAX throw then
-   varied if 2 else 1 then {: warm:n :}
-   p PDF-PAGE:ORDINAL @ warm = if owner ARENA:MARK mark ! then
-   p PDF-PAGE:ORDINAL @ warm > if owner ARENA:MARK mark @ <> if PDF:E-SYNTAX throw then then ;
+   varied if exit then
+   p PDF-PAGE:ORDINAL @ 1 = if owner ARENA:MARK mark !
+   else owner ARENA:MARK mark @ <> if PDF:E-SYNTAX throw then then ;
 : SHARED-FONTS ( n bool ^ARENA:arena ^ARENA:arena -- bool )
    {: pages:n varied:bool a:^ owner:^ :}
    pages varied a PDF-FIXTURE:SHARED-FONT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}

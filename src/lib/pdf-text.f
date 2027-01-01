@@ -1,6 +1,13 @@
 \ Page-local PDF text interpreter. Fonts are resolved by the caller; the
 \ glyph sink supplies the actual horizontal advance, including character
 \ and word spacing but before horizontal scaling. No display list is kept.
+\ A resource dictionary is read once, when a name in it is first asked for. An
+\ owner keeps the rows of every dictionary read, a name and its value in turn,
+\ and for each a map from decoded names to the rows of their values. Its places
+\ find the map: a Resources' place with /Font, /XObject or /ExtGState, or the
+\ dictionary's own place with no text, so two Resources naming one dictionary
+\ share its map. A map holds -2 for a name given twice, and the empty text when
+\ that or a misspelled name was met.
 require src/lib/pdf-content.f
 require src/lib/pdf-graphics.f
 require src/lib/pdf.f
@@ -9,6 +16,9 @@ require src/lib/arena.f
 require src/lib/allocator.f
 require src/lib/vector.f
 require src/lib/string.f
+require src/lib/map.f
+require src/lib/map-core.f
+require src/lib/le.f
 require src/lib/fmath.f
 require src/lib/task.f
 
@@ -54,8 +64,6 @@ STRUCTURE box DERIVE addr
    FIELD y1 r
 ;STRUCTURE
 STRUCTURE xobject OPAQUE DERIVE addr
-   FIELD scope str
-   FIELD name str
    FIELD ref PDF:reference
    FIELD resources str
    FIELD transform PDF-GRAPHICS:matrix
@@ -76,8 +84,6 @@ STRUCTURE streaming OPAQUE DERIVE addr
    FIELD phase r
 ;STRUCTURE
 STRUCTURE ext-state OPAQUE DERIVE addr
-   FIELD scope str
-   FIELD name str
    FIELD changed n
    FIELD width r
    FIELD cap n
@@ -94,16 +100,25 @@ STRUCTURE saved-state DERIVE addr
    FIELD graphics text-state
    FIELD dash-arena ^ARENA:arena
 ;STRUCTURE
+\ A page's resource dictionaries; what an entry opens as is at its value's row.
+STRUCTURE scopes DERIVE addr
+   FIELD places ^n
+   FIELD maps ^VEC:vector<^n>
+   FIELD rows ^VEC:vector<str>
+   FIELD objects ^VEC:vector<^xobject>
+   FIELD ext-states ^VEC:vector<^ext-state>
+;STRUCTURE
 STRUCTURE page-state DERIVE addr
    FIELD owner ^ARENA:arena
-   FIELD objects ^VEC:vector<^xobject>
+   FIELD scopes ^scopes
+   FIELD object-names ^n
+   FIELD ext-names ^n
    FIELD index ^PDF:index
    FIELD resources str
    FIELD ancestors ^VEC:vector<PDF:reference>
    FIELD cursor ^CURSOR:cursor
    FIELD dict-cursor ^CURSOR:cursor
    FIELD name-bytes ^VEC:vector<u8>
-   FIELD ext-states ^VEC:vector<^ext-state>
    FIELD graphics text-state
    FIELD text-matrix PDF-GRAPHICS:matrix
    FIELD line-matrix PDF-GRAPHICS:matrix
@@ -180,15 +195,127 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    s DASH-VALUES {: values:^ :}
    n 2 - 1 ?do i 16383 and 16383 = if TASK:PAUSE then o i NUM values VEC:PUSH ! loop
    values o n 1- NUM s DASH-SET ;
-: NEW ( ^PDF:index str ^VEC:vector<PDF:reference> ^VEC:vector<^xobject> ^ARENA:arena ^ARENA:arena -- ^page-state )
-   {: ix:^ resources:str ancestors:^ objects:^ owner:^ a:^ :}
+
+\ The address of the value a direct or indirect text names, 0 for no text;
+\ the cursor is left at that value.
+: PLACE ( ^PDF:index str ^CURSOR:cursor -- n )
+   {: ix:^ raw:str c:^ :}
+   raw STR:LEN 0= if 0 exit then
+   ix raw c PDF:RESOLVE
+   c c CURSOR:POSITION 0 CURSOR:SLICE STR:DATA PTR>N ;
+: PLACE-KEY ( n str ^VEC:vector<u8> -- str )
+   {: at:n text:str buf:^ :}
+   buf CELL text STR:LEN + VEC:RESIZE-N
+   at buf 0 VEC:AT LE:U64!
+   text STR:DATA buf CELL VEC:AT text STR:LEN BYTE-COPY
+   buf VEC:BYTES ;
+\ What a place keeps, or -1.
+: FIND ( n str ^n ^VEC:vector<u8> -- n )
+   {: at:n text:str places:^ buf:^ :}
+   places NULL-PTR = if -1 exit then
+   places at text buf PLACE-KEY MAP:GET MATCH option
+      none OF -1 ENDOF
+      some OF ENDOF
+   ;MATCH ;
+: COPIED ( str ^ALLOC:allocator -- str )
+   {: s:str al:^ :}
+   al s STR:LEN ALLOC:BYTES {: p:^ len:n :}
+   s STR:DATA p len BYTE-COPY p len >str ;
+: KEEP ( n n str ^^n ^VEC:vector<u8> ^ALLOC:allocator -- )
+   {: value:n at:n text:str places:^ buf:^ al:^ :}
+   places al MAP:ROOM
+   value places @ at text buf PLACE-KEY al COPIED MAP:SET ;
+: DECODED ( str ^VEC:vector<u8> -- str )
+   {: raw:str buf:^ :}
+   raw 35 STR:COUNT-CHAR 0= if raw exit then
+   buf 0 VEC:RESIZE-N raw buf PDF:NAME+ buf VEC:BYTES ;
+: HEX-AT? ( str n -- bool )
+   {: s:str at:n :}
+   at s STR:LEN >= if false exit then
+   s STR:DATA at + c@ {: ch:n :}
+   ch 48 >= ch 57 <= and ch 32 or 97 >= ch 32 or 102 <= and or ;
+: SPELLED? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ 35 = if
+         s i 1+ HEX-AT? s i 2 + HEX-AT? and 0= if
+            false unloop exit
+         then
+      then
+   loop true ;
+\ A name's key, which borrows a spelling without escapes; empty when misspelled.
+: KEY-TEXT ( str ^VEC:vector<u8> ^ALLOC:allocator -- str )
+   {: raw:str buf:^ al:^ :}
+   raw 35 STR:COUNT-CHAR 0= if raw exit then
+   raw SPELLED? if raw buf DECODED al COPIED else s" " then ;
+: ENTER ( n ^n ^VEC:vector<str> ^VEC:vector<u8> -- )
+   {: at:n map:^ rows:^ buf:^ :}
+   rows at VEC:AT @ buf rows VEC:ALLOCATOR KEY-TEXT {: key:str :}
+   key STR:LEN 0<> if
+      map MAP:COUNT@ COUNT>N {: before:n :}
+      at 1+ map key MAP:SET
+      map MAP:COUNT@ COUNT>N before <> if exit then
+      -2 map key MAP:SET
+   then
+   0 map s" " MAP:SET ;
+: PAIR+ ( str str ^VEC:vector<str> -- )
+   {: name:str value:str rows:^ :}
+   name rows VEC:PUSH ! value rows VEC:PUSH ! ;
+: FILL ( n ^VEC:vector<str> ^VEC:vector<u8> -- ^n )
+   {: from:n rows:^ buf:^ :}
+   rows VEC:ALLOCATOR rows VEC:COUNT from - 2 + >COUNT MAP:IN {: map:^ :}
+   rows VEC:COUNT from ?do i 16383 and 16382 = if TASK:PAUSE then i map rows buf ENTER 2 +loop map ;
+\ The map of the dictionary at the cursor. Its syntax is read before anything
+\ is made, so a throw leaves no row.
+: READ ( ^CURSOR:cursor ^VEC:vector<str> ^VEC:vector<u8> -- ^n )
+   {: c:^ rows:^ buf:^ :}
+   rows VEC:COUNT {: from:n :}
+   [: c [: rows PAIR+ ;] PDF:DICT-EACH ;] catch {: code:n :}
+   code 0<> if rows from VEC:RESIZE-N code throw then
+   from rows buf FILL ;
+: READ-MAP ( str ^CURSOR:cursor ^VEC:vector<^n> ^VEC:vector<str> ^VEC:vector<u8> -- n )
+   {: dict:str c:^ maps:^ rows:^ buf:^ :}
+   dict STR:LEN 0= if rows VEC:COUNT rows buf FILL
+   else c rows buf READ then
+   maps VEC:PUSH ! maps VEC:COUNT 1- ;
+\ The map of one kind of resource in a Resources dictionary.
+: SCOPE ( ^PDF:index str str ^CURSOR:cursor ^^n ^VEC:vector<^n> ^VEC:vector<str> ^VEC:vector<u8> -- ^n )
+   {: ix:^ raw:str kind:str c:^ places:^ maps:^ rows:^ buf:^ :}
+   ix raw c PLACE {: at:n :}
+   at kind places @ buf FIND {: known:n :}
+   known 0 >= if maps known VEC:AT @ exit then
+   ix raw kind c PDF:MEMBER {: dict:str :}
+   ix dict c PLACE {: place:n :} rows VEC:ALLOCATOR {: al:^ :}
+   place s" " places @ buf FIND dup 0< if drop
+      dict c maps rows buf READ-MAP
+      dup place s" " places buf al KEEP
+   then {: id:n :}
+   id at kind places buf al KEEP
+   maps id VEC:AT @ ;
+\ The row of a name's value, or -1.
+: NAMED ( str ^n ^VEC:vector<u8> -- n )
+   {: name:str map:^ buf:^ :}
+   map name buf DECODED MAP:GET MATCH option
+      none OF -1 ENDOF
+      some OF dup -2 = if PDF:E-SYNTAX throw then ENDOF
+   ;MATCH ;
+: SCOPES-NEW ( ^ARENA:arena -- ^scopes )
+   ARENA:ALLOCATOR {: al:^ :}
+   al [type] scopes ALLOC:NEW {: k:^ :}
+   NULL-PTR k SCOPES-PLACES !
+   al 0 [type] ^n VEC:NEW k SCOPES-MAPS !
+   al 0 [type] str VEC:NEW k SCOPES-ROWS !
+   al 0 [type] ^xobject VEC:NEW k SCOPES-OBJECTS !
+   al 0 [type] ^ext-state VEC:NEW k SCOPES-EXT-STATES ! k ;
+: NEW ( ^PDF:index str ^VEC:vector<PDF:reference> ^scopes ^ARENA:arena ^ARENA:arena -- ^page-state )
+   {: ix:^ resources:str ancestors:^ scopes:^ owner:^ a:^ :}
    a [type] page-state width>n [: DISPOSE-STATE ;] ARENA:ALLOC-DISPOSE drop >PAGE-STATE {: s:^ :}
    ix s PAGE-STATE-INDEX ! resources s PAGE-STATE-RESOURCES ! ancestors s PAGE-STATE-ANCESTORS !
-   objects s PAGE-STATE-OBJECTS ! owner s PAGE-STATE-OWNER !
+   scopes s PAGE-STATE-SCOPES ! NULL-PTR s PAGE-STATE-OBJECT-NAMES ! NULL-PTR s PAGE-STATE-EXT-NAMES !
+   owner s PAGE-STATE-OWNER !
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW s PAGE-STATE-CURSOR !
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW s PAGE-STATE-DICT-CURSOR !
    a ARENA:ALLOCATOR VEC:NEW-BYTES s PAGE-STATE-NAME-BYTES !
-   a ARENA:ALLOCATOR 0 [type] ^ext-state VEC:NEW s PAGE-STATE-EXT-STATES !
    PDF-GRAPHICS:IDENTITY PDF-GRAPHICS:DEFAULT -1 0.0 0.0 0.0 1.0 0.0 0.0 0 true false PDF--TEXT-TEXT--STATE:MAKE s PAGE-STATE-GRAPHICS !
    PDF-GRAPHICS:IDENTITY s PAGE-STATE-TEXT-MATRIX ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-LINE-MATRIX !
    a ARENA:ALLOCATOR 0 [type] saved-state VEC:NEW s PAGE-STATE-STACK !
@@ -328,26 +455,38 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    if value s" /Default" PDF:NAME= EXT-DEFAULT exit then
    key s" /SM" PDF:NAME= if value PDF:REAL dup 0.0 f< swap 1.0 f> or 0= EXT-DEFAULT exit then
    PDF:E-STREAM-FORM throw ;
-: NAME-KEY ( str ^page-state -- str )
-   {: raw:str s:^ :} raw 35 STR:COUNT-CHAR 0= if raw exit then
-   s PAGE-STATE-NAME-BYTES @ {: bytes:^ :} bytes 0 VEC:RESIZE-N raw bytes PDF:NAME+ bytes VEC:BYTES ;
+: FIND-ROW ( str str ^^n ^page-state -- n )
+   {: name:str kind:str slot:^ s:^ :}
+   s PAGE-STATE-NAME-BYTES @ {: buf:^ :}
+   slot @ NULL-PTR = if
+      s PAGE-STATE-SCOPES @ {: k:^ :}
+      s PAGE-STATE-INDEX @ s PAGE-STATE-RESOURCES @ kind s PAGE-STATE-CURSOR @
+      k SCOPES-PLACES k SCOPES-MAPS @ k SCOPES-ROWS @ buf SCOPE slot !
+   then
+   name slot @ buf NAMED
+   dup 0< if PDF:E-REFERENCE throw then ;
+\ Its entry for a row, NULL-PTR until one is stored there.
+: ROW-SLOT ( ^VEC:vector<^t> n ^page-state -- ^^t )
+   {: v:^ row:n s:^ :}
+   row v VEC:COUNT >= if
+      v s PAGE-STATE-SCOPES @ SCOPES-ROWS @ VEC:COUNT VEC:RESIZE-N
+   then
+   v row VEC:AT ;
+: ROW-TEXT ( n ^page-state -- str )
+   PAGE-STATE-SCOPES @ SCOPES-ROWS @ swap VEC:AT @ ;
 : EXT-CACHE ( str ^page-state -- ^ext-state )
-   {: name:str s:^ :} s PAGE-STATE-EXT-STATES @ {: known:^ :}
-   s PAGE-STATE-RESOURCES @ {: scope:str :}
-   known VEC:COUNT 0 ?do known i VEC:AT @ {: old:^ :}
-      old EXT-STATE-SCOPE @ scope STR:= old EXT-STATE-NAME @ name STR:= and if old unloop exit then loop
-   scope s" /ExtGState" s GET s RESOLVED {: states:str :}
-   states STR:LEN 0= if PDF:E-REFERENCE throw then states name s GET s RESOLVED {: raw:str :}
-   raw STR:LEN 0= if PDF:E-REFERENCE throw then
-   s PAGE-STATE-OWNER @ {: owner:^ :}
-   owner ARENA:ALLOCATOR [type] ext-state ALLOC:NEW {: ext:^ :}
-   scope ext EXT-STATE-SCOPE ! name owner ARENA:COPY ext EXT-STATE-NAME !
+   {: name:str s:^ :}
+   name s" /ExtGState" s PAGE-STATE-EXT-NAMES s FIND-ROW {: at:n :}
+   s PAGE-STATE-SCOPES @ SCOPES-EXT-STATES @ at s ROW-SLOT {: slot:^ :}
+   slot @ dup NULL-PTR <> if exit then drop
+   at s ROW-TEXT s RESOLVED {: raw:str :}
+   s PAGE-STATE-OWNER @ ARENA:ALLOCATOR [type] ext-state ALLOC:NEW {: ext:^ :}
    raw s PAGE-STATE-DICT-CURSOR @ CURSOR:INIT
    s PAGE-STATE-DICT-CURSOR @ [: raw ext s EXT-MEMBER ;] PDF:DICT-EACH
-   ext known VEC:PUSH ! ext ;
+   ext slot ! ext ;
 : EXT-APPLY ( ^PDF-CONTENT:operands ^page-state -- )
    {: o:^ s:^ :} 0 TASK:HALT-UNWIND o 1 COUNT= o 0 PDF-CONTENT:OPERAND {: name:str kind:PDF:token-kind :}
-   kind KIND 2 <> if PDF:E-SYNTAX throw then name s NAME-KEY s EXT-CACHE {: ext:^ :}
+   kind KIND 2 <> if PDF:E-SYNTAX throw then name s EXT-CACHE {: ext:^ :}
    s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :} ext EXT-STATE-CHANGED @ {: changed:n :}
    changed 1 and 0<> if ext EXT-STATE-WIDTH @ paint PDF--GRAPHICS-STYLE:WIDTH ! then
    changed 2 and 0<> if ext EXT-STATE-CAP @ paint PDF--GRAPHICS-STYLE:CAP ! then
@@ -358,14 +497,26 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    changed 64 and 0<> if ext EXT-STATE-STROKE-ALPHA @ paint PDF--GRAPHICS-STYLE:STROKE-ALPHA ! then
    changed 128 and 0<> if ext EXT-STATE-FILL-ALPHA @ paint PDF--GRAPHICS-STYLE:FILL-ALPHA ! then
    changed 256 and 0<> if s DROP-DASH ext EXT-STATE-DASH @ paint PDF--GRAPHICS-STYLE:DASH ! ext EXT-STATE-PHASE @ paint PDF--GRAPHICS-STYLE:PHASE ! then ;
-: CHECK-SCOPE ( str ^page-state -- )
-   {: scope:str s:^ :}
-   scope s" /ExtGState" s GET STR:LEN 0<> s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:EXT-STATES !
-   scope s" /ColorSpace" s GET s RESOLVED {: colors:str :}
+: CHECK-COLORS ( str ^page-state -- )
+   {: resources:str s:^ :}
+   resources s" /ColorSpace" s GET s RESOLVED {: colors:str :}
    colors STR:LEN 0= colors s" null" STR:= or if exit then
    colors s" /DefaultGray" s" /DeviceGray" s DEFAULT-COLOR
    colors s" /DefaultRGB" s" /DeviceRGB" s DEFAULT-COLOR
    colors s" /DefaultCMYK" s" /DeviceCMYK" s DEFAULT-COLOR ;
+\ Whether Resources passing the color check hold graphics states, kept as 1 or
+\ 0 at the key of their place with /, which is no kind of resource.
+: EXT-STATES? ( str ^page-state -- bool )
+   {: resources:str s:^ :}
+   s PAGE-STATE-SCOPES @ SCOPES-PLACES {: places:^ :} s PAGE-STATE-NAME-BYTES @ {: buf:^ :}
+   s PAGE-STATE-INDEX @ resources s PAGE-STATE-CURSOR @ PLACE {: at:n :}
+   at s" /" places @ buf FIND dup 0 >= if 1 = exit then drop
+   resources s" /ExtGState" s GET STR:LEN 0<> {: held:bool :}
+   resources s CHECK-COLORS
+   held if 1 else 0 then at s" /" places buf s PAGE-STATE-OWNER @ ARENA:ALLOCATOR KEEP held ;
+: CHECK-SCOPE ( str ^page-state -- )
+   {: resources:str s:^ :}
+   resources s EXT-STATES? s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:EXT-STATES ! ;
 : CHECK-PAGE ( ^PDF:page ^page-state -- )
    {: p:^ s:^ :}
    s PAGE-STATE-INDEX @ {: ix:^ :} s PAGE-STATE-CURSOR @ {: c:^ :}
@@ -415,47 +566,43 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    raw s" /ImageMask" s GET s IMAGE-MASK? {: mask:bool :}
    ref dictionary w h mask PDF--TEXT-IMAGE:MAKE ;
 : OBJECT-CACHE ( str ^page-state -- ^xobject )
-   {: name:str s:^ :} s PAGE-STATE-OBJECTS @ {: objects:^ :}
-   s PAGE-STATE-RESOURCES @ {: scope:str :}
-   objects VEC:COUNT 0 ?do
-      objects i VEC:AT @ {: old:^ :}
-      old XOBJECT-SCOPE @ scope STR:= old XOBJECT-NAME @ name STR:= and if old unloop exit then
-   loop
-   scope s" /XObject" s GET name s GET {: raw:str :}
-   raw STR:LEN 0= if PDF:E-REFERENCE throw then
+   {: name:str s:^ :}
+   name s" /XObject" s PAGE-STATE-OBJECT-NAMES s FIND-ROW {: at:n :}
+   s PAGE-STATE-SCOPES @ SCOPES-OBJECTS @ at s ROW-SLOT {: slot:^ :}
+   slot @ dup NULL-PTR <> if exit then drop
+   at s ROW-TEXT {: raw:str :}
    s PAGE-STATE-STRICT-PAINT @ if raw s" /OC" s REFUSE-MEMBER raw s" /Group" s REFUSE-MEMBER then
    raw s" /Subtype" s GET s RESOLVED {: kind:str :}
    raw s PAGE-STATE-CURSOR @ PDF:REF-OF {: ref:PDF:reference :}
-   s PAGE-STATE-OWNER @ {: a:^ :}
-   a ARENA:ALLOCATOR [type] xobject ALLOC:NEW {: row:^ :}
-   scope row XOBJECT-SCOPE ! name a ARENA:COPY row XOBJECT-NAME !
+   s PAGE-STATE-OWNER @ ARENA:ALLOCATOR [type] xobject ALLOC:NEW {: row:^ :}
    ref row XOBJECT-REF !
    kind s" /Image" PDF:NAME= if
       raw ref s IMAGE-OF row XOBJECT-IMAGE ! true row XOBJECT-IS-IMAGE !
    else
       kind s" /Form" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
       raw s" /BBox" s GET s BBOX row XOBJECT-BOUNDS !
-      raw s" /Resources" s GET dup STR:LEN 0= if drop scope then row XOBJECT-RESOURCES !
+      raw s" /Resources" s GET row XOBJECT-RESOURCES !
       raw s" /Matrix" s GET s FORM-MATRIX row XOBJECT-TRANSFORM !
       false row XOBJECT-IS-IMAGE !
    then
-   row objects VEC:PUSH ! row ;
+   row slot ! row ;
 : OBJECT-SPEC ( ^PDF-CONTENT:operands ^page-state -- ^xobject )
    {: o:^ s:^ :} 0 TASK:HALT-UNWIND
    o 1 COUNT= s PAGE-STATE-INSIDE @ if PDF:E-SYNTAX throw then
    o 0 PDF-CONTENT:OPERAND {: name:str kind:PDF:token-kind :}
-   kind KIND 2 <> if PDF:E-SYNTAX throw then name s NAME-KEY s OBJECT-CACHE ;
+   kind KIND 2 <> if PDF:E-SYNTAX throw then name s OBJECT-CACHE ;
+\ A Form with no Resources of its own takes those of the state it is drawn in.
 : FORM-SPEC ( ^xobject ^page-state -- PDF:reference str PDF-GRAPHICS:matrix box )
    {: row:^ s:^ :} row XOBJECT-REF @ {: ref:PDF:reference :}
    s PAGE-STATE-ANCESTORS @ {: path:^ :}
    path VEC:COUNT 0 ?do path i VEC:AT @ ref REF= if PDF:E-REFERENCE throw then loop
-   ref row XOBJECT-RESOURCES @ row XOBJECT-TRANSFORM @ row XOBJECT-BOUNDS @ ;
+   row XOBJECT-RESOURCES @ dup STR:LEN 0= if drop s PAGE-STATE-RESOURCES @ then {: resources:str :}
+   ref resources row XOBJECT-TRANSFORM @ row XOBJECT-BOUNDS @ ;
 : FORM-START ( ^page-state str PDF-GRAPHICS:matrix box [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] ^ARENA:arena -- ^page-state PDF-GRAPHICS:matrix )
    {: parent:^ resources:str transform:PDF-GRAPHICS:matrix bounds:box paint a:^ :}
    parent PAGE-STATE-INDEX @ {: ix:^ :}
-   ix resources parent PAGE-STATE-ANCESTORS @ parent PAGE-STATE-OBJECTS @ parent PAGE-STATE-OWNER @ a NEW {: s:^ :}
+   ix resources parent PAGE-STATE-ANCESTORS @ parent PAGE-STATE-SCOPES @ parent PAGE-STATE-OWNER @ a NEW {: s:^ :}
    parent PAGE-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
-   parent PAGE-STATE-EXT-STATES @ s PAGE-STATE-EXT-STATES !
    parent PAGE-STATE-STRICT-PAINT @ s PAGE-STATE-STRICT-PAINT !
    s PAGE-STATE-STRICT-PAINT @ if resources s CHECK-SCOPE then
    s PAGE-STATE-GRAPHICS {: g:^ :}
@@ -532,8 +679,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
 : CHECKED-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] ^ARENA:arena -- )
    {: ix:^ p:^ resolve sink paint images check a:^ :}
    a ARENA:ALLOCATOR 0 [type] PDF:reference VEC:NEW {: path:^ :}
-   a ARENA:ALLOCATOR 0 [type] ^xobject VEC:NEW {: objects:^ :}
-   ix p PDF-PAGE:RESOURCES @ path objects a a NEW {: s:^ :}
+   ix p PDF-PAGE:RESOURCES @ path a SCOPES-NEW a a NEW {: s:^ :}
    ix p [: s resolve sink paint images check OP ;] PDF-CONTENT:OPERATORS-EACH s CHECK-END ;
 : PAGE-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] ^ARENA:arena -- )
    {: ix:^ p:^ resolve sink paint images a:^ :}
@@ -690,8 +836,7 @@ private
 : STREAMED-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] bool ^ARENA:arena -- )
    {: ix:^ p:^ resolve sink paint images check strict:bool a:^ :}
    a ARENA:ALLOCATOR 0 [type] PDF:reference VEC:NEW {: path:^ :}
-   a ARENA:ALLOCATOR 0 [type] ^xobject VEC:NEW {: objects:^ :}
-   ix p PDF-PAGE:RESOURCES @ path objects a a NEW {: s:^ :} s a STREAM-INIT
+   ix p PDF-PAGE:RESOURCES @ path a SCOPES-NEW a a NEW {: s:^ :} s a STREAM-INIT
    strict s PAGE-STATE-STRICT-PAINT ! strict if p s CHECK-PAGE then
    ix p [: s resolve sink paint images check STREAMED-OP ;] PDF-CONTENT:OPERATORS-STREAMED s CHECK-END ;
 public

@@ -639,6 +639,23 @@ public
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
    size 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size " v +$ size v NUMBER+ S\"  /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+\ Two Forms of one content, each with the dictionary entries given; object 8
+\ is Helvetica, 9 Courier, 10 and 11 the Forms and 14 the text given last.
+: SCOPES-DOCUMENT ( str str str str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str resources:str child:str first:str second:str shared:str a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ARENA:ALLOCATOR 15 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ s" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources " v +$
+   resources v +$ S\"  /Contents 4 0 R >>\nendobj\n" v +$
+   s" " 5 0 v offsets a CONTENT+ body 4 0 v offsets a CONTENT+
+   8 v offsets OBJ+ S\" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n" v +$
+   9 v offsets OBJ+ S\" << /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n" v +$
+   first child 10 0 v offsets a FORM+ second child 11 0 v offsets a FORM+
+   14 v offsets OBJ+ shared v +$ S\" \nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   15 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 15 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 \ A single image appears directly and through a nested form alias.
 \ Width is indirect; the stream contains real sample bytes.
 public

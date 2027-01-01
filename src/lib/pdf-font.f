@@ -30,6 +30,11 @@ require src/lib/task.f
 
 package PDF-FONT
 private
+EXPORT PDF-TEXT:PLACE
+EXPORT PDF-TEXT:FIND
+EXPORT PDF-TEXT:KEEP
+EXPORT PDF-TEXT:SCOPE
+EXPORT PDF-TEXT:NAMED
 STRUCTURE width-range OPAQUE DERIVE addr
    FIELD low n
    FIELD high n
@@ -45,11 +50,6 @@ STRUCTURE standard-face DERIVE addr
    FIELD widths ^VEC:vector<r>
    FIELD ansi-widths ^VEC:vector<r>
    FIELD mac-widths ^VEC:vector<r>
-;STRUCTURE
-STRUCTURE binding OPAQUE DERIVE addr
-   FIELD name str
-   FIELD value str
-   FIELD face n
 ;STRUCTURE
 STRUCTURE difference DERIVE addr
    FIELD name str
@@ -101,8 +101,12 @@ STRUCTURE fonts OPAQUE DERIVE addr
    FIELD faces ^VEC:vector<^face>
    FIELD standard ^VEC:vector<standard-face>
    FIELD resources str
-   FIELD dictionary str
-   FIELD bindings ^VEC:vector<binding>
+   FIELD names ^n
+   FIELD row n
+   FIELD places ^n
+   FIELD maps ^VEC:vector<^n>
+   FIELD rows ^VEC:vector<str>
+   FIELD bound ^VEC:vector<n>
    FIELD face-map ^n
    FIELD cursor ^CURSOR:cursor
    FIELD glyph ^VEC:vector<u8>
@@ -125,37 +129,22 @@ private
 \ LOOK answers a member as written, for a stream's reference; VALUE answers
 \ what it stands for.
 : VALUE ( str str ^fonts -- str ) {: f:^ :} f LOOK f RESOLVED ;
-: FONT-KEY ( str ^VEC:vector<u8> -- str )
-   {: raw:str scratch:^ :} raw 35 STR:COUNT-CHAR 0= if raw exit then
-   scratch 0 VEC:RESIZE-N raw scratch PDF:NAME+ scratch VEC:BYTES ;
-: ADD ( str str ^VEC:vector<binding> ^VEC:vector<u8> -- )
-   {: name:str value:str bindings:^ scratch:^ :} name scratch FONT-KEY {: key:str :}
-   bindings VEC:COUNT 0 ?do i 16383 and 16383 = if TASK:PAUSE then bindings i VEC:AT BINDING-NAME @ key PDF:NAME= if PDF:E-SYNTAX throw then loop
-   name value -1 BINDING-MAKE bindings VEC:PUSH ! ;
 : MAP-ID ( ^n str -- n )
    {: map:^ key:str :}
    map NULL-PTR = if -1 exit then
    map key MAP:GET MATCH option none OF -1 ENDOF some OF ENDOF ;MATCH ;
 : SAME-SOURCE? ( str str -- bool )
    {: a:str b:str :} a STR:DATA b STR:DATA = a STR:LEN b STR:LEN = and ;
-: ENSURE ( str ^fonts -- ^VEC:vector<binding> )
+\ The names of the Font dictionary; the last Resources asked for are kept.
+: FONT-NAMES ( str ^fonts -- ^n )
    {: raw:str f:^ :}
-   f FONTS-BINDINGS @ {: bindings:^ :}
-   f FONTS-RESOURCES @ raw SAME-SOURCE? if bindings exit then
-   raw s" /Font" f VALUE {: dict:str :}
-   f FONTS-DICTIONARY @ dict STR:= if raw f FONTS-RESOURCES ! bindings exit then
-   \ Bindings are scoped to the active font dictionary, not retained per page.
-   \ The shared immutable faces remain available when a scope is revisited.
-   s" " f FONTS-RESOURCES ! s" " f FONTS-DICTIONARY !
-   bindings 0 VEC:RESIZE-N
-   dict STR:LEN 0<> if
-      [: dict f CURSOR CURSOR:INIT f CURSOR [: bindings f FONTS-GLYPH @ ADD ;] PDF:DICT-EACH ;] catch {: code:n :}
-      code 0<> if bindings 0 VEC:RESIZE-N code throw then
-   then
-   dict f FONTS-DICTIONARY ! raw f FONTS-RESOURCES ! bindings ;
-: FACE-ID ( str ^fonts -- n )
-   {: raw:str f:^ :}
-   raw f RESOLVED {: value:str :}
+   f FONTS-NAMES @ dup NULL-PTR <> if f FONTS-RESOURCES @ raw SAME-SOURCE? if exit then then drop
+   f FONTS-INDEX @ raw s" /Font" f CURSOR
+   f FONTS-PLACES f FONTS-MAPS @ f FONTS-ROWS @ f FONTS-GLYPH @ SCOPE {: names:^ :}
+   s" " names f FONTS-GLYPH @ NAMED 0 >= if PDF:E-SYNTAX throw then
+   raw f FONTS-RESOURCES ! names f FONTS-NAMES ! -1 f FONTS-ROW ! names ;
+: VALUE-FACE ( str ^fonts -- n )
+   {: value:str f:^ :}
    f FONTS-FACE-MAP @ value MAP-ID {: known:n :}
    known 0 >= if known exit then
    f FONTS-OWNER @ ARENA:ALLOCATOR {: al:^ :}
@@ -168,6 +157,15 @@ private
    f FONTS-FACES @ {: faces:^ :} faces VEC:COUNT {: id:n :}
    f FONTS-FACE-MAP al MAP:ROOM id f FONTS-FACE-MAP @ value MAP:SET
    p faces VEC:PUSH ! id ;
+\ A font's place finds its face, so its dictionary is read once; two places
+\ holding one text share a face.
+: FACE-ID ( str ^fonts -- n )
+   {: raw:str f:^ :}
+   f FONTS-GLYPH @ {: buf:^ :}
+   f FONTS-INDEX @ raw f CURSOR PLACE {: at:n :}
+   at s" /Face" f FONTS-PLACES @ buf FIND dup 0 >= if exit then drop
+   f CURSOR PDF:VALUE f VALUE-FACE
+   dup at s" /Face" f FONTS-PLACES buf f FONTS-OWNER @ ARENA:ALLOCATOR KEEP ;
 public
 \ The owner may span all pages of one document. The resource name is page
 \ scoped, but a selected indirect font's dictionary and immutable face
@@ -177,14 +175,16 @@ public
    a f FONTS-OWNER ! ix f FONTS-INDEX !
    a ARENA:ALLOCATOR 0 [type] ^face VEC:NEW f FONTS-FACES !
    a ARENA:ALLOCATOR 0 [type] standard-face VEC:NEW f FONTS-STANDARD !
-   a ARENA:ALLOCATOR 0 [type] binding VEC:NEW f FONTS-BINDINGS !
-   s" " f FONTS-RESOURCES ! s" " f FONTS-DICTIONARY !
+   a ARENA:ALLOCATOR 0 [type] str VEC:NEW f FONTS-ROWS !
+   a ARENA:ALLOCATOR 0 [type] n VEC:NEW f FONTS-BOUND !
+   s" " f FONTS-RESOURCES ! NULL-PTR f FONTS-NAMES ! NULL-PTR f FONTS-PLACES !
+   a ARENA:ALLOCATOR 0 [type] ^n VEC:NEW f FONTS-MAPS !
    NULL-PTR f FONTS-FACE-MAP !
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW f FONTS-CURSOR !
    a ARENA:ALLOCATOR VEC:NEW-BYTES f FONTS-GLYPH !
    a ARENA:ALLOCATOR VEC:NEW-BYTES f FONTS-CARRY !
    a ARENA:ALLOCATOR VEC:NEW-BYTES f FONTS-JOINED !
-   page PDF-PAGE:RESOURCES @ f ENSURE drop f ;
+   page PDF-PAGE:RESOURCES @ f FONT-NAMES drop f ;
 private
 : METRICS! ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
@@ -488,19 +488,29 @@ private
    then true p FACE-READY ! ;
 : FONT-AT ( ^fonts n -- ^face )
    {: f:^ id:n :} id 0< id f FONTS-FACES @ VEC:COUNT >= or if PDF:E-REFERENCE throw then f FONTS-FACES @ id VEC:AT @ ;
+\ The row of a font's value, or -1. The row of the last name, kept until the
+\ scope changes, spares a repeat the map.
+: FONT-ROW ( str str ^fonts -- n )
+   {: name:str raw:str f:^ :}
+   raw f FONT-NAMES {: names:^ :}
+   f FONTS-ROW @ {: last:n :}
+   last 0 > if f FONTS-ROWS @ last 1- VEC:AT @ name STR:= if last exit then then
+   name names f FONTS-GLYPH @ NAMED dup f FONTS-ROW ! ;
+\ The face of the font a row names, loaded when it is first asked for.
+: BOUND-FACE ( n ^fonts -- n )
+   {: at:n f:^ :}
+   f FONTS-BOUND @ {: bound:^ :} f FONTS-ROWS @ {: rows:^ :}
+   at bound VEC:COUNT >= if bound rows VEC:COUNT VEC:RESIZE-N then
+   bound at VEC:AT {: slot:^ :}
+   slot @ dup 0<> if 1- exit then drop
+   rows at VEC:AT @ f FACE-ID {: id:n :}
+   f id FONT-AT f LOAD id 1+ slot ! id ;
 public
 \ Resolve a borrowed PDF name to a stable resource index. Unused entries
 \ remain unopened. Thus repeated Tf never reparses font object dictionaries.
 : RESOLVE ( str str ^fonts -- n )
    {: name:str raw:str f:^ :}
-   raw f ENSURE {: bindings:^ :} name f FONTS-GLYPH @ FONT-KEY {: key:str :}
-   bindings VEC:COUNT 0 ?do
-      bindings i VEC:AT {: b:^ :}
-      b BINDING-NAME @ key PDF:NAME= if
-         b BINDING-FACE @ dup 0< if drop b BINDING-VALUE @ f FACE-ID dup b BINDING-FACE ! then {: id:n :}
-         f id FONT-AT f LOAD id unloop exit
-      then
-   loop -1 ;
+   name raw f FONT-ROW dup 0< if exit then f BOUND-FACE ;
 \ The exact source font name and declared vertical font metrics in
 \ thousandths of an em. A false result means no metrics were declared;
 \ zero is never substituted for a missing ascent or descent.
