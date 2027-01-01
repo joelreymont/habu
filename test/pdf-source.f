@@ -1482,20 +1482,19 @@ CAST: >OUTLINE-POINTS ( ^u8 -- ^VEC:vector<n> )
       gid-a a MAC-ONLY-CMAP 32 s" /MacRomanEncoding" s" BT /F1 10 Tf <DB> Tj ET" s" "
       a 219 currency s" ¤" EXACT-CMAP-DOCUMENT
    else drop then ;
-EXPORT PDF-FONT:FONT-AT
-EXPORT PDF-FONT:FACE-FONT-OWNER
-: FONT-LIFETIME-IN ( ^PDF-FONT:fonts n n bool -- )
-   {: fonts:^ id:n gid:n compressed:bool :} fonts id FONT-AT {: face:^ :}
+EXPORT PDF-FONT:FONTS-HELD
+\ A font program is borrowed or mapped, never copied into an arena.
+: FONT-LIFETIME-IN ( ^PDF-FONT:fonts n n -- )
+   {: fonts:^ id:n gid:n :}
    fonts id 65 gid SAME-BOX? TTRUE
-   face FACE-FONT-OWNER @ dup NULL-PTR <> bool>n compressed bool>n T=
-   dup NULL-PTR <> if ARENA:PEAK 16384 <= TTRUE else drop then
-   fonts PDF-FONT:CLOSE face FACE-FONT-OWNER @ NULL-PTR = TTRUE
+   fonts FONTS-HELD @ ARENA:PEAK 16384 <= TTRUE
+   fonts PDF-FONT:CLOSE fonts FONTS-HELD @ NULL-PTR = TTRUE
    fonts id 65 gid SAME-BOX? TTRUE ;
-: FONT-LIFETIME-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n bool -- )
-   {: ix:^ page:^ a:^ gid:n compressed:bool :}
+: FONT-LIFETIME-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n -- )
+   {: ix:^ page:^ a:^ gid:n :}
    ix page a PDF-FONT:OPEN {: fonts:^ :}
    s" /F1" page PDF-PAGE:RESOURCES @ fonts PDF-FONT:RESOLVE {: id:n :}
-   [: fonts id gid compressed FONT-LIFETIME-IN ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+   [: fonts id gid FONT-LIFETIME-IN ;] [: fonts PDF-FONT:CLOSE ;] finally ;
 EXPORT PDF-FONT:FONT-WRITE
 : FONT-LIMIT-WRITE ( fd ^n -- )
    {: file:fd count:^ :}
@@ -1516,7 +1515,7 @@ EXPORT PDF-FONT:FONT-WRITE
    {: a:^ :} GEOMETRY-FONT @ 65 FONT:GLYPH-ID 0= if PDF:E-SYNTAX throw then {: gid:n :}
    2 0 ?do i 0<> {: compressed:bool :}
       GEOMETRY-BYTES @ 32 s" /WinAnsiEncoding" s" BT /F1 10 Tf (A) Tj ET" s" " compressed a PDF-FIXTURE:SIMPLE-FONT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
-      ix [: ix swap a gid compressed FONT-LIFETIME-PAGE ;] PDF:PAGES-EACH 1 T=
+      ix [: ix swap a gid FONT-LIFETIME-PAGE ;] PDF:PAGES-EACH 1 T=
    loop ;
 : EXACT-CMAP-CASES ( -- )
    ARENA:NEW {: a:^ :} [: a EMBEDDED-SYMBOL-CASE ;] [: a ARENA:RELEASE ;] finally

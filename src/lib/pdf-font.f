@@ -90,7 +90,6 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD postscript n
    FIELD builtin bool
    FIELD builtin-texts ^VEC:vector<str>
-   FIELD font-owner ^ARENA:arena
    FIELD cid-map str
    FIELD cid-gids ^VEC:vector<n>
    FIELD glyph-count n
@@ -120,9 +119,25 @@ STRUCTURE fonts OPAQUE DERIVE addr
    FIELD joined ^VEC:vector<u8>
    FIELD carry-show n
    FIELD carry-font n
+   FIELD held ^ARENA:arena
    FIELD type3-work ^ARENA:arena
 ;STRUCTURE
 private
+CAST: >FONTS ( ^u8 -- ^fonts )
+CAST: >SLOT ( ^u8 -- ^option<FONT:font> )
+\ What these fonts hold open until CLOSE or the owner's end: native fonts, their
+\ decoded programs and the work of Type 3 glyphs. No child of the owner, whose
+\ CUT would leave it.
+: HELD ( ^fonts -- ^ARENA:arena )
+   {: f:^ :} f FONTS-HELD @ dup NULL-PTR = if drop ARENA:NEW dup f FONTS-HELD ! then ;
+: DISPOSE ( ^u8 -- ) >FONTS FONTS-HELD @ ARENA:RELEASE ;
+: SHUT ( ^u8 -- )
+   >SLOT @ MATCH option none OF ENDOF some OF FONT:CLOSE ENDOF ;MATCH ;
+\ A place for a font, closed when HELD is cut or ends. Made before the font
+\ opens, so no throw between the two leaves it open.
+: SLOT ( ^fonts -- ^option<FONT:font> )
+   HELD [type] option<FONT:font> width>n [: SHUT ;] ARENA:ALLOC-DISPOSE drop >SLOT
+   OPTION:NONE over ! ;
 : CURSOR ( ^fonts -- ^CURSOR:cursor ) FONTS-CURSOR @ ;
 : LOOK ( str str ^fonts -- str )
    {: dict:str key:str f:^ :}
@@ -177,7 +192,7 @@ public
 \ scoped, but a selected indirect font's dictionary and immutable face
 \ are shared across pages and Form XObjects. The index outlives the owner.
 : OPEN ( ^PDF:index ^PDF:page ^ARENA:arena -- ^fonts )
-   {: ix:^ page:^ a:^ :} a ARENA:ALLOCATOR [type] fonts ALLOC:NEW {: f:^ :}
+   {: ix:^ page:^ a:^ :} a [type] fonts width>n [: DISPOSE ;] ARENA:ALLOC-DISPOSE drop >FONTS {: f:^ :}
    a f FONTS-OWNER ! ix f FONTS-INDEX !
    a ARENA:ALLOCATOR 0 [type] ^face VEC:NEW f FONTS-FACES !
    a ARENA:ALLOCATOR 0 [type] standard-face VEC:NEW f FONTS-STANDARD !
@@ -592,11 +607,9 @@ private
    s" /usr/share/fonts/opentype/urw-base35/" path VEC:APPEND
    p FACE-STANDARD-FILE @ path VEC:APPEND
    path VEC:BYTES bytes FS:READ-FILE+ 0= if PDF:E-STREAM-FORM throw then
-   bytes VEC:BYTES 0 FONT:OPEN {: native:FONT:font :}
-   known VEC:COUNT {: id:n :}
-   [: known VEC:PUSH drop ;] catch {: code:n :}
-   code 0<> if native FONT:CLOSE code throw then
-   id p FACE-STANDARD ! known id VEC:AT {: entry:^ :}
+   f SLOT {: slot:^ :}
+   bytes VEC:BYTES 0 FONT:OPEN {: native:FONT:font :} native OPTION:SOME slot !
+   known VEC:COUNT {: id:n :} known VEC:PUSH {: entry:^ :} id p FACE-STANDARD !
    file entry STANDARD-FACE-FILE ! native entry STANDARD-FACE-NATIVE ! native ;
 : ONE-SCALAR ( str -- n )
    {: raw:str :} raw STR:LEN 0= if -1 exit then
@@ -720,21 +733,27 @@ private
 : OPEN-EMBEDDED ( str ^face ^fonts ^ARENA:arena -- FONT:font )
    {: bytes:str p:^ f:^ tmp:^ :} p FACE-POSTSCRIPT @ 1 = if bytes p f TYPE1-LENGTHS then
    p FACE-POSTSCRIPT @ dup 2 >= swap 3 <= and if bytes STR:LEN 4 < if PDF:E-SYNTAX throw then bytes STR:DATA c@ 1 <> if PDF:E-SYNTAX throw then then
+   f SLOT {: slot:^ :}
    p FACE-POSTSCRIPT @ 0<> if bytes FONT:OPEN-POSTSCRIPT else bytes 0 FONT:OPEN-BORROWED then {: native:FONT:font :}
-   [: p FACE-POSTSCRIPT @ 0<> if native FONT:POSTSCRIPT-KIND p FACE-POSTSCRIPT @ <> if PDF:E-SYNTAX throw then then
-      p FACE-POSTSCRIPT @ 4 = if p f native CID-GIDS! then
-      p FACE-SIMPLE @ if p FACE-POSTSCRIPT @ 0<> if p f tmp native POSTSCRIPT-GIDS
-         else bytes p f tmp native EMBEDDED-GIDS then then ;] catch {: code:n :}
-   code 0<> if native FONT:CLOSE code throw then native ;
-: EMBEDDED-GEOMETRY ( ^face ^fonts ^ARENA:arena -- FONT:font )
-   {: p:^ f:^ tmp:^ :} p f tmp GID-MAP
+   native OPTION:SOME slot !
+   p FACE-POSTSCRIPT @ 0<> if native FONT:POSTSCRIPT-KIND p FACE-POSTSCRIPT @ <> if PDF:E-SYNTAX throw then then
+   p FACE-POSTSCRIPT @ 4 = if p f native CID-GIDS! then
+   p FACE-SIMPLE @ if p FACE-POSTSCRIPT @ 0<> if p f tmp native POSTSCRIPT-GIDS
+      else bytes p f tmp native EMBEDDED-GIDS then then native ;
+\ Borrowed from the index as it is, or decoded into HELD.
+: FONT-PROGRAM ( ^face ^fonts -- str )
+   {: p:^ f:^ :}
    f FONTS-INDEX @ p FACE-FONT-FILE @ f CURSOR PDF:REF-OF PDF:ENCODED-STREAM {: raw:str filter:str parms:str :}
    filter STR:LEN 0= filter s" null" STR:= or parms STR:LEN 0= parms s" null" STR:= or and if
-      raw p f tmp OPEN-EMBEDDED exit
-   then
-   ARENA:NEW {: owner:^ :}
-   [: raw filter parms owner FONT-BYTES p f tmp OPEN-EMBEDDED owner p FACE-FONT-OWNER ! ;]
-   [: p FACE-FONT-OWNER @ owner <> if owner ARENA:RELEASE then ;] finally ;
+      raw exit
+   then raw filter parms f HELD FONT-BYTES ;
+\ A font the decoder reads from its program closes before the program goes: its
+\ slot is the newer. A throw leaves neither.
+: EMBEDDED-GEOMETRY ( ^face ^fonts ^ARENA:arena -- FONT:font )
+   {: p:^ f:^ tmp:^ :} p f tmp GID-MAP
+   f HELD {: held:^ :} held ARENA:MARK {: mark:n :}
+   [: p f FONT-PROGRAM p f tmp OPEN-EMBEDDED ;] catch {: code:n :}
+   code 0<> if held mark ARENA:CUT code throw then ;
 : STANDARD-GIDS ( ^face ^fonts ^ARENA:arena FONT:font -- )
    {: p:^ f:^ tmp:^ native:FONT:font :} f FONTS-STANDARD @ p FACE-STANDARD @ VEC:AT {: shared:^ :}
    p FACE-DIFFERENCES @ NULL-PTR <> if p f tmp native SIMPLE-GIDS exit then
@@ -827,7 +846,7 @@ private
    0 p FACE-FIRST ! widths p FACE-WIDTHS ! p FACE-DIFFERENCES @ NULL-PTR = if widths slot ! then ;
 private
 : TYPE3-WORK ( ^fonts -- ^ARENA:arena )
-   {: f:^ :} f FONTS-TYPE3-WORK @ dup NULL-PTR = if drop ARENA:NEW dup f FONTS-TYPE3-WORK ! then ;
+   {: f:^ :} f FONTS-TYPE3-WORK @ dup NULL-PTR = if drop f HELD ARENA:NEW-IN dup f FONTS-TYPE3-WORK ! then ;
 : TYPE3-GLYPH ( ^face n ^fonts -- ^PDF-TYPE3:glyph )
    {: p:^ code:n f:^ :}
    code 0< code 255 > or if PDF:E-REFERENCE throw then
@@ -880,21 +899,14 @@ public
    {: f:^ id:n :} f id FONT-AT {: p:^ :}
    p FACE-READY @ 0= if PDF:E-REFERENCE throw then
    p FACE-COMPOSITE @ p FACE-FONT-FILE @ STR:LEN 0<> and if p f GEOMETRY drop then ;
-\ Release native face handles before releasing the owning arena.
+\ Gives back now what the owner's end would: every native font, whatever
+\ another's close throws, then throws the first code. A glyph asked for later
+\ opens its font anew.
 : CLOSE ( ^fonts -- )
    {: f:^ :}
-   f FONTS-FACES @ VEC:COUNT 0 ?do f i FONT-AT {: p:^ :}
-      p FACE-NATIVE @ MATCH option
-         none OF ENDOF
-         some OF OPTION:NONE p FACE-NATIVE ! p FACE-STANDARD-FILE @ STR:LEN 0= if
-            FONT:CLOSE p FACE-FONT-OWNER @ dup NULL-PTR <> if ARENA:RELEASE NULL-PTR p FACE-FONT-OWNER ! else drop then
-         else drop then ENDOF
-      ;MATCH
-   loop
-   f FONTS-STANDARD @ {: standard:^ :}
-   standard VEC:COUNT 0 ?do standard i VEC:AT STANDARD-FACE-NATIVE @ FONT:CLOSE loop
-   standard 0 VEC:RESIZE-N
-   f FONTS-TYPE3-WORK @ dup NULL-PTR <> if ARENA:RELEASE NULL-PTR f FONTS-TYPE3-WORK ! else drop then ;
+   f FONTS-FACES @ VEC:COUNT 0 ?do OPTION:NONE f i FONT-AT FACE-NATIVE ! loop
+   f FONTS-STANDARD @ 0 VEC:RESIZE-N NULL-PTR f FONTS-TYPE3-WORK !
+   f FONTS-HELD @ NULL-PTR f FONTS-HELD ! ARENA:RELEASE ;
 private
 : WIDTH ( ^face n -- r )
    {: p:^ code:n :} p FACE-COMPOSITE @ if p code CID-WIDTH exit then

@@ -1176,8 +1176,81 @@ EXPORT FONT:FONT>N
    [: s" BT /F1 100 Tf (A) Tj ET" TYPE3-A$ TYPE3-B$ s" [0.001 0 0 0.001 0 0]" s" [20 0 10 650]"
       a PDF-FIXTURE:TYPE3-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
    [: s" BT /F1 100 Tf (A) Tj ET" s" 500 0 0 0 400 600 d1 0 0 400 600 re f 0 0 200 300 re f" a TYPE3-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
+EXPORT FONT:FONTS
+EXPORT FONT:NEXT
+EXPORT PDF-FONT:FONTS-TYPE3-WORK
+: OPEN-COUNT ( -- n )
+   0 FONTS @ begin dup NULLABLE:SOME? while NEXT swap 1+ swap repeat drop ;
+\ Runs `visit` on the page with an arena of its own, whose end leaves no font
+\ open.
+: LEAVES-NONE ( ^PDF:index [ ^PDF:index ^PDF:page ^ARENA:arena -- ] -- )
+   {: ix:^ visit :} OPEN-COUNT {: before:n :}
+   ARENA:NEW {: a:^ :}
+   [: ix [: ix swap a visit execute ;] PDF:PAGES-EACH 1 T= ;]
+   [: a ARENA:RELEASE ;] finally
+   OPEN-COUNT before T= ;
+: TEXT-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix fonts:^ out:^ :}
+   raw g fonts out PDF-FONT:SHOW+ ;
+: THREE-FONTS ( ^ARENA:arena -- ^PDF:index )
+   {: a:^ :}
+   s" BT /F1 10 Tf (A) Tj /F2 10 Tf (B) Tj /F3 10 Tf (C) Tj ET"
+   s" << /Font << /F1 8 0 R /F2 9 0 R /F3 14 0 R >> >>" s" " s" " s" "
+   s" << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>"
+   a PDF-FIXTURE:SCOPES-DOCUMENT VEC:BYTES a PDF:INDEX ;
+: THREE-SHOWN ( ^PDF:index ^PDF:page ^ARENA:arena -- ^PDF-FONT:fonts )
+   {: ix:^ p:^ a:^ :} OPEN-COUNT {: before:n :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   ix p a PDF-FONT:OPEN {: f:^ :}
+   ix p [: f PDF-FONT:RESOLVE ;] [: f out TEXT-SHOW ;] PDF-TEXT:TEXT-EACH
+   out VEC:BYTES s" ABC" T$= OPEN-COUNT before 3 + T= f ;
+\ A font closed behind them: CLOSE says so once and closes the others.
+: THREE-CLOSED ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   OPEN-COUNT {: before:n :} THREE-SHOWN {: f:^ :}
+   f 1 FONT-AT f GEOMETRY MATCH option
+      none OF PDF:E-STREAM-FORM throw ENDOF some OF FONT:CLOSE ENDOF ;MATCH
+   [: f PDF-FONT:CLOSE ;] FONT:E-HANDLE TTHROWSQ
+   OPEN-COUNT before T= f PDF-FONT:CLOSE ;
+: FIRST-FONT ( ^PDF:index ^PDF:page ^ARENA:arena -- ^PDF-FONT:fonts n )
+   {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: f:^ :}
+   f s" /F1" p PDF-PAGE:RESOURCES @ f PDF-FONT:RESOLVE ;
+: A-BOUNDED ( ^PDF-FONT:fonts n -- )
+   65 PDF-FONT:GLYPH-BOUNDS TTRUE 2drop 2drop drop ;
+: ONE-OPEN ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   OPEN-COUNT {: before:n :} FIRST-FONT A-BOUNDED OPEN-COUNT before 1+ T= ;
+\ A font that opens as another kind than its dictionary names is closed there.
+: NONE-OPEN ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   OPEN-COUNT {: before:n :} FIRST-FONT {: f:^ id:n :}
+   [: f id A-BOUNDED ;] PDF:E-SYNTAX TTHROWSQ OPEN-COUNT before T= ;
+variable ENDED
+: NOTE-END ( ^u8 -- ) drop 1 ENDED +! ;
+: TYPE3-LEFT ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   FIRST-FONT {: f:^ id:n :} f id A-BOUNDED
+   f FONTS-TYPE3-WORK @ 8 [: NOTE-END ;] ARENA:ALLOC-DISPOSE 2drop ;
+: TYPE3-END ( ^ARENA:arena -- )
+   {: a:^ :} 0 ENDED !
+   s" BT /F1 100 Tf (A) Tj ET" TYPE3-A$ a TYPE3-DOC [: TYPE3-LEFT ;] LEAVES-NONE ENDED @ 1 T= ;
+: EMBEDDED-ENDS ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   s" BT /F1 10 Tf (A) Tj ET" {: body:str :}
+   al VEC:NEW-BYTES {: font:^ :}
+   s" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" font FS:READ-FILE+ TTRUE
+   2 0 ?do
+      font VEC:BYTES 32 s" /WinAnsiEncoding" body s" " i 0<> a PDF-FIXTURE:SIMPLE-FONT-DOCUMENT
+      VEC:BYTES a PDF:INDEX [: ONE-OPEN ;] LEAVES-NONE
+   loop
+   al VEC:NEW-BYTES {: otf:^ :}
+   s" /usr/share/fonts/opentype/urw-base35/NimbusSans-Regular.otf" otf FS:READ-FILE+ TTRUE
+   otf VEC:BYTES PDF-FIXTURE:CFF-DATA {: cff:str :}
+   SB-RESET s"  /Length1 1 /Length2 1 /Length3 " SB-APPEND cff STR:LEN 2 - N+
+   cff s" /WinAnsiEncoding" body s" " true s" /FontFile" SB$ a PDF-FIXTURE:POSTSCRIPT-DOCUMENT
+   VEC:BYTES a PDF:INDEX [: NONE-OPEN ;] LEAVES-NONE ;
+: FONT-ENDS ( ^ARENA:arena -- )
+   {: a:^ :} a THREE-FONTS {: ix:^ :}
+   ix [: THREE-SHOWN drop ;] LEAVES-NONE ix [: THREE-CLOSED ;] LEAVES-NONE
+   a EMBEDDED-ENDS ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE
