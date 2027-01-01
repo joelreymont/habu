@@ -1,0 +1,9 @@
+---
+title: "Count a PDF read's scratch in its arena"
+status: open
+priority: 1
+issue-type: task
+created-at: "2027-01-01T13:07:27.237511+01:00"
+---
+
+Problem: the readers make their scratch with ARENA:NEW, a root arena, so the limit a caller sets on the index's arena with ARENA:LIMIT! does not hold for it: OPERATORS-EACH, STREAM-OPERATORS, OPERATORS-STREAMED and FORM-OPERATORS-STREAMED (src/lib/pdf-content.f:91, :104, :288, :297), PAGE-VISIT-CHECKED, PAGE-VISIT-PAINTED, PAGE-VISIT-STREAMED, FORM-WITH and DASH-VALUES (src/lib/pdf-text.f:533, :688, :691, :458, :145), SECTIONS, READ-OBJECT-STREAM, PAGES-EACH, CONTENT-TOKENS and CONTENT-FRAGMENTS (src/lib/pdf.f:599, :669, :847, :1141, :1150), PDF-CMAP:READ (src/lib/pdf-cmap.f:144), EMBEDDED-GEOMETRY and GEOMETRY (src/lib/pdf-font.f:636, :661), PDF-IMAGE:TILES (src/lib/pdf-image.f:390) and COMBINED (src/lib/pdf-render.f:156). Each of these contents in Flate passes 1 GB from a file under 2 MB while the caller's limit is 64 MB: 'q ' 50 million times (SAVE, src/lib/pdf-text.f:187, some 290 bytes each); '1 ' 50 million times through TEXT-EACH (HOLD, src/lib/pdf-content.f:32); '0 0 m ' and '1 1 l ' 30 million times (ADD, src/lib/pdf-graphics.f:153); one string or one name of 1.4 GB (LEXER-PENDING, FEED, src/lib/pdf.f:158; FRAGMENT-PIECE :183 still holds a name); '[ ' 200 million times (STREAM-OPEN, src/lib/pdf-content.f:230). The cure considered: that scratch in an arena under the index's, ARENA:NEW-IN. It reaches all of these; the cross-reference rows and a font's ToUnicode ranges are in the caller's arena already, and a spool's file is a dot of its own. PDF-CONTENT and PDF-TEXT cannot name the index's arena today (INDEX-ARENA is private to PDF), so the change needs a word of PDF that gives it. Acceptance: with ARENA:LIMIT! on the arena given to PDF:INDEX each of those files throws ARENA:E-LIMIT, and no limit of the readers' own is added. Depends: none. Claim: unassigned.
