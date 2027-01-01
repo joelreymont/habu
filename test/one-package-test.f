@@ -1663,6 +1663,8 @@ private
       s" a checked but unlinked reopen keeps its private name (test/file-objects.f)" each execute
    s" test/fixtures/file-objects/retired-undefine.f"
       s" a checked but unlinked reopen retires a package name (test/file-objects.f)" each execute
+   s" test/fixtures/file-objects/retired-spell.f"
+      s" a spelling reads a name retired by a checked but unlinked reopen (test/file-objects.f)" each execute
    s" test/fixtures/file-objects/sealed-seal.f"
       s" a checked but unlinked reopen seals its package (test/file-objects.f)" each execute
    s" test/fixtures/file-objects/seal-second.f"
