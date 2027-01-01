@@ -397,7 +397,7 @@ require src/os/env-base.f
 \ Pools of entries: -10180..-10189, minted in src/lib/pool.f, which owns
 \ package POOL.
 \ Base32 (package BASE32): -10190..-10199, minted in src/lib/base32.f.
-\ WebP decoding (package WEBP): -10200..-10209, minted in src/lib/webp.f.
+\ WebP encoding and decoding (package WEBP): -10200..-10209, minted in src/lib/webp.f.
 \ Arenas (package ARENA): -10210..-10219, minted in src/lib/arena.f.
 \ Hex (package HEX): -10220..-10229, minted in src/lib/hex.f.
 \ Agent loops (package AGENT): -10230..-10239, minted in src/lib/net/agent.f.
@@ -424,6 +424,7 @@ require src/os/env-base.f
 \ Signed webhook calls (package WEBHOOK): -10360..-10369, minted in
 \ src/lib/net/webhook.f.
 \ Linear algebra (package LINALG): -10370..-10379, minted in src/lib/linalg.f.
+ \ Raster surfaces (package RASTER): -10380..-10389, minted in src/lib/raster.f.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST

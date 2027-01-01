@@ -617,9 +617,10 @@ SUITE png
    src/lib/png-test.f
 ;SUITE
 
-\ WebP decoding through libwebp 7 on a lossless WebP Pillow wrote.
+\ WebP decoding and native raster paint roundtrips through libwebp 7.
 SUITE webp
    src/lib/webp-test.f
+   test/raster.f
 ;SUITE
 
 \ HTML pages parsed and selected from through libxml2 16, a buyer's page among
