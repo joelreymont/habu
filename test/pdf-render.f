@@ -346,9 +346,44 @@ EXPORT FONT:FONT>N
    a ARENA:ALLOCATOR [type] n ALLOC:NEW {: witness:^ :}
    [: ix [: ix swap a slot witness SHARED-STANDARD-PAGE ;] PDF:PAGES-EACH 10 T= ;]
    [: slot @ dup NULL-PTR <> if PDF-FONT:CLOSE else drop then ;] finally ;
+: DIFF-SHARED-IN ( ^PDF:index ^PDF:page ^ARENA:arena ^PDF-FONT:fonts -- )
+   {: ix:^ p:^ a:^ fonts:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   a ARENA:ALLOCATOR 0 [type] r VEC:NEW {: advances:^ :}
+   ix p fonts 200 a PDF-RENDER:OPEN-VISIBLE {: render:^ :}
+   ix p [: fonts PDF-FONT:RESOLVE ;] [: fonts out advances render STANDARD-SHOW ;]
+   [: render PDF-RENDER:PAINT ;] [: render PDF-RENDER:IMAGE ;] ['] PDF-RENDER:CHECK PDF-TEXT:PAGE-VISIT-PAINTED
+   out VEC:BYTES S" •AÁ" T$= advances VEC:COUNT 3 T=
+   advances 0 VEC:AT @ 7.0 f- fabs 0.00001 f< TTRUE
+   advances 1 VEC:AT @ 13.34 f- fabs 0.00001 f< TTRUE
+   advances 2 VEC:AT @ 13.34 f- fabs 0.00001 f< TTRUE
+   s" /F1" p PDF-PAGE:RESOURCES @ fonts PDF-FONT:RESOLVE {: first:n :}
+   s" /F2" p PDF-PAGE:RESOURCES @ fonts PDF-FONT:RESOLVE {: second:n :}
+   fonts first FONT-AT fonts GEOMETRY MATCH option
+      none OF PDF:E-STREAM-FORM throw ENDOF some OF FONT>N ENDOF ;MATCH
+   fonts second FONT-AT fonts GEOMETRY MATCH option
+      none OF PDF:E-STREAM-FORM throw ENDOF some OF FONT>N ENDOF ;MATCH T= ;
+: DIFF-SHARED-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   [: ix p a fonts DIFF-SHARED-IN ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+: DIFF-SHARED ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" BT /F1 20 Tf 20 20 Td (A) Tj /F2 20 Tf 35 0 Td (A) Tj /F1 20 Tf 30 0 Td (C) Tj ET"
+   s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /bullet 67 /Aacute] >> >>"
+   s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+   a PDF-FIXTURE:DIFFERENT-FONTS VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a DIFF-SHARED-PAGE ;] PDF:PAGES-EACH 1 T=
+   [: s" BT /F1 20 Tf 20 20 Td (A) Tj ET" s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /nonsenseglyph] >> >>"
+      a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-REFERENCE TTHROWSQ ;
 : STANDARD-CASES ( ^ARENA:arena -- )
    {: a:^ :}
-   a SHARED-STANDARD
+   a SHARED-STANDARD a DIFF-SHARED
+   s" BT /F1 20 Tf 20 20 Td (A) Tj 35 0 Td (B) Tj 30 0 Td (C) Tj ET"
+   s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [65 /unknown 65 /bull#65t /f_i /Aacute] >> >>"
+   S" •fiÁ" 7.0 a STANDARD-CASE
+   s" BT /F1 20 Tf 20 20 Td <01> Tj 35 0 Td <02> Tj 30 0 Td <03> Tj ET"
+   s" << /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats /Encoding << /Differences [1 /a20 /a71 /a206] >> >>"
+   S" ✔●❰" 16.92 a STANDARD-CASE
    s" /Helvetica" 13.34 a STANDARD-FAMILY s" /Helvetica-Bold" 14.44 a STANDARD-FAMILY
    s" /Helvetica-Oblique" 13.34 a STANDARD-FAMILY s" /Helvetica-BoldOblique" 14.44 a STANDARD-FAMILY
    s" /Times-Roman" 14.44 a STANDARD-FAMILY s" /Times-Bold" 14.44 a STANDARD-FAMILY
