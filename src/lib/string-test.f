@@ -399,6 +399,21 @@ variable STR-TEST-SEED
       s t STR:CONTAINS-CI? bool>n  s t STR-TEST-NAIVE-CI bool>n STR-ASSERT=
    loop ;
 
+\ The one b of a text of a at each place; the text ends where readable memory
+\ does, so a cell read past its last window faults.
+: STR-TEST-FIND-SUB-PLACES ( -- )
+   27 2 ?do i {: u:n :}
+      u 1 ?do
+         u 97 GUARD-PAGE:TAIL {: a:^ :}
+         98 a i + c!
+         a u >str s" ab" STR-FIND-SUB>N i 1- STR-ASSERT=
+         a u >str s" b" STR-FIND-SUB>N i STR-ASSERT=
+         a u >str s" AB" STR:CONTAINS-CI? STR-ASSERT
+         a u >str s" ac" STR-FIND-SUB>N -1 STR-ASSERT=
+         a u >str s" AC" STR:CONTAINS-CI? 0= STR-ASSERT
+      loop
+   loop ;
+
 1048576 constant STR-TEST-MIB
 
 \ n bytes of a, the last one b when tail is set.
@@ -430,6 +445,18 @@ variable STR-TEST-SEED
    a VEC:BYTES t VEC:BYTES STR:CONTAINS-CI? 0= STR-ASSERT
    t2 STR-TEST-LINEAR
    a VEC:DELETE  ab VEC:DELETE  t VEC:DELETE ;
+
+\ A text that lacks the needle is passed eight windows at a time, so no slower
+\ than COUNT-CHAR reads it; a comparison begun at every byte takes ten times it.
+: STR-TEST-PASSING ( -- )
+   STR-TEST-MIB false STR-TEST-RUN-OF {: a:^VEC:vector<u8> :}
+   TIME:THREAD-CPU-NS {: t0:n :}
+   a VEC:BYTES 98 STR:COUNT-CHAR 0 STR-ASSERT=
+   TIME:THREAD-CPU-NS {: t1:n :}
+   a VEC:BYTES s" ab" STR-FIND-SUB>N -1 STR-ASSERT=
+   a VEC:BYTES s" AB" STR:CONTAINS-CI? 0= STR-ASSERT
+   TIME:THREAD-CPU-NS t1 -  t1 t0 - 3 * < STR-ASSERT
+   a VEC:DELETE ;
 
 \ The end of readable memory: a word that reads a byte of a span it should have
 \ rejected faults here instead of answering.
@@ -594,8 +621,10 @@ STR-TEST-ALNUM
 STR-TEST-INDEX-OF-OPTION
 STR-TEST-FIND-SUB-OPTION
 STR-TEST-FIND-SUB-RANDOM
+STR-TEST-FIND-SUB-PLACES
 STR-TEST-COUNT-CI-RANDOM
 STR-TEST-REPEATED
+STR-TEST-PASSING
 STR-TEST-EQ-SPANS
 STR-TEST-ORDER
 

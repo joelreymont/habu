@@ -195,12 +195,15 @@ EXPORT POINTER-STORAGE:SCRATCH-CELLS
 \ mismatch shifts it by p when t's first ell + 1 bytes repeat p bytes on,
 \ and the shifted window's first m - p bytes are then known equal (the
 \ memory); otherwise by one more than the longer part, nothing known.
+\ Where nothing is known, the windows that lack t's pair are passed first,
+\ eight at a time: the byte right of the split and the one after it, or t's
+\ first where the right part is one byte.
 \ With ci set every comparison, order included, is of bytes folded as =CI
 \ folds them, so the search runs on that folded alphabet.
 
 \ The byte folded as =CI folds it when ci is set.
-: FOLD ( n bool -- n )
-   if ASCII-LOWER-N then ;
+: FOLD ( u8 bool -- u8 )
+   if ASCII-LOWER then ;
 
 \ x[j+k] minus x[ms+k], negated when inv: the maximal-suffix order.
 : SUF-ORDER ( str bool bool n n n -- n )
@@ -244,44 +247,69 @@ EXPORT POINTER-STORAGE:SCRATCH-CELLS
    then
    ell 1+ t STR:LEN ell - 1- max 1+  -1 ;
 
-\ Whether byte i of the window w is byte i of t.
-: SAME? ( str str bool n -- bool )
-   {: w:str t:str ci:bool i:n :}
-   w STR:DATA i + c@ ci FOLD t STR:DATA i + c@ ci FOLD <> 0= ;
-
-\ The first offset from i0 where w and t differ, else t's length.
-: SCAN-RIGHT ( str str bool n -- n )
-   {: w:str t:str ci:bool i0:n :}
-   i0 begin {: i:n :} i
-      t STR:LEN i > if w t ci i SAME? else FALSE then
-   while 1+ repeat ;
-
-\ The first offset down from i0 above lo where w and t differ; at most lo
-\ when none does.
-: SCAN-LEFT ( str str bool n n -- n )
-   {: w:str t:str ci:bool i0:n lo:n :}
-   i0 begin {: i:n :} i
-      i lo > if w t ci i SAME? else FALSE then
-   while 1- repeat ;
+\ Byte i of the bytes at p, folded.
+: BYTE-AT ( n ^u8 bool -- u8 )
+   {: i:n p:^u8 ci:bool :} p i + c@ ci FOLD ;
 
 \ Where w first differs from t split after ell, offsets 0 to mem known
 \ equal: an offset right of the split, t's length when the left part
 \ differs, or -1 when w is t.
 : TW-CHECK ( str str bool n n -- n )
    {: w:str t:str ci:bool ell:n mem:n :}
-   w t ci ell mem max 1+ SCAN-RIGHT {: i:n :}
-   t STR:LEN i > if i exit then
-   w t ci ell mem SCAN-LEFT mem > if i exit then
-   -1 ;
+   ell mem max 1+ begin dup t STR:LEN < while
+      dup w STR:DATA ci BYTE-AT  over t STR:DATA ci BYTE-AT <> if exit then
+   1+ repeat drop
+   ell begin dup mem > while
+      dup w STR:DATA ci BYTE-AT  over t STR:DATA ci BYTE-AT <> if
+         drop t STR:LEN exit
+      then
+   1- repeat drop -1 ;
+
+$0101010101010101 constant EACH-1
+$8080808080808080 constant EACH-80
+$DFDFDFDFDFDFDFDF constant EACH-CASELESS
+
+\ The top bit of each zero byte of x, and maybe of bytes above the first; a
+\ borrow runs only upward, so the lowest is exact.
+: ZERO-BYTES ( n -- n )
+   dup EACH-1 - swap invert and EACH-80 and ;
+
+\ Where x differs from a or y from b, in the bits of keep.
+: PAIR-DIFF ( n n n n n -- n )
+   {: x:n y:n a:n b:n keep:n :}
+   x a xor  y b xor  or keep and ;
+
+\ The first window of s from j0 on that may hold t's pair, else one past the
+\ last. With ci set no byte's case bit counts, so it may still lack the pair.
+: NEXT-WINDOW ( str str bool n n -- n )
+   {: s:str t:str ci:bool ell:n j0:n :}
+   ell 1+  ell 2 + dup t STR:LEN < 0= if drop 0 then {: o1:n o2:n :}
+   t STR:DATA o1 + c@ EACH-1 *  t STR:DATA o2 + c@ EACH-1 * {: a:n b:n :}
+   ci if EACH-CASELESS else -1 then {: keep:n :}
+   s STR:DATA o1 +  s STR:DATA o2 +  s STR:LEN t STR:LEN -
+   {: p:^u8 q:^u8 last:n :}
+   \ Cells are read only while eight windows are left, so they end inside s.
+   j0 begin dup 7 + last <= while
+      dup p + CELL-VIEW @  over q + CELL-VIEW @
+      a b keep PAIR-DIFF ZERO-BYTES
+      dup 0<> if trailing-zeros 3 rshift + exit then drop
+   CELL + repeat
+   begin dup last <= while
+      dup p + c@  over q + c@
+      a b keep PAIR-DIFF BYTE-MAX and 0= if exit then
+   1+ repeat ;
 
 \ The first offset of t in s at or after start, else -1; t is not empty
 \ and start is in [0, s's length].
 : TWO-WAY ( str str n bool -- n )
    {: s:str t:str start:n ci:bool :}
+   s STR:LEN t STR:LEN - {: last:n :}
+   start last > if -1 exit then
    t ci CRIT-FACTOR {: ell:n p:n :}
    t ci ell p TW-SHIFT {: per:n rem:n :}
-   start -1 begin {: j:n mem:n :}
-      j s STR:LEN t STR:LEN - > if -1 exit then
+   start -1 begin {: j0:n mem:n :}
+      mem 0< if s t ci ell j0 NEXT-WINDOW else j0 then {: j:n :}
+      j last > if -1 exit then
       s j t STR:LEN SLICE t ci ell mem TW-CHECK {: c:n :}
       c 0< if j exit then
       t STR:LEN c > if j c + ell - -1 else j per + rem then
