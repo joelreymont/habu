@@ -67,10 +67,26 @@ TYPED-VARIABLE CONFIG PROP:config
    s 2.0 8.0 RASTER:MOVE s 2.0 0.0 14.0 0.0 14.0 8.0 RASTER:CURVE
    s 14.0 14.0 RASTER:LINE s 2.0 14.0 RASTER:LINE s RASTER:CLOSE s false false RASTER:FILL
    s 8 7 BLACK? TTRUE s 0 0 WHITE? TTRUE s 8 15 WHITE? TTRUE ;
+: MASK-CHECK ( str n n n n n -- )
+   {: bytes:str x:n y:n w:n h:n stride:n :}
+   x 7 = y 8 = and w 4 = and h 3 = and TTRUE
+   h 0 ?do w 0 ?do
+      bytes STR:DATA j stride * + i + c@
+      j 0= if 0 else i 0= if 0 else 255 then then = TTRUE
+   loop loop ;
+: COVERAGE-CASE ( ^ARENA:arena -- )
+   {: a:^ :} 64 64 a RASTER:OPEN {: s:^ :}
+   s 1.0 1.0 1.0 1.0 RASTER:CLEAR
+   s 7.0 8.0 4.0 3.0 RASTER:RECT s false false RASTER:CLIP
+   s 0.0 0.0 0.0 1.0 RASTER:COLOUR
+   s 8.0 9.0 3.0 2.0 RASTER:RECT
+   s 6 7 6 5 [: s false false RASTER:FILL ;] ['] MASK-CHECK RASTER:COVERAGE
+   s 9 10 WHITE? TTRUE
+   s false false RASTER:FILL s 9 10 BLACK? TTRUE s 7 10 WHITE? TTRUE ;
 : RUN ( -- )
    100 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE
-   ARENA:NEW {: a:^ :} [: a PAINT-CASES ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
+   ARENA:NEW {: a:^ :} [: a PAINT-CASES a COVERAGE-CASE ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
 RUN
 [then]
 ;package

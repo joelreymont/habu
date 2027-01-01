@@ -7,6 +7,7 @@ require src/lib/arena.f
 require src/lib/string.f
 require src/lib/webp.f
 require src/lib/task.f
+require src/lib/fmath.f
 
 package RASTER
 public
@@ -52,6 +53,19 @@ FUNCTION: C-WIDTH cairo_set_line_width ( ^u8 r -- ) ;FUNCTION
 FUNCTION: C-CAP cairo_set_line_cap ( ^u8 i32 -- ) ;FUNCTION
 FUNCTION: C-JOIN cairo_set_line_join ( ^u8 i32 -- ) ;FUNCTION
 FUNCTION: C-MITER cairo_set_miter_limit ( ^u8 r -- ) ;FUNCTION
+FUNCTION: C-COPY-PATH cairo_copy_path ( ^u8 -- nullable<u8> ) ;FUNCTION
+FUNCTION: C-APPEND-PATH cairo_append_path ( ^u8 ^u8 -- ) ;FUNCTION
+FUNCTION: C-PATH-DROP cairo_path_destroy ( ^u8 -- ) ;FUNCTION
+FUNCTION: C-GET-MATRIX cairo_get_matrix ( ^u8 ^u8 -- ) ;FUNCTION
+FUNCTION: C-PUSH-GROUP cairo_push_group_with_content ( ^u8 i32 -- ) ;FUNCTION
+FUNCTION: C-POP-GROUP cairo_pop_group ( ^u8 -- ^u8 ) ;FUNCTION
+FUNCTION: C-PATTERN-DROP cairo_pattern_destroy ( ^u8 -- ) ;FUNCTION
+FUNCTION: C-GROUP-TARGET cairo_get_group_target ( ^u8 -- ^u8 ) ;FUNCTION
+FUNCTION: C-IMAGE-WIDTH cairo_image_surface_get_width ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: C-IMAGE-HEIGHT cairo_image_surface_get_height ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: C-DEVICE-OFFSET cairo_surface_get_device_offset ( ^u8 ^u8 ^u8 -- ) ;FUNCTION
+FUNCTION: C-PATH-EXTENTS cairo_path_extents ( ^u8 ^u8 ^u8 ^u8 ^u8 -- ) ;FUNCTION
+FUNCTION: C-STROKE-EXTENTS cairo_stroke_extents ( ^u8 ^u8 ^u8 ^u8 ^u8 -- ) ;FUNCTION
 public
 STRUCTURE surface OPAQUE DERIVE addr
    FIELD image nullable<u8>
@@ -69,6 +83,12 @@ STRUCTURE affine DERIVE addr
    FIELD f r
 ;STRUCTURE
 TASK:+USER MATRIX-CELL affine
+TASK:+USER OFFSET-X r
+TASK:+USER OFFSET-Y r
+TASK:+USER MIN-X r
+TASK:+USER MIN-Y r
+TASK:+USER MAX-X r
+TASK:+USER MAX-Y r
 CAST: >SURFACE ( ^u8 -- ^surface )
 : NATIVE ( nullable<u8> -- ^u8 )
    MATCH nullable none OF E-IMAGE throw ENDOF some OF ENDOF ;MATCH ;
@@ -152,4 +172,61 @@ public
 \ The caller has made an opaque page (white background, ordinary OVER
 \ painting). premultiplied BGRA is then identical to straight-alpha BGRA.
 : OPAQUE-WEBP ( ^surface [ str -- ] -- ) {: s:^ sink :} s PIXELS sink WEBP:ENCODE-BGRA ;
+private
+: GROUP-ROWS ( ^u8 [ str n n n n n -- ] -- )
+   {: c:^ sink :} c C-GROUP-TARGET {: image:^ :}
+   image C-IMAGE-STATUS 0<> if E-IMAGE throw then
+   image C-FLUSH image C-STRIDE {: stride:n :}
+   image C-IMAGE-WIDTH {: ww:n :} image C-IMAGE-HEIGHT {: hh:n :}
+   ww 0 > hh 0 > and if
+      image OFFSET-X BYTE-VIEW OFFSET-Y BYTE-VIEW C-DEVICE-OFFSET
+      image C-DATA stride hh * >str
+      OFFSET-X @ f>s negate OFFSET-Y @ f>s negate ww hh stride sink execute
+   then ;
+public
+\ Paint on an alpha-only group clipped to an integer device rectangle,
+\ retaining the original clip and path. Only the group's borrowed A8 rows
+\ reach the consumer; the original raster and graphics state are unchanged.
+: GROUP ( ^surface n n n n n [ -- ] [ str n n n n n -- ] -- )
+   {: s:^ x:n y:n w:n h:n content:n paint sink :}
+   w 0 <= h 0 <= or if exit then
+   s CTX {: c:^ :} c C-COPY-PATH NATIVE {: path:^ :}
+   c MATRIX-CELL BYTE-VIEW C-GET-MATRIX
+   MATRIX-CELL @ {: matrix:affine :}
+   c C-SAVE
+   [: c C-IDENTITY c C-PATH c x s>f y s>f w s>f h s>f C-RECT c C-CLIP
+      matrix MATRIX-CELL ! c MATRIX-CELL BYTE-VIEW C-SET-MATRIX
+      c path C-APPEND-PATH c content C-PUSH-GROUP
+      [: paint execute c sink GROUP-ROWS ;]
+      [: c C-POP-GROUP C-PATTERN-DROP ;] finally ;]
+   [: c C-RESTORE c C-PATH c path C-APPEND-PATH path C-PATH-DROP ;] finally
+   s CHECK ;
+private
+public
+: COVERAGE ( ^surface n n n n [ -- ] [ str n n n n n -- ] -- )
+   {: s:^ x:n y:n w:n h:n paint sink :} s x y w h $2000 paint sink GROUP ;
+: PAINT-SAMPLE ( ^surface n n n n [ -- ] [ str n n n n n -- ] -- )
+   {: s:^ x:n y:n w:n h:n paint sink :} s x y w h $3000 paint sink GROUP ;
+private
+: DEVICE ( r r affine -- r r )
+   {: x:r y:r m:affine :} m AFFINE-UNMAKE {: a:r b:r c:r d:r e:r f:r :}
+   a x f* c y f* f+ e f+ b x f* d y f* f+ f f+ ;
+public
+\ Conservative device bounds of actual Cairo fill or stroke, clipped to the
+\ raster's extent. Transform all four user-space extent corners.
+: BOUNDS ( ^surface bool -- n n n n )
+   {: s:^ stroke:bool :} s CTX {: c:^ :}
+   c MIN-X BYTE-VIEW MIN-Y BYTE-VIEW MAX-X BYTE-VIEW MAX-Y BYTE-VIEW
+   stroke if C-STROKE-EXTENTS else C-PATH-EXTENTS then
+   MIN-X @ MAX-X @ f>= MIN-Y @ MAX-Y @ f>= or if 0 0 0 0 exit then
+   c MATRIX-CELL BYTE-VIEW C-GET-MATRIX MATRIX-CELL @ {: m:affine :}
+   MIN-X @ MIN-Y @ m DEVICE {: x0:r y0:r :}
+   MAX-X @ MIN-Y @ m DEVICE {: x1:r y1:r :}
+   MIN-X @ MAX-Y @ m DEVICE {: x2:r y2:r :}
+   MAX-X @ MAX-Y @ m DEVICE {: x3:r y3:r :}
+   x0 x1 FMATH:FMIN x2 FMATH:FMIN x3 FMATH:FMIN FMATH:FFLOOR 0 max s SURFACE-WIDTH @ min {: x:n :}
+   y0 y1 FMATH:FMIN y2 FMATH:FMIN y3 FMATH:FMIN FMATH:FFLOOR 0 max s SURFACE-HEIGHT @ min {: y:n :}
+   x0 x1 FMATH:FMAX x2 FMATH:FMAX x3 FMATH:FMAX FMATH:FCEIL 0 max s SURFACE-WIDTH @ min {: right:n :}
+   y0 y1 FMATH:FMAX y2 FMATH:FMAX y3 FMATH:FMAX FMATH:FCEIL 0 max s SURFACE-HEIGHT @ min {: bottom:n :}
+   x y right x - bottom y - ;
 ;package

@@ -93,6 +93,35 @@ TYPED-VARIABLE CONFIG PROP:config
    s" BT /F1 100 Tf 20 20 Td <0001> Tj ET 1 g 19 19 70 75 re f" font a FONT-DOC a RENDER WHITE-COUNT 40000 T=
    s" BT /F1 100 Tf 3 Tr 20 20 Td <0001> Tj ET" font a FONT-DOC a RENDER WHITE-COUNT 40000 T=
    [: s" BT /F1 100 Tf 4 Tr 20 20 Td <0001> Tj ET" font a FONT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
+: VISIBILITY-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena ^VEC:vector<n> -- )
+   {: ix:^ p:^ a:^ expected:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   ix p fonts 200 a PDF-RENDER:OPEN-VISIBLE {: render:^ :}
+   [: ix p [: fonts PDF-FONT:RESOLVE ;] [: render PDF-RENDER:SHOW ;]
+      [: render PDF-RENDER:PAINT ;] [: render PDF-RENDER:IMAGE ;] ['] PDF-RENDER:CHECK PDF-TEXT:PAGE-VISIT-PAINTED
+      expected VEC:COUNT 0 ?do render i 1+ PDF-RENDER:VISIBLE? if 1 else 0 then expected i VEC:AT @ T= loop ;]
+   [: fonts PDF-FONT:CLOSE ;] finally ;
+: VISIBILITY-CASE ( str str str str n n ^ARENA:arena -- )
+   {: body:str font:str image:str dict:str one:n two:n a:^ :}
+   body font S\" \x00\x00\x00\x24" 2 image dict a PDF-FIXTURE:CID-GEOMETRY-PAINT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR 2 [type] n VEC:NEW-N {: expected:^ :}
+   one expected 0 VEC:AT ! two expected 1 VEC:AT !
+   ix [: ix swap a expected VISIBILITY-PAGE ;] PDF:PAGES-EACH 1 = TTRUE ;
+: PUNCTUATION ( str ^ARENA:arena -- )
+   {: font:str a:^ :}
+   \ Wide label and the period use independent real glyph outlines; a space
+   \ has no painted ink and must not become an occlusion witness.
+   s" BT /F1 36 Tf 10 50 Td 150 Tz <0001> Tj 70 0 Td <0003> Tj 25 0 Td <0002> Tj ET"
+   font S\" \x00\x00\x00\x24\x00\x11\x00\x03" 2 s" " s" " a PDF-FIXTURE:CID-GEOMETRY-PAINT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR 3 [type] n VEC:NEW-N {: expected:^ :}
+   1 expected 0 VEC:AT ! 0 expected 1 VEC:AT ! 1 expected 2 VEC:AT !
+   ix [: ix swap a expected VISIBILITY-PAGE ;] PDF:PAGES-EACH 1 = TTRUE ;
+: VISIBILITY-CASES ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
+   FONT$ bytes FS:READ-FILE+ TTRUE bytes VEC:BYTES {: font:str :} font a PUNCTUATION
+   s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET 1 g 9 49 31 31 re f" font s" " s" " 0 1 a VISIBILITY-CASE
+   s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET q 45 0 0 45 0 40 cm /Im Do Q" font S\" \xff" s" /Width 1 /Height 1 /ImageMask true /BitsPerComponent 1" 1 1 a VISIBILITY-CASE
+   s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET 1 g q 45 0 0 45 0 40 cm /Im Do Q" font S\" \x00" s" /Width 1 /Height 1 /ImageMask true /BitsPerComponent 1" 0 1 a VISIBILITY-CASE
+   s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET q 45 0 0 45 0 40 cm /Fm Do /Fm Do /Fm Do Q" font S\" \xff\xff\xff" s" /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8" 0 1 a VISIBILITY-CASE ;
 : IMAGE-DOC ( str str str bool ^ARENA:arena -- ^PDF:index )
    {: body:str raw:str dict:str flate:bool a:^ :}
    body raw dict flate a PDF-FIXTURE:IMAGE-PAINT-DOCUMENT VEC:BYTES a PDF:INDEX ;
@@ -161,7 +190,7 @@ EXPORT PDF-IMAGE:TILES-IN
    [: h a owner IMAGE-MARK-IN ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
 : IMAGE-MEMORY ( -- ) 200 IMAGE-MARK 2000 IMAGE-MARK T= ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a IMAGE-CASES IMAGE-MEMORY HB-TARGET-LINUX? if a GLYPHS then ;
+   {: a:^ :} a PAINT-CASES a IMAGE-CASES IMAGE-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE

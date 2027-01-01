@@ -6,6 +6,7 @@ require src/lib/pdf-text.f
 require src/lib/pdf-font.f
 require src/lib/pdf-graphics.f
 require src/lib/pdf-image.f
+require src/lib/pdf-visibility.f
 require src/lib/font.f
 require src/lib/raster.f
 require src/lib/arena.f
@@ -19,6 +20,7 @@ public
 STRUCTURE page OPAQUE DERIVE addr
    FIELD index ^PDF:index
    FIELD raster ^RASTER:surface
+   FIELD visibility nullable<PDF-VISIBILITY:visibility>
    FIELD outline ^FONT:outline
    FIELD fonts ^PDF-FONT:fonts
    FIELD matrix PDF-GRAPHICS:matrix
@@ -58,6 +60,21 @@ CAST: >PAGE ( ^u8 -- ^page )
    {: path:^ p:^ :} p PAGE-RASTER @ {: s:^ :}
    s p PAGE-MATRIX @ MATRIX s RASTER:PATH
    path PDF-GRAPHICS:COUNT 0 ?do path i PDF-GRAPHICS:ELEMENT s ELEMENT loop ;
+: TRACK ( ^page bool n [ -- ] -- )
+   {: p:^ stroke:bool id:n paint :}
+   p PAGE-VISIBILITY @ MATCH nullable
+      none OF ENDOF
+      some OF {: v:^ :} p PAGE-RASTER @ stroke RASTER:BOUNDS id v paint PDF-VISIBILITY:TRACK ENDOF
+   ;MATCH paint execute ;
+: FILL ( ^page bool bool n -- )
+   {: p:^ even:bool keep:bool id:n :} p PAGE-RASTER @ {: s:^ :}
+   p false id [: s even keep RASTER:FILL ;] TRACK ;
+: STROKE ( ^page bool n -- )
+   {: p:^ keep:bool id:n :} p PAGE-RASTER @ {: s:^ :}
+   p true id [: s keep RASTER:STROKE ;] TRACK ;
+: GLYPH-ID ( ^page -- n )
+   PAGE-VISIBILITY @ MATCH nullable
+      none OF 0 ENDOF some OF PDF-VISIBILITY:GLYPH ENDOF ;MATCH ;
 public
 : PAINT ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n ^page -- )
    {: path:^ style:^ ctm:PDF-GRAPHICS:matrix flags:n p:^ :} p PAGE-RASTER @ {: s:^ :}
@@ -67,11 +84,11 @@ public
    flags 1 and 0<> {: stroke:bool :}
    flags 6 and 0<> if
       s style PDF--GRAPHICS-STYLE:FILL COLOUR
-      s flags 4 and 0<> stroke clip 0<> or RASTER:FILL
+      p flags 4 and 0<> stroke clip 0<> or 0 FILL
    then
    stroke if
       p style ctm PEN s style PDF--GRAPHICS-STYLE:STROKE COLOUR
-      s clip 0<> RASTER:STROKE
+      p clip 0<> 0 STROKE
    then
    clip 0<> if s clip 2 = false RASTER:CLIP else s RASTER:PATH then ;
 private
@@ -101,13 +118,14 @@ private
    0= if drop PDF:E-STREAM-FORM throw then units <> if PDF:E-SYNTAX throw then
    g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
    g PDF--TEXT-TEXT--STATE:MODE @ {: mode:n :}
-   mode 1 <> if s style PDF--GRAPHICS-STYLE:FILL COLOUR s false mode 2 = RASTER:FILL then
-   mode 0<> if p style g PDF--TEXT-TEXT--STATE:CTM @ PEN s style PDF--GRAPHICS-STYLE:STROKE COLOUR s false RASTER:STROKE then ;
+   p GLYPH-ID {: id:n :}
+   mode 1 <> if s style PDF--GRAPHICS-STYLE:FILL COLOUR p false mode 2 = id FILL then
+   mode 0<> if p style g PDF--TEXT-TEXT--STATE:CTM @ PEN s style PDF--GRAPHICS-STYLE:STROKE COLOUR p false id STROKE then ;
 public
 : SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^page -- r )
    {: raw:str g:^ m:PDF-GRAPHICS:matrix p:^ :}
    p PAGE-FONTS @ {: fonts:^ :} g PDF--TEXT-TEXT--STATE:MODE @ {: mode:n :}
-   mode 3 = if raw g fonts [: drop drop 2drop drop ;] PDF-FONT:GLYPHS-EACH exit then
+   mode 3 = if raw g fonts [: drop drop 2drop drop p GLYPH-ID drop ;] PDF-FONT:GLYPHS-EACH exit then
    mode 0< mode 2 > or if PDF:E-STREAM-FORM throw then
    fonts g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:UNITS 0= if drop PDF:E-STREAM-FORM throw then {: units:n :}
    raw g fonts [: g m units p GLYPH ;] PDF-FONT:GLYPHS-EACH ;
@@ -139,9 +157,20 @@ public
    scale 0.0 0.0 scale 0.0 0.0 PDF--GRAPHICS-MATRIX:MAKE m PDF-GRAPHICS:PRODUCT render PAGE-MATRIX !
    render ;
 private
-: TILE ( str n n n n PDF-GRAPHICS:matrix ^RASTER:surface -- )
-   {: bytes:str x:n y:n w:n h:n m:PDF-GRAPHICS:matrix s:^ :}
-   s m x s>f y s>f PDF-GRAPHICS:MOVE MATRIX s bytes w h w 4 * RASTER:BLIT ;
+public
+: OPEN-VISIBLE ( ^PDF:index ^PDF:page ^PDF-FONT:fonts n ^ARENA:arena -- ^page )
+   {: ix:^ p:^ fonts:^ maximum:n a:^ :} ix p fonts maximum a OPEN {: render:^ :}
+   render PAGE-RASTER @ a PDF-VISIBILITY:OPEN NULLABLE:SOME render PAGE-VISIBILITY ! render ;
+: VISIBLE? ( ^page n -- bool )
+   {: p:^ id:n :} p PAGE-VISIBILITY @ MATCH nullable
+      none OF PDF:E-STREAM-FORM throw ENDOF some OF id PDF-VISIBILITY:VISIBLE? ENDOF ;MATCH ;
+private
+: TILE ( str n n n n PDF-GRAPHICS:matrix ^page -- )
+   {: bytes:str x:n y:n w:n h:n m:PDF-GRAPHICS:matrix p:^ :} p PAGE-RASTER @ {: s:^ :}
+   s m x s>f y s>f PDF-GRAPHICS:MOVE MATRIX
+   p PAGE-VISIBILITY @ MATCH nullable none OF ENDOF some OF drop
+      s RASTER:PATH s 0.0 0.0 w s>f h s>f RASTER:RECT ENDOF ;MATCH
+   p false 0 [: s bytes w h w 4 * RASTER:BLIT ;] TRACK ;
 public
 : IMAGE ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^page -- )
    {: image:PDF-TEXT:image ctm:PDF-GRAPHICS:matrix style:^ p:^ :}
@@ -149,7 +178,7 @@ public
    p PAGE-MATRIX @ ctm PDF-GRAPHICS:PRODUCT
    1.0 w s>f f/ 0.0 0.0 -1.0 h s>f f/ 0.0 1.0 PDF--GRAPHICS-MATRIX:MAKE PDF-GRAPHICS:PRODUCT {: m:PDF-GRAPHICS:matrix :}
    p PAGE-RASTER @ {: s:^ :}
-   p PAGE-INDEX @ image style PDF--GRAPHICS-STYLE:FILL [: m s TILE ;] PDF-IMAGE:TILES ;
+   p PAGE-INDEX @ image style PDF--GRAPHICS-STYLE:FILL [: m p TILE ;] PDF-IMAGE:TILES ;
 \ Convenience for render-only callers; a text reader may compose the same
 \ SHOW and PAINT visitors with its own glyph evidence in one interpretation.
 : PAGE ( ^PDF:index ^PDF:page ^PDF-FONT:fonts n ^ARENA:arena -- ^RASTER:surface )
