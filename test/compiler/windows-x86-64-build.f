@@ -40,6 +40,10 @@ require src/lib/engine-candidate.f
 require src/core/sha256.f
 require src/lib/process.f
 require src/lib/time.f
+require src/lib/heap.f
+require src/lib/allocator.f
+require src/lib/map-core.f
+require src/lib/map.f
 
 package WINDOWS-BUILD
 private
@@ -378,40 +382,53 @@ HEADERS-PAGE BUFFER: IMAGE
    row 7 FIELD s" baked" STR:=
    row 5 FIELD s" -" STR:= 0= and ;
 
-\ Whether two rows have one name, kind, origin and source.
-: SAME-END? ( str str -- bool )
-   {: a:str b:str :}
-   9 5 ?do
-      a i FIELD  b i FIELD STR:= 0= if false unloop exit then
-   loop
-   true ;
+\ The four canonical fields name, kind, origin and source.
+: KEY$ ( str -- str )
+   {: row:str :}
+   0 5 0 ?do row FIELD-AFTER loop {: at:n :}
+   row at row STR:LEN at - STR:SLICE ;
 
 variable KERNEL-ROWS
-variable ROW-SEEN
 
-\ The engine's row is the first that ends as the program's: the engine
-\ keeps every kernel row whole, and its kernel rows come before its records.
-: SAME-LEN-AT ( str str -- )
-   {: line:str row:str :}
-   ROW-SEEN @ 0<> if exit then
-   line row SAME-END? 0= if exit then
-   1 ROW-SEEN !
-   line 3 FIELD  row 3 FIELD T$= ;
+\ Only the keys the program needs, initially without an engine row.
+: WANT-ROW ( str ^n -- )
+   {: row:str index:^ :}
+   row KERNEL-ROW? if -1 index row KEY$ MAP:SET then ;
 
-: SAME-LEN ( str str -- )
-   {: row:str eng:str :}
+\ The first engine row for each wanted key, at its offset in the engine's
+\ map. A later duplicate keeps the first, just as the row search did.
+: FIND-ROW ( str ^n str -- )
+   {: row:str index:^ eng:str :}
+   row STR:SPACE STR:COUNT-CHAR 8 <> if exit then
+   row KEY$ {: key:str :}
+   index key MAP:GET MATCH option
+      none OF ENDOF
+      some OF 0< if row STR:DATA eng STR:DATA - index key MAP:SET then ENDOF
+   ;MATCH ;
+
+: SAME-LEN ( str ^n str -- )
+   {: row:str index:^ eng:str :}
    row KERNEL-ROW? 0= if exit then
    1 KERNEL-ROWS +!
-   row T-LABEL  0 ROW-SEEN !
-   eng STR:LF [: row SAME-LEN-AT ;] STR:EACH-SPLIT
-   ROW-SEEN @ 0= if T-FAIL then ;
+   row T-LABEL
+   index row KEY$ MAP:GET MATCH option
+      none OF T-FAIL ENDOF
+      some OF dup 0< if drop T-FAIL else
+         eng STR:LF rot STR:SPLIT-NEXT drop drop 3 FIELD row 3 FIELD T$=
+      then ENDOF
+   ;MATCH ;
 
 : KERNEL-LENS ( -- )
    MAP$ FILE-BYTES {: prog:str :}
    ROOT$ s" hb.exe.map" MAP FS:JOIN-PATH MAP-U !
    MAP$ FILE-BYTES {: eng:str :}
+   HEAP:ALLOCATOR prog STR:LF STR:COUNT-CHAR 1+ 2 * >COUNT MAP:IN {: index:^ :}
    0 KERNEL-ROWS !
-   prog STR:LF [: eng SAME-LEN ;] STR:EACH-SPLIT
+   [:
+      prog STR:LF [: index WANT-ROW ;] STR:EACH-SPLIT
+      eng STR:LF [: index eng FIND-ROW ;] STR:EACH-SPLIT
+      prog STR:LF [: index eng SAME-LEN ;] STR:EACH-SPLIT
+   ;] [: HEAP:ALLOCATOR index BYTE-VIEW ALLOC:FREE ;] finally
    s" the program's map has kernel rows" T-LABEL
    KERNEL-ROWS @ 0 > TTRUE ;
 
