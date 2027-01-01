@@ -6,10 +6,11 @@ require src/lib/ffi-abi.f
 require src/lib/arena.f
 require src/lib/vector.f
 require src/lib/string.f
+require src/lib/fd.f
 
 package JPEG
 public
--10390 s" JPEG scanline decoder rejected the image or its colour format" ERROR:CODE E-DATA
+-10390 s" JPEG codec rejected the image, format or output" ERROR:CODE E-DATA
 private
 HB-TARGET-LINUX? [if] LIBRARY $ORIGIN/libhabu-jpeg-rows.so.1 [then]
 HB-TARGET-MACOS? [if] LIBRARY $ORIGIN/libhabu-jpeg-rows.1.dylib [then]
@@ -20,6 +21,7 @@ FUNCTION: C-WIDTH habu_jpeg_rows_width ( ^u8 -- u32 ) ;FUNCTION
 FUNCTION: C-HEIGHT habu_jpeg_rows_height ( ^u8 -- u32 ) ;FUNCTION
 FUNCTION: C-READ habu_jpeg_rows_read ( ^u8 str -- i32 ) ;FUNCTION
 FUNCTION: C-FINISH habu_jpeg_rows_finish ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: C-WRITE habu_jpeg_write_bgra ( str i32 i32 i32 i32 i32 -- i32 ) ;FUNCTION
 : DECODE ( ^u8 n [ n n -- ] [ str -- ] ^ARENA:arena -- )
    {: decoder:^ channels:n size sink a:^ :}
    decoder C-WIDTH {: w:n :} decoder C-HEIGHT {: h:n :}
@@ -45,4 +47,9 @@ public
    channels 1 <> channels 3 <> and transform -1 < or transform 1 > or if E-DATA throw then
    ARENA:NEW {: a:^ :}
    [: bytes channels transform size sink a ROWS-IN ;] [: a ARENA:RELEASE ;] finally ;
+: WRITE-BGRA ( str n n n n fd -- )
+   {: pixels:str w:n h:n stride:n quality:n file:fd :}
+   w 0 <= h 0 <= or w $7FFFFFFF > or h $7FFFFFFF > or stride $7FFFFFFF > or
+   stride w 4 * < or stride pixels STR:LEN h 1 max / > or quality 1 < or quality 100 > or if E-DATA throw then
+   pixels w h stride quality file FD>N C-WRITE 1 <> if E-DATA throw then ;
 ;package

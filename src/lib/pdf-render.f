@@ -151,24 +151,41 @@ public
    op s" '" STR:= or op S\" \"" STR:= or op s" Do" STR:= or op s" BMC" STR:= or
    op s" BDC" STR:= or op s" EMC" STR:= or op s" MP" STR:= or op s" DP" STR:= or
    0= if PDF:E-STREAM-FORM throw then ;
-\ Create a white opaque page at the requested longest side, preserving the
-\ exact PDF crop, rotation and UserUnit transform. Shared fonts are borrowed.
+private
+: PAGE-BOX ( ^PDF:index ^PDF:page ^ARENA:arena -- PDF-GRAPHICS:matrix r r )
+   {: ix:^ p:^ a:^ :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   ix p PDF-PAGE:REF @ c PDF:OBJECT c PDF:VALUE {: dict:str :}
+   ix dict s" /Annots" c PDF:MEMBER STR:LEN 0<> if PDF:E-STREAM-FORM throw then
+   ix p c PDF-GRAPHICS:PAGE-MATRIX ;
+: OPEN-IN ( ^PDF:index ^PDF-FONT:fonts PDF-GRAPHICS:matrix n n ^ARENA:arena -- ^page )
+   {: ix:^ fonts:^ m:PDF-GRAPHICS:matrix w:n h:n a:^ :}
+   w h a RASTER:OPEN {: s:^ :} s 1.0 1.0 1.0 1.0 RASTER:CLEAR
+   a ARENA:ALLOCATOR [type] page ALLOC:NEW {: render:^ :}
+   ix render PAGE-INDEX ! s render PAGE-RASTER ! a FONT:OUTLINE render PAGE-OUTLINE !
+   fonts render PAGE-FONTS ! m render PAGE-MATRIX ! render ;
+public
+\ Create an opaque raster at the requested longest side, preserving crop,
+\ rotation and UserUnit. Shared document fonts are borrowed.
 : OPEN ( ^PDF:index ^PDF:page ^PDF-FONT:fonts n ^ARENA:arena -- ^page )
    {: ix:^ p:^ fonts:^ maximum:n a:^ :}
    maximum 0 <= if PDF:E-SYNTAX throw then
-   a ARENA:ALLOCATOR {: al:^ :} al [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
-   ix p PDF-PAGE:REF @ c PDF:OBJECT c PDF:VALUE {: dict:str :}
-   ix dict s" /Annots" c PDF:MEMBER STR:LEN 0<> if PDF:E-STREAM-FORM throw then
-   ix p c PDF-GRAPHICS:PAGE-MATRIX {: m:PDF-GRAPHICS:matrix w:r h:r :}
+   ix p a PAGE-BOX {: m:PDF-GRAPHICS:matrix w:r h:r :}
    maximum s>f w h FMATH:FMAX f/ {: scale:r :}
-   w scale f* FMATH:FROUND 1 max h scale f* FMATH:FROUND 1 max a RASTER:OPEN {: s:^ :}
-   s 1.0 1.0 1.0 1.0 RASTER:CLEAR
-   al [type] page ALLOC:NEW {: render:^ :} ix render PAGE-INDEX ! s render PAGE-RASTER !
-   a FONT:OUTLINE render PAGE-OUTLINE ! fonts render PAGE-FONTS !
-   scale 0.0 0.0 scale 0.0 0.0 PDF--GRAPHICS-MATRIX:MAKE m PDF-GRAPHICS:PRODUCT render PAGE-MATRIX !
-   render ;
-private
-public
+   ix fonts scale 0.0 0.0 scale 0.0 0.0 PDF--GRAPHICS-MATRIX:MAKE m PDF-GRAPHICS:PRODUCT
+   w scale f* FMATH:FROUND 1 max h scale f* FMATH:FROUND 1 max a OPEN-IN ;
+\ Render only the requested device-pixel region at independent x/y scale
+\ factors (pixels per PDF point). No full-page raster or crop copy exists.
+: OPEN-REGION ( ^PDF:index ^PDF:page ^PDF-FONT:fonts r r n n n n ^ARENA:arena -- ^page )
+   {: ix:^ p:^ fonts:^ sx:r sy:r x:n y:n w:n h:n a:^ :}
+   sx FMATH:FINITE? sy FMATH:FINITE? and sx 0.0 f> and sy 0.0 f> and
+   x 0 >= and y 0 >= and w 0 > and h 0 > and 0= if PDF:E-SYNTAX throw then
+   ix p a PAGE-BOX {: m:PDF-GRAPHICS:matrix pw:r ph:r :}
+   pw sx f* x s>f f- w s>f FMATH:FMIN FMATH:FCEIL {: rw:n :}
+   ph sy f* y s>f f- h s>f FMATH:FMIN FMATH:FCEIL {: rh:n :}
+   rw 0 <= rh 0 <= or if PDF:E-SYNTAX throw then
+   ix fonts sx 0.0 0.0 sy x s>f fnegate y s>f fnegate PDF--GRAPHICS-MATRIX:MAKE m PDF-GRAPHICS:PRODUCT
+   rw rh a OPEN-IN ;
 : OPEN-VISIBLE ( ^PDF:index ^PDF:page ^PDF-FONT:fonts n ^ARENA:arena -- ^page )
    {: ix:^ p:^ fonts:^ maximum:n a:^ :} ix p fonts maximum a OPEN {: render:^ :}
    render PAGE-RASTER @ a PDF-VISIBILITY:OPEN NULLABLE:SOME render PAGE-VISIBILITY ! render ;
@@ -193,8 +210,10 @@ public
    p PAGE-INDEX @ image style PDF--GRAPHICS-STYLE:FILL [: m p TILE ;] PDF-IMAGE:TILES ;
 \ Convenience for render-only callers; a text reader may compose the same
 \ SHOW and PAINT visitors with its own glyph evidence in one interpretation.
-: PAGE ( ^PDF:index ^PDF:page ^PDF-FONT:fonts n ^ARENA:arena -- ^RASTER:surface )
-   {: ix:^ p:^ fonts:^ maximum:n a:^ :} ix p fonts maximum a OPEN {: render:^ :}
+: RENDER ( ^PDF:index ^PDF:page ^PDF-FONT:fonts ^page -- ^RASTER:surface )
+   {: ix:^ p:^ fonts:^ render:^ :}
    ix p [: fonts PDF-FONT:RESOLVE ;] [: render SHOW ;] [: render PAINT ;] [: render IMAGE ;]
    ['] CHECK PDF-TEXT:PAGE-VISIT-PAINTED render PAGE-RASTER @ dup RASTER:CHECK ;
+: PAGE ( ^PDF:index ^PDF:page ^PDF-FONT:fonts n ^ARENA:arena -- ^RASTER:surface )
+   {: ix:^ p:^ fonts:^ maximum:n a:^ :} ix p fonts ix p fonts maximum a OPEN RENDER ;
 ;package

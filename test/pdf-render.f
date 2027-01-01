@@ -384,11 +384,52 @@ EXPORT FONT:FONT>N
    [: s" 0 0 20 20 re f" s" " s" " s" /ColorSpace << /DefaultGray [/CalGray << /WhitePoint [1 1 1] >>] >>" s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" /Fm Do" s" " s" " s" " s" /Resources << /ColorSpace << /DefaultRGB [/CalRGB << /WhitePoint [1 1 1] >>] >> >>" s" 0 0 20 20 re f" a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
    s" 0 0 20 20 re f" s" " s" " s" /ColorSpace << /DefaultGray /DeviceGray /DefaultRGB /DeviceRGB >>" s" " s" " a EXTRA 1 199 PIX 0 0 0 RGB= TTRUE ;
+: CROP-IN ( ^PDF:index ^PDF:page ^ARENA:arena n n n n ^PDF-FONT:fonts -- )
+   {: ix:^ p:^ a:^ x:n y:n w:n h:n fonts:^ :}
+   ix p fonts ix p fonts 2.0 3.0 0 0 400 600 a PDF-RENDER:OPEN-REGION PDF-RENDER:RENDER {: full:^ :}
+      ix p fonts ix p fonts 2.0 3.0 x y w h a PDF-RENDER:OPEN-REGION PDF-RENDER:RENDER {: crop:^ :}
+      full RASTER:PIXELS {: bytes:str fw:n fh:n fs:n :}
+      crop RASTER:PIXELS {: piece:str cw:n ch:n cs:n :}
+      cw w T= ch h T=
+      h 0 ?do
+         bytes y i + fs * x 4 * + w 4 * STR:SLICE
+         piece i cs * w 4 * STR:SLICE T$=
+      loop
+      ix p fonts ix p fonts 1000.0 1000.0 100 100 64 64 a PDF-RENDER:OPEN-REGION PDF-RENDER:RENDER
+      RASTER:PIXELS drop {: raw:str rw:n rh:n :} rw 64 T= rh 64 T= raw STR:LEN 16384 T= ;
+: CROP-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n n n n -- )
+   {: ix:^ p:^ a:^ x:n y:n w:n h:n :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   [: ix p a x y w h fonts CROP-IN ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+: CROP-CASE ( ^ARENA:arena -- bool )
+   {: a:^ :} s" q 12 15 100 160 re W n 0 0 1 rg 1 1 170 180 re f Q 1 0 0 rg 30 40 15 20 re f 0 G 3 w 12 15 m 190 15 l S" a DOC {: ix:^ :}
+   0 300 PROP:BETWEEN {: x:n :} 0 450 PROP:BETWEEN {: y:n :}
+   1 100 PROP:BETWEEN {: w:n :} 1 150 PROP:BETWEEN {: h:n :}
+   ix [: ix swap a x y w h CROP-PAGE ;] PDF:PAGES-EACH 1 = ;
+: CROP? ( -- bool ) ARENA:NEW {: a:^ :} [: a CROP-CASE ;] [: a ARENA:RELEASE ;] finally ;
+: DIAGONAL-IN ( ^PDF:index ^PDF:page ^ARENA:arena ^PDF-FONT:fonts -- )
+   {: ix:^ p:^ a:^ fonts:^ :}
+   ix p fonts ix p fonts 2.0 3.0 0 0 400 600 a PDF-RENDER:OPEN-REGION PDF-RENDER:RENDER {: full:^ :}
+   ix p fonts ix p fonts 2.0 3.0 137 151 113 211 a PDF-RENDER:OPEN-REGION PDF-RENDER:RENDER {: crop:^ :}
+   full RASTER:PIXELS {: bytes:str fw:n fh:n fs:n :}
+   crop RASTER:PIXELS {: piece:str cw:n ch:n cs:n :}
+   0
+   ch 0 ?do cw 4 * 0 ?do {: worst:n :}
+      bytes STR:DATA j 151 + fs * + 137 4 * + i + c@
+      piece STR:DATA j cs * + i + c@ - abs worst max
+   loop loop
+   s" clipped diagonal maximum channel difference: " type . cr ;
+: DIAGONAL-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   [: ix p a fonts DIAGONAL-IN ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+: DIAGONAL-CASE ( ^ARENA:arena -- )
+   {: a:^ :} s" 0 G 3 w 12 15 m 190 180 l S" a DOC {: ix:^ :}
+   ix [: ix swap a DIAGONAL-PAGE ;] PDF:PAGES-EACH 1 T= ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a STRICT-CASES a IMAGE-CASES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a STANDARD-CASES then ;
+   {: a:^ :} a PAINT-CASES a DIAGONAL-CASE a STRICT-CASES a IMAGE-CASES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a STANDARD-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE
+   32 CONFIG PROP-CONFIG:COUNT ! CONFIG [: CROP? ;] PROP:CHECK TTRUE
    ARENA:NEW {: a:^ :} [: a RUN-IN ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
 RUN
 [then]

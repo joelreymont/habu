@@ -88,3 +88,90 @@ int habu_jpeg_rows_finish(struct jpeg_rows *rows) {
     if (setjmp(rows->failed)) return 0;
     return jpeg_finish_decompress(&rows->jpeg) ? 1 : 0;
 }
+
+#if defined(_WIN32)
+#include <io.h>
+#define dup _dup
+#define close _close
+#define fdopen _fdopen
+#else
+#include <unistd.h>
+#endif
+
+struct jpeg_writer {
+    struct jpeg_error_mgr error;
+    struct jpeg_compress_struct jpeg;
+    jmp_buf failed;
+    FILE *file;
+    unsigned char *row;
+};
+
+static void write_failure(j_common_ptr jpeg) {
+    struct jpeg_writer *writer = (struct jpeg_writer *)jpeg->client_data;
+    longjmp(writer->failed, 1);
+}
+
+static int writer_close(struct jpeg_writer *writer) {
+    jpeg_destroy_compress(&writer->jpeg);
+    free(writer->row);
+    int failed = writer->file != NULL && fclose(writer->file) != 0;
+    free(writer);
+    return failed ? 0 : 1;
+}
+
+/* The caller owns an opaque BGRA raster, and keeps its own descriptor.
+ * libjpeg writes to a duplicate descriptor; only one row and the codec's
+ * destination buffer are needed. No compressed image is retained. */
+int habu_jpeg_write_bgra(const unsigned char *pixels, size_t size,
+        int width, int height, int stride, int quality, int fd) {
+    if (width <= 0 || height <= 0 || width > JPEG_MAX_DIMENSION ||
+            height > JPEG_MAX_DIMENSION || stride < 0 ||
+            (size_t)stride < (size_t)width * 4 ||
+            (size_t)stride > size / (size_t)height ||
+            quality < 1 || quality > 100) return 0;
+    struct jpeg_writer *volatile writer = calloc(1, sizeof(*writer));
+    if (writer == NULL) return 0;
+    int duplicate = dup(fd);
+    if (duplicate < 0) { free(writer); return 0; }
+    writer->file = fdopen(duplicate, "wb");
+    if (writer->file == NULL) { close(duplicate); free(writer); return 0; }
+    writer->jpeg.err = jpeg_std_error(&writer->error);
+    writer->jpeg.client_data = writer;
+    writer->error.error_exit = write_failure;
+    if (setjmp(writer->failed)) { writer_close(writer); return 0; }
+    jpeg_create_compress(&writer->jpeg);
+    jpeg_stdio_dest(&writer->jpeg, writer->file);
+    writer->jpeg.image_width = (JDIMENSION)width;
+    writer->jpeg.image_height = (JDIMENSION)height;
+#ifdef JCS_EXTENSIONS
+    writer->jpeg.input_components = 4;
+    writer->jpeg.in_color_space = JCS_EXT_BGRA;
+#else
+    writer->jpeg.input_components = 3;
+    writer->jpeg.in_color_space = JCS_RGB;
+    writer->row = malloc((size_t)width * 3);
+    if (writer->row == NULL) { writer_close(writer); return 0; }
+#endif
+    jpeg_set_defaults(&writer->jpeg);
+    jpeg_set_quality(&writer->jpeg, quality, TRUE);
+    jpeg_start_compress(&writer->jpeg, TRUE);
+    while (writer->jpeg.next_scanline < writer->jpeg.image_height) {
+        const unsigned char *source = pixels + (size_t)writer->jpeg.next_scanline * stride;
+#ifdef JCS_EXTENSIONS
+        JSAMPROW row = (JSAMPROW)source;
+#else
+        for (int x = 0; x < width; ++x) {
+            writer->row[x * 3] = source[x * 4 + 2];
+            writer->row[x * 3 + 1] = source[x * 4 + 1];
+            writer->row[x * 3 + 2] = source[x * 4];
+        }
+        JSAMPROW row = writer->row;
+#endif
+        if (jpeg_write_scanlines(&writer->jpeg, &row, 1) != 1) {
+            writer_close(writer);
+            return 0;
+        }
+    }
+    jpeg_finish_compress(&writer->jpeg);
+    return writer_close(writer);
+}
