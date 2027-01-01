@@ -7,6 +7,8 @@ require test/jpeg-fixture.f
 require test/png-filter-fixture.f
 require src/lib/pdf-render.f
 require src/lib/pdf-image.f
+require src/lib/pdf-image-stream.f
+require src/lib/pdf-image-resample.f
 require src/lib/pdf-text.f
 require src/lib/pdf-graphics.f
 require src/lib/span.f
@@ -25,6 +27,18 @@ require src/lib/string.f
 require src/lib/webp.f
 require src/lib/ieee754.f
 require src/lib/test/assert.f
+
+package PDF-IMAGE-RESAMPLE
+private
+: SPOOL-IN? ( ^PDF:index n n n n ^ARENA:arena -- bool )
+   {: ix:^ mw:n mh:n bw:n bh:n a:^ :}
+   ix ix 9 0 PDF-REFERENCE:MAKE PDF:ENCODED-STREAM mw 1 8 a PDF-IMAGE-STREAM:OPEN
+   mw mh bw bh 8 a OPEN RESAMPLE-SPOOL @ NULL-PTR <> ;
+public
+: TEST-SPOOL? ( ^PDF:index n n n n -- bool )
+   {: ix:^ mw:n mh:n bw:n bh:n :} ARENA:NEW {: a:^ :}
+   [: ix mw mh bw bh a SPOOL-IN? ;] [: a ARENA:RELEASE ;] finally ;
+;package
 
 package PDF-RENDER-TEST
 private
@@ -1074,6 +1088,7 @@ EXPORT FONT:FONT>N
 : SCALED-IN ( n n n n bool bool ^ARENA:arena ^ARENA:arena -- )
    {: mw:n mh:n bw:n bh:n stencil:bool inverted:bool a:^ owner:^ :}
    mw mh bw bh stencil inverted 0 a SCALED-DOC {: ix:^ :}
+   stencil 0= if ix mw mh bw bh PDF-IMAGE-RESAMPLE:TEST-SPOOL? mw 4096 > mh bh < and xor 0= TTRUE then
    a ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :}
    ix [: ix swap [: 2drop -1 ;] [: 2drop drop 0.0 ;] [: drop drop 2drop ;]
       [: ix mw mh bw bh stencil inverted count owner SCALED-IMAGE ;] [: drop ;] PDF-TEXT:PAGE-VISIT-PAINTED ;] PDF:PAGES-EACH 1 T=
@@ -1085,6 +1100,7 @@ EXPORT FONT:FONT>N
 : SCALED-CASES ( ^ARENA:arena -- )
    {: a:^ :}
    2 2 5 3 false false SCALED
+   4096 2 7 3 false false SCALED
    5 3 2 2 true true SCALED
    16387 2 7 3 false false SCALED
    3 5 9 2 true false SCALED

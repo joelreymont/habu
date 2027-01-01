@@ -1,6 +1,6 @@
 \ Pull nearest source samples on the PDF unit square. Both axes advance
 \ with quotient/remainder (no overflowing coordinate products). Source rows
-\ are consumed once; only vertical enlargement needs a retained row spool.
+\ are consumed once; vertical enlargement reuses the full window when it fits, otherwise one row spool.
 require src/lib/pdf.f
 require src/lib/pdf-image-stream.f
 require src/lib/arena.f
@@ -104,7 +104,7 @@ public
    source r RESAMPLE-SOURCE ! mw bw r RESAMPLE-X AXIS-NEW mh bh r RESAMPLE-Y AXIS-NEW
    bits r RESAMPLE-BITS ! bits 1 = if mw 8 / mw 8 mod 0<> if 1+ then else mw then r RESAMPLE-ROW-BYTES !
    al WINDOW [type] u8 VEC:NEW-N r RESAMPLE-WINDOW ! -1 r RESAMPLE-ACTIVE-ROW !
-   mh bh < if a SPOOL:OPEN r RESAMPLE-SPOOL ! then r ;
+   mh bh < r RESAMPLE-ROW-BYTES @ WINDOW > and if a SPOOL:OPEN r RESAMPLE-SPOOL ! then r ;
 : NEXT ( ^resample -- n )
    {: r:^ :} r RESAMPLE-X {: x:^ :} r RESAMPLE-Y {: y:^ :}
    y AXIS-POSITION @ y AXIS-TARGET @ >= if PDF:E-SYNTAX throw then
