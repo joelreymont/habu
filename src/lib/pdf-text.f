@@ -74,6 +74,7 @@ STRUCTURE page-state DERIVE addr
    FIELD glyphs ^VEC:vector<u8>
    FIELD streaming ^streaming
    FIELD inside bool
+   FIELD strict-paint bool
 ;STRUCTURE
 public
 \ Physical origin of a glyph, including text rise and the current CTM.
@@ -166,6 +167,34 @@ private
 : GET ( str str ^page-state -- str )
    {: raw:str key:str s:^ :}
    s PAGE-STATE-INDEX @ raw key s PAGE-STATE-CURSOR @ PDF:MEMBER ;
+: RESOLVED ( str ^page-state -- str )
+   {: raw:str s:^ :}
+   raw STR:LEN 0= if raw exit then
+   s PAGE-STATE-INDEX @ raw s PAGE-STATE-CURSOR @ PDF:RESOLVE
+   s PAGE-STATE-CURSOR @ PDF:VALUE ;
+: PRESENT? ( str ^page-state -- bool )
+   RESOLVED dup STR:LEN 0<> swap s" null" STR:= 0= and ;
+: REFUSE-MEMBER ( str str ^page-state -- )
+   {: raw:str key:str s:^ :}
+   raw key s GET s PRESENT? if PDF:E-STREAM-FORM throw then ;
+: DEFAULT-COLOR ( str str str ^page-state -- )
+   {: colors:str key:str expected:str s:^ :}
+   colors key s GET s RESOLVED {: value:str :}
+   value STR:LEN 0= value s" null" STR:= or if exit then
+   value expected PDF:NAME= 0= if PDF:E-STREAM-FORM throw then ;
+: CHECK-SCOPE ( str ^page-state -- )
+   {: scope:str s:^ :}
+   scope s" /ColorSpace" s GET s RESOLVED {: colors:str :}
+   colors STR:LEN 0= colors s" null" STR:= or if exit then
+   colors s" /DefaultGray" s" /DeviceGray" s DEFAULT-COLOR
+   colors s" /DefaultRGB" s" /DeviceRGB" s DEFAULT-COLOR ;
+: CHECK-PAGE ( ^PDF:page ^page-state -- )
+   {: p:^ s:^ :}
+   s PAGE-STATE-INDEX @ {: ix:^ :} s PAGE-STATE-CURSOR @ {: c:^ :}
+   ix ix PDF:ROOT c PDF:OBJECT c PDF:VALUE s" /OCProperties" s REFUSE-MEMBER
+   ix p PDF-PAGE:REF @ c PDF:OBJECT c PDF:VALUE {: raw:str :}
+   raw s" /OC" s REFUSE-MEMBER raw s" /Group" s REFUSE-MEMBER
+   p PDF-PAGE:RESOURCES @ s CHECK-SCOPE ;
 : REF= ( PDF:reference PDF:reference -- bool )
    PDF-REFERENCE:UNMAKE {: b:n bg:n :} PDF-REFERENCE:UNMAKE {: a:n ag:n :} a b = ag bg = and ;
 : FORM-MATRIX ( str ^page-state -- PDF-GRAPHICS:matrix )
@@ -216,6 +245,7 @@ private
    loop
    scope s" /XObject" s GET name s GET {: raw:str :}
    raw STR:LEN 0= if PDF:E-REFERENCE throw then
+   s PAGE-STATE-STRICT-PAINT @ if raw s" /OC" s REFUSE-MEMBER raw s" /Group" s REFUSE-MEMBER then
    raw s" /Subtype" s GET {: kind:str :}
    raw s PAGE-STATE-CURSOR @ PDF:REF-OF {: ref:PDF:reference :}
    s PAGE-STATE-OWNER @ {: a:^ :}
@@ -247,6 +277,8 @@ private
    parent PAGE-STATE-INDEX @ {: ix:^ :}
    ix resources parent PAGE-STATE-ANCESTORS @ parent PAGE-STATE-OBJECTS @ parent PAGE-STATE-OWNER @ a NEW {: s:^ :}
    parent PAGE-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
+   parent PAGE-STATE-STRICT-PAINT @ s PAGE-STATE-STRICT-PAINT !
+   s PAGE-STATE-STRICT-PAINT @ if resources s CHECK-SCOPE then
    s PAGE-STATE-GRAPHICS {: g:^ :}
    g PDF--TEXT-TEXT--STATE:CTM @ transform PDF-GRAPHICS:PRODUCT g PDF--TEXT-TEXT--STATE:CTM !
    s PAGE-STATE-PAINT-PATH @ {: path:^ :}
@@ -421,9 +453,30 @@ private
    s a STREAM-INIT
    s PAGE-STATE-INDEX @ ref [: s dispatch execute ;] PDF-CONTENT:FORM-OPERATORS-STREAMED
    s ctm paint FORM-DONE ;
+: MARKED? ( str -- bool )
+   {: op:str :}
+   op s" BMC" STR:= op s" BDC" STR:= or op s" MP" STR:= or op s" DP" STR:= or ;
+: MARKED-PIECE ( str PDF:token-kind bool ^streaming -- )
+   {: part:str kind:PDF:token-kind final:bool z:^ :}
+   z STREAMING-POSITION @ 0<> if exit then
+   kind KIND 2 <> if PDF:E-SYNTAX throw then
+   z STREAMING-SCALAR @ {: v:^ :}
+   v VEC:COUNT part STR:LEN + 7 <= if part v VEC:APPEND
+   else -1 z STREAMING-POSITION ! exit then
+   final if
+      v VEC:BYTES s" /OC" PDF:NAME= if PDF:E-STREAM-FORM throw then
+      1 z STREAMING-POSITION !
+   then ;
+: CHECK-MARKED ( ^PDF-CONTENT:stream ^page-state -- )
+   {: o:^ s:^ :}
+   o PDF-CONTENT:STREAM# 0= if PDF:E-SYNTAX throw then
+   s PAGE-STATE-STREAMING @ {: z:^ :}
+   0 z STREAMING-POSITION ! z STREAMING-SCALAR @ 0 VEC:RESIZE-N
+   o [: z MARKED-PIECE ;] PDF-CONTENT:STREAM-EACH ;
 : STREAMED-OP ( str ^PDF-CONTENT:stream ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] -- )
    {: op:str o:^ s:^ resolve sink paint images check :}
    op check execute
+   s PAGE-STATE-STRICT-PAINT @ op MARKED? and if o s CHECK-MARKED then
    op SHOW-MODE dup 0 >= if o swap s sink SHOW-STREAM exit then drop
    \ Ignored operators, including marked-content property lists, need no
    \ materialised operands. The check has already made the caller's decision.
@@ -437,11 +490,12 @@ private
       else row s [: [: resolve sink paint images check recurse ;] paint rot FORM-STREAMED ;] FORM-WITH then exit
    then
    op fixed s resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] [: drop ;] OP ;
-: STREAMED-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] ^ARENA:arena -- )
-   {: ix:^ p:^ resolve sink paint images check a:^ :}
+: STREAMED-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] bool ^ARENA:arena -- )
+   {: ix:^ p:^ resolve sink paint images check strict:bool a:^ :}
    a ARENA:ALLOCATOR 0 [type] PDF:reference VEC:NEW {: path:^ :}
    a ARENA:ALLOCATOR 0 [type] ^xobject VEC:NEW {: objects:^ :}
    ix p PDF-PAGE:RESOURCES @ path objects a a NEW {: s:^ :} s a STREAM-INIT
+   strict s PAGE-STATE-STRICT-PAINT ! strict if p s CHECK-PAGE then
    ix p [: s resolve sink paint images check STREAMED-OP ;] PDF-CONTENT:OPERATORS-STREAMED s CHECK-END ;
 public
 \ Checked page visitor with bounded string and TJ operand storage. Glyph
@@ -450,8 +504,9 @@ public
 \ The image callback also borrows the current paint style (for stencils).
 : PAGE-VISIT-PAINTED ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] -- )
    {: ix:^ p:^ resolve sink paint images check :} ARENA:NEW {: a:^ :}
-   [: ix p resolve sink paint images check a STREAMED-IN ;] [: a ARENA:RELEASE ;] finally ;
+   [: ix p resolve sink paint images check true a STREAMED-IN ;] [: a ARENA:RELEASE ;] finally ;
 : PAGE-VISIT-STREAMED ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] -- )
    {: ix:^ p:^ resolve sink paint images check :}
-   ix p resolve sink paint [: drop images execute ;] check PAGE-VISIT-PAINTED ;
+   ARENA:NEW {: a:^ :}
+   [: ix p resolve sink paint [: drop images execute ;] check false a STREAMED-IN ;] [: a ARENA:RELEASE ;] finally ;
 ;package

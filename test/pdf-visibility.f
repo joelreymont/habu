@@ -186,10 +186,28 @@ STRUCTURE paint-case DERIVE addr
 : OVERLAP-MEMORY ( -- )
    ARENA:NEW {: a:^ :} [: a DENSE-OVERLAP ;] [: a ARENA:RELEASE ;] finally
    s" dense overlapping glyph arena peak bytes: " type . cr ;
+: GRAY@ ( ^RASTER:surface n n -- n )
+   {: s:^ x:n y:n :} s RASTER:PIXELS {: bytes:str w:n h:n row:n :}
+   bytes STR:DATA y row * x 4 * + + c@ ;
+: ROUNDING-CASE ( ^ARENA:arena -- )
+   {: a:^ :} 16 16 a RASTER:OPEN {: s:^ :} s 1.0 1.0 1.0 1.0 RASTER:CLEAR
+   s a PDF-VISIBILITY:OPEN {: v:^ :}
+   v PDF-VISIBILITY:GLYPH {: one:n :} v PDF-VISIBILITY:GLYPH {: two:n :}
+   s 0.0 0.0 0.0 1.0 255.0 f/ RASTER:COLOUR
+   s 2.0 2.0 8.0 8.0 RASTER:RECT s v one FILL
+   s 0.0 0.0 0.0 3.0 255.0 f/ RASTER:COLOUR
+   s 2.0 2.0 8.0 8.0 RASTER:RECT s v two FILL
+   s 4 4 GRAY@ 251 T= v one PDF-VISIBILITY:VISIBLE? TTRUE v two PDF-VISIBILITY:VISIBLE? TTRUE
+   s 10.0 32.0 f/ dup dup 32.0 255.0 f/ RASTER:COLOUR
+   s 2.0 2.0 8.0 8.0 RASTER:RECT s v 0 FILL
+   s 4 4 GRAY@ 230 T= v one PDF-VISIBILITY:VISIBLE? 0= TTRUE v two PDF-VISIBILITY:VISIBLE? TTRUE
+   s 0.0 0.0 0.0 192.0 255.0 f/ RASTER:COLOUR
+   s 2.0 2.0 8.0 8.0 RASTER:RECT s v 0 FILL
+   s 4 4 GRAY@ 57 T= v two PDF-VISIBILITY:VISIBLE? 0= TTRUE ;
 : RUN ( -- )
    100 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED ! CONFIG [: SAMPLE? ;] PROP:CHECK TTRUE
    CONFIG [: OVERLAP? ;] PROP:CHECK TTRUE
-   ARENA:NEW {: a:^ :} [: a CASES a OVERLAP-CASES ;] [: a ARENA:RELEASE ;] finally MEMORY-CASES OVERLAP-MEMORY T-REPORT ;
+   ARENA:NEW {: a:^ :} [: a CASES a OVERLAP-CASES a ROUNDING-CASE ;] [: a ARENA:RELEASE ;] finally MEMORY-CASES OVERLAP-MEMORY T-REPORT ;
 RUN
 [then]
 ;package

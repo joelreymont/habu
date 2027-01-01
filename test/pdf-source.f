@@ -814,7 +814,7 @@ EXPORT PDF-TEXT:STREAMED-IN
    s" ET" body VEC:APPEND
    body VEC:BYTES s" " 0 1 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
    a ARENA:ALLOCATOR [type] n ALLOC:NEW {: seen:^ :} 0 seen !
-   ix [: ix swap [: drop FONT-ID ;] [: seen TEXT-NOOP ;] streamed if [: drop drop 2drop ;] [: drop 2drop PDF:E-STREAM-FORM throw ;] [: drop ;] work STREAMED-IN else work TEXT-IN then ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
+   ix [: ix swap [: drop FONT-ID ;] [: seen TEXT-NOOP ;] streamed if [: drop drop 2drop ;] [: drop 2drop PDF:E-STREAM-FORM throw ;] [: drop ;] false work STREAMED-IN else work TEXT-IN then ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
    seen @ count <> if PDF:E-SYNTAX throw then work ARENA:PEAK ;
 : TEXT-LIFE-MARK ( n bool -- n )
    {: n:n streamed:bool :} ARENA:NEW {: a:^ :} ARENA:NEW {: work:^ :}

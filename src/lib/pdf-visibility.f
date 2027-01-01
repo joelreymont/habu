@@ -36,6 +36,7 @@ STRUCTURE tile DERIVE addr
    FIELD background n
    FIELD background-set bool
    FIELD backdrop ^u8
+   FIELD counter ^u8
    FIELD heads ^u8
    FIELD short ^VEC:vector<short-extra>
    FIELD wide ^VEC:vector<extra>
@@ -68,7 +69,7 @@ CAST: >TILE ( ^u8 -- ^tile )
    {: t:^ v:^ :} t v DROP-EXTRAS
    t TILE-PALETTE @ dup NULL-PTR <> if VEC:DELETE else drop then
    v VISIBILITY-AL @ {: al:^ :}
-   al t TILE-BACKDROP @ ALLOC:FREE al t BYTE-VIEW ALLOC:FREE ;
+   al t TILE-BACKDROP @ ALLOC:FREE al t TILE-COUNTER @ ALLOC:FREE al t BYTE-VIEW ALLOC:FREE ;
 : DISPOSE ( ^u8 -- )
    >VISIBILITY {: v:^ :} v VISIBILITY-TILES @ {: tiles:^ :} tiles NULL-PTR = if exit then
    tiles VEC:COUNT 0 ?do tiles i VEC:AT @ MATCH nullable
@@ -134,6 +135,18 @@ private
       v VISIBILITY-AL @ PIXELS 3 * ALLOC:BYTES drop {: bytes:^ :}
       bytes t TILE-BACKDROP ! PIXELS 0 ?do t TILE-BACKGROUND @ bytes i 3 * + RGB! loop
    then color t TILE-BACKDROP @ index 3 * + RGB! ;
+\ Most sole owners have the all-no-text backdrop as their own witness.
+\ Allocate a second RGB tile only when a surviving overlap has a different
+\ individual counterfactual. Its baseline must not be replaced by the backdrop.
+: COUNTER@ ( ^tile n -- n )
+   {: t:^ index:n :} t TILE-COUNTER @ dup NULL-PTR = if drop t index BACKDROP@ else index 3 * + RGB@ then ;
+: COUNTER! ( ^visibility ^tile n n -- )
+   {: v:^ t:^ index:n color:n :}
+   t TILE-COUNTER @ NULL-PTR = if
+      color t index BACKDROP@ = if exit then
+      v VISIBILITY-AL @ PIXELS 3 * ALLOC:BYTES drop {: bytes:^ :}
+      bytes t TILE-COUNTER ! PIXELS 0 ?do t i BACKDROP@ bytes i 3 * + RGB! loop
+   then color t TILE-COUNTER @ index 3 * + RGB! ;
 \ Premultiplied Pixman integer OVER, including the rounding step.
 : OVER-BYTE ( n n n -- n )
    {: src:n dst:n alpha:n :} dst 255 alpha - * 128 + dup 8 rshift + 8 rshift src + ;
@@ -238,20 +251,27 @@ private
 : UPDATE-PRIMARY ( ^visibility ^tile n n n n n n -- )
    {: v:^ t:^ index:n id:n source:n alpha:n original:n final:n :}
    t index PRIMARY-ID {: old:n :} t index BACKDROP@ {: background:n :}
-   id 0= if source background alpha OVER-RGB {: backdrop:n :}
-      final backdrop = if v t index true PRIMARY-DROP else v t index backdrop BACKDROP! then exit then
+   t index COUNTER@ {: baseline:n :}
+   id 0= if
+      source background alpha OVER-RGB {: backdrop:n :}
+      source baseline alpha OVER-RGB {: absent:n :}
+      final absent = final backdrop = or if v t index true PRIMARY-DROP
+      else v t index backdrop BACKDROP! v t index absent COUNTER! then exit then
    final background = if v t index true PRIMARY-DROP exit then
-   id old = if exit then
-   source background alpha OVER-RGB {: absent-old:n :}
+   id old = if final baseline = if v t index true PRIMARY-DROP then exit then
+   source baseline alpha OVER-RGB {: absent-old:n :}
    absent-old final <> if
       final original <> if
          v t index false PRIMARY-DROP
          v t index old absent-old false EXTRA-ADD v t index id original true EXTRA-ADD
-      then
+      else v t index absent-old COUNTER! then
    else
-      \ A fully overwritten (including identical opaque) glyph transfers
-      \ visible attribution to the latest glyph, not to invisible duplicates.
-      v t index true PRIMARY-DROP v t index id true PRIMARY-ADD
+      v t index true PRIMARY-DROP
+      final original <> if v t index id true PRIMARY-ADD v t index original COUNTER!
+      else alpha 255 = if
+         \ Explicit identical-opaque dedup: latest paint represents the ink.
+         v t index id true PRIMARY-ADD v t index background COUNTER!
+      then then
    then ;
 : UPDATE-EXTRAS ( ^visibility ^tile n n n n n -- )
    {: v:^ t:^ index:n id:n source:n alpha:n final:n :}
@@ -267,17 +287,16 @@ private
    id 0= if source background alpha OVER-RGB else background then {: backdrop:n :}
    final backdrop = if v t index CLEAR-PIXEL exit then
    v t index backdrop BACKDROP!
-   t index HEAD@ t swap EXTRA-GET {: next:n prior-id:n baseline:n :}
    t index id EXTRA-HAS? {: had:bool :}
    v t index id source alpha final UPDATE-EXTRAS
    id 0<> had 0= and final original <> and if v t index id original true EXTRA-ADD then
    t index HEAD@ dup 0= if drop
-      \ A collective contrast can survive when individual rounded witnesses
-      \ coincide. Retain one deterministic visible attribution.
-      v t index id 0<> if id else prior-id then true PRIMARY-ADD
+      id 0<> had 0= and alpha 255 = and final original = and if
+         v t index id true PRIMARY-ADD v t index backdrop COUNTER! then
    else {: ix:n :} t ix EXTRA-GET {: next:n remaining:n baseline:n :}
       next 0= if
          v t index 0 ix false EXTRA-DROP drop v t index remaining false PRIMARY-ADD
+         v t index baseline COUNTER!
       then
    then v t EXTRA-CLEAN ;
 : UPDATE-PIXEL ( ^visibility ^nullable<tile> n n n n n n -- )
@@ -285,12 +304,12 @@ private
    slot @ MATCH nullable
       none OF id 0<> final original <> and if
          v ADD-TILE dup NULLABLE:SOME slot ! {: t:^ :}
-         v t index original BACKDROP! v t index id true PRIMARY-ADD then
+         v t index original BACKDROP! v t index original COUNTER! v t index id true PRIMARY-ADD then
       ENDOF
       some OF {: t:^ :}
          t index PRIMARY-ID 0<> if v t index id source alpha original final UPDATE-PRIMARY
          else t index HEAD@ 0<> if v t index id source alpha original final UPDATE-MULTI
-         else id 0<> final original <> and if v t index original BACKDROP! v t index id true PRIMARY-ADD then then then
+         else id 0<> final original <> and if v t index original BACKDROP! v t index original COUNTER! v t index id true PRIMARY-ADD then then then
       ENDOF
    ;MATCH ;
 : SAMPLE ( str n n n n n n ^visibility ^nullable<tile> -- )

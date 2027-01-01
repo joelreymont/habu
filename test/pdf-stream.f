@@ -1,6 +1,8 @@
 \ Pull decoders agree with independently generated source bytes over arbitrary
 \ input/output boundaries; interleaved raw and Flate readers own distinct state.
 require src/lib/pdf.f
+require src/lib/pdf-image-stream.f
+require test/pdf-fixture.f
 require src/lib/zlib.f
 require src/lib/span.f
 require src/lib/arena.f
@@ -44,9 +46,22 @@ TYPED-VARIABLE CONFIG PROP:config
    0 >U8 compressed VEC:PUSH c!
    compressed VEC:BYTES s" /FlateDecode" s" " a PDF:STREAM-OPEN {: trailing:^ :}
    [: trailing room VEC:SPAN PDF:STREAM-READ drop ;] ZLIB:E-DATA TTHROWSQ ;
+: HUGE-ROW ( ^ARENA:arena ^ARENA:arena -- )
+   {: a:^ owner:^ :}
+   s" " s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: encoded:^ :}
+   S\" \x00\x80" encoded ZLIB:DEFLATE-FRAMED
+   owner 262144 ARENA:LIMIT!
+   [: ix encoded VEC:BYTES s" /FlateDecode" s" << /Predictor 15 /Columns 1073741824 >>"
+      1073741824 1 8 owner PDF-IMAGE-STREAM:OPEN
+      owner 1 ARENA:ALLOC SPAN:MAKE PDF-IMAGE-STREAM:READ drop ;] PDF:E-SYNTAX TTHROWSQ
+   owner ARENA:PEAK 65536 <= TTRUE ;
+: AMPLIFICATION ( -- )
+   ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
+   [: a owner HUGE-ROW ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
 : RUN ( -- )
    60 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: PROP? ;] PROP:CHECK TTRUE
-   ARENA:NEW {: a:^ :} [: a BAD ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
+   ARENA:NEW {: a:^ :} [: a BAD ;] [: a ARENA:RELEASE ;] finally AMPLIFICATION T-REPORT ;
 RUN
 ;package

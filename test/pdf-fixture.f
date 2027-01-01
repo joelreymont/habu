@@ -541,4 +541,20 @@ public
 : IMAGE-PAINT-DOCUMENT ( str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str raw:str dict:str flate:bool a:^ :}
    body raw dict flate s" " s" " false a IMAGE-MASKED-DOCUMENT ;
+: PAINT-DOCUMENT ( str str str str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str catalog:str page:str colors:str form:str child:str a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ARENA:ALLOCATOR 11 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$
+   1 v offsets OBJ+ s" << /Type /Catalog /Pages 2 0 R " v +$ catalog v +$ S\"  >>\nendobj\n" v +$
+   v offsets 1 PAGES+
+   3 v offsets OBJ+ s" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Fm 8 0 R /Im 9 0 R >> " v +$
+   colors v +$ s"  >> /Contents 4 0 R " v +$ page v +$ S\"  >>\nendobj\n" v +$
+   body 4 0 v offsets a CONTENT+
+   8 v offsets OBJ+ s" << /Type /XObject /Subtype /Form /BBox [0 0 200 200] " v +$
+   form v +$ s"  /Length " v +$ child STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$ child v +$ S\" \nendstream\nendobj\n" v +$
+   9 v offsets OBJ+ S\" << /Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray /OC 10 0 R /Length 1 >>\nstream\n\x00\nendstream\nendobj\n" v +$
+   10 v offsets OBJ+ S\" << /Type /OCG /Name (hidden) >>\nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 11 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 11 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 ;package

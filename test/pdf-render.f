@@ -367,8 +367,25 @@ EXPORT FONT:FONT>N
    s" BT /F1 20 Tf 20 20 Td (A') Tj 30 0 Td (.) Tj ET"
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 39 /LastChar 65 /Widths [500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500] >>"
    S\" A\xe2\x80\x99." 10.0 a STANDARD-CASE ;
+: EXTRA ( str str str str str str ^ARENA:arena -- ^RASTER:surface )
+   {: body:str cat:str page:str colors:str form:str child:str a:^ :}
+   body cat page colors form child a PDF-FIXTURE:PAINT-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER ;
+: STRICT-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   [: s" 0 0 20 20 re f" s" /OCProperties << /OCGs [10 0 R] /D << /OFF [10 0 R] >> >>" s" " s" " s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" 0 0 20 20 re f" s" " s" /OC 10 0 R" s" " s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" 0 0 20 20 re f" s" " s" /Group << /S /Transparency /I true /K true >>" s" " s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /Fm Do" s" " s" " s" " s" /Group << /S /Transparency /I true >>" s" 0 0 20 20 re f" a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /Fm Do" s" " s" " s" " s" /OC 10 0 R" s" 0 0 20 20 re f" a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /Im Do" s" " s" " s" " s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /OC /P BDC 0 0 20 20 re f EMC" a DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /#4F#43 BMC 0 0 20 20 re f EMC" a DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   s" /Span << /MCID 0 /Lang (en) >> BDC /P BMC 0 0 20 20 re f EMC EMC" a DOC a RENDER 1 199 PIX 0 0 0 RGB= TTRUE
+   [: s" 0 0 20 20 re f" s" " s" " s" /ColorSpace << /DefaultGray [/CalGray << /WhitePoint [1 1 1] >>] >>" s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /Fm Do" s" " s" " s" " s" /Resources << /ColorSpace << /DefaultRGB [/CalRGB << /WhitePoint [1 1 1] >>] >> >>" s" 0 0 20 20 re f" a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   s" 0 0 20 20 re f" s" " s" " s" /ColorSpace << /DefaultGray /DeviceGray /DefaultRGB /DeviceRGB >>" s" " s" " a EXTRA 1 199 PIX 0 0 0 RGB= TTRUE ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a IMAGE-CASES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a STANDARD-CASES then ;
+   {: a:^ :} a PAINT-CASES a STRICT-CASES a IMAGE-CASES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a STANDARD-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE

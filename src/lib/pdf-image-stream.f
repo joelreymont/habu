@@ -17,6 +17,8 @@ STRUCTURE reader OPAQUE DERIVE addr
    FIELD row ^VEC:vector<u8>
    FIELD previous ^VEC:vector<u8>
    FIELD bpp n
+   FIELD row-bytes n
+   FIELD scratch ^VEC:vector<u8>
    FIELD position n
    FIELD available n
    FIELD prefix u8
@@ -57,11 +59,24 @@ public
    predictor r READER-PREDICTOR !
    predictor 1 <> if
       columns colors * bits * 7 + 8 / {: bytes:n :}
-      al bytes [type] u8 VEC:NEW-N r READER-ROW !
-      predictor 10 >= if al bytes [type] u8 VEC:NEW-N r READER-PREVIOUS ! then
+      bytes r READER-ROW-BYTES ! al VEC:NEW-BYTES r READER-ROW !
+      al bytes 16384 min [type] u8 VEC:NEW-N r READER-SCRATCH !
+      predictor 10 >= if al VEC:NEW-BYTES r READER-PREVIOUS ! then
       colors bits * 7 + 8 / r READER-BPP !
    then r ;
 private
+\ A declared width alone allocates no row. Only actual decoded windows are
+\ retained; a short/truncated window refuses before growing the row further.
+: READ-ROW ( ^reader ^VEC:vector<u8> -- n )
+   {: r:^ row:^ :} r READER-SOURCE @ {: source:^ :}
+   r READER-SCRATCH @ VEC:SPAN {: scratch:SPAN:span<u8> :}
+   row 0 VEC:RESIZE-N 0 begin dup r READER-ROW-BYTES @ < while {: at:n :}
+      r READER-ROW-BYTES @ at - scratch SPAN:LEN min {: wanted:n :}
+      source scratch wanted SPAN:TAKE PDF:STREAM-READ {: made:n :}
+      made 0= at 0= and if 0 exit then
+      made wanted <> if PDF:E-SYNTAX throw then
+      scratch made SPAN:TAKE SPAN:$ row VEC:APPEND at made +
+   repeat ;
 : NEXT ( ^reader -- str )
    {: r:^ :} r READER-SOURCE @ {: source:^ :}
    r READER-PREDICTOR @ {: predictor:n :}
@@ -71,12 +86,13 @@ private
       mode 4 > if PDF:E-SYNTAX throw then
       r READER-ROW @ r READER-PREVIOUS @ r READER-ROW ! r READER-PREVIOUS !
       r READER-ROW @ {: row:^ :}
-      source row VEC:SPAN PDF:STREAM-READ row VEC:COUNT <> if PDF:E-SYNTAX throw then
+      r row READ-ROW r READER-ROW-BYTES @ <> if PDF:E-SYNTAX throw then
+      r READER-PREVIOUS @ dup VEC:COUNT 0= if r READER-ROW-BYTES @ VEC:RESIZE-N else drop then
       row VEC:BYTES r READER-PREVIOUS @ VEC:BYTES r READER-BPP @ mode PNG-FILTER:UNFILTER
       row VEC:BYTES
    else
-      r READER-ROW @ {: row:^ :} source row VEC:SPAN PDF:STREAM-READ {: made:n :}
-      made 0= if s" " exit then made row VEC:COUNT <> if PDF:E-SYNTAX throw then
+      r READER-ROW @ {: row:^ :} r row READ-ROW {: made:n :}
+      made 0= if s" " exit then made r READER-ROW-BYTES @ <> if PDF:E-SYNTAX throw then
       row VEC:BYTES s" " r READER-BPP @ 1 PNG-FILTER:UNFILTER
       row VEC:BYTES
    then ;
