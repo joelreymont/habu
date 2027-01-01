@@ -113,6 +113,26 @@ public
    loop drop
    v a width FINAL+ width ;
 private
+\ The newest section stands first and its Prev gives the offset old, with
+\ the objects between them; the older one's Prev, where cyclic, leads back.
+: LINEAR+ ( ^VEC:vector<u8> ^VEC:vector<n> n n bool -- n )
+   {: v:^ offsets:^ width:n old:n cyclic:bool :} v 0 VEC:RESIZE-N S\" %PDF-1.4\n" v +$
+   v VEC:COUNT {: first:n :} S\" xref\n" v +$ 4 1 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 7 /Root 1 0 R /Prev " v +$ old 10 v PAD+ S\"  >>\nstartxref\n0\n%%EOF\n" v +$
+   v offsets CATALOG+ v offsets 5 PAIR+ v offsets 3 width WIDTH+
+   v offsets 5 500 WIDTH+ v offsets SHARED+
+   v VEC:COUNT {: main:n :} S\" xref\n" v +$
+   v 0 4 65535 FREE+ v 4 0 1 FREE+ v offsets 5 ROW+ v offsets 6 ROW+
+   v first cyclic if first else -1 then TRAILER+ main ;
+public
+\ A linearized file, and the ordinary one of the same state. Its offsets
+\ have one width, so the second writing finds them where the first did.
+: LINEARIZED ( ^ARENA:arena bool -- ^VEC:vector<u8> ^VEC:vector<u8> n )
+   {: a:^ cyclic:bool :} 1 800 PROP:BETWEEN {: width:n :}
+   a OPEN+ {: v:^ offsets:^ :}
+   v offsets width  v offsets width 0 cyclic LINEAR+  cyclic LINEAR+ drop
+   v a width FINAL+ width ;
+private
 : BYTE+ ( n ^VEC:vector<u8> -- ) {: n:n v:^ :} n 255 and >U8 v VEC:PUSH c! ;
 : BE+ ( n n ^VEC:vector<u8> -- )
    {: n:n width:n v:^ :} width 0 ?do n width i - 1- 8 * rshift v BYTE+ loop ;

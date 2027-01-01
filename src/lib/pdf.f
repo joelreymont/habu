@@ -224,9 +224,9 @@ public
       value 10 * digit +
    loop ;
 
-\ Classic cross-reference index. Only offsets and generations are kept;
-\ object bodies remain in their seekable source. No recovery scan through
-\ stream bytes. Incremental and compressed xrefs follow in the same index.
+\ Cross-reference index. Only offsets and generations are kept; object
+\ bodies remain in their seekable source. No recovery scan through stream
+\ bytes.
 public
 -9486 s" unsupported PDF cross-reference form" ERROR:CODE E-XREF-FORM
 -9487 s" PDF indirect object does not match its cross reference" ERROR:CODE E-REFERENCE
@@ -583,10 +583,13 @@ STRUCTURE rows OPAQUE DERIVE addr
 \ Hybrid files take their table as the main section. Its supplemental
 \ stream outranks any duplicate in the table, and both outrank /Prev.
 \ A supplemental /Prev is ambiguous across implementations; refuse it.
+\ Prev may point forward: a linearized file's newest section stands first.
+\ A cycle comes back to the section kept last, the 1st, 2nd, 4th, 8th...
 : SECTIONS-IN ( ^CURSOR:cursor ^index n ^ARENA:arena -- )
    {: c:^ ix:^ latest:n scratch:^ :}
-   0 ix INDEX-SECTION ! latest begin dup 0 >= while {: offset:n :}
+   0 ix INDEX-SECTION ! latest latest begin over 0 >= while {: offset:n kept:n :}
       ix INDEX-SECTION @ {: section:n :}
+      section 2 / {: before:n :} before before 1+ and 0= if offset else kept then {: kept:n :}
       c offset CURSOR:SEEK c TEXT s" xref" STR:= {: classic:bool :} c offset CURSOR:SEEK
       scratch NEW-DIRECTORY {: d:^ :}
       classic if section 1+ ix INDEX-SECTION ! c ix TABLE c d DICTIONARY
@@ -600,16 +603,16 @@ STRUCTURE rows OPAQUE DERIVE addr
          extra DIRECTORY-PREVIOUS @ -1 <> extra DIRECTORY-SUPPLEMENT @ -1 <> or
          extra DIRECTORY-TOTAL @ d DIRECTORY-TOTAL @ <> or if E-XREF-FORM throw then
       then
-      prev offset >= if E-XREF-FORM throw then
-      scratch ARENA:RESET section 2 + ix INDEX-SECTION ! prev
-   repeat drop ;
+      prev kept = if E-XREF-FORM throw then
+      scratch ARENA:RESET section 2 + ix INDEX-SECTION ! prev kept
+   repeat 2drop ;
 : SECTIONS ( ^CURSOR:cursor ^index n -- )
    {: c:^ ix:^ latest:n :} ARENA:NEW {: scratch:^ :}
    [: c ix latest scratch SECTIONS-IN ;] [: scratch ARENA:RELEASE ;] finally ;
 
 public
-\ Read a classic cross-reference index including previous revisions. Its
-\ immutable source must outlive the caller's arena.
+\ Read the cross-reference index, of tables, streams or both, including
+\ previous revisions. Its immutable source must outlive the caller's arena.
 : INDEX ( str ^ARENA:arena -- ^index )
    {: s:str a:^ :}
    a ARENA:ALLOCATOR [type] index ALLOC:NEW {: ix:^ :}
