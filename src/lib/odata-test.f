@@ -1053,13 +1053,23 @@ variable FILL-CUT
       FILL-SAID @ VEC:BYTES PAGE-SAID @ VEC:BYTES s" said" PROP:AGREE$
    then ;
 
-: PIECES-AGREE ( ^ODATA:metadata str -- )
-   {: m:^ s:str :}
+\ The pieces of the page agree with it, a rejection PAGE makes placed as it
+\ places it in the envelope, the page without its records.
+: ENVELOPE-AGREES ( ^ODATA:metadata str str -- )
+   {: m:^ s:str envelope:str :}
    m s WHOLE-CODE {: code:n :}
+   code ODATA:E-RESPONSE = if
+      m envelope WHOLE-CODE code s" envelope's code" PROP:AGREE
+   then
    m s code 1 CUT-AGREES
    m s code 7 CUT-AGREES
    m s code 4096 CUT-AGREES
    m s code 0 CUT-AGREES ;
+
+\ ENVELOPE-AGREES for a page PAGE takes, or rejects before any record.
+: PIECES-AGREE ( ^ODATA:metadata str -- )
+   {: m:^ s:str :}
+   m s s ENVELOPE-AGREES ;
 
 \ A page of Customers: its count, its next link and its records written
 \ plain, against page.txt.
@@ -1157,9 +1167,10 @@ variable FILL-CUT
    FILL-SAID @ VEC:BYTES want STR:STARTS-WITH? TTRUE ;
 
 \ A page PARSE rejects for a repeated name of its envelope.
-: REPEAT-AGREES ( ^ODATA:metadata str -- )
-   {: m:^ s:str :}
+: REPEAT-AGREES ( ^ODATA:metadata str str -- )
+   {: m:^ s:str envelope:str :}
    m s WHOLE-CODE JSON:E-MEMBER T=
+   m envelope WHOLE-CODE JSON:E-MEMBER T=
    m s 1 PIECES-CODE JSON:E-MEMBER T=
    FILL-SAID @ VEC:BYTES PAGE-SAID @ VEC:BYTES T$= ;
 
@@ -1179,17 +1190,23 @@ variable FILL-CUT
    PIECES-AGREE
    a ARENA:RELEASE ;
 
-\ A fault of the envelope, a line below the records' first, has its place in
-\ the page; a record's has it in the record.
+\ A repeated name or a member PAGE rejects has its place in the envelope, a
+\ record's fault in the record, and another syntax fault in the page.
 : TEST-PIECE-PLACES ( -- )
    ARENA:NEW {: a:^ :}
    a V4$ MODEL {: m:^ :}
-   m s\" {\"value\":[{}\n,{}] ,\"@count\":-3}" PIECES-AGREE
-   m s\" {\"value\":[{}\n,{}] ,\n\"@count\":-3}" PIECES-AGREE
-   m s\" {\"value\":[{},{}] ,\"@count\":-3}" PIECES-AGREE
-   m s\" {\"value\":[{}\n,{}],\"x\":1,\"x\":2}" REPEAT-AGREES
-   m s\" {\"value\":[{}],\"x\":{\"y\":1,\"y\":2}}" REPEAT-AGREES
-   m s\" {\"value\":[{}],\"value\":[{}]}" REPEAT-AGREES
+   m s\" {\"value\":[{}\n,{}] ,\"@count\":-3}"
+   s\" {\"value\":[] ,\"@count\":-3}" ENVELOPE-AGREES
+   m s\" {\"value\":[{}\n,{}] ,\n\"@count\":-3}"
+   s\" {\"value\":[] ,\n\"@count\":-3}" ENVELOPE-AGREES
+   m s\" {\"value\":[{},{}] ,\"@count\":-3}"
+   s\" {\"value\":[] ,\"@count\":-3}" ENVELOPE-AGREES
+   m s\" {\"value\":[{}\n,{}],\"x\":1,\"x\":2}"
+   s\" {\"value\":[],\"x\":1,\"x\":2}" REPEAT-AGREES
+   m s\" {\"value\":[{}],\"x\":{\"y\":1,\"y\":2}}"
+   s\" {\"value\":[],\"x\":{\"y\":1,\"y\":2}}" REPEAT-AGREES
+   m s\" {\"value\":[{}],\"value\":[{}]}"
+   s\" {\"value\":[],\"value\":[]}" REPEAT-AGREES
    m s\" {\"value\":[{}\n,{} {}]}" E-JSON-READ-COMMA
    s" 2:5: expected `,` or the close" PIECES-REJECT
    m s\" {\"value\":[{},]}" E-JSON-READ-MALFORMED
@@ -1205,6 +1222,16 @@ variable FILL-CUT
    s" 1:6: expected a number" PIECES-REJECT
    m s\" {\"value\":[{},\n{\"a\":" E-JSON-READ-EOF
    s" 1:6: expected a value" PIECES-REJECT
+   m s\" {\"value\":[{},\n 1.]}" E-JSON-READ-NUMBER
+   s" 1:1: expected a number" PIECES-REJECT
+   m s\" {\"value\":[{},\n tru]}" E-JSON-READ-MALFORMED
+   s" 1:1: expected `true`" PIECES-REJECT
+   m s\" {\"value\":[{},\n truX]}" E-JSON-READ-MALFORMED
+   s" 2:2: expected `true`" PIECES-REJECT
+   m s\" {\"value\":[{},\n 1.x]}" E-JSON-READ-NUMBER
+   s" 2:2: expected a number" PIECES-REJECT
+   m s\" {\"value\":[{},\n 1." E-JSON-READ-NUMBER
+   s" 2:2: expected a number" PIECES-REJECT
    a ARENA:RELEASE ;
 
 -9299 constant E-STOP
@@ -1264,6 +1291,9 @@ $40000 constant LONG-RECORD
 \ Drawn pages with no fault or with one kind: a byte broken, a member PAGE or
 \ PARSE rejects, or names repeated in the records.
 TYPED-VARIABLE DRAWN-PAGE ^VEC:vector<u8>
+TYPED-VARIABLE DRAWN-ENVELOPE ^VEC:vector<u8>
+variable RECORDS-AT    \ past the records' `[` in the page
+variable RECORDS-END   \ their `]`
 0 constant PAGE-SOUND
 1 constant PAGE-BROKEN
 2 constant PAGE-ODD
@@ -1309,11 +1339,12 @@ TYPED-VARIABLE DRAWN-PAGE ^VEC:vector<u8>
 
 : DRAW-RECORDS ( n -- )
    {: way:n :}
-   s" [" PAGE+ DRAW-GAP
+   s" [" PAGE+  DRAWN-PAGE @ VEC:COUNT RECORDS-AT !  DRAW-GAP
    0 begin 4 PROP:MORE? while
       dup 0<> if s" ," PAGE+ DRAW-GAP then
       way 3 DRAW-VALUE-IN  DRAW-GAP  1+
    repeat drop
+   DRAWN-PAGE @ VEC:COUNT RECORDS-END !
    s" ]" PAGE+ ;
 
 \ The envelope's members beside the records: three sound ones, then for each
@@ -1377,6 +1408,16 @@ TYPED-VARIABLE DRAWN-PAGE ^VEC:vector<u8>
    k 0= if v at VEC:RESIZE-N exit then
    s STR:DATA k 1- + c@ >U8 v at VEC:AT c! ;
 
+\ The drawn page without its records; a cut one may end before them.
+: ENVELOPE$ ( -- str )
+   DRAWN-PAGE @ VEC:BYTES {: s:str :}
+   DRAWN-ENVELOPE @ {: v:^ :}
+   RECORDS-AT @ s STR:LEN min  RECORDS-END @ s STR:LEN min {: from:n to:n :}
+   v 0 VEC:RESIZE
+   s 0 from STR:SLICE v VEC:APPEND
+   s to  s STR:LEN to -  STR:SLICE v VEC:APPEND
+   v VEC:BYTES ;
+
 TYPED-VARIABLE PAGE-V2 ^ODATA:metadata
 TYPED-VARIABLE PAGE-V4 ^ODATA:metadata
 
@@ -1387,7 +1428,7 @@ TYPED-VARIABLE PAGE-V4 ^ODATA:metadata
    way PAGE-BROKEN = if BREAK-PAGE then
    DRAWN-PAGE @ VEC:BYTES {: s:str :}
    s PROP:NOTE
-   v2 if PAGE-V2 @ else PAGE-V4 @ then s PIECES-AGREE
+   v2 if PAGE-V2 @ else PAGE-V4 @ then s ENVELOPE$ ENVELOPE-AGREES
    true ;
 
 2000 constant PAGE-CASES
@@ -3388,6 +3429,7 @@ variable PARTS
    HEAP:ALLOCATOR VEC:NEW-BYTES PAGE-SAID !
    HEAP:ALLOCATOR VEC:NEW-BYTES FILL-SAID !
    HEAP:ALLOCATOR VEC:NEW-BYTES DRAWN-PAGE !
+   HEAP:ALLOCATOR VEC:NEW-BYTES DRAWN-ENVELOPE !
    TEST-V2
    TEST-V4
    TEST-EXPAND
@@ -3464,6 +3506,7 @@ variable PARTS
    PAGE-SAID @ VEC:DELETE
    FILL-SAID @ VEC:DELETE
    DRAWN-PAGE @ VEC:DELETE
+   DRAWN-ENVELOPE @ VEC:DELETE
    T-REPORT
    s" odata-test: ok" type cr ;
 

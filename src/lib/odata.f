@@ -97,9 +97,14 @@
 \ page they stand. It rejects what JSON:PARSE and PAGE reject, with their
 \ codes, and passes a throw of the fill or the quotation on. A fault before
 \ the records is thrown before the first is given, a later one after the
-\ records before it. The L:C of a fault inside a record is counted in the
-\ record's text, any other's in the page; a syntax fault's found part may be
-\ cut short. COUNT-OPTION$ answers the query
+\ records before it. The L:C of a repeated name outside the records, and of a
+\ fault PAGE rejects, is counted in the envelope, the page's text without what
+\ stands between the records array's brackets. That of a fault in a record is
+\ counted in the record's text: any past the first byte of an object, an array
+\ or a string, and a number or literal that ends short before white space, a
+\ comma or `]`. That of any other syntax fault, which JSON:FEED rejects, is
+\ counted in the page. A syntax fault's found part may be cut short.
+\ COUNT-OPTION$ answers the query
 \ option that asks for that count: V2 `$inlinecount=allpages`, V4
 \ `$count=true`. V2? answers whether the model is a V2 service's.
 \ EXPAND appends the $expand value of comma-separated paths of /-separated

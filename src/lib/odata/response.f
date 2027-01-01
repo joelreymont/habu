@@ -2381,8 +2381,8 @@ public
    t [: v [: s body MISSING-EVENT ;] EACH-WALK ;] WITH-WIRE ;
 
 \ EACH-RECORD, a page read from a fill a piece at a time. JSON:FEED checks
-\ every byte, so the bytes kept or stepped over below are sound; PAGE reads
-\ the envelope, the page's text without its records, and JSON:PARSE each
+\ each part before it is kept, PAGE reads the envelope, the page's text without
+\ what stands between the records array's brackets, and JSON:PARSE reads each
 \ record, which rejects its repeated names.
 \
 \   stage     input                          output              next
@@ -2405,9 +2405,11 @@ public
 \             end but in `outside` past the
 \             body's close                   the throw           none
 \
-\ A byte FEED rejects past a nested record's first is rejected again by PARSE
-\ in the record; every other place is the page's, for which RESTATE adds the
-\ records' lines and bytes to one PAGE counts in the envelope.
+\ A rejection's place is counted in the text read by the word that throws it:
+\ FEED the page, PARSE and PAGE the envelope, and PARSE a record. PARSE of the
+\ record throws in FEED's place past a nested record's first byte, and before
+\ FEED, which waits for the next byte, for a number or literal that ends short
+\ at the end of `scalar`.
 
 private
 
@@ -2425,16 +2427,12 @@ STRUCTURE intake DERIVE addr
    FIELD nesting n     \ the record's open containers
    FIELD quoted bool   \ in a string of the record
    FIELD escaped bool  \ on the byte after a backslash
-   FIELD gap n         \ the records' offset in the envelope, 0 before them
-   FIELD lines n       \ the line ends in the records left out
-   FIELD tail n        \ the bytes left out after the last of them
 ;STRUCTURE
 
-10 constant LINE-FEED
 $4000 constant PIECE-BYTES
 
 : WHITE? ( n -- bool )
-   dup 32 = over 9 = or over LINE-FEED = or swap 13 = or ;
+   dup 32 = over 9 = or over 10 = or swap 13 = or ;
 
 \ The name leading to the records from the envelope's innermost object.
 : STEP$ ( ^intake -- str )
@@ -2486,63 +2484,11 @@ $4000 constant PIECE-BYTES
    then
    code throw ;
 
-\ Counts the lines and bytes the envelope leaves out.
-: LEAVE-OUT ( ^intake str -- )
-   {: w:^ s:str :}
-   s STR:DATA s STR:LEN {: p:^ len:n :}
-   len w INTAKE-TAIL +!
-   len 0 ?do
-      p i + c@ LINE-FEED = if
-         1 w INTAKE-LINES +!  len i - 1- w INTAKE-TAIL !
-      then
-   loop ;
-
-\ The number the text starts with and what follows the byte after it.
-: PLACE-PART ( str -- n str )
-   {: s:str :}
-   0 0 begin
-      {: n:n i:n :}
-      s STR:DATA i + c@ {: c:n :}
-      c STR:DIGIT? 0= if n  s i 1+  s STR:LEN i - 1-  STR:SLICE exit then
-      n 10 * c [char] 0 - +  i 1+
-   again ;
-
-\ The page's place of a place in the envelope.
-: PAGE-PLACE ( ^intake n n -- n n )
-   {: w:^ line:n col:n :}
-   w INTAKE-ENVELOPE @ VEC:BYTES STR:DATA {: p:^ :}
-   p  p w INTAKE-GAP @ +  1 1 0 REJECTION:POSITION drop
-   {: gline:n gcol:n :}
-   line gline <  line gline = col gcol < and  or if line col exit then
-   line w INTAKE-LINES @ +
-   line gline <> if col exit then
-   w INTAKE-TAIL @ col +  w INTAKE-LINES @ 0<> if gcol - 1+ then ;
-
-\ Throws the code PARSE or PAGE rejected the envelope with, its text placed
-\ in the page.
-: RESTATE ( ^intake n -- )
-   {: w:^ code:n :}
-   code JSON:E-MEMBER = code E-RESPONSE = or 0= if code throw then
-   w INTAKE-GAP @ 0= if code throw then
-   code REASON:TEXT$ PLACE-PART {: line:n more:str :}
-   more PLACE-PART {: col:n rest:str :}
-   REASON:OPEN
-   w line col PAGE-PLACE REASON:AT
-   rest STR:LTRIM REASON:APPEND
-   code REASON:STOP ;
-
-\ PAGE's link and count of a page's text.
-: PAGE-COUNT ( ^metadata str ^VEC:vector<u8> -- option<n> )
-   {: m:^ s:str link:^ :}
-   m s JSON:PARSE link PAGE {: records total:option<n> :} total ;
-
+\ PAGE's link and count of the envelope.
 : ENVELOPE-READ ( ^intake ^VEC:vector<u8> -- option<n> )
    {: w:^ link:^ :}
-   OPTION:NONE [: drop
-      w INTAKE-MODEL @  w INTAKE-ENVELOPE @ VEC:BYTES  link PAGE-COUNT ;]
-   catch {: code:n :}
-   code 0= if exit then
-   drop w code RESTATE ;
+   w INTAKE-MODEL @  w INTAKE-ENVELOPE @ VEC:BYTES JSON:PARSE  link PAGE
+   {: records total:option<n> :} total ;
 
 : CLOSER ( ^intake n -- )
    >U8 swap INTAKE-ENVELOPE @ VEC:PUSH c! ;
@@ -2557,7 +2503,6 @@ $4000 constant PIECE-BYTES
    w INTAKE-DEPTH @ 1- 0 ?do w [char] } CLOSER loop
    w link ENVELOPE-READ {: total:option<n> :}
    w INTAKE-ENVELOPE @ at VEC:RESIZE-N
-   at w INTAKE-GAP !
    STAGE-BETWEEN w INTAKE-STAGE ! ;
 
 \ Each stage's word takes the piece from the byte at the index and answers the
@@ -2601,9 +2546,7 @@ $4000 constant PIECE-BYTES
    s i GAP-END {: k:n :}
    k s STR:LEN = if 0 else s STR:DATA k + c@ then {: b:n :}
    k s STR:LEN =  b [char] ] =  or if k else k 1+ then {: end:n :}
-   s i end i - STR:SLICE {: part:str :}
-   w part false FED
-   w part LEAVE-OUT
+   w  s i end i - STR:SLICE  false FED
    end k > if w b BEGIN-RECORD end exit then
    b [char] ] = if STAGE-OUTSIDE w INTAKE-STAGE ! then
    end ;
@@ -2638,7 +2581,7 @@ $4000 constant PIECE-BYTES
       then
    again ;
 
-\ Runs the quotation on the record, whole and checked by FEED.
+\ Runs the quotation on the record, which is whole.
 : GIVE-RECORD ( R ^intake [ R JSON:value -- R ] -- R )
    {: w:^ body :}
    STAGE-BETWEEN w INTAKE-STAGE !
@@ -2650,7 +2593,6 @@ $4000 constant PIECE-BYTES
    s i end i - STR:SLICE {: part:str :}
    w part false RECORD-FED
    part w INTAKE-RECORD @ VEC:APPEND
-   w part LEAVE-OUT
    ended if w body GIVE-RECORD then
    end ;
 
@@ -2670,7 +2612,6 @@ $4000 constant PIECE-BYTES
    s i end i - STR:SLICE {: part:str :}
    w part false FED
    part w INTAKE-RECORD @ VEC:APPEND
-   w part LEAVE-OUT
    end s STR:LEN < if w body GIVE-RECORD then
    end ;
 
