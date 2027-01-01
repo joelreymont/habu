@@ -99,7 +99,7 @@ public
    b STREAM-FILE @ MATCH option
       none OF v VEC:COUNT 0<> if v VEC:BYTES sink execute then ENDOF
       some OF {: file:fd :}
-         b FLUSH [: file b sink READ ;] [: v 0 VEC:RESIZE-N ;] finally
+         b FLUSH [: file b sink READ ;] [: v 0 VEC:RESIZE-N file FD>N 0 2 OS-FILE:LSEEK 0< if IO then ;] finally
       ENDOF
    ;MATCH ;
 : RESET ( ^stream -- )

@@ -271,6 +271,18 @@ private
 : WITH-FORM ( ^xobject ^page-state [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
    {: row:^ s:^ dispatch paint :}
    row s [: dispatch paint rot FORM-IN ;] FORM-WITH ;
+: UNSUPPORTED? ( str -- bool )
+   {: op:str :}
+   op s" gs" STR:= op s" d" STR:= or op s" CS" STR:= or op s" cs" STR:= or
+   op s" SC" STR:= or op s" SCN" STR:= or op s" sc" STR:= or op s" scn" STR:= or op s" sh" STR:= or ;
+: FIXED-ARITY ( str -- n )
+   {: op:str :}
+   op s" q" STR:= op s" Q" STR:= or op s" BT" STR:= or op s" ET" STR:= or op s" T*" STR:= or if 0 exit then
+   op s" cm" STR:= op s" Tm" STR:= or if 6 exit then
+   op s" Tf" STR:= op s" Td" STR:= or op s" TD" STR:= or if 2 exit then
+   op s" Tc" STR:= op s" Tw" STR:= or op s" Tz" STR:= or op s" TL" STR:= or
+   op s" Ts" STR:= or op s" Tr" STR:= or op s" Do" STR:= or if 1 exit then
+   op PDF-GRAPHICS:ARITY ;
 : OP ( str ^PDF-CONTENT:operands ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] -- )
    {: op:str o:^ s:^ resolve sink paint images check :}
    op check execute
@@ -301,8 +313,7 @@ private
    op s" Do" STR:= if o s OBJECT-SPEC {: row:^ :}
       row XOBJECT-IS-IMAGE @ if row XOBJECT-IMAGE @ g PDF--TEXT-TEXT--STATE:CTM @ images execute
       else row s [: resolve sink paint images check recurse ;] paint WITH-FORM then exit then
-   op s" gs" STR:= op s" d" STR:= or op s" CS" STR:= or op s" cs" STR:= or
-   op s" SC" STR:= or op s" SCN" STR:= or op s" sc" STR:= or op s" scn" STR:= or op s" sh" STR:= or if PDF:E-STREAM-FORM throw then ;
+   op UNSUPPORTED? if PDF:E-STREAM-FORM throw then ;
 
  : IGNORE-PAINT ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ) drop drop 2drop ;
 : CHECKED-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] ^ARENA:arena -- )
@@ -414,9 +425,10 @@ private
    {: op:str o:^ s:^ resolve sink paint images check :}
    op check execute
    op SHOW-MODE dup 0 >= if o swap s sink SHOW-STREAM exit then drop
-   \ All supported nonshow operators have at most six word/name operands;
-   \ arrays and strings are not materialised into ordinary operator storage.
-   o PDF-CONTENT:STREAM# 6 > if PDF:E-STREAM-FORM throw then
+   \ Ignored operators, including marked-content property lists, need no
+   \ materialised operands. The check has already made the caller's decision.
+   op FIXED-ARITY dup 0< if drop op UNSUPPORTED? if PDF:E-STREAM-FORM throw then exit then
+   o PDF-CONTENT:STREAM# <> if PDF:E-SYNTAX throw then
    s PAGE-STATE-STREAMING @ {: z:^ :} z STREAMING-OPERANDS @ {: fixed:^ :}
    o fixed z STREAMING-SCALAR @ PDF-CONTENT:FIXED-OPERANDS
    op s" Do" STR:= if
