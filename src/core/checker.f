@@ -28378,11 +28378,13 @@ $10 constant WFN-INIT
    pt MK-PTR STEP-FIELD RES-TRUE ;
 
 \ A build's own C2-MEM entries, kind k's at cell k, k from 2 to 8, 0 for none:
-\ they are new code, which the running engine's scope-kind? does not know. A
-\ process runs one build, so nothing clears them.
+\ they are new code, which the running engine's scope-kind? does not know. Its
+\ close takes them back, since the next build lays other words at their addresses.
 SCRATCH{
 create BUILD-SCOPES 9 cells allot
 }SCRATCH
+: HOLD-SCOPES ( -- ) 9 2 ?do  BUILD-SCOPES i cells + 0 CELL-ENTRY+  loop ;
+HOLD-SCOPES
 
 public
 \ C2-MEM's word whose entry scope-kind? answers kind k for, k from 2 to 8.

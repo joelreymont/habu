@@ -512,6 +512,34 @@ TYPED-VARIABLE U-COMPACTED bool
 
 CASE-U
 
+\ The checker types a build's C2-MEM scope words by their code entry. The second
+\ build lays LAID-AT-ENTRY, a name as long, where the first laid WITH-MUT-LOAN, so a
+\ kept entry would type it.
+variable AT-Y1
+variable AT-Y2
+
+: BODY-Y1 ( -- )
+   s" package C2-MEM public : WITH-MUT-LOAN ( n -- n ) 1 + ; ;package" evaluate-closed
+   ndict@ 1- XREF-REC XREF-START AT-Y1 !
+   CHECK:SCOPE-ENTRIES! ;
+
+: BODY-Y2 ( -- )
+   s" package LK-PY public : LAID-AT-ENTRY ( n -- n ) 1 + ; ;package" evaluate-closed
+   ndict@ 1- XREF-REC XREF-START AT-Y2 !
+   s" : LK-Y ( n -- n ) LK-PY:LAID-AT-ENTRY ;" evaluate-closed ;
+
+\ Both bodies are compiled before either build runs, so each opens at the same CP.
+: CASE-Y ( -- )
+   TAKE-HOST
+   0 AT-Y1 !  -1 AT-Y2 !
+   [: BODY-Y1 ;] BUILD
+   [: BODY-Y2 ;] BUILD
+   AT-Y2 @ AT-Y1 @ T=
+   HOST-CHECK
+   s" y: a build's scope entry does not type the word a later build lays there" SAY ;
+
+CASE-Y
+
 ;package
 
 T-REPORT
