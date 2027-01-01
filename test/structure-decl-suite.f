@@ -1636,6 +1636,13 @@ DECL-DIAG:PROSE
 s" STRUCTURE sdbcolon BUFFER b SDB-N13 ;STRUCTURE" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad structure declaration `sdbcolon`\n" DECL-DIAG:HAS? TTRUE
 s" SDB-N13" s" buffer byte count must be a number or a constant above 0" DECL-DIAG:CAUSE? TTRUE
+ENUM sdbvt red blue ;ENUM
+DECL-DIAG:PROSE
+s" STRUCTURE sdbred BUFFER b SDBVT:RED ;STRUCTURE" TEST-EVAL:RC 70 T=
+s" SDBVT:RED" s" buffer byte count must be a number or a constant above 0" DECL-DIAG:CAUSE? TTRUE
+DECL-DIAG:PROSE
+s" STRUCTURE sdbblue BUFFER b SDBVT:BLUE ;STRUCTURE" TEST-EVAL:RC 70 T=
+s" SDBVT:BLUE" s" buffer byte count must be a number or a constant above 0" DECL-DIAG:CAUSE? TTRUE
 \ A count name a used public shares with a global is rejected as a call of it.
 package SDBPA
 public

@@ -8,6 +8,7 @@
 
 require src/lib/string.f
 require src/lib/string-option.f
+require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/json/value.f
@@ -69,6 +70,14 @@ create SPOT-BUF PATH-CAP allot
 : RECORDS ( -- n )
    GT-ERR$ s" error[" STR:COUNT-SUB  GT-ERR$ s" error[E-CHECK-REJECTED]" STR:COUNT-SUB - ;
 
+\ A check that ends on rejections, with status 70, counts them in its last record.
+: COUNTED-END ( n -- ) {: rc:n :}
+   RECORDS {: n:n :}
+   rc 70 <>  GT-ERR$ s" error[E-CHECK-STOPPED]" STR:CONTAINS? or if exit then
+   SB-RESET  s" error[E-CHECK-REJECTED]: the check ends after " SB-APPEND
+   n FMT:SB-U  n 1 = if s"  rejection" else s"  rejections" then SB-APPEND  GE-SB-LF
+   SB$ PROG$ GE-EXPECT-ERR-HAS ;
+
 \ The run's status and its first record's code and place, which follows lead;
 \ an empty code is no record at all.
 : GIVES-AT ( str str str n -- ) {: code:str lead:str place:str rc:n :}
@@ -83,7 +92,7 @@ create SPOT-BUF PATH-CAP allot
    code s" /" place rc GIVES-AT ;
 
 : CHECKS ( str str n -- ) {: code:str place:str rc:n :}
-   s" --check" RUN  UNTOUCHED  code place rc GIVES ;
+   s" --check" RUN  UNTOUCHED  code place rc GIVES  rc COUNTED-END ;
 
 \ Checks a LOOSE-PROGRAM, which stops at place after R0's rejection.
 : STOPS ( str -- ) {: place:str :}
@@ -144,7 +153,9 @@ create SPOT-BUF PATH-CAP allot
    s" dot18.f" S\" package P public  s\" : 0= ( bool -- bool ) drop true ;\" evaluate\nHB-TARGET-LINUX? 0= [if] : A ( -- n ) s\" x\" ; [then]  ;package\n" PROGRAM
    s" E-MISMATCH" s" dot18.f:2:39" 70 AGREES
    s" dot19.f" S\" require src/lib/ffi-abi.f\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n" PROGRAM
-   s" E-FFI-LIBRARY" s" dot19.f:2:1" 70 AGREES
+   \ A throw of a code of its own ends the check as it ends the load, uncounted.
+   s" --check" RUN  s" E-FFI-LIBRARY" s" dot19.f:2:1" 70 GIVES
+   s" --load" RUN  s" E-FFI-LIBRARY" s" dot19.f:2:1" 70 GIVES
    s" dot20.f" S\" : MK ( -- ) create ;\nMK FOO\n" PROGRAM
    s" " s" " 0 AGREES
    s" dot21.f" S\" package PF  : FUNCTION: ( -- ) ;  FUNCTION:  ;package\n" PROGRAM
@@ -163,6 +174,9 @@ create SPOT-BUF PATH-CAP allot
    1 RECORDS=
    s" dot32.f" S\" 5 >MS constant M  : T ( n -- ) drop ;  : X ( -- ) M T ;\n" PROGRAM
    s" E-MISMATCH" s" dot32.f:1:53" 70 AGREES
+   \ A package's own word of a loader's name is that word.
+   s" dot46.f" S\" package KEVP : REQUIRED ( n str str -- n ) 2drop ; : USE ( -- n ) 5 s\" a\" s\" b\" REQUIRED ; ;package\n" PROGRAM
+   s" " s" " 0 AGREES
    s" dot33.f" S\" STRUCTURE sx DERIVE addr FIELD a n ;STRUCTURE\nSTRUCTURE sy BUFFER raw SX:BYTES ;STRUCTURE\n" PROGRAM
    s" " s" " 0 AGREES ;
 
@@ -209,6 +223,16 @@ create SPOT-BUF PATH-CAP allot
    s" a TRUSTED: body's quotation cannot read its definition's local" PROG$ GE-EXPECT-ERR-HAS
    s" dot43.f" S\" : V ( -- ) 0 EFFECT:LOCAL@ ; immediate\nTRUSTED: P ( -- ) V ;\n" PROGRAM
    s" E-UNMODELED-IMMEDIATE" s" dot43.f:2:19" 70 AGREES ;
+
+\ A definer's rejection ends the file and counts.
+: THROWN ( -- )
+   s" thrown-parses.f" S\" parses: NOPE 1\n" PROGRAM
+   s" E-PARSES-DECL" s" thrown-parses.f:1:9" 70 AGREES
+   s" thrown-after.f" S\" : B ( -- ) NOPE ;\ngenerates: NOWHERE ( -- n )\n" PROGRAM
+   s" E-UNDEFINED" s" thrown-after.f:1:12" 70 CHECKS
+   2 RECORDS=
+   s" thrown-definer.f" S\" require src/lib/arena.f\nSTRUCTURE ta FIELD a n ;STRUCTURE\n: TA-NEW ( -- ) ;\nARENA TA ta\n" PROGRAM
+   s" E-DUPLICATE-DEFINITION" s" thrown-definer.f:4:7" 70 AGREES ;
 
 \ A word whose body calls a rejected word is withheld with no record; a
 \ definer's call of it, an export of it and a call of that export are withheld
@@ -958,7 +982,8 @@ public
    T-RESET
    s" habu-check-run" GT-START
    s" sub" SPOT$ FS:MAKE-DIR
-   STACKS EVALUATES EXPORTS DEFINERS WITHHELD READS-ON EXITS-HELD ACTING SETUP RUNNING UNKNOWN ENDINGS
+   STACKS EVALUATES EXPORTS DEFINERS THROWN WITHHELD READS-ON EXITS-HELD ACTING SETUP RUNNING
+   UNKNOWN ENDINGS
    RUN-RECORDS LISTEDS POLICIES OWNED PROBED COUNTS INHERITED
    JSONS JSON-STDIN CARRIEDS COMMANDS
    GT-CLEANUP

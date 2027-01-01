@@ -614,6 +614,12 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    then ;
 
 \ ---- a step's run and a source's reading ----------------------------------------
+\ Counts start rejections as the program's own run ends with the throw rc; of
+\ those the run recorded, the last is the check's when its throw left the run.
+: LEFT-OWN ( n n -- ) {: start:n rc:n :}
+   rc EXIT-STATUS:REJECTED =  COUNTED start > and if 1 else 0 then {: thrown:n :}
+   REJECTION:TALLY start - thrown - MULTI-ERR-BASE ! ;
+
 \ Runs q, the step's word; own: the program loaded it; last: no step follows; rest:
 \ what the reader rejects after it, as RUN-REST. Answers its throw and verdict.
 : RUN-STEP ( [ -- ] bool bool n -- n n ) {: q own:bool last:bool rest:n :}
@@ -648,7 +654,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    parses RUN-PARSES !  was-last RUN-LAST !  was-rest RUN-REST !  held RUN-HELD !
    was-outer RUN-OUTER !  was-base RUN-BASE !
    STATE @ back GO
-   mine if REJECTION:TALLY start - MULTI-ERR-BASE ! then
+   mine if start rc LEFT-OWN then
    DROPPED @ {: kept:n :}
    outer DROPPED !
    kept 0=  REJECTION:CARRIED? 0=  and if 0 CODE-U ! then
@@ -693,7 +699,7 @@ CAST: >ROUTINE ( n -- [ -- ] )
    STATE @ OWN GO
    n >ROUTINE catch {: rc:n :}
    STATE @ back GO
-   REJECTION:TALLY start - MULTI-ERR-BASE !
+   start rc LEFT-OWN
    rc 0<> if rc throw then ;
 
 \ ---- an entry into acting code --------------------------------------------------

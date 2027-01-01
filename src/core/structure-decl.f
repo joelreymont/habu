@@ -963,12 +963,14 @@ EXPORT CHECKER-OVERLAY:VALUE
 : COUNT-REC ( str -- nullable<n> ) {: s:str :}
    s s CHECKER-BIND drop
    s scope-find drop drop drop ;
+EXPORT CHECKER-LBUF:BY-EFFECT?
 \ A count token's value and true: an integer literal or the value of the
-\ constant it binds; false for anything else.
+\ constant of an `n` it binds; false for anything else, an enum's variant too.
 : COUNT-VALUE ( str -- n bool ) {: s:str :}
    s NUMERAL:READ drop {: v:n flt:bool ok:bool :}
    ok IF v flt 0= EXIT THEN
-   s COUNT-REC VALUE ;
+   s COUNT-REC {: rec:nullable<n> :}
+   s BY-EFFECT? IF rec VALUE ELSE 0 NO THEN ;
 EXPORT CHECKER-OVERLAY:UNSTATED?
 EXPORT CHECK:UNSEEN-COVERS?
 \ In a replay, whether the run may still give the count a value: it names a
