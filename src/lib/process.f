@@ -894,7 +894,8 @@ ENUM overflow
    DRAIN-SPANS ;
 
 \ A growing capture reads at most this many bytes a turn; SINK grows the
-\ caller's storage, keeping its bytes, and answers byte 0, or fails the capture.
+\ caller's storage, keeping its bytes, and answers byte 0, or fails the capture,
+\ as a halt seen in it does.
 $10000 constant GROW-CHUNK
 
 \ SINK's first byte replaces the none READ-GROWING hands in, since catch
@@ -905,7 +906,8 @@ $10000 constant GROW-CHUNK
 
 : READ-GROWING ( ^n ^n [ n -- ^u8 ] n -- )
    {: fdp:^ lenp:^ sink limit:n :}
-   NULLABLE:NONE sink lenp [: SINK-ROOM ;] catch {: buf s lp code:n :}
+   NULLABLE:NONE sink lenp
+   [: [: SINK-ROOM ;] HALT-ENDS ;] catch {: buf s lp code:n :}
    code 0= if fdp buf GROW-CHUNK limit min lp READ-UPTO exit then
    code THROW-CAPTURE ;
 

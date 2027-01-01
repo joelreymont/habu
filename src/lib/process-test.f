@@ -16,6 +16,7 @@ require src/lib/process-tree.f
 require src/lib/os-process.f
 require src/lib/process-fork.f
 require src/lib/process-argv.f
+require src/lib/process-env.f
 require src/lib/process-command.f           \ CMD runs `id -u` for PROCESS:EUID
 require src/lib/signal.f
 require src/lib/task.f
@@ -1493,6 +1494,60 @@ variable PT-LATE-BYTES                   \ the bytes handed so far
    PT-LATE-BYTES @ 6 T=
    T-LABEL-CLEAR ;
 
+\ A halt observed in the caller's code that takes a child's output, a sink or
+\ a growing capture's room, ends the capture. The child sleeps on past the
+\ output that called that code, so only the capture's end ends it.
+: PT-HALT-SCRIPT$ ( -- str ) s" echo up; exec sleep 30" ;
+
+variable PT-HALT-PID                     \ the child whose output was taken
+variable PT-HALT-READY
+TASK:MIN-STACK TASK:TASK PT-HALTEE
+
+: PT-HALT-PARK ( -- )
+   PROCESS:PID @ PT-HALT-PID !
+   1 PT-HALT-READY atomic!
+   begin TASK:PAUSE again ;
+
+: PT-HALT-SINK ( -- )
+   PT-HALT-SCRIPT$ PT-SH-REQUEST
+   PROCESS-STDIO:NULL [: drop PT-HALT-PARK ;] PT-SINK PROCESS-STDIO:NULL
+   PROCESS:RUN PT-EXITED drop 2drop ;
+
+: PT-HALT-ROOM ( n -- ^u8 ) drop PT-HALT-PARK ;
+
+: PT-HALT-GROWING ( -- )
+   PROC-ARGV-ENV-RESET
+   s" -c" PROC-ARGV+
+   PT-HALT-SCRIPT$ PROC-ARGV+
+   s" /bin/sh" s" " [: PT-HALT-ROOM ;] PT-ERR 32 >LEN TIME:FOREVER
+   RUN-ARGV-ENV-STDIN-GROWING-CAPTURE-OUTCOME PROCESS:ENDING>RC drop 2drop ;
+
+: PT-HALTEE-DONE? ( -- bool ) PT-HALTEE TASK:DONE? ;
+
+\ Halts a task running body once PT-HALT-PARK holds it.
+: PT-HALTED ( [ -- ] -- ) {: body :}
+   0 PT-HALT-READY !  0 PT-HALT-PID !
+   PT-FDS-BEFORE PT-FDS {: before:str :}
+   body PT-HALTEE TASK:ACTIVATE
+   PT-HALT-READY 1 PT-HALTEE TEST-WAIT:FOR-CELL
+   PT-HALTEE TASK:HALT
+   [: PT-HALTEE-DONE? ;] TEST-WAIT:POLL
+   PT-HALTEE TASK:JOIN MATCH result
+      ok OF drop 1 0 T= ENDOF
+      err OF E-TASK-NO-RESULT T= ENDOF
+   ;MATCH
+   PT-HALT-PID @ 0 > TTRUE
+   PT-HALT-PID @ >PID PROCESS:ALIVE? TFALSE
+   PT-FDS-AFTER PT-FDS before T$=
+   T-LABEL-CLEAR ;
+
+: TEST-HALTED-TAKERS ( -- )
+   s" halt: one seen in a sink ends the child and closes its pipes" T-LABEL
+   ['] PT-HALT-SINK PT-HALTED
+   s" halt: one seen in a growing capture's room ends the child and closes its pipes"
+   T-LABEL
+   ['] PT-HALT-GROWING PT-HALTED ;
+
 \ WITH-TICK: the tick runs only while a capture's child runs, a period apart
 \ at most often, and a throw from it ends the capture as a stop does.
 50 constant PT-TICK-MS
@@ -1766,6 +1821,7 @@ variable PT-LOOKS                        \ the looks that ran
    TEST-RUN-EXIT-CODE
    TEST-RUN-BOUNDED
    TEST-RUN-SINK-LATE
+   TEST-HALTED-TAKERS
    TEST-TICK-CALLED
    TEST-TICK-GONE
    TEST-TICK-THROW
