@@ -927,18 +927,21 @@ private
    again ;
 
 
-: CONTENT-LENGTH ( ^conn -- n ) {: rec:^conn :}
-   rec s" content-length" COUNT-HEADER {: count:n :}
-   count 0= if -1 exit then
-   count 1 > if -2 exit then
-   rec s" content-length" HEADER$ drop {: v:str :}
-   v STR:LEN 0= if -2 exit then
+\ A Content-Length's value, -2 unless it is digits whose number a cell holds.
+: LENGTH-VALUE ( str -- n ) {: v:str :}
    v STR:DIGITS? 0= if -2 exit then
    v STR:>NUMBER?
    MATCH option
       some OF ENDOF
       none OF -2 ENDOF
    ;MATCH ;
+
+
+: CONTENT-LENGTH ( ^conn -- n ) {: rec:^conn :}
+   rec s" content-length" COUNT-HEADER {: count:n :}
+   count 0= if -1 exit then
+   count 1 > if -2 exit then
+   rec s" content-length" HEADER$ drop LENGTH-VALUE ;
 
 
 : CHUNKED? ( ^conn -- bool ) {: rec:^conn :}
@@ -1005,8 +1008,9 @@ private
 
 \ A handler that goes on in another protocol on its request's connection - a
 \ WebSocket upgrade, src/lib/net/ws.f - takes the connection with TAKE-OVER. The
-\ connection is on offer only while that handler runs; once taken, its task
-\ answers nothing on it and leaves it to the taker.
+\ connection is on offer only while that handler runs and nothing of its answer
+\ has been sent; once taken, its task answers nothing on it and leaves it to the
+\ taker.
 0 constant KEPT                   \ the connection task's own, as between handlers
 1 constant OFFERED                \ a handler is running and may take it
 2 constant TAKEN                  \ the handler took it for good
@@ -1145,8 +1149,9 @@ public
 \ answered with that read's rejection (413, 400, or 408 when its deadline
 \ passed) whatever the handler set, or not at all when the connection failed.
 \ Asked from another task it
-\ is E-HANDLE; after the handler or its TAKE-OVER, E-STATE. A body the handler
-\ never asked for closes the connection after the answer.
+\ is E-HANDLE; after the handler, its TAKE-OVER or the first send of its WRITEs,
+\ E-STATE. A body the handler never asked for closes the connection after the
+\ answer.
 : BODY$ ( request -- str )
    CONN-OF-REQUEST {: rec:^conn :}
    rec BODY-READY
@@ -1192,7 +1197,7 @@ public
 \ TAKE-OVER.
 : CLIENT-GONE? ( request -- bool )
    CONN-OF-REQUEST {: rec:^conn :}
-   rec HOLDING
+   rec BEGUN? 0= if rec HOLDING then
    rec CONN-SERVING @ TCP4:HUNG-UP? ;
 
 

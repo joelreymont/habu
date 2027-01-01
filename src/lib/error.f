@@ -867,7 +867,7 @@ generates: FAULT ( -- n )
 -9333 s" a negative payload length, or an extended length with its high bit set or not in its shortest form" ERROR:CODE E-WS-LENGTH
 -9334 s" a payload longer than the receiver's bound" ERROR:CODE E-WS-TOO-BIG
 -9335 s" a mask bit the sender must not set or must set, or a key the sender cannot use" ERROR:CODE E-WS-MASK
--9340 s" START on a running server, BIND on a bound or running server, STOP on a stopped one, a hook installed while one runs, a second STATIC-ROOT, a TAKE-OVER outside a running handler or a second one inside it, a BODY$ outside its running handler or after its TAKE-OVER, BEARER:ISSUER!, BEARER:METADATA!, BEARER:METADATA-ROUTES, BEARER:APP! or TEST-ISSUER:CLIENT+ while serving, BEARER:ADMIT? or BEARER:RESOURCE-METADATA before ISSUER!, BEARER:RESOURCE-METADATA or BEARER:METADATA-ROUTES with no METADATA! URL stated, BEARER:CALLER-KEY outside an admitted request of a person or a listed app, or BEARER:TOKEN or BEARER:REFRESH before CLIENT!" ERROR:CODE E-HTTP-STATE
+-9340 s" START on a running server, BIND on a bound or running server, STOP on a stopped one, a hook installed while one runs, a second STATIC-ROOT, a TAKE-OVER outside a running handler or a second one inside it, a BODY$ outside its running handler, after its TAKE-OVER or once its answer's first bytes went, a STATUS!, HEADER!, BODY!, JSON!, BYTES!, ERROR! or TAKE-OVER once they went, a body given by WRITE and by BODY!, JSON! or BYTES!, a WRITE after TAKE-OVER or past the Content-Length its handler stated, an answer whose body is another length than that, a STATUS! that gives a body to an answer whose pieces were dropped for a status without one, BEARER:ISSUER!, BEARER:METADATA!, BEARER:METADATA-ROUTES, BEARER:APP! or TEST-ISSUER:CLIENT+ while serving, BEARER:ADMIT? or BEARER:RESOURCE-METADATA before ISSUER!, BEARER:RESOURCE-METADATA or BEARER:METADATA-ROUTES with no METADATA! URL stated, BEARER:CALLER-KEY outside an admitted request of a person or a listed app, or BEARER:TOKEN or BEARER:REFRESH before CLIENT!" ERROR:CODE E-HTTP-STATE
 -9341 s" a request or response handle past its request or not the calling task's, or a request asked of a task that serves none" ERROR:CODE E-HTTP-HANDLE
 -9342 s" an idle deadline under 1 ms" ERROR:CODE E-HTTP-IDLE
 -9343 s" more headers than the table holds, or a negative body length" ERROR:CODE E-HTTP-CAPACITY
@@ -895,6 +895,7 @@ generates: FAULT ( -- n )
 -9414 s" SEND-TEXT of bytes that are not UTF-8 (RFC 6455 section 5.6)" ERROR:CODE E-WS-TEXT
 -9415 s" ACCEPT before WS's first START, while a START starts it or after one threw starting it; STOP outside a run, while a START starts it, while another STOP runs or on WS's own task; a START while one starts or WS runs, or while a handler call an earlier STOP left running is still out" ERROR:CODE E-WS-STATE
 -9440 s" a response header whose name is empty or not an RFC 9110 token, or whose value holds a CR, an LF or a NUL" ERROR:CODE E-HTTP-HEADER
+-9441 s" the peer stopped taking a body a handler was writing; the server closes the connection and reports no fault" ERROR:CODE E-HTTP-BODY-WRITE
 -9604 s" the body binds other than its scan's count of locals" ERROR:FAULT E-T0-BINDS
 -9608 s" an operation over a width it cannot move" ERROR:FAULT E-T0-BUNDLE
 

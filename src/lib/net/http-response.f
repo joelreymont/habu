@@ -1,7 +1,7 @@
 \ http-response.f - the response a handler builds in its connection's record: a
-\ status, header lines, a borrowed body span, and the error answer every
-\ rejection shares, rendered by the one hook ON-ERROR installs
-\ (src/lib/net/http.f).
+\ status, header lines, a borrowed body span or the pieces of one, and the
+\ error answer every rejection shares, rendered by the one hook ON-ERROR
+\ installs (src/lib/net/http.f).
 require src/lib/net/http-request.f
 require src/lib/json.f
 require src/lib/vector.f
@@ -22,6 +22,10 @@ $2D constant DASH-BYTE
 10 constant DECIMAL
 $30 constant ZERO-BYTE
 1000 constant MS-PER-S
+204 constant NO-CONTENT
+
+\ The throw of a handler's WRITE whose send failed.
+E-HTTP-BODY-WRITE constant E-BODY-WRITE
 
 : OUT+ ( str ^conn -- ) {: src:str rec:^conn :}
    src STR:DATA src STR:LEN BUF:N>BLEN rec OUT-BUF BUF:APPEND-SPAN ;
@@ -172,15 +176,24 @@ $30 constant ZERO-BYTE
 \ A 304 carries no body and no length: the cached representation supplies both.
 \ A 204 has nothing to send at all, so it carries neither.
 : BODYLESS? ( n -- bool ) {: status:n :}
-   status 204 = if true exit then
+   status NO-CONTENT = if true exit then
    status 304 = ;
 
 
-: LENGTH-HEADER ( ^conn -- ) {: rec:^conn :}
-   rec SLOT-STATUS@ BODYLESS? if exit then
+: LENGTH-LINE ( n ^conn -- ) {: len:n rec:^conn :}
    s" Content-Length: " rec OUT+
-   rec BODY-LEN@ rec NUM$ rec OUT+
+   len rec NUM$ rec OUT+
    rec CRLF+ ;
+
+
+\ The length the handler stated, else the body's. RFC 9110 8.6 lets a 304 state
+\ one and forbids it a 204.
+: LENGTH-HEADER ( ^conn -- ) {: rec:^conn :}
+   rec SLOT-STATUS@ {: status:n :}
+   rec CONN-STATED @ {: stated:n :}
+   stated 0 >= status NO-CONTENT <> and if stated rec LENGTH-LINE exit then
+   status BODYLESS? if exit then
+   rec BODY-LEN@ rec LENGTH-LINE ;
 
 
 \ The Request-Id line, written through the quotation: a record's answer and a
@@ -191,29 +204,199 @@ $30 constant ZERO-BYTE
    s\" \r\n" put execute ;
 
 
-: HEAD-BYTES ( ^conn -- ) {: rec:^conn :}
+: HEAD-LINES ( ^conn -- ) {: rec:^conn :}
    rec OUT-BUF BUF:CLEAR
    rec STATUS-LINE
    rec HDR-BUF BUF$ rec OUT+
    rec SLOT-ID$ [: rec OUT+ ;] ID-LINE
-   rec CONNECTION-HEADER
+   rec CONNECTION-HEADER ;
+
+
+: HEAD-BYTES ( ^conn -- ) {: rec:^conn :}
+   rec HEAD-LINES
    rec LENGTH-HEADER
    rec CRLF+ ;
+
+
+: HEAD? ( ^conn -- bool )
+   SLOT-METHOD$ s" HEAD" STR:= ;
 
 
 \ An answer sent as its head alone: a bodyless status, or HEAD, which has the
 \ same length as GET.
 : NO-BODY? ( ^conn -- bool ) {: rec:^conn :}
    rec SLOT-STATUS@ BODYLESS? if true exit then
-   rec SLOT-METHOD$ s" HEAD" STR:= ;
+   rec HEAD? ;
 
 
-: SEND ( TCP4:connection response -- bool ) {: conn:TCP4:connection subject:response :}
-   subject CONN-OF-RESPONSE {: rec:^conn :}
+: SEND-WHOLE ( TCP4:connection ^conn -- bool ) {: conn:TCP4:connection rec:^conn :}
    rec HEAD-BYTES
    conn rec OUT-BUF BUF$ WRITE-SPAN 0= if false exit then
    rec NO-BODY? if true exit then
    conn rec BODY-PTR@ rec BODY-LEN@ >str WRITE-SPAN ;
+
+
+\ An answer in pieces whose handler stated no length is chunked; HTTP/1.0 has no
+\ chunks, so there it ends at the close.
+: CHUNKING? ( ^conn -- bool ) {: rec:^conn :}
+   rec CONN-STATED @ 0 >= if false exit then
+   rec SLOT-VERSION$ s" HTTP/1.1" STR:= ;
+
+
+\ The head of an answer in pieces, built before the first of it is sent.
+: PIECES-HEAD ( ^conn -- ) {: rec:^conn :}
+   rec CONN-STATED @ {: stated:n :}
+   rec CHUNKING? {: chunks:bool :}
+   stated 0 < chunks 0= and if 0 rec KEEP-ALIVE! then
+   rec HEAD-LINES
+   stated 0 >= if stated rec LENGTH-LINE then
+   chunks if s\" Transfer-Encoding: chunked\r\n" rec OUT+ then
+   rec CRLF+ ;
+
+
+\ A failed send breaks the answer and ends its handler.
+: UNBROKEN ( bool ^conn -- ) {: sent:bool rec:^conn :}
+   sent if exit then
+   construct answering broken rec CONN-ANSWER !
+   E-BODY-WRITE throw ;
+
+
+: SEND-HEAD ( ^conn -- ) {: rec:^conn :}
+   construct answering flowing rec CONN-ANSWER !
+   rec CONN-SERVING @ rec OUT-BUF BUF$ WRITE-SPAN rec UNBROKEN ;
+
+
+: HEX-DIGIT ( n -- u8 ) {: d:n :}
+   d DECIMAL < if d ZERO-BYTE + else d DECIMAL - [char] a + then >U8 ;
+
+
+\ A chunk's line is written from its end, which lies where the room begins, to
+\ its first byte, whose offset each word answers.
+: BYTE-BEFORE ( u8 SPAN:span<u8> n -- n ) {: byte:u8 into:SPAN:span<u8> end:n :}
+   end 1- {: at:n :}
+   byte into at SPAN:U8!
+   at ;
+
+
+: CRLF-BEFORE ( SPAN:span<u8> n -- n ) {: into:SPAN:span<u8> end:n :}
+   LF into end BYTE-BEFORE {: at:n :}
+   CR into at BYTE-BEFORE ;
+
+
+: HEX-BEFORE ( n SPAN:span<u8> n -- n ) {: value:n into:SPAN:span<u8> end:n :}
+   value HEX-BASE mod HEX-DIGIT into end BYTE-BEFORE {: at:n :}
+   value HEX-BASE < if at exit then
+   value HEX-BASE / into at RECURSE ;
+
+
+\ The line that opens a chunk of size bytes, behind the CRLF that closes the
+\ chunk before it: that CRLF never goes in a send of its own.
+: CHUNK-LINE ( n ^conn -- n ) {: size:n rec:^conn :}
+   rec FRAMED-ROOM {: into:SPAN:span<u8> :}
+   into CHUNK-HEAD-CAP CRLF-BEFORE {: end:n :}
+   size into end HEX-BEFORE {: at:n :}
+   rec BODY-LEN@ rec CONN-ROOM-U @ = if at exit then
+   into at CRLF-BEFORE ;
+
+
+\ Sends what the room holds as the start of a chunk of size bytes, 0 for none,
+\ with the tail bytes laid behind it.
+: SEND-ROOM ( n n ^conn -- bool ) {: size:n tail:n rec:^conn :}
+   size 0 > rec CHUNKING? and if size rec CHUNK-LINE else CHUNK-HEAD-CAP then {: at:n :}
+   CHUNK-HEAD-CAP at - rec CONN-ROOM-U @ + tail + {: len:n :}
+   rec CONN-SERVING @ rec FRAMED-ROOM at len SPAN:SUB SPAN:$ WRITE-SPAN ;
+
+
+\ Lays the end of a chunked answer behind what the room holds; its length.
+: LAST-CHUNK ( ^conn -- n ) {: rec:^conn :}
+   rec CHUNKING? 0= if 0 exit then
+   s\" \r\n0\r\n\r\n"
+   rec FRAMED-ROOM CHUNK-HEAD-CAP rec CONN-ROOM-U @ + SPAN:SKIP SPAN:COPY
+   CHUNK-END-CAP ;
+
+
+: SEND-END ( ^conn -- bool ) {: rec:^conn :}
+   rec CONN-ROOM-U @ rec LAST-CHUNK rec SEND-ROOM ;
+
+
+\ The handler has returned: what is left of its answer, true when all of it went.
+: SEND ( TCP4:connection response -- bool ) {: conn:TCP4:connection subject:response :}
+   subject CONN-OF-RESPONSE {: rec:^conn :}
+   rec CONN-ANSWER @ MATCH answering
+      building OF conn rec SEND-WHOLE ENDOF
+      whole OF conn rec SEND-WHOLE ENDOF
+      gathering OF conn rec SEND-WHOLE ENDOF
+      flowing OF rec SEND-END ENDOF
+      broken OF false ENDOF
+   ;MATCH ;
+
+
+: OPEN-ROOM ( ^conn -- ) {: rec:^conn :}
+   0 rec CONN-ROOM-U !
+   rec ROOM-BUF 0 SPAN:TAKE SPAN:$ rec BODY-SPAN!
+   construct answering gathering rec CONN-ANSWER ! ;
+
+
+: ROOM-LEFT ( ^conn -- n ) {: rec:^conn :}
+   ROOM-CAP rec CONN-ROOM-U @ - ;
+
+
+: GATHER ( str ^conn -- ) {: piece:str rec:^conn :}
+   piece rec ROOM-BUF rec CONN-ROOM-U @ SPAN:SKIP SPAN:COPY
+   piece STR:LEN rec CONN-ROOM-U +!
+   piece STR:LEN rec CONN-BODY-LEN +! ;
+
+
+\ Sends a room filled from a piece that is longer than what is left of it. The
+\ rest gathers in the room when it fits there, else goes from where it lies, in
+\ the same chunk.
+: SPILL ( str ^conn -- ) {: piece:str rec:^conn :}
+   rec ROOM-LEFT {: fill:n :}
+   piece STR:DATA fill + piece STR:LEN fill - >str {: rest:str :}
+   rest STR:LEN ROOM-CAP > {: long:bool :}
+   piece STR:DATA fill >str rec GATHER
+   ROOM-CAP long if rest STR:LEN + then 0 rec SEND-ROOM rec UNBROKEN
+   0 rec CONN-ROOM-U !
+   long 0= if rest rec GATHER exit then
+   rec CONN-SERVING @ rest WRITE-SPAN rec UNBROKEN
+   rest STR:LEN rec CONN-BODY-LEN +! ;
+
+
+\ While an answer gathers: whether HEAD or a status without a body dropped
+\ pieces the room had no place for.
+: PIECES-DROPPED? ( ^conn -- bool ) {: rec:^conn :}
+   rec BODY-LEN@ rec CONN-ROOM-U @ <> ;
+
+
+\ Whether the piece takes the body past the length its handler stated.
+: PAST-STATED? ( str ^conn -- bool ) {: piece:str rec:^conn :}
+   rec CONN-STATED @ {: stated:n :}
+   stated 0 >= rec BODY-LEN@ piece STR:LEN + stated > and ;
+
+
+\ A body of another length than its handler stated is the handler's fault. HEAD
+\ and a status without a body may state one and give nothing, and a broken
+\ answer has already failed.
+: LENGTH-AGREES ( ^conn -- ) {: rec:^conn :}
+   rec CONN-STATED @ {: stated:n :}
+   stated 0 < stated rec BODY-LEN@ = or if exit then
+   rec NO-BODY? rec BROKEN? or if exit then
+   E-STATE throw ;
+
+
+: UNBEGUN ( ^conn -- )
+   BEGUN? if E-STATE throw then ;
+
+
+\ A body is given whole or in pieces, never both.
+: UNPIECED ( ^conn -- )
+   CONN-ANSWER @ MATCH answering
+      building OF ENDOF
+      whole OF ENDOF
+      gathering OF E-STATE throw ENDOF
+      flowing OF E-STATE throw ENDOF
+      broken OF E-STATE throw ENDOF
+   ;MATCH ;
 
 
 \ The record's writer over the record's JSON vector, empty and ready to be
@@ -260,10 +443,33 @@ $30 constant ZERO-BYTE
    E-HEADER REASON:STOP ;
 
 
+: BAD-LENGTH ( str -- ) {: value:str :}
+   REASON:OPEN s" header `Content-Length`'s value: " REASON:APPEND
+   REASON:EXPECTED s" decimal digits (RFC 9110 8.6)" REASON:APPEND
+   REASON:FOUND value REASON:SHOWN REASON:QUOTE
+   REASON:FIX s" state the body's length in bytes" REASON:APPEND
+   E-HEADER REASON:STOP ;
+
+
+: STATE-LENGTH ( str ^conn -- ) {: value:str rec:^conn :}
+   value LENGTH-VALUE {: len:n :}
+   len 0 < if value BAD-LENGTH then
+   len rec CONN-STATED ! ;
+
+
+\ A status that gives a body cannot follow pieces dropped for one that has none.
+: PIECES-KEPT ( ^conn -- ) {: rec:^conn :}
+   rec CONN-ANSWER @ construct answering gathering ANSWERING-EQ 0= if exit then
+   rec PIECES-DROPPED? rec HEAD? 0= and if E-STATE throw then ;
+
+
 public
 
+\ E-STATE once the first send of the answer's WRITEs has gone.
 : STATUS! ( response n -- ) {: subject:response status:n :}
    subject CONN-OF-RESPONSE {: rec:^conn :}
+   rec UNBEGUN
+   status BODYLESS? 0= if rec PIECES-KEPT then
    status rec SLOT-STATUS! ;
 
 
@@ -277,11 +483,17 @@ public
 \ a token, or a value holding CR, LF or NUL, throws E-HEADER before any write.
 \ A Connection value listing close writes no line: the answer says close alone,
 \ and the server closes the connection after it, as for a request's close.
+\ Content-Length writes no line of its own either: it states the body's length,
+\ which the answer carries once. A body of another length is E-STATE, thrown by
+\ the WRITE that passes it or once the handler returns; a value that is not
+\ digits is E-HEADER. After the first send of the answer's WRITEs, E-STATE.
 : HEADER! ( response str str -- )
    {: subject:response name:str value:str :}
    name TOKEN? 0= if name BAD-NAME then
    value FIELD-VALUE? 0= if name value BAD-VALUE then
    subject CONN-OF-RESPONSE {: rec:^conn :}
+   rec UNBEGUN
+   name s" Content-Length" STR:=CI if value rec STATE-LENGTH exit then
    name s" Connection" STR:=CI if
       value s" close" LIST-HAS? if 0 rec KEEP-ALIVE! exit then
    then
@@ -295,8 +507,11 @@ public
 
 \ The body is BORROWED: it must stay valid until the response has been sent,
 \ which a literal, a loaded static file and the record's own JSON vector all are.
+\ A body is given whole, by BODY!, JSON! or BYTES!, the last one standing, or in
+\ pieces by WRITE: one of them after a WRITE is E-STATE.
 : BODY! ( response str -- ) {: subject:response bytes:str :}
    subject CONN-OF-RESPONSE {: rec:^conn :}
+   rec UNPIECED
    bytes rec RESPONSE-BODY! ;
 
 
@@ -309,6 +524,7 @@ public
 : JSON! ( response [ ^JSON:writer -- ^JSON:writer ] -- )
    {: subject:response body :}
    subject CONN-OF-RESPONSE {: rec:^conn :}
+   rec UNPIECED
    rec OPEN-JSON
    [: rec CONN-JSON-W body execute
       JSON:WRITTEN$ rec RESPONSE-BODY! ;]
@@ -330,6 +546,7 @@ public
 : BYTES! ( response [ &^VEC:vector<u8> -- ] -- )
    {: subject:response body :}
    subject CONN-OF-RESPONSE {: rec:^conn :}
+   rec UNPIECED
    rec DROP-BODY
    rec JSON-OUT {: out:^VEC:vector<u8> :}
    out 0 VEC:RESIZE
@@ -397,6 +614,7 @@ PLAIN-ERRORS
 
 : DROP-BODY-HEADERS ( ^conn -- ) {: rec:^conn :}
    rec KEEP-LINES BUF:N>BLEN rec HDR-BUF BUF:LEN!
+   -1 rec CONN-STATED !
    0 rec CONN-JSON-TYPED ! ;
 
 
@@ -458,13 +676,16 @@ public
 \ Every rejection and fault this server answers, and any a handler answers
 \ itself, as the installed hook renders it; plain text until ON-ERROR says
 \ otherwise. Every hook renders on the answer less its body and the `Content-*`
-\ headers that describe it; the other headers the handler wrote stay.
+\ headers that describe it; the other headers the handler wrote stay. E-STATE
+\ once the first send of the answer's WRITEs has gone.
 : ERROR! ( response n str str -- )
    {: subject:response status:n code:str message:str :}
    subject CONN-OF-RESPONSE {: rec:^conn :}
+   rec UNBEGUN
    rec DROP-BODY
    rec DROP-BODY-HEADERS
-   subject status code message 0 ERROR-HOOK @ execute ;
+   subject status code message 0 ERROR-HOOK @ execute
+   rec LENGTH-AGREES ;
 
 
 ;package

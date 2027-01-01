@@ -4,9 +4,11 @@
 \ answers 500 with the request id), and waits for a kept-alive connection's
 \ next request itself, up to IDLE-MS. A handler runs once the head is read;
 \ the body is read when the handler asks for it (BODY$), and one it leaves
-\ unread is read before the answer (DRAIN). After LOG, every request
-\ read writes one LOG INFO access line, and a connection that ends before its
-\ first request writes one line saying why. A handler adds to its request's
+\ unread is read before the answer (DRAIN). An answer goes once its handler has
+\ returned, but one in pieces (WRITE) longer than the connection's room goes as
+\ the room fills, its head first. After LOG, every request read writes one LOG
+\ INFO access line, and a connection that ends before its first request writes
+\ one line saying why. A handler adds to its request's
 \ access line with NOTE, up to NOTES-MAX bytes: the notes, each `, <text>` in
 \ call order, follow the outcome and precede the milliseconds, so what the
 \ handler knows of the request joins its one line. They live in the request's
@@ -182,8 +184,22 @@ private
 \ caller is about to render it.
 : DROP-ANSWER ( ^conn -- ) {: rec:^conn :}
    rec HDR-BUF BUF:CLEAR
+   -1 rec CONN-STATED !
    0 rec CONN-JSON-TYPED !
    rec DROP-BODY ;
+
+
+\ True when the answer's head has gone: no other answer may follow it, so its
+\ connection closes as it stands.
+: CUT ( ^conn -- bool ) {: rec:^conn :}
+   rec BEGUN? 0= if false exit then
+   construct answering broken rec CONN-ANSWER !
+   true ;
+
+
+\ Whether the code is that of a WRITE whose send failed: the peer's doing.
+: SEND-FAILED? ( ^conn n -- bool ) {: rec:^conn code:n :}
+   code E-BODY-WRITE = rec BROKEN? and ;
 
 
 \ The error hook runs outside the handler's boundary for a rejection and for a
@@ -193,7 +209,8 @@ private
 \ lives on. PLAIN-ERROR is called directly: ERROR! would run the same hook.
 : HOOK-FAULT ( ^conn n -- ) {: rec:^conn code:n :}
    code 0= if exit then
-   rec code REPORT-FAULT
+   rec code SEND-FAILED? 0= if rec code REPORT-FAULT then
+   rec CUT if exit then
    rec DROP-ANSWER
    rec RESPONSE-OF rec SLOT-STATUS@ s" error_hook"
    s" the error hook did not finish this answer" PLAIN-ERROR ;
@@ -302,23 +319,36 @@ ENUM opening opened ended late broken stopped ;ENUM
 
 
 \ A body read that did not complete throws E-BODY-READ out of its handler:
-\ ANSWER rejects the request, so that throw is no fault.
+\ ANSWER rejects the request, so that throw is no fault, nor is a WRITE's whose
+\ send failed.
 : FAULT? ( ^conn n -- bool ) {: rec:^conn code:n :}
    code 0= if false exit then
+   rec code SEND-FAILED? if false exit then
    code E-BODY-READ <> if true exit then
    rec BODY-REJECTED? 0= ;
 
 
+\ The handler, then the check of the length it stated. An answer that is the
+\ taker's or a rejected body read's is not held to it.
+: RUN-HANDLER ( ^conn -- ) {: rec:^conn :}
+   rec DISPATCH
+   rec CONN-HOLDER @ TAKEN = rec BODY-REJECTED? or if exit then
+   rec LENGTH-AGREES ;
+
+
 \ Every fault answer is a 500, stored before the hook runs so that a hook that
-\ throws before setting it still leaves the status the client is owed. True
-\ when the handler took the connection, which is then owed no answer at all.
+\ throws before setting it still leaves the status the client is owed. A fault
+\ after the answer's head has gone gets none, and ANSWER answers one after a
+\ rejected body read. True when the handler took the connection, which is then
+\ owed no answer at all.
 : HANDLE-REQUEST ( ^conn -- bool ) {: rec:^conn :}
    OFFERED rec CONN-HOLDER !
-   [: rec DISPATCH ;] catch {: code:n :}
+   [: rec RUN-HANDLER ;] catch {: code:n :}
    rec code FAULT? {: fault:bool :}
    fault if rec code REPORT-FAULT then
    rec WITHDRAW if true exit then
    fault 0= if false exit then
+   rec CUT rec BODY-REJECTED? or if false exit then
    500 rec SLOT-STATUS!
    [: rec FAULT-RESPONSE ;] catch {: failed:n :}
    rec failed HOOK-FAULT
@@ -445,8 +475,8 @@ ENUM opening opened ended late broken stopped ;ENUM
 
 
 \ Writes the line owed to a request given an id, its notes included, and makes
-\ the record unrequested with no notes; SENT moves it to undelivered, then
-\ delivered, and TAKE-OVER to handed-off.
+\ the record unrequested with no notes; the answer's first send moves it to
+\ undelivered, its last to delivered, and TAKE-OVER to handed-off.
 : ACCESS-LOG ( ^conn -- ) {: rec:^conn :}
    LOGGING @ 0<> if
       rec ACCESS-STATE@
@@ -560,19 +590,26 @@ ENUM drained whole short ;ENUM
    conn rec DRAIN-CAUGHT ;
 
 
-\ A taker owns a taken connection and a failed body read gets its rejection; any
-\ other answer waits for DRAIN, and closes after it when short or stopping.
+\ Before an answer goes the body left unread is drained; the connection closes
+\ after the answer when that ends short or the server is stopping.
+: DRAINED ( TCP4:connection ^conn -- ) {: conn:TCP4:connection rec:^conn :}
+   conn rec DRAIN
+   MATCH drained
+      whole OF STOPPING? if 0 rec KEEP-ALIVE! then ENDOF
+      short OF 0 rec KEEP-ALIVE! ENDOF
+   ;MATCH ;
+
+
+\ A taker owns a taken connection and a failed body read gets its rejection. For
+\ an answer already flowing DRAINED finds its body drained and reads STOPPING?
+\ again.
 : ANSWER ( TCP4:connection ^conn -- served ) {: conn:TCP4:connection rec:^conn :}
    rec MAKE-ID
    rec HANDLE-REQUEST if
       construct served taken exit
    then
    rec BODY-REJECTED? if conn rec rec CONN-READ-RESULT @ BODY-STATUS REJECT exit then
-   conn rec DRAIN
-   MATCH drained
-      whole OF STOPPING? if 0 rec KEEP-ALIVE! then ENDOF
-      short OF 0 rec KEEP-ALIVE! ENDOF
-   ;MATCH
+   conn rec DRAINED
    conn rec SENT 0= if construct served silent exit then
    rec KEEP-ALIVE@ 0 <> if construct served keep-open exit then
    construct served answered ;
@@ -1723,11 +1760,11 @@ public
 \ route the request matched, n the body bytes sent and ms the whole
 \ milliseconds from the end of the head's read to the line. A method the
 \ request did not give, and the route of a request no route matched, is `-`.
-\ In place of `<status> <n> B`, a send that failed writes `<status> unsent`, a
-\ connection its handler took `taken`, and a request given no answer
-\ `unanswered`. The request's NOTE texts follow that, each as `, <text>`, before
-\ ` in <ms> ms`. No header value is written. It lasts across STOP; E-STATE
-\ while running.
+\ In place of `<status> <n> B`, a send that failed or an answer in pieces cut
+\ short writes `<status> unsent`, a connection its handler took `taken`, and a
+\ request given no answer `unanswered`. The request's NOTE texts follow that,
+\ each as `, <text>`, before ` in <ms> ms`. No header value is written. It lasts
+\ across STOP; E-STATE while running.
 : LOG ( -- )
    NOT-RUNNING
    1 LOGGING ! ;
@@ -1819,8 +1856,8 @@ public
 
 
 \ The connection and the peer's bytes past what the task read (valid until the
-\ handler ends); the taker closes it, or REPLY does. E-STATE outside a handler
-\ or a second time.
+\ handler ends); the taker closes it, or REPLY does. E-STATE outside a handler,
+\ a second time or once the first send of the answer's WRITEs has gone.
 : TAKE-OVER ( request -- TCP4:connection str ) {: subject:request :}
    subject CONN-OF-REQUEST {: rec:^conn :}
    rec HOLDING
@@ -1829,6 +1866,66 @@ public
    0 rec CONN-SERVING-LIVE atomic!
    rec CONN-SERVING @
    rec rec IN-AT@ rec AVAIL SPAN$ ;
+
+
+private
+
+\ What precedes the first send of an answer in pieces. A body read that failed
+\ inside this handler throws again, so the client gets that read's rejection.
+: FIRST-SEND ( ^conn -- ) {: rec:^conn :}
+   rec CONN-HOLDER @ OFFERED = rec BODY-REJECTED? and if E-BODY-READ throw then
+   rec CONN-SERVING @ rec DRAINED
+   rec PIECES-HEAD
+   KEPT rec CONN-HOLDER !
+   construct access undelivered rec ACCESS-STATE!
+   rec SEND-HEAD ;
+
+
+: FLOW-PIECE ( str ^conn -- ) {: piece:str rec:^conn :}
+   piece rec PAST-STATED? if E-STATE throw then
+   piece STR:LEN rec ROOM-LEFT <= if piece rec GATHER exit then
+   piece rec SPILL ;
+
+
+\ An answer that is sent as its head alone counts the pieces the room has no
+\ place for, and every one after them.
+: GATHER-PIECE ( str ^conn -- ) {: piece:str rec:^conn :}
+   rec PIECES-DROPPED? piece STR:LEN rec ROOM-LEFT > or 0= if
+      piece rec GATHER exit
+   then
+   rec NO-BODY? if piece STR:LEN rec CONN-BODY-LEN +! exit then
+   piece rec PAST-STATED? if E-STATE throw then
+   rec FIRST-SEND
+   piece rec SPILL ;
+
+
+public
+
+\ The next piece of the answer's body, whose bytes are the caller's again once
+\ WRITE returns; an empty piece does nothing. Pieces gather in 64 KiB the
+\ connection holds: an answer that fits there goes whole once the handler
+\ returns, under one Content-Length, and a longer one begins with the WRITE that
+\ overfills it, which reads the request's unread body, then sends the head, with
+\ the length HEADER! stated as Content-Length, else chunked, or to an HTTP/1.0
+\ client until the close. From there the status, headers and request body are
+\ settled: STATUS!, HEADER!, ERROR!, TAKE-OVER and BODY$ are E-STATE, and a
+\ handler that throws or returns short of its stated length cuts the answer, its
+\ connection closing with no end of body sent. HEAD and a status without a body
+\ count the pieces and send the head alone. WRITE waits while the peer is slow
+\ to read; one that is gone throws E-HTTP-BODY-WRITE, no fault of the handler's.
+\ After BODY!, JSON! or BYTES!, after TAKE-OVER, or past the stated length, it
+\ is E-STATE.
+: WRITE ( response str -- ) {: subject:response piece:str :}
+   subject CONN-OF-RESPONSE {: rec:^conn :}
+   piece STR:LEN 0= if exit then
+   rec CONN-HOLDER @ TAKEN = if E-STATE throw then
+   rec CONN-ANSWER @ MATCH answering
+      building OF rec OPEN-ROOM piece rec GATHER-PIECE ENDOF
+      whole OF E-STATE throw ENDOF
+      gathering OF piece rec GATHER-PIECE ENDOF
+      flowing OF piece rec FLOW-PIECE ENDOF
+      broken OF E-BODY-WRITE throw ENDOF
+   ;MATCH ;
 
 
 \ One whole answer on a connection a handler took, from any task: the status,

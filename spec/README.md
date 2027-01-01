@@ -1925,7 +1925,12 @@ more of a request or of its unread body (reading, draining), which reads no
 STOPPING?, it parks until bytes, a peer close, its deadline or a wake, and a
 wake sends it back to the read. An answer that reads STOPPING? true before its
 send closes the connection, and so does a drain that ends short of the whole
-body. The spec splits the read from the park, so a task may be descheduled
+body. An answer given in pieces (HTTP:WRITE) changes no state of this: its
+drain, its head and its pieces are waits of the handler, inside handling. It
+reads STOPPING? before its head, and once more when the handler returns, which
+decides as for any answer whether the connection is kept; one whose handler
+throws, whose send fails or that ends short of its stated length is cut, and
+ends the body as a handler's throw does. The spec splits the read from the park, so a task may be descheduled
 between them, and lets a handler's own waits take the wake.
 STOP moves to stopping, wakes the waker and kills the listener,
 walks LIVE waking each record's task's queue, reads the count of started

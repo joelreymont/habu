@@ -75,6 +75,8 @@ package HTTP
 : HTTP-TEST:STARTED ( -- n ) STARTED-COUNT atomic@ ;
 \ The bytes a connection's start maps for its record's region.
 : HTTP-TEST:SPAN-BYTES ( -- n ) SPAN-BYTES ;
+\ The bytes of an answer's pieces that gather before they are sent.
+: HTTP-TEST:ROOM ( -- n ) ROOM-CAP ;
 : HTTP-TEST:STOP-GRACE! ( n -- ) STOP-GRACE-MS ! ;
 : HTTP-TEST:REQUEST-LINGER! ( n -- ) REQUEST-LINGER-MS ! ;
 : HTTP-TEST:STOP-GRACE ( -- n ) STOP-GRACE-MS @ ;
@@ -6016,6 +6018,599 @@ HB-TARGET-LINUX? 0= [if]
 [then]
 
 
+\ GET /api/pieces?<steps>: each letter of the query is one step of the handler,
+\ in STEP. T before one keeps the code it throws, 0 for none, in TRIES and goes
+\ on. The pieces are one run of PATTERN, so a byte lost or moved shows.
+251 constant PATTERN-STEP         \ prime: no room or piece length repeats it
+1 TYPED-BUFFER PATTERN SPAN:span<u8>
+variable GIVEN-U                  \ body bytes the steps gave
+variable TRYING
+16 constant TRIES-MOST
+TRIES-MOST TYPED-BUFFER TRIES n
+variable TRIES-N
+variable PIECES-DONE              \ raised as each such handler ends
+1 TYPED-BUFFER PIECES-CONN TCP4:connection
+variable PIECES-TOOK              \ set: the handler took PIECES-CONN and closes it
+TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
+
+
+: PATTERN$ ( n n -- str ) {: at:n len:n :}
+   0 PATTERN @ at PATTERN-STEP mod len SPAN:SUB SPAN:$ ;
+
+
+: PATTERN-MAKE ( -- )
+   HTTP-TEST:ROOM 3 * PATTERN-STEP + {: len:n :}
+   len MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN 0 PATTERN !
+   len 0 ?do i PATTERN-STEP mod >U8 0 PATTERN @ i SPAN:U8! loop ;
+
+
+\ The body bytes one step gives.
+: STEP-BYTES ( n -- n )
+   HTTP-TEST:ROOM {: room:n :}
+   case
+      [char] o of 1 endof
+      [char] f of 5 endof
+      [char] s of room 1- endof
+      [char] r of room endof
+      [char] l of room 1+ endof
+      [char] t of room 3 * endof
+      [char] b of 5 endof
+      0 swap
+   endcase ;
+
+
+: STEPS-BYTES ( str -- n ) {: steps:str :}
+   0 steps STR:LEN 0 ?do steps STR:DATA i + c@ STEP-BYTES + loop ;
+
+
+\ The length of every piece in the steps, and so many bytes more.
+: STATE-LENGTH ( HTTP:request HTTP:response n -- )
+   {: asked:HTTP:request answer:HTTP:response more:n :}
+   asked HTTP:QUERY$ STEPS-BYTES more + {: len:n :}
+   answer s" content-LENGTH" len FMT:INT$ HTTP:HEADER! ;
+
+
+: GIVE ( HTTP:response n -- ) {: answer:HTTP:response len:n :}
+   answer GIVEN-U @ len PATTERN$ HTTP:WRITE
+   len GIVEN-U +! ;
+
+
+\ Writes until a send fails.
+: GIVE-ON ( HTTP:response -- ) {: answer:HTTP:response :}
+   LARGE-CAP 0 ?do answer 0 HTTP-TEST:ROOM 3 * PATTERN$ HTTP:WRITE loop ;
+
+
+: TAKE-PIECES ( HTTP:request -- )
+   HTTP:TAKE-OVER drop 0 PIECES-CONN !
+   1 PIECES-TOOK ! ;
+
+
+: STEP ( HTTP:request HTTP:response n -- )
+   {: asked:HTTP:request answer:HTTP:response c:n :}
+   c STEP-BYTES 0<> c [char] b <> and if answer c STEP-BYTES GIVE exit then
+   c case
+      [char] e of answer s" " HTTP:WRITE endof
+      [char] b of answer 0 5 PATTERN$ HTTP:BODY! endof
+      [char] j of answer [: PING-BODY ;] HTTP:JSON! endof
+      [char] y of answer [: s" bytes" swap VEC:APPEND ;] HTTP:BYTES! endof
+      [char] x of answer 418 s" stop" s" the pieces are dropped" HTTP:ERROR! endof
+      [char] h of answer s" X-Late" s" yes" HTTP:HEADER! endof
+      [char] 2 of answer 200 HTTP:STATUS! endof
+      [char] 3 of answer 304 HTTP:STATUS! endof
+      [char] 4 of answer 204 HTTP:STATUS! endof
+      [char] L of asked answer 0 STATE-LENGTH endof
+      [char] M of asked answer 1 STATE-LENGTH endof
+      [char] S of asked answer -1 STATE-LENGTH endof
+      [char] H of answer s" Content-Length" s" 1000000000000" HTTP:HEADER! endof
+      [char] N of answer s" Content-Length" s" 5x" HTTP:HEADER! endof
+      [char] E of answer s" Content-Length" s" " HTTP:HEADER! endof
+      [char] O of answer s" Content-Length" s" 99999999999999999999" HTTP:HEADER! endof
+      [char] k of asked TAKE-PIECES endof
+      [char] B of asked HTTP:BODY$ drop endof
+      [char] g of asked HTTP:CLIENT-GONE? drop endof
+      [char] w of answer GIVE-ON endof
+      [char] z of E-BOOM throw endof
+   endcase ;
+
+
+: TRIED+ ( n -- )
+   TRIES-N @ TRIES !
+   1 TRIES-N +! ;
+
+
+: RUN-STEP ( HTTP:request HTTP:response n -- )
+   {: asked:HTTP:request answer:HTTP:response c:n :}
+   c [char] T = if 1 TRYING ! exit then
+   TRYING @ 0= if asked answer c STEP exit then
+   0 TRYING !
+   [: asked answer c STEP ;] catch TRIED+ ;
+
+
+: PIECES-END ( -- )
+   PIECES-TOOK @ 0<> if 0 PIECES-CONN @ TCP4:CLOSE DROP-TCP-STATUS then
+   1 PIECES-DONE +! ;
+
+
+: PIECES ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   0 GIVEN-U ! 0 TRYING ! 0 TRIES-N ! 0 PIECES-TOOK !
+   HTTP-TEST:MARK
+   asked HTTP:QUERY$ {: steps:str :}
+   [: steps STR:LEN 0 ?do asked answer steps STR:DATA i + c@ RUN-STEP loop ;]
+   [: PIECES-END ;] finally ;
+
+
+: PIECES-ROUTES ( -- )
+   PATTERN-MAKE
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW GOT !
+   s" GET" s" /api/pieces" [: PIECES ;] HTTP:ROUTE
+   s" HEAD" s" /api/pieces" [: PIECES ;] HTTP:ROUTE
+   s" POST" s" /api/pieces" [: PIECES ;] HTTP:ROUTE ;
+
+
+: PIECES-FREE ( -- )
+   GOT @ VEC:DELETE
+   0 PATTERN @ MEM:FREE-SPAN ;
+
+
+\ Whether the bytes are the pattern's first n.
+: PATTERNED? ( str n -- bool ) {: bytes:str n:n :}
+   bytes STR:LEN n <> if false exit then
+   n 0 ?do
+      bytes STR:DATA i + c@ i PATTERN-STEP mod <> if false unloop exit then
+   loop
+   true ;
+
+
+\ By CURL, which holds the answer to its framing: the status, and the body in
+\ GOT.
+: GOT-FETCH ( str -- n ) {: path:str :}
+   GOT @ 0 VEC:RESIZE
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject path URL-FOR CURL:URL! DROP-CURL-STATUS
+   subject LARGE-CAP GOT @ TAKE-INTO drop
+   subject CURL:CLEANUP ;
+
+
+: PIECES-PATH ( str -- str ) {: steps:str :}
+   REQ-RESET s" /api/pieces?" REQ+ steps REQ+ REQ$ ;
+
+
+: PIECES-WHOLE ( str -- ) {: steps:str :}
+   steps T-LABEL
+   steps PIECES-PATH GOT-FETCH 200 T=
+   GOT @ VEC:BYTES steps STEPS-BYTES PATTERNED? TTRUE
+   T-LABEL-CLEAR ;
+
+
+: GOT-STEP ( TCP4:connection -- bool ) {: conn:TCP4:connection :}
+   GOT @ VEC:COUNT {: old:n :}
+   GOT @ old RES-CAP + VEC:RESIZE-N
+   conn GOT @ VEC:SPAN old SPAN:SKIP SPAN:$ str> TCP4:TRANSFER-BYTES TCP4:READ
+   MATCH TCP4:read-result
+      data OF BLEN>N true ENDOF
+      closed OF drop 0 false ENDOF
+      failed OF drop 0 false ENDOF
+   ;MATCH {: got:n more:bool :}
+   GOT @ old got + VEC:RESIZE-N
+   more ;
+
+
+\ What the server sends until it closes, in GOT.
+: GOT-DRAIN ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   GOT @ 0 VEC:RESIZE
+   begin conn RAW-AWAIT  conn GOT-STEP 0= until
+   conn TCP4:CLOSE DROP-TCP-STATUS ;
+
+
+: GOT-RAW ( str -- ) {: bytes:str :}
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn bytes RAW-SEND
+   conn GOT-DRAIN ;
+
+
+\ A request's method and steps, then its version and the rest of it.
+: PIECES-RAW ( str str str -- ) {: method:str steps:str rest:str :}
+   REQ-RESET
+   method REQ+ s"  /api/pieces?" REQ+ steps REQ+ rest REQ+
+   REQ$ GOT-RAW ;
+
+
+: CLOSE-HEADERS ( -- str )
+   s\"  HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" ;
+
+
+: PIECES-GET ( str -- ) {: steps:str :}
+   s" GET" steps CLOSE-HEADERS PIECES-RAW ;
+
+
+: GOT$ ( -- str )  GOT @ VEC:BYTES ;
+
+
+: GOT-HAS? ( str -- bool ) {: want:str :}
+   GOT$ want STR:CONTAINS? ;
+
+
+\ Where GOT's body begins: past the first empty line.
+: BODY-AT ( -- n )
+   GOT$ s\" \r\n\r\n" STR:FIND-SUB MATCH option
+      some OF IDX>N 4 + ENDOF
+      none OF GOT$ STR:LEN ENDOF
+   ;MATCH ;
+
+
+: GOT-HEAD$ ( -- str )
+   GOT$ STR:DATA BODY-AT >str ;
+
+
+: GOT-BODY$ ( -- str )
+   GOT @ VEC:SPAN BODY-AT SPAN:SKIP SPAN:$ ;
+
+
+: HEAD-COUNT ( str -- n ) {: want:str :}
+   GOT-HEAD$ want STR:COUNT-SUB ;
+
+
+: HEAD-HAS ( str -- ) {: want:str :}
+   want HEAD-COUNT 1 T= ;
+
+
+\ Every way a piece meets the room, chunked and under a stated length.
+: PIECES-WHOLE-CASE ( -- )
+   s" osrltofr" PIECES-WHOLE
+   s" Losrltofr" PIECES-WHOLE
+   s" tttfff" PIECES-WHOLE
+   s" Lttofe" PIECES-WHOLE
+   s" sosososlrer" PIECES-WHOLE
+   s" Llssrt" PIECES-WHOLE
+   s" ro" PIECES-WHOLE
+   s" Lro" PIECES-WHOLE ;
+
+
+\ The body of a chunked answer whose chunks hold the lengths a and b of the
+\ pattern, 0 for no second one, is what follows its head.
+: CHUNKS-ARE ( n str n str -- )
+   {: a:n a-line:str b:n b-line:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: want:^VEC:vector<u8> :}
+   a-line want VEC:APPEND  0 a PATTERN$ want VEC:APPEND
+   b 0<> if b-line want VEC:APPEND  a b PATTERN$ want VEC:APPEND then
+   s\" \r\n0\r\n\r\n" want VEC:APPEND
+   GOT-BODY$ want VEC:BYTES STR:= TTRUE
+   want VEC:DELETE ;
+
+
+\ A full room is a chunk, and a piece longer than the room is one chunk with
+\ what had gathered before it.
+: PIECES-FRAMING-CASE ( -- )
+   HTTP-TEST:ROOM {: room:n :}
+   s" an answer in pieces past the room is chunked by the room" T-LABEL
+   s" lf" PIECES-GET
+   s\" Transfer-Encoding: chunked\r\n" HEAD-HAS
+   s" Content-Length" HEAD-COUNT 0 T=
+   room s\" 10000\r\n" 6 s\" \r\n6\r\n" CHUNKS-ARE
+   s" a longer piece is one chunk with the bytes gathered before it" T-LABEL
+   s" ft" PIECES-GET
+   GOT-BODY$ s\" 30005\r\n" STR:STARTS-WITH? TTRUE
+   GOT-BODY$ STR:LEN 7 room 3 * + 5 + 7 + T=
+   s" tf" PIECES-GET
+   room 3 * s\" 30000\r\n" 5 s\" \r\n5\r\n" CHUNKS-ARE
+   s" under a stated length the pieces go as they are" T-LABEL
+   s" Llf" PIECES-GET
+   s" Transfer-Encoding" HEAD-COUNT 0 T=
+   s\" Content-Length: 65542\r\n" HEAD-HAS
+   s" ontent-" HEAD-COUNT 1 T=
+   GOT-BODY$ room 6 + PATTERNED? TTRUE
+   T-LABEL-CLEAR ;
+
+
+\ Pieces that fit the room are one answer under the one length, and so is a body
+\ that fills it.
+: PIECES-SHORT-CASE ( -- )
+   s" a short answer in pieces goes whole with its length" T-LABEL
+   s" fehof" PIECES-GET
+   s\" Content-Length: 11\r\n" HEAD-HAS
+   s\" X-Late: yes\r\n" HEAD-HAS
+   s" Transfer-Encoding" HEAD-COUNT 0 T=
+   GOT-BODY$ 11 PATTERNED? TTRUE
+   s" r" PIECES-GET
+   s\" Content-Length: 65536\r\n" HEAD-HAS
+   GOT-BODY$ HTTP-TEST:ROOM PATTERNED? TTRUE
+   s" an empty piece alone is an empty body" T-LABEL
+   s" e" PIECES-GET
+   s\" Content-Length: 0\r\n" HEAD-HAS
+   T-LABEL-CLEAR ;
+
+
+: PIECES-HTTP10-CASE ( -- )
+   s" an HTTP/1.0 answer in pieces ends at the close" T-LABEL
+   s" GET" s" lf" s\"  HTTP/1.0\r\nConnection: keep-alive\r\n\r\n" PIECES-RAW
+   s" Transfer-Encoding" HEAD-COUNT 0 T=
+   s" Content-Length" HEAD-COUNT 0 T=
+   s\" Connection: close\r\n" HEAD-HAS
+   GOT-BODY$ HTTP-TEST:ROOM 6 + PATTERNED? TTRUE
+   T-LABEL-CLEAR ;
+
+
+\ The head alone: what it says of the length, and no body.
+: HEAD-ALONE ( str str str -- ) {: method:str steps:str line:str :}
+   steps T-LABEL
+   method steps CLOSE-HEADERS PIECES-RAW
+   line HEAD-HAS
+   GOT-BODY$ STR:LEN 0 T= ;
+
+
+: PIECES-BODYLESS-CASE ( -- )
+   s" HEAD" s" tfo" s\" Content-Length: 196614\r\n" HEAD-ALONE
+   s" HEAD" s" fo" s\" Content-Length: 6\r\n" HEAD-ALONE
+   s" HEAD" s" Mtf" s\" Content-Length: 196614\r\n" HEAD-ALONE
+   s" HEAD" s" M" s\" Content-Length: 1\r\n" HEAD-ALONE
+   s" GET" s" 3tf" s" HTTP/1.1 304 " HEAD-ALONE
+   s" Content-Length" HEAD-COUNT 0 T=
+   s" GET" s" 3M" s\" Content-Length: 1\r\n" HEAD-ALONE
+   s" GET" s" 4Mtf" s" HTTP/1.1 204 " HEAD-ALONE
+   s" Content-Length" HEAD-COUNT 0 T=
+   s" GET" s" 3fT23tT2" s" HTTP/1.1 304 " HEAD-ALONE
+   s" a status with a body cannot follow pieces dropped for one without" T-LABEL
+   0 TRIES @ 0 T=  1 TRIES @ HTTP:E-STATE T=
+   s" f3f2f" PIECES-GET
+   GOT-BODY$ 15 PATTERNED? TTRUE
+   T-LABEL-CLEAR ;
+
+
+\ Both answers of two requests sent at once come over the one connection.
+: PIECES-KEPT ( str -- ) {: steps:str :}
+   steps T-LABEL
+   s" GET" steps
+   s\"  HTTP/1.1\r\nHost: x\r\n\r\nGET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+   PIECES-RAW
+   s\" Connection: keep-alive\r\n" HEAD-HAS
+   GOT$ s" HTTP/1.1 200 OK" STR:COUNT-SUB 2 T=
+   GOT$ S\" {\qservice\q:\qhttp-test\q}" STR:ENDS-WITH? TTRUE
+   T-LABEL-CLEAR ;
+
+
+: PIECES-KEPT-CASE ( -- )
+   s" lf" PIECES-KEPT
+   s" Llf" PIECES-KEPT
+   s" ff" PIECES-KEPT ;
+
+
+\ The request's body, which the handler leaves unread, is read before the first
+\ of its answer goes, and the connection is kept.
+: PIECES-DRAIN-CASE ( -- )
+   s" an answer in pieces waits for the unread body" T-LABEL
+   HTTP-TEST:UNMARK
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn s\" POST /api/pieces?lf HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nabc" RAW-SEND
+   conn [: dup 3 REFUSED-READ? ;] TEST-WAIT:POLL drop
+   conn ANSWERED? TFALSE
+   conn s\" defGET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-SEND
+   conn GOT-DRAIN
+   HTTP-TEST:UNMARK
+   s\" Connection: keep-alive\r\n" HEAD-HAS
+   GOT$ s" HTTP/1.1 200 OK" STR:COUNT-SUB 2 T=
+   T-LABEL-CLEAR ;
+
+
+\ Every step tried threw the code.
+: TRIES-ARE ( n -- ) {: code:n :}
+   TRIES-N @ 0 > TTRUE
+   TRIES-N @ 0 ?do i TRIES @ code T= loop ;
+
+
+: PIECES-STATE-CASE ( -- )
+   s" once its first bytes went, nothing of an answer changes" T-LABEL
+   s" lT2ThTxTbTjTyTkTBf" PIECES-GET
+   TRIES-N @ 8 T=
+   HTTP:E-STATE TRIES-ARE
+   HTTP-TEST:ROOM s\" 10000\r\n" 6 s\" \r\n6\r\n" CHUNKS-ARE
+   s" a body is given whole or in pieces" T-LABEL
+   s" fTbTjTyf" PIECES-GET
+   TRIES-N @ 3 T=
+   HTTP:E-STATE TRIES-ARE
+   GOT-BODY$ 10 PATTERNED? TTRUE
+   s" bTf" PIECES-GET
+   HTTP:E-STATE TRIES-ARE
+   s" jTf" PIECES-GET
+   HTTP:E-STATE TRIES-ARE
+   s" yTf" PIECES-GET
+   HTTP:E-STATE TRIES-ARE
+   GOT-BODY$ s" bytes" T$=
+   s" a handler that took the connection writes no piece" T-LABEL
+   s" kTf" PIECES-GET
+   HTTP:E-STATE TRIES-ARE
+   GOT$ STR:LEN 0 T=
+   s" CLIENT-GONE? answers while the answer goes" T-LABEL
+   s" lTg" PIECES-GET
+   0 TRIES-ARE
+   T-LABEL-CLEAR ;
+
+
+: PIECES-LENGTH-CASE ( -- )
+   s" Content-Length beside BODY! is one line" T-LABEL
+   s" Lb" PIECES-GET
+   s\" Content-Length: 5\r\n" HEAD-HAS
+   s" ontent-" HEAD-COUNT 1 T=
+   s" a length that is not digits is E-HEADER" T-LABEL
+   s" TNTETOb" PIECES-GET
+   TRIES-N @ 3 T=
+   HTTP:E-HEADER TRIES-ARE
+   s\" Content-Length: 5\r\n" HEAD-HAS
+   T-LABEL-CLEAR ;
+
+
+\ Answered 500 whole: the throw came before the first send.
+: PIECES-500 ( str -- ) {: steps:str :}
+   steps T-LABEL
+   steps PIECES-GET
+   s" HTTP/1.1 500 " HEAD-HAS
+   GOT-BODY$ s" internal: the handler did not finish this request" STR:STARTS-WITH? TTRUE
+   T-LABEL-CLEAR ;
+
+
+\ Cut after its first n bytes: no end of body and no second answer.
+: PIECES-CUT ( str n -- ) {: steps:str n:n :}
+   steps T-LABEL
+   steps PIECES-GET
+   GOT$ s" HTTP/1.1 " STR:COUNT-SUB 1 T=
+   s" HTTP/1.1 200 OK" HEAD-HAS
+   GOT-BODY$ STR:LEN n T=
+   T-LABEL-CLEAR ;
+
+
+: PIECES-FAULT-CASE ( -- )
+   HTTP-TEST:ROOM {: room:n :}
+   s" ffz" PIECES-500
+   s" Mfz" PIECES-500
+   s" Mf" PIECES-500
+   s" Sff" PIECES-500
+   s" Mb" PIECES-500
+   s" Sl" PIECES-500
+   s" ffx" PIECES-GET
+   s" an error answer drops the pieces and the length" T-LABEL
+   s" HTTP/1.1 418 " HEAD-HAS
+   GOT-BODY$ s" stop: the pieces are dropped (request r" STR:STARTS-WITH? TTRUE
+   s" Mffx" PIECES-GET
+   s" HTTP/1.1 418 " HEAD-HAS
+   s" lfz" room 7 + PIECES-CUT
+   s" Mlf" room PIECES-CUT
+   s" Stf" room 3 * PIECES-CUT
+   s" StTf" room 3 * PIECES-CUT
+   s" a piece past the stated length is E-STATE" T-LABEL
+   HTTP:E-STATE TRIES-ARE
+   T-LABEL-CLEAR ;
+
+
+\ A body read that failed in the handler, which went on to answer: the client
+\ gets that read's rejection.
+: PIECES-REJECTED-CASE ( -- )
+   s" a failed body read is answered, not the pieces after it" T-LABEL
+   s" POST" s" TBl"
+   s\"  HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n" PIECES-RAW
+   s" HTTP/1.1 400 " HEAD-HAS
+   GOT$ s" HTTP/1.1 " STR:COUNT-SUB 1 T=
+   T-LABEL-CLEAR ;
+
+
+: PIECES-CASES ( -- )
+   PIECES-WHOLE-CASE
+   PIECES-FRAMING-CASE
+   PIECES-SHORT-CASE
+   PIECES-HTTP10-CASE
+   PIECES-BODYLESS-CASE
+   PIECES-KEPT-CASE
+   PIECES-DRAIN-CASE
+   PIECES-STATE-CASE
+   PIECES-LENGTH-CASE
+   PIECES-FAULT-CASE
+   PIECES-REJECTED-CASE ;
+
+
+\ An error page longer than the room, in pieces; a 400's states a length it then
+\ passes, so its hook throws.
+: PIECES-ERROR ( HTTP:response n str str -- )
+   {: answer:HTTP:response status:n code:str message:str :}
+   answer status HTTP:STATUS!
+   status 400 = if answer s" Content-Length" s" 3" HTTP:HEADER! then
+   0 GIVEN-U !
+   answer HTTP-TEST:ROOM 1+ GIVE
+   answer 5 GIVE ;
+
+
+: HOOKED ( str n -- ) {: path:str status:n :}
+   path GOT-FETCH status T=
+   GOT$ HTTP-TEST:ROOM 6 + PATTERNED? TTRUE ;
+
+
+\ The hook answers the server's own rejections and a fault in pieces too.
+: PIECES-HOOK-CASE ( -- )
+   [: PIECES-ERROR ;] HTTP:ON-ERROR
+   LOOPBACK 0 FAR-MS SERVE-ON
+   s" an error hook answers in pieces" T-LABEL
+   s" /api/nothing" 404 HOOKED
+   s" /api/boom" 500 HOOKED
+   s" ffz" PIECES-PATH 500 HOOKED
+   s\" POST /api/refuse-tiny HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nabcdef" GOT-RAW
+   s" HTTP/1.1 413 " HEAD-HAS
+   HTTP-TEST:ROOM s\" 10000\r\n" 6 s\" \r\n6\r\n" CHUNKS-ARE
+   s" a fault after a failed body read gets that read's rejection alone" T-LABEL
+   s" POST" s" TBz"
+   s\"  HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n" PIECES-RAW
+   GOT$ s" HTTP/1.1 " STR:COUNT-SUB 1 T=
+   s" HTTP/1.1 400 " HEAD-HAS
+   s" a hook that throws leaves none of the length it stated" T-LABEL
+   s\" GET\r\nHost: x\r\n\r\n" GOT-RAW
+   s" HTTP/1.1 400 " HEAD-HAS
+   GOT-BODY$ s" error_hook: " STR:STARTS-WITH? TTRUE
+   SB-RESET s" Content-Length: " SB-APPEND GOT-BODY$ STR:LEN FMT:SB-U
+   SB$ HEAD-HAS
+   s" ontent-Length" HEAD-COUNT 1 T=
+   HTTP:STOP
+   T-LABEL-CLEAR ;
+
+
+\ The peer reads the head and leaves the body unread.
+: PIECES-BEGUN ( str -- TCP4:connection ) {: steps:str :}
+   REQ-RESET s" GET /api/pieces?" REQ+ steps REQ+ CLOSE-HEADERS REQ+
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn REQ$ RAW-SEND
+   conn s" HTTP/1.1 200 OK" RAW-COLLECT TTRUE
+   conn ;
+
+
+\ Then it closes.
+: PIECES-LEFT ( str -- ) {: steps:str :}
+   PIECES-DONE @ {: before:n :}
+   steps PIECES-BEGUN TCP4:CLOSE DROP-TCP-STATUS
+   before [: dup PIECES-DONE @ < ;] TEST-WAIT:POLL drop ;
+
+
+: LOGGED-PIECES ( -- )
+   LOOPBACK 0 FAR-MS SERVE-ON
+   s" lf" PIECES-GET
+   s" ff" PIECES-GET
+   s" lfz" PIECES-GET
+   s" Mlf" PIECES-GET
+   s" w" PIECES-LEFT
+   s" HTwTf" PIECES-LEFT
+   s" WRITE to a peer that left throws E-HTTP-BODY-WRITE, and again after it" T-LABEL
+   TRIES-N @ 2 T=
+   E-HTTP-BODY-WRITE TRIES-ARE
+   s" HEAD" s" tf" CLOSE-HEADERS PIECES-RAW
+   s" w" PIECES-BEGUN {: conn:TCP4:connection :}
+   HTTP-TEST:STOP-GRACE {: grace:n :}
+   0 HTTP-TEST:STOP-GRACE!
+   HTTP:STOP
+   grace HTTP-TEST:STOP-GRACE!
+   conn TCP4:CLOSE DROP-TCP-STATUS
+   s" a stop ends a handler whose peer has stopped reading" T-LABEL
+   HTTP:KILLED-TASKS 1 T=
+   T-LABEL-CLEAR ;
+
+
+: PIECES-LOG-CASE ( -- )
+   HTTP:LOG
+   ERR-PATH-MAKE
+   ERR-PATH$ STDERR:CAPTURE
+   [: LOGGED-PIECES ;] [: STDERR:;CAPTURE HTTP-TEST:UNLOG ;] finally
+   READ-STDERR
+   s" an answer in pieces is logged with the bytes given" T-LABEL
+   s" req r0-1 GET /api/pieces 200 65542 B " ACCESS? TTRUE
+   s" req r1-1 GET /api/pieces 200 10 B " ACCESS? TTRUE
+   s" req r6-1 HEAD /api/pieces 200 0 B " ACCESS? TTRUE
+   s" a cut answer is unsent, its handler's fault reported" T-LABEL
+   s" req r2-1 GET /api/pieces 200 unsent " ACCESS? TTRUE
+   s" req r3-1 GET /api/pieces 200 unsent " ACCESS? TTRUE
+   s" req r7-1 GET /api/pieces 200 unsent " ACCESS? TTRUE
+   ERR$ s"  error http: request r2-1 failed, throw -9990 " STR:CONTAINS? TTRUE
+   ERR$ s"  error http: request r3-1 failed, throw -9340 " STR:CONTAINS? TTRUE
+   s" a peer that left is no fault" T-LABEL
+   s" req r4-1 GET /api/pieces 200 unsent " ACCESS? TTRUE
+   s" req r5-1 GET /api/pieces 200 unsent " ACCESS? TTRUE
+   ERR$ s"  error " STR:COUNT-SUB 2 T=
+   T-LABEL-CLEAR ;
+
+
 : LIFECYCLE ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW RES !
    RES @ RES-CAP VEC:RESERVE
@@ -6025,6 +6620,7 @@ HB-TARGET-LINUX? 0= [if]
    INSTALL-ROUTES
    LATER-ROUTE
    WATCH-ROUTE
+   PIECES-ROUTES
    0 SCRIPT-U !
    ROOT$ HTTP:STATIC-ROOT
    HTTP:STATIC-COUNT 2 T=
@@ -6075,6 +6671,7 @@ HB-TARGET-LINUX? 0= [if]
    BAD-HEADER-CASE
    HANDLER-CLOSE-CASE
    NINE-SEGMENT-CASE
+   PIECES-CASES
    \ Last: their requests would lengthen the ids the transcript pins.
    HOST-PROPERTY
    CHUNK-SIZE-PROPERTY
@@ -6109,6 +6706,8 @@ HB-TARGET-LINUX? 0= [if]
    HELD-WITH-PEERS-CASE
    SENDING-PEER-CASE
    FLOOD-CASE
+   PIECES-HOOK-CASE
+   PIECES-LOG-CASE
    ACCESS-LOG-CASE
    UNOPENED-CASE
    REPLY-LOG-CASE
@@ -6120,6 +6719,7 @@ HB-TARGET-LINUX? 0= [if]
    BIND-CASES
    UNIX-CASES
    PASSED-CASES
+   PIECES-FREE
    RES @ VEC:DELETE
    ROOT$ FS:REMOVE-TREE ;
 

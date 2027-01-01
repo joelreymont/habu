@@ -444,7 +444,7 @@ Accept(c) ==
 
 (* A throw from the record's allocation, TASK:NEW or the thread start:     *)
 (* the connection is answered 500 and closed                               *)
-(* (ACCEPTED src/lib/net/http.f:891).                                      *)
+(* (ACCEPTED src/lib/net/http.f:928).                                      *)
 Starved(c) ==
     /\ lis = "listening"
     /\ lstep = "wait"
@@ -462,7 +462,7 @@ Starved(c) ==
 (* An accept short of descriptors with the spare held: the connection is   *)
 (* accepted on the spare's descriptor, answered 500 and shut down, its     *)
 (* socket kept as the spare, so it stops pending with no record or task    *)
-(* (STARVED src/lib/net/http.f:959, SHED src/lib/net/http.f:924).          *)
+(* (STARVED src/lib/net/http.f:996, SHED src/lib/net/http.f:961).          *)
 Shed(c) ==
     /\ lis = "listening"
     /\ lstep = "wait"
@@ -613,7 +613,7 @@ Begin(c) ==
 
 (* The body stores the record and its queue's open throws, short of a      *)
 (* descriptor: the catch answers 500 and reports it                        *)
-(* (SERVE-QUEUED src/lib/net/http.f:714), and the finally closes the       *)
+(* (SERVE-QUEUED src/lib/net/http.f:751), and the finally closes the       *)
 (* connection.                                                             *)
 QueueFails(c) ==
     /\ conn[c] = "accepted"
@@ -665,13 +665,13 @@ TakeWake(c) ==
 
 (* Where an answer sends a connection: keep-open waits for the next       *)
 (* request; answered lingers, then closes. An answer that reads STOPPING? *)
-(* true is never keep-open (STOPPING? src/lib/net/http.f:573 in ANSWER).  *)
+(* true is never keep-open (STOPPING? src/lib/net/http.f:598 in DRAINED). *)
 Answered == IF run = "stopping" THEN {"lingering"} ELSE {"idle", "lingering"}
 
 (* Bytes begin a request, complete the one being read, or complete the    *)
 (* body being drained, whose answer then goes                             *)
-(* (DRAIN-READ src/lib/net/http.f:530; ANSWER's                           *)
-(* DRAIN src/lib/net/http.f:571-574).                                     *)
+(* (DRAIN-READ src/lib/net/http.f:560; ANSWER's                           *)
+(* DRAINED src/lib/net/http.f:612).                                       *)
 Bytes(c) ==
     /\ Serving(c, Reads)
     /\ wstep[c] \in {"parked", "linger"}
@@ -699,26 +699,31 @@ WaitThrows(c) ==
     /\ End(c)
 
 (* The handler returns: its answer goes, or first the body it left unread *)
-(* is drained (DRAIN src/lib/net/http.f:558, which ANSWER calls at        *)
-(* DRAIN src/lib/net/http.f:571). A head the server rejects is a handler  *)
-(* that returns at once: a declared length past the cap is drained before *)
-(* its 413 (SERVE-ONE-RUN's DRAIN src/lib/net/http.f:622), then the       *)
-(* connection closes (REJECT src/lib/net/http.f:501), an end Bytes and    *)
-(* DrainEnds allow.                                                       *)
+(* is drained (DRAIN src/lib/net/http.f:588, which ANSWER calls through   *)
+(* DRAINED src/lib/net/http.f:612). An answer in pieces began inside the  *)
+(* handler, after a drain there (FIRST-SEND src/lib/net/http.f:1875), and *)
+(* ends here. A head the server rejects is a handler that returns at      *)
+(* once: a declared length past the cap is drained before its 413         *)
+(* (SERVE-ONE-RUN's DRAIN src/lib/net/http.f:659), then the connection    *)
+(* closes (REJECT src/lib/net/http.f:531), an end Bytes and DrainEnds     *)
+(* allow.                                                                 *)
 Returns(c) ==
     /\ Serving(c, {"handling"})
     /\ \E s \in Answered \cup {"draining"} : Moves(c, s)
 
 (* A drain that ends short of the whole body, at its deadline, a peer's   *)
 (* close, a body past the cap or a throw in its read or its wait, sends   *)
-(* the answer, which closes (DRAIN-CAUGHT src/lib/net/http.f:549;         *)
-(* ANSWER's short src/lib/net/http.f:574). One whose send fails ends the  *)
+(* the answer, which closes (DRAIN-CAUGHT src/lib/net/http.f:579;         *)
+(* DRAINED's short src/lib/net/http.f:599). One whose send fails ends the *)
 (* body as Deadline or PeerCloses does.                                   *)
 DrainEnds(c) ==
     /\ Serving(c, {"draining"})
     /\ wstep[c] # "check"
     /\ Moves(c, "lingering")
 
+(* The handler throws, or its answer in pieces is cut: its head is sent   *)
+(* and a send failed, or it fell short of the length it stated, so no     *)
+(* other answer follows (CUT src/lib/net/http.f:194).                     *)
 Throws(c) ==
     /\ Serving(c, {"handling"})
     /\ End(c)

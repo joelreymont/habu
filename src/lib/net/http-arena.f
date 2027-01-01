@@ -1,8 +1,9 @@
 \ http-arena.f - per-connection storage for the HTTP/1.1 server
 \ (src/lib/net/http.f): one record per accepted connection, holding its task,
 \ its socket and what its request parses and answers, with one OS-backed span
-\ carved into the input buffer, the fixed buffers and the headers of two
-\ growing ones; the body, JSON, header, segment and notes vectors are held
+\ carved into the input buffer, the fixed buffers, the headers of two growing
+\ ones and the room an answer's pieces gather in, whose pages no answer given
+\ whole touches; the body, JSON, header, segment and notes vectors are held
 \ beside it, the JSON vector taking room only as a response is written into it,
 \ the notes vector only while a request has notes and the body vector only
 \ while a request is live.
@@ -74,8 +75,22 @@ $800 constant HDR-START          \ response header lines
 $100000 constant JSON-START
 $1000 constant OUT-START         \ status line plus headers of one response, or a fault line
 
+\ What an answer given in pieces (HTTP:WRITE) gathers before each send, and the
+\ bytes kept around it for the chunk framing that goes out with it: ahead, the
+\ CRLF that closes the chunk before, a size in hex and its CRLF; behind, the
+\ CRLF that closes this one and the last chunk.
+$10000 constant ROOM-CAP
+20 constant CHUNK-HEAD-CAP
+7 constant CHUNK-END-CAP
+
 \ Where a record's access line stands: a zeroed record reads unrequested.
 ENUM access unrequested unanswered undelivered delivered handed-off ;ENUM
+
+\ How a record's answer is given: not yet, as one whole body, or in pieces,
+\ which gather in the room until one does not fit, then flow, the head sent.
+\ It breaks when a send fails or it ends other than its head said: nothing more
+\ goes out and the connection closes. A zeroed record reads building.
+ENUM answering DERIVE eq building whole gathering flowing broken ;ENUM
 
 \ How one request ended: complete, rejected with a status (400, 431, 413, 501),
 \ or over before it was whole or answered (the deadline passed, the connection
@@ -146,7 +161,10 @@ STRUCTURE conn DERIVE addr
    FIELD keep-alive n
    FIELD status n
    FIELD body-ptr ^u8         \ the response body, owned elsewhere
-   FIELD body-len n
+   FIELD body-len n           \ its bytes, or those of every piece given
+   FIELD answer answering
+   FIELD stated n             \ the Content-Length its handler stated, -1 for none
+   FIELD room-u n             \ bytes of the pieces gathered, not yet sent
    FIELD seg-u n              \ bytes of decoded segment text
    FIELD id-u n               \ bytes of the current request id
    FIELD seq n                \ requests this connection has had
@@ -196,7 +214,8 @@ TASK:+USER MY-CONN nullable<conn>
 : SEG-OFF ( -- n )    OUT-OFF BUF:HDR-BYTES + ;
 : ID-OFF ( -- n )     SEG-OFF SEG-CAP + ;
 : NUM-OFF ( -- n )    ID-OFF ID-CAP + ;
-: SPAN-BYTES ( -- n ) NUM-OFF NUM-CAP + ;
+: ROOM-OFF ( -- n )   NUM-OFF NUM-CAP + CHUNK-HEAD-CAP + ;
+: SPAN-BYTES ( -- n ) ROOM-OFF ROOM-CAP + CHUNK-END-CAP + ;
 
 
 : HANDLE ( ^conn -- n )
@@ -395,6 +414,15 @@ private
    CONN-REGION @ NUM-OFF NUM-CAP SPAN:SUB ;
 
 
+: ROOM-BUF ( ^conn -- SPAN:span<u8> )
+   CONN-REGION @ ROOM-OFF ROOM-CAP SPAN:SUB ;
+
+
+\ The room and the framing bytes around it.
+: FRAMED-ROOM ( ^conn -- SPAN:span<u8> )
+   CONN-REGION @ ROOM-OFF CHUNK-HEAD-CAP - SPAN:SKIP ;
+
+
 : IN-U@ ( ^conn -- n )        CONN-IN-U @ ;
 : IN-U! ( n ^conn -- )        CONN-IN-U ! ;
 : IN-AT@ ( ^conn -- n )       CONN-IN-AT @ ;
@@ -430,16 +458,37 @@ private
 : BODY-PTR@ ( ^conn -- ^u8 )  CONN-BODY-PTR @ ;
 
 
-: RESPONSE-BODY! ( str ^conn -- ) {: bytes:str rec:^conn :}
+: BODY-SPAN! ( str ^conn -- ) {: bytes:str rec:^conn :}
    bytes STR:DATA rec CONN-BODY-PTR !
    bytes STR:LEN rec CONN-BODY-LEN ! ;
+
+
+: RESPONSE-BODY! ( str ^conn -- ) {: bytes:str rec:^conn :}
+   bytes rec BODY-SPAN!
+   construct answering whole rec CONN-ANSWER ! ;
 
 
 \ No body at all, borrowed from nowhere: what a record answers before a body is
 \ set, and what it must answer before the buffer a body borrowed is rewritten,
 \ which may move it.
 : DROP-BODY ( ^conn -- ) {: rec:^conn :}
-   rec IN-BUF 0 SPAN:TAKE SPAN:$ rec RESPONSE-BODY! ;
+   rec IN-BUF 0 SPAN:TAKE SPAN:$ rec BODY-SPAN!
+   construct answering building rec CONN-ANSWER ! ;
+
+
+\ Whether the answer's head has been sent, after which nothing of it changes.
+: BEGUN? ( ^conn -- bool )
+   CONN-ANSWER @ MATCH answering
+      building OF false ENDOF
+      whole OF false ENDOF
+      gathering OF false ENDOF
+      flowing OF true ENDOF
+      broken OF true ENDOF
+   ;MATCH ;
+
+
+: BROKEN? ( ^conn -- bool )
+   CONN-ANSWER @ construct answering broken ANSWERING-EQ ;
 
 
 : BUF$ ( ^n -- str )  BUF:SPAN$ BUF:BLEN>N >str ;
@@ -597,6 +646,7 @@ private
    0 rec CONN-QUERY-AT ! 0 rec CONN-QUERY-N !
    0 rec CONN-VERSION-AT ! 0 rec CONN-VERSION-N !
    0 rec CONN-JSON-TYPED !
+   -1 rec CONN-STATED !
    0 rec CONN-SEG-U !
    0 rec CONN-ID-U !
    0 rec CONN-HEADER-N !
