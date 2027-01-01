@@ -1981,124 +1981,64 @@ private
 \ In x9/x10 = the token; out x13 = 0, or the FIND flags with x11 = code, x12 =
 \ body-len and x5 = the record. Two distinct records bind nothing: x6 = 2.
 : EMIT-FIND-USED ( -- )
-   LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL
    LBL LBL LBL LBL LBL LBL LBL LBL LBL
-   {: qscan:label qnone:label ret:label uloop:label mloop:label member:label
-      ninl:label ncmp:label nmatch:label unext:label udone:label
-      lscan:label kloop:label knext:label ploop:label pnext:label pinl:label
-      pcmp:label pmatch:label pamb:label :}
-   LBL {: end:label :}
+   {: scan:label start:label loop:label next:label hit:label done:label empty:label finish:label end:label :}
    s" (FINDUSED-CORE)" LFINDUSED-CORE LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LFINDUSED-CORE LABEL@ LBL,
-   13 0 MOVZ,
-   17 0 MOVZ,
-   6 0 MOVZ,                                                        \ the match count every exit answers
-   qscan LBL,
-      17 10 CMP,  C-GE qnone BCOND,
-      14 9 17 ADD,  14 14 0 LDRB,  14 $3A CMPI,  C-EQ ret BCOND,   \ colon -> not a bare tail; miss
-      17 17 1 ADDI,  qscan B,
-   qnone LBL,
-   14 USE-DEPTH-CELL LIT64,  14 XREG-RBASE 14 ADD,  8 14 0 LDR,
-   8 ret CBZ,
-   7 USE-WIDS-OFF LIT64,  7 XREG-RBASE 7 ADD,
-   14 XREG-RBASE HIDXP-CELL LDR,  14 lscan CBZ,                          \ no table -> the scan answers
-   9 10 15 4 5 17 C-HIDX-HASH                                      \ x15 = folded-name hash, once
-   16 0 MOVZ,  6 0 MOVZ,                                            \ x16 = matched record (0=none), x6 = match count
-   3 0 MOVZ,                                                        \ x3 = used-wid index
-   kloop LBL,
-      3 8 CMP,  C-GE udone BCOND,
-      2 3 3 LSLI,  2 7 2 ADD,  2 2 0 LDR,
-      5 15 2 4 C-HIDX-SLOT,                                        \ x5 = the wid's first slot
-      4 HIDX-SLOTS LIT64,                                          \ x4 = step budget
-   ploop LBL,
-      12 5 2 LSLI,  12 14 12 ADD,  11 12 0 LDRW,                   \ x11 = slot value (index+1)
-      11 knext CBZ,                                                \ empty slot -> absent from this wid
-      11 11 1 SUBI,  11 NDICT CMP,  C-GE pnext BCOND,              \ stale (truncated) index
-      12 DREC MOVZ,  12 11 12 MUL,  12 DBASE 12 ADD,
-      11 12 40 LDR,  11 2 CMP,  C-NE pnext BCOND,                  \ wid mismatch
-      11 12 16 LDR,  11 11 DNAME-FLAG-BITS LSLI,  11 11 DNAME-FLAG-BITS LSRI,  11 10 CMP,  C-NE pnext BCOND,  \ name-len mismatch
-      17 12 24 ADDI,
-      11 12 16 LDR,  11 11 DNAME-EXT ANDI,  11 pinl CBZ,
-         17 12 24 LDR,
-      pinl LBL,
-      13 0 MOVZ,
-      pcmp LBL,
-         \ x2 and x11 carry the two bytes, x12 is the fold scratch; the record
-         \ pointer is recomputed at pmatch and the wid reloaded from USE-WIDS[x3]
-         \ at pnext.
-         13 10 CMP,  C-GE pmatch BCOND,
-         11 17 13 ADD,  11 11 0 LDRB,
-         12 11 $41 SUBI,  12 $1A CMPI,  12 C-CC CSET,  12 12 5 LSLI,  11 11 12 ORR,
-         2 9 13 ADD,  2 2 0 LDRB,
-         12 2 $41 SUBI,  12 $1A CMPI,  12 C-CC CSET,  12 12 5 LSLI,  2 2 12 ORR,
-         11 2 CMP,  C-NE pnext BCOND,
-         13 13 1 ADDI,  pcmp B,
-      pmatch LBL,
-         12 5 2 LSLI,  12 14 12 ADD,  12 12 0 LDRW,
-         12 12 1 SUBI,  11 DREC MOVZ,  12 12 11 MUL,  12 DBASE 12 ADD,
-         12 16 CMP,  C-EQ knext BCOND,                             \ same record again (same package used twice)
-         6 6 1 ADDI,  6 2 CMPI,  C-GE pamb BCOND,                  \ 2nd distinct record -> ambiguous: x16 1st, x12 2nd
-         16 12 0 ADDI,
-   knext LBL,
-      3 3 1 ADDI,  kloop B,
-   pnext LBL,
-      2 3 3 LSLI,  2 7 2 ADD,  2 2 0 LDR,
-      4 4 1 SUBI,  4 lscan CBZ,                                    \ full wrap -> the scan answers
-      5 5 1 ADDI,  12 HIDX-SLOTS 1 - LIT64,  5 5 12 AND,  ploop B,
-   lscan LBL,
-   16 0 MOVZ,  6 0 MOVZ,                                            \ x16 = matched record (0=none), x6 = match count
-   5 DBASE 0 ADDI,  4 NDICT 0 ADDI,
-   uloop LBL,
-      4 udone CBZ,
-      14 5 40 LDR,                                                 \ x14 = record wid
-      3 0 MOVZ,
-      mloop LBL,
-         3 8 CMP,  C-GE unext BCOND,
-         2 3 3 LSLI,  2 7 2 ADD,  15 2 0 LDR,
-         15 14 CMP,  C-EQ member BCOND,
-         3 3 1 ADDI,  mloop B,
-      member LBL,
-         15 5 16 LDR,  15 15 DNAME-FLAG-BITS LSLI,  15 15 DNAME-FLAG-BITS LSRI,  15 10 CMP,  C-NE unext BCOND,   \ name-len mismatch
-         2 5 24 ADDI,
-         14 5 16 LDR,  14 14 DNAME-EXT ANDI,  14 ninl CBZ,
-            2 5 24 LDR,
-         ninl LBL,
-         17 0 MOVZ,
-         ncmp LBL,
-            17 10 CMP,  C-GE nmatch BCOND,
-            15 2 17 ADD,  15 15 0 LDRB,
-            3 15 $41 SUBI,  3 $1A CMPI,  3 C-CC CSET,  3 3 5 LSLI,  15 15 3 ORR,
-            14 9 17 ADD,  14 14 0 LDRB,
-            3 14 $41 SUBI,  3 $1A CMPI,  3 C-CC CSET,  3 3 5 LSLI,  14 14 3 ORR,
-            15 14 CMP,  C-NE unext BCOND,
-            17 17 1 ADDI,  ncmp B,
-         nmatch LBL,
-            6 6 1 ADDI,  12 5 0 ADDI,
-            6 2 CMPI,  C-GE pamb BCOND,                            \ 2nd distinct match -> ambiguous: x16 1st, x12 2nd
-            16 5 0 ADDI,
-      unext LBL,  5 5 DREC ADDI,  4 4 1 SUBI,  uloop B,
-   udone LBL,
-   13 0 MOVZ,                                                      \ the probes used x13 as a byte index
-   16 ret CBZ,
-   5 16 0 ADDI,
-   11 5 0 LDR,  12 5 8 LDR,
-   14 5 16 LDR,
-   15 14 DNAME-WIDE ANDI,  15 15 59 LSRI,
-   16 14 DNAME-INT ANDI,  16 16 59 LSRI,
-   15 15 16 ORR,
-   14 14 DNAME-IMM ANDI,  14 14 59 LSRI,
-   14 14 15 ORR,
-   13 1 MOVZ,  13 13 14 ORR,
-   RET,                                                            \ hit: x5 is the matched record, LFIND's own output shape
-   ret LBL,  5 0 MOVZ,  RET,                                       \ every miss leaves x5 = 0, including the two that never wrote it
-   pamb LBL,  13 0 MOVZ,  5 0 MOVZ,  RET,
+   13 0 MOVZ,  6 0 MOVZ,  17 0 MOVZ,
+   scan LBL,
+      17 10 CMP,  C-GE start BCOND,
+      14 9 17 ADD,  14 14 0 LDRB,  14 $3A CMPI,  C-EQ empty BCOND,
+      17 17 1 ADDI,  scan B,
+   start LBL,
+   14 USE-DEPTH-CELL LIT64,  14 XREG-RBASE 14 ADD,  14 14 0 LDR,  14 empty CBZ,
+   RECORD-OPEN, SP SP 64 SUBI,
+   0 SP 0 STR,  1 SP 8 STR,
+   0 9 0 ADDI,  1 10 0 ADDI,
+   9 10 15 4 5 17 C-HIDX-HASH
+   15 SP 16 STR,
+   14 SP 24 STR,
+   3 0 MOVZ,  16 0 MOVZ,                     \ used index, first record
+   3 SP 32 STR,  16 SP 40 STR,
+   loop LBL,
+      3 SP 32 LDR,  14 SP 24 LDR,
+      3 14 CMP,  C-GE done BCOND,
+      2 USE-WIDS-OFF LIT64,  2 XREG-RBASE 2 ADD,
+      14 3 3 LSLI,  2 2 14 ADD,  2 2 0 LDR,
+      15 SP 16 LDR,
+      WLFIND:LHASHED LABEL@ BL,
+      12 next CBZ,
+      16 SP 40 LDR,  16 12 CMP,  C-EQ next BCOND,
+      16 hit CBNZ,
+      12 SP 40 STR,
+   next LBL,
+      3 SP 32 LDR,  3 3 1 ADDI,  3 SP 32 STR,  loop B,
+   hit LBL,
+      6 2 MOVZ,  5 0 MOVZ,  13 0 MOVZ,  finish B,
+   done LBL,
+      5 SP 40 LDR,  6 0 MOVZ,  13 0 MOVZ,
+      5 finish CBZ,
+      6 1 MOVZ,
+      11 5 0 LDR,  12 5 8 LDR,
+      14 5 16 LDR,
+      15 14 DNAME-WIDE ANDI,  15 15 59 LSRI,
+      16 14 DNAME-INT ANDI,  16 16 59 LSRI,
+      15 15 16 ORR,
+      14 14 DNAME-IMM ANDI,  14 14 59 LSRI,
+      14 14 15 ORR,
+      13 1 MOVZ,  13 13 14 ORR,
+   finish LBL,
+      0 SP 0 LDR,  1 SP 8 LDR,
+      SP SP 64 ADDI, RECORD-CLOSE, RET,
+   empty LBL,
+      5 0 MOVZ,  RET,
    end LBL, ;
 ;package
 
 package ENGINE-EMIT
 \ LSCOPEREC: the name lookup as one leaf for every reader but the call site, in
 \ the call site's order: LFIND (open package, enclosing one, global, or
-\ NAME:tail), then the used publics only when LFIND missed. In: x9/x10 = the
+\ NAME:tail), then the used publics independently. In: x9/x10 = the
 \ token, preserved. Out: x14 = the bound record (0 when nothing binds), x16 =
 \ the used publics' record (0 when none, the first of two), x17 = the second of
 \ two, x15 = flags: 1 when the bound record is a seeded primitive, 2 when the
@@ -2293,7 +2233,7 @@ package LABELS
    LBL LBCS !
    LBL LHIDXADD !  LBL LHIDXBUILD !
    LBL HIDX-EMIT:LREBUILD !  LBL HIDX-EMIT:LFULL !  LBL HIDX-EMIT:LREKEY !
-   LBL WLFIND:LENTRY !  LBL WLFIND:LPAIR !  LBL LHEADREC !
+   LBL WLFIND:LENTRY !  LBL WLFIND:LPAIR !  LBL WLFIND:LHASHED !  LBL LHEADREC !
    LBL EM-DEF-OCC:LCOUNT !  LBL EM-DEF-OCC:LAPPEND !
    LBL EM-DEF-OCC:LISSUE !  LBL EM-DEF-OCC:LINIT !
    LBL EM-DEF-OCC:LBEFORE !  LBL EM-DEF-OCC:LAFTER !  LBL EM-DEF-OCC:LMATCH !

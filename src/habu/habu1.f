@@ -173,7 +173,7 @@ variable LREWIND-NDICT
 \ seed's call-site pass.
 package WLFIND
 public
-variable LENTRY  variable LPAIR
+variable LENTRY  variable LPAIR  variable LHASHED
 ;package
 package ENGINE-EMIT
 public
@@ -4064,7 +4064,8 @@ public
 \ code cell or 0, x12 = the record or 0. The AOT seed's call-site pass shares it
 \ and needs the record for the sealed-WID gate. WLFIND:LPAIR looks up the
 \ two-part name `first:second` without composing it: x9 = first, x10 = its
-\ length (not 0), x0/x1 = second. Both keep x0, x1, x2 and x13.
+\ length (not 0), x0/x1 = second. LHASHED accepts an already folded name
+\ hash in x15 for x0/x1. All keep x0, x1, x2 and x13.
 \ Names compare exactly in the types wordlist and folded in every other; the
 \ hash folds them everywhere, so names alike but for case share a chain.
 \ The scan answers the last matching record; the hash probe, insert-once with one
@@ -4135,13 +4136,18 @@ public
    LENTRY LABEL@ LBL,
    10 0 MOVZ,
    body LBL,
+   9 10 0 1 15 4 16 7 C-HIDX-PAIR
+   LBL {: probe:label :}
+   probe B,
+   LHASHED LABEL@ LBL,
+   10 0 MOVZ,
+   probe LBL,
    11 0 MOVZ,
    12 0 MOVZ,
    \ Hash probe. x0 (name), x1 (len), x2 (wid), x9/x10 (first part) and x11
    \ (result) are preserved across it for the scan the two fallbacks reach.
    4 WL:RETIRED LIT64,  2 4 CMP,  C-EQ plin BCOND,
    14 XREG-RBASE HIDXP-CELL LDR,  14 plin CBZ,
-   9 10 0 1 15 4 16 7 C-HIDX-PAIR
    6 15 2 5 C-HIDX-SLOT,
    8 HIDX-SLOTS LIT64,
    ploop LBL,
