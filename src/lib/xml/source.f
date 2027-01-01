@@ -204,7 +204,7 @@ LINEAR: SRC-ERASE ( XML:source -- ^header )
    s" begin the document with a byte order mark or an XML declaration, or save it as UTF-8"
    E-ENCODING REJECT-UNITS ;
 
-: SRC-DETECT ( str -- encoding n )
+: SRC-WIRE-ENCODING ( str -- encoding n )
    {: source:str :}
    source s\" \z\z\xFE\xFF" SRC-STARTS?
    source s\" \xFF\xFE\z\z" SRC-STARTS? or
@@ -215,23 +215,26 @@ LINEAR: SRC-ERASE ( XML:source -- ^header )
       REJECT-FROM
    then
    source s\" \xFF\xFE" SRC-STARTS? if
-      source XML-ENCODING:UTF16-LE 2 SRC-CHECK-DECL exit
+      XML-ENCODING:UTF16-LE 2 exit
    then
    source s\" \xFE\xFF" SRC-STARTS? if
-      source XML-ENCODING:UTF16-BE 2 SRC-CHECK-DECL exit
+      XML-ENCODING:UTF16-BE 2 exit
    then
    source s\" \xEF\xBB\xBF" SRC-STARTS? if
-      source XML-ENCODING:UTF8 3 SRC-CHECK-DECL exit
+      XML-ENCODING:UTF8 3 exit
    then
    source s\" <\z?\z" SRC-STARTS? if
-      source XML-ENCODING:UTF16-LE 0 SRC-CHECK-DECL exit
+      XML-ENCODING:UTF16-LE 0 exit
    then
    source s\" \z<\z?" SRC-STARTS? if
-      source XML-ENCODING:UTF16-BE 0 SRC-CHECK-DECL exit
+      XML-ENCODING:UTF16-BE 0 exit
    then
    source s\" <\z" SRC-STARTS? if source false BOMLESS-START then
    source s\" \z<" SRC-STARTS? if source true BOMLESS-START then
-   source XML-ENCODING:UTF8 0 SRC-CHECK-DECL ;
+   XML-ENCODING:UTF8 0 ;
+
+: SRC-DETECT ( str -- encoding n )
+   dup SRC-WIRE-ENCODING SRC-CHECK-DECL ;
 
 \ Rejects at off, after a high surrogate, in UTF-16 bytes.
 : UNPAIRED-HIGH ( str n bool -- )

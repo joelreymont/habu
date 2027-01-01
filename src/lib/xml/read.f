@@ -480,12 +480,13 @@ private
 : DECLARATION-START? ( ^cursor -- bool )
    {: state :}
    state s" <?xml" MATCH$ 0= if false exit then
+   state INPUT? if state 6 INPUT-ENSURE drop then
    state CURSOR-SOURCE-LEN @ 6 < if false exit then
    state 5 AT XML-SPACE? ;
 
 : BOMLESS-DECLARATION ( ^cursor -- )
    {: state :}
-   state CURSOR-POSITION @ 0<> if exit then
+   state CURSOR-POSITION @ state swap ABS-OFF 0<> if exit then
    state CURSOR-SOURCE-MODE @ MODE-SOURCE-UTF16-LE-DECL MODE-EQ
    state CURSOR-SOURCE-MODE @ MODE-SOURCE-UTF16-BE-DECL MODE-EQ or 0= if
       exit
@@ -676,7 +677,8 @@ private
    state CURSOR-POSITION @ 0= if
       state INPUT-STREAM {: stream :}
       stream STREAM-STARTED @ 0= if
-         state BOM
+         state 1 INPUT-ENSURE drop
+         state CURSOR-SOURCE-MODE @ UTF16-SOURCE? 0= if state BOM then
          state CURSOR-POSITION @ 1+ stream STREAM-STARTED !
       then
    then
