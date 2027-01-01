@@ -574,7 +574,6 @@ private
    s" test/fixtures/locate/alpha.f" s" habu-keep-every-baked-68209378" each execute
    s" test/fixtures/memory-profile/derived-files.f" s" habu-keep-every-baked-68209378" each execute
    s" test/fixtures/memory-profile/files.f" s" habu-keep-every-baked-68209378" each execute
-   s" test/fixtures/require-check/fault-private.f" s" habu-keep-every-baked-68209378" each execute
    s" test/fixtures/require-check/using-over.f" s" habu-keep-every-baked-68209378" each execute
    s" test/fixtures/require-check/using-over-name.f" s" habu-keep-every-baked-68209378" each execute
    s" test/gate-stdlib-cases.f" s" habu-keep-every-baked-68209378" each execute
@@ -1388,8 +1387,6 @@ private
    s" test/fixtures/memory-profile/files.f" s" MEMORY-PROFILE-FILES-N" each execute
    s" test/fixtures/memory-profile/files.f" s" MEMORY-PROFILE-FILES-O" each execute
    s" test/fixtures/memory-profile/files.f" s" MEMORY-PROFILE-FILES-P" each execute
-   s" test/fixtures/require-check/fault-private.f" s" RQC-PL" each execute
-   s" test/fixtures/require-check/fault-private.f" s" RQC-CALLER" each execute
    s" test/fixtures/require-check/using-over.f" s" RQC-OVER" each execute
    s" test/fixtures/require-check/using-over-name.f" s" RQC-OVER" each execute
    s" test/gate-stdlib-cases.f" s" STDLIB-GATE" each execute

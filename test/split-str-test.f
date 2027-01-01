@@ -7,6 +7,7 @@ require src/habu/verify-source.f
 require src/lib/test/assert.f
 require src/lib/test/eval.f
 require src/lib/process-argv.f
+require src/lib/process-cwd.f
 require src/lib/engine-candidate.f
 require src/lib/fs-mutate.f
 require test/e2e-tree.f
@@ -60,14 +61,13 @@ REJECTION:BUFFER$ s" split-str-test.f" 15 s\" s\" split-str\" TEST-EVAL:RC" T-PL
 REJECTION:BUFFER$ s\"   = evaluated: split-str\n" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s" = help: move `split-str`, in lower case, alone to the first line of a file loaded by name, or delete it" STR:CONTAINS? TTRUE
 
-\ tools/check.f's verifier places it at split-str with its help, as the load does.
+\ On a later line of a file it is rejected there, with its help.
 : SPC-RUN ( -- )
    s" split-str-check" E2E-TREE:TREE
    E2E-TREE:ROOT$ FS:CLEANUP-TREE+
    s" test/split-str-late.f" E2E-TREE:AT-A s\" : SPC ( -- ) ;\nsplit-str\n" FS:WRITE-ALL
-   s" tools/check.f" E2E-TREE:ARGS
-   s" --" PROC-ARGV+
-   s" test/split-str-late.f" PROC-ARGV+
+   PROC-CWD:ARGV-ENV-CWD-RESET
+   s" --check" PROC-ARGV+  s" test/split-str-late.f" PROC-ARGV+
    ENGINE-CANDIDATE:PATH$ E2E-TREE:ROOT$ E2E-TREE:RUN-ON ;
 SPC-RUN
 E2E-TREE:RC@ 70 T=

@@ -18,23 +18,12 @@
 \ require, a call before the file's own require of a file a sibling loaded,
 \ granted by an include's dropped require, a call only a text's require
 \ would grant, and a call in a file a text included, once the file's own text
-\ includes it. tools/check.f --verify-only gives each file the load's verdict,
-\ at the same place: a call in a body, a top-level token, a `;` that closes no
-\ definition, an EXPORT outside a package, a tick, an EXPORT operand, one after
-\ a body, an `is` target, a
-\ TRUSTED: body or its clause, a word hb carries that another file called first,
-\ a `(` comment the source ends inside, at top level or in a body, a `using` of
-\ a package no source makes, a `using` past the most that may be open at once
-\ (its name's colon first), a name no source defines in a package that declares
-\ an error code or a qualified call of such a package's private word, and a
-\ top-level definer: learned, a storage definer of a library, or FUNCTION:,
-\ whether or not a `using` shadows it. It passes a local or a package's own
-\ word that shares a stack word's name with an unrequired global, and a `using`
-\ of a package only evaluated text makes, and leaves to the run an EXPORT after
-\ text that may open a package. It checks the rest after a definer
-\ it rejects; where it stops, a `(` or a bad string escape after rejects nothing,
-\ nor does one in a block a false `[if]` skips, which it checks past.
-\ A text a word evaluates and a body a definer renders are
+\ includes it. A `;` that closes no definition, a `(` comment the source ends
+\ inside, at top level or in a body, a second `does>` and a `using` past the
+\ most that may be open at once (its name's colon first) are rejected at their
+\ places. A local or a package's own word that shares a stack word's name with an
+\ unrequired global is no call of it, and a block a false `[if]` skips rejects
+\ nothing. A text a word evaluates and a body a definer renders are
 \ no file's: their calls are not judged and a require the text makes grants the
 \ file that evaluates it nothing, while the words they define are that file's.
 \ So are the types a definer's own text or its generates: declaration names. The file's
@@ -58,11 +47,7 @@
 \ that is a FIFO is rejected at once as no regular file, with a byte from a
 \ writer in it or with no writer. An entry below its tree that sets its root to
 \ the tree by a literal loads the tree's files tree-relative from any
-\ directory, and check.f --verify-only follows that root into them, suggests
-\ the require that root resolves, and ends a root a file it requires sets with
-\ that file.
-\ Build and load tests exercise real process boundaries; two verifier cases check
-\ the command line, then the remaining cases call its public checker directly.
+\ directory, and a root a file it requires sets ends with that file.
 
 require src/core/exit-status.f
 require src/lib/string.f
@@ -84,7 +69,6 @@ require src/lib/time.f
 require src/lib/task.f
 require src/lib/test/wait.f
 require src/lib/test/runner.f
-require tools/check-core.f
 require src/lib/fd.f
 
 package RQC-TEST
@@ -382,9 +366,6 @@ private
 : REST-HEAD ( -- str )
    s" error[E-UNREQUIRED]: `TASK:+USER` is defined in `src/lib/task.f`, which `test/fixtures/require-check/definer-rest.f` does not require" ;
 
-: REST-LAST-HEAD ( -- str )
-   s" error[E-UNREQUIRED]: `RQC-DEFINER:MAKE` is defined in `test/fixtures/require-check/definer.f`, which `test/fixtures/require-check/definer-rest.f` does not require" ;
-
 \ A load's rc is the rejection of fixture w's name t of a type.f type at
 \ line and column p, with the help a call's rejection gives.
 : TYPE-REJECTED ( n str str str -- )
@@ -398,9 +379,6 @@ private
    SB-RESET
    s" = help: add `require test/fixtures/require-check/type.f` to `test/fixtures/require-check/"
    SB-APPEND  w SB-APPEND  s" `" SB-APPEND  SB$ HAS ;
-
-: TYPE-PAY-HEAD ( -- str )
-   s" error[E-UNREQUIRED]: `RQC-TYPE:kind` is defined in `test/fixtures/require-check/type.f`, which `test/fixtures/require-check/type-pay.f` does not require" ;
 
 PATH-CAP BUFFER: DIR   variable DIR-U
 PATH-CAP BUFFER: PROG  variable PROG-U
@@ -746,43 +724,18 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s\" require rqc-rooted-fs.f\ns\q ../aside\q SOURCE-ROOT:ROOT!\n" {: k:str :}
    s\" : RQC-ROOTED-FS-M ( -- n ) RQC-ROOTED-FS ;\n" {: u:str :}
    g k u w REJECTED-FROM  g k u w FOLLOWED-FROM ;
-
-\ check.f --verify-only of the file f: its rc.
-: VERIFY-CLI ( CMD:command str -- CMD:command n )
+\ A check of the file f: its rc.
+: CHECKS ( CMD:command str -- CMD:command n )
    {: f:str :}
-   CMD:RESET
-   s" --load" CMD:ARG+  s" tools/check.f" CMD:ARG+  s" --" CMD:ARG+
-   s" --verify-only" CMD:ARG+
-   f CMD:ARG+
+   CMD:RESET  s" --check" CMD:ARG+  f CMD:ARG+
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
-\ The same verifier core, without starting a redundant CLI wrapper.
-: VERIFY ( CMD:command str -- CMD:command n )
-   {: f:str :}
-   LSP-CHECK:RESET
-   s" verify-only" LSP-CHECK:OPT
-   f LSP-CHECK:FILE
-   [: LSP-CHECK:RUN ;] DIR$ [: GT-OUT-ROOM ;] [: GT-ERR-ROOM ;] GT-CAPTURE-ACTION
-   {: o:len e:len rc:n :}
-   o LEN>N GT-OUT-U !  e LEN>N GT-ERR-U !
-   rc ;
-
-: VERIFY-ERR-HAS ( CMD:command str -- CMD:command )
-   GT-ERR$ swap STR:CONTAINS? TTRUE ;
-
-: VERIFIES ( CMD:command str str -- CMD:command )
-   {: f:str w:str :}
-   w T-LABEL
-   f VERIFY {: rc:n :}
-   rc 0<> if GT-ERR$ type cr then
-   rc 0 T= ;
-
-\ check.f --verify-only rejects the file f, naming head and place.
-: VERIFY-REJECTS ( CMD:command str str str -- CMD:command )
+\ A check rejects the file f, naming head and place.
+: CHECK-REJECTS ( CMD:command str str str -- CMD:command )
    {: f:str h:str p:str :}
-   f VERIFY EXIT-STATUS:REJECTED T=
-   h VERIFY-ERR-HAS  p VERIFY-ERR-HAS ;
+   f CHECKS EXIT-STATUS:REJECTED T=
+   h ERR-HAS  p ERR-HAS ;
 
 \ DIR$'s below/test/main.f sets its root to below and requires src/x.f, which
 \ requires src/y.f of text y.
@@ -801,22 +754,13 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s\" : RQC-BELOW-Y ( -- n ) 7 ;\n" BELOW-TREE
    s" below/test/main.f" {: f:str :}
    f s" below" LOAD-FROM 0 T=  f s" ." LOAD-FROM 0 T=  f LOAD-IN 0 T=
-   s" and check.f --verify-only follows the root it sets" T-LABEL
-   f IN-DIR VERIFY 0 T=
-   s" and rejects a file it requires there" T-LABEL
+   s" and a file it requires there is rejected at its place" T-LABEL
    s\" : RQC-BELOW-Y ( -- n ) 7 ;\n: RQC-BELOW-BAD ( -- n ) s\q a\q ;\n"
    BELOW-TREE
    f IN-DIR s" error[E-MISMATCH]: RQC-BELOW-BAD ends with str on the stack"
-   s" below/src/y.f:2:26" VERIFY-REJECTS
-   s" and suggests the require the root it sets resolves" T-LABEL
+   s" below/src/y.f:2:26" CHECK-REJECTS
    s\" : RQC-BELOW-Y ( -- n ) 7 ;\n" BELOW-TREE
-   s" below/test/def.f" IN-DIR
-   s\" s\q ..\q SOURCE-ROOT:ROOT!\nrequire src/x.f\n: RQC-BELOW-USE ( -- n ) RQC-BELOW-Y ;\n"
-   FS:WRITE-ALL
-   s" below/test/def.f" IN-DIR VERIFY EXIT-STATUS:REJECTED T=
-   s" error[E-UNREQUIRED]: `RQC-BELOW-Y`" VERIFY-ERR-HAS
-   s" = help: add `require src/y.f`" VERIFY-ERR-HAS
-   s" and ends a root a file it requires sets with that file" T-LABEL
+   s" and a root a file it requires sets ends with that file" T-LABEL
    s" below/src/src" IN-DIR FS:MAKE-DIRS
    s" below/src/n.f" IN-DIR
    s\" s\q src\q SOURCE-ROOT:ROOT!\n: RQC-BELOW-N ( -- n ) 1 ;\n" FS:WRITE-ALL
@@ -825,7 +769,7 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s\" : RQC-BELOW-Z ( -- n ) s\q trap\q ;\n" FS:WRITE-ALL
    s" below/test/leak.f" IN-DIR
    s\" s\q ..\q SOURCE-ROOT:ROOT!\nrequire src/n.f\nrequire src/z.f\n" FS:WRITE-ALL
-   s" below/test/leak.f" IN-DIR VERIFY 0 T= ;
+   s" below/test/leak.f" IN-DIR CHECKS 0 T= ;
 
 \ below/test/froot.f moves its root to below by its own directory, so a file
 \ elsewhere that requires it, whose root ROOT! would move instead, loads it.
@@ -839,203 +783,68 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" fother/main.f" {: o:str :}
    o IN-DIR s\" require ../below/test/froot.f\n" FS:WRITE-ALL
    f s" below" LOAD-FROM 0 T=  f s" ." LOAD-FROM 0 T=  f LOAD-IN 0 T=
-   o s" fother" LOAD-FROM 0 T=  o LOAD-IN 0 T=
-   s" and check.f --verify-only follows the root it sets" T-LABEL
-   f IN-DIR VERIFY 0 T=  o IN-DIR VERIFY 0 T=
-   s" and rejects a file it requires there" T-LABEL
-   s\" : RQC-BELOW-Y ( -- n ) 7 ;\n: RQC-BELOW-BAD ( -- n ) s\q a\q ;\n"
-   BELOW-TREE
-   o IN-DIR s" error[E-MISMATCH]: RQC-BELOW-BAD ends with str on the stack"
-   s" below/src/y.f:2:26" VERIFY-REJECTS ;
+   o s" fother" LOAD-FROM 0 T=  o LOAD-IN 0 T= ;
 
 : PATH-CASES ( CMD:command -- CMD:command )
    OWN-NAME-CASE  BLANK-CASE  MOVED-CASE  SHARED-CASE
    ROOTED-CASE  BELOW-CASE  FILE-ROOT-CASE ;
 
-\ check.f --verify-only stops in the file f with no rejection, naming head and
-\ place.
-: VERIFY-STOPS ( CMD:command str str str -- CMD:command )
-   {: f:str h:str p:str :}
-   f VERIFY EXIT-STATUS:FAILURE T=
-   h VERIFY-ERR-HAS  p VERIFY-ERR-HAS ;
+\ Programs a check passes, in one load: a record would name its file.
+: PASS-CASE ( CMD:command -- CMD:command )
+   s" the check passes programs that require what they call" T-LABEL
+   CMD:RESET  s" --check" CMD:ARG+  s" --load" CMD:ARG+
+   s" test/fixtures/require-check/incl-req.f" CMD:ARG+
+   s" test/fixtures/require-check/type-gen-use.f" CMD:ARG+
+   s" test/fixtures/require-check/gen-end.f" CMD:ARG+
+   s" test/fixtures/require-check/gen-using.f" CMD:ARG+
+   s" test/fixtures/require-check/using-text.f" CMD:ARG+
+   s" test/fixtures/require-check/names-engine.f" CMD:ARG+
+   s" test/fixtures/require-check/definer-parses-use.f" CMD:ARG+
+   s" test/fixtures/require-check/if-skips.f" CMD:ARG+
+   s" test/fixtures/require-check/nip-own.f" CMD:ARG+
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
+   PROCESS:ENDING>RC RC>N 0 T=
+   CMD:ERR$ s" " T$= ;
 
-\ check.f --verify-only passes the file f, follows its `[if]` and names no
-\ place in the line p the block skips.
-: VERIFY-SKIPS ( CMD:command str str str -- CMD:command )
-   {: f:str p:str w:str :}
-   f w VERIFIES
-   GT-ERR$ s" W-CHECK-STOPPED" STR:CONTAINS? TFALSE
-   GT-ERR$ p STR:CONTAINS? TFALSE ;
-
-: USE-CASES ( CMD:command -- CMD:command )
-   s" check.f --verify-only rejects a top-level token as the load does" T-LABEL
-   s" test/fixtures/require-check/top-bad.f" TOP-HEAD
-   s" require-check/top-bad.f:4:1" VERIFY-REJECTS
-   s" and a tick" T-LABEL
-   s" test/fixtures/require-check/tick-bad.f" TICK-HEAD
-   s" require-check/tick-bad.f:3:3" VERIFY-REJECTS
-   s" and an EXPORT operand" T-LABEL
-   s" test/fixtures/require-check/export-bad.f" EXPORT-HEAD
-   s" require-check/export-bad.f:5:8" VERIFY-REJECTS
-   s" and an is target" T-LABEL
-   s" test/fixtures/require-check/is-bad.f" IS-HEAD
-   s" require-check/is-bad.f:6:26" VERIFY-REJECTS
-   s" and a call in a trusted body" T-LABEL
-   s" test/fixtures/require-check/trusted-bad.f" TRUSTED-AT VERIFY-REJECTS
-   s" and one in a trusted definer before its does>" T-LABEL
-   s" test/fixtures/require-check/trusted-head.f" TRUSTED-HEAD-AT VERIFY-REJECTS
-   s" and one in its clause" T-LABEL
-   s" test/fixtures/require-check/trusted-clause.f" TRUSTED-CLAUSE-AT VERIFY-REJECTS
-   s" and an EXPORT operand after a body" T-LABEL
-   s" test/fixtures/require-check/export-after.f" EXPORT-AFTER-HEAD
-   s" require-check/export-after.f:7:8" VERIFY-REJECTS
-   s" and a word hb carries that another file called first" T-LABEL
-   s" test/fixtures/require-check/exists-again.f" EXISTS-AGAIN-HEAD
-   s" require-check/exists-again.f:6:29" VERIFY-REJECTS
-   s" and a comment the source ends inside at top level" T-LABEL
-   s" test/fixtures/require-check/comment-top.f" COMMENT-HEAD
-   s" require-check/comment-top.f:2:1" VERIFY-REJECTS
-   s" and in a body" T-LABEL
-   s" test/fixtures/require-check/comment-body.f" COMMENT-HEAD
-   s" require-check/comment-body.f:2:22" VERIFY-REJECTS
-   s" and leaves to the run a comment the word it stops at reads" T-LABEL
-   s" test/fixtures/require-check/stop-comment.f"
-   s" warning[W-CHECK-STOPPED]: the check leaves the source after `RVF2` to the run"
-   s" require-check/stop-comment.f:3:1" VERIFY-STOPS
-   s" test/fixtures/require-check/if-comment.f"
-   s" require-check/if-comment.f:2"
-   s" and passes one a false [if] skips" VERIFY-SKIPS
-   s" if-escape.f" IN-DIR
-   s\" \\ if-escape.f - a bad escape a false `[if]` skips.\nfalse [if] s\\\" \\xZZ\" [then]\n1 drop\n"
-   FS:WRITE-ALL
-   s" if-escape.f" IN-DIR  s" if-escape.f:2"
-   s" and a bad escape a false [if] skips" VERIFY-SKIPS
-   s" if-guards.f" IN-DIR
-   s\" \\ if-guards.f - nine guards make one flag.\nfalse false false false false false false false false or or or or or or or or [if] s\\\" \\xZZ\" [then]\n1 drop\n"
-   FS:WRITE-ALL
-   s" if-guards.f" IN-DIR  s" if-guards.f:2"
-   s" and one nine guards make false" VERIFY-SKIPS
-   s" and a learned definer at top level" T-LABEL
-   s" test/fixtures/require-check/definer-bad.f" DEFINER-HEAD
-   s" require-check/definer-bad.f:4:3" VERIFY-REJECTS
-   s" and a library definer at top level" T-LABEL
-   s" test/fixtures/require-check/user-bad.f" USER-HEAD
-   s" require-check/user-bad.f:2:1" VERIFY-REJECTS
-   s" and FUNCTION:" T-LABEL
-   s" test/fixtures/require-check/function-bad.f" FUNCTION-HEAD
-   s" require-check/function-bad.f:2:1" VERIFY-REJECTS
-   s" and a definer a using shadows, as unrequired" T-LABEL
-   s" test/fixtures/require-check/shadow-bad.f" SHADOW-HEAD
-   s" require-check/shadow-bad.f:8:4" VERIFY-REJECTS
-   s" and such a plain call" T-LABEL
-   s" test/fixtures/require-check/shadow-plain.f" PLAIN-HEAD
-   s" require-check/shadow-plain.f:8:1" VERIFY-REJECTS
-   s" and a call of a global spelled as a stack word" T-LABEL
-   s" test/fixtures/require-check/nip-bad.f"
+\ A check reads on past a rejected definition, so one process takes each
+\ program whose rejection is in one; the comment ends the source.
+: BODY-CASE ( CMD:command -- CMD:command )
+   s" a call of a global spelled as a stack word is rejected" T-LABEL
+   CMD:RESET  s" --check" CMD:ARG+  s" --load" CMD:ARG+
+   s" test/fixtures/require-check/nip-bad.f" CMD:ARG+
+   s" test/fixtures/require-check/print-paren.f" CMD:ARG+
+   s" test/fixtures/require-check/comment-body.f" CMD:ARG+
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
+   PROCESS:ENDING>RC RC>N EXIT-STATUS:REJECTED T=
    s" error[E-UNREQUIRED]: `nip` is defined in `test/fixtures/require-check/nip.f`, which `test/fixtures/require-check/nip-bad.f` does not require"
-   s" require-check/nip-bad.f:3:41" VERIFY-REJECTS
-   s" test/fixtures/require-check/nip-own.f"
-   s" and passes a local and a package's own word of that name" VERIFIES
-   s" and a call in the file after text that requires its file" T-LABEL
-   s" test/fixtures/require-check/text-bad.f" TEXT-HEAD
-   s" require-check/text-bad.f:6:1" VERIFY-REJECTS
-   s" and a call of a word another file's text makes" T-LABEL
-   s" test/fixtures/require-check/text-made-bad.f" TEXT-MADE-HEAD
-   s" require-check/text-made-bad.f:3:1" VERIFY-REJECTS
-   s" and a definer after a name only evaluated text defines" T-LABEL
-   s" test/fixtures/require-check/stretch-bad.f" STRETCH-HEAD
-   s" require-check/stretch-bad.f:4:10" VERIFY-REJECTS
-   s" and a call in the file in a body another file's definer opened" T-LABEL
-   s" test/fixtures/require-check/built-bad.f" BUILT-HEAD
-   s" require-check/built-bad.f:3:34" VERIFY-REJECTS
-   s" and such a clause" T-LABEL
-   s" test/fixtures/require-check/shadow-clause.f" CLAUSE-HEAD
-   s" require-check/shadow-clause.f:7:3" VERIFY-REJECTS
-   s" and as shadowed where it needs no require" T-LABEL
-   s" test/fixtures/require-check/shadow-global.f" GLOBAL-HEAD
-   s" require-check/shadow-global.f:7:1" VERIFY-REJECTS
-   s" and each rejected token after a definer it rejects" T-LABEL
-   s" test/fixtures/require-check/definer-rest.f" REST-HEAD
-   s" require-check/definer-rest.f:4:1" VERIFY-REJECTS
-   s" error[E-UNDEFINED]: cannot find word `RQC-REST-NAME`" VERIFY-ERR-HAS
-   REST-LAST-HEAD VERIFY-ERR-HAS
+   ERR-HAS  s" require-check/nip-bad.f:3:41" ERR-HAS
    s" and `.(`, which no word is" T-LABEL
-   s" test/fixtures/require-check/print-paren.f"
-   s" error[E-UNDEFINED]: cannot find word `.(`"
-   s" require-check/print-paren.f:2:20" VERIFY-REJECTS
-   s" and a name no source defines in a package that declares an error code"
-   T-LABEL
-   s" test/fixtures/require-check/fault-undefined.f"
-   s" error[E-UNDEFINED]: cannot find word `RQC-NO-SUCH-WORD`"
-   s" require-check/fault-undefined.f:7:16" VERIFY-REJECTS
-   s" and a qualified call of another package's private word there" T-LABEL
-   s" test/fixtures/require-check/fault-private.f"
-   s" error[E-UNDEFINED]: cannot find word `RQC-PL:HIDDEN`"
-   s" require-check/fault-private.f:14:20" VERIFY-REJECTS
+   s" error[E-UNDEFINED]: cannot find word `.(`" ERR-HAS
+   s" require-check/print-paren.f:2:20" ERR-HAS
+   s" and a comment the source ends inside in a body" T-LABEL
+   COMMENT-HEAD ERR-HAS  s" require-check/comment-body.f:2:22" ERR-HAS ;
+
+\ A check ends at each of these.
+: TOP-REJECT-CASE ( CMD:command -- CMD:command )
+   s" a comment the source ends inside at top level is rejected" T-LABEL
+   s" test/fixtures/require-check/comment-top.f" COMMENT-HEAD
+   s" require-check/comment-top.f:2:1" CHECK-REJECTS
    s" and a `;` that closes no definition" T-LABEL
    s" test/fixtures/require-check/stray-end.f"
    s" error[E-NO-DEFINITION]: `;` ran with no definition open"
-   s" require-check/stray-end.f:2:12" VERIFY-REJECTS
-   s" and one after a library whose last call renders source" T-LABEL
-   s" test/fixtures/require-check/open-leak.f"
-   s" error[E-NO-DEFINITION]: `;` ran with no definition open"
-   s" require-check/open-leak.f:3:8" VERIFY-REJECTS
+   s" require-check/stray-end.f:2:12" CHECK-REJECTS
    s" and a second `does>`, before any call its definition makes" T-LABEL
    s" test/fixtures/require-check/does-twice.f"
    s" error[E-DOES-TWICE]: `does>` appears twice in one definition"
-   s" require-check/does-twice.f:5:41" VERIFY-REJECTS
-   s" and in a trusted body" T-LABEL
-   s" test/fixtures/require-check/trusted-twice.f"
-   s" error[E-DOES-TWICE]: `does>` appears twice in one definition"
-   s" require-check/trusted-twice.f:5:41" VERIFY-REJECTS
-   s" and a using of a package no source makes" T-LABEL
-   s" test/fixtures/require-check/using-bad.f"
-   s" error[E-USING-UNKNOWN]: no package is named `RQC-NO-PACKAGE`"
-   s" require-check/using-bad.f:2:7" VERIFY-REJECTS
-   s" and an EXPORT outside a package" T-LABEL
-   s" test/fixtures/require-check/export-outside.f"
-   s" error[E-EXPORT-NO-PACKAGE]: `EXPORT` publishes a word from a package, and no package is open here"
-   s" require-check/export-outside.f:2:1" VERIFY-REJECTS
+   s" require-check/does-twice.f:5:41" CHECK-REJECTS
    s" and a using past the most that may be open at once" T-LABEL
    s" test/fixtures/require-check/using-over.f"
    s" error[E-USING-OVERFLOW]: using `RQC-OVER` opens more usings than may be open at once"
-   s" require-check/using-over.f:7:7" VERIFY-REJECTS
+   s" require-check/using-over.f:7:7" CHECK-REJECTS
    s" and a colon in that using's name before its depth" T-LABEL
    s" test/fixtures/require-check/using-over-name.f"
    s" error[E-USING-BAD-NAME]: the package name `RQC-OVER:X` contains a colon"
-   s" require-check/using-over-name.f:7:7" VERIFY-REJECTS
-   s" and leaves to the run an EXPORT after text that may open a package" T-LABEL
-   s" test/fixtures/require-check/export-text.f" VERIFY 0 T=
-   s" warning[W-CHECK-DEFERRED]: the check leaves `EXPORT` to the run because rendered source may change what it does"
-   VERIFY-ERR-HAS
-   s" require-check/export-text.f:5:1" VERIFY-ERR-HAS
-   s" and a family a SUMTYPE payload names, at its token" T-LABEL
-   s" test/fixtures/require-check/type-pay.f" TYPE-PAY-HEAD
-   s" require-check/type-pay.f:5:15" VERIFY-REJECTS
-   s" test/fixtures/require-check/type-gen-use.f"
-   s" and passes a type a definer's generates: declaration names" VERIFIES
-   s" test/fixtures/require-check/gen-end.f"
-   s" and a `;` that closes what a generates: definer opened" VERIFIES
-   s" test/fixtures/require-check/text-good.f"
-   s" and passes a call only evaluated text makes" VERIFIES
-   s" test/fixtures/require-check/using-text.f"
-   s" and a using of a package only evaluated text makes" VERIFIES
-   s" test/fixtures/require-check/gen-using.f"
-   s" and one a generates: definer's text makes" VERIFIES
-   s" test/fixtures/require-check/built-good.f"
-   s" and a call only a definer renders" VERIFIES
-   s" test/fixtures/require-check/definer-good.f"
-   s" and the definers once their files are required" VERIFIES
-   s" test/fixtures/require-check/function-good.f"
-   s" and FUNCTION: once its file is required" VERIFIES
-   s" test/fixtures/require-check/names-row.f"
-   s" and passes a names: declaration's target, which is no call" VERIFIES
-   s" test/fixtures/require-check/names-lit.f"
-   s" and a name in a literal, which is no call" VERIFIES
-   s" test/fixtures/require-check/names-engine.f"
-   s" and a names: declaration of an engine word" VERIFIES
-   s" test/fixtures/require-check/definer-parses-use.f"
-   s" check.f --verify-only reads a definer's parses: declaration, in its file and another" VERIFIES ;
+   s" require-check/using-over-name.f:7:7" CHECK-REJECTS ;
 
 \ The verifier child's --index of a source that calls a library word.
 : INDEX-CASE ( CMD:command -- CMD:command )
@@ -1075,35 +884,8 @@ variable FREE-BOUND
    CMD:OUT$ 10 [: FREE-USE? if 1 FREE-BOUND +! then ;] STR:EACH-SPLIT
    FREE-BOUND @ 1 T= ;
 
-: PROV-VERIFY-CASES ( CMD:command -- CMD:command )
-   s" check.f --verify-only rejects a call in a provided file it includes"
-   T-LABEL
-   s" test/fixtures/require-check/prov-main.f" PROV-MAIN-HEAD
-   s" require-check/prov-part.f:5:18" VERIFY-REJECTS
-   s" and a call of such a file's word without its includer's require"
-   T-LABEL
-   s" test/fixtures/require-check/prov-bad.f" PROV-BAD-HEAD
-   s" require-check/prov-bad.f:6:18" VERIFY-REJECTS
-   s" test/fixtures/require-check/prov-good.f"
-   s" and passes the file that requires its includer" VERIFIES ;
-
-: VERIFY-CASES ( CMD:command -- CMD:command )
-   s" check.f --verify-only rejects a call only another file's require loaded"
-   T-LABEL
-   s" test/fixtures/require-check/bad.f" VERIFY-CLI EXIT-STATUS:REJECTED T=
-   BAD-HEAD ERR-HAS s" require-check/bad.f:5:18" ERR-HAS
-   s" and passes the file that requires it" T-LABEL
-   s" test/fixtures/require-check/good.f" VERIFY-CLI 0 T=
-   s" check.f --verify-only rejects a call of a word hb carries with no require"
-   T-LABEL
-   s" test/fixtures/require-check/exists-bad.f" VERIFY EXIT-STATUS:REJECTED T=
-   s" error[E-UNREQUIRED]: `FS:EXISTS?` is defined in `src/lib/fs.f`, which `test/fixtures/require-check/exists-bad.f` does not require"
-   VERIFY-ERR-HAS
-   s" test/fixtures/require-check/exists-good.f"
-   s" and passes the file that requires it" VERIFIES
-   s" test/fixtures/require-check/incl-req.f"
-   s" and passes a file that includes a file, then requires it" VERIFIES
-   USE-CASES  INDEX-CASE  FREE-NAME-CASE  PROV-VERIFY-CASES ;
+: CHECK-CASES ( CMD:command -- CMD:command )
+   PASS-CASE  BODY-CASE  TOP-REJECT-CASE  INDEX-CASE  FREE-NAME-CASE ;
 
 public
 
@@ -1125,10 +907,7 @@ public
    DIR$ s" program" PROG FS:JOIN-PATH PROG-U !
    [: [: PROGRAM-CASES ;] CMD:WITH-COMMAND ;] ['] REMOVE finally ;
 
-: VERIFY-CASE ( -- )
-   s" habu-require-verify" FS:MKTEMP-DIR {: d:str :}
-   d STR:DATA DIR d STR:LEN BYTE-COPY  d STR:LEN DIR-U !
-   [: [: VERIFY-CASES ;] CMD:WITH-COMMAND ;] ['] REMOVE finally ;
+: CHECK-CASE ( -- ) [: CHECK-CASES ;] CMD:WITH-COMMAND ;
 
 : LOAD-USE-CASE ( -- )
    s" a top-level call of such a word is rejected" T-LABEL
@@ -1616,7 +1395,7 @@ RQC-TYPE-GOOD 1 T=
 RQC-TEST:PROGRAM-CASE
 RQC-TEST:WARM-CASE
 RQC-TEST:PATH-CASE
-RQC-TEST:VERIFY-CASE
+RQC-TEST:CHECK-CASE
 RQC-TEST:LINKED-CASE
 RQC-TEST:ENGINE-MOVED-CASE
 RQC-TEST:CANON-CASE

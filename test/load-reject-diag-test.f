@@ -46,7 +46,6 @@ create TOP-INC-P PATH-CAP allot
 create TOP-REQ-P PATH-CAP allot
 create RUNTIME-P PATH-CAP allot
 create MODELED-P PATH-CAP allot
-create TRUSTED-P PATH-CAP allot
 create BPS-P PATH-CAP allot
 create BPF-P PATH-CAP allot
 create RES-P PATH-CAP allot
@@ -79,7 +78,6 @@ variable TOP-INC-U
 variable TOP-REQ-U
 variable RUNTIME-U
 variable MODELED-U
-variable TRUSTED-U
 variable BPS-U
 variable BPF-U
 variable RES-U
@@ -145,9 +143,6 @@ variable RC
 
 : MODELED$ ( -- str )
    MODELED-P MODELED-U @ >str ;
-
-: TRUSTED$ ( -- str )
-   TRUSTED-P TRUSTED-U @ >str ;
 
 : BPS$ ( -- str )
    BPS-P BPS-U @ >str ;
@@ -231,7 +226,6 @@ variable RC
    s" top-require.f" TOP-REQ-P TOP-REQ-U PATH!
    s" runtime.f" RUNTIME-P RUNTIME-U PATH!
    s" modeled.f" MODELED-P MODELED-U PATH!
-   s" trusted.f" TRUSTED-P TRUSTED-U PATH!
    s" byte-ptr-store.f" BPS-P BPS-U PATH!
    s" byte-ptr-fetch.f" BPF-P BPF-U PATH!
    s" control-flow.f" CF-P CF-U PATH!
@@ -360,22 +354,7 @@ undefine include
 
 : CHECK-RUN ( str -- ) {: path:str :}
    PROC-ARGV-RESET
-   s" --load" PROC-ARGV+  s" tools/check.f" PROC-ARGV+
-   s" --" PROC-ARGV+  path PROC-ARGV+
-   path LAUNCH ;
-
-: CHECK-ALL-RUN ( str -- ) {: path:str :}
-   PROC-ARGV-RESET
-   s" --load" PROC-ARGV+  s" tools/check.f" PROC-ARGV+
-   s" --" PROC-ARGV+  s" --all-errors" PROC-ARGV+
-   path PROC-ARGV+
-   path LAUNCH ;
-
-: CHECK-ALL-VERIFY-RUN ( str -- ) {: path:str :}
-   PROC-ARGV-RESET
-   s" --load" PROC-ARGV+  s" tools/check.f" PROC-ARGV+
-   s" --" PROC-ARGV+  s" --all-errors" PROC-ARGV+
-   s" --verify-only" PROC-ARGV+  path PROC-ARGV+
+   s" --check" PROC-ARGV+  path PROC-ARGV+
    path LAUNCH ;
 
 \ Every rejecting load: NON-EMPTY stderr that names the failing token, EMPTY
@@ -593,22 +572,15 @@ undefine include
    BODY$ S\" char \\\" . cr" FS:WRITE-ALL
    BODY$ RUN
    S\" error[E-CHAR-TOO-LONG]: the character `\\\"` is longer than one byte" s" :1:6"
-      BODY-REJECT-AT
-   s" tools/check.f --all-errors keeps a long char operand and goes on" T-LABEL
-   BODY$ S\" char \\\" . cr\nzz-lrd-undefined\n" FS:WRITE-ALL
-   BODY$ CHECK-ALL-RUN
-   S\" error[E-CHAR-TOO-LONG]: the character `\\\"` is longer than one byte" s" :1:6"
-      BODY-REJECT-AT
-   s" error[E-UNDEFINED]: cannot find word `zz-lrd-undefined`" s" :2:1"
       BODY-REJECT-AT ;
 
 \ A rejected generic word keeps `t` under `^` storing any type, so a caller
-\ binding it to a two-cell record is not rejected too. Only
-\ `tools/check.f --all-errors` goes on to check the caller.
+\ binding it to a two-cell record is not rejected too. A
+\ load stops before the caller; a check goes on to it.
 : TEST-REJECTED-STORED ( -- )
    s" a rejected word's caller binds its stored variable wide" T-LABEL
    BODY$ S\" package LRD-GQ\nSTRUCTURE lrd-tbl<t> OPAQUE DERIVE addr FIELD one n ;STRUCTURE\n: LRD-W ( ^lrd-tbl<t> -- ) 0 ;\nSTRUCTURE lrd-entry DERIVE addr FIELD a n FIELD b n ;STRUCTURE\n: LRD-U ( ^lrd-tbl<lrd-entry> -- ) LRD-W ;\n;package\n" FS:WRITE-ALL
-   BODY$ CHECK-ALL-RUN
+   BODY$ CHECK-RUN
    s" error[E-MISMATCH]: LRD-W ends with ^lrd-tbl<t> n on the stack" s" :3:28"
       BODY-REJECT-AT
    ERR$ s" is one cell" STR:CONTAINS? TFALSE ;
@@ -874,37 +846,18 @@ undefine include
    s" TRUSTED: LRD-TL ( -- n ) i ;"
    s" error[E-NO-LOOP]: no loop is open here" 26 case execute ;
 
-\ A load of SRC alone refuses it with HEAD at column COL of line 1, once. SRC
-\ goes on as the next line of TRUSTED$.
+\ A load of SRC alone refuses it with HEAD at column COL of line 1, once.
 : TRUSTED-LOADED ( str str str n -- ) {: label:str src:str head:str col:n :}
    label T-LABEL
    BODY$ src FS:WRITE-ALL
-   TRUSTED$ src FS:APPEND-FILE  TRUSTED$ S\" \n" FS:APPEND-FILE
    BODY$ RUN
    head ASSERT-NAMED
    BODY$ 1 col ASSERT-AT-COL
    ERR$ s" error[" STR:COUNT-SUB 1 T= ;
 
-variable TRUSTED-LINE
-
-\ tools/check.f --all-errors --verify-only over TRUSTED$ reads on past each
-\ refusal: its stderr holds HEAD at column COL of the case's line.
-: TRUSTED-CHECKED ( str str str n -- ) {: label:str src:str head:str col:n :}
-   label T-LABEL
-   1 TRUSTED-LINE +!
-   head ASSERT-NAMED
-   TRUSTED$ TRUSTED-LINE @ col ASSERT-AT-COL ;
-
-\ Each body is loaded alone, as a load stops at its first refusal; one
-\ tools/check.f child checks them all, once each.
+\ Each body is loaded alone, as a load stops at its first refusal.
 : TEST-TRUSTED-TOKENS ( -- )
-   TRUSTED$ s" " FS:WRITE-ALL
    [: TRUSTED-LOADED ;] TRUSTED-CASES
-   TRUSTED$ CHECK-ALL-VERIFY-RUN
-   0 TRUSTED-LINE !
-   [: TRUSTED-CHECKED ;] TRUSTED-CASES
-   s" tools/check.f refuses each TRUSTED: body once" T-LABEL
-   ERR$ s" error[" STR:COUNT-SUB TRUSTED-LINE @ T=
    s" a TRUSTED: body's dead quotation inside a quotation is refused at its opener" T-LABEL
    BODY$ s" TRUSTED: LRD-DEADQ ( -- [ -- n ] ) [: 1 exit [: 2 ;] ;] ;" FS:WRITE-ALL
    BODY$ RUN
@@ -920,8 +873,7 @@ variable TRUSTED-LINE
       s" :1:164" BODY-REJECT-AT
    s" a TRUSTED: body with a wrong stack effect still passes" T-LABEL
    BODY$ s" TRUSTED: LRD-TE ( -- n ) ;" FS:WRITE-ALL
-   BODY$ RUN  ASSERT-OK
-   BODY$ CHECK-ALL-VERIFY-RUN  ASSERT-OK ;
+   BODY$ RUN  ASSERT-OK ;
 
 \ A rejected step in a TRUSTED: body lowers as the raw effect the scan splices,
 \ so `2dup` over a two-cell view copies two cells.
@@ -1070,10 +1022,8 @@ variable TRUSTED-LINE
    S\"   s\" here\" REJECTION:EMIT-STR\n" SB-APPEND
    S\"   REJECTION:KEEP ;\nLRD-MARK\ninclude " SB-APPEND  MARK$ SB-APPEND  10 SB-APPEND-C
    BODY$ SB$ FS:WRITE-ALL
-   s" a token of an outer file is placed in that file under --load" T-LABEL
-   BODY$ RUN  ASSERT-OUTER-PLACE
-   s" a token of an outer file is placed in that file under tools/check.f" T-LABEL
-   BODY$ CHECK-RUN  ASSERT-OUTER-PLACE ;
+   s" a token of an outer file is placed in that file" T-LABEL
+   BODY$ RUN  ASSERT-OUTER-PLACE ;
 
 \ A structure the checker finds open at a body's closing `;`, a plain body's or
 \ a does> clause's, is placed at that `;` (column 1 of PLACE's line).
@@ -1209,14 +1159,12 @@ variable TRUSTED-LINE
       at BODY-REJECT-AT
    ERR$ s" outside any definition" STR:CONTAINS? TTRUE ;
 
-\ A checked body's `constant` is named a keyword under either loader, whatever
-\ inputs the body declares.
+\ A checked body's `constant` is named a keyword, whatever inputs the body
+\ declares.
 : TEST-KEYWORD-CONSTANT ( -- )
    s" a checked body using constant names it a top-level keyword" T-LABEL
    BODY$ s" : LRD-KC ( -- ) constant ;" FS:WRITE-ALL
    BODY$ RUN  s" :1:17" ASSERT-CONSTANT-KEYWORD
-   s" tools/check.f names a body's constant a top-level keyword" T-LABEL
-   BODY$ CHECK-RUN  s" :1:17" ASSERT-CONSTANT-KEYWORD
    s" a body whose input feeds constant names it a top-level keyword" T-LABEL
    BODY$ s" : LRD-KC ( n -- ) constant ;" FS:WRITE-ALL
    BODY$ RUN  s" :1:19" ASSERT-CONSTANT-KEYWORD ;
@@ -1242,11 +1190,10 @@ variable TRUSTED-LINE
 
 : ASSERT-CONSTANT-TYPE ( str str -- ) {: type:str name:str :}
    type name CONSTANT-BODY!
-   BODY$ RUN  type s" n" ASSERT-TAKES
-   BODY$ CHECK-ALL-VERIFY-RUN  type s" n" ASSERT-TAKES ;
+   BODY$ RUN  type s" n" ASSERT-TAKES ;
 
 \ A number constant and an alias of it are numbers where a role, a flag or a
-\ pointer is taken, to the load and to the check.
+\ pointer is taken.
 : TEST-CONSTANT-TYPE ( -- )
    s" a number constant is no role, flag or pointer" T-LABEL
    s" ms" s" LRD-K" ASSERT-CONSTANT-TYPE
@@ -1272,12 +1219,9 @@ variable TRUSTED-LINE
    s" an exported constant is a BUFFER's count" T-LABEL
    s" 16" EXPORT-COUNT-BODY!
    BODY$ RUN ASSERT-OK
-   BODY$ CHECK-ALL-VERIFY-RUN ASSERT-OK
-   s" an exported constant the run computes leaves a BUFFER's count to the run" T-LABEL
+   s" and so is one a word computes" T-LABEL
    s" LRD-XB" EXPORT-COUNT-BODY!
-   BODY$ CHECK-ALL-VERIFY-RUN
-   ERR$ s" error[" STR:CONTAINS? TFALSE
-   ERR$ s" W-CHECK-DEFERRED" STR:CONTAINS? TTRUE ;
+   BODY$ CHECK-RUN ASSERT-OK ;
 
 : TEST-REQUIRE-CHAIN ( -- )
    s" require-chain reject names the undefined word" T-LABEL
@@ -1526,10 +1470,6 @@ variable TRUSTED-LINE
    S\" : LRD-USE ( -- ) LRD-HID:lrd-len ;\n;package\n" SB-APPEND
    BODY$ SB$ FS:WRITE-ALL
    BODY$ RUN
-   UNDEF-HIDDEN-EXPECT  70 ASSERT-REJECTED
-   s" tools/check.f tells a qualified word a part hides to rename the part"
-   T-LABEL
-   BODY$ CHECK-RUN
    UNDEF-HIDDEN-EXPECT  70 ASSERT-REJECTED ;
 
 \ The keyword starts line 1, which holds LINE.
@@ -1550,30 +1490,14 @@ variable TRUSTED-LINE
    BODY$ S\" if\n" FS:WRITE-ALL
    BODY$ RUN
    s" if" s" if" BODY-ONLY-EXPECT  70 ASSERT-REJECTED
-   s" tools/check.f tells a top-level if to move into a definition" T-LABEL
-   BODY$ CHECK-RUN
-   s" if" s" if" BODY-ONLY-EXPECT  70 ASSERT-REJECTED
    s" an unclosed top-level {: is told to move into a definition" T-LABEL
    BODY$ S\" {: a\n" FS:WRITE-ALL
    BODY$ RUN
    s" {:" s" {: a" BODY-ONLY-EXPECT  70 ASSERT-REJECTED
-   s" tools/check.f tells an unclosed top-level {: to move into a definition"
-   T-LABEL
-   BODY$ CHECK-RUN
-   s" {:" s" {: a" BODY-ONLY-EXPECT  70 ASSERT-REJECTED
    s" a top-level {: require :} is told to move into a definition" T-LABEL
    BODY$ S\" {: require :}\n" FS:WRITE-ALL
    BODY$ RUN
-   s" {:" s" {: require :}" BODY-ONLY-EXPECT  70 ASSERT-REJECTED
-   s" tools/check.f tells a top-level {: require :} to move into a definition"
-   T-LABEL
-   BODY$ CHECK-RUN
-   s" {:" s" {: require :}" BODY-ONLY-EXPECT  70 ASSERT-REJECTED
-   s" tools/check.f tells an if before an unclosed {: to move into a definition"
-   T-LABEL
-   BODY$ S\" if {: a\n" FS:WRITE-ALL
-   BODY$ CHECK-RUN
-   s" if" s" if {: a" BODY-ONLY-EXPECT  70 ASSERT-REJECTED ;
+   s" {:" s" {: require :}" BODY-ONLY-EXPECT  70 ASSERT-REJECTED ;
 
 : TEST-TOP-LOCALS-END ( -- )
    s" a top-level :} is told it closes no locals list" T-LABEL
@@ -1587,39 +1511,9 @@ variable TRUSTED-LINE
       SB-APPEND
    70 ASSERT-REJECTED ;
 
-\ Under --all-errors the scan goes on past the keyword, but not into its operand.
-: TEST-BODY-OPERAND ( -- )
-   s" tools/check.f --all-errors reads past a top-level [char]'s operand" T-LABEL
-   BODY$ S\" [char] zzq\n" FS:WRITE-ALL
-   BODY$ CHECK-ALL-RUN
-   s" [char]" s" [char] zzq" BODY-ONLY-EXPECT  70 ASSERT-REJECTED
-   s" tools/check.f --all-errors reads past a top-level {: group" T-LABEL
-   BODY$ S\" {: a b :}\n" FS:WRITE-ALL
-   BODY$ CHECK-ALL-RUN
-   s" {:" s" {: a b :}" BODY-ONLY-EXPECT  70 ASSERT-REJECTED
-   s" tools/check.f --all-errors reads past a top-level {: to the source's end" T-LABEL
-   BODY$ S\" {: a\n" FS:WRITE-ALL
-   BODY$ CHECK-ALL-RUN
-   s" {:" s" {: a" BODY-ONLY-EXPECT  70 ASSERT-REJECTED
-   s" tools/check.f --all-errors reads a top-level [type]'s operand as a type" T-LABEL
-   BODY$ S\" [type] box< n >\n" FS:WRITE-ALL
-   BODY$ CHECK-ALL-RUN
-   s" [type]" s" [type] box< n >" BODY-ONLY-EXPECT  70 ASSERT-REJECTED
-   s" tools/check.f --all-errors ends a top-level [type]'s operand before ;]" T-LABEL
-   BODY$ S\" [type] ;]\n" FS:WRITE-ALL
-   BODY$ CHECK-ALL-RUN
-   ERR$ s" error[E-UNDEFINED]" STR:COUNT-SUB 2 T=
-   ERR$ s" `;]` works only inside a definition" STR:CONTAINS? TTRUE
-   RC @ 70 T=
-   s" tools/check.f --all-errors reads a top-level is past a comment" T-LABEL
-   BODY$ S\" is ( c ) zzq\n" FS:WRITE-ALL
-   BODY$ CHECK-ALL-RUN
-   s" is" s" is ( c ) zzq" BODY-ONLY-EXPECT  70 ASSERT-REJECTED ;
-
-\ A structure sized by a constant only the run defines is left to the run;
-\ only --verify-only reports a deferral, since no run follows to check it.
-: TEST-TYPE-DEFERRED ( -- )
-   s" [type] of a structure the run sizes is left to the run" T-LABEL
+\ A structure sized by a constant a word computes is a type of its size.
+: TEST-TYPE-SIZED ( -- )
+   s" [type] takes a structure a computed constant sizes" T-LABEL
    BODY$ S\" : ROOM-BYTES ( -- n ) 24 ;\nROOM-BYTES constant ROOM\n" FS:WRITE-ALL
    BODY$ S\" STRUCTURE holder\n   FIELD token n\n   BUFFER bytes ROOM\n" FS:APPEND-FILE
    BODY$ S\" ;STRUCTURE\n: MAKE ( -- n ) [type] holder width>n ;\n" FS:APPEND-FILE
@@ -1632,94 +1526,36 @@ variable TRUSTED-LINE
    BODY$ S\" package LRD-PKT\n: LRD-T1 ( LRD-PKS:lrd-gholder -- ) drop ;\n"
    FS:APPEND-FILE
    BODY$ S\" : LRD-T2 ( lrd-gholder -- ) drop ;\n;package\n" FS:APPEND-FILE
-   BODY$ CHECK-ALL-VERIFY-RUN
+   BODY$ CHECK-RUN
    ERR$ s" E-BAD-STORAGE" STR:CONTAINS? TFALSE
-   ERR$ s" W-CHECK-DEFERRED" STR:CONTAINS? TTRUE
-   ERR$ s" from `holder` on" STR:CONTAINS? TTRUE
-   s" a structure a global section sizes by the run is its package's public type"
-   T-LABEL
-   ERR$ s" from `LRD-PKS:lrd-gholder` on" STR:CONTAINS? TTRUE
-   ERR$ s" unknown type `lrd-gholder` in signature" STR:CONTAINS? TTRUE
+   s" such a structure of a global section is its package's public type" T-LABEL
+   s" error[E-UNKNOWN-SIGNATURE-TYPE]: unknown type `lrd-gholder` in signature"
+      s" :19:12" BODY-REJECT-AT
    ERR$ s" E-UNKNOWN-SIGNATURE-TYPE" STR:COUNT-SUB 1 T= ;
 
-\ A word or type a renderer's run may define is deferred only where one
-\ declared at its call would resolve, or qualified by a package the check does
-\ not know.
-: TEST-TYPE-MARK-SCOPE ( -- )
-   s" a use no earlier renderer's product would resolve stays rejected"
-   T-LABEL
-   BODY$ S\" package LRD-TM\ns\q \q evaluate\n" FS:WRITE-ALL
-   BODY$ S\" : LRD-TL ( nosuch -- ) drop ;\n;package\n" FS:APPEND-FILE
-   BODY$ S\" package LRD-TN\n: LRD-TQ ( LRD-TM:nosuch -- ) drop ;\n"
-   FS:APPEND-FILE
-   BODY$ S\" : LRD-TB ( nosuch -- ) drop ;\n" FS:APPEND-FILE
-   BODY$ S\" : LRD-TBW ( -- ) LRD-NOWORD ;\n" FS:APPEND-FILE
-   BODY$ S\" : LRD-TS ( STR:nosuch -- ) drop ;\n;package\n" FS:APPEND-FILE
-   BODY$ S\" package LRD-TP\npublic\ns\q \q evaluate\n;package\n"
-   FS:APPEND-FILE
-   BODY$ S\" package LRD-TO\n: LRD-TR ( LRD-TP:nosuch -- ) drop ;\n;package\n"
-   FS:APPEND-FILE
-   BODY$ S\" package LRD-TA\npublic\ns\q \q evaluate\nprivate\n" FS:APPEND-FILE
-   BODY$ S\" package LRD-TK\n: LRD-TE ( lrd-pubt -- ) drop ;\n;package\n"
-   FS:APPEND-FILE
-   BODY$ S\" ;package\npackage LRD-TG\nglobal\ns\q \q evaluate\n;package\n"
-   FS:APPEND-FILE
-   BODY$ S\" package LRD-TH\n: LRD-TC ( LRD-TG:lrd-gtyp -- ) drop ;\n"
-   FS:APPEND-FILE
-   BODY$ S\" : LRD-TD ( lrd-gtyp -- ) drop ;\n" FS:APPEND-FILE
-   BODY$ S\" : LRD-TDW ( -- ) LRD-GWORD ;\n;package\n" FS:APPEND-FILE
-   BODY$ S\" s\q \q evaluate\n: LRD-TW ( -- ) LRD-NP:LRD-NX ;\n" FS:APPEND-FILE
-   BODY$ S\" : LRD-TV ( LRD-NP:lrd-rowid -- ) drop ;\n" FS:APPEND-FILE
-   BODY$ CHECK-ALL-VERIFY-RUN
-   ERR$ s" E-UNKNOWN-SIGNATURE-TYPE" STR:COUNT-SUB 4 T=
-   ERR$ s" E-UNDEFINED" STR:COUNT-SUB 1 T=
-   RC @ 70 T=
-   s" a private renderer defers unknown types in its package only" T-LABEL
-   ERR$ s" source from `nosuch` on" STR:COUNT-SUB 1 T=
-   SB-RESET  BODY$ SB-APPEND  s" :3:12" SB-APPEND  ERR$ SB$ STR:CONTAINS? TTRUE
-   s" a public renderer defers qualified unknown types from elsewhere" T-LABEL
-   ERR$ s" from `LRD-TP:nosuch` on" STR:CONTAINS? TTRUE
-   s" a part sees the type mark in its package's public section" T-LABEL
-   ERR$ s" from `lrd-pubt` on" STR:CONTAINS? TTRUE
-   s" a renderer in a global section marks its package's public types and every later bare word" T-LABEL
-   ERR$ s" from `LRD-TG:lrd-gtyp` on" STR:CONTAINS? TTRUE
-   ERR$ s" unknown type `lrd-gtyp` in signature" STR:CONTAINS? TTRUE
-   ERR$ s" from `LRD-GWORD` on" STR:CONTAINS? TTRUE
-   s" a renderer outside a package defers a package it may make" T-LABEL
-   ERR$ s" from `LRD-NP:LRD-NX` on" STR:CONTAINS? TTRUE
-   ERR$ s" from `LRD-NP:lrd-rowid` on" STR:CONTAINS? TTRUE ;
-
-\ The body's check defers NAME and passes; then the body runs.
-: ASSERT-QUALIFIED-DEFERS ( str -- ) {: name:str :}
-   BODY$ CHECK-ALL-VERIFY-RUN
-   SB-RESET  s" from `" SB-APPEND  name SB-APPEND  s" ` on" SB-APPEND
-   ERR$ SB$ STR:CONTAINS? TTRUE
-   RC @ 0 T=
-   BODY$ RUN ;
-
-\ A renderer's run in a package may define a name qualified by a package the
-\ check does not know, by a qualified definition or DEFLINEAR.
-: TEST-QUALIFIED-MARK ( -- )
-   s" a renderer in a package defers a word of a package the check does not know"
+\ Evaluated text in a package defines a name qualified by a package it makes, by
+\ a qualified definition or DEFLINEAR.
+: TEST-EVALUATED-PACKAGE ( -- )
+   s" a word of a package evaluated text made is called"
    T-LABEL
    BODY$ S\" package LRD-QA\ns\q : LRD-QNEW:LRD-QW ( -- n ) 7 ;\q evaluate\n"
    FS:WRITE-ALL
    BODY$ S\" : LRD-QU ( -- n ) LRD-QNEW:LRD-QW ;\n;package\n" FS:APPEND-FILE
-   s" LRD-QNEW:LRD-QW" ASSERT-QUALIFIED-DEFERS  ASSERT-OK
-   s" a renderer in a package defers a type of a package the check does not know"
+   BODY$ RUN ASSERT-OK
+   s" a type of a package evaluated text made is named"
    T-LABEL
    BODY$ S\" package LRD-QA\ns\q DEFLINEAR LRD-QNONE:lrd-qt\q evaluate\n"
    FS:WRITE-ALL
    BODY$ S\" : LRD-QZ ( LRD-QNONE:lrd-qt -- LRD-QNONE:lrd-qt ) ;\n;package\n"
    FS:APPEND-FILE
-   s" LRD-QNONE:lrd-qt" ASSERT-QUALIFIED-DEFERS  ASSERT-OK
-   s" another package's public word defers a rendered qualified word" T-LABEL
+   BODY$ RUN ASSERT-OK
+   s" another package's public word calls a word of such a package" T-LABEL
    BODY$ S\" package LRD-QA s\q : LRD-QNEW:LRD-QW ( -- n ) 7 ;\q evaluate"
    FS:WRITE-ALL
    BODY$ S\"  ;package\npackage LRD-QB public\n" FS:APPEND-FILE
    BODY$ S\" : LRD-QU ( -- n ) LRD-QNEW:LRD-QW ; ;package\nLRD-QB:LRD-QU . cr\n"
    FS:APPEND-FILE
-   s" LRD-QNEW:LRD-QW" ASSERT-QUALIFIED-DEFERS  s" 7" ASSERT-OK-OUT ;
+   BODY$ RUN s" 7" ASSERT-OK-OUT ;
 
 \ BODY$ up to the top-level call of LRD-MK, which makes LRD-MADE, a word that
 \ registers lrd-mt when it runs.
@@ -1730,79 +1566,56 @@ variable TRUSTED-LINE
    FS:APPEND-FILE
    BODY$ S\"    s\q LRD-MREG\q EFFECT:CALL postpone ; ;\nLRD-MK\n" FS:APPEND-FILE ;
 
-\ BODY$ ends with SRC, then a use of lrd-mt; its check defers that use, and
-\ the run defines it.
-: MADE-DEFERS ( str -- ) {: src:str :}
+\ BODY$ ends with SRC, whose run registers lrd-mt, then a use of it.
+: MADE-LOADS ( str -- ) {: src:str :}
    BODY$ src FS:APPEND-FILE
    BODY$ S\" : LRD-MW ( lrd-mt -- ) drop ;\n;package\n" FS:APPEND-FILE
-   s" lrd-mt" ASSERT-QUALIFIED-DEFERS  ASSERT-OK ;
+   BODY$ RUN ASSERT-OK ;
 
-\ A word a definer made may register a type when it runs. A buffer check
-\ resolves no top-level token, so this case runs through tools/check.f.
-: TEST-MADE-TYPE-MARK ( -- )
-   s" a top-level call of a word the check did not see defers a later missing type"
+\ A word a definer made may register a type when it runs.
+: TEST-MADE-TYPE ( -- )
+   s" a type a top-level call of a made word registers is named"
    T-LABEL
-   MADE-HEAD  S\" LRD-MADE\n" MADE-DEFERS
-   s" a call of a made word in a structure's body defers a later missing type"
+   MADE-HEAD  S\" LRD-MADE\n" MADE-LOADS
+   s" and one such a call in a structure's body registers"
    T-LABEL
    MADE-HEAD
    S\" BEGIN-STRUCTURE LRD-MS LRD-MADE CELL +FIELD LRD-MS.A END-STRUCTURE\n"
-   MADE-DEFERS
-   s" a call in a structure's body of a definition the check left to the run defers a later missing type"
+   MADE-LOADS
+   s" and one a call there of a word that calls a made word registers"
    T-LABEL
    MADE-HEAD  BODY$ S\" : LRD-MU ( -- ) LRD-MADE ;\n" FS:APPEND-FILE
    S\" BEGIN-STRUCTURE LRD-MS LRD-MU CELL +FIELD LRD-MS.A END-STRUCTURE\n"
-   MADE-DEFERS
-   s" a definer that calls a made word defers a later missing type" T-LABEL
+   MADE-LOADS
+   s" and one a definer that calls a made word registers" T-LABEL
    MADE-HEAD
    S\" : LRD-MD ( -- ) LRD-MADE create 0 , does> ( -- ^n ) ;\nLRD-MD LRD-MF\n"
-   MADE-DEFERS
-   s" a definer that calls one which calls a made word defers a later missing type"
+   MADE-LOADS
+   s" and one a definer that calls a word that calls it registers"
    T-LABEL
    MADE-HEAD  BODY$ S\" : LRD-MU ( -- ) LRD-MADE ;\n" FS:APPEND-FILE
    S\" : LRD-MD ( -- ) LRD-MU create 0 , does> ( -- ^n ) ;\nLRD-MD LRD-MF\n"
-   MADE-DEFERS ;
+   MADE-LOADS ;
 
 \ A structure's body runs its words, and a definer's statement runs it, as a
 \ top-level call does: its tokens and ticks resolve as top-level ones.
-: TEST-RUN-TYPE-MARK ( -- )
-   s" a definer that evaluates text defers a later missing type" T-LABEL
+: TEST-RUN-TYPE ( -- )
+   s" a type a definer's evaluated text registers is named" T-LABEL
    BODY$ S\" package LRD-RT\n: LRD-RREG ( -- ) s\q NEWTYPE lrd-rt\q evaluate-closed ;\n"
    FS:WRITE-ALL
    BODY$ S\" : LRD-RD ( -- ) LRD-RREG create 0 , does> ( -- ^n ) ;\nLRD-RD LRD-RF\n"
    FS:APPEND-FILE
    BODY$ S\" : LRD-RW ( lrd-rt -- ) drop ;\n;package\n" FS:APPEND-FILE
-   s" lrd-rt" ASSERT-QUALIFIED-DEFERS  ASSERT-OK
+   BODY$ RUN ASSERT-OK
    s" an undefined word in a structure's body is rejected" T-LABEL
    BODY$ S\" package LRD-RS\nBEGIN-STRUCTURE LRD-RSZ LRD-RNOWORD\n" FS:WRITE-ALL
    BODY$ S\" CELL +FIELD LRD-RS.A END-STRUCTURE\n;package\n" FS:APPEND-FILE
-   BODY$ CHECK-ALL-VERIFY-RUN
-   ERR$ s" E-UNDEFINED" STR:COUNT-SUB 1 T=
-   ERR$ s" LRD-RNOWORD" STR:CONTAINS? TTRUE
-   RC @ 70 T=
    BODY$ RUN
    ERR$ s" E-UNDEFINED" STR:COUNT-SUB 1 T=
    s" LRD-RNOWORD" ASSERT-NAMED
-   s" a structure's body defers a word a declared definer's run may make" T-LABEL
-   BODY$ S\" package LRD-RG\n: LRD-RX ( -- ) parse-name EFFECT:EMPTY define-word\n"
-   FS:WRITE-ALL
-   BODY$ S\"    postpone ; ;\ngenerates: LRD-RX ( -- )\nLRD-RX LRD-RFOO\n" FS:APPEND-FILE
-   BODY$ S\" BEGIN-STRUCTURE LRD-RSG LRD-RNOPE CELL +FIELD LRD-RSG.A END-STRUCTURE\n"
-   FS:APPEND-FILE
-   BODY$ S\" ;package\n" FS:APPEND-FILE
-   BODY$ CHECK-ALL-VERIFY-RUN
-   ERR$ s" from `LRD-RNOPE` on" STR:CONTAINS? TTRUE
-   ERR$ s" E-UNDEFINED" STR:COUNT-SUB 0 T=
-   RC @ 0 T=
-   BODY$ RUN
-   s" LRD-RNOPE" ASSERT-NAMED
    s" a tick of no word in a structure's body is rejected" T-LABEL
    BODY$ S\" BEGIN-STRUCTURE LRD-RST ' LRD-RNOTICK drop\n" FS:WRITE-ALL
    BODY$ S\" CELL +FIELD LRD-RST.A END-STRUCTURE\n" FS:APPEND-FILE
-   BODY$ CHECK-ALL-VERIFY-RUN
-   ERR$ s" E-UNDEFINED" STR:COUNT-SUB 1 T=
-   ERR$ s" LRD-RNOTICK" STR:CONTAINS? TTRUE
-   RC @ 70 T=
    BODY$ RUN
    ERR$ s" E-UNDEFINED" STR:COUNT-SUB 1 T=
    s" LRD-RNOTICK" ASSERT-NAMED ;
@@ -1821,14 +1634,12 @@ variable TRUSTED-LINE
    s"   = help: name a word defined with `:` … `;` that uses `" SB-APPEND
    kw SB-APPEND  S\" `\n\n" SB-APPEND ;
 
-\ The load and tools/check.f give SRC, which names keyword KW at column COL
-\ where a word is needed, KEYWORD-EXPECT's record.
+\ SRC, which names keyword KW at column COL where a word is needed, gets
+\ KEYWORD-EXPECT's record.
 : KEYWORD-REJECT ( str str n -- )
    {: kw:str src:str col:n :}
    BODY$ src FS:WRITE-ALL
    BODY$ RUN
-   kw src col KEYWORD-EXPECT  70 ASSERT-REJECTED
-   BODY$ CHECK-RUN
    kw src col KEYWORD-EXPECT  70 ASSERT-REJECTED ;
 
 : TEST-KEYWORD-OPERAND ( -- )
@@ -1956,7 +1767,7 @@ variable LONG-U
    OUT$ s" LRD-FRAGMENT-EXECUTED" STR:CONTAINS? TFALSE ;
 
 : TEST-IMM-CHECK ( -- )
-   s" check.f loads nothing for a body's include" T-LABEL
+   s" a check loads nothing for a body's include" T-LABEL
    MISS$ CHECK-RUN
    EXITED @ TTRUE
    RC @ 70 T=
@@ -2099,12 +1910,10 @@ variable LONG-U
    TEST-UNDEF-HIDDEN
    TEST-BODY-ONLY
    TEST-TOP-LOCALS-END
-   TEST-BODY-OPERAND
-   TEST-TYPE-DEFERRED
-   TEST-TYPE-MARK-SCOPE
-   TEST-QUALIFIED-MARK
-   TEST-MADE-TYPE-MARK
-   TEST-RUN-TYPE-MARK
+   TEST-TYPE-SIZED
+   TEST-EVALUATED-PACKAGE
+   TEST-MADE-TYPE
+   TEST-RUN-TYPE
    TEST-KEYWORD-OPERAND
    TEST-EVALUATED-UNDEFINED
    TEST-SHADOW

@@ -1,9 +1,9 @@
 \ An engine started from a long working directory within PATH-CAP loads its
 \ entry, and from that directory and a short one an entry written as a `./`
 \ chain past 8 KB that resolves within PATH-CAP, through `hb P`, `--load`, an
-\ include, a require and tools/check.f; one started from a working directory
-\ that does not resolve, here one removed before the engine starts, rejects it
-\ with one record. It does not show a working directory past PATH-CAP or
+\ include and a require; one started from a working directory that does not
+\ resolve, here one removed before the engine starts, rejects it with one
+\ record. It does not show a working directory past PATH-CAP or
 \ FS:REMOVE-TREE over such paths: no test makes a path past PATH-CAP
 \ (test/AGENTS.md). The children's logs are kept in the tree, which the process
 \ removes at exit.
@@ -50,7 +50,6 @@ variable RC
 DOTS 2 * 7 + constant CHAIN-BYTES
 create CHAIN CHAIN-BYTES allot
 create SRC CHAIN-BYTES 16 + allot variable SRC-U
-create CHECKER PATH-CAP allot variable CHECKER-U
 
 : CHAIN$ ( -- str ) CHAIN CHAIN-BYTES >str ;
 
@@ -59,8 +58,7 @@ create CHECKER PATH-CAP allot variable CHECKER-U
       [char] . CHAIN i 2 * + c!  [char] / CHAIN i 2 * 1 + + c!
    loop
    s" entry.f" {: e:str :}
-   e STR:DATA CHAIN DOTS 2 * + e STR:LEN BYTE-COPY
-   SOURCE-ROOT:CWD$ s" tools/check.f" CHECKER FS:JOIN-PATH CHECKER-U ! ;
+   e STR:DATA CHAIN DOTS 2 * + e STR:LEN BYTE-COPY ;
 
 : SRC+ ( str -- ) {: s:str :}
    s STR:DATA SRC SRC-U @ + s STR:LEN BYTE-COPY  s STR:LEN SRC-U +! ;
@@ -157,9 +155,7 @@ create TAIL TAIL-BYTES allot
    s" inc.f" LOAD-ARGV
    cwd s" an include of it loads it" RAN SAID
    s" req.f" LOAD-ARGV
-   cwd s" a require of it loads it" RAN SAID
-   CHECKER CHECKER-U @ >str LOAD-ARGV  s" --" PROC-ARGV+  CHAIN$ PROC-ARGV+
-   cwd s" tools/check.f checks it" RAN ;
+   cwd s" a require of it loads it" RAN SAID ;
 
 : CHAINS ( -- ) ROOT$ CHAINED  MID$ CHAINED ;
 

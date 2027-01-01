@@ -46,17 +46,13 @@ PATH-CAP BUFFER: FILE  variable FILE-U
 : LOAD ( CMD:command -- CMD:command )
    CMD:RESET  s" --load" CMD:ARG+  FILE$ CMD:ARG+ ;
 
-: VERIFY ( CMD:command -- CMD:command )
-   CMD:RESET  s" --load" CMD:ARG+  s" tools/check.f" CMD:ARG+
-   s" --" CMD:ARG+  s" --verify-only" CMD:ARG+  FILE$ CMD:ARG+ ;
-
 public
 
-\ A load and a check of the file main.f holding TEXT are both rejected with the
-\ record's first line HEAD, its place AT and its LABEL.
-: BOTH-REJECTED ( str str str str -- )  {: text:str head:str at:str label:str :}
+\ A load of the file main.f holding TEXT is rejected with the record's first line
+\ HEAD, its place AT and its LABEL.
+: LOAD-REJECTED ( str str str str -- )  {: text:str head:str at:str label:str :}
    text FILE!
-   [: [: LOAD head at label REJECTED  VERIFY head at label REJECTED ;] CMD:WITH-COMMAND ;]
+   [: [: LOAD head at label REJECTED ;] CMD:WITH-COMMAND ;]
    [: DIR$ FS:REMOVE-TREE ;] finally ;
 
 \ The source's throw code, 0 when accepted: it comes from the string that
@@ -139,28 +135,28 @@ s\" package PT\npublic\n: SHP-CIRC ( -- n ) 1 ;\nprivate\nSUMTYPE shp VARIANT ci
 s" error[E-BAD-DECLARATION]: bad sumtype declaration `shp`"
 s" main.f:5:9"
 s" ^^^ generated declaration already defined in this package's public section"
-   PACKAGE-NAMES:BOTH-REJECTED
+   PACKAGE-NAMES:LOAD-REJECTED
 
 \ So is a type's generated converter.
 s\" package PT\npublic\n: >WIDG ( -- n ) 1 ;\nprivate\nDEFTYPE WIDG\n\n: LATER ( -- n ) 1 ;\n;package\n"
 s" error[E-BAD-DECLARATION]: bad deftype declaration `widg`"
 s" main.f:5:9"
 s" ^^^^ generated declaration already defined in this package's public section"
-   PACKAGE-NAMES:BOTH-REJECTED
+   PACKAGE-NAMES:LOAD-REJECTED
 
 \ A converter over a base, in the public section, of a private word's name.
 s\" package PT\n: WIDG>STR ( -- n ) 1 ;\npublic\nDEFTYPE WIDG str\n;package\n"
 s" error[E-BAD-DECLARATION]: bad deftype declaration `WIDG`"
 s" main.f:4:9"
 s" ^^^^ generated declaration already defined in this package's private section"
-   PACKAGE-NAMES:BOTH-REJECTED
+   PACKAGE-NAMES:LOAD-REJECTED
 
 \ `EXPORT` of another package's definer beside a private word of its clause's name.
 s\" package PQ\npublic\n: MK ( n -- ) create , does> ( -- n ) @ ;\n;package\npackage PX\n: MK;does ( -- n ) 1 ;\npublic\nEXPORT PQ:MK\n;package\n"
 s" error[E-DUPLICATE-DEFINITION]: `MK;does` is already defined in this package's private section"
 s" main.f:8:11"
 s" ^^ already defined"
-   PACKAGE-NAMES:BOTH-REJECTED
+   PACKAGE-NAMES:LOAD-REJECTED
 
 \ === accepted: shapes that are not two definitions in one package ============
 \ A `global`-section word, then a private one: the package word shadows a global

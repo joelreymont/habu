@@ -132,8 +132,8 @@ variable LBL-U
    l JOIN S\" \nNLT-W\n;using\n: NLT-S ( -- ) " JOIN
    l JOIN S\" -NLTSHAPE:DOT drop 83 emit ;\nNLT-S\n" JOIN ;
 
-\ `--load` and tools/check.f each take the package from a file, so each runs
-\ in a child over a scratch tree's copy of it.
+\ `--load` takes the package from a file, in a child over a scratch tree's copy
+\ of it.
 : TEST-PACKAGE ( -- )
    s" nlt-package" E2E-TREE:TREE
    E2E-TREE:ROOT$ FS:CLEANUP-TREE+
@@ -143,13 +143,7 @@ variable LBL-U
    ENGINE-CANDIDATE:PATH$ E2E-TREE:ROOT$ E2E-TREE:RUN-ON
    E2E-TREE:NEED-OK
    s" ... and their words and the constructor run" T-LABEL
-   E2E-TREE:OUT$ s" PWWS" T$=
-   s" tools/check.f takes them" T-LABEL
-   s" tools/check.f" E2E-TREE:ARGS
-   s" --" PROC-ARGV+
-   s" test/nlt-package.f" PROC-ARGV+
-   ENGINE-CANDIDATE:PATH$ E2E-TREE:ROOT$ E2E-TREE:RUN-ON
-   E2E-TREE:NEED-OK ;
+   E2E-TREE:OUT$ s" PWWS" T$= ;
 
 \ A candidate that calls the word with a long name.
 : CALL-LONG$ ( -- str ) s" NLT-CALL ( -- ) " LONG$ JOIN ;

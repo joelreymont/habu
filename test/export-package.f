@@ -252,16 +252,8 @@ DYNAMIC-BUFFER XPK-ERR u8
    s" ;package" XPK-LINE
    SB$ ;
 
-\ XUP:F's signature names a type only `evaluate` makes; XUQ exports it.
-: XPK-UNSEEN-FORGE$ ( -- str )
-   SB-RESET
-   S\" s\" STRUCTURE xuz FIELD a n ;STRUCTURE\" evaluate" XPK-LINE
-   s" package XUP public : F ( ^xuz -- ) drop ; ;package" XPK-LINE
-   s" package XUQ public EXPORT XUP:F ;package" XPK-LINE
-   s" ' XUQ:F drop" XPK-LINE
-   SB$ ;
-
-\ As XPK-UNSEEN-FORGE$, with F in XUS's part XUP, called before XUS exports it.
+\ XUS exports F of its part XUP, whose signature names a type only `evaluate`
+\ makes, after calling it.
 : XPK-UNSEEN-PART-FORGE$ ( -- str )
    SB-RESET
    S\" s\" STRUCTURE xuz FIELD a n ;STRUCTURE\" evaluate" XPK-LINE
@@ -271,15 +263,6 @@ DYNAMIC-BUFFER XPK-ERR u8
    s" EXPORT XUP:F" XPK-LINE
    s" ;package" XPK-LINE
    s" ' XUS:F drop" XPK-LINE
-   SB$ ;
-
-\ As XPK-UNSEEN-FORGE$, with F a private word of XUV, which is not sealed.
-: XPK-UNSEEN-PRIVATE-FORGE$ ( -- str )
-   SB-RESET
-   S\" s\" STRUCTURE xuz FIELD a n ;STRUCTURE\" evaluate" XPK-LINE
-   s" package XUV : F ( ^xuz -- ) drop ; ;package" XPK-LINE
-   s" package XUW public EXPORT XUV:F ;package" XPK-LINE
-   s" ' XUW:F drop" XPK-LINE
    SB$ ;
 
 \ A keyword tail names no word, even after `evaluate` may have defined some.
@@ -297,7 +280,8 @@ DYNAMIC-BUFFER XPK-ERR u8
    s" XUH:host . cr" XPK-LINE
    SB$ ;
 
-\ As XPK-UNSEEN-PRIVATE-FORGE$, with XUX sealed.
+\ F is private to the sealed XUX; its signature names a type only `evaluate`
+\ makes.
 : XPK-UNSEEN-SEALED-FORGE$ ( -- str )
    SB-RESET
    S\" s\" STRUCTURE xuz FIELD a n ;STRUCTURE\" evaluate" XPK-LINE
@@ -748,23 +732,9 @@ DYNAMIC-BUFFER XPK-ERR u8
 
 : XPK-RUN-STDIN ( str -- ) {: src:str :}  [: ;] src src XPK-RUN ;
 
-\ A tools/check.f run's arguments, up to its `--`.
-: XPK-CHECK-ARGV ( CMD:command -- CMD:command )
-   s" --load" CMD:ARG+
-   s" tools/check.f" CMD:ARG+
-   s" --" CMD:ARG+ ;
-
 \ Runs the arguments args adds with empty stdin.
 : XPK-SPAWN ( [ CMD:command -- CMD:command ] -- )
    s" " XPK-CHILD XPK-RUN ;
-
-: XPK-RUN-CHECK ( -- )
-   [: XPK-CHECK-ARGV  XPK-CHILD CMD:ARG+ ;] XPK-SPAWN ;
-
-\ The verifier alone, without the run stage that would print the load's record.
-: XPK-RUN-VERIFY ( -- )
-   [: XPK-CHECK-ARGV  s" --verify-only" CMD:ARG+
-      XPK-CHILD CMD:ARG+ ;] XPK-SPAWN ;
 
 \ A program build of the child file a --load run wrote.
 : XPK-RUN-BUILD ( -- )
@@ -794,17 +764,12 @@ DYNAMIC-BUFFER XPK-ERR u8
 
 \ --- cases ---------------------------------------------------------------------
 
-\ The source s is rejected with record e and text c by --load and by the
-\ verifier alone.
-: XPK-REJECT-ALL ( str str str -- ) {: s:str e:str c:str :}
-   s XPK-RUN-LOAD 70 XPK-ASSERT-RC  e XPK-ERR?  c XPK-ERR?
-   XPK-RUN-VERIFY 70 XPK-ASSERT-RC  e XPK-ERR?  c XPK-ERR? ;
+\ --load rejects the source s with record e and text c.
+: XPK-REJECTS ( str str str -- ) {: s:str e:str c:str :}
+   s XPK-RUN-LOAD 70 XPK-ASSERT-RC  e XPK-ERR?  c XPK-ERR? ;
 
-\ The verifier alone leaves the export in the source s to the run with the
-\ warning text c.
-: XPK-DEFER-EXPORT ( str str -- ) {: s:str c:str :}
-   XPK-CHILD s FS:WRITE-ALL
-   XPK-RUN-VERIFY 0 XPK-ASSERT-RC  c XPK-ERR? ;
+\ --load accepts the source.
+: XPK-ACCEPT ( str -- ) XPK-RUN-LOAD 0 XPK-ASSERT-RC ;
 
 \ The last run was rejected for naming name, which it cannot find.
 : XPK-UNFOUND ( str -- ) {: name:str :}
@@ -813,10 +778,9 @@ DYNAMIC-BUFFER XPK-ERR u8
    name SB-APPEND  s" `" SB-APPEND
    SB$ XPK-ERR? ;
 
-\ The source s is rejected for naming name by --load and by the verifier alone.
+\ The source s is rejected for naming name.
 : XPK-UNDEFINED ( str str -- ) {: s:str name:str :}
-   s XPK-RUN-LOAD name XPK-UNFOUND
-   XPK-RUN-VERIFY name XPK-UNFOUND ;
+   s XPK-RUN-LOAD name XPK-UNFOUND ;
 
 \ A program cannot name the engine's dictionary reader name.
 : XPK-READER ( str -- ) {: name:str :}
@@ -850,26 +814,23 @@ DYNAMIC-BUFFER XPK-ERR u8
    SB-RESET  s" `" SB-APPEND  w SB-APPEND  s" `" SB-APPEND
    SB$ XPK-ERR? ;
 
-\ --load and the verifier alone reject src for naming w, a cell word only the
-\ engine's packages reach, with the error e at the source line l.
+\ --load rejects src for naming w, a cell word only the engine's packages
+\ reach, with the error e at the source line l.
 : XPK-CELL-WORD ( str str str str -- ) {: src:str w:str e:str l:str :}
-   src XPK-RUN-LOAD  w e XPK-REJECTED  l XPK-ERR?
-   XPK-RUN-VERIFY  w e XPK-REJECTED  l XPK-ERR? ;
+   src XPK-RUN-LOAD  w e XPK-REJECTED  l XPK-ERR? ;
 
 \ The program s is rejected for naming w, which only the engine's packages
 \ reach, and so is a user package's EXPORT of w.
 : XPK-ENGINE-ONLY ( str str -- ) {: s:str w:str :}
    s XPK-RUN-LOAD  w s" error[E-UNDEFINED]" XPK-REJECTED
-   XPK-RUN-VERIFY  w s" error[E-UNDEFINED]" XPK-REJECTED
    w XPK-SEALED-FORGE$ XPK-RUN-LOAD
    w s" error[E-SEALED-PACKAGE]" XPK-REJECTED ;
 
-\ --load and the verifier alone reject src with record e: it names a private
-\ word answering a main-region address, from which a program reaches any cell.
+\ --load rejects src with record e: it names a private word answering a
+\ main-region address, from which a program reaches any cell.
 : XPK-BASE ( str str -- ) {: src:str e:str :}
    e T-LABEL
-   src XPK-RUN-LOAD 70 XPK-ASSERT-RC  e XPK-ERR?
-   XPK-RUN-VERIFY 70 XPK-ASSERT-RC  e XPK-ERR? ;
+   src XPK-RUN-LOAD 70 XPK-ASSERT-RC  e XPK-ERR? ;
 
 : XPK-BASES ( -- )
    S\" : P ( n -- ) BOOT:MAIN-REGION NCOMP-DISPATCH:DECL-CELL + cell-view ! ;\n64 P\n: Z ( -- n ) 1 ;\n"
@@ -968,48 +929,42 @@ DYNAMIC-BUFFER XPK-ERR u8
    XPK-EFFECT-CELL-FORGE$ s" BODY-ITEMS:EFFECT-CELL" XPK-ENGINE-ONLY
    s" a word the checker judges rejects (E-EXPORT-PRIM)" T-LABEL
    XPK-JUDGED-FORGE$ s" error[E-EXPORT-PRIM]" s" is built into the checker"
-   XPK-REJECT-ALL
+   XPK-REJECTS
    s" a top-level keyword rejects (E-EXPORT-UNDEFINED)" T-LABEL
    XPK-KEYWORD-FORGE$ s" error[E-EXPORT-UNDEFINED]" s" is a top-level keyword"
-   XPK-REJECT-ALL
+   XPK-REJECTS
    s" a top-level parser rejects (E-EXPORT-UNDEFINED)" T-LABEL
    XPK-PARSER-FORGE$ s" error[E-EXPORT-UNDEFINED]"
    s" `char` is a top-level parser, not a word, so no package can export it"
-   XPK-REJECT-ALL
+   XPK-REJECTS
    s" a used package's public rejects bare (E-EXPORT-UNDEFINED)" T-LABEL
    s" XW" XPK-USED-FORGE$ s" error[E-EXPORT-UNDEFINED]"
-   s" is a public of used package `U`" XPK-REJECT-ALL
+   s" is a public of used package `U`" XPK-REJECTS
    s" a used package's public HOST rejects bare (E-EXPORT-UNDEFINED)" T-LABEL
    s" HOST" XPK-USED-FORGE$ s" error[E-EXPORT-UNDEFINED]"
-   s" is a public of used package `U`" XPK-REJECT-ALL
+   s" is a public of used package `U`" XPK-REJECTS
    s" a used part's public rejects bare, named by its tail" T-LABEL
    XPK-PART-FORGE$ s" error[E-EXPORT-UNDEFINED]"
-   s" is a public of used package `XPA:U`" XPK-REJECT-ALL
-   s" a word whose type only evaluate makes exports at the run" T-LABEL
-   XPK-UNSEEN-FORGE$ s" the check leaves `XUP:F` to the run" XPK-DEFER-EXPORT
-   s" a called part's word whose type only evaluate makes exports at the run" T-LABEL
-   XPK-UNSEEN-PART-FORGE$ s" the check leaves `XUP:F` to the run" XPK-DEFER-EXPORT
-   s" an unsealed package's private word of that type exports at the run" T-LABEL
-   XPK-UNSEEN-PRIVATE-FORGE$ s" the check leaves `XUV:F` to the run" XPK-DEFER-EXPORT
+   s" is a public of used package `XPA:U`" XPK-REJECTS
+   s" a called part's word whose type only evaluate makes exports" T-LABEL
+   XPK-UNSEEN-PART-FORGE$ XPK-ACCEPT
    s" a keyword tail after evaluate still rejects" T-LABEL
    XPK-UNSEEN-KEYWORD-FORGE$ s" error[E-EXPORT-UNDEFINED]"
-   s" `if` is a keyword of a definition's body" XPK-REJECT-ALL
+   s" `if` is a keyword of a definition's body" XPK-REJECTS
    s" an evaluated `host` exports" T-LABEL
-   XPK-UNSEEN-HOST-FORGE$ {: host:str :}
-   host s" the check leaves `host` to the run" XPK-DEFER-EXPORT
-   host XPK-RUN-LOAD 0 XPK-ASSERT-RC  s" 1" XPK-OUT?
+   XPK-UNSEEN-HOST-FORGE$ XPK-RUN-LOAD 0 XPK-ASSERT-RC  s" 1" XPK-OUT?
    s" a sealed package's private word of that type rejects" T-LABEL
    XPK-UNSEEN-SEALED-FORGE$ s" error[E-SEALED-PACKAGE]"
-   s" `XUX:F` is private to `XUX`" XPK-REJECT-ALL
+   s" `XUX:F` is private to `XUX`" XPK-REJECTS
    s" a used package a part hides rejects bare, with the part to rename" T-LABEL
    XPK-HIDDEN-FORGE$ s" error[E-EXPORT-UNDEFINED]"
-   s" = help: rename the part `XPH:U`, which hides package `U` here" XPK-REJECT-ALL
+   s" = help: rename the part `XPH:U`, which hides package `U` here" XPK-REJECTS
    s" an undefined source after a private STRUCTURE rejects" T-LABEL
    XPK-STRUCT-FORGE$ s" error[E-EXPORT-UNDEFINED]"
-   s" cannot find word `QX:BOX-MAKE` to export" XPK-REJECT-ALL
+   s" cannot find word `QX:BOX-MAKE` to export" XPK-REJECTS
    s" a primitive spelled as a keyword rejects (E-EXPORT-PRIM)" T-LABEL
    XPK-CREATE-FORGE$ s" error[E-EXPORT-PRIM]" s" `create` is a primitive"
-   XPK-REJECT-ALL
+   XPK-REJECTS
    s" exporting a primitive private to other packages is not found (E-EXPORT-UNDEFINED)" T-LABEL
    XPK-PRIVATE-PRIM-FORGE$ XPK-RUN-STDIN 70 XPK-ASSERT-RC
    s" error[E-EXPORT-UNDEFINED]" XPK-ERR?  s" `patch32`" XPK-ERR?
@@ -1026,195 +981,168 @@ DYNAMIC-BUFFER XPK-ERR u8
    s XPK-GLOBAL-AFTER$ XPK-RUN-LOAD 70 XPK-ASSERT-RC
    s" E-UNDEFINED" XPK-ERR? ;
 
-\ Both --load and tools/check.f reject the source s with the record e
-\ and, unless it is empty, the caret line c.
-: XPK-SEALED ( str str str -- ) {: s:str e:str c:str :}
-   s XPK-RUN-LOAD
-   e XPK-ERR?  c STR:LEN 0 > IF c XPK-ERR? THEN  70 XPK-ASSERT-RC
-   XPK-RUN-CHECK
-   e XPK-ERR?  c STR:LEN 0 > IF c XPK-ERR? THEN  70 XPK-ASSERT-RC ;
-
-\ Both --load and tools/check.f accept the source.
-: XPK-ACCEPT-BOTH ( str -- )
-   XPK-RUN-LOAD 0 XPK-ASSERT-RC
-   XPK-RUN-CHECK 0 XPK-ASSERT-RC ;
-
 : XPK-GLOBAL ( -- )
    s" a global section's word is bare and calls the package's private word" T-LABEL
    XPK-GLOBAL-FORGE$ XPK-RUN-LOAD 0 XPK-ASSERT-RC s" 42" XPK-OUT?
-   s" tools/check.f accepts the global section" T-LABEL
-   XPK-RUN-CHECK 0 XPK-ASSERT-RC
    s" PKG:P-GLOBAL" XPK-GLOBAL-UNDEFINED
    s" P-HELP" XPK-GLOBAL-UNDEFINED
    s" PKG:P-HELP" XPK-GLOBAL-UNDEFINED
    s" types declared in a global section" T-LABEL
    XPK-GLOBAL-TYPES$ XPK-RUN-LOAD 0 XPK-ASSERT-RC
    s" 41" XPK-OUT?  s" 42" XPK-OUT?  s" 43" XPK-OUT?
-   s" tools/check.f accepts types declared in a global section" T-LABEL
-   XPK-RUN-CHECK 0 XPK-ASSERT-RC
    s" global outside a package is rejected" T-LABEL
    XPK-GLOBAL-OUTSIDE$ XPK-RUN-LOAD 70 XPK-ASSERT-RC
    s" E-PKG-CONTEXT" XPK-ERR?
-   s" `;package` outside a package is rejected by every reader" T-LABEL
+   s" `;package` outside a package is rejected" T-LABEL
    XPK-END-PACKAGE-OUTSIDE$ XPK-RUN-LOAD 70 XPK-ASSERT-RC
    s" E-PKG-CONTEXT" XPK-ERR?
-   XPK-RUN-CHECK 70 XPK-ASSERT-RC  s" E-PKG-CONTEXT" XPK-ERR?
-   XPK-RUN-VERIFY 70 XPK-ASSERT-RC  s" E-PKG-CONTEXT" XPK-ERR?
    s" `;package` of a package rendered text opened is accepted" T-LABEL
-   XPK-EVAL-OPEN$ XPK-ACCEPT-BOTH
+   XPK-EVAL-OPEN$ XPK-ACCEPT
    s" `public` in a package rendered text opened is accepted" T-LABEL
-   XPK-EVAL-PUBLIC$ XPK-ACCEPT-BOTH
+   XPK-EVAL-PUBLIC$ XPK-ACCEPT
    s" a sealed package's global section takes no definition" T-LABEL
    XPK-GLOBAL-SEALED$ XPK-RUN-LOAD 70 XPK-ASSERT-RC
    s" E-SEALED-PACKAGE" XPK-ERR?
-   s" tools/check.f rejects a sealed package's global definition" T-LABEL
-   XPK-RUN-CHECK 70 XPK-ASSERT-RC
-   s" E-SEALED-PACKAGE" XPK-ERR?
    s" a sealed package takes no qualified definition" T-LABEL
-   XPK-SEALED-QUALIFIED$ s" E-SEALED-PACKAGE" s" " XPK-SEALED
+   XPK-SEALED-QUALIFIED$ s" E-SEALED-PACKAGE" s" " XPK-REJECTS
    s" a sealed package's private word takes no EXPORT" T-LABEL
    XPK-SEALED-EXPORT$
    s" error[E-SEALED-PACKAGE]: `XSA:HID` is private to `XSA`, which is sealed"
-   s" |        ^^^^^^^ private to a sealed package" XPK-SEALED
-   s" the verifier alone rejects it" T-LABEL
-   XPK-RUN-VERIFY
-   s" error[E-SEALED-PACKAGE]: `XSA:HID` is private to `XSA`, which is sealed" XPK-ERR?
-   70 XPK-ASSERT-RC
+   s" |        ^^^^^^^ private to a sealed package" XPK-REJECTS
    s" a sealed package's EXPORT is judged at its seal before its source" T-LABEL
    s" " s" EXPORT NOPE:X" XPK-SEALED-LINE$
    s" error[E-SEALED-PACKAGE]: `NOPE:X` would change a sealed package"
-   s" |        ^^^^^^ sealed" XPK-SEALED
+   s" |        ^^^^^^ sealed" XPK-REJECTS
    s" a sealed package's part takes no global definition" T-LABEL
-   s" : LATE ( -- n ) HID ;" XPK-SEALED-PART$ s" E-SEALED-PACKAGE" s" " XPK-SEALED
+   s" : LATE ( -- n ) HID ;" XPK-SEALED-PART$ s" E-SEALED-PACKAGE" s" " XPK-REJECTS
    s" a sealed package's part takes no global EXPORT" T-LABEL
-   s" EXPORT U:UW" XPK-SEALED-PART$ s" E-SEALED-PACKAGE" s" " XPK-SEALED
+   s" EXPORT U:UW" XPK-SEALED-PART$ s" E-SEALED-PACKAGE" s" " XPK-REJECTS
    s" a sealed package's global section takes no STRUCTURE" T-LABEL
    XPK-SEALED-STRUCTURE$
-   s" error[E-SEALED-PACKAGE]: `gbox` would change a sealed package" s" " XPK-SEALED
+   s" error[E-SEALED-PACKAGE]: `gbox` would change a sealed package" s" " XPK-REJECTS
    s" a sealed package takes no DEFTYPE" T-LABEL
    XPK-SEALED-DEFTYPE$
-   s" error[E-SEALED-PACKAGE]: `GDT` would change a sealed package" s" " XPK-SEALED
+   s" error[E-SEALED-PACKAGE]: `GDT` would change a sealed package" s" " XPK-REJECTS
    s" a sealed package takes no DEFTYPE without a base" T-LABEL
    XPK-SEALED-DEFTYPE-BARE$
-   s" error[E-SEALED-PACKAGE]: `GDU` would change a sealed package" s" " XPK-SEALED
+   s" error[E-SEALED-PACKAGE]: `GDU` would change a sealed package" s" " XPK-REJECTS
    s" a sealed package takes no STRUCTURE whose header does not parse, named as written" T-LABEL
    XPK-SEALED-PARAM$
    s" error[E-SEALED-PACKAGE]: `gbx` would change a sealed package"
-   s" |           ^^^ sealed" XPK-SEALED
+   s" |           ^^^ sealed" XPK-REJECTS
    s" a sealed package takes no ENUM" T-LABEL
    s" global" s" ENUM ge ge-a ge-b ;ENUM" XPK-SEALED-LINE$
-   s" error[E-SEALED-PACKAGE]: `ge` would change a sealed package" s" " XPK-SEALED
+   s" error[E-SEALED-PACKAGE]: `ge` would change a sealed package" s" " XPK-REJECTS
    s" a sealed package takes no SUMTYPE" T-LABEL
    s" " s" SUMTYPE gsum VARIANT ga ;VARIANT VARIANT gb ;VARIANT ;SUMTYPE" XPK-SEALED-LINE$
-   s" error[E-SEALED-PACKAGE]: `gsum` would change a sealed package" s" " XPK-SEALED
+   s" error[E-SEALED-PACKAGE]: `gsum` would change a sealed package" s" " XPK-REJECTS
    s" a sealed package takes no parametric NEWTYPE" T-LABEL
    s" " s" NEWTYPE gp<a> a" XPK-SEALED-LINE$
-   s" error[E-SEALED-PACKAGE]: `gp` would change a sealed package" s" " XPK-SEALED
+   s" error[E-SEALED-PACKAGE]: `gp` would change a sealed package" s" " XPK-REJECTS
    s" a sealed package takes no qualified STRUCTURE" T-LABEL
    s" " s" STRUCTURE q:s FIELD v n ;STRUCTURE" XPK-SEALED-LINE$
-   s" error[E-SEALED-PACKAGE]: `q:s` would change a sealed package" s" " XPK-SEALED
+   s" error[E-SEALED-PACKAGE]: `q:s` would change a sealed package" s" " XPK-REJECTS
    s" a sealed package takes no DYNAMIC-BUFFER, named at its name" T-LABEL
    s" " s" DYNAMIC-BUFFER DBX u8" XPK-SEALED-LINE$
    s" error[E-SEALED-PACKAGE]: `DBX` would change a sealed package"
-   s" |                ^^^ sealed" XPK-SEALED
+   s" |                ^^^ sealed" XPK-REJECTS
    s" a sealed package takes no HEAP, named as written" T-LABEL
    s" " s" HEAP HX n" XPK-SEALED-LINE$
    s" error[E-SEALED-PACKAGE]: `HX` would change a sealed package"
-   s" |      ^^ sealed" XPK-SEALED
+   s" |      ^^ sealed" XPK-REJECTS
    s" a sealed package takes no ARENA, named as written" T-LABEL
    s" " s" ARENA AX n" XPK-SEALED-LINE$
    s" error[E-SEALED-PACKAGE]: `AX` would change a sealed package"
-   s" |       ^^ sealed" XPK-SEALED
+   s" |       ^^ sealed" XPK-REJECTS
    s" a sealed package takes no HEAP, rejected before its type" T-LABEL
    s" " s" HEAP HX nosuch" XPK-SEALED-LINE$
    s" error[E-SEALED-PACKAGE]: `HX` would change a sealed package"
-   s" |      ^^ sealed" XPK-SEALED
+   s" |      ^^ sealed" XPK-REJECTS
    s" a sealed package takes no TYPED-VARIABLE, rejected before its type" T-LABEL
    s" " s" TYPED-VARIABLE TV nosuch" XPK-SEALED-LINE$
    s" error[E-SEALED-PACKAGE]: `TV` would change a sealed package"
-   s" |                ^^ sealed" XPK-SEALED
-   s" a storage name that ends in `:` rejects under both loaders" T-LABEL
+   s" |                ^^ sealed" XPK-REJECTS
+   s" a storage name that ends in `:` rejects" T-LABEL
    SB-RESET s" HEAP P: n" XPK-LINE SB$
-   s" error[E-BAD-STORAGE]: the name `P:` ends in `:`" s" " XPK-SEALED
+   s" error[E-BAD-STORAGE]: the name `P:` ends in `:`" s" " XPK-REJECTS
    s" a name whose final `:` dropped still ends in one gets a rename" T-LABEL
    SB-RESET s" TYPED-VARIABLE a:: n" XPK-LINE SB$
    s" error[E-BAD-STORAGE]: the name `a::` ends in `:`"
-   s" rename `a::` with at most one inner `:` and none at its end" XPK-SEALED
+   s" rename `a::` with at most one inner `:` and none at its end" XPK-REJECTS
    s" a sealed package takes no CWORK-VARIABLE, rejected before its type" T-LABEL
    SB-RESET s" require src/compiler/workspace.f" XPK-LINE
    s" package P" XPK-LINE
    s" seal-package" XPK-LINE
    s" 0 CWORK-VARIABLE CV nosuch" XPK-LINE SB$
    s" error[E-SEALED-PACKAGE]: `CV` would change a sealed package"
-   s" |                  ^^ sealed" XPK-SEALED
+   s" |                  ^^ sealed" XPK-REJECTS
    s" a DEFER-LAYOUT-BUFFER's taken NAME-BIND rejects before its type" T-LABEL
    SB-RESET s" : DL-BIND ( -- n ) 1 ;" XPK-LINE
    s" DEFER-LAYOUT-BUFFER DL nosuch" XPK-LINE SB$
    s" error[E-DUPLICATE-DEFINITION]: `DL-BIND` is already defined in this wordlist"
-   s" |                     ^^ already defined" XPK-SEALED
+   s" |                     ^^ already defined" XPK-REJECTS
    s" a sealed package takes no DEFTYPE over a base, named in full" T-LABEL
    s" " s" DEFTYPE GD<a> n" XPK-SEALED-LINE$
    s" error[E-SEALED-PACKAGE]: `GD<a>` would change a sealed package"
-   s" |         ^^^^^ sealed" XPK-SEALED
+   s" |         ^^^^^ sealed" XPK-REJECTS
    s" a sealed package takes no parametric DEFTYPE header, named at the family" T-LABEL
    s" " s" DEFTYPE GD<a>" XPK-SEALED-LINE$
    s" error[E-SEALED-PACKAGE]: `GD` would change a sealed package"
-   s" |         ^^ sealed" XPK-SEALED
+   s" |         ^^ sealed" XPK-REJECTS
    s" a sealed package takes no ARENA, rejected before its taken words" T-LABEL
    SB-RESET s" package P" XPK-LINE  s" private" XPK-LINE
    s" : AX-NEW ( -- n ) 1 ;" XPK-LINE  s" seal-package" XPK-LINE
    s" ARENA AX n" XPK-LINE  s" ;package" XPK-LINE SB$
    s" error[E-SEALED-PACKAGE]: `AX` would change a sealed package"
-   s" |       ^^ sealed" XPK-SEALED
+   s" |       ^^ sealed" XPK-REJECTS
    s" a sealed constructor package takes no STRUCTURE's MAKE, named at the family" T-LABEL
    XPK-SEALED-CTOR$
    s" error[E-SEALED-PACKAGE]: `B-SX:MAKE` would change a sealed package"
-   s" |           ^^ sealed" XPK-SEALED
+   s" |           ^^ sealed" XPK-REJECTS
    s" a sealed package's part rejects a qualified STRUCTURE as an unsealed one does" T-LABEL
-   XPK-SEALED-PART-STRUCT$ s" bad structure declaration `B:s`" s" " XPK-SEALED
+   XPK-SEALED-PART-STRUCT$ s" bad structure declaration `B:s`" s" " XPK-REJECTS
    s" a sealed package takes no MUTUAL" T-LABEL
    XPK-SEALED-MUTUAL$
-   s" error[E-SEALED-PACKAGE]: `ma` would change a sealed package" s" " XPK-SEALED
+   s" error[E-SEALED-PACKAGE]: `ma` would change a sealed package" s" " XPK-REJECTS
    s" a sealed constructor package takes no SUMTYPE's variant, named at the family" T-LABEL
    XPK-SEALED-SUM-CTOR$
    s" error[E-SEALED-PACKAGE]: `B-SX:PA` would change a sealed package"
-   s" |         ^^ sealed" XPK-SEALED
+   s" |         ^^ sealed" XPK-REJECTS
    s" a sealed package takes no MUTUAL member with a header, named at its family" T-LABEL
    XPK-SEALED-MUTUAL-PARAM$
    s" error[E-SEALED-PACKAGE]: `pa` would change a sealed package"
-   s" |        ^^ sealed" XPK-SEALED
+   s" |        ^^ sealed" XPK-REJECTS
    s" a MUTUAL's entries are judged in order, a bad name before a sealed one" T-LABEL
    XPK-SEALED-MUTUAL-ORDER$
    s" error[E-BAD-DECLARATION]: bad mutual declaration `Pa`"
-   s" |        ^^ name must be a lowercase family tail" XPK-SEALED
+   s" |        ^^ name must be a lowercase family tail" XPK-REJECTS
    s" a sealed package takes no CALLBACK:, named at its name" T-LABEL
    XPK-SEALED-CALLBACK$
    s" error[E-SEALED-PACKAGE]: `CB` would change a sealed package"
-   s" |           ^^ sealed" XPK-SEALED
+   s" |           ^^ sealed" XPK-REJECTS
    s" a CALLBACK: whose name is taken, named at its name" T-LABEL
    XPK-TAKEN-CALLBACK$
    s" error[E-DUPLICATE-DEFINITION]: `CB` is already defined in this wordlist"
-   s" |           ^^ already defined" XPK-SEALED
+   s" |           ^^ already defined" XPK-REJECTS
    s" a CALLBACK: with no name, named at its '('" T-LABEL
    XPK-NAMELESS-CALLBACK$
    s" error[E-FFI-SYNTAX]: expected a callback name, found '('"
-   s" |           ^ the definer was reading here" XPK-SEALED
+   s" |           ^ the definer was reading here" XPK-REJECTS
    s" a CALLBACK: whose derived word is taken, named at its name" T-LABEL
    SB-RESET s" require src/lib/ffi-callback.f" XPK-LINE
    s" : CB-BODY ( -- n ) 9 ;" XPK-LINE  s" CALLBACK: CB ( -- ) ;CALLBACK" XPK-LINE SB$
    s" error[E-DUPLICATE-DEFINITION]: `CB-BODY` is already defined in this wordlist"
-   s" |           ^^ already defined" XPK-SEALED
+   s" |           ^^ already defined" XPK-REJECTS
    s" a group word defined inside CALLBACK:, named at ;CALLBACK" T-LABEL
    SB-RESET s" require src/lib/ffi-callback.f" XPK-LINE
    s" CALLBACK: CB ( -- )" XPK-LINE  s" : CB-ENTRY ( -- n ) 9 ;" XPK-LINE
    s" ;CALLBACK" XPK-LINE SB$
    s" error[E-DUPLICATE-DEFINITION]: `CB-ENTRY` is already defined in this wordlist"
-   s" | ^^^^^^^^^ already defined" XPK-SEALED
-   XPK-RUN-VERIFY  s" | ^^^^^^^^^ already defined" XPK-ERR?  70 XPK-ASSERT-RC
+   s" | ^^^^^^^^^ already defined" XPK-REJECTS
    s" an engine word nothing used yet takes no redefinition" T-LABEL
    SB-RESET s" : DEFTYPE ( -- n ) 7 ;" XPK-LINE  s" DEFTYPE . cr" XPK-LINE SB$
    s" error[E-DUPLICATE-DEFINITION]: `DEFTYPE` is already defined in this wordlist"
-   s" |   ^^^^^^^ already defined" XPK-SEALED
+   s" |   ^^^^^^^ already defined" XPK-REJECTS
    s" an export whose tail the package already defines, named at its tail" T-LABEL
    SB-RESET
    s" package U" XPK-LINE  s" public" XPK-LINE  s" : XW ( -- n ) 7 ;" XPK-LINE
@@ -1222,7 +1150,7 @@ DYNAMIC-BUFFER XPK-ERR u8
    s" package Q" XPK-LINE  s" public" XPK-LINE  s" : XW ( -- n ) 1 ;" XPK-LINE
    s" EXPORT U:XW" XPK-LINE  s" ;package" XPK-LINE  s" 1 . cr" XPK-LINE SB$
    s" error[E-DUPLICATE-DEFINITION]: `XW` is already defined in this wordlist"
-   s" |          ^^ already defined" XPK-SEALED
+   s" |          ^^ already defined" XPK-REJECTS
    s" an export whose clause the package already defines, named at its tail" T-LABEL
    SB-RESET
    s" package U" XPK-LINE  s" public" XPK-LINE
@@ -1230,19 +1158,18 @@ DYNAMIC-BUFFER XPK-ERR u8
    s" package Q" XPK-LINE  s" public" XPK-LINE  s" : MK;does ( -- n ) 1 ;" XPK-LINE
    s" EXPORT U:MK" XPK-LINE  s" ;package" XPK-LINE  s" 1 . cr" XPK-LINE SB$
    s" error[E-DUPLICATE-DEFINITION]: `MK;does` is already defined in this wordlist"
-   s" |          ^^ its clause's name is taken" XPK-SEALED
-   XPK-RUN-VERIFY  s" |          ^^ its clause's name is taken" XPK-ERR?  70 XPK-ASSERT-RC
+   s" |          ^^ its clause's name is taken" XPK-REJECTS
    s" a sealed package's part defines in its private and public sections" T-LABEL
-   XPK-PART-SECTIONS$ XPK-ACCEPT-BOTH
+   XPK-PART-SECTIONS$ XPK-ACCEPT
    s" a sealed package's part defines under a using" T-LABEL
-   XPK-PART-USING$ XPK-ACCEPT-BOTH
+   XPK-PART-USING$ XPK-ACCEPT
    s" a sealed package's part defines B:X into itself" T-LABEL
-   XPK-PART-QUALIFIED$ XPK-ACCEPT-BOTH
+   XPK-PART-QUALIFIED$ XPK-ACCEPT
    s" a word spelled as a top-level keyword exports" T-LABEL
    SB-RESET
    s" package XP" XPK-LINE  s" : HOST ( -- n ) 7 ;" XPK-LINE
    s" public" XPK-LINE  s" EXPORT HOST" XPK-LINE  s" ;package" XPK-LINE
-   s" XP:HOST . cr" XPK-LINE  SB$ XPK-ACCEPT-BOTH ;
+   s" XP:HOST . cr" XPK-LINE  SB$ XPK-ACCEPT ;
 
 \ The declaration words are their packages' global words over private
 \ implementations: a checked body reaches no implementation, and may not call
@@ -1273,7 +1200,7 @@ DYNAMIC-BUFFER XPK-ERR u8
    s" ;package" XPK-LINE  s" : XPK-DECL-RX ( -- ) XU:+USER ;" XPK-LINE
    SB$
    s" error[E-UNSAFE]: `XU:+USER` reads source or changes the compiler's or checker's state, which no stack effect describes"
-   s" |                      ^^^^^^^^ not allowed in a checked body" XPK-SEALED ;
+   s" |                      ^^^^^^^^ not allowed in a checked body" XPK-REJECTS ;
 
 \ The source ctor and its alias must behave alike at top level: both run and
 \ leave their two-cell value, and a primitive over it (dup) is rejected alike
