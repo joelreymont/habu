@@ -2804,7 +2804,7 @@ fails; its first line names the fault.
 
 | Model transition | Native transition |
 | --- | --- |
-| Begin, Stage, Abort | TX-BEGIN, PUT/PUT-BODY/DELETE/BULK-BUILD, TX-ABORT |
+| Begin, Stage, Abort | TX-BEGIN, PUT/PUT-BODY/PUT-STREAM/DELETE/BULK-BUILD, TX-ABORT |
 | DataSync | SYNC-APPEND finishes the copy-on-write append and syncs pages |
 | RootRename, RootSync, Ack | INSTALL-ROOT calls PUBLISH-ROOT, whose local body calls FS:ATOMIC-WRITE-PRIVATE-SYNCED, then advances the committed handle; COMMIT drops the publication fence |
 | Select, Open, Admit, Confirm, Unpin | OPEN-SELECTED-MODE: SELECTED, the slot's pages file opened, then its root file read and admitted (ADMIT-ROOT sets COMMITTED-END to the record's root, then reads the root page from the pages file, attaching the handle to its file's map grown to that end, failing past the file's size and keeping that COMMITTED-END), SELECTED again; a failed confirm or CLOSE calls UNPIN through DROP-DATA, and the retry reopens the same handle; pinned descriptors outlive unlink |
@@ -3150,8 +3150,8 @@ that parks on it, Zen's native worker: the worker's loop (Zen's
 src/jobs/reader.f `LOOP-MACHINE`: `TURN-SENSE` as `TurnBegin`,
 `TurnHalt`, `TurnMore` and `TurnIdle`, `CHECK-SENSE` as `Check`,
 `WAIT-SENSE` as `Wake`), another task's write (src/lib/db.f `WRITE` as
-`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:3306` split into the
-atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3552`
+`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:3345` split into the
+atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3591`
 taking the mark, the worker's other notifiers posting a hint (`Foreign`:
 `COUNT` in Zen's src/chain.f, `WOKEN` in Zen's src/jobs/turns.f and
 the render pool's `POOL-WAKE` in Zen's src/document/read.f,
@@ -3213,27 +3213,27 @@ waiter that loops on it: each turn reads the store as it stands
 (`TurnBegin`, `TurnHalt`, `TurnMore`, `TurnIdle`: a caller's loop, which
 no Habu code runs; `WAITS src/lib/db-commit-notice-test.f:137` calls
 AWAIT-COMMIT at single points of it), and an idle one calls
-`AWAIT-COMMIT src/lib/db.f:3650`. The scope's first call opens the notice,
-`NOTICE-OPEN src/lib/db.f:3513` with the watch
-`WATCH-STORE src/lib/db.f:3498` adds, and answers true at once (`Open`);
-the scope (`WAKE-ON-COMMIT src/lib/db.f:3540`) opens nothing itself, so
+`AWAIT-COMMIT src/lib/db.f:3689`. The scope's first call opens the notice,
+`NOTICE-OPEN src/lib/db.f:3552` with the watch
+`WATCH-STORE src/lib/db.f:3537` adds, and answers true at once (`Open`);
+the scope (`WAKE-ON-COMMIT src/lib/db.f:3579`) opens nothing itself, so
 `Init` has no watch. The queue's capacity is the host's
 `max_queued_events` when the notice opens, 0 among its values. A commit by
 any process, the waiter's own included, renames its root file into the
-store's directory (`PUBLISH-ROOT src/lib/db.f:2510`, `Publish`; the other
+store's directory (`PUBLISH-ROOT src/lib/db.f:2549`, `Publish`; the other
 process is `COMMIT-MAIN src/lib/db-commit-notice-test.f:338` in the test),
 which queues an IN-MOVED-TO event while the watch lives, or at a full
 queue the overflow marker, once. The kernel drops the watch once the
 directory is removed or unmounted and nothing holds it, and a database
 that has read keeps its pages file mapped, which holds it: `Gone` is that
 moment, not the removal. IN-IGNORED goes through the same queue, so at a
-full queue the marker stands in its place. `DRAIN src/lib/db.f:3600`
+full queue the marker stands in its place. `DRAIN src/lib/db.f:3639`
 reads every queued event, the marker among them (`Drain`), setting the
 waker's gone state on IN-IGNORED; at the marker it watches the directory
-again (`REWATCH src/lib/db.f:3570`), and a failed watch or a descriptor
+again (`REWATCH src/lib/db.f:3609`), and a failed watch or a descriptor
 other than the kept one means the watch ended, which also sets it.
 `AWAIT-COMMIT`'s branch on its answer is `Decide`: gone is E-STORE-FILE
-(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3616`
+(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3655`
 waits with `AIO:WAIT-READY` for the descriptor, readable while the queue
 holds an event (`Wake`) or spuriously (`Spurious`, after which it drains
 again), and a halt unwinds it (`ParkHalt`). Every throw but gone's, a
@@ -3243,7 +3243,7 @@ renames that publish nothing: DRAIN passes over one onto a name a commit does
 not use, as a `Drain` after `Spurious` finds nothing, and where such ones fill
 the queue the marker answers true. A collection's own two, onto its pair's
 root and onto the selector, answer true, one more turn that finds nothing new. A
-served database's wait, `AWAIT-MARK src/lib/db.f:3559`, takes the
+served database's wait, `AWAIT-MARK src/lib/db.f:3598`, takes the
 in-process mark `DbCommitWake.tla` models.
 
 `DbCommitNotice.cfg` checks, under weak fairness of the waiter's steps,

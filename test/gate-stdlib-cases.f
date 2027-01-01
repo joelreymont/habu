@@ -1506,6 +1506,7 @@ SUITE db
    src/lib/db-property-test.f
    src/lib/db-body-range-test.f
    src/lib/db-body-form-test.f
+   src/lib/db-put-stream-test.f
    src/lib/db-commit-wake-test.f
    src/lib/db-gc-test.f
    src/lib/db-generated-commit-test.f

@@ -2418,6 +2418,45 @@ public
    1 TX ! key pos PUT-ENTRY ;
 \ END LEAN GENERATED PUT-BODY
 
+private
+\ All PUT-BODY does before its bytes.
+: BEGIN-BODY ( n n n -- n ) {: key:n kind:n size:n :}
+   WRITER TX @ 1 <> WALKING? @ 0<> or if E-STATE throw then
+   key 0 <= kind 0 <= or size 0< or if E-STATE throw then
+   BODY-END @ 0= ROOT-VERSION @ RECORD-VERSION < and if NO-PLAIN then
+   2 TX !
+   BODY-END @ 0= if
+      DIRTY? if DISK-END @ else WORK-END @ then dup BODY-BASE ! BODY-END !
+   then
+   key kind size START-BODY ;
+\ WALKING? refuses source the words that TX 2 admits, CLOSE and TX-ABORT.
+: NEXT-PIECE ( R [ R -- R str ] -- R str ) {: source :}
+   1 WALKING? ! source [: 0 WALKING? ! ;] finally ;
+: CHECK-PIECE ( n n n -- ) {: len:n left:n size:n :}
+   len 0 > len left <= and if exit then
+   REASON:OPEN s" the source of a body of " REASON:APPEND
+   size FMT:INT$ REASON:APPEND s"  bytes gave " REASON:APPEND
+   len FMT:INT$ REASON:APPEND s"  with " REASON:APPEND
+   left FMT:INT$ REASON:APPEND
+   s"  still to come: give 1 or more, up to what is to come" REASON:APPEND
+   E-RANGE REASON:STOP ;
+public
+\ PUT-BODY of size bytes that source gives in pieces of 1 byte or more, each
+\ borrowed until source is called again. The writer is held while source
+\ runs, so a source that waits for a peer holds every other writer: spool it
+\ first.
+: PUT-STREAM ( R n n n [ R -- R str ] -- R )
+   {: key:n kind:n size:n source :}
+   key kind size BEGIN-BODY {: pos:n :}
+   size begin dup 0 > while {: left:n :}
+      source NEXT-PIECE {: piece:str :}
+      piece STR:LEN left size CHECK-PIECE
+      DATA piece APPEND-BYTES
+      left piece STR:LEN -
+   repeat drop
+   DATA SEAL-PIECE
+   1 TX ! key pos PUT-ENTRY ;
+
 \ BEGIN LEAN GENERATED DELETE
 : DELETE ( n -- bool ) {: key:n :}
    WRITER TX @ 1 <> WALKING? @ 0<> or if E-STATE throw then
