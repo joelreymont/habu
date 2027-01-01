@@ -8,6 +8,7 @@ require src/lib/test/assert.f
 require src/lib/string.f
 require src/lib/spool.f
 require src/lib/fd.f
+require src/lib/os-file.f
 
 package JPEG-TEST
 private
@@ -55,11 +56,44 @@ TYPED-VARIABLE CONFIG PROP:config
    ARENA:NEW {: a:^ :} 1 128 PROP:BETWEEN {: w:n :} 1 128 PROP:BETWEEN {: h:n :}
    0 255 PROP:BETWEEN {: gray:n :}
    [: w h gray a WRITE-CASE ;] [: a ARENA:RELEASE ;] finally ;
+: SWATCH? ( str -- bool )
+   {: row:str :} row STR:LEN 96 3 * <> if false exit then
+   3 0 ?do
+      row STR:DATA i 32 * 16 + 3 * + {: p:^ :}
+      3 0 ?do
+         p i + c@ i j = if 255 else 0 then - abs 2 > if false unloop unloop exit then
+      loop
+   loop true ;
+: COLOUR-TEST ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR 96 32 * 4 * [type] u8 VEC:NEW-N {: pixels:^ :}
+   32 0 ?do 96 0 ?do
+      pixels VEC:BYTES STR:DATA j 96 * i + 4 * + {: p:^ :}
+      i 32 / {: band:n :}
+      band 2 = if 255 else 0 then >U8 p c!
+      band 1 = if 255 else 0 then >U8 p 1+ c!
+      band 0 = if 255 else 0 then >U8 p 2 + c!
+      255 >U8 p 3 + c!
+   loop loop
+   a [: pixels VEC:BYTES 96 32 384 WRITE-FD ;] SPOOL:MAP {: encoded:str :}
+   encoded 3 -1 [: 32 T= 96 T= ;] [: SWATCH? TTRUE ;] JPEG:ROWS ;
+HB-TARGET-LINUX? [if]
+: FULL-IN ( fd ^VEC:vector<u8> -- )
+   {: file:fd pixels:^ :} file FD:DUPLICATE FD>N {: before:n :} before OS-FILE:CLOSE
+   [: pixels VEC:BYTES 64 64 256 90 file JPEG:WRITE-BGRA ;] JPEG:E-DATA TTHROWSQ
+   file FD>N OS-FILE:OPEN? TTRUE file FD:DUPLICATE FD>N dup before T= OS-FILE:CLOSE ;
+: FULL-TEST ( ^ARENA:arena -- )
+   {: a:^ :}
+   S\" /dev/full\x00" STR:DATA 1 0 OS-FILE:OPEN dup 0 >= TTRUE >FD {: file:fd :}
+   a ARENA:ALLOCATOR 64 64 * 4 * [type] u8 VEC:NEW-N {: pixels:^ :}
+   [: file pixels FULL-IN ;]
+   [: file FD>N OS-FILE:CLOSE ;] finally ;
+[then]
+HB-TARGET-LINUX? 0= [if] : FULL-TEST ( ^ARENA:arena -- ) drop ; [then]
 : RUN ( -- )
    80 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: CHECK? ;] PROP:CHECK TTRUE
    CONFIG [: WRITE? ;] PROP:CHECK TTRUE
-   ARENA:NEW {: a:^ :} [: a BAD ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
+   ARENA:NEW {: a:^ :} [: a BAD a COLOUR-TEST HB-TARGET-LINUX? if a FULL-TEST then ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
 RUN
 [then]
 ;package

@@ -158,8 +158,12 @@ private
    ix p PDF-PAGE:REF @ c PDF:OBJECT c PDF:VALUE {: dict:str :}
    ix dict s" /Annots" c PDF:MEMBER STR:LEN 0<> if PDF:E-STREAM-FORM throw then
    ix p c PDF-GRAPHICS:PAGE-MATRIX ;
+: FINITE-MATRIX? ( PDF-GRAPHICS:matrix -- bool )
+   PDF--GRAPHICS-MATRIX:UNMAKE {: a:r b:r c:r d:r e:r f:r :}
+   a FMATH:FINITE? b FMATH:FINITE? and c FMATH:FINITE? and d FMATH:FINITE? and e FMATH:FINITE? and f FMATH:FINITE? and ;
 : OPEN-IN ( ^PDF:index ^PDF-FONT:fonts PDF-GRAPHICS:matrix n n ^ARENA:arena -- ^page )
    {: ix:^ fonts:^ m:PDF-GRAPHICS:matrix w:n h:n a:^ :}
+   m FINITE-MATRIX? 0= if PDF:E-SYNTAX throw then
    w h a RASTER:OPEN {: s:^ :} s 1.0 1.0 1.0 1.0 RASTER:CLEAR
    a ARENA:ALLOCATOR [type] page ALLOC:NEW {: render:^ :}
    ix render PAGE-INDEX ! s render PAGE-RASTER ! a FONT:OUTLINE render PAGE-OUTLINE !

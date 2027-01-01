@@ -21,7 +21,9 @@ FUNCTION: C-WIDTH habu_jpeg_rows_width ( ^u8 -- u32 ) ;FUNCTION
 FUNCTION: C-HEIGHT habu_jpeg_rows_height ( ^u8 -- u32 ) ;FUNCTION
 FUNCTION: C-READ habu_jpeg_rows_read ( ^u8 str -- i32 ) ;FUNCTION
 FUNCTION: C-FINISH habu_jpeg_rows_finish ( ^u8 -- i32 ) ;FUNCTION
+HB-TARGET-WINDOWS? 0= [if]
 FUNCTION: C-WRITE habu_jpeg_write_bgra ( str i32 i32 i32 i32 i32 -- i32 ) ;FUNCTION
+[then]
 : DECODE ( ^u8 n [ n n -- ] [ str -- ] ^ARENA:arena -- )
    {: decoder:^ channels:n size sink a:^ :}
    decoder C-WIDTH {: w:n :} decoder C-HEIGHT {: h:n :}
@@ -47,9 +49,15 @@ public
    channels 1 <> channels 3 <> and transform -1 < or transform 1 > or if E-DATA throw then
    ARENA:NEW {: a:^ :}
    [: bytes channels transform size sink a ROWS-IN ;] [: a ARENA:RELEASE ;] finally ;
+HB-TARGET-WINDOWS? [if]
+: WRITE-BGRA ( str n n n n fd -- )
+   {: pixels:str w:n h:n stride:n quality:n file:fd :} E-DATA throw ;
+[then]
+HB-TARGET-WINDOWS? 0= [if]
 : WRITE-BGRA ( str n n n n fd -- )
    {: pixels:str w:n h:n stride:n quality:n file:fd :}
    w 0 <= h 0 <= or w $7FFFFFFF > or h $7FFFFFFF > or stride $7FFFFFFF > or
    stride w 4 * < or stride pixels STR:LEN h 1 max / > or quality 1 < or quality 100 > or if E-DATA throw then
    pixels w h stride quality file FD>N C-WRITE 1 <> if E-DATA throw then ;
+[then]
 ;package

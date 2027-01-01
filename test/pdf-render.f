@@ -19,6 +19,7 @@ require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/string.f
 require src/lib/webp.f
+require src/lib/ieee754.f
 require src/lib/test/assert.f
 
 package PDF-RENDER-TEST
@@ -418,12 +419,16 @@ EXPORT FONT:FONT>N
       piece STR:DATA j cs * + i + c@ - abs worst max
    loop loop
    s" clipped diagonal maximum channel difference: " type . cr ;
+: EXTREME-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   [: [: ix p fonts 1.0 $7FE0000000000000 IEEE754:BITS>F64 0 0 64 64 a PDF-RENDER:OPEN-REGION drop ;]
+      PDF:E-SYNTAX TTHROWSQ ;] [: fonts PDF-FONT:CLOSE ;] finally ;
 : DIAGONAL-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
    {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
    [: ix p a fonts DIAGONAL-IN ;] [: fonts PDF-FONT:CLOSE ;] finally ;
 : DIAGONAL-CASE ( ^ARENA:arena -- )
    {: a:^ :} s" 0 G 3 w 12 15 m 190 180 l S" a DOC {: ix:^ :}
-   ix [: ix swap a DIAGONAL-PAGE ;] PDF:PAGES-EACH 1 T= ;
+   ix [: ix swap a DIAGONAL-PAGE ix [: ix swap a EXTREME-PAGE ;] PDF:PAGES-EACH 1 T= ;] PDF:PAGES-EACH 1 T= ;
 : RUN-IN ( ^ARENA:arena -- )
    {: a:^ :} a PAINT-CASES a DIAGONAL-CASE a STRICT-CASES a IMAGE-CASES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a STANDARD-CASES then ;
 : RUN ( -- )

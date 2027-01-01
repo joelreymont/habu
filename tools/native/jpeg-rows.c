@@ -89,14 +89,9 @@ int habu_jpeg_rows_finish(struct jpeg_rows *rows) {
     return jpeg_finish_decompress(&rows->jpeg) ? 1 : 0;
 }
 
-#if defined(_WIN32)
-#include <io.h>
-#define dup _dup
-#define close _close
-#define fdopen _fdopen
-#else
+#if !defined(_WIN32)
 #include <unistd.h>
-#endif
+#include <fcntl.h>
 
 struct jpeg_writer {
     struct jpeg_error_mgr error;
@@ -131,7 +126,7 @@ int habu_jpeg_write_bgra(const unsigned char *pixels, size_t size,
             quality < 1 || quality > 100) return 0;
     struct jpeg_writer *volatile writer = calloc(1, sizeof(*writer));
     if (writer == NULL) return 0;
-    int duplicate = dup(fd);
+    int duplicate = fcntl(fd, F_DUPFD_CLOEXEC, 0);
     if (duplicate < 0) { free(writer); return 0; }
     writer->file = fdopen(duplicate, "wb");
     if (writer->file == NULL) { close(duplicate); free(writer); return 0; }
@@ -175,3 +170,4 @@ int habu_jpeg_write_bgra(const unsigned char *pixels, size_t size,
     jpeg_finish_compress(&writer->jpeg);
     return writer_close(writer);
 }
+#endif /* native descriptor encoder currently qualified on POSIX only */
