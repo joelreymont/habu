@@ -239,7 +239,8 @@ create MULTI MULTI-U allot
 
 : AUTHORIZED? ( HTTP:request -- bool )
    s" Authorization" HTTP:HEADER-OF$ if
-      s" Bearer local-test-key" STR:=
+      {: key:str :}
+      key s" Bearer local-test-key" STR:= key s" Bearer local-other-key" STR:= or
    else drop false then ;
 
 
@@ -6214,7 +6215,13 @@ SHA256-CTX-BYTES 96 + BUFFER: DIGEST-WORK
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
    SENDS-SINCE 1 = ASSERT
    RECORDS-SINCE 2 = ASSERT
-   s" outcome" RECORDED s" cancelled" STR-IS ;
+   s" outcome" RECORDED s" cancelled" STR-IS
+   \ Stopping a call does not clear the account's exhaustion. Recover it
+   \ through an actual probe before the next independent fixture.
+   M MODEL:CLOSE SETUP
+   s" valid" M START-CHAT
+   M MODEL:RESEND-DUE 0<> ASSERT
+   M MODEL:AWAIT M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT ;
 
 
 \ A REQUEST-STOP from another task while the call waits for another key wakes
@@ -8136,6 +8143,131 @@ variable KEY-U
    CANCELLED-HOLD-MS
    EMBED-HELD EMBED-THROTTLED UNREPORTED-EMBEDS ;
 
+\ One exhausted account covers independent model calls. Only the first
+\ due probe can reach the peer; another refusal lengthens the shared rest,
+\ while a successful probe lets the other calls proceed.
+: QUOTA-ACCOUNT ( -- )
+   s" quota: resolved credential shared across model and item aliases" T-LABEL
+   1 SETUP-CALL 2 SETUP-CALL 3 SETUP-CALL
+   KEY-SERVICE$ s" alias-model-account" KEY$ SECRET:WRITE
+   KEY-SERVICE$ s" alias-model-account" 1 CALL MODEL:API-KEY!
+   s" another-model" 1 CALL MODEL:GENERATION-MODEL!
+   s" third-model" 2 CALL MODEL:GENERATION-MODEL!
+   4000 M MODEL:RESEND-WAIT!
+   4000 1 CALL MODEL:RESEND-WAIT!
+   4000 2 CALL MODEL:RESEND-WAIT!
+   MODEL-PEER:CALLS@ {: before:n :}
+   s" error-quota" s" 3" MODEL-PEER:FAIL-AFTER
+   mono-ns {: began:n :}
+   s" valid" M START-CHAT SERVE-TO-REST
+   M MODEL:RESEND-DUE began - 3000000000 >= ASSERT
+   s" valid" 1 CALL START-CHAT  s" valid" 2 CALL START-CHAT
+   1 CALL MODEL:RESEND-DUE 0<> ASSERT
+   2 CALL MODEL:RESEND-DUE 0<> ASSERT
+   MODEL-PEER:CALLS@ before 1+ = ASSERT
+   s" quota: a held call can cancel without a send or record" T-LABEL
+   RECORDS-MADE @ {: recorded:n :}
+   0 [: TEST-RECORD ;] [: TEST-REJECT ;] 3 CALL MODEL:RECORDER!
+   s" assemble" 3 CALL MODEL:PURPOSE!
+   s" valid" 3 CALL START-CHAT
+   3 CALL MODEL:CANCEL ASSERT
+   [: 3 CALL MODEL:AWAIT ;] catch MODEL:E-CANCELLED = ASSERT
+   RECORDS-MADE @ recorded = ASSERT
+   MODEL-PEER:CALLS@ before 1+ = ASSERT
+   s" quota: a different resolved credential is independent" T-LABEL
+   3 CALL MODEL:CLOSE 3 SETUP-CALL
+   KEY-SERVICE$ s" other-model-account" s" local-other-key" SECRET:WRITE
+   KEY-SERVICE$ s" other-model-account" 3 CALL MODEL:API-KEY!
+   s" valid" 3 CALL START-CHAT
+   3 CALL MODEL:RESEND-DUE 0= ASSERT
+   3 CALL MODEL:AWAIT 3 CALL MODEL:CLOSE
+   MODEL-PEER:CALLS@ before 2 + = ASSERT
+   s" quota: a waiting call resolves its credential again before dispatch" T-LABEL
+   3 SETUP-CALL
+   KEY-SERVICE$ s" rotating-model-account" KEY$ SECRET:WRITE
+   KEY-SERVICE$ s" rotating-model-account" 3 CALL MODEL:API-KEY!
+   s" valid" 3 CALL START-CHAT
+   3 CALL MODEL:RESEND-DUE 0<> ASSERT
+   KEY-SERVICE$ s" rotating-model-account" s" local-other-key" SECRET:WRITE
+   REST-OVER drop
+   3 CALL MODEL:AWAIT 3 CALL MODEL:CLOSE
+   MODEL-PEER:CALLS@ before 3 + = ASSERT
+   s" quota: one failed probe extends the shared rest" T-LABEL
+   s" http-quota" MODEL-PEER:FAIL-NEXT
+   mono-ns {: sent:n :}
+   1 CALL MODEL:SERVE drop
+   2 CALL MODEL:SERVE 0= ASSERT
+   M MODEL:SERVE 0= ASSERT
+   begin 1 CALL MODEL:RESEND-DUE 0= while
+      1 CALL MODEL:SERVE 0= ASSERT SERVE-PAUSE
+   repeat
+   1 CALL MODEL:RESEND-DUE sent - 2000000000 >= ASSERT
+   MODEL-PEER:CALLS@ before 4 + = ASSERT
+   s" quota: a successful probe releases other calls" T-LABEL
+   M MODEL:CANCEL ASSERT  AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   2 CALL MODEL:AWAIT
+   2 CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   1 CALL MODEL:AWAIT
+   1 CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   MODEL-PEER:CALLS@ before 6 + = ASSERT
+   1 CALL MODEL:CLOSE  2 CALL MODEL:CLOSE
+   0 M MODEL:RESEND-WAIT! T-LABEL-CLEAR ;
+
+$10000 TASK:TASK QUOTA-TASK
+TASK:SEMAPHORE QUOTA-START
+TASK:SEMAPHORE QUOTA-READY
+variable QUOTA-HELD-COUNT
+
+: QUOTA-WORK ( n -- )
+   {: i:n :}
+   QUOTA-START TASK:WAIT-SEM
+   s" valid" i CALL START-CHAT
+   i CALL MODEL:RESEND-DUE 0<> if 1 QUOTA-HELD-COUNT atomic-add drop then
+   QUOTA-READY TASK:SIGNAL-SEM
+   i CALL MODEL:AWAIT
+   i CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= bool>n TASK:RETURN ;
+
+: PROBE-ONE ( -- ) 1 QUOTA-WORK ;
+: PROBE-TWO ( -- ) 2 QUOTA-WORK ;
+
+: QUOTA-JOIN ( ^n -- )
+   TASK:JOIN MATCH result
+      ok OF 0<> ASSERT ENDOF
+      err OF drop FAIL ENDOF
+   ;MATCH ;
+
+\ A pair of independent task starters races for an expired account rest.
+\ The peer holds its first reply; the other starter cannot dispatch until
+\ that probe succeeds, even though its own configured item is an alias.
+: QUOTA-CONCURRENT ( -- )
+   s" quota: independent tasks compete for one recovery probe" T-LABEL
+   1 SETUP-CALL 2 SETUP-CALL
+   KEY-SERVICE$ s" alias-model-account" 1 CALL MODEL:API-KEY!
+   4000 M MODEL:RESEND-WAIT!
+   MODEL-PEER:CALLS@ {: before:n :}
+   s" http-quota" MODEL-PEER:FAIL-NEXT
+   s" valid" M START-CHAT SERVE-TO-REST
+   REST-OVER drop
+   M MODEL:CANCEL ASSERT AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   0 QUOTA-START TASK:SEMAPHORE-INIT
+   0 QUOTA-READY TASK:SEMAPHORE-INIT
+   0 QUOTA-HELD-COUNT atomic!
+   s" flex-gate" MODEL-PEER:FAIL-NEXT
+   ['] PROBE-ONE WORK-TASK TASK:ACTIVATE
+   ['] PROBE-TWO QUOTA-TASK TASK:ACTIVATE
+   QUOTA-START TASK:SIGNAL-SEM  QUOTA-START TASK:SIGNAL-SEM
+   QUOTA-READY TASK:WAIT-SEM  QUOTA-READY TASK:WAIT-SEM
+   MODEL-PEER:AWAIT-HOLD
+   MODEL-PEER:CALLS@ before 2 + = ASSERT
+   s" quota: exactly one task waits while the probe is in flight" T-LABEL
+   QUOTA-HELD-COUNT atomic@ 1 = ASSERT
+   s" quota: the other task proceeds after the probe succeeds" T-LABEL
+   MODEL-PEER:LET-GO
+   WORK-TASK QUOTA-JOIN QUOTA-TASK QUOTA-JOIN
+   MODEL-PEER:CALLS@ before 3 + = ASSERT
+   1 CALL MODEL:CLOSE 2 CALL MODEL:CLOSE
+   QUOTA-START TASK:SEMAPHORE-DESTROY QUOTA-READY TASK:SEMAPHORE-DESTROY T-LABEL-CLEAR ;
+
 
 : CASES ( -- )
    SETUP
@@ -8178,6 +8310,10 @@ variable KEY-U
    WHAT-RESTS UNRECORDED-REST RESTS-AGAIN RETRY-AFTER-REST EVENT-REST SLOW-BODY
    FIRST-REST SLOW-DOWN STOP-REST LAST-REST QUOTA-STOP KEY-STOP
    LAST-SENT-REST
+   M MODEL:CLOSE
+   SETUP QUOTA-ACCOUNT
+   M MODEL:CLOSE
+   SETUP QUOTA-CONCURRENT
    M MODEL:CLOSE
    SETUP ITEM-TURNS ITEM-ORDER ITEMS-ONLY ITEM-REJECTIONS PINNED
    M MODEL:CLOSE

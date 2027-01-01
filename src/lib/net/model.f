@@ -429,6 +429,9 @@ STRUCTURE window DERIVE addr
    FIELD tokens meter
    FIELD project meter
    FIELD until n
+   FIELD quota-strikes n
+   FIELD quota-limit n
+   FIELD quota-probe bool
 ;STRUCTURE
 
 \ A paced send's charge: the window it was added to, none while none is
@@ -480,6 +483,10 @@ STRUCTURE receipt DERIVE addr
    FIELD due n
    FIELD held n
    FIELD charge charge
+   FIELD quota-window nullable<window>
+   FIELD quota-next nullable<receipt>
+   FIELD quota-held bool
+   BUFFER quota-key 32
    FIELD resends n
    FIELD rested n
    FIELD looks n
@@ -3272,6 +3279,20 @@ WINDOW-LOCK TASK:FACILITY-INIT
    w w SHA256-CTX-BYTES + SHA256-END
    w SHA256-CTX-BYTES + 32 >str ;
 
+\ A spent quota follows the resolved credential at a base, not the store's
+\ item name, model or tier. KEY-DIGEST keeps only its fingerprint.
+: QUOTA-KEY$ ( ^call -- str )
+   {: c :}
+   c HASH-WORK {: w :}
+   c RECEIPT RECEIPT-QUOTA-KEY SPAN:$ {: key:str :}
+   [: w SHA256-BEGIN
+      w s\" quota\x00" SHA256-FEED
+      w c BASE$ SHA256-FEED  w s\" \x00" SHA256-FEED
+      c KEYED? if w c RECEIPT RECEIPT-KEY-DIGEST SPAN:$ SHA256-FEED then
+      w key STR:DATA SHA256-END ;]
+   [: 0 c HASH-SPAN SPAN:FILL ;] finally
+   key ;
+
 \ The window after w and true when w is a window not keyed so, else w and
 \ false.
 : WINDOW-SEEK ( nullable<window> str -- nullable<window> bool )
@@ -3548,6 +3569,116 @@ STRUCTURE gauge
 \ The calling task's charges out, linked by their next. The main thread has no
 \ OWNER-END: it ends only with the process.
 TASK:+USER CHARGES nullable<charge>
+TASK:+USER PROBES nullable<receipt>
+
+: UNLINK-PROBE ( ^receipt -- )
+   {: r :}
+   r NULLABLE:SOME {: it :}
+   PROBES
+   begin dup @ it <> while
+      @ MATCH nullable
+         none OF exit ENDOF
+         some OF RECEIPT-QUOTA-NEXT ENDOF
+      ;MATCH
+   repeat
+   r RECEIPT-QUOTA-NEXT @ swap ! ;
+
+\ Under WINDOW-LOCK, releases a probe reservation before its receipt dies.
+: DROP-PROBE ( ^receipt -- )
+   {: r :}
+   r RECEIPT-QUOTA-WINDOW @ MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: w :}
+   false w WINDOW-QUOTA-PROBE !
+   NULLABLE:NONE r RECEIPT-QUOTA-WINDOW !
+   r UNLINK-PROBE ;
+
+: PROBE-DROP ( ^call -- )
+   RECEIPT [: DROP-PROBE ;] WITH-WINDOW-LOCK ;
+
+: DROP-FIRST-PROBE ( -- bool )
+   PROBES @ MATCH nullable
+      none OF false ENDOF
+      some OF [: DROP-PROBE ;] WITH-WINDOW-LOCK true ENDOF
+   ;MATCH ;
+
+\ The minimum time before any other call looks at an outstanding probe.
+1000 constant PROBE-WAIT-MS
+
+\ Under WINDOW-LOCK, admit one probe when the exhausted account is due.
+: QUOTA-ROOM ( ^window n bool ^receipt -- n )
+   {: w:^ now:n claim:bool r:^ :}
+   w WINDOW-QUOTA-STRIKES @ 0= if 0 exit then
+   r RECEIPT-QUOTA-WINDOW @ MATCH nullable
+      some OF drop 0 exit ENDOF
+      none OF ENDOF
+   ;MATCH
+   w WINDOW-UNTIL @ now > if w WINDOW-UNTIL @ exit then
+   w WINDOW-QUOTA-PROBE @ if now PROBE-WAIT-MS TIME:NS-PER-MS * + exit then
+   claim 0= if 0 exit then
+   true w WINDOW-QUOTA-PROBE !
+   w NULLABLE:SOME r RECEIPT-QUOTA-WINDOW !
+   PROBES @ r RECEIPT-QUOTA-NEXT !
+   r NULLABLE:SOME PROBES !
+   0 ;
+
+: QUOTA-DUE ( bool ^call -- n )
+   {: claim:bool c :}
+   c QUOTA-KEY$ {: key:str :}
+   [: key KEYED-WINDOW MATCH nullable
+      none OF 0 ENDOF
+      some OF TIME:MONO-NS claim c RECEIPT QUOTA-ROOM ENDOF
+   ;MATCH ;] WITH-WINDOW-LOCK ;
+
+\ A call's own rest cannot end before the account rest established by its
+\ refused response. Round the remaining duration up to a timer tick.
+: QUOTA-REST-MS ( ^call -- n )
+   QUOTA-KEY$ {: key:str :}
+   [: key KEYED-WINDOW MATCH nullable
+      none OF 0 ENDOF
+      some OF WINDOW-UNTIL @ TIME:MONO-NS - 0 max TIME:NS-PER-MS 1- + TIME:NS-PER-MS / ENDOF
+   ;MATCH ;] WITH-WINDOW-LOCK ;
+
+\ Use the existing resend wait as the exponential portion's ceiling; a
+\ call with no automatic resend still establishes an account's first rest.
+: QUOTA-MS ( ^window -- n )
+   {: w :}
+   FIRST-REST-MS w WINDOW-QUOTA-STRIKES @ 1- DOUBLINGS-MAX min lshift
+   w WINDOW-QUOTA-LIMIT @ min ;
+
+: QUOTA-LANDED ( n n ^window ^call -- )
+   {: fault:n now:n w:^ c :}
+   c RECEIPT {: r :}
+   r RECEIPT-QUOTA-WINDOW @ MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH {: probe:bool :}
+   fault E-QUOTA = if
+      c MODEL-CALL:RESEND-WAIT @ dup 0= if drop RETRY-SECONDS-MAX 1000 * then
+      RETRY-SECONDS-MAX 1000 * min w WINDOW-QUOTA-LIMIT MAX!
+      w WINDOW-QUOTA-STRIKES @ 0= probe or if
+         w WINDOW-QUOTA-STRIKES @ 1+ DOUBLINGS-MAX min w WINDOW-QUOTA-STRIKES !
+         now w QUOTA-MS TIME:NS-PER-MS * + w WINDOW-UNTIL MAX!
+      then
+      now r RECEIPT-RETRY-AFTER @ RETRY-SECONDS-MAX min 1000 * TIME:NS-PER-MS * + w WINDOW-UNTIL MAX!
+   else probe if
+      fault 0= if 0 w WINDOW-QUOTA-STRIKES !  0 w WINDOW-QUOTA-LIMIT !  0 w WINDOW-UNTIL !
+      else now w QUOTA-MS TIME:NS-PER-MS * + w WINDOW-UNTIL MAX! then
+   then then
+   r DROP-PROBE ;
+
+\ A live exhausted response establishes the account rest; only a probe
+\ advances or clears the rest. A replay never changes the provider's state.
+: QUOTA-RESULT ( n ^call -- )
+   {: fault:n c :}
+   c RECEIPT RECEIPT-QUOTA-WINDOW @ MATCH nullable
+      some OF {: w :} [: fault TIME:MONO-NS w c QUOTA-LANDED ;] WITH-WINDOW-LOCK exit ENDOF
+      none OF ENDOF
+   ;MATCH
+   fault E-QUOTA <> if exit then
+   c QUOTA-KEY$ {: key:str :}
+   [: fault TIME:MONO-NS key WINDOW-FOR c QUOTA-LANDED ;] WITH-WINDOW-LOCK ;
 
 \ Unlinks the charge from the calling task's charges out, where it must be.
 : UNLINK ( ^charge -- )
@@ -3586,7 +3717,8 @@ TASK:+USER CHARGES nullable<charge>
 
 \ An ending task's cleanup: gives back every charge it has out.
 : OWNER-END ( -- )
-   begin GIVE-FIRST 0= until ;
+   begin GIVE-FIRST 0= until
+   begin DROP-FIRST-PROBE 0= until ;
 
 \ Adds the amounts to the window's meters' out and keeps them, with the window, as
 \ the call's charge, on the calling task's charges out.
@@ -6253,6 +6385,7 @@ ENUM put-event put ;ENUM
       ;MATCH
    then
    r RECEIPT-OUTCOME @ {: fault:n :}
+   replayed 0= if fault c QUOTA-RESULT then
    fault replayed c END-RUN {: cancelled:bool e :}
    fault cancelled c END-LEDGER
    e ;
@@ -6449,7 +6582,7 @@ FSM:DEFINE LAND-MACHINE ( ^call ) land-step ending
 ENUM lookup-event missed replayed faulted ;ENUM
 ENUM build-event built faulted ;ENUM
 ENUM pace-event clear short ;ENUM
-ENUM dispatch-event armed faulted ;ENUM
+ENUM dispatch-event armed held faulted ;ENUM
 
 \ Restores the journal record in JOURNAL-RECORD-BYTES as the call's reply.
 : RESTORE ( ^call -- )
@@ -6545,6 +6678,17 @@ ENUM dispatch-event armed faulted ;ENUM
    c OPEN-HANDLE OPTION:SOME c MODEL-CALL:HANDLE !
    c CALL-HANDLE {: h:CURL:handle :}
    h c SET-HEADERS
+   TASK:SELF-N 0<> if ['] OWNER-END TASK:SELF TASK:AT-EXIT then
+   true c QUOTA-DUE {: due:n :}
+   due 0<> if
+      h CURL:CLEANUP
+      OPTION:NONE c MODEL-CALL:HANDLE !
+      true c RECEIPT RECEIPT-QUOTA-HELD !
+      c MODEL-CALL:GATE @ TASK:WAIT-SEM
+      [: due c RECEIPT RECEIPT-DUE ! ;]
+      [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally
+      c exit
+   then
    h c BOUND c CHECK-STATUS
    c REQUEST-URL$ c AS-POST
    c MODEL-CALL:KIND @ MATCH call-kind
@@ -6562,7 +6706,7 @@ ENUM dispatch-event armed faulted ;ENUM
 : DISPATCH ( ^call -- dispatch-event )
    {: c :}
    c [: POST ;] catch {: code:n :} drop
-   code 0= if construct dispatch-event armed exit then
+   code 0= if c RECEIPT RECEIPT-QUOTA-HELD @ if construct dispatch-event held else construct dispatch-event armed then exit then
    code c KEEP-FAULT
    c ENDED-NOW
    construct dispatch-event faulted ;
@@ -6591,7 +6735,7 @@ CAST: N>CALL ( n -- ^call )
    {: c :}
    c [: SETTLE-RUN ;] catch {: rc:n :} drop
    rc 0= if exit then
-   rc c [: LAND-THREW ;] [: c END-CALL ;] finally ;
+   rc c [: LAND-THREW ;] [: c PROBE-DROP c END-CALL ;] finally ;
 
 \ Lands a call once its run ends, keeping the next step for ACCOUNT. It runs
 \ deferred: a halt while it runs leaves the call landed.
@@ -6772,6 +6916,7 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
       short     -  >held
    IN sending  DISPATCH ( dispatch-event )
       armed     -         >out
+      held      UNCHARGE  >held
       faulted   UNCHARGE  >ended
    FINAL out    -
    FINAL held   HOLD
@@ -6812,6 +6957,7 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    0 r RECEIPT-REPORT !
    construct key-fault none r RECEIPT-KEY-READ !
    0 r RECEIPT-RETRY-AFTER !
+   false r RECEIPT-QUOTA-HELD !
    OPTION:NONE r RECEIPT-ENDING !
    r NO-CONNECTION ;
 
@@ -7147,7 +7293,8 @@ private
    {: c :}
    c RECEIPT {: r :}
    r RECEIPT-RETRY-AFTER @ RETRY-SECONDS-MAX min 1000 *
-   c REST-BOUND JITTER + {: ms:n :}
+   c REST-BOUND JITTER +
+   r RECEIPT-OUTCOME @ E-QUOTA = if c QUOTA-REST-MS max then {: ms:n :}
    1 r RECEIPT-RESENDS +!
    ms r RECEIPT-RESTED +!
    0 r RECEIPT-LOOKS !
@@ -7223,10 +7370,11 @@ private
 : LAND-STOPPED ( n ^call -- )
    {: held:n c :}
    c REPORT-SENT
+   c PROBE-DROP
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
    [: c REST-END-LOCKED LAND-CUT ;]
    [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally
-   held E-CANCELLED true c UNBEGUN-RECORD ;
+   c RECEIPT RECEIPT-QUOTA-HELD @ 0= if held E-CANCELLED true c UNBEGUN-RECORD then ;
 
 \ Lands a call stopped as its send landed or while it rests, never held.
 : LAND-CANCELLED ( ^call -- ) 0 swap LAND-STOPPED ;
@@ -7258,6 +7406,14 @@ private
 : HOLD-SENSE ( ^call -- hold-event )
    {: c :}
    c STOP-ASKED? if construct hold-event stopped exit then
+   c RECEIPT RECEIPT-QUOTA-HELD @ if
+      false c QUOTA-DUE {: due:n :}
+      due 0= if construct hold-event clear exit then
+      c MODEL-CALL:GATE @ TASK:WAIT-SEM
+      [: due c RECEIPT RECEIPT-DUE ! ;]
+      [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally
+      construct hold-event short exit
+   then
    c ROOM-TAKEN? if construct hold-event clear exit then
    construct hold-event short ;
 
@@ -7265,6 +7421,11 @@ private
 \ tokens it charged and its window.
 : HELD-REPORT ( n ^call -- )
    {: ms:n c :}
+   c RECEIPT RECEIPT-QUOTA-HELD @ if
+      LOG:INFO s" model" LOG:LINE
+      c SENT-MODEL$ LOG:TEXT+ s"  held for account quota in " LOG:TEXT+
+      ms LOG:INT+ s"  ms" LOG:TEXT+ LOG:;LINE exit
+   then
    c WINDOW-SHOWN drop {: tk-left:n tk-limit:n rq-left:n rq-limit:n :}
    LOG:INFO s" model" LOG:LINE
    c NOTE$ {: note:str :}
@@ -7282,13 +7443,14 @@ private
 \ window of the tier it names, held again without room.
 : SEND-HELD ( ^call -- )
    {: c :}
-   TASK:HALT-DUE? if c UNCHARGE 0 TASK:HALT-UNWIND then
+   TASK:HALT-DUE? if c UNCHARGE c PROBE-DROP 0 TASK:HALT-UNWIND then
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
    [: 0 c RECEIPT RECEIPT-DUE ! ;]
    [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally
    c HOLD-MS {: ms:n :}
    ms c LEDGER LEDGER-HELD-MS +!
    ms c HELD-REPORT
+   false c RECEIPT RECEIPT-QUOTA-HELD !
    1 c RECEIPT RECEIPT-BEGUN +!
    c UNCHARGE
    construct send-step building c SEND-RUN ;
