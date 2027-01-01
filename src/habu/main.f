@@ -409,11 +409,51 @@ variable PROFILE-N
    s" no program to check" REJECTION:EMIT-STR
    USAGE-HELP  EXIT-STATUS:USAGE REJECT ;
 
+\ Whether hb carries the file an argument names. A missing program file is the
+\ load's to reject, but the load skips a missing listed file hb carries.
+: CARRIED? ( str route -- bool ) {: file:str r:route :}
+   file SOURCE-ROOT:CANONICAL {: path:str found:bool :}
+   r MATCH route plain OF found ENDOF load OF true ENDOF ;MATCH
+   path REQUIRE-REG:ENGINE-PROVIDES? and ;
+
+\ CARRIED?, with a path longer than a file's may be left to the load to reject.
+: CARRIES? ( str route -- bool ) {: file:str r:route :}
+   [: file r CARRIED? ;] catch {: rc:n :}
+   rc 0= if exit then
+   drop  rc E-PATH-RANGE <> if rc throw then
+   false ;
+
+: ALL-CARRIED? ( ^^u8 route n n -- bool )
+   {: argv:^ r:route first:n end:n :}
+   end first ?do
+      argv i ARG r CARRIES? 0= if false unloop exit then
+   loop
+   true ;
+
+: SAY-CARRIED ( str -- ) {: file:str :}
+   s" E-ENGINE-PROVIDED" REJECTION:OPEN
+   s" the engine provides `" REJECTION:EMIT-STR
+   file SOURCE-ROOT:CANONICAL drop REJECTION:EMIT-STR
+   s" `, so a check loads nothing from it" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" rebuild bin/hb to check a change to it" REJECTION:EMIT-STR
+   REJECTION:KEEP ;
+
+\ Rejects a command line whose every file hb carries: its load would read none
+\ of them, or read one into the package hb sealed. One before a file hb does
+\ not carry is that file's prerequisite.
+: REJECT-CARRIED ( ^^u8 route n n -- )
+   {: argv:^ r:route first:n end:n :}
+   argv r first end ALL-CARRIED? 0= if exit then
+   end first ?do argv i ARG SAY-CARRIED loop
+   s" " EXIT-STATUS:REJECTED die ;
+
 \ The command line is rejected before CHECKED: its usage errors are not the
 \ program's, so they keep the usage status.
 : CHECK-ROUTED ( -- )
    ARGC 1 > if
       ARGV-BASE ARGC ROUTE-FILES {: r:route first:n end:n :}
+      ARGV-BASE r first end REJECT-CARRIED
       [: ARGV-BASE r first end LOAD-FILES ;] CHECKED exit
    then
    LINE-EDITOR:TTY? if NO-PROGRAM then

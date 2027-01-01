@@ -874,8 +874,8 @@ forth.md: **Errors**, **Integer arithmetic**.
   word below a policy's seal, which its host admitted, is called with no
   require, and a type declared before the seal is named with none; so, in a
   file under an open source root, is a word or type of a file outside it.
-  `tools/check.f` answers `E-ENGINE-PROVIDED` for a file `hb` carries
-  (rebuild `bin/hb` to check a change to it).
+  `hb --check` answers `E-ENGINE-PROVIDED` when every file named is one `hb`
+  carries (rebuild `bin/hb` to check a change to one).
 - Multi-file packages reopen `package NAME` per file; reopening shares scope and
   loads nothing. Run tools as `bin/hb --load src/lib/a.f tool.f -- args`;
   `SCRIPT-ARGV$` starts after `--`; a listed file still requires what it calls.

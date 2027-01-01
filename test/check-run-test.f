@@ -902,6 +902,56 @@ create SPOT-BUF PATH-CAP allot
    0 s" error" s" E-MISMATCH" CODED  0 s" <input>" 1 15 PLACED
    1 s" error" s" E-CHECK-REJECTED" CODED ;
 
+\ Runs `--check` with flag, `--json` or `--load` or empty, then a and, unless
+\ empty, b.
+: CHECK-FILES ( str str str -- ) {: flag:str a:str b:str :}
+   GE-HB-RESET  s" --check" GE-ARG+
+   flag STR:LEN 0<> if flag GE-ARG+ then
+   a GE-ARG+  b STR:LEN 0<> if b GE-ARG+ then
+   GE-HB$ GE-RUN-ENV ;
+
+\ The run rejected the n files hb carries, the last one file, and loaded none.
+: CARRIED ( str n -- ) {: file:str n:n :}
+   70 file GE-EXPECT-RC
+   n RECORDS= ;
+
+: SAYS-CARRIED ( str -- ) {: file:str :}
+   SB-RESET  s" /" SB-APPEND  file SB-APPEND
+   S\" `, so a check loads nothing from it\n  = help: rebuild bin/hb to check a change to it\n" SB-APPEND
+   SB$ file GE-EXPECT-ERR-HAS
+   s" error[E-ENGINE-PROVIDED]: the engine provides `" file GE-EXPECT-ERR-HAS ;
+
+: CARRIED-JSON ( -- )
+   1 70 JSON-GIVES
+   0 s" error" s" E-ENGINE-PROVIDED" CODED
+   0 s" message" s" /src/lib/fsm.f`, so a check loads nothing from it" HOLDS
+   0 s" help" s" rebuild bin/hb to check a change to it" HOLDS ;
+
+\ A check of files hb carries loads none of them, so it says so and never
+\ passes; one before a program is the program's prerequisite.
+: CARRIEDS ( -- )
+   s" src/lib/fsm.f" s" src/lib/error.f" {: fsm:str err:str :}
+   s" --load" fsm s" " CHECK-FILES  fsm 1 CARRIED  fsm SAYS-CARRIED
+   s" " fsm s" " CHECK-FILES  fsm 1 CARRIED  fsm SAYS-CARRIED
+   s" --load" fsm err CHECK-FILES  err 2 CARRIED  fsm SAYS-CARRIED  err SAYS-CARRIED
+   s" --json" fsm s" " CHECK-FILES  CARRIED-JSON
+   s" --json" s" --load" fsm CHECK-FILES  CARRIED-JSON
+   s" carried.f" S\" : BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" --load" fsm PROG$ CHECK-FILES
+   s" E-MISMATCH" s" carried.f:1:18" 70 GIVES  1 RECORDS= ;
+
+\ A `#!` program's requires never search the working directory, so a check run
+\ where the required file is rejects it as its run does.
+: COMMANDS ( -- )
+   s" sub/cmd-only.f" S\" : ONLY ( -- n ) 1 ;\n" WRITE
+   s" cmd.f" S\" #!/usr/bin/env hb\nrequire cmd-only.f\n" PROGRAM
+   SB-RESET  s" cd '" SB-APPEND  s" sub" SPOT$ SB-APPEND
+   s" ' && exec '" SB-APPEND  GE-HB$ SB-APPEND
+   s" ' --check '" SB-APPEND  PROG$ SB-APPEND  s" '" SB-APPEND
+   GE-HB-RESET  s" -c" GE-ARG+  SB$ GE-ARG+
+   s" /bin/sh" GE-RUN-ENV
+   s" E-MISSING-SOURCE" s" cmd.f:2:9" 70 GIVES ;
+
 public
 
 : MAIN ( -- )
@@ -910,7 +960,7 @@ public
    s" sub" SPOT$ FS:MAKE-DIR
    STACKS EVALUATES EXPORTS DEFINERS WITHHELD READS-ON EXITS-HELD ACTING SETUP RUNNING UNKNOWN ENDINGS
    RUN-RECORDS LISTEDS POLICIES OWNED PROBED COUNTS INHERITED
-   JSONS JSON-STDIN
+   JSONS JSON-STDIN CARRIEDS COMMANDS
    GT-CLEANUP
    T-REPORT ;
 

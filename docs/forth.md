@@ -1249,8 +1249,10 @@ named words, with one word that runs them in order.
   a second `--json`, or one without `--check`, is an unknown flag, status 64.
   The check reads on past a word it does not run, taking it to return as its type
   says, and after one runs none of the program's words and no exit action it
-  added. It ends at the program's end, status 0, or 70 when it rejected code,
-  with `E-CHECK-REJECTED` counting its rejections; at a throw, `die` or fault
+  added. When `hb` carries every file the command line names, it loads nothing
+  and rejects each, `E-ENGINE-PROVIDED`, status 70: rebuild `bin/hb` to check a
+  change to one. It ends at the program's end, status 0, or 70 when it rejected
+  code, with `E-CHECK-REJECTED` counting its rejections; at a throw, `die` or fault
   before any word was skipped, with the load's record and status; or with `E-CHECK-STOPPED`, status
   70 when a definition was rejected before it, else 1, where only a run it did
   not make tells what follows: a word it does not run may define a name, load

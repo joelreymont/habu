@@ -2326,14 +2326,16 @@ public
 
 \ The selection counts every frozen entry whatever REQUIRE-BASE is, so a frozen
 \ entry is the engine's even where its file is missing. RESOLVED-ROOT$ stays as
-\ the caller's own RESOLVE left it.
+\ the caller's own RESOLVE left it, and an engine root not yet derived stays so.
 : ENGINE-KNOWN? ( str -- bool )
+   ENGINE-READ @ {: derived:n :}
    OWNER-BUF OWNER-SAVE OWNER-U @ BYTE-COPY
    OWNER-U @ {: owner:n :}
    REQUEST! 0 SELECT 2drop
    ENGINE$ REQUEST$ 0 BOOT-CANDIDATE nip
    OWNER-SAVE OWNER-BUF owner BYTE-COPY
-   owner OWNER-U ! ;
+   owner OWNER-U !
+   derived ENGINE-READ ! ;
 
 ;package
 
@@ -3225,7 +3227,7 @@ CAST: CLOSE-ACTION ( n -- [ -- ] )
    rc 0= 0= if rc throw then ;
 
 \ Reads the program once, as on macOS opens of /dev/fd/N share fd N's position;
-\ its `#!` sets the engine root, so nothing before this may call ENGINE$.
+\ its `#!` sets the engine root, so nothing before this may leave it derived.
 : PROGRAM-UNIT ( -- )
    READ-SOURCE {: src:str :}
    src COMMAND? ENGINE-INIT
