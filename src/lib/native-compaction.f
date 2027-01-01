@@ -14,7 +14,7 @@ package NATIVE-COMPACTION public
    v0 9223372036854775807 < if v0 1 + else 0 then ;
 : WORTHWHILE ( n n -- n )
    {: v0:n v1:n :} 
-   v0 v1 - {: v2:n :} v2 512 < if 0 else v0 2 over 0 < if swap invert swap rshift invert else rshift then v2 <= if 1 else 0 then then ;
+   v0 v1 - {: v2:n :} v2 512 < if 0 else v1 v2 5 * < if 1 else 0 then then ;
 : MANAGED ( n n n n n -- n n )
    {: v0:n v1:n v2:n v3:n v4:n :} 
    v0 0 = if 0 v4 < if v3 9223372036854775807 = if 1 negate 0 else 1 1 then else 0 0 then else v0 1 = if 0 v1 v2 WORTHWHILE < if 2 2 else 4 3 then else v0 2 = if 3 3 else v0 3 = if 0 3 else 2 negate v0 then then then then ;
