@@ -1753,6 +1753,14 @@ EXPORT PDF-FONT:FONT-WRITE
    {: a:^ :}
    [: S\" %PDF-1.5\n1 0 obj\n<< /Type /XRef /DecodeParms <<\nstartxref\n9\n%%EOF\n"
       a PDF:INDEX drop ;] PDF:E-SYNTAX TTHROWSQ ;
+\ What follows the last %%EOF is passed over; a startxref there is not.
+: TAILS ( ^ARENA:arena -- )
+   {: a:^ :} a PDF-FIXTURE:REVISED nip {: source:^ width:n :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   S\" x\x00%%EOF </html> startxre" source VEC:APPEND
+   source VEC:BYTES a PDF:INDEX c width EFFECTIVE? TTRUE
+   S\" \nstartxref\n9" source VEC:APPEND
+   [: source VEC:BYTES a PDF:INDEX drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -1769,7 +1777,7 @@ EXPORT PDF-FONT:FONT-WRITE
    CONFIG [: COUNT-ERROR? ;] PROP:CHECK TTRUE
    BOUNDARIES? TTRUE
    FILTERS ESCAPED-NAMES
-   ARENA:NEW {: a:^ :} [: a OPEN-DICTIONARY ;] [: a ARENA:RELEASE ;] finally
+   ARENA:NEW {: a:^ :} [: a OPEN-DICTIONARY a TAILS ;] [: a ARENA:RELEASE ;] finally
    CONFIG [: CONTENTS? ;] PROP:CHECK TTRUE
    CONFIG [: LEX-GENERATE? ;] PROP:CHECK TTRUE
    EVERY-SPLIT? TTRUE LEX-LIFETIME? TTRUE CONTENT-LEX? TTRUE

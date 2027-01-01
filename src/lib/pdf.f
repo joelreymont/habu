@@ -260,24 +260,24 @@ STRUCTURE index OPAQUE DERIVE addr
 
 private
 : AT ( str n -- n ) {: s:str i:n :} s STR:DATA i + c@ ;
-: BACK-SPACE ( str n -- n )
-   {: s:str i:n :} i begin dup 0 > if s over 1- AT SPACE? else false then while 1- repeat ;
-: BACK-NUMBER ( str n -- n )
-   {: s:str i:n :} i begin dup 0 > if s over 1- AT dup 48 >= swap 57 <= and else false then while 1- repeat ;
+: PAST-SPACE ( str n -- n )
+   {: s:str i:n :} i begin dup s STR:LEN < if s over AT SPACE? else false then while 1+ repeat ;
+: PAST-DIGITS ( str n -- n )
+   {: s:str i:n :} i begin dup s STR:LEN < if s over AT dup 48 >= swap 57 <= and else false then while 1+ repeat ;
+: HOLDS? ( str n str -- bool )
+   {: s:str at:n word:str :} word STR:LEN {: len:n :}
+   s STR:LEN at - len < if false exit then s at len STR:SLICE word STR:= ;
+: MARKER? ( str n -- bool )
+   {: s:str at:n :} s at 1- AT SPACE? if s at s" startxref" HOLDS? else false then ;
+\ The offset the last startxref gives. What follows its %%EOF is no part of
+\ the document, such as what a mail or web server added. An update cut short
+\ after its startxref is rejected; cut before it, it looks like such bytes.
 : TAIL-OFFSET ( str -- n )
    {: s:str :}
-   s STR:LEN 8 < if E-SYNTAX throw then
-   s 0 5 STR:SLICE s" %PDF-" STR:= 0= if E-SYNTAX throw then
-   s s STR:LEN BACK-SPACE {: last:n :}
-   last 5 < if E-SYNTAX throw then
-   s last 5 - 5 STR:SLICE s" %%EOF" STR:= 0= if E-SYNTAX throw then
-   s last 5 - BACK-SPACE {: end:n :} end last 5 - = if E-SYNTAX throw then
-   s end BACK-NUMBER {: start:n :}
-   start end = if E-SYNTAX throw then
-   s start BACK-SPACE {: marker:n :}
-   marker start = marker 9 < or if E-SYNTAX throw then
-   marker 9 > if s marker 10 - AT SPACE? 0= if E-SYNTAX throw then then
-   s marker 9 - 9 STR:SLICE s" startxref" STR:= 0= if E-SYNTAX throw then
+   s 0 s" %PDF-" HOLDS? 0= if E-SYNTAX throw then
+   s STR:LEN begin dup 5 <= if E-SYNTAX throw then s over MARKER? 0= while 1- repeat {: marker:n :}
+   s marker 9 + PAST-SPACE {: start:n :} s start PAST-DIGITS {: end:n :}
+   s s end PAST-SPACE s" %%EOF" HOLDS? 0= if E-SYNTAX throw then
    s start end start - STR:SLICE UNSIGNED ;
 : TEXT ( ^CURSOR:cursor -- str ) TOKEN drop ;
 : EXPECT ( ^CURSOR:cursor str -- )
