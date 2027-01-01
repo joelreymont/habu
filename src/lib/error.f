@@ -431,6 +431,7 @@ require src/os/env-base.f
 \ GIF (package GIF): -10420..-10429, minted in src/lib/gif.f.
 \ TIFF (package TIFF): -10430..-10439, minted in src/lib/tiff.f.
 \ BMP (package BMP): -10440..-10449, minted in src/lib/bmp.f.
+\ PNG-WRITE (package PNG-WRITE): -10450..-10459, minted in src/lib/png-write.f.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST
