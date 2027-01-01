@@ -37,6 +37,7 @@ FUNCTION: C-SOURCE cairo_get_source ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: C-FILTER cairo_pattern_set_filter ( ^u8 i32 -- ) ;FUNCTION
 FUNCTION: C-ANTIALIAS cairo_set_antialias ( ^u8 i32 -- ) ;FUNCTION
 FUNCTION: C-PAINT cairo_paint ( ^u8 -- ) ;FUNCTION
+FUNCTION: C-PAINT-ALPHA cairo_paint_with_alpha ( ^u8 r -- ) ;FUNCTION
 FUNCTION: C-PATH cairo_new_path ( ^u8 -- ) ;FUNCTION
 FUNCTION: C-MOVE cairo_move_to ( ^u8 r r -- ) ;FUNCTION
 FUNCTION: C-LINE cairo_line_to ( ^u8 r r -- ) ;FUNCTION
@@ -147,22 +148,26 @@ public
    c width C-WIDTH c cap C-CAP c join C-JOIN c miter C-MITER ;
 : STROKE ( ^surface bool -- ) {: s:^ keep:bool :} s CTX keep if C-STROKE-KEEP else C-STROKE then ;
 private
-: BLIT-IN ( ^u8 ^u8 n n -- )
-   {: c:^ image:^ w:n h:n :}
+: BLIT-IN ( ^u8 ^u8 n n r -- )
+   {: c:^ image:^ w:n h:n alpha:r :}
    c C-SAVE
    [: c 1 C-ANTIALIAS c image 0.0 0.0 C-SOURCE-IMAGE c C-SOURCE 3 C-FILTER
-      c C-PATH c 0.0 0.0 w s>f h s>f C-RECT c C-FILL ;]
+      c C-PATH c 0.0 0.0 w s>f h s>f C-RECT
+      alpha 1.0 f= if c C-FILL else c C-CLIP c alpha C-PAINT-ALPHA then ;]
    [: c C-RESTORE ;] finally ;
 public
 \ Borrow a premultiplied BGRA tile for one nearest-neighbour paint in the
 \ current matrix. No source surface or pixel pointer survives the call.
-: BLIT ( ^surface str n n n -- )
-   {: s:^ bytes:str w:n h:n stride:n :}
+: BLIT-ALPHA ( ^surface str n n n r -- )
+   {: s:^ bytes:str w:n h:n stride:n alpha:r :}
+   alpha FMATH:FINITE? 0= alpha 0.0 f< or alpha 1.0 f> or if E-IMAGE throw then
    w 0 <= h 0 <= or w $7FFFFFFF > or h $7FFFFFFF > or if E-IMAGE throw then
    stride w 4 * < stride $7FFFFFFF > or stride bytes STR:LEN h / > or if E-IMAGE throw then
    bytes STR:DATA 0 w h stride C-IMAGE-DATA NATIVE {: image:^ :}
-   [: image C-IMAGE-STATUS 0<> if E-IMAGE throw then s CTX image w h BLIT-IN s CHECK ;]
+   [: image C-IMAGE-STATUS 0<> if E-IMAGE throw then s CTX image w h alpha BLIT-IN s CHECK ;]
    [: image C-IMAGE-DROP ;] finally ;
+\ Borrow the same premultiplied tile at full opacity.
+: BLIT ( ^surface str n n n -- ) 1.0 BLIT-ALPHA ;
 \ Caller has finished modifying borrowed pixel bytes in this rectangle.
 : DIRTY ( ^surface n n n n -- )
    {: s:^ x:n y:n w:n h:n :} s IMAGE x y w h C-DIRTY ;

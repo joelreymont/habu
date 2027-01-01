@@ -33,11 +33,11 @@ private
 CAST: >PAGE ( ^u8 -- ^page )
 : MATRIX ( ^RASTER:surface PDF-GRAPHICS:matrix -- )
    {: s:^ m:PDF-GRAPHICS:matrix :} s m PDF--GRAPHICS-MATRIX:UNMAKE RASTER:MATRIX ;
-: COLOUR ( ^RASTER:surface ^PDF-GRAPHICS:colour -- )
-   {: s:^ c:^ :}
+: COLOUR ( ^RASTER:surface ^PDF-GRAPHICS:colour r -- )
+   {: s:^ c:^ alpha:r :}
    c PDF--GRAPHICS-COLOUR:COMPONENTS @ case
-      1 of c PDF--GRAPHICS-COLOUR:A @ {: gray:r :} s gray gray gray 1.0 RASTER:COLOUR endof
-      3 of s c PDF--GRAPHICS-COLOUR:A @ c PDF--GRAPHICS-COLOUR:B @ c PDF--GRAPHICS-COLOUR:C @ 1.0 RASTER:COLOUR endof
+      1 of c PDF--GRAPHICS-COLOUR:A @ {: gray:r :} s gray gray gray alpha RASTER:COLOUR endof
+      3 of s c PDF--GRAPHICS-COLOUR:A @ c PDF--GRAPHICS-COLOUR:B @ c PDF--GRAPHICS-COLOUR:C @ alpha RASTER:COLOUR endof
       PDF:E-STREAM-FORM throw
    endcase ;
 : PEN ( ^page ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix -- )
@@ -83,12 +83,14 @@ public
    flags 16 = if s RASTER:RESTORE exit then
    path p PATH path PDF-GRAPHICS:CLIP {: clip:n :}
    flags 1 and 0<> {: stroke:bool :}
+   stroke flags 6 and 0<> and if
+      style PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ 1.0 f= and 0= if PDF:E-STREAM-FORM throw then then
    flags 6 and 0<> if
-      s style PDF--GRAPHICS-STYLE:FILL COLOUR
+      s style PDF--GRAPHICS-STYLE:FILL style PDF--GRAPHICS-STYLE:FILL-ALPHA @ COLOUR
       p flags 4 and 0<> stroke clip 0<> or 0 FILL
    then
    stroke if
-      p style ctm PEN s style PDF--GRAPHICS-STYLE:STROKE COLOUR
+      p style ctm PEN s style PDF--GRAPHICS-STYLE:STROKE style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ COLOUR
       p clip 0<> 0 STROKE
    then
    clip 0<> if s clip 2 = false RASTER:CLIP else s RASTER:PATH then ;
@@ -119,8 +121,8 @@ private
    0= if drop PDF:E-STREAM-FORM throw then units <> if PDF:E-SYNTAX throw then
    g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
    g PDF--TEXT-TEXT--STATE:MODE @ {: mode:n :}
-   mode 1 <> if s style PDF--GRAPHICS-STYLE:FILL COLOUR p false mode 2 = id FILL then
-   mode 0<> if p style g PDF--TEXT-TEXT--STATE:CTM @ PEN s style PDF--GRAPHICS-STYLE:STROKE COLOUR p false id STROKE then ;
+   mode 1 <> if s style PDF--GRAPHICS-STYLE:FILL style PDF--GRAPHICS-STYLE:FILL-ALPHA @ COLOUR p false mode 2 = id FILL then
+   mode 0<> if p style g PDF--TEXT-TEXT--STATE:CTM @ PEN s style PDF--GRAPHICS-STYLE:STROKE style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ COLOUR p false id STROKE then ;
 : GLYPH-EVENT ( str n r r r ^PDF-TEXT:text-state PDF-GRAPHICS:matrix n ^page [ str n r r r n -- ] -- )
    {: raw:str code:n off:r width:r step:r g:^ m:PDF-GRAPHICS:matrix units:n p:^ sink :}
    p GLYPH-ID {: id:n :}
@@ -136,6 +138,10 @@ public
    p PAGE-FONTS @ {: fonts:^ :} g PDF--TEXT-TEXT--STATE:MODE @ {: mode:n :}
    mode 3 = if raw g fonts [: p GLYPH-ID sink execute ;] PDF-FONT:GLYPHS-EACH exit then
    mode 0< mode 2 > or if PDF:E-STREAM-FORM throw then
+   g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
+   mode 1 <> style PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= 0= and
+   mode 0<> style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ 1.0 f= 0= and or
+   if mode 2 = g PDF--TEXT-TEXT--STATE:KNOCKOUT @ or if PDF:E-STREAM-FORM throw then then
    fonts g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:UNITS 0= if drop PDF:E-STREAM-FORM throw then {: units:n :}
    raw g fonts [: g m units p sink GLYPH-EVENT ;] PDF-FONT:GLYPHS-EACH ;
 : SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^page -- r )
@@ -198,12 +204,12 @@ public
    {: p:^ id:n :} p PAGE-VISIBILITY @ MATCH nullable
       none OF PDF:E-STREAM-FORM throw ENDOF some OF id PDF-VISIBILITY:VISIBLE? ENDOF ;MATCH ;
 private
-: TILE ( str n n n n PDF-GRAPHICS:matrix ^page -- )
-   {: bytes:str x:n y:n w:n h:n m:PDF-GRAPHICS:matrix p:^ :} p PAGE-RASTER @ {: s:^ :}
+: TILE ( str n n n n PDF-GRAPHICS:matrix r ^page -- )
+   {: bytes:str x:n y:n w:n h:n m:PDF-GRAPHICS:matrix alpha:r p:^ :} p PAGE-RASTER @ {: s:^ :}
    s m x s>f y s>f PDF-GRAPHICS:MOVE MATRIX
    p PAGE-VISIBILITY @ MATCH nullable none OF ENDOF some OF drop
       s RASTER:PATH s 0.0 0.0 w s>f h s>f RASTER:RECT ENDOF ;MATCH
-   p false 0 false [: s bytes w h w 4 * RASTER:BLIT ;] TRACK ;
+   p false 0 false [: s bytes w h w 4 * alpha RASTER:BLIT-ALPHA ;] TRACK ;
 public
 : IMAGE ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^page -- )
    {: image:PDF-TEXT:image ctm:PDF-GRAPHICS:matrix style:^ p:^ :}
@@ -211,7 +217,7 @@ public
    p PAGE-MATRIX @ ctm PDF-GRAPHICS:PRODUCT
    1.0 w s>f f/ 0.0 0.0 -1.0 h s>f f/ 0.0 1.0 PDF--GRAPHICS-MATRIX:MAKE PDF-GRAPHICS:PRODUCT {: m:PDF-GRAPHICS:matrix :}
    p PAGE-RASTER @ {: s:^ :}
-   p PAGE-INDEX @ image style PDF--GRAPHICS-STYLE:FILL [: m p TILE ;] PDF-IMAGE:TILES ;
+   p PAGE-INDEX @ image style PDF--GRAPHICS-STYLE:FILL [: m style PDF--GRAPHICS-STYLE:FILL-ALPHA @ p TILE ;] PDF-IMAGE:TILES ;
 \ Convenience for render-only callers; a text reader may compose the same
 \ SHOW and PAINT visitors with its own glyph evidence in one interpretation.
 : RENDER ( ^PDF:index ^PDF:page ^PDF-FONT:fonts ^page -- ^RASTER:surface )

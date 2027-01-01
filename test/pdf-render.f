@@ -87,12 +87,39 @@ TYPED-VARIABLE CONFIG PROP:config
    s" 7 w 20 30 m 60 30 l S 1 w 70 30 m 110 30 l S 7 w 120 30 m 160 30 l S" s" " a EXT-DOC a RENDER {: wanted:^ :}
    escaped RASTER:PIXELS 2drop drop wanted RASTER:PIXELS 2drop drop T$=
    [: s" /A#42 gs 20 30 m 60 30 l S /A#2342 gs 70 30 m 110 30 l S"
-      s" /ExtGState << /A#2342 << /ca 0.5 >> /A#42 << /LW 1 >> >>" a EXT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
-   s" /ExtGState << /S << /ca 0.5 >> >>" a BAD-EXT s" /ExtGState << /S << /BM /Multiply >> >>" a BAD-EXT
+      s" /ExtGState << /A#2342 << /BM /Multiply >> /A#42 << /LW 1 >> >>" a EXT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   s" /ExtGState << /S << /BM /Multiply >> >>" a BAD-EXT
    s" /ExtGState << /S << /SMask 8 0 R >> >>" a BAD-EXT s" /ExtGState << /S << /D [[2 3] 0] >> >>" a BAD-EXT
    s" /ExtGState << /S << /OP true >> >>" a BAD-EXT
    s" /ExtGState << /S << /TR /Default >> >>" a BAD-EXT
    [: s" BT /S gs /F1 20 Tf 20 100 Td (A) Tj ET" s" /ExtGState << /S << /TK true >> >>" a EXT-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
+: RGB-NEAR ( n n n n n n -- bool )
+   {: r:n g:n b:n rr:n gg:n bb:n :} r rr - abs 1 <= g gg - abs 1 <= and b bb - abs 1 <= and ;
+: MIN-SHADE ( ^RASTER:surface -- n )
+   RASTER:PIXELS {: raw:str w:n h:n stride:n :}
+   255 h 0 ?do w 0 ?do raw STR:DATA j stride * + i 4 * + c@ min loop loop ;
+: OPACITY-IMAGE ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" /S gs q 200 0 0 200 0 0 cm /Im Do Q"
+   S\" \xff\x00\x00" s" /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 9 0 R" false
+   S\" \x80" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8" false
+   s" /XObject << /Im 8 0 R >> /ExtGState << /S << /ca 0.5 >> >>"
+   a PDF-FIXTURE:IMAGE-RESOURCE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: page:^ :}
+   page 100 100 PIX 255 191 191 RGB-NEAR TTRUE ;
+: OPACITY-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" q /S gs 1 0 0 rg 10 20 80 70 re f 0 0 1 rg 50 20 80 70 re f 0 G 6 w 150 20 m 150 90 l S Q 0 1 0 rg 170 20 20 70 re f"
+   s" /ExtGState << /S << /ca 0.5 /CA 0.25 >> >>" a EXT-DOC a RENDER {: page:^ :}
+   page 30 145 PIX 255 127 127 RGB-NEAR TTRUE
+   page 65 145 PIX 127 63 191 RGB-NEAR TTRUE
+   page 150 145 PIX 191 191 191 RGB-NEAR TTRUE
+   page 180 145 PIX 0 255 0 RGB= TTRUE
+   s" /S gs BT /F1 80 Tf 20 30 Td (I) Tj ET" s" /ExtGState << /S << /ca 0.5 /TK false >> >>" a EXT-DOC a RENDER MIN-SHADE 127 - abs 1 <= TTRUE
+   s" /S gs BT /F1 80 Tf 20 30 Td (I) Tj 1 0 0 1 20 30 Tm (I) Tj ET" s" /ExtGState << /S << /ca 0.5 /TK false >> >>" a EXT-DOC a RENDER MIN-SHADE 63 - abs 1 <= TTRUE
+   [: s" /S gs BT /F1 80 Tf 20 30 Td (I) Tj ET" s" /ExtGState << /S << /ca 0.5 >> >>" a EXT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /S gs 20 20 40 40 re B" s" /ExtGState << /S << /ca 0.5 /CA 0.5 >> >>" a EXT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /S gs BT /F1 80 Tf 2 Tr 20 30 Td (I) Tj ET" s" /ExtGState << /S << /ca 0.5 /TK false >> >>" a EXT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   a OPACITY-IMAGE ;
 : FONT$ ( -- str )
    s" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" dup FS:FILE? if exit then
    drop s" /usr/share/fonts/TTF/DejaVuSans.ttf" ;
@@ -129,6 +156,12 @@ TYPED-VARIABLE CONFIG PROP:config
       [: render PDF-RENDER:PAINT ;] [: render PDF-RENDER:IMAGE ;] ['] PDF-RENDER:CHECK PDF-TEXT:PAGE-VISIT-PAINTED
       expected VEC:COUNT 0 ?do render i 1+ PDF-RENDER:VISIBLE? if 1 else 0 then expected i VEC:AT @ T= loop ;]
    [: fonts PDF-FONT:CLOSE ;] finally ;
+: OPACITY-VISIBLE ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" BT /F1 40 Tf 20 30 Td (A) Tj ET q /S gs 1 g 0 0 80 100 re f Q /Z gs BT /F1 40 Tf 110 30 Td (B) Tj ET"
+   s" /ExtGState << /S << /ca 0.5 >> /Z << /ca 0 /TK false >> >>" a EXT-DOC {: ix:^ :}
+   a ARENA:ALLOCATOR 2 [type] n VEC:NEW-N {: expected:^ :} 1 expected 0 VEC:AT !
+   ix [: ix swap a expected VISIBILITY-PAGE ;] PDF:PAGES-EACH 1 = TTRUE ;
 : VISIBILITY-CASE ( str str str str n n ^ARENA:arena -- )
    {: body:str font:str image:str dict:str one:n two:n a:^ :}
    body font S\" \x00\x00\x00\x24" 2 image dict a PDF-FIXTURE:CID-GEOMETRY-PAINT VEC:BYTES a PDF:INDEX {: ix:^ :}
@@ -665,7 +698,7 @@ EXPORT FONT:FONT>N
    {: a:^ :} s" 0 G 3 w 12 15 m 190 180 l S" a DOC {: ix:^ :}
    ix [: ix swap a DIAGONAL-PAGE ix [: ix swap a EXTREME-PAGE ;] PDF:PAGES-EACH 1 T= ;] PDF:PAGES-EACH 1 T= ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a DIAGONAL-CASE a STRICT-CASES a IMAGE-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a STANDARD-CASES then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a IMAGE-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a STANDARD-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE

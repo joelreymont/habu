@@ -91,10 +91,12 @@ STRUCTURE style DERIVE addr
    FIELD flatness r
    FIELD stroke colour
    FIELD fill colour
+   FIELD stroke-alpha r
+   FIELD fill-alpha r
 ;STRUCTURE
 : DEFAULT ( -- style )
    1.0 0 0 10.0 1.0 1 0.0 0.0 0.0 0.0 PDF--GRAPHICS-COLOUR:MAKE
-   1 0.0 0.0 0.0 0.0 PDF--GRAPHICS-COLOUR:MAKE PDF--GRAPHICS-STYLE:MAKE ;
+   1 0.0 0.0 0.0 0.0 PDF--GRAPHICS-COLOUR:MAKE 1.0 1.0 PDF--GRAPHICS-STYLE:MAKE ;
 \ The endpoint of a move/line, or two controls and endpoint of a cubic.
 \ A close has no coordinate payload: it joins to the remembered subpath.
 ENUM segment move line cubic close ;ENUM
