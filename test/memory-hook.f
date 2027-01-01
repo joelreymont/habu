@@ -30,15 +30,15 @@ variable CALLS
 \ primitives call.
 : MAP-ANON-CALLER ( -- ^u8 n ) ARM  4096 map-anon  DISARM ;
 
-\ Each fails, so calls nothing. A heap that gets 0 from calloc or realloc
-\ throws E-MEM-MAP.
+\ Each fails, so calls nothing. The heap rejects a block too large with
+\ E-MEM-MAP.
 $4000000000000000 constant HUGE
 : MAP-ANON-0-CALLER ( -- ^u8 n ) ARM  0 map-anon  DISARM ;
 : MUNMAP-1-CALLER ( -- n ) ARM  1 >PTR 4096 munmap  DISARM ;
 : MREMAP-0-CALLER ( ^u8 -- ^u8 n ) ARM  4096 0 mremap  DISARM ;
-: CALLOC-HUGE-CALLER ( -- n )
+: TAKE-HUGE-CALLER ( -- n )
    ARM  [: HEAP:ALLOCATOR HUGE ALLOC:BYTES drop drop ;] catch  DISARM ;
-: REALLOC-HUGE-CALLER ( ^u8 -- n ) {: g:^ :}
+: RESIZE-HUGE-CALLER ( ^u8 -- n ) {: g:^ :}
    ARM  [: HEAP:ALLOCATOR g 40 HUGE ALLOC:RESIZE drop drop ;] catch  DISARM ;
 
 : NONE ( str -- ) T-LABEL  CALLS @ 0 T= ;
@@ -51,9 +51,9 @@ $4000000000000000 constant HUGE
    4096 map-anon 0 T= {: a:^ :}
    a MREMAP-0-CALLER -1 T= drop  s" mremap to 0 bytes" NONE
    a 4096 munmap 0 T=
-   CALLOC-HUGE-CALLER E-MEM-MAP T=  s" calloc answering 0" NONE
+   TAKE-HUGE-CALLER E-MEM-MAP T=  s" a rejected heap block" NONE
    HEAP:ALLOCATOR 40 ALLOC:BYTES 40 T= {: g:^ :}
-   g REALLOC-HUGE-CALLER E-MEM-MAP T=  s" realloc answering 0" NONE
+   g RESIZE-HUGE-CALLER E-MEM-MAP T=  s" a rejected heap resize" NONE
    g HEAP:ALLOCATOR swap ALLOC:FREE ;
 
 : RUN ( -- )

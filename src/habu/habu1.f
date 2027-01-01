@@ -4045,18 +4045,41 @@ package ENGINE-EMIT
    13 A 0 LDRB,  13 B 0 STRB,  A A 1 ADDI,  B B 1 ADDI,  C C 1 SUBI,  tail B,
    done LBL, ;
 
+\ x9's byte over the 64 bytes at x10.
+: FILL-64, ( -- )  A A B 0 STP,  A A B 16 STP,  A A B 32 STP,  A A B 48 STP, ;
+
+\ Zeroes x10's x11 bytes, 256 or more, up to the last 64-byte boundary among
+\ them, by the CPU's own 64-byte cache block, and leaves the rest, under 64, in
+\ x10 and x11. A CPU of another block size, or that forbids it, branches to none
+\ with both as given. The first 64 bytes are stored, then the blocks from the
+\ first boundary past x10.
+: ZERO-BLOCKS, ( label -- )
+   {: none:label :}
+   LBL {: next:label :}
+   $D53B00EC EMITW                        \ mrs x12, DCZID_EL0
+   12 12 31 ANDI,  12 4 CMPI,  C-NE none BCOND,
+   FILL-64,
+   12 B 64 ADDI,  12 12 -64 ANDI,         \ the first boundary past x10
+   C C B ADD,  C C 12 SUB,  B 12 0 ADDI,
+   12 C 6 LSRI,  C C 63 ANDI,
+   next LBL,
+   $D50B742A EMITW                        \ dc zva, x10
+   B B 64 ADDI,  12 12 1 SUBI,  12 next CBNZ, ;
+
 \ fill-bytes ( u8 SPAN:span<u8> -- ) value, base, reach. Bytes up to a cell
-\ boundary, 64 bytes a step as pairs of cells, cells, then the bytes left.
+\ boundary, a long zero fill by cache blocks, 64 bytes a step as pairs of
+\ cells, cells, then the bytes left.
 : BFILLBYTES ( -- )
-   LBL LBL LBL LBL LBL {: head:label wide:label cells:label tail:label done:label :}
+   LBL LBL LBL LBL LBL {: head:label whole:label cells:label tail:label done:label :}
+   LBL LBL {: wide:label next:label :}
    C G-POP  B G-POP  A G-POP              \ x11 = reach, x10 = base, x9 = value
    C 0 CMPI,  C-LE done BCOND,
    A A $FF ANDI,  12 $0101010101010101 LIT64,  A A 12 MUL,
-   head LBL,  12 B 7 ANDI,  12 wide CBZ,
+   head LBL,  12 B 7 ANDI,  12 whole CBZ,
    A B 0 STRB,  B B 1 ADDI,  C C 1 SUBI,  C head CBNZ,  done B,
-   wide LBL,  C 64 CMPI,  C-CC cells BCOND,
-   A A B 0 STP,  A A B 16 STP,  A A B 32 STP,  A A B 48 STP,
-   B B 64 ADDI,  C C 64 SUBI,  wide B,
+   whole LBL,  A wide CBNZ,  C 256 CMPI,  C-CC wide BCOND,  wide ZERO-BLOCKS,
+   wide LBL,  12 C 6 LSRI,  12 cells CBZ,  C C 63 ANDI,
+   next LBL,  FILL-64,  B B 64 ADDI,  12 12 1 SUBI,  12 next CBNZ,
    cells LBL,  C 8 CMPI,  C-CC tail BCOND,
    A B 0 STR,  B B 8 ADDI,  C C 8 SUBI,  cells B,
    tail LBL,  C done CBZ,

@@ -167,8 +167,10 @@ variable DTB-N
    $FFFFFFFF $D5033BBF K-NONE s" dmb ish" ROW,
    $FFFFFFE0 $D50B7520 K-SYS s" ic ivau" ROW,
    $FFFFFFE0 $D50B7B20 K-SYS s" dc cvau" ROW,
+   $FFFFFFE0 $D50B7420 K-SYS s" dc zva" ROW,
    $FFFFFFE0 $D53BD040 K-MRS s" tpidr_el0" ROW,
    $FFFFFFE0 $D53B0020 K-MRS s" ctr_el0" ROW,
+   $FFFFFFE0 $D53B00E0 K-MRS s" dczid_el0" ROW,
 
    $FFE0FC00 $1E602800 K-DDD s" fadd" ROW,
    $FFE0FC00 $1E603800 K-DDD s" fsub" ROW,

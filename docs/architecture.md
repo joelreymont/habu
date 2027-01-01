@@ -84,10 +84,15 @@ the MMU enforces its bounds and compiled code carries no bounds check.
 
 ### Heap
 
-On Linux the heap is glibc's malloc on every thread; src/os/linux/elf.f
-`HEAP-TRIM-BYTES` says what its arenas give back and what they keep.
-Raising the mmap threshold as well makes idle memory depend on the order of
-frees again.
+Each region takes its blocks from a block heap of its own
+(src/core/block-heap.f), and a task's goes back to the system when the task
+ends, but for the 1 MiB regions that hold a block the task left another: they
+stay mapped until that block is freed, and on Linux their free pages go back at
+the end too. The library's `HEAP` is that heap on every target but macOS, where
+it is libc's malloc. On Linux glibc's malloc serves only the C libraries a
+program loads; src/os/linux/elf.f `HEAP-TRIM-BYTES` says what its arenas give
+back and what they keep. Raising the mmap threshold as well makes idle memory
+depend on the order of frees again.
 
 ## Packages and privacy
 

@@ -7,9 +7,12 @@
 \ compute run 0's value. `harness` is a benchmark of its own, a million
 \ iterations of a store, not the clock's cost: subtracting it erases the shorter
 \ kernels.
-\ `heap` times a 64-byte BLOCK-HEAP pair split off a region's free remainder,
-\ the path a fresh heap takes, and `heap-fit` one landing in an exact-fit hole
-\ between used blocks; the bar heap <= libc is judged on `heap`. The task
+\ `heap` times a 64-byte BLOCK-HEAP pair beside blocks that fill the holes and
+\ `heap-fit` one beside an exact-fit hole; in both, each take after the first
+\ answers the block its region holds back, with no work on the lists;
+\ `heap-batch` times batches of such blocks, each taken whole and then freed,
+\ whose takes and frees work the lists. On macOS, where HEAP is libc's,
+\ `libc` times its pair and the bar heap <= libc is judged on `heap`. The task
 \ benchmarks time `heap`'s path on each task's own heap. `heap-claim` times a
 \ new task's first take, which claims a heap record, while HELD-TASKS parked
 \ tasks each hold one; the two clock reads around it add one read's cost.
@@ -46,7 +49,7 @@ $20 constant SP
 64 constant MSG-CAP
 
 \ Repeat counts, one per benchmark: on spark a run takes 35 us to 1.1 ms
-\ for the code benchmarks and 9 to 130 ms for the heap ones, and on neubau 30
+\ for the code benchmarks and 1 to 6 ms for the heap ones, and on neubau 30
 \ to 55 ms for the SB ones, long enough to swamp the clock read, short enough
 \ that fifteen rounds cost a few seconds of CPU.
 8 constant ARITH-REPS
@@ -59,7 +62,7 @@ $20 constant SP
 200000 constant HEAP-REPS           \ heap-fit's too, and each task's
 100000 constant HEAP-1K-REPS
 500000 constant LIBC-REPS
-128 constant BATCHES                \ heap-across's, of BATCH blocks each
+128 constant BATCHES                \ heap-across's and heap-batch's, of BATCH blocks each
 1000000 constant SB-REPS
 1000 constant SB-TASK-REPS
 1000 constant HEAP-CLAIM-REPS
@@ -98,11 +101,12 @@ variable DEC-K
 13 constant HEAP-CLAIM-BENCH
 14 constant SB-BENCH
 15 constant SB-TASK-BENCH
-16 constant LIBC-BENCH
-\ HEAP is libc's calloc and free on Linux and macOS only, elsewhere BLOCK-HEAP
-\ itself, so there the last benchmark, libc, is left out.
-HB-TARGET-LINUX? HB-TARGET-MACOS? or [if] LIBC-BENCH 1 + constant BENCH-N [then]
-HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if] LIBC-BENCH constant BENCH-N [then]
+16 constant HEAP-BATCH-BENCH
+17 constant LIBC-BENCH
+\ HEAP is libc's calloc and free on macOS only, elsewhere BLOCK-HEAP itself, so
+\ there the last benchmark, libc, is left out.
+HB-TARGET-MACOS? [if] LIBC-BENCH 1 + constant BENCH-N [then]
+HB-TARGET-MACOS? 0= [if] LIBC-BENCH constant BENCH-N [then]
 create RUN-NS BENCH-N RUNS * cells allot
 create SORTED RUNS cells allot      \ one benchmark's samples, ascending: its median
 create RESULTS BENCH-N cells allot  \ each benchmark's SINK after run 0
@@ -168,6 +172,7 @@ TASK:SEMAPHORE LET-GO               \ holders told to free it and end
    bench HEAP-TASKS-BENCH = if s" heap-tasks" exit then
    bench HEAP-ACROSS-BENCH = if s" heap-across" exit then
    bench HEAP-CLAIM-BENCH = if s" heap-claim" exit then
+   bench HEAP-BATCH-BENCH = if s" heap-batch" exit then
    bench SB-BENCH = if s" sb" exit then
    bench SB-TASK-BENCH = if s" sb-task" exit then
    bench LIBC-BENCH = if s" libc" exit then
@@ -183,6 +188,7 @@ TASK:SEMAPHORE LET-GO               \ holders told to free it and end
    bench HEAP-TASKS-BENCH = if HEAP-REPS TASKS-N * exit then
    bench HEAP-ACROSS-BENCH = if ACROSS-REPS exit then
    bench HEAP-CLAIM-BENCH = if HEAP-CLAIM-REPS exit then
+   bench HEAP-BATCH-BENCH = if ACROSS-REPS exit then
    bench SB-BENCH = if SB-REPS exit then
    bench SB-TASK-BENCH = if SB-TASK-REPS exit then
    bench LIBC-BENCH = if LIBC-REPS exit then
@@ -359,6 +365,10 @@ TASK:SEMAPHORE LET-GO               \ holders told to free it and end
    BATCH 0 ?do
       b i BATCH-AT @ dup c@ rot + swap BLOCK-HEAP:FREE
    loop ;
+
+\ One batch at a time on one thread, beside the blocks the caller holds.
+: B-HEAP-BATCH ( -- )
+   0 BATCHES 0 ?do i TAKE-BATCH i FREE-BATCH loop SINK ! ;
 
 \ heap-across's taker fills one bank of HANDED while its freer empties the
 \ other; the semaphores hand each over whole.
@@ -558,6 +568,12 @@ TASK:SEMAPHORE LET-GO               \ holders told to free it and end
    HEAP-FIT-BENCH run SAMPLE !
    CLOSE-HOLE UNPLUG
    HEAP-FIT-BENCH run KEEP ;
+: TIME-HEAP-BATCH ( n -- ) {: run :}
+   PLUG
+   TIME:THREAD-CPU-NS B-HEAP-BATCH TIME:THREAD-CPU-NS swap -
+   HEAP-BATCH-BENCH run SAMPLE !
+   UNPLUG
+   HEAP-BATCH-BENCH run KEEP ;
 : TIME-HEAP-1K ( n -- ) {: run :}
    TIME:THREAD-CPU-NS B-HEAP-1K TIME:THREAD-CPU-NS swap -
    HEAP-1K-BENCH run SAMPLE !
@@ -600,10 +616,9 @@ TASK:SEMAPHORE LET-GO               \ holders told to free it and end
    SB-TASK-BENCH run SAMPLE !
    SB-TASK-BENCH run KEEP ;
 
-\ glibc's malloc locks once the process has made a thread, so this benchmark's
-\ runs come back to back before the first round: they time the process
-\ before any thread.
-HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
+\ This benchmark's runs come back to back before the first round, so they time
+\ libc's malloc in a process that has made no thread.
+HB-TARGET-MACOS? [if]
 : LIBC-PAIRS ( n -- n ) {: reps :}
    0 reps 0 ?do
       HEAP:ALLOCATOR SMALL-BYTES ALLOC:BYTES drop
@@ -616,7 +631,7 @@ HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
    TIME:THREAD-CPU-NS B-LIBC TIME:THREAD-CPU-NS swap - LIBC-BENCH run SAMPLE !
    LIBC-BENCH run KEEP ;
 [then]
-HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if]
+HB-TARGET-MACOS? 0= [if]
 : TIME-LIBC ( n -- ) drop ;
 [then]
 
@@ -637,6 +652,7 @@ HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if]
    run TIME-LINES
    run TIME-HEAP
    run TIME-HEAP-FIT
+   run TIME-HEAP-BATCH
    run TIME-HEAP-1K
    run TIME-HEAP-TASK
    run TIME-HEAP-TASKS

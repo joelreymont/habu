@@ -11,8 +11,8 @@
 \ Free blocks are listed by class, 16 to each power of two. A request, rounded
 \ up to 16 bytes, takes the first block on the lowest list whose every block
 \ holds it, and gives back what it does not use when that is at least
-\ MIN-BLOCK. A region is REGION-BYTES; a request over LARGE is a mapping of its
-\ own, in no heap.
+\ MIN-BLOCK. A region is REGION-BYTES; a request over LARGE, and a block
+\ RESIZE grows to GROWN or more, is a mapping of its own, in no heap.
 \
 \ Each DATA region, main's and each task's, takes from a heap of its own: a
 \ record of lists, which the region's own cell names from its first take.
@@ -26,6 +26,12 @@
 \ the record with its lists, for the next claimer. A block's size cell
 \ carries its heap's index above INDEX-SHIFT, every block of a region the
 \ index of the heap that mapped it.
+\
+\ A region holds back the block of its heap it freed last, so a take of its
+\ size answers it with no work on the lists: to the heap and the machine below
+\ it is a block not freed yet, freed by the region's next free, by a take the
+\ lists cannot serve, by a growth in place or at the region's end, and never
+\ held back where it alone would keep a region beside the kept one.
 \
 \ Only a heap's holder touches its lists. A record's CLAIM is UNHELD or HELD,
 \ and its REMOTE is the head of a stack of blocks other regions freed, linked
@@ -60,6 +66,7 @@ package BLOCK-HEAP
 private
 EXPORT BOOT:data-base
 EXPORT BOOT:MAIN-REGION
+EXPORT BOOT:block-note
 
 \ prev: the block before, none for the first; size: payload bytes, FREE-BIT
 \ and the heap's index or'ed in; next-free, prev-free: links in the payload.
@@ -96,6 +103,12 @@ REGION-BITS 7 - constant FL-COUNT   \ classes up to a region's one block
 \ The most a heap block takes, the least size of a region's top class: a
 \ larger one's class rounded up is past FL-COUNT's levels.
 REGION-BYTES  REGION-BYTES SL-BITS 1+ rshift  - constant LARGE
+
+\ A region's block grown to this or more moves to a mapping of its own, which
+\ Linux grows without a copy. Elsewhere only one no region holds moves there:
+\ test/wasm/heap-test.f's mean is 1.37 with Linux's bound, 1.26 with this one.
+HB-TARGET-LINUX? [if] 128 1024 * constant GROWN [then]
+HB-TARGET-LINUX? 0= [if] LARGE 1+ constant GROWN [then]
 
 \ A heap block's size cell holds its heap's index from INDEX-SHIFT up, above
 \ every size a region holds; a mapped block's holds its size alone.
@@ -254,11 +267,20 @@ CAST: >TABLE ( ^u8 -- ^nullable<header> )
    h  up SL-COUNT *  h up SL-MAPS @ trailing-zeros +  HEADS @ ;
 
 
+\ Gives a span's pages back; they read zero where touched again.
+HB-TARGET-LINUX? [if]
+EXPORT HEAP:madvise
+4 constant MADV-DONTNEED   \ include/uapi/asm-generic/mman-common.h
+
+: DROP-PAGES ( ^u8 n -- ) MADV-DONTNEED madvise drop ;
+[then]
+HB-TARGET-LINUX? 0= [if] : DROP-PAGES ( ^u8 n -- ) 2drop ; [then]
+
+\ munmap fails where it would split a mapping of a process at its mapping
+\ limit: the span stays mapped, on Linux with its pages given back.
 : UNMAP ( ^u8 n -- )
-   munmap 0< if
-      s" block heap: unmapping this process's own mapping failed"
-      EXIT-STATUS:SYSTEM die
-   then ;
+   {: p:^ bytes:n :}
+   p bytes munmap 0< if p bytes DROP-PAGES then ;
 
 
 \ A region of a heap, as one used block before its end header.
@@ -548,14 +570,88 @@ CAST: >TABLE ( ^u8 -- ^nullable<header> )
       h LET-GO
    again ;
 
-\ The first block holding a size, REMOTE drained into the lists when they
-\ have none; none when neither has one.
+HB-TARGET-LINUX? [if]
+EXPORT BOOT:page-bytes
+
+\ Gives back the whole pages inside a free block, past its links.
+: DROP-INSIDE ( ^block -- )
+   {: b:^ :}
+   page-bytes 1- {: mask:n :}
+   b BLOCK> MIN-BLOCK + {: from:^ :}
+   from NULL-PTR - negate mask and {: skip:n :}
+   b NEXT BLOCK> from -  skip -  mask invert and {: whole:n :}
+   whole 0 > if from skip + whole DROP-PAGES then ;
+
+\ The kept region is left to LET-GO, which unmaps it.
+: DROP-LIST ( ^heap n -- )
+   {: h:^ idx:n :}
+   h idx HEADS @ begin MATCH nullable
+      none OF exit ENDOF
+      some OF {: b:^ :}
+         b NULLABLE:SOME h HEAP-KEPT @ <> if b DROP-INSIDE then
+         b BLOCK-NEXT-FREE @
+      ENDOF
+   ;MATCH again ;
+
+: DROP-FREE ( ^heap -- )
+   {: h:^ :}
+   FL-COUNT SL-COUNT *  page-bytes CLASS nip ?do h i DROP-LIST loop ;
+[then]
+HB-TARGET-LINUX? 0= [if] : DROP-FREE ( ^heap -- ) drop ; [then]
+
+\ The cell of the region at a base that holds the block it freed last.
+: LAST-CELL ( ^u8 -- ^nullable<block> ) BLOCK-HEAP-ABI:LAST-OFF + >LINKS ;
+
+: LAST ( -- ^nullable<block> ) data-base BYTE-VIEW LAST-CELL ;
+
+\ Frees the block a region's cell holds back, if any.
+: FREE-LAST ( ^heap ^nullable<block> -- )
+   {: h:^ cell:^ :}
+   cell @  NULLABLE:NONE cell !
+   MATCH nullable
+      none OF ENDOF
+      some OF h swap PUT ENDOF
+   ;MATCH ;
+
+\ Whether a used block is the only one of its region.
+: ALONE? ( ^block -- bool )
+   {: b:^ :}
+   b BLOCK-PREV @ MATCH nullable
+      none OF ENDOF
+      some OF {: prev:^ :}
+         prev FREE? 0= if false exit then
+         prev BLOCK-PREV @ NULLABLE:NONE <> if false exit then
+      ENDOF
+   ;MATCH
+   b NEXT dup FREE? if NEXT then END? ;
+
+\ Holds back a block of the region's heap, freeing the one held before; freed
+\ too when it alone would keep a second region beside the one the lists keep.
+: HOLD-BACK ( ^heap ^block -- )
+   {: h:^ b:^ :}
+   LAST {: cell:^ :}
+   cell @  b NULLABLE:SOME cell !
+   MATCH nullable
+      none OF ENDOF
+      some OF h swap PUT ENDOF
+   ;MATCH
+   h HEAP-KEPT @ MATCH nullable
+      none OF ENDOF
+      some OF drop  b ALONE? if h cell FREE-LAST then ENDOF
+   ;MATCH ;
+
+\ Whether a used block holds a size with no remainder a cut would list.
+: SUITS? ( ^block n -- bool ) swap SIZE-OF swap -  GRAIN invert and  0= ;
+
+\ The first block holding a size; when the lists have none, the one held back
+\ and REMOTE's go onto them. None when that is not enough.
 : SEARCH ( ^heap n -- nullable<block> )
    {: h:^ len:n :}
    h len FIND dup MATCH nullable
       none OF ENDOF
       some OF drop exit ENDOF
    ;MATCH drop
+   h LAST FREE-LAST
    h DRAIN
    h len FIND ;
 
@@ -571,30 +667,56 @@ CAST: >TABLE ( ^u8 -- ^nullable<header> )
       then
    then ;
 
-public
+\ A mapped block's bytes past its size read zero, so what it gains is never
+\ stored: zeroes those from new to old that its mapping holds.
+: CLEAR-CUT ( ^u8 n n -- )
+   {: p:^ old:n new:n :}
+   p OWNER MAPPED-SIZE old min {: end:n :}
+   end new > if p new + end new - >span ARENA-ZERO then ;
 
-\ A block of n bytes, zeroed: a block from the lists is cleared, one from a
-\ fresh mapping reads zero already.
-: TAKE ( n -- ^u8 )
-   {: len:n :}
-   len CHECK
-   len ROUND {: want:n :}
+\ The block the region holds back when it suits a size, held back no more.
+: TAKE-LAST ( n -- nullable<block> )
+   {: want:n :}
+   LAST {: cell:^ :}
+   cell @ dup MATCH nullable
+      none OF ENDOF
+      some OF want SUITS? if NULLABLE:NONE cell ! else drop NULLABLE:NONE then ENDOF
+   ;MATCH ;
+
+\ A used block's payload, its first n bytes zeroed.
+: CLEARED ( ^block n -- ^u8 ) {: b:^ n:n :}
+   b PAYLOAD  dup n >span ARENA-ZERO ;
+
+\ A block of len bytes, want rounded, that read zero: one that held others is
+\ cleared, one from a fresh mapping reads zero already.
+: GET ( n n -- ^u8 )
+   {: len:n want:n :}
    want LARGE > if want MAP-BLOCK exit then
+   want TAKE-LAST MATCH nullable
+      none OF ENDOF
+      some OF len CLEARED exit ENDOF
+   ;MATCH
    OWN {: h:^ :}
    h want SEARCH MATCH nullable
       none OF ENDOF
-      some OF {: found:^ :}
-         h found REMOVE
-         found SIZE-OF found SIZE!
-         h found want TRIM
-         found PAYLOAD {: p:^ :}
-         p len >span ARENA-ZERO
-         p exit
+      some OF {: b:^ :}
+         h b REMOVE  b SIZE-OF b SIZE!  h b want TRIM
+         b len CLEARED exit
       ENDOF
    ;MATCH
    h MAP-REGION {: b:^ :}
    h b want TRIM
    b PAYLOAD ;
+
+public
+
+\ A block of n bytes, zeroed. The note is not the last call, which would be a
+\ jump, so TAKE's frame names it to the memory profiler.
+: TAKE ( n -- ^u8 )
+   {: len:n :}
+   len CHECK
+   len len ROUND GET {: p:^ :}
+   p len block-note  p ;
 
 
 \ Whether p's block, of old bytes, holds new where it lies, the added bytes
@@ -606,42 +728,105 @@ public
    new ROUND {: want:n :}
    b MAPPED? if
       want MAPPING  b MAPPED-SIZE HEAD +  <> if false exit then
+      p old new CLEAR-CUT
    else
       OWN@ MATCH nullable
          none OF ENDOF
          some OF {: h:^ :}
-            h b MINE? if h b want ABSORB  h b want TRIM then
+            h b MINE? if
+               want b SIZE-OF > if h LAST FREE-LAST then
+               h b want ABSORB  h b want TRIM
+            then
          ENDOF
       ;MATCH
       want b SIZE-OF > if false exit then
+      new old > if p old + new old - >span ARENA-ZERO then
    then
-   new old > if p old + new old - >span ARENA-ZERO then
+   p new block-note
    true ;
 
 
-\ A mapped block is unmapped; a block of the running region's heap is put;
-\ another heap's is pushed on that heap's REMOTE, which is then settled.
+\ A mapped block is unmapped; a block of the running region's heap is held
+\ back; another heap's is pushed on that heap's REMOTE, which is then settled.
 : FREE ( ^u8 -- )
-   OWNER {: b:^ :}
+   {: p:^ :}
+   p 0 block-note
+   p OWNER {: b:^ :}
    b MAPPED? if b BLOCK>  b MAPPED-SIZE HEAD +  UNMAP exit then
    OWN@ MATCH nullable
       none OF ENDOF
-      some OF dup b MINE? if b PUT exit then drop ENDOF
+      some OF dup b MINE? if b HOLD-BACK exit then drop ENDOF
    ;MATCH
    b HEAP-OF dup b PUSH  SETTLE ;
 
 
-\ Lets go of the heap of the region at the base, if it has one, settles it
-\ and pushes it on the free stack for the next claimer.
+\ Lets go of the heap of the region at the base, if it has one, the block it
+\ held back freed, settles it and pushes it on the free stack for the next
+\ claimer. A region another's block keeps mapped gives its free pages back.
 : RELEASE ( ^u8 -- )
-   BAND {: cell:^ :}
+   {: base:^ :}
+   base BAND {: cell:^ :}
    cell @ MATCH nullable
       none OF ENDOF
       some OF
          NULLABLE:NONE cell !
+         dup base LAST-CELL FREE-LAST
+         dup DRAIN  dup DROP-FREE
          dup LET-GO  dup SETTLE  HEAP-INDEX @ FREE-PUSH
       ENDOF
    ;MATCH ;
 
-seal-package
+private
+
+\ A mapped block's mapping resized to hold want bytes, moved where it cannot
+\ grow; a failed mremap leaves it. Its note goes before its address can be
+\ another thread's.
+: REMAP ( ^u8 n n -- ^u8 )
+   {: p:^ old:n want:n :}
+   p OWNER {: b:^ :}
+   want MAPPING {: bytes:n :}
+   p 0 block-note
+   b BLOCK>  b MAPPED-SIZE HEAD +  bytes mremap 0< if
+      drop p old block-note
+      bytes s" a heap block" REJECTION:MAP-PASS
+   then >BLOCK {: at:^ :}
+   bytes HEAD -  MAPPED-BIT or  at BLOCK-SIZE !
+   at PAYLOAD ;
+
+\ The block at at, given p's first n bytes; p is freed.
+: MOVED ( ^u8 ^u8 n -- ^u8 )
+   {: p:^ at:^ n:n :}
+   p at n BYTE-COPY  p FREE  at ;
+
+\ A mapped block resized past its pages or to fewer.
+: RESIZE-MAPPED ( ^u8 n n -- ^u8 )
+   {: p:^ old:n new:n :}
+   new GROWN < if p  new TAKE  old new min  MOVED exit then
+   p old new ROUND REMAP {: at:^ :}
+   at old new CLEAR-CUT  at ;
+
+\ A region's block grown to GROWN or more, or resized where it does not hold.
+: RESIZE-HEAPED ( ^u8 n n -- ^u8 )
+   {: p:^ old:n new:n :}
+   new GROWN >=  new old > and if
+      p  new ROUND MAP-BLOCK  old  MOVED exit
+   then
+   p old new REFIT if p exit then
+   p  new TAKE  old new min  MOVED ;
+
+: RESIZE-BLOCK ( ^u8 n n -- ^u8 )
+   {: p:^ old:n new:n :}
+   p OWNER MAPPED? 0= if p old new RESIZE-HEAPED exit then
+   p old new REFIT if p exit then
+   p old new RESIZE-MAPPED ;
+
+\ p's block, of old bytes, resized to new, where it lies or moved, the added
+\ bytes zeroed; a rejected one is left as it was. Noted here, over the note of
+\ the word that did it, so the memory profiler finds RESIZE's caller next to
+\ the block.
+: RESIZE ( ^u8 n n -- ^u8 )
+   {: p:^ old:n new:n :}
+   new CHECK
+   p old new RESIZE-BLOCK {: at:^ :}
+   at new block-note  at ;
 ;package

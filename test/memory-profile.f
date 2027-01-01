@@ -13,7 +13,7 @@
 \ PAGEMAP_SCAN's kernel buffer
 \ (test/fixtures/memory-profile/sparse.f). A live heap block's bytes on
 \ written pages are its word's, not anonymous memory no call holds, and so are
-\ those of blocks that share pages in the brk heap
+\ those of blocks that share pages
 \ (test/fixtures/memory-profile/block.f). The pool blocks a word takes through
 \ ARENA-ALLOC-BYTES and keeps are its own, in asked and resident bytes
 \ exactly, a take from an existing chunk moves no live asked bytes, and the
@@ -187,7 +187,7 @@ variable BUF
    s" MEMORY-PROFILE-TAKES:KEEP-PAGES" 0 SEES
    s" MEMORY-PROFILE-TAKES:GROW-PAGES" 8192 SEES
    s" MEMORY-PROFILE-TAKES:KEEP-HEAP" 500 SEES
-   s" HEAP:ALLOC-BYTES" s" MEMORY-PROFILE-TAKES:KEEP-HEAP" 500 LEAF-HOLDS
+   s" BLOCK-HEAP:TAKE" s" MEMORY-PROFILE-TAKES:KEEP-HEAP" 500 LEAF-HOLDS
    s" a loaded word's record holds its file" T-LABEL
    s" MEMORY-PROFILE-TAKES:GROW-HEAP" WORD-NAMED {: grow:n :}
    grow 0<> if
@@ -241,12 +241,15 @@ variable BUF
 : FIRST ( n -- n ) 16 + 7 cells + ;
 : CONS ( n -- n ) 16 + 5 cells + AT ;
 
-\ The resident bytes snapshot rec gives the nodes whose chain holds the word
-\ named name. Its nodes follow its containers, each node and bytes.
-: OWNED ( n str -- n ) {: rec:n name:str :}
+\ The bytes snapshot rec gives the nodes whose leaf is the word named leaf
+\ and whose chain holds the word named name. Its nodes follow its containers,
+\ each node and bytes.
+: TAKEN-IN ( n str str -- n ) {: rec:n leaf:str name:str :}
    rec FIRST  rec CONS 0 ?do CON-NEXT loop {: at:n :}
    0  rec 16 + 6 cells + AT 0 ?do
-      at i 2 * cells +  dup AT name HOLDS? if CELL + AT + else drop then
+      at i 2 * cells + AT  dup leaf LEAF?  swap name HOLDS?  and if
+         at i 2 * 1+ cells + AT +
+      then
    loop ;
 
 \ A snapshot's containers sum to its Rss exactly.
@@ -450,21 +453,11 @@ HB-TARGET-X86-64? [if]
    dir s" block.prof" s" test/fixtures/memory-profile/block.f" PRINTED
    {: bytes:n :}
    s" the heap block's bytes are its word's" T-LABEL
-   112 AT s" MEMORY-PROFILE-BLOCK:KEEP-BLOCK" OWNED bytes T=
+   112 AT s" BLOCK-HEAP:TAKE" s" MEMORY-PROFILE-BLOCK:KEEP-BLOCK" TAKEN-IN bytes T=
    s" anonymous memory no call holds is less than the block" T-LABEL
    112 AT 11 s" " HELD-BY bytes < TTRUE
    s" the small heap blocks' bytes are their word's" T-LABEL
-   112 AT s" MEMORY-PROFILE-BLOCK:KEEP-SMALL" OWNED 256000 T= ;
-
-\ The bytes snapshot rec gives the nodes whose leaf is the word named leaf
-\ and whose chain holds the word named name.
-: TAKEN-IN ( n str str -- n ) {: rec:n leaf:str name:str :}
-   rec FIRST  rec CONS 0 ?do CON-NEXT loop {: at:n :}
-   0  rec 16 + 6 cells + AT 0 ?do
-      at i 2 * cells + AT  dup leaf LEAF?  swap name HOLDS?  and if
-         at i 2 * 1+ cells + AT +
-      then
-   loop ;
+   112 AT s" BLOCK-HEAP:TAKE" s" MEMORY-PROFILE-BLOCK:KEEP-SMALL" TAKEN-IN 256000 T= ;
 
 \ pool.f's KEEP keeps seven blocks of 1 kB, each written at both ends.
 : POOLED ( str -- ) {: dir:str :}

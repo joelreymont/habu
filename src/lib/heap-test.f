@@ -1,10 +1,11 @@
 \ ALLOC through the heap's allocator: the cases every allocator meets; bytes
 \ come back zeroed where a freed block's were dirty; small records share
 \ pages; RESIZE keeps a block's bytes as it grows and shrinks and zeroes the
-\ added ones, bytes a shrink cut and a freed block's dirty bytes included, and
-\ on Linux makes none of a large growth's fresh pages resident; on Linux an
-\ ended task's freed blocks go back to the system; a rejected request is
-\ E-MEM-MAP and leaves the block.
+\ added ones, bytes a shrink cut and a freed block's dirty bytes included, of a
+\ block in a mapping of its own too, and on Linux makes none of a large
+\ growth's fresh pages resident; on Linux an ended task's freed blocks go back
+\ to the system, those beside a block it gave another task too; a rejected
+\ request is E-MEM-MAP and leaves the block.
 require src/lib/test/assert.f
 require src/lib/allocator.f
 require src/lib/span.f
@@ -20,7 +21,7 @@ package HEAP-ALLOC-TEST
 1000 constant RECORDS
 RECORDS TYPED-BUFFER KEPT ^u8
 $7FFFFFFFFFFFFFF0 constant HUGE
-32 constant TASKS                   \ glibc gives up to 8 arenas a processor
+32 constant TASKS
 256 constant HOLDS                  \ the most 4 KiB blocks a task holds at once
 TASKS HOLDS * TYPED-BUFFER HELD ^u8
 TASKS TYPED-BUFFER HOLDERS ^n
@@ -29,6 +30,7 @@ TASK:SEMAPHORE GO
 8192 BUFFER: ROLLUP
 variable ANON-KB
 variable EACH                       \ blocks each task holds
+variable GIVEN                      \ of them, those it leaves main to free
 
 : AL ( -- ^ALLOC:allocator ) HEAP:ALLOCATOR ;
 
@@ -89,41 +91,39 @@ variable EACH                       \ blocks each task holds
    AL back ALLOC:FREE ;
 
 
-\ Dirties 4 KiB of b's 64 KiB at every step bytes.
-: DIRTY-EVERY ( ^u8 n -- )
-   {: b:^ step:n :}
-   $10000 0 ?do $FF b i + $1000 SPAN:MAKE SPAN:FILL step +loop ;
+$4000 constant PIECE
+
+: PIECE-OF ( u8 -- ^u8 )
+   {: v:u8 :}
+   AL PIECE ALLOC:BYTES drop {: b:^ :}
+   v b PIECE SPAN:MAKE SPAN:FILL  b ;
 
 
-\ A block and a guard with three 64 KiB blocks between them, dirtied at every
-\ step bytes, then freed.
-: SPREAD ( n -- ^u8 ^u8 )
-   {: step:n :}
-   AL $10000 ALLOC:BYTES drop {: block:^ :}
-   AL $10000 ALLOC:BYTES drop {: b1:^ :}
-   AL $10000 ALLOC:BYTES drop {: b2:^ :}
-   AL $10000 ALLOC:BYTES drop {: b3:^ :}
-   AL $10000 ALLOC:BYTES drop {: guard:^ :}
-   b1 step DIRTY-EVERY  b2 step DIRTY-EVERY  b3 step DIRTY-EVERY
+\ Three freed dirty pieces lie between block and guard, the last of them the
+\ block freed last; on Linux block grows in place over them.
+: REUSED ( -- )
+   s" and zeroes the bytes it adds where a freed block's were dirty" T-LABEL
+   7 PIECE-OF  $FF PIECE-OF  $FF PIECE-OF  $FF PIECE-OF  $5A PIECE-OF
+   {: block:^ b1:^ b2:^ b3:^ guard:^ :}
    AL b1 ALLOC:FREE  AL b2 ALLOC:FREE  AL b3 ALLOC:FREE
-   block guard ;
-
-
-\ Three freed dirty 64 KiB blocks between block and guard coalesce, and glibc
-\ grows block in place over them: its 192 KiB tail is dirty whole pages.
-: OVER-FREED ( ^u8 ^u8 -- )
-   {: block:^ guard:^ :}
-   7 block $FFFF + c!  $5A guard $10000 SPAN:MAKE SPAN:FILL
-   AL block $10000 $40000 ALLOC:RESIZE $40000 T= {: grown:^ :}
+   AL block PIECE PIECE 4 * ALLOC:RESIZE PIECE 4 * T= {: grown:^ :}
    HB-TARGET-LINUX? if grown PTR>N block PTR>N T= then
-   grown $FFFF + c@ 7 T=  guard c@ $5A T=
-   grown $10000 + $30000 >str ALLOC-TEST:ZEROED
+   grown PIECE 1 - + c@ 7 T=  guard c@ $5A T=
+   grown PIECE + PIECE 3 * >str ALLOC-TEST:ZEROED
    AL grown ALLOC:FREE  AL guard ALLOC:FREE ;
 
 
-: REUSED ( -- )
-   s" and zeroes the bytes it adds where a freed block's were dirty" T-LABEL
-   $1000 SPREAD OVER-FREED ;
+\ The shrink stays in the block's mapping, whose dirty bytes the growth past its
+\ end takes along.
+: REMAPPED ( -- )
+   s" and so for a block of 1.5 MiB, past the end of its mapping" T-LABEL
+   AL $188000 ALLOC:BYTES drop {: block:^ :}
+   $FF block $188000 SPAN:MAKE SPAN:FILL
+   AL block $188000 $181000 ALLOC:RESIZE drop {: cut:^ :}
+   AL cut $181000 $400000 ALLOC:RESIZE drop {: grown:^ :}
+   grown c@ $FF T=  grown $180FFF + c@ $FF T=
+   grown $181000 + $27F000 >str ALLOC-TEST:ZEROED
+   AL grown ALLOC:FREE ;
 
 
 \ The kB of the Anonymous line, into ANON-KB.
@@ -145,8 +145,8 @@ variable EACH                       \ blocks each task holds
    ANON-KB @ ;
 
 
-\ glibc maps a block past 32 MiB fresh, so the 64 MiB grown read zero: a store
-\ over them would add 65536 kB.
+\ The 64 MiB grown are a fresh mapping's, which reads zero: a store over them
+\ would add 65536 kB.
 HB-TARGET-LINUX? [if]
 : UNTOUCHED ( -- )
    s" and makes none of a 64 MiB growth's fresh pages resident" T-LABEL
@@ -157,13 +157,13 @@ HB-TARGET-LINUX? [if]
    AL grown ALLOC:FREE ;
 
 
-\ Holds its blocks in the cells from at until every task does, so that no two
-\ share an arena, then frees them.
+\ Holds its blocks in the cells from at until every task does, so that no task
+\ takes the memory another gave back, then frees all but the GIVEN first.
 : HOLDER ( ^^u8 -- )
    {: at:^ :}
    EACH @ 0 ?do AL 4096 ALLOC:BYTES drop at i cells + ! loop
    TAKEN TASK:SIGNAL-SEM  GO TASK:WAIT-SEM
-   EACH @ 0 ?do AL at i cells + @ ALLOC:FREE loop
+   EACH @ GIVEN @ ?do AL at i cells + @ ALLOC:FREE loop
    0 TASK:RETURN ;
 
 
@@ -183,24 +183,30 @@ HB-TARGET-LINUX? [if]
    TAKEN TASK:SEMAPHORE-DESTROY  GO TASK:SEMAPHORE-DESTROY ;
 
 
-\ The kB that tasks each holding n blocks leave resident once ended.
-: LEFT ( n -- n ) EACH !  ANON {: before:n :}  HOLD-ALL  ANON before - ;
+\ The kB that tasks each holding n blocks leave resident once ended, each
+\ having left main as many of them as given, which main frees after.
+: LEFT ( n n -- n )
+   GIVEN !  EACH !
+   ANON {: before:n :}  HOLD-ALL  ANON before -
+   TASKS 0 ?do
+      GIVEN @ 0 ?do AL j HOLDS * i + HELD @ ALLOC:FREE loop
+   loop ;
 
 
-\ glibc's own top pad would leave 128 KiB in each task's arena, and a trim
-\ threshold of 128 KiB all of the 112.
 : GIVEN-BACK ( -- )
-   s" an ended task's arena keeps under 32 KiB of its 1 MiB freed" T-LABEL
-   HOLDS LEFT TASKS 32 * < TTRUE
-   s" an ended task's arena keeps under 32 KiB of its 112 KiB freed" T-LABEL
-   28 LEFT TASKS 32 * < TTRUE ;
+   s" an ended task keeps under 32 KiB of its 1 MiB freed" T-LABEL
+   HOLDS 0 LEFT TASKS 32 * < TTRUE
+   s" an ended task keeps under 32 KiB of its 112 KiB freed" T-LABEL
+   28 0 LEFT TASKS 32 * < TTRUE
+   s" and of its 1 MiB but for a 4 KiB block main still holds" T-LABEL
+   HOLDS 1 LEFT TASKS 32 * < TTRUE ;
 [then]
 HB-TARGET-LINUX? 0= [if] : UNTOUCHED ( -- ) ;  : GIVEN-BACK ( -- ) ; [then]
 
 
 : RESIZES ( -- )
    GROWN SHRUNK {: block:^ :} AL block ALLOC:FREE
-   REGROWN REUSED UNTOUCHED ;
+   REGROWN REUSED REMAPPED UNTOUCHED ;
 
 
 : REJECTED ( -- )

@@ -1,4 +1,4 @@
-\ Eight tests of the block heap's claims. Two tasks hand each other every
+\ Ten tests of the block heap's claims. Two tasks hand each other every
 \ block they take, each into two banks, so a side's next takes, a list miss
 \ and a drain of its REMOTE, race the other side's pushes onto it; then main
 \ frees half the blocks each finished task kept, pushes that claim the unheld
@@ -13,7 +13,9 @@
 \ more. A task whose SB text stays in its band claims no record. A task grows
 \ SB to 2 MiB, its text keeping its bytes, and its join frees the blocks the
 \ text left. Tasks that watch a cell and end without clearing give their
-\ watch tables back. The offsets below are src/core/block-heap.f's heap
+\ watch tables back. A task that grew a block over its whole region and freed
+\ it leaves no block listed. An idle task that freed 4 MiB of blocks, in
+\ either order, keeps one region. The offsets below are src/core/block-heap.f's heap
 \ record and table header on a 64-bit target.
 require src/lib/test/assert.f
 require src/lib/test/wait.f
@@ -520,6 +522,66 @@ variable MOVED-U
    WATCHES 0 ?do t WATCH-JOIN loop
    t TASK:FREE ;
 
+$100000 constant REGION-BYTES
+REGION-BYTES 32 - constant WHOLE    \ the payload of a region's one block
+
+\ The region's first block, grown over all of it, has no free neighbour when
+\ it is freed.
+: FILLER ( -- )
+   64 BLOCK-HEAP:TAKE {: p:^ :}
+   p P>N RECORD ENDED-REC !
+   p 64 WHOLE BLOCK-HEAP:REFIT if 0 else 1 then
+   p BLOCK-HEAP:FREE
+   TASK:RETURN ;
+
+: FILLED ( -- )
+   s" a block grows over its whole region" T-LABEL
+   ['] FILLER WORKER-A TASK:ACTIVATE
+   WORKER-A TASK:JOIN MATCH result ok OF ENDOF err OF ENDOF ;MATCH 0 T=
+   ENDED-REC @ 0 REC !  1 RECS-N !
+   0 0= 0= CHECK
+   s" and its region is unmapped once it is freed and the task ended" T-LABEL
+   ENTRIES-N @ 0 T= ;
+
+4096 constant PIECE
+ENDED-N constant PIECES             \ 4 MiB of them
+variable BACKWARDS                  \ nonzero to free the last taken first
+
+\ Takes the pieces, frees them, then parks until main has read its lists.
+: IDLER ( -- )
+   PIECES 0 ?do PIECE BLOCK-HEAP:TAKE P>N i ENDED ! loop
+   0 ENDED @ RECORD ENDED-REC !
+   PIECES 0 ?do
+      BACKWARDS @ 0<> if PIECES 1- i - else i then
+      ENDED @ N>P BLOCK-HEAP:FREE
+   loop
+   TAKEN TASK:SIGNAL-SEM
+   GO TASK:WAIT-SEM
+   0 TASK:RETURN ;
+
+\ The regions in which the parked task's record lists a free block: the one
+\ its held-back block lies in is among them, as that block does not fill it.
+: LISTED-REGIONS ( -- n )
+   0 ENTRIES-N !  0 REGIONS-N !
+   ENDED-REC @ CHECK-LISTS
+   ENTRIES-N @ 0 ?do i ENTRIES @ REGION+ loop
+   ['] REGIONS REGIONS-N @ SORTED
+   0  REGIONS-N @ 0 ?do
+      i 0= if 1+ else i REGIONS @ i 1- REGIONS @ <> if 1+ then then
+   loop ;
+
+: IDLE ( n -- )
+   BACKWARDS !
+   0 TAKEN TASK:SEMAPHORE-INIT  0 GO TASK:SEMAPHORE-INIT
+   ['] IDLER WORKER-A TASK:ACTIVATE
+   TAKEN TASK:WAIT-SEM
+   LISTED-REGIONS
+   s" an idle task that freed 4 MiB keeps one region" T-LABEL
+   1 T=
+   GO TASK:SIGNAL-SEM
+   WORKER-A TASK:JOIN JOIN-CODE 0 T=
+   TAKEN TASK:SEMAPHORE-DESTROY  GO TASK:SEMAPHORE-DESTROY ;
+
 : RUN ( -- )
    T-RESET
    HAND-OVER
@@ -529,6 +591,8 @@ variable MOVED-U
    SB-BAND
    REUSE
    SB-GROWN
+   FILLED
+   0 IDLE  1 IDLE
    WATCH-ENDS
    T-REPORT ;
 

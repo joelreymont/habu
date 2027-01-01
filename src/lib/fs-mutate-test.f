@@ -24,7 +24,6 @@ require src/lib/process-argv.f
 require src/lib/process.f
 require src/lib/process-cwd.f
 require src/lib/ffi-abi.f
-require src/lib/le.f
 require src/lib/adt/result.f
 require src/lib/reason.f
 require src/lib/heap.f
@@ -2400,67 +2399,66 @@ public
 
 \ A task takes an answer slot from the heap only when it calls the slot's
 \ word, reuses it on the word's next call, and gives it back when it ends.
-\ glibc's mallinfo2 counts the heap's bytes in use over all its arenas.
+\ A task's first heap block claims its region a heap record, whose lists hold
+\ what is left of each region of its heap not yet given back whole. The
+\ offset below is src/core/block-heap.f's heap record's on a 64-bit target.
 HB-TARGET-LINUX? [if]
 package FS-TEST
 package SLOTS
 private
 
-PROCESS-SYMBOLS
-FUNCTION: MALLINFO2 mallinfo2 ( ^u8 -- ) 80 STRUCT-RESULT ;FUNCTION
-create INFO 80 allot
-7 cells constant UORDBLKS               \ struct mallinfo2's bytes in use
+CAST: >CELL ( n -- ^n )
+136 constant FL-MAP-OFF                 \ the levels whose lists hold a block
 
 $10000 constant STACK-BYTES
 STACK-BYTES TASK:TASK WORKER
-variable QUIET-BEFORE
-variable QUIET-AFTER
+variable QUIET-HEAP
+variable TWICE-HEAP
 variable FIRST
 variable SECOND
 
-: IN-USE ( -- n ) INFO MALLINFO2 INFO UORDBLKS + LE:U64@ ;
+\ The cell of the running task's region that holds its heap record, 0 before
+\ its first take: a fresh task's empty SB text lies in its region's band.
+: HEAP-CELL ( -- ^n )
+   SB$ STR:DATA STRING-ABI:START - BLOCK-HEAP-ABI:HEAP-OFF + CELL-VIEW ;
 
 \ Calls an FS word that answers no path.
 : QUIET ( -- )
-   IN-USE QUIET-BEFORE !
+   HEAP-CELL {: heap:^ :}
    s" no-such-slot-path" FS:DIR? drop
-   IN-USE QUIET-AFTER !
+   heap @ QUIET-HEAP !
    0 TASK:RETURN ;
 
 \ Two temp directories, each removed at once; where each answer lay.
 : TWICE ( -- )
+   HEAP-CELL {: heap:^ :}
    s" habu-slot" FS:MKTEMP-DIR {: a:str :}
    a STR:DATA NULL-PTR - FIRST !
    a FS:REMOVE-DIR
    s" habu-slot" FS:MKTEMP-DIR {: b:str :}
    b STR:DATA NULL-PTR - SECOND !
    b FS:REMOVE-DIR
+   heap @ TWICE-HEAP !
    0 TASK:RETURN ;
 
-\ The heap bytes in use the body's run on WORKER, joined, left behind.
-: RUN-JOINED ( [ -- ] -- n ) {: body :}
-   IN-USE {: before:n :}
+\ Runs the body on WORKER and joins it.
+: RUN-JOINED ( [ -- ] -- ) {: body :}
    body WORKER TASK:ACTIVATE
    WORKER TASK:JOIN MATCH result
       ok OF 0 T= ENDOF
       err OF 0 T= ENDOF
-   ;MATCH
-   IN-USE before - ;
+   ;MATCH ;
 
 public
 
-\ The first runs leave what glibc keeps for the next thread: its arena.
 : RUN ( -- )
-   [: QUIET ;] RUN-JOINED drop
-   [: TWICE ;] RUN-JOINED drop
    s" a task calling no path-answering FS word takes no heap" T-LABEL
-   [: QUIET ;] RUN-JOINED {: idle:n :}
-   QUIET-AFTER @ QUIET-BEFORE @ T=
+   [: QUIET ;] RUN-JOINED  QUIET-HEAP @ 0 T=
    s" FS:MKTEMP-DIR's second call on a task reuses its slot" T-LABEL
-   [: TWICE ;] RUN-JOINED {: twice:n :}
+   [: TWICE ;] RUN-JOINED
    SECOND @ FIRST @ T=
    s" a finished task gives its answer slots back" T-LABEL
-   twice idle T= ;
+   TWICE-HEAP @ 0 T<>  TWICE-HEAP @ FL-MAP-OFF + >CELL @ 0 T= ;
 
 ;package
 

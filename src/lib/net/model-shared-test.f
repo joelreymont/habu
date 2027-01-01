@@ -6,10 +6,10 @@
 \ MODEL's private words with EXPORT. A peer task reads each request whole,
 \ answers the one chat and starts each waiting call's reply.
 \ Run: bin/hb --load src/lib/net/model-shared-test.f
+require src/core/exit-status.f
 require src/lib/adt/option.f
 require src/lib/adt/result.f
 require src/lib/byte-buffer.f
-require src/lib/ffi-abi.f
 require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/heap.f
@@ -523,8 +523,8 @@ HB-TARGET-LINUX? [if]
 8 constant FIRST-CALLS       \ sent before the measure starts
 64 constant MORE-CALLS       \ the calls measured
 FIRST-CALLS MORE-CALLS + constant ALL-CALLS
-45000 constant CALL-MOST     \ what one may hold beyond its own text; it holds 39000
-15000 constant READ-MOST     \ what reading its reply's text may add; it adds 9000
+41000 constant CALL-MOST     \ what one may hold beyond its own text; it holds 34800
+15000 constant READ-MOST     \ what reading its reply's text may add; it adds 8288
 49152 constant LARGE-LEN     \ the text in each of the reply's first two events
 
 \ The bytes of the process's own memory now resident.
@@ -534,14 +534,53 @@ FIRST-CALLS MORE-CALLS + constant ALL-CALLS
    v VEC:BYTES s" Anonymous:" LINE-N 1024 *
    v VEC:DELETE ;
 
-PROCESS-SYMBOLS
-FUNCTION: MALLINFO mallinfo2 ( ^u8 -- ) 80 STRUCT-RESULT ;FUNCTION
-10 TYPED-BUFFER INFO n
+$100000 constant REGION      \ BLOCK-HEAP's mapping, whose blocks it notes
+$10000 constant PLACES       \ a power of 2, past the addresses a run notes
+PLACES 2 * TYPED-BUFFER PLACE n   \ each an address and the bytes held there
+variable TAKEN               \ atomic: the bytes held at all the places
 
-\ The bytes of glibc's blocks in use, mapped (hblkhd) and others (uordblks),
-\ as glibc may keep resident what a call gave back.
-: HEAP-BYTES ( -- n )
-   0 INFO BYTE-VIEW MALLINFO  4 INFO @ 7 INFO @ + ;
+CAST: HOOK>N ( [ n n n n n n n n n n -- ] -- n )
+CAST: >CELL ( n -- ^n )
+
+\ The cell of the bytes held at the address, whose place is the first from its
+\ own on that has it or is free. Only the thread that holds the bytes uses it.
+: HELD-AT ( n -- ^n )
+   {: at:n :}
+   PLACES 0 do
+      at 4 rshift i + PLACES 1- and {: k:n :}
+      0 at k 2 * PLACE atomic-cas {: had:n :}
+      had 0=  had at =  or if k 2 * 1+ PLACE unloop exit then
+   loop
+   s" model-shared-test: raise PLACES" EXIT-STATUS:FAILURE die ;
+
+: NOTE-HELD ( n n -- )
+   {: at:n bytes:n :}
+   at HELD-AT {: cell:^ :}
+   bytes cell @ - TAKEN atomic-add drop
+   bytes cell ! ;
+
+\ The word PROVIDED-XT:MEMORY-CELL calls: TAKEN is the bytes of the heap's
+\ blocks and of the mappings, which hold BUF's larger buffers, but for the
+\ heap's regions. A block in a mapping of its own counts twice, and libcurl's
+\ own memory not at all.
+: NOTED ( n n n n n n n n n n -- )
+   2drop {: kind:n a0:n a1:n a2:n a3:n a4:n a5:n answer:n :}
+   kind PROVIDED-XT:MEM-BLOCK = if a0 a1 NOTE-HELD exit then
+   kind PROVIDED-XT:MEM-MREMAP = if
+      a0 0 NOTE-HELD  answer a2 NOTE-HELD exit
+   then
+   kind PROVIDED-XT:MEM-MAP-ANON =  a0 REGION <>  and if
+      answer a0 NOTE-HELD exit
+   then
+   kind PROVIDED-XT:MEM-MUNMAP =  a1 REGION <>  and if a0 0 NOTE-HELD then ;
+
+: NOTES! ( n -- ) DATA-VA PROVIDED-XT:MEMORY-CELL + >CELL ! ;
+
+\ Writes every place, so that none adds to OWN-BYTES later.
+: NOTES-START ( -- )
+   PLACES 2 * 0 do 0 i PLACE ! loop
+   0 TAKEN atomic!
+   ['] NOTED HOOK>N NOTES! ;
 
 TYPED-VARIABLE CALLS ^VEC:vector<^call>
 TYPED-VARIABLE CONNS ^VEC:vector<TCP4:connection>
@@ -620,9 +659,9 @@ variable EVENTS-READ         \ atomic: by all the calls; -1 until the peer may s
    dup EVENTS-READ atomic! ;
 
 : READING-CASE ( -- )
-   HEAP-BYTES {: before:n :}
+   TAKEN atomic@ {: before:n :}
    [: CALLS-SERVE 3 ALL-CALLS * = ;] TEST-WAIT:POLL
-   HEAP-BYTES before - ALL-CALLS / {: each:n :}
+   TAKEN atomic@ before - ALL-CALLS / {: each:n :}
    s" a call that reads text holds at most READ-MOST beyond a waiting one" T-LABEL
    each READ-MOST > if each READ-MOST T= then ;
 
@@ -649,7 +688,8 @@ variable EVENTS-READ         \ atomic: by all the calls; -1 until the peer may s
    -1 EVENTS-READ atomic!
    REPLY-START
    ['] HOLDING PEER-START
-   [: WAITING-CASE ;] CURL:WITH-LOOP
+   NOTES-START
+   [: [: WAITING-CASE ;] CURL:WITH-LOOP ;] [: 0 NOTES! ;] finally
    PEER-END
    CONNS @ VEC:COUNT 0 ?do CONNS @ i VEC:AT @ TCP4:CLOSE drop loop
    CONNS @ VEC:DELETE  CALLS @ VEC:DELETE ;

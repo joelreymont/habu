@@ -179,21 +179,22 @@ public
 10 constant IMPORTS
 
 \ The trim threshold every Linux start-up gives glibc's malloc, before any
-\ thread allocates: mallopt(M_TRIM_THRESHOLD, this). The heap is glibc's on
-\ every thread, and glibc's own threshold rises to twice the largest freed
+\ thread allocates: mallopt(M_TRIM_THRESHOLD, this). Habu's own heap is not
+\ glibc's: the C libraries a program loads allocate here, on every thread that
+\ calls them. glibc's own threshold rises to twice the largest freed
 \ mmapped chunk (up to 64 MiB): each non-main arena keeps that much free
 \ memory resident in its top chunk, which malloc_trim does not shrink. A fixed
 \ one trims a top that reaches it down to the top pad, HEAP-PAD-BYTES. glibc
 \ trims only on a free that coalesces to 64 KiB or more (malloc.c _int_free),
 \ so a lower one gives back no more, and glibc frees no arena: an ended
-\ thread's keeps what its last frees left, cached or under 64 KiB. A thread
-\ that fills and frees more than this over and over faults its pages in anew
-\ each time, about 1 us each. Setting it also stops glibc raising the mmap
-\ threshold above its 128 KiB start, so each block of 128 KiB or more is its
-\ own mmap and munmap: a program that allocates and frees such blocks often
-\ keeps and reuses them instead. The mmap threshold stays at its start:
-\ raised, it puts those blocks back in the arenas, where a trim frees only the
-\ memory above the highest block in use.
+\ thread's keeps what its last frees left, cached or under 64 KiB, and the
+\ larger free parts that lie under small freed blocks, 130 to 180 KB measured.
+\ A thread that fills and frees more than this over and over faults its pages
+\ in anew each time, about 1 us each. Setting it also stops glibc raising the
+\ mmap threshold above its 128 KiB start, so each block of 128 KiB or more is
+\ its own mmap and munmap. The mmap threshold stays at its start: raised, it
+\ puts those blocks back in the arenas, where a trim frees only the memory
+\ above the highest block in use.
 65536 constant HEAP-TRIM-BYTES
 private
 \ The top pad, mallopt(M_TOP_PAD, this): what a trim leaves at an arena's top,

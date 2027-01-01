@@ -1,5 +1,5 @@
-\ Writes every page of a 64 MB mapping, makes two more hooked calls, a small
-\ calloc and its free, then unmaps the mapping, under `hb --memory-profile`:
+\ Writes every page of a 64 MB mapping, takes a small heap block and frees it,
+\ more hooked calls, then unmaps the mapping, under `hb --memory-profile`:
 \ the pages are written between two events. test/memory-profile.f reads the
 \ file.
 require src/lib/memory.f

@@ -10,7 +10,7 @@ require src/lib/os-memory.f
 package MEMORY-PROFILE-BLOCK
 private
 
-\ At or above glibc's mmap threshold, so libc maps the block on its own.
+\ Past the largest block a region holds, so a mapping of its own.
 $2800000 constant BYTES
 : PAGE ( -- n ) OS-MEMORY:PAGE-SIZE ;
 
@@ -20,8 +20,7 @@ $2800000 constant BYTES
    BYTES 0 ?do 1  p i +  c! PAGE +loop
    1  p BYTES + 1-  c! ;
 
-\ Below the mmap threshold, so the main thread's arena, the brk heap, packs
-\ blocks like it into shared pages.
+\ Small, so the main thread's heap packs blocks like it into shared pages.
 : KEEP-ONE ( -- )
    HEAP:ALLOCATOR 1000 ALLOC:BYTES drop {: p:^ :}
    1  p c!  1  p 999 +  c! ;
