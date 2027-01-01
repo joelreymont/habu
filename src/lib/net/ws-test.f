@@ -1996,6 +1996,22 @@ HB-TARGET-WINDOWS? [if]
    sock LOST CLOSED-WITH
    sock s" its read" ECONNRESET ERRNO-LINE ;
 
+\ A peer that closes under 1000 and resets before it is answered: the handler
+\ is told 1000, and no loss is logged. Its call holds the close and the reset
+\ unread, so the answer is written to a connection already reset.
+: CLOSE-RESET-CASE ( -- )
+   s" a peer that closes and resets" SECTION
+   HANDLER-RESET
+   PING-LONG RESTART
+   OPENS {: conn:TCP4:connection sock:WS:socket :}
+   conn s" hold" TEXT-OUT
+   [: HOLDING atomic@ ;] AWAITED drop
+   sock s" unread" WS:SEND-TEXT
+   conn true WS-OPCODE:CLOSE 1000 STATUS$ SAY
+   conn RESETS
+   UNHELD TASK:SIGNAL-SEM
+   sock 1000 CLOSED-WITH ;
+
 \ The errno of the write logged so far: a reset leaves EPIPE or ECONNRESET.
 : WRITE-ERRNO ( -- n )
    ERR-READ
@@ -2229,9 +2245,9 @@ HB-TARGET-WINDOWS? [if]
    conn HEAR 1001 GOT-CLOSE
    conn ENDS ;
 
-\ A stalled peer's socket, whose 1001 waits behind its queue, is given up
-\ under 1006 once the stop's goodbye passes, and its handler told so before
-\ STOP returns.
+\ A stalled peer's socket, whose 1001 waits behind its queue, is given up once
+\ the stop's goodbye passes, and its handler told the 1001 it was closed under
+\ before STOP returns.
 : STALLED-STOP-CASE ( -- )
    s" a stop with a stalled peer" SECTION
    PING-LONG WS:START
@@ -2242,8 +2258,8 @@ HB-TARGET-WINDOWS? [if]
    WS:STOP
    mono-ns began - {: took:n :}
    margin WS-TEST:STOP-MARGIN !
-   s" the stalled peer's handler told 1006 before the stop returned" T-LABEL
-   stuck CLOSED-OF LOST T=
+   s" the stalled peer's handler told 1001 before the stop returned" T-LABEL
+   stuck CLOSED-OF 1001 T=
    s" given up once the goodbye passed" T-LABEL
    took WS-TEST:GOODBYE @ TIME:NS-PER-MS * >= TTRUE
    still TCP4:CLOSE DROP-STATUS ;
@@ -2837,6 +2853,9 @@ HB-TARGET-WINDOWS? [if]
    s" < ping 0" W
    s" < end of stream" W
    s" == a peer that resets" W
+   s" == a peer that closes and resets" W
+   s" > text 4 686f6c64" W
+   s" > close 2 03e8" W
    s" == a peer that resets while a handler runs" W
    s" > text 4 686f6c64" W
    s" == a poll the host rejects" W
@@ -2927,7 +2946,8 @@ HB-TARGET-WINDOWS? [if]
    TWICE-CASE THROW-CASE
    BLOCK-CASE PUSH-CASE BOTH-CASE BURST-CASE HELD-CASE STALL-CASE
    UNREAD-CASE LONG-CASE [: SLOW-CASE ;] LOGS FLOW-CASE HELD-PONG-CASE
-   [: SILENT-CASE ;] LOGS [: RESET-CASE ;] LOGS [: UNWRITTEN-CASE ;] LOGS
+   [: SILENT-CASE ;] LOGS [: RESET-CASE ;] LOGS
+   [: CLOSE-RESET-CASE ;] LOGS [: UNWRITTEN-CASE ;] LOGS
    [: UNPONGED-CASE ;] LOGS [: UNPOLLED-CASE ;] LOGS
    LOSS-CASE [: CLOSE-WAIT-CASE ;] LOGS CHAT-CASE BACKLOG-CLOSE-CASE
    PONGS-CLOSE-CASE HELD-CLOSE-CASE ;

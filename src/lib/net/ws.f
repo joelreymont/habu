@@ -53,9 +53,8 @@ NEWTYPE socket
 \ handler told nothing more. Each socket lost while open, or while this end's
 \ close awaits the peer's, is one LOG warning, tag ws, `socket <handle> lost:
 \ <cause>`. One already closed, by its peer's close, by a fault or by STOP,
-\ writes none, though it reports 1006 when its last frames could not be
-\ written, and neither does one a STOP gives up on, nor one still open when
-\ WS's task fails, which is one line for them all.
+\ keeps its status and writes none, and neither does one a STOP gives up on,
+\ nor one still open when WS's task fails, which is one line for them all.
 \ A handler runs on the task of the connection that ACCEPTed the socket and
 \ may block: each of the socket's calls waits for the one before. Its throw is
 \ one LOG line, tag ws, `socket <handle> failed, throw <code> <name>: <text>`,
@@ -96,10 +95,11 @@ $100000 constant MESSAGE-MAX
 \ nothing of it. Bytes written say nothing of it either, since this end's
 \ kernel takes them for a vanished peer too.
 \ stall is how many ms a peer may take no byte of a waiting queue before its
-\ socket closes under 1006. A peer that leaves this end's close unanswered
-\ for 5 s, whatever the stall, loses its socket under 1006 too. Those 5 s run
-\ from the close, counting only while the read is armed, whatever the peer
-\ sends meanwhile; while bytes are queued, the stall bounds the peer instead.
+\ socket ends, under 1006 unless it was closed already. A peer that leaves
+\ this end's close unanswered for 5 s, whatever the stall, loses its socket
+\ under 1006 too. Those 5 s run from the close, counting only while the read is
+\ armed, whatever the peer sends meanwhile; while bytes are queued, the stall
+\ bounds the peer instead.
 \ The kernel may hold megabytes a slow peer is still reading, so each of these
 \ three waits starts over if, as one ends, the peer has acknowledged bytes
 \ since one last did, except on Windows, which does not tell. The pong's and
@@ -571,10 +571,13 @@ LOCK TASK:FACILITY-INIT
    construct flow flowing idx FLOW ! ;
 
 
-\ The socket ends under 1006 with its queue dropped; the task finishes it.
+\ The socket ends with its queue dropped, under 1006 unless it was closed
+\ already; the task finishes it.
 : LOST ( n -- ) {: idx:n :}
-   STATUS-LOST idx STATUS !
-   PHASE-CLOSED idx PHASE !
+   idx PHASE @ PHASE-CLOSED <> if
+      STATUS-LOST idx STATUS !
+      PHASE-CLOSED idx PHASE !
+   then
    idx CLEAR-OUT ;
 
 \ The sections below run with LOCK held, given back by UNLOCK however they end.
@@ -1081,7 +1084,7 @@ ENUM loss
    phase PHASE-OPEN = phase PHASE-CLOSING = or ;
 
 
-\ The socket ends under 1006; true when it was live until now.
+\ The socket is LOST; true when it was live until now.
 : END-LOST ( n -- bool ) {: idx:n :}
    LOCK TASK:GET
    idx LIVE?
@@ -1089,7 +1092,7 @@ ENUM loss
    UNLOCK ;
 
 
-\ The socket ends under 1006, logged as a loss unless it was already closed.
+\ The socket is LOST, and logged so unless it was already closed.
 : LOSE ( n loss -- ) {: idx:n why :}
    idx END-LOST if idx HANDLE why REPORT-LOSS then
    idx FINISH ;
@@ -1298,14 +1301,7 @@ ENUM loss
    again ;
 
 
-\ The peer hung up: a closed socket keeps the status it closed under, its
-\ unwritten queue dropped; any other is lost.
-: HUNG-UP ( n -- ) {: idx:n :}
-   LOCK TASK:GET
-   idx LIVE? dup if idx LOST else idx CLEAR-OUT then
-   UNLOCK
-   if idx HANDLE construct loss hung-up REPORT-LOSS then
-   idx FINISH ;
+: HUNG-UP ( n -- )  construct loss hung-up LOSE ;
 
 
 : INPUT ( n -- ) {: idx:n :}
@@ -1417,9 +1413,7 @@ ENUM course
 \ are the task's to read only once the slot is published, then whether its
 \ read is armed.
 \ Bytes held unparsed, the ones that rode behind the handshake or behind a
-\ message handed on, come next, since no poll reports them. A socket closed
-\ with its queue written is spent before it may give up, so a stop's deadline
-\ that passed during a call leaves its 1001 the status.
+\ message handed on, come next, since no poll reports them.
 : COURSE ( n -- course ) {: idx:n :}
    idx PHASE-SET? 0= if construct course vacant exit then
    idx READ-ARMED? 0= if idx HELD exit then
