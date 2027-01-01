@@ -60,6 +60,7 @@ STRUCTURE streaming OPAQUE DERIVE addr
    FIELD count n
    FIELD mode n
    FIELD active bool
+   FIELD phase r
 ;STRUCTURE
 STRUCTURE ext-state OPAQUE DERIVE addr
    FIELD scope str
@@ -73,6 +74,12 @@ STRUCTURE ext-state OPAQUE DERIVE addr
    FIELD stroke-alpha r
    FIELD fill-alpha r
    FIELD knockout bool
+   FIELD dash ^VEC:vector<r>
+   FIELD phase r
+;STRUCTURE
+STRUCTURE saved-state DERIVE addr
+   FIELD graphics text-state
+   FIELD dash-arena ^ARENA:arena
 ;STRUCTURE
 STRUCTURE page-state DERIVE addr
    FIELD owner ^ARENA:arena
@@ -88,7 +95,8 @@ STRUCTURE page-state DERIVE addr
    FIELD text-matrix PDF-GRAPHICS:matrix
    FIELD line-matrix PDF-GRAPHICS:matrix
    FIELD paint-path ^PDF-GRAPHICS:path
-   FIELD stack ^VEC:vector<text-state>
+   FIELD stack ^VEC:vector<saved-state>
+   FIELD dash-arena ^ARENA:arena
    FIELD glyphs ^VEC:vector<u8>
    FIELD streaming ^streaming
    FIELD inside bool
@@ -126,9 +134,44 @@ private
 : MAT ( ^PDF-CONTENT:operands -- PDF-GRAPHICS:matrix )
    {: o:^ :} o 6 COUNT=
    o 0 NUM o 1 NUM o 2 NUM o 3 NUM o 4 NUM o 5 NUM PDF--GRAPHICS-MATRIX:MAKE ;
+CAST: >PAGE-STATE ( ^u8 -- ^page-state )
+: DROP-DASH ( ^page-state -- )
+   {: s:^ :} s PAGE-STATE-DASH-ARENA @ dup NULL-PTR <> if ARENA:RELEASE else drop then
+   NULL-PTR s PAGE-STATE-DASH-ARENA ! ;
+: DISPOSE-STATE ( ^u8 -- )
+   >PAGE-STATE {: s:^ :} s DROP-DASH
+   s PAGE-STATE-STACK @ dup NULL-PTR = if drop exit then {: stack:^ :}
+   stack VEC:COUNT 0 ?do stack i VEC:AT SAVED-STATE-DASH-ARENA @ dup NULL-PTR <> if ARENA:RELEASE else drop then loop ;
+: DASH-VALUES ( ^page-state -- ^VEC:vector<r> )
+   {: s:^ :}
+   s PAGE-STATE-DASH-ARENA @ dup NULL-PTR = if drop ARENA:NEW dup s PAGE-STATE-DASH-ARENA ! else dup ARENA:RESET then
+   ARENA:ALLOCATOR 0 [type] r VEC:NEW ;
+: DASH-CHECK ( ^VEC:vector<r> r -- )
+   {: values:^ phase:r :}
+   phase FMATH:FINITE? 0= if PDF:E-SYNTAX throw then
+   values VEC:COUNT dup 0= if drop exit then
+   $7FFFFFFF > if PDF:E-STREAM-FORM throw then
+   0.0 values VEC:COUNT 0 ?do
+      values i VEC:AT @ {: next:r :} next FMATH:FINITE? 0= next 0.0 f< or if PDF:E-SYNTAX throw then
+      next f+
+   loop values VEC:COUNT 1 and 0<> if 2.0 f* then dup FMATH:FINITE? 0= swap 0.0 f<= or if PDF:E-SYNTAX throw then ;
+: DASH-SET ( ^VEC:vector<r> r ^page-state -- )
+   {: values:^ phase:r s:^ :} values phase DASH-CHECK
+   s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
+   values VEC:COUNT 0= if s DROP-DASH NULL-PTR style PDF--GRAPHICS-STYLE:DASH ! 0.0 style PDF--GRAPHICS-STYLE:PHASE !
+   else values style PDF--GRAPHICS-STYLE:DASH ! phase style PDF--GRAPHICS-STYLE:PHASE ! then ;
+: DASH-FIXED ( ^PDF-CONTENT:operands ^page-state -- )
+   {: o:^ s:^ :} o PDF-CONTENT:OPERANDS# {: n:n :}
+   n 3 < if PDF:E-SYNTAX throw then
+   o 0 PDF-CONTENT:OPERAND KIND 5 <> if PDF:E-SYNTAX throw then drop
+   o n 2 - PDF-CONTENT:OPERAND KIND 6 <> if PDF:E-SYNTAX throw then drop
+   n 3 - $7FFFFFFF > if PDF:E-STREAM-FORM throw then
+   s DASH-VALUES {: values:^ :}
+   n 2 - 1 ?do o i NUM values VEC:PUSH ! loop
+   values o n 1- NUM s DASH-SET ;
 : NEW ( ^PDF:index str ^VEC:vector<PDF:reference> ^VEC:vector<^xobject> ^ARENA:arena ^ARENA:arena -- ^page-state )
    {: ix:^ resources:str ancestors:^ objects:^ owner:^ a:^ :}
-   a ARENA:ALLOCATOR [type] page-state ALLOC:NEW {: s:^ :}
+   a [type] page-state width>n [: DISPOSE-STATE ;] ARENA:ALLOC-DISPOSE drop >PAGE-STATE {: s:^ :}
    ix s PAGE-STATE-INDEX ! resources s PAGE-STATE-RESOURCES ! ancestors s PAGE-STATE-ANCESTORS !
    objects s PAGE-STATE-OBJECTS ! owner s PAGE-STATE-OWNER !
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW s PAGE-STATE-CURSOR !
@@ -137,16 +180,22 @@ private
    a ARENA:ALLOCATOR 0 [type] ^ext-state VEC:NEW s PAGE-STATE-EXT-STATES !
    PDF-GRAPHICS:IDENTITY PDF-GRAPHICS:DEFAULT -1 0.0 0.0 0.0 1.0 0.0 0.0 0 true false PDF--TEXT-TEXT--STATE:MAKE s PAGE-STATE-GRAPHICS !
    PDF-GRAPHICS:IDENTITY s PAGE-STATE-TEXT-MATRIX ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-LINE-MATRIX !
-   a ARENA:ALLOCATOR 0 [type] text-state VEC:NEW s PAGE-STATE-STACK !
+   a ARENA:ALLOCATOR 0 [type] saved-state VEC:NEW s PAGE-STATE-STACK !
    a ARENA:ALLOCATOR VEC:NEW-BYTES s PAGE-STATE-GLYPHS !
    a PDF-GRAPHICS:NEW s PAGE-STATE-PAINT-PATH !
    false s PAGE-STATE-INSIDE ! s ;
 : SAVE ( ^page-state -- )
-   {: s:^ :} s PAGE-STATE-GRAPHICS @ s PAGE-STATE-STACK @ VEC:PUSH ! ;
+   {: s:^ :} s PAGE-STATE-STACK @ VEC:PUSH {: saved:^ :}
+   s PAGE-STATE-GRAPHICS @ saved SAVED-STATE-GRAPHICS !
+   s PAGE-STATE-DASH-ARENA @ saved SAVED-STATE-DASH-ARENA !
+   NULL-PTR s PAGE-STATE-DASH-ARENA ! ;
 : RESTORE ( ^page-state -- )
    {: s:^ :} s PAGE-STATE-STACK @ {: stack:^ :}
    stack VEC:COUNT dup 0= if PDF:E-SYNTAX throw then 1- {: idx:n :}
-   stack idx VEC:AT @ s PAGE-STATE-GRAPHICS ! stack idx VEC:RESIZE-N ;
+   stack idx VEC:AT {: saved:^ :}
+   s DROP-DASH saved SAVED-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
+   saved SAVED-STATE-DASH-ARENA @ s PAGE-STATE-DASH-ARENA !
+   stack idx VEC:RESIZE-N ;
 : LINE ( ^page-state r r -- )
    {: s:^ x:r y:r :}
    s PAGE-STATE-LINE-MATRIX @ x y PDF-GRAPHICS:MOVE dup s PAGE-STATE-LINE-MATRIX ! s PAGE-STATE-TEXT-MATRIX ! ;
@@ -216,14 +265,19 @@ private
       next s" ]" STR:= if c PDF:TOKEN drop STR:LEN 0= normal and exit then
       kind KIND 2 <> if false exit then
    again ;
-: EXT-DASH-EMPTY? ( str ^CURSOR:cursor -- bool )
-   {: raw:str c:^ :} raw c CURSOR:INIT
-   c PDF:TOKEN drop s" [" STR:= 0= if false exit then
-   c PDF:TOKEN drop s" [" STR:= 0= if false exit then
-   c PDF:TOKEN drop s" ]" STR:= 0= if false exit then
-   c PDF:TOKEN drop {: phase:str :} phase STR:LEN 0= if false exit then
-   phase STR:DATA c@ dup 43 = swap 45 = or if phase 1 phase STR:LEN 1- STR:SLICE else phase then PDF:UNSIGNED drop
-   c PDF:TOKEN drop s" ]" STR:= c PDF:TOKEN drop STR:LEN 0= and ;
+: EXT-DASH ( str ^page-state -- ^VEC:vector<r> r )
+   {: raw:str s:^ :} s PAGE-STATE-CURSOR @ {: c:^ :}
+   raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   s PAGE-STATE-OWNER @ ARENA:ALLOCATOR 0 [type] r VEC:NEW {: values:^ :}
+   begin c PDF:TOKEN {: token:str kind:PDF:token-kind :} kind KIND 6 <> while
+      kind KIND 1 <> if PDF:E-SYNTAX throw then token PDF:REAL values VEC:PUSH !
+   repeat
+   c PDF:TOKEN {: phase-value:str phase-kind:PDF:token-kind :}
+   phase-kind KIND 1 <> if PDF:E-SYNTAX throw then phase-value PDF:REAL {: phase:r :}
+   c PDF:TOKEN drop s" ]" STR:= 0= c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-SYNTAX throw then
+   values phase DASH-CHECK
+   values VEC:COUNT 0= if NULL-PTR 0.0 else values phase then ;
 : EXT-MEMBER ( str str str ^ext-state ^page-state -- )
    {: key:str raw:str dict:str ext:^ s:^ :}
    key s" /TR" PDF:NAME= if dict s" /TR2" s GET s PRESENT? if exit then then
@@ -248,7 +302,8 @@ private
       32 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
    key s" /OPM" PDF:NAME= if value PDF:UNSIGNED 0= EXT-DEFAULT exit then
    key s" /RI" PDF:NAME= if value s" /RelativeColorimetric" PDF:NAME= EXT-DEFAULT exit then
-   key s" /D" PDF:NAME= if value s PAGE-STATE-CURSOR @ EXT-DASH-EMPTY? EXT-DEFAULT exit then
+   key s" /D" PDF:NAME= if value s EXT-DASH ext EXT-STATE-PHASE ! ext EXT-STATE-DASH !
+      256 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
    key s" /TR" PDF:NAME= if value s" /Identity" PDF:NAME= EXT-DEFAULT exit then
    key s" /TR2" PDF:NAME=
    if value s" /Identity" PDF:NAME= value s" /Default" PDF:NAME= or EXT-DEFAULT exit then
@@ -284,7 +339,8 @@ private
    changed 16 and 0<> if ext EXT-STATE-FLATNESS @ paint PDF--GRAPHICS-STYLE:FLATNESS ! then
    changed 32 and 0<> if s PAGE-STATE-INSIDE @ if PDF:E-SYNTAX throw then ext EXT-STATE-KNOCKOUT @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:KNOCKOUT ! then
    changed 64 and 0<> if ext EXT-STATE-STROKE-ALPHA @ paint PDF--GRAPHICS-STYLE:STROKE-ALPHA ! then
-   changed 128 and 0<> if ext EXT-STATE-FILL-ALPHA @ paint PDF--GRAPHICS-STYLE:FILL-ALPHA ! then ;
+   changed 128 and 0<> if ext EXT-STATE-FILL-ALPHA @ paint PDF--GRAPHICS-STYLE:FILL-ALPHA ! then
+   changed 256 and 0<> if s DROP-DASH ext EXT-STATE-DASH @ paint PDF--GRAPHICS-STYLE:DASH ! ext EXT-STATE-PHASE @ paint PDF--GRAPHICS-STYLE:PHASE ! then ;
 : CHECK-SCOPE ( str ^page-state -- )
    {: scope:str s:^ :}
    scope s" /ExtGState" s GET STR:LEN 0<> s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:EXT-STATES !
@@ -411,7 +467,7 @@ private
    row s [: dispatch paint rot FORM-IN ;] FORM-WITH ;
 : UNSUPPORTED? ( str -- bool )
    {: op:str :}
-   op s" d" STR:= op s" CS" STR:= or op s" cs" STR:= or
+   op s" CS" STR:= op s" cs" STR:= or
    op s" SC" STR:= or op s" SCN" STR:= or op s" sc" STR:= or op s" scn" STR:= or op s" sh" STR:= or ;
 : FIXED-ARITY ( str -- n )
    {: op:str :}
@@ -429,6 +485,7 @@ private
    op s" Q" STR:= if o 0 COUNT= s RESTORE s PAGE-STATE-PAINT-PATH @ g PDF--TEXT-TEXT--STATE:PAINT g PDF--TEXT-TEXT--STATE:CTM @ 16 paint execute exit then
    op s" cm" STR:= if g PDF--TEXT-TEXT--STATE:CTM @ o MAT PDF-GRAPHICS:PRODUCT g PDF--TEXT-TEXT--STATE:CTM ! exit then
    op s" gs" STR:= if o s EXT-APPLY exit then
+   op s" d" STR:= if o s DASH-FIXED exit then
    op o g PDF--TEXT-TEXT--STATE:CTM @ g PDF--TEXT-TEXT--STATE:PAINT s PAGE-STATE-PAINT-PATH @ paint PDF-GRAPHICS:STEP if exit then
    op s" BT" STR:= if o 0 COUNT= s PAGE-STATE-INSIDE @ if PDF:E-SYNTAX throw then true s PAGE-STATE-INSIDE ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-TEXT-MATRIX ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-LINE-MATRIX ! exit then
    op s" ET" STR:= if o 0 COUNT= s TEXT-OPEN? false s PAGE-STATE-INSIDE ! exit then
@@ -580,11 +637,30 @@ private
    s PAGE-STATE-STREAMING @ {: z:^ :}
    0 z STREAMING-POSITION ! z STREAMING-SCALAR @ 0 VEC:RESIZE-N
    o [: z MARKED-PIECE ;] PDF-CONTENT:STREAM-EACH ;
+: DASH-PIECE ( str PDF:token-kind bool ^streaming ^VEC:vector<r> -- )
+   {: part:str kind:PDF:token-kind final:bool z:^ values:^ :} z STREAMING-POSITION @ {: at:n :}
+   at 0= if kind KIND 5 = final and 0= if PDF:E-SYNTAX throw then
+   else at z STREAMING-COUNT @ 2 - = if kind KIND 6 = final and 0= if PDF:E-SYNTAX throw then
+   else kind KIND 1 <> if PDF:E-SYNTAX throw then
+      part final z SCALAR-PIECE MATCH option
+         none OF ENDOF some OF at z STREAMING-COUNT @ 1- = if z STREAMING-PHASE ! else values VEC:PUSH ! then ENDOF
+      ;MATCH
+   then then
+   final if 1 z STREAMING-POSITION +! then ;
+: DASH-STREAM ( ^PDF-CONTENT:stream ^page-state -- )
+   {: o:^ s:^ :} o PDF-CONTENT:STREAM# {: n:n :}
+   n 3 < if PDF:E-SYNTAX throw then n 3 - $7FFFFFFF > if PDF:E-STREAM-FORM throw then
+   s DASH-VALUES {: values:^ :} s PAGE-STATE-STREAMING @ {: z:^ :}
+   n z STREAMING-COUNT ! 0 z STREAMING-POSITION ! z STREAMING-SCALAR @ 0 VEC:RESIZE-N
+   o [: z values DASH-PIECE ;] PDF-CONTENT:STREAM-EACH
+   z STREAMING-POSITION @ n <> if PDF:E-SYNTAX throw then
+   values z STREAMING-PHASE @ s DASH-SET ;
 : STREAMED-OP ( str ^PDF-CONTENT:stream ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] -- )
    {: op:str o:^ s:^ resolve sink paint images check :}
    op check execute
    s PAGE-STATE-STRICT-PAINT @ op MARKED? and if o s CHECK-MARKED then
    op SHOW-MODE dup 0 >= if o swap s sink SHOW-STREAM exit then drop
+   op s" d" STR:= if o s DASH-STREAM exit then
    \ Ignored operators, including marked-content property lists, need no
    \ materialised operands. The check has already made the caller's decision.
    op FIXED-ARITY dup 0< if drop op UNSUPPORTED? if PDF:E-STREAM-FORM throw then exit then

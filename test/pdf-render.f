@@ -90,7 +90,7 @@ TYPED-VARIABLE CONFIG PROP:config
    [: s" /A#42 gs 20 30 m 60 30 l S /A#2342 gs 70 30 m 110 30 l S"
       s" /ExtGState << /A#2342 << /BM /Multiply >> /A#42 << /LW 1 >> >>" a EXT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
    s" /ExtGState << /S << /BM /Multiply >> >>" a BAD-EXT
-   s" /ExtGState << /S << /SMask 8 0 R >> >>" a BAD-EXT s" /ExtGState << /S << /D [[2 3] 0] >> >>" a BAD-EXT
+   s" /ExtGState << /S << /SMask 8 0 R >> >>" a BAD-EXT [: s" /S gs 20 20 m 40 40 l S" s" /ExtGState << /S << /D [[0 0] 0] >> >>" a EXT-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
    s" /ExtGState << /S << /OP true >> >>" a BAD-EXT
    s" /ExtGState << /S << /TR /Default >> >>" a BAD-EXT
    [: s" BT /S gs /F1 20 Tf 20 100 Td (A) Tj ET" s" /ExtGState << /S << /TK true >> >>" a EXT-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
@@ -99,6 +99,37 @@ TYPED-VARIABLE CONFIG PROP:config
 : MIN-SHADE ( ^RASTER:surface -- n )
    RASTER:PIXELS {: raw:str w:n h:n stride:n :}
    255 h 0 ?do w 0 ?do raw STR:DATA j stride * + i 4 * + c@ min loop loop ;
+: DASH-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" [10 5] 0 d 2 w q [2 3] 0 d 10 50 m 100 50 l S Q 10 100 m 100 100 l S /S gs 10 150 m 100 150 l S"
+   s" /ExtGState << /S << /D [[] 0] >> >>" a EXT-DOC a RENDER {: s:^ :}
+   s 11 150 PIX 0 0 0 RGB= TTRUE s 13 150 PIX 255 255 255 RGB= TTRUE
+   s 15 100 PIX 0 0 0 RGB= TTRUE s 22 100 PIX 255 255 255 RGB= TTRUE s 28 100 PIX 0 0 0 RGB= TTRUE
+   s 22 50 PIX 0 0 0 RGB= TTRUE
+   s" /S gs 2 w 10 100 m 100 100 l S" s" /ExtGState << /S << /D [[10 5] 0] >> >>"
+   a EXT-DOC a RENDER {: ext:^ :}
+   ext 15 100 PIX 0 0 0 RGB= TTRUE ext 22 100 PIX 255 255 255 RGB= TTRUE
+   s" 2 0 0 2 0 0 cm [4 2] 0 d 0 w 10 50 m 90 50 l S" a DOC a RENDER {: hair:^ :}
+   hair 22 100 PIX 255 255 255 RGB= 0= TTRUE hair 29 100 PIX 255 255 255 RGB= TTRUE
+   [: s" 2 0 0 1 0 0 cm [4 2] 0 d 0 w 10 50 m 90 50 l S" a DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" [-1 2] 0 d 10 100 m 100 100 l S" a DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" [2] d 10 100 m 100 100 l S" a DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
+: DASH-EXPECTED ( n n ^VEC:vector<n> -- bool )
+   {: x:n phase:n values:^ :}
+   0 values VEC:COUNT 0 ?do values i VEC:AT @ + loop 2 * {: period:n :}
+   values VEC:COUNT 1 and 0<> if period 2 * else period then {: cycle:n :}
+   x 10 - 2 * 1+ phase 2 * + cycle mod cycle + cycle mod
+   values VEC:COUNT 2 * 0 ?do
+      {: left:n :} values i values VEC:COUNT mod VEC:AT @ 2 * {: length:n :}
+      left length < if i 1 and 0= unloop exit then left length -
+   loop drop false ;
+: DASH-PROPERTY ( ^ARENA:arena -- bool )
+   {: a:^ :} a ARENA:ALLOCATOR 0 [type] n VEC:NEW {: values:^ :}
+   SB-RESET s" [" SB-APPEND 1 5 PROP:BETWEEN 0 ?do 1 8 PROP:BETWEEN dup values VEC:PUSH ! N+ loop
+   s" ] " SB-APPEND -20 20 PROP:BETWEEN {: phase:n :} phase N+
+   s" d 2 w 10 100 m 190 100 l S" SB-APPEND SB$ a DOC a RENDER {: s:^ :}
+   190 10 ?do s i 100 PIX 0= swap 0= and swap 0= and {: actual:bool :} i phase values DASH-EXPECTED if actual 0= else actual then if false unloop exit then loop true ;
+: DASH? ( -- bool ) ARENA:NEW {: a:^ :} [: a DASH-PROPERTY ;] [: a ARENA:RELEASE ;] finally ;
 : OPACITY-IMAGE ( ^ARENA:arena -- )
    {: a:^ :}
    s" /S gs q 200 0 0 200 0 0 cm /Im Do Q"
@@ -762,6 +793,13 @@ EXPORT FONT:FONT>N
 : EXTRA ( str str str str str str ^ARENA:arena -- ^RASTER:surface )
    {: body:str cat:str page:str colors:str form:str child:str a:^ :}
    body cat page colors form child a PDF-FIXTURE:PAINT-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER ;
+: DASH-FORM ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" [10 5] 0 d 2 w /Fm Do 10 150 m 90 150 l S" s" " s" " s" " s" "
+   s" 10 50 m 90 50 l S [2 3] 0 d 10 70 m 90 70 l S" a EXTRA {: s:^ :}
+   s 15 150 PIX 0 0 0 RGB= TTRUE s 22 150 PIX 255 255 255 RGB= TTRUE
+   s 11 130 PIX 0 0 0 RGB= TTRUE s 13 130 PIX 255 255 255 RGB= TTRUE
+   s 15 50 PIX 0 0 0 RGB= TTRUE s 22 50 PIX 255 255 255 RGB= TTRUE ;
 : STRICT-CASES ( ^ARENA:arena -- )
    {: a:^ :}
    [: s" 0 0 20 20 re f" s" /OCProperties << /OCGs [10 0 R] /D << /OFF [10 0 R] >> >>" s" " s" " s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
@@ -823,10 +861,11 @@ EXPORT FONT:FONT>N
    {: a:^ :} s" 0 G 3 w 12 15 m 190 180 l S" a DOC {: ix:^ :}
    ix [: ix swap a DIAGONAL-PAGE ix [: ix swap a EXTREME-PAGE ;] PDF:PAGES-EACH 1 T= ;] PDF:PAGES-EACH 1 T= ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a IMAGE-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a IMAGE-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE
+   CONFIG [: DASH? ;] PROP:CHECK TTRUE
    32 CONFIG PROP-CONFIG:COUNT ! CONFIG [: CROP? ;] PROP:CHECK TTRUE
    ARENA:NEW {: a:^ :} [: a RUN-IN ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
 RUN

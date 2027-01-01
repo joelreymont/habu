@@ -733,7 +733,7 @@ EXPORT PDF-CONTENT:STREAM-PAGE
    s" /Form Do" PDF:E-REFERENCE a TEXT-ERROR and
    s" /S gs" PDF:E-REFERENCE a TEXT-ERROR and
    s" 0 0 m 1 1 l" PDF:E-SYNTAX a TEXT-ERROR and
-   s" [2 3] 0 d" PDF:E-STREAM-FORM a TEXT-ERROR and ;
+   s" [0 0] 0 d" PDF:E-SYNTAX a TEXT-ERROR and ;
 : TEXT-ERRORS? ( -- bool ) ARENA:NEW {: a:^ :} [: a TEXT-ERRORS ;] [: a ARENA:RELEASE ;] finally ;
 
 : CHECK-OP ( str ^n ^n n str -- )
@@ -798,9 +798,9 @@ EXPORT PDF-CONTENT:STREAM-PAGE
    a ARENA:ALLOCATOR {: al:^ :} al [type] n ALLOC:NEW {: shown:^ :} al [type] n ALLOC:NEW {: all:^ :}
    ix false shown all TAG-RUN shown @ 1 = all @ 7 = and
    ix true shown all TAG-RUN shown @ 1 = all @ 7 = and and
-   s" [2 3] 0 d" s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: dash:^ :}
-   [: dash false shown all TAG-RUN ;] catch PDF:E-STREAM-FORM = and
-   [: dash true shown all TAG-RUN ;] catch PDF:E-STREAM-FORM = and ;
+   s" [0 0] 0 d" s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: dash:^ :}
+   [: dash false shown all TAG-RUN ;] catch PDF:E-SYNTAX = and
+   [: dash true shown all TAG-RUN ;] catch PDF:E-SYNTAX = and ;
 : TAGGED-STREAM? ( -- bool ) ARENA:NEW {: a:^ :} [: a TAGGED-STREAM ;] [: a ARENA:RELEASE ;] finally ;
 EXPORT PDF-TEXT:TEXT-IN
 EXPORT PDF-TEXT:STREAMED-IN
@@ -823,6 +823,42 @@ EXPORT PDF-TEXT:STREAMED-IN
 : TEXT-LIFETIME? ( -- bool )
    100 false TEXT-LIFE-MARK dup 65536 <= swap 10000 false TEXT-LIFE-MARK = and
    100 true TEXT-LIFE-MARK 10000 true TEXT-LIFE-MARK = and ;
+EXPORT PDF-TEXT:NEW
+EXPORT PDF-TEXT:DASH-VALUES
+EXPORT PDF-TEXT:DASH-SET
+EXPORT PDF-TEXT:SAVE
+EXPORT PDF-TEXT:RESTORE
+EXPORT PDF-TEXT:PAGE-STATE-DASH-ARENA
+EXPORT PDF-TEXT:PAGE-STATE-GRAPHICS
+: DASH-PROBE ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- )
+   {: path:^ style:^ matrix:PDF-GRAPHICS:matrix flags:n :}
+   flags 1 T= style PDF--GRAPHICS-STYLE:PHASE @ -1.0 f= TTRUE
+   style PDF--GRAPHICS-STYLE:DASH @ {: d:^ :}
+   d VEC:COUNT 2 T= d 0 VEC:AT @ 2.0 f= TTRUE d 1 VEC:AT @ 3.0 f= TTRUE ;
+: DASH-PARSE ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" [2 3] -1 d 0 0 m 10 10 l S" s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap [: drop FONT-ID ;] [: 2drop drop 0.0 ;] ['] DASH-PROBE
+      [: 2drop PDF:E-SYNTAX throw ;] [: drop ;] PDF-TEXT:PAGE-VISIT-CHECKED ;] PDF:PAGES-EACH 1 T=
+   ix [: ix swap [: drop FONT-ID ;] [: 2drop drop 0.0 ;] ['] DASH-PROBE
+      [: 2drop PDF:E-SYNTAX throw ;] [: drop ;] PDF-TEXT:PAGE-VISIT-STREAMED ;] PDF:PAGES-EACH 1 T= ;
+: DASH-MEMORY-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   NULL-PTR s" " NULL-PTR NULL-PTR a a NEW {: s:^ :}
+   s DASH-VALUES {: initial:^ :} 32 0 ?do 2.0 initial VEC:PUSH ! loop initial 1.0 s DASH-SET
+   s PAGE-STATE-DASH-ARENA @ ARENA:PEAK {: peak:n :}
+   1000 0 ?do
+      s DASH-VALUES {: values:^ :} 32 0 ?do 2.0 values VEC:PUSH ! loop values 1.0 s DASH-SET
+   loop
+   s PAGE-STATE-DASH-ARENA @ ARENA:PEAK peak T=
+   s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT PDF--GRAPHICS-STYLE:DASH @ {: parent:^ :}
+   s SAVE
+   s DASH-VALUES {: child:^ :} 3.0 child VEC:PUSH ! child 0.0 s DASH-SET
+   s RESTORE
+   s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT PDF--GRAPHICS-STYLE:DASH @ parent = TTRUE
+   parent VEC:COUNT 32 T= parent 0 VEC:AT @ 2.0 f= TTRUE
+   s" active dash arena peak bytes: " type peak . cr ;
+: DASH-MEMORY ( -- ) ARENA:NEW {: a:^ :} [: a DASH-PARSE a DASH-MEMORY-IN ;] [: a ARENA:RELEASE ;] finally ;
 : CMAP-FORMS ( ^ARENA:arena -- bool )
    {: a:^ :}
    s" 2 begincodespacerange <00> <7F> <8100> <81FF> endcodespacerange 3 beginbfchar <01> <0041> <02> <00660069> <03> <D83DDE00> endbfchar 3 beginbfrange <10> <1F> <0061> <20> <22> [<0042> <0043> <0044>] <8100> <8103> <03FF> endbfrange" a PDF-CMAP:PARSE {: m:^ :}
@@ -1391,7 +1427,7 @@ CAST: >OUTLINE-POINTS ( ^u8 -- ^VEC:vector<n> )
    CONFIG [: STRINGS-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: LITERAL-GENERATE? ;] PROP:CHECK TTRUE
    LITERAL-FORMS? TTRUE OPS-ERRORS? TTRUE DECODE-FORMS? TTRUE DECODE-BOUND? TTRUE
-   CONFIG [: TEXT-GENERATE? ;] PROP:CHECK TTRUE TEXT-STATE? TTRUE TEXT-ERRORS? TTRUE TEXT-LIFETIME? TTRUE
+   CONFIG [: TEXT-GENERATE? ;] PROP:CHECK TTRUE TEXT-STATE? TTRUE TEXT-ERRORS? TTRUE TEXT-LIFETIME? TTRUE DASH-MEMORY
    CONFIG [: CHECKED? ;] PROP:CHECK TTRUE CHECKED-FORMS? TTRUE TAGGED-STREAM? TTRUE
    CMAP-FORMS? TTRUE CONFIG [: CMAP-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: FONT-GENERATE? ;] PROP:CHECK TTRUE

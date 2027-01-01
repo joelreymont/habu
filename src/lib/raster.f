@@ -8,6 +8,7 @@ require src/lib/string.f
 require src/lib/webp.f
 require src/lib/task.f
 require src/lib/fmath.f
+require src/lib/vector.f
 
 package RASTER
 public
@@ -55,6 +56,7 @@ FUNCTION: C-WIDTH cairo_set_line_width ( ^u8 r -- ) ;FUNCTION
 FUNCTION: C-CAP cairo_set_line_cap ( ^u8 i32 -- ) ;FUNCTION
 FUNCTION: C-JOIN cairo_set_line_join ( ^u8 i32 -- ) ;FUNCTION
 FUNCTION: C-MITER cairo_set_miter_limit ( ^u8 r -- ) ;FUNCTION
+FUNCTION: C-DASH cairo_set_dash ( ^u8 ^u8 i32 r -- ) ;FUNCTION
 FUNCTION: C-COPY-PATH cairo_copy_path ( ^u8 -- nullable<u8> ) ;FUNCTION
 FUNCTION: C-APPEND-PATH cairo_append_path ( ^u8 ^u8 -- ) ;FUNCTION
 FUNCTION: C-PATH-DROP cairo_path_destroy ( ^u8 -- ) ;FUNCTION
@@ -74,6 +76,7 @@ STRUCTURE surface OPAQUE DERIVE addr
    FIELD context nullable<u8>
    FIELD width n
    FIELD height n
+   FIELD dash-state n
 ;STRUCTURE
 private
 STRUCTURE affine DERIVE addr
@@ -116,7 +119,10 @@ public
    image C-IMAGE-STATUS 0<> if E-IMAGE throw then
    image C-CREATE s SURFACE-CONTEXT ! s CHECK s ;
 : SAVE ( ^surface -- ) CTX C-SAVE ;
-: RESTORE ( ^surface -- ) CTX C-RESTORE ;
+private
+: UNKNOWN-DASH ( ^surface -- ) dup SURFACE-DASH-STATE @ 0<> if -1 swap SURFACE-DASH-STATE ! else drop then ;
+public
+: RESTORE ( ^surface -- ) dup CTX C-RESTORE UNKNOWN-DASH ;
 : MATRIX ( ^surface r r r r r r -- )
    {: s:^ a:r b:r c:r d:r e:r f:r :}
    a b c d e f AFFINE-MAKE MATRIX-CELL !
@@ -147,6 +153,16 @@ public
    {: s:^ width:r cap:n join:n miter:r :} s CTX {: c:^ :}
    c width C-WIDTH c cap C-CAP c join C-JOIN c miter C-MITER ;
 : STROKE ( ^surface bool -- ) {: s:^ keep:bool :} s CTX keep if C-STROKE-KEEP else C-STROKE then ;
+\ Cairo copies the native doubles. A solid style only clears a non-solid
+\ or restored (unknown) native state; the usual stroke needs no extra call.
+: DASH ( ^surface ^VEC:vector<r> r -- )
+   {: s:^ values:^ phase:r :}
+   values NULL-PTR = if
+      s SURFACE-DASH-STATE @ dup 1 = swap -1 = or if s CTX NULL-PTR 0 0.0 C-DASH s CHECK 2 s SURFACE-DASH-STATE ! then
+      exit
+   then
+   values VEC:COUNT dup 0= over $7FFFFFFF > or if drop E-IMAGE throw then {: count:n :}
+   s CTX values 0 VEC:AT BYTE-VIEW count phase C-DASH s CHECK 1 s SURFACE-DASH-STATE ! ;
 private
 : BLIT-IN ( ^u8 ^u8 n n r -- )
    {: c:^ image:^ w:n h:n alpha:r :}
@@ -236,7 +252,7 @@ public
       c path C-APPEND-PATH c content C-PUSH-GROUP
       [: paint execute c sink GROUP-ROWS ;]
       [: c C-POP-GROUP C-PATTERN-DROP ;] finally ;]
-   [: c C-RESTORE c C-PATH c path C-APPEND-PATH path C-PATH-DROP ;] finally
+   [: c C-RESTORE s UNKNOWN-DASH c C-PATH c path C-APPEND-PATH path C-PATH-DROP ;] finally
    s CHECK ;
 private
 public

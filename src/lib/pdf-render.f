@@ -44,12 +44,20 @@ CAST: >PAGE ( ^u8 -- ^page )
 : COLOUR ( ^RASTER:surface ^PDF-GRAPHICS:colour r -- )
    {: s:^ c:^ alpha:r :}
    s c PDF-GRAPHICS:DEVICE-RGB alpha RASTER:COLOUR ;
+: UNIFORM-SCALE ( PDF-GRAPHICS:matrix -- r )
+   PDF--GRAPHICS-MATRIX:UNMAKE {: a:r b:r c:r d:r e:r f:r :}
+   a a f* b b f* f+ {: x:r :} c c f* d d f* f+ {: y:r :}
+   x y f= a c f* b d f* f+ 0.0 f= and x 0.0 f> and x FMATH:FINITE? and 0= if PDF:E-STREAM-FORM throw then
+   x fsqrt ;
 : PEN ( ^page ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix -- )
    {: p:^ style:^ ctm:PDF-GRAPHICS:matrix :} p PAGE-RASTER @ {: s:^ :}
    style PDF--GRAPHICS-STYLE:WIDTH @ {: width:r :}
-   width 0.0 f= if s PDF-GRAPHICS:IDENTITY MATRIX 1.0
-   else s p PAGE-MATRIX @ ctm PDF-GRAPHICS:PRODUCT MATRIX width then {: pen:r :}
-   s pen style PDF--GRAPHICS-STYLE:CAP @ style PDF--GRAPHICS-STYLE:JOIN @ style PDF--GRAPHICS-STYLE:MITER @ RASTER:PEN ;
+   p PAGE-MATRIX @ ctm PDF-GRAPHICS:PRODUCT {: matrix:PDF-GRAPHICS:matrix :}
+   width 0.0 f= if style PDF--GRAPHICS-STYLE:DASH @ NULL-PTR = if s PDF-GRAPHICS:IDENTITY MATRIX 1.0
+      else s matrix MATRIX 1.0 matrix UNIFORM-SCALE f/ then
+   else s matrix MATRIX width then {: pen:r :}
+   s pen style PDF--GRAPHICS-STYLE:CAP @ style PDF--GRAPHICS-STYLE:JOIN @ style PDF--GRAPHICS-STYLE:MITER @ RASTER:PEN
+   s style PDF--GRAPHICS-STYLE:DASH @ style PDF--GRAPHICS-STYLE:PHASE @ RASTER:DASH ;
 : ELEMENT ( ^PDF-GRAPHICS:element ^RASTER:surface -- )
    {: e:^ s:^ :}
    e PDF--GRAPHICS-ELEMENT:KIND @ MATCH PDF-GRAPHICS:segment
@@ -294,6 +302,7 @@ public
 : CHECK ( str -- )
    {: op:str :}
    op PDF-GRAPHICS:ARITY 0 >= if exit then
+   op s" d" STR:= if exit then
    op s" q" STR:= op s" Q" STR:= or op s" cm" STR:= or op s" BT" STR:= or op s" ET" STR:= or
    op s" gs" STR:= or op s" Tf" STR:= or op s" Tc" STR:= or op s" Tw" STR:= or op s" Tz" STR:= or
    op s" TL" STR:= or op s" Ts" STR:= or op s" Tr" STR:= or op s" Tm" STR:= or
