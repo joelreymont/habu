@@ -71,15 +71,8 @@ private
    S\" \x00\x00\x00\x00\x00\x06" s" name" 5 v TABLE+ drop
    32 a ZEROES {: post:str :} $00030000 post STR:DATA BE:U32! post s" post" 6 v TABLE+ drop
    $B1B0AFBA v VEC:BYTES SUM - $FFFFFFFF and v head-at 8 + VEC:AT BE:U32! v VEC:BYTES ;
-: GLYPHS ( ^PDF:index ^PDF:page ^PDF-FONT:fonts ^ARENA:arena -- )
-   {: ix:^ p:^ fonts:^ a:^ :}
-   s" /F1" p PDF-PAGE:RESOURCES @ fonts PDF-FONT:RESOLVE {: id:n :}
-   fonts id 17 PDF-FONT:GLYPH-BOUNDS TTRUE 1000 T= 600 T= 400 T= 0 T= 0 T=
-   fonts id 901 PDF-FONT:GLYPH-BOUNDS TTRUE 1000 T= 300 T= 200 T= 0 T= 0 T=
-   a ARENA:ALLOCATOR VEC:NEW-BYTES {: text:^ :}
-   ix p [: fonts PDF-FONT:RESOLVE ;] [: drop fonts text PDF-FONT:SHOW+ ;] PDF-TEXT:TEXT-EACH
-   text VEC:BYTES s" AB" STR:= TTRUE
-   ix p fonts 200 a PDF-RENDER:PAGE RASTER:PIXELS {: rgba:str w:n h:n stride:n :}
+: PAINTED ( ^PDF:index ^PDF:page ^PDF-FONT:fonts ^ARENA:arena -- )
+   {: ix:^ p:^ fonts:^ a:^ :} ix p fonts 200 a PDF-RENDER:PAGE RASTER:PIXELS {: rgba:str w:n h:n stride:n :}
    w 200 T= h 200 T=
    200 0 do 200 0 do
       i 10 >= i 50 < and j 120 >= and j 180 < and
@@ -89,6 +82,14 @@ private
       px c@ expected = px 1+ c@ expected = and px 2 + c@ expected = and px 3 + c@ 255 = and
       0= if PDF:E-SYNTAX throw then
    loop loop ;
+: GLYPHS ( ^PDF:index ^PDF:page ^PDF-FONT:fonts ^ARENA:arena -- )
+   {: ix:^ p:^ fonts:^ a:^ :}
+   s" /F1" p PDF-PAGE:RESOURCES @ fonts PDF-FONT:RESOLVE {: id:n :}
+   fonts id 17 PDF-FONT:GLYPH-BOUNDS TTRUE 1000 T= 600 T= 400 T= 0 T= 0 T=
+   fonts id 901 PDF-FONT:GLYPH-BOUNDS TTRUE 1000 T= 300 T= 200 T= 0 T= 0 T=
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: text:^ :}
+   ix p [: fonts PDF-FONT:RESOLVE ;] [: drop fonts text PDF-FONT:SHOW+ ;] PDF-TEXT:TEXT-EACH
+   text VEC:BYTES s" AB" STR:= TTRUE ix p fonts a PAINTED ;
 : PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
    {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
    [: ix p fonts a GLYPHS ;] [: fonts PDF-FONT:CLOSE ;] finally ;
@@ -97,6 +98,36 @@ private
    s" BT /F1 100 Tf 1 0 0 1 10 20 Tm <00110385> Tj ET" font subtype compressed a PDF-FIXTURE:CID-CFF-DOCUMENT
    VEC:BYTES a PDF:INDEX {: ix:^ :}
    ix [: ix swap a PAGE ;] PDF:PAGES-EACH 1 T= ;
+: ENCODED-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   [: ix p fonts a PAINTED ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+: ENCODED ( str str ^ARENA:arena -- )
+   {: font:str subtype:str a:^ :}
+   s" BT /F1 100 Tf 1 0 0 1 10 20 Tm <00110385> Tj ET" font subtype
+   s" 1 begincodespacerange <0000><FFFF> endcodespacerange 2 begincidchar <0011> 1 <0385> 901 endcidchar 1 beginnotdefchar <0011> 17 endnotdefchar"
+   false a PDF-FIXTURE:CID-CFF-ENCODED VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a ENCODED-PAGE ;] PDF:PAGES-EACH 1 T= ;
+: DEFAULT-GLYPHS ( ^PDF:index ^PDF:page ^PDF-FONT:fonts ^ARENA:arena -- )
+   {: ix:^ p:^ fonts:^ a:^ :}
+   ix p fonts 200 a PDF-RENDER:PAGE RASTER:PIXELS {: rgba:str w:n h:n stride:n :}
+   w 200 T= h 200 T=
+   200 0 do 200 0 do
+      i 110 >= i 130 < and j 150 >= and j 180 < and if 0 else 255 then {: expected:n :}
+      rgba STR:DATA j stride * + i 4 * + {: px:^ :}
+      px c@ expected = px 1+ c@ expected = and px 2 + c@ expected = and px 3 + c@ 255 = and
+      0= if PDF:E-SYNTAX throw then
+   loop loop
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: text:^ :}
+   ix p [: fonts PDF-FONT:RESOLVE ;] [: drop fonts text PDF-FONT:SHOW+ ;] PDF-TEXT:TEXT-EACH
+   text VEC:BYTES s" AB" STR:= TTRUE ;
+: DEFAULT-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   [: ix p fonts a DEFAULT-GLYPHS ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+: DEFAULT-CID ( ^ARENA:arena -- )
+   {: a:^ :} s" BT /F1 100 Tf 1 0 0 1 10 20 Tm <00110385> Tj ET" a CFF s" /CIDFontType0C"
+   s" 1 begincodespacerange <0000><FFFF> endcodespacerange 2 begincidchar <0011> 1 <0385> 901 endcidchar"
+   false a PDF-FIXTURE:CID-CFF-ENCODED VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a DEFAULT-PAGE ;] PDF:PAGES-EACH 1 T= ;
 : SWAPPED-BOUNDS ( ^PDF:index ^PDF:page ^ARENA:arena -- )
    {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
    [: s" /F1" p PDF-PAGE:RESOURCES @ fonts PDF-FONT:RESOLVE
@@ -114,6 +145,7 @@ private
    face 17 FONT:GLYPH-BOUNDS TTRUE 1000 T= 600 T= 400 T= 0 T= 0 T=
    face 901 FONT:GLYPH-BOUNDS TTRUE 1000 T= 300 T= 200 T= 0 T= 0 T=
    face 1 FONT:GLYPH-BOUNDS TFALSE 2drop 2drop drop
+   face 17 FONT:CID-PRESENT? TTRUE face 1 FONT:CID-PRESENT? TFALSE face 901 FONT:CID-PRESENT? TTRUE
    a CFF a OTF FONT:OPEN-POSTSCRIPT {: wrapped:FONT:font :}
    wrapped FONT:POSTSCRIPT-KIND 4 T=
    wrapped [: CID-PAIR ;] FONT:CID-GIDS-EACH
@@ -122,6 +154,7 @@ private
    wrapped FONT:CLOSE
    face FONT:CLOSE a CFF s" /CIDFontType0C" false a DOCUMENT a CFF s" /CIDFontType0C" true a DOCUMENT
    a CFF a OTF s" /OpenType" false a DOCUMENT a CFF a OTF s" /OpenType" true a DOCUMENT
-   a SWAPPED a ARENA:RELEASE T-REPORT ;
+   a CFF s" /CIDFontType0C" a ENCODED a CFF a OTF s" /OpenType" a ENCODED
+   a SWAPPED a DEFAULT-CID a ARENA:RELEASE T-REPORT ;
 RUN
 ;package

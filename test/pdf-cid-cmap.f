@@ -66,6 +66,8 @@ TYPED-VARIABLE CONFIG PROP:config
    m S\" \x81" 0 [: PDF-CMAP:NEXT-CID 2drop ;] catch PDF:E-REFERENCE T=
    s" 2 begincodespacerange <81><81> <8100><81FF> endcodespacerange 1 begincidchar <81> 1 endcidchar" a PDF-CMAP:PARSE-CID {: bad:^ :}
    bad S\" \x81" 0 true [: PDF-CMAP:NEXT-CID-PART 2drop drop ;] catch PDF:E-SYNTAX T= 
+   s" 1 begincodespacerange <00><7F> endcodespacerange" a PDF-CMAP:PARSE-CID {: no-map:^ :}
+   no-map S\" \x01" 0 PDF-CMAP:NEXT-CID 1 T= 0 T=
    s" 1 begincodespacerange <90000000><90FFFFFF> endcodespacerange 1 begincidchar <90000001> 17 endcidchar" a PDF-CMAP:PARSE-CID {: four:^ :}
    four S\" \x90\x00\x00" 0 true PDF-CMAP:NEXT-CID-PART -1 T= 2drop
    four S\" \x90\x00\x00\x01" 0 PDF-CMAP:NEXT-CID 4 T= 17 T= ;
@@ -175,6 +177,10 @@ TYPED-VARIABLE CONFIG PROP:config
    s" BT /F1 30 Tf 1 0 0 1 10 130 Tm <0003000400010002> Tj ET" bytes gids s" "
    s" 1 begincodespacerange <0000><FFFF> endcodespacerange 4 beginbfchar <0001><0041> <0002><0043> <0003><0042> <0004><0078> endbfchar"
    s"  /W [1 [500 600 700 800]]" a PDF-FIXTURE:CID-ENCODING-DOCUMENT VEC:BYTES a PDF:INDEX
+   a RASTERED mapped STR:= TTRUE
+   s" BT /F1 30 Tf 1 0 0 1 10 130 Tm <412081008101> Tj ET" bytes gids
+   s" 3 begincodespacerange <00><7F> <8100><81FF> <90000000><90FFFFFF> endcodespacerange 3 begincidchar <41> 99 <20> 4 <90000000> 2 endcidchar 1 begincidrange <8100><8101> 1 endcidrange 1 beginnotdefchar <41> 3 endnotdefchar"
+   UNICODE$ s"  /W [1 [500 600 700 800]]" a PDF-FIXTURE:CID-ENCODING-DOCUMENT VEC:BYTES a PDF:INDEX
    a RASTERED mapped STR:= TTRUE ;
 : FONT-CASES ( str FONT:font ^ARENA:arena -- )
    {: bytes:str font:FONT:font a:^ :}

@@ -342,8 +342,10 @@ public
    m raw pos false SOURCE-CODE {: width:n code:n :}
    m width code out UNICODE-APPEND pos width + ;
 \ CID mapping determines geometry and widths, independently of ToUnicode.
-\ Notdef applies here when there is no primary code mapping. A selected CID
-\ absent from its actual descendant face still refuses at geometry resolution.
+\ The source code remains independent of the actual descendant CID.
+: NOTDEF ( ^cmap n n -- n )
+   {: m:^ width:n code:n :} m CMAP-CID @ 0= if PDF:E-STREAM-FORM throw then
+   m CMAP-NOTDEF @ width code FIND dup NULL-PTR = if drop 0 else RANGE-CID @ then ;
 : NEXT-CID-PART ( ^cmap str n bool -- n n n )
    {: m:^ raw:str pos:n partial:bool :}
    m CMAP-CID @ 0= if PDF:E-STREAM-FORM throw then
@@ -351,8 +353,7 @@ public
    width 0= if 0 0 -1 exit then
    m CMAP-RANGES @ width code FIND dup NULL-PTR <> if
       dup RANGE-CID @ swap RANGE-LOW @ - code + code pos width + exit then drop
-   m CMAP-NOTDEF @ width code FIND dup NULL-PTR = if drop PDF:E-REFERENCE throw then
-   RANGE-CID @ code pos width + ;
+   m width code NOTDEF code pos width + ;
 : NEXT-CID ( ^cmap str n -- n n )
    false NEXT-CID-PART swap drop ;
 ;package
