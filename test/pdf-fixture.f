@@ -693,6 +693,18 @@ public
    10 v offsets OBJ+ S\" << /Type /OCG /Name (hidden) >>\nendobj\n" v +$
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 11 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 11 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+: ANNOTATED ( str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: annots:str annotation:str a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ARENA:ALLOCATOR 8 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents 4 0 R /Annots 5 0 R >>\nendobj\n" v +$
+   s" 0 0 20 20 re f" 4 0 v offsets a CONTENT+
+   5 v offsets OBJ+ annots v +$ S\" \nendobj\n" v +$
+   6 v offsets OBJ+ annotation v +$ S\" \nendobj\n" v +$
+   s" " s" 1 0 0 rg 0 0 200 200 re f" 7 0 v offsets a FORM+
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 8 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 : NAMED-FONTS ( str str str str str ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str first:str second:str name1:str name2:str a:^ :} a ARENA:ALLOCATOR {: al:^ :}
    al VEC:NEW-BYTES {: v:^ :} al 10 [type] n VEC:NEW-N {: offsets:^ :}
