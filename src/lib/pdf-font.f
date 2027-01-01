@@ -34,8 +34,10 @@ STRUCTURE standard-face DERIVE addr
    FIELD native FONT:font
    FIELD gids str
    FIELD ansi-gids str
+   FIELD mac-gids str
    FIELD widths ^VEC:vector<r>
    FIELD ansi-widths ^VEC:vector<r>
+   FIELD mac-widths ^VEC:vector<r>
 ;STRUCTURE
 STRUCTURE binding OPAQUE DERIVE addr
    FIELD name str
@@ -331,7 +333,8 @@ private
       3 p FACE-STANDARD-ENCODING !
    else encoding STR:LEN 0= encoding s" /StandardEncoding" PDF:NAME= or if
       1 p FACE-STANDARD-ENCODING !
-   else encoding s" /WinAnsiEncoding" PDF:NAME= 0= if exit then p WINANSI! then then then
+   else encoding s" /MacRomanEncoding" PDF:NAME= if 4 p FACE-STANDARD-ENCODING !
+   else encoding s" /WinAnsiEncoding" PDF:NAME= 0= if exit then p WINANSI! then then then then
    file p FACE-STANDARD-FILE ! true p FACE-SIMPLE ! ;
 : STANDARD-SCALAR ( ^face n -- n )
    {: p:^ code:n :}
@@ -339,6 +342,7 @@ private
       1 of code PDF-ENCODING:STANDARD endof
       2 of code PDF-ENCODING:SYMBOL endof
       3 of code PDF-ENCODING:DINGBATS endof
+      4 of code PDF-ENCODING:MACROMAN endof
       PDF:E-STREAM-FORM throw
    endcase ;
 : SIMPLE-FILE! ( str ^face ^fonts -- )
@@ -446,8 +450,8 @@ private
    {: native:FONT:font raw:str p:^ buf:^ :}
    raw STR:DATA c@ {: code:n :} p code DIFF-NAME STR:LEN 0<> if native p code NAMED-ID exit then
    code 32 < if 0 exit then
-   p FACE-STANDARD-ENCODING @ 1 > if native raw STR:DATA c@ FONT:GLYPH-ID drop exit then
-   p FACE-STANDARD-ENCODING @ 1 = if p raw STR:DATA c@ STANDARD-SCALAR dup 0< if drop 0 exit then
+   p FACE-STANDARD-ENCODING @ dup 2 = swap 3 = or if native raw STR:DATA c@ FONT:GLYPH-ID drop exit then
+   p FACE-STANDARD-ENCODING @ dup 1 = swap 4 = or if p raw STR:DATA c@ STANDARD-SCALAR dup 0< if drop 0 exit then
       native swap FONT:GLYPH-ID drop exit then
    buf 0 VEC:RESIZE-N raw p buf ANSI+
    buf VEC:BYTES 0 UTF8:NEXT MATCH UTF8:scalar-step
@@ -489,7 +493,8 @@ private
 : STANDARD-GIDS ( ^face ^fonts ^ARENA:arena FONT:font -- )
    {: p:^ f:^ tmp:^ native:FONT:font :} f FONTS-STANDARD @ p FACE-STANDARD @ VEC:AT {: shared:^ :}
    p FACE-DIFFERENCES @ NULL-PTR <> if p f tmp native SIMPLE-GIDS exit then
-   p FACE-STANDARD-ENCODING @ 0= if shared STANDARD-FACE-ANSI-GIDS else shared STANDARD-FACE-GIDS then {: slot:^ :}
+   p FACE-STANDARD-ENCODING @ 0= if shared STANDARD-FACE-ANSI-GIDS
+   else p FACE-STANDARD-ENCODING @ 4 = if shared STANDARD-FACE-MAC-GIDS else shared STANDARD-FACE-GIDS then then {: slot:^ :}
    slot @ STR:LEN 0= if p f tmp native SIMPLE-GIDS p FACE-GIDS @ slot ! then
    slot @ p FACE-GIDS ! ;
 : OPEN-GEOMETRY ( ^face ^fonts ^ARENA:arena -- FONT:font )
@@ -524,7 +529,8 @@ private
    p FACE-STANDARD-FILE @ STR:LEN 0= if PDF:E-STREAM-FORM throw then
    p f GEOMETRY MATCH option none OF PDF:E-STREAM-FORM throw ENDOF some OF ENDOF ;MATCH {: native:FONT:font :}
    f FONTS-STANDARD @ p FACE-STANDARD @ VEC:AT {: shared:^ :}
-   p FACE-STANDARD-ENCODING @ 0= if shared STANDARD-FACE-ANSI-WIDTHS else shared STANDARD-FACE-WIDTHS then {: slot:^ :}
+   p FACE-STANDARD-ENCODING @ 0= if shared STANDARD-FACE-ANSI-WIDTHS
+   else p FACE-STANDARD-ENCODING @ 4 = if shared STANDARD-FACE-MAC-WIDTHS else shared STANDARD-FACE-WIDTHS then then {: slot:^ :}
    slot @ NULL-PTR <> p FACE-DIFFERENCES @ NULL-PTR = and if slot @ p FACE-WIDTHS ! exit then
    f FONTS-OWNER @ ARENA:ALLOCATOR 256 [type] r VEC:NEW-N {: widths:^ :}
    256 0 ?do
