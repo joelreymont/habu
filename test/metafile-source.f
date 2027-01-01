@@ -35,6 +35,11 @@ private
 : PIXEL ( ^RASTER:surface n n n -- ) {: s:^ x:n y:n want:n :}
    s RASTER:PIXELS {: pixels:str w:n h:n stride:n :}
    pixels STR:DATA y stride * + x 4 * + LE:U32@ want T= ;
+variable CALLS
+: STOP-CHECK ( -- ) 1 CALLS +! CALLS @ 2 = if METAFILE:E-FORM throw then ;
+: TINY-CROP ( str ^ARENA:arena -- ) {: source:str ar:^ :}
+   source 1600 1600 100 100 20 20 1 1 [: ;] ar METAFILE:RENDER-PART {: tiny:^ :}
+   tiny 0 0 $FFFF0000 PIXEL tiny 1599 1599 $FFFF0000 PIXEL ;
 : BASIC ( ^ARENA:arena -- ) {: ar:^ :}
    ar HEADER {: v:^ :}
    v 1 $0000FF BRUSH v 37 1 ARG v 37 $80000008 ARG
@@ -47,6 +52,12 @@ private
    v END {: source:str :} source METAFILE:SIZE 10000 T= 10000 T=
    source 100 100 ar METAFILE:RENDER {: s:^ :}
    s 20 20 $FFFF0000 PIXEL s 60 60 $FF00FF00 PIXEL s 50 80 $FF0000FF PIXEL s 90 90 $FFFFFFFF PIXEL
+   source 50 100 100 100 25 0 50 100 [: ;] ar METAFILE:RENDER-PART {: crop:^ :}
+   crop 5 20 $FFFF0000 PIXEL crop 35 60 $FF00FF00 PIXEL crop 49 90 $FFFFFFFF PIXEL
+   source ['] TINY-CROP ARENA:WITH
+   0 CALLS ! [: source 10 10 100 100 0 0 100 100 ['] STOP-CHECK ar METAFILE:RENDER-PART drop ;] METAFILE:E-FORM TTHROWSQ CALLS @ 2 T=
+   [: source 10 10 100 100 10 10 0 10 [: ;] ar METAFILE:RENDER-PART drop ;] METAFILE:E-DATA TTHROWSQ
+   [: source 10 10 100 100 95 10 10 10 [: ;] ar METAFILE:RENDER-PART drop ;] METAFILE:E-DATA TTHROWSQ
    [: source 0 source STR:LEN 1- STR:SLICE 100 100 ar METAFILE:RENDER drop ;] METAFILE:E-DATA TTHROWSQ ;
 : PATHS ( ^ARENA:arena -- ) {: ar:^ :}
    ar HEADER {: v:^ :}
@@ -99,6 +110,8 @@ private
    source 100 100 ar METAFILE:RENDER {: s:^ :}
    s 20 20 $FFFF0000 PIXEL s 60 60 $FF0000FF PIXEL s 85 85 $FF00FF00 PIXEL s 88 72 $FFFFFFFF PIXEL
    source 1600 1600 ar METAFILE:RENDER {: large:^ :} large 320 320 $FFFF0000 PIXEL large 960 960 $FF0000FF PIXEL
+   source 50 50 100 100 50 50 50 50 [: ;] ar METAFILE:RENDER-PART {: crop:^ :}
+   crop 10 10 $FF0000FF PIXEL crop 35 35 $FF00FF00 PIXEL crop 38 22 $FFFFFFFF PIXEL
    source STR:DATA 20 + dup c@ 1 xor >U8 swap c!
    [: source 100 100 ar METAFILE:RENDER drop ;] METAFILE:E-DATA TTHROWSQ ;
 : PATH-CURVE ( ^ARENA:arena -- ) {: ar:^ :}

@@ -131,7 +131,7 @@ STRUCTURE player DERIVE addr
 : UPDATE-POS ( ^player str n n -- ) {: p:^ r:str at:n stride:n :}
    stride 4 = if r at S16 r at 2 + S16 else r at S32 r at 4 + S32 then
    p PLAYER-DC DC-Y ! p PLAYER-DC DC-X ! ;
-: POINTS ( ^player str n n -- ) {: p:^ r:str kind:n stride:n :}
+: POINTS ( ^player str n n [ -- ] -- ) {: p:^ r:str kind:n stride:n check :}
    r 24 U32 {: count:n :}
    count 1 < count r STR:LEN 28 - stride / > or if E-DATA throw then
    r 28 count stride * + EXACT
@@ -144,10 +144,11 @@ STRUCTURE player DERIVE addr
    to if 28 else 28 stride + then {: start:n :}
    bezier if
       rest 3 / 0 ?do
+         i $3FF and 0= if check execute then
          start i 3 * stride * + {: at:n :}
          s r at stride POINT r at stride + stride POINT r at stride 2 * + stride POINT RASTER:CURVE
       loop
-   else rest 0 ?do s r start i stride * + stride POINT RASTER:LINE loop then
+   else rest 0 ?do i $3FF and 0= if check execute then s r start i stride * + stride POINT RASTER:LINE loop then
    to if p r 28 count 1- stride * + stride UPDATE-POS then
    kind 3 = if s RASTER:CLOSE then
    p kind 3 = FINISH ;
@@ -228,9 +229,9 @@ STRUCTURE player DERIVE addr
       68 of r 8 EXACT s RASTER:PATH 0 p PLAYER-PATH ! false p PLAYER-FIGURE ! endof
       E-FORM throw
    endcase ;
-: PLAY ( ^player str n -- ) {: p:^ r:str kind:n :}
-   kind 2 >= kind 6 <= and if p r kind 8 POINTS exit then
-   kind 85 >= kind 89 <= and if p r kind 83 - 4 POINTS exit then
+: PLAY ( ^player str n [ -- ] -- ) {: p:^ r:str kind:n check :}
+   kind 2 >= kind 6 <= and if p r kind 8 check POINTS exit then
+   kind 85 >= kind 89 <= and if p r kind 83 - 4 check POINTS exit then
    kind 9 >= kind 12 <= and if p r kind MAP exit then
    kind 59 >= kind 68 <= and if p r kind PATH-RECORD exit then
    kind case
@@ -261,7 +262,7 @@ STRUCTURE player DERIVE addr
       98 of r 12 EXACT r 8 U32 1 <> if E-FORM throw then endof
       E-FORM throw
    endcase ;
-: RECORDS ( ^player str n n -- ) {: p:^ s:str at:n count:n :}
+: RECORDS ( ^player str n n [ -- ] -- ) {: p:^ s:str at:n count:n check :}
    at 1 begin {: pos:n seen:n :}
       pos 8 + s STR:LEN > if E-DATA throw then
       s pos U32 {: kind:n :} s pos 4 + U32 {: bytes:n :}
@@ -273,7 +274,7 @@ STRUCTURE player DERIVE addr
          p PLAYER-PATH @ 0<> p PLAYER-SAVED @ VEC:COUNT 0<> or if E-FORM throw then exit
       then
       seen 1+ count >= if E-DATA throw then
-      p r kind PLAY pos bytes + seen 1+
+      check execute p r kind check PLAY pos bytes + seen 1+
    again ;
 STRUCTURE place DERIVE addr
    FIELD x n FIELD y n FIELD w n FIELD h n FIELD inch n FIELD handles n FIELD max-record n
@@ -304,11 +305,11 @@ STRUCTURE place DERIVE addr
 : WMF-BRUSH ( ^player str -- ) {: p:^ r:str :}
    r 14 EXACT r 6 U16 {: style:n :} style 0 1 ONE-OF
    p 2 style 1 = if -1 else 0 then r 8 U32 COLOR-CHECK OBJECT-MAKE ADD-OBJECT ;
-: WMF-POINTS ( ^player str bool -- ) {: p:^ r:str close:bool :}
+: WMF-POINTS ( ^player str bool [ -- ] -- ) {: p:^ r:str close:bool check :}
    r 6 U16 {: n:n :} n 2 < n r STR:LEN 8 - 4 / > or if E-DATA throw then
    r 8 n 4 * + EXACT p READY p PLAYER-SURFACE @ {: s:^ :}
    s r 8 4 POINT RASTER:MOVE
-   n 1 ?do s r 8 i 4 * + 4 POINT RASTER:LINE loop
+   n 1 ?do i $3FF and 0= if check execute then s r 8 i 4 * + 4 POINT RASTER:LINE loop
    close if s RASTER:CLOSE then p close FINISH ;
 : WMF-MAP ( ^player str bool -- ) {: p:^ r:str origin:bool :}
    r 10 EXACT p PLAYER-DC {: d:^ :} r 8 S16 {: x:n :} r 6 S16 {: y:n :}
@@ -316,7 +317,7 @@ STRUCTURE place DERIVE addr
    else x 0= y 0= or if E-DATA throw then x d DC-WW ! y d DC-WH ! then p MATRIX ;
 : WMF-BOX ( ^player str bool -- ) {: p:^ r:str clip:bool :}
    r 14 EXACT p r 12 S16 r 10 S16 r 8 S16 r 6 S16 clip BOX ;
-: WMF-PLAY ( ^player str n -- ) {: p:^ r:str kind:n :}
+: WMF-PLAY ( ^player str n [ -- ] -- ) {: p:^ r:str kind:n check :}
    kind case
       $0103 of r 8 EXACT r 6 U16 8 <> if E-FORM throw then endof
       $0102 of r 8 EXACT r 6 U16 1 2 ONE-OF endof
@@ -331,8 +332,8 @@ STRUCTURE place DERIVE addr
       $0214 of r 10 EXACT r 8 S16 p PLAYER-DC DC-X ! r 6 S16 p PLAYER-DC DC-Y ! endof
       $041B of p r false WMF-BOX endof
       $0416 of p r true WMF-BOX endof
-      $0324 of p r true WMF-POINTS endof
-      $0325 of p r false WMF-POINTS endof
+      $0324 of p r true check WMF-POINTS endof
+      $0325 of p r false check WMF-POINTS endof
       $001E of r 6 EXACT p SAVE endof
       $0127 of r 8 EXACT p r 6 S16 RESTORE endof
       $02FA of p r WMF-PEN endof
@@ -342,7 +343,7 @@ STRUCTURE place DERIVE addr
       $01F0 of r 8 EXACT p r 6 U16 DELETE-HANDLE endof
       E-FORM throw
    endcase ;
-: WMF-RECORDS ( ^player str n -- ) {: p:^ s:str maximum:n :}
+: WMF-RECORDS ( ^player str n [ -- ] -- ) {: p:^ s:str maximum:n check :}
    40 0 begin {: at:n largest:n :}
       s at 6 NEED s at U32 {: words:n :}
       words 3 < words maximum > or if E-DATA throw then
@@ -352,7 +353,7 @@ STRUCTURE place DERIVE addr
          bytes 6 <> at bytes + s STR:LEN <> or largest words max maximum <> or if E-DATA throw then
          p PLAYER-SAVED @ VEC:COUNT 0<> if E-FORM throw then exit
       then
-      p r kind WMF-PLAY at bytes + largest words max
+      check execute p r kind check WMF-PLAY at bytes + largest words max
    again ;
 : PLAYER ( ^RASTER:surface n n ^ARENA:arena -- ^player ) {: s:^ handles:n first:n ar:^ :}
    ar ARENA:ALLOCATOR {: al:^ :} al [type] player ALLOC:NEW {: p:^ :}
@@ -361,27 +362,26 @@ STRUCTURE place DERIVE addr
    al handles [type] object VEC:NEW-N p PLAYER-OBJECTS !
    handles 0 ?do 0 p PLAYER-OBJECTS @ i VEC:AT OBJECT-KIND ! loop
    al 0 [type] dc VEC:NEW p PLAYER-SAVED ! p ;
-: EMF-IN ( ^RASTER:surface str n n header ^ARENA:arena -- ) {: s:^ source:str w:n h:n hd:header ar:^ :}
+STRUCTURE viewport
+   FIELD w r FIELD h r FIELD x r FIELD y r
+;STRUCTURE
+: EMF-IN ( ^RASTER:surface str viewport header [ -- ] ^ARENA:arena -- )
+   {: s:^ source:str box:viewport hd:header check ar:^ :}
    hd HEADER-UNMAKE {: start:n count:n handles:n x:n y:n fw:n fh:n dx:n dy:n mx:n my:n :}
-   s handles 1 ar PLAYER {: p:^ :}
-   w s>f mx s>f f* 100.0 f* fw s>f f/ dx s>f f/ p PLAYER-FX !
-   h s>f my s>f f* 100.0 f* fh s>f f/ dy s>f f/ p PLAYER-FY !
-   x negate s>f w s>f f* fw s>f f/ p PLAYER-OX !
-   y negate s>f h s>f f* fh s>f f/ p PLAYER-OY !
-   p MATRIX p source start count RECORDS s RASTER:CHECK ;
-: EMF-RENDER ( str n n ^ARENA:arena -- ^RASTER:surface ) {: source:str w:n h:n ar:^ :}
-   source HEADER {: hd:header :} w h ar RASTER:OPEN {: s:^ :}
-   s 1.0 1.0 1.0 1.0 RASTER:CLEAR s source w h hd ['] EMF-IN ARENA:WITH s ;
-: WMF-IN ( ^RASTER:surface str n n place ^ARENA:arena -- ) {: s:^ source:str w:n h:n hd:place ar:^ :}
+   box VIEWPORT-UNMAKE {: w:r h:r ox:r oy:r :} s handles 1 ar PLAYER {: p:^ :}
+   w mx s>f f* 100.0 f* fw s>f f/ dx s>f f/ p PLAYER-FX !
+   h my s>f f* 100.0 f* fh s>f f/ dy s>f f/ p PLAYER-FY !
+   x negate s>f w f* fw s>f f/ ox f+ p PLAYER-OX !
+   y negate s>f h f* fh s>f f/ oy f+ p PLAYER-OY !
+   p MATRIX p source start count check RECORDS s RASTER:CHECK ;
+: WMF-IN ( ^RASTER:surface str viewport place [ -- ] ^ARENA:arena -- )
+   {: s:^ source:str box:viewport hd:place check ar:^ :}
    hd PLACE-UNMAKE {: x:n y:n fw:n fh:n inch:n handles:n max-record:n :}
-   s handles 0 ar PLAYER {: p:^ :}
+   box VIEWPORT-UNMAKE {: w:r h:r ox:r oy:r :} s handles 0 ar PLAYER {: p:^ :}
    p PLAYER-DC {: d:^ :} 8 d DC-MODE ! x d DC-WX ! y d DC-WY ! fw d DC-WW ! fh d DC-WH ! fw d DC-VW ! fh d DC-VH !
-   w s>f fw s>f f/ p PLAYER-FX ! h s>f fh s>f f/ p PLAYER-FY !
-   0.0 p PLAYER-OX ! 0.0 p PLAYER-OY ! p MATRIX
-   p source max-record WMF-RECORDS s RASTER:CHECK ;
-: WMF-RENDER ( str n n ^ARENA:arena -- ^RASTER:surface ) {: source:str w:n h:n ar:^ :}
-   source PLACE {: hd:place :} w h ar RASTER:OPEN {: s:^ :}
-   s 1.0 1.0 1.0 1.0 RASTER:CLEAR s source w h hd ['] WMF-IN ARENA:WITH s ;
+   w fw s>f f/ p PLAYER-FX ! h fh s>f f/ p PLAYER-FY !
+   ox p PLAYER-OX ! oy p PLAYER-OY ! p MATRIX
+   p source max-record check WMF-RECORDS s RASTER:CHECK ;
 public
 : WMF? ( str -- bool ) dup STR:LEN 4 >= if 0 U32 $9AC6CDD7 = else drop false then ;
 : EMF? ( str -- bool ) dup STR:LEN 44 >= if dup 0 U32 1 = swap 40 U32 $464D4520 = and else drop false then ;
@@ -389,10 +389,26 @@ public
 : SIZE ( str -- n n ) dup WMF? if
    PLACE PLACE-UNMAKE {: x:n y:n w:n h:n inch:n handles:n largest:n :} w h
    else HEADER HEADER-UNMAKE {: start:n records:n handles:n x:n y:n w:n h:n dx:n dy:n mx:n my:n :} w h then ;
-\ Caller chooses output dimensions; one white-backed Cairo surface.
-\ Unsupported graphics, mapping and nonplaceable WMF fail explicitly.
+\ Render the x/y/width/height window of a full frame, in any consistent
+\ caller units, directly into w/h output pixels. The whole frame is never
+\ rasterized or resampled. The caller's check can cancel during playback.
+: RENDER-PART ( str n n n n n n n n [ -- ] ^ARENA:arena -- ^RASTER:surface )
+   {: source:str w:n h:n fw:n fh:n x:n y:n cw:n ch:n check ar:^ :}
+   w 0 <= h 0 <= or fw 0 <= or fh 0 <= or x 0< or y 0< or cw 0 <= or ch 0 <= or
+   x fw > or y fh > or cw fw x - > or ch fh y - > or if E-DATA throw then
+   check execute
+   w s>f cw s>f f/ {: sx:r :} h s>f ch s>f f/ {: sy:r :}
+   fw s>f sx f* fh s>f sy f* x negate s>f sx f* y negate s>f sy f* VIEWPORT-MAKE {: box:viewport :}
+   source WMF? if
+      source PLACE {: hd:place :} w h ar RASTER:OPEN {: s:^ :}
+      s 1.0 1.0 1.0 1.0 RASTER:CLEAR s source box hd check ['] WMF-IN ARENA:WITH check execute s exit
+   then
+   source EMF? if
+      source HEADER {: hd:header :} w h ar RASTER:OPEN {: s:^ :}
+      s 1.0 1.0 1.0 1.0 RASTER:CLEAR s source box hd check ['] EMF-IN ARENA:WITH check execute s exit
+   then E-FORM throw ;
+\ Whole white-backed antialiased rendition with no cancellation callback.
 : RENDER ( str n n ^ARENA:arena -- ^RASTER:surface )
    {: source:str w:n h:n ar:^ :}
-   source WMF? if source w h ar WMF-RENDER exit then
-   source EMF? if source w h ar EMF-RENDER exit then E-FORM throw ;
+   source w h w h 0 0 w h [: ;] ar RENDER-PART ;
 ;package
