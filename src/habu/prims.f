@@ -581,9 +581,6 @@ EPPRIM: HEAP realloc PE-PTR-U8 PE-IN PE-N PE-IN  PE-NULLABLE-U8 PE-OUT ECLOSE-PR
 EPPRIM: HEAP free PE-PTR-U8 PE-IN ECLOSE-PRIVATE
 \ madvise(addr, len, advice): 0, or -1 when the system rejects it.
 EPPRIM: HEAP madvise PE-PTR-U8 PE-IN PE-N PE-IN PE-N PE-IN  PE-N PE-OUT ECLOSE-PRIVATE
-\ mincore(addr, len) over at most 64 pages: bit i set when page i is resident;
-\ -1, as for 64 resident pages, when the system rejects it.
-EPPRIM: HEAP mincore PE-PTR-U8 PE-IN PE-N PE-IN  PE-N PE-OUT ECLOSE-PRIVATE
 EPPRIM: BOOT block-note PE-PTR-A PE-IN PE-N PE-IN ECLOSE-PRIVATE
 EPRIM: dup2     PE-N PE-IN PE-N PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: close-range PE-N PE-IN PE-N PE-IN  PE-N PE-OUT EPRIM;   \ ( first last -- 0|-1 ) closes every open descriptor first..last, -1 last for all

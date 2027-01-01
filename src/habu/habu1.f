@@ -2118,32 +2118,6 @@ private
    1 G-POP  0 G-POP  SPAN-RELEASE,
    HB-TARGET-LINUX? IF 0 G-PUSH ELSE SYS-PUSH THEN ;
 
-\ Bit 0 of each byte of x12, gathered into its low byte, byte k's at bit k:
-\ the product puts byte k's bit at bit 56+k, and no other term reaches them.
-: RESIDENT-BITS, ( -- )
-   12 12 $0101010101010101 ANDI,  12 12 11 MUL,  12 12 56 LSRI, ;
-
-\ mincore is Linux arm64's syscall 232 and Darwin's 78 (xnu
-\ bsd/kern/syscalls.master); each sets bit 0 of a resident page's byte.
-: BMINCORE ( -- )                  \ ( addr len -- bits|-1 )
-   LBL {: failed:label :}
-   LBL {: done:label :}
-   1 G-POP  0 G-POP
-   SP SP 64 SUBI,
-   31 31 SP 0 STP,  31 31 SP 16 STP,  31 31 SP 32 STP,  31 31 SP 48 STP,
-   2 SP 0 ADDI,
-   HB-TARGET-LINUX? IF 232 ELSE 78 THEN SYS,
-   C-CS failed BCOND,
-   9 0 MOVZ,  11 $0102040810204080 LIT64,
-   8 0 ?do
-      12 SP i 8 * LDR,  RESIDENT-BITS,
-      i 0<> if 12 12 i 8 * LSLI, then
-      9 9 12 ORR,
-   loop
-   0 9 0 ADDI,  done B,
-   failed LBL,  0 0 MOVN,
-   done LBL,  SP SP 64 ADDI,  0 G-PUSH ;
-
 \ x14 = the value of type n in Linux's auxiliary vector, the pairs after envp's
 \ NULL; branches to the label at AT_NULL or with no envp.
 : AUX-VALUE, ( label n -- )
@@ -4528,7 +4502,6 @@ package ENGINE-EMIT
    s" mmap" [: ['] BMMAP 6 PROVIDED-XT:MEM-MMAP HOOKED ;] FPRIM
    s" munmap" [: ['] BMUNMAP 2 PROVIDED-XT:MEM-MUNMAP HOOKED ;] FPRIM
    s" madvise" ['] BMADVISE FPRIM-L
-   s" mincore" ['] BMINCORE FPRIM-L
    s" mremap" [: ['] BMREMAP 3 PROVIDED-XT:MEM-MREMAP HOOKED ;] FPRIM
    s" env-match" ['] BENVMATCH FPRIM-L
    s" ffi-call" ['] BFFI-CALL FPRIM

@@ -1481,9 +1481,9 @@ MAIN-PARK-CREATE, which main's PARK-SELF calls only where TASK-SELF-N is 0;
 only the main thread runs main-region code, since another thread entering a
 callback bound to the main region dies in the thunk, on the owner another
 thread holds (CB-OWNER-BUSY) or on a region with no foreign call open
-(CB-NO-FRAME) (`BCB-ENTER src/habu/habu1.f:2292-2320`,
-`region-found src/habu/habu1.f:2587-2600`,
-`CB-OWNER-BUSY$ src/habu/habu1.f:2675-2677`; the ffi-callback suite's
+(CB-NO-FRAME) (`BCB-ENTER src/habu/habu1.f:2266-2294`,
+`region-found src/habu/habu1.f:2561-2574`,
+`CB-OWNER-BUSY$ src/habu/habu1.f:2649-2651`; the ffi-callback suite's
 `SLEEPING test/ffi-callback-child.f:40-44` and
 `OUTSIDE test/ffi-callback-child.f:34-38` cases show both). The header says
 why one atomic step per CAS, store or load is sound on arm64 and x86-64. Left

@@ -66,32 +66,6 @@ using X64RT
    OS-MMAP-FLAGS
    NR-MMAP SYS-PUSH, ;
 
-\ Bit 0 of each byte of rax, gathered into its low byte, byte k's at bit k,
-\ by the multiplier in r9; rcx is lost.
-: RESIDENT-BITS, ( -- )
-   RCX $0101010101010101 IMM64,  RAX RCX ASM-SINK ENC-AND-RR
-   RAX R9 ASM-SINK ENC-IMUL-RR  RAX 56 >IMM8 ASM-SINK ENC-SHR-RI8 ;
-
-\ ( addr len -- bits|-1 ): mincore is syscall 27
-\ (arch/x86/entry/syscalls/syscall_64.tbl).
-: MINCORE-ROW ( -- )
-   X64CODE:LBL X64CODE:LBL {: failed:label done:label :}
-   RSI POP,  RDI POP,
-   RSP 64 >IMM8 ASM-SINK ENC-SUB-RI8  RAX ZERO-REG,
-   8 0 ?do RAX RSP i CELL * MEM-OFF ASM-SINK ENC-MOV-MR loop
-   RDX RSP ASM-SINK ENC-MOV-RR
-   27 SYS,  C-B failed JCC,
-   R8 ZERO-REG,  R9 $0102040810204080 IMM64,
-   8 0 ?do
-      RAX RSP i CELL * MEM-OFF ASM-SINK ENC-MOV-RM  RESIDENT-BITS,
-      i 0<> if RAX i 8 * >IMM8 ASM-SINK ENC-SHL-RI8 then
-      R8 RAX ASM-SINK ENC-OR-RR
-   loop
-   RAX R8 ASM-SINK ENC-MOV-RR  done JMP,
-   failed X64CODE:LBL,  RAX -1 >IMM32 ASM-SINK ENC-MOV-RI32
-   done X64CODE:LBL,
-   RSP 64 >IMM8 ASM-SINK ENC-ADD-RI8  0 G-PUSH ;
-
 \ newfstatat writes the x86-64 struct stat, whose st_mode sits at 24 behind
 \ three u64s where aarch64's sits at 16; the size and the two times sit where
 \ aarch64's do. The fix rewrites the layout src/lib/fs.f reads, as habu1.f
@@ -908,7 +882,6 @@ public
    s" free" [: ['] FREE-ROW 1 PROVIDED-XT:MEM-FREE HOOKED ;] PRIM
    \ madvise is syscall 28 (arch/x86/entry/syscalls/syscall_64.tbl).
    s" madvise" [: RDX POP, RSI POP, RDI POP,  28 SYS-PUSH, ;] PRIM
-   s" mincore" [: MINCORE-ROW ;] FPRIM
    s" block-note" [: [: DSP 2 CELL * >IMM8 ASM-SINK ENC-SUB-RI8 ;] 2 PROVIDED-XT:MEM-BLOCK HOOKED ;] PRIM
    s" mkdir" [: RDX POP, RSI POP, RDI AT-FDCWD,  NR-MKDIR FS-SYS-PUSH, ;] PRIM
    s" rmdir" [: RSI POP, RDI AT-FDCWD, RDX AT-REMOVEDIR IMM32,  NR-RMDIR FS-SYS-PUSH, ;] PRIM
