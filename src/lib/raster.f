@@ -22,6 +22,7 @@ FUNCTION: C-CREATE cairo_create ( ^u8 -- nullable<u8> ) ;FUNCTION
 FUNCTION: C-DROP cairo_destroy ( ^u8 -- ) ;FUNCTION
 FUNCTION: C-STATUS cairo_status ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: C-FLUSH cairo_surface_flush ( ^u8 -- ) ;FUNCTION
+FUNCTION: C-DIRTY cairo_surface_mark_dirty_rectangle ( ^u8 i32 i32 i32 i32 -- ) ;FUNCTION
 FUNCTION: C-DATA cairo_image_surface_get_data ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: C-STRIDE cairo_image_surface_get_stride ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: C-SAVE cairo_save ( ^u8 -- ) ;FUNCTION
@@ -162,6 +163,9 @@ public
    bytes STR:DATA 0 w h stride C-IMAGE-DATA NATIVE {: image:^ :}
    [: image C-IMAGE-STATUS 0<> if E-IMAGE throw then s CTX image w h BLIT-IN s CHECK ;]
    [: image C-IMAGE-DROP ;] finally ;
+\ Caller has finished modifying borrowed pixel bytes in this rectangle.
+: DIRTY ( ^surface n n n n -- )
+   {: s:^ x:n y:n w:n h:n :} s IMAGE x y w h C-DIRTY ;
 \ Borrowed top-down rows, width, height and stride. After pixels have
 \ been borrowed, further paint can alter them; a consumer must use them now.
 : PIXELS ( ^surface -- str n n n )

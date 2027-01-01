@@ -60,18 +60,19 @@ CAST: >PAGE ( ^u8 -- ^page )
    {: path:^ p:^ :} p PAGE-RASTER @ {: s:^ :}
    s p PAGE-MATRIX @ MATRIX s RASTER:PATH
    path PDF-GRAPHICS:COUNT 0 ?do path i PDF-GRAPHICS:ELEMENT s ELEMENT loop ;
-: TRACK ( ^page bool n [ -- ] -- )
-   {: p:^ stroke:bool id:n paint :}
+: TRACK ( ^page bool n bool [ -- ] -- )
+   {: p:^ stroke:bool id:n keep:bool paint :}
    p PAGE-VISIBILITY @ MATCH nullable
       none OF ENDOF
-      some OF {: v:^ :} p PAGE-RASTER @ stroke RASTER:BOUNDS id v paint PDF-VISIBILITY:TRACK ENDOF
+      some OF {: v:^ :} p PAGE-RASTER @ stroke RASTER:BOUNDS id v paint PDF-VISIBILITY:PAINT if
+         keep 0= if p PAGE-RASTER @ RASTER:PATH then exit then ENDOF
    ;MATCH paint execute ;
 : FILL ( ^page bool bool n -- )
    {: p:^ even:bool keep:bool id:n :} p PAGE-RASTER @ {: s:^ :}
-   p false id [: s even keep RASTER:FILL ;] TRACK ;
+   p false id keep [: s even keep RASTER:FILL ;] TRACK ;
 : STROKE ( ^page bool n -- )
    {: p:^ keep:bool id:n :} p PAGE-RASTER @ {: s:^ :}
-   p true id [: s keep RASTER:STROKE ;] TRACK ;
+   p true id keep [: s keep RASTER:STROKE ;] TRACK ;
 : GLYPH-ID ( ^page -- n )
    PAGE-VISIBILITY @ MATCH nullable
       none OF 0 ENDOF some OF PDF-VISIBILITY:GLYPH ENDOF ;MATCH ;
@@ -170,7 +171,7 @@ private
    s m x s>f y s>f PDF-GRAPHICS:MOVE MATRIX
    p PAGE-VISIBILITY @ MATCH nullable none OF ENDOF some OF drop
       s RASTER:PATH s 0.0 0.0 w s>f h s>f RASTER:RECT ENDOF ;MATCH
-   p false 0 [: s bytes w h w 4 * RASTER:BLIT ;] TRACK ;
+   p false 0 false [: s bytes w h w 4 * RASTER:BLIT ;] TRACK ;
 public
 : IMAGE ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^page -- )
    {: image:PDF-TEXT:image ctm:PDF-GRAPHICS:matrix style:^ p:^ :}

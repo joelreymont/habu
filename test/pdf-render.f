@@ -132,7 +132,7 @@ TYPED-VARIABLE CONFIG PROP:config
 : VISIBILITY-CASES ( ^ARENA:arena -- )
    {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
    FONT$ bytes FS:READ-FILE+ TTRUE bytes VEC:BYTES {: font:str :} font a PUNCTUATION
-   font 0 1 a VISIBILITY-SOFT font 255 0 a VISIBILITY-SOFT
+   font 0 1 a VISIBILITY-SOFT font 128 1 a VISIBILITY-SOFT font 255 0 a VISIBILITY-SOFT
    s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET 1 g 9 49 31 31 re f" font s" " s" " 0 1 a VISIBILITY-CASE
    s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET q 45 0 0 45 0 40 cm /Im Do Q" font S\" \xff" s" /Width 1 /Height 1 /ImageMask true /BitsPerComponent 1" 1 1 a VISIBILITY-CASE
    s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET 1 g q 45 0 0 45 0 40 cm /Im Do Q" font S\" \x00" s" /Width 1 /Height 1 /ImageMask true /BitsPerComponent 1" 0 1 a VISIBILITY-CASE
