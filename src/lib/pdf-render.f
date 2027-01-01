@@ -286,7 +286,7 @@ public
 : SHOW-EACH ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^page [ str n r r r n -- ] -- r )
    {: raw:str g:^ m:PDF-GRAPHICS:matrix p:^ sink :}
    p PAGE-FONTS @ {: fonts:^ :} g PDF--TEXT-TEXT--STATE:MODE @ {: mode:n :}
-   mode 3 = if raw g fonts [: p GLYPH-ID sink execute ;] PDF-FONT:GLYPHS-EACH exit then
+   mode 3 = if fonts g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:ADVANCE-FACE raw g fonts [: p GLYPH-ID sink execute ;] PDF-FONT:GLYPHS-EACH exit then
    mode 0< mode 2 > or if PDF:E-STREAM-FORM throw then
    g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
    p PAGE-INSIDE @ if

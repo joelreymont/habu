@@ -107,12 +107,12 @@ private
    s" 1 begincodespacerange <0000><FFFF> endcodespacerange 2 begincidchar <0011> 1 <0385> 901 endcidchar 1 beginnotdefchar <0011> 17 endnotdefchar"
    false a PDF-FIXTURE:CID-CFF-ENCODED VEC:BYTES a PDF:INDEX {: ix:^ :}
    ix [: ix swap a ENCODED-PAGE ;] PDF:PAGES-EACH 1 T= ;
-: DEFAULT-GLYPHS ( ^PDF:index ^PDF:page ^PDF-FONT:fonts ^ARENA:arena -- )
-   {: ix:^ p:^ fonts:^ a:^ :}
+: SECOND-GLYPH ( ^PDF:index ^PDF:page ^PDF-FONT:fonts ^ARENA:arena n -- )
+   {: ix:^ p:^ fonts:^ a:^ left:n :}
    ix p fonts 200 a PDF-RENDER:PAGE RASTER:PIXELS {: rgba:str w:n h:n stride:n :}
    w 200 T= h 200 T=
    200 0 do 200 0 do
-      i 110 >= i 130 < and j 150 >= and j 180 < and if 0 else 255 then {: expected:n :}
+      i left >= i left 20 + < and j 150 >= and j 180 < and if 0 else 255 then {: expected:n :}
       rgba STR:DATA j stride * + i 4 * + {: px:^ :}
       px c@ expected = px 1+ c@ expected = and px 2 + c@ expected = and px 3 + c@ 255 = and
       0= if PDF:E-SYNTAX throw then
@@ -120,14 +120,19 @@ private
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: text:^ :}
    ix p [: fonts PDF-FONT:RESOLVE ;] [: drop fonts text PDF-FONT:SHOW+ ;] PDF-TEXT:TEXT-EACH
    text VEC:BYTES s" AB" STR:= TTRUE ;
-: DEFAULT-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
-   {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
-   [: ix p fonts a DEFAULT-GLYPHS ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+: SECOND-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n -- )
+   {: ix:^ p:^ a:^ left:n :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   [: ix p fonts a left SECOND-GLYPH ;] [: fonts PDF-FONT:CLOSE ;] finally ;
 : DEFAULT-CID ( ^ARENA:arena -- )
    {: a:^ :} s" BT /F1 100 Tf 1 0 0 1 10 20 Tm <00110385> Tj ET" a CFF s" /CIDFontType0C"
    s" 1 begincodespacerange <0000><FFFF> endcodespacerange 2 begincidchar <0011> 1 <0385> 901 endcidchar"
    false a PDF-FIXTURE:CID-CFF-ENCODED VEC:BYTES a PDF:INDEX {: ix:^ :}
-   ix [: ix swap a DEFAULT-PAGE ;] PDF:PAGES-EACH 1 T= ;
+   ix [: ix swap a 110 SECOND-PAGE ;] PDF:PAGES-EACH 1 T= ;
+: INVISIBLE ( ^ARENA:arena -- )
+   {: a:^ :} s" BT /F1 100 Tf 1 0 0 1 10 20 Tm 3 Tr <0011> Tj 0 Tr <0385> Tj ET" a CFF s" /CIDFontType0C"
+   s" 1 begincodespacerange <0000><FFFF> endcodespacerange 2 begincidchar <0011> 1 <0385> 901 endcidchar 1 beginnotdefchar <0011> 17 endnotdefchar"
+   false a PDF-FIXTURE:CID-CFF-ENCODED VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a 60 SECOND-PAGE ;] PDF:PAGES-EACH 1 T= ;
 : SWAPPED-BOUNDS ( ^PDF:index ^PDF:page ^ARENA:arena -- )
    {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
    [: s" /F1" p PDF-PAGE:RESOURCES @ fonts PDF-FONT:RESOLVE
@@ -155,6 +160,6 @@ private
    face FONT:CLOSE a CFF s" /CIDFontType0C" false a DOCUMENT a CFF s" /CIDFontType0C" true a DOCUMENT
    a CFF a OTF s" /OpenType" false a DOCUMENT a CFF a OTF s" /OpenType" true a DOCUMENT
    a CFF s" /CIDFontType0C" a ENCODED a CFF a OTF s" /OpenType" a ENCODED
-   a SWAPPED a DEFAULT-CID a ARENA:RELEASE T-REPORT ;
+   a SWAPPED a DEFAULT-CID a INVISIBLE a ARENA:RELEASE T-REPORT ;
 RUN
 ;package
