@@ -20,7 +20,7 @@ also a library; `-core.f` and `-lib.f` hold what tests and other tools reuse;
   `memory-report.f` (the file `hb --memory-profile FILE` wrote, by
   allocating word and by table), `hot-words.f` (the engine's hot-word list,
   `src/habu/hot-words.txt`, from `build-profile.f` reports).
-- Checks: `check.f`, `lsp.f` and `lsp-*.f`.
+- Language server: `lsp.f` and `lsp-*.f`.
 - Inspection: `engine-size.f`, `imagedisasm.f`, `code-dump.f`; `locate.f`
   (each definition of a word, with the comment above it and the lines after
   it) and `where.f` (its definition lines and every line using it), both

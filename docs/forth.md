@@ -74,7 +74,7 @@ rules. Build and test procedures live in [bootstrap.md](bootstrap.md) and
   `DO`, `I`, `LEAVE`, `;match`, `[']`, `{:`, …), a top-level keyword but
   `host` and `target` (`package`, `public`, `using`, `create`, `variable`,
   `immediate`, …), `;`, `:}` and the parsers `char` and `'`:
-  `E-RESERVED-DEFINITION`, rc 70, under `--load` and `tools/check.f` alike.
+  `E-RESERVED-DEFINITION`, rc 70.
   Lexical locals such as `{: i:n :}` stay legal.
 - **A number-shaped name is rejected.** Every definer rejects a name the
   number reader claims, a number out of range included: `: 42` writes
@@ -91,9 +91,7 @@ rules. Build and test procedures live in [bootstrap.md](bootstrap.md) and
   `E-LITERAL-RANGE` at top level. There is no `BASE`, `HEX` or
   `DECIMAL`: write `$ff` for hex, and `.` prints decimal.
 - **Engine sources are exempt from the reserved-word rule**: they implement the
-  language and define the reserved words themselves. `tools/check.f` does not
-  check a file the engine provides (`E-ENGINE-PROVIDED`); rebuilding `bin/hb`
-  checks it.
+  language and define the reserved words themselves.
 - **Namespaces are wordlists.** A qualified name has exactly one non-edge colon
   (`HB:COUNT`, `PTX:COUNT`, `MAKI:COUNT`): the qualifier names the wordlist, the
   record stores the tail. Write qualifier and tail in one case (`HB:COUNT`).
@@ -225,10 +223,10 @@ private
   order.
 - `seal-package` is a package keyword beside `public`. Inside a package it
   seals it: reopening it, defining into either of its wordlists or `EXPORT`
-  into it is then rejected `E-SEALED-PACKAGE` at the name, rc 70, by the load
-  and by `tools/check.f`. Sealing also keeps the package's private words from
-  another package's `EXPORT` (`E-SEALED-PACKAGE`). Outside a package it is
-  rejected (`E-PKG-CONTEXT`). Like `public` it names no word: in a body
+  into it is then rejected `E-SEALED-PACKAGE` at the name, rc 70. Sealing also
+  keeps the package's private words from another package's `EXPORT`
+  (`E-SEALED-PACKAGE`). Outside a package it is rejected (`E-PKG-CONTEXT`).
+  Like `public` it names no word: in a body
   or after `'` it is `E-UNDEFINED`. A build also seals every package its
   engine files made before it reads program source; an application package
   without `seal-package` stays reopenable. So a stripped program cannot
@@ -329,9 +327,9 @@ public
   below its tree, run from the tree. That entry's tree-relative require of a
   path Habu also has loads Habu's file, so an entry below its tree first sets
   its root to the tree (`s" .." SOURCE-ROOT:ROOT!`), then requires the tree's
-  files tree-relative (`src/model.f`): it loads from any working directory,
-  and `tools/check.f` checks it and every file it loads. A relative `--load`
-  entry or program file is relative to the working directory alone; a dependency keeps the root that resolved it for
+  files tree-relative (`src/model.f`): it loads from any working directory. A
+  relative `--load` entry or program file is relative to the working directory
+  alone; a dependency keeps the root that resolved it for
   its own loads; an absolute path bypasses the search, and its root is the
   first of the requiring file's root, the engine root and, outside a command,
   the working directory that holds it, else its own directory, so a tree placed
@@ -357,12 +355,10 @@ public
   (`CD <dir>` is `ROOT!`). `SOURCE-ROOT:FILE-ROOT! ( str -- )` acts as
   `ROOT!` does, but a relative directory is taken relative to the directory of
   the file the innermost load reads, so `s" .." SOURCE-ROOT:FILE-ROOT!` sets the
-  same root whoever loads the file. `tools/check.f` follows a top-level call of
-  either word right after an `s"` literal and checks on under the root it sets.
-  A file scopes a root with
-  `SOURCE-ROOT:WITH ( str [ -- ] -- )`, which restores the caller's on
-  return or throw; a root that does not resolve to a searchable directory, and
-  an image save inside the scope, are rejected by name.
+  same root whoever loads the file. A file scopes a root with `SOURCE-ROOT:WITH
+  ( str [ -- ] -- )`, which restores the caller's on return or throw; a root
+  that does not resolve to a searchable directory, and an image save inside the
+  scope, are rejected by name.
   `SOURCE-ROOT:ACTIVE-SOURCE ( -- str str str )` answers the file the
   innermost load is reading: the path it resolved to, the root that resolved
   it and its bytes; called with no file loading it is rejected `E-SOURCE-ROOT`.
@@ -395,11 +391,7 @@ public
   may be reused. Shadowing an outer, global or built-in word from inside a
   package is legal (a different wordlist), a word in the package's own `global`
   section included, and one tail may live in several packages (`APP:RESET`,
-  `MK:RESET`). `tools/check.f`'s file scan holds no wordlists, so it cannot
-  tell which word a use binds: it refuses a file that defines, or `undefine`s, a
-  word spelled `include`, `included`, `require`, `required` or `provided`, in
-  any case, and then uses that spelling as a loader (`E-LOADER-FORM`); name the
-  word otherwise. A `does>` definer `MK`, or an `EXPORT` of one, also publishes
+  `MK:RESET`). A `does>` definer `MK`, or an `EXPORT` of one, also publishes
   its clause as `MK;does` beside it, so another word named `MK;does` in either
   section of the package rejects `MK`, and a later `MK;does` is rejected.
 - `EXPORT NAME` inside an open package re-exports an EXISTING word into the
@@ -461,10 +453,7 @@ calls one package throughout.
   an existing binding: it is the sole resolver of an otherwise-unresolved
   name, or a hard error.
 - An ambiguous tail is rejected at the reference site, naming each used package
-  it resolves in; qualify the one meant or rename the collision. Under
-  `tools/check.f --all-errors` or `--verify-only` the rejected definition keeps
-  its declared effect for later callers and the check goes on to report every
-  later rejection; the same holds for the shadow below.
+  it resolves in; qualify the one meant or rename the collision.
 - A bare tail resolving to a GLOBAL while a used package ALSO exports it is
   `E-USING-SHADOW-GLOBAL` at the reference site, naming both candidates
   (`global TOK`, `PKG:TOK`) with arities. So a package whose public tails are
@@ -553,11 +542,7 @@ compact-variant = variant-name
 `BUFFER name N`, N a number literal or a `constant`'s name, above 0, lays N
 bytes inline from the next cell; a computed size is bound with `constant`
 first. Any other name, a `variable`, a colon word or a value below 1 is
-rejected at N (`error[E-BAD-DECLARATION]`). The check reads the value of a
-constant hb itself holds, and of one whose source writes it as a number or a
-constant's name directly before `constant`; a count naming a constant whose value only the run computes
-(`HB constant IDH`, HB a colon word) leaves the declaration and the uses of its
-words to the run (`warning[W-CHECK-DEFERRED]`). The record stays whole cells, so
+rejected at N (`error[E-BAD-DECLARATION]`). The record stays whole cells, so
 the field after it starts at the next cell boundary past the bytes. `MAKE`
 takes one value per `FIELD` and ceil(N / CELL) values of type `n` per `BUFFER`,
 in declaration order, and `UNMAKE` answers them; those cells also fill any
@@ -1032,18 +1017,16 @@ multi-cell type rationale is `docs/design.md` "Types".
 - **A definition holding `does>` creates the word its clause acts for.** Its
   head calls `create`, or a definer whose created effect the checker knows,
   before `does>` and before any `if`, loop, `case`, quotation, `exit`, `leave`
-  or `recurse`. Otherwise the load and `tools/check.f` reject the definition
-  at its `does>`, `E-DOES-UNCREATED`, rc 70, `` `does>` needs a word this
-  definition creates ``; a `does>` word that patches a word made earlier is no
-  part of the language. A head that, between `create` and `does>`, retires its
-  new word (`XREF:UNDEFINE-NAME`) or runs a caught failing `evaluate` that
-  created one leaves `does>` none, and the kernel stops it, `E-DOES-UNCREATED`,
-  rc 70.
+  or `recurse`. Otherwise the load rejects the definition at its `does>`,
+  `E-DOES-UNCREATED`, rc 70, `` `does>` needs a word this definition
+  creates ``; a `does>` word that patches a word made earlier is no part of the
+  language. A head that, between `create` and `does>`, retires its new word
+  (`XREF:UNDEFINE-NAME`) or runs a caught failing `evaluate` that created one
+  leaves `does>` none, and the kernel stops it, `E-DOES-UNCREATED`, rc 70.
 - **A `STRUCTURE`, `ENUM`, `SUMTYPE` or `MUTUAL` body is parsed by its
-  definer.** It takes `\` and `( … )` comments as code does, on the load and
-  in `tools/check.f`: a comment beside a `FIELD` or `VARIANT` line declares
-  nothing. An unclosed `(` runs to the end of the input and is rejected
-  `E-UNTERMINATED-COMMENT`, on the load and in `tools/check.f`.
+  definer.** It takes `\` and `( … )` comments as code does: a comment beside a
+  `FIELD` or `VARIANT` line declares nothing. An unclosed `(` runs to the end
+  of the input and is rejected `E-UNTERMINATED-COMMENT`.
 - **A `FIELD` holds a value, not a body.** A payload is a type expression
   (letter param, concrete cell type, `^T`, closed arity-0 family, applied
   family such as `option<n>`, or a quotation `[ in -- out ]`). A quotation
@@ -1135,10 +1118,6 @@ with no line, a `(` after SENSE not followed by one name and `)`, a token after
 a `FINAL` row's ACTION other than those three, a `\` anywhere in a row, and a
 `(` in a row but right after SENSE. DEFINE reads the table with `parse-name`,
 so neither opens a comment there; comments go above the table.
-`tools/check.f` skips the table
-(`parses-through: FSM:DEFINE 0 ( ;DEFINE )`) and checks the code after it; the
-generated words are left to the run, so their uses are `W-CHECK-DEFERRED` under
-`--verify-only`.
 
 `FSM:LINES ( ^u8 n [ ^u8 n ^u8 n ^u8 n -- ] -- )` reads a table's text, from
 its `<NAME>` through `;DEFINE`, with DEFINE's grammar and `FSM:E-SYNTAX`, then
@@ -1311,8 +1290,8 @@ named words, with one word that runs them in order.
   target is rejected until the file supports it.
 - **Keep lines short**, about 60 columns at most: people read this code.
 - **A leading `#!` line is a comment** in a program `hb` runs from a file or
-  standard input, in every file `--load`, `include` and `require` load, and in
-  the subject `tools/check.f` checks. A `#!` anywhere else is an ordinary token.
+  standard input and in every file `--load`, `include` and `require` load. A
+  `#!` anywhere else is an ordinary token.
 - **`FS:EXECUTABLE? ( str -- bool )` reads an execute bit on POSIX.**
   Windows has none, so there it answers whether the path exists.
 - **On Windows a mode is only the read-only attribute.** `FS:CHMOD-MODE`,
@@ -1673,15 +1652,13 @@ package-scoped arity-0 family, the substrate of `NEWTYPE`:
   `DEFTYPE REV str` gives `>REV` and `REV>STR`. A base holding `:`, `<`, `^` or
   `[` is rejected.
 - The name cannot be a built-in type, a role, an atom prefix, a one-letter type
-  variable or `ptr`: `DEFTYPE IDX`, `DEFTYPE A` and `DEFTYPE PTR` reject with
-  `bad newtype declaration '…': reserved name`. A family the
-  scope already has is `duplicate family`; a package may shadow a global
-  or another package's family. `tools/check.f` reports each rejection as
-  `E-BAD-DECLARATION` (`decl` `newtype`).
+  variable or `ptr`: `DEFTYPE IDX`, `DEFTYPE A` and `DEFTYPE PTR` are
+  `E-BAD-DECLARATION`, `reserved name`. A family the scope already has is
+  `E-BAD-DECLARATION`, `duplicate family`; a package may shadow a global or
+  another package's family.
 - Inside top-level package B or a part named B, no family definer takes a tail
   X while a `DEFLINEAR` or `VALUE-RECORD` name `B:X` exists: `NEWTYPE thing`
-  after `DEFLINEAR B:thing` is `bad newtype declaration 'thing': reserved
-  name`, rc 70, and `E-BAD-DECLARATION` from `tools/check.f`.
+  after `DEFLINEAR B:thing` is `E-BAD-DECLARATION`, `reserved name`, rc 70.
 
 **`DEFLINEAR name` — a global linear cell type.** It is top-level
 only and rejected inside a checked body.
@@ -1698,7 +1675,7 @@ only and rejected inside a checked body.
   any package declares, bare, or as `B:tail` where top-level B or any part
   named B declares it, in every scope; and a token holding `<`, `>`, `,`, `)`,
   `(`, `"` or `\` (source names the type again, where those bytes open a
-  comment, string or line comment for `tools/check.f`). `CELL` is legal
+  comment, string or line comment). `CELL` is legal
   beside `cell`.
 - No converters are derived. `DEFLINEAR` records the package it runs in; only
   that package's private `LINEAR:` declarations mint and erase the token
@@ -1976,13 +1953,12 @@ edge) are rejected unless they are structural closers (`else`, `then`, `loop`,
 
 - `TRUSTED: NAME ( eff ) body ;` records `eff` without judging the body's stack
   effect or types, then compiles it. Its tokens are refused as a `:` body's are,
-  under the same codes, by `--load`, `--verify-only`, `--all-errors` and the
-  language server: an undefined word, an out-of-range literal or character, an
-  open, stray or dead control structure, a loop word outside its loop, a
-  malformed `MATCH` or `construct`, an unmodeled immediate. A `MATCH` whose
-  scrutinee only the stack decides (`E-T0-MATCH`), an `is` whose target names no
-  deferred word (`E-T0-DEFER`) and a tick of a word compiled code cannot call
-  (`E-UNDEFINED`) are rejected by the load alone.
+  under the same codes: an undefined word, an out-of-range literal or
+  character, an open, stray or dead control structure, a loop word outside its
+  loop, a malformed `MATCH` or `construct`, an unmodeled immediate. A `MATCH`
+  whose scrutinee only the stack decides (`E-T0-MATCH`), an `is` whose target
+  names no deferred word (`E-T0-DEFER`) and a tick of a word compiled code
+  cannot call (`E-UNDEFINED`) are rejected too.
   A body that reaches a word the checker cannot model (`evaluate` and other
   metaprogramming) is `E-UNCHECKABLE`; checked build paths treat that as a
   rejection unless the call sits behind a named, tested `TRUSTED:` boundary.
@@ -2097,11 +2073,11 @@ RUN
 
 A live compile sees the records that exist at that moment, so a package word
 declared later cannot shadow the global a body named. A verifier that rereads
-recorded source in an engine already holding it (the build's certify step,
-`--all-errors`) binds each body token the same way: to the newest record before
-the definition, package first, used publics included, so a used public exported
-later is neither a candidate nor a shadow. One limit: an `undefine`d spelling
-defined again binds its earlier text against every later record too.
+recorded source in an engine already holding it binds each body token the same
+way: to the newest record before the definition, package first, used publics
+included, so a used public exported later is neither a candidate nor a shadow.
+One limit: an `undefine`d spelling defined again binds its earlier text against
+every later record too.
 
 ## Checker & type model
 
@@ -2568,9 +2544,6 @@ definition, and a map that fails throws `E-BODY-TEXT`.
   convert at the constant when every use is that role, else at the use. Its value
   counts as a literal's: it passes into a fixed-width input or output only when it
   fits, and a constant 0 is rejected as a divisor or a throw code.
-  `--verify-only` runs nothing: it types a constant of a literal or of another
-  constant so, and gives one whose value an expression makes `( -- a )`, which
-  the load then types.
 - **`$hex` for bit patterns, addresses, offsets and encodings; decimal for
   counts and quantities.** A format's constants keep its spec's spelling.
   `$hex` parses case-insensitively with an optional leading `-`.
@@ -2646,9 +2619,8 @@ runtime or analysis layer.
 - Remove scratch and debug prints before commit.
 - A definition that fails to compile in raw engine mode reports the undefined
   word on stderr and may spill the rest of the definition through the
-  interpreter. `tools/check.f --all-errors` and `--verify-only` report every
-  rejected definition, each for the one fault the load rejects it for; the
-  `src/core/rejection.f` header states the form of a rejection's record.
+  interpreter. The `src/core/rejection.f` header states the form of a
+  rejection's record.
 
 ## Habu Native Tooling Gotchas
 
@@ -2727,7 +2699,7 @@ runtime or analysis layer.
   size always comes from the declaration. Both words must be free in both
   sections of the package they land in, Q for a qualified `Q:NAME`
   (`E-DUPLICATE-DEFINITION`). Nothing is defined when any check
-  rejects, under `--all-errors` too.
+  rejects.
 - **`HEAP NAME Type` for a record with its own lifetime**: `NAME-NEW ( --
   ^Type )` answers a fresh zero-filled record and `NAME-RELEASE ( ^Type -- )`
   frees it. A pointer kept across NAME-RELEASE is stale, and releasing the
@@ -3024,17 +2996,12 @@ sections above.
   allocate zeroed, cell-aligned storage; `allot`, `c,` and `,` do not realign
   following storage (see **Habu Native Tooling Gotchas**).
 - **A fixed buffer's count may be a literal, `( -- n )` word or expression.**
-  The source pre-pass reads a literal without executing it: `0 TYPED-BUFFER B
-  n` is `E-BAD-STORAGE`, while `$40
-  TYPED-BUFFER B n` checks. A single nonliteral count token must resolve to a
-  no-input word producing one `n`-compatible cell; an unknown, ambiguous or
-  shadowed name, `variable`, or `( -- bool )` word is `E-BAD-STORAGE` (`count
-  resolves to no ( -- n ) word`). Expressions such as `N 2 * TYPED-BUFFER B n`
-  are evaluated by the load. A `( -- n )` word whose value is zero passes
-  pre-verification, and the definer rejects it `E-BAD-STORAGE`. The same count
-  rule applies to `LAYOUT-BUFFER`. A `STRUCTURE`'s `BUFFER` count is a
-  literal or a `constant`'s name, never a colon word or an expression: a
-  declaration runs no program code.
+  `$40 TYPED-BUFFER B n` and `N 2 * TYPED-BUFFER B n` load; a count of zero is
+  `E-BAD-STORAGE`, and a `variable` or a `( -- bool )` word as the count is
+  `E-MISMATCH` at `TYPED-BUFFER`. The same count rule applies to
+  `LAYOUT-BUFFER`. A `STRUCTURE`'s `BUFFER` count is a literal or a
+  `constant`'s name, never a colon word or an expression: a declaration runs no
+  program code.
 - **Parsing operands are data.** Top-level `'` and `char`, and body `[']` and
   `[char]`, consume the next blank-delimited token, even across lines, without
   treating its spelling as a comment, quote, definition or reserved name.
@@ -3048,96 +3015,46 @@ sections above.
   enclosing local in a quotation still binds and is read there. A dictionary
   word that parses, such as `require` or `SEE`, is resolved by scope and is not
   inferred to be a keyword from its spelling.
-- **Definer names are raw `parse-name` operands.** `package (` names `(` and
-  `: \ ( -- n ) 1 ;` names `\`; they do not open a comment or line
-  comment. The type definers reject `(` or `\` as names (`E-BAD-NOMINAL-TYPE`
-  for `DEFLINEAR` and `VALUE-RECORD`). A `MUTUAL`'s listed names and member
-  headers are its body: comments there are skipped. A definer or parsing word without its
-  operand is `E-MISSING-NAME` at the keyword in every `tools/check.f` mode,
-  `--verify-only` included. A definer that declares an effect (`defer`,
-  `TRUSTED:`, a `does>` clause, …) with no signature after its
-  name, or one never closed, is `E-MISSING-SIGNATURE` (`add_signature`) at the
-  definer, at `does>` for a clause. `--load` rejects `defer D` and such a
-  clause the same way.
+- **Definer names are raw `parse-name` operands.** `package (` names `(`. Any
+  other definer given `(` or `\` is `E-MISSING-NAME`, but for `STRUCTURE` and
+  `ENUM`, whose name is then `E-BAD-DECLARATION`. A `MUTUAL`'s listed names and
+  member headers are its body: comments there are skipped. A definer or parsing
+  word without its operand is `E-MISSING-NAME` at the keyword. A definer that
+  declares an effect (`defer`, `TRUSTED:`, a `does>` clause, …) with no
+  signature after its name, or one never closed, is `E-MISSING-SIGNATURE`
+  (`add_signature`) at the definer, at `does>` for a clause.
 - **A `create … does>` clause declares its created words' effects.** The
-  source pre-pass learns a scanned clause; for a resident definer, the checker
-  latches the created-word effect at publication. A straight-line wrapper
-  that calls exactly one definer and has no control frame, quotation, `exit`,
-  `leave` or `recurse` inherits it. A `TRUSTED:` body's clause is a
+  checker latches the created-word effect at publication. A straight-line
+  wrapper that calls exactly one definer and has no control frame, quotation,
+  `exit`, `leave` or `recurse` inherits it. A `TRUSTED:` body's clause is a
   declaration even though its body is asserted. The same rule applies to a
-  replacement clause (see **Structures And Enums**). A definer's `create`
-  gives each word it makes `-- ^a` the moment it is made, at top level, in
-  a package or under `evaluate`; a `does>` the definer then reaches replaces it
-  with the clause effect, and a branch that `exit`s before `does>` leaves
-  `-- ^a`.
-- **Renderers can define words absent from source text.** A word whose body
-  reaches `evaluate` or `evaluate-closed` marks the wordlist of its
-  top-level call, and for types in a package's `global` section that
-  package's public one. There, a later unresolved word or type name that may
-  be its product is checked by the subsequent `bin/hb --load` run; in
-  `--verify-only` it is `W-CHECK-DEFERRED` at the use and the verdict is
-  `deferred`. A word that reaches `define-word` but no evaluate word, nominal
-  registration, definition the check left to the run, or `defer` or quotation
-  whose type states `renders` or `nominal` marks words alone: a later missing
-  type is rejected. A top-level run of a word the check did not see, such as
-  one a definer made, or of a definition the check left to the run, defers a
-  later missing type, whether the statement runs it alone, in a structure's
-  body or as a definer. A failure the check pins before that use decides the
-  definition there, rejected or uncheckable; the load names the use instead
-  when the run does not define it. Any call's mark covers every later name qualified by a
-  package the check does not know, since a qualified definition, `DEFLINEAR`
-  or `VALUE-RECORD` it renders may make it. The mark of a call outside every
-  package covers every later bare use. The mark of a call in a package covers
-  later uses anywhere in it and its parts, in its other section and after
-  `;package` and a reopened `package` of it, and, when the mark is in the
-  public wordlist, a use under `using` it and a qualified use from another
-  package; an earlier use, a bare use in another package, or a qualified use
-  of a product the private section holds still rejects, except that a call in
-  the package's `global` section covers every later bare word.
-  A `TRUSTED:` body carries
-  bound calls' renderer facts, and a deferred body retains the facts of calls
-  it binds. A call through a `defer` or an executed quotation has the facts
-  its type states, and one stating `renders` may evaluate text. A quotation that makes one name has the type `[ -- creates ]`,
-  and one that makes more or reads on has `[ -- parses creates ]`. A quotation
-  that calls `recurse` has its definition's facts, as if run more than once. A word that
+  replacement clause (see **Structures And Enums**). A definer's `create` gives
+  each word it makes `-- ^a` the moment it is made, at top level, in a package
+  or under `evaluate`; a `does>` the definer then reaches replaces it with the
+  clause effect, and a branch that `exit`s before `does>` leaves `-- ^a`.
+- **A call has its callee's facts.** A word whose body reaches `evaluate` or
+  `evaluate-closed` may evaluate text. A `TRUSTED:` body carries the facts of
+  the calls it binds. A call through a `defer` or an executed quotation has the
+  facts its type states, and one stating `renders` may evaluate text. A
+  quotation that makes one name has the type `[ -- creates ]`, and one that
+  makes more or reads on has `[ -- parses creates ]`. A quotation that calls
+  `recurse` has its definition's facts, as if run more than once. A word that
   runs a quotation it is handed, other than `execute`, `catch`, `finally` and a
   scope word given its callback, counts as running it more than once.
-  A name already known to the checker resolves before any renderer mark, even
-  if the generated product shadows it. A reached renderer without a read
-  declaration group or `generates:` declaration is itself `W-CHECK-DEFERRED`, even
-  without a later product use. A declared primary product closes that gap;
-  other generated names remain deferred at their uses. Closing a read group with
-  `;FUNCTION` or `;CALLBACK` is not a gap; a `;FUNCTION` with no declaration
-  open is rejected as the load rejects it, unless a deferral before it left the
-  declaration to the run.
-  `EXPORT` preserves an engine-provided definer's coverage declaration; an
-  export of a source-scanned definer remains deferred.
-- **A word the check leaves to the run may keep its quotations, reject types its
-  signature's type variables admit, throw, and divide by or throw what it takes.**
-  Under `--verify-only` these are `W-CHECK-DEFERRED`, and the load decides each:
-  handing it, or a word that hands its own parameter to it, a quotation that reads a
-  local or does more than the parameter's type states; and, for it and for every
-  word that calls it, a tick where its signature has a type variable, a call that
-  leaves such a variable open, types it with anything but a plain scalar or hands a
-  literal 0 to an integer it has not taken where the check stops, or hands on
-  untaken to such an input of a word it calls, and a `catch` of a quotation that
-  calls it.
 - **A text-generating definer can declare its product with `generates:`.** At
-  top level, after the definer, `generates: D ( effect )` assigns every word
-  D makes that effect, as `does>` does. `FUNCTION:` and `CALLBACK:` instead
-  supply their declaration groups. A `generates:` claim
-  does not define the made word; the load judges its actual effect and any
-  other products. An undefined D, a deferred D, a D no `parse-name` or `create`
-  reaches through the words it calls (a `defer` or executed quotation counts only
-  when its type states `parses` or `creates`), a duplicate declaration (including a clause or inherited
-  definer effect), or an invalid effect is `E-GENERATES-DECL`. A used-scope
-  conflict is `E-USING-SHADOW-GLOBAL` or `E-USING-AMBIGUOUS`. The
-  name is one blank-delimited token; the signature opens at the first `(`
-  after blanks, attached to a token or not, and closes at the first `)` byte;
-  a line feed inside it stays in its token. The signature has a fixed byte
-  cap. `undefine D` retires the declaration; `EXPORT` preserves the created-word
-  effect. `--verify-only` reports an undeclared renderer product at its use as
-  deferred. A declared product is checked against its declaration.
+  top level, after the definer, `generates: D ( effect )` assigns every word D
+  makes that effect, as `does>` does. `FUNCTION:` and `CALLBACK:` instead
+  supply their declaration groups. A `generates:` claim does not define the
+  made word; the load judges its actual effect and any other products. An
+  undefined D, a deferred D, a D no `parse-name` or `create` reaches through
+  the words it calls (a `defer` or executed quotation counts only when its type
+  states `parses` or `creates`), a duplicate declaration (including a clause or
+  inherited definer effect), or an invalid effect is `E-GENERATES-DECL`. A
+  used-scope conflict is `E-USING-SHADOW-GLOBAL` or `E-USING-AMBIGUOUS`. The
+  name is one blank-delimited token; the signature opens at the first `(` after
+  blanks, attached to a token or not, and closes at the first `)` byte; a line
+  feed inside it stays in its token. `undefine D` retires the declaration;
+  `EXPORT` preserves the created-word effect.
 - **A definer can build a definition from words it found.**
   `define-word ( ^u8 n EFFECT:type -- )` opens, in the open package and
   section, the definition named by the string (one token, `E-MISSING-NAME`)
@@ -3178,63 +3095,35 @@ sections above.
   `postpone` is syntax, never a definition name. One limit: after `undefine W`,
   a definer compiled before rejects W, whose record is retired, instead of
   appending the new W.
-- **Top-level source checking follows source order without executing it.** A
-  token outside a known declaration is resolved as the loader would resolve
-  it. Numbers use the engine's parser; `-3`, `$FF` and `1.5` are literals,
-  an over-bound decimal is `E-LITERAL-RANGE`, and `1.`, `$GG`, other missing
-  names and the compile-only words `if`, `does>`, `[char]`, `[']`, `[:` and
-  `is` are `E-UNDEFINED` at their tokens before they run, and a compile-only
-  word's record says to move it into a definition; `;` with no definition
-  open is `E-NO-DEFINITION`. A malformed qualified name is
-  `E-BAD-QUALIFIED-TOP-LEVEL`; ambiguous and global-shadowing `using` names
-  get their body diagnostics. Top-level `PKG:tail` while PKG is open may find
-  global `tail` if its public section lacks one; the selected word's own
-  facts govern subsequent parsing and definitions. An uncertain resident
-  immediate or loader may leave dependent source deferred rather than publish
-  an uncertain definition.
-- **A top-level step runs only when it is checked or deferred.** Each step
-  takes the verdict the same token takes in a body: a checked step runs, as
-  does one deferred to the run; a rejected or uncheckable one prints the body's
-  diagnostic and throws the checker's rc before the word runs. A word the
-  engine holds with no entry the step can see is `E-UNDEFINED`, as a body call
-  to an unknown word is.
-- **Unknown top-level parsers stop discovery unless declared.** A word whose
-  body reaches `parse-name` or `create`, or a `defer`, may consume or define
-  following tokens. A definer whose products' effect the check knows, and whose
-  body has one `create` or definer call, outside a loop and with no `recurse`, and
-  no other read, is checked through. So is one with no `create` or definer call
-  whose body reaches `parse-name` once, outside a loop and with no `recurse`: it
-  is taken to read only its name, and a call of it counts as a definer call. A
-  quotation that creates counts as one
-  such call under `execute`, `catch`, `finally` and a scope word's callback, and
-  as several when handed to any other word that runs it. In `--verify-only`, any
-  other word is
-  `W-CHECK-STOPPED`; later text
-  in the file or included file is not scanned because operands can cross
-  lines. A reached renderer marks its wordlist under the rule above. A source
-  declaration after a word's definition can bound its operands: `parses: W n`
+- **A top-level token is checked before it runs.** Numbers use the engine's
+  parser; `-3`, `$FF` and `1.5` are literals, an over-bound decimal is
+  `E-LITERAL-RANGE`, and `1.`, `$GG`, other missing names and the compile-only
+  words `if`, `does>`, `[char]`, `[']`, `[:` and `is` are `E-UNDEFINED` at
+  their tokens before they run, and a compile-only word's record says to move
+  it into a definition; `;` with no definition open is `E-NO-DEFINITION`.
+  Ambiguous and global-shadowing `using` names get their body diagnostics.
+  Top-level `PKG:tail` while PKG is open may find global `tail` if its public
+  section lacks one.
+- **A top-level step runs only when it is checked.** Each step takes the
+  verdict the same token takes in a body: a checked step runs; a rejected one
+  prints the body's diagnostic and throws the checker's rc before the word
+  runs. A word the engine holds with no entry the step can see is
+  `E-UNDEFINED`, as a body call to an unknown word is.
+- **A word that reads the source after it states how much with `parses:`.** A
+  declaration after a word's definition bounds its operands: `parses: W n`
   consumes `n` raw tokens, the first of them the name a definer makes;
-  `parses-through: W n ( E1 E2 )` consumes those and
-  through the first exact listed terminator. `n` is 1 or more in `parses:` and
-  0 or more in `parses-through:`; parentheses
-  and terminators are standalone tokens, terminators are case-sensitive and
-  `)` cannot be one. The declaration is a source-prepass claim, never a
-  runtime parser definition, compared with the bound the body gives: a word
-  that reads at most one token takes only `parses: W 1`, and one not
-  `TRUSTED:` that reads the same count on every path (no read inside a branch
-  or loop or after an exit, each read of a known count) takes only that count.
-  Bad target, no source-reading behavior, a declaration past a one-token
-  reader or other than that count, bad count or malformed list is
-  `E-PARSES-DECL`. Later declarations replace earlier ones;
+  `parses-through: W n ( E1 E2 )` consumes those and through the first exact
+  listed terminator. `n` is 1 or more in `parses:` and 0 or more in
+  `parses-through:`; parentheses and terminators are standalone tokens,
+  terminators are case-sensitive and `)` cannot be one. The declaration is
+  compared with the bound the body gives: a word that reads at most one token
+  takes only `parses: W 1`, and one not `TRUSTED:` that reads the same count on
+  every path (no read inside a branch or loop or after an exit, each read of a
+  known count) takes only that count. Bad target, no source-reading behavior, a
+  declaration past a one-token reader or other than that count, bad count or
+  malformed list is `E-PARSES-DECL`. Later declarations replace earlier ones;
   `undefine`/redefinition drops them; `EXPORT` copies them, but a calling
-  wrapper does not inherit them. A declared call is still
-  `W-CHECK-DEFERRED`; scanning resumes after its raw operands. EOF inside those operands leaves the call deferred.
-  A `defer` and a primitive remain undeclared. A resident or cached
-  dependency needs a declaration read by this check. A checked use must materialize a
-  cold captured binding before a declaration can bound it.
-  Calls through xts and defers remain opaque; a plain `create` wrapper without
-  `does>` has no created-word effect in checked bodies; the `does>` clause's
-  own parsing behavior gives its products no parser facts.
+  wrapper does not inherit them.
 - **`names: W` marks literal references W resolves.** After W's definition,
   this declaration states that W looks up its top `str` input as a name. A
   directly preceding unescaped string literal in a body or at top level is

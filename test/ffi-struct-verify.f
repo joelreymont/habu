@@ -1,6 +1,5 @@
-\ ffi-struct-verify.f - LSP-CHECK:VERIFY-BYTES, the check of tools/check.f
-\ --verify-only, reads FUNCTION: declarations. Loaded by
-\ src/lib/ffi-test.f inside package FFI-TEST. Each
+\ ffi-struct-verify.f - LSP-CHECK:VERIFY-BYTES reads FUNCTION:
+\ declarations. Loaded by src/lib/ffi-test.f inside package FFI-TEST. Each
 \ declaration is its own source, checked in a verifier child that stops at its
 \ first rejection. Sources select PROCESS-SYMBOLS (LIBRARY leaves the rest of
 \ its file to the run and would hide the clauses) and name no defined symbol,

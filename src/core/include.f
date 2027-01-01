@@ -2286,8 +2286,8 @@ HB-TARGET-WINDOWS? [if]
 
 public
 
-\ Rejects request s with MISSING-RECORD's record. Public for check.f's and the
-\ verifier's walks.
+\ Rejects request s with MISSING-RECORD's record. Public for the
+\ verifier's walk.
 : MISSING-SOURCE ( str str bool -- )
    MISSING-RECORD  EXIT-STATUS:REJECTED REJECTION:STOP ;
 

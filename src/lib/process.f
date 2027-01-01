@@ -155,7 +155,7 @@ private
 \ other's descriptors. A fresh task's buffers read 0: every entry point resets
 \ them through CAPTURE-RESET before any word reads a descriptor, and every pid
 \ guard is `0 >`, treating 0 like NO-PID. KILL-CAPTURE also runs outside a
-\ capture (tools/check-core.f answering a stop), where they can read 0, and
+\ capture (a program answering a stop), where they can read 0, and
 \ kill(0) or wait4(0) would reach the caller's whole process group.
 6 constant PFD-SLOTS                     \ stdout, stderr, stdin, stop, per-call cancellation, exit watch
 
@@ -666,8 +666,7 @@ private
 3 constant STOP-SLOT
 
 public
-\ A program answering stops (CATCH-STOPS) sets STOP-FD and STOP, as
-\ LSP-CHECK:MAIN does. STOP runs when STOP-FD is readable: in each capture poll
+\ A program answering stops (CATCH-STOPS) sets STOP-FD and STOP. STOP runs when STOP-FD is readable: in each capture poll
 \ and reap turn, on the capturing task, and in the main thread's waits that ask
 \ CURL:STOP-ASK, CURL's own and MODEL's rests among them; CURL's loop reads
 \ STOP-FD each turn, so it is set before that loop starts.

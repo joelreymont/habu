@@ -134,9 +134,8 @@ public
   in is `E-EXPORT-UNDEFINED`: write `EXPORT U:NAME`.
 - The package keyword `seal-package` seals the open package: a later
   `package` of it, or a definition or `EXPORT` into it, is
-  `E-SEALED-PACKAGE`, rc 70, and `tools/check.f` rejects the same. A sealed
-  package's private words are out of another package's `EXPORT`. Outside a
-  package: `E-PKG-CONTEXT`, rc 70; in a body or after `'`, as
+  `E-SEALED-PACKAGE`, rc 70. A sealed package's private words are out of
+  another package's `EXPORT`. Outside a package: `E-PKG-CONTEXT`, rc 70; in a body or after `'`, as
   `public` there, `E-UNDEFINED`. A multi-file owner seals after its last file.
   A build seals every package its engine files made before program source.
 - At top level `host` and `target` are the section words
@@ -312,11 +311,10 @@ forth.md: **Stack comments**, **Stack effects**, **Words & factoring**,
 
 ## 3 What the checker rejects, and what it admits
 
-Rejected; code from `tools/check.f --json-errors`.
+Rejected; code from `hb --check --json`.
 Top-level code is checked too: each token is judged against the live stack's
-cells as the same token in a colon body. A checked step runs, as does one
-deferred to the run; a rejected or uncheckable one prints the body's diagnostic
-before the word runs, and `--load` exits 70.
+cells as the same token in a colon body. A checked step runs; a rejected one
+prints the body's diagnostic before the word runs, and `--load` exits 70.
 
 | you write | diagnostic |
 |---|---|
@@ -348,9 +346,8 @@ before the word runs, and `--load` exits 70.
 | `[: drop ;] begin dup XV ! drop [: create , ;] over 0 > until`: a loop pass that leaves a quotation with a fact the one the loop started with lacks, where a pass keeps the quotation it starts on | `E-LOOP-CARRIED` at the back edge, `this pass leaves a quotation that does more than the one the loop started with`; start the loop with a quotation whose type states the facts |
 | a read of what a throw left; `i`/`leave` outside a loop; `exit` in a loop, no `unloop` | `E-STALE-READ`; `E-NO-LOOP`, `no loop is open here`, or `E-EXIT-IN-LOOP`, `exit inside a loop needs unloop first`, both `fix_control_flow` |
 | any token after a call to a word whose body ends in `die` or `throw`, or after `execute` of such a `[: … ;]` literal or a word like `MEM:WITH-BYTES` given one for its `[ … -- S ] -- S`, in the same branch: `: STOP ( -- ) 5 throw ; : AFTER ( -- n ) STOP 0 ;` | `E-DEAD-CODE` |
-| a definer (`:`, `DEFTYPE`, `create`, `package`, …) or a parsing word (`char`, `'`, a field word) with nothing after it | `E-MISSING-NAME` from `tools/check.f` |
+| a definer (`:`, `DEFTYPE`, `create`, `package`, …) or a parsing word (`char`, `'`, a field word) with nothing after it | `E-MISSING-NAME` |
 | `[char] \"`, `char é`: a `char` or `[char]` operand of more than one byte | `E-CHAR-TOO-LONG` at the operand, rc 70; `char` and `[char]` take one byte: a quote is `char "` or `[char] "`, and a backslash `char \` or `[char] \` |
-| `: REQUIRED ( str -- ) drop ;  : GO ( -- ) s" x" REQUIRED ;`: a file that defines, or `undefine`s, a word spelled `include`, `included`, `require`, `required` or `provided`, in any case, then uses that spelling as a loader: anywhere at top level, and in a body `include` or `require`, or any of the five after an `s"` literal | `E-LOADER-FORM` from `tools/check.f`, `loader word used after the file defined its name` (`… retired it` after `undefine`); rename the file's word |
 | `defer D`, `: MK ( n -- ) create , does> @ ;`: a definer that declares an effect with no signature after its name, or one never closed | `E-MISSING-SIGNATURE` at the definer, at `does>` for a clause, rc 70 |
 | `4 TYPED-BUFFER B no-such-type`: a type, name or literal count `TYPED-*`, `*LAYOUT-BUFFER`, `DYNAMIC-BUFFER`, `ARENA` or `HEAP` rejects, or a name or type not on the definer's line, or a sum whose variants put an address and a number or quotation in one saved cell | `E-BAD-STORAGE` |
 | `( -- ^a )` for a `variable` | `E-NONPARAMETRIC-EFFECT` |
@@ -427,18 +424,7 @@ These classic words are absent — naming one is `E-UNDEFINED`.
 | `bye` | none; a file ends at its last line, and `s" why" n die` exits with status n |
 | `set-current` | the section keywords: `public`, `private` or `global` inside `package … ;package` |
 
-A top-level word that parses, a definer that reads past the name it makes
-included, or is a `defer` is `W-CHECK-STOPPED` at the word,
-verdict `deferred`; `--verify-only` exits 1 unless something is rejected, and
-the check discovers nothing after it: no definition, package, load or use in
-this file or any file that loads it. A top-level call or tick
-of a word that may move the source root (`SOURCE-ROOT:ROOT!`,
-`SOURCE-ROOT:FILE-ROOT!`, `SOURCE-ROOT:CD`, `SOURCE-ROOT:POPPATH`,
-`SOURCE-ROOT:ENGINE!`, or a word that calls or ticks one) ends the check the
-same way, but for a call of `SOURCE-ROOT:ROOT!` or `SOURCE-ROOT:FILE-ROOT!`
-right after an `s"` literal outside an open stretch: the check moves the root
-as the load does and checks on, under it. For a word that parses, state what it
-reads, after its definition, and the check goes on after its operands:
+A word that parses states what it reads after its definition:
 
 ```forth
 parses: PN 1                        \ PN reads one token
@@ -451,15 +437,11 @@ The count is of raw blank-delimited tokens, as `parse-name` reads them, 1 or
 more in `parses:` and 0 or more in `parses-through:`; the
 through form then reads through the first token that equals a listed one,
 byte for byte, inclusive (`)` cannot be listed). A `:`, a definer, a comment or
-string opener among the operands is data. The word is still
-`W-CHECK-DEFERRED`. The declaration is compared with the bound its body gives:
-a word that reads at most one token takes only `parses: W 1`, and one not
-`TRUSTED:` that reads the same count on every path (no read inside a branch or
-loop or after an exit, each read of a known count) takes only that count; any
-other declaration of it is `E-PARSES-DECL`. The
-engine keeps its own words' declarations, so a check knows how many tokens they read;
-any other word whose declaration the check did not read in the source it checks, a
-precompiled one among them, is undeclared;
+string opener among the operands is data. The declaration is compared with the
+bound its body gives: a word that reads at most one token takes only
+`parses: W 1`, and one not `TRUSTED:` that reads the same count on every path
+(no read inside a branch or loop or after an exit, each read of a known count)
+takes only that count; any other declaration of it is `E-PARSES-DECL`.
 `EXPORT` carries a declaration, a word that calls the declared one does not.
 
 A word that looks its string operand up as a name states it after its
@@ -478,30 +460,6 @@ escape in it bind nothing. The declaration is trusted, never compared with the b
 declaration with no target, naming no word or naming a word whose input row does not
 end in the string `str`, as `names: dup` does, is `E-NAMES-DECL`.
 
-A word that makes definitions at load time (anything reaching `define-word` or
-an evaluate word: `FUNCTION:`/`;FUNCTION`, `FSM:DEFINE`) makes names
-`tools/check.f` leaves to its run, which type-checks their uses there, unless
-the source declares them: uses of a `FUNCTION:` or `CALLBACK:` word and of a
-`generates:` declaration's word (§ 4) are checked before the run, `--verify-only`
-included. A failure the check pins before a use it leaves to the run decides
-that definition. At top level any other such name opens that stretch. The
-definer reads none of the tokens after it, so they are checked. A reached
-definer no declaration or group declares is `W-CHECK-DEFERRED` at its own token, so a
-`deferred` verdict always locates its gap.
-
-After a reached call that may register a nominal type, evaluate text, run a
-deferred word or run a definition the check left to the run, verification defers
-a later use of a missing type to the run; a check no run follows reports it as
-`W-CHECK-DEFERRED` at that type. A call that only defines words (`define-word`,
-`FSM:DEFINE`) defers uses of the words it defines; a top-level call of such a
-word also defers a later missing type, whether it stands alone, in a structure's
-body or as a definer. A run of a quotation or `defer` whose type states
-`renders` counts as one that may evaluate text. Verification consumes a
-declaration whose missing type it defers without publishing a type, layout,
-signature or generated words. Known syntax, visibility, arity and count errors
-still reject. Defining a provider, taking its tick or reading an uncalled body
-does not create this uncertainty; ordinary loading keeps its existing rules.
-
 An immediate V in a checked body runs while the body compiles: its effect is
 `( -- )`, it reads the tokens its `parses: V N` declaration states (none when it reads
 no source), it writes nothing, no word and nothing into the body, and it moves
@@ -512,12 +470,6 @@ mention of the word a call: tier 0 copies none of it into a caller. After a
 record that is no definition, or once any code follows the definition's, it
 is `E-NO-DEFINITION`; where a word named `KEEP-CALL` is in scope the bare token
 is `E-KEYWORD-WORD`, as `target` is.
-
-After a top-level call other than a number or a string opener, `immediate`,
-`undefine`, a non-native definer, a resident immediate in a body or a loader,
-later ordering is uncertain: a trusted-only tick is then `W-CHECK-STOPPED` and
-ends the check as above. A `require`/`include` can reach replaceable source
-providers, so its spelling alone settles nothing.
 
 Admitted and measured, the ones worth doubting: `tuck`, `+!`, `unloop exit`,
 `>r r@ r> 2>r 2r>`, `RECURSE`, `['] W catch`, `finally`, `defer W ( n -- n )`
@@ -569,7 +521,7 @@ width, cell count or byte count worked out by hand: a type's width can change.
 | `ARENA AR t` | records of `t` in an arena the caller holds, never moved | `AR-NEW ( ^ARENA:arena -- ^t )` a zeroed record, `AR-NEW-DISPOSE ( ^ARENA:arena [ ^t -- ] -- ^t )` with an action run once at reset or release; `ARENA:NEW` or `ARENA:WITH` makes the arena, `ARENA:ALLOC` and `ARENA:ALLOC-DISPOSE` (with an action) answer raw bytes in it, `ARENA:RESET` or `ARENA:RELEASE` frees its records at once, and a pointer kept across either is stale; tasks sharing one arena serialise every call |
 | `HEAP H t` | one record with its own lifetime, never moved | `H-NEW ( -- ^t )` a zero-filled record, `H-RELEASE ( ^t -- )` frees it; a pointer kept across it is stale, and a second RELEASE corrupts the heap (later NEWs can answer one record twice); nothing registers a record, so release it before an image save |
 | `n LAYOUT-BUFFER LB fam` | capacity for a declared family | `( n -- ^fam )` |
-| `STRUCTURE p … BUFFER b N … ;STRUCTURE` | N bytes inline in a record, N a number literal or a `constant`'s name above 0, from the next cell; a constant whose value only the run computes leaves the declaration to the run (`warning[W-CHECK-DEFERRED]`); the record stays whole cells; `MAKE` takes ceil(N / CELL) `n` for it; a record too wide to make is rejected (`error[E-BAD-DECLARATION]`), and one with a `BUFFER` rejects `DERIVE eq`, `hash` and `init` | under `DERIVE addr`, `P:B ( ^p -- SPAN:span<u8> )`, N bytes |
+| `STRUCTURE p … BUFFER b N … ;STRUCTURE` | N bytes inline in a record, N a number literal or a `constant`'s name above 0, from the next cell; the record stays whole cells; `MAKE` takes ceil(N / CELL) `n` for it; a record too wide to make is rejected (`error[E-BAD-DECLARATION]`), and one with a `BUFFER` rejects `DERIVE eq`, `hash` and `init` | under `DERIVE addr`, `P:B ( ^p -- SPAN:span<u8> )`, N bytes |
 | `STRUCTURE p FIELD x n … ;STRUCTURE` | a by-value record; a `u8`, `char`, `bool`, `u16` or `u32` field takes its bytes at its alignment, the record ends at a whole cell, and `@` / `!` of the whole record move each field at its place | `P:MAKE` / `P:UNMAKE`; under `package PKG` the tail is `PKG-P:MAKE`, hyphens doubled in both names (`package A-B`, `STRUCTURE c-d` gives `A--B-C--D:MAKE`), in part `A:B` it is `B-P:MAKE`, reached inside A only; `STRUCTURE p OPAQUE …` keeps `PKG:p` public and makes the pair PKG's private `P-MAKE` / `P-UNMAKE`, as a `STRUCTURE` in a private section does; a private `ENUM` or `SUMTYPE` likewise gets `FAMILY-VARIANT` and its `DERIVE` words |
 | `MUTUAL a b … ;MUTUAL` | structures that point at each other: one `STRUCTURE … ;STRUCTURE` per listed family, in any order, as one declaration; a member before its `;STRUCTURE` is named only as a pointee (`^b`, `nullable<b>`); no `ENUM` or `SUMTYPE` member | each member's `STRUCTURE` words |
 
@@ -591,13 +543,11 @@ data up to the next definition or `datum` is kept only through an address a
 declared cell holds, so a stripped program keeps the datum only when it reaches
 that cell.
 
-A definer that makes a word at load time (`ERROR:CODE`) states what it makes with
-`generates: D ( effect )` after D's definition, so `tools/check.f` checks that
-word's uses before the run; what no declaration states is left to the run (§ 3). A
-deferred D, or one no `parse-name` or `create` reaches through the words it calls (a
-`defer` or executed quotation counts only when its type states `parses` or
-`creates`), is
-`E-GENERATES-DECL`.
+A definer that makes a word at load time (`ERROR:CODE`) states what it makes
+with `generates: D ( effect )` after D's definition, so a word that calls D
+creates one its own `does>` may act for. A deferred D, or one no `parse-name` or
+`create` reaches through the words it calls (a `defer` or executed quotation
+counts only when its type states `parses` or `creates`), is `E-GENERATES-DECL`.
 `FUNCTION:` and `CALLBACK:` need no declaration.
 
 A definer that builds a word from words it found writes no text:
@@ -865,8 +815,8 @@ forth.md: **Errors**, **Integer arithmetic**.
   `src/` files those load: any file calls their words with no require, and a
   `require` of one is a no-op. Any other word or type (a family, a linear type, a value
   record), one in a file `hb` carries included, is called or named only from a
-  file that requires its file itself: else the token is `E-UNREQUIRED`, on the
-  load and in `tools/check.f`, even when another file's require loaded it.
+  file that requires its file itself: else the token is `E-UNREQUIRED`, even
+  when another file's require loaded it.
   Text a file includes is that file's; a file that only requires others gives
   its requirers none of their words. Text a word evaluates, or a definer
   renders, is no file's: its calls and type names are not judged and a require

@@ -121,9 +121,8 @@
 \ prims.f loads before that word is defined.
 \
 \ A top-level token no arm acts on is one the load runs; `'` ticks its operand.
-\ Under composition (the verifier's child, --all-errors and the check tool's
-\ pre-pass) the checker answers what the load does with each: a number is done,
-\ any other token resolves as the load resolves it, in source order, over the
+\ Under composition (the verifier's child) the checker answers what the load
+\ does with each: a number is done, any other token resolves as the load resolves it, in source order, over the
 \ store this scan filled; `char`'s operand is no name. None of it runs. A word
 \ that may read the source after it (it parses or is deferred) takes tokens no
 \ scan can know, so the scan stops at it. A name a rendering statement may

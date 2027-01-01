@@ -1,9 +1,10 @@
 ---
 title: Check a program by loading it with hb --check
-status: open
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-12-09T00:27:54.813683+01:00"
+closed-at: "2027-01-01T21:10:58.213736+01:00"
 blocks:
   - habu-know-which-words-673d7530
 ---

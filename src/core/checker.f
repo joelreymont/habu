@@ -14014,7 +14014,7 @@ variable PKHAVE
 
 \ An effect spells a type exactly as declared, so `CELL` and `PTR` are types
 \ beside `cell`. A name holding `(` (40), `"` (34) or `\` (92) is
-\ rejected wherever that byte sits: where source names the type again, check.f's
+\ rejected wherever that byte sits: where source names the type again, a
 \ lexer can read such a token as a comment or string opener. A name beginning
 \ with `^` (94) is rejected: an effect reads it as a pointer (SIG-CARET?).
 : TYPE-BAD-BYTE? ( n -- bool ) {: c:n :}

@@ -384,8 +384,8 @@ public
 \ CURL and MODEL waits ask through src/lib/process.f's STOP hook), and answers
 \ a signal by ending what it started, then DIE-OF, which runs the exit actions
 \ and so removes the paths registered for removal (src/lib/fs-mutate.f). The
-\ gate root (test/gate-pool.f), the pg harness (test/db/pg-cluster.f) and
-\ check.f (tools/check-core.f) answer so.
+\ gate root (test/gate-pool.f) and the pg harness (test/db/pg-cluster.f)
+\ answer so.
 \
 \ CATCH-STOPS leaves a signal the process was started with ignored as it is
 \ (IGNORED?).

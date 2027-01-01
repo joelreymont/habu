@@ -19,7 +19,7 @@
 \ other than SUBJECT scans TEXT in place of its bytes on disk
 \ (VERIFY:SUPPLIED); of two entries for one PATH the first holds. The file
 \ must still be on disk: the loader resolves it there, and one that is not is
-\ no such source. check.f's pre-pass, the second form, sends none.
+\ no such source. The second form sends none.
 \ Under --batch and --batch-ref, STDIN is frames instead, each a line `PU SU`
 \ then PU bytes of a subject's path and SU bytes of its text, then its open
 \ documents as above and an empty line; a `0 0` line ends the stream, and
@@ -140,15 +140,15 @@
 \ and the verifier's source on an engine that does not carry it), so it
 \ cannot be verified here. The parent answers engine-provided itself.
 \
-\ The second form is check.f's pre-pass. The first definition the checker
+\ The second form stops at the first rejection: the first definition the checker
 \ rejects stops the composition, as it stops the load, and a record that names
-\ the subject names it LABEL. SUBJECT is check.f's own copy of the text, which
-\ nothing holds. With `--entry` BYTES are entry text. It answers
+\ the subject names it LABEL. SUBJECT is the caller's own copy of the text,
+\ which nothing holds. With `--entry` BYTES are entry text. It answers
 \
 \    check-verify: verified | rejected | full | missing TARGET | unread TARGET
 \
-\ With `--prose`, for a check.f run without --json-errors, the first and second
-\ forms write each record as prose where the other forms write it as JSON.
+\ With `--prose` the first and second forms write each record as prose where
+\ the other forms write it as JSON.
 \
 \ stderr is whatever the engine writes there, a `die`'s message among it. A
 \ child that ends any other way, the verifier's own `die` included, writes no

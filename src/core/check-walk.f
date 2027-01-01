@@ -1745,7 +1745,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
 \ Only a checked body that reads and never calls itself has one count of tokens.
 : WALK-FACTS ( bool bool -- ) {: may:bool sig:bool :}
    INH-FACTS CTL-READS and 0 <>  READN @ 0 > and  RECURSED @ 0= and
-   DVERD @ VERDICT-CHECKED = and  BWIN-UNJUDGED @ 0= and  \ --verify-only counts no TRUSTED: body
+   DVERD @ VERDICT-CHECKED = and  BWIN-UNJUDGED @ 0= and  \ the verifier counts no TRUSTED: body
    IF READN @ ELSE -1 THEN CTLKNEW !
    THDEDGES @ XEDGES-OTHER? {: thr:bool :}
    0
@@ -3047,7 +3047,7 @@ variable SRC-DOES-MADE
 2 constant GENR-BADSIG                    \ the effect does not parse or no record
                                           \ holds it (SGBAD-UNFIT!); SGBAD says why
 
-\ Ends a declaration's rejection: counted under --all-errors, else thrown.
+\ Ends a declaration's rejection: counted under the multi-error flag, else thrown.
 : DECL-END ( -- )
    MULTI-ERR? IF REJECTION:KEEP EXIT THEN
    EXIT-STATUS:REJECTED REJECTION:STOP ;
@@ -3385,7 +3385,7 @@ private
 
 \ The checks every declaration passes, for the engine words and the source pre-verifier,
 \ each of which has read the whole declaration first, so a declaration rejected under
-\ --all-errors leaves none of its tokens to what follows. The count form reads 1 token or
+\ the multi-error flag leaves none of its tokens to what follows. The count form reads 1 token or
 \ more, the through form 0 or more. The symbol, the visible record's offset + 1, the count
 \ and the selected record.
 : PARSES-DECL-CHECK ( str str str bool bool -- n n n nullable<n> )

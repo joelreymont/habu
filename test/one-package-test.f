@@ -193,8 +193,6 @@ private
    s" src/lib/siphash-test.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/string-test.f" s" habu-name-the-pkgs-8232640f" each execute
    s" tools/chain-run-build.f" s" habu-name-the-pkgs-cef7c3c7" each execute
-   s" tools/check-all-errors-core.f" s" habu-name-the-pkgs-cef7c3c7" each execute
-   s" tools/check-core.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/check-verify-child.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/check-verify-core.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/code-dump-arm.f" s" habu-name-the-pkgs-cef7c3c7" each execute
@@ -222,14 +220,12 @@ private
    s" tools/zed-run-lib.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/zed-run.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/asm-src-test.f" s" habu-name-the-pkgs-cef7c3c7" each execute
-   s" tools/check.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/code-dump.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/com-bind.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/engine-size.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/gate-json-assert-core.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/hb-build.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/imagedisasm-test.f" s" habu-name-the-pkgs-cef7c3c7" each execute
-   s" tools/json-only-core.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/lsp-test.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/perf-map.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/seed-main.f" s" habu-name-the-pkgs-cef7c3c7" each execute
@@ -929,8 +925,6 @@ private
    s" src/lib/zip-test-fixture.f" s" ZIP-TEST" each execute
    s" src/lib/zip-types.f" s" ZIP" each execute
    s" tools/chain-run-build.f" s" CHAIN-RUN-CLI" each execute
-   s" tools/check-all-errors-core.f" s" CHECK-ALL-ERRORS" each execute
-   s" tools/check-core.f" s" LSP-CHECK" each execute
    s" tools/check-verify-child.f" s" CHECK-VERIFY-LOAD" each execute
    s" tools/check-verify-core.f" s" LSP-CHECK" each execute
    s" tools/code-dump-arm.f" s" DUMP-DECODE" each execute

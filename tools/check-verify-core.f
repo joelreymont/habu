@@ -1,9 +1,9 @@
 \ check-verify-core.f - check a subject's bytes as its file, in its load context, without running it.
 \ LSP-CHECK:VERIFY-BYTES answers what `bin/hb --load PATH` would reject of the bytes, but for what
-\ the top-level stack rejects, for a language server's buffer and `tools/check.f --verify-only`. The closure is composed over the bytes with PATH
+\ the top-level stack rejects, for a language server's buffer. The closure is composed over the bytes with PATH
 \ as the subject's identity, so a dependency that requires PATH back meets the bytes; a load of an
 \ open document other than PATH meets its text, the first of two for one path holding. A child
-\ (VFY-EXE) runs the check; LSP-CHECK:PREVERIFY-BYTES is check.f's pre-pass on the same child.
+\ (VFY-EXE) runs the check; LSP-CHECK:PREVERIFY-BYTES runs its second form (tools/check-verify-child.f).
 \
 \ A batch wave assembles one immutable input snapshot per lane on the calling
 \ task before it starts; each lane's task touches only its lane's record and
@@ -112,7 +112,7 @@ variable VFY-CHILD-U
 SOURCE-ROOT:ACTIVE-SOURCE drop drop SOURCE-ROOT:DIRNAME
 s" check-verify-child.f" VFY-CHILD FS:JOIN-PATH VFY-CHILD-U !
 
-TYPED-VARIABLE VFY-PREPASS bool         \ the child runs check.f's pre-pass ...
+TYPED-VARIABLE VFY-PREPASS bool         \ the child runs its second form ...
 TYPED-VARIABLE VFY-INDEX? bool          \ standalone candidate scan
 TYPED-VARIABLE VFY-JSON bool            \ the child writes packets, false for prose records
 TYPED-VARIABLE VFY-LABEL-A ^u8       \ ... naming the subject by this label
@@ -1014,7 +1014,7 @@ private
 
 public
 
-\ check.f's pre-pass in the verifier child, which resolves words as the run does,
+\ The verifier child's second form, which resolves words as the run does,
 \ its rejections packets when JSON is true and prose records when false: ok 0,
 \ ok the code it stopped with, or err how a child with no answer ended.
 : PREVERIFY-BYTES ( str str str ms bool -- result<n,PROCESS:ending> )

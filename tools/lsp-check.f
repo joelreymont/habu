@@ -20,7 +20,7 @@ using LSP-DOCS
 public
 
 \ A deadlock guard and nothing else: a check measured 43 ms for one definition
-\ and 433 ms for tools/check-core.f's whole closure.
+\ and 317 ms for src/lib/sparql/emit.f's whole closure.
 60000 constant CHECK-MS
 
 private

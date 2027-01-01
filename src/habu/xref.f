@@ -3,8 +3,6 @@
 \ none: the arm64 cold prefix loads it before it records the files it loaded,
 \ so a require would load one twice. A cold-prefix file (boot-files.f
 \ BOOT-FILES) loaded after check-hook.f, so the engine build checks it.
-\ tools/check.f rejects it alone: every engine already holds its words
-\ (E-DUPLICATE-DEFINITION).
 
 \ The cold prefix loads DOES-CLAUSE before XREF.
 
