@@ -39,44 +39,55 @@ TREE-KIND 1+ constant OLD-KIND
 \ The committed body page id, checked once, then answered from the map; read
 \ into a writer's buffer, since DB's own words trust the page BODY-IN holds.
 : PAGE ( n -- ^u8 ) {: id:n :}
-   id 0 <= id COMMITTED-END @ >= or if E-CORRUPT throw then
+   id 0 <= id COMMITTED-END @ >= or if
+      id s" its id lies outside the store's pages before the root" PAGE-REASON E-CORRUPT REASON:STOP
+   then
    id id KIND OLD-KIND = if id MAPPED exit then
    BODY-OUT {: buf:^ :}  id buf READ-SEALED
    buf LEVEL@ HEIGHT-LIMIT >= if id id OLD-KIND KIND! then buf ;
 \ Page id's first byte, its bytes past the head and its level.
 : DATA-OF ( n -- ^u8 n n )
    PAGE {: p:^ :} p COUNT@ {: used:n :} p LEVEL@ {: level:n :}
-   level BODY-LEVEL? 0= used 0= or used ROOM > or if E-CORRUPT throw then
+   level BODY-LEVEL? 0= used 0= or used ROOM > or if
+      p 24 + LE:U64@ s" its level or count is not a body page's" PAGE-REASON E-CORRUPT REASON:STOP
+   then
    p ENTRY-OFF + used level ;
 \ The header at h, room bytes before its page's data ends: owner, kind, length
-\ and its own bytes.
-: HEADER@ ( ^u8 n n -- n n n n ) {: h:^ room:n level:n :}
-   level CELLS-LEVEL = if
-      room CELLS-HEADER < if E-CORRUPT throw then
-      h LE:U64@ h 8 + LE:U64@ h 16 + LE:U64@ CELLS-HEADER exit
+\ and its own bytes, in cells or packed. CELLS@ takes the page's id too.
+: CELLS@ ( n ^u8 n -- n n n n ) {: id:n h:^ room:n :}
+   room CELLS-HEADER < if
+      id s" a body's header runs past its data" PAGE-REASON E-CORRUPT REASON:STOP
    then
+   h LE:U64@ h 8 + LE:U64@ h 16 + LE:U64@ CELLS-HEADER ;
+: PACKED@ ( ^u8 n -- n n n n ) {: h:^ room:n :}
    h room UINT@ {: a:n :}
    h a + room a - UINT@ a + {: b:n :}
    h b + room b - UINT@ b + ;
-\ Of left bytes still to read, those from off in a page of used bytes.
-: PIECE ( n n n -- n ) {: used:n off:n left:n :}
-   used off - left min {: take:n :}
-   take 0< take left < used ROOM <> and or if E-CORRUPT throw then take ;
 public
 \ The body of key at pos: its kind, its length, its first byte's offset in its
 \ page's data and its pages' level.
 : HEAD ( n n -- n n n n ) {: key:n pos:n :}
    OLD-READ? 0= if E-STATE throw then
-   VIEW 2drop key pos BODY-ENTRY? 0= if E-CORRUPT throw then
+   VIEW 2drop key pos BODY-ENTRY? 0= if
+      s" a body's key or position is not a body entry" FILE-REASON E-CORRUPT REASON:STOP
+   then
    pos PAGE-BYTES /mod {: off:n id:n :}
    id DATA-OF {: p:^ used:n level:n :}
-   used off <= if E-CORRUPT throw then
-   p off + used off - level HEADER@ {: owner:n kind:n size:n header:n :}
-   owner key <> kind 0 <= or size 0< or if E-CORRUPT throw then
+   used off <= if
+      id s" a body's position lies past its data" PAGE-REASON E-CORRUPT REASON:STOP
+   then
+   p off + used off - {: h:^ room:n :}
+   level CELLS-LEVEL = if id h room CELLS@ else h room PACKED@ then
+   {: owner:n kind:n size:n header:n :}
+   owner key <> kind 0 <= or size 0< or if
+      id s" a body's owner, kind or size is wrong" PAGE-REASON E-CORRUPT REASON:STOP
+   then
    off header + {: start:n :}
    size used start - > if
       COMMITTED-END @ 1- id - ROOM * used start - + size <
-      used ROOM <> or if E-CORRUPT throw then
+      used ROOM <> or if
+         id s" a body runs on from it, but it is not full or too few pages follow" PAGE-REASON E-CORRUPT REASON:STOP
+      then
    then
    kind size start level ;
 \ Visits in order the pieces of a body whose HEAD answered size, start, level.
@@ -85,8 +96,13 @@ public
    pos PAGE-BYTES / start size
    begin dup 0 > while {: id:n off:n left:n :}
       id DATA-OF {: p:^ used:n found:n :}
-      found level <> if E-CORRUPT throw then
-      used off left PIECE {: take:n :}
+      found level <> if
+         id s" its level is not its body's first page's" PAGE-REASON E-CORRUPT REASON:STOP
+      then
+      used off - left min {: take:n :}
+      take 0< take left < used ROOM <> and or if
+         id s" it ends before its part of a body does" PAGE-REASON E-CORRUPT REASON:STOP
+      then
       take 0<> if p off + take >str visit execute then
       id 1+ 0 left take -
    repeat 2drop drop ;

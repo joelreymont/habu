@@ -6,8 +6,9 @@
 \ falls back to. After each step the holes are the map's free stretches, each
 \ whole, and each take is the hole the map alone gives, or its end. A record
 \ given twice, out of turn, cut short or too long, a base cut short or with a
-\ hole past the end, a thing freed twice and a hole freed are E-CORRUPT; a base
-\ or a record while a commit is open is E-STATE.
+\ hole past the end, a thing freed twice and a hole freed are E-CORRUPT, the
+\ hole past the end stating that check; a base or a record while a commit is
+\ open is E-STATE.
 \ Run: bin/hb --load src/lib/db/room-test.f
 require src/lib/test/assert.f
 require src/lib/arena.f
@@ -15,6 +16,7 @@ require src/lib/db.f
 require src/lib/db/room.f
 require src/lib/heap.f
 require src/lib/property.f
+require src/lib/reason.f
 require src/lib/string.f
 require src/lib/vector.f
 
@@ -280,7 +282,9 @@ variable AT-UNIT  variable BODY-HOLES  variable PAGE-HOLES  variable RUN-HOLES
 \ A base of an empty file, with a hole wholly past its end.
 : PAST-END ( -- )
    [: S\" \z\x40\z\x50\x01\z\z" swap ROOM:FROM-BASE drop ;]
-   s" a hole past the end" REFUSED ;
+   s" a hole past the end" REFUSED
+   s" a base with a hole past the file's end is refused saying so" T-LABEL
+   E-CORRUPT REASON:TEXT$ s" a stretch of the old room runs past the file's end" T$= ;
 TYPED-VARIABLE RUN PROP:config
 : MAIN ( -- )
    SETUP  PAST-END

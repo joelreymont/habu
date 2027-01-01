@@ -12,8 +12,8 @@
 \ it, and CHANGED? answers whether COMMIT will publish.
 \ A handle that found a key in one store finds it from another's pages
 \ when that store's last root has the same page id.
-\ A damaged page or root record leaves DB as E-CORRUPT stating the store's root path,
-\ the page where there is one, and the check that failed.
+\ A damaged page, body or root record leaves DB as E-CORRUPT stating the store's
+\ root path, the page where there is one, and the check that failed.
 \ A database's handles share its pages file's map: a page one snapshot
 \ checked is read by no later snapshot or writer, a writer reads its own
 \ commits' pages once, and a map that grows keeps its marks; a map a
@@ -391,19 +391,36 @@ create CORRUPT-BUF 65536 allot
 \ E-CORRUPT's stated text is the vector's bytes; the vector is deleted.
 : CORRUPT-SAYS ( ^VEC:vector<u8> -- ) {: want:^ :}
    [: DB:E-CORRUPT REASON:TEXT$ want VEC:BYTES T$= ;] [: want VEC:DELETE ;] finally ;
+\ E-CORRUPT's stated text names page n, the root path at GEN-ROOT and the check.
+: PAGE-SAYS ( n str -- ) {: id:n check:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: want:^ :}
+   s" page " want VEC:APPEND id FMT:INT$ want VEC:APPEND
+   s"  of " want VEC:APPEND GEN-ROOT GEN-ROOT-U @ >str want VEC:APPEND
+   s" : " want VEC:APPEND check want VEC:APPEND
+   want CORRUPT-SAYS ;
 \ The root page's byte 100 flipped fails its seal: the reason names that
 \ page, the store's root path and the check.
 : PAGE-CORRUPT ( -- )
-   GEN-ROOT GEN-ROOT-U @ >str {: root:str :}
-   root ROOT-PAGE {: id:n :}
+   GEN-ROOT GEN-ROOT-U @ >str ROOT-PAGE {: id:n :}
    GEN-PAGES GEN-PAGES-U @ >str id 1- 512 * 100 + FLIP-BYTE
    s" a damaged page is E-CORRUPT naming the page, the store's root path and the check" T-LABEL
    GEN-PATHS CORRUPT-READ
-   HEAP:ALLOCATOR VEC:NEW-BYTES {: want:^ :}
-   s" page " want VEC:APPEND id FMT:INT$ want VEC:APPEND
-   s"  of " want VEC:APPEND root want VEC:APPEND
-   s" : its magic, version, tree, page id or checksum does not match" want VEC:APPEND
-   want CORRUPT-SAYS ;
+   id s" its magic, version, tree, page id or checksum does not match" PAGE-SAYS ;
+\ A new store at GEN-PATHS whose key 1 holds a body; the body's position.
+: BODY-STORE ( -- n )
+   GEN-PATHS FS:REMOVE-FILE FS:REMOVE-FILE
+   GEN-HANDLE [: GEN-PATHS DB:CREATE-STORE
+      [: 1 2 s" the bytes of a record" DB:PUT-BODY ;] DB:WITH-TRANSACTION
+      1 DB:GET TTRUE DB:CLOSE ;] DB:WITH-HANDLE ;
+\ A byte of the body's data flipped fails its piece's check: the reason names
+\ the page the piece starts in, the store's root path and the check.
+: BODY-CORRUPT ( -- )
+   BODY-STORE {: pos:n :}
+   GEN-PAGES GEN-PAGES-U @ >str pos 512 - 12 + FLIP-BYTE
+   s" a damaged body is E-CORRUPT naming its page, the store's root path and the check" T-LABEL
+   [: GEN-HANDLE GEN-PATHS [: 1 1 DB:GET drop DB:BODY-INFO 2drop ;] DB:WITH-READ ;]
+   DB:E-CORRUPT TTHROWS
+   pos 512 / s" a body's piece that starts in it does not match its check" PAGE-SAYS ;
 \ The root record's checksum flipped: the reason names its path and the check.
 : ROOT-CORRUPT ( -- )
    COPY-ROOT COPY-ROOT-U @ >str {: root:str :}
@@ -418,7 +435,7 @@ create CORRUPT-BUF 65536 allot
    GEN-SETUP
    [: GEN-HANDLE [: GEN-PATHS 64 640 TWIN-STORE COPY-PATHS 1 99 TWIN-STORE ;]
          DB:WITH-HANDLE
-      PAGE-CORRUPT ROOT-CORRUPT ;]
+      PAGE-CORRUPT ROOT-CORRUPT BODY-CORRUPT ;]
    [: GEN-DIR$ FS:REMOVE-TREE ;] finally ;
 
 \ Telemetry v1's counter of pages read and checked.

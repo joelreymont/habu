@@ -81,7 +81,9 @@ HEAP READERS reader
 \ The len bytes at `at`, a piece's at most, lent until the next ones are asked
 \ for; none lies before those asked for last.
 : BYTES-AT ( n n ^reader -- ^u8 ) {: at:n len:n r:^reader :}
-   at len + r READER-END @ > if E-CORRUPT throw then
+   at len + r READER-END @ > if
+      at PAGE-BYTES / s" what starts in it runs past the stretch's end" PAGE-REASON E-CORRUPT REASON:STOP
+   then
    at len + r READER-NEXT @ > if at r READ-ON then
    at r WINDOW-AT ;
 
@@ -98,9 +100,11 @@ HEAP READERS reader
 \ The key of the body at `at` and the bytes of its head and data, as its head,
 \ not checked yet, says.
 : HEAD-AT ( n ^reader -- n n ) {: at:n r:^reader :}
-   r READER-END @ at - {: room:n :}  room MOST-HEAD min {: len:n :}
-   at len r BYTES-AT len HEAD@ {: key:n kind:n size:n start:n :}
-   key 0 <= kind 0 <= or size room > or if E-CORRUPT throw then
+   r READER-END @ at - {: room:n :}
+   at room MOST-HEAD min r BYTES-AT room HEAD@ {: key:n kind:n size:n start:n :}
+   key 0 <= kind 0 <= or size room > or if
+      at PAGE-BYTES / s" the key, kind or size of a body that starts in it is out of range" PAGE-REASON E-CORRUPT REASON:STOP
+   then
    key size start + ;
 \ Whether the piece at place (MARKED), of a body with left bytes from there on,
 \ is whole.
@@ -111,7 +115,10 @@ HEAP READERS reader
 : CHECK-PIECES ( n n ^reader -- ) {: at:n size:n r:^reader :}
    0 begin dup PIECE-ROOM * size < while {: k:n :}
       at k PIECE-BYTES * + k 0<> if negate then
-      size k PIECE-ROOM * - r WHOLE-PIECE? 0= if E-CORRUPT throw then
+      size k PIECE-ROOM * - r WHOLE-PIECE? 0= if
+         at k PIECE-BYTES * + PAGE-BYTES /
+         s" a body's piece that starts in it does not match its check" PAGE-REASON E-CORRUPT REASON:STOP
+      then
       k 1+
    repeat drop ;
 \ Whether a tree page stands at `at`, a slot's start.
@@ -125,8 +132,14 @@ HEAP READERS reader
 : FILL-END ( n ^reader -- n ) {: at:n r:^reader :}
    at PAGE-BYTES 1- + PAGE-BYTES negate and {: end:n :}
    at end at - r BYTES-AT {: p:^ :}  end at - 8 - {: zeros:n :}
-   zeros 0 ?do p i + LE:U64@ 0<> if E-CORRUPT throw then 8 +loop
-   p zeros at FILL-CHECK p zeros + LE:U64@ <> if E-CORRUPT throw then
+   zeros 0 ?do
+      p i + LE:U64@ 0<> if
+         at PAGE-BYTES / s" the fill after its last body is not all zeros" PAGE-REASON E-CORRUPT REASON:STOP
+      then
+   8 +loop
+   p zeros at FILL-CHECK p zeros + LE:U64@ <> if
+      at PAGE-BYTES / s" the fill after its last body does not match its check" PAGE-REASON E-CORRUPT REASON:STOP
+   then
    end ;
 
 \ ---- what the tree says
@@ -157,11 +170,15 @@ HEAP READERS reader
    at size r CHECK-PIECES
    size EXTENT-LEN {: len:n :}
    key BODY-FOR at = if at len key BODY-LEVEL r ALIVE+ else len r DEAD+ then
-   at len + dup r READER-END @ = if E-CORRUPT throw then ;
+   at len + dup r READER-END @ = if
+      at PAGE-BYTES / s" the stretch ends at a body that starts in it, before its commit's tree pages" PAGE-REASON E-CORRUPT REASON:STOP
+   then ;
 \ The fill to the end of a slot and the tree page that follows it.
 : TAKE-FILL ( n ^reader -- n ) {: at:n r:^reader :}
    at r FILL-END {: page:n :}
-   page r WHOLE-PAGE? 0= if E-CORRUPT throw then
+   page r WHOLE-PAGE? 0= if
+      page PAGE-BYTES / s" it follows a commit's bodies and is no whole tree page" PAGE-REASON E-CORRUPT REASON:STOP
+   then
    page at - r DEAD+  page r TAKE-PAGE ;
 : TAKE ( n ^reader -- n ) {: at:n r:^reader :}
    at PAGE-BYTES mod 0= if

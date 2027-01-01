@@ -5,8 +5,9 @@
 \ with its bytes, whole and in pieces, at positive ones to the largest; and one
 \ that holds cells alone. On a copy of the first: any bit
 \ flipped in a body page's head, its check or its first header's key, and a
-\ head or key changed under a check made to match; a page whose headers are
-\ cells; and DB's own word for a body, refused beside a piece of one it would
+\ head or key changed under a check made to match, a key stating the page, the
+\ store's root path and the check that failed; a page whose headers are cells;
+\ and DB's own word for a body, refused beside a piece of one it would
 \ take for its own page. Every other open of such a store is DB:E-FORMAT and
 \ leaves the selected pages and root as they are, even beside an open that reads
 \ it and in the place of that one, and DB:OLD-SNAPSHOT of a store of this form
@@ -20,6 +21,7 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/heap.f
 require src/lib/le.f
+require src/lib/reason.f
 require src/lib/string.f
 require src/lib/vector.f
 require test/fixtures/db-old/case.f
@@ -146,6 +148,16 @@ variable HURT           \ the page of the body FLIP changes
    1 HURT !  0 DATA-AT true MISSED 0 T=
    LONG-HERE? TTRUE ;
 
+\ LONG-KEY's body starts in page 2, after the empty root's.
+: SAYS-CASE ( -- )
+   s" a body whose key changed names its page, the store's root path and the check" T-LABEL
+   0 HURT !  DATA-AT 0 FLIP 0 SEAL  READS? TFALSE
+   GOT @ {: v:^ :}  v 0 VEC:RESIZE-N
+   s" page 2 of " v VEC:APPEND  PATHS nip v VEC:APPEND
+   s" : a body's owner, kind or size is wrong" v VEC:APPEND
+   DB:E-CORRUPT REASON:TEXT$ v VEC:BYTES T$=
+   DATA-AT 0 FLIP 0 SEAL  LONG-HERE? TTRUE ;
+
 464 constant ROOM
 \ Page k's level and count made those of a page whose headers are cells.
 : CELLS-PAGE ( n -- ) {: k:n :}
@@ -264,7 +276,7 @@ create OTHER PATH-CAP allot
    s" test/fixtures/db-old/cells" STORE-IN
    [: MET @ 0 VEC:RESIZE-N  0 SEEN !  ['] MEET DB:OLD-EACH  ASCENDING
       ['] CELL-CASE DB-OLD-CASE:ONLY-CELLS  SEEN @ MET# T= ;] READ-OLD ;
-: CASES ( -- ) COPIED DAMAGE-CASE CELLS-CASE TWIN-CASE FORM-CASE COLLECTED-CASE NEW-FORM-CASE ;
+: CASES ( -- ) COPIED DAMAGE-CASE SAYS-CASE CELLS-CASE TWIN-CASE FORM-CASE COLLECTED-CASE NEW-FORM-CASE ;
 : RUN ( -- )
    T-RESET
    HEAP:ALLOCATOR 0 [type] n VEC:NEW MET !  HEAP:ALLOCATOR VEC:NEW-BYTES GOT !

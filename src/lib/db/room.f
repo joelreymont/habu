@@ -54,6 +54,7 @@
 \ arena; the nodes a change leaves are taken again before new ones.
 require src/lib/arena.f
 require src/lib/db.f
+require src/lib/reason.f
 require src/lib/string.f
 require src/lib/vector.f
 
@@ -171,7 +172,9 @@ private
    at 0 t UNDER {: low:^node :}
    low NULL-PTR = if at exit then
    low NODE-FIRST @ dup low NODE-SECOND @ + {: from:n to:n :}
-   to at > if E-CORRUPT throw then
+   to at > if
+      s" a stretch of the old room overlaps the one before it" FILE-REASON E-CORRUPT REASON:STOP
+   then
    to at = if from else at then ;
 \ Where the stretch of t that begins at the end of (at, len) ends, else that end.
 : HIGH-END ( n n ^node -- n ) {: at:n len:n t:^node :}
@@ -179,7 +182,9 @@ private
    at 0 t AT-LEAST {: high:^node :}
    high NULL-PTR = if to exit then
    high NODE-FIRST @ {: from:n :}
-   from to < if E-CORRUPT throw then
+   from to < if
+      s" a stretch of the old room overlaps the one after it" FILE-REASON E-CORRUPT REASON:STOP
+   then
    from to = if from high NODE-SECOND @ + else to then ;
 \ Throws E-CORRUPT if a stretch of t meets (at, len).
 : APART ( n n ^node -- ) {: at:n len:n t:^node :}
@@ -211,7 +216,9 @@ private
    PAGE-FITS? if r ROOM-PAGE-SIZES else r ROOM-SIZES then ;
 \ Throws E-CORRUPT for a stretch that passes the file's end.
 : INSIDE ( n n ^room -- ) {: at:n len:n r:^room :}
-   at len + r ROOM-END @ > if E-CORRUPT throw then ;
+   at len + r ROOM-END @ > if
+      s" a stretch of the old room runs past the file's end" FILE-REASON E-CORRUPT REASON:STOP
+   then ;
 : HOLE+ ( n n ^room -- ) {: at:n len:n r:^room :}
    at len r ROOM-PLACES r INSERT
    len at at len r SIZES-FOR r INSERT
@@ -232,10 +239,14 @@ private
 \ Takes a stretch out of the hole that holds it.
 : CUT ( n n ^room -- ) {: at:n len:n r:^room :}
    at 1+ 0 r ROOM-PLACES @ UNDER {: hole:^node :}
-   hole NULL-PTR = if E-CORRUPT throw then
+   hole NULL-PTR = if
+      s" a stretch taken from the old room starts in no hole" FILE-REASON E-CORRUPT REASON:STOP
+   then
    hole NODE-FIRST @ hole NODE-SECOND @ {: from:n size:n :}
    at len + {: mid:n :}  from size + {: to:n :}
-   mid to > if E-CORRUPT throw then
+   mid to > if
+      s" a stretch taken from the old room runs past its hole" FILE-REASON E-CORRUPT REASON:STOP
+   then
    from size r HOLE-
    from at < if from at from - r HOLE+ then
    mid to < if mid to mid - r HOLE+ then ;
@@ -262,14 +273,20 @@ private
    s STR:DATA s STR:LEN UINT@ {: n:n used:n :}
    s used s STR:LEN used - STR:SLICE n ;
 : UNITS+ ( n n -- n ) {: from:n units:n :}
-   units 60 rshift 0<> if E-CORRUPT throw then
-   units 8 * from + dup from < if E-CORRUPT throw then ;
+   units 60 rshift 0<> if
+      s" a number in the old room's text is too large for a place" FILE-REASON E-CORRUPT REASON:STOP
+   then
+   units 8 * from + dup from < if
+      s" a stretch in the old room's text ends past the largest place" FILE-REASON E-CORRUPT REASON:STOP
+   then ;
 \ The stretch that s says next after `from`, of length 0 at its list's end.
 : NEXT-STRETCH ( n str -- str n n ) {: from:n s:str :}
    s NEXT {: s1:str gap:n :}
    gap 0= if s1 0 0 exit then
    s1 NEXT {: s2:str units:n :}
-   units 0= if E-CORRUPT throw then
+   units 0= if
+      s" a stretch in the old room's text has no length" FILE-REASON E-CORRUPT REASON:STOP
+   then
    from gap UNITS+ {: at:n :}
    s2 at at units UNITS+ at - ;
 \ Visits the stretches of the list s starts with; answers the rest of s.
@@ -279,7 +296,10 @@ private
       at len visit execute
       at len + rest NEXT-STRETCH
    repeat 2drop ;
-: ALL-READ ( str -- ) STR:LEN 0<> if E-CORRUPT throw then ;
+: ALL-READ ( str -- )
+   STR:LEN 0<> if
+      s" the old room's text goes on past its end" FILE-REASON E-CORRUPT REASON:STOP
+   then ;
 
 \ ---- what is held
 \ Holds t, a set of generation g freed, above every generation held.
@@ -371,7 +391,9 @@ public
 \ the room. Its writer may have known older readers than this room was told of.
 : REPLAY ( str n ^room -- ) {: record:str g:n r:^room :}
    r OPEN? if E-STATE throw then
-   r ROOM-LAST @ 1+ g <> if E-CORRUPT throw then
+   r ROOM-LAST @ 1+ g <> if
+      s" the old room's record is not the next commit's" FILE-REASON E-CORRUPT REASON:STOP
+   then
    record NEXT {: s:str back:n :}
    r ROOM-LAST @ back - r OLDEST!
    s [: r TAKE-AT ;] EACH-LISTED
@@ -391,6 +413,8 @@ public
       r ROOM-FREED @ g r HOLD  NULL-PTR r ROOM-FREED !
       g rest NEXT
    repeat drop ALL-READ
-   last > if E-CORRUPT throw then r ;
+   last > if
+      s" the old room's base holds a generation after its last" FILE-REASON E-CORRUPT REASON:STOP
+   then r ;
 ;package
 ;package

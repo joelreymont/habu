@@ -1386,7 +1386,7 @@ HB-TARGET-LINUX? 0= [if]
 \ A root of version, no FORM?, is one of an earlier form, which no open but
 \ OLD-SNAPSHOT's takes; that one refuses what it cannot read.
 : OLD-FORM ( n -- ) {: version:n :}
-   version RECORD-VERSION < version BODY-VERSION > or if E-CORRUPT throw then
+   version RECORD-VERSION < version BODY-VERSION > or if s" the root record's version is none this Habu knows" FILE-REASON E-CORRUPT REASON:STOP then
    OLD-READ? if exit then
    REASON:OPEN s" the store whose root record is " REASON:APPEND ROOT$ REASON:APPEND
    s"  holds bodies in an earlier page form: open it with the release that wrote it, or carry it into a new store with a program that reads that form (DB:OLD-SNAPSHOT)"
@@ -1904,7 +1904,7 @@ HB-TARGET-LINUX? 0= [if]
 \ The piece at place, len bytes with its check, read into BODY-IN and checked.
 : CHECKED-PIECE ( n n -- ^u8 ) {: place:n len:n :}
    place abs len READ-IN {: p:^ :}
-   p len 8 - place PIECE-CHECK p len 8 - + LE:U64@ <> if E-CORRUPT throw then
+   p len 8 - place PIECE-CHECK p len 8 - + LE:U64@ <> if place abs PAGE-BYTES / s" a body's piece that starts in it does not match its check" PAGE-REASON E-CORRUPT REASON:STOP then
    place IN-PIECE ! place MARKED! p ;
 \ The len bytes of the piece at place, its first or all of them, where they
 \ need no check though not marked: not yet written, the open transaction's own
@@ -1914,7 +1914,7 @@ HB-TARGET-LINUX? 0= [if]
    TX @ 1 = pos OUT-AT >= and pos OUT-AT BODY-USED @ + < and if
       BODY-OUT pos OUT-AT - + exit
    then
-   pos PAGE-BYTES < pos pos BODY-CEIL >= or pos 7 and 0<> or if E-CORRUPT throw then
+   pos PAGE-BYTES < pos pos BODY-CEIL >= or pos 7 and 0<> or if pos PAGE-BYTES / s" a body's piece starts at no place of the store's bodies" PAGE-REASON E-CORRUPT REASON:STOP then
    pos pos len + OWN? if pos PAGE-BYTES /mod MAPPED + exit then
    place IN-PIECE @ = if BODY-IN pos IN-AT @ - + else NULL-PTR then ;
 \ The piece at place, not marked, which has left bytes of its body from there
@@ -1939,8 +1939,8 @@ HB-TARGET-LINUX? 0= [if]
    pos BODY-CEIL pos - {: room:n :} MOST-HEAD room min {: len:n :}
    pos len SURE dup NULL-PTR = if drop pos len READ-IN then
    len HEAD@ {: owner:n kind:n size:n start:n :}
-   size room > if E-CORRUPT throw then
-   size start + EXTENT-LEN room > if E-CORRUPT throw then
+   size room > if pos PAGE-BYTES / s" a body that starts in it is longer than the store's bodies" PAGE-REASON E-CORRUPT REASON:STOP then
+   size start + EXTENT-LEN room > if pos PAGE-BYTES / s" a body that starts in it runs past the store's bodies" PAGE-REASON E-CORRUPT REASON:STOP then
    pos size start + UNMARKED ;
 
 \ Return kind, payload length and offset of first byte.
@@ -2234,7 +2234,7 @@ private
    id COMMITTED-END @ 0 0 -1 0 false
    [: f base count leaves hook COPY-DENSE-ROW ;] VERIFY-ROWS
    f FLUSH-BODY
-   BODY-END @ base <> BULK-ID @ leaves <> or COPY-END @ 0<> or if E-CORRUPT throw then
+   BODY-END @ base <> BULK-ID @ leaves <> or COPY-END @ 0<> or if s" the copy holds other pages than were counted for it" FILE-REASON E-CORRUPT REASON:STOP then
    base 1+ leaves 1
    begin over 1 > while {: first:n children:n level:n :}
       f first children level COPY-DENSE-BRANCHES level 1+
