@@ -10,7 +10,11 @@
 \ A record that rejects one of them moves the source to skipping, SKIP-BODY's
 \ loop, which starts at the rejected token and runs and captures nothing. The
 \ definition's `;` or the input's end drops the definition and moves it back to
-\ reading. Any other throw leaves the source.
+\ reading. A definer with no `;` stays in reading: a record that rejects its name
+\ drops the definition, and reading goes on after the name and the signature or
+\ the cell the definer takes. Until a record or code follows it, a dropped
+\ definition is the one `immediate` and `keep-call` stand after, and they mark
+\ nothing. Any other throw leaves the source.
 \
 \ A backslash or `(` opens a comment only as a whole one-byte token. The comment
 \ runs past the next newline or `)`. A backslash comment may also run to the end
@@ -107,6 +111,7 @@ EXPORT CHECK:TYPE-DENSE
 EXPORT CHECK:EFFECT-DENSE
 EXPORT CHECK:EFFECT-TEXT
 EXPORT CHECK:TOP-LEVEL
+EXPORT CHECK:MULTI-ERR?
 EXPORT CHECK:TOP-TAKE
 EXPORT CHECK:TOP-CONSTANT
 EXPORT CHECK:TOP-MOVE
@@ -326,8 +331,11 @@ variable ANSWERED
    s  s ANSWER CHECKER-USING$ USING-SHADOW-REJECT
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
+\ A load or a build ends the process; a check throws, to read on.
 : SEALED-FAIL ( str str -- )
-   REJECTION:SEALED  EXIT-STATUS:REJECTED REJECTION:END ;
+   REJECTION:SEALED
+   MULTI-ERR? if EXIT-STATUS:REJECTED REJECTION:STOP then
+   EXIT-STATUS:REJECTED REJECTION:END ;
 
 \ While a checker overlay is open a definer head, a new package record or private
 \ wid, or an export throws by name: the overlay's close would drop what it
@@ -1205,8 +1213,8 @@ CAST: PKG-AS-PACKAGE-ACTION ( n -- [ str str -- ] )
 : PKG-REC ( -- nullable<n> )
    TOKEN$ BOOT:NAMESPACE-WL WL-PROBE ;
 
-\ A sealed package ends the process when named again; a package is sealed only
-\ by the last file that opens it.
+\ A sealed package is rejected when named again; a package is sealed only by the
+\ last file that opens it.
 : PKG-SEALED? ( -- bool )
    PKG-REC MATCH nullable
       none OF false ENDOF
@@ -1582,7 +1590,6 @@ EXPORT CHECK:CHILD
 EXPORT CHECK:CHECKER-DYNAMIC-INFO
 EXPORT CHECK:EFFECT-RULES?
 EXPORT CHECKER-RESOLVE:REJECT-QUALIFIED
-EXPORT CHECK:MULTI-ERR?
 EXPORT CHECK:REJECTED-DECLARED
 EXPORT CHECKER-PREFIX:BIND?
 EXPORT CHECKER-RESOLVE:KEYWORD-ID
@@ -2325,9 +2332,19 @@ TRUSTED: DEF-PREFIX-BIND ( -- )
 : DEF-COMPILE ( str -- )
    DEF-DISPATCH DEF-COMPILER AS-COMPILE execute ;
 
-\ The ndict@ and cp@ the newest `;` that closed a definition left.
+\ The ndict@ and cp@ the newest definition left: its `;`, or its drop, which
+\ inverts the count.
 variable CLOSED-N
 variable CLOSED-CP
+
+\ Drops the definition a record rejected.
+: DEF-DROP ( -- )
+   DEF-ABORT
+   ndict@ invert CLOSED-N !  cp@ CLOSED-CP ! ;
+
+\ Whether nothing was recorded and no code laid since a definition was dropped.
+: DROPPED? ( -- bool )
+   ndict@ invert CLOSED-N @ =  cp@ CLOSED-CP @ =  and ;
 
 \ The end abandons the definition the compiler rejected with E-COMP-RECOVERY,
 \ which only a multi-error run throws, and reads on.
@@ -2336,7 +2353,7 @@ variable CLOSED-CP
    [: BODY-TEXT:BASE-CELL ADDR@ BODYLEN-CELL CELL@ >str DEF-COMPILE ;]
    catch
    {: rc:n :}
-   rc E-COMP-RECOVERY = if DEF-ABORT exit then
+   rc E-COMP-RECOVERY = if DEF-DROP exit then
    rc 0<> if rc throw then
    DEF-CLOSE
    ndict@ CLOSED-N !  cp@ CLOSED-CP !
@@ -2812,7 +2829,7 @@ variable QUOT-HEAD   false QUOT-HEAD !
    [: CAPTURE ;] REJECTED? 0= if exit then
    at CURSOR !  ine INPUT-END !
    locn LOCN-CELL CELL!  depth CAPDEPTH-CELL CELL!
-   SKIP-BODY  DEF-REJECTED  DEF-ABORT ;
+   SKIP-BODY  DEF-REJECTED  DEF-DROP ;
 
 \ A text evaluated inside a definition it did not open leaves a rejection to
 \ the source that opened it.
@@ -2831,7 +2848,32 @@ variable QUOT-HEAD   false QUOT-HEAD !
    DEF-ABORT
    at CURSOR !
    TOKEN if SKIP-COMMENT? drop then
-   SKIP-BODY  DEF-ABORT ;
+   SKIP-BODY  DEF-DROP ;
+
+\ Whether a check reads on past the definer's name that comes next: a definer
+\ with none left in the input ends the source.
+: READS-ON? ( -- bool )
+   MULTI-ERR? 0= if false exit then
+   CURSOR @ INPUT-END @ {: p:^ e:^ :}
+   p e BLANKS-END e < ;
+
+\ Whether a record rejected the name q defines, which is then dropped; the input
+\ goes on after the name, or after the comment a `(` or `\` in its place opens.
+: NAME-REJECTED? ( [ -- ] -- bool )
+   REJECTED? 0= if false exit then
+   DEF-DROP
+   TKA-CELL ADDR@ TKL-CELL CELL@ + CURSOR !
+   SKIP-COMMENT? drop
+   true ;
+
+: SKIP-SIGNATURE ( -- )
+   DEF-SIG-START {: s:^ open:bool :}
+   open if s DEF-SIG-END drop CURSOR ! then ;
+
+\ Runs q, a definer's keyword. sig: a signature follows its name.
+: DEFINER ( [ -- ] bool -- ) {: q sig:bool :}
+   READS-ON? 0= if q execute exit then
+   q NAME-REJECTED? sig and if SKIP-SIGNATURE then ;
 
 \ A created word is published whole where its keyword is read.
 
@@ -2914,12 +2956,12 @@ variable QUOT-HEAD   false QUOT-HEAD !
 
 variable DEF-VALUE
 
+: DEF-CONSTANT-NAME ( -- )
+   s" constant" OPERAND  s" constant" TOKEN$ REJECTION:NOT-A-NAME ;
+
 \ A constant's record opens as DKIND:VAL after the top item is judged; in a check
 \ one of an unknown cell acts and holds the stand-in 0, which a count still reads.
-: DEF-CONSTANT ( -- )
-   TOKEN$ {: kw:str :}
-   s" constant" OPERAND  s" constant" TOKEN$ REJECTION:NOT-A-NAME
-   kw TOKEN$ TOP-TAKE
+: DEF-CONSTANT-TAIL ( -- )
    ON? if depth 1 - 1 MARKED else 0 false then {: cause:n marked:bool :}
    DKIND:VAL DEF-START
    [: DEF-VALUE ! ;] CELL-TAKE RUN-LITERAL
@@ -2932,6 +2974,28 @@ variable DEF-VALUE
       depth {: top:n :}
       top 0 top RAN
    then ;
+
+: DEF-CONSTANT ( -- )
+   TOKEN$ {: kw:str :}
+   DEF-CONSTANT-NAME
+   kw TOKEN$ TOP-TAKE
+   DEF-CONSTANT-TAIL ;
+
+\ Drops the program's cell that a constant with a rejected name takes.
+: CONSTANT-DROP ( -- )
+   ['] drop COMP:XT>N execute-floor FLOORED
+   depth {: top:n :}
+   top 0 top RAN ;
+
+\ The `constant` keyword. The cell is judged between the name's two parts, and
+\ its rejection is the source's own, which it ends.
+: CONSTANT-KEYWORD ( -- )
+   READS-ON? 0= if DEF-CONSTANT exit then
+   TOKEN$ {: kw:str :}
+   [: DEF-CONSTANT-NAME ;] NAME-REJECTED? {: bad:bool :}
+   kw TOKEN$ TOP-TAKE
+   bad if CONSTANT-DROP exit then
+   [: DEF-CONSTANT-TAIL ;] NAME-REJECTED? if CONSTANT-DROP then ;
 
 \ `cast:` and `linear:` have no body or `;`: each completes where its keyword
 \ is read, with a compiler latched, and calls no def hook.
@@ -3290,6 +3354,7 @@ EXPORT CHECK:KW-KEEP-CALL
 \ `keep-call` marks the definition whose `;` it follows, and no other record.
 \ UNCOPY moves CP back, so the kept CP follows it.
 : KEEP-CALL-MARK ( -- )
+   DROPPED? if exit then
    KEEPABLE? if NPUB:UNCOPY  cp@ CLOSED-CP ! exit then
    s" E-NO-DEFINITION" REJECTION:OPEN
    s" keep-call" TICKS  s"  must follow the " SAY  s" ;" TICKS
@@ -3336,13 +3401,15 @@ EXPORT CHECK:KW-KEEP-CALL
       KW-COLON of false HEAD endof
       KW-KERNEL of false HEAD endof
       KW-TRUSTED of true HEAD endof
-      KW-CREATE of s" create" false DEF-ADDR endof
-      KW-VARIABLE of s" variable" true DEF-ADDR 1 cells allot endof
-      KW-CONSTANT of DEF-CONSTANT endof
-      KW-DEFER of DEF-DEFER endof
-      KW-CAST of DEF-CAST endof
-      KW-LINEAR of DEF-LINEAR endof
-      KW-IMMEDIATE of imm-mark endof
+      KW-CREATE of [: s" create" false DEF-ADDR ;] false DEFINER endof
+      KW-VARIABLE of
+         [: s" variable" true DEF-ADDR 1 cells allot ;] false DEFINER
+      endof
+      KW-CONSTANT of CONSTANT-KEYWORD endof
+      KW-DEFER of [: DEF-DEFER ;] true DEFINER endof
+      KW-CAST of [: DEF-CAST ;] true DEFINER endof
+      KW-LINEAR of [: DEF-LINEAR ;] true DEFINER endof
+      KW-IMMEDIATE of DROPPED? 0= if imm-mark then endof
       KW-KEEP-CALL of KEYWORD-CLASH KEEP-CALL-MARK endof
    endcase
    true ;

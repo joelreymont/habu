@@ -5893,10 +5893,10 @@ HB-TARGET-LINUX? 0= [if]
    s" E-PKG-CONTEXT" REJECTED-AS
    0 s" ;package" 1 1 0 8 DEP-AT ;
 
-\ One check of many lines, each a definition or declaration a record rejects
-\ and then a rejected `:` definition. Its records are each line's two in turn,
-\ then their count. Each table below is run twice: once to write the lines, once
-\ to compare their records.
+\ One check of many lines, each a definition, definer or declaration a record
+\ rejects and then a rejected `:` definition. Its records are each line's two in
+\ turn, then their count. Each table below is run twice: once to write the
+\ lines, once to compare their records.
 variable RO-LINES        \ the lines written, or compared so far
 variable RO-BYTES        \ the offset of the next line to compare
 
@@ -5938,6 +5938,32 @@ variable RO-BYTES        \ the offset of the next line to compare
    SB-RESET s" the check ends after " SB-APPEND n FMT:SB-U s"  rejections" SB-APPEND
    n s" message" SB$ FIELD= ;
 
+\ The signature is a comment after a definer that takes none. `immediate` would
+\ mark H, the newest record, which W could then not call.
+: REJECTED-NAMES ( [ str str str str -- ] str -- ) {: row kw:str :}
+   kw s"  T ( n -- n ) keep-call immediate : W ( -- n ) H ;"
+   s" E-DUPLICATE-DEFINITION" s" T" row execute
+   kw s"  if ( n -- n ) 2 ,"
+   s" E-RESERVED-DEFINITION" s" if" row execute
+   kw s"  ( n -- n )"
+   s" E-MISSING-NAME" s" (" row execute ;
+
+: SEALED-NAME ( [ str str str str -- ] str -- ) {: row kw:str :}
+   kw s"  STR:NEW-WORD ( n -- n )"
+   s" E-SEALED-PACKAGE" s" STR:NEW-WORD" row execute ;
+
+: REJECTED-UNSIGNED ( [ str str str str -- ] str -- ) {: row kw:str :}
+   row kw REJECTED-NAMES  row kw SEALED-NAME ;
+
+\ A signature needs no blank after its `(`, which a comment does.
+: REJECTED-LINEAR ( [ str str str str -- ] str -- ) {: row kw:str :}
+   row kw REJECTED-NAMES
+   kw s"  T (n -- n )"
+   s" E-DUPLICATE-DEFINITION" s" T" row execute ;
+
+: REJECTED-SIGNED ( [ str str str str -- ] str -- ) {: row kw:str :}
+   row kw REJECTED-LINEAR  row kw SEALED-NAME ;
+
 \ A call after a definition's `;` binds the rejected word, or the word the
 \ rejected name already had; neither adds a record.
 : REJECTED-DEFINITIONS ( [ str str str str -- ] str -- ) {: row kw:str :}
@@ -5955,6 +5981,12 @@ variable RO-BYTES        \ the offset of the next line to compare
    s" E-BAD-QUALIFIED-RECORD" s" P:Q:R" row execute
    kw s"  D ( -- ) create does> ( -- ) DOES> ( -- ) ; : X ( -- ) D ;"
    s" E-DOES-TWICE" s" DOES>" row execute
+   kw s"  STR:NEW-WORD ( -- ) ;"
+   s" E-SEALED-PACKAGE" s" STR:NEW-WORD" row execute
+   kw s"  Z ( -- n ) 5 ; : N1 ( -- n ) nope ; immediate : N2 ( -- n ) Z ;"
+   s" E-UNDEFINED" s" nope" row execute
+   kw s"  Z2 ( -- n ) 5 ; variable N3 : N4 ( -- n ) nope ; keep-call"
+   s" E-UNDEFINED" s" nope" row execute
    kw s"  M ( -- ) include x.f ; : Y ( -- ) M ;"
    s" E-UNMODELED-IMMEDIATE" s" include" row execute
    kw S\"  E ( -- ) s\\\" a\\y ; b\" ;"
@@ -5974,7 +6006,35 @@ variable RO-BYTES        \ the offset of the next line to compare
    s" :" head [: REJECTED-DEFINITIONS ;] READS-ON
    s" TRUSTED:" head [: REJECTED-DEFINITIONS ;] READS-ON
    s" kernel:" head [: REJECTED-DEFINITIONS ;] READS-ON
-   s" " s" \ value records" [: REJECTED-RECORDS ;] READS-ON ;
+   s" " s" \ value records" [: REJECTED-RECORDS ;] READS-ON
+   s" variable T : H ( -- n ) 5 ;" {: names:str :}
+   s" variable" names [: REJECTED-UNSIGNED ;] READS-ON
+   s" create" names [: REJECTED-UNSIGNED ;] READS-ON
+   s" 6 constant" names [: REJECTED-UNSIGNED ;] READS-ON
+   s" defer" names [: REJECTED-SIGNED ;] READS-ON
+   s" CAST:" names [: REJECTED-SIGNED ;] READS-ON
+   s" linear:" names [: REJECTED-LINEAR ;] READS-ON ;
+
+\ One line's check, whose record K, its last, is CODE at the column-COL token
+\ TOK and ends the file.
+: ENDS-AT ( str str str n n -- ) {: text:str code:str tok:str col:n k:n :}
+   text T-LABEL
+   text s" ends-at.f" LINE-FIXTURE
+   CHECK
+   GJA-LINE# @ k 1 + T=
+   k s" code" code FIELD=
+   col 1 - {: bs:n :}
+   k tok 1 col bs bs tok STR:LEN + AT ;
+
+\ A rejected constant takes its cell: the 7 is alone on the stack. A cell it
+\ cannot take ends the file, as a definer at the input's end does.
+: TEST-CONSTANT-CELL ( -- )
+   s" 6 constant if 6 constant STR:NEW 6 constant ( ) 7 drop drop"
+   s" E-INPUT-UNDERFLOW" s" drop" 56 3 ENDS-AT
+   s" constant if : B ( -- ) nosuch ;"
+   s" E-INPUT-UNDERFLOW" s" constant" 1 0 ENDS-AT
+   s" : A ( -- ) nope ; variable"
+   s" E-MISSING-NAME" s" variable" 19 1 ENDS-AT ;
 
 : MAIN ( -- )
    T-RESET
@@ -6176,6 +6236,7 @@ variable RO-BYTES        \ the offset of the next line to compare
    TEST-NARROW-POINTEE
    TEST-NARROW-TOP
    TEST-READS-ON
+   TEST-CONSTANT-CELL
    FS:CLEANUP-RUN
    T-REPORT
    s" diag-position-test: ok" type cr ;
