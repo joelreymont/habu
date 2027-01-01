@@ -863,6 +863,13 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    c REJECTED-AS
    0 tok line col bs be AT ;
 
+\ The check's first record is CODE at TOK.
+: FIRST-AT ( str str n n n n -- )
+   {: c:str tok:str line:n col:n bs:n be:n :}
+   CHECK
+   0 s" code" c FIELD=
+   0 tok line col bs be AT ;
+
 \ Runs q while the file DEP! kept will not open.
 : LOCKED ( [ -- ] -- ) {: q :}
    DEP-PATH$ 0 FS:CHMOD-MODE
@@ -4091,7 +4098,10 @@ HB-TARGET-LINUX? 0= [if]
    s\" : L ( -- ) s\\\" A\\yB\" 2drop ;" SB-APPEND LF+
    s\" s\" abc" SB-APPEND LF+
    s" escaped-bad-body-unterminated.f" FIXTURE!
-   s" E-UNTERMINATED-STRING" s\" s\\\"" 1 12 11 14 REJECTED-AT
+   s" E-UNTERMINATED-STRING" s\" s\\\"" 1 12 11 14 FIRST-AT
+   GJA-LINE# @ 2 T=
+   1 s" code" s" E-UNTERMINATED-STRING" FIELD=
+   1 S\" s\"" 2 1 29 31 AT
    s" a definition that does not check before a string that never closes" T-LABEL
    SB-RESET
    s" : X ( -- ) NO-SUCH ;" SB-APPEND LF+
@@ -4295,13 +4305,17 @@ HB-TARGET-LINUX? 0= [if]
    s\" : L ( -- ) s\\\" inc-t\\yarget.f\" included ;" SB-APPEND LF+
    s" require missing-dep.f" SB-APPEND LF+
    s" escaped-bad-body-path.f" FIXTURE!
-   s" E-UNTERMINATED-STRING" s\" s\\\"" 1 12 11 14 REJECTED-AT
+   s" E-UNTERMINATED-STRING" s\" s\\\"" 1 12 11 14 FIRST-AT
+   GJA-LINE# @ 2 T=
+   1 s" code" s" E-MISSING-SOURCE" FIELD=
    s" a bad escape in a loader's path in a kernel: body" T-LABEL
    SB-RESET
    s\" kernel: L ( -- ) s\\\" inc-t\\yarget.f\" included ;" SB-APPEND LF+
    s" require missing-dep.f" SB-APPEND LF+
    s" escaped-bad-kernel-path.f" FIXTURE!
-   s" E-UNTERMINATED-STRING" s\" s\\\"" 1 18 17 20 REJECTED-AT ;
+   s" E-UNTERMINATED-STRING" s\" s\\\"" 1 18 17 20 FIRST-AT
+   GJA-LINE# @ 2 T=
+   1 s" code" s" E-MISSING-SOURCE" FIELD= ;
 
 \ A word a create caller made is bound, and typed `-- ^a`, by the run of that
 \ caller: its tick is admitted, and a call to it fails its check in source
@@ -4555,7 +4569,7 @@ HB-TARGET-LINUX? 0= [if]
    s\" s\" : MADE ( -- ) W2SRC evaluate-closed ;\" evaluate" SB-APPEND LF+
    s" : IMMX ( -- ) MADE ; immediate" SB-APPEND LF+
    s" : USER ( -- n ) IMMX W ;" SB-APPEND LF+
-   s" USER . . cr" SB-APPEND LF+
+   s" USER . cr" SB-APPEND LF+
    s" imm-opaque.f" FIXTURE!
    s" IMMX" 5 17 161 165 OPAQUE-IMM ;
 
@@ -5004,7 +5018,7 @@ HB-TARGET-LINUX? 0= [if]
    s" : R ( -- ) DF does> ( -- n ) drop 3 ;" SB-APPEND LF+
    s" R F" SB-APPEND LF+
    s" clause-binder-replaced.f" FIXTURE!
-   s" E-BAD-SIGNATURE" s" forall<" 1 32 31 38 REJECTED-AT
+   s" E-BAD-SIGNATURE" s" forall<" 1 32 31 38 FIRST-AT
    0 s" message" BINDER-MESSAGE$ FIELD= ;
 
 \ A structure or FUNCTION: group still open when its file ends, or when another
@@ -5864,6 +5878,89 @@ HB-TARGET-LINUX? 0= [if]
    s" E-PKG-CONTEXT" REJECTED-AS
    0 s" ;package" 1 1 0 8 DEP-AT ;
 
+\ One check of many lines, each a definition or declaration a record rejects
+\ and then a rejected `:` definition. Its records are each line's two in turn,
+\ then their count. Each table below is run twice: once to write the lines, once
+\ to compare their records.
+variable RO-LINES        \ the lines written, or compared so far
+variable RO-BYTES        \ the offset of the next line to compare
+
+: RO-B$ ( -- str ) s"  : B ( -- ) nosuch ;" ;
+
+: RO-WRITE ( str str str str -- ) {: kw:str def:str code:str tok:str :}
+   kw SB-APPEND  def SB-APPEND  RO-B$ SB-APPEND LF+
+   1 RO-LINES +! ;
+
+\ TOK's first place in DEF is where the record of CODE stands.
+: RO-COMPARE ( str str str str -- ) {: kw:str def:str code:str tok:str :}
+   def T-LABEL
+   RO-LINES @ 2 * {: k:n :}
+   RO-LINES @ 2 + {: line:n :}
+   kw STR:LEN def tok OFFSET-OF + {: at:n :}
+   RO-BYTES @ at + {: bs:n :}
+   k s" code" code FIELD=
+   k tok line at 1 + bs bs tok STR:LEN + AT
+   kw STR:LEN def STR:LEN + RO-B$ s" nosuch" OFFSET-OF + {: bat:n :}
+   RO-BYTES @ bat + {: bbs:n :}
+   k 1 + s" code" s" E-UNDEFINED" FIELD=
+   k 1 + s" nosuch" line bat 1 + bbs bbs 6 + AT
+   kw STR:LEN def STR:LEN + RO-B$ STR:LEN + 1 + RO-BYTES +!
+   1 RO-LINES +! ;
+
+\ HEAD is the fixture's first line.
+: READS-ON ( str str [ [ str str str str -- ] str -- ] -- )
+   {: kw:str head:str rows :}
+   SB-RESET  head SB-APPEND LF+
+   0 RO-LINES !  [: RO-WRITE ;] kw rows execute
+   s" reads-on.f" FIXTURE!
+   CHECK-ARGV  FX-PATH$ PROC-ARGV+  EMPTY 0 >str 70 CHECKED
+   0 RO-LINES !  head STR:LEN 1 + RO-BYTES !
+   [: RO-COMPARE ;] kw rows execute
+   s" the count of the rejections" T-LABEL
+   RO-LINES @ 2 * {: n:n :}
+   GJA-LINE# @ n 1 + T=
+   n s" code" s" E-CHECK-REJECTED" FIELD=
+   SB-RESET s" the check ends after " SB-APPEND n FMT:SB-U s"  rejections" SB-APPEND
+   n s" message" SB$ FIELD= ;
+
+\ A call after a definition's `;` binds the rejected word, or the word the
+\ rejected name already had; neither adds a record.
+: REJECTED-DEFINITIONS ( [ str str str str -- ] str -- ) {: row kw:str :}
+   kw s"  A ( -- n ) 99999999999999999999999 ; : C ( -- n ) A ;"
+   s" E-LITERAL-RANGE" s" 99999999999999999999999" row execute
+   kw s"  F ( -- n ) nope ; : W ( -- n ) F ;"
+   s" E-UNDEFINED" s" nope" row execute
+   kw s"  G ( -- ) ; : U ( n -- n ) G ;"
+   s" E-DUPLICATE-DEFINITION" s" G" row execute
+   kw s"  H ( -- ) ; : V ( n -- n ) H ;"
+   s" E-DUPLICATE-DEFINITION" s" H" row execute
+   kw s"  if ( -- ) ;"
+   s" E-RESERVED-DEFINITION" s" if" row execute
+   kw s"  P:Q:R ( -- ) NOPE ;"
+   s" E-BAD-QUALIFIED-RECORD" s" P:Q:R" row execute
+   kw s"  D ( -- ) create does> ( -- ) DOES> ( -- ) ; : X ( -- ) D ;"
+   s" E-DOES-TWICE" s" DOES>" row execute
+   kw s"  M ( -- ) include x.f ; : Y ( -- ) M ;"
+   s" E-UNMODELED-IMMEDIATE" s" include" row execute
+   kw S\"  E ( -- ) s\\\" a\\y ; b\" ;"
+   s" E-UNTERMINATED-STRING" S\" s\\\"" row execute
+   kw S\"  S ( n -- n ) 99999999999999999999999 s\" a ; b\" ( ; ) [char] ; {: ; :} s\\\" a\\\" ; b\" ['] ; postpone ; [type] n PN s\" PN ; {: PN:n :} PN ;"
+   s" E-LITERAL-RANGE" s" 99999999999999999999999" row execute ;
+
+: REJECTED-RECORDS ( [ str str str str -- ] str -- ) {: row kw:str :}
+   kw s" VALUE-RECORD vr x nofam END-VALUE-RECORD"
+   s" E-BAD-DECLARATION" s" nofam" row execute
+   kw s" VALUE-RECORD if x n END-VALUE-RECORD"
+   s" E-RESERVED-DEFINITION" s" if" row execute ;
+
+: TEST-READS-ON ( -- )
+   s" package RO private : H ( n -- n ) ; : PN ( -- ) parse-name drop ; immediate parses: PN 1 public : G ( n -- n ) ;"
+   {: head:str :}
+   s" :" head [: REJECTED-DEFINITIONS ;] READS-ON
+   s" TRUSTED:" head [: REJECTED-DEFINITIONS ;] READS-ON
+   s" kernel:" head [: REJECTED-DEFINITIONS ;] READS-ON
+   s" " s" \ value records" [: REJECTED-RECORDS ;] READS-ON ;
+
 : MAIN ( -- )
    T-RESET
    ROOT!
@@ -6062,6 +6159,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-LITERAL-FIT
    TEST-NARROW-POINTEE
    TEST-NARROW-TOP
+   TEST-READS-ON
    FS:CLEANUP-RUN
    T-REPORT
    s" diag-position-test: ok" type cr ;

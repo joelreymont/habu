@@ -1730,6 +1730,25 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       NMOFF @ TADDR NMU @ >str RECOVERY-RECORD
       NMA @ NMU @ >str CHECKER-RECORD-SYM CK-CLOSE!
    THEN ;
+\ Records S, the name of a definition rejected before CHECK recorded it, with its
+\ declared signature SS as MULTI-REJECTED does; one that does not read records none.
+: REJECTED-DECLARED ( str str -- )
+   {: s:str ss:str :}
+   NEW
+   SGBAD-CLEAR
+   ss PARSE-SIG-RAW {: din:n dout:n rin:n rout:n :}
+   ss din dout rin rout SGBAD-UNFIT!
+   SGBAD @ 0 <> SIG-UNRES @ 0 <> or IF SGBAD-CLEAR SIG-UNRES-CLEAR EXIT THEN
+   s CHECKER-REC-NAME!  0 DL-NEW !
+   s 0 NORET-ADD
+   din dout rin rout SGHASR @ RES-FALSE STORED-DERIVE-ROWS
+   ss s din dout rin rout RES-FALSE 0 USIG-ADD-ROWS drop
+   DL-TAKE
+   s RECOVERY-RECORD ;
+\ Marks S, a rejected TRUSTED: definition, when its declared signature is on record.
+: TRUST-REJECTED ( str -- ) {: s:str :}
+   s OWN-RECORD 0= IF EXIT THEN
+   s  s CHECKER-RECORD-SYM?  RECOVERY-RECORD-OF ;
 : CHECK-UNRECORDED-DIN ( -- n ) UNREC-DIN @ ;
 : CHECK-UNRECORDED-DOUT ( -- n ) UNREC-DOUT @ ;
 

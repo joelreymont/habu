@@ -34,6 +34,7 @@ create EMPTY 1 allot
 create BASE PATH-CAP allot
 create UNDEF-P PATH-CAP allot
 create BODY-P PATH-CAP allot
+create TRUSTED-P PATH-CAP allot
 create OUTER-P PATH-CAP allot
 create FRAG-P PATH-CAP allot
 create SIDE-P PATH-CAP allot
@@ -66,6 +67,7 @@ create MARK-P PATH-CAP allot
 variable BASE-U
 variable UNDEF-U
 variable BODY-U
+variable TRUSTED-U
 variable OUTER-U
 variable FRAG-U
 variable SIDE-U
@@ -107,6 +109,9 @@ variable RC
 
 : BODY$ ( -- str )
    BODY-P BODY-U @ >str ;
+
+: TRUSTED$ ( -- str )
+   TRUSTED-P TRUSTED-U @ >str ;
 
 : OUTER$ ( -- str )
    OUTER-P OUTER-U @ >str ;
@@ -214,6 +219,7 @@ variable RC
 : PATHS! ( -- )
    s" undef.f" UNDEF-P UNDEF-U PATH!
    s" body.f" BODY-P BODY-U PATH!
+   s" trusted.f" TRUSTED-P TRUSTED-U PATH!
    s" outer.f" OUTER-P OUTER-U PATH!
    s" frag.f" FRAG-P FRAG-U PATH!
    s" side.f" SIDE-P SIDE-U PATH!
@@ -846,18 +852,36 @@ undefine include
    s" TRUSTED: LRD-TL ( -- n ) i ;"
    s" error[E-NO-LOOP]: no loop is open here" 26 case execute ;
 
-\ A load of SRC alone refuses it with HEAD at column COL of line 1, once.
+\ A load of SRC alone refuses it with HEAD at column COL of line 1, once. SRC
+\ goes on as the next line of TRUSTED$.
 : TRUSTED-LOADED ( str str str n -- ) {: label:str src:str head:str col:n :}
    label T-LABEL
    BODY$ src FS:WRITE-ALL
+   TRUSTED$ src FS:APPEND-FILE  TRUSTED$ S\" \n" FS:APPEND-FILE
    BODY$ RUN
    head ASSERT-NAMED
    BODY$ 1 col ASSERT-AT-COL
    ERR$ s" error[" STR:COUNT-SUB 1 T= ;
 
-\ Each body is loaded alone, as a load stops at its first refusal.
+variable TRUSTED-LINE
+
+\ The check of TRUSTED$ refuses the case's line with HEAD at column COL.
+: TRUSTED-CHECKED ( str str str n -- ) {: label:str src:str head:str col:n :}
+   label T-LABEL
+   1 TRUSTED-LINE +!
+   head ASSERT-NAMED
+   TRUSTED$ TRUSTED-LINE @ col ASSERT-AT-COL ;
+
+\ Each body is loaded alone, as a load stops at its first refusal; one check
+\ reads them all and refuses each once.
 : TEST-TRUSTED-TOKENS ( -- )
+   TRUSTED$ s" " FS:WRITE-ALL
    [: TRUSTED-LOADED ;] TRUSTED-CASES
+   TRUSTED$ CHECK-RUN
+   0 TRUSTED-LINE !
+   [: TRUSTED-CHECKED ;] TRUSTED-CASES
+   s" a check refuses each TRUSTED: body once" T-LABEL
+   ERR$ s" error[" STR:COUNT-SUB TRUSTED-LINE @ 1 + T=
    s" a TRUSTED: body's dead quotation inside a quotation is refused at its opener" T-LABEL
    BODY$ s" TRUSTED: LRD-DEADQ ( -- [ -- n ] ) [: 1 exit [: 2 ;] ;] ;" FS:WRITE-ALL
    BODY$ RUN

@@ -5,6 +5,13 @@
 \ evaluate frame, and INTERPRETER:INSTALL-EVALUATE stores them, the range one
 \ as EVAL-OWN-RANGE, in the engine's evaluate cells.
 \
+\ While a check reads on past rejections (CHECK:MULTI-ERR?), the source that
+\ opens a definition has two states. Reading: HEAD and CAPTURE take its tokens.
+\ A record that rejects one of them moves the source to skipping, SKIP-BODY's
+\ loop, which starts at the rejected token and runs and captures nothing. The
+\ definition's `;` or the input's end drops the definition and moves it back to
+\ reading. Any other throw leaves the source.
+\
 \ A backslash or `(` opens a comment only as a whole one-byte token. The comment
 \ runs past the next newline or `)`. A backslash comment may also run to the end
 \ of the input; a `(` comment the input ends inside is rejected at the `(`.
@@ -1575,6 +1582,8 @@ EXPORT CHECK:CHILD
 EXPORT CHECK:CHECKER-DYNAMIC-INFO
 EXPORT CHECK:EFFECT-RULES?
 EXPORT CHECKER-RESOLVE:REJECT-QUALIFIED
+EXPORT CHECK:MULTI-ERR?
+EXPORT CHECK:REJECTED-DECLARED
 EXPORT CHECKER-PREFIX:BIND?
 EXPORT CHECKER-RESOLVE:KEYWORD-ID
 EXPORT CHECKER-RESOLVE:UNHELD-ID?
@@ -2034,6 +2043,16 @@ private
    DEF-BODY-HOOK? if exit then
    DEF-DISPATCH ;
 
+: PLAIN-OPENER? ( -- bool )
+   S\" s\q" TOKEN-IS? if true exit then
+   S\" c\q" TOKEN-IS? if true exit then
+   S\" .\q" TOKEN-IS? ;
+
+: ESCAPED-OPENER? ( -- bool )
+   S\" s\\\q" TOKEN-IS? if true exit then
+   S\" c\\\q" TOKEN-IS? if true exit then
+   S\" .\\\q" TOKEN-IS? ;
+
 \ After a string keyword the body takes the literal's text as written, from one
 \ byte past the keyword through its closing quote, in one capture. The scan
 \ comes first, so a literal with no closing quote or with a bad escape rejects
@@ -2049,12 +2068,8 @@ private
    s q s - 1+ >str DEF-CAPTURE ;
 
 : DEF-STRING-TEXT ( -- )
-   S\" s\q" TOKEN-IS? if DEF-TEXT exit then
-   S\" c\q" TOKEN-IS? if DEF-TEXT exit then
-   S\" .\q" TOKEN-IS? if DEF-TEXT exit then
-   S\" s\\\q" TOKEN-IS? if DEF-ESC-TEXT exit then
-   S\" c\\\q" TOKEN-IS? if DEF-ESC-TEXT exit then
-   S\" .\\\q" TOKEN-IS? if DEF-ESC-TEXT then ;
+   PLAIN-OPENER? if DEF-TEXT exit then
+   ESCAPED-OPENER? if DEF-ESC-TEXT then ;
 
 : LOCAL-START ( n -- n ) {: idx:n :}
    idx 0= if 0 exit then
@@ -2684,8 +2699,7 @@ variable QUOT-HEAD   false QUOT-HEAD !
    s 1 + end s - 2 - >str DEF-CAPTURE
    end 1 - 1 >str DEF-CAPTURE ;
 
-: COMPILING? ( -- bool )
-   PEND-CELL CELL@ 0= if false exit then
+: CAPTURE ( -- )
    NCOMP-DISPATCH:COMP-LATCH-CELL CELL@ 0= if DEF-NO-COMPILER then
    RAWNEXT-CELL CELL@ 0 > if
       TOKEN$ TYPE-SPAN-END? if 0 RAWNEXT-CELL CELL! then
@@ -2693,30 +2707,131 @@ variable QUOT-HEAD   false QUOT-HEAD !
    RAWNEXT-CELL CELL@ 0 > if
       RAWNEXT-CELL CELL@ 1- TOKEN$ CHECKER-TYPE-SPAN-STEP
       if drop 0 else 1+ then RAWNEXT-CELL CELL!
-      TOKEN$ DEF-CAPTURE  DEF-PREFIX-BIND  true exit
+      TOKEN$ DEF-CAPTURE  DEF-PREFIX-BIND  exit
    then
    RAWNEXT-CELL CELL@ 0<> if
       0 RAWNEXT-CELL CELL!
-      TOKEN$ DEF-CAPTURE  DEF-PREFIX-BIND  true exit
+      TOKEN$ DEF-CAPTURE  DEF-PREFIX-BIND  exit
    then
-   DEF-SEMI? if true exit then
+   DEF-SEMI? if exit then
    BODY-LOCAL? if
-      TOKEN$ DEF-CAPTURE  DEF-PREFIX-BIND  true exit
+      TOKEN$ DEF-CAPTURE  DEF-PREFIX-BIND  exit
    then
    BODY-NUMERAL? {: num:bool :}
    num BODY-POLICY
    TOKEN$ DEF-CAPTURE
    s" [:" TOKEN-IS? QUOT-HEAD !
-   s" {:" TOKEN-IS? if BODY-LOCAL-GROUP DEF-PREFIX-BIND true exit then
+   s" {:" TOKEN-IS? if BODY-LOCAL-GROUP DEF-PREFIX-BIND exit then
    TOKEN$ KEYWORD-ID {: kw:n :}
    kw BODY-BLOCK-STEP
-   num kw UNHELD-ID? or DEF-IMMEDIATE? if true exit then
-   DEF-DOES? if true exit then
+   num kw UNHELD-ID? or DEF-IMMEDIATE? if exit then
+   DEF-DOES? if exit then
    DEF-STRING-TEXT
    TOKEN$ SOURCE-SYNTAX:BODY-PARSING-KEYWORD? if -1 RAWNEXT-CELL CELL! then
    s" [type]" TOKEN-IS? if 1 RAWNEXT-CELL CELL! then
-   DEF-PREFIX-BIND
+   DEF-PREFIX-BIND ;
+
+\ ---- reading on past a rejected definition -----------------------------------
+\ Skipping reads the source as CAPTURE does, so that no `;` it would take as
+\ data ends the definition, and writes no record: the definition has its own.
+
+: SKIP-TOKENS ( n -- ) 0 ?do TOKEN drop loop ;
+
+: SKIP-COMMENT? ( -- bool )
+   TOKEN$ COMMENT-END {: c:n :}
+   c 0= if false exit then
+   c SKIP-PAST drop true ;
+
+: SKIP-GROUP ( -- )
+   begin TOKEN while
+      s" :}" TOKEN-IS? if exit then
+      BODY-LOCAL-ONE
+   repeat ;
+
+\ A backslash in an escaped string takes the byte after it, a quote included.
+: SKIP-ESCAPED ( -- )
+   INPUT-END @ {: e:^ :}
+   CURSOR @
+   begin dup e < if dup c@ QUOTE <> else false then while
+      dup c@ [char] \ = if 2 else 1 then +
+   repeat {: q:^ :}
+   q e < if q 1 + else e then CURSOR ! ;
+
+: SKIP-TYPE ( -- )
+   0 begin
+      CURSOR @ {: at:^ :}
+      TOKEN 0= if drop exit then
+      TOKEN$ TYPE-SPAN-END? if drop  at CURSOR !  exit then
+      TOKEN$ CHECKER-TYPE-SPAN-STEP
+   until drop ;
+
+\ The raw tokens the token reads as an immediate the checker admits, else 0.
+: IMMEDIATE-READS ( n -- n ) {: kw:n :}
+   kw UNHELD-ID? if 0 exit then
+   TOKEN$ FIND-SCOPE MATCH nullable
+      none OF 0 exit ENDOF
+      some OF ENDOF
+   ;MATCH
+   XREF-FLAGS DNAME-IMM and 0= if 0 exit then
+   TOKEN$ NAME-IMM-READS 0 max ;
+
+: SKIP-TOKEN ( -- )
+   SKIP-COMMENT? if exit then
+   BODY-LOCAL? if exit then
+   s" {:" TOKEN-IS? if SKIP-GROUP exit then
+   TOKEN$ KEYWORD-ID {: kw:n :}
+   kw BODY-BLOCK-STEP
+   kw IMMEDIATE-READS {: reads:n :}
+   reads 0 > if reads SKIP-TOKENS exit then
+   s" does>" TOKEN-IS? if 0 LOCN-CELL CELL!  0 CAPDEPTH-CELL CELL!  exit then
+   PLAIN-OPENER? if QUOTE SKIP-PAST drop exit then
+   ESCAPED-OPENER? if SKIP-ESCAPED exit then
+   TOKEN$ SOURCE-SYNTAX:BODY-PARSING-KEYWORD? if 1 SKIP-TOKENS exit then
+   s" [type]" TOKEN-IS? if SKIP-TYPE then ;
+
+: SKIP-BODY ( -- )
+   begin TOKEN if s" ;" TOKEN-IS? 0= else false then while SKIP-TOKEN repeat ;
+
+\ Whether a record rejected what q reads; any other throw goes on.
+: REJECTED? ( [ -- ] -- bool )
+   REJECTION:TALLY {: q tally:n :}
+   q catch {: rc:n :}
+   rc 0= if false exit then
+   rc EXIT-STATUS:REJECTED =  REJECTION:TALLY tally >  and if true exit then
+   rc throw ;
+
+\ A word with no declared signature is not known after its rejection.
+: DEF-REJECTED ( -- )
+   TSIG-U-CELL CELL@ 0= if exit then
+   DEF-CAPTURED-NAME TSIG-A-CELL ADDR@ TSIG-U-CELL CELL@ >str REJECTED-DECLARED ;
+
+\ The token's locals and an immediate's input end are put back before the skip.
+: CAPTURE-CHECKED ( -- )
+   TKA-CELL ADDR@ INPUT-END @ LOCN-CELL CELL@ CAPDEPTH-CELL CELL@
+   {: at:^ ine:^ locn:n depth:n :}
+   [: CAPTURE ;] REJECTED? 0= if exit then
+   at CURSOR !  ine INPUT-END !
+   locn LOCN-CELL CELL!  depth CAPDEPTH-CELL CELL!
+   SKIP-BODY  DEF-REJECTED  DEF-ABORT ;
+
+\ A text evaluated inside a definition it did not open leaves a rejection to
+\ the source that opened it.
+: COMPILING? ( -- bool )
+   PEND-CELL CELL@ 0= if false exit then
+   MULTI-ERR? 0= if CAPTURE true exit then
+   ENTRY-PEND @ 0= if CAPTURE-CHECKED else CAPTURE then
    true ;
+
+\ The skip reads the name raw, but a comment opener where the name is missing
+\ as the comment it opens.
+: HEAD ( bool -- ) {: trusted:bool :}
+   MULTI-ERR? 0= if trusted DEF-HEAD exit then
+   CURSOR @ {: at:^ :}
+   [: trusted DEF-HEAD ;] REJECTED? 0= if exit then
+   DEF-ABORT
+   at CURSOR !
+   TOKEN if SKIP-COMMENT? drop then
+   SKIP-BODY  DEF-ABORT ;
 
 \ A created word is published whole where its keyword is read.
 
@@ -3218,9 +3333,9 @@ EXPORT CHECK:KW-KEEP-CALL
             TOKEN$ SPLIT-STR-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP
          then
       endof
-      KW-COLON of false DEF-HEAD endof
-      KW-KERNEL of false DEF-HEAD endof
-      KW-TRUSTED of true DEF-HEAD endof
+      KW-COLON of false HEAD endof
+      KW-KERNEL of false HEAD endof
+      KW-TRUSTED of true HEAD endof
       KW-CREATE of s" create" false DEF-ADDR endof
       KW-VARIABLE of s" variable" true DEF-ADDR 1 cells allot endof
       KW-CONSTANT of DEF-CONSTANT endof

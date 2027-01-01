@@ -379,7 +379,7 @@ signal and call no foreign code. The words that act are entry words such as
 
 **A check reports every independent error.** When the check sets the
 multi-error flag, a rejected definition is rewound as always and the
-interpreter goes on at the next token. A mention of a rejected word is
+interpreter goes on after its `;`. A mention of a rejected word is
 undefined. The tool counts a definition whose first defect is such a mention
 as rejected, without reporting it. An error outside a definition ends the file.
 

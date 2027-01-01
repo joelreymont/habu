@@ -16046,15 +16046,6 @@ variable VREC-TYPE-U
       s"  levels" REJECTION:EMIT-STR
    THEN ;
 
-\ VALUE-RECORD's registrar: a bad record is rejected at the field at fault, or
-\ at the record's name.
-: CHECKER-DEFRECORD ( str str -- )
-   {: name:str fields:str :}
-   name fields VREC-TRY {: at:n why:n :}
-   why 0= IF EXIT THEN
-   name  fields at VREC-TOKEN  why CHECKER-RECORD-REJECT
-   EXIT-STATUS:REJECTED REJECTION:STOP ;
-
 \ Structured internal effects. Textual signatures are source-boundary input
 \ only; checker-owned token semantics construct rows directly.
 : STEP-TYPE-OUT ( n -- ) {: t:n :}
@@ -19394,6 +19385,16 @@ public
 : MULTI-ERR-END ( -- n )
    REJECTION:TALLY MULTI-ERR-BASE @ -  0 MULTI-ERR ! ;
 private
+
+\ VALUE-RECORD's registrar: a bad record is rejected at the field at fault, or
+\ at the record's name.
+: CHECKER-DEFRECORD ( str str -- )
+   {: name:str fields:str :}
+   name fields VREC-TRY {: at:n why:n :}
+   why 0= IF EXIT THEN
+   name  fields at VREC-TOKEN  why CHECKER-RECORD-REJECT
+   MULTI-ERR? IF REJECTION:KEEP EXIT THEN
+   EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
 
