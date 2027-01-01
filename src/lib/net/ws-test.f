@@ -232,6 +232,8 @@ $10000 constant PUSH-BYTES
 $200000 constant STALL-PUSH       \ what a stalled peer's socket queues: far past both ends' pinned buffers
 $10 constant LONG-PARTS           \ a long frame is this many runs of PUSH-BYTES, each of its own byte
 LONG-PARTS PUSH-BYTES * constant LONG-BYTES
+4 constant FLOW-WAITS             \ the pushes that wait in FLOW-CASE, past both ends' buffers and STREAM-BUF
+FLOW-WAITS 100 * constant FLOW-TURNS
 $1000 constant PEER-RCVBUF       \ the stalled peer's receive buffer, fixed before it connects; macOS lo0 rounds it up
 $1000 constant SERVER-SNDBUF     \ the stalled peer's server end's send buffer
 $30000 constant SLOW-SNDBUF      \ a slow peer's server end's, which holds many of the peer's reads
@@ -1870,6 +1872,37 @@ HB-TARGET-WINDOWS? [if]
 : SLOW-CASE ( -- ) ;
 [then]
 
+\ Frame n of FLOW-CASE, unlike each of the 255 before it.
+: FLOW$ ( n -- str ) {: n:n :}
+   PATTERN n $FF and PUSH-BYTES SPAN:SUB SPAN:$ ;
+
+: FLOW-IN? ( TCP4:connection n -- bool ) {: conn:TCP4:connection n:n :}
+   conn NEXT-FRAME
+   RX-EOF @ 0= RX$ n FLOW$ STR:= and ;
+
+\ FLOW-WAITS frames wait: one more is sent and the oldest, n, read. Whether it
+\ came whole and the queue never emptied.
+: FLOW-TURN ( TCP4:connection WS:socket n -- bool )
+   {: conn:TCP4:connection sock:WS:socket n:n :}
+   sock n FLOW-WAITS + FLOW$ WS:SEND-BINARY
+   conn n FLOW-IN?
+   sock WS-TEST:QUEUED 0 > and ;
+
+\ A queue that never empties keeps a block in proportion to what waits in it,
+\ however much has passed through.
+: FLOW-CASE ( -- )
+   s" a queue that never empties" SECTION
+   PING-LONG RESTART
+   DIAL-SMALL OPENS-OVER {: conn:TCP4:connection sock:WS:socket :}
+   FLOW-WAITS 0 ?do sock i FLOW$ WS:SEND-BINARY loop
+   s" each frame arrives whole and in order while more wait" T-LABEL
+   FLOW-TURNS 0 ?do conn sock i FLOW-TURN TTRUE loop
+   s" the block holds at most four times what waits" T-LABEL
+   sock WS-TEST:QUEUE-CAP PUSH-BYTES PUSH-HEAD + FLOW-WAITS * 4 * <= TTRUE
+   s" the frames left arrive whole and in order" T-LABEL
+   FLOW-WAITS 0 ?do conn FLOW-TURNS i + FLOW-IN? TTRUE loop
+   conn FAREWELL ;
+
 \ A pong that arrives while the kernel leaves its socket's queue unwritten
 \ waits unread past the pong's bound. Once the queue is written out the quiet
 \ clock starts over, so the socket reads the pong and talks on. The ping is
@@ -2792,6 +2825,8 @@ HB-TARGET-WINDOWS? [if]
    W-FAREWELL
    s" == a long frame's queue memory given back" W
    W-FAREWELL
+   s" == a queue that never empties" W
+   W-FAREWELL
    s" == a pong unread through a hold" W
    s" < ping 0" W
    s" > pong 0" W
@@ -2891,7 +2926,7 @@ HB-TARGET-WINDOWS? [if]
    CLOSE-STATUS-CASES [: CLOSE-CASES ;] LOGS [: SERVER-CLOSE-CASE ;] LOGS
    TWICE-CASE THROW-CASE
    BLOCK-CASE PUSH-CASE BOTH-CASE BURST-CASE HELD-CASE STALL-CASE
-   UNREAD-CASE LONG-CASE [: SLOW-CASE ;] LOGS HELD-PONG-CASE
+   UNREAD-CASE LONG-CASE [: SLOW-CASE ;] LOGS FLOW-CASE HELD-PONG-CASE
    [: SILENT-CASE ;] LOGS [: RESET-CASE ;] LOGS [: UNWRITTEN-CASE ;] LOGS
    [: UNPONGED-CASE ;] LOGS [: UNPOLLED-CASE ;] LOGS
    LOSS-CASE [: CLOSE-WAIT-CASE ;] LOGS CHAT-CASE BACKLOG-CLOSE-CASE

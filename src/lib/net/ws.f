@@ -81,12 +81,12 @@ ENUM accepted
 
 $100000 constant MESSAGE-MAX
 
-\ How a WS run is bounded; WS:START reads it once. A socket maps REGION-BYTES
-\ and an input of at least RX-CAP, takes its queue from the heap, TX-CAP and,
-\ until it is written out, whatever more its senders give it, and costs one
-\ AIO record, its poll, beside the task's two, the wake's and the timer's,
-\ and one descriptor, beside the run's four, its waker's pipe and its task's
-\ queue's two.
+\ How a WS run is bounded; WS:START reads it once. A socket maps REGION-BYTES,
+\ its queue's first TX-CAP among them, and an input of at least RX-CAP, takes
+\ a heap block in proportion to what waits while its queue holds more, and
+\ costs one AIO record, its poll, beside the task's two, the wake's and the
+\ timer's, and one descriptor, beside the run's four, its waker's pipe and
+\ its task's queue's two.
 \ An open socket from which no byte has arrived for ping ms is pinged, and
 \ lost under 1006 once pong ms more pass with none, counted from when the
 \ ping left the queue for the kernel. The count runs only while its read is
@@ -209,15 +209,16 @@ $4000 constant RX-CAP             \ the most one read takes
 $1000 constant TX-CAP             \ a queue's first block
 
 \ One socket's mapping: its message buffer, then a tail of a control frame's
-\ payload, the header being read, and the digest behind the accept value; the
-\ offsets are the tail's.
+\ payload, the header being read, the digest behind the accept value, and the
+\ queue's first block; the offsets are the tail's.
 $80 constant CONTROL-CAP          \ 125 bytes, to the cell
 $10 constant HEAD-CAP             \ HEADER-MAX bytes, to the cell
 0 constant CONTROL-OFF
 CONTROL-OFF CONTROL-CAP + constant HEAD-OFF
 HEAD-OFF HEAD-CAP + constant CTX-OFF
 CTX-OFF SHA1:CTX-BYTES + constant DIGEST-OFF
-DIGEST-OFF SHA1:DIGEST-BYTES + constant TAIL-BYTES
+DIGEST-OFF SHA1:DIGEST-BYTES + constant OUT-OFF
+OUT-OFF TX-CAP + constant TAIL-BYTES
 MESSAGE-MAX TAIL-BYTES + constant REGION-BYTES
 
 \ Where a spell's ping is: none yet; queued, with that many bytes of the
@@ -241,9 +242,9 @@ ENUM flow flowing backed ;ENUM
 \ is in use (IN-USE?) exactly while it holds a socket, reserved or published.
 \ Entries never move, so a task may keep a slot's number across a release of
 \ LOCK. The scans walk every number POOL:BOUNDS spans and read only the
-\ slots in use. A socket's message buffer and scratch are one mapping
-\ (REGION) and its input another; its queue's first block is the heap's.
-\ ACCEPT makes them and they are given back as the socket ends.
+\ slots in use. A socket's message buffer, scratch and queue's first block
+\ are one mapping (REGION) and its input another. ACCEPT makes them and they
+\ are given back as the socket ends.
 STRUCTURE slot DERIVE addr
    FIELD link TCP4:connection
    FIELD handler [ socket n message -- ]
@@ -253,8 +254,7 @@ STRUCTURE slot DERIVE addr
    FIELD in SPAN:span<u8>               \ bytes read and not yet parsed
    FIELD in-at n
    FIELD in-u n
-   FIELD out SPAN:span<u8>              \ the outgoing queue, in its first block or a longer one
-   FIELD out-first SPAN:span<u8>        \ that first block, TX-CAP bytes, held until the socket ends
+   FIELD out SPAN:span<u8>              \ the outgoing queue, in its first block (OUT-BUF) or a longer one
    FIELD out-at n                       \ its first byte not yet written
    FIELD out-u n                        \ its bytes queued
    FIELD flow flow                      \ whether the kernel left it unwritten
@@ -303,7 +303,6 @@ TYPED-VARIABLE SLOTS POOL:pool<slot> SCRATCH-ONLY
 : IN-AT ( n -- ^n ) SLOT-OF SLOT-IN-AT ;
 : IN-U ( n -- ^n ) SLOT-OF SLOT-IN-U ;
 : OUT ( n -- ^SPAN:span<u8> ) SLOT-OF SLOT-OUT ;
-: OUT-FIRST ( n -- ^SPAN:span<u8> ) SLOT-OF SLOT-OUT-FIRST ;
 : OUT-AT ( n -- ^n ) SLOT-OF SLOT-OUT-AT ;
 : OUT-U ( n -- ^n ) SLOT-OF SLOT-OUT-U ;
 : FLOW ( n -- ^flow ) SLOT-OF SLOT-FLOW ;
@@ -434,6 +433,10 @@ LOCK TASK:FACILITY-INIT
    TAIL DIGEST-OFF SHA1:DIGEST-BYTES SPAN:SUB ;
 
 
+: OUT-BUF ( n -- SPAN:span<u8> )
+   TAIL OUT-OFF TX-CAP SPAN:SUB ;
+
+
 : NONCE-BUF ( -- SPAN:span<u8> )
    0 NONCE-SPACE NONCE-CAP SPAN:MAKE ;
 
@@ -452,7 +455,6 @@ LOCK TASK:FACILITY-INIT
 
 
 : FREE-BLOCK ( SPAN:span<u8> -- ) {: s :}
-   s SPAN:LEN 0= if exit then
    HEAP:ALLOCATOR s SPAN:$ STR:DATA ALLOC:FREE ;
 
 
@@ -497,18 +499,38 @@ LOCK TASK:FACILITY-INIT
 : FIRST-OUT ( n -- ) {: idx:n :}
    idx OUT @ SPAN:LEN TX-CAP <= if exit then
    idx OUT @ FREE-BLOCK
-   idx OUT-FIRST @ idx OUT ! ;
+   idx OUT-BUF idx OUT ! ;
 
 
-: ROOM ( n n -- ) {: idx:n more:n :}
-   idx OUT-U @ more + idx OUT @ SPAN:LEN <= if exit then
+\ The queue's waiting bytes moved to that block's start. It may be the block
+\ they are in, since SPAN:COPY copies upward.
+: SETTLE-OUT ( n SPAN:span<u8> -- ) {: idx:n dst :}
    idx QUEUED {: live:n :}
-   idx OUT @ SPAN:LEN 2 * live more + max NEW-BLOCK {: fresh :}
-   idx OUT @ idx OUT-AT @ live SPAN:SUB SPAN:$ fresh SPAN:COPY
-   idx FIRST-OUT
-   fresh idx OUT !
+   idx OUT @ idx OUT-AT @ live SPAN:SUB SPAN:$ dst SPAN:COPY
    0 idx OUT-AT !
    live idx OUT-U ! ;
+
+
+\ The length of a block for that many waiting bytes and more: always past
+\ TX-CAP, by which FIRST-OUT tells a longer block from the first.
+: BLOCK-LEN ( n n -- n ) {: live:n more:n :}
+   live 2 * live more + max TX-CAP 2 * max ;
+
+
+\ Room for that many more bytes behind the queue. A full block is used again
+\ from its start while its length suits what waits; else a new one takes its
+\ place, longer or shorter. A block is at least twice the bytes it starts
+\ with, so those copied here are at most twice those queued since the last
+\ copy.
+: ROOM ( n n -- ) {: idx:n more:n :}
+   idx OUT @ SPAN:LEN {: cap:n :}
+   idx OUT-U @ more + cap <= if exit then
+   idx QUEUED more BLOCK-LEN {: want:n :}
+   want cap <= cap want 2 * <= and if idx idx OUT @ SETTLE-OUT exit then
+   want NEW-BLOCK {: fresh :}
+   idx fresh SETTLE-OUT
+   idx FIRST-OUT
+   fresh idx OUT ! ;
 
 
 : QUEUE ( n str -- ) {: idx:n s:str :}
@@ -937,8 +959,7 @@ ENUM loss
    CALL-FREE idx CALL-STATE !
    0 idx ARMED !
    idx CLEAR-OUT
-   idx OUT-FIRST @ FREE-BLOCK
-   idx OUT @ 0 SPAN:TAKE dup idx OUT ! idx OUT-FIRST !
+   idx OUT @ 0 SPAN:TAKE idx OUT !
    idx REGION @ DROP-SPAN idx REGION !
    idx IN @ DROP-SPAN idx IN ! ;
 
@@ -1721,7 +1742,7 @@ ENUM course
 \ GIVE-BACK to give back.
 : FILL ( n -- ) {: idx:n :}
    REGION-BYTES NEW-SPAN idx REGION !
-   TX-CAP NEW-BLOCK dup idx OUT-FIRST ! idx OUT !
+   idx OUT-BUF idx OUT !
    idx CLEAR-OUT
    0 idx SENT !
    UNASKED idx ACKED !
