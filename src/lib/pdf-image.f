@@ -23,6 +23,10 @@ STRUCTURE decode-range DERIVE addr
    FIELD lo r
    FIELD hi r
 ;STRUCTURE
+STRUCTURE sample-range DERIVE addr
+   FIELD lo n
+   FIELD hi n
+;STRUCTURE
 STRUCTURE decoder OPAQUE DERIVE addr
    FIELD width n
    FIELD height n
@@ -37,6 +41,8 @@ STRUCTURE decoder OPAQUE DERIVE addr
    FIELD direct-decode ^VEC:vector<decode-range>
    FIELD inverse-max r
    FIELD raw-samples bool
+   FIELD key ^VEC:vector<sample-range>
+   FIELD key-match bool
    FIELD mapped-red r
    FIELD mapped-green r
    FIELD mapped-blue r
@@ -163,12 +169,27 @@ STRUCTURE decoder OPAQUE DERIVE addr
    ix mask s" /Decode" c VALUE 0 c POLARITY d DECODER-ALPHA-INVERTED !
    ix ix ref PDF:ENCODED-STREAM d DECODER-WIDTH @ 1 8 a PDF-IMAGE-STREAM:OPEN NULLABLE:SOME d DECODER-ALPHA !
    a ARENA:ALLOCATOR d DECODER-TARGET @ 4 / [type] u8 VEC:NEW-N d DECODER-ALPHA-BUFFER ! ;
+\ PDF 1.7 §4.8.5: compare integer samples before Decode and palette lookup.
+: COLOUR-KEY ( ^PDF:index str ^decoder ^CURSOR:cursor ^ARENA:arena -- )
+   {: ix:^ dict:str d:^ c:^ a:^ :}
+   ix dict s" /Mask" c VALUE {: raw:str :} raw PRESENT? 0= if exit then
+   d DECODER-CHANNELS @ {: channels:n :} channels 0= if PDF:E-SYNTAX throw then
+   raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-STREAM-FORM throw then
+   a ARENA:ALLOCATOR channels [type] sample-range VEC:NEW-N {: ranges:^ :}
+   1 d DECODER-BITS @ lshift 1- {: maximum:n :}
+   channels 0 ?do
+      c PDF:TOKEN drop PDF:UNSIGNED {: lo:n :} c PDF:TOKEN drop PDF:UNSIGNED {: hi:n :}
+      lo hi > hi maximum > or if PDF:E-SYNTAX throw then
+      lo ranges i VEC:AT SAMPLE-RANGE-LO ! hi ranges i VEC:AT SAMPLE-RANGE-HI !
+   loop
+   c PDF:TOKEN drop s" ]" STR:= 0= c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-SYNTAX throw then
+   ranges d DECODER-KEY ! ;
 : NEW ( ^PDF:index PDF-TEXT:image ^PDF-GRAPHICS:colour ^ARENA:arena -- ^decoder )
    {: ix:^ image:PDF-TEXT:image colour:^ a:^ :}
    a ARENA:ALLOCATOR {: al:^ :} al [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
    al [type] decoder ALLOC:NEW {: d:^ :}
    image PDF--TEXT-IMAGE:UNMAKE {: ref:PDF:reference dict:str w:n h:n mask:bool :}
-   ix dict s" /Mask" c REQUIRE-ABSENT ix dict s" /Matte" c REQUIRE-ABSENT
+   ix dict s" /Matte" c REQUIRE-ABSENT
    ix dict s" /Interpolate" c VALUE dup PRESENT? if s" false" STR:= 0= if PDF:E-STREAM-FORM throw then else drop then
    ix dict s" /BitsPerComponent" c VALUE {: raw:str :}
    raw STR:LEN 0= mask and if 1 else raw PDF:UNSIGNED then {: bits:n :}
@@ -185,7 +206,9 @@ STRUCTURE decoder OPAQUE DERIVE addr
    0 d DECODER-SAMPLE ! 0 d DECODER-X ! 0 d DECODER-Y ! 0 d DECODER-START-X ! 0 d DECODER-START-Y !
    w TILE-PIXELS <= if TILE-PIXELS w / w * else TILE-PIXELS then 4 * d DECODER-TARGET !
    al d DECODER-TARGET @ [type] u8 VEC:NEW-N d DECODER-PIXELS !
-   ix dict d c a SOFT-MASK d ;
+   ix dict d c a SOFT-MASK
+   \ An image's SMask takes precedence over its Mask.
+   d DECODER-ALPHA @ NULLABLE:NONE = if ix dict d c a COLOUR-KEY then d ;
 : PREMULTIPLY ( n n -- n )
    * 128 + dup 8 rshift + 8 rshift ;
 : APPLY-ALPHA ( ^decoder ^PDF-IMAGE-STREAM:reader str -- )
@@ -221,7 +244,8 @@ STRUCTURE decoder OPAQUE DERIVE addr
    {: r:n g:n b:n alpha:n d:^ sink :}
    d DECODER-Y @ d DECODER-HEIGHT @ >= if PDF:E-SYNTAX throw then
    d DECODER-PIXELS @ VEC:BYTES STR:DATA d DECODER-USED @ + {: dst:^ :}
-   b >U8 dst c! g >U8 dst 1+ c! r >U8 dst 2 + c! alpha >U8 dst 3 + c!
+   d DECODER-KEY-MATCH @ if 0 >U8 dst c! 0 >U8 dst 1+ c! 0 >U8 dst 2 + c! 0 >U8 dst 3 + c!
+   else b >U8 dst c! g >U8 dst 1+ c! r >U8 dst 2 + c! alpha >U8 dst 3 + c! then
    4 d DECODER-USED +!
    1 d DECODER-X +!
    d DECODER-X @ d DECODER-WIDTH @ = if 0 d DECODER-X ! 1 d DECODER-Y +! then
@@ -265,8 +289,17 @@ STRUCTURE decoder OPAQUE DERIVE addr
       d DECODER-MAPPED-RED @ d DECODER-MAPPED-GREEN @ d DECODER-MAPPED-BLUE @ value PDF-GRAPHICS:CMYK-RGB
       {: red:r green:r blue:r :} red COMPONENT green COMPONENT blue COMPONENT 255 d sink PIXEL 0 d DECODER-SAMPLE !
    endcase ;
+: KEY-SAMPLE ( n ^decoder -- n )
+   {: raw:n d:^ :}
+   d DECODER-KEY @
+   d DECODER-SAMPLE @ {: index:n :}
+   index VEC:AT {: range:^ :}
+   raw range SAMPLE-RANGE-LO @ >= raw range SAMPLE-RANGE-HI @ <= and
+   index 0<> if d DECODER-KEY-MATCH @ and then d DECODER-KEY-MATCH !
+   d DECODER-RAW-SAMPLES @ d DECODER-BITS @ 8 = or if raw exit then
+   1 d DECODER-BITS @ lshift 1- {: maximum:n :} raw 255 * maximum 2 / + maximum / ;
 : SAMPLE ( n ^decoder [ str n n n n -- ] -- )
-   {: byte:n d:^ sink :}
+   {: raw:n d:^ sink :} d DECODER-KEY @ NULL-PTR <> if raw d KEY-SAMPLE else raw then {: byte:n :}
    d DECODER-PALETTE @ STR:LEN 0<> if byte d sink INDEX-SAMPLE exit then
    d DECODER-DIRECT-DECODE @ NULL-PTR <> if byte d sink MAPPED-SAMPLE exit then
    d DECODER-CHANNELS @ case
@@ -284,7 +317,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
 : PACKED ( n ^decoder [ str n n n n -- ] -- )
    {: raw:n d:^ sink :} d DECODER-BITS @ {: bits:n :}
    1 bits lshift 1- {: mask:n :}
-   d DECODER-RAW-SAMPLES @ {: raw-samples:bool :}
+   d DECODER-RAW-SAMPLES @ d DECODER-KEY @ NULL-PTR <> or {: raw-samples:bool :}
    d DECODER-WIDTH @ d DECODER-X @ - 8 min d DECODER-CHANNELS @ * d DECODER-SAMPLE @ -
    8 bits / min 0 ?do
       raw 8 bits i 1+ * - rshift mask and
@@ -293,7 +326,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
 : WIDE-SAMPLE ( n ^decoder [ str n n n n -- ] -- )
    {: byte:n d:^ sink :}
    d DECODER-HALF @ if
-      d DECODER-HIGH-BYTE @ 8 lshift byte or d DECODER-RAW-SAMPLES @ 0= if 255 * 32767 + 65535 / then d sink SAMPLE
+      d DECODER-HIGH-BYTE @ 8 lshift byte or d DECODER-RAW-SAMPLES @ d DECODER-KEY @ NULL-PTR <> or 0= if 255 * 32767 + 65535 / then d sink SAMPLE
       false d DECODER-HALF !
    else byte d DECODER-HIGH-BYTE ! true d DECODER-HALF ! then ;
 : PIECE ( str ^decoder [ str n n n n -- ] -- )
@@ -351,7 +384,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
    d DECODER-CHANNELS @ 0= if
       d DECODER-INVERTED @ if sample else sample 0= then {: paints:bool :}
       count 0 ?do paints if d DECODER-RED @ d DECODER-GREEN @ d DECODER-BLUE @ 255 else 0 0 0 0 then d sink PIXEL loop
-   else sample if d DECODER-DIRECT-DECODE @ NULL-PTR = if 255 else 1 then else 0 then {: value:n :} count 0 ?do value d sink SAMPLE loop then ;
+   else sample if d DECODER-RAW-SAMPLES @ d DECODER-KEY @ NULL-PTR <> or if 1 else 255 then else 0 then {: value:n :} count 0 ?do value d sink SAMPLE loop then ;
 : FAX ( ^PDF:index str str ^decoder ^CURSOR:cursor [ str n n n n -- ] -- )
    {: ix:^ raw:str parms:str d:^ c:^ sink :}
    d DECODER-BITS @ 1 <> d DECODER-CHANNELS @ 1 > or d DECODER-PALETTE @ STR:LEN 0<> or if PDF:E-STREAM-FORM throw then

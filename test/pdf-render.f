@@ -538,8 +538,44 @@ TYPED-VARIABLE CONFIG PROP:config
    S\" \x00\x00\xff" s" /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8" false
    s" /XObject << /A#2342 8 0 R /A#42 9 0 R >>" a PDF-FIXTURE:IMAGE-RESOURCE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: page:^ :}
    page 45 155 PIX 255 0 0 RGB= TTRUE page 145 155 PIX 0 0 255 RGB= TTRUE ;
+: KEY-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" 0 1 0 rg 0 0 200 200 re f q 200 0 0 200 0 0 cm /Im Do Q"
+   S\" \xC3\x40" s" /Width 2 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 2 /Mask [3 3 0 0 0 0]"
+   true a IMAGE-DOC a RENDER {: rgb:^ :}
+   rgb 50 100 PIX 0 255 0 RGB= TTRUE rgb 150 100 PIX 255 85 0 RGB= TTRUE
+   s" 0 1 0 rg 0 0 200 200 re f q 200 0 0 200 0 0 cm /Im Do Q"
+   S\" \x1B" s" /Width 4 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 2 /Decode [1 0] /Mask [1 2]"
+   false a IMAGE-DOC a RENDER {: gray:^ :}
+   gray 25 100 PIX 255 255 255 RGB= TTRUE gray 75 100 PIX 0 255 0 RGB= TTRUE
+   gray 125 100 PIX 0 255 0 RGB= TTRUE gray 175 100 PIX 0 0 0 RGB= TTRUE
+   s" 0 1 0 rg 0 0 200 200 re f q 200 0 0 200 0 0 cm /Im Do Q"
+   S\" \x80\x00\x80\x01" s" /Width 2 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 16 /Mask [32768 32768]"
+   true a IMAGE-DOC a RENDER {: wide:^ :}
+   wide 50 100 PIX 0 255 0 RGB= TTRUE wide 150 100 PIX 128 128 128 RGB= TTRUE
+   s" 0 1 0 rg 0 0 200 200 re f q 200 0 0 200 0 0 cm /Im Do Q"
+   S\" \x1B" s" /Width 4 /Height 1 /ColorSpace [/Indexed /DeviceGray 3 <004080FF>] /BitsPerComponent 2 /Decode [3 0] /Mask [0 1]"
+   true a IMAGE-DOC a RENDER {: indexed:^ :}
+   indexed 25 100 PIX 0 255 0 RGB= TTRUE indexed 75 100 PIX 0 255 0 RGB= TTRUE
+   indexed 125 100 PIX 64 64 64 RGB= TTRUE indexed 175 100 PIX 0 0 0 RGB= TTRUE
+   s" 0 1 0 rg 0 0 200 200 re f q 200 0 0 200 0 0 cm /Im Do Q"
+   S\" \xFF\x00\x00" s" /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Mask [255 255 0 0 0 0] /SMask 9 0 R" false
+   S\" \xFF" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8" false
+   a PDF-FIXTURE:IMAGE-MASKED-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER
+   100 100 PIX 255 0 0 RGB= TTRUE
+   s" 0 1 0 rg 0 0 200 200 re f q 200 0 0 200 0 0 cm /Im Do Q"
+   S\" \x93\x51\x71\x00\x10\x01"
+   s" /Width 8 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 8 >> /Mask [1 1]"
+   false a IMAGE-DOC a RENDER {: fax:^ :}
+   fax 100 25 PIX 0 255 0 RGB= TTRUE fax 100 75 PIX 0 0 0 RGB= TTRUE
+   [: s" /Im Do" S\" \x00" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 2 /Mask [0 4]"
+      false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" /Im Do" S\" \x00" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 2 /Mask [2 1]"
+      false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" /Im Do" S\" \x00" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 2 /Mask [0 1 2]"
+      false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : IMAGE-CASES ( ^ARENA:arena -- )
-   {: a:^ :} a RGB-IMAGE a ESCAPED-IMAGES a PACKED-CASES a CMYK-CASES a DECODE-CASES a INDEXED-CASES a ARMORED-IMAGE a FAX-CASES a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
+   {: a:^ :} a RGB-IMAGE a ESCAPED-IMAGES a PACKED-CASES a CMYK-CASES a DECODE-CASES a INDEXED-CASES a KEY-CASES a ARMORED-IMAGE a FAX-CASES a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
    17 19 true 3 a PDF-FIXTURE:IMAGE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: repeated:^ :}
    repeated 11 181 PIX 0 0 0 RGB= TTRUE repeated 24 167 PIX 0 0 0 RGB= TTRUE
    [: s" /Im Do" s" " s" /Width 8 /Height 8 /ImageMask true" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
