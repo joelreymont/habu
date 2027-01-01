@@ -100,43 +100,36 @@ variable MOD-U
    s" require " SB-APPEND  DIR DIR-U @ >str SB-APPEND  s" /" SB-APPEND  name SB-APPEND  S\" \n" SB-APPEND ;
 
 
-: EMITS! ( n str -- )
-   {: reps:n name:str :}
-   SB-RESET
-   s" : MAIN ( -- ) " SB-APPEND  reps FMT:SB-U  s"  0 do 120 emit loop ;" SB-APPEND
-   SB$ name SOURCE! ;
-
-\ Every byte of the span is EMITS!'s x, 120.
+\ Every byte of the span is x, 120.
 : ALL-X? ( str -- bool )
    {: s:str :}
    s STR:LEN 0 ?do  s STR:DATA i + c@ 120 <> if false unloop exit then  loop
    true ;
 
-\ Past twice OUT's first size: two growths, the second freeing a mapped run.
-: FULL-CASE ( -- )
-   WPROF:OUT-CAP 2 * 1+ s" full.f" EMITS!
-   s" emit grows OUT and the harness receives every byte" T-LABEL
-   s" full.wasm" BUILD 0 T=
-   RAN 0 T=
-   WASM-HARNESS:OUT$ STR:LEN WPROF:OUT-CAP 2 * 1+ T=
-   WASM-HARNESS:OUT$ ALL-X? TTRUE ;
-
-\ One write to descriptor 2 past ERR's first size: ERR grows and takes it whole;
-\ one to descriptor 1 goes to OUT.
-\ A die of more than 2^32 bytes asks for more ERR than memory32 holds.
-: ERR-CASE ( -- )
-   WPROF:ERR-CAP 1+ {: n:n :}
+\ One module independently grows OUT past twice its first size (the second
+\ growth frees a mapped run), writes past ERR's first size to descriptor 2,
+\ then writes a different byte to descriptor 1.
+: STREAM-CASE ( -- )
+   WPROF:OUT-CAP 2 * 1+ {: out:n :}
+   WPROF:ERR-CAP 1+ {: err:n :}
    SB-RESET
-   n FMT:SB-U  s"  BUFFER: B : MAIN ( -- ) " SB-APPEND
-   n FMT:SB-U  s"  0 do 120 B i + c! loop  2 B " SB-APPEND
-   n FMT:SB-U  s"  >str write drop  1 B 1 >str write drop ;" SB-APPEND
-   SB$ s" err.f" SOURCE!
-   s" a write to descriptor 2 grows ERR, which receives every byte, and one to 1 goes to OUT" T-LABEL
-   s" err.wasm" BUILD 0 T=
+   err FMT:SB-U  s"  BUFFER: B : MAIN ( -- ) " SB-APPEND
+   out FMT:SB-U  s"  0 do 120 emit loop " SB-APPEND
+   err FMT:SB-U  s"  0 do 120 B i + c! loop  2 B " SB-APPEND
+   err FMT:SB-U  S\"  >str write drop  1 s\" y\" write drop ;" SB-APPEND
+   SB$ s" streams.f" SOURCE!
+   s" emit grows OUT and the harness receives every byte" T-LABEL
+   s" streams.wasm" BUILD 0 T=
    RAN 0 T=
-   WASM-HARNESS:ERR$ STR:LEN n T=
+   WASM-HARNESS:OUT$ STR:LEN out 1+ T=
+   WASM-HARNESS:OUT$ 0 out STR:SLICE ALL-X? TTRUE
+   s" a write to descriptor 2 grows ERR, which receives every byte, and one to 1 goes to OUT" T-LABEL
+   WASM-HARNESS:ERR$ STR:LEN err T=
    WASM-HARNESS:ERR$ ALL-X? TTRUE
-   WASM-HARNESS:OUT$ s" x" T$=
+   WASM-HARNESS:OUT$ out 1 STR:SLICE s" y" T$= ;
+
+\ A die of more than 2^32 bytes asks for more ERR than memory32 holds.
+: HUGE-CASE ( -- )
    S\" : MAIN ( -- ) s\" x\" str> drop 1 32 lshift 1+ >str 1 die ;" s" huge.f" SOURCE!
    s" a die ERR cannot grow for traps and records STREAM-GROW at ERR's end past it" T-LABEL
    s" huge.wasm" BUILD 0 T=
@@ -818,8 +811,8 @@ public
 : RUN ( -- )
    T-RESET
    SETUP
-   FULL-CASE
-   ERR-CASE
+   STREAM-CASE
+   HUGE-CASE
    PASS-CASE
    PRINT-CASE
    DOES-CASE
