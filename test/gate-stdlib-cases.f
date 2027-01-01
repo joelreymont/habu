@@ -582,6 +582,7 @@ SUITE svg-pdf
 
 SUITE pdf-source
    test/pdf-source.f
+   test/pdf-cid-cmap.f
    test/pdf-stream.f
    test/pdf-encoding.f
 ;SUITE
