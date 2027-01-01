@@ -11,6 +11,7 @@ require src/lib/le.f
 require src/lib/be.f
 require src/lib/lzw.f
 require src/lib/zlib.f
+require src/lib/ccitt.f
 
 package TIFF
 public
@@ -38,6 +39,8 @@ STRUCTURE image OPAQUE DERIVE addr
    FIELD orientation n
    FIELD predictor n
    FIELD fill-order n
+   FIELD t4 n
+   FIELD t6 n
    FIELD palette n
    FIELD extra n
    FIELD sample-format n
@@ -83,6 +86,8 @@ private
       278 OF g entry SINGLE g IMAGE-ROWS ! ENDOF
       279 OF entry g IMAGE-SIZES ! ENDOF
       284 OF g entry SINGLE g IMAGE-PLANAR ! ENDOF
+      292 OF g entry SINGLE g IMAGE-T4 ! ENDOF
+      293 OF g entry SINGLE g IMAGE-T6 ! ENDOF
       317 OF g entry SINGLE g IMAGE-PREDICTOR ! ENDOF
       320 OF entry g IMAGE-PALETTE ! ENDOF
       322 OF E-FORM throw ENDOF 323 OF E-FORM throw ENDOF
@@ -114,7 +119,7 @@ private
    g IMAGE-SAMPLES @ 0 ?do g e i VALUE 1 <> if E-FORM throw then loop ;
 : ORGANIZATION ( ^image -- ) {: g:^ :}
    g IMAGE-WIDTH @ 0= g IMAGE-HEIGHT @ 0= or g IMAGE-ROWS @ 0= or if E-DATA throw then
-   g IMAGE-PLANAR @ 1 <> g IMAGE-ORIENTATION @ 1 <> or g IMAGE-FILL-ORDER @ 1 <> or if E-FORM throw then
+   g IMAGE-PLANAR @ 1 <> g IMAGE-ORIENTATION @ 1 <> or if E-FORM throw then
    g IMAGE-PHOTO @ case
       0 OF 1 ENDOF 1 OF 1 ENDOF 2 OF 3 ENDOF 3 OF 1 ENDOF E-FORM throw
    endcase {: base:n :}
@@ -137,10 +142,17 @@ private
    else base g IMAGE-COLOURS ! bits 8 max g IMAGE-DEPTH ! then
    g IMAGE-COMPRESSION @ case
       1 OF ENDOF 5 OF ENDOF 8 OF ENDOF 32946 OF ENDOF 32773 OF ENDOF
+      2 OF ENDOF 3 OF ENDOF 4 OF ENDOF
       E-FORM throw
    endcase
    g IMAGE-PREDICTOR @ dup 1 <> swap 2 <> and if E-FORM throw then
    g IMAGE-PREDICTOR @ 2 = bits 8 < and if E-FORM throw then
+   g IMAGE-COMPRESSION @ dup 2 >= swap 4 <= and if
+      bits 1 <> g IMAGE-SAMPLES @ 1 <> or g IMAGE-PHOTO @ 1 > or if E-FORM throw then
+      g IMAGE-FILL-ORDER @ dup 1 <> swap 2 <> and if E-FORM throw then
+      g IMAGE-COMPRESSION @ 3 = if g IMAGE-T4 @ 5 invert and 0<> if E-FORM throw then then
+      g IMAGE-COMPRESSION @ 4 = if g IMAGE-T6 @ 0<> if E-FORM throw then then
+   else g IMAGE-FILL-ORDER @ 1 <> if E-FORM throw then then
    g IMAGE-HEIGHT @ 1- g IMAGE-ROWS @ / 1+ {: n:n :}
    g g IMAGE-OFFSETS @ ARRAY {: off:n unit:n have:n :}
    have n <> if E-DATA throw then
@@ -273,6 +285,20 @@ STRUCTURE reader DERIVE addr
       done if at used + data STR:LEN <> if E-DATA throw then exit then
       used n + 0= if E-DATA throw then at used +
    again ;
+: FAX-RUN ( bool n ^reader [ str str -- ] -- ) {: black:bool n:n r:^ sink :}
+   black if r READER-IMAGE @ IMAGE-PHOTO @ 0= else r READER-IMAGE @ IMAGE-PHOTO @ 1 = then if 0 else 255 then {: v:n :}
+   n begin {: remaining:n :} remaining 0 > while
+      remaining WINDOW min {: count:n :}
+      v >U8 r READER-COLOUR @ count SPAN:MAKE SPAN:FILL
+      r READER-COLOUR @ count >str s" " sink execute remaining count -
+   repeat ;
+: FAX ( ^reader str [ str str -- ] -- ) {: r:^ data:str sink :}
+   r READER-IMAGE @ {: g:^ :} g IMAGE-COMPRESSION @ {: mode:n :}
+   mode 4 = if -1 else mode 3 = g IMAGE-T4 @ 1 and 0<> and if 1 else 0 then then {: k:n :}
+   [: data g IMAGE-WIDTH @ r READER-ROWS @ k mode 3 = mode 2 = false true
+      g IMAGE-FILL-ORDER @ 2 = [: r sink FAX-RUN ;] CCITT:RUNS-ORDER ;] catch {: rc:n :}
+   rc CCITT:E-DATA = if E-DATA throw then rc CCITT:E-MODE = if E-FORM throw then rc 0<> if rc throw then
+   0 r READER-ROWS ! ;
 : STRIP-VALUE ( ^image str n n -- n ) {: g:^ data:str unit:n i:n :}
    data STR:DATA i unit * + g IMAGE-LITTLE @ if
       unit 2 = if LE:U16@ else LE:U32@ then
@@ -289,6 +315,7 @@ STRUCTURE reader DERIVE addr
       5 OF r data sink ['] LZW-IN ARENA:WITH ENDOF
       8 OF r data sink ['] FLATE-IN ZLIB:WITH-INFLATE-FRAMED ENDOF
       32946 OF r data sink ['] FLATE-IN ZLIB:WITH-INFLATE-FRAMED ENDOF
+      2 OF r data sink FAX ENDOF 3 OF r data sink FAX ENDOF 4 OF r data sink FAX ENDOF
       E-FORM throw
    endcase
    r READER-ROWS @ r READER-HELD @ or r READER-POS @ or 0<> if E-DATA throw then ;
