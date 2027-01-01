@@ -391,8 +391,8 @@ public
    {: body:str font:str gids:str mode:n a:^ :}
    body font gids mode s" " s" " a CID-GEOMETRY-PAINT ;
 
-: CID-CFF-DOCUMENT ( str str bool ^ARENA:arena -- ^VEC:vector<u8> )
-   {: body:str font:str compressed:bool a:^ :}
+: CID-CFF-DOCUMENT ( str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str font:str subtype:str compressed:bool a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    a ARENA:ALLOCATOR 15 [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
@@ -404,7 +404,7 @@ public
    11 v offsets OBJ+ S\" << /Type /FontDescriptor /FontName /Toy /Flags 4 /FontBBox [0 0 400 600] /ItalicAngle 0 /Ascent 600 /Descent 0 /CapHeight 600 /StemV 80 /FontFile3 14 0 R >>\nendobj\n" v +$
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: payload:^ :}
    compressed if font payload ZLIB:DEFLATE-FRAMED else font payload VEC:APPEND then
-   14 v offsets OBJ+ s" << /Subtype /CIDFontType0C /Length " v +$ payload VEC:COUNT v NUMBER+
+   14 v offsets OBJ+ s" << /Subtype " v +$ subtype v +$ s"  /Length " v +$ payload VEC:COUNT v NUMBER+
    compressed if s"  /Filter /FlateDecode" v +$ then S\"  >>\nstream\n" v +$ payload VEC:BYTES v +$ S\" \nendstream\nendobj\n" v +$
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 15 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 15 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;

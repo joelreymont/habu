@@ -121,6 +121,8 @@ VERSIONED-LIBRARY freetype 6
 FUNCTION: FT-FORMAT FT_Get_Font_Format ( ^u8 -- nullable<u8> ) ;FUNCTION
 FUNCTION: FT-CHAR-INDEX FT_Get_Char_Index ( ^u8 n -- u32 ) ;FUNCTION
 FUNCTION: FT-SET-CHARMAP FT_Set_Charmap ( ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: FT-CID-KEYED FT_Get_CID_Is_Internally_CID_Keyed ( ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: FT-CID FT_Get_CID_From_Glyph_Index ( ^u8 u32 ^u8 -- i32 ) ;FUNCTION
 VERSIONED-LIBRARY harfbuzz-vector 0
 FUNCTION: DRAW-CREATE hb_vector_draw_create_or_fail
    ( n -- nullable<u8> ) ;FUNCTION
@@ -277,7 +279,9 @@ CAST: >FT-CHARMAP ( ^u8 -- ^ft-charmap )
    name s" Type 1" STR:= if 1 exit then
    name s" CFF" STR:= if
       \ Raw CID-keyed CFF faces take sparse CIDs as glyph indices (FT_FACE_FLAG_CID_KEYED).
-      raw >FT-FACE FT-FACE-HEAD-FACE-FLAGS @ $1000 and 0<> if 3 else 2 then
+      raw >FT-FACE FT-FACE-HEAD-FACE-FLAGS @ $1000 and 0<> if 3 exit then
+      GLYPH-BOX GLYPH-BOX-RAW SPAN:$ STR:DATA {: out:^ :}
+      raw out FT-CID-KEYED 0<> if E-OPEN throw then out c@ 0<> if 4 else 2 then
    else E-OPEN throw then ;
 : FT-INFO-IN ( ^u8 -- n n )
    {: raw:^ :} raw >FT-FACE FT-FACE-HEAD-NUM-GLYPHS @ dup 0 <= if E-OPEN throw then raw FT-FORMAT-IN ;
@@ -804,8 +808,26 @@ public
    data STR:LEN 0= data STR:LEN MAX-FONT > or if E-OPEN throw then
    data 0 1 true OPEN-BLOB dup NULLABLE:SOME OPEN-CELL !
    [: true KEEP-OPEN ;] [: RELEASE-OPEN ;] finally ;
-\ Kind of a geometry-only PostScript face: Type1=1, name-keyed CFF=2, raw CID-keyed CFF=3; sfnt=0.
+\ Kind of a geometry-only PostScript face: Type1=1, name-keyed CFF=2, raw CID-keyed CFF=3, sfnt CID-keyed CFF=4; other sfnt=0.
 : POSTSCRIPT-KIND ( font -- n ) LOCK [: FONT-NODE POSTSCRIPT @ ;] [: UNLOCK ;] finally ;
+private
+: CID-GIDS-IN ( ^u8 n [ n n -- ] -- )
+   {: raw:^ count:n sink :}
+   GLYPH-BOX GLYPH-BOX-RAW SPAN:$ STR:DATA {: out:^ :}
+   count 0 ?do raw i >U32 out FT-CID 0<> if E-GLYPH throw then
+      out LE:U32@ dup 65535 > if E-GLYPH throw then i sink execute
+   loop ;
+: CID-MAP-IN ( ^u8 n [ n n -- ] -- )
+   {: geometry:^ count:n sink :} geometry FT-LOCK E-GLYPH MADE {: face:^ :}
+   [: face count sink CID-GIDS-IN ;] [: geometry FT-UNLOCK ;] finally ;
+public
+\ Visit CID, contiguous GID for a CID CFF in an SFNT wrapper. The sink cannot
+\ enter another operation on this locked face. Raw CID CFF needs no map.
+: CID-GIDS-EACH ( font [ n n -- ] -- )
+   {: handle:font sink :} handle POSTSCRIPT-KIND 4 <> if E-GLYPH throw then
+   handle GEOMETRY-REF {: geometry:^ units:n count:n :}
+   [: count 65536 > if E-GLYPH throw then geometry count sink CID-MAP-IN ;]
+   [: geometry FONT-DESTROY ;] finally ;
 private
 : ADOBE-MAP? ( n -- bool )
    dup $41444F42 = over $41444245 = or over $41444243 = or swap $6C617431 = or ;
