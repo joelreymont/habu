@@ -2712,9 +2712,23 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 \ Check after 512 KiB or a quarter-file of commit growth, whichever is larger.
 1024 constant RECHECK-PAGES
 : NEXT-GC-CHECK ( n -- n ) dup 4 / RECHECK-PAGES max + ;
+\ The size to walk the store at again after a walk at pages pages found dense
+\ of them live. WORTHWHILE takes a copy once more than a fifth of the live
+\ pages, the budget, are dead: the next walk comes when what is left of it is
+\ written, but no sooner than a twentieth of the live pages and RECHECK-PAGES.
+\ - A walk that leads to no copy, the disk having room, leaves the store with
+\   fewer than 512 dead pages, or at most at 1.2 times its live pages and what
+\   was written during it. So, while
+\   writes take no live page away, a copy starts at the latest at 1.2 and a
+\   twentieth, 1.25, or RECHECK-PAGES past that walk, and what is written
+\   during the two walks.
+\ - A walk reads the live pages and comes a twentieth of them after the last,
+\   so walks read at most 20 pages for each page written. The fewer pages die,
+\   the further a store grows between two copies: of live pages L, with a share
+\   d of what is written dead, L / (6d - 1) pages, which is five walks where a
+\   half dies and 30 where a fifth does, the store then 6 times as large.
 : NEXT-LIVE-CHECK ( n n -- n ) {: pages:n dense:n :}
-   dense 5 / {: budget:n :}
-   budget pages dense - - dup 0 < if drop budget then RECHECK-PAGES max pages + ;
+   dense 5 / pages dense - -  dense 20 / max  RECHECK-PAGES max  pages + ;
 
 \ stem and ext joined in p, whose room bytes hold them for the root path the
 \ session began with: E-STATE once its database is configured with a longer one.
@@ -2851,7 +2865,11 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 \ END LEAN GENERATED GC WORTH
 
 \ Whether a store of pages pages is due a walk against the count it was
-\ last checked at (0 for none): below it, or grown to NEXT-GC-CHECK of it.
+\ last checked at (0 for none): below it, or grown to NEXT-GC-CHECK of it. A
+\ process goes by it until its first walk, so that a start walks nothing for
+\ little written. That walk comes at most a quarter of the count, or
+\ RECHECK-PAGES, after the count was checked, however many processes start in
+\ between, as only a walk or a copy moves the record.
 \ BEGIN LEAN GENERATED GC DUE
 : WALK-DUE? ( n n -- bool ) {: pages:n checked:n :}
    pages checked < pages checked NEXT-GC-CHECK >= or ;
@@ -2901,9 +2919,8 @@ STRUCTURE database OPAQUE DERIVE addr
    FIELD root str
    FIELD gc-task ^n
    FIELD gc-next n      \ GC-SIGNAL's threshold in pages, 0 for no baseline yet
-   FIELD gc-baseline n  \ last checked physical pages, zero before a scan
    FIELD gc-stop n
-   FIELD gc-due n       \ REQUEST-GC's request, 1 until GC-WORK takes it
+   FIELD gc-due n       \ WAKE-GC's request, 1 until GC-WORK takes it
    FIELD gc-asked n     \ REQUEST-GC's too, 1 until GC-ON drops the check record
    FIELD gc-maintenance [ ^database -- bool ]
    FIELD gc-scheduled bool
@@ -2950,9 +2967,9 @@ public
 \ detached (DB:DETACH): DB:ATTACH configures a served one.
 : CONFIGURE ( str str ^database -- ) {: pages:str root:str db:^ :}
    root db DATABASE-ROOT ! pages db DATABASE-PAGES !
-   NULL-PTR db DATABASE-GC-TASK ! 0 db DATABASE-GC-NEXT ! 0 db DATABASE-GC-BASELINE ! 0 db DATABASE-GC-STOP !
+   NULL-PTR db DATABASE-GC-TASK ! 0 db DATABASE-GC-NEXT ! 0 db DATABASE-GC-STOP !
    NULL-PTR db DATABASE-WAKERS !
-   0 db DATABASE-GC-DUE ! 1 db DATABASE-GC-ASKED !
+   0 db DATABASE-GC-DUE ! 0 db DATABASE-GC-ASKED !
    db GATE TASK:FACILITY-INIT  0 db DATABASE-TURN !
    NULL-PTR db DATABASE-FIRST !  NULL-PTR db DATABASE-LAST !
    NULL-PTR db DATABASE-SERVED !  false db DATABASE-DETACHED !
@@ -3312,6 +3329,13 @@ private
       then ;] WITH-TURN ;
 \ END LEAN GENERATED WITH-STABLE-WRITER
 
+\ Sets the request GC-WORK takes and wakes db's collector, if one runs here.
+: WAKE-GC ( ^database -- )
+   {: db:^ :}
+   db DATABASE-GC-TASK @ {: task:^ :}
+   task NULL-PTR = if exit then
+   1 db DATABASE-GC-DUE atomic!  task TASK:WAKE ;
+
 public
 \ Asks db's collector for a collection at its next pass, whatever the store has
 \ grown: for the end of work that leaves much of it dead. That pass copies only
@@ -3320,21 +3344,26 @@ public
 \ no collector runs here, as for a served database, whose collector is DB:SERVE's.
 : REQUEST-GC ( ^database -- )
    {: db:^ :}
-   db DATABASE-GC-TASK @ {: task:^ :}
-   task NULL-PTR = if exit then
-   1 db DATABASE-GC-ASKED atomic!  1 db DATABASE-GC-DUE atomic!  task TASK:WAKE ;
+   db DATABASE-GC-TASK @ NULL-PTR = if exit then
+   1 db DATABASE-GC-ASKED atomic!  db WAKE-GC ;
 private
 
+\ At the end of each write: asks for a walk once the store has grown to GC-NEXT.
+\ A GC-NEXT past NEXT-GC-CHECK of the store's size was set for a larger store,
+\ which another process's collection has replaced: the threshold comes down to
+\ that, and the collector is woken to go by the count that one recorded
+\ (WALK-DUE?), not to walk a store just copied.
 : GC-SIGNAL ( ^database -- )
    {: db:^ :}
    db DATABASE-GC-TASK @ NULL-PTR = if exit then
-   db DATABASE-GC-BASELINE atomic@ COMMITTED-END @ > if
-      0 db DATABASE-GC-BASELINE atomic! 0 db DATABASE-GC-NEXT atomic! db REQUEST-GC
+   COMMITTED-END @ NEXT-GC-CHECK {: most:n :}
+   db DATABASE-GC-NEXT atomic@ most > if
+      most db DATABASE-GC-NEXT atomic!  db WAKE-GC exit
    then
-   0 COMMITTED-END @ NEXT-GC-CHECK db DATABASE-GC-NEXT atomic-cas {: next:n :}
+   0 most db DATABASE-GC-NEXT atomic-cas {: next:n :}
    next 0= if exit then
    next begin dup 0<> over COMMITTED-END @ <= and while
-      dup COMMITTED-END @ NEXT-GC-CHECK db DATABASE-GC-NEXT atomic-cas over = if drop db REQUEST-GC exit then
+      dup most db DATABASE-GC-NEXT atomic-cas over = if drop db REQUEST-GC exit then
       drop db DATABASE-GC-NEXT atomic@
    repeat drop ;
 
@@ -3799,7 +3828,6 @@ HB-TARGET-LINUX? 0= [if]
 \ END LEAN GENERATED PREPARE-SHADOW
 
 : GC-BASELINE ( n n ^database -- ) {: pages:n dense:n db:^ :}
-   pages db DATABASE-GC-BASELINE atomic!
    pages dense NEXT-LIVE-CHECK db DATABASE-GC-NEXT atomic! ;
 \ BEGIN LEAN GENERATED RECLAIM
 : RECLAIM ( ^session n n -- n )

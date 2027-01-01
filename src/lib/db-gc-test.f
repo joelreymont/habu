@@ -19,6 +19,12 @@
 \ REQUEST-GC has a store collected that has not grown enough for a write
 \ or a start to. A lock file an earlier Habu left empty is read, written,
 \ collected and asked for a collection, and stays empty.
+\ A database configured again, as by a new process, walks nothing for what was
+\ written under its record's threshold. A write after another process's
+\ collection, here another database on the same paths, walks nothing either, and
+\ one after another process's deletion and collection wakes the collector. A
+\ store whose dead pages are close to a fifth of its live ones is walked again
+\ only for a twentieth of these, and copied before it holds 1.27 times them.
 require src/lib/db.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -35,10 +41,12 @@ EXPORT DB:DATABASE-FIRST
 EXPORT DB:DATABASE-LAST
 EXPORT DB:GC-ATTEMPT
 EXPORT DB:DATABASE-GC-DUE
+EXPORT DB:DATABASE-GC-ASKED
 EXPORT DB:STAT-PAGE-READS
 TYPED-VARIABLE STORE DB:database
 TYPED-VARIABLE FRESH DB:database
 TYPED-VARIABLE KEPT DB:database
+TYPED-VARIABLE OTHER DB:database
 variable CALLS
 variable PARKED
 variable GO
@@ -74,6 +82,7 @@ create LOCK-AT PATH-CAP allot
 variable LOCK-U
 create FILE-BUF 64 allot
 variable STEPS
+variable WALKS
 : DIR$ ( -- str ) DIR DIR-U @ >str ;
 \ The path DIR/name into at, its length into len.
 : PLACE ( str ^u8 ^n -- ) {: name:str at:^u8 len:^n :}
@@ -339,7 +348,88 @@ variable STEPS
    TOKEN held 2 + = CHECK  LOCK$ FS:FILE-SIZE 0= CHECK
    WHOLE
    s" a lock file an earlier Habu left empty is a store's, and stays empty" type cr ;
+\ KEPT's database as a process that starts on its store has it.
+: RESTARTED ( -- ) KEPT-PAGES$ KEPT-ROOT$ KEPT DB:CONFIGURE ;
+: RESTART-CASE ( -- )
+   REWRITTEN  RESTARTED  PUBLISHED? if
+      s" a start walked a store written little since its last check" type cr -1 throw
+   then
+   WHOLE
+   s" a start walks nothing for what was written under its store's threshold" type cr ;
+\ Runs body with KEPT's collector parked in HOLD, so the passes its writes ask
+\ for are PASS's, on this task.
+: PARKED-PASSES ( [ -- ] -- ) {: body :}
+   0 PARKED !  0 GO !  0 WALKS !
+   KEPT ['] HOLD DB:START-GC-WITH
+   [: [: PARKED atomic@ 0<> ;] TEST-WAIT:POLL  body execute ;]
+   [: 1 GO atomic!  KEPT DB:STOP-GC ;] finally ;
+\ The pass the last write asked for, if it did, counted when it walked: a walk
+\ records the size it covered or the copy it led to.
+: PASS ( -- )
+   KEPT DATABASE-GC-DUE atomic@ 0= if exit then
+   0 KEPT DATABASE-GC-DUE atomic!
+   RECORD {: token:n pages:n :}  KEPT GC-ATTEMPT drop
+   RECORD pages <> swap token <> or if 1 WALKS +! then ;
+\ One small write, and its pass.
+: STEPPED ( -- ) SIZE 1+ GARBAGE-TO PASS ;
+\ A pass of db's collector on this task that walks whatever was written.
+: WALKED ( ^DB:database -- ) {: db:^ :}
+   1 db DATABASE-GC-ASKED atomic!  db GC-ATTEMPT drop ;
+\ KEPT's store collected through OTHER, as by another process.
+: COLLECT-OTHER ( -- )
+   KEPT-PAGES$ KEPT-ROOT$ OTHER DB:CONFIGURE
+   TOKEN {: held:n :}  OTHER WALKED  TOKEN held <> CHECK ;
+\ KEPT's last walk leaves the store as it is, larger than the other's copy.
+: OTHER-PASSES ( -- )
+   KEPT WALKED  SIZE 400 + GARBAGE-TO  KEPT WALKED
+   SIZE 400 + GARBAGE-TO  COLLECT-OTHER
+   STEPPED STEPPED  WALKS @ 0<> if
+      s" a store another process had just collected was walked" type cr -1 throw
+   then ;
+: OTHER-CASE ( -- )
+   ['] OTHER-PASSES PARKED-PASSES  WHOLE
+   s" a write after another process's collection walks nothing" type cr ;
+\ A start finds little written; then another process deletes most of the store
+\ and collects it. This one's next write has to see that.
+: SHRUNK-PASSES ( -- )
+   KEPT GC-ATTEMPT drop
+   KEPT-PAGES$ KEPT-ROOT$ OTHER DB:CONFIGURE
+   OTHER [: [: LAST-ID @ 1+ 5001 do i DB:DELETE drop loop ;] DB:UPDATE ;] DB:WITH-SESSION
+   OTHER WALKED  SIZE 1+ GARBAGE-TO
+   KEPT DATABASE-GC-DUE atomic@ 0= if
+      s" a store another process had shrunk kept the threshold of its old size" type cr -1 throw
+   then ;
+: SHRUNK-CASE ( -- )
+   RESTARTED  ['] SHRUNK-PASSES PARKED-PASSES  WHOLE
+   s" a start's threshold follows a store another process shrinks" type cr ;
+\ Thirty of LIVE's bodies rewritten in one commit: some 300 pages, all dead
+\ with the next.
+: STALE ( -- )
+   KEPT [: [: 30 0 do 5001 i + 41 AFTER 4096 >str DB:PUT-BODY loop ;] DB:UPDATE ;] DB:WITH-SESSION ;
+\ The store, nearly all live, brought near its limit at 1.17 times its size:
+\ then new bodies, which use up none of what is left, then rewritten ones until
+\ the copy.
+: LIMIT-PASSES ( -- )
+   SIZE {: live:n :}
+   begin SIZE live 117 * 100 / < while STALE PASS repeat
+   SIZE live 20 / 3 * + {: until:n :}  0 WALKS !
+   begin SIZE until < while LIVE PASS repeat
+   WALKS @ 4 > if
+      s" a store near its limit was walked again for less than a twentieth of it" type cr -1 throw
+   then
+   TOKEN {: held:n :}
+   begin STALE SIZE PASS TOKEN held = while drop repeat
+   100 * SIZE 127 * < CHECK ;
+\ On a store of some 60000 pages just walked, a twentieth of which is three
+\ times RECHECK-PAGES.
+: LIMIT-CASE ( -- )
+   LOCK$ s" zen-native-pair/v1" FS:ATOMIC-WRITE-FILE
+   begin SIZE 60000 < while LIVE repeat
+   KEPT GC-ATTEMPT drop
+   ['] LIMIT-PASSES PARKED-PASSES  WHOLE
+   s" a store near its limit is walked for each twentieth of it written, and copied in time" type cr ;
 : RUN ( -- )
-   SETUP [: CASES BASELINE KEPT-CASE CHECKED-CASES OVERTAKEN-CASE REQUEST-CASE UNTAGGED-CASE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
+   SETUP [: CASES BASELINE KEPT-CASE CHECKED-CASES OVERTAKEN-CASE REQUEST-CASE
+      RESTART-CASE OTHER-CASE UNTAGGED-CASE LIMIT-CASE SHRUNK-CASE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
 RUN
 ;package

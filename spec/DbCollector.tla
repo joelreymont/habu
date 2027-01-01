@@ -215,7 +215,7 @@ Elsewhere ==
     /\ UNCHANGED <<cpc, scheduled, flag, retry, more, woke, unset, posting,
                    strays, spc, halted, owed>>
 
-\* REQUEST-GC's store: 1 into the flag, at any point once the task is
+\* WAKE-GC's store: 1 into the flag, at any point once the task is
 \* published, from any task, the collector's own in the callback too.
 Signal ==
     /\ unset > 0
@@ -225,7 +225,7 @@ Signal ==
     /\ UNCHANGED <<cpc, scheduled, retry, more, woke, hint, strays, spc,
                    halted>>
 
-\* REQUEST-GC's TASK:WAKE, after its store.
+\* WAKE-GC's TASK:WAKE, after its store.
 Post ==
     /\ posting > 0
     /\ posting' = posting - 1

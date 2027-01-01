@@ -3083,7 +3083,7 @@ not fair, so neither liveness property rests on a day passing.
 | ParkHint, ParkShort, ParkDay | TASK:WAIT-MS or TASK:WAIT (TASK-STOP, TASK-STOP-UNTIL) taking the hint (PARK-TAKE clears it) or timing out |
 | Unwind | a pending halt served by TASK:PAUSE or TASK:HALT-UNWIND in the callback or AWAIT, through GC-WORK |
 | Elsewhere | AWAIT's TASK:WAIT in a write the callback or GC-ON-HANDLE makes |
-| Signal, Post | REQUEST-GC, from GC-SIGNAL or from any task: `1 DATABASE-GC-DUE atomic!`, then TASK:WAKE (TASK-WAKE) |
+| Signal, Post | WAKE-GC, from GC-SIGNAL or from any task's REQUEST-GC: `1 DATABASE-GC-DUE atomic!`, then TASK:WAKE (TASK-WAKE) |
 | Stray | another WAKE of the task, such as GRANT's that AWAIT left |
 | Flag, Mark, HaltPost, StopWake | STOP-GC: its flag's store, TASK:HALT (HALT-REQUEST?'s CAS, then PARK-HINT), TASK:WAKE |
 
@@ -3098,8 +3098,11 @@ whose signal came before it, since GC-SIGNAL runs inside the writer's turn,
 and every write committed before a REQUEST-GC that came before it. Left out:
 the store, the turn (DbTurn), what a collection does, and REQUEST-GC's other
 flag (DATABASE-GC-ASKED), stored before the request, which decides only
-whether a collection walks a store that has grown little (DROP-RECORD);
-GC-SIGNAL's throttle (GC-NEXT), which decides only whether a write signals;
+whether a collection walks a store that has grown little (DROP-RECORD): a
+start's first collection, and the one GC-SIGNAL wakes after another process's,
+go by the lock file's check record instead (WALK-DUE?);
+GC-SIGNAL's throttle (GC-NEXT, which a walk sets by NEXT-LIVE-CHECK), which
+decides only whether a write signals;
 which day it is, so a scheduled pass may maintain on any pass; an activation
 that fails, after which no pass runs; a second run of the task. It does not
 prove how soon a collection follows a signal.
@@ -3150,8 +3153,8 @@ that parks on it, Zen's native worker: the worker's loop (Zen's
 src/jobs/reader.f `LOOP-MACHINE`: `TURN-SENSE` as `TurnBegin`,
 `TurnHalt`, `TurnMore` and `TurnIdle`, `CHECK-SENSE` as `Check`,
 `WAIT-SENSE` as `Wake`), another task's write (src/lib/db.f `WRITE` as
-`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:3345` split into the
-atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3591`
+`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:3374` split into the
+atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3620`
 taking the mark, the worker's other notifiers posting a hint (`Foreign`:
 `COUNT` in Zen's src/chain.f, `WOKEN` in Zen's src/jobs/turns.f and
 the render pool's `POOL-WAKE` in Zen's src/document/read.f,
@@ -3213,10 +3216,10 @@ waiter that loops on it: each turn reads the store as it stands
 (`TurnBegin`, `TurnHalt`, `TurnMore`, `TurnIdle`: a caller's loop, which
 no Habu code runs; `WAITS src/lib/db-commit-notice-test.f:137` calls
 AWAIT-COMMIT at single points of it), and an idle one calls
-`AWAIT-COMMIT src/lib/db.f:3689`. The scope's first call opens the notice,
-`NOTICE-OPEN src/lib/db.f:3552` with the watch
-`WATCH-STORE src/lib/db.f:3537` adds, and answers true at once (`Open`);
-the scope (`WAKE-ON-COMMIT src/lib/db.f:3579`) opens nothing itself, so
+`AWAIT-COMMIT src/lib/db.f:3718`. The scope's first call opens the notice,
+`NOTICE-OPEN src/lib/db.f:3581` with the watch
+`WATCH-STORE src/lib/db.f:3566` adds, and answers true at once (`Open`);
+the scope (`WAKE-ON-COMMIT src/lib/db.f:3608`) opens nothing itself, so
 `Init` has no watch. The queue's capacity is the host's
 `max_queued_events` when the notice opens, 0 among its values. A commit by
 any process, the waiter's own included, renames its root file into the
@@ -3227,13 +3230,13 @@ queue the overflow marker, once. The kernel drops the watch once the
 directory is removed or unmounted and nothing holds it, and a database
 that has read keeps its pages file mapped, which holds it: `Gone` is that
 moment, not the removal. IN-IGNORED goes through the same queue, so at a
-full queue the marker stands in its place. `DRAIN src/lib/db.f:3639`
+full queue the marker stands in its place. `DRAIN src/lib/db.f:3668`
 reads every queued event, the marker among them (`Drain`), setting the
 waker's gone state on IN-IGNORED; at the marker it watches the directory
-again (`REWATCH src/lib/db.f:3609`), and a failed watch or a descriptor
+again (`REWATCH src/lib/db.f:3638`), and a failed watch or a descriptor
 other than the kept one means the watch ended, which also sets it.
 `AWAIT-COMMIT`'s branch on its answer is `Decide`: gone is E-STORE-FILE
-(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3655`
+(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3684`
 waits with `AIO:WAIT-READY` for the descriptor, readable while the queue
 holds an event (`Wake`) or spuriously (`Spurious`, after which it drains
 again), and a halt unwinds it (`ParkHalt`). Every throw but gone's, a
@@ -3243,7 +3246,7 @@ renames that publish nothing: DRAIN passes over one onto a name a commit does
 not use, as a `Drain` after `Spurious` finds nothing, and where such ones fill
 the queue the marker answers true. A collection's own two, onto its pair's
 root and onto the selector, answer true, one more turn that finds nothing new. A
-served database's wait, `AWAIT-MARK src/lib/db.f:3598`, takes the
+served database's wait, `AWAIT-MARK src/lib/db.f:3627`, takes the
 in-process mark `DbCommitWake.tla` models.
 
 `DbCommitNotice.cfg` checks, under weak fairness of the waiter's steps,
