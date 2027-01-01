@@ -731,7 +731,7 @@ EXPORT PDF-CONTENT:STREAM-PAGE
    s" BT" PDF:E-SYNTAX a TEXT-ERROR and
    s" /F2 10 Tf" PDF:E-REFERENCE a TEXT-ERROR and
    s" /Form Do" PDF:E-REFERENCE a TEXT-ERROR and
-   s" /S gs" PDF:E-STREAM-FORM a TEXT-ERROR and
+   s" /S gs" PDF:E-REFERENCE a TEXT-ERROR and
    s" 0 0 m 1 1 l" PDF:E-SYNTAX a TEXT-ERROR and
    s" [2 3] 0 d" PDF:E-STREAM-FORM a TEXT-ERROR and ;
 : TEXT-ERRORS? ( -- bool ) ARENA:NEW {: a:^ :} [: a TEXT-ERRORS ;] [: a ARENA:RELEASE ;] finally ;

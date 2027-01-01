@@ -145,7 +145,7 @@ public
    op s" K" STR:= op s" k" STR:= or if PDF:E-STREAM-FORM throw then
    op PDF-GRAPHICS:ARITY 0 >= if exit then
    op s" q" STR:= op s" Q" STR:= or op s" cm" STR:= or op s" BT" STR:= or op s" ET" STR:= or
-   op s" Tf" STR:= or op s" Tc" STR:= or op s" Tw" STR:= or op s" Tz" STR:= or
+   op s" gs" STR:= or op s" Tf" STR:= or op s" Tc" STR:= or op s" Tw" STR:= or op s" Tz" STR:= or
    op s" TL" STR:= or op s" Ts" STR:= or op s" Tr" STR:= or op s" Tm" STR:= or
    op s" Td" STR:= or op s" TD" STR:= or op s" T*" STR:= or op s" Tj" STR:= or op s" TJ" STR:= or
    op s" '" STR:= or op S\" \"" STR:= or op s" Do" STR:= or op s" BMC" STR:= or

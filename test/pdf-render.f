@@ -70,6 +70,21 @@ TYPED-VARIABLE CONFIG PROP:config
    s" q 2 0 0 1 0 0 cm 1 w 0 G 10 20 m 10 30 l S Q" a DOC a RENDER {: stroke:^ :}
    stroke 19 175 PIX 0 0 0 RGB= TTRUE stroke 20 175 PIX 0 0 0 RGB= TTRUE
    stroke 18 175 PIX 255 255 255 RGB= TTRUE stroke 21 175 PIX 255 255 255 RGB= TTRUE ;
+: EXT-DOC ( str str ^ARENA:arena -- ^PDF:index )
+   {: body:str states:str a:^ :} body s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>" states a PDF-FIXTURE:STANDARD-RESOURCES VEC:BYTES a PDF:INDEX ;
+: BAD-EXT ( str ^ARENA:arena -- )
+   {: states:str a:^ :} [: s" /S gs 20 20 m 40 40 l S" states a EXT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
+: EXT-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" q /S gs 20 30 m 40 50 l 60 30 l S Q /S gs /S gs 70 30 m 90 30 l S /T gs 100 30 m 140 30 l S BT /F1 20 Tf 20 100 Td (ABC) Tj ET"
+   s" /ExtGState << /S << /Type /ExtGState /LW 6 /LC 1 /LJ 2 /ML 9 /FL 1 /CA 1 /ca 1 /BM [/Normal /Compatible] /SMask /None /AIS false /TK true /OP false /op false /OPM 0 /SA false /RI /RelativeColorimetric /D [[] 3] /TR2 /Default /SM 0.02 >> /T << /LC 0 /LW null >> >>"
+   a EXT-DOC a RENDER {: ext:^ :}
+   s" q 6 w 1 J 2 j 9 M 1 i 20 30 m 40 50 l 60 30 l S Q 6 w 1 J 2 j 9 M 1 i 70 30 m 90 30 l S 0 J 100 30 m 140 30 l S BT /F1 20 Tf 20 100 Td (ABC) Tj ET"
+   s" " a EXT-DOC a RENDER {: direct:^ :}
+   ext RASTER:PIXELS 2drop drop direct RASTER:PIXELS 2drop drop T$=
+   s" /ExtGState << /S << /ca 0.5 >> >>" a BAD-EXT s" /ExtGState << /S << /BM /Multiply >> >>" a BAD-EXT
+   s" /ExtGState << /S << /SMask 8 0 R >> >>" a BAD-EXT s" /ExtGState << /S << /D [[2 3] 0] >> >>" a BAD-EXT
+   s" /ExtGState << /S << /OP true >> >>" a BAD-EXT ;
 : FONT$ ( -- str )
    s" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" dup FS:FILE? if exit then
    drop s" /usr/share/fonts/TTF/DejaVuSans.ttf" ;
@@ -626,7 +641,7 @@ EXPORT FONT:FONT>N
    {: a:^ :} s" 0 G 3 w 12 15 m 190 180 l S" a DOC {: ix:^ :}
    ix [: ix swap a DIAGONAL-PAGE ix [: ix swap a EXTREME-PAGE ;] PDF:PAGES-EACH 1 T= ;] PDF:PAGES-EACH 1 T= ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a DIAGONAL-CASE a STRICT-CASES a IMAGE-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a STANDARD-CASES then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DIAGONAL-CASE a STRICT-CASES a IMAGE-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a STANDARD-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE

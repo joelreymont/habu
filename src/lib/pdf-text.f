@@ -59,6 +59,16 @@ STRUCTURE streaming OPAQUE DERIVE addr
    FIELD mode n
    FIELD active bool
 ;STRUCTURE
+STRUCTURE ext-state OPAQUE DERIVE addr
+   FIELD scope str
+   FIELD name str
+   FIELD changed n
+   FIELD width r
+   FIELD cap n
+   FIELD join n
+   FIELD miter r
+   FIELD flatness r
+;STRUCTURE
 STRUCTURE page-state DERIVE addr
    FIELD owner ^ARENA:arena
    FIELD objects ^VEC:vector<^xobject>
@@ -66,6 +76,8 @@ STRUCTURE page-state DERIVE addr
    FIELD resources str
    FIELD ancestors ^VEC:vector<PDF:reference>
    FIELD cursor ^CURSOR:cursor
+   FIELD dict-cursor ^CURSOR:cursor
+   FIELD ext-states ^VEC:vector<^ext-state>
    FIELD graphics text-state
    FIELD text-matrix PDF-GRAPHICS:matrix
    FIELD line-matrix PDF-GRAPHICS:matrix
@@ -114,6 +126,8 @@ private
    ix s PAGE-STATE-INDEX ! resources s PAGE-STATE-RESOURCES ! ancestors s PAGE-STATE-ANCESTORS !
    objects s PAGE-STATE-OBJECTS ! owner s PAGE-STATE-OWNER !
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW s PAGE-STATE-CURSOR !
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW s PAGE-STATE-DICT-CURSOR !
+   a ARENA:ALLOCATOR 0 [type] ^ext-state VEC:NEW s PAGE-STATE-EXT-STATES !
    PDF-GRAPHICS:IDENTITY PDF-GRAPHICS:DEFAULT -1 0.0 0.0 0.0 1.0 0.0 0.0 0 PDF--TEXT-TEXT--STATE:MAKE s PAGE-STATE-GRAPHICS !
    PDF-GRAPHICS:IDENTITY s PAGE-STATE-TEXT-MATRIX ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-LINE-MATRIX !
    a ARENA:ALLOCATOR 0 [type] text-state VEC:NEW s PAGE-STATE-STACK !
@@ -182,6 +196,72 @@ private
    colors key s GET s RESOLVED {: value:str :}
    value STR:LEN 0= value s" null" STR:= or if exit then
    value expected PDF:NAME= 0= if PDF:E-STREAM-FORM throw then ;
+: EXT-DEFAULT ( bool -- ) 0= if PDF:E-STREAM-FORM throw then ;
+: EXT-ENUM ( str -- n ) PDF:UNSIGNED dup 2 > if PDF:E-SYNTAX throw then ;
+: EXT-BLEND? ( str ^CURSOR:cursor -- bool )
+   {: raw:str c:^ :}
+   raw s" /Normal" PDF:NAME= raw s" /Compatible" PDF:NAME= or if true exit then
+   raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if false exit then
+   c PDF:TOKEN drop {: first:str :}
+   first s" /Normal" PDF:NAME= first s" /Compatible" PDF:NAME= or {: normal:bool :}
+   begin c PDF:TOKEN {: next:str kind:PDF:token-kind :}
+      next s" ]" STR:= if c PDF:TOKEN drop STR:LEN 0= normal and exit then
+      kind KIND 2 <> if false exit then
+   again ;
+: EXT-DASH-EMPTY? ( str ^CURSOR:cursor -- bool )
+   {: raw:str c:^ :} raw c CURSOR:INIT
+   c PDF:TOKEN drop s" [" STR:= 0= if false exit then
+   c PDF:TOKEN drop s" [" STR:= 0= if false exit then
+   c PDF:TOKEN drop s" ]" STR:= 0= if false exit then
+   c PDF:TOKEN drop PDF:REAL fdrop c PDF:TOKEN drop s" ]" STR:= c PDF:TOKEN drop STR:LEN 0= and ;
+: EXT-MEMBER ( str str ^ext-state ^page-state -- )
+   {: key:str raw:str ext:^ s:^ :}
+   raw s RESOLVED {: value:str :}
+   value s" null" STR:= if exit then
+   key s" /Type" PDF:NAME= if value s" /ExtGState" PDF:NAME= EXT-DEFAULT exit then
+   key s" /LW" PDF:NAME= if value PDF:REAL dup 0.0 f< if PDF:E-SYNTAX throw then ext EXT-STATE-WIDTH ! 1 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
+   key s" /LC" PDF:NAME= if value EXT-ENUM ext EXT-STATE-CAP ! 2 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
+   key s" /LJ" PDF:NAME= if value EXT-ENUM ext EXT-STATE-JOIN ! 4 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
+   key s" /ML" PDF:NAME= if value PDF:REAL dup 1.0 f< if PDF:E-SYNTAX throw then ext EXT-STATE-MITER ! 8 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
+   key s" /FL" PDF:NAME= if value PDF:REAL dup 0.0 f< over 100.0 f> or if PDF:E-SYNTAX throw then ext EXT-STATE-FLATNESS ! 16 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
+   key s" /CA" PDF:NAME= key s" /ca" PDF:NAME= or if value PDF:REAL 1.0 f= EXT-DEFAULT exit then
+   key s" /BM" PDF:NAME= if value s PAGE-STATE-CURSOR @ EXT-BLEND? EXT-DEFAULT exit then
+   key s" /SMask" PDF:NAME= if value s" /None" PDF:NAME= EXT-DEFAULT exit then
+   key s" /AIS" PDF:NAME= key s" /OP" PDF:NAME= or key s" /op" PDF:NAME= or key s" /SA" PDF:NAME= or
+   if value s" false" STR:= EXT-DEFAULT exit then
+   key s" /TK" PDF:NAME= if value s" true" STR:= value s" false" STR:= or EXT-DEFAULT exit then
+   key s" /OPM" PDF:NAME= if value PDF:UNSIGNED 0= EXT-DEFAULT exit then
+   key s" /RI" PDF:NAME= if value s" /RelativeColorimetric" PDF:NAME= EXT-DEFAULT exit then
+   key s" /D" PDF:NAME= if value s PAGE-STATE-CURSOR @ EXT-DASH-EMPTY? EXT-DEFAULT exit then
+   key s" /TR" PDF:NAME= key s" /TR2" PDF:NAME= or
+   if value s" /Identity" PDF:NAME= value s" /Default" PDF:NAME= or EXT-DEFAULT exit then
+   key s" /HT" PDF:NAME= key s" /BG2" PDF:NAME= or key s" /UCR2" PDF:NAME= or
+   if value s" /Default" PDF:NAME= EXT-DEFAULT exit then
+   key s" /SM" PDF:NAME= if value PDF:REAL dup 0.0 f< swap 1.0 f> or 0= EXT-DEFAULT exit then
+   PDF:E-STREAM-FORM throw ;
+: EXT-CACHE ( str ^page-state -- ^ext-state )
+   {: name:str s:^ :} s PAGE-STATE-EXT-STATES @ {: known:^ :}
+   s PAGE-STATE-RESOURCES @ {: scope:str :}
+   known VEC:COUNT 0 ?do known i VEC:AT @ {: old:^ :}
+      old EXT-STATE-SCOPE @ scope STR:= old EXT-STATE-NAME @ name PDF:NAME= and if old unloop exit then loop
+   scope s" /ExtGState" s GET s RESOLVED {: states:str :}
+   states STR:LEN 0= if PDF:E-REFERENCE throw then states name s GET s RESOLVED {: raw:str :}
+   raw STR:LEN 0= if PDF:E-REFERENCE throw then
+   s PAGE-STATE-OWNER @ {: owner:^ :}
+   owner ARENA:ALLOCATOR [type] ext-state ALLOC:NEW {: ext:^ :}
+   scope ext EXT-STATE-SCOPE ! name owner ARENA:COPY ext EXT-STATE-NAME !
+   raw s PAGE-STATE-DICT-CURSOR @ CURSOR:INIT
+   s PAGE-STATE-DICT-CURSOR @ [: ext s EXT-MEMBER ;] PDF:DICT-EACH
+   ext known VEC:PUSH ! ext ;
+: EXT-APPLY ( ^PDF-CONTENT:operands ^page-state -- )
+   {: o:^ s:^ :} o 1 COUNT= o 0 PDF-CONTENT:OPERAND {: name:str kind:PDF:token-kind :}
+   kind KIND 2 <> if PDF:E-SYNTAX throw then name s EXT-CACHE {: ext:^ :}
+   s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :} ext EXT-STATE-CHANGED @ {: changed:n :}
+   changed 1 and 0<> if ext EXT-STATE-WIDTH @ paint PDF--GRAPHICS-STYLE:WIDTH ! then
+   changed 2 and 0<> if ext EXT-STATE-CAP @ paint PDF--GRAPHICS-STYLE:CAP ! then
+   changed 4 and 0<> if ext EXT-STATE-JOIN @ paint PDF--GRAPHICS-STYLE:JOIN ! then
+   changed 8 and 0<> if ext EXT-STATE-MITER @ paint PDF--GRAPHICS-STYLE:MITER ! then
+   changed 16 and 0<> if ext EXT-STATE-FLATNESS @ paint PDF--GRAPHICS-STYLE:FLATNESS ! then ;
 : CHECK-SCOPE ( str ^page-state -- )
    {: scope:str s:^ :}
    scope s" /ColorSpace" s GET s RESOLVED {: colors:str :}
@@ -277,6 +357,7 @@ private
    parent PAGE-STATE-INDEX @ {: ix:^ :}
    ix resources parent PAGE-STATE-ANCESTORS @ parent PAGE-STATE-OBJECTS @ parent PAGE-STATE-OWNER @ a NEW {: s:^ :}
    parent PAGE-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
+   parent PAGE-STATE-EXT-STATES @ s PAGE-STATE-EXT-STATES !
    parent PAGE-STATE-STRICT-PAINT @ s PAGE-STATE-STRICT-PAINT !
    s PAGE-STATE-STRICT-PAINT @ if resources s CHECK-SCOPE then
    s PAGE-STATE-GRAPHICS {: g:^ :}
@@ -305,7 +386,7 @@ private
    row s [: dispatch paint rot FORM-IN ;] FORM-WITH ;
 : UNSUPPORTED? ( str -- bool )
    {: op:str :}
-   op s" gs" STR:= op s" d" STR:= or op s" CS" STR:= or op s" cs" STR:= or
+   op s" d" STR:= op s" CS" STR:= or op s" cs" STR:= or
    op s" SC" STR:= or op s" SCN" STR:= or op s" sc" STR:= or op s" scn" STR:= or op s" sh" STR:= or ;
 : FIXED-ARITY ( str -- n )
    {: op:str :}
@@ -313,7 +394,7 @@ private
    op s" cm" STR:= op s" Tm" STR:= or if 6 exit then
    op s" Tf" STR:= op s" Td" STR:= or op s" TD" STR:= or if 2 exit then
    op s" Tc" STR:= op s" Tw" STR:= or op s" Tz" STR:= or op s" TL" STR:= or
-   op s" Ts" STR:= or op s" Tr" STR:= or op s" Do" STR:= or if 1 exit then
+   op s" Ts" STR:= or op s" Tr" STR:= or op s" Do" STR:= or op s" gs" STR:= or if 1 exit then
    op PDF-GRAPHICS:ARITY ;
 : OP ( str ^PDF-CONTENT:operands ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] -- )
    {: op:str o:^ s:^ resolve sink paint images check :}
@@ -322,6 +403,7 @@ private
    op s" q" STR:= if o 0 COUNT= s SAVE s PAGE-STATE-PAINT-PATH @ g PDF--TEXT-TEXT--STATE:PAINT g PDF--TEXT-TEXT--STATE:CTM @ 8 paint execute exit then
    op s" Q" STR:= if o 0 COUNT= s RESTORE s PAGE-STATE-PAINT-PATH @ g PDF--TEXT-TEXT--STATE:PAINT g PDF--TEXT-TEXT--STATE:CTM @ 16 paint execute exit then
    op s" cm" STR:= if g PDF--TEXT-TEXT--STATE:CTM @ o MAT PDF-GRAPHICS:PRODUCT g PDF--TEXT-TEXT--STATE:CTM ! exit then
+   op s" gs" STR:= if o s EXT-APPLY exit then
    op o g PDF--TEXT-TEXT--STATE:CTM @ g PDF--TEXT-TEXT--STATE:PAINT s PAGE-STATE-PAINT-PATH @ paint PDF-GRAPHICS:STEP if exit then
    op s" BT" STR:= if o 0 COUNT= s PAGE-STATE-INSIDE @ if PDF:E-SYNTAX throw then true s PAGE-STATE-INSIDE ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-TEXT-MATRIX ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-LINE-MATRIX ! exit then
    op s" ET" STR:= if o 0 COUNT= s TEXT-OPEN? false s PAGE-STATE-INSIDE ! exit then
