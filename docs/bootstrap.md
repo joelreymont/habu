@@ -86,6 +86,28 @@ The PNG test needs libpng16 (libpng16.so.16; on macOS Homebrew libpng's
 libpng16.16.dylib) on the loader path.
 The WEBP test needs libwebp 7 (libwebp.so.7; on macOS Homebrew webp's
 libwebp.7.dylib) on the loader path.
+The native raster test also needs Cairo 2 (libcairo.so.2; on macOS
+Homebrew cairo) for its low-level image surfaces and paint operations.
+The standard PDF faces require fonts-urw-base35 on Linux; the exact OTF files
+are used from /usr/share/fonts/opentype/urw-base35. Include
+src/lib/pdf-encoding-NOTICES.txt in the application bundle LICENSES directory.
+The JPEG row codec needs libjpeg-turbo (Ubuntu's libjpeg-turbo8/libjpeg-dev)
+and the small error/scanline ABI shim from tools/native/jpeg-rows.c.
+On a Linux build host, build the shim for the host target and place it in
+the same application bundle directory as the other origin libraries:
+
+    cc -Wall -Wextra -Werror -fPIC -shared -O2 \
+      -Wl,-soname,libhabu-jpeg-rows.so.1 tools/native/jpeg-rows.c -ljpeg \
+      -o "$HOME/.local/opt/habu-bundle/linux-aarch64/libhabu-jpeg-rows.so.1"
+
+Use the actual target directory name (linux-aarch64 or linux-x86-64)
+rather than infer it from the engine version. Include Habu's MIT/Apache
+license texts in the same target's LICENSES directory. The kernel dynamic
+linker supplies libjpeg itself; hb-build copies the shim beside an
+application that imports it, and the normal engine build/install carries
+the host bundle. The codec refuses progressive or multiple-scan JPEGs
+rather than allocate a whole-image coefficient store. Read the source
+comment for the exact row ownership contract.
 The HTML test needs libxml2 2.14 or newer (libxml2.so.16; on macOS Homebrew
 libxml2's libxml2.16.dylib) on the loader path (Ubuntu 24.04 ships 2.9).
 On Linux the TLS and HTTPC tests need mbedTLS 4 on the loader path

@@ -331,26 +331,64 @@ public
 
 \ A real embedded CIDFontType2. The mapping stream may be omitted, named
 \ Identity, plain, or Flate-compressed, independent of the ToUnicode CMap.
-: CID-GEOMETRY-DOCUMENT ( str str n ^ARENA:arena -- ^VEC:vector<u8> )
-   {: font:str gids:str mode:n a:^ :}
-   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
-   a ARENA:ALLOCATOR 18 [type] n VEC:NEW-N {: offsets:^ :}
+\ A nonembedded built-in PDF font. The caller supplies the exact dictionary,
+\ including any encoding or width override; no inherited fixture policy.
+: STANDARD-DOCUMENT ( str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str dict:str a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al VEC:NEW-BYTES {: v:^ :} al 9 [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
    3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
-   s" BT /F1 10 Tf <0001> Tj ET" 4 0 v offsets a CONTENT+
+   body 4 0 v offsets a CONTENT+
+   8 v offsets OBJ+ dict v +$ S\" \nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   9 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+: CID-GEOMETRY-MASKED ( str str str n str str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str font:str gids:str mode:n image:str dict:str mask:str maskdict:str a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ARENA:ALLOCATOR 19 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ s" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R >>" v +$
+   dict STR:LEN 0<> if s"  /XObject << /Im 16 0 R /Fm 17 0 R >>" v +$ then
+   S\"  >> /Contents 4 0 R >>\nendobj\n" v +$
+   body 4 0 v offsets a CONTENT+
    8 v offsets OBJ+ S\" << /Type /Font /Subtype /Type0 /BaseFont /Example /Encoding /Identity-H /DescendantFonts [9 0 R] /ToUnicode 10 0 R >>\nendobj\n" v +$
    9 v offsets OBJ+ s" << /Type /Font /Subtype /CIDFontType2 /BaseFont /Example /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 500 /FontDescriptor 11 0 R" v +$
    mode 1 = if s"  /CIDToGIDMap /Identity" v +$ then
    mode 2 >= if s"  /CIDToGIDMap 15 0 R" v +$ then
    S\"  >>\nendobj\n" v +$
-   s" 1 begincodespacerange <0000><FFFF> endcodespacerange 1 beginbfchar <0001><0041> endbfchar" 10 0 v offsets a CONTENT+
+   gids STR:LEN 8 = if s" 1 begincodespacerange <0000><FFFF> endcodespacerange 3 beginbfchar <0001><0041> <0002><002E> <0003><0020> endbfchar"
+   else s" 1 begincodespacerange <0000><FFFF> endcodespacerange 1 beginbfchar <0001><0041> endbfchar" then 10 0 v offsets a CONTENT+
    11 v offsets OBJ+ S\" << /Type /FontDescriptor /FontName /Example /Flags 4 /FontBBox [-1000 -1000 2000 2000] /ItalicAngle 0 /Ascent 750 /Descent -250 /CapHeight 750 /StemV 80 /FontFile2 14 0 R >>\nendobj\n" v +$
    14 v offsets OBJ+ s" << /Length " v +$ font STR:LEN v NUMBER+
    s"  /Length1 " v +$ font STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$ font v +$ S\" \nendstream\nendobj\n" v +$
    mode 2 >= if gids 15 mode 3 = if 1 else 0 then v offsets a CONTENT+ then
+   dict STR:LEN 0<> if
+      16 v offsets OBJ+ s" << /Type /XObject /Subtype /Image " v +$ dict v +$
+      s"  /Length " v +$ image STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$
+      image v +$ S\" \nendstream\nendobj\n" v +$
+      17 v offsets OBJ+ S\" << /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Resources << /XObject << /Im 16 0 R >> >> /Length 6 >>\nstream\n/Im Do\nendstream\nendobj\n" v +$
+   then
+   maskdict STR:LEN 0<> if
+      18 v offsets OBJ+ s" << /Type /XObject /Subtype /Image " v +$ maskdict v +$
+      s"  /Length " v +$ mask STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$
+      mask v +$ S\" \nendstream\nendobj\n" v +$
+   then
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
-   18 0 ?do v offsets i ROW+ loop
-   S\" trailer\n<< /Size 18 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+   19 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 19 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+
+: CID-GEOMETRY-PAINT ( str str str n str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str font:str gids:str mode:n image:str dict:str a:^ :}
+   body font gids mode image dict s" " s" " a CID-GEOMETRY-MASKED ;
+
+: CID-GEOMETRY-CONTENT ( str str str n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str font:str gids:str mode:n a:^ :}
+   body font gids mode s" " s" " a CID-GEOMETRY-PAINT ;
+
+: CID-GEOMETRY-DOCUMENT ( str str n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: font:str gids:str mode:n a:^ :}
+   s" BT /F1 10 Tf <0001> Tj ET" font gids mode a CID-GEOMETRY-CONTENT ;
 
 \ The display encoding and text extraction map intentionally disagree.
 : SIMPLE-GEOMETRY-DOCUMENT ( str n bool ^ARENA:arena -- ^VEC:vector<u8> )
@@ -476,4 +514,31 @@ public
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$ last 1+ 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size " v +$ last 1+ v NUMBER+ S\"  /Root 1 0 R >>\nstartxref\n" v +$
    cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+public
+: IMAGE-MASKED-DOCUMENT ( str str str bool str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str raw:str dict:str flate:bool mask:str maskdict:str maskflate:bool a:^ :}
+   a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: v:^ :}
+   al 10 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Im 8 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
+   body 4 1 v offsets a CONTENT+
+   al VEC:NEW-BYTES {: zipped:^ :} flate if raw zipped ZLIB:DEFLATE-FRAMED zipped VEC:BYTES else raw then {: bytes:str :}
+   8 v offsets OBJ+ s" << /Type /XObject /Subtype /Image " v +$ dict v +$
+   flate if s"  /Filter /FlateDecode" v +$ then
+   s"  /Length " v +$ bytes STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$
+   bytes v +$ S\" \nendstream\nendobj\n" v +$
+   maskdict STR:LEN 0<> if
+      zipped 0 VEC:RESIZE-N maskflate if mask zipped ZLIB:DEFLATE-FRAMED zipped VEC:BYTES else mask then
+      {: samples:str :}
+      9 v offsets OBJ+ s" << /Type /XObject /Subtype /Image " v +$ maskdict v +$
+      maskflate if s"  /Filter /FlateDecode" v +$ then
+      s"  /Length " v +$ samples STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$
+      samples v +$ S\" \nendstream\nendobj\n" v +$
+   then
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   10 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 10 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+: IMAGE-PAINT-DOCUMENT ( str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str raw:str dict:str flate:bool a:^ :}
+   body raw dict flate s" " s" " false a IMAGE-MASKED-DOCUMENT ;
 ;package
