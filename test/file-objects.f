@@ -2576,7 +2576,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 
 \ What stage n's program prints, each sequence's lines in MAIN's order: a cold build's of that stage's files.
 : SEQ-PRINTS ( n -- str ) {: n:n :}
-   n 1 = {: first:bool :}
+   n 1 = n 4 = or {: first:bool :}
    SB-RESET
    s\" PT\n7\n0\n0\n92\n9\n5\n" SB-APPEND                                          \ PT, EXTENT, FOUR
    s\" 10\n20\n30\n40\n5\n1\n2\n3\n7\n9\n2\n6\n11\n13\n" SB-APPEND                  \ PART-LINK
@@ -2595,15 +2595,63 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" 105\n" SB-APPEND                                                            \ PRIMITIVE
    SB$ ;
 
-\ Each stage checks independently known output and rewritten objects. Stage 2 checks
-\ the inserted text object against a cold build, and the final stage checks cold equality.
+\ Restore the precise first-stage inputs, after checking the no-change reads
+\ and the roots that have been removed and returned. The first cold image is
+\ then the independent reference for these reverse edits too.
+: RESTORE-READS ( -- )
+   s" reads" AT-SEQ
+   s" 1" SRC+  s" read.txt" NEST-WRITE
+   s" list/b.txt" NEST-PATH$ FS:REMOVE-FILE
+   s" missing" s" l" NEST-PATH$ FS:MAKE-SYMLINK
+   s" s" NEST-PATH$ FS:REMOVE-FILE  s" same-a.txt" s" s" NEST-PATH$ FS:MAKE-SYMLINK
+   s" k" NEST-PATH$ FS:REMOVE-DIR
+   s" j" NEST-PATH$ FS:REMOVE-FILE  s" j" NEST-PATH$ FS:MAKE-DIR
+   s" 1" SRC+  s" spawn.txt" NEST-WRITE ;
+: RESTORE-SEQ ( -- )
+   s" moved" AT-SEQ s" 1" false WRITE-MOVED-W
+   s" pfield" AT-SEQ s" 3" WRITE-PF-MAIN
+   s" mutual" AT-SEQ s" " WRITE-MT-MAIN
+   s" laid-in" AT-SEQ false WRITE-LAID-ROOT
+   s" vrec" AT-SEQ s" " WRITE-VR-MID
+   s" spelled" AT-SEQ false WRITE-TURN
+   s" folded" AT-SEQ false WRITE-THING
+   s" packaged" AT-SEQ false WRITE-TURNS
+   s" scoped" AT-SEQ false WRITE-NQ
+   s" evaluated" AT-SEQ s" P" s" K" false WRITE-P
+   s" opened" AT-SEQ s" OPP" s" OPK" false WRITE-P
+   s" public" AT-SEQ s" 1" WRITE-PUBLIC-S
+   s" retire" AT-SEQ true WRITE-RETIRE-S
+   RESTORE-READS
+   s" probe" s\" undefine >U8\n" WRITE-PROBE-S
+   s" probe-zz" s\" : FILE-OBJECTS-PROBE-ZZ ( -- ) ;\n" WRITE-PROBE-S
+   s" probe-swl" s\" undefine >U16\n" WRITE-PROBE-S
+   s" probe-find" s\" undefine >U32\n" WRITE-PROBE-S
+   s" primitive" AT-SEQ false WRITE-PRIMITIVE-MAIN ;
+: SAVE-SEQ ( str str -- )
+   {: src:str dst:str :}
+   L$ dst JOINED-2 FS:JOIN-PATH {: u:n :}
+   L$ src IN$ JOINED-2 u >str FS:COPY-FILE-STREAM ;
+: SAME-SEQ ( str str -- )
+   {: prog:str ref:str :}
+   L$ prog L$ ref SAME-FILE? TTRUE ;
+
+\ Each stage checks independently known output and rewritten objects. Stage 2
+\ has a new cold reference, both for the inserted text object and the linked
+\ image. Stage 4 uses the original cold reference after reversing the edits.
 : SEQ-WARM ( CMD:command str n -- CMD:command bool ) {: w:str n:n :}
-   n WRITE-STAGE  F$ MARK
+   n 4 = if RESTORE-SEQ 1 else n then WRITE-STAGE  F$ MARK
    w WHICH!  s" main.f" s" prog-seq" F$ false SEQ-BUILD 0= if false exit then
    s" prog-seq" n SEQ-PRINTS s" the program prints each sequence's lines" NEST-RUN
    OUTSIDE
    n 3 = if true exit then
-   n 2 = if s" REF2" else s" REF4" then WHICH!  UNBUILD-R
+   n 4 = if
+      s" reversing edits restores the original cold program's bytes" LABEL
+      s" prog-seq" s" prog-seq-first" SAME-SEQ
+      s" reversing edits restores the original cold map's bytes" LABEL
+      s" prog-seq.map" s" prog-seq-first.map" SAME-SEQ
+      true exit
+   then
+   s" REF2" WHICH!  UNBUILD-R
    s" main.f" s" prog-seq-cold" R$ false SEQ-BUILD if
       s" the program has a cold build's bytes" LABEL  L$ s" prog-seq" L$ s" prog-seq-cold" SAME-FILE? TTRUE
       s" the map has a cold build's bytes" LABEL  L$ s" prog-seq.map" L$ s" prog-seq-cold.map" SAME-FILE? TTRUE
@@ -2613,7 +2661,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ The sequences whose programs are stripped and whose warm builds end in success, built as one program, SEQ:
 \ each sequence's files lie in its own directory of L's, or are test/fixtures/file-objects/'s, so one program
 \ requires them all. SEQ builds it cold; stage n's edits are each sequence's next, and SEQn builds it warm in
-\ the same out root, with cold references for the inserted-text and final stages. A
+\ the same out root, with a cold reference for stage 2 and the original cold
+\ output for stage 4, which reverses the edits. A
 \ sequence with fewer stages links unchanged in the later ones. FOUR guards a top level's stores into an
 \ earlier file's data, among them the kernel's read, one deep in a zero buffer and one putting back the value a
 \ file between them replaced: SEQ2 prints the four stores and writes REF2's program.
@@ -2623,6 +2672,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    WRITE-PROBES WRITE-PRIMITIVE  1 WRITE-STAGE WRITE-SEQ-MAIN
    s" SEQ" WHICH!  s" main.f" s" prog-seq" F$ false SEQ-BUILD 0= if exit then
    s" prog-seq" 1 SEQ-PRINTS s" the program prints each sequence's lines" NEST-RUN
+   s" prog-seq" s" prog-seq-first" SAVE-SEQ
+   s" prog-seq.map" s" prog-seq-first.map" SAVE-SEQ
    PT-COLD EXTENT-COLD PARTS-1 MOVED-COLD PFIELD-COLD MUTUAL-COLD LAID-COLD VREC-COLD SPELLED-COLD
    FOLDED-COLD PACKAGED-COLD SCOPED-COLD EVALUATED-COLD OPENED-COLD PUBLIC-COLD RETIRE-COLD SAME-COLD
    READS-COLD PROBE-COLD PRIMITIVE-COLD
@@ -2756,10 +2807,11 @@ TYPED-VARIABLE LINE-SEEN bool           \ a line of /proc/locks holds the waiter
    build PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T=
    s" the second build leaves the first's end file" LABEL  FOUND$ INODE first T= ;
 
-\ Guards two builds of one program started together: the second replacing the end file the first
-\ wrote and is reading ends the first, rejected as changed while it was read.
+\ Guards two builds of one program started together: the second waits while
+\ the first holds its end-file lock. BOUNDARY-CASE's size-report build already
+\ wrote the host bare-main.f end file in F, so use it as the first build.
 : END-CASE ( CMD:command -- CMD:command )
-   s" END" WHICH!  s" test/fixtures/file-objects/bare-main.f" FIXTURE-BUILD 0= if exit then
+   s" END" WHICH!
    END-FOUND? 0= if exit then
    END-DIR$ FS-LOCK:OPEN-DIR {: dir:fd :}
    [: dir SECOND-BUILD ;] [: dir FD>N OS-FILE:CLOSE ;] finally ;
