@@ -45,18 +45,20 @@ CAST: >READER ( ^u8 -- ^reader )
       some OF ENDOF
       none OF s" habu-predictor" FS:TEMP-FILE dup OPTION:SOME r READER-FILE ! ENDOF
    ;MATCH ;
-: FILTER-COUNT ( str ^CURSOR:cursor -- n bool )
-   {: raw:str c:^ :} raw STR:LEN 0= raw s" null" STR:= or if 0 false exit then
+: CODEC ( str -- n )
+   dup s" /FlateDecode" PDF:NAME= if drop 1 exit then s" /LZWDecode" PDF:NAME= if 5 else 0 then ;
+: FILTER-COUNT ( str ^CURSOR:cursor -- n n )
+   {: raw:str c:^ :} raw STR:LEN 0= raw s" null" STR:= or if 0 0 exit then
    raw c CURSOR:INIT c PDF:TOKEN drop {: first:str :}
-   first s" [" STR:= if 0 false begin {: count:n flate:bool :}
+   first s" [" STR:= if 0 0 begin {: count:n codec:n :}
       c PDF:TOKEN drop {: next:str :}
-      next s" ]" STR:= if c PDF:TOKEN drop STR:LEN 0<> if PDF:E-SYNTAX throw then count flate exit then
-      next STR:LEN 0= if PDF:E-SYNTAX throw then count 1+ next s" /FlateDecode" PDF:NAME=
-   again else c PDF:TOKEN drop STR:LEN 0<> if PDF:E-SYNTAX throw then 1 first s" /FlateDecode" PDF:NAME= then ;
+      next s" ]" STR:= if c PDF:TOKEN drop STR:LEN 0<> if PDF:E-SYNTAX throw then count codec exit then
+      next STR:LEN 0= if PDF:E-SYNTAX throw then count 1+ next CODEC
+   again else c PDF:TOKEN drop STR:LEN 0<> if PDF:E-SYNTAX throw then 1 first CODEC then ;
 : PARAM-DICT ( ^PDF:index str str ^CURSOR:cursor -- str )
    {: ix:^ parms:str filter:str c:^ :}
    parms STR:LEN 0= parms s" null" STR:= or if s" " exit then
-   filter c FILTER-COUNT {: count:n flate:bool :}
+   filter c FILTER-COUNT {: count:n codec:n :}
    ix parms c PDF:RESOLVE c PDF:VALUE {: resolved:str :}
    resolved c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= if
       count 0= if PDF:E-STREAM-FORM throw then
@@ -64,11 +66,21 @@ CAST: >READER ( ^u8 -- ^reader )
       c PDF:VALUE {: value:str :} c PDF:TOKEN drop s" ]" STR:= 0=
       c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-STREAM-FORM throw then value
    else count 1 > if PDF:E-STREAM-FORM throw then resolved then {: dict:str :}
-   dict s" null" STR:= if s" " else flate 0= if PDF:E-STREAM-FORM throw then dict then ;
+   dict s" null" STR:= if s" " else codec 0= if PDF:E-STREAM-FORM throw then dict then ;
 : PARAM ( ^PDF:index str str n ^CURSOR:cursor -- n )
    {: ix:^ dict:str key:str default:n c:^ :}
    ix dict key c PDF:MEMBER {: raw:str :}
    raw STR:LEN 0= if default else ix raw c PDF:RESOLVE c PDF:VALUE PDF:UNSIGNED then ;
+: STREAM-PARMS ( ^PDF:index str str ^CURSOR:cursor -- str )
+   {: ix:^ dict:str filter:str c:^ :}
+   dict STR:LEN 0= if s" " exit then
+   ix dict s" /EarlyChange" c PDF:MEMBER STR:LEN 0= if s" " exit then
+   filter c FILTER-COUNT {: count:n codec:n :}
+   codec 5 <> if PDF:E-STREAM-FORM throw then
+   ix dict s" /EarlyChange" 1 c PARAM {: early:n :}
+   early 1 > if PDF:E-SYNTAX throw then
+   early 1 = if s" " exit then
+   count 1 = if s" << /EarlyChange 0 >>" else s" [null << /EarlyChange 0 >>]" then ;
 public
 \ Image width and sample layout are authoritative. A declared predictor must
 \ describe the same dimensions; no reinterpretation of mismatched rows.
@@ -88,7 +100,7 @@ public
    then
    a [type] reader width>n [: DISPOSE ;] ARENA:ALLOC-DISPOSE drop >READER {: r:^ :}
    OPTION:NONE r READER-FILE !
-   raw filter s" " a PDF:STREAM-OPEN r READER-SOURCE !
+   raw filter ix dict filter c STREAM-PARMS a PDF:STREAM-OPEN r READER-SOURCE !
    predictor r READER-PREDICTOR !
    predictor 1 <> if
       columns colors * bits * 7 + 8 / {: bytes:n :}

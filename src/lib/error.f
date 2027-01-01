@@ -427,6 +427,7 @@ require src/os/env-base.f
 \ Raster surfaces (package RASTER): -10380..-10389, minted in src/lib/raster.f.
 \ JPEG scanlines (package JPEG): -10390..-10399, minted in src/lib/jpeg.f.
 \ CCITT fax (package CCITT): -10400..-10409, minted in src/lib/ccitt.f.
+\ LZW (package LZW): -10410..-10419, minted in src/lib/lzw.f.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST

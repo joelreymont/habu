@@ -1,3 +1,4 @@
+require test/lzw-fixture.f
 require src/lib/hex.f
 require src/lib/zlib.f
 \ Native PDF paint events and actual lossless rendered page bytes.
@@ -380,8 +381,32 @@ TYPED-VARIABLE CONFIG PROP:config
       true a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
    [: s" /Im Do" S\" \x00\x00\x00\x00" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /DecodeParms << /Predictor 15 >>"
       true a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
+: LZW-IMAGE ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al 300 [type] u8 VEC:NEW-N {: previous:^ :}
+   al VEC:NEW-BYTES {: current:^ :} al VEC:NEW-BYTES {: encoded:^ :}
+   5 0 ?do current 0 VEC:RESIZE-N
+      100 0 ?do i j RGB-PATTERN {: r:n g:n b:n :}
+         r >U8 current VEC:PUSH c! g >U8 current VEC:PUSH c! b >U8 current VEC:PUSH c!
+      loop
+      i >U8 encoded VEC:PUSH c!
+      current VEC:BYTES previous VEC:BYTES 3 i encoded PNG-FILTER-FIXTURE:ROW+
+      current VEC:BYTES STR:DATA previous VEC:BYTES STR:DATA 300 BYTE-COPY
+   loop
+   2 0 ?do
+      encoded VEC:BYTES i 10000 a LZW-FIXTURE:LITERALS {: raw:str :}
+      s" /Width 100 /Height 5 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /LZWDecode /DecodeParms << /Columns 100 /Colors 3 /BitsPerComponent 8 /Predictor 15 /EarlyChange " {: prefix:str :}
+      SB-RESET prefix SB-APPEND i N+ s" >>" SB-APPEND
+      s" q 200 0 0 200 0 0 cm /Im Do Q" raw SB$ false a IMAGE-DOC a RENDER {: image:^ :}
+      5 0 ?do 100 0 ?do image i 2 * 1+ j 40 * 20 + PIX i j RGB-PATTERN RGB= TTRUE loop loop
+      al VEC:NEW-BYTES {: armor:^ :} raw armor HEX:ENCODE+ s" >" armor VEC:APPEND
+      SB-RESET s" /Width 100 /Height 5 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/ASCIIHexDecode /LZWDecode] /DecodeParms [null << /Columns 100 /Colors 3 /BitsPerComponent 8 /Predictor 15 /EarlyChange " SB-APPEND
+      i N+ s" >>]" SB-APPEND
+      s" q 200 0 0 200 0 0 cm /Im Do Q" armor VEC:BYTES SB$ false a IMAGE-DOC a RENDER {: wrapped:^ :}
+      image RASTER:PIXELS 2drop drop wrapped RASTER:PIXELS 2drop drop T$=
+   loop ;
 : PREDICTOR-CASES ( ^ARENA:arena -- )
-   {: a:^ :} 2 a PREDICTED-RGB 16 10 ?do i a PREDICTED-RGB loop a PREDICTED-MASK a PREDICTOR-BAD ;
+   {: a:^ :} 2 a PREDICTED-RGB 16 10 ?do i a PREDICTED-RGB loop a PREDICTED-MASK a PREDICTOR-BAD a LZW-IMAGE ;
 : GRAY-PIX ( ^RASTER:surface n n n -- )
    {: s:^ x:n y:n value:n :} s x y PIX value dup dup RGB= TTRUE ;
 : CMYK-CASES ( ^ARENA:arena -- )

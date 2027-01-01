@@ -1,3 +1,5 @@
+require test/lzw-fixture.f
+require src/lib/lzw.f
 require test/pdf-fixture.f
 require src/lib/pdf-encoding.f
 require src/lib/glyph-names.f
@@ -1608,6 +1610,66 @@ EXPORT PDF-FONT:FONT-WRITE
       raw STR:LEN at - 128 min {: n:n :}
       n 1- >U8 out VEC:PUSH c! raw at n STR:SLICE out VEC:APPEND at n +
    repeat drop 128 >U8 out VEC:PUSH c! ;
+: LZW-DIRECT-IN ( str str n n n ^ARENA:arena -- )
+   {: raw:str expected:str early:n input-chunk:n output-chunk:n a:^ :}
+   early a LZW:OPEN {: d:^ :} a output-chunk ARENA:ALLOC SPAN:MAKE {: dst:SPAN:span<u8> :}
+   0 0 begin {: at:n made:n :}
+      d raw at raw STR:LEN at - input-chunk min STR:SLICE dst LZW:STEP {: used:n count:n done:bool :}
+      made count + expected STR:LEN <= TTRUE
+      expected made count STR:SLICE dst count SPAN:TAKE SPAN:$ T$=
+      done if at used + raw STR:LEN T= made count + expected STR:LEN T= exit then
+      used count + 0<> TTRUE at used + made count +
+   again ;
+: LZW-DIRECT ( str str n n n -- n )
+   {: raw:str expected:str early:n input:n output:n :} ARENA:NEW {: a:^ :}
+   [: raw expected early input output a LZW-DIRECT-IN a ARENA:PEAK ;] [: a ARENA:RELEASE ;] finally ;
+: LZW-PARMS ( n bool -- str )
+   {: early:n armor:bool :}
+   early 0= if armor if s" [null << /EarlyChange 0 >>]" else s" << /EarlyChange 0 >>" then
+   else s" " then ;
+: LZW-LITERALS ( n n n n n ^ARENA:arena -- )
+   {: n:n early:n reset:n input:n output:n a:^ :} a ARENA:ALLOCATOR n [type] u8 VEC:NEW-N {: expected:^ :}
+   1234567 n 0 ?do 1664525 * 1013904223 + $FFFFFFFF and dup 24 rshift >U8 expected i VEC:AT c! loop drop
+   expected VEC:BYTES early reset 3839 min a LZW-FIXTURE:LITERALS {: raw:str :}
+   raw expected VEC:BYTES early input output LZW-DIRECT drop
+   raw s" /LZWDecode" early false LZW-PARMS expected VEC:BYTES output FILTER-PULL drop ;
+: LZW-RANDOM-IN ( ^ARENA:arena -- bool )
+   {: a:^ :} 0 5000 PROP:BETWEEN 0 1 PROP:BETWEEN 1 5000 PROP:BETWEEN 1 32 PROP:BETWEEN 1 97 PROP:BETWEEN a LZW-LITERALS true ;
+: LZW-RANDOM? ( -- bool ) ARENA:NEW {: a:^ :} [: a LZW-RANDOM-IN ;] [: a ARENA:RELEASE ;] finally ;
+: LZW-BAD ( str n -- )
+   {: raw:str early:n :} [: raw s" /LZWDecode" early false LZW-PARMS [: drop ;] PDF:DECODE-STREAM drop ;] PDF:E-SYNTAX TTHROWSQ ;
+: LZW-CHAIN-IN ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al 9000 [type] u8 VEC:NEW-N {: expected:^ :}
+   1234567 9000 0 ?do 1664525 * 1013904223 + $FFFFFFFF and dup 24 rshift >U8 expected i VEC:AT c! loop drop
+   al VEC:NEW-BYTES {: armor:^ :}
+   2 0 ?do
+      expected VEC:BYTES i 3839 a LZW-FIXTURE:LITERALS {: raw:str :}
+      raw expected VEC:BYTES i 7 31 LZW-DIRECT {: peak:n :}
+      raw armor HEX:ENCODE+ s" >" armor VEC:APPEND
+      armor VEC:BYTES s" [/ASCIIHexDecode /LZWDecode]" i true LZW-PARMS expected VEC:BYTES 257 FILTER-PULL drop
+      armor 0 VEC:RESIZE-N raw armor B85-ENCODE
+      armor VEC:BYTES s" [/ASCII85Decode /LZWDecode]" i true LZW-PARMS expected VEC:BYTES 257 FILTER-PULL drop
+      armor 0 VEC:RESIZE-N raw armor RLE-ENCODE
+      armor VEC:BYTES s" [/RunLengthDecode /LZWDecode]" i true LZW-PARMS expected VEC:BYTES 257 FILTER-PULL drop
+      armor 0 VEC:RESIZE-N
+      al 76245 [type] u8 VEC:NEW-N {: repeated:^ :} 65 >U8 repeated VEC:SPAN SPAN:FILL
+      390 i a LZW-FIXTURE:REPEATED repeated VEC:BYTES i 7 31 LZW-DIRECT peak T=
+      390 i a LZW-FIXTURE:REPEATED s" /LZWDecode" i false LZW-PARMS repeated VEC:BYTES 257 FILTER-PULL drop
+      s" LZW decoder working arena bytes: " type peak . cr
+      expected VEC:BYTES 0 3840 STR:SLICE i 5000 a LZW-FIXTURE:LITERALS i LZW-BAD
+   loop ;
+: LZW-CASES ( -- )
+   ARENA:NEW {: a:^ :} [: a LZW-CHAIN-IN ;] [: a ARENA:RELEASE ;] finally
+   CONFIG [: LZW-RANDOM? ;] PROP:CHECK TTRUE
+   S\" \x80\x10\x48\x50\x28\x24\x04" s" /LZWDecode" s" ABABABA" FILTER-ONE
+   S\" \x80\x10\x40" s" /LZWDecode" BAD-FILTER
+   S\" \x20\xc0\x40" s" /LZWDecode" s" A" FILTER-ONE
+   S\" \x80\x40\x80\x00" s" /LZWDecode" BAD-FILTER
+   S\" \x80\x40\x40" s" /LZWDecode" s" " FILTER-ONE
+   S\" \x80\x40\x41" s" /LZWDecode" BAD-FILTER
+   S\" \x80\x10\x65\x90\x10" s" /LZWDecode" BAD-FILTER
+   S\" \x80\x0b\x60\x50\x22\x0c\x0c\x85\x01" s" /LZWDecode" s" -----A---B" FILTER-ONE ;
 : FILTER-CHAIN-IN ( n ^ARENA:arena -- n )
    {: n:n a:^ :} a ARENA:ALLOCATOR {: al:^ :}
    al n [type] u8 VEC:NEW-N {: expected:^ :} al VEC:NEW-BYTES {: compressed:^ :} al VEC:NEW-BYTES {: encoded:^ :}
@@ -1627,6 +1689,7 @@ EXPORT PDF-FONT:FONT-WRITE
    s" /A#42" s" /A#42" PDF:NAME= 0= TTRUE
    s" /A#42" s" /AB" PDF:NAME= TTRUE ;
 : FILTERS ( -- )
+   LZW-CASES
    FILTER-DIRECT 32769 FILTER-CHAIN 262145 FILTER-CHAIN 2dup T=
    s" armored Flate working arena bytes: " type . . cr ;
 : RUN ( -- )
