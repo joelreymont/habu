@@ -120,6 +120,7 @@ private
    endcase {: base:n :}
    g IMAGE-EXTRA @ {: extra:n :}
    extra 0<> if
+      g extra COUNT 1 <> if E-FORM throw then
       g extra SINGLE 2 <> if E-FORM throw then
       g IMAGE-PHOTO @ 3 = if E-FORM throw then true g IMAGE-ALPHA !
    then
