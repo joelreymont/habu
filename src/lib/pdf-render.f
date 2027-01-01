@@ -43,11 +43,7 @@ CAST: >PAGE ( ^u8 -- ^page )
    {: s:^ m:PDF-GRAPHICS:matrix :} s m PDF--GRAPHICS-MATRIX:UNMAKE RASTER:MATRIX ;
 : COLOUR ( ^RASTER:surface ^PDF-GRAPHICS:colour r -- )
    {: s:^ c:^ alpha:r :}
-   c PDF--GRAPHICS-COLOUR:COMPONENTS @ case
-      1 of c PDF--GRAPHICS-COLOUR:A @ {: gray:r :} s gray gray gray alpha RASTER:COLOUR endof
-      3 of s c PDF--GRAPHICS-COLOUR:A @ c PDF--GRAPHICS-COLOUR:B @ c PDF--GRAPHICS-COLOUR:C @ alpha RASTER:COLOUR endof
-      PDF:E-STREAM-FORM throw
-   endcase ;
+   s c PDF-GRAPHICS:DEVICE-RGB alpha RASTER:COLOUR ;
 : PEN ( ^page ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix -- )
    {: p:^ style:^ ctm:PDF-GRAPHICS:matrix :} p PAGE-RASTER @ {: s:^ :}
    style PDF--GRAPHICS-STYLE:WIDTH @ {: width:r :}
@@ -297,7 +293,6 @@ public
    [: 2drop 2drop 2drop ;] SHOW-EACH ;
 : CHECK ( str -- )
    {: op:str :}
-   op s" K" STR:= op s" k" STR:= or if PDF:E-STREAM-FORM throw then
    op PDF-GRAPHICS:ARITY 0 >= if exit then
    op s" q" STR:= op s" Q" STR:= or op s" cm" STR:= or op s" BT" STR:= or op s" ET" STR:= or
    op s" gs" STR:= or op s" Tf" STR:= or op s" Tc" STR:= or op s" Tw" STR:= or op s" Tz" STR:= or

@@ -291,7 +291,8 @@ private
    scope s" /ColorSpace" s GET s RESOLVED {: colors:str :}
    colors STR:LEN 0= colors s" null" STR:= or if exit then
    colors s" /DefaultGray" s" /DeviceGray" s DEFAULT-COLOR
-   colors s" /DefaultRGB" s" /DeviceRGB" s DEFAULT-COLOR ;
+   colors s" /DefaultRGB" s" /DeviceRGB" s DEFAULT-COLOR
+   colors s" /DefaultCMYK" s" /DeviceCMYK" s DEFAULT-COLOR ;
 : CHECK-PAGE ( ^PDF:page ^page-state -- )
    {: p:^ s:^ :}
    s PAGE-STATE-INDEX @ {: ix:^ :} s PAGE-STATE-CURSOR @ {: c:^ :}

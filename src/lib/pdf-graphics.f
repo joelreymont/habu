@@ -83,6 +83,27 @@ STRUCTURE colour DERIVE addr
    FIELD c r
    FIELD d r
 ;STRUCTURE
+\ ISO 32000-1 10.3.5: uncalibrated device conversion, not an ICC
+\ profile or simulation of a particular printer's gamut.
+private
+: COMPLEMENT ( r r -- r ) f+ 1.0 FMATH:FMIN 1.0 swap f- ;
+public
+: DEVICE-RGB ( ^colour -- r r r )
+   {: c:^ :} c PDF--GRAPHICS-COLOUR:COMPONENTS @ case
+      1 of c PDF--GRAPHICS-COLOUR:A @ dup dup endof
+      3 of c PDF--GRAPHICS-COLOUR:A @ c PDF--GRAPHICS-COLOUR:B @ c PDF--GRAPHICS-COLOUR:C @ endof
+      4 of c PDF--GRAPHICS-COLOUR:D @ {: black:r :}
+         c PDF--GRAPHICS-COLOUR:A @ black COMPLEMENT
+         c PDF--GRAPHICS-COLOUR:B @ black COMPLEMENT
+         c PDF--GRAPHICS-COLOUR:C @ black COMPLEMENT endof
+      PDF:E-STREAM-FORM throw
+   endcase ;
+\ Validated packed image samples retain their full source precision until conversion.
+: CMYK8 ( n n n n n -- n n n )
+   {: cyan:n magenta:n yellow:n black:n maximum:n :}
+   maximum cyan black + maximum min - 255 * maximum 2 / + maximum /
+   maximum magenta black + maximum min - 255 * maximum 2 / + maximum /
+   maximum yellow black + maximum min - 255 * maximum 2 / + maximum / ;
 STRUCTURE style DERIVE addr
    FIELD width r
    FIELD cap n

@@ -18,6 +18,7 @@ require src/lib/allocator.f
 require src/lib/vector.f
 require src/lib/property.f
 require src/lib/fmt.f
+require src/lib/fmath.f
 require src/lib/fs.f
 require src/lib/string.f
 require src/lib/webp.f
@@ -281,7 +282,8 @@ TYPED-VARIABLE CONFIG PROP:config
    s" q 200 0 0 200 0 0 cm /Im Do Q" raw
    s" /Width 200 /Height 200 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/DCTDecode] /DecodeParms [<< /ColorTransform 0 >>]" false a IMAGE-DOC a RENDER {: rgb:^ :}
    rgb 20 30 PIX 80 128 128 RGB= TTRUE
-   [: s" /Im Do" raw s" /Width 201 /Height 200 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
+   [: s" /Im Do" raw s" /Width 201 /Height 200 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" /Im Do" raw s" /Width 200 /Height 200 /ColorSpace /DeviceCMYK /BitsPerComponent 8 /Filter /DCTDecode" false a IMAGE-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
 : SOFT-IMAGE ( str str str bool ^ARENA:arena -- ^RASTER:surface )
    {: mask:str dict:str body:str flate:bool a:^ :}
    body S\" \xff\x00\x00\x00\xff\x00\x00\x00\xff\xff\xff\xff"
@@ -348,6 +350,28 @@ TYPED-VARIABLE CONFIG PROP:config
    {: a:^ :} 2 a PREDICTED-RGB 16 10 ?do i a PREDICTED-RGB loop a PREDICTED-MASK a PREDICTOR-BAD ;
 : GRAY-PIX ( ^RASTER:surface n n n -- )
    {: s:^ x:n y:n value:n :} s x y PIX value dup dup RGB= TTRUE ;
+: CMYK-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" 0 1 1 0 k 0 0 50 200 re f 1 0 1 0 k 50 0 50 200 re f 1 1 0 0 k 100 0 50 200 re f 0.2 0.3 0.4 0.1 k 150 0 50 200 re f"
+   a DOC a RENDER {: s:^ :}
+   s 25 100 PIX 255 0 0 RGB= TTRUE s 75 100 PIX 0 255 0 RGB= TTRUE
+   s 125 100 PIX 0 0 255 RGB= TTRUE s 175 100 PIX 179 153 128 RGB-NEAR TTRUE
+   s" 1 0 1 0 K 8 w 10 50 m 190 50 l S" a DOC a RENDER 80 150 PIX 0 255 0 RGB= TTRUE
+   s" 1 1 0 0 k q 200 0 0 200 0 0 cm /Im Do Q" S\" \x00"
+   s" /Width 1 /Height 1 /ImageMask true /BitsPerComponent 1" false a IMAGE-DOC a RENDER 100 100 PIX 0 0 255 RGB= TTRUE
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \x1b"
+   s" /Width 4 /Height 1 /ColorSpace [/Indexed /DeviceCMYK 3 <00ffff00ff00ff00ffff0000000000ff>] /BitsPerComponent 2"
+   false a IMAGE-DOC a RENDER {: palette:^ :}
+   palette 25 100 PIX 255 0 0 RGB= TTRUE palette 75 100 PIX 0 255 0 RGB= TTRUE
+   palette 125 100 PIX 0 0 255 RGB= TTRUE palette 175 100 PIX 0 0 0 RGB= TTRUE
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \x00\x80\x00\x00\x00\x00\x00\x80"
+   s" /Width 1 /Height 1 /ColorSpace /DeviceCMYK /BitsPerComponent 16"
+   true a IMAGE-DOC a RENDER 100 100 PIX 254 255 255 RGB= TTRUE
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \x00\x00\xff\xff\x00\xff\xff\x00\x00"
+   s" /Width 2 /Height 1 /ColorSpace /DeviceCMYK /BitsPerComponent 8 /DecodeParms << /Predictor 15 /Columns 2 /Colors 4 >>"
+   true a IMAGE-DOC a RENDER {: predicted:^ :} predicted 50 100 PIX 255 0 0 RGB= TTRUE predicted 150 100 PIX 0 0 255 RGB= TTRUE
+   [: s" /Im Do" S\" \x00\x00\x00\x00" s" /Width 1 /Height 1 /ColorSpace /DeviceCMYK /BitsPerComponent 8 /Decode [1 0 1 0 1 0 1 0]"
+      false a IMAGE-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
 : PACKED-CASES ( ^ARENA:arena -- )
    {: a:^ :}
    s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \xa7\x5f" s" /Width 3 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 1" false a IMAGE-DOC a RENDER {: gray1:^ :}
@@ -438,7 +462,7 @@ TYPED-VARIABLE CONFIG PROP:config
    s" /XObject << /A#2342 8 0 R /A#42 9 0 R >>" a PDF-FIXTURE:IMAGE-RESOURCE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: page:^ :}
    page 45 155 PIX 255 0 0 RGB= TTRUE page 145 155 PIX 0 0 255 RGB= TTRUE ;
 : IMAGE-CASES ( ^ARENA:arena -- )
-   {: a:^ :} a RGB-IMAGE a ESCAPED-IMAGES a PACKED-CASES a INDEXED-CASES a ARMORED-IMAGE a FAX-CASES a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
+   {: a:^ :} a RGB-IMAGE a ESCAPED-IMAGES a PACKED-CASES a CMYK-CASES a INDEXED-CASES a ARMORED-IMAGE a FAX-CASES a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
    17 19 true 3 a PDF-FIXTURE:IMAGE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: repeated:^ :}
    repeated 11 181 PIX 0 0 0 RGB= TTRUE repeated 24 167 PIX 0 0 0 RGB= TTRUE
    [: s" /Im Do" s" " s" /Width 8 /Height 8 /ImageMask true" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
@@ -454,10 +478,19 @@ EXPORT PDF-IMAGE:TILES-IN
    {: x:n y:n channel:n bits:n :}
    x y channel bits EXPECTED-SAMPLE {: expected:n :}
    bits 16 = if expected 257 * else expected 1 bits lshift 1- * 255 / then ;
+: CMYK-RAW ( n n n n -- n )
+   {: x:n y:n ch:n bits:n :}
+   bits 16 = if x 997 * y 313 * + ch 127 * + 17 + 65535 and
+   else x y ch bits ENCODE-SAMPLE then ;
+: CMYK-EXPECT ( n n n n -- n )
+   {: x:n y:n ch:n bits:n :}
+   1 bits lshift 1- {: maximum:n :}
+   x y ch bits CMYK-RAW x y 3 bits CMYK-RAW + s>f maximum s>f f/
+   1.0 FMATH:FMIN 1.0 swap f- 255.0 f* FMATH:FROUND ;
 : PACKED-ROW ( n n n n ^VEC:vector<u8> -- )
    {: w:n y:n c:n bits:n bytes:^ :}
    0 0 w 0 ?do c 0 ?do
-      {: acc:n used:n :} j y i bits ENCODE-SAMPLE {: sample:n :}
+      {: acc:n used:n :} j y i bits c 4 = if CMYK-RAW else ENCODE-SAMPLE then {: sample:n :}
       bits 16 = if sample 8 rshift >U8 bytes VEC:PUSH c! sample 255 and >U8 bytes VEC:PUSH c! acc used
       else acc bits lshift sample or used bits + {: value:n count:n :}
          count 8 = if value >U8 bytes VEC:PUSH c! 0 0 else value count then
@@ -472,11 +505,15 @@ EXPORT PDF-IMAGE:TILES-IN
       c 1 = if
          x i + y j + 0 bits EXPECTED-SAMPLE {: expected:n :}
          p c@ expected T= p 1+ c@ expected T= p 2 + c@ expected T=
+      else c 4 = if
+         p c@ x i + y j + 2 bits CMYK-EXPECT T=
+         p 1+ c@ x i + y j + 1 bits CMYK-EXPECT T=
+         p 2 + c@ x i + y j + 0 bits CMYK-EXPECT T=
       else
          p c@ x i + y j + 2 bits EXPECTED-SAMPLE T=
          p 1+ c@ x i + y j + 1 bits EXPECTED-SAMPLE T=
          p 2 + c@ x i + y j + 0 bits EXPECTED-SAMPLE T=
-      then p 3 + c@ 255 T=
+      then then p 3 + c@ 255 T=
    loop loop w h * count +! ;
 : SAMPLE-PICTURE ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^PDF:index n n ^n ^ARENA:arena -- )
    {: image:PDF-TEXT:image matrix:PDF-GRAPHICS:matrix style:^ ix:^ c:n bits:n count:^ owner:^ :}
@@ -486,7 +523,7 @@ EXPORT PDF-IMAGE:TILES-IN
    a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: bytes:^ :}
    3 0 ?do width i c bits bytes PACKED-ROW loop
    SB-RESET s" /Width " SB-APPEND width N+ s"  /Height 3 /ColorSpace " SB-APPEND
-   c 1 = if s" /DeviceGray" else s" /DeviceRGB" then SB-APPEND
+   c 1 = if s" /DeviceGray" else c 4 = if s" /DeviceCMYK" else s" /DeviceRGB" then then SB-APPEND
    s"  /BitsPerComponent " SB-APPEND bits N+
    s" /Im Do" bytes VEC:BYTES SB$ true a IMAGE-DOC {: ix:^ :}
    al [type] n ALLOC:NEW {: count:^ :}
@@ -497,8 +534,8 @@ EXPORT PDF-IMAGE:TILES-IN
    {: w:n c:n bits:n :} ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
    [: w c bits a owner SAMPLE-CASE-IN ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
 : SAMPLE-PROPERTIES ( -- )
-   2 0 ?do
-      i 0= if 1 else 3 then {: c:n :}
+   3 0 ?do
+      i 0= if 1 else i 1 = if 3 else 4 then then {: c:n :}
       5 0 ?do 1 i lshift {: bits:n :}
          16385 c bits SAMPLE-CASE 32769 c bits SAMPLE-CASE 2dup T=
          s" packed tiled decoder peak bytes: " type . . cr
@@ -691,7 +728,9 @@ EXPORT FONT:FONT>N
    s" /Span << /MCID 0 /Lang (en) >> BDC /P BMC 0 0 20 20 re f EMC EMC" a DOC a RENDER 1 199 PIX 0 0 0 RGB= TTRUE
    [: s" 0 0 20 20 re f" s" " s" " s" /ColorSpace << /DefaultGray [/CalGray << /WhitePoint [1 1 1] >>] >>" s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" /Fm Do" s" " s" " s" " s" /Resources << /ColorSpace << /DefaultRGB [/CalRGB << /WhitePoint [1 1 1] >>] >> >>" s" 0 0 20 20 re f" a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
-   s" 0 0 20 20 re f" s" " s" " s" /ColorSpace << /DefaultGray /DeviceGray /DefaultRGB /DeviceRGB >>" s" " s" " a EXTRA 1 199 PIX 0 0 0 RGB= TTRUE ;
+   s" 0 0 20 20 re f" s" " s" " s" /ColorSpace << /DefaultGray /DeviceGray /DefaultRGB /DeviceRGB >>" s" " s" " a EXTRA 1 199 PIX 0 0 0 RGB= TTRUE
+   [: s" 0 1 1 0 k 0 0 20 20 re f" s" " s" " s" /ColorSpace << /DefaultCMYK [/ICCBased 10 0 R] >>" s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   s" 0 1 1 0 k 0 0 20 20 re f" s" " s" " s" /ColorSpace << /DefaultCMYK /DeviceCMYK >>" s" " s" " a EXTRA 1 199 PIX 255 0 0 RGB= TTRUE ;
 : CROP-IN ( ^PDF:index ^PDF:page ^ARENA:arena n n n n ^PDF-FONT:fonts -- )
    {: ix:^ p:^ a:^ x:n y:n w:n h:n fonts:^ :}
    ix p fonts ix p fonts 2.0 3.0 0 0 400 600 a PDF-RENDER:OPEN-REGION PDF-RENDER:RENDER {: full:^ :}
