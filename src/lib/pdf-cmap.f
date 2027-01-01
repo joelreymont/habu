@@ -20,6 +20,8 @@ STRUCTURE range OPAQUE DERIVE addr
    FIELD width n
    FIELD low n
    FIELD high n
+   \ Insertion ordinal while reading; original low after normalization.
+   FIELD origin n
    FIELD mapped str
    FIELD cid n
 ;STRUCTURE
@@ -36,6 +38,7 @@ STRUCTURE cmap OPAQUE DERIVE addr
 private
 STRUCTURE reader DERIVE addr
    FIELD map ^cmap
+   FIELD work ^ARENA:arena
    FIELD kind n
    FIELD count n
    FIELD last n
@@ -77,6 +80,7 @@ STRUCTURE reader DERIVE addr
    r READER-MAP @ {: m:^ :} m CMAP-OWNER @ {: a:^ :}
    a ARENA:ALLOCATOR [type] range ALLOC:NEW {: row:^ :}
    r READER-WIDTH @ row RANGE-WIDTH ! lo row RANGE-LOW ! hi row RANGE-HIGH !
+   rows VEC:COUNT row RANGE-ORIGIN !
    row rows VEC:PUSH ! row ;
 : ADD ( ^reader n n str bool -- )
    {: r:^ lo:n hi:n dest:str space:bool :}
@@ -234,13 +238,88 @@ STRUCTURE reader DERIVE addr
    ;MATCH final if false r READER-FRAGMENT ! then ;
 : LESS? ( ^range ^range -- bool )
    {: a:^ b:^ :} a RANGE-WIDTH @ b RANGE-WIDTH @ = if a RANGE-LOW @ b RANGE-LOW @ < else a RANGE-WIDTH @ b RANGE-WIDTH @ < then ;
-: ORDER ( ^VEC:vector<^range> -- )
-   {: v:^ :} v VEC:COUNT {: n:n :}
-   n 2 < if exit then v 0 VEC:AT n [: LESS? ;] SORT:SORT!
+: OVERLAPPING? ( ^VEC:vector<^range> -- bool )
+   {: v:^ :} v VEC:COUNT {: n:n :} n 2 < if false exit then
    n 1 ?do
       v i 1- VEC:AT @ {: a:^ :} v i VEC:AT @ {: b:^ :}
-      a RANGE-WIDTH @ b RANGE-WIDTH @ = a RANGE-HIGH @ b RANGE-LOW @ >= and if PDF:E-SYNTAX throw then
+      a RANGE-WIDTH @ b RANGE-WIDTH @ = a RANGE-HIGH @ b RANGE-LOW @ >= and if true unloop exit then
+   loop false ;
+: EARLIER? ( ^range ^range -- bool )
+   {: a:^ b:^ :} a RANGE-ORIGIN @ b RANGE-ORIGIN @ < ;
+: ACTIVE+ ( ^range ^VEC:vector<^range> -- )
+   {: row:^ heap:^ :}
+   row heap VEC:PUSH ! heap VEC:COUNT 1-
+   begin dup 0 > while {: at:n :}
+      at 1- 2 / {: parent:n :} heap parent VEC:AT @ {: prior:^ :}
+      prior row EARLIER? if prior heap at VEC:AT ! parent else row heap at VEC:AT ! exit then
+   repeat {: at:n :} row heap at VEC:AT ! ;
+: EXPIRE ( n ^VEC:vector<^range> -- )
+   {: pos:n heap:^ :}
+   begin heap VEC:COUNT 0 > while
+      heap 0 VEC:AT @ RANGE-HIGH @ pos >= if exit then
+      heap 0 VEC:AT heap VEC:COUNT [: EARLIER? ;] SORT:HEAP-POP! drop
+      heap heap VEC:COUNT 1- VEC:RESIZE-N
+   repeat ;
+STRUCTURE span-piece DERIVE addr
+   FIELD row ^range
+   FIELD lo n
+   FIELD hi n
+;STRUCTURE
+: PIECE+ ( ^range n n ^VEC:vector<span-piece> -- )
+   {: row:^ lo:n hi:n out:^ :}
+   out VEC:COUNT 0<> if out out VEC:COUNT 1- VEC:AT {: prior:^ :}
+      prior SPAN-PIECE-ROW @ row = prior SPAN-PIECE-HI @ 1+ lo = and if hi prior SPAN-PIECE-HI ! exit then
+   then row lo hi SPAN-PIECE-MAKE out VEC:PUSH ! ;
+: ADD-ACTIVE ( ^VEC:vector<^range> n n n ^VEC:vector<^range> -- n )
+   {: v:^ first:n limit:n pos:n heap:^ :}
+   first begin dup limit < while {: at:n :} v at VEC:AT @ {: row:^ :}
+      row RANGE-LOW @ pos > if at exit then row heap ACTIVE+ at 1+
+   repeat ;
+: PIECES ( ^VEC:vector<^range> n n ^VEC:vector<^range> ^VEC:vector<span-piece> -- )
+   {: v:^ first:n limit:n heap:^ out:^ :}
+   first v first VEC:AT @ RANGE-LOW @
+   begin {: at:n pos:n :}
+      pos heap EXPIRE v at limit pos heap ADD-ACTIVE {: next:n :}
+      heap VEC:COUNT 0= if next limit = if exit then next v next VEC:AT @ RANGE-LOW @
+      else heap 0 VEC:AT @ {: row:^ :}
+         row RANGE-HIGH @ 1+ next limit < if v next VEC:AT @ RANGE-LOW @ min then {: end:n :}
+         row pos end 1- out PIECE+ next end
+      then
+   again ;
+: GROUP-END ( ^VEC:vector<^range> n -- n )
+   {: v:^ first:n :} v first VEC:AT @ RANGE-WIDTH @ {: width:n :}
+   first 1+ begin dup v VEC:COUNT < while
+      dup v swap VEC:AT @ RANGE-WIDTH @ width <> if exit then 1+
+   repeat ;
+: COPY-RANGE ( ^range ^ARENA:arena -- ^range )
+   {: row:^ a:^ :} a ARENA:ALLOCATOR [type] range ALLOC:NEW {: copy:^ :}
+   row RANGE-WIDTH @ copy RANGE-WIDTH ! row RANGE-ORIGIN @ copy RANGE-ORIGIN !
+   row RANGE-MAPPED @ copy RANGE-MAPPED ! row RANGE-CID @ copy RANGE-CID ! copy ;
+\ Adobe TN 5014: later code mappings supersede earlier maps. Sweep only
+\ actual overlaps; a max heap chooses the latest range on each interval.
+\ Keep sparse pieces and the original offset, never expand individual codes.
+: NORMALIZE ( ^VEC:vector<^range> ^ARENA:arena ^ARENA:arena -- )
+   {: v:^ owner:^ work:^ :}
+   work ARENA:ALLOCATOR 0 [type] ^range VEC:NEW {: heap:^ :}
+   work ARENA:ALLOCATOR 0 [type] span-piece VEC:NEW {: pieces:^ :}
+   0 begin dup v VEC:COUNT < while {: first:n :}
+      v first GROUP-END {: limit:n :} v first limit heap pieces PIECES limit
+   repeat drop
+   \ The priority is no longer needed. Reuse each original row for its
+   \ first surviving piece; allocate a second row only for an actual split.
+   v VEC:COUNT 0 ?do v i VEC:AT @ dup RANGE-LOW @ 1+ negate swap RANGE-ORIGIN ! loop
+   v 0 VEC:RESIZE-N
+   pieces VEC:COUNT 0 ?do pieces i VEC:AT {: part:^ :}
+      part SPAN-PIECE-ROW @ {: row:^ :}
+      row RANGE-ORIGIN @ dup 0< if negate 1- row RANGE-ORIGIN ! row else drop row owner COPY-RANGE then {: target:^ :}
+      part SPAN-PIECE-LO @ target RANGE-LOW ! part SPAN-PIECE-HI @ target RANGE-HIGH !
+      target v VEC:PUSH !
    loop ;
+: ORDER ( ^VEC:vector<^range> ^ARENA:arena ^ARENA:arena -- )
+   {: v:^ owner:^ work:^ :} v VEC:COUNT {: n:n :}
+   n 1 > if v 0 VEC:AT n [: LESS? ;] SORT:SORT! then
+   v OVERLAPPING? if v owner work NORMALIZE
+   else n 0 ?do v i VEC:AT @ dup RANGE-LOW @ swap RANGE-ORIGIN ! loop then ;
 : OCTET ( n n -- n ) 8 * rshift 255 and ;
 : SPACE-VALID? ( ^range -- bool )
    {: row:^ :} row RANGE-WIDTH @ 0 ?do
@@ -265,11 +344,11 @@ STRUCTURE reader DERIVE addr
    {: r:^ :} r READER-KIND @ 0<> r READER-WMODE @ or if PDF:E-SYNTAX throw then
    r READER-MAP @ {: m:^ :}
    m CMAP-SPACES @ VEC:COUNT 0= m CMAP-BASE @ NULL-PTR = and if PDF:E-SYNTAX throw then
-   m CMAP-SPACES @ ORDER-SPACES m CMAP-RANGES @ ORDER
-   m CMAP-CID @ if m CMAP-NOTDEF @ ORDER then m ;
+   m CMAP-SPACES @ ORDER-SPACES m CMAP-RANGES @ m CMAP-OWNER @ r READER-WORK @ ORDER
+   m CMAP-CID @ if m CMAP-NOTDEF @ m CMAP-OWNER @ r READER-WORK @ ORDER then m ;
 : READER ( ^cmap ^ARENA:arena -- ^reader )
    {: m:^ a:^ :} a ARENA:ALLOCATOR [type] reader ALLOC:NEW {: r:^ :}
-   m r READER-MAP ! 0 r READER-KIND ! -1 r READER-LAST ! 0 r READER-PHASE ! 0 r READER-COUNT ! false r READER-WMODE !
+   m r READER-MAP ! a r READER-WORK ! 0 r READER-KIND ! -1 r READER-LAST ! 0 r READER-PHASE ! 0 r READER-COUNT ! false r READER-WMODE !
    a PDF-CONTENT:DECODER r READER-DECODER ! a ARENA:ALLOCATOR VEC:NEW-BYTES r READER-TOKEN !
    a ARENA:ALLOCATOR VEC:NEW-BYTES r READER-SOURCE ! false r READER-FRAGMENT !
    m CMAP-CID @ 0= if a SPOOL:OPEN r READER-DESTINATION ! then r ;
@@ -283,7 +362,7 @@ STRUCTURE reader DERIVE addr
 : IDENTITY ( ^ARENA:arena ^ARENA:arena -- ^cmap )
    {: owner:^ tmp:^ :} owner true NEW {: m:^ :}
    s" /Identity-H" m SET-NAME m tmp READER {: r:^ :}
-   2 r READER-WIDTH ! r 0 65535 s" " true ADD r 0 65535 0 false ADD-CID m ;
+   2 r READER-WIDTH ! r 0 65535 s" " true ADD r 0 65535 0 false ADD-CID r FINISH ;
 : SAME-REF? ( PDF:reference PDF:reference -- bool )
    PDF-REFERENCE:UNMAKE {: b:n bg:n :} PDF-REFERENCE:UNMAKE {: a:n ag:n :} a b = ag bg = and ;
 : VALUE-OF ( ^PDF:index str ^CURSOR:cursor -- str )
@@ -412,7 +491,7 @@ private
    {: m:^ width:n code:n out:^ :}
    m width code false FIND-IN {: row:^ :}
    row NULL-PTR = if PDF:E-REFERENCE throw then
-   row RANGE-MAPPED @ code row RANGE-LOW @ - out UTF16-ADDED ;
+   row RANGE-MAPPED @ code row RANGE-ORIGIN @ - out UTF16-ADDED ;
 public
 \ A font Encoding CMap has already determined the code width and value.
 : APPEND-CODE ( ^cmap n n ^VEC:vector<u8> -- )
@@ -436,7 +515,7 @@ public
    m raw pos partial SOURCE-CODE {: width:n code:n :}
    width 0= if 0 0 -1 exit then
    m width code false FIND-IN dup NULL-PTR <> if
-      dup RANGE-CID @ swap RANGE-LOW @ - code + code pos width + exit then drop
+      dup RANGE-CID @ swap RANGE-ORIGIN @ - code + code pos width + exit then drop
    m width code NOTDEF code pos width + ;
 : NEXT-CID ( ^cmap str n -- n n )
    false NEXT-CID-PART swap drop ;

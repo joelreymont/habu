@@ -1039,7 +1039,6 @@ EXPORT PDF-TEXT:PAGE-STATE-GRAPHICS
 : CMAP-ERRORS ( ^ARENA:arena -- bool )
    {: a:^ :}
    s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfrange <10><12> [<0041>] endbfrange" PDF:E-SYNTAX a CMAP-ERROR
-   s" 1 begincodespacerange <00><FF> endcodespacerange 2 beginbfchar <01><0041> <01><0042> endbfchar" PDF:E-SYNTAX a CMAP-ERROR and
    s" /Other usecmap" PDF:E-STREAM-FORM a CMAP-ERROR and ;
 : CMAP-ERRORS? ( -- bool ) ARENA:NEW {: a:^ :} [: a CMAP-ERRORS ;] [: a ARENA:RELEASE ;] finally ;
 : ANSI-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> -- r )

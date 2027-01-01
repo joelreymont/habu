@@ -18,6 +18,10 @@ require src/lib/font.f
 require src/lib/fs.f
 require src/lib/fmath.f
 require src/lib/test/assert.f
+package PDF-CMAP
+public
+: TEST-PARTS ( ^cmap -- n ) CMAP-RANGES @ VEC:COUNT ;
+;package
 package CID-CMAP-TEST
 private
 TYPED-VARIABLE CONFIG PROP:config
@@ -49,7 +53,21 @@ TYPED-VARIABLE CONFIG PROP:config
       m bytes VEC:BYTES 0 PDF-CMAP:NEXT-CID {: got:n next:n :}
       got cid off + <> next width <> or if false unloop exit then
    loop true ;
-: GENERATED? ( -- bool ) ARENA:NEW {: a:^ :} [: a RANGE-CASE ;] [: a ARENA:RELEASE ;] finally ;
+: OVERLAP-CASE ( ^ARENA:arena -- bool )
+   {: a:^ :} a ARENA:ALLOCATOR 128 [type] n VEC:NEW-N {: expected:^ :}
+   1 20 PROP:BETWEEN {: count:n :}
+   SB-RESET s" 1 begincodespacerange <00><7F> endcodespacerange " SB-APPEND count FMT:SB-INT s"  begincidrange " SB-APPEND
+   count 0 ?do
+      0 127 PROP:BETWEEN {: lo:n :} lo 127 PROP:BETWEEN {: hi:n :} 1 65000 PROP:BETWEEN {: cid:n :}
+      s" <" SB-APPEND lo 1 HEX+ s" ><" SB-APPEND hi 1 HEX+ s" > " SB-APPEND cid FMT:SB-INT s"  " SB-APPEND
+      hi 1+ lo ?do cid i lo - + expected i VEC:AT ! loop
+   loop s" endcidrange" SB-APPEND
+   SB$ a PDF-CMAP:PARSE-CID {: m:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
+   128 0 ?do bytes 0 VEC:RESIZE-N i 1 bytes CODE+
+      m bytes VEC:BYTES 0 PDF-CMAP:NEXT-CID 1 <> swap expected i VEC:AT @ <> or if false unloop exit then
+   loop true ;
+: GENERATED? ( -- bool ) ARENA:NEW {: a:^ :} [: a RANGE-CASE a OVERLAP-CASE and ;] [: a ARENA:RELEASE ;] finally ;
 : REFUSES? ( str n ^ARENA:arena -- bool )
    {: s:str code:n a:^ :} s a [: PDF-CMAP:PARSE-CID drop ;] catch code = ;
 : CASES ( ^ARENA:arena -- )
@@ -57,7 +75,6 @@ TYPED-VARIABLE CONFIG PROP:config
    s" /WMode 1 def 1 begincodespacerange <00><7F> endcodespacerange" PDF:E-STREAM-FORM a REFUSES? TTRUE
    s" 1 begincodespacerange <00><7F> endcodespacerange /Base usecmap" PDF:E-STREAM-FORM a REFUSES? TTRUE
    s" 1 begincodespacerange <00><7F> endcodespacerange 1 begincidrange <01><02> 65535 endcidrange" PDF:E-SYNTAX a REFUSES? TTRUE
-   s" 1 begincodespacerange <00><7F> endcodespacerange 2 begincidrange <01><03> 1 <02><05> 5 endcidrange" PDF:E-SYNTAX a REFUSES? TTRUE
    s" 2 begincodespacerange <00><7F> <8100><81FF> endcodespacerange 1 begincidchar <01> 3 endcidchar 1 beginnotdefrange <00><7F> 9 endnotdefrange 1 begincidrange <8100><8102> 20 endcidrange" a PDF-CMAP:PARSE-CID {: m:^ :}
    m S\" \x01\x02\x81\x01" 0 PDF-CMAP:NEXT-CID 1 T= 3 T=
    m S\" \x01\x02\x81\x01" 1 PDF-CMAP:NEXT-CID 2 T= 9 T=
@@ -71,6 +88,33 @@ TYPED-VARIABLE CONFIG PROP:config
    s" 1 begincodespacerange <90000000><90FFFFFF> endcodespacerange 1 begincidchar <90000001> 17 endcidchar" a PDF-CMAP:PARSE-CID {: four:^ :}
    four S\" \x90\x00\x00" 0 true PDF-CMAP:NEXT-CID-PART -1 T= 2drop
    four S\" \x90\x00\x00\x01" 0 PDF-CMAP:NEXT-CID 4 T= 17 T= ;
+: OVERLAPS ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" 1 begincodespacerange <0000><FFFF> endcodespacerange 2 begincidrange <0000><FFFF> 0 <8000><8001> 10 endcidrange 1 begincidchar <8001> 7 endcidchar"
+      a PDF-CMAP:PARSE-CID {: cid:^ :}
+   cid PDF-CMAP:TEST-PARTS 4 T=
+   cid S\" \x7F\xFF" 0 PDF-CMAP:NEXT-CID 2 T= 32767 T=
+   cid S\" \x80\x00" 0 PDF-CMAP:NEXT-CID 2 T= 10 T=
+   cid S\" \x80\x01" 0 PDF-CMAP:NEXT-CID 2 T= 7 T=
+   cid S\" \x80\x02" 0 PDF-CMAP:NEXT-CID 2 T= 32770 T=
+   cid S\" \xFF\xFF" 0 PDF-CMAP:NEXT-CID 2 T= 65535 T=
+   s" 1 begincodespacerange <0000><FFFF> endcodespacerange 1 begincidchar <8000> 7 endcidchar 1 begincidrange <0000><FFFF> 0 endcidrange"
+      a PDF-CMAP:PARSE-CID {: covered:^ :}
+   covered PDF-CMAP:TEST-PARTS 1 T=
+   covered S\" \x80\x00" 0 PDF-CMAP:NEXT-CID 2 T= 32768 T=
+   s" 2 begincodespacerange <00><7F> <8000><80FF> endcodespacerange 2 beginnotdefrange <00><7F> 19 <01><03> 6 endnotdefrange 2 begincidrange <8000><8003> 10 <8001><8001> 20 endcidrange"
+      a PDF-CMAP:PARSE-CID {: mixed:^ :}
+   mixed S\" \x02" 0 PDF-CMAP:NEXT-CID 1 T= 6 T=
+   mixed S\" \x04" 0 PDF-CMAP:NEXT-CID 1 T= 19 T=
+   mixed S\" \x80\x01" 0 PDF-CMAP:NEXT-CID 2 T= 20 T=
+   mixed S\" \x80\x02" 0 PDF-CMAP:NEXT-CID 2 T= 12 T=
+   s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfrange <41><46><0041> endbfrange 1 beginbfrange <43><44><0061> endbfrange 1 beginbfchar <44><005A> endbfchar"
+      a PDF-CMAP:PARSE {: unicode:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   6 0 ?do unicode s" ABCDEF" i out PDF-CMAP:NEXT i 1+ T= loop out VEC:BYTES s" ABaZEF" T$=
+   s" 1 begincodespacerange <00><FF> endcodespacerange 2 beginbfchar <01><0041> <01><0042> endbfchar"
+      a PDF-CMAP:PARSE {: duplicate:^ :}
+   out 0 VEC:RESIZE-N duplicate S\" \x01" 0 out PDF-CMAP:NEXT 1 T= out VEC:BYTES s" B" T$= ;
 : RECTANGLES ( ^ARENA:arena -- )
    {: a:^ :}
    s" 1 begincodespacerange <8140><9FFC> endcodespacerange 1 beginnotdefrange <8140><9FFC> 7 endnotdefrange" a PDF-CMAP:PARSE-CID {: m:^ :}
@@ -232,7 +276,7 @@ TYPED-VARIABLE CONFIG PROP:config
    large [: large swap a LONG-PAGE ;] PDF:PAGES-EACH 1 T=
    bytes gids a RENDER-CASE ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a CASES a RECTANGLES a LONG-TOKENS a INHERITED
+   {: a:^ :} a CASES a RECTANGLES a LONG-TOKENS a INHERITED a OVERLAPS
    a FONT$ {: bytes:str :} bytes 0 FONT:OPEN {: native:FONT:font :}
    [: bytes native a FONT-CASES ;] [: native FONT:CLOSE ;] finally ;
 : RUN ( -- )
