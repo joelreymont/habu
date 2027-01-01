@@ -981,18 +981,25 @@ public
       in WRITE-STDIN
    then ;
 
-\ Interrupted zero-time polls retry without waiting out the deadline. CMD calls
-\ this before spawning, so an interruption cannot skip a pending cancellation.
+private
+\ Polls slots 0 to n-1 without waiting, again when a signal interrupts it, and
+\ answers how many have something to hear.
+: POLL-NOW ( n -- n ) {: nfds:n :}
+   begin
+      nfds 0 PFD-POLL
+      dup FD:EINTR# negate =
+   while drop repeat {: rc:n :}
+   rc 0 < if E-PROC-OUTPUT THROW-CAPTURE then
+   rc ;
+public
+
+\ CMD calls this before spawning; an interruption cannot skip a pending
+\ cancellation.
 : STOP-ASK ( -- )
    ARM-IO-PFD
    ARM-STOP-PFD
    ARM-CANCEL-PFD
-   begin
-      PFD-SLOTS 0 PFD-POLL
-      dup FD:EINTR# negate =
-   while drop repeat {: rc:n :}
-   rc 0 < if E-PROC-OUTPUT THROW-CAPTURE then
-   rc 0 > if STOP-HEARD CANCEL-HEARD then ;
+   PFD-SLOTS POLL-NOW 0 > if STOP-HEARD CANCEL-HEARD then ;
 
 private
 \ The capture's machine; this file's header says what each phase does.
@@ -1035,19 +1042,13 @@ ENUM phase running draining ended ;ENUM
    REMAINING-MS MS>N 0= if throws DEADLINE-PASSED exit then
    construct phase running ;
 
-\ Arms the capture's slots afresh and polls slots 0 to n-1 without waiting.
-: POLL-NOW ( n -- ) {: nfds:n :}
-   ARM-CAPTURE-PFD
-   begin
-      nfds 0 PFD-POLL
-      dup FD:EINTR# negate =
-   while drop repeat {: rc:n :}
-   rc 0 < if E-PROC-OUTPUT THROW-CAPTURE then ;
+\ POLL-NOW of slots armed afresh for the capture.
+: CAPTURE-NOW ( n -- ) ARM-CAPTURE-PFD POLL-NOW drop ;
 
 \ The child may have exited in time while the drain ran a slow sink, so the
 \ deadline ends only one whose exit is not heard now.
 : LATE-TURN ( bool -- phase ) {: throws:bool :}
-   PFD-SLOTS POLL-NOW
+   PFD-SLOTS CAPTURE-NOW
    EXIT-HEARD? if construct phase draining exit then
    throws DEADLINE-PASSED ;
 
@@ -1093,7 +1094,7 @@ ENUM phase running draining ended ;ENUM
 
 : DRAIN-STEP ( [ n n -- ] -- phase ) {: drain :}
    WATCH CLOSE-CELL
-   2 POLL-NOW                             \ for the pipes' POLLHUP
+   2 CAPTURE-NOW                          \ for the pipes' POLLHUP
    OUT-R 0 HELD? ERR-R 1 HELD? or {: held:bool :}
    OUT-R OUT-LEN COUNT-END {: out-end:n :}
    ERR-R ERR-LEN COUNT-END {: err-end:n :}
