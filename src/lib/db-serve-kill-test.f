@@ -671,14 +671,16 @@ variable RESUME-U     \ the thread whose killed COMMIT strace cut, else 0
 : RETIRED-MAPS ( -- n )
    s" maps" PROC FILE FILE-CAP FS:READ-ALL {: len:n :}
    FILE len >str s" /alpha/pages (deleted)" STR:COUNT-SUB ;
-: GC-LINE ( -- str )
-   SERVER-ERR s" native-gc: " s" the server's collector line" AWAIT-LINE ;
+\ Waits for the collector's cutover, past the estimates it writes before.
+: PUBLISHED ( -- )
+   SERVER-ERR s" native-gc: reclaim published" s" the server's cutover line"
+   AWAIT-LINE drop ;
 : PIN-CASE ( -- )
    s" a client killed pinning the pair a cutover retired: its file freed" T-LABEL
    KEYS FRESH DIRECT SERVER
    DIRECT s" pin" CLIENT
    CLIENT-OUT s" churned" s" the client's churned line" AWAIT-LINE drop
-   GC-LINE s" reclaim published" HAS
+   PUBLISHED
    PAGES$ FS:EXISTS? TFALSE RETIRED-FDS 0 > TTRUE
    CLIENT-KILLED BY-KILL T=
    SESSION-END END-CLEAN
