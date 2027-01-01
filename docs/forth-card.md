@@ -110,10 +110,8 @@ public
   nothing reaches it, `A:B:X` included, and a top-level `package B` is another
   package. A `DEFLINEAR` or `VALUE-RECORD` name `B:X` is an exact global
   spelling no part shadows: it is rejected while top-level B or a part named B
-  declares the family X (`checker: bad or duplicate signature type`, or
-  `checker: bad or duplicate value-record type` for `VALUE-RECORD`, rc 70), and
-  that family is rejected while the name exists (for `NEWTYPE x`, `bad newtype
-  declaration 'x': reserved name`, rc 70). `;package` of a part returns to A's
+  declares the family X, and that family is rejected while the name exists, each
+  `E-BAD-DECLARATION`. `;package` of a part returns to A's
   private section. `package` anywhere else inside a package is rejected
   `E-PKG-CONTEXT`, rc 70, and so is a `;package` in an included file or
   `evaluate` buffer that would close its includer's package.

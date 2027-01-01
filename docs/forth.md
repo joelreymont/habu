@@ -1667,9 +1667,8 @@ only and rejected inside a checked body.
   declare it lower case, or as `PKG:tail` (`DEFLINEAR LIN-OWN:tok`). A mismatch
   renders the bare name.
 - It is global. A second declaration, a name already in the type table, or a
-  name a signature reads as something else is `checker: bad or duplicate
-  signature type`: a one-letter type or row variable; `--`, `|`,
-  `[`, `]` or `field`; a `VALUE-RECORD` name; a name with an atom prefix
+  name a signature reads as something else is `E-BAD-DECLARATION`: a one-letter
+  type or row variable; `--`, `|`, `[`, `]` or `field`; a `VALUE-RECORD` name; a name with an atom prefix
   (`space-`, `extent-`, `mask-`, `block-`, `geom-`, `parity-`, `align-`,
   `fresh-region-`, `fresh-extent-`, `fresh-gen-`, `fresh-mask-`); a family tail
   any package declares, bare, or as `B:tail` where top-level B or any part
