@@ -47,25 +47,24 @@ CAST: >READER ( ^u8 -- ^reader )
    ;MATCH ;
 : CODEC ( str -- n )
    dup s" /FlateDecode" PDF:NAME= if drop 1 exit then s" /LZWDecode" PDF:NAME= if 5 else 0 then ;
-: FILTER-COUNT ( str ^CURSOR:cursor -- n n )
-   {: raw:str c:^ :} raw STR:LEN 0= raw s" null" STR:= or if 0 0 exit then
+: FILTER-COUNT ( ^PDF:index str ^CURSOR:cursor -- n n )
+   {: ix:^ raw:str c:^ :} raw STR:LEN 0= raw s" null" STR:= or if 0 0 exit then
    raw c CURSOR:INIT c PDF:TOKEN drop {: first:str :}
    first s" [" STR:= if 0 0 begin {: count:n codec:n :}
-      c PDF:TOKEN drop {: next:str :}
+      ix c PDF:ELEMENT {: next:str :}
       next s" ]" STR:= if c PDF:TOKEN drop STR:LEN 0<> if PDF:E-SYNTAX throw then count codec exit then
-      next STR:LEN 0= if PDF:E-SYNTAX throw then count 1+ next CODEC
+      count 1+ next CODEC
    again else c PDF:TOKEN drop STR:LEN 0<> if PDF:E-SYNTAX throw then 1 first CODEC then ;
 : PARAM-DICT ( ^PDF:index str str ^CURSOR:cursor -- str )
    {: ix:^ parms:str filter:str c:^ :}
    parms STR:LEN 0= parms s" null" STR:= or if s" " exit then
-   filter c FILTER-COUNT {: count:n codec:n :}
-   ix parms c PDF:RESOLVE c PDF:VALUE {: resolved:str :}
-   resolved c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= if
+   ix filter c FILTER-COUNT {: count:n codec:n :}
+   parms c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= if
       count 0= if PDF:E-STREAM-FORM throw then
-      count 1- 0 ?do c PDF:VALUE s" null" STR:= 0= if PDF:E-STREAM-FORM throw then loop
-      c PDF:VALUE {: value:str :} c PDF:TOKEN drop s" ]" STR:= 0=
+      count 1- 0 ?do ix c PDF:ELEMENT s" null" STR:= 0= if PDF:E-STREAM-FORM throw then loop
+      ix c PDF:ELEMENT {: value:str :} c PDF:TOKEN drop s" ]" STR:= 0=
       c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-STREAM-FORM throw then value
-   else count 1 > if PDF:E-STREAM-FORM throw then resolved then {: dict:str :}
+   else count 1 > if PDF:E-STREAM-FORM throw then parms then {: dict:str :}
    dict s" null" STR:= if s" " else codec 0= if PDF:E-STREAM-FORM throw then dict then ;
 : PARAM ( ^PDF:index str str n ^CURSOR:cursor -- n )
    {: ix:^ dict:str key:str default:n c:^ :}
@@ -75,7 +74,7 @@ CAST: >READER ( ^u8 -- ^reader )
    {: ix:^ dict:str filter:str c:^ :}
    dict STR:LEN 0= if s" " exit then
    ix dict s" /EarlyChange" c PDF:MEMBER STR:LEN 0= if s" " exit then
-   filter c FILTER-COUNT {: count:n codec:n :}
+   ix filter c FILTER-COUNT {: count:n codec:n :}
    codec 5 <> if PDF:E-STREAM-FORM throw then
    ix dict s" /EarlyChange" 1 c PARAM {: early:n :}
    early 1 > if PDF:E-SYNTAX throw then
@@ -100,7 +99,7 @@ public
    then
    a [type] reader width>n [: DISPOSE ;] ARENA:ALLOC-DISPOSE drop >READER {: r:^ :}
    OPTION:NONE r READER-FILE !
-   raw filter ix dict filter c STREAM-PARMS a PDF:STREAM-OPEN r READER-SOURCE !
+   ix raw filter ix dict filter c STREAM-PARMS a PDF:STREAM-OPEN r READER-SOURCE !
    predictor r READER-PREDICTOR !
    predictor 1 <> if
       columns colors * bits * 7 + 8 / {: bytes:n :}

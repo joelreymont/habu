@@ -22,6 +22,8 @@ TYPED-VARIABLE CONFIG PROP:config
    reader room VEC:SPAN PDF:STREAM-READ {: made:n :}
    made expected STR:LEN at - room VEC:COUNT min <> if false exit then
    room VEC:BYTES 0 made STR:SLICE expected at made STR:SLICE STR:= ;
+: INDEX ( ^ARENA:arena -- ^PDF:index )
+   {: a:^ :} s" " s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX ;
 : CASE? ( ^ARENA:arena -- bool )
    {: a:^ :} a ARENA:ALLOCATOR {: al:^ :}
    al VEC:NEW-BYTES {: original:^ :} al VEC:NEW-BYTES {: compressed:^ :}
@@ -29,8 +31,8 @@ TYPED-VARIABLE CONFIG PROP:config
    0 $7FFFFFFF PROP:BETWEEN {: seed:n :}
    len 0 ?do i seed xor $9E3779B1 * dup 13 rshift xor dup 7 lshift xor 255 and >U8 original VEC:PUSH c! loop
    original VEC:BYTES compressed ZLIB:DEFLATE-FRAMED
-   original VEC:BYTES s" " s" " a PDF:STREAM-OPEN {: raw:^ :}
-   compressed VEC:BYTES s" [/FlateDecode]" s" [null]" a PDF:STREAM-OPEN {: flate:^ :}
+   a INDEX {: ix:^ :} ix original VEC:BYTES s" " s" " a PDF:STREAM-OPEN {: raw:^ :}
+   ix compressed VEC:BYTES s" [/FlateDecode]" s" [null]" a PDF:STREAM-OPEN {: flate:^ :}
    al chunk [type] u8 VEC:NEW-N {: room:^ :}
    0 begin dup len < while {: at:n :}
       raw original VEC:BYTES room at READ-CHECK? 0= if false exit then
@@ -43,14 +45,15 @@ TYPED-VARIABLE CONFIG PROP:config
    {: a:^ :} a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: compressed:^ :}
    s" abcdef" compressed ZLIB:DEFLATE-FRAMED
    al 32 [type] u8 VEC:NEW-N {: room:^ :}
-   compressed VEC:BYTES 0 compressed VEC:COUNT 1- STR:SLICE s" /FlateDecode" s" " a PDF:STREAM-OPEN {: cut:^ :}
+   a INDEX {: ix:^ :}
+   ix compressed VEC:BYTES 0 compressed VEC:COUNT 1- STR:SLICE s" /FlateDecode" s" " a PDF:STREAM-OPEN {: cut:^ :}
    [: cut room VEC:SPAN PDF:STREAM-READ drop ;] ZLIB:E-DATA TTHROWSQ
    0 >U8 compressed VEC:PUSH c!
-   compressed VEC:BYTES s" /FlateDecode" s" " a PDF:STREAM-OPEN {: trailing:^ :}
+   ix compressed VEC:BYTES s" /FlateDecode" s" " a PDF:STREAM-OPEN {: trailing:^ :}
    [: trailing room VEC:SPAN PDF:STREAM-READ drop ;] ZLIB:E-DATA TTHROWSQ ;
 : HUGE-ROW ( ^ARENA:arena ^ARENA:arena -- )
    {: a:^ owner:^ :}
-   s" " s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a INDEX {: ix:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: encoded:^ :}
    S\" \x00\x80" encoded ZLIB:DEFLATE-FRAMED
    owner 262144 ARENA:LIMIT!
@@ -64,7 +67,7 @@ TYPED-VARIABLE CONFIG PROP:config
 : SAMPLE ( n n -- n ) {: x:n y:n :} x 251 mod y 13 * + 255 and ;
 : WIDE-ROW ( n bool ^ARENA:arena ^ARENA:arena -- n )
    {: width:n png:bool a:^ owner:^ :}
-   s" " s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a INDEX {: ix:^ :}
    a ARENA:ALLOCATOR {: al:^ :}
    al VEC:NEW-BYTES {: encoded:^ :} al VEC:NEW-BYTES {: compressed:^ :}
    al width 3 * [type] u8 VEC:NEW-N {: current:^ :}

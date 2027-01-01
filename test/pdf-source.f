@@ -1764,9 +1764,15 @@ EXPORT PDF-FONT:FONT-WRITE
    s SPOOL:RESET s SPOOL:SIZE 0= s 3 FILL-SPOOL s count REPLAY and
    small and small-read and big-read and bounded and exact and recovery and ;
 : SPOOL-REUSE? ( -- bool ) ARENA:NEW {: a:^ :} [: a SPOOL-REUSE ;] [: a ARENA:RELEASE ;] finally ;
+\ For spans that hold no reference.
+: INDEX ( ^ARENA:arena -- ^PDF:index )
+   {: a:^ :} s" " s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX ;
+: DECODED ( str str str -- )
+   {: raw:str filter:str parms:str :} ARENA:NEW {: a:^ :}
+   [: a INDEX raw filter parms [: drop ;] PDF:DECODE-STREAM drop ;] [: a ARENA:RELEASE ;] finally ;
 : FILTER-PULL-IN ( str str str str n ^ARENA:arena -- )
    {: raw:str filter:str parms:str expected:str chunk:n a:^ :}
-   raw filter parms a PDF:STREAM-OPEN {: reader:^ :}
+   a INDEX raw filter parms a PDF:STREAM-OPEN {: reader:^ :}
    a chunk ARENA:ALLOC SPAN:MAKE {: dst:SPAN:span<u8> :}
    0 begin reader dst PDF:STREAM-READ dup 0<> while {: made:n :}
       dup made + expected STR:LEN <= TTRUE
@@ -1780,7 +1786,7 @@ EXPORT PDF-FONT:FONT-WRITE
    raw filter s" " expected 1 FILTER-PULL drop raw filter s" " expected 7 FILTER-PULL drop
    raw filter s" " expected 16384 FILTER-PULL drop ;
 : BAD-FILTER ( str str -- )
-   {: raw:str filter:str :} [: raw filter s" " [: drop ;] PDF:DECODE-STREAM drop ;] PDF:E-SYNTAX TTHROWSQ ;
+   {: raw:str filter:str :} [: raw filter s" " DECODED ;] PDF:E-SYNTAX TTHROWSQ ;
 : FILTER-DIRECT ( -- )
    s" 4 1 42 4>" s" /ASCIIHexDecode" S\" AB@" FILTER-ONE
    s" 9jqo^ z @:E^~>" s" /ASCII85Decode" S\" Man \x00\x00\x00\x00abc" FILTER-ONE
@@ -1830,7 +1836,7 @@ EXPORT PDF-FONT:FONT-WRITE
    {: a:^ :} 0 5000 PROP:BETWEEN 0 1 PROP:BETWEEN 1 5000 PROP:BETWEEN 1 32 PROP:BETWEEN 1 97 PROP:BETWEEN a LZW-LITERALS true ;
 : LZW-RANDOM? ( -- bool ) ARENA:NEW {: a:^ :} [: a LZW-RANDOM-IN ;] [: a ARENA:RELEASE ;] finally ;
 : LZW-BAD ( str n -- )
-   {: raw:str early:n :} [: raw s" /LZWDecode" early false LZW-PARMS [: drop ;] PDF:DECODE-STREAM drop ;] PDF:E-SYNTAX TTHROWSQ ;
+   {: raw:str early:n :} [: raw s" /LZWDecode" early false LZW-PARMS DECODED ;] PDF:E-SYNTAX TTHROWSQ ;
 : LZW-CHAIN-IN ( ^ARENA:arena -- )
    {: a:^ :} a ARENA:ALLOCATOR {: al:^ :}
    al 9000 [type] u8 VEC:NEW-N {: expected:^ :}

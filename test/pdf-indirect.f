@@ -3,6 +3,7 @@
 \ of its own, and a value that leads to no direct object is an error.
 require test/pdf-fixture.f
 require test/jpeg-fixture.f
+require test/lzw-fixture.f
 require src/lib/pdf.f
 require src/lib/pdf-font.f
 require src/lib/pdf-text.f
@@ -16,6 +17,7 @@ require src/lib/allocator.f
 require src/lib/vector.f
 require src/lib/string.f
 require src/lib/fmt.f
+require src/lib/hex.f
 require src/lib/fs.f
 require src/lib/fmath.f
 require src/lib/test/assert.f
@@ -119,6 +121,14 @@ STRUCTURE bench DERIVE addr
    {: id:n key:str value:str t:^ :}
    SB-RESET key SB-APPEND s"  " SB-APPEND SB$ t BENCH-ARENA @ ARENA:COPY {: before:str :}
    id before value t AFTER ;
+: CONTENTS-KEYS ( ^bench -- )
+   {: t:^ :} t BENCH-ARENA @ {: a:^ :}
+   s" BT /F1 10 Tf (ABC) Tj ET" s" " 1 0 a PDF-FIXTURE:FONT-DOCUMENT t DOC!
+   4 s" /Filter" s" /FlateDecode" t KEY 4 s" /Predictor" s" 1" t KEY
+   4 s" /DecodeParms" s" << /Predictor 1 >>" t KEY
+   s" BT /F1 10 Tf (ABC) Tj ET" s" " 5 0 a PDF-FIXTURE:FONT-DOCUMENT t DOC!
+   4 s" /Filter" s" [/FlateDecode]" t KEY 4 s" /Filter [" s" /FlateDecode" t AFTER
+   4 s" /DecodeParms" s" [null]" t KEY 4 s" /DecodeParms [" s" null" t AFTER ;
 : PAGE-KEYS ( ^bench -- )
    {: t:^ :}
    s" BT /F1 10 Tf (ABC) Tj ET" s" " 0 0 t BENCH-ARENA @ PDF-FIXTURE:FONT-DOCUMENT t DOC!
@@ -153,9 +163,15 @@ STRUCTURE bench DERIVE addr
 : TYPE1-KEYS ( ^bench -- )
    {: t:^ :} t BENCH-ARENA @ {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: otf:^ :}
    s" /usr/share/fonts/opentype/urw-base35/NimbusSans-Regular.otf" otf FS:READ-FILE+ TTRUE
-   otf VEC:BYTES PDF-FIXTURE:CFF-DATA s" " s" BT /F1 10 Tf (AB) Tj ET" s" " false
-   s" /FontFile3" s"  /Subtype /Type1C" a PDF-FIXTURE:POSTSCRIPT-DOCUMENT t DOC!
-   14 s" /Subtype" s" /Type1C" t KEY ;
+   otf VEC:BYTES PDF-FIXTURE:CFF-DATA 0 3839 a LZW-FIXTURE:LITERALS
+   s" " s" BT /F1 10 Tf (AB) Tj ET" s" " false s" /FontFile3"
+   s"  /Subtype /Type1C /Filter [/LZWDecode] /DecodeParms [<< /Predictor 1 /EarlyChange 0 >>]"
+   a PDF-FIXTURE:POSTSCRIPT-DOCUMENT t DOC!
+   14 s" /Subtype" s" /Type1C" t KEY
+   14 s" /Filter" s" [/LZWDecode]" t KEY 14 s" /Filter [" s" /LZWDecode" t AFTER
+   14 s" /DecodeParms" s" [<< /Predictor 1 /EarlyChange 0 >>]" t KEY
+   14 s" /DecodeParms [" s" << /Predictor 1 /EarlyChange 0 >>" t AFTER
+   14 s" /Predictor" s" 1" t KEY 14 s" /EarlyChange" s" 0" t KEY ;
 : CID-KEYS ( str ^bench -- )
    {: font:str t:^ :} t BENCH-ARENA @ {: a:^ :}
    s" BT /F1 10 Tf <0001000B0024> Tj ET"
@@ -168,6 +184,28 @@ STRUCTURE bench DERIVE addr
    9 s" 700 1 " s" [500 600]" t AFTER 9 s" 700 1 [" s" 500" t AFTER
    s" BT /F1 10 Tf <0001> Tj ET" font s" " 1 a PDF-FIXTURE:CID-GEOMETRY-CONTENT t DOC!
    9 s" /CIDToGIDMap" s" /Identity" t KEY ;
+\ More than 254 literals, so the two values of EarlyChange read them apart.
+: ARMORED ( str ^ARENA:arena -- str )
+   {: bytes:str a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   bytes 0 3839 a LZW-FIXTURE:LITERALS out HEX:ENCODE+ s" >" out VEC:APPEND out VEC:BYTES ;
+\ Object 8 is ARMORED, and PARMS are the parameters of its second filter.
+: CHAIN-KEYS ( str ^bench -- )
+   {: parms:str t:^ :}
+   8 s" /Filter" s" [/ASCIIHexDecode /LZWDecode]" t KEY
+   8 s" /Filter [" s" /ASCIIHexDecode" t AFTER
+   8 s" /Filter [/ASCIIHexDecode " s" /LZWDecode" t AFTER
+   SB-RESET s" [null " SB-APPEND parms SB-APPEND s" ]" SB-APPEND SB$ t BENCH-ARENA @ ARENA:COPY {: both:str :}
+   8 s" /DecodeParms" both t KEY
+   8 s" /DecodeParms [" s" null" t AFTER
+   8 s" /DecodeParms [null " parms t AFTER
+   8 s" /Predictor" s" 1" t KEY 8 s" /EarlyChange" s" 0" t KEY ;
+: FORM-CHAIN ( ^bench -- )
+   {: t:^ :} t BENCH-ARENA @ {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: body:^ :}
+   20 0 ?do i 10 * body N+ s" 0 5 90 re f " body VEC:APPEND loop
+   s" /Fm Do" s" " s" " s" "
+   s" /Filter [/ASCIIHexDecode /LZWDecode] /DecodeParms [null << /Predictor 1 /EarlyChange 0 >>]"
+   body VEC:BYTES a ARMORED a PDF-FIXTURE:PAINT-DOCUMENT t PICTURE!
+   s" << /Predictor 1 /EarlyChange 0 >>" t CHAIN-KEYS ;
 : TYPE3-KEYS ( ^bench -- )
    {: t:^ :}
    s" BT /F1 10 Tf (AB) Tj ET" s" 500 0 0 0 500 650 d1 0 0 500 650 re f" s" 650 0 0 0 500 650 d1 0 0 500 300 re f"
@@ -186,7 +224,30 @@ STRUCTURE bench DERIVE addr
    s" /Im Do" 8 8 3 80 a JPEG-FIXTURE:GRAY VEC:BYTES
    s" /Width 8 /Height 8 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /DecodeParms << /ColorTransform 0 >>"
    false a PDF-FIXTURE:IMAGE-PAINT-DOCUMENT t DOC!
-   8 s" /Subtype" s" /Image" t KEY 8 s" /ColorTransform" s" 0" t KEY ;
+   8 s" /Subtype" s" /Image" t KEY 8 s" /ColorTransform" s" 0" t KEY
+   8 s" /Filter" s" /DCTDecode" t KEY ;
+: IMAGE! ( str str ^bench -- )
+   {: raw:str dict:str t:^ :}
+   s" /Im Do" raw dict false t BENCH-ARENA @ PDF-FIXTURE:IMAGE-PAINT-DOCUMENT t DOC! ;
+: JPEG-KEYS ( ^bench -- )
+   {: t:^ :} 8 8 3 80 t BENCH-ARENA @ JPEG-FIXTURE:GRAY VEC:BYTES {: jpeg:str :}
+   jpeg s" /Width 8 /Height 8 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/DCTDecode] /DecodeParms [<< /ColorTransform 0 >>]" t IMAGE!
+   8 s" /Filter" s" [/DCTDecode]" t KEY 8 s" /Filter [" s" /DCTDecode" t AFTER
+   8 s" /DecodeParms" s" [<< /ColorTransform 0 >>]" t KEY
+   8 s" /DecodeParms [" s" << /ColorTransform 0 >>" t AFTER
+   jpeg s" /Width 8 /Height 8 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /DecodeParms [null]" t IMAGE!
+   8 s" /DecodeParms [" s" null" t AFTER ;
+\ One white row of the default 1728 columns and the six codes that end it.
+: FAX-KEYS ( ^bench -- )
+   {: t:^ :} S\" \x4D\x9A\x80\x08\x00\x80\x08\x00\x80\x08\x00\x80"
+   s" /Width 1728 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter [/CCITTFaxDecode] /DecodeParms [null]" t IMAGE!
+   8 s" /Filter [" s" /CCITTFaxDecode" t AFTER 8 s" /DecodeParms [" s" null" t AFTER ;
+: IMAGE-CHAIN ( ^bench -- )
+   {: t:^ :} t BENCH-ARENA @ {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: samples:^ :}
+   512 0 ?do i 7 * 255 and >U8 samples VEC:PUSH c! loop
+   samples VEC:BYTES a ARMORED
+   s" /Width 16 /Height 32 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter [/ASCIIHexDecode /LZWDecode] /DecodeParms [null << /Predictor 1 /EarlyChange 0 >>]" t IMAGE!
+   s" << /Predictor 1 /EarlyChange 0 >>" t CHAIN-KEYS ;
 : INDEXED-KEYS ( ^bench -- )
    {: t:^ :}
    s" /Im Do" S\" \x1B" s" /Width 4 /Height 1 /ColorSpace [/Indexed /DeviceGray 3 <004080FF>] /BitsPerComponent 2 /Decode [3 0] /Mask [0 1]"
@@ -213,6 +274,18 @@ STRUCTURE bench DERIVE addr
    s" [6 0 R]" s" << /Type /Annot /Subtype /Link /Rect [0 0 200 200] /C [1 0 0] /Border [0 0 0] >>"
    t BENCH-ARENA @ PDF-FIXTURE:ANNOTATED t PICTURE!
    6 s" /Rect [0 0 " s" 200" t AFTER 6 s" /C [" s" 1" t AFTER 6 s" /Border [0 0 " s" 0" t AFTER ;
+\ The last case's Length is the number the stream itself holds.
+: OBJECT-STREAM-KEYS ( ^bench -- )
+   {: t:^ :} t BENCH-ARENA @ {: a:^ :}
+   a PDF-FIXTURE:OBJECT-STREAM-DOCUMENT {: doc:^ len:n :} doc t DOC!
+   SB-RESET len FMT:SB-INT SB$ a ARENA:COPY {: length:str :}
+   5 s" /Type" s" /ObjStm" t KEY 5 s" /N" s" 3" t KEY
+   5 s" /First" s" 14" t KEY 5 s" /Length" length t KEY
+   5 s" /Filter" s" [/FlateDecode]" t KEY 5 s" /Filter [" s" /FlateDecode" t AFTER
+   5 s" /DecodeParms" s" [<< /Predictor 1 >>]" t KEY
+   5 s" /DecodeParms [" s" << /Predictor 1 >>" t AFTER 5 s" /Predictor" s" 1" t KEY
+   SB-RESET s" /Length " SB-APPEND length SB-APPEND SB$ a ARENA:COPY {: old:str :}
+   5 old s" /Length 4 0 R" s" null" t REFUSES ;
 : FONT$ ( ^ARENA:arena -- str )
    {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    s" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" dup FS:FILE? 0= if
@@ -223,9 +296,10 @@ STRUCTURE bench DERIVE addr
    al [type] bench ALLOC:NEW {: t:^ :} a t BENCH-ARENA !
    al VEC:NEW-BYTES t BENCH-DIRECT ! al VEC:NEW-BYTES t BENCH-MOVED !
    a FONT$ {: font:str :}
+   t CONTENTS-KEYS t FORM-CHAIN t OBJECT-STREAM-KEYS
    t PAGE-KEYS t NULLS t FORM-KEYS font t TRUETYPE-KEYS t TYPE1-KEYS
    font t CID-KEYS t TYPE3-KEYS font t CMAP-KEYS
-   t IMAGE-KEYS t INDEXED-KEYS t DECODE-KEYS t STATE-KEYS t ANNOTATION-KEYS ;
+   t IMAGE-KEYS t JPEG-KEYS t FAX-KEYS t IMAGE-CHAIN t INDEXED-KEYS t DECODE-KEYS t STATE-KEYS t ANNOTATION-KEYS ;
 : RUN ( -- )
    ARENA:NEW {: a:^ :} [: a KEYS ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
 RUN

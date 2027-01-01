@@ -408,17 +408,17 @@ STRUCTURE decoder OPAQUE DERIVE addr
       d DECODER-Y @ d DECODER-HEIGHT @ >= if PDF:E-SYNTAX throw then
       raw STR:DATA i + c@ d sink PACKED
    loop ;
-: FILTER? ( str str ^CURSOR:cursor -- bool )
-   {: filter:str name:str c:^ :} filter STR:LEN 0= if false exit then
+: FILTER? ( ^PDF:index str str ^CURSOR:cursor -- bool )
+   {: ix:^ filter:str name:str c:^ :} filter STR:LEN 0= if false exit then
    filter c CURSOR:INIT c PDF:TOKEN drop {: first:str :}
    first name PDF:NAME= if c PDF:TOKEN drop STR:LEN 0= exit then
-   first s" [" STR:= if c PDF:TOKEN drop name PDF:NAME= 0= if false exit then
+   first s" [" STR:= if ix c PDF:ELEMENT name PDF:NAME= 0= if false exit then
       c PDF:TOKEN drop s" ]" STR:= c PDF:TOKEN drop STR:LEN 0= and exit then false ;
 : COLOR-TRANSFORM ( ^PDF:index str ^CURSOR:cursor -- n )
    {: ix:^ parms:str c:^ :}
    parms STR:LEN 0= parms s" null" STR:= or if -1 exit then
    parms c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= if
-      c PDF:VALUE {: value:str :}
+      ix c PDF:ELEMENT {: value:str :}
       c PDF:TOKEN drop s" ]" STR:= 0= c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-STREAM-FORM throw then
       value
    else parms then {: dict:str :}
@@ -429,11 +429,10 @@ STRUCTURE decoder OPAQUE DERIVE addr
    {: w:n h:n d:^ :} w d DECODER-WIDTH @ <> h d DECODER-HEIGHT @ <> or if PDF:E-SYNTAX throw then ;
 : FAX-DICT ( ^PDF:index str ^CURSOR:cursor -- str )
    {: ix:^ raw:str c:^ :} raw STR:LEN 0= raw s" null" STR:= or if s" " exit then
-   ix raw c PDF:RESOLVE c PDF:VALUE {: dict:str :}
-   dict c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= if
-      c PDF:VALUE {: value:str :} c PDF:TOKEN drop s" ]" STR:= 0= c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-STREAM-FORM throw then
+   raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= if
+      ix c PDF:ELEMENT {: value:str :} c PDF:TOKEN drop s" ]" STR:= 0= c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-STREAM-FORM throw then
       value
-   else dict then dup s" null" STR:= if drop s" " then ;
+   else raw then dup s" null" STR:= if drop s" " then ;
 : FAX-N ( ^PDF:index str str n ^CURSOR:cursor -- n )
    {: ix:^ dict:str key:str default:n c:^ :}
    dict STR:LEN 0= if default exit then ix dict key c VALUE dup STR:LEN 0= if drop default else PDF:UNSIGNED then ;
@@ -476,11 +475,11 @@ STRUCTURE decoder OPAQUE DERIVE addr
    ix image colour a NEW {: d:^ :}
    ix image PDF--TEXT-IMAGE:UNMAKE 2drop 2drop PDF:ENCODED-STREAM {: raw:str filter:str parms:str :}
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
-   filter s" /DCTDecode" c FILTER? if
+   ix filter s" /DCTDecode" c FILTER? if
       d DECODER-BITS @ 8 <> d DECODER-PALETTE @ STR:LEN 0<> or if PDF:E-STREAM-FORM throw then
       d DECODER-CHANNELS @ dup 0= over 4 = or if drop PDF:E-STREAM-FORM throw then {: channels:n :}
       raw channels ix parms c COLOR-TRANSFORM [: d DIMENSIONS ;] [: d sink PIECE ;] JPEG:ROWS
-   else filter s" /CCITTFaxDecode" c FILTER? if ix raw parms d c sink FAX
+   else ix filter s" /CCITTFaxDecode" c FILTER? if ix raw parms d c sink FAX
    else ix raw filter parms d DECODER-WIDTH @ d DECODER-CHANNELS @ dup 0= if drop 1 then d DECODER-BITS @
       a PDF-IMAGE-STREAM:OPEN [: d sink PIECE ;] a PDF-IMAGE-STREAM:EACH then then
    d DECODER-Y @ d DECODER-HEIGHT @ <> d DECODER-X @ 0<> or d DECODER-SAMPLE @ 0<> or d DECODER-HALF @ or

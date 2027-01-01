@@ -709,13 +709,13 @@ private
 : FONT-WRITE ( str fd ^n -- )
    {: bytes:str file:fd count:^ :}
    count @ bytes STR:LEN FONT:SIZE+ count ! file bytes FD:WRITE-FULL ;
-: FONT-DECODE-TO ( fd str str str ^ARENA:arena -- )
-   {: file:fd raw:str filter:str parms:str owner:^ :}
+: FONT-DECODE-TO ( fd ^PDF:index str str str ^ARENA:arena -- )
+   {: file:fd ix:^ raw:str filter:str parms:str owner:^ :}
    owner ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :} 0 count !
-   raw filter parms [: file count FONT-WRITE ;] PDF:DECODE-STREAM drop ;
-: FONT-BYTES ( str str str ^ARENA:arena -- str )
-   {: raw:str filter:str parms:str owner:^ :}
-   owner [: raw filter parms owner FONT-DECODE-TO ;] SPOOL:MAP ;
+   ix raw filter parms [: file count FONT-WRITE ;] PDF:DECODE-STREAM drop ;
+: FONT-BYTES ( ^PDF:index str str str ^ARENA:arena -- str )
+   {: ix:^ raw:str filter:str parms:str owner:^ :}
+   owner [: ix raw filter parms owner FONT-DECODE-TO ;] SPOOL:MAP ;
 : BUILTIN-GIDS ( FONT:font ^VEC:vector<u8> ^ARENA:arena -- )
    {: native:FONT:font map:^ tmp:^ :}
    tmp 512 ARENA:ALLOC SPAN:MAKE {: codes:SPAN:span<u8> :}
@@ -763,7 +763,7 @@ private
    f FONTS-INDEX @ p FACE-FONT-FILE @ f CURSOR PDF:REF-OF PDF:ENCODED-STREAM {: raw:str filter:str parms:str :}
    filter STR:LEN 0= filter s" null" STR:= or parms STR:LEN 0= parms s" null" STR:= or and if
       raw exit
-   then raw filter parms f HELD FONT-BYTES ;
+   then f FONTS-INDEX @ raw filter parms f HELD FONT-BYTES ;
 \ A font the decoder reads from its program closes before the program goes: its
 \ slot is the newer. A throw leaves neither.
 : EMBEDDED-GEOMETRY ( ^face ^fonts ^ARENA:arena -- FONT:font )

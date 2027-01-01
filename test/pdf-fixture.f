@@ -240,6 +240,16 @@ private
    id 1 = id 2 = or id 4 = or if
       2 rows BYTE+ 5 4 rows BE+ ordinals id VEC:AT @ 2 rows BE+
    else rows offsets id false XROW+ then ;
+\ The cross-reference stream, object 6, over the catalog, root and object 4
+\ in object stream 5.
+: MULTI-END+ ( ^VEC:vector<u8> ^VEC:vector<n> ^VEC:vector<n> ^ARENA:arena -- )
+   {: v:^ offsets:^ ordinals:^ a:^ :}
+   v VEC:COUNT {: cross:n :} 6 v offsets OBJ+
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: rows:^ :}
+   7 0 ?do offsets ordinals rows i MULTI-ROW+ loop
+   s" << /Type /XRef /Size 7 /Root 1 0 R /Info 4 0 R /W [1 4 2] /Length " v +$
+   rows VEC:COUNT v NUMBER+ S\"  >>\nstream\n" v +$ rows VEC:BYTES v +$
+   S\" \nendstream\nendobj\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ ;
 public
 \ Catalog, page-tree root and metadata in a single object stream, in a
 \ generated order independent of object number; body offsets are authored.
@@ -266,13 +276,22 @@ public
    s"  /Length " v +$ encoded STR:LEN v NUMBER+
    mode 1 = if s"  /Filter /FlateDecode" v +$ then
    S\"  >>\nstream\n" v +$ encoded v +$ S\" \nendstream\nendobj\n" v +$
-   v VEC:COUNT {: cross:n :} 6 v offsets OBJ+
-   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: rows:^ :}
-   7 0 ?do offsets ordinals rows i MULTI-ROW+ loop
-   s" << /Type /XRef /Size 7 /Root 1 0 R /Info 4 0 R /W [1 4 2] /Length " v +$
-   rows VEC:COUNT v NUMBER+ S\"  >>\nstream\n" v +$ rows VEC:BYTES v +$
-   S\" \nendstream\nendobj\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$
+   v offsets ordinals a MULTI-END+
    v marker ;
+\ Catalog, page-tree root and a number in a Flate object stream, each key of
+\ whose dictionary is written in place. The count is its encoded length.
+: OBJECT-STREAM-DOCUMENT ( ^ARENA:arena -- ^VEC:vector<u8> n )
+   {: a:^ :} a OPEN+ {: v:^ offsets:^ :}
+   v VEC:BYTES STR:DATA 7 + 53 swap c! v offsets 3 200 WIDTH+
+   a ARENA:ALLOCATOR 7 [type] n VEC:NEW-N {: ordinals:^ :}
+   1 ordinals 2 VEC:AT ! 2 ordinals 4 VEC:AT !
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: plain:^ :}
+   s" 1 0 2 34 4 76 << /Type /Catalog /Pages 2 0 R >> << /Type /Pages /Count 1 /Kids [3 0 R] >> 7" plain +$
+   plain 1 0 a ENCODE {: encoded:str :}
+   5 v offsets OBJ+
+   s" << /Type /ObjStm /N 3 /First 14 /Filter [/FlateDecode] /DecodeParms [<< /Predictor 1 >>] /Length " v +$
+   encoded STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$ encoded v +$ S\" \nendstream\nendobj\n" v +$
+   v offsets ordinals a MULTI-END+ v encoded STR:LEN ;
 private
 : BRANCH+ ( ^VEC:vector<u8> ^VEC:vector<n> n n n -- )
    {: v:^ offsets:^ id:n first:n count:n :}

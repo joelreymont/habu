@@ -448,9 +448,6 @@ STRUCTURE directory OPAQUE DERIVE addr
    FIELD previous n
    FIELD supplement n
    FIELD typed bool
-   FIELD object-stream bool
-   FIELD objects n
-   FIELD first n
    FIELD length n
    FIELD w0 n
    FIELD w1 n
@@ -464,7 +461,6 @@ STRUCTURE directory OPAQUE DERIVE addr
 : NEW-DIRECTORY ( ^ARENA:arena -- ^directory )
    {: a:^ :} a ARENA:ALLOCATOR [type] directory ALLOC:NEW {: d:^ :}
    -1 d DIRECTORY-PREVIOUS ! -1 d DIRECTORY-SUPPLEMENT ! -1 d DIRECTORY-LENGTH !
-   -1 d DIRECTORY-OBJECTS ! -1 d DIRECTORY-FIRST !
    1 d DIRECTORY-PREDICTOR ! -1 d DIRECTORY-COLUMNS !
    a ARENA:ALLOCATOR 0 [type] n VEC:NEW d DIRECTORY-RANGES ! d ;
 : FILTER ( ^CURSOR:cursor ^directory -- )
@@ -501,10 +497,7 @@ STRUCTURE directory OPAQUE DERIVE addr
    key s" /W" NAME= if c d WIDTHS exit then
    key s" /Index" NAME= if d DIRECTORY-RANGES @ VEC:COUNT 0<> if E-SYNTAX throw then c d RANGES exit then
    key s" /Length" NAME= if d DIRECTORY-LENGTH @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-LENGTH ! exit then
-   key s" /Type" NAME= if c TEXT {: type:str :}
-      type s" /XRef" NAME= d DIRECTORY-TYPED ! type s" /ObjStm" NAME= d DIRECTORY-OBJECT-STREAM ! exit then
-   key s" /N" NAME= if d DIRECTORY-OBJECTS @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-OBJECTS ! exit then
-   key s" /First" NAME= if d DIRECTORY-FIRST @ -1 <> if E-SYNTAX throw then c INTEGER d DIRECTORY-FIRST ! exit then
+   key s" /Type" NAME= if c TEXT s" /XRef" NAME= d DIRECTORY-TYPED ! exit then
    key s" /Filter" NAME= if c d FILTER exit then
    key s" /DecodeParms" NAME= if c d PARAMS exit then
    c c TEXT VALUE-REST ;
@@ -705,15 +698,79 @@ private
       num row OBJECT-SLOT-NUMBER ! offset row OBJECT-SLOT-OFFSET ! offset
    loop drop
    c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then stream ;
+: REF-VALUE ( str ^CURSOR:cursor -- reference )
+   {: raw:str c:^ :} raw c CURSOR:INIT c REF {: ref:reference :}
+   c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then ref ;
+: REF? ( ^CURSOR:cursor -- bool )
+   {: c:^ :} c CURSOR:POSITION {: at:n :}
+   c LAYOUT c CURSOR:PEEK dup 48 < swap 57 > or if c at CURSOR:SEEK false exit then
+   c TEXT DIGITS? if c TEXT DIGITS? if c TEXT s" R" STR:= else false then else false then
+   c at CURSOR:SEEK ;
+\ RAW is a value's exact spelling, empty when absent. One that does not end in
+\ R is direct, and a long array is not read twice.
+: DIRECT? ( str -- bool )
+   {: raw:str :} raw STR:LEN 0= if true exit then raw raw STR:LEN 1- AT 82 <> ;
+: CURSOR-IN ( ^ARENA:arena -- ^CURSOR:cursor ) ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW ;
+STRUCTURE stream-fields OPAQUE DERIVE addr
+   FIELD length str
+   FIELD filter str
+   FIELD parms str
+;STRUCTURE
+: ONCE! ( str ^str -- )
+   {: value:str slot:^ :} slot @ STR:LEN 0<> if E-SYNTAX throw then value slot ! ;
+: STREAM-FIELD ( str str ^stream-fields -- )
+   {: key:str value:str f:^ :}
+   key s" /Length" NAME= if value f STREAM-FIELDS-LENGTH ONCE! exit then
+   key s" /Filter" NAME= if value f STREAM-FIELDS-FILTER ONCE! exit then
+   key s" /DecodeParms" NAME= if value f STREAM-FIELDS-PARMS ONCE! then ;
+STRUCTURE object-stream-fields OPAQUE DERIVE addr
+   FIELD stream stream-fields
+   FIELD kind str
+   FIELD count str
+   FIELD first str
+;STRUCTURE
+: OBJECT-STREAM-FIELD ( str str ^object-stream-fields -- )
+   {: key:str value:str f:^ :}
+   key s" /Type" NAME= if value f OBJECT-STREAM-FIELDS-KIND ONCE! exit then
+   key s" /N" NAME= if value f OBJECT-STREAM-FIELDS-COUNT ONCE! exit then
+   key s" /First" NAME= if value f OBJECT-STREAM-FIELDS-FIRST ONCE! exit then
+   key s" /Encrypt" NAME= if value s" null" STR:= 0= if E-ENCRYPTED throw then exit then
+   key value f OBJECT-STREAM-FIELDS-STREAM STREAM-FIELD ;
+\ A value of an object stream's own dictionary. A reference there names no
+\ object in an object stream (ISO 32000-1, 7.5.7), which could be this one.
+: RAW-RESOLVED ( ^index str ^CURSOR:cursor -- str )
+   {: ix:^ raw:str c:^ :} raw DIRECT? if raw exit then
+   raw c CURSOR:INIT c REF? 0= if raw exit then
+   ix ix raw c REF-VALUE ENTRY-OF c RAW-OBJECT
+   c REF? if E-REFERENCE throw then c VALUE ;
+\ A filter or its parameters, alone or in an array of one.
+: SOLE-VALUE ( ^index str ^CURSOR:cursor -- str )
+   {: ix:^ raw:str c:^ :} ix raw c RAW-RESOLVED {: value:str :}
+   value 0 PEEK-AT 91 <> if value exit then
+   value c CURSOR:INIT c s" [" EXPECT c VALUE {: only:str :} c s" ]" EXPECT
+   ix only c RAW-RESOLVED ;
+: FLATE? ( ^index str ^CURSOR:cursor -- bool )
+   SOLE-VALUE {: name:str :} name STR:LEN 0= if false exit then
+   name s" /FlateDecode" NAME= 0= if E-XREF-FORM throw then true ;
+: OBJECT-STREAM-PARM ( str str ^index ^CURSOR:cursor -- )
+   {: key:str value:str ix:^ c:^ :} key s" /Predictor" NAME= 0= if exit then
+   ix value c RAW-RESOLVED UNSIGNED 1 <> if E-XREF-FORM throw then ;
+: OBJECT-STREAM-PARMS ( ^index str ^CURSOR:cursor ^CURSOR:cursor -- )
+   {: ix:^ raw:str c:^ value:^ :} ix raw value SOLE-VALUE {: dict:str :}
+   dict STR:LEN 0= dict s" null" STR:= or if exit then
+   dict c CURSOR:INIT c [: ix value OBJECT-STREAM-PARM ;] DICT-EACH ;
 : STREAM-IN ( ^index ^entry ^ARENA:arena ^ARENA:arena -- ^object-stream )
    {: ix:^ e:^ a:^ scratch:^ :}
-   scratch ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
-   ix e c RAW-OBJECT scratch NEW-DIRECTORY {: d:^ :} c d DICTIONARY
-   d DIRECTORY-OBJECT-STREAM @ 0= d DIRECTORY-PREDICTOR @ 1 <> or
-   d DIRECTORY-LENGTH @ 0< or if E-XREF-FORM throw then
-   c d DIRECTORY-LENGTH @ STREAM-DATA {: raw:str :}
-   d DIRECTORY-FLATE @ if raw a DECODING else raw then
-   d DIRECTORY-OBJECTS @ d DIRECTORY-FIRST @ a scratch OBJECT-SLOTS ;
+   scratch CURSOR-IN {: c:^ :} scratch CURSOR-IN {: value:^ :}
+   scratch ARENA:ALLOCATOR [type] object-stream-fields ALLOC:NEW {: f:^ :}
+   ix e c RAW-OBJECT c [: f OBJECT-STREAM-FIELD ;] DICT-EACH
+   ix f OBJECT-STREAM-FIELDS-KIND @ value RAW-RESOLVED s" /ObjStm" NAME= 0= if E-XREF-FORM throw then
+   f OBJECT-STREAM-FIELDS-STREAM {: s:^ :}
+   c ix s STREAM-FIELDS-LENGTH @ value RAW-RESOLVED UNSIGNED STREAM-DATA {: raw:str :}
+   ix s STREAM-FIELDS-PARMS @ c value OBJECT-STREAM-PARMS
+   ix s STREAM-FIELDS-FILTER @ value FLATE? if raw a DECODING else raw then
+   ix f OBJECT-STREAM-FIELDS-COUNT @ value RAW-RESOLVED UNSIGNED
+   ix f OBJECT-STREAM-FIELDS-FIRST @ value RAW-RESOLVED UNSIGNED a scratch OBJECT-SLOTS ;
 : READ-OBJECT-STREAM ( ^index ^entry ^ARENA:arena -- ^object-stream )
    {: ix:^ e:^ a:^ :} ARENA:NEW {: scratch:^ :}
    [: ix e a scratch STREAM-IN ;] [: scratch ARENA:RELEASE ;] finally ;
@@ -775,14 +832,6 @@ STRUCTURE page-frame DERIVE addr
 ;STRUCTURE
 : REF= ( reference reference -- bool )
    PDF-REFERENCE:UNMAKE {: b:n bg:n :} PDF-REFERENCE:UNMAKE {: a:n ag:n :} a b = ag bg = and ;
-: REF-VALUE ( str ^CURSOR:cursor -- reference )
-   {: raw:str c:^ :} raw c CURSOR:INIT c REF {: ref:reference :}
-   c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then ref ;
-: REF? ( ^CURSOR:cursor -- bool )
-   {: c:^ :} c CURSOR:POSITION {: at:n :}
-   c LAYOUT c CURSOR:PEEK dup 48 < swap 57 > or if c at CURSOR:SEEK false exit then
-   c TEXT DIGITS? if c TEXT DIGITS? if c TEXT s" R" STR:= else false then else false then
-   c at CURSOR:SEEK ;
 public
 \ Open either a direct value or the indirect reference it names. The
 \ cursor borrows its immutable source; no new object tree is made. An
@@ -806,10 +855,9 @@ public
    again ;
 
 private
-\ The value a dictionary member stands for. RAW is its exact spelling: one
-\ that does not end in R is direct, and a long array is not read twice.
+\ The value a dictionary member stands for; an absent one stays empty.
 : RESOLVED ( ^index str ^CURSOR:cursor -- str )
-   {: ix:^ raw:str c:^ :} raw raw STR:LEN 1- AT 82 <> if raw exit then
+   {: ix:^ raw:str c:^ :} raw DIRECT? if raw exit then
    ix raw c RESOLVE c VALUE ;
 public
 \ The next element of the array the cursor is in, as the value it stands for,
@@ -818,8 +866,8 @@ public
 : ELEMENT ( ^index ^CURSOR:cursor -- str )
    {: ix:^ c:^ :} c WHOLE {: s:str :}
    s c CURSOR:POSITION PAST-LAYOUT {: at:n :} s at PAST-INTEGER {: end:n :}
-   end at = if c at CURSOR:SEEK
-      c TEXT dup s" ]" STR:= if exit then {: first:str :} c first VALUE-FROM exit
+   end at = if c at CURSOR:SEEK c TEXT {: first:str :}
+      first 0 PEEK-AT dup 91 = over 60 = or over 62 = or swap 0 < or if c first VALUE-FROM else first then exit
    then
    s end PAST-REF {: past:n :} s at past at - STR:SLICE {: raw:str :}
    past end = if raw else ix raw c RESOLVE c VALUE s c CURSOR:INIT then
@@ -863,7 +911,6 @@ STRUCTURE catalog OPAQUE DERIVE addr
    key s" /CropBox" NAME= if ix value c p PDF-PAGE:CROP-BOX INHERITABLE! exit then
    key s" /Rotate" NAME= if ix value c p PDF-PAGE:ROTATE INHERITABLE! exit then
    key s" /Contents" NAME= if value p PDF-PAGE:CONTENTS ! exit then ;
-: CURSOR-IN ( ^ARENA:arena -- ^CURSOR:cursor ) ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW ;
 \ Zero is unseen; the all-ones value is an internal Pages node; every
 \ other value is the first ordinal of a Page. Choose the narrowest width
 \ that holds the declared count, without an arbitrary maximum page count.
@@ -962,19 +1009,6 @@ public
    {: ix:^ sink :} ARENA:NEW {: a:^ :}
    [: ix sink a PAGES-IN ;] [: a ARENA:RELEASE ;] finally ;
 private
-STRUCTURE stream-fields OPAQUE DERIVE addr
-   FIELD length str
-   FIELD filter str
-   FIELD parms str
-;STRUCTURE
-: STREAM-FIELD ( str str ^stream-fields -- )
-   {: key:str value:str f:^ :}
-   key s" /Length" NAME= if f STREAM-FIELDS-LENGTH @ STR:LEN 0<> if E-SYNTAX throw then
-      value f STREAM-FIELDS-LENGTH ! exit then
-   key s" /Filter" NAME= if f STREAM-FIELDS-FILTER @ STR:LEN 0<> if E-SYNTAX throw then
-      value f STREAM-FIELDS-FILTER ! exit then
-   key s" /DecodeParms" NAME= if f STREAM-FIELDS-PARMS @ STR:LEN 0<> if E-SYNTAX throw then
-      value f STREAM-FIELDS-PARMS ! then ;
 : STREAM-LENGTH ( ^index str ^CURSOR:cursor -- n )
    {: ix:^ raw:str c:^ :}
    raw DIGITS? if raw UNSIGNED exit then
@@ -990,37 +1024,40 @@ STRUCTURE stream-fields OPAQUE DERIVE addr
    name s" /RunLengthDecode" NAME= if 4 exit then
    name s" /LZWDecode" NAME= if 5 exit then E-STREAM-FORM throw ;
 : CODEC? ( n -- bool ) dup 1 = swap 5 = or ;
-: STREAM-FILTER ( str ^CURSOR:cursor -- n n )
-   {: raw:str c:^ :}
+: STREAM-FILTER ( ^index str ^CURSOR:cursor -- n n )
+   {: ix:^ raw:str c:^ :}
    raw STR:LEN 0= raw s" null" STR:= or if 0 0 exit then
    raw c CURSOR:INIT c TEXT {: first:str :}
-   first s" [" STR:= if c TEXT FILTER-ID {: kind:n :}
-      c TEXT {: next:str :}
+   first s" [" STR:= if ix c ELEMENT FILTER-ID {: kind:n :}
+      ix c ELEMENT {: next:str :}
       next s" ]" STR:= if kind CODEC? if 0 kind else kind 0 then
       else next FILTER-ID {: codec:n :}
          kind CODEC? codec CODEC? 0= or if E-STREAM-FORM throw then
          c s" ]" EXPECT kind codec then
    else first FILTER-ID dup CODEC? if 0 swap else 0 then then
    c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then ;
-: DECODE-PARM ( str str n ^n -- )
-   {: key:str value:str codec:n early:^ :}
-   key s" /Predictor" NAME= if value UNSIGNED 1 <> if E-STREAM-FORM throw then exit then
+: DECODE-PARM ( str str ^index n ^n ^CURSOR:cursor -- )
+   {: key:str value:str ix:^ codec:n early:^ c:^ :}
+   key s" /Predictor" NAME= if ix value c RESOLVED UNSIGNED 1 <> if E-STREAM-FORM throw then exit then
    key s" /EarlyChange" NAME= if
       codec 5 <> if E-STREAM-FORM throw then
-      value UNSIGNED dup 1 > if E-SYNTAX throw then early ! then ;
-: STREAM-PARMS ( str ^CURSOR:cursor n n ^ARENA:arena -- n )
-   {: raw:str c:^ armor:n codec:n a:^ :}
-   raw STR:LEN 0= raw s" null" STR:= or if 1 exit then raw c CURSOR:INIT
-   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: early:^ :} 1 early !
-   c TEXT {: first:str :} first s" [" STR:= if
-      armor 0<> if c s" null" EXPECT then
-      codec 0<> armor 0= or if c CURSOR:POSITION {: pos:n :} c TEXT {: next:str :}
-         next s" null" STR:= 0= if codec 0= if E-STREAM-FORM throw then
-            c pos CURSOR:SEEK c [: codec early DECODE-PARM ;] DICT-EACH then
-      then c s" ]" EXPECT
-   else armor 0<> if E-STREAM-FORM throw then
-      first s" null" STR:= 0= if c 0 CURSOR:SEEK c [: codec early DECODE-PARM ;] DICT-EACH then
-   then
+      ix value c RESOLVED UNSIGNED dup 1 > if E-SYNTAX throw then early ! then ;
+\ Leaves the cursor at the codec's own dictionary of parameters, if it has one.
+: CODEC-PARMS? ( ^index str ^CURSOR:cursor n n -- bool )
+   {: ix:^ raw:str c:^ armor:n codec:n :}
+   raw STR:LEN 0= raw s" null" STR:= or if false exit then
+   raw c CURSOR:INIT c TEXT s" [" STR:= 0= if
+      armor 0<> if E-STREAM-FORM throw then c 0 CURSOR:SEEK true exit then
+   armor 0<> if ix c ELEMENT s" null" STR:= 0= if E-SYNTAX throw then then
+   codec 0<> armor 0= or if ix c ELEMENT else s" null" then {: dict:str :}
+   dict s" null" STR:= 0= {: given:bool :} given codec 0= and if E-STREAM-FORM throw then
+   c s" ]" EXPECT c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then
+   given if dict c CURSOR:INIT then given ;
+: STREAM-PARMS ( ^index str ^CURSOR:cursor n n ^ARENA:arena -- n )
+   {: ix:^ raw:str c:^ armor:n codec:n a:^ :}
+   ix raw c armor codec CODEC-PARMS? 0= if 1 exit then
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: early:^ :} 1 early ! a CURSOR-IN {: value:^ :}
+   c [: ix codec early value DECODE-PARM ;] DICT-EACH
    c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then early @ ;
 : RAW-EACH ( str [ str -- ] -- n )
    {: raw:str sink :}
@@ -1036,10 +1073,12 @@ public
    ix ix ref ENTRY-OF c RAW-OBJECT
    c [: f STREAM-FIELD ;] DICT-EACH
    ix f STREAM-FIELDS-LENGTH @ value STREAM-LENGTH {: len:n :}
-   c len STREAM-DATA f STREAM-FIELDS-FILTER @ f STREAM-FIELDS-PARMS @ ;
+   c len STREAM-DATA
+   ix f STREAM-FIELDS-FILTER @ value RESOLVED ix f STREAM-FIELDS-PARMS @ value RESOLVED ;
 public
-\ The exact encoded bytes and filter/parameter spans, all borrowed from the
-\ index. No decoding or copy, including for image codecs not handled here.
+\ The exact encoded bytes, then the values of /Filter and /DecodeParms, empty
+\ when absent; an element of either array may still be a reference. All borrow
+\ from the index: no decoding or copy, even for image codecs not handled here.
 : ENCODED-STREAM ( ^index reference -- str str str )
    {: ix:^ ref:reference :} ARENA:NEW {: a:^ :}
    [: ix ref a STREAM-SOURCE ;] [: a ARENA:RELEASE ;] finally ;
@@ -1130,9 +1169,10 @@ CAST: >STREAM-READER ( ^u8 -- ^stream-reader )
 public
 \ Borrow encoded source and open one independent pull decoder. The owner
 \ releases the libz state even on refusal; raw streams need no decoder.
-: STREAM-OPEN ( str str str ^ARENA:arena -- ^stream-reader )
-   {: raw:str filter:str parms:str a:^ :}
-   a CURSOR-IN {: c:^ :} filter c STREAM-FILTER {: armor:n codec:n :} parms c armor codec a STREAM-PARMS {: early:n :}
+: STREAM-OPEN ( ^index str str str ^ARENA:arena -- ^stream-reader )
+   {: ix:^ raw:str filter:str parms:str a:^ :}
+   a CURSOR-IN {: c:^ :} ix filter c STREAM-FILTER {: armor:n codec:n :}
+   ix parms c armor codec a STREAM-PARMS {: early:n :}
    a [type] stream-reader width>n [: DROP-STREAM ;] ARENA:ALLOC-DISPOSE drop >STREAM-READER {: reader:^ :}
    raw reader STREAM-READER-RAW !
    codec reader STREAM-READER-CODEC !
@@ -1191,24 +1231,24 @@ public
    raw STR:LEN at - dst STR:LEN min {: count:n :}
    raw STR:DATA at + dst STR:DATA count BYTE-COPY count reader STREAM-READER-POSITION +! count ;
 private
-: DECODE-IN ( str str str [ str -- ] ^ARENA:arena -- n )
-   {: raw:str filter:str parms:str sink a:^ :}
-   raw filter parms a STREAM-OPEN {: r:^ :}
+: DECODE-IN ( ^index str str str [ str -- ] ^ARENA:arena -- n )
+   {: ix:^ raw:str filter:str parms:str sink a:^ :}
+   ix raw filter parms a STREAM-OPEN {: r:^ :}
    r COMPRESSED? 0= if r STREAM-READER-ARMOR @ MATCH nullable none OF raw sink RAW-EACH exit ENDOF some OF drop ENDOF ;MATCH then
    a 16384 ARENA:ALLOC SPAN:MAKE {: buffer:SPAN:span<u8> :}
    0 begin r buffer STREAM-READ dup 0<> while {: n:n :} TASK:PAUSE
       buffer n SPAN:TAKE SPAN:$ sink execute n +
    repeat drop ;
 public
-: DECODE-STREAM ( str str str [ str -- ] -- n )
-   {: raw:str filter:str parms:str sink :} ARENA:NEW {: a:^ :}
-   [: raw filter parms sink a DECODE-IN ;] [: a ARENA:RELEASE ;] finally ;
+: DECODE-STREAM ( ^index str str str [ str -- ] -- n )
+   {: ix:^ raw:str filter:str parms:str sink :} ARENA:NEW {: a:^ :}
+   [: ix raw filter parms sink a DECODE-IN ;] [: a ARENA:RELEASE ;] finally ;
 \ Read one ordinary stream by reference; decoded chunks are borrowed only
 \ during the sink call. Length may be an indirect integer. No decoded body
 \ is retained. The exact serialized object extent is checked before output.
 : STREAM-EACH ( ^index reference [ str -- ] -- n )
    {: ix:^ ref:reference sink :} ARENA:NEW {: a:^ :}
-   [: ix ref a STREAM-SOURCE sink a DECODE-IN ;] [: a ARENA:RELEASE ;] finally ;
+   [: ix ix ref a STREAM-SOURCE sink a DECODE-IN ;] [: a ARENA:RELEASE ;] finally ;
 private
 : ARRAY-CONTENTS ( ^index ^CURSOR:cursor [ str -- ] -- n )
    {: ix:^ c:^ sink :}
