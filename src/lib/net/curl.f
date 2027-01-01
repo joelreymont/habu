@@ -86,9 +86,10 @@
 \ libcurl keeps the piece, and the stream is held. Once the owner has copied
 \ all the vector holds into spans NEXT-ARM armed, the loop empties it in either
 \ state, and a held stream resumes: libcurl hands the kept piece back and it
-\ is flowing. A fast server waits in the kernel's window, and a stream not
-\ COMPRESSED! holds at most the hold and one piece (CURL_MAX_WRITE_SIZE, 16384
-\ bytes).
+\ is flowing. A vector the loop finds still empty gives back its room past
+\ STREAM-KEPT-BYTES. A fast server waits in the kernel's window, and a stream
+\ not COMPRESSED! holds at most the hold and one piece (CURL_MAX_WRITE_SIZE,
+\ 16384 bytes).
 \
 \ curl_multi_wakeup says "a record changed": a START, a NEXT-ARM, a ready
 \ window, a CANCEL, an abandoned record or the loop's stop; the loop scans the
@@ -1965,6 +1966,8 @@ $7FFFFFFF constant POLL-MS
 1000 constant TRANSFER-POLL-MS
 \ Bounds a stream's memory.
 $100000 constant STREAM-HOLD-BYTES
+\ The room an idle stream's emptied vector keeps, which a piece of text fits.
+4096 constant STREAM-KEPT-BYTES
 
 0 constant CURLM-OK
 1 constant MSG-DONE                       \ CURLMSG_DONE
@@ -2812,12 +2815,22 @@ HB-TARGET-MACOS? [if]
    CURLM-OK ;
 
 
-\ The pace machine's owner-copied-all step. The vector is emptied before the
-\ resume, inside which libcurl may hand the kept piece back.
+\ Gives back the emptied vector's room past STREAM-KEPT-BYTES, unless memory is
+\ too short to move it.
+: STREAM-TRIM ( ^VEC:vector<u8> -- ) {: v:^ :}
+   v VEC:CAP STREAM-KEPT-BYTES <= if exit then
+   [: v STREAM-KEPT-BYTES VEC:TRIM-N ;] catch {: code:n :}
+   code 0<> code E-MEM-MAP <> and if code throw then ;
+
+
+\ The pace machine's owner-copied-all step, which trims a vector an earlier one
+\ emptied. It empties the vector before the resume, inside which libcurl may
+\ hand the kept piece back.
 : PACE-STEP ( n -- n ) {: idx:n :}
    idx REC {: r:^ :}
    r BODY@ {: v:^ :}
    v VEC:COUNT r RECORD-OFFSET @ > if CURLE-OK exit then
+   v VEC:COUNT 0= if v STREAM-TRIM CURLE-OK exit then
    v 0 VEC:RESIZE
    0 r RECORD-OFFSET !
    r RECORD-PAUSED @ 0= if CURLE-OK exit then

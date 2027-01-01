@@ -2261,8 +2261,7 @@ variable NOTE-U
    PLACE+ SB-LOGGED
    s" no-progress" MODEL:E-TRANSPORT FAILS
    s" warn" s" chat test-generation" MODEL-PEER:BASE-URL$ s" /responses resp_quiet" SB-LINE
-   s" MODEL:E-TRANSPORT status 200" SB-APPEND
-   S\" {\qid\q:\qresp_quiet\q,\qstatus\q:\qqueued\q,\qoutput\q:[]}" BODY+
+   s" MODEL:E-TRANSPORT status 200, last event response.created" SB-APPEND
    s"  in # ms; connection # new, HTTP/1.1, #" SB-APPEND CONNECTION-TAIL+
    s" ; events response.created=1; no output" SB-APPEND PLACE+ SB-LOGGED ;
 

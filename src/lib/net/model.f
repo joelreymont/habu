@@ -338,12 +338,13 @@ STRUCTURE ledger DERIVE addr
 CAST: >LEDGER ( ^u8 -- ^ledger )
 
 \ A chat's event stream: whether it delivered an event, whether the response
-\ ended, an error event's fault, its first output's TIME:MONO-NS, 0 if none,
-\ the decoder reading it and the decoder's state.
+\ ended, an error event's fault, its last event's type entry, its first
+\ output's TIME:MONO-NS, 0 if none, the decoder reading it and its state.
 STRUCTURE stream DERIVE addr
    FIELD heard bool
    FIELD done bool
    FIELD fault n
+   FIELD last n
    FIELD output-ns n
    FIELD decoder option<SSE:decoder>
    FIELD sse SSE:state
@@ -566,8 +567,8 @@ CAST: >REQUEST ( ^u8 -- ^request )
 1800 constant SEND-SECONDS
 \ A chat, count or compaction connect (DNS, TCP, TLS) past this ends E-TRANSPORT.
 60 constant CONNECT-SECONDS
-\ The room a read of an event stream lands in, until one fills it, and after;
-\ an event may span reads.
+\ The room a read of an event stream lands in, and once one fills it
+\ (FIT-CHUNK); an event may span reads.
 4096 constant CHUNK-BYTES
 16384 constant CHUNK-MOST
 1 constant OPENAI
@@ -1102,7 +1103,8 @@ SHARED-LOCK TASK:FACILITY-INIT
       {: entry:^ :}
       off entry !  s STR:LEN entry 1 cells + !  0 entry 2 cells + !
    then
-   1 idx 2 c EVENT-CELL +! ;
+   1 idx 2 c EVENT-CELL +!
+   idx c STREAM STREAM-LAST ! ;
 
 : BUFFER$ ( ^n -- str ) BUF:SPAN$ BUF:BLEN>N >str ;
 \ The generation model, effort and tier: the purpose entry's when the latest call
@@ -1158,6 +1160,7 @@ SHARED-LOCK TASK:FACILITY-INIT
    ;MATCH ;
 : JOURNAL-RECORD$ ( ^call -- str ) JOURNAL-RECORD-BYTES VEC:BYTES ;
 : REPLAY-CONTENT$ ( ^call -- str ) REPLAY-CONTENT-BUF BUFFER$ ;
+\ The last reply's body, empty when its stream ended before its response did.
 : RESPONSE$ ( ^call -- str )
    {: c :}
    c RESPONSE-BUF HELD c MODEL-CALL:RESPONSE-U @ SPAN:TAKE SPAN:$ ;
@@ -3786,11 +3789,12 @@ TASK:+USER CHARGES nullable<charge>
    body [: SIZE-BODY? ;] FOUND? ;
 
 
-\ Room in the response buffer for at least one byte past those received.
+\ Room in the response buffer for at least one byte past those received, and
+\ for SCRATCH-INITIAL, as a chat's first event leaves the buffer no block.
 : GROW-REPLY ( ^call -- ^call )
    {: c :}
    c RESPONSE-BUF {: buf:^ :}
-   buf buf BUF:LEN@ BUF:BLEN>N 1+ BUF:N>BLEN BUF:ENSURE
+   buf buf BUF:LEN@ BUF:BLEN>N 1+ SCRATCH-INITIAL max BUF:N>BLEN BUF:ENSURE
    c ;
 
 
@@ -4529,6 +4533,7 @@ TASK:+USER CHARGES nullable<charge>
    c CLEAR-SERVED-BY
    c RESPONSE-ID-BUF BUF:CLEAR
    0 c STREAM STREAM-FAULT !
+   0 c STREAM STREAM-LAST !
    false c STREAM STREAM-DONE !
    false c STREAM STREAM-HEARD !
    0 c STREAM STREAM-OUTPUT-NS !
@@ -4625,10 +4630,16 @@ TASK:+USER CHARGES nullable<charge>
    s"  (" LOG:TEXT+ cause LOG:TEXT+ s" )" LOG:TEXT+ ;
 
 
-\ The text becomes the call's reply.
+\ The text becomes the call's reply; it may not be the reply's own. A block
+\ too small for it goes before the next is taken.
 : KEEP-REPLY ( str ^call -- )
    {: s:str c :}
-   s c RESPONSE-BUF REPLACE$
+   c RESPONSE-BUF {: buf:^ :}
+   s STR:LEN buf BUF:CAP@ BUF:BLEN>N > if
+      0 c MODEL-CALL:RESPONSE-U !
+      buf BUF:DISPOSE
+   then
+   s buf REPLACE$
    s STR:LEN c MODEL-CALL:RESPONSE-U ! ;
 
 \ The error event's error object: its error member when an object, else the
@@ -4648,9 +4659,8 @@ TASK:+USER CHARGES nullable<charge>
    fault s STREAM-FAULT !
    true s STREAM-DONE ! ;
 
-\ An event carrying the response object makes it the reply; the first names
-\ the response's id, and a status other than queued or in_progress ends the
-\ stream.
+\ The first event carrying the response object names its id; one whose status
+\ is neither queued nor in_progress makes it the reply and ends the stream.
 : RESPONSE-EVENT ( JSON:value ^call -- )
    {: v c :}
    v s" response" JSON:FIND MATCH option
@@ -4658,9 +4668,10 @@ TASK:+USER CHARGES nullable<charge>
       some OF ENDOF
    ;MATCH {: r :}
    r JSON:OBJECT? 0= if E-RESPONSE throw then
-   r JSON:TEXT$ c KEEP-REPLY
    c RESPONSE-ID$ STR:LEN 0= if r c KEEP-ID then
-   r RUNNING? 0= if true c STREAM STREAM-DONE ! then ;
+   r RUNNING? if exit then
+   r JSON:TEXT$ c KEEP-REPLY
+   true c STREAM STREAM-DONE ! ;
 
 \ Appends "/" and the object's member to the key when the member is a
 \ string; answers whether it was.
@@ -4700,7 +4711,7 @@ TASK:+USER CHARGES nullable<charge>
    {: c ev:str :}
    c STREAM {: s :}
    s STREAM-HEARD @ 0= if
-      c RESPONSE-BUF BUF:CLEAR
+      c RESPONSE-BUF BUF:DISPOSE
       0 c MODEL-CALL:RESPONSE-U !
       true s STREAM-HEARD !
    then
@@ -4804,13 +4815,16 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    construct answer spoiled ;
 
 
-\ The room a wide reply took goes back before the next request waits.
-: NARROW-CHUNK ( ^call -- )
-   CHUNK-BUF {: buf:^ :}
+\ Empties the chunk and makes its room n bytes, unless memory is too short to
+\ move it: a read then lands in the room it has.
+: CHUNK-ROOM! ( n ^call -- )
+   CHUNK-BUF {: room:n buf:^ :}
    buf BUF:CLEAR
-   buf BUF:CAP@ BUF:BLEN>N CHUNK-BYTES > if
-      buf CHUNK-BYTES BUF:N>BLEN BUF:RESIZE
-   then ;
+   buf BUF:CAP@ BUF:BLEN>N room = if exit then
+   [: buf room BUF:N>BLEN BUF:RESIZE ;] catch {: code:n :}
+   code 0<> code E-MEM-MAP <> and if code throw then ;
+
+: NARROW-CHUNK ( ^call -- ) CHUNK-BYTES swap CHUNK-ROOM! ;
 
 : CLEAR-REPLY ( ^call -- answer )
    {: c :}
@@ -4824,12 +4838,12 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    ;MATCH ;
 
 
-\ A read of got bytes that filled the chunk gives the reply's later reads more
-\ room, as more of the reply was there to read.
-: WIDEN-CHUNK ( n ^call -- )
-   CHUNK-BUF {: got:n buf:^ :}
-   got buf BUF:CAP@ BUF:BLEN>N < if exit then
-   buf BUF:CLEAR  buf CHUNK-MOST BUF:N>BLEN BUF:ENSURE ;
+\ The next read's room, by the n bytes the last one brought: one that filled
+\ the chunk left more of the reply to read, and one CHUNK-BYTES holds did not.
+: FIT-CHUNK ( n ^call -- )
+   {: got:n c :}
+   got c CHUNK-BUF BUF:CAP@ BUF:BLEN>N < 0= if CHUNK-MOST c CHUNK-ROOM! exit then
+   got CHUNK-BYTES <= if c NARROW-CHUNK then ;
 
 \ A 200 chunk feeds the decoder; any other is kept as the reply. A chunk that
 \ ends the response with a terminal event answers finished.
@@ -4843,7 +4857,7 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    c CHUNK-BUF BUF:CLEAR
    room got BUF:N>BLEN c CHUNK-BUF BUF:APPEND-SPAN
    status CURL:HTTP-STATUS>N 200 = if
-      [: d c FEED-CHUNK  got c WIDEN-CHUNK ;] catch
+      [: d c FEED-CHUNK  got c FIT-CHUNK ;] catch
    else
       [: c KEEP-CHUNK ;] catch
    then {: fault:n :}
@@ -5801,15 +5815,13 @@ public
 private
 
 \ Whether fault n's line names the reply's body: always for a reply MODEL
-\ could not use (E-RESPONSE, E-REFUSED, STREAM-CHECK's E-TRANSPORT, the only
-\ one with a status), else a non-empty body that came with a status and
-\ neither an OK status with no provider message nor a provider message that
-\ no stream error event carried.
+\ could not use (E-RESPONSE, E-REFUSED), else a non-empty body that came with
+\ a status and neither an OK status with no provider message nor a provider
+\ message that no stream error event carried.
 : BODY? ( n ^call -- bool )
    {: code:n c :}
    c MODEL-CALL:HTTP-STATUS @ {: status:n :}
-   code E-RESPONSE = code E-REFUSED = or
-   code E-TRANSPORT = status 200 = and or if true exit then
+   code E-RESPONSE = code E-REFUSED = or if true exit then
    status 0= if false exit then
    c STREAM STREAM-FAULT @ 0<> {: event:bool :}
    c ERROR$ STR:LEN 0<> {: told:bool :}
@@ -5825,7 +5837,8 @@ private
 
 \ The reply's status, the error code and provider message it names, and its
 \ body's size when BODY? names it: the body is customer text, written only on
-\ BODY-LINE's debug line.
+\ BODY-LINE's debug line. For STREAM-CHECK's E-TRANSPORT, the only one with a
+\ status, the type of the stream's last event.
 : REPLY+ ( n ^call -- )
    {: code:n c :}
    c MODEL-CALL:HTTP-STATUS @ {: status:n :}
@@ -5834,8 +5847,8 @@ private
       s" : unknown configured model" LOG:TEXT+ exit
    then
    c ERROR-CODE-BYTES VEC:BYTES {: named:str :}
-   code E-RESPONSE = code E-REFUSED = or
-   code E-TRANSPORT = status 200 = and or {: unusable:bool :}
+   code E-TRANSPORT = status 200 = and {: early:bool :}
+   code E-RESPONSE = code E-REFUSED = or early or {: unusable:bool :}
    c ERROR$ STR:LEN 0<> unusable 0= and {: told:bool :}
    unusable 0= if
       status 0= if exit then
@@ -5844,6 +5857,9 @@ private
    s"  status " LOG:TEXT+ status LOG:INT+
    named STR:LEN 0<> if s"  code " LOG:TEXT+ named LOG:TEXT+ then
    told if s" : " LOG:TEXT+ c ERROR$ LOG:TEXT+ then
+   early if
+      s" , last event " LOG:TEXT+ c STREAM STREAM-LAST @ c EVENT-TYPE$ LOG:TEXT+
+   then
    code c BODY? 0= if exit then
    s"  body " LOG:TEXT+ c RESPONSE$ STR:LEN LOG:INT+ s"  B" LOG:TEXT+ ;
 
@@ -6210,8 +6226,8 @@ ENUM put-event put ;ENUM
       c MODEL-CALL:CANCELLED @ dup  fault replayed rot c KEPT-ENDING ;]
    [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally ;
 
-\ Ends the call's transfer, charge, decoder and handle, wipes its header and
-\ parses its reply, keeping the first fault; lands it and answers its ending.
+\ Ends the call's transfer, charge, decoder and handle, narrows its chunk, wipes
+\ its header, parses its reply, keeps the first fault, lands it, answers its end.
 : SETTLE-SENSE ( ^call -- ending )
    {: c :}
    c RECEIPT {: r :}
@@ -6238,7 +6254,8 @@ ENUM put-event put ;ENUM
    c MODEL-CALL:HANDLE @ MATCH option
       none OF ENDOF
       some OF {: h:CURL:handle :}
-         [: h CURL:CLEANUP ;] catch {: freed:n :}
+         \ The transfer writes the chunk until its handle is cleaned up.
+         [: h CURL:CLEANUP  c NARROW-CHUNK ;] catch {: freed:n :}
          freed c KEEP-FAULT
       ENDOF
    ;MATCH

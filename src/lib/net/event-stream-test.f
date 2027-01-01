@@ -239,6 +239,59 @@ TYPED-VARIABLE CUTS ^VEC:vector<n>
    s\" \xEFdata: x\n\n" STR:LEN 1+ 0 ?do i EF-ONLY loop
    s\" \xEF\xBBdata: x\n\n" STR:LEN 1+ 0 ?do i EF-BB loop ;
 
+\ ---- every line form, whole and cut at every byte ------------------------
+
+3 constant FORMS
+
+\ Fields, comments and values of every form under LF, CR and CRLF.
+: FORM$ ( n -- str )
+   {: k:n :}
+   k 0= if
+      s\" \xEF\xBB\xBFevent: one\ndata: a\ndata:b\ndata:  c\ndata\ndata:\ndata: \ndata: d: e\n\n"
+      exit
+   then
+   k 1 = if
+      s\" event:two\revent\r: note\r:\r::\r :\rdata:x\rdata2: no\rdat: no\rlone\rid: 1\rretry:5\r\r"
+      exit
+   then
+   s\" event: three\r\nevent: four\r\ndata: y\r\n\r\nevent: none\r\n\r\n\r\ndata:z\r\n\r\ndata: cut" ;
+
+: FORM-EVENTS ( n -- )
+   {: k:n :}
+   k 0= if s" one" s\" a\nb\n c\n\n\n\nd: e" EXPECT exit then
+   k 1 = if s" message" s" x" EXPECT exit then
+   s" four" s" y" EXPECT  s" message" s" z" EXPECT ;
+
+: FORM-SEND ( n [ SSE:decoder str -- ] -- )
+   {: k:n xt :}
+   RESET  k FORM-EVENTS
+   A-OPEN {: d:SSE:decoder :}
+   d k FORM$ xt execute
+   d SSE:FINISH d SSE:CLOSE
+   GOT @ VEC:BYTES WANT @ VEC:BYTES T$= ;
+
+: SEND-BYTES ( SSE:decoder str -- )
+   {: d:SSE:decoder s:str :}
+   s STR:LEN 0 ?do d s STR:DATA i + 1 >str SEND loop ;
+
+: SEND-CUT ( SSE:decoder str n -- )
+   {: d:SSE:decoder s:str cut:n :}
+   d s STR:DATA cut >str SEND
+   d s STR:DATA cut + s STR:LEN cut - >str SEND ;
+
+: FORM-CUTS ( -- )
+   s" a line of any form reads the same whole and cut at every byte" T-LABEL
+   FORMS 0 do
+      i [: SEND ;] FORM-SEND
+      i [: SEND-BYTES ;] FORM-SEND
+      i {: k:n :}
+      k FORM$ STR:LEN 1+ 0 ?do
+         i {: cut:n :}
+         k [: cut SEND-CUT ;] FORM-SEND
+      loop
+   loop
+   T-LABEL-CLEAR ;
+
 : LARGE-EVENT ( -- )
    RESET BIG @ 0 VEC:RESIZE
    s" data:" BIG APPEND
@@ -246,9 +299,12 @@ TYPED-VARIABLE CUTS ^VEC:vector<n>
    s\" \n\n" BIG APPEND
    A-OPEN {: d:SSE:decoder :}
    BIG @ VEC:BYTES d swap SEND
-   d SSE:CLOSE
    1 CALLS @ T=
-   GOT @ VEC:COUNT 70015 T= ;
+   GOT @ VEC:COUNT 70015 T=
+   RESET  s" message" s" small" EXPECT
+   d s\" data: small\n\n" SEND
+   d SSE:CLOSE
+   1 CHECK ;
 
 : INVALID-UTF8 ( -- )
    RESET
@@ -282,7 +338,7 @@ TYPED-VARIABLE CUTS ^VEC:vector<n>
 : RUN ( -- )
    T-RESET
    GOT FRESH WANT FRESH BIG FRESH
-   FEED-PROPERTY TWO-DECODERS BOM-SPLITS LARGE-EVENT INVALID-UTF8
+   FEED-PROPERTY TWO-DECODERS BOM-SPLITS FORM-CUTS LARGE-EVENT INVALID-UTF8
    CALLBACK-FAILURE MISUSE
    BIG @ VEC:DELETE WANT @ VEC:DELETE GOT @ VEC:DELETE
    T-REPORT

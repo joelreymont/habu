@@ -2,18 +2,20 @@
 \ share: a property of tasks that take and give back drawn texts at once, the
 \ setters and CLOSE that hold and release one, the journal input a discarded
 \ request gives back, the chunk a chat reads its reply through, and, on Linux,
-\ the memory of calls that wait for a reply. It takes MODEL's private words with
-\ EXPORT. A peer task reads each request whole and answers the one chat, and
-\ none of the waiting calls.
+\ the memory of calls that wait for a reply and of calls that read one. It takes
+\ MODEL's private words with EXPORT. A peer task reads each request whole,
+\ answers the one chat and starts each waiting call's reply.
 \ Run: bin/hb --load src/lib/net/model-shared-test.f
 require src/lib/adt/option.f
 require src/lib/adt/result.f
 require src/lib/byte-buffer.f
+require src/lib/ffi-abi.f
 require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/heap.f
 require src/lib/map-core.f
 require src/lib/net/curl.f
+require src/lib/net/event-stream.f
 require src/lib/net/model.f
 require src/lib/net/tcp4.f
 require src/lib/net/test-model.f
@@ -29,10 +31,13 @@ require src/lib/vector.f
 package MODEL-SHARED-TEST
 using MODEL
 private
+EXPORT MODEL:CHAT-CHUNK
 EXPORT MODEL:CHUNK-BUF
 EXPORT MODEL:CHUNK-BYTES
 EXPORT MODEL:CHUNK-MOST
 EXPORT MODEL:CLEAR-REPLY
+EXPORT MODEL:EVENT-TYPE-COUNT
+EXPORT MODEL:HELD
 EXPORT MODEL:N>SHARED
 EXPORT MODEL:SHARED>N
 EXPORT MODEL:SHARED-MAP
@@ -44,8 +49,10 @@ EXPORT MODEL:SHARED$
 EXPORT MODEL:SHARED-GIVE
 EXPORT MODEL:SHARED-KEY$
 EXPORT MODEL:SHARED-TAKE
+EXPORT MODEL:STREAM
+EXPORT MODEL:STREAM-DECODER
+EXPORT MODEL:STREAM-SSE
 EXPORT MODEL:SYSTEM$
-EXPORT MODEL:WIDEN-CHUNK
 
 \ ---- takers: tasks that hold and give back drawn texts ----
 
@@ -472,25 +479,53 @@ TYPED-VARIABLE URL-TEXT ^VEC:vector<u8>
    {: c :}
    0 c ASK  c AWAIT ;
 
+\ Takes a read of n bytes of a comment, which a stream may send at any length,
+\ and checks the room the next read gets.
+: READ-CHECK ( n n ^call -- )
+   {: got:n room:n c :}
+   [char] : c CHUNK-BUF HELD got SPAN:TAKE SPAN:FILL
+   200 CURL:>HTTP-STATUS got c CHAT-CHUNK drop
+   c CHUNK-CAP room T= ;
+
+: READS-CHECK ( ^call -- )
+   {: c :}
+   c STREAM STREAM-SSE SSE:OPEN {: d:SSE:decoder :}
+   d OPTION:SOME c STREAM STREAM-DECODER !
+   s" a read that leaves room in the chunk keeps it" T-LABEL
+   CHUNK-BYTES 1- CHUNK-BYTES c READ-CHECK
+   s" one that fills it widens the next" T-LABEL
+   CHUNK-BYTES CHUNK-MOST c READ-CHECK
+   s" which stays wide while reads need it" T-LABEL
+   CHUNK-BYTES 1+ CHUNK-MOST c READ-CHECK
+   CHUNK-MOST CHUNK-MOST c READ-CHECK
+   s" and is narrow again after one that does not" T-LABEL
+   CHUNK-BYTES CHUNK-BYTES c READ-CHECK
+   CHUNK-BYTES CHUNK-MOST c READ-CHECK
+   OPTION:NONE c STREAM STREAM-DECODER !
+   d SSE:CLOSE ;
+
 : TEST-CHUNK ( -- )
    NEW-CALL {: c :}
-   s" a read that leaves room in the chunk keeps it" T-LABEL
-   CHUNK-BYTES 1- c WIDEN-CHUNK  c CHUNK-CAP CHUNK-BYTES T=
+   c READS-CHECK
+   s" the next request waits with a narrow chunk" T-LABEL
+   c CLEAR-REPLY drop  c CHUNK-CAP CHUNK-BYTES T=
    LONG-REPLY
    ['] ANSWERING PEER-START
    c [: ANSWERED ;] CURL:WITH-LOOP
    PEER-END
-   s" a streamed reply that fills a read widens the chat's later reads" T-LABEL
-   c CHUNK-CAP CHUNK-MOST T=
-   s" the next request waits with a narrow chunk" T-LABEL
-   c CLEAR-REPLY drop  c CHUNK-CAP CHUNK-BYTES T=
+   s" a landed chat's chunk is narrow again" T-LABEL
+   c CHUNK-CAP CHUNK-BYTES T=
    c DROP-CALL ;
 
-\ ---- the memory of waiting calls ----
+\ ---- the memory of waiting and reading calls ----
 
+HB-TARGET-LINUX? [if]
 8 constant FIRST-CALLS       \ sent before the measure starts
 64 constant MORE-CALLS       \ the calls measured
+FIRST-CALLS MORE-CALLS + constant ALL-CALLS
 45000 constant CALL-MOST     \ what one may hold beyond its own text; it holds 39000
+15000 constant READ-MOST     \ what reading its reply's text may add; it adds 9000
+49152 constant LARGE-LEN     \ the text in each of the reply's first two events
 
 \ The bytes of the process's own memory now resident.
 : OWN-BYTES ( -- n )
@@ -499,14 +534,59 @@ TYPED-VARIABLE URL-TEXT ^VEC:vector<u8>
    v VEC:BYTES s" Anonymous:" LINE-N 1024 *
    v VEC:DELETE ;
 
+PROCESS-SYMBOLS
+FUNCTION: MALLINFO mallinfo2 ( ^u8 -- ) 80 STRUCT-RESULT ;FUNCTION
+10 TYPED-BUFFER INFO n
+
+\ The bytes of glibc's blocks in use, mapped (hblkhd) and others (uordblks),
+\ as glibc may keep resident what a call gave back.
+: HEAP-BYTES ( -- n )
+   0 INFO BYTE-VIEW MALLINFO  4 INFO @ 7 INFO @ + ;
+
 TYPED-VARIABLE CALLS ^VEC:vector<^call>
 TYPED-VARIABLE CONNS ^VEC:vector<TCP4:connection>
+variable EVENTS-READ         \ atomic: by all the calls; -1 until the peer may send
 
-\ Reads every call's request and answers none.
+\ Appends an event of the type whose response, of the status, holds the text.
+: LARGE+ ( str str str ^VEC:vector<u8> -- )
+   {: type:str status:str text:str v:^ :}
+   S\" data: {\qtype\q:\q" v VEC:APPEND  type v VEC:APPEND
+   S\" \q,\qresponse\q:{\qid\q:\qresp_1\q,\qstatus\q:\q" v VEC:APPEND
+   status v VEC:APPEND
+   S\" \q,\qinstructions\q:\q" v VEC:APPEND  text v VEC:APPEND
+   S\" \q}}\n\n" v VEC:APPEND ;
+
+\ REPLY-TEXT holds a reply's head and first two events, each of LARGE-LEN of
+\ text.
+: REPLY-START ( -- )
+   LARGE-LEN PROSE {: text:^ :}
+   REPLY-TEXT @ {: v:^ :}
+   v 0 VEC:RESIZE
+   S\" HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+   v VEC:APPEND
+   s" response.created" s" queued" text VEC:BYTES v LARGE+
+   s" response.in_progress" s" in_progress" text VEC:BYTES v LARGE+
+   text VEC:DELETE ;
+
+: READ-WAIT ( n -- ) [: dup EVENTS-READ atomic@ <= ;] TEST-WAIT:POLL drop ;
+
+\ Sends the text of n events to each connection, to one once the calls have
+\ read all sent before it, the events of earlier rounds included.
+: SEND-EACH ( str n n -- )
+   {: text:str events:n earlier:n :}
+   ALL-CALLS 0 do
+      earlier i events * + READ-WAIT
+      CONNS @ i VEC:AT @ text TCP4:WRITE SENT-OK
+   loop ;
+
+\ Reads every call's request, then starts every reply and ends none.
 : HOLDING ( -- )
-   FIRST-CALLS MORE-CALLS + 0 do
+   ALL-CALLS 0 do
       PEER-ACCEPT dup CONNS @ VEC:PUSH ! PEER-REQUEST
    loop
+   REPLY-TEXT @ VEC:BYTES 2 0 SEND-EACH
+   S\" data: {\qtype\q:\qresponse.output_text.delta\q,\qdelta\q:\qa\q}\n\n"
+   1 2 ALL-CALLS * SEND-EACH
    0 TASK:RETURN ;
 
 \ Waits until the peer has read n requests whole, so each of those calls has
@@ -529,31 +609,54 @@ TYPED-VARIABLE CONNS ^VEC:vector<TCP4:connection>
    code E-CANCELLED T=
    c DROP-CALL ;
 
+\ Takes what every call holds and publishes how many events they have read,
+\ each call's three of a type of its own. One that landed throws its fault.
+: CALLS-SERVE ( -- n )
+   0 CALLS @ VEC:COUNT 0 ?do
+      CALLS @ i VEC:AT @ {: c :}
+      c SERVE if c AWAIT then
+      c EVENT-TYPE-COUNT +
+   loop
+   dup EVENTS-READ atomic! ;
+
+: READING-CASE ( -- )
+   HEAP-BYTES {: before:n :}
+   [: CALLS-SERVE 3 ALL-CALLS * = ;] TEST-WAIT:POLL
+   HEAP-BYTES before - ALL-CALLS / {: each:n :}
+   s" a call that reads text holds at most READ-MOST beyond a waiting one" T-LABEL
+   each READ-MOST > if each READ-MOST T= then ;
+
 : WAITING-CASE ( -- )
    FIRST-CALLS ASK-MORE  FIRST-CALLS CALLS-WAIT
    OWN-BYTES {: before:n :}
-   MORE-CALLS ASK-MORE  FIRST-CALLS MORE-CALLS + CALLS-WAIT
+   MORE-CALLS ASK-MORE  ALL-CALLS CALLS-WAIT
    OWN-BYTES before - MORE-CALLS / {: each:n :}
    s" a waiting call holds at most CALL-MOST beyond its own text" T-LABEL
    each CALL-MOST OWN-LEN + > if each CALL-MOST T= then
    s" the calls' one text is held once" T-LABEL
-   FIRST-CALLS MORE-CALLS + {: all:n :}
    TOLD @ VEC:BYTES true CALLS @ 0 VEC:AT @ SHARED-KEY$ {: key:str :}
    SHARED-MAP @ key MAP:GET MATCH option
       none OF 0 ENDOF
       some OF N>SHARED SHARED-USES @ ENDOF
-   ;MATCH all T=
+   ;MATCH ALL-CALLS T=
+   READING-CASE
    s" a call given up lands E-CANCELLED" T-LABEL
    CALLS @ VEC:COUNT 0 ?do CALLS @ i VEC:AT @ ENDED loop ;
 
 : TEST-WAITING ( -- )
    HEAP:ALLOCATOR 0 [type] ^call VEC:NEW CALLS !
    HEAP:ALLOCATOR 0 [type] TCP4:connection VEC:NEW CONNS !
+   -1 EVENTS-READ atomic!
+   REPLY-START
    ['] HOLDING PEER-START
    [: WAITING-CASE ;] CURL:WITH-LOOP
    PEER-END
    CONNS @ VEC:COUNT 0 ?do CONNS @ i VEC:AT @ TCP4:CLOSE drop loop
    CONNS @ VEC:DELETE  CALLS @ VEC:DELETE ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: TEST-WAITING ( -- ) ;
+[then]
 
 : SHARED-TEST ( -- )
    T-RESET
@@ -566,7 +669,7 @@ TYPED-VARIABLE CONNS ^VEC:vector<TCP4:connection>
    s" http://127.0.0.1:1/v1" URL-TEXT @ VEC:APPEND
    TEST-JOURNAL
    TEST-CHUNK
-   HB-TARGET-LINUX? if TEST-WAITING then
+   TEST-WAITING
    TOLD @ VEC:DELETE  URL-TEXT @ VEC:DELETE  REPLY-TEXT @ VEC:DELETE
    T-REPORT ;
 

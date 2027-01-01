@@ -4,6 +4,17 @@
 \ borrows the type ("message" by default) and data; invalid UTF-8 is E-UTF8 first.
 \ FINISH drops an unterminated event; FEED after it is E-STATE. A callback's throw
 \ leaves the decoder failed: CLOSE it. STORAGE CLASS. CALLER-OWNED (a state record).
+\
+\ A line is read as a machine whose state, STATE-PLACE, says where its next
+\ bytes go; a line's end, in any state, opens the next line in `name`.
+\   name     LINE, up to the colon; `gap` at a colon, `ignored` at one that
+\            starts the line
+\   gap      one space is dropped, then the name in LINE picks the next state
+\   data     BODY, and an LF at the line's end
+\   event    EVENT, emptied as the state is entered
+\   ignored  nowhere: a comment's or another field's
+\ A line that ends in `name` is blank, which dispatches, or a field with an
+\ empty value.
 
 require src/lib/error.f
 require src/lib/heap.f
@@ -13,6 +24,10 @@ require src/lib/utf8-scalar.f
 require src/lib/vector.f
 
 package SSE
+private
+
+ENUM place name gap data event ignored ;ENUM
+
 public
 
 -9450 constant E-FIRST
@@ -28,6 +43,7 @@ STRUCTURE state OPAQUE DERIVE addr
    FIELD run n
    FIELD bom n
    FIELD cr bool
+   FIELD place place
    FIELD data bool
    FIELD line nullable<VEC:vector<u8>>
    FIELD body nullable<VEC:vector<u8>>
@@ -55,6 +71,9 @@ $BF constant BOM-THIRD
 32 constant SP
 58 constant COLON
 
+\ The room an emptied BODY keeps.
+4096 constant BODY-KEPT
+
 : ST@ ( ^state -- n ) STATE-RUN @ ;
 : ST! ( n ^state -- ) STATE-RUN ! ;
 : BOM@ ( ^state -- n ) STATE-BOM @ ;
@@ -63,6 +82,7 @@ $BF constant BOM-THIRD
 : CR! ( bool ^state -- ) STATE-CR ! ;
 : DATA? ( ^state -- bool ) STATE-DATA @ ;
 : DATA! ( bool ^state -- ) STATE-DATA ! ;
+: PLACE! ( place ^state -- ) STATE-PLACE ! ;
 \ The cell's vector, made when the cell holds none.
 : MADE ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
    {: cell:^ :}
@@ -121,109 +141,141 @@ $BF constant BOM-THIRD
    state RESET-EVENT
    LIVE state ST! ;
 
-: COLON-AT ( str -- n )
-   {: src:str :}
-   src STR:LEN 0 ?do
-      src STR:DATA i + c@ COLON = if i unloop exit then
-   loop
-   src STR:LEN ;
-
-: SPLIT-FIELD ( str -- str str )
-   {: src:str :}
-   src COLON-AT {: at:n :}
-   at src STR:LEN = if
-      src  src STR:DATA src STR:LEN + 0 >str exit
-   then
-   src STR:DATA at >str
-   src STR:DATA at 1+ + src STR:LEN at 1+ - {: value:^ vu:n :}
-   vu 0 > if value c@ SP = if value 1+ vu 1- >str exit then then
-   value vu >str ;
-
-: FIELD-LINE ( ^state -- )
+\ The value of the field LINE names begins.
+: VALUE-START ( ^state -- )
    {: state:^ :}
-   state LINE VEC:BYTES {: src:str :}
-   src STR:DATA c@ COLON = if exit then
-   src SPLIT-FIELD {: name:str value:str :}
-   name s" data" STR:= if
-      value state BODY VEC:APPEND
-      LF state BODY VEC:PUSH c!
+   state LINE VEC:BYTES {: field:str :}
+   field s" data" STR:= if
       true state DATA!
-      exit
-   then
-   name s" event" STR:= if
+      construct place data
+   else field s" event" STR:= if
       state EVENT 0 VEC:RESIZE
-      value state EVENT VEC:APPEND
-   then ;
+      construct place event
+   else
+      construct place ignored
+   then then state PLACE! ;
+
+: VALUE-END ( ^state -- )
+   {: state:^ :}
+   state STATE-PLACE @ MATCH place
+      name OF ENDOF
+      gap OF ENDOF
+      data OF LF state BODY VEC:PUSH c! ENDOF
+      event OF ENDOF
+      ignored OF ENDOF
+   ;MATCH ;
 
 : END-LINE ( ^state a [ a str str -- ] -- )
    {: state:^ ctx:a cb :}
-   state LINE VEC:COUNT 0= if
-      state ctx cb DISPATCH
-   else
-      state FIELD-LINE
-   then
-   state LINE 0 VEC:RESIZE ;
+   state STATE-PLACE @ MATCH place
+      name OF
+         state LINE VEC:COUNT 0= if state ctx cb DISPATCH
+         else state VALUE-START then
+      ENDOF
+      gap OF state VALUE-START ENDOF
+      data OF ENDOF
+      event OF ENDOF
+      ignored OF ENDOF
+   ;MATCH
+   state VALUE-END
+   state LINE 0 VEC:RESIZE
+   construct place name state PLACE! ;
 
-: BYTE ( ^state u8 a [ a str str -- ] -- )
-   {: state:^ byte:u8 ctx:a cb :}
-   state CR@ if
-      false state CR!
-      byte LF = if exit then
-   then
-   byte CR = if
-      state ctx cb END-LINE
-      true state CR!
-      exit
-   then
-   byte LF = if state ctx cb END-LINE exit then
-   byte state LINE VEC:PUSH c! ;
-
-: BOM-BYTE ( ^state u8 a [ a str str -- ] -- )
-   {: state:^ byte:u8 ctx:a cb :}
+\ The BOM machine's move on the next byte; the answer is the number of bytes
+\ consumed. The start of a BOM that does not finish is the first line's.
+: BOM-STEP ( ^state u8 -- n )
+   {: state:^ byte:u8 :}
    state BOM@ BOM-START = if
-      byte BOM-FIRST = if BOM-EF state BOM! exit then
-      BOM-DONE state BOM!
-      state byte ctx cb BYTE exit
+      byte BOM-FIRST = if BOM-EF state BOM! 1 exit then
+      BOM-DONE state BOM! 0 exit
    then
    state BOM@ BOM-EF = if
-      byte BOM-SECOND = if BOM-EF-BB state BOM! exit then
+      byte BOM-SECOND = if BOM-EF-BB state BOM! 1 exit then
       BOM-DONE state BOM!
-      state BOM-FIRST ctx cb BYTE
-      state byte ctx cb BYTE exit
+      s\" \xEF" state LINE VEC:APPEND 0 exit
    then
-   state BOM@ BOM-EF-BB = if
-      BOM-DONE state BOM!
-      byte BOM-THIRD = if exit then
-      state BOM-FIRST ctx cb BYTE
-      state BOM-SECOND ctx cb BYTE
-      state byte ctx cb BYTE exit
-   then
-   state byte ctx cb BYTE ;
+   BOM-DONE state BOM!
+   byte BOM-THIRD = if 1 exit then
+   s\" \xEF\xBB" state LINE VEC:APPEND 0 ;
+
+: TERM? ( u8 -- bool ) dup LF = swap CR = or ;
 
 \ The offset of the first CR or LF in the span, else its length.
 : TERM-AT ( str -- n )
    {: src:str :}
    0 begin dup src STR:LEN < while
-      dup src STR:DATA + c@ dup LF = swap CR = or if exit then
+      dup src STR:DATA + c@ TERM? if exit then
       1+
    repeat ;
 
-\ Feed the bytes before the next terminator as one append, which is what BYTE
-\ does for each of them once the BOM is settled: a pending CR is answered by
-\ the first non-LF byte. Terminators and BOM bytes go through BOM-BYTE. The
-\ answer is the number of bytes consumed.
+\ The offset of the first colon, CR or LF in the span, else its length.
+: NAME-END ( str -- n )
+   {: src:str :}
+   0 begin dup src STR:LEN < while
+      dup src STR:DATA + c@ dup COLON = swap TERM? or if exit then
+      1+
+   repeat ;
+
+\ The bytes before the span's first terminator.
+: RUN$ ( str -- str ) dup TERM-AT >r STR:DATA r> >str ;
+
+: APPENDED ( str ^VEC:vector<u8> -- n )
+   {: run:str v:^ :}
+   run v VEC:APPEND  run STR:LEN ;
+
+: COLON-SEEN ( ^state -- )
+   {: state:^ :}
+   state LINE VEC:COUNT 0= if construct place ignored
+   else construct place gap then state PLACE! ;
+
+\ Takes the name's bytes and a colon that ends it.
+: NAME-STEP ( ^state str -- n )
+   {: state:^ src:str :}
+   src NAME-END {: u:n :}
+   src STR:DATA u >str state LINE VEC:APPEND
+   u src STR:LEN = if u exit then
+   src STR:DATA u + c@ COLON <> if u exit then
+   state COLON-SEEN
+   u 1+ ;
+
+: GAP-STEP ( ^state str -- n )
+   {: state:^ src:str :}
+   state VALUE-START
+   src STR:DATA c@ SP = if 1 else 0 then ;
+
+\ The line machine's move on the span, whose first byte ends no line; the
+\ answer is the number of bytes consumed, 0 only as `gap` is left.
+: LINE-STEP ( ^state str -- n )
+   {: state:^ src:str :}
+   state STATE-PLACE @ MATCH place
+      name OF state src NAME-STEP ENDOF
+      gap OF state src GAP-STEP ENDOF
+      data OF src RUN$ state BODY APPENDED ENDOF
+      event OF src RUN$ state EVENT APPENDED ENDOF
+      ignored OF src TERM-AT ENDOF
+   ;MATCH ;
+
+\ The answer is the number of bytes consumed. An LF after a CR ends no line.
 : STEP ( ^state str a [ a str str -- ] -- n )
    {: state:^ src:str ctx:a cb :}
-   state BOM@ BOM-DONE = if
-      src TERM-AT {: run:n :}
-      run 0 > if
-         false state CR!
-         src STR:DATA run >str state LINE VEC:APPEND
-         run exit
-      then
+   src STR:DATA c@ {: byte:u8 :}
+   state BOM@ BOM-DONE <> if state byte BOM-STEP exit then
+   state CR@ if
+      false state CR!
+      byte LF = if 1 exit then
    then
-   state src STR:DATA c@ ctx cb BOM-BYTE
+   byte TERM? 0= if state src LINE-STEP exit then
+   state ctx cb END-LINE
+   byte CR = state CR!
    1 ;
+
+\ Gives back an empty BODY's room past BODY-KEPT, unless memory is too short to
+\ move it. FEED asks once, after its last byte: its events share the room.
+: BODY-TRIM ( ^state -- )
+   BODY {: body:^ :}
+   body VEC:COUNT 0<>  body VEC:CAP BODY-KEPT <=  or if exit then
+   [: body BODY-KEPT VEC:TRIM-N ;] catch {: code:n :}
+   code 0<> code E-MEM-MAP <> and if code throw then ;
 
 public
 
@@ -233,6 +285,7 @@ public
    {: state:^ :}
    state ST@ CLOSED <> if E-STATE throw then
    BOM-START state BOM!
+   construct place name state PLACE!
    false state CR! false state DATA!
    LIVE state ST!
    state DECODER-MAKE ;
@@ -245,7 +298,8 @@ public
       {: at:n :} state
       src STR:DATA at + src STR:LEN at - >str
       ctx cb STEP at +
-   repeat drop ;
+   repeat drop
+   state BODY-TRIM ;
 
 : FINISH ( decoder -- )
    DECODER-UNMAKE {: state:^ :}
