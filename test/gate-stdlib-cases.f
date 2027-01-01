@@ -642,6 +642,7 @@ SUITE font-native
 \ build/ffi-callback-transcript.txt and compares it whole.
 SUITE ffi-callback
    src/lib/ffi-callback-test.f
+   test/ffi-callback-f32.f
 ;SUITE
 
 \ More than 129 native C entries, stable pointers through growth, high-entry
