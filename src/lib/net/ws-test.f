@@ -102,6 +102,12 @@ package WS
    LOCK TASK:GET
    idx CLOSE-BY @
    LOCK TASK:RELEASE ;
+\ 1 once the socket's peer was seen to have acknowledged its close, else 0.
+: WS-TEST:CLOSE-TAKEN ( socket -- n )
+   SOCKET>N >SLOT {: idx:n :}
+   LOCK TASK:GET
+   idx ACKED @ idx CLOSE-END @ >= bool>n
+   LOCK TASK:RELEASE ;
 \ 1 while the socket's read is not armed, else 0.
 : WS-TEST:READ-HELD ( socket -- n )
    SOCKET>N >SLOT {: idx:n :}
@@ -125,6 +131,71 @@ package WS
    LOCK TASK:GET
    idx IN-USE? if idx SILENT? bool>n else 0 then
    LOCK TASK:RELEASE ;
+\ Which wait on a socket's peer has passed, under LOCK: the stall, the pong's,
+\ the close's or none.
+0 constant WS-TEST:NO-WAIT
+1 constant WS-TEST:STALL-WAIT
+2 constant WS-TEST:PONG-WAIT
+3 constant WS-TEST:ANSWER-WAIT
+: PASSED-WAIT ( n -- n ) {: idx:n :}
+   idx STALLED? if WS-TEST:STALL-WAIT exit then
+   idx SILENT? if WS-TEST:PONG-WAIT exit then
+   idx UNANSWERED? if WS-TEST:ANSWER-WAIT exit then
+   WS-TEST:NO-WAIT ;
+: WS-TEST:PASSED ( socket -- n )
+   SOCKET>N {: h:n :}
+   LOCK TASK:GET
+   h CURRENT? if h >SLOT PASSED-WAIT else WS-TEST:NO-WAIT then
+   LOCK TASK:RELEASE ;
+\ Under LOCK: each wait on the slot's peer began its whole length ago.
+: AGE-WAITS ( n -- ) {: idx:n :}
+   mono-ns STALL-NS @ - idx SINCE !
+   mono-ns idx CLOSE-BY !
+   idx PINGED @
+   MATCH pinging
+      none OF ENDOF
+      queued OF drop ENDOF
+      sent OF drop mono-ns PONG-NS @ - construct pinging sent idx PINGED ! ENDOF
+   ;MATCH ;
+\ The socket's wait on its peer passes now, and WS's task is to judge it;
+\ answers which wait it was.
+: WS-TEST:PASS ( socket -- n )
+   SOCKET>N {: h:n :}
+   LOCK TASK:GET
+   h CURRENT? if h >SLOT dup AGE-WAITS PASSED-WAIT else WS-TEST:NO-WAIT then
+   LOCK TASK:RELEASE
+   POKE ;
+\ 1 while a wait on the socket's peer runs, or once the socket is gone.
+: WS-TEST:WAITED-ON ( socket -- n )
+   SOCKET>N {: h:n :}
+   LOCK TASK:GET
+   h CURRENT? if
+      h >SLOT {: idx:n :}
+      idx QUEUED 0 >  idx PHASE @ PHASE-OPEN <> or
+      idx PINGED @
+      MATCH pinging
+         none OF false ENDOF
+         queued OF drop false ENDOF
+         sent OF drop true ENDOF
+      ;MATCH or bool>n
+   else 1 then
+   LOCK TASK:RELEASE ;
+HB-TARGET-WINDOWS? 0= [if]
+\ The bytes sent to the socket that its peer has not acknowledged, in WS's
+\ queue or in the kernel; 0 once the socket is gone.
+: WS-TEST:UNTAKEN ( socket -- n )
+   SOCKET>N {: h:n :}
+   LOCK TASK:GET
+   h CURRENT? if
+      h >SLOT LINK @ TCP4:UNSENT
+      MATCH TCP4:queue-result
+         queued OF BLEN>N ENDOF
+         failed OF drop 0 ENDOF
+      ;MATCH
+      h >SLOT QUEUED +
+   else 0 then
+   LOCK TASK:RELEASE ;
+[then]
 \ The socket's connection, that one taking its place.
 : WS-TEST:SWAP-LINK ( TCP4:connection socket -- TCP4:connection )
    SOCKET>N >SLOT {: conn:TCP4:connection idx:n :}
@@ -163,6 +234,7 @@ $10 constant LONG-PARTS           \ a long frame is this many runs of PUSH-BYTES
 LONG-PARTS PUSH-BYTES * constant LONG-BYTES
 $1000 constant PEER-RCVBUF       \ the stalled peer's receive buffer, fixed before it connects; macOS lo0 rounds it up
 $1000 constant SERVER-SNDBUF     \ the stalled peer's server end's send buffer
+$30000 constant SLOW-SNDBUF      \ a slow peer's server end's, which holds many of the peer's reads
 $10 constant SOCKADDR-N          \ sockaddr_in
 $200 constant CROWD               \ the sockets CROWD-CASE holds open at once, past SLOTS's first three chunks (448 entries)
 $800 constant LOG-CAP             \ the sockets one run may close
@@ -283,6 +355,7 @@ variable CLOSE-GOAL               \ the count of logged closes a case awaits
 variable BLOCKING                 \ set while the handler of `wait` waits on RELEASED
 variable FIRST-DONE               \ set once that wait has ended
 variable NEXT-SAW                 \ FIRST-DONE as the handler of `next` found it
+4 TYPED-BUFFER WAITS-PASSED n     \ how often SLOW-STEP had each wait on a peer pass
 TYPED-VARIABLE CFG WS:config      \ the config every WS:START here is given
 variable THROW-ARMED              \ set while the next `closed` handler is to throw
 variable HOLDING                  \ the handlers of `hold` waiting on UNHELD
@@ -453,9 +526,10 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    4 0 ?do val i 8 * rshift >U8 OPT-VAL i SPAN:U8! loop
    fd OS-SOCKET:SOL-SOCKET opt OPT-VAL SPAN:$ OS-SOCKET:OPTION! ;
 
-\ PEER-RCVBUF and the server end's SERVER-SNDBUF hold from the first byte. The
-\ listener's accepted sockets copy its send buffer: every later accept keeps it.
-: DIAL-SMALL ( -- TCP4:connection )
+\ PEER-RCVBUF and the server end's send buffer, that many bytes, hold from the
+\ first byte. The listener's accepted sockets copy its send buffer: every later
+\ accept keeps it.
+: DIAL-SIZED ( n -- TCP4:connection ) {: sndbuf:n :}
    0 STREAM-AT ! 0 STREAM-U !
    TCP4:SOCKET
    MATCH TCP4:socket-result
@@ -464,11 +538,14 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    ;MATCH {: conn:TCP4:connection :}
    conn TCP4:CONNECTION-FD FD>N OS-SOCKET:SO-RCVBUF PEER-RCVBUF SOCKET-OPT!
    0 <> if conn TCP4:CLOSE DROP-STATUS E-DIAL throw then
-   WS-TEST:LISTEN-FD FD>N OS-SOCKET:SO-SNDBUF SERVER-SNDBUF SOCKET-OPT!
+   WS-TEST:LISTEN-FD FD>N OS-SOCKET:SO-SNDBUF sndbuf SOCKET-OPT!
    0 <> if conn TCP4:CLOSE DROP-STATUS E-DIAL throw then
    PEER-SA!
    conn CONNECTED? 0= if conn TCP4:CLOSE DROP-STATUS E-DIAL throw then
    conn ;
+
+: DIAL-SMALL ( -- TCP4:connection )
+   SERVER-SNDBUF DIAL-SIZED ;
 
 : SEND-RAW ( TCP4:connection str -- ) {: conn:TCP4:connection s:str :}
    conn s TCP4:WRITE DROP-STATUS ;
@@ -1687,12 +1764,15 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn FAREWELL ;
 
 \ The lent LONG-BYTES filled and sent to the socket as one frame.
-: LONG-OUT ( WS:socket ^u8 NUMBER:alloc-byte-len -- )
+: LONG-FILL ( WS:socket ^u8 NUMBER:alloc-byte-len -- )
    drop LONG-BYTES SPAN:MAKE {: sock:WS:socket buf :}
    LONG-PARTS 0 ?do
       i >U8 buf i PUSH-BYTES * PUSH-BYTES SPAN:SUB SPAN:FILL
    loop
    sock buf SPAN:$ WS:SEND-BINARY ;
+
+: LONG-OUT ( WS:socket -- )
+   LONG-BYTES MEM:BYTES-ALLOC-LEN [: LONG-FILL ;] MEM:WITH-BYTES ;
 
 \ Whether the next PUSH-BYTES the client reads are that run of a long frame.
 : LONG-PART? ( TCP4:connection n -- bool ) {: conn:TCP4:connection part:n :}
@@ -1700,10 +1780,13 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn got READ-N 0= if false exit then
    got 0 SPAN:U8@ part = got SPAN:$ UNIFORM? and ;
 
-: LONG-IN ( TCP4:connection -- ) {: conn:TCP4:connection :}
+: LONG-HEAD-IN ( TCP4:connection -- ) {: conn:TCP4:connection :}
    RX-HEAD PUSH-HEAD SPAN:TAKE {: head :}
    conn head READ-N TTRUE
-   head SPAN:$ s" 827f0000000000100000" BYTES T$=
+   head SPAN:$ s" 827f0000000000100000" BYTES T$= ;
+
+: LONG-IN ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   conn LONG-HEAD-IN
    LONG-PARTS 0 ?do conn i LONG-PART? TTRUE loop ;
 
 \ A queue a long frame grew goes back to its first block once its peer has
@@ -1713,7 +1796,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" a long frame's queue memory given back" SECTION
    PING-LONG RESTART
    DIAL-SMALL OPENS-OVER {: conn:TCP4:connection sock:WS:socket :}
-   sock LONG-BYTES MEM:BYTES-ALLOC-LEN [: LONG-OUT ;] MEM:WITH-BYTES
+   sock LONG-OUT
    s" the queue grew to hold the frame" T-LABEL
    sock WS-TEST:QUEUE-CAP LONG-BYTES >= TTRUE
    s" the frame arrives whole" T-LABEL
@@ -1726,6 +1809,66 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn NEXT-FRAME WS-OPCODE:BINARY BLAST-BYTES PATTERN$ GOT
    conn NEXT-FRAME WS-OPCODE:BINARY 10 PATTERN$ GOT
    conn FAREWELL ;
+
+HB-TARGET-WINDOWS? 0= [if]
+\ The peer reads one part of a long frame, and whichever wait on it runs then
+\ passes: it is slower than every wait. WS's task has judged that wait before
+\ the peer reads on, and had bytes newly acknowledged to judge it by.
+: SLOW-STEP ( TCP4:connection WS:socket n -- )
+   {: conn:TCP4:connection sock:WS:socket part:n :}
+   sock WS-TEST:UNTAKEN {: before:n :}
+   conn part LONG-PART? TTRUE
+   before 0= if exit then
+   [: sock WS-TEST:UNTAKEN before < bool>n ;] AWAITED drop
+   [: sock WS-TEST:WAITED-ON ;] AWAITED drop
+   1 sock WS-TEST:PASS WAITS-PASSED +!
+   [: sock WS-TEST:PASSED 0= bool>n ;] AWAITED drop ;
+
+: SLOW-IN ( TCP4:connection WS:socket -- )
+   {: conn:TCP4:connection sock:WS:socket :}
+   conn LONG-HEAD-IN
+   LONG-PARTS 0 ?do conn sock i SLOW-STEP loop ;
+
+\ A peer slower than its stall, its pong's wait and its close's reads a frame
+\ past both ends' buffers whole. The ping sent once the kernel holds the frame
+\ is behind it, and is answered; a close behind a second frame is answered too.
+\ Every wait is a day but where a step has it pass.
+: SLOW-CASE ( -- )
+   s" a slow peer that reads on" T-LABEL
+   4 0 ?do 0 i WAITS-PASSED ! loop
+   NO-DEADLINE-MS TIME:NS-PER-MS * {: long:n :}
+   PING-LONG RESTART
+   long WS-TEST:PONG !
+   long WS-TEST:CLOSE-WAIT !
+   SLOW-SNDBUF DIAL-SIZED OPENS-OVER {: conn:TCP4:connection sock:WS:socket :}
+   [: sock WS-TEST:OUT 0= bool>n ;] AWAITED drop
+   sock LONG-OUT
+   [: sock WS-TEST:READ-HELD ;] AWAITED drop
+   1 WS-TEST:PING !
+   conn sock SLOW-IN
+   long WS-TEST:PING !
+   conn NEXT-FRAME WS-OPCODE:PING s" " GOT
+   conn true WS-OPCODE:PONG s" " FRAME$ SEND-RAW
+   conn true WS-OPCODE:TEXT s" after" FRAME$ SEND-RAW
+   conn NEXT-FRAME WS-OPCODE:TEXT s" after" GOT
+   sock LONG-OUT
+   sock 1000 WS:CLOSE
+   conn sock SLOW-IN
+   conn NEXT-FRAME 1000 GOT-CLOSE
+   conn true WS-OPCODE:CLOSE 1000 STATUS$ FRAME$ SEND-RAW
+   conn NEXT-FRAME GOT-END
+   conn TCP4:CLOSE DROP-STATUS
+   sock 1000 CLOSED-WITH
+   s" each wait passed while the peer read" T-LABEL
+   WS-TEST:STALL-WAIT WAITS-PASSED @ 0 > TTRUE
+   WS-TEST:PONG-WAIT WAITS-PASSED @ 0 > TTRUE
+   WS-TEST:ANSWER-WAIT WAITS-PASSED @ 0 > TTRUE ;
+[then]
+
+\ Winsock tells nothing of what a peer acknowledged, so a slow one is lost.
+HB-TARGET-WINDOWS? [if]
+: SLOW-CASE ( -- ) ;
+[then]
 
 \ A pong that arrives while the kernel leaves its socket's queue unwritten
 \ waits unread past the pong's bound. Once the queue is written out the quiet
@@ -1768,6 +1911,41 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    sock s" its peer left a ping unanswered for " SHORT-MS BOUND-LINE
    conn HEAR WS-OPCODE:PING s" " GOT
    conn ENDS ;
+
+HB-TARGET-WINDOWS? 0= [if]
+\ The peer reads one more push, and its pong's wait passes once it has
+\ acknowledged every byte sent; WS's task has judged that wait by then.
+: READ-ON ( TCP4:connection WS:socket -- )
+   {: conn:TCP4:connection sock:WS:socket :}
+   sock s" more" WS:SEND-TEXT
+   conn NEXT-FRAME WS-OPCODE:TEXT s" more" GOT
+   [: sock WS-TEST:UNTAKEN 0= bool>n ;] AWAITED drop
+   sock WS-TEST:PASS WS-TEST:PONG-WAIT T=
+   [: sock WS-TEST:PASSED 0= bool>n ;] AWAITED drop ;
+
+\ A peer that goes on reading pushes and answers no ping is lost: the pong's
+\ wait starts over as it finds the ping acknowledged, and never for the push
+\ acknowledged after it. A socket kept would be lost to the hang-up instead,
+\ under another line.
+: UNPONGED-CASE ( -- )
+   s" a ping its peer reads past" T-LABEL
+   PING-LONG
+   NO-DEADLINE-MS >MS CFG WS-CONFIG:PONG !
+   RESTART
+   OPENS {: conn:TCP4:connection sock:WS:socket :}
+   sock s" its peer left a ping unanswered for " NO-DEADLINE-MS BOUND-LINE
+   1 WS-TEST:PING !
+   WS-TEST:WAKE
+   conn NEXT-FRAME WS-OPCODE:PING s" " GOT
+   2 0 ?do conn sock READ-ON loop
+   conn TCP4:CLOSE DROP-STATUS
+   sock LOST CLOSED-WITH ;
+[then]
+
+\ Winsock tells nothing of what a peer acknowledged, so no push renews a wait.
+HB-TARGET-WINDOWS? [if]
+: UNPONGED-CASE ( -- ) ;
+[then]
 
 \ The client closes with bytes of the server's unread, so its kernel resets
 \ the connection.
@@ -1892,8 +2070,9 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn NEXT-FRAME ;
 
 \ A peer that goes on sending past the handler's close, never answering it,
-\ loses its socket under 1006 once it has had the close wait. The wait is
-\ made a day long once the close is out, so one given again would show.
+\ loses its socket under 1006: the close wait starts over as it finds the close
+\ acknowledged, and never for the pongs acknowledged after it. The wait is made
+\ a day long from then on, so one given again would show.
 : CHAT-CASE ( -- )
    s" a close its peer talks past" SECTION
    PING-LONG RESTART
@@ -1903,8 +2082,9 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    mono-ns {: began:n :}
    conn true WS-OPCODE:TEXT s" bye" SAY
    conn HEAR 4000 GOT-CLOSE
+   begin conn CHAT  RX-EOF @ sock WS-TEST:CLOSE-TAKEN or 0 <> until
    NO-DEADLINE-MS TIME:NS-PER-MS * WS-TEST:CLOSE-WAIT !
-   begin conn CHAT  RX-EOF @ 0 <> sock short MORE-WAIT? or until
+   begin RX-EOF @ 0 <> sock short MORE-WAIT? or 0= while conn CHAT repeat
    mono-ns began - {: took:n :}
    s" no message gave the peer its wait again" T-LABEL
    sock short MORE-WAIT? TFALSE
@@ -2711,9 +2891,9 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    CLOSE-STATUS-CASES [: CLOSE-CASES ;] LOGS [: SERVER-CLOSE-CASE ;] LOGS
    TWICE-CASE THROW-CASE
    BLOCK-CASE PUSH-CASE BOTH-CASE BURST-CASE HELD-CASE STALL-CASE
-   UNREAD-CASE LONG-CASE HELD-PONG-CASE
+   UNREAD-CASE LONG-CASE [: SLOW-CASE ;] LOGS HELD-PONG-CASE
    [: SILENT-CASE ;] LOGS [: RESET-CASE ;] LOGS [: UNWRITTEN-CASE ;] LOGS
-   [: UNPOLLED-CASE ;] LOGS
+   [: UNPONGED-CASE ;] LOGS [: UNPOLLED-CASE ;] LOGS
    LOSS-CASE [: CLOSE-WAIT-CASE ;] LOGS CHAT-CASE BACKLOG-CLOSE-CASE
    PONGS-CLOSE-CASE HELD-CLOSE-CASE ;
 

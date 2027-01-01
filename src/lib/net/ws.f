@@ -93,14 +93,19 @@ $100000 constant MESSAGE-MAX
 \ armed: bytes sent while the socket's call is out are not read until it
 \ ends, nor bytes sent while the kernel has no room for the socket's queue
 \ until the queue is written, so TCP holds the peer back and that time says
-\ nothing of it. Bytes written say nothing of it either, since a vanished
-\ peer's kernel buffer still takes them.
+\ nothing of it. Bytes written say nothing of it either, since this end's
+\ kernel takes them for a vanished peer too.
 \ stall is how many ms a peer may take no byte of a waiting queue before its
 \ socket closes under 1006. A peer that leaves this end's close unanswered
-\ for 5 s, whatever the stall, loses its socket under 1006 too. Those 5 s are
-\ given once and run from the close, counting only while the read is armed,
-\ whatever the peer sends meanwhile; while bytes are queued, the stall bounds
-\ the peer instead.
+\ for 5 s, whatever the stall, loses its socket under 1006 too. Those 5 s run
+\ from the close, counting only while the read is armed, whatever the peer
+\ sends meanwhile; while bytes are queued, the stall bounds the peer instead.
+\ The kernel may hold megabytes a slow peer is still reading, so each of these
+\ three waits starts over if, as one ends, the peer has acknowledged bytes
+\ since one last did, except on Windows, which does not tell. The pong's and
+\ the close's do so only until the peer has acknowledged the ping or the close
+\ itself, so a peer that takes what follows and never answers is lost. A
+\ vanished peer is lost within twice the wait.
 STRUCTURE config DERIVE addr
    FIELD ping ms
    FIELD pong ms
@@ -195,6 +200,7 @@ SCRATCH-VARIABLE PONG-NS
 SCRATCH-VARIABLE STALL-NS
 SCRATCH-VARIABLE CLOSE-WAIT-NS
 $100000 constant TASK-STACK
+$8000000000000000 constant UNASKED \ a slot's ACKED until it is first asked: below every count
 $18 constant NONCE-CHARS          \ sixteen bytes in base64
 $10 constant NONCE-BYTES
 $18 constant NONCE-CAP            \ what 24 characters can decode to, to the cell
@@ -216,7 +222,7 @@ MESSAGE-MAX TAIL-BYTES + constant REGION-BYTES
 
 \ Where a spell's ping is: none yet; queued, with that many bytes of the
 \ queue, its own included, still to be written before it has left; or sent,
-\ at that time. Zero-filled storage reads as none.
+\ its pong awaited since that time. Zero-filled storage reads as none.
 ENUM pinging
    VARIANT none ;VARIANT
    VARIANT queued FIELD ahead n ;VARIANT
@@ -252,7 +258,11 @@ STRUCTURE slot DERIVE addr
    FIELD out-at n                       \ its first byte not yet written
    FIELD out-u n                        \ its bytes queued
    FIELD flow flow                      \ whether the kernel left it unwritten
-   FIELD since n                        \ when the queue last moved, or was first filled
+   FIELD since n                        \ when the queue last moved or was first filled, or the stall started over
+   FIELD sent n                         \ bytes of this socket's queue the kernel has taken
+   FIELD acked n                        \ how many of them the peer had acknowledged when last asked; below 0 while it owes that of an earlier response
+   FIELD ping-end n                     \ what SENT is once the spell's ping is written
+   FIELD close-end n                    \ what SENT is once this end's close frame is written
    FIELD close-by n                     \ when a CLOSE gives up on the peer's answer, while the read is armed
    FIELD close-left n                   \ what is left of the peer's close wait, in ns, while it is not
    FIELD heard n                        \ when the quiet spell began: bytes read or read armed
@@ -298,6 +308,10 @@ TYPED-VARIABLE SLOTS POOL:pool<slot> SCRATCH-ONLY
 : OUT-U ( n -- ^n ) SLOT-OF SLOT-OUT-U ;
 : FLOW ( n -- ^flow ) SLOT-OF SLOT-FLOW ;
 : SINCE ( n -- ^n ) SLOT-OF SLOT-SINCE ;
+: SENT ( n -- ^n ) SLOT-OF SLOT-SENT ;
+: ACKED ( n -- ^n ) SLOT-OF SLOT-ACKED ;
+: PING-END ( n -- ^n ) SLOT-OF SLOT-PING-END ;
+: CLOSE-END ( n -- ^n ) SLOT-OF SLOT-CLOSE-END ;
 : CLOSE-BY ( n -- ^n ) SLOT-OF SLOT-CLOSE-BY ;
 : CLOSE-LEFT ( n -- ^n ) SLOT-OF SLOT-CLOSE-LEFT ;
 : HEARD ( n -- ^n ) SLOT-OF SLOT-HEARD ;
@@ -615,6 +629,7 @@ LOCK TASK:FACILITY-INIT
    after PHASE-CLOSING = if
       phase PHASE-OPEN <> if exit then
       PHASE-CLOSING idx PHASE !
+      idx SENT @ idx QUEUED + idx CLOSE-END !
       CLOSE-WAIT-NS @ idx CLOSE-LEFT !
       idx EXTEND-CLOSE exit
    then
@@ -638,6 +653,7 @@ LOCK TASK:FACILITY-INIT
 \ ping to the kernel.
 : MOVED ( n n -- ) {: idx:n u:n :}
    u idx OUT-AT +!
+   u idx SENT +!
    mono-ns idx SINCE !
    idx PINGED @
    MATCH pinging
@@ -697,12 +713,12 @@ LOCK TASK:FACILITY-INIT
    idx [: FLUSH ;] [: UNLOCK ;] finally ;
 
 
-\ Under LOCK: the peer took no byte of a waiting queue for the run's stall.
+\ Under LOCK: the stall's wait has ended.
 : STALLED? ( n -- bool ) {: idx:n :}
    idx QUEUED 0 > mono-ns idx SINCE @ - STALL-NS @ >= and ;
 
 
-\ Under LOCK: a closing peer's time to answer has passed. That wait applies
+\ Under LOCK: a closing peer's wait to answer has ended. That wait applies
 \ only once the queue is written out: until then the stall bounds the peer.
 : UNANSWERED? ( n -- bool ) {: idx:n :}
    idx QUEUED 0= idx PHASE @ PHASE-CLOSING = and mono-ns idx CLOSE-BY @ >= and ;
@@ -762,11 +778,11 @@ LOCK TASK:FACILITY-INIT
    idx QUIET-DUE PASSED? 0= if exit then
    idx QUEUED {: before:n :}
    idx WS-OPCODE:PING 0 HEADER-OUT
+   idx SENT @ idx QUEUED + idx PING-END !
    before 0 > if idx QUEUED else 0 then PING-AHEAD idx PINGED ! ;
 
 
-\ Under LOCK: the ping went unanswered for the run's pong after it left the
-\ queue.
+\ Under LOCK: the wait for the ping's pong has ended.
 : SILENT? ( n -- bool ) {: idx:n :}
    idx PINGED @
    MATCH pinging
@@ -774,6 +790,66 @@ LOCK TASK:FACILITY-INIT
       queued OF drop false ENDOF
       sent OF drop idx QUIET-DUE PASSED? ENDOF
    ;MATCH ;
+
+
+HB-TARGET-WINDOWS? [if]
+\ Winsock does not tell what a peer has acknowledged, so no wait starts over.
+: PROGRESS ( n -- ) drop ;
+[then]
+
+HB-TARGET-WINDOWS? 0= [if]
+\ Under LOCK: how many of the bytes written the peer has acknowledged; those
+\ last seen when the host rejects the question.
+: ACKED-NOW ( n -- n ) {: idx:n :}
+   idx LINK @ TCP4:UNSENT
+   MATCH TCP4:queue-result
+      queued OF BLEN>N idx SENT @ swap - ENDOF
+      failed OF drop idx ACKED @ ENDOF
+   ;MATCH ;
+
+
+\ Under LOCK: the pong is awaited from now, if one is, unless the peer had
+\ acknowledged the ping by the count last seen.
+: RENEW-PONG ( n n -- ) {: idx:n seen:n :}
+   seen idx PING-END @ >= if exit then
+   idx PINGED @
+   MATCH pinging
+      none OF ENDOF
+      queued OF drop ENDOF
+      sent OF drop mono-ns construct pinging sent idx PINGED ! ENDOF
+   ;MATCH ;
+
+
+\ Under LOCK: a closing peer has its whole wait again, unless it had
+\ acknowledged the close by the count last seen.
+: RENEW-CLOSE ( n n -- ) {: idx:n seen:n :}
+   idx PHASE @ PHASE-CLOSING <> if exit then
+   seen idx CLOSE-END @ >= if exit then
+   CLOSE-WAIT-NS @ idx CLOSE-LEFT !
+   idx EXTEND-CLOSE ;
+
+
+\ Under LOCK: the waits on the peer start over if it has acknowledged more
+\ than when last asked, but for the answer to a ping or a close it had already
+\ acknowledged. They start over together, so none that ends next finds the
+\ progress already counted for another.
+: PROGRESS ( n -- ) {: idx:n :}
+   idx ACKED @ {: seen:n :}
+   idx ACKED-NOW {: acked:n :}
+   acked seen <= if exit then
+   acked idx ACKED !
+   mono-ns idx SINCE !
+   idx seen RENEW-PONG
+   idx seen RENEW-CLOSE ;
+[then]
+
+
+\ Under LOCK: that wait on the peer has ended and did not start over. Only an
+\ ended wait asks the kernel, so a peer that keeps up costs no system call.
+: EXPIRED? ( n [ n -- bool ] -- bool ) {: idx:n ended? :}
+   idx ended? execute 0= if false exit then
+   idx PROGRESS
+   idx ended? execute ;
 
 
 \ The earlier of two dues, 0 being none.
@@ -1310,7 +1386,7 @@ ENUM course
 \ read or parsed.
 : HELD ( n -- course ) {: idx:n :}
    idx AWAY
-   idx STALLED? if idx QUEUED construct loss stalled construct course losing exit then
+   idx [: STALLED? ;] EXPIRED? if idx QUEUED construct loss stalled construct course losing exit then
    idx QUEUED 0 > STOP-PASSED? and if construct course given-up exit then
    idx QUEUED 0= if construct course held exit then
    AIO:WRITABLE idx DUE construct course waiting ;
@@ -1330,9 +1406,9 @@ ENUM course
    idx AWAY
    idx PROBE
    idx PHASE @ PHASE-CLOSED = idx QUEUED 0= and if construct course spent exit then
-   idx STALLED? if idx QUEUED construct loss stalled construct course losing exit then
-   idx UNANSWERED? if construct loss unanswered-close construct course losing exit then
-   idx SILENT? if construct loss unanswered-ping construct course losing exit then
+   idx [: STALLED? ;] EXPIRED? if idx QUEUED construct loss stalled construct course losing exit then
+   idx [: UNANSWERED? ;] EXPIRED? if construct loss unanswered-close construct course losing exit then
+   idx [: SILENT? ;] EXPIRED? if construct loss unanswered-ping construct course losing exit then
    STOP-PASSED? if construct course given-up exit then
    idx WANTED idx READY-DUE construct course waiting ;
 
@@ -1647,6 +1723,8 @@ ENUM course
    REGION-BYTES NEW-SPAN idx REGION !
    TX-CAP NEW-BLOCK dup idx OUT-FIRST ! idx OUT !
    idx CLEAR-OUT
+   0 idx SENT !
+   UNASKED idx ACKED !
    idx FRAME-RESET
    0 idx MSG-U !
    0 idx MSG-WIRE ! ;
