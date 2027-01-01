@@ -117,8 +117,13 @@ TYPED-VARIABLE CONFIG PROP:config
    s" /S gs BT /F1 80 Tf 20 30 Td (I) Tj ET" s" /ExtGState << /S << /ca 0.5 /TK false >> >>" a EXT-DOC a RENDER MIN-SHADE 127 - abs 1 <= TTRUE
    s" /S gs BT /F1 80 Tf 20 30 Td (I) Tj 1 0 0 1 20 30 Tm (I) Tj ET" s" /ExtGState << /S << /ca 0.5 /TK false >> >>" a EXT-DOC a RENDER MIN-SHADE 63 - abs 1 <= TTRUE
    [: s" /S gs BT /F1 80 Tf 20 30 Td (I) Tj ET" s" /ExtGState << /S << /ca 0.5 >> >>" a EXT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
-   [: s" /S gs 20 20 40 40 re B" s" /ExtGState << /S << /ca 0.5 /CA 0.5 >> >>" a EXT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
-   [: s" /S gs BT /F1 80 Tf 2 Tr 20 30 Td (I) Tj ET" s" /ExtGState << /S << /ca 0.5 /TK false >> >>" a EXT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   s" /S gs 1 0 0 rg 0 0 1 RG 10 w 20 20 40 40 re B" s" /ExtGState << /S << /ca 0.5 /CA 0.5 >> >>" a EXT-DOC a RENDER {: combined:^ :}
+   combined 22 155 PIX 127 127 255 RGB-NEAR TTRUE
+   combined 40 160 PIX 255 127 127 RGB-NEAR TTRUE
+   s" /S gs 1 0 0 rg 0 0 1 RG 10 w 20 20 40 40 re B" s" /ExtGState << /S << /ca 0.5 /CA 0 >> >>" a EXT-DOC a RENDER {: transparent:^ :}
+   transparent 22 155 PIX 255 255 255 RGB= TTRUE
+   transparent 40 160 PIX 255 127 127 RGB-NEAR TTRUE
+   s" /S gs BT /F1 80 Tf 2 Tr 20 30 Td (I) Tj ET" s" /ExtGState << /S << /ca 0.5 /CA 0.5 /TK false >> >>" a EXT-DOC a RENDER MIN-SHADE 127 - abs 1 <= TTRUE
    a OPACITY-IMAGE ;
 : FONT$ ( -- str )
    s" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" dup FS:FILE? if exit then
@@ -161,6 +166,12 @@ TYPED-VARIABLE CONFIG PROP:config
    s" BT /F1 40 Tf 20 30 Td (A) Tj ET q /S gs 1 g 0 0 80 100 re f Q /Z gs BT /F1 40 Tf 110 30 Td (B) Tj ET"
    s" /ExtGState << /S << /ca 0.5 >> /Z << /ca 0 /TK false >> >>" a EXT-DOC {: ix:^ :}
    a ARENA:ALLOCATOR 2 [type] n VEC:NEW-N {: expected:^ :} 1 expected 0 VEC:AT !
+   ix [: ix swap a expected VISIBILITY-PAGE ;] PDF:PAGES-EACH 1 = TTRUE ;
+: COMBINED-VISIBLE ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" /S gs BT /F1 80 Tf 2 Tr 20 30 Td (I) Tj ET q 1 g 1 G 0 0 100 150 re B Q /S gs BT /F1 80 Tf 2 Tr 110 30 Td (I) Tj ET"
+   s" /ExtGState << /S << /ca 0.5 /CA 0.5 /TK false >> >>" a EXT-DOC {: ix:^ :}
+   a ARENA:ALLOCATOR 2 [type] n VEC:NEW-N {: expected:^ :} 1 expected 0 VEC:AT ! 1 expected 1 VEC:AT !
    ix [: ix swap a expected VISIBILITY-PAGE ;] PDF:PAGES-EACH 1 = TTRUE ;
 : VISIBILITY-CASE ( str str str str n n ^ARENA:arena -- )
    {: body:str font:str image:str dict:str one:n two:n a:^ :}
@@ -698,7 +709,7 @@ EXPORT FONT:FONT>N
    {: a:^ :} s" 0 G 3 w 12 15 m 190 180 l S" a DOC {: ix:^ :}
    ix [: ix swap a DIAGONAL-PAGE ix [: ix swap a EXTREME-PAGE ;] PDF:PAGES-EACH 1 T= ;] PDF:PAGES-EACH 1 T= ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a IMAGE-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a STANDARD-CASES then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a IMAGE-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a STANDARD-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE
