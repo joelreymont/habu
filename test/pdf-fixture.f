@@ -343,8 +343,8 @@ public
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
    9 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
-: CID-GEOMETRY-PAINT ( str str str n str str ^ARENA:arena -- ^VEC:vector<u8> )
-   {: body:str font:str gids:str mode:n image:str dict:str a:^ :}
+: CID-GEOMETRY-MASKED ( str str str n str str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str font:str gids:str mode:n image:str dict:str mask:str maskdict:str a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    a ARENA:ALLOCATOR 19 [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
@@ -369,9 +369,18 @@ public
       image v +$ S\" \nendstream\nendobj\n" v +$
       17 v offsets OBJ+ S\" << /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Resources << /XObject << /Im 16 0 R >> >> /Length 6 >>\nstream\n/Im Do\nendstream\nendobj\n" v +$
    then
+   maskdict STR:LEN 0<> if
+      18 v offsets OBJ+ s" << /Type /XObject /Subtype /Image " v +$ maskdict v +$
+      s"  /Length " v +$ mask STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$
+      mask v +$ S\" \nendstream\nendobj\n" v +$
+   then
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
    19 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 19 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+
+: CID-GEOMETRY-PAINT ( str str str n str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str font:str gids:str mode:n image:str dict:str a:^ :}
+   body font gids mode image dict s" " s" " a CID-GEOMETRY-MASKED ;
 
 : CID-GEOMETRY-CONTENT ( str str str n ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str font:str gids:str mode:n a:^ :}
@@ -506,10 +515,10 @@ public
    S\" trailer\n<< /Size " v +$ last 1+ v NUMBER+ S\"  /Root 1 0 R >>\nstartxref\n" v +$
    cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 public
-: IMAGE-PAINT-DOCUMENT ( str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
-   {: body:str raw:str dict:str flate:bool a:^ :}
+: IMAGE-MASKED-DOCUMENT ( str str str bool str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str raw:str dict:str flate:bool mask:str maskdict:str maskflate:bool a:^ :}
    a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: v:^ :}
-   al 9 [type] n VEC:NEW-N {: offsets:^ :}
+   al 10 [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
    3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Im 8 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
    body 4 1 v offsets a CONTENT+
@@ -518,7 +527,18 @@ public
    flate if s"  /Filter /FlateDecode" v +$ then
    s"  /Length " v +$ bytes STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$
    bytes v +$ S\" \nendstream\nendobj\n" v +$
+   maskdict STR:LEN 0<> if
+      zipped 0 VEC:RESIZE-N maskflate if mask zipped ZLIB:DEFLATE-FRAMED zipped VEC:BYTES else mask then
+      {: samples:str :}
+      9 v offsets OBJ+ s" << /Type /XObject /Subtype /Image " v +$ maskdict v +$
+      maskflate if s"  /Filter /FlateDecode" v +$ then
+      s"  /Length " v +$ samples STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$
+      samples v +$ S\" \nendstream\nendobj\n" v +$
+   then
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
-   9 0 ?do v offsets i ROW+ loop
-   S\" trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+   10 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 10 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+: IMAGE-PAINT-DOCUMENT ( str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str raw:str dict:str flate:bool a:^ :}
+   body raw dict flate s" " s" " false a IMAGE-MASKED-DOCUMENT ;
 ;package

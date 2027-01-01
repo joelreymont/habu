@@ -117,9 +117,21 @@ TYPED-VARIABLE CONFIG PROP:config
    a ARENA:ALLOCATOR 3 [type] n VEC:NEW-N {: expected:^ :}
    1 expected 0 VEC:AT ! 0 expected 1 VEC:AT ! 1 expected 2 VEC:AT !
    ix [: ix swap a expected VISIBILITY-PAGE ;] PDF:PAGES-EACH 1 = TTRUE ;
+: VISIBILITY-SOFT ( str n n ^ARENA:arena -- )
+   {: font:str alpha:n first:n a:^ :}
+   a ARENA:ALLOCATOR 1 [type] u8 VEC:NEW-N {: mask:^ :} alpha >U8 mask 0 VEC:AT c!
+   s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET q 45 0 0 45 0 40 cm /Im Do Q"
+   font S\" \x00\x00\x00\x24" 2 S\" \xff\xff\xff"
+   s" /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 18 0 R"
+   mask VEC:BYTES s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8"
+   a PDF-FIXTURE:CID-GEOMETRY-MASKED VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR 2 [type] n VEC:NEW-N {: expected:^ :}
+   first expected 0 VEC:AT ! 1 expected 1 VEC:AT !
+   ix [: ix swap a expected VISIBILITY-PAGE ;] PDF:PAGES-EACH 1 = TTRUE ;
 : VISIBILITY-CASES ( ^ARENA:arena -- )
    {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
    FONT$ bytes FS:READ-FILE+ TTRUE bytes VEC:BYTES {: font:str :} font a PUNCTUATION
+   font 0 1 a VISIBILITY-SOFT font 255 0 a VISIBILITY-SOFT
    s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET 1 g 9 49 31 31 re f" font s" " s" " 0 1 a VISIBILITY-CASE
    s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET q 45 0 0 45 0 40 cm /Im Do Q" font S\" \xff" s" /Width 1 /Height 1 /ImageMask true /BitsPerComponent 1" 1 1 a VISIBILITY-CASE
    s" BT /F1 40 Tf 10 50 Td <0001> Tj 90 0 Td <0001> Tj ET 1 g q 45 0 0 45 0 40 cm /Im Do Q" font S\" \x00" s" /Width 1 /Height 1 /ImageMask true /BitsPerComponent 1" 0 1 a VISIBILITY-CASE
@@ -171,23 +183,43 @@ TYPED-VARIABLE CONFIG PROP:config
    s" /Width 200 /Height 200 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/DCTDecode] /DecodeParms [<< /ColorTransform 0 >>]" false a IMAGE-DOC a RENDER {: rgb:^ :}
    rgb 20 30 PIX 80 128 128 RGB= TTRUE
    [: s" /Im Do" raw s" /Width 201 /Height 200 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
+: SOFT-IMAGE ( str str str bool ^ARENA:arena -- ^RASTER:surface )
+   {: mask:str dict:str body:str flate:bool a:^ :}
+   body S\" \xff\x00\x00\x00\xff\x00\x00\x00\xff\xff\xff\xff"
+   s" /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 9 0 R" true
+   mask dict flate a PDF-FIXTURE:IMAGE-MASKED-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER ;
+: SOFT-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   S\" \x00\x80\xff\x40" s" /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8"
+   s" 0 g 0 0 200 200 re f q 200 0 0 200 0 0 cm /Im Do Q" false a SOFT-IMAGE {: raw:^ :}
+   raw 50 50 PIX 0 0 0 RGB= TTRUE raw 150 50 PIX 0 128 0 RGB= TTRUE
+   raw 50 150 PIX 0 0 255 RGB= TTRUE raw 150 150 PIX 64 64 64 RGB= TTRUE
+   S\" \xff\x7f\x00\xbf" s" /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /Decode [1 0]"
+   s" 0 g 0 0 200 200 re f q 200 0 0 200 0 0 cm /Im Do Q" true a SOFT-IMAGE {: flate:^ :}
+   raw RASTER:PIXELS 2drop drop flate RASTER:PIXELS 2drop drop T$=
+   [: S\" \x00\xff\x00" s" /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8"
+      s" /Im Do" true a SOFT-IMAGE drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: S\" \x00\xff\x00\x00\x00" s" /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8"
+      s" /Im Do" false a SOFT-IMAGE drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: S\" \x00\xff\x00\x00" s" /Width 4 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8"
+      s" /Im Do" false a SOFT-IMAGE drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
 : IMAGE-CASES ( ^ARENA:arena -- )
-   {: a:^ :} a RGB-IMAGE a JPEG-IMAGE false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
+   {: a:^ :} a RGB-IMAGE a JPEG-IMAGE a SOFT-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
    17 19 true 3 a PDF-FIXTURE:IMAGE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: repeated:^ :}
    repeated 11 181 PIX 0 0 0 RGB= TTRUE repeated 24 167 PIX 0 0 0 RGB= TTRUE
    [: s" /Im Do" s" " s" /Width 8 /Height 8 /ImageMask true" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
    [: s" /Im Do" S\" \x00" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Interpolate true"
       false a IMAGE-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
 EXPORT PDF-IMAGE:TILES-IN
-: TILE-CHECK ( str n n n n ^n -- )
-   {: bytes:str x:n y:n w:n h:n count:^ :}
+: TILE-CHECK ( str n n n n ^n n -- )
+   {: bytes:str x:n y:n w:n h:n count:^ alpha:n :}
    x 0= y count @ 2000 / = and w 2000 = and h 0 > and
    bytes STR:LEN w h * 4 * = and bytes STR:LEN 65536 <= and 0= if PDF:E-SYNTAX throw then
-   bytes STR:DATA c@ 0 <> bytes STR:DATA 3 + c@ 255 <> or if PDF:E-SYNTAX throw then
+   bytes STR:DATA c@ 0 <> bytes STR:DATA 3 + c@ alpha <> or if PDF:E-SYNTAX throw then
    w h * count +! ;
-: TILE-EVENT ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^PDF:index ^n ^ARENA:arena -- )
-   {: image:PDF-TEXT:image m:PDF-GRAPHICS:matrix style:^ ix:^ count:^ owner:^ :}
-   ix image style PDF--GRAPHICS-STYLE:FILL [: count TILE-CHECK ;] owner TILES-IN ;
+: TILE-EVENT ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^PDF:index ^n n ^ARENA:arena -- )
+   {: image:PDF-TEXT:image m:PDF-GRAPHICS:matrix style:^ ix:^ count:^ alpha:n owner:^ :}
+   ix image style PDF--GRAPHICS-STYLE:FILL [: count alpha TILE-CHECK ;] owner TILES-IN ;
 : IMAGE-MARK-IN ( n ^ARENA:arena ^ARENA:arena -- n )
    {: height:n a:^ owner:^ :}
    a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: bytes:^ :}
@@ -196,12 +228,29 @@ EXPORT PDF-IMAGE:TILES-IN
    s" /Im Do" bytes VEC:BYTES SB$ true a IMAGE-DOC {: ix:^ :}
    al [type] n ALLOC:NEW {: count:^ :} 0 count !
    ix [: ix swap [: 2drop -1 ;] [: 2drop drop 0.0 ;] [: drop drop 2drop ;]
-      [: ix count owner TILE-EVENT ;]
+      [: ix count 255 owner TILE-EVENT ;]
       [: drop ;] PDF-TEXT:PAGE-VISIT-PAINTED ;] PDF:PAGES-EACH 1 = TTRUE
    count @ 2000 height * T= owner ARENA:PEAK ;
 : IMAGE-MARK ( n -- n )
    {: h:n :} ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
    [: h a owner IMAGE-MARK-IN ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+: MASK-MARK-IN ( n ^ARENA:arena ^ARENA:arena -- n )
+   {: height:n a:^ owner:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al VEC:NEW-BYTES {: pixels:^ :} al VEC:NEW-BYTES {: samples:^ :}
+   pixels 2000 height * VEC:RESIZE-N 0 >U8 pixels VEC:SPAN SPAN:FILL
+   samples 2000 height * VEC:RESIZE-N 128 >U8 samples VEC:SPAN SPAN:FILL
+   SB-RESET s" /Width 2000 /Height " SB-APPEND height N+ s" /ColorSpace /DeviceGray /BitsPerComponent 8" SB-APPEND
+   SB$ a ARENA:COPY {: maskdict:str :} s"  /SMask 9 0 R" SB-APPEND
+   s" /Im Do" pixels VEC:BYTES SB$ true samples VEC:BYTES maskdict true a PDF-FIXTURE:IMAGE-MASKED-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   al [type] n ALLOC:NEW {: count:^ :}
+   ix [: ix swap [: 2drop -1 ;] [: 2drop drop 0.0 ;] [: drop drop 2drop ;]
+      [: ix count 128 owner TILE-EVENT ;] [: drop ;] PDF-TEXT:PAGE-VISIT-PAINTED ;] PDF:PAGES-EACH 1 = TTRUE
+   count @ 2000 height * T= owner ARENA:PEAK ;
+: MASK-MARK ( n -- n )
+   {: h:n :} ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
+   [: h a owner MASK-MARK-IN ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+: MASK-MEMORY ( -- )
+   200 MASK-MARK 2000 MASK-MARK 2dup T= s" mask reader peak bytes: " type . . cr ;
 : IMAGE-MEMORY ( -- ) 200 IMAGE-MARK 2000 IMAGE-MARK T= ;
 : STANDARD-GLYPH ( str n r r r ^VEC:vector<u8> ^VEC:vector<r> -- )
    {: raw:str code:n off:r width:r step:r out:^ advances:^ :}
@@ -271,7 +320,7 @@ EXPORT FONT:FONT>N
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 39 /LastChar 65 /Widths [500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500] >>"
    S\" A\xe2\x80\x99." 10.0 a STANDARD-CASE ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a IMAGE-CASES IMAGE-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a STANDARD-CASES then ;
+   {: a:^ :} a PAINT-CASES a IMAGE-CASES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a STANDARD-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE

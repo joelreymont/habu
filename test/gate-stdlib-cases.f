@@ -583,6 +583,7 @@ SUITE svg-pdf
 SUITE pdf-source
    test/pdf-source.f
    test/pdf-render.f
+   test/pdf-stream.f
    test/pdf-encoding.f
    test/jpeg.f
    test/pdf-visibility.f
