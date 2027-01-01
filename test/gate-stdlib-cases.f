@@ -233,6 +233,10 @@ SUITE link-run
 
 \ file-objects.f builds three files into a program, runs it and counts the
 \ files the build compiled.
+SUITE file-objects-min
+   test/file-objects-min.f
+;SUITE
+
 SUITE file-objects
    test/file-objects.f
 ;SUITE

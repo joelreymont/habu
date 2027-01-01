@@ -4,13 +4,25 @@
 \ E-DICTIONARY-FULL, placed at the name they make, a does> clause at its
 \ `does>`, a namespace at its qualified head, an EXPORT at its operand, a
 \ declaration where it ran out of room and a replayed definition at its `:`,
-\ and the load exits 90. A full dictionary stops the load,
-\ so each case is its own child hb. Each child fills the dictionary to a set
-\ number of free records counted from its own ndict@, so no case depends on how
-\ many records the engine uses at boot.
+\ and the load exits 90. The first case uses stdin through a new hb to prove
+\ the uncaught CLI outcome. The remaining cases share a real near-full
+\ dictionary, then fork independent children to reach their own exact limits.
+\ No case depends on the engine's initial record count.
 require test/gate-common.f
+require test/dictionary-fixture.f
 require src/lib/engine-candidate.f
 require src/core/rejection.f
+HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
+require src/lib/process-fork.f
+[then]
+require src/lib/process.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
+require src/lib/string.f
+require src/lib/string-option.f
+require src/lib/fmt.f
+require src/lib/test/assert.f
+require src/lib/error.f
 
 package DICTIONARY-FULL-TEST
 private
@@ -18,7 +30,7 @@ private
 \ Lines 1-3 of each child: LEAVE-FREE ( n -- ) creates words until n records
 \ are free.
 : PRELUDE$ ( -- str )
-   S\" require src/lib/fmt.f\ncreate NB 32 allot\n: LEAVE-FREE ( n -- ) DICT-CAP ndict@ - swap - 0 ?do s\" create F\" str> NB swap BYTE-COPY  i FMT:INT$ str> {: a:^ u:n :}  a NB 8 + u BYTE-COPY  NB 8 u + >str evaluate-closed loop ;\n" ;
+   S\" require test/dictionary-fixture.f\n\\ fixture shares the real dictionary generator\n: LEAVE-FREE ( n -- ) DICTIONARY-FIXTURE:LEAVE-FREE ;\n" ;
 
 \ Runs the prelude, then the case's lines from line 4.
 : RUN-CASE ( str -- ) {: s:str :}
@@ -26,11 +38,77 @@ private
    GE-HB-RESET
    GE-HB$ GE-SRC-BUF GE-SRC-U @ >str GE-RUN-STDIN ;
 
+HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
+\ Fill one real dictionary to within 32 slots of its production capacity. Each
+\ child inherits the prefix by copy-on-write; the original prelude below needs
+\ only the final handful of records. A child is still necessary because a
+\ full dictionary rejection leaves no spare records for the next program.
+: PREFILL ( -- ) 32 DICTIONARY-FIXTURE:LEAVE-FREE ;
+
+PATH-CAP BUFFER: ROOT   variable ROOT-U
+PATH-CAP BUFFER: PATH   variable PATH-U
+PATH-CAP BUFFER: OUT    variable OUT-U
+8192 BUFFER: HELD
+variable FORKED
+: ROOT$ ( -- str ) ROOT ROOT-U @ >str ;
+: PATH$ ( -- str ) PATH PATH-U @ >str ;
+: OUT$ ( -- str ) OUT OUT-U @ >str ;
+: SETUP ( -- )
+   s" habu-dictionary-fork" FS:MKTEMP-DIR {: d:str :}
+   d STR:DATA ROOT d STR:LEN BYTE-COPY d STR:LEN ROOT-U !
+   ROOT$ s" case.f" PATH FS:JOIN-PATH PATH-U !
+   ROOT$ s" err" OUT FS:JOIN-PATH OUT-U ! ;
+: CLEAN ( -- ) ROOT$ FS:REMOVE-TREE ;
+
+\ The real file loader runs the same original stdin program, including the
+\ original source-line prefix. Capture only the diagnostic, not its outcome:
+\ the child exits with the actual caught load status.
+: CHILD ( -- )
+   REJECTION:CAPTURE
+   [: PATH$ included ;] catch {: rc:n :}
+   REJECTION:BUFFER-OFF
+   OUT$ REJECTION:BUFFER$ FS:WRITE-ALL
+   s" " rc die ;
+
+\ Normalize only the generated file path to the stdin case's `<input>`;
+\ compare every other byte, including line, column, caret and help.
+: NORMAL$ ( str -- str ) {: actual:str :}
+   actual PATH$ STR:FIND-SUB MATCH option
+      none OF actual ENDOF
+      some OF IDX>N {: k:n :}
+         SB-RESET actual 0 k STR:SLICE SB-APPEND
+         s" <input>" SB-APPEND
+         k PATH-U @ + {: i:n :}
+         actual i actual STR:LEN i - STR:SLICE SB-APPEND
+         SB$
+      ENDOF
+   ;MATCH ;
+
+: RUN-FORKED ( str str str -- ) {: src:str want:str label:str :}
+   GE-SRC-RESET PRELUDE$ GE-SRC+ src GE-SRC+
+   PATH$ GE-SRC-BUF GE-SRC-U @ >str FS:WRITE-ALL
+   OUT$ s" " FS:WRITE-ALL
+   ndict@ {: parent:n :}
+   PROC-FORK:CHECKED {: child:pid :}
+   child PID>N 0= if ['] CHILD ERROR:CHILD-TOP then
+   label T-LABEL
+   child PROCESS:WAIT PROCESS:STATUS>RC RC>N 90 T=
+   ndict@ parent T=
+   OUT$ HELD 8192 FS:READ-ALL {: n:n :}
+   HELD n >str NORMAL$ want T$= ;
+[then]
+
+: RUN-CLI ( str str str -- ) {: src:str want:str label:str :}
+   src RUN-CASE want label GE-EXPECT-ERR 90 label GE-EXPECT-RC ;
+HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
+: CHECK-LOAD ( str str str -- ) FORKED @ if RUN-FORKED else RUN-CLI then ;
+[then]
+HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if]
+: CHECK-LOAD ( str str str -- ) RUN-CLI ;
+[then]
 : EXPECT ( str str str -- )
    {: src:str want:str label:str :}
-   src RUN-CASE
-   want label GE-EXPECT-ERR
-   90 label GE-EXPECT-RC
+   src want label CHECK-LOAD
    s" PASS: " type label type cr ;
 
 \ MK and its does> clause take the last two records, so OVER1 finds none.
@@ -82,14 +160,28 @@ private
    S\" error[E-DICTIONARY-FULL]: the dictionary has no record left for `rb`\n --> <input>:1:15\n  |\n1 | : RA ( -- ) ; : RB ( -- ) ;\n  |               ^ no record left\n  = word: rb\n  = help: define fewer words in this load\n\n"
    s" a replay that takes a parked definition's record" EXPECT ;
 
-DEFINITION
-DOES-CLAUSE
-FULL-PACKAGE
-NAMESPACE
-EXPORTED
-STRUCTURE-DECL
-SUMTYPE-DECL
-STORAGE-DECL
-REPLAY-PARKED
 
+HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
+: COW-CASES ( -- )
+   PREFILL 1 FORKED !
+   DOES-CLAUSE FULL-PACKAGE NAMESPACE EXPORTED STRUCTURE-DECL SUMTYPE-DECL STORAGE-DECL REPLAY-PARKED T-REPORT ;
+\ The near-full state belongs to a child too: the suite image remains reusable.
+: COW-RUN ( -- )
+   ndict@ {: parent:n :}
+   PROC-FORK:CHECKED {: child:pid :}
+   child PID>N 0= if ['] COW-CASES ERROR:CHILD-TOP then
+   child PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T=
+   ndict@ parent T= ;
+public
+: RUN ( -- )
+   T-RESET 0 FORKED ! DEFINITION SETUP ['] COW-RUN ['] CLEAN finally T-REPORT ;
+[then]
+HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if]
+\ A host without process fork keeps the original independent fresh loads.
+public
+: RUN ( -- )
+   DEFINITION DOES-CLAUSE FULL-PACKAGE NAMESPACE EXPORTED STRUCTURE-DECL
+   SUMTYPE-DECL STORAGE-DECL REPLAY-PARKED ;
+[then]
 ;package
+DICTIONARY-FULL-TEST:RUN

@@ -13,5 +13,3 @@ public
    LOG:WARN s" main" LOG:LINE s" ran" LOG:TEXT+ LOG:;LINE
    FILE-OBJECTS-LOG-FIRST:HELD TASK:RELEASE ;
 ;package
-
-: MAIN ( -- ) FILE-OBJECTS-LOG-MAIN:RAN ;

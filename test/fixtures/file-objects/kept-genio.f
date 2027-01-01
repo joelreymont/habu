@@ -46,5 +46,3 @@ public
    OLD @ KEPT-CLOSE  FAR @ KEPT-CLOSE  {: old:n far:n :}
    old 0<> far 0<> and if own GENIO:CLOSE then ;
 ;package
-
-: MAIN ( -- ) FILE-OBJECTS-KEPT-GENIO:CHECK ;

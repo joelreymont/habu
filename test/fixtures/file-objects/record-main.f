@@ -8,5 +8,3 @@ public
 : RAN ( -- )
    s" E-MAIN" REJECTION:OPEN  s" ran" REJECTION:EMIT-STR  REJECTION:KEEP ;
 ;package
-
-: MAIN ( -- ) FILE-OBJECTS-RECORD-MAIN:RAN ;
