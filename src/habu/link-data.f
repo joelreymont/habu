@@ -312,6 +312,17 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    s NSHADOW:EMISSION@ {: e:n :}
    e NSHADOW:SIZE s NSHADOW:ENTRY@ - ;
 
+\ Record r is a package's primitive (MAKE-OWNED) the target's kernel lacks: it has
+\ no code there, and a call of it is rejected (TARGET-ADDRESS).
+: LACKED? ( n -- bool )
+   {: r:n :}
+   r XREF-REC {: rec:^ :}
+   rec CK-REC-FACTS-SLOT XREF-CELL@ 0= if false exit then
+   rec XREF-START {: a:n :}
+   a NATIVE:HOST-KERNEL?  a PROVIDED-OF 0< and
+   a NATIVE:KERNEL-PRIM 0< and ;
+
+
 \ A linked record names the target kernel or its packed emission.
 \ A record without either keeps its own span.
 : BUILD-LEN ( n -- n )
@@ -323,6 +334,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    a 0<> if
       a LINK-REC {: s:n :}
       s 0 >= if s TARGET-LEN exit then
+      r LACKED? if 0 exit then
    then
    rec XREF-LEN ;
 
@@ -350,6 +362,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    a 0= if 0 exit then
    a LINK-ADDRESS {: to:n :}
    to -1 <> if to exit then
+   r LACKED? if 0 exit then
    r XREF-REC XREF-NAME$ {: name:str :}
    s" E-LINK-RECORD-ENTRY" REJECTION:OPEN
    s" `" REJECTION:EMIT-STR  name REJECTION:EMIT-STR
@@ -784,8 +797,8 @@ variable COPY-RUN-AT
 : WRITTEN$ ( -- str ) IMAGE-BYTES:MBUF IMAGE-BYTES:MLEN@ >str ;
 
 \ Link the open space's program and write it, signed, to the path, in the
-\ image's format; the caller first reads the kernel object of the
-\ build's kind and stores the program's entry. Only an engine's records read
+\ image's format; the caller first gives the build's kernel object
+\ (LINKER:KERNEL) and stores the program's entry. Only an engine's records read
 \ facts texts, so only an engine's link places those the build's body held,
 \ after every file, where no file's literal can name one. The program goes to
 \ a file staged beside the path and renamed over it: macOS kills a signed

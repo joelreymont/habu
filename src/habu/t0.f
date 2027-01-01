@@ -2672,9 +2672,7 @@ EXPORT CHECKER-TAPE:K-OPERAND
 \ as its last step, and leaves its path dead as `exit` does; a unit that built
 \ a record calls instead, since a tail call would free the record's frame.
 \ `execute` is no call: DO-EXECUTE runs its xt in place. A kernel callee
-\ stays a call: a jump there saves about 1 KB of 2.4 MB of code and would make
-\ a kernel build's code differ from an engine build's, so the two could not
-\ share start-up objects.
+\ stays a call: a jump there saves about 1 KB of 2.4 MB of code.
 \ Whether a call to `to` giving back the results of pass value out is a tail
 \ branch, last when nothing follows it on its path: the unit gives back the
 \ same pass value, so each result is in the register its caller reads.

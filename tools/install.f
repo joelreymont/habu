@@ -19,8 +19,6 @@
 \ The new tree is left read-only, its directories and bin/hb 0555 and its other
 \ files 0444, because nothing changes it after its install and a stray write by
 \ its own user would break every hb that runs from it.
-\ On POSIX the staged engine produces both native kernel products after the
-\ source stamp-changing freeze, then their directory also becomes read-only.
 \ The new tree is synced to disk before the link moves and each link's directory
 \ after, so a crash leaves the link naming the old tree or the new one, whole.
 \ An hb whose working directory is no Habu tree reads the tree its executable's
@@ -60,7 +58,6 @@ require src/lib/string.f
 require src/lib/process.f
 require src/lib/process-env.f
 require src/lib/process-command.f
-require src/lib/time.f
 require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/map-core.f
@@ -431,7 +428,6 @@ create MSG PATH-CAP 64 + allot
 \ 0555 keeps read and search, so the walk still lists a directory it has made
 \ read-only.
 : FREEZE? ( str -- bool ) {: s:str :}
-   s" bin/kernel-products" TO! s TO$ STR:= if false exit then
    s FS:DIR? if s MODE-0555 FS:CHMOD-MODE then
    true ;
 
@@ -440,25 +436,6 @@ create MSG PATH-CAP 64 + allot
 : FREEZE ( -- )
    TREE$ [: FREEZE? ;] [: FREEZE-FILE ;] FS:WALK-FILES-IF
    s" bin/hb" TO! TO$ MODE-0555 FS:CHMOD-MODE ;
-
-\ A kernel input stamp includes ctime, so generation must follow FREEZE.
-\ It runs the staged executable with a private out root, not the installer
-\ engine's build tree. A killed install leaves the scratch in the incomplete
-\ generation that SWEEP already reclaims. No intermediate objects are installed.
-: KERNEL-OUT$ ( -- str ) s" bin/kernel-products/.build" TO! TO$ ;
-: GENERATE-KERNELS ( CMD:command -- CMD:command )
-   TREE$ CMD:CWD!
-   s" HABU_OUT" KERNEL-OUT$ CMD:ENV+
-   s" --load" CMD:ARG+ s" tools/kernel-products.f" CMD:ARG+
-   s" bin/hb" TO!
-   TO$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
-   rc 0<> if CMD:OUT$ type CMD:ERR$ type s" install: kernel product generation failed" rc die then ;
-: REMOVE-KERNEL-OUT ( -- ) KERNEL-OUT$ FS:DIR? if KERNEL-OUT$ FS:REMOVE-TREE then ;
-: KERNEL-PRODUCTS ( -- )
-   [: ['] GENERATE-KERNELS CMD:WITH-COMMAND ;] ['] REMOVE-KERNEL-OUT finally
-   s" bin/kernel-products" TO!
-   TO$ ['] FREEZE-FILE FS:WALK-FILES
-   TO$ MODE-0555 FS:CHMOD-MODE ;
 
 \ The answer FS:MKTEMP-DIR-IN gives is transient, so TREE copies it.
 : BUILD ( ^VEC:vector<u8> -- ) {: id:^ :}
@@ -474,9 +451,7 @@ create MSG PATH-CAP 64 + allot
    s" bin/hb" FROM! FROM$ CARRY
    [: CARRY-BUNDLED ;] EACH-BUNDLED
    id RECORD
-   HB-TARGET-WINDOWS? 0= if s" bin/kernel-products" TO! TO$ FS:MAKE-DIR then
-   FREEZE
-   HB-TARGET-WINDOWS? 0= if KERNEL-PRODUCTS then ;
+   FREEZE ;
 
 \ Renames link next over link and syncs link's directory; when only the sync
 \ fails, the install stops with why, the tree in place.

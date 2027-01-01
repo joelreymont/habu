@@ -1,8 +1,7 @@
-\ kernel-format.f - the native kernel object's framing, shared by the arm64
-\ and x86-64 writers.
+\ kernel-format.f - the native kernel object, shared by the arm64 and x86-64
+\ writers: the data a kernel part lays (LAY) and the link reads in it.
 \
-\ The object: the bytes HBKERNEL on arm64 or HBKERNX6 on x86-64, the SHA-256 of
-\ every byte after it, then the sections in this order. Every number is a u64,
+\ The object is its sections, in this order. Every number is a u64,
 \ low byte first; a name is its length, then its bytes padded with zeros to a
 \ multiple of 8.
 \   code        its length in bytes, then the bytes padded as a name's
@@ -19,10 +18,13 @@
 \               order, each ending in a NUL, padded as a name's
 \   ELF imports    the same for an ELF image's GOT
 \   PE imports     the same for a PE image's IAT, empty off windows-x86-64
-\   checker entries their length in bytes, then n, then each entry's kind,
-\               trusted-only, fixed-ABI, name, package name, atom count and
-\               atoms
 \ A position counts words on arm64 and bytes on x86-64.
+\
+\ WRITE stays so that an hb whose build tool takes the kernel from it builds
+\ this tree. It frames the object: the magic HBKERNEL on arm64 or HBKERNX6 on
+\ x86-64, the SHA-256 of every byte after it, the sections, then the checker
+\ entries: their length in bytes, then n, then each entry's kind, trusted-only,
+\ fixed-ABI, name, package name, atom count and atoms.
 require src/lib/le.f
 require src/lib/string.f
 require src/core/bytes.f
@@ -36,6 +38,7 @@ DYNAMIC-BUFFER OUT u8                \ the object being written
 variable OUT-U
 variable COUNT-AT                    \ the open section's count, as an offset in OUT
 variable COUNT-N
+TYPED-VARIABLE LAID str              \ the object the last LAY laid
 SHA256-CTX-BYTES BUFFER: SHA-CTX
 40 constant SEALED-AT                \ past the 8-byte magic and the 32-byte sum
 
@@ -81,6 +84,17 @@ SHA256-CTX-BYTES BUFFER: SHA-CTX
    n 0 ?do i name execute BYTES+  0 BYTE+ loop
    OUT-U @ at - 8 -  0 OUT at + LE:U64!
    PAD+ ;
+
+
+\ Lays the object in OUT as a datum of the file being loaded.
+: LAY-OUT ( -- )
+   datum here {: at:^u8 :}
+   OUT-U @ allot
+   0 OUT at OUT-U @ BYTE-COPY
+   at OUT-U @ >str LAID ! ;
+
+\ The bytes of the object LAY laid, which the build takes by name.
+: LAID$ ( -- str ) LAID @ ;
 
 
 : CHECK-ENTRIES+ ( -- )

@@ -1,5 +1,5 @@
 \ build.f - test/file-objects.f's child, which builds the fixtures here in the out root HABU_OUT names.
-\ Its arguments: a file of the bytes of the kernel object every build links, then the mode, if any (MODE$).
+\ Its arguments: a file of the bytes of the kernel object its programs link, then the mode, if any (MODE$).
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -7,8 +7,7 @@ require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
-require src/lib/heap.f
-require src/lib/vector.f
+require src/lib/memory.f
 require src/lib/fmt.f
 require src/lib/le.f
 require src/lib/build-out.f
@@ -27,6 +26,12 @@ require test/dictionary-fixture.f
 package FILE-OBJECTS-BUILD
 
 PATH-CAP BUFFER: PROG-BUF
+
+\ The open build's kernel object: the file's bytes, which stay until the process ends.
+: KERNEL-READ ( -- )
+   0 SCRIPT-ARGV$ {: path:str :}
+   path FS:FILE-SIZE MEM-ALLOC-BYTES {: b:^ u:n :}
+   b  path b u FS:READ-ALL  >str LINKER:KERNEL ;
 
 : OUT$ ( str -- str )
    {: name:str :}
@@ -173,9 +178,10 @@ CAST: >SPACE ( n -- ^u8 )
    s" , MARKED " type  s" FILE-OBJECTS-COUNT:MARKED" HOLDS$ type cr ;
 
 : BODY ( -- )
+   KERNEL-READ
    ndict@ {: first:n :}
    SECOND? if PAD then
-   s" src/core/pointer-storage.f" included   \ main.f's definers: a kernel build defines no require
+   s" src/core/pointer-storage.f" included   \ main.f's definers: this build loads no start-up file
    SHIFTED? if                     \ moves later files' records, emissions, wordlist ids and data
       s" package FILE-OBJECTS-SHIFT public : ONE ( -- n ) 1 ; ;package" evaluate-closed
       24 allot
@@ -407,7 +413,7 @@ PATH-CAP BUFFER: LEAD-BUF  variable LEAD-U
    [: s" app" RTARGET:HOST-TARGET [:
          [: s" : FOB-GONE ( -- ) ; 12345 throw" evaluate-closed ;] catch
          12345 s" build: NONES: the text's throw was not caught" EXPECT
-         NONE-K$ included  s" FOB-K" ENTRY!  NONE-PROG$ LINKER:WRITE ;]
+         KERNEL-READ  NONE-K$ included  s" FOB-K" ENTRY!  NONE-PROG$ LINKER:WRITE ;]
       LINKER:WITH ;]
    catch RESULT ;
 
@@ -656,6 +662,7 @@ variable OPEN-NDICT
 \ FOB-AFTER, once it compiles, is the program's entry.
 \ The rejections come after the write: a rejected definition fails the build (STOP-BODY).
 : FACTS-BODY ( -- )
+   KERNEL-READ
    COUNT-FILE
    s" test/fixtures/file-objects/facts.f" included
    FACTS-AFTER {: after:n :}
@@ -672,19 +679,10 @@ variable OPEN-NDICT
    s" app" RTARGET:HOST-TARGET [: FACTS-BODY ;] LINKER:WITH
    s" facts: compiled " type  LINKER:COMPILED FMT:.INT cr ;
 
-\ The kernel object's bytes in the file at the path, to LINKER:KERNEL.
-: KERNEL-READ ( str -- )
-   {: path:str :}
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   [: path v FS:READ-FILE+ 0= if s" build: no kernel object file" EXIT-STATUS:FAILURE die then
-      v VEC:BYTES LINKER:KERNEL ;]
-   [: v VEC:DELETE ;] finally ;
-
 public
 
 : RUN ( -- )
    SCRIPT-ARGC 0 = if s" build: the first argument is a file of the kernel object's bytes" EXIT-STATUS:USAGE die then
-   0 SCRIPT-ARGV$ KERNEL-READ
    STOP? if STOPS exit then
    FACTS? if FACTS exit then
    s" app" RTARGET:HOST-TARGET [: BODY ;] LINKER:WITH

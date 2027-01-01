@@ -1,5 +1,5 @@
 \ link-kernel.f - the native kernel a build's link adopts from the kernel object
-\ a kernel build writes, the map from the running hb's kernel primitive entries
+\ its kernel part lays, the map from the running hb's kernel primitive entries
 \ to the object's, and the cut that keeps only the kernel code a program
 \ reaches. The two kernels bake different inputs, so the map goes
 \ by name and wordlist.
@@ -19,7 +19,6 @@ require src/habu/layout.f
 require src/habu/code-bytes.f
 require src/arch/x86-64/icode.f
 require src/lib/vector.f
-require src/lib/heap.f
 
 package LINKER
 private
@@ -27,13 +26,9 @@ private
 \ The linker's error lines go whole to the error output.
 : SAY ( str -- ) ERROR-TEXT:TYPE ;
 
-: SAY-INT ( n -- )
-   dup 0< if s" -" SAY then
-   ERROR-TEXT:DIGITS$ SAY ;
-
 : SAY-CR ( -- ) s\" \n" SAY ;
 
-\ An object hb writes, a file or the kernel's, opens with an 8-byte magic and then
+\ An object file hb writes opens with an 8-byte magic and then
 \ the SHA-256 of its bytes from SEALED-AT to its end. The span holds at least
 \ SEALED-AT bytes.
 40 constant SEALED-AT
@@ -102,11 +97,11 @@ DYNAMIC-BUFFER KERNEL-PRIMS n
 variable N-HOSTS
 
 
-\ CHECK takes the machine from the object's magic, and BAD stops an object
-\ whose layout this hb does not read, so the readers index it unchecked.
+\ BAD stops an object whose layout this hb does not read, so the readers index
+\ it unchecked.
 
-TYPED-VARIABLE KOBJ-CELL nullable<VEC:vector<u8>> SCRATCH-ONLY
-TYPED-VARIABLE PARSED str SCRATCH-ONLY  \ the bytes NEXT parses: READ's object, or the specs STATE-PRIMS states
+TYPED-VARIABLE OBJECT str SCRATCH-ONLY  \ the kernel object READ read, where its part laid it; empty while none is
+TYPED-VARIABLE PARSED str SCRATCH-ONLY  \ the bytes NEXT parses: OBJECT, or the specs STATE-PRIMS states
 variable AT                          \ NEXT's offset in them
 variable CODE-AT
 variable CODE-U
@@ -134,27 +129,18 @@ variable ELF-AT                      \ the ELF import names' bytes in KOBJ
 variable ELF-U
 variable PE-AT                       \ the PE import names' bytes in KOBJ
 variable PE-U
-variable SPECS-AT                    \ the primitive specs' bytes in KOBJ
-variable SPECS-U
 DYNAMIC-BUFFER OWNED-AT n            \ each package-private primitive's package, then name: offset in PARSED, length
 variable OWNED-COUNT
 
 
-: SAY-OBJECT ( -- ) s" link: the kernel object the tree's kernel link wrote" SAY  SAY-CR ;
+: SAY-OBJECT ( -- ) s" link: the kernel object the tree's kernel part laid" SAY  SAY-CR ;
 
 : BAD ( -- )
    SAY-OBJECT
    s" link: this hb does not read the kernel object's layout: build its tree with a stage (docs/bootstrap.md)" EXIT-STATUS:DATAERR die ;
 
-: KOBJ-VEC ( -- ^VEC:vector<u8> )
-   KOBJ-CELL @ MATCH nullable
-      none OF HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME KOBJ-CELL ! ENDOF
-      some OF ENDOF
-   ;MATCH ;
-
-\ The address of the object's byte n; KOBJ-VEC's COUNT is its length, 0
-\ before READ.
-: KOBJ ( n -- ^u8 ) KOBJ-VEC swap VEC:AT ;
+\ The address of the object's byte n.
+: KOBJ ( n -- ^u8 ) OBJECT @ STR:DATA swap + ;
 
 : KOBJ@ ( n -- n ) 0 KOBJ swap + LE:U64@ ;
 
@@ -203,7 +189,7 @@ variable OWNED-COUNT
    off u ;
 
 : SECTIONS ( -- )
-   SEALED-AT AT !
+   0 AT !
    NEXT {: codeu:n :}
    AT @ CODE-AT !  codeu CODE-U !  codeu SKIP
    X64? 0= codeu 3 and 0<> and if BAD then
@@ -218,16 +204,7 @@ variable OWNED-COUNT
    IMPORTS MACHO-U ! MACHO-AT !
    IMPORTS ELF-U ! ELF-AT !
    IMPORTS PE-U ! PE-AT !
-   NEXT {: specsu:n :}
-   AT @ SPECS-AT !  specsu SPECS-U !  specsu SKIP
    AT @ PARSED-U@ <> if BAD then ;
-
-: CHECK ( -- )
-   KOBJ-VEC VEC:COUNT SEALED-AT < if BAD then
-   0 KOBJ 8 >str s" HBKERNX6" STR:= X64!
-   X64? 0= if
-      0 KOBJ 8 >str s" HBKERNEL" STR:= 0= if BAD then
-   then ;
 
 : LABEL-AT ( n -- n ) 8 * LABELS-AT @ + KOBJ@ ;
 
@@ -319,8 +296,8 @@ variable OWNED-COUNT
 
 public
 
-\ True once READ read an object.
-: READ? ( -- bool ) KOBJ-VEC VEC:COUNT 0<> ;
+\ True once READ read the open build's object.
+: READ? ( -- bool ) OBJECT @ STR:LEN 0<> ;
 
 : SYM ( str -- n )
    {: s:str :}
@@ -392,25 +369,17 @@ public
    16 * PRESETS-AT @ + {: at:n :}
    at 8 + KOBJ@  at KOBJ@ ;
 
-\ The kernel object's bytes, copied, which the links that follow adopt; one
-\ whose DATA-START is above hb's dies: hb routes only its own header's stores.
-: READ ( str -- )
-   KOBJ-VEC 0 VEC:RESIZE
-   KOBJ-VEC VEC:APPEND
-   CHECK
-   KOBJ-VEC VEC:BYTES PARSED !
+\ Takes the kernel object of the machine, x86-64's when true, for the links that
+\ follow: they read it where it lies until KERNEL-FORGET.
+: READ ( str bool -- )
+   X64!
+   dup OBJECT !  PARSED !
    SECTIONS
-   s" DATA-START" SYM {: theirs:n :}
-   theirs DATA-START > if
-      SAY-OBJECT
-      s" link: its DATA-START is " SAY theirs SAY-INT
-      s" , hb's is " SAY DATA-START SAY-INT SAY-CR
-      s" link: a target may not raise DATA-START above the running hb's" EXIT-STATUS:DATAERR die
-   then
    s" TEXT-VA" SYM KTEXT-VA !  s" DATA-VA" SYM KDATA-VA ! ;
 
-\ READ's object's primitive specs: the count, then the specs.
-: SPECS$ ( -- str ) 0 KOBJ SPECS-AT @ +  SPECS-U @ >str ;
+private
+: KERNEL-FORGET ( -- ) s" " OBJECT ! ;
+public
 
 \ States the specs in the bytes, a count then the specs, to the open build's checker in table order, which overloads
 \ keep. OWNED-PKG$ and OWNED-NAME$ read the bytes, so the caller keeps them until it has read those.

@@ -26,6 +26,8 @@ REGION-OFF PROT-PAGE-MAX - FIXED-LAYOUT:CODE-OFF - constant CODE-CAP-BYTES
 
 private
 
+EXPORT RELAX:BRANCHES-RELEASE
+
 -1 constant UNBOUND
 
 \ JMP, and JCC, (rel8, growing), CALL, and LEA-REL, (rel32) and MOVABS, (abs64)
@@ -394,7 +396,7 @@ public
    SINK @ NULLABLE:SOME? if ASM-RESET then ;
 
 : SINK-CLOSE ( -- )
-   FORGET
+   FORGET  BRANCHES-RELEASE
    SINK-ARENA @ MATCH nullable
       none OF ENDOF
       some OF ARENA:RELEASE ENDOF

@@ -1635,6 +1635,10 @@ private
    s" src/os/macos-aarch64/proc-watch.f" s" HB-TARGET-MACOS?" each execute
    s" src/arch/arm64/kernel-object.f" s" CTARGET-ARCH:X86-64 ARCH? 0=" each execute
    s" src/arch/x86-64/kernel-object.f" s" CTARGET-ARCH:X86-64 ARCH?" each execute
+   s" src/arch/arm64/kernel-engine.f" s" CTARGET-ARCH:X86-64 ARCH? 0=" each execute
+   s" src/arch/arm64/kernel-program.f" s" CTARGET-ARCH:X86-64 ARCH? 0=" each execute
+   s" src/arch/x86-64/kernel-engine.f" s" CTARGET-ARCH:X86-64 ARCH?" each execute
+   s" src/arch/x86-64/kernel-program.f" s" CTARGET-ARCH:X86-64 ARCH?" each execute
    ;
 
 \ Alternatives the build picks while it runs, by the target it builds, which no
@@ -1644,8 +1648,10 @@ private
 \ literal of its path that `required`, `included`, `REQUIRE-FILE` or
 \ `INCLUDE-FILE` takes.
 : PICKED ( [ str str -- ] -- ) {: each :}
-   s" src/arch/arm64/kernel-object.f" s" tools/hb-build-core.f" each execute
-   s" src/arch/x86-64/kernel-object.f" s" tools/hb-build-core.f" each execute
+   s" src/arch/arm64/kernel-engine.f" s" tools/hb-build-core.f" each execute
+   s" src/arch/arm64/kernel-program.f" s" tools/hb-build-core.f" each execute
+   s" src/arch/x86-64/kernel-engine.f" s" tools/hb-build-core.f" each execute
+   s" src/arch/x86-64/kernel-program.f" s" tools/hb-build-core.f" each execute
    ;
 
 \ Test fixtures that open a package another file opens, on purpose, each with

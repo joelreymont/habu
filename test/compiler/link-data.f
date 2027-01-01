@@ -17,7 +17,7 @@
 \ stdin; while it blocks, its smaps shows the table's pages in DATA as file
 \ pages, not Anonymous ones.
 \ Each rejection (link-data-bad.f) dies, so each runs in its own child, which
-\ links the kernel this process built from a file of its bytes. The data child
+\ links the kernel from a file of the bytes this process laid. The data child
 \ also runs on those bytes with a cell appended, whose layout hb does not read:
 \ its read stops the child before it arms.
 \ Fixture words are LD- and defined once per process: the host checker keeps a
@@ -41,7 +41,7 @@ require src/habu/xref.f
 require src/compiler/target/model.f
 require src/habu/linker.f
 require src/habu/link-data.f
-require tools/hb-build-core.f
+require test/kernel-bytes.f
 require src/lib/time.f
 
 package LINK-DATA
@@ -49,6 +49,7 @@ package LINK-DATA
 CAST: ENTRY-XT ( n -- [ -- ] )
 
 create ROOT-BUF PATH-CAP allot variable ROOT-U
+TYPED-VARIABLE KERNEL str
 create PROG-BUF PATH-CAP allot
 
 : ROOT$ ( -- str ) ROOT-BUF ROOT-U @ >str ;
@@ -187,6 +188,7 @@ HB-TARGET-LINUX? 0= [if]
 
 
 : BODY ( -- )
+   KERNEL @ LINKER:KERNEL
    FIXTURE
    s" LD-OVER" STORE-ENTRY  s" over" PROG$ LINKER:WRITE
    s" LD-MAIN" STORE-ENTRY  s" main" PROG$ LINKER:WRITE
@@ -256,8 +258,8 @@ HB-TARGET-LINUX? 0= [if]
    s" eval"  s" error[E-CANNOT-RUN-STRIPPED]: `LD-EV` calls `evaluate-closed`" 70 BAD-CHILD ;
 
 
-: GROWN ( -- )
-   HB-BUILD-CORE:KERNEL$ {: k:str :}
+: GROWN ( str -- )
+   {: k:str :}
    k STR:LEN {: u:n :}
    u 8 + FIRST-LINK-RESERVE
    k STR:DATA 0 FIRST-LINK u BYTE-COPY
@@ -407,13 +409,13 @@ public
    T-RESET
    s" habu-link-data" FS:MKTEMP-DIR {: d:str :}
    d STR:DATA ROOT-BUF d STR:LEN BYTE-COPY  d STR:LEN ROOT-U !
-   false RTARGET:HOST-TARGET HB-BUILD-CORE:KERNEL-BUILD
-   s" kernel" PROG$ HB-BUILD-CORE:KERNEL$ FS:WRITE-ALL
+   KERNEL-BYTES:PROGRAM$ KERNEL !
+   s" kernel" PROG$ KERNEL @ FS:WRITE-ALL
    s" app" RTARGET:HOST-TARGET [: BODY ;] LINKER:WITH
    [: RUN-MAIN ;] CMD:WITH-COMMAND
    [: RUN-OVER ;] CMD:WITH-COMMAND
    [: BAD-DATA ;] CMD:WITH-COMMAND
-   GROWN
+   KERNEL @ GROWN
    [: BAD-GROWN ;] CMD:WITH-COMMAND
    [: BAD-EVAL ;] CMD:WITH-COMMAND
    RUN-HELD

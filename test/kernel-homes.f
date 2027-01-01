@@ -2,7 +2,7 @@
 \ (ENGINE-GPR:A64-HOME0) only in the start-up before K0, the signal handlers
 \ [CRASHH, HANDLERS-END), the throw's switch [SWITCH, SWITCHED), which loads
 \ them back from the catch frame, and the entries from C, task-entry and
-\ (CALLBACK-THUNK), which save C's. A kernel build makes the object, read here
+\ (CALLBACK-THUNK), which save C's. The object hb's words lay is read here
 \ by src/habu/kernel-format.f's layout to its last byte, so a layout change this
 \ reader misses fails the test. The walk covers the whole text and steps over
 \ each data span in order; the disassembler's tables must tell what every other
@@ -17,8 +17,7 @@ require src/lib/le.f
 require src/habu/layout.f
 require src/habu/stack-abi.f
 require src/arch/arm64/disasm.f
-require src/compiler/target/model.f
-require tools/hb-build-core.f
+require test/kernel-bytes.f
 
 package KERNEL-HOMES
 private
@@ -54,15 +53,14 @@ variable SPANS-AT  variable SPANS-N
 variable PRIMS-AT  variable PRIMS-N
 variable SYMS-AT   variable SYMS-N
 
-\ The object's bytes, copied, its sections' offsets, walked to its end: magic,
-\ checksum, then the code, labels, references, data spans, fixups,
-\ primitives, scope sites, symbols, presets, the Mach-O, ELF and PE imports
-\ and the checker entries.
+\ The object's bytes, copied, its sections' offsets, walked to its end: the code,
+\ labels, references, data spans, fixups, primitives, scope sites, symbols,
+\ presets, and the Mach-O, ELF and PE imports.
 : READ ( str -- ) {: s:str :}
    s STR:LEN SIZE !
    SIZE @ OBJ-RESERVE
    s STR:DATA  0 OBJ  SIZE @ BYTE-COPY
-   40 AT !
+   0 AT !
    NEXT-N CODE-U !  AT @ CODE-AT !  CODE-U @ SKIP
    1 TABLE drop LABELS-AT !
    3 TABLE-SKIP
@@ -75,7 +73,6 @@ variable SYMS-AT   variable SYMS-N
    SYMS-N @ 0 ?do NAME drop 8 SKIP loop
    2 TABLE-SKIP
    3 0 ?do NEXT-N SKIP loop
-   NEXT-N SKIP
    AT @ SIZE @ <> if LAYOUT-BAD then ;
 
 : LABEL-BYTE ( n -- n ) 8 * LABELS-AT @ + OBJ@ 4 * ;
@@ -168,8 +165,7 @@ public
 : RUN ( -- )
    T-RESET
    STACK-ABI:CATCH-BYTES  STACK-ABI:CATCH-HOMES ENGINE-GPR:A64-HOMES cells +  T=
-   true RTARGET:HOST-TARGET HB-BUILD-CORE:KERNEL-BUILD
-   HB-BUILD-CORE:KERNEL$ READ
+   KERNEL-BYTES:ENGINE$ READ
    BANDS-SET  WALK
    T-REPORT ;
 

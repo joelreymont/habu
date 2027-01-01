@@ -1429,6 +1429,13 @@ public
 ;package
 \ DATA-START: the user DP heap's floor (DP-CHECK); all below is the engine's.
 PD-TABLE-END constant DATA-START
+
+package BOOT
+private
+\ The offsets from DATA-VA where the user's data starts and DP stops: a build lays the target's data between them.
+: DATA-BOUNDS ( -- n n ) DATA-START  DATA-SIZE PROF-CNT-BYTES - ;
+;package
+
 \ The bytes below a build's image where a routed header store marks its cell:
 \ DATA-START and the cell every such store sets.
 DATA-START 8 + $FFFF + $10000 / $10000 * constant ROUTED-BYTES

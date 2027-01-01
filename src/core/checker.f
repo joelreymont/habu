@@ -21441,7 +21441,7 @@ variable PE-EFF-ID
 
 \ ---- the engine primitives' entries ------------------------------------------
 \ Every machine-body primitive is specified once, as an atom-code stream; a
-\ build that links the kernel object states its entries through PE-SPEC-ATOM.
+\ build states the tree's entries through PE-SPEC-ATOM.
 \ The atoms keep their operands in PE-SPEC-TERMS, not on the data stack: a
 \ data-stack dispatcher has a different depth per branch and no inferable
 \ effect.
@@ -26246,7 +26246,7 @@ package CHECK
 
 : NORET-SYM-AXIOM {: sym:n s:str flag:n nonzero:n reads:n :}
    sym BUILD-SYM-END @ < 0= IF
-      s" checker: the kernel object has no record for " ERROR-TEXT:TYPE
+      s" checker: the tree's primitive entries have none for " ERROR-TEXT:TYPE
       s ERROR-TEXT:TYPE
       S\" , which a no-return axiom names\n" ERROR-TEXT:TYPE
       s" " EXIT-STATUS:INTERNAL die

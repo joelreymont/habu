@@ -1,7 +1,6 @@
-\ kernel-object.f - the tree's arm64 start-up and kernel, written as a kernel
-\ object a build's link adopts.
-\ Only a kernel build compiles this file, so the kernel and the layout it reads
-\ come from the tree being built.
+\ kernel-object.f - the tree's arm64 start-up and kernel, laid as the kernel
+\ object a build's link adopts (src/habu/kernel-format.f).
+\ kernel-engine.f and kernel-program.f lay an engine's and a program's.
 
 require src/core/exit-status.f
 require src/habu/kernel-format.f
@@ -27,6 +26,9 @@ using ENGINE-EMIT
 
 package KERNEL-OBJECT
 private
+
+EXPORT BOOT:DATA-BOUNDS
+EXPORT ENGINE-PRIMS:PRIMS-RELEASE
 
 8 TYPED-BUFFER TAIL n                \ the labels START, and ENGINE-START, take, in their order
 variable K0                          \ the kernel's first word position
@@ -150,9 +152,10 @@ variable K0                          \ the kernel's first word position
    s" TEXT-VA" TEXT-VA SYM+
    s" DATA-VA" DATA-VA SYM+
    HB-TARGET-LINUX? if s" CARRIER-VA" FIXED-LAYOUT:CARRIER-VA SYM+ then
-   s" DATA-START" DATA-START SYM+
+   DATA-BOUNDS {: start:n ceiling:n :}
+   s" DATA-START" start SYM+
    s" DATA-SIZE" DATA-SIZE SYM+
-   s" DP-CEILING-OFF" DATA-SIZE PROF-CNT-BYTES - SYM+
+   s" DP-CEILING-OFF" ceiling SYM+
    s" DP-CELL" DP-CELL SYM+
    s" DP-FLOOR-CELL" BOOT:DP-FLOOR-CELL SYM+
    s" DP-CEILING-CELL" BOOT:DP-CEILING-CELL SYM+
@@ -212,20 +215,30 @@ variable K0                          \ the kernel's first word position
    ;SECTION ;
 
 
-: WRITE-OUT ( bool [ str -- ] -- )
-   {: engine:bool sink :}
+: SECTIONS+ ( bool -- )
+   {: engine:bool :}
    engine EMIT  engine ?PLACED
-   0 OUT-U !
-   s" HBKERNEL" SPAN+  4 0 ?do 0 U64+ loop
    CODE+ LABELS+ REFS+ DATA-SPANS+ FIXUPS+ PRIMS+
    engine SCOPES+  engine SYMBOLS+  engine PRESETS+
    MACHO:IMPORTS ['] MACHO:IMPORT$ IMPORTS+  ELF:IMPORTS ['] ELF:IMPORT$ IMPORTS+
-   0 U64+                        \ no PE imports
+   0 U64+ ;                      \ no PE imports
+
+: LAY-SECTIONS ( bool -- ) 0 OUT-U !  SECTIONS+  LAY-OUT ;
+
+: WRITE-OUT ( bool [ str -- ] -- )
+   {: engine:bool sink :}
+   0 OUT-U !
+   s" HBKERNEL" SPAN+  4 0 ?do 0 U64+ loop
+   engine SECTIONS+
    CHECK-ENTRIES+
    SUM
    0 OUT OUT-U @ >str sink execute ;
 
-: RELEASE ( -- ) OUT-RELEASE A64ICODE:ASM-RELEASE ;
+: RELEASE ( -- ) OUT-RELEASE PRIMS-RELEASE A64ICODE:ASM-RELEASE ;
+
+\ Assembles the kernel, an engine's when true, and lays its object in the
+\ file being loaded.
+: LAY ( bool -- ) ['] LAY-SECTIONS ['] RELEASE finally ;
 
 public
 

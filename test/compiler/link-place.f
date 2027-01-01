@@ -38,13 +38,15 @@ require src/habu/xref.f
 require src/compiler/target/model.f
 require src/habu/linker.f
 require src/habu/link-data.f
-require tools/hb-build-core.f
+require test/kernel-bytes.f
 require src/lib/process.f
 require src/lib/time.f
 
 package LINK-PLACE
 
 CAST: ENTRY-XT ( n -- [ -- ] )
+
+TYPED-VARIABLE KERNEL str       \ the kernel object BODY adopts, made before its build opens
 
 create ROOT-BUF PATH-CAP allot variable ROOT-U
 create PROG-BUF PATH-CAP allot
@@ -85,6 +87,7 @@ create PROG-BUF PATH-CAP allot
 
 
 : BODY ( -- )
+   KERNEL @ LINKER:KERNEL
    FIXTURE
    s" PL-GO-RUN" s" run" WRITE-PROG
    s" PL-GO-TICK" s" tick" WRITE-PROG
@@ -161,11 +164,9 @@ create PROG-BUF PATH-CAP allot
    s" five.map" s"  PL-TOCK " ROW? TFALSE ;
 
 
-\ The child links the kernel this process built, from a file of its bytes.
 : UNSAFE-RUN ( CMD:command -- CMD:command )
-   s" kernel" PROG$ HB-BUILD-CORE:KERNEL$ FS:WRITE-ALL
    s" --load" CMD:ARG+  s" test/compiler/link-place-unsafe-bad.f" CMD:ARG+
-   s" --" CMD:ARG+  s" kernel" PROG$ CMD:ARG+  s" make" PROG$ CMD:ARG+
+   s" --" CMD:ARG+  s" make" PROG$ CMD:ARG+
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    s" rejection: the child arms before the link" T-LABEL
    CMD:OUT$ s\" LINK-PLACE-UNSAFE-ARMED\n" T$=
@@ -226,7 +227,7 @@ public
    T-RESET
    s" habu-place" FS:MKTEMP-DIR {: d:str :}
    d STR:DATA ROOT-BUF d STR:LEN BYTE-COPY  d STR:LEN ROOT-U !
-   false RTARGET:HOST-TARGET HB-BUILD-CORE:KERNEL-BUILD
+   KERNEL-BYTES:PROGRAM$ KERNEL !
    s" app" RTARGET:HOST-TARGET [: BODY ;] LINKER:WITH
    [: RUN-RUN ;] CMD:WITH-COMMAND
    [: RUN-TICK ;] CMD:WITH-COMMAND

@@ -12,8 +12,7 @@ require src/lib/error.f
 require src/lib/string.f
 require src/os/script-argv.f
 require src/lib/fs.f
-require src/lib/heap.f
-require src/lib/vector.f
+require src/lib/memory.f
 require src/habu/layout.f
 require src/habu/xref.f
 require src/compiler/target/model.f
@@ -35,7 +34,15 @@ CAST: ENTRY-XT ( n -- [ -- ] )
    2 SCRIPT-ARGV$ LINKER:WRITE ;
 
 
+\ The build's kernel object: the file's bytes, which stay until the process ends.
+: KERNEL-READ ( -- )
+   1 SCRIPT-ARGV$ {: path:str :}
+   path FS:FILE-SIZE MEM-ALLOC-BYTES {: b:^ u:n :}
+   b  path b u FS:READ-ALL  >str LINKER:KERNEL ;
+
+
 : DATA-BODY ( -- )
+   KERNEL-READ
    s" src/core/pointer-storage.f" included
    s" package LD-BAD private CAST: AT ( n -- ^n ) public PERSISTED-PTR-VARIABLE SLOT  1 AT SLOT ! ;package" evaluate-closed
    s" : LD-BAD-READ ( -- ) LD-BAD:SLOT @ drop ;" evaluate-closed
@@ -44,26 +51,15 @@ CAST: ENTRY-XT ( n -- [ -- ] )
 
 
 : EVAL-BODY ( -- )
+   KERNEL-READ
    s\" : LD-EV ( -- ) s\" \" evaluate-closed ;" evaluate-closed
    s" LD-EV" WORD-XT  APP-ENTRY:XT-CELL!  WRITE
    s" link-data-bad: the evaluate-closed call was not rejected" EXIT-STATUS:FAILURE die ;
 
 
-\ The kernel object's bytes in the file at the path, to LINKER:KERNEL.
-: KERNEL-READ ( str -- )
-   {: path:str :}
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   [: path v FS:READ-FILE+ 0= if
-         s" link-data-bad: no kernel object file" EXIT-STATUS:FAILURE die
-      then
-      v VEC:BYTES LINKER:KERNEL ;]
-   [: v VEC:DELETE ;] finally ;
-
-
 public
 
 : RUN ( -- )
-   1 SCRIPT-ARGV$ KERNEL-READ
    0 SCRIPT-ARGV$ {: at:str :}
    at s" data" STR:= if s" app" RTARGET:HOST-TARGET [: DATA-BODY ;] LINKER:WITH exit then
    at s" eval" STR:= if s" app" RTARGET:HOST-TARGET [: EVAL-BODY ;] LINKER:WITH exit then

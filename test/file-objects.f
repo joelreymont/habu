@@ -22,7 +22,7 @@ require src/lib/pty.f
 require src/lib/engine-candidate.f
 require test/gate-common.f
 require src/compiler/target/model.f
-require tools/hb-build-core.f
+require test/kernel-bytes.f
 require src/lib/process.f
 require src/lib/spawn.f
 require src/lib/task.f
@@ -2820,6 +2820,49 @@ HB-TARGET-LINUX? 0= [if]
 : END-CASE ( CMD:command -- CMD:command ) ;
 [then]
 
+\ The forget sequence's names.f, a program that defines packages and a word of the names the files that
+\ build the kernel do, and files.f, one that requires those files and makes a package of another's name.
+: WRITE-FORGET ( -- )
+   s" forget" AT-SEQ
+   NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIRS
+   s\" package RT public : A ( -- n ) 30 ; ;package\n" SRC+
+   s\" package LAYOUT public : B ( -- n ) 7 ; ;package\n" SRC+
+   s\" package SYSCALL public : C ( -- n ) 3 ; ;package\n" SRC+
+   s\" : NR-EXIT ( -- n ) 2 ;\n" SRC+
+   s\" : MAIN ( -- ) RT:A LAYOUT:B + SYSCALL:C + NR-EXIT + . cr ;\n" SRC+  s" names.f" NEST-WRITE
+   s\" require src/os/linux/elf.f\nrequire src/habu/literal-pool.f\n" SRC+
+   HB-TARGET-X86-64? if s\" require src/arch/x86-64/asm.f\n" else s\" require src/arch/arm64/asm.f\n" then SRC+
+   s\" package CRASH public : N ( -- n ) 7 ; ;package\n" SRC+
+   s\" : MAIN ( -- ) s\" dlsym\" ELF:IMPORT-SLOT . LITERAL-POOL:COUNT . CRASH:N . cr ;\n" SRC+
+   s" files.f" NEST-WRITE ;
+
+\ The source's program, built in the sequence's own out root, which starts empty.
+: FORGET-BUILD ( CMD:command str str -- CMD:command bool )
+   {: src:str prog:str :}
+   s" forget" AT-SEQ
+   src prog L$ s" forget-out" JOINED-2 FS:JOIN-PATH JOINED-2 swap >str false OUT-RC BUILT? ;
+
+\ Builds the source twice, each of whose programs prints the text.
+: FORGET-TWICE ( CMD:command str str -- CMD:command )
+   {: src:str want:str :}
+   src s" prog-forget" FORGET-BUILD 0= if exit then
+   s" prog-forget" want s" the program prints its line" NEST-RUN
+   src s" prog-forget-warm" FORGET-BUILD 0= if exit then
+   s" the warm build's program has the cold one's bytes" LABEL
+   L$ s" prog-forget" L$ s" prog-forget-warm" SAME-FILE? TTRUE ;
+
+\ A build and an hb forget the files that build the kernel: their names are a program's to define, and a
+\ require of one loads it.
+: FORGET-CASE ( CMD:command -- CMD:command )
+   WRITE-FORGET
+   s" FN" WHICH!  s" names.f" s\" 42\n\n" FORGET-TWICE
+   s" FF" WHICH!  s" files.f" s\" 1\n0\n7\n\n" FORGET-TWICE
+   s" FH" WHICH!  s" forget" AT-SEQ
+   CMD:RESET  s" --load" CMD:ARG+  s" names.f" NEST-PATH$ CMD:ARG+
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   rc 0<> if rc SHOW then
+   s" hb loads names.f" LABEL  rc 0 T= ;
+
 : CHECKS ( -- )
    [: COLD ;] CMD:WITH-COMMAND
    CHECK-COLD
@@ -2827,7 +2870,7 @@ HB-TARGET-LINUX? 0= [if]
       PIECE-CASE SEAL-CASE SQUAT-CASE CAUGHT-CASE
       CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE PARSES-CASE
       SEED-CASE HB-RETIRE-CASE DERIVED-CASE ARENA-CASE
-      CALLS-CASE FOLDED-TOP-CASE CAST-CASE CROSS-CASE END-CASE SEQR-CASE ;]
+      CALLS-CASE FOLDED-TOP-CASE CAST-CASE CROSS-CASE END-CASE SEQR-CASE FORGET-CASE ;]
    CMD:WITH-COMMAND ;
 
 
@@ -2845,7 +2888,7 @@ HB-TARGET-LINUX? 0= [if]
    L$ s" ref" OUT-R FS:JOIN-PATH OUT-R-U !
    L$ GE-WARM-ROOT  F$ GE-WARM-ROOT  R$ GE-WARM-ROOT
    L$ s" seq" IN$ FS:MAKE-DIR  L$ s" tmp-seq" IN$ FS:MAKE-DIR
-   L$ s" kernel" IN$ HB-BUILD-CORE:KERNEL$ FS:WRITE-ALL
+   L$ s" kernel" IN$ KERNEL-BYTES:PROGRAM$ FS:WRITE-ALL
    ['] CHECKS ['] REMOVE-L finally ;
 
 : WITH-E ( -- )
@@ -2873,11 +2916,10 @@ HB-TARGET-LINUX? 0= [if]
 
 public
 
-\ Builds A to E link the stripped kernel object this process builds once and BUILD passes in a file, so
+\ Builds A to E link the stripped kernel object this process lays once and BUILD passes in a file, so
 \ their out roots hold only the files' objects.
 : RUN ( -- )
    T-RESET  UNKEPT
-   false RTARGET:HOST-TARGET HB-BUILD-CORE:KERNEL-BUILD
    s" habu-file-objects-a" FS:MKTEMP-DIR {: a:str :}
    a STR:DATA OUT-A a STR:LEN BYTE-COPY  a STR:LEN OUT-A-U !
    ['] WITH-B ['] REMOVE-A finally

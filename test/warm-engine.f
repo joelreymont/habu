@@ -334,7 +334,7 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    SEEN-N @ ;
 
 : SHARED-UTIL ( -- )
-   s" the kernel and engine builds share util.f's object" T-LABEL
+   s" the prims and engine builds share util.f's object" T-LABEL
    OBJ-ROOT$ ['] UTIL-SEEN WALKED 1 T= ;
 
 : KEEP-ICODES ( -- )

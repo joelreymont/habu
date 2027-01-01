@@ -1,5 +1,7 @@
-\ The x86-64 kernel object. Positions are bytes; relocation kinds are
-\ X64CODE's rel8, rel32 and abs64 fields. The other sections are shared.
+\ kernel-object.f - the tree's x86-64 start-up and kernel, laid as the kernel
+\ object a build's link adopts (src/habu/kernel-format.f). Positions are bytes;
+\ relocation kinds are X64CODE's rel8, rel32 and abs64 fields.
+\ kernel-engine.f and kernel-program.f lay an engine's and a program's.
 require src/habu/kernel-format.f
 require src/habu/primitive-registry.f
 require src/habu/kernel-x64.f
@@ -20,6 +22,9 @@ HB-TARGET-WINDOWS? [if]
 
 package KERNEL-OBJECT
 private
+
+EXPORT BOOT:DATA-BOUNDS
+EXPORT ENGINE-PRIMS:PRIMS-RELEASE
 
 8 TYPED-BUFFER TAIL n
 variable K0
@@ -147,9 +152,10 @@ HB-TARGET-WINDOWS? 0= [if]
    s" TEXT-VA" TEXT-VA SYM+
    s" DATA-VA" FIXED-LAYOUT:DATA-VA SYM+
    s" CARRIER-VA" FIXED-LAYOUT:CARRIER-VA SYM+
-   s" DATA-START" DATA-START SYM+
+   DATA-BOUNDS {: start:n ceiling:n :}
+   s" DATA-START" start SYM+
    s" DATA-SIZE" FIXED-LAYOUT:DATA-SIZE SYM+
-   s" DP-CEILING-OFF" FIXED-LAYOUT:DATA-SIZE PROF-CNT-BYTES - SYM+
+   s" DP-CEILING-OFF" ceiling SYM+
    s" DP-CELL" DP-CELL SYM+
    s" DP-FLOOR-CELL" BOOT:DP-FLOOR-CELL SYM+
    s" DP-CEILING-CELL" BOOT:DP-CEILING-CELL SYM+
@@ -207,23 +213,34 @@ HB-TARGET-WINDOWS? 0= [if]
    : PE-IMPORTS+ ( -- ) 0 U64+ ;
 [then]
 
-: WRITE-OUT ( bool [ str -- ] -- )
-   {: engine:bool sink :}
+: SECTIONS+ ( bool -- )
+   {: engine:bool :}
    engine EMIT
-   0 OUT-U ! s" HBKERNX6" SPAN+ 4 0 ?do 0 U64+ loop
    CODE+ LABELS+ REFS+
    ENDS+
    0 U64+                        \ no pending ARM fixups
    PRIMS+ SCOPES+ engine SYMBOLS+ engine PRESETS+
    0 U64+                      \ no Mach-O imports
    ELF:IMPORTS ['] ELF:IMPORT$ IMPORTS+
-   PE-IMPORTS+
+   PE-IMPORTS+ ;
+
+: LAY-SECTIONS ( bool -- ) 0 OUT-U !  SECTIONS+  LAY-OUT ;
+
+: WRITE-OUT ( bool [ str -- ] -- )
+   {: engine:bool sink :}
+   0 OUT-U ! s" HBKERNX6" SPAN+ 4 0 ?do 0 U64+ loop
+   engine SECTIONS+
    CHECK-ENTRIES+
    SUM 0 OUT OUT-U @ >str sink execute ;
 
-: RELEASE ( -- ) OUT-RELEASE NAME-OFF-RELEASE X64CODE:SINK-CLOSE ;
+: RELEASE ( -- ) OUT-RELEASE NAME-OFF-RELEASE PRIMS-RELEASE X64CODE:SINK-CLOSE ;
+
+\ Assembles the kernel, an engine's when true, and lays its object in the
+\ file being loaded.
+: LAY ( bool -- ) ['] LAY-SECTIONS ['] RELEASE finally ;
 
 public
+
 : WRITE ( bool [ str -- ] -- ) ['] WRITE-OUT ['] RELEASE finally ;
 
 ;package

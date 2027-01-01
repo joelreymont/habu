@@ -1,6 +1,6 @@
 \ prims.f - the engine primitive specification, one machine-independent table.
 \ Each entry names one primitive and states its checker effect once: a build
-\ states the table, as the kernel object carries it, onto checker.f's `PE-*`
+\ states the table, as the build before it wrote it, onto checker.f's `PE-*`
 \ constructors (src/habu/link-kernel.f STATE-PRIMS), each backend
 \ registers a body under the entry's name (src/habu/primitive-registry.f
 \ SPEC-CHECK rejects a body with no entry, COMPLETE an entry with no body), and a

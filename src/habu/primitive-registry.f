@@ -68,6 +68,9 @@ public
 : NAME-LABEL ( n -- label ) 4 ENTRY-FIELD @ >LABEL ;
 : NAME-LABEL! ( label n -- ) swap LABEL>N swap 4 ENTRY-FIELD ! ;
 private
+\ Gives the table's memory back.
+: PRIMS-RELEASE ( -- ) ENTRIES-RELEASE NAMES-RELEASE RESET ;
+
 : WID ( n -- n ) 5 ENTRY-FIELD @ ;
 : WID! ( n n -- ) 5 ENTRY-FIELD ! ;
 public

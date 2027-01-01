@@ -1,26 +1,23 @@
 \ hb-build-core.f - builds this tree's native hb, hb with a program's files
 \ (--repl), or a stripped program, as a cross-build in the running hb and writes
-\ it with its map beside it. A native build first compiles the target's
-\ kernel writer and makes the kernel object the build then links
-\ (KERNEL-BUILD) after a prims link that hands the linker the tree's primitive
-\ entries (PRIMS-BODY); a Wasm program builds none. Each loads hb's startup files in
-\ hb's own order (STARTUP); hb and --repl then load the runtime's files. Every
-\ build loads the engine-library list (ENGINE-LIB-FILES) and seals every package
+\ it with its map beside it. A native build runs after a short one that hands
+\ the linker the tree's primitive entries and data bounds (PRIMS-BUILD), by which
+\ the build is typed and laid; a Wasm program's runs alone, by hb's own. A build
+\ loads hb's startup files in hb's own order (STARTUP); hb and --repl then load
+\ the runtime's files. Every build loads the engine-library list
+\ (ENGINE-LIB-FILES) and a native one the target's kernel part, whose data is the
+\ kernel it links and whose names it forgets (KERNEL-PART). It seals every package
 \ it holds (SEAL-ENGINE); then --repl loads the program's source, hb and --repl
 \ their registry and installs, and a stripped program its source and its
 \ entry. The build loads src/core/source-reset.f and src/habu/app-end.f from
 \ the tree. It writes an end file (END-WRITE, PROGRAM-END-WRITE) in the building
 \ hb's object tree (ENGINE-END!, SOURCE-END!), and loads it like a source, so a
 \ warm build links the end file's object. Superseded end files stay while that
-\ hb's object tree does and go with it.
-\ A mutable or cross-target native build runs its prims and kernel links,
-\ which link warm from their files' objects like any build. An installed
-\ immutable native tree carries those products for both entry modes. Builds
-\ sharing an out root write an
+\ hb's object tree does and go with it. Builds sharing an out root write an
 \ end file whole, and only when it changes, one build at a time (WRITE-CHANGED).
-\ An engine's end file lists the files its kernel and engine builds read below
+\ An engine's end file lists the files its build read below
 \ the tree and outside the end file's directory, each once, by its path under
-\ the tree, in the builds' log order, then the hot-word list when the tree has one.
+\ the tree, in the build's log order, then the hot-word list when the tree has one.
 \ A program's end file stamps PROGRAM-ID from its build's part source files,
 \ those outside the tree included.
 \ Before it writes, a build reads the files its image's LIBRARY $ORIGIN/<file>
@@ -36,7 +33,6 @@ require src/lib/fs-mutate.f
 require src/lib/fs-lock.f
 require src/lib/os-file.f
 require src/lib/build-out.f
-require src/lib/engine-id.f
 require src/lib/le.f
 require src/lib/heap.f
 require src/lib/vector.f
@@ -46,6 +42,7 @@ require src/lib/process-argv.f
 require src/lib/content-key.f
 require src/lib/program-id.f
 require src/core/include.f
+require src/habu/interpreter.f
 require src/habu/main.f
 require src/habu/boot-files.f
 require src/compiler/target/model.f
@@ -57,6 +54,9 @@ require src/compiler/target.f
 
 package HB-BUILD-CORE
 private
+EXPORT LINKER:HOLD-BOUNDS
+EXPORT XREF:XREF-PKG-PRIVATE
+EXPORT INTERPRETER:THEN-FORGET
 
 \ Where the build is (WHERE$): idle outside a build; opening in LINKER:WITH's
 \ open; between in its body outside a top-level file; loading such a file.
@@ -64,21 +64,17 @@ ENUM stage idle opening between loading ;ENUM
 1 LAYOUT-BUFFER STAGE-BUF stage
 TYPED-VARIABLE MODE-PATH str            \ the open build's LINKER:WITH mode
 TYPED-VARIABLE FILE-PATH str            \ the file a loading build loads
-\ WHERE$'s text; the longest, the kernel build outside its files, is 34 bytes.
+\ WHERE$'s text; the longest, the engine build outside its files, is 34 bytes.
 create WHERE-BUF 64 allot  variable WHERE-U
 TYPED-VARIABLE SRC-PATH str
 TYPED-VARIABLE OUT-Q [ -- str ]
 create END-PATH PATH-CAP allot  variable END-U
 create END-DIR PATH-CAP allot  variable END-DIR-U   \ the end file's directory
-TYPED-VARIABLE KERNEL-ENGINE? bool
 TYPED-VARIABLE READ-BACK? bool
 \ the build's target, which every build stores before it names its end file's directory
 TYPED-VARIABLE TARGET RTARGET:resolved-target
 DYNAMIC-BUFFER TEXT u8                  \ the end file's text until it is written
 variable TEXT-U
-TYPED-VARIABLE OBJECT-CELL nullable<VEC:vector<u8>>   \ the kernel object the last KERNEL-BUILD made
-TYPED-VARIABLE KLOG-CELL nullable<VEC:vector<u8>>     \ that kernel link's INPUTS log
-TYPED-VARIABLE PLOG-CELL nullable<VEC:vector<u8>>     \ the preceding prims link's INPUTS log
 TYPED-VARIABLE ORIGIN-CELL nullable<VEC:vector<u8>>   \ the files the last image's $ORIGIN libraries name, each before a 0 byte
 
 \ The vector c holds, made when it holds none.
@@ -97,10 +93,6 @@ TYPED-VARIABLE ORIGIN-CELL nullable<VEC:vector<u8>>   \ the files the last image
       some OF VEC:DELETE ENDOF
    ;MATCH
    NULLABLE:NONE c ! ;
-
-: OBJECT-VEC ( -- ^VEC:vector<u8> ) OBJECT-CELL CELL-VEC ;
-: KLOG-VEC ( -- ^VEC:vector<u8> ) KLOG-CELL CELL-VEC ;
-: PLOG-VEC ( -- ^VEC:vector<u8> ) PLOG-CELL CELL-VEC ;
 
 : END$ ( -- str ) END-PATH END-U @ >str ;
 : SRC$ ( -- str ) SRC-PATH @ ;
@@ -562,9 +554,6 @@ create SOURCES-HEX 64 allot
       next  k 1+
    repeat 2drop ;
 
-\ The kernel link's log, which KERNEL-TAKE kept, joins the list.
-: KERNEL-SRCS ( -- ) KLOG-VEC VEC:BYTES LOG-SRCS ;
-
 : NO-SRCS ( -- )
    s" E-BUILD-SOURCE" REJECTION:OPEN
    s" the engine build read no file below its tree `" REJECTION:EMIT-STR
@@ -622,11 +611,10 @@ create HOT-STAMP 24 allot               \ the list's stamp before TAKE-HOT-WORDS
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
    [: v HOT-TAKE ;] [: v VEC:DELETE ;] finally ;
 
-\ The files the fold reads: the kernel build's, this build's and, in an engine
-\ build, the hot list TAKE-HOT-WORDS read; a Wasm program has no kernel build.
+\ The files the fold reads: this build's and, in an engine build, the hot list
+\ TAKE-HOT-WORDS read.
 : SRCS-TAKE ( str str -- )
    SRCS-OPEN
-   WASM? 0= if KERNEL-SRCS then
    LINKER:INPUTS$ LOG-SRCS
    HOT-U @ 0<>  PROG-DIR-U @ 0= and if HOT-PATH$ HOT-STAMP SRC+ then ;
 
@@ -731,20 +719,29 @@ create END-NAME 80 allot  variable END-NAME-U
    s" fix the renderer or the facts parser so each listed word has a text that reads back as its effect" REJECTION:EMIT-STR
    EXIT-STATUS:INTERNAL REJECTION:STOP ;
 
-\ The start of the tree's public word PKG:NAME, which the open build compiled.
+\ The word of the package's record, in either section.
+: PACKAGE-WORD ( str ^n -- nullable<n> )
+   {: w:str pkg:^ :}
+   w pkg XREF-PKG-PUBLIC CHECKER-RESOLVE:WL-PROBE dup NULLABLE:SOME? if exit then drop
+   pkg XREF-PKG-PRIVATE {: wid:n :}
+   wid 0= if NULLABLE:NONE exit then       \ it has no private section
+   w wid CHECKER-RESOLVE:WL-PROBE ;
+
+\ The start of the tree's word PKG:NAME, public or private, which the open build
+\ compiled.
 : TREE-WORD ( str str -- n )
    {: p:str w:str :}
    p BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
       none OF ENDOF
       some OF
-         w swap XREF-PKG-PUBLIC CHECKER-RESOLVE:WL-PROBE MATCH nullable
+         w swap PACKAGE-WORD MATCH nullable
             none OF ENDOF
             some OF XREF-START exit ENDOF
          ;MATCH
       ENDOF
    ;MATCH
    s" E-TREE-WORD" REJECTION:OPEN
-   s" the tree defines no public `" REJECTION:EMIT-STR  p REJECTION:EMIT-STR  s" :" REJECTION:EMIT-STR
+   s" the tree defines no `" REJECTION:EMIT-STR  p REJECTION:EMIT-STR  s" :" REJECTION:EMIT-STR
    w REJECTION:EMIT-STR  s" `, which this hb's build runs" REJECTION:EMIT-STR
    REJECTION:HELP
    s" build this tree with an hb built from its own revision" REJECTION:EMIT-STR
@@ -826,6 +823,36 @@ CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
    s" src/lib/time-cpu.f" REQUIRE-FILE ;
 
 
+\ The tree's KERNEL-OBJECT:LAID$, which the open build compiled.
+CAST: >LAID ( n -- [ -- str ] )
+
+\ The target's kernel part, the engine's when true, and the files it requires.
+: KERNEL-FILES ( bool -- )
+   {: engine:bool :}
+   CTARGET-ARCH:X86-64 ARCH? if
+      TARGET @ RTARGET:OS@ MATCH RTARGET:os
+         linux OF s" src/os/linux-x86-64/kernel.f" REQUIRE-FILE ENDOF
+         macos OF TARGET @ RTARGET:UNSUPPORTED ENDOF
+         windows OF s" src/os/windows-x86-64/kernel.f" REQUIRE-FILE ENDOF
+         none OF TARGET @ RTARGET:UNSUPPORTED ENDOF
+      ;MATCH
+      engine if s" src/arch/x86-64/kernel-engine.f"
+      else s" src/arch/x86-64/kernel-program.f" then
+   else
+      engine if s" src/arch/arm64/kernel-engine.f"
+      else s" src/arch/arm64/kernel-program.f" then
+   then REQUIRE-FILE ;
+
+\ Loads KERNEL-FILES, gives the linker the kernel they lay as data, then forgets
+\ them: a program may use their names and require one itself. Runs before the
+\ seal, since the part calls private words of the files it requires.
+: KERNEL-PART ( bool -- )
+   {: engine:bool :}
+   [: engine KERNEL-FILES
+      s" KERNEL-OBJECT" s" LAID$" TREE-WORD >LAID execute LINKER:KERNEL ;]
+   THEN-FORGET ;
+
+
 \ hb carries the build command's files, so `hb --load tools/hb-build.f`
 \ compiles only that driver.
 : ENGINE-BODY ( -- )
@@ -834,6 +861,7 @@ CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
    RUNTIME-FILES
    s" tools/hb-build-lib.f" REQUIRE-FILE
    ENGINE-LIB-FILES
+   true KERNEL-PART
    SEAL-ENGINE
    TAKE-HOT-WORDS
    REQUIRE-REG:COUNT false END-WRITE
@@ -865,6 +893,7 @@ CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
    STARTUP
    RUNTIME-FILES
    ENGINE-LIB-FILES
+   true KERNEL-PART
    SEAL-ENGINE
    REQUIRE-REG:COUNT {: app:n :}
    ENTRY-OPEN
@@ -884,6 +913,7 @@ CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
    STARTUP
    WASM? if s" src/arch/wasm/kernel-words.f" REQUIRE-FILE then
    ENGINE-LIB-FILES
+   WASM? 0= if false KERNEL-PART then
    SEAL-ENGINE
    ENTRY-OPEN
    SRC$ ENTRY-FILE
@@ -894,52 +924,28 @@ CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
    END$ INCLUDE-FILE
    WRITE-OUT ;
 
-\ The tree's KERNEL-OBJECT:WRITE, which the kernel build compiled.
-CAST: >WRITER ( n -- [ bool [ str -- ] -- ] )
-
-: WRITER ( -- [ bool [ str -- ] -- ] )
-   s" KERNEL-OBJECT" s" WRITE" TREE-WORD >WRITER ;
-
-\ The tree's PRIM-SPEC:ENTRIES-WRITE, which the `prims` link compiled.
+\ The tree's PRIM-SPEC:ENTRIES-WRITE and BOOT:DATA-BOUNDS, which the `prims`
+\ link compiled.
 CAST: >ENTRIES-WRITER ( n -- [ [ str -- ] -- ] )
+CAST: >BOUNDS ( n -- [ -- n n ] )
 
-TYPED-VARIABLE PRIMS-LOADED? bool       \ PRIMS-BODY's walk has loaded src/habu/prims.f
+TYPED-VARIABLE LAYOUT-LOADED? bool      \ PRIMS-BODY's walk has loaded src/habu/layout.f
 
-: LOAD-TO-PRIMS ( n n str -- )
+: LOAD-TO-LAYOUT ( n n str -- )
    {: idx:n kind:n s:str :}
-   PRIMS-LOADED? @ if exit then
+   LAYOUT-LOADED? @ if exit then
    idx kind s LOAD-BOOT
-   s s" src/habu/prims.f" STR:= PRIMS-LOADED? ! ;
+   s s" src/habu/layout.f" STR:= LAYOUT-LOADED? ! ;
 
-\ Loads the start-up files through the tree's prims.f and hands its entries to
-\ the linker, which the kernel build after it states.
+\ Loads the start-up files through the tree's layout.f and hands its primitive
+\ entries and data bounds to the linker, which the build after it states.
 : PRIMS-BODY ( -- )
    BETWEEN
-   false PRIMS-LOADED? !
-   BOOT-FILES:CHECKER ['] LOAD-TO-PRIMS BOOT-FILES:EACH
+   false LAYOUT-LOADED? !
+   BOOT-FILES:CHECKER ['] LOAD-TO-LAYOUT BOOT-FILES:EACH
    [: LINKER:PRIM-SPECS ;]
    s" PRIM-SPEC" s" ENTRIES-WRITE" TREE-WORD >ENTRIES-WRITER execute
-   LINKER:INPUTS$ PLOG-VEC VEC:APPEND ;
-
-\ The kernel writer's sink: the object's bytes, valid only during the call, and
-\ the kernel link's INPUTS log, copied for KERNEL$ and KERNEL-SRCS.
-: KERNEL-TAKE ( str -- )
-   OBJECT-VEC VEC:APPEND
-   LINKER:INPUTS$ KLOG-VEC VEC:APPEND ;
-
-: KERNEL-BODY ( -- )
-   BETWEEN
-   STARTUP
-   CTARGET-ARCH:X86-64 ARCH? if
-      TARGET @ RTARGET:OS@ MATCH RTARGET:os
-         linux OF s" src/os/linux-x86-64/kernel.f" REQUIRE-FILE ENDOF
-         macos OF TARGET @ RTARGET:UNSUPPORTED ENDOF
-         windows OF s" src/os/windows-x86-64/kernel.f" REQUIRE-FILE ENDOF
-         none OF TARGET @ RTARGET:UNSUPPORTED ENDOF
-      ;MATCH
-      s" src/arch/x86-64/kernel-object.f"
-   else s" src/arch/arm64/kernel-object.f" then REQUIRE-FILE
-   KERNEL-ENGINE? @ ['] KERNEL-TAKE WRITER execute ;
+   s" BOOT" s" DATA-BOUNDS" TREE-WORD >BOUNDS execute HOLD-BOUNDS ;
 
 \ LINKER:WITH's build of the mode, which is idle once it returns.
 : LINK ( str RTARGET:resolved-target [ -- renders nominal roots ] -- )
@@ -967,6 +973,13 @@ TYPED-VARIABLE PRIMS-LOADED? bool       \ PRIMS-BODY's walk has loaded src/habu/
       target RTARGET:PROFILE@ RTARGET:PLATFORM-NAME PROGRAM-ONLY
    then ;
 
+\ The link a native build runs after; from the tree's root with an empty
+\ registry, its files load from the tree whatever the caller's root.
+: PRIMS-BUILD ( RTARGET:resolved-target -- )
+   {: target:RTARGET:resolved-target :}
+   target TARGET !
+   SOURCE-ROOT:ENGINE$ [: s" prims" target ['] PRIMS-BODY LINK ;] SOURCE-ROOT:WITH ;
+
 public
 
 \ Whether the builds that follow count their misread facts texts and fail on one.
@@ -978,122 +991,6 @@ public
    s STR:LEN PROG-VERSION-RESERVE
    s STR:DATA 0 PROG-VERSION s STR:LEN BYTE-COPY
    s STR:LEN PROG-VERSION-U ! ;
-
-private
-\ There is one producer, also used to create the installed products.
-: MAKE-KERNEL ( bool RTARGET:resolved-target -- )
-   {: engine:bool target:RTARGET:resolved-target :}
-   engine KERNEL-ENGINE? !  target TARGET !
-   OBJECT-VEC 0 VEC:RESIZE  KLOG-VEC 0 VEC:RESIZE  PLOG-VEC 0 VEC:RESIZE
-   SOURCE-ROOT:ENGINE$ [:
-      s" prims" target ['] PRIMS-BODY LINK
-      s" kernel" target ['] KERNEL-BODY LINK
-   ;] SOURCE-ROOT:WITH ;
-
-\ An installation produces these once after freezing the source files.
-\ The framing binds the mode and running executable's existing identity to
-\ the native object and both existing linker logs, with one seal over them.
-72 constant PRODUCT-HEADER
-PRODUCT-HEADER BUFFER: PRODUCT-HEAD
-PATH-CAP BUFFER: PRODUCT-DIR
-PATH-CAP BUFFER: PRODUCT-PATH
-
-: PRODUCT-DIR$ ( -- str )
-   SOURCE-ROOT:ENGINE$ s" bin/kernel-products" PRODUCT-DIR FS:JOIN-PATH
-   PRODUCT-DIR swap >str ;
-: PRODUCT$ ( bool -- str )
-   if s" engine.hbk" else s" app.hbk" then
-   PRODUCT-DIR$ swap PRODUCT-PATH FS:JOIN-PATH PRODUCT-PATH swap >str ;
-: PRODUCT-ERROR ( -- )
-   s" installed native kernel product cannot be read" EXIT-STATUS:DATAERR die ;
-: PRODUCT-SUM ( str -- )
-   {: data:str :}
-   END-CTX data 40 data STR:LEN 40 - STR:SLICE END-DG SHA256-IN ;
-: FROZEN? ( str -- bool )
-   FS:TRY-STAT 0= if false exit then FS:STAT-MODE@ $92 and 0= ;
-: INSTALLED? ( RTARGET:resolved-target -- bool )
-   HB-TARGET-WINDOWS? if drop false exit then
-   RTARGET:HOST-TARGET RTARGET:SAME? 0= if false exit then
-   SOURCE-ROOT:ENGINE$ {: root:str :}
-   ENGINE-ID:OWN-PATH SOURCE-ROOT:CANONICAL {: exe:str exists:bool :}
-   exists 0= if false exit then
-   exe SOURCE-ROOT:DIRNAME SOURCE-ROOT:DIRNAME root STR:= 0= if false exit then
-   root SOURCE-ROOT:DIRNAME FS:BASENAME s" habu-trees" STR:= 0= if false exit then
-   root FROZEN? 0= if false exit then
-   PRODUCT-DIR$ FROZEN? 0= if PRODUCT-ERROR then true ;
-
-: SAVE-PRODUCT ( bool ^VEC:vector<u8> -- )
-   {: engine:bool v:^ :}
-   PLOG-VEC VEC:BYTES LINKER:INPUTS-HOLD?
-   KLOG-VEC VEC:BYTES LINKER:INPUTS-HOLD? and 0= if PRODUCT-ERROR then
-   s" HBKPROD1" STR:DATA PRODUCT-HEAD 8 BYTE-COPY
-   engine bool>n PRODUCT-HEAD 40 + LE:U64!
-   ENGINE-ID:KEY$ STR:LEN PRODUCT-HEAD 48 + LE:U64!
-   OBJECT-VEC VEC:COUNT PRODUCT-HEAD 56 + LE:U64!
-   PLOG-VEC VEC:COUNT PRODUCT-HEAD 64 + LE:U64!
-   PRODUCT-HEAD PRODUCT-HEADER >str v VEC:APPEND
-   ENGINE-ID:KEY$ v VEC:APPEND
-   OBJECT-VEC VEC:BYTES v VEC:APPEND
-   PLOG-VEC VEC:BYTES v VEC:APPEND
-   KLOG-VEC VEC:BYTES v VEC:APPEND
-   v VEC:BYTES PRODUCT-SUM
-   END-DG v VEC:BYTES STR:DATA 8 + 32 BYTE-COPY
-   engine PRODUCT$ v VEC:BYTES FS:WRITE-ALL ;
-: WRITE-PRODUCT ( bool -- )
-   {: engine:bool :}
-   engine RTARGET:HOST-TARGET MAKE-KERNEL
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   [: engine v SAVE-PRODUCT ;] [: v VEC:DELETE ;] finally ;
-
-: READ-PRODUCT ( bool ^VEC:vector<u8> -- bool )
-   {: engine:bool v:^ :}
-   engine PRODUCT$ v FS:READ-FILE+ 0= if PRODUCT-ERROR then
-   v VEC:BYTES {: bytes:str :}
-   bytes STR:LEN PRODUCT-HEADER < if PRODUCT-ERROR then
-   bytes 0 8 STR:SLICE s" HBKPROD1" STR:= 0= if PRODUCT-ERROR then
-   bytes PRODUCT-SUM bytes 8 32 STR:SLICE END-DG 32 >str STR:= 0= if PRODUCT-ERROR then
-   bytes STR:DATA 40 + LE:U64@ engine bool>n <> if PRODUCT-ERROR then
-   bytes STR:DATA 48 + LE:U64@ {: key:n :}
-   bytes STR:DATA 56 + LE:U64@ {: obj:n :}
-   bytes STR:DATA 64 + LE:U64@ {: prim:n :}
-   bytes STR:LEN PRODUCT-HEADER - {: available:n :}
-   key 0 <= key available > or if PRODUCT-ERROR then
-   obj 0 <= obj available key - > or if PRODUCT-ERROR then
-   prim 0 <= prim available key - obj - >= or if PRODUCT-ERROR then
-   \ A valid seal from a replaced executable is stale, not damaged.
-   bytes PRODUCT-HEADER key STR:SLICE ENGINE-ID:KEY$ STR:= 0= if false exit then
-   bytes PRODUCT-HEADER key + obj STR:SLICE {: kernel:str :}
-   bytes PRODUCT-HEADER key + obj + prim STR:SLICE {: plog:str :}
-   bytes PRODUCT-HEADER key + obj + prim + available key - obj - prim - STR:SLICE {: klog:str :}
-   plog LINKER:INPUTS-HOLD? klog LINKER:INPUTS-HOLD? and 0= if false exit then
-   OBJECT-VEC 0 VEC:RESIZE  KLOG-VEC 0 VEC:RESIZE  PLOG-VEC 0 VEC:RESIZE
-   kernel OBJECT-VEC VEC:APPEND klog KLOG-VEC VEC:APPEND
-   true ;
-
-: TAKE-PRODUCT ( bool -- bool )
-   {: engine:bool :}
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   [: engine v READ-PRODUCT ;] [: v VEC:DELETE ;] finally ;
-
-public
-\ The installer runs this with the final staged generation as its root,
-\ its product directory alone writable.
-: WRITE-KERNEL-PRODUCTS ( -- )
-   false WRITE-PRODUCT true WRITE-PRODUCT ;
-
-\ Read the installed host's exact product or make the requested kernel with
-\ the same producer, using the ordinary linker on mutable inputs.
-: KERNEL-BUILD ( bool RTARGET:resolved-target -- )
-   {: engine:bool target:RTARGET:resolved-target :}
-   engine KERNEL-ENGINE? !  target TARGET !
-   target INSTALLED? if engine TAKE-PRODUCT else false then 0= if
-      engine target MAKE-KERNEL
-   then
-   OBJECT-VEC VEC:BYTES LINKER:KERNEL ;
-
-\ The bytes of the kernel object the last KERNEL-BUILD made, valid until the
-\ next KERNEL-BUILD.
-: KERNEL$ ( -- str ) OBJECT-VEC VEC:BYTES ;
 
 \ Each file a LIBRARY $ORIGIN/<file> of the last build's image names, given to
 \ xt in the order declared; none for a build that wrote no image.
@@ -1117,7 +1014,7 @@ public
    target REJECT-PROGRAM-ONLY
    out OUT-Q !
    TAKE-REVISION
-   true target KERNEL-BUILD  ENGINE-END!
+   target PRIMS-BUILD  ENGINE-END!
    s" engine" target ['] ENGINE-BODY LINK ;
 
 \ Build hb with the source's files, the source's MAIN its entry, for the target
@@ -1126,7 +1023,7 @@ public
    {: src:str out target:RTARGET:resolved-target :}
    target REJECT-PROGRAM-ONLY
    src SRC-PATH !  out OUT-Q !
-   true target KERNEL-BUILD  SOURCE-END!
+   target PRIMS-BUILD  SOURCE-END!
    s" engine" target ['] REPL-BODY LINK ;
 
 \ Build the source as a stripped program for the target and write it to
@@ -1136,7 +1033,7 @@ public
    src SRC-PATH !  out OUT-Q !
    target TARGET !
    SOURCE-END!
-   WASM? 0= if false target KERNEL-BUILD then
+   WASM? 0= if target PRIMS-BUILD then
    s" app" target ['] APP-BODY LINK ;
 
 ;package

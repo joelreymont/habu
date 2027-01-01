@@ -3590,6 +3590,20 @@ CAST: AS-AT-MARK ( n -- [ ^u8 -- ] )
 : FRAME-FREE ( ^u8 -- )
    EVAL-FRAME-SIZE munmap 0<> if E-MEM-UNMAP throw then ;
 
+\ Runs q, which loads files, then takes back what they declared, as a failed
+\ load does: no name of theirs is found, and a later require loads one again.
+\ Their records stay, in no wordlist, so a build's map and crash reports still
+\ name their code. In a build q's caller runs it in every build, so no object
+\ holds the retirements.
+: THEN-FORGET ( [ -- renders nominal roots ] -- )
+   {: q :}
+   FRAME-OPEN {: f:^ :}
+   [: q execute
+      f OWNER-CUT
+      f EVAL-FRAME:NDICT FR@ RETIRE-ABOVE
+      f EVAL-FRAME:REQUIRES FR@ REQUIRE-REG:TRUNCATE ;]
+   [: f FRAME-FREE ;] finally ;
+
 \ The REPL has one source owner. A line uses a savepoint, but its successful
 \ stack, pending definition, package and usings remain for the next line.
 create REPL-QNL 63 c, 10 c,

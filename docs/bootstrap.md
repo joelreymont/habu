@@ -12,17 +12,8 @@ for macOS
 machine: the target is data the build writes, never a slice of the
 running hb's memory. The text of its start-up files, its kernel and its layout
 come from the tree, but which files it loads, and in what order, are the
-running hb's, which carries the build command. A kernel build first compiles
-the tree's src/arch/arm64/kernel-object.f and makes a kernel object in memory,
-which the build then links. A native POSIX installation makes the host's
-stripped and engine kernel products once, after freezing the installed source
-files. The same installed executable can link these products while their
-recorded inputs hold. A mutable source tree, a changed input or a cross-target
-build uses the same kernel producer. A copied or restored generation with a
-changed executable identity also uses that producer. A missing or damaged
-installed product is rejected. The executable installed is the candidate's
-bytes; its generation-specific kernel products are produced after copying
-and freezing its sources, not copied from the candidate. An engine build takes at most 5 minutes; one
+running hb's, which carries the build command; the kernel is the data of one of
+them (tools/hb-build-core.f KERNEL-PART). An engine build takes at most 5 minutes; one
 that runs past it has a defect to root-cause, never a longer limit.
 
 Build from the tree's root: a build opens its boot files under the working
@@ -372,11 +363,11 @@ calls a word hb carries (the linker) by a name or effect its own change gives
 it, itself or through a file it requires that hb does not carry (a Unicode data
 file needing a new UNICODE-TABLE word, required by way of process-command.f), a change to where the image writer puts what the tree's kernel reads,
 such as the GOT's offset in the read-write tail (the link writes with the
-running hb's writer, src/habu/link-data.f EMIT-IMAGE, while the kernel build
-loads the tree's src/os/linux/elf.f), a change that makes compiled code rely
+running hb's writer, src/habu/link-data.f EMIT-IMAGE, while the kernel part
+is laid by the tree's src/os/linux/elf.f), a change that makes compiled code rely
 on a register that bodies the running hb lowered do not keep (the loop index
 register), a removal of a primitive or grant the running checker's no-return
-axioms name (the kernel build's open checks the tree's primitives against the
+axioms name (the build's open checks the tree's primitives against the
 running hb's src/core/checker.f NORET-AXIOMS and stops at an axiom whose word
 the tree lacks), or a change to which files a build loads or their order, needs a
 stage: the tool itself runs the words hb carries
@@ -434,16 +425,11 @@ private primitive's record from the running hb's private wordlist.
 
 The link rejects a kernel object the running hb cannot read
 (src/habu/link-kernel.f READ). A change to the object's format needs a
-stage that changes the reader before the tree changes the writer. READ also
-rejects an object whose DATA-START is above hb's: the hb building
-it sends a build's xt! and ptr-cell! stores into its header to the image only
-below its own DATA start (src/habu/habu2.f ROUTE-HEADER).
+stage that changes the reader before the tree changes the writer, and so does a
+DATA-START above the running hb's (src/habu/linker.f HOLD-BOUNDS).
 
 Every native build types the primitives by the tree's entries, not by the
-running hb's: the engine and program builds by the entries the kernel object
-carries (src/habu/link-kernel.f STATE-PRIMS), the kernel build by the entries a
-short link before it writes from the tree's src/habu/prims.f
-(tools/hb-build-core.f PRIMS-BODY), so an entry may change its types in one build
+running hb's (tools/hb-build-core.f PRIMS-BODY), so an entry may change its types in one build
 and an engine carries the facts of a primitive its tree adds. A primitive with a
 package entry is the exception: the link takes its record from the running hb's
 kernel (src/habu/linker.f OWNED+), and a build whose hb lacks the primitive lays
@@ -454,15 +440,15 @@ the primitive's private record, so a library that still defines a word of that
 name in the package is rejected, E-DUPLICATE-DEFINITION when it loads before
 the package's seal and E-SEALED-PACKAGE after it: the commit that adds such a
 primitive and the commit that moves its library onto it land together.
-The short link checks prims.f and the start-up
-files before it against the running hb's entries: a change to an entry those files
+The start-up files through src/habu/layout.f, which PRIMS-BODY loads, are
+checked against the running hb's entries: a change to an entry those files
 call needs a stage. An entry whose cells differ from the running hb's entry of that
 name stops the build, since the tree's code runs on hb's body: give the new
 cells to a new primitive first, build with it, then move the callers. The running hb's no-return
 axioms each name a primitive (src/core/checker.f NORET-AXIOMS): a tree that
 drops one needs a stage that drops the axiom first, or the build stops with
-`checker: the kernel object has no record for <name>, which a no-return axiom
-names`. A word a build runs from hb (src/habu/interpreter.f HOST-WORD?) is
+`checker: the tree's primitive entries have none for <name>, which a no-return
+axiom names`. A word a build runs from hb (src/habu/interpreter.f HOST-WORD?) is
 looked up where the tree's binding of it comes from: a tree that moves such a
 word to another package or section needs a stage whose hb holds it there, or
 the build stops `E-UNDEFINED` at its first use; a moved `nominal-provider` or

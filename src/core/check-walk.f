@@ -4673,8 +4673,8 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP   variable GUEST-ROWMAP-HW
 
 \ Reads rec's facts text, or an export's source's, when there is one and no link,
 \ except hb's own record of a primitive or of a prefix symbol in a build: the
-\ build's kernel object states the primitives the target has, and the prefix
-\ holds its entries.
+\ tree's entries state the primitives the target has, and the prefix
+\ holds them.
 : READ-BOUND ( ^n -- ) {: rec:^ :}
    rec CK-REC-FACTS-SLOT cells + @ {: off:n :}
    off 0= IF EXIT THEN
@@ -4786,7 +4786,7 @@ FACTS-READ-INSTALL
    s STR:LEN 0= IF EXIT THEN
    s ix READ-TEXT ;
 
-\ The kernel object's entries, stated before a build's first file as READ-PRIM
+\ The tree's primitive entries, stated before a build's first file as READ-PRIM
 \ states one: never a user record, which answers alone.
 
 \ An entry with no effect: its symbol alone.

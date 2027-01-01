@@ -25,13 +25,15 @@ require src/habu/xref.f
 require src/compiler/target/model.f
 require src/habu/linker.f
 require src/habu/link-data.f
-require tools/hb-build-core.f
+require test/kernel-bytes.f
 require src/lib/process.f
 require src/lib/time.f
 
 package LINK-RUN
 
 CAST: ENTRY-XT ( n -- [ -- ] )
+
+TYPED-VARIABLE KERNEL str       \ the kernel object BODY adopts, made before its build opens
 
 create ROOT-BUF PATH-CAP allot variable ROOT-U
 create PROG-BUF PATH-CAP allot
@@ -69,6 +71,7 @@ create PROG-BUF PATH-CAP allot
 
 
 : BODY ( -- )
+   KERNEL @ LINKER:KERNEL
    FIXTURE
    s" LR-HI" s" hi" WRITE-PROG
    s" LR-THROW" s" throw" WRITE-PROG
@@ -203,7 +206,7 @@ public
    [: s" x" LINKER:WRITE ;] E-COMP-STATE TTHROWSQ
    s" habu-link-run" FS:MKTEMP-DIR {: d:str :}
    d STR:DATA ROOT-BUF d STR:LEN BYTE-COPY  d STR:LEN ROOT-U !
-   false RTARGET:HOST-TARGET HB-BUILD-CORE:KERNEL-BUILD
+   KERNEL-BYTES:PROGRAM$ KERNEL !
    s" app" RTARGET:HOST-TARGET [: BODY ;] LINKER:WITH
    [: RUN-HI ;] CMD:WITH-COMMAND
    [: RUN-THROW ;] CMD:WITH-COMMAND

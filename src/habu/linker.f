@@ -81,12 +81,16 @@ EXPORT SOURCE-EVENT:EVENT-TOK@
 EXPORT XREF:REVIVE-BELOW
 EXPORT XREF:RETIRE-IF-TASKS
 EXPORT XREF:XREF-PKG-PRIVATE
+EXPORT BOOT:DATA-BOUNDS
+EXPORT NATIVE:KERNEL-FORGET
 
 TYPED-VARIABLE ENGINE? bool          \ the mode is "engine"
-TYPED-VARIABLE KERNEL? bool          \ the mode is "kernel" or "prims": hb's own layout, no program
-TYPED-VARIABLE PRIMS? bool            \ the mode is "prims": hb's own primitive specs
-DYNAMIC-BUFFER HELD u8               \ the primitive specs LINKER:PRIM-SPECS holds for the next kernel build, HELD-U long
+DYNAMIC-BUFFER HELD u8               \ the primitive specs LINKER:PRIM-SPECS holds for the next build, HELD-U long
 variable HELD-U
+variable HELD-START                  \ the bounds HOLD-BOUNDS holds for the next build, 0 for none
+variable HELD-CEILING
+variable LAYOUT-START                \ where the build's DATA starts and stops DP, from BASE
+variable LAYOUT-CEILING
 TYPED-VARIABLE STARTED? bool         \ the build's shared start has ended (STARTED)
 TYPED-VARIABLE TARGET RTARGET:resolved-target   \ the target the build's program runs on
 \ The machines of an object's even and odd emissions: SHADOW fixes them while the shadow it
@@ -202,21 +206,14 @@ $4000 constant MEM-DECOMMIT
 \ The emissions NSHADOW:PUBLISH files per definition: a cross build's target and host copies, or one.
 : COPIES ( -- n ) CROSS? if 2 else 1 then ;
 
-\ The space's DATA starts and stops DP where the kernel the link adopts
-\ reads them (NATIVE:READ); a kernel build's, or one no object was read for (a
-\ Wasm build's, whose WPROF mirrors hb's band through DATA-START), where hb's does.
-: OBJECT-LAYOUT? ( -- bool ) KERNEL? @ 0= NATIVE:READ? and ;
-
-: LAYOUT-START ( -- n )
-   OBJECT-LAYOUT? if s" DATA-START" NATIVE:SYM exit then
-   DATA-START ;
-
-: LAYOUT-CEILING ( -- n )
-   OBJECT-LAYOUT? if s" DP-CEILING-OFF" NATIVE:SYM exit then
-   DATA-SIZE PROF-CNT-BYTES - ;
+\ The space's DATA starts and stops DP where the target's kernel reads them: the held bounds, once, or hb's own.
+: BOUNDS-IN ( -- )
+   HELD-START @ 0<> if HELD-START @ HELD-CEILING @ else DATA-BOUNDS then
+   LAYOUT-CEILING !  LAYOUT-START !
+   0 HELD-START ! ;
 
 \ From BASE, the DP ceiling a compile's allots are checked against: the target's, or the space's end where that is lower.
-: ALLOT-BOUND ( -- n ) LAYOUT-CEILING SPACE-SIZE @ min ;
+: ALLOT-BOUND ( -- n ) LAYOUT-CEILING @ SPACE-SIZE @ min ;
 
 \ ---- the object ----------------------------------------------------------------
 \ LOADERS stacks an entry per file whose compile or link is running: its key, then 1
@@ -759,7 +756,7 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
 64 BUFFER: BASIS-HEX
 
 : BASIS! ( -- )
-   LAYOUT-START BASIS-N+  ALLOT-BOUND BASIS-N+
+   LAYOUT-START @ BASIS-N+  ALLOT-BOUND BASIS-N+
    BASIS-CTX BASIS-SUM SHA256-END
    BASIS-SUM BASIS-HEX SHA256>HEX ;
 
@@ -782,7 +779,7 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
    \ A part of the shared start (STARTED? false) is every mode's, `shared`; a later part follows its build's own loads,
    \ so its mode names it: an engine build and a REPL build are both mode engine and still share it.
    s" /" OBJ-NAME BYTES@ VEC:APPEND
-   STARTED? @ 0= if s" shared" else ENGINE? @ if s" engine" else KERNEL? @ if s" kernel" else s" app" then then then
+   STARTED? @ 0= if s" shared" else ENGINE? @ if s" engine" else s" app" then then
    OBJ-NAME BYTES@ VEC:APPEND
    FILE-KEY CANON$ PATH-ROOT-NAME {: root:str rest:str :}
    root STR:LEN 0 > if  s" /" OBJ-NAME BYTES@ VEC:APPEND  root OBJ-ESCAPED+  then
@@ -2652,7 +2649,7 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
 : FIND-STORES ( -- )
    0 STORED-N !
    BELOW COMPARE-RANGE
-   LAYOUT-START CELL / {: heap:n :}
+   LAYOUT-START @ CELL / {: heap:n :}
    ANY-MARK @ 0<> if
       heap 0 ?do i cells MARKED+ loop
       DATA-START CELL / heap ?do
@@ -4747,7 +4744,7 @@ EXPORT CHECK:PLACE-FACTS
 \ Lays the boot's address-cell header, so EMIT-MARK records address cells in the
 \ space; it and its cap's entries lie at hb's offsets, below the target's DATA-START.
 : LAY-ADDRESS-HEADER ( -- )
-   RELOC:XTCELL-END LAYOUT-START > if E-HEAP-STORE throw then
+   RELOC:XTCELL-END LAYOUT-START @ > if E-HEAP-STORE throw then
    RELOC:XTCELL-N-CELL {: h:n :}
    0 h SPACE-AT !
    ADDRESS-CELLS:MAGIC h ADDRESS-CELLS:MAGIC-FIELD + SPACE-AT !
@@ -4818,7 +4815,7 @@ TYPED-VARIABLE EXITER [ -- ]
    wordlist wordlist negate wordlist {: global:n ns:n types:n :}
    ndict@ FIRST-REC !
    SAVE
-   BASE@ LAYOUT-START + {: start:n :}
+   BASE@ LAYOUT-START @ + {: start:n :}
    start DP-CELL HOST!
    start BOOT:DP-FLOOR-CELL HOST!
    BASE@ ALLOT-BOUND + BOOT:DP-CEILING-CELL HOST!
@@ -5395,20 +5392,14 @@ EXPORT CHECK:DROP-FACTS
    a OWNED-COPY  at 6 + OWNED !  at 5 + OWNED !
    1 OWNED-N +! ;
 
-\ A build that links the object NATIVE:READ read types the kernel's primitives by its specs; a kernel build, the prims
-\ build and a Wasm target's link link no kernel object.
-: OBJECT-PRIMS? ( -- bool ) KERNEL? @ 0=  NATIVE:READ? and  WASM? 0= and ;
-
 \ Gathers package ps's primitive ns: hb's kernel record, both names and the facts text its specs give; with no
-\ text the open rejects it. An hb, or a linked kernel object, without the primitive gets no record: the owner's first
-\ use of the name is undefined.
+\ text the open rejects it. An hb without the primitive gets no record: the owner's first use of the name is undefined.
 : OWNED+ ( str str -- )
    {: ps:str ns:str :}
    ns OWNER-API-PRI-WID CHECKER-RESOLVE:WL-PROBE MATCH nullable
       none OF exit ENDOF
       some OF ENDOF
    ;MATCH {: src:^ :}
-   OBJECT-PRIMS? if  ns NATIVE:PRIM-OF 0 < if exit then  then
    ps ns OWNED-FACTS {: a:str :}
    a STR:LEN 0= if
       s" E-COMP-STATE" REJECTION:OPEN
@@ -5437,7 +5428,7 @@ EXPORT CHECK:DROP-FACTS
    src XREF-START k PROVIDED-ENTRY !  ix k PROVIDED-REC !
    src s" PROVIDED-XT" k PROVIDED-NAME$ ix FACTS@ OWNED-ENTRY+ ;
 
-\ hb's own primitive k, stated as NATIVE:STATE-PRIMS states the primitive the object carries of it.
+\ hb's own primitive k, stated as NATIVE:STATE-PRIMS states a held spec.
 : STATE-HB-PRIM ( n -- )
    {: k:n :}
    k PRIM-SPEC:KIND@ {: kind:n :}
@@ -5498,9 +5489,6 @@ EXPORT CHECK:DROP-FACTS
 
 \ The primitive specs LINKER:PRIM-SPECS holds, once.
 : STATE-HELD ( -- )
-   HELD-U @ 0= if
-      s" link: a kernel build needs the primitive specs of a prims build before it" EXIT-STATUS:INTERNAL die
-   then
    0 HELD HELD-U @ >str  0 HELD-U !  STATE-PRIM-BYTES  HELD-RELEASE ;
 
 : STATE-HB-PRIMS ( -- )
@@ -5510,13 +5498,11 @@ EXPORT CHECK:DROP-FACTS
       i PRIM-SPEC:KIND@ PRIM-SPEC:K-PKG-PRIVATE = if  i PRIM-SPEC:PKG$  i PRIM-SPEC:NAME$  OWNED+  then
    loop ;
 
-\ The primitive specs: the object's, a kernel build's held ones, or else hb's own.
+\ The primitive specs: the held ones, or hb's own.
 : PRIMS-IN ( -- )
    0 OWNED-N !  0 OWNED-TEXT-N !
    BASIS-BEGIN
-   OBJECT-PRIMS? if  NATIVE:SPECS$ STATE-PRIM-BYTES
-   else KERNEL? @ PRIMS? @ 0= and if  STATE-HELD
-   else  STATE-HB-PRIMS  then then
+   HELD-U @ 0<> if STATE-HELD else STATE-HB-PRIMS then
    PROVIDED-N 0 ?do i PROVIDED+ loop
    BASIS! ;
 
@@ -5525,7 +5511,7 @@ EXPORT CHECK:DROP-FACTS
    INSTALL-LOOP
    \ The records the open lays are the kernel's, of no file.
    REQUIRES:CURRENT@ {: id:n :}  0 REQUIRES:CURRENT!
-   MAP SHADOW MOVE-IN CHECK-IN PRIMS-IN REQUIRE-FRESH OBJECTS-IN ROUTE IMAGE-IN
+   BOUNDS-IN MAP SHADOW MOVE-IN CHECK-IN PRIMS-IN REQUIRE-FRESH OBJECTS-IN ROUTE IMAGE-IN
    OWNED-RECORDS
    id REQUIRES:CURRENT!
    POINTER-STORAGE:ALIGN-APART here PTR>N OPEN-DP !
@@ -5607,7 +5593,30 @@ EXPORT CHECK:STORES-CLOSE
    ;MATCH ;
 
 : CLOSE ( -- )
+   KERNEL-FORGET
    begin UNDO 0= until ;
+
+\ The specs and the bounds an earlier build handed on and no open took.
+: HELD-DROP ( -- )
+   0 HELD-U !  HELD-RELEASE  0 HELD-START ! ;
+
+\ A data start above hb's.
+: START-HIGH ( n -- )
+   {: start:n :}
+   s" E-DATA-START" REJECTION:OPEN
+   s" the tree's DATA-START is above the running hb's" REJECTION:EMIT-STR
+   s" expected" REJECTION:NOTE  s" at most " REJECTION:EMIT-STR  DATA-START REJECTION:EMIT-U
+   s" found" REJECTION:NOTE  start REJECTION:EMIT-U
+   REJECTION:HELP
+   s" build a stage whose DATA-START is as high first (docs/bootstrap.md, Staged hosts)" REJECTION:EMIT-STR
+   EXIT-STATUS:DATAERR REJECTION:STOP ;
+
+\ The tree's BOOT:DATA-BOUNDS, held for the next build's open. hb routes only its own header's stores to the image, so
+\ a data start above hb's is rejected.
+: HOLD-BOUNDS ( n n -- )
+   {: start:n ceiling:n :}
+   start DATA-START > if start START-HIGH then
+   start HELD-START !  ceiling HELD-CEILING ! ;
 
 : RUN ( -- ) OPEN  BODY @ execute ;
 
@@ -5633,15 +5642,16 @@ public
 
 \ Run the body in a build's space with no package of hb's open, close on every
 \ exit, reopen the caller's package, rethrow; E-COMP-STATE while a build is open.
-\ The mode is "engine", "kernel" for a kernel build, "prims" for the link before a kernel build, or a stripped program's; the
+\ The mode is "engine", "prims" for the build that runs before a native build and hands it the tree's primitive specs and
+\ data bounds, or a stripped program's. That first build and a Wasm target's take hb's own, as one handed none does. The
 \ target is the one the program runs on, and another than hb's own makes a cross build.
 : WITH ( str RTARGET:resolved-target [ -- renders nominal roots ] -- )
    {: mode:str target:RTARGET:resolved-target body :}
    IDLE? 0= if E-COMP-STATE throw then
    target TARGET !
    mode s" engine" STR:= ENGINE? !
-   mode s" prims" STR:= PRIMS? !
-   mode s" kernel" STR:= PRIMS? @ or KERNEL? !
+   mode s" prims" STR:=
+   target RTARGET:ARCH@ CTARGET-ARCH:WASM CTARGET-ARCH:EQ or if HELD-DROP then
    false STARTED? !
    body BODY !
    [: ['] RUN ['] CLOSE finally ;] INTERPRETER:WITHOUT-PACKAGE ;
@@ -5649,11 +5659,12 @@ public
 \ Ends the build's shared start: up to here every mode's build has loaded the same files in the same order.
 : STARTED ( -- ) true STARTED? ! ;
 
-\ The kernel object's bytes, which a kernel build wrote: the engine and program
-\ builds that follow lay their space as its kernel reads it and link it.
-: KERNEL ( str -- ) NATIVE:READ ;
+\ The open build's kernel object, which its kernel part laid and its WRITE links; the bytes stay until the build closes.
+: KERNEL ( str -- )
+   IDLE? if E-COMP-STATE throw then
+   TARGET @ RTARGET:ARCH@ CTARGET-ARCH:X86-64 CTARGET-ARCH:EQ NATIVE:READ ;
 
-\ Appends the bytes to the primitive specs the next kernel build states: the
+\ Appends the bytes to the primitive specs the next build states: the
 \ count, then the specs, as the tree's PRIM-SPEC:ENTRIES-WRITE writes them.
 : PRIM-SPECS ( str -- )
    {: s:str :}
@@ -5683,27 +5694,6 @@ public
    {: p:str q :}
    p [: q false RECORD-SOURCES ;] EACH-RECORD
    p STR:LEN <> if E-COMP-STATE throw then ;
-
-private
-\ The installed kernel product was made in this immutable engine tree,
-\ with this running engine. Its source stamps and recorded outside reads
-\ must still hold; unlike an HFO part this needs no reconstructed scope.
-: LOG-HOLDS ( str n -- n )
-   {: p:str at:n :}
-   p at LOG-FIELD {: src:str st:n :}
-   st 0< if -1 exit then
-   p st STAMP-BYTES + LOG-FIELD {: rd:str past:n :}
-   past 0< if -1 exit then
-   src SOURCE-ROOT:ENGINE$ SOURCE-ROOT:BELOW? 0= if -1 exit then
-   src p STR:DATA st + false FILE-HOLDS? 0= if -1 exit then
-   rd READS-HOLD? 0= if -1 exit then
-   past ;
-
-public
-: INPUTS-HOLD? ( str -- bool )
-   {: log:str :}
-   log STR:LEN 0= if false exit then
-   log ['] LOG-HOLDS EACH-RECORD log STR:LEN = ;
 
 private
 

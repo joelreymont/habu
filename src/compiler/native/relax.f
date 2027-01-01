@@ -82,6 +82,16 @@ public
 
 : RESET ( -- ) 0 NINS !  0 NBR ! ;
 
+private
+
+\ Gives the tables' memory back.
+: BRANCHES-RELEASE ( -- )
+   RESET
+   BR-AT-RELEASE BR-TO-RELEASE BR-LEN-RELEASE BR-LBL-RELEASE
+   INS-AT-RELEASE INS-BR-RELEASE INS-CUT-RELEASE INS-SUM-RELEASE ;
+
+public
+
 \ A branch from raw offset at to raw offset to, or to -1 and a label TO!
 \ gives, whose hole of hole bytes the emitter appends; answers its number.
 : BRANCH+ ( n n n -- n ) {: at:n to:n hole:n :}
