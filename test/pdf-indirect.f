@@ -129,13 +129,17 @@ STRUCTURE bench DERIVE addr
    8 s" /FirstChar" s" 65" t KEY 8 s" /LastChar" s" 67" t KEY
    8 s" /Encoding" s" /WinAnsiEncoding" t KEY 9 s" [500 " s" 600" t AFTER
    9 s" [500 600" S\" [500 99%\n0 % R\n R" s" 600" t MOVED ;
-\ A box or Resources that leads to null is as if not written.
+\ A box, Rotate or Resources that leads to null is as if not written.
 : NULLS ( ^bench -- )
    {: t:^ :} 0 t BENCH-ARENA @ PDF-FIXTURE:KNOCKOUT-RESOURCES t DOC!
    3 s" /Contents" s" /Resources 99 0 R /Contents" s" null" t MOVED
    3 s" /Contents" s" /CropBox 99 0 R /Contents" s" null" t MOVED
    3 s" /MediaBox [0 0 200 200]" s" " s" " t t BENCH-DIRECT @ UPDATED
-   3 s" /MediaBox [0 0 200 200]" s" /MediaBox 99 0 R" s" null" t MOVED ;
+   3 s" /MediaBox [0 0 200 200]" s" /MediaBox 99 0 R" s" null" t MOVED
+   3 t BENCH-ARENA @ PDF-FIXTURE:KNOCKOUT-RESOURCES t DOC!
+   3 s" /Contents" s" /Rotate 99 0 R /Contents" s" null" t MOVED
+   1 t BENCH-ARENA @ PDF-FIXTURE:KNOCKOUT-RESOURCES t DOC!
+   10 s" /BBox" s" /Resources 99 0 R /BBox" s" null" t MOVED ;
 : FORM-KEYS ( ^bench -- )
    {: t:^ :} 0 false t BENCH-ARENA @ PDF-FIXTURE:FORM-DOCUMENT t DOC!
    8 s" /MissingWidth" s" 500" t KEY 10 s" /Subtype" s" /Form" t KEY

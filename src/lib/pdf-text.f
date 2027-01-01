@@ -589,7 +589,8 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    else
       kind s" /Form" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
       raw s" /BBox" s GET s BBOX row XOBJECT-BOUNDS !
-      raw s" /Resources" s GET row XOBJECT-RESOURCES !
+      raw s" /Resources" s GET {: own:str :}
+      own s PRESENT? if own row XOBJECT-RESOURCES ! then
       raw s" /Matrix" s GET s FORM-MATRIX row XOBJECT-TRANSFORM !
       false row XOBJECT-IS-IMAGE !
    then

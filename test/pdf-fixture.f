@@ -594,7 +594,9 @@ public
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    a ARENA:ALLOCATOR 16 [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$ v offsets CATALOG+
-   2 v offsets OBJ+ S\" << /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 100 100] /Resources << /Font << /F1 8 0 R >> /ExtGState << /S << /ca 0.5 >> >> /XObject << /Fm 10 0 R >> >> >>\nendobj\n" v +$
+   2 v offsets OBJ+ S\" << /Type /Pages /Kids [3 0 R] /Count 1" v +$
+   mode 3 = if s"  /Rotate 90" v +$ then
+   S\"  /MediaBox [0 0 100 100] /Resources << /Font << /F1 8 0 R >> /ExtGState << /S << /ca 0.5 >> >> /XObject << /Fm 10 0 R >> >> >>\nendobj\n" v +$
    3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>\nendobj\n" v +$
    s" BT /F1 40 Tf 10 10 Td (I) Tj /S gs 1 0 0 1 60 10 Tm (I) Tj 1 0 0 1 60 10 Tm (I) Tj ET" {: mixed:str :}
    s" BT /F1 40 Tf 60 10 Td (I) Tj 1 0 0 1 60 10 Tm (I) Tj ET" {: partial:str :}

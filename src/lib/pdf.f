@@ -861,7 +861,7 @@ STRUCTURE catalog OPAQUE DERIVE addr
    key s" /Resources" NAME= if ix value c p PDF-PAGE:RESOURCES INHERITABLE! exit then
    key s" /MediaBox" NAME= if ix value c p PDF-PAGE:MEDIA-BOX INHERITABLE! exit then
    key s" /CropBox" NAME= if ix value c p PDF-PAGE:CROP-BOX INHERITABLE! exit then
-   key s" /Rotate" NAME= if value p PDF-PAGE:ROTATE ! exit then
+   key s" /Rotate" NAME= if ix value c p PDF-PAGE:ROTATE INHERITABLE! exit then
    key s" /Contents" NAME= if value p PDF-PAGE:CONTENTS ! exit then ;
 : CURSOR-IN ( ^ARENA:arena -- ^CURSOR:cursor ) ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW ;
 \ Zero is unseen; the all-ones value is an internal Pages node; every
