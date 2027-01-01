@@ -1,6 +1,6 @@
 \ xml-speed-test.f - a sheet's plain rows, read through INIT-INPUT by NEXT
-\ alone, take at most ROW-COST instructions a byte. Where a host counts no
-\ instructions it fails with PERF's reason.
+\ alone, take at most ROW-COST instructions a byte. A host without a CPU PMU
+\ checks only that they are read.
 \ Run: bin/hb --load src/lib/xml-speed-test.f
 
 HB-TARGET-LINUX? ?TARGET
@@ -23,6 +23,7 @@ TYPED-VARIABLE READER XML:cursor
 TYPED-VARIABLE SHEET ^VEC:vector<u8>
 variable TAKEN
 variable NO-CTX
+variable SPENT
 
 : ROWS-WRITE ( -- )
    s" <sheetData>" SHEET @ VEC:APPEND
@@ -49,15 +50,23 @@ variable NO-CTX
 : COST ( -- n )
    [: [: READ-ROWS ;] PERF:INSTRUCTIONS ;] ARENA:WITH SHEET @ VEC:COUNT / ;
 
+\ COST in SPENT; false on a host without a CPU PMU.
+: COUNTED? ( -- bool )
+   [: COST SPENT ! ;] catch {: code:n :}
+   code PERF:E-PMU = if false exit then
+   code 0<> if code throw then true ;
+
+: CHEAP ( n -- ) {: cost:n :}
+   cost ROW-COST <= 0= if s" instructions a byte: " type cost . cr then
+   cost ROW-COST <= TTRUE ;
+
 public
 : MAIN ( -- )
    T-RESET
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW SHEET !
    ROWS-WRITE
-   COST {: cost:n :}
    s" a plain row's bytes" T-LABEL
-   cost ROW-COST <= 0= if s" instructions a byte: " type cost . cr then
-   cost ROW-COST <= TTRUE
+   COUNTED? if SPENT @ CHEAP else READ-ROWS TAKEN @ SHEET @ VEC:COUNT T= then
    SHEET @ VEC:DELETE
    T-REPORT s" xml-speed-test: ok" type cr ;
 ;package

@@ -1,8 +1,8 @@
 \ perf-test.f - PERF:INSTRUCTIONS on Linux: twice the work counts twice the
 \ instructions, a count leaves the thread's CPUs as they were, and a run
-\ moved onto the first CPU of each core PMU counts its work on each. Where a
-\ host counts no instructions it fails with PERF's reason: no CPU PMU, or
-\ access denied.
+\ moved onto the first CPU of each core PMU counts its work on each. On a host
+\ without a CPU PMU, which the test finds for itself, PERF says so. Where access
+\ is denied it fails with PERF's reason.
 \ Run: bin/hb --load src/lib/perf-test.f
 
 HB-TARGET-LINUX? ?TARGET
@@ -77,6 +77,13 @@ create LIST-BUF LIST-BYTES allot
    FIRSTS-N @ FIRSTS-CAP < TTRUE
    cpu FIRSTS-N @ FIRSTS !  1 FIRSTS-N +! ;
 
+\ Whether the host has a CPU PMU: one that lists its CPUs, or the one named cpu.
+: CPU-PMU? ( -- bool )
+   0 FIRSTS-N !
+   s" /sys/bus/event_source/devices" FS:EXISTS? 0= if false exit then
+   s" /sys/bus/event_source/devices/" [: LISTED ;] FS-LIST:EACH
+   FIRSTS-N @ 0<>  s" /sys/bus/event_source/devices/cpu/type" FS:EXISTS?  or ;
+
 \ SPIN on each core PMU's first CPU, or once where no device lists CPUs.
 : SPIN-EACH ( -- )
    FIRSTS-N @ 0= if SPIN exit then
@@ -92,15 +99,16 @@ create LIST-BUF LIST-BYTES allot
    0 MASK-BYTES AFTER AFFINITY@ 0 T=
    SAME-MASK? TTRUE
    s" a run moved onto each core PMU's first CPU counts its work on each" T-LABEL
-   0 FIRSTS-N !
-   s" /sys/bus/event_source/devices/" [: LISTED ;] FS-LIST:EACH
    FIRSTS-N @ 1 max {: cores:n :}
    [: SPIN-EACH ;] COUNT  one cores *  NEAR? TTRUE ;
 
 public
 : MAIN ( -- )
    T-RESET
-   [: SPIN ;] COUNT CHECKS
+   CPU-PMU? if [: SPIN ;] COUNT CHECKS else
+      s" a host without a CPU PMU is told so" T-LABEL
+      [: [: SPIN ;] COUNT drop ;] PERF:E-PMU TTHROWSQ
+   then
    T-REPORT s" perf-test: ok" type cr ;
 ;package
 
