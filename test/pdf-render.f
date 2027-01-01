@@ -794,9 +794,26 @@ EXPORT FONT:FONT>N
    dict a RENDER RASTER:PIXELS 2drop drop raw a RENDER RASTER:PIXELS 2drop drop T$=
    font VEC:BYTES 4 s" /WinAnsiEncoding" s" BT /F1 40 Tf 20 40 Td (A) Tj 50 0 Td (B) Tj 50 0 Td (C) Tj ET" s" 1 begincodespacerange <00><FF> endcodespacerange 3 beginbfchar <41><0058> <42><0059> <43><005A> endbfchar" a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT VEC:BYTES a PDF:INDEX {: sym:^ :}
    sym [: sym swap a s" XYZ" 20.0 STANDARD-PAGE ;] PDF:PAGES-EACH 1 T= ;
+: POSTSCRIPT-RENDER ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: otf:^ :} al VEC:NEW-BYTES {: pfb:^ :}
+   s" /usr/share/fonts/opentype/urw-base35/NimbusSans-Regular.otf" otf FS:READ-FILE+ TTRUE
+   s" /usr/share/fonts/X11/Type1/NimbusSans-Regular.pfb" pfb FS:READ-FILE+ TTRUE
+   pfb VEC:BYTES a PDF-FIXTURE:TYPE1-PARTS {: type1:str fields:str :}
+   s" BT /F1 40 Tf 20 40 Td (A) Tj 50 0 Td (B) Tj 50 0 Td (C) Tj ET" {: body:str :}
+   s" << /BaseEncoding /WinAnsiEncoding /Differences [65 /A /B /C] >>" {: encoding:str :}
+   type1 encoding body s" " true s" /FontFile" fields a PDF-FIXTURE:POSTSCRIPT-DOCUMENT VEC:BYTES a PDF:INDEX {: first:^ :}
+   first [: first swap a s" ABC" 20.0 STANDARD-PAGE ;] PDF:PAGES-EACH 1 T=
+   otf VEC:BYTES PDF-FIXTURE:CFF-DATA encoding body s" " false s" /FontFile3" s"  /Subtype /Type1C" a PDF-FIXTURE:POSTSCRIPT-DOCUMENT VEC:BYTES a PDF:INDEX {: second:^ :}
+   second [: second swap a s" ABC" 20.0 STANDARD-PAGE ;] PDF:PAGES-EACH 1 T=
+   body s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [65 /A /B /C] >> /FirstChar 65 /LastChar 67 /Widths [500 500 500] >>"
+   a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX {: reference:^ :}
+   first a RENDER RASTER:PIXELS 2drop drop {: p:str :}
+   second a RENDER RASTER:PIXELS 2drop drop {: c:str :}
+   reference a RENDER RASTER:PIXELS 2drop drop {: r:str :}
+   p r T$= c r T$= ;
 : STANDARD-CASES ( ^ARENA:arena -- )
    {: a:^ :}
-   a EMBEDDED-RENDER a SHARED-STANDARD a DIFF-SHARED a MAC-SHARED a ESCAPED-FONTS
+   a POSTSCRIPT-RENDER a EMBEDDED-RENDER a SHARED-STANDARD a DIFF-SHARED a MAC-SHARED a ESCAPED-FONTS
    s" BT /F1 20 Tf 20 20 Td <DB> Tj 35 0 Td <8E> Tj 30 0 Td <80> Tj ET"
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /MacRomanEncoding >>"
    S" ¤éÄ" 11.12 a STANDARD-CASE

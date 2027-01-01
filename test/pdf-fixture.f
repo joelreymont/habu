@@ -7,6 +7,8 @@ require src/lib/fmt.f
 require src/lib/string.f
 require src/lib/property.f
 require src/lib/zlib.f
+require src/lib/le.f
+require src/lib/be.f
 
 package PDF-FIXTURE
 private
@@ -394,30 +396,56 @@ public
    s" BT /F1 10 Tf <0001> Tj ET" font gids mode a CID-GEOMETRY-CONTENT ;
 
 \ The display encoding and text extraction map intentionally disagree.
-: SIMPLE-FONT-DOCUMENT ( str n str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
-   {: font:str flags:n encoding:str body:str cmap:str compressed:bool a:^ :}
+: EMBEDDED-FONT-DOCUMENT ( str n str str str bool str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: font:str flags:n encoding:str body:str cmap:str compressed:bool type:str file:str fields:str a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    a ARENA:ALLOCATOR 16 [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
    3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
    body 4 0 v offsets a CONTENT+
-   8 v offsets OBJ+ s" << /Type /Font /Subtype /TrueType /BaseFont /Example /FirstChar 0 /LastChar 255 /Widths [" v +$
+   8 v offsets OBJ+ s" << /Type /Font /Subtype " v +$ type v +$ s"  /BaseFont /Example /FirstChar 0 /LastChar 255 /Widths [" v +$
    256 0 ?do s" 500 " v +$ loop
    s" ] /Encoding " v +$ encoding v +$ s" /FontDescriptor 11 0 R" v +$
    cmap STR:LEN 0<> if s"  /ToUnicode 10 0 R" v +$ then S\"  >>\nendobj\n" v +$
    cmap STR:LEN 0<> if cmap 10 0 v offsets a CONTENT+ then
    11 v offsets OBJ+ s" << /Type /FontDescriptor /FontName /Example /Flags " v +$ flags v NUMBER+
-   S\"  /FontBBox [-1000 -1000 2000 2000] /ItalicAngle 0 /Ascent 750 /Descent -250 /CapHeight 750 /StemV 80 /FontFile2 14 0 R >>\nendobj\n" v +$
+   s"  /FontBBox [-1000 -1000 2000 2000] /ItalicAngle 0 /Ascent 750 /Descent -250 /CapHeight 750 /StemV 80 " v +$ file v +$ S\"  14 0 R >>\nendobj\n" v +$
    compressed if a ARENA:ALLOCATOR VEC:NEW-BYTES {: packed:^ :} font packed ZLIB:DEFLATE-FRAMED packed VEC:BYTES else font then {: bytes:str :}
    14 v offsets OBJ+ s" << /Length " v +$ bytes STR:LEN v NUMBER+
    compressed if s"  /Filter /FlateDecode" v +$ then
-   s"  /Length1 " v +$ font STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$ bytes v +$ S\" \nendstream\nendobj\n" v +$
+   fields v +$ S\"  >>\nstream\n" v +$ bytes v +$ S\" \nendstream\nendobj\n" v +$
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
    16 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 16 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 
 private
 public
+: SIMPLE-FONT-DOCUMENT ( str n str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: font:str flags:n encoding:str body:str cmap:str compressed:bool a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: fields:^ :}
+   s"  /Length1 " fields +$ font STR:LEN fields NUMBER+
+   font flags encoding body cmap compressed s" /TrueType" s" /FontFile2" fields VEC:BYTES a EMBEDDED-FONT-DOCUMENT ;
+: TYPE1-PARTS ( str ^ARENA:arena -- str str )
+   {: pfb:str a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al VEC:NEW-BYTES {: body:^ :} al VEC:NEW-BYTES {: fields:^ :}
+   0 3 0 ?do {: at:n :}
+      pfb STR:LEN at - 6 < if -1 throw then
+      pfb STR:DATA at + c@ 128 <> pfb STR:DATA at 1+ + c@ i 1 = if 2 else 1 then <> or if -1 throw then
+      pfb STR:DATA at 2 + + LE:U32@ {: len:n :}
+      pfb at 6 + len STR:SLICE body VEC:APPEND
+      s"  /Length" fields +$ i 1+ fields NUMBER+ S\" \x20" fields +$ len fields NUMBER+
+      at 6 + len +
+   loop {: end:n :}
+   pfb end 2 STR:SLICE S\" \x80\x03" STR:= 0= if -1 throw then
+   body VEC:BYTES fields VEC:BYTES ;
+: CFF-DATA ( str -- str )
+   {: raw:str :} raw STR:DATA 4 + BE:U16@ 0 ?do 12 i 16 * + {: at:n :}
+      raw STR:DATA at + BE:U32@ $43464620 = if
+         raw raw STR:DATA at 8 + + BE:U32@ raw STR:DATA at 12 + + BE:U32@ STR:SLICE unloop exit then
+   loop -1 throw ;
+: POSTSCRIPT-DOCUMENT ( str str str str bool str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: font:str encoding:str body:str cmap:str compressed:bool file:str fields:str a:^ :}
+   font 32 encoding body cmap compressed s" /Type1" file fields a EMBEDDED-FONT-DOCUMENT ;
 : SIMPLE-ENCODED-DOCUMENT ( str n str str str ^ARENA:arena -- ^VEC:vector<u8> )
    {: font:str flags:n encoding:str body:str cmap:str a:^ :}
    font flags encoding body cmap false a SIMPLE-FONT-DOCUMENT ;

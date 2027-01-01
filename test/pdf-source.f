@@ -1490,6 +1490,29 @@ EXPORT PDF-FONT:FONT-WRITE
       32 false SIMPLE-GEOMETRY TTRUE 32 true SIMPLE-GEOMETRY TTRUE 4 true SIMPLE-GEOMETRY TTRUE EXACT-CMAP-CASES ;]
    [: GEOMETRY-FONT @ FONT:CLOSE ;] finally ;
 : GEOMETRY-TESTS ( -- ) ARENA:NEW {: a:^ :} [: a GEOMETRY-PROPERTIES ;] [: a ARENA:RELEASE ;] finally ;
+: POSTSCRIPT-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n str -- )
+   {: ix:^ page:^ a:^ gid:n text:str :} ix page a PDF-FONT:OPEN {: fonts:^ :}
+   [: ix page a 65 gid text fonts EXACT-CMAP-PAGE ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+: POSTSCRIPT-CHECK ( str str str bool ^ARENA:arena n -- )
+   {: raw:str file:str fields:str compressed:bool a:^ gid:n :}
+   raw s" << /BaseEncoding /WinAnsiEncoding /Differences [65 /A] >>" s" BT /F1 10 Tf (A) Tj ET"
+   s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><005A> endbfchar"
+   compressed file fields a PDF-FIXTURE:POSTSCRIPT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a gid s" Z" POSTSCRIPT-PAGE ;] PDF:PAGES-EACH 1 T= ;
+: POSTSCRIPT-IN ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: otf:^ :} al VEC:NEW-BYTES {: pfb:^ :}
+   s" /usr/share/fonts/opentype/urw-base35/NimbusSans-Regular.otf" otf FS:READ-FILE+ TTRUE
+   s" /usr/share/fonts/X11/Type1/NimbusSans-Regular.pfb" pfb FS:READ-FILE+ TTRUE
+   otf VEC:BYTES 0 FONT:OPEN GEOMETRY-FONT !
+   GEOMETRY-FONT @ s" A" FONT:GLYPH-NAMED TTRUE {: gid:n :}
+   pfb VEC:BYTES a PDF-FIXTURE:TYPE1-PARTS {: type1:str fields:str :}
+   [: type1 s" /FontFile" fields false a gid POSTSCRIPT-CHECK
+      type1 s" /FontFile" fields true a gid POSTSCRIPT-CHECK
+      otf VEC:BYTES PDF-FIXTURE:CFF-DATA s" /FontFile3" s"  /Subtype /Type1C" true a gid POSTSCRIPT-CHECK
+      [: type1 s" /FontFile" s"  /Length1 1 /Length2 1 /Length3 0" false a gid POSTSCRIPT-CHECK ;] PDF:E-SYNTAX TTHROWSQ
+      [: otf VEC:BYTES s" /FontFile3" s"  /Subtype /Type1C" false a gid POSTSCRIPT-CHECK ;] PDF:E-SYNTAX TTHROWSQ ;]
+   [: GEOMETRY-FONT @ FONT:CLOSE ;] finally ;
+: POSTSCRIPT-TESTS ( -- ) HB-TARGET-LINUX? if ARENA:NEW {: a:^ :} [: a POSTSCRIPT-IN ;] [: a ARENA:RELEASE ;] finally then ;
 
  : CORNER? ( PDF-GRAPHICS:matrix n n n n -- bool )
    {: m:PDF-GRAPHICS:matrix x:n y:n dx:n dy:n :}
@@ -1729,6 +1752,6 @@ EXPORT PDF-FONT:FONT-WRITE
    CONFIG [: SFNT? ;] PROP:CHECK TTRUE SFNT-BAD-CASES
    CONFIG [: PAGE-GEOMETRY? ;] PROP:CHECK TTRUE
    CONFIG [: SHARED-FONT? ;] PROP:CHECK TTRUE 1000 false SHARED-FONT-CASE TTRUE 1000 true SHARED-FONT-CASE TTRUE
-   GEOMETRY-TESTS NAME-CHECK T-REPORT ;
+   GEOMETRY-TESTS POSTSCRIPT-TESTS NAME-CHECK T-REPORT ;
 RUN
 ;package

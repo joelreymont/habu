@@ -76,6 +76,7 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD symbolic bool
    FIELD cid-widths ^VEC:vector<^width-range>
    FIELD font-file str
+   FIELD postscript n
    FIELD font-owner ^ARENA:arena
    FIELD cid-map str
    FIELD gids str
@@ -352,7 +353,7 @@ private
       1 of code PDF-ENCODING:STANDARD endof
       2 of code PDF-ENCODING:SYMBOL endof
       3 of code PDF-ENCODING:DINGBATS endof
-      4 of code PDF-ENCODING:MACROMAN dup 0< p FACE-ENCODING-DICT @ and p FACE-FONT-FILE @ STR:LEN 0<> and if drop code PDF-ENCODING:STANDARD then endof
+      4 of code PDF-ENCODING:MACROMAN dup 0< p FACE-ENCODING-DICT @ and p FACE-FONT-FILE @ STR:LEN 0<> and p FACE-POSTSCRIPT @ 0= and if drop code PDF-ENCODING:STANDARD then endof
       PDF:E-STREAM-FORM throw
    endcase ;
 : SIMPLE-FILE! ( str ^face ^fonts -- )
@@ -375,6 +376,22 @@ private
    else base STR:LEN 0= base s" /StandardEncoding" PDF:NAME= or mask 32 and 0<> and if 1 p FACE-STANDARD-ENCODING !
    else exit then then then
    true p FACE-SIMPLE ! file p FACE-FONT-FILE ! ;
+: POSTSCRIPT! ( str ^face ^fonts -- )
+   {: dict:str p:^ f:^ :} dict s" /FontDescriptor" f LOOK {: descriptor:str :}
+   descriptor s" /FontFile" f LOOK {: type1:str :}
+   descriptor s" /FontFile3" f LOOK {: cff:str :}
+   type1 STR:LEN 0<> cff STR:LEN 0<> and if PDF:E-SYNTAX throw then
+   type1 STR:LEN 0<> if type1 p FACE-FONT-FILE ! 1 p FACE-POSTSCRIPT !
+   else cff STR:LEN 0= if dict p f STANDARD! exit then
+      cff s" /Subtype" f LOOK s" /Type1C" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
+      cff p FACE-FONT-FILE ! 2 p FACE-POSTSCRIPT !
+   then
+   p FACE-BASE-ENCODING @ {: base:str :}
+   base s" /WinAnsiEncoding" PDF:NAME= if p WINANSI!
+   else base s" /MacRomanEncoding" PDF:NAME= if 4 p FACE-STANDARD-ENCODING !
+   else base s" /StandardEncoding" PDF:NAME= if 1 p FACE-STANDARD-ENCODING !
+   else PDF:E-STREAM-FORM throw then then then
+   true p FACE-SIMPLE ! ;
 : LOAD ( ^face ^fonts -- )
    {: p:^ f:^ :} p FACE-READY @ if exit then
    p FACE-VALUE @ {: dict:str :} dict s" /Subtype" f LOOK {: subtype:str :}
@@ -385,7 +402,7 @@ private
       subtype s" /Type1" PDF:NAME= subtype s" /TrueType" PDF:NAME= or
       subtype s" /MMType1" PDF:NAME= or 0= if PDF:E-STREAM-FORM throw then
       subtype s" /TrueType" PDF:NAME= if dict p f SIMPLE-FILE!
-      else dict p f ENCODING! subtype s" /Type1" PDF:NAME= if dict p f STANDARD! then then
+      else dict p f ENCODING! subtype s" /Type1" PDF:NAME= if dict p f POSTSCRIPT! then then
       dict p f WIDTHS dict p f METRICS! then
 
    p f FINISH-DIFFS
@@ -517,7 +534,7 @@ private
 : BASE-GLYPH-NAME ( ^face n -- str )
    {: p:^ code:n :}
    p FACE-STANDARD-ENCODING @ 1 = if code PDF-ENCODING:STANDARD-NAME exit then
-   p FACE-STANDARD-ENCODING @ 4 = if code PDF-ENCODING:MACROMAN-NAME dup STR:LEN 0= p FACE-ENCODING-DICT @ and if drop code PDF-ENCODING:STANDARD-NAME then exit then
+   p FACE-STANDARD-ENCODING @ 4 = if code PDF-ENCODING:MACROMAN-NAME dup STR:LEN 0= p FACE-ENCODING-DICT @ and p FACE-POSTSCRIPT @ 0= and if drop code PDF-ENCODING:STANDARD-NAME then exit then
    code PDF-ENCODING:WINANSI-NAME ;
 : EMBEDDED-ID ( FONT:font str ^face ^VEC:vector<u8> str bool -- n )
    {: native:FONT:font raw:str p:^ tmp:^ table:str mac:bool :}
@@ -581,10 +598,28 @@ private
 : FONT-BYTES ( str str str ^ARENA:arena -- str )
    {: raw:str filter:str parms:str owner:^ :}
    owner [: raw filter parms owner FONT-DECODE-TO ;] SPOOL:MAP ;
+: POSTSCRIPT-GIDS ( ^face ^fonts FONT:font -- )
+   {: p:^ f:^ native:FONT:font :}
+   f FONTS-OWNER @ ARENA:ALLOCATOR 512 [type] u8 VEC:NEW-N {: map:^ :}
+   256 0 ?do p i DIFF-NAME dup STR:LEN 0= if drop p i BASE-GLYPH-NAME then {: name:str :}
+      name STR:LEN 0<> if native name FONT:GLYPH-NAMED if dup 65535 > if drop PDF:E-STREAM-FORM throw then map i MAP-GID else drop then then
+   loop map VEC:BYTES p FACE-GIDS ! ;
+: LENGTH-PART ( str str ^fonts -- n )
+   {: raw:str key:str f:^ :} raw key f LOOK {: value:str :}
+   value STR:LEN 0= if PDF:E-SYNTAX throw then
+   f FONTS-INDEX @ value f CURSOR PDF:RESOLVE f CURSOR PDF:VALUE PDF:UNSIGNED ;
+: TYPE1-LENGTHS ( str ^face ^fonts -- )
+   {: bytes:str p:^ f:^ :} p FACE-FONT-FILE @ {: raw:str :}
+   raw s" /Length1" f LENGTH-PART {: one:n :} raw s" /Length2" f LENGTH-PART {: two:n :}
+   raw s" /Length3" f LENGTH-PART {: three:n :}
+   one 0= two 0= or one bytes STR:LEN > or two bytes STR:LEN one - > or if PDF:E-SYNTAX throw then
+   three bytes STR:LEN one - two - <> if PDF:E-SYNTAX throw then ;
 : OPEN-EMBEDDED ( str ^face ^fonts ^ARENA:arena -- FONT:font )
-   {: bytes:str p:^ f:^ tmp:^ :} bytes 0 FONT:OPEN-BORROWED {: native:FONT:font :}
+   {: bytes:str p:^ f:^ tmp:^ :} p FACE-POSTSCRIPT @ 1 = if bytes p f TYPE1-LENGTHS then
+   p FACE-POSTSCRIPT @ 2 = if bytes STR:LEN 4 < if PDF:E-SYNTAX throw then bytes STR:DATA c@ 1 <> if PDF:E-SYNTAX throw then then
+   p FACE-POSTSCRIPT @ 0<> if bytes FONT:OPEN-POSTSCRIPT else bytes 0 FONT:OPEN-BORROWED then {: native:FONT:font :}
    p FACE-SIMPLE @ if
-      [: bytes p f tmp native EMBEDDED-GIDS ;] catch {: code:n :}
+      [: p FACE-POSTSCRIPT @ 0<> if native FONT:POSTSCRIPT-KIND p FACE-POSTSCRIPT @ <> if PDF:E-SYNTAX throw then p f native POSTSCRIPT-GIDS else bytes p f tmp native EMBEDDED-GIDS then ;] catch {: code:n :}
       code 0<> if native FONT:CLOSE code throw then
    then native ;
 : EMBEDDED-GEOMETRY ( ^face ^fonts ^ARENA:arena -- FONT:font )

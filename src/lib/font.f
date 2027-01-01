@@ -61,6 +61,11 @@ FUNCTION: BLOB-DESTROY hb_blob_destroy ( ^u8 -- ) ;FUNCTION
 FUNCTION: BLOB-LEN hb_blob_get_length ( ^u8 -- u32 ) ;FUNCTION
 FUNCTION: BLOB-DATA hb_blob_get_data ( ^u8 nullable<u8> -- ^u8 ) ;FUNCTION
 FUNCTION: FACE-CREATE hb_face_create_or_fail ( ^u8 n -- nullable<u8> ) ;FUNCTION
+FUNCTION: FT-FACE-CREATE hb_ft_face_create_from_blob_or_fail ( ^u8 u32 -- nullable<u8> ) ;FUNCTION
+FUNCTION: FT-FUNCS hb_ft_font_set_funcs ( ^u8 -- ) ;FUNCTION
+FUNCTION: FT-LOCK hb_ft_font_lock_face ( ^u8 -- nullable<u8> ) ;FUNCTION
+FUNCTION: FT-UNLOCK hb_ft_font_unlock_face ( ^u8 -- ) ;FUNCTION
+FUNCTION: FT-LOAD-FLAGS hb_ft_font_set_load_flags ( ^u8 i32 -- ) ;FUNCTION
 FUNCTION: FACE-REF hb_face_reference ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: FACE-DESTROY hb_face_destroy ( ^u8 -- ) ;FUNCTION
 FUNCTION: FACE-UPEM hb_face_get_upem ( ^u8 -- u32 ) ;FUNCTION
@@ -111,6 +116,8 @@ FUNCTION: COLOR-SVG hb_ot_color_glyph_reference_svg
 FUNCTION: COLOR-PNG hb_ot_color_glyph_reference_png
    ( ^u8 n -- ^u8 ) ;FUNCTION
 
+VERSIONED-LIBRARY freetype 6
+FUNCTION: FT-FORMAT FT_Get_Font_Format ( ^u8 -- nullable<u8> ) ;FUNCTION
 VERSIONED-LIBRARY harfbuzz-vector 0
 FUNCTION: DRAW-CREATE hb_vector_draw_create_or_fail
    ( n -- nullable<u8> ) ;FUNCTION
@@ -176,6 +183,7 @@ CAST: >LINK ( ^n -- ^nullable<n> )
 : GEOMETRY ( ^n -- ^^u8 ) 3 ptr-field ;
 : UPEM ( ^n -- ^n ) 4 cells + ;
 : GLYPHS ( ^n -- ^n ) 5 cells + ;
+: POSTSCRIPT ( ^n -- ^n ) 6 cells + ;
 : BX ( ^n -- ^n ) 3 cells + ;
 : BY ( ^n -- ^n ) 4 cells + ;
 : BW ( ^n -- ^n ) 5 cells + ;
@@ -220,14 +228,34 @@ CAST: >LINK ( ^n -- ^nullable<n> )
 : FONT-NODE ( font -- ^n ) FONT>N FONTS @ FIND FOUND ;
 : IMAGE-NODE ( image -- ^n ) IMAGE>N IMAGES @ FIND FOUND ;
 
-: KEEP-FONT ( ^u8 -- font )
-   {: face:^ :}
+\ Public FT_FaceRec prefix (freetype.h); FT_Long is signed long on LP64.
+STRUCTURE ft-face-head DERIVE addr
+   FIELD num-faces n
+   FIELD face-index n
+   FIELD face-flags n
+   FIELD style-flags n
+   FIELD num-glyphs n
+;STRUCTURE
+CAST: >FT-FACE ( ^u8 -- ^ft-face-head )
+: FT-FORMAT-IN ( ^u8 -- n )
+   FT-FORMAT E-OPEN MADE {: ptr:^ :}
+   0 begin ptr over + c@ 0<> while 1+ repeat ptr swap >str {: name:str :}
+   name s" Type 1" STR:= if 1 exit then name s" CFF" STR:= if 2 else E-OPEN throw then ;
+: FT-INFO-IN ( ^u8 -- n n )
+   {: raw:^ :} raw >FT-FACE FT-FACE-HEAD-NUM-GLYPHS @ dup 0 <= if E-OPEN throw then raw FT-FORMAT-IN ;
+: FT-INFO ( ^u8 -- n n )
+   {: geometry:^ :} geometry FT-LOCK E-OPEN MADE {: face:^ :}
+   [: face FT-INFO-IN ;] [: geometry FT-UNLOCK ;] finally ;
+: KEEP-FONT ( ^u8 bool -- font )
+   {: face:^ postscript:bool :}
    LOCK [: NEXT-ID ;] [: UNLOCK ;] finally {: ident:n :}
    face FACE-UPEM {: units:n :} units 0 <= if E-OPEN throw then
    face FONT-CREATE dup GEOMETRY-CELL ! E-OPEN MADE {: geometry:^ :}
+   postscript if geometry FT-FUNCS geometry 10 FT-LOAD-FLAGS then \ FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP
    geometry units units FONT-SCALE
+   postscript if geometry FT-INFO else face FACE-GLYPHS 0 then {: count:n kind:n :}
    face NEW-NODE {: node:^ :}
-   geometry node GEOMETRY ! units node UPEM ! face FACE-GLYPHS node GLYPHS !
+   geometry node GEOMETRY ! units node UPEM ! count node GLYPHS ! kind node POSTSCRIPT !
    ident node IDENT !
    LOCK
    FONTS @ node LINK ! node NULLABLE:SOME FONTS !
@@ -245,18 +273,18 @@ CAST: >LINK ( ^n -- ^nullable<n> )
    IMAGES @ node LINK ! node NULLABLE:SOME IMAGES !
    UNLOCK ident >IMAGE ;
 
-: OPEN-BLOB ( str n n -- ^u8 )
-   {: data:str index:n mode:n :}
+: OPEN-BLOB ( str n n bool -- ^u8 )
+   {: data:str index:n mode:n postscript:bool :}
    data mode NULLABLE:NONE NULLABLE:NONE BLOB-CREATE
    E-OPEN MADE {: blob:^ :}
-   blob index FACE-CREATE
+   blob index postscript if >U32 FT-FACE-CREATE else FACE-CREATE then
    blob BLOB-DESTROY
    E-OPEN MADE ;
 
 : FONT-REF ( font -- ^u8 )
-   LOCK [: FONT-NODE OBJECT @ FACE-REF ;] [: UNLOCK ;] finally ;
+   LOCK [: FONT-NODE dup POSTSCRIPT @ 0<> if drop E-RENDER throw then OBJECT @ FACE-REF ;] [: UNLOCK ;] finally ;
 
-: KEEP-OPEN ( ^u8 -- font )
+: KEEP-OPEN ( ^u8 bool -- font )
    KEEP-FONT
    NULLABLE:NONE OPEN-CELL ! ;
 : RELEASE-OPEN ( -- )
@@ -718,8 +746,8 @@ private
    {: data:str index:n mode:n :}
    data STR:LEN 0= data STR:LEN MAX-FONT > or if E-OPEN throw then
    index 0 < index MAX-FONT > or if E-OPEN throw then
-   data index mode OPEN-BLOB dup NULLABLE:SOME OPEN-CELL !
-   [: KEEP-OPEN ;] [: RELEASE-OPEN ;] finally ;
+   data index mode false OPEN-BLOB dup NULLABLE:SOME OPEN-CELL !
+   [: false KEEP-OPEN ;] [: RELEASE-OPEN ;] finally ;
 public
 \ Add payload lengths without exceeding HarfBuzz length representation.
 : SIZE+ ( n n -- n )
@@ -731,6 +759,15 @@ public
 \ Borrow immutable bytes through CLOSE and all in-flight native operations.
 \ The caller owns this lifetime; no HarfBuzz duplicate is allocated.
 : OPEN-BORROWED ( str n -- font ) 1 OPEN-IN ;
+\ Borrow raw Type1 or CFF program for geometry only. As with OPEN-BORROWED,
+\ the caller retains immutable bytes until all uses and CLOSE complete.
+: OPEN-POSTSCRIPT ( str -- font )
+   {: data:str :} HB-TARGET-WINDOWS? if E-OPEN throw then
+   data STR:LEN 0= data STR:LEN MAX-FONT > or if E-OPEN throw then
+   data 0 1 true OPEN-BLOB dup NULLABLE:SOME OPEN-CELL !
+   [: true KEEP-OPEN ;] [: RELEASE-OPEN ;] finally ;
+\ Kind of a geometry-only PostScript face: Type1=1, CFF=2; sfnt=0.
+: POSTSCRIPT-KIND ( font -- n ) LOCK [: FONT-NODE POSTSCRIPT @ ;] [: UNLOCK ;] finally ;
 : CLOSE ( font -- )
    LOCK [: FONT-NODE dup FONTS REMOVE ;] [: UNLOCK ;] finally
       {: node:^ :}
