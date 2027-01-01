@@ -36,6 +36,13 @@ EXPORT DB:DATABASE-LAST
 EXPORT DB:GC-ATTEMPT
 EXPORT DB:DATABASE-GC-DUE
 EXPORT DB:DATABASE-GC-DESTRUCTIVE
+EXPORT DB:DATABASE-GC-ASKED
+EXPORT DB:DATABASE-GC-NEXT
+EXPORT DB:DATABASE-GC-NOT-BEFORE
+EXPORT DB:GC-PASS
+EXPORT DB:COPY-COST
+EXPORT DB:COMMITTED-ROOT
+EXPORT DB:WORTH-COPY?
 EXPORT DB:STAT-PAGE-READS
 TYPED-VARIABLE STORE DB:database
 TYPED-VARIABLE FRESH DB:database
@@ -48,6 +55,7 @@ variable LAST-ID
 create RAW DB:HANDLE-BYTES allot
 create BEFORE 4096 allot
 create AFTER 4096 allot
+create RETIRED-LARGE 2097152 allot
 create READBACK 4096 allot
 create MAPS 262144 allot
 create NEW-PAIR 4096 allot
@@ -246,14 +254,13 @@ variable STEPS
 \ Body 1 rewritten until the selected pair holds n pages.
 : GARBAGE-TO ( n -- ) {: n:n :}
    KEPT [: begin SIZE n < while dup STEPS @ STEP 1 STEPS +! repeat drop ;] DB:WITH-SESSION ;
-\ Simulate an already-approved older producer which leaves its advisory
-\ record intact, to exercise the independent growth/explicit-request path.
-: CHECKED-GARBAGE-TO ( n -- ) {: n:n :}
-   RECORD {: token:n pages:n :}
-   n GARBAGE-TO
-   s" zen-native-pair/v1" STR:DATA FILE-BUF 18 BYTE-COPY
-   token FILE-BUF 18 + LE:U64! pages FILE-BUF 26 + LE:U64!
-   LOCK$ FILE-BUF 34 >str FS:WRITE-ALL ;
+\ Actual plain-value churn does not retire body extents or cut the check
+\ record, so it exercises the independent growth/explicit-request path.
+: PLAIN-STEP ( ^DB:session -- )
+   {: st:^ :} SIZE {: version:n :}
+   st [: 128 0 do i 100000 - version DB:PUT loop ;] DB:UPDATE ;
+: PLAIN-GARBAGE-TO ( n -- ) {: n:n :}
+   KEPT [: begin SIZE n < while dup PLAIN-STEP repeat drop ;] DB:WITH-SESSION ;
 \ Sixty more bodies of 4096 bytes, all live: some 600 pages.
 : LIVE ( -- )
    KEPT [: 2 0 do dup [: 30 0 do
@@ -266,7 +273,7 @@ variable STEPS
    RECORD drop TOKEN = CHECK
    LIVE  RECORD nip 1224 + GARBAGE-TO  PUBLISHED? CHECK
    RECORD {: token:n pages:n :}  token TOKEN = CHECK  pages 224 >= CHECK
-   pages 800 + CHECKED-GARBAGE-TO  SIZE 1024 >= CHECK  PUBLISHED? 0= CHECK
+   pages 800 + PLAIN-GARBAGE-TO  SIZE 1024 >= CHECK  PUBLISHED? 0= CHECK
    RECORD pages = CHECK token = CHECK
    s" under 1024 pages of garbage since the check record keep the selection" type cr
    LOCK$ s" zen-native-pair/v1" FS:ATOMIC-WRITE-FILE  PUBLISHED? CHECK
@@ -304,25 +311,44 @@ variable STEPS
       1 41 STEPS @ 1 and 0= if AFTER else BEFORE then 4096 >str DB:PUT-BODY ;]
       DB:UPDATE ;] DB:WITH-SESSION
    1 STEPS +!  0 TASK:RETURN ;
+: LATE-LIVE ( -- )
+   [: WAITERS 1 = ;] TEST-WAIT:POLL
+   KEPT [: [: [: WAITERS 1 = ;] TEST-WAIT:POLL
+      LAST-ID @ 1+ dup LAST-ID ! 41 BEFORE 4096 >str DB:PUT-BODY ;]
+      DB:UPDATE ;] DB:WITH-SESSION 0 TASK:RETURN ;
+: LATE-LARGE ( -- )
+   [: WAITERS 1 = ;] TEST-WAIT:POLL
+   KEPT [: [: [: WAITERS 1 = ;] TEST-WAIT:POLL
+      LAST-ID @ 1+ dup LAST-ID ! 41 RETIRED-LARGE 2097152 >str DB:PUT-BODY ;]
+      DB:UPDATE ;] DB:WITH-SESSION 0 TASK:RETURN ;
 : STARTED ( [ -- ] -- ^n ) {: body :} 1048576 TASK:NEW {: t:^n :} body t TASK:ACTIVATE t ;
 : JOINED ( ^n -- ) {: t:^n :}
    t TASK:JOIN MATCH result ok OF drop ENDOF err OF throw ENDOF ;MATCH t TASK:FREE ;
 \ A pass of the collector on this task, which LATE's commit overtakes.
-: OVERTAKEN ( -- bool )
+: OVERTAKEN ( [ -- ] -- bool ) {: body :}
    0 HOLDS !  ['] HOLDER STARTED {: holder:^n :}
    [: HOLDS atomic@ 1 = ;] TEST-WAIT:POLL
-   ['] LATE STARTED {: late:^n :}
+   body STARTED {: late:^n :}
    KEPT GC-ATTEMPT  holder JOINED late JOINED ;
+: MARKER-CASE ( -- )
+   TOKEN {: held:n :}
+   LOCK$ s" zen-native-pair/v1" FS:ATOMIC-WRITE-FILE
+   SIZE {: pages:n :} ['] LATE-LIVE OVERTAKEN 0= CHECK TOKEN held = CHECK
+   RECORD pages = CHECK held = CHECK
+   LOCK$ s" zen-native-pair/v1" FS:ATOMIC-WRITE-FILE
+   ['] LATE OVERTAKEN 0= CHECK TOKEN held = CHECK LOCK$ FS:FILE-SIZE 18 = CHECK
+   KEPT GC-ATTEMPT 0= CHECK RECORD drop TOKEN = CHECK WHOLE
+   s" append during an estimate consumes its old marker; new body retirement survives" type cr ;
 : OVERTAKEN-CASE ( -- )
    RECORD nip 1224 + GARBAGE-TO  TOKEN {: held:n :}
-   OVERTAKEN TOKEN held = or if
+   ['] LATE OVERTAKEN TOKEN held = or if
       s" a commit during a collector's estimate ended its pass with no copy" type cr -1 throw
    then
    RECORD drop TOKEN = CHECK  WHOLE
    s" a commit during a collector's estimate does not end its pass" type cr ;
 \ Rewrites that make a copy worth making and stay under the 1024 pages past
 \ the check record that a write and a start ask after.
-: REWRITTEN ( -- ) RECORD nip 800 + CHECKED-GARBAGE-TO ;
+: REWRITTEN ( -- ) RECORD nip 800 + PLAIN-GARBAGE-TO ;
 \ The first pass finds the store too little grown to walk; only the request has
 \ it collected.
 : REQUESTED ( -- )
@@ -340,7 +366,7 @@ variable STEPS
 \ A start's collection of a store no record speaks for, then one asked for.
 : UNTAGGED-PASSES ( -- )
    [: CALLS atomic@ 2 >= ;] TEST-WAIT:POLL
-   TOKEN {: held:n :} SIZE 800 + GARBAGE-TO
+   TOKEN {: held:n :} SIZE 800 + PLAIN-GARBAGE-TO
    KEPT DB:REQUEST-GC
    [: TOKEN held <> ;] TEST-WAIT:POLL ;
 : UNTAGGED-CASE ( -- )
@@ -348,12 +374,37 @@ variable STEPS
    SIZE 1224 + GARBAGE-TO  TOKEN {: held:n :}
    0 CALLS !  KEPT ['] COUNTED DB:START-GC-WITH
    ['] UNTAGGED-PASSES [: KEPT DB:STOP-GC ;] finally
-   TOKEN held 2 + >= CHECK  LOCK$ FS:FILE-SIZE 0= CHECK
+   TOKEN held 2 + = CHECK  LOCK$ FS:FILE-SIZE 0= CHECK
    WHOLE
    s" a lock file an earlier Habu left empty is a store's, and stays empty" type cr ;
+: DENSE ( -- n )
+   KEPT [: [: COMMITTED-ROOT @ 0 COPY-COST ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;
+: DECLINE-CASE ( -- )
+   DENSE {: dense:n :} dense dense 5 / 512 max + 16 + PLAIN-GARBAGE-TO
+   KEPT [: [: COMMITTED-ROOT @ 0 COPY-COST WORTH-COPY? CHECK ;]
+      DB:SNAPSHOT ;] DB:WITH-SESSION
+   TOKEN {: held:n :} ['] LATE-LARGE OVERTAKEN 0= CHECK TOKEN held = CHECK
+   KEPT DATABASE-GC-NEXT atomic@ SIZE 1024 + = CHECK WHOLE
+   s" live growth that declines a worthwhile copy schedules its minimum-growth recheck" type cr ;
+: FAILED-PASS ( -- )
+   [: CALLS atomic@ 2 >= ;] TEST-WAIT:POLL
+   FRESH DATABASE-GC-ASKED atomic@ 1 = CHECK
+   1 FRESH DATABASE-GC-DESTRUCTIVE atomic!
+   FRESH false GC-PASS 0= CHECK
+   FRESH DATABASE-GC-DESTRUCTIVE atomic@ 0= CHECK
+   FRESH DATABASE-GC-NOT-BEFORE atomic@ 0= CHECK
+   FRESH DATABASE-GC-ASKED atomic@ 1 = CHECK
+   FRESH false GC-PASS 0= CHECK ;
+: FAILED-CASE ( -- )
+   \ No directory: a real first-lock failure, not a fake collector result.
+   s" missing/pages" FRESH-PAGES-AT FRESH-PAGES-U PLACE
+   s" missing/root" FRESH-ROOT-AT FRESH-ROOT-U PLACE
+   FRESH-PATHS FRESH DB:CONFIGURE
+   0 CALLS ! FRESH ['] COUNTED DB:START-GC-WITH
+   ['] FAILED-PASS [: FRESH DB:STOP-GC ;] finally
+   s" a failed collector attempt retains its request but never signals itself" type cr ;
 \ A single large retirement changes almost no physical pages; growth alone
 \ cannot observe it. A throw after COMMIT still publishes the dirty input.
-create RETIRED-LARGE 2097152 allot
 : RETIRE-SEED ( -- )
    FRESH-PATHS DB:CREATE-STORE DB:TX-BEGIN DB:DENSE-BOOTSTRAP
    1 41 RETIRED-LARGE 2097152 >str DB:PUT-BODY
@@ -379,6 +430,6 @@ create RETIRED-LARGE 2097152 allot
    ['] RETIRE-PASS [: FRESH DB:STOP-GC ;] finally
    s" only committed retirement triggers collection without growth or explicit request" type cr ;
 : RUN ( -- )
-   SETUP [: CASES BASELINE KEPT-CASE CHECKED-CASES OVERTAKEN-CASE REQUEST-CASE UNTAGGED-CASE RETIRE-CASE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
+   SETUP [: CASES BASELINE KEPT-CASE CHECKED-CASES MARKER-CASE OVERTAKEN-CASE REQUEST-CASE UNTAGGED-CASE DECLINE-CASE FAILED-CASE RETIRE-CASE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
 RUN
 ;package

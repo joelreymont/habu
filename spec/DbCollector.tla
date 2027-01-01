@@ -16,9 +16,11 @@
 \*    or when GC-DUE? takes the request flag; GC-DUE? runs on every pass and
 \*    takes the flag in one atomic-cas, 1 to 0.
 \*  - Waiting is skipped while the flag is set; otherwise it parks: for
-\*    10 ms after a stale attempt or while maintenance has more, until the
-\*    next UTC day in scheduled mode, with no timeout otherwise. WAIT-MS's
-\*    answer is dropped: the next pass acts on its inputs alone.
+\*    10 ms after a stale attempt or while maintenance has more, or until
+\*    the ordinary idle poll or the earlier UTC day in scheduled mode.
+\*    With a retirement pending it may wait until its earlier deadline.
+\*    The model projects the ordinary request/wake path: the poll's
+\*    additional retirement input and deadline are not modeled here.
 \*
 \* GC-SIGNAL stores 1 into the flag (atomic!), then TASK:WAKEs the
 \* collector: two steps, between which anything may run. STOP-GC stores its
@@ -46,6 +48,7 @@
 \* catch never resumes it.
 \*
 \* Left out: the store, the turn (DbTurn.tla) and what a collection does;
+\* the coalesced retirement flag, its deadline and advisory peer marker;
 \* GC-SIGNAL's throttle (GC-NEXT), which decides only whether a write
 \* signals; which day it is, so a scheduled pass may maintain on any pass;
 \* an activation that fails, after which no pass runs; a second run of the
@@ -190,10 +193,10 @@ ParkShort ==
     /\ UNCHANGED <<scheduled, flag, retry, more, woke, hint, unset, posting,
                    strays, spc, halted, owed>>
 
-\* The wait for the next UTC day times out; it is not fair, so no property
-\* rests on a day passing. Unscheduled, TASK:WAIT has no timeout.
+\* The ordinary idle poll or next UTC day times out; it is not fair,
+\* so no property rests on a timeout. This models no additional retired input.
 ParkDay ==
-    /\ cpc = "park" /\ ~(retry \/ more) /\ scheduled
+    /\ cpc = "park" /\ ~(retry \/ more)
     /\ cpc' = "head"
     /\ UNCHANGED <<scheduled, flag, retry, more, woke, hint, unset, posting,
                    strays, spc, halted, owed>>

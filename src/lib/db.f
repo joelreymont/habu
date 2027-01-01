@@ -3331,7 +3331,7 @@ private
 public
 \ Asks db's collector for a collection at its next pass, whatever the store has
 \ grown: for the end of work that leaves much of it dead. That pass copies only
-\ a store of RECHECK-PAGES or more that WORTH-COPY? takes; a process that ends
+\ a store that WORTH-COPY? takes; a process that ends
 \ first forgets it. Any task may ask, the maintenance callback too. Nothing where
 \ no collector runs here, as for a served database, whose collector is DB:SERVE's.
 : REQUEST-GC ( ^database -- )
@@ -4015,13 +4015,20 @@ HB-TARGET-LINUX? 0= [if]
 : RECLAIM-CURRENT ( ^session n n n -- n n n )
    {: st:^ token:n pages:n projected:n :}
    st STABLE-SELECTED token <> if pages projected -3 exit then
-   token st DB-SLOT OPEN
-   [: projected 0= if COMMITTED-END @ 0 -1 else st token pages projected RECLAIM-OPEN then ;] ['] CLOSE finally {: size:n most:n result:n :}
+   projected 0= if pages 0 -1 else
+      token st DB-SLOT OPEN
+      [: st token pages projected RECLAIM-OPEN ;] ['] CLOSE finally
+   then {: size:n most:n result:n :}
    result 0< if
       \ Never erase an external retirement that raced this pinned estimate.
-      size pages > st SESSION-LOCK @ FD-SIZE LOCK-TAG STR:LEN = and if
+      st SESSION-LOCK @ FD-SIZE LOCK-TAG STR:LEN = if
          st SESSION-DB @ GC-DIRTY
       else st SESSION-LOCK @ token pages CHECKED! then
+      \ New live growth can invalidate a worthwhile estimate. Recheck
+      \ after the ordinary minimum growth rather than a whole live budget.
+      projected 0<> result -1 = and if
+         size RECHECK-PAGES + st SESSION-DB @ DATABASE-GC-NEXT atomic!
+      then
    else
       \ The copy includes every commit before this writer turn.
       0 st SESSION-DB @ DATABASE-GC-DESTRUCTIVE atomic!
@@ -4040,11 +4047,22 @@ HB-TARGET-LINUX? 0= [if]
    result 0< 0= if s"  pages, reclaimed " LOG:TEXT+ result LOG:INT+ then
    s"  pages, in " LOG:TEXT+ mono-ns start - 1000000 / LOG:INT+ s"  ms" LOG:TEXT+ LOG:;LINE ;
 
+: GC-BEGIN ( ^session -- n n )
+   {: st:^ :}
+   st STABLE-SELECTED {: held:n :}
+   st SESSION-LOCK @ {: lock:fd :}
+   lock held st DB-ROOT CHECKED@ {: checked:n :}
+   \ Consume an old tag-only marker before releasing this turn. An
+   \ extended zero record means unchecked but no new signal; no sync.
+   lock FD-SIZE LOCK-TAG STR:LEN = if
+      lock LOCK-TAG STR:LEN 16 + ['] FD:RESIZE FILE-CALL
+   then
+   st held RETIRE-INACTIVE held checked
+   1 0 st SESSION-DB @ DATABASE-GC-ASKED atomic-cas 1 = if drop 0 then ;
+
 : GC-ON-HANDLE ( ^session -- bool )
    {: st:^ :}
-   st [: st STABLE-SELECTED dup st swap RETIRE-INACTIVE
-      st SESSION-LOCK @ over st DB-ROOT CHECKED@
-      1 0 st SESSION-DB @ DATABASE-GC-ASKED atomic-cas 1 = if drop 0 then ;] WITH-STABLE-WRITER
+   st [: st GC-BEGIN ;] WITH-STABLE-WRITER
    {: held:n checked:n :}
    st held checked ESTIMATE {: token:n pages:n projected:n :}
    projected -1 = if false exit then
@@ -4063,6 +4081,8 @@ HB-TARGET-LINUX? 0= [if]
 : GC-ATTEMPT ( ^database -- bool ) {: db:^ :}
    false [: drop db ['] GC-ON WITH-SESSION ;] catch {: code:n :}
    code 0<> if drop
+      \ Retain the request for the next real input, without waking itself.
+      1 db DATABASE-GC-ASKED atomic!
       [: LOG:WARN s" native-gc" LOG:LINE code LOG:CODE+ LOG:;LINE ;] catch drop
       false then ;
 \ END LEAN GENERATED GC-ATTEMPT
@@ -4077,9 +4097,8 @@ HB-TARGET-LINUX? 0= [if]
 \ END LEAN GENERATED MAINTAIN
 
 \ Take the retirement before walking. A later commit leaves the bit set;
-\ if the attempt never reached an exact walk, retry after a short delay.
+\ a failed attempt keeps the request but does not signal itself again.
 : GC-PASS ( ^database bool -- bool ) {: db:^ eager:bool :}
-   mono-ns {: start:n :}
    db DATABASE-GC-NOT-BEFORE atomic@ {: before:n :}
    eager mono-ns before >= or if
       1 0 db DATABASE-GC-DESTRUCTIVE atomic-cas 1 =
@@ -4087,9 +4106,6 @@ HB-TARGET-LINUX? 0= [if]
    dirty if 1 db DATABASE-GC-ASKED atomic! then
    eager dirty or if
       db GC-ATTEMPT
-      dirty db DATABASE-GC-NOT-BEFORE atomic@ before = and if
-         start db GC-PACE db GC-DIRTY
-      then
    else false then ;
 
 \ Cross-process managed writes clear the lock record while holding its
@@ -4126,6 +4142,7 @@ HB-TARGET-LINUX? 0= [if]
 \ GC-WAIT observes an idle peer's advisory marker, and parks until the
 \ earliest retirement deadline or scheduled UTC-day callback. Busy work
 \ and stale attempts retain their existing 10 ms wait.
+\ spec/DbCollector.tla models the ordinary request/wake projection.
 \ - Stopping: STOP-GC's flag, read at the head of each pass. Its wake and
 \   halt end the wait; the halt also ends a pass at the first TASK:PAUSE or
 \   TASK:HALT-UNWIND the callback or a write reaches.
