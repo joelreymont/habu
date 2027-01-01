@@ -113,10 +113,12 @@ TASK:SEMAPHORE GO                   \ the task may end
 : RECORD ( n -- n ) 8 - AT INDEX-SHIFT rshift REC-AT ;
 
 : RAND ( n -- n ) 6364136223846793005 * 1442695040888963407 + ;
-\ Up to 2000 bytes, and every 997th take a large block, a mapping of its own.
+\ Up to 2000 bytes, every 997th take a large block, a mapping of its own, and
+\ every 97th one of 64 to 128 KiB, whose free gives pages back.
 : SIZE ( n n -- n )
    {: x:n k:n :}
    k 997 mod 0= if $180000 exit then
+   k 97 mod 0= if x 33 rshift $FFF0 mod $10000 + exit then
    x 33 rshift 2000 mod 1+ ;
 
 \ Side s's task.

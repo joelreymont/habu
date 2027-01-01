@@ -1158,7 +1158,7 @@ REQ-OFF 2 cells + constant REM-OFF
 
 \ BLOCK-HEAP-ABI is src/core/block-heap.f's cells. HEAP-OFF is a header cell
 \ of every region: the region's heap record, 0 until the region's first take.
-\ LAST-OFF is another: the block of it the region freed last, 0 for none.
+\ LAST-OFF is another: the block of it the region holds back, 0 for none.
 \ RECORDS-CELL is a header cell only main's region uses: the address of the
 \ heap records' first chunk, 0 until the first take. Nothing uses the band
 \ slot at START: a building hb whose heap record lies there still writes it.

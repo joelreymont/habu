@@ -1,8 +1,8 @@
 \ heap.f - the heap: the running region's BLOCK-HEAP as an allocator, so what a
-\ task took and freed goes back to the system when it ends, but for the 1 MiB
-\ regions that hold a block it left another task, of which Linux gets back the
-\ free pages. On macOS it is libc's calloc, realloc and free, the engine's
-\ primitives.
+\ task took and freed goes back to the system when it ends, on Linux a large
+\ block as it is freed, but for the 1 MiB regions that hold a block it left
+\ another task, of which Linux gets back the free pages. On macOS it is libc's
+\ calloc, realloc and free, the engine's primitives.
 \ STORAGE CLASS. PROCESS-WIDE: two records, ALLOCATOR's and WIPING's over it,
 \ filled at load and only read after, so tasks share them; CALLER-OWNED: the
 \ caller frees each block it takes.

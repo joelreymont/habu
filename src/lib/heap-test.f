@@ -4,7 +4,8 @@
 \ added ones, bytes a shrink cut and a freed block's dirty bytes included, of a
 \ block in a mapping of its own too, and on Linux makes none of a large
 \ growth's fresh pages resident; on Linux an ended task's freed blocks go back
-\ to the system, those beside a block it gave another task too; a rejected
+\ to the system, those beside a block it gave another task too, and so does a
+\ large block, and many small ones, a task freed before it waits; a rejected
 \ request is E-MEM-MAP and leaves the block.
 require src/lib/test/assert.f
 require src/lib/allocator.f
@@ -31,6 +32,8 @@ TASK:SEMAPHORE GO
 variable ANON-KB
 variable EACH                       \ blocks each task holds
 variable GIVEN                      \ of them, those it leaves main to free
+variable LEN                        \ the bytes of each block an idler takes
+variable IDLE-KB                    \ ANON while every idler waits
 
 : AL ( -- ^ALLOC:allocator ) HEAP:ALLOCATOR ;
 
@@ -173,24 +176,32 @@ HB-TARGET-LINUX? [if]
    t TASK:FREE ;
 
 
-: HOLD-ALL ( -- )
+\ Runs job on every task, each given its cells, and then, once each has
+\ signalled TAKEN and waits for GO, run.
+: PARK-ALL ( [ ^^u8 -- ] [ -- ] -- )
+   {: job run :}
    0 TAKEN TASK:SEMAPHORE-INIT  0 GO TASK:SEMAPHORE-INIT
    TASKS 0 ?do TASK:MIN-STACK TASK:NEW i HOLDERS ! loop
-   TASKS 0 ?do i HOLDS * HELD ['] HOLDER i HOLDERS @ TASK:ACTIVATE-WITH loop
+   TASKS 0 ?do i HOLDS * HELD job i HOLDERS @ TASK:ACTIVATE-WITH loop
    TASKS 0 ?do TAKEN TASK:WAIT-SEM loop
+   run execute
    TASKS 0 ?do GO TASK:SIGNAL-SEM loop
    TASKS 0 ?do i HOLDERS @ JOIN-HOLDER loop
    TAKEN TASK:SEMAPHORE-DESTROY  GO TASK:SEMAPHORE-DESTROY ;
+
+
+: FREE-GIVEN ( -- )
+   TASKS 0 ?do
+      GIVEN @ 0 ?do AL j HOLDS * i + HELD @ ALLOC:FREE loop
+   loop ;
 
 
 \ The kB that tasks each holding n blocks leave resident once ended, each
 \ having left main as many of them as given, which main frees after.
 : LEFT ( n n -- n )
    GIVEN !  EACH !
-   ANON {: before:n :}  HOLD-ALL  ANON before -
-   TASKS 0 ?do
-      GIVEN @ 0 ?do AL j HOLDS * i + HELD @ ALLOC:FREE loop
-   loop ;
+   ANON {: before:n :}  ['] HOLDER [: ;] PARK-ALL  ANON before -
+   FREE-GIVEN ;
 
 
 : GIVEN-BACK ( -- )
@@ -200,8 +211,71 @@ HB-TARGET-LINUX? [if]
    28 0 LEFT TASKS 32 * < TTRUE
    s" and of its 1 MiB but for a 4 KiB block main still holds" T-LABEL
    HOLDS 1 LEFT TASKS 32 * < TTRUE ;
+
+
+\ A block of LEN bytes, each written.
+: WRITTEN ( -- ^u8 )
+   AL LEN @ ALLOC:BYTES drop {: b:^ :}
+   $5A b LEN @ SPAN:MAKE SPAN:FILL  b ;
+
+
+\ Takes its blocks and frees all but the GIVEN first, then waits.
+: IDLER ( ^^u8 -- )
+   {: at:^ :}
+   EACH @ 0 ?do WRITTEN at i cells + ! loop
+   EACH @ GIVEN @ ?do AL at i cells + @ ALLOC:FREE loop
+   TAKEN TASK:SIGNAL-SEM  GO TASK:WAIT-SEM
+   0 TASK:RETURN ;
+
+
+\ The kB that tasks which each took n blocks of len bytes hold as they wait,
+\ their stacks included, once all are freed, as many of them as given by main.
+: IDLE ( n n n -- n )
+   GIVEN !  LEN !  EACH !
+   ANON {: before:n :}
+   ['] IDLER [: FREE-GIVEN ANON IDLE-KB ! ;] PARK-ALL
+   IDLE-KB @ before - ;
+
+
+: IDLE-BACK ( -- )
+   1 64 0 IDLE {: own:n :}
+   s" a waiting task keeps under 32 KiB of the 300,000 bytes it freed" T-LABEL
+   1 300000 0 IDLE own - TASKS 32 * < TTRUE
+   s" and of 100,000 bytes, which lay in a region" T-LABEL
+   1 100000 0 IDLE own - TASKS 32 * < TTRUE
+   s" and of those 100,000 when another task freed them" T-LABEL
+   1 100000 1 IDLE own - TASKS 32 * < TTRUE
+   s" a waiting task keeps under 128 KiB of its 1,000,000 bytes freed by 50,000" T-LABEL
+   20 50000 0 IDLE own - TASKS 128 * < TTRUE ;
 [then]
-HB-TARGET-LINUX? 0= [if] : UNTOUCHED ( -- ) ;  : GIVEN-BACK ( -- ) ; [then]
+HB-TARGET-LINUX? 0= [if]
+: UNTOUCHED ( -- ) ;  : GIVEN-BACK ( -- ) ;  : IDLE-BACK ( -- ) ;
+[then]
+
+
+100000 constant WIDE                \ of a region, and given back when freed
+
+: WIDE-OF ( u8 -- ^u8 )
+   {: v:u8 :}
+   AL WIDE ALLOC:BYTES drop {: b:^ :}
+   v b WIDE SPAN:MAKE SPAN:FILL  b ;
+
+
+: ALL? ( u8 ^u8 n -- bool )
+   {: v:u8 p:^ n:n :}
+   n 0 ?do p i + c@ v <> if false unloop exit then loop true ;
+
+
+\ The freed block's first and last pages hold its neighbours' bytes too.
+: BESIDE ( -- )
+   s" a large block's free leaves both neighbours' bytes" T-LABEL
+   7 PIECE-OF  $FF WIDE-OF  9 PIECE-OF {: low:^ mid:^ high:^ :}
+   AL mid ALLOC:FREE
+   7 low PIECE ALL? TTRUE  9 high PIECE ALL? TTRUE
+   s" and its bytes read zero when taken again" T-LABEL
+   AL WIDE ALLOC:BYTES drop {: again:^ :}
+   again WIDE >str ALLOC-TEST:ZEROED
+   AL again ALLOC:FREE  AL low ALLOC:FREE  AL high ALLOC:FREE ;
 
 
 : RESIZES ( -- )
@@ -221,7 +295,7 @@ HB-TARGET-LINUX? 0= [if] : UNTOUCHED ( -- ) ;  : GIVEN-BACK ( -- ) ; [then]
 
 : RUN ( -- )
    T-RESET
-   AL ALLOC-TEST:TURNS DIRTY PAGES RESIZES GIVEN-BACK REJECTED ;
+   AL ALLOC-TEST:TURNS DIRTY PAGES RESIZES BESIDE GIVEN-BACK IDLE-BACK REJECTED ;
 
 RUN
 T-REPORT
