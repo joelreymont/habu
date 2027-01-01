@@ -1906,9 +1906,10 @@ each of which ends the process too.
 On the waker it drains the waker, swaps ENDED to empty, and for each record
 taken unlinks it, joins its task, frees the task and frees the record. A
 connection's task serves it for its whole life through idle, reading,
-handling, draining (reading the body its handler left unread before the
-answer goes), lingering, taken and after, and its body ends on a peer close, a
-deadline, a handler's throw or closing answer, the end of after, or a halt.
+handling, draining (reading what its handler left unread of the body before
+the answer goes), lingering, taken and after, and its body ends on a peer
+close, a deadline, a handler's throw or closing answer, the end of after, or a
+halt.
 The body's finally closes the socket when a CAS of `live` from 1 to 0 wins; a
 take-over stores 0 and the taker closes the socket itself. HTTP's cleanup, run
 last on the record the task's run was given, closes the socket when the same
@@ -1930,8 +1931,9 @@ drain, its head and its pieces are waits of the handler, inside handling. It
 reads STOPPING? before its head, and once more when the handler returns, which
 decides as for any answer whether the connection is kept; one whose handler
 throws, whose send fails or that ends short of its stated length is cut, and
-ends the body as a handler's throw does. The spec splits the read from the park, so a task may be descheduled
-between them, and lets a handler's own waits take the wake.
+ends the body as a handler's throw does. The spec splits the read from the
+park, so a task may be descheduled between them, and lets a handler's own
+waits, those of its BODY$ and READ among them, take the wake.
 STOP moves to stopping, wakes the waker and kills the listener,
 walks LIVE waking each record's task's queue, reads the count of started
 tasks, waits until every task has left or the bound passes, sets the kill

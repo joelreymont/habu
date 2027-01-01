@@ -3,12 +3,12 @@
 \ requests in turn, one handler per request in a catch boundary (a throw
 \ answers 500 with the request id), and waits for a kept-alive connection's
 \ next request itself, up to IDLE-MS. A handler runs once the head is read;
-\ the body is read when the handler asks for it (BODY$), and one it leaves
-\ unread is read before the answer (DRAIN). An answer goes once its handler has
-\ returned, but one in pieces (WRITE) longer than the connection's room goes as
-\ the room fills, its head first. After LOG, every request read writes one LOG
-\ INFO access line, and a connection that ends before its first request writes
-\ one line saying why. A handler adds to its request's
+\ the body is read when the handler asks for it (BODY$, READ), and what it
+\ leaves unread is read before the answer (DRAIN). An answer goes once its
+\ handler has returned, but one in pieces (WRITE) longer than the connection's
+\ room goes as the room fills, its head first. After LOG, every request read
+\ writes one LOG INFO access line, and a connection that ends before its first
+\ request writes one line saying why. A handler adds to its request's
 \ access line with NOTE, up to NOTES-MAX bytes: the notes, each `, <text>` in
 \ call order, follow the outcome and precede the milliseconds, so what the
 \ handler knows of the request joins its one line. They live in the request's
@@ -282,7 +282,7 @@ ENUM opening opened ended late broken stopped ;ENUM
 \ rejected before then drains nothing; one past the cap is awaited, and drained.
 : READ-REQUEST ( TCP4:connection ^conn n -- parse-result )
    {: conn:TCP4:connection rec:^conn deadline:n :}
-   WHOLE rec CONN-BODY-STATE !
+   construct body-phase whole rec CONN-BODY-STATE !
    rec MAKE-ROOM
    rec IN-AT@ {: start:n :}
    conn rec deadline READ-HEAD {: head:parse-result :}
@@ -545,24 +545,23 @@ ENUM drained whole short ;ENUM
 
 
 : BODY-END ( ^conn -- drained )
-   BODY-UNREAD? if construct drained short exit then
-   construct drained whole ;
+   construct body-phase whole BODY-PHASE? if construct drained whole exit then
+   construct drained short ;
 
 
-\ The body no read has begun, but not one a peer that expects 100-continue
-\ holds until a 100 it is not sent.
-: DRAINABLE? ( ^conn -- bool ) {: rec:^conn :}
-   rec CONN-BODY-STATE @ UNREAD = rec EXPECTS-CONTINUE? 0= and ;
+\ A body a peer that expects 100-continue holds until a 100 it is not sent.
+: HELD-BODY? ( ^conn -- bool ) {: rec:^conn :}
+   rec construct body-phase unread BODY-PHASE? 0= if false exit then
+   rec EXPECTS-CONTINUE? ;
 
 
 \ Reads the rest of the body by the body deadline, dropping it: a declared
-\ length whole, past the cap too, a chunked one to the cap; whole once complete.
-: DRAIN-READ ( TCP4:connection ^conn -- ) {: conn:TCP4:connection rec:^conn :}
-   0 rec CONN-DRAINED !
-   DRAINING rec CONN-BODY-STATE !
-   rec RENEW-BODY
-   conn rec rec CONN-BODY-BOUND @ READ-BODY
-   COMPLETE? if WHOLE rec CONN-BODY-STATE ! then ;
+\ length whole, past the cap too, a chunked one to the cap. Its failure is not
+\ the request's: READ-RESULT stays as the handler or the head's check left it.
+: DRAIN-READ ( ^conn -- ) {: rec:^conn :}
+   rec CONN-READ-RESULT @ {: result:parse-result :}
+   begin rec MEM-MAX-N BODY-NEXT STR:LEN 0= until
+   result rec CONN-READ-RESULT ! ;
 
 
 \ A drain that threw: its request's answer still goes, on a connection that
@@ -576,24 +575,28 @@ ENUM drained whole short ;ENUM
 
 \ A read that throws, a memory fault in its wait among them, leaves the body
 \ short, as a deadline or a peer's close does: no fault of the request's.
-: DRAIN-CAUGHT ( TCP4:connection ^conn -- drained )
-   {: conn:TCP4:connection rec:^conn :}
-   [: conn rec DRAIN-READ ;] catch {: code:n :}
-   code 0<> if rec code REPORT-SHORT-DRAIN  construct drained short exit then
+: DRAIN-CAUGHT ( ^conn -- drained ) {: rec:^conn :}
+   [: rec DRAIN-READ ;] catch {: code:n :}
+   code 0<> if
+      rec code REPORT-SHORT-DRAIN
+      construct body-phase failed rec CONN-BODY-STATE !
+   then
    rec BODY-END ;
 
 
 \ An answer waits until the body left unread is read: a proxy may turn an
-\ answer sent mid-body into a reset.
-: DRAIN ( TCP4:connection ^conn -- drained ) {: conn:TCP4:connection rec:^conn :}
-   rec DRAINABLE? 0= if rec BODY-END exit then
-   conn rec DRAIN-CAUGHT ;
+\ answer sent mid-body into a reset. A body whose BODY$ threw is not read on.
+: DRAIN ( ^conn -- drained ) {: rec:^conn :}
+   rec construct body-phase whole BODY-PHASE? if construct drained whole exit then
+   rec HELD-BODY?  rec CONN-BODY-WAY @ construct body-way gathering BODY-WAY-EQ  or
+   if construct drained short exit then
+   rec DRAIN-CAUGHT ;
 
 
 \ Before an answer goes the body left unread is drained; the connection closes
 \ after the answer when that ends short or the server is stopping.
 : DRAINED ( TCP4:connection ^conn -- ) {: conn:TCP4:connection rec:^conn :}
-   conn rec DRAIN
+   rec DRAIN
    MATCH drained
       whole OF STOPPING? if 0 rec KEEP-ALIVE! then ENDOF
       short OF 0 rec KEEP-ALIVE! ENDOF
@@ -656,7 +659,7 @@ ENUM drained whole short ;ENUM
    result REJECTION-STATUS {: status:n :}
    status 0= if construct served silent exit then
    rec MAKE-ID
-   conn rec DRAIN drop
+   rec DRAIN drop
    conn rec status REJECT ;
 
 
@@ -1908,9 +1911,10 @@ public
 \ overfills it, which reads the request's unread body, then sends the head, with
 \ the length HEADER! stated as Content-Length, else chunked, or to an HTTP/1.0
 \ client until the close. From there the status, headers and request body are
-\ settled: STATUS!, HEADER!, ERROR!, TAKE-OVER and BODY$ are E-STATE, and a
-\ handler that throws or returns short of its stated length cuts the answer, its
-\ connection closing with no end of body sent. HEAD and a status without a body
+\ settled: STATUS!, HEADER!, ERROR!, TAKE-OVER, BODY$ and READ are E-STATE, and
+\ a handler that throws or returns short of its stated length cuts the answer,
+\ its connection closing with no end of body sent; to an HTTP/1.0 client one with
+\ no stated length then looks whole, so state it. HEAD and a status without a body
 \ count the pieces and send the head alone. WRITE waits while the peer is slow
 \ to read; one that is gone throws E-HTTP-BODY-WRITE, no fault of the handler's.
 \ After BODY!, JSON! or BYTES!, after TAKE-OVER, or past the stated length, it

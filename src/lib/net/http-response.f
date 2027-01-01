@@ -173,7 +173,8 @@ E-HTTP-BODY-WRITE constant E-BODY-WRITE
    rec CRLF+ ;
 
 
-\ A 304 carries no body and no length: the cached representation supplies both.
+\ A 304 carries no body, and no length unless its handler states one: the cached
+\ representation supplies both.
 \ A 204 has nothing to send at all, so it carries neither.
 : BODYLESS? ( n -- bool ) {: status:n :}
    status NO-CONTENT = if true exit then

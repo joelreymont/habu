@@ -105,6 +105,15 @@ SUMTYPE parse-result
    VARIANT broken ;VARIANT
 ;SUMTYPE
 
+\ Where the reading of a request's body stands on the wire.
+ENUM body-phase DERIVE eq
+   unread sized chunk-size chunk-data chunk-end trailers whole failed
+;ENUM
+
+\ How the handler takes its request's body, one way a request: in pieces
+\ (READ) or gathered whole (BODY$). A BODY$ a throw cut short stays gathering.
+ENUM body-way DERIVE eq unasked pieces gathering gathered ;ENUM
+
 \ One parsed header line, as offsets into the input buffer.
 STRUCTURE header DERIVE addr
    FIELD name-at n
@@ -136,7 +145,7 @@ STRUCTURE conn DERIVE addr
    FIELD in-at n              \ bytes of it already consumed
    FIELD body-at n            \ where the current request's head ends
    FIELD given-back n         \ 1: the answer buffers wait for MAKE-ROOM
-   \ The request body read so far; none while no request is live.
+   \ The request body BODY$ gathered so far; none while no request is live.
    FIELD body-in nullable<VEC:vector<u8>>
    \ What JSON! writes, or the error text; none while the record has none.
    FIELD json-out nullable<VEC:vector<u8>>
@@ -180,9 +189,14 @@ STRUCTURE conn DERIVE addr
    \ How the request's read ended: its head's when READ-REQUEST returns, then
    \ its body's once its handler has asked for that.
    FIELD read-result parse-result
-   FIELD body-state n
+   FIELD body-state body-phase
+   FIELD body-way body-way
+   \ The body bytes to come of a length or a chunk, or the trailer lines a
+   \ chunked body may still hold.
+   FIELD body-left n
+   FIELD body-got n           \ body bytes taken off the wire, whoever took them
+   FIELD body-most n          \ the most body bytes the next step may take
    FIELD body-bound n         \ the selected route's body cap
-   FIELD drained n            \ body bytes the server's drain read and dropped
    FIELD body-deadline n      \ mono-ns: the body read's deadline on silence
 ;STRUCTURE
 

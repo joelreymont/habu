@@ -88,6 +88,8 @@ package HTTP
    HINT-STOPPER ;
 \ The calling task's record: a handler or its task's exit cleanup reads it.
 : HTTP-TEST:OWN-LATE-UNTAKEN? ( -- bool ) SELF-CONN LATE-LEFT@ UNTAKEN = ;
+\ Bytes of its request's body the server has stored.
+: HTTP-TEST:OWN-STORED ( -- n ) SELF-CONN BODY-U@ ;
 \ The body timeout from now on, which a running server's body reads take at
 \ their start and at each fill.
 : HTTP-TEST:BODY-TIMEOUT! ( option<n> -- )
@@ -641,13 +643,21 @@ variable SWALLOWED
 
 variable FOREIGN-CODE             \ what BODY$ threw on the spawned task
 variable TAKEN-CODE               \ what BODY$ threw after TAKE-OVER
+variable FOREIGN-READ-CODE        \ what READ threw on the spawned task
+variable TAKEN-READ-CODE          \ what READ threw after TAKE-OVER
 1 TYPED-BUFFER PROBE-REQUEST HTTP:request
 TASK:MIN-STACK TASK:TASK PROBE-TASK
 
 : PROBE-READ ( -- )
    0 PROBE-REQUEST @ HTTP:BODY$ drop ;
 
+4 SPAN-BUFFER: PROBE-ROOM
+
+: PROBE-PIECE ( -- )
+   0 PROBE-REQUEST @ PROBE-ROOM HTTP:READ drop ;
+
 : FOREIGN-READ ( -- )
+   [: PROBE-PIECE ;] catch FOREIGN-READ-CODE !
    [: PROBE-READ ;] catch TASK:RETURN ;
 
 
@@ -668,6 +678,7 @@ TASK:MIN-STACK TASK:TASK PROBE-TASK
    ;MATCH
    asked HTTP:TAKE-OVER drop {: conn:TCP4:connection :}
    [: PROBE-READ ;] catch TAKEN-CODE !
+   [: PROBE-PIECE ;] catch TAKEN-READ-CODE !
    conn TCP4:CLOSE DROP-TCP-STATUS ;
 
 
@@ -682,6 +693,97 @@ variable UNWATCHED                \ nonzero: the client asks BODY-TAKEN no more
    mono-ns READ-OVER !
    [: UNWATCHED @ 0<> ;] TEST-WAIT:POLL
    code 0<> if code throw then ;
+
+
+$10000 constant PIECE-ROOM         \ past the server's input window
+PIECE-ROOM SPAN-BUFFER: PIECE-BUF
+23 constant LETTER-MOD             \ prime: a byte lost or doubled shows
+
+\ The byte a body READ takes holds at an offset.
+: LETTER ( n -- u8 )
+   LETTER-MOD mod [char] a + >U8 ;
+
+
+\ Whether the bytes are the pattern's from the offset on.
+: LETTERS? ( str n -- bool ) {: bytes:str at:n :}
+   bytes STR:LEN 0 ?do
+      bytes STR:DATA i + c@ at i + LETTER <> if false unloop exit then
+   loop
+   true ;
+
+
+\ READ into the front n bytes of PIECE-BUF.
+: TAKE-PIECE ( HTTP:request n -- n )
+   PIECE-BUF swap SPAN:TAKE HTTP:READ ;
+
+
+\ The body read from an offset to its end through a span of the second number's
+\ bytes, its length answered.
+: TAKE-ALL ( HTTP:request n n -- n ) {: asked:HTTP:request from:n size:n :}
+   from begin {: at:n :}
+      asked size TAKE-PIECE {: got:n :}
+      got 0= if at exit then
+      PIECE-BUF got SPAN:TAKE SPAN:$ at LETTERS? 0= if E-BOOM throw then
+      at got +
+   again ;
+
+
+: BYTES-ANSWER ( HTTP:response n -- ) {: answer:HTTP:response len:n :}
+   len ECHO-LEN !
+   answer 200 HTTP:STATUS!
+   answer [: ECHO-BODY ;] HTTP:JSON! ;
+
+
+\ The span's length the query gives.
+: QUERY-SIZE ( HTTP:request -- n )
+   HTTP:QUERY$ STR:PARSE-POS MATCH option
+      some OF ENDOF
+      none OF E-BOOM throw ENDOF
+   ;MATCH ;
+
+
+\ Takes its body through spans of the query's length, storing none of it; an
+\ empty span and a call past the end each answer 0.
+: BODY-PIECES ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   asked 0 TAKE-PIECE 0<> if E-BOOM throw then
+   asked 0 asked QUERY-SIZE TAKE-ALL {: len:n :}
+   asked PIECE-ROOM TAKE-PIECE 0<> if E-BOOM throw then
+   HTTP-TEST:OWN-STORED 0<> if E-BOOM throw then
+   answer len BYTES-ANSWER ;
+
+
+\ Takes three bytes of its body and no more.
+: PART-READ ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   answer asked 3 TAKE-PIECE BYTES-ANSWER ;
+
+
+variable FIRST-CODE                \ what the read that met the failure threw
+variable NEXT-CODE                 \ what the next one threw
+variable GIVEN                     \ the bytes READ gave before the failure
+
+\ Catches its body read's throw, reads again and answers 200.
+: CAUGHT-READ ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   asked 3 TAKE-PIECE GIVEN !
+   [: asked 3 3 TAKE-ALL drop ;] catch FIRST-CODE !
+   [: asked 3 TAKE-PIECE drop ;] catch NEXT-CODE !
+   answer 0 BYTES-ANSWER ;
+
+
+variable WAY-CODE                  \ what the other way of reading threw
+
+\ READ, then BODY$, then READ again.
+: READ-FIRST ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   asked 1 TAKE-PIECE {: got:n :}
+   [: asked HTTP:BODY$ drop ;] catch WAY-CODE !
+   answer got asked 9 TAKE-PIECE + BYTES-ANSWER ;
+
+
+\ BODY$, then READ, then BODY$ again.
+: BODY-FIRST ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   asked HTTP:BODY$ STR:LEN {: len:n :}
+   [: asked 1 TAKE-PIECE drop ;] catch WAY-CODE !
+   asked HTTP:BODY$ 0 LETTERS? 0= if E-BOOM throw then
+   answer len asked HTTP:BODY$ STR:LEN + BYTES-ANSWER ;
 
 
 \ Whether no body timeout is set, so a body's window is the server's idle.
@@ -1034,6 +1136,12 @@ variable CAPPED-TAKEN
    s" POST" s" /api/swallow" 3 [: SWALLOW ;] HTTP:ROUTE-CAPPED
    s" POST" s" /api/body-probe" [: BODY-PROBE ;] HTTP:ROUTE
    s" POST" s" /api/late-read" [: LATE-READ ;] HTTP:ROUTE
+   s" POST" s" /api/body-pieces" [: BODY-PIECES ;] HTTP:ROUTE
+   s" POST" s" /api/body-pieces-capped" 8 [: BODY-PIECES ;] HTTP:ROUTE-CAPPED
+   s" POST" s" /api/part-read" [: PART-READ ;] HTTP:ROUTE
+   s" POST" s" /api/caught-read" 8 [: CAUGHT-READ ;] HTTP:ROUTE-CAPPED
+   s" POST" s" /api/read-first" [: READ-FIRST ;] HTTP:ROUTE
+   s" POST" s" /api/body-first" [: BODY-FIRST ;] HTTP:ROUTE
    s" POST" s" /api/large-echo" [: LARGE-ECHO ;] HTTP:ROUTE
    s" GET" s" /api/serving-keep" [: SERVING-KEEP ;] HTTP:ROUTE
    s" GET" s" /api/serving-check" [: SERVING-CHECK ;] HTTP:ROUTE
@@ -2818,15 +2926,20 @@ variable V6-TARGET
    SWALLOWED @ 0 <> TTRUE ;
 
 
-\ BODY$ is the handler's own: a spawned task gets E-HANDLE, the handler E-STATE
-\ once it took the connection; the whole body is sent, so a missing rejection reads it.
+\ BODY$ and READ are the handler's own: a spawned task gets E-HANDLE, the handler
+\ E-STATE once it took the connection; the whole body is sent, so a missing
+\ rejection reads it.
 : BODY-PROBE-CASE ( -- )
    0 FOREIGN-CODE !
    0 TAKEN-CODE !
+   0 FOREIGN-READ-CODE !
+   0 TAKEN-READ-CODE !
    s\" POST /api/body-probe HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nok" RAW-ONE
    RES @ VEC:COUNT 0 T=
    FOREIGN-CODE @ HTTP:E-HANDLE T=
-   TAKEN-CODE @ HTTP:E-STATE T= ;
+   TAKEN-CODE @ HTTP:E-STATE T=
+   FOREIGN-READ-CODE @ HTTP:E-HANDLE T=
+   TAKEN-READ-CODE @ HTTP:E-STATE T= ;
 
 
 : PARK-AWAIT ( -- )
@@ -3411,6 +3524,243 @@ variable V6-TARGET
    slow TCP4:CLOSE DROP-TCP-STATUS
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
+   T-LABEL-CLEAR ;
+
+
+50000 constant PIECES-BYTES        \ several windows
+$4000 constant WINDOW-BYTES        \ a whole window, past what one fill takes
+
+: LETTERS+ ( n n ^VEC:vector<u8> -- ) {: at:n len:n ask:^ :}
+   len 0 ?do at i + LETTER ask VEC:PUSH c! loop ;
+
+
+\ A POST head to the path, whose framing line is given.
+: POST-HEAD+ ( str str ^VEC:vector<u8> -- ) {: path:str framing:str ask:^ :}
+   s" POST " ask VEC:APPEND
+   path ask VEC:APPEND
+   s\"  HTTP/1.1\r\nHost: x\r\n" ask VEC:APPEND
+   framing ask VEC:APPEND
+   s\" \r\n\r\n" ask VEC:APPEND ;
+
+
+: PING-CLOSE+ ( ^VEC:vector<u8> -- )
+   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" swap VEC:APPEND ;
+
+
+: PIECES-PATH$ ( n -- str ) {: size:n :}
+   SB-RESET s" /api/body-pieces?" SB-APPEND size FMT:SB-U SB$ ;
+
+
+: SIZED-PIECES ( str ^VEC:vector<u8> -- ) {: path:str ask:^ :}
+   path s" Content-Length: 50000" ask POST-HEAD+
+   0 PIECES-BYTES ask LETTERS+
+   ask PING-CLOSE+ ;
+
+
+: CHUNK+ ( n n ^VEC:vector<u8> -- ) {: at:n len:n ask:^ :}
+   SB-RESET len FMT:SB-HEX s\" \r\n" SB-APPEND SB$ ask VEC:APPEND
+   at len ask LETTERS+
+   s\" \r\n" ask VEC:APPEND ;
+
+
+\ The k-th chunk's most bytes: from one to past a window.
+: CHUNK-MOST ( n -- n ) dup * 500 * 1+ ;
+
+
+: CHUNKED-PIECES ( str ^VEC:vector<u8> -- ) {: path:str ask:^ :}
+   path s" Transfer-Encoding: chunked" ask POST-HEAD+
+   0 0 begin {: k:n at:n :}
+      at PIECES-BYTES <
+   while
+      k CHUNK-MOST PIECES-BYTES at - min {: len:n :}
+      at len ask CHUNK+
+      k 1+ at len +
+   repeat
+   s\" 0\r\nX-Note: end\r\n\r\n" ask VEC:APPEND
+   ask PING-CLOSE+ ;
+
+
+\ The answer about the body, then the ping's, on one connection.
+: TOOK-THEN-PING ( str -- ) {: bytes:str :}
+   RESPONSES 2 T=
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   bytes HAS? TTRUE
+   s" Connection: keep-alive" HAS? TTRUE
+   S\" {\qservice\q:\qhttp-test\q}" HAS? TTRUE ;
+
+
+: SPAN-SIZE-CASE ( n -- ) {: size:n :}
+   [: size PIECES-PATH$ swap SIZED-PIECES ;] LONG-EXCHANGE
+   S\" {\qbytes\q:50000}" TOOK-THEN-PING
+   [: size PIECES-PATH$ swap CHUNKED-PIECES ;] LONG-EXCHANGE
+   S\" {\qbytes\q:50000}" TOOK-THEN-PING ;
+
+
+: SPAN-SIZE-CASES ( -- )
+   s" READ takes a body of several windows through a span of any length" T-LABEL
+   1 SPAN-SIZE-CASE
+   7 SPAN-SIZE-CASE
+   WINDOW-BYTES SPAN-SIZE-CASE
+   PIECE-ROOM SPAN-SIZE-CASE ;
+
+
+\ A handler that stops midway leaves the rest to the server, which reads it
+\ before the answer and keeps the connection.
+: PART-READ-CASE ( -- )
+   s" a body READ left midway is dropped and the next request answered" T-LABEL
+   [: s" /api/part-read" swap SIZED-PIECES ;] LONG-EXCHANGE
+   S\" {\qbytes\q:3}" TOOK-THEN-PING
+   \ The first chunk holds one byte.
+   [: s" /api/part-read" swap CHUNKED-PIECES ;] LONG-EXCHANGE
+   S\" {\qbytes\q:1}" TOOK-THEN-PING ;
+
+
+: CUT-HEAD$ ( -- str )
+   s\" POST /api/body-pieces?3 HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" ;
+
+
+\ The body of five bytes cut, its pieces in order: a framing line, or data.
+: EACH-CUT-PIECE ( [ str bool -- ] -- ) {: q :}
+   s\" 4;x=y\r\n" false q execute
+   s" abcd" true q execute
+   s\" \r\n" false q execute
+   s\" 1\r\n" false q execute
+   s" e" true q execute
+   s\" \r\n" false q execute
+   s\" 0\r\n" false q execute
+   s\" X-Note: v\r\n" false q execute
+   s\" \r\n" false q execute ;
+
+
+variable CUT-AT                    \ bytes of REQ$ before the piece
+variable CUT-GOT                   \ body bytes before it
+
+\ Sends the request cut there: the server has read to the cut once it took the
+\ body bytes before it and its window holds just the line's part before it.
+: CUT-CASE ( n n n -- ) {: cut:n part:n got:n :}
+   REQ$ cut [:
+      HTTP-TEST:HEAD-TAKEN CUT-HEAD$ STR:LEN part + =
+      0 HTTP-TEST:BODY-GOT got = and
+   ;] RAW-SPLIT
+   ECHOED-5 ;
+
+
+: CUT-PIECE ( str bool -- ) {: piece:str data?:bool :}
+   piece STR:LEN 0 ?do
+      CUT-AT @ i +  data? if 0 i else i 0 then  CUT-GOT @ +  CUT-CASE
+   loop
+   piece STR:LEN CUT-AT +!
+   data? if piece STR:LEN CUT-GOT +! then ;
+
+
+: CUT-CASES ( -- )
+   s" READ takes a chunked body whose lines and CRLFs a fill cuts at any byte" T-LABEL
+   REQ-RESET
+   CUT-HEAD$ REQ+
+   [: drop REQ+ ;] EACH-CUT-PIECE
+   CUT-HEAD$ STR:LEN CUT-AT !
+   0 CUT-GOT !
+   [: CUT-PIECE ;] EACH-CUT-PIECE ;
+
+
+: EMPTY-PIECES ( str str -- ) {: framing:str body:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: ask:^ :}
+   s" /api/body-pieces?7" framing ask POST-HEAD+
+   body ask VEC:APPEND
+   ask PING-CLOSE+
+   ask VEC:BYTES RAW-EXCHANGE
+   ask VEC:DELETE
+   S\" {\qbytes\q:0}" TOOK-THEN-PING ;
+
+
+: EMPTY-READ-CASE ( -- )
+   s" READ answers 0 for an empty body" T-LABEL
+   s" Content-Length: 0" s" " EMPTY-PIECES
+   s" X-Body: none" s" " EMPTY-PIECES
+   s" Transfer-Encoding: chunked" s\" 0\r\n\r\n" EMPTY-PIECES ;
+
+
+: ONE-WAY-CASE ( -- )
+   s" a body is read by READ or by BODY$, never both" T-LABEL
+   0 WAY-CODE !
+   s\" POST /api/read-first HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd" RAW-ONE
+   S\" {\qbytes\q:4}" HAS? TTRUE
+   WAY-CODE @ HTTP:E-STATE T=
+   0 WAY-CODE !
+   s\" POST /api/body-first HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd" RAW-ONE
+   S\" {\qbytes\q:8}" HAS? TTRUE
+   WAY-CODE @ HTTP:E-STATE T= ;
+
+
+: CONTINUE-READ-CASE ( -- )
+   s" the first READ sends the 100 its peer expects" T-LABEL
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn s\" POST /api/body-pieces?1 HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" RAW-SEND
+   conn S\" \r\n\r\n" RAW-COLLECT TTRUE
+   RES$ s\" HTTP/1.1 100 Continue\r\n\r\n" T$=
+   conn s" ab" RAW-SEND
+   conn S\" {\qbytes\q:2}" RAW-COLLECT TTRUE
+   s" HTTP/1.1 200" BEGINS? TTRUE
+   conn TCP4:CLOSE DROP-TCP-STATUS ;
+
+
+\ The chunked body, sent to a handler that lets its read's throw go and to one
+\ that catches it: each is answered the status.
+: FAILED-CHUNKS ( str str -- ) {: body:str status:str :}
+   REQ-RESET
+   s\" POST /api/body-pieces-capped?3 HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n" REQ+
+   body REQ+
+   REQ$ RAW-EXCHANGE
+   status BEGINS? TTRUE
+   s" Connection: close" HAS? TTRUE
+   0 GIVEN !  0 FIRST-CODE !  0 NEXT-CODE !
+   REQ-RESET
+   s\" POST /api/caught-read HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n" REQ+
+   body REQ+
+   REQ$ RAW-EXCHANGE
+   status BEGINS? TTRUE
+   GIVEN @ 3 T=
+   FIRST-CODE @ E-HTTP-BODY-READ T=
+   NEXT-CODE @ E-HTTP-BODY-READ T= ;
+
+
+: FAILED-READ-CASES ( -- )
+   s" a chunked body past the cap midway is 413 to a READ, caught or not" T-LABEL
+   s\" 4\r\nabcd\r\n5\r\nefghi\r\n0\r\n\r\n" s" HTTP/1.1 413" FAILED-CHUNKS
+   s" a malformed chunk is 400 to a READ, caught or not" T-LABEL
+   s\" 4\r\nabcd\r\nX\r\n" s" HTTP/1.1 400" FAILED-CHUNKS
+   s" a chunk with no CRLF behind it is 400 to a READ, caught or not" T-LABEL
+   s\" 4\r\nabcdX\r\n0\r\n\r\n" s" HTTP/1.1 400" FAILED-CHUNKS
+   s" a peer that closes midway is 400 to a READ" T-LABEL
+   s\" POST /api/body-pieces?3 HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\nabcd" RAW-SHUT
+   s" HTTP/1.1 400" BEGINS? TTRUE
+   s" GET" s" /api/ping" FETCH 200 T= ;
+
+
+: SILENT-READ-CASE ( -- )
+   s" a body silent past its timeout is 408 to a READ" T-LABEL
+   SLOW-MS HTTP:BODY-TIMEOUT!
+   LOOPBACK 0 FAR-MS SERVE-ON
+   RAW-OPEN {: part:TCP4:connection :}
+   part s\" POST /api/body-pieces?3 HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\nabcd" RAW-SEND
+   part TIMED-OUT? TTRUE
+   part TCP4:CLOSE DROP-TCP-STATUS
+   HTTP:STOP
+   HTTP-TEST:BODY-TIMEOUT-RESET ;
+
+
+: READ-CASES ( -- )
+   LOOPBACK 0 FAR-MS SERVE-ON
+   SPAN-SIZE-CASES
+   PART-READ-CASE
+   CUT-CASES
+   EMPTY-READ-CASE
+   ONE-WAY-CASE
+   CONTINUE-READ-CASE
+   FAILED-READ-CASES
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T=
+   SILENT-READ-CASE
    T-LABEL-CLEAR ;
 
 
@@ -6107,6 +6457,7 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
       [char] O of answer s" Content-Length" s" 99999999999999999999" HTTP:HEADER! endof
       [char] k of asked TAKE-PIECES endof
       [char] B of asked HTTP:BODY$ drop endof
+      [char] R of asked 1 TAKE-PIECE drop endof
       [char] g of asked HTTP:CLIENT-GONE? drop endof
       [char] w of answer GIVE-ON endof
       [char] z of E-BOOM throw endof
@@ -6375,33 +6726,43 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
    s" ff" PIECES-KEPT ;
 
 
-\ The request's body, which the handler leaves unread, is read before the first
-\ of its answer goes, and the connection is kept.
-: PIECES-DRAIN-CASE ( -- )
-   s" an answer in pieces waits for the unread body" T-LABEL
-   HTTP-TEST:UNMARK
-   RAW-OPEN {: conn:TCP4:connection :}
-   conn s\" POST /api/pieces?lf HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nabc" RAW-SEND
-   conn [: dup 3 REFUSED-READ? ;] TEST-WAIT:POLL drop
-   conn ANSWERED? TFALSE
-   conn s\" defGET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-SEND
-   conn GOT-DRAIN
-   HTTP-TEST:UNMARK
-   s\" Connection: keep-alive\r\n" HEAD-HAS
-   GOT$ s" HTTP/1.1 200 OK" STR:COUNT-SUB 2 T=
-   T-LABEL-CLEAR ;
-
-
 \ Every step tried threw the code.
 : TRIES-ARE ( n -- ) {: code:n :}
    TRIES-N @ 0 > TTRUE
    TRIES-N @ 0 ?do i TRIES @ code T= loop ;
 
 
+\ What the handler leaves unread of the request's body is read before the first
+\ of its answer goes, and the connection is kept.
+: PIECES-DRAIN ( str -- ) {: steps:str :}
+   HTTP-TEST:UNMARK
+   RAW-OPEN {: conn:TCP4:connection :}
+   REQ-RESET s" POST /api/pieces?" REQ+ steps REQ+
+   s\"  HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nabc" REQ+
+   conn REQ$ RAW-SEND
+   conn [: dup 3 REFUSED-READ? ;] TEST-WAIT:POLL drop
+   conn ANSWERED? TFALSE
+   conn s\" defGET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-SEND
+   conn GOT-DRAIN
+   HTTP-TEST:UNMARK
+   s\" Connection: keep-alive\r\n" HEAD-HAS
+   GOT$ s" HTTP/1.1 200 OK" STR:COUNT-SUB 2 T= ;
+
+
+: PIECES-DRAIN-CASE ( -- )
+   s" an answer in pieces waits for the unread body" T-LABEL
+   s" lf" PIECES-DRAIN
+   s" an answer in pieces waits for the rest of a body READ began" T-LABEL
+   s" RlTRf" PIECES-DRAIN
+   TRIES-N @ 1 T=
+   HTTP:E-STATE TRIES-ARE
+   T-LABEL-CLEAR ;
+
+
 : PIECES-STATE-CASE ( -- )
    s" once its first bytes went, nothing of an answer changes" T-LABEL
-   s" lT2ThTxTbTjTyTkTBf" PIECES-GET
-   TRIES-N @ 8 T=
+   s" lT2ThTxTbTjTyTkTBTRf" PIECES-GET
+   TRIES-N @ 9 T=
    HTTP:E-STATE TRIES-ARE
    HTTP-TEST:ROOM s\" 10000\r\n" 6 s\" \r\n6\r\n" CHUNKS-ARE
    s" a body is given whole or in pieces" T-LABEL
@@ -6506,15 +6867,36 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
    PIECES-REJECTED-CASE ;
 
 
-\ An error page longer than the room, in pieces; a 400's states a length it then
-\ passes, so its hook throws.
+\ What the error hook answers: a page longer than the room, one past the length
+\ it states, a short one that differs from it, or a page it throws out of.
+ENUM error-page whole past differs cut ;ENUM
+TYPED-VARIABLE ERROR-PAGE error-page
+
+
+: STATE-3 ( HTTP:response -- ) s" Content-Length" s" 3" HTTP:HEADER! ;
+
+
 : PIECES-ERROR ( HTTP:response n str str -- )
    {: answer:HTTP:response status:n code:str message:str :}
    answer status HTTP:STATUS!
-   status 400 = if answer s" Content-Length" s" 3" HTTP:HEADER! then
    0 GIVEN-U !
-   answer HTTP-TEST:ROOM 1+ GIVE
-   answer 5 GIVE ;
+   ERROR-PAGE @ MATCH error-page
+      whole OF answer HTTP-TEST:ROOM 1+ GIVE  answer 5 GIVE ENDOF
+      past OF answer STATE-3  answer HTTP-TEST:ROOM 1+ GIVE ENDOF
+      differs OF answer STATE-3  answer 5 GIVE ENDOF
+      cut OF answer HTTP-TEST:ROOM 1+ GIVE  1 throw ENDOF
+   ;MATCH ;
+
+
+\ That page's hook throws before its head has gone: the client gets the default.
+: ERROR-DEFAULT ( error-page -- )
+   ERROR-PAGE !
+   s\" GET\r\nHost: x\r\n\r\n" GOT-RAW
+   s" HTTP/1.1 400 " HEAD-HAS
+   GOT-BODY$ s" error_hook: " STR:STARTS-WITH? TTRUE
+   SB-RESET s" Content-Length: " SB-APPEND GOT-BODY$ STR:LEN FMT:SB-U
+   SB$ HEAD-HAS
+   s" ontent-Length" HEAD-COUNT 1 T= ;
 
 
 : HOOKED ( str n -- ) {: path:str status:n :}
@@ -6524,6 +6906,7 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
 
 \ The hook answers the server's own rejections and a fault in pieces too.
 : PIECES-HOOK-CASE ( -- )
+   construct error-page whole ERROR-PAGE !
    [: PIECES-ERROR ;] HTTP:ON-ERROR
    LOOPBACK 0 FAR-MS SERVE-ON
    s" an error hook answers in pieces" T-LABEL
@@ -6539,12 +6922,14 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
    GOT$ s" HTTP/1.1 " STR:COUNT-SUB 1 T=
    s" HTTP/1.1 400 " HEAD-HAS
    s" a hook that throws leaves none of the length it stated" T-LABEL
-   s\" GET\r\nHost: x\r\n\r\n" GOT-RAW
-   s" HTTP/1.1 400 " HEAD-HAS
-   GOT-BODY$ s" error_hook: " STR:STARTS-WITH? TTRUE
-   SB-RESET s" Content-Length: " SB-APPEND GOT-BODY$ STR:LEN FMT:SB-U
-   SB$ HEAD-HAS
-   s" ontent-Length" HEAD-COUNT 1 T=
+   construct error-page past ERROR-DEFAULT
+   construct error-page differs ERROR-DEFAULT
+   s" a hook that throws once its answer has begun cuts it" T-LABEL
+   construct error-page cut ERROR-PAGE !
+   s\" GET /api/nothing HTTP/1.1\r\nHost: x\r\n\r\n" GOT-RAW
+   GOT$ s" HTTP/1.1 " STR:COUNT-SUB 1 T=
+   s" HTTP/1.1 404 " HEAD-HAS
+   GOT-BODY$ STR:LEN HTTP-TEST:ROOM 7 + T=
    HTTP:STOP
    T-LABEL-CLEAR ;
 
@@ -6684,6 +7069,7 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
    LONG-RUN-CASE
    SIZE-LINE-CASE
    PIPELINE-CASE
+   READ-CASES
    ROUTE-CAP-CASES
    KEEP-ALIVE-TIMEOUT-CASE
    BODY-TIMEOUT-CASES

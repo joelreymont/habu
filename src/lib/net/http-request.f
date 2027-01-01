@@ -1,9 +1,10 @@
 \ http-request.f - one HTTP/1.1 request read off a connection into its
 \ record. Every span the parser records addresses the record's own input buffer
 \ and lives until the connection's next request starts.
-\ The head is read before the handler runs; the body when the handler first
-\ asks for it (BODY$), else after the handler and before its answer, or, when
-\ the head declares a length past the cap, before the 413 and with no handler.
+\ The head is read before the handler runs; the body when the handler asks for
+\ it, whole (BODY$) or in pieces (READ). What it leaves unread is read after it
+\ and before its answer; a body whose head declares a length past the cap is
+\ read before the 413, with no handler.
 \ Limits are answered, not thrown: a head past HEAD-CAP is 431, a body past the
 \ route or server cap is 413, a transfer coding other than chunked is 501, and
 \ anything the grammar rejects is 400; a handler's body read that its deadline
@@ -25,6 +26,7 @@
 \ STOP. A fill reads on through a stop: STOP's wake ends a wait, which then
 \ waits again, so a request begun is read to its deadlines, and one still
 \ unread at STOP's bound is killed with its task.
+require src/lib/fsm.f
 require src/lib/net/http-arena.f
 require src/lib/string.f
 require src/lib/string-option.f
@@ -755,39 +757,17 @@ private
    ;MATCH ;
 
 
-\ How far the body is read: not begun, begun and not complete, all of it, or by
-\ the server's own read after the handler, which drops the bytes (DRAINING).
-0 constant UNREAD
-1 constant READING
-2 constant WHOLE
-3 constant DRAINING
-
-
-: DRAINING? ( ^conn -- bool )
-   CONN-BODY-STATE @ DRAINING = ;
+\ Whether the body stands at the phase.
+: BODY-PHASE? ( ^conn body-phase -- bool ) {: rec:^conn phase:body-phase :}
+   rec CONN-BODY-STATE @ phase BODY-PHASE-EQ ;
 
 
 : BODY-REJECTED? ( ^conn -- bool )
    CONN-READ-RESULT @ COMPLETE? 0= ;
 
 
-\ The body bytes read so far: those kept, or those a drain dropped.
-: BODY-GOT ( ^conn -- n ) {: rec:^conn :}
-   rec DRAINING? if rec CONN-DRAINED @ exit then
-   rec BODY-U@ ;
-
-
-\ A drain counts the bytes it takes and drops them; any other read keeps them.
-: BODY-TAKE ( str ^conn -- ) {: bytes:str rec:^conn :}
-   rec DRAINING? if bytes STR:LEN rec CONN-DRAINED +! exit then
-   bytes rec BODY-APPEND ;
-
-
-: TAKE-WINDOW ( ^conn n -- ) {: rec:^conn end:n :}
-   end rec BODY-GOT - rec AVAIL min {: take:n :}
-   take 0 <= if exit then
-   rec IN-BUF rec IN-AT@ take SPAN:SUB SPAN:$ rec BODY-TAKE
-   rec IN-AT@ take + rec IN-AT! ;
+: BODY-GOT ( ^conn -- n )
+   CONN-BODY-GOT @ ;
 
 
 \ A body read's window of silence, in ms.
@@ -804,28 +784,43 @@ private
 
 
 \ One transfer into the window for a body read, to its deadline.
-: BODY-FILL ( TCP4:connection ^conn -- fill-outcome ) {: conn:TCP4:connection rec:^conn :}
-   conn rec rec CONN-BODY-DEADLINE @ FILL {: outcome:fill-outcome :}
-   rec DRAINING? rec BODY-REJECTED? and {: unbounded:bool :}
-   outcome FILLED? BODY-WINDOW 0<> and unbounded 0= and if rec RENEW-BODY then
+: BODY-FILL ( ^conn -- fill-outcome ) {: rec:^conn :}
+   rec CONN-SERVING @ rec rec CONN-BODY-DEADLINE @ FILL {: outcome:fill-outcome :}
+   outcome FILLED? BODY-WINDOW 0<> and rec BODY-REJECTED? 0= and if rec RENEW-BODY then
    outcome ;
 
 
-\ Both framings take the body through the input window (BODY-TAKE); its surplus
-\ stays there for a pipelined request, and the body vector grows only by bytes
-\ received.
-: PUMP-BODY ( TCP4:connection ^conn n -- parse-result )
-   {: conn:TCP4:connection rec:^conn end:n :}
-   begin
-      rec BODY-GOT end >= if OK exit then
-      rec AVAIL 0 > if
-         rec end TAKE-WINDOW
-      else
-         rec COMPACT
-         conn rec BODY-FILL {: outcome:fill-outcome :}
-         outcome FILLED? 0= if outcome OUTCOME>RESULT exit then
-      then
-   again ;
+\ What a step of the body's framing met: bytes or a line with more of its kind
+\ to come, the last of them, or the read's failure.
+ENUM body-step more last cut ;ENUM
+
+
+\ The failure a step met, kept in READ-RESULT.
+: STEP-CUT ( parse-result ^conn -- body-step )
+   CONN-READ-RESULT !
+   construct body-step cut ;
+
+
+\ Takes what the window holds of the length or chunk, BODY-MOST bytes at most;
+\ how many are left of it.
+: TAKE-WINDOW ( ^conn -- n ) {: rec:^conn :}
+   rec CONN-BODY-LEFT @ {: left:n :}
+   left rec AVAIL min rec CONN-BODY-MOST @ min {: take:n :}
+   take rec CONN-IN-AT +!
+   take rec CONN-BODY-GOT +!
+   left take - dup rec CONN-BODY-LEFT ! ;
+
+
+\ Both framings take the body through the input window; its surplus stays
+\ there for a pipelined request.
+: TAKE-BODY ( ^conn -- body-step ) {: rec:^conn :}
+   rec AVAIL 0= if
+      rec COMPACT
+      rec BODY-FILL {: outcome:fill-outcome :}
+      outcome FILLED? 0= if outcome OUTCOME>RESULT rec STEP-CUT exit then
+   then
+   rec TAKE-WINDOW 0= if construct body-step last exit then
+   construct body-step more ;
 
 
 : WINDOW-LINE ( ^conn n -- n ) {: rec:^conn start:n :}
@@ -843,8 +838,7 @@ private
 
 \ The offset of the CRLF that ends the next framing line, the window refilled
 \ until it holds one. A line longer than LINE-ROOM is malformed.
-: ENSURE-LINE ( TCP4:connection ^conn -- parse-result n )
-   {: conn:TCP4:connection rec:^conn :}
+: ENSURE-LINE ( ^conn -- parse-result n ) {: rec:^conn :}
    0
    begin {: scanned:n :}
       rec rec IN-AT@ scanned + WINDOW-LINE {: at:n :}
@@ -856,7 +850,7 @@ private
       \ Counted from IN-AT, which COMPACT moves; the last byte is scanned again,
       \ as it may be a CR whose LF the next fill brings.
       rec AVAIL 1- 0 max {: next:n :}
-      conn rec BODY-FILL {: outcome:fill-outcome :}
+      rec BODY-FILL {: outcome:fill-outcome :}
       outcome FILLED? 0= if outcome OUTCOME>RESULT -1 exit then
       next
    again ;
@@ -889,42 +883,39 @@ private
    rec at end HEX-SCAN ;
 
 
-\ The CRLF that closes a chunk's data, and nothing else.
-: EXPECT-CRLF ( TCP4:connection ^conn -- parse-result )
-   {: conn:TCP4:connection rec:^conn :}
-   conn rec ENSURE-LINE {: outcome:parse-result at:n :}
-   outcome COMPLETE? 0= if outcome exit then
-   at rec IN-AT@ <> if BAD exit then
+\ A chunk's size line; the last chunk's leaves room for the trailer's lines.
+: SIZE-LINE ( ^conn -- body-step ) {: rec:^conn :}
+   rec ENSURE-LINE {: outcome:parse-result at:n :}
+   outcome COMPLETE? 0= if outcome rec STEP-CUT exit then
+   rec rec IN-AT@ at CHUNK-SIZE {: size:n :}
+   size 0 < if BAD rec STEP-CUT exit then
    at 2 + rec IN-AT!
-   OK ;
+   size 0= if MAX-HEADERS rec CONN-BODY-LEFT ! construct body-step last exit then
+   size rec CONN-BODY-BOUND @ rec BODY-GOT - > if TOO-MUCH-BODY rec STEP-CUT exit then
+   size rec CONN-BODY-LEFT !
+   construct body-step more ;
 
 
-: READ-TRAILERS ( TCP4:connection ^conn -- parse-result )
-   {: conn:TCP4:connection rec:^conn :}
-   MAX-HEADERS 0 ?do
-      conn rec ENSURE-LINE {: outcome:parse-result at:n :}
-      outcome COMPLETE? 0= if outcome unloop exit then
-      at rec IN-AT@ = if at 2 + rec IN-AT! OK unloop exit then
-      at 2 + rec IN-AT!
-   loop
-   TOO-MUCH-HEAD ;
+ENUM chunk-close closed cut ;ENUM
+
+\ The CRLF that closes a chunk's data, and nothing else.
+: CLOSE-CHUNK ( ^conn -- chunk-close ) {: rec:^conn :}
+   rec ENSURE-LINE {: outcome:parse-result at:n :}
+   at rec IN-AT@ = if at 2 + rec IN-AT! construct chunk-close closed exit then
+   outcome COMPLETE? if BAD else outcome then rec CONN-READ-RESULT !
+   construct chunk-close cut ;
 
 
-: READ-CHUNKED ( TCP4:connection ^conn n -- parse-result )
-   {: conn:TCP4:connection rec:^conn cap:n :}
-   begin
-      conn rec ENSURE-LINE {: outcome:parse-result at:n :}
-      outcome COMPLETE? 0= if outcome exit then
-      rec rec IN-AT@ at CHUNK-SIZE {: size:n :}
-      size 0 < if BAD exit then
-      at 2 + rec IN-AT!
-      size 0= if conn rec READ-TRAILERS exit then
-      size cap rec BODY-GOT - > if TOO-MUCH-BODY exit then
-      conn rec rec BODY-GOT size + PUMP-BODY {: moved:parse-result :}
-      moved COMPLETE? 0= if moved exit then
-      conn rec EXPECT-CRLF {: closed:parse-result :}
-      closed COMPLETE? 0= if closed exit then
-   again ;
+\ One trailer line, the empty one the last.
+: TRAILER-LINE ( ^conn -- body-step ) {: rec:^conn :}
+   rec CONN-BODY-LEFT @ 0= if TOO-MUCH-HEAD rec STEP-CUT exit then
+   rec ENSURE-LINE {: outcome:parse-result at:n :}
+   outcome COMPLETE? 0= if outcome rec STEP-CUT exit then
+   at rec IN-AT@ = {: blank:bool :}
+   at 2 + rec IN-AT!
+   -1 rec CONN-BODY-LEFT +!
+   blank if construct body-step last exit then
+   construct body-step more ;
 
 
 \ A Content-Length's value, -2 unless it is digits whose number a cell holds.
@@ -977,14 +968,6 @@ private
    rec CHUNKED? rec CONTENT-LENGTH 0 > or ;
 
 
-\ The body a head CHECK-BODY passed declares, from a deadline RENEW-BODY set;
-\ the chunk sizes, known only while reading, are held to the cap here.
-: READ-BODY ( TCP4:connection ^conn n -- parse-result )
-   {: conn:TCP4:connection rec:^conn cap:n :}
-   rec CHUNKED? if conn rec cap READ-CHUNKED exit then
-   conn rec rec CONTENT-LENGTH PUMP-BODY ;
-
-
 \ The rest of a head whose first byte the caller proves read.
 : READ-HEAD ( TCP4:connection ^conn n -- parse-result )
    {: conn:TCP4:connection rec:^conn deadline:n :}
@@ -1020,15 +1003,13 @@ private
 E-HTTP-BODY-READ constant E-BODY-READ
 
 
-\ What a body read needs, the handler's or the server's drain: the selected
-\ route's cap.
+\ Sets the body the head declares to be read, held to the selected route's cap.
 : BODY-AWAIT ( ^conn n -- ) {: rec:^conn cap:n :}
    cap rec CONN-BODY-BOUND !
-   rec BODY-DECLARED? if UNREAD else WHOLE then rec CONN-BODY-STATE ! ;
-
-
-: BODY-UNREAD? ( ^conn -- bool )
-   CONN-BODY-STATE @ WHOLE <> ;
+   0 rec CONN-BODY-GOT !
+   construct body-way unasked rec CONN-BODY-WAY !
+   rec BODY-DECLARED? if construct body-phase unread else construct body-phase whole then
+   rec CONN-BODY-STATE ! ;
 
 
 \ RFC 9110 10.1.1: answer 100-continue in HTTP/1.1, ignore it in HTTP/1.0.
@@ -1049,33 +1030,115 @@ E-HTTP-BODY-READ constant E-BODY-READ
    ;MATCH ;
 
 
-\ A rejected 100 ends the body read as a broken connection ends it.
-: ANSWER-EXPECT ( ^conn -- ) {: rec:^conn :}
-   rec EXPECTS-CONTINUE? 0= if exit then
-   rec CONN-SERVING @ s\" HTTP/1.1 100 Continue\r\n\r\n" WRITE-SPAN if exit then
-   construct fill-outcome broken OUTCOME>RESULT rec CONN-READ-RESULT !
-   E-BODY-READ throw ;
+\ The 100 a peer expects, sent: false when its connection is broken.
+: ANSWER-EXPECT ( ^conn -- bool ) {: rec:^conn :}
+   rec EXPECTS-CONTINUE? 0= if true exit then
+   rec CONN-SERVING @ s\" HTTP/1.1 100 Continue\r\n\r\n" WRITE-SPAN ;
+
+
+ENUM body-coding sized chunked cut ;ENUM
+
+\ Begins the body's read, its deadline counted from here.
+: BEGIN-BODY ( ^conn -- body-coding ) {: rec:^conn :}
+   rec ANSWER-EXPECT 0= if
+      FAULTED rec CONN-READ-RESULT !
+      construct body-coding cut exit
+   then
+   rec RENEW-BODY
+   rec CHUNKED? if construct body-coding chunked exit then
+   rec CONTENT-LENGTH rec CONN-BODY-LEFT !
+   construct body-coding sized ;
+
+
+\ The body's framing (RFC 9112 6, 7.1). A step that throws moves nothing, so
+\ the next goes on from where it stood; a failed read's result is READ-RESULT.
+FSM:DEFINE FRAMING ( ^conn ) body-phase body-step
+   IN unread  BEGIN-BODY ( body-coding )
+      sized    -  >sized
+      chunked  -  >chunk-size
+      cut      -  >failed
+   IN sized  TAKE-BODY
+      more     -  >sized
+      last     -  >whole
+      cut      -  >failed
+   IN chunk-size  SIZE-LINE
+      more     -  >chunk-data
+      last     -  >trailers
+      cut      -  >failed
+   IN chunk-data  TAKE-BODY
+      more     -  >chunk-data
+      last     -  >chunk-end
+      cut      -  >failed
+   IN chunk-end  CLOSE-CHUNK ( chunk-close )
+      closed   -  >chunk-size
+      cut      -  >failed
+   IN trailers  TRAILER-LINE
+      more     -  >trailers
+      last     -  >whole
+      cut      -  >failed
+   FINAL whole   -
+   FINAL failed  -
+;DEFINE
+
+
+\ The body's next bytes, n at most and n above 0, where they lie in the window
+\ until its next fill; empty once the body is whole or its read failed.
+: BODY-NEXT ( ^conn n -- str ) {: rec:^conn most:n :}
+   most rec CONN-BODY-MOST !
+   rec BODY-GOT {: before:n :}
+   rec CONN-BODY-STATE @
+   begin
+      rec swap FRAMING-STEP {: rests:bool :}
+      dup rec CONN-BODY-STATE !
+      rests rec BODY-GOT before <> or
+   until drop
+   rec BODY-GOT before - {: got:n :}
+   rec rec IN-AT@ got - got SPAN$ ;
+
+
+\ A read that failed throws at the ask that met it and at each later one.
+: BODY-SOUND ( ^conn -- )
+   construct body-phase failed BODY-PHASE? if E-BODY-READ throw then ;
 
 
 : HOLDING ( ^conn -- ) {: rec:^conn :}
    rec CONN-HOLDER @ OFFERED <> if E-STATE throw then ;
 
 
+\ The whole body into its vector, which grows only by bytes received.
+: GATHER-BODY ( ^conn -- ) {: rec:^conn :}
+   construct body-way gathering rec CONN-BODY-WAY !
+   begin
+      rec MEM-MAX-N BODY-NEXT {: bytes:str :}
+      bytes STR:LEN 0<>
+   while
+      bytes rec BODY-APPEND
+   repeat
+   rec BODY-SOUND
+   construct body-way gathered rec CONN-BODY-WAY ! ;
+
+
 \ Reads the body on the first ask, from the request's own task inside its
 \ handler; a later ask finds it whole or throws again.
 : BODY-READY ( ^conn -- ) {: rec:^conn :}
    rec HOLDING
-   rec CONN-BODY-STATE @ {: state:n :}
-   state WHOLE = if exit then
-   state READING = if E-BODY-READ throw then
-   READING rec CONN-BODY-STATE !
-   rec ANSWER-EXPECT
-   rec RENEW-BODY
-   rec CONN-SERVING @ rec rec CONN-BODY-BOUND @ READ-BODY
-   {: result:parse-result :}
-   result rec CONN-READ-RESULT !
-   result COMPLETE? 0= if E-BODY-READ throw then
-   WHOLE rec CONN-BODY-STATE ! ;
+   rec CONN-BODY-WAY @ MATCH body-way
+      unasked OF rec GATHER-BODY ENDOF
+      pieces OF E-STATE throw ENDOF
+      gathering OF E-BODY-READ throw ENDOF
+      gathered OF ENDOF
+   ;MATCH ;
+
+
+\ The handler takes the body in pieces from here on.
+: BY-PIECES ( ^conn -- ) {: rec:^conn :}
+   rec HOLDING
+   rec CONN-BODY-WAY @ MATCH body-way
+      unasked OF construct body-way pieces rec CONN-BODY-WAY ! ENDOF
+      pieces OF ENDOF
+      gathering OF E-STATE throw ENDOF
+      gathered OF E-STATE throw ENDOF
+   ;MATCH ;
 
 
 \ A query pair's name and value; a pair with no "=" has the empty value.
@@ -1148,14 +1211,30 @@ public
 \ A read that does not complete throws out of the handler, and the request is
 \ answered with that read's rejection (413, 400, or 408 when its deadline
 \ passed) whatever the handler set, or not at all when the connection failed.
-\ Asked from another task it
-\ is E-HANDLE; after the handler, its TAKE-OVER or the first send of its WRITEs,
-\ E-STATE. A body the handler never asked for closes the connection after the
-\ answer.
+\ Asked from another task it is E-HANDLE; after the handler, its TAKE-OVER, the
+\ first send of its WRITEs or a READ, E-STATE. A body the handler never asked
+\ for is read and dropped before its answer, but one that does not come whole,
+\ or that its peer holds for a 100 it was not sent, closes the connection after
+\ the answer.
 : BODY$ ( request -- str )
    CONN-OF-REQUEST {: rec:^conn :}
    rec BODY-READY
    rec SLOT-BODY$ ;
+
+
+\ The body's next bytes into the front of the span, and how many: 0 at the
+\ body's end and at every call after it, and for an empty span. It waits only
+\ while it has no byte to give, never to fill the span. It fails as BODY$ does,
+\ at every call from the one that met the failure on; after a BODY$ it is
+\ E-STATE. What the handler leaves unread is dropped as for BODY$.
+: READ ( request SPAN:span<u8> -- n ) {: subject:request room :}
+   subject CONN-OF-REQUEST {: rec:^conn :}
+   rec BY-PIECES
+   room SPAN:LEN {: most:n :}
+   most 0= if s" " else rec most BODY-NEXT then {: bytes:str :}
+   rec BODY-SOUND
+   bytes room SPAN:COPY
+   bytes STR:LEN ;
 
 
 \ The status a body read that did not complete answers with, 413, 400, or 408
@@ -1193,8 +1272,8 @@ public
 \ only its sending side and still reads answers true too, and a peer that
 \ vanished without closing answers false. One poll that neither waits nor takes
 \ a byte; the server acts on nothing, so stopping is the handler's. E-HANDLE
-\ from another task or for a stale request, E-STATE outside its handler or after
-\ TAKE-OVER.
+\ from another task or for a stale request, E-STATE after TAKE-OVER, or outside
+\ its handler unless the first send of its answer's WRITEs has gone.
 : CLIENT-GONE? ( request -- bool )
    CONN-OF-REQUEST {: rec:^conn :}
    rec BEGUN? 0= if rec HOLDING then
