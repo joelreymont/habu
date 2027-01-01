@@ -249,14 +249,93 @@ TYPED-VARIABLE CONFIG PROP:config
       true a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : PREDICTOR-CASES ( ^ARENA:arena -- )
    {: a:^ :} 2 a PREDICTED-RGB 16 10 ?do i a PREDICTED-RGB loop a PREDICTED-MASK a PREDICTOR-BAD ;
+: GRAY-PIX ( ^RASTER:surface n n n -- )
+   {: s:^ x:n y:n value:n :} s x y PIX value dup dup RGB= TTRUE ;
+: PACKED-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \xa7\x5f" s" /Width 3 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 1" false a IMAGE-DOC a RENDER {: gray1:^ :}
+   gray1 33 50 255 GRAY-PIX gray1 100 50 0 GRAY-PIX gray1 166 50 255 GRAY-PIX
+   gray1 33 150 0 GRAY-PIX gray1 100 150 255 GRAY-PIX gray1 166 150 0 GRAY-PIX
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \x00\x1b\x00\xe7" s" /Width 3 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 2 /DecodeParms << /Columns 3 /BitsPerComponent 2 /Predictor 15 >>" true a IMAGE-DOC a RENDER {: gray2:^ :}
+   gray2 33 50 0 GRAY-PIX gray2 100 50 85 GRAY-PIX gray2 166 50 170 GRAY-PIX
+   gray2 33 150 255 GRAY-PIX gray2 100 150 170 GRAY-PIX gray2 166 150 85 GRAY-PIX
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \x08\xff\xf1\x0f" s" /Width 3 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 4 /Decode [1 0]" false a IMAGE-DOC a RENDER {: gray4:^ :}
+   gray4 33 50 255 GRAY-PIX gray4 100 50 119 GRAY-PIX gray4 166 50 0 GRAY-PIX
+   gray4 33 150 0 GRAY-PIX gray4 100 150 238 GRAY-PIX gray4 166 150 255 GRAY-PIX
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \xc0\xcf\x0c\x3f" s" /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 2" false a IMAGE-DOC a RENDER {: rgb2:^ :}
+   rgb2 50 50 PIX 255 0 0 RGB= TTRUE rgb2 150 50 PIX 0 255 0 RGB= TTRUE
+   rgb2 50 150 PIX 0 0 255 RGB= TTRUE rgb2 150 150 PIX 0 0 255 RGB= TTRUE
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \x00\x00\x80\x80\xff\xff" s" /Width 3 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 16" true a IMAGE-DOC a RENDER {: gray16:^ :}
+   gray16 33 100 0 GRAY-PIX gray16 100 100 128 GRAY-PIX gray16 166 100 255 GRAY-PIX
+   [: s" /Im Do" S\" \x00" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 16" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" /Im Do" S\" \x00\x00" s" /Width 3 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : IMAGE-CASES ( ^ARENA:arena -- )
-   {: a:^ :} a RGB-IMAGE a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
+   {: a:^ :} a RGB-IMAGE a PACKED-CASES a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
    17 19 true 3 a PDF-FIXTURE:IMAGE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: repeated:^ :}
    repeated 11 181 PIX 0 0 0 RGB= TTRUE repeated 24 167 PIX 0 0 0 RGB= TTRUE
    [: s" /Im Do" s" " s" /Width 8 /Height 8 /ImageMask true" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
    [: s" /Im Do" S\" \x00" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Interpolate true"
       false a IMAGE-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
 EXPORT PDF-IMAGE:TILES-IN
+: EXPECTED-SAMPLE ( n n n n -- n )
+   {: x:n y:n channel:n bits:n :}
+   x 13 * y 7 * + channel 5 * + {: mixed:n :}
+   bits 16 = if mixed 255 and exit then
+   1 bits lshift 1- {: max:n :} mixed max and 255 * max / ;
+: ENCODE-SAMPLE ( n n n n -- n )
+   {: x:n y:n channel:n bits:n :}
+   x y channel bits EXPECTED-SAMPLE {: expected:n :}
+   bits 16 = if expected 257 * else expected 1 bits lshift 1- * 255 / then ;
+: PACKED-ROW ( n n n n ^VEC:vector<u8> -- )
+   {: w:n y:n c:n bits:n bytes:^ :}
+   0 0 w 0 ?do c 0 ?do
+      {: acc:n used:n :} j y i bits ENCODE-SAMPLE {: sample:n :}
+      bits 16 = if sample 8 rshift >U8 bytes VEC:PUSH c! sample 255 and >U8 bytes VEC:PUSH c! acc used
+      else acc bits lshift sample or used bits + {: value:n count:n :}
+         count 8 = if value >U8 bytes VEC:PUSH c! 0 0 else value count then
+      then
+   loop loop {: acc:n used:n :}
+   used 0<> if acc 8 used - lshift >U8 bytes VEC:PUSH c! then ;
+: SAMPLE-TILE ( str n n n n n n ^n -- )
+   {: bytes:str x:n y:n w:n h:n c:n bits:n count:^ :}
+   bytes STR:LEN w h * 4 * T=
+   h 0 ?do w 0 ?do
+      bytes STR:DATA j w * i + 4 * + {: p:^ :}
+      c 1 = if
+         x i + y j + 0 bits EXPECTED-SAMPLE {: expected:n :}
+         p c@ expected T= p 1+ c@ expected T= p 2 + c@ expected T=
+      else
+         p c@ x i + y j + 2 bits EXPECTED-SAMPLE T=
+         p 1+ c@ x i + y j + 1 bits EXPECTED-SAMPLE T=
+         p 2 + c@ x i + y j + 0 bits EXPECTED-SAMPLE T=
+      then p 3 + c@ 255 T=
+   loop loop w h * count +! ;
+: SAMPLE-PICTURE ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^PDF:index n n ^n ^ARENA:arena -- )
+   {: image:PDF-TEXT:image matrix:PDF-GRAPHICS:matrix style:^ ix:^ c:n bits:n count:^ owner:^ :}
+   ix image style PDF--GRAPHICS-STYLE:FILL [: c bits count SAMPLE-TILE ;] owner TILES-IN ;
+: SAMPLE-CASE-IN ( n n n ^ARENA:arena ^ARENA:arena -- n )
+   {: width:n c:n bits:n a:^ owner:^ :}
+   a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: bytes:^ :}
+   3 0 ?do width i c bits bytes PACKED-ROW loop
+   SB-RESET s" /Width " SB-APPEND width N+ s"  /Height 3 /ColorSpace " SB-APPEND
+   c 1 = if s" /DeviceGray" else s" /DeviceRGB" then SB-APPEND
+   s"  /BitsPerComponent " SB-APPEND bits N+
+   s" /Im Do" bytes VEC:BYTES SB$ true a IMAGE-DOC {: ix:^ :}
+   al [type] n ALLOC:NEW {: count:^ :}
+   ix [: ix swap [: 2drop -1 ;] [: 2drop drop 0.0 ;] [: drop drop 2drop ;]
+      [: ix c bits count owner SAMPLE-PICTURE ;] [: drop ;] PDF-TEXT:PAGE-VISIT-PAINTED ;] PDF:PAGES-EACH 1 T=
+   count @ width 3 * T= owner ARENA:PEAK ;
+: SAMPLE-CASE ( n n n -- n )
+   {: w:n c:n bits:n :} ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
+   [: w c bits a owner SAMPLE-CASE-IN ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+: SAMPLE-PROPERTIES ( -- )
+   2 0 ?do
+      i 0= if 1 else 3 then {: c:n :}
+      5 0 ?do 1 i lshift {: bits:n :}
+         16385 c bits SAMPLE-CASE 32769 c bits SAMPLE-CASE 2dup T=
+         s" packed tiled decoder peak bytes: " type . . cr
+      loop
+   loop ;
 : TILE-CHECK ( str n n n n ^n n -- )
    {: bytes:str x:n y:n w:n h:n count:^ alpha:n :}
    x 0= y count @ 2000 / = and w 2000 = and h 0 > and
@@ -481,7 +560,7 @@ EXPORT FONT:FONT>N
    {: a:^ :} s" 0 G 3 w 12 15 m 190 180 l S" a DOC {: ix:^ :}
    ix [: ix swap a DIAGONAL-PAGE ix [: ix swap a EXTREME-PAGE ;] PDF:PAGES-EACH 1 T= ;] PDF:PAGES-EACH 1 T= ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a DIAGONAL-CASE a STRICT-CASES a IMAGE-CASES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a STANDARD-CASES then ;
+   {: a:^ :} a PAINT-CASES a DIAGONAL-CASE a STRICT-CASES a IMAGE-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a STANDARD-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE
