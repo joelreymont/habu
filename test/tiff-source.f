@@ -78,7 +78,24 @@ private
    true 1 1 1 8 1 s\" \x01\x02\x03\x04" ar TIFF {: s:str :}
    s 0 s STR:LEN 1- STR:SLICE ar TIFF:OPEN {: image:^ :}
    image [: 2drop ;] ar TIFF:EACH ;
+: FAX-TIFF ( n n n n str ^ARENA:arena -- str ) {: compression:n photo:n fill:n t4:n raw:str ar:^ :}
+   ar ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   out 146 raw STR:LEN + VEC:RESIZE-N out VEC:BYTES STR:DATA {: p:^ :}
+   146 0 ?do 0 >U8 p i + c! loop
+   s" II" str> p swap BYTE-COPY 42 p 2 + LE:U16! 8 p 4 + LE:U32! 11 p 8 + LE:U16!
+   256 2 p 10 + true LONG+ 257 2 p 22 + true LONG+
+   258 1 p 34 + true SHORT+ 259 compression p 46 + true SHORT+ 262 photo p 58 + true SHORT+
+   266 fill p 70 + true SHORT+ 273 146 p 82 + true LONG+ 277 1 p 94 + true SHORT+
+   278 2 p 106 + true LONG+ 279 raw STR:LEN p 118 + true LONG+
+   292 t4 p 130 + true LONG+ raw str> p 146 + swap BYTE-COPY out VEC:BYTES ;
+: FAX-CASES ( ^ARENA:arena -- ) {: ar:^ :}
+   2 0 1 0 s\" \x70\x35\xC0" ar FAX-TIFF s\" \xFF\xFF\x00\x00" ar READ
+   2 1 2 0 s\" \x0E\xAC\x03" ar FAX-TIFF s\" \x00\x00\xFF\xFF" ar READ
+   3 0 1 0 s\" \x00\x17\x00\x13\x5C" ar FAX-TIFF s\" \xFF\xFF\x00\x00" ar READ
+   3 0 1 1 s\" \x00\x1B\x80\x08\x9A\xE0" ar FAX-TIFF s\" \xFF\xFF\x00\x00" ar READ
+   4 0 1 0 s\" \x93\x5C\x00\x40\x04" ar FAX-TIFF s\" \xFF\xFF\x00\x00" ar READ ;
 : CASES ( ^ARENA:arena -- ) {: ar:^ :}
+   ar FAX-CASES
    ar WIDE [: ar TRUNCATED ;] TIFF:E-DATA TTHROWSQ
    ar MULTI s\" \x01\x02\x03\x04" ar READ
    true 1 2 1 8 4 2 s" " s\" \x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10" ar TIFF-X

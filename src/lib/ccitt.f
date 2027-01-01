@@ -53,6 +53,7 @@ s" 00000001000 00000001100 00000001101 000000010010 000000010011 000000010100 00
 16384 constant REF-WINDOW
 STRUCTURE reader OPAQUE DERIVE addr
    FIELD raw str
+   FIELD lsb bool
    FIELD bit-position n
    FIELD columns n
    FIELD prior ^SPOOL:stream
@@ -76,7 +77,7 @@ STRUCTURE reader OPAQUE DERIVE addr
    bit 8 / {: byte:n :} r READER-RAW @ {: raw:str :}
    byte raw STR:LEN >= if E-DATA throw then
    bit 1+ r READER-BIT-POSITION !
-   raw STR:DATA byte + c@ 7 bit 7 and - rshift 1 and ;
+   raw STR:DATA byte + c@ r READER-LSB @ if bit 7 and else 7 bit 7 and - then rshift 1 and ;
 : ALIGN ( ^reader -- )
    {: r:^ :} begin r READER-BIT-POSITION @ 7 and 0<> while r BIT 0<> if E-DATA throw then repeat ;
 : EOL? ( ^reader -- bool )
@@ -169,9 +170,10 @@ STRUCTURE reader OPAQUE DERIVE addr
 : EXHAUSTED ( ^reader n -- )
    {: r:^ k:n :}
    r READER-BIT-POSITION @ 7 + 8 / r READER-RAW @ STR:LEN = if r ALIGN else r k FAX-END then ;
-: RUNS-IN ( str n n n bool bool bool bool [ bool n -- ] ^ARENA:arena -- )
-   {: raw:str columns:n rows:n k:n eol:bool align:bool eob:bool exhaust:bool sink a:^ :}
+: RUNS-IN ( str n n n bool bool bool bool bool [ bool n -- ] ^ARENA:arena -- )
+   {: raw:str columns:n rows:n k:n eol:bool align:bool eob:bool exhaust:bool lsb:bool sink a:^ :}
    rows 0 <= if E-DATA throw then raw columns k 0<> a NEW {: r:^ :}
+   lsb r READER-LSB !
    rows 0 ?do
       align if r ALIGN then r EOL? 0= eol and if E-DATA throw then
       k 0= if r sink ONE-DIMENSION
@@ -181,11 +183,14 @@ STRUCTURE reader OPAQUE DERIVE addr
    loop
    eob if r k FAX-END else exhaust if r k EXHAUSTED then then ;
 public
+: RUNS-ORDER ( str n n n bool bool bool bool bool [ bool n -- ] -- )
+   {: raw:str columns:n rows:n k:n eol:bool align:bool eob:bool exhaust:bool lsb:bool sink :}
+   ARENA:NEW {: a:^ :}
+   [: raw columns rows k eol align eob exhaust lsb sink a RUNS-IN ;] [: a ARENA:RELEASE ;] finally ;
 \ Exact known image dimensions, signed K (0 1D, negative 2D, positive mixed),
 \ EOL/byte-align/EOB flags. Borrow each semantic run in raster order.
 \ No decoded scanline or width-sized heap is allocated.
 : RUNS ( str n n n bool bool bool bool [ bool n -- ] -- )
    {: raw:str columns:n rows:n k:n eol:bool align:bool eob:bool exhaust:bool sink :}
-   ARENA:NEW {: a:^ :}
-   [: raw columns rows k eol align eob exhaust sink a RUNS-IN ;] [: a ARENA:RELEASE ;] finally ;
+   raw columns rows k eol align eob exhaust false sink RUNS-ORDER ;
 ;package
