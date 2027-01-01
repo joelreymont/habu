@@ -11,7 +11,7 @@
 \* once the spend after the turn is at the limit, else to asking
 \* (GOING src/lib/net/agent.f:729). In asking, Send is START sending the
 \* request (MODEL:CHAT's START, which clears the call's counts first,
-\* START src/lib/net/model.f:7771-7775); each asking line is ASKED taking the
+\* START src/lib/net/model.f:7750-7754); each asking line is ASKED taking the
 \* reply (MODEL:AWAIT), ASK's finally charging the call's counts
 \* (CHARGED src/lib/net/agent.f:494, to the agent's own tally and its lead's
 \* workers, LEAD-CHARGED src/lib/net/agent.f:484), the reply classified by
@@ -59,9 +59,9 @@
 \* cleared, and leaves the call started (a SERVE with nothing to take),
 \* landed E-CANCELLED (a take that gives a running transfer up) or landed
 \* with its outcome (a take of a transfer that had ended),
-\* SERVE src/lib/net/model.f:7813. SETTLING's MARKED is
-\* MODEL:CANCEL src/lib/net/model.f:7751
-\* (CANCEL-LOCKED src/lib/net/model.f:7607): an idle call is clear, a
+\* SERVE src/lib/net/model.f:7792. SETTLING's MARKED is
+\* MODEL:CANCEL src/lib/net/model.f:7730
+\* (CANCEL-LOCKED src/lib/net/model.f:7586): an idle call is clear, a
 \* started one marked, a landed one either; AWAITED lands a marked call
 \* cancelled, or faulted by a cut record or put run again; CLOSE then frees
 \* it. Once the unwind began, a cleanup that pauses yields instead of

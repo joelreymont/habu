@@ -211,7 +211,7 @@ public
    ERROR:CODE E-TIER
 -9713 s" the request was sent whole and its reply did not end within the send's time limit: the provider may still finish and bill the response, and the call is not sent again"
    ERROR:CODE E-TIMEOUT
--9714 s" the provider's quota for the key is spent: its error, in a rejected reply or a response, has the type insufficient_quota or a code for an inactive account, no credits or a spend or usage limit reached; a person must act, and with RESEND-WAIT! the call waits and is sent again until then"
+-9714 s" the provider's quota for the key is spent: its error, in a rejected reply or a response, has the type insufficient_quota or a code for an inactive account, no credits or a spend or usage limit reached; a person must restore the account credits or limit; this call ends immediately, and the account admits only a due recovery probe"
    ERROR:CODE E-QUOTA
 \ OpenAI's limits: https://platform.openai.com/docs/api-reference/embeddings
 \ MODEL counts no embed input's tokens and checks INPUT-MAX only on an OpenAI
@@ -431,7 +431,6 @@ STRUCTURE window DERIVE addr
    FIELD project meter
    FIELD until n
    FIELD quota-strikes n
-   FIELD quota-limit n
    FIELD quota-probe bool
 ;STRUCTURE
 
@@ -486,7 +485,8 @@ STRUCTURE receipt DERIVE addr
    FIELD charge charge
    FIELD quota-window nullable<window>
    FIELD quota-next nullable<receipt>
-   FIELD quota-held bool
+   FIELD quota-first bool
+   FIELD quota-cleared bool
    BUFFER quota-key 32
    FIELD resends n
    FIELD rested n
@@ -1829,9 +1829,10 @@ public
 \ within the ms and within a second doubled with each resend. After a
 \ Retry-After, at most 15 minutes of it, the rest adds that random time to
 \ it. The resends have no cap: each send is recorded and its line names the
-\ rest. A spent quota (E-QUOTA), a key the provider rejected or one its store
-\ refuses rests too, though a person must act, and its line says so: the
-\ call then goes on by itself. A key the provider does not know (coded
+\ rest. A key the provider rejected or one its store refuses rests too, though
+\ a person must act, and its line says so: the call then goes on by itself.
+\ A spent quota (E-QUOTA) ends the call and later calls on that account
+\ immediately until one due recovery probe. A key the provider does not know (coded
 \ invalid_api_key, or a 401 with no code) is not sent again: after its rest
 \ the call reads the store's item, 1 s apart, then doubling up to the ms, and
 \ is sent again once that is another key or cannot be read.
@@ -3628,27 +3629,27 @@ TASK:+USER PROBES nullable<receipt>
 
 : QUOTA-DUE ( bool ^call -- n )
    {: claim:bool c :}
-   c QUOTA-KEY$ {: key:str :}
+   c RECEIPT RECEIPT-QUOTA-KEY SPAN:$ {: key:str :}
    [: key KEYED-WINDOW MATCH nullable
       none OF 0 ENDOF
       some OF TIME:MONO-NS claim c RECEIPT QUOTA-ROOM ENDOF
    ;MATCH ;] WITH-WINDOW-LOCK ;
 
-\ A call's own rest cannot end before the account rest established by its
-\ refused response. Round the remaining duration up to a timer tick.
+public
+\ Milliseconds until another account probe may be admitted after E-QUOTA;
+\ zero when eligible or the last call did not end in E-QUOTA.
 : QUOTA-REST-MS ( ^call -- n )
-   QUOTA-KEY$ {: key:str :}
-   [: key KEYED-WINDOW MATCH nullable
-      none OF 0 ENDOF
-      some OF WINDOW-UNTIL @ TIME:MONO-NS - 0 max TIME:NS-PER-MS 1- + TIME:NS-PER-MS / ENDOF
-   ;MATCH ;] WITH-WINDOW-LOCK ;
+   {: c :} c REQUIRE-OPEN
+   c RECEIPT RECEIPT-OUTCOME @ E-QUOTA <> if 0 exit then
+   false c QUOTA-DUE TIME:MONO-NS - 0 max TIME:NS-PER-MS 1- + TIME:NS-PER-MS / ;
+private
 
-\ Use the existing resend wait as the exponential portion's ceiling; a
-\ call with no automatic resend still establishes an account's first rest.
+\ Account probes have their own exponential rest, independent of the
+\ caller's transient resend policy.
 : QUOTA-MS ( ^window -- n )
    {: w :}
    FIRST-REST-MS w WINDOW-QUOTA-STRIKES @ 1- DOUBLINGS-MAX min lshift
-   w WINDOW-QUOTA-LIMIT @ min ;
+   RETRY-SECONDS-MAX 1000 * min ;
 
 : QUOTA-LANDED ( n n ^window ^call -- )
    {: fault:n now:n w:^ c :}
@@ -3658,15 +3659,14 @@ TASK:+USER PROBES nullable<receipt>
       some OF drop true ENDOF
    ;MATCH {: probe:bool :}
    fault E-QUOTA = if
-      c MODEL-CALL:RESEND-WAIT @ dup 0= if drop RETRY-SECONDS-MAX 1000 * then
-      RETRY-SECONDS-MAX 1000 * min w WINDOW-QUOTA-LIMIT MAX!
+      w WINDOW-QUOTA-STRIKES @ 0= r RECEIPT-QUOTA-FIRST !
       w WINDOW-QUOTA-STRIKES @ 0= probe or if
          w WINDOW-QUOTA-STRIKES @ 1+ DOUBLINGS-MAX min w WINDOW-QUOTA-STRIKES !
          now w QUOTA-MS TIME:NS-PER-MS * + w WINDOW-UNTIL MAX!
       then
       now r RECEIPT-RETRY-AFTER @ RETRY-SECONDS-MAX min 1000 * TIME:NS-PER-MS * + w WINDOW-UNTIL MAX!
    else probe if
-      fault 0= if 0 w WINDOW-QUOTA-STRIKES !  0 w WINDOW-QUOTA-LIMIT !  0 w WINDOW-UNTIL !
+      fault 0= if true r RECEIPT-QUOTA-CLEARED ! 0 w WINDOW-QUOTA-STRIKES !  0 w WINDOW-UNTIL !
       else now w QUOTA-MS TIME:NS-PER-MS * + w WINDOW-UNTIL MAX! then
    then then
    r DROP-PROBE ;
@@ -3680,7 +3680,7 @@ TASK:+USER PROBES nullable<receipt>
       none OF ENDOF
    ;MATCH
    fault E-QUOTA <> if exit then
-   c QUOTA-KEY$ {: key:str :}
+   c RECEIPT RECEIPT-QUOTA-KEY SPAN:$ {: key:str :}
    [: fault TIME:MONO-NS key WINDOW-FOR c QUOTA-LANDED ;] WITH-WINDOW-LOCK ;
 
 \ Unlinks the charge from the calling task's charges out, where it must be.
@@ -6181,7 +6181,7 @@ private
    c PLACE+ ;
 
 \ Whether the call's fault n clears without a person: the provider away (a
-\ spent quota is E-QUOTA), a cut stream or lost transfer, a key store that did
+\ spent quota is E-QUOTA and ends the call), a cut stream or lost transfer, a key store that did
 \ not answer. RESEND-WAIT! rests such a fault, and one PERSON-CLEARS?.
 : CLEARS? ( n ^call -- bool )
    {: code:n c :}
@@ -6205,7 +6205,7 @@ private
    ;MATCH ;
 
 \ Whether the call's fault n is a refusal of its account or key, which a
-\ person clears and RESEND-WAIT! rests until then: a spent quota, a key the
+\ person clears: a spent quota, a key the
 \ provider rejected, waited out until the store holds another when it does not
 \ know the key, a key store that refused the read.
 : PERSON-CLEARS? ( n ^call -- bool )
@@ -6218,7 +6218,8 @@ private
 \ without a person, else an error.
 : REPORT ( n ^call -- )
    {: code:n c :}
-   code REJECTION? code c CLEARS? or if LOG:WARN else LOG:ERROR then
+   code REJECTION? code c CLEARS? or
+   code E-QUOTA = c RECEIPT RECEIPT-QUOTA-FIRST @ 0= and or if LOG:WARN else LOG:ERROR then
    s" model" LOG:LINE
    code c REPORT+
    LOG:;LINE
@@ -6234,12 +6235,11 @@ private
    s" , window " tk-left tk-limit rq-left rq-limit METERS+
    s" , " LOG:TEXT+ out LOG:INT+ s"  tokens out" LOG:TEXT+ ;
 
-\ The class of a fault RESENDS? rests: quota, key for a key the provider or
+\ The class of a fault RESENDS? rests: key for a key the provider or
 \ its store refused, throttled, unavailable, transport, or secret for a key
 \ store that did not answer.
 : REST-CLASS$ ( n ^call -- str )
    {: code:n c :}
-   code E-QUOTA = if s" quota" exit then
    code E-KEY = code SECRET:E-ACCESS = or if s" key" exit then
    c LEDGER LEDGER-THROTTLED @ if s" throttled" exit then
    code E-UNAVAILABLE = if s" unavailable" exit then
@@ -6402,7 +6402,10 @@ ENUM put-event put ;ENUM
       ;MATCH
    then
    r RECEIPT-OUTCOME @ {: fault:n :}
-   replayed 0= if fault c QUOTA-RESULT then
+   replayed 0= if fault E-QUOTA = c LEFT? 0= and 0= if fault c QUOTA-RESULT then
+      r RECEIPT-QUOTA-CLEARED @ if
+         LOG:INFO s" model" LOG:LINE s" account quota restored" LOG:TEXT+
+         c PLACE+ LOG:;LINE then then
    fault replayed c END-RUN {: cancelled:bool e :}
    fault cancelled c END-LEDGER
    e ;
@@ -6599,7 +6602,7 @@ FSM:DEFINE LAND-MACHINE ( ^call ) land-step ending
 ENUM lookup-event missed replayed faulted ;ENUM
 ENUM build-event built faulted ;ENUM
 ENUM pace-event clear short ;ENUM
-ENUM dispatch-event armed held faulted ;ENUM
+ENUM dispatch-event armed faulted ;ENUM
 
 \ Restores the journal record in JOURNAL-RECORD-BYTES as the call's reply.
 : RESTORE ( ^call -- )
@@ -6696,16 +6699,8 @@ ENUM dispatch-event armed held faulted ;ENUM
    c CALL-HANDLE {: h:CURL:handle :}
    h c SET-HEADERS
    TASK:SELF-N 0<> if ['] OWNER-END TASK:SELF TASK:AT-EXIT then
-   true c QUOTA-DUE {: due:n :}
-   due 0<> if
-      h CURL:CLEANUP
-      OPTION:NONE c MODEL-CALL:HANDLE !
-      true c RECEIPT RECEIPT-QUOTA-HELD !
-      c MODEL-CALL:GATE @ TASK:WAIT-SEM
-      [: due c RECEIPT RECEIPT-DUE ! ;]
-      [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally
-      c exit
-   then
+   c QUOTA-KEY$ drop
+   true c QUOTA-DUE 0<> if E-QUOTA throw then
    h c BOUND c CHECK-STATUS
    c REQUEST-URL$ c AS-POST
    c MODEL-CALL:KIND @ MATCH call-kind
@@ -6723,7 +6718,7 @@ ENUM dispatch-event armed held faulted ;ENUM
 : DISPATCH ( ^call -- dispatch-event )
    {: c :}
    c [: POST ;] catch {: code:n :} drop
-   code 0= if c RECEIPT RECEIPT-QUOTA-HELD @ if construct dispatch-event held else construct dispatch-event armed then exit then
+   code 0= if construct dispatch-event armed exit then
    code c KEEP-FAULT
    c ENDED-NOW
    construct dispatch-event faulted ;
@@ -6933,7 +6928,6 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
       short     -  >held
    IN sending  DISPATCH ( dispatch-event )
       armed     -         >out
-      held      UNCHARGE  >held
       faulted   UNCHARGE  >ended
    FINAL out    -
    FINAL held   HOLD
@@ -6974,7 +6968,8 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    0 r RECEIPT-REPORT !
    construct key-fault none r RECEIPT-KEY-READ !
    0 r RECEIPT-RETRY-AFTER !
-   false r RECEIPT-QUOTA-HELD !
+   false r RECEIPT-QUOTA-FIRST !
+   false r RECEIPT-QUOTA-CLEARED !
    OPTION:NONE r RECEIPT-ENDING !
    r NO-CONNECTION ;
 
@@ -7183,8 +7178,7 @@ public
 \ transfer, one that timed out before its request was sent whole or a cut
 \ stream (E-TRANSPORT), or the key store not answering for now
 \ (SECRET:E-UNAVAILABLE) at the key read at dispatch. Or a refusal of the
-\ account or key a person clears, whose rest line says so: a spent quota
-\ (E-QUOTA), a key the provider rejected (E-KEY), which rests until the store
+\ key a person clears, whose rest line says so: a key the provider rejected (E-KEY), which rests until the store
 \ holds another when the provider does not know it, or the key store refusing
 \ the read (SECRET:E-ACCESS). Any other fault ends the call at once with its
 \ line, among them a missing, empty or non-printable key (E-KEY), the key
@@ -7194,7 +7188,7 @@ public
 \ sent again.
 : RESENDS? ( n ^call -- bool )
    {: code:n c :}
-   code c CLEARS? code c PERSON-CLEARS? or ;
+   code E-QUOTA = if false exit then code c CLEARS? code c PERSON-CLEARS? or ;
 
 \ The TIME:MONO-NS at which a resting call is sent again, or one waiting for
 \ another key looks at the store's again, or a held one senses its window
@@ -7310,8 +7304,7 @@ private
    {: c :}
    c RECEIPT {: r :}
    r RECEIPT-RETRY-AFTER @ RETRY-SECONDS-MAX min 1000 *
-   c REST-BOUND JITTER +
-   r RECEIPT-OUTCOME @ E-QUOTA = if c QUOTA-REST-MS max then {: ms:n :}
+   c REST-BOUND JITTER + {: ms:n :}
    1 r RECEIPT-RESENDS +!
    ms r RECEIPT-RESTED +!
    0 r RECEIPT-LOOKS !
@@ -7391,7 +7384,7 @@ private
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
    [: c REST-END-LOCKED LAND-CUT ;]
    [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally
-   c RECEIPT RECEIPT-QUOTA-HELD @ 0= if held E-CANCELLED true c UNBEGUN-RECORD then ;
+   held E-CANCELLED true c UNBEGUN-RECORD ;
 
 \ Lands a call stopped as its send landed or while it rests, never held.
 : LAND-CANCELLED ( ^call -- ) 0 swap LAND-STOPPED ;
@@ -7423,14 +7416,6 @@ private
 : HOLD-SENSE ( ^call -- hold-event )
    {: c :}
    c STOP-ASKED? if construct hold-event stopped exit then
-   c RECEIPT RECEIPT-QUOTA-HELD @ if
-      false c QUOTA-DUE {: due:n :}
-      due 0= if construct hold-event clear exit then
-      c MODEL-CALL:GATE @ TASK:WAIT-SEM
-      [: due c RECEIPT RECEIPT-DUE ! ;]
-      [: c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;] finally
-      construct hold-event short exit
-   then
    c ROOM-TAKEN? if construct hold-event clear exit then
    construct hold-event short ;
 
@@ -7438,11 +7423,6 @@ private
 \ tokens it charged and its window.
 : HELD-REPORT ( n ^call -- )
    {: ms:n c :}
-   c RECEIPT RECEIPT-QUOTA-HELD @ if
-      LOG:INFO s" model" LOG:LINE
-      c SENT-MODEL$ LOG:TEXT+ s"  held for account quota in " LOG:TEXT+
-      ms LOG:INT+ s"  ms" LOG:TEXT+ LOG:;LINE exit
-   then
    c WINDOW-SHOWN drop {: tk-left:n tk-limit:n rq-left:n rq-limit:n :}
    LOG:INFO s" model" LOG:LINE
    c NOTE$ {: note:str :}
@@ -7467,13 +7447,12 @@ private
    c HOLD-MS {: ms:n :}
    ms c LEDGER LEDGER-HELD-MS +!
    ms c HELD-REPORT
-   false c RECEIPT RECEIPT-QUOTA-HELD !
    1 c RECEIPT RECEIPT-BEGUN +!
    c UNCHARGE
    construct send-step building c SEND-RUN ;
 
 \ Rests a send that failed in RESENDS?'s class, for want of the provider, the
-\ transport, the quota, the key or its store, and sends it again when due,
+\ transport, the key or its store, and sends it again when due,
 \ until it is settled or stopped. A rest past its due is early again while the
 \ store holds the key the provider refused the call: nothing is sent, and its
 \ due moves on.

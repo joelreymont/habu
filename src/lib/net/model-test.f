@@ -1663,6 +1663,9 @@ variable CHAT-NS    \ TIME:MONO-NS as the last CHAT-CODE began
    M MODEL:INPUT-RESET s M MODEL:INPUT+ ;
 : CHAT ( -- ) s" valid" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT ;
 : FAILS ( str n -- ) {: a:str want:n :} a PREP CHAT-CODE want = ASSERT ;
+: QUOTA-DUE ( ^MODEL:call -- )
+   {: c:^ :} begin c MODEL:QUOTA-REST-MS dup 0 > while >MS TASK:SLEEP repeat drop ;
+: RECOVER-QUOTA ( -- ) M QUOTA-DUE CHAT ;
 : INPUT-LEN ( n -- n ) {: u:n :} PAD u >str M MODEL:INPUT+ u ;
 \ The deadline of an embedding whose case is not of one: none.
 : UNTIMED ( -- n ) TIME:FOREVER MS>N ;
@@ -2144,7 +2147,9 @@ variable NOTE-U
    s" response.failed" STREAMED-LOGGED
    s" http-quota" MODEL:E-QUOTA FAILS
    s" error" s" MODEL:E-QUOTA status 429 code insufficient_quota: quota spent" CHAT-LOGGED
+   RECOVER-QUOTA
    s" http-credit" MODEL:E-QUOTA FAILS
+   RECOVER-QUOTA
    s" failed-size" MODEL:E-CAPACITY FAILS
    s" failed-other" MODEL:E-HTTP FAILS
    M MODEL:ERROR$ s" bad prompt" STR:= ASSERT
@@ -2175,6 +2180,7 @@ variable NOTE-U
    MODEL-PEER:SPENT$ BODY+ s"  in # ms" SB-APPEND
    s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
    PLACE+ SB-LOGGED
+   RECOVER-QUOTA
    s" error-key" MODEL:E-KEY FAILS
    s" failed-key" MODEL:E-KEY FAILS
    s" error-rate" MODEL:E-UNAVAILABLE FAILS
@@ -5499,18 +5505,6 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    60000 M MODEL:RESEND-WAIT! ;
 
 
-: QUOTA-LINE ( str -- )
-   s" MODEL:E-QUOTA status 429 code insufficient_quota: quota spent in # ms" NOTED
-   s" quota" PERSON+ ;
-
-
-: CREDIT-LINE ( str -- )
-   s" MODEL:E-QUOTA status 200 code credit_balance_exhausted: You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/." ID-NOTED
-   MODEL-PEER:SPENT$ BODY+ s"  in # ms" SB-APPEND
-   s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
-   s" quota" PERSON+ ;
-
-
 : DENIED-LINE ( str -- )
    s" SECRET:E-ACCESS key service " KEY-NOTED
    KEY-ACCOUNT$ SB-APPEND s" : access denied" SB-APPEND
@@ -5888,26 +5882,22 @@ SHA256-CTX-BYTES 96 + BUFFER: DIGEST-WORK
    FIXTURE-KEY ;
 
 
-\ A call that rested on a 503 before its quota was spent has its error line
-\ at its first rest on the quota.
+\ A temporary outage may retry, but a spent quota terminates that attempt.
 : LATE-ALERT ( -- )
    1 M MODEL:RESEND-WAIT!
-   s" error" QUOTA-LINE  0 1 2 REST-IS
-   REST-COUNT LINES {: same:n before:n :}
+   RESEND-MARK
    s" http-busy" MODEL-PEER:FAIL-NEXT
    PURPOSE s" valid" PREP M MODEL:START
    SERVE-TO-REST
    s" http-quota" MODEL-PEER:FAIL-NEXT
-   SERVE-RESENT
-   same before 1+ ONE-REST
-   AWAIT-CODE 0= ASSERT
+   AWAIT-CODE MODEL:E-QUOTA = ASSERT
+   M MODEL:RESEND-DUE 0= ASSERT SENDS-SINCE 2 = ASSERT
+   M MODEL:QUOTA-REST-MS 0 > ASSERT PURPOSE RECOVER-QUOTA
    60000 M MODEL:RESEND-WAIT! ;
-
 
 \ With RESEND-WAIT! on, a send that fails for want of the transport or the
 \ key's store rests, its one line a rest line. So does one the provider
-\ refuses for its account or key, a spent quota (a 429 or an error in a
-\ stream) or a rejected key (KEY-MENDED), and one
+\ refuses for its key (KEY-MENDED), and one
 \ whose key store refuses the read, until a person has settled it. A missing
 \ key and a store that is not set up settle after no send with their one error
 \ line, as do a model the provider does not serve (a 404, or a 403 coded
@@ -5936,10 +5926,6 @@ SHA256-CTX-BYTES 96 + BUFFER: DIGEST-WORK
    s" : store not set up, or service or account invalid" SB-APPEND PLACE+
    s" valid" SECRET:E-CONFIG [: SB-COUNT ;] 0 SETTLES-ON
    0 READ-FAULT!
-   [: QUOTA-LINE ;] [: s" http-quota" MODEL-PEER:FAIL-NEXT ;] [: ;] 1
-   RESTS-TWICE
-   [: CREDIT-LINE ;] [: s" error-quota" MODEL-PEER:FAIL-NEXT ;] [: ;] 1
-   RESTS-TWICE
    KEY-MENDED
    KEY-ASKED
    LATE-ALERT
@@ -6197,30 +6183,6 @@ SHA256-CTX-BYTES 96 + BUFFER: DIGEST-WORK
    SENDS-SINCE 1 = ASSERT
    RECORDS-SINCE 2 = ASSERT
    s" outcome" RECORDED s" cancelled" STR-IS ;
-
-
-\ REQUEST-STOP on a call that rests on a spent quota lands it E-CANCELLED at
-\ its next SERVE.
-: QUOTA-STOP ( -- )
-   M MODEL:CLOSE SETUP
-   TEST-RECORDER
-   60000 M MODEL:RESEND-WAIT!
-   RESEND-MARK
-   s" http-quota" MODEL-PEER:FAIL-NEXT
-   PURPOSE s" valid" PREP M MODEL:START
-   SERVE-TO-REST
-   M MODEL:REQUEST-STOP
-   M MODEL:SERVE ASSERT
-   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
-   SENDS-SINCE 1 = ASSERT
-   RECORDS-SINCE 2 = ASSERT
-   s" outcome" RECORDED s" cancelled" STR-IS
-   \ Stopping a call does not clear the account's exhaustion. Recover it
-   \ through an actual probe before the next independent fixture.
-   M MODEL:CLOSE SETUP
-   s" valid" M START-CHAT
-   M MODEL:RESEND-DUE 0<> ASSERT
-   M MODEL:AWAIT M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT ;
 
 
 \ A REQUEST-STOP from another task while the call waits for another key wakes
@@ -8142,9 +8104,8 @@ variable KEY-U
    CANCELLED-HOLD-MS
    EMBED-HELD EMBED-THROTTLED UNREPORTED-EMBEDS ;
 
-\ One exhausted account covers independent model calls. Only the first
-\ due probe can reach the peer; another refusal lengthens the shared rest,
-\ while a successful probe lets the other calls proceed.
+\ One exhausted account covers independent model calls. Every caller sees
+\ a terminal typed fault; only a due probe can send, no waiter or record.
 : QUOTA-ACCOUNT ( -- )
    s" quota: resolved credential shared across model and item aliases" T-LABEL
    1 SETUP-CALL 2 SETUP-CALL 3 SETUP-CALL
@@ -8153,78 +8114,67 @@ variable KEY-U
    s" another-model" 1 CALL MODEL:GENERATION-MODEL!
    s" third-model" 2 CALL MODEL:GENERATION-MODEL!
    4000 M MODEL:RESEND-WAIT!
-   4000 1 CALL MODEL:RESEND-WAIT!
-   4000 2 CALL MODEL:RESEND-WAIT!
    MODEL-PEER:CALLS@ {: before:n :}
    s" error-quota" s" 3" MODEL-PEER:FAIL-AFTER
-   mono-ns {: began:n :}
-   s" valid" M START-CHAT SERVE-TO-REST
-   M MODEL:RESEND-DUE began - 3000000000 >= ASSERT
-   s" valid" 1 CALL START-CHAT  s" valid" 2 CALL START-CHAT
-   1 CALL MODEL:RESEND-DUE 0<> ASSERT
-   2 CALL MODEL:RESEND-DUE 0<> ASSERT
+   s" valid" M START-CHAT AWAIT-CODE MODEL:E-QUOTA = ASSERT
+   M MODEL:RESEND-DUE 0= ASSERT M MODEL:QUOTA-REST-MS 2000 > ASSERT
+   s" valid" 1 CALL START-CHAT s" valid" 2 CALL START-CHAT
+   [: 1 CALL MODEL:AWAIT ;] catch MODEL:E-QUOTA = ASSERT
+   [: 2 CALL MODEL:AWAIT ;] catch MODEL:E-QUOTA = ASSERT
+   1 CALL MODEL:RESEND-DUE 0= ASSERT
+   2 CALL MODEL:QUOTA-REST-MS 0 > ASSERT
    MODEL-PEER:CALLS@ before 1+ = ASSERT
-   s" quota: a held call can cancel without a send or record" T-LABEL
+   s" quota: known rest needs no send or record" T-LABEL
    RECORDS-MADE @ {: recorded:n :}
    0 [: TEST-RECORD ;] [: TEST-REJECT ;] 3 CALL MODEL:RECORDER!
    s" assemble" 3 CALL MODEL:PURPOSE!
    s" valid" 3 CALL START-CHAT
-   3 CALL MODEL:CANCEL ASSERT
-   [: 3 CALL MODEL:AWAIT ;] catch MODEL:E-CANCELLED = ASSERT
-   RECORDS-MADE @ recorded = ASSERT
-   MODEL-PEER:CALLS@ before 1+ = ASSERT
-   s" quota: a different resolved credential is independent" T-LABEL
+   [: 3 CALL MODEL:AWAIT ;] catch MODEL:E-QUOTA = ASSERT
+   RECORDS-MADE @ recorded = ASSERT MODEL-PEER:CALLS@ before 1+ = ASSERT
+   s" quota: different resolved credential is independent" T-LABEL
    3 CALL MODEL:CLOSE 3 SETUP-CALL
    KEY-SERVICE$ s" other-model-account" s" local-other-key" SECRET:WRITE
    KEY-SERVICE$ s" other-model-account" 3 CALL MODEL:API-KEY!
-   s" valid" 3 CALL START-CHAT
-   3 CALL MODEL:RESEND-DUE 0= ASSERT
-   3 CALL MODEL:AWAIT 3 CALL MODEL:CLOSE
-   MODEL-PEER:CALLS@ before 2 + = ASSERT
-   s" quota: a waiting call resolves its credential again before dispatch" T-LABEL
+   s" valid" 3 CALL START-CHAT 3 CALL MODEL:AWAIT
+   3 CALL MODEL:CLOSE MODEL-PEER:CALLS@ before 2 + = ASSERT
+   s" quota: a later attempt resolves a changed credential" T-LABEL
    3 SETUP-CALL
    KEY-SERVICE$ s" rotating-model-account" KEY$ SECRET:WRITE
    KEY-SERVICE$ s" rotating-model-account" 3 CALL MODEL:API-KEY!
-   s" valid" 3 CALL START-CHAT
-   3 CALL MODEL:RESEND-DUE 0<> ASSERT
+   s" valid" 3 CALL START-CHAT [: 3 CALL MODEL:AWAIT ;] catch MODEL:E-QUOTA = ASSERT
    KEY-SERVICE$ s" rotating-model-account" s" local-other-key" SECRET:WRITE
-   REST-OVER drop
-   3 CALL MODEL:AWAIT 3 CALL MODEL:CLOSE
+   s" valid" 3 CALL START-CHAT 3 CALL MODEL:AWAIT 3 CALL MODEL:CLOSE
    MODEL-PEER:CALLS@ before 3 + = ASSERT
    s" quota: one failed probe extends the shared rest" T-LABEL
+   1 CALL QUOTA-DUE
    s" http-quota" MODEL-PEER:FAIL-NEXT
-   mono-ns {: sent:n :}
-   1 CALL MODEL:SERVE drop
-   2 CALL MODEL:SERVE 0= ASSERT
-   M MODEL:SERVE 0= ASSERT
-   begin 1 CALL MODEL:RESEND-DUE 0= while
-      1 CALL MODEL:SERVE 0= ASSERT SERVE-PAUSE
-   repeat
-   1 CALL MODEL:RESEND-DUE sent - 2000000000 >= ASSERT
+   s" valid" 1 CALL START-CHAT [: 1 CALL MODEL:AWAIT ;] catch MODEL:E-QUOTA = ASSERT
+   1 CALL MODEL:QUOTA-REST-MS 1000 > ASSERT
+   s" valid" 2 CALL START-CHAT [: 2 CALL MODEL:AWAIT ;] catch MODEL:E-QUOTA = ASSERT
    MODEL-PEER:CALLS@ before 4 + = ASSERT
-   s" quota: a successful probe releases other calls" T-LABEL
-   M MODEL:CANCEL ASSERT  AWAIT-CODE MODEL:E-CANCELLED = ASSERT
-   2 CALL MODEL:AWAIT
+   s" quota: successful probe permits a fresh other call" T-LABEL
+   2 CALL QUOTA-DUE
+   s" valid" 2 CALL START-CHAT 2 CALL MODEL:AWAIT
    2 CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
-   1 CALL MODEL:AWAIT
+   s" valid" 1 CALL START-CHAT 1 CALL MODEL:AWAIT
    1 CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
    MODEL-PEER:CALLS@ before 6 + = ASSERT
-   1 CALL MODEL:CLOSE  2 CALL MODEL:CLOSE
+   1 CALL MODEL:CLOSE 2 CALL MODEL:CLOSE
    0 M MODEL:RESEND-WAIT! T-LABEL-CLEAR ;
 
 $10000 TASK:TASK QUOTA-TASK
 TASK:SEMAPHORE QUOTA-START
 TASK:SEMAPHORE QUOTA-READY
-variable QUOTA-HELD-COUNT
+variable QUOTA-BLOCKED
 
 : QUOTA-WORK ( n -- )
    {: i:n :}
    QUOTA-START TASK:WAIT-SEM
    s" valid" i CALL START-CHAT
-   i CALL MODEL:RESEND-DUE 0<> if 1 QUOTA-HELD-COUNT atomic-add drop then
    QUOTA-READY TASK:SIGNAL-SEM
-   i CALL MODEL:AWAIT
-   i CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= bool>n TASK:RETURN ;
+   [: i CALL MODEL:AWAIT ;] catch {: code:n :}
+   code MODEL:E-QUOTA = if 1 QUOTA-BLOCKED atomic-add drop 1 TASK:RETURN exit then
+   code 0= if i CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= bool>n else 0 then TASK:RETURN ;
 
 : PROBE-ONE ( -- ) 1 QUOTA-WORK ;
 : PROBE-TWO ( -- ) 2 QUOTA-WORK ;
@@ -8235,9 +8185,7 @@ variable QUOTA-HELD-COUNT
       err OF drop FAIL ENDOF
    ;MATCH ;
 
-\ A pair of independent task starters races for an expired account rest.
-\ The peer holds its first reply; the other starter cannot dispatch until
-\ that probe succeeds, even though its own configured item is an alias.
+\ When one recovery probe is in flight, an alias immediately rejects.
 : QUOTA-CONCURRENT ( -- )
    s" quota: independent tasks compete for one recovery probe" T-LABEL
    1 SETUP-CALL 2 SETUP-CALL
@@ -8245,29 +8193,24 @@ variable QUOTA-HELD-COUNT
    4000 M MODEL:RESEND-WAIT!
    MODEL-PEER:CALLS@ {: before:n :}
    s" http-quota" MODEL-PEER:FAIL-NEXT
-   s" valid" M START-CHAT SERVE-TO-REST
-   REST-OVER drop
-   M MODEL:CANCEL ASSERT AWAIT-CODE MODEL:E-CANCELLED = ASSERT
-   0 QUOTA-START TASK:SEMAPHORE-INIT
-   0 QUOTA-READY TASK:SEMAPHORE-INIT
-   0 QUOTA-HELD-COUNT atomic!
+   s" valid" M START-CHAT AWAIT-CODE MODEL:E-QUOTA = ASSERT
+   M QUOTA-DUE
+   0 QUOTA-START TASK:SEMAPHORE-INIT 0 QUOTA-READY TASK:SEMAPHORE-INIT
+   0 QUOTA-BLOCKED atomic!
    s" flex-gate" MODEL-PEER:FAIL-NEXT
    ['] PROBE-ONE WORK-TASK TASK:ACTIVATE
    ['] PROBE-TWO QUOTA-TASK TASK:ACTIVATE
-   QUOTA-START TASK:SIGNAL-SEM  QUOTA-START TASK:SIGNAL-SEM
-   QUOTA-READY TASK:WAIT-SEM  QUOTA-READY TASK:WAIT-SEM
+   QUOTA-START TASK:SIGNAL-SEM QUOTA-START TASK:SIGNAL-SEM
+   QUOTA-READY TASK:WAIT-SEM QUOTA-READY TASK:WAIT-SEM
    MODEL-PEER:AWAIT-HOLD
    MODEL-PEER:CALLS@ before 2 + = ASSERT
-   s" quota: exactly one task waits while the probe is in flight" T-LABEL
-   QUOTA-HELD-COUNT atomic@ 1 = ASSERT
-   s" quota: the other task proceeds after the probe succeeds" T-LABEL
    MODEL-PEER:LET-GO
    WORK-TASK QUOTA-JOIN QUOTA-TASK QUOTA-JOIN
-   MODEL-PEER:CALLS@ before 3 + = ASSERT
+   QUOTA-BLOCKED atomic@ 1 = ASSERT
+   MODEL-PEER:CALLS@ before 2 + = ASSERT
+   CHAT MODEL-PEER:CALLS@ before 3 + = ASSERT
    1 CALL MODEL:CLOSE 2 CALL MODEL:CLOSE
    QUOTA-START TASK:SEMAPHORE-DESTROY QUOTA-READY TASK:SEMAPHORE-DESTROY T-LABEL-CLEAR ;
-
-
 : CASES ( -- )
    SETUP
    M MODEL:CANCEL 0= ASSERT
@@ -8307,7 +8250,7 @@ variable QUOTA-HELD-COUNT
    CUT-REST HALT-AT-DUE CANCELLED-TWICE
    LOOKUP-FAULT PUT-FAULT CUT-KEY PROVIDER-KEY
    WHAT-RESTS UNRECORDED-REST RESTS-AGAIN RETRY-AFTER-REST EVENT-REST SLOW-BODY
-   FIRST-REST SLOW-DOWN STOP-REST LAST-REST QUOTA-STOP KEY-STOP
+   FIRST-REST SLOW-DOWN STOP-REST LAST-REST KEY-STOP
    LAST-SENT-REST
    M MODEL:CLOSE
    SETUP QUOTA-ACCOUNT
