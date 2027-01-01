@@ -301,13 +301,12 @@ EXPORT PDF-IMAGE:TILES-IN
    200 false MASK-MARK 2000 false MASK-MARK 2dup T= s" mask reader peak bytes: " type . . cr
    200 true MASK-MARK 2000 true MASK-MARK 2dup T= s" predicted mask reader peak bytes: " type . . cr ;
 : IMAGE-MEMORY ( -- ) 200 IMAGE-MARK 2000 IMAGE-MARK T= ;
-: STANDARD-GLYPH ( str n r r r ^VEC:vector<u8> ^VEC:vector<r> -- )
-   {: raw:str code:n off:r width:r step:r out:^ advances:^ :}
-   raw out VEC:APPEND width advances VEC:PUSH ! ;
+: STANDARD-GLYPH ( str n r r r n ^VEC:vector<u8> ^VEC:vector<r> -- )
+   {: raw:str code:n off:r width:r step:r glyph:n out:^ advances:^ :}
+   glyph advances VEC:COUNT 1+ T= raw out VEC:APPEND width advances VEC:PUSH ! ;
 : STANDARD-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> ^VEC:vector<r> ^PDF-RENDER:page -- r )
    {: raw:str g:^ matrix:PDF-GRAPHICS:matrix fonts:^ out:^ advances:^ render:^ :}
-   raw g fonts [: out advances STANDARD-GLYPH ;] PDF-FONT:GLYPHS-EACH {: expected:r :}
-   raw g matrix render PDF-RENDER:SHOW expected f= TTRUE expected ;
+   raw g matrix render [: out advances STANDARD-GLYPH ;] PDF-RENDER:SHOW-EACH ;
 : STANDARD-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena str r -- )
    {: ix:^ p:^ a:^ expected:str width:r :}
    ix p a PDF-FONT:OPEN {: fonts:^ :}

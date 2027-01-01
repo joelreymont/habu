@@ -110,8 +110,8 @@ private
       cubic OF s x0 y0 x1 y1 x2 y2 RASTER:CURVE x2 y2 p CURRENT ENDOF
       close OF s RASTER:CLOSE p PAGE-START-X @ p PAGE-START-Y @ p CURRENT ENDOF
    ;MATCH ;
-: GLYPH ( str n r r r ^PDF-TEXT:text-state PDF-GRAPHICS:matrix n ^page -- )
-   {: raw:str code:n off:r width:r step:r g:^ m:PDF-GRAPHICS:matrix units:n p:^ :}
+: GLYPH ( n r ^PDF-TEXT:text-state PDF-GRAPHICS:matrix n n ^page -- )
+   {: code:n off:r g:^ m:PDF-GRAPHICS:matrix units:n id:n p:^ :}
    p PAGE-RASTER @ {: s:^ :} p PAGE-FONTS @ {: fonts:^ :}
    p PAGE-MATRIX @ g m off units PDF-TEXT:GLYPH-MATRIX PDF-GRAPHICS:PRODUCT
    s swap MATRIX s RASTER:PATH
@@ -119,17 +119,27 @@ private
    0= if drop PDF:E-STREAM-FORM throw then units <> if PDF:E-SYNTAX throw then
    g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
    g PDF--TEXT-TEXT--STATE:MODE @ {: mode:n :}
-   p GLYPH-ID {: id:n :}
    mode 1 <> if s style PDF--GRAPHICS-STYLE:FILL COLOUR p false mode 2 = id FILL then
    mode 0<> if p style g PDF--TEXT-TEXT--STATE:CTM @ PEN s style PDF--GRAPHICS-STYLE:STROKE COLOUR p false id STROKE then ;
+: GLYPH-EVENT ( str n r r r ^PDF-TEXT:text-state PDF-GRAPHICS:matrix n ^page [ str n r r r n -- ] -- )
+   {: raw:str code:n off:r width:r step:r g:^ m:PDF-GRAPHICS:matrix units:n p:^ sink :}
+   p GLYPH-ID {: id:n :}
+   code off g m units id p GLYPH
+   raw code off width step id sink execute ;
 public
-: SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^page -- r )
-   {: raw:str g:^ m:PDF-GRAPHICS:matrix p:^ :}
+\ Borrow each already decoded glyph exactly once, after its actual paint.
+\ Its ID is valid until this rendered page ends; mode 3 and space retain
+\ evidence but contribute no painted pixels. The text-state is lent by the
+\ enclosing show visitor. Render-only pages assign ID zero.
+: SHOW-EACH ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^page [ str n r r r n -- ] -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix p:^ sink :}
    p PAGE-FONTS @ {: fonts:^ :} g PDF--TEXT-TEXT--STATE:MODE @ {: mode:n :}
-   mode 3 = if raw g fonts [: drop drop 2drop drop p GLYPH-ID drop ;] PDF-FONT:GLYPHS-EACH exit then
+   mode 3 = if raw g fonts [: p GLYPH-ID sink execute ;] PDF-FONT:GLYPHS-EACH exit then
    mode 0< mode 2 > or if PDF:E-STREAM-FORM throw then
    fonts g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:UNITS 0= if drop PDF:E-STREAM-FORM throw then {: units:n :}
-   raw g fonts [: g m units p GLYPH ;] PDF-FONT:GLYPHS-EACH ;
+   raw g fonts [: g m units p sink GLYPH-EVENT ;] PDF-FONT:GLYPHS-EACH ;
+: SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^page -- r )
+   [: 2drop 2drop 2drop ;] SHOW-EACH ;
 : CHECK ( str -- )
    {: op:str :}
    op s" K" STR:= op s" k" STR:= or if PDF:E-STREAM-FORM throw then
@@ -162,6 +172,7 @@ public
 : OPEN-VISIBLE ( ^PDF:index ^PDF:page ^PDF-FONT:fonts n ^ARENA:arena -- ^page )
    {: ix:^ p:^ fonts:^ maximum:n a:^ :} ix p fonts maximum a OPEN {: render:^ :}
    render PAGE-RASTER @ a PDF-VISIBILITY:OPEN NULLABLE:SOME render PAGE-VISIBILITY ! render ;
+: SURFACE ( ^page -- ^RASTER:surface ) PAGE-RASTER @ ;
 : VISIBLE? ( ^page n -- bool )
    {: p:^ id:n :} p PAGE-VISIBILITY @ MATCH nullable
       none OF PDF:E-STREAM-FORM throw ENDOF some OF id PDF-VISIBILITY:VISIBLE? ENDOF ;MATCH ;
