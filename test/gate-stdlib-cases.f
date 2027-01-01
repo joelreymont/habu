@@ -635,6 +635,7 @@ SUITE html
 \ requirement (docs/bootstrap.md "Requirements").
 SUITE font-native
    test/font-native.f
+   test/font-outline.f
 ;SUITE
 
 \ C calling back into checked code through libc's qsort and pthread_create, on
