@@ -4443,6 +4443,325 @@ variable GOT-NS           \ TIME:MONO-NS as KEEP-GET last ran
    SENT-AGAIN ;
 
 
+TYPED-VARIABLE TAKEN ^VEC:vector<u8>   \ what M's recorder took
+variable TOOK                          \ whether REPLY-RECORD last answered true
+variable TAKE-ID                       \ the call id the last take named
+\ The record taken for call id into TAKEN, whose `>` goes.
+: TAKE ( n -- ) dup TAKE-ID ! TAKEN @ M MODEL:REPLY-RECORD TOOK ! ;
+: TAKEN$ ( -- str ) TAKEN @ VEC:BYTES ;
+: TAKE-RESET ( -- )
+   TAKEN @ 0 VEC:RESIZE s" >" TAKEN @ VEC:APPEND
+   false TOOK ! 0 TAKE-ID ! 0 LOCK-RUNS ! 0 LOCK-ENDS ! ;
+\ A recorder that takes its send's record as TEST-RECORD's call; the text it
+\ was handed is unchanged after.
+: TAKE-RECORD ( n str -- n )
+   {: ctx:n record:str :}
+   ctx record TEST-RECORD {: id:n :}
+   id TAKE
+   record RECORDER$ STR:= ASSERT
+   id ;
+\ A recorder that takes the record its put gets, then throws.
+: TAKE-THROW ( n str -- n ) drop drop 0 TAKE E-RECORDER throw ;
+: TAKING ( [ n str -- n ] -- )
+   {: record :}
+   0 record [: TEST-REJECT ;] M MODEL:RECORDER! TAKE-RESET ;
+
+
+\ The request the last chat kept, asked for again, has the input t.
+: KEPT-INPUT ( str -- ) {: t:str :}
+   PURPOSE M MODEL:JOURNAL-INPUT$ t STR:= ASSERT ;
+
+
+\ The chat request `text` ends in `code`, 0 for none.
+: ENDS ( str n -- )
+   {: s:str code:n :} PURPOSE s PREP CHAT-CODE code = ASSERT ;
+
+
+\ A recorder that never asks has the put run. One that takes its record has
+\ none: it took what the put was given for the same reply under the same id.
+\ One that takes it and throws has the put run, given that record.
+: TAKEN-AS-PUT ( str n -- )
+   {: s:str code:n :}
+   COUNTED-JOURNAL TEST-RECORDER
+   s code ENDS
+   ARRIVED-PUTS @ 1 = ASSERT
+   -1 RECORDS-MADE +!
+   [: TAKE-RECORD ;] TAKING
+   s code ENDS
+   ARRIVED-PUTS @ 1 = ASSERT
+   TOOK @ ASSERT
+   M MODEL:CALL-ID TAKE-ID @ = ASSERT
+   M MODEL:RECORD-FAULT 0= ASSERT
+   TAKEN$ RECORD$ STR:= ASSERT
+   code 0<> if INPUT$ KEPT-INPUT then
+   [: TAKE-THROW ;] TAKING
+   s code 0= if E-RECORDER else code then ENDS
+   ARRIVED-PUTS @ 2 = ASSERT
+   TOOK @ ASSERT
+   M MODEL:RECORD-FAULT E-RECORDER = ASSERT
+   TAKEN$ RECORD$ STR:= ASSERT
+   INPUT$ KEPT-INPUT ;
+
+
+\ A call other than a chat that a recorder takes the record of has no put: it
+\ took what the put was given for the same reply under the same id.
+: KIND-TAKEN ( [ -- ] -- )
+   {: call :}
+   COUNTED-JOURNAL TEST-RECORDER
+   PURPOSE call execute
+   ARRIVED-PUTS @ 1 = ASSERT
+   -1 RECORDS-MADE +!
+   [: TAKE-RECORD ;] TAKING
+   PURPOSE call execute
+   ARRIVED-PUTS @ 1 = ASSERT
+   TOOK @ ASSERT
+   TAKEN$ RECORD$ STR:= ASSERT ;
+
+
+\ The recorder ran once, asked for its record and got none.
+: TOOK-NONE ( -- )
+   TAKE-ID @ RECORDS-MADE @ = ASSERT
+   TOOK @ 0= ASSERT
+   TAKEN$ STR:LEN 0= ASSERT ;
+
+
+\ A send the journal keeps nothing of gives its recorder no record, and the
+\ chat's request is asked for again under the input it was sent under.
+: TAKEN-NONE ( str n -- )
+   {: s:str code:n :}
+   TAKE-RESET
+   s ASK
+   s code ENDS
+   TOOK-NONE
+   ASKED$ KEPT-INPUT ;
+
+
+\ REPLY-RECORD is E-STATE while no recorder of the call runs.
+: TAKE-CODE ( -- n ) 0 [: TAKE 0 ;] CODE-OF ;
+variable PUT-TAKE    \ what TAKE-CODE gave in a put
+: TAKE-PUT ( n str str -- ) drop drop drop TAKE-CODE PUT-TAKE ! ;
+
+
+\ A record a recorder took replays as the one a put got: the call id it
+\ names, no request, no recorder run.
+: TAKEN-REPLAYS ( -- )
+   [: TAKE-RECORD ;] TAKING
+   s" valid" 0 ENDS
+   RECORDS-MADE @ {: made:n :}
+   MODEL-PEER:CALLS@ {: calls:n :}
+   0 TAKE-ID !
+   PURPOSE s" valid" ASK
+   TAKEN$ M MODEL:REPLAY TRUE-CONTENT$ STR:= ASSERT
+   M MODEL:CALL-ID made = ASSERT
+   RECORDS-MADE @ made = ASSERT
+   MODEL-PEER:CALLS@ calls = ASSERT
+   TAKE-ID @ 0= ASSERT
+   TAKE-CODE MODEL:E-STATE = ASSERT ;
+
+
+\ M's recorder takes the record its journal's put gets and no put runs; a
+\ send that leaves none gives none.
+: TAKEN-RECORDS ( -- )
+   false RECORDER-FAIL !
+   s" valid" 0 TAKEN-AS-PUT
+   s" length" MODEL:E-INCOMPLETE TAKEN-AS-PUT
+   s" too-large" MODEL:E-CAPACITY TAKEN-AS-PUT
+   [: EMBEDDINGS ;] KIND-TAKEN
+   s" kind" RECORDED s" embedding" STR-IS
+   [: s" valid" PREP M MODEL:COUNT-INPUT drop ;] KIND-TAKEN
+   s" kind" RECORDED s" input_tokens" STR-IS
+   [: s" valid" PREP M MODEL:COMPACT ;] KIND-TAKEN
+   s" kind" RECORDED s" compaction" STR-IS
+   COUNTED-JOURNAL
+   [: TAKE-RECORD ;] TAKING
+   s" plain-json" MODEL:E-RESPONSE TAKEN-NONE
+   s" http-error" MODEL:E-UNAVAILABLE TAKEN-NONE
+   TAKE-RESET
+   PURPOSE HOLD
+   M MODEL:CANCEL ASSERT
+   CANCELLED
+   TOOK-NONE
+   ARRIVED-PUTS @ 0= ASSERT
+   TAKEN-REPLAYS
+   0 PUT-TAKE !
+   0 [: CAPTURE-GET ;] [: TAKE-PUT ;] M MODEL:JOURNAL!
+   TEST-RECORDER
+   s" valid" 0 ENDS
+   PUT-TAKE @ MODEL:E-STATE = ASSERT ;
+
+
+\ With no journal a recorder gets no record.
+: UNJOURNALED-TAKE ( -- )
+   [: TAKE-RECORD ;] TAKING
+   s" valid" 0 ENDS
+   TOOK-NONE ;
+
+
+: LOCKED-TAKE ( n str -- n ) drop drop LOCK-ONCE 1 TAKE 1 ;
+: TAKE-LOCKED ( n str -- n ) drop drop 1 TAKE LOCK-ONCE 1 ;
+
+
+\ An owed recorder that no task runs gives no record.
+: OWED-TAKE ( -- ) TAKE-CODE MODEL:E-STATE = ASSERT AWAIT-WORK ;
+
+
+\ A halt cuts M's recorder at its first run; its run again takes the record
+\ and leaves nothing owed, and no put runs.
+: TAKE-HALTED ( [ n str -- n ] -- )
+   {: record :}
+   0 LOCK-ENTERED TASK:SEMAPHORE-INIT
+   COUNTED-JOURNAL
+   record TAKING
+   PURPOSE s" valid" PREP
+   ['] OWED-TAKE LOCK-HALTED CANCELLED RAN-OWED M MODEL:CLOSE RAN-OWED
+   TOOK @ ASSERT
+   ARRIVED-PUTS @ 0= ASSERT
+   LOCK-ENTERED TASK:SEMAPHORE-DESTROY ;
+
+
+\ A recorder cut after it took the record takes the same bytes again.
+: TAKE-CUT ( -- )
+   [: LOCKED-TAKE ;] TAKE-HALTED
+   TAKEN$ {: once:str :}
+   once KEPT 65536 SPAN:MAKE SPAN:COPY once STR:LEN KEPT-U !
+   KEPT$ s" call_id" MEMBER 1 INT-IS
+   SETUP
+   [: TAKE-LOCKED ;] TAKE-HALTED
+   TAKEN$ KEPT$ STR:= ASSERT ;
+
+
+EXPORT MODEL:TAKE-PREPARED   \ whether JOURNAL-INPUT$ left the call a request to send
+create JUDGED 32768 allot          \ the request JUDGE last read
+variable JUDGED-U
+: JUDGED$ ( -- str ) JUDGED JUDGED-U @ >str ;
+\ A reject that reads the judged chat's request, the same twice.
+: JUDGE ( n n -- )
+   drop drop
+   M MODEL:JOURNAL-INPUT$ {: s:str :}
+   s JUDGED 32768 SPAN:MAKE SPAN:COPY s STR:LEN JUDGED-U !
+   M MODEL:JOURNAL-INPUT$ JUDGED$ STR:= ASSERT ;
+: JUDGE-THROW ( n n -- ) JUDGE E-RECORDER throw ;
+: REJECT-CODE ( -- n ) 0 [: drop M MODEL:REJECTED 0 ;] CODE-OF ;
+
+
+\ REJECTED, ending in `code`, reads the request t of M's last chat and leaves
+\ nothing prepared.
+: JUDGES ( str n -- )
+   {: t:str code:n :}
+   0 JUDGED-U !
+   REJECT-CODE code = ASSERT
+   t STR:LEN 0<> ASSERT
+   JUDGED$ t STR:= ASSERT
+   M TAKE-PREPARED 0= ASSERT ;
+
+\ REJECTED's reject gets E-STATE in place of a request.
+: UNJUDGED ( -- ) REJECT-CODE MODEL:E-STATE = ASSERT ;
+
+
+\ The chat `text`, ending in `code`, has its record taken, and its reject
+\ reads the request the journal looked up.
+: TAKEN-JUDGED ( str n -- )
+   0 GOT-U ! ENDS GOT$ 0 JUDGES ;
+
+
+\ A chat the reject judged keeps its reply and is used up.
+: USED-UP ( -- )
+   M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   PURPOSE CHAT-CODE MODEL:E-STATE = ASSERT ;
+
+
+\ The rejects of chats sent again, each looked up again: at the standard
+\ tier, and after a rest.
+: RESENT-JUDGED ( -- )
+   s" flex" M MODEL:SERVICE-TIER! true M MODEL:TIER-RESEND!
+   RESEND-MARK
+   s" flex-then" 0 TAKEN-JUDGED
+   SENDS-SINCE 2 = ASSERT
+   s" " M MODEL:SERVICE-TIER! false M MODEL:TIER-RESEND!
+   60000 M MODEL:RESEND-WAIT!
+   RESEND-MARK
+   s" http-busy" MODEL-PEER:FAIL-NEXT
+   s" valid" 0 TAKEN-JUDGED
+   SENDS-SINCE 2 = ASSERT
+   0 M MODEL:RESEND-WAIT! ;
+
+
+\ The rejects of a chat whose put ran, then of it replayed by the journal and
+\ by REPLAY, whose input the call holds.
+: HELD-JUDGED ( -- )
+   0 [: TEST-RECORD ;] [: JUDGE ;] M MODEL:RECORDER!
+   s" valid" 0 ENDS
+   INPUT$ GOT$ STR:= ASSERT
+   INPUT$ 0 JUDGES
+   USED-UP
+   true JOURNAL-READY !
+   0 [: JOURNAL-GET ;] [: JOURNAL-PUT ;] M MODEL:JOURNAL!
+   MODEL-PEER:CALLS@ {: calls:n :}
+   s" valid" 0 ENDS
+   INPUT$ 0 JUDGES
+   PURPOSE s" valid" ASK
+   RECORD$ M MODEL:REPLAY TRUE-CONTENT$ STR:= ASSERT
+   ASKED$ 0 JUDGES
+   USED-UP
+   MODEL-PEER:CALLS@ calls = ASSERT ;
+
+
+\ In the recorder's reject JOURNAL-INPUT$ gives the request of the chat judged,
+\ however it was sent and ended, or is E-STATE: once a setter ran, the next
+\ request was built or finished, or a count ran since that chat.
+: JUDGED-CHATS ( -- )
+   SETUP
+   \ Its lines name it, so the cases that count theirs do not find them.
+   s" judged" M MODEL:LOG-NOTE!
+   0 [: TAKE-RECORD ;] [: JUDGE ;] M MODEL:RECORDER!
+   PURPOSE s" valid" ASK
+   M MODEL:CHAT drop
+   ASKED$ 0 JUDGES
+   0 [: KEEP-GET ;] [: COUNTED-PUT ;] M MODEL:JOURNAL!
+   0 ARRIVED-PUTS !
+   s" valid" 0 TAKEN-JUDGED
+   USED-UP
+   s" length" MODEL:E-INCOMPLETE TAKEN-JUDGED
+   GOT$ KEPT-INPUT
+   s" too-large" MODEL:E-CAPACITY TAKEN-JUDGED
+   s" plain-json" MODEL:E-RESPONSE TAKEN-JUDGED
+   PURPOSE HOLD
+   M MODEL:CANCEL ASSERT
+   CANCELLED
+   GOT$ 0 JUDGES
+   RESENT-JUDGED
+   s" reason" s" test-generation" s" low" s" " M MODEL:PURPOSE-MODEL!
+   s" reason" M MODEL:PURPOSE! s" valid" PREP M MODEL:CHAT drop
+   GOT$ s" configuration" MEMBER s" effort" FOUND s" low" STR-IS
+   GOT$ 0 JUDGES
+   s" valid" 0 ENDS
+   s" Read source evidence." M MODEL:SYSTEM!
+   UNJUDGED
+   s" valid" 0 ENDS
+   s" length" PREP UNJUDGED
+   s" length" MODEL:E-INCOMPLETE ENDS
+   PURPOSE UNJUDGED
+   s" valid" 0 ENDS
+   PURPOSE s" length" ASK UNJUDGED
+   PURPOSE s" valid" PREP M MODEL:COUNT-INPUT drop UNJUDGED
+   0 [: TAKE-RECORD ;] [: JUDGE-THROW ;] M MODEL:RECORDER!
+   s" valid" 0 ENDS
+   GOT$ E-RECORDER JUDGES
+   ARRIVED-PUTS @ 0= ASSERT
+   HELD-JUDGED
+   M MODEL:CLOSE ;
+
+
+: TAKES ( -- )
+   HEAP:ALLOCATOR VEC:NEW-BYTES TAKEN !
+   [:
+      SETUP UNJOURNALED-TAKE TAKEN-RECORDS
+      M MODEL:CLOSE
+      SETUP TAKE-CUT
+      JUDGED-CHATS
+   ;] [: TAKEN @ VEC:DELETE ;] finally ;
+
+
 \ Serves M until the call rests; a SERVE that lands it fails the test at once.
 : SERVE-TO-REST ( -- )
    begin M MODEL:RESEND-DUE 0= while
@@ -7850,6 +8169,7 @@ variable KEY-U
    SETUP PUT-HALT SETUP RECORD-HALT SETUP RECORD-HALT-CLOSED
    SETUP REJECTION-PUT-HALT SETUP RECORD-FAULT-AWAITED
    SETUP RECORD-FAULT-CLOSED SETUP RECORD-FAULT-TEXT SETUP PENDING-HALT
+   TAKES
    SETUP RECORDED-CALLS REPLAYED-CALLS REJECTION-PUT-FAULT CALLER-JOURNAL
    JOURNAL-PURPOSE
    RECORDED-RESEND RESTS LANDED-CANCEL KEY-RESTS

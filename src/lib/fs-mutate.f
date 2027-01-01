@@ -668,15 +668,10 @@ private
    s"  does not fit the " REASON:APPEND  PATHZ2-BUF SPAN:LEN APPEND-INT
    s" -byte buffer" REASON:APPEND  E-FS-CAPACITY REASON:STOP ;
 
-\ The realpath of the directory holding path's last component, borrowed from
-\ this task's PATHZ2 buffer.
-: PARENT-REAL ( str -- str )
-   {: path:str :}
-   path ATOMIC-BASE-OFF {: off:n :}
-   off 0= if s" ." >CALL-PATHZ else
-      path STR:DATA off >str PREFIX-DIR >CALL-PATHZ
-   then {: parent:^ :}
-   parent PATHZ2-BUF OS-FILE:REALPATH {: u:n :}
+\ The realpath of at, borrowed from this task's PATHZ2 buffer; a failure is
+\ stated as one of path's directory.
+: DIR-REAL ( str str -- str ) {: at:str path:str :}
+   at >CALL-PATHZ PATHZ2-BUF OS-FILE:REALPATH {: u:n :}
    u -2 = if s" the directory of " path REAL-FILLS then
    u 0 < if
       OS-FILE:ERRNO CAUSE!  ERRNO ERRNO$ {: why:str :}
@@ -686,6 +681,21 @@ private
       E-FS-STAT REASON:STOP
    then
    PATHZ2-BUF SPAN:$ STR:DATA u >str ;
+
+\ The directory part of path, before its last component.
+: DIR-PART ( str -- str ) {: path:str :}
+   path STR:DATA path ATOMIC-BASE-OFF >str dup STR:LEN 0<> if PREFIX-DIR then ;
+
+\ The realpath of the directory that holds the name path leads to, borrowed
+\ from this task's PATHZ2 buffer: separators after the name are not part of it,
+\ and a last `.` or `..` is resolved, as its directory's name stands elsewhere.
+: PARENT-REAL ( str -- str ) {: given:str :}
+   given STR:DATA given given STR:LEN SEP-END >str {: path:str :}
+   path ATOMIC-BASE-OFF {: off:n :}
+   path STR:DATA off + path STR:LEN off - >str SKIP-SELF-ENTRY? if
+      path given DIR-REAL DIR-PART exit
+   then
+   path DIR-PART dup STR:LEN 0= if drop s" ." then given DIR-REAL ;
 
 \ ATOMIC-TARGET's answer in this task's PATHZ2 buffer, which survives sibling
 \ reservation and is used unchanged at rename.
@@ -876,14 +886,49 @@ public
 : SYNC-DIR ( str -- ) {: path:str :}
    path path OPEN-DIR-SEARCH [: ATOMIC-SYNC-DIR ;] SYNC-FD ;
 
+private
+\ Runs body with path's directory open, then closes it.
+: IN-PARENT ( R str [ R n -- S ] -- S ) {: path:str body :}
+   path PARENT-REAL OPEN-DIR-SEARCH {: dir:n :}
+   [: dir body execute ;] [: dir CLOSE-FD drop ;] finally ;
+
+\ The directory's sync: 0, or why it failed.
+: SYNC-CAUSE ( n -- n ) OS-FILE:DIR-SYNC 0= if 0 else OS-FILE:ERRNO then ;
+\ Syncs both directories, the second even if the first fails; E-FS-SYNC with
+\ the first failure's cause.
+: SYNC-BOTH ( n n -- ) {: a:n b:n :}
+   a SYNC-CAUSE b SYNC-CAUSE {: x:n y:n :}
+   x 0<> if x else y then dup 0= if drop exit then
+   E-FS-SYNC ERRNO-STOP ;
+
+\ Linux answers EINVAL both for a file system with no exchange and for a path
+\ under the other.
+: EXCHANGE-FAIL ( str str -- ) {: a:str b:str :}
+   OS-FILE:ERRNO {: cause:n :}
+   s" exchange" a CANNOT-BEGIN
+   s"  with " REASON:APPEND  b false REASON:QUOTE
+   cause EINVAL = if
+      s"  (their file system has no exchange, or one is under the other)" REASON:APPEND
+   then
+   cause E-FS-IO CANNOT-END ;
+: EXCHANGE ( str str -- ) {: a:str b:str :}
+   AT-CWD a >CALL-PATHZ AT-CWD b >PATHZ2 OS-FILE:RENAME-AT-EXCHANGE 0<> if
+      a b EXCHANGE-FAIL
+   then ;
+
+public
 \ Renames from over to and syncs to's directory, opened first: a throw before
 \ the rename leaves both names; E-FS-SYNC is the sync's, after the rename.
 : RENAME-SYNCED ( str str -- ) {: from:str to:str :}
-   to PARENT-REAL OPEN-DIR-SEARCH {: dir :}
-   [: from to RENAME-FILE dir ATOMIC-SYNC-DIR drop ;]
-   catch {: code:n :}
-   dir CLOSE-FD drop
-   code 0<> if code throw then ;
+   to [: from to RENAME-FILE ATOMIC-SYNC-DIR drop ;] IN-PARENT ;
+
+\ Exchanges a and b, files or directories, in one step, so each name always
+\ stands, and syncs the directory of each. A throw sets FS:ERRNO: E-FS-SYNC
+\ is a sync's, after the exchange: do not call it again, which would exchange
+\ them back, but FS:SYNC-DIR each directory. Any other leaves both as they
+\ were, as E-FS-IO where the file system, or Windows, has no exchange.
+: EXCHANGE-SYNCED ( str str -- ) {: a:str b:str :}
+   a [: b [: a b EXCHANGE SYNC-BOTH ;] IN-PARENT ;] IN-PARENT ;
 
 private
 
@@ -901,12 +946,13 @@ private
    dir SIBLING-Z 0 OS-FILE:UNLINK-AT 0<> if E-FS-IO ERRNO-FAIL then
    dir ;
 
-\ Unlinks sib, a NUL-terminated name in dir; a failure is reported under the
-\ prefix pre and never thrown, so the error that called the cleanup stands
-\ with the text it stated.
+\ Unlinks sib, a NUL-terminated name in dir, or finds it gone; a failure is
+\ reported under the prefix pre and never thrown, so the error that called the
+\ cleanup stands with the text it stated.
 : ATOMIC-DISCARD ( n str str -- ) {: dir pre:str sib:str :}
    CAUSE-CLEAR
    dir sib STR:DATA 0 OS-FILE:UNLINK-AT 0= if exit then
+   OS-FILE:ERRNO ENOENT = if exit then
    OS-FILE:ERRNO CAUSE!
    s" atomic replacement" s" cleanup" E-FS-IO pre sib STAGED-REPORT ;
 

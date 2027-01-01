@@ -1,7 +1,8 @@
 ----------------------------- MODULE DbCollector -----------------------------
 \* DB's collector task (src/lib/db.f GC-WORK), which START-GC or
 \* START-GC-WITH runs for one DB:database, with the writers that signal it
-\* (GC-SIGNAL, at the end of each WRITE) and the task that stops it
+\* (GC-SIGNAL, at the end of each WRITE), the tasks that ask it for a
+\* collection (REQUEST-GC, which GC-SIGNAL calls) and the task that stops it
 \* (STOP-GC). START-GC-ON publishes the task (DATABASE-GC-TASK) before it
 \* activates it, so a writer may signal it before its first pass: the store
 \* lands, and the wake posts nothing to a task that does not run yet. Each
@@ -51,7 +52,8 @@
 \* task.
 EXTENDS Naturals
 
-\* Signals: the GC-SIGNALs writers send. Strays: the stray WAKEs sent.
+\* Signals: the REQUEST-GCs sent, GC-SIGNAL's or a caller's own. Strays: the
+\* stray WAKEs sent.
 \* Skip and ReadStop are TRUE in the code, ByWake FALSE; each other value is
 \* a control (see DbCollector-*.cfg).
 CONSTANTS Signals, Strays, Skip, ByWake, ReadStop
@@ -213,8 +215,8 @@ Elsewhere ==
     /\ UNCHANGED <<cpc, scheduled, flag, retry, more, woke, unset, posting,
                    strays, spc, halted, owed>>
 
-\* GC-SIGNAL's store: 1 into the flag, at any point once the task is
-\* published.
+\* REQUEST-GC's store: 1 into the flag, at any point once the task is
+\* published, from any task, the collector's own in the callback too.
 Signal ==
     /\ unset > 0
     /\ unset' = unset - 1 /\ posting' = posting + 1
@@ -223,7 +225,7 @@ Signal ==
     /\ UNCHANGED <<cpc, scheduled, retry, more, woke, hint, strays, spc,
                    halted>>
 
-\* GC-SIGNAL's TASK:WAKE, after its store.
+\* REQUEST-GC's TASK:WAKE, after its store.
 Post ==
     /\ posting > 0
     /\ posting' = posting - 1

@@ -13,8 +13,14 @@
 \ removal, the directory removed makes a wait with no deadline and the next
 \ call E-STORE-FILE, and so it does with the queue filled past
 \ max_queued_events first. A store's directory moved makes the next call
-\ and the one after E-STORE-FILE. The other process is this
-\ file run with `commit DIR`, as the boundary under test is the process's.
+\ and the one after E-STORE-FILE. On a store whose root is named root.native,
+\ files renamed into its directory answer false: the lock file, by a first
+\ writer that commits nothing, a file of each name nearest the root's, and
+\ names that fill more than one read; a commit among those answers true,
+\ once, and so does one whose event a queue full of other names lost. A
+\ store collected into each of its pairs in turn answers true to a commit
+\ there. The other process is this file run with `commit DIR`, as the
+\ boundary under test is the process's.
 \ spec/DbCommitNotice.tla models the wait these cases run.
 \ Run: bin/hb --load src/lib/db-commit-notice-test.f
 HB-TARGET-LINUX? ?TARGET
@@ -40,6 +46,8 @@ TYPED-VARIABLE UNREAD DB:database
 TYPED-VARIABLE ABSENT DB:database
 TYPED-VARIABLE FULL DB:database
 TYPED-VARIABLE MOVING DB:database
+TYPED-VARIABLE NAMED DB:database
+TYPED-VARIABLE PAIRED DB:database
 create RAW DB:HANDLE-BYTES allot
 create DIR PATH-CAP allot
 variable DIR-U
@@ -213,14 +221,17 @@ variable PARKING
       none OF false CHECK 0 ENDOF
       some OF ENDOF
    ;MATCH ;
-\ A file named other in DIR renamed into the store's directory and out
-\ again n times: n IN-MOVED-TO events, which the kernel never merges, as
-\ each rename's cookie differs.
-: FLOOD ( n -- )
+\ The file at OUT$ renamed onto name in the store's directory and out again.
+: THROUGH ( str -- )
+   STORE$ swap IN-AT FS:JOIN-PATH IN-U !
+   OUT$ IN$ FS:RENAME-FILE  IN$ OUT$ FS:RENAME-FILE ;
+\ Queues n IN-MOVED-TO events, onto name and other in turn: the kernel merges
+\ an event equal in mask and name to the one queued before it.
+: FLOOD-AS ( n str -- ) {: name:str :}
    DIR$ s" other" OUT-AT FS:JOIN-PATH OUT-U !
-   STORE$ s" other" IN-AT FS:JOIN-PATH IN-U !
    OUT$ s" x" FS:WRITE-ALL
-   0 ?do OUT$ IN$ FS:RENAME-FILE  IN$ OUT$ FS:RENAME-FILE loop ;
+   0 ?do i 1 and 0= if name else s" other" then THROUGH loop ;
+: FLOOD ( n -- ) s" another" FLOOD-AS ;
 \ At a full queue the kernel queues its overflow marker in place of the
 \ IN-IGNORED the directory's removal brings.
 : FLOODS ( ^DB:session ^DB:waker -- ) nip {: w:^ :}
@@ -249,10 +260,79 @@ variable PARKING
    RAW ['] INIT DB:WITH-HANDLE
    PATHS MOVING DB:CONFIGURE
    MOVING [: dup ['] MOVES DB:WAKE-ON-COMMIT ;] DB:WITH-SESSION ;
+
+: HEARD ( ^DB:waker -- ) {: w:^ :}
+   w 0 >MS DB:AWAIT-COMMIT CHECK  w 0 >MS DB:AWAIT-COMMIT 0= CHECK ;
+\ The most a name holds; an event of it takes 272 bytes of a 4096-byte read.
+255 constant LONGEST
+create LONG LONGEST allot
+: LONG$ ( -- str ) LONG LONGEST >str ;
+: LONG-FLOOD ( -- )
+   LONGEST 0 do [char] n LONG i + c! loop
+   s" root.native" {: root:str :} root STR:DATA LONG root STR:LEN BYTE-COPY
+   120 LONG$ FLOOD-AS ;
+\ Names that begin the root's, or that it or a pair's root begins.
+: NEAR-NAMES ( -- )
+   1 s" root" FLOOD-AS  1 s" root.nativ" FLOOD-AS
+   1 s" root.native-lock" FLOOD-AS  1 s" root.native-1.root" FLOOD-AS
+   1 s" root.native.native-1.pages" FLOOD-AS  1 s" root.native.native-1.roo" FLOOD-AS
+   1 s" root.native.native-2.roots" FLOOD-AS  1 s" root.native.native-3.root" FLOOD-AS ;
+: NAMES ( ^DB:session ^DB:waker -- ) {: st:^ w:^ :}
+   w 0 >MS DB:AWAIT-COMMIT CHECK
+   st [: ;] DB:UPDATE
+   w 0 >MS DB:AWAIT-COMMIT 0= CHECK
+   s" a first writer's lock file answers false" type cr
+   NEAR-NAMES
+   w WINDOW >MS DB:AWAIT-COMMIT 0= CHECK
+   s" names that are nearly the root's answer false" type cr
+   LONG-FLOOD
+   w 0 >MS DB:AWAIT-COMMIT 0= CHECK
+   LONG-FLOOD  7 st PUT-VALUE  LONG-FLOOD
+   w HEARD
+   s" a commit among names that fill several reads answers true once" type cr
+   LIMIT 1+ FLOOD  8 st PUT-VALUE
+   w HEARD
+   s" a commit whose event a full queue lost answers true once" type cr ;
+: NAMED-ROOT ( -- )
+   s" named" STORE-IN  STORE$ FS:MAKE-DIR
+   STORE$ s" root.native" ROOT-AT FS:JOIN-PATH ROOT-U !
+   RAW ['] INIT DB:WITH-HANDLE
+   PATHS NAMED DB:CONFIGURE
+   NAMED [: dup ['] NAMES DB:WAKE-ON-COMMIT ;] DB:WITH-SESSION ;
+
+1048576 constant BIG
+BIG BUFFER: BODY
+\ Whether the pair whose root is name holds the store, the file at old gone.
+: PAIR? ( str str -- bool ) {: name:str old:str :}
+   STORE$ name IN-AT FS:JOIN-PATH IN-U !  STORE$ old OUT-AT FS:JOIN-PATH OUT-U !
+   IN$ FS:EXISTS? OUT$ FS:EXISTS? 0= and ;
+\ Leaves more dead than live, past the 1024 pages a collection walks from.
+: WASTE ( ^DB:session -- ) {: st:^ :}
+   3 0 do st [: 1 41 BODY BIG >str DB:PUT-BODY ;] DB:UPDATE loop
+   st [: 1 DB:DELETE CHECK ;] DB:UPDATE ;
+: COLLECT ( ^DB:session str str -- ) {: st:^ name:str old:str :}
+   st WASTE
+   PAIRED DB:REQUEST-GC  PAIRED DB:START-GC
+   [: [: name old PAIR? ;] TEST-WAIT:POLL ;] [: PAIRED DB:STOP-GC ;] finally ;
+: PAIRS ( ^DB:session ^DB:waker -- ) {: st:^ w:^ :}
+   w 0 >MS DB:AWAIT-COMMIT CHECK
+   st s" root.native-1.root" s" pages" COLLECT
+   w 0 >MS DB:AWAIT-COMMIT CHECK
+   8 st PUT-VALUE  w HEARD
+   st s" root.native-2.root" s" root.native-1.root" COLLECT
+   w 0 >MS DB:AWAIT-COMMIT CHECK
+   9 st PUT-VALUE  w HEARD
+   s" a commit to either pair of a collected store answers true once" type cr ;
+: COLLECTED ( -- )
+   s" paired" STORE-IN  STORE$ FS:MAKE-DIR
+   RAW ['] INIT DB:WITH-HANDLE
+   PATHS PAIRED DB:CONFIGURE
+   PAIRED [: dup ['] PAIRS DB:WAKE-ON-COMMIT ;] DB:WITH-SESSION ;
 : CASES ( -- )
    RAW ['] INIT DB:WITH-HANDLE
    PATHS STORE DB:CONFIGURE
-   NEVER-CALLED OPENED HALTS FAILED REMOVED OVERFLOWED MOVED ;
+   NEVER-CALLED OPENED HALTS FAILED REMOVED OVERFLOWED MOVED
+   NAMED-ROOT COLLECTED ;
 : RUN ( -- ) SETUP ['] CASES [: DIR$ FS:REMOVE-TREE ;] finally ;
 \ `commit DIR`: THEIRS committed to the store in DIR.
 : COMMIT-MAIN ( -- )

@@ -1429,6 +1429,7 @@ SUITE span
 SUITE fs-mutate
    src/lib/fs-mutate-test.f
    src/lib/fs-rename-noreplace-test.f
+   src/lib/fs-exchange-test.f
 ;SUITE
 
 \ Host failures come from an LD_PRELOAD shim of glibc's calls.
@@ -1472,21 +1473,33 @@ SUITE fs-lock
 ;SUITE
 
 \ Library DB, the copy-on-write store: its commit table against spec/Db.tla's,
-\ Zen's tests of it, DB:BODY-RANGE's and DB:SERVE's, and each E-PATH's
-\ stated issue, each on its own private directory.
+\ Zen's tests of it, DB:BODY-RANGE's and DB:SERVE's, each E-PATH's stated
+\ issue and what a stretch of its file still holds, each on its own private
+\ directory, the old room's rule, no file, and the store after a power cut in
+\ a commit (off Linux that file does nothing).
 SUITE db
    src/lib/db-test.f
    src/lib/db-session-allocation-test.f
    src/lib/db-spill-test.f
    src/lib/db-property-test.f
    src/lib/db-body-range-test.f
+   src/lib/db-body-form-test.f
    src/lib/db-commit-wake-test.f
    src/lib/db-gc-test.f
    src/lib/db-generated-commit-test.f
    src/lib/db-compaction-test.f
+   src/lib/db-dense-compaction-test.f
+   src/lib/packed-array-test.f
+   src/lib/packed-types-test.f
+   src/lib/packed-column-test.f
    src/lib/db-pinned-point-test.f
    src/lib/db-serve-test.f
    src/lib/db-path-reason-test.f
+   src/lib/db-page-check-test.f
+   src/lib/db-old-test.f
+   src/lib/db/room-test.f
+   src/lib/db/stretch-test.f
+   src/lib/db-crash-test.f
 ;SUITE
 
 \ DB:SERVE's and DB:ATTACH's processes, and a local writer's spill, killed

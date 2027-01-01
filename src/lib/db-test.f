@@ -18,7 +18,7 @@
 \ checked is read by no later snapshot or writer, a writer reads its own
 \ commits' pages once, and a map that grows keeps its marks; a map a
 \ writer made, kept past its close, leaves the store's lock free. A
-\ transaction reads the body pages it wrote unchecked, past its map's cap too.
+\ transaction reads the bodies it wrote unchecked, past its map's cap too.
 \ On Linux, a store on /dev/shm's tmpfs, which refuses a no-wait read, reads
 \ its values back, its handle's map marked refused at its first read.
 \ Run: bin/hb --load src/lib/db-test.f
@@ -186,14 +186,6 @@ create MAKER DB:HANDLE-BYTES allot
 
 variable CALLS     \ the maintenance callback's calls
 variable HELD      \ set once the case's write holds the turn
-create ORPHAN-AT PATH-CAP allot
-variable ORPHAN-U
-: ORPHAN$ ( -- str ) ORPHAN-AT ORPHAN-U @ >str ;
-
-\ The pages file of the pair a store with no selector does not use, which a
-\ collection removes (RETIRE-INACTIVE).
-: ORPHAN-SETUP ( -- )
-   DIR$ s" root.native-1.pages" ORPHAN-AT FS:JOIN-PATH ORPHAN-U ! ;
 
 \ Answers more work on its first call, so the collector calls it again on
 \ its next pass, after its first collection; that call writes once the
@@ -206,9 +198,13 @@ variable ORPHAN-U
       [: HELD atomic@ 0<> ;] TEST-WAIT:POLL [: ;] TURN-WRITE
    then false ;
 
-\ Ascending keys whose commit passes NEXT-GC-CHECK's 1024 pages.
-24000 constant BULK-KEYS
-: BULK-BODY ( -- ) BULK-KEYS 0 do i 100 + i DB:PUT loop ;
+\ Ascending keys fill their leaves; erasing 13 of every 29 then leaves 16 in
+\ each, so the commit passes NEXT-GC-CHECK's 1024 pages and a copy takes back
+\ more than a quarter of them.
+48000 constant BULK-KEYS
+: BULK-BODY ( -- )
+   BULK-KEYS 0 do i 100 + i DB:PUT loop
+   BULK-KEYS 0 do i 29 mod 16 >= if i 100 + DB:DELETE TTRUE then loop ;
 
 \ Holds the turn until the callback's write waits parked in it: the
 \ collector, inside MAINT's second call, polls until HELD, yielding and in
@@ -221,18 +217,21 @@ variable ORPHAN-U
 \ The bulk write's GC-SIGNAL wakes the collector while its callback waits
 \ for HELD; the callback's write then queues behind HOLD-BODY's, and
 \ AWAIT's TASK:WAIT takes that wake before it parks. The collection the
-\ signal asked for still runs on the collector's same pass and removes the
-\ orphan; a collector that took the wake as the request does not collect
-\ until another wake reaches its park, and the case hangs at its last POLL.
+\ signal asked for still runs on the collector's same pass and publishes its
+\ copy of the bulk write's thinned leaves, so the store's root becomes the
+\ selector, which it stays; a collector that took the wake as the request does
+\ not collect until another wake reaches its park, and the case hangs at its
+\ last POLL.
+32 constant SELECTOR-SIZE
 : SIGNAL-CASE ( -- )
    s" a collection request outlives a wake the turn's wait takes" T-LABEL
-   0 CALLS !  0 HELD !  ORPHAN-SETUP
+   0 CALLS !  0 HELD !
    TDB ['] MAINT DB:START-GC-WITH
    [: [: CALLS atomic@ 2 >= ;] TEST-WAIT:POLL
-      ORPHAN$ s" " FS:WRITE-ALL
+      ROOT$ FS:FILE-SIZE SELECTOR-SIZE <> TTRUE
       ['] BULK-BODY TURN-UPDATE
       ['] HOLD-BODY TURN-WRITE
-      [: ORPHAN$ FS:EXISTS? 0= ;] TEST-WAIT:POLL ;]
+      [: ROOT$ FS:FILE-SIZE SELECTOR-SIZE = ;] TEST-WAIT:POLL ;]
    [: TDB DB:STOP-GC ;] finally ;
 
 \ A write whose body throws gives the turn back: the next write runs.
@@ -533,31 +532,42 @@ create OWN-POS OWN-BODIES cells allot
 \ Round r's bodies written, then read; the pages the reads read and checked.
 : OWN-ROUND ( n -- n ) {: r:n :}
    DB:TX-BEGIN r OWN-PUT [: OWN-BODIES 0 do i r OWN-READ loop ;] READS ;
-2000 constant OWN-LONG-LEN
+10000 constant OWN-LONG-LEN
 create OWN-LONG OWN-LONG-LEN allot
 create OWN-LONG-GOT OWN-LONG-LEN allot
 : OWN-LONG$ ( -- str ) OWN-LONG OWN-LONG-LEN >str ;
-\ A new store's map spans two pages, so most of a body on pages 2 to 6 lies
-\ past it.
+: OWN-LONG-POS ( -- n ) OWN-KEY DB:GET TTRUE ;
+: OWN-LONG-READ ( n -- ) {: pos:n :}
+   OWN-KEY pos OWN-LONG-GOT OWN-LONG-LEN DB:READ-BODY
+   OWN-LONG-LEN T= OWN-KIND T=
+   OWN-LONG-GOT OWN-LONG-LEN >str OWN-LONG$ T$=
+   OWN-KEY pos OWN-LONG$ DB:BODY-MATCH? TTRUE ;
+\ A new store's map spans two slots, so most of the first page of a body from
+\ slot 2 on, and all of the next two, lie past it.
 : OWN-PAST ( -- n )
    OWN-LONG-LEN 0 do i 11 * 251 mod >U8 OWN-LONG i + c! loop
    DB:TX-BEGIN OWN-KEY OWN-KIND OWN-LONG$ DB:PUT-BODY
-   OWN-KEY DB:GET TTRUE {: pos:n :}
-   [: OWN-KEY pos OWN-LONG-GOT OWN-LONG-LEN DB:READ-BODY
-      OWN-LONG-LEN T= OWN-KIND T=
-      OWN-LONG-GOT OWN-LONG-LEN >str OWN-LONG$ T$=
-      OWN-KEY pos OWN-LONG$ DB:BODY-MATCH? TTRUE ;] READS DB:TX-ABORT ;
+   OWN-LONG-POS {: pos:n :} [: pos OWN-LONG-READ ;] READS DB:TX-ABORT ;
+\ The same body committed to a new store by the handle whose map ends in its
+\ first page, read at the position its transaction had, as a GET would grow the
+\ map to the root first: the pages a second read of it reads.
+: OWN-KEPT ( -- n )
+   OWN-PATHS FS:REMOVE-FILE FS:REMOVE-FILE OWN-PATHS DB:CREATE-STORE
+   [: OWN-KEY OWN-KIND OWN-LONG$ DB:PUT-BODY OWN-LONG-POS ;]
+   DB:WITH-TRANSACTION {: pos:n :}
+   pos OWN-LONG-READ [: pos OWN-LONG-READ ;] READS ;
 : OWN-STEPS ( -- )
    OWN-PATHS DB:CREATE-STORE
-   s" a transaction reads its own body pages past its map unchecked" T-LABEL
+   s" a transaction reads its own bodies past its map unchecked" T-LABEL
    OWN-PAST 0 T=
    ['] OWN-TREE DB:WITH-TRANSACTION DB:CLOSE
    OWN-PATHS DB:OPEN
-   s" a transaction reads its own body pages unchecked" T-LABEL
+   s" a transaction reads its own bodies unchecked" T-LABEL
    1 OWN-ROUND 0 T= DB:TX-ABORT
    s" after an abort a transaction reads its own new bodies unchecked" T-LABEL
-   2 OWN-ROUND 0 T= DB:TX-ABORT
-   DB:CLOSE ;
+   2 OWN-ROUND 0 T= DB:TX-ABORT DB:CLOSE
+   s" a body across the end of its handle's map is checked once" T-LABEL
+   OWN-KEPT 0 T= DB:CLOSE ;
 : OWN-CASES ( -- )
    s" hb-db-own" FS:MKTEMP-DIR {: made:str :}
    made STR:DATA OWN-DIR made STR:LEN BYTE-COPY made STR:LEN OWN-DIR-U !

@@ -22,7 +22,7 @@ private
 4 constant SHORT-KEY
 5 constant LONG-KEY
 100 constant SHORT-LEN
-2000 constant LONG-LEN
+20000 constant LONG-LEN
 41 constant KIND
 create SHORT SHORT-LEN allot
 create LONG LONG-LEN allot
@@ -89,7 +89,7 @@ variable CHUNK-COUNT
    code REASON:CAUGHT$ {: t:str :}
    code DB:E-RANGE T=
    t s" asked bytes " STR:CONTAINS? TTRUE
-   t s" of a body of 2000 bytes" STR:CONTAINS? TTRUE ;
+   t s" of a body of 20000 bytes" STR:CONTAINS? TTRUE ;
 
 : RANGES ( -- )
    WHOLE

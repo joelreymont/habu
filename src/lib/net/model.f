@@ -139,9 +139,11 @@ require src/lib/adt/result.f
 \ each request dispatched to a backend, served or failed, and each later send
 \ of a recorded call that ends before its request leaves, record gets the
 \ call's JSON record and returns its call id; reject gets the id of a call whose
-\ reply the library rejected. A journal replay sends nothing and records
-\ nothing. Neither get nor put runs with a transfer out. put and record run
-\ with the call landed, reject inside REJECTED; none of the three may CLOSE
+\ reply the library rejected, and that chat's request from JOURNAL-INPUT$. A
+\ record that saves the reply in the transaction that books it gets put's text
+\ from REPLY-RECORD, and put does not run. A journal replay sends nothing and
+\ records nothing. Neither get nor put runs with a transfer out. put and record
+\ run with the call landed, reject inside REJECTED; none of the three may CLOSE
 \ it. A get, put or reject failure propagates, as does a record failure from a
 \ call that otherwise succeeded; RECORD-FAULT keeps record's either way, and
 \ RECORD-FAULT$ its text. A halt of the starter pending while put or record
@@ -299,12 +301,14 @@ CAST: >TOKENS ( ^u8 -- ^tokens )
 \ send reached the backend, the TIME:MONO-NS a resend began at or, once
 \ dispatched, the send left at, the same instant in ms since the epoch, when
 \ its transfer ended, its recorded call id, whether its recorder has run for
-\ the call, thrown or not, the recorder's fault, the libcurl code of the
-\ call's failed step, 0 when none, whether the provider throttled the send:
+\ the call, thrown or not, whether its last run took the send's journal
+\ record (REPLY-RECORD), the recorder's fault, the libcurl code of the call's
+\ failed step, 0 when none, whether the provider throttled the send:
 \ HTTP 429, or an error coded rate_limit_exceeded or slow_down, the ms the
 \ send was held for its window before it was dispatched, 0 when it was not
 \ held, whether WARM! left the next call a warm and whether the call in
-\ progress is one.
+\ progress is one, whether the call still holds the last chat's request as it
+\ was sent or replayed, and whether REJECTED runs the recorder's reject on it.
 STRUCTURE ledger DERIVE addr
    FIELD context n
    FIELD record [ n str -- n ]
@@ -318,6 +322,7 @@ STRUCTURE ledger DERIVE addr
    FIELD ended-ns n
    FIELD call-id n
    FIELD recorded bool
+   FIELD taken bool
    FIELD fault n
    FIELD code n
    FIELD cancelled bool
@@ -326,6 +331,8 @@ STRUCTURE ledger DERIVE addr
    FIELD held-ms n
    FIELD warm-pending bool
    FIELD warm bool
+   FIELD request-held bool
+   FIELD judging bool
 ;STRUCTURE
 
 CAST: >LEDGER ( ^u8 -- ^ledger )
@@ -583,8 +590,7 @@ BASE-URL-HDR-AT BUF:HDR-BYTES + constant URL-HDR-AT
 URL-HDR-AT BUF:HDR-BYTES + constant GEN-CONFIG-AT
 GEN-CONFIG-AT 1 cells + constant EMBED-CONFIG-AT
 EMBED-CONFIG-AT 1 cells + constant JOURNAL-RECORD-AT
-JOURNAL-RECORD-AT 1 cells + constant JOURNAL-OUT-AT
-JOURNAL-OUT-AT 1 cells + constant REPLAY-CONTENT-HDR-AT
+JOURNAL-RECORD-AT 1 cells + constant REPLAY-CONTENT-HDR-AT
 REPLAY-CONTENT-HDR-AT BUF:HDR-BYTES + constant RESPONSE-HDR-AT
 RESPONSE-HDR-AT BUF:HDR-BYTES + constant CONTENT-HDR-AT
 CONTENT-HDR-AT BUF:HDR-BYTES + constant ERROR-HDR-AT
@@ -814,7 +820,6 @@ SHARED-LOCK TASK:FACILITY-INIT
    base GEN-CONFIG-AT + BYTES-MAKE
    base EMBED-CONFIG-AT + BYTES-MAKE
    base JOURNAL-RECORD-AT + BYTES-MAKE
-   base JOURNAL-OUT-AT + BYTES-MAKE
    base REPLAY-CONTENT-HDR-AT + CELL-VIEW 256 BUF:N>BLEN BUF:INIT
    base RESPONSE-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
    base CONTENT-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
@@ -857,7 +862,6 @@ SHARED-LOCK TASK:FACILITY-INIT
    base GEN-CONFIG-AT + BYTES-DELETE
    base EMBED-CONFIG-AT + BYTES-DELETE
    base JOURNAL-RECORD-AT + BYTES-DELETE
-   base JOURNAL-OUT-AT + BYTES-DELETE
    base REPLAY-CONTENT-HDR-AT + CELL-VIEW BUF:DISPOSE
    base RESPONSE-HDR-AT + CELL-VIEW BUF:DISPOSE
    base CONTENT-HDR-AT + CELL-VIEW BUF:DISPOSE
@@ -923,9 +927,10 @@ SHARED-LOCK TASK:FACILITY-INIT
    GEN-CONFIG-AT BYTES-AT ;
 : EMBED-CONFIG-BYTES ( ^call -- ^VEC:vector<u8> )
    EMBED-CONFIG-AT BYTES-AT ;
+\ The record get gives or REPLAY takes until it is restored, then the text
+\ record or put is given while that runs: a restored call runs neither.
 : JOURNAL-RECORD-BYTES ( ^call -- ^VEC:vector<u8> )
    JOURNAL-RECORD-AT BYTES-AT ;
-: JOURNAL-OUT-BYTES ( ^call -- ^VEC:vector<u8> ) JOURNAL-OUT-AT BYTES-AT ;
 : REPLAY-CONTENT-BUF ( ^call -- ^n ) REPLAY-CONTENT-HDR-AT HEADER ;
 : RESPONSE-BUF ( ^call -- ^n ) RESPONSE-HDR-AT HEADER ;
 : CONTENT-BUF ( ^call -- ^n ) CONTENT-HDR-AT HEADER ;
@@ -1152,7 +1157,6 @@ SHARED-LOCK TASK:FACILITY-INIT
       some OF a MODEL-ALLOCATION:SIZE @ >str ENDOF
    ;MATCH ;
 : JOURNAL-RECORD$ ( ^call -- str ) JOURNAL-RECORD-BYTES VEC:BYTES ;
-: JOURNAL-OUT$ ( ^call -- str ) JOURNAL-OUT-BYTES VEC:BYTES ;
 : REPLAY-CONTENT$ ( ^call -- str ) REPLAY-CONTENT-BUF BUFFER$ ;
 : RESPONSE$ ( ^call -- str )
    {: c :}
@@ -1259,6 +1263,7 @@ SHARED-LOCK TASK:FACILITY-INIT
    c TAKE-PREPARED dup if
       construct input-state none c MODEL-CALL:CHAT-INPUT !
    then
+   false c LEDGER LEDGER-REQUEST-HELD !
    c REQUEST JOURNAL-DROP ;
 
 : PUT$ ( ^u8 str -- ^u8 ) {: at:^ s:str :} s STR:DATA at s STR:LEN BYTE-COPY  at s STR:LEN + ;
@@ -2956,8 +2961,8 @@ private
    JSON:WRITE-OBJECT-END drop
    c JOURNAL-DONE ;
 
-\ Builds the started call's journal input unless its request holds it: a get
-\ that answered false dropped it.
+\ Builds the last call's journal input unless its request holds it: a get that
+\ answered false dropped it.
 : JOURNAL-HOLD ( ^call -- )
    {: c :}
    c JOURNAL-INPUT-SPAN$ STR:LEN 0<> if exit then
@@ -5289,9 +5294,9 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
 
 : JOURNAL-GET? ( ^call -- bool )
    {: c :}
-   c JOURNAL-OUT-BYTES c RESET-BYTES
+   c JOURNAL-RECORD-BYTES c RESET-BYTES
    c MODEL-CALL:JOURNAL-CONTEXT @ c JOURNAL-INPUT-SPAN$
-   c JOURNAL-OUT-BYTES c MODEL-CALL:JOURNAL-GET @ execute ;
+   c JOURNAL-RECORD-BYTES c MODEL-CALL:JOURNAL-GET @ execute ;
 
 : JOURNAL-STRING-BUF ( JSON:value str ^n ^call -- )
    {: rec key:str buf:^ c :}
@@ -5334,7 +5339,7 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
 : JOURNAL-RESTORE ( ^call -- )
    {: c :}
    0 c MODEL-CALL:HTTP-STATUS !
-   c JOURNAL-OUT$ JSON:PARSE {: rec :}
+   c JOURNAL-RECORD$ JSON:PARSE {: rec :}
    rec JSON:OBJECT? 0= if E-RESPONSE throw then
    rec JOURNAL-REJECTION-FAULT {: rejection:n :}
    rejection 0<> if rejection throw then
@@ -5414,13 +5419,12 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    JSON:WRITE-COMMA s" reasoning_tokens" c TOKENS TOKENS-REASONING @ COUNT-FIELD
    JSON:WRITE-OBJECT-END ;
 
-\ Opens the journal record with the call's configuration.
-: RECORD-OPEN ( ^call -- ^JSON:writer )
-   {: c :}
+\ Opens in v, emptied, the journal record with the call's configuration.
+: RECORD-OPEN ( ^VEC:vector<u8> ^call -- ^JSON:writer )
+   {: v:^ c :}
    c MODEL-CALL:KIND @ {: k:call-kind :}
    k GENERATES? if k SHAPED? c BUILD-GEN-CONFIG else c BUILD-EMBED-CONFIG then
-   c JOURNAL-RECORD-BYTES c RESET-BYTES
-   c WRITER c JOURNAL-RECORD-BYTES JSON:OPEN drop
+   c WRITER v JSON:OPEN drop
    c WRITER JSON:WRITE-OBJECT-START
    s" configuration" c MODEL-CALL:KIND @ MATCH call-kind
       chat OF c GEN-CONFIG$ ENDOF
@@ -5429,9 +5433,15 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
       compaction OF c GEN-CONFIG$ ENDOF
    ;MATCH JSON:WRITE-FIELD-RAW ;
 
-: JOURNAL-RECORD ( ^call -- )
-   {: c :}
-   c RECORD-OPEN
+\ The send's recorded call id, a member the record lacks where it is 0.
+: CALL-ID-FIELD ( ^JSON:writer n -- ^JSON:writer )
+   {: id:n :}
+   id 0<> if JSON:WRITE-COMMA s" call_id" id JSON:WRITE-FIELD-INT then ;
+
+\ Writes in v a served send's journal record.
+: JOURNAL-RECORD ( n ^VEC:vector<u8> ^call -- )
+   {: id:n v:^ c :}
+   v c RECORD-OPEN
    JSON:WRITE-COMMA s" content" c MODEL-CALL:KIND @ MATCH call-kind
       chat OF c CONTENT-BUF HELD c MODEL-CALL:CONTENT-U @ SPAN:TAKE SPAN:$ ENDOF
       embed OF s" " ENDOF
@@ -5440,8 +5450,7 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    ;MATCH JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA s" response" c RESPONSE$ JSON:WRITE-FIELD-S
    c USAGE-FIELD
-   c LEDGER LEDGER-CALL-ID @ {: id:n :}
-   id 0<> if JSON:WRITE-COMMA s" call_id" id JSON:WRITE-FIELD-INT then
+   id CALL-ID-FIELD
    JSON:WRITE-COMMA s" origin" JSON:WRITE-KEY
    JSON:WRITE-OBJECT-START
    s" kind" s" live" JSON:WRITE-FIELD-S
@@ -5615,7 +5624,9 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
 
 : REJECT-RUN ( ^ledger -- ^ledger )
    {: l :}
-   l LEDGER-CONTEXT @ l LEDGER-CALL-ID @ l LEDGER-REJECT @ execute
+   true l LEDGER-JUDGING !
+   [: l LEDGER-CONTEXT @ l LEDGER-CALL-ID @ l LEDGER-REJECT @ execute ;]
+   [: false l LEDGER-JUDGING ! ;] finally
    l ;
 
 : RECORD-RUN ( ^call -- ^call )
@@ -5648,6 +5659,8 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    false l LEDGER-WARM-PENDING !
    false l LEDGER-DISPATCHED !
    0 l LEDGER-CALL-ID !
+   false l LEDGER-REQUEST-HELD !
+   false l LEDGER-JUDGING !
    false l LEDGER-RECORDED !
    0 l LEDGER-FAULT !
    c RECORD-TEXT-BUF BUF:CLEAR
@@ -5680,31 +5693,47 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    code l LEDGER-CODE !
    cancelled l LEDGER-CANCELLED ! ;
 
-: JOURNAL-PUT ( ^call -- )
-   {: c :}
-   c JOURNAL-RECORD
-   c JOURNAL-HOLD
-   c MODEL-CALL:JOURNAL-CONTEXT @ c JOURNAL-INPUT-SPAN$
-   c JOURNAL-RECORD$ c MODEL-CALL:JOURNAL-PUT @ execute ;
-
 \ Whether the provider's reply rejected the request for its size or did not
 \ finish: a fault the caller may answer by asking for less.
 : REJECTION? ( n -- bool ) dup E-CAPACITY = swap E-INCOMPLETE = or ;
 
-\ A rejection's record holds the call's configuration, the rejection, capacity or
-\ incomplete, the provider's reply as received, a reply cut short with the
-\ output it streamed or the size rejection's body, and the recorded call id
-\ when there is one. A replay reads only the rejection.
-: REJECTION-PUT ( n ^call -- )
-   {: code:n c :}
-   c RECORD-OPEN
-   JSON:WRITE-COMMA s" rejection" code E-CAPACITY = if s" capacity" else
+\ Writes in v a rejection's journal record: the call's configuration, the
+\ rejection, capacity or incomplete, the provider's reply as received, a reply
+\ cut short with the output it streamed or the size rejection's body, and the
+\ recorded call id when there is one. A replay reads only the rejection. It is
+\ the send's code, read from the ledger, which a cut does not change when it
+\ makes the outcome E-CANCELLED.
+: REJECTION-RECORD ( n ^VEC:vector<u8> ^call -- )
+   {: id:n v:^ c :}
+   v c RECORD-OPEN
+   JSON:WRITE-COMMA s" rejection"
+   c LEDGER LEDGER-CODE @ E-CAPACITY = if s" capacity" else
       s" incomplete" then JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA s" response" c RESPONSE$ JSON:WRITE-FIELD-S
-   c LEDGER LEDGER-CALL-ID @ {: id:n :}
-   id 0<> if JSON:WRITE-COMMA s" call_id" id JSON:WRITE-FIELD-INT then
+   id CALL-ID-FIELD
    JSON:WRITE-OBJECT-END drop
-   c WRITER JSON:CLOSE
+   c WRITER JSON:CLOSE ;
+
+\ Writes in v the journal record of the send being accounted, id its recorded
+\ call id; false for one that leaves none.
+: SEND-RECORD ( n ^VEC:vector<u8> ^call -- bool )
+   {: id:n v:^ c :}
+   c RECEIPT RECEIPT-STEP @ MATCH land-step
+      settling OF false ENDOF
+      recording OF false ENDOF
+      serving OF id v c JOURNAL-RECORD true ENDOF
+      rejecting OF id v c REJECTION-RECORD true ENDOF
+      putting OF id v c JOURNAL-RECORD true ENDOF
+      putting-rejection OF id v c REJECTION-RECORD true ENDOF
+      landed OF false ENDOF
+   ;MATCH ;
+
+\ Puts the send's record under its journal input; the room a past record took
+\ is given back.
+: JOURNAL-PUT ( ^call -- )
+   {: c :}
+   c JOURNAL-RECORD-BYTES c RESET-BYTES
+   c LEDGER LEDGER-CALL-ID @ c JOURNAL-RECORD-BYTES c SEND-RECORD drop
    c JOURNAL-HOLD
    c MODEL-CALL:JOURNAL-CONTEXT @ c JOURNAL-INPUT-SPAN$
    c JOURNAL-RECORD$ c MODEL-CALL:JOURNAL-PUT @ execute ;
@@ -6110,7 +6139,9 @@ private
    LOG:;LINE
    code c BODY-LINE ;
 
-ENUM record-event kept faulted ;ENUM
+\ How a send's recorder ended: kept, returned or not to run; saved, returned
+\ having taken the send's journal record; faulted, thrown.
+ENUM record-event kept saved faulted ;ENUM
 ENUM put-event put ;ENUM
 
 \ Keeps n as the call's outcome unless one is kept.
@@ -6237,11 +6268,13 @@ ENUM put-event put ;ENUM
    l RECORDS? 0= if
       construct record-event kept exit
    then
+   false l LEDGER-TAKEN !
    c [: RECORD-RUN ;] catch {: rc:n :} drop
    true l LEDGER-RECORDED !
    rc l LEDGER-FAULT !
    rc c RECORD-TEXT-BUF CAUGHT-TEXT!
    rc 0<> if construct record-event faulted exit then
+   l LEDGER-TAKEN @ if construct record-event saved exit then
    construct record-event kept ;
 
 \ Set by MODEL:LOG: each landed send that went out writes SENT-LOG's line.
@@ -6308,15 +6341,16 @@ variable LOGGING
    c RECORDED
    c SENT-LOG ;
 
-\ A put fault replaces the outcome.
-: LAND-SERVED ( ^call -- )
+\ Journals a served reply, or a live rejection, so that a replay meets it at
+\ the same step and asks for less with no request. A put fault replaces the
+\ outcome.
+: PUT-SENSE ( ^call -- put-event )
    {: c :}
-   c MODEL-CALL:JOURNAL-READY @ 0= if exit then
-   c [: dup JOURNAL-PUT ;] catch {: put:n :} drop
-   put 0<> if put c OUTCOME! then ;
-
-: PUT-SERVED ( ^call -- put-event )
-   LAND-SERVED construct put-event put ;
+   c MODEL-CALL:JOURNAL-READY @ if
+      c [: dup JOURNAL-PUT ;] catch {: put:n :} drop
+      put 0<> if put c OUTCOME! then
+   then
+   construct put-event put ;
 
 \ A served call whose recorder failed keeps the recorder's fault and its text
 \ as its outcome, unless a halt's cut left it E-CANCELLED; the put step that
@@ -6326,19 +6360,6 @@ variable LOGGING
    c RECEIPT RECEIPT-OUTCOME @ 0<> if exit then
    c LEDGER LEDGER-FAULT @ c RECEIPT RECEIPT-OUTCOME !
    c RECORD-TEXT-BUF BUF:SPAN$ c OUTCOME-TEXT-BUF BUF:REPLACE ;
-
-\ Journals a live rejection so a replay meets it at the same step and asks for
-\ less with no request. The rejection is the send's code, read from the
-\ ledger, which a cut does not change when it makes the outcome E-CANCELLED.
-\ A put fault replaces the outcome.
-: LAND-REJECTED ( ^call -- )
-   {: c :}
-   c MODEL-CALL:JOURNAL-READY @ 0= if exit then
-   c LEDGER LEDGER-CODE @ c [: 2dup REJECTION-PUT ;] catch {: put:n :} 2drop
-   put 0<> if put c OUTCOME! then ;
-
-: PUT-REJECTED ( ^call -- put-event )
-   LAND-REJECTED construct put-event put ;
 
 \ A rejection's failure line; a WARMED? send, which ended as meant, writes none.
 : REPORT-OUTCOME ( ^call -- )
@@ -6392,7 +6413,8 @@ variable LOGGING
 \ Lands a call once its run ends: what each ending reports, records, saves and
 \ leaves as the outcome. Settling runs in SETTLE, the rest in ACCOUNT. The
 \ recorder and the put are steps of their own, so a halt that cuts the put
-\ leaves only the put owed.
+\ leaves only the put owed. A recorder that took the journal record saved it
+\ with what it booked, so no put follows; recording leaves no record to take.
 FSM:DEFINE LAND-MACHINE ( ^call ) land-step ending
    IN settling  SETTLE-SENSE
       cut            LAND-CUT        >recording
@@ -6406,16 +6428,19 @@ FSM:DEFINE LAND-MACHINE ( ^call ) land-step ending
       failed         KEEP-REPORT     >recording
    IN recording  RECORD-SENSE ( record-event )
       kept     -  >landed
+      saved    -  >landed
       faulted  -  >landed
    IN serving  RECORD-SENSE ( record-event )
       kept     -                >putting
+      saved    -                >landed
       faulted  LAND-UNRECORDED  >putting
    IN rejecting  RECORD-SENSE ( record-event )
       kept     -  >putting-rejection
+      saved    -  >landed
       faulted  -  >putting-rejection
-   IN putting  PUT-SERVED ( put-event )
+   IN putting  PUT-SENSE ( put-event )
       put  -  >landed
-   IN putting-rejection  PUT-REJECTED ( put-event )
+   IN putting-rejection  PUT-SENSE ( put-event )
       put  -  >landed
    FINAL landed  -
 ;DEFINE
@@ -6426,7 +6451,7 @@ ENUM build-event built faulted ;ENUM
 ENUM pace-event clear short ;ENUM
 ENUM dispatch-event armed faulted ;ENUM
 
-\ Restores the journal record in JOURNAL-OUT-BYTES as the call's reply.
+\ Restores the journal record in JOURNAL-RECORD-BYTES as the call's reply.
 : RESTORE ( ^call -- )
    {: c :}
    true c RECEIPT RECEIPT-REPLAYED !
@@ -7580,6 +7605,7 @@ public
       then
    then
    construct call-kind chat c MODEL-CALL:KIND !
+   true c LEDGER LEDGER-REQUEST-HELD !
    c BEGIN-SEND
    c WAKE-STARTER ;
 
@@ -7814,27 +7840,38 @@ public
 
 \ Finishes the chat request built since PARTS-RESET as CHAT does before its
 \ journal lookup and answers the journal input a journal's get and put receive
-\ for it, valid until a call below discards the request, or the next
-\ JOURNAL-INPUT$, CHAT, START, COUNT-INPUT, COMPACT or CLOSE. The pending
-\ purpose selects the model and effort as at CHAT, so PURPOSE! comes first.
-\ A second call answers the same input. The next CHAT or START sends that
-\ request, or REPLAY restores a saved reply for it. Until then a call that
-\ changes the chat request (PARTS-RESET, TEXT+, CACHE-TEXT+, IMAGE+, ITEM+,
-\ PURPOSE!, PURPOSE-MODEL! and the generation model, base URL, system, schema,
-\ web search, tools, effort, service tier, cache key, cache mode, output limit
-\ and compaction threshold setters) or EMBED or START-EMBED discards it, and it
-\ is built again from PARTS-RESET. Once CHAT, START or REPLAY takes it, one
-\ that faults leaves it finished and only PARTS-RESET discards it: PURPOSE!
-\ then JOURNAL-INPUT$, CHAT or START answer or send it again under the
-\ settings then in force, the same input when none changed.
+\ for it, valid until the next JOURNAL-INPUT$, CHAT, START, COUNT-INPUT, COMPACT,
+\ EMBED, START-EMBED or CLOSE. The pending purpose selects the model and effort
+\ as at CHAT, so PURPOSE! comes first. A second call answers the same input.
+\ The next CHAT or START sends that request, or REPLAY restores a saved reply
+\ for it. Until then a call that changes the chat request (PARTS-RESET, TEXT+,
+\ CACHE-TEXT+, IMAGE+, ITEM+, PURPOSE!, PURPOSE-MODEL! and the generation
+\ model, base URL, system, schema, web search, tools, effort, service tier,
+\ cache key, cache mode, output limit and compaction threshold setters) or
+\ EMBED or START-EMBED discards it, and it is built again from PARTS-RESET.
+\ Once CHAT, START or REPLAY takes it, one that faults leaves it finished and
+\ only PARTS-RESET discards it:
+\ PURPOSE! then JOURNAL-INPUT$, CHAT or START answer or send it again under
+\ the settings then in force, the same input when none changed.
+\ In the recorder's reject, which REJECTED runs, it answers the request of the
+\ chat being judged, as that chat was sent or replayed, and finishes none: the
+\ call stays idle as the chat left it, its content readable. It is E-STATE
+\ there when the last call was no chat, or once a word above that discards a
+\ finished request, or JOURNAL-INPUT$ outside reject, ran after that chat, so
+\ REJECTED comes before the next request is built.
 : JOURNAL-INPUT$ ( ^call -- str )
    {: c :}
    c REQUIRE-OPEN
+   c LEDGER {: l :}
+   l LEDGER-JUDGING @ l LEDGER-REQUEST-HELD @ 0= and if E-STATE throw then
    c MODEL-CALL:STATE @ MATCH call-state
       idle OF
-         c PENDING-PURPOSE c PICK-CELL !
-         c PREP-JOURNAL-CHAT
-         construct call-state prepared c MODEL-CALL:STATE !
+         l LEDGER-JUDGING @ if c JOURNAL-HOLD else
+            false l LEDGER-REQUEST-HELD !
+            c PENDING-PURPOSE c PICK-CELL !
+            c PREP-JOURNAL-CHAT
+            construct call-state prepared c MODEL-CALL:STATE !
+         then
       ENDOF
       prepared OF ENDOF
       started OF E-STATE throw ENDOF
@@ -7920,9 +7957,10 @@ public
    c CLEAR-COUNTS
    c START-LEDGER
    c REQUIRE-GOING
-   c JOURNAL-OUT-BYTES c RESET-BYTES
-   s c JOURNAL-OUT-BYTES VEC:APPEND
+   c JOURNAL-RECORD-BYTES c RESET-BYTES
+   s c JOURNAL-RECORD-BYTES VEC:APPEND
    construct call-kind chat c MODEL-CALL:KIND !
+   true c LEDGER LEDGER-REQUEST-HELD !
    c BEGIN-CALL
    c RECEIPT-RESET
    c RESTORE
@@ -7977,6 +8015,24 @@ public
 \ for none or a plain throw; borrowed until the call's next CHAT, START,
 \ COUNT-INPUT, COMPACT, EMBED, START-EMBED, REPLAY, AWAIT, REJECTED or CLOSE.
 : RECORD-FAULT$ ( ^call -- str ) RECORD-TEXT-BUF BUFFER$ ;
+
+\ Called in the call's recorder, for one that saves the reply in the
+\ transaction that books it: leaves in v, whose bytes go, exactly the record
+\ the journal's put would get for this send, id the call id the recorder then
+\ returns. Once that recorder returns, the put does not run; one that throws
+\ leaves the put to run, as one that never calls this does. False, v empty,
+\ for a send that leaves no record: a failed or cut one, or a call with no
+\ journal. A replay runs no recorder. The recorder's own record text stays
+\ valid. A recorder a halt cut runs again and may take the same bytes again.
+\ E-STATE outside the call's recorder.
+: REPLY-RECORD ( n ^VEC:vector<u8> ^call -- bool )
+   {: id:n v:^ c :}
+   LANDING @ c CALL>N <> if E-STATE throw then
+   c RECEIPT RECEIPT-STEP @ RECORDER-STEP? 0= if E-STATE throw then
+   v 0 VEC:RESIZE
+   c MODEL-CALL:JOURNAL-READY @ 0= if false exit then
+   id v c SEND-RECORD dup c LEDGER LEDGER-TAKEN ! ;
+
 \ The library rejected the last call's reply: mark its record. A recorder
 \ fault is thrown, kept with its text for RECORD-FAULT unless one already is.
 : REJECTED ( ^call -- )

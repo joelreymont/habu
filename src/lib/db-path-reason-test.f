@@ -133,6 +133,12 @@ create TEXT-AT PATH-CAP allot
    [: s" p" PATH-CAP 6 - LONG$ WROTE ;]
    s" the root path rrr" s"  leaves no room for its sibling's suffix .native-1.pages"
    s" give a shorter root path" STATES ;
+: LONGER-CASE ( -- )
+   s" longer" IN-CASE  PAGES$ ROOT$ CREATED  PAGES$ ROOT$ TDB DB:CONFIGURE
+   s" a session writes no path past the room of the root path it began with" T-LABEL
+   ROOT$ s" -longer" PAIR-AT JOINED {: longer:str :}
+   [: TDB [: PAGES$ longer TDB DB:CONFIGURE [: ;] DB:WRITE ;] DB:WITH-SESSION ;]
+   DB:E-STATE TTHROWSQ ;
 : TAG-CASES ( -- )
    s" tag" IN-CASE  PAGES$ ROOT$ CREATED
    s" a lock file of another size than its tag states both sizes" T-LABEL
@@ -144,6 +150,21 @@ create TEXT-AT PATH-CAP allot
    LOCK$ s" zen-native-pair/v2" FS:WRITE-ALL
    [: PAGES$ ROOT$ WROTE ;]
    s" the store's lock file holds other bytes than its tag zen-native-pair/v1"
+   s" it is not a store's lock file" s" put back the store's own" STATES
+   s" and so does one of the tag's length in zeros" T-LABEL
+   LOCK$ S\" \z\z\z\z\z\z\z\z\z\z\z\z\z\z\z\z\z\z" FS:WRITE-ALL
+   [: PAGES$ ROOT$ WROTE ;]
+   s" the store's lock file holds other bytes than its tag zen-native-pair/v1"
+   s" it is not a store's lock file" s" put back the store's own" STATES
+   s" and one of a tag's and a record's length without the tag" T-LABEL
+   LOCK$ s" zen-native-pair/v2 0123456789abcde" FS:WRITE-ALL
+   [: PAGES$ ROOT$ WROTE ;]
+   s" the store's lock file holds other bytes than its tag zen-native-pair/v1"
+   s" it is not a store's lock file" s" put back the store's own" STATES
+   s" a lock file longer than its tag and a record states its size" T-LABEL
+   LOCK$ s" zen-native-pair/v1 0123456789abcdef" FS:WRITE-ALL
+   [: PAGES$ ROOT$ WROTE ;]
+   s" the store's lock file holds 35 bytes, not the 18 of its tag zen-native-pair/v1"
    s" it is not a store's lock file" s" put back the store's own" STATES ;
 \ carl's store: a shadow pair's file with no lock file beside it.
 : LOCKLESS-CASE ( -- )
@@ -161,12 +182,6 @@ create TEXT-AT PATH-CAP allot
    s" the lockless store's write makes no lock file" T-LABEL
    LOCK$ FS:EXISTS? TFALSE ;
 
-: LONGER-CASE ( -- )
-   s" longer" IN-CASE  PAGES$ ROOT$ CREATED  PAGES$ ROOT$ TDB DB:CONFIGURE
-   s" a session writes no path past the room of the root path it began with" T-LABEL
-   ROOT$ s" -longer" PAIR-AT JOINED {: longer:str :}
-   [: TDB [: PAGES$ longer TDB DB:CONFIGURE [: ;] DB:WRITE ;] DB:WITH-SESSION ;]
-   DB:E-STATE TTHROWSQ ;
 \ ---- COMPACT-TO ----
 : COMPACTED ( str str -- ) {: pages:str root:str :}
    RAW PAGES$ ROOT$ [: pages root [: drop ;] DB:COMPACT-TO ;] DB:WITH-WRITER ;

@@ -9,7 +9,9 @@ require src/lib/fs-mutate.f
 
 package DB-PROPERTY-TEST
 private
-384 constant HALF
+\ Wide enough that a branch overflows too, beside a neighbour with room on
+\ its left and on its right: at 384 only leaves do.
+1536 constant HALF
 HALF 2 * constant WIDTH
 32 constant TRANSACTIONS
 32 constant STEPS
@@ -116,11 +118,22 @@ variable COPY-ROOT-U
    op 2 < if key DRAW-VALUE PUT-ONE exit then
    op 2 = if key DEL-ONE exit then
    op 3 = if TRIAL key POINT exit then RANGE-ONE ;
+\ Every other cell, put from the middle up, then from the middle down: pages
+\ overflow beside a neighbour with room on their left, then on their right,
+\ there with a new least key.
+: FILL-ONE ( n -- ) {: at:n :} at KEY at 31 mod 15 - PUT-ONE DB:VERIFY ;
+: OUTWARD ( -- )
+   HALF 2 / 0 do HALF i 2 * + FILL-ONE loop
+   HALF 2 / 0 do HALF 2 - i 2 * - FILL-ONE loop ;
+\ The pages OUTWARD's tree may take: 57 levelled, 85 or more where one side
+\ is only cut.
+64 constant FILL-PAGES
 : INITIAL ( -- )
    PATHS DB:CREATE-STORE
-   DB:TX-BEGIN
-   WIDTH 0 do i 1 and 0= if i KEY i 31 mod 15 - PUT-ONE then loop
-   DB:COMMIT TRIAL LIVE COPY
+   DB:TELEMETRY-RESET true DB:TELEMETRY!
+   DB:TX-BEGIN OUTWARD DB:COMMIT
+   DB:STAT-PAGE-WRITES DB:TELEMETRY@ FILL-PAGES <= CHECK
+   TRIAL LIVE COPY
    LIVE CHECK-ALL DB:CLOSE ;
 : TRANSACT ( -- )
    LIVE TRIAL COPY DB:TX-BEGIN

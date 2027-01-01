@@ -2783,11 +2783,20 @@ handle's. It has POSIX growth: on Windows an extent maps only the committed
 pages the file holds and a map grows only once they reach twice its newest
 extent, so a handle's map may not cover its end there and never covers a
 transaction's own pages; KIND-AT answers no kind and OWN? false past the
-extent, so such a page is read and checked unmapped. A transaction's read of a body page it wrote past
-COMMITTED-END (OWN?, in BODY-PAGE) REACHes the page in the writer's map
+extent, so such a page is read and checked unmapped. A transaction's read of a body it wrote past
+COMMITTED-END (OWN?, in SURE) REACHes the page in the writer's map
 when it lies past the map's cap, then reads it unchecked and unmarked
 (WOwn), so the growth for the transaction's own pages keeps every mark
-and marks no page that no root names. CONFIGURE, which drops the
+and marks no page that no root names. A piece of a body, up to 4,096 bytes at
+any 8-byte place, is one page of the model, at the last slot a piece that
+starts in its first slot can touch: KIND-AT REACHes that slot, no further than
+COMMITTED-END, and OWN? the piece's last, before they answer for it. Its mark
+is its first slot's byte, which says at which place of the slot the piece
+starts and whether it is its body's first: a piece checked later in the same
+slot takes the byte, and the one before it is checked again when it is asked
+for. So a slot once marked stays
+marked, as the model has it with one page a slot, and what each byte ever said
+holds, as no committed slot changes. CONFIGURE, which drops the
 database's pin on its map before any session opens, is not modelled. Each
 `Db-<mutant>.cfg` sets `Mutant` to break one property, one of these or
 `MapFreed`, `ShadowSettled`, `Safe`, `NoEarlyRetire`, `PinStability` or `Progress`, and
@@ -2800,7 +2809,7 @@ fails; its first line names the fault.
 | RootRename, RootSync, Ack | INSTALL-ROOT calls PUBLISH-ROOT, whose local body calls FS:ATOMIC-WRITE-PRIVATE-SYNCED, then advances the committed handle; COMMIT drops the publication fence |
 | Select, Open, Admit, Confirm, Unpin | OPEN-SELECTED-MODE: SELECTED, the slot's pages file opened, then its root file read and admitted (ADMIT-ROOT sets COMMITTED-END to the record's root, then reads the root page from the pages file, attaching the handle to its file's map grown to that end, failing past the file's size and keeping that COMMITTED-END), SELECTED again; a failed confirm or CLOSE calls UNPIN through DROP-DATA, and the retry reopens the same handle; pinned descriptors outlive unlink |
 | Map | PIN under MAP-GATE, after OPEN-SELECTED-MODE's confirm: the map ADMIT-ROOT attached the handle to, found by (dev, ino, tree) in MAPS or made, takes the handle's token, and the database keeps it in place of its map, dropping that pin, when it keeps none or one of an older token |
-| WOwn | OWN?, in BODY-PAGE, for a page past COMMITTED-END that the transaction wrote: past EXTENT's cap it REACHes the page under MAP-GATE, then answers whether the cap covers it; the page is read unchecked and marks nothing |
+| WOwn | OWN?, in SURE, for a page past COMMITTED-END that the transaction wrote: past EXTENT's cap it REACHes the page under MAP-GATE, then answers whether the cap covers it; the page is read unchecked and marks nothing |
 | WPin, WCheck, WClose | OPEN-WRITE: OPEN, whose ADMIT-ROOT attaches the handle, then PIN with the selected token; KIND-AT, bounded by COMMITTED-END, REACHes the handle's end and marks the page a transaction's read or the collector's VERIFY-NODE and COPY-TREE checked on RECLAIM-CURRENT's plain OPEN, whose ADMIT-ROOT attach the model makes at its first check; DB:WRITE closes its handle between transactions |
 | ShadowStart, ShadowDataSync, ShadowRootSync, Verify | RECLAIM's PICK-SHADOW removes the slot's root, then its pages (in the model Retire has removed both); PREPARE-SHADOW's COMPACT-TO runs VERIFY-NODE, then CREATE-DATA makes a new pages file, then COPY-TREE, data sync, atomic shadow root creation, then CHECK-SHADOW, whose WITH-READ attaches to the shadow file's map, VERIFY marks it and KEEP-SHADOW keeps it as the database's shadow |
 | SelectRename, SelectSync, Retire | RECLAIM atomically replaces the selector and syncs its directory, then retires old names and closes RECLAIM-CURRENT's handle |
@@ -2900,7 +2909,7 @@ final staging. It changes neither file format nor the transaction boundary.
 See `lean-habu/AARCH64-ERASE.md` for the proof's adapter assumptions and
 the native negative that rejects an underflow mutation before committing.
 
-### Generated range and seek
+### Generated range
 
 `LEAF-OF`, `NEXT-LEAF`, `FIRST-IN`, `WALK-LEAF`, `WALK`, `WALK-KEEP`,
 `SEEK` and `RANGE` come from `lean-habu/RangePath.lean`. The marked bodies
@@ -3027,8 +3036,9 @@ and the grant's wake leave one hint, which the loop's wait took.
 
 `DbCollector.tla` models DB's collector task, GC-WORK (`src/lib/db.f`), which
 START-GC or START-GC-WITH runs for one `DB:database`, with the writers that
-signal it and the task that stops it. START-GC-ON publishes the task before it
-activates it, so a writer may signal before the first pass: its store lands and
+signal it (GC-SIGNAL), the tasks that ask it for a collection (REQUEST-GC, which
+GC-SIGNAL calls) and the task that stops it. START-GC-ON publishes the task
+before it activates it, so a writer may signal before the first pass: its store lands and
 its wake posts nothing to a task that does not run yet. Each pass of its loop
 reads STOP-GC's
 flag at its head and ends once it is set; then maintains, in scheduled mode
@@ -3073,7 +3083,7 @@ not fair, so neither liveness property rests on a day passing.
 | ParkHint, ParkShort, ParkDay | TASK:WAIT-MS or TASK:WAIT (TASK-STOP, TASK-STOP-UNTIL) taking the hint (PARK-TAKE clears it) or timing out |
 | Unwind | a pending halt served by TASK:PAUSE or TASK:HALT-UNWIND in the callback or AWAIT, through GC-WORK |
 | Elsewhere | AWAIT's TASK:WAIT in a write the callback or GC-ON-HANDLE makes |
-| Signal, Post | GC-SIGNAL: `1 DATABASE-GC-DUE atomic!`, then TASK:WAKE (TASK-WAKE) |
+| Signal, Post | REQUEST-GC, from GC-SIGNAL or from any task: `1 DATABASE-GC-DUE atomic!`, then TASK:WAKE (TASK-WAKE) |
 | Stray | another WAKE of the task, such as GRANT's that AWAIT left |
 | Flag, Mark, HaltPost, StopWake | STOP-GC: its flag's store, TASK:HALT (HALT-REQUEST?'s CAS, then PARK-HINT), TASK:WAKE |
 
@@ -3083,12 +3093,16 @@ collector takes at most the one hint that ends the wait the halt found it in
 and then unwinds; Unwind stands for both, since no hint is read after it; a
 callback or a collection that is not halted returns: its turn waits end, as
 DbTurn's Served gives once every holder's body ends, and so does WAIT-LOCK's
-wait for another process's flock; a collection that begins sees every write whose
-signal came before it, since GC-SIGNAL runs inside the writer's turn. Left
-out: the store, the turn (DbTurn) and what a collection does; GC-SIGNAL's
-throttle (GC-NEXT), which decides only whether a write signals; which day it
-is, so a scheduled pass may maintain on any pass; an activation that fails,
-after which no pass runs; a second run of the task. It does not prove how soon a collection follows a signal.
+wait for another process's flock; a collection that begins sees every write
+whose signal came before it, since GC-SIGNAL runs inside the writer's turn,
+and every write committed before a REQUEST-GC that came before it. Left out:
+the store, the turn (DbTurn), what a collection does, and REQUEST-GC's other
+flag (DATABASE-GC-ASKED), stored before the request, which decides only
+whether a collection walks a store that has grown little (DROP-RECORD);
+GC-SIGNAL's throttle (GC-NEXT), which decides only whether a write signals;
+which day it is, so a scheduled pass may maintain on any pass; an activation
+that fails, after which no pass runs; a second run of the task. It does not
+prove how soon a collection follows a signal.
 
 The bounds are two signals and one stray wake, in both modes (Init picks
 scheduled), with STOP-GC called at any point or never: two signals are the
@@ -3136,19 +3150,19 @@ that parks on it, Zen's native worker: the worker's loop (Zen's
 src/jobs/reader.f `LOOP-MACHINE`: `TURN-SENSE` as `TurnBegin`,
 `TurnHalt`, `TurnMore` and `TurnIdle`, `CHECK-SENSE` as `Check`,
 `WAIT-SENSE` as `Wake`), another task's write (src/lib/db.f `WRITE` as
-`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:3055` split into the
-atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3299`
+`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:3299` split into the
+atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3545`
 taking the mark, the worker's other notifiers posting a hint (`Foreign`:
 `COUNT` in Zen's src/chain.f, `WOKEN` in Zen's src/jobs/turns.f and
 the render pool's `POOL-WAKE` in Zen's src/document/read.f,
-`WAKE-STARTER src/lib/net/model.f:7467`, and curl's transfer loop waking a
+`WAKE-STARTER src/lib/net/model.f:7492`, and curl's transfer loop waking a
 transfer's owner in src/lib/net/curl.f), a wait inside a turn that takes a
 hint (`InnerTake`: `OWN-JOINED` in Zen's src/chain.f, `JOIN` in Zen's
 src/chain.f, `TURN` in Zen's src/model-step.f, `AWAITED` in
 Zen's src/jobs/turns.f and `POOL-TAKE` in Zen's src/document/read.f, and
 `TASK:WAIT src/lib/net/curl.f:3143`, `TASK:WAIT src/lib/net/curl.f:3546`,
 `TASK:WAIT src/lib/net/curl.f:3586` and
-`TASK:WAIT-MS src/lib/net/model.f:7462`) and the worker's stop, `TASK:HALT`
+`TASK:WAIT-MS src/lib/net/model.f:7487`) and the worker's stop, `TASK:HALT`
 (`Halt`). The worker's park holds at most one hint, as `TaskPark.tla`
 states: `TASK:WAKE src/lib/task.f:2073` leaves one, a wake while it holds one
 changes nothing, and `TASK:WAIT-MS src/lib/task.f:2063` takes it, then
@@ -3197,35 +3211,39 @@ with `DbCommitWake.cfg`'s constants; each fails only the property it names.
 `DbCommitNotice.tla` models DB's commit notice on a local store and a
 waiter that loops on it: each turn reads the store as it stands
 (`TurnBegin`, `TurnHalt`, `TurnMore`, `TurnIdle`: a caller's loop, which
-no Habu code runs; `WAITS src/lib/db-commit-notice-test.f:129` calls
+no Habu code runs; `WAITS src/lib/db-commit-notice-test.f:137` calls
 AWAIT-COMMIT at single points of it), and an idle one calls
-`AWAIT-COMMIT src/lib/db.f:3382`. The scope's first call opens the notice,
-`NOTICE-OPEN src/lib/db.f:3261` with the watch
-`WATCH-STORE src/lib/db.f:3246` adds, and answers true at once (`Open`);
-the scope (`WAKE-ON-COMMIT src/lib/db.f:3288`) opens nothing itself, so
+`AWAIT-COMMIT src/lib/db.f:3643`. The scope's first call opens the notice,
+`NOTICE-OPEN src/lib/db.f:3506` with the watch
+`WATCH-STORE src/lib/db.f:3491` adds, and answers true at once (`Open`);
+the scope (`WAKE-ON-COMMIT src/lib/db.f:3533`) opens nothing itself, so
 `Init` has no watch. The queue's capacity is the host's
 `max_queued_events` when the notice opens, 0 among its values. A commit by
 any process, the waiter's own included, renames its root file into the
-store's directory (`PUBLISH-ROOT src/lib/db.f:2282`, `Publish`; the other
-process is `COMMIT-MAIN src/lib/db-commit-notice-test.f:258` in the test),
+store's directory (`PUBLISH-ROOT src/lib/db.f:2510`, `Publish`; the other
+process is `COMMIT-MAIN src/lib/db-commit-notice-test.f:338` in the test),
 which queues an IN-MOVED-TO event while the watch lives, or at a full
 queue the overflow marker, once. The kernel drops the watch once the
 directory is removed or unmounted and nothing holds it, and a database
 that has read keeps its pages file mapped, which holds it: `Gone` is that
 moment, not the removal. IN-IGNORED goes through the same queue, so at a
-full queue the marker stands in its place. `DRAIN src/lib/db.f:3334`
+full queue the marker stands in its place. `DRAIN src/lib/db.f:3593`
 reads every queued event, the marker among them (`Drain`), setting the
 waker's gone state on IN-IGNORED; at the marker it watches the directory
-again (`REWATCH src/lib/db.f:3317`), and a failed watch or a descriptor
+again (`REWATCH src/lib/db.f:3563`), and a failed watch or a descriptor
 other than the kept one means the watch ended, which also sets it.
 `AWAIT-COMMIT`'s branch on its answer is `Decide`: gone is E-STORE-FILE
-(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3350`
+(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3609`
 waits with `AIO:WAIT-READY` for the descriptor, readable while the queue
 holds an event (`Wake`) or spuriously (`Spurious`, after which it drains
 again), and a halt unwinds it (`ParkHalt`). Every throw but gone's, a
 failed open, read or wait, ends the waiter as failed (`Fault`). The
-deadline is left out, so a wake lost here is a wait that never ends. A
-served database's wait, `AWAIT-MARK src/lib/db.f:3306`, takes the
+deadline is left out, so a wake lost here is a wait that never ends. So are
+renames that publish nothing: DRAIN passes over one onto a name a commit does
+not use, as a `Drain` after `Spurious` finds nothing, and where such ones fill
+the queue the marker answers true. A collection's own two, onto its pair's
+root and onto the selector, answer true, one more turn that finds nothing new. A
+served database's wait, `AWAIT-MARK src/lib/db.f:3552`, takes the
 in-process mark `DbCommitWake.tla` models.
 
 `DbCommitNotice.cfg` checks, under weak fairness of the waiter's steps,
@@ -3370,7 +3388,7 @@ holder's end assumes the stall away.
 | Stop | Zen's HTTP:STOP halt of the connection task, at its wait for a frame, at a frame's start or, in a send, before its next slice (TRANSMIT), a wake its stopping test answers true while nothing is in flight (the session's normal end at the server's stop, by the same finally), or a throw in its dispatch (PIN's E-BUSY or open, FETCH's pread): the finally's shutdown of the socket and its halt of the writer task |
 | SEof, FinJoin, FinClose, FinGC | DB:SERVE's finally, at the end of stream (after the client's own shutdown, once the frames before it are read): halt and join the writer task, close the pin descriptors, STOP-GC |
 | SFail | the writer task's kept throw thrown by the connection: by AWAIT-READABLE at WRITER-FAIL's wake of its queue, or by SERVE-FRAMES at a frame's start; then the finally, whose shutdown of the socket comes after RELEASING+ |
-| WTake, WGrant, WCommit, WPages, WUnwind, WEnd, WGone | the writer task's `session [: ... ;] DB:WRITE`: WITH-TURN, the pin and GRANTED, the commit run and COMMITTED, a chunk's SEALED check and write, the finally, END, WRITER-TASK's catch of a throw before the body (WRITER-FAIL) |
+| WTake, WGrant, WCommit, WPages, WUnwind, WEnd, WGone | the writer task's `session [: ... ;] DB:WRITE`: WITH-TURN, the pin and GRANTED, the commit run and COMMITTED, a chunk of tree pages' SEALED check, and its write (one of bodies is checked when a body is read), the finally, END, WRITER-TASK's catch of a throw before the body (WRITER-FAIL) |
 | WFail | a throw in the writer task (a failed COMMIT check, a PAGES write, TX-ABORT's resize at END, AWAIT-LOCK or OPEN before the body); one in the body kept by WRITER-FAIL, which wakes the connection's task on its queue, the socket left up |
 | CTake, CCut, CRetire, CHalt | GC-ON-HANDLE's RECLAIM-CURRENT and RETIRE-INACTIVE under WITH-STABLE-WRITER; STOP-GC's halt served under the turn once WAIT-LOCK's wait is granted, a page of the pass's verifies or copy, or COPY-TREE's next step, the shadow pair discarded and the turn given back |
 
