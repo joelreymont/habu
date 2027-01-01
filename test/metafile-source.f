@@ -115,7 +115,15 @@ private
    70 q 32 + LE:U16! 50 q 34 + LE:U16!
    v END 100 100 ar METAFILE:RENDER {: s:^ :}
    s 25 25 $FFFF0000 PIXEL s 50 50 $FF00FF00 PIXEL s 95 5 $FFFFFFFF PIXEL ;
-: CASES ( ^ARENA:arena -- ) {: ar:^ :} ar BASIC ar PATHS ar PATH-CURVE ar REJECTS ar WMF-CASE ;
+: TRANSFORM ( ^VEC:vector<u8> n -- ) {: v:^ mode:n :}
+   v 36 36 RECORD {: p:^ :}
+   $3F800000 p 8 + LE:U32! $3F800000 p 20 + LE:U32! mode p 32 + LE:U32! ;
+: MODES ( ^ARENA:arena -- ) {: ar:^ :}
+   ar HEADER {: v:^ :} v 1 TRANSFORM v 2 TRANSFORM v 3 TRANSFORM v 4 TRANSFORM
+   v END 10 10 ar METAFILE:RENDER drop
+   ar HEADER {: bad:^ :} bad 5 TRANSFORM bad END {: invalid:str :}
+   [: invalid 10 10 ar METAFILE:RENDER drop ;] METAFILE:E-DATA TTHROWSQ ;
+: CASES ( ^ARENA:arena -- ) {: ar:^ :} ar BASIC ar PATHS ar PATH-CURVE ar REJECTS ar WMF-CASE ar MODES ;
 public
 : MAIN ( -- ) T-RESET ['] CASES ARENA:WITH T-REPORT ;
 ;package

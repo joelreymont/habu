@@ -3,6 +3,10 @@
 \ caller-sized raster is painted in source order, without an input copy,
 \ retained display list or converter process. The active path, live object
 \ table and saved DC nesting are the only variable parser storage.
+\ White-backed antialiased vector rendition, not bit-identical GDI pixels.
+\ EMF admits MM_TEXT and anisotropic identity world transforms; placeable
+\ WMF uses the playback-owned viewport. Text, DIBs, other mapping/ROP and
+\ unknown records fail explicitly.
 require src/lib/error.f
 require src/lib/arena.f
 require src/lib/allocator.f
@@ -243,7 +247,9 @@ STRUCTURE player DERIVE addr
       33 of r 8 EXACT p SAVE endof
       34 of r 12 EXACT p r 8 S32 RESTORE endof
       35 of r 32 EXACT p NO-PATH r WORLD-IDENTITY? 0= if E-FORM throw then endof
-      36 of r 36 EXACT p NO-PATH r 32 U32 1 <> r WORLD-IDENTITY? 0= and if E-FORM throw then endof
+      36 of r 36 EXACT p NO-PATH r 32 U32 {: mode:n :}
+            mode 1 < mode 4 > or if E-DATA throw then
+            mode 1 <> r WORLD-IDENTITY? 0= and if E-FORM throw then endof
       37 of p r SELECT endof
       38 of p r CREATE-PEN endof
       39 of p r CREATE-BRUSH endof
