@@ -486,15 +486,45 @@ private
          found 0<> found width <> and if PDF:E-SYNTAX throw then width value more
       else found code true then else found code more then
    loop ;
-: SOURCE-CODE ( ^cmap str n bool -- n n )
-   {: m:^ raw:str pos:n partial:bool :}
+\ How many bytes there are from a position, at most the four of the longest
+\ code, and their value.
+: AHEAD ( str n -- n n )
+   {: raw:str pos:n :}
+   raw STR:LEN pos - 4 min {: len:n :}
+   len raw pos len STR:SLICE CODE ;
+\ The width and value of the code at a position; width 0 where no codespace
+\ range holds it.
+: SOURCE-CODE ( ^cmap str n -- n n )
+   {: m:^ raw:str pos:n :}
    pos 0< pos raw STR:LEN >= or if PDF:E-REFERENCE throw then
-   raw STR:LEN pos - 4 min {: available:n :} raw pos available STR:SLICE CODE {: prefix-code:n :}
+   raw pos AHEAD {: available:n prefix-code:n :}
    0 0 false m begin dup NULL-PTR <> while {: found:n code:n prefix:bool here:^ :}
       available prefix-code found code prefix here MATCH-SPACE here CMAP-BASE @
    repeat drop {: width:n code:n prefix:bool :}
-   m CMAP-CID @ prefix and if width 0<> if PDF:E-SYNTAX throw then partial if 0 0 exit then then
-   width 0= if PDF:E-REFERENCE throw then width code ;
+   m CMAP-CID @ prefix and width 0<> and if PDF:E-SYNTAX throw then
+   width code ;
+\ How many leading bytes of a code the range holds.
+: HELD ( ^range n n -- n )
+   {: row:^ len:n code:n :}
+   len 0 ?do
+      row i 1+ code len i - 1- 8 * rshift SPACE-CODE? 0= if i unloop exit then
+   loop len ;
+: BEST-SPACE ( n n n n ^cmap -- n n )
+   {: len:n code:n held:n width:n here:^ :}
+   here CMAP-SPACES @ {: spaces:^ :}
+   held width spaces VEC:COUNT 0 ?do {: most:n best:n :}
+      i 16383 and 16383 = if TASK:PAUSE then
+      spaces i VEC:AT @ {: row:^ :}
+      row len code HELD {: now:n :} row RANGE-WIDTH @ {: wide:n :}
+      now most > now most = wide best < and or if now wide else most best then
+   loop ;
+\ ISO 32000-1 9.7.6.3: a code no range holds takes the bytes of the range that
+\ holds its longest beginning, none included, the shortest among equals.
+: BEST-WIDTH ( ^cmap n n -- n )
+   {: m:^ len:n code:n :}
+   -1 0 m begin dup NULL-PTR <> while {: held:n width:n here:^ :}
+      len code held width here BEST-SPACE here CMAP-BASE @
+   repeat drop nip ;
 : UNICODE-APPEND ( ^cmap n n ^VEC:vector<u8> -- )
    {: m:^ width:n code:n out:^ :}
    m width code false FIND-IN {: row:^ :}
@@ -513,18 +543,33 @@ public
 : NEXT ( ^cmap str n ^VEC:vector<u8> -- n )
    {: m:^ raw:str pos:n out:^ :}
    m CMAP-CID @ if PDF:E-STREAM-FORM throw then
-   m raw pos false SOURCE-CODE {: width:n code:n :}
+   m raw pos SOURCE-CODE {: width:n code:n :}
+   width 0= if PDF:E-REFERENCE throw then
    m width code out UNICODE-APPEND pos width + ;
 \ CID mapping determines geometry and widths, independently of ToUnicode.
 \ The source code remains independent of the actual descendant CID.
 : NOTDEF ( ^cmap n n -- n )
    {: m:^ width:n code:n :} m CMAP-CID @ 0= if PDF:E-STREAM-FORM throw then
    m width code true FIND-IN dup NULL-PTR = if drop 0 else RANGE-CID @ then ;
+private
+\ CID 0, or its notdef CID, for a code no codespace range holds. One the string
+\ ends in is held when more of the string follows, else shown as it is.
+: SUBSTITUTE ( ^cmap str n bool -- n n n )
+   {: m:^ raw:str pos:n partial:bool :}
+   raw pos AHEAD {: len:n code:n :}
+   m len code BEST-WIDTH {: width:n :}
+   len width < partial and if 0 0 -1 exit then
+   len width min {: take:n :}
+   m take code len take - 8 * rshift NOTDEF -1 pos take + ;
+public
+\ The CID, the source code and the position after it. The code is -1, which no
+\ ToUnicode names, where no codespace range holds it; the position is -1 where
+\ the string ends inside a code and more of it follows.
 : NEXT-CID-PART ( ^cmap str n bool -- n n n )
    {: m:^ raw:str pos:n partial:bool :}
    m CMAP-CID @ 0= if PDF:E-STREAM-FORM throw then
-   m raw pos partial SOURCE-CODE {: width:n code:n :}
-   width 0= if 0 0 -1 exit then
+   m raw pos SOURCE-CODE {: width:n code:n :}
+   width 0= if m raw pos partial SUBSTITUTE exit then
    m width code false FIND-IN dup NULL-PTR <> if
       dup RANGE-CID @ swap RANGE-ORIGIN @ - code + code pos width + exit then drop
    m width code NOTDEF code pos width + ;
