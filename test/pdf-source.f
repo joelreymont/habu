@@ -54,7 +54,10 @@ TYPED-VARIABLE CONFIG PROP:config
       then {: expected:n :}
       actual expected T=
    loop loop ;
-: NAME-CHECK ( -- ) ARENA:NEW {: a:^ :} [: a NAME-CHECK-IN ;] [: a ARENA:RELEASE ;] finally ;
+: NAME-CHECK ( -- ) ARENA:NEW {: a:^ :} [: a NAME-CHECK-IN ;] [: a ARENA:RELEASE ;] finally
+   s" Euro" PDF-ENCODING:MACOS-CODE 219 T= s" apple" PDF-ENCODING:MACOS-CODE 240 T=
+   s" currency" PDF-ENCODING:MACOS-CODE -1 T= s" space" PDF-ENCODING:MACOS-CODE 32 T=
+   s" guilsinglright" PDF-ENCODING:MACOS-CODE 221 T= ;
 31 SPAN-BUFFER: CHUNK
 : SFNT16! ( n str n -- ) {: value:n bytes:str at:n :} value bytes STR:DATA at + BE:U16! ;
 : SFNT32! ( n str n -- ) {: value:n bytes:str at:n :} value bytes STR:DATA at + BE:U32! ;
@@ -106,7 +109,9 @@ TYPED-VARIABLE CONFIG PROP:config
    [: broken PDF-SFNT:CMAP drop ;] PDF:E-SYNTAX TTHROWSQ
    65 -64 5 a SFNT-FIXTURE PDF-SFNT:CMAP {: invalid:str :}
    65534 invalid 72 SFNT16!
-   [: invalid 3 1 PDF-SFNT:SUBTABLE drop ;] PDF:E-SYNTAX TTHROWSQ ;
+   [: invalid 3 1 PDF-SFNT:SUBTABLE drop ;] PDF:E-SYNTAX TTHROWSQ
+   65 -64 5 a SFNT-FIXTURE {: empty:str :} 0 empty 24 SFNT32!
+   [: empty PDF-SFNT:CMAP drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : SFNT-BAD-CASES ( -- ) ARENA:NEW {: a:^ :} [: a SFNT-BAD ;] [: a ARENA:RELEASE ;] finally ;
 : ASSERT-TOKEN ( ^CURSOR:cursor str -- bool ) {: c:^ wanted:str :} c PDF:TOKEN drop wanted STR:= ;
 : CHECK-OBJECTS ( ^VEC:vector<u8> n ^ARENA:arena -- bool )
@@ -1409,6 +1414,16 @@ CAST: >OUTLINE-POINTS ( ^u8 -- ^VEC:vector<n> )
    GEOMETRY-FONT @ 66 FONT:GLYPH-ID 0= if PDF:E-SYNTAX throw then {: gid-b:n :}
    gid-b gid-a a MACROMAN-CMAP 32 s" /MacRomanEncoding" s" BT /F1 10 Tf <DB> Tj ET" s" "
    a 219 gid-b s" ¤" EXACT-CMAP-DOCUMENT ;
+: DIFFERENCE-CMAP ( ^ARENA:arena -- )
+   {: a:^ :} GEOMETRY-FONT @ 66 FONT:GLYPH-ID 0= if PDF:E-SYNTAX throw then {: gid-b:n :}
+   a ARENA:ALLOCATOR 24 ALLOC:BYTES >str {: cmap:str :}
+   1 cmap 2 SFNT16! 3 1 12 cmap 4 CMAP-RECORD cmap 12 12 STR:SLICE 65 gid-b SUB6
+   cmap 32 s" << /BaseEncoding /WinAnsiEncoding /Differences [65 /A] >>" s" BT /F1 10 Tf <41> Tj ET" s" " a 65 gid-b s" A" EXACT-CMAP-DOCUMENT ;
+: DICT-BASE-CMAP ( ^ARENA:arena -- )
+   {: a:^ :} GEOMETRY-FONT @ $203A FONT:GLYPH-ID 0= if PDF:E-SYNTAX throw then {: gid:n :}
+   a ARENA:ALLOCATOR 24 ALLOC:BYTES >str {: cmap:str :}
+   1 cmap 2 SFNT16! 3 1 12 cmap 4 CMAP-RECORD cmap 12 12 STR:SLICE $203A gid SUB6
+   cmap 32 s" << /BaseEncoding /MacRomanEncoding >>" s" BT /F1 10 Tf <AD> Tj ET" s" " a 173 gid s" ›" EXACT-CMAP-DOCUMENT ;
 : EMBEDDED-MAC-POST ( ^ARENA:arena -- )
    {: a:^ :}
    GEOMETRY-FONT @ 65 FONT:GLYPH-ID 0= if PDF:E-SYNTAX throw then {: gid-a:n :}
@@ -1419,7 +1434,9 @@ CAST: >OUTLINE-POINTS ( ^u8 -- ^VEC:vector<n> )
 : EXACT-CMAP-CASES ( -- )
    ARENA:NEW {: a:^ :} [: a EMBEDDED-SYMBOL-CASE ;] [: a ARENA:RELEASE ;] finally
    ARENA:NEW {: a:^ :} [: a EMBEDDED-MAC-CASE ;] [: a ARENA:RELEASE ;] finally
-   ARENA:NEW {: a:^ :} [: a EMBEDDED-MAC-POST ;] [: a ARENA:RELEASE ;] finally ;
+   ARENA:NEW {: a:^ :} [: a EMBEDDED-MAC-POST ;] [: a ARENA:RELEASE ;] finally
+   ARENA:NEW {: a:^ :} [: a DIFFERENCE-CMAP ;] [: a ARENA:RELEASE ;] finally
+   ARENA:NEW {: a:^ :} [: a DICT-BASE-CMAP ;] [: a ARENA:RELEASE ;] finally ;
 : GEOMETRY-PROPERTIES ( ^ARENA:arena -- )
    {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
    HB-TARGET-MACOS? if s" /System/Library/Fonts/Supplemental/Arial.ttf"

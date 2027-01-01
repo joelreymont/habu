@@ -58,6 +58,7 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD differences ^VEC:vector<difference>
    FIELD difference-index ^VEC:vector<u16>
    FIELD base-encoding str
+   FIELD encoding-dict bool
    FIELD ascent r
    FIELD descent r
    FIELD metrics bool
@@ -295,6 +296,7 @@ private
    f FONTS-INDEX @ raw f CURSOR PDF:RESOLVE f CURSOR PDF:VALUE {: value:str :}
    value STR:LEN 0= if PDF:E-SYNTAX throw then
    value STR:DATA c@ 47 = if value p FACE-BASE-ENCODING ! exit then
+   true p FACE-ENCODING-DICT !
    value s" /BaseEncoding" f LOOK {: base:str :}
    base STR:LEN 0<> if f FONTS-INDEX @ base f CURSOR PDF:RESOLVE f CURSOR PDF:VALUE else base then p FACE-BASE-ENCODING !
    value s" /Differences" f LOOK p f DIFFS ;
@@ -347,7 +349,7 @@ private
       1 of code PDF-ENCODING:STANDARD endof
       2 of code PDF-ENCODING:SYMBOL endof
       3 of code PDF-ENCODING:DINGBATS endof
-      4 of code PDF-ENCODING:MACROMAN endof
+      4 of code PDF-ENCODING:MACROMAN dup 0< p FACE-ENCODING-DICT @ and p FACE-FONT-FILE @ STR:LEN 0<> and if drop code PDF-ENCODING:STANDARD then endof
       PDF:E-STREAM-FORM throw
    endcase ;
 : SIMPLE-FILE! ( str ^face ^fonts -- )
@@ -382,7 +384,7 @@ private
       subtype s" /TrueType" PDF:NAME= if dict p f SIMPLE-FILE!
       else dict p f ENCODING! subtype s" /Type1" PDF:NAME= if dict p f STANDARD! then then
       dict p f WIDTHS dict p f METRICS! then
-      
+
    p f FINISH-DIFFS
    dict s" /ToUnicode" f LOOK {: cmap:str :}
    cmap STR:LEN 0<> if
@@ -494,25 +496,6 @@ private
       scalar OF {: value:n next:n :} next raw STR:LEN = if value else -1 then ENDOF
       raw-byte OF 2drop -1 ENDOF
    ;MATCH ;
-\ Mac OS Roman adds these fifteen names to PDF MacRoman, and replaces
-\ the currency sign with Euro (ISO 32000-1 Table 115).
-: MAC-OS-SCALAR ( n -- n )
-   dup case
-      173 of drop $2260 endof 176 of drop $221E endof 178 of drop $2264 endof 179 of drop $2265 endof
-      182 of drop $2202 endof 183 of drop $2211 endof 184 of drop $220F endof 185 of drop $03C0 endof
-      186 of drop $222B endof 189 of drop $2126 endof 195 of drop $221A endof 197 of drop $2248 endof
-      198 of drop $2206 endof 215 of drop $25CA endof 219 of drop $20AC endof 240 of drop $F8FF endof
-      swap PDF-ENCODING:MACROMAN swap
-   endcase ;
-: MAC-GID ( str n -- n )
-   {: table:str scalar:n :}
-   0 256 0 ?do {: found:n :}
-      i MAC-OS-SCALAR scalar = if
-         table i PDF-SFNT:GLYPH {: gid:n :}
-         found 0<> gid 0<> and found gid <> and if 0 unloop exit then
-         gid found max
-      else found then
-   loop ;
 : EMBEDDED-TABLE ( str -- str bool )
    {: cmap:str :}
    cmap 3 1 PDF-SFNT:SUBTABLE dup STR:LEN 0<> if false exit then drop
@@ -531,20 +514,20 @@ private
 : BASE-GLYPH-NAME ( ^face n -- str )
    {: p:^ code:n :}
    p FACE-STANDARD-ENCODING @ 1 = if code PDF-ENCODING:STANDARD-NAME exit then
-   p FACE-STANDARD-ENCODING @ 4 = if code PDF-ENCODING:MACROMAN-NAME exit then
+   p FACE-STANDARD-ENCODING @ 4 = if code PDF-ENCODING:MACROMAN-NAME dup STR:LEN 0= p FACE-ENCODING-DICT @ and if drop code PDF-ENCODING:STANDARD-NAME then exit then
    code PDF-ENCODING:WINANSI-NAME ;
 : EMBEDDED-ID ( FONT:font str ^face ^VEC:vector<u8> str bool -- n )
    {: native:FONT:font raw:str p:^ tmp:^ table:str mac:bool :}
-   raw STR:DATA c@ {: code:n :} p code DIFF-NAME {: name:str :}
-   name STR:LEN 0<> if
-      native name FONT:GLYPH-NAMED if exit then drop
-      name s" ." STR:CONTAINS? name s" _" STR:CONTAINS? or if 0 exit then
+   raw STR:DATA c@ {: code:n :} p code DIFF-NAME {: difference:str :}
+   difference STR:LEN 0= if p code BASE-GLYPH-NAME else difference then {: name:str :}
+   name STR:LEN 0= if 0 exit then
+   mac if name PDF-ENCODING:MACOS-CODE table swap PDF-SFNT:GLYPH
+   else
+      \ A variant or ligature name is not a single base glyph merely because AGL strips syntax.
+      difference s" ." STR:CONTAINS? difference s" _" STR:CONTAINS? or if 0
+      else raw p tmp EMBEDDED-SCALAR table swap PDF-SFNT:GLYPH then
    then
-   raw p tmp EMBEDDED-SCALAR {: scalar:n :} scalar 0< if 0 exit then
-   mac if table scalar MAC-GID else table scalar PDF-SFNT:GLYPH then
-   dup 0<> if exit then drop
-   name STR:LEN 0= if p code BASE-GLYPH-NAME else name then
-   dup STR:LEN 0= if drop 0 exit then native swap FONT:GLYPH-NAMED drop ;
+   dup 0<> if exit then drop native name FONT:GLYPH-NAMED drop ;
 : SYMBOL-NONEMPTY? ( str n -- bool )
    {: table:str high:n :}
    256 0 ?do table high i + PDF-SFNT:GLYPH 0<> if true unloop exit then loop false ;

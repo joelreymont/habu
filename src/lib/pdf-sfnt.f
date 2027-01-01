@@ -63,7 +63,8 @@ public
       12 i 16 * + {: at:n :}
       font at U32 $636D6170 = if
          found STR:LEN 0<> if PDF:E-SYNTAX throw then
-         font font at 8 + U32 font at 12 + U32 RANGE
+         font at 12 + U32 dup 4 < if PDF:E-SYNTAX throw then {: length:n :}
+         font font at 8 + U32 length RANGE
       else found then
    loop ;
 : SUBTABLE ( str n n -- str )
