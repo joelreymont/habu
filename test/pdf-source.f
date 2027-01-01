@@ -1499,6 +1499,22 @@ EXPORT PDF-FONT:FONT-WRITE
    s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><005A> endbfchar"
    compressed file fields a PDF-FIXTURE:POSTSCRIPT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
    ix [: ix swap a gid s" Z" POSTSCRIPT-PAGE ;] PDF:PAGES-EACH 1 T= ;
+: POSTSCRIPT-TEXT-IN ( ^PDF:index ^PDF:page ^ARENA:arena ^PDF-FONT:fonts -- )
+   {: ix:^ page:^ a:^ fonts:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   s" /F1" page PDF-PAGE:RESOURCES @ fonts PDF-FONT:RESOLVE {: id:n :}
+   ix page [: fonts PDF-FONT:RESOLVE ;] [: fonts out SIMPLE-SHOW dup 5.0 NEAR? TTRUE ;] PDF-TEXT:TEXT-EACH
+   out VEC:BYTES s" Z" T$=
+   fonts id 65 PDF-FONT:GLYPH-BOUNDS 0= TTRUE 2drop 2drop drop ;
+: POSTSCRIPT-TEXT-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   {: ix:^ page:^ a:^ :} ix page a PDF-FONT:OPEN {: fonts:^ :}
+   [: ix page a fonts POSTSCRIPT-TEXT-IN ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+: POSTSCRIPT-TEXT ( str str str str ^ARENA:arena -- )
+   {: raw:str encoding:str file:str fields:str a:^ :}
+   raw encoding s" BT /F1 10 Tf (A) Tj ET"
+   s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><005A> endbfchar"
+   false file fields a PDF-FIXTURE:POSTSCRIPT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a POSTSCRIPT-TEXT-PAGE ;] PDF:PAGES-EACH 1 T= ;
 : POSTSCRIPT-IN ( ^ARENA:arena -- )
    {: a:^ :} a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: otf:^ :} al VEC:NEW-BYTES {: pfb:^ :}
    s" /usr/share/fonts/opentype/urw-base35/NimbusSans-Regular.otf" otf FS:READ-FILE+ TTRUE
@@ -1506,7 +1522,10 @@ EXPORT PDF-FONT:FONT-WRITE
    otf VEC:BYTES 0 FONT:OPEN GEOMETRY-FONT !
    GEOMETRY-FONT @ s" A" FONT:GLYPH-NAMED TTRUE {: gid:n :}
    pfb VEC:BYTES a PDF-FIXTURE:TYPE1-PARTS {: type1:str fields:str :}
-   [: type1 s" /FontFile" fields false a gid POSTSCRIPT-CHECK
+   [: type1 s" " s" /FontFile" fields a POSTSCRIPT-TEXT
+   type1 s" << /Differences [65 /A] >>" s" /FontFile" fields a POSTSCRIPT-TEXT
+   otf VEC:BYTES s" /WinAnsiEncoding" s" /FontFile3" s"  /Subtype /OpenType" a POSTSCRIPT-TEXT
+      type1 s" /FontFile" fields false a gid POSTSCRIPT-CHECK
       type1 s" /FontFile" fields true a gid POSTSCRIPT-CHECK
       otf VEC:BYTES PDF-FIXTURE:CFF-DATA s" /FontFile3" s"  /Subtype /Type1C" true a gid POSTSCRIPT-CHECK
       [: type1 s" /FontFile" s"  /Length1 1 /Length2 1 /Length3 0" false a gid POSTSCRIPT-CHECK ;] PDF:E-SYNTAX TTHROWSQ

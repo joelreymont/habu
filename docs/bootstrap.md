@@ -83,6 +83,9 @@ native query cancellation. With libpq 16 the test dies
 `error[E-FFI-DLSYM]: no C symbol 'PQcancelCreate' in 'libpq.so.5'`. The FONT test needs HarfBuzz 14.2 or newer, libharfbuzz and
 libharfbuzz-vector, on the loader path (Ubuntu 24.04 ships 8.3), and on
 Linux the Ubuntu font packages test/font-native.f's header names.
+The raw PostScript PDF font path also needs HarfBuzz built with FreeType and
+libfreetype.so.6 on Linux; its fixtures use the URW Base35 OTF and PFB faces.
+Raw PostScript geometry is not yet supported on Windows.
 The Wasm device suite needs wasm-tools and bun on PATH.
 The SQLite test needs libsqlite3 3.37 or newer on the loader path.
 The chrome test needs Google Chrome: google-chrome or google-chrome-stable on PATH, or on macOS Google Chrome in /Applications; or Chrome for Testing as chrome on PATH, on Linux ARM64 Playwright's build.

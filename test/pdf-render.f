@@ -810,7 +810,8 @@ EXPORT FONT:FONT>N
    first a RENDER RASTER:PIXELS 2drop drop {: p:str :}
    second a RENDER RASTER:PIXELS 2drop drop {: c:str :}
    reference a RENDER RASTER:PIXELS 2drop drop {: r:str :}
-   p r T$= c r T$= ;
+   p r T$= c r T$=
+   [: type1 s" " s" BT /F1 40 Tf 20 40 Td (A) Tj ET" s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><005A> endbfchar" true s" /FontFile" fields a PDF-FIXTURE:POSTSCRIPT-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
 : STANDARD-CASES ( ^ARENA:arena -- )
    {: a:^ :}
    a POSTSCRIPT-RENDER a EMBEDDED-RENDER a SHARED-STANDARD a DIFF-SHARED a MAC-SHARED a ESCAPED-FONTS

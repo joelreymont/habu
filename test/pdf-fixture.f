@@ -405,7 +405,7 @@ public
    body 4 0 v offsets a CONTENT+
    8 v offsets OBJ+ s" << /Type /Font /Subtype " v +$ type v +$ s"  /BaseFont /Example /FirstChar 0 /LastChar 255 /Widths [" v +$
    256 0 ?do s" 500 " v +$ loop
-   s" ] /Encoding " v +$ encoding v +$ s" /FontDescriptor 11 0 R" v +$
+   s" ]" v +$ encoding STR:LEN 0<> if s"  /Encoding " v +$ encoding v +$ then s"  /FontDescriptor 11 0 R" v +$
    cmap STR:LEN 0<> if s"  /ToUnicode 10 0 R" v +$ then S\"  >>\nendobj\n" v +$
    cmap STR:LEN 0<> if cmap 10 0 v offsets a CONTENT+ then
    11 v offsets OBJ+ s" << /Type /FontDescriptor /FontName /Example /Flags " v +$ flags v NUMBER+

@@ -381,17 +381,17 @@ private
    descriptor s" /FontFile" f LOOK {: type1:str :}
    descriptor s" /FontFile3" f LOOK {: cff:str :}
    type1 STR:LEN 0<> cff STR:LEN 0<> and if PDF:E-SYNTAX throw then
-   type1 STR:LEN 0<> if type1 p FACE-FONT-FILE ! 1 p FACE-POSTSCRIPT !
+   type1 STR:LEN 0<> if type1 1
    else cff STR:LEN 0= if dict p f STANDARD! exit then
-      cff s" /Subtype" f LOOK s" /Type1C" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
-      cff p FACE-FONT-FILE ! 2 p FACE-POSTSCRIPT !
-   then
+      cff s" /Subtype" f LOOK s" /Type1C" PDF:NAME= 0= if exit then
+      cff 2
+   then {: file:str kind:n :}
    p FACE-BASE-ENCODING @ {: base:str :}
    base s" /WinAnsiEncoding" PDF:NAME= if p WINANSI!
    else base s" /MacRomanEncoding" PDF:NAME= if 4 p FACE-STANDARD-ENCODING !
    else base s" /StandardEncoding" PDF:NAME= if 1 p FACE-STANDARD-ENCODING !
-   else PDF:E-STREAM-FORM throw then then then
-   true p FACE-SIMPLE ! ;
+   else exit then then then
+   file p FACE-FONT-FILE ! kind p FACE-POSTSCRIPT ! true p FACE-SIMPLE ! ;
 : LOAD ( ^face ^fonts -- )
    {: p:^ f:^ :} p FACE-READY @ if exit then
    p FACE-VALUE @ {: dict:str :} dict s" /Subtype" f LOOK {: subtype:str :}
