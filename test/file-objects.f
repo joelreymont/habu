@@ -421,14 +421,14 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    STATE-W STATE-W-U @ >str s\" mixed: compiled 0 1 0\n" STR:CONTAINS? TTRUE
    s" the edit builds compile 2, 2 and 0 files" LABEL
    STATE-W STATE-W-U @ >str s\" edit: compiled 2 2 0\n" STR:CONTAINS? TTRUE
-   s" the tail builds compile 2, 1, 0 and 1 files" LABEL
-   STATE-W STATE-W-U @ >str s\" tail: compiled 2 1 0 1\n" STR:CONTAINS? TTRUE
-   s" the hat builds compile 2, 1, 0 and 1 files" LABEL
-   STATE-W STATE-W-U @ >str s\" \nhat: compiled 2 1 0 1\n" STR:CONTAINS? TTRUE
-   s" the lent builds compile 2, 1, 0 and 1 files" LABEL
-   STATE-W STATE-W-U @ >str s\" lent: compiled 2 1 0 1\n" STR:CONTAINS? TTRUE
-   s" the global-hat builds compile 2, 1, 0 and 1 files" LABEL
-   STATE-W STATE-W-U @ >str s\" global-hat: compiled 2 1 0 1\n" STR:CONTAINS? TTRUE
+   s" the tail builds compile 2, 1, 0 and 0 files" LABEL
+   STATE-W STATE-W-U @ >str s\" tail: compiled 2 1 0 0\n" STR:CONTAINS? TTRUE
+   s" the hat builds compile 2, 1, 0 and 0 files" LABEL
+   STATE-W STATE-W-U @ >str s\" \nhat: compiled 2 1 0 0\n" STR:CONTAINS? TTRUE
+   s" the lent builds compile 2, 1, 0 and 0 files" LABEL
+   STATE-W STATE-W-U @ >str s\" lent: compiled 2 1 0 0\n" STR:CONTAINS? TTRUE
+   s" the global-hat builds compile 2, 1, 0 and 0 files" LABEL
+   STATE-W STATE-W-U @ >str s\" global-hat: compiled 2 1 0 0\n" STR:CONTAINS? TTRUE
    s" the share builds compile 2, 2 and 0 files" LABEL
    STATE-W STATE-W-U @ >str s\" share: compiled 2 2 0\n" STR:CONTAINS? TTRUE
    s" the laid builds compile 2, 2 and 0 files" LABEL
@@ -2563,12 +2563,14 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" stale-root.f" FIXTURE-REQ  s" hidden-root.f" FIXTURE-REQ  s" sealed-root.f" FIXTURE-REQ
    s" stored-root.f" FIXTURE-REQ  s" retired-root.f" FIXTURE-REQ  s" order-root-a.f" FIXTURE-REQ
    s\" [then]\n" SB-APPEND
+   s" stale-spell.f" FIXTURE-REQ  s" hidden-spell.f" FIXTURE-REQ
+   s" sealed-spell.f" FIXTURE-REQ  s" retired-spell.f" FIXTURE-REQ
    s" probe" s" main.f" SEQ-REQ  s" probe-zz" s" main.f" SEQ-REQ  s" probe-swl" s" main.f" SEQ-REQ
    s" probe-find" s" main.f" SEQ-REQ  s" primitive" s" main.f" SEQ-REQ
    s\" : MAIN ( -- ) FO-PT-MAIN FO-EXTENT-MAIN FO-FOUR-MAIN FO-PARTS-MAIN\n" SB-APPEND
    s\"    FO-MOVED-MAIN FO-PFIELD-MAIN FO-MUTUAL-MAIN FO-LAID-MAIN FO-VREC-MAIN FO-SPELLED-MAIN\n" SB-APPEND
    s\"    FO-FOLDED-MAIN FO-PACKAGED-MAIN FO-SCOPED-MAIN FO-EVALUATED-MAIN FO-OPENED-MAIN FO-PUBLIC-MAIN\n" SB-APPEND
-   s\"    FO-CLASH-MAIN FO-RETIRE-MAIN FO-SAME-MAIN FO-READS-MAIN FO-PROBE-MAIN FO-PROBE-ZZ-MAIN\n" SB-APPEND
+   s\"    FO-CLASH-MAIN FO-RETIRE-MAIN FO-SAME-MAIN FO-READS-MAIN STALE-V .\n    FILE-OBJECTS-HIDDEN:FOUND . FILE-OBJECTS-SEALED-READ:SEALED . FILE-OBJECTS-RETIRED:FOUND .\n    FO-PROBE-MAIN FO-PROBE-ZZ-MAIN\n" SB-APPEND
    s\"    FO-PROBE-SWL-MAIN FO-PROBE-FIND-MAIN FO-PRIMITIVE-MAIN ;\n" SB-APPEND
    s" seq" AT-SEQ  s" main.f" NEST-PATH$ SB$ FS:WRITE-ALL ;
 
@@ -2588,6 +2590,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" 20\n2\n10\n20\n105\n20\n2\n20\n10\n\n" SB-APPEND                            \ SAME
    first if s\" 49\n1\n-1\n-1\n-1\n0\n4\n0\n-1\n49\n49\n1\n0\n"                    \ READS
    else s\" 50\n2\n0\n-1\n0\n0\n4\n-1\n0\n50\n49\n1\n0\n" then SB-APPEND
+   n 2 = if s\" 0\n0\n0\n1\n" else s\" 1\n1\n1\n0\n" then SB-APPEND    \ actual earlier-piece probes
    first if s\" 0\n\n1\n\n0\n\n0\n\n" else s\" 1\n\n0\n\n1\n\n1\n\n" then SB-APPEND    \ the four probes
    s\" 105\n" SB-APPEND                                                            \ PRIMITIVE
    SB$ ;

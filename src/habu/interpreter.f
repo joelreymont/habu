@@ -3848,7 +3848,6 @@ public
 \ `evaluate`'s provider. The text it runs may define words, which its effect
 \ cannot state: a checker axiom on this name gives it renders.
 : EVAL-FRAMED ( str -- ) {: s:str :}
-   s COMPILE-READS:TEXT+
    TOKENS-CELL CELL@ 1 + TOKENS-CELL CELL!
    [: s 0 s STR:LEN false EVAL-FRAMED-RANGE ;] REQUIRES:AS-TEXT ;
 

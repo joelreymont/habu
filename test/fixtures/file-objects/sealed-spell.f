@@ -1,3 +1,11 @@
-\ sealed-spell.f - defines a word and spells FILE-OBJECTS-SEALED, which sealed-seal.f seals.
-
-: SEALED-SPELL-WORD ( -- ) ; ( FILE-OBJECTS-SEALED )
+package FILE-OBJECTS-SEALED-READ
+EXPORT BOOT:NAMESPACE-WL
+: FLAG ( -- n )
+   s" FILE-OBJECTS-SEALED" NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE
+   MATCH nullable
+      none OF 0 ENDOF
+      some OF XREF:SEALED? if 1 else 0 then ENDOF
+   ;MATCH ;
+public
+FLAG constant SEALED
+;package

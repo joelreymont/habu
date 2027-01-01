@@ -4388,7 +4388,7 @@ public
 \ The record a wordlist holds under a name, or none. The lookup is a
 \ dependency of the part that asks, as if its source spelled the name.
 : WL-PROBE ( str n -- nullable<n> ) {: s:str wid:n :}
-   s wid COMPILE-READS:NAME+  s wid xref-search-wl ;
+   s wid xref-search-wl ;
 ;package
 package CHECK
 
@@ -4518,7 +4518,7 @@ EXPORT BOOT:TYPES-WL
    ix code CT-ENTRY!
    code ;
 
-: CT-FIND ( str -- n ) {: s:str :}
+: CT-LOAD ( str -- n ) {: s:str :}
    1 CT-I !
    begin CT-I @ CTN @ < while
       s CT-I @ CT-NAME= IF CT-I @ exit THEN
@@ -4526,6 +4526,9 @@ EXPORT BOOT:TYPES-WL
    repeat
    ENTRIES-PENDING @ 0= IF 0 EXIT THEN
    s READ-LINEAR ;
+
+: CT-FIND ( str -- n ) {: s:str :}
+   s TYPES-WL COMPILE-READS:NAME+  s CT-LOAD ;
 
 : INT-FAM? ( n -- bool ) {: code:n :}
    code CT-INT? ;
@@ -13011,7 +13014,7 @@ variable VRC-RVN
 \ Answers the id of value record s, registered from type entry ix.
 defer VREC-READ-XT ( str n -- n )
 
-: VREC-FIND ( str -- n bool ) {: s:str :}
+: VREC-LOAD ( str -- n bool ) {: s:str :}
    0 VREC-I !
    BEGIN VREC-I @ VREC-N @ < WHILE
       s VREC-I @ VREC-MATCH? IF VREC-I @ RES-TRUE EXIT THEN
@@ -13021,6 +13024,9 @@ defer VREC-READ-XT ( str n -- n )
    s RECORD-ENTRY {: ix:n :}
    ix 0 < IF 0 RES-FALSE EXIT THEN
    s ix VREC-READ-XT RES-TRUE ;
+
+: VREC-FIND ( str -- n bool ) {: s:str :}
+   s TYPES-WL COMPILE-READS:NAME+  s VREC-LOAD ;
 
 : VREC-NODE-SLOT ( n ^a -- ^a ) {: id:n base:^ :}
    base id cells + ;
@@ -33220,9 +33226,8 @@ private
 
 \ The tokens immediate S (SYM, immediate by IMM) reads: its kept `parses:` count, else 0 when the walk saw no fact
 \ but CTL-ACTS; else why a body rejects it, a negative IMM- answer.
-\ The part depends on S's spelling (COMPILE-READS:TEXT+).
+\ The binding and its semantic reads are recorded by the resolver.
 : IMM-READS ( str n bool -- n ) {: s:str sym:n imm:bool :}
-   s COMPILE-READS:TEXT+
    imm sym TOK-SYM-IMM? 0= IF IMM-NONE EXIT THEN
    s EFFECT-QUERY 0= IF IMM-EFFECT EXIT THEN
    EFFECT-DIN-N 0 <>  EFFECT-DOUT-N 0 <>  or IF IMM-EFFECT EXIT THEN

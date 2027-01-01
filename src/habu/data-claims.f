@@ -98,6 +98,7 @@ create TAB
    SRCLOC:OWNED-CELL                  1 cells                 CLAIM SRCLOC-OWNED
    SRCLOC:OWNEDLEN-CELL               1 cells                 CLAIM SRCLOC-OWNEDLEN
    SRCLOC:SOURCE-CELL                 1 cells                 CLAIM SRCLOC-SOURCE
+   SRCLOC:PROBES-CELL                 1 cells                 CLAIM SRCLOC-PROBES
    SRCLOC:READS-CELL                  1 cells                 CLAIM SRCLOC-READS
    SRCLOC:ROOTS-CELL                  1 cells                 CLAIM SRCLOC-ROOTS
    TOKBODY-CELL                       1 cells                 CLAIM TOKBODY-CELL

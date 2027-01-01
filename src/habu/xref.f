@@ -310,7 +310,9 @@ public
 
 : MARK-UNITS ( ^n -- ) DNAME-UNITS FLAG-SET ;
 
-: SEALED? ( ^n -- bool ) XREF-FLAGS DNAME-SEALED and 0= 0= ;
+: SEALED? ( ^n -- bool ) {: rec:^ :}
+   rec XREF-NAME$ rec XREF-WORDLIST COMPILE-READS:NAME+
+   rec XREF-FLAGS DNAME-SEALED and 0= 0= ;
 
 private
 EXPORT CHECK:WORDLIST-PACKAGE

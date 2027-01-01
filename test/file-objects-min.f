@@ -49,7 +49,9 @@ variable PROG-INO variable PROG-CS variable PROG-NS
          s" : " SB-APPEND s" V" i NAME s"  ( -- n ) " SB-APPEND s" H" i NAME s\"  ;\n" SB-APPEND
       then
       s" : " SB-APPEND s" U" i NAME s"  ( -- n ) " SB-APPEND i FIXED NUM s\"  ;\n" SB-APPEND
-   loop ADDED @ if s\" : EXTRA ( -- n ) 32 ;\n" SB-APPEND then
+   loop ADDED @ if s\" : EXTRA ( -- n ) 32 ;\n" SB-APPEND
+      CASES 0 do i 3 mod 0= if s" : " SB-APPEND s" P" i NAME s\"  ( -- n ) 1 ;\n" SB-APPEND then loop
+   then
    s\" ;package\n" SB-APPEND s" a.f" WRITE$ ;
 : BX ( -- )
    SB-RESET s" a.f" REQ s\" package MIN-B public\n" SB-APPEND
@@ -67,6 +69,16 @@ variable PROG-INO variable PROG-CS variable PROG-NS
       s" : " SB-APPEND s" R" i NAME s"  ( -- n ) " SB-APPEND s" H" i NAME 32 SB-APPEND-C
       s" K" i NAME s\"  + ;\n" SB-APPEND
    loop s\" ;package\n" SB-APPEND s" c.f" WRITE$ ;
+\ Probe generated names as data, not source tokens. Their answers change only
+\ when the previously missing exports appear, then disappear.
+: DX ( -- )
+   SB-RESET s" a.f" REQ s\" package MIN-D\n" SB-APPEND
+   s\" : PRESENT ( str -- n ) scope-find drop drop drop MATCH nullable none OF 0 ENDOF some OF drop 1 ENDOF ;MATCH ;\npublic\n" SB-APPEND
+   CASES 0 do
+      s\" s\" " SB-APPEND
+      i 2 mod 0= if s" MIN-A:P" else s" min-a:p" then i NAME
+      s\" \" PRESENT constant " SB-APPEND s" Q" i NAME NL
+   loop s\" ;package\n" SB-APPEND s" d.f" WRITE$ ;
 : PX ( bool -- ) {: edit:bool :}
    SB-RESET s\" package MIN-P\ncreate PAD " SB-APPEND edit if 128 else 32 then NUM s\"  allot\n" SB-APPEND
    edit if s\" : EXTRA ( -- n ) 17 ;\n" SB-APPEND then
@@ -118,14 +130,14 @@ variable PROG-INO variable PROG-CS variable PROG-NS
    SB-RESET s" a.f" REQ s\" : MAIN ( -- ) MIN-A:V0 . ;\n" SB-APPEND s" intermediate.f" WRITE$
    SB-RESET s\" require src/lib/process.f\nrequire src/lib/task.f\npackage MIN-PATH PROCESS:OWN-PATH drop TASK:SELF TASK:WAKE public : SHOW ( -- ) PROCESS:OWN-PATH type cr TASK:SELF TASK:WAKE ; ;package\n" SB-APPEND s" own-path.f" WRITE$ ;
 : MX ( bool -- ) {: edit:bool :}
-   SB-RESET s" p.f" REQ s" b.f" REQ s" c.f" REQ
+   SB-RESET s" p.f" REQ s" b.f" REQ s" c.f" REQ s" d.f" REQ
    edit REVERSED @ 0= and if s" s2.f" REQ s" s1.f" REQ else s" s1.f" REQ s" s2.f" REQ then
    s" read.f" REQ s" own-r.f" REQ s" through-r.f" REQ s" alias-r.f" REQ s" transitive.f" REQ
    s" ptr-r.f" REQ s" text-r.f" REQ s" num-r.f" REQ s" wrap-r.f" REQ s" gain-r.f" REQ s" own-path.f" REQ s\" : MAIN ( -- )\n" SB-APPEND
-   CASES 0 do s" MIN-B:" SB-APPEND s" R" i NAME s"  . MIN-C:" SB-APPEND s" R" i NAME s\"  .\n" SB-APPEND loop
+   CASES 0 do s" MIN-B:" SB-APPEND s" R" i NAME s"  . MIN-C:" SB-APPEND s" R" i NAME s"  . MIN-D:" SB-APPEND s" Q" i NAME s\"  .\n" SB-APPEND loop
    s\" MIN-READ:V . MIN-OWN-R:Q . MIN-THROUGH-R:Q . MIN-ALIAS-R:Q . MIN-TRANSITIVE:Q . MIN-PTR-R:Q . MIN-TEXT-R:Q . MIN-NUM-R:Q . MIN-WRAP-R:Q . MIN-GAIN-R:Q . MIN-GAIN-R:S . MIN-PATH:SHOW ;\n" SB-APPEND s" main.f" WRITE$ ;
 : EXPECTED$ ( bool -- str ) {: edit:bool :}
-   SB-RESET CASES 0 do i edit VALUE 2 * NUM NL i FIXED 2 * NUM NL loop
+   SB-RESET CASES 0 do i edit VALUE 2 * NUM NL i FIXED 2 * NUM NL i 3 mod 0= ADDED @ 0<> and if 1 else 0 then NUM NL loop
    edit REVERSED @ 0= and if 11 else 29 then NUM NL
    edit if 47 else 41 then NUM NL edit if 73 else 61 then NUM NL
    0 edit VALUE NUM NL 0 edit VALUE 2 * NUM NL
@@ -195,7 +207,7 @@ variable PROG-INO variable PROG-CS variable PROG-NS
    CMD:RESET s" program" AT$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N 0 T=
    CMD:OUT$ s\" 13\n" T$= ;
 : CHECKS ( CMD:command -- CMD:command )
-   false PX false AX BX CX STATES false QUOTES ALIAS-TRANSITIVE false PTR-STORES false GAIN ENTRY-FIXTURES false MX
+   false PX false AX BX CX DX STATES false QUOTES ALIAS-TRANSITIVE false PTR-STORES false GAIN ENTRY-FIXTURES false MX
    s" warm" BUILD 0= if exit then false EXECUTE-CHECK KEEP-C KEEP-PROGRAM
    true PX true AX true QUOTES true PTR-STORES true GAIN true MX INTERMEDIATE s" warm" BUILD 0= if exit then true EXECUTE-CHECK C-KEPT
    s" changed output is installed and signed" T-LABEL PROGRAM-KEPT? TFALSE

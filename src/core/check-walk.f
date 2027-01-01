@@ -4615,7 +4615,7 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP   variable GUEST-ROWMAP-HW
 \ Runs q, a read of record ix's facts, with ix's file current: the effect
 \ records the read makes are that file's (ER.FILE).
 : READ-AS ( n [ -- ] -- ) {: ix:n q :}
-   ix REQUIRES:RECORD-FILE q REQUIRES:WITH-FILE ;
+   [: ix REQUIRES:RECORD-FILE q REQUIRES:WITH-FILE ;] COMPILE-READS:REPLAYING ;
 
 \ Reads text a u as record ix's facts.
 : READ-TEXT ( str n -- ) {: s:str ix:n :}

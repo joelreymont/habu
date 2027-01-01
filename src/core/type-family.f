@@ -225,6 +225,7 @@ EXPORT CHECK:CHECKER-USING-N
 EXPORT CHECK:CK-REC-WID
 EXPORT CHECK:CONSTRUCT-WIDE-STAGED-REJECT
 EXPORT CHECK:CT-FIND
+EXPORT CHECK:CT-LOAD
 EXPORT CHECK:CT-LINEAR?
 EXPORT CHECK:CT-LIVE?
 EXPORT CHECK:CT-NAME$
@@ -365,6 +366,7 @@ EXPORT CHECK:UNMAKE-SEED-LAYOUT
 EXPORT CHECK:UNSTALED-STORE
 EXPORT CHECK:UNSTALED-WIDTH
 EXPORT CHECK:VREC-FIND
+EXPORT CHECK:VREC-LOAD
 EXPORT CHECK:WF-PLACE+
 EXPORT CHECK:WFP-N
 EXPORT CHECK:WFP@
@@ -761,6 +763,7 @@ variable TFX-CUR              \ private bucket-walk cursor
 
 \ exact (package,tail) — the qualified-lookup and duplicate-detection primitive.
 
+EXPORT BOOT:TYPES-WL
 : TFAM-FIND-IN ( str str -- n bool )
    {: ps:str ns:str :}
    TFX-ENSURE
@@ -818,7 +821,10 @@ variable TFX-CUR              \ private bucket-walk cursor
    arity TFAM-PK-RESERVE
    id ;
 
-: TFAM-DECL ( str n str n n -- n ) TFAM-REGISTER ;
+: TFAM-DECL ( str n str n n -- n )
+   {: ps:str vis:n ns:str arity:n kind:n :}
+   ps ns TYPES-WL COMPILE-READS:PAIR+
+   ps vis ns arity kind TFAM-REGISTER ;
 NOMINAL-PROVIDER
 
 \ SUMV: sum/enum variant records, keyed by (family-id, variant tail).
@@ -2341,18 +2347,21 @@ EXPORT CHECK:ATOM-TOK?
 EXPORT CHECK:CHECKER-AUTH-PACKAGE$
 EXPORT CHECK:CHECKER-AUTH-PACKAGE-ACTIVE?
 EXPORT CHECK:CT-FIND
+EXPORT CHECK:CT-LOAD
 EXPORT CHECK:CT-NAME$
 EXPORT CHECK:CTN
 EXPORT CHECK:FRESH-ATOM-TOK?
 EXPORT CHECK:DEF-NAME-BAD?
 EXPORT CHECK:SIG-PTR-TOK?
 EXPORT CHECK:VREC-FIND
+EXPORT CHECK:VREC-LOAD
 EXPORT CHECK:VREC-N
 EXPORT CHECK:VREC-NAME$
 EXPORT CHECK:XT-TOK?
 EXPORT TFAM:TF-GRAMMAR-KEYWORD?
 EXPORT TFAM:TF-HIDDEN?
 EXPORT TFAM:TF-REQUIRE-CANON
+EXPORT BOOT:TYPES-WL
 EXPORT TFAM:TFAM-FIND-IN
 : RESERVED? ( str -- bool ) {: s:str :}
    s STR:LEN 1 = IF RES-TRUE EXIT THEN
@@ -2392,8 +2401,10 @@ public
 \ resolves it, a global family in every scope and a package family inside its
 \ package.
 : FAMILY-TAKEN? ( str -- bool ) {: s:str :}
+   s" " s TYPES-WL COMPILE-READS:PAIR+
    s" " s TFAM-FIND-IN nip IF RES-TRUE EXIT THEN
    CHECKER-AUTH-PACKAGE-ACTIVE? 0= IF RES-FALSE EXIT THEN
+   CHECKER-AUTH-PACKAGE$ s TYPES-WL COMPILE-READS:PAIR+
    CHECKER-AUTH-PACKAGE$ s TFAM-FIND-IN nip ;
 
 \ The family-name gate every family definer asks: SUMTYPE and NEWTYPE
@@ -3847,7 +3858,7 @@ PTR-VARIABLE ER-P   variable ER-U          \ the rest of the text being read
 : ER-NODE ( -- n )
    ER-TOKEN STR:DATA c@ {: c:n :}
    c 80 = IF ER-NUM SCHEMA-PARAM EXIT THEN
-   c 67 = IF ER-TOKEN CT-FIND SCHEMA-CON EXIT THEN
+   c 67 = IF ER-TOKEN CT-LOAD SCHEMA-CON EXIT THEN
    c 42 = IF recurse SCHEMA-PTR EXIT THEN
    c 65 = IF
       \ k is the family's arity: an image saves its families together, and a part
@@ -3981,8 +3992,6 @@ EXPORT CHECK:SIG-SCOPE$
 EXPORT CHECKER-RESOLVE:REC-AT
 EXPORT CHECKER-RESOLVE:xref-search-wl
 
-EXPORT BOOT:TYPES-WL
-
 \ The record of family `pkg:tail`'s type entry while one is still to be read,
 \ else none. The probe is no dependency of the part: a linked piece gave the entry.
 : ER-PROBE ( str str -- nullable<n> )
@@ -4022,13 +4031,17 @@ EXPORT BOOT:TYPES-WL
    sp ER-P !  su ER-U !
    id ;
 
-: TFAM-FIND ( str str -- n bool )
+: TFAM-LOAD ( str str -- n bool )
    {: ps:str ns:str :}
    ps ns TFAM-FIND-IN IF RES-TRUE EXIT THEN drop
    ps ns ER-PROBE MATCH nullable
       none OF 0 RES-FALSE ENDOF
       some OF ER-READ RES-TRUE ENDOF
    ;MATCH ;
+
+: TFAM-FIND ( str str -- n bool ) {: ps:str ns:str :}
+   ps ns TYPES-WL COMPILE-READS:PAIR+
+   ps ns TFAM-LOAD ;
 
 \ The family a spelling names exactly, with no scope or fallback: a bare tail is
 \ package "", else path:tail split at the last colon.
@@ -4039,7 +4052,7 @@ EXPORT BOOT:TYPES-WL
 
 \ Reads every type entry the family registry, the type table or the value
 \ record table lacks, so no lookup inside a declaration that follows reads one.
-: READ-PENDING ( -- )
+: READ-PENDING* ( -- )
    ENTRIES-PENDING @ 0= IF EXIT THEN
    TYPES-WL {: wid:n :}
    wid 0 <> IF
@@ -4048,17 +4061,18 @@ EXPORT BOOT:TYPES-WL
          rec CK-REC-WID wid = IF
             i FACTS@ {: t:str :}
             t LINEAR-TEXT? IF
-               rec CK-REC-NAME$ CT-FIND drop
+               rec CK-REC-NAME$ CT-LOAD drop
             ELSE t RECORD-TEXT? IF
-               rec CK-REC-NAME$ VREC-FIND drop drop
+               rec CK-REC-NAME$ VREC-LOAD drop drop
             ELSE
-               rec CK-REC-NAME$ SPLIT-NAME drop TFAM-FIND drop drop
+               rec CK-REC-NAME$ SPLIT-NAME drop TFAM-LOAD drop drop
             THEN THEN
          THEN
       loop
    THEN
    0 ENTRIES-PENDING ! ;
 
+: READ-PENDING ( -- ) ['] READ-PENDING* COMPILE-READS:REPLAYING ;
 
 \ A `using` import names its package's public families: the family tail ns
 \ names in the package of using slot ix.
@@ -4244,6 +4258,7 @@ TFAM-MAY-ARRIVE-INSTALL
    ns TF-HIDDEN? IF RES-FALSE EXIT THEN
    ns TFQ-SPLIT? IF TFQ-TA @ TFQ-TU @ >str TFQ-BUF TFQ-U @ >str
    ELSE ns s" " THEN {: ts:str qs:str :}
+   ts TYPES-WL COMPILE-READS:NAME+
    TFX-ENSURE
    ts TFX-HASH TFX-BKT @ TFX-CUR !
    BEGIN TFX-CUR @ 0 <> WHILE
@@ -5439,7 +5454,7 @@ TFAM-BARE-MASK-INSTALL
    r TAG T-PARAM <> IF EXIT THEN
    r PARAM>FAM {: fam:n :}
    fam 0 < IF EXIT THEN
-   fam ENTRY-NAME$ COMPILE-READS:TEXT+
+   fam TFAM-PKG$ fam TFAM-NAME$ TYPES-WL COMPILE-READS:PAIR+
    fam TFAM-BOXED-OR-NICHE? IF EXIT THEN
    fam TFAM-LAYOUT? 0= IF EXIT THEN
    r PARAM>ARGC 0 ?do r i PARAM>ARG RECURSE loop ;

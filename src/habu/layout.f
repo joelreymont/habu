@@ -320,9 +320,16 @@ $2C48 constant SOURCE-CELL
 \ READS-CELL: the process's compile-reads record (src/core/compile-reads.f), as
 \ SOURCE-CELL holds its own: a cross-build's copy of that file uses hb's record.
 $2C50 constant READS-CELL
+7 cells constant READS-PROBE-MAP
+8 cells constant READS-PROBE-CAP
+9 cells constant READS-PROBE-N
+10 cells constant READS-PROBE-XT
+11 cells constant READS-PROBE-SUSPENDED
 \ ROOTS-CELL: the process's named roots, `hb --root NAME=DIR`
 \ (src/core/include.f SOURCE-ROOT:NAMED), as SOURCE-CELL holds its record: an
 \ entry a cross-build compiles reads hb's roots as it compiles.
+\ A separately published probe buffer marks hosts that support native observation.
+$2C60 constant PROBES-CELL
 $2C58 constant ROOTS-CELL
 ;package
 

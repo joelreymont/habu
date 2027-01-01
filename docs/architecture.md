@@ -219,15 +219,13 @@ one file.
 each is in the build with the time the part's object recorded:
 
 - a word or a stretch of data its compiled code refers to;
-- a word its source, or a text its compile evaluates, spells outside comment
-  lines where a lookup could find it: a global word or type anywhere; a
-  package's public word or type spelled `P:W`, in a type's arguments too, or
-  bare once the text opens P (`package P`, or the package A of a part `A:B`)
-  or `using P`; a package's private word bare once the text opens its
-  package. A part that starts inside a package or a `using` never links, so
-  the text holds every scope its lookups search;
-- each name its compile looked up in the dictionary, as `'`, `search-wl` and
-  `scope-find` do, whether a word held it or not, a type's name aside;
+- each lookup the resolver actually makes while interpreting, checking and
+  compiling, including missing names and all used public wordlists it probes;
+  the part records a stable wordlist and folded-name key, not the source text;
+  dictionary and type-family reads that do not pass through a native probe
+  record the same observation. Comments and unread source do not invalidate a
+  part. A hash collision can only add dependencies, and linking still checks
+  the exact record identities and times;
 - the name of each record it made, which no earlier word may hold;
 - a type whose width sets a member offset or stride its code holds or its top
   level's member call is judged by, and that type's arguments;

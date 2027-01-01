@@ -254,9 +254,9 @@ TYPED-VARIABLE USED-EXTS nullable<VEC:vector<u8>>
 TYPED-VARIABLE REQUESTS nullable<VEC:vector<u8>> \ the object's REQUESTS entries
 TYPED-VARIABLE PIECES nullable<VEC:vector<u8>> \ the object's PIECES
 TYPED-VARIABLE TIMES nullable<VEC:vector<u8>> \ the object's TIMES: the part's block (TIMES+)
-TYPED-VARIABLE NAMED-ENTRIES nullable<VEC:vector<u8>> \ the BUILT entries the compiling part's source and spelled texts name whole, 8 bytes each
+TYPED-VARIABLE NAMED-ENTRIES nullable<VEC:vector<u8>> \ the BUILT entries observed whole by the compiling part, 8 bytes each
 TYPED-VARIABLE NAMED-RECS nullable<VEC:vector<u8>> \ the records with a time the running scan hit, 8 bytes each, in hit order
-TYPED-VARIABLE SPELLS nullable<VEC:vector<u8>> \ the object's NAMES: SPELL-HIT's sums, each open a 0 then its sum
+TYPED-VARIABLE PROBE-KEYS nullable<VEC:vector<u8>> \ the object's NAMES: the sorted observed dependency keys
 TYPED-VARIABLE RAN-RECS nullable<VEC:vector<u8>> \ the records the compiling part ran, 8 bytes each (RAN-RECORD)
 \ Each DYNAMIC-BUFFER word the build compiled or linked, 16 bytes: its record and its buffer's head's address.
 TYPED-VARIABLE BUFFER-RECS nullable<VEC:vector<u8>>
@@ -269,7 +269,6 @@ variable UNDER-PATH-N
 TYPED-VARIABLE ENTRY-ROOT nullable<VEC:vector<u8>> \ the root current as the part started (MARKS)
 TYPED-VARIABLE EXIT-ROOT nullable<VEC:vector<u8>> \ the root current as the part ended
 TYPED-VARIABLE PART-READS nullable<VEC:vector<u8>> \ the reads the part's compile made (READS-KEEP)
-TYPED-VARIABLE PART-TEXTS nullable<VEC:vector<u8>> \ the texts the part's compile spelled and the names it looked up (READS-KEEP)
 \ Per record of another file the part's compile called (READS-KEEP), its index and the part's held requires before its
 \ first call, 8 bytes each.
 TYPED-VARIABLE CALL-RECS nullable<VEC:vector<u8>>
@@ -507,15 +506,14 @@ WORD-CELLS 8 * constant WORD-BYTES
 5 constant KIND-SEALED               \ an earlier file's package this file sealed
 6 constant KIND-TYPE                 \ a type entry: a type's record in the types wordlist
 
-\ NAMES maps each name the build's records define, by NAME-SUM, to the record (INDEX-RECS) and the key a scan
-\ opens to hit it (REC-NAME+).
-DYNAMIC-BUFFER NAMES n               \ slot s: the sum at 3s, 0 while empty, the record (INDEX-RECS), the package key
+\ NAMES maps each stable dependency key to every earlier record or piece with that key.
+DYNAMIC-BUFFER NAMES n               \ slot s: the key at 2s, 0 while empty, then its record or piece
 DYNAMIC-BUFFER OLD-NAMES n           \ NAMES' slots as it grows
 variable NAMES-CAP                   \ its slots, a power of two
 variable NAMES-N                     \ its filled slots
 variable INDEXED                     \ the record index NAMES holds every record below
-DYNAMIC-BUFFER OPENED n              \ the keys the running scan opened (NAME-PKG)
-variable OPENED-N
+DYNAMIC-BUFFER WID-KEYS n            \ stable wordlist key cached per observed part
+variable WID-LIMIT
 DYNAMIC-BUFFER HITS n                \ BUILT entry r's mark: 0, or named whole by the running file's source
 TYPED-VARIABLE BODY-HIT bool         \ the source names a record the build's body made
 \ Record r's stamp: HIT-STAMP once the running scan hit it, HIT-STAMP + 1 once WORDS-CK found it
@@ -523,23 +521,21 @@ TYPED-VARIABLE BODY-HIT bool         \ the source names a record the build's bod
 DYNAMIC-BUFFER HIT-STAMPS n
 variable HIT-STAMP
 variable HIT-N                       \ the records the running scan hit and WORDS-CK has not found listed
-\ The sums SPELLS holds since its last open, the running run: slot s holds a sum at 2s and its
+\ The deduplicated keys of the compiling part: slot s holds a sum at 2s and its
 \ run's id at 2s+1, and a slot of an earlier run is empty.
 DYNAMIC-BUFFER RUN-SUMS n
 variable RUN-CAP                     \ its slots, a power of two
 variable RUN-N                       \ the running run's filled slots
 variable RUN-ID                      \ the running run's id, from 1
-variable RUN-AT                      \ the offset in SPELLS of the running run's first sum
 
-: SLOT-SUM ( n -- ^n ) 3 * NAMES ;
-: SLOT-ENTRY ( n -- ^n ) 3 * 1 + NAMES ;
-: SLOT-PKG ( n -- ^n ) 3 * 2 + NAMES ;
+: SLOT-SUM ( n -- ^n ) 2 * NAMES ;
+: SLOT-ENTRY ( n -- ^n ) 2 * 1 + NAMES ;
 
 \ NAMES with cap slots, all empty.
 : NAMES-CLEAR ( n -- )
    {: cap:n :}
-   cap 3 * NAMES-RESERVE
-   cap 3 * 0 ?do 0 i NAMES ! loop
+   cap 2 * NAMES-RESERVE
+   cap 2 * 0 ?do 0 i NAMES ! loop
    cap NAMES-CAP !  0 NAMES-N ! ;
 
 \ RUN-SUMS with cap slots, all empty: no run's id is 0.
@@ -598,12 +594,12 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    ALIASES-RELEASE
    BUILT-PATHS-RELEASE  LOAD-PATHS BYTES-DELETE  KEY-PATHS BYTES-DELETE  OBJ-PATHS BYTES-DELETE  OBJ-NAME BYTES-DELETE  CODE-COPY BYTES-DELETE  OLD-RECS BYTES-DELETE  OLD-SPACE-RELEASE  DIFF-RECS-RELEASE
    LATE BYTES-DELETE  PRIOR BYTES-DELETE  READ-PATH BYTES-DELETE  OBJECT BYTES-DELETE  REQ-PATH BYTES-DELETE  INPUTS BYTES-DELETE
-   ENTRY-ROOT BYTES-DELETE  EXIT-ROOT BYTES-DELETE  PART-READS BYTES-DELETE  PART-TEXTS BYTES-DELETE
+   ENTRY-ROOT BYTES-DELETE  EXIT-ROOT BYTES-DELETE  PART-READS BYTES-DELETE
    CALL-RECS BYTES-DELETE  CALLS BYTES-DELETE  CALLED-BY-RELEASE  ACT-IDS-RELEASE
    PENDING-PATHS BYTES-DELETE  REACHED BYTES-DELETE  RAN-RECS BYTES-DELETE  BUFFER-RECS BYTES-DELETE
-   SPELLS BYTES-DELETE  NAMED-RECS BYTES-DELETE  NAMED-ENTRIES BYTES-DELETE  PIECES BYTES-DELETE  REQUESTS BYTES-DELETE  WORD-RECS BYTES-DELETE  WORD-ENTRIES BYTES-DELETE  USED-EXTS BYTES-DELETE  REFS BYTES-DELETE
-   BUILT BYTES-DELETE  LOADS BYTES-DELETE  LOADERS BYTES-DELETE  RUN-SUMS-RELEASE  HIT-STAMPS-RELEASE  HITS-RELEASE  OPENED-RELEASE
-   OLD-NAMES-RELEASE  NAMES-RELEASE  OWNED-RELEASE  OWNED-TEXT-RELEASE
+   PROBE-KEYS BYTES-DELETE  NAMED-RECS BYTES-DELETE  NAMED-ENTRIES BYTES-DELETE  PIECES BYTES-DELETE  REQUESTS BYTES-DELETE  WORD-RECS BYTES-DELETE  WORD-ENTRIES BYTES-DELETE  USED-EXTS BYTES-DELETE  REFS BYTES-DELETE
+   BUILT BYTES-DELETE  LOADS BYTES-DELETE  LOADERS BYTES-DELETE  RUN-SUMS-RELEASE  HIT-STAMPS-RELEASE  HITS-RELEASE
+   WID-KEYS-RELEASE  OLD-NAMES-RELEASE  NAMES-RELEASE  OWNED-RELEASE  OWNED-TEXT-RELEASE
    TOUCHED RUNS-DELETE  SPACE-RUNS RUNS-DELETE  COPY-RUNS RUNS-DELETE ;
 
 : INIT-BUFFERS ( -- )
@@ -619,7 +615,7 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    TIMES BYTES-NEW
    NAMED-ENTRIES BYTES-NEW
    NAMED-RECS BYTES-NEW
-   SPELLS BYTES-NEW
+   PROBE-KEYS BYTES-NEW
    RAN-RECS BYTES-NEW
    BUFFER-RECS BYTES-NEW
    REACHED BYTES-NEW
@@ -629,7 +625,6 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    ENTRY-ROOT BYTES-NEW
    EXIT-ROOT BYTES-NEW
    PART-READS BYTES-NEW
-   PART-TEXTS BYTES-NEW
    CALL-RECS BYTES-NEW
    CALLS BYTES-NEW
    OBJECT BYTES-NEW
@@ -932,7 +927,7 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
       c 97 >=  c 122 <=  and if c 32 - else c then FNV:STEP32
    loop ;
 
-\ A hash as a sum: never 0, which marks an empty NAMES slot and an open in SPELLS.
+\ A hash as a sum: never 0, which marks an empty NAMES slot.
 : NONZERO ( n -- n ) dup 0= if 1 + then ;
 
 : NAME-SUM ( str -- n ) {: s:str :}  FNV:BASIS32 s NAME-STEP NONZERO ;
@@ -940,9 +935,6 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
 \ The key of package p's public names: the NAME-SUM of `p:`, a text no package's name, which its
 \ private key sums, can be. Two keys that sum alike only open more names.
 : PUBLIC-KEY ( str -- n ) {: p:str :}  FNV:BASIS32 p NAME-STEP 58 FNV:STEP32 NONZERO ;
-
-\ The NAME-SUM of the spelling `p:w`.
-: QUALIFIED-SUM ( str str -- n ) {: p:str w:str :}  FNV:BASIS32 p NAME-STEP 58 FNV:STEP32 w NAME-STEP NONZERO ;
 
 \ Whether the slot at the address holds a key other than the key's two cells, third cell, sum and count.
 : SLOT-OTHER? ( ^n n n n n n -- bool )
@@ -1085,47 +1077,41 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
    then
    ndict@ IDENTIFIED ! ;
 
-: SAME? ( n n n n -- bool )
-   {: s:n sum:n entry:n pkg:n :}
-   s SLOT-SUM @ sum =  s SLOT-ENTRY @ entry =  and  s SLOT-PKG @ pkg =  and ;
+: SAME? ( n n n -- bool )
+   {: s:n sum:n entry:n :}
+   s SLOT-SUM @ sum =  s SLOT-ENTRY @ entry = and ;
 
-: TAKEN? ( n n n n -- bool )
-   {: s:n sum:n entry:n pkg:n :}
-   s SLOT-SUM @ 0<>  s sum entry pkg SAME? 0=  and ;
+: TAKEN? ( n n n -- bool )
+   {: s:n sum:n entry:n :}
+   s SLOT-SUM @ 0<>  s sum entry SAME? 0= and ;
 
 \ The slot holding the name, else the first empty one from the sum's.
-: SLOT-OF ( n n n -- n )
-   {: sum:n entry:n pkg:n :}
+: SLOT-OF ( n n -- n )
+   {: sum:n entry:n :}
    NAMES-CAP @ 1 - {: mask:n :}
    sum mask and
-   begin dup sum entry pkg TAKEN? while 1 + mask and repeat ;
+   begin dup sum entry TAKEN? while 1 + mask and repeat ;
 
-: PUT-NAME ( n n n -- )
-   {: sum:n entry:n pkg:n :}
-   sum entry pkg SLOT-OF {: s:n :}
+: PUT-NAME ( n n -- )
+   {: sum:n entry:n :}
+   sum entry SLOT-OF {: s:n :}
    s SLOT-SUM @ 0<> if exit then
-   sum s SLOT-SUM !  entry s SLOT-ENTRY !  pkg s SLOT-PKG !  1 NAMES-N +! ;
+   sum s SLOT-SUM !  entry s SLOT-ENTRY !  1 NAMES-N +! ;
 
 \ NAMES with twice its slots, its names put again.
 : GROW-NAMES ( -- )
    NAMES-CAP @ {: cap:n :}
-   cap 3 * OLD-NAMES-RESERVE
-   cap 3 * 0 ?do i NAMES @  i OLD-NAMES ! loop
+   cap 2 * OLD-NAMES-RESERVE
+   cap 2 * 0 ?do i NAMES @  i OLD-NAMES ! loop
    cap 2 * NAMES-CLEAR
    cap 0 ?do
-      i 3 * OLD-NAMES @ {: sum:n :}
-      sum 0<> if sum  i 3 * 1 + OLD-NAMES @  i 3 * 2 + OLD-NAMES @  PUT-NAME then
+      i 2 * OLD-NAMES @ {: sum:n :}
+      sum 0<> if sum  i 2 * 1 + OLD-NAMES @  PUT-NAME then
    loop ;
 
 \ Half NAMES' slots at most are filled, so a probe always ends.
-: NAME+ ( n n n -- )
+: NAME+ ( n n -- )
    NAMES-N @ 1 + 2 *  NAMES-CAP @ > if GROW-NAMES then  PUT-NAME ;
-
-\ A package's name up to its first ':', the top-level package a part belongs to.
-: TOP-NAME ( str -- str )
-   {: s:str :}
-   s STR:LEN 0 ?do s STR:DATA i + c@ 58 = if s STR:DATA i >str unloop exit then loop
-   s ;
 
 \ A name's bytes after its last ':', length 0 when it has none or ends in one.
 : TAIL-NAME ( str -- str )
@@ -1133,47 +1119,38 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
    s STR:LEN 0 ?do s STR:DATA s STR:LEN + i - 1 - c@ 58 = if s STR:DATA s STR:LEN + i - i >str unloop exit then loop
    s STR:DATA 0 >str ;
 
-\ The name of the package whose wordlist holds the record, and whether that is its public one; an
-\ empty name for a record in no package's wordlist (a global word, a type entry).
-: REC-HOME ( n -- str bool )
-   {: idx:n :}
-   idx XREF-REC XREF-WORDLIST {: wid:n :}
-   wid WORDLIST-PACKAGE {: p:n hit:bool :}
-   hit 0= if s" " false exit then
-   p XREF-REC XREF-NAME$  p XREF-REC XREF-PKG-PRIVATE wid <> ;
-
-\ The record's key: 0 for a record any text finds, else by its top-level package, which alone finds a part's
-\ names: a private record's NAME-SUM, a public one's PUBLIC-KEY (OPENS).
-: NAME-PKG ( n -- n )
-   REC-HOME {: p:str pub:bool :}
-   p STR:LEN 0= if 0 exit then
-   p TOP-NAME  pub if PUBLIC-KEY else NAME-SUM then ;
-
+\ A wordlist's stable name. The runtime wid is local to this build. Non-package
+\ lists share the zero key: matching extra records is conservative.
 EXPORT BOOT:TYPES-WL
+: WID-KEY ( n -- n )
+   {: wid:n :}
+   wid WORDLIST-PACKAGE {: pkg:n hit:bool :}
+   hit 0= if 0 exit then
+   pkg XREF-REC XREF-NAME$ {: p:str :}
+   pkg XREF-REC XREF-PKG-PRIVATE wid = if p NAME-SUM else p PUBLIC-KEY then ;
 
-\ The package up to the first ':' of a type entry's name, whose tail is keyed as a public word is (`A:turn`
-\ gives A); an empty name for a name with no ':' and for an instance's (`VEC:vector<u8>`, `box<A:turn>`).
-: TYPE-PKG ( str -- str )
-   {: a:str :}
-   a STR:LEN 0 ?do a STR:DATA i + c@ 60 = if a STR:DATA 0 >str unloop exit then loop
-   a TAIL-NAME STR:LEN 0= if a STR:DATA 0 >str exit then
-   a TOP-NAME ;
+\ The native resolver folds ASCII capitals to lowercase and uses FNV-1a.
+: LOOKUP-SUM ( str -- n ) FNV:BASIS swap COMPILE-READS:NAME-HASH ;
 
-\ The record's name into NAMES with the value, a top-level package's public W also as `P:W` with key 0, and a
-\ packaged type's tail, which `using A` and `package A` spell bare, with its package's PUBLIC-KEY (TYPE-PKG).
-: REC-NAME+ ( n n -- )
-   {: idx:n v:n :}
-   idx XREF-REC XREF-NAME$ {: a:str :}
-   a STR:LEN 0= if exit then
-   idx NAME-PKG {: pkg:n :}
-   a NAME-SUM v pkg NAME+
-   idx REC-HOME {: p:str pub:bool :}
-   pub  p TOP-NAME STR:LEN p STR:LEN =  and if p a QUALIFIED-SUM v 0 NAME+ then
-   idx XREF-REC XREF-WORDLIST TYPES-WL <> if exit then
-   a TAIL-NAME {: t:str :}
-   t STR:LEN 0= if exit then
-   a TYPE-PKG {: tp:str :}
-   t NAME-SUM v  tp STR:LEN 0= if 0 else tp PUBLIC-KEY then  NAME+ ;
+\ Collisions mark extra dependencies, never fewer, because both observed
+\ probes and declarations use the same key.
+: PROBE-KEY ( n n -- n ) WID-KEY FNV:STEP NONZERO ;
+
+: REC-KEY ( n n -- n )
+   {: idx:n wid:n :}
+   idx XREF-REC XREF-NAME$ LOOKUP-SUM wid PROBE-KEY ;
+
+: REC-NAME-IN+ ( n n n -- )
+   {: idx:n wid:n v:n :}
+   idx XREF-REC XREF-NAME$ STR:LEN 0= if exit then
+   idx wid REC-KEY v NAME+
+   wid TYPES-WL = if
+      idx XREF-REC XREF-NAME$ TAIL-NAME {: tail:str :}
+      tail STR:LEN 0<> if tail LOOKUP-SUM TYPES-WL PROBE-KEY v NAME+ then
+   then ;
+
+: REC-NAME+ ( n n -- ) {: idx:n v:n :}
+   idx idx XREF-REC XREF-WORDLIST v REC-NAME-IN+ ;
 
 \ The records [INDEXED, end) of the entry into NAMES, each as -1 when the entry is negative, the
 \ build's body; -2 - entry, its piece named whole, when it has no time (REC-TIME); else its index.
@@ -1185,17 +1162,6 @@ EXPORT BOOT:TYPES-WL
    loop
    end INDEXED ! ;
 
-\ True for key 0, a record's any text finds, and for a key the running scan opened.
-: OPENED? ( n -- bool )
-   {: pkg:n :}
-   pkg 0= if true exit then
-   OPENED-N @ 0 ?do i OPENED @ pkg = if true unloop exit then loop
-   false ;
-
-: OPENED+ ( n -- )
-   OPENED-N @ 1 + OPENED-RESERVE
-   OPENED-N @ OPENED !  1 OPENED-N +! ;
-
 \ A NAMES slot's record hit: the build's body's in BODY-HIT, a piece named whole in HITS, else
 \ the record once per scan in HIT-STAMPS, HIT-N and NAMED-RECS.
 : HIT-SLOT ( n -- )
@@ -1206,14 +1172,14 @@ EXPORT BOOT:TYPES-WL
    v HIT-STAMPS @ HIT-STAMP @ = if exit then
    HIT-STAMP @ v HIT-STAMPS !  1 HIT-N +!  v NAMED-RECS BYTES@ U64+ ;
 
-\ Marks every record NAMES holds the sum for whose key OPENED? holds.
+\ Marks every record NAMES holds under this observed key.
 : HIT ( n -- )
    {: sum:n :}
    NAMES-CAP @ 1 - {: mask:n :}
    sum mask and
    begin dup SLOT-SUM @ 0<> while
       dup SLOT-SUM @ sum = if
-         dup SLOT-PKG @ OPENED? if dup SLOT-ENTRY @ HIT-SLOT then
+         dup SLOT-ENTRY @ HIT-SLOT
       then
       1 + mask and
    repeat drop ;
@@ -1236,140 +1202,19 @@ EXPORT BOOT:TYPES-WL
    s 2 * 1 + RUN-SUMS @ RUN-ID @ = if false exit then
    sum s 2 * RUN-SUMS !  RUN-ID @ s 2 * 1 + RUN-SUMS !  1 RUN-N +!  true ;
 
-\ RUN-SUMS with twice its slots, holding the running run's sums from SPELLS.
+\ RUN-SUMS with twice its slots, holding the running run's sums from PROBE-KEYS.
 : GROW-RUN ( -- )
    RUN-CAP @ 2 * RUN-CLEAR
-   SPELLS BYTES@ BYTES$ {: a:str :}
-   a STR:LEN RUN-AT @ - 8 / 0 ?do a STR:DATA RUN-AT @ + i 8 * + LE:U64@ RUN-SUM+ drop loop ;
+   PROBE-KEYS BYTES@ BYTES$ {: a:str :}
+   a STR:LEN 8 / 0 ?do a STR:DATA i 8 * + LE:U64@ RUN-SUM+ drop loop ;
 
-: RUN! ( -- ) 1 RUN-ID +!  0 RUN-N !  SPELLS BYTES@ BYTES$ STR:LEN RUN-AT ! ;
+: RUN! ( -- ) 1 RUN-ID +!  0 RUN-N ! ;
 
-\ SPELL-TEXT's HIT: SPELLS gains the sum once per run, as a repeat with no open between marks
-\ nothing more. Half RUN-SUMS' slots at most are filled, so a probe always ends.
-: SPELL-HIT ( n -- )
+\ The object stores a dependency key once; repeats observe nothing new.
+: PROBE-HIT ( n -- )
    {: sum:n :}
    RUN-N @ 1 + 2 *  RUN-CAP @ > if GROW-RUN then
-   sum RUN-SUM+ if  sum SPELLS BYTES@ U64+  sum HIT  then ;
-
-\ SPELL-TEXT's OPENED+ of a key OPENED? lacks: SPELLS gains 0, which no NAME-SUM is, then the key, and a run starts.
-: SPELL-OPEN ( n -- )
-   {: sum:n :}
-   sum OPENED? if exit then
-   0 SPELLS BYTES@ U64+  sum SPELLS BYTES@ U64+  sum OPENED+  RUN! ;
-
-\ A byte that ends a spelled name: white space, or ':' and '"', which join a package to its
-\ word and a string's quote to its first word.
-: BLANK? ( n -- bool ) {: c:n :}  c 32 =  c 9 = or  c 10 = or  c 13 = or ;
-: CUT? ( n -- bool ) {: c:n :}  c BLANK?  c 58 = or  c 34 = or ;
-
-\ A byte that ends a type argument in a span: '<', '>' and ','.
-: ARG-CUT? ( n -- bool ) {: c:n :}  c 60 =  c 62 = or  c 44 = or ;
-
-\ A byte that leads a type and is no part of its name: '^' of a pointer, '&' of a lent input.
-: TYPE-LEAD? ( n -- bool ) {: c:n :}  c 94 =  c 38 = or ;
-
-variable PART-AT                     \ SPELL-TEXT's running part's first byte
-variable ARG-FROM                    \ its running argument's
-variable WORD-AT                     \ its running word's
-variable QUAL-AT                     \ its running argument's, ':' bytes included
-TYPED-VARIABLE JOINED bool           \ the running word holds a ':' or '"'
-TYPED-VARIABLE FIRST-WORD bool       \ no word has ended on the running line
-TYPED-VARIABLE SKIP bool             \ the running line is a comment
-\ What the word after the last word ended opens: nothing; its package, private and public names
-\ (`package`); its package's public names (`using`).
-ENUM opens-next nothing pkg-names public-names ;ENUM
-TYPED-VARIABLE NEXT-OPENS opens-next
-
-\ SPELL-HIT for the source's bytes [from, to) when there are any.
-: HIT-SPAN ( ^u8 n n -- )
-   {: src:^ from:n to:n :}
-   to from > if src from +  to from - >str  NAME-SUM SPELL-HIT then ;
-
-\ The offset of the last ':' in the source's bytes [from, to), or -1.
-: LAST-COLON ( ^u8 n n -- n )
-   {: src:^ from:n to:n :}
-   to from - 0 ?do  to i - 1 - {: k:n :}  src k + c@ 58 = if k unloop exit then  loop
-   -1 ;
-
-\ HIT-SPAN of each qualified name the argument [from, to) holds, from its first byte and from past each ':':
-\ `A:box<A:turn>`, `t:A:turn` and `^A:turn` give `A:turn`, as a packaged type's tail is keyed (REC-NAME+).
-: QUAL-SPANS ( ^u8 n n -- )
-   {: src:^ from:n to:n :}
-   src from to LAST-COLON {: last:n :}
-   last 0< if exit then
-   last 1 + from ?do
-      i from = if true else src i + 1 - c@ 58 = then  if src i to HIT-SPAN then
-   loop ;
-
-\ True when the word [from, to) is `\` and its line's first: the line is a comment. A `\` later
-\ in a line may be text a parsing word takes (`[char] \ STR:INDEX-OF`), so it starts none.
-: COMMENT? ( ^u8 n n -- bool )
-   {: src:^ from:n to:n :}
-   FIRST-WORD @  to from - 1 =  and if src from + c@ 92 = else false then ;
-
-\ The word [from, to), not empty: the package it names opens as NEXT-OPENS says.
-: OPENS ( ^u8 n n -- )
-   {: src:^ from:n to:n :}
-   src from +  to from - >str {: a:str :}
-   NEXT-OPENS @ MATCH opens-next
-      nothing OF ENDOF
-      pkg-names OF a NAME-SUM SPELL-OPEN  a PUBLIC-KEY SPELL-OPEN ENDOF
-      public-names OF a PUBLIC-KEY SPELL-OPEN ENDOF
-   ;MATCH
-   a s" package" STR:=CI if construct opens-next pkg-names else
-      a s" using" STR:=CI if construct opens-next public-names else construct opens-next nothing then
-   then NEXT-OPENS ! ;
-
-\ The running word ends at byte i, the blank c.
-: WORD-END ( ^u8 n n -- )
-   {: src:^ i:n c:n :}
-   src WORD-AT @ i COMMENT?  c 10 <>  and if true SKIP ! exit then
-   src PART-AT @ i HIT-SPAN
-   ARG-FROM @ PART-AT @ > if src ARG-FROM @ i HIT-SPAN then
-   JOINED @ if src WORD-AT @ i HIT-SPAN  src QUAL-AT @ i QUAL-SPANS then
-   i WORD-AT @ > if src WORD-AT @ i OPENS  false FIRST-WORD ! then
-   c 10 = if true FIRST-WORD ! then
-   i 1 + PART-AT !  i 1 + ARG-FROM !  i 1 + WORD-AT !  i 1 + QUAL-AT !  false JOINED ! ;
-
-\ SPELL-HIT for each name outside comment lines: a span between CUT? bytes, its runs between ARG-CUT? bytes, each past
-\ a type's leading '^' or '&' (`box<^turn>`: box<^turn>, box, turn), a joined word (`P:W`: P, W, P:W) and QUAL-SPANS'.
-: SPELL-TEXT ( str -- )
-   {: src:str :}
-   0 PART-AT !  0 ARG-FROM !  0 WORD-AT !  0 QUAL-AT !  false JOINED !
-   true FIRST-WORD !  false SKIP !  construct opens-next nothing NEXT-OPENS !   \ a text's last word opens nothing in the next
-   src STR:LEN 0 ?do
-      src STR:DATA i + c@ {: c:n :}
-      SKIP @ if
-         c 10 = if
-            false SKIP !  true FIRST-WORD !
-            i 1 + PART-AT !  i 1 + ARG-FROM !  i 1 + WORD-AT !  i 1 + QUAL-AT !
-         then
-      else
-         c BLANK? if src STR:DATA i c WORD-END else
-            c TYPE-LEAD?  ARG-FROM @ i =  and if
-               i 1 + ARG-FROM !  i 1 + QUAL-AT !
-            else
-               c CUT? if
-                  src STR:DATA PART-AT @ i HIT-SPAN
-                  ARG-FROM @ PART-AT @ > if src STR:DATA ARG-FROM @ i HIT-SPAN then
-                  i 1 + PART-AT !  i 1 + ARG-FROM !  true JOINED !
-               else
-                  c ARG-CUT? if
-                     src STR:DATA ARG-FROM @ i HIT-SPAN  src STR:DATA QUAL-AT @ i QUAL-SPANS
-                     i 1 + ARG-FROM !  i 1 + QUAL-AT !
-                  then
-               then
-            then
-         then
-      then
-   loop
-   SKIP @ 0= if src STR:DATA src STR:LEN 32 WORD-END then ;
-
-\ A scan of the text from an empty SPELLS; SPELL-TEXT after it appends another text's names.
-: SPELLED ( str -- )
-   {: src:str :}
-   0 OPENED-N !  SPELLS BYTES@ 0 VEC:RESIZE  RUN!
-   src SPELL-TEXT ;
+   sum RUN-SUM+ if  sum PROBE-KEYS BYTES@ U64+ then ;
 
 \ A new scan: no entry marked, nor the build's body, nor a record (HIT-STAMPS).
 : HITS-CLEAR ( -- )
@@ -1393,13 +1238,15 @@ TYPED-VARIABLE NEXT-OPENS opens-next
    {: sec:n ns:n size:n :}
    size -1 <>  sec ns size COMPILE-READS:STABLE?  and ;
 
-\ After PART-NAMES' scan, before WRITE-OBJECT: NAMED-ENTRIES from HITS, the pieces the source and its texts name whole, which
-\ a requested file's load overwrites.
+\ Canonicalize the part's observed keys and find every earlier record or piece they name.
 : NAMED! ( -- )
+   PROBE-KEYS BYTES@ BYTES$ {: keys:str :}
+   keys STR:DATA CELL-VIEW keys STR:LEN 8 / [: < ;] SORT:SORT!
+   keys STR:LEN 8 / 0 ?do keys STR:DATA i 8 * + LE:U64@ HIT loop
    NAMED-ENTRIES BYTES@ 0 VEC:RESIZE
    BUILT-N 0 ?do i HITS @ 0<> if i NAMED-ENTRIES BYTES@ U64+ then loop ;
 
-\ A record the source spells: its FILES entry and WORDS entry (WORD-REF), unless the object lists it.
+\ An observed record: its FILES entry and WORDS entry (WORD-REF), unless the object lists it.
 : NAMED-REC+ ( n -- )
    {: idx:n :}
    idx 1 + LISTED-BY-RESERVE
@@ -2726,7 +2573,7 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    {: idx:n :}
    idx FILE-REC @ >= if exit then
    true CHANGED-EARLIER !
-   idx  -2 BUILT-N -  REC-NAME+
+   idx idx MADE-WID -2 BUILT-N - REC-NAME-IN+
    idx REC-BUILT@ if PAIR+ else drop then ;
 
 
@@ -3079,13 +2926,13 @@ EXPORT CHECK:HELD-AMENDED
 \ INPUT laid out as STAMP-BYTES says; an UNLINKABLE part's stamp is 0 0 -1, so it never links and keeps its times.
 : WRITE-OBJECT ( n -- )
    {: t:n :}
-   \ FILES ends with the pieces the part's source names (NAMED+), then those a run word reaches
-   \ (RAN-FILES+); WORDS lists the words the part refers to (ID-REF+), its source spells (NAMED+)
+   \ FILES ends with the pieces the part observed (NAMED+), then those a run word reaches
+   \ (RAN-FILES+); WORDS lists the words the part refers to (ID-REF+), its resolver observed (NAMED+)
    \ and a run reaches; EXTENTS the earlier extents its data references name (ENTRY-DATA-REF+).
    NAMED+  RAN-FILES+  CALLS-LAY  PATHS-LAY
    REFS BYTES@ BYTES$ {: refs:str :}
    REQUESTS BYTES@ BYTES$ {: reqs:str :}
-   SPELLS BYTES@ BYTES$ {: nm:str :}
+   PROBE-KEYS BYTES@ BYTES$ {: nm:str :}
    REACHED BYTES@ BYTES$ {: rch:str :}
    OBJ-PATHS BYTES@ BYTES$ {: pth:str :}
    CALLS BYTES@ BYTES$ {: cls:str :}
@@ -3106,7 +2953,7 @@ EXPORT CHECK:HELD-AMENDED
    exts-at exts STR:LEN + {: times-at:n :}
    times-at tms STR:LEN + {: pieces-at:n :}
    OBJECT BYTES@ 0 VEC:RESIZE
-   s" HABUFOBJ" OBJECT BYTES@ VEC:APPEND  4 0 ?do 0 OBJECT BYTES@ U64+ loop
+   s" HABUFOB2" OBJECT BYTES@ VEC:APPEND  4 0 ?do 0 OBJECT BYTES@ U64+ loop
    0 OBJECT BYTES@ U64+  FILE-KEY 8 + LE:U64@ OBJECT BYTES@ U64+
    FILE-PART @ OBJECT BYTES@ U64+  t OBJECT BYTES@ U64+  FILE-OFF @ OBJECT BYTES@ U64+
    HEADER-BYTES OBJECT BYTES@ U64+  inputu OBJECT BYTES@ U64+
@@ -3430,16 +3277,15 @@ variable RD-AT
    then ;
 
 
-\ NAMES' u bytes (SPELLS) run as PART-NAMES ran them: HIT each sum, OPENED+ the sum after a 0; for a source INPUT-STAMP
-\ stamps, HITS, HIT-STAMPS and HIT-N end as a scan's.
+\ NAMES' u bytes are the observed dependency keys; replay against current records.
 : NAMES-CK ( n -- )
    {: u:n :}
    GOOD? 0= if exit then
-   0 OPENED-N !
+   u 8 mod 0<> if BAD exit then
    RD-AT @ u + {: end:n :}
    begin GOOD?  RD-AT @ end <  and while
       RD-U64 {: sum:n :}
-      sum 0<> if sum HIT else RD-U64 OPENED+ then
+      sum 0= if BAD else sum HIT then
    repeat ;
 
 
@@ -3886,7 +3732,7 @@ EXPORT CHECK:HELD-UNDEFINE
 \ Whether the bytes are an object as WRITE-OBJECT sealed it: its magic, then its sum.
 : SOUND? ( str -- bool ) {: s:str :}
    s STR:LEN KEY-AT < if false exit then
-   s STR:DATA 8 >str  s" HABUFOBJ" STR:= 0= if false exit then
+   s STR:DATA 8 >str  s" HABUFOB2" STR:= 0= if false exit then
    s SEALED? ;
 
 \ The host's errno for an input or output error, 5 on Linux and macOS.
@@ -4796,8 +4642,8 @@ CAST: >XT-CELL ( ^n -- ^[ -- ] )
    RD-U64 RD-U64 RD-U64 {: file:n sum:n count:n :}
    RD-U64 drop
    read file sum count FACT-REC {: r:n :}
-   read if r XREF-REC XREF:RETIRE then
-   file 0<> if r CHANGER+ then ;
+   file 0<> if r CHANGER+ then
+   read if r XREF-REC XREF:RETIRE then ;
 
 EXPORT CHECK:FACTS!
 
@@ -5230,68 +5076,37 @@ EXPORT CHECK:DROP-FACTS
    t PIECE-STORES-TIME BUILT+ ;
 
 
-\ SPELL-OPEN of the private and public names of the top-level package of the named one, if any.
-: OPEN-PKG ( str -- )
-   {: p:str :}
-   p STR:LEN 0= if exit then
-   p TOP-NAME {: t:str :}
-   t NAME-SUM SPELL-OPEN  t PUBLIC-KEY SPELL-OPEN ;
+\ A definition itself probes its collision key, even if a definer generated
+\ its name rather than the source spelling it.
+: PROBE-MADE ( -- )
+   ndict@ FILE-REC @ ?do
+      i XREF-REC XREF-NAME$ STR:LEN 0<> if i i MADE-WID REC-KEY PROBE-HIT then
+   loop ;
 
-\ SPELL-HIT of the record's name, and of a type entry's tail as REC-NAME+ files it, after opening the package that
-\ holds or qualifies it: a definer may make a name in a package the text never opens.
-: REC-HIT ( n -- )
-   {: idx:n :}
-   idx XREF-REC XREF-NAME$ {: a:str :}
-   a STR:LEN 0= if exit then
-   idx REC-HOME drop OPEN-PKG
-   a NAME-SUM SPELL-HIT
-   idx XREF-REC XREF-WORDLIST TYPES-WL <> if exit then
-   a TAIL-NAME {: t:str :}
-   t STR:LEN 0= if exit then
-   a TYPE-PKG OPEN-PKG
-   t NAME-SUM SPELL-HIT ;
+: WID-KEYS! ( -- )
+   WIDN-CELL HOST@ dup WID-LIMIT !
+   dup WID-KEYS-RESERVE
+   0 ?do -1 i WID-KEYS ! loop ;
 
-\ REC-HIT of every record the piece made: a definer may derive a record's name, which no
-\ source spells, so a live word of that name makes the object not hold.
-: SPELL-MADE ( -- )
-   ndict@ FILE-REC @ ?do i REC-HIT loop ;
+: OBSERVED-WID ( n -- n ) {: wid:n :}
+   wid 0< wid WID-LIMIT @ >= or if wid WID-KEY exit then
+   wid WID-KEYS @ dup -1 <> if exit then drop
+   wid WID-KEY dup wid WID-KEYS ! ;
 
-\ A name the part looked up in wordlist wid: a retired wordlist's lookup makes the part never link,
-\ and a package's wordlist's lookup opens that wordlist's names (NAME-PKG) for the name's hit.
-: SPELL-LOOKUP ( str n -- )
-   {: s:str wid:n :}
-   wid WL:RETIRED =  wid WL:RETIRED-NAMESPACE =  or if true UNLINKABLE ! then
-   wid WORDLIST-PACKAGE {: pkg:n hit:bool :}
-   hit if
-      pkg XREF-REC XREF-NAME$ TOP-NAME {: t:str :}
-      pkg XREF-REC XREF-PKG-PRIVATE wid = if t NAME-SUM else t PUBLIC-KEY then SPELL-OPEN
-   then
-   s NAME-SUM SPELL-HIT ;
+\ A native probe or a checker read of a bound record uses the same key.
+: OBSERVED+ ( n n -- )
+   {: hash:n wid:n :}
+   wid WL:RETIRED =  wid WL:RETIRED-NAMESPACE = or if true UNLINKABLE ! then
+   hash wid OBSERVED-WID FNV:STEP NONZERO PROBE-HIT ;
 
-\ The compiling part's NAMES as it ends, before PIECE-END: its source from FILE-OFF and its texts and
-\ looked-up names, all twice when it has texts so each sees every package one opens, then the records it made.
-: PART-NAMES ( n -- )
-   {: end:n :}
-   HITS-CLEAR
-   FILE-SRC @ STR:DATA FILE-OFF @ +  end FILE-OFF @ - >str {: src:str :}
-   src SPELLED
-   PART-TEXTS BYTES@ BYTES$ {: p:str :}
-   2 0 do
-      i 1 =  p STR:LEN 0 >  and if src SPELL-TEXT then
-      0 begin dup p STR:LEN < while
-         {: at:n :}
-         p STR:DATA at + LE:U64@  p STR:DATA at + 8 + LE:U64@  p STR:DATA at + 16 + LE:U64@ {: kind:n u:n v:n :}
-         kind COMPILE-READS:NAME-READ = if
-            p STR:DATA at + 24 + u >str  p STR:DATA at + 24 + u + LE:U64@ SPELL-LOOKUP
-         else
-            p STR:DATA at + 24 + u >str SPELL-TEXT
-         then
-         at 24 + u + v + 7 + 8 / 8 *
-      repeat drop
-   loop
-   SPELL-MADE
-   NAMED! ;
-
+: LOOKUPS ( -- )
+   HITS-CLEAR WID-KEYS!
+   PROBE-KEYS BYTES@ 0 VEC:RESIZE  RUN!
+   COMPILE-READS:PROBES$ {: p:str :}
+   p STR:LEN 16 / 0 ?do
+      p STR:DATA i 16 * + {: at:^ :}
+      at LE:U64@ at 8 + LE:U64@ OBSERVED+
+   loop ;
 
 \ INPUT-STAMP's three cells, which a requested file's load overwrites.
 : STAMP@ ( -- n n n )
@@ -5335,11 +5150,11 @@ EXPORT CHECK:DROP-FACTS
    entry BUILT-AT KEY-BYTES >str  FILE-KEY KEY-BYTES >str  STR:= if exit then
    idx asks CALL-REC+ ;
 
-\ The running recording's reads (COMPILE-READS:READS$), each whole: its texts and looked-up names into PART-TEXTS, its
-\ calls into CALL-RECS (CALL-KEEP), the others into PART-READS; none when no recording is active.
+\ The compiling part's observed keys, calls and external reads.
 : READS-KEEP ( -- )
    COMPILE-READS:MISSED? if true UNLINKABLE ! then
-   PART-READS BYTES@ 0 VEC:RESIZE  PART-TEXTS BYTES@ 0 VEC:RESIZE  CALL-RECS BYTES@ 0 VEC:RESIZE
+   PART-READS BYTES@ 0 VEC:RESIZE  CALL-RECS BYTES@ 0 VEC:RESIZE
+   LOOKUPS
    1 CALL-STAMP +!
    COMPILE-READS:READS$ {: p:str :}
    0 begin dup p STR:LEN < while
@@ -5347,15 +5162,14 @@ EXPORT CHECK:DROP-FACTS
       p STR:DATA at + 8 + LE:U64@  p STR:DATA at + 16 + LE:U64@ {: u:n v:n :}
       at 24 + u + v + 7 + 8 / 8 * {: next:n :}
       p STR:DATA at + LE:U64@ {: kind:n :}
-      kind COMPILE-READS:TEXT-READ =  kind COMPILE-READS:NAME-READ =  or if
-         p STR:DATA at + next at - >str PART-TEXTS BYTES@ VEC:APPEND
-      else kind COMPILE-READS:CALL-READ = if
+      kind COMPILE-READS:CALL-READ = if
          p STR:DATA at + 24 + LE:U64@  p STR:DATA at + 32 + LE:U64@ CALL-KEEP
       else
          p STR:DATA at + next at - >str PART-READS BYTES@ VEC:APPEND
-      then then
+      then
       next
-   repeat drop ;
+   repeat drop
+   PROBE-MADE NAMED! ;
 
 \ The file's parts in turn (TURN): one links (LINK-PART) and replays its request, or compiles to its request's clean cut
 \ (NEST) or the end.
@@ -5408,7 +5222,6 @@ EXPORT CHECK:DROP-FACTS
                link OF E-COMP-STATE throw ENDOF
                compile OF                 \ the source ended
                   SCOPE-CK
-                  source STR:LEN PART-NAMES
                   -1 PIECE-END
                   EXIT-ROOT BYTES@ 0 VEC:RESIZE  SOURCE-ROOT:CURRENT$ EXIT-ROOT BYTES@ VEC:APPEND   \ the file's load scope is still open
                   0 COMPILED-TIME dup WRITE-OBJECT
@@ -5459,7 +5272,6 @@ EXPORT CHECK:DROP-FACTS
    resume 0< if true UNLINKABLE ! then
    SOURCE-ROOT:OUTER-FILE [:
       END-CK READS-KEEP              \ NEST runs inside the requesting part's RUN-UNIT, so the recording is its
-      resume 0< if FILE-SRC @ STR:LEN else resume then PART-NAMES
       mode REQUESTS BYTES@ U64+  resume REQUESTS BYTES@ U64+
       ev EVENT-SPELLED@ REQUESTS BYTES@ FIELD+  path REQUESTS BYTES@ FIELD+
       0 PIECE-END

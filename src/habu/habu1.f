@@ -4120,6 +4120,35 @@ package WLFIND
       15 4 CMP,  C-NE miss BCOND,
       7 7 1 ADDI,  second B, ;
 
+\ x15 is the folded name's hash; x2 is the wordlist. The native resolver
+\ records the probes it actually made, including a miss and primitive retry.
+\ A compile's buffer grows through its checked owner only when full.
+: OBSERVE, ( -- )
+   LBL LBL LBL LBL {: again:label main:label room:label done:label :}
+   again LBL,
+   4 XREG-RBASE SRCLOC:PROBES-CELL LDR,  4 done CBZ,
+   3 4 0 LDR,  3 1 CMPI,  C-NE done BCOND,
+   7 XREG-RBASE TASK-TCB-CELL LDR,  7 main CBZ,
+      7 2 MOVZ,  3 7 4 CASAL,  done B,
+   main LBL,
+   3 4 SRCLOC:READS-PROBE-SUSPENDED LDR,  3 done CBNZ,
+   3 4 SRCLOC:READS-PROBE-N LDR,
+   7 4 SRCLOC:READS-PROBE-CAP LDR,
+   3 7 CMP,  C-CC room BCOND,
+      RECORD-OPEN, SP SP 144 SUBI,
+      18 0 do i i 1+ SP i cells STP, 2 +loop
+      16 4 SRCLOC:READS-PROBE-XT LDR,
+      16 BLR,
+      18 0 do i i 1+ SP i cells LDP, 2 +loop
+      SP SP 144 ADDI, RECORD-CLOSE,
+      again B,
+   room LBL,
+      7 4 SRCLOC:READS-PROBE-MAP LDR,
+      7 7 3 ADD,
+      15 2 7 0 STP,
+      3 3 16 ADDI,  3 4 SRCLOC:READS-PROBE-N STR,
+   done LBL, ;
+
 public
 : EMIT ( -- )
    LBL SWL-LOOP !
@@ -4142,6 +4171,7 @@ public
    LHASHED LABEL@ LBL,
    10 0 MOVZ,
    probe LBL,
+   OBSERVE,
    11 0 MOVZ,
    12 0 MOVZ,
    \ Hash probe. x0 (name), x1 (len), x2 (wid), x9/x10 (first part) and x11
