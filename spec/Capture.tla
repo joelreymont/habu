@@ -194,11 +194,11 @@ Finish ==
     /\ UNCHANGED <<step, kind, alive, pipe, wrote, got, late, timed, failed,
                    held, left>>
 
-(* A throw: a stop or cancellation heard, a tick's throw, a read, poll or  *)
-(* count that fails, or a byte past a span; a TASK:HALT seen in the tick,  *)
-(* the stop or the deadline look takes the same step (HALT-ENDS).          *)
-(* END-CAPTURE kills the tree, reaps the child and closes every            *)
-(* descriptor, in either phase.                                            *)
+(* A throw: a stop or cancellation heard, a throw of the tick or of a      *)
+(* sink, a read, poll or count that fails, or a byte past a span; a        *)
+(* TASK:HALT seen in the tick, a sink, the stop or the deadline look takes *)
+(* the same step (HALT-ENDS). END-CAPTURE kills the tree, reaps the child  *)
+(* and closes every descriptor, in either phase.                           *)
 Fail ==
     /\ phase \in {"running", "draining"}
     /\ KillTree /\ CloseAll

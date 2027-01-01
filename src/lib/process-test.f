@@ -69,6 +69,7 @@ create PT-RUN-OUT-BUF PATH-CAP allot
 300 constant PT-SHORT-TIMEOUT-MS
 -9966 constant E-PT-TICK      \ thrown by this file's ticks
 -9967 constant E-PT-LOOK      \ thrown by this file's look
+-9969 constant E-PT-SINK      \ thrown by this file's sink
 
 : PT-COPY! ( str ^u8 ^n -- ) {: s:str dst:^ lenp:^ :}
    s STR:DATA dst s STR:LEN BYTE-COPY
@@ -982,7 +983,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    s" kill-capture: a child that does not catch SIGTERM is not held"
    PROCESS:SIGKILL PT-TERM-ENDED= ;
 
-\ PROCESS:RUN: each of a child's fds 0, 1 and 2 chosen as inherit, null or pipe.
+\ PROCESS:RUN: each of a child's fds 0, 1 and 2 chosen.
 : PT-PIPE ( ^u8 n -- PROCESS:stdio ) SPAN:MAKE PROCESS-STDIO:PIPE ;
 
 : PT-SH-REQUEST ( str -- PROCESS:request ) {: script:str :}
@@ -1225,6 +1226,125 @@ HB-TARGET-LINUX? 0= [if]
    in close  out close
    PT-RUN-OUT$ STR:LEN 0 T= ;
 
+: PT-SINK ( [ &str -- ] -- PROCESS:stdio ) PROCESS-STDIO:SINK ;
+
+: PT-RUN-SINK-STDIN ( n n -- ) {: in out :}
+   s" printf ran" PT-SH-REQUEST in out PT-FILE-SLOTS
+   [: drop ;] PT-SINK PROCESS-STDIO:INHERIT PROCESS-STDIO:INHERIT PROCESS:RUN
+   PT-EXITED drop 2drop ;
+
+: TEST-RUN-SINK-STDIN ( -- )
+   PT-RUN-FILES {: in out :}
+   [: in out PT-RUN-SINK-STDIN ;] catch {: code:n :}
+   code REASON:TEXT$ {: t:str :}
+   s" run: sink as stdin is rejected before the child runs" T-LABEL
+   code E-PROC-SPAWN T=
+   PROCESS:ERRNO FS:EINVAL T=
+   t s" cannot give a child's stdin a sink" STR:STARTS-WITH? TTRUE
+   t s" head and sink" STR:CONTAINS? TTRUE
+   in close  out close
+   PT-RUN-OUT$ STR:LEN 0 T= ;
+
+\ A stream whose every byte says its place: line k is k in seven digits and a
+\ line end. Stdout's lines run from 0, stderr's from PT-SEQ-LINES.
+131072 constant PT-SEQ-LINES             \ 1 MiB at 8 bytes a line
+PT-SEQ-LINES 8 * constant PT-SEQ-LEN
+
+: PT-SEQ-BYTE ( n -- u8 ) {: at:n :}
+   at 7 and 7 = if 10 >U8 exit then
+   at 8 /  6 at 7 and - 0 ?do 10 / loop  10 mod 48 + >U8 ;
+
+variable PT-OUT-AT                       \ the place of stdout's next byte
+variable PT-ERR-AT
+variable PT-MISPLACED                    \ the bytes that differ from their place's
+variable PT-EMPTIES                      \ the empty pieces
+
+: PT-PLACE ( str ^n -- ) {: piece:str at:^ :}
+   piece STR:LEN 0= if 1 PT-EMPTIES +! then
+   piece STR:LEN 0 ?do
+      piece STR:DATA i + c@  at @ i + PT-SEQ-BYTE  <> if
+         1 PT-MISPLACED +!
+      then
+   loop
+   piece STR:LEN at +! ;
+
+: PT-PLACES-RESET ( -- )
+   0 PT-OUT-AT !  PT-SEQ-LEN PT-ERR-AT !
+   0 PT-MISPLACED !  0 PT-EMPTIES ! ;
+
+: PT-PLACES= ( n n -- ) {: out:n err:n :}
+   PT-OUT-AT @ out T=
+   PT-ERR-AT @ PT-SEQ-LEN - err T=
+   PT-MISPLACED @ 0 T=
+   PT-EMPTIES @ 0 T= ;
+
+: PT-OUT-SINK ( -- PROCESS:stdio ) [: PT-OUT-AT PT-PLACE ;] PT-SINK ;
+: PT-ERR-SINK ( -- PROCESS:stdio ) [: PT-ERR-AT PT-PLACE ;] PT-SINK ;
+
+\ Each stream outgrows its pipe's buffer, so neither seq ends unless both
+\ are read.
+: TEST-RUN-SINKS ( -- )
+   PT-PLACES-RESET
+   s" seq -f %07g 0 131071 & seq -f %07g 131072 262143 >&2; wait; exit 7"
+   PT-SH-REQUEST
+   PROCESS-STDIO:NULL PT-OUT-SINK PT-ERR-SINK PROCESS:RUN
+   PT-EXITED {: o:len e:len code:n :}
+   s" run: sinks are handed both streams whole and in order" T-LABEL
+   PT-SEQ-LEN PT-SEQ-LEN PT-PLACES=
+   PROCESS:OUT-LEN @ PT-SEQ-LEN T=
+   PROCESS:ERR-LEN @ PT-SEQ-LEN T=
+   o LEN>N 0 T=
+   e LEN>N 0 T=
+   code 7 T= ;
+
+create PT-SEQ-IN PT-SEQ-LEN allot
+
+\ The input outgrows both of cat's pipes, so cat takes the rest of it only as
+\ the sink is handed what it wrote.
+: TEST-RUN-SINK-CAT ( -- )
+   PT-PLACES-RESET
+   PT-SEQ-LEN 0 ?do i PT-SEQ-BYTE PT-SEQ-IN i + c! loop
+   s" /bin/cat" PROCESS:NEW
+   PT-SEQ-IN PT-SEQ-LEN PT-PIPE PT-OUT-SINK PT-ERR 32 PT-PIPE PROCESS:RUN
+   PT-EXITED {: o:len e:len code:n :}
+   s" run: a sink is handed the answer to a piped stdin" T-LABEL
+   PT-SEQ-LEN 0 PT-PLACES=
+   o LEN>N 0 T=
+   e LEN>N 0 T=
+   code 0 T= ;
+
+variable PT-PIECES                       \ the pieces handed so far
+variable PT-SINK-PID                     \ the child that wrote the last one
+
+: PT-SECOND-THROWS ( str -- )
+   drop
+   1 PT-PIECES +!
+   PROCESS:PID @ PT-SINK-PID !
+   PT-PIECES @ 2 = if s" the second piece" E-PT-SINK REASON:THROW then ;
+
+\ The sleep holds the child past its output: only the throw ends it.
+: PT-SINK-THROWN-RUN ( -- )
+   s" seq -f %07g 0 131071; exec sleep 30" PT-SH-REQUEST
+   PROCESS-STDIO:NULL [: PT-SECOND-THROWS ;] PT-SINK PT-ERR 32 PT-PIPE PROCESS:RUN
+   PT-EXITED drop 2drop ;
+
+: TEST-RUN-SINK-THROW ( -- )
+   0 PT-PIECES !  0 PT-SINK-PID !
+   PT-FDS-BEFORE PT-FDS {: before:str :}
+   [: PT-SINK-THROWN-RUN ;] catch {: code:n :}
+   code REASON:TEXT$ {: t:str :}
+   s" run: a throw from a sink leaves with its code and text" T-LABEL
+   code E-PT-SINK T=
+   t s" the second piece" T$=
+   PT-PIECES @ 2 T=
+   s" run: a throw from a sink ends and reaps the child" T-LABEL
+   PROCESS:PID @ PROCESS:NO-PID T=
+   PT-SINK-PID @ 0 > TTRUE
+   PT-SINK-PID @ >PID PROCESS:ALIVE? TFALSE
+   s" run: a throw from a sink leaves no descriptor open" T-LABEL
+   PT-FDS-AFTER PT-FDS before T$=
+   T-LABEL-CLEAR ;
+
 : TEST-RUN-CLOSED-STDIN ( -- )
    s\" require src/lib/process-closed-stdin.f\nPROCESS-CLOSED-STDIN:RUN"
    {: src:str :}
@@ -1341,6 +1461,37 @@ HB-TARGET-LINUX? 0= [if]
 : TEST-RUN-BOUNDED ( -- )
    PT-RUN-BOUNDED-TIMEOUT
    PT-RUN-BOUNDED-EXIT ;
+
+\ The first piece ends the child, which is waiting on PT-LATE-W's pipe, and
+\ passes the deadline once the child has exited: its second write is still
+\ unread and its exit unheard as the sink returns.
+variable PT-LATE-W
+variable PT-LATE-BYTES                   \ the bytes handed so far
+
+: PT-LATE-SINK ( str -- ) {: piece:str :}
+   piece STR:LEN PT-LATE-BYTES +!
+   PT-LATE-W @ 0 < if exit then
+   PT-LATE-W @ close  -1 PT-LATE-W !
+   [: PROCESS:PID @ PT-ENDED? ;] TEST-WAIT:POLL
+   0 >MS PROCESS:CAPTURE-DEADLINE! ;
+
+: TEST-RUN-SINK-LATE ( -- )
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   w FD>N PT-LATE-W !  0 PT-LATE-BYTES !
+   s" printf one; read x; printf two; exit 7" PT-SH-REQUEST 0 >FD r PROCESS:FD
+   PROCESS-STDIO:INHERIT [: PT-LATE-SINK ;] PT-SINK PROCESS-STDIO:NULL
+   TIME:FOREVER PROCESS:RUN-BOUNDED {: o:len e:len ending :}
+   r FD>N close
+   s" run-bounded: a child that ended while a sink ran past the deadline answers its exit"
+   T-LABEL
+   ending MATCH PROCESS:ending
+      exited OF 7 T= ENDOF
+      signaled OF drop 0 1 T= ENDOF
+      timeout OF 0 1 T= ENDOF
+   ;MATCH
+   s" run-bounded: the sink is handed what that child wrote last" T-LABEL
+   PT-LATE-BYTES @ 6 T=
+   T-LABEL-CLEAR ;
 
 \ WITH-TICK: the tick runs only while a capture's child runs, a period apart
 \ at most often, and a throw from it ends the capture as a stop does.
@@ -1605,11 +1756,16 @@ variable PT-LOOKS                        \ the looks that ran
    TEST-RUN-NULL-SLOT
    TEST-RUN-CLOSED-FD
    TEST-RUN-HEAD-STDIN
+   TEST-RUN-SINK-STDIN
+   TEST-RUN-SINKS
+   TEST-RUN-SINK-CAT
+   TEST-RUN-SINK-THROW
    TEST-RUN-CLOSED-STDIN
    TEST-RUN-NULL-STARVED
    TEST-RUN-MISSING
    TEST-RUN-EXIT-CODE
    TEST-RUN-BOUNDED
+   TEST-RUN-SINK-LATE
    TEST-TICK-CALLED
    TEST-TICK-GONE
    TEST-TICK-THROW
