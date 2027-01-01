@@ -910,6 +910,9 @@ EPRIM: getpid   PE-N PE-OUT EPRIM;
 EPRIM: proc-watch-open PE-N PE-IN PE-N PE-OUT EPRIM;   \ ( pid -- fd|-errno ) process-lifetime watch
 EPRIM: kill-errno PE-N PE-IN PE-N PE-IN  PE-N PE-OUT EPRIM;   \ ( pid sig -- 0|-errno ) signal with errno detail
 EPRIM: execve   PE-PTR-U8 PE-IN PE-PTR-A PE-IN PE-PTR-A PE-IN  PE-N PE-OUT EPRIM;   \ ( pathz argv envp -- -errno ) child-side exec; only returns on failure
+\ On Linux at the process's mapping limit (vm.max_map_count), a munmap or a
+\ shrinking mremap that would split a mapping answers 0 with the pages given
+\ back and their addresses still mapped; anonymous pages there read zero.
 EPRIM: munmap   PE-PTR-A PE-IN PE-N PE-IN  PE-N PE-OUT EPRIM;   \ ( addr len -- 0|-1 ) release a mapping
 EPRIM: mremap   PE-PTR-A PE-IN PE-N PE-IN PE-N PE-IN  PE-PTR-A PE-OUT PE-N PE-OUT EPRIM;   \ ( addr old new -- addr' 0|addr -1 ) resize a mapping
 \ ( entry query -- n ): the value's byte offset in the NAME=value entry when

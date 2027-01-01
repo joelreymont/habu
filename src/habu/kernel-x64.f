@@ -795,17 +795,58 @@ private
    done X64CODE:LBL,
    0 G-PUSH  1 G-PUSH ;
 
+HB-TARGET-LINUX? [if]
+-12 constant -ENOMEM
+4 constant DONTNEED    \ include/uapi/asm-generic/mman-common.h
+
+\ rax = a failed call's answer: goes to the label unless it is ENOMEM.
+: ENOMEM-ONLY, ( label -- ) {: failed:label :}
+   RAX -ENOMEM >IMM8 ASM-SINK ENC-CMP-RI8  C-NE failed JCC, ;
+
+\ Gives back the pages of the rsi bytes at rdi: rax 0, carry when Linux refuses
+\ (locked pages). madvise is syscall 28. Clobbers rcx, rdx and r11.
+: PAGES-DROP, ( -- )  RDX DONTNEED IMM32,  28 SYS, ;
+
+\ ( addr len -- 0|-1 ). A process at its mapping limit (vm.max_map_count) is
+\ refused, with ENOMEM, a munmap that would split a mapping: the span's pages
+\ go back instead.
+: MUNMAP-ROW ( -- )
+   X64CODE:LBL X64CODE:LBL {: failed:label done:label :}
+   RSI POP, RDI POP,  UNMAP,  C-AE done JCC,
+   failed ENOMEM-ONLY,  PAGES-DROP,  C-AE done JCC,
+   failed X64CODE:LBL,  RAX -1 >IMM32 ASM-SINK ENC-MOV-RI32
+   done X64CODE:LBL,  0 G-PUSH ;
+
+\ rax = the refusal to resize the rsi bytes at rdi to rdx: a shrink refused as
+\ MUNMAP-ROW's munmap is gives back the pages past the new size and goes to
+\ done with rdi's address and 0, any other refusal to failed. Clobbers r8.
+: SHRINK-REFUSED, ( label label -- ) {: failed:label done:label :}
+   failed ENOMEM-ONLY,
+   RDX RSI ASM-SINK ENC-CMP-RR  C-AE failed JCC,
+   RDX 4095 >IMM32 ASM-SINK ENC-ADD-RI32  RDX -4096 >IMM32 ASM-SINK ENC-AND-RI32
+   R8 RDI ASM-SINK ENC-MOV-RR
+   RDI RDX ASM-SINK ENC-ADD-RR  RSI RDX ASM-SINK ENC-SUB-RR
+   PAGES-DROP,
+   RDI R8 ASM-SINK ENC-MOV-RR  C-B failed JCC,
+   RAX RDI ASM-SINK ENC-MOV-RR  RCX ZERO-REG,  done JMP, ;
+[then]
+
+HB-TARGET-LINUX? 0= [if]
 \ ( addr len -- 0|-1 ).
 : MUNMAP-ROW ( -- )  RSI POP, RDI POP,  UNMAP, SYS-PUSH ;
+
+: SHRINK-REFUSED, ( label label -- ) 2drop ;
+[then]
 
 \ ( addr old-bytes new-bytes -- addr' ior ): addr and -1, the mapping as it
 \ was, for a new length that is not positive or a remapping that fails.
 : MREMAP-ROW ( -- )
-   X64CODE:LBL X64CODE:LBL {: failed:label done:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: refused:label failed:label done:label :}
    RDX POP,  RSI POP,  RDI POP,
    RDX RDX ASM-SINK ENC-TEST-RR  C-LE failed JCC,
-   REMAP,  C-B failed JCC,
+   REMAP,  C-B refused JCC,
    RCX ZERO-REG,  done JMP,
+   refused X64CODE:LBL,  failed done SHRINK-REFUSED,
    failed X64CODE:LBL,
    RAX RDI ASM-SINK ENC-MOV-RR  RCX -1 >IMM32 ASM-SINK ENC-MOV-RI32
    done X64CODE:LBL,

@@ -2074,15 +2074,42 @@ private
    failed LBL,  0 0 MOVZ,  1 0 MOVN,
    done LBL,  0 G-PUSH  1 G-PUSH ;
 
-: BMUNMAP ( -- )                   \ ( addr len -- 0|-1 )
-   1 G-POP  0 G-POP
-   NR-MUNMAP SYS,  SYS-PUSH ;
-
 \ madvise is Linux arm64's syscall 233 (include/uapi/asm-generic/unistd.h) and
 \ Darwin's 75 (xnu bsd/kern/syscalls.master).
+: MADVISE-SYS, ( -- )
+   HB-TARGET-LINUX? IF 233 ELSE 75 THEN SYS, ;
+
 : BMADVISE ( -- )                  \ ( addr len advice -- 0|-1 )
-   2 G-POP  1 G-POP  0 G-POP
-   HB-TARGET-LINUX? IF 233 ELSE 75 THEN SYS,  SYS-PUSH ;
+   2 G-POP  1 G-POP  0 G-POP  MADVISE-SYS,  SYS-PUSH ;
+
+12 constant LINUX-ENOMEM
+4 constant LINUX-DONTNEED    \ include/uapi/asm-generic/mman-common.h
+
+\ x0 = a failed Linux call's answer: goes to the label unless it is ENOMEM.
+\ Clobbers x10.
+: ENOMEM-ONLY, ( label -- ) {: failed:label :}
+   SYS-ERRNO,  10 LINUX-ENOMEM CMPI,  C-NE failed BCOND, ;
+
+\ Gives back the pages of the x1 bytes at x0: x0 = 0, or to the label when
+\ Linux refuses (locked pages). Clobbers x2, x8 and x16.
+: PAGES-DROP, ( label -- ) {: failed:label :}
+   2 LINUX-DONTNEED MOVZ,  MADVISE-SYS,  C-CS failed BCOND, ;
+
+\ A process at its mapping limit (vm.max_map_count) is refused, with ENOMEM, a
+\ munmap that would split a mapping: the span's pages go back instead.
+: LINUX-MUNMAP ( -- )
+   LBL LBL {: failed:label done:label :}
+   1 G-POP  0 G-POP  9 0 0 ADDI,
+   NR-MUNMAP SYS,  C-CC done BCOND,
+   failed ENOMEM-ONLY,
+   0 9 0 ADDI,  failed PAGES-DROP,  done B,
+   failed LBL,  0 0 MOVN,
+   done LBL,  0 G-PUSH ;
+
+: BMUNMAP ( -- )                   \ ( addr len -- 0|-1 )
+   HB-TARGET-LINUX? IF LINUX-MUNMAP exit THEN
+   1 G-POP  0 G-POP
+   NR-MUNMAP SYS,  SYS-PUSH ;
 
 \ Bit 0 of each byte of x12, gathered into its low byte, byte k's at bit k:
 \ the product puts byte k's bit at bit 56+k, and no other term reaches them.
@@ -2110,16 +2137,56 @@ private
    failed LBL,  0 0 MOVN,
    done LBL,  SP SP 64 ADDI,  0 G-PUSH ;
 
+\ x14 = the value of type n in Linux's auxiliary vector, the pairs after envp's
+\ NULL; branches to the label at AT_NULL or with no envp.
+: AUX-VALUE, ( label n -- )
+   {: none:label type:n :}
+   LBL LBL {: env:label aux:label :}
+   12 XREG-RBASE ENVP-CELL LDR,  12 none CBZ,
+   env LBL,  13 12 0 LDR,  12 12 8 ADDI,  13 env CBNZ,
+   aux LBL,  13 12 0 LDR,  14 12 8 LDR,  12 12 16 ADDI,
+   13 none CBZ,  13 type CMPI,  C-NE aux BCOND, ;
+
+\ x14 = the page's bytes, x12 and x13 lost: macOS maps 16 KiB pages; Linux
+\ arm64 4, 16 or 64 KiB as AT_PAGESZ (6) says, asked once as each ask walks
+\ envp, else 64 KiB: a page count never falls short.
+: PAGE-BYTES, ( -- )
+   HB-TARGET-LINUX? IF
+      LBL LBL LBL {: none:label told:label known:label :}
+      12 DATA-VA LIT64,  14 12 PAGE-BYTES-CELL LDR,  14 known CBNZ,
+      none 6 AUX-VALUE,  told B,
+      none LBL,  14 STACK-ABI:PAGE-BYTES LIT64,
+      told LBL,  12 DATA-VA LIT64,  14 12 PAGE-BYTES-CELL STR,
+      known LBL,
+   ELSE
+      14 16384 LIT64,
+   THEN ;
+
+\ x0 = Linux's refusal to resize the x1 bytes at x9 to x2: a shrink refused as
+\ LINUX-MUNMAP's munmap is gives back the pages past the new size and goes to
+\ done with x9's address and 0, any other refusal to failed. Clobbers x0-x2, x8,
+\ x10, x12-x14 and x16.
+: LINUX-SHRINK, ( label label -- ) {: failed:label done:label :}
+   failed ENOMEM-ONLY,
+   2 1 CMP,  C-CS failed BCOND,
+   PAGE-BYTES,
+   2 2 14 ADD,  2 2 1 SUBI,  13 31 14 SUB,  2 2 13 AND,
+   0 9 2 ADD,  1 1 2 SUB,  failed PAGES-DROP,
+   0 9 0 ADDI,  1 0 MOVZ,  done B, ;
+
 \ A new size not above zero, or a resize the system rejects, leaves the mapping
 \ as it was and answers its address and -1.
 : BMREMAP ( -- )                   \ ( addr old new -- addr' 0|addr -1 )
+   LBL {: refused:label :}
    LBL {: failed:label :}
    LBL {: done:label :}
    2 G-POP  1 G-POP  0 G-POP
    9 0 0 ADDI,
    2 0 CMPI,  C-LE failed BCOND,
-   failed OS-MREMAP
+   refused OS-MREMAP
    1 0 MOVZ,  done B,
+   refused LBL,
+   HB-TARGET-LINUX? IF failed done LINUX-SHRINK, THEN
    failed LBL,  0 9 0 ADDI,  1 0 MOVN,
    done LBL,  0 G-PUSH  1 G-PUSH ;
 
@@ -3966,16 +4033,6 @@ package ENGINE-EMIT
       14 SP i 8 * STR,
    LOOP ;
 
-\ x14 = the value of type n in Linux's auxiliary vector, the pairs after envp's
-\ NULL; branches to the label at AT_NULL or with no envp.
-: AUX-VALUE, ( label n -- )
-   {: none:label type:n :}
-   LBL LBL {: env:label aux:label :}
-   12 XREG-RBASE ENVP-CELL LDR,  12 none CBZ,
-   env LBL,  13 12 0 LDR,  12 12 8 ADDI,  13 env CBNZ,
-   aux LBL,  13 12 0 LDR,  14 12 8 LDR,  12 12 16 ADDI,
-   13 none CBZ,  13 type CMPI,  C-NE aux BCOND, ;
-
 \ Passes on where AT_HWCAP (16) bit 6 states the SHA-256 instructions, else goes
 \ to the label; clobbers x7, x8, x12-x14. Walking envp and the auxiliary vector
 \ costs more than a block's rounds, so the process asks once.
@@ -4086,20 +4143,7 @@ package ENGINE-EMIT
    A B 0 STRB,  B B 1 ADDI,  C C 1 SUBI,  tail B,
    done LBL, ;
 
-\ macOS maps 16 KiB pages; Linux arm64 4, 16 or 64 KiB as AT_PAGESZ (6) says,
-\ asked once as each ask walks envp, else 64 KiB: a page count never falls short.
-: BPAGEBYTES ( -- )
-   HB-TARGET-LINUX? IF
-      LBL LBL LBL {: none:label told:label known:label :}
-      12 DATA-VA LIT64,  14 12 PAGE-BYTES-CELL LDR,  14 known CBNZ,
-      none 6 AUX-VALUE,  told B,
-      none LBL,  14 STACK-ABI:PAGE-BYTES LIT64,
-      told LBL,  12 DATA-VA LIT64,  14 12 PAGE-BYTES-CELL STR,
-      known LBL,
-   ELSE
-      14 16384 LIT64,
-   THEN
-   14 G-PUSH ;
+: BPAGEBYTES ( -- )  PAGE-BYTES,  14 G-PUSH ;
 
 ;package
 

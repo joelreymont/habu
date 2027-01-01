@@ -1,5 +1,5 @@
 \ os-task/posix.f - OS-TASK on macOS and Linux: pthreads, POSIX semaphores on
-\ Linux and Mach semaphores on macOS, nanosleep, sched_yield, munmap, the
+\ Linux and Mach semaphores on macOS, nanosleep, sched_yield, the
 \ guarded stacks' and a remap's mmap, and on Linux the task queue, an epoll
 \ descriptor with an eventfd that wakes it.
 
@@ -56,7 +56,6 @@ FUNCTION: MACH-SEM-TIMEDWAIT semaphore_timedwait ( n n -- i32 ) ;FUNCTION
 
 FUNCTION: NANOSLEEP-CALL nanosleep ( ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SCHED-YIELD-CALL sched_yield ( -- i32 ) ;FUNCTION
-FUNCTION: MUNMAP-CALL munmap ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: MADVISE-CALL madvise ( ^u8 n i32 -- i32 ) ;FUNCTION
 4 constant MADV-DONTNEED   \ Linux's, include/uapi/asm-generic/mman-common.h
 
@@ -200,7 +199,7 @@ $80 constant LOCK-BYTES
    SCHED-YIELD-CALL drop ;
 
 : UNMAP ( str -- n )
-   dup STR:DATA swap STR:LEN MUNMAP-CALL LIBC-RC ;
+   dup STR:DATA swap STR:LEN munmap ;
 
 \ Gives back the pages of the span at its address and length, so they read as
 \ zero at their next touch; a failure answers -1. On Linux madvise
@@ -440,8 +439,8 @@ public
    then
    base MAPPED>PTR cap ;
 
-\ Unmaps exactly the extent ALLOC-GUARDED kept, never the inside of one
-\ mapping, so munmap fails only on a broken address: the process ends.
+\ Unmaps exactly the extent ALLOC-GUARDED kept. The engine's munmap fails only
+\ on a broken address or pages the program locked: the process ends.
 : RELEASE-GUARDED ( ^u8 n -- ) {: base:^ cap:n :}
    base STACK-ABI:PAGE-BYTES - cap STACK-ABI:PAGE-BYTES 2 * + >str UNMAP
    dup 0= if drop exit then

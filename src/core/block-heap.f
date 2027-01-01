@@ -308,25 +308,28 @@ EXPORT BOOT:page-bytes
 [then]
 HB-TARGET-LINUX? 0= [if] : DROP-INSIDE ( ^block -- ) drop ; [then]
 
-\ munmap fails where it would split a mapping of a process at its mapping
-\ limit: the span stays mapped, on Linux with its pages given back.
-: UNMAP ( ^u8 n -- )
-   {: p:^ bytes:n :}
-   p bytes munmap 0< if p bytes DROP-PAGES then ;
+\ The heap's own whole mappings are refused only where the program locked their
+\ pages: the span then stays mapped.
+: UNMAP ( ^u8 n -- ) munmap drop ;
 
 
-\ A region of a heap, as one used block before its end header.
-: MAP-REGION ( ^heap -- ^block )
+\ A region of a heap, as one used block before its end header; none when the
+\ system maps none.
+: NEW-REGION ( ^heap -- nullable<block> )
    {: h:^ :}
-   REGION-BYTES map-anon 0< if
-      drop REGION-BYTES s" a heap block" REJECTION:MAP-PASS
-   then >BLOCK {: b:^ :}
+   REGION-BYTES map-anon 0< if drop NULLABLE:NONE exit then
+   >BLOCK {: b:^ :}
    NULLABLE:NONE b BLOCK-PREV !
    REGION-BYTES HEAD 2 * -  h HEAP-INDEX @ INDEX-SHIFT lshift or  b BLOCK-SIZE !
    b NEXT {: end:^ :}
-   b NULLABLE:SOME end BLOCK-PREV !
-   0 end BLOCK-SIZE !
-   b ;
+   b NULLABLE:SOME  dup end BLOCK-PREV !
+   0 end BLOCK-SIZE ! ;
+
+: MAP-REGION ( ^heap -- ^block )
+   NEW-REGION MATCH nullable
+      none OF REGION-BYTES s" a heap block" REJECTION:MAP-PASS ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ The bytes of the mapping that holds a block of a size.
 : MAPPING ( n -- n ) HEAD + PAGE-MASK + PAGE-MASK invert and ;
@@ -868,12 +871,43 @@ private
    {: p:^ at:^ n:n :}
    p at n BYTE-COPY  p FREE  at ;
 
-\ A mapped block resized past its pages or to fewer.
-: RESIZE-MAPPED ( ^u8 n n -- ^u8 )
+\ Whether TAKE answers a block of a rounded size with no mapping that can be
+\ refused: a heap with no free block for it lists a new region. A region with
+\ no heap yet says no, as the claim of one may map.
+: ROOM? ( n -- bool )
+   {: want:n :}
+   want MAP-MIN >= if false exit then
+   OWN@ MATCH nullable
+      none OF false ENDOF
+      some OF {: h:^ :}
+         h want SEARCH MATCH nullable
+            none OF
+               h NEW-REGION MATCH nullable
+                  none OF false ENDOF
+                  some OF h h rot 0 MERGE LIST true ENDOF
+               ;MATCH
+            ENDOF
+            some OF drop true ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
+\ A mapped block resized past its pages or to fewer, mapped still.
+: REMAPPED ( ^u8 n n -- ^u8 )
    {: p:^ old:n new:n :}
-   new MAP-MIN < if p  new TAKE  old new min  MOVED exit then
    p old new ROUND REMAP {: at:^ :}
    at old new CLEAR-CUT  at ;
+
+\ A mapped block cut to a size below MAP-MIN moves into the heap, or keeps its
+\ mapping when that has no room: a shrink asks for nothing it can be refused.
+: CUT-MAPPED ( ^u8 n n -- ^u8 )
+   {: p:^ old:n new:n :}
+   new ROUND ROOM? if p  new TAKE  old new min  MOVED exit then
+   p old new REMAPPED ;
+
+: RESIZE-MAPPED ( ^u8 n n -- ^u8 )
+   {: p:^ old:n new:n :}
+   new MAP-MIN < if p old new CUT-MAPPED else p old new REMAPPED then ;
 
 \ A region's block resized where it lies, or moved when that does not hold the
 \ size or the size is a mapping's.

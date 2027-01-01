@@ -104,6 +104,13 @@ SUITE signature-nesting
    test/signature-nesting.f
 ;SUITE
 
+\ vm.max_map_count is Linux's.
+HB-TARGET-LINUX? [if]
+SUITE map-limit
+   test/map-limit-test.f
+;SUITE
+[then]
+
 \ Its seccomp filter names x86-64's mmap syscall number.
 HB-TARGET-LINUX? HB-TARGET-X86-64? and [if]
 SUITE memory-guarded-failure
