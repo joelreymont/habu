@@ -12,7 +12,9 @@
 \ for each LIBRARY $ORIGIN/<file> the image declares, the build copies
 \ <dir>/<target>/<file>, read through any link, beside -o, and the texts of
 \ <dir>/<target>/LICENSES/ in LICENSES/ there, and fails naming that path when
-\ it is missing (docs/bootstrap.md "Bundle directory").
+\ it is missing. With no --bundle and no <target>/ in the default, a program for
+\ the engine's own target takes them from the running engine's directory
+\ (docs/bootstrap.md "Bundle directory").
 \ --program-version stamps the text, of any length, as a program's
 \ PROGRAM-ID:VERSION (src/lib/program-id.f); an engine takes none.
 \ --names gives a Wasm module a name section naming each word's function.

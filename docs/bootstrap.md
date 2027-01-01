@@ -253,18 +253,27 @@ target:
 
 `<target>` is the name `--target` takes: `linux-aarch64`, `linux-x86-64`,
 `macos-aarch64` or `windows-x86-64`. The copy is read through any symbolic
-link, so an output directory holds its own files. A build of a program that
-declares an `$ORIGIN/` library needs the bundle's file for its target and
-fails, naming the path, when it is missing, and places the texts of the
-bundle's `LICENSES/` in `LICENSES/` beside its output; a build of a program
-that declares none never reads the directory. An engine build (`--engine`)
-places every file of `<bundle>/<target>/` beside the engine, and the texts of
-its `LICENSES/` in `LICENSES/` there, since an engine runs programs that may
-open any of them; a bundle with no directory for the target places nothing,
-nor does a macOS engine build, since a macOS program opens the system's
-libcurl ([Requirements](#requirements)). A bundle `LICENSES/` that is not a
-directory of files, a text the record cannot name (`.habu-bundle`, or a name
-holding `\` or LF), or, for an engine, an entry that is neither a file nor
+link, so an output directory holds its own files.
+
+A program's build for the running engine's own target, with no `--bundle` and
+no `$HOME/.local/opt/habu-bundle/<target>`, takes the directory of the engine
+instead, so a tree carried to another host builds with the files its engine's
+build placed there. Of the `LICENSES/` beside the engine it takes the texts
+its record, described below, names for the target, or every file when there is
+no record, as in an installed tree. One directory serves the whole build: a
+file it lacks fails the build and is looked for nowhere else.
+
+A build of a program that declares an `$ORIGIN/` library needs the bundle's
+file for its target and fails, naming the path, when it is missing, and places
+the texts of the bundle's `LICENSES/` in `LICENSES/` beside its output; a build
+of a program that declares none never reads the directory. An engine build
+(`--engine`) places every file of `<bundle>/<target>/` beside the engine, and
+the texts of its `LICENSES/` in `LICENSES/` there, since an engine runs
+programs that may open any of them; a bundle with no directory for the target
+places nothing, nor does a macOS engine build, since a macOS program opens the
+system's libcurl ([Requirements](#requirements)). A bundle `LICENSES/` that is
+not a directory of files, a text the record cannot name (`.habu-bundle`, or a
+name holding `\` or LF), or, for an engine, an entry that is neither a file nor
 `LICENSES/` fails the build before it writes its output.
 
 `LICENSES/` beside the program may hold texts no bundle placed, so the build

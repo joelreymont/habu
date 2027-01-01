@@ -15,6 +15,7 @@ require src/lib/fs-mutate.f
 require src/lib/fs-list.f
 require src/lib/at-exit.f
 require src/lib/codesign.f
+require src/lib/engine-id.f
 require src/lib/source.f
 require src/lib/adt/option.f
 require src/lib/build-out.f
@@ -55,6 +56,8 @@ variable HBB-MAP-SRC-U
 variable HBB-MAP-DST-U
 variable HBB-GOT-U
 variable HBB-BUNDLE-U                   \ 0 until --bundle or HBB-BUNDLE$ fills it
+variable HBB-TDIR-U                     \ 0 until HBB-TDIR$ chooses the directory
+TYPED-VARIABLE HBB-BESIDE bool          \ whether HBB-TDIR$ chose the engine's directory
 variable HBB-LIB-SRC-U
 variable HBB-LIB-DST-U
 variable HBB-ORIGINS                    \ how many $ORIGIN/ bundle files HBB-BUNDLED? found
@@ -160,7 +163,7 @@ variable HBB-ELAPSED-NS
    0 HBB-NAMES !
    false HBB-READ-BACK !
    s" " HBB-VERSION !  false HBB-VERSION? !
-   0 HBB-BUNDLE-U !
+   0 HBB-BUNDLE-U !  0 HBB-TDIR-U !
    RTARGET:HOST-TARGET HBB-TARGET ! ;
 
 : HBB-INC-I ( -- )
@@ -380,11 +383,13 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    then
    buf dir name buf FS:JOIN-PATH >str ;
 
+: HBB-HOME$ ( -- str ) s" HOME" ENV-INPUT:CURRENT$ drop ;
+
 \ --bundle's directory, else $HOME/.local/opt/habu-bundle (docs/bootstrap.md
 \ "Bundle directory").
 : HBB-BUNDLE$ ( -- str )
    HBB-BUNDLE-U @ 0= if
-      s" HOME" ENV-INPUT:CURRENT$ drop {: home:str :}
+      HBB-HOME$ {: home:str :}
       home STR:LEN 0= if
          s" hb-build: HOME is not set; name the bundle directory with --bundle"
          EXIT-STATUS:USAGE die
@@ -400,12 +405,36 @@ TYPED-VARIABLE HBB-SAME-OUT bool
 : HBB-TARGET-NAME$ ( -- str )
    HBB-TARGET @ RTARGET:PROFILE@ RTARGET:PLATFORM-NAME ;
 
-\ The bundle's file for the build's target, <bundle>/<target>/<file>, in
-\ HBB-LIB-SRC.
+\ <bundle>/<target>, in HBB-TDIR.
+: HBB-BUNDLE-TDIR$ ( -- str ) HBB-BUNDLE$ HBB-TARGET-NAME$ HBB-TDIR HBB-JOIN ;
+
+\ The running engine's directory.
+: HBB-ENGINE-DIR$ ( -- str )
+   ENGINE-ID:OWN-PATH SOURCE-ROOT:CANONICAL drop SOURCE-ROOT:DIRNAME ;
+
+\ True for a program of the engine's own target, built with no --bundle on an
+\ account whose bundle has no directory for it.
+: HBB-BESIDE? ( -- bool )
+   HBB-BUNDLE-U @ 0<> HBB-ENGINE @ 0<> or if false exit then
+   HBB-TARGET @ RTARGET:HOST-TARGET RTARGET:SAME? 0= if false exit then
+   HBB-HOME$ STR:LEN 0= if true exit then
+   HBB-BUNDLE-TDIR$ FS:DIR? 0= ;
+
+\ The directory that holds the target's files, chosen once per build, in
+\ HBB-TDIR: the bundle's, or under HBB-BESIDE? the running engine's.
+: HBB-TDIR$ ( -- str )
+   HBB-TDIR-U @ 0= if
+      HBB-BESIDE? dup HBB-BESIDE ! if
+         HBB-ENGINE-DIR$ HBB-TDIR HBB-TDIR-U HBB-COPY-PATH!
+      else
+         HBB-BUNDLE-TDIR$ STR:LEN HBB-TDIR-U !
+      then
+   then
+   HBB-TDIR HBB-TDIR-U @ >str ;
+
+\ The target's file, in HBB-LIB-SRC.
 : HBB-BUNDLED$ ( str -- str ) {: file:str :}
-   HBB-BUNDLE$ HBB-TARGET-NAME$
-   HBB-LIB-DIR HBB-JOIN
-   file HBB-LIB-SRC HBB-JOIN dup STR:LEN HBB-LIB-SRC-U ! ;
+   HBB-TDIR$ file HBB-LIB-SRC HBB-JOIN dup STR:LEN HBB-LIB-SRC-U ! ;
 
 \ The path's file type by lstat, 0 when it names nothing.
 : HBB-LTYPE ( str -- n )
@@ -468,13 +497,11 @@ TYPED-VARIABLE HBB-RECORD nullable<VEC:vector<u8>>   \ the record as read
 TYPED-VARIABLE HBB-NEXT nullable<VEC:vector<u8>>     \ the record to write
 TYPED-VARIABLE HBB-CLAIMED bool                       \ HBB-CLAIMED?'s answer
 
+TYPED-VARIABLE HBB-ENGINE-RECORD nullable<VEC:vector<u8>>   \ the record beside the engine
 TYPED-VARIABLE HBB-TEXTS nullable<VEC:vector<u8>>   \ the bundle's text names, as FS-LIST:NAMES writes them
 variable HBB-TEXTS-U                                 \ their bytes, each name's LF included
 
-\ <bundle>/<target>, in HBB-TDIR.
-: HBB-TDIR$ ( -- str ) HBB-BUNDLE$ HBB-TARGET-NAME$ HBB-TDIR HBB-JOIN ;
-
-\ <bundle>/<target>/LICENSES, in HBB-LDIR.
+\ Its LICENSES, in HBB-LDIR.
 : HBB-LDIR$ ( -- str ) HBB-TDIR$ HBB-LICENSES$ HBB-LDIR HBB-JOIN ;
 
 \ LICENSES beside -o, in HBB-OUT-LDIR.
@@ -499,6 +526,25 @@ variable HBB-TEXTS-U                                 \ their bytes, each name's 
    HBB-CLEANUP
    EXIT-STATUS:DATAERR HBB-EXIT ;
 
+\ The record in LICENSES/ beside the engine, in HBB-ENTRY.
+: HBB-ENGINE-REC$ ( -- str ) HBB-LDIR$ HBB-RECORD-NAME$ HBB-ENTRY HBB-JOIN ;
+
+\ A bundle's LICENSES/ holds no record: HBB-LICENSE? refuses one there.
+: HBB-RECORDED? ( -- bool ) HBB-ENGINE-REC$ FS:FILE? HBB-BESIDE @ and ;
+
+\ Q takes the text a record line names for the build's target.
+: HBB-TARGET-LINE ( str [ str -- ] -- ) {: line:str q :}
+   line STR:SPACE STR:CUT {: t:str n:str cut:bool :}
+   cut t HBB-TARGET-NAME$ STR:= and if n q execute then ;
+
+\ Q takes each text to place: those the record beside the engine names for the
+\ target, else every entry of LICENSES/.
+: HBB-EACH-TEXT ( [ str -- ] -- ) {: q :}
+   HBB-RECORDED? 0= if HBB-LDIR$ q FS-LIST:EACH exit then
+   HBB-ENGINE-RECORD HBB-BUF {: v:^ :}
+   HBB-ENGINE-REC$ v HBB-READ
+   v VEC:BYTES STR:LF [: q HBB-TARGET-LINE ;] STR:EACH-SPLIT ;
+
 \ A name the record may hold: a bare file name, not the record's, with no LF
 \ or 0 byte.
 : HBB-TEXT-NAME? ( str -- bool ) {: name:str :}
@@ -519,7 +565,7 @@ variable HBB-TEXTS-U                                 \ their bytes, each name's 
    HBB-TDIR$ name HBB-ENTRY HBB-JOIN {: path:str :}
    name HBB-LICENSES$ STR:= if
       path FS:DIR? 0= if path HBB-BUNDLE-BAD then
-      HBB-LDIR$ [: HBB-LICENSE? ;] FS-LIST:EACH exit
+      [: HBB-LICENSE? ;] HBB-EACH-TEXT exit
    then
    path FS:FILE? 0= if path HBB-BUNDLE-BAD then
    HBB-OUT-DIR$ name HBB-LIB-DST HBB-JOIN HBB-DEST? ;
@@ -619,8 +665,17 @@ variable HBB-TEXTS-U                                 \ their bytes, each name's 
    path HBB-LTYPE FS:S-IFREG <> if exit then
    [: path FS:REMOVE-FILE ;] catch HBB-REPLACE-ERROR ;
 
-\ The bundle's text names, in HBB-TEXTS sized by a listing before.
+: HBB-NAME+ ( str -- ) {: name:str :}
+   HBB-TEXTS HBB-BUF {: v:^ :}
+   v VEC:COUNT 0<> if HBB-LF-BUF 1 >str v VEC:APPEND then
+   name v VEC:APPEND ;
+
+\ The names of the texts to place, in HBB-TEXTS: a record's in its own order, a
+\ listing's sized by a listing before.
 : HBB-TEXT-NAMES ( -- str )
+   HBB-RECORDED? if
+      [: HBB-NAME+ ;] HBB-EACH-TEXT  HBB-TEXTS HBB-BUF VEC:BYTES exit
+   then
    0 HBB-TEXTS-U !
    HBB-LDIR$ [: STR:LEN 1+ HBB-TEXTS-U +! ;] FS-LIST:EACH
    HBB-TEXTS HBB-BUF {: v:^ :}
@@ -648,7 +703,8 @@ variable HBB-TEXTS-U                                 \ their bytes, each name's 
    HBB-OUT-LDIR$ FS:MAKE-DIRS
    HBB-REC$ [: HBB-NEXT HBB-BUF VEC:BYTES FS:WRITE-ALL ;] HBB-REPLACE
    len 0<> if names HBB-LF [: HBB-PLACE-LICENSE ;] STR:EACH-SPLIT then
-   HBB-RECORD HBB-BUF-DELETE  HBB-NEXT HBB-BUF-DELETE  HBB-TEXTS HBB-BUF-DELETE ;
+   HBB-RECORD HBB-BUF-DELETE  HBB-NEXT HBB-BUF-DELETE  HBB-TEXTS HBB-BUF-DELETE
+   HBB-ENGINE-RECORD HBB-BUF-DELETE ;
 
 : HBB-PLACE-ENTRY ( str -- ) {: name:str :}
    name HBB-LICENSES$ STR:= 0= if name HBB-PLACE then ;

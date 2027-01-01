@@ -211,8 +211,9 @@ create FFI-T-NONE 1 allot
 \ A LIBRARY $ORIGIN/ library: hb-build places the bundle's file, read through
 \ its links, beside the program, which opens it from there and calls it; a
 \ bundle without the file fails the build naming the file's path, and the
-\ placed file deleted, the call is E-FFI-DLOPEN naming the expanded path. The
-\ bundle's file links to the libz.so.1 the dynamic loader opens on this host.
+\ placed file deleted, the call is E-FFI-DLOPEN naming the expanded path. With
+\ no bundle the build takes the files beside its engine. The bundle's file
+\ links to the libz.so.1 the dynamic loader opens on this host.
 HB-TARGET-LINUX? [if]
 VERSIONED-LIBRARY z 1
 FUNCTION: FFI-T-ZVER zlibVersion ( -- ^u8 ) ;FUNCTION
@@ -226,6 +227,9 @@ create FFI-T-PLACED PATH-CAP allot
 create FFI-T-BUNDLE PATH-CAP allot
 create FFI-T-TDIR PATH-CAP allot
 create FFI-T-LINK PATH-CAP allot
+create FFI-T-OWN PATH-CAP allot
+create FFI-T-TEXTS PATH-CAP allot
+create FFI-T-TEXT PATH-CAP allot
 
 : FFI-T-PLATFORM$ ( -- str )
    HB-TARGET-ARM64? if s" linux-aarch64" exit then
@@ -263,12 +267,19 @@ create FFI-T-LINK PATH-CAP allot
    FFI-T-COUT FFI-T-CAP >LEN  FFI-T-CERR FFI-T-CAP >LEN  TIME:FOREVER
    RUN-ARGV-ENV-STDIN-CAPTURE-OUTCOME ;
 
+\ hb-build's command line, for the options and the program to follow.
+: FFI-T-BUILD-ARGS ( -- )
+   PROC-ARGV-ENV-RESET  PROC-ENV-INHERIT-MISSING
+   s" --load" PROC-ARGV+  s" tools/hb-build.f" PROC-ARGV+  s" --" PROC-ARGV+ ;
+
+: FFI-T-PROGRAM+ ( -- )
+   FFI-T-OSRC$ PROC-ARGV+  s" -o" PROC-ARGV+  FFI-T-OBIN$ PROC-ARGV+ ;
+
 \ hb-build of the program with the bundle.
 : FFI-T-ORIGIN-BUILD ( str -- len len PROCESS:ending ) {: bundle:str :}
-   PROC-ARGV-ENV-RESET  PROC-ENV-INHERIT-MISSING
-   s" --load" PROC-ARGV+  s" tools/hb-build.f" PROC-ARGV+  s" --" PROC-ARGV+
+   FFI-T-BUILD-ARGS
    s" --bundle" PROC-ARGV+  bundle PROC-ARGV+
-   FFI-T-OSRC$ PROC-ARGV+  s" -o" PROC-ARGV+  FFI-T-OBIN$ PROC-ARGV+
+   FFI-T-PROGRAM+
    ENGINE-CANDIDATE:PATH$ FFI-T-SPAWN ;
 
 : FFI-T-ORIGIN-RUN ( -- len len PROCESS:ending )
@@ -309,6 +320,44 @@ create FFI-T-LINK PATH-CAP allot
    FFI-T-PLACED$ SB-APPEND  s" '" SB-APPEND
    err SB$ STR:CONTAINS? TTRUE ;
 
+\ A tree's bin/ carried to an account with no bundle: the engine, the library,
+\ and LICENSES/ with a text of this target's and one of another's, recorded.
+: FFI-T-OWN$ ( str -- str ) {: name:str :}
+   FFI-T-D$ s" own" FFI-T-OWN FFI-T-JOIN$ name FFI-T-OWN FFI-T-JOIN$ ;
+
+: FFI-T-TEXT+ ( str str -- ) {: name:str text:str :}
+   s" LICENSES" FFI-T-OWN$ name FFI-T-TEXT FFI-T-JOIN$ text FS:WRITE-ALL ;
+
+: FFI-T-OWN-TREE ( str -- ) {: zlib:str :}
+   s" LICENSES" FFI-T-OWN$ FS:MAKE-DIRS
+   s" hb" FFI-T-OWN$ {: hb:str :}
+   ENGINE-CANDIDATE:PATH$ hb FS:COPY-FILE-STREAM  hb FS:CHMOD-X
+   zlib s" libz.so.1" FFI-T-OWN$ FS:MAKE-SYMLINK
+   s" z-LICENSE" s" zlib's licence" FFI-T-TEXT+
+   s" win-LICENSE" s" another target's licence" FFI-T-TEXT+
+   SB-RESET  FFI-T-PLATFORM$ SB-APPEND
+   S\"  z-LICENSE\nwindows-x86-64 win-LICENSE\n" SB-APPEND
+   s" .habu-bundle" SB$ FFI-T-TEXT+ ;
+
+\ hb-build of the program by that engine, HOME naming no bundle.
+: FFI-T-OWN-BUILD ( -- len len PROCESS:ending )
+   FFI-T-BUILD-ARGS  FFI-T-PROGRAM+
+   s" HOME" FFI-T-TDIR$ PROC-ENV-SET
+   s" hb" FFI-T-OWN$ FFI-T-SPAWN ;
+
+: FFI-T-PLACED-TEXT? ( str -- bool ) {: name:str :}
+   FFI-T-D$ s" out/LICENSES" FFI-T-TEXTS FFI-T-JOIN$
+   name FFI-T-TEXT FFI-T-JOIN$ FS:FILE? ;
+
+: FFI-T-ORIGIN-OWN ( str -- )
+   s" with no bundle, hb-build places the library beside its engine" T-LABEL
+   FFI-T-OWN-TREE
+   FFI-T-OWN-BUILD 0 FFI-T-ENDED 2drop
+   FFI-T-PLACED$ FS:FILE? TTRUE
+   s" it places the texts the engine's record names for the target" T-LABEL
+   s" z-LICENSE" FFI-T-PLACED-TEXT? TTRUE
+   s" win-LICENSE" FFI-T-PLACED-TEXT? TFALSE ;
+
 : FFI-T-ORIGIN-IN ( str -- ) {: zlib:str :}
    FS:CLEANUP-RESET
    s" habu-ffi-origin" FS:MKTEMP-DIR {: made:str :}
@@ -321,6 +370,7 @@ create FFI-T-LINK PATH-CAP allot
    FFI-T-ORIGIN-MISSING
    FFI-T-ORIGIN-PLACED
    FFI-T-ORIGIN-GONE
+   zlib FFI-T-ORIGIN-OWN
    FS:CLEANUP-RUN ;
 
 : FFI-T-ORIGIN ( -- )
