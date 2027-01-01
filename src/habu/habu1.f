@@ -312,22 +312,6 @@ variable FL-DL
 variable FL-DD
 variable FL-IL
 variable FL-ID
-variable FIND-QSCAN
-variable FIND-QNONE
-variable FIND-QHAS
-variable FIND-QBAD
-variable FIND-QTAIL
-variable FIND-QTAILOK
-variable FIND-NEND
-variable FIND-START
-variable FIND-LOOP
-variable FIND-DONE
-variable FIND-NEXT
-variable FIND-CMP
-variable FIND-MATCH
-variable FIND-INL
-variable FIND-MISS
-variable FIND-FOUND
 
 : LINUX-SPAWN-FAIL-N ( n -- )
    0 swap 0 ADDI,
@@ -5077,12 +5061,6 @@ private
       SP SP 80 ADDI,  RECORD-CLOSE,  RET,
    end LBL, ;
 
-variable FIND-LINEAR
-variable FIND-HLOOP
-variable FIND-HNEXT
-variable FIND-HINL
-variable FIND-HCMP
-variable FIND-HMATCH
 
 public
 \ LHEADREC: the package record a qualifier's head names, read by LFIND, a
@@ -5127,163 +5105,78 @@ private
 \ preserves XDS (x19) and XREG-RBASE (x20).
 \ x5 is the only way to read another cell of the record the name resolved to
 \ (the sealed-WID gate reads [40]): an xt does not name a record, because
-\ `EXPORT` publishes one body under several records and wids. The linear scan
-\ takes the LAST match, so it parks it in x17 and FIND-FOUND moves it to x5.
+\ `EXPORT` publishes one body under several records and wids. WLFIND owns
+\ the one-wordlist search, including exact matching and primitive fallback.
 : EMIT-FIND ( -- )
-   LBL LBL LBL LBL LBL
-   {: open-pub:label enclosing-pri:label enclosing-pub:label global:label primitives:label :}
-   LBL {: end:label :}
+   LBL LBL LBL LBL LBL LBL LBL
+   LBL LBL LBL LBL LBL LBL LBL
+   {: scan:label bare:label tail:label tail-scan:label qualified:label start:label miss:label
+      hit:label open-pub:label enclosing-pri:label enclosing-pub:label global:label finish:label end:label :}
    s" (LFIND)" LFIND LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LFIND LABEL@ LBL,
-   LBL FIND-QSCAN !
-   LBL FIND-QNONE !
-   LBL FIND-QHAS !
-   LBL FIND-QBAD !
-   LBL FIND-QTAIL !
-   LBL FIND-QTAILOK !
-   LBL FIND-NEND !
-   LBL FIND-START !
-   LBL FIND-LOOP !
-   LBL FIND-DONE !
-   LBL FIND-NEXT !
-   LBL FIND-CMP !
-   LBL FIND-MATCH !
-   LBL FIND-INL !
-   LBL FIND-MISS !
-   LBL FIND-FOUND !
-   LBL FIND-LINEAR !
-   LBL FIND-HLOOP !
-   LBL FIND-HNEXT !
-   LBL FIND-HINL !
-   LBL FIND-HCMP !
-   LBL FIND-HMATCH !
-   13 0 MOVZ,
+   RECORD-OPEN, SP SP 48 SUBI,
+   0 SP 0 STR,  1 SP 8 STR,
    17 0 MOVZ,
-   FIND-QSCAN LABEL@ LBL,
-      17 10 CMP,  C-GE FIND-QNONE LABEL@ BCOND,
-      14 9 17 ADD,  14 14 0 LDRB,  14 $3A CMPI,  C-EQ FIND-QHAS LABEL@ BCOND,
-      17 17 1 ADDI,  FIND-QSCAN LABEL@ B,
-   FIND-QNONE LABEL@ LBL,
-      11 0 MOVZ,                                               \ a bare name
-      2 XREG-RBASE PKG-PRI-CELL LDR,  FIND-START LABEL@ B,
-   FIND-QHAS LABEL@ LBL,
-      17 0 CMPI,  C-EQ FIND-QNONE LABEL@ BCOND,
-      14 17 1 ADDI,  14 10 CMP,  C-GE FIND-QNONE LABEL@ BCOND,
-      14 17 1 ADDI,
-   FIND-QTAIL LABEL@ LBL,
-      14 10 CMP,  C-GE FIND-QTAILOK LABEL@ BCOND,
-      15 9 14 ADD,  15 15 0 LDRB,  15 $3A CMPI,  C-EQ FIND-QBAD LABEL@ BCOND,
-      14 14 1 ADDI,  FIND-QTAIL LABEL@ B,
-   FIND-QTAILOK LABEL@ LBL,
-      RECORD-OPEN,
+   scan LBL,
+      17 10 CMP,  C-GE bare BCOND,
+      14 9 17 ADD,  14 14 0 LDRB,  14 $3A CMPI,  C-EQ tail BCOND,
+      17 17 1 ADDI,  scan B,
+   tail LBL,
+      17 0 CMPI,  C-EQ bare BCOND,
+      14 17 1 ADDI,  14 10 CMP,  C-GE bare BCOND,
+      14 14 1 ADDI,
+   tail-scan LBL,
+      14 10 CMP,  C-GE qualified BCOND,
+      15 9 14 ADD,  15 15 0 LDRB,  15 $3A CMPI,  C-EQ miss BCOND,
+      14 14 1 ADDI,  tail-scan B,
+   qualified LBL,
       LHEADREC LABEL@ BL,
-      RECORD-CLOSE,
-      12 FIND-NEND LABEL@ CBZ,
-      5 12 0 ADDI,
-      2 5 0 LDR,  11 1 MOVZ,                                  \ a qualified name
+      12 miss CBZ,
+      2 12 0 LDR,  11 1 MOVZ,
       9 9 17 ADD,  9 9 1 ADDI,
       10 10 17 SUB,  10 10 1 SUBI,
-      FIND-START LABEL@ B,
-   FIND-NEND LABEL@ LBL,  5 0 MOVZ,  RET,       \ no such wordlist: no record, and x5 says so
-   FIND-QBAD LABEL@ LBL,  5 0 MOVZ,  RET,       \ malformed NAME:a:b - the one exit that never touched x5
-   FIND-START LABEL@ LBL,
-      \ The hash probe answers as WLFIND's does and keeps x2 (wid), x9/x10
-      \ (name) and x13 (result) for the linear scan.
+      start B,
+   bare LBL,
+      11 0 MOVZ,  2 XREG-RBASE PKG-PRI-CELL LDR,
+   start LBL,
       14 XREG-RBASE BOOT:GLOBAL-WL-CELL LDR,  2 0 CMPI,  2 14 2 C-EQ CSEL,
-      14 XREG-RBASE HIDXP-CELL LDR,  14 FIND-LINEAR LABEL@ CBZ,
-      9 10 15 4 16 7 C-HIDX-HASH
-      6 15 2 5 C-HIDX-SLOT,
-      8 HIDX-SLOTS LIT64,
-   FIND-HLOOP LABEL@ LBL,
-      17 6 2 LSLI,  17 14 17 ADD,  3 17 0 LDRW,
-      3 FIND-DONE LABEL@ CBZ,                                 \ empty slot -> absent from this wordlist
-      4 3 1 SUBI,  4 NDICT CMP,  C-GE FIND-HNEXT LABEL@ BCOND, \ stale (truncated) index
-      5 DREC MOVZ,  5 4 5 MUL,  5 DBASE 5 ADD,
-      16 5 40 LDR,  16 2 CMP,  C-NE FIND-HNEXT LABEL@ BCOND,  \ wid mismatch (retired=-2 / other wl)
-      16 5 16 LDR,  16 16 DNAME-FLAG-BITS LSLI,  16 16 DNAME-FLAG-BITS LSRI,  16 10 CMP,  C-NE FIND-HNEXT LABEL@ BCOND,
-      16 5 24 ADDI,
-      3 5 16 LDR,  3 3 DNAME-EXT ANDI,  3 FIND-HINL LABEL@ CBZ,
-         16 5 24 LDR,
-      FIND-HINL LABEL@ LBL,
-      7 0 MOVZ,
-      FIND-HCMP LABEL@ LBL,
-         7 10 CMP,  C-GE FIND-HMATCH LABEL@ BCOND,
-         15 16 7 ADD,  15 15 0 LDRB,
-         3 15 $41 SUBI,  3 $1A CMPI,  3 C-CC CSET,  3 3 5 LSLI,  15 15 3 ORR,
-         4 9 7 ADD,     4 4 0 LDRB,
-         3 4 $41 SUBI,   3 $1A CMPI,  3 C-CC CSET,  3 3 5 LSLI,  4 4 3 ORR,
-         15 4 CMP,  C-NE FIND-HNEXT LABEL@ BCOND,
-         7 7 1 ADDI,  FIND-HCMP LABEL@ B,
-      FIND-HMATCH LABEL@ LBL,
-         11 5 0 LDR,  12 5 8 LDR,
-         14 5 16 LDR,
-         15 14 DNAME-WIDE ANDI,  15 15 59 LSRI,
-         16 14 DNAME-INT ANDI,  16 16 59 LSRI,
-         15 15 16 ORR,
-         14 14 DNAME-IMM ANDI,  14 14 59 LSRI,
-         14 14 15 ORR,
-         13 1 MOVZ,  13 13 14 ORR,  RET,
-      FIND-HNEXT LABEL@ LBL,
-         8 8 1 SUBI,  8 FIND-LINEAR LABEL@ CBZ,
-         6 6 1 ADDI,  5 HIDX-SLOTS 1 - LIT64,  6 6 5 AND,  FIND-HLOOP LABEL@ B,
-   FIND-LINEAR LABEL@ LBL,
-      5 DBASE 0 ADDI,  6 NDICT 0 ADDI,
-   FIND-LOOP LABEL@ LBL,
-      6 FIND-DONE LABEL@ CBZ,
-      14 5 40 LDR,  14 2 CMP,  C-NE FIND-NEXT LABEL@ BCOND,
-      14 5 16 LDR,  14 14 DNAME-FLAG-BITS LSLI,  14 14 DNAME-FLAG-BITS LSRI,  14 10 CMP,  C-NE FIND-NEXT LABEL@ BCOND,
-      16 5 24 ADDI,
-      14 5 16 LDR,  14 14 DNAME-EXT ANDI,  14 FIND-INL LABEL@ CBZ,
-         16 5 24 LDR,
-      FIND-INL LABEL@ LBL,
-      7 0 MOVZ,
-      FIND-CMP LABEL@ LBL,
-         7 10 CMP,  C-GE FIND-MATCH LABEL@ BCOND,
-         15 16 7 ADD,  15 15 0 LDRB,
-         3 15 $41 SUBI,  3 $1A CMPI,  3 C-CC CSET,  3 3 5 LSLI,  15 15 3 ORR,
-         4 9 7 ADD,     4 4 0 LDRB,
-         3 4 $41 SUBI,   3 $1A CMPI,  3 C-CC CSET,  3 3 5 LSLI,  4 4 3 ORR,
-         15 4 CMP,  C-NE FIND-NEXT LABEL@ BCOND,
-         7 7 1 ADDI,  FIND-CMP LABEL@ B,
-      FIND-MATCH LABEL@ LBL,
-         11 5 0 LDR,  12 5 8 LDR,
-         14 5 16 LDR,
-         15 14 DNAME-WIDE ANDI,  15 15 59 LSRI,
-         16 14 DNAME-INT ANDI,  16 16 59 LSRI,
-         15 15 16 ORR,
-         14 14 DNAME-IMM ANDI,  14 14 59 LSRI,
-         14 14 15 ORR,
-         13 1 MOVZ,  13 13 14 ORR,
-         17 5 0 ADDI,                                         \ park the match: x5 is this loop's cursor, x17 is not touched by it
-         FIND-NEXT LABEL@ B,
-      FIND-NEXT LABEL@ LBL,  5 5 DREC ADDI,  6 6 1 SUBI,  FIND-LOOP LABEL@ B,
-   FIND-DONE LABEL@ LBL,
-      \ The global wordlist and then WL:PRIMITIVES are searched last: a miss in
-      \ WL:PRIMITIVES ends the search; a qualified name (x11 = 1) skips the
-      \ enclosing package.
-      13 FIND-FOUND LABEL@ CBNZ,
-      2 WL:PRIMITIVES CMPI,  C-EQ FIND-MISS LABEL@ BCOND,
-      14 XREG-RBASE BOOT:GLOBAL-WL-CELL LDR,  2 14 CMP,  C-EQ primitives BCOND,
+      9 SP 16 STR,  10 SP 24 STR,
+      11 SP 32 STR,
+      0 9 0 ADDI,  1 10 0 ADDI,
+      WLFIND:LENTRY LABEL@ BL,
+      12 hit CBNZ,
+      9 SP 16 LDR,  10 SP 24 LDR,  11 SP 32 LDR,
+      14 XREG-RBASE BOOT:GLOBAL-WL-CELL LDR,  2 14 CMP,  C-EQ miss BCOND,
       14 XREG-RBASE PKG-PRI-CELL LDR,  14 2 CMP,  C-NE open-pub BCOND,
-         2 XREG-RBASE PKG-PUB-CELL LDR,  FIND-START LABEL@ B,
+         2 XREG-RBASE PKG-PUB-CELL LDR,  start B,
       open-pub LBL,
       14 XREG-RBASE PKG-PUB-CELL LDR,  14 2 CMP,  C-NE enclosing-pri BCOND,
          11 global CBNZ,
-         2 XREG-RBASE ENCLOSING:PRI LDR,  FIND-START LABEL@ B,
+         2 XREG-RBASE ENCLOSING:PRI LDR,  start B,
       enclosing-pri LBL,
-      11 FIND-MISS LABEL@ CBNZ,
+      11 miss CBNZ,
       14 XREG-RBASE ENCLOSING:PRI LDR,  14 2 CMP,  C-NE enclosing-pub BCOND,
-         2 XREG-RBASE ENCLOSING:PUB LDR,  FIND-START LABEL@ B,
+         2 XREG-RBASE ENCLOSING:PUB LDR,  start B,
       enclosing-pub LBL,
-      14 XREG-RBASE ENCLOSING:PUB LDR,  14 2 CMP,  C-NE FIND-MISS LABEL@ BCOND,
+      14 XREG-RBASE ENCLOSING:PUB LDR,  14 2 CMP,  C-NE miss BCOND,
       global LBL,
-         2 0 MOVZ,  FIND-START LABEL@ B,
-      primitives LBL,
-         2 WL:PRIMITIVES MOVZ,  FIND-START LABEL@ B,
-      \ Only the LINEAR scan can arrive here with x13 set - the hash probe's own
-      \ match returns from FIND-HMATCH - so the parked pointer is this call's.
-      FIND-FOUND LABEL@ LBL,  5 17 0 ADDI,  RET,
-      FIND-MISS LABEL@ LBL,   5 0 MOVZ,  RET,
+         2 0 MOVZ,  start B,
+   hit LBL,
+      5 12 0 ADDI,
+      12 5 8 LDR,
+      14 5 16 LDR,
+      15 14 DNAME-WIDE ANDI,  15 15 59 LSRI,
+      16 14 DNAME-INT ANDI,  16 16 59 LSRI,
+      15 15 16 ORR,
+      14 14 DNAME-IMM ANDI,  14 14 59 LSRI,
+      14 14 15 ORR,
+      13 1 MOVZ,  13 13 14 ORR,
+      finish B,
+   miss LBL,
+      5 0 MOVZ,  13 0 MOVZ,
+   finish LBL,
+      0 SP 0 LDR,  1 SP 8 LDR,
+      SP SP 48 ADDI, RECORD-CLOSE, RET,
    end LBL, ;
 ;package
 

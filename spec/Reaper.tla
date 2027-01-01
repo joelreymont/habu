@@ -9,17 +9,17 @@
 \* closes a dead process's descriptors.
 \*
 \* On Linux the spawn is clone(CLONE_VM | CLONE_VFORK | SIGCHLD) with no
-\* CLONE_FILES (LINUX-CLONE-VFORK src/habu/habu1.f:567, the clone's
-\* LINUX-CLONE-VFORK src/habu/habu1.f:618; on x86-64
+\* CLONE_FILES (LINUX-CLONE-VFORK src/habu/habu1.f:551, the clone's
+\* LINUX-CLONE-VFORK src/habu/habu1.f:602; on x86-64
 \* CLONE-VFORK src/os/linux-x86-64/rows.f:504), so C starts with a copy of
 \* P's descriptor table, the write end included. C then calls setpgid into
-\* R's group (NR-SETPGID src/habu/habu1.f:684; on x86-64
+\* R's group (NR-SETPGID src/habu/habu1.f:668; on x86-64
 \* NR-SETPGID src/os/linux-x86-64/rows.f:602) and, just before its exec,
 \* closes every descriptor it does not place, the write end among them
-\* (NR-CLOSE-RANGE src/habu/habu1.f:714; on x86-64
+\* (NR-CLOSE-RANGE src/habu/habu1.f:698; on x86-64
 \* NR-CLOSE-RANGE src/os/linux-x86-64/rows.f:632). On macOS posix_spawn
 \* with POSIX_SPAWN_SETPGROUP and POSIX_SPAWN_CLOEXEC_DEFAULT
-\* (POSIX-SPAWN-SETPGROUP src/habu/habu1.f:1383) makes C in R's group,
+\* (POSIX-SPAWN-SETPGROUP src/habu/habu1.f:1367) makes C in R's group,
 \* exec'd, holding no write end: one step.
 \*
 \* Walk is the reaper's whole walk as one step; spec/ProcTree.tla models
@@ -150,7 +150,7 @@ Die ==
     /\ UNCHANGED <<stopped, r, g, orphan>>
 
 \* DRAIN reads end of file. A read fails at no other time: every handler
-\* the engine installs restarts read (BPOLL src/habu/habu1.f:870).
+\* the engine installs restarts read (BPOLL src/habu/habu1.f:854).
 Eof ==
     /\ r = "waiting" /\ (writers = {} \/ Mutant = "readfail")
     /\ r' = "walking"
