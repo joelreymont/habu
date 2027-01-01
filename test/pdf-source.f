@@ -1004,7 +1004,7 @@ EXPORT PDF-TEXT:PAGE-STATE-GRAPHICS
    s" 2 begincodespacerange <00> <7F> <8100> <81FF> endcodespacerange 3 beginbfchar <01> <0041> <02> <00660069> <03> <D83DDE00> endbfchar 3 beginbfrange <10> <1F> <0061> <20> <22> [<0042> <0043> <0044>] <8100> <8103> <03FF> endbfrange" a PDF-CMAP:PARSE {: m:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: in:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
-   1 in VEC:PUSH c! 2 in VEC:PUSH c! 3 in VEC:PUSH c!
+   1 in VEC:PUSH c! 2 in VEC:PUSH c! 5 in VEC:PUSH c! 3 in VEC:PUSH c!
    16 in VEC:PUSH c! 31 in VEC:PUSH c! 32 in VEC:PUSH c! 34 in VEC:PUSH c!
    $81 in VEC:PUSH c! 1 in VEC:PUSH c!
    in VEC:BYTES {: raw:str :}
@@ -1537,6 +1537,94 @@ EXPORT PDF-FONT:FONT-WRITE
       32 false SIMPLE-GEOMETRY TTRUE 32 true SIMPLE-GEOMETRY TTRUE 4 true SIMPLE-GEOMETRY TTRUE EXACT-CMAP-CASES ;]
    [: GEOMETRY-FONT @ FONT:CLOSE ;] finally ;
 : GEOMETRY-TESTS ( -- ) ARENA:NEW {: a:^ :} [: a GEOMETRY-PROPERTIES ;] [: a ARENA:RELEASE ;] finally ;
+\ Each glyph as its code, its text, and its place and width in thousandths of
+\ an em, on a page that shows a font at size 10.
+: GLYPH-LINE ( str n r r r ^VEC:vector<u8> -- )
+   {: text:str code:n offset:r width:r advance:r out:^ :}
+   code out NUMBER+ text out VEC:APPEND 32 out VEC:PUSH c!
+   offset 100.0 f* 0.5 f+ f>s out NUMBER+
+   width 100.0 f* 0.5 f+ f>s out NUMBER+ ;
+: LINES-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix f:^ out:^ :}
+   raw g f [: out GLYPH-LINE ;] PDF-FONT:GLYPHS-EACH ;
+: GLYPHS-CHECK ( ^PDF:index ^PDF:page ^ARENA:arena ^PDF-FONT:fonts str str -- )
+   {: ix:^ page:^ a:^ f:^ text:str lines:str :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   ix page [: f PDF-FONT:RESOLVE ;] [: f out LINES-SHOW ;] PDF-TEXT:TEXT-EACH
+   out VEC:BYTES lines T$=
+   out 0 VEC:RESIZE-N
+   ix page [: f PDF-FONT:RESOLVE ;] [: f out SIMPLE-SHOW ;] PDF-TEXT:TEXT-EACH
+   out VEC:BYTES text T$= ;
+: GLYPHS-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena str str -- )
+   {: ix:^ page:^ a:^ text:str lines:str :} ix page a PDF-FONT:OPEN {: f:^ :}
+   [: ix page a f text lines GLYPHS-CHECK ;] [: f PDF-FONT:CLOSE ;] finally ;
+: GLYPHS= ( ^VEC:vector<u8> str str ^ARENA:arena -- )
+   {: source:^ text:str lines:str a:^ :} source VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a text lines GLYPHS-PAGE ;] PDF:PAGES-EACH 1 T= ;
+: ABC$ ( -- str ) s" BT /F1 10 Tf 1 0 0 1 20 100 Tm (ABC) Tj ET" ;
+: AB-MAP$ ( -- str ) s" 1 begincodespacerange <00><FF> endcodespacerange 2 beginbfchar <41><0041> <42><0042> endbfchar" ;
+: AC-MAP$ ( -- str ) s" 1 begincodespacerange <00><FF> endcodespacerange 2 beginbfchar <41><0041> <43><0043> endbfchar" ;
+: MAPPED-FONT ( str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str map:str fields:str a:^ :}
+   SB-RESET s" << /Type /Font /Subtype /Type1 /FirstChar 65 /LastChar 67 /Widths 9 0 R " SB-APPEND
+   fields SB-APPEND s"  " SB-APPEND
+   body map SB$ s" [500 600 700]" 0 0 a PDF-FIXTURE:FONT-DOCUMENT-IN ;
+: ENCODED-FONT ( str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str encoding:str a:^ :}
+   SB-RESET s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 67 /Widths [500 600 700] /Encoding " SB-APPEND
+   encoding SB-APPEND s"  >>" SB-APPEND
+   body SB$ a PDF-FIXTURE:STANDARD-DOCUMENT ;
+\ A code ToUnicode lacks takes the character of the font's encoding.
+: UNMAPPED-NAMED ( ^ARENA:arena -- )
+   {: a:^ :}
+   ABC$ AB-MAP$ s" /BaseFont /Helvetica /Encoding /WinAnsiEncoding" a MAPPED-FONT
+      s" ABC" s" 65 A 0 500 66 B 500 600 67 C 1100 700 " a GLYPHS=
+   ABC$ s" 1 begincodespacerange <0000><FFFF> endcodespacerange 1 beginbfchar <0041><0058> endbfchar"
+      s" /BaseFont /Helvetica /Encoding /WinAnsiEncoding" a MAPPED-FONT
+      s" ABC" s" 65 A 0 500 66 B 500 600 67 C 1100 700 " a GLYPHS=
+   s" BT /F1 10 Tf <41278041> Tj ET" AB-MAP$ s" /BaseFont /Helvetica" a MAPPED-FONT
+      s" A’A" s" 65 A 0 500 39 ’ 500 0 128  500 0 65 A 500 500 " a GLYPHS=
+   s" BT /F1 10 Tf <418042> Tj ET" AB-MAP$ s" /BaseFont /Example /Encoding /MacRomanEncoding" a MAPPED-FONT
+      s" AÄB" s" 65 A 0 500 128 Ä 500 0 66 B 500 600 " a GLYPHS=
+   s" BT /F1 10 Tf <412743> Tj ET" AB-MAP$
+      s" /BaseFont /Example /FontDescriptor << /Type /FontDescriptor /Flags 32 >> /Encoding << /Differences [67 /bullet] >>" a MAPPED-FONT
+      s" A’•" s" 65 A 0 500 39 ’ 500 0 67 • 500 700 " a GLYPHS=
+   s" x" 4 s" << /BaseEncoding /WinAnsiEncoding /Differences [66 /bullet] >>" ABC$
+      s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><0041> endbfchar" a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT
+      s" A•C" s" 65 A 0 500 66 • 500 500 67 C 1000 500 " a GLYPHS= ;
+\ A code nothing names keeps its glyph, without text.
+: UNMAPPED-BARE ( ^ARENA:arena -- )
+   {: a:^ :}
+   ABC$ AC-MAP$ s" /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [66 /g17] >>" a MAPPED-FONT
+      s" AC" s" 65 A 0 500 66  500 600 67 C 1100 700 " a GLYPHS=
+   s" x" 4 s" " ABC$ AC-MAP$ a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT
+      s" AC" s" 65 A 0 500 66  500 500 67 C 1000 500 " a GLYPHS=
+   ABC$ s" << /BaseEncoding /WinAnsiEncoding /Differences [66 /g17] >>" a ENCODED-FONT
+      s" AC" s" 65 A 0 500 66  500 600 67 C 1100 700 " a GLYPHS=
+   s" BT /F1 10 Tf <418043> Tj ET" s" /StandardEncoding" a ENCODED-FONT
+      s" AC" s" 65 A 0 500 128  500 0 67 C 500 700 " a GLYPHS=
+   s" BT /F1 10 Tf <410143> Tj ET" s" /WinAnsiEncoding" a ENCODED-FONT
+      s" AC" s" 65 A 0 500 1  500 0 67 C 500 700 " a GLYPHS= ;
+: UNMAPPED-CID ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" BT /F1 10 Tf <00010002000A> Tj ET"
+      s" 1 begincodespacerange <0000><FFFF> endcodespacerange 2 beginbfchar <0001><0041> <000A><0043> endbfchar" 0 0 a PDF-FIXTURE:CID-DOCUMENT
+      s" AC" s" 1 A 0 500 2  500 600 10 C 1100 700 " a GLYPHS=
+   s" BT /F1 10 Tf <412081008101> Tj ET" s" x" S\" \x00\x00"
+      s" 2 begincodespacerange <00><7F> <8100><81FF> endcodespacerange 2 begincidchar <41> 3 <20> 4 endcidchar 1 begincidrange <8100><8101> 1 endcidrange"
+      s" 1 begincodespacerange <00><7F> endcodespacerange 2 beginbfchar <41><0042> <8101><0043> endbfchar"
+      s"  /W [1 [500 600 700 800]]" a PDF-FIXTURE:CID-ENCODING-DOCUMENT
+      s" B" s" 3 B 0 700 4  700 800 1  1500 500 2  2000 600 " a GLYPHS= ;
+\ The custom encoding of this font program names 65, 66 and 67 alone.
+: UNMAPPED-BUILTIN ( str str ^ARENA:arena -- )
+   {: raw:str fields:str a:^ :}
+   raw s" " s" BT /F1 10 Tf (ADB) Tj ET" s" " true s" /FontFile" fields a PDF-FIXTURE:POSTSCRIPT-DOCUMENT
+      s" BA" s" 65 B 0 500 68  500 500 66 A 1000 500 " a GLYPHS=
+   raw s" " s" BT /F1 10 Tf (ADB) Tj ET" s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><005A> endbfchar"
+      true s" /FontFile" fields a PDF-FIXTURE:POSTSCRIPT-DOCUMENT
+      s" ZA" s" 65 Z 0 500 68  500 500 66 A 1000 500 " a GLYPHS= ;
+: UNMAPPED-CASES ( -- )
+   ARENA:NEW {: a:^ :} [: a UNMAPPED-NAMED a UNMAPPED-BARE a UNMAPPED-CID ;] [: a ARENA:RELEASE ;] finally ;
 : POSTSCRIPT-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n str -- )
    {: ix:^ page:^ a:^ gid:n text:str :} ix page a PDF-FONT:OPEN {: fonts:^ :}
    [: ix page a 65 gid text fonts EXACT-CMAP-PAGE ;] [: fonts PDF-FONT:CLOSE ;] finally ;
@@ -1573,7 +1661,8 @@ EXPORT PDF-FONT:FONT-WRITE
    GEOMETRY-FONT @ s" B" FONT:GLYPH-NAMED TTRUE {: gid-b:n :}
    raw s" " s" " s" /FontFile" fields a gid-b s" B" BUILTIN-CHECK
    raw s" " s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><005A> endbfchar" s" /FontFile" fields a gid-b s" Z" BUILTIN-CHECK
-   raw s" << /Differences [65 /A] >>" s" " s" /FontFile" fields a gid-a s" A" BUILTIN-CHECK ;
+   raw s" << /Differences [65 /A] >>" s" " s" /FontFile" fields a gid-a s" A" BUILTIN-CHECK
+   raw fields a UNMAPPED-BUILTIN ;
 : POSTSCRIPT-IN ( ^ARENA:arena -- )
    {: a:^ :} a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: otf:^ :} al VEC:NEW-BYTES {: pfb:^ :}
    s" /usr/share/fonts/opentype/urw-base35/NimbusSans-Regular.otf" otf FS:READ-FILE+ TTRUE
@@ -1848,7 +1937,7 @@ EXPORT PDF-FONT:FONT-WRITE
    CONFIG [: CHECKED? ;] PROP:CHECK TTRUE CHECKED-FORMS? TTRUE TAGGED-STREAM? TTRUE
    CMAP-FORMS? TTRUE CONFIG [: CMAP-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: FONT-GENERATE? ;] PROP:CHECK TTRUE
-   CMAP-ERRORS? TTRUE ANSI-SOURCE? TTRUE
+   CMAP-ERRORS? TTRUE ANSI-SOURCE? TTRUE UNMAPPED-CASES
    CONFIG [: CID-GENERATE? ;] PROP:CHECK TTRUE CID-LARGE? TTRUE
    CONFIG [: FORM-GENERATE? ;] PROP:CHECK TTRUE FORM-CYCLE? TTRUE
    CONFIG [: PAINT-GENERATE? ;] PROP:CHECK TTRUE FORM-PAINT? TTRUE PAINT-LIFETIME? TTRUE

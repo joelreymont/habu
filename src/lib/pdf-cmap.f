@@ -498,15 +498,18 @@ private
 : UNICODE-APPEND ( ^cmap n n ^VEC:vector<u8> -- )
    {: m:^ width:n code:n out:^ :}
    m width code false FIND-IN {: row:^ :}
-   row NULL-PTR = if PDF:E-REFERENCE throw then
+   row NULL-PTR = if exit then
    row RANGE-MAPPED @ code row RANGE-ORIGIN @ - out UTF16-ADDED ;
 public
-\ A font Encoding CMap has already determined the code width and value.
+\ The font has determined the code width and value. A code the codespace
+\ does not hold or no mapping names appends nothing.
 : APPEND-CODE ( ^cmap n n ^VEC:vector<u8> -- )
    {: m:^ width:n code:n out:^ :}
    m CMAP-CID @ if PDF:E-STREAM-FORM throw then
-   m width code IN-SPACE? 0= if PDF:E-REFERENCE throw then
+   m width code IN-SPACE? 0= if exit then
    m width code out UNICODE-APPEND ;
+\ The codespace determines the width, so a code outside it is an error; one
+\ no mapping names appends nothing.
 : NEXT ( ^cmap str n ^VEC:vector<u8> -- n )
    {: m:^ raw:str pos:n out:^ :}
    m CMAP-CID @ if PDF:E-STREAM-FORM throw then

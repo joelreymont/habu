@@ -837,9 +837,9 @@ EXPORT FONT:FONT>N
    a PDF-FIXTURE:DIFFERENT-FONTS VEC:BYTES a PDF:INDEX {: ix:^ :}
    ix [: ix swap a S" •AÁ" 7.0 13.34 13.34 DIFF-SHARED-PAGE ;] PDF:PAGES-EACH 1 T=
    [: s" BT /F1 20 Tf 20 20 Td (A) Tj ET" s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /nonsenseglyph] >> >>"
-      a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-REFERENCE TTHROWSQ
+      a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" BT /F1 20 Tf 20 20 Td (A) Tj ET" s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /a1] >> >>"
-      a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-REFERENCE TTHROWSQ
+      a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" BT /F1 20 Tf 20 20 Td (A) Tj ET" s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /A.swash] >> >>"
       a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
 : MAC-SHARED ( ^ARENA:arena -- )
@@ -898,14 +898,25 @@ EXPORT FONT:FONT>N
    cf [: cf swap a s" ABC" 20.0 STANDARD-PAGE ;] PDF:PAGES-EACH 1 T=
    cf a RENDER RASTER:PIXELS 2drop drop r T$=
    [: otf VEC:BYTES s" /WinAnsiEncoding" s" BT /F1 40 Tf 20 40 Td (A) Tj ET" s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><005A> endbfchar" true s" /FontFile3" s"  /Subtype /OpenType" a PDF-FIXTURE:POSTSCRIPT-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
+\ A code ToUnicode lacks paints as one it names.
+: UNMAPPED-RENDER ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" BT /F1 10 Tf 1 0 0 1 20 100 Tm (ABC) Tj ET" {: body:str :}
+   s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /FirstChar 65 /LastChar 67 /Widths 9 0 R " {: font:str :}
+   body s" 1 begincodespacerange <00><FF> endcodespacerange 2 beginbfchar <41><0041> <42><0042> endbfchar"
+      font s" [500 600 700]" 0 0 a PDF-FIXTURE:FONT-DOCUMENT-IN VEC:BYTES a PDF:INDEX a RENDER {: part:^ :}
+   body s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfrange <41><43><0041> endbfrange"
+      font s" [500 600 700]" 0 0 a PDF-FIXTURE:FONT-DOCUMENT-IN VEC:BYTES a PDF:INDEX a RENDER {: whole:^ :}
+   whole WHITE-COUNT 40000 < TTRUE
+   part RASTER:PIXELS 2drop drop whole RASTER:PIXELS 2drop drop T$= ;
 : STANDARD-CASES ( ^ARENA:arena -- )
    {: a:^ :}
-   a POSTSCRIPT-RENDER a EMBEDDED-RENDER a SHARED-STANDARD a DIFF-SHARED a MAC-SHARED a ESCAPED-FONTS
+   a POSTSCRIPT-RENDER a EMBEDDED-RENDER a SHARED-STANDARD a DIFF-SHARED a MAC-SHARED a ESCAPED-FONTS a UNMAPPED-RENDER
    s" BT /F1 20 Tf 20 20 Td <DB> Tj 35 0 Td <8E> Tj 30 0 Td <80> Tj ET"
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /MacRomanEncoding >>"
    S" ¤éÄ" 11.12 a STANDARD-CASE
    [: s" BT /F1 20 Tf 20 20 Td <AD> Tj ET" s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /MacRomanEncoding >>"
-      a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-REFERENCE TTHROWSQ
+      a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
    s" BT /F1 20 Tf 20 20 Td (A) Tj 35 0 Td (B) Tj 30 0 Td (C) Tj ET"
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [65 /unknown 65 /bull#65t /f_i /Aacute] >> >>"
    S" •fiÁ" 7.0 a STANDARD-CASE
