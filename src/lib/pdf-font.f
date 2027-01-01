@@ -802,6 +802,12 @@ public
    {: f:^ id:n :} f id FONT-AT {: p:^ :}
    p FACE-READY @ 0= if PDF:E-REFERENCE throw then
    p f GEOMETRY MATCH option none OF 0 false ENDOF some OF FONT:UNITS true ENDOF ;MATCH ;
+\ A renderer must establish composite glyph availability even when the
+\ current show paints no pixels: its advance can move later visible text.
+: ADVANCE-FACE ( ^fonts n -- )
+   {: f:^ id:n :} f id FONT-AT {: p:^ :}
+   p FACE-READY @ 0= if PDF:E-REFERENCE throw then
+   p FACE-COMPOSITE @ p FACE-FONT-FILE @ STR:LEN 0<> and if p f GEOMETRY drop then ;
 \ Release native face handles before releasing the owning arena.
 : CLOSE ( ^fonts -- )
    {: f:^ :}
@@ -894,6 +900,8 @@ public
 \ advance. The scratch buffer is reused for every glyph; the callback
 \ must not keep the text pointer after returning. No glyph boxes are
 \ invented from font ascent/descent.
+\ A geometry-consistent caller opens the face (UNITS or ADVANCE-FACE) before
+\ visiting glyphs; a text-only caller may keep the declared widths.
 : GLYPHS-EACH ( str ^PDF-TEXT:text-state ^fonts [ str n r r r -- ] -- r )
    {: raw:str g:^ f:^ sink :}
    f g PDF--TEXT-TEXT--STATE:FONT @ FONT-AT {: p:^ :}
