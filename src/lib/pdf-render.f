@@ -14,6 +14,7 @@ require src/lib/allocator.f
 require src/lib/cursor.f
 require src/lib/fmath.f
 require src/lib/string.f
+require src/lib/task.f
 
 package PDF-RENDER
 public
@@ -173,7 +174,7 @@ public
    {: path:^ style:^ ctm:PDF-GRAPHICS:matrix flags:n p:^ :} p PAGE-RASTER @ {: s:^ :}
    flags 8 = if s RASTER:SAVE exit then
    flags 16 = if s RASTER:RESTORE exit then
-   p PAGE-INSIDE @ if PDF:E-STREAM-FORM throw then
+   p PAGE-INSIDE @ if PDF:E-STREAM-FORM throw then 0 TASK:HALT-UNWIND
    path p PATH path PDF-GRAPHICS:CLIP {: clip:n :}
    flags 1 and 0<> {: stroke:bool :}
    stroke flags 6 and 0<> and style PARTIAL? and if
@@ -274,7 +275,7 @@ private
    mode 1 <> if s style PDF--GRAPHICS-STYLE:FILL style PDF--GRAPHICS-STYLE:FILL-ALPHA @ COLOUR p false mode 2 = id FILL then
    mode 0<> if p style g PDF--TEXT-TEXT--STATE:CTM @ PEN s style PDF--GRAPHICS-STYLE:STROKE style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ COLOUR p false id STROKE then ;
 : GLYPH-EVENT ( str n r r r ^PDF-TEXT:text-state PDF-GRAPHICS:matrix n ^page [ str n r r r n -- ] -- )
-   {: raw:str code:n off:r width:r step:r g:^ m:PDF-GRAPHICS:matrix units:n p:^ sink :}
+   {: raw:str code:n off:r width:r step:r g:^ m:PDF-GRAPHICS:matrix units:n p:^ sink :} 0 TASK:HALT-UNWIND
    p GLYPH-ID {: id:n :}
    code off g m units id p GLYPH
    raw code off width step id sink execute ;
@@ -405,7 +406,7 @@ STRUCTURE annotation OPAQUE DERIVE addr
    a ARENA:ALLOCATOR {: al:^ :}
    al [type] CURSOR:cursor ALLOC:NEW {: value:^ :}
    al [type] annotation ALLOC:NEW {: record:^ :}
-   begin c CURSOR:POSITION {: at:n :}
+   begin 0 TASK:HALT-UNWIND c CURSOR:POSITION {: at:n :}
       c PDF:TOKEN drop s" ]" STR:= if exit then c at CURSOR:SEEK
       ix c PDF:VALUE record value ANNOTATION-CHECK
    again ;

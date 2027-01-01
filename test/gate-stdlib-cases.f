@@ -594,6 +594,7 @@ SUITE pdf-source
    test/pdf-unicode-memory.f
    test/pdf-numeric-stream.f
    test/pdf-stream.f
+   test/pdf-halt.f
    test/pdf-encoding.f
 ;SUITE
 

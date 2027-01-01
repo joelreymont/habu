@@ -622,6 +622,23 @@ public
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
    16 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 16 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+\ Forms `depth` deep, each painting the next one twice: 2^(depth+1) - 2 in all.
+: FORM-TREE ( n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: depth:n a:^ :} depth 4 * 10 + {: size:n :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: fields:^ :}
+   a ARENA:ALLOCATOR size [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /X 10 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
+   s" /X Do /X Do" 4 1 v offsets a CONTENT+
+   depth 0 ?do i 4 * 10 + {: id:n :} i 1+ depth = {: last:bool :}
+      fields 0 VEC:RESIZE-N
+      last 0= if s" /Resources << /XObject << /X " fields +$ id 4 + fields REF+ s"  >> >>" fields +$ then
+      fields VEC:BYTES last if s" 0 0 1 1 re f" else s" /X Do /X Do" then id 1 v offsets a FORM+
+   loop
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   size 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size " v +$ size v NUMBER+ S\"  /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 \ A single image appears directly and through a nested form alias.
 \ Width is indirect; the stream contains real sample bytes.
 public

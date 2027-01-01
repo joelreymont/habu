@@ -16,6 +16,7 @@ require src/lib/ccitt.f
 require src/lib/pdf-image-stream.f
 require src/lib/pdf-image-resample.f
 require src/lib/span.f
+require src/lib/task.f
 
 package PDF-IMAGE
 private
@@ -303,7 +304,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
          PDF-IMAGE-STREAM:READ 0<> if PDF:E-SYNTAX throw then ENDOF
    ;MATCH ;
 : FLUSH ( ^decoder [ str n n n n -- ] -- )
-   {: d:^ sink :} d DECODER-PIXELS @ {: v:^ :} d DECODER-USED @ {: used:n :} used 0= if exit then
+   {: d:^ sink :} d DECODER-PIXELS @ {: v:^ :} d DECODER-USED @ {: used:n :} used 0= if exit then TASK:PAUSE
    d DECODER-WIDTH @ {: w:n :}
    w TILE-PIXELS <= if w used 4 / w / else used 4 / 1 then {: tw:n th:n :}
    v VEC:BYTES 0 used STR:SLICE {: bytes:str :} d bytes ALPHA

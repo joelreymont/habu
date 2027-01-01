@@ -13,6 +13,7 @@ require src/lib/string.f
 require src/lib/utf8-scalar.f
 require src/lib/spool.f
 require src/lib/cursor.f
+require src/lib/task.f
 
 package PDF-CMAP
 private
@@ -238,9 +239,15 @@ STRUCTURE reader DERIVE addr
    ;MATCH final if false r READER-FRAGMENT ! then ;
 : LESS? ( ^range ^range -- bool )
    {: a:^ b:^ :} a RANGE-WIDTH @ b RANGE-WIDTH @ = if a RANGE-LOW @ b RANGE-LOW @ < else a RANGE-WIDTH @ b RANGE-WIDTH @ < then ;
+: SORT-RANGES ( ^VEC:vector<^range> -- )
+   {: v:^ :} v 0 VEC:AT v VEC:COUNT [: LESS? ;] SORT:HEAPIFY!
+   v VEC:COUNT begin dup 1 > while {: left:n :}
+      left 16383 and 0= if TASK:PAUSE then
+      v 0 VEC:AT left [: LESS? ;] SORT:HEAP-POP! drop left 1-
+   repeat drop ;
 : OVERLAPPING? ( ^VEC:vector<^range> -- bool )
    {: v:^ :} v VEC:COUNT {: n:n :} n 2 < if false exit then
-   n 1 ?do
+   n 1 ?do i 16383 and 16383 = if TASK:PAUSE then
       v i 1- VEC:AT @ {: a:^ :} v i VEC:AT @ {: b:^ :}
       a RANGE-WIDTH @ b RANGE-WIDTH @ = a RANGE-HIGH @ b RANGE-LOW @ >= and if true unloop exit then
    loop false ;
@@ -278,7 +285,7 @@ STRUCTURE span-piece DERIVE addr
 : PIECES ( ^VEC:vector<^range> n n ^VEC:vector<^range> ^VEC:vector<span-piece> -- )
    {: v:^ first:n limit:n heap:^ out:^ :}
    first v first VEC:AT @ RANGE-LOW @
-   begin {: at:n pos:n :}
+   begin {: at:n pos:n :} out VEC:COUNT 16383 and 16383 = if TASK:PAUSE then
       pos heap EXPIRE v at limit pos heap ADD-ACTIVE {: next:n :}
       heap VEC:COUNT 0= if next limit = if exit then next v next VEC:AT @ RANGE-LOW @
       else heap 0 VEC:AT @ {: row:^ :}
@@ -309,7 +316,7 @@ STRUCTURE span-piece DERIVE addr
    \ first surviving piece; allocate a second row only for an actual split.
    v VEC:COUNT 0 ?do v i VEC:AT @ dup RANGE-LOW @ 1+ negate swap RANGE-ORIGIN ! loop
    v 0 VEC:RESIZE-N
-   pieces VEC:COUNT 0 ?do pieces i VEC:AT {: part:^ :}
+   pieces VEC:COUNT 0 ?do i 16383 and 16383 = if TASK:PAUSE then pieces i VEC:AT {: part:^ :}
       part SPAN-PIECE-ROW @ {: row:^ :}
       row RANGE-ORIGIN @ dup 0< if negate 1- row RANGE-ORIGIN ! row else drop row owner COPY-RANGE then {: target:^ :}
       part SPAN-PIECE-LO @ target RANGE-LOW ! part SPAN-PIECE-HI @ target RANGE-HIGH !
@@ -317,7 +324,7 @@ STRUCTURE span-piece DERIVE addr
    loop ;
 : ORDER ( ^VEC:vector<^range> ^ARENA:arena ^ARENA:arena -- )
    {: v:^ owner:^ work:^ :} v VEC:COUNT {: n:n :}
-   n 1 > if v 0 VEC:AT n [: LESS? ;] SORT:SORT! then
+   n 1 > if v SORT-RANGES then
    v OVERLAPPING? if v owner work NORMALIZE
    else n 0 ?do v i VEC:AT @ dup RANGE-LOW @ swap RANGE-ORIGIN ! loop then ;
 : OCTET ( n n -- n ) 8 * rshift 255 and ;
@@ -332,8 +339,8 @@ STRUCTURE span-piece DERIVE addr
    loop true ;
 : ORDER-SPACES ( ^VEC:vector<^range> -- )
    {: v:^ :} v VEC:COUNT {: n:n :}
-   n 1 > if v 0 VEC:AT n [: LESS? ;] SORT:SORT! then
-   n 0 ?do v i VEC:AT @ {: row:^ :}
+   n 1 > if v SORT-RANGES then
+   n 0 ?do 0 TASK:HALT-UNWIND v i VEC:AT @ {: row:^ :}
       row SPACE-VALID? 0= if PDF:E-SYNTAX throw then
       i 1+ begin dup n < while {: at:n :} v at VEC:AT @ {: next:^ :}
          row RANGE-WIDTH @ next RANGE-WIDTH @ <> row RANGE-HIGH @ next RANGE-LOW @ < or if n
@@ -433,7 +440,7 @@ private
          tail $DC00 < tail $DFFF > or if PDF:E-SYNTAX throw then
          unit $D800 - 1024 * tail $DC00 - + $10000 + out UTF8:APPEND-SCALAR at 4 +
       else unit $DC00 >= unit $DFFF <= and if PDF:E-SYNTAX throw then unit out UTF8:APPEND-SCALAR at 2 +
-      then
+      then dup at xor 16383 > if TASK:PAUSE then
    repeat drop ;
 : UTF16 ( str ^VEC:vector<u8> -- )
    {: raw:str out:^ :} raw STR:LEN [: raw swap BYTE ;] out UTF16-EACH ;
@@ -464,7 +471,7 @@ private
 : IN-SPACE? ( ^cmap n n -- bool )
    {: m:^ width:n code:n :}
    m begin dup NULL-PTR <> while {: here:^ :} here CMAP-SPACES @ {: spaces:^ :}
-      spaces VEC:COUNT 0 ?do spaces i VEC:AT @ {: row:^ :}
+      spaces VEC:COUNT 0 ?do i 16383 and 16383 = if TASK:PAUSE then spaces i VEC:AT @ {: row:^ :}
          row RANGE-WIDTH @ width = if row width code SPACE-CODE? if true unloop exit then then
       loop here CMAP-BASE @
    repeat drop false ;
@@ -472,6 +479,7 @@ private
    {: available:n prefix-code:n found-width:n found-code:n prefix:bool here:^ :}
    here CMAP-SPACES @ {: spaces:^ :}
    found-width found-code prefix spaces VEC:COUNT 0 ?do {: found:n code:n more:bool :}
+      i 16383 and 16383 = if TASK:PAUSE then
       spaces i VEC:AT @ {: row:^ :} row RANGE-WIDTH @ {: width:n :}
       available width min {: count:n :} prefix-code available count - 8 * rshift {: value:n :}
       row count value SPACE-CODE? if count width = if

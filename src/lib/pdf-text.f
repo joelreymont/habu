@@ -178,7 +178,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    o n 2 - PDF-CONTENT:OPERAND KIND 6 <> if PDF:E-SYNTAX throw then drop
    n 3 - $7FFFFFFF > if PDF:E-STREAM-FORM throw then
    s DASH-VALUES {: values:^ :}
-   n 2 - 1 ?do o i NUM values VEC:PUSH ! loop
+   n 2 - 1 ?do i 16383 and 16383 = if TASK:PAUSE then o i NUM values VEC:PUSH ! loop
    values o n 1- NUM s DASH-SET ;
 : NEW ( ^PDF:index str ^VEC:vector<PDF:reference> ^VEC:vector<^xobject> ^ARENA:arena ^ARENA:arena -- ^page-state )
    {: ix:^ resources:str ancestors:^ objects:^ owner:^ a:^ :}
@@ -235,7 +235,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    o PDF-CONTENT:OPERANDS# {: count:n :} count 2 < if PDF:E-SYNTAX throw then
    o 0 PDF-CONTENT:OPERAND nip KIND 5 <> if PDF:E-SYNTAX throw then
    o count 1- PDF-CONTENT:OPERAND nip KIND 6 <> if PDF:E-SYNTAX throw then
-   count 1- 1 ?do
+   count 1- 1 ?do i 16383 and 16383 = if TASK:PAUSE then
       o i PDF-CONTENT:OPERAND {: raw:str kind:PDF:token-kind :}
       kind KIND {: tag:n :}
       tag 3 = tag 4 = or if o i s sink SHOW
@@ -243,7 +243,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
       else PDF:E-SYNTAX throw then then
    loop ;
 : FONT ( ^PDF-CONTENT:operands ^page-state [ str str -- n ] -- )
-   {: o:^ s:^ resolve :} s PAGE-STATE-GRAPHICS {: g:^ :} o 2 COUNT=
+   {: o:^ s:^ resolve :} 0 TASK:HALT-UNWIND s PAGE-STATE-GRAPHICS {: g:^ :} o 2 COUNT=
    o 0 PDF-CONTENT:OPERAND {: raw:str kind:PDF:token-kind :}
    kind KIND 2 <> if PDF:E-SYNTAX throw then
    raw s PAGE-STATE-RESOURCES @ resolve execute dup 0< if PDF:E-REFERENCE throw then g PDF--TEXT-TEXT--STATE:FONT !
@@ -346,7 +346,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    s PAGE-STATE-DICT-CURSOR @ [: raw ext s EXT-MEMBER ;] PDF:DICT-EACH
    ext known VEC:PUSH ! ext ;
 : EXT-APPLY ( ^PDF-CONTENT:operands ^page-state -- )
-   {: o:^ s:^ :} o 1 COUNT= o 0 PDF-CONTENT:OPERAND {: name:str kind:PDF:token-kind :}
+   {: o:^ s:^ :} 0 TASK:HALT-UNWIND o 1 COUNT= o 0 PDF-CONTENT:OPERAND {: name:str kind:PDF:token-kind :}
    kind KIND 2 <> if PDF:E-SYNTAX throw then name s NAME-KEY s EXT-CACHE {: ext:^ :}
    s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :} ext EXT-STATE-CHANGED @ {: changed:n :}
    changed 1 and 0<> if ext EXT-STATE-WIDTH @ paint PDF--GRAPHICS-STYLE:WIDTH ! then
@@ -441,7 +441,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    then
    row objects VEC:PUSH ! row ;
 : OBJECT-SPEC ( ^PDF-CONTENT:operands ^page-state -- ^xobject )
-   {: o:^ s:^ :}
+   {: o:^ s:^ :} 0 TASK:HALT-UNWIND
    o 1 COUNT= s PAGE-STATE-INSIDE @ if PDF:E-SYNTAX throw then
    o 0 PDF-CONTENT:OPERAND {: name:str kind:PDF:token-kind :}
    kind KIND 2 <> if PDF:E-SYNTAX throw then name s NAME-KEY s OBJECT-CACHE ;

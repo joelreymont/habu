@@ -16,6 +16,7 @@ require src/lib/base85.f
 require src/lib/spool.f
 require src/lib/fd.f
 require src/lib/le.f
+require src/lib/task.f
 
 package PDF
 public
@@ -30,36 +31,43 @@ private
    {: ch:n :} ch -1 = ch SPACE? or ch 40 = or ch 41 = or
    ch 60 = or ch 62 = or ch 91 = or ch 93 = or
    ch 123 = or ch 125 = or ch 47 = or ch 37 = or ;
+\ A loop over a document's own data ends at TASK:HALT: it pauses once in
+\ 16384 turns, so a short one never does.
+: PAUSE-AT ( n -- ) 16383 and 16383 = if TASK:PAUSE then ;
+: ADVANCE ( ^CURSOR:cursor -- n ) dup CURSOR:POSITION PAUSE-AT CURSOR:NEXT ;
+\ Steps over the byte a PEEK has just answered.
+: SKIP ( ^CURSOR:cursor -- )
+   {: c:^ :} c CURSOR:POSITION {: at:n :} at PAUSE-AT c at 1+ CURSOR:SEEK ;
 : LAYOUT ( ^CURSOR:cursor -- )
    {: c:^ :}
    begin c CURSOR:PEEK {: ch:n :}
-      ch SPACE? if c CURSOR:NEXT drop true
+      ch SPACE? if c SKIP true
       else ch 37 = if
-         begin c CURSOR:PEEK dup 0 >= over 10 <> and swap 13 <> and while c CURSOR:NEXT drop repeat true
+         begin c CURSOR:PEEK dup 0 >= over 10 <> and swap 13 <> and while c SKIP repeat true
       else false then then
    while repeat ;
 : UNTIL-DELIMITER ( ^CURSOR:cursor -- )
-   {: c:^ :} begin c CURSOR:PEEK DELIMITER? 0= while c CURSOR:NEXT drop repeat ;
+   {: c:^ :} begin c CURSOR:PEEK DELIMITER? 0= while c SKIP repeat ;
 : BALANCED ( ^CURSOR:cursor -- )
    {: c:^ :}
    1 begin dup 0 > while {: depth:n :}
-      c CURSOR:NEXT {: ch:n :}
-      ch 92 = if c CURSOR:NEXT drop depth
+      c ADVANCE {: ch:n :}
+      ch 92 = if c ADVANCE drop depth
       else ch 40 = if depth 1+ else ch 41 = if depth 1- else depth then then then
    repeat drop ;
 : HEX? ( n -- bool ) {: ch:n :} ch 48 >= ch 57 <= and ch 65 >= ch 70 <= and or ch 97 >= ch 102 <= and or ;
 : HEX-END ( ^CURSOR:cursor -- )
-   {: c:^ :} begin c CURSOR:NEXT dup 62 <> while
+   {: c:^ :} begin c ADVANCE dup 62 <> while
       dup HEX? swap SPACE? or 0= if E-SYNTAX throw then
    repeat drop ;
 : KIND ( ^CURSOR:cursor -- token-kind )
    {: c:^ :} c CURSOR:PEEK -1 = if construct token-kind eof exit then
-   c CURSOR:NEXT {: ch:n :}
+   c ADVANCE {: ch:n :}
    ch 47 = if c UNTIL-DELIMITER construct token-kind name exit then
    ch 40 = if c BALANCED construct token-kind literal exit then
-   ch 60 = if c CURSOR:PEEK 60 = if c CURSOR:NEXT drop construct token-kind dict-open
+   ch 60 = if c CURSOR:PEEK 60 = if c SKIP construct token-kind dict-open
       else c HEX-END construct token-kind hex-string then exit then
-   ch 62 = if c CURSOR:NEXT 62 <> if E-SYNTAX throw then construct token-kind dict-close exit then
+   ch 62 = if c ADVANCE 62 <> if E-SYNTAX throw then construct token-kind dict-close exit then
    ch 91 = if construct token-kind array-open exit then
    ch 93 = if construct token-kind array-close exit then
    ch DELIMITER? if E-SYNTAX throw then
@@ -262,7 +270,7 @@ STRUCTURE index OPAQUE DERIVE addr
 private
 : AT ( str n -- n ) {: s:str i:n :} s STR:DATA i + c@ ;
 : PAST-SPACE ( str n -- n )
-   {: s:str i:n :} i begin dup s STR:LEN < if s over AT SPACE? else false then while 1+ repeat ;
+   {: s:str i:n :} i begin dup s STR:LEN < if s over AT SPACE? else false then while dup PAUSE-AT 1+ repeat ;
 : PAST-DIGITS ( str n -- n )
    {: s:str i:n :} i begin dup s STR:LEN < if s over AT dup 48 >= swap 57 <= and else false then while 1+ repeat ;
 : HOLDS? ( str n str -- bool )
@@ -276,7 +284,7 @@ private
 : TAIL-OFFSET ( str -- n )
    {: s:str :}
    s 0 s" %PDF-" HOLDS? 0= if E-SYNTAX throw then
-   s STR:LEN begin dup 5 <= if E-SYNTAX throw then s over MARKER? 0= while 1- repeat {: marker:n :}
+   s STR:LEN begin dup 5 <= if E-SYNTAX throw then s over MARKER? 0= while dup PAUSE-AT 1- repeat {: marker:n :}
    s marker 9 + PAST-SPACE {: start:n :} s start PAST-DIGITS {: end:n :}
    s s end PAST-SPACE s" %%EOF" HOLDS? 0= if E-SYNTAX throw then
    s start end start - STR:SLICE UNSIGNED ;
@@ -320,22 +328,27 @@ private
       sa sb = if a b < else sa sb < then else x y < then ;
 : MERGE ( ^VEC:vector<entry> ^VEC:vector<n> ^VEC:vector<entry> -- )
    {: es:^ sorted:^ out:^ :}
-   -1 -1 sorted VEC:COUNT 0 ?do {: last:n section:n :}
+   -1 -1 sorted VEC:COUNT 0 ?do {: last:n section:n :} i PAUSE-AT
       sorted i VEC:AT @ es swap VEC:AT {: e:^ :}
       e ENTRY-NUMBER @ {: num:n :} e ENTRY-SECTION @ {: sec:n :}
       num last <> if e @ out VEC:PUSH !
       else section sec = if E-SYNTAX throw then then
       num sec
    loop 2drop ;
+: SORT-ENTRIES ( ^VEC:vector<entry> ^VEC:vector<n> -- )
+   {: es:^ sorted:^ :}
+   sorted 0 VEC:AT sorted VEC:COUNT [: es -rot BEFORE? ;] SORT:HEAPIFY!
+   sorted VEC:COUNT begin dup 1 > while {: left:n :} left PAUSE-AT
+      sorted 0 VEC:AT left [: es -rot BEFORE? ;] SORT:HEAP-POP! drop left 1-
+   repeat drop ;
 : ORDER ( ^index ^ARENA:arena -- )
    {: ix:^ a:^ :} ix INDEX-ENTRIES @ {: es:^ :}
-   true es VEC:COUNT 1 > if es VEC:COUNT 1 ?do
+   true es VEC:COUNT 1 > if es VEC:COUNT 1 ?do i PAUSE-AT
       es i 1- VEC:AT ENTRY-NUMBER @ es i VEC:AT ENTRY-NUMBER @ < and loop then
    if exit then
    a ARENA:ALLOCATOR 0 [type] n VEC:NEW {: sorted:^ :}
-   es VEC:COUNT 0 ?do i sorted VEC:PUSH ! loop
-   sorted VEC:COUNT 1 > if sorted 0 VEC:AT sorted VEC:COUNT
-      [: es -rot BEFORE? ;] SORT:SORT! then
+   es VEC:COUNT 0 ?do i PAUSE-AT i sorted VEC:PUSH ! loop
+   sorted VEC:COUNT 1 > if es sorted SORT-ENTRIES then
    a ARENA:ALLOCATOR 0 [type] entry VEC:NEW {: out:^ :}
    es sorted out MERGE
    out ix INDEX-ENTRIES ! es VEC:DELETE sorted VEC:DELETE ;
@@ -556,11 +569,11 @@ STRUCTURE rows OPAQUE DERIVE addr
 : COMPLETE-ROWS ( str ^rows -- n )
    {: s:str r:^ :} r ROWS-STRIDE @ {: width:n :}
    s STR:LEN width / {: count:n :}
-   count 0 ?do s i width * width STR:SLICE r STREAM-ROW loop count width * ;
+   count 0 ?do i PAUSE-AT s i width * width STR:SLICE r STREAM-ROW loop count width * ;
 : INFLATED-ROWS ( str ^rows ^ARENA:arena ^ZLIB:zstream -- )
    {: data:str r:^ a:^ z:^ :}
    a 8192 ARENA:ALLOC SPAN:MAKE {: buffer :}
-   0 0 begin {: in:n tail:n :}
+   0 0 begin {: in:n tail:n :} TASK:PAUSE
       data STR:LEN in - 65536 min {: wanted:n :}
       data in wanted STR:SLICE {: part:str :}
       z part buffer tail SPAN:SKIP ZLIB:INFLATE-STEP {: used:n made:n done:bool :}
@@ -588,7 +601,7 @@ STRUCTURE rows OPAQUE DERIVE addr
 \ A cycle comes back to the section kept last, the 1st, 2nd, 4th, 8th...
 : SECTIONS-IN ( ^CURSOR:cursor ^index n ^ARENA:arena -- )
    {: c:^ ix:^ latest:n scratch:^ :}
-   0 ix INDEX-SECTION ! latest latest begin over 0 >= while {: offset:n kept:n :}
+   0 ix INDEX-SECTION ! latest latest begin over 0 >= while {: offset:n kept:n :} TASK:PAUSE
       ix INDEX-SECTION @ {: section:n :}
       section 2 / {: before:n :} before before 1+ and 0= if offset else kept then {: kept:n :}
       c offset CURSOR:SEEK c TEXT s" xref" STR:= {: classic:bool :} c offset CURSOR:SEEK
@@ -622,7 +635,7 @@ public
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
    s c CURSOR:INIT c ix s TAIL-OFFSET SECTIONS ix a ORDER
    ix INDEX-SIZE @ 1 < if E-SYNTAX throw then
-   ix INDEX-ENTRIES @ VEC:COUNT 0 ?do ix i INDEX-ROW ENTRY-NUMBER @ ix INDEX-SIZE @ >= if E-SYNTAX throw then loop
+   ix INDEX-ENTRIES @ VEC:COUNT 0 ?do i PAUSE-AT ix i INDEX-ROW ENTRY-NUMBER @ ix INDEX-SIZE @ >= if E-SYNTAX throw then loop
    ix INDEX-ROOT @ PDF-REFERENCE:UNMAKE {: number:n generation:n :}
    ix number LOOKUP {: e:^ :}
    e ENTRY-KIND @ 0= if E-REFERENCE throw then
@@ -649,7 +662,7 @@ private
    c INTEGER e ENTRY-NUMBER @ <> c INTEGER e ENTRY-GENERATION @ <> or if E-REFERENCE throw then
    c s" obj" EXPECT ;
 : DECODE-TO ( fd str -- )
-   {: file:fd data:str :} data [: file swap FD:WRITE-FULL ;] ZLIB:INFLATE-FRAMED-EACH drop ;
+   {: file:fd data:str :} data [: TASK:PAUSE file swap FD:WRITE-FULL ;] ZLIB:INFLATE-FRAMED-EACH drop ;
 : DECODING ( str ^ARENA:arena -- str )
    {: data:str a:^ :} a [: data DECODE-TO ;] SPOOL:MAP ;
 : OBJECT-SLOTS ( str n n ^ARENA:arena ^ARENA:arena -- ^object-stream )
@@ -687,9 +700,8 @@ private
       some OF ENDOF
       none OF
          ix INDEX-ARENA @ {: a:^ :} a ARENA:MARK {: mark:n :}
-         [: ix e a READ-OBJECT-STREAM ;] catch {: code:n :}
-         code 0<> if drop a mark ARENA:CUT code throw then
-         dup NULLABLE:SOME e ENTRY-DECODED !
+         [: ix e a READ-OBJECT-STREAM dup NULLABLE:SOME e ENTRY-DECODED ! ;]
+         [: e ENTRY-DECODED @ NULLABLE:NONE = if a mark ARENA:CUT then ;] finally
       ENDOF
    ;MATCH ;
 : COMPRESSED-OBJECT ( ^index ^entry ^CURSOR:cursor -- )
@@ -881,7 +893,7 @@ private
             total f PAGE-FRAME-START @ - f PAGE-FRAME-COUNT @ <> if E-SYNTAX throw then
             stack stack VEC:COUNT 1- VEC:RESIZE-N total
          else
-            c REF {: child:reference :} c CURSOR:POSITION f PAGE-FRAME-NEXT !
+            0 TASK:HALT-UNWIND c REF {: child:reference :} c CURSOR:POSITION f PAGE-FRAME-NEXT !
             ix child firsts width FIRST-SLOT {: slot:^ :}
             slot width FIRST@ {: prior:n :}
             prior internal = if E-REFERENCE throw then
@@ -970,7 +982,7 @@ STRUCTURE stream-fields OPAQUE DERIVE addr
    c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then early @ ;
 : RAW-EACH ( str [ str -- ] -- n )
    {: raw:str sink :}
-   0 begin dup raw STR:LEN < while {: at:n :}
+   0 begin dup raw STR:LEN < while {: at:n :} TASK:PAUSE
       raw STR:LEN at - 16384 min {: len:n :}
       raw at len STR:SLICE sink execute at len +
    repeat ;
@@ -1142,7 +1154,7 @@ private
    raw filter parms a STREAM-OPEN {: r:^ :}
    r COMPRESSED? 0= if r STREAM-READER-ARMOR @ MATCH nullable none OF raw sink RAW-EACH exit ENDOF some OF drop ENDOF ;MATCH then
    a 16384 ARENA:ALLOC SPAN:MAKE {: buffer:SPAN:span<u8> :}
-   0 begin r buffer STREAM-READ dup 0<> while {: n:n :}
+   0 begin r buffer STREAM-READ dup 0<> while {: n:n :} TASK:PAUSE
       buffer n SPAN:TAKE SPAN:$ sink execute n +
    repeat drop ;
 public

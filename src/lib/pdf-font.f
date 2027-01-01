@@ -26,6 +26,7 @@ require src/lib/spool.f
 require src/lib/fd.f
 require src/lib/le.f
 require src/lib/span.f
+require src/lib/task.f
 
 package PDF-FONT
 private
@@ -129,7 +130,7 @@ private
    scratch 0 VEC:RESIZE-N raw scratch PDF:NAME+ scratch VEC:BYTES ;
 : ADD ( str str ^VEC:vector<binding> ^VEC:vector<u8> -- )
    {: name:str value:str bindings:^ scratch:^ :} name scratch FONT-KEY {: key:str :}
-   bindings VEC:COUNT 0 ?do bindings i VEC:AT BINDING-NAME @ key PDF:NAME= if PDF:E-SYNTAX throw then loop
+   bindings VEC:COUNT 0 ?do i 16383 and 16383 = if TASK:PAUSE then bindings i VEC:AT BINDING-NAME @ key PDF:NAME= if PDF:E-SYNTAX throw then loop
    name value -1 BINDING-MAKE bindings VEC:PUSH ! ;
 : MAP-ID ( ^n str -- n )
    {: map:^ key:str :}
@@ -233,6 +234,12 @@ private
    lo hi 0.0 v a CID-ADD
    widths v v VEC:COUNT 1- VEC:AT @ WIDTH-RANGE-LIST ! ;
 : CID-BEFORE? ( ^width-range ^width-range -- bool ) {: left:^ right:^ :} left WIDTH-RANGE-LOW @ right WIDTH-RANGE-LOW @ < ;
+: SORT-WIDTHS ( ^VEC:vector<^width-range> -- )
+   {: v:^ :} v 0 VEC:AT v VEC:COUNT [: CID-BEFORE? ;] SORT:HEAPIFY!
+   v VEC:COUNT begin dup 1 > while {: left:n :}
+      left 16383 and 0= if TASK:PAUSE then
+      v 0 VEC:AT left [: CID-BEFORE? ;] SORT:HEAP-POP! drop left 1-
+   repeat drop ;
 : CID-WIDTHS ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
    dict s" /DW" f VALUE dup STR:LEN 0= if drop 1000.0 else PDF:REAL then p FACE-MISSING !
@@ -252,7 +259,7 @@ private
    repeat drop
    v VEC:COUNT {: n:n :}
    n 2 < if exit then
-   v 0 VEC:AT n [: CID-BEFORE? ;] SORT:SORT!
+   v SORT-WIDTHS
    n 1 ?do v i 1- VEC:AT @ WIDTH-RANGE-HIGH @ v i VEC:AT @ WIDTH-RANGE-LOW @ >= if PDF:E-SYNTAX throw then loop ;
 : CID-ENCODING ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
@@ -709,9 +716,8 @@ private
       raw p f tmp OPEN-EMBEDDED exit
    then
    ARENA:NEW {: owner:^ :}
-   [: raw filter parms owner FONT-BYTES p f tmp OPEN-EMBEDDED ;] catch {: code:n :}
-   code 0<> if owner ARENA:RELEASE code throw then
-   owner p FACE-FONT-OWNER ! ;
+   [: raw filter parms owner FONT-BYTES p f tmp OPEN-EMBEDDED owner p FACE-FONT-OWNER ! ;]
+   [: p FACE-FONT-OWNER @ owner <> if owner ARENA:RELEASE then ;] finally ;
 : STANDARD-GIDS ( ^face ^fonts ^ARENA:arena FONT:font -- )
    {: p:^ f:^ tmp:^ native:FONT:font :} f FONTS-STANDARD @ p FACE-STANDARD @ VEC:AT {: shared:^ :}
    p FACE-DIFFERENCES @ NULL-PTR <> if p f tmp native SIMPLE-GIDS exit then
@@ -966,6 +972,7 @@ public
       p code source next i - f EFFECTIVE-CID {: actual:n :}
       p actual g GLYPH-WIDTH {: width:r :}
       width source next i - g ADVANCE {: step:r :}
+      i next xor 16383 > if TASK:PAUSE then
       buf VEC:BYTES actual total width step sink execute
       total step f+ next
    repeat drop ;
@@ -982,6 +989,7 @@ public
    0.0 0 begin dup bytes STR:LEN < while {: total:r i:n :}
       p bytes i out IDENTIFY {: code:n source:n next:n :}
       next 0< if f g bytes i HOLD-PREFIX total exit then
+      i next xor 16383 > if TASK:PAUSE then
       p code source next i - f EFFECTIVE-CID p swap g GLYPH-WIDTH source next i - g ADVANCE total f+ next
    repeat drop ;
 ;package

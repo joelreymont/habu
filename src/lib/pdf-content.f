@@ -10,6 +10,7 @@ require src/lib/span.f
 require src/lib/spool.f
 require src/lib/le.f
 require src/lib/ieee754.f
+require src/lib/task.f
 
 package PDF-CONTENT
 private
@@ -276,6 +277,8 @@ private
    then ;
 : REPLAY-PIECE ( str ^replay [ str PDF:token-kind bool -- ] -- )
    {: data:str r:^ sink :}
+   \ Only an operand list that left memory comes in pieces this long.
+   data STR:LEN 8192 > if TASK:PAUSE then
    r REPLAY-HEADER @ {: h:^ :}
    0 begin dup data STR:LEN < while {: at:n :}
       r REPLAY-REMAIN @ 0< if
