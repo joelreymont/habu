@@ -379,6 +379,12 @@ private
    name at 1+ AT HEX-VALUE 16 * name at 2 + AT HEX-VALUE + at 3 + ;
 public
 \ Compare a PDF name spelling to an ordinary, unescaped name.
+: NAME+ ( str ^VEC:vector<u8> -- )
+   {: raw:str out:^ :}
+   0 begin dup raw STR:LEN < while
+      raw swap NAME-BYTE {: byte:n next:n :}
+      byte >U8 out VEC:PUSH c! next
+   repeat drop ;
 : NAME= ( str str -- bool )
    {: raw:str wanted:str :} raw wanted STR:= if true exit then
    0 wanted STR:LEN 0 ?do {: at:n :}
