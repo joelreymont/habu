@@ -1224,6 +1224,8 @@ variable FILL-CUT
    s" 1:6: expected a value" PIECES-REJECT
    m s\" {\"value\":[{},\n 1.]}" E-JSON-READ-NUMBER
    s" 1:1: expected a number" PIECES-REJECT
+   m s\" {\"value\":[{},\n 01]}" E-JSON-READ-NUMBER
+   s" 1:1: expected a number" PIECES-REJECT
    m s\" {\"value\":[{},\n tru]}" E-JSON-READ-MALFORMED
    s" 1:1: expected `true`" PIECES-REJECT
    m s\" {\"value\":[{},\n truX]}" E-JSON-READ-MALFORMED

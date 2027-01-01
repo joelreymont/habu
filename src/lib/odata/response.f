@@ -2408,8 +2408,8 @@ public
 \ A rejection's place is counted in the text read by the word that throws it:
 \ FEED the page, PARSE and PAGE the envelope, and PARSE a record. PARSE of the
 \ record throws in FEED's place past a nested record's first byte, and before
-\ FEED, which waits for the next byte, for a number or literal that ends short
-\ at the end of `scalar`.
+\ FEED, which waits for the next byte, for a malformed number or a literal cut
+\ short at the end of `scalar`.
 
 private
 

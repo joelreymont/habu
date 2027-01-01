@@ -101,8 +101,9 @@
 \ fault PAGE rejects, is counted in the envelope, the page's text without what
 \ stands between the records array's brackets. That of a fault in a record is
 \ counted in the record's text: any past the first byte of an object, an array
-\ or a string, and a number or literal that ends short before white space, a
-\ comma or `]`. That of any other syntax fault, which JSON:FEED rejects, is
+\ or a string, and a malformed number, such as `1.` or `01`, or a literal cut
+\ short, that white space, a comma or `]` follows. That of any other syntax
+\ fault, which JSON:FEED rejects, is
 \ counted in the page. A syntax fault's found part may be cut short.
 \ COUNT-OPTION$ answers the query
 \ option that asks for that count: V2 `$inlinecount=allpages`, V4
