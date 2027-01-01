@@ -208,7 +208,8 @@ TASK:+USER ACTIVE-HANDLE ^u8
 : TX ( -- ^n ) 11 CELL-AT ;
 : WALKING? ( -- ^n ) 12 CELL-AT ;
 : COUNTING? ( -- ^n ) 13 CELL-AT ;
-14 cells constant FRAMES-OFFSET
+: RETIRED-BODY ( -- ^n ) 14 CELL-AT ;
+15 cells constant FRAMES-OFFSET
 : FRAMES ( -- ^u8 ) ACTIVE FRAMES-OFFSET + ;
 FRAMES-OFFSET HEIGHT-LIMIT FRAME-BYTES * + constant SPLIT-BUFFER-OFFSET
 : SPLIT-BUFFER ( -- ^u8 ) ACTIVE SPLIT-BUFFER-OFFSET + ;
@@ -897,7 +898,7 @@ PLACES 2 * 1+ constant TREE-KIND
 
 \ BEGIN LEAN GENERATED ADOPT
 : ADOPT ( fd -- )
-   FD>N DATA-FD ! 1 LIVE? ! 0 LAST-ROOT ! ;
+   FD>N DATA-FD ! 1 LIVE? ! 0 LAST-ROOT ! 0 RETIRED-BODY ! ;
 \ END LEAN GENERATED ADOPT
 
 : OPEN-READ-FD ( str -- fd ) {: path:str :}
@@ -1644,6 +1645,16 @@ HB-TARGET-LINUX? 0= [if]
    p left a b REPACK-PAIR ;
 \ END LEAN GENERATED REPAIR PAIR
 
+\ Bit 1: transaction retired a committed extent; bit 2: its root was published.
+\ No new body read: only the old leaf value already in the mutation frame.
+\ The committed bit survives subsequent transactions in this writer turn.
+: RETIRE-BODY ( n n n -- ) {: key:n old:n fresh:n :}
+   RETIRED-BODY @ 1 and 0<> if exit then
+   key 0 > old 0 > and ROOT-VERSION @ RECORD-VERSION >= and
+   old COMMITTED-END @ PAGE-BYTES * < and old fresh <> and if
+      RETIRED-BODY @ 1 or RETIRED-BODY !
+   then ;
+
 \ BEGIN LEAN GENERATED INSERT PATH
 \ The page at slot j of p read into q; whether there is one and it has room.
 : ROOM-AT? ( ^u8 n ^u8 -- bool ) {: p:^ j:n q:^ :}
@@ -1675,7 +1686,7 @@ HB-TARGET-LINUX? 0= [if]
    else
       p k LOWER {: i:n :}
       i p COUNT@ < if
-         p i KEY@ k = if k v p i SLOT! exit then
+         p i KEY@ k = if k p i VAL@ v RETIRE-BODY k v p i SLOT! exit then
       then
       k v p i ADD-SLOT
    then ;
@@ -2354,7 +2365,7 @@ public
 \ BEGIN LEAN GENERATED TX-BEGIN
 : TX-BEGIN ( -- )
    IDLE COMMITTED-ROOT @ WORK-ROOT ! COMMITTED-END @ WORK-END !
-   0 BOOTSTRAP? ! 0 BODY-END ! 0 BODY-USED ! FORGET-IN 1 TX ! ;
+   0 BOOTSTRAP? ! 0 BODY-END ! 0 BODY-USED ! FORGET-IN RETIRED-BODY @ 2 and RETIRED-BODY ! 1 TX ! ;
 \ END LEAN GENERATED TX-BEGIN
 
 \ BEGIN LEAN GENERATED PUT ROOT
@@ -2460,7 +2471,8 @@ public
 \ BEGIN LEAN GENERATED DELETE
 : DELETE ( n -- bool ) {: key:n :}
    WRITER TX @ 1 <> WALKING? @ 0<> or if E-STATE throw then
-   WORK-ROOT @ WORK-END @ key FIND nip 0= if false exit then
+   WORK-ROOT @ WORK-END @ key FIND 0= if drop false exit then
+   key swap 0 RETIRE-BODY
    2 TX !
    WORK-ROOT @ key 0 ERASE 2drop WORK-ROOT !
    1 TX ! true ;
@@ -2590,6 +2602,7 @@ public
    2 = if 0 s" a store's generation number has no next" STORE-FAULT then
    3 TX !
    DATA construct commit-phase staged COMMIT-PUBLICATION
+   RETIRED-BODY @ 1 and 0<> if 2 RETIRED-BODY ! then
    0 TX ! ;
 
 : WITH-TRANSACTION ( R [ R -- S ] -- S ) {: body :}
@@ -2797,7 +2810,7 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 \ the token of the pair it checked and the page count it was checked at, two
 \ LE u64 (CHECKED!). An empty one is a store's too, left by an earlier Habu,
 \ which made the file empty and tagged it under the lock; it stays empty and
-\ takes no record. Only a holder reads or writes it; the collector does so
+\ takes no record. Only a holder reads or writes its contents; the collector does so
 \ through SESSION-LOCK. The record is advisory: a token other than the
 \ selected one reads as 0, and a count above the store's size makes it due
 \ (WALK-DUE?). An engine that accepts only the tag refuses a lock file
@@ -2919,9 +2932,11 @@ STRUCTURE database OPAQUE DERIVE addr
    FIELD root str
    FIELD gc-task ^n
    FIELD gc-next n      \ GC-SIGNAL's threshold in pages, 0 for no baseline yet
+   FIELD gc-destructive n \ committed retirement awaiting estimate
+   FIELD gc-not-before n  \ monotonic deadline for coalescing
    FIELD gc-stop n
    FIELD gc-due n       \ WAKE-GC's request, 1 until GC-WORK takes it
-   FIELD gc-asked n     \ REQUEST-GC's too, 1 until GC-ON drops the check record
+   FIELD gc-asked n     \ REQUEST-GC's too, 1 until GC-BEGIN takes it
    FIELD gc-maintenance [ ^database -- bool ]
    FIELD gc-scheduled bool
    FIELD wakers ^waker
@@ -2970,6 +2985,7 @@ public
    NULL-PTR db DATABASE-GC-TASK ! 0 db DATABASE-GC-NEXT ! 0 db DATABASE-GC-STOP !
    NULL-PTR db DATABASE-WAKERS !
    0 db DATABASE-GC-DUE ! 0 db DATABASE-GC-ASKED !
+   0 db DATABASE-GC-DESTRUCTIVE ! 0 db DATABASE-GC-NOT-BEFORE !
    db GATE TASK:FACILITY-INIT  0 db DATABASE-TURN !
    NULL-PTR db DATABASE-FIRST !  NULL-PTR db DATABASE-LAST !
    NULL-PTR db DATABASE-SERVED !  false db DATABASE-DETACHED !
@@ -3339,7 +3355,7 @@ private
 public
 \ Asks db's collector for a collection at its next pass, whatever the store has
 \ grown: for the end of work that leaves much of it dead. That pass copies only
-\ a store of RECHECK-PAGES or more that WORTH-COPY? takes; a process that ends
+\ a store that WORTH-COPY? takes; a process that ends
 \ first forgets it. Any task may ask, the maintenance callback too. Nothing where
 \ no collector runs here, as for a served database, whose collector is DB:SERVE's.
 : REQUEST-GC ( ^database -- )
@@ -3348,13 +3364,31 @@ public
    1 db DATABASE-GC-ASKED atomic!  db WAKE-GC ;
 private
 
+\ Existing advisory record, never sync per writer. Once cut, later writers
+\ find only its tag; a separate idle collector can observe the invalidation.
+: CUT-CHECK ( fd -- ) {: f:fd :}
+   f FD-SIZE LOCK-TAG STR:LEN > if f LOCK-TAG STR:LEN ['] FD:RESIZE FILE-CALL then ;
+
+: GC-DIRTY ( ^database -- ) {: db:^ :}
+   db DATABASE-GC-TASK @ {: task:^ :}
+   task NULL-PTR <> if
+      0 1 db DATABASE-GC-DESTRUCTIVE atomic-cas 0= if task TASK:WAKE then
+   then ;
+
 \ At the end of each write: asks for a walk once the store has grown to GC-NEXT.
 \ A GC-NEXT past NEXT-GC-CHECK of the store's size was set for a larger store,
 \ which another process's collection has replaced: the threshold comes down to
 \ that, and the collector is woken to go by the count that one recorded
 \ (WALK-DUE?), not to walk a store just copied.
-: GC-SIGNAL ( ^database -- )
-   {: db:^ :}
+: GC-SIGNAL ( ^session -- )
+   {: st:^ :}
+   st SESSION-DB @ {: db:^ :}
+   RETIRED-BODY @ 2 and 0<> if
+      db GC-DIRTY
+      db DATABASE-SERVED @ NULL-PTR = if
+         [: st SESSION-LOCK @ CUT-CHECK ;] catch drop
+      then
+   then
    db DATABASE-GC-TASK @ NULL-PTR = if exit then
    COMMITTED-END @ NEXT-GC-CHECK {: most:n :}
    db DATABASE-GC-NEXT atomic@ most > if
@@ -3551,7 +3585,7 @@ public
    [: st SESSION-STORAGE @ [:
          st [:
             st OPEN-WRITE
-            [: body execute st SESSION-DB @ GC-SIGNAL ;] ['] CLOSE finally
+            [: [: body execute ;] [: st GC-SIGNAL ;] finally ;] ['] CLOSE finally
          ;] WITH-STABLE-WRITER
       ;] WITH-HANDLE ;]
    [: st SESSION-DB @ COMMIT-WAKE ;] finally ;
@@ -3952,12 +3986,19 @@ HB-TARGET-LINUX? 0= [if]
    then token ;
 \ END LEAN GENERATED STABLE-SELECTED
 
+: GC-PACE ( n ^database -- ) {: start:n db:^ :}
+   \ A small store rechecks at most once a second; sustained retirements
+   \ spend about 1/64 of their last exact estimate interval on sizing.
+   mono-ns start - 64 * 1000000000 max mono-ns +
+   db DATABASE-GC-NOT-BEFORE atomic! ;
+
 \ Estimate on the same pinned read used by ordinary requests. The
 \ append-only committed pages remain valid even if the selector rotates.
 : GC-PROJECT ( ^session n -- n ) {: st:^ pages:n :}
    mono-ns {: start:n :}
    COMMITTED-ROOT @ 0 COPY-COST {: dense:n :}
    pages dense st SESSION-DB @ GC-BASELINE
+   start st SESSION-DB @ GC-PACE
    [: LOG:INFO s" native-gc" LOG:LINE s" estimate: physical " LOG:TEXT+ pages LOG:INT+
       s" , dense " LOG:TEXT+ dense LOG:INT+ s"  pages in " LOG:TEXT+
       mono-ns start - 1000000 / LOG:INT+ s"  ms" LOG:TEXT+ LOG:;LINE ;] catch drop dense ;
@@ -3966,7 +4007,7 @@ HB-TARGET-LINUX? 0= [if]
    {: st:^ token:n checked:n :}
    COMMITTED-END @ {: pages:n :}
    token pages
-   pages checked WALK-DUE? if
+   checked 0= pages checked WALK-DUE? or if
       st pages GC-PROJECT dup WORTH-COPY? 0= if drop 0 then
    else
       checked NEXT-GC-CHECK st SESSION-DB @ DATABASE-GC-NEXT atomic!
@@ -4006,7 +4047,20 @@ HB-TARGET-LINUX? 0= [if]
       token st DB-SLOT OPEN
       [: st token pages projected RECLAIM-OPEN ;] ['] CLOSE finally
    then {: size:n most:n result:n :}
-   result 0< if st SESSION-LOCK @ token pages CHECKED! then
+   result 0< if
+      \ Never erase an external retirement that raced this pinned estimate.
+      st SESSION-LOCK @ FD-SIZE LOCK-TAG STR:LEN = if
+         st SESSION-DB @ GC-DIRTY
+      else st SESSION-LOCK @ token pages CHECKED! then
+      \ New live growth can invalidate a worthwhile estimate. Recheck
+      \ after the ordinary minimum growth rather than a whole live budget.
+      projected 0<> result -1 = and if
+         size most 20 / RECHECK-PAGES max + st SESSION-DB @ DATABASE-GC-NEXT atomic!
+      then
+   else
+      \ The copy includes every commit before this writer turn.
+      0 st SESSION-DB @ DATABASE-GC-DESTRUCTIVE atomic!
+   then
    size most result ;
 
 : REPORT-RECLAIM ( n n n n -- )
@@ -4021,10 +4075,22 @@ HB-TARGET-LINUX? 0= [if]
    result 0< 0= if s"  pages, reclaimed " LOG:TEXT+ result LOG:INT+ then
    s"  pages, in " LOG:TEXT+ mono-ns start - 1000000 / LOG:INT+ s"  ms" LOG:TEXT+ LOG:;LINE ;
 
+: GC-BEGIN ( ^session -- n n )
+   {: st:^ :}
+   st STABLE-SELECTED {: held:n :}
+   st SESSION-LOCK @ {: lock:fd :}
+   lock held st DB-ROOT CHECKED@ {: checked:n :}
+   \ Consume an old tag-only marker before releasing this turn. An
+   \ extended zero record means unchecked but no new signal; no sync.
+   lock FD-SIZE LOCK-TAG STR:LEN = if
+      lock LOCK-TAG STR:LEN 16 + ['] FD:RESIZE FILE-CALL
+   then
+   st held RETIRE-INACTIVE held checked
+   1 0 st SESSION-DB @ DATABASE-GC-ASKED atomic-cas 1 = if drop 0 then ;
+
 : GC-ON-HANDLE ( ^session -- bool )
    {: st:^ :}
-   st [: st STABLE-SELECTED dup st swap RETIRE-INACTIVE
-      st SESSION-LOCK @ over st DB-ROOT CHECKED@ ;] WITH-STABLE-WRITER
+   st [: st GC-BEGIN ;] WITH-STABLE-WRITER
    {: held:n checked:n :}
    st held checked ESTIMATE {: token:n pages:n projected:n :}
    projected -1 = if false exit then
@@ -4034,26 +4100,17 @@ HB-TARGET-LINUX? 0= [if]
    projected 0= if false exit then
    [: start size most result REPORT-RECLAIM ;] catch drop false ;
 \ END LEAN GENERATED RECLAIM CURRENT
-\ Cuts the lock file f, held, to its tag; an empty one stays empty.
-: CUT-RECORD ( fd -- ) {: f:fd :}
-   f  f FD-SIZE LOCK-TAG STR:LEN min ['] FD:RESIZE FILE-CALL ;
-\ Once REQUEST-GC has asked, cuts the lock file to its tag, so that this pass
-\ walks a store grown less than WALK-DUE? waits for. Asked is cleared after the
-\ cut: a pass that fails or is halted before it leaves the request to the next,
-\ and this pass's walk, which comes later, serves one made in between.
-: DROP-RECORD ( ^session -- ) {: st:^ :}
-   st SESSION-DB @ DATABASE-GC-ASKED {: asked:^n :}
-   asked atomic@ 0= if exit then
-   st [: st SESSION-LOCK @ CUT-RECORD  0 asked atomic! ;] WITH-STABLE-WRITER ;
 : GC-ON ( ^session -- bool )
    {: st:^ :}
    st SESSION-STORAGE @
-   [: [: st DROP-RECORD  st GC-ON-HANDLE ;] [: st SETTLE-SHADOW ;] finally ;] WITH-HANDLE ;
+   [: [: st GC-ON-HANDLE ;] [: st SETTLE-SHADOW ;] finally ;] WITH-HANDLE ;
 
 \ BEGIN LEAN GENERATED GC-ATTEMPT
 : GC-ATTEMPT ( ^database -- bool ) {: db:^ :}
    false [: drop db ['] GC-ON WITH-SESSION ;] catch {: code:n :}
    code 0<> if drop
+      \ Retain the request for the next real input, without waking itself.
+      1 db DATABASE-GC-ASKED atomic!
       [: LOG:WARN s" native-gc" LOG:LINE code LOG:CODE+ LOG:;LINE ;] catch drop
       false then ;
 \ END LEAN GENERATED GC-ATTEMPT
@@ -4067,30 +4124,53 @@ HB-TARGET-LINUX? 0= [if]
       false then ;
 \ END LEAN GENERATED MAINTAIN
 
+\ Take the retirement before walking. A later commit leaves the bit set;
+\ a failed attempt keeps the request but does not signal itself again.
+: GC-PASS ( ^database bool -- bool ) {: db:^ eager:bool :}
+   db DATABASE-GC-NOT-BEFORE atomic@ {: before:n :}
+   eager mono-ns before >= or if
+      1 0 db DATABASE-GC-DESTRUCTIVE atomic-cas 1 =
+   else false then {: dirty:bool :}
+   dirty if 1 db DATABASE-GC-ASKED atomic! then
+   eager dirty or if
+      db GC-ATTEMPT
+   else false then ;
+
+\ Cross-process managed writes clear the lock record while holding its
+\ stable lock. An idle collector reads just its size, once per minute,
+\ without taking a writer turn. Publication rechecks under that turn.
+: GC-EXTERNAL ( ^session -- ) {: st:^ :}
+   st LOCK-PATH FS:TRY-LSTAT if
+      FS:STAT-SIZE@ LOCK-TAG STR:LEN = if st SESSION-DB @ GC-DIRTY then
+   then ;
+
 86400000 constant DAY-MS
+: GC-WAIT ( ^database bool -- ) {: db:^ scheduled:bool :}
+   scheduled if epoch-ns 1000000 / DAY-MS mod DAY-MS swap - 1 max
+   else 60000 then
+   60000 min
+   db DATABASE-GC-DESTRUCTIVE atomic@ 0<> if
+      db DATABASE-GC-NOT-BEFORE atomic@ mono-ns - 1000000 / 1 max
+      min
+   then
+   >MS TASK:WAIT-MS 0= if
+      [: db ['] GC-EXTERNAL WITH-SESSION ;] catch drop
+   then ;
+
 \ BEGIN LEAN GENERATED GC-WORK
 
-\ Takes GC-SIGNAL's request: answers whether it was set and clears it, one
+\ Takes WAKE-GC's request: answers whether it was set and clears it, one
 \ atomic-cas, so a request set after the take stays for the next one.
 : GC-DUE? ( ^database -- bool )
    1 0 rot DATABASE-GC-DUE atomic-cas 1 = ;
 
-\ The collector's machine, spec/DbCollector.tla. Each pass is maintaining,
-\ then collecting, then waiting; stopping ends it. Its inputs are the signal
-\ (GC-SIGNAL's request flag, which GC-DUE? takes), a timeout and stop.
-\ - Maintaining runs the maintenance callback, in scheduled mode only, on a
-\   new UTC day or while its last answer said more work is left.
-\ - Collecting runs GC-ATTEMPT on the first pass, after a stale attempt, or
-\   when the signal is set; it takes the signal either way. An attempt is
-\   stale when another process's collection moved the selection under it, never
-\   for a commit (RECLAIM-CURRENT).
-\ - Waiting is skipped while the signal is set; otherwise it parks until a
-\   wake or the timeout: 10 ms after a stale attempt or while maintenance
-\   has more, the next UTC day in scheduled mode, none otherwise. A wake is
-\   a hint, not the signal: a TASK:WAIT elsewhere in this task, AWAIT's in
-\   the callback's or the collection's write, may take GC-SIGNAL's wake,
-\   and a wake may be a stray, such as the one a skipped wait left. So
-\   WAIT-MS's answer is dropped and the next pass acts on the inputs alone.
+\ The collector maintains, collects, then waits. GC-PASS takes the ordinary
+\ growth/explicit request or the coalesced retirement; a stale selector
+\ retries. A wake is only a hint: the input flags survive stray wakes.
+\ GC-WAIT observes an idle peer's advisory marker, and parks until the
+\ earliest retirement deadline or scheduled UTC-day callback. Busy work
+\ and stale attempts retain their existing 10 ms wait.
+\ spec/DbCollector.tla models the ordinary request/wake projection.
 \ - Stopping: STOP-GC's flag, read at the head of each pass. Its wake and
 \   halt end the wait; the halt also ends a pass at the first TASK:PAUSE or
 \   TASK:HALT-UNWIND the callback or a write reaches.
@@ -4107,14 +4187,13 @@ HB-TARGET-LINUX? 0= [if]
       scheduled if
          pending day last <> or if db work MAINTAIN else false then
       else false then {: more:bool :}
-      retry db GC-DUE? or if db GC-ATTEMPT else false then {: stale:bool :}
+      db retry db GC-DUE? or GC-PASS {: stale:bool :}
       day more stale
       db DATABASE-GC-DUE atomic@ 0= if
          stale more or if
             10 >MS TASK:WAIT-MS drop
          else
-            scheduled if epoch-ns 1000000 / DAY-MS mod DAY-MS swap - 1 max >MS TASK:WAIT-MS drop
-            else TASK:WAIT then
+            db scheduled GC-WAIT
          then
       then
    repeat drop drop drop ;
