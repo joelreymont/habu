@@ -1,5 +1,5 @@
 \ main-routing.f - exercise the emitted engine's stdin and argv routing,
-\ `--check` and `--root` before a route included.
+\ `--check`, `--json` and `--root` before a route included.
 \ Needs HABU_UNDER_TEST set to the emitted candidate.
 
 require src/lib/test/assert.f
@@ -155,6 +155,40 @@ DYNAMIC-BUFFER PADDED u8
    64 label GE-EXPECT-RC
    s" error[E-HB-USAGE]: unknown flag `--check`" label GE-EXPECT-ERR-HAS ;
 
+\ A check of BAD on stdin whose records are JSON.
+: JSON-PASS ( str -- ) {: label:str :}
+   70 label GE-EXPECT-RC
+   s" " label GE-EXPECT-OUT
+   S\" {\"severity\":\"error\",\"code\":\"E-MISMATCH\"," label GE-EXPECT-ERR-HAS
+   s" error[" label GE-EXPECT-ERR-LACKS ;
+
+: BAD$ ( -- str ) S\" : BAD ( -- n ) 1 2 ;\n" ;
+
+: CHECK-JSON ( -- )
+   BAD$ [: s" --check" GE-ARG+ s" --json" GE-ARG+ ;] RUN
+   s" --json after --check" JSON-PASS
+   BAD$ [: s" --json" GE-ARG+ s" --check" GE-ARG+ ;] RUN
+   s" --json before --check" JSON-PASS
+   BAD$ [: s" --json" GE-ARG+ s" --root" GE-ARG+ s" zen=/z" GE-ARG+ s" --check" GE-ARG+ ;] RUN
+   s" --json, --root and --check share the leading flags" JSON-PASS ;
+
+: JSON-USAGE ( str str -- ) {: want:str label:str :}
+   64 label GE-EXPECT-RC
+   s" " label GE-EXPECT-OUT
+   SB-RESET  S\" {\"severity\":\"error\",\"code\":\"E-HB-USAGE\",\"message\":\"" SB-APPEND
+   want SB-APPEND  SB$ label GE-EXPECT-ERR-HAS
+   s" error[" label GE-EXPECT-ERR-LACKS ;
+
+: CHECK-JSON-USAGE ( -- )
+   s" " [: s" --json" GE-ARG+ FILE-ARG ;] RUN
+   s" --json without --check is an unknown flag" {: label:str :}
+   64 label GE-EXPECT-RC
+   s" error[E-HB-USAGE]: unknown flag `--json`" label GE-EXPECT-ERR-HAS
+   s" " [: s" --check" GE-ARG+ s" --json" GE-ARG+ s" --json" GE-ARG+ FILE-ARG ;] RUN
+   s" unknown flag `--json`" s" check rejects a second `--json` as a usage error" JSON-USAGE
+   s" " [: s" --check" GE-ARG+ s" --json" GE-ARG+ s" --root" GE-ARG+ s" zen" GE-ARG+ FILE-ARG ;] RUN
+   s" `--root` takes NAME=DIR, not `zen`" s" a bad --root after --json is JSON" JSON-USAGE ;
+
 \ roots.f shows the roots zen, none and a, then its first argument.
 : ROOTS-LOAD ( -- )
    s" " [: s" --root" GE-ARG+ s" zen=/z" GE-ARG+ s" --root" GE-ARG+ s" a=b=c" GE-ARG+
@@ -245,7 +279,7 @@ public
    s" zen-a" ZEN-DIR$ FS:MAKE-DIRS  s" zen-a/seen.f" ZEN-DIR$ S\" : SEEN ( -- ) s\" A\" type cr ;\n" FS:WRITE-ALL
    s" zen-b" ZEN-DIR$ FS:MAKE-DIRS  s" zen-b/seen.f" ZEN-DIR$ S\" : SEEN ( -- ) s\" B\" type cr ;\n" FS:WRITE-ALL
    PLAIN LOAD-ROUTE ODD-LOAD NO-ARGS VERSION STACK-SCOPE LONG-STDIN
-   CHECK-STDIN CHECK-LOAD CHECK-USAGE CHECK-BUILT
+   CHECK-STDIN CHECK-LOAD CHECK-USAGE CHECK-JSON CHECK-JSON-USAGE CHECK-BUILT
    ROOTS-LOAD ROOTS-USAGE ROOTS-BUILT
    GT-CLEANUP
    T-REPORT ;

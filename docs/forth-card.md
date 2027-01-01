@@ -892,7 +892,8 @@ forth.md: **Errors**, **Integer arithmetic**.
   run it did not make tells what follows: a skipped word that may define a name,
   load source, change which names the source may use, read text or not return, a
   source that starts after one, or a run that entered acting code before the
-  program's last step.
+  program's last step. `--json` beside `--check` writes each rejection as one
+  JSON object on one line of standard error.
 
 forth.md: **Files**, **Packages**.
 

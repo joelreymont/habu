@@ -3,7 +3,8 @@
 \ SOURCE-ROOT:RUN-ROOT; the program file of `hb prog.f` is a loaded file the
 \ loader reads and runs (SOURCE-ROOT:RUN-PROGRAM). MAIN reads the
 \ process's argv and stdin. `--check` before any of these loads the same program
-\ without running what acts outside the process (src/habu/check-run.f), and
+\ without running what acts outside the process (src/habu/check-run.f),
+\ `--json` beside it writes each rejection as one JSON object on one line, and
 \ `--root NAME=DIR` names a root the program reads (SOURCE-ROOT:NAMED).
 
 require src/core/exit-status.f
@@ -76,6 +77,7 @@ ENUM route load plain ;ENUM
 : LOAD$ ( -- str ) s" --load" ;
 : SEP$ ( -- str ) s" --" ;
 : CHECK$ ( -- str ) s" --check" ;
+: JSON$ ( -- str ) s" --json" ;
 : ROOT$ ( -- str ) s" --root" ;
 : PROFILE$ ( -- str ) s" --memory-profile" ;
 
@@ -90,7 +92,7 @@ ENUM route load plain ;ENUM
 \ The usage help lists the routes ROUTE knows.
 : USAGE-HELP ( -- )
    REJECTION:HELP
-   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED; on Linux, hb --memory-profile FILE before any of these records the program's memory by caller into FILE; hb --version reports the engine version and source revision; hb --sources prints the digest of the source files the engine was built from, then each one's SHA-256 and path under its tree"
+   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process, and --json among the flags before the program writes each of its rejections as one JSON object on one line; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED; on Linux, hb --memory-profile FILE before any of these records the program's memory by caller into FILE; hb --version reports the engine version and source revision; hb --sources prints the digest of the source files the engine was built from, then each one's SHA-256 and path under its tree"
    REJECTION:EMIT-STR ;
 
 : USAGE ( str -- ) {: flag:str :}
@@ -309,10 +311,11 @@ HB-TARGET-LINUX? 0= [if]
 [then]
 
 \ The vector index the flags TAKE-FLAGS reads have reached, the roots it has
-\ taken, the `--check` flags among them and the `--memory-profile` flags.
+\ taken, and the `--check`, `--json` and `--memory-profile` flags among them.
 variable FLAG-AT
 variable ROOT-N
 variable CHECK-N
+variable JSON-N
 variable PROFILE-N
 
 \ Takes the `--memory-profile` at FLAG-AT and the FILE after it, which the
@@ -323,13 +326,14 @@ variable PROFILE-N
    z PROFILE-TO 0= if z dup ZLEN >str CANNOT-PROFILE then
    1 PROFILE-N +!  2 FLAG-AT +! ;
 
-\ Whether argv[FLAG-AT] is `--root`, the first `--check` or, on Linux, the
-\ first `--memory-profile`; ROUTE rejects a second `--check` or
-\ `--memory-profile` as an unknown flag.
+\ Whether argv[FLAG-AT] is `--root`, the first `--check` or `--json` or, on
+\ Linux, the first `--memory-profile`; ROUTE rejects a second one of these three
+\ as an unknown flag.
 : FLAG? ( -- bool )
    FLAG-AT @ ARGC < 0= if false exit then
    ARGV-BASE FLAG-AT @ ARG {: a:str :}
    a CHECK$ STR:=  CHECK-N @ 0=  and  a ROOT$ STR:=  or
+   a JSON$ STR:=  JSON-N @ 0=  and  or
    a PROFILE$ STR:=  PROFILE-N @ 0=  and  PROFILES? and  or ;
 
 \ Takes the `--root` at FLAG-AT and the NAME=DIR after it, which moves to the
@@ -345,23 +349,35 @@ variable PROFILE-N
    z ARGV-BASE ROOT-N @ ptr-field !
    1 ROOT-N +!  2 FLAG-AT +! ;
 
+\ Takes the `--json` at FLAG-AT; what is rejected from here on is JSON.
+: TAKE-JSON ( -- )
+   true REJECTION:JSON!  1 JSON-N +!  1 FLAG-AT +! ;
+
 \ Takes the flag FLAG? found at FLAG-AT.
 : TAKE-FLAG ( -- )
    ARGV-BASE FLAG-AT @ ARG {: a:str :}
    a CHECK$ STR:= if 1 CHECK-N +!  1 FLAG-AT +! exit then
+   a JSON$ STR:= if TAKE-JSON exit then
    a PROFILE$ STR:= if TAKE-PROFILE exit then
    TAKE-ROOT ;
 
-\ Takes the leading `--check`, `--memory-profile FILE` and `--root NAME=DIR`
-\ flags, in any order, off the vector, so every reader of it sees the command
-\ without them: argv[0] moves up to the first argument left, and the roots'
-\ strings to the vector's start, where SOURCE-ROOT:NAMED reads them. Whether `--check` was among them.
+\ Without `--check`, `--json` is an unknown flag.
+: JSON-ALONE ( -- )
+   JSON-N @ 0=  CHECK-N @ 0<>  or if exit then
+   false REJECTION:JSON!  JSON$ USAGE ;
+
+\ Takes the leading `--check`, `--json`, `--memory-profile FILE` and
+\ `--root NAME=DIR` flags, in any order, off the vector, so every reader of it
+\ sees the command without them: argv[0] moves up to the first argument left,
+\ and the roots' strings to the vector's start, where SOURCE-ROOT:NAMED reads
+\ them. Whether `--check` was among them.
 : TAKE-FLAGS ( -- bool )
    ARGC 2 < if false exit then
    ARGV-BASE {: argv:^ :}
    argv @ {: prog:^ :}
-   1 FLAG-AT !  0 ROOT-N !  0 CHECK-N !  0 PROFILE-N !
+   1 FLAG-AT !  0 ROOT-N !  0 CHECK-N !  0 JSON-N !  0 PROFILE-N !
    begin FLAG? while TAKE-FLAG repeat
+   JSON-ALONE
    argv ROOT-N @ NAMED!
    FLAG-AT @ 1- {: gone:n :}
    gone 0 > if

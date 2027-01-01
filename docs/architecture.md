@@ -322,7 +322,8 @@ ahead. The check's process exits, so what ran leaves nothing behind. Its verdict
 on the text the load reads is the load's, or a stop, except where that rests on
 the value of a constant a skip left unknown or on a throw or `die` of a word the
 check did not run, or the program writes memory it does not own, which may
-change what the check relies on.
+change what the check relies on. A tool runs it with `--json`, which writes each
+rejection as one JSON object on one line.
 - **What acts.** A primitive acts when it changes a file, a process or a signal,
   or calls foreign code. A `FUNCTION:` word acts unless its declaration says
   `READ-ONLY`, which the checker trusts as it does the signature. A check's

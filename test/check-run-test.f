@@ -10,6 +10,7 @@ require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/json/value.f
 require src/lib/test/assert.f
 require src/lib/test/runner.f
 require test/gate-common.f
@@ -830,6 +831,77 @@ create SPOT-BUF PATH-CAP allot
    s" --load" RUN  3 PROG$ GE-EXPECT-RC
    1 RECORDS= ;
 
+\ Checks the program with `--json`, each of whose records is one line of
+\ standard error, a JSON object.
+: RUN-JSON ( -- )
+   GE-HB-RESET  s" --check" GE-ARG+  s" --json" GE-ARG+  PROG$ GE-ARG+
+   GE-HB$ GE-RUN-ENV  UNTOUCHED ;
+
+\ Record k, from 0; its line is one JSON value or JSON:PARSE throws.
+: RECORD ( n -- JSON:value ) {: k:n :}
+   GT-ERR$ {: err:str :}
+   0 k 0 ?do err 10 rot STR:SPLIT-NEXT drop nip loop
+   err 10 rot STR:SPLIT-NEXT 2drop JSON:PARSE ;
+
+: REQUIRE ( bool -- ) 0= if PROG$ GE-FAIL then ;
+
+\ The run's status, and its standard error's lines, each ended by a line feed.
+: JSON-GIVES ( n n -- ) {: lines:n rc:n :}
+   rc PROG$ GE-EXPECT-RC
+   GT-ERR$ S\" \n" STR:COUNT-SUB lines = REQUIRE
+   GT-ERR$ S\" }\n" STR:ENDS-WITH? REQUIRE ;
+
+\ Record k's severity and code.
+: CODED ( n str str -- ) {: k:n sev:str code:str :}
+   k RECORD {: v :}
+   v s" severity" sev JSON:MEMBER= REQUIRE
+   v s" code" code JSON:MEMBER= REQUIRE ;
+
+\ Record k's place: what its path ends with, its line and its token's first byte.
+: PLACED ( n str n n -- ) {: k:n file:str line:n at:n :}
+   k RECORD {: v :}
+   v s" file" JSON:GET [: file STR:ENDS-WITH? ;] JSON:WITH-STRING REQUIRE
+   v s" line" JSON:GET JSON:>N line = REQUIRE
+   v s" byte_start" JSON:GET JSON:>N at = REQUIRE ;
+
+: HOLDS ( n str str -- ) {: k:n name:str part:str :}
+   k RECORD name JSON:GET [: part STR:CONTAINS? ;] JSON:WITH-STRING REQUIRE ;
+
+: JSONS ( -- )
+   s" json-two.f" S\" : A ( -- n ) 1 2 ;\n: B ( -- n ) 1 2 ;\n" PROGRAM
+   RUN-JSON  3 70 JSON-GIVES
+   0 s" error" s" E-MISMATCH" CODED  0 s" /json-two.f" 1 15 PLACED
+   1 s" error" s" E-MISMATCH" CODED  1 s" /json-two.f" 2 34 PLACED
+   2 s" error" s" E-CHECK-REJECTED" CODED
+   \ W's effect holds a cell `catch` may have overwritten, which no effect says.
+   s" json-warn.f" S\" defer D ( -- n )\n: W [: D ;] catch ;\n" PROGRAM
+   RUN-JSON  1 0 JSON-GIVES
+   0 s" warning" s" W-EFFECT-NOT-RECORDED" CODED  0 s" /json-warn.f" 2 19 PLACED
+   s" json-q.f" S\" : Q ( -- ) ;\n" WRITE
+   s" json-stop.f" S\" require src/lib/fs.f\ns\" %/x\" s\" a\" FS:WRITE-ALL : A ( -- n ) 1 2 ;\nrequire json-q.f\n" PROGRAM
+   RUN-JSON  2 70 JSON-GIVES
+   0 s" error" s" E-MISMATCH" CODED
+   1 s" error" s" E-CHECK-STOPPED" CODED
+   1 s" message" s" the check ends at `require`" HOLDS
+   s" json-throw.f" S\" 1 drop\n-5000 throw\n" PROGRAM
+   RUN-JSON  1 85 JSON-GIVES
+   0 s" error" s" E-THROW" CODED  0 s" /json-throw.f" 2 13 PLACED
+   \ A name holds a quote and a byte that is no UTF-8, its line a control byte.
+   s" json-odd.f" S\" : A\"\xFFb ( -- n ) 1 2 ; \x01\n" PROGRAM
+   RUN-JSON  2 70 JSON-GIVES
+   0 s" error" s" E-MISMATCH" CODED  0 s" /json-odd.f" 1 18 PLACED
+   0 s" message" S\" A\"\xEF\xBF\xBDb ends" HOLDS
+   0 s" source_line" S\" ; \x01" HOLDS
+   s" json-good.f" S\" : G ( -- n ) 1 ;\n" PROGRAM
+   RUN-JSON  0 PROG$ GE-EXPECT-RC  GT-ERR$ STR:LEN 0= REQUIRE ;
+
+: JSON-STDIN ( -- )
+   GE-HB-RESET  s" --check" GE-ARG+  s" --json" GE-ARG+
+   GE-HB$ S\" : A ( -- n ) 1 2 ;\n" GE-RUN-STDIN
+   2 70 JSON-GIVES
+   0 s" error" s" E-MISMATCH" CODED  0 s" <input>" 1 15 PLACED
+   1 s" error" s" E-CHECK-REJECTED" CODED ;
+
 public
 
 : MAIN ( -- )
@@ -838,6 +910,7 @@ public
    s" sub" SPOT$ FS:MAKE-DIR
    STACKS EVALUATES EXPORTS DEFINERS WITHHELD READS-ON EXITS-HELD ACTING SETUP RUNNING UNKNOWN ENDINGS
    RUN-RECORDS LISTEDS POLICIES OWNED PROBED COUNTS INHERITED
+   JSONS JSON-STDIN
    GT-CLEANUP
    T-REPORT ;
 

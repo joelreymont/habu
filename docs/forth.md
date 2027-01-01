@@ -1232,21 +1232,26 @@ named words, with one word that runs them in order.
   whenever hb has an argument. Listing a file loads it but does not let
   another listed file call it: each still requires the files it calls.
 - **`hb --check` checks a program by loading it.** `--check` comes, with any
-  `--root`, before any command line hb takes: `hb --check tool.f args…`, `hb --check
-  --load a.f b.f -- args…`, or `hb --check` with the program on standard
-  input; a built program does not take it, and with no program, a terminal on
+  `--json` or `--root`, before any command line hb takes: `hb --check tool.f
+  args…`, `hb --check --load a.f b.f -- args…`, or `hb --check` with the program
+  on standard input; a built program does not take it, and with no program, a terminal on
   stdin, it is the usage rejection, status 64. The load reports every
   independent error the reader meets with no code of the program's running or
   catching, and runs everything but a word that acts outside the
   process or takes a value such a word left (docs/architecture.md "Loading
   checks and runs"). Naming or storing the program's acting code, as a library's
   setup does with a tick or a quotation literal, runs. Standard input and output
-  are the null device; records go to standard error. The check reads on past a
-  word it does not run, taking it to return as its type says, and after one runs
-  none of the program's words and no exit action it added. It ends at the
-  program's end, status 0, or 70 when it rejected code, with `E-CHECK-REJECTED`
-  counting its rejections; at a throw, `die` or fault before any word was
-  skipped, with the load's record and status; or with `E-CHECK-STOPPED`, status
+  are the null device; records go to standard error, as prose or, with `--json`,
+  each rejection or warning as one JSON object on one line: `severity`, `code`
+  and `message`, and, where the record has them, its place (`file`, `line`,
+  `column`, `byte_start`, `byte_end`, `token`, `source_line`, `label`), `notes`
+  and `help`. What follows `--json` on the command line is rejected as JSON too;
+  a second `--json`, or one without `--check`, is an unknown flag, status 64.
+  The check reads on past a word it does not run, taking it to return as its type
+  says, and after one runs none of the program's words and no exit action it
+  added. It ends at the program's end, status 0, or 70 when it rejected code,
+  with `E-CHECK-REJECTED` counting its rejections; at a throw, `die` or fault
+  before any word was skipped, with the load's record and status; or with `E-CHECK-STOPPED`, status
   70 when a definition was rejected before it, else 1, where only a run it did
   not make tells what follows: a word it does not run may define a name, load
   source, move the source root, change which names the source may use, read text
