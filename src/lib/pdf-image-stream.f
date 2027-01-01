@@ -45,18 +45,18 @@ CAST: >READER ( ^u8 -- ^reader )
       some OF ENDOF
       none OF s" habu-predictor" FS:TEMP-FILE dup OPTION:SOME r READER-FILE ! ENDOF
    ;MATCH ;
-: FILTER-COUNT ( str ^CURSOR:cursor -- n )
-   {: raw:str c:^ :} raw STR:LEN 0= raw s" null" STR:= or if 0 exit then
-   raw c CURSOR:INIT c PDF:TOKEN {: first:str kind:PDF:token-kind :}
-   first s" [" STR:= if
-      0 begin c PDF:TOKEN drop dup s" ]" STR:= 0= while
-         STR:LEN 0= if PDF:E-SYNTAX throw then 1+
-      repeat drop c PDF:TOKEN drop STR:LEN 0<> if PDF:E-SYNTAX throw then
-   else c PDF:TOKEN drop STR:LEN 0<> if PDF:E-SYNTAX throw then 1 then ;
+: FILTER-COUNT ( str ^CURSOR:cursor -- n bool )
+   {: raw:str c:^ :} raw STR:LEN 0= raw s" null" STR:= or if 0 false exit then
+   raw c CURSOR:INIT c PDF:TOKEN drop {: first:str :}
+   first s" [" STR:= if 0 false begin {: count:n flate:bool :}
+      c PDF:TOKEN drop {: next:str :}
+      next s" ]" STR:= if c PDF:TOKEN drop STR:LEN 0<> if PDF:E-SYNTAX throw then count flate exit then
+      next STR:LEN 0= if PDF:E-SYNTAX throw then count 1+ next s" /FlateDecode" PDF:NAME=
+   again else c PDF:TOKEN drop STR:LEN 0<> if PDF:E-SYNTAX throw then 1 first s" /FlateDecode" PDF:NAME= then ;
 : PARAM-DICT ( ^PDF:index str str ^CURSOR:cursor -- str )
    {: ix:^ parms:str filter:str c:^ :}
    parms STR:LEN 0= parms s" null" STR:= or if s" " exit then
-   filter c FILTER-COUNT {: count:n :}
+   filter c FILTER-COUNT {: count:n flate:bool :}
    ix parms c PDF:RESOLVE c PDF:VALUE {: resolved:str :}
    resolved c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= if
       count 0= if PDF:E-STREAM-FORM throw then
@@ -64,7 +64,7 @@ CAST: >READER ( ^u8 -- ^reader )
       c PDF:VALUE {: value:str :} c PDF:TOKEN drop s" ]" STR:= 0=
       c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-STREAM-FORM throw then value
    else count 1 > if PDF:E-STREAM-FORM throw then resolved then {: dict:str :}
-   dict s" null" STR:= if s" " else dict then ;
+   dict s" null" STR:= if s" " else flate 0= if PDF:E-STREAM-FORM throw then dict then ;
 : PARAM ( ^PDF:index str str n ^CURSOR:cursor -- n )
    {: ix:^ dict:str key:str default:n c:^ :}
    ix dict key c PDF:MEMBER {: raw:str :}

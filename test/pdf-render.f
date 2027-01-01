@@ -295,7 +295,13 @@ TYPED-VARIABLE CONFIG PROP:config
    page 25 100 0 GRAY-PIX page 75 100 64 GRAY-PIX page 125 100 128 GRAY-PIX page 175 100 255 GRAY-PIX
    s" q 200 0 0 200 0 0 cm /Im Do Q" s" 00 40 80 ff>" s" /Width 4 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode"
    false a IMAGE-DOC a RENDER {: hex:^ :}
-   hex 25 100 0 GRAY-PIX hex 75 100 64 GRAY-PIX hex 125 100 128 GRAY-PIX hex 175 100 255 GRAY-PIX ;
+   hex 25 100 0 GRAY-PIX hex 75 100 64 GRAY-PIX hex 125 100 128 GRAY-PIX hex 175 100 255 GRAY-PIX
+   [: s" /Im Do" s" 00004080ff>" s" /Width 4 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode /DecodeParms << /Predictor 15 /Columns 4 >>"
+      false a IMAGE-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /Im Do" s" z~>" s" /Width 3 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter [/ASCII85Decode] /DecodeParms [<< /Predictor 15 /Columns 3 >>]"
+      false a IMAGE-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /Im Do" S\" \x03\x00\x00\x40\x80\x80" s" /Width 3 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /RunLengthDecode /DecodeParms << /Predictor 15 /Columns 3 >>"
+      false a IMAGE-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
 : IMAGE-CASES ( ^ARENA:arena -- )
    {: a:^ :} a RGB-IMAGE a PACKED-CASES a INDEXED-CASES a ARMORED-IMAGE a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
    17 19 true 3 a PDF-FIXTURE:IMAGE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: repeated:^ :}
