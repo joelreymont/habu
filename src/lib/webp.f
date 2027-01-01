@@ -21,7 +21,7 @@ private
 -10209 constant E-LAST
 
 public
--10200 s" WebP bytes libwebp cannot decode, or a canvas past a still WebP's 16384 pixels a side"
+-10200 s" WebP bytes libwebp cannot encode or decode, or a canvas past a still WebP's 16384 pixels a side"
    ERROR:CODE E-DATA
 
 private
@@ -43,6 +43,8 @@ FUNCTION: C-INFO WebPGetInfo ( str ^u8 ^u8 -- i32 ) ;FUNCTION
 \ stride of a row in bytes.
 FUNCTION: C-DECODE WebPDecodeRGBInto
    ( str str i32 -- nullable<u8> ) ;FUNCTION
+FUNCTION: C-ENCODE WebPEncodeLosslessBGRA ( ^u8 i32 i32 i32 ^u8 -- n ) ;FUNCTION
+FUNCTION: C-FREE WebPFree ( ^u8 -- ) ;FUNCTION
 
 : LOG-OPEN ( -- ) LOG:ERROR s" webp" LOG:LINE ;
 
@@ -93,5 +95,29 @@ public
    {: src:str v:^ :}
    [: src v DECODE ;] catch {: rc:n :}
    rc 0<> if v 0 VEC:RESIZE rc throw then ;
+private
+STRUCTURE encoded OPAQUE DERIVE addr
+   FIELD data nullable<u8>
+;STRUCTURE
+: ENCODE-IN ( ^encoded str n n n [ str -- ] -- )
+   {: e:^ src:str w:n h:n stride:n sink :}
+   NULLABLE:NONE e ENCODED-DATA !
+   src STR:DATA w h stride e ENCODED-DATA BYTE-VIEW C-ENCODE {: n:n :}
+   e ENCODED-DATA @ MATCH nullable
+      none OF E-DATA throw ENDOF
+      some OF {: p:^ :}
+         [: n 0 <= if E-DATA throw then p n >str sink execute ;]
+         [: p C-FREE ;] finally
+      ENDOF
+   ;MATCH ;
+public
+\ Encode straight-alpha BGRA with WebP's simple lossless API (alpha-zero RGB
+\ may be normalised). The callback borrows the
+\ compressed bytes synchronously; the native result is then freed.
+: ENCODE-BGRA ( str n n n [ str -- ] -- )
+   {: src:str w:n h:n stride:n sink :}
+   w 0 <= h 0 <= or w SIDE-MAX > or h SIDE-MAX > or if E-DATA throw then
+   stride w 4 * < stride $7FFFFFFF > or stride src STR:LEN h / > or if E-DATA throw then
+   [type] encoded [: src w h stride sink ENCODE-IN ;] MEM:WITH-RECORD ;
 
 ;package

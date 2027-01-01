@@ -884,24 +884,83 @@ STRUCTURE stream-fields OPAQUE DERIVE addr
       raw STR:LEN at - 16384 min {: len:n :}
       raw at len STR:SLICE sink execute at len +
    repeat ;
-: CONTENT-STREAM ( ^index reference [ str -- ] ^ARENA:arena -- n )
-   {: ix:^ ref:reference sink a:^ :}
+public
+: STREAM-SOURCE ( ^index reference ^ARENA:arena -- str str str )
+   {: ix:^ ref:reference a:^ :}
    a CURSOR-IN {: c:^ :} a CURSOR-IN {: value:^ :}
    a ARENA:ALLOCATOR [type] stream-fields ALLOC:NEW {: f:^ :}
    ix ix ref ENTRY-OF c RAW-OBJECT
    c [: f STREAM-FIELD ;] DICT-EACH
    ix f STREAM-FIELDS-LENGTH @ value STREAM-LENGTH {: len:n :}
-   f STREAM-FIELDS-FILTER @ value STREAM-FLATE? {: flate:bool :}
-   f STREAM-FIELDS-PARMS @ value STREAM-PARMS
-   c len STREAM-DATA {: raw:str :}
+   c len STREAM-DATA f STREAM-FIELDS-FILTER @ f STREAM-FIELDS-PARMS @ ;
+public
+\ The exact encoded bytes and filter/parameter spans, all borrowed from the
+\ index. No decoding or copy, including for image codecs not handled here.
+: ENCODED-STREAM ( ^index reference -- str str str )
+   {: ix:^ ref:reference :} ARENA:NEW {: a:^ :}
+   [: ix ref a STREAM-SOURCE ;] [: a ARENA:RELEASE ;] finally ;
+private
+: DECODE-IN ( str str str [ str -- ] ^ARENA:arena -- n )
+   {: raw:str filter:str parms:str sink a:^ :}
+   a CURSOR-IN {: c:^ :} filter c STREAM-FLATE? {: flate:bool :} parms c STREAM-PARMS
    flate if raw sink ZLIB:INFLATE-FRAMED-EACH else raw sink RAW-EACH then ;
 public
+: DECODE-STREAM ( str str str [ str -- ] -- n )
+   {: raw:str filter:str parms:str sink :} ARENA:NEW {: a:^ :}
+   [: raw filter parms sink a DECODE-IN ;] [: a ARENA:RELEASE ;] finally ;
+public
+STRUCTURE stream-reader OPAQUE DERIVE addr
+   FIELD raw str
+   FIELD position n
+   FIELD inflater nullable<ZLIB:zstream>
+   FIELD done bool
+;STRUCTURE
+private
+CAST: >STREAM-READER ( ^u8 -- ^stream-reader )
+: DROP-STREAM ( ^u8 -- )
+   >STREAM-READER STREAM-READER-INFLATER @ MATCH nullable
+      none OF ENDOF some OF ZLIB:INFLATE-CLOSE ENDOF ;MATCH ;
+public
+\ Borrow encoded source and open one independent pull decoder. The owner
+\ releases the libz state even on refusal; raw streams need no decoder.
+: STREAM-OPEN ( str str str ^ARENA:arena -- ^stream-reader )
+   {: raw:str filter:str parms:str a:^ :}
+   a CURSOR-IN {: c:^ :} filter c STREAM-FLATE? {: flate:bool :} parms c STREAM-PARMS
+   a [type] stream-reader width>n [: DROP-STREAM ;] ARENA:ALLOC-DISPOSE drop >STREAM-READER {: reader:^ :}
+   raw reader STREAM-READER-RAW !
+   flate if ZLIB:INFLATE-FRAMED-OPEN NULLABLE:SOME reader STREAM-READER-INFLATER ! then reader ;
+private
+: INFLATE-READ ( ^stream-reader str ^ZLIB:zstream -- n )
+   {: reader:^ dst:str z:^ :} reader STREAM-READER-RAW @ {: raw:str :}
+   0 begin dup dst STR:LEN < while {: count:n :}
+      reader STREAM-READER-POSITION @ {: at:n :}
+      z raw at raw STR:LEN at - 65536 min STR:SLICE
+      dst STR:DATA count + dst STR:LEN count - SPAN:MAKE ZLIB:INFLATE-STEP {: used:n made:n done:bool :}
+      used reader STREAM-READER-POSITION +!
+      done if reader STREAM-READER-POSITION @ raw STR:LEN <> if ZLIB:E-DATA throw then
+         true reader STREAM-READER-DONE ! count made + exit then
+      used made + 0= if ZLIB:E-DATA throw then count made +
+   repeat ;
+public
+\ Pull at most the supplied room. Zero means clean end (for nonempty
+\ destination); a truncated or trailing encoded stream refuses before EOF.
+: STREAM-READ ( ^stream-reader SPAN:span<u8> -- n )
+   SPAN:$ {: reader:^ dst:str :}
+   reader STREAM-READER-DONE @ if 0 exit then
+   reader STREAM-READER-INFLATER @ MATCH nullable
+      some OF reader dst rot INFLATE-READ ENDOF
+      none OF reader STREAM-READER-RAW @ {: raw:str :} reader STREAM-READER-POSITION @ {: at:n :}
+         raw STR:LEN at - dst STR:LEN min {: count:n :}
+         raw STR:DATA at + dst STR:DATA count BYTE-COPY
+         count reader STREAM-READER-POSITION +! count
+      ENDOF
+   ;MATCH ;
 \ Read one ordinary stream by reference; decoded chunks are borrowed only
 \ during the sink call. Length may be an indirect integer. No decoded body
 \ is retained. The exact serialized object extent is checked before output.
 : STREAM-EACH ( ^index reference [ str -- ] -- n )
    {: ix:^ ref:reference sink :} ARENA:NEW {: a:^ :}
-   [: ix ref sink a CONTENT-STREAM ;] [: a ARENA:RELEASE ;] finally ;
+   [: ix ref a STREAM-SOURCE sink a DECODE-IN ;] [: a ARENA:RELEASE ;] finally ;
 private
 : ARRAY-CONTENTS ( ^index ^CURSOR:cursor [ str -- ] -- n )
    {: ix:^ c:^ sink :}

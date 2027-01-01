@@ -10,7 +10,7 @@
 \                  body under catch and leaves the result for C, or the declared
 \                  fallback after a throw; a body never stored throws
 \                  E-FFI-CALLBACK-STATE.
-\ Arguments are n, i32, u32, r, ^u8 and str (a pointer and a length), any
+\ Arguments are n, i32, u32, r, f32, ^u8 and str (a pointer and a length), any
 \ number, each where a FUNCTION: call places it: in a register, else in C's
 \ stack; on Win64 by position. A result is n, i32, u32, r or none; a value
 \ result needs `n FALLBACK` (r: `r FFALLBACK`), the answer C gets when the
@@ -37,6 +37,8 @@ require src/lib/string.f
 require src/lib/codegen.f
 require src/lib/ffi-abi.f
 require src/lib/task.f
+require src/lib/float32.f
+require src/lib/le.f
 require src/habu/data-floor.f
 
 package FFI-CB
@@ -174,6 +176,7 @@ public
    ARG@ N>BYTES ;
 
 : FARG@ ( n -- r ) CB-FRAME-FLOATS ARG-CELL N>FLOATS @ ;
+: F32ARG@ ( n -- r ) CB-FRAME-FLOATS ARG-CELL N>BYTES LE:U32@ F32:WIDEN ;
 
 : RESULT! ( n -- )
    FRAME N>CELLS ! ;
@@ -245,6 +248,7 @@ CODEGEN:BUFFER ROW-TEXT              \ the body's row
 4 constant BY-R
 5 constant BY-STR                    \ a str's pointer; BY-LEN reads its length
 6 constant BY-LEN
+7 constant BY-F32
 
 \ The argument reads, in order: each one's reader (BY-*) and C size, a byte
 \ each.
@@ -327,8 +331,9 @@ variable OPEN
       BY-PTR s ARG+ exit
    then
    s s" r" STR:= if BY-R s ARG+ exit then
+   s s" f32" STR:= if BY-F32 s ARG+ exit then
    s" unknown argument type " s
-   s" an argument is n, i32, u32, r, str or ^u8" TOKEN-REJECT ;
+   s" an argument is n, i32, u32, r, f32, str or ^u8" TOKEN-REJECT ;
 
 : OUT-TOKEN ( str -- )
    {: s:str :}
@@ -381,7 +386,9 @@ variable OPEN
    1 SLOTS +!
    k ;
 
-: BY-KIND ( n -- n ) BY-R = if FFI:K-FLOAT exit then FFI:K-VALUE ;
+: BY-KIND ( n -- n )
+   dup BY-R = if drop FFI:K-FLOAT exit then
+   BY-F32 = if FFI:K-FLOAT exit then FFI:K-VALUE ;
 
 \ Places the argument reader by reads after i integer, f float and off stack
 \ bytes as C does; answers the three past it and its place.
@@ -389,7 +396,7 @@ variable OPEN
    {: i:n f:n off:n by:n size:n :}
    POSITIONAL? if
       i f + FFI:WINDOWS-PLACE {: at:n :}
-      by BY-R = if i f 1+ off at exit then
+      by BY-R = by BY-F32 = or if i f 1+ off at exit then
       i 1+ f off at exit
    then
    i f off  by BY-KIND  size  false FFI:PLACE-SCALAR ;
@@ -401,6 +408,7 @@ variable OPEN
    i f off by size PLACE {: ni:n nf:n noff:n at:n :}
    at literal
    by BY-R = if postpone FARG@ then
+   by BY-F32 = if postpone F32ARG@ then
    by BY-N = if postpone ARG@ then
    by BY-I32 = if postpone I32-ARG@ then
    by BY-U32 = if postpone U32-ARG@ then
@@ -427,6 +435,7 @@ variable OPEN
    by BY-STR = if s" str" exit then
    by BY-LEN = if s" " exit then
    by BY-R = if s" r" exit then
+   by BY-F32 = if s" r" exit then
    s" n" ;
 
 : ROW+ ( str -- )
