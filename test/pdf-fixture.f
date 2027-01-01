@@ -452,6 +452,19 @@ public
    base base-fields 4 v offsets MAP-OBJECT+ child child-fields 5 v offsets MAP-OBJECT+
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 6 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+: TYPE3-DOCUMENT ( str str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str first:str second:str matrix:str a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ARENA:ALLOCATOR 12 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
+   body 4 0 v offsets a CONTENT+
+   8 v offsets OBJ+ s" << /Type /Font /Subtype /Type3 /Name /ToyType3 /FontMatrix " v +$ matrix v +$
+   S\"  /FontBBox [0 0 500 650] /FirstChar 65 /LastChar 66 /Widths [500 650] /Encoding << /Differences [65 /A /B] >> /CharProcs << /A 9 0 R /B 10 0 R >> /ToUnicode 11 0 R >>\nendobj\n" v +$
+   first s" " 9 v offsets MAP-OBJECT+ second s" " 10 v offsets MAP-OBJECT+
+   s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfrange <41><42><0041> endbfrange" s" " 11 v offsets MAP-OBJECT+
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 12 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 12 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 : CID-GEOMETRY-MASKED ( str str str n str str str str ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str font:str gids:str mode:n image:str dict:str mask:str maskdict:str a:^ :}
    body font gids mode image dict mask maskdict s" " s" " s" " s" " s" " a CID-GEOMETRY-MAPS ;

@@ -268,7 +268,7 @@ private
    fonts g PDF--TEXT-TEXT--STATE:FONT @ code p PAGE-OUTLINE @ p BYTE-VIEW ['] GLYPH-SEGMENT PDF-FONT:GLYPH-OUTLINE
    0= if drop PDF:E-STREAM-FORM throw then units <> if PDF:E-SYNTAX throw then
    g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
-   g PDF--TEXT-TEXT--STATE:MODE @ {: mode:n :}
+   fonts g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:TYPE3? if 0 else g PDF--TEXT-TEXT--STATE:MODE @ then {: mode:n :}
    p PAGE-TEXT-MODE @ 1 = if p style g PDF--TEXT-TEXT--STATE:CTM @ mode id TEXT-KNOCKOUT s RASTER:PATH exit then
    mode 2 = style PARTIAL? and if p style g PDF--TEXT-TEXT--STATE:CTM @ false id COMBINED s RASTER:PATH exit then
    mode 1 <> if s style PDF--GRAPHICS-STYLE:FILL style PDF--GRAPHICS-STYLE:FILL-ALPHA @ COLOUR p false mode 2 = id FILL then
@@ -285,7 +285,7 @@ public
 \ enclosing show visitor. Render-only pages assign ID zero.
 : SHOW-EACH ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^page [ str n r r r n -- ] -- r )
    {: raw:str g:^ m:PDF-GRAPHICS:matrix p:^ sink :}
-   p PAGE-FONTS @ {: fonts:^ :} g PDF--TEXT-TEXT--STATE:MODE @ {: mode:n :}
+   p PAGE-FONTS @ {: fonts:^ :} fonts g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:TYPE3? if 0 else g PDF--TEXT-TEXT--STATE:MODE @ then {: mode:n :}
    mode 3 = if fonts g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:ADVANCE-FACE raw g fonts [: p GLYPH-ID sink execute ;] PDF-FONT:GLYPHS-EACH exit then
    mode 0< mode 2 > or if PDF:E-STREAM-FORM throw then
    g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
