@@ -27,6 +27,8 @@ require src/lib/font.f
 require src/lib/float32.f
 require src/lib/fs.f
 require src/lib/spool.f
+require src/lib/fd.f
+require src/lib/os-file.f
 
 package PDF-TEST
 TYPED-VARIABLE CONFIG PROP:config
@@ -1445,6 +1447,22 @@ EXPORT PDF-FONT:FACE-FONT-OWNER
    ix page a PDF-FONT:OPEN {: fonts:^ :}
    s" /F1" page PDF-PAGE:RESOURCES @ fonts PDF-FONT:RESOLVE {: id:n :}
    [: fonts id gid compressed FONT-LIFETIME-IN ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+EXPORT PDF-FONT:FONT-WRITE
+: FONT-LIMIT-WRITE ( fd ^n -- )
+   {: file:fd count:^ :}
+   $FFFFFFFC count ! s" abc" file count FONT-WRITE
+   count @ $FFFFFFFF T=
+   [: s" d" file count FONT-WRITE ;] FONT:E-OPEN TTHROWSQ
+   count @ $FFFFFFFF T= ;
+: FONT-LIMIT-REFUSE ( fd ^n ^n -- )
+   {: file:fd count:^ saved:^ :} file FD>N saved !
+   $FFFFFFFF count ! s" x" file count FONT-WRITE ;
+: FONT-LIMIT ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: saved:^ :}
+   a [: count FONT-LIMIT-WRITE ;] SPOOL:MAP s" abc" T$=
+   [: a [: count saved FONT-LIMIT-REFUSE ;] SPOOL:MAP drop ;] FONT:E-OPEN TTHROWSQ
+   saved @ 0 1 OS-FILE:LSEEK 0< TTRUE ;
 : FONT-LIFETIME ( ^ARENA:arena -- )
    {: a:^ :} GEOMETRY-FONT @ 65 FONT:GLYPH-ID 0= if PDF:E-SYNTAX throw then {: gid:n :}
    2 0 ?do i 0<> {: compressed:bool :}
@@ -1457,7 +1475,7 @@ EXPORT PDF-FONT:FACE-FONT-OWNER
    ARENA:NEW {: a:^ :} [: a EMBEDDED-MAC-POST ;] [: a ARENA:RELEASE ;] finally
    ARENA:NEW {: a:^ :} [: a DIFFERENCE-CMAP ;] [: a ARENA:RELEASE ;] finally
    ARENA:NEW {: a:^ :} [: a DICT-BASE-CMAP ;] [: a ARENA:RELEASE ;] finally
-   ARENA:NEW {: a:^ :} [: a FONT-LIFETIME ;] [: a ARENA:RELEASE ;] finally ;
+   ARENA:NEW {: a:^ :} [: a FONT-LIFETIME a FONT-LIMIT ;] [: a ARENA:RELEASE ;] finally ;
 : GEOMETRY-PROPERTIES ( ^ARENA:arena -- )
    {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
    HB-TARGET-MACOS? if s" /System/Library/Fonts/Supplemental/Arial.ttf"

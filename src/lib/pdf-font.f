@@ -571,12 +571,16 @@ private
          native raw VEC:BYTES p decoded table mac EMBEDDED-ID map i MAP-GID
       loop
    then map VEC:BYTES p FACE-GIDS ! ;
-: FONT-DECODE-TO ( fd str str str -- )
-   {: file:fd raw:str filter:str parms:str :}
-   raw filter parms [: file swap FD:WRITE-FULL ;] PDF:DECODE-STREAM drop ;
+: FONT-WRITE ( str fd ^n -- )
+   {: bytes:str file:fd count:^ :}
+   count @ bytes STR:LEN FONT:SIZE+ count ! file bytes FD:WRITE-FULL ;
+: FONT-DECODE-TO ( fd str str str ^ARENA:arena -- )
+   {: file:fd raw:str filter:str parms:str owner:^ :}
+   owner ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :} 0 count !
+   raw filter parms [: file count FONT-WRITE ;] PDF:DECODE-STREAM drop ;
 : FONT-BYTES ( str str str ^ARENA:arena -- str )
    {: raw:str filter:str parms:str owner:^ :}
-   owner [: raw filter parms FONT-DECODE-TO ;] SPOOL:MAP ;
+   owner [: raw filter parms owner FONT-DECODE-TO ;] SPOOL:MAP ;
 : OPEN-EMBEDDED ( str ^face ^fonts ^ARENA:arena -- FONT:font )
    {: bytes:str p:^ f:^ tmp:^ :} bytes 0 FONT:OPEN-BORROWED {: native:FONT:font :}
    p FACE-SIMPLE @ if

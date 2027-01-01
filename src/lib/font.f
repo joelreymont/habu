@@ -721,6 +721,11 @@ private
    data index mode OPEN-BLOB dup NULLABLE:SOME OPEN-CELL !
    [: KEEP-OPEN ;] [: RELEASE-OPEN ;] finally ;
 public
+\ Add payload lengths without exceeding HarfBuzz length representation.
+: SIZE+ ( n n -- n )
+   {: total:n piece:n :}
+   total 0< piece 0< or total MAX-FONT > or piece MAX-FONT total - > or if E-OPEN throw then
+   total piece + ;
 \ OPEN copies the font bytes, so the caller may release its input on return.
 : OPEN ( str n -- font ) 0 OPEN-IN ;
 \ Borrow immutable bytes through CLOSE and all in-flight native operations.
