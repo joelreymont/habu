@@ -1,3 +1,5 @@
+require src/lib/hex.f
+require src/lib/zlib.f
 \ Native PDF paint events and actual lossless rendered page bytes.
 require test/pdf-fixture.f
 require test/jpeg-fixture.f
@@ -282,8 +284,20 @@ TYPED-VARIABLE CONFIG PROP:config
       false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
    [: s" /Im Do" S\" \x00" s" /Width 1 /Height 1 /BitsPerComponent 1 /ColorSpace [/Indexed /DeviceGray 1 <010203>]"
       false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
+: ARMORED-IMAGE ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al VEC:NEW-BYTES {: compressed:^ :} al VEC:NEW-BYTES {: encoded:^ :}
+   S\" \x00\x00\x40\x80\xff" compressed ZLIB:DEFLATE-FRAMED
+   compressed VEC:BYTES encoded HEX:ENCODE+ s" >" encoded VEC:APPEND
+   s" q 200 0 0 200 0 0 cm /Im Do Q" encoded VEC:BYTES
+   s" /Width 4 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter [/ASCIIHexDecode /FlateDecode] /DecodeParms [null << /Predictor 15 /Columns 4 >>]"
+   false a IMAGE-DOC a RENDER {: page:^ :}
+   page 25 100 0 GRAY-PIX page 75 100 64 GRAY-PIX page 125 100 128 GRAY-PIX page 175 100 255 GRAY-PIX
+   s" q 200 0 0 200 0 0 cm /Im Do Q" s" 00 40 80 ff>" s" /Width 4 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode"
+   false a IMAGE-DOC a RENDER {: hex:^ :}
+   hex 25 100 0 GRAY-PIX hex 75 100 64 GRAY-PIX hex 125 100 128 GRAY-PIX hex 175 100 255 GRAY-PIX ;
 : IMAGE-CASES ( ^ARENA:arena -- )
-   {: a:^ :} a RGB-IMAGE a PACKED-CASES a INDEXED-CASES a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
+   {: a:^ :} a RGB-IMAGE a PACKED-CASES a INDEXED-CASES a ARMORED-IMAGE a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
    17 19 true 3 a PDF-FIXTURE:IMAGE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: repeated:^ :}
    repeated 11 181 PIX 0 0 0 RGB= TTRUE repeated 24 167 PIX 0 0 0 RGB= TTRUE
    [: s" /Im Do" s" " s" /Width 8 /Height 8 /ImageMask true" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ

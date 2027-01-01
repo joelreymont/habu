@@ -45,14 +45,25 @@ CAST: >READER ( ^u8 -- ^reader )
       some OF ENDOF
       none OF s" habu-predictor" FS:TEMP-FILE dup OPTION:SOME r READER-FILE ! ENDOF
    ;MATCH ;
-: PARAM-DICT ( ^PDF:index str ^CURSOR:cursor -- str )
-   {: ix:^ parms:str c:^ :}
+: FILTER-COUNT ( str ^CURSOR:cursor -- n )
+   {: raw:str c:^ :} raw STR:LEN 0= raw s" null" STR:= or if 0 exit then
+   raw c CURSOR:INIT c PDF:TOKEN {: first:str kind:PDF:token-kind :}
+   first s" [" STR:= if
+      0 begin c PDF:TOKEN drop dup s" ]" STR:= 0= while
+         STR:LEN 0= if PDF:E-SYNTAX throw then 1+
+      repeat drop c PDF:TOKEN drop STR:LEN 0<> if PDF:E-SYNTAX throw then
+   else c PDF:TOKEN drop STR:LEN 0<> if PDF:E-SYNTAX throw then 1 then ;
+: PARAM-DICT ( ^PDF:index str str ^CURSOR:cursor -- str )
+   {: ix:^ parms:str filter:str c:^ :}
    parms STR:LEN 0= parms s" null" STR:= or if s" " exit then
+   filter c FILTER-COUNT {: count:n :}
    ix parms c PDF:RESOLVE c PDF:VALUE {: resolved:str :}
    resolved c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= if
+      count 0= if PDF:E-STREAM-FORM throw then
+      count 1- 0 ?do c PDF:VALUE s" null" STR:= 0= if PDF:E-STREAM-FORM throw then loop
       c PDF:VALUE {: value:str :} c PDF:TOKEN drop s" ]" STR:= 0=
       c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-STREAM-FORM throw then value
-   else resolved then {: dict:str :}
+   else count 1 > if PDF:E-STREAM-FORM throw then resolved then {: dict:str :}
    dict s" null" STR:= if s" " else dict then ;
 : PARAM ( ^PDF:index str str n ^CURSOR:cursor -- n )
    {: ix:^ dict:str key:str default:n c:^ :}
@@ -64,7 +75,7 @@ public
 : OPEN ( ^PDF:index str str str n n n ^ARENA:arena -- ^reader )
    {: ix:^ raw:str filter:str parms:str columns:n colors:n bits:n a:^ :}
    a ARENA:ALLOCATOR {: al:^ :} al [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
-   ix parms c PARAM-DICT {: dict:str :}
+   ix parms filter c PARAM-DICT {: dict:str :}
    ix dict s" /Predictor" 1 c PARAM {: predictor:n :}
    predictor 1 <> if
       filter STR:LEN 0= filter s" null" STR:= or if PDF:E-STREAM-FORM throw then

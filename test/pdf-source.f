@@ -13,6 +13,7 @@ require src/lib/string.f
 require src/lib/property.f
 require src/lib/test/assert.f
 require src/lib/zlib.f
+require src/lib/hex.f
 require src/lib/span.f
 require src/lib/fmt.f
 require src/lib/utf8-scalar.f
@@ -1303,6 +1304,62 @@ CAST: >OUTLINE-POINTS ( ^u8 -- ^VEC:vector<n> )
    s SPOOL:RESET s SPOOL:SIZE 0= s 3 FILL-SPOOL s count REPLAY and
    small and bounded and exact and recovery and ;
 : SPOOL-REUSE? ( -- bool ) ARENA:NEW {: a:^ :} [: a SPOOL-REUSE ;] [: a ARENA:RELEASE ;] finally ;
+: FILTER-PULL-IN ( str str str str n ^ARENA:arena -- )
+   {: raw:str filter:str parms:str expected:str chunk:n a:^ :}
+   raw filter parms a PDF:STREAM-OPEN {: reader:^ :}
+   a chunk ARENA:ALLOC SPAN:MAKE {: dst:SPAN:span<u8> :}
+   0 begin reader dst PDF:STREAM-READ dup 0<> while {: made:n :}
+      dup made + expected STR:LEN <= TTRUE
+      expected over made STR:SLICE dst made SPAN:TAKE SPAN:$ T$= made +
+   repeat drop expected STR:LEN T= ;
+: FILTER-PULL ( str str str str n -- n )
+   {: raw:str filter:str parms:str expected:str chunk:n :} ARENA:NEW {: a:^ :}
+   [: raw filter parms expected chunk a FILTER-PULL-IN a ARENA:PEAK ;] [: a ARENA:RELEASE ;] finally ;
+: FILTER-ONE ( str str str -- )
+   {: raw:str filter:str expected:str :}
+   raw filter s" " expected 1 FILTER-PULL drop raw filter s" " expected 7 FILTER-PULL drop
+   raw filter s" " expected 16384 FILTER-PULL drop ;
+: BAD-FILTER ( str str -- )
+   {: raw:str filter:str :} [: raw filter s" " [: drop ;] PDF:DECODE-STREAM drop ;] PDF:E-SYNTAX TTHROWSQ ;
+: FILTER-DIRECT ( -- )
+   s" 4 1 42 4>" s" /ASCIIHexDecode" S\" AB@" FILTER-ONE
+   s" 9jqo^ z @:E^~>" s" /ASCII85Decode" S\" Man \x00\x00\x00\x00abc" FILTER-ONE
+   S\" \x02ABC\xfeX\x00Z\x80" s" /RunLengthDecode" s" ABCXXXZ" FILTER-ONE
+   s" " s" /ASCIIHexDecode" BAD-FILTER s" 44" s" /ASCIIHexDecode" BAD-FILTER
+   s" 4X>" s" /ASCIIHexDecode" BAD-FILTER s" 44>junk" s" /ASCIIHexDecode" BAD-FILTER
+   s" 9~>" s" /ASCII85Decode" BAD-FILTER s" 9jzqo~>" s" /ASCII85Decode" BAD-FILTER
+   s" uuuuu~>" s" /ASCII85Decode" BAD-FILTER s" 9jqo^" s" /ASCII85Decode" BAD-FILTER
+   S\" \x02A\x80" s" /RunLengthDecode" BAD-FILTER S\" \x80\x00" s" /RunLengthDecode" BAD-FILTER ;
+: B85-ENCODE ( str ^VEC:vector<u8> -- )
+   {: raw:str out:^ :} 0 begin dup raw STR:LEN < while {: at:n :}
+      raw STR:LEN at - 4 min {: n:n :}
+      0 n 0 ?do 8 lshift raw STR:DATA at i + + c@ or loop 4 n - 8 * lshift {: word:n :}
+      word 0= n 4 = and if 122 >U8 out VEC:PUSH c!
+      else n 1+ 0 ?do word 52200625 i 0 ?do 85 / loop / 85 mod 33 + >U8 out VEC:PUSH c! loop then
+      at n +
+   repeat drop s" ~>" out VEC:APPEND ;
+: RLE-ENCODE ( str ^VEC:vector<u8> -- )
+   {: raw:str out:^ :} 0 begin dup raw STR:LEN < while {: at:n :}
+      raw STR:LEN at - 128 min {: n:n :}
+      n 1- >U8 out VEC:PUSH c! raw at n STR:SLICE out VEC:APPEND at n +
+   repeat drop 128 >U8 out VEC:PUSH c! ;
+: FILTER-CHAIN-IN ( n ^ARENA:arena -- n )
+   {: n:n a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al n [type] u8 VEC:NEW-N {: expected:^ :} al VEC:NEW-BYTES {: compressed:^ :} al VEC:NEW-BYTES {: encoded:^ :}
+   1234567 n 0 ?do 1664525 * 1013904223 + $FFFFFFFF and dup 24 rshift >U8 expected i VEC:AT c! loop drop
+   expected VEC:BYTES compressed ZLIB:DEFLATE-FRAMED
+   compressed VEC:BYTES encoded HEX:ENCODE+ s" >" encoded VEC:APPEND
+   encoded VEC:BYTES s" [/ASCIIHexDecode /FlateDecode]" s" [null << /Predictor 1 >>]" expected VEC:BYTES 4093 FILTER-PULL {: peak:n :}
+   encoded 0 VEC:RESIZE-N compressed VEC:BYTES encoded B85-ENCODE
+   encoded VEC:BYTES s" [/ASCII85Decode /FlateDecode]" s" [null null]" expected VEC:BYTES 4093 FILTER-PULL peak T=
+   encoded 0 VEC:RESIZE-N compressed VEC:BYTES encoded RLE-ENCODE
+   encoded VEC:BYTES s" [/RunLengthDecode /FlateDecode]" s" " expected VEC:BYTES 4093 FILTER-PULL peak T=
+   peak ;
+: FILTER-CHAIN ( n -- n )
+   {: n:n :} ARENA:NEW {: a:^ :} [: n a FILTER-CHAIN-IN ;] [: a ARENA:RELEASE ;] finally ;
+: FILTERS ( -- )
+   FILTER-DIRECT 32769 FILTER-CHAIN 262145 FILTER-CHAIN 2dup T=
+   s" armored Flate working arena bytes: " type . . cr ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -1318,6 +1375,7 @@ CAST: >OUTLINE-POINTS ( ^u8 -- ^VEC:vector<n> )
    CONFIG [: REVISED-TREE? ;] PROP:CHECK TTRUE
    CONFIG [: COUNT-ERROR? ;] PROP:CHECK TTRUE
    BOUNDARIES? TTRUE
+   FILTERS
    CONFIG [: CONTENTS? ;] PROP:CHECK TTRUE
    CONFIG [: LEX-GENERATE? ;] PROP:CHECK TTRUE
    EVERY-SPLIT? TTRUE LEX-LIFETIME? TTRUE CONTENT-LEX? TTRUE

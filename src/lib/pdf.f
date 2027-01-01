@@ -11,6 +11,7 @@ require src/lib/vector.f
 require src/lib/sort.f
 require src/lib/span.f
 require src/lib/zlib.f
+require src/lib/base85.f
 require src/lib/spool.f
 require src/lib/fd.f
 
@@ -866,23 +867,38 @@ STRUCTURE stream-fields OPAQUE DERIVE addr
    ix ref c OBJECT c INTEGER {: len:n :}
    ix ref ENTRY-OF ENTRY-KIND @ 1 = if c s" endobj" EXPECT
    else c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then then len ;
-: STREAM-FLATE? ( str ^CURSOR:cursor -- bool )
+: FILTER-ID ( str -- n )
+   {: name:str :}
+   name s" /FlateDecode" NAME= if 1 exit then
+   name s" /ASCIIHexDecode" NAME= if 2 exit then
+   name s" /ASCII85Decode" NAME= if 3 exit then
+   name s" /RunLengthDecode" NAME= if 4 exit then E-STREAM-FORM throw ;
+: STREAM-FILTER ( str ^CURSOR:cursor -- n bool )
    {: raw:str c:^ :}
-   raw STR:LEN 0= raw s" null" STR:= or if false exit then
+   raw STR:LEN 0= raw s" null" STR:= or if 0 false exit then
    raw c CURSOR:INIT c TEXT {: first:str :}
-   first s" [" STR:= if c TEXT s" /FlateDecode" NAME= 0= if E-STREAM-FORM throw then c s" ]" EXPECT
-   else first s" /FlateDecode" NAME= 0= if E-STREAM-FORM throw then then
-   c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then true ;
+   first s" [" STR:= if c TEXT FILTER-ID {: kind:n :}
+      c TEXT {: next:str :}
+      next s" ]" STR:= if kind 1 = if 0 true else kind false then
+      else kind 1 = next s" /FlateDecode" NAME= 0= or if E-STREAM-FORM throw then
+         c s" ]" EXPECT kind true then
+   else first FILTER-ID dup 1 = if drop 0 true else false then then
+   c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then ;
 : PREDICTOR-ONE ( str str -- )
    {: key:str value:str :}
    key s" /Predictor" NAME= if value UNSIGNED 1 <> if E-STREAM-FORM throw then then ;
-: STREAM-PARMS ( str ^CURSOR:cursor -- )
-   {: raw:str c:^ :}
-   raw STR:LEN 0= if exit then raw c CURSOR:INIT
+: STREAM-PARMS ( str ^CURSOR:cursor n bool -- )
+   {: raw:str c:^ armor:n flate:bool :}
+   raw STR:LEN 0= raw s" null" STR:= or if exit then raw c CURSOR:INIT
    c TEXT {: first:str :} first s" [" STR:= {: array:bool :}
-   array if c CURSOR:POSITION {: pos:n :} c TEXT {: next:str :}
-      next s" null" STR:= 0= if c pos CURSOR:SEEK c ['] PREDICTOR-ONE DICT-EACH then c s" ]" EXPECT
-   else first s" null" STR:= 0= if c 0 CURSOR:SEEK c ['] PREDICTOR-ONE DICT-EACH then then
+   array if
+      armor 0<> if c s" null" EXPECT then
+      flate armor 0= or if c CURSOR:POSITION {: pos:n :} c TEXT {: next:str :}
+         next s" null" STR:= 0= if flate 0= if E-STREAM-FORM throw then c pos CURSOR:SEEK c ['] PREDICTOR-ONE DICT-EACH then
+      then c s" ]" EXPECT
+   else armor 0<> if E-STREAM-FORM throw then
+      first s" null" STR:= 0= if c 0 CURSOR:SEEK c ['] PREDICTOR-ONE DICT-EACH then
+   then
    c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then ;
 : RAW-EACH ( str [ str -- ] -- n )
    {: raw:str sink :}
@@ -906,19 +922,80 @@ public
    {: ix:^ ref:reference :} ARENA:NEW {: a:^ :}
    [: ix ref a STREAM-SOURCE ;] [: a ARENA:RELEASE ;] finally ;
 private
-: DECODE-IN ( str str str [ str -- ] ^ARENA:arena -- n )
-   {: raw:str filter:str parms:str sink a:^ :}
-   a CURSOR-IN {: c:^ :} filter c STREAM-FLATE? {: flate:bool :} parms c STREAM-PARMS
-   flate if raw sink ZLIB:INFLATE-FRAMED-EACH else raw sink RAW-EACH then ;
-public
-: DECODE-STREAM ( str str str [ str -- ] -- n )
-   {: raw:str filter:str parms:str sink :} ARENA:NEW {: a:^ :}
-   [: raw filter parms sink a DECODE-IN ;] [: a ARENA:RELEASE ;] finally ;
+STRUCTURE armor-reader OPAQUE DERIVE addr
+   FIELD raw str
+   FIELD position n
+   FIELD kind n
+   FIELD done bool
+   FIELD group ^u8
+   FIELD pending ^u8
+   FIELD available n
+   FIELD pending-at n
+;STRUCTURE
+: ARMOR-NEW ( str n ^ARENA:arena -- ^armor-reader )
+   {: raw:str kind:n a:^ :} a ARENA:ALLOCATOR [type] armor-reader ALLOC:NEW {: r:^ :}
+   raw r ARMOR-READER-RAW ! kind r ARMOR-READER-KIND !
+   a 5 ARENA:ALLOC drop r ARMOR-READER-GROUP ! a 128 ARENA:ALLOC drop r ARMOR-READER-PENDING ! r ;
+: ARMOR-BYTE ( ^armor-reader -- n )
+   {: r:^ :} r ARMOR-READER-POSITION @ {: at:n :} r ARMOR-READER-RAW @ {: raw:str :}
+   at raw STR:LEN >= if E-SYNTAX throw then at 1+ r ARMOR-READER-POSITION !
+   raw STR:DATA at + c@ ;
+: ARMOR-NONSPACE ( ^armor-reader -- n )
+   {: r:^ :} begin r ARMOR-BYTE dup SPACE? while drop repeat ;
+: ARMOR-END ( ^armor-reader -- )
+   {: r:^ :} r ARMOR-READER-RAW @ {: raw:str :}
+   raw STR:LEN r ARMOR-READER-POSITION @ ?do raw STR:DATA i + c@ SPACE? 0= if E-SYNTAX throw then loop
+   raw STR:LEN r ARMOR-READER-POSITION ! true r ARMOR-READER-DONE ! ;
+: HEX-GROUP ( ^armor-reader -- n )
+   {: r:^ :} r ARMOR-NONSPACE {: hi:n :}
+   hi 62 = if r ARMOR-END 0 exit then hi HEX? 0= if E-SYNTAX throw then
+   r ARMOR-NONSPACE {: lo:n :} hi HEX-VALUE 4 lshift
+   lo 62 = if r ARMOR-END else lo HEX? 0= if E-SYNTAX throw then lo HEX-VALUE or then
+   >U8 r ARMOR-READER-PENDING @ c! 1 ;
+: B85-DECODE ( ^armor-reader n -- n )
+   {: r:^ n:n :}
+   [: r ARMOR-READER-GROUP @ n >str r ARMOR-READER-PENDING @ 4 SPAN:MAKE BASE85:DECODE ;] catch
+   dup BASE85:E-FIRST <= over BASE85:E-LAST >= and if drop E-SYNTAX throw then dup 0<> if throw then drop ;
+: B85-GROUP ( ^armor-reader -- n )
+   {: r:^ :} 0 begin {: n:n :} r ARMOR-NONSPACE {: ch:n :}
+      ch 126 = if r ARMOR-BYTE 62 <> if E-SYNTAX throw then r ARMOR-END
+         n 0= if 0 exit then n 1 = if E-SYNTAX throw then
+         r n B85-DECODE exit then
+      ch 122 = if n 0<> if E-SYNTAX throw then
+         0 >U8 r ARMOR-READER-PENDING @ 4 SPAN:MAKE SPAN:FILL 4 exit then
+      ch 33 < ch 117 > or if E-SYNTAX throw then
+      ch >U8 r ARMOR-READER-GROUP @ n + c!
+      n 1+ dup 5 = if drop r 5 B85-DECODE exit then
+   again ;
+: RLE-GROUP ( ^armor-reader -- n )
+   {: r:^ :} r ARMOR-BYTE {: count:n :}
+   count 128 = if r ARMOR-READER-POSITION @ r ARMOR-READER-RAW @ STR:LEN <> if E-SYNTAX throw then
+      true r ARMOR-READER-DONE ! 0 exit then
+   count 128 < if count 1+ {: n:n :}
+      n 0 ?do r ARMOR-BYTE >U8 r ARMOR-READER-PENDING @ i + c! loop n
+   else 257 count - {: n:n :} r ARMOR-BYTE >U8 r ARMOR-READER-PENDING @ n SPAN:MAKE SPAN:FILL n then ;
+: ARMOR-READY? ( ^armor-reader -- bool )
+   {: r:^ :} r ARMOR-READER-PENDING-AT @ r ARMOR-READER-AVAILABLE @ < if true exit then
+   r ARMOR-READER-DONE @ if false exit then
+   r ARMOR-READER-KIND @ case
+      2 of r HEX-GROUP endof 3 of r B85-GROUP endof 4 of r RLE-GROUP endof E-STREAM-FORM throw
+   endcase dup r ARMOR-READER-AVAILABLE ! 0 r ARMOR-READER-PENDING-AT ! 0<> ;
+: ARMOR-READ ( ^armor-reader str -- n )
+   {: r:^ dst:str :} 0 begin dup dst STR:LEN < while {: made:n :}
+      r ARMOR-READY? 0= if made exit then
+      r ARMOR-READER-AVAILABLE @ r ARMOR-READER-PENDING-AT @ - dst STR:LEN made - min {: n:n :}
+      r ARMOR-READER-PENDING @ r ARMOR-READER-PENDING-AT @ + dst STR:DATA made + n BYTE-COPY
+      n r ARMOR-READER-PENDING-AT +! made n +
+   repeat ;
 public
 STRUCTURE stream-reader OPAQUE DERIVE addr
    FIELD raw str
    FIELD position n
    FIELD inflater nullable<ZLIB:zstream>
+   FIELD armor nullable<armor-reader>
+   FIELD input str
+   FIELD input-at n
+   FIELD input-size n
    FIELD done bool
 ;STRUCTURE
 private
@@ -931,11 +1008,27 @@ public
 \ releases the libz state even on refusal; raw streams need no decoder.
 : STREAM-OPEN ( str str str ^ARENA:arena -- ^stream-reader )
    {: raw:str filter:str parms:str a:^ :}
-   a CURSOR-IN {: c:^ :} filter c STREAM-FLATE? {: flate:bool :} parms c STREAM-PARMS
+   a CURSOR-IN {: c:^ :} filter c STREAM-FILTER {: armor:n flate:bool :} parms c armor flate STREAM-PARMS
    a [type] stream-reader width>n [: DROP-STREAM ;] ARENA:ALLOC-DISPOSE drop >STREAM-READER {: reader:^ :}
    raw reader STREAM-READER-RAW !
+   armor 0<> if raw armor a ARMOR-NEW NULLABLE:SOME reader STREAM-READER-ARMOR !
+      flate if a 16384 ARENA:ALLOC >str reader STREAM-READER-INPUT ! then then
    flate if ZLIB:INFLATE-FRAMED-OPEN NULLABLE:SOME reader STREAM-READER-INFLATER ! then reader ;
 private
+: ARMORED-FLATE ( ^stream-reader str ^ZLIB:zstream ^armor-reader -- n )
+   {: r:^ dst:str z:^ armor:^ :} r STREAM-READER-INPUT @ {: input:str :}
+   0 begin dup dst STR:LEN < while {: made:n :}
+      r STREAM-READER-INPUT-AT @ r STREAM-READER-INPUT-SIZE @ = if
+         armor input ARMOR-READ r STREAM-READER-INPUT-SIZE ! 0 r STREAM-READER-INPUT-AT ! then
+      r STREAM-READER-INPUT-AT @ {: at:n :}
+      z input at r STREAM-READER-INPUT-SIZE @ at - STR:SLICE
+      dst STR:DATA made + dst STR:LEN made - SPAN:MAKE ZLIB:INFLATE-STEP
+      {: used:n count:n done:bool :} used r STREAM-READER-INPUT-AT +!
+      done if r STREAM-READER-INPUT-AT @ r STREAM-READER-INPUT-SIZE @ <> if ZLIB:E-DATA throw then
+         armor input 0 1 STR:SLICE ARMOR-READ 0<> if ZLIB:E-DATA throw then
+         true r STREAM-READER-DONE ! made count + exit then
+      used count + 0= if ZLIB:E-DATA throw then made count +
+   repeat ;
 : INFLATE-READ ( ^stream-reader str ^ZLIB:zstream -- n )
    {: reader:^ dst:str z:^ :} reader STREAM-READER-RAW @ {: raw:str :}
    0 begin dup dst STR:LEN < while {: count:n :}
@@ -954,13 +1047,32 @@ public
    SPAN:$ {: reader:^ dst:str :}
    reader STREAM-READER-DONE @ if 0 exit then
    reader STREAM-READER-INFLATER @ MATCH nullable
-      some OF reader dst rot INFLATE-READ ENDOF
-      none OF reader STREAM-READER-RAW @ {: raw:str :} reader STREAM-READER-POSITION @ {: at:n :}
+      some OF {: z:^ :} reader STREAM-READER-ARMOR @ MATCH nullable
+         none OF reader dst z INFLATE-READ ENDOF some OF {: armor:^ :} reader dst z armor ARMORED-FLATE ENDOF
+      ;MATCH ENDOF
+      none OF reader STREAM-READER-ARMOR @ MATCH nullable
+         some OF dst ARMOR-READ exit ENDOF none OF ENDOF ;MATCH reader STREAM-READER-RAW @ {: raw:str :} reader STREAM-READER-POSITION @ {: at:n :}
          raw STR:LEN at - dst STR:LEN min {: count:n :}
          raw STR:DATA at + dst STR:DATA count BYTE-COPY
          count reader STREAM-READER-POSITION +! count
       ENDOF
    ;MATCH ;
+private
+: DECODE-IN ( str str str [ str -- ] ^ARENA:arena -- n )
+   {: raw:str filter:str parms:str sink a:^ :}
+   raw filter parms a STREAM-OPEN {: r:^ :}
+   r STREAM-READER-ARMOR @ MATCH nullable
+      none OF r STREAM-READER-INFLATER @ MATCH nullable
+         none OF raw sink RAW-EACH exit ENDOF some OF drop ENDOF ;MATCH
+      ENDOF some OF drop ENDOF ;MATCH
+   a 16384 ARENA:ALLOC SPAN:MAKE {: buffer:SPAN:span<u8> :}
+   0 begin r buffer STREAM-READ dup 0<> while {: n:n :}
+      buffer n SPAN:TAKE SPAN:$ sink execute n +
+   repeat drop ;
+public
+: DECODE-STREAM ( str str str [ str -- ] -- n )
+   {: raw:str filter:str parms:str sink :} ARENA:NEW {: a:^ :}
+   [: raw filter parms sink a DECODE-IN ;] [: a ARENA:RELEASE ;] finally ;
 \ Read one ordinary stream by reference; decoded chunks are borrowed only
 \ during the sink call. Length may be an indirect integer. No decoded body
 \ is retained. The exact serialized object extent is checked before output.
