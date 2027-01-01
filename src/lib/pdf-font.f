@@ -5,6 +5,7 @@
 require src/lib/pdf.f
 require src/lib/pdf-cmap.f
 require src/lib/pdf-encoding.f
+require src/lib/glyph-names.f
 require src/lib/pdf-text.f
 require src/lib/cursor.f
 require src/lib/arena.f
@@ -41,12 +42,18 @@ STRUCTURE binding OPAQUE DERIVE addr
    FIELD value str
    FIELD face n
 ;STRUCTURE
+STRUCTURE difference DERIVE addr
+   FIELD name str
+   FIELD text str
+;STRUCTURE
 STRUCTURE face OPAQUE DERIVE addr
    FIELD value str
    FIELD base-name str
    FIELD standard-file str
    FIELD standard n
    FIELD standard-encoding n
+   FIELD differences ^VEC:vector<difference>
+   FIELD base-encoding str
    FIELD ascent r
    FIELD descent r
    FIELD metrics bool
@@ -234,6 +241,42 @@ private
          row WIDTH-RANGE-LIST @ dup NULL-PTR = if drop row WIDTH-RANGE-VALUE @
          else code row WIDTH-RANGE-LOW @ - VEC:AT @ then exit then then
    repeat 2drop p FACE-MISSING @ ;
+: DIFFERENCE ( ^face n -- ^difference )
+   {: p:^ code:n :}
+   p FACE-DIFFERENCES @ dup NULL-PTR = if drop NULL-PTR exit then code VEC:AT ;
+: DIFF-NAME ( ^face n -- str )
+   DIFFERENCE dup NULL-PTR = if drop s" " else DIFFERENCE-NAME @ then ;
+: DIFF-TEXT ( ^face n -- str )
+   DIFFERENCE dup NULL-PTR = if drop s" " else DIFFERENCE-TEXT @ then ;
+: DIFF+ ( str n ^VEC:vector<difference> ^VEC:vector<u8> ^ARENA:arena -- )
+   {: raw:str code:n entries:^ scratch:^ owner:^ :}
+   code 0< code 255 > or if PDF:E-SYNTAX throw then
+   scratch 0 VEC:RESIZE-N raw 1 raw STR:LEN 1- STR:SLICE scratch PDF:NAME+
+   scratch VEC:BYTES dup STR:LEN 0= if PDF:E-SYNTAX throw then owner ARENA:COPY {: name:str :}
+   scratch 0 VEC:RESIZE-N
+   name scratch GLYPH-NAMES:APPEND if scratch VEC:BYTES owner ARENA:COPY else s" " then {: text:str :}
+   name text DIFFERENCE-MAKE entries code VEC:AT ! ;
+: DIFFS ( str ^face ^fonts -- )
+   {: raw:str p:^ f:^ :}
+   raw STR:LEN 0= if exit then
+   f FONTS-OWNER @ {: owner:^ :}
+   owner ARENA:ALLOCATOR 256 [type] difference VEC:NEW-N {: entries:^ :}
+   owner ARENA:ALLOCATOR VEC:NEW-BYTES {: scratch:^ :}
+   f CURSOR {: c:^ :} f FONTS-INDEX @ raw c PDF:RESOLVE
+   c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   -1 begin c PDF:TOKEN drop dup s" ]" STR:= 0= while {: code:n item:str :}
+      item STR:LEN 0= if PDF:E-SYNTAX throw then
+      item STR:DATA c@ 47 = if item code entries scratch owner DIFF+ code 1+
+      else item PDF:UNSIGNED dup 255 > if PDF:E-SYNTAX throw then then
+   repeat 2drop entries p FACE-DIFFERENCES ! ;
+: ENCODING! ( str ^face ^fonts -- )
+   {: dict:str p:^ f:^ :}
+   dict s" /Encoding" f LOOK {: raw:str :} raw STR:LEN 0= if s" " p FACE-BASE-ENCODING ! exit then
+   f FONTS-INDEX @ raw f CURSOR PDF:RESOLVE f CURSOR PDF:VALUE {: value:str :}
+   value STR:LEN 0= if PDF:E-SYNTAX throw then
+   value STR:DATA c@ 47 = if value p FACE-BASE-ENCODING ! exit then
+   value s" /BaseEncoding" f LOOK p FACE-BASE-ENCODING !
+   value s" /Differences" f LOOK p f DIFFS ;
 : WINANSI! ( ^face -- )
    {: p:^ :}
    s" windows-1252" ENCODING:LABEL MATCH option
@@ -265,7 +308,7 @@ private
    descriptor s" /FontFile" f LOOK STR:LEN 0<>
    descriptor s" /FontFile2" f LOOK STR:LEN 0<> or
    descriptor s" /FontFile3" f LOOK STR:LEN 0<> or if exit then
-   dict s" /Encoding" f LOOK {: encoding:str :}
+   p FACE-BASE-ENCODING @ {: encoding:str :}
    p FACE-BASE-NAME @ s" /Symbol" PDF:NAME= if
       encoding STR:LEN 0= encoding s" /SymbolEncoding" PDF:NAME= or 0= if exit then
       2 p FACE-STANDARD-ENCODING !
@@ -286,7 +329,7 @@ private
    endcase ;
 : SIMPLE-FILE! ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
-   dict s" /Encoding" f LOOK s" /WinAnsiEncoding" PDF:NAME= 0= if exit then
+   p FACE-BASE-ENCODING @ s" /WinAnsiEncoding" PDF:NAME= 0= if exit then
    dict s" /FontDescriptor" f LOOK {: descriptor:str :}
    descriptor s" /Flags" f LOOK {: flags:str :}
    flags STR:LEN 0= if exit then
@@ -300,7 +343,8 @@ private
    dict s" /BaseFont" f LOOK p FACE-BASE-NAME !
    false p FACE-COMPOSITE !
    subtype s" /Type0" PDF:NAME= if dict p f COMPOSITE
-   else subtype s" /Type1" PDF:NAME= subtype s" /TrueType" PDF:NAME= or
+   else dict p f ENCODING!
+      subtype s" /Type1" PDF:NAME= subtype s" /TrueType" PDF:NAME= or
       subtype s" /MMType1" PDF:NAME= or 0= if PDF:E-STREAM-FORM throw then
       subtype s" /Type1" PDF:NAME= if dict p f STANDARD! then
       dict p f WIDTHS dict p f METRICS!
@@ -311,7 +355,7 @@ private
       false p FACE-ANSI !
    else
       p FACE-COMPOSITE @ if PDF:E-STREAM-FORM throw then
-      p FACE-STANDARD-ENCODING @ 0= if dict s" /Encoding" f LOOK s" /WinAnsiEncoding" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then then
+      p FACE-STANDARD-ENCODING @ 0= if p FACE-BASE-ENCODING @ s" /WinAnsiEncoding" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then then
       p FACE-STANDARD-ENCODING @ 0= if p WINANSI! then true p FACE-ANSI !
    then true p FACE-READY ! ;
 : FONT-AT ( ^fonts n -- ^face )
@@ -359,8 +403,23 @@ private
    code 127 = code 129 = or code 141 = or code 143 = or code 144 = or code 157 = or
    if $2022 out UTF8:APPEND-SCALAR exit then
    raw p FACE-ENCODING @ out ENCODING:DECODE ;
+: NAMED-ID ( FONT:font ^face n -- n )
+   {: native:FONT:font p:^ code:n :}
+   p code DIFF-NAME {: name:str :}
+   native name FONT:GLYPH-NAMED if exit then drop
+   \ A nonsymbolic face without a PostScript name may expose the same
+   \ single Unicode scalar in its native cmap. Never invent a glyph from
+   \ multiple scalars, or an unknown name.
+   p code DIFF-TEXT {: text:str :}
+   text STR:LEN 0= if 0 exit then
+   text 0 UTF8:NEXT MATCH UTF8:scalar-step
+      scalar OF {: scalar:n next:n :} next text STR:LEN = if native scalar FONT:GLYPH-ID drop else 0 then ENDOF
+      raw-byte OF 2drop 0 ENDOF
+   ;MATCH ;
 : ANSI-GID ( FONT:font str ^face ^VEC:vector<u8> -- n )
    {: native:FONT:font raw:str p:^ buf:^ :}
+   raw STR:DATA c@ {: code:n :} p code DIFF-NAME STR:LEN 0<> if native p code NAMED-ID exit then
+   code 32 < if 0 exit then
    p FACE-STANDARD-ENCODING @ 1 > if native raw STR:DATA c@ FONT:GLYPH-ID drop exit then
    p FACE-STANDARD-ENCODING @ 1 = if p raw STR:DATA c@ STANDARD-SCALAR dup 0< if drop 0 exit then
       native swap FONT:GLYPH-ID drop exit then

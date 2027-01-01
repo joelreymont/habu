@@ -70,6 +70,7 @@ FUNCTION: FONT-FACE hb_font_get_face ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: FONT-DESTROY hb_font_destroy ( ^u8 -- ) ;FUNCTION
 FUNCTION: FONT-REFERENCE hb_font_reference ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: NOMINAL-GLYPH hb_font_get_nominal_glyph ( ^u8 n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: NAMED-GLYPH hb_font_get_glyph_from_name ( ^u8 ^u8 i32 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: GLYPH-EXTENTS hb_font_get_glyph_extents ( ^u8 n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: NATIVE-ADVANCE hb_font_get_glyph_h_advance ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: DRAW-FUNCS hb_draw_funcs_create ( -- nullable<u8> ) ;FUNCTION
@@ -284,6 +285,17 @@ public
    handle GEOMETRY-REF 2drop {: geometry:^ :}
    [: geometry scalar NOMINAL ;] [: geometry FONT-DESTROY ;] finally ;
 \ Advance in exact design units for an already resolved glyph identity.
+private
+: NAMED ( ^u8 str -- n bool )
+   {: geometry:^ name:str :}
+   geometry name STR:DATA name STR:LEN GLYPH-BOX GLYPH-BOX-RAW SPAN:$ STR:DATA NAMED-GLYPH 0<>
+   if GLYPH-BOX GLYPH-BOX-RAW SPAN:$ STR:DATA LE:U32@ true else 0 false then ;
+public
+: GLYPH-NAMED ( font str -- n bool )
+   {: handle:font name:str :}
+   name STR:LEN 0= name STR:LEN $7FFFFFFF > or if 0 false exit then
+   handle GEOMETRY-REF 2drop {: geometry:^ :}
+   [: geometry name NAMED ;] [: geometry FONT-DESTROY ;] finally ;
 : GLYPH-ADVANCE ( font n -- n n bool )
    {: handle:font glyph:n :}
    handle GEOMETRY-REF {: geometry:^ units:n count:n :}
