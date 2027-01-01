@@ -2459,7 +2459,8 @@ $4000 constant PIECE-BYTES
       name OF w STEP$ JSON:STRING= ENDOF
       scalar OF drop false ENDOF
       text OF 2drop false ENDOF
-      close OF -1 w INTAKE-DEPTH +! false ENDOF
+      close-object OF -1 w INTAKE-DEPTH +! false ENDOF
+      close-array OF -1 w INTAKE-DEPTH +! false ENDOF
    ;MATCH ;
 
 : OUTSIDE? ( ^intake -- bool )
