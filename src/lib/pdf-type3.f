@@ -51,14 +51,22 @@ STRUCTURE pass DERIVE addr
    false p PASS-FIRST ! ;
 : MAT ( ^PDF-CONTENT:operands -- PDF-GRAPHICS:matrix )
    {: o:^ :} o 0 NUM o 1 NUM o 2 NUM o 3 NUM o 4 NUM o 5 NUM PDF--GRAPHICS-MATRIX:MAKE ;
-: EMIT ( ^PDF-GRAPHICS:path ^u8 [ r r r r r r FONT:outline-op ^u8 -- ] -- )
-   {: path:^ ctx:^ sink :}
+\ Reject uncertain glyphs conservatively: every point of the Bezier
+\ control hull must lie in the declared d1 box. Then the painted outline
+\ cannot extend beyond the box reported to the layout/visibility visitor.
+: CHECKED-POINT ( r r ^glyph -- r r )
+   {: x:r y:r g:^ :}
+   x g GLYPH-X0 @ s>f f>= x g GLYPH-X1 @ s>f f<= and
+   y g GLYPH-Y0 @ s>f f>= and y g GLYPH-Y1 @ s>f f<= and 0= if PDF:E-STREAM-FORM throw then x y ;
+: EMIT ( ^PDF-GRAPHICS:path ^glyph ^u8 [ r r r r r r FONT:outline-op ^u8 -- ] -- )
+   {: path:^ g:^ ctx:^ sink :}
    path PDF-GRAPHICS:COUNT 0 ?do path i PDF-GRAPHICS:ELEMENT {: e:^ :}
       e PDF--GRAPHICS-ELEMENT:KIND @ MATCH PDF-GRAPHICS:segment
-         move OF e PDF--GRAPHICS-ELEMENT:X1 @ e PDF--GRAPHICS-ELEMENT:Y1 @ 0.0 0.0 0.0 0.0 FONT-OUTLINE--OP:MOVE ENDOF
-         line OF e PDF--GRAPHICS-ELEMENT:X1 @ e PDF--GRAPHICS-ELEMENT:Y1 @ 0.0 0.0 0.0 0.0 FONT-OUTLINE--OP:LINE ENDOF
-         cubic OF e PDF--GRAPHICS-ELEMENT:X1 @ e PDF--GRAPHICS-ELEMENT:Y1 @ e PDF--GRAPHICS-ELEMENT:X2 @ e PDF--GRAPHICS-ELEMENT:Y2 @
-            e PDF--GRAPHICS-ELEMENT:X3 @ e PDF--GRAPHICS-ELEMENT:Y3 @ FONT-OUTLINE--OP:CUBIC ENDOF
+         move OF e PDF--GRAPHICS-ELEMENT:X1 @ e PDF--GRAPHICS-ELEMENT:Y1 @ g CHECKED-POINT 0.0 0.0 0.0 0.0 FONT-OUTLINE--OP:MOVE ENDOF
+         line OF e PDF--GRAPHICS-ELEMENT:X1 @ e PDF--GRAPHICS-ELEMENT:Y1 @ g CHECKED-POINT 0.0 0.0 0.0 0.0 FONT-OUTLINE--OP:LINE ENDOF
+         cubic OF e PDF--GRAPHICS-ELEMENT:X1 @ e PDF--GRAPHICS-ELEMENT:Y1 @ g CHECKED-POINT
+            e PDF--GRAPHICS-ELEMENT:X2 @ e PDF--GRAPHICS-ELEMENT:Y2 @ g CHECKED-POINT
+            e PDF--GRAPHICS-ELEMENT:X3 @ e PDF--GRAPHICS-ELEMENT:Y3 @ g CHECKED-POINT FONT-OUTLINE--OP:CUBIC ENDOF
          close OF 0.0 0.0 0.0 0.0 0.0 0.0 FONT-OUTLINE--OP:CLOSE ENDOF
       ;MATCH ctx sink execute
    loop ;
@@ -66,7 +74,7 @@ STRUCTURE pass DERIVE addr
    {: path:^ style:^ m:PDF-GRAPHICS:matrix flags:n p:^ ctx:^ sink :}
    flags 2 <> p PASS-FILLED @ or path PDF-GRAPHICS:CLIP 0<> or if PDF:E-STREAM-FORM throw then
    true p PASS-FILLED ! path PDF-GRAPHICS:COUNT 0<> p PASS-INK !
-   path ctx sink EMIT ;
+   path p PASS-GLYPH @ ctx sink EMIT ;
 : PATH-OP? ( str -- bool )
    {: op:str :} op s" m" STR:= op s" l" STR:= or op s" c" STR:= or
    op s" v" STR:= or op s" y" STR:= or op s" re" STR:= or op s" h" STR:= or

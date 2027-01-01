@@ -355,7 +355,11 @@ private
    c PDF:TOKEN drop PDF:REAL 0.0 f= and c PDF:TOKEN drop PDF:REAL s" 0.001" PDF:REAL f= and
    c PDF:TOKEN drop PDF:REAL 0.0 f= and c PDF:TOKEN drop PDF:REAL 0.0 f= and
    c PDF:TOKEN drop s" ]" STR:= and 0= if PDF:E-STREAM-FORM throw then
-   dict s" /FontBBox" f LOOK STR:LEN 0= if PDF:E-SYNTAX throw then
+   f FONTS-INDEX @ dict s" /FontBBox" f LOOK c PDF:RESOLVE
+   c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   c PDF:TOKEN drop PDF:REAL {: x0:r :} c PDF:TOKEN drop PDF:REAL {: y0:r :}
+   c PDF:TOKEN drop PDF:REAL {: x1:r :} c PDF:TOKEN drop PDF:REAL {: y1:r :}
+   c PDF:TOKEN drop s" ]" STR:= 0= x0 x1 f> or y0 y1 f> or if PDF:E-SYNTAX throw then
    dict s" /CharProcs" f LOOK {: chars:str :} chars STR:LEN 0= if PDF:E-SYNTAX throw then
    chars p FACE-CHARPROCS !
    dict p f ENCODING! p FACE-BASE-ENCODING @ {: base:str :}
