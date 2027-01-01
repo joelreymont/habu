@@ -574,7 +574,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : TOOL-BUILD ( CMD:command str bool -- CMD:command bool ) BUILD-RC BUILT? ;
 
 : FIXTURE-BUILD ( CMD:command str -- CMD:command bool ) false TOOL-BUILD ;
-: REPL-BUILD ( CMD:command str -- CMD:command bool ) true TOOL-BUILD ;
 
 : SIZE-BUILD ( CMD:command str -- CMD:command bool )
    {: src:str :}
@@ -1329,17 +1328,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    STR:CONTAINS? TTRUE
    s" the image exits 70" LABEL  rc 70 T= ;
 
-\ The retained engine image is its own distinct entry boundary; also checks
-\ report accounting, spawn's package, genio, uncaught zero and interactive
-\ exports in both cold and warm images, without rebuilding each fixture.
-: BOUNDARY-REPL-CASE ( CMD:command -- CMD:command )
-   s" BR" WHICH! s" test/fixtures/file-objects/boundary-main.f" REPL-BUILD 0= if exit then
-   REPORT-RUN GENIO-RUN ZERO-RUN EXPORT-RUN ROUTE-RUN EXPORT-MAIN KEEP
-   s" BR2" WHICH! s" test/fixtures/file-objects/boundary-main.f" REPL-BUILD 0= if exit then
-   s" the build links export-main.f" EXPORT-MAIN LINKED
-   GENIO-RUN ZERO-RUN EXPORT-RUN ROUTE-RUN ;
-
-\ The path of U's source of that name.
+ \ The path of U's source of that name.
 : NEST-PATH$ ( str -- str ) {: s:str :}
    NEST-DIR NEST-DIR-U @ >str s NEST-PATH FS:JOIN-PATH {: v:n :}
    NEST-PATH v >str ;
@@ -2486,7 +2475,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    \ CMD:ENV+ copies each value before IN$ and NEST-PATH$ reuse the buffers it may lie in.
    s" HABU_OUT" out CMD:ENV+  s" TMPDIR" L$ s" tmp-seq" IN$ CMD:ENV+
    s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+  s" --" CMD:ARG+
-   repl if s" --repl" CMD:ARG+ then
+   repl if s" --repl" CMD:ARG+ s" --report-json" CMD:ARG+ then
    src NEST-PATH$ CMD:ARG+
    s" -o" CMD:ARG+  L$ prog IN$ CMD:ARG+
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
@@ -2643,7 +2632,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" SEQ4" 4 SEQ-WARM 0= if exit then
    ORDER-AGAIN PARTS-4 ;
 
-\ COPY, ADDR, CALL and BUILT, the sequences whose programs are images that keep hb's REPL, built as one image
+\ COPY, ADDR, CALL, BUILT and the retained runtime boundaries share one actual REPL image
 \ as SEQ-CASE builds the others: SEQR cold, SEQR2 warm after each sequence's edit, and REFR cold of SEQR2's files.
 \ COPY guards the copy words' steps an image keeps after their code: after W's steps change and its code does
 \ not, SEQR2's image, which links hb's files, has REFR's bytes and prints X's 9.
@@ -2656,24 +2645,35 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : SEQR-CASE ( CMD:command -- CMD:command )
    WRITE-COPY WRITE-ADDR WRITE-CALL WRITE-BUILT
    SB-RESET
+   s\" require src/os/script-argv.f\nrequire src/lib/string.f\nrequire src/lib/spawn.f\n" SB-APPEND
+   s" kept-genio.f" FIXTURE-REQ s" zero-main.f" FIXTURE-REQ
+   s" export-main.f" FIXTURE-REQ s" route.f" FIXTURE-REQ
    s" copy" s" main.f" SEQ-REQ  s" addr" s" main.f" SEQ-REQ  s" call" s" main.f" SEQ-REQ
    s" built" s" main.f" SEQ-REQ
-   s\" : MAIN ( -- ) FO-COPY-MAIN FO-ADDR-MAIN FO-CALL-MAIN FO-BUILT-MAIN ;\n" SB-APPEND
+   s\" : MAIN ( -- ) SCRIPT-ARGC 0= if exit then\n   0 SCRIPT-ARGV$ {: mode:str :}\n" SB-APPEND
+   s\"    mode s\" seq\" STR:= if FO-COPY-MAIN FO-ADDR-MAIN FO-CALL-MAIN FO-BUILT-MAIN exit then\n" SB-APPEND
+   s\"    mode s\" genio\" STR:= if FILE-OBJECTS-KEPT-GENIO:CHECK exit then\n" SB-APPEND
+   s\"    mode s\" route\" STR:= if FILE-OBJECTS-ROUTE:RUN exit then\n" SB-APPEND
+   s\"    mode s\" zero\" STR:= if FILE-OBJECTS-ZERO:RAISE then ;\n" SB-APPEND
    s" seq" AT-SEQ  s" repl.f" NEST-PATH$ SB$ FS:WRITE-ALL
-   s" SEQR" WHICH!  s" repl.f" s" prog-seqr" F$ true SEQ-BUILD 0= if exit then
-   s" prog-seqr" s\" 9\n7\n8\n41\n\n" s" the image prints each sequence's lines" NEST-RUN
+   s" SEQR" WHICH!  s" repl.f" s" prog" F$ true SEQ-BUILD 0= if exit then
+   REPORT-RUN
+   s" seq" s\" 9\n7\n8\n41\n\n" s" the image prints each sequence's lines" BOUNDARY-MODE
+   GENIO-RUN ZERO-RUN EXPORT-RUN ROUTE-RUN EXPORT-MAIN KEEP
    s" AD" WHICH!  ADDR-A KEEP  s" CL" WHICH!  CALL-A KEEP
    s" copy" AT-SEQ  s" 8" WRITE-COPY-W
    s" addr" AT-SEQ  s" variable P variable Q" WRITE-ADDR-P
    s" call" AT-SEQ  true WRITE-CALL-P
    s" built" AT-SEQ  true WRITE-EAT
-   s" SEQR2" WHICH!  s" repl.f" s" prog-seqr" F$ true SEQ-BUILD 0= if exit then
-   s" prog-seqr" s\" 9\n7\n8\n42\n\n" s" the image prints each sequence's lines" NEST-RUN
+   s" SEQR2" WHICH!  s" repl.f" s" prog" F$ true SEQ-BUILD 0= if exit then
+   s" seq" s\" 9\n7\n8\n42\n\n" s" the image prints each sequence's lines" BOUNDARY-MODE
+   s" the build links export-main.f" EXPORT-MAIN LINKED
+   GENIO-RUN ZERO-RUN EXPORT-RUN ROUTE-RUN
    s" AD2" WHICH!  s" the build links a.f" ADDR-A LINKED
    s" CL2" WHICH!  s" the build links a.f" CALL-A LINKED
    s" REFR" WHICH!  UNBUILD-R
    s" repl.f" s" prog-seqr-cold" R$ true SEQ-BUILD 0= if exit then
-   s" the image has a cold build's bytes" LABEL  L$ s" prog-seqr" L$ s" prog-seqr-cold" SAME-FILE? TTRUE ;
+   s" the image has a cold build's bytes" LABEL  L$ s" prog" L$ s" prog-seqr-cold" SAME-FILE? TTRUE ;
 
 \ Off elsewhere: only Linux lists the processes that wait for a lock.
 HB-TARGET-LINUX? [if]
@@ -2768,11 +2768,11 @@ HB-TARGET-LINUX? 0= [if]
 : CHECKS ( -- )
    [: COLD ;] CMD:WITH-COMMAND
    CHECK-COLD
-   [: WARM-B SEQ-CASE SEQR-CASE WARM-E BOUNDARY-CASE
+   [: WARM-B SEQ-CASE WARM-E BOUNDARY-CASE
       PIECE-CASE SEAL-CASE SQUAT-CASE CAUGHT-CASE
-      CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE PARSES-CASE BOUNDARY-REPL-CASE
+      CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE PARSES-CASE
       SEED-CASE HB-RETIRE-CASE DERIVED-CASE ARENA-CASE
-      CALLS-CASE FOLDED-TOP-CASE CAST-CASE CROSS-CASE END-CASE ;]
+      CALLS-CASE FOLDED-TOP-CASE CAST-CASE CROSS-CASE END-CASE SEQR-CASE ;]
    CMD:WITH-COMMAND ;
 
 
