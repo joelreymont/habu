@@ -169,6 +169,42 @@ public
       hex of E-SYNTAX throw endof greater of E-SYNTAX throw endof
    ;MATCH ;
 
+private
+16384 constant FRAGMENT-SIZE
+: STRING-KIND ( ^lexer -- option<token-kind> )
+   LEXER-MODE @ MATCH lex-mode
+      literal OF construct token-kind literal OPTION:SOME ENDOF
+      hex OF construct token-kind hex-string OPTION:SOME ENDOF
+      idle OF OPTION:NONE ENDOF comment OF OPTION:NONE ENDOF bare OF OPTION:NONE ENDOF
+      named OF OPTION:NONE ENDOF less OF OPTION:NONE ENDOF greater OF OPTION:NONE ENDOF
+   ;MATCH ;
+: FRAGMENT-PIECE ( ^lexer str [ str token-kind bool -- ] -- )
+   {: l:^ chunk:str sink :}
+   0 0 begin over chunk STR:LEN < while {: at:n start:n :}
+      l chunk at start [: true sink execute ;] LEX-STEP
+   repeat {: at:n start:n :}
+   l LEX-ACTIVE? 0= if exit then
+   chunk start at start - STR:SLICE {: part:str :} l LEXER-PENDING @ {: pend:^ :}
+   l STRING-KIND MATCH option
+      none OF part pend VEC:APPEND ENDOF
+      some OF {: kind:token-kind :}
+         pend VEC:COUNT 0<> if pend VEC:BYTES kind false sink execute pend 0 VEC:RESIZE-N then
+         part STR:LEN 0<> if part kind false sink execute then
+      ENDOF
+   ;MATCH ;
+public
+\ Literal and hexadecimal token spellings may arrive in consecutive fragments.
+\ The final flag marks the last fragment (possibly empty); all other token
+\ kinds arrive once, as before. A fragment is valid only during the sink.
+\ The source can supply arbitrarily large chunks without retaining the token.
+: FEED-FRAGMENTS ( ^lexer str [ str token-kind bool -- ] -- )
+   {: l:^ chunk:str sink :}
+   0 begin dup chunk STR:LEN < while {: at:n :}
+      chunk STR:LEN at - FRAGMENT-SIZE min {: n:n :}
+      l chunk at n STR:SLICE sink FRAGMENT-PIECE at n +
+   repeat drop ;
+: FINISH-FRAGMENTS ( ^lexer [ str token-kind bool -- ] -- )
+   {: l:^ sink :} l [: true sink execute ;] FINISH ;
 \ A nonnegative decimal integer for object numbers, offsets and counts.
 \ Leading zeros are legal in PDF. Never silently overflow a machine cell.
 : UNSIGNED ( str -- n )
@@ -913,6 +949,14 @@ public
    {: ix:^ p:^ sink :} ARENA:NEW {: a:^ :}
    [: ix p sink a CONTENT-TOKENS-IN ;]
    [: a ARENA:RELEASE ;] finally ;
+private
+: CONTENT-FRAGMENTS-IN ( ^index ^page [ str token-kind bool -- ] ^ARENA:arena -- )
+   {: ix:^ p:^ sink a:^ :} a LEXER {: l:^ :}
+   ix p [: l swap sink FEED-FRAGMENTS ;] CONTENTS-EACH drop l sink FINISH-FRAGMENTS ;
+public
+: CONTENT-FRAGMENTS ( ^index ^page [ str token-kind bool -- ] -- )
+   {: ix:^ p:^ sink :} ARENA:NEW {: a:^ :}
+   [: ix p sink a CONTENT-FRAGMENTS-IN ;] [: a ARENA:RELEASE ;] finally ;
 private
 : REAL-BYTE ( str n -- n ) {: s:str i:n :} s STR:DATA i + c@ ;
 : REAL-DIGIT? ( n -- bool ) dup 48 >= swap 57 <= and ;

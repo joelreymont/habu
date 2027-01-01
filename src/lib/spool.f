@@ -8,6 +8,9 @@ require src/lib/fs-mutate.f
 require src/lib/fd.f
 require src/lib/os-file.f
 require src/lib/string.f
+require src/lib/allocator.f
+require src/lib/vector.f
+require src/lib/span.f
 
 package SPOOL
 private
@@ -34,4 +37,71 @@ public
 : MAP ( ^ARENA:arena [ fd -- ] -- str )
    {: a:^ writer :} s" habu-spool" FS:TEMP-FILE {: file:fd :}
    [: file writer execute file a FINISH ;] [: file FD>N FS:CLOSE-FD drop ;] finally ;
+private
+16384 constant CHUNK-SIZE
+public
+STRUCTURE stream OPAQUE DERIVE addr
+   FIELD chunk ^VEC:vector<u8>
+   FIELD file option<fd>
+   FIELD length n
+;STRUCTURE
+private
+CAST: >STREAM ( ^u8 -- ^stream )
+: DROP-FILE ( ^stream -- )
+   {: b:^ :} b STREAM-FILE @ MATCH option
+      none OF ENDOF
+      some OF OPTION:NONE b STREAM-FILE ! FD>N FS:CLOSE-FD drop ENDOF
+   ;MATCH ;
+: DISPOSE ( ^u8 -- ) >STREAM DROP-FILE ;
+public
+\ A reusable bounded spool. Small writes stay in memory; larger writes use
+\ an anonymous file, closed on RESET or when the owner arena is released.
+: OPEN ( ^ARENA:arena -- ^stream )
+   {: a:^ :}
+   a [type] stream width>n [: DISPOSE ;] ARENA:ALLOC-DISPOSE drop >STREAM {: b:^ :}
+   OPTION:NONE b STREAM-FILE ! 0 b STREAM-LENGTH !
+   a ARENA:ALLOCATOR VEC:NEW-BYTES b STREAM-CHUNK ! b ;
+: SIZE ( ^stream -- n ) STREAM-LENGTH @ ;
+private
+: FILE ( ^stream -- fd )
+   {: b:^ :} b STREAM-FILE @ MATCH option
+      some OF ENDOF
+      none OF s" habu-spool" FS:TEMP-FILE dup OPTION:SOME b STREAM-FILE ! ENDOF
+   ;MATCH ;
+: FLUSH ( ^stream -- )
+   {: b:^ :} b STREAM-CHUNK @ {: v:^ :}
+   v VEC:COUNT 0= if exit then
+   b FILE v VEC:BYTES FD:WRITE-FULL v 0 VEC:RESIZE-N ;
+public
+: APPEND ( str ^stream -- )
+   {: bytes:str b:^ :} b STREAM-CHUNK @ {: v:^ :}
+   bytes STR:LEN b STREAM-LENGTH +!
+   bytes STR:LEN CHUNK-SIZE v VEC:COUNT - <= if bytes v VEC:APPEND exit then
+   0 begin dup bytes STR:LEN < while {: at:n :}
+      v VEC:COUNT CHUNK-SIZE = if b FLUSH then
+      CHUNK-SIZE v VEC:COUNT - bytes STR:LEN at - min {: n:n :}
+      bytes at n STR:SLICE v VEC:APPEND at n +
+   repeat drop ;
+private
+: READ ( fd ^stream [ str -- ] -- )
+   {: file:fd b:^ sink :} b STREAM-CHUNK @ {: v:^ :}
+   file 0 FD:SEEK
+   b SIZE begin dup 0 > while {: left:n :}
+      left CHUNK-SIZE min {: n:n :} v n VEC:RESIZE-N
+      file v VEC:SPAN FD:READ-EXACT MATCH FD:fill full OF ENDOF eof OF IO ENDOF ;MATCH
+      v VEC:BYTES sink execute left n -
+   repeat drop ;
+public
+\ Replay borrowed pieces synchronously, in order. No returned slice survives
+\ the callback. A failed callback leaves the spool reusable.
+: EACH ( ^stream [ str -- ] -- )
+   {: b:^ sink :} b STREAM-CHUNK @ {: v:^ :}
+   b STREAM-FILE @ MATCH option
+      none OF v VEC:COUNT 0<> if v VEC:BYTES sink execute then ENDOF
+      some OF {: file:fd :}
+         b FLUSH [: file b sink READ ;] [: v 0 VEC:RESIZE-N ;] finally
+      ENDOF
+   ;MATCH ;
+: RESET ( ^stream -- )
+   {: b:^ :} b DROP-FILE b STREAM-CHUNK @ 0 VEC:RESIZE-N 0 b STREAM-LENGTH ! ;
 ;package
