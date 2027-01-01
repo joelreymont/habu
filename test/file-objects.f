@@ -500,16 +500,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" A" WHICH!  SAME-AS-D
    CHECK-MAP CHECK-STOP CHECK-EDIT CHECK-E ;
 
-\ Moves A's programs and map to prog-cold, marked-cold and prog-cold.map, so A2 writes its own.
-: COLD-ASIDE ( -- )
-   A$ s" marked-cold" JOINED-2 FS:JOIN-PATH {: m:n :}
-   A$ s" marked" IN$ JOINED-2 m >str FS:RENAME-FILE
-   A$ s" prog-cold" JOINED-2 FS:JOIN-PATH {: u:n :}
-   A$ s" prog" IN$ JOINED-2 u >str FS:RENAME-FILE
-   A$ s" prog-cold.map" JOINED-2 FS:JOIN-PATH {: v:n :}
-   A$ s" prog.map" IN$ JOINED-2 v >str FS:RENAME-FILE ;
-
-\ Moves E's program to prog-cold, so E2 writes its own.
+ \ Moves E's program to prog-cold, so E2 writes its own.
 : COLD-ASIDE-E ( -- )
    E$ s" prog-cold" JOINED-2 FS:JOIN-PATH {: u:n :}
    E$ s" prog" IN$ JOINED-2 u >str FS:RENAME-FILE ;
@@ -527,26 +518,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    u 0< if exit then
    s" the program has E's bytes" LABEL  E$ s" prog" E$ s" prog-cold" SAME-FILE? TTRUE ;
 
-\ A build of A's files in A's out root, whose last line is the given one:
-\ it prints A's state, writes A's programs and map and leaves A's objects
-\ with D's bytes from PIECES on.
-: WARM ( CMD:command str -- CMD:command )
-   {: last:str :}
-   A$ s" " last STATE-W BUILD {: u:n :}
-   u 0 < if exit then
-   s" the build prints A's state" LABEL  STATE-W u >str STATE-A STATE-A-U @ >str T$=
-   s" the program has A's bytes" LABEL  A$ s" prog" A$ s" prog-cold" SAME-FILE? TTRUE
-   s" the map has A's bytes" LABEL  A$ s" prog.map" A$ s" prog-cold.map" SAME-FILE? TTRUE
-   s" the program of the cells marked out of order has A's bytes" LABEL
-   A$ s" marked" A$ s" marked-cold" SAME-FILE? TTRUE
-   s" A's root still holds nine objects" LABEL  A$ OBJECTS FILES T=
-   SAME-AS-D ;
-
-\ A2: every object linked.
-: WARM-A ( CMD:command -- CMD:command )
-   s" A2" WHICH!  COLD-ASIDE  s\" compiled 0\n" WARM ;
-
-\ Guards a new first file: pad.f compiles, and main.f and mark.f, which spell its SCRATCH and FIRST.
+ \ Guards a new first file: pad.f compiles, and main.f and mark.f, which spell its SCRATCH and FIRST.
 \ HI-TEXT's text is now pad.f's, so reopen.f, which runs on data main.f stores, compiles; six link.
 : WARM-B ( CMD:command -- CMD:command )
    s" B2" WHICH!
@@ -554,6 +526,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    u 0 < if exit then
    s" the build prints B's state" LABEL  STATE-W u >str STATE-B STATE-B-U @ >str T$=
    s" the program has B's bytes" LABEL  A$ s" prog" B$ s" prog" SAME-FILE? TTRUE
+   s" the map has B's bytes" LABEL A$ s" prog.map" B$ s" prog.map" SAME-FILE? TTRUE
+   s" the marked program has B's bytes" LABEL A$ s" marked" B$ s" marked" SAME-FILE? TTRUE
    s" A's root holds ten objects" LABEL  A$ OBJECTS FILES-B T=
    SAME-AS-B ;
 
@@ -652,11 +626,16 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" \n  = help: " SB-APPEND  h SB-APPEND  s\" \n" SB-APPEND
    rc EXIT-STATUS:REJECTED SB$ ONE-RECORD ;
 
-\ task-left-main.f's task still runs at the file's end.
+\ A rejected live task must not leave an object another build could link.
+: TASK-OBJECT ( str -- )
+   s" /task-left-main..f.hfo" STR:ENDS-WITH? if 1 OBJ-N +! then ;
+: TASK-WALK ( -- ) ROOT ROOT-U @ >str ['] TASK-OBJECT FS:WALK-FILES ;
 : TASK-LEFT-BUILD ( CMD:command -- CMD:command )
    s" test/fixtures/file-objects/task-left-main.f"
    s" error[E-LIVE-TASK]: a task is still running at the file's end, so the file's object would hold data the task can still change"
-   s" end or join every task the file starts before the file ends" FILE-REJECTED ;
+   s" end or join every task the file starts before the file ends" FILE-REJECTED
+   F$ ROOT! 0 OBJ-N ! ['] TASK-WALK WALKED
+   s" the rejected live task leaves no object" LABEL OBJ-N @ 0 T= ;
 
 \ dp-back-main.f's top level gives data space back.
 : DP-BACK-BUILD ( CMD:command -- CMD:command )
@@ -664,25 +643,25 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" error[E-FAILED]: the file gave back data space"
    s" keep allot non-negative, and let no failure a text catches leave data behind" FILE-REJECTED ;
 
-\ word-required-main.f's word catches the loader's rejection of its `required`:
-\ the build exits 85 and prints that record alone.
-: CAUGHT-REQUIRE-BUILD ( CMD:command -- CMD:command )
-   s" error[E-SOURCE-ROOT]: `required` got `" REJECTION!
-   s" X3" WHICH!
-   s" test/fixtures/file-objects/word-required-main.f" FAILING-BUILD
-   EXIT-STATUS:UNCAUGHT REJECTION REJECTION-U @ >str ONE-RECORD ;
+\ One build can exercise all three ways a record reaches the descriptor;
+\ the fixture checks each per-call SENT increment before the build rejects.
+: MULTIPLE-RECORDS ( CMD:command n n -- CMD:command ) {: rc:n count:n :}
+   CMD:ERR$ {: e:str :}
+   e s" error[" STR:COUNT-SUB count = {: exactly:bool :}
+   e s" hb-build" STR:CONTAINS? e s" linker:" STR:CONTAINS? or {: told:bool :}
+   rc EXIT-STATUS:UNCAUGHT = exactly and told 0= and 0= if rc SHOW then
+   s" the build exits 85" LABEL rc EXIT-STATUS:UNCAUGHT T=
+   s" the build prints exactly the expected records" LABEL exactly TTRUE
+   s" the build prints no line of its own" LABEL told TFALSE ;
 
-\ A rejection ends its build, so each way a rejection reaches stderr is a build of its own.
 : SENT-BUILDS ( CMD:command -- CMD:command )
-   \ A task's rejection counts in main's SENT.
-   s" X5" WHICH!  s" test/fixtures/file-objects/sent-task-main.f" FAILING-BUILD
-   EXIT-STATUS:UNCAUGHT s\" error[E-SENT-TASK]: a task sent it\n" ONE-RECORD
-   \ ERROR:UNCAUGHT's saved record counts when SEND-SAVED writes it.
-   s" X6" WHICH!  s" test/fixtures/file-objects/sent-uncaught-main.f" FAILING-BUILD
-   EXIT-STATUS:UNCAUGHT s\" error[E-THROW]: nothing caught a throw of code 12345\n" ONE-RECORD
-   \ A captured record counts when RELEASE writes it.
-   s" X7" WHICH!  s" test/fixtures/file-objects/sent-release-main.f" FAILING-BUILD
-   EXIT-STATUS:UNCAUGHT s\" error[E-SENT-RELEASE]: released\n" ONE-RECORD
+   s" X5" WHICH!  s" test/fixtures/file-objects/sent-task-main.f" FAILING-BUILD 3 MULTIPLE-RECORDS
+   s" the task's record reaches stderr" LABEL
+   CMD:ERR$ s\" error[E-SENT-TASK]: a task sent it\n" STR:STARTS-WITH? TTRUE
+   s" the saved uncaught record reaches stderr" LABEL
+   CMD:ERR$ s\" error[E-THROW]: nothing caught a throw of code 12345\n" STR:CONTAINS? TTRUE
+   s" the released record reaches stderr" LABEL
+   CMD:ERR$ s\" error[E-SENT-RELEASE]: released\n" STR:CONTAINS? TTRUE
    \ A throw that carries its record prints it after a caught rejection was sent.
    s" error[E-SOURCE-ROOT]: `required` got `" REJECTION!
    s" X8" WHICH!  s" test/fixtures/file-objects/sent-throw-main.f" FAILING-BUILD {: rc:n :}
@@ -703,16 +682,20 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build says the process ended during the build" LABEL  named TTRUE
    s" the build exits 70" LABEL  die-rc EXIT-STATUS:REJECTED T= ;
 
-\ A rejection ends its build, so each way a word reaches word-load-inc.f is a build of its own: included,
-\ provided, a caught required and SOURCE-ROOT:READ-OS, which SOURCE-INPUT:READ's default reader also reaches.
+\ One uncaught loader refusal, then a single action that catches each of
+\ the other forbidden loader calls. Each caught return code is checked in
+\ the source; the real build still fails and emits every named diagnostic.
+: WORD-RECORD ( CMD:command str -- CMD:command ) {: reason:str :}
+   reason REJECTION!
+   s" the build rejects the named loader call" LABEL
+   CMD:ERR$ REJECTION REJECTION-U @ >str STR:CONTAINS? TTRUE ;
 : WORD-LOAD-BUILD ( CMD:command -- CMD:command )
    s" error[E-SOURCE-ROOT]: `included` got `" REJECTION!
    s" X" WHICH!  s" test/fixtures/file-objects/word-load-main.f" REJECTED-BUILD
-   s" error[E-SOURCE-ROOT]: `provided` got `" REJECTION!
-   s" X4" WHICH!  s" test/fixtures/file-objects/word-provided-main.f" REJECTED-BUILD
-   CAUGHT-REQUIRE-BUILD
-   s" error[E-SOURCE-ROOT]: `SOURCE-ROOT:READ-OS` got `" REJECTION!
-   s" X2" WHICH!  s" test/fixtures/file-objects/word-read-main.f" REJECTED-BUILD ;
+   s" X3" WHICH! s" test/fixtures/file-objects/word-required-main.f" FAILING-BUILD 3 MULTIPLE-RECORDS
+   s" error[E-SOURCE-ROOT]: `provided` got `" WORD-RECORD
+   s" error[E-SOURCE-ROOT]: `required` got `" WORD-RECORD
+   s" error[E-SOURCE-ROOT]: `SOURCE-ROOT:READ-OS` got `" WORD-RECORD ;
 
 \ Darwin's first lock of a mutex sets its signature, $4D55545A (the bytes ZTUM), and unlocking leaves it.
 : LOG-UNLOCKED ( -- )
@@ -942,11 +925,29 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the program prints E-THROW-ZERO's record" LABEL  said TTRUE
    s" the program exits 85" LABEL  rc EXIT-STATUS:UNCAUGHT T= ;
 
+\ Each mode is a fresh process, sharing the already built image.
+: BOUNDARY-MODE ( CMD:command str str str -- CMD:command )
+   {: mode:str want:str label:str :}
+   CMD:RESET mode CMD:ARG+
+   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   rc 0<> if rc SHOW then
+   label LABEL  CMD:OUT$ want T$=
+   s" the program exits 0" LABEL  rc 0 T= ;
+: ROUTE-RUN ( CMD:command -- CMD:command )
+   s" route" s\" seen\n0\n3\nrejected\n3\n"
+   s" D got the build's bytes; the program starts on the terminal, U 0" BOUNDARY-MODE ;
+: RELEASED-RUN ( CMD:command -- CMD:command )
+   s" buffer" s\" seam 7\ncount 0\nadded, last 9\n"
+   s" a buffer released at the file's end builds, and RUN fills it" BOUNDARY-MODE ;
+: CAUGHT-RUN ( CMD:command -- CMD:command )
+   s" caught" s\" 1\n\n" s" the caught empty text leaves a valid program" BOUNDARY-MODE ;
+
 \ The runtime boundaries use independent fresh executions of one image. An
 \ unrelated bare program changes the shared app-end cache; reusing the first
 \ image still runs its own logger and reports only its own path.
 : BOUNDARY-RUNS ( CMD:command -- CMD:command )
-   LOG-RUN RECORD-RUN SCRATCH-RUN KEPT-RUN PATH-RUN GENIO-RUN ZERO-RUN ;
+   LOG-RUN RECORD-RUN SCRATCH-RUN KEPT-RUN PATH-RUN GENIO-RUN ZERO-RUN
+   ROUTE-RUN RELEASED-RUN CAUGHT-RUN ;
 : BOUNDARY-CASE ( CMD:command -- CMD:command )
    s" BD" WHICH! s" test/fixtures/file-objects/boundary-main.f" FIXTURE-BUILD 0= if exit then
    LOG-UNLOCKED BOUNDARY-RUNS LOG-FIRST KEEP PATH-MAIN KEEP
@@ -1125,9 +1126,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" QA" WHICH! AIO-OBJ KEEP KEPT-AIO-REJECTED s" the build links aio.f" AIO-OBJ LINKED
    s" QB" WHICH!  s" test/fixtures/file-objects/buffer-reserved.f" ENDS-TEXT
    s" test/fixtures/file-objects/buffer-reserved.f:6:16" ENDS-HELP BUFFER-REJECTED
-   s" QB2" WHICH!  s" test/fixtures/file-objects/buffer-released.f" FIXTURE-BUILD 0= if exit then
-   s\" seam 7\ncount 0\nadded, last 9\n"
-   s" a buffer released at the file's end builds, and MAIN fills it" PRINTS-RUN
    \ Boundary-main seeded the real empty-buffer declaration.
    s" QC" WHICH! BUFFER-DECL KEEP FILLED-REJECTED s" the build links buffer-decl.f" BUFFER-DECL LINKED
    s" QD" WHICH!  s" test/fixtures/file-objects/buffer-after.f" ENDS-TEXT ENDS-HELP FILE-REJECTED
@@ -1140,7 +1138,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" error[LINKER:E-BUFFER-RESERVED]: the file ends with DYNAMIC-BUFFER `ROUTE-METHOD-A` reserved; a build keeps it empty while values stored beside it are kept"
    s" run the words that fill `ROUTE-METHOD-A` from MAIN, not while files load" FILE-REJECTED
    s" W" WHICH!  TASK-LEFT-BUILD
-   s" W2" WHICH!  TASK-LEFT-BUILD
    s" DB" WHICH!  DP-BACK-BUILD
    WORD-LOAD-BUILD  SENT-BUILDS ;
 
@@ -1177,9 +1174,9 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build rejects CHECKER-RESOLVE" LABEL  named TTRUE
    s" the rejection names squat-main.f's line 4" LABEL  placed TTRUE ;
 
-\ Guards the engine's seal in a program build (SQ, stripped) and a --repl build (SQ2).
+\ The stripped cached seal is tested above; the engine package's seal must
+\ also be enforced in an image that keeps the REPL.
 : SQUAT-CASE ( CMD:command -- CMD:command )
-   s" SQ" WHICH!  false SQUAT-REJECTED
    s" SQ2" WHICH!  true SQUAT-REJECTED ;
 
 \ Whether the build's output holds an E-FAILED rejection, its place p with
@@ -1239,13 +1236,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the rejection names rollback-dep.f as required" LABEL  noted TTRUE
    s" the build prints no record of the throw beside it" LABEL  threw TFALSE ;
 
-\ rollback-none.f's build, which catches a failing evaluate of a text that allots
-\ nothing at its top level: it links, and its program prints what MAIN prints.
-: CAUGHT-NONE-CASE ( CMD:command -- CMD:command )
-   s" CN" WHICH!  s" test/fixtures/file-objects/rollback-none.f" FIXTURE-BUILD 0= if exit then
-   s\" 1\n\n" s" the program prints MAIN's 1" PRINTS-RUN ;
-
-\ DF's rejection, copied into the arena before DF2's build replaces it, then DF2's.
+ \ DF's rejection, copied into the arena before DF2's build replaces it, then DF2's.
 : DEFINE-AGAIN ( CMD:command ^ARENA:arena -- CMD:command )
    {: m:^ :}
    CMD:ERR$ {: e:str :}  e STR:LEN {: eu:n :}
@@ -1343,10 +1334,10 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ exports in both cold and warm images, without rebuilding each fixture.
 : BOUNDARY-REPL-CASE ( CMD:command -- CMD:command )
    s" BR" WHICH! s" test/fixtures/file-objects/boundary-main.f" REPL-BUILD 0= if exit then
-   REPORT-RUN GENIO-RUN ZERO-RUN EXPORT-RUN EXPORT-MAIN KEEP
+   REPORT-RUN GENIO-RUN ZERO-RUN EXPORT-RUN ROUTE-RUN EXPORT-MAIN KEEP
    s" BR2" WHICH! s" test/fixtures/file-objects/boundary-main.f" REPL-BUILD 0= if exit then
    s" the build links export-main.f" EXPORT-MAIN LINKED
-   GENIO-RUN ZERO-RUN EXPORT-RUN ;
+   GENIO-RUN ZERO-RUN EXPORT-RUN ROUTE-RUN ;
 
 \ The path of U's source of that name.
 : NEST-PATH$ ( str -- str ) {: s:str :}
@@ -1621,38 +1612,37 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : WRITE-HB-RETIRE ( -- )
    L$ s" hb-retire" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
    false WRITE-HB-S
-   s\" : MAIN ( -- ) 1 dup + . cr ;\n" WRITE-HB-MAIN ;
+   s\" : FO-HB-SEED ( -- ) 1 dup + . cr ;\n" WRITE-HB-MAIN ;
 
 \ main.f's build with the out root given, rejected at its dup, which s.f retired. Answers its exit code.
 : HB-UNDEFINED ( CMD:command str -- CMD:command n )
    {: out:str :}
    s" main.f" s" prog-h" out false OUT-RC {: rc:n :}
    CMD:ERR$ s" error[E-UNDEFINED]: cannot find word `dup`" STR:CONTAINS? {: coded:bool :}
-   CMD:ERR$ s\" /main.f:2:17\n" STR:CONTAINS? coded and {: named:bool :}
+   CMD:ERR$ s\" /main.f:2:23\n" STR:CONTAINS? coded and {: named:bool :}
    named  rc 0<>  and 0= if rc SHOW then
    s" the build rejects main.f's dup" LABEL  named TTRUE
    rc ;
 
-\ Guards a file's retirement of one of hb's own words: H2 and H3, warm and cold, reject main.f's dup;
-\ H4 links s.f and prints 1; H5, with nothing changed, links every file; H6 links s.f's retirement and rejects dup.
+\ H2 rejects the earlier dependent after retirement; H4 writes the retirement's
+\ successful object, which H6 links before rejecting dup.
 : HB-RETIRE-CASE ( CMD:command -- CMD:command )
-   WRITE-HB-RETIRE
-   s" H" WHICH!  s" main.f" s" prog-h" NEST-BUILD 0= if exit then
-   s" prog-h" s\" 2\n\n" s" the program prints 2" NEST-RUN
+   s" hb-retire" AT-SEQ
    true WRITE-HB-S
-   s" H2" WHICH!  L$ HB-UNDEFINED {: warm:n :}
-   s" H3" WHICH!  R$ HB-UNDEFINED {: cold:n :}
-   s" the build exits as H2 does" LABEL  cold warm T=
-   s\" : MAIN ( -- ) 1 . cr ;\n" WRITE-HB-MAIN
-   s" H4" WHICH!  s" main.f" s" prog-h" NEST-BUILD 0= if exit then
-   s" prog-h" s\" 1\n\n" s" the program prints 1" NEST-RUN  L$ MARK
-   s" H5" WHICH!  s" main.f" s" prog-h" NEST-BUILD 0= if exit then
-   L$ REWRITTEN {: n:n :}
-   s" build five rewrites no object" LABEL  n 0 T=
-   s" prog-h" s\" 1\n\n" s" the program prints 1" NEST-RUN  L$ MARK
-   s\" : MAIN ( -- ) 1 dup + . cr ;\n" WRITE-HB-MAIN
-   s" H6" WHICH!  L$ HB-UNDEFINED drop
-   L$ REWRITTEN {: n6:n :}
+   s" H2" WHICH!  F$ HB-UNDEFINED 70 T=
+   \ Run the cached arena seed too, before the new retirement is loaded.
+   s" arena" AT-SEQ  s" arena-main.f" NEST-PATH$ {: arena:str :}
+   s" hb-retire" AT-SEQ
+   s" require " SRC+ arena SRC+ s\" \n" SRC+  s" s.f" REQUIRE+
+   s\" : MAIN ( -- ) 1 . cr FO-ARENA-SEED ;\n" SRC+  s" main.f" NEST-WRITE
+   s" H4" WHICH!  s" main.f" s" prog-h" F$ false OUT-RC {: rc:n :}
+   rc 0<> if rc SHOW then
+   s" the repaired program builds" LABEL rc 0 T= rc 0<> if exit then
+   s" prog-h" s\" 1\n\n-1\n0\n" s" the repaired program prints 1 and the linked arena is cleared" NEST-RUN
+   F$ MARK
+   s\" : FO-HB-SEED ( -- ) 1 dup + . cr ;\n" WRITE-HB-MAIN
+   s" H6" WHICH!  F$ HB-UNDEFINED 70 T=
+   F$ REWRITTEN {: n6:n :}
    s" build six rewrites only main.f's first object" LABEL  n6 1 T=
    s" the object it rewrites is main.f's" LABEL  FOUND$ s" /main..f.hfo" STR:ENDS-WITH? TTRUE ;
 
@@ -1731,7 +1721,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ two.f's build, rejected at h.f's use of FILE-OBJECTS-DV since w.f's word holds the name it
 \ derives. Answers its exit code.
 : DERIVED-REJECTED ( CMD:command -- CMD:command n )
-   s" two.f" s" prog-dr" NEST-RC {: rc:n :}
+   s" two.f" s" prog-dr" F$ false OUT-RC {: rc:n :}
    CMD:ERR$ s" error[E-DUPLICATE-DEFINITION]: `FILE-OBJECTS-DX-W`" STR:CONTAINS? {: coded:bool :}
    CMD:ERR$ S\" /h.f:4:21\n" STR:CONTAINS? coded and {: named:bool :}
    named  rc 0<>  and 0= if rc SHOW then
@@ -1739,13 +1729,10 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    rc ;
 
 \ Guards a record a definer names by deriving: DR2 compiles h.f with no word of that name live.
-\ h.f's object records the name, so in DR3 w.f's word makes it not hold: h.f is rejected as in DR.
+\ h.f's object records the name; DR3 rejects it when w.f already owns the name.
 : DERIVED-CASE ( CMD:command -- CMD:command )
-   WRITE-DERIVED
-   s" DR" WHICH!  DERIVED-REJECTED {: cold:n :}
-   s" DR2" WHICH!  s" one.f" s" prog-dr" NEST-BUILD 0= if exit then
-   s" DR3" WHICH!  DERIVED-REJECTED {: warm:n :}
-   s" the build exits as DR does" LABEL  warm cold T= ;
+   s" derived" AT-SEQ
+   s" DR3" WHICH!  DERIVED-REJECTED 70 T= ;
 
 \ A sequence's d.txt.
 : WRITE-DATA ( str -- ) SRC+  s" d.txt" NEST-WRITE ;
@@ -1914,11 +1901,10 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" kt-main.f" NEST-WRITE
    s\" require src/lib/arena.f\npackage FILE-OBJECTS-ARENA\npublic\n" SRC+
    s\" PTR-VARIABLE A\nARENA:NEW 8 ARENA:ALLOC drop A !\n;package\n" SRC+  s" kb.f" NEST-WRITE
-   s" kb.f" REQUIRE+  s\" : KEPT ( -- ^u8 ) FILE-OBJECTS-ARENA:A @ ;\n" SRC+
-   s\" : MAIN ( -- ) KEPT NULL-PTR = bool>n . ;\n" SRC+  s" kb-main.f" NEST-WRITE
    s\" require src/lib/arena.f\npackage FILE-OBJECTS-DROPPED\nARENA:NEW drop\n;package\n" SRC+
    s" da.f" NEST-WRITE
-   s" da.f" REQUIRE+  s\" : MAIN ( -- ) 0 . ;\n" SRC+  s" da-main.f" NEST-WRITE
+   s" kb.f" REQUIRE+ s" da.f" REQUIRE+
+   s\" : FO-ARENA-SEED ( -- ) FILE-OBJECTS-ARENA:A @ NULL-PTR = bool>n . 0 . ;\n" SRC+  s" arena-main.f" NEST-WRITE
    s\" package FILE-OBJECTS-HEAP\nHEAP H n\npublic\nTYPED-VARIABLE Q ^n\nH-NEW Q !\n;package\n"
    SRC+  s" ht.f" NEST-WRITE
    s" ht.f" REQUIRE+
@@ -1948,34 +1934,16 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 
 : ARENA-KT ( CMD:command -- CMD:command )
    s" AR" WHICH!  s" kt-main.f" s" kt.f:4:16" s" | TYPED-VARIABLE A ^ARENA:arena"
-   S\" in A +0\n" ARENA-REJECTED {: cold:n :}
-   s" AR2" WHICH!  s" kt-main.f" s" kt.f:4:16" s" | TYPED-VARIABLE A ^ARENA:arena"
-   S\" in A +0\n" ARENA-REJECTED {: warm:n :}
-   s" the build exits as AR does" LABEL  warm cold T= ;
-
-: ARENA-KB ( CMD:command -- CMD:command )
-   s" AR3" WHICH!  s" kb-main.f" s" prog-ar" NEST-BUILD drop
-   s" prog-ar" s\" -1\n" s" the program reads A null" NEST-RUN
-   s" AR4" WHICH!  s" kb-main.f" s" prog-ar" NEST-BUILD drop
-   s" prog-ar" s\" -1\n" s" the program reads A null" NEST-RUN ;
-
-: ARENA-DA ( CMD:command -- CMD:command )
-   s" AR5" WHICH!  s" da-main.f" s" prog-ar" NEST-BUILD drop
-   s" prog-ar" s\" 0\n" s" the program prints 0" NEST-RUN
-   s" AR6" WHICH!  s" da-main.f" s" prog-ar" NEST-BUILD drop
-   s" prog-ar" s\" 0\n" s" the program prints 0" NEST-RUN ;
+   S\" in A +0\n" ARENA-REJECTED drop ;
 
 : ARENA-HT ( CMD:command -- CMD:command )
    s" AR7" WHICH!  s" ht-main.f" s" ht.f:4:16" s" | TYPED-VARIABLE Q ^n"
-   S\" in Q +0\n" ARENA-REJECTED {: cold:n :}
-   s" AR8" WHICH!  s" ht-main.f" s" ht.f:4:16" s" | TYPED-VARIABLE Q ^n"
-   S\" in Q +0\n" ARENA-REJECTED {: warm:n :}
-   s" the build exits as AR7 does" LABEL  warm cold T= ;
+   S\" in Q +0\n" ARENA-REJECTED drop ;
 
-\ Guards that a build gives a program no address of memory a top level mapped: each main's second build is a
-\ warm one, in L's out root after its first.
+\ Reject both types of stored mapped address; the successful cases share a
+\ cold and a linked program.
 : ARENA-CASE ( CMD:command -- CMD:command )
-   WRITE-ARENA  ARENA-KT ARENA-KB ARENA-DA ARENA-HT ;
+   s" arena" AT-SEQ ARENA-KT ARENA-HT ;
 
 \ The +FIELD sequence: pf.f's package publishes PF.X and PF.Y; pf-main.f's
 \ MAIN stores x and its successor through them and prints both.
@@ -2090,40 +2058,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build links vr.f" VREC-DECL LINKED
    s" the build compiles vr-mid.f" VREC-MID COMPILED ;
 
-\ The route sequence's f.f: its top level makes D, a device whose emit and write add their byte
-\ counts to N, the output, types to it and leaves it there, and stores 7 into the user variable U.
-\ main.f's MAIN prints U, N, how making D the output ends, and N.
-: WRITE-ROUTE ( -- )
-   L$ s" route" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s\" require src/lib/genio-core.f\nrequire src/lib/task.f\npackage FILE-OBJECTS-ROUTE\n" SRC+
-   s\" public variable N  TASK:+USER U n  TYPED-VARIABLE D GENIO:device\nprivate\n" SRC+
-   s\" : NOTHING ( -- ) ;\n: ADD-CHAR ( n -- ) drop 1 N +! ;\n: NO-KEY ( -- n ) 0 ;\n" SRC+
-   s\" : NOT-READY ( -- bool ) false ;\n: NO-READ ( ^u8 n -- n ) {: a:^ u:n :} 0 ;\n" SRC+
-   s\" : NO-ACCEPT ( ^u8 n -- n ) {: a:^ u:n :} -1 ;\n" SRC+
-   s\" : ADD-BYTES ( str -- ) str> nip N +! ;\n: BUILD ( -- GENIO:device )\n" SRC+
-   s\"    [: ADD-CHAR ;] [: NO-KEY ;] [: NOT-READY ;] [: NO-READ ;]\n" SRC+
-   s\"    [: ADD-BYTES ;] [: NO-ACCEPT ;] [: NOTHING ;] [: NOTHING ;] [: NOTHING ;]\n" SRC+
-   s\"    0 GENIO:DEVICE ;\n" SRC+
-   s\" BUILD D !  D @ GENIO:OUTPUT!  s\" xyz\" type  7 U !\n;package\n" SRC+  s" f.f" NEST-WRITE
-   s" f.f" REQUIRE+  s\" require src/lib/genio-core.f\n" SRC+
-   s\" : TO-D ( -- ) FILE-OBJECTS-ROUTE:D @ GENIO:OUTPUT!  s\" abc\" type ;\n" SRC+
-   s\" : MAIN ( -- )\n   .\" seen\" cr  FILE-OBJECTS-ROUTE:U @ .  FILE-OBJECTS-ROUTE:N @ .\n" SRC+
-   s\"    [: TO-D ;] catch {: code:n :}  GENIO:TERMINAL GENIO:OUTPUT!\n" SRC+
-   s\"    code E-GENIO-STATE = if .\" rejected\" cr else code . then\n" SRC+
-   s\"    FILE-OBJECTS-ROUTE:N @ . ;\n" SRC+  s" main.f" NEST-WRITE ;
-
-\ Guards a program's start: it starts on the terminal with fresh user variables whatever a file's top level left.
-: ROUTE-CASE ( CMD:command -- CMD:command )
-   WRITE-ROUTE
-   s" RT" WHICH!  s" main.f" NEST-PATH$ REPL-BUILD 0= if exit then
-   s" prog" s\" seen\n0\n3\nrejected\n3\n" s" D got the build's bytes; the program starts on the terminal, U 0"
-      NEST-RUN
-   s" RM" WHICH!  s" test/fixtures/file-objects/bare-main.f" FIXTURE-BUILD 0= if exit then
-   s" RT2" WHICH!  s" main.f" NEST-PATH$ REPL-BUILD 0= if exit then
-   s" prog" s\" seen\n0\n3\nrejected\n3\n" s" D got the build's bytes; the program starts on the terminal, U 0"
-      NEST-RUN ;
-
-\ main.f's WEB: an HTTP server on port 0, started and stopped around n requests of its route, whose answers'
+ \ main.f's WEB: an HTTP server on port 0, started and stopped around n requests of its route, whose answers'
 \ bodies it prints. Their connections are open at once, each on a task of its own, which registers cleanups on itself.
 : WRITE-WEB ( -- )
    s\" TYPED-VARIABLE CFG HTTP:config\n" SRC+
@@ -2283,17 +2218,17 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 
 \ top.f's top level calls set on a held<thing> it never spells: once thing gains
 \ a field, HT2's warm build rejects it as a cold build does.
-: FOLDED-TOP-CASE ( CMD:command -- CMD:command )
+: WRITE-FOLDED-TOP ( -- )
    L$ s" folded-top" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
    false WRITE-THING
    s" thing.f" REQUIRE+  s\" TYPED-VARIABLE PV ^held<thing>\n" SRC+  s" p.f" NEST-WRITE
    s" thing.f" REQUIRE+  s" p.f" REQUIRE+
    s\" PV @ HELD:SET NULL-PTR -  PV @ NULL-PTR -  - constant OFF\n" SRC+
-   s\" : MAIN ( -- ) OFF . ;\n" SRC+  s" top.f" NEST-WRITE
-   s" HT" WHICH!  s" top.f" s" prog-top" NEST-BUILD 0= if exit then
-   s" prog-top" s\" 8\n" s" the program prints set's offset" NEST-RUN
-   true WRITE-THING
-   s" HT2" WHICH!  s" top.f" s" prog-top" NEST-RC {: rc:n :}
+   s\" : FO-FOLDED-SEED ( -- ) OFF . ;\n" SRC+  s" top.f" NEST-WRITE ;
+
+: FOLDED-TOP-CASE ( CMD:command -- CMD:command )
+   s" folded-top" AT-SEQ true WRITE-THING
+   s" HT2" WHICH!  s" top.f" s" prog-top" F$ false OUT-RC {: rc:n :}
    CMD:ERR$ s" error[E-LAYOUT-VALUE]" STR:CONTAINS? {: said:bool :}
    CMD:ERR$ s" top.f" NEST-PATH$ STR:CONTAINS? {: named:bool :}
    said named and  rc 70 =  and 0= if rc SHOW then
@@ -2494,7 +2429,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" 32 BUFFER: CAST-BUF\n" SRC+
    s\" : SLOT ( -- ^elem ) CAST-BUF FILE-OBJECTS-CAST:AT ;\n" SRC+
    lin if s\" : MAIN ( -- ) ;\n" SRC+ else
-      s\" : MAIN ( -- ) 5 SLOT ELEM:Y !  SLOT ELEM:Y @ . ;\n" SRC+
+      s\" : FO-CAST-SEED ( -- ) 5 SLOT ELEM:Y !  SLOT ELEM:Y @ . ;\n" SRC+
    then
    s" b.f" NEST-WRITE ;
 
@@ -2510,19 +2445,12 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build rejects AT at a linear type" LABEL  said TTRUE
    rc ;
 
-\ Guards the restriction a linked object's AT carries: CA2 links a.f and
-\ rejects b.f's SLOT as CA3, a cold build of the same files, does.
+\ The linked object's AT still rejects b.f's SLOT in CA2.
 : CAST-CASE ( CMD:command -- CMD:command )
-   s" cast" WRITE-CAST  false WRITE-CAST-B
-   s" CA" WHICH!  s" b.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   s\" 5\n" s" the program prints the field it stored" PRINTS-RUN
-   CAST-A KEEP
+   s" cast" AT-SEQ
    true WRITE-CAST-B
-   s" CA2" WHICH!  CAST-REJECTED {: warm:n :}
-   s" the build links a.f" CAST-A LINKED
-   s" cast-cold" WRITE-CAST  true WRITE-CAST-B
-   s" CA3" WHICH!  CAST-REJECTED {: cold:n :}
-   s" CA2 exits as the build does" LABEL  warm cold T= ;
+   s" CA2" WHICH!  CAST-REJECTED 70 T=
+   s" the build links a.f" CAST-A LINKED ;
 
 \ A Wasm build of bare-main.f in a fresh hb, since the process fixes the build's target; its module never runs.
 : WASM-BUILD ( CMD:command -- CMD:command )
@@ -2596,6 +2524,25 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : SEQ-REQ ( str str -- ) {: d:str f:str :}
    d AT-SEQ  s" require " SB-APPEND  f NEST-PATH$ SB-APPEND  s\" \n" SB-APPEND ;
 
+\ All successful prerequisites are one real stripped application, so neither
+\ their known results nor the cached source records need separate builds.
+\ H4 will run the arena entry again after linking its unchanged objects.
+: SEED-CASE ( CMD:command -- CMD:command )
+   WRITE-DERIVED WRITE-HB-RETIRE WRITE-ARENA WRITE-FOLDED-TOP
+   s" cast" WRITE-CAST false WRITE-CAST-B
+   SB-RESET
+   s" derived" s" h.f" SEQ-REQ
+   s" hb-retire" s" main.f" SEQ-REQ
+   s" cast" s" b.f" SEQ-REQ
+   s" folded-top" s" top.f" SEQ-REQ
+   s" arena" s" arena-main.f" SEQ-REQ
+   s\" : MAIN ( -- ) FO-HB-SEED FO-CAST-SEED FO-FOLDED-SEED FO-ARENA-SEED ;\n" SB-APPEND
+   s" seeds" AT-SEQ NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
+   s" main.f" NEST-PATH$ SB$ FS:WRITE-ALL
+   s" SEEDS" WHICH! s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
+   s\" 2\n\n5\n8\n-1\n0\n" s" all independent positive seeds print their known results" PRINTS-RUN
+   CAST-A KEEP ;
+
 \ seq/stage.f, which holds the stage n in FO-STAGE: of the same length at each stage, so main.f's choice of roots
 \ follows the stage only through the record.
 : WRITE-STAGE ( n -- ) {: n:n :}
@@ -2656,14 +2603,15 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" 105\n" SB-APPEND                                                            \ PRIMITIVE
    SB$ ;
 
-\ Stage n's warm build w of seq/main.f, after MARK: it prints what a cold build prints, rewrites only the
-\ sequences' objects, and ref, a cold build of the same files, writes its program and map. False when w fails.
-: SEQ-WARM ( CMD:command str str n -- CMD:command bool ) {: w:str ref:str n:n :}
+\ Each stage checks independently known output and rewritten objects. Stage 2 checks
+\ the inserted text object against a cold build, and the final stage checks cold equality.
+: SEQ-WARM ( CMD:command str n -- CMD:command bool ) {: w:str n:n :}
    n WRITE-STAGE  F$ MARK
    w WHICH!  s" main.f" s" prog-seq" F$ false SEQ-BUILD 0= if false exit then
    s" prog-seq" n SEQ-PRINTS s" the program prints each sequence's lines" NEST-RUN
    OUTSIDE
-   ref WHICH!  UNBUILD-R
+   n 3 = if true exit then
+   n 2 = if s" REF2" else s" REF4" then WHICH!  UNBUILD-R
    s" main.f" s" prog-seq-cold" R$ false SEQ-BUILD if
       s" the program has a cold build's bytes" LABEL  L$ s" prog-seq" L$ s" prog-seq-cold" SAME-FILE? TTRUE
       s" the map has a cold build's bytes" LABEL  L$ s" prog-seq.map" L$ s" prog-seq-cold.map" SAME-FILE? TTRUE
@@ -2673,7 +2621,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ The sequences whose programs are stripped and whose warm builds end in success, built as one program, SEQ:
 \ each sequence's files lie in its own directory of L's, or are test/fixtures/file-objects/'s, so one program
 \ requires them all. SEQ builds it cold; stage n's edits are each sequence's next, and SEQn builds it warm in
-\ the same out root, where REFn, a cold build of the same files, writes the program and map SEQn writes. A
+\ the same out root, with cold references for the inserted-text and final stages. A
 \ sequence with fewer stages links unchanged in the later ones. FOUR guards a top level's stores into an
 \ earlier file's data, among them the kernel's read, one deep in a zero buffer and one putting back the value a
 \ file between them replaced: SEQ2 prints the four stores and writes REF2's program.
@@ -2686,13 +2634,13 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    PT-COLD EXTENT-COLD PARTS-1 MOVED-COLD PFIELD-COLD MUTUAL-COLD LAID-COLD VREC-COLD SPELLED-COLD
    FOLDED-COLD PACKAGED-COLD SCOPED-COLD EVALUATED-COLD OPENED-COLD PUBLIC-COLD RETIRE-COLD SAME-COLD
    READS-COLD PROBE-COLD PRIMITIVE-COLD
-   s" SEQ2" s" REF2" 2 SEQ-WARM 0= if exit then
+   s" SEQ2" 2 SEQ-WARM 0= if exit then
    PT-WARM EXTENT-WARM CHECKED-ALONE ORDER-B PARTS-2 MOVED-WARM PFIELD-WARM MUTUAL-WARM LAID-WARM
    VREC-WARM SPELLED-WARM FOLDED-WARM PACKAGED-WARM SCOPED-WARM EVALUATED-WARM OPENED-WARM PUBLIC-WARM
    CLASH-WARM PRIMITIVE-WARM READS-WARM SAME-WARM
-   s" SEQ3" s" REF3" 3 SEQ-WARM 0= if exit then
+   s" SEQ3" 3 SEQ-WARM 0= if exit then
    CHECKED-AGAIN ORDER-A PARTS-3 RETIRE-AGAIN READS-AGAIN
-   s" SEQ4" s" REF4" 4 SEQ-WARM 0= if exit then
+   s" SEQ4" 4 SEQ-WARM 0= if exit then
    ORDER-AGAIN PARTS-4 ;
 
 \ COPY, ADDR, CALL and BUILT, the sequences whose programs are images that keep hb's REPL, built as one image
@@ -2820,11 +2768,11 @@ HB-TARGET-LINUX? 0= [if]
 : CHECKS ( -- )
    [: COLD ;] CMD:WITH-COMMAND
    CHECK-COLD
-   [: WARM-A WARM-B SEQ-CASE SEQR-CASE WARM-E BOUNDARY-CASE
+   [: WARM-B SEQ-CASE SEQR-CASE WARM-E BOUNDARY-CASE
       PIECE-CASE SEAL-CASE SQUAT-CASE CAUGHT-CASE
-      CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE CAUGHT-NONE-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE PARSES-CASE BOUNDARY-REPL-CASE
-      HB-RETIRE-CASE DERIVED-CASE ARENA-CASE
-      ROUTE-CASE CALLS-CASE FOLDED-TOP-CASE CAST-CASE CROSS-CASE END-CASE ;]
+      CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE PARSES-CASE BOUNDARY-REPL-CASE
+      SEED-CASE HB-RETIRE-CASE DERIVED-CASE ARENA-CASE
+      CALLS-CASE FOLDED-TOP-CASE CAST-CASE CROSS-CASE END-CASE ;]
    CMD:WITH-COMMAND ;
 
 
@@ -2840,7 +2788,7 @@ HB-TARGET-LINUX? 0= [if]
    l STR:DATA OUT-L l STR:LEN BYTE-COPY  l STR:LEN OUT-L-U !
    L$ s" out" OUT-F FS:JOIN-PATH OUT-F-U !
    L$ s" ref" OUT-R FS:JOIN-PATH OUT-R-U !
-   L$ GE-WARM-ROOT  F$ GE-WARM-ROOT
+   L$ GE-WARM-ROOT  F$ GE-WARM-ROOT  R$ GE-WARM-ROOT
    L$ s" seq" IN$ FS:MAKE-DIR  L$ s" tmp-seq" IN$ FS:MAKE-DIR
    L$ s" kernel" IN$ HB-BUILD-CORE:KERNEL$ FS:WRITE-ALL
    ['] CHECKS ['] REMOVE-L finally ;

@@ -1,5 +1,5 @@
 \ buffer-released.f - buffer-reserved.f with its top level releasing ENDS and
-\ zeroing the count: the build passes, and MAIN finds count 0 and adds one.
+\ zeroing the count: the build passes, and RUN finds count 0 and adds one.
 
 package FILE-OBJECTS-BUFFER-RELEASED
 DYNAMIC-BUFFER ENDS n
@@ -17,8 +17,8 @@ BIND
 5 ADD+
 ENDS-RELEASE  0 N-KEYS !
 
-global
-: MAIN ( -- )
+public
+: RUN ( -- )
    s" seam " type SEAM .
    s" count " type N-KEYS @ .
    9 ADD+

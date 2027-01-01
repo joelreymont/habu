@@ -16,6 +16,9 @@ require test/fixtures/file-objects/path-main.f
 require test/fixtures/file-objects/kept-genio.f
 require test/fixtures/file-objects/zero-main.f
 require test/fixtures/file-objects/export-main.f
+require test/fixtures/file-objects/buffer-released.f
+require test/fixtures/file-objects/rollback-none.f
+require test/fixtures/file-objects/route.f
 
 : MAIN ( -- )
    SCRIPT-ARGC 0= if exit then
@@ -26,4 +29,7 @@ require test/fixtures/file-objects/export-main.f
    mode s" kept" STR:= if FILE-OBJECTS-KEPT-MAIN:CHECK exit then
    mode s" path" STR:= if FILE-OBJECTS-PATH-MAIN:SHOW exit then
    mode s" genio" STR:= if FILE-OBJECTS-KEPT-GENIO:CHECK exit then
+   mode s" route" STR:= if FILE-OBJECTS-ROUTE:RUN exit then
+   mode s" buffer" STR:= if FILE-OBJECTS-BUFFER-RELEASED:RUN exit then
+   mode s" caught" STR:= if FILE-OBJECTS-ROLLBACK-NONE:RUN exit then
    mode s" zero" STR:= if FILE-OBJECTS-ZERO:RAISE then ;

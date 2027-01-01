@@ -231,8 +231,7 @@ SUITE link-run
    test/compiler/link-run.f
 ;SUITE
 
-\ file-objects.f builds three files into a program, runs it and counts the
-\ files the build compiled.
+\ The generated program checks incremental outputs, reuse and damaged objects.
 SUITE file-objects-min
    test/file-objects-min.f
 ;SUITE

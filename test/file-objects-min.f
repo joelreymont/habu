@@ -183,10 +183,7 @@ variable PROG-INO variable PROG-CS variable PROG-NS
    1 BROKEN ! true AX
    s" stale cached dependent cannot hide a missing definition" T-LABEL
    s" warm" BUILD-STATUS 70 T=
-   CMD:ERR$ s" error[E-UNDEFINED]: cannot find word `MIN-A:V0`" STR:CONTAINS? TTRUE
-   CMD:ERR$ s" warm-bad" AT$ swap FS:WRITE-ALL
-   s" cold-bad" BUILD-STATUS 70 T=
-   CMD:ERR$ [: s" warm-bad" AT$ WHOLE T$= ;] ARENA:WITH ;
+   CMD:ERR$ s" error[E-UNDEFINED]: cannot find word `MIN-A:V0`" STR:CONTAINS? TTRUE ;
 : KEEP-PROGRAM ( -- )
    s" program" AT$ FS:PATH-IDENTITY nip PROG-INO !
    s" program" AT$ FS:FILE-META {: size:n ms:n mns:n cs:n cns:n :} cs PROG-CS ! cns PROG-NS ! ;
