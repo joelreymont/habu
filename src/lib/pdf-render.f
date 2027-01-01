@@ -112,6 +112,14 @@ GROUP-SIDE GROUP-ROW * constant GROUP-BYTES
       none OF s bytes x y w h GROUP-ROW RASTER:OPAQUE-OVER ENDOF
       some OF {: v:^ :} bytes x y w h GROUP-ROW id v PDF-VISIBILITY:SOURCE ENDOF
    ;MATCH ;
+: GROUP-TILES ( ^page ^PDF-GRAPHICS:style bool n n n n n ^ARENA:arena -- )
+   {: p:^ style:^ even:bool id:n left:n top:n right:n bottom:n a:^ :}
+   a ARENA:ALLOCATOR GROUP-BYTES ALLOC:BYTES >str {: bytes:str :}
+   bottom GROUP-SIDE 1- + GROUP-SIDE / top GROUP-SIDE / ?do
+      right GROUP-SIDE 1- + GROUP-SIDE / left GROUP-SIDE / ?do
+         p style even id i GROUP-SIDE * j GROUP-SIDE * bytes GROUP-TILE
+      loop
+   loop ;
 : COMBINED ( ^page ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix bool n -- )
    {: p:^ style:^ ctm:PDF-GRAPHICS:matrix even:bool id:n :} p PAGE-RASTER @ {: s:^ :}
    s false RASTER:BOUNDS {: fx:n fy:n fw:n fh:n :}
@@ -123,13 +131,7 @@ GROUP-SIDE GROUP-ROW * constant GROUP-BYTES
    {: left:n top:n right:n bottom:n :}
    left right >= top bottom >= or if exit then
    ARENA:NEW {: a:^ :}
-   a ARENA:ALLOCATOR GROUP-BYTES ALLOC:BYTES >str {: bytes:str :}
-   [:
-      bottom GROUP-SIDE 1- + GROUP-SIDE / top GROUP-SIDE / ?do
-         right GROUP-SIDE 1- + GROUP-SIDE / left GROUP-SIDE / ?do
-            p style even id i GROUP-SIDE * j GROUP-SIDE * bytes GROUP-TILE
-         loop
-      loop ;] [: a ARENA:RELEASE ;] finally ;
+   [: p style even id left top right bottom a GROUP-TILES ;] [: a ARENA:RELEASE ;] finally ;
 : GLYPH-ID ( ^page -- n )
    PAGE-VISIBILITY @ MATCH nullable
       none OF 0 ENDOF some OF PDF-VISIBILITY:GLYPH ENDOF ;MATCH ;
