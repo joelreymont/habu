@@ -7,6 +7,9 @@ require src/lib/memory.f
 require src/lib/adt/nullable.f
 require src/lib/adt/result.f
 require src/lib/task.f
+require src/lib/fs.f
+require src/lib/os-limit.f
+require src/lib/os-memory.f
 require src/lib/test/assert.f
 require src/lib/test/wait.f
 
@@ -465,6 +468,72 @@ defer WBP-NEST ( n -- )
    WBP-LEN BYTES-ALLOC-LEN [: WBP-MIXED-OUTER ;] WITH-BYTES
    WBP-REENTER
    WBP-EXIT ;
+
+HB-TARGET-LINUX? [if]
+\ Over 64 MiB, so MEM:ALLOC-ALIGNED's first ask takes the place the system
+\ chooses, and a page past a multiple of MEM-64K.
+$6001000 constant LIM-BYTES
+128 constant STATM-CAP
+create STATM STATM-CAP allot
+
+: VM-BYTES ( -- n )
+   s" /proc/self/statm" STATM STATM-CAP FS:READ-ALL {: u:n :}
+   0 u 0 ?do
+      STATM i + c@ dup $20 = if drop unloop OS-MEMORY:PAGE-SIZE * exit then
+      $30 - swap 10 * +
+   loop
+   E-PRIMARY throw ;
+
+\ Whether the system answers LIM-BYTES off the multiple, as it then answers the
+\ next such ask. A chunk on it stays mapped: the next answer ends where it starts.
+: OFF-MULTIPLE? ( -- bool )
+   LIM-BYTES MEM-ALLOC-PTR {: p:^ :}
+   p PTR>N MEM-64K mod 0= if false exit then
+   p LIM-BYTES BYTES-ALLOC-LEN RELEASE-BYTES true ;
+
+: SOFT-LIMIT ( n -- )
+   OS-LIMIT:ADDRESS-SPACE OS-LIMIT:GET nip OS-LIMIT:ADDRESS-SPACE OS-LIMIT:SET ;
+
+\ Runs the body with room for LIM-BYTES and `more` bytes. The first VM-BYTES maps
+\ what the second then does not.
+: WITH-ROOM ( n [ -- ] -- )
+   {: more:n body :}
+   VM-BYTES drop
+   begin OFF-MULTIPLE? until
+   VM-BYTES LIM-BYTES + more + SOFT-LIMIT
+   s" the first answer is off the multiple" T-LABEL
+   OFF-MULTIPLE? TTRUE
+   body execute
+   OS-LIMIT:ADDRESS-SPACE OS-LIMIT:GET nip SOFT-LIMIT ;
+
+: LIM-TAKE ( n -- )
+   {: bytes:n :}
+   bytes BYTES-ALLOC-LEN ALLOC-ALIGNED drop {: a:^ :}
+   a PTR>N MEM-64K mod 0 T=
+   a c@ 0 T=
+   a bytes 1- + c@ 0 T=
+   MEMT-MARK-A a c!
+   MEMT-MARK-Z a bytes 1- + c! ;
+
+: LIM-FITS ( -- )
+   s" chunks the limit has room for are mapped" T-LABEL
+   [: LIM-BYTES LIM-TAKE  16384 LIM-TAKE  16384 LIM-TAKE ;] catch 0 T= ;
+
+: LIM-REFUSED ( -- )
+   s" a chunk the limit has no room to trim is refused" T-LABEL
+   [: LIM-BYTES LIM-TAKE ;] catch E-MEM-MAP T=
+   REJECTION:SEND-SAVED ;
+
+: LIM-FITS-CHILD ( -- )
+   T-RESET
+   $2000000 [: LIM-FITS ;] WITH-ROOM
+   WBP-EXIT ;
+
+: LIM-REFUSED-CHILD ( -- )
+   T-RESET
+   $8000 [: LIM-REFUSED ;] WITH-ROOM
+   WBP-EXIT ;
+[then]
 
 ;package
 ;using

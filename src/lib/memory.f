@@ -9,11 +9,13 @@
 \ multiple wherever it is. Another answer is released, and the bytes are mapped
 \ again SLACK longer and trimmed to the first multiple; ALIGNED-END is that
 \ map's end. NEXT-ALIGNED then holds the chunk's end rounded up to MEM-64K.
+\ Where a memory limit refuses the SLACK, a map TRIM longer is asked for, and a
+\ refusal of that one throws, naming the bytes the caller asked for.
 \ Linux's top-down layout places a map at the top of the highest free stretch
 \ that fits, so a 64 MiB SLACK puts a realigned chunk at the bottom of one, and
 \ the asks after it walk up through the rest; the bound stops the walk at that
 \ map's end in the bottom-up layout, whose free space reaches the stack. Other
-\ targets map without the hint, and SLACK is the MEM-64K - page a trim needs.
+\ targets map without the hint, and SLACK is TRIM.
 \ STORAGE CLASS. CALLER-OWNED: the caller releases every mapping. WITH-BYTES's
 \ and WITH-RECORD's scopes are TASK-LOCAL: their chunks hang off one head cell
 \ in the MEM-ABI band (src/habu/layout.f), a halted task unwinds its scopes at
@@ -109,6 +111,9 @@ private
 SCRATCH-VARIABLE NEXT-ALIGNED
 SCRATCH-VARIABLE ALIGNED-END
 
+\ The least a map needs beyond a chunk to hold it at a MEM-64K multiple.
+: TRIM ( -- n ) MEM-64K page-bytes - ;
+
 HB-TARGET-LINUX? [if]
 \ A successful mmap's answer: the byte pointer of the mapping it just made.
 CAST: MAPPED>PTR ( n -- ^u8 )
@@ -125,8 +130,18 @@ CAST: MAPPED>PTR ( n -- ^u8 )
 
 HB-TARGET-LINUX? 0= [if]
 : ASK ( n n -- ^u8 ) nip MEM-ALLOC-PTR ;
-: SLACK ( -- n ) MEM-64K page-bytes - ;
+: SLACK ( -- n ) TRIM ;
 [then]
+
+\ A mapping to trim a chunk of `whole` bytes from, and its extent; `bytes` is
+\ what the caller asked for.
+: LONGER ( n n -- ^u8 n )
+   {: bytes:n whole:n :}
+   whole SLACK + {: total:n :}
+   total map-anon 0= if total exit then drop
+   whole TRIM + {: least:n :}
+   least map-anon 0<> if drop bytes s" " REJECTION:MAP-PASS then
+   least ;
 
 public
 
@@ -141,8 +156,7 @@ public
    p PTR>N MEM-64K 1- and 0= if p else
       p bytes RELEASE-RANGE
       bytes page-bytes 1- + page-bytes negate and {: whole:n :}
-      whole SLACK + {: total:n :}
-      total MEM-ALLOC-PTR {: q:^ :}
+      bytes whole LONGER {: q:^ total:n :}
       q PTR>N negate MEM-64K 1- and {: head:n :}
       total head - whole - {: tail:n :}
       head 0 > if q head RELEASE-RANGE then

@@ -8,6 +8,7 @@ require src/lib/memory-children.f
 require src/lib/os-task.f
 require src/lib/test/ending.f
 require src/lib/process.f
+require src/lib/string.f
 require src/lib/time.f
 HB-TARGET-WINDOWS? 0= [if]
 require src/lib/test/subject.f
@@ -336,12 +337,26 @@ HB-TARGET-WINDOWS? 0= [if]
    T-REPORT ;
 [then]
 
+HB-TARGET-LINUX? [if]
+: TEST-LIMITED ( -- )
+   T-RESET
+   s" limited 1: an aligned chunk the address-space limit has room for" T-LABEL
+   s" LIM-FITS-CHILD" CHILD-CLEAN
+   s" limited 2: a refusal names the bytes asked for, not the slack" T-LABEL
+   s" LIM-REFUSED-CHILD" CHILD-CLEAN
+   SUBJECT:ERR$ s" the system gave no 100667392 bytes of storage" STR:CONTAINS? TTRUE
+   T-REPORT ;
+[then]
+
 ;package
 ;using
 
 MEMT:TEST-WITH-BYTES
 HB-TARGET-WINDOWS? 0= [if]
 MEMT:TEST-POOLED-BYTES
+[then]
+HB-TARGET-LINUX? [if]
+MEMT:TEST-LIMITED
 [then]
 
 \ CHECK-QUIET-CANDIDATE!: -1 accepted, 0 rejected (type error), 1 uncheckable.
