@@ -988,8 +988,57 @@ EXPORT FONT:FONT>N
 : DIAGONAL-CASE ( ^ARENA:arena -- )
    {: a:^ :} s" 0 G 3 w 12 15 m 190 180 l S" a DOC {: ix:^ :}
    ix [: ix swap a DIAGONAL-PAGE ix [: ix swap a EXTREME-PAGE ;] PDF:PAGES-EACH 1 T= ;] PDF:PAGES-EACH 1 T= ;
+: STENCIL-DOC ( n bool n n ^ARENA:arena -- ^PDF:index )
+   {: width:n inverted:bool codec:n extra:n a:^ :}
+   a ARENA:ALLOCATOR {: al:^ :}
+   al width 2 * [type] u8 VEC:NEW-N {: base:^ :}
+   77 >U8 base VEC:SPAN SPAN:FILL
+   al VEC:NEW-BYTES {: mask:^ :}
+   width 7 + 8 / {: row:n :}
+   row 0 ?do $AA >U8 mask VEC:PUSH c! loop
+   row extra + 0 ?do $55 >U8 mask VEC:PUSH c! loop
+   SB-RESET s" /Width " SB-APPEND width N+
+   s"  /Height 2 /ImageMask true" SB-APPEND
+   codec 2 = if s"  /Filter /LZWDecode" SB-APPEND then
+   inverted if s"  /Decode [1 0]" SB-APPEND then SB$ a ARENA:COPY {: maskdict:str :}
+   mask VEC:BYTES codec 2 = if 1 10000 a LZW-FIXTURE:LITERALS then {: packed:str :}
+   SB-RESET s" /Width " SB-APPEND width N+
+   s"  /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /Mask 9 0 R" SB-APPEND
+   s" 0 1 0 rg 0 0 200 200 re f q 200 0 0 200 0 0 cm /Im Do Q"
+   base VEC:BYTES SB$ true packed maskdict codec 1 = a PDF-FIXTURE:IMAGE-MASKED-DOCUMENT VEC:BYTES a PDF:INDEX ;
+: STENCIL-TILE ( str n n n n bool ^n -- )
+   {: bytes:str x:n y:n w:n h:n inverted:bool count:^ :}
+   bytes STR:LEN w h * 4 * T=
+   h 0 ?do w 0 ?do
+      x i + y j + + 1 and 0= inverted xor {: masked:bool :}
+      bytes STR:DATA j w * i + 4 * + {: p:^ :}
+      p c@ masked if 0 else 77 then =
+      p 1+ c@ masked if 0 else 77 then = and
+      p 2 + c@ masked if 0 else 77 then = and
+      p 3 + c@ masked if 0 else 255 then = and 0= if PDF:E-SYNTAX throw then
+   loop loop w h * count +! ;
+: STENCIL-IMAGE ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^PDF:index bool ^n ^ARENA:arena -- )
+   {: image:PDF-TEXT:image matrix:PDF-GRAPHICS:matrix style:^ ix:^ inverted:bool count:^ owner:^ :}
+   ix image style PDF--GRAPHICS-STYLE:FILL [: inverted count STENCIL-TILE ;] owner TILES-IN ;
+: STENCIL-WIDE ( ^ARENA:arena ^ARENA:arena -- )
+   {: a:^ owner:^ :}
+   16387 true 1 0 a STENCIL-DOC {: ix:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :}
+   ix [: ix swap [: 2drop -1 ;] [: 2drop drop 0.0 ;] [: drop drop 2drop ;]
+      [: ix true count owner STENCIL-IMAGE ;] [: drop ;] PDF-TEXT:PAGE-VISIT-PAINTED ;] PDF:PAGES-EACH 1 T=
+   count @ 16387 2 * T= s" explicit stencil decoder peak bytes: " type owner ARENA:PEAK . cr ;
+: STENCIL-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   3 false 0 0 a STENCIL-DOC a RENDER {: page:^ :}
+   page 33 50 PIX 0 255 0 RGB= TTRUE page 100 50 PIX 77 77 77 RGB= TTRUE page 166 50 PIX 0 255 0 RGB= TTRUE
+   page 33 150 PIX 77 77 77 RGB= TTRUE page 100 150 PIX 0 255 0 RGB= TTRUE page 166 150 PIX 77 77 77 RGB= TTRUE
+   3 false 2 0 a STENCIL-DOC a RENDER RASTER:PIXELS 2drop drop
+   page RASTER:PIXELS 2drop drop T$=
+   ARENA:NEW {: owner:^ :} [: a owner STENCIL-WIDE ;] [: owner ARENA:RELEASE ;] finally
+   [: 3 false 0 -1 a STENCIL-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: 3 false 1 1 a STENCIL-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a ANNOTATION-CASES a IMAGE-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE
