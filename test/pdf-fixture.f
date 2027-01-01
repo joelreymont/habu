@@ -427,16 +427,21 @@ public
    {: body:str font:str gids:str mode:n a:^ :}
    body font gids mode s" " s" " a CID-GEOMETRY-PAINT ;
 
-: CID-CFF-DOCUMENT ( str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
-   {: body:str font:str subtype:str compressed:bool a:^ :}
+: CID-CFF-ENCODED ( str str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str font:str subtype:str encoding:str compressed:bool a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    a ARENA:ALLOCATOR 15 [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
    3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
    body 4 0 v offsets a CONTENT+
-   8 v offsets OBJ+ S\" << /Type /Font /Subtype /Type0 /BaseFont /Toy /Encoding /Identity-H /DescendantFonts [9 0 R] /ToUnicode 10 0 R >>\nendobj\n" v +$
+   8 v offsets OBJ+ s" << /Type /Font /Subtype /Type0 /BaseFont /Toy /Encoding " v +$
+   encoding STR:LEN 0= if s" /Identity-H" else s" 12 0 R" then v +$
+   S\"  /DescendantFonts [9 0 R] /ToUnicode 10 0 R >>\nendobj\n" v +$
    9 v offsets OBJ+ S\" << /Type /Font /Subtype /CIDFontType0 /BaseFont /Toy /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /W [17 [500] 901 [700]] /FontDescriptor 11 0 R >>\nendobj\n" v +$
    s" 1 begincodespacerange <0000><FFFF> endcodespacerange 2 beginbfchar <0011><0041> <0385><0042> endbfchar" 10 0 v offsets a CONTENT+
+   encoding STR:LEN 0<> if
+      12 v offsets OBJ+ s" << /Type /CMap /CMapName /ToyMap /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /Length " v +$
+      encoding STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$ encoding v +$ S\" \nendstream\nendobj\n" v +$ then
    11 v offsets OBJ+ S\" << /Type /FontDescriptor /FontName /Toy /Flags 4 /FontBBox [0 0 400 600] /ItalicAngle 0 /Ascent 600 /Descent 0 /CapHeight 600 /StemV 80 /FontFile3 14 0 R >>\nendobj\n" v +$
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: payload:^ :}
    compressed if font payload ZLIB:DEFLATE-FRAMED else font payload VEC:APPEND then
@@ -444,6 +449,10 @@ public
    compressed if s"  /Filter /FlateDecode" v +$ then S\"  >>\nstream\n" v +$ payload VEC:BYTES v +$ S\" \nendstream\nendobj\n" v +$
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 15 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 15 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+
+: CID-CFF-DOCUMENT ( str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str font:str subtype:str compressed:bool a:^ :}
+   body font subtype s" " compressed a CID-CFF-ENCODED ;
 
 : CID-GEOMETRY-DOCUMENT ( str str n ^ARENA:arena -- ^VEC:vector<u8> )
    {: font:str gids:str mode:n a:^ :}

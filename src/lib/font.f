@@ -123,6 +123,7 @@ FUNCTION: FT-CHAR-INDEX FT_Get_Char_Index ( ^u8 n -- u32 ) ;FUNCTION
 FUNCTION: FT-SET-CHARMAP FT_Set_Charmap ( ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: FT-CID-KEYED FT_Get_CID_Is_Internally_CID_Keyed ( ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: FT-CID FT_Get_CID_From_Glyph_Index ( ^u8 u32 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: FT-LOAD-GLYPH FT_Load_Glyph ( ^u8 u32 i32 -- i32 ) ;FUNCTION
 VERSIONED-LIBRARY harfbuzz-vector 0
 FUNCTION: DRAW-CREATE hb_vector_draw_create_or_fail
    ( n -- nullable<u8> ) ;FUNCTION
@@ -810,6 +811,19 @@ public
    [: true KEEP-OPEN ;] [: RELEASE-OPEN ;] finally ;
 \ Kind of a geometry-only PostScript face: Type1=1, name-keyed CFF=2, raw CID-keyed CFF=3, sfnt CID-keyed CFF=4; other sfnt=0.
 : POSTSCRIPT-KIND ( font -- n ) LOCK [: FONT-NODE POSTSCRIPT @ ;] [: UNLOCK ;] finally ;
+: GLYPH-COUNT ( font -- n ) LOCK [: FONT-NODE GLYPHS @ ;] [: UNLOCK ;] finally ;
+private
+: CID-PRESENT-IN ( ^u8 n -- bool )
+   {: geometry:^ cid:n :} geometry FT-LOCK E-GLYPH MADE {: face:^ :}
+   [: face cid >U32 1 FT-LOAD-GLYPH dup 0= if drop true else $FF and dup 6 = swap 16 = or if false else E-GLYPH throw then then ;] [: geometry FT-UNLOCK ;] finally ;
+public
+\ Raw CID CFF has sparse indices: a CID below the native count can still
+\ be absent. FT_LOAD_NO_SCALE checks the actual glyph, without hinting.
+: CID-PRESENT? ( font n -- bool )
+   {: handle:font cid:n :} handle POSTSCRIPT-KIND 3 <> if E-GLYPH throw then
+   handle GEOMETRY-REF {: geometry:^ units:n count:n :}
+   [: cid 0< cid count >= or if false else geometry cid CID-PRESENT-IN then ;]
+   [: geometry FONT-DESTROY ;] finally ;
 private
 : CID-GIDS-IN ( ^u8 n [ n n -- ] -- )
    {: raw:^ count:n sink :}

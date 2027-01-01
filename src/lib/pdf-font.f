@@ -85,6 +85,8 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD font-owner ^ARENA:arena
    FIELD cid-map str
    FIELD cid-gids ^VEC:vector<n>
+   FIELD glyph-count n
+   FIELD cid-presence ^VEC:vector<u8>
    FIELD gids str
    FIELD native option<FONT:font>
 ;STRUCTURE
@@ -150,6 +152,7 @@ private
    al [type] face ALLOC:NEW {: p:^ :}
    value p FACE-VALUE ! false p FACE-READY ! false p FACE-SIMPLE ! NULL-PTR p FACE-UNICODE !
    NULL-PTR p FACE-CID-CMAP !
+   NULL-PTR p FACE-CID-PRESENCE !
    NULL-PTR p FACE-WIDTHS ! s" " p FACE-FONT-FILE ! s" " p FACE-CID-MAP !
    s" " p FACE-GIDS ! OPTION:NONE p FACE-NATIVE !
    f FONTS-FACES @ {: faces:^ :} faces VEC:COUNT {: id:n :}
@@ -702,7 +705,7 @@ private
    p FACE-FONT-FILE @ STR:LEN 0= p FACE-STANDARD-FILE @ STR:LEN 0= and if OPTION:NONE exit then
    ARENA:NEW {: tmp:^ :}
    [: p f tmp OPEN-GEOMETRY ;] [: tmp ARENA:RELEASE ;] finally
-   OPTION:SOME dup p FACE-NATIVE ! ;
+   dup FONT:GLYPH-COUNT p FACE-GLYPH-COUNT ! OPTION:SOME dup p FACE-NATIVE ! ;
 : CID-GID ( ^VEC:vector<n> n -- n bool )
    {: v:^ code:n :}
    0 v VEC:COUNT begin 2dup < while {: lo:n hi:n :}
@@ -723,6 +726,38 @@ private
    mapping STR:DATA i + dup c@ 8 lshift swap 1+ c@ or
    p FACE-SIMPLE @ p code DIFF-NAME STR:LEN 0<> or if dup 0<> else true then ;
 private
+: RAW-CID-PRESENT? ( ^face n FONT:font ^fonts -- bool )
+   {: p:^ cid:n native:FONT:font f:^ :}
+   cid p FACE-GLYPH-COUNT @ >= if false exit then
+   p FACE-CID-PRESENCE @ dup NULL-PTR = if drop
+      f FONTS-OWNER @ ARENA:ALLOCATOR p FACE-GLYPH-COUNT @ 65536 min 3 + 4 / [type] u8 VEC:NEW-N dup p FACE-CID-PRESENCE !
+   then {: cache:^ :}
+   cache cid 4 / VEC:AT {: cell:^ :}
+   cid 3 and 2 * {: shift:n :} cell c@ shift rshift 3 and {: state:n :}
+   state 0<> if state 1 = exit then
+   native cid FONT:CID-PRESENT? {: present:bool :}
+   cell c@ present if 1 else 2 then shift lshift or >U8 cell c! present ;
+: PRESENT? ( ^face n FONT:font ^fonts -- bool )
+   {: p:^ code:n native:FONT:font f:^ :}
+   p code GID 0= if drop false exit then {: gid:n :}
+   gid 0= code 0<> and if false exit then
+   p FACE-POSTSCRIPT @ 3 = if p gid native f RAW-CID-PRESENT?
+   else gid p FACE-GLYPH-COUNT @ < then ;
+\ With an opened descendant face, use the format-defined notdef mapping for
+\ an absent CID, then CID0. Pure text extraction without native geometry
+\ retains declared widths and the independent original ToUnicode mapping.
+: EFFECTIVE-CID ( ^face n n n ^fonts -- n )
+   {: p:^ code:n source:n width:n f:^ :}
+   p FACE-COMPOSITE @ 0= if code exit then
+   p FACE-NATIVE @ MATCH option
+      none OF code ENDOF
+      some OF {: native:FONT:font :}
+         p code native f PRESENT? if code else
+            p FACE-CID-CMAP @ dup NULL-PTR = if drop 0 else width source PDF-CMAP:NOTDEF then {: fallback:n :}
+            p fallback native f PRESENT? if fallback else 0 then
+         then
+      ENDOF
+   ;MATCH ;
 : ENSURE-WIDTHS ( ^face ^fonts -- )
    {: p:^ f:^ :} p FACE-COMPOSITE @ p FACE-WIDTHS @ NULL-PTR <> or if exit then
    p FACE-STANDARD-FILE @ STR:LEN 0= if PDF:E-STREAM-FORM throw then
@@ -870,9 +905,10 @@ public
    0.0 0 begin dup bytes STR:LEN < while {: total:r i:n :}
       buf 0 VEC:RESIZE-N p bytes i buf IDENTIFY {: code:n source:n next:n :}
       next 0< if f g bytes i HOLD-PREFIX total exit then
-      p code g GLYPH-WIDTH {: width:r :}
+      p code source next i - f EFFECTIVE-CID {: actual:n :}
+      p actual g GLYPH-WIDTH {: width:r :}
       width source next i - g ADVANCE {: step:r :}
-      buf VEC:BYTES code total width step sink execute
+      buf VEC:BYTES actual total width step sink execute
       total step f+ next
    repeat drop ;
 public
@@ -888,6 +924,6 @@ public
    0.0 0 begin dup bytes STR:LEN < while {: total:r i:n :}
       p bytes i out IDENTIFY {: code:n source:n next:n :}
       next 0< if f g bytes i HOLD-PREFIX total exit then
-      p code g GLYPH-WIDTH source next i - g ADVANCE total f+ next
+      p code source next i - f EFFECTIVE-CID p swap g GLYPH-WIDTH source next i - g ADVANCE total f+ next
    repeat drop ;
 ;package
