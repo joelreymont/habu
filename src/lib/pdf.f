@@ -1149,29 +1149,60 @@ public
    [: ix p sink a CONTENT-TOKENS-IN ;]
    [: a ARENA:RELEASE ;] finally ;
 private
-: CONTENT-FRAGMENTS-IN ( ^index ^page [ str token-kind bool -- ] ^ARENA:arena -- )
-   {: ix:^ p:^ sink a:^ :} a LEXER {: l:^ :}
-   ix p [: l swap sink FEED-FRAGMENTS ;] CONTENTS-EACH drop l sink FINISH-FRAGMENTS ;
+: CONTENT-FRAGMENTS-IN ( ^index ^page bool [ str token-kind bool -- ] ^ARENA:arena -- )
+   {: ix:^ p:^ all:bool sink a:^ :} a LEXER {: l:^ :}
+   ix p [: l swap all sink FEED-PARTS ;] CONTENTS-EACH drop l sink FINISH-FRAGMENTS ;
 public
 : CONTENT-FRAGMENTS ( ^index ^page [ str token-kind bool -- ] -- )
    {: ix:^ p:^ sink :} ARENA:NEW {: a:^ :}
-   [: ix p sink a CONTENT-FRAGMENTS-IN ;] [: a ARENA:RELEASE ;] finally ;
+   [: ix p false sink a CONTENT-FRAGMENTS-IN ;] [: a ARENA:RELEASE ;] finally ;
+public
+: CONTENT-TOKEN-PARTS ( ^index ^page [ str token-kind bool -- ] -- )
+   {: ix:^ p:^ sink :} ARENA:NEW {: a:^ :}
+   [: ix p true sink a CONTENT-FRAGMENTS-IN ;] [: a ARENA:RELEASE ;] finally ;
 private
 : REAL-BYTE ( str n -- n ) {: s:str i:n :} s STR:DATA i + c@ ;
 : REAL-DIGIT? ( n -- bool ) dup 48 >= swap 57 <= and ;
+public
+private
+: REAL-STEP ( r r bool bool n -- r r bool bool )
+   {: value:r factor:r dot:bool digit:bool c:n :}
+   c REAL-DIGIT? if
+      dot if value c 48 - s>f factor f* f+ factor 0.1 f* dot true
+      else value 10.0 c 48 - s>f fma factor dot true then
+   else c 46 = dot 0= and if value 0.1 true digit else PDF:E-SYNTAX throw then then ;
 public
 : REAL ( str -- r )
    {: raw:str :} raw STR:LEN 0= if PDF:E-SYNTAX throw then
    raw 0 REAL-BYTE {: first:n :}
    first 43 = first 45 = or if 1 else 0 then {: start:n :}
-   0.0 1.0 false false raw STR:LEN start ?do
-      {: value:r factor:r dot:bool digit:bool :}
-      raw i REAL-BYTE {: c:n :}
-      c REAL-DIGIT? if
-         dot if value c 48 - s>f factor f* f+ factor 0.1 f* dot true
-         else value 10.0 c 48 - s>f fma factor dot true then
-      else c 46 = dot 0= and if value 0.1 true digit else PDF:E-SYNTAX throw then then
-   loop {: value:r factor:r dot:bool digit:bool :}
+   0.0 1.0 false false raw STR:LEN start ?do raw i REAL-BYTE REAL-STEP loop {: value:r factor:r dot:bool digit:bool :}
    digit 0= value FMATH:FINITE? 0= or if PDF:E-SYNTAX throw then
    first 45 = if value fnegate else value then ;
+public
+STRUCTURE decimal OPAQUE DERIVE addr
+   FIELD value r
+   FIELD factor r
+   FIELD dot bool
+   FIELD digit bool
+   FIELD first bool
+   FIELD negative bool
+;STRUCTURE
+: DECIMAL-RESET ( ^decimal -- )
+   {: d:^ :} 0.0 d DECIMAL-VALUE ! 1.0 d DECIMAL-FACTOR ! false d DECIMAL-DOT ! false d DECIMAL-DIGIT !
+   true d DECIMAL-FIRST ! false d DECIMAL-NEGATIVE ! ;
+: DECIMAL ( ^ARENA:arena -- ^decimal )
+   ARENA:ALLOCATOR [type] decimal ALLOC:NEW dup DECIMAL-RESET ;
+: DECIMAL-FEED ( str ^decimal -- )
+   {: raw:str d:^ :}
+   raw STR:LEN 0= if exit then
+   d DECIMAL-FIRST @ if raw 0 REAL-BYTE {: first:n :}
+      first 45 = d DECIMAL-NEGATIVE ! false d DECIMAL-FIRST ! first 43 = first 45 = or if 1 else 0 then
+   else 0 then {: start:n :}
+   d DECIMAL-VALUE @ d DECIMAL-FACTOR @ d DECIMAL-DOT @ d DECIMAL-DIGIT @
+   raw STR:LEN start ?do raw i REAL-BYTE REAL-STEP loop
+   d DECIMAL-DIGIT ! d DECIMAL-DOT ! d DECIMAL-FACTOR ! d DECIMAL-VALUE ! ;
+: DECIMAL-REAL ( ^decimal -- r )
+   {: d:^ :} d DECIMAL-DIGIT @ 0= d DECIMAL-VALUE @ FMATH:FINITE? 0= or if PDF:E-SYNTAX throw then
+   d DECIMAL-VALUE @ d DECIMAL-NEGATIVE @ if fnegate then ;
 ;package
