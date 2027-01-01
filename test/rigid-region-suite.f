@@ -142,7 +142,7 @@ T-RESET
 
 \ Non-quiet candidate check that captures the rendered diagnostic into a buffer
 \ (kept off stderr) so a reject's NAMED reason can be asserted.
-\ The cases read prose, and a run under `tools/check.f --json-errors` starts in
+\ The cases read prose, and a run under `hb --check --json` starts in
 \ JSON.
 TYPED-VARIABLE RR-JSON-WAS bool   REJECTION:JSON@ RR-JSON-WAS !   false REJECTION:JSON!
 : RR-CHECK ( str -- n ) REJECTION:CAPTURE CHECK-CANDIDATE! ;

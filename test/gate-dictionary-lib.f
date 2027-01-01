@@ -3,7 +3,6 @@
 
 require src/lib/string.f
 require src/lib/fs.f
-require tools/check-all-errors-core.f
 require test/gate-common.f
 require src/lib/test/runner.f
 require src/lib/engine-candidate.f
@@ -24,15 +23,6 @@ variable INC-CORE-U
 variable INC-API-U
 variable INC-MAIN-U
 variable INC-DUP-U
-TYPED-VARIABLE LABEL-A ^u8
-variable LABEL-U
-
-: LABEL$ ( -- str )
-   LABEL-A @ LABEL-U @ >str ;
-
-: LABEL! ( str -- ) {: s:str :}
-   s STR:LEN LABEL-U !
-   s STR:DATA LABEL-A ! ;
 
 : EMIT-LONG-NAME ( -- )
    LONG-NAME-LEN NAME-CHAR GE-SRC-REPEAT-C ;
@@ -494,22 +484,12 @@ variable LABEL-U
    s" USE-CK ( -- n ) CK:EXPORTED" GE-SRC-CHECK-LINE
    s" BAD-CK ( -- n ) HELP" GE-SRC-CHECK-LINE ;
 
-: PACKAGE-GOOD-BODY ( -- )
-   s" package CK" GE-SRC-LINE
-   s" : HELP ( -- n ) 2 ;" GE-SRC-LINE
-   s" public" GE-SRC-LINE
-   s" : EXPORTED ( -- n ) HELP 5 + ;" GE-SRC-LINE
-   s" ;package" GE-SRC-LINE
-   s" : USE-CK ( -- n ) CK:EXPORTED ;" GE-SRC-LINE ;
-
-: CHECK-BUF-ACT ( -- )
-   LABEL$ GE-SRC-BUF GE-SRC-U @ >str CHECK-ALL-ERRORS:BUF ;
-
+\ Checks the source, fed on stdin.
 : CHECK-BUF-RUN ( str -- ) {: label:str :}
    label GT-PROGRESS-RUN
-   label LABEL!
-   false REJECTION:JSON!
-   [: CHECK-BUF-ACT ;] GE-CAPTURE-ACTION ;
+   GE-HB-RESET
+   s" --check" GE-ARG+
+   GE-HB$ GE-SRC-BUF GE-SRC-U @ >str GE-RUN-STDIN ;
 
 : CHECK-BUF-BAD ( n str str -- )
    {: rc:n needle:str label:str :}
@@ -867,18 +847,6 @@ variable LABEL-U
    SB$ s" hb explicit undefine redefinition output" GE-EXPECT-OUT
    s" error[E-CTOR-PROTECTED]: `PCAP-CAPTURED:MAKE`" s" undefine of a generated constructor is rejected" GE-EXPECT-ERR-HAS ;
 
-: REDEF-CHECK-BODY ( -- )
-   s" : GD-CRED ( -- n ) 1 ;" GE-SRC-LINE
-   s" undefine GD-CRED" GE-SRC-LINE
-   s" : GD-CRED ( -- n ) 2 ;" GE-SRC-LINE
-   s" : GD-CUSE ( -- n ) GD-CRED ;" GE-SRC-LINE
-   s" defer GD-CDV ( -- n )" GE-SRC-LINE
-   s" undefine GD-CDV" GE-SRC-LINE
-   s" defer GD-CDV ( -- n )" GE-SRC-LINE
-   s" : GD-CDV-FIVE ( -- n ) 5 ;" GE-SRC-LINE
-   s" : GD-CDV-INSTALL ( -- ) [: GD-CDV-FIVE ;] is GD-CDV ;" GE-SRC-LINE
-   s" : GD-CDV-CALL ( -- n ) GD-CDV-INSTALL GD-CDV ;" GE-SRC-LINE ;
-
 : PACKAGE-SHADOW-POSITIVES ( -- )
    GE-HB-RESET
    GE-SRC-RESET
@@ -905,16 +873,6 @@ variable LABEL-U
    s" 2" GE-OUT-LINE
    s" 6" GE-OUT-LINE
    SB$ s" hb package duplicate positives output" GE-EXPECT-OUT ;
-
-: PACKAGE-DUPLICATE-CHECK ( -- )
-   GE-HB-RESET
-   GE-SRC-RESET
-   s" package APP" GE-SRC-LINE
-   s" public" GE-SRC-LINE
-   s" : RESET ( -- n ) 1 ;" GE-SRC-LINE
-   s" : RESET ( -- n ) 2 ;" GE-SRC-LINE
-   s" ;package" GE-SRC-LINE
-   $46 s" error[E-DUPLICATE-DEFINITION]" s" checker rejects package duplicate definition" CHECK-BUF-BAD ;
 
 : DEFER-TWIN-SPELLING ( -- )
    GE-HB-RESET
@@ -1175,12 +1133,6 @@ variable LABEL-U
    s" GD-XV-INSTALL-SEVEN" GE-SRC-LINE
    s" GD-XV-ACTION ." GE-SRC-LINE ;
 
-: VECTOR-CHECK-BODY ( -- )
-   s" defer GD-XV-ACTION ( -- i64 )" GE-SRC-LINE
-   s" : GD-XV-FIVE ( -- i64 ) 5 ;" GE-SRC-LINE
-   s" : GD-XV-INSTALL-FIVE ( -- ) [: GD-XV-FIVE ;] is GD-XV-ACTION ;" GE-SRC-LINE
-   s" : GD-XV-CALL ( -- i64 ) GD-XV-INSTALL-FIVE GD-XV-ACTION ;" GE-SRC-LINE ;
-
 : VECTOR-READER-BODY ( -- )
    s" defer GD-XV-READER ( -- str )" GE-SRC-LINE
    s" : GD-XV-LINE ( -- str ) 0 script-argv$ ;" GE-SRC-LINE
@@ -1195,15 +1147,6 @@ variable LABEL-U
    s" 5" GE-OUT-LINE
    s" 7" GE-OUT-LINE
    SB$ s" hb checked execution vectors output" GE-EXPECT-OUT ;
-
-: VECTOR-PACKAGE-BODY ( -- )
-   s" package GDXV" GE-SRC-LINE
-   s" public" GE-SRC-LINE
-   s" defer RUN ( -- i64 )" GE-SRC-LINE
-   s" : FIVE ( -- i64 ) 5 ;" GE-SRC-LINE
-   s" : INSTALL ( -- ) [: FIVE ;] is RUN ;" GE-SRC-LINE
-   s" ;package" GE-SRC-LINE
-   s" : GD-XV-PKG-CALL ( -- i64 ) GDXV:INSTALL GDXV:RUN ;" GE-SRC-LINE ;
 
 : EXEC-VECTOR-PACKAGE ( -- )
    GE-HB-RESET
@@ -1250,13 +1193,13 @@ variable LABEL-U
    s" : GD-XV-BAD-TARGET-C ( -- ) [: ;] is GD-XV-NOT-DEFER-C ;" GE-SRC-LINE
    s" defer GD-XV-READER-D ( -- ^u8 n )" GE-SRC-LINE
    s" : GD-XV-BAD-READER-D ( -- ) [: 1 ;] is GD-XV-READER-D ;" GE-SRC-LINE
-   s" check.f rejects execution vector misuse batch" CHECK-BAD-ALL
-   s" E-MISMATCH" s" check.f rejects an execution vector effect mismatch" GE-EXPECT-ERR-HAS
-   s" E-NOT-DEFERRED" s" check.f rejects a non-defer execution vector target" GE-EXPECT-ERR-HAS
-   s" : GD-XV-BAD-A (" s" check.f rejects effect-mismatched execution vector assignment" GE-EXPECT-ERR-HAS
-   s" : GD-XV-BAD-TICK-B (" s" check.f rejects effect-mismatched tick execution vector assignment" GE-EXPECT-ERR-HAS
-   s" : GD-XV-BAD-TARGET-C (" s" check.f rejects non-defer execution vector target" GE-EXPECT-ERR-HAS
-   s" : GD-XV-BAD-READER-D (" s" check.f rejects reader-shaped effect mismatch" GE-EXPECT-ERR-HAS ;
+   s" check rejects execution vector misuse batch" CHECK-BAD-ALL
+   s" E-MISMATCH" s" check rejects an execution vector effect mismatch" GE-EXPECT-ERR-HAS
+   s" E-NOT-DEFERRED" s" check rejects a non-defer execution vector target" GE-EXPECT-ERR-HAS
+   s" : GD-XV-BAD-A (" s" check rejects effect-mismatched execution vector assignment" GE-EXPECT-ERR-HAS
+   s" : GD-XV-BAD-TICK-B (" s" check rejects effect-mismatched tick execution vector assignment" GE-EXPECT-ERR-HAS
+   s" : GD-XV-BAD-TARGET-C (" s" check rejects non-defer execution vector target" GE-EXPECT-ERR-HAS
+   s" : GD-XV-BAD-READER-D (" s" check rejects reader-shaped effect mismatch" GE-EXPECT-ERR-HAS ;
 
 : CASE-BODY ( -- )
    s" : GD-CASE-PICK ( n -- n ) case 1 of 10 endof 2 of 20 endof 30 swap endcase ;" GE-SRC-LINE
@@ -1307,13 +1250,13 @@ variable LABEL-U
    s" : GD-CASE-BAD-ARM ( n -- n ) case 1 of 10 11 endof 20 swap endcase ;" GE-SRC-LINE
    s" : GD-CASE-MISSING-END ( n -- n ) case 1 of 10 endof ;" GE-SRC-LINE
    s" : GD-CASE-ORPHAN-OF ( n -- n ) 1 of 2 endof ;" GE-SRC-LINE
-   s" check.f rejects case misuse batch" CHECK-BAD-ALL
-   s" E-MISMATCH" s" check.f rejects case effect mismatch" GE-EXPECT-ERR-HAS
-   s" : GD-CASE-BAD-ARM (" s" check.f rejects case effect mismatch in GD-CASE-BAD-ARM" GE-EXPECT-ERR-HAS
-   s" a control structure is still open" s" check.f rejects unterminated case" GE-EXPECT-ERR-HAS
-   s" : GD-CASE-MISSING-END (" s" check.f rejects unterminated case in GD-CASE-MISSING-END" GE-EXPECT-ERR-HAS
-   s" no case is open here" s" check.f rejects of outside case" GE-EXPECT-ERR-HAS
-   s" : GD-CASE-ORPHAN-OF (" s" check.f rejects of outside case in GD-CASE-ORPHAN-OF" GE-EXPECT-ERR-HAS ;
+   s" check rejects case misuse batch" CHECK-BAD-ALL
+   s" E-MISMATCH" s" check rejects case effect mismatch" GE-EXPECT-ERR-HAS
+   s" : GD-CASE-BAD-ARM (" s" check rejects case effect mismatch in GD-CASE-BAD-ARM" GE-EXPECT-ERR-HAS
+   s" a control structure is still open" s" check rejects unterminated case" GE-EXPECT-ERR-HAS
+   s" : GD-CASE-MISSING-END (" s" check rejects unterminated case in GD-CASE-MISSING-END" GE-EXPECT-ERR-HAS
+   s" no case is open here" s" check rejects of outside case" GE-EXPECT-ERR-HAS
+   s" : GD-CASE-ORPHAN-OF (" s" check rejects of outside case in GD-CASE-ORPHAN-OF" GE-EXPECT-ERR-HAS ;
 
 : PARSING-SOURCE ( -- )
    GE-SRC-RESET
@@ -1332,22 +1275,12 @@ variable LABEL-U
    s" hi" GE-OUT-LINE s" ok" GE-OUT-LINE s" bye" GE-OUT-LINE s" yo" GE-OUT-LINE
    SB$ s" hb parsing-word runtime surface output" GE-EXPECT-OUT ;
 
-: PARSING-CHECK-BODY ( -- )
-   s" : DQ ( -- ) " GE-SRC+ s" ok" SRC-DOTQ s"  ;" GE-SRC-LINE
-   s" : CQ ( -- str ) " GE-SRC+ s" ok" SRC-CQ s"  count ;" GE-SRC-LINE ;
-
 : CHECK-POSITIVE-BATCH ( -- )
    GE-HB-RESET
    GE-SRC-RESET
-   PACKAGE-GOOD-BODY
    NORET-GOOD-BODY
-   REDEF-CHECK-BODY
-   VECTOR-CHECK-BODY
    VECTOR-READER-BODY
-   VECTOR-PACKAGE-BODY
-   CASE-BODY
-   PARSING-CHECK-BODY
-   s" check.f dictionary positive certification batch" CHECK-BUF-GOOD ;
+   s" check accepts a no-return arm and a vector of strings" CHECK-BUF-GOOD ;
 
 : DATA-OVERFLOW ( -- )
    GE-HB-RESET
@@ -1407,7 +1340,6 @@ public
    DUPLICATE-DEFINITION-REJECTS
    EXPLICIT-REDEFINITION
    PACKAGE-SHADOW-POSITIVES
-   PACKAGE-DUPLICATE-CHECK
    DEFER-TWIN-SPELLING
    TRUSTED-NAME-SPELLING
    COLON-TWIN-SPELLING

@@ -1861,15 +1861,9 @@ SUITE tool-buffers
    test/tool-buffers-test.f
 ;SUITE
 
-\ A signalled check.f, and a check run past its deadline, leave no process and
-\ no scratch behind.
-SUITE check-signal
-   test/check-signal-test.f
-;SUITE
-
-\ A capture an overflow ends early leaves nothing its child started. One that
-\ ends on the child's exit ends what still holds its pipes, and leaves what
-\ does not.
+\ A capture an overflow or a stop ends early leaves nothing its child started.
+\ One that ends on the child's exit ends what still holds its pipes, and leaves
+\ what does not.
 SUITE capture-tree
    test/capture-tree-test.f
 ;SUITE
@@ -1901,10 +1895,6 @@ SUITE structure-decl
 
 SUITE structure-mutual
    test/structure-mutual.f
-;SUITE
-
-SUITE structure-opaque
-   test/structure-opaque-e2e.f
 ;SUITE
 
 SUITE type-ctor

@@ -10,13 +10,6 @@ require src/lib/test/eval.f
 require src/lib/test/rejection-text.f
 require src/lib/adt/option.f
 require src/lib/string.f
-require src/lib/fs.f
-require src/lib/fs-mutate.f
-require src/lib/process.f
-require src/lib/process-argv.f
-require src/lib/test/ending.f
-require src/lib/engine-candidate.f
-require src/lib/time.f
 
 DECL-DIAG:PROSE
 
@@ -689,89 +682,6 @@ s" ED-ONE 1 throw" TEST-EVAL:RC 1 T=
 create ED-JUNK 16 ED-FILL
 s" reason two" s" fix two" 990002 DECL-REJECT:EXPLAIN
 990002 DECL-REJECT:REASON$ s" reason two" DECL-DIAG:SAME? TTRUE
-;package
-
-\ 23. tools/check.f's declaration pre-pass replays each ENUM it reads, so the
-\     source after it is checked against the family's generated words. One
-\     --all-errors --verify-only run reports each rejection asserted here, and
-\     no other. The dangling VARIANT ends the fixture: its body, an unclosed
-\     `(`, runs to the end of input.
-package enum-check-test
-private
-
-$2000 constant EC-CAP
-create EC-PATH PATH-CAP allot   variable EC-PATH-U
-create EC-OUT EC-CAP allot
-create EC-ERR EC-CAP allot   variable EC-ERR-U
-create EC-NONE 1 allot
-
-: EC-FILE ( -- str ) EC-PATH EC-PATH-U @ >str ;
-: EC-ERR$ ( -- str ) EC-ERR EC-ERR-U @ >str ;
-: EC-LINE ( str -- ) SB-APPEND 10 SB-APPEND-C ;
-
-: EC-SRC$ ( -- str )
-   SB-RESET
-   s" ENUM rpcompact red green blue ;ENUM" EC-LINE
-   s" : R1 ( -- rpcompact ) RPCOMPACT:RED ;" EC-LINE
-   s" : R1BAD ( -- n ) RPCOMPACT:RED ;" EC-LINE
-   s" ENUM rppol POLICY packed-tag DERIVE eq DERIVE hash red green ;ENUM" EC-LINE
-   s" ENUM rpbadv VARIANT vv stray ;VARIANT ;ENUM" EC-LINE
-   s" ENUM rpbadname red red ;ENUM" EC-LINE
-   s" ENUM rpcm DERIVE eq \ the header's comment" EC-LINE
-   s"    ( a comment ) VARIANT one ;VARIANT   \ the first variant" EC-LINE
-   s"    \ VARIANT gone ;VARIANT" EC-LINE
-   s"    VARIANT two FIELD x n ( FIELD y n ) ;VARIANT" EC-LINE
-   s" ;ENUM" EC-LINE
-   s" : R2 ( n -- rpcm ) RPCM:TWO ;" EC-LINE
-   s" : R2BAD ( -- rpcm ) RPCM:GONE ;" EC-LINE
-   s" ENUM rpdangle VARIANT ( never closed" EC-LINE
-   SB$ ;
-
-: EC-RUN ( -- )
-   EC-FILE EC-SRC$ FS:WRITE-ALL
-   PROC-ARGV-RESET
-   s" --load" PROC-ARGV+  s" tools/check.f" PROC-ARGV+
-   s" --" PROC-ARGV+  s" --all-errors" PROC-ARGV+
-   s" --verify-only" PROC-ARGV+  EC-FILE PROC-ARGV+
-   ENGINE-CANDIDATE:PATH$  EC-NONE 0 >str  EC-OUT EC-CAP >LEN
-   EC-ERR EC-CAP >LEN  TIME:FOREVER
-   RUN-ARGV-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
-   erru LEN>N EC-ERR-U !
-   EC-SRC$ EC-OUT outu LEN>N >str EC-ERR$ oc 70 T-ENDING-EXITED= ;
-
-\ The record headed HEAD is placed at the fixture's PLACE, `:line:column`, and
-\ its caret says LABEL. The gutter before `-->` is as wide as the line number.
-: EC-RECORD ( str str str -- ) {: h:str p:str l:str :}
-   SB-RESET  h SB-APPEND  10 SB-APPEND-C
-   1 BEGIN p STR:DATA over + c@ $3A <> WHILE 32 SB-APPEND-C 1 + REPEAT drop
-   s" --> " SB-APPEND  EC-FILE SB-APPEND
-   p EC-LINE
-   EC-ERR$ SB$ STR:CONTAINS? TTRUE
-   SB-RESET  s" ^ " SB-APPEND  l EC-LINE
-   EC-ERR$ SB$ STR:CONTAINS? TTRUE ;
-
-: EC-PATH! ( -- )
-   s" habu-enum-decl" FS:MKTEMP-DIR {: dir:str :}
-   dir FS:CLEANUP-TREE+
-   dir s" enum-decl-check.f" EC-PATH FS:JOIN-PATH EC-PATH-U ! ;
-
-EC-PATH!
-EC-RUN
-EC-ERR$ s" error[" STR:COUNT-SUB 5 T=
-s" error[E-MISMATCH]: R1BAD ends with rpcompact on the stack; its signature promises n"
-   s" :3:18" s" the stack holds rpcompact after this" EC-RECORD
-s" error[E-BAD-DECLARATION]: bad enum declaration `rpbadv`"
-   s" :5:24" s" unexpected token in variant block" EC-RECORD
-s" error[E-BAD-DECLARATION]: bad enum declaration `rpbadname`"
-   s" :6:20" s" duplicate variant" EC-RECORD
-\ rpcm's comments declare nothing: gone is no variant.
-s" error[E-UNDEFINED]: cannot find word `RPCM:GONE`"
-   s" :13:21" s" not found" EC-RECORD
-\ An unclosed `(` runs to the end of input, as in code, and the rejection
-\ is placed at it.
-s" error[E-UNTERMINATED-COMMENT]: the comment `(` opens is never closed"
-   s" :14:23" s" the comment opens here" EC-RECORD
-FS:CLEANUP-RUN
 ;package
 
 \ 24. A keyword cannot name a variant: the variant defines a word.

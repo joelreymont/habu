@@ -2,8 +2,8 @@
 \ In its owner's private section `LINEAR: NAME ( payload -- PKG:tok )` mints and
 \ `( PKG:tok -- payload )` erases once CHECKER-LINEAR certifies the declaration; nothing
 \ mints a top-level DEFLINEAR. Fronts: the engine keyword, the source pre-pass,
-\ tools/check.f fixtures in children, an hb built with --repl, and a
-\ program tools/hb-build.f builds from files that name a linear type.
+\ an hb built with --repl, and a program tools/hb-build.f builds from files that
+\ name a linear type.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -360,7 +360,7 @@ s" package LCH public DEFLINEAR LCH:tok ;package package LCH LINEAR: LCM ( n -- 
 s" error[E-INPUT-UNDERFLOW]" LIN-CHILD:HAS
 s" LCM" LIN-CHILD:HAS
 
-\ ---- tools/check.f, an hb built with --repl and a built program -----------------
+\ ---- an hb built with --repl and a built program ------------------------------
 package LIN-FILES
 4096 constant CAP
 $2000 constant PROG-CAP
@@ -401,60 +401,6 @@ variable PROG-U
    s" linear-suite" FS:MKTEMP-DIR {: path:str :}
    path STR:DATA ROOT-BUF path STR:LEN BYTE-COPY path STR:LEN ROOT-U !
    ROOT-BUF ROOT-U @ >str FS:CLEANUP-TREE+ ;
-
-\ Writes PROG$ as NAME, the file PATH$ names.
-: STAGE ( str -- )
-   {: name:str :}
-   ROOT-BUF ROOT-U @ >str name PATH-BUF FS:JOIN-PATH PATH-U !
-   PATH$ PROG$ FS:WRITE-ALL
-   0 PROG-U ! ;
-
-\ The check programs end as tools/check.f does: a rejection's status is the
-\ child's exit code.
-: CORE+ ( -- )
-   SB-RESET
-   S\" require tools/check-core.f\nLSP-CHECK:RESET\n" SB-APPEND ;
-
-: PATH+ ( -- )
-   S\" s\" " SB-APPEND  PATH$ SB-APPEND  S\" \" " SB-APPEND ;
-
-: FILE$ ( -- str )
-   PATH+ S\" LSP-CHECK:FILE\nLSP-CHECK:RUN\n" SB-APPEND
-   SB$ ;
-
-\ Runs the check program; SUBJECT:ERR$ holds its stderr.
-: CHECK-RUN ( str -- )
-   TIME:FOREVER SUBJECT:RUN
-   PROCESS:ENDING>RC RC>N {: out:str err:str rc:n :}
-   rc RC ! ;
-
-: CHECK ( str -- )
-   STAGE CORE+
-   S\" s\" json-errors\" LSP-CHECK:OPT\n" SB-APPEND
-   FILE$ CHECK-RUN ;
-
-: CHECK-PROSE ( str -- )
-   STAGE CORE+ FILE$ CHECK-RUN ;
-
-\ Checks the file's bytes as source under a label that starts with `-`.
-: CHECK-DASH-LABEL ( str -- )
-   STAGE CORE+
-   S\" create LIN-SRC 8192 allot\n" SB-APPEND
-   PATH+ S\" LIN-SRC 8192 FS:READ-ALL LIN-SRC swap >str\n" SB-APPEND
-   S\" s\" -lin-bad.f\" LSP-CHECK:SOURCE\nLSP-CHECK:RUN\n" SB-APPEND
-   SB$ CHECK-RUN ;
-
-: OK-FIXTURE ( -- )
-   0 PROG-U !
-   S\" package LIN-FX\npublic\nDEFLINEAR LIN-FX:tok\n;package\npackage LIN-FX\n" PROG+
-   S\" LINEAR: MINT ( ^n -- LIN-FX:tok )\nLINEAR: ERASE ( LIN-FX:tok -- ^n )\n" PROG+
-   S\" public\n: GIVE ( ^n -- LIN-FX:tok ) MINT ;\n" PROG+
-   S\" : LOOK ( LIN-FX:tok -- LIN-FX:tok n ) ERASE dup @ swap MINT swap ;\n" PROG+
-   S\" : TAKE ( LIN-FX:tok -- ^n ) ERASE ;\n;package\n" PROG+ ;
-
-: BAD-FIXTURE ( -- )
-   0 PROG-U !
-   S\" package LIN-FB\npublic\nDEFLINEAR LIN-FB:tok\nLINEAR: MINT ( n -- LIN-FB:tok )\n;package\n" PROG+ ;
 
 \ Push the type table past its 256-entry boot store (src/core/checker.f
 \ CT-CAP-INIT) before the owner declares, so the owner's entry lives only in the
@@ -626,26 +572,6 @@ public
 : MAIN ( -- )
    FS:CLEANUP-RESET
    ROOT
-   s" tools/check.f certifies a module that mints in its owner" T-LABEL
-   OK-FIXTURE s" lin-ok.f" CHECK
-   RC @ 0 T=
-   s" and rejects a declaration in a public section by its code" T-LABEL
-   BAD-FIXTURE s" lin-bad.f" CHECK
-   RC @ 70 T=
-   SUBJECT:ERR$ S\" \"code\":\"E-LINEAR-SCOPE\"" STR:CONTAINS? TTRUE
-   SUBJECT:ERR$ S\" \"message\":\"in `linear: MINT`, the declaration is outside its owner's private section\"" STR:CONTAINS? TTRUE
-   SUBJECT:ERR$ S\" lin-bad.f\",\"line\":4," STR:CONTAINS? TTRUE
-   s" and without --json-errors prints the record as prose" T-LABEL
-   BAD-FIXTURE s" lin-bad.f" CHECK-PROSE
-   RC @ 70 T=
-   SUBJECT:ERR$ s" error[E-LINEAR-SCOPE]: in `linear: MINT`, the declaration is outside its owner's private section" STR:CONTAINS? TTRUE
-   SUBJECT:ERR$ s" lin-bad.f:4:" STR:CONTAINS? TTRUE
-   SUBJECT:ERR$ S\" \"code\":" STR:CONTAINS? TFALSE
-   s" and takes a label that starts with -" T-LABEL
-   BAD-FIXTURE s" lin-bad.f" CHECK-DASH-LABEL
-   RC @ 70 T=
-   SUBJECT:ERR$ s" error[E-LINEAR-SCOPE]: in `linear: MINT`" STR:CONTAINS? TTRUE
-   SUBJECT:ERR$ s" -lin-bad.f:4:" STR:CONTAINS? TTRUE
    s" an hb built with --repl keeps the owner of a type in its grown table" T-LABEL
    SAVE
    RC @ 0 T=

@@ -1,8 +1,7 @@
-\ check-signal-subject.f - the program test/check-signal-test.f has check.f
-\ check (in its run stage's child) and test/capture-tree-test.f captures. It
-\ starts a SLEEPER (/bin/sh becoming `sleep 20`, in its own process group as
-\ every spawn is), reports its pid on the FIFO CHECK_SIGNAL_FIFO names, writes
-\ LINE$ and waits for the sleeper.
+\ check-signal-subject.f - the program test/capture-tree-test.f captures, itself
+\ and through test/capture-stop-child.f. It starts a SLEEPER (/bin/sh becoming
+\ `sleep 20`, in its own process group as every spawn is), reports its pid on the
+\ FIFO CHECK_SIGNAL_FIFO names, writes LINE$ and waits for the sleeper.
 
 \ With CHECK_SIGNAL_HOLD naming a FIFO, the sleeper is /bin/sh reading a line
 \ from it instead: it ends when it is killed or when the FIFO's last writer

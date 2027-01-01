@@ -203,7 +203,7 @@ package CERTIFY-DOES-DEFINER
 \ Section 5: a definer the scanner never read. CDD-RES-D and CDD-RESP:CDD-RP-D
 \ were compiled by the engine here; what they create is known only from the
 \ store the checker wrote when it certified their clause. Without that store,
-\ tools/check.f rejects as E-UNDEFINED a word a resident definer creates, as
+\ the scanner rejects as E-UNDEFINED a word a resident definer creates, as
 \ the resident CODEGEN:BUFFER creates src/lib/ffi-callback.f's NAME. The
 \ last cases are the latch's lifetime: the store is written between two checker
 \ entry points. The engine checks a clause and then the definer's body; the
@@ -353,7 +353,7 @@ FUNCTION: CDD-FN getpid ( -- i32 ) ;FUNCTION
 \ symbol ids out again, so a record outliving it would make that id's next word
 \ a definer.
 
-\ A neutral scope that pops, as tools/check.f reads a source.
+\ A neutral scope that pops.
 : CDD-SCOPED ( str -- n )
    {: s:str :}
    [: [: s VERIFY:SOURCE-BUF-IN-SCOPE ;] CHECK:SCOPED ;] catch ;

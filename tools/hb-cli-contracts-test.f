@@ -1,4 +1,4 @@
-\ hb-cli-contracts-test.f - checked coverage for hb startup/data-stdin contracts and tools/check.f's usage record.
+\ hb-cli-contracts-test.f - checked coverage for hb startup/data-stdin contracts.
 \ Run: bin/hb --load src/lib/error.f src/lib/string.f src/lib/memory.f src/lib/fs.f src/lib/fs-mutate.f src/lib/process.f src/lib/process-argv.f tools/hb-cli-contracts-test.f
 
 require src/lib/error.f
@@ -199,37 +199,6 @@ create HCT-BIG HCT-BIG-CAP allot
    s" the piped stdin program did not run" T-LABEL
    HCT-OUT-U @ 0 T= ;
 
-\ printf '' | hb --load tools/check.f -- [--json-errors] --deadline-ms x  ->  rc 64.
-: HCT-CHECK-BAD-DEADLINE ( bool -- ) {: json:bool :}
-   PROC-ARGV-RESET
-   s" --load"  PROC-ARGV+
-   s" tools/check.f"  PROC-ARGV+
-   s" --"  PROC-ARGV+
-   json if s" --json-errors"  PROC-ARGV+ then
-   s" --deadline-ms"  PROC-ARGV+
-   s" x"  PROC-ARGV+
-   s" bin/hb"  HCT-EMPTY 0 >str  HCT-OUT HCT-CAP >LEN
-   HCT-ERR HCT-CAP >LEN TIME:FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
-   json if s" bin/hb --load tools/check.f -- --json-errors --deadline-ms x"
-   else s" bin/hb --load tools/check.f -- --deadline-ms x" then HCT-STORE!
-   s" a bad --deadline-ms exits 64" T-LABEL
-   HCT-EXITED @ TTRUE  HCT-RC @ 64 T= ;
-
-: HCT-EXPECT-CHECK-USAGE ( -- )
-   false HCT-CHECK-BAD-DEADLINE
-   s" a bad --deadline-ms is one E-CHECK-USAGE record" T-LABEL
-   HCT-ERR HCT-ERR-U @ >str s" error[E-CHECK-USAGE]: " STR:STARTS-WITH? TTRUE
-   HCT-ERR HCT-ERR-U @ >str s" error[" STR:COUNT-SUB 1 T=
-   s" the record names the bad value" T-LABEL
-   HCT-ERR HCT-ERR-U @ >str s" not `x`" STR:CONTAINS? TTRUE
-   s" its help is the usage line" T-LABEL
-   HCT-ERR HCT-ERR-U @ >str s"   = help: usage: tools/check.f [" STR:CONTAINS? TTRUE
-   true HCT-CHECK-BAD-DEADLINE
-   s" with --json-errors the record is one JSON line on stderr" T-LABEL
-   HCT-ERR HCT-ERR-U @ >str S\" {\"severity\":\"error\",\"code\":\"E-CHECK-USAGE\"," STR:STARTS-WITH? TTRUE
-   HCT-ERR HCT-ERR-U @ >str 10 STR:COUNT-CHAR 1 T=
-   HCT-ERR HCT-ERR-U @ >str S\" }\n" STR:ENDS-WITH? TTRUE ;
-
 \ printf '' | hb --load FILE, FILE empty  ->  rc 0: a known flag with an empty
 \ file loads.
 : HCT-EXPECT-LOAD-EMPTY-FILE ( -- )
@@ -283,7 +252,6 @@ create HCT-BIG HCT-BIG-CAP allot
    HCT-EXPECT-STDIN-GROWS
    HCT-EXPECT-UNKNOWN-FLAG
    HCT-EXPECT-FLAG-BEFORE-STDIN
-   HCT-EXPECT-CHECK-USAGE
    HCT-EXPECT-LOAD-EMPTY-FILE
    HCT-EXPECT-ARGV-NONE
    HCT-EXPECT-ARGV-VALUES

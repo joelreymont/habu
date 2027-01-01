@@ -340,7 +340,7 @@ variable SPREAD-K   variable SPREAD-RUNS
 : PACKET-OPEN ( -- )   REJECTION:CAPTURE  true REJECTION:JSON! ;
 
 \ REJECTS reads prose from a fork that inherits the format, and a run under
-\ `tools/check.f --json-errors` starts in JSON; a packet sets prose back.
+\ `hb --check --json` starts in JSON; a packet sets prose back.
 TYPED-VARIABLE JSON-WAS bool   REJECTION:JSON@ JSON-WAS !   false REJECTION:JSON!
 
 

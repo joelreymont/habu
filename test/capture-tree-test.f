@@ -5,7 +5,10 @@
 \ A capture ends on its child's exit while a process the child left holds its
 \ pipes, idle or writing, and the capture ends that holder. One that holds no
 \ pipe lives on, and a writer outside the child's tree ends once the capture
-\ closes the pipes. A window of -1 on the report FIFO waits for its end of file.
+\ closes the pipes. A capturing program that answers a stop ends the sleeper too
+\ and dies of the signal, whether the capture waits for output or, its child's
+\ output closed, for the child's exit. A window of -1 on the report FIFO waits
+\ for its end of file.
 
 require src/lib/error.f
 require src/lib/fs.f
@@ -21,6 +24,8 @@ require src/lib/os-file.f
 require src/lib/adt/option.f
 require src/lib/adt/result.f
 require src/lib/time.f
+require src/lib/signal.f
+require src/lib/test/ending.f
 
 package CAPTURE-TREE-TEST
 
@@ -42,6 +47,8 @@ variable IN-U
 variable IN-RD
 variable HOLD-U
 variable HOLD-WR                     \ the write end of the FIFO the sleeper reads
+variable STOP-PID
+variable STOP-WATCH
 
 TYPED-VARIABLE REPORTED bool         \ the subject's pid arrived
 TYPED-VARIABLE FIFO-DONE bool        \ the read end has reported end of file
@@ -50,6 +57,7 @@ true FIFO-DONE !
 PROCESS:NO-FD FIFO-RD !
 PROCESS:NO-FD IN-RD !
 PROCESS:NO-FD HOLD-WR !
+PROCESS:NO-FD STOP-WATCH !
 
 \ ---- the report FIFO --------------------------------------------------------
 \ The subject first opens the write end, by the path CHECK_SIGNAL_FIFO names,
@@ -108,8 +116,9 @@ PROCESS:NO-FD HOLD-WR !
    FIFO-RD @ >FD FD:POLLIN PROCESS:PFD!
    1 ms >MS TIME:DEADLINE PROCESS:POLL-RESTART ;
 
-\ The subject's pid. The capture has reaped the subject, so the pid is in the
-\ FIFO already or never comes: anything else read or polled is a failed report.
+\ The subject's pid, already in the FIFO or never coming, since the capture has
+\ reaped the subject or REPORT-AWAITED? saw the FIFO readable: anything else
+\ read or polled is a failed report.
 : REPORT-READ? ( -- bool )
    begin REPORT-U @ REPORT-BYTES < while
       0 READY-WITHIN {: ready:n :}
@@ -206,6 +215,46 @@ DYNAMIC-BUFFER HELD-ERR u8
    REPORTED @ TTRUE
    ASSERT-KILLED
    s" nothing the subject started is left" T-LABEL
+   SLEEPER-ENDED ;
+
+\ The program whose capture is stopped, its subject as SUBJECT-ARGS stages it.
+\ The watch opens while it waits for that subject: macOS cannot register a
+\ process that has exited.
+: STOP-START ( bool -- ) {: closed:bool :}
+   PROC-ARGV-ENV-RESET
+   s" --load" PROC-ARGV+
+   s" test/capture-stop-child.f" PROC-ARGV+
+   s" CHECK_SIGNAL_FIFO" FIFO$ PROC-ENV+
+   s" CHECK_SIGNAL_HOLD" HOLD$ PROC-ENV+
+   closed if s" CHECK_SIGNAL_CLOSED" s" 1" PROC-ENV+ then
+   PROC-ENV-INHERIT-MISSING
+   ENGINE-CANDIDATE:PATH$ -1 >FD -1 >FD -1 >FD PROC-SPAWN-ARGV-ENV-IO
+   PID>N STOP-PID !
+   STOP-PID @ proc-watch-open {: w:n :}
+   w 0 < if E-PROC-OUTPUT throw then
+   w STOP-WATCH ! ;
+
+\ The subject's report; false when the capturing program ends without one.
+: REPORT-AWAITED? ( -- bool )
+   FIFO-RD @ >FD STOP-WATCH @ >FD TEST-FIFO:REPORT-OR-END
+   0 >IDX PROCESS:PFD-REVENTS 0= if false exit then
+   REPORT-READ? ;
+
+\ SIGTERM reaches a capture that polls its child's output or, with closed, one
+\ that read end of file on both pipes and waits for the child's exit. One deaf to
+\ it waits on the held sleeper and never ends.
+: STOP-BODY ( bool -- ) {: closed:bool :}
+   OPEN-FIFO
+   OPEN-HOLD
+   closed STOP-START
+   s" a stop: the subject started its sleeper and reported" T-LABEL
+   REPORT-AWAITED? TTRUE
+   STOP-PID @ >PID SIGNAL:SIGTERM PROCESS:KILL-RAW drop
+   STOP-PID @ >PID PROCESS:WAIT PROCESS:STATUS>ENDING {: oc :}
+   s" a stop: the capturing program died of the signal" T-LABEL
+   s" test/capture-stop-child.f" s" " s" " oc SIGNAL:SIGTERM
+   T-ENDING-SIGNALED=
+   s" a stop: nothing the subject started is left" T-LABEL
    SLEEPER-ENDED ;
 
 \ The child writes its line and exits; the holder only reads the FIFO.
@@ -319,7 +368,8 @@ DYNAMIC-BUFFER HELD-ERR u8
    then ;
 
 : CLOSE-ENDS ( -- )
-   [: FIFO-RD PROCESS:CLOSE-CELL ;] [: IN-RD PROCESS:CLOSE-CELL ;] finally ;
+   [: FIFO-RD PROCESS:CLOSE-CELL  STOP-WATCH PROCESS:CLOSE-CELL ;]
+   [: IN-RD PROCESS:CLOSE-CELL ;] finally ;
 
 \ Whatever the body asserted or threw. Every step is a no-op for a case that
 \ passed.
@@ -333,6 +383,10 @@ public
    s" capture-tree" GT-START
    s" capture-tree: an overflow" type cr
    [: OVERFLOW-BODY ;] [: CASE-END ;] finally
+   s" capture-tree: a stop heard in the output poll" type cr
+   [: false STOP-BODY ;] [: CASE-END ;] finally
+   s" capture-tree: a stop heard in the wait for the exit" type cr
+   [: true STOP-BODY ;] [: CASE-END ;] finally
    s" capture-tree: an idle holder of the child's pipes" type cr
    [: IDLE-BODY ;] [: CASE-END ;] finally
    s" capture-tree: a writing holder of the child's pipes" type cr

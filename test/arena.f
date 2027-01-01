@@ -7,11 +7,10 @@
 require src/lib/test/assert.f
 require src/lib/string.f
 require src/lib/arena.f
-require src/lib/process-argv.f
+require src/lib/process-command.f
 require src/lib/engine-candidate.f
-require src/lib/fs-mutate.f
-require test/e2e-tree.f
-require src/lib/fs.f
+require src/lib/test/ending.f
+require src/lib/time.f
 
 \ The fixture package whose words ARENA-TEST calls from outside it.
 package ARENA-FIX
@@ -247,62 +246,36 @@ private
    s" ARENA ARENA-FIX:PRECS n" QUIET-EVAL 70 T= ;
 
 
-: VERIFY-USES-SRC$ ( -- str )
-   S\" require src/lib/arena.f\npackage Q public\nSTRUCTURE rec DERIVE addr FIELD id n ;STRUCTURE\nARENA X rec\n: INSIDE ( ^ARENA:arena -- ^rec ) [: drop ;] X-NEW-DISPOSE ;\n;package\npackage R public\n: U ( ^ARENA:arena -- ^Q:rec ) dup Q:X-NEW drop [: drop ;] Q:X-NEW-DISPOSE ;\n;package\npackage P\nprivate\nARENA X n\npublic\n: MK ( ^ARENA:arena -- ^n ) X-NEW ;\n;package\n" ;
+\ U and V call Q's words against the effects its ARENA declares, and T's
+\ private section holds a word the last ARENA would make. That duplicate ends
+\ the check, so it comes last.
+: WRONG-SRC$ ( -- str )
+   S\" require src/lib/arena.f\npackage Q public\nARENA X n\n;package\npackage R public\n: U ( ^ARENA:arena -- ^u8 ) Q:X-NEW ;\n: V ( ^ARENA:arena -- ^n ) [: c@ drop ;] Q:X-NEW-DISPOSE ;\n;package\npackage T\nprivate\n: X-NEW ( -- ) ;\n;package\nARENA T:X n\n" ;
 
-: VERIFY-WRONG-SRC$ ( -- str )
-   S\" require src/lib/arena.f\npackage Q public\nARENA X n\n;package\npackage R public\n: U ( ^ARENA:arena -- ^u8 ) Q:X-NEW ;\n: V ( ^ARENA:arena -- ^n ) [: c@ drop ;] Q:X-NEW-DISPOSE ;\n;package\n" ;
+: WRONG-CHECKED ( CMD:command -- CMD:command )
+   s" --check" CMD:ARG+  s" --json" CMD:ARG+  WRONG-SRC$ CMD:IN!
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME {: oc :}
+   CMD:OUT$ {: out:str :}
+   CMD:ERR$ {: err:str :}
+   s" a program that misuses an ARENA ends 70" T-LABEL
+   WRONG-SRC$ out err oc 70 T-ENDING-EXITED=
+   s" each word called with the wrong effect is rejected at the call" T-LABEL
+   err S\" \"code\":\"E-MISMATCH\"" STR:COUNT-SUB 2 T=
+   err S\" \"token\":\"Q:X-NEW\"," STR:COUNT-SUB 1 T=
+   err S\" \"token\":\"Q:X-NEW-DISPOSE\"," STR:COUNT-SUB 1 T=
+   s" and a qualified ARENA whose word is taken privately, at its name" T-LABEL
+   err S\" \"code\":\"E-DUPLICATE-DEFINITION\"" STR:COUNT-SUB 1 T=
+   err S\" \"token\":\"T:X\"," STR:COUNT-SUB 1 T=
+   s" with no other record but the count that ends a check" T-LABEL
+   err S\" \"code\":\"" STR:COUNT-SUB 4 T=
+   err S\" \"code\":\"E-CHECK-REJECTED\"" STR:COUNT-SUB 1 T= ;
 
-: VERIFY-TAKEN-SRC$ ( -- str )
-   S\" require src/lib/arena.f\npackage Q\nprivate\n: X-NEW ( -- ) ;\n;package\nARENA Q:X n\n" ;
-
-: VERIFY-QUAL-SRC$ ( -- str )
-   S\" require src/lib/arena.f\npackage Q public\n;package\nARENA Q:Y n\npackage R public\n: U ( ^ARENA:arena -- ^n ) Q:Y-NEW ;\n;package\n" ;
-
-: VERIFY-FILE ( str -- )
-   {: rel:str :}
-   s" tools/check.f" E2E-TREE:ARGS
-   s" --" PROC-ARGV+
-   s" --verify-only" PROC-ARGV+
-   s" --json-errors" PROC-ARGV+
-   rel PROC-ARGV+
-   ENGINE-CANDIDATE:PATH$ E2E-TREE:ROOT$ E2E-TREE:RUN-ON ;
-
-
-: VERIFY-USES ( -- )
-   s" tools/check.f --verify-only admits an ARENA's words called as declared" T-LABEL
-   s" arena-uses" E2E-TREE:TREE
-   E2E-TREE:ROOT$ FS:CLEANUP-TREE+
-   s" test/arena-uses.f" E2E-TREE:AT-A VERIFY-USES-SRC$ FS:WRITE-ALL
-   s" test/arena-wrong.f" E2E-TREE:AT-A VERIFY-WRONG-SRC$ FS:WRITE-ALL
-   s" test/arena-taken.f" E2E-TREE:AT-A VERIFY-TAKEN-SRC$ FS:WRITE-ALL
-   s" test/arena-qual.f" E2E-TREE:AT-A VERIFY-QUAL-SRC$ FS:WRITE-ALL
-   s" test/arena-uses.f" VERIFY-FILE
-   E2E-TREE:OUT$ s" deferred to the run" STR:CONTAINS? 0= TTRUE
-   E2E-TREE:ERR$ STR:LEN 0 T=
-   E2E-TREE:RC@ 0 T=
-   s" and rejects each called with the wrong effect" T-LABEL
-   s" test/arena-wrong.f" VERIFY-FILE
-   E2E-TREE:ERR$ S\" \"code\":\"" STR:COUNT-SUB 2 T=
-   E2E-TREE:ERR$ S\" \"code\":\"E-MISMATCH\"" STR:COUNT-SUB 2 T=
-   E2E-TREE:ERR$ S\" \"token\":\"Q:X-NEW\"," STR:COUNT-SUB 1 T=
-   E2E-TREE:ERR$ S\" \"token\":\"Q:X-NEW-DISPOSE\"," STR:COUNT-SUB 1 T=
-   E2E-TREE:RC@ 0 <> TTRUE
-   s" and rejects a qualified one whose word is taken in that package's private section" T-LABEL
-   s" test/arena-taken.f" VERIFY-FILE
-   E2E-TREE:ERR$ S\" \"code\":\"" STR:COUNT-SUB 1 T=
-   E2E-TREE:ERR$ S\" \"code\":\"E-DUPLICATE-DEFINITION\"" STR:COUNT-SUB 1 T=
-   E2E-TREE:ERR$ S\" \"token\":\"Q:X\"," STR:COUNT-SUB 1 T=
-   E2E-TREE:RC@ 0 <> TTRUE
-   s" and admits a qualified one whose words are free, called as declared" T-LABEL
-   s" test/arena-qual.f" VERIFY-FILE
-   E2E-TREE:OUT$ s" deferred to the run" STR:CONTAINS? 0= TTRUE
-   E2E-TREE:ERR$ STR:LEN 0 T=
-   E2E-TREE:RC@ 0 T= ;
+: WRONG-USES ( -- )
+   [: WRONG-CHECKED ;] CMD:WITH-COMMAND ;
 
 : RUN ( -- )
    T-RESET
-   RECORDS QUAD-RECORDS DISPOSALS CAPTURE VISIBILITY HANDLES REJECTIONS VERIFY-USES ;
+   RECORDS QUAD-RECORDS DISPOSALS CAPTURE VISIBILITY HANDLES REJECTIONS WRONG-USES ;
 
 RUN
 

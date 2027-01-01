@@ -4,19 +4,13 @@
 \ JSON:cursor runs a reader with no cast; a record holds an arena by pointer;
 \ a rejected declaration (an element no storage holds, an unknown type) defines
 \ nothing; checked code can neither call nor tick TAKE-RECORD or FREE-RECORD
-\ outside DYNAMIC-STORAGE; a record pointer enters no generic-pointer word that
-\ reads a cell; and tools/check.f --verify-only certifies a word using a HEAP's
-\ words instead of deferring the rest of the source to the run.
+\ outside DYNAMIC-STORAGE; and a record pointer enters no generic-pointer word
+\ that reads a cell.
 require src/lib/test/assert.f
 require src/lib/json.f
 require src/lib/arena.f
 require src/lib/string.f
-require src/lib/process-argv.f
-require src/lib/engine-candidate.f
-require src/lib/fs-mutate.f
-require test/e2e-tree.f
 require src/lib/json/read.f
-require src/lib/fs.f
 
 package HEAP-CAPTURE
 
@@ -138,29 +132,9 @@ variable EVAL-U
    s" Z4" UNDEFINED? TTRUE ;
 
 
-\ tools/check.f --verify-only checks a file without running it, so it gets its
-\ own child over a scratch tree's copy.
-: VERIFY-SRC$ ( -- str )
-   S\" package HEAP-VERIFY\nSTRUCTURE item DERIVE addr FIELD count n ;STRUCTURE\nHEAP ITEMS item\n: USE ( -- n ) ITEMS-NEW {: p:^ :} 5 p ITEM-COUNT ! p ITEM-COUNT @ p ITEMS-RELEASE ;\n;package\n" ;
-
-: VERIFY ( -- )
-   s" tools/check.f --verify-only certifies a word using a HEAP's words" T-LABEL
-   s" heap-verify" E2E-TREE:TREE
-   E2E-TREE:ROOT$ FS:CLEANUP-TREE+
-   s" test/heap-use.f" E2E-TREE:AT-A VERIFY-SRC$ FS:WRITE-ALL
-   s" tools/check.f" E2E-TREE:ARGS
-   s" --" PROC-ARGV+
-   s" --verify-only" PROC-ARGV+
-   s" test/heap-use.f" PROC-ARGV+
-   ENGINE-CANDIDATE:PATH$ E2E-TREE:ROOT$ E2E-TREE:RUN-ON
-   E2E-TREE:OUT$ s" deferred to the run" STR:CONTAINS? 0= TTRUE
-   E2E-TREE:ERR$ STR:LEN 0 T=
-   E2E-TREE:RC@ 0 T= ;
-
-
 : RUN ( -- )
    T-RESET
-   RECORDS READER HOLDER REJECTIONS CALLS VERIFY
+   RECORDS READER HOLDER REJECTIONS CALLS
    HEAP-CAPTURE:CAPTURE
    T-REPORT ;
 

@@ -575,23 +575,14 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
    s" W PA TASK:HIS W PC TASK:HIS - CELL - ." SB-APPEND TASK-LF
    SB$ ;
 
-: TASK-SPAWN-EXITS ( str n -- len len ) {: src:str want:n :}
+\ The source, read from stdin, ends its process with the status want.
+: TASK-RUN-EXITS ( str n -- len len ) {: src:str want:n :}
+   PROC-ARGV-RESET
    ENGINE-CANDIDATE:PATH$ src
    TASK-OUT TASK-CAP >LEN TASK-ERR TASK-CAP >LEN
    TIME:FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
    src TASK-OUT outu LEN>N >str TASK-ERR erru LEN>N >str oc want T-ENDING-EXITED=
    outu erru ;
-
-: TASK-RUN-EXITS ( str n -- len len )
-   PROC-ARGV-RESET TASK-SPAWN-EXITS ;
-
-\ The pre-run check of the source, read from stdin as task-rx.f.
-: TASK-CHECK-EXITS ( str n -- len len )
-   PROC-ARGV-RESET
-   s" --load" PROC-ARGV+  s" tools/check.f" PROC-ARGV+
-   s" --" PROC-ARGV+  s" --verify-only" PROC-ARGV+
-   s" --stdin-path" PROC-ARGV+  s" task-rx.f" PROC-ARGV+
-   TASK-SPAWN-EXITS ;
 
 : TASK-TEST-MAIN-COMPILES ( -- )
    TASK-MAIN-COMPILES$ 0 TASK-RUN-EXITS {: outu:len erru:len :}
@@ -782,11 +773,9 @@ TASK:MIN-STACK TASK:TASK TYPES-WL-WORKER
    s" 5 TASK-RX-SLOT !  7 1 TASK-RX-CELLS !  TASK-RX-SUM ." SB-APPEND TASK-LF
    SB$ ;
 
-\ A re-export of a TASK definer is that definer: the pre-run check certifies
-\ the slots declared through it and the load runs them.
+\ A re-export of a TASK definer is that definer.
 : TASK-TEST-USER-REEXPORT ( -- )
    s" a re-exported +USER and +USERS declare slots" T-LABEL
-   TASK-USER-REEXPORT$ 0 TASK-CHECK-EXITS nip LEN>N 0 T=
    TASK-USER-REEXPORT$ 0 TASK-RUN-EXITS {: outu:len erru:len :}
    TASK-OUT outu LEN>N >str S\" 12\n" T$=
    erru LEN>N 0 T=

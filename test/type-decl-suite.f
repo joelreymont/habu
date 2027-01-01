@@ -9,7 +9,6 @@ require test/decl-diag-capture.f
 require src/lib/engine-candidate.f
 require test/e2e-tree.f
 require src/lib/fs.f
-require src/lib/process-argv.f
 require src/lib/fs-mutate.f
 
 using TYPE-DECL
@@ -35,7 +34,7 @@ TYPED-VARIABLE TDTE-A ^u8   variable TDTE-U
 
 \ silence expected declaration diagnostics (asserted explicitly further down).
 REJECTION:CAPTURE
-\ The probes read prose, and a run under `tools/check.f --json-errors` starts in
+\ The probes read prose, and a run under `hb --check --json` starts in
 \ JSON; each JSON stretch ends in prose, and the format found returns before T-REPORT.
 TYPED-VARIABLE TD-JSON-WAS bool   REJECTION:JSON@ TD-JSON-WAS !   false REJECTION:JSON!
 \ TDT-REJ: SRC stops its load with status 70, and its record holds the HEAD
@@ -1236,36 +1235,6 @@ s" SUMTYPE tdshape VARIANT ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdshape`\n"
 s" VARIANT" s" missing name" TDT-AT
 s\"   = help: write a name after `VARIANT`, as in `VARIANT none ;VARIANT`\n" TDT-HAS
-
-\ tools/check.f reads argv and stops at its first rejection, so each record runs
-\ in its own child. TDT-CHECKED: NAME holding SRC exits 70; stderr is HEAD,
-\ NAME's canonical path, then TAIL.
-s" type-decl-nameless" E2E-TREE:TREE
-E2E-TREE:ROOT$ FS:CLEANUP-TREE+
-: TDT-CHECKED ( str str str str -- )
-   {: na:str s h t :}
-   na E2E-TREE:AT-A s FS:WRITE-ALL
-   s" tools/check.f" E2E-TREE:ARGS
-   s" --" PROC-ARGV+
-   na PROC-ARGV+
-   ENGINE-CANDIDATE:PATH$ E2E-TREE:ROOT$ E2E-TREE:RUN-ON
-   E2E-TREE:RC@ 70 T=
-   E2E-TREE:OUT$ str> nip 0 T=
-   na E2E-TREE:AT-A SOURCE-ROOT:CANONICAL drop {: p :}
-   SB-RESET h SB-APPEND p SB-APPEND t SB-APPEND
-   E2E-TREE:ERR$ SB$ T$= ;
-s" test/tdt-nameless-newtype.f" s\" NEWTYPE\n"
-s\" error[E-BAD-DECLARATION]: bad newtype declaration\n --> "
-s\" :1:1\n  |\n1 | NEWTYPE\n  | ^^^^^^^ missing name\n  = help: write a name after `NEWTYPE`, as in `NEWTYPE meters`\n\n"
-TDT-CHECKED
-s" test/tdt-nameless-sumtype.f" s\" SUMTYPE\n"
-s\" error[E-BAD-DECLARATION]: bad sumtype declaration\n --> "
-s\" :1:1\n  |\n1 | SUMTYPE\n  | ^^^^^^^ missing name\n  = help: write a name after `SUMTYPE`, as in `SUMTYPE shape`\n\n"
-TDT-CHECKED
-s" test/tdt-nameless-variant.f" s\" SUMTYPE tdshape VARIANT ;SUMTYPE\n"
-s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdshape`\n --> "
-s\" :1:17\n  |\n1 | SUMTYPE tdshape VARIANT ;SUMTYPE\n  |                 ^^^^^^^ missing name\n  = help: write a name after `VARIANT`, as in `VARIANT none ;VARIANT`\n\n"
-TDT-CHECKED
 
 \ uppercase/mixed-case family names reject before storage.
 s" NEWTYPE Bad<a>"

@@ -888,13 +888,11 @@ DECL-DIAG:SILENT? TTRUE
 
 DECL-DIAG:OFF
 
-\ tools/check.f's declaration pre-pass replays each STRUCTURE it reads, so the
-\ source after it is checked against the family's generated words, a buffer
-\ counted by a constant whose value the source states included. A declaration
-\ left to the run defers each use of its type and words, from any package, and
-\ no other unknown word. One --all-errors --verify-only run reports each
-\ rejection asserted here, and no other. The dangling FIELD ends the fixture:
-\ its body runs to the end of input.
+\ The load's rejections around a structure's buffer: a MAKE of other cells than
+\ its byte count gives it, the count a literal, a constant or a constant made
+\ from one, and another package's private constant as the count. One check
+\ reports each rejection asserted here, and no other. The dangling FIELD ends
+\ the fixture: its body runs to the end of input.
 package struct-check-test
 private
 
@@ -909,7 +907,6 @@ TYPED-VARIABLE SC-WANT ^VEC:vector<u8>  \ a record's head and path lines, as lon
 
 : SC-SRC$ ( -- str )
    SB-RESET
-   s" STRUCTURE rpsdh POLICY packed-tag DERIVE eq FIELD one n ;STRUCTURE" SB-LINE
    s" STRUCTURE rpsdbuf FIELD a n BUFFER b 13 FIELD c n ;STRUCTURE" SB-LINE
    s" : SB1 ( n n n n -- rpsdbuf ) RPSDBUF:MAKE ;" SB-LINE
    s" : SB1BAD ( n n n n n -- rpsdbuf ) RPSDBUF:MAKE ;" SB-LINE
@@ -921,78 +918,13 @@ TYPED-VARIABLE SC-WANT ^VEC:vector<u8>  \ a record's head and path lines, as lon
    s" : SCH ( -- pa:held ) 1 2 3 PA-HELD:MAKE ;" SB-LINE
    s" : SCHBAD ( -- pa:held ) 1 2 PA-HELD:MAKE ;" SB-LINE
    s" : SCCBAD ( -- pa:heldc ) 1 2 PA-HELDC:MAKE ;" SB-LINE
-   s" STRUCTURE rpsdbad FIELD one nope ;STRUCTURE" SB-LINE
-   s\" 16 s\" x\" constant K drop drop" SB-LINE
-   s" STRUCTURE rpsdk BUFFER id K ;STRUCTURE" SB-LINE
-   s" package pc public" SB-LINE
-   s" : HB ( -- n ) 16 ;" SB-LINE
-   s" HB constant IDH" SB-LINE
-   s" STRUCTURE hd FIELD a n BUFFER id IDH ;STRUCTURE" SB-LINE
-   s" ;package" SB-LINE
-   s" package pd public" SB-LINE
-   s" : SCPH ( -- n ) 1 2 3 PC-HD:MAKE PC-HD:UNMAKE + + ;" SB-LINE
-   s" STRUCTURE rpsdg FIELD h ^pc:hd ;STRUCTURE" SB-LINE
-   s" : SCPG ( -- ) 0 PD-RPSDG:MAKE drop ;" SB-LINE
-   s" NEWTYPE rpsdw ^pc:hd" SB-LINE
-   s" : SCPW ( rpsdw -- rpsdw ) ;" SB-LINE
-   s" ;package" SB-LINE
-   s" : SCPX ( -- ) SCPNOPE ;" SB-LINE
-   s" : SCPQ ( -- ) NOPKG:SCQ ;  : SCPT ( NOPKG:sct -- ) drop ;" SB-LINE
-   s" package scpe public" SB-LINE
-   s" : HE ( -- n ) 16 ;  HE constant IDE" SB-LINE
-   s" MUTUAL pebuf peop" SB-LINE
-   s" STRUCTURE pebuf FIELD a n BUFFER b IDE ;STRUCTURE" SB-LINE
-   s" STRUCTURE peop OPAQUE FIELD x n ;STRUCTURE ;MUTUAL" SB-LINE
-   s" : SCPO ( n -- ) PEOP-MAKE drop ;" SB-LINE
-   s" ;package" SB-LINE
-   s" package pz private" SB-LINE
-   s" NEWTYPE wrapz ^pc:hd" SB-LINE
-   s" : SCZ5 ( -- ) NOPE ;" SB-LINE
-   s" public" SB-LINE
-   s" : SCZ6 ( -- ) NOPE6 ;" SB-LINE
-   s" : SCZW ( wrapz -- wrapz ) ;" SB-LINE
-   s" ;package" SB-LINE
-   s" : SCKU ( ^rpsdk -- ^rpsdk ) ;" SB-LINE
-   s" : SCNT ( nopetype -- ) drop ;" SB-LINE
-   s" ENUM rpsdcolor red blue ;ENUM" SB-LINE
-   s" STRUCTURE rpsden BUFFER id RPSDCOLOR:BLUE ;STRUCTURE" SB-LINE
    s" package pf private 16 constant IDP ;package" SB-LINE
    s" STRUCTURE rpsdpv BUFFER id PF:IDP ;STRUCTURE" SB-LINE
-   s" : SCMK ( -- pc:hd ) 1 2 3 PC-HD:MAKE ;" SB-LINE
-   s" : SCHOLDS ( pc:hd -- ) PC-HD:UNMAKE drop drop drop create ;" SB-LINE
-   s" : SCMKH ( -- ) create does> ( -- pc:hd ) drop 1 2 3 PC-HD:MAKE ;" SB-LINE
-   s" SCMKH scmkhh" SB-LINE
-   s" : SCU7 ( -- ) scmkhh drop ;" SB-LINE
-   s" : SCU4 ( -- ) SCNOPE4 ;" SB-LINE
-   s" package pu public" SB-LINE
-   s" : SCU5 ( -- ) SCNOPE5 ;" SB-LINE
-   s" : SCU6 ( -- ) SCMK drop ;" SB-LINE
-   s" ;package" SB-LINE
-   s" : PU:SCQ ( -- pc:hd ) 1 2 3 PC-HD:MAKE ;" SB-LINE
-   s" : SCU9 ( -- ) PU:SCQ drop ;" SB-LINE
-   s" 1 TYPED-BUFFER scxb pc:hd" SB-LINE
-   s" : SCU10 ( -- ) SCNOPE10 ;" SB-LINE
-   s" package py : SCU11 ( -- ) SCNOPE11 ; ;package" SB-LINE
-   s" : SCU12 ( -- ) 0 scxb drop ;" SB-LINE
-   s" HEAP schp pc:hd" SB-LINE
-   s" : SCU13 ( -- ) schp-NEW drop ;" SB-LINE
-   s" : SCU14 ( -- ) schp drop ;" SB-LINE
-   s" 1 2 3 PC-HD:MAKE SCHOLDS schx" SB-LINE
-   s" : SCU8 ( -- ^u8 ) schx ;" SB-LINE
-   s" STRUCTURE rpsdcm DERIVE addr   \ the header's comment" SB-LINE
-   s"    FIELD a n   \ the first field" SB-LINE
-   s"    \ FIELD x n" SB-LINE
-   s"    ( FIELD y n ) FIELD b n" SB-LINE
-   s" ;STRUCTURE" SB-LINE
-   s" : SCCM ( n n -- rpsdcm ) RPSDCM:MAKE ;" SB-LINE
-   s" : SCCMBAD ( n -- rpsdcm ) RPSDCM:MAKE ;" SB-LINE
    s" STRUCTURE rpsddangle FIELD" SB-LINE
    SB$ ;
 
 : SC-ARGS ( CMD:command -- CMD:command )
-   s" --load" CMD:ARG+  s" tools/check.f" CMD:ARG+
-   s" --" CMD:ARG+  s" --all-errors" CMD:ARG+
-   s" --verify-only" CMD:ARG+  SC-FILE CMD:ARG+ ;
+   s" --check" CMD:ARG+  SC-FILE CMD:ARG+ ;
 
 : SC-KEEP ( CMD:command -- CMD:command )
    CMD:ERR$ {: err:str :}
@@ -1033,79 +965,18 @@ TYPED-VARIABLE SC-WANT ^VEC:vector<u8>  \ a record's head and path lines, as lon
 SC-PATH!
 SC-NEW SC-ERR !  SC-NEW SC-WANT !
 SC-RUN
-SC-ERR$ s" error[" STR:COUNT-SUB 19 T=
+SC-ERR$ s" error[" STR:COUNT-SUB 6 T=
+SC-ERR$ s" error[E-CHECK-REJECTED]: the check ends after 5 rejections" STR:CONTAINS? TTRUE
 s" error[E-MISMATCH]: SB1BAD ends with n rpsdbuf on the stack; its signature promises rpsdbuf"
-   s" :4:35" s" the stack holds n rpsdbuf after this" SC-RECORD
+   s" :3:35" s" the stack holds n rpsdbuf after this" SC-RECORD
 s" error[E-INPUT-UNDERFLOW]: input underflow: the call takes more cells than the definition's declared inputs leave (needs 3, has 2)"
-   s" :11:29" s" reaches below the inputs" SC-RECORD
+   s" :10:29" s" reaches below the inputs" SC-RECORD
 s" error[E-INPUT-UNDERFLOW]: input underflow: the call takes more cells than the definition's declared inputs leave (needs 3, has 2)"
-   s" :12:30" s" reaches below the inputs" SC-RECORD
-s" error[E-BAD-DECLARATION]: bad structure declaration `rpsdbad`"
-   s" :13:29" s" unknown type" SC-RECORD
-\ A string literal leaves K's value unstated, a colon word IDH's and IDE's: the
-\ uses of hd, rpsdg, rpsdw and peop's private PEOP-MAKE are deferred.
-SC-ERR$ s" warning[W-CHECK-DEFERRED]" STR:COUNT-SUB 25 T=
-s" warning[W-CHECK-DEFERRED]: the check leaves buffer byte count `K` to the run because only the run defines its value"
-   s" :15:27" s" value known only to the run" SC-RECORD
-s" warning[W-CHECK-DEFERRED]: the check leaves buffer byte count `IDH` to the run because only the run defines its value"
-   s" :19:34" s" value known only to the run" SC-RECORD
-s" warning[W-CHECK-DEFERRED]: the check leaves buffer byte count `IDE` to the run because only the run defines its value"
-   s" :33:36" s" value known only to the run" SC-RECORD
-s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `PEOP-MAKE` on and leaves it to the run"
-   s" :35:17" s" not checked from here" SC-RECORD
-s" error[E-UNDEFINED]: cannot find word `SCPNOPE`"
-   s" :28:15" s" not found" SC-RECORD
-s" error[E-UNDEFINED]: cannot find word `NOPKG:SCQ`"
-   s" :29:15" s" not found" SC-RECORD
-s" error[E-UNKNOWN-SIGNATURE-TYPE]: unknown type `NOPKG:sct` in signature"
-   s" :29:37" s" unknown type" SC-RECORD
-\ wrapz and rpsdk mark only their own types: their uses are deferred, while
-\ NOPE, NOPE6 and nopetype stay rejected.
-s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `wrapz` on and leaves it to the run"
-   s" :42:10" s" not checked from here" SC-RECORD
-s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `rpsdk` on and leaves it to the run"
-   s" :44:11" s" not checked from here" SC-RECORD
-s" error[E-UNDEFINED]: cannot find word `NOPE`"
-   s" :39:15" s" not found" SC-RECORD
-s" error[E-UNDEFINED]: cannot find word `NOPE6`"
-   s" :41:15" s" not found" SC-RECORD
-s" error[E-UNKNOWN-SIGNATURE-TYPE]: unknown type `nopetype` in signature"
-   s" :45:10" s" unknown type" SC-RECORD
-\ An enum variant and another package's private constant are rejected as a
-\ count, as the load rejects them.
-s" error[E-BAD-DECLARATION]: bad structure declaration `rpsden`"
-   s" :47:28" s" buffer byte count must be a number or a constant above 0" SC-RECORD
+   s" :11:30" s" reaches below the inputs" SC-RECORD
 s" error[E-BAD-DECLARATION]: bad structure declaration `rpsdpv`"
-   s" :49:28" s" buffer byte count must be a number or a constant above 0" SC-RECORD
-\ A word made over hd marks only its own name, so SCNOPE4 and SCNOPE5 stay
-\ undefined; the statement calling PC-HD:MAKE marks its wordlist, so schx defers.
-s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `scmkhh` on and leaves it to the run"
-   s" :54:15" s" not checked from here" SC-RECORD
-s" error[E-UNDEFINED]: cannot find word `SCNOPE4`"
-   s" :55:15" s" not found" SC-RECORD
-s" error[E-UNDEFINED]: cannot find word `SCNOPE5`"
-   s" :57:15" s" not found" SC-RECORD
-s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `SCMK` on and leaves it to the run"
-   s" :58:15" s" not checked from here" SC-RECORD
-\ A storage word over hd marks only the words it makes, so SCNOPE10, SCNOPE11
-\ and HEAP's unmade schp stay undefined while the uses of scxb and schp-NEW defer.
-s" error[E-UNDEFINED]: cannot find word `SCNOPE10`"
-   s" :63:16" s" not found" SC-RECORD
-s" error[E-UNDEFINED]: cannot find word `SCNOPE11`"
-   s" :64:27" s" not found" SC-RECORD
-s" error[E-UNDEFINED]: cannot find word `schp`"
-   s" :68:16" s" not found" SC-RECORD
-s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `scxb` on and leaves it to the run"
-   s" :65:18" s" not checked from here" SC-RECORD
-s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `schp-NEW` on and leaves it to the run"
-   s" :67:16" s" not checked from here" SC-RECORD
-s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `schx` on and leaves it to the run"
-   s" :70:19" s" not checked from here" SC-RECORD
-\ rpsdcm's comments declare nothing: MAKE takes its two fields.
-s" error[E-INPUT-UNDERFLOW]: input underflow: the call takes more cells than the definition's declared inputs leave (needs 2, has 1)"
-   s" :77:27" s" reaches below the inputs" SC-RECORD
+   s" :13:28" s" buffer byte count must be a number or a constant above 0" SC-RECORD
 s" error[E-BAD-DECLARATION]: bad structure declaration `rpsddangle`"
-   s" :79:1" s" missing field name" SC-RECORD
+   s" :15:1" s" missing field name" SC-RECORD
 FS:CLEANUP-RUN
 ;package
 

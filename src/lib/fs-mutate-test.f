@@ -2059,15 +2059,6 @@ variable WANT-U
    s CHILD-ENV prog CAPTURE {: outu:len erru:len oc :}
    prog outu erru oc code RECORD-ONCE ;
 
-\ tools/check.f checking prog under TMPDIR s: its run makes a temp directory.
-: CHECK-REJECTED ( str str n -- )
-   {: prog:str s:str code:n :}
-   s CHILD-ENV
-   s" --load" PROC-ARGV+  s" tools/check.f" PROC-ARGV+
-   s" --" PROC-ARGV+
-   prog CAPTURE {: outu:len erru:len oc :}
-   prog outu erru oc code RECORD-ONCE ;
-
 \ A child that catches FS:MKTEMP's E-FS-DIR goes on and prints no record.
 : CAUGHT ( -- )
    MISSING$ CHILD-ENV CAUGHT-PROG$ CAPTURE {: outu:len erru:len oc :}
@@ -2152,8 +2143,6 @@ public
    MISSING$ DIR-WANT!  PROG$ MISSING$ E-FS-DIR REJECTED
    s" FS:MKTEMP rejects a missing TMPDIR by a record naming it" T-LABEL
    MISSING$ DIR-WANT!  FILE-PROG$ MISSING$ E-FS-DIR REJECTED
-   s" tools/check.f rejects a missing TMPDIR by a record naming it" T-LABEL
-   MISSING$ DIR-WANT!  PROG$ MISSING$ E-FS-DIR CHECK-REJECTED
    s" a TMPDIR with no room for the temp name is rejected by a record naming it"
    T-LABEL
    LONG-WANT!

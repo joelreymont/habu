@@ -19,7 +19,7 @@ defer RI-DIFF ( -- fresh-region-a fresh-region-b )
 : RI-USE-DIFF RI-DIFF ;
 : RI-NEST RI-USE-INF ;
 
-\ The cases read prose, and a run under `tools/check.f --json-errors` starts in
+\ The cases read prose, and a run under `hb --check --json` starts in
 \ JSON.
 TYPED-VARIABLE RI-JSON-WAS bool   REJECTION:JSON@ RI-JSON-WAS !   false REJECTION:JSON!
 

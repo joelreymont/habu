@@ -1337,7 +1337,6 @@ private
    s" test/enum-decl-suite.f" s" ENUM-ROLLCOLL" each execute
    s" test/enum-decl-suite.f" s" ENUM-ROLLP" each execute
    s" test/enum-decl-suite.f" s" enum-reason-test" each execute
-   s" test/enum-decl-suite.f" s" enum-check-test" each execute
    s" test/enum-decl-suite.f" s" enum-control-test" each execute
    s" test/enum-decl-suite.f" s" enum-long-test" each execute
    s" test/enum-decl-suite.f" s" EDLIN" each execute
