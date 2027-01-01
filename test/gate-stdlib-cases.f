@@ -581,6 +581,7 @@ SUITE svg-pdf
 ;SUITE
 
 SUITE pdf-source
+   test/lzw-gif.f
    test/pdf-source.f
    test/pdf-cid-cff.f
    test/pdf-cid-cmap.f

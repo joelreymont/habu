@@ -1,4 +1,4 @@
-\ MSB-first 9..12-bit LZW streams, as used by PDF and TIFF. The
+\ MSB-first PDF/TIFF and LSB-first GIF LZW streams. The
 \ EarlyChange value selects the code-width transition. One dictionary
 \ and one pending phrase serve all chunks; no decoded stream is kept.
 require src/lib/error.f
@@ -19,6 +19,9 @@ STRUCTURE decoder OPAQUE DERIVE addr
    FIELD next n
    FIELD width n
    FIELD early n
+   FIELD clear n
+   FIELD initial-width n
+   FIELD lsb bool
    FIELD previous n
    FIELD first n
    FIELD bits n
@@ -27,36 +30,52 @@ STRUCTURE decoder OPAQUE DERIVE addr
 ;STRUCTURE
 private
 : RESET ( ^decoder -- )
-   {: d:^ :} 258 d DECODER-NEXT ! 9 d DECODER-WIDTH ! -1 d DECODER-PREVIOUS ! ;
-public
-: OPEN ( n ^ARENA:arena -- ^decoder )
-   {: early:n a:^ :} early 0< early 1 > or if E-DATA throw then
+   {: d:^ :} d DECODER-CLEAR @ 2 + d DECODER-NEXT !
+   d DECODER-INITIAL-WIDTH @ d DECODER-WIDTH ! -1 d DECODER-PREVIOUS ! ;
+: MAKE ( n n bool ^ARENA:arena -- ^decoder )
+   {: early:n minimum:n lsb:bool a:^ :}
    a ARENA:ALLOCATOR [type] decoder ALLOC:NEW {: d:^ :}
    a 16384 ARENA:ALLOC drop {: work:^ :}
    work d DECODER-PREFIX ! work 8192 + d DECODER-SUFFIX ! work 12288 + d DECODER-PHRASE !
-   early d DECODER-EARLY ! d RESET d ;
+   early d DECODER-EARLY ! 1 minimum lshift d DECODER-CLEAR !
+   minimum 1+ d DECODER-INITIAL-WIDTH ! lsb d DECODER-LSB ! d RESET d ;
+public
+: OPEN ( n ^ARENA:arena -- ^decoder )
+   {: early:n a:^ :} early 0< early 1 > or if E-DATA throw then
+   early 8 false a MAKE ;
+\ Minimum GIF code size is 2..8, with codes packed low bits first.
+: OPEN-GIF ( n ^ARENA:arena -- ^decoder )
+   {: minimum:n a:^ :} minimum 2 < minimum 8 > or if E-DATA throw then
+   0 minimum true a MAKE ;
 private
 : CODE ( ^decoder str n -- n n )
    {: d:^ input:str start:n :}
    start begin d DECODER-BIT-COUNT @ d DECODER-WIDTH @ < while {: at:n :}
       at input STR:LEN = if at -1 exit then
-      d DECODER-BITS @ 8 lshift input STR:DATA at + c@ or d DECODER-BITS !
+      d DECODER-LSB @ if
+         d DECODER-BITS @ input STR:DATA at + c@ d DECODER-BIT-COUNT @ lshift or
+      else d DECODER-BITS @ 8 lshift input STR:DATA at + c@ or then d DECODER-BITS !
       8 d DECODER-BIT-COUNT +! at 1+
    repeat {: at:n :}
    d DECODER-BIT-COUNT @ d DECODER-WIDTH @ - {: leftover:n :}
-   d DECODER-BITS @ leftover rshift {: code:n :}
-   d DECODER-BITS @ 1 leftover lshift 1- and d DECODER-BITS !
+   d DECODER-LSB @ if
+      d DECODER-BITS @ 1 d DECODER-WIDTH @ lshift 1- and
+      d DECODER-BITS @ d DECODER-WIDTH @ rshift d DECODER-BITS !
+   else
+      d DECODER-BITS @ leftover rshift
+      d DECODER-BITS @ 1 leftover lshift 1- and d DECODER-BITS !
+   then {: code:n :}
    leftover d DECODER-BIT-COUNT ! at code ;
 : PUSH ( n ^decoder -- )
    {: byte:n d:^ :} d DECODER-PENDING @ {: at:n :}
    at 4096 >= if E-DATA throw then
    byte >U8 d DECODER-PHRASE @ at + c! 1 d DECODER-PENDING +! ;
 : EXPAND ( n ^decoder -- n )
-   {: code:n d:^ :} code begin dup 258 >= while {: entry:n :}
+   {: code:n d:^ :} code begin dup d DECODER-CLEAR @ 2 + >= while {: entry:n :}
       entry d DECODER-NEXT @ >= if E-DATA throw then
       d DECODER-SUFFIX @ entry + c@ d PUSH
       d DECODER-PREFIX @ entry 2 * + LE:U16@ dup entry >= if E-DATA throw then
-   repeat dup 255 > if E-DATA throw then dup d PUSH ;
+   repeat dup d DECODER-CLEAR @ >= if E-DATA throw then dup d PUSH ;
 : ADD ( n n ^decoder -- )
    {: prefix:n first:n d:^ :} d DECODER-NEXT @ {: entry:n :}
    entry 4096 = if exit then
@@ -67,9 +86,11 @@ private
    d DECODER-WIDTH @ 12 < and if 1 d DECODER-WIDTH +! then ;
 : ACCEPT ( n ^decoder -- )
    {: code:n d:^ :}
-   code 256 = if d RESET exit then
-   code 257 = if d DECODER-BITS @ 0<> if E-DATA throw then true d DECODER-DONE ! exit then
-   d DECODER-NEXT @ 4096 = if E-DATA throw then
+   code d DECODER-CLEAR @ = if d RESET exit then
+   code d DECODER-CLEAR @ 1+ = if
+      d DECODER-LSB @ 0= d DECODER-BITS @ 0<> and if E-DATA throw then
+      true d DECODER-DONE ! exit then
+   d DECODER-NEXT @ 4096 = d DECODER-LSB @ 0= and if E-DATA throw then
    d DECODER-PREVIOUS @ {: prev:n :}
    code d DECODER-NEXT @ = if
       prev 0< code 4096 >= or if E-DATA throw then
