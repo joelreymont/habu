@@ -360,6 +360,10 @@ private
    then
    first DIGITS? if c CURSOR:POSITION {: at:n :} c TEXT DIGITS? if
       c TEXT s" R" STR:= if exit then then c at CURSOR:SEEK then ;
+\ The next key of a dictionary and true, or its >> and false.
+: KEY? ( ^CURSOR:cursor -- str bool )
+   TEXT {: key:str :} key s" >>" STR:= if key false exit then
+   key STR:LEN 0= if E-SYNTAX throw then key 0 AT 47 <> if E-SYNTAX throw then key true ;
 public
 \ Borrow the next complete object value, not its enclosing whitespace.
 \ Containers and indirect references are consumed in one traversal.
@@ -372,9 +376,7 @@ public
 \ the immutable object; the callback must not move the dictionary cursor.
 : DICT-EACH ( ^CURSOR:cursor [ str str -- ] -- )
    {: c:^ sink :} c s" <<" EXPECT
-   begin c TEXT dup s" >>" STR:= 0= while {: key:str :}
-      key STR:LEN 1 < if E-SYNTAX throw then key 0 AT 47 <> if E-SYNTAX throw then
-      key c VALUE sink execute
+   begin c KEY? while {: key:str :} key c VALUE sink execute
    repeat drop ;
 private
 : HEX-VALUE ( n -- n )
@@ -436,7 +438,7 @@ STRUCTURE directory OPAQUE DERIVE addr
    {: c:^ d:^ :} c TEXT {: first:str :}
    first s" null" STR:= if exit then
    first s" [" STR:= {: array:bool :} array if c TEXT else first then s" <<" STR:= 0= if E-XREF-FORM throw then
-   begin c TEXT dup s" >>" STR:= 0= while {: key:str :}
+   begin c KEY? while {: key:str :}
       key s" /Predictor" STR:= if c INTEGER d DIRECTORY-PREDICTOR !
       else key s" /Columns" STR:= if c INTEGER d DIRECTORY-COLUMNS !
       else key s" /Colors" STR:= if c INTEGER 1 <> if E-XREF-FORM throw then
@@ -470,8 +472,7 @@ STRUCTURE directory OPAQUE DERIVE addr
    c c TEXT VALUE-REST ;
 : DICTIONARY ( ^CURSOR:cursor ^directory -- )
    {: c:^ d:^ :} c s" <<" EXPECT
-   begin c TEXT dup s" >>" STR:= 0= while {: key:str :}
-      key STR:LEN 1 < if E-SYNTAX throw then key 0 AT 47 <> if E-SYNTAX throw then c d key FIELD-VALUE
+   begin c KEY? while {: key:str :} c d key FIELD-VALUE
    repeat drop ;
 : TRAILER ( ^index ^directory -- n )
    {: ix:^ d:^ :}
