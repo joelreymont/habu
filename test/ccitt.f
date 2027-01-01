@@ -22,7 +22,7 @@ private
 : CHECK-IN ( str str n n n bool bool bool ^ARENA:arena -- )
    {: bits:str expected:str width:n height:n k:n eol:bool align:bool eob:bool a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
-   bits a PACK width height k eol align eob [: out RUN+ ;] CCITT:RUNS
+   bits a PACK width height k eol align eob false [: out RUN+ ;] CCITT:RUNS
    out VEC:BYTES expected T$= ;
 : CHECK ( str str n n n bool bool bool -- )
    {: bits:str expected:str width:n height:n k:n eol:bool align:bool eob:bool :}
@@ -48,7 +48,7 @@ private
    width 0 ?do s" 1" bits VEC:APPEND loop
    s" 000000000001000000000001" bits VEC:APPEND
    a ARENA:ALLOCATOR [type] n ALLOC:NEW {: at:^ :}
-   bits VEC:BYTES a PACK width 2 -1 false false true [: at width CHECK-ALTERNATE ;] owner RUNS-IN
+   bits VEC:BYTES a PACK width 2 -1 false false true false [: at width CHECK-ALTERNATE ;] owner RUNS-IN
    at @ width 2 * T= owner ARENA:PEAK ;
 : WIDE ( n -- n )
    {: width:n :} ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
@@ -63,7 +63,7 @@ private
 : ORACLE-CHECK ( str n bool bool ^ARENA:arena -- )
    {: raw:str k:n eol:bool eob:bool a:^ :}
    a ARENA:ALLOCATOR [type] n ALLOC:NEW {: at:^ :}
-   raw 37 19 k eol false eob [: at ORACLE-RUN ;] CCITT:RUNS at @ 703 T= ;
+   raw 37 19 k eol false eob false [: at ORACLE-RUN ;] CCITT:RUNS at @ 703 T= ;
 : ORACLE ( ^ARENA:arena -- )
    {: a:^ :}
    S\" \x26\xa8\xbe\x5f\x2f\x98\xcb\xe5\xf2\xf9\x8f\x0d\x5b\x61\xab\x6c\x31\x09\x43\x10\x94\x30\x64\xd4\xc3\x10\x41\x92\x35\x11\x3a\x86\xe4\xd4\x66\x82\x9a\x33\x8c\x11\x78\x18\x20\x52\x3c\x1d\x04\x62\x0e\x82\x0a\x81\x17\xdb\xa0\x81\x17\xdb\xa0\x82\xb0\x81\x14\xfa\x48\x20\x81\x14\xfa\x48\x2a\x08\x20\x98\x27\x54\x90\x41\x04\xc1\x3a\xa4\x82\x8a\x41\x05\x7d\x52\x49\x04\x15\xf5\x49\x2a\x49\x20\x82\xfa\x49\x24\x92\x08\x2f\xa4\x92\x54\x92\xff\xf4\x92\xff\xf4\x95\xa4\x92\xfb\x49\x24\x92\xfb\x49\x2a\x49\x2a\xee\xd2\x4a\xbb\xb5\x69\x2a\xb6\x13\x49\x55\xb0\x9d\x04\x92\xec\x24\x97\x61\x61\xab\x6c\x35\x6d\x86\x00\x20\x02" -1 false true a ORACLE-CHECK
@@ -80,7 +80,7 @@ private
    s" 1" bits VEC:APPEND delta SHIFT-CODE bits VEC:APPEND delta SHIFT-CODE bits VEC:APPEND
    s" 1000000000001000000000001" bits VEC:APPEND
    al VEC:NEW-BYTES {: actual:^ :} al VEC:NEW-BYTES {: expected:^ :}
-   bits VEC:BYTES a PACK 16 2 -1 false false true [: actual RUN+ ;] CCITT:RUNS
+   bits VEC:BYTES a PACK 16 2 -1 false false true false [: actual RUN+ ;] CCITT:RUNS
    2 0 ?do 16 0 ?do left j delta * + {: x:n :}
       i x >= i x width + < and 1 expected RUN+
    loop loop actual VEC:BYTES expected VEC:BYTES STR:= ;
@@ -94,7 +94,7 @@ TYPED-VARIABLE CONFIG PROP:config
    EXACT 8192 WIDE 32768 WIDE 2dup T= s" fax working arena bytes: " type . . cr
    100 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED ! CONFIG ['] SHIFT? PROP:CHECK TTRUE
    ARENA:NEW {: a:^ :}
-   [: a ORACLE s" 11000000000001000000000001" a PACK 1000000000 2 -1 false false true ['] WHITE-RUN CCITT:RUNS ;]
+   [: a ORACLE s" 11000000000001000000000001" a PACK 1000000000 2 -1 false false true false ['] WHITE-RUN CCITT:RUNS ;]
    [: a ARENA:RELEASE ;] finally T-REPORT ;
 RUN
 ;package

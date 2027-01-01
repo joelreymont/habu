@@ -323,6 +323,16 @@ TYPED-VARIABLE CONFIG PROP:config
    stencil 100 125 PIX 255 0 0 RGB= TTRUE stencil 100 175 PIX 255 255 255 RGB= TTRUE
    [: s" /Im Do" S\" \x80" s" /Width 8 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 9 >>"
       false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \x80" s" /Width 8 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 8 /EndOfBlock false >>"
+   false a IMAGE-DOC a RENDER 100 100 255 GRAY-PIX
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \x80\x08\x00\x80" s" /Width 8 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 8 /EndOfBlock false >>"
+   false a IMAGE-DOC a RENDER 100 100 255 GRAY-PIX
+   [: s" /Im Do" S\" \xC0" s" /Width 8 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 8 /EndOfBlock false >>"
+      false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" /Im Do" S\" \xFF\x80" s" /Width 8 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 8 /Rows 0 /EndOfBlock false >>"
+      false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   s" q 200 0 0 200 0 0 cm /Im Do Q" S\" \xFF\x80" s" /Width 8 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 8 /Rows 1 /EndOfBlock false >>"
+   false a IMAGE-DOC a RENDER 100 100 255 GRAY-PIX
    [: s" /Im Do" S\" \x80" s" /Width 8 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 8 >>"
       false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : IMAGE-CASES ( ^ARENA:arena -- )

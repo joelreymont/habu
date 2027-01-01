@@ -310,7 +310,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
    ix dict s" /EndOfLine" false c FAX-BOOL {: eol:bool :}
    ix dict s" /EncodedByteAlign" false c FAX-BOOL {: align:bool :}
    ix dict s" /BlackIs1" false c FAX-BOOL {: black1:bool :}
-   [: raw d DECODER-WIDTH @ d DECODER-HEIGHT @ k eol align eob
+   [: raw d DECODER-WIDTH @ d DECODER-HEIGHT @ k eol align eob rows 0=
       [: black1 d sink FAX-RUN ;] CCITT:RUNS ;] catch {: code:n :}
    code CCITT:E-DATA = if PDF:E-SYNTAX throw then code CCITT:E-MODE = if PDF:E-STREAM-FORM throw then
    code 0<> if code throw then ;

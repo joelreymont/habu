@@ -166,8 +166,11 @@ STRUCTURE reader OPAQUE DERIVE addr
    {: r:^ k:n :}
    k 0< if 2 else 6 then 0 ?do r EOL k 0 > if r BIT 1 <> if E-DATA throw then then loop
    r READER-BIT-POSITION @ 7 + 8 / r READER-RAW @ STR:LEN <> if E-DATA throw then ;
-: RUNS-IN ( str n n n bool bool bool [ bool n -- ] ^ARENA:arena -- )
-   {: raw:str columns:n rows:n k:n eol:bool align:bool eob:bool sink a:^ :}
+: EXHAUSTED ( ^reader n -- )
+   {: r:^ k:n :}
+   r READER-BIT-POSITION @ 7 + 8 / r READER-RAW @ STR:LEN = if r ALIGN else r k FAX-END then ;
+: RUNS-IN ( str n n n bool bool bool bool [ bool n -- ] ^ARENA:arena -- )
+   {: raw:str columns:n rows:n k:n eol:bool align:bool eob:bool exhaust:bool sink a:^ :}
    rows 0 <= if E-DATA throw then raw columns k 0<> a NEW {: r:^ :}
    rows 0 ?do
       align if r ALIGN then r EOL? 0= eol and if E-DATA throw then
@@ -176,13 +179,13 @@ STRUCTURE reader OPAQUE DERIVE addr
          k 0 > i 0= and one 0= and if E-DATA throw then
          one if r sink ONE-DIMENSION else r sink TWO-DIMENSION then r ROW-SWAP then
    loop
-   eob if r k FAX-END then ;
+   eob if r k FAX-END else exhaust if r k EXHAUSTED then then ;
 public
 \ Exact known image dimensions, signed K (0 1D, negative 2D, positive mixed),
 \ EOL/byte-align/EOB flags. Borrow each semantic run in raster order.
 \ No decoded scanline or width-sized heap is allocated.
-: RUNS ( str n n n bool bool bool [ bool n -- ] -- )
-   {: raw:str columns:n rows:n k:n eol:bool align:bool eob:bool sink :}
+: RUNS ( str n n n bool bool bool bool [ bool n -- ] -- )
+   {: raw:str columns:n rows:n k:n eol:bool align:bool eob:bool exhaust:bool sink :}
    ARENA:NEW {: a:^ :}
-   [: raw columns rows k eol align eob sink a RUNS-IN ;] [: a ARENA:RELEASE ;] finally ;
+   [: raw columns rows k eol align eob exhaust sink a RUNS-IN ;] [: a ARENA:RELEASE ;] finally ;
 ;package
