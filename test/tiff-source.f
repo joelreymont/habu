@@ -1,0 +1,100 @@
+\ Hand-author small TIFF IFDs; raw expected samples are independent of
+\ decompressor and byte order.
+require src/lib/tiff.f
+require src/lib/test/assert.f
+require src/lib/vector.f
+require src/lib/arena.f
+require src/lib/le.f
+require src/lib/be.f
+require src/lib/zlib.f
+require test/lzw-fixture.f
+package TIFF-TEST
+private
+: PUT16 ( n ^u8 bool -- ) {: n:n p:^ little:bool :} little if n p LE:U16! else n p BE:U16! then ;
+: PUT32 ( n ^u8 bool -- ) {: n:n p:^ little:bool :} little if n p LE:U32! else n p BE:U32! then ;
+: ENTRY ( n n n n ^u8 bool -- ) {: tag:n kind:n count:n value:n p:^ little:bool :}
+   tag p little PUT16 kind p 2 + little PUT16 count p 4 + little PUT32
+   kind 3 = count 1 = and if value p 8 + little PUT16 else value p 8 + little PUT32 then ;
+: SHORT+ ( n n ^u8 bool -- ) {: tag:n value:n p:^ little:bool :}
+   tag 3 1 value p little ENTRY ;
+: LONG+ ( n n ^u8 bool -- ) {: tag:n value:n p:^ little:bool :}
+   tag 4 1 value p little ENTRY ;
+: TIFF-X ( bool n n n n n n str str ^ARENA:arena -- str ) {: little:bool compression:n photo:n predictor:n bits:n samples:n extra:n palette:str raw:str ar:^ :}
+   ar ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   11 extra 0<> if 1+ then palette STR:LEN 0<> if 1+ then {: tags:n :} 8 2 + tags 12 * + 4 + {: array:n :}
+   array samples 2 * + {: cmap:n :} cmap palette STR:LEN + {: payload:n :}
+   out payload raw STR:LEN + VEC:RESIZE-N
+   out VEC:BYTES STR:DATA {: p:^ :}
+   payload 0 ?do 0 >U8 p i + c! loop
+   little if s" II" else s" MM" then str> p swap BYTE-COPY
+   42 p 2 + little PUT16 8 p 4 + little PUT32
+   tags p 8 + little PUT16
+   256 2 p 10 + little LONG+ 257 2 p 22 + little LONG+
+   samples 1 = if 258 bits p 34 + little SHORT+
+   else samples 2 = if 258 3 2 bits 65536 * bits + p 34 + little ENTRY
+      else 258 3 samples array p 34 + little ENTRY then then
+   259 compression p 46 + little SHORT+ 262 photo p 58 + little SHORT+
+   273 payload p 70 + little LONG+ 277 samples p 82 + little SHORT+
+   278 2 p 94 + little LONG+ 279 raw STR:LEN p 106 + little LONG+
+   284 1 p 118 + little SHORT+ 317 predictor p 130 + little SHORT+
+   samples 0 ?do bits p array + i 2 * + little PUT16 loop
+   palette STR:LEN 0<> if 320 3 palette STR:LEN 2 / cmap p 142 + little ENTRY palette str> p cmap + swap BYTE-COPY then
+   extra 0<> if 338 extra p 142 + little SHORT+ then
+   raw str> p payload + swap BYTE-COPY out VEC:BYTES ;
+: TIFF ( bool n n n n n str ^ARENA:arena -- str ) {: little:bool compression:n photo:n predictor:n bits:n samples:n raw:str ar:^ :}
+   little compression photo predictor bits samples 0 s" " raw ar TIFF-X ;
+: KEEP ( str str ^VEC:vector<u8> ^VEC:vector<u8> -- ) {: rgb:str mask:str c:^ a:^ :}
+   rgb c VEC:APPEND mask a VEC:APPEND ;
+: READ-ALPHA ( str str str ^ARENA:arena -- ) {: s:str want:str alpha:str ar:^ :}
+   s ar TIFF:OPEN {: image:^ :}
+   image TIFF:INFO {: w:n h:n colours:n depth:n :} w 2 T= h 2 T= depth 8 = depth 16 = or TTRUE
+   ar ARENA:ALLOCATOR VEC:NEW-BYTES {: c:^ :} ar ARENA:ALLOCATOR VEC:NEW-BYTES {: a:^ :}
+   image [: c a KEEP ;] ar TIFF:EACH c VEC:BYTES want T$= a VEC:BYTES alpha T$= ;
+: READ ( str str ^ARENA:arena -- ) {: s:str want:str ar:^ :} s want s" " ar READ-ALPHA ;
+: MULTI ( ^ARENA:arena -- str ) {: ar:^ :}
+   true 1 1 1 8 1 s\" \x01\x02\x03\x04" ar TIFF {: original:str :}
+   ar ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :} original out VEC:APPEND
+   original STR:LEN {: at:n :} out at 16 + VEC:RESIZE-N
+   out VEC:BYTES STR:DATA {: p:^ :}
+   original STR:DATA 78 + LE:U32@ {: pixel:n :}
+   273 4 2 at p 70 + true ENTRY 278 1 p 94 + true LONG+ 279 4 2 at 8 + p 106 + true ENTRY
+   pixel p at + LE:U32! pixel 2 + p at 4 + + LE:U32!
+   2 p at 8 + + LE:U32! 2 p at 12 + + LE:U32! out VEC:BYTES ;
+: WIDE-CHECK ( str str ^n -- ) {: color:str alpha:str count:^ :}
+   alpha STR:LEN 0 T= true color STR:LEN 2 / 0 ?do
+      color STR:DATA i 2 * + BE:U16@ count @ i + 9000 mod = and
+   loop TTRUE color STR:LEN 2 / count +! ;
+: WIDE ( ^ARENA:arena -- ) {: ar:^ :}
+   ar ARENA:ALLOCATOR VEC:NEW-BYTES {: raw:^ :}
+   ar ARENA:ALLOCATOR VEC:NEW-BYTES {: packed:^ :}
+   2 0 ?do s\" \x00\x00" raw VEC:APPEND 8999 0 ?do s\" \x01\x00" raw VEC:APPEND loop loop
+   raw VEC:BYTES packed ZLIB:DEFLATE-FRAMED
+   true 8 1 2 16 1 packed VEC:BYTES ar TIFF {: s:str :}
+   9000 s STR:DATA 18 + LE:U32!
+   s ar TIFF:OPEN {: image:^ :}
+   ar ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :}
+   image [: count WIDE-CHECK ;] ar TIFF:EACH count @ 18000 T= ;
+: TRUNCATED ( ^ARENA:arena -- ) {: ar:^ :}
+   true 1 1 1 8 1 s\" \x01\x02\x03\x04" ar TIFF {: s:str :}
+   s 0 s STR:LEN 1- STR:SLICE ar TIFF:OPEN {: image:^ :}
+   image [: 2drop ;] ar TIFF:EACH ;
+: CASES ( ^ARENA:arena -- ) {: ar:^ :}
+   ar WIDE [: ar TRUNCATED ;] TIFF:E-DATA TTHROWSQ
+   ar MULTI s\" \x01\x02\x03\x04" ar READ
+   true 1 2 1 8 4 2 s" " s\" \x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10" ar TIFF-X
+   s\" \x01\x02\x03\x05\x06\x07\x09\x0A\x0B\x0D\x0E\x0F" s\" \x04\x08\x0C\x10" ar READ-ALPHA
+   false 1 3 1 2 1 0 s\" \xFF\xFF\x00\x00\x00\x00\xFF\xFF\x00\x00\xFF\xFF\x00\x00\xFF\xFF\x00\x00\x00\x00\xFF\xFF\xFF\xFF" s\" \x10\xB0" ar TIFF-X
+   s\" \xFF\xFF\x00\x00\x00\x00\x00\x00\xFF\xFF\x00\x00\x00\x00\x00\x00\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF" ar READ
+   true 1 0 1 8 1 s\" \x00\x7F\x80\xFF" ar TIFF s\" \xFF\x80\x7F\x00" ar READ
+   false 32773 1 1 8 1 s\" \x01\x00\x55\xFF\xAA" ar TIFF s\" \x00\x55\xAA\xAA" ar READ
+   true 1 1 1 4 1 s\" \x05\xAF" ar TIFF s\" \x00\x55\xAA\xFF" ar READ
+   ar ARENA:ALLOCATOR VEC:NEW-BYTES {: packed:^ :}
+   \ Two RGB16 pixels per row, predictor 2 in big endian. Second row resets.
+   s\" \x12\x34\x56\x78\x9A\xBC\x00\x01\xFF\xFF\x00\x02\x00\xFF\x00\x10\x00\x01\x00\x01\x00\x02\x00\x03" packed ZLIB:DEFLATE-FRAMED
+   false 8 2 2 16 3 packed VEC:BYTES ar TIFF
+   s\" \x12\x34\x56\x78\x9A\xBC\x12\x35\x56\x77\x9A\xBE\x00\xFF\x00\x10\x00\x01\x01\x00\x00\x12\x00\x04" ar READ
+   true 5 1 1 8 1 s\" \x01\x02\x03\x04" 1 100 ar LZW-FIXTURE:LITERALS ar TIFF s\" \x01\x02\x03\x04" ar READ ;
+public
+: MAIN ( -- ) T-RESET ['] CASES ARENA:WITH T-REPORT ;
+;package
+TIFF-TEST:MAIN
