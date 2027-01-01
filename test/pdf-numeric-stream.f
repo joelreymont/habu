@@ -68,9 +68,18 @@ TYPED-VARIABLE CONFIG PROP:config
    body VEC:BYTES s" " 1 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
    a ARENA:ALLOCATOR [type] n ALLOC:NEW {: total:^ :} 0 total !
    ix [: ix swap total EXTENSION ;] PDF:PAGES-EACH 1 T= total @ 32769 T= ;
+: CHECK-EXTENSION ( str ^PDF-CONTENT:stream -- )
+   {: op:str stream:^ :} op s" 1custom" STR:= TTRUE stream PDF-CONTENT:STREAM# 0 T= ;
+: EXTENSION-PAGE ( ^PDF:index ^PDF:page -- )
+   [: CHECK-EXTENSION ;] PDF-CONTENT:OPERATORS-STREAMED ;
+: SPLIT-EXTENSION ( n ^ARENA:arena -- )
+   {: prefix:n a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: body:^ :}
+   prefix 0 ?do 32 >U8 body VEC:PUSH c! loop s" 1custom" body VEC:APPEND
+   body VEC:BYTES s" " 1 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap EXTENSION-PAGE ;] PDF:PAGES-EACH 1 T= ;
 : CASES ( ^ARENA:arena -- )
    {: a:^ :} 0 a PAINTED 65536 a PAINTED STR:= TTRUE
-   0 a FIXED-PEAK 65536 a FIXED-PEAK dup ." fixed numeric owner peak bytes: " . T= a LONG-NAME ;
+   0 a FIXED-PEAK 65536 a FIXED-PEAK dup ." fixed numeric owner peak bytes: " . T= a LONG-NAME 0 a SPLIT-EXTENSION 16383 a SPLIT-EXTENSION ;
 : RUN ( -- )
    128 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: GENERATED? ;] PROP:CHECK TTRUE

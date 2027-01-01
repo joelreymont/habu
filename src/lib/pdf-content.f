@@ -210,11 +210,8 @@ STRUCTURE stream OPAQUE DERIVE addr
    FIELD open ^VEC:vector<n>
    FIELD header ^VEC:vector<u8>
    FIELD replay ^replay
-   FIELD word ^VEC:vector<u8>
    FIELD word-file ^SPOOL:stream
-   FIELD mode n
-   FIELD digit bool
-   FIELD dot bool
+   FIELD word-split bool
 ;STRUCTURE
 private
 : STREAM-NEW ( ^ARENA:arena -- ^stream )
@@ -223,7 +220,7 @@ private
    a s STREAM-OWNER ! a SPOOL:OPEN s STREAM-SPOOL ! 0 s STREAM-COUNT !
    al 0 [type] n VEC:NEW s STREAM-OPEN !
    al VEC:NEW-BYTES {: h:^ :} h RECORD-SIZE VEC:RESIZE-N h s STREAM-HEADER ! a REPLAY-NEW s STREAM-REPLAY !
-   al VEC:NEW-BYTES s STREAM-WORD ! NULL-PTR s STREAM-WORD-FILE ! 0 s STREAM-MODE ! s ;
+   NULL-PTR s STREAM-WORD-FILE ! false s STREAM-WORD-SPLIT ! s ;
 : RECORD ( str PDF:token-kind bool ^stream -- )
    {: part:str kind:PDF:token-kind final:bool s:^ :}
    s STREAM-HEADER @ VEC:BYTES {: header:str :}
@@ -242,41 +239,21 @@ private
    s STREAM-OPEN @ VEC:COUNT 0<> if PDF:E-SYNTAX throw then
    op s" BI" STR:= if PDF:E-STREAM-FORM throw then
    op s sink execute s STREAM-SPOOL @ SPOOL:RESET 0 s STREAM-COUNT ! ;
-: NUMBER-START? ( n -- bool )
-   dup DIGIT? over 43 = or over 45 = or swap 46 = or ;
-: NUMBER-PART ( str n bool ^stream -- )
-   {: part:str start:n final:bool s:^ :}
-   s STREAM-DIGIT @ s STREAM-DOT @ part STR:LEN start ?do {: digit:bool dot:bool :}
-      part i BYTE {: ch:n :} ch DIGIT? if true dot
-      else ch 46 = dot 0= and if digit true else PDF:E-SYNTAX throw then then
-   loop {: digit:bool dot:bool :}
-   final digit 0= and if PDF:E-SYNTAX throw then
-   digit s STREAM-DIGIT ! dot s STREAM-DOT !
-   part PDF-TOKEN--KIND:WORD final s RECORD ;
-: LONG-WORD ( ^stream [ str ^stream -- ] -- )
-   {: s:^ sink :} ARENA:NEW {: a:^ :}
-   [: s STREAM-WORD-FILE @ a SPOOL:TAKE s sink STREAM-OP ;] [: a ARENA:RELEASE ;] finally ;
+: WORD ( str ^stream [ str ^stream -- ] -- )
+   {: raw:str s:^ sink :}
+   raw VALUE-WORD? if raw PDF-TOKEN--KIND:WORD true s RECORD else raw s sink STREAM-OP then ;
 : WORD-FILE ( ^stream -- ^SPOOL:stream )
    {: s:^ :} s STREAM-WORD-FILE @ dup NULL-PTR = if drop s STREAM-OWNER @ SPOOL:OPEN dup s STREAM-WORD-FILE ! then ;
+: WORD-END ( ^stream [ str ^stream -- ] -- )
+   {: s:^ sink :} ARENA:NEW {: a:^ :}
+   [: s WORD-FILE a SPOOL:TAKE s sink WORD ;] [: a ARENA:RELEASE ;] finally ;
+\ Numeric-looking extension words must have identical classification at every
+\ input boundary. Only a split word uses a bounded temporary lexical spool.
 : WORD-PART ( str bool ^stream [ str ^stream -- ] -- )
-   {: part:str final:bool s:^ sink :} s STREAM-MODE @ {: mode:n :}
-   mode 0= final and if part VALUE-WORD? if part PDF-TOKEN--KIND:WORD true s RECORD
-      else part s sink STREAM-OP then exit then
-   mode 0= if part STR:LEN 0= if PDF:E-SYNTAX throw then
-      part 0 BYTE {: first:n :} first NUMBER-START? if
-         false s STREAM-DIGIT ! false s STREAM-DOT ! 1 s STREAM-MODE !
-         part first 43 = first 45 = or if 1 else 0 then false s NUMBER-PART exit then
-      2 s STREAM-MODE ! s STREAM-WORD @ 0 VEC:RESIZE-N
-   then
-   s STREAM-MODE @ 1 = if part 0 final s NUMBER-PART
-   else s STREAM-MODE @ 3 = if part s WORD-FILE SPOOL:APPEND final if s sink LONG-WORD then
-   else s STREAM-WORD @ {: b:^ :}
-      part STR:LEN b VEC:COUNT + 5 > if
-         b VEC:BYTES s WORD-FILE SPOOL:APPEND b 0 VEC:RESIZE-N part s WORD-FILE SPOOL:APPEND
-         3 s STREAM-MODE ! final if s sink LONG-WORD then
-      else part b VEC:APPEND final if b VEC:BYTES dup VALUE-WORD? if PDF-TOKEN--KIND:WORD true s RECORD
-         else s sink STREAM-OP then b 0 VEC:RESIZE-N then then
-   then then final if 0 s STREAM-MODE ! then ;
+   {: part:str final:bool s:^ sink :}
+   s STREAM-WORD-SPLIT @ 0= final and if part s sink WORD exit then
+   part s WORD-FILE SPOOL:APPEND
+   final if s sink WORD-END false s STREAM-WORD-SPLIT ! else true s STREAM-WORD-SPLIT ! then ;
 : STREAM-TOKEN ( str PDF:token-kind bool ^stream [ str ^stream -- ] -- )
    {: part:str kind:PDF:token-kind final:bool s:^ sink :}
    kind MATCH PDF:token-kind
@@ -335,7 +312,7 @@ public
 private
 : STREAM-DONE ( ^stream -- )
    {: s:^ :}
-   s STREAM-COUNT @ 0<> s STREAM-OPEN @ VEC:COUNT 0<> or s STREAM-MODE @ 0<> or if PDF:E-SYNTAX throw then ;
+   s STREAM-COUNT @ 0<> s STREAM-OPEN @ VEC:COUNT 0<> or s STREAM-WORD-SPLIT @ or if PDF:E-SYNTAX throw then ;
 : STREAM-PAGE ( ^PDF:index ^PDF:page [ str ^stream -- ] ^ARENA:arena -- )
    {: ix:^ p:^ sink a:^ :} a STREAM-NEW {: s:^ :}
    ix p [: s sink STREAM-TOKEN ;] PDF:CONTENT-TOKEN-PARTS s STREAM-DONE ;
