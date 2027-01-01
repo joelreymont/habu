@@ -582,6 +582,7 @@ SUITE svg-pdf
 
 SUITE pdf-source
    test/pdf-source.f
+   test/pdf-cid-cff.f
    test/pdf-stream.f
    test/pdf-encoding.f
 ;SUITE

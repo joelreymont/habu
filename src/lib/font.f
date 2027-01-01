@@ -272,9 +272,13 @@ STRUCTURE ft-charmap DERIVE addr
 ;STRUCTURE
 CAST: >FT-CHARMAP ( ^u8 -- ^ft-charmap )
 : FT-FORMAT-IN ( ^u8 -- n )
-   FT-FORMAT E-OPEN MADE {: ptr:^ :}
+   {: raw:^ :} raw FT-FORMAT E-OPEN MADE {: ptr:^ :}
    0 begin ptr over + c@ 0<> while 1+ repeat ptr swap >str {: name:str :}
-   name s" Type 1" STR:= if 1 exit then name s" CFF" STR:= if 2 else E-OPEN throw then ;
+   name s" Type 1" STR:= if 1 exit then
+   name s" CFF" STR:= if
+      \ Raw CID-keyed CFF faces take sparse CIDs as glyph indices (FT_FACE_FLAG_CID_KEYED).
+      raw >FT-FACE FT-FACE-HEAD-FACE-FLAGS @ $1000 and 0<> if 3 else 2 then
+   else E-OPEN throw then ;
 : FT-INFO-IN ( ^u8 -- n n )
    {: raw:^ :} raw >FT-FACE FT-FACE-HEAD-NUM-GLYPHS @ dup 0 <= if E-OPEN throw then raw FT-FORMAT-IN ;
 : FT-INFO ( ^u8 -- n n )
@@ -800,7 +804,7 @@ public
    data STR:LEN 0= data STR:LEN MAX-FONT > or if E-OPEN throw then
    data 0 1 true OPEN-BLOB dup NULLABLE:SOME OPEN-CELL !
    [: true KEEP-OPEN ;] [: RELEASE-OPEN ;] finally ;
-\ Kind of a geometry-only PostScript face: Type1=1, CFF=2; sfnt=0.
+\ Kind of a geometry-only PostScript face: Type1=1, name-keyed CFF=2, raw CID-keyed CFF=3; sfnt=0.
 : POSTSCRIPT-KIND ( font -- n ) LOCK [: FONT-NODE POSTSCRIPT @ ;] [: UNLOCK ;] finally ;
 private
 : ADOBE-MAP? ( n -- bool )
@@ -827,7 +831,7 @@ public
 \ Write the exact 256-code built-in Adobe charmap in little-endian u16 IDs.
 : POSTSCRIPT-CODES ( font SPAN:span<u8> -- )
    SPAN:$ {: handle:font bytes:str :}
-   bytes STR:LEN 512 <> handle POSTSCRIPT-KIND 0= or if E-GLYPH throw then
+   bytes STR:LEN 512 <> handle POSTSCRIPT-KIND dup 1 < swap 2 > or or if E-GLYPH throw then
    handle GEOMETRY-REF 2drop {: geometry:^ :}
    [: geometry bytes PS-CODES-IN ;] [: geometry FONT-DESTROY ;] finally ;
 : GLYPH-NAME ( font n SPAN:span<u8> -- n bool )
