@@ -3,6 +3,8 @@
 require src/lib/pdf.f
 require src/lib/pdf-image-stream.f
 require test/pdf-fixture.f
+require test/png-filter-fixture.f
+require src/lib/fmt.f
 require src/lib/zlib.f
 require src/lib/span.f
 require src/lib/arena.f
@@ -55,13 +57,51 @@ TYPED-VARIABLE CONFIG PROP:config
    [: ix encoded VEC:BYTES s" /FlateDecode" s" << /Predictor 15 /Columns 1073741824 >>"
       1073741824 1 8 owner PDF-IMAGE-STREAM:OPEN
       owner 1 ARENA:ALLOC SPAN:MAKE PDF-IMAGE-STREAM:READ drop ;] PDF:E-SYNTAX TTHROWSQ
-   owner ARENA:PEAK 65536 <= TTRUE ;
+   owner ARENA:PEAK dup . 81920 <= TTRUE ;
 : AMPLIFICATION ( -- )
    ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
    [: a owner HUGE-ROW ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+: SAMPLE ( n n -- n ) {: x:n y:n :} x 251 mod y 13 * + 255 and ;
+: WIDE-ROW ( n bool ^ARENA:arena ^ARENA:arena -- n )
+   {: width:n png:bool a:^ owner:^ :}
+   s" " s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR {: al:^ :}
+   al VEC:NEW-BYTES {: encoded:^ :} al VEC:NEW-BYTES {: compressed:^ :}
+   al width 3 * [type] u8 VEC:NEW-N {: current:^ :}
+   al width 3 * [type] u8 VEC:NEW-N {: previous:^ :}
+   png if 5 else 2 then {: rows:n :}
+   rows 0 ?do
+      current VEC:COUNT 0 ?do i j SAMPLE >U8 current i VEC:AT c! loop
+      png if i >U8 encoded VEC:PUSH c! then
+      current VEC:BYTES i 0= if s" " else previous VEC:BYTES then
+      3 png if i else 1 then encoded PNG-FILTER-FIXTURE:ROW+
+      current VEC:BYTES STR:DATA previous VEC:BYTES STR:DATA current VEC:COUNT BYTE-COPY
+   loop
+   encoded VEC:BYTES compressed ZLIB:DEFLATE-FRAMED
+   owner 262144 ARENA:LIMIT!
+   SB-RESET s" << /Predictor " SB-APPEND png if 15 else 2 then FMT:SB-INT
+   s"  /Colors 3 /Columns " SB-APPEND width FMT:SB-INT s"  >>" SB-APPEND
+   ix compressed VEC:BYTES s" /FlateDecode" SB$ width 3 8 owner PDF-IMAGE-STREAM:OPEN {: reader:^ :}
+   owner ARENA:ALLOCATOR 7777 [type] u8 VEC:NEW-N {: room:^ :}
+   width 3 * {: stride:n :} stride rows * {: total:n :}
+   0 begin dup total < while {: at:n :}
+      reader room VEC:SPAN PDF-IMAGE-STREAM:READ {: made:n :}
+      made total at - 7777 min T=
+      made 0 ?do
+         room i VEC:AT c@ at i + stride mod at i + stride / SAMPLE <> if false TTRUE leave then
+      loop at made +
+   repeat drop
+   reader room VEC:SPAN PDF-IMAGE-STREAM:READ 0 T=
+   owner ARENA:PEAK ;
+: WIDE ( n bool -- n )
+   {: width:n png:bool :} ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
+   [: width png a owner WIDE-ROW ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+: WIDE-CASES ( -- )
+   100003 true WIDE 1000003 true WIDE 2dup T= s" PNG wide row arena bytes: " type . . cr
+   100003 false WIDE 1000003 false WIDE 2dup T= s" TIFF wide row arena bytes: " type . . cr ;
 : RUN ( -- )
    60 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: PROP? ;] PROP:CHECK TTRUE
-   ARENA:NEW {: a:^ :} [: a BAD ;] [: a ARENA:RELEASE ;] finally AMPLIFICATION T-REPORT ;
+   ARENA:NEW {: a:^ :} [: a BAD ;] [: a ARENA:RELEASE ;] finally AMPLIFICATION WIDE-CASES T-REPORT ;
 RUN
 ;package

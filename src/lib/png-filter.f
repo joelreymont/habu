@@ -34,4 +34,19 @@ public
    filter 1 = if row bpp SUB exit then
    row STR:LEN previous STR:LEN <> if E-MEM-SIZE throw then
    filter 2 = if row previous UP else row previous bpp filter 4 = MIXED then ;
+\ Undo one fragment of a row. The caller retains only bpp bytes of left
+\ and upper-left history, plus the corresponding previous-row fragment.
+: UNFILTER-PART ( str str n n n ^u8 ^u8 -- )
+   {: row:str prior:str bpp:n mode:n offset:n left:^ corner:^ :}
+   row STR:DATA {: cur:^ :}
+   row STR:LEN 0 ?do
+      offset i + {: at:n :} at bpp mod {: lane:n :}
+      at bpp < if 0 0 else left lane + c@ corner lane + c@ then {: l:n ul:n :}
+      prior STR:LEN 0= if 0 else prior STR:DATA i + c@ then {: up:n :}
+      mode case
+         0 of 0 endof 1 of l endof 2 of up endof 3 of l up + 2 / endof
+         l up ul PAETH swap
+      endcase cur i + swap ADD
+      cur i + c@ left lane + c! up >U8 corner lane + c!
+   loop ;
 ;package

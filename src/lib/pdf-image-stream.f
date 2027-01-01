@@ -1,5 +1,6 @@
-\ Read PDF image samples with no decoded image retained. Raw or Flate input
-\ supplies exact rows; TIFF/PNG prediction needs only the current/prior row.
+\ Read PDF image samples in bounded windows. PNG/TIFF prediction retains
+\ only the sample history and preceding window; a wide PNG prior row lives
+\ in one anonymous reused file, not in the heap.
 require src/lib/pdf.f
 require src/lib/png-filter.f
 require src/lib/arena.f
@@ -8,6 +9,11 @@ require src/lib/cursor.f
 require src/lib/vector.f
 require src/lib/span.f
 require src/lib/string.f
+require src/lib/fd.f
+require src/lib/fs.f
+require src/lib/fs-anchored.f
+require src/lib/fs-mutate.f
+require src/lib/os-file.f
 
 package PDF-IMAGE-STREAM
 public
@@ -18,12 +24,27 @@ STRUCTURE reader OPAQUE DERIVE addr
    FIELD previous ^VEC:vector<u8>
    FIELD bpp n
    FIELD row-bytes n
-   FIELD scratch ^VEC:vector<u8>
+   FIELD carry ^u8
+   FIELD corner ^u8
+   FIELD file option<fd>
+   FIELD row-at n
+   FIELD prior-ready bool
+   FIELD mode n
    FIELD position n
    FIELD available n
    FIELD prefix u8
 ;STRUCTURE
 private
+CAST: >READER ( ^u8 -- ^reader )
+: DISPOSE ( ^u8 -- )
+   >READER READER-FILE @ MATCH option
+      none OF ENDOF some OF FD>N FS:CLOSE-FD drop ENDOF
+   ;MATCH ;
+: FILE ( ^reader -- fd )
+   {: r:^ :} r READER-FILE @ MATCH option
+      some OF ENDOF
+      none OF s" habu-predictor" FS:TEMP-FILE dup OPTION:SOME r READER-FILE ! ENDOF
+   ;MATCH ;
 : PARAM-DICT ( ^PDF:index str ^CURSOR:cursor -- str )
    {: ix:^ parms:str c:^ :}
    parms STR:LEN 0= parms s" null" STR:= or if s" " exit then
@@ -54,48 +75,59 @@ public
       columns 0 <= colors 0 <= or bits 0 <= or if PDF:E-SYNTAX throw then
       columns 9223372036854775800 colors / bits / > if PDF:E-SYNTAX throw then
    then
-   al [type] reader ALLOC:NEW {: r:^ :}
+   a [type] reader width>n [: DISPOSE ;] ARENA:ALLOC-DISPOSE drop >READER {: r:^ :}
+   OPTION:NONE r READER-FILE !
    raw filter s" " a PDF:STREAM-OPEN r READER-SOURCE !
    predictor r READER-PREDICTOR !
    predictor 1 <> if
       columns colors * bits * 7 + 8 / {: bytes:n :}
-      bytes r READER-ROW-BYTES ! al VEC:NEW-BYTES r READER-ROW !
-      al bytes 16384 min [type] u8 VEC:NEW-N r READER-SCRATCH !
-      predictor 10 >= if al VEC:NEW-BYTES r READER-PREVIOUS ! then
-      colors bits * 7 + 8 / r READER-BPP !
+      bytes r READER-ROW-BYTES !
+      bytes 16384 min {: window:n :}
+      al window [type] u8 VEC:NEW-N r READER-ROW !
+      predictor 10 >= if al window [type] u8 VEC:NEW-N r READER-PREVIOUS ! then
+      colors bits * 7 + 8 / {: bpp:n :} bpp r READER-BPP !
+      a bpp ARENA:ALLOC drop r READER-CARRY ! a bpp ARENA:ALLOC drop r READER-CORNER !
    then r ;
 private
-\ A declared width alone allocates no row. Only actual decoded windows are
-\ retained; a short/truncated window refuses before growing the row further.
-: READ-ROW ( ^reader ^VEC:vector<u8> -- n )
-   {: r:^ row:^ :} r READER-SOURCE @ {: source:^ :}
-   r READER-SCRATCH @ VEC:SPAN {: scratch:SPAN:span<u8> :}
-   row 0 VEC:RESIZE-N 0 begin dup r READER-ROW-BYTES @ < while {: at:n :}
-      r READER-ROW-BYTES @ at - scratch SPAN:LEN min {: wanted:n :}
-      source scratch wanted SPAN:TAKE PDF:STREAM-READ {: made:n :}
-      made 0= at 0= and if 0 exit then
-      made wanted <> if PDF:E-SYNTAX throw then
-      scratch made SPAN:TAKE SPAN:$ row VEC:APPEND at made +
-   repeat ;
+: PNG-PRIOR ( ^reader n n -- str )
+   {: r:^ at:n n:n :} r READER-PREVIOUS @ VEC:BYTES 0 n STR:SLICE {: prior:str :}
+   r READER-PRIOR-READY @ if
+      r READER-ROW-BYTES @ 16384 > if
+         r FILE {: f:fd :} f at FD:SEEK
+         f prior STR:DATA n SPAN:MAKE FD:READ-EXACT MATCH FD:fill
+            full OF ENDOF eof OF PDF:E-SYNTAX throw ENDOF ;MATCH
+      then
+   else 0 >U8 prior STR:DATA n SPAN:MAKE SPAN:FILL then prior ;
+: KEEP-PRIOR ( ^reader str n -- )
+   {: r:^ bytes:str at:n :}
+   r READER-ROW-BYTES @ 16384 > if
+      r FILE {: f:fd :} f at FD:SEEK f bytes FD:WRITE-FULL
+   else bytes STR:DATA r READER-PREVIOUS @ VEC:BYTES STR:DATA bytes STR:LEN BYTE-COPY then ;
 : NEXT ( ^reader -- str )
    {: r:^ :} r READER-SOURCE @ {: source:^ :}
-   r READER-PREDICTOR @ {: predictor:n :}
-   predictor 10 >= if
-      source r READER-PREFIX 1 SPAN:MAKE PDF:STREAM-READ 0= if s" " exit then
-      r READER-PREFIX c@ {: mode:n :}
-      mode 4 > if PDF:E-SYNTAX throw then
-      r READER-ROW @ r READER-PREVIOUS @ r READER-ROW ! r READER-PREVIOUS !
-      r READER-ROW @ {: row:^ :}
-      r row READ-ROW r READER-ROW-BYTES @ <> if PDF:E-SYNTAX throw then
-      r READER-PREVIOUS @ dup VEC:COUNT 0= if r READER-ROW-BYTES @ VEC:RESIZE-N else drop then
-      row VEC:BYTES r READER-PREVIOUS @ VEC:BYTES r READER-BPP @ mode PNG-FILTER:UNFILTER
-      row VEC:BYTES
+   r READER-PREDICTOR @ 10 >= {: png:bool :}
+   r READER-ROW-AT @ {: at:n :}
+   at 0= if
+      png if
+         source r READER-PREFIX 1 SPAN:MAKE PDF:STREAM-READ 0= if s" " exit then
+         r READER-PREFIX c@ dup 4 > if PDF:E-SYNTAX throw then r READER-MODE !
+      else 1 r READER-MODE ! then
+   then
+   r READER-ROW @ VEC:BYTES {: window:str :}
+   r READER-ROW-BYTES @ at - window STR:LEN min {: n:n :}
+   window 0 n STR:SLICE {: bytes:str :}
+   source bytes STR:DATA n SPAN:MAKE PDF:STREAM-READ {: made:n :}
+   made 0= at 0= and png 0= and if s" " exit then
+   made n <> if PDF:E-SYNTAX throw then
+   png if r at n PNG-PRIOR else s" " then {: prior:str :}
+   at 0= n r READER-ROW-BYTES @ = and if
+      bytes prior r READER-BPP @ r READER-MODE @ PNG-FILTER:UNFILTER
    else
-      r READER-ROW @ {: row:^ :} r row READ-ROW {: made:n :}
-      made 0= if s" " exit then made r READER-ROW-BYTES @ <> if PDF:E-SYNTAX throw then
-      row VEC:BYTES s" " r READER-BPP @ 1 PNG-FILTER:UNFILTER
-      row VEC:BYTES
-   then ;
+      bytes prior r READER-BPP @ r READER-MODE @ at r READER-CARRY @ r READER-CORNER @ PNG-FILTER:UNFILTER-PART
+   then
+   png if r bytes at KEEP-PRIOR then
+   at n + r READER-ROW-BYTES @ = if 0 r READER-ROW-AT ! true r READER-PRIOR-READY !
+   else at n + r READER-ROW-AT ! then bytes ;
 : READY? ( ^reader -- bool )
    {: r:^ :}
    r READER-POSITION @ r READER-AVAILABLE @ <> if true exit then
@@ -111,8 +143,7 @@ public
       dst STR:DATA made + n BYTE-COPY
       n r READER-POSITION +! made n +
    repeat ;
-\ Borrow decoded chunks directly. Prediction lends each complete decoded
-\ row, raw/Flate lends a reused bounded buffer.
+\ Borrow decoded chunks directly, up to one fixed-size window.
 : EACH ( ^reader [ str -- ] ^ARENA:arena -- )
    {: r:^ sink a:^ :}
    r READER-PREDICTOR @ 1 = if
