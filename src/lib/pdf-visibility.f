@@ -268,6 +268,12 @@ private
       begin t index HEAD@ dup 0<> while {: ix:n :} v t index 0 ix true EXTRA-DROP drop repeat drop
       v t EXTRA-CLEAN
    then ;
+\ Normal OVER replaces all previous ink only at opacity one. In a
+\ knockout source, full geometric shape instead replaces every prior
+\ group channel, even for translucent paint. The latest nonempty source
+\ is then the exact representative of identical rendered ink.
+: REPLACES? ( n n ^tile -- bool )
+   {: source:n shape:n t:^ :} shape 255 = t TILE-RGBA @ if source 24 rshift 0<> and then ;
 : UPDATE-PRIMARY ( ^visibility ^tile n n n n n n -- )
    {: v:^ t:^ index:n id:n source:n alpha:n original:n final:n :}
    t index PRIMARY-ID {: old:n :} t index BACKDROP@ {: background:n :}
@@ -288,8 +294,8 @@ private
    else
       v t index true PRIMARY-DROP
       final original <> if v t index id true PRIMARY-ADD v t index original COUNTER!
-      else alpha 255 = if
-         \ Explicit identical-opaque dedup: latest paint represents the ink.
+      else source alpha t REPLACES? if
+         \ A complete replacement represents identical ink.
          v t index id true PRIMARY-ADD v t index background COUNTER!
       then then
    then ;
@@ -311,7 +317,7 @@ private
    v t index id source alpha final UPDATE-EXTRAS
    id 0<> had 0= and final original <> and if v t index id original true EXTRA-ADD then
    t index HEAD@ dup 0= if drop
-      id 0<> had 0= and alpha 255 = and final original = and if
+      id 0<> had 0= and source alpha t REPLACES? and final original = and if
          v t index id true PRIMARY-ADD v t index backdrop COUNTER! then
    else {: ix:n :} t ix EXTRA-GET {: next:n remaining:n baseline:n :}
       next 0= if
