@@ -181,6 +181,13 @@ public
 \ Pixman integer premultiplied OVER, shared with PDF ownership tracking.
 : OVER-BYTE ( n n n -- n )
    {: src:n dst:n alpha:n :} dst 255 alpha - * 128 + dup 8 rshift + 8 rshift src + ;
+\ Four-channel source over under an independent geometric shape.
+: OVER-RGBA ( n n n -- n )
+   {: src:n dst:n shape:n :}
+   src 255 and dst 255 and shape OVER-BYTE
+   src 8 rshift 255 and dst 8 rshift 255 and shape OVER-BYTE 8 lshift or
+   src 16 rshift 255 and dst 16 rshift 255 and shape OVER-BYTE 16 lshift or
+   src 24 rshift dst 24 rshift shape OVER-BYTE 24 lshift or ;
 : OVER-RGB ( n n n -- n )
    {: src:n dst:n alpha:n :}
    src 255 and dst 255 and alpha OVER-BYTE

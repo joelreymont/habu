@@ -116,7 +116,12 @@ TYPED-VARIABLE CONFIG PROP:config
    page 180 145 PIX 0 255 0 RGB= TTRUE
    s" /S gs BT /F1 80 Tf 20 30 Td (I) Tj ET" s" /ExtGState << /S << /ca 0.5 /TK false >> >>" a EXT-DOC a RENDER MIN-SHADE 127 - abs 1 <= TTRUE
    s" /S gs BT /F1 80 Tf 20 30 Td (I) Tj 1 0 0 1 20 30 Tm (I) Tj ET" s" /ExtGState << /S << /ca 0.5 /TK false >> >>" a EXT-DOC a RENDER MIN-SHADE 63 - abs 1 <= TTRUE
-   [: s" /S gs BT /F1 80 Tf 20 30 Td (I) Tj ET" s" /ExtGState << /S << /ca 0.5 >> >>" a EXT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   s" /S gs BT /F1 80 Tf 20 30 Td (I) Tj ET" s" /ExtGState << /S << /ca 0.5 >> >>" a EXT-DOC a RENDER MIN-SHADE 127 - abs 1 <= TTRUE
+   s" /S gs BT /F1 80 Tf 20 30 Td (I) Tj 1 0 0 1 20 30 Tm (I) Tj ET" s" /ExtGState << /S << /ca 0.5 >> >>" a EXT-DOC a RENDER MIN-SHADE 127 - abs 1 <= TTRUE
+   s" /S gs BT /F1 80 Tf 2 Tr 20 30 Td (I) Tj ET" s" /ExtGState << /S << /ca 0.5 /CA 0.5 >> >>" a EXT-DOC a RENDER MIN-SHADE 127 - abs 1 <= TTRUE
+   [: s" BT /F1 80 Tf 20 30 Td (I) Tj /S gs (I) Tj ET" s" /ExtGState << /S << /ca 0.5 /TK false >> >>" a EXT-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" BT /F1 80 Tf 20 30 Td (I) Tj 0 0 10 10 re f ET" s" " a EXT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" BT /F1 80 Tf 20 30 Td (I) Tj BT ET ET" s" " a EXT-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
    s" /S gs 1 0 0 rg 0 0 1 RG 10 w 20 20 40 40 re B" s" /ExtGState << /S << /ca 0.5 /CA 0.5 >> >>" a EXT-DOC a RENDER {: combined:^ :}
    combined 22 155 PIX 127 127 255 RGB-NEAR TTRUE
    combined 40 160 PIX 255 127 127 RGB-NEAR TTRUE
@@ -158,7 +163,7 @@ TYPED-VARIABLE CONFIG PROP:config
    {: ix:^ p:^ a:^ expected:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
    ix p fonts 200 a PDF-RENDER:OPEN-VISIBLE {: render:^ :}
    [: ix p [: fonts PDF-FONT:RESOLVE ;] [: render PDF-RENDER:SHOW ;]
-      [: render PDF-RENDER:PAINT ;] [: render PDF-RENDER:IMAGE ;] ['] PDF-RENDER:CHECK PDF-TEXT:PAGE-VISIT-PAINTED
+      [: render PDF-RENDER:PAINT ;] [: render PDF-RENDER:IMAGE ;] [: render PDF-RENDER:OPERATOR ;] PDF-TEXT:PAGE-VISIT-PAINTED
       expected VEC:COUNT 0 ?do render i 1+ PDF-RENDER:VISIBLE? if 1 else 0 then expected i VEC:AT @ T= loop ;]
    [: fonts PDF-FONT:CLOSE ;] finally ;
 : OPACITY-VISIBLE ( ^ARENA:arena -- )
@@ -167,6 +172,29 @@ TYPED-VARIABLE CONFIG PROP:config
    s" /ExtGState << /S << /ca 0.5 >> /Z << /ca 0 /TK false >> >>" a EXT-DOC {: ix:^ :}
    a ARENA:ALLOCATOR 2 [type] n VEC:NEW-N {: expected:^ :} 1 expected 0 VEC:AT !
    ix [: ix swap a expected VISIBILITY-PAGE ;] PDF:PAGES-EACH 1 = TTRUE ;
+: INHERITED-KNOCKOUT ( ^ARENA:arena -- )
+   {: a:^ :}
+   3 0 ?do
+      i a PDF-FIXTURE:KNOCKOUT-RESOURCES VEC:BYTES a PDF:INDEX a RENDER {: s:^ :}
+      s RASTER:PIXELS {: raw:str w:n h:n stride:n :}
+      255 200 0 ?do 100 55 ?do raw STR:DATA j stride * i 4 * + + c@ min loop loop
+      127 - abs 1 <= TTRUE
+   loop ;
+: KNOCKOUT-OUTPUT ( ^PDF:index ^PDF:page ^PDF-FONT:fonts ^PDF-RENDER:page ^ARENA:arena -- )
+   {: ix:^ p:^ fonts:^ render:^ a:^ :}
+   ix p fonts render PDF-RENDER:RENDER RASTER:PIXELS 2drop drop {: visible:str :}
+   ix p fonts 200 a PDF-RENDER:PAGE RASTER:PIXELS 2drop drop visible T$=
+   render 1 PDF-RENDER:VISIBLE? TTRUE render 2 PDF-RENDER:VISIBLE? TTRUE ;
+: KNOCKOUT-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   ix p fonts 200 a PDF-RENDER:OPEN-VISIBLE {: render:^ :}
+   [: ix p fonts render a KNOCKOUT-OUTPUT ;]
+   [: fonts PDF-FONT:CLOSE ;] finally ;
+: KNOCKOUT-VISIBLE ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" /S gs 1 0 0 rg 0 0 1 RG BT /F1 80 Tf 2 Tr 10 30 Td (A) Tj (B) Tj ET"
+   s" /ExtGState << /S << /ca 0.5 /CA 0.25 >> >>" a EXT-DOC {: ix:^ :}
+   ix [: ix swap a KNOCKOUT-PAGE ;] PDF:PAGES-EACH 1 = TTRUE ;
 : COMBINED-VISIBLE ( ^ARENA:arena -- )
    {: a:^ :}
    s" /S gs BT /F1 80 Tf 2 Tr 20 30 Td (I) Tj ET q 1 g 1 G 0 0 100 150 re B Q /S gs BT /F1 80 Tf 2 Tr 110 30 Td (I) Tj ET"
@@ -534,7 +562,7 @@ EXPORT PDF-IMAGE:TILES-IN
    a ARENA:ALLOCATOR 0 [type] r VEC:NEW {: advances:^ :}
    ix p fonts 200 a PDF-RENDER:OPEN-VISIBLE {: render:^ :}
    [: ix p [: fonts PDF-FONT:RESOLVE ;] [: fonts out advances render STANDARD-SHOW ;]
-      [: render PDF-RENDER:PAINT ;] [: render PDF-RENDER:IMAGE ;] ['] PDF-RENDER:CHECK PDF-TEXT:PAGE-VISIT-PAINTED
+      [: render PDF-RENDER:PAINT ;] [: render PDF-RENDER:IMAGE ;] [: render PDF-RENDER:OPERATOR ;] PDF-TEXT:PAGE-VISIT-PAINTED
       out VEC:BYTES expected T$=
       advances VEC:COUNT 3 T= advances 0 VEC:AT @ width f- fabs 0.00001 f< TTRUE
       render 1 PDF-RENDER:VISIBLE? TTRUE render 2 PDF-RENDER:VISIBLE? TTRUE
@@ -571,7 +599,7 @@ EXPORT FONT:FONT>N
    a ARENA:ALLOCATOR 0 [type] r VEC:NEW {: advances:^ :}
    ix p fonts 200 a PDF-RENDER:OPEN-VISIBLE {: render:^ :}
    ix p [: fonts PDF-FONT:RESOLVE ;] [: fonts out advances render STANDARD-SHOW ;]
-   [: render PDF-RENDER:PAINT ;] [: render PDF-RENDER:IMAGE ;] ['] PDF-RENDER:CHECK PDF-TEXT:PAGE-VISIT-PAINTED
+   [: render PDF-RENDER:PAINT ;] [: render PDF-RENDER:IMAGE ;] [: render PDF-RENDER:OPERATOR ;] PDF-TEXT:PAGE-VISIT-PAINTED
    out VEC:BYTES expected T$= advances VEC:COUNT 3 T=
    advances 0 VEC:AT @ first-width f- fabs 0.00001 f< TTRUE
    advances 1 VEC:AT @ second-width f- fabs 0.00001 f< TTRUE
@@ -709,7 +737,7 @@ EXPORT FONT:FONT>N
    {: a:^ :} s" 0 G 3 w 12 15 m 190 180 l S" a DOC {: ix:^ :}
    ix [: ix swap a DIAGONAL-PAGE ix [: ix swap a EXTREME-PAGE ;] PDF:PAGES-EACH 1 T= ;] PDF:PAGES-EACH 1 T= ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a IMAGE-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a STANDARD-CASES then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a IMAGE-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE

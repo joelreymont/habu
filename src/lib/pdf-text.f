@@ -25,6 +25,7 @@ STRUCTURE text-state DERIVE addr
    FIELD rise r
    FIELD mode n
    FIELD knockout bool
+   FIELD ext-states bool
 ;STRUCTURE
 \ A borrowed image XObject description, independent of its encoded pixel bytes.
 STRUCTURE image DERIVE addr
@@ -134,7 +135,7 @@ private
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW s PAGE-STATE-DICT-CURSOR !
    a ARENA:ALLOCATOR VEC:NEW-BYTES s PAGE-STATE-NAME-BYTES !
    a ARENA:ALLOCATOR 0 [type] ^ext-state VEC:NEW s PAGE-STATE-EXT-STATES !
-   PDF-GRAPHICS:IDENTITY PDF-GRAPHICS:DEFAULT -1 0.0 0.0 0.0 1.0 0.0 0.0 0 true PDF--TEXT-TEXT--STATE:MAKE s PAGE-STATE-GRAPHICS !
+   PDF-GRAPHICS:IDENTITY PDF-GRAPHICS:DEFAULT -1 0.0 0.0 0.0 1.0 0.0 0.0 0 true false PDF--TEXT-TEXT--STATE:MAKE s PAGE-STATE-GRAPHICS !
    PDF-GRAPHICS:IDENTITY s PAGE-STATE-TEXT-MATRIX ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-LINE-MATRIX !
    a ARENA:ALLOCATOR 0 [type] text-state VEC:NEW s PAGE-STATE-STACK !
    a ARENA:ALLOCATOR VEC:NEW-BYTES s PAGE-STATE-GLYPHS !
@@ -286,6 +287,7 @@ private
    changed 128 and 0<> if ext EXT-STATE-FILL-ALPHA @ paint PDF--GRAPHICS-STYLE:FILL-ALPHA ! then ;
 : CHECK-SCOPE ( str ^page-state -- )
    {: scope:str s:^ :}
+   scope s" /ExtGState" s GET STR:LEN 0<> s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:EXT-STATES !
    scope s" /ColorSpace" s GET s RESOLVED {: colors:str :}
    colors STR:LEN 0= colors s" null" STR:= or if exit then
    colors s" /DefaultGray" s" /DeviceGray" s DEFAULT-COLOR

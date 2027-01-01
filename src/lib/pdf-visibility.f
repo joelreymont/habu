@@ -35,6 +35,7 @@ STRUCTURE tile DERIVE addr
    FIELD palette ^VEC:vector<owner>
    FIELD background n
    FIELD background-set bool
+   FIELD rgba bool
    FIELD backdrop ^u8
    FIELD counter ^u8
    FIELD heads ^u8
@@ -48,11 +49,16 @@ STRUCTURE tile DERIVE addr
 public
 STRUCTURE visibility OPAQUE DERIVE addr
    FIELD raster ^RASTER:surface
+   FIELD width n
+   FIELD height n
    FIELD al ^ALLOC:allocator
    FIELD cols n
    FIELD rows n
    FIELD tiles ^VEC:vector<nullable<tile>>
    FIELD counts ^VEC:vector<n>
+   FIELD group bool
+   FIELD tracked bool
+   FIELD touched ^VEC:vector<n>
 ;STRUCTURE
 private
 CAST: >VISIBILITY ( ^u8 -- ^visibility )
@@ -75,25 +81,40 @@ CAST: >TILE ( ^u8 -- ^tile )
    tiles VEC:COUNT 0 ?do tiles i VEC:AT @ MATCH nullable
       none OF ENDOF some OF v DROP-TILE ENDOF ;MATCH loop ;
 public
-: OPEN ( ^RASTER:surface ^ARENA:arena -- ^visibility )
-   {: s:^ a:^ :} s RASTER:PIXELS drop {: pixels:str w:n h:n :}
+private
+: OPEN-IN ( ^RASTER:surface ^ARENA:arena bool bool -- ^visibility )
+   {: s:^ a:^ group:bool tracked:bool :} s RASTER:PIXELS drop {: pixels:str w:n h:n :}
    a [type] visibility width>n [: DISPOSE ;] ARENA:ALLOC-DISPOSE drop >VISIBILITY {: v:^ :}
    a ARENA:ALLOCATOR {: al:^ :}
    al [type] ALLOC:allocator ALLOC:NEW {: charged:^ :} a charged ARENA:ACCOUNTED-HEAP
    charged v VISIBILITY-AL ! s v VISIBILITY-RASTER !
+   w v VISIBILITY-WIDTH ! h v VISIBILITY-HEIGHT !
+   group v VISIBILITY-GROUP ! tracked v VISIBILITY-TRACKED !
    w SIDE 1- + SIDE / {: cols:n :} h SIDE 1- + SIDE / {: rows:n :}
    cols v VISIBILITY-COLS ! rows v VISIBILITY-ROWS !
    al cols rows * [type] nullable<tile> VEC:NEW-N v VISIBILITY-TILES !
-   al 1 [type] n VEC:NEW-N v VISIBILITY-COUNTS ! v ;
+   group if al 0 [type] n VEC:NEW v VISIBILITY-TOUCHED !
+   else al 1 [type] n VEC:NEW-N v VISIBILITY-COUNTS ! then v ;
+public
+: OPEN ( ^RASTER:surface ^ARENA:arena -- ^visibility ) false true OPEN-IN ;
+: GROUP-OPEN ( ^RASTER:surface ^ARENA:arena bool -- ^visibility )
+   {: s:^ a:^ tracked:bool :} s a true tracked OPEN-IN ;
 : GLYPH ( ^visibility -- n )
    VISIBILITY-COUNTS @ dup VEC:COUNT swap VEC:PUSH drop ;
 : VISIBLE? ( ^visibility n -- bool )
    {: v:^ id:n :} v VISIBILITY-COUNTS @ id VEC:AT @ 0 > ;
 private
 : ADD-TILE ( ^visibility -- ^tile )
-   VISIBILITY-AL @ {: al:^ :} al TILE-BYTES PIXEL-BYTES + ALLOC:BYTES drop >TILE {: t:^ :}
-   t BYTE-VIEW TILE-BYTES + t TILE-OWNERS !
-   [: al 0 [type] owner VEC:NEW t TILE-PALETTE ! ;] catch dup 0<> if al t BYTE-VIEW ALLOC:FREE throw then drop t ;
+   {: v:^ :} v VISIBILITY-AL @ {: al:^ :}
+   v VISIBILITY-TRACKED @ if PIXEL-BYTES else 0 then {: owners:n :}
+   v VISIBILITY-GROUP @ if PIXELS 4 * else 0 then {: source:n :}
+   al TILE-BYTES owners + source + ALLOC:BYTES drop >TILE {: t:^ :}
+   v VISIBILITY-GROUP @ t TILE-RGBA !
+   owners 0<> if t BYTE-VIEW TILE-BYTES + t TILE-OWNERS !
+      [: al 0 [type] owner VEC:NEW t TILE-PALETTE ! ;] catch dup 0<> if al t BYTE-VIEW ALLOC:FREE throw then drop
+   then t ;
+: SOURCE-BYTES ( ^tile -- ^u8 )
+   {: t:^ :} t BYTE-VIEW TILE-BYTES + t TILE-OWNERS @ NULL-PTR <> if PIXEL-BYTES + then ;
 : PIXEL ( n n -- n ) {: x:n y:n :} y SIDE mod SIDE * x SIDE mod + ;
 : PIXEL-OWNER ( ^tile n -- ^u8 ) {: t:^ index:n :} t TILE-OWNERS @ index 2 * + ;
 : PRIMARY-ID ( ^tile n -- n )
@@ -108,9 +129,9 @@ private
       ref OWNER-PIXELS @ 0= if id ref OWNER-GLYPH ! i 1+ unloop exit then
    loop id refs VEC:PUSH OWNER-GLYPH ! refs VEC:COUNT ;
 : COUNT+ ( ^visibility ^tile n -- )
-   {: v:^ t:^ id:n :} v VISIBILITY-COUNTS @ id VEC:AT dup @ 1+ swap ! t TILE-USED dup @ 1+ swap ! ;
+   {: v:^ t:^ id:n :} v VISIBILITY-GROUP @ 0= if v VISIBILITY-COUNTS @ id VEC:AT dup @ 1+ swap ! then t TILE-USED dup @ 1+ swap ! ;
 : COUNT- ( ^visibility ^tile n -- )
-   {: v:^ t:^ id:n :} v VISIBILITY-COUNTS @ id VEC:AT dup @ 1- swap ! t TILE-USED dup @ 1- swap ! ;
+   {: v:^ t:^ id:n :} v VISIBILITY-GROUP @ 0= if v VISIBILITY-COUNTS @ id VEC:AT dup @ 1- swap ! then t TILE-USED dup @ 1- swap ! ;
 : PRIMARY-ADD ( ^visibility ^tile n n bool -- )
    {: v:^ t:^ index:n id:n count:bool :} t TILE-PALETTE @ id PALETTE-ID {: ix:n :}
    ix 1- t TILE-PALETTE @ swap VEC:AT OWNER-PIXELS dup @ 1+ swap !
@@ -125,28 +146,35 @@ private
 : RGB! ( n ^u8 -- )
    {: color:n b:^ :} color 255 and >U8 b c!
    color 8 rshift 255 and >U8 b 1+ c! color 16 rshift >U8 b 2 + c! ;
+: COLOR-BYTES ( ^tile -- n ) TILE-RGBA @ if 4 else 3 then ;
+: COLOR@ ( ^u8 ^tile -- n )
+   {: b:^ t:^ :} t TILE-RGBA @ if b LE:U32@ else b RGB@ then ;
+: COLOR! ( n ^u8 ^tile -- )
+   {: color:n b:^ t:^ :} t TILE-RGBA @ if color >U32 b LE:U32! else color b RGB! then ;
+: COMPOSE ( n n n ^tile -- n )
+   TILE-RGBA @ if RASTER:OVER-RGBA else RASTER:OVER-RGB then ;
 : BACKDROP@ ( ^tile n -- n )
-   {: t:^ index:n :} t TILE-BACKDROP @ dup NULL-PTR = if drop t TILE-BACKGROUND @ else index 3 * + RGB@ then ;
+   {: t:^ index:n :} t TILE-BACKDROP @ dup NULL-PTR = if drop t TILE-BACKGROUND @ else index t COLOR-BYTES * + t COLOR@ then ;
 : BACKDROP! ( ^visibility ^tile n n -- )
    {: v:^ t:^ index:n color:n :}
    t TILE-BACKDROP @ NULL-PTR = if
       t TILE-BACKGROUND-SET @ 0= if color t TILE-BACKGROUND ! true t TILE-BACKGROUND-SET ! exit then
       color t TILE-BACKGROUND @ = if exit then
-      v VISIBILITY-AL @ PIXELS 3 * ALLOC:BYTES drop {: bytes:^ :}
-      bytes t TILE-BACKDROP ! PIXELS 0 ?do t TILE-BACKGROUND @ bytes i 3 * + RGB! loop
-   then color t TILE-BACKDROP @ index 3 * + RGB! ;
+      v VISIBILITY-AL @ PIXELS t COLOR-BYTES * ALLOC:BYTES drop {: bytes:^ :}
+      bytes t TILE-BACKDROP ! PIXELS 0 ?do t TILE-BACKGROUND @ bytes i t COLOR-BYTES * + t COLOR! loop
+   then color t TILE-BACKDROP @ index t COLOR-BYTES * + t COLOR! ;
 \ Most sole owners have the all-no-text backdrop as their own witness.
 \ Allocate a second RGB tile only when a surviving overlap has a different
 \ individual counterfactual. Its baseline must not be replaced by the backdrop.
 : COUNTER@ ( ^tile n -- n )
-   {: t:^ index:n :} t TILE-COUNTER @ dup NULL-PTR = if drop t index BACKDROP@ else index 3 * + RGB@ then ;
+   {: t:^ index:n :} t TILE-COUNTER @ dup NULL-PTR = if drop t index BACKDROP@ else index t COLOR-BYTES * + t COLOR@ then ;
 : COUNTER! ( ^visibility ^tile n n -- )
    {: v:^ t:^ index:n color:n :}
    t TILE-COUNTER @ NULL-PTR = if
       color t index BACKDROP@ = if exit then
-      v VISIBILITY-AL @ PIXELS 3 * ALLOC:BYTES drop {: bytes:^ :}
-      bytes t TILE-COUNTER ! PIXELS 0 ?do t i BACKDROP@ bytes i 3 * + RGB! loop
-   then color t TILE-COUNTER @ index 3 * + RGB! ;
+      v VISIBILITY-AL @ PIXELS t COLOR-BYTES * ALLOC:BYTES drop {: bytes:^ :}
+      bytes t TILE-COUNTER ! PIXELS 0 ?do t i BACKDROP@ bytes i t COLOR-BYTES * + t COLOR! loop
+   then color t TILE-COUNTER @ index t COLOR-BYTES * + t COLOR! ;
 : HEAD@ ( ^tile n -- n )
    {: t:^ index:n :} t TILE-HEADS @ {: heads:^ :}
    heads NULL-PTR = if 0 exit then
@@ -245,13 +273,13 @@ private
    t index PRIMARY-ID {: old:n :} t index BACKDROP@ {: background:n :}
    t index COUNTER@ {: baseline:n :}
    id 0= if
-      source background alpha RASTER:OVER-RGB {: backdrop:n :}
-      source baseline alpha RASTER:OVER-RGB {: absent:n :}
+      source background alpha t COMPOSE {: backdrop:n :}
+      source baseline alpha t COMPOSE {: absent:n :}
       final absent = final backdrop = or if v t index true PRIMARY-DROP
       else v t index backdrop BACKDROP! v t index absent COUNTER! then exit then
    final background = if v t index true PRIMARY-DROP exit then
    id old = if final baseline = if v t index true PRIMARY-DROP then exit then
-   source baseline alpha RASTER:OVER-RGB {: absent-old:n :}
+   source baseline alpha t COMPOSE {: absent-old:n :}
    absent-old final <> if
       final original <> if
          v t index false PRIMARY-DROP
@@ -269,14 +297,14 @@ private
    {: v:^ t:^ index:n id:n source:n alpha:n final:n :}
    0 t index HEAD@ begin dup 0<> while {: prior:n ix:n :}
       t ix EXTRA-GET {: next:n glyph:n baseline:n :}
-      glyph id <> if source baseline alpha RASTER:OVER-RGB else baseline then {: updated:n :}
+      glyph id <> if source baseline alpha t COMPOSE else baseline then {: updated:n :}
       updated final = if v t index prior ix true EXTRA-DROP prior swap
       else updated t ix BASELINE! ix next then
    repeat 2drop ;
 : UPDATE-MULTI ( ^visibility ^tile n n n n n n -- )
    {: v:^ t:^ index:n id:n source:n alpha:n original:n final:n :}
    t index BACKDROP@ {: background:n :}
-   id 0= if source background alpha RASTER:OVER-RGB else background then {: backdrop:n :}
+   id 0= if source background alpha t COMPOSE else background then {: backdrop:n :}
    final backdrop = if v t index CLEAR-PIXEL exit then
    v t index backdrop BACKDROP!
    t index id EXTRA-HAS? {: had:bool :}
@@ -338,7 +366,7 @@ public
 \ within one ownership tile. The source is never retained.
 : SOURCE ( str n n n n n n ^visibility -- )
    {: pixels:str x:n y:n w:n h:n stride:n id:n v:^ :}
-   v VISIBILITY-RASTER @ RASTER:PIXELS drop {: raw:str ww:n hh:n :}
+   v VISIBILITY-WIDTH @ v VISIBILITY-HEIGHT @ {: ww:n hh:n :}
    x 0< y 0< or w 0 <= or h 0 <= or x SIDE mod w + SIDE > or y SIDE mod h + SIDE > or if PDF:E-SYNTAX throw then
    x ww > y hh > or w ww x - > or h hh y - > or stride w 4 * < or stride pixels STR:LEN h / > or if PDF:E-SYNTAX throw then
    v x SIDE / y SIDE / TILE-SLOT {: slot:^ :}
@@ -356,4 +384,139 @@ public
    y h + SIDE 1- + SIDE / v VISIBILITY-ROWS @ min {: bottom:n :}
    id 0= if left top right bottom v NEEDS? 0= if false exit then then
    bottom top ?do right left ?do i j id v paint TILE loop loop true ;
+private
+: GROUP-AT ( ^visibility ^nullable<tile> n n -- ^tile )
+   {: g:^ slot:^ x:n y:n :}
+   slot @ MATCH nullable
+      some OF ENDOF
+      none OF
+         g ADD-TILE {: t:^ :} t NULLABLE:SOME slot !
+         y SIDE / g VISIBILITY-COLS @ * x SIDE / + g VISIBILITY-TOUCHED @ VEC:PUSH ! t
+      ENDOF
+   ;MATCH ;
+: GROUP-PIXEL ( n n n n n ^visibility ^nullable<tile> -- )
+   {: source:n shape:n id:n x:n y:n g:^ slot:^ :}
+   shape 0= if exit then
+   source 0= slot @ NULLABLE:NONE = and if exit then
+   g slot x y GROUP-AT {: t:^ :}
+   x y PIXEL {: index:n :} t SOURCE-BYTES index 4 * + {: pixel:^ :}
+   pixel LE:U32@ {: original:n :}
+   source original shape RASTER:OVER-RGBA {: final:n :}
+   g VISIBILITY-TRACKED @ if g slot index source 24 rshift 0= if 0 else id then source shape original final UPDATE-PIXEL then
+   final >U32 pixel LE:U32! ;
+public
+\ Borrow an elementary knockout source and its independently sampled shape.
+\ Empty shape means the premultiplied source alpha already is its shape.
+: GROUP-SOURCE ( str str n n n n n ^visibility -- )
+   {: pixels:str shapes:str x:n y:n w:n h:n id:n g:^ :}
+   g VISIBILITY-GROUP @ 0= if PDF:E-SYNTAX throw then
+   x 0< y 0< or x SIDE mod 0<> or y SIDE mod 0<> or w 0 <= or h 0 <= or
+   w SIDE > or h SIDE > or if PDF:E-SYNTAX throw then
+   x g VISIBILITY-WIDTH @ > y g VISIBILITY-HEIGHT @ > or
+   w g VISIBILITY-WIDTH @ x - > or h g VISIBILITY-HEIGHT @ y - > or if PDF:E-SYNTAX throw then
+   pixels STR:LEN SIDE SIDE * 4 * < if PDF:E-SYNTAX throw then
+   shapes STR:LEN dup 0<> swap SIDE SIDE * < and if PDF:E-SYNTAX throw then
+   g x SIDE / y SIDE / TILE-SLOT {: slot:^ :}
+   h 0 ?do w 0 ?do
+      j SIDE * i + {: at:n :} pixels STR:DATA at 4 * + LE:U32@ {: source:n :}
+      shapes STR:LEN 0= if source 24 rshift else shapes STR:DATA at + c@ then {: shape:n :}
+      source shape id x i + y j + g slot GROUP-PIXEL
+   loop loop ;
+private
+: HAS-INK? ( ^tile n -- bool )
+   {: t:^ index:n :} t index PRIMARY-ID 0<> t index HEAD@ 0<> or ;
+: WITNESS+ ( ^visibility ^tile n n n -- )
+   {: v:^ t:^ index:n id:n baseline:n :}
+   t index PRIMARY-ID dup 0<> if {: old:n :}
+      t index COUNTER@ {: prior:n :} v t index false PRIMARY-DROP
+      v t index old prior false EXTRA-ADD
+   else drop then
+   t index HEAD@ 0= if v t index id true PRIMARY-ADD v t index baseline COUNTER!
+   else v t index id baseline true EXTRA-ADD then ;
+: ON-BACKDROP ( n n -- n )
+   {: source:n backdrop:n :} source $FFFFFF and backdrop source 24 rshift RASTER:OVER-RGB ;
+: MERGE-WITNESS ( ^visibility ^tile n n n n n -- )
+   {: v:^ t:^ index:n id:n absent:n before:n final:n :}
+   absent before ON-BACKDROP {: baseline:n :}
+   baseline final <> if v t index id baseline WITNESS+ then ;
+: MERGE-PRIOR ( ^visibility ^tile n n n -- )
+   {: v:^ t:^ index:n source:n final:n :}
+   t index PRIMARY-ID 0<> if
+      source t index COUNTER@ ON-BACKDROP {: after:n :}
+      after final = if v t index true PRIMARY-DROP else v t index after COUNTER! then
+   else
+      v t index 0 source $FFFFFF and source 24 rshift final UPDATE-EXTRAS
+   then ;
+: NORMALIZE ( ^visibility ^tile n -- )
+   {: v:^ t:^ index:n :}
+   t index HEAD@ dup 0<> if {: ix:n :}
+      t ix EXTRA-GET {: next:n id:n baseline:n :}
+      next 0= if v t index 0 ix false EXTRA-DROP drop v t index id false PRIMARY-ADD v t index baseline COUNTER! then
+   else drop then v t EXTRA-CLEAN ;
+: MERGE-INK ( ^visibility ^tile ^tile n n n n -- )
+   {: v:^ dst:^ src:^ index:n source:n before:n final:n :}
+   dst index HAS-INK? if dst index BACKDROP@
+   else before v dst index before BACKDROP! then {: backdrop:n :}
+   final backdrop = if v dst index CLEAR-PIXEL exit then
+   v dst index source final MERGE-PRIOR
+   src index PRIMARY-ID dup 0<> if
+      {: id:n :} v dst index id src index COUNTER@ before final MERGE-WITNESS
+   else drop
+      src index HEAD@ begin dup 0<> while src swap EXTRA-GET {: next:n id:n baseline:n :}
+         v dst index id baseline before final MERGE-WITNESS next
+      repeat drop
+   then
+   v dst index NORMALIZE ;
+: MERGE-TILE ( ^visibility ^tile n n n n -- )
+   {: v:^ src:^ x:n y:n w:n h:n :}
+   v x SIDE / y SIDE / TILE-SLOT {: slot:^ :}
+   v VISIBILITY-RASTER @ RASTER:PIXELS {: raw:str ww:n hh:n stride:n :}
+   h 0 ?do w 0 ?do
+      j SIDE * i + {: index:n :} src SOURCE-BYTES index 4 * + LE:U32@ {: source:n :}
+      source 24 rshift 0<> if
+         raw STR:DATA y j + stride * x i + 4 * + + {: pixel:^ :}
+         pixel RGB@ {: before:n :} source before ON-BACKDROP {: final:n :}
+         slot @ NULLABLE:NONE = src index HAS-INK? and if
+            v ADD-TILE NULLABLE:SOME slot !
+         then
+         slot @ MATCH nullable
+            none OF ENDOF
+            some OF {: t:^ :}
+               t index HAS-INK? src index HAS-INK? or if v t src index source before final MERGE-INK then
+            ENDOF
+         ;MATCH final pixel RGB!
+      then
+   loop loop
+   v VISIBILITY-RASTER @ x y w h RASTER:DIRTY
+   slot @ MATCH nullable none OF ENDOF some OF {: t:^ :}
+      t TILE-USED @ 0= if t v DROP-TILE NULLABLE:NONE slot ! then ENDOF
+   ;MATCH ;
+: GROUP-COMMIT-TILE ( ^visibility ^tile n n n n nullable<visibility> -- )
+   {: g:^ tile:^ x:n y:n w:n h:n destination:nullable<visibility> :}
+   destination MATCH nullable
+      none OF g VISIBILITY-RASTER @ tile SOURCE-BYTES SIDE SIDE * 4 * >str x y w h SIDE 4 * RASTER:OPAQUE-OVER ENDOF
+      some OF {: v:^ :} v tile x y w h MERGE-TILE ENDOF
+   ;MATCH ;
+public
+\ Merge each touched tile exactly once, then return all text-object scratch.
+: GROUP-END ( ^visibility nullable<visibility> -- )
+   {: g:^ destination:nullable<visibility> :}
+   g VISIBILITY-GROUP @ 0= if PDF:E-SYNTAX throw then
+   destination MATCH nullable none OF ENDOF some OF {: v:^ :}
+      g VISIBILITY-TRACKED @ 0= v VISIBILITY-RASTER @ g VISIBILITY-RASTER @ <> or if PDF:E-SYNTAX throw then
+   ENDOF ;MATCH
+   g VISIBILITY-WIDTH @ g VISIBILITY-HEIGHT @ {: ww:n hh:n :}
+   g VISIBILITY-TOUCHED @ {: touched:^ :}
+   touched VEC:COUNT 0 ?do
+      touched i VEC:AT @ {: index:n :} g VISIBILITY-TILES @ index VEC:AT {: slot:^ :}
+      slot @ MATCH nullable
+         none OF PDF:E-SYNTAX throw ENDOF
+         some OF {: t:^ :}
+            index g VISIBILITY-COLS @ mod SIDE * {: x:n :}
+            index g VISIBILITY-COLS @ / SIDE * {: y:n :}
+            g t x y ww x - SIDE min hh y - SIDE min destination GROUP-COMMIT-TILE
+            t g DROP-TILE NULLABLE:NONE slot !
+         ENDOF
+      ;MATCH
+   loop touched 0 VEC:RESIZE-N ;
 ;package

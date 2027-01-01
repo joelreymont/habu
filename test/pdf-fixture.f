@@ -424,6 +424,23 @@ private
    dictionary v +$ S\"  >>\nstream\n" v +$ bytes v +$ S\" \nendstream\nendobj\n" v +$
    id 2 + v offsets OBJ+ bytes STR:LEN v NUMBER+ S\" \nendobj\n" v +$ ;
 public
+\ Page-tree resources are inherited; a Form may borrow their scope or
+\ provide its own fonts while inheriting the caller's actual alpha.
+: KNOCKOUT-RESOURCES ( n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: mode:n a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ARENA:ALLOCATOR 16 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+
+   2 v offsets OBJ+ S\" << /Type /Pages /Kids [3 0 R] /Count 1 /Resources << /Font << /F1 8 0 R >> /ExtGState << /S << /ca 0.5 >> >> /XObject << /Fm 10 0 R >> >> >>\nendobj\n" v +$
+   3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>\nendobj\n" v +$
+   s" BT /F1 40 Tf 10 10 Td (I) Tj /S gs 1 0 0 1 60 10 Tm (I) Tj 1 0 0 1 60 10 Tm (I) Tj ET" {: mixed:str :}
+   s" BT /F1 40 Tf 60 10 Td (I) Tj 1 0 0 1 60 10 Tm (I) Tj ET" {: partial:str :}
+   mode 0= if mixed else mode 1 = if s" /Fm Do" else s" /S gs /Fm Do" then then 4 0 v offsets a CONTENT+
+   8 v offsets OBJ+ S\" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n" v +$
+   mode 1 = if s" " mixed else s" /Resources << /Font << /F1 8 0 R >> >>" partial then 10 0 v offsets a FORM+
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   16 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 16 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 : FORM-DOCUMENT ( n bool ^ARENA:arena -- ^VEC:vector<u8> )
    {: mode:n cycle:bool a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}

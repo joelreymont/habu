@@ -203,10 +203,73 @@ STRUCTURE paint-case DERIVE addr
    s 0.0 0.0 0.0 192.0 255.0 f/ RASTER:COLOUR
    s 2.0 2.0 8.0 8.0 RASTER:RECT s v 0 FILL
    s 4 4 GRAY@ 57 T= v two PDF-VISIBILITY:VISIBLE? 0= TTRUE ;
+: GROUP-INK ( n n n ^PDF-VISIBILITY:visibility str str -- )
+   {: source:n shape:n id:n group:^ bytes:str shapes:str :}
+   source >U32 bytes STR:DATA LE:U32!
+   shape >U8 shapes STR:DATA c!
+   bytes shapes 0 0 1 1 id group PDF-VISIBILITY:GROUP-SOURCE ;
+: GROUP-CASES ( ^ARENA:arena -- )
+   {: a:^ :} 16 16 a RASTER:OPEN {: s:^ :} s 1.0 1.0 1.0 1.0 RASTER:CLEAR
+   s a PDF-VISIBILITY:OPEN {: v:^ :} s a true PDF-VISIBILITY:GROUP-OPEN {: g:^ :}
+   a ARENA:ALLOCATOR 4096 ALLOC:BYTES >str {: bytes:str :}
+   a ARENA:ALLOCATOR 1024 ALLOC:BYTES >str {: shapes:str :}
+   v PDF-VISIBILITY:GLYPH {: prior:n :}
+   s 0.0 0.0 0.0 1.0 RASTER:COLOUR s 0.0 0.0 1.0 1.0 RASTER:RECT s v prior FILL
+   v PDF-VISIBILITY:GLYPH {: one:n :} v PDF-VISIBILITY:GLYPH {: two:n :}
+   $FFFF0000 255 one g bytes shapes GROUP-INK
+   $80000080 255 two g bytes shapes GROUP-INK
+   g v NULLABLE:SOME PDF-VISIBILITY:GROUP-END
+   s 0 0 GRAY@ 128 T= v prior PDF-VISIBILITY:VISIBLE? TTRUE
+   v one PDF-VISIBILITY:VISIBLE? 0= TTRUE v two PDF-VISIBILITY:VISIBLE? TTRUE
+   v PDF-VISIBILITY:GLYPH {: three:n :} v PDF-VISIBILITY:GLYPH {: four:n :}
+   $FFFF0000 255 three g bytes shapes GROUP-INK
+   0 255 four g bytes shapes GROUP-INK
+   g v NULLABLE:SOME PDF-VISIBILITY:GROUP-END
+   s 0 0 GRAY@ 128 T= v prior PDF-VISIBILITY:VISIBLE? TTRUE
+   v two PDF-VISIBILITY:VISIBLE? TTRUE
+   v three PDF-VISIBILITY:VISIBLE? 0= TTRUE v four PDF-VISIBILITY:VISIBLE? 0= TTRUE
+   s 1.0 1.0 1.0 1.0 RASTER:COLOUR s 0.0 0.0 1.0 1.0 RASTER:RECT s v 0 FILL
+   v prior PDF-VISIBILITY:VISIBLE? 0= TTRUE v two PDF-VISIBILITY:VISIBLE? 0= TTRUE ;
+: BLEND ( n n n -- n )
+   {: source:n dest:n shape:n :} dest 255 shape - * 127 + 255 / source + ;
+: GROUP-SAMPLE ( n n -- n )
+   {: color:n alpha:n :} color color color 16 lshift or swap 8 lshift or alpha 24 lshift or ;
+: GROUP-PROPERTY ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   8 8 a RASTER:OPEN {: s:^ :} s 1.0 1.0 1.0 1.0 RASTER:CLEAR
+   s a false PDF-VISIBILITY:GROUP-OPEN {: g:^ :}
+   a ARENA:ALLOCATOR 4096 ALLOC:BYTES >str {: bytes:str :}
+   a ARENA:ALLOCATOR 1024 ALLOC:BYTES >str {: shapes:str :}
+   0 255 PROP:BETWEEN {: f1:n :} 0 f1 PROP:BETWEEN {: a1:n :} 0 a1 PROP:BETWEEN {: c1:n :}
+   0 255 PROP:BETWEEN {: f2:n :} 0 f2 PROP:BETWEEN {: a2:n :} 0 a2 PROP:BETWEEN {: c2:n :}
+   c1 a1 GROUP-SAMPLE f1 0 g bytes shapes GROUP-INK
+   c2 a2 GROUP-SAMPLE f2 0 g bytes shapes GROUP-INK
+   g NULLABLE:NONE PDF-VISIBILITY:GROUP-END
+   c2 c1 f2 BLEND 255 a2 a1 f2 BLEND BLEND s 0 0 GRAY@ = ;
+: GROUP? ( -- bool ) ARENA:NEW {: a:^ :} [: a GROUP-PROPERTY ;] [: a ARENA:RELEASE ;] finally ;
+: GROUP-MEMORY ( ^ARENA:arena n -- n )
+   {: a:^ side:n :} side side a RASTER:OPEN {: s:^ :} s 1.0 1.0 1.0 1.0 RASTER:CLEAR
+   s a false PDF-VISIBILITY:GROUP-OPEN {: g:^ :}
+   a ARENA:ALLOCATOR 4096 ALLOC:BYTES >str {: bytes:str :}
+   a ARENA:ALLOCATOR 1024 ALLOC:BYTES >str {: shapes:str :}
+   $80000000 >U32 bytes STR:DATA LE:U32! 255 >U8 shapes STR:DATA c!
+   bytes shapes 0 0 1 1 0 g PDF-VISIBILITY:GROUP-SOURCE
+   g NULLABLE:NONE PDF-VISIBILITY:GROUP-END
+   a ARENA:PEAK {: peak:n :}
+   1000 0 ?do bytes shapes 0 0 1 1 0 g PDF-VISIBILITY:GROUP-SOURCE g NULLABLE:NONE PDF-VISIBILITY:GROUP-END loop
+   a ARENA:PEAK peak T= peak ;
+: GROUP-MEASURE ( n -- n )
+   {: side:n :} ARENA:NEW {: a:^ :}
+   [: a side GROUP-MEMORY ;] [: a ARENA:RELEASE ;] finally ;
+: GROUP-MEMORY-CASES ( -- )
+   1600 GROUP-MEASURE {: small:n :} 3200 GROUP-MEASURE {: large:n :}
+   s" sparse text-object arena peak bytes at 1600/3200 raster: " type small . large . cr
+   large small - 80000 <= TTRUE ;
 : RUN ( -- )
    100 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED ! CONFIG [: SAMPLE? ;] PROP:CHECK TTRUE
    CONFIG [: OVERLAP? ;] PROP:CHECK TTRUE
-   ARENA:NEW {: a:^ :} [: a CASES a OVERLAP-CASES a ROUNDING-CASE ;] [: a ARENA:RELEASE ;] finally MEMORY-CASES OVERLAP-MEMORY T-REPORT ;
+   CONFIG [: GROUP? ;] PROP:CHECK TTRUE
+   ARENA:NEW {: a:^ :} [: a CASES a OVERLAP-CASES a ROUNDING-CASE a GROUP-CASES ;] [: a ARENA:RELEASE ;] finally MEMORY-CASES OVERLAP-MEMORY GROUP-MEMORY-CASES T-REPORT ;
 RUN
 [then]
 ;package

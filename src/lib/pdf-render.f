@@ -20,6 +20,14 @@ public
 STRUCTURE page OPAQUE DERIVE addr
    FIELD index ^PDF:index
    FIELD raster ^RASTER:surface
+   FIELD width n
+   FIELD height n
+   FIELD arena ^ARENA:arena
+   FIELD text-group nullable<PDF-VISIBILITY:visibility>
+   FIELD text-mode n
+   FIELD inside bool
+   FIELD group-bytes str
+   FIELD group-shapes str
    FIELD visibility nullable<PDF-VISIBILITY:visibility>
    FIELD outline ^FONT:outline
    FIELD fonts ^PDF-FONT:fonts
@@ -93,20 +101,41 @@ GROUP-SIDE GROUP-ROW * constant GROUP-BYTES
          else 4 0 ?do s i + c@ d i + c@ + 255 min >U8 d i + c! loop then
       then
    loop loop ;
-: GROUP-TILE ( ^page ^PDF-GRAPHICS:style bool n n n str -- )
-   {: p:^ style:^ even:bool id:n x:n y:n bytes:str :}
-   p PAGE-RASTER @ {: s:^ :}
+: SHAPE-LAYER ( str n n n n n str n n -- )
+   {: samples:str x:n y:n w:n h:n stride:n dst:str left:n top:n :}
+   x left < y top < or w GROUP-SIDE > or h GROUP-SIDE > or
+   x left - w + GROUP-SIDE > or y top - h + GROUP-SIDE > or if PDF:E-SYNTAX throw then
+   h 0 ?do w 0 ?do
+      dst STR:DATA y top - j + GROUP-SIDE * x left - i + + + {: d:^ :}
+      samples STR:DATA j stride * i + + c@ {: shape:n :}
+      shape d c@ shape RASTER:OVER-BYTE >U8 d c!
+   loop loop ;
+: KNOCKOUT-SHAPE ( str n n n n n str str n n -- )
+   {: raw:str x:n y:n w:n h:n stride:n bytes:str shapes:str left:n top:n :}
+   raw x y w h stride bytes left top 1 LAYER
+   shapes STR:LEN 0<> if raw x y w h stride shapes left top SHAPE-LAYER then ;
+: COMBINED-SOURCE ( ^RASTER:surface ^PDF-GRAPHICS:style bool n n str str -- )
+   {: s:^ style:^ even:bool x:n y:n bytes:str shapes:str :}
    0 bytes STR:DATA GROUP-BYTES SPAN:MAKE SPAN:FILL
    s x y GROUP-SIDE GROUP-SIDE
    [: s style PDF--GRAPHICS-STYLE:FILL style PDF--GRAPHICS-STYLE:FILL-ALPHA @ COLOUR s even true RASTER:FILL ;]
    [: bytes x y 0 LAYER ;] RASTER:PAINT-SAMPLE
+   shapes STR:LEN 0<> if
+      s x y GROUP-SIDE GROUP-SIDE
+      [: s 0.0 0.0 0.0 1.0 RASTER:COLOUR s even true RASTER:FILL ;]
+      [: shapes x y SHAPE-LAYER ;] RASTER:COVERAGE
+   then
    s x y GROUP-SIDE GROUP-SIDE
    [: s 0.0 0.0 0.0 1.0 RASTER:COLOUR s true RASTER:STROKE ;]
-   [: bytes x y 1 LAYER ;] RASTER:COVERAGE
+   [: bytes shapes x y KNOCKOUT-SHAPE ;] RASTER:COVERAGE
    s x y GROUP-SIDE GROUP-SIDE
    [: s style PDF--GRAPHICS-STYLE:STROKE style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ COLOUR s true RASTER:STROKE ;]
-   [: bytes x y 2 LAYER ;] RASTER:PAINT-SAMPLE
-   s RASTER:PIXELS drop {: raw:str ww:n hh:n :}
+   [: bytes x y 2 LAYER ;] RASTER:PAINT-SAMPLE ;
+: GROUP-TILE ( ^page ^PDF-GRAPHICS:style bool n n n str -- )
+   {: p:^ style:^ even:bool id:n x:n y:n bytes:str :}
+   p PAGE-RASTER @ {: s:^ :}
+   s style even x y bytes s" " COMBINED-SOURCE
+   p PAGE-WIDTH @ p PAGE-HEIGHT @ {: ww:n hh:n :}
    ww x - GROUP-SIDE min {: w:n :} hh y - GROUP-SIDE min {: h:n :}
    p PAGE-VISIBILITY @ MATCH nullable
       none OF s bytes x y w h GROUP-ROW RASTER:OPAQUE-OVER ENDOF
@@ -140,6 +169,7 @@ public
    {: path:^ style:^ ctm:PDF-GRAPHICS:matrix flags:n p:^ :} p PAGE-RASTER @ {: s:^ :}
    flags 8 = if s RASTER:SAVE exit then
    flags 16 = if s RASTER:RESTORE exit then
+   p PAGE-INSIDE @ if PDF:E-STREAM-FORM throw then
    path p PATH path PDF-GRAPHICS:CLIP {: clip:n :}
    flags 1 and 0<> {: stroke:bool :}
    stroke flags 6 and 0<> and style PARTIAL? and if
@@ -172,6 +202,60 @@ private
       cubic OF s x0 y0 x1 y1 x2 y2 RASTER:CURVE x2 y2 p CURRENT ENDOF
       close OF s RASTER:CLOSE p PAGE-START-X @ p PAGE-START-Y @ p CURRENT ENDOF
    ;MATCH ;
+: TEXT-PARTIAL? ( ^PDF-GRAPHICS:style n -- bool )
+   {: style:^ mode:n :}
+   mode 1 <> style PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= 0= and
+   mode 0<> style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ 1.0 f= 0= and or ;
+: TEXT-SOURCE ( ^RASTER:surface ^PDF-GRAPHICS:style n n n str str -- )
+   {: s:^ style:^ mode:n x:n y:n bytes:str shapes:str :}
+   shapes STR:LEN 0<> if 0 shapes STR:DATA GROUP-SIDE GROUP-SIDE * SPAN:MAKE SPAN:FILL then
+   mode 2 = shapes STR:LEN 0<> and if s style false x y bytes shapes COMBINED-SOURCE exit then
+   0 bytes STR:DATA GROUP-BYTES SPAN:MAKE SPAN:FILL
+   s x y GROUP-SIDE GROUP-SIDE
+   [: mode 1 <> if s style PDF--GRAPHICS-STYLE:FILL style PDF--GRAPHICS-STYLE:FILL-ALPHA @ COLOUR s false true RASTER:FILL then
+      mode 0<> if s style PDF--GRAPHICS-STYLE:STROKE style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ COLOUR s true RASTER:STROKE then ;]
+   [: bytes x y 0 LAYER ;] RASTER:PAINT-SAMPLE
+   shapes STR:LEN 0<> if
+      s x y GROUP-SIDE GROUP-SIDE
+      [: s 0.0 0.0 0.0 1.0 RASTER:COLOUR
+         mode 1 <> if s false true RASTER:FILL then mode 0<> if s true RASTER:STROKE then ;]
+      [: shapes x y SHAPE-LAYER ;] RASTER:COVERAGE
+   then ;
+: TEXT-GROUP ( ^page -- ^PDF-VISIBILITY:visibility )
+   {: p:^ :} p PAGE-TEXT-GROUP @ MATCH nullable
+      some OF ENDOF
+      none OF
+         p PAGE-ARENA @ {: a:^ :}
+         p PAGE-RASTER @ a p PAGE-VISIBILITY @ NULLABLE:NONE <> PDF-VISIBILITY:GROUP-OPEN {: group:^ :}
+         a ARENA:ALLOCATOR GROUP-BYTES ALLOC:BYTES >str p PAGE-GROUP-BYTES !
+         a ARENA:ALLOCATOR GROUP-SIDE GROUP-SIDE * ALLOC:BYTES >str p PAGE-GROUP-SHAPES !
+         group NULLABLE:SOME p PAGE-TEXT-GROUP ! group
+      ENDOF
+   ;MATCH ;
+: TEXT-TILE ( ^page ^PDF-GRAPHICS:style n n n n -- )
+   {: p:^ style:^ mode:n id:n x:n y:n :}
+   p PAGE-RASTER @ {: s:^ :}
+   p TEXT-GROUP {: group:^ :}
+   p PAGE-GROUP-BYTES @ {: bytes:str :}
+   style mode TEXT-PARTIAL? if p PAGE-GROUP-SHAPES @ else s" " then {: shapes:str :}
+   s style mode x y bytes shapes TEXT-SOURCE
+   p PAGE-WIDTH @ p PAGE-HEIGHT @ {: w:n h:n :}
+   bytes shapes x y w x - GROUP-SIDE min h y - GROUP-SIDE min id group PDF-VISIBILITY:GROUP-SOURCE ;
+: TEXT-KNOCKOUT ( ^page ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n n -- )
+   {: p:^ style:^ ctm:PDF-GRAPHICS:matrix mode:n id:n :}
+   p PAGE-RASTER @ {: s:^ :}
+   mode 1 <> if s false RASTER:BOUNDS else 0 0 0 0 then {: fx:n fy:n fw:n fh:n :}
+   mode 0<> if p style ctm PEN s true RASTER:BOUNDS else 0 0 0 0 then {: sx:n sy:n sw:n sh:n :}
+   fw 0= fh 0= or if sx sy sx sw + sy sh +
+   else sw 0= sh 0= or if fx fy fx fw + fy fh +
+   else fx sx min fy sy min fx fw + sx sw + max fy fh + sy sh + max then then
+   {: left:n top:n right:n bottom:n :}
+   left right >= top bottom >= or if exit then
+   bottom GROUP-SIDE 1- + GROUP-SIDE / top GROUP-SIDE / ?do
+      right GROUP-SIDE 1- + GROUP-SIDE / left GROUP-SIDE / ?do
+         p style mode id i GROUP-SIDE * j GROUP-SIDE * TEXT-TILE
+      loop
+   loop ;
 : GLYPH ( n r ^PDF-TEXT:text-state PDF-GRAPHICS:matrix n n ^page -- )
    {: code:n off:r g:^ m:PDF-GRAPHICS:matrix units:n id:n p:^ :}
    p PAGE-RASTER @ {: s:^ :} p PAGE-FONTS @ {: fonts:^ :}
@@ -181,6 +265,7 @@ private
    0= if drop PDF:E-STREAM-FORM throw then units <> if PDF:E-SYNTAX throw then
    g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
    g PDF--TEXT-TEXT--STATE:MODE @ {: mode:n :}
+   p PAGE-TEXT-MODE @ 1 = if p style g PDF--TEXT-TEXT--STATE:CTM @ mode id TEXT-KNOCKOUT s RASTER:PATH exit then
    mode 2 = style PARTIAL? and if p style g PDF--TEXT-TEXT--STATE:CTM @ false id COMBINED s RASTER:PATH exit then
    mode 1 <> if s style PDF--GRAPHICS-STYLE:FILL style PDF--GRAPHICS-STYLE:FILL-ALPHA @ COLOUR p false mode 2 = id FILL then
    mode 0<> if p style g PDF--TEXT-TEXT--STATE:CTM @ PEN s style PDF--GRAPHICS-STYLE:STROKE style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ COLOUR p false id STROKE then ;
@@ -200,9 +285,12 @@ public
    mode 3 = if raw g fonts [: p GLYPH-ID sink execute ;] PDF-FONT:GLYPHS-EACH exit then
    mode 0< mode 2 > or if PDF:E-STREAM-FORM throw then
    g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
-   mode 1 <> style PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= 0= and
-   mode 0<> style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ 1.0 f= 0= and or
-   if g PDF--TEXT-TEXT--STATE:KNOCKOUT @ if PDF:E-STREAM-FORM throw then then
+   p PAGE-INSIDE @ if
+      g PDF--TEXT-TEXT--STATE:KNOCKOUT @
+      g PDF--TEXT-TEXT--STATE:EXT-STATES @ style PARTIAL? or and if 1 else 2 then {: current:n :}
+      p PAGE-TEXT-MODE @ dup 0<> swap current <> and if PDF:E-STREAM-FORM throw then
+      current p PAGE-TEXT-MODE !
+   else g PDF--TEXT-TEXT--STATE:KNOCKOUT @ style mode TEXT-PARTIAL? and if PDF:E-STREAM-FORM throw then then
    fonts g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:UNITS 0= if drop PDF:E-STREAM-FORM throw then {: units:n :}
    raw g fonts [: g m units p sink GLYPH-EVENT ;] PDF-FONT:GLYPHS-EACH ;
 : SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^page -- r )
@@ -219,6 +307,24 @@ public
    op s" BDC" STR:= or op s" EMC" STR:= or op s" MP" STR:= or op s" DP" STR:= or
    0= if PDF:E-STREAM-FORM throw then ;
 private
+\ The text-object boundary owns the sparse knockout source; ordinary
+\ graphics paint never observes or overwrites unfinished group pixels.
+public
+: OPERATOR ( str ^page -- )
+   {: op:str p:^ :} op CHECK
+   op s" BT" STR:= if
+      p PAGE-INSIDE @ if PDF:E-SYNTAX throw then
+      true p PAGE-INSIDE ! 0 p PAGE-TEXT-MODE ! exit
+   then
+   op s" ET" STR:= if
+      p PAGE-INSIDE @ 0= if PDF:E-SYNTAX throw then
+      p PAGE-TEXT-MODE @ 1 = if p PAGE-TEXT-GROUP @ MATCH nullable
+         none OF ENDOF some OF p PAGE-VISIBILITY @ PDF-VISIBILITY:GROUP-END ENDOF
+      ;MATCH then
+      false p PAGE-INSIDE ! 0 p PAGE-TEXT-MODE ! exit
+   then
+   p PAGE-INSIDE @ if op s" Do" STR:= if PDF:E-STREAM-FORM throw then then ;
+private
 : PAGE-BOX ( ^PDF:index ^PDF:page ^ARENA:arena -- PDF-GRAPHICS:matrix r r )
    {: ix:^ p:^ a:^ :}
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
@@ -234,6 +340,8 @@ private
    w h a RASTER:OPEN {: s:^ :} s 1.0 1.0 1.0 1.0 RASTER:CLEAR
    a ARENA:ALLOCATOR [type] page ALLOC:NEW {: render:^ :}
    ix render PAGE-INDEX ! s render PAGE-RASTER ! a FONT:OUTLINE render PAGE-OUTLINE !
+   a render PAGE-ARENA !
+   w render PAGE-WIDTH ! h render PAGE-HEIGHT !
    fonts render PAGE-FONTS ! m render PAGE-MATRIX ! render ;
 public
 \ Create an opaque raster at the requested longest side, preserving crop,
@@ -284,7 +392,7 @@ public
 : RENDER ( ^PDF:index ^PDF:page ^PDF-FONT:fonts ^page -- ^RASTER:surface )
    {: ix:^ p:^ fonts:^ render:^ :}
    ix p [: fonts PDF-FONT:RESOLVE ;] [: render SHOW ;] [: render PAINT ;] [: render IMAGE ;]
-   ['] CHECK PDF-TEXT:PAGE-VISIT-PAINTED render PAGE-RASTER @ dup RASTER:CHECK ;
+   [: render OPERATOR ;] PDF-TEXT:PAGE-VISIT-PAINTED render PAGE-RASTER @ dup RASTER:CHECK ;
 : PAGE ( ^PDF:index ^PDF:page ^PDF-FONT:fonts n ^ARENA:arena -- ^RASTER:surface )
    {: ix:^ p:^ fonts:^ maximum:n a:^ :} ix p fonts ix p fonts maximum a OPEN RENDER ;
 ;package
