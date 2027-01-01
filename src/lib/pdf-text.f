@@ -77,6 +77,7 @@ STRUCTURE page-state DERIVE addr
    FIELD ancestors ^VEC:vector<PDF:reference>
    FIELD cursor ^CURSOR:cursor
    FIELD dict-cursor ^CURSOR:cursor
+   FIELD name-bytes ^VEC:vector<u8>
    FIELD ext-states ^VEC:vector<^ext-state>
    FIELD graphics text-state
    FIELD text-matrix PDF-GRAPHICS:matrix
@@ -127,6 +128,7 @@ private
    objects s PAGE-STATE-OBJECTS ! owner s PAGE-STATE-OWNER !
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW s PAGE-STATE-CURSOR !
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW s PAGE-STATE-DICT-CURSOR !
+   a ARENA:ALLOCATOR VEC:NEW-BYTES s PAGE-STATE-NAME-BYTES !
    a ARENA:ALLOCATOR 0 [type] ^ext-state VEC:NEW s PAGE-STATE-EXT-STATES !
    PDF-GRAPHICS:IDENTITY PDF-GRAPHICS:DEFAULT -1 0.0 0.0 0.0 1.0 0.0 0.0 0 PDF--TEXT-TEXT--STATE:MAKE s PAGE-STATE-GRAPHICS !
    PDF-GRAPHICS:IDENTITY s PAGE-STATE-TEXT-MATRIX ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-LINE-MATRIX !
@@ -213,9 +215,14 @@ private
    c PDF:TOKEN drop s" [" STR:= 0= if false exit then
    c PDF:TOKEN drop s" [" STR:= 0= if false exit then
    c PDF:TOKEN drop s" ]" STR:= 0= if false exit then
-   c PDF:TOKEN drop PDF:REAL fdrop c PDF:TOKEN drop s" ]" STR:= c PDF:TOKEN drop STR:LEN 0= and ;
-: EXT-MEMBER ( str str ^ext-state ^page-state -- )
-   {: key:str raw:str ext:^ s:^ :}
+   c PDF:TOKEN drop {: phase:str :} phase STR:LEN 0= if false exit then
+   phase STR:DATA c@ dup 43 = swap 45 = or if phase 1 phase STR:LEN 1- STR:SLICE else phase then PDF:UNSIGNED drop
+   c PDF:TOKEN drop s" ]" STR:= c PDF:TOKEN drop STR:LEN 0= and ;
+: EXT-MEMBER ( str str str ^ext-state ^page-state -- )
+   {: key:str raw:str dict:str ext:^ s:^ :}
+   key s" /TR" PDF:NAME= if dict s" /TR2" s GET s PRESENT? if exit then then
+   key s" /BG" PDF:NAME= if dict s" /BG2" s GET s PRESENT? if exit then then
+   key s" /UCR" PDF:NAME= if dict s" /UCR2" s GET s PRESENT? if exit then then
    raw s RESOLVED {: value:str :}
    value s" null" STR:= if exit then
    key s" /Type" PDF:NAME= if value s" /ExtGState" PDF:NAME= EXT-DEFAULT exit then
@@ -229,21 +236,26 @@ private
    key s" /SMask" PDF:NAME= if value s" /None" PDF:NAME= EXT-DEFAULT exit then
    key s" /AIS" PDF:NAME= key s" /OP" PDF:NAME= or key s" /op" PDF:NAME= or key s" /SA" PDF:NAME= or
    if value s" false" STR:= EXT-DEFAULT exit then
-   key s" /TK" PDF:NAME= if value s" true" STR:= value s" false" STR:= or EXT-DEFAULT exit then
+   key s" /TK" PDF:NAME= if value s" true" STR:= value s" false" STR:= or EXT-DEFAULT
+      32 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
    key s" /OPM" PDF:NAME= if value PDF:UNSIGNED 0= EXT-DEFAULT exit then
    key s" /RI" PDF:NAME= if value s" /RelativeColorimetric" PDF:NAME= EXT-DEFAULT exit then
    key s" /D" PDF:NAME= if value s PAGE-STATE-CURSOR @ EXT-DASH-EMPTY? EXT-DEFAULT exit then
-   key s" /TR" PDF:NAME= key s" /TR2" PDF:NAME= or
+   key s" /TR" PDF:NAME= if value s" /Identity" PDF:NAME= EXT-DEFAULT exit then
+   key s" /TR2" PDF:NAME=
    if value s" /Identity" PDF:NAME= value s" /Default" PDF:NAME= or EXT-DEFAULT exit then
    key s" /HT" PDF:NAME= key s" /BG2" PDF:NAME= or key s" /UCR2" PDF:NAME= or
    if value s" /Default" PDF:NAME= EXT-DEFAULT exit then
    key s" /SM" PDF:NAME= if value PDF:REAL dup 0.0 f< swap 1.0 f> or 0= EXT-DEFAULT exit then
    PDF:E-STREAM-FORM throw ;
+: NAME-KEY ( str ^page-state -- str )
+   {: raw:str s:^ :} raw 35 STR:COUNT-CHAR 0= if raw exit then
+   s PAGE-STATE-NAME-BYTES @ {: bytes:^ :} bytes 0 VEC:RESIZE-N raw bytes PDF:NAME+ bytes VEC:BYTES ;
 : EXT-CACHE ( str ^page-state -- ^ext-state )
    {: name:str s:^ :} s PAGE-STATE-EXT-STATES @ {: known:^ :}
    s PAGE-STATE-RESOURCES @ {: scope:str :}
    known VEC:COUNT 0 ?do known i VEC:AT @ {: old:^ :}
-      old EXT-STATE-SCOPE @ scope STR:= old EXT-STATE-NAME @ name PDF:NAME= and if old unloop exit then loop
+      old EXT-STATE-SCOPE @ scope STR:= old EXT-STATE-NAME @ name STR:= and if old unloop exit then loop
    scope s" /ExtGState" s GET s RESOLVED {: states:str :}
    states STR:LEN 0= if PDF:E-REFERENCE throw then states name s GET s RESOLVED {: raw:str :}
    raw STR:LEN 0= if PDF:E-REFERENCE throw then
@@ -251,17 +263,18 @@ private
    owner ARENA:ALLOCATOR [type] ext-state ALLOC:NEW {: ext:^ :}
    scope ext EXT-STATE-SCOPE ! name owner ARENA:COPY ext EXT-STATE-NAME !
    raw s PAGE-STATE-DICT-CURSOR @ CURSOR:INIT
-   s PAGE-STATE-DICT-CURSOR @ [: ext s EXT-MEMBER ;] PDF:DICT-EACH
+   s PAGE-STATE-DICT-CURSOR @ [: raw ext s EXT-MEMBER ;] PDF:DICT-EACH
    ext known VEC:PUSH ! ext ;
 : EXT-APPLY ( ^PDF-CONTENT:operands ^page-state -- )
    {: o:^ s:^ :} o 1 COUNT= o 0 PDF-CONTENT:OPERAND {: name:str kind:PDF:token-kind :}
-   kind KIND 2 <> if PDF:E-SYNTAX throw then name s EXT-CACHE {: ext:^ :}
+   kind KIND 2 <> if PDF:E-SYNTAX throw then name s NAME-KEY s EXT-CACHE {: ext:^ :}
    s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :} ext EXT-STATE-CHANGED @ {: changed:n :}
    changed 1 and 0<> if ext EXT-STATE-WIDTH @ paint PDF--GRAPHICS-STYLE:WIDTH ! then
    changed 2 and 0<> if ext EXT-STATE-CAP @ paint PDF--GRAPHICS-STYLE:CAP ! then
    changed 4 and 0<> if ext EXT-STATE-JOIN @ paint PDF--GRAPHICS-STYLE:JOIN ! then
    changed 8 and 0<> if ext EXT-STATE-MITER @ paint PDF--GRAPHICS-STYLE:MITER ! then
-   changed 16 and 0<> if ext EXT-STATE-FLATNESS @ paint PDF--GRAPHICS-STYLE:FLATNESS ! then ;
+   changed 16 and 0<> if ext EXT-STATE-FLATNESS @ paint PDF--GRAPHICS-STYLE:FLATNESS ! then
+   changed 32 and 0<> s PAGE-STATE-INSIDE @ and if PDF:E-SYNTAX throw then ;
 : CHECK-SCOPE ( str ^page-state -- )
    {: scope:str s:^ :}
    scope s" /ColorSpace" s GET s RESOLVED {: colors:str :}
@@ -321,7 +334,7 @@ private
    s PAGE-STATE-RESOURCES @ {: scope:str :}
    objects VEC:COUNT 0 ?do
       objects i VEC:AT @ {: old:^ :}
-      old XOBJECT-SCOPE @ scope STR:= old XOBJECT-NAME @ name PDF:NAME= and if old unloop exit then
+      old XOBJECT-SCOPE @ scope STR:= old XOBJECT-NAME @ name STR:= and if old unloop exit then
    loop
    scope s" /XObject" s GET name s GET {: raw:str :}
    raw STR:LEN 0= if PDF:E-REFERENCE throw then
@@ -346,7 +359,7 @@ private
    {: o:^ s:^ :}
    o 1 COUNT= s PAGE-STATE-INSIDE @ if PDF:E-SYNTAX throw then
    o 0 PDF-CONTENT:OPERAND {: name:str kind:PDF:token-kind :}
-   kind KIND 2 <> if PDF:E-SYNTAX throw then name s OBJECT-CACHE ;
+   kind KIND 2 <> if PDF:E-SYNTAX throw then name s NAME-KEY s OBJECT-CACHE ;
 : FORM-SPEC ( ^xobject ^page-state -- PDF:reference str PDF-GRAPHICS:matrix box )
    {: row:^ s:^ :} row XOBJECT-REF @ {: ref:PDF:reference :}
    s PAGE-STATE-ANCESTORS @ {: path:^ :}

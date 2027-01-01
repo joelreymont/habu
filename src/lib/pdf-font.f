@@ -93,9 +93,12 @@ private
 : LOOK ( str str ^fonts -- str )
    {: dict:str key:str f:^ :}
    f FONTS-INDEX @ dict key f CURSOR PDF:MEMBER ;
-: ADD ( str str ^VEC:vector<binding> -- )
-   {: name:str value:str bindings:^ :}
-   bindings VEC:COUNT 0 ?do bindings i VEC:AT BINDING-NAME @ name PDF:NAME= if PDF:E-SYNTAX throw then loop
+: FONT-KEY ( str ^VEC:vector<u8> -- str )
+   {: raw:str scratch:^ :} raw 35 STR:COUNT-CHAR 0= if raw exit then
+   scratch 0 VEC:RESIZE-N raw scratch PDF:NAME+ scratch VEC:BYTES ;
+: ADD ( str str ^VEC:vector<binding> ^VEC:vector<u8> -- )
+   {: name:str value:str bindings:^ scratch:^ :} name scratch FONT-KEY {: key:str :}
+   bindings VEC:COUNT 0 ?do bindings i VEC:AT BINDING-NAME @ key PDF:NAME= if PDF:E-SYNTAX throw then loop
    name value -1 BINDING-MAKE bindings VEC:PUSH ! ;
 : MAP-ID ( ^n str -- n )
    {: map:^ key:str :}
@@ -117,7 +120,7 @@ private
    s" " f FONTS-RESOURCES ! s" " f FONTS-DICTIONARY !
    bindings 0 VEC:RESIZE-N
    dict STR:LEN 0<> if
-      [: dict f CURSOR CURSOR:INIT f CURSOR [: bindings ADD ;] PDF:DICT-EACH ;] catch {: code:n :}
+      [: dict f CURSOR CURSOR:INIT f CURSOR [: bindings f FONTS-GLYPH @ ADD ;] PDF:DICT-EACH ;] catch {: code:n :}
       code 0<> if bindings 0 VEC:RESIZE-N code throw then
    then
    dict f FONTS-DICTIONARY ! raw f FONTS-RESOURCES ! bindings ;
@@ -384,10 +387,10 @@ public
 \ remain unopened. Thus repeated Tf never reparses font object dictionaries.
 : RESOLVE ( str str ^fonts -- n )
    {: name:str raw:str f:^ :}
-   raw f ENSURE {: bindings:^ :}
+   raw f ENSURE {: bindings:^ :} name f FONTS-GLYPH @ FONT-KEY {: key:str :}
    bindings VEC:COUNT 0 ?do
       bindings i VEC:AT {: b:^ :}
-      b BINDING-NAME @ name PDF:NAME= if
+      b BINDING-NAME @ key PDF:NAME= if
          b BINDING-FACE @ dup 0< if drop b BINDING-VALUE @ f FACE-ID dup b BINDING-FACE ! then {: id:n :}
          f id FONT-AT f LOAD id unloop exit
       then

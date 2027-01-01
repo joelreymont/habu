@@ -387,7 +387,7 @@ public
       byte >U8 out VEC:PUSH c! next
    repeat drop ;
 : NAME= ( str str -- bool )
-   {: raw:str wanted:str :} raw wanted STR:= if true exit then
+   {: raw:str wanted:str :} raw wanted STR:= if raw 35 STR:COUNT-CHAR 0= if true exit then then
    0 wanted STR:LEN 0 ?do {: at:n :}
       at raw STR:LEN >= if false unloop exit then
       raw at NAME-BYTE {: byte:n next:n :}

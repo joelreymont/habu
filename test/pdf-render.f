@@ -77,14 +77,22 @@ TYPED-VARIABLE CONFIG PROP:config
 : EXT-CASES ( ^ARENA:arena -- )
    {: a:^ :}
    s" q /S gs 20 30 m 40 50 l 60 30 l S Q /S gs /S gs 70 30 m 90 30 l S /T gs 100 30 m 140 30 l S BT /F1 20 Tf 20 100 Td (ABC) Tj ET"
-   s" /ExtGState << /S << /Type /ExtGState /LW 6 /LC 1 /LJ 2 /ML 9 /FL 1 /CA 1 /ca 1 /BM [/Normal /Compatible] /SMask /None /AIS false /TK true /OP false /op false /OPM 0 /SA false /RI /RelativeColorimetric /D [[] 3] /TR2 /Default /SM 0.02 >> /T << /LC 0 /LW null >> >>"
+   s" /ExtGState << /S << /Type /ExtGState /LW 6 /LC 1 /LJ 2 /ML 9 /FL 1 /CA 1 /ca 1 /BM [/Normal /Compatible] /SMask /None /AIS false /TK true /OP false /op false /OPM 0 /SA false /RI /RelativeColorimetric /D [[] 3] /TR 8 0 R /TR2 /Default /SM 0.02 >> /T << /LC 0 /LW null >> >>"
    a EXT-DOC a RENDER {: ext:^ :}
    s" q 6 w 1 J 2 j 9 M 1 i 20 30 m 40 50 l 60 30 l S Q 6 w 1 J 2 j 9 M 1 i 70 30 m 90 30 l S 0 J 100 30 m 140 30 l S BT /F1 20 Tf 20 100 Td (ABC) Tj ET"
    s" " a EXT-DOC a RENDER {: direct:^ :}
    ext RASTER:PIXELS 2drop drop direct RASTER:PIXELS 2drop drop T$=
+   s" /A#2342 gs 20 30 m 60 30 l S /A#42 gs 70 30 m 110 30 l S /A#2342 gs 120 30 m 160 30 l S"
+   s" /ExtGState << /A#2342 << /LW 7 >> /A#42 << /LW 1 >> >>" a EXT-DOC a RENDER {: escaped:^ :}
+   s" 7 w 20 30 m 60 30 l S 1 w 70 30 m 110 30 l S 7 w 120 30 m 160 30 l S" s" " a EXT-DOC a RENDER {: wanted:^ :}
+   escaped RASTER:PIXELS 2drop drop wanted RASTER:PIXELS 2drop drop T$=
+   [: s" /A#42 gs 20 30 m 60 30 l S /A#2342 gs 70 30 m 110 30 l S"
+      s" /ExtGState << /A#2342 << /ca 0.5 >> /A#42 << /LW 1 >> >>" a EXT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
    s" /ExtGState << /S << /ca 0.5 >> >>" a BAD-EXT s" /ExtGState << /S << /BM /Multiply >> >>" a BAD-EXT
    s" /ExtGState << /S << /SMask 8 0 R >> >>" a BAD-EXT s" /ExtGState << /S << /D [[2 3] 0] >> >>" a BAD-EXT
-   s" /ExtGState << /S << /OP true >> >>" a BAD-EXT ;
+   s" /ExtGState << /S << /OP true >> >>" a BAD-EXT
+   s" /ExtGState << /S << /TR /Default >> >>" a BAD-EXT
+   [: s" BT /S gs /F1 20 Tf 20 100 Td (A) Tj ET" s" /ExtGState << /S << /TK true >> >>" a EXT-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : FONT$ ( -- str )
    s" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" dup FS:FILE? if exit then
    drop s" /usr/share/fonts/TTF/DejaVuSans.ttf" ;
@@ -350,8 +358,15 @@ TYPED-VARIABLE CONFIG PROP:config
    false a IMAGE-DOC a RENDER 100 100 255 GRAY-PIX
    [: s" /Im Do" S\" \x80" s" /Width 8 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 8 >>"
       false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
+: ESCAPED-IMAGES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" q 50 0 0 50 20 20 cm /A#2342 Do Q q 50 0 0 50 120 20 cm /A#42 Do Q"
+   S\" \xff\x00\x00" s" /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8" false
+   S\" \x00\x00\xff" s" /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8" false
+   s" /XObject << /A#2342 8 0 R /A#42 9 0 R >>" a PDF-FIXTURE:IMAGE-RESOURCE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: page:^ :}
+   page 45 155 PIX 255 0 0 RGB= TTRUE page 145 155 PIX 0 0 255 RGB= TTRUE ;
 : IMAGE-CASES ( ^ARENA:arena -- )
-   {: a:^ :} a RGB-IMAGE a PACKED-CASES a INDEXED-CASES a ARMORED-IMAGE a FAX-CASES a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
+   {: a:^ :} a RGB-IMAGE a ESCAPED-IMAGES a PACKED-CASES a INDEXED-CASES a ARMORED-IMAGE a FAX-CASES a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
    17 19 true 3 a PDF-FIXTURE:IMAGE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: repeated:^ :}
    repeated 11 181 PIX 0 0 0 RGB= TTRUE repeated 24 167 PIX 0 0 0 RGB= TTRUE
    [: s" /Im Do" s" " s" /Width 8 /Height 8 /ImageMask true" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
@@ -546,9 +561,18 @@ EXPORT FONT:FONT>N
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
    a PDF-FIXTURE:DIFFERENT-FONTS VEC:BYTES a PDF:INDEX {: ix:^ :}
    ix [: ix swap a S" Ä€é" 13.34 11.12 11.12 DIFF-SHARED-PAGE ;] PDF:PAGES-EACH 1 T= ;
+: ESCAPED-FONTS ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /bullet] >> >>" {: first:str :}
+   s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>" {: second:str :}
+   s" BT /A#2342 20 Tf 20 100 Td (A) Tj /A#42 20 Tf 35 0 Td (A) Tj /A#2342 20 Tf 35 0 Td (A) Tj ET" first second s" /A#2342" s" /A#42"
+   a PDF-FIXTURE:NAMED-FONTS VEC:BYTES a PDF:INDEX a RENDER {: escaped:^ :}
+   s" BT /F1 20 Tf 20 100 Td (A) Tj /F2 20 Tf 35 0 Td (A) Tj /F1 20 Tf 35 0 Td (A) Tj ET" first second
+   a PDF-FIXTURE:DIFFERENT-FONTS VEC:BYTES a PDF:INDEX a RENDER {: direct:^ :}
+   escaped RASTER:PIXELS 2drop drop direct RASTER:PIXELS 2drop drop T$= ;
 : STANDARD-CASES ( ^ARENA:arena -- )
    {: a:^ :}
-   a SHARED-STANDARD a DIFF-SHARED a MAC-SHARED
+   a SHARED-STANDARD a DIFF-SHARED a MAC-SHARED a ESCAPED-FONTS
    s" BT /F1 20 Tf 20 20 Td <DB> Tj 35 0 Td <8E> Tj 30 0 Td <80> Tj ET"
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /MacRomanEncoding >>"
    S" ¤éÄ" 11.12 a STANDARD-CASE

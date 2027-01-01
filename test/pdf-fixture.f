@@ -518,12 +518,12 @@ public
    S\" trailer\n<< /Size " v +$ last 1+ v NUMBER+ S\"  /Root 1 0 R >>\nstartxref\n" v +$
    cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 public
-: IMAGE-MASKED-DOCUMENT ( str str str bool str str bool ^ARENA:arena -- ^VEC:vector<u8> )
-   {: body:str raw:str dict:str flate:bool mask:str maskdict:str maskflate:bool a:^ :}
+: IMAGE-RESOURCE-DOCUMENT ( str str str bool str str bool str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str raw:str dict:str flate:bool mask:str maskdict:str maskflate:bool resources:str a:^ :}
    a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: v:^ :}
    al 10 [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
-   3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Im 8 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
+   3 v offsets OBJ+ s" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << " v +$ resources v +$ S\"  >> /Contents 4 0 R >>\nendobj\n" v +$
    body 4 1 v offsets a CONTENT+
    al VEC:NEW-BYTES {: zipped:^ :} flate if raw zipped ZLIB:DEFLATE-FRAMED zipped VEC:BYTES else raw then {: bytes:str :}
    8 v offsets OBJ+ s" << /Type /XObject /Subtype /Image " v +$ dict v +$
@@ -541,6 +541,9 @@ public
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
    10 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 10 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+: IMAGE-MASKED-DOCUMENT ( str str str bool str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str raw:str dict:str flate:bool mask:str maskdict:str maskflate:bool a:^ :}
+   body raw dict flate mask maskdict maskflate s" /XObject << /Im 8 0 R >>" a IMAGE-RESOURCE-DOCUMENT ;
 : IMAGE-PAINT-DOCUMENT ( str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str raw:str dict:str flate:bool a:^ :}
    body raw dict flate s" " s" " false a IMAGE-MASKED-DOCUMENT ;
@@ -560,15 +563,18 @@ public
    10 v offsets OBJ+ S\" << /Type /OCG /Name (hidden) >>\nendobj\n" v +$
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 11 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 11 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
-: DIFFERENT-FONTS ( str str str ^ARENA:arena -- ^VEC:vector<u8> )
-   {: body:str first:str second:str a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+: NAMED-FONTS ( str str str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str first:str second:str name1:str name2:str a:^ :} a ARENA:ALLOCATOR {: al:^ :}
    al VEC:NEW-BYTES {: v:^ :} al 10 [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
-   3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R /F2 9 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
+   3 v offsets OBJ+ s" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << " v +$
+   name1 v +$ s"  8 0 R " v +$ name2 v +$ S\"  9 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
    body 4 0 v offsets a CONTENT+
    8 v offsets OBJ+ first v +$ S\" \nendobj\n" v +$
    9 v offsets OBJ+ second v +$ S\" \nendobj\n" v +$
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
    10 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 10 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+: DIFFERENT-FONTS ( str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str first:str second:str a:^ :} body first second s" /F1" s" /F2" a NAMED-FONTS ;
 ;package
