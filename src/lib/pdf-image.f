@@ -14,6 +14,7 @@ require src/lib/fmath.f
 require src/lib/jpeg.f
 require src/lib/ccitt.f
 require src/lib/pdf-image-stream.f
+require src/lib/pdf-image-resample.f
 require src/lib/span.f
 
 package PDF-IMAGE
@@ -61,6 +62,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
    FIELD used n
    FIELD pixels ^VEC:vector<u8>
    FIELD alpha nullable<PDF-IMAGE-STREAM:reader>
+   FIELD alpha-resample ^PDF-IMAGE-RESAMPLE:resample
    FIELD alpha-buffer ^VEC:vector<u8>
    FIELD alpha-inverted bool
    FIELD alpha-stencil bool
@@ -158,26 +160,32 @@ STRUCTURE decoder OPAQUE DERIVE addr
    {: c:^ d:^ :}
    c PDF-GRAPHICS:DEVICE-RGB {: red:r green:r blue:r :}
    red COMPONENT d DECODER-RED ! green COMPONENT d DECODER-GREEN ! blue COMPONENT d DECODER-BLUE ! ;
-: MASK-GEOMETRY ( ^PDF:index str ^decoder ^CURSOR:cursor -- )
-   {: ix:^ mask:str d:^ c:^ :}
+: MASK-GEOMETRY ( ^PDF:index str ^CURSOR:cursor -- n n )
+   {: ix:^ mask:str c:^ :}
    ix mask s" /Subtype" c VALUE s" /Image" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
-   ix mask s" /Width" c VALUE PDF:UNSIGNED d DECODER-WIDTH @ <>
-   ix mask s" /Height" c VALUE PDF:UNSIGNED d DECODER-HEIGHT @ <> or if PDF:E-STREAM-FORM throw then
+   ix mask s" /Width" c VALUE PDF:UNSIGNED {: mw:n :}
+   ix mask s" /Height" c VALUE PDF:UNSIGNED {: mh:n :}
+   mw 0 <= mh 0 <= or if PDF:E-SYNTAX throw then
    ix mask s" /SMask" c REQUIRE-ABSENT ix mask s" /Mask" c REQUIRE-ABSENT ix mask s" /Matte" c REQUIRE-ABSENT
-   ix mask s" /Interpolate" c VALUE dup PRESENT? if s" false" STR:= 0= if PDF:E-STREAM-FORM throw then else drop then ;
+   ix mask s" /Interpolate" c VALUE dup PRESENT? if s" false" STR:= 0= if PDF:E-STREAM-FORM throw then else drop then mw mh ;
+: ALPHA-OPEN ( ^PDF-IMAGE-STREAM:reader n n n ^decoder ^ARENA:arena -- )
+   {: reader:^ mw:n mh:n bits:n d:^ a:^ :}
+   reader NULLABLE:SOME d DECODER-ALPHA ! bits 1 = d DECODER-ALPHA-STENCIL !
+   mw d DECODER-WIDTH @ <> mh d DECODER-HEIGHT @ <> or if
+      reader mw mh d DECODER-WIDTH @ d DECODER-HEIGHT @ bits a PDF-IMAGE-RESAMPLE:OPEN d DECODER-ALPHA-RESAMPLE !
+   else a ARENA:ALLOCATOR bits 1 = if 4096 else d DECODER-TARGET @ 4 / then [type] u8 VEC:NEW-N d DECODER-ALPHA-BUFFER ! then ;
 : SOFT-MASK ( ^PDF:index str ^decoder ^CURSOR:cursor ^ARENA:arena -- )
    {: ix:^ dict:str d:^ c:^ a:^ :}
    ix dict s" /SMask" c PDF:MEMBER {: raw:str :} raw PRESENT? 0= if exit then
    d DECODER-CHANNELS @ 0= if PDF:E-STREAM-FORM throw then
    ix raw c PDF:REF-OF {: ref:PDF:reference :} drop
    ix ref c PDF:OBJECT c PDF:VALUE {: mask:str :}
-   ix mask d c MASK-GEOMETRY
+   ix mask c MASK-GEOMETRY {: mw:n mh:n :}
    ix mask s" /ColorSpace" c VALUE s" /DeviceGray" PDF:NAME= 0=
    ix mask s" /BitsPerComponent" c VALUE PDF:UNSIGNED 8 <> or if PDF:E-STREAM-FORM throw then
    ix mask s" /ImageMask" c VALUE dup PRESENT? if s" false" STR:= 0= if PDF:E-STREAM-FORM throw then else drop then
    ix mask s" /Decode" c VALUE 0 c POLARITY d DECODER-ALPHA-INVERTED !
-   ix ix ref PDF:ENCODED-STREAM d DECODER-WIDTH @ 1 8 a PDF-IMAGE-STREAM:OPEN NULLABLE:SOME d DECODER-ALPHA !
-   a ARENA:ALLOCATOR d DECODER-TARGET @ 4 / [type] u8 VEC:NEW-N d DECODER-ALPHA-BUFFER ! ;
+   ix ix ref PDF:ENCODED-STREAM mw 1 8 a PDF-IMAGE-STREAM:OPEN mw mh 8 d a ALPHA-OPEN ;
 \ PDF 1.7 §4.8.5: compare integer samples before Decode and palette lookup.
 : COLOUR-KEY ( str ^decoder ^CURSOR:cursor ^ARENA:arena -- )
    {: raw:str d:^ c:^ a:^ :}
@@ -194,15 +202,14 @@ STRUCTURE decoder OPAQUE DERIVE addr
    ranges d DECODER-KEY ! ;
 : STENCIL-MASK ( ^PDF:index str str ^decoder ^CURSOR:cursor ^ARENA:arena -- )
    {: ix:^ raw:str mask:str d:^ c:^ a:^ :}
-   ix mask d c MASK-GEOMETRY
+   ix mask c MASK-GEOMETRY {: mw:n mh:n :}
    ix mask s" /ImageMask" c VALUE s" true" STR:= 0= if PDF:E-STREAM-FORM throw then
    ix mask s" /ColorSpace" c REQUIRE-ABSENT
    ix mask s" /BitsPerComponent" c VALUE dup PRESENT? 0= if drop 1 else PDF:UNSIGNED then
    1 <> if PDF:E-STREAM-FORM throw then
    ix mask s" /Decode" c VALUE 0 c POLARITY d DECODER-ALPHA-INVERTED !
    raw c PDF:REF-OF {: ref:PDF:reference :}
-   ix ix ref PDF:ENCODED-STREAM d DECODER-WIDTH @ 1 1 a PDF-IMAGE-STREAM:OPEN NULLABLE:SOME d DECODER-ALPHA !
-   a ARENA:ALLOCATOR 4096 [type] u8 VEC:NEW-N d DECODER-ALPHA-BUFFER ! true d DECODER-ALPHA-STENCIL ! ;
+   ix ix ref PDF:ENCODED-STREAM mw 1 1 a PDF-IMAGE-STREAM:OPEN mw mh 1 d a ALPHA-OPEN ;
 : IMAGE-MASK ( ^PDF:index str ^decoder ^CURSOR:cursor ^ARENA:arena -- )
    {: ix:^ dict:str d:^ c:^ a:^ :}
    ix dict s" /Mask" c PDF:MEMBER {: raw:str :} raw PRESENT? 0= if exit then
@@ -271,11 +278,25 @@ STRUCTURE decoder OPAQUE DERIVE addr
    bytes STR:LEN 4 / 0 ?do d reader MASKED? if bytes STR:DATA i 4 * + {: pixel:^ :}
       0 >U8 pixel c! 0 >U8 pixel 1+ c! 0 >U8 pixel 2 + c! 0 >U8 pixel 3 + c! then
    loop ;
+: APPLY-RESAMPLED ( ^decoder ^PDF-IMAGE-RESAMPLE:resample str -- )
+   {: d:^ sampler:^ bytes:str :}
+   bytes STR:LEN 4 / 0 ?do
+      sampler PDF-IMAGE-RESAMPLE:NEXT d DECODER-ALPHA-STENCIL @ if 0= if 255 else 0 then then
+      d DECODER-ALPHA-INVERTED @ if 255 swap - then {: coverage:n :}
+      bytes STR:DATA i 4 * + {: pixel:^ :}
+      pixel c@ coverage PREMULTIPLY >U8 pixel c!
+      pixel 1+ c@ coverage PREMULTIPLY >U8 pixel 1+ c!
+      pixel 2 + c@ coverage PREMULTIPLY >U8 pixel 2 + c!
+      coverage >U8 pixel 3 + c!
+   loop ;
 : ALPHA ( ^decoder str -- )
-   {: d:^ bytes:str :} d DECODER-ALPHA @ MATCH nullable
+   {: d:^ bytes:str :}
+   d DECODER-ALPHA-RESAMPLE @ dup NULL-PTR <> if d swap bytes APPLY-RESAMPLED exit then drop
+   d DECODER-ALPHA @ MATCH nullable
       none OF ENDOF some OF d swap bytes d DECODER-ALPHA-STENCIL @ if APPLY-STENCIL else APPLY-ALPHA then ENDOF ;MATCH ;
 : ALPHA-END ( ^decoder -- )
-   {: d:^ :} d DECODER-ALPHA @ MATCH nullable
+   {: d:^ :} d DECODER-ALPHA-RESAMPLE @ dup NULL-PTR <> if PDF-IMAGE-RESAMPLE:FINISH exit then drop
+   d DECODER-ALPHA @ MATCH nullable
       none OF ENDOF some OF d DECODER-ALPHA-STENCIL @ if
          d DECODER-ALPHA-AT @ d DECODER-ALPHA-END @ <> d DECODER-ALPHA-X @ 0<> or if PDF:E-SYNTAX throw then then
          d DECODER-ALPHA-BUFFER @ VEC:BYTES STR:DATA 1 SPAN:MAKE

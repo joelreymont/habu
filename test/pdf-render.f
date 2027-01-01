@@ -337,8 +337,10 @@ TYPED-VARIABLE CONFIG PROP:config
       s" /Im Do" true a SOFT-IMAGE drop ;] PDF:E-SYNTAX TTHROWSQ
    [: S\" \x00\xff\x00\x00\x00" s" /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8"
       s" /Im Do" false a SOFT-IMAGE drop ;] PDF:E-SYNTAX TTHROWSQ
-   [: S\" \x00\xff\x00\x00" s" /Width 4 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8"
-      s" /Im Do" false a SOFT-IMAGE drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
+   S\" \x00\xff\x00\x00" s" /Width 4 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8"
+      s" 0 g 0 0 200 200 re f q 200 0 0 200 0 0 cm /Im Do Q" false a SOFT-IMAGE {: scaled:^ :}
+   scaled 50 50 PIX 255 0 0 RGB= TTRUE scaled 150 50 PIX 0 0 0 RGB= TTRUE
+   scaled 50 150 PIX 0 0 255 RGB= TTRUE scaled 150 150 PIX 0 0 0 RGB= TTRUE ;
 : PREDICTED-RGB ( n ^ARENA:arena -- )
    {: predictor:n a:^ :} a ARENA:ALLOCATOR {: al:^ :}
    al 9 [type] u8 VEC:NEW-N {: previous:^ :}
@@ -1037,8 +1039,59 @@ EXPORT FONT:FONT>N
    ARENA:NEW {: owner:^ :} [: a owner STENCIL-WIDE ;] [: owner ARENA:RELEASE ;] finally
    [: 3 false 0 -1 a STENCIL-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
    [: 3 false 1 1 a STENCIL-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
+: SCALED-DOC ( n n n n bool bool n ^ARENA:arena -- ^PDF:index )
+   {: mw:n mh:n bw:n bh:n stencil:bool inverted:bool extra:n a:^ :}
+   a ARENA:ALLOCATOR {: al:^ :}
+   al bw bh * [type] u8 VEC:NEW-N {: base:^ :}
+   77 >U8 base VEC:SPAN SPAN:FILL
+   al VEC:NEW-BYTES {: mask:^ :}
+   stencil if mw 7 + 8 / else mw then mh *
+   extra + 0 ?do i 31 * 17 + 255 and >U8 mask VEC:PUSH c! loop
+   SB-RESET s" /Width " SB-APPEND mw N+ s" /Height " SB-APPEND mh N+
+   stencil if s" /ImageMask true" else s" /ColorSpace /DeviceGray /BitsPerComponent 8" then SB-APPEND
+   inverted if s" /Decode [1 0]" SB-APPEND then SB$ a ARENA:COPY {: maskdict:str :}
+   SB-RESET s" /Width " SB-APPEND bw N+ s" /Height " SB-APPEND bh N+
+   s" /ColorSpace /DeviceGray /BitsPerComponent 8" SB-APPEND
+   stencil if s" /Mask 9 0 R" else s" /SMask 9 0 R" then SB-APPEND
+   s" /Im Do" base VEC:BYTES SB$ true mask VEC:BYTES maskdict true a PDF-FIXTURE:IMAGE-MASKED-DOCUMENT VEC:BYTES a PDF:INDEX ;
+: SCALED-TILE ( str n n n n n n n n bool bool ^n -- )
+   {: bytes:str x:n y:n w:n h:n mw:n mh:n bw:n bh:n stencil:bool inverted:bool count:^ :}
+   h 0 ?do w 0 ?do
+      x i + 2 * 1+ mw * bw 2 * / {: sx:n :}
+      y j + 2 * 1+ mh * bh 2 * / {: sy:n :}
+      stencil if sy mw 7 + 8 / * sx 8 / + else sy mw * sx + then
+      31 * 17 + 255 and
+      stencil if 7 sx 8 mod - rshift 1 and 0= if 255 else 0 then then
+      inverted if 255 swap - then {: cov:n :}
+      77 cov * 127 + 255 / {: colour:n :}
+      bytes STR:DATA j w * i + 4 * + {: p:^ :}
+      p c@ colour = p 1+ c@ colour = and p 2 + c@ colour = and p 3 + c@ cov = and
+      0= if PDF:E-SYNTAX throw then
+   loop loop w h * count +! ;
+: SCALED-IMAGE ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^PDF:index n n n n bool bool ^n ^ARENA:arena -- )
+   {: image:PDF-TEXT:image matrix:PDF-GRAPHICS:matrix style:^ ix:^ mw:n mh:n bw:n bh:n stencil:bool inverted:bool count:^ owner:^ :}
+   ix image style PDF--GRAPHICS-STYLE:FILL [: mw mh bw bh stencil inverted count SCALED-TILE ;] owner TILES-IN ;
+: SCALED-IN ( n n n n bool bool ^ARENA:arena ^ARENA:arena -- )
+   {: mw:n mh:n bw:n bh:n stencil:bool inverted:bool a:^ owner:^ :}
+   mw mh bw bh stencil inverted 0 a SCALED-DOC {: ix:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :}
+   ix [: ix swap [: 2drop -1 ;] [: 2drop drop 0.0 ;] [: drop drop 2drop ;]
+      [: ix mw mh bw bh stencil inverted count owner SCALED-IMAGE ;] [: drop ;] PDF-TEXT:PAGE-VISIT-PAINTED ;] PDF:PAGES-EACH 1 T=
+   count @ bw bh * T= ;
+: SCALED ( n n n n bool bool -- )
+   {: mw:n mh:n bw:n bh:n stencil:bool inverted:bool :}
+   ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
+   [: mw mh bw bh stencil inverted a owner SCALED-IN ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+: SCALED-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   2 2 5 3 false false SCALED
+   5 3 2 2 true true SCALED
+   16387 2 7 3 false false SCALED
+   3 5 9 2 true false SCALED
+   [: 2 2 5 3 false false -1 a SCALED-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: 5 3 2 2 true true 1 a SCALED-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE
