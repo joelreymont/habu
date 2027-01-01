@@ -21,6 +21,8 @@ require src/lib/font.f
 require src/lib/map.f
 require src/lib/map-core.f
 require src/lib/fs.f
+require src/lib/spool.f
+require src/lib/fd.f
 
 package PDF-FONT
 private
@@ -74,6 +76,7 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD symbolic bool
    FIELD cid-widths ^VEC:vector<^width-range>
    FIELD font-file str
+   FIELD font-owner ^ARENA:arena
    FIELD cid-map str
    FIELD gids str
    FIELD native option<FONT:font>
@@ -568,16 +571,28 @@ private
          native raw VEC:BYTES p decoded table mac EMBEDDED-ID map i MAP-GID
       loop
    then map VEC:BYTES p FACE-GIDS ! ;
-: EMBEDDED-GEOMETRY ( ^face ^fonts ^ARENA:arena -- FONT:font )
-   {: p:^ f:^ tmp:^ :} p f tmp GID-MAP
-   tmp ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
-   f FONTS-INDEX @ p FACE-FONT-FILE @ f CURSOR PDF:REF-OF
-   [: bytes VEC:APPEND ;] PDF:STREAM-EACH drop
-   bytes VEC:BYTES 0 FONT:OPEN {: native:FONT:font :}
+: FONT-DECODE-TO ( fd str str str -- )
+   {: file:fd raw:str filter:str parms:str :}
+   raw filter parms [: file swap FD:WRITE-FULL ;] PDF:DECODE-STREAM drop ;
+: FONT-BYTES ( str str str ^ARENA:arena -- str )
+   {: raw:str filter:str parms:str owner:^ :}
+   owner [: raw filter parms FONT-DECODE-TO ;] SPOOL:MAP ;
+: OPEN-EMBEDDED ( str ^face ^fonts ^ARENA:arena -- FONT:font )
+   {: bytes:str p:^ f:^ tmp:^ :} bytes 0 FONT:OPEN-BORROWED {: native:FONT:font :}
    p FACE-SIMPLE @ if
-      [: bytes VEC:BYTES p f tmp native EMBEDDED-GIDS ;] catch {: code:n :}
+      [: bytes p f tmp native EMBEDDED-GIDS ;] catch {: code:n :}
       code 0<> if native FONT:CLOSE code throw then
    then native ;
+: EMBEDDED-GEOMETRY ( ^face ^fonts ^ARENA:arena -- FONT:font )
+   {: p:^ f:^ tmp:^ :} p f tmp GID-MAP
+   f FONTS-INDEX @ p FACE-FONT-FILE @ f CURSOR PDF:REF-OF PDF:ENCODED-STREAM {: raw:str filter:str parms:str :}
+   filter STR:LEN 0= filter s" null" STR:= or parms STR:LEN 0= parms s" null" STR:= or and if
+      raw p f tmp OPEN-EMBEDDED exit
+   then
+   ARENA:NEW {: owner:^ :}
+   [: raw filter parms owner FONT-BYTES p f tmp OPEN-EMBEDDED ;] catch {: code:n :}
+   code 0<> if owner ARENA:RELEASE code throw then
+   owner p FACE-FONT-OWNER ! ;
 : STANDARD-GIDS ( ^face ^fonts ^ARENA:arena FONT:font -- )
    {: p:^ f:^ tmp:^ native:FONT:font :} f FONTS-STANDARD @ p FACE-STANDARD @ VEC:AT {: shared:^ :}
    p FACE-DIFFERENCES @ NULL-PTR <> if p f tmp native SIMPLE-GIDS exit then
@@ -662,7 +677,9 @@ public
    f FONTS-FACES @ VEC:COUNT 0 ?do f i FONT-AT {: p:^ :}
       p FACE-NATIVE @ MATCH option
          none OF ENDOF
-         some OF OPTION:NONE p FACE-NATIVE ! p FACE-STANDARD-FILE @ STR:LEN 0= if FONT:CLOSE else drop then ENDOF
+         some OF OPTION:NONE p FACE-NATIVE ! p FACE-STANDARD-FILE @ STR:LEN 0= if
+            FONT:CLOSE p FACE-FONT-OWNER @ dup NULL-PTR <> if ARENA:RELEASE NULL-PTR p FACE-FONT-OWNER ! else drop then
+         else drop then ENDOF
       ;MATCH
    loop
    f FONTS-STANDARD @ {: standard:^ :}

@@ -245,9 +245,9 @@ CAST: >LINK ( ^n -- ^nullable<n> )
    IMAGES @ node LINK ! node NULLABLE:SOME IMAGES !
    UNLOCK ident >IMAGE ;
 
-: OPEN-BLOB ( str n -- ^u8 )
-   {: data:str index:n :}
-   data 0 NULLABLE:NONE NULLABLE:NONE BLOB-CREATE
+: OPEN-BLOB ( str n n -- ^u8 )
+   {: data:str index:n mode:n :}
+   data mode NULLABLE:NONE NULLABLE:NONE BLOB-CREATE
    E-OPEN MADE {: blob:^ :}
    blob index FACE-CREATE
    blob BLOB-DESTROY
@@ -713,13 +713,19 @@ private
 
 public
 
-\ OPEN copies the font bytes, so the caller may release its input on return.
-: OPEN ( str n -- font )
-   {: data:str index:n :}
+private
+: OPEN-IN ( str n n -- font )
+   {: data:str index:n mode:n :}
    data STR:LEN 0= data STR:LEN MAX-FONT > or if E-OPEN throw then
    index 0 < index MAX-FONT > or if E-OPEN throw then
-   data index OPEN-BLOB dup NULLABLE:SOME OPEN-CELL !
+   data index mode OPEN-BLOB dup NULLABLE:SOME OPEN-CELL !
    [: KEEP-OPEN ;] [: RELEASE-OPEN ;] finally ;
+public
+\ OPEN copies the font bytes, so the caller may release its input on return.
+: OPEN ( str n -- font ) 0 OPEN-IN ;
+\ Borrow immutable bytes through CLOSE and all in-flight native operations.
+\ The caller owns this lifetime; no HarfBuzz duplicate is allocated.
+: OPEN-BORROWED ( str n -- font ) 1 OPEN-IN ;
 : CLOSE ( font -- )
    LOCK [: FONT-NODE dup FONTS REMOVE ;] [: UNLOCK ;] finally
       {: node:^ :}

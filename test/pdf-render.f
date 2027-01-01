@@ -763,8 +763,10 @@ EXPORT FONT:FONT>N
    font FS:READ-FILE+ TTRUE
    font VEC:BYTES 32 s" /MacRomanEncoding" s" BT /F1 40 Tf 20 40 Td <DB> Tj 50 0 Td <8E> Tj 50 0 Td <80> Tj ET" s" " a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
    ix [: ix swap a s" ¤éÄ" 20.0 STANDARD-PAGE ;] PDF:PAGES-EACH 1 T=
-   font VEC:BYTES 32 s" << /BaseEncoding /MacRomanEncoding >>" s" BT /F1 40 Tf 20 40 Td <AD> Tj 50 0 Td <8E> Tj 50 0 Td <80> Tj ET" s" " a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT VEC:BYTES a PDF:INDEX {: dict:^ :}
+   font VEC:BYTES 32 s" << /BaseEncoding /MacRomanEncoding >>" s" BT /F1 40 Tf 20 40 Td <AD> Tj 50 0 Td <8E> Tj 50 0 Td <80> Tj ET" s" " true a PDF-FIXTURE:SIMPLE-FONT-DOCUMENT VEC:BYTES a PDF:INDEX {: dict:^ :}
    dict [: dict swap a s" ›éÄ" 20.0 STANDARD-PAGE ;] PDF:PAGES-EACH 1 T=
+   font VEC:BYTES 32 s" << /BaseEncoding /MacRomanEncoding >>" s" BT /F1 40 Tf 20 40 Td <AD> Tj 50 0 Td <8E> Tj 50 0 Td <80> Tj ET" s" " a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT VEC:BYTES a PDF:INDEX {: raw:^ :}
+   dict a RENDER RASTER:PIXELS 2drop drop raw a RENDER RASTER:PIXELS 2drop drop T$=
    font VEC:BYTES 4 s" /WinAnsiEncoding" s" BT /F1 40 Tf 20 40 Td (A) Tj 50 0 Td (B) Tj 50 0 Td (C) Tj ET" s" 1 begincodespacerange <00><FF> endcodespacerange 3 beginbfchar <41><0058> <42><0059> <43><005A> endbfchar" a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT VEC:BYTES a PDF:INDEX {: sym:^ :}
    sym [: sym swap a s" XYZ" 20.0 STANDARD-PAGE ;] PDF:PAGES-EACH 1 T= ;
 : STANDARD-CASES ( ^ARENA:arena -- )

@@ -394,8 +394,8 @@ public
    s" BT /F1 10 Tf <0001> Tj ET" font gids mode a CID-GEOMETRY-CONTENT ;
 
 \ The display encoding and text extraction map intentionally disagree.
-: SIMPLE-ENCODED-DOCUMENT ( str n str str str ^ARENA:arena -- ^VEC:vector<u8> )
-   {: font:str flags:n encoding:str body:str cmap:str a:^ :}
+: SIMPLE-FONT-DOCUMENT ( str n str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: font:str flags:n encoding:str body:str cmap:str compressed:bool a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    a ARENA:ALLOCATOR 16 [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
@@ -408,14 +408,19 @@ public
    cmap STR:LEN 0<> if cmap 10 0 v offsets a CONTENT+ then
    11 v offsets OBJ+ s" << /Type /FontDescriptor /FontName /Example /Flags " v +$ flags v NUMBER+
    S\"  /FontBBox [-1000 -1000 2000 2000] /ItalicAngle 0 /Ascent 750 /Descent -250 /CapHeight 750 /StemV 80 /FontFile2 14 0 R >>\nendobj\n" v +$
-   14 v offsets OBJ+ s" << /Length " v +$ font STR:LEN v NUMBER+
-   s"  /Length1 " v +$ font STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$ font v +$ S\" \nendstream\nendobj\n" v +$
+   compressed if a ARENA:ALLOCATOR VEC:NEW-BYTES {: packed:^ :} font packed ZLIB:DEFLATE-FRAMED packed VEC:BYTES else font then {: bytes:str :}
+   14 v offsets OBJ+ s" << /Length " v +$ bytes STR:LEN v NUMBER+
+   compressed if s"  /Filter /FlateDecode" v +$ then
+   s"  /Length1 " v +$ font STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$ bytes v +$ S\" \nendstream\nendobj\n" v +$
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
    16 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 16 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 
 private
 public
+: SIMPLE-ENCODED-DOCUMENT ( str n str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: font:str flags:n encoding:str body:str cmap:str a:^ :}
+   font flags encoding body cmap false a SIMPLE-FONT-DOCUMENT ;
 : SIMPLE-GEOMETRY-DOCUMENT ( str n bool ^ARENA:arena -- ^VEC:vector<u8> )
    {: font:str flags:n mapped:bool a:^ :}
    font flags s" /WinAnsiEncoding" s" BT /F1 10 Tf <416A80A0AD7F> Tj ET"
