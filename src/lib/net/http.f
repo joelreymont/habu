@@ -474,9 +474,17 @@ ENUM opening opened ended late broken stopped ;ENUM
    ;MATCH ;
 
 
+\ The line of an answer that did not all go, and why.
+: CUT-LINE ( ^conn str -- ) {: rec:^conn why:str :}
+   rec ACCESS-LINE
+   rec RESPONSE-OF STATUS@ LOG:INT+  why LOG:TEXT+
+   rec ;ACCESS-LINE ;
+
+
 \ Writes the line owed to a request given an id, its notes included, and makes
 \ the record unrequested with no notes; the answer's first send moves it to
-\ undelivered, its last to delivered, and TAKE-OVER to handed-off.
+\ undelivered, one its peer stopped reading to unread, its last to delivered,
+\ and TAKE-OVER to handed-off.
 : ACCESS-LOG ( ^conn -- ) {: rec:^conn :}
    LOGGING @ 0<> if
       rec ACCESS-STATE@
@@ -485,11 +493,8 @@ ENUM opening opened ended late broken stopped ;ENUM
          unanswered OF
             rec ACCESS-LINE  s" unanswered" LOG:TEXT+  rec ;ACCESS-LINE
          ENDOF
-         undelivered OF
-            rec ACCESS-LINE
-            rec RESPONSE-OF STATUS@ LOG:INT+  s"  unsent" LOG:TEXT+
-            rec ;ACCESS-LINE
-         ENDOF
+         undelivered OF rec s"  unsent" CUT-LINE ENDOF
+         unread OF rec s"  unread" CUT-LINE ENDOF
          delivered OF
             rec ACCESS-LINE
             rec RESPONSE-OF STATUS@ LOG:INT+  s"  " LOG:TEXT+
@@ -505,8 +510,9 @@ ENUM opening opened ended late broken stopped ;ENUM
    construct access unrequested rec ACCESS-STATE! ;
 
 
+\ An answer begun in its handler keeps what its sends made of its access line.
 : SENT ( TCP4:connection ^conn -- bool ) {: conn:TCP4:connection rec:^conn :}
-   construct access undelivered rec ACCESS-STATE!
+   rec BEGUN? 0= if construct access undelivered rec ACCESS-STATE! then
    conn rec RESPONSE-OF SEND {: sent:bool :}
    sent if construct access delivered rec ACCESS-STATE! then
    sent ;
@@ -1734,9 +1740,9 @@ HB-TARGET-WINDOWS? [if]
    id FIELD-VALUE? 0= if s" Request-Id" id BAD-VALUE then
    id status type body STR:LEN REPLY-HEAD
    REPLYING @ TCP4:>CONNECTION {: conn:TCP4:connection :}
-   conn SB$ WRITE-SPAN 0= if false exit then
+   conn SB$ WROTE? 0= if false exit then
    status BODYLESS? 0= if
-      conn body WRITE-SPAN 0= if false exit then
+      conn body WROTE? 0= if false exit then
    then
    conn LINGER-ROOM LINGER
    true ;
@@ -1764,8 +1770,9 @@ public
 \ milliseconds from the end of the head's read to the line. A method the
 \ request did not give, and the route of a request no route matched, is `-`.
 \ In place of `<status> <n> B`, a send that failed or an answer in pieces cut
-\ short writes `<status> unsent`, a connection its handler took `taken`, and a
-\ request given no answer `unanswered`. The request's NOTE texts follow that,
+\ short writes `<status> unsent`, an answer its client stopped reading
+\ `<status> unread`, a connection its handler took `taken`, and a request given
+\ no answer `unanswered`. The request's NOTE texts follow that,
 \ each as `, <text>`, before ` in <ms> ms`. No header value is written. It lasts
 \ across STOP; E-STATE while running.
 : LOG ( -- )
@@ -1916,7 +1923,8 @@ public
 \ its connection closing with no end of body sent; to an HTTP/1.0 client one with
 \ no stated length then looks whole, so state it. HEAD and a status without a body
 \ count the pieces and send the head alone. WRITE waits while the peer is slow
-\ to read; one that is gone throws E-HTTP-BODY-WRITE, no fault of the handler's.
+\ to read; one that is gone, or has read nothing for the config's idle, throws
+\ E-HTTP-BODY-WRITE, no fault of the handler's.
 \ After BODY!, JSON! or BYTES!, after TAKE-OVER, or past the stated length, it
 \ is E-STATE.
 : WRITE ( response str -- ) {: subject:response piece:str :}
@@ -1937,7 +1945,8 @@ public
 \ given, a copy of the REQUEST-ID$ its handler read; a BODYLESS? status
 \ sends no length and no body. Then the lingering close an answered
 \ connection gets. True when the OS took every byte, false when a write failed
-\ (the peer has reset the connection). A type or id holding CR, LF or NUL is
+\ (the peer has reset the connection) or the peer read nothing for the config's
+\ idle. A type or id holding CR, LF or NUL is
 \ E-HEADER before any write. REPLY closes the connection on every way out, a
 \ throw or a TASK:HALT included.
 : REPLY ( TCP4:connection str n str str -- bool )
@@ -1946,8 +1955,10 @@ public
    id status type body [: SEND-REPLY ;] [: CLOSE-REPLYING ;] finally ;
 
 
-\ The address and port to listen on and how long a connection may stay silent
-\ before it is closed.
+\ The address and port to listen on and how long a connection may stay silent,
+\ or read nothing of an answer it is being sent, before it is closed. A client
+\ reads while its end of the connection acknowledges bytes; on Windows, which
+\ does not tell, while the socket takes more of the answer.
 STRUCTURE config DERIVE addr
    FIELD address n
    FIELD port n

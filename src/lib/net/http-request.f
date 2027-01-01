@@ -23,6 +23,13 @@
 \ the late budget against that deadline: every later fill reads at most what is
 \ left of it, however late it comes, until a renewal sets a deadline with none
 \ taken. The request is late once nothing is readable or the budget is spent.
+\ A send's deadline is one on a peer that reads nothing: IDLE-MS, whatever
+\ BODY-TIMEOUT-MS is, from the first slice that leaves bytes, renewed by each
+\ send that moves a byte. Past it the bytes the peer has yet to acknowledge are
+\ counted, as the kernel may hold megabytes a slow peer is still reading: the
+\ first count since a byte moved renews the deadline and so does each lower
+\ one; any other ends the send as a failed one ends. A peer that reads nothing
+\ is thus dropped once two IDLE-MS have passed since the last byte moved.
 \ STOP. A fill reads on through a stop: STOP's wake ends a wait, which then
 \ waits again, so a request begun is read to its deadlines, and one still
 \ unread at STOP's bound is killed with its task.
@@ -1020,20 +1027,88 @@ E-HTTP-BODY-READ constant E-BODY-READ
    v s" 100-continue" STR:=CI ;
 
 
-: WRITE-SPAN ( TCP4:connection str -- bool )
+\ How a send of an answer's bytes ended: all taken by the OS, given up on a
+\ peer that stopped reading, or failed.
+ENUM written DERIVE eq sent stalled broken ;ENUM
+
+MEM-MAX-N constant UNCOUNTED        \ above any count: no byte moved has been counted
+
+
+HB-TARGET-WINDOWS? [if]
+\ Winsock does not tell what a peer has acknowledged, so there only a send that
+\ moves a byte sets the deadline again.
+: UNACKED ( TCP4:connection n -- n ) nip ;
+[then]
+
+HB-TARGET-WINDOWS? 0= [if]
+\ The bytes written that the peer has not acknowledged, or the count last taken
+\ when the host rejects the question.
+: UNACKED ( TCP4:connection n -- n ) {: conn:TCP4:connection last:n :}
+   conn TCP4:UNSENT
+   MATCH TCP4:queue-result
+      queued OF BLEN>N ENDOF
+      failed OF drop last ENDOF
+   ;MATCH ;
+[then]
+
+
+: SEND-DEADLINE ( -- n )
+   IDLE-MS @ >MS TIME:DEADLINE ;
+
+
+\ The bytes past the first slice, to the send's deadline. Each slice that leaves
+\ some is followed by a TASK:PAUSE, where a halt ends the task.
+: SEND-REST ( TCP4:connection str n -- written )
+   {: conn:TCP4:connection bytes:str from:n :}
+   from SEND-DEADLINE UNCOUNTED
+   begin {: at:n deadline:n last:n :}
+      TASK:PAUSE
+      conn bytes STR:DATA at + bytes STR:LEN at - >str TCP4:SEND-SLICE
+      MATCH TCP4:slice-result
+         moved OF
+            BLEN>N at + {: to:n :}
+            to bytes STR:LEN >= if construct written sent exit then
+            to SEND-DEADLINE UNCOUNTED
+         ENDOF
+         empty OF
+            mono-ns deadline < if
+               at deadline last
+            else
+               conn last UNACKED {: left:n :}
+               left last >= if construct written stalled exit then
+               at SEND-DEADLINE left
+            then
+         ENDOF
+         failed OF drop construct written broken exit ENDOF
+      ;MATCH
+   again ;
+
+
+\ Most answers go in one slice, which reads no clock of its own.
+: WRITE-SPAN ( TCP4:connection str -- written )
    {: conn:TCP4:connection bytes:str :}
-   bytes STR:LEN 0= if true exit then
-   conn bytes TCP4:WRITE
-   MATCH TCP4:status
-      ok OF true ENDOF
-      failed OF drop false ENDOF
+   bytes STR:LEN 0= if construct written sent exit then
+   conn bytes TCP4:SEND-SLICE
+   MATCH TCP4:slice-result
+      moved OF
+         BLEN>N {: at:n :}
+         at bytes STR:LEN >= if construct written sent exit then
+         conn bytes at SEND-REST
+      ENDOF
+      empty OF conn bytes 0 SEND-REST ENDOF
+      failed OF drop construct written broken ENDOF
    ;MATCH ;
 
 
-\ The 100 a peer expects, sent: false when its connection is broken.
+\ WRITE-SPAN where no access line tells a stalled peer from a failed send.
+: WROTE? ( TCP4:connection str -- bool )
+   WRITE-SPAN construct written sent WRITTEN-EQ ;
+
+
+\ The 100 a peer expects, sent: false when its send failed or stalled.
 : ANSWER-EXPECT ( ^conn -- bool ) {: rec:^conn :}
    rec EXPECTS-CONTINUE? 0= if true exit then
-   rec CONN-SERVING @ s\" HTTP/1.1 100 Continue\r\n\r\n" WRITE-SPAN ;
+   rec CONN-SERVING @ s\" HTTP/1.1 100 Continue\r\n\r\n" WROTE? ;
 
 
 ENUM body-coding sized chunked cut ;ENUM

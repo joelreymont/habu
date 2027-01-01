@@ -84,7 +84,7 @@ $10000 constant ROOM-CAP
 7 constant CHUNK-END-CAP
 
 \ Where a record's access line stands: a zeroed record reads unrequested.
-ENUM access unrequested unanswered undelivered delivered handed-off ;ENUM
+ENUM access unrequested unanswered undelivered unread delivered handed-off ;ENUM
 
 \ How a record's answer is given: not yet, as one whole body, or in pieces,
 \ which gather in the room until one does not fit, then flow, the head sent.
@@ -209,7 +209,7 @@ variable HEAD-LIMIT
 DEFAULT-HEAD-CAP HEAD-LIMIT !
 TYPED-VARIABLE BODY-TIMEOUT-MS option<n>  \ a body read's window of silence, ms
 OPTION:NONE BODY-TIMEOUT-MS !
-SCRATCH-VARIABLE IDLE-MS            \ how long a kept connection may stay silent; START sets it
+SCRATCH-VARIABLE IDLE-MS            \ how long a peer may stay silent, or read nothing sent to it; START sets it
 SCRATCH-VARIABLE SERIALS            \ the serials minted so far, process-wide
 SCRATCH-VARIABLE MOST-BINDS         \ the most {name} segments any route has
 

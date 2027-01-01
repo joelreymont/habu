@@ -24,7 +24,7 @@ $30 constant ZERO-BYTE
 1000 constant MS-PER-S
 204 constant NO-CONTENT
 
-\ The throw of a handler's WRITE whose send failed.
+\ The throw of a handler's WRITE whose send failed or stalled.
 E-HTTP-BODY-WRITE constant E-BODY-WRITE
 
 : OUT+ ( str ^conn -- ) {: src:str rec:^conn :}
@@ -230,11 +230,23 @@ E-HTTP-BODY-WRITE constant E-BODY-WRITE
    rec HEAD? ;
 
 
+\ Sends the answer's next bytes, its access line to say so when the peer stopped
+\ reading them.
+: SEND-SPAN ( TCP4:connection str ^conn -- bool )
+   {: conn:TCP4:connection bytes:str rec:^conn :}
+   conn bytes WRITE-SPAN
+   MATCH written
+      sent OF true ENDOF
+      stalled OF construct access unread rec ACCESS-STATE! false ENDOF
+      broken OF false ENDOF
+   ;MATCH ;
+
+
 : SEND-WHOLE ( TCP4:connection ^conn -- bool ) {: conn:TCP4:connection rec:^conn :}
    rec HEAD-BYTES
-   conn rec OUT-BUF BUF$ WRITE-SPAN 0= if false exit then
+   conn rec OUT-BUF BUF$ rec SEND-SPAN 0= if false exit then
    rec NO-BODY? if true exit then
-   conn rec BODY-PTR@ rec BODY-LEN@ >str WRITE-SPAN ;
+   conn rec BODY-PTR@ rec BODY-LEN@ >str rec SEND-SPAN ;
 
 
 \ An answer in pieces whose handler stated no length is chunked; HTTP/1.0 has no
@@ -255,7 +267,7 @@ E-HTTP-BODY-WRITE constant E-BODY-WRITE
    rec CRLF+ ;
 
 
-\ A failed send breaks the answer and ends its handler.
+\ A failed or stalled send breaks the answer and ends its handler.
 : UNBROKEN ( bool ^conn -- ) {: sent:bool rec:^conn :}
    sent if exit then
    construct answering broken rec CONN-ANSWER !
@@ -264,7 +276,7 @@ E-HTTP-BODY-WRITE constant E-BODY-WRITE
 
 : SEND-HEAD ( ^conn -- ) {: rec:^conn :}
    construct answering flowing rec CONN-ANSWER !
-   rec CONN-SERVING @ rec OUT-BUF BUF$ WRITE-SPAN rec UNBROKEN ;
+   rec CONN-SERVING @ rec OUT-BUF BUF$ rec SEND-SPAN rec UNBROKEN ;
 
 
 : HEX-DIGIT ( n -- u8 ) {: d:n :}
@@ -305,7 +317,7 @@ E-HTTP-BODY-WRITE constant E-BODY-WRITE
 : SEND-ROOM ( n n ^conn -- bool ) {: size:n tail:n rec:^conn :}
    size 0 > rec CHUNKING? and if size rec CHUNK-LINE else CHUNK-HEAD-CAP then {: at:n :}
    CHUNK-HEAD-CAP at - rec CONN-ROOM-U @ + tail + {: len:n :}
-   rec CONN-SERVING @ rec FRAMED-ROOM at len SPAN:SUB SPAN:$ WRITE-SPAN ;
+   rec CONN-SERVING @ rec FRAMED-ROOM at len SPAN:SUB SPAN:$ rec SEND-SPAN ;
 
 
 \ Lays the end of a chunked answer behind what the room holds; its length.
@@ -359,7 +371,7 @@ E-HTTP-BODY-WRITE constant E-BODY-WRITE
    ROOM-CAP long if rest STR:LEN + then 0 rec SEND-ROOM rec UNBROKEN
    0 rec CONN-ROOM-U !
    long 0= if rest rec GATHER exit then
-   rec CONN-SERVING @ rest WRITE-SPAN rec UNBROKEN
+   rec CONN-SERVING @ rest rec SEND-SPAN rec UNBROKEN
    rest STR:LEN rec CONN-BODY-LEN +! ;
 
 
@@ -625,6 +637,7 @@ PLAIN-ERRORS
       unrequested OF false ENDOF
       unanswered OF true ENDOF
       undelivered OF true ENDOF
+      unread OF true ENDOF
       delivered OF true ENDOF
       handed-off OF true ENDOF
    ;MATCH ;

@@ -26,6 +26,7 @@ require src/lib/fs-lock.f
 require src/lib/ffi-abi.f
 require src/lib/task.f
 require src/lib/aio.f
+require src/lib/os-socket.f
 require src/lib/net/tcp4.f
 require src/lib/net/unix.f
 require src/os/env-base.f
@@ -129,6 +130,14 @@ package HTTP
       none OF 0 ENDOF
       some OF IN-U@ ENDOF
    ;MATCH ;
+\ Whether every connection's record has been given back.
+: HTTP-TEST:NONE-LIVE? ( -- bool )
+   LIVE @ MATCH nullable
+      none OF true ENDOF
+      some OF drop false ENDOF
+   ;MATCH ;
+\ The listening socket, whose send buffer each connection it accepts copies.
+: HTTP-TEST:LISTEN-FD ( -- fd ) LISTENER@ TCP4:LISTENER-FD ;
 \ LOG has no public undoing: the cases after ACCESS-LOG-CASE run without it.
 : HTTP-TEST:UNLOG ( -- ) 0 LOGGING ! ;
 \ The record of the last request REFUSE answered, none until it runs; the
@@ -6534,9 +6543,10 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
    T-LABEL-CLEAR ;
 
 
-: GOT-STEP ( TCP4:connection -- bool ) {: conn:TCP4:connection :}
+\ One read of n bytes at most behind what GOT holds; false at the end.
+: GOT-READ ( TCP4:connection n -- bool ) {: conn:TCP4:connection most:n :}
    GOT @ VEC:COUNT {: old:n :}
-   GOT @ old RES-CAP + VEC:RESIZE-N
+   GOT @ old most + VEC:RESIZE-N
    conn GOT @ VEC:SPAN old SPAN:SKIP SPAN:$ str> TCP4:TRANSFER-BYTES TCP4:READ
    MATCH TCP4:read-result
       data OF BLEN>N true ENDOF
@@ -6547,11 +6557,16 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
    more ;
 
 
-\ What the server sends until it closes, in GOT.
-: GOT-DRAIN ( TCP4:connection -- ) {: conn:TCP4:connection :}
-   GOT @ 0 VEC:RESIZE
-   begin conn RAW-AWAIT  conn GOT-STEP 0= until
+\ What the server still sends until it closes, behind what GOT holds.
+: GOT-REST ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   begin conn RAW-AWAIT  conn RES-CAP GOT-READ 0= until
    conn TCP4:CLOSE DROP-TCP-STATUS ;
+
+
+\ What the server sends until it closes, in GOT.
+: GOT-DRAIN ( TCP4:connection -- )
+   GOT @ 0 VEC:RESIZE
+   GOT-REST ;
 
 
 : GOT-RAW ( str -- ) {: bytes:str :}
@@ -6996,6 +7011,134 @@ TYPED-VARIABLE ERROR-PAGE error-page
    T-LABEL-CLEAR ;
 
 
+\ A body, given whole, past what both ends' sockets hold.
+: UNREAD-WHOLE ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   answer 0 HUGE-VALUE @ SPAN:$ HTTP:BODY!
+   answer 200 HTTP:STATUS! ;
+
+
+: UNREAD-ROUTES ( -- )
+   s" GET" s" /api/unread" [: UNREAD-WHOLE ;] HTTP:ROUTE ;
+
+
+\ Three peers that read nothing: of a whole answer, of one in pieces and of a
+\ detached REPLY. Each keeps its connection until every task has left.
+: UNREAD-SERVER ( -- )
+   LOOPBACK 0 IDLE-MS SERVE-ON
+   RAW-OPEN {: whole:TCP4:connection :}
+   whole s\" GET /api/unread HTTP/1.1\r\nHost: x\r\n\r\n" RAW-SEND
+   [: HTTP-TEST:TAKEN 1 >= ;] TEST-WAIT:POLL
+   PIECES-DONE @ {: before:n :}
+   RAW-OPEN {: pieces:TCP4:connection :}
+   pieces s\" GET /api/pieces?HTwTf HTTP/1.1\r\nHost: x\r\n\r\n" RAW-SEND
+   [: HTTP-TEST:TAKEN 2 >= ;] TEST-WAIT:POLL
+   200 LATER-STATUS !
+   [: HUGE-REPLY ;] LATER-ASK {: later:TCP4:connection :}
+   1 LATER-GO !
+   s" a peer that reads nothing for the idle ends its handler's WRITE" T-LABEL
+   before [: dup PIECES-DONE @ < ;] TEST-WAIT:POLL drop
+   TRIES-N @ 2 T=
+   E-HTTP-BODY-WRITE TRIES-ARE
+   s" and a REPLY, which answers false" T-LABEL
+   LATER-TASK TASK-AWAIT
+   LATER-RESULT @ 2 T=
+   s" each connection's task leaves and its record is given back" T-LABEL
+   [: HTTP-TEST:LEFT 3 >= ;] TEST-WAIT:POLL
+   [: HTTP-TEST:NONE-LIVE? ;] TEST-WAIT:POLL
+   whole TCP4:CLOSE DROP-TCP-STATUS
+   pieces TCP4:CLOSE DROP-TCP-STATUS
+   later TCP4:CLOSE DROP-TCP-STATUS
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T= ;
+
+
+: UNREAD-CASE ( -- )
+   HUGE-VALUE-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN 0 HUGE-VALUE !
+   HTTP:LOG
+   ERR-PATH-MAKE
+   ERR-PATH$ STDERR:CAPTURE
+   [: UNREAD-SERVER ;]
+   [: STDERR:;CAPTURE HTTP-TEST:UNLOG LATER-TASK TASK:KILL ;] finally
+   0 HUGE-VALUE @ MEM:FREE-SPAN
+   READ-STDERR
+   s" an answer its client stopped reading is logged as unread" T-LABEL
+   s" req r0-1 GET /api/unread 200 unread " ACCESS? TTRUE
+   s" req r1-1 GET /api/pieces 200 unread " ACCESS? TTRUE
+   s" req r2-1 POST /api/later taken " ACCESS? TTRUE
+   s" and is no fault" T-LABEL
+   ERR$ s"  error " STR:CONTAINS? TFALSE
+   T-LABEL-CLEAR ;
+
+
+HB-TARGET-WINDOWS? 0= [if]
+2 constant TCP-MAXSEG             \ on Linux and macOS
+1000 constant SLOW-SEGMENT        \ the longest segment the slow reader's server end sends
+$10000 constant SLOW-SNDBUF       \ and its send buffer
+$1000 constant SLOW-RCVBUF        \ the slow reader's receive buffer, pinned once it has connected
+$10000 constant SLOW-FIRST        \ what it reads at once: the window it offered as it connected
+$800 constant SLOW-BYTES          \ what it reads each PACE-MS after that
+40 constant SLOW-READS
+500 constant SLOW-IDLE-MS
+4 SPAN-BUFFER: OPT-VAL
+
+
+: SOCKET-OPT! ( fd n n n -- ) {: f:fd level:n opt:n val:n :}
+   4 0 ?do val i 8 * rshift >U8 OPT-VAL i SPAN:U8! loop
+   f FD>N level opt OPT-VAL SPAN:$ OS-SOCKET:OPTION! 0 T= ;
+
+
+\ SLOW-READS reads of SLOW-BYTES at most, PACE-MS apart; the widest gap between
+\ two, in ns.
+: SLOW-READ ( TCP4:connection -- n ) {: conn:TCP4:connection :}
+   0 mono-ns
+   SLOW-READS 0 ?do {: widest:n last:n :}
+      [: mono-ns last - PACE-MS TIME:NS-PER-MS * >= ;] TEST-WAIT:POLL
+      mono-ns {: now:n :}
+      conn SLOW-BYTES GOT-READ drop
+      widest now last - max now
+   loop
+   drop ;
+
+
+\ Its first read opens the server end's window to the 32 KiB it then sends at a
+\ time. Past that a small buffer makes the client acknowledge every two or three
+\ reads, while it takes 14 to free the server's buffer for one more send: its
+\ reads show in the count of bytes unacknowledged well within the idle, and in
+\ a send only past it. A client with a gap of a quarter of the idle shows
+\ nothing, so it asks again.
+: SLOW-ASK ( -- )
+   begin
+      RAW-OPEN {: conn:TCP4:connection :}
+      conn TCP4:CONNECTION-FD OS-SOCKET:SOL-SOCKET OS-SOCKET:SO-RCVBUF SLOW-RCVBUF SOCKET-OPT!
+      conn s\" GET /api/pieces?Lttt HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-SEND
+      GOT @ 0 VEC:RESIZE
+      begin
+         conn RAW-AWAIT
+         conn RES-CAP GOT-READ 0=  GOT @ VEC:COUNT SLOW-FIRST >=  or
+      until
+      conn SLOW-READ {: widest:n :}
+      conn GOT-REST
+      widest 4 * SLOW-IDLE-MS TIME:NS-PER-MS * >=
+   while repeat ;
+
+
+: SLOW-READER-CASE ( -- )
+   s" a client that reads a little at a time gets every byte" T-LABEL
+   LOOPBACK 0 SLOW-IDLE-MS SERVE-ON
+   HTTP-TEST:LISTEN-FD OS-SOCKET:SOL-SOCKET OS-SOCKET:SO-SNDBUF SLOW-SNDBUF SOCKET-OPT!
+   HTTP-TEST:LISTEN-FD OS-SOCKET:IPPROTO-TCP TCP-MAXSEG SLOW-SEGMENT SOCKET-OPT!
+   SLOW-ASK
+   HTTP:STOP
+   GOT-BODY$ HTTP-TEST:ROOM 9 * PATTERNED? TTRUE
+   T-LABEL-CLEAR ;
+[then]
+HB-TARGET-WINDOWS? [if]
+\ Winsock tells nothing of what a peer acknowledged, so a slow one is dropped.
+: SLOW-READER-CASE ( -- ) ;
+[then]
+
+
 : LIFECYCLE ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW RES !
    RES @ RES-CAP VEC:RESERVE
@@ -7006,6 +7149,7 @@ TYPED-VARIABLE ERROR-PAGE error-page
    LATER-ROUTE
    WATCH-ROUTE
    PIECES-ROUTES
+   UNREAD-ROUTES
    0 SCRIPT-U !
    ROOT$ HTTP:STATIC-ROOT
    HTTP:STATIC-COUNT 2 T=
@@ -7094,6 +7238,8 @@ TYPED-VARIABLE ERROR-PAGE error-page
    FLOOD-CASE
    PIECES-HOOK-CASE
    PIECES-LOG-CASE
+   UNREAD-CASE
+   SLOW-READER-CASE
    ACCESS-LOG-CASE
    UNOPENED-CASE
    REPLY-LOG-CASE
