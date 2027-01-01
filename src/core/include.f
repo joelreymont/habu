@@ -765,23 +765,16 @@ create PROGRAM-BUF PATH-BYTES allot
 variable PROGRAM-U
 SCRATCH-VARIABLE PROGRAM-ID
 
-\ Of the path buffers it writes only PROGRAM-BUF, so the caller's survive.
-: PROGRAM-INIT ( -- )
-   PROGRAM-U @ 0= 0= if exit then
-   PROGRAM-ARG @ {: a:^ :}
-   a 0= if exit then
-   a PROGRAM-BUF PATH-BYTES >span realpath {: n:n :}
-   n 0 <= if
-      s" source root: the program file does not resolve within PATH-CAP bytes"
-      EXIT-STATUS:IOERR die
-   then
-   n PROGRAM-U ! ;
+\ Keeps the program file's canonical path: RUN-PROGRAM's of the command line's.
+: PROGRAM! ( str -- ) {: path:str :}
+   PROGRAM-ARG @ 0=  PROGRAM-U @ 0= 0=  or if exit then
+   path STR:DATA PROGRAM-BUF path STR:LEN BYTE-COPY
+   path STR:LEN PROGRAM-U ! ;
 
 \ Whether a canonical path is the program file. A fresh discovery registry
 \ (REQUIRE-REG:SNAPSHOT) hides it, as it hides every entry recorded before it.
 : PROGRAM? ( str -- bool ) {: s:str :}
    REQUIRE-BASE @ 0= 0= if INCLUDE-FALSE exit then
-   PROGRAM-INIT
    PROGRAM-U @ 0= if INCLUDE-FALSE exit then
    s PROGRAM-BUF PROGRAM-U @ >str STR:= ;
 
@@ -810,7 +803,6 @@ public
 
 : CURRENT$ ( -- str )
    CURRENT-U @ 0 > if CURRENT-PTR CURRENT-U @ >str exit then
-   PROGRAM-INIT
    PROGRAM-U @ 0= if CWD$ exit then
    PROGRAM-BUF PROGRAM-BUF PROGRAM-U @ >str PARENT-U >str ;
 
@@ -3246,6 +3238,7 @@ public
    s" " s [: drop CANONICAL ;] LOADER:RESOLVE {: path:str exists:bool :}
    path s s" " CONFINE-AS INCLUDE-PATH0 drop
    exists 0= if s s" " INCLUDE-TRUE MISSING-SOURCE then
+   INCLUDE-PATH INCLUDE-PATH-U @ >str PROGRAM!
    PUSH-UNREAD
    REQUEST-AT @ {: ra:str :}  s" " REQUEST-AT !
    [: PROGRAM-UNIT ;] catch {: rc:n :}

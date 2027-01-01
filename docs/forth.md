@@ -1211,7 +1211,7 @@ named words, with one word that runs them in order.
   whenever hb has an argument. Listing a file loads it but does not let
   another listed file call it: each still requires the files it calls.
 - **`hb --check` checks a program by loading it.** `--check` comes, with any
-  `--json` or `--root`, before any command line hb takes: `hb --check tool.f
+  `--json`, `--overlay` or `--root`, before any command line hb takes: `hb --check tool.f
   args…`, `hb --check --load a.f b.f -- args…`, or `hb --check` with the program
   on standard input; a built program does not take it, and with no program, a terminal on
   stdin, it is the usage rejection, status 64. The load reports every
@@ -1225,7 +1225,14 @@ named words, with one word that runs them in order.
   and `message`, and, where the record has them, its place (`file`, `line`,
   `column`, `byte_start`, `byte_end`, `token`, `source_line`, `label`), `notes`
   and `help`. What follows `--json` on the command line is rejected as JSON too;
-  a second `--json`, or one without `--check`, is an unknown flag, status 64.
+  a second `--json`, or one without `--check`, is an unknown flag, status 64,
+  as for `--overlay`. With `--overlay` the check reads texts that stand in for
+  files', such as an editor's unsaved ones, from standard input to its end: each
+  a line `PU U`, counts in decimal, then PU bytes of the file's path and U bytes
+  of its text. The load reads a framed file's text in place of the disk's, the
+  program's own file included, and finds one no disk holds yet; of two frames of
+  one file the first holds, and input that is no such frames is
+  `E-CHECK-FRAME`, status 65.
   The check reads on past a word it does not run, taking it to return as its type
   says, and after one runs none of the program's words and no exit action it
   added. When `hb` carries every file the command line names, it loads nothing

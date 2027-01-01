@@ -926,6 +926,59 @@ create SPOT-BUF PATH-CAP allot
    0 s" error" s" E-MISMATCH" CODED  0 s" <input>" 1 15 PLACED
    1 s" error" s" E-CHECK-REJECTED" CODED ;
 
+\ Adds to GE-SRC-BUF the frame of a path and the text that stands in for its file's.
+: FRAME+ ( str str -- ) {: path:str text:str :}
+   path STR:LEN GE-SRC-U+  GE-SRC-SP  text STR:LEN GE-SRC-U+  GE-SRC-LF
+   path GE-SRC+  text GE-SRC+ ;
+
+\ Checks the program by route, `--load` or empty, over the frames in GE-SRC-BUF.
+: RUN-FRAMED ( str -- ) {: route:str :}
+   GE-HB-RESET  s" --check" GE-ARG+  s" --overlay" GE-ARG+
+   route STR:LEN 0<> if route GE-ARG+ then
+   PROG$ GE-ARG+  GE-HB$ GE-SRC-BUF GE-SRC-U @ >str GE-RUN-STDIN ;
+
+\ Names the program without writing its file.
+: UNSAVED ( str -- )
+   PROG-BUF GT-PATH PROG-U ! ;
+
+\ The check over the frames in GE-SRC-BUF gives the same by both routes.
+: FRAMED-GIVES ( str str n -- ) {: code:str place:str rc:n :}
+   s" " RUN-FRAMED  code place rc GIVES
+   s" --load" RUN-FRAMED  code place rc GIVES ;
+
+: OVERLAYS ( -- )
+   s" over-dep.f" S\" : D ( -- n ) 1 ;\n" WRITE
+   s" over.f" S\" require over-dep.f\n: U ( -- n ) D ;\n" PROGRAM
+   GE-SRC-RESET
+   s" " s" " 0 FRAMED-GIVES
+   PROG$ S\" : A ( -- n ) 1 2 ;\n" FRAME+
+   s" E-MISMATCH" s" over.f:1:16" 70 FRAMED-GIVES
+   GE-SRC-RESET
+   s" over-dep.f" SPOT$ S\" : D ( -- n n ) 1 2 ;\n" FRAME+
+   s" over-dep.f" SPOT$ S\" : D ( -- n ) 1 ;\n" FRAME+
+   s" E-MISMATCH" s" over.f:2:14" 70 FRAMED-GIVES
+   \ No disk holds the program or the file it requires.
+   s" ghost.f" UNSAVED
+   GE-SRC-RESET
+   PROG$ S\" require sub/../ghost-dep.f\n: U ( -- n ) GD GD ;\n" FRAME+
+   s" ghost-dep.f" SPOT$ S\" : GD ( -- n ) 1 ;\n" FRAME+
+   s" E-MISMATCH" s" ghost.f:2:17" 70 FRAMED-GIVES ;
+
+\ The input in is rejected, and the record says fault.
+: UNFRAMED ( str str -- ) {: in:str fault:str :}
+   GE-SRC-RESET  in GE-SRC+
+   s" " RUN-FRAMED
+   65 in GE-EXPECT-RC
+   s" error[E-CHECK-FRAME]" in GE-EXPECT-ERR-HAS
+   fault in GE-EXPECT-ERR-HAS ;
+
+: BAD-FRAMES ( -- )
+   s" bad-frame.f" S\" : G ( -- n ) 1 ;\n" PROGRAM
+   s" x" s" expected a path's length and a space at byte 0" UNFRAMED
+   S\" 2 y\n/a" s" expected a text's length and a newline at byte 2" UNFRAMED
+   S\" 2 3\n/axy" s" expected as many bytes as the path's and the text's lengths at byte 4" UNFRAMED
+   S\" 2 1\n/axz" s" expected a path's length and a space at byte 7" UNFRAMED ;
+
 \ Runs `--check` with flag, `--json` or `--load` or empty, then a and, unless
 \ empty, b.
 : CHECK-FILES ( str str str -- ) {: flag:str a:str b:str :}
@@ -985,7 +1038,7 @@ public
    STACKS EVALUATES EXPORTS DEFINERS THROWN WITHHELD READS-ON EXITS-HELD ACTING SETUP RUNNING
    UNKNOWN ENDINGS
    RUN-RECORDS LISTEDS POLICIES OWNED PROBED COUNTS INHERITED
-   JSONS JSON-STDIN CARRIEDS COMMANDS
+   JSONS JSON-STDIN OVERLAYS BAD-FRAMES CARRIEDS COMMANDS
    GT-CLEANUP
    T-REPORT ;
 

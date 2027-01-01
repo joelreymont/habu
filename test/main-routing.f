@@ -189,6 +189,17 @@ DYNAMIC-BUFFER PADDED u8
    s" " [: s" --check" GE-ARG+ s" --json" GE-ARG+ s" --root" GE-ARG+ s" zen" GE-ARG+ FILE-ARG ;] RUN
    s" `--root` takes NAME=DIR, not `zen`" s" a bad --root after --json is JSON" JSON-USAGE ;
 
+\ `--overlay` takes the frames on stdin, so the program is never there.
+: CHECK-OVERLAY-USAGE ( -- )
+   s" " [: s" --overlay" GE-ARG+ FILE-ARG ;] RUN
+   s" --overlay without --check is an unknown flag" {: label:str :}
+   64 label GE-EXPECT-RC
+   s" error[E-HB-USAGE]: unknown flag `--overlay`" label GE-EXPECT-ERR-HAS
+   s" " [: s" --overlay" GE-ARG+ s" --check" GE-ARG+ s" --json" GE-ARG+ s" --overlay" GE-ARG+ FILE-ARG ;] RUN
+   s" unknown flag `--overlay`" s" check rejects a second `--overlay` as a usage error" JSON-USAGE
+   BAD$ [: s" --check" GE-ARG+ s" --overlay" GE-ARG+ s" --json" GE-ARG+ ;] RUN
+   s" no program to check" s" --overlay with no program is a usage error" JSON-USAGE ;
+
 \ roots.f shows the roots zen, none and a, then its first argument.
 : ROOTS-LOAD ( -- )
    s" " [: s" --root" GE-ARG+ s" zen=/z" GE-ARG+ s" --root" GE-ARG+ s" a=b=c" GE-ARG+
@@ -279,7 +290,8 @@ public
    s" zen-a" ZEN-DIR$ FS:MAKE-DIRS  s" zen-a/seen.f" ZEN-DIR$ S\" : SEEN ( -- ) s\" A\" type cr ;\n" FS:WRITE-ALL
    s" zen-b" ZEN-DIR$ FS:MAKE-DIRS  s" zen-b/seen.f" ZEN-DIR$ S\" : SEEN ( -- ) s\" B\" type cr ;\n" FS:WRITE-ALL
    PLAIN LOAD-ROUTE ODD-LOAD NO-ARGS VERSION STACK-SCOPE LONG-STDIN
-   CHECK-STDIN CHECK-LOAD CHECK-USAGE CHECK-JSON CHECK-JSON-USAGE CHECK-BUILT
+   CHECK-STDIN CHECK-LOAD CHECK-USAGE CHECK-JSON CHECK-JSON-USAGE
+   CHECK-OVERLAY-USAGE CHECK-BUILT
    ROOTS-LOAD ROOTS-USAGE ROOTS-BUILT
    GT-CLEANUP
    T-REPORT ;

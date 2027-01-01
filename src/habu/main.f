@@ -4,7 +4,8 @@
 \ loader reads and runs (SOURCE-ROOT:RUN-PROGRAM). MAIN reads the
 \ process's argv and stdin. `--check` before any of these loads the same program
 \ without running what acts outside the process (src/habu/check-run.f),
-\ `--json` beside it writes each rejection as one JSON object on one line, and
+\ `--json` beside it writes each rejection as one JSON object on one line,
+\ `--overlay` beside it reads files' texts from stdin (src/habu/overlay.f), and
 \ `--root NAME=DIR` names a root the program reads (SOURCE-ROOT:NAMED).
 
 require src/core/exit-status.f
@@ -23,6 +24,7 @@ require src/lib/process-reaper.f
 require src/lib/os-limit.f
 require src/lib/os-file.f
 require src/habu/check-run.f
+require src/habu/overlay.f
 HB-TARGET-LINUX? [if] require src/habu/memory-profiler.f [then]
 
 package COMMAND-LINE
@@ -39,6 +41,7 @@ EXPORT SOURCE-ROOT:NAMED-SPLIT
 EXPORT CHECK-RUN:START
 EXPORT CHECK-RUN:FINISH
 EXPORT CHECK-RUN:REJECTED-END
+EXPORT OVERLAY:TAKE
 
 $2D constant DASH
 $23 constant HASH
@@ -78,6 +81,7 @@ ENUM route load plain ;ENUM
 : SEP$ ( -- str ) s" --" ;
 : CHECK$ ( -- str ) s" --check" ;
 : JSON$ ( -- str ) s" --json" ;
+: OVERLAY$ ( -- str ) s" --overlay" ;
 : ROOT$ ( -- str ) s" --root" ;
 : PROFILE$ ( -- str ) s" --memory-profile" ;
 
@@ -92,7 +96,7 @@ ENUM route load plain ;ENUM
 \ The usage help lists the routes ROUTE knows.
 : USAGE-HELP ( -- )
    REJECTION:HELP
-   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process, and --json among the flags before the program writes each of its rejections as one JSON object on one line; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED; on Linux, hb --memory-profile FILE before any of these records the program's memory by caller into FILE; hb --version reports the engine version and source revision; hb --sources prints the digest of the source files the engine was built from, then each one's SHA-256 and path under its tree"
+   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process, and --json among the flags before the program writes each of its rejections as one JSON object on one line, and --overlay there reads from stdin the texts that stand in for files', each a line `PU U`, then PU bytes of the file's path and U bytes of its text; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED; on Linux, hb --memory-profile FILE before any of these records the program's memory by caller into FILE; hb --version reports the engine version and source revision; hb --sources prints the digest of the source files the engine was built from, then each one's SHA-256 and path under its tree"
    REJECTION:EMIT-STR ;
 
 : USAGE ( str -- ) {: flag:str :}
@@ -311,11 +315,13 @@ HB-TARGET-LINUX? 0= [if]
 [then]
 
 \ The vector index the flags TAKE-FLAGS reads have reached, the roots it has
-\ taken, and the `--check`, `--json` and `--memory-profile` flags among them.
+\ taken, and the `--check`, `--json`, `--overlay` and `--memory-profile` flags
+\ among them.
 variable FLAG-AT
 variable ROOT-N
 variable CHECK-N
 variable JSON-N
+variable OVERLAY-N
 variable PROFILE-N
 
 \ Takes the `--memory-profile` at FLAG-AT and the FILE after it, which the
@@ -326,14 +332,15 @@ variable PROFILE-N
    z PROFILE-TO 0= if z dup ZLEN >str CANNOT-PROFILE then
    1 PROFILE-N +!  2 FLAG-AT +! ;
 
-\ Whether argv[FLAG-AT] is `--root`, the first `--check` or `--json` or, on
-\ Linux, the first `--memory-profile`; ROUTE rejects a second one of these three
-\ as an unknown flag.
+\ Whether argv[FLAG-AT] is `--root`, the first `--check`, `--json` or `--overlay`
+\ or, on Linux, the first `--memory-profile`; ROUTE rejects a second one of these
+\ four as an unknown flag.
 : FLAG? ( -- bool )
    FLAG-AT @ ARGC < 0= if false exit then
    ARGV-BASE FLAG-AT @ ARG {: a:str :}
    a CHECK$ STR:=  CHECK-N @ 0=  and  a ROOT$ STR:=  or
    a JSON$ STR:=  JSON-N @ 0=  and  or
+   a OVERLAY$ STR:=  OVERLAY-N @ 0=  and  or
    a PROFILE$ STR:=  PROFILE-N @ 0=  and  PROFILES? and  or ;
 
 \ Takes the `--root` at FLAG-AT and the NAME=DIR after it, which moves to the
@@ -358,16 +365,17 @@ variable PROFILE-N
    ARGV-BASE FLAG-AT @ ARG {: a:str :}
    a CHECK$ STR:= if 1 CHECK-N +!  1 FLAG-AT +! exit then
    a JSON$ STR:= if TAKE-JSON exit then
+   a OVERLAY$ STR:= if 1 OVERLAY-N +!  1 FLAG-AT +! exit then
    a PROFILE$ STR:= if TAKE-PROFILE exit then
    TAKE-ROOT ;
 
-\ Without `--check`, `--json` is an unknown flag.
-: JSON-ALONE ( -- )
-   JSON-N @ 0=  CHECK-N @ 0<>  or if exit then
-   false REJECTION:JSON!  JSON$ USAGE ;
+\ Without `--check`, flag, met n times, is an unknown flag.
+: NEEDS-CHECK ( n str -- ) {: n:n flag:str :}
+   n 0=  CHECK-N @ 0<>  or if exit then
+   false REJECTION:JSON!  flag USAGE ;
 
-\ Takes the leading `--check`, `--json`, `--memory-profile FILE` and
-\ `--root NAME=DIR` flags, in any order, off the vector, so every reader of it
+\ Takes the leading `--check`, `--json`, `--overlay`, `--memory-profile FILE`
+\ and `--root NAME=DIR` flags, in any order, off the vector, so every reader of it
 \ sees the command without them: argv[0] moves up to the first argument left,
 \ and the roots' strings to the vector's start, where SOURCE-ROOT:NAMED reads
 \ them. Whether `--check` was among them.
@@ -375,9 +383,9 @@ variable PROFILE-N
    ARGC 2 < if false exit then
    ARGV-BASE {: argv:^ :}
    argv @ {: prog:^ :}
-   1 FLAG-AT !  0 ROOT-N !  0 CHECK-N !  0 JSON-N !  0 PROFILE-N !
+   1 FLAG-AT !  0 ROOT-N !  0 CHECK-N !  0 JSON-N !  0 OVERLAY-N !  0 PROFILE-N !
    begin FLAG? while TAKE-FLAG repeat
-   JSON-ALONE
+   JSON-N @ JSON$ NEEDS-CHECK  OVERLAY-N @ OVERLAY$ NEEDS-CHECK
    argv ROOT-N @ NAMED!
    FLAG-AT @ 1- {: gone:n :}
    gone 0 > if
@@ -449,14 +457,16 @@ variable PROFILE-N
    s" " EXIT-STATUS:REJECTED die ;
 
 \ The command line is rejected before CHECKED: its usage errors are not the
-\ program's, so they keep the usage status.
+\ program's, so they keep the usage status. Standard input is the program only
+\ where it holds no frames.
 : CHECK-ROUTED ( -- )
    ARGC 1 > if
       ARGV-BASE ARGC ROUTE-FILES {: r:route first:n end:n :}
+      OVERLAY-N @ 0<> if TAKE then
       ARGV-BASE r first end REJECT-CARRIED
       [: ARGV-BASE r first end LOAD-FILES ;] CHECKED exit
    then
-   LINE-EDITOR:TTY? if NO-PROGRAM then
+   OVERLAY-N @ 0<>  LINE-EDITOR:TTY?  or if NO-PROGRAM then
    STDIN drop  [: 0 TEXT USED @ >str true RUN-ROOT ;] CHECKED ;
 
 \ An application's MAIN takes the arguments, then stdin is the source. Off
