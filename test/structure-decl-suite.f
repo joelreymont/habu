@@ -4,7 +4,7 @@
 \ generated words. A failure prints F<index> and detail; T-REPORT exits 1.
 
 require src/habu/verify-source.f
-require test/decl-diag-capture.f   \ DECL-DIAG: the check tool's own declaration-packet capture
+require test/decl-diag-capture.f   \ DECL-DIAG: a declaration's record, captured
 require src/lib/test/assert.f
 require src/lib/test/eval.f
 require src/lib/test/rejection-text.f
@@ -490,8 +490,8 @@ TEST-EVAL:N 5 T=
 
 \ Reject diagnostics. STRUCTURE prints its rejection through package REJECTION;
 \ the assertions read the bytes captured through REJECTION:CAPTURE /
-\ REJECTION:BUFFER$. This proves the channel, not a check-tool run. Each
-\ case asserts the header line, the token line and the help line.
+\ REJECTION:BUFFER$. Each case asserts the header line, the token line and the
+\ help line.
 
 \ the reject reasons and anchors section 7 does not pin, each rendering family +
 \ token + reason and stopping the load with status 70.

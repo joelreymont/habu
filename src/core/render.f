@@ -2640,6 +2640,11 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    s" name a word defined with `:` … `;` that uses " EMIT-STR
    t CODE-SPAN ;
 
+\ Whether t has a `parses-through:` declaration, which no body reads.
+: READS-THROUGH? ( str -- bool )
+   CHECKER-FIND-ACTIVE-SYM PDECL-FIND {: ends:str kept:bool :} drop
+   kept  ends STR:LEN 0 <>  and ;
+
 : IMM-MESSAGE ( str -- ) {: t:str :}
    t IMM-WHY {: why:n :}
    why IMM-ENTRY = IF
@@ -2663,6 +2668,9 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    why IMM-ENTRY = IF
       s"  may run the entry `" EMIT-STR  CK-ENTRY-A @ CK-ENTRY-U @ >str EMIT-STR
       s" ` while the build loads" EMIT-STR EXIT
+   THEN
+   t READS-THROUGH? IF
+      s"  reads the source after it through a terminator, which runs only at top level" EMIT-STR EXIT
    THEN
    s"  reads the source after it and no `parses:` declaration says how many tokens" EMIT-STR ;
 
@@ -3192,6 +3200,9 @@ OPTION-CELL HOLDER-FIRST
       THEN
       s" call it from a word that runs after the build starts the program, "
       EMIT-STR  s" not from an immediate word" EMIT-STR EXIT
+   THEN
+   t READS-THROUGH? IF
+      s" use " EMIT-STR  t CODE-SPAN  s"  at top level, or drop its `immediate`" EMIT-STR EXIT
    THEN
    s" state the count with `parses: " EMIT-STR  t EMIT-STR
    s"  n` after " EMIT-STR  t CODE-SPAN ;

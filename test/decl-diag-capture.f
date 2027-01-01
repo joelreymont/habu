@@ -1,7 +1,7 @@
 \ Shared declaration-rejection capture for the declaration suites: a suite reads
-\ the declaration's record from REJECTION's capture, the channel the check tool
-\ reads, as prose or as JSON. It pins the channel, not a check-tool run. A
-\ capture also silences the records a reject suite provokes.
+\ the declaration's record from REJECTION's capture, the bytes a check
+\ writes, as prose or as JSON. A capture also silences the records a reject
+\ suite provokes.
 
 require src/lib/string.f
 require src/lib/string-option.f

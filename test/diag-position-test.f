@@ -4491,6 +4491,21 @@ HB-TARGET-LINUX? 0= [if]
    GT-OUT$ s" 5" STR:CONTAINS? TTRUE
    TK-JOINED ;
 
+\ A body runs an immediate over a stated count of tokens, never through a
+\ terminator.
+: TEST-IMM-THROUGH ( -- )
+   s" an immediate with a parses-through: declaration" T-LABEL
+   SB-RESET
+   s\" : M ( -- ) begin parse-name s\" ;M\" STR:= until ; immediate" SB-APPEND LF+
+   s" parses-through: M 0 ( ;M )" SB-APPEND LF+
+   s" : P ( -- ) M a ;M ;" SB-APPEND LF+
+   s" imm-through.f" FIXTURE!
+   s" E-UNMODELED-IMMEDIATE" s" M" 3 12 97 98 REJECTED-AT
+   0 s" message"
+   s" `M` reads the source after it through a terminator, which runs only at top level" FIELD=
+   0 s" help"
+   s" use `M` at top level, or drop its `immediate`" FIELD= ;
+
 \ An immediate that appends a definition's items through EFFECT writes into
 \ the body it runs in.
 : TEST-IMM-ITEM ( -- )
@@ -6077,6 +6092,7 @@ variable RO-BYTES        \ the offset of the next line to compare
    TEST-RUN-UNSOURCED
    TEST-IMM-POSTPONED
    TEST-IMM-TICKED
+   TEST-IMM-THROUGH
    TEST-IMM-ITEM
    TEST-IMM-CLAUSE
    TEST-COMPILE-KEPT

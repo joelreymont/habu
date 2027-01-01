@@ -1958,9 +1958,8 @@ edge) are rejected unless they are structural closers (`else`, `then`, `loop`,
   whose scrutinee only the stack decides (`E-T0-MATCH`), an `is` whose target
   names no deferred word (`E-T0-DEFER`) and a tick of a word compiled code
   cannot call (`E-UNDEFINED`) are rejected too.
-  A body that reaches a word the checker cannot model (`evaluate` and other
-  metaprogramming) is `E-UNCHECKABLE`; checked build paths treat that as a
-  rejection unless the call sits behind a named, tested `TRUSTED:` boundary.
+  A `:` body that calls `evaluate`, or another word that reads source or changes
+  the compiler's or checker's state, is `E-UNSAFE`.
 - Roles are entered and left through no-op conversions: `>IDX IDX>N`, `>LEN
   LEN>N`, `>COUNT COUNT>N`, `>OFF OFF>N`, `>FD FD>N`, `>RC RC>N`, `>PID PID>N`,
   `>MS MS>N`, `>NS NS>N`, `>TOK TOK>N`, `>REG REG>N`, `>LABEL LABEL>N`, `>VA
@@ -2861,7 +2860,7 @@ sections above.
 
 - **An immediate in a checked body runs while the body compiles.** Its effect
   is no step of the body, so it must be `( -- )`; it reads the tokens its
-  `parses:` declaration states and writes nothing. `: V ( -- ) parse-name 2drop ;
+  `parses:` declaration states and writes nothing. `: V ( -- ) parse-name drop ;
   immediate` then `: F ( -- ) V x ;` is `E-UNMODELED-IMMEDIATE` at `V`; with
   `parses: V 1` after V's definition the checker takes F's body as if `V x`
   were not there, and F certifies. The newest declaration for a name wins. One whose
