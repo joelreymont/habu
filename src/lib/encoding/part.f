@@ -22,12 +22,15 @@ private
    {: s:str at:n :}
    s STR:DATA at + s STR:LEN at - >str ;
 
+package PART
+private
 : HOLD ( str ^carry -- )
    {: s:str c:^ :}
    s STR:LEN HELD-MOST > if E-STR-BOUNDS throw then
    s c CARRY-JOINED SPAN:COPY
    s STR:LEN c CARRY-HELD ! ;
 
+public
 : JOIN ( str ^carry -- str )
    {: s:str c:^ :}
    c CARRY-HELD @ s STR:LEN HELD-MOST min {: held:n more:n :}
@@ -43,6 +46,8 @@ private
    last 0= if s at AFTER c HOLD then
    at ;
 
+;package
+
 public
 : UTF16-UNCUT ( str [ ^u8 -- n ] -- n )
    {: s:str read :}
@@ -54,11 +59,11 @@ public
    {: c:^ s:str last:bool step :}
    s STR:LEN 0= last 0= and if exit then
    c CARRY-HELD @ {: held:n :}
-   held 0= if s last c step CONSUME drop exit then
-   s c JOIN {: joined:str :}
+   held 0= if s last c step PART:CONSUME drop exit then
+   s c PART:JOIN {: joined:str :}
    joined STR:LEN held - s STR:LEN = if
-      joined last c step CONSUME drop exit then
-   joined false c step CONSUME held - {: at:n :}
+      joined last c step PART:CONSUME drop exit then
+   joined false c step PART:CONSUME held - {: at:n :}
    at 0< if E-STR-BOUNDS throw then
-   s at AFTER last c step CONSUME drop ;
+   s at AFTER last c step PART:CONSUME drop ;
 ;package
