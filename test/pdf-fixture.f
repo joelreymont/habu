@@ -329,6 +329,50 @@ public
    body map s" << /Type /Font /Subtype /Type0 /BaseFont /Example /Encoding /Identity-H /DescendantFonts [9 0 R] "
    s" << /Type /Font /Subtype /CIDFontType2 /DW 900 /W [10 12 700 1 [500 600]] >>" mode form a FONT-DOCUMENT-IN ;
 
+\ A real embedded CIDFontType2. The mapping stream may be omitted, named
+\ Identity, plain, or Flate-compressed, independent of the ToUnicode CMap.
+: CID-GEOMETRY-DOCUMENT ( str str n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: font:str gids:str mode:n a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ARENA:ALLOCATOR 18 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
+   s" BT /F1 10 Tf <0001> Tj ET" 4 0 v offsets a CONTENT+
+   8 v offsets OBJ+ S\" << /Type /Font /Subtype /Type0 /BaseFont /Example /Encoding /Identity-H /DescendantFonts [9 0 R] /ToUnicode 10 0 R >>\nendobj\n" v +$
+   9 v offsets OBJ+ s" << /Type /Font /Subtype /CIDFontType2 /BaseFont /Example /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 500 /FontDescriptor 11 0 R" v +$
+   mode 1 = if s"  /CIDToGIDMap /Identity" v +$ then
+   mode 2 >= if s"  /CIDToGIDMap 15 0 R" v +$ then
+   S\"  >>\nendobj\n" v +$
+   s" 1 begincodespacerange <0000><FFFF> endcodespacerange 1 beginbfchar <0001><0041> endbfchar" 10 0 v offsets a CONTENT+
+   11 v offsets OBJ+ S\" << /Type /FontDescriptor /FontName /Example /Flags 4 /FontBBox [-1000 -1000 2000 2000] /ItalicAngle 0 /Ascent 750 /Descent -250 /CapHeight 750 /StemV 80 /FontFile2 14 0 R >>\nendobj\n" v +$
+   14 v offsets OBJ+ s" << /Length " v +$ font STR:LEN v NUMBER+
+   s"  /Length1 " v +$ font STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$ font v +$ S\" \nendstream\nendobj\n" v +$
+   mode 2 >= if gids 15 mode 3 = if 1 else 0 then v offsets a CONTENT+ then
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   18 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 18 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+
+\ The display encoding and text extraction map intentionally disagree.
+: SIMPLE-GEOMETRY-DOCUMENT ( str n bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: font:str flags:n mapped:bool a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ARENA:ALLOCATOR 16 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
+   s" BT /F1 10 Tf <416A80A0AD7F> Tj ET" 4 0 v offsets a CONTENT+
+   8 v offsets OBJ+ s" << /Type /Font /Subtype /TrueType /BaseFont /Example /FirstChar 0 /LastChar 255 /Widths [" v +$
+   256 0 ?do s" 500 " v +$ loop
+   s" ] /Encoding /WinAnsiEncoding /FontDescriptor 11 0 R" v +$
+   mapped if s"  /ToUnicode 10 0 R" v +$ then S\"  >>\nendobj\n" v +$
+   mapped if s" 1 begincodespacerange <00><FF> endcodespacerange 6 beginbfchar <41><0058> <6A><0058> <80><0058> <A0><0058> <AD><0058> <7F><0058> endbfchar" 10 0 v offsets a CONTENT+ then
+   11 v offsets OBJ+ s" << /Type /FontDescriptor /FontName /Example /Flags " v +$ flags v NUMBER+
+   S\"  /FontBBox [-1000 -1000 2000 2000] /ItalicAngle 0 /Ascent 750 /Descent -250 /CapHeight 750 /StemV 80 /FontFile2 14 0 R >>\nendobj\n" v +$
+   14 v offsets OBJ+ s" << /Length " v +$ font STR:LEN v NUMBER+
+   s"  /Length1 " v +$ font STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$ font v +$ S\" \nendstream\nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   16 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 16 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+
 private
 : FORM+ ( str str n n ^VEC:vector<u8> ^VEC:vector<n> ^ARENA:arena -- )
    {: dictionary:str raw:str id:n mode:n v:^ offsets:^ a:^ :}
@@ -357,4 +401,79 @@ public
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
    16 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 16 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+\ A single image appears directly and through a nested form alias.
+\ Width is indirect; the stream contains real sample bytes.
+public
+: IMAGE-DOCUMENT ( n n bool n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: w:n h:n mask:bool repeat:n a:^ :}
+   a ARENA:ALLOCATOR {: al:^ :}
+   al VEC:NEW-BYTES {: v:^ :}
+   al 16 [type] n VEC:NEW-N {: offsets:^ :}
+   al VEC:NEW-BYTES {: ops:^ :}
+   repeat 0 ?do s" q 2 0 0 3 11 17 cm /Im Do Q /Fm Do " ops +$ loop
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Im 8 0 R /Fm 10 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
+   ops VEC:BYTES 4 1 v offsets a CONTENT+
+   7 v offsets OBJ+ w v NUMBER+ S\" \nendobj\n" v +$
+   8 v offsets OBJ+ s" << /Type /XObject /Subtype /Image /Width 7 0 R /Height " v +$ h v NUMBER+
+   mask if s"  /ImageMask true /BitsPerComponent 1" v +$ w 7 + 8 / h * else
+      s"  /ColorSpace /DeviceRGB /BitsPerComponent 8" v +$ w h * 3 * then {: size:n :}
+   s"  /Length " v +$ size v NUMBER+ S\"  >>\nstream\n" v +$
+   size 0 ?do 0 v VEC:PUSH c! loop S\" \nendstream\nendobj\n" v +$
+   s" /Matrix [4 0 0 5 23 29] /Resources << /XObject << /A 8 0 R >> >>"
+   s" /A Do" 10 1 v offsets a FORM+
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   16 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 16 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+private
+: RECT+ ( n n n n ^VEC:vector<u8> -- )
+   {: x0:n y0:n x1:n y1:n v:^ :}
+   s" [" v +$ x0 v NUMBER+ s"  " v +$ y0 v NUMBER+ s"  " v +$ x1 v NUMBER+ s"  " v +$ y1 v NUMBER+ s" ]" v +$ ;
+public
+\ One page with an inherited media box and rotation, page-local crop and
+\ scale. The media box's own origin need not be the crop origin.
+: PAGE-DOCUMENT ( n n n n n n bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: x:n y:n w:n h:n quarter:n unit:n indirect:bool a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ARENA:ALLOCATOR 6 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.6\n" v +$ v offsets CATALOG+
+   2 v offsets OBJ+ s" << /Type /Pages /Count 1 /Kids [3 0 R] /MediaBox " v +$
+   x y x w + y h + v RECT+ s"  /Rotate " v +$
+   indirect if s" 4 0 R" v +$ else quarter 90 * v NUMBER+ then
+   S\"  >>\nendobj\n" v +$
+   3 v offsets OBJ+ s" << /Type /Page /Parent 2 0 R /CropBox " v +$
+   x 10 - y 5 + x w + y h + 10 + v RECT+ s"  /UserUnit " v +$
+   indirect if s" 5 0 R" v +$ else unit v NUMBER+ then
+   S\"  >>\nendobj\n" v +$
+   4 v offsets OBJ+ quarter 90 * v NUMBER+ S\" \nendobj\n" v +$
+   5 v offsets OBJ+ unit v NUMBER+ S\" \nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 6 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+\ All pages show one glyph. In the inherited case they refer to the
+\ same resources; the varied case has one distinct resource dictionary
+\ per page but only two distinct indirect font objects.
+: SHARED-FONT-DOCUMENT ( n bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: pages:n varied:bool a:^ :}
+   pages 3 + {: font:n :} pages 5 + {: stream:n :} pages 7 + {: last:n :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ARENA:ALLOCATOR last 1+ [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+
+   2 v offsets OBJ+ s" << /Type /Pages /Count " v +$ pages v NUMBER+ s"  /Kids [" v +$
+   pages 0 ?do i 3 + v REF+ s"  " v +$ loop
+   s" ] /MediaBox [0 0 200 200] /Resources << /Font << /F1 " v +$ font v REF+ S\"  >> >> >>\nendobj\n" v +$
+   pages 0 ?do
+      i 3 + v offsets OBJ+ s" << /Type /Page /Parent 2 0 R /Contents " v +$ stream v REF+
+      varied if s"  /Resources << /Font << /F1 " v +$ font i 1 and + v REF+
+         s"  >> /Properties << /Key << /Ordinal " v +$ i v NUMBER+ s"  >> >> >>" v +$ then
+      S\"  >>\nendobj\n" v +$
+   loop
+   2 0 ?do font i + v offsets OBJ+
+      s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 65 /Widths [" v +$
+      i 250 * 500 + v NUMBER+ S\" ] /Encoding /WinAnsiEncoding >>\nendobj\n" v +$
+   loop
+   s" BT /F1 10 Tf (A) Tj ET" stream 1 v offsets a CONTENT+
+   stream 1+ v offsets OBJ+ S\" null\nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ last 1+ 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size " v +$ last 1+ v NUMBER+ S\"  /Root 1 0 R >>\nstartxref\n" v +$
+   cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 ;package

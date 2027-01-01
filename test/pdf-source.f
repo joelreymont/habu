@@ -16,6 +16,8 @@ require src/lib/zlib.f
 require src/lib/span.f
 require src/lib/fmt.f
 require src/lib/utf8-scalar.f
+require src/lib/font.f
+require src/lib/fs.f
 
 package PDF-TEST
 TYPED-VARIABLE CONFIG PROP:config
@@ -500,6 +502,8 @@ STRUCTURE expected-token DERIVE addr
    g PDF--TEXT-TEXT--STATE:CHAR-SPACE @ ix 4 = if 1.0 else 2.0 then f= 0= if PDF:E-SYNTAX throw then
    g PDF--TEXT-TEXT--STATE:WORD-SPACE @ ix 4 = if 9.0 else 3.0 then f= 0= if PDF:E-SYNTAX throw then
    g m PDF-TEXT:POSITION {: px:r py:r :}
+   g m 2.0 1000 PDF-TEXT:GLYPH-MATRIX 100.0 200.0 PDF-GRAPHICS:POINT {: gx:r gy:r :}
+   gx px 3.0 f+ NEAR? 0= gy py 6.0 f+ NEAR? 0= or if PDF:E-SYNTAX throw then
    x 2 * 5 + s>f ix 1 = if 7.0 f+ then ix 2 = if 12.0 f+ then
    px NEAR? 0= if PDF:E-SYNTAX throw then
    y 1+ 3 * -6 + s>f ix 3 = if 12.0 f- then ix 4 = if 24.0 f- then
@@ -783,11 +787,42 @@ EXPORT PDF-TEXT:PAGE-IN
    body VEC:BYTES s" " 0 1 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
    a ARENA:ALLOCATOR [type] n ALLOC:NEW {: seen:^ :} 0 seen !
    ix [: ix swap [: drop FONT-ID ;] [: drop 2drop 0.0 ;]
-      [: drop drop 2drop 1 seen +! ;] work PAGE-IN ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
+      [: drop drop 2drop 1 seen +! ;] [: 2drop PDF:E-SYNTAX throw ;] work PAGE-IN ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
    seen @ count <> if PDF:E-SYNTAX throw then work ARENA:PEAK ;
 : PAINT-LIFETIME? ( -- bool )
    ARENA:NEW {: a:^ :} ARENA:NEW {: work:^ :} ARENA:NEW {: large:^ :}
    [: 100 a work PAINT-LIFETIME dup 65536 <= swap 10000 a large PAINT-LIFETIME = and ;]
+   [: large ARENA:RELEASE work ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+
+\ Images are borrowed from the index, not decoded or retained per paint.
+: IMAGE-CHECK ( PDF-TEXT:image PDF-GRAPHICS:matrix n n bool ^n ^str -- )
+   {: info:PDF-TEXT:image m:PDF-GRAPHICS:matrix w:n h:n mask:bool seen:^ first:^ :}
+   info PDF--TEXT-IMAGE:UNMAKE {: ref:PDF:reference dict:str width:n height:n stencil:bool :}
+   ref PDF-REFERENCE:UNMAKE {: id:n generation:n :}
+   id 8 <> generation 0<> or w width <> or h height <> or mask stencil xor or if PDF:E-SYNTAX throw then
+   seen @ 0= if dict first ! else dict STR:DATA first @ STR:DATA <> if PDF:E-SYNTAX throw then then
+   m PDF--GRAPHICS-MATRIX:UNMAKE {: a:r b:r c:r d:r e:r f:r :}
+   b f0= c f0= and 0= if PDF:E-SYNTAX throw then
+   seen @ 2 mod 0= if
+      a 2.0 f= d 3.0 f= and e 11.0 f= and f 17.0 f= and
+   else
+      a 4.0 f= d 5.0 f= and e 23.0 f= and f 29.0 f= and
+   then 0= if PDF:E-SYNTAX throw then 1 seen +! ;
+: IMAGES ( n n bool n ^ARENA:arena ^ARENA:arena -- n )
+   {: width:n height:n mask:bool count:n a:^ work:^ :}
+   width height mask count a PDF-FIXTURE:IMAGE-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: seen:^ :} 0 seen !
+   a ARENA:ALLOCATOR [type] str ALLOC:NEW {: first:^ :}
+   ix [: ix swap [: drop FONT-ID ;] [: drop 2drop 0.0 ;]
+      [: drop drop 2drop ;] [: width height mask seen first IMAGE-CHECK ;] work PAGE-IN ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
+   seen @ count 2 * <> if PDF:E-SYNTAX throw then work ARENA:PEAK ;
+: IMAGE-GENERATE? ( -- bool )
+   ARENA:NEW {: a:^ :} ARENA:NEW {: work:^ :}
+   [: 1 24 PROP:BETWEEN 1 24 PROP:BETWEEN 0 1 PROP:BETWEEN 0<> 1 12 PROP:BETWEEN a work IMAGES 0 > ;]
+   [: work ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+: IMAGE-LIFETIME? ( -- bool )
+   ARENA:NEW {: a:^ :} ARENA:NEW {: work:^ :} ARENA:NEW {: large:^ :}
+   [: 17 19 false 100 a work IMAGES 17 19 false 2000 a large IMAGES = ;]
    [: large ARENA:RELEASE work ARENA:RELEASE a ARENA:RELEASE ;] finally ;
 
 : METRIC-CHECK ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> bool -- r )
@@ -816,6 +851,136 @@ EXPORT PDF-TEXT:PAGE-IN
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
    ix [: ix swap a out composite METRIC-PAGE ;] PDF:PAGES-EACH 1 = out VEC:BYTES s" A" STR:= and ;
 : METRIC-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a METRIC-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+TYPED-VARIABLE GEOMETRY-FONT FONT:font
+TYPED-VARIABLE GEOMETRY-BYTES str
+: SAME-BOX? ( ^PDF-FONT:fonts n n n -- bool )
+   {: f:^ id:n code:n gid:n :}
+   GEOMETRY-FONT @ gid FONT:GLYPH-BOUNDS {: x:n y:n x1:n y1:n units:n found:bool :}
+   f id code PDF-FONT:GLYPH-BOUNDS {: a:n b:n c:n d:n em:n here:bool :}
+   found here and x a = and y b = and x1 c = and y1 d = and units em = and ;
+: GEOMETRY-CHECK ( ^PDF-FONT:fonts ^PDF:page n n n -- )
+   {: f:^ page:^ code:n gid:n mode:n :}
+   s" /F1" page PDF-PAGE:RESOURCES @ f PDF-FONT:RESOLVE {: id:n :}
+   f id code gid SAME-BOX? 0= if PDF:E-SYNTAX throw then
+   f id code gid SAME-BOX? 0= if PDF:E-SYNTAX throw then
+   mode 2 >= if f id code 1+ PDF-FONT:GLYPH-BOUNDS
+      if PDF:E-SYNTAX throw then 2drop 2drop drop then ;
+: GEOMETRY-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n n n -- )
+   {: ix:^ page:^ a:^ code:n gid:n mode:n :}
+   ix page a PDF-FONT:OPEN {: f:^ :}
+   [: f page code gid mode GEOMETRY-CHECK ;] [: f PDF-FONT:CLOSE ;] finally ;
+: GEOMETRY-GENERATE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   GEOMETRY-FONT @ 0 1 PROP:BETWEEN 0<> if 65 else 106 then FONT:GLYPH-ID
+   0= if drop false exit then {: gid:n :}
+   0 3 PROP:BETWEEN {: mode:n :}
+   mode 2 >= if 1 32 PROP:BETWEEN else gid then {: code:n :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: map:^ :}
+   mode 2 >= if
+      code 1+ 2 * 0 ?do 0 map VEC:PUSH c! loop
+      gid 8 rshift >U8 map code 2 * VEC:AT c! gid 255 and >U8 map code 2 * 1+ VEC:AT c!
+   then
+   GEOMETRY-BYTES @ map VEC:BYTES mode a PDF-FIXTURE:CID-GEOMETRY-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a code gid mode GEOMETRY-PAGE ;] PDF:PAGES-EACH 1 = ;
+: GEOMETRY-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a GEOMETRY-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
+
+: SIMPLE-BOX? ( ^PDF-FONT:fonts n n n -- bool )
+   {: f:^ id:n code:n scalar:n :}
+   GEOMETRY-FONT @ scalar FONT:GLYPH-ID if {: gid:n :}
+      f id code gid SAME-BOX?
+   else drop false then ;
+: SIMPLE-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix f:^ out:^ :}
+   raw g f out PDF-FONT:SHOW+ ;
+: SIMPLE-CHECK ( ^PDF:index ^PDF:page ^ARENA:arena n bool ^PDF-FONT:fonts -- )
+   {: ix:^ page:^ a:^ flags:n mapped:bool f:^ :}
+   s" /F1" page PDF-PAGE:RESOURCES @ f PDF-FONT:RESOLVE {: id:n :}
+   flags 32 = if
+      f id 65 65 SIMPLE-BOX? f id 106 106 SIMPLE-BOX? and
+      f id 128 $20AC SIMPLE-BOX? and f id 160 32 SIMPLE-BOX? and
+      f id 173 45 SIMPLE-BOX? and f id 127 $2022 SIMPLE-BOX? and 0= if PDF:E-SYNTAX throw then
+   else f id 65 PDF-FONT:GLYPH-BOUNDS if PDF:E-SYNTAX throw then 2drop 2drop drop then
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   ix page [: f PDF-FONT:RESOLVE ;] [: f out SIMPLE-SHOW ;] PDF-TEXT:TEXT-EACH
+   mapped if s" XXXXXX" else s" Aj€ -•" then out VEC:BYTES STR:= 0= if PDF:E-SYNTAX throw then ;
+: SIMPLE-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n bool -- )
+   {: ix:^ page:^ a:^ flags:n mapped:bool :}
+   ix page a PDF-FONT:OPEN {: f:^ :}
+   [: ix page a flags mapped f SIMPLE-CHECK ;] [: f PDF-FONT:CLOSE ;] finally ;
+: SIMPLE-GEOMETRY-IN ( n bool ^ARENA:arena -- bool )
+   {: flags:n mapped:bool a:^ :}
+   GEOMETRY-BYTES @ flags mapped a PDF-FIXTURE:SIMPLE-GEOMETRY-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a flags mapped SIMPLE-PAGE ;] PDF:PAGES-EACH 1 = ;
+: SIMPLE-GEOMETRY ( n bool -- bool )
+   {: flags:n mapped:bool :} ARENA:NEW {: a:^ :}
+   [: flags mapped a SIMPLE-GEOMETRY-IN ;] [: a ARENA:RELEASE ;] finally ;
+: GEOMETRY-PROPERTIES ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
+   HB-TARGET-MACOS? if s" /System/Library/Fonts/Supplemental/Arial.ttf"
+   else s" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" dup FS:FILE? 0= if
+      drop s" /usr/share/fonts/TTF/DejaVuSans.ttf" then then
+   bytes FS:READ-FILE+ TTRUE
+   bytes VEC:BYTES GEOMETRY-BYTES !
+   GEOMETRY-BYTES @ 0 FONT:OPEN GEOMETRY-FONT !
+   [: 24 CONFIG PROP-CONFIG:COUNT ! CONFIG [: GEOMETRY-GENERATE? ;] PROP:CHECK TTRUE
+      32 false SIMPLE-GEOMETRY TTRUE 32 true SIMPLE-GEOMETRY TTRUE 4 true SIMPLE-GEOMETRY TTRUE ;]
+   [: GEOMETRY-FONT @ FONT:CLOSE ;] finally ;
+: GEOMETRY-TESTS ( -- ) ARENA:NEW {: a:^ :} [: a GEOMETRY-PROPERTIES ;] [: a ARENA:RELEASE ;] finally ;
+
+ : CORNER? ( PDF-GRAPHICS:matrix n n n n -- bool )
+   {: m:PDF-GRAPHICS:matrix x:n y:n dx:n dy:n :}
+   m x s>f y s>f PDF-GRAPHICS:POINT {: xx:r yy:r :} xx dx s>f NEAR? yy dy s>f NEAR? and ;
+: PAGE-GEOMETRY-CHECK ( ^PDF:index ^PDF:page ^CURSOR:cursor n n n n n n -- )
+   {: ix:^ p:^ c:^ x:n y:n w:n h:n q:n unit:n :}
+   ix p c PDF-GRAPHICS:PAGE-MATRIX {: m:PDF-GRAPHICS:matrix width:r height:r :}
+   w unit * {: a:n :} h 5 - unit * {: b:n :}
+   q 2 mod 0<> if b a else a b then {: wi:n hi:n :}
+   width wi s>f NEAR? 0= height hi s>f NEAR? 0= or if PDF:E-SYNTAX throw then
+   q 4 mod 4 + 4 mod {: rotation:n :}
+   rotation case
+      0 of m x y h + 0 0 CORNER? m x w + y 5 + a b CORNER? endof
+      1 of m x y 5 + 0 0 CORNER? m x w + y h + b a CORNER? endof
+      2 of m x w + y 5 + 0 0 CORNER? m x y h + a b CORNER? endof
+      3 of m x w + y h + 0 0 CORNER? m x y 5 + b a CORNER? endof
+      false false rot
+   endcase and 0= if PDF:E-SYNTAX throw then ;
+: PAGE-GEOMETRY ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   -1000 1000 PROP:BETWEEN {: x:n :} -1000 1000 PROP:BETWEEN {: y:n :}
+   10 800 PROP:BETWEEN {: w:n :} 10 800 PROP:BETWEEN {: h:n :}
+   -8 8 PROP:BETWEEN {: q:n :} 1 4 PROP:BETWEEN {: unit:n :}
+   x y w h q unit 0 1 PROP:BETWEEN 0<> a PDF-FIXTURE:PAGE-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   ix [: ix swap c x y w h q unit PAGE-GEOMETRY-CHECK ;] PDF:PAGES-EACH 1 = ;
+: PAGE-GEOMETRY? ( -- bool ) ARENA:NEW {: a:^ :} [: a PAGE-GEOMETRY ;] [: a ARENA:RELEASE ;] finally ;
+ : SHARED-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> n -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix f:^ text:^ want:n :}
+   g PDF--TEXT-TEXT--STATE:FONT @ want <> if PDF:E-SYNTAX throw then
+   raw g f text PDF-FONT:SHOW+ dup want 0= if 5.0 else 7.5 then NEAR? 0= if PDF:E-SYNTAX throw then ;
+: SHARED-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena ^^PDF-FONT:fonts ^n ^VEC:vector<u8> bool -- )
+   {: ix:^ p:^ owner:^ cache:^ mark:^ text:^ varied:bool :}
+   cache @ NULL-PTR = if ix p owner PDF-FONT:OPEN cache ! then
+   cache @ {: f:^ :} text 0 VEC:RESIZE-N
+   varied if p PDF-PAGE:ORDINAL @ 1- 1 and else 0 then {: want:n :}
+   ix p [: f PDF-FONT:RESOLVE ;] [: f text want SHARED-SHOW ;] PDF-TEXT:TEXT-EACH
+   text VEC:BYTES s" A" STR:= 0= if PDF:E-SYNTAX throw then
+   varied if 2 else 1 then {: warm:n :}
+   p PDF-PAGE:ORDINAL @ warm = if owner ARENA:MARK mark ! then
+   p PDF-PAGE:ORDINAL @ warm > if owner ARENA:MARK mark @ <> if PDF:E-SYNTAX throw then then ;
+: SHARED-FONTS ( n bool ^ARENA:arena ^ARENA:arena -- bool )
+   {: pages:n varied:bool a:^ owner:^ :}
+   pages varied a PDF-FIXTURE:SHARED-FONT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   owner ARENA:ALLOCATOR [type] ^PDF-FONT:fonts ALLOC:NEW {: cache:^ :} NULL-PTR cache !
+   owner ARENA:ALLOCATOR [type] n ALLOC:NEW {: mark:^ :} 0 mark !
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: text:^ :}
+   [: ix [: ix swap owner cache mark text varied SHARED-PAGE ;] PDF:PAGES-EACH pages = ;]
+   [: cache @ dup NULL-PTR <> if PDF-FONT:CLOSE else drop then ;] finally ;
+: SHARED-FONT-CASE ( n bool -- bool )
+   {: pages:n varied:bool :} ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
+   [: pages varied a owner SHARED-FONTS ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+: SHARED-FONT? ( -- bool ) 2 20 PROP:BETWEEN true SHARED-FONT-CASE ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE
@@ -845,6 +1010,10 @@ EXPORT PDF-TEXT:PAGE-IN
    CONFIG [: CID-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: FORM-GENERATE? ;] PROP:CHECK TTRUE FORM-CYCLE? TTRUE
    CONFIG [: PAINT-GENERATE? ;] PROP:CHECK TTRUE FORM-PAINT? TTRUE PAINT-LIFETIME? TTRUE
-   CONFIG [: METRIC-GENERATE? ;] PROP:CHECK TTRUE T-REPORT ;
+   CONFIG [: IMAGE-GENERATE? ;] PROP:CHECK TTRUE IMAGE-LIFETIME? TTRUE
+   CONFIG [: METRIC-GENERATE? ;] PROP:CHECK TTRUE
+   CONFIG [: PAGE-GEOMETRY? ;] PROP:CHECK TTRUE
+   CONFIG [: SHARED-FONT? ;] PROP:CHECK TTRUE 1000 false SHARED-FONT-CASE TTRUE 1000 true SHARED-FONT-CASE TTRUE
+   GEOMETRY-TESTS T-REPORT ;
 RUN
 ;package

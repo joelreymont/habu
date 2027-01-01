@@ -3,6 +3,7 @@
 \ no painted page is accumulated. The outer interpreter owns q/Q and cm.
 require src/lib/pdf.f
 require src/lib/pdf-content.f
+require src/lib/cursor.f
 require src/lib/arena.f
 require src/lib/allocator.f
 require src/lib/vector.f
@@ -35,6 +36,46 @@ STRUCTURE matrix DERIVE addr
 : MOVE ( matrix r r -- matrix )
    {: m:matrix x:r y:r :}
    m 1.0 0.0 0.0 1.0 x y PDF--GRAPHICS-MATRIX:MAKE PRODUCT ;
+private
+: BOX ( ^PDF:index str ^CURSOR:cursor -- r r r r )
+   {: ix:^ raw:str c:^ :}
+   ix raw c PDF:RESOLVE c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL
+   c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL {: x0:r y0:r x1:r y1:r :}
+   c PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then
+   x0 x1 FMATH:FMIN y0 y1 FMATH:FMIN x0 x1 FMATH:FMAX y0 y1 FMATH:FMAX ;
+: NUMBER ( ^PDF:index str r ^CURSOR:cursor -- r )
+   {: ix:^ raw:str default:r c:^ :}
+   raw STR:LEN 0= if default exit then
+   ix raw c PDF:RESOLVE c PDF:TOKEN drop dup s" null" STR:= if drop default else PDF:REAL then ;
+: ROTATION ( r -- n )
+   360.0 FMATH:FMOD {: deg:r :}
+   deg 0.0 f< if deg 360.0 f+ else deg then {: positive:r :}
+   positive 90.0 FMATH:FMOD 0.0 f= 0= if PDF:E-SYNTAX throw then positive f>s ;
+public
+\ Transform default PDF user space into top-left page points, respecting the
+\ intersection of the inherited media/crop boxes and clockwise rotation.
+\ UserUnit is a page property, not inherited from the page tree.
+: PAGE-MATRIX ( ^PDF:index ^PDF:page ^CURSOR:cursor -- matrix r r )
+   {: ix:^ page:^ c:^ :}
+   ix page PDF-PAGE:MEDIA-BOX @ c BOX {: mx0:r my0:r mx1:r my1:r :}
+   ix page PDF-PAGE:CROP-BOX @ c BOX {: cx0:r cy0:r cx1:r cy1:r :}
+   mx0 cx0 FMATH:FMAX {: x0:r :} my0 cy0 FMATH:FMAX {: y0:r :}
+   mx1 cx1 FMATH:FMIN {: x1:r :} my1 cy1 FMATH:FMIN {: y1:r :}
+   x1 x0 f- {: w:r :} y1 y0 f- {: h:r :}
+   w 0.0 f<= h 0.0 f<= or if PDF:E-SYNTAX throw then
+   ix page PDF-PAGE:REF @ c PDF:OBJECT c PDF:VALUE {: dict:str :}
+   ix ix dict s" /UserUnit" c PDF:MEMBER 1.0 c NUMBER {: u:r :}
+   u 0.0 f<= if PDF:E-SYNTAX throw then
+   ix page PDF-PAGE:ROTATE @ 0.0 c NUMBER ROTATION {: deg:n :}
+   x0 u f* {: left:r :} y0 u f* {: bottom:r :} x1 u f* {: right:r :} y1 u f* {: top:r :}
+   w u f* {: width:r :} h u f* {: height:r :}
+   left FMATH:FINITE? bottom FMATH:FINITE? and right FMATH:FINITE? and top FMATH:FINITE? and
+   width FMATH:FINITE? and height FMATH:FINITE? and 0= if PDF:E-SYNTAX throw then
+   deg 0= if u 0.0 0.0 u fnegate left fnegate top PDF--GRAPHICS-MATRIX:MAKE width height exit then
+   deg 90 = if 0.0 u u 0.0 bottom fnegate left fnegate PDF--GRAPHICS-MATRIX:MAKE height width exit then
+   deg 180 = if u fnegate 0.0 0.0 u right bottom fnegate PDF--GRAPHICS-MATRIX:MAKE width height exit then
+   0.0 u fnegate u fnegate 0.0 top right PDF--GRAPHICS-MATRIX:MAKE height width ;
 STRUCTURE colour DERIVE addr
    FIELD components n
    FIELD a r

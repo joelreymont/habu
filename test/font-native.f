@@ -251,6 +251,27 @@ variable WANT-U
 : STALE-FONT ( -- ) FACE @ FONT:CLOSE ;
 : STALE-IMAGE ( -- ) IMAGE @ FONT:SVG$ drop ;
 
+
+: DIRECT-GLYPHS ( FONT:font -- )
+   {: face:FONT:font :}
+   face 65 FONT:GLYPH-ID {: glyph:n found:bool :} found TTRUE
+   face glyph FONT:GLYPH-BOUNDS {: x0:n y0:n x1:n y1:n upem:n present:bool :}
+   present TTRUE x1 x0 > y1 y0 > and TTRUE upem 0 > TTRUE
+   HB-TARGET-MACOS? 0= if
+      \ Independent TrueType glyf header values of DejaVu Sans's A.
+      glyph 36 T= x0 16 T= y0 0 T= x1 1384 T= y1 1493 T= upem 2048 T=
+   then
+   face 106 FONT:GLYPH-ID {: j:n has-j:bool :} has-j TTRUE
+   face j FONT:GLYPH-BOUNDS {: jx:n jy:n jx1:n jy1:n ju:n jfound:bool :}
+   jfound TTRUE jy 0< TTRUE
+   HB-TARGET-MACOS? 0= if j 77 T= jx -37 T= jy -426 T= jx1 377 T= jy1 1556 T= ju 2048 T= then
+   face $10FFFF FONT:GLYPH-ID 0= TTRUE drop
+   face -1 FONT:GLYPH-BOUNDS 0= TTRUE 2drop 2drop drop
+   1000 0 ?do
+      face glyph FONT:GLYPH-BOUNDS {: a:n b:n c:n d:n em:n ok:bool :}
+      ok a x0 = and b y0 = and c x1 = and d y1 = and em upem = and TTRUE
+   loop ;
+
 : RUN ( -- )
    T-RESET
    INPUT-FONT {: data:^ size:n :}
@@ -259,6 +280,7 @@ variable WANT-U
    data size MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES
    face FACE !
    face DRAW-CHECK
+   face DIRECT-GLYPHS
    MIXED-CHECK
    LIGATURE-CHECK
    CFF-BOUNDS-CHECK
