@@ -1,6 +1,7 @@
-\ TIFF 6.0 ordinary single-image chunky strips. Metadata borrows the source
+\ TIFF 6.0 ordinary single-image chunky strips and tiles. Metadata borrows the source
 \ directory/arrays, pixel fragments are bounded even for wide rows. The
-\ decoder does not copy strips or retain a raster. Unsupported topology,
+\ decoder does not copy strips/tiles or retain a raster. Tiled images use
+\ anonymous tile-band byte spools for bounded row reconstruction. Unsupported topology,
 \ compression and colour models are distinct from damaged data.
 require src/lib/error.f
 require src/lib/arena.f
@@ -12,6 +13,9 @@ require src/lib/be.f
 require src/lib/lzw.f
 require src/lib/zlib.f
 require src/lib/ccitt.f
+require src/lib/fs-anchored.f
+require src/lib/fs-mutate.f
+require src/lib/fd.f
 
 package TIFF
 public
@@ -30,6 +34,12 @@ STRUCTURE image OPAQUE DERIVE addr
    FIELD offset-unit n
    FIELD size-data str
    FIELD size-unit n
+   FIELD tile-width n
+   FIELD tile-height n
+   FIELD tile-offsets n
+   FIELD tile-sizes n
+   FIELD across n
+   FIELD tiled bool
    FIELD bits n
    FIELD bits-tag n
    FIELD compression n
@@ -90,8 +100,10 @@ private
       293 OF g entry SINGLE g IMAGE-T6 ! ENDOF
       317 OF g entry SINGLE g IMAGE-PREDICTOR ! ENDOF
       320 OF entry g IMAGE-PALETTE ! ENDOF
-      322 OF E-FORM throw ENDOF 323 OF E-FORM throw ENDOF
-      324 OF E-FORM throw ENDOF 325 OF E-FORM throw ENDOF
+      322 OF g entry SINGLE g IMAGE-TILE-WIDTH ! ENDOF
+      323 OF g entry SINGLE g IMAGE-TILE-HEIGHT ! ENDOF
+      324 OF entry g IMAGE-TILE-OFFSETS ! ENDOF
+      325 OF entry g IMAGE-TILE-SIZES ! ENDOF
       330 OF E-FORM throw ENDOF
       338 OF entry g IMAGE-EXTRA ! ENDOF
       339 OF entry g IMAGE-SAMPLE-FORMAT ! ENDOF
@@ -117,6 +129,15 @@ private
    e 0= if exit then
    g e COUNT g IMAGE-SAMPLES @ <> if E-DATA throw then
    g IMAGE-SAMPLES @ 0 ?do g e i VALUE 1 <> if E-FORM throw then loop ;
+: TILE-COUNT ( ^image -- n ) {: g:^ :}
+   g IMAGE-TILE-WIDTH @ {: w:n :} g IMAGE-TILE-HEIGHT @ {: h:n :}
+   w 0 <= h 0 <= or w 15 and 0<> or h 15 and 0<> or if E-FORM throw then
+   g IMAGE-TILE-OFFSETS @ 0= g IMAGE-TILE-SIZES @ 0= or if E-DATA throw then
+   g IMAGE-OFFSETS @ 0<> g IMAGE-SIZES @ 0<> or if E-FORM throw then
+   g IMAGE-TILE-OFFSETS @ g IMAGE-OFFSETS ! g IMAGE-TILE-SIZES @ g IMAGE-SIZES !
+   g IMAGE-WIDTH @ 1- w / 1+ dup g IMAGE-ACROSS !
+   g IMAGE-HEIGHT @ 1- h / 1+ *
+   true g IMAGE-TILED ! ;
 : ORGANIZATION ( ^image -- ) {: g:^ :}
    g IMAGE-WIDTH @ 0= g IMAGE-HEIGHT @ 0= or g IMAGE-ROWS @ 0= or if E-DATA throw then
    g IMAGE-PLANAR @ 1 <> g IMAGE-ORIENTATION @ 1 <> or if E-FORM throw then
@@ -153,7 +174,9 @@ private
       g IMAGE-COMPRESSION @ 3 = if g IMAGE-T4 @ 5 invert and 0<> if E-FORM throw then then
       g IMAGE-COMPRESSION @ 4 = if g IMAGE-T6 @ 0<> if E-FORM throw then then
    else g IMAGE-FILL-ORDER @ 1 <> if E-FORM throw then then
-   g IMAGE-HEIGHT @ 1- g IMAGE-ROWS @ / 1+ {: n:n :}
+   g IMAGE-TILE-WIDTH @ g IMAGE-TILE-HEIGHT @ or g IMAGE-TILE-OFFSETS @ or g IMAGE-TILE-SIZES @ or 0<> if
+      g TILE-COUNT
+   else g IMAGE-HEIGHT @ 1- g IMAGE-ROWS @ / 1+ then {: n:n :}
    g g IMAGE-OFFSETS @ ARRAY {: off:n unit:n have:n :}
    have n <> if E-DATA throw then
    g off have unit * SLICE g IMAGE-OFFSET-DATA ! unit g IMAGE-OFFSET-UNIT !
@@ -179,6 +202,7 @@ private
 16384 constant WINDOW
 STRUCTURE reader DERIVE addr
    FIELD image ^image
+   FIELD width n
    FIELD row-bytes n
    FIELD chunk n
    FIELD rows n
@@ -190,6 +214,12 @@ STRUCTURE reader DERIVE addr
    FIELD mask ^u8
    FIELD prior ^u8
    FIELD palette str
+   FIELD tile-x n
+   FIELD tile-y n
+   FIELD tile-row n
+   FIELD tile-col n
+   FIELD colour-fd n
+   FIELD mask-fd n
 ;STRUCTURE
 : INPUT@ ( ^image ^u8 -- n ) {: g:^ p:^ :}
    g IMAGE-BITS @ 8 = if p c@ exit then
@@ -231,7 +261,7 @@ STRUCTURE reader DERIVE addr
 : PAINT ( ^reader str [ str str -- ] -- ) {: r:^ data:str sink :}
    r READER-IMAGE @ {: g:^ :} g IMAGE-BITS @ {: bits:n :}
    bits 8 < if
-      8 bits / {: per:n :} data STR:LEN per * g IMAGE-WIDTH @ r READER-POS @ per * - min
+      8 bits / {: per:n :} data STR:LEN per * r READER-WIDTH @ r READER-POS @ per * - min
    else data STR:LEN bits 8 / g IMAGE-SAMPLES @ * / then {: pixels:n :}
    g IMAGE-DEPTH @ 8 / {: unit:n :} g IMAGE-COLOURS @ unit * {: colour:n :}
    pixels 0 ?do r data i r READER-COLOUR @ i colour * + r READER-MASK @ i unit * + PIXEL loop
@@ -297,7 +327,7 @@ STRUCTURE reader DERIVE addr
 : FAX ( ^reader str [ str str -- ] -- ) {: r:^ data:str sink :}
    r READER-IMAGE @ {: g:^ :} g IMAGE-COMPRESSION @ {: mode:n :}
    mode 4 = if -1 else mode 3 = g IMAGE-T4 @ 1 and 0<> and if 1 else 0 then then {: k:n :}
-   [: data g IMAGE-WIDTH @ r READER-ROWS @ k mode 3 = mode 2 = false true
+   [: data r READER-WIDTH @ r READER-ROWS @ k mode 3 = mode 2 = false true
       g IMAGE-FILL-ORDER @ 2 = [: r sink FAX-RUN ;] CCITT:RUNS-ORDER ;] catch {: rc:n :}
    rc CCITT:E-DATA = if E-DATA throw then rc CCITT:E-MODE = if E-FORM throw then rc 0<> if rc throw then
    0 r READER-ROWS ! ;
@@ -307,7 +337,7 @@ STRUCTURE reader DERIVE addr
    else unit 2 = if BE:U16@ else BE:U32@ then then ;
 : STRIP ( ^reader n [ str str -- ] -- ) {: r:^ i:n sink :}
    r READER-IMAGE @ {: g:^ :}
-   g IMAGE-HEIGHT @ i g IMAGE-ROWS @ * - g IMAGE-ROWS @ min r READER-ROWS !
+   g IMAGE-TILED @ if g IMAGE-TILE-HEIGHT @ else g IMAGE-HEIGHT @ i g IMAGE-ROWS @ * - g IMAGE-ROWS @ min then r READER-ROWS !
    g g IMAGE-OFFSET-DATA @ g IMAGE-OFFSET-UNIT @ i STRIP-VALUE
    g g IMAGE-SIZE-DATA @ g IMAGE-SIZE-UNIT @ i STRIP-VALUE {: at:n bytes:n :}
    g at bytes SLICE {: data:str :}
@@ -321,12 +351,77 @@ STRUCTURE reader DERIVE addr
       E-FORM throw
    endcase
    r READER-ROWS @ r READER-HELD @ or r READER-POS @ or 0<> if E-DATA throw then ;
+: TILE-WRITE ( n n str -- ) {: file:n offset:n data:str :}
+   file >FD offset FD:SEEK file >FD data FD:WRITE-FULL ;
+: TILE-PLACE ( str str ^reader [ str str -- ] -- ) {: colour:str alpha:str r:^ sink :}
+   r READER-IMAGE @ {: g:^ :}
+   g IMAGE-DEPTH @ 8 / {: unit:n :} g IMAGE-COLOURS @ unit * {: pixel:n :}
+   colour STR:LEN pixel / {: n:n :}
+   r READER-TILE-COL @ n + g IMAGE-TILE-WIDTH @ > r READER-TILE-ROW @ g IMAGE-TILE-HEIGHT @ >= or if E-DATA throw then
+   r READER-TILE-X @ r READER-TILE-COL @ + {: x:n :}
+   r READER-TILE-Y @ r READER-TILE-ROW @ + {: y:n :}
+   y g IMAGE-HEIGHT @ < x g IMAGE-WIDTH @ < and if
+      g IMAGE-WIDTH @ x - n min {: visible:n :}
+      colour 0 visible pixel * STR:SLICE
+      g IMAGE-ALPHA @ if alpha 0 visible unit * STR:SLICE else s" " then sink execute
+   then
+   n r READER-TILE-COL +!
+   r READER-TILE-COL @ g IMAGE-TILE-WIDTH @ = if 0 r READER-TILE-COL ! 1 r READER-TILE-ROW +! then ;
+: TILE-SPOOL ( str str ^reader -- ) {: colour:str alpha:str r:^ :}
+   r READER-IMAGE @ {: g:^ :}
+   g IMAGE-DEPTH @ 8 / {: unit:n :} g IMAGE-COLOURS @ unit * {: pixel:n :}
+   r READER-TILE-ROW @ g IMAGE-WIDTH @ * r READER-TILE-X @ + r READER-TILE-COL @ + {: at:n :}
+   r READER-COLOUR-FD @ at pixel * colour TILE-WRITE
+   g IMAGE-ALPHA @ if r READER-MASK-FD @ at unit * alpha TILE-WRITE then ;
+: TILE-TO-SPOOL ( str str ^reader -- ) {: colour:str alpha:str r:^ :}
+   colour alpha r [: r TILE-SPOOL ;] TILE-PLACE ;
+: TILE ( ^reader n [ str str -- ] -- ) {: r:^ i:n sink :}
+   r READER-IMAGE @ {: g:^ :}
+   i g IMAGE-ACROSS @ mod g IMAGE-TILE-WIDTH @ * r READER-TILE-X !
+   i g IMAGE-ACROSS @ / g IMAGE-TILE-HEIGHT @ * r READER-TILE-Y !
+   0 r READER-TILE-ROW ! 0 r READER-TILE-COL !
+   r i sink STRIP
+   r READER-TILE-COL @ 0<> r READER-TILE-ROW @ g IMAGE-TILE-HEIGHT @ <> or if E-DATA throw then ;
+: TILE-READ ( n ^u8 n -- ) {: file:n buffer:^ n:n :}
+   file >FD buffer n SPAN:MAKE FD:READ-EXACT MATCH FD:fill full OF ENDOF eof OF E-DATA throw ENDOF ;MATCH ;
+: TILE-REPLAY ( ^reader n [ str str -- ] -- ) {: r:^ rows:n sink :}
+   r READER-IMAGE @ {: g:^ :}
+   g IMAGE-DEPTH @ 8 / {: unit:n :} g IMAGE-COLOURS @ unit * {: pixel:n :}
+   r READER-COLOUR-FD @ >FD 0 FD:SEEK g IMAGE-ALPHA @ if r READER-MASK-FD @ >FD 0 FD:SEEK then
+   g IMAGE-WIDTH @ rows * begin {: remaining:n :} remaining 0 > while
+      remaining WINDOW pixel / min {: n:n :}
+      r READER-COLOUR-FD @ r READER-COLOUR @ n pixel * TILE-READ
+      r READER-COLOUR @ n pixel * >str
+      g IMAGE-ALPHA @ if r READER-MASK-FD @ r READER-MASK @ n unit * TILE-READ
+         r READER-MASK @ n unit * >str else s" " then sink execute
+      remaining n -
+   repeat ;
+: TILES ( ^reader [ str str -- ] -- ) {: r:^ sink :}
+   r READER-IMAGE @ {: g:^ :} g IMAGE-ACROSS @ {: across:n :}
+   g IMAGE-STRIPS @ across / 0 ?do
+      i {: band:n :} across 0 ?do r band across * i + [: r TILE-TO-SPOOL ;] TILE loop
+      r g IMAGE-HEIGHT @ band g IMAGE-TILE-HEIGHT @ * - g IMAGE-TILE-HEIGHT @ min sink TILE-REPLAY
+   loop ;
+: TILES-DIRECT ( ^reader [ str str -- ] -- ) {: r:^ sink :}
+   r READER-IMAGE @ IMAGE-STRIPS @ 0 ?do r i [: r sink TILE-PLACE ;] TILE loop ;
+: TILES-MASK ( ^reader [ str str -- ] -- ) {: r:^ sink :}
+   r READER-IMAGE @ IMAGE-ALPHA @ if
+      s" tiff-tile-mask" FS:TEMP-FILE FD>N r READER-MASK-FD !
+      [: r sink TILES ;] [: r READER-MASK-FD @ FS:CLOSE-FD drop ;] finally
+   else r sink TILES then ;
+: TILES-IN ( ^reader [ str str -- ] -- ) {: r:^ sink :}
+   r READER-IMAGE @ {: g:^ :}
+   g IMAGE-ACROSS @ 1 = if r sink TILES-DIRECT exit then
+   g IMAGE-WIDTH @ $7FFFFFFFFFFFFFFF g IMAGE-HEIGHT @ g IMAGE-TILE-HEIGHT @ min / g IMAGE-COLOURS @ g IMAGE-DEPTH @ 8 / * / > if E-FORM throw then
+   s" tiff-tile-colour" FS:TEMP-FILE FD>N r READER-COLOUR-FD !
+   [: r sink TILES-MASK ;] [: r READER-COLOUR-FD @ FS:CLOSE-FD drop ;] finally ;
 public
 \ The sink borrows colour samples in PDF-compatible big-endian order,
 \ optionally followed by unassociated alpha at the same depth; no retaining.
 : EACH ( ^image [ str str -- ] ^ARENA:arena -- ) {: g:^ sink ar:^ :}
    ar ARENA:ALLOCATOR [type] reader ALLOC:NEW {: r:^ :} g r READER-IMAGE !
-   g IMAGE-WIDTH @ g IMAGE-SAMPLES @ * g IMAGE-BITS @ * 7 + 8 / r READER-ROW-BYTES !
+   g IMAGE-TILED @ if g IMAGE-TILE-WIDTH @ else g IMAGE-WIDTH @ then dup r READER-WIDTH !
+   g IMAGE-SAMPLES @ * g IMAGE-BITS @ * 7 + 8 / r READER-ROW-BYTES !
    g IMAGE-COLOURS @ g IMAGE-DEPTH @ 8 / * {: pixel:n :}
    g IMAGE-BITS @ {: bits:n :}
    bits 8 < if WINDOW pixel / 8 bits / / else
@@ -340,5 +435,5 @@ public
    ar 8 ARENA:ALLOC drop r READER-PRIOR ! 8 0 ?do 0 >U8 r READER-PRIOR @ i + c! loop
    g IMAGE-PHOTO @ 3 = if
       g g IMAGE-PALETTE @ ARRAY {: p:n unit:n n:n :} g p unit n * SLICE r READER-PALETTE !
-   then g IMAGE-STRIPS @ 0 ?do r i sink STRIP loop ;
+   then g IMAGE-TILED @ if r sink TILES-IN else g IMAGE-STRIPS @ 0 ?do r i sink STRIP loop then ;
 ;package
