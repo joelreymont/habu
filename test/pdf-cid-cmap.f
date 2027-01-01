@@ -104,6 +104,35 @@ TYPED-VARIABLE CONFIG PROP:config
    s" /WMode 0 def 3 begincodespacerange <00><7F> <8100><81FF> <90000000><90FFFFFF> endcodespacerange 3 begincidchar <41> 3 <20> 4 <90000000> 2 endcidchar 1 begincidrange <8100><8101> 1 endcidrange" ;
 : UNICODE$ ( -- str )
    s" 3 begincodespacerange <00><7F> <8100><81FF> <90000000><90FFFFFF> endcodespacerange 5 beginbfchar <41><0042> <20><0078> <8100><0041> <8101><0043> <90000000><0044> endbfchar" ;
+: PAIR ( str str str str ^ARENA:arena -- ^PDF:index )
+   {: base:str bf:str child:str cf:str a:^ :} base bf child cf a PDF-FIXTURE:CMAP-PAIR-DOCUMENT VEC:BYTES a PDF:INDEX ;
+: INHERITED ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" /CMapName /Base#Encoding def 2 begincodespacerange <00><7F> <8100><81FF> endcodespacerange 1 begincidrange <41><43> 8 endcidrange 1 beginnotdefchar <7F> 19 endnotdefchar" s" /CMapName /Base#23Encoding"
+   s" /Base#Encoding usecmap 1 begincodespacerange <9000><90FF> endcodespacerange 2 begincidchar <42> 4 <9001> 15 endcidchar" s" /UseCMap 4 0 R" a PAIR
+   5 0 PDF-REFERENCE:MAKE a PDF-CMAP:READ-CID {: m:^ :}
+   m s" A" 0 PDF-CMAP:NEXT-CID 1 T= 8 T=
+   m s" B" 0 PDF-CMAP:NEXT-CID 1 T= 4 T=
+   m s" C" 0 PDF-CMAP:NEXT-CID 1 T= 10 T=
+   m S\" \x7F" 0 PDF-CMAP:NEXT-CID 1 T= 19 T=
+   m 1 127 PDF-CMAP:NOTDEF 19 T=
+   m S\" \x81" 0 true PDF-CMAP:NEXT-CID-PART -1 T= 2drop
+   m S\" \x90\x01" 0 PDF-CMAP:NEXT-CID 2 T= 15 T=
+   s" /CMapName /BaseNameWhoseLengthExceedsTwentyFourBytes def 1 begincodespacerange <00><7F> endcodespacerange 1 beginbfrange <41><43><0041> endbfrange" s" "
+   s" /BaseNameWhoseLengthExceedsTwentyFourBytes usecmap 1 beginbfchar <42><005A> endbfchar" s" /UseCMap 4 0 R" a PAIR
+   5 0 PDF-REFERENCE:MAKE a PDF-CMAP:READ {: u:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   u s" ABC" 0 out PDF-CMAP:NEXT 1 T= u s" ABC" 1 out PDF-CMAP:NEXT 2 T= u s" ABC" 2 out PDF-CMAP:NEXT 3 T=
+   out VEC:BYTES s" AZC" T$=
+   s" " s" " s" /Identity-H usecmap 1 begincidchar <0002> 8 endcidchar" s" /UseCMap /Identity-H" a PAIR
+   5 0 PDF-REFERENCE:MAKE a PDF-CMAP:READ-CID {: ident:^ :}
+   ident S\" \x00\x01" 0 PDF-CMAP:NEXT-CID 2 T= 1 T=
+   ident S\" \x00\x02" 0 PDF-CMAP:NEXT-CID 2 T= 8 T=
+   [: s" /CMapName /Base def 1 begincodespacerange <00><7F> endcodespacerange" s" "
+      s" /Wrong usecmap" s" /UseCMap 4 0 R" a PAIR 5 0 PDF-REFERENCE:MAKE a PDF-CMAP:READ-CID drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /CMapName def /Wrong 1 begincodespacerange <00><7F> endcodespacerange" s" "
+      s" /Wrong usecmap" s" /UseCMap 4 0 R" a PAIR 5 0 PDF-REFERENCE:MAKE a PDF-CMAP:READ-CID drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" " s" /UseCMap 5 0 R" s" " s" /UseCMap 4 0 R" a PAIR 5 0 PDF-REFERENCE:MAKE a PDF-CMAP:READ-CID drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : FONT$ ( ^ARENA:arena -- str )
    {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    s" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" dup FS:FILE? 0= if
@@ -187,6 +216,14 @@ TYPED-VARIABLE CONFIG PROP:config
    font a MAPPING {: gids:str :}
    s" BT /F1 10 Tf 0.5 Tc 2 Tw <412081008101> Tj ET" bytes gids a DOCUMENT {: ix:^ :}
    ix [: ix swap font a PAGE ;] PDF:PAGES-EACH 1 T=
+   s" BT /F1 10 Tf 0.5 Tc 2 Tw <412081008101> Tj ET" bytes gids
+   s" /BaseEncoding usecmap 1 begincidchar <41> 3 endcidchar"
+   s" /BaseUnicode usecmap 1 beginbfchar <41><0042> endbfchar" s" /W [1 [500 600 700 800]]"
+   s" 3 begincodespacerange <00><7F> <8100><81FF> <90000000><90FFFFFF> endcodespacerange 3 begincidchar <41> 2 <20> 4 <90000000> 2 endcidchar 1 begincidrange <8100><8101> 1 endcidrange"
+   s" 3 begincodespacerange <00><7F> <8100><81FF> <90000000><90FFFFFF> endcodespacerange 5 beginbfchar <41><005A> <20><0078> <8100><0041> <8101><0043> <90000000><0044> endbfchar"
+   a PDF-FIXTURE:CID-INHERITED-DOCUMENT VEC:BYTES a PDF:INDEX {: inherited:^ :}
+   inherited [: inherited swap font a PAGE ;] PDF:PAGES-EACH 1 T=
+   inherited a RASTERED ix a RASTERED T$=
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: body:^ :}
    s" BT /F1 10 Tf <" body VEC:APPEND
    8191 0 do s" 41" body VEC:APPEND loop
@@ -195,7 +232,7 @@ TYPED-VARIABLE CONFIG PROP:config
    large [: large swap a LONG-PAGE ;] PDF:PAGES-EACH 1 T=
    bytes gids a RENDER-CASE ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a CASES a RECTANGLES a LONG-TOKENS
+   {: a:^ :} a CASES a RECTANGLES a LONG-TOKENS a INHERITED
    a FONT$ {: bytes:str :} bytes 0 FONT:OPEN {: native:FONT:font :}
    [: bytes native a FONT-CASES ;] [: native FONT:CLOSE ;] finally ;
 : RUN ( -- )

@@ -385,10 +385,15 @@ public
 : STANDARD-DOCUMENT ( str str ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str dict:str a:^ :} body dict s" " a STANDARD-RESOURCES ;
 private
-: CID-GEOMETRY-MAPS ( str str str n str str str str str str str ^ARENA:arena -- ^VEC:vector<u8> )
-   {: body:str font:str gids:str mode:n image:str dict:str mask:str maskdict:str encoding:str unicode:str widths:str a:^ :}
+: MAP-OBJECT+ ( str str n ^VEC:vector<u8> ^VEC:vector<n> -- )
+   {: body:str fields:str id:n v:^ offsets:^ :}
+   id v offsets OBJ+ s" << " v +$ fields v +$ s"  /Length " v +$
+   body STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$ body v +$ S\" \nendstream\nendobj\n" v +$ ;
+: CID-GEOMETRY-MAPS ( str str str n str str str str str str str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str font:str gids:str mode:n image:str dict:str mask:str maskdict:str encoding:str unicode:str widths:str base-encoding:str base-unicode:str a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
-   a ARENA:ALLOCATOR 19 [type] n VEC:NEW-N {: offsets:^ :}
+   base-encoding STR:LEN base-unicode STR:LEN or 0<> if 21 else 19 then {: objects:n :}
+   a ARENA:ALLOCATOR objects [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
    3 v offsets OBJ+ s" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R >>" v +$
    dict STR:LEN 0<> if s"  /XObject << /Im 16 0 R /Fm 17 0 R >>" v +$ then
@@ -402,13 +407,18 @@ private
    mode 1 = if s"  /CIDToGIDMap /Identity" v +$ then
    mode 2 >= if s"  /CIDToGIDMap 15 0 R" v +$ then
    S\"  >>\nendobj\n" v +$
-   unicode STR:LEN 0<> if unicode else
+   base-unicode STR:LEN 0<> if
+      unicode s" /UseCMap 20 0 R" 10 v offsets MAP-OBJECT+
+      base-unicode s" /CMapName /BaseUnicode" 20 v offsets MAP-OBJECT+
+   else unicode STR:LEN 0<> if unicode else
       gids STR:LEN 8 = if s" 1 begincodespacerange <0000><FFFF> endcodespacerange 3 beginbfchar <0001><0041> <0002><002E> <0003><0020> endbfchar"
-      else s" 1 begincodespacerange <0000><FFFF> endcodespacerange 1 beginbfchar <0001><0041> endbfchar" then then 10 0 v offsets a CONTENT+
+      else s" 1 begincodespacerange <0000><FFFF> endcodespacerange 1 beginbfchar <0001><0041> endbfchar" then then 10 0 v offsets a CONTENT+ then
    encoding STR:LEN 0<> if
-      12 v offsets OBJ+ s" << /Type /CMap /CMapName /MixedEncoding /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /Length " v +$
+      12 v offsets OBJ+ s" << /Type /CMap /CMapName /MixedEncoding /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> " v +$
+      base-encoding STR:LEN 0<> if s" /UseCMap 19 0 R " v +$ then s" /Length " v +$
       encoding STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$ encoding v +$ S\" \nendstream\nendobj\n" v +$
    then
+   base-encoding STR:LEN 0<> if base-encoding s" /Type /CMap /CMapName /BaseEncoding /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>" 19 v offsets MAP-OBJECT+ then
    11 v offsets OBJ+ S\" << /Type /FontDescriptor /FontName /Example /Flags 4 /FontBBox [-1000 -1000 2000 2000] /ItalicAngle 0 /Ascent 750 /Descent -250 /CapHeight 750 /StemV 80 /FontFile2 14 0 R >>\nendobj\n" v +$
    14 v offsets OBJ+ s" << /Length " v +$ font STR:LEN v NUMBER+
    s"  /Length1 " v +$ font STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$ font v +$ S\" \nendstream\nendobj\n" v +$
@@ -425,16 +435,26 @@ private
       mask v +$ S\" \nendstream\nendobj\n" v +$
    then
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
-   19 0 ?do v offsets i ROW+ loop
-   S\" trailer\n<< /Size 19 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+   objects 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size " v +$ objects v NUMBER+ S\"  /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 
 public
 : CID-ENCODING-DOCUMENT ( str str str str str str ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str font:str gids:str encoding:str unicode:str widths:str a:^ :}
-   body font gids 2 s" " s" " s" " s" " encoding unicode widths a CID-GEOMETRY-MAPS ;
+   body font gids 2 s" " s" " s" " s" " encoding unicode widths s" " s" " a CID-GEOMETRY-MAPS ;
+: CID-INHERITED-DOCUMENT ( str str str str str str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str font:str gids:str encoding:str unicode:str widths:str base-encoding:str base-unicode:str a:^ :}
+   body font gids 2 s" " s" " s" " s" " encoding unicode widths base-encoding base-unicode a CID-GEOMETRY-MAPS ;
+: CMAP-PAIR-DOCUMENT ( str str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: base:str base-fields:str child:str child-fields:str a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :} a ARENA:ALLOCATOR 6 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+ v offsets 3 PAGE+
+   base base-fields 4 v offsets MAP-OBJECT+ child child-fields 5 v offsets MAP-OBJECT+
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 6 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 : CID-GEOMETRY-MASKED ( str str str n str str str str ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str font:str gids:str mode:n image:str dict:str mask:str maskdict:str a:^ :}
-   body font gids mode image dict mask maskdict s" " s" " s" " a CID-GEOMETRY-MAPS ;
+   body font gids mode image dict mask maskdict s" " s" " s" " s" " s" " a CID-GEOMETRY-MAPS ;
 : CID-GEOMETRY-PAINT ( str str str n str str ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str font:str gids:str mode:n image:str dict:str a:^ :}
    body font gids mode image dict s" " s" " a CID-GEOMETRY-MASKED ;

@@ -12,6 +12,7 @@ require src/lib/sort.f
 require src/lib/string.f
 require src/lib/utf8-scalar.f
 require src/lib/spool.f
+require src/lib/cursor.f
 
 package PDF-CMAP
 private
@@ -25,6 +26,8 @@ STRUCTURE range OPAQUE DERIVE addr
 public
 STRUCTURE cmap OPAQUE DERIVE addr
    FIELD owner ^ARENA:arena
+   FIELD base ^cmap
+   FIELD name str
    FIELD spaces ^VEC:vector<^range>
    FIELD ranges ^VEC:vector<^range>
    FIELD notdef ^VEC:vector<^range>
@@ -51,6 +54,11 @@ STRUCTURE reader DERIVE addr
    FIELD width n
    FIELD low n
    FIELD high n
+   FIELD naming bool
+   FIELD base-name bool
+   FIELD used-base bool
+   FIELD defined bool
+   FIELD name-token bool
 ;STRUCTURE
 : NEW ( ^ARENA:arena bool -- ^cmap )
    {: a:^ cid:bool :} a ARENA:ALLOCATOR [type] cmap ALLOC:NEW {: m:^ :}
@@ -88,7 +96,7 @@ STRUCTURE reader DERIVE addr
 : START ( ^reader n -- )
    {: r:^ kind:n :} r READER-KIND @ 0<> r READER-LAST @ 0< or if PDF:E-SYNTAX throw then
    kind 1 <> if kind 4 >= r READER-MAP @ CMAP-CID @ xor if PDF:E-STREAM-FORM throw then then
-   kind r READER-KIND ! r READER-LAST @ r READER-COUNT ! 0 r READER-PHASE ! ;
+   true r READER-DEFINED ! kind r READER-KIND ! r READER-LAST @ r READER-COUNT ! 0 r READER-PHASE ! ;
 : END ( ^reader n -- )
    {: r:^ kind:n :}
    r READER-KIND @ kind <> r READER-COUNT @ 0<> or r READER-PHASE @ 0<> or if PDF:E-SYNTAX throw then
@@ -109,7 +117,9 @@ STRUCTURE reader DERIVE addr
    word s" endnotdefchar" STR:= if r 6 END true exit then
    word s" beginnotdefrange" STR:= if r 7 START true exit then
    word s" endnotdefrange" STR:= if r 7 END true exit then
-   word s" usecmap" STR:= if PDF:E-STREAM-FORM throw then
+   word s" usecmap" STR:= if
+      r READER-BASE-NAME @ 0= r READER-USED-BASE @ or r READER-DEFINED @ or r READER-KIND @ 0<> or if PDF:E-STREAM-FORM throw then
+      true r READER-USED-BASE ! -1 r READER-LAST ! true exit then
    false ;
 : NUMBER-IN ( n ^reader -- )
    {: value:n r:^ :} r READER-KIND @ {: group:n :}
@@ -144,11 +154,12 @@ STRUCTURE reader DERIVE addr
    r READER-LOW @ {: lo:n :} r READER-KIND @ 2 = if r lo lo dest false ADD r FINISH-ENTRY exit then
    r READER-PHASE @ 2 = if r lo r READER-HIGH @ dest false ADD r FINISH-ENTRY exit then
    r lo lo dest false ADD lo r READER-HIGH @ = if 4 r READER-PHASE ! else lo 1+ r READER-LOW ! then ;
-\ Keep only enough spelling for grammar words and escaped /WMode.
+\ Keep grammar spelling and a literal PostScript name (127 bytes plus
+\ the marker). Ignored long boilerplate stays bounded.
 \ Decimal values are folded independently, including arbitrary leading zeros.
 : TOKEN-TEXT ( str ^reader -- )
    {: part:str r:^ :} r READER-TOKEN @ {: b:^ :}
-   24 b VEC:COUNT - part STR:LEN min {: take:n :}
+   r READER-NAME-TOKEN @ if 128 else 24 then b VEC:COUNT - part STR:LEN min {: take:n :}
    part 0 take STR:SLICE b VEC:APPEND
    part STR:LEN take > if true r READER-OVERFLOW ! then
    r READER-NUMERIC @ if part STR:LEN 0 ?do part i BYTE 48 - {: digit:n :}
@@ -157,12 +168,31 @@ STRUCTURE reader DERIVE addr
          r READER-NUMBER @ dup 9223372036854775807 digit - 10 / > if drop true r READER-NUMBER-BAD !
          else 10 * digit + r READER-NUMBER ! then then
    loop then ;
+: SET-NAME ( str ^cmap -- )
+   {: raw:str m:^ :}
+   raw STR:LEN 128 > if PDF:E-STREAM-FORM throw then
+   m CMAP-NAME @ STR:LEN 0<> if raw m CMAP-NAME @ STR:= 0= if PDF:E-SYNTAX throw then exit then
+   raw m CMAP-OWNER @ ARENA:COPY m CMAP-NAME ! ;
+: DICT-NAME ( str ^cmap ^ARENA:arena -- )
+   {: raw:str m:^ tmp:^ :}
+   raw STR:LEN 382 > if PDF:E-STREAM-FORM throw then
+   tmp ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   raw v PDF:NAME+ v VEC:BYTES m SET-NAME ;
+: NAME-IN ( str ^reader -- )
+   {: token:str r:^ :} r READER-MAP @ {: m:^ :}
+   r READER-NAMING @ if
+      r READER-OVERFLOW @ if PDF:E-STREAM-FORM throw then token m SET-NAME false r READER-NAMING ! exit then
+   r READER-OVERFLOW @ if exit then
+   token s" /CMapName" STR:= if true r READER-NAMING ! exit then
+   m CMAP-BASE @ dup NULL-PTR <> if CMAP-NAME @ token STR:= r READER-BASE-NAME ! else drop then ;
 : TEXT-END ( ^reader -- )
-   {: r:^ :} r READER-NUMERIC @ if r READER-NUMBER-BAD @ if PDF:E-SYNTAX throw then r READER-NUMBER @ r NUMBER-IN exit then
+   {: r:^ :} r READER-NUMERIC @ if false r READER-BASE-NAME ! r READER-NUMBER-BAD @ if PDF:E-SYNTAX throw then r READER-NUMBER @ r NUMBER-IN exit then
    r READER-WMODE @ if PDF:E-SYNTAX throw then
    r READER-TOKEN @ VEC:BYTES {: token:str :}
-   r READER-OVERFLOW @ 0= if token r CONTROL if exit then then
+   r READER-OVERFLOW @ 0= if token r CONTROL if false r READER-BASE-NAME ! exit then then
+   false r READER-BASE-NAME !
    r READER-KIND @ 0<> r READER-WMODE @ or if PDF:E-SYNTAX throw then
+   r READER-NAME-TOKEN @ if token r NAME-IN then
    r READER-OVERFLOW @ 0= r READER-MAP @ CMAP-CID @ and if token s" /WMode" PDF:NAME= if true r READER-WMODE ! then then -1 r READER-LAST ! ;
 : WORD? ( PDF:token-kind -- bool )
    MATCH PDF:token-kind word OF true ENDOF name OF false ENDOF hex-string OF false ENDOF literal OF false ENDOF
@@ -170,11 +200,18 @@ STRUCTURE reader DERIVE addr
 : HEX? ( PDF:token-kind -- bool )
    MATCH PDF:token-kind hex-string OF true ENDOF word OF false ENDOF name OF false ENDOF literal OF false ENDOF
       array-open OF false ENDOF array-close OF false ENDOF dict-open OF false ENDOF dict-close OF false ENDOF eof OF false ENDOF ;MATCH ;
+: NAME? ( PDF:token-kind -- bool )
+   MATCH PDF:token-kind name OF true ENDOF word OF false ENDOF hex-string OF false ENDOF literal OF false ENDOF
+      array-open OF false ENDOF array-close OF false ENDOF dict-open OF false ENDOF dict-close OF false ENDOF eof OF false ENDOF ;MATCH ;
 : MAP-PART ( str PDF:token-kind bool ^reader -- )
    {: part:str kind:PDF:token-kind final:bool r:^ :}
    r READER-FRAGMENT @ 0= if
       r READER-TOKEN @ 0 VEC:RESIZE-N false r READER-OVERFLOW ! false r READER-NUMBER-BAD ! 0 r READER-NUMBER !
       kind WORD? r READER-NUMERIC ! true r READER-FRAGMENT !
+      kind NAME? r READER-NAME-TOKEN !
+      \ Only the immediately following literal name can declare CMapName.
+      kind NAME? 0= if false r READER-NAMING ! then
+      kind WORD? 0= kind NAME? 0= and if false r READER-BASE-NAME ! then
       kind HEX? r READER-KIND @ 0<> and if
          r DEST? r READER-DEST ! r READER-SOURCE @ 0 VEC:RESIZE-N
          kind r READER-DECODER @ PDF-CONTENT:DECODE-START then
@@ -226,7 +263,8 @@ STRUCTURE reader DERIVE addr
    loop ;
 : FINISH ( ^reader -- ^cmap )
    {: r:^ :} r READER-KIND @ 0<> r READER-WMODE @ or if PDF:E-SYNTAX throw then
-   r READER-MAP @ {: m:^ :} m CMAP-SPACES @ VEC:COUNT 0= if PDF:E-SYNTAX throw then
+   r READER-MAP @ {: m:^ :}
+   m CMAP-SPACES @ VEC:COUNT 0= m CMAP-BASE @ NULL-PTR = and if PDF:E-SYNTAX throw then
    m CMAP-SPACES @ ORDER-SPACES m CMAP-RANGES @ ORDER
    m CMAP-CID @ if m CMAP-NOTDEF @ ORDER then m ;
 : READER ( ^cmap ^ARENA:arena -- ^reader )
@@ -242,19 +280,52 @@ STRUCTURE reader DERIVE addr
    {: ix:^ ref:PDF:reference m:^ tmp:^ :} m tmp READER {: r:^ :} tmp PDF:LEXER {: l:^ :}
    ix ref [: l swap [: r MAP-PART ;] PDF:FEED-TOKEN-PARTS ;] PDF:STREAM-EACH drop
    l [: r MAP-PART ;] PDF:FINISH-FRAGMENTS r FINISH ;
+: IDENTITY ( ^ARENA:arena ^ARENA:arena -- ^cmap )
+   {: owner:^ tmp:^ :} owner true NEW {: m:^ :}
+   s" /Identity-H" m SET-NAME m tmp READER {: r:^ :}
+   2 r READER-WIDTH ! r 0 65535 s" " true ADD r 0 65535 0 false ADD-CID m ;
+: SAME-REF? ( PDF:reference PDF:reference -- bool )
+   PDF-REFERENCE:UNMAKE {: b:n bg:n :} PDF-REFERENCE:UNMAKE {: a:n ag:n :} a b = ag bg = and ;
+: VALUE-OF ( ^PDF:index str ^CURSOR:cursor -- str )
+   {: ix:^ raw:str c:^ :} raw STR:LEN 0= if raw exit then ix raw c PDF:RESOLVE c PDF:VALUE ;
+\ Adobe TN 5014 permits five nested levels. Keep distinct maps instead of
+\ expanding inherited source ranges or copying their mappings per child.
+: READ-TREE ( ^PDF:index PDF:reference bool ^ARENA:arena ^ARENA:arena ^VEC:vector<PDF:reference> -- ^cmap )
+   {: ix:^ ref:PDF:reference cid:bool owner:^ tmp:^ seen:^ :}
+   seen VEC:COUNT 0 ?do seen i VEC:AT @ ref SAME-REF? if PDF:E-SYNTAX throw then loop
+   seen VEC:COUNT 5 >= if PDF:E-STREAM-FORM throw then ref seen VEC:PUSH !
+   owner cid NEW {: m:^ :}
+   tmp ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   ix ref c PDF:OBJECT c PDF:VALUE {: dict:str :}
+   ix ix dict s" /CMapName" c PDF:MEMBER c VALUE-OF {: name:str :}
+   name STR:LEN 0<> if name STR:DATA c@ 47 <> if PDF:E-SYNTAX throw then name m tmp DICT-NAME then
+   cid if ix ix dict s" /WMode" c PDF:MEMBER c VALUE-OF dup STR:LEN 0<> if
+      PDF:UNSIGNED 0<> if PDF:E-STREAM-FORM throw then else drop then then
+   ix dict s" /UseCMap" c PDF:MEMBER {: base:str :}
+   ix base c VALUE-OF {: value:str :}
+   value STR:LEN 0<> value s" null" STR:= 0= and if
+      value STR:DATA c@ 47 = if
+         cid value s" /Identity-H" PDF:NAME= and seen VEC:COUNT 5 < and if owner tmp IDENTITY else PDF:E-STREAM-FORM throw then
+      else ix base c PDF:REF-OF cid owner tmp seen recurse then m CMAP-BASE !
+   then ix ref m tmp READ-IN ;
+: READ-ROOT ( ^PDF:index PDF:reference bool ^ARENA:arena ^ARENA:arena -- ^cmap )
+   {: ix:^ ref:PDF:reference cid:bool owner:^ tmp:^ :}
+   tmp ARENA:ALLOCATOR 0 [type] PDF:reference VEC:NEW {: seen:^ :}
+   ix ref cid owner tmp seen READ-TREE ;
+: READ-MAP ( ^PDF:index PDF:reference bool ^ARENA:arena -- ^cmap )
+   {: ix:^ ref:PDF:reference cid:bool owner:^ :} ARENA:NEW {: tmp:^ :}
+   [: ix ref cid owner tmp READ-ROOT ;] [: tmp ARENA:RELEASE ;] finally ;
 public
 : PARSE ( str ^ARENA:arena -- ^cmap )
    {: raw:str a:^ :} a false NEW {: m:^ :} ARENA:NEW {: tmp:^ :}
    [: raw m tmp PARSE-IN ;] [: tmp ARENA:RELEASE ;] finally ;
 : READ ( ^PDF:index PDF:reference ^ARENA:arena -- ^cmap )
-   {: ix:^ ref:PDF:reference a:^ :} a false NEW {: m:^ :} ARENA:NEW {: tmp:^ :}
-   [: ix ref m tmp READ-IN ;] [: tmp ARENA:RELEASE ;] finally ;
+   {: ix:^ ref:PDF:reference a:^ :} ix ref false a READ-MAP ;
 : PARSE-CID ( str ^ARENA:arena -- ^cmap )
    {: raw:str a:^ :} a true NEW {: m:^ :} ARENA:NEW {: tmp:^ :}
    [: raw m tmp PARSE-IN ;] [: tmp ARENA:RELEASE ;] finally ;
 : READ-CID ( ^PDF:index PDF:reference ^ARENA:arena -- ^cmap )
-   {: ix:^ ref:PDF:reference a:^ :} a true NEW {: m:^ :} ARENA:NEW {: tmp:^ :}
-   [: ix ref m tmp READ-IN ;] [: tmp ARENA:RELEASE ;] finally ;
+   {: ix:^ ref:PDF:reference a:^ :} ix ref true a READ-MAP ;
 private
 : FIRST-RANGE ( ^VEC:vector<^range> n n -- ^range )
    {: v:^ width:n code:n :}
@@ -267,6 +338,12 @@ private
 : FIND ( ^VEC:vector<^range> n n -- ^range )
    {: v:^ width:n code:n :}
    v width code FIRST-RANGE dup NULL-PTR <> if dup RANGE-LOW @ code > if drop NULL-PTR then then ;
+: FIND-IN ( ^cmap n n bool -- ^range )
+   {: m:^ width:n code:n notdef:bool :}
+   m begin dup NULL-PTR <> while {: here:^ :}
+      notdef if here CMAP-NOTDEF @ else here CMAP-RANGES @ then width code FIND
+      dup NULL-PTR <> if exit then drop here CMAP-BASE @
+   repeat drop NULL-PTR ;
 : UTF16-EACH ( n [ n -- n ] ^VEC:vector<u8> -- )
    {: len:n byte out:^ :}
    0 begin dup len < while {: at:n :}
@@ -306,27 +383,34 @@ private
       byte row RANGE-LOW @ shift OCTET < byte row RANGE-HIGH @ shift OCTET > or if false unloop exit then
    loop true ;
 : IN-SPACE? ( ^cmap n n -- bool )
-   {: m:^ width:n code:n :} m CMAP-SPACES @ {: spaces:^ :}
-   spaces VEC:COUNT 0 ?do spaces i VEC:AT @ {: row:^ :}
-      row RANGE-WIDTH @ width = if row width code SPACE-CODE? if true unloop exit then then
-   loop false ;
+   {: m:^ width:n code:n :}
+   m begin dup NULL-PTR <> while {: here:^ :} here CMAP-SPACES @ {: spaces:^ :}
+      spaces VEC:COUNT 0 ?do spaces i VEC:AT @ {: row:^ :}
+         row RANGE-WIDTH @ width = if row width code SPACE-CODE? if true unloop exit then then
+      loop here CMAP-BASE @
+   repeat drop false ;
+: MATCH-SPACE ( n n n n bool ^cmap -- n n bool )
+   {: available:n prefix-code:n found-width:n found-code:n prefix:bool here:^ :}
+   here CMAP-SPACES @ {: spaces:^ :}
+   found-width found-code prefix spaces VEC:COUNT 0 ?do {: found:n code:n more:bool :}
+      spaces i VEC:AT @ {: row:^ :} row RANGE-WIDTH @ {: width:n :}
+      available width min {: count:n :} prefix-code available count - 8 * rshift {: value:n :}
+      row count value SPACE-CODE? if count width = if
+         found 0<> found width <> and if PDF:E-SYNTAX throw then width value more
+      else found code true then else found code more then
+   loop ;
 : SOURCE-CODE ( ^cmap str n bool -- n n )
    {: m:^ raw:str pos:n partial:bool :}
    pos 0< pos raw STR:LEN >= or if PDF:E-REFERENCE throw then
    raw STR:LEN pos - 4 min {: available:n :} raw pos available STR:SLICE CODE {: prefix-code:n :}
-   m CMAP-SPACES @ {: spaces:^ :}
-   0 0 false spaces VEC:COUNT 0 ?do {: found:n code:n prefix:bool :}
-      spaces i VEC:AT @ {: row:^ :} row RANGE-WIDTH @ {: width:n :}
-      available width min {: count:n :} prefix-code available count - 8 * rshift {: value:n :}
-      row count value SPACE-CODE? if count width = if
-         found 0<> if PDF:E-SYNTAX throw then width value prefix
-      else found code true then else found code prefix then
-   loop {: width:n code:n prefix:bool :}
+   0 0 false m begin dup NULL-PTR <> while {: found:n code:n prefix:bool here:^ :}
+      available prefix-code found code prefix here MATCH-SPACE here CMAP-BASE @
+   repeat drop {: width:n code:n prefix:bool :}
    m CMAP-CID @ prefix and if width 0<> if PDF:E-SYNTAX throw then partial if 0 0 exit then then
    width 0= if PDF:E-REFERENCE throw then width code ;
 : UNICODE-APPEND ( ^cmap n n ^VEC:vector<u8> -- )
    {: m:^ width:n code:n out:^ :}
-   m CMAP-RANGES @ width code FIND {: row:^ :}
+   m width code false FIND-IN {: row:^ :}
    row NULL-PTR = if PDF:E-REFERENCE throw then
    row RANGE-MAPPED @ code row RANGE-LOW @ - out UTF16-ADDED ;
 public
@@ -345,13 +429,13 @@ public
 \ The source code remains independent of the actual descendant CID.
 : NOTDEF ( ^cmap n n -- n )
    {: m:^ width:n code:n :} m CMAP-CID @ 0= if PDF:E-STREAM-FORM throw then
-   m CMAP-NOTDEF @ width code FIND dup NULL-PTR = if drop 0 else RANGE-CID @ then ;
+   m width code true FIND-IN dup NULL-PTR = if drop 0 else RANGE-CID @ then ;
 : NEXT-CID-PART ( ^cmap str n bool -- n n n )
    {: m:^ raw:str pos:n partial:bool :}
    m CMAP-CID @ 0= if PDF:E-STREAM-FORM throw then
    m raw pos partial SOURCE-CODE {: width:n code:n :}
    width 0= if 0 0 -1 exit then
-   m CMAP-RANGES @ width code FIND dup NULL-PTR <> if
+   m width code false FIND-IN dup NULL-PTR <> if
       dup RANGE-CID @ swap RANGE-LOW @ - code + code pos width + exit then drop
    m width code NOTDEF code pos width + ;
 : NEXT-CID ( ^cmap str n -- n n )

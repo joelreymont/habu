@@ -252,7 +252,6 @@ private
    enc STR:LEN 0= if PDF:E-STREAM-FORM throw then
    enc STR:DATA c@ 47 = if PDF:E-STREAM-FORM throw then
    enc s" /WMode" f LOOK dup STR:LEN 0<> if PDF:UNSIGNED 0<> if PDF:E-STREAM-FORM throw then else drop then
-   enc s" /UseCMap" f LOOK STR:LEN 0<> if PDF:E-STREAM-FORM throw then
    f FONTS-INDEX @ enc f CURSOR PDF:REF-OF
    f FONTS-OWNER @ PDF-CMAP:READ-CID p FACE-CID-CMAP ! ;
 : COMPOSITE ( str ^face ^fonts -- )
