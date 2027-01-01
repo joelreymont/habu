@@ -807,18 +807,20 @@ HB-TARGET-LINUX? [if]
 \ (locked pages). madvise is syscall 28. Clobbers rcx, rdx and r11.
 : PAGES-DROP, ( -- )  RDX DONTNEED IMM32,  28 SYS, ;
 
-\ ( addr len -- 0|-1 ). A process at its mapping limit (vm.max_map_count) is
-\ refused, with ENOMEM, a munmap that would split a mapping: the span's pages
-\ go back instead.
-: MUNMAP-ROW ( -- )
+\ Releases the rsi bytes mapped at rdi: rax 0, carry when refused. A process at
+\ its mapping limit (vm.max_map_count) is refused, with ENOMEM, a munmap that
+\ would split a mapping, and anonymous mappings beside each other are one: the
+\ span's pages go back instead. Clobbers rcx and r11, as a system call does.
+: SPAN-RELEASE, ( -- )
    X64CODE:LBL X64CODE:LBL {: failed:label done:label :}
-   RSI POP, RDI POP,  UNMAP,  C-AE done JCC,
-   failed ENOMEM-ONLY,  PAGES-DROP,  C-AE done JCC,
-   failed X64CODE:LBL,  RAX -1 >IMM32 ASM-SINK ENC-MOV-RI32
-   done X64CODE:LBL,  0 G-PUSH ;
+   UNMAP,  C-AE done JCC,
+   failed ENOMEM-ONLY,
+   RDX ASM-SINK ENC-PUSH  PAGES-DROP,  RDX ASM-SINK ENC-POP
+   failed X64CODE:LBL,  SYS-CARRY,
+   done X64CODE:LBL, ;
 
 \ rax = the refusal to resize the rsi bytes at rdi to rdx: a shrink refused as
-\ MUNMAP-ROW's munmap is gives back the pages past the new size and goes to
+\ SPAN-RELEASE,'s munmap is gives back the pages past the new size and goes to
 \ done with rdi's address and 0, any other refusal to failed. Clobbers r8.
 : SHRINK-REFUSED, ( label label -- ) {: failed:label done:label :}
    failed ENOMEM-ONLY,
@@ -832,11 +834,14 @@ HB-TARGET-LINUX? [if]
 [then]
 
 HB-TARGET-LINUX? 0= [if]
-\ ( addr len -- 0|-1 ).
-: MUNMAP-ROW ( -- )  RSI POP, RDI POP,  UNMAP, SYS-PUSH ;
+\ Releases the rsi bytes mapped at rdi: rax 0, carry when refused.
+: SPAN-RELEASE, ( -- ) UNMAP, ;
 
 : SHRINK-REFUSED, ( label label -- ) 2drop ;
 [then]
+
+\ ( addr len -- 0|-1 ).
+: MUNMAP-ROW ( -- )  RSI POP, RDI POP,  SPAN-RELEASE,  SYS-PUSH ;
 
 \ ( addr old-bytes new-bytes -- addr' ior ): addr and -1, the mapping as it
 \ was, for a new length that is not positive or a remapping that fails.
@@ -3130,7 +3135,7 @@ MARK-NOTES 4 4 * CELL * + constant MARK-FRAME
    RDI RDI ASM-SINK ENC-TEST-RR  C-E publish JCC,
    RSI RDI ADDRESS-CELLS:INDEX-SLOTS MOV-LOAD,
    RSI ADDRESS-CELLS:INDEX-HEADER CELL-BYTES,
-   UNMAP-NOTE,  UNMAP,  C-B discard JCC,
+   UNMAP-NOTE,  SPAN-RELEASE,  C-B discard JCC,
    NOTE+,
    publish X64CODE:LBL,
    RSI RSP MARK-NEW MOV-LOAD,
@@ -3166,7 +3171,7 @@ MARK-NOTES 4 4 * CELL * + constant MARK-FRAME
    RDI RDX ASM-SINK ENC-MOV-RR
    RSI R11 ADDRESS-CELLS:CAP-FIELD MOV-LOAD,
    RSI 3 >IMM8 ASM-SINK ENC-SHL-RI8
-   UNMAP-NOTE,  UNMAP,  C-B discard JCC,
+   UNMAP-NOTE,  SPAN-RELEASE,  C-B discard JCC,
    NOTE+,  MARK-HEADER,
    moved X64CODE:LBL, ;
 
@@ -3353,7 +3358,7 @@ MARK-NOTES 4 4 * CELL * + constant MARK-FRAME
    discard X64CODE:LBL,
    X64CODE:LBL {: kept:label :}
    RDI RSP MARK-NEW MOV-LOAD,  RSI RSP MARK-LEN MOV-LOAD,
-   UNMAP-NOTE,  UNMAP,  C-B kept JCC,  NOTE+,
+   UNMAP-NOTE,  SPAN-RELEASE,  C-B kept JCC,  NOTE+,
    kept X64CODE:LBL,
    full X64CODE:LBL,
    \ Every branch here leaves the header, rows and index whole, so the throw is
@@ -4187,7 +4192,7 @@ variable GROW-CELL
    RDI BODY-TEXT:BASE-CELL CELL@,
    RDI RDI ASM-SINK ENC-TEST-RR  C-E fresh JCC,
    RSI BODY-TEXT:SIZE-CELL CELL@,
-   UNMAP,
+   SPAN-RELEASE,
    fresh X64CODE:LBL,
    RAX TCSIG-A-CELL CELL@,  RDI BODY-TEXT:BASE-CELL CELL@,
    RAX RDI ASM-SINK ENC-SUB-RR

@@ -521,7 +521,7 @@ $4111 constant CLONE-VFORK              \ CLONE_VM | CLONE_VFORK | SIGCHLD
    RAX SPN-STACK FRAME!, ;
 
 : SPAWN-UNMAP-STACK, ( -- )
-   RDI SPN-STACK FRAME@,  SPAWN-STACK-LEN,  NR-MUNMAP SYS, ;
+   RDI SPN-STACK FRAME@,  SPAWN-STACK-LEN,  SPAN-RELEASE, ;
 
 \ Blocks every signal on this thread, its mask kept at SPN-MASK, the full set
 \ staged in SPN-ACTION's first cell; rax and CF answer as SYS,.

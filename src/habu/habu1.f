@@ -526,6 +526,43 @@ private
    SP SP LINUX-SPAWN-FRAME ADDI,
    9 G-PUSH ;
 
+\ madvise is Linux arm64's syscall 233 (include/uapi/asm-generic/unistd.h) and
+\ Darwin's 75 (xnu bsd/kern/syscalls.master).
+: MADVISE-SYS, ( -- )
+   HB-TARGET-LINUX? IF 233 ELSE 75 THEN SYS, ;
+
+12 constant LINUX-ENOMEM
+4 constant LINUX-DONTNEED    \ include/uapi/asm-generic/mman-common.h
+
+\ x0 = a failed Linux call's answer: goes to the label unless it is -ENOMEM.
+\ Clobbers x16.
+: ENOMEM-ONLY, ( label -- ) {: failed:label :}
+   16 LINUX-ENOMEM 1- MOVN,  0 16 CMP,  C-NE failed BCOND, ;
+
+\ Gives back the pages of the x1 bytes at x0: x0 = 0, or to the label when
+\ Linux refuses (locked pages). Clobbers x2, x8 and x16.
+: PAGES-DROP, ( label -- ) {: failed:label :}
+   2 LINUX-DONTNEED MOVZ,  MADVISE-SYS,  C-CS failed BCOND, ;
+
+\ A process at its mapping limit (vm.max_map_count) is refused, with ENOMEM, a
+\ munmap that would split a mapping, and anonymous mappings beside each other
+\ are one: the span's pages go back instead. x0 = 0, or -1 when refused.
+: LINUX-MUNMAP ( -- )
+   LBL LBL {: failed:label done:label :}
+   2 0 0 ADDI,
+   NR-MUNMAP SYS,  C-CC done BCOND,
+   failed ENOMEM-ONLY,
+   0 2 0 ADDI,  failed PAGES-DROP,  done B,
+   failed LBL,  0 0 MOVN,
+   done LBL, ;
+
+public
+\ Releases the x1 bytes mapped at x0: x0 = 0, or not 0 when the system refuses.
+\ On Linux clobbers x2, x8 and x16; on macOS what a system call does.
+: SPAN-RELEASE, ( -- )
+   HB-TARGET-LINUX? IF LINUX-MUNMAP ELSE NR-MUNMAP SYS, THEN ;
+private
+
 \ spawn-fds on Linux, over LINUX-SPAWN's frame, the request's cells copied to
 \ SPAWN-ABI's offsets.
 \
@@ -573,7 +610,7 @@ $4111 constant LINUX-CLONE-VFORK        \ CLONE_VM | CLONE_VFORK | SIGCHLD
 
 : LINUX-SPAWN-UNMAP-STACK ( -- )
    0 SP LINUX-SPAWN-STACK-OFF LDR,  LINUX-SPAWN-STACK-LEN
-   NR-MUNMAP SYS, ;
+   SPAN-RELEASE, ;
 
 \ Blocks every signal on this thread, its mask kept at MASK-OFF, the full set
 \ staged in ACTION-OFF's first cell; x9 0, or -errno.
@@ -2074,42 +2111,12 @@ private
    failed LBL,  0 0 MOVZ,  1 0 MOVN,
    done LBL,  0 G-PUSH  1 G-PUSH ;
 
-\ madvise is Linux arm64's syscall 233 (include/uapi/asm-generic/unistd.h) and
-\ Darwin's 75 (xnu bsd/kern/syscalls.master).
-: MADVISE-SYS, ( -- )
-   HB-TARGET-LINUX? IF 233 ELSE 75 THEN SYS, ;
-
 : BMADVISE ( -- )                  \ ( addr len advice -- 0|-1 )
    2 G-POP  1 G-POP  0 G-POP  MADVISE-SYS,  SYS-PUSH ;
 
-12 constant LINUX-ENOMEM
-4 constant LINUX-DONTNEED    \ include/uapi/asm-generic/mman-common.h
-
-\ x0 = a failed Linux call's answer: goes to the label unless it is ENOMEM.
-\ Clobbers x10.
-: ENOMEM-ONLY, ( label -- ) {: failed:label :}
-   SYS-ERRNO,  10 LINUX-ENOMEM CMPI,  C-NE failed BCOND, ;
-
-\ Gives back the pages of the x1 bytes at x0: x0 = 0, or to the label when
-\ Linux refuses (locked pages). Clobbers x2, x8 and x16.
-: PAGES-DROP, ( label -- ) {: failed:label :}
-   2 LINUX-DONTNEED MOVZ,  MADVISE-SYS,  C-CS failed BCOND, ;
-
-\ A process at its mapping limit (vm.max_map_count) is refused, with ENOMEM, a
-\ munmap that would split a mapping: the span's pages go back instead.
-: LINUX-MUNMAP ( -- )
-   LBL LBL {: failed:label done:label :}
-   1 G-POP  0 G-POP  9 0 0 ADDI,
-   NR-MUNMAP SYS,  C-CC done BCOND,
-   failed ENOMEM-ONLY,
-   0 9 0 ADDI,  failed PAGES-DROP,  done B,
-   failed LBL,  0 0 MOVN,
-   done LBL,  0 G-PUSH ;
-
 : BMUNMAP ( -- )                   \ ( addr len -- 0|-1 )
-   HB-TARGET-LINUX? IF LINUX-MUNMAP exit THEN
-   1 G-POP  0 G-POP
-   NR-MUNMAP SYS,  SYS-PUSH ;
+   1 G-POP  0 G-POP  SPAN-RELEASE,
+   HB-TARGET-LINUX? IF 0 G-PUSH ELSE SYS-PUSH THEN ;
 
 \ Bit 0 of each byte of x12, gathered into its low byte, byte k's at bit k:
 \ the product puts byte k's bit at bit 56+k, and no other term reaches them.
@@ -2165,7 +2172,7 @@ private
 \ x0 = Linux's refusal to resize the x1 bytes at x9 to x2: a shrink refused as
 \ LINUX-MUNMAP's munmap is gives back the pages past the new size and goes to
 \ done with x9's address and 0, any other refusal to failed. Clobbers x0-x2, x8,
-\ x10, x12-x14 and x16.
+\ x12-x14 and x16.
 : LINUX-SHRINK, ( label label -- ) {: failed:label done:label :}
    failed ENOMEM-ONLY,
    2 1 CMP,  C-CS failed BCOND,
@@ -4784,7 +4791,7 @@ package ENGINE-EMIT
    5 XREG-RBASE TCSIG-A-CELL LDR,  6 5 12 SUB,  6 13 CMP,  C-CS done BCOND,
       5 5 11 ADD,  5 5 12 SUB,  5 XREG-RBASE TCSIG-A-CELL STR,
    done LBL,
-   0 12 0 ADDI,  1 XREG-RBASE BODY-TEXT:SIZE-CELL LDR,  NR-MUNMAP SYS,
+   0 12 0 ADDI,  1 XREG-RBASE BODY-TEXT:SIZE-CELL LDR,  SPAN-RELEASE,
    fresh LBL,
    11 XREG-RBASE BODY-TEXT:BASE-CELL STR,  10 XREG-RBASE BODY-TEXT:CAP-CELL STR,
    1 10 4 LSLI,  1 1 10 ADD,  1 XREG-RBASE BODY-TEXT:SIZE-CELL STR,

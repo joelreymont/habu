@@ -1584,7 +1584,7 @@ MARK-NOTES 16 cells + constant MARK-FRAME-BYTES
 \ and goes to full.
 : MARK-DISCARD ( label -- ) {: full:label :}
    PROVIDED-XT:MEM-MUNMAP 0 1 31 MARK-NOTE
-   NR-MUNMAP SYS,  0 full CBNZ,  MARK-NOTE+  full B, ;
+   SPAN-RELEASE,  0 full CBNZ,  MARK-NOTE+  full B, ;
 
 \ Gives each note to PROVIDED-XT:MEMORY-CELL's word, ret and fp from the calling
 \ primitive's frame record, with the lock let go: the word may mark cells.
@@ -1699,7 +1699,7 @@ MARK-NOTES 16 cells + constant MARK-FRAME-BYTES
    NR-MMAP SYS, C-CS full BCOND,
    0 mapped CBNZ,
       1 SP 144 LDR, 1 1 3 LSLI, 1 1 ADDRESS-CELLS:INDEX-HEADER ADDI,
-      NR-MUNMAP SYS, full B,
+      SPAN-RELEASE, full B,
    mapped LBL,
    1 SP 144 LDR, 1 1 3 LSLI, 1 1 ADDRESS-CELLS:INDEX-HEADER ADDI,
    PROVIDED-XT:MEM-MAP-ANON 1 31 0 MARK-NOTE  MARK-NOTE+
@@ -1720,7 +1720,7 @@ MARK-NOTES 16 cells + constant MARK-FRAME-BYTES
    1 0 ADDRESS-CELLS:INDEX-SLOTS LDR,
    1 1 3 LSLI, 1 1 ADDRESS-CELLS:INDEX-HEADER ADDI,
    PROVIDED-XT:MEM-MUNMAP 0 1 31 MARK-NOTE
-   NR-MUNMAP SYS, 0 released CBZ,
+   SPAN-RELEASE, 0 released CBZ,
       0 SP 152 LDR, 1 SP 144 LDR,
       1 1 3 LSLI, 1 1 ADDRESS-CELLS:INDEX-HEADER ADDI,
       full MARK-DISCARD
@@ -1853,7 +1853,7 @@ MARK-NOTES 16 cells + constant MARK-FRAME-BYTES
       3 MAP-ANON-PRIVATE LIT64, 4 0 MOVN, 5 0 MOVZ,
       NR-MMAP SYS, C-CS full BCOND,
       0 copied CBNZ,
-      10 SP 144 LDR, 1 10 3 LSLI, NR-MUNMAP SYS, full B,
+      10 SP 144 LDR, 1 10 3 LSLI, SPAN-RELEASE, full B,
    copied LBL,
       1 SP 144 LDR, 1 1 3 LSLI,
       PROVIDED-XT:MEM-MAP-ANON 1 31 0 MARK-NOTE  MARK-NOTE+
@@ -1874,7 +1874,7 @@ MARK-NOTES 16 cells + constant MARK-FRAME-BYTES
       11 commit CBZ,
       0 5 0 ADDI, 1 4 ADDRESS-CELLS:CAP-FIELD LDR, 1 1 3 LSLI,
       PROVIDED-XT:MEM-MUNMAP 0 1 31 MARK-NOTE
-      NR-MUNMAP SYS, 0 released CBZ,
+      SPAN-RELEASE, 0 released CBZ,
       0 SP 152 LDR, 1 SP 144 LDR, 1 1 3 LSLI,
       full MARK-DISCARD
    released LBL,

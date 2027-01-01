@@ -108,6 +108,7 @@ SUITE signature-nesting
 HB-TARGET-LINUX? [if]
 SUITE map-limit
    test/map-limit-test.f
+   test/map-limit-tables-test.f
 ;SUITE
 [then]
 
