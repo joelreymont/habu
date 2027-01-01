@@ -557,4 +557,15 @@ public
    10 v offsets OBJ+ S\" << /Type /OCG /Name (hidden) >>\nendobj\n" v +$
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 11 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 11 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+: DIFFERENT-FONTS ( str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str first:str second:str a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al VEC:NEW-BYTES {: v:^ :} al 10 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R /F2 9 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
+   body 4 0 v offsets a CONTENT+
+   8 v offsets OBJ+ first v +$ S\" \nendobj\n" v +$
+   9 v offsets OBJ+ second v +$ S\" \nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   10 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 10 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 ;package
