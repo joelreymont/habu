@@ -88,6 +88,9 @@ The WEBP test needs libwebp 7 (libwebp.so.7; on macOS Homebrew webp's
 libwebp.7.dylib) on the loader path.
 The native raster test also needs Cairo 2 (libcairo.so.2; on macOS
 Homebrew cairo) for its low-level image surfaces and paint operations.
+The standard PDF faces require fonts-urw-base35 on Linux; the exact OTF files
+are used from /usr/share/fonts/opentype/urw-base35. Include
+src/lib/pdf-encoding-NOTICES.txt in the application bundle LICENSES directory.
 The JPEG row codec needs libjpeg-turbo (Ubuntu's libjpeg-turbo8/libjpeg-dev)
 and the small error/scanline ABI shim from tools/native/jpeg-rows.c.
 On a Linux build host, build the shim for the host target and place it in

@@ -7,6 +7,7 @@ require src/lib/pdf-text.f
 require src/lib/pdf-graphics.f
 require src/lib/span.f
 require src/lib/pdf-font.f
+require src/lib/font.f
 require src/lib/pdf.f
 require src/lib/raster.f
 require src/lib/arena.f
@@ -202,8 +203,75 @@ EXPORT PDF-IMAGE:TILES-IN
    {: h:n :} ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
    [: h a owner IMAGE-MARK-IN ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
 : IMAGE-MEMORY ( -- ) 200 IMAGE-MARK 2000 IMAGE-MARK T= ;
+: STANDARD-GLYPH ( str n r r r ^VEC:vector<u8> ^VEC:vector<r> -- )
+   {: raw:str code:n off:r width:r step:r out:^ advances:^ :}
+   raw out VEC:APPEND width advances VEC:PUSH ! ;
+: STANDARD-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> ^VEC:vector<r> ^PDF-RENDER:page -- r )
+   {: raw:str g:^ matrix:PDF-GRAPHICS:matrix fonts:^ out:^ advances:^ render:^ :}
+   raw g fonts [: out advances STANDARD-GLYPH ;] PDF-FONT:GLYPHS-EACH {: expected:r :}
+   raw g matrix render PDF-RENDER:SHOW expected f= TTRUE expected ;
+: STANDARD-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena str r -- )
+   {: ix:^ p:^ a:^ expected:str width:r :}
+   ix p a PDF-FONT:OPEN {: fonts:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   a ARENA:ALLOCATOR 0 [type] r VEC:NEW {: advances:^ :}
+   ix p fonts 200 a PDF-RENDER:OPEN-VISIBLE {: render:^ :}
+   [: ix p [: fonts PDF-FONT:RESOLVE ;] [: fonts out advances render STANDARD-SHOW ;]
+      [: render PDF-RENDER:PAINT ;] [: render PDF-RENDER:IMAGE ;] ['] PDF-RENDER:CHECK PDF-TEXT:PAGE-VISIT-PAINTED
+      out VEC:BYTES expected T$=
+      advances VEC:COUNT 3 T= advances 0 VEC:AT @ width f- fabs 0.00001 f< TTRUE
+      render 1 PDF-RENDER:VISIBLE? TTRUE render 2 PDF-RENDER:VISIBLE? TTRUE
+      render 3 PDF-RENDER:VISIBLE? TTRUE ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+: STANDARD-CASE ( str str str r ^ARENA:arena -- )
+   {: body:str dict:str expected:str width:r a:^ :}
+   body dict a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a expected width STANDARD-PAGE ;] PDF:PAGES-EACH 1 = TTRUE ;
+: STANDARD-FAMILY ( str r ^ARENA:arena -- )
+   {: name:str width:r a:^ :}
+   SB-RESET s" << /Type /Font /Subtype /Type1 /BaseFont " SB-APPEND name SB-APPEND s"  >>" SB-APPEND
+   s" BT /F1 20 Tf 20 20 Td (A) Tj 35 0 Td (') Tj 30 0 Td (.) Tj ET" SB$ S\" A\xe2\x80\x99." width a STANDARD-CASE ;
+EXPORT PDF-FONT:FONT-AT
+EXPORT PDF-FONT:GEOMETRY
+EXPORT FONT:FONT>N
+: SHARED-STANDARD-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena ^^PDF-FONT:fonts ^n -- )
+   {: ix:^ p:^ a:^ slot:^ witness:^ :}
+   slot @ NULL-PTR = if ix p a PDF-FONT:OPEN slot ! then
+   slot @ {: fonts:^ :}
+   s" /F1" p PDF-PAGE:RESOURCES @ fonts PDF-FONT:RESOLVE {: id:n :}
+   fonts id PDF-FONT:UNITS TTRUE 1000 T=
+   fonts id FONT-AT fonts GEOMETRY MATCH option
+      none OF PDF:E-STREAM-FORM throw ENDOF some OF FONT>N ENDOF ;MATCH {: identity:n :}
+   witness @ 0= if identity witness ! else identity witness @ T= then ;
+: SHARED-STANDARD ( ^ARENA:arena -- )
+   {: a:^ :} 10 true a PDF-FIXTURE:SHARED-FONT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] ^PDF-FONT:fonts ALLOC:NEW {: slot:^ :}
+   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: witness:^ :}
+   [: ix [: ix swap a slot witness SHARED-STANDARD-PAGE ;] PDF:PAGES-EACH 10 T= ;]
+   [: slot @ dup NULL-PTR <> if PDF-FONT:CLOSE else drop then ;] finally ;
+: STANDARD-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   a SHARED-STANDARD
+   s" /Helvetica" 13.34 a STANDARD-FAMILY s" /Helvetica-Bold" 14.44 a STANDARD-FAMILY
+   s" /Helvetica-Oblique" 13.34 a STANDARD-FAMILY s" /Helvetica-BoldOblique" 14.44 a STANDARD-FAMILY
+   s" /Times-Roman" 14.44 a STANDARD-FAMILY s" /Times-Bold" 14.44 a STANDARD-FAMILY
+   s" /Times-Italic" 12.22 a STANDARD-FAMILY s" /Times-BoldItalic" 13.34 a STANDARD-FAMILY
+   s" /Courier" 12.0 a STANDARD-FAMILY s" /Courier-Bold" 12.0 a STANDARD-FAMILY
+   s" /Courier-Oblique" 12.0 a STANDARD-FAMILY s" /Courier-BoldOblique" 12.0 a STANDARD-FAMILY
+   s" BT /F1 20 Tf 20 20 Td (A) Tj 35 0 Td (B) Tj 30 0 Td (C) Tj ET"
+   s" << /Type /Font /Subtype /Type1 /BaseFont /Symbol >>" S" ΑΒΧ" 14.44 a STANDARD-CASE
+   s" BT /F1 20 Tf 20 20 Td <21> Tj 35 0 Td <22> Tj 30 0 Td <80> Tj ET"
+   s" << /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats >>" S" ✁✂❨" 19.48 a STANDARD-CASE
+   s" BT /F1 20 Tf 20 20 Td (A') Tj 30 0 Td (.) Tj ET"
+   s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>" S\" A\xe2\x80\x99." 13.34 a STANDARD-CASE
+   s" BT /F1 20 Tf 20 20 Td (A') Tj 30 0 Td (.) Tj ET"
+   s" << /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>" s" A'." 12.0 a STANDARD-CASE
+   s" BT /F1 20 Tf 20 20 Td (A') Tj 30 0 Td (.) Tj ET"
+   s" << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>" S\" A\xe2\x80\x99." 14.44 a STANDARD-CASE
+   s" BT /F1 20 Tf 20 20 Td (A') Tj 30 0 Td (.) Tj ET"
+   s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 39 /LastChar 65 /Widths [500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500] >>"
+   S\" A\xe2\x80\x99." 10.0 a STANDARD-CASE ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a IMAGE-CASES IMAGE-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES then ;
+   {: a:^ :} a PAINT-CASES a IMAGE-CASES IMAGE-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a STANDARD-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE

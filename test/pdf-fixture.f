@@ -331,6 +331,18 @@ public
 
 \ A real embedded CIDFontType2. The mapping stream may be omitted, named
 \ Identity, plain, or Flate-compressed, independent of the ToUnicode CMap.
+\ A nonembedded built-in PDF font. The caller supplies the exact dictionary,
+\ including any encoding or width override; no inherited fixture policy.
+: STANDARD-DOCUMENT ( str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str dict:str a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al VEC:NEW-BYTES {: v:^ :} al 9 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
+   body 4 0 v offsets a CONTENT+
+   8 v offsets OBJ+ dict v +$ S\" \nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   9 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 : CID-GEOMETRY-PAINT ( str str str n str str ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str font:str gids:str mode:n image:str dict:str a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}

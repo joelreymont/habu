@@ -71,6 +71,7 @@ FUNCTION: FONT-DESTROY hb_font_destroy ( ^u8 -- ) ;FUNCTION
 FUNCTION: FONT-REFERENCE hb_font_reference ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: NOMINAL-GLYPH hb_font_get_nominal_glyph ( ^u8 n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: GLYPH-EXTENTS hb_font_get_glyph_extents ( ^u8 n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: NATIVE-ADVANCE hb_font_get_glyph_h_advance ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: DRAW-FUNCS hb_draw_funcs_create ( -- nullable<u8> ) ;FUNCTION
 FUNCTION: DRAW-FUNCS-DROP hb_draw_funcs_destroy ( ^u8 -- ) ;FUNCTION
 FUNCTION: DRAW-FUNCS-FREEZE hb_draw_funcs_make_immutable ( ^u8 -- ) ;FUNCTION
@@ -282,6 +283,13 @@ public
    scalar 0< scalar $10FFFF > or if 0 false exit then
    handle GEOMETRY-REF 2drop {: geometry:^ :}
    [: geometry scalar NOMINAL ;] [: geometry FONT-DESTROY ;] finally ;
+\ Advance in exact design units for an already resolved glyph identity.
+: GLYPH-ADVANCE ( font n -- n n bool )
+   {: handle:font glyph:n :}
+   handle GEOMETRY-REF {: geometry:^ units:n count:n :}
+   [: glyph 0 < glyph count >= or if 0 units false
+      else geometry glyph NATIVE-ADVANCE units true then ;]
+   [: geometry FONT-DESTROY ;] finally ;
 : UNITS ( font -- n )
    {: handle:font :} LOCK [: handle FONT-NODE UPEM @ ;] [: UNLOCK ;] finally ;
 \ Exact native glyph extents, y increasing upwards, design-unit coordinates
