@@ -331,14 +331,6 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    GT-OUT$ -1 GDB-ACCOUNT
    s" PASS: profiler state survives a clock query" type cr ;
 
-: GDB-PROFILER-LIMIT1 ( -- )   \ limit 1 must attribute (not drop) the only sample
-   GE-HB-RESET
-   1 GDB-PROF-SRC
-   GDB-PROF-RUN
-   99 s" profiler limit 1 auto-report exit(99)" GE-EXPECT-RC
-   GT-OUT$ 1 GDB-ACCOUNT
-   s" PASS: profiler limit 1 attributes the interrupted sample" type cr ;
-
 : GDB-PROFILER-EXACT ( n -- )   \ the buckets sum to samples, at least the limit, at the auto-report
    {: lim:n :}
    GE-HB-RESET
@@ -348,7 +340,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    GT-OUT$ lim GDB-ACCOUNT ;
 
 : GDB-PROFILER-EXACT-ALL ( -- )
-   1 GDB-PROFILER-EXACT
+   1 GDB-PROFILER-EXACT         \ limit 1 must attribute (not drop) the only sample
    2 GDB-PROFILER-EXACT
    5 GDB-PROFILER-EXACT
    s" PASS: profiler sample totals are exact (sum == samples >= limit)" type cr ;
@@ -400,28 +392,32 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" PASS: no deferred sample names its own word as its caller" type cr
    s" PASS: prof-report attributes every deferred sample" type cr ;
 
-\ Runs GDB-BUSY under one prof-on line, which prints the ns from before prof-on
-\ to after prof-off (outer) and those GDB-BUSY took (inner).
+\ The clock weighs elapsed time, not instructions. Wait for 100 default-rate
+\ intervals and print the time from before prof-on to after prof-off (outer)
+\ and the wait itself (inner), without burning CPU to make time pass.
 : GDB-PROF-RATE-RUN ( str -- )
    {: arm:str :}
    GE-HB-RESET
    GDB-SRC-PROF
-   s" : GDB-BUSY ( -- ) 800000000 begin 1- dup dup * drop dup 0= until drop ;" GE-SRC-LINE
+   s" require src/lib/task.f" GE-SRC-LINE
+   s" : GDB-WAIT ( -- ) 100 >MS TASK:SLEEP ;" GE-SRC-LINE
    s" : GDB-SPANS ( n n n n -- ) {: a:n b:n c:n d:n :}" GE-SRC-LINE
    s\"    s\" outer \" type d a - .  s\" inner \" type c b - . cr ;" GE-SRC-LINE
    arm GE-SRC-LINE
    GDB-PROF-RUN ;
 
 \ The samples weigh whole intervals of armed time, which a late signal does not
-\ shorten, so at usec they come to at most outer; GDB-BUSY being nearly all of
+\ shorten, so at usec they come to at most outer; the wait being nearly all of
 \ it, at least half of inner.
 : GDB-RATE-HELD? ( n -- bool ) {: usec:n :}
    GT-OUT$ GDB-SAMPLES usec * 1000 * {: took:n :}
-   took  GT-OUT$ s" outer" GDB-FIELD <=
-   took 2 *  GT-OUT$ s" inner" GDB-FIELD >= and ;
+   GT-OUT$ s" inner" GDB-FIELD {: inner:n :}
+   inner 100000000 >=
+   took GT-OUT$ s" outer" GDB-FIELD <= and
+   took 2 * inner >= and ;
 
 : GDB-PROFILER-RATE ( -- )
-   s" 100 prof-rate mono-ns 0 prof-on mono-ns GDB-BUSY mono-ns prof-off mono-ns GDB-SPANS prof-report"
+   s" 100 prof-rate mono-ns 0 prof-on mono-ns GDB-WAIT mono-ns prof-off mono-ns GDB-SPANS prof-report"
    GDB-PROF-RATE-RUN
    s" profiler non-default rate" GE-EXPECT-OK
    GT-OUT$ s" usec" GDB-FIELD 100 <> if
@@ -430,7 +426,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    100 GDB-RATE-HELD? 0= if
       s" the samples at 100 us do not weigh the time armed" GE-FAIL
    then
-   s" mono-ns 0 prof-on mono-ns GDB-BUSY mono-ns prof-off mono-ns GDB-SPANS prof-report"
+   s" mono-ns 0 prof-on mono-ns GDB-WAIT mono-ns prof-off mono-ns GDB-SPANS prof-report"
    GDB-PROF-RATE-RUN
    s" profiler default rate" GE-EXPECT-OK
    GT-OUT$ s" usec" GDB-FIELD 1000 <> if
@@ -452,8 +448,8 @@ variable GDB-CUT      \ GDB-AFTER's cut point
 : GDB-PROFILER-SLOW ( -- )
    GE-HB-RESET
    GDB-SRC-PROF
-   GDB-DELAY-SRC
-   s" 1500000 prof-rate 0 prof-on 4000000000 GDB-DELAY prof-off prof-report" GE-SRC-LINE
+   s" require src/lib/task.f" GE-SRC-LINE
+   s" 1500000 prof-rate 0 prof-on 4000 >MS TASK:SLEEP prof-off prof-report" GE-SRC-LINE
    GDB-PROF-RUN
    s" profiler 1.5 s interval" GE-EXPECT-OK
    GT-OUT$ s" usec" GDB-FIELD 1500000 <> if
@@ -550,7 +546,7 @@ variable GDB-SKEWED
    E-PROF-RATE s" <input>:2:4" GDB-THROWN$
    s" an uncaught prof-rate -1 reports E-PROF-RATE" GE-EXPECT-ERR-HAS
    GT-OUT$ STR:LEN 0<> if s" the line after an uncaught prof-rate -1 ran" GE-FAIL then
-   S\" : GDB-REJECT ( -- n ) [: -1 prof-rate ;] catch ; : GDB-PAST ( -- n ) [: 9223372036000000 prof-rate ;] catch ; : GDB-MAX ( -- n ) [: 100000000999999 prof-rate ;] catch ; GDB-MAX s\" within \" type . cr 250 prof-rate GDB-REJECT negate s\" rejected \" type . cr GDB-PAST negate s\" past \" type . cr 0 prof-on GDB-BUSY prof-off prof-report"
+   S\" : GDB-REJECT ( -- n ) [: -1 prof-rate ;] catch ; : GDB-PAST ( -- n ) [: 9223372036000000 prof-rate ;] catch ; : GDB-MAX ( -- n ) [: 100000000999999 prof-rate ;] catch ; GDB-MAX s\" within \" type . cr 250 prof-rate GDB-REJECT negate s\" rejected \" type . cr GDB-PAST negate s\" past \" type . cr 0 prof-on GDB-WAIT prof-off prof-report"
    GDB-PROF-RATE-RUN
    s" a caught prof-rate -1" GE-EXPECT-OK
    GT-OUT$ s" rejected" GDB-FIELD E-PROF-RATE negate <> if
@@ -848,7 +844,6 @@ variable GDB-SKEWED
    GDB-PROFILER-OWNER
    GDB-PROFILER-CLOCK
    GDB-PROFILER-CLOCK-CALLER
-   GDB-PROFILER-LIMIT1
    GDB-PROFILER-EXACT-ALL
    GDB-PROFILER-QUAL
    GDB-PROFILER-OFF
