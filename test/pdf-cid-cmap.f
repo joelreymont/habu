@@ -18,12 +18,10 @@ require src/lib/font.f
 require src/lib/fs.f
 require src/lib/fmath.f
 require src/lib/test/assert.f
-package PDF-CMAP
-public
-: TEST-PARTS ( ^cmap -- n ) CMAP-RANGES @ VEC:COUNT ;
-;package
 package CID-CMAP-TEST
 private
+EXPORT PDF-CMAP:CMAP-RANGES
+: TEST-PARTS ( ^PDF-CMAP:cmap -- n ) CMAP-RANGES @ VEC:COUNT ;
 TYPED-VARIABLE CONFIG PROP:config
 : HEX+ ( n n -- ) {: code:n width:n :}
    code width 2 * FMT:HEX-WIDTH$ SB-APPEND ;
@@ -92,7 +90,7 @@ TYPED-VARIABLE CONFIG PROP:config
    {: a:^ :}
    s" 1 begincodespacerange <0000><FFFF> endcodespacerange 2 begincidrange <0000><FFFF> 0 <8000><8001> 10 endcidrange 1 begincidchar <8001> 7 endcidchar"
       a PDF-CMAP:PARSE-CID {: cid:^ :}
-   cid PDF-CMAP:TEST-PARTS 4 T=
+   cid TEST-PARTS 4 T=
    cid S\" \x7F\xFF" 0 PDF-CMAP:NEXT-CID 2 T= 32767 T=
    cid S\" \x80\x00" 0 PDF-CMAP:NEXT-CID 2 T= 10 T=
    cid S\" \x80\x01" 0 PDF-CMAP:NEXT-CID 2 T= 7 T=
@@ -100,7 +98,7 @@ TYPED-VARIABLE CONFIG PROP:config
    cid S\" \xFF\xFF" 0 PDF-CMAP:NEXT-CID 2 T= 65535 T=
    s" 1 begincodespacerange <0000><FFFF> endcodespacerange 1 begincidchar <8000> 7 endcidchar 1 begincidrange <0000><FFFF> 0 endcidrange"
       a PDF-CMAP:PARSE-CID {: covered:^ :}
-   covered PDF-CMAP:TEST-PARTS 1 T=
+   covered TEST-PARTS 1 T=
    covered S\" \x80\x00" 0 PDF-CMAP:NEXT-CID 2 T= 32768 T=
    s" 2 begincodespacerange <00><7F> <8000><80FF> endcodespacerange 2 beginnotdefrange <00><7F> 19 <01><03> 6 endnotdefrange 2 begincidrange <8000><8003> 10 <8001><8001> 20 endcidrange"
       a PDF-CMAP:PARSE-CID {: mixed:^ :}

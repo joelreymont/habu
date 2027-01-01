@@ -28,21 +28,17 @@ require src/lib/webp.f
 require src/lib/ieee754.f
 require src/lib/test/assert.f
 
-package PDF-IMAGE-RESAMPLE
-private
-: SPOOL-IN? ( ^PDF:index n n n n ^ARENA:arena -- bool )
-   {: ix:^ mw:n mh:n bw:n bh:n a:^ :}
-   ix ix 9 0 PDF-REFERENCE:MAKE PDF:ENCODED-STREAM mw 1 8 a PDF-IMAGE-STREAM:OPEN
-   mw mh bw bh 8 a OPEN RESAMPLE-SPOOL @ NULL-PTR <> ;
-public
-: TEST-SPOOL? ( ^PDF:index n n n n -- bool )
-   {: ix:^ mw:n mh:n bw:n bh:n :} ARENA:NEW {: a:^ :}
-   [: ix mw mh bw bh a SPOOL-IN? ;] [: a ARENA:RELEASE ;] finally ;
-;package
-
 package PDF-RENDER-TEST
 private
 HB-TARGET-WINDOWS? 0= [if]
+EXPORT PDF-IMAGE-RESAMPLE:RESAMPLE-SPOOL
+: SPOOL-IN? ( ^PDF:index n n n n ^ARENA:arena -- bool )
+   {: ix:^ mw:n mh:n bw:n bh:n a:^ :}
+   ix ix 9 0 PDF-REFERENCE:MAKE PDF:ENCODED-STREAM mw 1 8 a PDF-IMAGE-STREAM:OPEN
+   mw mh bw bh 8 a PDF-IMAGE-RESAMPLE:OPEN RESAMPLE-SPOOL @ NULL-PTR <> ;
+: TEST-SPOOL? ( ^PDF:index n n n n -- bool )
+   {: ix:^ mw:n mh:n bw:n bh:n :} ARENA:NEW {: a:^ :}
+   [: ix mw mh bw bh a SPOOL-IN? ;] [: a ARENA:RELEASE ;] finally ;
 TYPED-VARIABLE CONFIG PROP:config
 : PIX ( ^RASTER:surface n n -- n n n )
    {: s:^ x:n y:n :} s RASTER:PIXELS {: bytes:str w:n h:n stride:n :}
@@ -1088,7 +1084,7 @@ EXPORT FONT:FONT>N
 : SCALED-IN ( n n n n bool bool ^ARENA:arena ^ARENA:arena -- )
    {: mw:n mh:n bw:n bh:n stencil:bool inverted:bool a:^ owner:^ :}
    mw mh bw bh stencil inverted 0 a SCALED-DOC {: ix:^ :}
-   stencil 0= if ix mw mh bw bh PDF-IMAGE-RESAMPLE:TEST-SPOOL? mw 4096 > mh bh < and xor 0= TTRUE then
+   stencil 0= if ix mw mh bw bh TEST-SPOOL? mw 4096 > mh bh < and xor 0= TTRUE then
    a ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :}
    ix [: ix swap [: 2drop -1 ;] [: 2drop drop 0.0 ;] [: drop drop 2drop ;]
       [: ix mw mh bw bh stencil inverted count owner SCALED-IMAGE ;] [: drop ;] PDF-TEXT:PAGE-VISIT-PAINTED ;] PDF:PAGES-EACH 1 T=
