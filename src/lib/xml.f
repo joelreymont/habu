@@ -28,7 +28,8 @@ require src/lib/xml/write.f
 \ tag follows at once, as in `<br></br>`, and skips, with no event, such an
 \ element's end tag that does not close the open element, for HTML inside XML
 \ such as an Office VML text box. Offsets are zero-based source
-\ bytes, a BOM included. Tables grow with the document, so depth, attributes
+\ bytes, a BOM included, except UTF-16 input has canonical UTF-8 lexical
+\ offsets. Tables grow with the document, so depth, attributes
 \ and bindings are bounded only by memory. A failed NEXT poisons the reader:
 \ later reads are E-STATE and CLOSE still consumes it. An input code
 \ (E-MALFORMED, E-TRUNCATED, E-UTF8, E-UTF16, E-SCALAR, E-ENTITY, E-NAMESPACE,

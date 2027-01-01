@@ -24,6 +24,7 @@ require src/lib/arena.f
 require src/lib/be.f
 require src/lib/encoding/data.f
 require src/lib/encoding/fault.f
+require src/lib/encoding/part.f
 require src/lib/encoding/iso-2022-jp.f
 require src/lib/le.f
 require src/lib/span.f
@@ -453,22 +454,15 @@ private
 
 \ ---- a text in parts -------------------------------------------------------
 
-\ A sequence is at most four bytes, so three more complete any a part's end
-\ cut.
-3 constant HELD-MOST
-6 constant JOINED-BYTES
-
 ENUM text-state start text ;ENUM
 
 public
 
-\ What a part's end left: the state, the count of bytes held at the front of
-\ `joined`, where the next part's first bytes go after them, and what
-\ ISO-2022-JP's decoder keeps. Zero-filled storage is ready for a text.
+\ The state after the last part, the boundary bytes it left, and ISO-2022-JP's
+\ decoder state. Zero-filled storage is ready for a text.
 STRUCTURE decoder OPAQUE DERIVE addr
    FIELD state text-state
-   FIELD held n
-   BUFFER joined JOINED-BYTES
+   FIELD carry carry
    FIELD jp jp-kept
 ;STRUCTURE
 
@@ -477,24 +471,8 @@ private
 : READY ( ^decoder -- )
    {: d :}
    construct text-state start d DECODER-STATE !
-   0 d DECODER-HELD !
    JP-START d DECODER-JP ! ;
 
-: AFTER ( str n -- str )
-   {: s:str at:n :}
-   s STR:DATA at + s STR:LEN at - >str ;
-
-: HOLD ( str ^decoder -- )
-   {: s:str d :}
-   s d DECODER-JOINED SPAN:COPY
-   s STR:LEN d DECODER-HELD ! ;
-
-\ The held bytes and the part's first ones.
-: JOIN ( str ^decoder -- str )
-   {: s:str d :}
-   d DECODER-HELD @  s STR:LEN HELD-MOST min {: held:n more:n :}
-   s STR:DATA more >str  d DECODER-JOINED held SPAN:SKIP  SPAN:COPY
-   d DECODER-JOINED held more + SPAN:TAKE SPAN:$ ;
 
 \ The bytes of the mark at a text's start, or -1 while more bytes may make one.
 : MARK-END ( str encoding bool -- n )
@@ -511,12 +489,6 @@ private
       s len i - UTF8:CUT? if len i - unloop exit then
    loop
    len ;
-
-: UTF16-UNCUT ( str [ ^u8 -- n ] -- n )
-   {: s:str read :}
-   s STR:LEN dup 2 mod - {: len:n :}
-   len 0= if 0 exit then
-   len  len 2 - s read UNIT@ UTF16:HIGH? if 2 - then ;
 
 : UNCUT ( str encoding -- n )
    {: s:str e:encoding :}
@@ -578,11 +550,10 @@ private
       start OF s e last MARK-END ENDOF
       text OF 0 ENDOF
    ;MATCH {: at:n :}
-   at 0 < if s d HOLD 0 exit then
+   at 0 < if 0 exit then
    s at AFTER e last v kept d DECODE-ON at + {: end:n :}
    last if end exit then
    construct text-state text d DECODER-STATE !
-   s end AFTER d HOLD
    end ;
 
 public
@@ -592,15 +563,14 @@ public
 \ byte given was below $80 and none was ESC, SO or SI, the encoding may change
 \ between any two but UTF-16 and `replacement`, which do not read those bytes as
 \ ASCII: held bytes are read in the encoding of the part after them.
+private
+: ADVANCE-PART ( str bool encoding ^VEC:vector<u8> ^decoder -- n )
+   {: piece:str last:bool e:encoding v:^ d :}
+   piece e last v d ADVANCE ;
+public
 : DECODE-PART
    ( ^ENCODING:decoder str ENCODING:encoding bool ^VEC:vector<u8> -- )
    {: d s:str e:encoding last:bool v:^ :}
-   s STR:LEN 0=  last 0=  and if exit then
-   d DECODER-HELD @ {: held:n :}
-   held 0= if s e last v d ADVANCE drop exit then
-   s d JOIN {: joined:str :}
-   joined STR:LEN held - s STR:LEN = if joined e last v d ADVANCE drop exit then
-   joined e false v d ADVANCE held - {: at:n :}
-   s at AFTER e last v d ADVANCE drop ;
-
+   d DECODER-CARRY s last
+   [: e v d ADVANCE-PART ;] FEED ;
 ;package

@@ -10,6 +10,8 @@ require src/lib/heap.f
 require src/lib/reason.f
 require src/lib/test/counting-allocator.f
 require src/lib/property.f
+require src/lib/utf16.f
+require src/lib/xml/source.f
 
 package XML-TEST
 using XML
@@ -841,7 +843,7 @@ variable SEEN
    s" " E-MALFORMED INPUT-BAD
    s" <a>&amp" E-TRUNCATED INPUT-BAD
    s" <!DOCTYPE a [<!ELEMENT a ANY>]><a/>" E-DTD INPUT-BAD
-   s\" \xFF\xFE<a/>" E-ENCODING INPUT-BAD
+   s\" \xFF\xFE\z\z" E-ENCODING INPUT-BAD
    s" <?xml version='1.0' encoding='UTF-16'?><a/>" E-ENCODING INPUT-BAD
    s" <a>&#12<later" 1 8 INPUT-SET
    INPUT-FAILURE E-ENTITY T=
@@ -868,6 +870,60 @@ variable SEEN
    s" <a/>" 1 2 INPUT-SET
    INPUT-FAILURE -9299 T= ;
 
+: UTF16-DOC ( str bool bool -- ^VEC:vector<u8> )
+   {: doc:str be:bool bom:bool :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   bom if s\" \xFF\xFE" v VEC:APPEND then
+   doc v UTF16:APPEND-UTF8>LE
+   be if
+      v VEC:BYTES STR:DATA {: p:^ :}
+      v VEC:COUNT 0 ?do
+         p i + c@ p i + 1+ c@ p i + c! p i + 1+ c!
+      2 +loop
+   then
+   v ;
+
+: UTF16-EVENTS ( bool bool -- )
+   {: be:bool bom:bool :}
+   bom if s" <?xml version='1.0' encoding='UTF-16'?>" else
+      be if s" <?xml version='1.0' encoding='UTF-16BE'?>"
+      else s" <?xml version='1.0' encoding='UTF-16LE'?>" then
+   then {: decl:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   decl v VEC:APPEND s" <a>é😀中</a>" v VEC:APPEND
+   v VEC:BYTES be bom UTF16-DOC {: bytes:^ :}
+   12 1 do
+      bytes VEC:BYTES i $7FFFFFFFFFFFFFFF INPUT-SET
+      INPUT-OPEN XML-KIND:PI NEXT= 0 decl STR:LEN RAW=
+      XML-KIND:START NEXT= decl STR:LEN 3 RAW= s" a" NAME=
+      XML-KIND:TEXT NEXT= decl STR:LEN 3 + 9 RAW= s" é😀中" TEXT=
+      XML-KIND:END NEXT= XML-KIND:EOF NEXT= XML:CLOSE
+   loop
+   bytes VEC:DELETE v VEC:DELETE ;
+
+: UTF16-REBASE ( -- )
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   s" <?xml version='1.0' encoding='UTF-16LE'?>" v VEC:APPEND
+   s" <r>" v VEC:APPEND 2000 0 ?do s" <a/>" v VEC:APPEND loop
+   s" </r>" v VEC:APPEND
+   v VEC:BYTES false false UTF16-DOC {: bytes:^ :}
+   bytes VEC:BYTES 17 $7FFFFFFFFFFFFFFF INPUT-SET
+   INPUT-OPEN XML-KIND:PI NEXT= XML-KIND:START NEXT=
+   0 DEEP-BAD !
+   2000 0 ?do XML-KIND:START 1 EVENTS XML-KIND:END 1 EVENTS loop
+   DEEP-BAD @ 0 T=
+   XML-KIND:END NEXT= v VEC:COUNT 4 - 4 RAW=
+   XML-KIND:EOF NEXT= XML:CLOSE
+   bytes VEC:DELETE v VEC:DELETE ;
+: INPUT-UTF16 ( -- )
+   false false UTF16-EVENTS false true UTF16-EVENTS
+   true false UTF16-EVENTS true true UTF16-EVENTS
+   s\" \xFF\xFE<\z" E-TRUNCATED INPUT-BAD
+   s\" \xFF\xFE<" E-UTF16 INPUT-BAD
+   s\" \xFF\xFE\z\xD8" E-UTF16 INPUT-BAD
+   s\" \xFE\xFF\xDC\z" E-UTF16 INPUT-BAD
+   s" <?xml version='1.0' encoding='UTF-8'?><a/>" false true UTF16-DOC {: wrong:^ :}
+   wrong VEC:BYTES E-ENCODING INPUT-BAD wrong VEC:DELETE ;
 \ A rejection's text: the place, what was expected, the token found and the fix.
 : SAID ( n str -- ) {: code:n ws:str :}
    code REASON:TEXT$ ws T$=
@@ -1581,6 +1637,8 @@ INPUT-LARGE-SCOPE
 INPUT-NAMESPACE-SCOPES
 INPUT-DEEP-CHAIN
 INPUT-FAILURES
+INPUT-UTF16
+UTF16-REBASE
 REJECTION-TEXTS
 HTML-VOID-ELEMENTS
 MARKUP-TEXTS

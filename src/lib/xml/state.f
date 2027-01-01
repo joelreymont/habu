@@ -1,10 +1,16 @@
 \ state.f - XML reader state: INIT, INIT-INPUT, INIT-SOURCE, CLOSE, DISPOSE and the
 \ accessors; part of package XML (src/lib/xml.f). Offsets are absolute bytes of the
-\ stream, a BOM included. Open frames' names and live bindings are copied once into
+\ stream, a BOM included, except UTF-16 input uses canonical UTF-8 lexical
+\ offsets. Open frames' names and live bindings are copied once into
 \ scope storage: by an input reader when it first releases the bytes they were read
 \ from, by any reader before it keeps a decoded URI after them.
 
 require src/lib/xml/source.f
+require src/lib/encoding/part.f
+require src/lib/utf16.f
+require src/lib/be.f
+require src/lib/le.f
+require src/lib/reason.f
 require src/lib/utf8-scalar.f
 require src/lib/vector.f
 require src/lib/allocator.f
@@ -76,6 +82,8 @@ STRUCTURE stream DERIVE addr
    FIELD token ^VEC:vector<u8>
    FIELD line n
    FIELD column n
+   FIELD sniffed bool
+   FIELD decoder ENCODING:carry
 ;STRUCTURE
 
 ENUM mode DERIVE eq legacy-utf8 source-utf8 source-utf16-le-bom
@@ -297,6 +305,7 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    then
    state INPUT-STREAM {: stream :}
    stream STREAM-LINE @ stream STREAM-COLUMN @
+   state CURSOR-SOURCE-MODE @ UTF16-SOURCE? if COUNTING-UNITS PLACE-MAKE exit then
    stream STREAM-EOF @ 0= if COUNTING-MORE else COUNTING-BYTES then PLACE-MAKE ;
 
 \ Opens the text of a rejection at off in the window, up to its expected part.
@@ -322,22 +331,105 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
       state high ASCII-EXPECTED$ ASCII-FIX$ E-ENCODING REJECT
    then ;
 
+: FILL-SPAN ( ^stream SPAN:span<u8> -- n )
+   {: stream input :}
+   stream STREAM-CTX @ input stream STREAM-FILL @ execute {: count:n :}
+   count 0 < count input SPAN:$ STR:LEN > or if E-RANGE throw then
+   count ;
+
+: PREFIX-WANT ( str -- n )
+   {: prefix:str :}
+   prefix STR:LEN 0= if 0 exit then
+   prefix STR:DATA c@ {: first:n :}
+   first 0= if 4 exit then
+   first $FF = if 4 exit then
+   first $FE = if 2 exit then
+   first $3C = if
+      prefix STR:LEN 1 = if 2 exit then
+      prefix STR:DATA 1+ c@ 0= if 4 exit then
+   then
+   prefix STR:LEN ;
+
+: INPUT-PREFIX ( ^stream SPAN:span<u8> -- n )
+   {: stream input :}
+   stream input FILL-SPAN dup 0= if 1 stream STREAM-EOF ! exit then
+   begin
+      {: count:n :}
+      input SPAN:$ STR:DATA count >str PREFIX-WANT {: want:n :}
+      count want >= if count exit then
+      stream input count SPAN:SKIP want count - SPAN:TAKE FILL-SPAN
+      dup 0= if drop 1 stream STREAM-EOF ! count exit then count +
+   again ;
+: INPUT-ENCODING ( ^cursor str -- )
+   {: state prefix:str :}
+   prefix SRC-WIRE-ENCODING {: encoding bom:n :}
+   encoding XML-ENCODING:UTF8 XML-ENCODING:EQ if exit then
+   encoding XML-ENCODING:UTF16-LE XML-ENCODING:EQ if
+      bom 0= if MODE-SOURCE-UTF16-LE-DECL else MODE-SOURCE-UTF16-LE-BOM then
+   else
+      bom 0= if MODE-SOURCE-UTF16-BE-DECL else MODE-SOURCE-UTF16-BE-BOM then
+   then state CURSOR-SOURCE-MODE !
+   1 bom 2 / + state INPUT-STREAM STREAM-COLUMN ! ;
+: TOKEN-SOURCE ( ^cursor -- )
+   {: state :}
+   state INPUT-STREAM TOKEN-VEC VEC:BYTES
+   dup STR:LEN state CURSOR-SOURCE-LEN ! STR:DATA state CURSOR-SOURCE ! ;
+
+: UTF16-REJECT ( ^cursor -- )
+   {: state :}
+   state TOKEN-SOURCE
+   state state CURSOR-SOURCE-LEN @ REJECT-HEAD
+   s" a complete UTF-16 scalar" REASON:APPEND
+   REASON:FOUND s" an odd byte or an unpaired surrogate" REASON:APPEND
+   REASON:FIX s" write the complete character in UTF-16" REASON:APPEND
+   E-UTF16 REASON:STOP ;
+
+: DECODE-UTF16 ( str bool bool ^VEC:vector<u8> -- n )
+   {: piece:str last:bool le:bool out:^ :}
+   last if piece STR:LEN else
+      piece le if [: LE:U16@ ;] else [: BE:U16@ ;] then ENCODING:UTF16-UNCUT
+   then {: at:n :}
+   piece STR:DATA at >str out
+   le if UTF16:APPEND-LE>UTF8 else UTF16:APPEND-BE>UTF8 then
+   at ;
+
+: APPEND-INPUT ( ^cursor str bool -- )
+   {: state bytes:str last:bool :}
+   state INPUT-STREAM {: stream :}
+   state CURSOR-SOURCE-MODE @ {: mode :}
+   mode UTF16-SOURCE? if
+      mode MODE-SOURCE-UTF16-LE-BOM MODE-EQ
+      mode MODE-SOURCE-UTF16-LE-DECL MODE-EQ or {: le:bool :}
+      [: stream STREAM-DECODER bytes last
+         [: le stream TOKEN-VEC DECODE-UTF16 ;]
+         ENCODING:FEED ;] catch {: code:n :}
+      code UTF16:E-UTF16 = if state UTF16-REJECT then code 0<> if code throw then
+   else bytes stream TOKEN-VEC VEC:APPEND then ;
 : INPUT-REFILL ( ^cursor -- bool )
    {: state :}
    state INPUT-STREAM {: stream :}
    stream STREAM-EOF @ 0<> if false exit then
    stream INPUT-VEC VEC:SPAN {: input :}
-   stream STREAM-CTX @ input stream STREAM-FILL @ execute {: count:n :}
-   count 0 < count CHUNK > or if E-RANGE throw then
+   stream STREAM-SNIFFED @ 0= {: first:bool :}
+   first if
+      stream input INPUT-PREFIX {: count:n :}
+      state input SPAN:$ STR:DATA count >str INPUT-ENCODING
+      true stream STREAM-SNIFFED !
+      count
+   else stream input FILL-SPAN then {: count:n :}
+   state input SPAN:$ STR:DATA count >str
+   first
+   state CURSOR-SOURCE-MODE @ dup MODE-SOURCE-UTF16-LE-BOM MODE-EQ
+   swap MODE-SOURCE-UTF16-BE-BOM MODE-EQ or and if
+      dup STR:DATA 2 + swap STR:LEN 2 - >str
+   then
+   count 0= stream STREAM-EOF @ 0<> or APPEND-INPUT
    count 0= if 1 stream STREAM-EOF ! false exit then
-   input SPAN:$ STR:DATA count >str stream TOKEN-VEC VEC:APPEND
-   stream TOKEN-VEC VEC:BYTES
-   dup STR:LEN state CURSOR-SOURCE-LEN ! STR:DATA state CURSOR-SOURCE !
+   state TOKEN-SOURCE
    state CURSOR-SOURCE-MODE @ MODE-INPUT-ASCII MODE-EQ if
       state state CURSOR-SOURCE-LEN @ count - ASCII-WINDOW
    then
    true ;
-
 : INPUT-ENSURE ( ^cursor n -- bool )
    {: state want:n :}
    want 0 < if E-RANGE throw then
@@ -691,7 +783,7 @@ public
    >r drop drop r> {: code:n :}
    record code BUILT ;
 
-\ Reads UTF-8 or declared US-ASCII; the fill writes the span it is lent and answers a
+\ Reads UTF-8, UTF-16 or declared US-ASCII; the fill writes the span it is lent and answers a
 \ count: 0 ends input, below 0 or past the span is E-RANGE. ctx and fill live until CLOSE.
 : INIT-INPUT ( ^cursor ^ALLOC:allocator ^n [ ^n &SPAN:span<u8> -- n ]
                -- XML:reader )
