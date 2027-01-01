@@ -2,7 +2,7 @@
 \ MCP:ANSWER: a result that has room, one cut between items and inside one,
 \ what a part repeats and what it does not, names a pointer escapes, a result
 \ that is no object, one that gives a name twice, the parts of one result
-\ joined at every limit; `from` on a tool that does more than read, no pointer
+\ joined at every limit, each given whole and written in pieces; `from` on a tool that does more than read, no pointer
 \ and naming no place, each a tool error; the arguments the body gets; what
 \ tools/list shows; ADD-TOOL's rejections; and RESET.
 \ Run: bin/hb --load src/lib/net/mcp-part-test.f
@@ -30,10 +30,27 @@ TYPED-VARIABLE ASK-W JSON:writer
 TYPED-VARIABLE GIVEN str               \ what the tools answer
 variable LIMIT
 variable RUNS
+variable PIECED                        \ nonzero: the tools write GIVEN, else give it whole
+variable ASKS                          \ the times the hook was asked
 
 : KEPT ( str ^VEC:vector<u8> -- ) {: s:str v:^ :} v 0 VEC:RESIZE s v VEC:APPEND ;
 
-: BODY ( str -- ) SEEN @ KEPT  1 RUNS +!  GIVEN @ MCP:RESULT ;
+: WRITE-GIVEN ( -- )
+   GIVEN @ {: s:str :}
+   s STR:LEN 0 ?do s STR:DATA i + s STR:LEN i - 5 min >str MCP:WRITE 5 +loop ;
+
+: BODY ( str -- )
+   SEEN @ KEPT  1 RUNS +!
+   PIECED @ 0<> if WRITE-GIVEN else GIVEN @ MCP:RESULT then ;
+
+: BLOCK$ ( -- str ) S\" {\"type\":\"text\",\"text\":\"a\"}" ;
+
+\ GIVEN and one content block.
+: BLOCK-BODY ( str -- )
+   drop PIECED @ 0= if GIVEN @ S\" [{\"type\":\"text\",\"text\":\"a\"}]" MCP:RESULT-CONTENT exit then
+   WRITE-GIVEN
+   BLOCK$ {: b:str :}
+   b STR:DATA 9 >str MCP:WRITE-CONTENT  b STR:DATA 9 + b STR:LEN 9 - >str MCP:WRITE-CONTENT ;
 
 : TOOL$ ( -- str )
    s\" {\"name\":\"read\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}},\"required\":[\"id\"],\"additionalProperties\":false},\"outputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"required\":{\"type\":\"boolean\"},\"lots\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"required\":[\"id\"]}}},\"required\":[\"id\",\"lots\"],\"oneOf\":[{\"required\":[\"total\"]},{\"required\":[\"next\"]}]},\"annotations\":{\"readOnlyHint\":true}}" ;
@@ -43,6 +60,9 @@ variable RUNS
 
 : SET-TOOL$ ( -- str )
    s\" {\"name\":\"set\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\",\"required\":[\"id\"]},\"annotations\":{\"readOnlyHint\":false}}" ;
+
+: BLOCK-TOOL$ ( -- str )
+   s\" {\"name\":\"block\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true}}" ;
 
 : META ( ^JSON:writer -- ^JSON:writer )
    JSON:WRITE-COMMA s" _meta" JSON:WRITE-KEY JSON:WRITE-OBJECT-START
@@ -239,6 +259,32 @@ TYPED-VARIABLE PLACE ^VEC:vector<u8>   \ `from` and the quotes round it, or empt
    s\" {\"a\":[1,2],\"a\":[3,4],\"b\":5}" GIVEN !  14 LIMIT !
    s" read" s\" {\"id\":1}" CALLED  s" /error/code" SAID$ s" -32603" T$= ;
 
+: DIVIDED-BLOCK ( -- str )
+   LOTS$ GIVEN !  60 LIMIT !  s" block" s" {}" CALLED  s" /result" SAID$ ;
+
+\ With a limit, or a `from`, the written result is the one given whole; without
+\ either it goes as it is written, its structuredContent first.
+: PIECED-CASE ( -- )
+   s" a written result with content is divided as one given whole" T-LABEL
+   0 PIECED !  DIVIDED-BLOCK PLACE @ KEPT
+   1 PIECED !  0 ASKS !  DIVIDED-BLOCK PLACE @ VEC:BYTES T$=
+   s" the hook is asked once a call" T-LABEL
+   1 ASKS @ T=
+   s" a written result with no limit for its caller goes as written" T-LABEL
+   0 LIMIT !  s" block" s" {}" CALLED
+   s" /result" SAID$ s\" {\"resultType\":\"complete\",\"structuredContent\":{" STR:STARTS-WITH? TTRUE
+   s" /result/structuredContent" SAID$ LOTS$ T$=
+   s" /result/content/0" SAID$ BLOCK$ T$=
+   s" a written list with no limit for its caller goes under data" T-LABEL
+   s" [11,12,13]" GIVEN !  s" list" s" {}" CALLED
+   RESULT$ s\" {\"data\":[11,12,13]}" T$=
+   0 PIECED ! ;
+
+\ The cases of a result's parts, the same however the body gives it.
+: PARTS-CASES ( -- )
+   WHOLE-CASE BETWEEN-CASE INSIDE-CASE LONG-CASE NAMES-CASE ARRAY-CASE
+   JOINED-CASE LOST-CASE SET-CASE TWICE-CASE ;
+
 : RESET-CASE ( -- )
    s" RESET forgets the limit" T-LABEL
    MCP:RESET  s" test" s" 1" MCP:SERVER-INFO!
@@ -251,12 +297,13 @@ TYPED-VARIABLE PLACE ^VEC:vector<u8>   \ `from` and the quotes round it, or empt
    T-RESET  MCP:RESET
    LOG:ERROR LOG:LEVEL!
    s" test" s" 1" MCP:SERVER-INFO!
-   [: LIMIT @ ;] MCP:PART-SIZE!
+   [: 1 ASKS +!  LIMIT @ ;] MCP:PART-SIZE!
    TOOL$ [: BODY ;] MCP:ADD-TOOL
    LIST-TOOL$ [: BODY ;] MCP:ADD-TOOL
    SET-TOOL$ [: BODY ;] MCP:ADD-TOOL
-   WHOLE-CASE BETWEEN-CASE INSIDE-CASE LONG-CASE NAMES-CASE ARRAY-CASE
-   JOINED-CASE LOST-CASE SET-CASE LIST-CASE TWICE-CASE REJECTED-CASE RESET-CASE
+   BLOCK-TOOL$ [: BLOCK-BODY ;] MCP:ADD-TOOL
+   PARTS-CASES  1 PIECED !  PARTS-CASES  0 PIECED !
+   PIECED-CASE LIST-CASE REJECTED-CASE RESET-CASE
    T-REPORT ;
 
 RUN

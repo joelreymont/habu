@@ -34,6 +34,11 @@
 \ A chunked body past the route's cap is HTTP's 413, its line logged at info.
 \ A 64 MiB tools/call answer leaves the resident set where it was once its
 \ connection's task has sent it.
+\ Results written in pieces: WRITE's and WRITE-CONTENT's reply against RESULT-CONTENT's in
+\ both eras, small, past 1 MiB and with a blob encoded piece by piece, one under data, a
+\ method's, ANSWER's; each word out of its order; a tool error and a throw before a piece
+\ has gone, which are the whole reply, and after, which cut the answer and are logged so,
+\ and a client gone between two pieces.
 \ MCP:ANSWER into a vector holding old text: a tools/call written as HANDLE sends it,
 \ a notification leaving it empty, a message that is not JSON-RPC or not JSON, an
 \ unknown tool, a body's throw after its result written as -32603 in its place.
@@ -101,6 +106,8 @@ require src/lib/log.f
 require src/lib/process-command.f
 require src/lib/number/types.f
 require src/lib/json/read.f
+require src/lib/json/value.f
+require src/lib/json/equal.f
 require src/lib/time.f
 
 package MCP-TEST
@@ -108,6 +115,7 @@ private
 
 $7F000001 constant LOOPBACK
 $7FFFFFFF constant IDLE-MS          \ 24 days: no request comes late
+200 constant STALL-MS               \ the idle a client that reads nothing is dropped after
 $4000 constant CAP
 TYPED-VARIABLE BODY ^VEC:vector<u8>
 50 constant PAGE-MS                 \ /endless's delay before each page
@@ -121,12 +129,14 @@ LIST-MS PAGE-MS / 1+ constant ENDLESS-PAGES
 
 TYPED-VARIABLE CFG HTTP:config
 
-: SERVE-ON ( n -- )
-   {: port:n :}
+: SERVE-IDLE ( n n -- )
+   {: port:n idle:n :}
    LOOPBACK CFG HTTP-CONFIG:ADDRESS !
    port CFG HTTP-CONFIG:PORT !
-   IDLE-MS >MS CFG HTTP-CONFIG:IDLE !
+   idle >MS CFG HTTP-CONFIG:IDLE !
    CFG HTTP:START ;
+
+: SERVE-ON ( n -- ) IDLE-MS SERVE-IDLE ;
 
 \ Expected texts, kept out of SB: OPEN-PATH builds each request's URL there.
 CAP BUFFER: WANT
@@ -2687,20 +2697,23 @@ variable GONE-ENTERED
       failed OF drop s" a TCP4 call failed" T-FAIL-AS ENDOF
    ;MATCH ;
 
-\ keyed's "gone" posted to /gone over a bare connection, closed once the body
-\ runs.
-: GONE-CALL ( -- )
-   0 GONE-ENTERED !
-   S\" {\"gone\":1}" KEYED-LEGACY {: msg:str :}
+\ A call posted to /gone over a bare connection, which is left open and unread.
+: GONE-OPEN ( str -- TCP4:connection )
+   {: msg:str :}
    W-RESET S\" POST /gone HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n" W+
    S\" Accept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-11-25\r\n" W+
    s" Content-Length: " W+  msg STR:LEN FMT:INT$ W+  S\" \r\n\r\n" W+  msg W+
    LOOPBACK TCP4:ADDRESS HTTP:PORT TCP4:PORT TCP4:CONNECT
    MATCH TCP4:connect-result
       connected OF ENDOF
-      failed OF drop s" GONE-CALL connects" T-FAIL-AS exit ENDOF
+      failed OF TCP4:ERRNO>N throw ENDOF
    ;MATCH {: conn:TCP4:connection :}
-   conn W$ TCP4:WRITE OK-TCP
+   conn W$ TCP4:WRITE OK-TCP  conn ;
+
+\ A call whose body sets GONE-ENTERED, its connection closed once the body runs.
+: GONE-CALL ( str -- )
+   0 GONE-ENTERED !
+   GONE-OPEN {: conn:TCP4:connection :}
    [: GONE-ENTERED atomic@ 0<> ;] TEST-WAIT:POLL
    conn TCP4:CLOSE OK-TCP ;
 
@@ -2711,7 +2724,7 @@ variable GONE-ENTERED
 
 : LOGGED-GONE ( -- )
    s" MCP:LOG logs a call whose client left as client gone, not its tool error" T-LABEL
-   [: GONE-CALL ;] KEYED-HEAD ACCESS-CAPTURED
+   [: S\" {\"gone\":1}" KEYED-LEGACY GONE-CALL ;] KEYED-HEAD ACCESS-CAPTURED
    GONE-REST REQ-LOGGED ;
 
 : LOGGED-LATE ( -- )
@@ -2825,6 +2838,316 @@ variable GONE-ENTERED
    s" at debug, MCP:LOG logs the text of a tool error the body freed" T-LABEL
    e FREED-REST s" freed text" ERROR-TEXTED ;
 
+\ Results a body writes in pieces, in a server phase of their own.
+TYPED-VARIABLE DOC ^VEC:vector<u8>       \ given's and written's structured result
+TYPED-VARIABLE RAW ^VEC:vector<u8>       \ the bytes of the blob in their content
+TYPED-VARIABLE WANTED ^VEC:vector<u8>    \ given's reply
+TYPED-VARIABLE GOT ^VEC:vector<u8>       \ written's, or another written one's
+variable PIECE-LEN                       \ the bytes of a piece of DOC
+
+$800000 constant LONG-CAP
+1000 constant ROW-LEN                    \ a row of DOC's, its quotes included
+
+: MADE ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
+
+\ DOC with so many rows, RAW with so many bytes.
+: LENGTHS ( n n -- )
+   {: rows:n bytes:n :}
+   DOC @ {: d:^ :}
+   d 0 VEC:RESIZE  S\" {\"rows\":[" d VEC:APPEND
+   rows 0 ?do
+      i 0<> if s" ," d VEC:APPEND then
+      S\" \"" d VEC:APPEND  BIG 1+ ROW-LEN 2 - >str d VEC:APPEND  S\" \"" d VEC:APPEND
+   loop
+   s" ]}" d VEC:APPEND
+   RAW @ 0 VEC:RESIZE
+   bytes 0 ?do i $FF and >U8 RAW @ VEC:PUSH c! loop ;
+
+: BLOB-HEAD ( -- str )
+   S\" {\"type\":\"text\",\"text\":\"a\"},{\"type\":\"resource\",\"resource\":{\"uri\":\"zen://1\",\"blob\":\"" ;
+: BLOB-TAIL ( -- str ) S\" \"}}" ;
+
+\ The text through the sink in pieces of so many bytes.
+: IN-PIECES ( str n [ str -- ] -- )
+   {: text:str len:n out :}
+   text STR:LEN 0 ?do
+      text i FROM {: rest:str :}
+      rest STR:DATA rest STR:LEN len min >str out execute
+   len +loop ;
+
+\ The content blocks given gives, into the vector.
+: BLOB+ ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   BLOB-HEAD v VEC:APPEND  RAW @ VEC:BYTES v BASE64:ENCODE+  BLOB-TAIL v VEC:APPEND ;
+
+: GIVEN-BODY ( str -- )
+   drop MADE {: v:^ :}
+   [: s" [" v VEC:APPEND  v BLOB+  s" ]" v VEC:APPEND
+      DOC @ VEC:BYTES v VEC:BYTES MCP:RESULT-CONTENT ;]
+   [: v VEC:DELETE ;] finally ;
+
+3000 constant ENCODED-LEN                \ a multiple of 3, so a piece ends without `=`
+
+: WRITTEN-BODY ( str -- )
+   drop DOC @ VEC:BYTES PIECE-LEN @ [: MCP:WRITE ;] IN-PIECES
+   BLOB-HEAD MCP:WRITE-CONTENT
+   MADE {: v:^ :}
+   [: RAW @ VEC:BYTES ENCODED-LEN
+      [: v 0 VEC:RESIZE  v BASE64:ENCODE+  v VEC:BYTES MCP:WRITE-CONTENT ;] IN-PIECES ;]
+   [: v VEC:DELETE ;] finally
+   BLOB-TAIL MCP:WRITE-CONTENT ;
+
+\ Writes past the 64 KiB HTTP holds, so the reply's head has gone.
+: SENT-HEAD ( -- ) s" [" MCP:WRITE  SWELL$ MCP:WRITE ;
+
+\ Writes until HTTP drops the client.
+: SWELL-ON ( -- ) begin SWELL$ MCP:WRITE again ;
+
+\ SWELL-ON once /gone's client has left.
+: FLOOD ( -- )
+   1 GONE-ENTERED atomic!
+   [: GONE-ASKED @ HTTP:CLIENT-GONE? ;] TEST-WAIT:POLL
+   SWELL-ON ;
+
+: OUT-OF-ORDER ( str -- )
+   {: args:str :}
+   args s" whole" STR:CONTAINS? if s" {}" MCP:WRITE s" {}" MCP:RESULT exit then
+   args s" meta" STR:CONTAINS? if s" {}" MCP:WRITE s" {}" s" {}" MCP:RESULT-META exit then
+   args s" blocks" STR:CONTAINS? if s" {}" MCP:WRITE s" {}" s" []" MCP:RESULT-CONTENT exit then
+   args s" after" STR:CONTAINS? if s" {}" MCP:RESULT s" {}" MCP:WRITE exit then
+   args s" back" STR:CONTAINS? if
+      s" {}" MCP:WRITE S\" {\"type\":\"x\"}" MCP:WRITE-CONTENT s" {}" MCP:WRITE exit
+   then
+   args s" first" STR:CONTAINS? if S\" {\"type\":\"x\"}" MCP:WRITE-CONTENT exit then
+   args s" empty" STR:CONTAINS? if s" " MCP:WRITE s" " MCP:WRITE-CONTENT exit then ;
+
+: PIECED-BODY ( str -- )
+   {: args:str :}
+   args s" echo" STR:CONTAINS? if args 4 [: MCP:WRITE ;] IN-PIECES exit then
+   args s" flood" STR:CONTAINS? if FLOOD then
+   args s" stall" STR:CONTAINS? if SWELL-ON then
+   args s" sent" STR:CONTAINS? if SENT-HEAD else s" {" MCP:WRITE then
+   args s" nope" STR:CONTAINS? if s" {" MCP:WRITE-CONTENT s" nope" MCP:RESULT-ERROR exit then
+   MCP:E-INSECURE throw ;
+
+\ events/written's body: its params in pieces, or a word out of order.
+: METHOD-PIECES ( -- )
+   MCP:METHOD-PARAMS {: params:str :}
+   params 3 [: MCP:WRITE ;] IN-PIECES
+   MCP:METHOD-PARAMS params T$=
+   params s" whole" STR:CONTAINS? if s" {}" MCP:RESULT exit then
+   params s" error" STR:CONTAINS? if -32015 s" x" s" {}" MCP:METHOD-ERROR exit then
+   params s" nope" STR:CONTAINS? if s" nope" MCP:RESULT-ERROR exit then
+   params s" blocks" STR:CONTAINS? if s" {}" MCP:WRITE-CONTENT exit then ;
+
+: ADD-PIECES ( -- )
+   S\" {\"name\":\"given\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}"
+   [: GIVEN-BODY ;] MCP:ADD-TOOL
+   S\" {\"name\":\"written\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}"
+   [: WRITTEN-BODY ;] MCP:ADD-TOOL
+   S\" {\"name\":\"ordered\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{}}"
+   [: OUT-OF-ORDER ;] MCP:ADD-TOOL
+   S\" {\"name\":\"pieced\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{}}"
+   [: PIECED-BODY ;] MCP:ADD-TOOL
+   s" events/written" [: METHOD-PIECES ;] MCP:ADD-METHOD ;
+
+\ A call of the tool, id 60, in SB.
+: NAMED-CALL ( str str bool -- str )
+   {: name:str args:str modern:bool :}
+   SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":60,\"method\":\"tools/call\",\"params\":{\"name\":\"" SB-APPEND
+   name SB-APPEND S\" \",\"arguments\":" SB-APPEND args SB-APPEND
+   modern if s" ," SB-APPEND META then
+   S\" }}" SB-APPEND SB$ ;
+
+\ The body posted, the reply's bytes into the vector: the status, -2 for a
+\ transfer that failed or ended early.
+: RECEIVED ( CURL:handle str ^VEC:vector<u8> -- n )
+   {: h:CURL:handle body:str into:^ :}
+   h body CURL:BODY! OK
+   into 0 VEC:RESIZE
+   h LONG-CAP >LEN into CURL:PERFORM
+   MATCH CURL:fetch-result
+      response OF drop CURL:HTTP-STATUS>N ENDOF
+      truncated OF drop drop -1 ENDOF
+      failed OF drop -2 ENDOF
+   ;MATCH {: status:n :}
+   h CURL:CLEANUP  status ;
+
+: TOOL-HANDLE ( str bool -- CURL:handle )
+   {: name:str modern:bool :}
+   modern 0= if LEGACY exit then
+   W-RESET s" Mcp-Name: " W+ name W+
+   MODERN s" Mcp-Method: tools/call" ADD W$ ADD ;
+
+: TOOL-REPLY ( str bool ^VEC:vector<u8> -- )
+   {: name:str modern:bool into:^ :}
+   name modern TOOL-HANDLE  name s" {}" modern NAMED-CALL  into RECEIVED 200 T= ;
+
+: MEMBER$ ( ^VEC:vector<u8> str -- str )
+   {: v:^ at:str :}
+   v VEC:BYTES JSON:PARSE at JSON:AT MATCH option
+      none OF s" null" ENDOF
+      some OF JSON:TEXT$ ENDOF
+   ;MATCH ;
+
+: SAME-MEMBER ( str -- )
+   {: at:str :}
+   WANTED @ at MEMBER$ GOT @ at MEMBER$ JSON:VALUE= TTRUE ;
+
+\ The reply's whole text, id 60's.
+: WRITTEN-REPLY ( bool -- str )
+   {: modern:bool :}
+   MADE {: v:^ :}
+   [: v BLOB+
+      SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":60,\"result\":{" SB-APPEND
+      modern if S\" \"resultType\":\"complete\"," SB-APPEND then
+      S\" \"structuredContent\":" SB-APPEND DOC @ VEC:BYTES SB-APPEND
+      S\" ,\"content\":[" SB-APPEND v VEC:BYTES SB-APPEND S\" ],\"isError\":false" SB-APPEND
+      modern if s" ," SB-APPEND SERVER then
+      S\" }}" SB-APPEND ;] [: v VEC:DELETE ;] finally
+   SB$ ;
+
+: SAME-RESULT ( bool -- )
+   {: modern:bool :}
+   s" given" modern WANTED @ TOOL-REPLY
+   s" written" modern GOT @ TOOL-REPLY
+   WANTED @ s" /result/content/1/resource/blob" MEMBER$ STR:LEN 2 > TTRUE
+   s" /result/structuredContent" SAME-MEMBER
+   s" /result/content" SAME-MEMBER
+   s" /result/isError" SAME-MEMBER ;
+
+: PIECES-SMALL ( -- )
+   1 20 LENGTHS  5 PIECE-LEN !
+   s" a written result is the one RESULT-CONTENT gives, legacy" T-LABEL
+   false SAME-RESULT  GOT @ VEC:BYTES false WRITTEN-REPLY T$=
+   s" a written result is the one RESULT-CONTENT gives, modern" T-LABEL
+   true SAME-RESULT  GOT @ VEC:BYTES true WRITTEN-REPLY T$= ;
+
+: PIECES-LONG ( -- )
+   1100 100000 LENGTHS  997 PIECE-LEN !
+   s" a written result past 1 MiB, its pieces ending in strings, is the one given, legacy" T-LABEL
+   false SAME-RESULT  GOT @ VEC:COUNT $100000 > TTRUE
+   s" a written result past 1 MiB, its pieces ending in strings, is the one given, modern" T-LABEL
+   true SAME-RESULT ;
+
+: PIECES-DATA ( -- )
+   s" a written result of a tool whose output is no object goes under data" T-LABEL
+   s" pieced" false TOOL-HANDLE  s" pieced" S\" {\"echo\":[1,2]}" false NAMED-CALL POST
+   200 S\" {\"jsonrpc\":\"2.0\",\"id\":60,\"result\":{\"structuredContent\":{\"data\":{\"echo\":[1,2]}},\"content\":[],\"isError\":false}}"
+   ANSWERED ;
+
+: PARAMS-CALL ( str bool -- str )
+   {: params:str modern:bool :}
+   SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":60,\"method\":\"events/written\",\"params\":{" SB-APPEND
+   params SB-APPEND
+   modern if s" ," SB-APPEND META then
+   s" }}" SB-APPEND SB$ ;
+
+: PIECES-METHOD ( -- )
+   s" a registered method writes its result" T-LABEL
+   LEGACY S\" \"a\":[1,23]" false PARAMS-CALL POST
+   200 S\" {\"jsonrpc\":\"2.0\",\"id\":60,\"result\":{\"a\":[1,23]}}" ANSWERED
+   MODERN s" Mcp-Method: events/written" ADD S\" \"a\":[1,23]" true PARAMS-CALL POST 200 T=
+   W-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":60,\"result\":{\"a\":[1,23]," W+
+   SB-RESET META S\" }}" SB-APPEND SB$ W+  BODY$ W$ T$= ;
+
+: PIECES-ANSWER ( -- )
+   s" ANSWER of a written result writes the text HANDLE sends for it" T-LABEL
+   1 20 LENGTHS  5 PIECE-LEN !
+   ANSWER-OPEN s" written" s" {}" true NAMED-CALL GOT @ RECEIVED 200 T=
+   GOT @ VEC:BYTES true WRITTEN-REPLY T$=
+   s" ANSWER of a throw after a WRITE writes -32603 in the pieces' place" T-LABEL
+   ANSWER-OPEN s" pieced" S\" {\"throw\":1}" false NAMED-CALL POST
+   200 60 MCP:E-INSECURE FAULT-BODY ANSWERED ;
+
+: DISORDERED ( str str -- )
+   {: label:str args:str :}
+   label T-LABEL
+   LEGACY s" ordered" args false NAMED-CALL POST 60 MCP:E-STATE FAULTED ;
+
+: METHOD-DISORDERED ( str str -- )
+   {: label:str params:str :}
+   label T-LABEL
+   LEGACY params false PARAMS-CALL POST 60 MCP:E-STATE FAULTED ;
+
+: PIECES-ORDER ( -- )
+   s" RESULT after a WRITE is E-STATE" S\" {\"whole\":1}" DISORDERED
+   s" RESULT-META after a WRITE is E-STATE" S\" {\"meta\":1}" DISORDERED
+   s" RESULT-CONTENT after a WRITE is E-STATE" S\" {\"blocks\":1}" DISORDERED
+   s" WRITE after RESULT is E-STATE" S\" {\"after\":1}" DISORDERED
+   s" WRITE after WRITE-CONTENT is E-STATE" S\" {\"back\":1}" DISORDERED
+   s" WRITE-CONTENT before a WRITE is E-STATE" S\" {\"first\":1}" DISORDERED
+   s" empty pieces alone give no result" S\" {\"empty\":1}" DISORDERED
+   s" RESULT after a method's WRITE is E-STATE" S\" \"whole\":1" METHOD-DISORDERED
+   s" METHOD-ERROR after a WRITE is E-STATE" S\" \"error\":1" METHOD-DISORDERED
+   s" RESULT-ERROR after a method's WRITE is E-STATE" S\" \"nope\":1" METHOD-DISORDERED
+   s" WRITE-CONTENT in a method's body is E-STATE" S\" \"blocks\":1" METHOD-DISORDERED ;
+
+: PIECED-CALL ( str -- CURL:handle str ) LEGACY swap s" pieced" swap false NAMED-CALL ;
+
+\ The client gets the head and what follows it, never the end or another answer.
+: CUT-SHORT ( str -- )
+   PIECED-CALL GOT @ RECEIVED -2 T=
+   GOT @ VEC:BYTES {: got:str :}
+   got S\" {\"jsonrpc\":\"2.0\",\"id\":60,\"result\":{\"structuredContent\":{\"data\":[\"x" STR:STARTS-WITH? TTRUE
+   got s" rror" STR:CONTAINS? TFALSE ;
+
+: PIECES-GIVEN-UP ( -- )
+   s" a tool error before any piece has gone is the whole reply" T-LABEL
+   S\" {\"nope\":1}" PIECED-CALL POST
+   200 S\" {\"jsonrpc\":\"2.0\",\"id\":60,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"nope\"}],\"isError\":true}}"
+   ANSWERED
+   s" a throw before any piece has gone is answered -32603" T-LABEL
+   S\" {\"throw\":1}" PIECED-CALL POST 60 MCP:E-INSECURE FAULTED
+   s" a tool error after a piece has gone cuts the answer" T-LABEL
+   S\" {\"sent\":1,\"nope\":1}" CUT-SHORT
+   s" a throw after a piece has gone cuts the answer" T-LABEL
+   S\" {\"sent\":1,\"throw\":1}" CUT-SHORT ;
+
+\ Tools are added while HTTP does not serve, and here, after tools/list's case.
+: PIECES-CASES ( -- )
+   HTTP:STOP
+   HTTP:ROUTES-RESET
+   s" POST" s" /mcp" [: MCP:HANDLE ;] HTTP:ROUTE
+   s" POST" s" /answer" [: ANSWER-ROUTE ;] HTTP:ROUTE
+   [: drop true ;] MCP:VISIBLE!
+   ADD-PIECES
+   MADE DOC !  MADE RAW !  MADE WANTED !  MADE GOT !
+   0 SERVE-ON
+   PIECES-SMALL PIECES-LONG PIECES-DATA PIECES-METHOD PIECES-ANSWER PIECES-ORDER
+   PIECES-GIVEN-UP ;
+
+: LOGGED-CUT ( -- )
+   s" a cut answer's access line is unsent, its account the tool error" T-LABEL
+   s"  200 unsent, mcp tools/call pieced -> tool error" {: rest:str :}
+   [: S\" {\"sent\":1,\"nope\":1}" CUT-SHORT ;] rest ACCESS-CAPTURED
+   rest REQ-LOGGED
+   s" a throw that cuts an answer is logged as its fault" T-LABEL
+   [: S\" {\"sent\":1,\"throw\":1}" CUT-SHORT ;] s"  200 unsent in " ACCESS-CAPTURED
+   W-RESET s"  tools/call pieced -> fault " W+  MCP:E-INSECURE FAULT-W+
+   W$ ERROR-LOGGED ;
+
+: LOGGED-FLOOD ( -- )
+   s" a client gone while pieces go is logged as client gone, no fault" T-LABEL
+   s"  200 unsent, mcp tools/call pieced -> client gone" {: rest:str :}
+   [: s" pieced" S\" {\"flood\":1}" false NAMED-CALL GONE-CALL ;]
+   s" , mcp tools/call pieced -> " ACCESS-CAPTURED
+   rest REQ-LOGGED
+   LOG$ s" fault" STR:CONTAINS? TFALSE ;
+
+1 LAYOUT-BUFFER STALLED TCP4:connection
+
+\ The server again, for its short idle.
+: LOGGED-STALLED ( -- )
+   HTTP:STOP
+   0 STALL-MS SERVE-IDLE
+   s" a client that stops reading pieces is logged as client gone" T-LABEL
+   s"  200 unread, mcp tools/call pieced -> client gone" {: rest:str :}
+   [: s" pieced" S\" {\"stall\":1}" false NAMED-CALL GONE-OPEN 0 STALLED ! ;]
+   s" , mcp tools/call pieced -> " ACCESS-CAPTURED
+   0 STALLED @ TCP4:CLOSE OK-TCP
+   rest REQ-LOGGED ;
+
 \ The server again, with LOG and every tool visible, first without HTTP:LOG,
 \ then with it: LOG and VISIBLE! are rejected while HTTP serves.
 : LOGGED-CASES ( -- )
@@ -2842,9 +3165,9 @@ variable GONE-ENTERED
    HTTP:LOG
    0 SERVE-ON
    LOGGED-ECHO LOGGED-STRICT LOGGED-UNKNOWN LOGGED-METHOD LOGGED-TWICE LOGGED-NOTIFIED
-   LOGGED-FREED LOGGED-GONE LOGGED-LATE LOGGED-STATED LOGGED-CAPPED LOGGED-ANSWER
+   LOGGED-FREED LOGGED-GONE LOGGED-CUT LOGGED-FLOOD LOGGED-LATE LOGGED-STATED LOGGED-CAPPED LOGGED-ANSWER
    LOGGED-METHOD-MISMATCH LOGGED-NAME-MISMATCH LOGGED-META-MISMATCH LOGGED-VERSION-ABSENT
-   LOGGED-DEBUG ;
+   LOGGED-DEBUG LOGGED-STALLED ;
 
 
 \ Room to receive huge's answer: its text, raw in structuredContent, and the envelope.
@@ -3016,6 +3339,7 @@ HB-TARGET-WINDOWS? [if]
    ANSWER-CASES
    CLIENT-CASES
    PROTECTED-CASES
+   PIECES-CASES
    LOGGED-CASES
    HTTP:STOP
    REPLIES @ VEC:DELETE ;

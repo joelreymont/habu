@@ -23,9 +23,9 @@
 \ entry. outcome is `ok`, `tool error` (a schema rejection's included), `error <code>:
 \ <message>` for a JSON-RPC error (UNKNOWN-TOOL's included), `error <code>` alone for a
 \ body JSON-RPC does not read as a message, `client gone` in place of any of these
-\ for HANDLE's reply to a client that left before it (HTTP:CLIENT-GONE?),
-\ `notified` for a notification, `rejected
-\ <status>` for a body read HTTP answers with its rejection, `unanswered` for one HTTP answers not at all,
+\ for HANDLE's reply to a client that left before it (HTTP:CLIENT-GONE?) or stopped
+\ reading a result in pieces, `notified` for a notification, `rejected <status>` for a
+\ body read HTTP answers with its rejection, `unanswered` for one HTTP answers not at all,
 \ or `fault <code> <name>: <text>` for a throw answered -32603: text is the reason
 \ the throw stated, else the code's declared text; `<code>: <text>` with no declared
 \ name, the code alone with no text either. The -32603 reply's message has the same
@@ -58,15 +58,20 @@
 \ unknown or hidden, is -32602, as UNKNOWN-TOOL states.
 \ DISPATCH answers a request of a method ADD-METHOD registered, after Habu's own
 \ methods, by its body: the body reads the request's params with METHOD-PARAMS and
-\ the caller's claims with BEARER:CLAIM$, and answers once, with RESULT or with
-\ METHOD-ERROR's JSON-RPC error; its throw is answered -32603 as a tool body's is,
+\ the caller's claims with BEARER:CLAIM$, and answers once, with RESULT, with WRITE's
+\ pieces or with METHOD-ERROR's JSON-RPC error; its throw is answered -32603 as a tool body's is,
 \ its message the code with its declared name and text,
 \ and a notification of one gets no reply.
 \ A tool body gets the arguments' object, borrowed for the call, as sent but each number
 \ its inputSchema types integer and not number written as its digits, and gives its
 \ result once through RESULT, RESULT-META to give the result a _meta object, RESULT-CONTENT
 \ to give the result's content blocks, or RESULT-ERROR for a tool error, rejected arguments
-\ included; bodies may run at once on several connection tasks. ADD-TOOL-NAMED registers
+\ included; or in pieces, by WRITE and after it WRITE-CONTENT for its content blocks, which
+\ HTTP sends as they come, so a long result is never held whole, unless PART-SIZE! divides
+\ it. Until HTTP has sent the first of them a tool error or a throw takes their place; from
+\ then on it cuts the answer, which ends inside its JSON as its connection closes, and its
+\ account gives that outcome.
+\ Bodies may run at once on several connection tasks. ADD-TOOL-NAMED registers
 \ a tool as ADD-TOOL does, its body given after the arguments the tool's name as
 \ registered, decoded and borrowed for the call, so one body can serve several tools.
 \ ADD-TOOL compiles the inputSchema with JSON-SCHEMA:COMPILE-ASSERTING, its
@@ -155,7 +160,7 @@ package MCP
 public
 -9420 constant E-FIRST
 -9439 constant E-LAST
--9421 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-TOOL-NAMED, ADD-RESOURCE, VISIBLE!, PART-SIZE!, ADD-METHOD, ADD-CAPABILITY, RESET, ORIGIN! or ROUTES while HTTP serves, PART-SIZE! after a tool, HANDLE or ANSWER before SERVER-INFO!, a body that does not give its result exactly once, METHOD-PARAMS or METHOD-ERROR outside a method's body before its result, RESULT-META, RESULT-CONTENT or RESULT-ERROR in one, or a client word given a closed client"
+-9421 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-TOOL-NAMED, ADD-RESOURCE, VISIBLE!, PART-SIZE!, ADD-METHOD, ADD-CAPABILITY, RESET, ORIGIN! or ROUTES while HTTP serves, PART-SIZE! after a tool, HANDLE or ANSWER before SERVER-INFO!, a body that does not give its result exactly once, WRITE after a result or after WRITE-CONTENT, WRITE-CONTENT before WRITE or in a method's body, METHOD-PARAMS or METHOD-ERROR outside a method's body before its result, RESULT-META, RESULT-CONTENT or RESULT-ERROR in one, or a client word given a closed client"
    ERROR:FAULT E-STATE
 -9422 s" ADD-TOOL or ADD-TOOL-NAMED was given a registered name or ADD-RESOURCE a registered uri, compared decoded, ADD-METHOD a method Habu answers or one registered, or ADD-CAPABILITY a member Habu writes or one added"
    ERROR:CODE E-DUPLICATE
@@ -180,6 +185,13 @@ NEWTYPE client
 
 private
 EXPORT URI:HTTP-READ
+EXPORT HTTP:CONN-OF-RESPONSE
+EXPORT HTTP:BEGUN?
+EXPORT HTTP:BROKEN?
+EXPORT HTTP:CUT
+EXPORT HTTP:DROP-BODY
+EXPORT HTTP:JSON-TYPED
+EXPORT HTTP:SEND-FAILED?
 
 \ Thrown only through REASON, its text the why FAULTED answers.
 -9420 s" input a client sent that MCP's params rules reject (JSON-RPC -32602 with its reason)" ERROR:CODE E-INPUT
@@ -188,35 +200,10 @@ EXPORT URI:HTTP-READ
 1 constant LEGACY            \ 2025-11-25
 
 \ A message's stage: calling while a tool's body runs, method while a registered
-\ method's does; sent once the reply began, which a throw replaces.
-ENUM stage DERIVE eq idle calling method sent ;ENUM
-\ STAGES's events.
-ENUM turn call invoke send ;ENUM
-
-\ STAGES's SENSE: the step's input is the event it is given.
-: TURN ( turn -- turn ) ;
-: OUT-OF-TURN ( turn -- ) drop E-STATE throw ;
-
-\ No OUT-OF-TURN line runs: a body's words test the stage and throw E-STATE before
-\ they move it.
-FSM:DEFINE STAGES ( turn ) stage turn
-   IN idle  TURN
-      call    -            >calling
-      invoke  -            >method
-      send    -            >sent
-   IN calling  TURN
-      call    OUT-OF-TURN  >calling
-      invoke  OUT-OF-TURN  >calling
-      send    -            >sent
-   IN method  TURN
-      call    OUT-OF-TURN  >method
-      invoke  OUT-OF-TURN  >method
-      send    -            >sent
-   IN sent  TURN
-      call    OUT-OF-TURN  >sent
-      invoke  OUT-OF-TURN  >sent
-      send    -            >sent
-;DEFINE
+\ method's does; writing once either gave a WRITE, writing-content once a tool's gave
+\ a WRITE-CONTENT; sent once the reply is whole or cut; a throw replaces one HTTP has
+\ not begun to send.
+ENUM stage DERIVE eq idle calling method writing writing-content sent ;ENUM
 
 0 constant DISCOVER-REPLY
 1 constant INIT-REPLY
@@ -353,6 +340,12 @@ STRUCTURE exchange DERIVE addr
    FIELD wrapped nullable<VEC:vector<u8>>
    FIELD part nullable<VEC:vector<u8>>
    FIELD part-w JSON:writer
+   \ The bytes PART-SIZE!'s hook said the caller reads, 0 for all.
+   FIELD limit n
+   \ KEEPING?, WRITE's pieces and, after a `[`, WRITE-CONTENT's; else written
+   \ holds the reply's own text around them, which part-w writes.
+   FIELD written nullable<VEC:vector<u8>>
+   FIELD written-content nullable<VEC:vector<u8>>
 ;STRUCTURE
 
 HEAP EXCHANGES exchange
@@ -398,7 +391,9 @@ TASK:+USER OWN nullable<exchange>
    w EXCHANGE-PLACE DROP-VEC
    w EXCHANGE-OTHERS DROP-VEC
    w EXCHANGE-WRAPPED DROP-VEC
-   w EXCHANGE-PART DROP-VEC ;
+   w EXCHANGE-PART DROP-VEC
+   w EXCHANGE-WRITTEN DROP-VEC
+   w EXCHANGE-WRITTEN-CONTENT DROP-VEC ;
 
 \ The message's record, made for it and given back with all it holds however it ends.
 : WITH-RECORD ( [ -- ] -- )
@@ -415,8 +410,6 @@ TASK:+USER OWN nullable<exchange>
 : PARAMS$ ( -- str ) RECORD EXCHANGE-PARAMS @ ;
 : TEXT$ ( -- str ) RECORD EXCHANGE-TEXT @ ;
 : LEGACY? ( -- bool ) RECORD EXCHANGE-ERA @ LEGACY = ;
-\ The record's stage moved by the event.
-: MOVE-STAGE ( turn -- ) RECORD EXCHANGE-STAGE @ STAGES-STEP drop RECORD EXCHANGE-STAGE ! ;
 \ Whether the record's stage is the one given.
 : STAGE? ( stage -- bool ) RECORD EXCHANGE-STAGE @ STAGE-EQ ;
 \ Whether a registered method's body runs, before its result.
@@ -680,6 +673,16 @@ TASK:+USER OWN nullable<exchange>
    blocks STR:LEN 0<> if blocks JSON:WRITE-RAW then ;
 
 
+\ isError and _meta, a tools/call result's last members, and its end.
+: CALL-END ( ^JSON:writer -- ^JSON:writer )
+   JSON:WRITE-COMMA s" isError" RECORD EXCHANGE-FAULT @ JSON:WRITE-FIELD-BOOL
+   RECORD EXCHANGE-META-TEXT @ {: meta:str :}
+   LEGACY? if
+      meta STR:LEN 0<> if JSON:WRITE-COMMA s" _meta" meta JSON:WRITE-FIELD-RAW then
+   else meta MODERN-META then
+   JSON:WRITE-OBJECT-END ;
+
+
 : CALL-BODY ( ^JSON:writer -- ^JSON:writer )
    JSON:WRITE-OBJECT-START
    LEGACY? 0= if
@@ -697,20 +700,17 @@ TASK:+USER OWN nullable<exchange>
          JSON:WRITE-OBJECT-START s" data" TEXT$ JSON:WRITE-FIELD-RAW JSON:WRITE-OBJECT-END
       then
    then
-   JSON:WRITE-COMMA s" isError" RECORD EXCHANGE-FAULT @ JSON:WRITE-FIELD-BOOL
-   RECORD EXCHANGE-META-TEXT @ {: meta:str :}
-   LEGACY? if
-      meta STR:LEN 0<> if JSON:WRITE-COMMA s" _meta" meta JSON:WRITE-FIELD-RAW then
-   else meta MODERN-META then
-   JSON:WRITE-OBJECT-END ;
+   CALL-END ;
 
 
 : PING-BODY ( ^JSON:writer -- ^JSON:writer )
    JSON:WRITE-OBJECT-START JSON:WRITE-OBJECT-END ;
 
 
+: RESULT-HEAD ( ^JSON:writer -- ^JSON:writer ) ID$ JSON:PARSE JSON-RPC:RESULT ;
+
 : RESULT-BODY ( ^JSON:writer -- ^JSON:writer )
-   ID$ JSON:PARSE JSON-RPC:RESULT
+   RESULT-HEAD
    RECORD EXCHANGE-REPLY @ {: kind:n :}
    kind DISCOVER-REPLY = if DISCOVER-BODY else
    kind INIT-REPLY = if INIT-BODY else
@@ -785,11 +785,185 @@ TASK:+USER OWN nullable<exchange>
    ERROR? if ERROR-BODY else RESULT-BODY then ;
 
 
+\ The bytes of `from`, empty for none.
+: PLACE$ ( -- str )
+   RECORD EXCHANGE-PLACE @ MATCH nullable
+      none OF s" " ENDOF
+      some OF VEC:BYTES ENDOF
+   ;MATCH ;
+
+\ PART-SIZE!'s hook asked, once a call.
+: ASK-LIMIT ( -- ) PART-SIZE @ execute RECORD EXCHANGE-LIMIT ! ;
+
+\ Whether the pieces of a result are kept, to be divided into parts.
+: KEEPING? ( -- bool )
+   RECORD EXCHANGE-LIMIT @ 0<> PLACE$ STR:LEN 0<> or ;
+
+\ Whether the reply is a tools/call's result, not a registered method's.
+: TOOL? ( -- bool ) RECORD EXCHANGE-REPLY @ CALL-REPLY = ;
+
+\ Writes the reply's own text, before, between and after the body's pieces.
+: AROUND ( [ ^JSON:writer -- ^JSON:writer ] -- )
+   {: text :}
+   RECORD EXCHANGE-REPLY-TO @ MATCH sink
+      response OF
+         RECORD EXCHANGE-TO @
+         RECORD EXCHANGE-PART-W text execute JSON:WRITTEN$ HTTP:WRITE
+         RECORD EXCHANGE-WRITTEN MADE-VEC 0 VEC:RESIZE
+      ENDOF
+      vector OF RECORD EXCHANGE-ANSWER-W text execute drop ENDOF
+   ;MATCH ;
+
+\ The status and the Content-Type an answer in pieces goes under, which an
+\ error that takes their place keeps, in place of a body the route gave.
+: OPEN-PIECES ( -- )
+   RECORD EXCHANGE-TO @ {: answer:HTTP:response :}
+   answer RECORD EXCHANGE-STATUS @ HTTP:STATUS!
+   answer JSON-TYPED
+   answer CONN-OF-RESPONSE DROP-BODY
+   RECORD EXCHANGE-PART-W RECORD EXCHANGE-WRITTEN MADE-VEC JSON:OPEN drop ;
+
+\ The reply begun with its text before the first piece.
+: BEGIN-PIECES ( [ ^JSON:writer -- ^JSON:writer ] -- )
+   RECORD EXCHANGE-REPLY-TO @ MATCH sink
+      response OF OPEN-PIECES ENDOF
+      vector OF ENDOF
+   ;MATCH AROUND ;
+
+: BEGIN-KEPT ( -- ) s" [" RECORD EXCHANGE-WRITTEN-CONTENT MADE-VEC VEC:APPEND ;
+
+\ Whether the tool's result goes under structuredContent's `data`.
+: UNDER-DATA? ( -- bool ) RECORD EXCHANGE-CALLED @ TOOL-WHOLE @ 0= ;
+
+: STRUCTURED-HEAD ( ^JSON:writer -- ^JSON:writer )
+   RESULT-HEAD RESULT-START s" structuredContent" JSON:WRITE-KEY
+   UNDER-DATA? if JSON:WRITE-OBJECT-START s" data" JSON:WRITE-KEY then ;
+
+: CONTENT-HEAD ( ^JSON:writer -- ^JSON:writer )
+   UNDER-DATA? if JSON:WRITE-OBJECT-END then
+   JSON:WRITE-COMMA s" content" JSON:WRITE-KEY JSON:WRITE-ARRAY-START ;
+
+: CONTENT-END ( ^JSON:writer -- ^JSON:writer )
+   JSON:WRITE-ARRAY-END CALL-END JSON-RPC:END ;
+
+
+\ STAGES's events: a tool's body called, a method's invoked; a piece given by
+\ WRITE or WRITE-CONTENT; the body's return; a whole reply sent, a result, an
+\ error or a throw's.
+ENUM turn call invoke write write-content return send ;ENUM
+
+\ STAGES's SENSE: the step's input is the event it is given.
+: TURN ( turn -- turn ) ;
+: OUT-OF-TURN ( turn -- ) drop E-STATE throw ;
+
+: BEGIN-TOOL ( turn -- )
+   drop CALL-REPLY GOOD
+   IN-PARTS? if ASK-LIMIT then
+   KEEPING? if BEGIN-KEPT else [: STRUCTURED-HEAD ;] BEGIN-PIECES then ;
+
+: BEGIN-METHOD ( turn -- )
+   drop METHOD-REPLY GOOD [: RESULT-HEAD ;] BEGIN-PIECES ;
+
+: BEGIN-CONTENT ( turn -- )
+   drop TOOL? 0= if E-STATE throw then
+   KEEPING? if exit then
+   [: CONTENT-HEAD ;] AROUND ;
+
+: END-RESULT ( turn -- )
+   drop KEEPING? if exit then
+   TOOL? if [: CONTENT-HEAD CONTENT-END ;] else [: JSON-RPC:END ;] then AROUND ;
+
+: END-CONTENT ( turn -- )
+   drop KEEPING? if exit then
+   [: CONTENT-END ;] AROUND ;
+
+\ Kept pieces are a result the body has yet to give, which GIVE-KEPT does.
+: AFTER-PIECES ( turn -- stage )
+   drop KEEPING? if STAGE-CALLING else STAGE-SENT then ;
+
+\ The pieces make way for another reply: dropped while HTTP holds them all, else
+\ the answer is cut, and WRITE-REPLY writes none.
+: GIVE-UP ( turn -- )
+   drop RECORD EXCHANGE-REPLY-TO @ MATCH sink
+      response OF
+         RECORD EXCHANGE-TO @ CONN-OF-RESPONSE
+         dup CUT if drop else DROP-BODY then
+      ENDOF
+      vector OF ENDOF
+   ;MATCH ;
+
+\ A throw is a send from whatever stage it left, as a tool error is from a tool's.
+\ A body's whole result and METHOD-ERROR are one only from calling and method,
+\ which their words test. A turn that throws leaves the stage.
+\ No call or invoke comes but in idle, and no return there.
+FSM:DEFINE STAGES ( turn ) stage turn
+   IN idle  TURN
+      call           -              >calling
+      invoke         -              >method
+      write          OUT-OF-TURN    >idle
+      write-content  OUT-OF-TURN    >idle
+      return         OUT-OF-TURN    >idle
+      send           -              >sent
+   IN calling  TURN
+      call           OUT-OF-TURN    >calling
+      invoke         OUT-OF-TURN    >calling
+      write          BEGIN-TOOL     >writing
+      write-content  OUT-OF-TURN    >calling
+      return         OUT-OF-TURN    >calling
+      send           -              >sent
+   IN method  TURN
+      call           OUT-OF-TURN    >method
+      invoke         OUT-OF-TURN    >method
+      write          BEGIN-METHOD   >writing
+      write-content  OUT-OF-TURN    >method
+      return         OUT-OF-TURN    >method
+      send           -              >sent
+   IN writing  TURN
+      call           OUT-OF-TURN    >writing
+      invoke         OUT-OF-TURN    >writing
+      write          -              >writing
+      write-content  BEGIN-CONTENT  >writing-content
+      return         END-RESULT     AFTER-PIECES
+      send           GIVE-UP        >sent
+   IN writing-content  TURN
+      call           OUT-OF-TURN    >writing-content
+      invoke         OUT-OF-TURN    >writing-content
+      write          OUT-OF-TURN    >writing-content
+      write-content  -              >writing-content
+      return         END-CONTENT    AFTER-PIECES
+      send           GIVE-UP        >sent
+   IN sent  TURN
+      call           OUT-OF-TURN    >sent
+      invoke         OUT-OF-TURN    >sent
+      write          OUT-OF-TURN    >sent
+      write-content  OUT-OF-TURN    >sent
+      return         -              >sent
+      send           -              >sent
+;DEFINE
+
+\ The record's stage moved by the event.
+: MOVE-STAGE ( turn -- ) RECORD EXCHANGE-STAGE @ STAGES-STEP drop RECORD EXCHANGE-STAGE ! ;
+
+\ A piece of the JSON text a body writes, to its vector when KEEPING?.
+: PIECE ( str ^nullable<VEC:vector<u8>> -- )
+   {: text:str kept:^ :}
+   KEEPING? if text kept MADE-VEC VEC:APPEND exit then
+   RECORD EXCHANGE-REPLY-TO @ MATCH sink
+      response OF RECORD EXCHANGE-TO @ text HTTP:WRITE ENDOF
+      vector OF RECORD EXCHANGE-ANSWER-W text JSON:WRITE-RAW drop ENDOF
+   ;MATCH ;
+
+
 \ The reply written where the message's sink takes it, in place of any reply
-\ written before: a response's through HTTP:JSON!, a vector's through ANSWER-W.
+\ written before: a response's through HTTP:JSON!, unless a cut answer's head has gone;
+\ a vector's through ANSWER-W.
 : WRITE-REPLY ( -- )
    RECORD EXCHANGE-REPLY-TO @ MATCH sink
-      response OF RECORD EXCHANGE-TO @ [: RESPONSE-BODY ;] HTTP:JSON! ENDOF
+      response OF
+         RECORD EXCHANGE-TO @ {: answer:HTTP:response :}
+         answer CONN-OF-RESPONSE BROKEN? if exit then
+         answer [: RESPONSE-BODY ;] HTTP:JSON!
+      ENDOF
       vector OF RECORD EXCHANGE-ANSWER-W JSON:RESET RESPONSE-BODY drop ENDOF
    ;MATCH ;
 
@@ -1422,7 +1596,6 @@ TASK:+USER OWN nullable<exchange>
 \ Bodies run on several tasks at once, so meta and blocks are read by the record's CURSOR.
 : RESULT! ( str str str bool -- )
    {: text:str meta:str extra:str fault:bool :}
-   STAGE-CALLING STAGE? 0= if E-STATE throw then
    fault 0= if text RESULT-SHAPE then
    meta STR:LEN 0<> if
       meta CURSOR s" meta" SHAPE
@@ -1435,9 +1608,16 @@ TASK:+USER OWN nullable<exchange>
    fault RECORD EXCHANGE-FAULT !
    CALL-REPLY GOOD SEND ;
 
+\ Whether a tool's body may give a tool error: before its result, or in place of
+\ the pieces it has written.
+: UNFINISHED? ( -- bool )
+   STAGE-CALLING STAGE? if true exit then
+   STAGE-WRITING STAGE? STAGE-WRITING-CONTENT STAGE? or TOOL? and ;
+
 \ Under LOG the text is copied: its debug line is written after the body returns.
 : TOOL-ERROR ( str -- )
    {: text:str :}
+   UNFINISHED? 0= if E-STATE throw then
    LOGGING @ 0= if text s" " s" []" true RESULT! exit then
    RECORD EXCHANGE-TOOL-ERRORS MADE-VEC {: v:^ :}
    v 0 VEC:RESIZE  text v VEC:APPEND
@@ -1458,17 +1638,10 @@ TASK:+USER OWN nullable<exchange>
    JSON:WRITE-OBJECT-START s" data" text JSON:WRITE-FIELD-RAW JSON:WRITE-OBJECT-END
    JSON:WRITTEN$ ;
 
-\ The bytes of `from`, empty for none.
-: PLACE$ ( -- str )
-   RECORD EXCHANGE-PLACE @ MATCH nullable
-      none OF s" " ENDOF
-      some OF VEC:BYTES ENDOF
-   ;MATCH ;
-
 \ The result whole, or from the call's place on as far as its caller reads.
 : PARTED$ ( str -- str ) {: text:str :}
    text RESULT-OBJECT$ {: all:str :}
-   PART-SIZE @ execute dup 0= if drop all STR:LEN then {: limit:n :}
+   RECORD EXCHANGE-LIMIT @ dup 0= if drop all STR:LEN then {: limit:n :}
    PLACE$ STR:LEN 0= all STR:LEN limit <= and if all exit then
    RECORD EXCHANGE-PART-W RECORD EXCHANGE-PART MADE-VEC JSON:OPEN {: w:^ :}
    w all JSON:PARSE PLACE$ limit EXCERPT:WRITE
@@ -1477,16 +1650,25 @@ TASK:+USER OWN nullable<exchange>
 : NO-PLACE ( -- )
    s" arguments.from names no place in this reply: give the `more` of the part before, or leave `from` out to begin again" TOOL-ERROR ;
 
-\ A body's result, with its _meta and its content blocks, in parts when IN-PARTS?.
-: RESULT-PARTED ( str str str -- )
+\ A body's result, with its _meta and its content blocks, in parts of ASK-LIMIT's limit.
+: DIVIDED ( str str str -- )
    {: text:str meta:str extra:str :}
-   IN-PARTS? 0= if text meta extra false RESULT! exit then
-   STAGE-CALLING STAGE? 0= if E-STATE throw then
    text RESULT-SHAPE
    [: text PARTED$ ;] catch {: code:n :}
    code E-JSON-POINTER = if drop NO-PLACE exit then
    code 0<> if code throw then
    meta extra false RESULT! ;
+
+\ A body's result, with its _meta and its content blocks, in parts when IN-PARTS?.
+: RESULT-PARTED ( str str str -- )
+   STAGE-CALLING STAGE? 0= if E-STATE throw then
+   IN-PARTS? if ASK-LIMIT DIVIDED else false RESULT! then ;
+
+\ The result whose pieces were kept, given as RESULT-CONTENT gives one.
+: GIVE-KEPT ( -- )
+   RECORD EXCHANGE-WRITTEN-CONTENT MADE-VEC {: blocks:^ :}
+   s" ]" blocks VEC:APPEND
+   RECORD EXCHANGE-WRITTEN MADE-VEC VEC:BYTES s" " blocks VEC:BYTES DIVIDED ;
 
 \ An argument other than `from`.
 : OTHER-ARGUMENT ( ^JSON:writer JSON:value JSON:value -- ^JSON:writer )
@@ -1536,8 +1718,8 @@ TASK:+USER OWN nullable<exchange>
    ;MATCH ;
 
 
-\ The body gives its result once, through RESULT, RESULT-META, RESULT-CONTENT or
-\ RESULT-ERROR, before it returns.
+\ The body gives its result once, before it returns, through RESULT, RESULT-META,
+\ RESULT-CONTENT or RESULT-ERROR, or in WRITE's pieces.
 : RUN-TOOL ( -- )
    PARAMS$ s" params" s" name" FIELD? 0= if
       s" name" s" a member naming the tool" s" add `name` to params" INPUT-ERROR
@@ -1554,7 +1736,8 @@ TASK:+USER OWN nullable<exchange>
    sent idx PLACED? 0= if drop exit then
    idx ADMITTED? 0= if drop exit then
    idx RUN-BODY
-   STAGE-CALLING STAGE? if E-STATE throw then ;
+   TURN-RETURN MOVE-STAGE
+   STAGE-CALLING STAGE? if GIVE-KEPT then ;
 
 
 \ The registered resource a JSON uri text names, else -1.
@@ -1687,6 +1870,15 @@ TASK:+USER OWN nullable<exchange>
       vector OF false ENDOF
    ;MATCH ;
 
+\ Whether the code is that of a piece HTTP could not send: its client left or
+\ stopped reading.
+: UNSENT? ( n -- bool )
+   {: code:n :}
+   RECORD EXCHANGE-REPLY-TO @ MATCH sink
+      response OF RECORD EXCHANGE-TO @ CONN-OF-RESPONSE code SEND-FAILED? ENDOF
+      vector OF false ENDOF
+   ;MATCH ;
+
 \ The record's outcome through the sink, given the reason the throw stated and
 \ the message's fault or 0. A rejected body read is the status HTTP answers it
 \ with, never a fault, and `unanswered` when HTTP answers nothing. A reply
@@ -1698,6 +1890,7 @@ TASK:+USER OWN nullable<exchange>
       status 0= if s" unanswered" out execute exit then
       s" rejected " out execute  status FMT:INT$ out execute exit
    then
+   code UNSENT? if s" client gone" out execute exit then
    code 0<> if
       s" fault " out execute
       why code STATED$ code FAULT$ out CUT-TO exit
@@ -1738,7 +1931,7 @@ TASK:+USER OWN nullable<exchange>
 \ Whether the account of the message is at info, given its fault or 0.
 : INFO-LEVEL? ( n -- bool )
    {: code:n :}
-   code 0= code READ-REJECTED? or ;
+   code 0= code READ-REJECTED? or code UNSENT? or ;
 
 \ The level of the line for the message's fault or 0.
 : LEVEL ( n -- LOG:level )
@@ -1845,12 +2038,13 @@ TASK:+USER OWN nullable<exchange>
       name i CAPABILITY-NAME @ STR:= if true unloop exit then
    loop false ;
 
-\ The body gives its result once, through RESULT or METHOD-ERROR, before it returns.
+\ The body gives its result once, before it returns, through RESULT or METHOD-ERROR,
+\ or in WRITE's pieces.
 : RUN-METHOD ( n -- )
    {: idx:n :}
    TURN-INVOKE MOVE-STAGE
    idx METHOD-BODY @ execute
-   METHOD? if E-STATE throw then ;
+   TURN-RETURN MOVE-STAGE ;
 
 : DISPATCH ( -- )
    LOGGED
@@ -1889,11 +2083,13 @@ TASK:+USER OWN nullable<exchange>
    500 -32603 code ERROR:TEXT$ code FAULT$ BAD ;
 
 \ A caught code and its text: E-INPUT before the reply began is -32602 with the
-\ text, a rejected body read throws on, any other is -32603 in any reply's place.
+\ text, a rejected body read throws on, a piece whose client left is answered
+\ nothing, any other is -32603 in place of any reply HTTP has not begun to send.
 : FAULTED ( str n -- )
    {: why:str code:n :}
    code 0= if exit then
    code READ-REJECTED? if why code REASON:THROW then
+   code UNSENT? if exit then
    code FAULT-OF 0= if 400 -32602 why BAD SEND exit then
    code INTERNAL SEND ;
 
@@ -1920,10 +2116,11 @@ TASK:+USER OWN nullable<exchange>
    [: answer HTTP:REQUEST-ID$ why fault REQUEST-LOGGED ;] finally ;
 
 \ The status of the reply HANDLE wrote; a 2025-11-25 notification, answered
-\ 202 at once, has none.
+\ 202 at once, has none, and an answer whose head has gone has sent its own.
 : DELIVER ( HTTP:response -- )
    {: answer:HTTP:response :}
    STAGE-SENT STAGE? 0= if exit then
+   answer CONN-OF-RESPONSE BEGUN? if exit then
    answer RECORD EXCHANGE-STATUS @ HTTP:STATUS! ;
 
 \ Rejects a schema with a property of that name at its root, one PART-SIZE! gives tools.
@@ -2060,7 +2257,7 @@ public
 
 
 \ A body's result: one JSON value, a method's JSON-RPC result as given. E-STATE outside a body
-\ or after its result; else the reader's E-JSON-READ-* code or E-SCHEMA, answered -32603.
+\ or after its result or a WRITE; else the reader's E-JSON-READ-* code or E-SCHEMA, answered -32603.
 : RESULT ( str -- )
    METHOD? if METHOD-RESULT exit then
    s" " s" []" RESULT-PARTED ;
@@ -2079,7 +2276,33 @@ public
    text s" " extra RESULT-PARTED ;
 
 
-\ A body's tool error: the message as text content, isError true.
+\ A piece of the JSON text of a body's result, a tool's or a method's as RESULT takes it,
+\ whose bytes are the caller's again once WRITE returns. It may end anywhere, inside a string
+\ or a number too; an empty piece does nothing. The reply's head goes before the first piece
+\ and its rest once the body returns. The text goes as written, never checked: a body whose
+\ pieces do not join into one JSON value, an object where the outputSchema's type is object,
+\ gives its client a bad reply. Only pieces PART-SIZE! divides are kept until the
+\ body returns, then read as RESULT reads its own. E-STATE after a result or a WRITE-CONTENT;
+\ a client that has gone, or read nothing for HTTP's idle, is HTTP:WRITE's
+\ E-HTTP-BODY-WRITE, which the body lets pass.
+: WRITE ( str -- )
+   {: text:str :}
+   text STR:LEN 0= if exit then
+   TURN-WRITE MOVE-STAGE
+   text RECORD EXCHANGE-WRITTEN PIECE ;
+
+
+\ WRITE for a tool result's content blocks, after its last WRITE: their JSON text as it lies
+\ between the array's brackets, commas included. E-STATE before a WRITE or in a method's body.
+: WRITE-CONTENT ( str -- )
+   {: text:str :}
+   text STR:LEN 0= if exit then
+   TURN-WRITE-CONTENT MOVE-STAGE
+   text RECORD EXCHANGE-WRITTEN-CONTENT PIECE ;
+
+
+\ A body's tool error: the message as text content, isError true. After a WRITE it takes
+\ the pieces' place, or cuts the answer once HTTP has sent some.
 : RESULT-ERROR ( str -- ) TOOL-ERROR ;
 
 
@@ -2097,10 +2320,10 @@ public
    idx 1+ METHOD-COUNT ! ;
 
 
-\ In a method's body before its result: the request's params object, borrowed for the
+\ In a method's body before its whole result: the request's params object, borrowed for the
 \ call, `{}` when it has none.
 : METHOD-PARAMS ( -- str )
-   METHOD? 0= if E-STATE throw then
+   METHOD? STAGE-WRITING STAGE? TOOL? 0= and or 0= if E-STATE throw then
    PARAMS$ dup STR:LEN 0= if drop s" {}" then ;
 
 
@@ -2156,9 +2379,10 @@ public
 \ A malformed envelope is -32600, missing or malformed params -32602, invalid
 \ JSON -32700. A body read HTTP:BODY$ does not complete leaves HANDLE as
 \ E-HTTP-BODY-READ, its account at info, and HTTP answers the read's rejection.
-\ Any other throw, a tool body's included, is -32603 Internal error, status
-\ 500, its message the code with its declared name and text, in place of any
-\ result; one while that reply is written leaves HANDLE.
+\ Any other throw, a tool body's included, but a WRITE's whose client left, is
+\ -32603 Internal error, status 500, its message the code with its declared name
+\ and text, in place of any result, or cuts one in pieces HTTP has begun to send;
+\ one while that reply is written leaves HANDLE.
 \ E-STATE before SERVER-INFO!.
 : HANDLE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}

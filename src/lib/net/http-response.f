@@ -531,6 +531,18 @@ public
    LF rec HDR+C ;
 
 
+private
+
+\ States the answer's Content-Type as JSON, once an answer.
+: JSON-TYPED ( response -- )
+   {: subject:response :}
+   subject CONN-OF-RESPONSE {: rec:^conn :}
+   rec CONN-JSON-TYPED @ 0<> if exit then
+   subject s" Content-Type" s" application/json" HEADER!
+   1 rec CONN-JSON-TYPED ! ;
+
+public
+
 \ The body is BORROWED: it must stay valid until the response has been sent,
 \ which a literal, a loaded static file and the record's own JSON vector all are.
 \ A body is given whole, by BODY!, JSON! or BYTES!, the last one standing, or in
@@ -555,9 +567,7 @@ public
    [: rec CONN-JSON-W body execute
       JSON:WRITTEN$ rec RESPONSE-BODY! ;]
    [: rec CLOSE-JSON ;] finally
-   rec CONN-JSON-TYPED @ 0<> if exit then
-   subject s" Content-Type" s" application/json" HEADER!
-   1 rec CONN-JSON-TYPED ! ;
+   subject JSON-TYPED ;
 
 
 \ A body appended by `body` into the record's own vector, emptied first, and
