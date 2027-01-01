@@ -173,6 +173,34 @@ TYPED-VARIABLE CONFIG PROP:config
    transparent 40 160 PIX 255 127 127 RGB-NEAR TTRUE
    s" /S gs BT /F1 80 Tf 2 Tr 20 30 Td (I) Tj ET" s" /ExtGState << /S << /ca 0.5 /CA 0.5 /TK false >> >>" a EXT-DOC a RENDER MIN-SHADE 127 - abs 1 <= TTRUE
    a OPACITY-IMAGE ;
+: DRAWN$ ( str str ^ARENA:arena -- str )
+   {: body:str form:str a:^ :}
+   body form a PDF-FIXTURE:DRAWN-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER RASTER:PIXELS 2drop drop ;
+\ The pixels of each page are those of the page that closes what it opens.
+: UNBALANCED-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" q BT /F1 40 Tf 1 0 0 1 20 100 Tm (ABC) Tj ET Q" s" " a DRAWN$ {: text:str :}
+   s" q BT /F1 40 Tf 1 0 0 1 20 100 Tm (ABC) Tj ET" s" " a DRAWN$ text T$=
+   s" BT /F1 40 Tf 1 0 0 1 20 100 Tm (ABC) Tj ET Q" s" " a DRAWN$ text T$=
+   s" BT /F1 40 Tf 1 0 0 1 20 100 Tm (ABC) Tj ET 0 0 m" s" " a DRAWN$ text T$=
+   s" BT /F1 40 Tf 1 0 0 1 20 100 Tm (ABC) Tj" s" " a DRAWN$ text T$=
+   \ Alpha text that no ET follows is painted.
+   s" /S gs BT /F1 40 Tf 20 100 Td (ABC) Tj" s" " a DRAWN$
+   s" /S gs BT /F1 40 Tf 20 100 Td (ABC) Tj ET" s" " a DRAWN$ T$=
+   s" 50 0 0 50 0 0 cm BT /F1 1 Tf 1 0 0 1 .4 2 Tm (AB) Tj /I Do (C) Tj ET" s" " a DRAWN$
+   s" 50 0 0 50 0 0 cm /I Do BT /F1 1 Tf 1 0 0 1 .4 2 Tm (AB) Tj (C) Tj ET" s" " a DRAWN$ T$=
+   \ A q after the image belongs to the text object, whose alpha text it shows.
+   s" /S gs BT /F1 40 Tf /I Do q 20 100 Td (A) Tj Q ET" s" " a DRAWN$
+   s" /S gs /I Do BT /F1 40 Tf q 20 100 Td (A) Tj Q ET" s" " a DRAWN$ T$=
+   \ Form A lies over the alpha text before it and under the text after.
+   s" 1 0 0 rg q 20 80 60 30 re f Q BT 0 g /F1 20 Tf 1 0 0 1 20 90 Tm (F) Tj ET" {: form:str :}
+   s" /S gs BT /F1 40 Tf 20 75 Td (AB) Tj /A Do 1 0 0 1 60 85 Tm (C) Tj ET" form a DRAWN$
+   s" /S gs BT /F1 40 Tf 20 75 Td (AB) Tj ET /A Do BT 1 0 0 1 60 85 Tm (C) Tj ET" form a DRAWN$ T$=
+   \ Its q and Q leave the page's matrix, colour and clip.
+   s" q 0 0 1 rg 0 0 150 150 re W n 1 0 0 1 10 10 cm /A Do 40 40 200 200 re f Q 150 0 50 50 re f" {: page:str :}
+   page s" 1 0 0 rg 2 0 0 2 0 0 cm 0 0 15 15 re W n 0 0 90 90 re f" a DRAWN$ {: plain:str :}
+   page s" 1 0 0 rg 2 0 0 2 0 0 cm 0 0 15 15 re W n Q 0 0 90 90 re f Q" a DRAWN$ plain T$=
+   page s" q 1 0 0 rg 2 0 0 2 0 0 cm 0 0 15 15 re W n 0 0 90 90 re f" a DRAWN$ plain T$= ;
 : FONT$ ( -- str )
    s" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" dup FS:FILE? if exit then
    drop s" /usr/share/fonts/TTF/DejaVuSans.ttf" ;
@@ -1138,7 +1166,7 @@ EXPORT FONT:FONT>N
       a PDF-FIXTURE:TYPE3-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
    [: s" BT /F1 100 Tf (A) Tj ET" s" 500 0 0 0 400 600 d1 0 0 400 600 re f 0 0 200 300 re f" a TYPE3-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE

@@ -11,12 +11,17 @@ require src/lib/font.f
 require src/lib/raster.f
 require src/lib/arena.f
 require src/lib/allocator.f
+require src/lib/vector.f
 require src/lib/cursor.f
 require src/lib/fmath.f
 require src/lib/string.f
 require src/lib/task.f
 
 package PDF-RENDER
+private
+\ `drawing` is a text object from its Do to the scope of the Form drawn or, past
+\ an image, to the next operator.
+ENUM text-object closed open drawing ;ENUM
 public
 STRUCTURE page OPAQUE DERIVE addr
    FIELD index ^PDF:index
@@ -26,7 +31,9 @@ STRUCTURE page OPAQUE DERIVE addr
    FIELD arena ^ARENA:arena
    FIELD text-group nullable<PDF-VISIBILITY:visibility>
    FIELD text-mode n
-   FIELD inside bool
+   FIELD text text-object
+   FIELD depth n
+   FIELD forms ^VEC:vector<n>
    FIELD group-bytes str
    FIELD group-shapes str
    FIELD visibility nullable<PDF-VISIBILITY:visibility>
@@ -169,12 +176,29 @@ GROUP-SIDE GROUP-ROW * constant GROUP-BYTES
 : GLYPH-ID ( ^page -- n )
    PAGE-VISIBILITY @ MATCH nullable
       none OF 0 ENDOF some OF PDF-VISIBILITY:GLYPH ENDOF ;MATCH ;
+: INSIDE? ( ^page -- bool )
+   PAGE-TEXT @ MATCH text-object
+      closed OF false ENDOF open OF true ENDOF drawing OF true ENDOF ;MATCH ;
+\ A Form drawn in a text object has text objects of its own. `forms` holds the
+\ depth of each such Form's scope; the text object goes on where that ends.
+: SCOPE-OPEN ( ^page -- )
+   {: p:^ :} 1 p PAGE-DEPTH +!
+   p PAGE-TEXT @ MATCH text-object
+      closed OF ENDOF open OF ENDOF
+      drawing OF construct text-object closed p PAGE-TEXT !
+         p PAGE-DEPTH @ p PAGE-FORMS @ VEC:PUSH ! ENDOF
+   ;MATCH ;
+: SCOPE-CLOSE ( ^page -- )
+   {: p:^ :} p PAGE-FORMS @ {: forms:^ :} forms VEC:COUNT {: count:n :}
+   count 0<> if forms count 1- VEC:AT @ p PAGE-DEPTH @ = if
+      forms count 1- VEC:RESIZE-N construct text-object open p PAGE-TEXT !
+   then then -1 p PAGE-DEPTH +! ;
 public
 : PAINT ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n ^page -- )
    {: path:^ style:^ ctm:PDF-GRAPHICS:matrix flags:n p:^ :} p PAGE-RASTER @ {: s:^ :}
-   flags 8 = if s RASTER:SAVE exit then
-   flags 16 = if s RASTER:RESTORE exit then
-   p PAGE-INSIDE @ if PDF:E-STREAM-FORM throw then 0 TASK:HALT-UNWIND
+   flags 8 = if p SCOPE-OPEN s RASTER:SAVE exit then
+   flags 16 = if p SCOPE-CLOSE s RASTER:RESTORE exit then
+   p INSIDE? if PDF:E-STREAM-FORM throw then 0 TASK:HALT-UNWIND
    path p PATH path PDF-GRAPHICS:CLIP {: clip:n :}
    flags 1 and 0<> {: stroke:bool :}
    stroke flags 6 and 0<> and style PARTIAL? and if
@@ -290,7 +314,7 @@ public
    mode 3 = if fonts g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:ADVANCE-FACE raw g fonts [: p GLYPH-ID sink execute ;] PDF-FONT:GLYPHS-EACH exit then
    mode 0< mode 2 > or if PDF:E-STREAM-FORM throw then
    g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
-   p PAGE-INSIDE @ if
+   p INSIDE? if
       g PDF--TEXT-TEXT--STATE:KNOCKOUT @
       g PDF--TEXT-TEXT--STATE:EXT-STATES @ style PARTIAL? or and if 1 else 2 then {: current:n :}
       p PAGE-TEXT-MODE @ dup 0<> swap current <> and if PDF:E-STREAM-FORM throw then
@@ -313,22 +337,23 @@ public
    0= if PDF:E-STREAM-FORM throw then ;
 private
 \ The text-object boundary owns the sparse knockout source; ordinary
-\ graphics paint never observes or overwrites unfinished group pixels.
+\ graphics paint never observes or overwrites unfinished group pixels. What a
+\ Do in a text object draws lies over the text before it, so that is painted.
+: GROUP-DONE ( ^page -- )
+   {: p:^ :} p PAGE-TEXT-MODE @ 1 = if p PAGE-TEXT-GROUP @ MATCH nullable
+      none OF ENDOF some OF p PAGE-VISIBILITY @ PDF-VISIBILITY:GROUP-END ENDOF
+   ;MATCH then 0 p PAGE-TEXT-MODE ! ;
 public
 : OPERATOR ( str ^page -- )
-   {: op:str p:^ :} op CHECK
-   op s" BT" STR:= if
-      p PAGE-INSIDE @ if PDF:E-SYNTAX throw then
-      true p PAGE-INSIDE ! 0 p PAGE-TEXT-MODE ! exit
-   then
-   op s" ET" STR:= if
-      p PAGE-INSIDE @ 0= if PDF:E-SYNTAX throw then
-      p PAGE-TEXT-MODE @ 1 = if p PAGE-TEXT-GROUP @ MATCH nullable
-         none OF ENDOF some OF p PAGE-VISIBILITY @ PDF-VISIBILITY:GROUP-END ENDOF
-      ;MATCH then
-      false p PAGE-INSIDE ! 0 p PAGE-TEXT-MODE ! exit
-   then
-   p PAGE-INSIDE @ if op s" Do" STR:= if PDF:E-STREAM-FORM throw then then ;
+   {: op:str p:^ :}
+   op s" BT" STR:= if p INSIDE? if PDF:E-SYNTAX throw then
+      construct text-object open p PAGE-TEXT ! exit then
+   op s" ET" STR:= if p INSIDE? 0= if PDF:E-SYNTAX throw then
+      p GROUP-DONE construct text-object closed p PAGE-TEXT ! exit then
+   p INSIDE? if
+      op s" Do" STR:= if p GROUP-DONE construct text-object drawing p PAGE-TEXT ! exit then
+      construct text-object open p PAGE-TEXT !
+   then op CHECK ;
 private
 \ The renderer has no annotation appearance engine. Accept only annotation
 \ states that provably add no screen paint (PDF 1.7 §8.4); never silently
@@ -428,7 +453,8 @@ private
    w h a RASTER:OPEN {: s:^ :} s 1.0 1.0 1.0 1.0 RASTER:CLEAR
    a ARENA:ALLOCATOR [type] page ALLOC:NEW {: render:^ :}
    ix render PAGE-INDEX ! s render PAGE-RASTER ! a FONT:OUTLINE render PAGE-OUTLINE !
-   a render PAGE-ARENA !
+   a render PAGE-ARENA ! construct text-object closed render PAGE-TEXT !
+   a ARENA:ALLOCATOR 0 [type] n VEC:NEW render PAGE-FORMS !
    w render PAGE-WIDTH ! h render PAGE-HEIGHT !
    fonts render PAGE-FONTS ! m render PAGE-MATRIX ! render ;
 public

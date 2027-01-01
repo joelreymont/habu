@@ -836,15 +836,45 @@ EXPORT PDF-CONTENT:STREAM-PAGE
 : TEXT-ERRORS ( ^ARENA:arena -- bool )
    {: a:^ :}
    s" BT (A) Tj ET" PDF:E-SYNTAX a TEXT-ERROR
-   s" Q" PDF:E-SYNTAX a TEXT-ERROR and
-   s" q" PDF:E-SYNTAX a TEXT-ERROR and
-   s" BT" PDF:E-SYNTAX a TEXT-ERROR and
    s" /F2 10 Tf" PDF:E-REFERENCE a TEXT-ERROR and
    s" /Form Do" PDF:E-REFERENCE a TEXT-ERROR and
    s" /S gs" PDF:E-REFERENCE a TEXT-ERROR and
-   s" 0 0 m 1 1 l" PDF:E-SYNTAX a TEXT-ERROR and
    s" [0 0] 0 d" PDF:E-SYNTAX a TEXT-ERROR and ;
 : TEXT-ERRORS? ( -- bool ) ARENA:NEW {: a:^ :} [: a TEXT-ERRORS ;] [: a ARENA:RELEASE ;] finally ;
+
+\ What the visitors report of a page: shown text, [ and ] for paint flags 8 and
+\ 16, I for an image, and . and Q for the check of ET and Q.
+: EVENT-PAINT ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n ^VEC:vector<u8> -- )
+   {: p:^ g:^ m:PDF-GRAPHICS:matrix flags:n out:^ :}
+   flags 8 = if s" [" out VEC:APPEND then flags 16 = if s" ]" out VEC:APPEND then ;
+: EVENT-CHECK ( str ^VEC:vector<u8> -- )
+   {: op:str out:^ :}
+   op s" ET" STR:= if s" ." out VEC:APPEND then op s" Q" STR:= if op out VEC:APPEND then ;
+: EVENT-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^VEC:vector<u8> -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix out:^ :} raw out VEC:APPEND 5.0 ;
+: EVENTS ( ^PDF:index ^PDF:page bool ^VEC:vector<u8> -- )
+   {: ix:^ p:^ streamed:bool out:^ :} out 0 VEC:RESIZE-N
+   ix p [: drop FONT-ID ;] [: out EVENT-SHOW ;] [: out EVENT-PAINT ;]
+   [: 2drop s" I" out VEC:APPEND ;] [: out EVENT-CHECK ;]
+   streamed if PDF-TEXT:PAGE-VISIT-STREAMED else PDF-TEXT:PAGE-VISIT-CHECKED then ;
+: READS ( str str str ^ARENA:arena -- )
+   {: want:str body:str form:str a:^ :}
+   body form a PDF-FIXTURE:DRAWN-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   ix [: ix swap false out EVENTS ;] PDF:PAGES-EACH 1 T= out VEC:BYTES want T$=
+   ix [: ix swap true out EVENTS ;] PDF:PAGES-EACH 1 T= out VEC:BYTES want T$= ;
+: UNBALANCED-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" [ABC.Q]" s" q BT /F1 10 Tf 1 0 0 1 20 100 Tm (ABC) Tj ET" s" " a READS
+   s" ABC.Q" s" BT /F1 10 Tf 1 0 0 1 20 100 Tm (ABC) Tj ET Q" s" " a READS
+   s" ABC." s" BT /F1 10 Tf 1 0 0 1 20 100 Tm (ABC) Tj ET 0 0 m" s" " a READS
+   s" ABIC." s" BT /F1 10 Tf (AB) Tj /I Do (C) Tj ET" s" " a READS
+   s" AB[F.]C." s" BT /F1 10 Tf (AB) Tj /A Do (C) Tj ET" s" BT /F1 10 Tf (F) Tj ET" a READS
+   s" [[ABC.Q]Q]" s" q q BT /F1 10 Tf (ABC) Tj" s" " a READS
+   \ Form A's own Q and q stay in it.
+   s" [[QF.]A.Q]" s" q /A Do BT /F1 10 Tf (A) Tj ET Q" s" Q BT /F1 10 Tf (F) Tj ET" a READS
+   s" [[[F.Q]]A.Q]" s" q /A Do BT /F1 10 Tf (A) Tj ET Q" s" q BT /F1 10 Tf (F) Tj 0 0 m" a READS ;
+: UNBALANCED ( -- ) ARENA:NEW {: a:^ :} [: a UNBALANCED-IN ;] [: a ARENA:RELEASE ;] finally ;
 
 : CHECK-OP ( str ^n ^n n str -- )
    {: op:str all:^ matched:^ stop:n target:str :}
@@ -964,7 +994,7 @@ EXPORT PDF-TEXT:PAGE-STATE-GRAPHICS
    s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT PDF--GRAPHICS-STYLE:DASH @ {: parent:^ :}
    s SAVE
    s DASH-VALUES {: child:^ :} 3.0 child VEC:PUSH ! child 0.0 s DASH-SET
-   s RESTORE
+   s 0 RESTORE
    s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT PDF--GRAPHICS-STYLE:DASH @ parent = TTRUE
    parent VEC:COUNT 32 T= parent 0 VEC:AT @ 2.0 f= TTRUE
    s" active dash arena peak bytes: " type peak . cr ;
@@ -1814,7 +1844,7 @@ EXPORT PDF-FONT:FONT-WRITE
    CONFIG [: STRINGS-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: LITERAL-GENERATE? ;] PROP:CHECK TTRUE
    LITERAL-FORMS? TTRUE OPS-ERRORS? TTRUE DECODE-FORMS? TTRUE DECODE-BOUND? TTRUE
-   CONFIG [: TEXT-GENERATE? ;] PROP:CHECK TTRUE TEXT-STATE? TTRUE TEXT-ERRORS? TTRUE TEXT-LIFETIME? TTRUE DASH-MEMORY
+   CONFIG [: TEXT-GENERATE? ;] PROP:CHECK TTRUE TEXT-STATE? TTRUE TEXT-ERRORS? TTRUE UNBALANCED TEXT-LIFETIME? TTRUE DASH-MEMORY
    CONFIG [: CHECKED? ;] PROP:CHECK TTRUE CHECKED-FORMS? TTRUE TAGGED-STREAM? TTRUE
    CMAP-FORMS? TTRUE CONFIG [: CMAP-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: FONT-GENERATE? ;] PROP:CHECK TTRUE

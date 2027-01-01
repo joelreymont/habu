@@ -656,6 +656,14 @@ public
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
    15 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 15 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+\ A page of the first text, whose /A is a Form of the second and /I one black
+\ pixel; /F1 is Helvetica and /S has alpha 0.5.
+: DRAWN-DOCUMENT ( str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str form:str a:^ :}
+   body s" << /Font << /F1 8 0 R >> /XObject << /A 10 0 R /I 14 0 R >> /ExtGState << /S << /ca 0.5 >> >> >>"
+   form s" " s" "
+   S\" << /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\n\x00\nendstream"
+   a SCOPES-DOCUMENT ;
 \ A single image appears directly and through a nested form alias.
 \ Width is indirect; the stream contains real sample bytes.
 public

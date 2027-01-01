@@ -161,13 +161,14 @@ private
    {: o:^ :} o 6 COUNT=
    o 0 NUM o 1 NUM o 2 NUM o 3 NUM o 4 NUM o 5 NUM PDF--GRAPHICS-MATRIX:MAKE ;
 CAST: >PAGE-STATE ( ^u8 -- ^page-state )
+: FREE-DASH ( ^ARENA:arena -- ) dup NULL-PTR <> if ARENA:RELEASE else drop then ;
 : DROP-DASH ( ^page-state -- )
-   {: s:^ :} s PAGE-STATE-DASH-ARENA @ dup NULL-PTR <> if ARENA:RELEASE else drop then
+   {: s:^ :} s PAGE-STATE-DASH-ARENA @ FREE-DASH
    NULL-PTR s PAGE-STATE-DASH-ARENA ! ;
 : DISPOSE-STATE ( ^u8 -- )
    >PAGE-STATE {: s:^ :} s DROP-DASH
    s PAGE-STATE-STACK @ dup NULL-PTR = if drop exit then {: stack:^ :}
-   stack VEC:COUNT 0 ?do stack i VEC:AT SAVED-STATE-DASH-ARENA @ dup NULL-PTR <> if ARENA:RELEASE else drop then loop ;
+   stack VEC:COUNT 0 ?do stack i VEC:AT SAVED-STATE-DASH-ARENA @ FREE-DASH loop ;
 : DASH-VALUES ( ^page-state -- ^VEC:vector<r> )
    {: s:^ :}
    s PAGE-STATE-DASH-ARENA @ dup NULL-PTR = if drop ARENA:NEW dup s PAGE-STATE-DASH-ARENA ! else dup ARENA:RESET then
@@ -327,11 +328,11 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    s PAGE-STATE-GRAPHICS @ saved SAVED-STATE-GRAPHICS !
    s PAGE-STATE-DASH-ARENA @ saved SAVED-STATE-DASH-ARENA !
    NULL-PTR s PAGE-STATE-DASH-ARENA ! ;
-: RESTORE ( ^page-state -- )
-   {: s:^ :} s PAGE-STATE-STACK @ {: stack:^ :}
-   stack VEC:COUNT dup 0= if PDF:E-SYNTAX throw then 1- {: idx:n :}
+\ The state saved last, at the index given, is the current one again.
+: RESTORE ( ^page-state n -- )
+   {: s:^ idx:n :} s PAGE-STATE-STACK @ {: stack:^ :}
    stack idx VEC:AT {: saved:^ :}
-   s DROP-DASH saved SAVED-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
+   s PAGE-STATE-DASH-ARENA @ FREE-DASH saved SAVED-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
    saved SAVED-STATE-DASH-ARENA @ s PAGE-STATE-DASH-ARENA !
    stack idx VEC:RESIZE-N ;
 : LINE ( ^page-state r r -- )
@@ -376,8 +377,17 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    raw s PAGE-STATE-RESOURCES @ resolve execute dup 0< if PDF:E-REFERENCE throw then g PDF--TEXT-TEXT--STATE:FONT !
    o 1 NUM g PDF--TEXT-TEXT--STATE:SIZE ! ;
 : TEXT-OPEN? ( ^page-state -- ) PAGE-STATE-INSIDE @ 0= if PDF:E-SYNTAX throw then ;
-: CHECK-END ( ^page-state -- )
-   {: s:^ :} s PAGE-STATE-INSIDE @ s PAGE-STATE-STACK @ VEC:COUNT 0<> or s PAGE-STATE-PAINT-PATH @ PDF-GRAPHICS:COUNT 0<> or if PDF:E-SYNTAX throw then ;
+\ What a page or Form leaves open is closed by ET and Q themselves. A path left
+\ open is never painted.
+: CLOSE ( ^page-state [ str ^PDF-CONTENT:operands ^page-state -- ] ^ARENA:arena -- )
+   {: s:^ run a:^ :}
+   s PAGE-STATE-STACK @ VEC:COUNT {: saved:n :}
+   s PAGE-STATE-INSIDE @ saved 0<> or 0= if exit then
+   a PDF-CONTENT:OPERANDS {: none:^ :}
+   s PAGE-STATE-INSIDE @ if s" ET" none s run execute then
+   saved 0 ?do i 16383 and 16383 = if TASK:PAUSE then
+      s" Q" none s run execute
+   loop ;
 : GET ( str str ^page-state -- str )
    {: raw:str key:str s:^ :}
    s PAGE-STATE-INDEX @ raw key s PAGE-STATE-CURSOR @ PDF:MEMBER ;
@@ -588,8 +598,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    row slot ! row ;
 : OBJECT-SPEC ( ^PDF-CONTENT:operands ^page-state -- ^xobject )
    {: o:^ s:^ :} 0 TASK:HALT-UNWIND
-   o 1 COUNT= s PAGE-STATE-INSIDE @ if PDF:E-SYNTAX throw then
-   o 0 PDF-CONTENT:OPERAND {: name:str kind:PDF:token-kind :}
+   o 1 COUNT= o 0 PDF-CONTENT:OPERAND {: name:str kind:PDF:token-kind :}
    kind KIND 2 <> if PDF:E-SYNTAX throw then name s OBJECT-CACHE ;
 \ A Form with no Resources of its own takes those of the state it is drawn in.
 : FORM-SPEC ( ^xobject ^page-state -- PDF:reference str PDF-GRAPHICS:matrix box )
@@ -613,12 +622,13 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    ctm bounds BOX-UNMAKE path style paint PDF-GRAPHICS:CLIP-BOX
    s ctm ;
 : FORM-DONE ( ^page-state PDF-GRAPHICS:matrix [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
-   {: s:^ ctm:PDF-GRAPHICS:matrix paint :} s CHECK-END
+   {: s:^ ctm:PDF-GRAPHICS:matrix paint :}
    s PAGE-STATE-PAINT-PATH @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT ctm 16 paint execute ;
 : FORM-IN ( ^page-state PDF:reference str PDF-GRAPHICS:matrix box [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] ^ARENA:arena -- )
    {: parent:^ ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box dispatch paint a:^ :}
    parent resources transform bounds paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
-   s PAGE-STATE-INDEX @ ref [: s dispatch execute ;] PDF-CONTENT:STREAM-OPERATORS s ctm paint FORM-DONE ;
+   s PAGE-STATE-INDEX @ ref [: s dispatch execute ;] PDF-CONTENT:STREAM-OPERATORS
+   s dispatch a CLOSE s ctm paint FORM-DONE ;
 : FORM-WITH ( ^xobject ^page-state [ ^page-state PDF:reference str PDF-GRAPHICS:matrix box ^ARENA:arena -- ] -- )
    {: row:^ s:^ run :}
    row s FORM-SPEC {: ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box :}
@@ -646,7 +656,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    op check execute
    s PAGE-STATE-GRAPHICS {: g:^ :}
    op s" q" STR:= if o 0 COUNT= s SAVE s PAGE-STATE-PAINT-PATH @ g PDF--TEXT-TEXT--STATE:PAINT g PDF--TEXT-TEXT--STATE:CTM @ 8 paint execute exit then
-   op s" Q" STR:= if o 0 COUNT= s RESTORE s PAGE-STATE-PAINT-PATH @ g PDF--TEXT-TEXT--STATE:PAINT g PDF--TEXT-TEXT--STATE:CTM @ 16 paint execute exit then
+   op s" Q" STR:= if o 0 COUNT= s PAGE-STATE-STACK @ VEC:COUNT dup 0= if drop exit then s swap 1- RESTORE s PAGE-STATE-PAINT-PATH @ g PDF--TEXT-TEXT--STATE:PAINT g PDF--TEXT-TEXT--STATE:CTM @ 16 paint execute exit then
    op s" cm" STR:= if g PDF--TEXT-TEXT--STATE:CTM @ o MAT PDF-GRAPHICS:PRODUCT g PDF--TEXT-TEXT--STATE:CTM ! exit then
    op s" gs" STR:= if o s EXT-APPLY exit then
    op s" d" STR:= if o s DASH-FIXED exit then
@@ -680,7 +690,8 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    {: ix:^ p:^ resolve sink paint images check a:^ :}
    a ARENA:ALLOCATOR 0 [type] PDF:reference VEC:NEW {: path:^ :}
    ix p PDF-PAGE:RESOURCES @ path a SCOPES-NEW a a NEW {: s:^ :}
-   ix p [: s resolve sink paint images check OP ;] PDF-CONTENT:OPERATORS-EACH s CHECK-END ;
+   ix p [: s resolve sink paint images check OP ;] PDF-CONTENT:OPERATORS-EACH
+   s [: resolve sink paint images check OP ;] a CLOSE ;
 : PAGE-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] ^ARENA:arena -- )
    {: ix:^ p:^ resolve sink paint images a:^ :}
    ix p resolve sink paint images [: drop ;] a CHECKED-IN ;
@@ -689,10 +700,12 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    ix p resolve sink [: IGNORE-PAINT ;] [: 2drop PDF:E-STREAM-FORM throw ;] a PAGE-IN ;
 public
 \ Synchronous text and paint visitors share the current transform and
-\ save/restore state. Paint flags 8 and 16 mark graphics scope entry/exit.
+\ save/restore state. Paint flags 8 and 16 mark graphics scope entry/exit and
+\ come in pairs, whatever q and Q the page leaves out.
 \ A font resolver maps a name and resource dictionary
 \ to a stable ID. The glyph sink returns advance before horizontal scaling.
-\ The check sees every operator, including nested Forms, before its effects.
+\ The check sees every operator, including nested Forms and each ET and Q that
+\ closes what a page or Form leaves open, before its effects.
 : PAGE-VISIT-CHECKED ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] -- )
    {: ix:^ p:^ resolve sink paint images check :} ARENA:NEW {: a:^ :}
    [: ix p resolve sink paint images check a CHECKED-IN ;] [: a ARENA:RELEASE ;] finally ;
@@ -771,12 +784,12 @@ private
    mode 2 = if s NEXT-LINE then
    o [: s z sink SHOW-PIECE ;] PDF-CONTENT:STREAM-EACH
    z STREAMING-POSITION @ n <> z STREAMING-ACTIVE @ or if PDF:E-SYNTAX throw then ;
-: FORM-STREAMED ( ^page-state PDF:reference str PDF-GRAPHICS:matrix box [ str ^PDF-CONTENT:stream ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] ^ARENA:arena -- )
-   {: parent:^ ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box dispatch paint a:^ :}
+: FORM-STREAMED ( ^page-state PDF:reference str PDF-GRAPHICS:matrix box ^ARENA:arena [ str ^PDF-CONTENT:stream ^page-state -- ] [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
+   {: parent:^ ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box a:^ dispatch closing paint :}
    parent resources transform bounds paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
    s a STREAM-INIT
    s PAGE-STATE-INDEX @ ref [: s dispatch execute ;] PDF-CONTENT:FORM-OPERATORS-STREAMED
-   s ctm paint FORM-DONE ;
+   s closing a CLOSE s ctm paint FORM-DONE ;
 : MARKED? ( str -- bool )
    {: op:str :}
    op s" BMC" STR:= op s" BDC" STR:= or op s" MP" STR:= or op s" DP" STR:= or ;
@@ -830,7 +843,8 @@ private
    op s" Do" STR:= if
       fixed s OBJECT-SPEC {: row:^ :}
       row XOBJECT-IS-IMAGE @ if row XOBJECT-IMAGE @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:CTM @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT images execute
-      else row s [: [: resolve sink paint images check recurse ;] paint rot FORM-STREAMED ;] FORM-WITH then exit
+      else row s [: [: resolve sink paint images check recurse ;]
+         [: resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP ;] paint FORM-STREAMED ;] FORM-WITH then exit
    then
    op fixed s resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] [: drop ;] OP ;
 : STREAMED-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] bool ^ARENA:arena -- )
@@ -838,7 +852,8 @@ private
    a ARENA:ALLOCATOR 0 [type] PDF:reference VEC:NEW {: path:^ :}
    ix p PDF-PAGE:RESOURCES @ path a SCOPES-NEW a a NEW {: s:^ :} s a STREAM-INIT
    strict s PAGE-STATE-STRICT-PAINT ! strict if p s CHECK-PAGE then
-   ix p [: s resolve sink paint images check STREAMED-OP ;] PDF-CONTENT:OPERATORS-STREAMED s CHECK-END ;
+   ix p [: s resolve sink paint images check STREAMED-OP ;] PDF-CONTENT:OPERATORS-STREAMED
+   s [: resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP ;] a CLOSE ;
 public
 \ Checked page visitor with bounded string and TJ operand storage. Glyph
 \ input is delivered in even chunks (except the final chunk of a string).
