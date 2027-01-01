@@ -130,6 +130,8 @@ TYPED-VARIABLE CONFIG PROP:config
    ident S\" \x00\x02" 0 PDF-CMAP:NEXT-CID 2 T= 8 T=
    [: s" /CMapName /Base def 1 begincodespacerange <00><7F> endcodespacerange" s" "
       s" /Wrong usecmap" s" /UseCMap 4 0 R" a PAIR 5 0 PDF-REFERENCE:MAKE a PDF-CMAP:READ-CID drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /CMapName def /Wrong 1 begincodespacerange <00><7F> endcodespacerange" s" "
+      s" /Wrong usecmap" s" /UseCMap 4 0 R" a PAIR 5 0 PDF-REFERENCE:MAKE a PDF-CMAP:READ-CID drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" " s" /UseCMap 5 0 R" s" " s" /UseCMap 4 0 R" a PAIR 5 0 PDF-REFERENCE:MAKE a PDF-CMAP:READ-CID drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : FONT$ ( ^ARENA:arena -- str )
    {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}

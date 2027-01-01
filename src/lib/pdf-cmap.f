@@ -209,6 +209,8 @@ STRUCTURE reader DERIVE addr
       r READER-TOKEN @ 0 VEC:RESIZE-N false r READER-OVERFLOW ! false r READER-NUMBER-BAD ! 0 r READER-NUMBER !
       kind WORD? r READER-NUMERIC ! true r READER-FRAGMENT !
       kind NAME? r READER-NAME-TOKEN !
+      \ Only the immediately following literal name can declare CMapName.
+      kind NAME? 0= if false r READER-NAMING ! then
       kind WORD? 0= kind NAME? 0= and if false r READER-BASE-NAME ! then
       kind HEX? r READER-KIND @ 0<> and if
          r DEST? r READER-DEST ! r READER-SOURCE @ 0 VEC:RESIZE-N
