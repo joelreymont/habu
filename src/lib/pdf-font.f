@@ -248,6 +248,12 @@ private
       child s" /FontDescriptor" f LOOK {: descriptor:str :}
       descriptor STR:LEN 0<> if descriptor s" /FontFile2" f LOOK p FACE-FONT-FILE ! then
       child s" /CIDToGIDMap" f LOOK p FACE-CID-MAP !
+   else
+      child s" /FontDescriptor" f LOOK {: descriptor:str :}
+      descriptor s" /FontFile3" f LOOK {: cff:str :}
+      cff STR:LEN 0<> if cff s" /Subtype" f LOOK s" /CIDFontType0C" PDF:NAME= if
+         cff p FACE-FONT-FILE ! 3 p FACE-POSTSCRIPT !
+      then then
    then ;
 : CID-WIDTH ( ^face n -- r )
    {: p:^ code:n :} p FACE-CID-WIDTHS @ {: v:^ :}
@@ -627,12 +633,12 @@ private
    three bytes STR:LEN one - two - <> if PDF:E-SYNTAX throw then ;
 : OPEN-EMBEDDED ( str ^face ^fonts ^ARENA:arena -- FONT:font )
    {: bytes:str p:^ f:^ tmp:^ :} p FACE-POSTSCRIPT @ 1 = if bytes p f TYPE1-LENGTHS then
-   p FACE-POSTSCRIPT @ 2 = if bytes STR:LEN 4 < if PDF:E-SYNTAX throw then bytes STR:DATA c@ 1 <> if PDF:E-SYNTAX throw then then
+   p FACE-POSTSCRIPT @ 2 >= if bytes STR:LEN 4 < if PDF:E-SYNTAX throw then bytes STR:DATA c@ 1 <> if PDF:E-SYNTAX throw then then
    p FACE-POSTSCRIPT @ 0<> if bytes FONT:OPEN-POSTSCRIPT else bytes 0 FONT:OPEN-BORROWED then {: native:FONT:font :}
-   p FACE-SIMPLE @ if
-      [: p FACE-POSTSCRIPT @ 0<> if native FONT:POSTSCRIPT-KIND p FACE-POSTSCRIPT @ <> if PDF:E-SYNTAX throw then p f tmp native POSTSCRIPT-GIDS else bytes p f tmp native EMBEDDED-GIDS then ;] catch {: code:n :}
-      code 0<> if native FONT:CLOSE code throw then
-   then native ;
+   [: p FACE-POSTSCRIPT @ 0<> if native FONT:POSTSCRIPT-KIND p FACE-POSTSCRIPT @ <> if PDF:E-SYNTAX throw then then
+      p FACE-SIMPLE @ if p FACE-POSTSCRIPT @ 0<> if p f tmp native POSTSCRIPT-GIDS
+         else bytes p f tmp native EMBEDDED-GIDS then then ;] catch {: code:n :}
+   code 0<> if native FONT:CLOSE code throw then native ;
 : EMBEDDED-GEOMETRY ( ^face ^fonts ^ARENA:arena -- FONT:font )
    {: p:^ f:^ tmp:^ :} p f tmp GID-MAP
    f FONTS-INDEX @ p FACE-FONT-FILE @ f CURSOR PDF:REF-OF PDF:ENCODED-STREAM {: raw:str filter:str parms:str :}
