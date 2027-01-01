@@ -84,6 +84,7 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD builtin-texts ^VEC:vector<str>
    FIELD font-owner ^ARENA:arena
    FIELD cid-map str
+   FIELD cid-gids ^VEC:vector<n>
    FIELD gids str
    FIELD native option<FONT:font>
 ;STRUCTURE
@@ -269,9 +270,10 @@ private
    else
       child s" /FontDescriptor" f LOOK {: descriptor:str :}
       descriptor s" /FontFile3" f LOOK {: cff:str :}
-      cff STR:LEN 0<> if cff s" /Subtype" f LOOK s" /CIDFontType0C" PDF:NAME= if
-         cff p FACE-FONT-FILE ! 3 p FACE-POSTSCRIPT !
-      then then
+      cff STR:LEN 0<> if cff s" /Subtype" f LOOK {: form:str :}
+         form s" /CIDFontType0C" PDF:NAME= if cff p FACE-FONT-FILE ! 3 p FACE-POSTSCRIPT !
+         else form s" /OpenType" PDF:NAME= if cff p FACE-FONT-FILE ! 4 p FACE-POSTSCRIPT ! then then
+      then
    then ;
 : CID-WIDTH ( ^face n -- r )
    {: p:^ code:n :} p FACE-CID-WIDTHS @ {: v:^ :}
@@ -649,11 +651,22 @@ private
    raw s" /Length3" f LENGTH-PART {: three:n :}
    one 0= two 0= or one bytes STR:LEN > or two bytes STR:LEN one - > or if PDF:E-SYNTAX throw then
    three bytes STR:LEN one - two - <> if PDF:E-SYNTAX throw then ;
+: CID-PAIR+ ( n n ^VEC:vector<n> -- )
+   {: cid:n gid:n v:^ :} cid 16 lshift gid or v VEC:PUSH ! ;
+: CID-GIDS! ( ^face ^fonts FONT:font -- )
+   {: p:^ f:^ native:FONT:font :}
+   f FONTS-OWNER @ ARENA:ALLOCATOR 0 [type] n VEC:NEW {: v:^ :}
+   native [: v CID-PAIR+ ;] FONT:CID-GIDS-EACH
+   v VEC:COUNT {: count:n :}
+   count 1 > if v 0 VEC:AT count [: < ;] SORT:SORT! then
+   count 1 ?do v i 1- VEC:AT @ 16 rshift v i VEC:AT @ 16 rshift = if PDF:E-SYNTAX throw then loop
+   v p FACE-CID-GIDS ! ;
 : OPEN-EMBEDDED ( str ^face ^fonts ^ARENA:arena -- FONT:font )
    {: bytes:str p:^ f:^ tmp:^ :} p FACE-POSTSCRIPT @ 1 = if bytes p f TYPE1-LENGTHS then
-   p FACE-POSTSCRIPT @ 2 >= if bytes STR:LEN 4 < if PDF:E-SYNTAX throw then bytes STR:DATA c@ 1 <> if PDF:E-SYNTAX throw then then
+   p FACE-POSTSCRIPT @ dup 2 >= swap 3 <= and if bytes STR:LEN 4 < if PDF:E-SYNTAX throw then bytes STR:DATA c@ 1 <> if PDF:E-SYNTAX throw then then
    p FACE-POSTSCRIPT @ 0<> if bytes FONT:OPEN-POSTSCRIPT else bytes 0 FONT:OPEN-BORROWED then {: native:FONT:font :}
    [: p FACE-POSTSCRIPT @ 0<> if native FONT:POSTSCRIPT-KIND p FACE-POSTSCRIPT @ <> if PDF:E-SYNTAX throw then then
+      p FACE-POSTSCRIPT @ 4 = if p f native CID-GIDS! then
       p FACE-SIMPLE @ if p FACE-POSTSCRIPT @ 0<> if p f tmp native POSTSCRIPT-GIDS
          else bytes p f tmp native EMBEDDED-GIDS then then ;] catch {: code:n :}
    code 0<> if native FONT:CLOSE code throw then native ;
@@ -690,9 +703,18 @@ private
    ARENA:NEW {: tmp:^ :}
    [: p f tmp OPEN-GEOMETRY ;] [: tmp ARENA:RELEASE ;] finally
    OPTION:SOME dup p FACE-NATIVE ! ;
+: CID-GID ( ^VEC:vector<n> n -- n bool )
+   {: v:^ code:n :}
+   0 v VEC:COUNT begin 2dup < while {: lo:n hi:n :}
+      lo hi + 2 / {: mid:n :} v mid VEC:AT @ {: pair:n :}
+      pair 16 rshift code < if mid 1+ hi else lo mid then
+   repeat drop {: at:n :}
+   at v VEC:COUNT >= if 0 false exit then
+   v at VEC:AT @ dup 16 rshift code = if 65535 and true else drop 0 false then ;
 : GID ( ^face n -- n bool )
    {: p:^ code:n :}
    code 0< code 65535 > or if 0 false exit then
+   p FACE-POSTSCRIPT @ 4 = if p FACE-CID-GIDS @ code CID-GID exit then
    p FACE-SIMPLE @ if code 255 > if 0 false exit then code 32 < p code DIFF-NAME STR:LEN 0= and p FACE-SYMBOLIC @ 0= and p FACE-BUILTIN @ 0= and if 0 false exit then then
    p FACE-GIDS @ {: mapping:str :}
    mapping STR:LEN 0= if code true exit then
