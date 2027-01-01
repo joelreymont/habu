@@ -328,8 +328,6 @@ $2C50 constant READS-CELL
 \ ROOTS-CELL: the process's named roots, `hb --root NAME=DIR`
 \ (src/core/include.f SOURCE-ROOT:NAMED), as SOURCE-CELL holds its record: an
 \ entry a cross-build compiles reads hb's roots as it compiles.
-\ A separately published probe buffer marks hosts that support native observation.
-$2C60 constant PROBES-CELL
 $2C58 constant ROOTS-CELL
 ;package
 

@@ -54,8 +54,6 @@ EXPORT BOOT:data-base
 EXPORT BOOT:ptr-cell!
 EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
 SRCLOC:READS-CELL RESERVED-PTR-U8-CELL READS-CELL
-SRCLOC:PROBES-CELL RESERVED-PTR-U8-CELL PROBES-CELL
-READS-REC PROBES-CELL ptr-cell!
 READS-REC READS-CELL ptr-cell!             \ a build's store goes to its image
 CAST: REC-CELLS ( ^u8 -- ^^u8 )
 : REC ( -- ^u8 ) READS-CELL @ ;
@@ -66,21 +64,18 @@ CAST: REC-CELLS ( ^u8 -- ^^u8 )
 : IDX ( -- ^^u8 ) REC REC-CELLS REC-IDX CELL / ptr-field ;
 : SLOTS ( -- ^n ) REC REC-SLOTS + CELL-VIEW ;
 : FILLED ( -- ^n ) REC REC-FILLED + CELL-VIEW ;
-: PROBE-MAP ( -- ^^u8 ) PROBES-CELL @ REC-CELLS SRCLOC:READS-PROBE-MAP CELL / ptr-field ;
-: PROBE-CAP ( -- ^n ) PROBES-CELL @ SRCLOC:READS-PROBE-CAP + CELL-VIEW ;
-: PROBE-N ( -- ^n ) PROBES-CELL @ SRCLOC:READS-PROBE-N + CELL-VIEW ;
-: PROBE-XT ( -- ^n ) PROBES-CELL @ SRCLOC:READS-PROBE-XT + CELL-VIEW ;
-: SUSPENDED ( -- ^n ) PROBES-CELL @ SRCLOC:READS-PROBE-SUSPENDED + CELL-VIEW ;
-: NATIVE? ( -- bool ) PROBES-CELL @ PTR>N 0<> ;
+: PROBE-MAP ( -- ^^u8 ) REC REC-CELLS SRCLOC:READS-PROBE-MAP CELL / ptr-field ;
+: PROBE-CAP ( -- ^n ) REC SRCLOC:READS-PROBE-CAP + CELL-VIEW ;
+: PROBE-N ( -- ^n ) REC SRCLOC:READS-PROBE-N + CELL-VIEW ;
+: PROBE-XT ( -- ^n ) REC SRCLOC:READS-PROBE-XT + CELL-VIEW ;
+: SUSPENDED ( -- ^n ) REC SRCLOC:READS-PROBE-SUSPENDED + CELL-VIEW ;
 
 : SAVED ( -- n ^u8 n n ^u8 n n ^u8 n n n )
    STATUS @ MAP @ CAP @ USED @ IDX @ SLOTS @ FILLED @
-   NATIVE? if PROBE-MAP @ PROBE-CAP @ PROBE-N @ SUSPENDED @
-   else MAP @ 0 0 0 then ;
+   PROBE-MAP @ PROBE-CAP @ PROBE-N @ SUSPENDED @ ;
 
 : RESTORE ( n ^u8 n n ^u8 n n ^u8 n n n -- )
-   NATIVE? if SUSPENDED ! PROBE-N ! PROBE-CAP ! PROBE-MAP !
-   else 2drop 2drop then
+   SUSPENDED ! PROBE-N ! PROBE-CAP ! PROBE-MAP !
    FILLED ! SLOTS ! IDX ! USED ! CAP ! MAP ! STATUS ! ;
 
 : UNMAP ( ^u8 n -- ) {: a:^ u:n :}
@@ -90,11 +85,11 @@ CAST: REC-CELLS ( ^u8 -- ^^u8 )
 \ MAP and IDX are read only below CAP and SLOTS, so their bases stay unread.
 : EMPTY ( -- )
    0 CAP !  0 USED !  0 SLOTS !  0 FILLED !
-   NATIVE? if 0 PROBE-CAP ! 0 PROBE-N ! 0 SUSPENDED ! then ;
+   0 PROBE-CAP ! 0 PROBE-N ! 0 SUSPENDED ! ;
 
 : RELEASE ( -- )
    MAP @ CAP @ UNMAP  IDX @ SLOTS @ cells UNMAP
-   NATIVE? if PROBE-MAP @ PROBE-CAP @ UNMAP then  EMPTY ;
+   PROBE-MAP @ PROBE-CAP @ UNMAP  EMPTY ;
 
 : PAD ( n -- n ) CELL 1- + CELL / CELL * ;
 : AT ( n -- ^u8 ) MAP @ + ;
@@ -245,7 +240,7 @@ private
    {: old-st:n old-map:^ old-cap:n old-used:n
       old-idx:^ old-slots:n old-filled:n old-probes:^ old-probe-cap:n old-probe-n:n old-suspended:n :}
    st STATUS !  EMPTY
-   NATIVE? if ['] PROBE-ROOM XT>N PROBE-XT ! then
+   ['] PROBE-ROOM XT>N PROBE-XT !
    q catch {: rc:n :}
    RELEASE
    old-st old-map old-cap old-used
@@ -263,10 +258,15 @@ public
 
 \ A checked piece already accounted for the names in its persisted facts.
 \ Reading those facts into a cache does not observe a new dependency.
+: REPLAY-ENTER ( -- bool )
+   OFF-MAIN? STATUS @ ST-RECORDING <> or if false exit then
+   1 SUSPENDED +! true ;
+
+: REPLAY-LEAVE ( bool -- ) if -1 SUSPENDED +! then ;
+
 : REPLAYING ( [ -- ] -- ) {: q :}
-   NATIVE? 0= OFF-MAIN? or STATUS @ ST-RECORDING <> or if q execute exit then
-   1 SUSPENDED +!
-   q [: -1 SUSPENDED +! ;] finally ;
+   REPLAY-ENTER {: active:bool :}
+   q [: active REPLAY-LEAVE ;] finally ;
 
 \ The active recording's bytes, valid until its next append or its end.
 : READS$ ( -- str )
@@ -275,7 +275,7 @@ public
 
 \ The observed dictionary probes, each two cells (folded-name hash, wordlist).
 : PROBES$ ( -- str )
-   NATIVE? 0= STATUS @ ST-OFF = or if s" " exit then
+   STATUS @ ST-OFF = if s" " exit then
    PROBE-MAP @ PROBE-N @ >str ;
 
 \ A root's absolute spelling and its canonical directory.
@@ -317,23 +317,7 @@ private
 : OBSERVING? ( -- bool )
    OFF-MAIN? if MISS false exit then
    STATUS @ ST-RECORDING =
-   NATIVE? if SUSPENDED @ 0= and then ;
-
-\ Older hosts build one new engine using their existing recording format.
-\ The new engine itself never uses these name records.
-create LEGACY-WID CELL SCRATCH-ALLOT
-: LEGACY-NAME+ ( str n -- ) {: s:str wid:n :}
-   wid LEGACY-WID CELL-VIEW !
-   7 s LEGACY-WID CELL >str APPEND ;
-
-: LEGACY-PAIR+ ( str str n -- ) {: p:str s:str wid:n :}
-   p STR:LEN 0= if s wid LEGACY-NAME+ exit then
-   p STR:LEN s STR:LEN + 1 + {: len:n :}
-   len s" canonical name for the bootstrap host" FRESH {: dst:^ :}
-   p STR:DATA dst p STR:LEN >span ARENA-COPY
-   58 dst p STR:LEN + c!
-   s STR:DATA dst p STR:LEN + 1 + s STR:LEN >span ARENA-COPY
-   [: dst len >str wid LEGACY-NAME+ ;] [: dst len UNMAP ;] finally ;
+   SUSPENDED @ 0= and ;
 
 : HASHED+ ( n n -- )
    {: h:n wid:n :}
@@ -347,13 +331,12 @@ public
 \ A nonnative resolver's observed name, or a binding supplied without lookup.
 : NAME+ ( str n -- ) {: s:str wid:n :}
    OBSERVING? if
-      NATIVE? if FNV:BASIS s NAME-HASH wid HASHED+ else s wid LEGACY-NAME+ then
+      FNV:BASIS s NAME-HASH wid HASHED+
    then ;
 
 \ An observed family or qualified name without building a temporary string.
 : PAIR+ ( str str n -- ) {: p:str s:str wid:n :}
    OBSERVING? if
-      NATIVE? 0= if p s wid LEGACY-PAIR+ exit then
       FNV:BASIS p NAME-HASH
       p STR:LEN 0<> if 58 FNV:STEP then
       s NAME-HASH wid HASHED+
@@ -379,7 +362,7 @@ global
 : search-wl ( str n -- n ) {: s:str wid:n :}
    s wid bare-search-wl ;
 
-\ The search order's binding of the name, a dependency as the part's text is.
+\ the search order's binding of the name, observing each actual probe.
 : scope-find ( str -- nullable<n> nullable<n> nullable<n> n ) {: s:str :}
    s bare-scope-find ;
 

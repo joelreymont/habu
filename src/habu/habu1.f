@@ -4126,7 +4126,7 @@ package WLFIND
 : OBSERVE, ( -- )
    LBL LBL LBL LBL {: again:label main:label room:label done:label :}
    again LBL,
-   4 XREG-RBASE SRCLOC:PROBES-CELL LDR,  4 done CBZ,
+   4 XREG-RBASE SRCLOC:READS-CELL LDR,  4 done CBZ,
    3 4 0 LDR,  3 1 CMPI,  C-NE done BCOND,
    7 XREG-RBASE TASK-TCB-CELL LDR,  7 main CBZ,
       7 2 MOVZ,  3 7 4 CASAL,  done B,
@@ -5160,7 +5160,6 @@ private
    tail LBL,
       17 0 CMPI,  C-EQ bare BCOND,
       14 17 1 ADDI,  14 10 CMP,  C-GE bare BCOND,
-      14 14 1 ADDI,
    tail-scan LBL,
       14 10 CMP,  C-GE qualified BCOND,
       15 9 14 ADD,  15 15 0 LDRB,  15 $3A CMPI,  C-EQ miss BCOND,

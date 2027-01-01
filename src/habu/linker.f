@@ -255,7 +255,7 @@ TYPED-VARIABLE REQUESTS nullable<VEC:vector<u8>> \ the object's REQUESTS entries
 TYPED-VARIABLE PIECES nullable<VEC:vector<u8>> \ the object's PIECES
 TYPED-VARIABLE TIMES nullable<VEC:vector<u8>> \ the object's TIMES: the part's block (TIMES+)
 TYPED-VARIABLE NAMED-ENTRIES nullable<VEC:vector<u8>> \ the BUILT entries observed whole by the compiling part, 8 bytes each
-TYPED-VARIABLE NAMED-RECS nullable<VEC:vector<u8>> \ the records with a time the running scan hit, 8 bytes each, in hit order
+TYPED-VARIABLE NAMED-RECS nullable<VEC:vector<u8>> \ the records with a time the dependency keys hit, 8 bytes each, in hit order
 TYPED-VARIABLE PROBE-KEYS nullable<VEC:vector<u8>> \ the object's NAMES: the sorted observed dependency keys
 TYPED-VARIABLE RAN-RECS nullable<VEC:vector<u8>> \ the records the compiling part ran, 8 bytes each (RAN-RECORD)
 \ Each DYNAMIC-BUFFER word the build compiled or linked, 16 bytes: its record and its buffer's head's address.
@@ -514,13 +514,13 @@ variable NAMES-N                     \ its filled slots
 variable INDEXED                     \ the record index NAMES holds every record below
 DYNAMIC-BUFFER WID-KEYS n            \ stable wordlist key cached per observed part
 variable WID-LIMIT
-DYNAMIC-BUFFER HITS n                \ BUILT entry r's mark: 0, or named whole by the running file's source
-TYPED-VARIABLE BODY-HIT bool         \ the source names a record the build's body made
-\ Record r's stamp: HIT-STAMP once the running scan hit it, HIT-STAMP + 1 once WORDS-CK found it
+DYNAMIC-BUFFER HITS n                \ BUILT entry r's mark: 0, or named whole by the part’s probes
+TYPED-VARIABLE BODY-HIT bool         \ the part observed a record the build's body made
+\ Record r's stamp: HIT-STAMP once the dependency keys hit it, HIT-STAMP + 1 once WORDS-CK found it
 \ listed; any other value is a mark of an earlier scan, since HITS-CLEAR adds 2 to HIT-STAMP.
 DYNAMIC-BUFFER HIT-STAMPS n
 variable HIT-STAMP
-variable HIT-N                       \ the records the running scan hit and WORDS-CK has not found listed
+variable HIT-N                       \ the records the dependency keys hit and WORDS-CK has not found listed
 \ The deduplicated keys of the compiling part: slot s holds a sum at 2s and its
 \ run's id at 2s+1, and a slot of an earlier run is empty.
 DYNAMIC-BUFFER RUN-SUMS n
@@ -916,7 +916,7 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
    k PIECES BYTES@ U64+  sum PIECES BYTES@ U64+  count PIECES BYTES@ U64+ ;
 
 \ ---- dependencies by name -------------------------------------------------------
-\ A spelled record with a time gets a WORDS entry; one without names its piece whole, as do the pieces that changed it.
+\ A matched record with a time gets a WORDS entry; one without names its piece whole, as do the pieces that changed it.
 
 \ FNV-1a from h over the name folded to upper case, so a sum matches every
 \ spelling a lookup may take as the name.
@@ -1188,7 +1188,7 @@ EXPORT BOOT:TYPES-WL
    {: s:n sum:n :}
    s 2 * 1 + RUN-SUMS @ RUN-ID @ =  s 2 * RUN-SUMS @ sum <>  and ;
 
-\ The running run's slot holding the sum, else the first empty one from the sum's.
+\ The current run’s slot holding the sum, else the first empty one from the sum's.
 : RUN-SLOT ( n -- n )
    {: sum:n :}
    RUN-CAP @ 1 - {: mask:n :}
@@ -3216,7 +3216,7 @@ variable RD-AT
    FILES-N @ 0 ?do i 1 + FILES-BUILT @ ENTRY-ABSENT = if BAD unloop exit then loop ;
 
 
-\ After FILES-CK: bad when the source or a text its compile spelled names a record of the build's body, or names a piece whole
+\ After FILES-CK: bad when a saved key names a record of the build’s body, or names a piece whole
 \ (NAMES-CK) that no whole FILES entry, one with the BUILT entry's time, lists.
 : NAMED-CK ( -- )
    GOOD? 0= if exit then
@@ -3363,7 +3363,7 @@ variable RD-AT
    loop drop ;
 
 
-\ A WORDS entry's built record: found listed when the running scan hit it (HIT-STAMPS).
+\ A WORDS entry's built record: found listed when the dependency keys hit it (HIT-STAMPS).
 : FOUND-LISTED ( n -- )
    {: r:n :}
    r 1 + HIT-STAMPS-RESERVE
@@ -3371,7 +3371,7 @@ variable RD-AT
    HIT-STAMP @ 1 + r HIT-STAMPS !  -1 HIT-N +! ;
 
 \ WORDS' u bytes (WORD-ENTRY+): bad when an entry names no record of its sum and count at its time (PLACE), or a
-\ spelled record no entry lists (NAMES-CK).
+\ matched record no entry lists (NAMES-CK).
 : WORDS-CK ( n -- )
    {: u:n :}
    GOOD? 0= if exit then
@@ -5213,10 +5213,9 @@ EXPORT CHECK:DROP-FACTS
                true GOING                 \ E-FAILED: a request failed and the source caught it
                TURN @ MATCH turn          \ the source ended: END-CK before READS-KEEP
                   link OF ENDOF
-                  compile OF END-CK ENDOF
+                  compile OF END-CK READS-KEEP ENDOF
                   cut OF ENDOF
                ;MATCH
-               READS-KEEP
             ;] COMPILE-READS:RECORD
             TURN @ MATCH turn
                link OF E-COMP-STATE throw ENDOF

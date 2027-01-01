@@ -21,6 +21,8 @@ PATH-CAP BUFFER: ROOT variable ROOT-U
 PATH-CAP BUFFER: PATH
 PATH-CAP BUFFER: B-OBJ variable B-U
 PATH-CAP BUFFER: C-OBJ variable C-U
+PATH-CAP BUFFER: T-OBJ variable T-U
+variable T-ID-DEV variable T-ID-INO variable T-CHANGE variable T-NS
 variable BS variable CS
 variable C-ID-DEV variable C-ID-INO variable C-CHANGE variable C-NS
 variable B-ID-DEV variable B-ID-INO variable B-CHANGE variable B-NS
@@ -31,6 +33,7 @@ variable PROG-INO variable PROG-CS variable PROG-NS
 : AT$ ( str -- str ) ROOT$ swap PATH FS:JOIN-PATH PATH swap >str ;
 : B$ ( -- str ) B-OBJ B-U @ >str ;
 : C$ ( -- str ) C-OBJ C-U @ >str ;
+: T$ ( -- str ) T-OBJ T-U @ >str ;
 : NL ( -- ) 10 SB-APPEND-C ;
 : NUM ( n -- ) FMT:SB-INT ;
 : NAME ( str n -- ) {: p:str i:n :} p SB-APPEND i NUM ;
@@ -52,7 +55,8 @@ variable PROG-INO variable PROG-CS variable PROG-NS
    loop ADDED @ if s\" : EXTRA ( -- n ) 32 ;\n" SB-APPEND
       CASES 0 do i 3 mod 0= if s" : " SB-APPEND s" P" i NAME s\"  ( -- n ) 1 ;\n" SB-APPEND then loop
    then
-   s\" ;package\n" SB-APPEND s" a.f" WRITE$ ;
+   s\" ;package\nVALUE-RECORD min-value x n " SB-APPEND
+   edit if s" y n " SB-APPEND then s\" END-VALUE-RECORD\n" SB-APPEND s" a.f" WRITE$ ;
 : BX ( -- )
    SB-RESET s" a.f" REQ s\" package MIN-B public\n" SB-APPEND
    CASES 0 do
@@ -79,6 +83,10 @@ variable PROG-INO variable PROG-CS variable PROG-NS
       i 2 mod 0= if s" MIN-A:P" else s" min-a:p" then i NAME
       s\" \" PRESENT constant " SB-APPEND s" Q" i NAME NL
    loop s\" ;package\n" SB-APPEND s" d.f" WRITE$ ;
+: TYPE-USE ( -- )
+   SB-RESET s" a.f" REQ
+   s\" : DEF-T ( -- ) s\" : MIN-T-ID ( min-value -- min-value ) ;\" evaluate-closed ;\nDEF-T\n" SB-APPEND
+   s" type-use.f" WRITE$ ;
 : PX ( bool -- ) {: edit:bool :}
    SB-RESET s\" package MIN-P\ncreate PAD " SB-APPEND edit if 128 else 32 then NUM s\"  allot\n" SB-APPEND
    edit if s\" : EXTRA ( -- n ) 17 ;\n" SB-APPEND then
@@ -130,7 +138,7 @@ variable PROG-INO variable PROG-CS variable PROG-NS
    SB-RESET s" a.f" REQ s\" : MAIN ( -- ) MIN-A:V0 . ;\n" SB-APPEND s" intermediate.f" WRITE$
    SB-RESET s\" require src/lib/process.f\nrequire src/lib/task.f\npackage MIN-PATH PROCESS:OWN-PATH drop TASK:SELF TASK:WAKE public : SHOW ( -- ) PROCESS:OWN-PATH type cr TASK:SELF TASK:WAKE ; ;package\n" SB-APPEND s" own-path.f" WRITE$ ;
 : MX ( bool -- ) {: edit:bool :}
-   SB-RESET s" p.f" REQ s" b.f" REQ s" c.f" REQ s" d.f" REQ
+   SB-RESET s" p.f" REQ s" b.f" REQ s" c.f" REQ s" d.f" REQ s" type-use.f" REQ
    edit REVERSED @ 0= and if s" s2.f" REQ s" s1.f" REQ else s" s1.f" REQ s" s2.f" REQ then
    s" read.f" REQ s" own-r.f" REQ s" through-r.f" REQ s" alias-r.f" REQ s" transitive.f" REQ
    s" ptr-r.f" REQ s" text-r.f" REQ s" num-r.f" REQ s" wrap-r.f" REQ s" gain-r.f" REQ s" own-path.f" REQ s\" : MAIN ( -- )\n" SB-APPEND
@@ -158,12 +166,19 @@ variable PROG-INO variable PROG-CS variable PROG-NS
    s" generated program matches independent arithmetic model" T-LABEL CMD:OUT$ edit EXPECTED$ T$= ;
 : DISCOVER ( str -- ) {: p:str :}
    p s" /b..f.hfo" STR:ENDS-WITH? if p STR:DATA B-OBJ p STR:LEN BYTE-COPY p STR:LEN B-U ! 1 BS +! then
-   p s" /c..f.hfo" STR:ENDS-WITH? if p STR:DATA C-OBJ p STR:LEN BYTE-COPY p STR:LEN C-U ! 1 CS +! then ;
+   p s" /c..f.hfo" STR:ENDS-WITH? if p STR:DATA C-OBJ p STR:LEN BYTE-COPY p STR:LEN C-U ! 1 CS +! then
+   p s" /type-use..f.hfo" STR:ENDS-WITH? if p STR:DATA T-OBJ p STR:LEN BYTE-COPY p STR:LEN T-U ! then ;
 : KEEP-C ( -- )
    s" warm" AT$ ['] DISCOVER FS:WALK-FILES
    BS @ 1 T= CS @ 1 T=
    C$ FS:PATH-IDENTITY C-ID-INO ! C-ID-DEV !
    C$ FS:FILE-META {: size:n ms:n mns:n cs:n cns:n :} cs C-CHANGE ! cns C-NS ! ;
+: KEEP-T ( -- )
+   T$ FS:PATH-IDENTITY T-ID-INO ! T-ID-DEV !
+   T$ FS:FILE-META {: size:n ms:n mns:n cs:n cns:n :} cs T-CHANGE ! cns T-NS ! ;
+: T-KEPT? ( -- bool )
+   T$ FS:PATH-IDENTITY T-ID-INO @ = swap T-ID-DEV @ = and
+   T$ FS:FILE-META {: size:n ms:n mns:n cs:n cns:n :} cs T-CHANGE @ = cns T-NS @ = and and ;
 : C-KEPT ( -- )
    s" unrelated dependency reuses its actual object" T-LABEL
    C$ FS:PATH-IDENTITY C-ID-INO @ = swap C-ID-DEV @ = and TTRUE
@@ -207,9 +222,10 @@ variable PROG-INO variable PROG-CS variable PROG-NS
    CMD:RESET s" program" AT$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N 0 T=
    CMD:OUT$ s\" 13\n" T$= ;
 : CHECKS ( CMD:command -- CMD:command )
-   false PX false AX BX CX DX STATES false QUOTES ALIAS-TRANSITIVE false PTR-STORES false GAIN ENTRY-FIXTURES false MX
-   s" warm" BUILD 0= if exit then false EXECUTE-CHECK KEEP-C KEEP-PROGRAM
+   false PX false AX BX CX DX TYPE-USE STATES false QUOTES ALIAS-TRANSITIVE false PTR-STORES false GAIN ENTRY-FIXTURES false MX
+   s" warm" BUILD 0= if exit then false EXECUTE-CHECK KEEP-C KEEP-T KEEP-PROGRAM
    true PX true AX true QUOTES true PTR-STORES true GAIN true MX INTERMEDIATE s" warm" BUILD 0= if exit then true EXECUTE-CHECK C-KEPT
+   s" changed evaluated signature type invalidates its object" T-LABEL T-KEPT? TFALSE KEEP-T
    s" changed output is installed and signed" T-LABEL PROGRAM-KEPT? TFALSE
    s" program" AT$ CODESIGN:TEAM-SIGNED? TTRUE SAVE
    s" reference" BUILD 0= if exit then true EXECUTE-CHECK SAME KEEP-PROGRAM
@@ -218,6 +234,7 @@ variable PROG-INO variable PROG-CS variable PROG-NS
    PROGRAM-KEPT? TTRUE s" program" AT$ CODESIGN:VERIFY-RC 0 T=
    1 ADDED ! 1 REVERSED ! true AX false GAIN true MX
    s" warm" BUILD 0= if exit then true EXECUTE-CHECK C-KEPT B-KEPT
+   s" unchanged evaluated signature type reuses its object" T-LABEL T-KEPT? TTRUE
    0 ADDED ! 0 REVERSED ! true AX true GAIN true MX
    s" warm" BUILD 0= if exit then true EXECUTE-CHECK SAME
    DAMAGE s" warm" BUILD 0= if exit then true EXECUTE-CHECK SAME

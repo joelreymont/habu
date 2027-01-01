@@ -627,6 +627,7 @@ ES-RES-PRIV 5 T=
 public
 
 : ES-RES-PUB ( -- n ) 4 ;
+: :ES-RES-PUB ( -- n ) 6 ;
 
 s" engine resolution: private tail still beats the global one in public" T-LABEL
 ES-NAME-CAP 2 T=
@@ -710,6 +711,8 @@ s" a task does not find a public bare outside its package" T-LABEL
 s" ES-RES-PUB" ENGINE-SUITE:ES-TF-MISSES
 s" a task does not find a qualified name with a second colon" T-LABEL
 s" ES-RESO:ES-RES-PUB:extra" ENGINE-SUITE:ES-TF-MISSES
+s" ES-RESO::ES-RES-PUB" ENGINE-SUITE:ES-TF-MISSES
+s" ES-RESO::" ENGINE-SUITE:ES-TF-MISSES
 s" a task does not find a package's private though a global holds the tail"
    T-LABEL
 s" ES-RESO:ES-NAME-CAP" ENGINE-SUITE:ES-TF-MISSES

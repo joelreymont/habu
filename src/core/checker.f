@@ -4525,7 +4525,8 @@ EXPORT BOOT:TYPES-WL
       CT-I @ 1 + CT-I !
    repeat
    ENTRIES-PENDING @ 0= IF 0 EXIT THEN
-   s READ-LINEAR ;
+   COMPILE-READS:REPLAY-ENTER {: active:bool :}
+   [: s READ-LINEAR ;] [: active COMPILE-READS:REPLAY-LEAVE ;] finally ;
 
 : CT-FIND ( str -- n ) {: s:str :}
    s TYPES-WL COMPILE-READS:NAME+  s CT-LOAD ;
@@ -13014,6 +13015,11 @@ variable VRC-RVN
 \ Answers the id of value record s, registered from type entry ix.
 defer VREC-READ-XT ( str n -- n )
 
+: VREC-ENTRY-LOAD ( str -- n bool ) {: s:str :}
+   s RECORD-ENTRY {: ix:n :}
+   ix 0 < IF 0 RES-FALSE EXIT THEN
+   s ix VREC-READ-XT RES-TRUE ;
+
 : VREC-LOAD ( str -- n bool ) {: s:str :}
    0 VREC-I !
    BEGIN VREC-I @ VREC-N @ < WHILE
@@ -13021,9 +13027,9 @@ defer VREC-READ-XT ( str n -- n )
       VREC-I @ 1 + VREC-I !
    REPEAT
    ENTRIES-PENDING @ 0= IF 0 RES-FALSE EXIT THEN
-   s RECORD-ENTRY {: ix:n :}
-   ix 0 < IF 0 RES-FALSE EXIT THEN
-   s ix VREC-READ-XT RES-TRUE ;
+   COMPILE-READS:REPLAY-ENTER {: active:bool :}
+   [: s VREC-ENTRY-LOAD ;]
+   [: active COMPILE-READS:REPLAY-LEAVE ;] finally ;
 
 : VREC-FIND ( str -- n bool ) {: s:str :}
    s TYPES-WL COMPILE-READS:NAME+  s VREC-LOAD ;

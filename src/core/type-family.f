@@ -4034,10 +4034,11 @@ EXPORT CHECKER-RESOLVE:xref-search-wl
 : TFAM-LOAD ( str str -- n bool )
    {: ps:str ns:str :}
    ps ns TFAM-FIND-IN IF RES-TRUE EXIT THEN drop
-   ps ns ER-PROBE MATCH nullable
+   COMPILE-READS:REPLAY-ENTER {: active:bool :}
+   [: ps ns ER-PROBE MATCH nullable
       none OF 0 RES-FALSE ENDOF
       some OF ER-READ RES-TRUE ENDOF
-   ;MATCH ;
+   ;MATCH ;] [: active COMPILE-READS:REPLAY-LEAVE ;] finally ;
 
 : TFAM-FIND ( str str -- n bool ) {: ps:str ns:str :}
    ps ns TYPES-WL COMPILE-READS:PAIR+
