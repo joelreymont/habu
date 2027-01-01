@@ -69,6 +69,35 @@ TYPED-VARIABLE CONFIG PROP:config
    s" 1 begincodespacerange <90000000><90FFFFFF> endcodespacerange 1 begincidchar <90000001> 17 endcidchar" a PDF-CMAP:PARSE-CID {: four:^ :}
    four S\" \x90\x00\x00" 0 true PDF-CMAP:NEXT-CID-PART -1 T= 2drop
    four S\" \x90\x00\x00\x01" 0 PDF-CMAP:NEXT-CID 4 T= 17 T= ;
+: RECTANGLES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" 1 begincodespacerange <8140><9FFC> endcodespacerange 1 beginnotdefrange <8140><9FFC> 7 endnotdefrange" a PDF-CMAP:PARSE-CID {: m:^ :}
+   m S\" \x82\x40" 0 PDF-CMAP:NEXT-CID 2 T= 7 T=
+   m S\" \x82\x00" 0 [: PDF-CMAP:NEXT-CID 2drop ;] catch PDF:E-REFERENCE T=
+   m S\" \x82\xFF" 0 [: PDF-CMAP:NEXT-CID 2drop ;] catch PDF:E-REFERENCE T=
+   m S\" \x82" 0 true PDF-CMAP:NEXT-CID-PART -1 T= 2drop
+   s" 2 begincodespacerange <8100><827F> <8180><82FF> endcodespacerange 2 begincidchar <8200> 4 <8180> 5 endcidchar" a PDF-CMAP:PARSE-CID {: disjoint:^ :}
+   disjoint S\" \x82\x00" 0 PDF-CMAP:NEXT-CID 2 T= 4 T=
+   disjoint S\" \x81\x80" 0 PDF-CMAP:NEXT-CID 2 T= 5 T=
+   s" 1 begincodespacerange <817F><8200> endcodespacerange" PDF:E-SYNTAX a REFUSES? TTRUE
+   s" 2 begincodespacerange <8100><827F> <8140><82FF> endcodespacerange" PDF:E-SYNTAX a REFUSES? TTRUE ;
+: REPEAT+ ( n n ^VEC:vector<u8> -- )
+   {: byte:n count:n v:^ :} count 0 ?do byte >U8 v VEC:PUSH c! loop ;
+: LEX-PEAK ( str -- n )
+   {: source:str :} ARENA:NEW {: work:^ :} work PDF:LEXER {: l:^ :}
+   [: l source [: 2drop drop ;] PDF:FEED-TOKEN-PARTS l [: 2drop drop ;] PDF:FINISH-FRAGMENTS work ARENA:PEAK ;]
+   [: work ARENA:RELEASE ;] finally ;
+: LONG-TOKENS ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   s" /" v VEC:APPEND 65 65536 v REPEAT+ s"  (" v VEC:APPEND 65 65536 v REPEAT+
+   s" ) <" v VEC:APPEND 65 65536 v REPEAT+ s" > " v VEC:APPEND 65 65536 v REPEAT+
+   s"  " v VEC:APPEND 48 65536 v REPEAT+ s" 1 begincodespacerange <" v VEC:APPEND
+   32 65536 v REPEAT+ s" 01><7F> endcodespacerange 1 begincidchar <01> 9 endcidchar" v VEC:APPEND
+   v VEC:BYTES LEX-PEAK s" /X (A) <01> A " LEX-PEAK T=
+   v VEC:BYTES a PDF-CMAP:PARSE-CID {: m:^ :}
+   m S\" \x01" 0 PDF-CMAP:NEXT-CID 1 T= 9 T=
+   v 0 VEC:RESIZE-N s" 1 begincodespacerange <" v VEC:APPEND 65 65536 v REPEAT+
+   s" ><7F> endcodespacerange" v VEC:APPEND v VEC:BYTES PDF:E-SYNTAX a REFUSES? TTRUE ;
 : ENCODING$ ( -- str )
    s" /WMode 0 def 3 begincodespacerange <00><7F> <8100><81FF> <90000000><90FFFFFF> endcodespacerange 3 begincidchar <41> 3 <20> 4 <90000000> 2 endcidchar 1 begincidrange <8100><8101> 1 endcidrange" ;
 : UNICODE$ ( -- str )
@@ -160,7 +189,7 @@ TYPED-VARIABLE CONFIG PROP:config
    large [: large swap a LONG-PAGE ;] PDF:PAGES-EACH 1 T=
    bytes gids a RENDER-CASE ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a CASES
+   {: a:^ :} a CASES a RECTANGLES a LONG-TOKENS
    a FONT$ {: bytes:str :} bytes 0 FONT:OPEN {: native:FONT:font :}
    [: bytes native a FONT-CASES ;] [: native FONT:CLOSE ;] finally ;
 : RUN ( -- )
