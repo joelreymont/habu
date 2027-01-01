@@ -582,6 +582,7 @@ SUITE svg-pdf
 
 SUITE pdf-source
    test/pdf-source.f
+   test/pdf-render.f
 ;SUITE
 
 SUITE zip
@@ -617,9 +618,10 @@ SUITE png
    src/lib/png-test.f
 ;SUITE
 
-\ WebP decoding through libwebp 7 on a lossless WebP Pillow wrote.
+\ WebP decoding and native raster paint roundtrips through libwebp 7.
 SUITE webp
    src/lib/webp-test.f
+   test/raster.f
 ;SUITE
 
 \ HTML pages parsed and selected from through libxml2 16, a buyer's page among
@@ -635,6 +637,7 @@ SUITE html
 \ requirement (docs/bootstrap.md "Requirements").
 SUITE font-native
    test/font-native.f
+   test/font-outline.f
 ;SUITE
 
 \ C calling back into checked code through libc's qsort and pthread_create, on
@@ -642,6 +645,7 @@ SUITE font-native
 \ build/ffi-callback-transcript.txt and compares it whole.
 SUITE ffi-callback
    src/lib/ffi-callback-test.f
+   test/ffi-callback-f32.f
 ;SUITE
 
 \ More than 129 native C entries, stable pointers through growth, high-entry

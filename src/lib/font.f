@@ -6,6 +6,8 @@
 \ TASK-LOCAL scratch slots; PROCESS-WIDE registries, which a build leaves out.
 require src/lib/error.f
 require src/lib/ffi-abi.f
+require src/lib/ffi-callback.f
+require src/lib/arena.f
 require src/lib/utf8-scalar.f
 require src/lib/float32.f
 require src/lib/ieee754.f
@@ -69,6 +71,16 @@ FUNCTION: FONT-DESTROY hb_font_destroy ( ^u8 -- ) ;FUNCTION
 FUNCTION: FONT-REFERENCE hb_font_reference ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: NOMINAL-GLYPH hb_font_get_nominal_glyph ( ^u8 n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: GLYPH-EXTENTS hb_font_get_glyph_extents ( ^u8 n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: DRAW-FUNCS hb_draw_funcs_create ( -- nullable<u8> ) ;FUNCTION
+FUNCTION: DRAW-FUNCS-DROP hb_draw_funcs_destroy ( ^u8 -- ) ;FUNCTION
+FUNCTION: DRAW-FUNCS-FREEZE hb_draw_funcs_make_immutable ( ^u8 -- ) ;FUNCTION
+FUNCTION: DRAW-FUNCS-IMMUTABLE? hb_draw_funcs_is_immutable ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: DRAW-MOVE hb_draw_funcs_set_move_to_func ( ^u8 n nullable<u8> nullable<u8> -- ) ;FUNCTION
+FUNCTION: DRAW-LINE hb_draw_funcs_set_line_to_func ( ^u8 n nullable<u8> nullable<u8> -- ) ;FUNCTION
+FUNCTION: DRAW-QUAD hb_draw_funcs_set_quadratic_to_func ( ^u8 n nullable<u8> nullable<u8> -- ) ;FUNCTION
+FUNCTION: DRAW-CUBIC hb_draw_funcs_set_cubic_to_func ( ^u8 n nullable<u8> nullable<u8> -- ) ;FUNCTION
+FUNCTION: DRAW-CLOSE hb_draw_funcs_set_close_path_func ( ^u8 n nullable<u8> nullable<u8> -- ) ;FUNCTION
+FUNCTION: DRAW-OUTLINE hb_font_draw_glyph ( ^u8 n ^u8 ^u8 -- ) ;FUNCTION
 FUNCTION: FONT-SCALE hb_font_set_scale ( ^u8 n n -- ) ;FUNCTION
 FUNCTION: BUF-CREATE hb_buffer_create ( -- nullable<u8> ) ;FUNCTION
 FUNCTION: BUF-DESTROY hb_buffer_destroy ( ^u8 -- ) ;FUNCTION
@@ -270,6 +282,8 @@ public
    scalar 0< scalar $10FFFF > or if 0 false exit then
    handle GEOMETRY-REF 2drop {: geometry:^ :}
    [: geometry scalar NOMINAL ;] [: geometry FONT-DESTROY ;] finally ;
+: UNITS ( font -- n )
+   {: handle:font :} LOCK [: handle FONT-NODE UPEM @ ;] [: UNLOCK ;] finally ;
 \ Exact native glyph extents, y increasing upwards, design-unit coordinates
 \ and units per em. One immutable native font per open face; no shaping.
 : GLYPH-BOUNDS ( font n -- n n n n n bool )
@@ -347,6 +361,97 @@ private
    face glyph COLOR-SVG BLOB-PRESENT? or
    font glyph COLOR-PNG BLOB-PRESENT? or ;
 
+public
+ENUM outline-op move line quadratic cubic close ;ENUM
+STRUCTURE outline OPAQUE DERIVE addr
+   FIELD native nullable<u8>
+   FIELD sink [ r r r r r r outline-op ^u8 -- ]
+   FIELD context ^u8
+   FIELD busy bool
+   FIELD seen n
+   FIELD failure n
+;STRUCTURE
+private
+CAST: >OUTLINE ( ^u8 -- ^outline )
+: NO-SEGMENT ( r r r r r r outline-op ^u8 -- ) 2drop 2drop 2drop 2drop ;
+: OUTLINE-DISPOSE ( ^u8 -- )
+   >OUTLINE OUTLINE-NATIVE @ MATCH nullable
+      none OF ENDOF some OF DRAW-FUNCS-DROP ENDOF
+   ;MATCH ;
+: SEGMENT ( r r r r r r outline-op ^outline -- )
+   {: x0:r y0:r x1:r y1:r x2:r y2:r op:outline-op o:^ :}
+   o OUTLINE-FAILURE @ 0<> if exit then
+   [: x0 y0 x1 y1 x2 y2 op o OUTLINE-CONTEXT @ o OUTLINE-SINK @ execute ;] catch o OUTLINE-FAILURE !
+   1 o OUTLINE-SEEN +! ;
+CALLBACK: CB-MOVE ( ^u8 ^u8 ^u8 f32 f32 ^u8 -- ) ;CALLBACK
+CALLBACK: CB-LINE ( ^u8 ^u8 ^u8 f32 f32 ^u8 -- ) ;CALLBACK
+CALLBACK: CB-QUAD ( ^u8 ^u8 ^u8 f32 f32 f32 f32 ^u8 -- ) ;CALLBACK
+CALLBACK: CB-CUBIC ( ^u8 ^u8 ^u8 f32 f32 f32 f32 f32 f32 ^u8 -- ) ;CALLBACK
+CALLBACK: CB-CLOSE ( ^u8 ^u8 ^u8 ^u8 -- ) ;CALLBACK
+: MOVE-SEGMENT ( ^u8 ^u8 ^u8 r r ^u8 -- )
+   {: funcs:^ data:^ state:^ x:r y:r user:^ :}
+   x y 0.0 0.0 0.0 0.0 construct outline-op move data >OUTLINE SEGMENT ;
+: LINE-SEGMENT ( ^u8 ^u8 ^u8 r r ^u8 -- )
+   {: funcs:^ data:^ state:^ x:r y:r user:^ :}
+   x y 0.0 0.0 0.0 0.0 construct outline-op line data >OUTLINE SEGMENT ;
+: QUAD-SEGMENT ( ^u8 ^u8 ^u8 r r r r ^u8 -- )
+   {: funcs:^ data:^ state:^ x0:r y0:r x1:r y1:r user:^ :}
+   x0 y0 x1 y1 0.0 0.0 construct outline-op quadratic data >OUTLINE SEGMENT ;
+: CUBIC-SEGMENT ( ^u8 ^u8 ^u8 r r r r r r ^u8 -- )
+   {: funcs:^ data:^ state:^ x0:r y0:r x1:r y1:r x2:r y2:r user:^ :}
+   x0 y0 x1 y1 x2 y2 construct outline-op cubic data >OUTLINE SEGMENT ;
+: CLOSE-SEGMENT ( ^u8 ^u8 ^u8 ^u8 -- )
+   {: funcs:^ data:^ state:^ user:^ :}
+   0.0 0.0 0.0 0.0 0.0 0.0 construct outline-op close data >OUTLINE SEGMENT ;
+' MOVE-SEGMENT CB-MOVE-BODY !
+' LINE-SEGMENT CB-LINE-BODY !
+' QUAD-SEGMENT CB-QUAD-BODY !
+' CUBIC-SEGMENT CB-CUBIC-BODY !
+' CLOSE-SEGMENT CB-CLOSE-BODY !
+: DRAW-METHODS ( ^u8 -- )
+   {: f:^ :}
+   f DRAW-FUNCS-IMMUTABLE? 0<> if E-OPEN throw then
+   f CB-MOVE TASK:CALLER-CONTEXT FFI-CB:ENTRY NULLABLE:NONE NULLABLE:NONE DRAW-MOVE
+   f CB-LINE TASK:CALLER-CONTEXT FFI-CB:ENTRY NULLABLE:NONE NULLABLE:NONE DRAW-LINE
+   f CB-QUAD TASK:CALLER-CONTEXT FFI-CB:ENTRY NULLABLE:NONE NULLABLE:NONE DRAW-QUAD
+   f CB-CUBIC TASK:CALLER-CONTEXT FFI-CB:ENTRY NULLABLE:NONE NULLABLE:NONE DRAW-CUBIC
+   f CB-CLOSE TASK:CALLER-CONTEXT FFI-CB:ENTRY NULLABLE:NONE NULLABLE:NONE DRAW-CLOSE
+   f DRAW-FUNCS-FREEZE ;
+public
+\ One reusable drawing context per shape visitor, not shared between tasks. Its native callbacks and
+\ function table live with the owner arena, not with each glyph.
+: OUTLINE ( ^ARENA:arena -- ^outline )
+   {: a:^ :}
+   a [type] outline width>n [: OUTLINE-DISPOSE ;] ARENA:ALLOC-DISPOSE drop >OUTLINE {: o:^ :}
+   NULLABLE:NONE o OUTLINE-NATIVE ! ['] NO-SEGMENT o OUTLINE-SINK ! NULL-PTR o OUTLINE-CONTEXT ! false o OUTLINE-BUSY !
+   DRAW-FUNCS E-OPEN MADE {: f:^ :}
+   f NULLABLE:SOME o OUTLINE-NATIVE ! f DRAW-METHODS o ;
+private
+: VISIT-OUTLINE ( ^u8 n n ^outline ^u8 [ r r r r r r outline-op ^u8 -- ] -- bool )
+   {: geometry:^ glyph:n units:n o:^ context:^ sink :}
+   o OUTLINE-BUSY @ if E-HANDLE throw then
+   geometry glyph COLOR-GLYPH? if E-GLYPH throw then
+   o OUTLINE-NATIVE @ E-HANDLE MADE {: f:^ :}
+   0 o OUTLINE-FAILURE ! 0 o OUTLINE-SEEN ! sink o OUTLINE-SINK ! context o OUTLINE-CONTEXT ! true o OUTLINE-BUSY !
+   [: geometry glyph f o BYTE-VIEW DRAW-OUTLINE ;]
+   [: ['] NO-SEGMENT o OUTLINE-SINK ! NULL-PTR o OUTLINE-CONTEXT ! false o OUTLINE-BUSY ! ;] finally
+   o OUTLINE-FAILURE @ dup 0<> if throw then drop
+   o OUTLINE-SEEN @ 0<> if true exit then
+   geometry glyph units EXTENT {: x0:n y0:n x1:n y1:n ignored:n have:bool :}
+   have 0= if false exit then
+   x0 x1 <> y0 y1 <> and if E-GLYPH throw then true ;
+public
+\ Native design-unit contours (y up). Move/line put their point first,
+\ quadratic emits control and end, cubic emits both controls and end;
+\ close has no coordinates. Unused coordinate pairs are zero. No shaping.
+\ The callback and its borrowed context cannot outlive this visit.
+: GLYPH-OUTLINE ( font n ^outline ^u8 [ r r r r r r outline-op ^u8 -- ] -- n bool )
+   {: handle:font glyph:n o:^ context:^ sink :}
+   handle GEOMETRY-REF {: geometry:^ units:n count:n :}
+   glyph 0< glyph count >= or if geometry FONT-DESTROY units false exit then
+   [: geometry glyph units o context sink VISIT-OUTLINE ;]
+   [: geometry FONT-DESTROY ;] finally units swap ;
+private
 \ HarfBuzz's ink extents can fall inside its decimal path, so the viewBox is the
 \ union of the first render's absolute M/L/Q/C points (under scale(1,-1),
 \ rounded outward to whole units) and the ink extents; an unexpected path syntax

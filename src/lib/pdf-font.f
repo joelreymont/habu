@@ -355,6 +355,22 @@ public
          p code GID if native swap FONT:GLYPH-BOUNDS else drop 0 0 0 0 0 false then
       ENDOF
    ;MATCH ;
+\ Use the same embedded face and CID/cmap glyph identity as GLYPH-BOUNDS.
+\ Borrowed drawing context and sink belong to the current page visit.
+: GLYPH-OUTLINE ( ^fonts n n ^FONT:outline ^u8 [ r r r r r r FONT:outline-op ^u8 -- ] -- n bool )
+   {: f:^ id:n code:n o:^ context:^ sink :}
+   f id FONT-AT {: p:^ :}
+   p FACE-READY @ 0= if PDF:E-REFERENCE throw then
+   p f GEOMETRY MATCH option
+      none OF 0 false ENDOF
+      some OF {: native:FONT:font :}
+         p code GID if native swap o context sink FONT:GLYPH-OUTLINE else drop 0 false then
+      ENDOF
+   ;MATCH ;
+: UNITS ( ^fonts n -- n bool )
+   {: f:^ id:n :} f id FONT-AT {: p:^ :}
+   p FACE-READY @ 0= if PDF:E-REFERENCE throw then
+   p f GEOMETRY MATCH option none OF 0 false ENDOF some OF FONT:UNITS true ENDOF ;MATCH ;
 \ Release native face handles before releasing the owning arena.
 : CLOSE ( ^fonts -- )
    {: f:^ :}

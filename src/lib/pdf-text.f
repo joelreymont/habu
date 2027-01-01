@@ -421,7 +421,7 @@ private
    s a STREAM-INIT
    s PAGE-STATE-INDEX @ ref [: s dispatch execute ;] PDF-CONTENT:FORM-OPERATORS-STREAMED
    s ctm paint FORM-DONE ;
-: STREAMED-OP ( str ^PDF-CONTENT:stream ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] -- )
+: STREAMED-OP ( str ^PDF-CONTENT:stream ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] -- )
    {: op:str o:^ s:^ resolve sink paint images check :}
    op check execute
    op SHOW-MODE dup 0 >= if o swap s sink SHOW-STREAM exit then drop
@@ -433,11 +433,11 @@ private
    o fixed z STREAMING-SCALAR @ PDF-CONTENT:FIXED-OPERANDS
    op s" Do" STR:= if
       fixed s OBJECT-SPEC {: row:^ :}
-      row XOBJECT-IS-IMAGE @ if row XOBJECT-IMAGE @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:CTM @ images execute
+      row XOBJECT-IS-IMAGE @ if row XOBJECT-IMAGE @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:CTM @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT images execute
       else row s [: [: resolve sink paint images check recurse ;] paint rot FORM-STREAMED ;] FORM-WITH then exit
    then
-   op fixed s resolve sink paint images [: drop ;] OP ;
-: STREAMED-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] ^ARENA:arena -- )
+   op fixed s resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] [: drop ;] OP ;
+: STREAMED-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] ^ARENA:arena -- )
    {: ix:^ p:^ resolve sink paint images check a:^ :}
    a ARENA:ALLOCATOR 0 [type] PDF:reference VEC:NEW {: path:^ :}
    a ARENA:ALLOCATOR 0 [type] ^xobject VEC:NEW {: objects:^ :}
@@ -447,7 +447,11 @@ public
 \ Checked page visitor with bounded string and TJ operand storage. Glyph
 \ input is delivered in even chunks (except the final chunk of a string).
 \ The operator check runs before any of its effects, including nested Forms.
-: PAGE-VISIT-STREAMED ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] -- )
+ \ The image callback also borrows the current paint style (for stencils).
+: PAGE-VISIT-PAINTED ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] -- )
    {: ix:^ p:^ resolve sink paint images check :} ARENA:NEW {: a:^ :}
    [: ix p resolve sink paint images check a STREAMED-IN ;] [: a ARENA:RELEASE ;] finally ;
+: PAGE-VISIT-STREAMED ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] -- )
+   {: ix:^ p:^ resolve sink paint images check :}
+   ix p resolve sink paint [: drop images execute ;] check PAGE-VISIT-PAINTED ;
 ;package

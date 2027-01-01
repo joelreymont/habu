@@ -1,0 +1,159 @@
+\ Native PDF paint visitor over borrowed paths and exact font outlines.
+\ The document owns the PDF index and shared font faces; this page owns its
+\ raster and drawing context. Unsupported paint semantics are explicit.
+require src/lib/pdf.f
+require src/lib/pdf-text.f
+require src/lib/pdf-font.f
+require src/lib/pdf-graphics.f
+require src/lib/pdf-image.f
+require src/lib/font.f
+require src/lib/raster.f
+require src/lib/arena.f
+require src/lib/allocator.f
+require src/lib/cursor.f
+require src/lib/fmath.f
+require src/lib/string.f
+
+package PDF-RENDER
+public
+STRUCTURE page OPAQUE DERIVE addr
+   FIELD index ^PDF:index
+   FIELD raster ^RASTER:surface
+   FIELD outline ^FONT:outline
+   FIELD fonts ^PDF-FONT:fonts
+   FIELD matrix PDF-GRAPHICS:matrix
+   FIELD x r
+   FIELD y r
+   FIELD start-x r
+   FIELD start-y r
+;STRUCTURE
+private
+CAST: >PAGE ( ^u8 -- ^page )
+: MATRIX ( ^RASTER:surface PDF-GRAPHICS:matrix -- )
+   {: s:^ m:PDF-GRAPHICS:matrix :} s m PDF--GRAPHICS-MATRIX:UNMAKE RASTER:MATRIX ;
+: COLOUR ( ^RASTER:surface ^PDF-GRAPHICS:colour -- )
+   {: s:^ c:^ :}
+   c PDF--GRAPHICS-COLOUR:COMPONENTS @ case
+      1 of c PDF--GRAPHICS-COLOUR:A @ {: gray:r :} s gray gray gray 1.0 RASTER:COLOUR endof
+      3 of s c PDF--GRAPHICS-COLOUR:A @ c PDF--GRAPHICS-COLOUR:B @ c PDF--GRAPHICS-COLOUR:C @ 1.0 RASTER:COLOUR endof
+      PDF:E-STREAM-FORM throw
+   endcase ;
+: PEN ( ^page ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix -- )
+   {: p:^ style:^ ctm:PDF-GRAPHICS:matrix :} p PAGE-RASTER @ {: s:^ :}
+   style PDF--GRAPHICS-STYLE:WIDTH @ {: width:r :}
+   width 0.0 f= if s PDF-GRAPHICS:IDENTITY MATRIX 1.0
+   else s p PAGE-MATRIX @ ctm PDF-GRAPHICS:PRODUCT MATRIX width then {: pen:r :}
+   s pen style PDF--GRAPHICS-STYLE:CAP @ style PDF--GRAPHICS-STYLE:JOIN @ style PDF--GRAPHICS-STYLE:MITER @ RASTER:PEN ;
+: ELEMENT ( ^PDF-GRAPHICS:element ^RASTER:surface -- )
+   {: e:^ s:^ :}
+   e PDF--GRAPHICS-ELEMENT:KIND @ MATCH PDF-GRAPHICS:segment
+      move OF s e PDF--GRAPHICS-ELEMENT:X1 @ e PDF--GRAPHICS-ELEMENT:Y1 @ RASTER:MOVE ENDOF
+      line OF s e PDF--GRAPHICS-ELEMENT:X1 @ e PDF--GRAPHICS-ELEMENT:Y1 @ RASTER:LINE ENDOF
+      cubic OF s e PDF--GRAPHICS-ELEMENT:X1 @ e PDF--GRAPHICS-ELEMENT:Y1 @
+         e PDF--GRAPHICS-ELEMENT:X2 @ e PDF--GRAPHICS-ELEMENT:Y2 @
+         e PDF--GRAPHICS-ELEMENT:X3 @ e PDF--GRAPHICS-ELEMENT:Y3 @ RASTER:CURVE ENDOF
+      close OF s RASTER:CLOSE ENDOF
+   ;MATCH ;
+: PATH ( ^PDF-GRAPHICS:path ^page -- )
+   {: path:^ p:^ :} p PAGE-RASTER @ {: s:^ :}
+   s p PAGE-MATRIX @ MATRIX s RASTER:PATH
+   path PDF-GRAPHICS:COUNT 0 ?do path i PDF-GRAPHICS:ELEMENT s ELEMENT loop ;
+public
+: PAINT ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n ^page -- )
+   {: path:^ style:^ ctm:PDF-GRAPHICS:matrix flags:n p:^ :} p PAGE-RASTER @ {: s:^ :}
+   flags 8 = if s RASTER:SAVE exit then
+   flags 16 = if s RASTER:RESTORE exit then
+   path p PATH path PDF-GRAPHICS:CLIP {: clip:n :}
+   flags 1 and 0<> {: stroke:bool :}
+   flags 6 and 0<> if
+      s style PDF--GRAPHICS-STYLE:FILL COLOUR
+      s flags 4 and 0<> stroke clip 0<> or RASTER:FILL
+   then
+   stroke if
+      p style ctm PEN s style PDF--GRAPHICS-STYLE:STROKE COLOUR
+      s clip 0<> RASTER:STROKE
+   then
+   clip 0<> if s clip 2 = false RASTER:CLIP else s RASTER:PATH then ;
+private
+: CURRENT ( r r ^page -- )
+   {: x:r y:r p:^ :} x p PAGE-X ! y p PAGE-Y ! ;
+: GLYPH-SEGMENT ( r r r r r r FONT:outline-op ^u8 -- )
+   {: x0:r y0:r x1:r y1:r x2:r y2:r op:FONT:outline-op data:^ :}
+   data >PAGE {: p:^ :} p PAGE-RASTER @ {: s:^ :}
+   op MATCH FONT:outline-op
+      move OF s x0 y0 RASTER:MOVE x0 y0 p CURRENT x0 p PAGE-START-X ! y0 p PAGE-START-Y ! ENDOF
+      line OF s x0 y0 RASTER:LINE x0 y0 p CURRENT ENDOF
+      quadratic OF
+         p PAGE-X @ {: x:r :} p PAGE-Y @ {: y:r :}
+         s x x0 x f- 2.0 f* 3.0 f/ f+ y y0 y f- 2.0 f* 3.0 f/ f+
+         x1 x0 x1 f- 2.0 f* 3.0 f/ f+ y1 y0 y1 f- 2.0 f* 3.0 f/ f+
+         x1 y1 RASTER:CURVE x1 y1 p CURRENT
+      ENDOF
+      cubic OF s x0 y0 x1 y1 x2 y2 RASTER:CURVE x2 y2 p CURRENT ENDOF
+      close OF s RASTER:CLOSE p PAGE-START-X @ p PAGE-START-Y @ p CURRENT ENDOF
+   ;MATCH ;
+: GLYPH ( str n r r r ^PDF-TEXT:text-state PDF-GRAPHICS:matrix n ^page -- )
+   {: raw:str code:n off:r width:r step:r g:^ m:PDF-GRAPHICS:matrix units:n p:^ :}
+   p PAGE-RASTER @ {: s:^ :} p PAGE-FONTS @ {: fonts:^ :}
+   p PAGE-MATRIX @ g m off units PDF-TEXT:GLYPH-MATRIX PDF-GRAPHICS:PRODUCT
+   s swap MATRIX s RASTER:PATH
+   fonts g PDF--TEXT-TEXT--STATE:FONT @ code p PAGE-OUTLINE @ p BYTE-VIEW ['] GLYPH-SEGMENT PDF-FONT:GLYPH-OUTLINE
+   0= if drop PDF:E-STREAM-FORM throw then units <> if PDF:E-SYNTAX throw then
+   g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
+   g PDF--TEXT-TEXT--STATE:MODE @ {: mode:n :}
+   mode 1 <> if s style PDF--GRAPHICS-STYLE:FILL COLOUR s false mode 2 = RASTER:FILL then
+   mode 0<> if p style g PDF--TEXT-TEXT--STATE:CTM @ PEN s style PDF--GRAPHICS-STYLE:STROKE COLOUR s false RASTER:STROKE then ;
+public
+: SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^page -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix p:^ :}
+   p PAGE-FONTS @ {: fonts:^ :} g PDF--TEXT-TEXT--STATE:MODE @ {: mode:n :}
+   mode 3 = if raw g fonts [: drop drop 2drop drop ;] PDF-FONT:GLYPHS-EACH exit then
+   mode 0< mode 2 > or if PDF:E-STREAM-FORM throw then
+   fonts g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:UNITS 0= if drop PDF:E-STREAM-FORM throw then {: units:n :}
+   raw g fonts [: g m units p GLYPH ;] PDF-FONT:GLYPHS-EACH ;
+: CHECK ( str -- )
+   {: op:str :}
+   op s" K" STR:= op s" k" STR:= or if PDF:E-STREAM-FORM throw then
+   op PDF-GRAPHICS:ARITY 0 >= if exit then
+   op s" q" STR:= op s" Q" STR:= or op s" cm" STR:= or op s" BT" STR:= or op s" ET" STR:= or
+   op s" Tf" STR:= or op s" Tc" STR:= or op s" Tw" STR:= or op s" Tz" STR:= or
+   op s" TL" STR:= or op s" Ts" STR:= or op s" Tr" STR:= or op s" Tm" STR:= or
+   op s" Td" STR:= or op s" TD" STR:= or op s" T*" STR:= or op s" Tj" STR:= or op s" TJ" STR:= or
+   op s" '" STR:= or op S\" \"" STR:= or op s" Do" STR:= or op s" BMC" STR:= or
+   op s" BDC" STR:= or op s" EMC" STR:= or op s" MP" STR:= or op s" DP" STR:= or
+   0= if PDF:E-STREAM-FORM throw then ;
+\ Create a white opaque page at the requested longest side, preserving the
+\ exact PDF crop, rotation and UserUnit transform. Shared fonts are borrowed.
+: OPEN ( ^PDF:index ^PDF:page ^PDF-FONT:fonts n ^ARENA:arena -- ^page )
+   {: ix:^ p:^ fonts:^ maximum:n a:^ :}
+   maximum 0 <= if PDF:E-SYNTAX throw then
+   a ARENA:ALLOCATOR {: al:^ :} al [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
+   ix p PDF-PAGE:REF @ c PDF:OBJECT c PDF:VALUE {: dict:str :}
+   ix dict s" /Annots" c PDF:MEMBER STR:LEN 0<> if PDF:E-STREAM-FORM throw then
+   ix p c PDF-GRAPHICS:PAGE-MATRIX {: m:PDF-GRAPHICS:matrix w:r h:r :}
+   maximum s>f w h FMATH:FMAX f/ {: scale:r :}
+   w scale f* FMATH:FROUND 1 max h scale f* FMATH:FROUND 1 max a RASTER:OPEN {: s:^ :}
+   s 1.0 1.0 1.0 1.0 RASTER:CLEAR
+   al [type] page ALLOC:NEW {: render:^ :} ix render PAGE-INDEX ! s render PAGE-RASTER !
+   a FONT:OUTLINE render PAGE-OUTLINE ! fonts render PAGE-FONTS !
+   scale 0.0 0.0 scale 0.0 0.0 PDF--GRAPHICS-MATRIX:MAKE m PDF-GRAPHICS:PRODUCT render PAGE-MATRIX !
+   render ;
+private
+: TILE ( str n n n n PDF-GRAPHICS:matrix ^RASTER:surface -- )
+   {: bytes:str x:n y:n w:n h:n m:PDF-GRAPHICS:matrix s:^ :}
+   s m x s>f y s>f PDF-GRAPHICS:MOVE MATRIX s bytes w h w 4 * RASTER:BLIT ;
+public
+: IMAGE ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^page -- )
+   {: image:PDF-TEXT:image ctm:PDF-GRAPHICS:matrix style:^ p:^ :}
+   image PDF--TEXT-IMAGE:UNMAKE {: ref:PDF:reference dict:str w:n h:n mask:bool :}
+   p PAGE-MATRIX @ ctm PDF-GRAPHICS:PRODUCT
+   1.0 w s>f f/ 0.0 0.0 -1.0 h s>f f/ 0.0 1.0 PDF--GRAPHICS-MATRIX:MAKE PDF-GRAPHICS:PRODUCT {: m:PDF-GRAPHICS:matrix :}
+   p PAGE-RASTER @ {: s:^ :}
+   p PAGE-INDEX @ image style PDF--GRAPHICS-STYLE:FILL [: m s TILE ;] PDF-IMAGE:TILES ;
+\ Convenience for render-only callers; a text reader may compose the same
+\ SHOW and PAINT visitors with its own glyph evidence in one interpretation.
+: PAGE ( ^PDF:index ^PDF:page ^PDF-FONT:fonts n ^ARENA:arena -- ^RASTER:surface )
+   {: ix:^ p:^ fonts:^ maximum:n a:^ :} ix p fonts maximum a OPEN {: render:^ :}
+   ix p [: fonts PDF-FONT:RESOLVE ;] [: render SHOW ;] [: render PAINT ;] [: render IMAGE ;]
+   ['] CHECK PDF-TEXT:PAGE-VISIT-PAINTED render PAGE-RASTER @ dup RASTER:CHECK ;
+;package

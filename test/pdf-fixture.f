@@ -331,13 +331,13 @@ public
 
 \ A real embedded CIDFontType2. The mapping stream may be omitted, named
 \ Identity, plain, or Flate-compressed, independent of the ToUnicode CMap.
-: CID-GEOMETRY-DOCUMENT ( str str n ^ARENA:arena -- ^VEC:vector<u8> )
-   {: font:str gids:str mode:n a:^ :}
+: CID-GEOMETRY-CONTENT ( str str str n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str font:str gids:str mode:n a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    a ARENA:ALLOCATOR 18 [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
    3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
-   s" BT /F1 10 Tf <0001> Tj ET" 4 0 v offsets a CONTENT+
+   body 4 0 v offsets a CONTENT+
    8 v offsets OBJ+ S\" << /Type /Font /Subtype /Type0 /BaseFont /Example /Encoding /Identity-H /DescendantFonts [9 0 R] /ToUnicode 10 0 R >>\nendobj\n" v +$
    9 v offsets OBJ+ s" << /Type /Font /Subtype /CIDFontType2 /BaseFont /Example /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 500 /FontDescriptor 11 0 R" v +$
    mode 1 = if s"  /CIDToGIDMap /Identity" v +$ then
@@ -351,6 +351,10 @@ public
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$
    18 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 18 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+
+: CID-GEOMETRY-DOCUMENT ( str str n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: font:str gids:str mode:n a:^ :}
+   s" BT /F1 10 Tf <0001> Tj ET" font gids mode a CID-GEOMETRY-CONTENT ;
 
 \ The display encoding and text extraction map intentionally disagree.
 : SIMPLE-GEOMETRY-DOCUMENT ( str n bool ^ARENA:arena -- ^VEC:vector<u8> )
@@ -476,4 +480,20 @@ public
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$ last 1+ 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size " v +$ last 1+ v NUMBER+ S\"  /Root 1 0 R >>\nstartxref\n" v +$
    cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+public
+: IMAGE-PAINT-DOCUMENT ( str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str raw:str dict:str flate:bool a:^ :}
+   a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: v:^ :}
+   al 9 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Im 8 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
+   body 4 1 v offsets a CONTENT+
+   al VEC:NEW-BYTES {: zipped:^ :} flate if raw zipped ZLIB:DEFLATE-FRAMED zipped VEC:BYTES else raw then {: bytes:str :}
+   8 v offsets OBJ+ s" << /Type /XObject /Subtype /Image " v +$ dict v +$
+   flate if s"  /Filter /FlateDecode" v +$ then
+   s"  /Length " v +$ bytes STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$
+   bytes v +$ S\" \nendstream\nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   9 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 ;package

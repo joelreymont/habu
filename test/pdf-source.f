@@ -17,6 +17,7 @@ require src/lib/span.f
 require src/lib/fmt.f
 require src/lib/utf8-scalar.f
 require src/lib/font.f
+require src/lib/float32.f
 require src/lib/fs.f
 require src/lib/spool.f
 
@@ -813,7 +814,7 @@ EXPORT PDF-TEXT:STREAMED-IN
    s" ET" body VEC:APPEND
    body VEC:BYTES s" " 0 1 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
    a ARENA:ALLOCATOR [type] n ALLOC:NEW {: seen:^ :} 0 seen !
-   ix [: ix swap [: drop FONT-ID ;] [: seen TEXT-NOOP ;] streamed if [: drop drop 2drop ;] [: 2drop PDF:E-STREAM-FORM throw ;] [: drop ;] work STREAMED-IN else work TEXT-IN then ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
+   ix [: ix swap [: drop FONT-ID ;] [: seen TEXT-NOOP ;] streamed if [: drop drop 2drop ;] [: drop 2drop PDF:E-STREAM-FORM throw ;] [: drop ;] work STREAMED-IN else work TEXT-IN then ;] PDF:PAGES-EACH 1 <> if PDF:E-SYNTAX throw then
    seen @ count <> if PDF:E-SYNTAX throw then work ARENA:PEAK ;
 : TEXT-LIFE-MARK ( n bool -- n )
    {: n:n streamed:bool :} ARENA:NEW {: a:^ :} ARENA:NEW {: work:^ :}
@@ -1137,17 +1138,35 @@ TYPED-VARIABLE GEOMETRY-BYTES str
    GEOMETRY-FONT @ gid FONT:GLYPH-BOUNDS {: x:n y:n x1:n y1:n units:n found:bool :}
    f id code PDF-FONT:GLYPH-BOUNDS {: a:n b:n c:n d:n em:n here:bool :}
    found here and x a = and y b = and x1 c = and y1 d = and units em = and ;
-: GEOMETRY-CHECK ( ^PDF-FONT:fonts ^PDF:page n n n -- )
-   {: f:^ page:^ code:n gid:n mode:n :}
+CAST: >OUTLINE-POINTS ( ^u8 -- ^VEC:vector<n> )
+: OUTLINE-KIND ( FONT:outline-op -- n )
+   MATCH FONT:outline-op move OF 1 ENDOF line OF 2 ENDOF quadratic OF 3 ENDOF cubic OF 4 ENDOF close OF 5 ENDOF ;MATCH ;
+: OUTLINE-POINTS ( r r r r r r FONT:outline-op ^u8 -- )
+   {: x0:r y0:r x1:r y1:r x2:r y2:r op:FONT:outline-op data:^ :}
+   data >OUTLINE-POINTS {: v:^ :}
+   op OUTLINE-KIND v VEC:PUSH !
+   x0 F32:NARROW v VEC:PUSH ! y0 F32:NARROW v VEC:PUSH ! x1 F32:NARROW v VEC:PUSH !
+   y1 F32:NARROW v VEC:PUSH ! x2 F32:NARROW v VEC:PUSH ! y2 F32:NARROW v VEC:PUSH ! ;
+: SAME-OUTLINE? ( ^PDF-FONT:fonts n n n ^ARENA:arena -- bool )
+   {: f:^ id:n code:n gid:n a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] n VEC:NEW {: want:^ :} al 0 [type] n VEC:NEW {: got:^ :}
+   a FONT:OUTLINE {: o:^ :}
+   GEOMETRY-FONT @ gid o want BYTE-VIEW ['] OUTLINE-POINTS FONT:GLYPH-OUTLINE {: u:n have:bool :}
+   f id code o got BYTE-VIEW ['] OUTLINE-POINTS PDF-FONT:GLYPH-OUTLINE {: v:n found:bool :}
+   have found and u v = and want VEC:COUNT got VEC:COUNT = and 0= if false exit then
+   want VEC:COUNT 0 ?do want i VEC:AT @ got i VEC:AT @ <> if false unloop exit then loop true ;
+: GEOMETRY-CHECK ( ^PDF-FONT:fonts ^PDF:page n n n ^ARENA:arena -- )
+   {: f:^ page:^ code:n gid:n mode:n a:^ :}
    s" /F1" page PDF-PAGE:RESOURCES @ f PDF-FONT:RESOLVE {: id:n :}
    f id code gid SAME-BOX? 0= if PDF:E-SYNTAX throw then
    f id code gid SAME-BOX? 0= if PDF:E-SYNTAX throw then
+   f id code gid a SAME-OUTLINE? 0= if PDF:E-SYNTAX throw then
    mode 2 >= if f id code 1+ PDF-FONT:GLYPH-BOUNDS
       if PDF:E-SYNTAX throw then 2drop 2drop drop then ;
 : GEOMETRY-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n n n -- )
    {: ix:^ page:^ a:^ code:n gid:n mode:n :}
    ix page a PDF-FONT:OPEN {: f:^ :}
-   [: f page code gid mode GEOMETRY-CHECK ;] [: f PDF-FONT:CLOSE ;] finally ;
+   [: f page code gid mode a GEOMETRY-CHECK ;] [: f PDF-FONT:CLOSE ;] finally ;
 : GEOMETRY-GENERATE ( ^ARENA:arena -- bool )
    {: a:^ :}
    GEOMETRY-FONT @ 0 1 PROP:BETWEEN 0<> if 65 else 106 then FONT:GLYPH-ID

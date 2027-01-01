@@ -1,0 +1,171 @@
+\ Native PDF paint events and actual lossless rendered page bytes.
+require test/pdf-fixture.f
+require src/lib/pdf-render.f
+require src/lib/pdf-image.f
+require src/lib/pdf-text.f
+require src/lib/pdf-graphics.f
+require src/lib/span.f
+require src/lib/pdf-font.f
+require src/lib/pdf.f
+require src/lib/raster.f
+require src/lib/arena.f
+require src/lib/allocator.f
+require src/lib/vector.f
+require src/lib/property.f
+require src/lib/fmt.f
+require src/lib/fs.f
+require src/lib/string.f
+require src/lib/webp.f
+require src/lib/test/assert.f
+
+package PDF-RENDER-TEST
+private
+HB-TARGET-WINDOWS? 0= [if]
+TYPED-VARIABLE CONFIG PROP:config
+: PIX ( ^RASTER:surface n n -- n n n )
+   {: s:^ x:n y:n :} s RASTER:PIXELS {: bytes:str w:n h:n stride:n :}
+   bytes STR:DATA y stride * + x 4 * + {: p:^ :}
+   p 3 + c@ 255 = TTRUE p 2 + c@ p 1+ c@ p c@ ;
+: RGB= ( n n n n n n -- bool )
+   {: r:n g:n b:n rr:n gg:n bb:n :} r rr = g gg = and b bb = and ;
+: PAGE ( ^PDF:index ^PDF:page ^ARENA:arena ^^RASTER:surface -- )
+   {: ix:^ p:^ a:^ out:^ :}
+   ix p a PDF-FONT:OPEN {: fonts:^ :}
+   [: ix p fonts 200 a PDF-RENDER:PAGE out ! ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+: RENDER ( ^PDF:index ^ARENA:arena -- ^RASTER:surface )
+   {: ix:^ a:^ :} a ARENA:ALLOCATOR [type] ^RASTER:surface ALLOC:NEW {: out:^ :}
+   ix [: ix swap a out PAGE ;] PDF:PAGES-EACH 1 = TTRUE out @ ;
+: DOC ( str ^ARENA:arena -- ^PDF:index )
+   {: body:str a:^ :} body s" " 1 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX ;
+: N+ ( n -- ) FMT:SB-INT 32 SB-APPEND-C ;
+: RECT-CASE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   1 100 PROP:BETWEEN {: x:n :} 1 100 PROP:BETWEEN {: y:n :}
+   1 90 PROP:BETWEEN {: w:n :} 1 90 PROP:BETWEEN {: h:n :}
+   0 1 PROP:BETWEEN {: r:n :} 0 1 PROP:BETWEEN {: g:n :} 0 1 PROP:BETWEEN {: b:n :}
+   SB-RESET r N+ g N+ b N+ s" rg " SB-APPEND x N+ y N+ w N+ h N+ s" re f" SB-APPEND
+   SB$ a DOC a RENDER {: s:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: decoded:^ :}
+   s [: decoded WEBP:DECODE-RGB 200 = swap 200 = and TTRUE ;] RASTER:OPAQUE-WEBP
+   s RASTER:PIXELS {: pixels:str ww:n hh:n stride:n :} ww 200 <> hh 200 <> or if false exit then
+   200 0 ?do 200 0 ?do
+      i x >= i x w + < and j 200 y h + - >= and j 200 y - < and
+      if r 255 * g 255 * b 255 * else 255 255 255 then {: er:n eg:n eb:n :}
+      pixels STR:DATA j stride * + i 4 * + {: p:^ :}
+      decoded VEC:BYTES STR:DATA j 200 * i + 3 * + {: q:^ :}
+      p 2 + c@ p 1+ c@ p c@ er eg eb RGB=
+      q c@ q 1+ c@ q 2 + c@ er eg eb RGB= and p 3 + c@ 255 = and 0= if false unloop unloop exit then
+   loop loop true ;
+: RECT? ( -- bool ) ARENA:NEW {: a:^ :} [: a RECT-CASE ;] [: a ARENA:RELEASE ;] finally ;
+: PAINT-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" q 20 20 60 60 re W n 1 0 0 rg 0 0 200 200 re f Q 0 0 1 rg 0 0 10 10 re f" a DOC a RENDER {: clipped:^ :}
+   clipped 30 130 PIX 255 0 0 RGB= TTRUE clipped 5 195 PIX 0 0 255 RGB= TTRUE clipped 1 1 PIX 255 255 255 RGB= TTRUE
+   s" q 2 0 0 1 0 0 cm 1 w 0 G 10 20 m 10 30 l S Q" a DOC a RENDER {: stroke:^ :}
+   stroke 19 175 PIX 0 0 0 RGB= TTRUE stroke 20 175 PIX 0 0 0 RGB= TTRUE
+   stroke 18 175 PIX 255 255 255 RGB= TTRUE stroke 21 175 PIX 255 255 255 RGB= TTRUE ;
+: FONT$ ( -- str )
+   s" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" dup FS:FILE? if exit then
+   drop s" /usr/share/fonts/TTF/DejaVuSans.ttf" ;
+: FONT-DOC ( str str ^ARENA:arena -- ^PDF:index )
+   {: body:str font:str a:^ :}
+   body font S\" \x00\x00\x00\x24" 2 a PDF-FIXTURE:CID-GEOMETRY-CONTENT VEC:BYTES a PDF:INDEX ;
+: WHITE-COUNT ( ^RASTER:surface -- n )
+   {: s:^ :} s RASTER:PIXELS {: data:str w:n h:n stride:n :}
+   0 h 0 ?do w 0 ?do data STR:DATA j stride * + i 4 * + {: p:^ :}
+      p c@ 255 = p 1+ c@ 255 = and p 2 + c@ 255 = and if 1+ then
+   loop loop ;
+: GLYPHS ( ^ARENA:arena -- )
+   {: a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
+   FONT$ bytes FS:READ-FILE+ TTRUE bytes VEC:BYTES {: font:str :}
+   s" BT /F1 100 Tf 20 20 Td <0001> Tj ET" font a FONT-DOC a RENDER {: painted:^ :}
+   painted WHITE-COUNT 39000 < TTRUE
+   painted 0 0 PIX 255 255 255 RGB= TTRUE
+   \ The known DejaVu Sans A design-unit extents lie within these pixels.
+   painted RASTER:PIXELS {: pix:str w:n h:n stride:n :}
+   200 0 ?do 200 0 ?do
+      pix STR:DATA j stride * + i 4 * + {: p:^ :}
+      p c@ 255 <> p 1+ c@ 255 <> or p 2 + c@ 255 <> or if
+         i 20 >= i 88 < and j 107 >= and j 180 < and TTRUE
+      then
+   loop loop
+   s" BT /F1 100 Tf 20 20 Td <0001> Tj ET 1 g 19 19 70 75 re f" font a FONT-DOC a RENDER WHITE-COUNT 40000 T=
+   s" BT /F1 100 Tf 3 Tr 20 20 Td <0001> Tj ET" font a FONT-DOC a RENDER WHITE-COUNT 40000 T=
+   [: s" BT /F1 100 Tf 4 Tr 20 20 Td <0001> Tj ET" font a FONT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
+: IMAGE-DOC ( str str str bool ^ARENA:arena -- ^PDF:index )
+   {: body:str raw:str dict:str flate:bool a:^ :}
+   body raw dict flate a PDF-FIXTURE:IMAGE-PAINT-DOCUMENT VEC:BYTES a PDF:INDEX ;
+: RGB-PATTERN ( n n -- n n n )
+   {: x:n y:n :}
+   x 7 * y 3 * + 255 and x y 11 * + 255 and x 13 * y + 255 and ;
+: RGB-IMAGE ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
+   200 0 ?do 200 0 ?do i j RGB-PATTERN {: r:n g:n b:n :}
+      r >U8 bytes VEC:PUSH c! g >U8 bytes VEC:PUSH c! b >U8 bytes VEC:PUSH c!
+   loop loop
+   s" q 200 0 0 200 0 0 cm /Im Do Q" bytes VEC:BYTES
+   s" /Width 200 /Height 200 /ColorSpace /DeviceRGB /BitsPerComponent 8" true a IMAGE-DOC a RENDER {: s:^ :}
+   s RASTER:PIXELS {: pix:str w:n h:n stride:n :} w 200 = h 200 = and TTRUE
+   200 0 ?do 200 0 ?do i j RGB-PATTERN {: r:n g:n b:n :}
+      pix STR:DATA j stride * + i 4 * + {: p:^ :}
+      p 2 + c@ r = p 1+ c@ g = and p c@ b = and p 3 + c@ 255 = and TTRUE
+   loop loop ;
+: MASK-IMAGE ( bool ^ARENA:arena -- )
+   {: inverted:bool a:^ :}
+   s" 1 0 0 rg 0 0 200 200 re f 0 1 0 rg q 80 0 0 80 20 20 cm /Im Do Q"
+   S\" \xaa\x55\xaa\x55\xaa\x55\xaa\x55"
+   inverted if s" /Width 8 /Height 8 /ImageMask true /BitsPerComponent 1 /Decode [1 0]"
+   else s" /Width 8 /Height 8 /ImageMask true /BitsPerComponent 1" then
+   false a IMAGE-DOC a RENDER {: s:^ :}
+   8 0 ?do 8 0 ?do
+      s i 10 * 25 + j 10 * 105 + PIX
+      i j + 2 mod 0= inverted if 0= then if 255 0 0 else 0 255 0 then RGB= TTRUE
+   loop loop s 1 1 PIX 255 0 0 RGB= TTRUE ;
+: WIDE-IMAGE ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
+   20000 0 ?do i 10000 < if 0 else 255 then >U8 bytes VEC:PUSH c! loop
+   s" q 200 0 0 10 0 0 cm /Im Do Q" bytes VEC:BYTES
+   s" /Width 20000 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8" false a IMAGE-DOC a RENDER {: s:^ :}
+   200 0 ?do s i 195 PIX i 100 < if 0 else 255 then dup dup RGB= TTRUE loop ;
+: IMAGE-CASES ( ^ARENA:arena -- )
+   {: a:^ :} a RGB-IMAGE false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
+   17 19 true 3 a PDF-FIXTURE:IMAGE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: repeated:^ :}
+   repeated 11 181 PIX 0 0 0 RGB= TTRUE repeated 24 167 PIX 0 0 0 RGB= TTRUE
+   [: s" /Im Do" s" " s" /Width 8 /Height 8 /ImageMask true" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" /Im Do" S\" \x00" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Interpolate true"
+      false a IMAGE-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
+EXPORT PDF-IMAGE:TILES-IN
+: TILE-CHECK ( str n n n n ^n -- )
+   {: bytes:str x:n y:n w:n h:n count:^ :}
+   x 0= y count @ 2000 / = and w 2000 = and h 0 > and
+   bytes STR:LEN w h * 4 * = and bytes STR:LEN 65536 <= and 0= if PDF:E-SYNTAX throw then
+   bytes STR:DATA c@ 0 <> bytes STR:DATA 3 + c@ 255 <> or if PDF:E-SYNTAX throw then
+   w h * count +! ;
+: TILE-EVENT ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^PDF:index ^n ^ARENA:arena -- )
+   {: image:PDF-TEXT:image m:PDF-GRAPHICS:matrix style:^ ix:^ count:^ owner:^ :}
+   ix image style PDF--GRAPHICS-STYLE:FILL [: count TILE-CHECK ;] owner TILES-IN ;
+: IMAGE-MARK-IN ( n ^ARENA:arena ^ARENA:arena -- n )
+   {: height:n a:^ owner:^ :}
+   a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: bytes:^ :}
+   bytes 2000 height * VEC:RESIZE-N 0 >U8 bytes VEC:SPAN SPAN:FILL
+   SB-RESET s" /Width 2000 /Height " SB-APPEND height N+ s" /ColorSpace /DeviceGray /BitsPerComponent 8" SB-APPEND
+   s" /Im Do" bytes VEC:BYTES SB$ true a IMAGE-DOC {: ix:^ :}
+   al [type] n ALLOC:NEW {: count:^ :} 0 count !
+   ix [: ix swap [: 2drop -1 ;] [: 2drop drop 0.0 ;] [: drop drop 2drop ;]
+      [: ix count owner TILE-EVENT ;]
+      [: drop ;] PDF-TEXT:PAGE-VISIT-PAINTED ;] PDF:PAGES-EACH 1 = TTRUE
+   count @ 2000 height * T= owner ARENA:PEAK ;
+: IMAGE-MARK ( n -- n )
+   {: h:n :} ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
+   [: h a owner IMAGE-MARK-IN ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+: IMAGE-MEMORY ( -- ) 200 IMAGE-MARK 2000 IMAGE-MARK T= ;
+: RUN-IN ( ^ARENA:arena -- )
+   {: a:^ :} a PAINT-CASES a IMAGE-CASES IMAGE-MEMORY HB-TARGET-LINUX? if a GLYPHS then ;
+: RUN ( -- )
+   64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
+   CONFIG [: RECT? ;] PROP:CHECK TTRUE
+   ARENA:NEW {: a:^ :} [: a RUN-IN ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
+RUN
+[then]
+;package
