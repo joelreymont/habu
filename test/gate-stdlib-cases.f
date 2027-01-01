@@ -586,6 +586,7 @@ SUITE pdf-source
    test/tiff-source.f
    test/bmp-source.f
    test/png-write-source.f
+   test/metafile-source.f
    test/pdf-source.f
    test/pdf-cid-cff.f
    test/pdf-cid-cmap.f
