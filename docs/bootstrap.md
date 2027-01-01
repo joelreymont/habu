@@ -14,7 +14,15 @@ running hb's memory. The text of its start-up files, its kernel and its layout
 come from the tree, but which files it loads, and in what order, are the
 running hb's, which carries the build command. A kernel build first compiles
 the tree's src/arch/arm64/kernel-object.f and makes a kernel object in memory,
-which the build then links. An engine build takes at most 5 minutes; one
+which the build then links. A native POSIX installation makes the host's
+stripped and engine kernel products once, after freezing the installed source
+files. The same installed executable can link these products while their
+recorded inputs hold. A mutable source tree, a changed input or a cross-target
+build uses the same kernel producer. A copied or restored generation with a
+changed executable identity also uses that producer. A missing or damaged
+installed product is rejected. The executable installed is the candidate's
+bytes; its generation-specific kernel products are produced after copying
+and freezing its sources, not copied from the candidate. An engine build takes at most 5 minutes; one
 that runs past it has a defect to root-cause, never a longer limit.
 
 Build from the tree's root: a build opens its boot files under the working

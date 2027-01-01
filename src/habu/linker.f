@@ -5688,6 +5688,27 @@ public
    p STR:LEN <> if E-COMP-STATE throw then ;
 
 private
+\ The installed kernel product was made in this immutable engine tree,
+\ with this running engine. Its source stamps and recorded outside reads
+\ must still hold; unlike an HFO part this needs no reconstructed scope.
+: LOG-HOLDS ( str n -- n )
+   {: p:str at:n :}
+   p at LOG-FIELD {: src:str st:n :}
+   st 0< if -1 exit then
+   p st STAMP-BYTES + LOG-FIELD {: rd:str past:n :}
+   past 0< if -1 exit then
+   src SOURCE-ROOT:ENGINE$ SOURCE-ROOT:BELOW? 0= if -1 exit then
+   src p STR:DATA st + false FILE-HOLDS? 0= if -1 exit then
+   rd READS-HOLD? 0= if -1 exit then
+   past ;
+
+public
+: INPUTS-HOLD? ( str -- bool )
+   {: log:str :}
+   log STR:LEN 0= if false exit then
+   log ['] LOG-HOLDS EACH-RECORD log STR:LEN = ;
+
+private
 
 \ hb's exit action while a build is open: the space's actions run before hb's; adding itself
 \ again first leaves the space's older actions to run after one that ends the process.

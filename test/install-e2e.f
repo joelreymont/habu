@@ -25,6 +25,7 @@
 \ REVISION holds the working-copy commit's parent; with no jj on PATH, its
 \ install is refused, the reason in its message, and the link is unchanged.
 require src/core/exit-status.f
+require src/core/sha256.f
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/fd.f
@@ -33,11 +34,13 @@ require src/lib/fs-mutate.f
 require src/lib/fs-list.f
 require src/lib/fs-identity.f
 require src/lib/process.f
+require src/lib/process-command.f
 require src/lib/process-env.f
 require src/lib/spawn.f
 require src/lib/engine-candidate.f
 require src/lib/vector.f
 require src/lib/heap.f
+require src/lib/time.f
 require src/core/include.f
 require src/compiler/target/model.f
 
@@ -582,6 +585,114 @@ variable TREES-N
 : THAW ( -- )
    TREES$ FS:DIR? if TREES$ 493 FS:CHMOD-DIRS then ;
 
+\ Both entry modes use the final installed products, not the mutable
+\ source copy's link. Their complete outputs and program IDs must agree.
+: ROOT-FILE ( str -- str ) ROOT$ swap PATH FS:JOIN-PATH PATH swap >str ;
+: PRODUCT-BUILD ( CMD:command bool bool str -- CMD:command n )
+   {: installed:bool repl:bool output:str :}
+   CMD:RESET ROOT$ CMD:CWD! s" HOME" HOME$ CMD:ENV+
+   s" HABU_OUT" installed if s" product-out" else s" fresh-out" then ROOT-FILE CMD:ENV+
+   s" --load" CMD:ARG+
+   installed if LINK$ else TREE-C$ then s" tools/hb-build.f" PATH FS:JOIN-PATH PATH swap >str CMD:ARG+
+   s" --" CMD:ARG+ repl if s" --repl" CMD:ARG+ then
+   s" product-app.f" CMD:ARG+ s" -o" CMD:ARG+ output ROOT-FILE CMD:ARG+
+   installed if ENGINE$ else TREE-C$ s" bin/hb" PATH FS:JOIN-PATH PATH swap >str then
+   TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   rc 0<> if CMD:OUT$ type CMD:ERR$ type then rc ;
+SHA256-FILE-CTX-BYTES BUFFER: PRODUCT-HASH
+32 BUFFER: PRODUCT-HASH-A
+32 BUFFER: PRODUCT-HASH-B
+: FILES= ( str str -- )
+   {: a:str b:str :}
+   a ROOT-FILE FS:FILE-SIZE b ROOT-FILE FS:FILE-SIZE T=
+   PRODUCT-HASH a ROOT-FILE PRODUCT-HASH-A SHA256-FILE-IN 0 T=
+   PRODUCT-HASH b ROOT-FILE PRODUCT-HASH-B SHA256-FILE-IN 0 T=
+   PRODUCT-HASH-A 32 >str PRODUCT-HASH-B 32 >str T$= ;
+: RUN-PRODUCT ( CMD:command str -- CMD:command )
+   {: output:str :}
+   CMD:RESET ROOT$ CMD:CWD!
+   output ROOT-FILE TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N 0 T=
+   CMD:OUT$ STR:LEN 68 T=
+   CMD:OUT$ S\" \nok\n" STR:ENDS-WITH? TTRUE ;
+64 BUFFER: PRODUCT-ID
+variable KERNEL-OBJECTS
+: KERNEL-OBJECT ( str -- )
+   dup s" /kernel/" STR:CONTAINS? swap s" /kernel-object..f.hfo" STR:ENDS-WITH? and
+   if 1 KERNEL-OBJECTS +! then ;
+: KERNEL-BUILT? ( str -- bool )
+   0 KERNEL-OBJECTS ! ROOT-FILE ['] KERNEL-OBJECT FS:WALK-FILES
+   KERNEL-OBJECTS @ 0<> ;
+: PRODUCT-APP ( CMD:command -- CMD:command )
+   true false s" product-app" PRODUCT-BUILD 0 T=
+   false false s" fresh-app" PRODUCT-BUILD 0 T=
+   s" product-out" KERNEL-BUILT? TFALSE
+   s" fresh-out" KERNEL-BUILT? TTRUE
+   s" product-app" s" fresh-app" FILES=
+   s" product-app.map" s" fresh-app.map" FILES=
+   s" product-app" RUN-PRODUCT CMD:OUT$ STR:DATA PRODUCT-ID 64 BYTE-COPY
+   s" fresh-app" RUN-PRODUCT CMD:OUT$ 0 64 STR:SLICE PRODUCT-ID 64 >str T$= ;
+: PRODUCT-REPL ( CMD:command -- CMD:command )
+   true true s" product-repl" PRODUCT-BUILD 0 T=
+   false true s" fresh-repl" PRODUCT-BUILD 0 T=
+   s" product-out" KERNEL-BUILT? TFALSE
+   s" product-repl" s" fresh-repl" FILES=
+   s" product-repl.map" s" fresh-repl.map" FILES=
+   s" product-repl" RUN-PRODUCT CMD:OUT$ {: actual:str :}
+   actual STR:LEN IO-CAP min {: u:n :} actual STR:DATA OUT u BYTE-COPY u OUT-U !
+   s" fresh-repl" RUN-PRODUCT CMD:OUT$ OUT OUT-U @ >str T$= ;
+
+\ A byte-identical executable at the same installed path but on a different
+\ inode, as after restoring a backup, makes the sealed product stale.
+: INSTALLED-BIN ( -- str ) LINK$ s" bin" TO FS:JOIN-PATH TO-U ! TO$ ;
+: SAVED-HB ( -- str ) LINK$ s" bin/hb-saved" PATH FS:JOIN-PATH PATH swap >str ;
+: RESTORE-HB ( -- )
+   INSTALLED-BIN 493 FS:CHMOD-MODE
+   ENGINE$ FS:REMOVE-FILE SAVED-HB ENGINE$ FS:RENAME-FILE
+   INSTALLED-BIN 365 FS:CHMOD-MODE ;
+: PRODUCT-REPLACED ( CMD:command -- CMD:command )
+   INSTALLED-BIN 493 FS:CHMOD-MODE
+   ENGINE$ SAVED-HB FS:RENAME-FILE
+   SAVED-HB ENGINE$ FS:COPY-FILE-STREAM ENGINE$ 365 FS:CHMOD-MODE
+   INSTALLED-BIN 365 FS:CHMOD-MODE
+   [: true false s" replaced-app" PRODUCT-BUILD 0 T=
+      s" product-out" KERNEL-BUILT? TTRUE
+      s" product-app" s" replaced-app" FILES=
+      s" product-app.map" s" replaced-app.map" FILES= ;]
+   ['] RESTORE-HB finally ;
+
+\ A source stamp changes while the sealed product is still present. A
+\ normal build must produce the changed fingerprint rather than reuse it.
+: PRODUCT-STALE ( CMD:command -- CMD:command )
+   LINK$ s" src/habu/kernel-format.f" TO FS:JOIN-PATH TO-U !
+   TO$ 420 FS:CHMOD-MODE
+   TO$ S\" \n\\ installed kernel input changed\n" FS:APPEND-FILE
+   TO$ 292 FS:CHMOD-MODE
+   true false s" changed-app" PRODUCT-BUILD 0 T=
+   s" changed-app" RUN-PRODUCT CMD:OUT$ 0 64 STR:SLICE PRODUCT-ID 64 >str STR:= TFALSE ;
+
+\ Damage the product itself, not a source. Its seal must reject it even
+\ though a source input is also stale.
+: PRODUCT-DAMAGED ( CMD:command -- CMD:command )
+   LINK$ s" bin/kernel-products/app.hbk" TO FS:JOIN-PATH TO-U !
+   TO$ 420 FS:CHMOD-MODE TO$ s" x" FS:APPEND-FILE TO$ 292 FS:CHMOD-MODE
+   true false s" damaged-app" PRODUCT-BUILD EXIT-STATUS:DATAERR T=
+   CMD:ERR$ s" installed native kernel product cannot be read" STR:CONTAINS? TTRUE ;
+: PRODUCT-CASES ( CMD:command -- CMD:command )
+   s" installed kernel products have the mutable producer's bytes and IDs" T-LABEL
+   PRODUCT-APP PRODUCT-REPL
+   s" replacing the executable makes the intact product stale" T-LABEL
+   PRODUCT-REPLACED
+   s" changing an installed kernel input changes the program fingerprint" T-LABEL
+   PRODUCT-STALE
+   s" a damaged installed kernel product is rejected" T-LABEL
+   PRODUCT-DAMAGED ;
+: KERNEL-CASES ( -- )
+   HB-TARGET-WINDOWS? if exit then
+   s" bin/kernel-products/.build" BIN-ABSENT
+   s" product-app.f" ROOT-FILE
+   S\" require src/lib/program-id.f\n: MAIN ( -- ) PROGRAM-ID:FINGERPRINT type cr .\q ok\q cr ;\n" FS:WRITE-ALL
+   ['] PRODUCT-CASES CMD:WITH-COMMAND ;
+
 : CASES ( -- )
    UNBUNDLED
    s" a release installs into an empty HOME" T-LABEL
@@ -594,7 +705,7 @@ variable TREES-N
    DOCS-KEPT
    NO-TEST
    READ-ONLY
-   IN-FLIGHT FRESH DEAD BOTH JJ-TREE ;
+   IN-FLIGHT FRESH DEAD BOTH JJ-TREE KERNEL-CASES ;
 
 public
 

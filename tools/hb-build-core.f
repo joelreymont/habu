@@ -13,9 +13,10 @@
 \ hb's object tree (ENGINE-END!, SOURCE-END!), and loads it like a source, so a
 \ warm build links the end file's object. Superseded end files stay while that
 \ hb's object tree does and go with it.
-\ Every native build runs its prims and kernel links, which link warm from their
-\ files' objects like any build; the kernel object and the kernel link's log stay
-\ in memory (KERNEL-TAKE), never in a file. Builds sharing an out root write an
+\ A mutable or cross-target native build runs its prims and kernel links,
+\ which link warm from their files' objects like any build. An installed
+\ immutable native tree carries those products for both entry modes. Builds
+\ sharing an out root write an
 \ end file whole, and only when it changes, one build at a time (WRITE-CHANGED).
 \ An engine's end file lists the files its kernel and engine builds read below
 \ the tree and outside the end file's directory, each once, by its path under
@@ -35,6 +36,7 @@ require src/lib/fs-mutate.f
 require src/lib/fs-lock.f
 require src/lib/os-file.f
 require src/lib/build-out.f
+require src/lib/engine-id.f
 require src/lib/le.f
 require src/lib/heap.f
 require src/lib/vector.f
@@ -76,6 +78,7 @@ DYNAMIC-BUFFER TEXT u8                  \ the end file's text until it is writte
 variable TEXT-U
 TYPED-VARIABLE OBJECT-CELL nullable<VEC:vector<u8>>   \ the kernel object the last KERNEL-BUILD made
 TYPED-VARIABLE KLOG-CELL nullable<VEC:vector<u8>>     \ that kernel link's INPUTS log
+TYPED-VARIABLE PLOG-CELL nullable<VEC:vector<u8>>     \ the preceding prims link's INPUTS log
 TYPED-VARIABLE ORIGIN-CELL nullable<VEC:vector<u8>>   \ the files the last image's $ORIGIN libraries name, each before a 0 byte
 
 \ The vector c holds, made when it holds none.
@@ -97,6 +100,7 @@ TYPED-VARIABLE ORIGIN-CELL nullable<VEC:vector<u8>>   \ the files the last image
 
 : OBJECT-VEC ( -- ^VEC:vector<u8> ) OBJECT-CELL CELL-VEC ;
 : KLOG-VEC ( -- ^VEC:vector<u8> ) KLOG-CELL CELL-VEC ;
+: PLOG-VEC ( -- ^VEC:vector<u8> ) PLOG-CELL CELL-VEC ;
 
 : END$ ( -- str ) END-PATH END-U @ >str ;
 : SRC$ ( -- str ) SRC-PATH @ ;
@@ -914,7 +918,8 @@ TYPED-VARIABLE PRIMS-LOADED? bool       \ PRIMS-BODY's walk has loaded src/habu/
    false PRIMS-LOADED? !
    BOOT-FILES:CHECKER ['] LOAD-TO-PRIMS BOOT-FILES:EACH
    [: LINKER:PRIM-SPECS ;]
-   s" PRIM-SPEC" s" ENTRIES-WRITE" TREE-WORD >ENTRIES-WRITER execute ;
+   s" PRIM-SPEC" s" ENTRIES-WRITE" TREE-WORD >ENTRIES-WRITER execute
+   LINKER:INPUTS$ PLOG-VEC VEC:APPEND ;
 
 \ The kernel writer's sink: the object's bytes, valid only during the call, and
 \ the kernel link's INPUTS log, copied for KERNEL$ and KERNEL-SRCS.
@@ -974,16 +979,116 @@ public
    s STR:DATA 0 PROG-VERSION s STR:LEN BYTE-COPY
    s STR:LEN PROG-VERSION-U ! ;
 
-\ Makes this tree's kernel object in a prims link and a kernel link, then reads it for the builds that follow; run
-\ from the tree's root with an empty registry, its files load from the tree whatever the caller's root.
-: KERNEL-BUILD ( bool RTARGET:resolved-target -- )
+private
+\ There is one producer, also used to create the installed products.
+: MAKE-KERNEL ( bool RTARGET:resolved-target -- )
    {: engine:bool target:RTARGET:resolved-target :}
    engine KERNEL-ENGINE? !  target TARGET !
-   OBJECT-VEC 0 VEC:RESIZE  KLOG-VEC 0 VEC:RESIZE
+   OBJECT-VEC 0 VEC:RESIZE  KLOG-VEC 0 VEC:RESIZE  PLOG-VEC 0 VEC:RESIZE
    SOURCE-ROOT:ENGINE$ [:
       s" prims" target ['] PRIMS-BODY LINK
       s" kernel" target ['] KERNEL-BODY LINK
-   ;] SOURCE-ROOT:WITH
+   ;] SOURCE-ROOT:WITH ;
+
+\ An installation produces these once after freezing the source files.
+\ The framing binds the mode and running executable's existing identity to
+\ the native object and both existing linker logs, with one seal over them.
+72 constant PRODUCT-HEADER
+PRODUCT-HEADER BUFFER: PRODUCT-HEAD
+PATH-CAP BUFFER: PRODUCT-DIR
+PATH-CAP BUFFER: PRODUCT-PATH
+
+: PRODUCT-DIR$ ( -- str )
+   SOURCE-ROOT:ENGINE$ s" bin/kernel-products" PRODUCT-DIR FS:JOIN-PATH
+   PRODUCT-DIR swap >str ;
+: PRODUCT$ ( bool -- str )
+   if s" engine.hbk" else s" app.hbk" then
+   PRODUCT-DIR$ swap PRODUCT-PATH FS:JOIN-PATH PRODUCT-PATH swap >str ;
+: PRODUCT-ERROR ( -- )
+   s" installed native kernel product cannot be read" EXIT-STATUS:DATAERR die ;
+: PRODUCT-SUM ( str -- )
+   {: data:str :}
+   END-CTX data 40 data STR:LEN 40 - STR:SLICE END-DG SHA256-IN ;
+: FROZEN? ( str -- bool )
+   FS:TRY-STAT 0= if false exit then FS:STAT-MODE@ $92 and 0= ;
+: INSTALLED? ( RTARGET:resolved-target -- bool )
+   HB-TARGET-WINDOWS? if drop false exit then
+   RTARGET:HOST-TARGET RTARGET:SAME? 0= if false exit then
+   SOURCE-ROOT:ENGINE$ {: root:str :}
+   ENGINE-ID:OWN-PATH SOURCE-ROOT:CANONICAL {: exe:str exists:bool :}
+   exists 0= if false exit then
+   exe SOURCE-ROOT:DIRNAME SOURCE-ROOT:DIRNAME root STR:= 0= if false exit then
+   root SOURCE-ROOT:DIRNAME FS:BASENAME s" habu-trees" STR:= 0= if false exit then
+   root FROZEN? 0= if false exit then
+   PRODUCT-DIR$ FROZEN? 0= if PRODUCT-ERROR then true ;
+
+: SAVE-PRODUCT ( bool ^VEC:vector<u8> -- )
+   {: engine:bool v:^ :}
+   PLOG-VEC VEC:BYTES LINKER:INPUTS-HOLD?
+   KLOG-VEC VEC:BYTES LINKER:INPUTS-HOLD? and 0= if PRODUCT-ERROR then
+   s" HBKPROD1" STR:DATA PRODUCT-HEAD 8 BYTE-COPY
+   engine bool>n PRODUCT-HEAD 40 + LE:U64!
+   ENGINE-ID:KEY$ STR:LEN PRODUCT-HEAD 48 + LE:U64!
+   OBJECT-VEC VEC:COUNT PRODUCT-HEAD 56 + LE:U64!
+   PLOG-VEC VEC:COUNT PRODUCT-HEAD 64 + LE:U64!
+   PRODUCT-HEAD PRODUCT-HEADER >str v VEC:APPEND
+   ENGINE-ID:KEY$ v VEC:APPEND
+   OBJECT-VEC VEC:BYTES v VEC:APPEND
+   PLOG-VEC VEC:BYTES v VEC:APPEND
+   KLOG-VEC VEC:BYTES v VEC:APPEND
+   v VEC:BYTES PRODUCT-SUM
+   END-DG v VEC:BYTES STR:DATA 8 + 32 BYTE-COPY
+   engine PRODUCT$ v VEC:BYTES FS:WRITE-ALL ;
+: WRITE-PRODUCT ( bool -- )
+   {: engine:bool :}
+   engine RTARGET:HOST-TARGET MAKE-KERNEL
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   [: engine v SAVE-PRODUCT ;] [: v VEC:DELETE ;] finally ;
+
+: READ-PRODUCT ( bool ^VEC:vector<u8> -- bool )
+   {: engine:bool v:^ :}
+   engine PRODUCT$ v FS:READ-FILE+ 0= if PRODUCT-ERROR then
+   v VEC:BYTES {: bytes:str :}
+   bytes STR:LEN PRODUCT-HEADER < if PRODUCT-ERROR then
+   bytes 0 8 STR:SLICE s" HBKPROD1" STR:= 0= if PRODUCT-ERROR then
+   bytes PRODUCT-SUM bytes 8 32 STR:SLICE END-DG 32 >str STR:= 0= if PRODUCT-ERROR then
+   bytes STR:DATA 40 + LE:U64@ engine bool>n <> if PRODUCT-ERROR then
+   bytes STR:DATA 48 + LE:U64@ {: key:n :}
+   bytes STR:DATA 56 + LE:U64@ {: obj:n :}
+   bytes STR:DATA 64 + LE:U64@ {: prim:n :}
+   bytes STR:LEN PRODUCT-HEADER - {: available:n :}
+   key 0 <= key available > or if PRODUCT-ERROR then
+   obj 0 <= obj available key - > or if PRODUCT-ERROR then
+   prim 0 <= prim available key - obj - >= or if PRODUCT-ERROR then
+   \ A valid seal from a replaced executable is stale, not damaged.
+   bytes PRODUCT-HEADER key STR:SLICE ENGINE-ID:KEY$ STR:= 0= if false exit then
+   bytes PRODUCT-HEADER key + obj STR:SLICE {: kernel:str :}
+   bytes PRODUCT-HEADER key + obj + prim STR:SLICE {: plog:str :}
+   bytes PRODUCT-HEADER key + obj + prim + available key - obj - prim - STR:SLICE {: klog:str :}
+   plog LINKER:INPUTS-HOLD? klog LINKER:INPUTS-HOLD? and 0= if false exit then
+   OBJECT-VEC 0 VEC:RESIZE  KLOG-VEC 0 VEC:RESIZE  PLOG-VEC 0 VEC:RESIZE
+   kernel OBJECT-VEC VEC:APPEND klog KLOG-VEC VEC:APPEND
+   true ;
+
+: TAKE-PRODUCT ( bool -- bool )
+   {: engine:bool :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   [: engine v READ-PRODUCT ;] [: v VEC:DELETE ;] finally ;
+
+public
+\ The installer runs this with the final staged generation as its root,
+\ its product directory alone writable.
+: WRITE-KERNEL-PRODUCTS ( -- )
+   false WRITE-PRODUCT true WRITE-PRODUCT ;
+
+\ Read the installed host's exact product or make the requested kernel with
+\ the same producer, using the ordinary linker on mutable inputs.
+: KERNEL-BUILD ( bool RTARGET:resolved-target -- )
+   {: engine:bool target:RTARGET:resolved-target :}
+   engine KERNEL-ENGINE? !  target TARGET !
+   target INSTALLED? if engine TAKE-PRODUCT else false then 0= if
+      engine target MAKE-KERNEL
+   then
    OBJECT-VEC VEC:BYTES LINKER:KERNEL ;
 
 \ The bytes of the kernel object the last KERNEL-BUILD made, valid until the
