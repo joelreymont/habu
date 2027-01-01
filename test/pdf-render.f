@@ -757,9 +757,17 @@ EXPORT FONT:FONT>N
    s" BT /F1 20 Tf 20 100 Td (A) Tj /F2 20 Tf 35 0 Td (A) Tj /F1 20 Tf 35 0 Td (A) Tj ET" first second
    a PDF-FIXTURE:DIFFERENT-FONTS VEC:BYTES a PDF:INDEX a RENDER {: direct:^ :}
    escaped RASTER:PIXELS 2drop drop direct RASTER:PIXELS 2drop drop T$= ;
+: EMBEDDED-RENDER ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: font:^ :}
+   s" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" dup FS:FILE? 0= if drop s" /usr/share/fonts/TTF/DejaVuSans.ttf" then
+   font FS:READ-FILE+ TTRUE
+   font VEC:BYTES 32 s" /MacRomanEncoding" s" BT /F1 40 Tf 20 40 Td <DB> Tj 50 0 Td <8E> Tj 50 0 Td <80> Tj ET" s" " a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a s" ¤éÄ" 20.0 STANDARD-PAGE ;] PDF:PAGES-EACH 1 T=
+   font VEC:BYTES 4 s" /WinAnsiEncoding" s" BT /F1 40 Tf 20 40 Td (A) Tj 50 0 Td (B) Tj 50 0 Td (C) Tj ET" s" 1 begincodespacerange <00><FF> endcodespacerange 3 beginbfchar <41><0058> <42><0059> <43><005A> endbfchar" a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT VEC:BYTES a PDF:INDEX {: sym:^ :}
+   sym [: sym swap a s" XYZ" 20.0 STANDARD-PAGE ;] PDF:PAGES-EACH 1 T= ;
 : STANDARD-CASES ( ^ARENA:arena -- )
    {: a:^ :}
-   a SHARED-STANDARD a DIFF-SHARED a MAC-SHARED a ESCAPED-FONTS
+   a EMBEDDED-RENDER a SHARED-STANDARD a DIFF-SHARED a MAC-SHARED a ESCAPED-FONTS
    s" BT /F1 20 Tf 20 20 Td <DB> Tj 35 0 Td <8E> Tj 30 0 Td <80> Tj ET"
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /MacRomanEncoding >>"
    S" ¤éÄ" 11.12 a STANDARD-CASE

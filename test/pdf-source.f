@@ -1,5 +1,11 @@
 require test/pdf-fixture.f
+require src/lib/pdf-encoding.f
+require src/lib/glyph-names.f
+require src/lib/encoding.f
+require src/lib/encoding/data.f
 require src/lib/pdf-cmap.f
+require src/lib/pdf-sfnt.f
+require src/lib/be.f
 require src/lib/pdf-font.f
 require src/lib/pdf-text.f
 require src/lib/pdf-graphics.f
@@ -24,7 +30,84 @@ require src/lib/spool.f
 
 package PDF-TEST
 TYPED-VARIABLE CONFIG PROP:config
+: NAME-SCALAR ( str -- n )
+   {: raw:str :} raw STR:LEN 0= if -1 exit then
+   raw 0 UTF8:NEXT MATCH UTF8:scalar-step scalar OF drop ENDOF raw-byte OF 2drop -1 ENDOF ;MATCH ;
+: NAME-CHECK-IN ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   a ARENA:ALLOCATOR 1 [type] u8 VEC:NEW-N {: raw:^ :}
+   s" windows-1252" ENCODING:LABEL MATCH option none OF -1 throw ENDOF some OF ENDOF ;MATCH {: ansi:ENCODING:encoding :}
+   3 0 ?do 256 0 ?do
+      j 0= if i PDF-ENCODING:STANDARD-NAME else j 1 = if i PDF-ENCODING:MACROMAN-NAME else i PDF-ENCODING:WINANSI-NAME then then {: name:str :}
+      out 0 VEC:RESIZE-N
+      name STR:LEN 0<> if name out GLYPH-NAMES:APPEND drop then
+      out VEC:BYTES NAME-SCALAR {: actual:n :}
+      j 0= if
+         i PDF-ENCODING:STANDARD
+         else j 1 = if i PDF-ENCODING:MACROMAN
+         else
+            i 32 < if -1 else i 160 = if 32 else i 173 = if 45 else
+               i 127 = i 129 = or i 141 = or i 143 = or i 144 = or i 157 = or if $2022 else
+                  i >U8 raw 0 VEC:AT c! out 0 VEC:RESIZE-N raw VEC:BYTES ansi out ENCODING:DECODE out VEC:BYTES NAME-SCALAR
+               then then then then
+         then
+      then {: expected:n :}
+      actual expected T=
+   loop loop ;
+: NAME-CHECK ( -- ) ARENA:NEW {: a:^ :} [: a NAME-CHECK-IN ;] [: a ARENA:RELEASE ;] finally ;
 31 SPAN-BUFFER: CHUNK
+: SFNT16! ( n str n -- ) {: value:n bytes:str at:n :} value bytes STR:DATA at + BE:U16! ;
+: SFNT32! ( n str n -- ) {: value:n bytes:str at:n :} value bytes STR:DATA at + BE:U32! ;
+: CMAP-RECORD ( n n n str n -- )
+   {: platform:n encoding:n offset:n bytes:str at:n :}
+   platform bytes at SFNT16! encoding bytes at 2 + SFNT16! offset bytes at 4 + SFNT32! ;
+: SFNT-FIXTURE ( n n n ^ARENA:arena -- str )
+   {: start:n delta:n gid:n a:^ :}
+   a ARENA:ALLOCATOR 428 ALLOC:BYTES >str {: font:str :}
+   $10000 font 0 SFNT32! 1 font 4 SFNT16!
+   $636D6170 font 12 SFNT32! 28 font 20 SFNT32! 400 font 24 SFNT32!
+   font 28 400 STR:SLICE {: cmap:str :} 4 cmap 2 SFNT16!
+   3 1 36 cmap 4 CMAP-RECORD 3 0 82 cmap 12 CMAP-RECORD 1 0 98 cmap 20 CMAP-RECORD 3 10 360 cmap 28 CMAP-RECORD
+   cmap 36 46 STR:SLICE {: f4:str :}
+   4 f4 0 SFNT16! 46 f4 2 SFNT16! 6 f4 6 SFNT16! 4 f4 8 SFNT16! 1 f4 10 SFNT16! 2 f4 12 SFNT16!
+   start 2 + f4 14 SFNT16! $102 f4 16 SFNT16! $FFFF f4 18 SFNT16!
+   start f4 22 SFNT16! $100 f4 24 SFNT16! $FFFF f4 26 SFNT16!
+   delta f4 28 SFNT16! 2 f4 30 SFNT16! 1 f4 32 SFNT16!
+   4 f4 36 SFNT16! gid f4 40 SFNT16! 0 f4 42 SFNT16! gid 2 + f4 44 SFNT16!
+   cmap 82 16 STR:SLICE {: f6:str :}
+   6 f6 0 SFNT16! 16 f6 2 SFNT16! $F041 f6 6 SFNT16! 3 f6 8 SFNT16!
+   10 f6 10 SFNT16! 11 f6 12 SFNT16! 12 f6 14 SFNT16!
+   cmap 98 262 STR:SLICE {: f0:str :}
+   262 f0 2 SFNT16! 99 >U8 f0 STR:DATA 71 + c!
+   cmap 360 40 STR:SLICE {: f12:str :}
+   12 f12 0 SFNT16! 40 f12 4 SFNT32! 2 f12 12 SFNT32!
+   $10000 f12 16 SFNT32! $10002 f12 20 SFNT32! 20 f12 24 SFNT32!
+   $10100 f12 28 SFNT32! $10101 f12 32 SFNT32! 50 f12 36 SFNT32!
+   font ;
+: SFNT-PROPERTY ( ^ARENA:arena -- bool )
+   {: a:^ :} 32 240 PROP:BETWEEN {: start:n :} 1 30 PROP:BETWEEN start - {: delta:n :} 1 50 PROP:BETWEEN {: gid:n :}
+   start delta gid a SFNT-FIXTURE PDF-SFNT:CMAP {: cmap:str :}
+   cmap 3 1 PDF-SFNT:SUBTABLE {: f4:str :}
+   start 4 + start 2 - ?do
+      f4 i PDF-SFNT:GLYPH i start >= i start 2 + <= and if i delta + else 0 then <> if false unloop exit then
+   loop
+   f4 $100 PDF-SFNT:GLYPH gid 2 + =
+   f4 $101 PDF-SFNT:GLYPH 0= and f4 $102 PDF-SFNT:GLYPH gid 4 + = and
+   f4 $103 PDF-SFNT:GLYPH 0= and f4 $FFFF PDF-SFNT:GLYPH 0= and
+   cmap 3 0 PDF-SFNT:SUBTABLE $F042 PDF-SFNT:GLYPH 11 = and
+   cmap 1 0 PDF-SFNT:SUBTABLE 65 PDF-SFNT:GLYPH 99 = and
+   cmap 3 10 PDF-SFNT:SUBTABLE {: f12:str :}
+   f12 $10001 PDF-SFNT:GLYPH 21 = and f12 $10003 PDF-SFNT:GLYPH 0= and f12 $10101 PDF-SFNT:GLYPH 51 = and ;
+: SFNT? ( -- bool ) ARENA:NEW {: a:^ :} [: a SFNT-PROPERTY ;] [: a ARENA:RELEASE ;] finally ;
+: SFNT-BAD ( ^ARENA:arena -- )
+   {: a:^ :}
+   65 -64 5 a SFNT-FIXTURE {: broken:str :}
+   $FFFFFFF0 broken 20 SFNT32!
+   [: broken PDF-SFNT:CMAP drop ;] PDF:E-SYNTAX TTHROWSQ
+   65 -64 5 a SFNT-FIXTURE PDF-SFNT:CMAP {: invalid:str :}
+   65534 invalid 72 SFNT16!
+   [: invalid 3 1 PDF-SFNT:SUBTABLE drop ;] PDF:E-SYNTAX TTHROWSQ ;
+: SFNT-BAD-CASES ( -- ) ARENA:NEW {: a:^ :} [: a SFNT-BAD ;] [: a ARENA:RELEASE ;] finally ;
 : ASSERT-TOKEN ( ^CURSOR:cursor str -- bool ) {: c:^ wanted:str :} c PDF:TOKEN drop wanted STR:= ;
 : CHECK-OBJECTS ( ^VEC:vector<u8> n ^ARENA:arena -- bool )
    {: v:^ pages:n a:^ :}
@@ -1228,6 +1311,14 @@ CAST: >OUTLINE-POINTS ( ^u8 -- ^VEC:vector<n> )
 : SIMPLE-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> -- r )
    {: raw:str g:^ m:PDF-GRAPHICS:matrix f:^ out:^ :}
    raw g f out PDF-FONT:SHOW+ ;
+: SYSTEM-SYMBOL ( -- n )
+   GEOMETRY-BYTES @ PDF-SFNT:CMAP {: cmap:str :}
+   cmap 3 0 PDF-SFNT:SUBTABLE {: symbol:str :}
+   symbol STR:LEN 0= if cmap 1 0 PDF-SFNT:SUBTABLE 65 PDF-SFNT:GLYPH exit then
+   0 4 0 ?do {: found:n :}
+      symbol i 0= if 65 else $F041 i 1- 8 lshift + then PDF-SFNT:GLYPH {: gid:n :}
+      found 0<> gid 0<> and found gid <> and if 0 unloop exit then found gid max
+   loop ;
 : SIMPLE-CHECK ( ^PDF:index ^PDF:page ^ARENA:arena n bool ^PDF-FONT:fonts -- )
    {: ix:^ page:^ a:^ flags:n mapped:bool f:^ :}
    s" /F1" page PDF-PAGE:RESOURCES @ f PDF-FONT:RESOLVE {: id:n :}
@@ -1235,7 +1326,8 @@ CAST: >OUTLINE-POINTS ( ^u8 -- ^VEC:vector<n> )
       f id 65 65 SIMPLE-BOX? f id 106 106 SIMPLE-BOX? and
       f id 128 $20AC SIMPLE-BOX? and f id 160 32 SIMPLE-BOX? and
       f id 173 45 SIMPLE-BOX? and f id 127 $2022 SIMPLE-BOX? and 0= if PDF:E-SYNTAX throw then
-   else f id 65 PDF-FONT:GLYPH-BOUNDS if PDF:E-SYNTAX throw then 2drop 2drop drop then
+   else SYSTEM-SYMBOL dup 0<> if {: gid:n :} f id 65 gid SAME-BOX? 0= if PDF:E-SYNTAX throw then
+      else drop f id 65 PDF-FONT:GLYPH-BOUNDS if PDF:E-SYNTAX throw then 2drop 2drop drop then then
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
    ix page [: f PDF-FONT:RESOLVE ;] [: f out SIMPLE-SHOW ;] PDF-TEXT:TEXT-EACH
    mapped if s" XXXXXX" else s" Aj€ -•" then out VEC:BYTES STR:= 0= if PDF:E-SYNTAX throw then ;
@@ -1250,6 +1342,84 @@ CAST: >OUTLINE-POINTS ( ^u8 -- ^VEC:vector<n> )
 : SIMPLE-GEOMETRY ( n bool -- bool )
    {: flags:n mapped:bool :} ARENA:NEW {: a:^ :}
    [: flags mapped a SIMPLE-GEOMETRY-IN ;] [: a ARENA:RELEASE ;] finally ;
+: FONT-RECORD ( str n -- n )
+   {: bytes:str tag:n :}
+   bytes STR:DATA 4 + BE:U16@ 0 ?do
+      12 i 16 * + {: at:n :}
+      bytes STR:DATA at + BE:U32@ tag = if at unloop exit then
+   loop PDF:E-SYNTAX throw ;
+: SFNT-SUM ( str -- n )
+   {: bytes:str :} 0 bytes STR:LEN 4 / 0 ?do bytes STR:DATA i 4 * + BE:U32@ + loop $FFFFFFFF and ;
+: FONT-WITH-CMAP ( str ^ARENA:arena -- str )
+   {: table:str a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: font:^ :}
+   GEOMETRY-BYTES @ font VEC:APPEND
+   font VEC:COUNT 4 mod dup 0<> if 4 swap - 0 ?do 0 >U8 font VEC:PUSH c! loop else drop then
+   font VEC:COUNT {: offset:n :} table font VEC:APPEND
+   font VEC:COUNT 4 mod dup 0<> if 4 swap - 0 ?do 0 >U8 font VEC:PUSH c! loop else drop then
+   font VEC:BYTES {: bytes:str :}
+   bytes $636D6170 FONT-RECORD {: record:n :}
+   bytes offset bytes STR:LEN offset - STR:SLICE SFNT-SUM bytes record 4 + SFNT32!
+   offset bytes record 8 + SFNT32! table STR:LEN bytes record 12 + SFNT32!
+   bytes $68656164 FONT-RECORD {: head:n :} bytes STR:DATA head 8 + + BE:U32@ 8 + {: adjustment:n :}
+   0 bytes adjustment SFNT32! $B1B0AFBA bytes SFNT-SUM - bytes adjustment SFNT32! bytes ;
+: SUB6 ( str n n -- )
+   {: bytes:str first:n gid:n :}
+   6 bytes 0 SFNT16! 12 bytes 2 SFNT16! first bytes 6 SFNT16! 1 bytes 8 SFNT16! gid bytes 10 SFNT16! ;
+: SYMBOL-CMAP ( n n ^ARENA:arena -- str )
+   {: unicode-gid:n symbol-gid:n a:^ :} a ARENA:ALLOCATOR 44 ALLOC:BYTES >str {: cmap:str :}
+   2 cmap 2 SFNT16! 3 0 20 cmap 4 CMAP-RECORD 3 1 32 cmap 12 CMAP-RECORD
+   cmap 20 12 STR:SLICE $F141 symbol-gid SUB6
+   cmap 32 12 STR:SLICE 65 unicode-gid SUB6 cmap ;
+: MACROMAN-CMAP ( n n ^ARENA:arena -- str )
+   {: preferred:n other:n a:^ :} a ARENA:ALLOCATOR 60 ALLOC:BYTES >str {: cmap:str :}
+   2 cmap 2 SFNT16! 3 1 20 cmap 4 CMAP-RECORD 3 10 32 cmap 12 CMAP-RECORD
+   cmap 20 12 STR:SLICE $A4 preferred SUB6
+   cmap 32 28 STR:SLICE {: full:str :}
+   12 full 0 SFNT16! 28 full 4 SFNT32! 1 full 12 SFNT32!
+   $A4 full 16 SFNT32! $A4 full 20 SFNT32! other full 24 SFNT32! cmap ;
+: MAC-ONLY-CMAP ( n ^ARENA:arena -- str )
+   {: wrong:n a:^ :} a ARENA:ALLOCATOR 274 ALLOC:BYTES >str {: cmap:str :}
+   1 cmap 2 SFNT16! 1 0 12 cmap 4 CMAP-RECORD
+   262 cmap 14 SFNT16! wrong >U8 cmap STR:DATA 12 6 + 219 + + c! cmap ;
+: EXACT-CMAP-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n n str ^PDF-FONT:fonts -- )
+   {: ix:^ page:^ a:^ code:n gid:n text:str fonts:^ :}
+   s" /F1" page PDF-PAGE:RESOURCES @ fonts PDF-FONT:RESOLVE {: id:n :}
+   fonts id code gid SAME-BOX? TTRUE
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   ix page [: fonts PDF-FONT:RESOLVE ;] [: fonts out SIMPLE-SHOW ;] PDF-TEXT:TEXT-EACH
+   out VEC:BYTES text T$= ;
+: EXACT-CMAP-CHECK ( ^PDF:index ^PDF:page ^ARENA:arena n n str -- )
+   {: ix:^ page:^ a:^ code:n gid:n text:str :} ix page a PDF-FONT:OPEN {: fonts:^ :}
+   [: ix page a code gid text fonts EXACT-CMAP-PAGE ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+: EXACT-CMAP-DOCUMENT ( str n str str str ^ARENA:arena n n str -- )
+   {: cmap:str flags:n encoding:str body:str unicode:str a:^ code:n gid:n text:str :}
+   cmap a FONT-WITH-CMAP flags encoding body unicode a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a code gid text EXACT-CMAP-CHECK ;] PDF:PAGES-EACH 1 T= ;
+: EMBEDDED-SYMBOL-CASE ( ^ARENA:arena -- )
+   {: a:^ :}
+   GEOMETRY-FONT @ 65 FONT:GLYPH-ID 0= if PDF:E-SYNTAX throw then {: gid-a:n :}
+   GEOMETRY-FONT @ 66 FONT:GLYPH-ID 0= if PDF:E-SYNTAX throw then {: gid-b:n :}
+   gid-a gid-b a SYMBOL-CMAP 4 s" /MacRomanEncoding" s" BT /F1 10 Tf <41> Tj ET"
+   s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><005A> endbfchar"
+   a 65 gid-b s" Z" EXACT-CMAP-DOCUMENT ;
+: EMBEDDED-MAC-CASE ( ^ARENA:arena -- )
+   {: a:^ :}
+   GEOMETRY-FONT @ 65 FONT:GLYPH-ID 0= if PDF:E-SYNTAX throw then {: gid-a:n :}
+   GEOMETRY-FONT @ 66 FONT:GLYPH-ID 0= if PDF:E-SYNTAX throw then {: gid-b:n :}
+   gid-b gid-a a MACROMAN-CMAP 32 s" /MacRomanEncoding" s" BT /F1 10 Tf <DB> Tj ET" s" "
+   a 219 gid-b s" ¤" EXACT-CMAP-DOCUMENT ;
+: EMBEDDED-MAC-POST ( ^ARENA:arena -- )
+   {: a:^ :}
+   GEOMETRY-FONT @ 65 FONT:GLYPH-ID 0= if PDF:E-SYNTAX throw then {: gid-a:n :}
+   GEOMETRY-FONT @ s" currency" FONT:GLYPH-NAMED if {: currency:n :}
+      gid-a a MAC-ONLY-CMAP 32 s" /MacRomanEncoding" s" BT /F1 10 Tf <DB> Tj ET" s" "
+      a 219 currency s" ¤" EXACT-CMAP-DOCUMENT
+   else drop then ;
+: EXACT-CMAP-CASES ( -- )
+   ARENA:NEW {: a:^ :} [: a EMBEDDED-SYMBOL-CASE ;] [: a ARENA:RELEASE ;] finally
+   ARENA:NEW {: a:^ :} [: a EMBEDDED-MAC-CASE ;] [: a ARENA:RELEASE ;] finally
+   ARENA:NEW {: a:^ :} [: a EMBEDDED-MAC-POST ;] [: a ARENA:RELEASE ;] finally ;
 : GEOMETRY-PROPERTIES ( ^ARENA:arena -- )
    {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
    HB-TARGET-MACOS? if s" /System/Library/Fonts/Supplemental/Arial.ttf"
@@ -1259,7 +1429,7 @@ CAST: >OUTLINE-POINTS ( ^u8 -- ^VEC:vector<n> )
    bytes VEC:BYTES GEOMETRY-BYTES !
    GEOMETRY-BYTES @ 0 FONT:OPEN GEOMETRY-FONT !
    [: 24 CONFIG PROP-CONFIG:COUNT ! CONFIG [: GEOMETRY-GENERATE? ;] PROP:CHECK TTRUE
-      32 false SIMPLE-GEOMETRY TTRUE 32 true SIMPLE-GEOMETRY TTRUE 4 true SIMPLE-GEOMETRY TTRUE ;]
+      32 false SIMPLE-GEOMETRY TTRUE 32 true SIMPLE-GEOMETRY TTRUE 4 true SIMPLE-GEOMETRY TTRUE EXACT-CMAP-CASES ;]
    [: GEOMETRY-FONT @ FONT:CLOSE ;] finally ;
 : GEOMETRY-TESTS ( -- ) ARENA:NEW {: a:^ :} [: a GEOMETRY-PROPERTIES ;] [: a ARENA:RELEASE ;] finally ;
 
@@ -1437,8 +1607,9 @@ CAST: >OUTLINE-POINTS ( ^u8 -- ^VEC:vector<n> )
    CONFIG [: PAINT-GENERATE? ;] PROP:CHECK TTRUE FORM-PAINT? TTRUE PAINT-LIFETIME? TTRUE
    CONFIG [: IMAGE-GENERATE? ;] PROP:CHECK TTRUE IMAGE-LIFETIME? TTRUE
    CONFIG [: METRIC-GENERATE? ;] PROP:CHECK TTRUE
+   CONFIG [: SFNT? ;] PROP:CHECK TTRUE SFNT-BAD-CASES
    CONFIG [: PAGE-GEOMETRY? ;] PROP:CHECK TTRUE
    CONFIG [: SHARED-FONT? ;] PROP:CHECK TTRUE 1000 false SHARED-FONT-CASE TTRUE 1000 true SHARED-FONT-CASE TTRUE
-   GEOMETRY-TESTS T-REPORT ;
+   GEOMETRY-TESTS NAME-CHECK T-REPORT ;
 RUN
 ;package

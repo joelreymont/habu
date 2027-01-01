@@ -394,18 +394,18 @@ public
    s" BT /F1 10 Tf <0001> Tj ET" font gids mode a CID-GEOMETRY-CONTENT ;
 
 \ The display encoding and text extraction map intentionally disagree.
-: SIMPLE-GEOMETRY-DOCUMENT ( str n bool ^ARENA:arena -- ^VEC:vector<u8> )
-   {: font:str flags:n mapped:bool a:^ :}
+: SIMPLE-ENCODED-DOCUMENT ( str n str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: font:str flags:n encoding:str body:str cmap:str a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    a ARENA:ALLOCATOR 16 [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
    3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R >> >> /Contents 4 0 R >>\nendobj\n" v +$
-   s" BT /F1 10 Tf <416A80A0AD7F> Tj ET" 4 0 v offsets a CONTENT+
+   body 4 0 v offsets a CONTENT+
    8 v offsets OBJ+ s" << /Type /Font /Subtype /TrueType /BaseFont /Example /FirstChar 0 /LastChar 255 /Widths [" v +$
    256 0 ?do s" 500 " v +$ loop
-   s" ] /Encoding /WinAnsiEncoding /FontDescriptor 11 0 R" v +$
-   mapped if s"  /ToUnicode 10 0 R" v +$ then S\"  >>\nendobj\n" v +$
-   mapped if s" 1 begincodespacerange <00><FF> endcodespacerange 6 beginbfchar <41><0058> <6A><0058> <80><0058> <A0><0058> <AD><0058> <7F><0058> endbfchar" 10 0 v offsets a CONTENT+ then
+   s" ] /Encoding " v +$ encoding v +$ s" /FontDescriptor 11 0 R" v +$
+   cmap STR:LEN 0<> if s"  /ToUnicode 10 0 R" v +$ then S\"  >>\nendobj\n" v +$
+   cmap STR:LEN 0<> if cmap 10 0 v offsets a CONTENT+ then
    11 v offsets OBJ+ s" << /Type /FontDescriptor /FontName /Example /Flags " v +$ flags v NUMBER+
    S\"  /FontBBox [-1000 -1000 2000 2000] /ItalicAngle 0 /Ascent 750 /Descent -250 /CapHeight 750 /StemV 80 /FontFile2 14 0 R >>\nendobj\n" v +$
    14 v offsets OBJ+ s" << /Length " v +$ font STR:LEN v NUMBER+
@@ -414,6 +414,13 @@ public
    16 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 16 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 
+private
+public
+: SIMPLE-GEOMETRY-DOCUMENT ( str n bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: font:str flags:n mapped:bool a:^ :}
+   font flags s" /WinAnsiEncoding" s" BT /F1 10 Tf <416A80A0AD7F> Tj ET"
+   mapped if s" 1 begincodespacerange <00><FF> endcodespacerange 6 beginbfchar <41><0058> <6A><0058> <80><0058> <A0><0058> <AD><0058> <7F><0058> endbfchar"
+   else s" " then a SIMPLE-ENCODED-DOCUMENT ;
 private
 : FORM+ ( str str n n ^VEC:vector<u8> ^VEC:vector<n> ^ARENA:arena -- )
    {: dictionary:str raw:str id:n mode:n v:^ offsets:^ a:^ :}
