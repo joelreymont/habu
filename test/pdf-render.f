@@ -1,6 +1,7 @@
 \ Native PDF paint events and actual lossless rendered page bytes.
 require test/pdf-fixture.f
 require test/jpeg-fixture.f
+require test/png-filter-fixture.f
 require src/lib/pdf-render.f
 require src/lib/pdf-image.f
 require src/lib/pdf-text.f
@@ -203,8 +204,52 @@ TYPED-VARIABLE CONFIG PROP:config
       s" /Im Do" false a SOFT-IMAGE drop ;] PDF:E-SYNTAX TTHROWSQ
    [: S\" \x00\xff\x00\x00" s" /Width 4 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8"
       s" /Im Do" false a SOFT-IMAGE drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
+: PREDICTED-RGB ( n ^ARENA:arena -- )
+   {: predictor:n a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al 9 [type] u8 VEC:NEW-N {: previous:^ :}
+   al VEC:NEW-BYTES {: current:^ :} al VEC:NEW-BYTES {: encoded:^ :}
+   5 0 ?do current 0 VEC:RESIZE-N
+      3 0 ?do i j RGB-PATTERN {: r:n g:n b:n :}
+         r >U8 current VEC:PUSH c! g >U8 current VEC:PUSH c! b >U8 current VEC:PUSH c!
+      loop
+      predictor 2 = if 1 else predictor 15 = if i else predictor 10 - then then {: mode:n :}
+      predictor 2 <> if mode >U8 encoded VEC:PUSH c! then
+      current VEC:BYTES previous VEC:BYTES 3 mode encoded PNG-FILTER-FIXTURE:ROW+
+      current VEC:BYTES STR:DATA previous VEC:BYTES STR:DATA 9 BYTE-COPY
+   loop
+   SB-RESET s" /Width 3 /Height 5 /ColorSpace /DeviceRGB /BitsPerComponent 8 /DecodeParms << /Columns 3 /Colors 3 /BitsPerComponent 8 /Predictor " SB-APPEND
+   predictor N+ s"  >>" SB-APPEND
+   s" q 200 0 0 200 0 0 cm /Im Do Q" encoded VEC:BYTES SB$ true a IMAGE-DOC a RENDER {: s:^ :}
+   5 0 ?do 3 0 ?do s i 66 * 33 + j 40 * 20 + PIX i j RGB-PATTERN RGB= TTRUE loop loop ;
+: PREDICTED-MASK ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al 4 [type] u8 VEC:NEW-N {: previous:^ :}
+   al VEC:NEW-BYTES {: current:^ :} al VEC:NEW-BYTES {: encoded:^ :}
+   al 20 [type] u8 VEC:NEW-N {: color:^ :} 255 >U8 color VEC:SPAN SPAN:FILL
+   5 0 ?do current 0 VEC:RESIZE-N
+      4 0 ?do i 64 * j 31 * + 255 and >U8 current VEC:PUSH c! loop
+      i >U8 encoded VEC:PUSH c! current VEC:BYTES previous VEC:BYTES 1 i encoded PNG-FILTER-FIXTURE:ROW+
+      current VEC:BYTES STR:DATA previous VEC:BYTES STR:DATA 4 BYTE-COPY
+   loop
+   s" 0 g 0 0 200 200 re f q 200 0 0 200 0 0 cm /Im Do Q" color VEC:BYTES
+   s" /Width 4 /Height 5 /ColorSpace /DeviceGray /BitsPerComponent 8 /SMask 9 0 R" true
+   encoded VEC:BYTES s" /Width 4 /Height 5 /ColorSpace /DeviceGray /BitsPerComponent 8 /DecodeParms [<< /Columns 4 /Predictor 15 >>]" true
+   a PDF-FIXTURE:IMAGE-MASKED-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: s:^ :}
+   5 0 ?do 4 0 ?do s i 50 * 25 + j 40 * 20 + PIX i 64 * j 31 * + 255 and dup dup RGB= TTRUE loop loop ;
+: PREDICTOR-BAD ( ^ARENA:arena -- )
+   {: a:^ :}
+   [: s" /Im Do" S\" \x05\x00" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /DecodeParms << /Predictor 15 >>"
+      true a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" /Im Do" S\" \x00\x00" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /DecodeParms << /Predictor 15 /Columns 2 >>"
+      true a IMAGE-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" /Im Do" S\" \x00" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /DecodeParms << /Predictor 15 >>"
+      true a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" /Im Do" S\" \x00\x00\x00\x00" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /DecodeParms << /Predictor 15 >>"
+      true a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
+: PREDICTOR-CASES ( ^ARENA:arena -- )
+   {: a:^ :} 2 a PREDICTED-RGB 16 10 ?do i a PREDICTED-RGB loop a PREDICTED-MASK a PREDICTOR-BAD ;
 : IMAGE-CASES ( ^ARENA:arena -- )
-   {: a:^ :} a RGB-IMAGE a JPEG-IMAGE a SOFT-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
+   {: a:^ :} a RGB-IMAGE a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
    17 19 true 3 a PDF-FIXTURE:IMAGE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: repeated:^ :}
    repeated 11 181 PIX 0 0 0 RGB= TTRUE repeated 24 167 PIX 0 0 0 RGB= TTRUE
    [: s" /Im Do" s" " s" /Width 8 /Height 8 /ImageMask true" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
@@ -234,23 +279,27 @@ EXPORT PDF-IMAGE:TILES-IN
 : IMAGE-MARK ( n -- n )
    {: h:n :} ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
    [: h a owner IMAGE-MARK-IN ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
-: MASK-MARK-IN ( n ^ARENA:arena ^ARENA:arena -- n )
-   {: height:n a:^ owner:^ :} a ARENA:ALLOCATOR {: al:^ :}
+: MASK-MARK-IN ( n bool ^ARENA:arena ^ARENA:arena -- n )
+   {: height:n predicted:bool a:^ owner:^ :} a ARENA:ALLOCATOR {: al:^ :}
    al VEC:NEW-BYTES {: pixels:^ :} al VEC:NEW-BYTES {: samples:^ :}
    pixels 2000 height * VEC:RESIZE-N 0 >U8 pixels VEC:SPAN SPAN:FILL
-   samples 2000 height * VEC:RESIZE-N 128 >U8 samples VEC:SPAN SPAN:FILL
+   samples predicted if 2001 else 2000 then height * VEC:RESIZE-N 128 >U8 samples VEC:SPAN SPAN:FILL
+   predicted if height 0 ?do 0 >U8 samples i 2001 * VEC:AT c! loop then
    SB-RESET s" /Width 2000 /Height " SB-APPEND height N+ s" /ColorSpace /DeviceGray /BitsPerComponent 8" SB-APPEND
-   SB$ a ARENA:COPY {: maskdict:str :} s"  /SMask 9 0 R" SB-APPEND
+   predicted if s"  /DecodeParms << /Columns 2000 /Predictor 15 >>" SB-APPEND then
+   SB$ a ARENA:COPY {: maskdict:str :} SB-RESET s" /Width 2000 /Height " SB-APPEND height N+
+   s" /ColorSpace /DeviceGray /BitsPerComponent 8 /SMask 9 0 R" SB-APPEND
    s" /Im Do" pixels VEC:BYTES SB$ true samples VEC:BYTES maskdict true a PDF-FIXTURE:IMAGE-MASKED-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
    al [type] n ALLOC:NEW {: count:^ :}
    ix [: ix swap [: 2drop -1 ;] [: 2drop drop 0.0 ;] [: drop drop 2drop ;]
       [: ix count 128 owner TILE-EVENT ;] [: drop ;] PDF-TEXT:PAGE-VISIT-PAINTED ;] PDF:PAGES-EACH 1 = TTRUE
    count @ 2000 height * T= owner ARENA:PEAK ;
-: MASK-MARK ( n -- n )
-   {: h:n :} ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
-   [: h a owner MASK-MARK-IN ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
+: MASK-MARK ( n bool -- n )
+   {: h:n predicted:bool :} ARENA:NEW {: a:^ :} ARENA:NEW {: owner:^ :}
+   [: h predicted a owner MASK-MARK-IN ;] [: owner ARENA:RELEASE a ARENA:RELEASE ;] finally ;
 : MASK-MEMORY ( -- )
-   200 MASK-MARK 2000 MASK-MARK 2dup T= s" mask reader peak bytes: " type . . cr ;
+   200 false MASK-MARK 2000 false MASK-MARK 2dup T= s" mask reader peak bytes: " type . . cr
+   200 true MASK-MARK 2000 true MASK-MARK 2dup T= s" predicted mask reader peak bytes: " type . . cr ;
 : IMAGE-MEMORY ( -- ) 200 IMAGE-MARK 2000 IMAGE-MARK T= ;
 : STANDARD-GLYPH ( str n r r r ^VEC:vector<u8> ^VEC:vector<r> -- )
    {: raw:str code:n off:r width:r step:r out:^ advances:^ :}

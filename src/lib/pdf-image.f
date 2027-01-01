@@ -11,6 +11,7 @@ require src/lib/vector.f
 require src/lib/string.f
 require src/lib/fmath.f
 require src/lib/jpeg.f
+require src/lib/pdf-image-stream.f
 require src/lib/span.f
 
 package PDF-IMAGE
@@ -32,7 +33,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
    FIELD target n
    FIELD used n
    FIELD pixels ^VEC:vector<u8>
-   FIELD alpha nullable<PDF:stream-reader>
+   FIELD alpha nullable<PDF-IMAGE-STREAM:reader>
    FIELD alpha-buffer ^VEC:vector<u8>
    FIELD alpha-inverted bool
 ;STRUCTURE
@@ -80,7 +81,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
    ix mask s" /ImageMask" c VALUE dup PRESENT? if s" false" STR:= 0= if PDF:E-STREAM-FORM throw then else drop then
    ix mask s" /Interpolate" c VALUE dup PRESENT? if s" false" STR:= 0= if PDF:E-STREAM-FORM throw then else drop then
    ix mask s" /Decode" c VALUE 0 c POLARITY d DECODER-ALPHA-INVERTED !
-   ix ref PDF:ENCODED-STREAM a PDF:STREAM-OPEN NULLABLE:SOME d DECODER-ALPHA !
+   ix ix ref PDF:ENCODED-STREAM d DECODER-WIDTH @ 1 8 a PDF-IMAGE-STREAM:OPEN NULLABLE:SOME d DECODER-ALPHA !
    a ARENA:ALLOCATOR d DECODER-TARGET @ 4 / [type] u8 VEC:NEW-N d DECODER-ALPHA-BUFFER ! ;
 : NEW ( ^PDF:index PDF-TEXT:image ^PDF-GRAPHICS:colour ^ARENA:arena -- ^decoder )
    {: ix:^ image:PDF-TEXT:image colour:^ a:^ :}
@@ -105,11 +106,11 @@ STRUCTURE decoder OPAQUE DERIVE addr
    ix dict d c a SOFT-MASK d ;
 : PREMULTIPLY ( n n -- n )
    * 128 + dup 8 rshift + 8 rshift ;
-: APPLY-ALPHA ( ^decoder ^PDF:stream-reader str -- )
+: APPLY-ALPHA ( ^decoder ^PDF-IMAGE-STREAM:reader str -- )
    {: d:^ reader:^ bytes:str :}
    bytes STR:LEN 4 / {: count:n :}
    d DECODER-ALPHA-BUFFER @ VEC:BYTES STR:DATA count SPAN:MAKE {: alpha:SPAN:span<u8> :}
-   reader alpha PDF:STREAM-READ count <> if PDF:E-SYNTAX throw then
+   reader alpha PDF-IMAGE-STREAM:READ count <> if PDF:E-SYNTAX throw then
    alpha SPAN:$ STR:DATA {: samples:^ :} bytes STR:DATA {: pixels:^ :}
    count 0 ?do
       samples i + c@ d DECODER-ALPHA-INVERTED @ if 255 swap - then {: coverage:n :}
@@ -125,7 +126,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
 : ALPHA-END ( ^decoder -- )
    {: d:^ :} d DECODER-ALPHA @ MATCH nullable
       none OF ENDOF some OF d DECODER-ALPHA-BUFFER @ VEC:BYTES STR:DATA 1 SPAN:MAKE
-         PDF:STREAM-READ 0<> if PDF:E-SYNTAX throw then ENDOF
+         PDF-IMAGE-STREAM:READ 0<> if PDF:E-SYNTAX throw then ENDOF
    ;MATCH ;
 : FLUSH ( ^decoder [ str n n n n -- ] -- )
    {: d:^ sink :} d DECODER-PIXELS @ {: v:^ :} d DECODER-USED @ {: used:n :} used 0= if exit then
@@ -193,7 +194,8 @@ STRUCTURE decoder OPAQUE DERIVE addr
    filter c DCT? if
       d DECODER-CHANNELS @ dup 0= if drop PDF:E-STREAM-FORM throw then {: channels:n :}
       raw channels ix parms c COLOR-TRANSFORM [: d DIMENSIONS ;] [: d sink PIECE ;] JPEG:ROWS
-   else raw filter parms [: d sink PIECE ;] PDF:DECODE-STREAM drop then
+   else ix raw filter parms d DECODER-WIDTH @ d DECODER-CHANNELS @ dup 0= if drop 1 1 else 8 then
+      a PDF-IMAGE-STREAM:OPEN [: d sink PIECE ;] a PDF-IMAGE-STREAM:EACH then
    d DECODER-Y @ d DECODER-HEIGHT @ <> d DECODER-X @ 0<> or d DECODER-SAMPLE @ 0<> or
    if PDF:E-SYNTAX throw then d sink FLUSH d ALPHA-END ;
 public
