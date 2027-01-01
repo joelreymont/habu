@@ -1,7 +1,8 @@
 \ odata-test.f - ODATA over the hand-written documents and responses in
 \ test/fixtures/odata/: every document read by METADATA read the same, model or
 \ rejection, by METADATA-INPUT from pieces of 1, 7 and 4096 bytes and of drawn
-\ sizes, whose fill's throws pass on and leave nothing held; each model
+\ sizes, whose fill's throws pass on and leave nothing held, UTF-16, UTF-32
+\ and documents of 0 to 3 bytes among them; each model
 \ printed as one canonical text and compared with the expected text beside it;
 \ a V2 and a V4 page and record of the same
 \ records written plain and compared with one expected text, the V4 page
@@ -100,6 +101,7 @@ require src/lib/test/mapped.f
 require src/lib/property.f
 require src/lib/xml/scalar.f
 require src/lib/heap.f
+require src/lib/utf16.f
 require src/lib/vector.f
 require src/lib/span.f
 require src/lib/ffi-abi.f
@@ -193,8 +195,10 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
 
 \ METADATA-INPUT beside METADATA: PIECES gives the text TEXT-AT, TEXT-LEN in
 \ pieces of at most MOST bytes, or of 1 to 64 drawn when MOST is 0, and throws
-\ THROWN once THROW-AT bytes are given.
+\ THROWN once THROW-AT bytes are given; while STATES holds it catches a throw
+\ that states a text before each piece.
 PTR-VARIABLE TEXT-AT
+variable STATES
 variable TEXT-LEN
 variable GIVEN
 variable MOST
@@ -207,6 +211,7 @@ TYPED-VARIABLE PIECED ^VEC:vector<u8>
 : PIECES ( ^n SPAN:span<u8> -- n )
    {: given:^ out :}
    given @ THROW-AT @ >= if THROWN @ throw then
+   STATES @ 0<> if [: s" a text of the fill's own" -9298 REASON:THROW ;] -9298 TTHROWSQ then
    MOST @ 0= if 64 PROP:RND% 1+ else MOST @ then
    TEXT-LEN @ given @ - min out SPAN:LEN min {: count:n :}
    TEXT-AT @ given @ + count >str out SPAN:COPY
@@ -494,18 +499,21 @@ TYPED-VARIABLE AFTER ^VEC:vector<u8>   \ and this one
 : REST-V4$ ( -- str )
    s\" \n<EntityContainer Name=\qC\q><EntitySet Name=\qTs\q EntityType=\qN.T\q/></EntityContainer>\n</Schema>\n</e:DataServices>\n</e:Edmx>\n" ;
 
+: HEAD-V4$ ( -- str )
+   s\" <e:Edmx Version=\q4.0\q xmlns:e=\qhttp://docs.oasis-open.org/odata/ns/edmx\q>\n<e:DataServices>\n<Schema Namespace=\qN\q xmlns=\qhttp://docs.oasis-open.org/odata/ns/edm\q>\n" ;
+: START$ ( -- str ) s\" <EntityType Name=\qT\q xmlns:p=\qu\q><p:X/>" ;
+
 \ Line 4 declares the type T, N comments in its content, and line 5 is START,
 \ the comments and AFTER.
 : REPEATED$ ( str str n -- str )
    {: start:str after:str n:n :}
    DOC @ 0 VEC:RESIZE
-   s\" <e:Edmx Version=\q4.0\q xmlns:e=\qhttp://docs.oasis-open.org/odata/ns/edmx\q>\n<e:DataServices>\n<Schema Namespace=\qN\q xmlns=\qhttp://docs.oasis-open.org/odata/ns/edm\q>\n<EntityType Name=\qT\q xmlns:p=\qu\q><p:X/>" DOC+
+   HEAD-V4$ DOC+  START$ DOC+
    n PADDING
    s\" <Key><PropertyRef Name=\qP\q/></Key><Property Name=\qP\q Type=\qEdm.String\q Nullable=\qfalse\q/></EntityType>\n" DOC+
    start DOC+  n PADDING  after DOC+
    DOC @ VEC:BYTES ;
 
-: START$ ( -- str ) s\" <EntityType Name=\qT\q xmlns:p=\qu\q><p:X/>" ;
 : CONTENT$ ( -- str )
    s\" <Key><PropertyRef Name=\qP\q/></Key><Property Name=\qP\q Type=\qEdm.String\q Nullable=\qfalse\q/>" ;
 
@@ -545,8 +553,95 @@ TYPED-VARIABLE AFTER ^VEC:vector<u8>   \ and this one
    s" 5:23: expected a prefix an `xmlns:` declaration binds in scope, found `p:X`; declare it with `xmlns:` on this element or an enclosing one"
    XML:E-NAMESPACE SOURCE-REJECTS ;
 
+TYPED-VARIABLE WIDE ^VEC:vector<u8>   \ TEST-MAIN makes and deletes it
 : TEST-REPEATED-CONTENT ( -- )
-   0 REPEATS  1000 REPEATS  REPEAT-FAULTS ;
+   0 REPEATS  1000 REPEATS  REPEAT-FAULTS
+   1 STATES !  0 REPEATS  REPEAT-FAULTS  0 STATES ! ;
+
+\ SOURCE, UTF-8, in UTF-16 after BOM, big-endian when BE.
+: UTF16$ ( str str bool -- str )
+   {: bom:str src:str be:bool :}
+   WIDE @ {: v:^ :}
+   v 0 VEC:RESIZE
+   bom v VEC:APPEND
+   src v UTF16:APPEND-UTF8>LE
+   v VEC:BYTES {: s:str :}
+   be if
+      s STR:LEN bom STR:LEN ?do
+         s STR:DATA i + {: at:^ :}
+         at c@ at 1+ c@ at c! at 1+ c!
+      2 +loop
+   then
+   s ;
+
+: REJECTS-UTF16 ( str str -- )
+   XML:E-ENCODING SOURCE-REJECTS ;
+
+: LE-BOM$ ( -- str ) s\" \xFF\xFE" ;
+: BE-BOM$ ( -- str ) s\" \xFE\xFF" ;
+
+: FF$ ( -- str ) s" 1:1: expected a document in UTF-8 or US-ASCII, found byte $FF; save the document as UTF-8, or read UTF-16 with XML:INIT-SOURCE" ;
+: FE$ ( -- str ) s" 1:1: expected a document in UTF-8 or US-ASCII, found byte $FE; save the document as UTF-8, or read UTF-16 with XML:INIT-SOURCE" ;
+: LT$ ( -- str ) s" 1:1: expected a document in UTF-8 or US-ASCII, found `<`; save the document as UTF-8, or read UTF-16 with XML:INIT-SOURCE" ;
+: NUL$ ( -- str ) s" 1:1: expected a document in UTF-8 or US-ASCII, found byte $00; save the document as UTF-8, or read UTF-16 with XML:INIT-SOURCE" ;
+
+\ A document after DECLARED whose type begins with N comments of 60 characters,
+\ each three bytes in UTF-8 and two in UTF-16.
+: WIDE-DOC$ ( str n -- str )
+   {: declared:str n:n :}
+   DOC @ 0 VEC:RESIZE
+   declared DOC+  HEAD-V4$ DOC+  START$ DOC+
+   n 0 ?do
+      s" <!--" DOC+  60 0 ?do s\" \xE6\x97\xA5" DOC+ loop  s" -->" DOC+
+   loop
+   AGAIN$ DOC+
+   DOC @ VEC:BYTES ;
+
+: UTF16-DOCS ( n -- )
+   {: n:n :}
+   LE-BOM$ s\" <?xml version=\q1.0\q encoding=\qUTF-16\q?>" n WIDE-DOC$ false UTF16$ FF$ REJECTS-UTF16
+   BE-BOM$ s\" <?xml version=\q1.0\q encoding=\qUTF-16\q?>" n WIDE-DOC$ true UTF16$ FE$ REJECTS-UTF16
+   s" " s\" <?xml version=\q1.0\q encoding=\qUTF-16LE\q?>" n WIDE-DOC$ false UTF16$ LT$ REJECTS-UTF16
+   s" " s\" <?xml version=\q1.0\q encoding=\qUTF-16BE\q?>" n WIDE-DOC$ true UTF16$ NUL$ REJECTS-UTF16 ;
+
+\ UTF-16 is rejected by its first two bytes, before the reader counts offsets
+\ in another encoding's bytes than the fill's.
+: TEST-UTF16 ( -- )
+   0 UTF16-DOCS  400 UTF16-DOCS ;
+
+\ The bytes UTF-16 and UTF-32 start with, and a space.
+: STARTS$ ( -- str ) s\" <\z\xFF\xFE " ;
+
+4 BUFFER: START-BYTES
+: SHORT-DOC ( n n -- )
+   {: pick:n len:n :}
+   pick len 0 ?do
+      dup 5 mod STARTS$ STR:DATA + c@ START-BYTES i + c!
+      5 /
+   loop drop
+   START-BYTES len >str SAME-BY-FILL ;
+
+\ Each document of 0 to 3 bytes of STARTS$, UTF-32's four starts and a
+\ UTF-8 byte order mark alone.
+: TEST-STARTS ( -- )
+   1 4 0 do
+      dup 0 ?do i j SHORT-DOC loop
+      5 *
+   loop drop
+   s\" \z\z\xFE\xFF\z\z\z<" SAME-BY-FILL
+   s\" \xFF\xFE\z\z<\z\z\z" SAME-BY-FILL
+   s\" \z\z\z<\z\z\z?" SAME-BY-FILL
+   s\" <\z\z\z?\z\z\z" SAME-BY-FILL
+   s\" \xEF\xBB\xBF" SAME-BY-FILL ;
+
+\ A declared encoding, a UTF-8 byte order mark and US-ASCII leave a place, and
+\ so an offset, what METADATA gives it.
+: TEST-DECLARED ( -- )
+   s\" <?xml version=\q1.0\q encoding=\qUTF-16\q?>\n<x/>" SAME-BY-FILL
+   s\" <?xml version=\q1.0\q encoding=\qISO-8859-1\q?>\n<x/>" SAME-BY-FILL
+   s\" <?xml version=\q1.0\q encoding=\qUS-ASCII\q?>\n<x/>" SAME-BY-FILL
+   s\" \xEF\xBB\xBF<?xml version=\q1.0\q encoding=\qUTF-8\q?><x/>" SAME-BY-FILL
+   s\" \xEF\xBB\xBF<?xml version=\q1.0\q encoding=\qUS-ASCII\q?>\n<x/>" SAME-BY-FILL ;
 
 \ A byte order mark counts on line 1, and a DOCTYPE's lines count.
 : TEST-PROLOG-PLACE ( -- )
@@ -3289,6 +3384,7 @@ variable PARTS
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PIECED !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW DOC !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW AFTER !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW WIDE !
    HEAP:ALLOCATOR VEC:NEW-BYTES PAGE-SAID !
    HEAP:ALLOCATOR VEC:NEW-BYTES FILL-SAID !
    HEAP:ALLOCATOR VEC:NEW-BYTES DRAWN-PAGE !
@@ -3302,6 +3398,9 @@ variable PARTS
    TEST-REPEATED-TYPE
    TEST-REPEATED-CONTENT
    TEST-PROLOG-PLACE
+   TEST-UTF16
+   TEST-STARTS
+   TEST-DECLARED
    TEST-FILL-THROWS
    TEST-CONSTANT-RESTRICTION
    TEST-VALUELESS-TERM
@@ -3361,6 +3460,7 @@ variable PARTS
    PIECED @ VEC:DELETE
    DOC @ VEC:DELETE
    AFTER @ VEC:DELETE
+   WIDE @ VEC:DELETE
    PAGE-SAID @ VEC:DELETE
    FILL-SAID @ VEC:DELETE
    DRAWN-PAGE @ VEC:DELETE

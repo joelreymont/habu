@@ -413,9 +413,10 @@ STRUCTURE text-line DERIVE addr
 \ V4, or another, V3's CSDL among them.
 ENUM space DERIVE eq edmx2 edmx4 edm2 edm4 other ;ENUM
 
-\ One METADATA call's state: names holds the map, keys, arrays, scratch and
-\ the cursor; `home` is the phase a restriction's or valueless Annotation's
-\ end returns to; `held` is that Annotation until its end, kept onto
+\ One METADATA call's state: names holds the map, keys, arrays, scratch, the
+\ cursor and START-CHECK's `start-cursor`; `home` is the phase a
+\ restriction's or valueless Annotation's end returns to; `held` is that
+\ Annotation until its end, kept onto
 \ `held-list` there unless an element inside it dropped it. `outer` is the
 \ phase a NavigationRestrictions' end returns to, `nested` the list its
 \ entries' InsertRestrictions go onto, `mark` that list's head when the open
@@ -432,6 +433,7 @@ STRUCTURE doc DERIVE addr
    FIELD model ^metadata
    FIELD arena ^ARENA:arena
    FIELD cursor ^XML:cursor
+   FIELD start-cursor ^XML:cursor
    FIELD scratch ^VEC:vector<u8>
    FIELD phase phase
    FIELD space space
@@ -4038,10 +4040,25 @@ private
    v VEC:BYTES d DOC-WINDOW !
    d end end got + WINDOW-PART ;
 
-\ The XML reader's fill.
+\ Rejects the window's first two bytes as METADATA does: XML:INIT-INPUT reads
+\ UTF-16, where its offsets are no count of the fill's bytes, and words its
+\ rejection of UTF-32 otherwise. XML:INIT rejects each start UTF-16 has, and
+\ NEXT a NUL, which begins the other starts of UTF-32.
+: START-CHECK ( ^doc -- )
+   {: d:^ :}
+   d DOC-WINDOW @ {: s:str :}
+   d DOC-START-CURSOR @ HEAP:ALLOCATOR s XML:INIT
+   s STR:DATA c@ 0= if XML:NEXT drop then
+   XML:CLOSE ;
+
+\ The XML reader's fill. The reader takes a start START-CHECK rejects for no
+\ shorter than two bytes, so it reads nothing before the check.
 : SUPPLIED ( ^n SPAN:span<u8> -- n )
    {: ctx:^ out :}
-   ctx CTX>DOC out SPAN:LEN PULL {: s:str :}
+   ctx CTX>DOC {: d:^ :}
+   d WINDOW-END {: before:n :}
+   d out SPAN:LEN PULL {: s:str :}
+   before 2 < d WINDOW-END 2 >= and if d START-CHECK then
    s out SPAN:COPY
    s STR:LEN ;
 
@@ -4070,13 +4087,21 @@ private
 
 \ CODE, thrown while the document was read: a fault of the document inside a
 \ repeat that differs from its first is the difference. E-ENCODING may be of
-\ bytes past the repeat, and a `broken` fill's code is its own.
+\ bytes past the repeat, and a `broken` fill's code is its own. CODE's text is
+\ kept over the fill, which may state one of its own.
 : REPEAT-FAULT ( ^doc n -- )
    {: d:^ code:n :}
    d DOC-PHASE @ PHASE-REPEATED PHASE-EQ 0= if exit then
    code XML:INPUT-FAULT? 0= code XML:E-ENCODING = or if exit then
    d DOC-SUPPLY @ SUPPLY-BROKEN SUPPLY-EQ if exit then
-   d GOES-ON? 0= if d REPEAT-DIFFERS then ;
+   code REASON:KEEP {: kept :}
+   [: d GOES-ON? 0= if d REPEAT-DIFFERS then ;] catch {: other:n :}
+   other 0= if kept code REASON:THROW-KEPT then
+   kept MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   other throw ;
 
 \ The types from T up that declare properties, collected in BUF, a cell per
 \ base type and T, so the callback runs over them from the top down.
@@ -4318,6 +4343,7 @@ private
    {: d:^ :}
    d DOC-NAMES @ ARENA:ALLOCATOR {: al:^ :}
    al [type] XML:cursor ALLOC:NEW d DOC-CURSOR !
+   al [type] XML:cursor ALLOC:NEW d DOC-START-CURSOR !
    al 0 [type] u8 VEC:NEW d DOC-SCRATCH !
    al 0 [type] u8 VEC:NEW d DOC-AHEAD !
    SUPPLY-ENDED d DOC-SUPPLY !
@@ -4343,6 +4369,7 @@ private
    {: d:^ code:n :}
    [: d code REPEAT-FAULT ;] catch {: differs:n :}
    d DOC-CURSOR @ XML:DISPOSE
+   d DOC-START-CURSOR @ XML:DISPOSE
    d DOC-NAMES @ ARENA:RELEASE
    differs 0<> if differs throw then
    code 0<> if code throw then
