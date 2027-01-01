@@ -1,0 +1,471 @@
+\ check-facts.f - the facts `hb --check --json` writes beside its rejections, a
+\ JSON object on a line each: every file the check reads, every loader act and
+\ every name a file declares (docs/forth.md "Files"). A name waits here until
+\ what it declares is known and the step that made it can no longer take it back.
+
+require src/core/rejection.f
+require src/habu/layout.f
+require src/core/type-family.f
+require src/core/sumtype.f
+require src/core/check-hook.f
+require src/core/include.f
+require src/lib/string.f
+require src/habu/xref.f
+require src/habu/overlay.f
+
+package CHECK-FACTS
+private
+
+EXPORT REJECTION:DEST
+EXPORT REJECTION:TEXT
+EXPORT REJECTION:TEXT-LEN
+EXPORT REJECTION:PART
+EXPORT REJECTION:NO-PART
+EXPORT REJECTION:IN-JSON
+EXPORT REJECTION:UTF-READY
+EXPORT REJECTION:FIELD
+EXPORT REJECTION:JSON-KEY
+EXPORT REJECTION:JSON-STRING
+EXPORT REJECTION:HOLDS?
+EXPORT REJECTION:HOLDER
+EXPORT REJECTION:LOADER
+EXPORT REJECTION:LINK@
+EXPORT REJECTION:FRAME-BYTES$
+EXPORT REJECTION:FRAME-FILE$
+EXPORT REJECTION:TOKEN-BEFORE
+EXPORT CHECK:CHECKER-RECORD-SYM?
+EXPORT CHECK:CHECKER-SYM-IDENTITY
+EXPORT CHECK:CHECKER-SYM-SOURCE
+EXPORT CHECK:CHECKER-GLOBAL-SYM?
+EXPORT CHECK:CHECKER-FIND-USIG-SYM
+EXPORT CHECK:USIG-NEWEST
+EXPORT CHECK:REND-RECORD-EFFECT
+EXPORT CHECK:RQM
+EXPORT CHECK:STEP-SYM
+EXPORT CHECK:REC-HOME-SYM
+EXPORT CHECK:UEND
+EXPORT CHECK:EFFECT-UNKNOWN?
+EXPORT TFAM:SUMV-FROM-CTOR-SYM
+EXPORT TFAM:SUMV-FAM@
+EXPORT TFAM:SUMV-NAME$
+EXPORT TFAM:TFAM-PRODUCT?
+EXPORT TFAM:TFAM-VAR-START@
+EXPORT TYPE-DECL:TDECL-SEEN-NAME
+EXPORT TYPE-DECL:TDECL-SEEN-LEN
+EXPORT TYPE-DECL:TDECL-PLACED-TOK
+EXPORT SOURCE-ROOT:OPEN-STAT
+EXPORT SOURCE-ROOT:REQUEST-AT
+EXPORT SOURCE-ROOT:CLOSER
+EXPORT SOURCE-EVENT:OBSERVE
+EXPORT OVERLAY:FRAMED?
+EXPORT BOOT:data-base
+EXPORT XREF:SEAL-NDICT@
+EXPORT CHECKER-RESOLVE:REC>INDEX
+
+variable OUT             \ the descriptor the lines go to, 0 while none are written
+
+\ ---- a line --------------------------------------------------------------------
+\ Writes the line of the fact kind whose other members q writes. It is built
+\ past the bytes TEXT holds, which may be a record the program has open.
+: LINE ( str [ -- ] -- ) {: kind:str q :}
+   DEST @ IN-JSON @ REJECTION:TEXT-MARK {: dest:n in-json:n at:n part:n utf:n :}
+   1 DEST !  0 IN-JSON !  NO-PART PART !  UTF-READY
+   [char] { REJECTION:EMIT1  s" fact" JSON-KEY  kind JSON-STRING
+   q execute
+   [char] } REJECTION:EMIT1  10 REJECTION:EMIT1
+   OUT @  TEXT at +  TEXT-LEN @ at -  >str write drop
+   at part utf REJECTION:TEXT-BACK  in-json IN-JSON !  dest DEST ! ;
+
+: TEXT-MEMBER ( str str -- ) {: v:str k:str :} k FIELD v JSON-STRING ;
+: N-MEMBER ( n str -- ) {: v:n k:str :} k FIELD v REJECTION:EMIT-N ;
+
+\ The byte of frame fr's file the address p is at.
+: FILE-BYTE ( ^u8 ^u8 -- n ) FRAME-BYTES$ STR:DATA - ;
+
+\ Where the token t of frame fr's file starts and ends.
+: SPAN-MEMBERS ( str ^u8 -- ) {: t:str fr:^ :}
+   t STR:DATA fr FILE-BYTE {: at:n :}
+   at s" byte_start" N-MEMBER  at t STR:LEN + s" byte_end" N-MEMBER ;
+
+\ ---- the files being read ------------------------------------------------------
+\ The loader's frame of each file the check is reading, and the file's visit.
+DYNAMIC-BUFFER OPEN-FRAME ^u8
+DYNAMIC-BUFFER OPEN-VISIT n
+variable OPEN-N
+variable VISIT                          \ how many files the check began to read
+
+: VISIT-OF ( ^u8 -- n ) {: fr:^ :}
+   0 OPEN-N @ 0 ?do i OPEN-FRAME @ fr = if drop i OPEN-VISIT @ then loop ;
+
+\ The frame of the numbered file that holds the token t; none for other text.
+: READ-IN ( str -- nullable<u8> ) {: t:str :}
+   t STR:LEN 0= if NULLABLE:NONE exit then
+   t HOLDER {: fr :}
+   fr MATCH nullable
+      none OF fr ENDOF
+      some OF VISIT-OF 0= if NULLABLE:NONE else fr then ENDOF
+   ;MATCH ;
+
+: LOAD-LINE ( str str str -- ) {: t:str path:str outcome:str :}
+   t READ-IN MATCH nullable
+      none OF ENDOF
+      some OF {: fr:^ :}
+         s" load" [:
+            fr FRAME-FILE$ s" in" TEXT-MEMBER  t fr SPAN-MEMBERS
+            path s" path" TEXT-MEMBER  outcome s" outcome" TEXT-MEMBER
+         ;] LINE ENDOF
+   ;MATCH ;
+
+\ A loader act's request s, the path it resolved to, its kind and state.
+: LOADER-ACT ( str str n n -- ) {: s:str path:str kind:n state:n :}
+   state SOURCE-EVENT:STATE-KNOWN <>  kind SOURCE-EVENT:KIND-PROVIDED =  or if exit then
+   s SRCLOC:ORIGIN$ path s" held" LOAD-LINE ;
+
+: STAT-MEMBER ( n str -- ) {: off:n k:str :}
+   OPEN-STAT off + CELL-VIEW @ k N-MEMBER ;
+
+: DISK-MEMBERS ( -- )
+   s" disk" s" source" TEXT-MEMBER
+   FS-ABI:STAT-SIZE-OFF s" size" STAT-MEMBER
+   FS-ABI:STAT-MTIME-SEC-OFF s" mtime_sec" STAT-MEMBER
+   FS-ABI:STAT-MTIME-NS-OFF s" mtime_ns" STAT-MEMBER
+   FS-ABI:STAT-CTIME-SEC-OFF s" ctime_sec" STAT-MEMBER
+   FS-ABI:STAT-CTIME-NS-OFF s" ctime_ns" STAT-MEMBER ;
+
+: FILE+ ( ^u8 -- ) {: fr:^ :}
+   1 VISIT +!
+   OPEN-N @ 1+ dup OPEN-FRAME-RESERVE OPEN-VISIT-RESERVE
+   fr OPEN-N @ OPEN-FRAME !  VISIT @ OPEN-N @ OPEN-VISIT !
+   1 OPEN-N +! ;
+
+\ The file the loader begins to read; one whose text a program's reader gave
+\ has neither a descriptor nor a frame, and no line.
+: FILE-LINES ( ^u8 -- ) {: fr:^ :}
+   REJECTION:PATH$ {: path:str :}
+   SOURCE-ROOT:ACTIVE-STAMP nip nip 0 >= {: disk:bool :}
+   disk  path FRAMED?  or 0= if exit then
+   REQUEST-AT @ path s" read" LOAD-LINE
+   fr FILE+
+   s" file" [:
+      path s" file" TEXT-MEMBER
+      disk if DISK-MEMBERS else s" overlay" s" source" TEXT-MEMBER then
+   ;] LINE ;
+
+\ ---- the held names ------------------------------------------------------------
+\ No STRUCTURE: `OPTION:SOME` read in a package is sought among every family, the
+\ engine's own included.
+DYNAMIC-BUFFER HELD-ID n                \ its dictionary record, or its symbol when it
+DYNAMIC-BUFFER HELD-EFFECT n            \ has none: that one's newest effect, offset + 1
+DYNAMIC-BUFFER HELD-FRAME ^u8           \ the frame of its file
+DYNAMIC-BUFFER HELD-TOKEN str
+DYNAMIC-BUFFER HELD-KIND str
+DYNAMIC-BUFFER HELD-CLASS str
+DYNAMIC-BUFFER HELD-AT n                \ its name as spelled, in HELD-TEXT, then up to
+DYNAMIC-BUFFER HELD-NAME-U n            \ the next one's the signature its statement gives
+variable HELD-N
+variable FLOOR                          \ the names below it wait for a step outside the source read now
+variable OPENED                         \ the checker's record end as the open definition's name came
+DYNAMIC-BUFFER HELD-TEXT u8
+variable TEXT-N
+\ The token of the running step, kept while the step runs text it handed the
+\ interpreter; empty between steps.
+TYPED-VARIABLE STATEMENT str SCRATCH-ONLY
+\ The token that opened the declaration the step closes, as `FUNCTION:` is of
+\ `;FUNCTION`, or STATEMENT's own.
+TYPED-VARIABLE OPENING str SCRATCH-ONLY
+variable STATEMENT-SYM                  \ STATEMENT's word, an export's source
+
+\ Whether sym, no export, is the engine's global s.
+: ENGINES? ( n str -- bool ) {: sym:n s:str :}
+   sym 0=  sym s CHECKER-GLOBAL-SYM? <> or if false exit then
+   s BOOT:GLOBAL-WL XREF-FIND-WL MATCH nullable
+      none OF false ENDOF
+      some OF REC>INDEX SEAL-NDICT@ < ENDOF
+   ;MATCH ;
+
+\ Whether the running step's word is the engine's global s, under its own name or
+\ an export's.
+: IS? ( str -- bool ) {: s:str :}
+   STATEMENT @ STR:LEN 0<> if STATEMENT-SYM @ s ENGINES? else false then ;
+
+: TEXT+ ( str -- ) {: s:str :}
+   TEXT-N @ {: at:n :}
+   at s STR:LEN + 1 max HELD-TEXT-RESERVE
+   s STR:DATA at HELD-TEXT s STR:LEN BYTE-COPY
+   at s STR:LEN + TEXT-N ! ;
+
+: NAME$ ( n -- str ) {: k:n :} k HELD-AT @ HELD-TEXT  k HELD-NAME-U @ >str ;
+
+\ The signature held name k's statement gives, empty for none.
+: SIG$ ( n -- str ) {: k:n :}
+   k HELD-AT @ k HELD-NAME-U @ + {: at:n :}
+   k 1+ HELD-N @ < if k 1+ HELD-AT @ else TEXT-N @ then {: end:n :}
+   at HELD-TEXT end at - >str ;
+
+\ Holds name k by its symbol sym from here on, as one without a record is.
+: BY-SYM ( n n -- ) {: sym:n k:n :}
+   sym k HELD-ID !  sym USIG-NEWEST k HELD-EFFECT ! ;
+
+\ Lets go of the name held last.
+: POP ( -- ) -1 HELD-N +!  HELD-N @ HELD-AT @ TEXT-N ! ;
+
+: VISIBILITY$ ( n -- str )
+   dup SYM-GLOBAL = if drop s" global" exit then
+   SYM-PRIVATE = if s" private" else s" public" then ;
+
+\ The effect the engine renders for sym, as a member; none when its text cannot
+\ say it.
+: RENDERED-MEMBER ( n -- ) {: sym:n :}
+   REJECTION:TEXT-MARK RQM @ {: at:n part:n utf:n qm:n :}
+   s" effect" FIELD  REJECTION:JSON-OPEN
+   sym USIG-NEWEST 1- REND-RECORD-EFFECT drop
+   1 DEST !  REJECTION:JSON-CLOSE
+   RQM @ 0<> if at part utf REJECTION:TEXT-BACK then
+   qm RQM ! ;
+
+\ The effect as the source gives it, else as the engine renders it; none for a
+\ rejected definition that gives none.
+: EFFECT-MEMBER ( n n -- ) {: sym:n k:n :}
+   k SIG$ {: sig:str :}
+   sig STR:LEN 0 > if sig s" effect" TEXT-MEMBER exit then
+   sym EFFECT-UNKNOWN? 0= if sym RENDERED-MEMBER then ;
+
+\ The line of held name k, whose symbol is sym. The effect is read from the
+\ symbol, as the record's text would be: a created word's may not be laid yet,
+\ and laying it here could land inside its body.
+: DEFINITION-LINE ( n n -- ) {: sym:n k:n :}
+   sym CHECKER-SYM-IDENTITY {: pkg:str tail:str vis:n :}
+   k HELD-FRAME @ {: fr:^ :}
+   s" definition" [:
+      k HELD-KIND @ s" kind" TEXT-MEMBER  k HELD-CLASS @ s" class" TEXT-MEMBER
+      k NAME$ s" word" TEXT-MEMBER
+      fr VISIT-OF s" decl_visit" N-MEMBER
+      tail s" decl_name" TEXT-MEMBER  pkg s" package" TEXT-MEMBER
+      vis VISIBILITY$ s" visibility" TEXT-MEMBER
+      sym k EFFECT-MEMBER
+      fr FRAME-FILE$ s" file" TEXT-MEMBER
+      k HELD-TOKEN @ fr SPAN-MEMBERS
+   ;] LINE ;
+
+-1 constant WRITTEN                     \ the HELD-ID of a name whose line is written
+
+\ The symbol of held name k, 0 once its record has left its wordlist or become a
+\ package's, which no DECLARED tells.
+: SYM-OF ( n -- n ) {: k:n :}
+   k HELD-ID @ {: id:n :}
+   k HELD-EFFECT @ 0<> if id exit then
+   id WRITTEN = if 0 exit then
+   id XREF-REC {: rec:^ :}
+   rec XREF-RETIRED?  rec XREF-WORDLIST BOOT:NAMESPACE-WL =  or if 0 else rec REC-HOME-SYM then ;
+
+\ Whether what holds name k, a record below n or an effect, still does.
+: STANDS? ( n n -- bool ) {: k:n n:n :}
+   k HELD-ID @ k HELD-EFFECT @ {: id:n effect:n :}
+   effect 0= if id n < exit then
+   id USIG-NEWEST effect >=  id CHECKER-FIND-USIG-SYM and ;
+
+\ Lets go of the names a throw took back, the last ones held, as record n opens
+\ or would: a text's rollback takes all it made.
+: CUT ( n -- ) {: n:n :}
+   begin HELD-N @ 0 > while
+      HELD-N @ 1- n STANDS? if exit then
+      POP
+   repeat ;
+
+\ The held name whose definition is open, always the last, and true.
+: OPEN-HELD ( -- n bool )
+   HELD-N @ 1- {: k:n :}
+   k  k 0 < if false else k HELD-EFFECT @ 0=  k HELD-ID @ ndict@ =  and then ;
+
+\ One past the last record, that of a definition still open included.
+: RECORDS-END ( -- n )
+   ndict@  data-base PEND-CELL + @ 0<> if 1+ then ;
+
+\ Writes the names held from FLOOR on that the check knows; one whose definition is
+\ still open stays held.
+: FLUSH ( -- )
+   HELD-N @ 0= if exit then
+   RECORDS-END CUT
+   HELD-N @ FLOOR @ > 0= if exit then
+   OPEN-HELD {: last:n open:bool :}
+   open if last else HELD-N @ then FLOOR @ ?do
+      i SYM-OF {: sym:n :}
+      sym CHECKER-FIND-USIG-SYM if sym i DEFINITION-LINE then
+      WRITTEN i HELD-ID !  0 i HELD-EFFECT !
+   loop
+   open 0= if FLOOR @ HELD-N !  FLOOR @ HELD-AT @ TEXT-N ! then ;
+
+\ The interpreter is at a step; one inside another step's run is part of that
+\ step, which may yet take back what it made.
+: STEP-AT ( -- )
+   STATEMENT @ STR:LEN 0= if FLUSH then ;
+
+\ ---- where and what a name is --------------------------------------------------
+\ The token after t in the file of frame fr, t itself at the file's end.
+: TOKEN-AFTER ( str ^u8 -- str ) {: t:str fr:^ :}
+   fr FRAME-BYTES$ {: b:str :}
+   b STR:LEN {: u:n :}
+   t STR:DATA b STR:DATA - t STR:LEN +
+   begin dup u < if dup b STR:DATA + c@ 33 < else false then while 1+ repeat {: s:n :}
+   s begin dup u < if dup b STR:DATA + c@ 32 > else false then while 1+ repeat {: e:n :}
+   e s = if t exit then
+   b STR:DATA s + e s - >str ;
+
+\ The token of a name its definer made from others: the statement's first
+\ operand, or the statement when it read none or, as MUTUAL does, names several
+\ families there. t is the token read last.
+: MADE-AT ( str -- str ) {: t:str :}
+   OPENING @ {: s:str :}
+   s STR:DATA t STR:DATA =  s" MUTUAL" IS? or if s exit then
+   s READ-IN MATCH nullable
+      none OF t ENDOF
+      some OF s swap TOKEN-AFTER ENDOF
+   ;MATCH ;
+
+\ The file's token the record name tail stands at, t the token it was declared
+\ at: the one that spells it, the one that ran the text it is in, or MADE-AT's.
+: NAME-AT ( str str -- str ) {: tail:str t:str :}
+   t REJECTION:FILE-TOKEN$ {: f:str :}
+   f tail HOLDS? if f exit then
+   tail READ-IN MATCH nullable
+      none OF ENDOF
+      some OF FRAME-BYTES$ STR:DATA  tail STR:DATA tail STR:LEN +  TOKEN-BEFORE exit ENDOF
+   ;MATCH
+   f STR:DATA t STR:DATA <> if f exit then
+   f MADE-AT ;
+
+\ The sum variant whose constructor the definition s is, and true.
+: VARIANT-OF ( str -- n bool )
+   CHECKER-RECORD-SYM? dup 0= if false exit then
+   SUMV-FROM-CTOR-SYM 0= if false exit then
+   dup SUMV-FAM@ TFAM-PRODUCT? 0= ;
+
+\ A SUMTYPE's variant names stay listed in order until the next declaration;
+\ another declaration keeps none of its variants' tokens.
+: VARIANT-AT ( n str -- str ) {: vid:n at:str :}
+   s" SUMTYPE" IS? 0= if at exit then
+   vid vid SUMV-FAM@ TFAM-VAR-START@ - {: k:n :}
+   k TDECL-SEEN-NAME @ k TDECL-SEEN-LEN @ >str TDECL-PLACED-TOK ;
+
+\ Whether a child of the CHILD-ABI shape answers its storage's address.
+: STORES? ( n -- bool ) {: shape:n :}
+   shape CHILD-ABI:STORED =  shape CHILD-ABI:BUFFER =  or
+   shape CHILD-ABI:DYNAMIC = or  shape CHILD-ABI:DEFERRED = or
+   shape CHILD-ABI:WORK = or  shape CHILD-ABI:WORKS = or
+   shape CHILD-ABI:USER = or  shape CHILD-ABI:USERS = or ;
+
+\ A structure's size is a created word that answers a number.
+: CLASS$ ( n -- str ) {: kind:n :}
+   kind DKIND:MASK and {: dk:n :}
+   dk DKIND:VAL =  STEP-SYM @ CHECKER-SYM-SOURCE s" BEGIN-STRUCTURE" ENGINES? or if s" constant" exit then
+   dk DKIND:ADDR = if s" storage" exit then
+   s" word" ;
+
+\ The token of the statement that declares the name at at: the keyword before it
+\ when no step runs, `VARIANT` for a SUMTYPE's, the opener's when the name was
+\ read before this step, else the step's own.
+: KIND$ ( ^u8 str -- str ) {: fr:^ at:str :}
+   STATEMENT @ {: s:str :}
+   s STR:LEN 0= if fr FRAME-BYTES$ STR:DATA at STR:DATA TOKEN-BEFORE exit then
+   s" SUMTYPE" IS? if s" VARIANT" exit then
+   at STR:DATA PTR>N  s STR:DATA PTR>N  < if OPENING @ else s then ;
+
+\ Holds the name spelled w that record id declares, or its symbol id when by-sym,
+\ at the file token at; text that is no file's declares none.
+: HOLD ( n bool str str str -- ) {: id:n by-sym:bool w:str at:str class:str :}
+   at READ-IN MATCH nullable
+      none OF ENDOF
+      some OF {: fr:^ :}
+         HELD-N @ {: k:n :}
+         k 1+ dup HELD-ID-RESERVE dup HELD-EFFECT-RESERVE dup HELD-FRAME-RESERVE
+         dup HELD-TOKEN-RESERVE dup HELD-KIND-RESERVE dup HELD-CLASS-RESERVE
+         dup HELD-AT-RESERVE HELD-NAME-U-RESERVE
+         by-sym if id k BY-SYM else id k HELD-ID !  0 k HELD-EFFECT ! then
+         fr k HELD-FRAME !  at k HELD-TOKEN !  class k HELD-CLASS !
+         fr at KIND$ k HELD-KIND !
+         TEXT-N @ k HELD-AT !  w STR:LEN k HELD-NAME-U !  w TEXT+
+         1 HELD-N +! ENDOF
+   ;MATCH ;
+
+\ Record ix opens: those held at or above it are gone.
+: RECORD-OPENS ( n -- ) CUT STEP-AT ;
+
+\ ---- what the check and the interpreter tell -----------------------------------
+\ The facts go to the descriptor fd from here on.
+: FACTS-TO ( n -- )
+   OUT !  [: LOADER-ACT ;] OBSERVE ;
+
+\ The interpreter begins to read a source; own: the program's own text. Answers
+\ what SOURCE-OUT puts back as it ends. The step that reads it may yet take back
+\ the names it made before, never a name of a file it read.
+: SOURCE-IN ( bool -- n n str ) {: own:bool :}
+   OPEN-N @ FLOOR @ STATEMENT @ {: files:n floor:n said:str :}
+   own 0= if RECORDS-END CUT then
+   own OUT @ 0<> and if
+      HELD-N @ FLOOR !  s" " STATEMENT !
+      REJECTION:PATH$ STR:LEN 0<> if
+         LOADER @ MATCH nullable
+            none OF NULLABLE:NONE ENDOF
+            some OF SRCLOC:REC-TOP LINK@ ENDOF
+         ;MATCH MATCH nullable none OF ENDOF some OF FILE-LINES ENDOF ;MATCH
+      then
+   then
+   files floor said ;
+
+\ None of the words IS? asks about loads a file, so the step this one ran in, if
+\ any, is none of them.
+: SOURCE-OUT ( n n str bool -- ) {: files:n floor:n said:str own:bool :}
+   own 0= if exit then
+   FLUSH  floor FLOOR !
+   files OPEN-N !  said STATEMENT !  said OPENING !  0 STATEMENT-SYM ! ;
+
+\ The step of the token t runs; answers what STEP-OUT puts back after it.
+: STEP-IN ( str -- str ) {: t:str :}
+   STATEMENT @ {: said:str :}
+   said STR:LEN 0= if
+      t STATEMENT !  STEP-SYM @ CHECKER-SYM-SOURCE STATEMENT-SYM !
+      t CLOSER @ STR:=CI if SOURCE-ROOT:OPENER$ else t then OPENING !
+   then
+   said ;
+
+: STEP-OUT ( str -- ) STATEMENT !  STEP-AT ;
+
+\ Record ix opens for the name spelled w, its tail in the record s, at the token
+\ t, of this DKIND.
+: DECLARED ( n str str str n -- ) {: ix:n w:str s:str t:str kind:n :}
+   OUT @ 0= if exit then
+   ix RECORD-OPENS  UEND @ OPENED !
+   s t NAME-AT {: at:str :}
+   w VARIANT-OF if {: vid:n :}
+      ix false  vid SUMV-NAME$  vid at VARIANT-AT  s" constructor" HOLD
+   else drop
+      ix false  w  at  kind CLASS$  HOLD
+   then ;
+
+\ The open definition has the signature sig.
+: SIGNED ( str -- ) {: sig:str :}
+   OPEN-HELD nip if sig STR:TRIM TEXT+ then ;
+
+\ The open definition is a child of this CHILD-ABI shape.
+: CHILD-MADE ( n -- )
+   STORES? 0= if exit then
+   OPEN-HELD if s" storage" swap HELD-CLASS ! else drop then ;
+
+\ The definition open now is rejected. Its symbol stands in place of its dictionary
+\ record when the checker recorded it, as text after it may use it.
+: WITHDRAWN ( -- )
+   OPEN-HELD 0= if drop exit then {: k:n :}
+   k NAME$ CHECKER-RECORD-SYM? {: sym:n :}
+   sym 0= if POP exit then
+   sym USIG-NEWEST OPENED @ > if sym k BY-SYM else POP then ;
+
+\ `EXPORT` published the word its operand t names, under tail in this section, in
+\ record ix, or in none, ix the next one's, for a word this check rejected.
+: EXPORTED ( n str str -- ) {: ix:n t:str tail:str :}
+   OUT @ 0= if exit then
+   ix RECORD-OPENS
+   ix ndict@ < {: recorded:bool :}
+   recorded if ix else tail CHECKER-RECORD-SYM? then  recorded 0=
+   t  t REJECTION:FILE-TOKEN$  s" export" HOLD ;
+
+;package

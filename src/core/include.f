@@ -2418,7 +2418,11 @@ variable EVENT-RECS-CAP
 variable EVENT-POOL-CAP
 variable EVENT-N
 variable EVENT-POOL-N
+\ Bits: KEPT, each event is recorded; WATCHED, each is told to WATCHER.
+1 constant KEPT
+2 constant WATCHED
 variable EVENT-ON-V
+TYPED-VARIABLE WATCHER [ str str n n -- ] SCRATCH-ONLY
 variable EVENT-DISC-V
 
 : EVENT-ON? ( -- bool )   EVENT-ON-V @ 0= 0= ;
@@ -2426,12 +2430,16 @@ variable EVENT-DISC-V
 
 public
 
-: ON ( -- )               1 EVENT-ON-V ! ;
-: OFF ( -- )              0 EVENT-ON-V ! ;
+: ON ( -- )               EVENT-ON-V @ KEPT or EVENT-ON-V ! ;
+: OFF ( -- )              EVENT-ON-V @ KEPT invert and EVENT-ON-V ! ;
 : DISCOVERY-ON ( -- )     1 EVENT-DISC-V ! ;
 : DISCOVERY-OFF ( -- )    0 EVENT-DISC-V ! ;
 
 private
+
+\ From here on q takes each event: the request, its path, its kind and state.
+: OBSERVE ( [ str str n n -- ] -- )
+   WATCHER !  EVENT-ON-V @ WATCHED or EVENT-ON-V ! ;
 
 : EVENT-RECS@ ( -- ^u8 ) EVENT-RECS @ ;
 : EVENT-POOL@ ( -- ^u8 ) EVENT-POOL @ ;
@@ -2534,6 +2542,8 @@ private
 : EVENT-RECORD ( str str n n -- )
    {: s:str path:str kd:n st:n :}
    EVENT-ON? 0= if exit then
+   EVENT-ON-V @ WATCHED and 0<> if s path kd st WATCHER @ execute then
+   EVENT-ON-V @ KEPT and 0= if exit then
    EVENT-RECS-ROOM
    EVENT-N @ {: ix:n :}
    LOADER-TOKEN-SPAN {: toka:n toku:n :}

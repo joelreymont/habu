@@ -149,20 +149,27 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 : CHECK-ARGV ( -- )
    PROC-ARGV-RESET  s" --check" PROC-ARGV+  s" --json" PROC-ARGV+ ;
 
+\ Leaves out of the lines the facts a check writes beside its records.
+: RECORDS-KEPT ( -- )
+   0 GJA-LINE# @ 0 ?do
+      i GJA-LINE$ {: line:str :}
+      line S\" {\"fact\":" STR:STARTS-WITH? 0= IF line over GJA-LINE! 1+ THEN
+   loop GJA-LINE# ! ;
+
 \ The check of the arguments added, with IN as its stdin, exits WANT; its
 \ records are split for FIELD=.
 : CHECKED ( str n -- )
-   STREAMED  GT-ERR$ GJA-SPLIT-LINES ;
+   STREAMED  GT-ERR$ GJA-SPLIT-LINES  RECORDS-KEPT ;
 
 : CHECK-EXIT ( n -- )
    {: want:n :}
    CHECK-ARGV  FX-PATH$ PROC-ARGV+
    EMPTY 0 >str want CHECKED ;
 
-\ The check accepts the fixture and writes nothing.
+\ The check accepts the fixture and writes no record.
 : CERTIFIED ( -- )
    0 CHECK-EXIT
-   GT-ERR-U @ 0<> IF GT-ERR$ type THEN
+   GJA-LINE# @ 0<> IF GT-ERR$ type THEN
    GJA-LINE# @ 0 T= ;
 
 : FIELD-MISSING ( str -- )

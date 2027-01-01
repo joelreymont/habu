@@ -4,9 +4,10 @@
 \ loader reads and runs (SOURCE-ROOT:RUN-PROGRAM). MAIN reads the
 \ process's argv and stdin. `--check` before any of these loads the same program
 \ without running what acts outside the process (src/habu/check-run.f),
-\ `--json` beside it writes each rejection as one JSON object on one line,
-\ `--overlay` beside it reads files' texts from stdin (src/habu/overlay.f), and
-\ `--root NAME=DIR` names a root the program reads (SOURCE-ROOT:NAMED).
+\ `--json` beside it writes each rejection, file, load and definition as one
+\ JSON object on one line (src/habu/check-facts.f), `--overlay` beside it reads
+\ files' texts from stdin (src/habu/overlay.f), and `--root NAME=DIR` names
+\ a root the program reads (SOURCE-ROOT:NAMED).
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -97,7 +98,7 @@ ENUM route load plain ;ENUM
 \ The usage help lists the routes ROUTE knows.
 : USAGE-HELP ( -- )
    REJECTION:HELP
-   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process, and --json among the flags before the program writes each of its rejections as one JSON object on one line, and --overlay there reads from stdin the texts that stand in for files', each a line `PU U`, then PU bytes of the file's path and U bytes of its text; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED; on Linux, hb --memory-profile FILE before any of these records the program's memory by caller into FILE; hb --version reports the engine version and source revision; hb --sources prints the digest of the source files the engine was built from, then each one's SHA-256 and path under its tree"
+   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process, and --json among the flags before the program writes each of its rejections, and each file, load and definition the check reads, as one JSON object on one line, and --overlay there reads from stdin the texts that stand in for files', each a line `PU U`, then PU bytes of the file's path and U bytes of its text; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED; on Linux, hb --memory-profile FILE before any of these records the program's memory by caller into FILE; hb --version reports the engine version and source revision; hb --sources prints the digest of the source files the engine was built from, then each one's SHA-256 and path under its tree"
    REJECTION:EMIT-STR ;
 
 : USAGE ( str -- ) {: flag:str :}

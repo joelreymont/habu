@@ -861,18 +861,33 @@ create SPOT-BUF PATH-CAP allot
    GE-HB-RESET  s" --check" GE-ARG+  s" --json" GE-ARG+  PROG$ GE-ARG+
    GE-HB$ GE-RUN-ENV  UNTOUCHED ;
 
-\ Record k, from 0; its line is one JSON value or JSON:PARSE throws.
-: RECORD ( n -- JSON:value ) {: k:n :}
+: FACT$ ( -- str ) S\" {\"fact\":" ;
+
+\ The line k, from 0, of those that state a fact, or of the other lines, the
+\ records; empty past the last.
+: LINE$ ( n bool -- str ) {: k:n fact:bool :}
    GT-ERR$ {: err:str :}
-   0 k 0 ?do err 10 rot STR:SPLIT-NEXT drop nip loop
-   err 10 rot STR:SPLIT-NEXT 2drop JSON:PARSE ;
+   k 0 begin
+      err 10 rot STR:SPLIT-NEXT {: line:str next:n more:bool :}
+      line FACT$ STR:STARTS-WITH? fact xor 0= if
+         dup 0= if drop line exit then
+         1-
+      then
+      next more 0=
+   until 2drop s" " ;
+
+\ Record k, from 0; its line is one JSON value or JSON:PARSE throws.
+: RECORD ( n -- JSON:value ) false LINE$ JSON:PARSE ;
 
 : REQUIRE ( bool -- ) 0= if PROG$ GE-FAIL then ;
 
-\ The run's status, and its standard error's lines, each ended by a line feed.
-: JSON-GIVES ( n n -- ) {: lines:n rc:n :}
+: FACTS ( -- n ) GT-ERR$ FACT$ STR:COUNT-SUB ;
+
+\ The run's status and how many records it wrote, each of standard error's lines
+\ ended by a line feed.
+: JSON-GIVES ( n n -- ) {: records:n rc:n :}
    rc PROG$ GE-EXPECT-RC
-   GT-ERR$ S\" \n" STR:COUNT-SUB lines = REQUIRE
+   GT-ERR$ S\" \n" STR:COUNT-SUB  FACTS -  records = REQUIRE
    GT-ERR$ S\" }\n" STR:ENDS-WITH? REQUIRE ;
 
 \ Record k's severity and code.
@@ -917,7 +932,97 @@ create SPOT-BUF PATH-CAP allot
    0 s" message" S\" A\"\xEF\xBF\xBDb ends" HOLDS
    0 s" source_line" S\" ; \x01" HOLDS
    s" json-good.f" S\" : G ( -- n ) 1 ;\n" PROGRAM
-   RUN-JSON  0 PROG$ GE-EXPECT-RC  GT-ERR$ STR:LEN 0= REQUIRE ;
+   RUN-JSON  0 0 JSON-GIVES ;
+
+\ The test's root as the check names it, canonical: the first fact is the file of
+\ the program, which lies right under the root.
+: ROOT-NAMED$ ( -- str )
+   0 true LINE$ {: line:str :}
+   S\" {\"fact\":\"file\",\"file\":\"" STR:LEN {: at:n :}
+   line 34 at STR:SPLIT-NEXT 2drop {: path:str :}
+   path STR:DATA  path STR:LEN PROG-U @ GT-ROOT STR:LEN - -  >str ;
+
+\ Fact k is the line text spells with `'` for a quote and `%` for the root.
+: FACT= ( n str -- ) {: k:n text:str :}
+   ROOT-NAMED$ {: root:str :}
+   GE-SRC-RESET
+   text STR:LEN 0 ?do
+      text STR:DATA i + c@ {: ch:n :}
+      ch 37 = if root GE-SRC+ else
+      ch 39 = if 34 GE-SRC-C else ch GE-SRC-C then then
+   loop
+   k true LINE$  GE-SRC-BUF GE-SRC-U @ >str  STR:= REQUIRE ;
+
+\ Fact k is the file name under the root, size bytes read from the disk, whose
+\ two times one write set.
+: DISK-FACT ( n str n -- ) {: k:n name:str size:n :}
+   k true LINE$ JSON:PARSE {: v :}
+   v s" fact" s" file" JSON:MEMBER= REQUIRE
+   v s" file" JSON:GET [: name STR:ENDS-WITH? ;] JSON:WITH-STRING REQUIRE
+   v s" source" s" disk" JSON:MEMBER= REQUIRE
+   v s" size" JSON:GET JSON:>N size = REQUIRE
+   v s" mtime_sec" JSON:GET JSON:>N  v s" ctime_sec" JSON:GET JSON:>N = REQUIRE
+   v s" mtime_ns" JSON:GET JSON:>N  v s" ctime_ns" JSON:GET JSON:>N = REQUIRE ;
+
+\ Every file read is a fact as its reading starts, a loader act's operand with
+\ it, and an act that finds its file held reads none.
+: READ-FACTS ( -- )
+   s" fact-dep.f" S\" : D ( -- n ) 1 ;\n" WRITE
+   s" fact-reads.f" S\" require fact-dep.f\nrequire fact-dep.f\n" PROGRAM
+   RUN-JSON  0 0 JSON-GIVES  FACTS 5 = REQUIRE
+   0 s" /fact-reads.f" 38 DISK-FACT
+   1 s" {'fact':'load','in':'%/fact-reads.f','byte_start':8,'byte_end':18,'path':'%/fact-dep.f','outcome':'read'}" FACT=
+   2 s" /fact-dep.f" 17 DISK-FACT
+   3 s" {'fact':'definition','kind':':','class':'word','word':'D','decl_visit':2,'decl_name':'d','package':'','visibility':'global','effect':'-- n','file':'%/fact-dep.f','byte_start':2,'byte_end':3}" FACT=
+   4 s" {'fact':'load','in':'%/fact-reads.f','byte_start':27,'byte_end':37,'path':'%/fact-dep.f','outcome':'held'}" FACT= ;
+
+\ Fact k is a definition with these members, its token at byte at.
+: DEFINES ( n str str str str n -- )
+   {: k:n kind:str class:str word:str effect:str at:n :}
+   k true LINE$ JSON:PARSE {: v :}
+   v s" kind" kind JSON:MEMBER= REQUIRE
+   v s" class" class JSON:MEMBER= REQUIRE
+   v s" word" word JSON:MEMBER= REQUIRE
+   v s" effect" effect JSON:MEMBER= REQUIRE
+   v s" byte_start" JSON:GET JSON:>N at = REQUIRE ;
+
+: KIND-FACTS ( -- )
+   s" fact-kinds.f" S\" : MK ( n -- ) create , does> ( -- n ) @ ;\npackage P\npublic\n: W ( n -- n ) 1+ ;\n7 constant K\nprivate\nvariable V\nSUMTYPE sh VARIANT ci n ;VARIANT ;SUMTYPE\nDEFTYPE CT\n5 MK FIVE\nEXPORT MK\n;package\n: GEN ( -- ) s\" MADE\" EFFECT:EMPTY EFFECT:N EFFECT:OUT define-word 4 literal postpone ; ;\nENUM en er ;ENUM\nSTRUCTURE pr FIELD x n ;STRUCTURE\nMUTUAL ma STRUCTURE ma FIELD x ^ma ;STRUCTURE ;MUTUAL\nGEN\nrequire src/lib/ffi-abi.f\nPROCESS-SYMBOLS\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n" PROGRAM
+   RUN-JSON  0 0 JSON-GIVES  FACTS 19 = REQUIRE
+   1 s" {'fact':'definition','kind':':','class':'word','word':'MK','decl_visit':1,'decl_name':'mk','package':'','visibility':'global','effect':'n --','file':'%/fact-kinds.f','byte_start':2,'byte_end':4}" FACT=
+   2 s" {'fact':'definition','kind':':','class':'word','word':'W','decl_visit':1,'decl_name':'w','package':'p','visibility':'public','effect':'n -- n','file':'%/fact-kinds.f','byte_start':61,'byte_end':62}" FACT=
+   3 s" {'fact':'definition','kind':'constant','class':'constant','word':'K','decl_visit':1,'decl_name':'k','package':'p','visibility':'public','effect':'-- n','file':'%/fact-kinds.f','byte_start':90,'byte_end':91}" FACT=
+   4 s" {'fact':'definition','kind':'variable','class':'storage','word':'V','decl_visit':1,'decl_name':'v','package':'p','visibility':'private','effect':'-- ^a','file':'%/fact-kinds.f','byte_start':109,'byte_end':110}" FACT=
+   5 s" {'fact':'definition','kind':'VARIANT','class':'constructor','word':'ci','decl_visit':1,'decl_name':'sh-ci','package':'p','visibility':'private','effect':'n -- p:sh','file':'%/fact-kinds.f','byte_start':130,'byte_end':132}" FACT=
+   6 s" {'fact':'definition','kind':'DEFTYPE','class':'word','word':'>CT','decl_visit':1,'decl_name':'>ct','package':'p','visibility':'private','effect':'n -- p:ct','file':'%/fact-kinds.f','byte_start':161,'byte_end':163}" FACT=
+   7 s" {'fact':'definition','kind':'DEFTYPE','class':'word','word':'CT>N','decl_visit':1,'decl_name':'ct>n','package':'p','visibility':'private','effect':'p:ct -- n','file':'%/fact-kinds.f','byte_start':161,'byte_end':163}" FACT=
+   8 s" {'fact':'definition','kind':'MK','class':'storage','word':'FIVE','decl_visit':1,'decl_name':'five','package':'p','visibility':'private','effect':'-- n','file':'%/fact-kinds.f','byte_start':169,'byte_end':173}" FACT=
+   9 s" {'fact':'definition','kind':'EXPORT','class':'export','word':'MK','decl_visit':1,'decl_name':'mk','package':'p','visibility':'private','effect':'n --','file':'%/fact-kinds.f','byte_start':181,'byte_end':183}" FACT=
+   10 s" :" s" word" s" GEN" s" --" 195 DEFINES
+   11 s" ENUM" s" constructor" s" er" s" -- en" 288 DEFINES
+   12 s" STRUCTURE" s" word" s" PR:MAKE" s" n -- pr" 310 DEFINES
+   13 s" STRUCTURE" s" word" s" PR:UNMAKE" s" pr -- n" 310 DEFINES
+   14 s" MUTUAL" s" word" s" MA:MAKE" s" ^ma -- ma" 334 DEFINES
+   15 s" MUTUAL" s" word" s" MA:UNMAKE" s" ma -- ^ma" 334 DEFINES
+   16 s" GEN" s" word" s" MADE" s" -- n" 388 DEFINES
+   18 s" FUNCTION:" s" word" s" GP" s" -- n" 444 DEFINES ;
+
+\ Later text may use A, whose record the rejection withdrew, by the effect it states.
+: REJECTED-FACTS ( -- )
+   s" fact-rej.f" S\" : A ( -- n ) 1 2 ;\n: B ( -- n ) 1 ;\n" PROGRAM
+   RUN-JSON  2 70 JSON-GIVES  FACTS 3 = REQUIRE
+   1 s" {'fact':'definition','kind':':','class':'word','word':'A','decl_visit':1,'decl_name':'a','package':'','visibility':'global','effect':'-- n','file':'%/fact-rej.f','byte_start':2,'byte_end':3}" FACT=
+   2 s" {'fact':'definition','kind':':','class':'word','word':'B','decl_visit':1,'decl_name':'b','package':'','visibility':'global','effect':'-- n','file':'%/fact-rej.f','byte_start':21,'byte_end':22}" FACT= ;
+
+\ W does not run, so every step after it runs with standard error muted; >CT's
+\ line is written within DEFTYPE's.
+: MUTED-FACTS ( -- )
+   s" fact-w.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n" WRITE
+   s" fact-muted.f" S\" require fact-w.f\nW\n: L ( -- n ) 1 ;\nDEFTYPE CT\n" PROGRAM
+   RUN-JSON  0 0 JSON-GIVES  FACTS 8 = REQUIRE
+   5 s" {'fact':'definition','kind':':','class':'word','word':'L','decl_visit':1,'decl_name':'l','package':'','visibility':'global','effect':'-- n','file':'%/fact-muted.f','byte_start':21,'byte_end':22}" FACT=
+   6 s" {'fact':'definition','kind':'DEFTYPE','class':'word','word':'>CT','decl_visit':1,'decl_name':'>ct','package':'','visibility':'global','effect':'n -- ct','file':'%/fact-muted.f','byte_start':44,'byte_end':46}" FACT=
+   7 s" {'fact':'definition','kind':'DEFTYPE','class':'word','word':'CT>N','decl_visit':1,'decl_name':'ct>n','package':'','visibility':'global','effect':'ct -- n','file':'%/fact-muted.f','byte_start':44,'byte_end':46}" FACT= ;
 
 : JSON-STDIN ( -- )
    GE-HB-RESET  s" --check" GE-ARG+  s" --json" GE-ARG+
@@ -963,6 +1068,75 @@ create SPOT-BUF PATH-CAP allot
    PROG$ S\" require sub/../ghost-dep.f\n: U ( -- n ) GD GD ;\n" FRAME+
    s" ghost-dep.f" SPOT$ S\" : GD ( -- n ) 1 ;\n" FRAME+
    s" E-MISMATCH" s" ghost.f:2:17" 70 FRAMED-GIVES ;
+
+\ A name its step takes back, or the check never knew, has no fact, nor does a
+\ later name in the record it had.
+: TAKEN-BACK ( -- )
+   s" fact-back.f" S\" : TRY ( str -- ) {: s:str :} [: s evaluate-closed ;] catch drop ;\npackage O public : W ( -- n ) 1 ; ;package\npackage P public\ns\" : QA ( -- n ) 1 ; : QB ( -- n ) 2 ; 7 throw\" TRY\nEXPORT O:W\n;package\ns\" 5 constant Q1 undefine Q1\" evaluate\ndefer D1 ( zork -- )\nSTRUCTURE pt DERIVE init FIELD x n FIELD y u8 ;STRUCTURE\n: A ( -- n ) 1 2 ;\n: A true if 1 then ;\n" PROGRAM
+   RUN-JSON  5 70 JSON-GIVES  FACTS 6 = REQUIRE
+   2 s" :" s" word" s" W" s" -- n" 85 DEFINES
+   3 s" EXPORT" s" export" s" O:W" s" -- n" 185 DEFINES
+   4 s" :" s" word" s" A" s" -- n" 317 DEFINES
+   5 s" {'fact':'definition','kind':':','class':'word','word':'A','decl_visit':1,'decl_name':'a','package':'','visibility':'global','file':'%/fact-back.f','byte_start':336,'byte_end':337}" FACT= ;
+
+\ What an evaluated text makes before it loads a file waits for the text's end: QA
+\ goes with its throw, D stays. GX's record becomes the package's.
+: TEXT-FACTS ( -- )
+   s" fact-dep.f" S\" : D ( -- n ) 1 ;\n" WRITE
+   s" fact-text.f" S\" : TRY ( str -- ) {: s:str :} [: s evaluate-closed ;] catch drop ;\n: ZED ( n n -- ) 2drop ;\n: GENX ( -- ) s\" GX\" EFFECT:EMPTY EFFECT:N EFFECT:OUT define-word 7 throw ;\n: GENC ( -- ) [: GENX ;] catch drop ;\ns\" GENC package ZED ;package\" evaluate\ns\" : QA ( -- n ) 1 ; require fact-dep.f 7 throw\" TRY\ns\" : QB ( -- n ) 1 ; require fact-dep.f : QC ( -- n ) 2 ;\" evaluate\ns\" BEGIN-STRUCTURE bs create BU 8 allot END-STRUCTURE\" evaluate\n" PROGRAM
+   RUN-JSON  0 0 JSON-GIVES  FACTS 13 = REQUIRE
+   4 s" :" s" word" s" GENC" s" --" 169 DEFINES
+   6 s" :" s" word" s" D" s" -- n" 2 DEFINES
+   8 s" :" s" word" s" D" s" -- n" 2 DEFINES
+   9 s" evaluate" s" word" s" QB" s" -- n" 356 DEFINES
+   10 s" evaluate" s" word" s" QC" s" -- n" 356 DEFINES
+   11 s" evaluate" s" constant" s" bs" s" -- n" 420 DEFINES
+   12 s" evaluate" s" storage" s" BU" s" -- ^a" 420 DEFINES ;
+
+\ A record a word leaves open holds what later steps write to it, the facts
+\ between them left out.
+: OPEN-RECORD ( -- )
+   s" fact-open.f" S\" : R1 ( -- ) create 0 , s\" E-MINE\" REJECTION:OPEN s\" half \" REJECTION:EMIT-STR ;\nR1 FOO\ns\" msg\" REJECTION:EMIT-STR\nREJECTION:HELP s\" helpful\" REJECTION:EMIT-STR\n70 REJECTION:END\n" PROGRAM
+   RUN-JSON  1 70 JSON-GIVES  FACTS 3 = REQUIRE
+   0 s" error" s" E-MINE" CODED
+   0 s" message" s" half msg" HOLDS
+   0 s" help" s" helpful" HOLDS
+   2 s" R1" s" storage" s" FOO" s" -- ^a" 83 DEFINES ;
+
+\ W does not run, so FOUR's effect is its definer's; BAD's stands for its
+\ rejected body.
+: EFFECT-FACTS ( -- )
+   s" fact-effect.f" S\" require fact-w.f\n: MK ( n -- ) create , does> ( -- n ) @ ;\npackage P public\nW\n8 MK FOUR\n: BAD ( -- n ) 1 2 ;\n;package\npackage Q public\nEXPORT P:FOUR\nEXPORT P:BAD\n;package\n" PROGRAM
+   RUN-JSON  2 70 JSON-GIVES  FACTS 10 = REQUIRE
+   6 s" MK" s" storage" s" FOUR" s" -- n" 83 DEFINES
+   7 s" :" s" word" s" BAD" s" -- n" 90 DEFINES
+   8 s" EXPORT" s" export" s" P:FOUR" s" -- n" 142 DEFINES
+   9 s" EXPORT" s" export" s" P:BAD" s" -- n" 156 DEFINES ;
+
+\ The kind is the word of the step that made the name, whatever token stands
+\ before the name or whatever word it is spelled like.
+: STEP-FACTS ( -- )
+   s" fact-steps.f" S\" SUMTYPE s2 VARIANT ( two ) two n ;VARIANT ;SUMTYPE\ns\" ENUM en r1 ;ENUM\" evaluate\n: EN ( -- ) s\" ENUM eo r2 ;ENUM\" evaluate-closed ;\n7 constant SEVEN EN\n: GEN ( -- ) s\" MADE\" EFFECT:EMPTY EFFECT:N EFFECT:OUT define-word 4 literal postpone ; ;\nBEGIN-STRUCTURE bs GEN CELL +FIELD bs.a END-STRUCTURE\npackage P\n: BEGIN-STRUCTURE ( -- ) create 0 , ;\nBEGIN-STRUCTURE FOO\n: SUMTYPE ( -- ) s\" ENUM ep r3 ;ENUM\" evaluate-closed ;\nSUMTYPE\n;package\n" PROGRAM
+   RUN-JSON  0 0 JSON-GIVES  FACTS 14 = REQUIRE
+   1 s" VARIANT" s" constructor" s" two" s" n -- s2" 27 DEFINES
+   2 s" evaluate" s" constructor" s" r1" s" -- en" 72 DEFINES
+   5 s" EN" s" constructor" s" r2" s" -- eo" 149 DEFINES
+   7 s" BEGIN-STRUCTURE" s" constant" s" bs" s" -- n" 258 DEFINES
+   8 s" GEN" s" word" s" MADE" s" -- n" 261 DEFINES
+   11 s" BEGIN-STRUCTURE" s" storage" s" FOO" s" -- ^a" 360 DEFINES
+   13 s" SUMTYPE" s" constructor" s" r3" s" -- p:ep" 420 DEFINES ;
+
+\ A frame stands in for a file whose own text the check would reject.
+: FRAMED-FACTS ( -- )
+   s" fact-dep.f" S\" : D ( -- n ) 1 2 ;\n" WRITE
+   s" fact-framed.f" S\" require fact-dep.f\n" PROGRAM
+   GE-SRC-RESET
+   s" fact-dep.f" SPOT$ S\" : D ( -- n ) 1 ;\n" FRAME+
+   s" --json" RUN-FRAMED  0 0 JSON-GIVES  FACTS 4 = REQUIRE
+   0 s" /fact-framed.f" 19 DISK-FACT
+   1 s" {'fact':'load','in':'%/fact-framed.f','byte_start':8,'byte_end':18,'path':'%/fact-dep.f','outcome':'read'}" FACT=
+   2 s" {'fact':'file','file':'%/fact-dep.f','source':'overlay'}" FACT=
+   3 s" {'fact':'definition','kind':':','class':'word','word':'D','decl_visit':2,'decl_name':'d','package':'','visibility':'global','effect':'-- n','file':'%/fact-dep.f','byte_start':2,'byte_end':3}" FACT= ;
 
 \ The input in is rejected, and the record says fault.
 : UNFRAMED ( str str -- ) {: in:str fault:str :}
@@ -1038,7 +1212,8 @@ public
    STACKS EVALUATES EXPORTS DEFINERS THROWN WITHHELD READS-ON EXITS-HELD ACTING SETUP RUNNING
    UNKNOWN ENDINGS
    RUN-RECORDS LISTEDS POLICIES OWNED PROBED COUNTS INHERITED
-   JSONS JSON-STDIN OVERLAYS BAD-FRAMES CARRIEDS COMMANDS
+   JSONS JSON-STDIN READ-FACTS KIND-FACTS REJECTED-FACTS MUTED-FACTS
+   TAKEN-BACK TEXT-FACTS OPEN-RECORD EFFECT-FACTS STEP-FACTS FRAMED-FACTS OVERLAYS BAD-FRAMES CARRIEDS COMMANDS
    GT-CLEANUP
    T-REPORT ;
 

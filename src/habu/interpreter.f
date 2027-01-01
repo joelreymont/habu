@@ -47,6 +47,7 @@ require src/habu/escape.f
 require src/core/top-row.f
 require src/core/numeral.f
 require src/habu/check-run.f
+require src/habu/check-facts.f
 
 package INTERPRETER
 private
@@ -150,6 +151,12 @@ EXPORT CHECK-RUN:REST-COMMENT
 EXPORT CHECK-RUN:STRAY-PACKAGE
 EXPORT CHECK-RUN:READING
 EXPORT CHECK-RUN:LOADED-SYM
+EXPORT CHECK-FACTS:STEP-AT
+EXPORT CHECK-FACTS:DECLARED
+EXPORT CHECK-FACTS:CHILD-MADE
+EXPORT CHECK-FACTS:SIGNED
+EXPORT CHECK-FACTS:EXPORTED
+EXPORT CHECK-FACTS:WITHDRAWN
 EXPORT CHECK:WFP@
 EXPORT CHECK:USING-AMBIGUOUS-REJECT
 EXPORT CHECK:USING-SHADOW-REJECT
@@ -785,6 +792,7 @@ variable MOVE-PLACES
 
 \ `drop` of an unknown cell runs.
 : CHECK-MOVE ( n -- ) {: xt:n :}
+   STEP-AT
    CURSOR @ {: from:^ :}
    depth {: had:n :}
    TOP-MOVE {: w:n places:n :}
@@ -797,6 +805,7 @@ variable MOVE-PLACES
    [: STEP-XT @ MOVE-W @ MOVE-PLACES @ MOVE-CELLS ;] from had false JUDGED ;
 
 : CHECK-WORD ( n bool -- ) {: xt:n own:bool :}
+   STEP-AT
    CURSOR @ {: from:^ :}
    depth {: had:n :}
    TOP-EV-WORD HOOK
@@ -1052,6 +1061,7 @@ CAST: TICK-ACTION ( n -- [ str -- bool ] )
 \ In a check the token of a word that acts and that the program did not load,
 \ and 0 for one it rejected, is marked; one whose effect is not known stops the check.
 : CHECK-TICK ( -- )
+   STEP-AT
    SEARCH
    LOST? if [: 0 TOP-EV-TICK HOOK ;] CELL-LITERAL RUN-LITERAL else PUSH-TICK then
    STEP-SYM @ POLICY-TICK
@@ -1525,7 +1535,9 @@ private
    ;MATCH {: found:nullable<n> :}
    \ A source this check rejected has no record to alias; the checker alone
    \ declares its export.
-   found NULLABLE:SOME? 0= if operand CHECKER-EXPORT-WITHHELD if exit then then
+   found NULLABLE:SOME? 0= if
+      operand CHECKER-EXPORT-WITHHELD if ndict@ operand PKG-TAIL EXPORTED exit then
+   then
    found PKG-EXPORT-SOURCE {: src:^ :}
    PKG-TAIL {: tail:str :}
    tail operand PKG-DICT-ROOM
@@ -1541,7 +1553,8 @@ private
    ndict@ {: ix:n :}
    tail src PKG-INDEX get-current alias-record
    src PKG-INDEX ix EXPORT-SOURCE!
-   clause 0 >= if clause PKG-CLAUSE-ALIAS then ;
+   clause 0 >= if clause PKG-CLAUSE-ALIAS then
+   ON? if ix operand tail EXPORTED then ;
 
 \ `host`, `target` and `keep-call` at top level are keywords; with a word of that
 \ name in scope the token could mean either, so it is rejected: the word is
@@ -1959,7 +1972,9 @@ EXPORT CHECKER-RESOLVE:KEYWORD-END
 \ engine's, two less than the whole: one less than the text for a signature
 \ the input ends inside.
 : DEF-SIG-INNER ( ^u8 ^u8 -- ) {: s:^ end:^ :}
-   s 1 + end s - 2 - >str DEF-TRUST-SIG ;
+   s 1 + end s - 2 - >str {: sig:str :}
+   sig DEF-TRUST-SIG
+   ON? if sig SIGNED then ;
 
 : DEF-SIG-TAKE ( ^u8 ^u8 -- ) {: s:^ end:^ :}
    s end DEF-SIG-INNER
@@ -2030,7 +2045,8 @@ private
    SECTION-CELL CELL@ 0<>  hosted 0= and
    if kind DNAME-TARGET or else kind then {: k:n :}
    \ def-open names no word for a protected wordlist; its record stays unpublished, at ndict@.
-   s wid k def-open  ndict@ t DECL+ ;
+   s wid k def-open  ndict@ t DECL+
+   ON? if ndict@ DEF-CAPTURED-NAME s t kind DECLARED then ;
 
 \ Rejects the name s, spelled and placed at t, when wordlist wid or a twin holds it.
 \ In a check no dictionary record holds a name a skipped definer made.
@@ -2491,7 +2507,7 @@ variable CLOSED-CP
 
 \ Drops the definition a record rejected.
 : DEF-DROP ( -- )
-   DEF-ABORT
+   WITHDRAWN  DEF-ABORT
    ndict@ invert CLOSED-N !  cp@ CLOSED-CP ! ;
 
 \ Whether nothing was recorded and no code laid since a definition was dropped.
@@ -3084,8 +3100,9 @@ variable QUOT-HEAD   false QUOT-HEAD !
 \ The name passes the tests `create` makes of it, and no word is made.
 : MADE-NAME ( n n -- ) {: effect:n cause:n :}
    s" create" OPERAND  s" create" TOKEN$ REJECTION:NOT-A-NAME
-   DKIND:ADDR DEF-START  DEF-DROP
-   TOKEN$ effect SKIPPED-MADE  cause FROM+ ;
+   DKIND:ADDR DEF-START
+   TOKEN$ effect SKIPPED-MADE  cause FROM+
+   DEF-DROP ;
 : MAKE-NAME-INSTALL ( -- ) [: MADE-NAME ;] is MAKE-NAME ;
 MAKE-NAME-INSTALL
 
@@ -3278,7 +3295,8 @@ EXPORT CHECK:REC-WIDE-PUBLISH
    s DEF-TARGET {: tail:str wid:n :}
    s DEF-NAME-PLACE {: p:str :}
    0 BODYLEN-CELL CELL!  s DEF-CAPTURE
-   tail p wid shape CHILD-KIND  shape CHILD-HOSTED?  DEF-OPEN-RECORD ;
+   tail p wid shape CHILD-KIND  shape CHILD-HOSTED?  DEF-OPEN-RECORD
+   ON? if shape CHILD-MADE then ;
 
 \ An indexed task-variable child's stride: its stored type's bytes.
 : USERS-STRIDE ( str -- n )
@@ -3517,6 +3535,7 @@ EXPORT CHECK:KW-KEEP-CALL
 : KEYWORD? ( -- bool )
    TOKEN$ TOP-KEYWORD-ID {: id:n :}
    id 0< if false exit then
+   0 STEP-SYM !                                      \ no word's step is this one
    id KW-HOST =  id KW-TARGET = or if
       KEYWORD-CLASH
       id KW-TARGET = if 1 else 0 then SECTION-CELL CELL!

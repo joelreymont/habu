@@ -98,6 +98,11 @@ variable FRAME-N
    FRAME-CELLS * {: slot:n :}
    slot 2 + FRAMES @ IN slot 3 + FRAMES @ >str ;
 
+\ Whether a frame gives the text of this canonical path.
+: FRAMED? ( str -- bool ) {: path:str :}
+   FRAME-N @ 0 ?do i PATH$ path STR:= if true unloop exit then loop
+   false ;
+
 \ The loader's reader: the text of the first frame of this canonical path, else
 \ the file's.
 : READ ( str -- str ) {: path:str :}

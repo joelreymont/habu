@@ -176,6 +176,7 @@ require src/habu/xref.f
 require src/core/include.f
 require src/lib/at-exit.f
 require src/habu/t0.f
+require src/habu/check-facts.f
 
 package CHECK-RUN
 private
@@ -237,6 +238,12 @@ EXPORT AT-EXIT:RUN-BY
 EXPORT AT-EXIT:RUN-ACTIONS
 EXPORT COMP:STOP-XT
 EXPORT CHECK:OWN-XT
+EXPORT CHECK-FACTS:FACTS-TO
+EXPORT CHECK-FACTS:FLUSH
+EXPORT CHECK-FACTS:SOURCE-IN
+EXPORT CHECK-FACTS:SOURCE-OUT
+EXPORT CHECK-FACTS:STEP-IN
+EXPORT CHECK-FACTS:STEP-OUT
 
 0 constant OFF
 1 constant EXACT
@@ -702,8 +709,10 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    back ALONE? mine or if OWN else RUN then {: at:n :}
    back ALONE? 0=  mine and if start OWN-AT ! then
    0 DROPPED !
+   step STEP-IN {: said:str :}
    STATE @ at GO
    q catch {: rc:n :}
+   said STEP-OUT
    token RUN-TOKEN !  untold RUN-UNTOLD !  at-untold UNTOLD-TOKEN !
    parses RUN-PARSES !  was-last RUN-LAST !  was-rest RUN-REST !  held RUN-HELD !
    was-outer RUN-OUTER !  was-base RUN-BASE !
@@ -735,7 +744,9 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    WHERE @ OWN-TEXT @ {: back:n outer:bool :}
    own OWN-TEXT !
    STATE @  back ALONE? if OWN-READ else READ then  GO
+   own SOURCE-IN {: files:n floor:n said:str :}
    q catch {: rc:n :}
+   files floor said own SOURCE-OUT
    outer OWN-TEXT !
    STATE @ back GO
    LOOSE?  outer 0=  and if STEP-TOKEN$ s" " s" " UNREAD then
@@ -803,6 +814,7 @@ CAST: >ROUTINE ( n -- [ -- ] )
 \ Decides the status as the process exits; before FINISH only a `die` (the
 \ program's or an exit action's) or a rejection that ends the process calls it.
 : EXITING ( -- )
+   FLUSH
    REJECTION:ENDED?  MUTED? 0=  and if exit then
    STATE @ case
       LOOSE of
@@ -853,6 +865,7 @@ CAST: >ROUTINE ( n -- [ -- ] )
 : START ( -- )
    \ Each failure's cause is in the task's errno cell, where its call left it.
    FD:STDERR FD:DUPLICATE FD>N KEPT-ERR !
+   REJECTION:JSON@ if KEPT-ERR @ FACTS-TO then
    OS-FILE:NULL-PATH STR:DATA FS:O-WRONLY 0 OS-FILE:OPEN {: n:n :}
    n 0 < if E-FS-OPEN throw then
    n >FD FD:FD-CLOEXEC!  n NULL-ERR !

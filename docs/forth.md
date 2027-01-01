@@ -1224,7 +1224,22 @@ named words, with one word that runs them in order.
   each rejection or warning as one JSON object on one line: `severity`, `code`
   and `message`, and, where the record has them, its place (`file`, `line`,
   `column`, `byte_start`, `byte_end`, `token`, `source_line`, `label`), `notes`
-  and `help`. What follows `--json` on the command line is rejected as JSON too;
+  and `help`. `--json` also writes what the check reads, as it learns it, each a
+  line whose first member is `fact`: `file`, a source file it starts to read,
+  counted from 1, its `source` `disk` with the `size`, `mtime_sec`, `mtime_ns`,
+  `ctime_sec` and `ctime_ns` of the file read, or `overlay`; `load`, a file's
+  loader act, with the file it stands `in`, its operand's `byte_start` and
+  `byte_end`, the file's `path` and the `outcome`, `read` or `held`; and
+  `definition`, a name a file declares, with the `kind` of statement, its `class`
+  (`word`, `constant`, `storage`, `export` or `constructor`), the `word` as
+  spelled, `decl_visit`, the number of its file, `decl_name`, `package` and
+  `visibility`, its `effect` as the source states it between the parentheses, else
+  as the engine renders it where it has one, and the `file`,
+  `byte_start` and `byte_end` of the token that declares it; an `ENUM` variant
+  and a structure's generated word stand at the family's name, or at `MUTUAL`.
+  A name that a text's throw takes back has no line, though one in a file the
+  text loaded keeps its own.
+  What follows `--json` on the command line is rejected as JSON too;
   a second `--json`, or one without `--check`, is an unknown flag, status 64,
   as for `--overlay`. With `--overlay` the check reads texts that stand in for
   files', such as an editor's unsaved ones, from standard input to its end: each

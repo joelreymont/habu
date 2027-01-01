@@ -123,10 +123,18 @@ TYPED-VARIABLE READER-STORAGE JSON:cursor
       s" record found note does not decode to the type name written" FAIL
    then JSON:READ-CLOSE ;
 
-\ The stream's next line, which parses strictly as one object.
+\ The stream's next line that is no fact the check writes beside its records.
+: NEXT-LINE ( -- str )
+   begin
+      GT-ERR$ POS @ JSONL:SPLIT-LINE drop {: line:str next:n :}
+      next POS !  line
+      line S\" {\"fact\":" STR:STARTS-WITH?
+   while drop repeat ;
+
+\ The next record, a line that parses strictly as one object.
 : NEXT-RECORD ( -- str )
-   GT-ERR$ POS @ JSONL:SPLIT-LINE drop {: line:str next:n :}
-   next POS !  COUNT @ 1+ COUNT !
+   NEXT-LINE {: line:str :}
+   COUNT @ 1+ COUNT !
    READER-STORAGE line JSON:READ-INIT JSON:READ-NEXT JSON:T-OBJ <> if
       JSON:READ-CLOSE s" the stream holds something else than a record" FAIL
    then
