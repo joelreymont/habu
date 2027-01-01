@@ -1,21 +1,21 @@
 -------------------------------- MODULE Agent --------------------------------
 \* AGENT's run (src/lib/net/agent.f): a lead's turns as its TURNING table
-\* runs them (TURNING src/lib/net/agent.f:775), the workers it calls, one at
+\* runs them (TURNING src/lib/net/agent.f:802), the workers it calls, one at
 \* a time, and the settling of each agent's MODEL call by
-\* SETTLING src/lib/net/agent.f:879 as FREED src/lib/net/agent.f:903 runs it
+\* SETTLING src/lib/net/agent.f:906 as FREED src/lib/net/agent.f:930 runs it
 \* on every exit, under one halt of the run's task at any point where the
 \* run waits.
 \*
 \* Each action named after a line of TURNING or SETTLING is that line: its
 \* sense's answer, its action and its move; a line to GOING moves to limited
 \* once the spend after the turn is at the limit, else to asking
-\* (GOING src/lib/net/agent.f:729). In asking, Send is START sending the
+\* (GOING src/lib/net/agent.f:756). In asking, Send is START sending the
 \* request (MODEL:CHAT's START, which clears the call's counts first,
 \* START src/lib/net/model.f:7750-7754); each asking line is ASKED taking the
 \* reply (MODEL:AWAIT), ASK's finally charging the call's counts
-\* (CHARGED src/lib/net/agent.f:494, to the agent's own tally and its lead's
-\* workers, LEAD-CHARGED src/lib/net/agent.f:484), the reply classified by
-\* WHOLE src/lib/net/agent.f:659 or CUT-SENSED src/lib/net/agent.f:678, and
+\* (CHARGED src/lib/net/agent.f:500, to the agent's own tally and its lead's
+\* workers, LEAD-CHARGED src/lib/net/agent.f:490), the reply classified by
+\* WHOLE src/lib/net/agent.f:665 or CUT-SENSED src/lib/net/agent.f:705, and
 \* the line's action and move. A halt comes before AWAIT returns or after the
 \* charge: one in the line's action, in a report or transcript word that
 \* waits, unwinds with the reply charged and the call idle, as one after the
@@ -23,7 +23,7 @@
 \* before the request leaves is the failed line at no cost.
 \*
 \* Spend is in units; a reply costs 0..MaxCost, what the call's counts
-\* price (METERED src/lib/net/agent.f:460). A live whole reply costs at least
+\* price (METERED src/lib/net/agent.f:466). A live whole reply costs at least
 \* one unit: one whose usage counts no input token is refused E-RESPONSE
 \* after ACCEPT-USAGE (USAGE-CHECK src/lib/net/model.f:4548; READ-CHAT's
 \* USAGE-CHECK src/lib/net/model.f:5335), the failed line (CUT-SENSED).
@@ -38,23 +38,23 @@
 \* whose record failed (MODEL:RECORD-FAULT) is the failed line as any fault
 \* is.
 \*
-\* A worker is opened (MADE src/lib/net/agent.f:919) by the lead's WORKED
-\* (WORKER-CALLED src/lib/net/agent.f:970) with what is left of the lead's
-\* limit, set up (SET-UP src/lib/net/agent.f:955), run to its FINAL row
-\* (RAN src/lib/net/agent.f:931), answered, then freed by WORKER-CALLED's
+\* A worker is opened (MADE src/lib/net/agent.f:946) by the lead's WORKED
+\* (WORKER-CALLED src/lib/net/agent.f:997) with what is left of the lead's
+\* limit, set up (SET-UP src/lib/net/agent.f:982), run to its FINAL row
+\* (RAN src/lib/net/agent.f:958), answered, then freed by WORKER-CALLED's
 \* finally; its charges reach the lead's workers as it spends. MADE's throw
 \* frees what it made and is the worked failed line; a setup refusal answers
 \* the call, more; a throw of the setup, of the worker's run (its FAILED row)
 \* or of the answer, of the worker's settling (CALL-FAULTED, or CLOSE's own
 \* failure on a landed call), or of the lead's turn line after the free
-\* (TURN-REPORTED src/lib/net/agent.f:974) is the worked failed line, caught
-\* by WORKER-SENSED src/lib/net/agent.f:976.
+\* (TURN-REPORTED src/lib/net/agent.f:1001) is the worked failed line, caught
+\* by WORKER-SENSED src/lib/net/agent.f:1003.
 \* The model's worker calls no worker of its own.
 \*
 \* A halt is no input of TURNING: it unwinds the task through every finally
 \* (HALT-UNWIND src/lib/task.f:1506-1513, once per run), the worker's first,
 \* as WORKER-CALLED's finally frees it, then the lead's, which RUN's caller
-\* CLOSEs in a finally (RUN src/lib/net/agent.f:1078). A halt while
+\* CLOSEs in a finally (RUN src/lib/net/agent.f:1106). A halt while
 \* MODEL:CHAT waits runs ASK's finally, which charges the counts START
 \* cleared, and leaves the call started (a SERVE with nothing to take),
 \* landed E-CANCELLED (a take that gives a running transfer up) or landed
@@ -75,16 +75,21 @@
 \*   or landed call, so ASK's finally never charges the previous reply's
 \*   counts again. Send clearing the counts is what keeps ChargedOnce.
 \* - Ends holds only if the report and transcript words that
-\*   UNGIVEN src/lib/net/agent.f:719,
-\*   UNKNOWN-ANSWERED src/lib/net/agent.f:723,
-\*   MESSAGE-TAKEN src/lib/net/agent.f:726 and
-\*   CUT-REPORTED src/lib/net/agent.f:647 call return: a throw there leaves
+\*   UNGIVEN src/lib/net/agent.f:746,
+\*   UNKNOWN-ANSWERED src/lib/net/agent.f:750,
+\*   MESSAGE-TAKEN src/lib/net/agent.f:753 and
+\*   CUT-REPORTED src/lib/net/agent.f:653 call return: a throw there leaves
 \*   TURNING with no FINAL row, as no catch is around them, where the same
-\*   throw in BODY-RAN src/lib/net/agent.f:709 or WORKED is the failed line;
+\*   throw in BODY-RAN src/lib/net/agent.f:736 or WORKED is the failed line;
 \*   RUN's caller gets the same code either way, and the agent is still freed
 \*   by its CLOSE. A throw in a FINAL row's action
-\*   (DONE-ENDED src/lib/net/agent.f:753-770) comes once the row is reached,
+\*   (DONE-ENDED src/lib/net/agent.f:780-797) comes once the row is reached,
 \*   as Ends asks.
+\* - A send refused for a spent quota leaves the call idle, its counts zero as
+\*   START cleared them, and the agent asking: the state before Send. So Send
+\*   is the send the account took, and the rest before it
+\*   (QUOTA-RESTED src/lib/net/agent.f:678) no step; a halt in that rest is one
+\*   in asking before Send. That the rest ends is that the account is restored.
 \* - Every wait ends: MODEL's own deadlines end a reply's, and a tool's body,
 \*   setup and answer and the caller's words return or throw.
 EXTENDS Naturals

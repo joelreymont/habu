@@ -20,7 +20,10 @@
 \ limit ends and the call of a tool that throws among them; a halt
 \ of the run's task while its call rests leaving CLOSE nothing to throw, and
 \ one while its journal put waits leaving CLOSE to throw the fault of that
-\ put run again;
+\ put run again; a send refused for a spent quota asked again once the account
+\ may be, unchanged, the run's lines, entries, turns and spend those of a run
+\ never refused, and a halt of the run's task while it rests for the quota
+\ ending it at once, CLOSE throwing nothing;
 \ a lead and its worker on two models at two efforts, their lines, entries,
 \ tokens and spend told apart, the entries of both handed the lead's
 \ context; a worker that stops, its reason the lead's
@@ -52,6 +55,7 @@ require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/secret.f
 require src/lib/task.f
+require src/lib/time.f
 require src/lib/adt/result.f
 require src/lib/test/wait.f
 require src/lib/vector.f
@@ -211,6 +215,22 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    k 0= if r LOOK-CALL$ TEST-MODEL:OUTPUT! exit then
    r DONE-CALL$ TEST-MODEL:WRITTEN-OUTPUT! ;
 
+\ A send refused for the account's spent quota.
+: REFUSED! ( HTTP:response -- ) {: r:HTTP:response :}
+   r 429 HTTP:STATUS!
+   r [: S\" {\qerror\q:{\qmessage\q:\qquota spent\q,\qcode\q:\qinsufficient_quota\q}}" JSON:WRITE-RAW ;] HTTP:JSON! ;
+
+\ Refused, then TWO's replies.
+: SPENT ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
+   STEP @ {: k:n :}  q SEEN
+   k 0= if r REFUSED! exit then
+   k 1 = if r LOOK-CALL$ TEST-MODEL:OUTPUT! exit then
+   r DONE-CALL$ TEST-MODEL:WRITTEN-OUTPUT! ;
+
+\ Refused for a minute, far past the time HALTED's halt takes to come.
+: SPENT-ON ( HTTP:request HTTP:response -- )
+   swap SEEN  dup s" Retry-After" s" 60" HTTP:HEADER!  REFUSED! ;
+
 \ a tool no agent has, then done.
 : ASTRAY ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
    STEP @ {: k:n :}  q SEEN
@@ -274,6 +294,8 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    HTTP:ROUTES-RESET
    s" POST" s" /free/responses" [: FREE-CUT ;] HTTP:ROUTE
    s" POST" s" /two/responses" [: TWO ;] HTTP:ROUTE
+   s" POST" s" /spent/responses" [: SPENT ;] HTTP:ROUTE
+   s" POST" s" /spent-on/responses" [: SPENT-ON ;] HTTP:ROUTE
    s" POST" s" /astray/responses" [: ASTRAY ;] HTTP:ROUTE
    s" POST" s" /looks/responses" [: LOOKS ;] HTTP:ROUTE
    s" POST" s" /stops/responses" [: STOPS ;] HTTP:ROUTE
@@ -858,7 +880,28 @@ TYPED-VARIABLE WORKER ^AGENT:agent  \ the last worker setup got, for its address
    s" /cut-on" 50 AGENT-OUTCOME:LIMITED [: CUT-ON-CHECKED ;] RAN ;
 
 
-\ ---- a halt while the call rests ----
+\ ---- a send refused for a spent quota ----
+
+: SPENT-CALL$ ( -- str )
+   S\" {\qturn\q:1,\qtool\q:\qlook\q,\qarguments\q:\q{\\\qq\\\q:\\\qx\\\q}\q}\n" ;
+
+: REFUSAL-CHECKED ( ^AGENT:agent -- ) {: a :}
+   s" a send refused for a spent quota is sent again unchanged" T-LABEL
+   STEP @ 3 T=
+   SECOND-SENT @ VEC:BYTES FIRST-SENT @ VEC:BYTES T$=
+   s" the refused send is no turn, costs nothing and writes no line or entry" T-LABEL
+   LINES @ VEC:BYTES TWO-LINES$ T$=
+   ENTRIES @ VEC:BYTES SPENT-CALL$ STR:STARTS-WITH? TTRUE
+   a AGENT:TURNS 2 T=  a AGENT:SPEND TWO-SPEND T= ;
+
+: RESUMED ( -- )
+   FRESH  s" /spent" LIMIT MADE {: a :}
+   [: [: ENTER ;] a AGENT:TRANSCRIPT!
+      a [: REPORT ;] AGENT:RUN AGENT-OUTCOME:DONE ANSWERED  a REFUSAL-CHECKED ;]
+   [: a AGENT:CLOSE ;] finally ;
+
+
+\ ---- a halt while the run rests ----
 
 $10000 TASK:TASK RUN-TASK
 TYPED-VARIABLE HELD ^AGENT:agent    \ the agent RUN-TASK runs
@@ -872,21 +915,37 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
    0 TASK:RETURN ;
 
 : RESTED? ( -- bool ) HELD @ AGENT:CALL MODEL:RESEND-DUE 0<> ;
+: QUOTA-RESTED? ( -- bool ) HELD @ AGENT:CALL MODEL:QUOTA-REST-MS 0<> ;
 
-\ The run's task halted while its call rests; CLOSE settles the call.
-: HALTED ( -- )
+\ A run on the path halted once it rests, and whether the halt ended its
+\ task; CLOSE settles the call.
+: HALT-ENDS? ( str [ -- bool ] -- bool ) {: path:str resting :}
    FRESH  -1 CLOSE-CODE !
-   s" /cuts" LIMIT MADE HELD !
+   path LIMIT MADE HELD !
    60000 HELD @ AGENT:CALL MODEL:RESEND-WAIT!
    [: REST-WORK ;] RUN-TASK TASK:ACTIVATE
-   [: RESTED? ;] TEST-WAIT:POLL
+   resting TEST-WAIT:POLL
    RUN-TASK TASK:HALT
-   s" a halt while the call rests ends the run's task" T-LABEL
    RUN-TASK TASK:JOIN MATCH result
       ok OF drop false ENDOF
       err OF drop true ENDOF
-   ;MATCH TTRUE
+   ;MATCH ;
+
+: HALTED ( -- )
+   s" a halt while the call rests ends the run's task" T-LABEL
+   s" /cuts" [: RESTED? ;] HALT-ENDS? TTRUE
    s" CLOSE settles the call a halt left resting, throwing nothing" T-LABEL
+   CLOSE-CODE @ 0 T= ;
+
+\ Leaves the account of every agent here resting for a minute, so no case
+\ that sends comes after it.
+: QUOTA-HALTED ( -- )
+   TIME:MONO-NS {: from:n :}
+   s" a halt while the run rests for a spent quota ends its task" T-LABEL
+   s" /spent-on" [: QUOTA-RESTED? ;] HALT-ENDS? TTRUE
+   s" ... before the rest is over" T-LABEL
+   TIME:MONO-NS from - TIME:NS-PER-MS / 30000 < TTRUE
+   s" ... and CLOSE throws nothing" T-LABEL
    CLOSE-CODE @ 0 T= ;
 
 TASK:SEMAPHORE PUT-ENTERED          \ signalled once the first put waits
@@ -993,7 +1052,7 @@ variable PUTS                       \ the journal puts begun
       TWICE ASTRAYED LIMITED STOPPED LENGTHY FAILED SQUEEZED
       SPILLED SPOKE WHOLE CUT-SHORT THROWN
       TIERED REBRIEFED UNFITTED BROKE BREAKS-FREED TOLD CUT-AGAIN FILTERED UNCHARGED
-      STATED HALTED PUT-FAULTED REFUSED DIGESTED TABLES
+      STATED RESUMED HALTED PUT-FAULTED QUOTA-HALTED REFUSED DIGESTED TABLES
       HTTP:STOP ;] CURL:WITH-LOOP ;
 
 T-RESET

@@ -55,7 +55,10 @@
 \ same again. Only the limit bounds how often, so a cut that cost nothing
 \ throws; so does the turn after a cut on a call with a journal, which finds
 \ the cut there. A reply incomplete for any other reason throws, as MODEL's
-\ other failures do.
+\ other failures do but one: a send the provider refuses for the account's
+\ spent quota (MODEL:E-QUOTA) is no turn. The run rests until
+\ MODEL:QUOTA-REST-MS says the account may be asked, then sends the same
+\ again, as often as it takes; a stop or a halt ends the rest.
 \ A turn's tokens are charged at OpenAI's Standard-tier prices for the
 \ model, each class the reply's usage reports at its own rate: input,
 \ cached input, input written to the cache for 30 minutes or for 12 hours,
@@ -75,9 +78,12 @@ require src/lib/span.f
 require src/lib/vector.f
 require src/lib/fsm.f
 require src/lib/utf8-scalar.f
+require src/lib/time.f
+require src/lib/task.f
 require src/lib/json.f
 require src/lib/json/value.f
 require src/lib/json/write.f
+require src/lib/net/curl.f
 require src/lib/net/model.f
 
 package AGENT
@@ -666,11 +672,32 @@ HEAP CALL-MEM MODEL:call
    a LIMITED? if construct reply ungiven exit then
    construct reply worker ;
 
+\ Parks the run's task until the account whose spent quota refused the call
+\ may be asked again. The call is idle, so no wait of MODEL's hears a halt or
+\ a stop here.
+: QUOTA-RESTED ( ^agent -- ) {: a :}
+   begin a AGENT-CALL @ MODEL:QUOTA-REST-MS dup 0<> while
+      0 TASK:HALT-UNWIND
+      CURL:STOP-ASK
+      >MS TASK:WAIT-MS drop
+   repeat drop ;
+
+\ The request built sent and its reply awaited; one refused for a spent
+\ quota is rested for, built anew and sent again.
+: SENT ( ^agent -- ) {: a :}
+   begin
+      [: a AGENT-CALL @ MODEL:CHAT drop ;] catch {: code:n :}
+      code 0= if exit then
+      code MODEL:E-QUOTA <> if code throw then
+      a QUOTA-RESTED  a BUILT
+   again ;
+
 \ The request built and sent and the reply awaited, its tokens charged
-\ however the call ends; a failure throws.
+\ however the call ends; a failure throws. The charge counts a turn, so it
+\ stands outside SENT, whose refused sends are none.
 : ASK ( ^agent -- reply ) {: a :}
    a BUILT
-   [: a AGENT-CALL @ MODEL:CHAT drop ;] [: a CHARGED ;] finally
+   [: a SENT ;] [: a CHARGED ;] finally
    a WHOLE ;
 
 \ The caught failure as a reply: E-INCOMPLETE at max_messages is cut when
@@ -1071,7 +1098,8 @@ public
 \ The agent's turns run to their outcome, which RUN answers: done, stopped or
 \ limited; each turn's line, then the ending's, is handed to the word. A
 \ MODEL failure, a worker's too, throws, its tokens charged, and so does a stop
-\ hook's code MODEL:AWAIT throws, the call idle; a cut reply is asked again.
+\ hook's code, the call idle; a cut reply is asked again, and a spent quota
+\ waited out.
 \ An agent runs once: after RUN returns or throws, CLOSE it. A task that may
 \ be halted CLOSEs it in a finally around RUN: only RUN's task can settle the
 \ call a halt left started.
