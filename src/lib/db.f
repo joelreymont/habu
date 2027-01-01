@@ -2673,6 +2673,9 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 \ Check after 512 KiB or a quarter-file of commit growth, whichever is larger.
 1024 constant RECHECK-PAGES
 : NEXT-GC-CHECK ( n -- n ) dup 4 / RECHECK-PAGES max + ;
+: NEXT-LIVE-CHECK ( n n -- n ) {: pages:n dense:n :}
+   dense 5 / {: budget:n :}
+   budget pages dense - - dup 0 < if drop budget then RECHECK-PAGES max pages + ;
 
 \ stem and ext joined in p, whose room bytes hold them for the root path the
 \ session began with: E-STATE once its database is configured with a longer one.
@@ -2859,6 +2862,7 @@ STRUCTURE database OPAQUE DERIVE addr
    FIELD root str
    FIELD gc-task ^n
    FIELD gc-next n      \ GC-SIGNAL's threshold in pages, 0 for no baseline yet
+   FIELD gc-baseline n  \ last checked physical pages, zero before a scan
    FIELD gc-stop n
    FIELD gc-due n       \ REQUEST-GC's request, 1 until GC-WORK takes it
    FIELD gc-asked n     \ REQUEST-GC's too, 1 until GC-ON drops the check record
@@ -2907,9 +2911,9 @@ public
 \ detached (DB:DETACH): DB:ATTACH configures a served one.
 : CONFIGURE ( str str ^database -- ) {: pages:str root:str db:^ :}
    root db DATABASE-ROOT ! pages db DATABASE-PAGES !
-   NULL-PTR db DATABASE-GC-TASK ! 0 db DATABASE-GC-NEXT ! 0 db DATABASE-GC-STOP !
+   NULL-PTR db DATABASE-GC-TASK ! 0 db DATABASE-GC-NEXT ! 0 db DATABASE-GC-BASELINE ! 0 db DATABASE-GC-STOP !
    NULL-PTR db DATABASE-WAKERS !
-   0 db DATABASE-GC-DUE ! 0 db DATABASE-GC-ASKED !
+   0 db DATABASE-GC-DUE ! 1 db DATABASE-GC-ASKED !
    db GATE TASK:FACILITY-INIT  0 db DATABASE-TURN !
    NULL-PTR db DATABASE-FIRST !  NULL-PTR db DATABASE-LAST !
    NULL-PTR db DATABASE-SERVED !  false db DATABASE-DETACHED !
@@ -3285,12 +3289,15 @@ private
 : GC-SIGNAL ( ^database -- )
    {: db:^ :}
    db DATABASE-GC-TASK @ NULL-PTR = if exit then
+   db DATABASE-GC-BASELINE atomic@ COMMITTED-END @ > if
+      0 db DATABASE-GC-BASELINE atomic! 0 db DATABASE-GC-NEXT atomic! db REQUEST-GC
+   then
    0 COMMITTED-END @ NEXT-GC-CHECK db DATABASE-GC-NEXT atomic-cas {: next:n :}
    next 0= if exit then
-   COMMITTED-END @ next >= if
-      COMMITTED-END @ NEXT-GC-CHECK db DATABASE-GC-NEXT atomic!
-      db REQUEST-GC
-   then ;
+   next begin dup 0<> over COMMITTED-END @ <= and while
+      dup COMMITTED-END @ NEXT-GC-CHECK db DATABASE-GC-NEXT atomic-cas over = if drop db REQUEST-GC exit then
+      drop db DATABASE-GC-NEXT atomic@
+   repeat drop ;
 
 TASK:FACILITY WAKE-LOCK
 : WAKE-ENTER ( -- ) WAKE-LOCK TASK:GET ;
@@ -3752,6 +3759,9 @@ HB-TARGET-LINUX? 0= [if]
       then ;] finally ;
 \ END LEAN GENERATED PREPARE-SHADOW
 
+: GC-BASELINE ( n n ^database -- ) {: pages:n dense:n db:^ :}
+   pages db DATABASE-GC-BASELINE atomic!
+   pages dense NEXT-LIVE-CHECK db DATABASE-GC-NEXT atomic! ;
 \ BEGIN LEAN GENERATED RECLAIM
 : RECLAIM ( ^session n n -- n )
    {: st:^ token:n projected:n :}
@@ -3775,7 +3785,7 @@ HB-TARGET-LINUX? 0= [if]
          s" selector publication failed" DURABLE
       else op 3 = if
          st token RETIRE-OLD
-         pages-now NEXT-GC-CHECK st SESSION-DB @ DATABASE-GC-NEXT atomic!
+         pages-now dup st SESSION-DB @ GC-BASELINE
          COMMITTED-END @ pages-now - exit
       else op 4 = if pages root RETIRE -1 exit
       else E-STATE throw
@@ -3877,14 +3887,20 @@ HB-TARGET-LINUX? 0= [if]
 
 \ Estimate on the same pinned read used by ordinary requests. The
 \ append-only committed pages remain valid even if the selector rotates.
+: GC-PROJECT ( ^session n -- n ) {: st:^ pages:n :}
+   mono-ns {: start:n :}
+   COMMITTED-ROOT @ 0 COPY-COST {: dense:n :}
+   pages dense st SESSION-DB @ GC-BASELINE
+   [: LOG:INFO s" native-gc" LOG:LINE s" estimate: physical " LOG:TEXT+ pages LOG:INT+
+      s" , dense " LOG:TEXT+ dense LOG:INT+ s"  pages in " LOG:TEXT+
+      mono-ns start - 1000000 / LOG:INT+ s"  ms" LOG:TEXT+ LOG:;LINE ;] catch drop dense ;
 \ BEGIN LEAN GENERATED GC ESTIMATE
 : ESTIMATE-OPEN ( ^session n n -- n n n )
    {: st:^ token:n checked:n :}
    COMMITTED-END @ {: pages:n :}
    token pages
    pages checked WALK-DUE? if
-      pages NEXT-GC-CHECK st SESSION-DB @ DATABASE-GC-NEXT atomic!
-      COMMITTED-ROOT @ 0 COPY-COST dup WORTH-COPY? 0= if drop 0 then
+      st pages GC-PROJECT dup WORTH-COPY? 0= if drop 0 then
    else
       checked NEXT-GC-CHECK st SESSION-DB @ DATABASE-GC-NEXT atomic!
       -1
