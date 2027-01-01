@@ -39,6 +39,7 @@ EXPORT PDF-TEXT:FIND
 EXPORT PDF-TEXT:KEEP
 EXPORT PDF-TEXT:SCOPE
 EXPORT PDF-TEXT:NAMED
+EXPORT PDF:LAYOUT
 STRUCTURE width-range OPAQUE DERIVE addr
    FIELD low n
    FIELD high n
@@ -150,6 +151,8 @@ CAST: >SLOT ( ^u8 -- ^option<FONT:font> )
 \ LOOK answers a member as written, for a stream's reference; VALUE answers
 \ what it stands for.
 : VALUE ( str str ^fonts -- str ) {: f:^ :} f LOOK f RESOLVED ;
+\ The next element of the array the fonts' cursor is in.
+: ELEMENT ( ^fonts -- str ) {: f:^ :} f FONTS-INDEX @ f CURSOR PDF:ELEMENT ;
 : MAP-ID ( ^n str -- n )
    {: map:^ key:str :}
    map NULL-PTR = if -1 exit then
@@ -231,7 +234,7 @@ private
    f FONTS-OWNER @ ARENA:ALLOCATOR 0 [type] r VEC:NEW {: v:^ :}
    f FONTS-INDEX @ widths f CURSOR PDF:RESOLVE
    f CURSOR PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
-   begin f CURSOR PDF:TOKEN drop dup s" ]" STR:= 0= while
+   begin f ELEMENT dup s" ]" STR:= 0= while
       PDF:REAL v VEC:PUSH !
       v VEC:COUNT hi lo - 1+ > if PDF:E-SYNTAX throw then
    repeat drop
@@ -244,10 +247,11 @@ private
    a ARENA:ALLOCATOR [type] width-range ALLOC:NEW {: row:^ :}
    lo row WIDTH-RANGE-LOW ! hi row WIDTH-RANGE-HIGH ! w row WIDTH-RANGE-VALUE ! NULL-PTR row WIDTH-RANGE-LIST !
    row v VEC:PUSH ! ;
-: CID-ARRAY ( n ^CURSOR:cursor ^VEC:vector<^width-range> ^ARENA:arena -- )
-   {: lo:n c:^ v:^ a:^ :}
+: CID-ARRAY ( ^PDF:index n ^CURSOR:cursor ^VEC:vector<^width-range> ^ARENA:arena -- )
+   {: ix:^ lo:n c:^ v:^ a:^ :}
+   c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
    a ARENA:ALLOCATOR 0 [type] r VEC:NEW {: widths:^ :}
-   begin c PDF:TOKEN drop dup s" ]" STR:= 0= while
+   begin ix c PDF:ELEMENT dup s" ]" STR:= 0= while
       PDF:REAL widths VEC:PUSH !
       widths VEC:COUNT lo + 65536 > if PDF:E-SYNTAX throw then
    repeat drop
@@ -261,6 +265,18 @@ private
       left 16383 and 0= if TASK:PAUSE then
       v 0 VEC:AT left [: CID-BEFORE? ;] SORT:HEAP-POP! drop left 1-
    repeat drop ;
+\ What follows CID LO in W: an array of widths, or the last CID of a range and
+\ its width. An array written in place is read where it lies.
+: CID-ITEM ( n ^VEC:vector<^width-range> ^fonts -- )
+   {: lo:n v:^ f:^ :}
+   f FONTS-INDEX @ {: ix:^ :} f CURSOR {: c:^ :} f FONTS-OWNER @ {: a:^ :}
+   c LAYOUT c CURSOR:PEEK 91 = if ix lo c v a CID-ARRAY exit then
+   f ELEMENT {: item:str :}
+   item s" [" STR:STARTS-WITH? if
+      a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: inner:^ :}
+      item inner CURSOR:INIT ix lo inner v a CID-ARRAY exit
+   then
+   lo item PDF:UNSIGNED f ELEMENT PDF:REAL v a CID-ADD ;
 : CID-WIDTHS ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
    dict s" /DW" f VALUE dup STR:LEN 0= if drop 1000.0 else PDF:REAL then p FACE-MISSING !
@@ -270,14 +286,7 @@ private
    f FONTS-INDEX @ raw f CURSOR PDF:RESOLVE
    f CURSOR {: c:^ :}
    c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
-   begin c PDF:TOKEN drop dup s" ]" STR:= 0= while
-      PDF:UNSIGNED {: lo:n :} c PDF:TOKEN drop {: item:str :}
-      item s" [" STR:= if
-         lo c v a CID-ARRAY
-      else item PDF:UNSIGNED {: hi:n :} c PDF:TOKEN drop PDF:REAL {: w:r :}
-         lo hi w v a CID-ADD
-      then
-   repeat drop
+   begin f ELEMENT dup s" ]" STR:= 0= while PDF:UNSIGNED v f CID-ITEM repeat drop
    v VEC:COUNT {: n:n :}
    n 2 < if exit then
    v SORT-WIDTHS
@@ -297,6 +306,7 @@ private
    dict s" /DescendantFonts" f LOOK {: raw:str :}
    f FONTS-INDEX @ raw f CURSOR PDF:RESOLVE
    f CURSOR PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   \ Kept as written: each read of it follows a reference, and its W may be long.
    f CURSOR PDF:VALUE {: child:str :}
    f CURSOR PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then
    child s" /Subtype" f VALUE {: subtype:str :}
@@ -353,8 +363,7 @@ private
    owner ARENA:ALLOCATOR 256 [type] u16 VEC:NEW-N p FACE-DIFFERENCE-INDEX !
    f CURSOR {: c:^ :} f FONTS-INDEX @ raw c PDF:RESOLVE
    c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
-   -1 begin c PDF:TOKEN drop dup s" ]" STR:= 0= while {: code:n item:str :}
-      item STR:LEN 0= if PDF:E-SYNTAX throw then
+   -1 begin f ELEMENT dup s" ]" STR:= 0= while {: code:n item:str :}
       item STR:DATA c@ 47 = if item code p DIFF+ code 1+
       else item PDF:UNSIGNED dup 255 > if PDF:E-SYNTAX throw then then
    repeat 2drop ;
@@ -380,14 +389,14 @@ private
    f CURSOR {: c:^ :}
    f FONTS-INDEX @ dict s" /FontMatrix" f LOOK c PDF:RESOLVE
    c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
-   c PDF:TOKEN drop PDF:REAL s" 0.001" PDF:REAL f= c PDF:TOKEN drop PDF:REAL 0.0 f= and
-   c PDF:TOKEN drop PDF:REAL 0.0 f= and c PDF:TOKEN drop PDF:REAL s" 0.001" PDF:REAL f= and
-   c PDF:TOKEN drop PDF:REAL 0.0 f= and c PDF:TOKEN drop PDF:REAL 0.0 f= and
+   f ELEMENT PDF:REAL s" 0.001" PDF:REAL f= f ELEMENT PDF:REAL 0.0 f= and
+   f ELEMENT PDF:REAL 0.0 f= and f ELEMENT PDF:REAL s" 0.001" PDF:REAL f= and
+   f ELEMENT PDF:REAL 0.0 f= and f ELEMENT PDF:REAL 0.0 f= and
    c PDF:TOKEN drop s" ]" STR:= and 0= if PDF:E-STREAM-FORM throw then
    f FONTS-INDEX @ dict s" /FontBBox" f LOOK c PDF:RESOLVE
    c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
-   c PDF:TOKEN drop PDF:REAL {: x0:r :} c PDF:TOKEN drop PDF:REAL {: y0:r :}
-   c PDF:TOKEN drop PDF:REAL {: x1:r :} c PDF:TOKEN drop PDF:REAL {: y1:r :}
+   f ELEMENT PDF:REAL {: x0:r :} f ELEMENT PDF:REAL {: y0:r :}
+   f ELEMENT PDF:REAL {: x1:r :} f ELEMENT PDF:REAL {: y1:r :}
    c PDF:TOKEN drop s" ]" STR:= 0= x0 x1 f> or y0 y1 f> or if PDF:E-SYNTAX throw then
    dict s" /CharProcs" f LOOK {: chars:str :} chars STR:LEN 0= if PDF:E-SYNTAX throw then
    chars p FACE-CHARPROCS !

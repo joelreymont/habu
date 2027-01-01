@@ -81,14 +81,14 @@ STRUCTURE decoder OPAQUE DERIVE addr
    {: value:str :} value STR:LEN 0<> value s" null" STR:= 0= and value s" /None" PDF:NAME= 0= and ;
 : REQUIRE-ABSENT ( ^PDF:index str str ^CURSOR:cursor -- )
    VALUE PRESENT? if PDF:E-STREAM-FORM throw then ;
-: POLARITY ( str n ^CURSOR:cursor -- bool )
-   {: raw:str channels:n c:^ :}
+: POLARITY ( ^PDF:index str n ^CURSOR:cursor -- bool )
+   {: ix:^ raw:str channels:n c:^ :}
    raw STR:LEN 0= if false exit then
    raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
    channels 0= if 1 else channels then {: n:n :}
    false n 0 ?do {: inverted:bool :}
-      c PDF:TOKEN drop PDF:REAL {: lo:r :}
-      c PDF:TOKEN drop PDF:REAL {: hi:r :}
+      ix c PDF:ELEMENT PDF:REAL {: lo:r :}
+      ix c PDF:ELEMENT PDF:REAL {: hi:r :}
       lo 0.0 f= hi 1.0 f= and if inverted
       else channels 1 <= lo 1.0 f= and hi 0.0 f= and if true else PDF:E-STREAM-FORM throw then then
    loop {: inverted:bool :}
@@ -120,19 +120,18 @@ STRUCTURE decoder OPAQUE DERIVE addr
    {: ix:^ raw:str bits:n d:^ c:^ a:^ :}
    raw DEVICE-CHANNELS dup 0<> if exit then drop
    raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-STREAM-FORM throw then
-   c PDF:TOKEN drop s" /Indexed" PDF:NAME= 0= bits 8 > or if PDF:E-STREAM-FORM throw then
-   c PDF:VALUE {: base:str :} c PDF:VALUE {: high:str :} c PDF:VALUE {: lookup:str :}
+   ix c PDF:ELEMENT s" /Indexed" PDF:NAME= 0= bits 8 > or if PDF:E-STREAM-FORM throw then
+   ix c PDF:ELEMENT {: name:str :} ix c PDF:ELEMENT {: high:str :} c PDF:VALUE {: lookup:str :}
    c PDF:TOKEN drop s" ]" STR:= 0= c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-SYNTAX throw then
-   ix base c PDF:RESOLVE c PDF:VALUE {: name:str :}
    name DEVICE-CHANNELS dup 0= if PDF:E-STREAM-FORM throw then {: colors:n :}
-   ix high c PDF:RESOLVE c PDF:VALUE PDF:UNSIGNED {: hival:n :} hival 255 > if PDF:E-SYNTAX throw then
+   high PDF:UNSIGNED {: hival:n :} hival 255 > if PDF:E-SYNTAX throw then
    ix lookup hival 1+ colors * c a LOOKUP-PALETTE d DECODER-PALETTE !
    colors d DECODER-PALETTE-COLORS ! hival d DECODER-PALETTE-HIGH ! 1 ;
-: INDEX-DECODE ( str ^decoder ^CURSOR:cursor -- )
-   {: raw:str d:^ c:^ :}
+: INDEX-DECODE ( ^PDF:index str ^decoder ^CURSOR:cursor -- )
+   {: ix:^ raw:str d:^ c:^ :}
    raw STR:LEN 0= if 0.0 1 d DECODER-BITS @ lshift 1- s>f
    else raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
-      c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL
+      ix c PDF:ELEMENT PDF:REAL ix c PDF:ELEMENT PDF:REAL
       c PDF:TOKEN drop s" ]" STR:= 0= c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-SYNTAX throw then
    then d DECODER-DECODE-HI ! d DECODER-DECODE-LO !
    d DECODER-DECODE-LO @ 0.0 f= d DECODER-DECODE-HI @ 1 d DECODER-BITS @ lshift 1- s>f f= and d DECODER-DECODE-DEFAULT ! ;
@@ -144,12 +143,12 @@ STRUCTURE decoder OPAQUE DERIVE addr
       1.0 1 d DECODER-BITS @ lshift 1- s>f f/ d DECODER-INVERSE-MAX !
       ranges d DECODER-DIRECT-DECODE ! ranges
    then index VEC:AT ;
-: DIRECT-DECODE ( str ^decoder ^CURSOR:cursor ^ARENA:arena -- )
-   {: raw:str d:^ c:^ a:^ :} raw STR:LEN 0= if exit then
+: DIRECT-DECODE ( ^PDF:index str ^decoder ^CURSOR:cursor ^ARENA:arena -- )
+   {: ix:^ raw:str d:^ c:^ a:^ :} raw STR:LEN 0= if exit then
    raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
    d DECODER-CHANNELS @ {: channels:n :}
    channels 0 ?do
-      c PDF:TOKEN drop PDF:REAL {: lo:r :} c PDF:TOKEN drop PDF:REAL {: hi:r :}
+      ix c PDF:ELEMENT PDF:REAL {: lo:r :} ix c PDF:ELEMENT PDF:REAL {: hi:r :}
       lo FMATH:FINITE? hi FMATH:FINITE? and 0= if PDF:E-SYNTAX throw then
       lo 0.0 f= hi 1.0 f= and 0= if
          channels 1 = lo 1.0 f= and hi 0.0 f= and if true d DECODER-INVERTED !
@@ -185,17 +184,17 @@ STRUCTURE decoder OPAQUE DERIVE addr
    ix mask s" /ColorSpace" c VALUE s" /DeviceGray" PDF:NAME= 0=
    ix mask s" /BitsPerComponent" c VALUE PDF:UNSIGNED 8 <> or if PDF:E-STREAM-FORM throw then
    ix mask s" /ImageMask" c VALUE dup PRESENT? if s" false" STR:= 0= if PDF:E-STREAM-FORM throw then else drop then
-   ix mask s" /Decode" c VALUE 0 c POLARITY d DECODER-ALPHA-INVERTED !
+   ix ix mask s" /Decode" c VALUE 0 c POLARITY d DECODER-ALPHA-INVERTED !
    ix ix ref PDF:ENCODED-STREAM mw 1 8 a PDF-IMAGE-STREAM:OPEN mw mh 8 d a ALPHA-OPEN ;
 \ PDF 1.7 §4.8.5: compare integer samples before Decode and palette lookup.
-: COLOUR-KEY ( str ^decoder ^CURSOR:cursor ^ARENA:arena -- )
-   {: raw:str d:^ c:^ a:^ :}
+: COLOUR-KEY ( ^PDF:index str ^decoder ^CURSOR:cursor ^ARENA:arena -- )
+   {: ix:^ raw:str d:^ c:^ a:^ :}
    d DECODER-CHANNELS @ {: channels:n :} channels 0= if PDF:E-SYNTAX throw then
    raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-STREAM-FORM throw then
    a ARENA:ALLOCATOR channels [type] sample-range VEC:NEW-N {: ranges:^ :}
    1 d DECODER-BITS @ lshift 1- {: maximum:n :}
    channels 0 ?do
-      c PDF:TOKEN drop PDF:UNSIGNED {: lo:n :} c PDF:TOKEN drop PDF:UNSIGNED {: hi:n :}
+      ix c PDF:ELEMENT PDF:UNSIGNED {: lo:n :} ix c PDF:ELEMENT PDF:UNSIGNED {: hi:n :}
       lo hi > hi maximum > or if PDF:E-SYNTAX throw then
       lo ranges i VEC:AT SAMPLE-RANGE-LO ! hi ranges i VEC:AT SAMPLE-RANGE-HI !
    loop
@@ -208,7 +207,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
    ix mask s" /ColorSpace" c REQUIRE-ABSENT
    ix mask s" /BitsPerComponent" c VALUE dup PRESENT? 0= if drop 1 else PDF:UNSIGNED then
    1 <> if PDF:E-STREAM-FORM throw then
-   ix mask s" /Decode" c VALUE 0 c POLARITY d DECODER-ALPHA-INVERTED !
+   ix ix mask s" /Decode" c VALUE 0 c POLARITY d DECODER-ALPHA-INVERTED !
    raw c PDF:REF-OF {: ref:PDF:reference :}
    ix ix ref PDF:ENCODED-STREAM mw 1 1 a PDF-IMAGE-STREAM:OPEN mw mh 1 d a ALPHA-OPEN ;
 : IMAGE-MASK ( ^PDF:index str ^decoder ^CURSOR:cursor ^ARENA:arena -- )
@@ -217,7 +216,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
    ix raw c PDF:RESOLVE c PDF:VALUE {: resolved:str :} resolved PRESENT? 0= if exit then
    d DECODER-CHANNELS @ 0= if PDF:E-SYNTAX throw then
    resolved c CURSOR:INIT c PDF:TOKEN drop {: kind:str :}
-   kind s" [" STR:= if resolved d c a COLOUR-KEY exit then
+   kind s" [" STR:= if ix resolved d c a COLOUR-KEY exit then
    kind s" <<" STR:= if ix raw resolved d c a STENCIL-MASK exit then PDF:E-STREAM-FORM throw ;
 : NEW ( ^PDF:index PDF-TEXT:image ^PDF-GRAPHICS:colour ^ARENA:arena -- ^decoder )
    {: ix:^ image:PDF-TEXT:image colour:^ a:^ :}
@@ -234,7 +233,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
    then {: channels:n :}
    w d DECODER-WIDTH ! h d DECODER-HEIGHT ! channels d DECODER-CHANNELS !
    bits d DECODER-BITS ! false d DECODER-HALF !
-   ix dict s" /Decode" c VALUE d DECODER-PALETTE @ STR:LEN 0<> if d c INDEX-DECODE
+   ix ix dict s" /Decode" c VALUE d DECODER-PALETTE @ STR:LEN 0<> if d c INDEX-DECODE
    else channels 0= if channels c POLARITY d DECODER-INVERTED ! else d c a DIRECT-DECODE then then
    channels 0= if colour d MASK-COLOUR then
    d DECODER-PALETTE @ STR:LEN 0<> channels 4 = or d DECODER-DIRECT-DECODE @ NULL-PTR <> or d DECODER-RAW-SAMPLES !

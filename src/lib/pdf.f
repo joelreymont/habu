@@ -272,7 +272,7 @@ private
 : PAST-SPACE ( str n -- n )
    {: s:str i:n :} i begin dup s STR:LEN < if s over AT SPACE? else false then while dup PAUSE-AT 1+ repeat ;
 : PAST-DIGITS ( str n -- n )
-   {: s:str i:n :} i begin dup s STR:LEN < if s over AT dup 48 >= swap 57 <= and else false then while 1+ repeat ;
+   {: s:str i:n :} i begin dup s STR:LEN < if s over AT dup 48 >= swap 57 <= and else false then while dup PAUSE-AT 1+ repeat ;
 : HOLDS? ( str n str -- bool )
    {: s:str at:n word:str :} word STR:LEN {: len:n :}
    s STR:LEN at - len < if false exit then s at len STR:SLICE word STR:= ;
@@ -358,11 +358,34 @@ private
    begin c TEXT dup s" trailer" STR:= 0= while
       UNSIGNED c INTEGER {: first:n count:n :} c ix first count SUBSECTION
    repeat drop ;
-\ Skip one already-read value. Containers are balanced iteratively; an
-\ indirect reference is recognized without consuming the next dictionary key.
 : DIGITS? ( str -- bool )
    {: s:str :} s STR:LEN 0= if false exit then
    s STR:LEN 0 ?do s i AT dup 48 < swap 57 > or if false unloop exit then loop true ;
+\ The byte of S at I, or -1 past its end.
+: PEEK-AT ( str n -- n ) {: s:str i:n :} i s STR:LEN < if s i AT else -1 then ;
+: PAST-LINE ( str n -- n )
+   {: s:str i:n :}
+   i begin s over PEEK-AT dup 0 >= over 10 <> and swap 13 <> and while dup PAUSE-AT 1+ repeat ;
+\ Past white space, which a comment is too.
+: PAST-LAYOUT ( str n -- n )
+   {: s:str i:n :}
+   s i PAST-SPACE begin s over PEEK-AT 37 = while s swap PAST-LINE s swap PAST-SPACE repeat ;
+\ Past the generation and R that make the integer before AT a reference, or AT
+\ when it is none. What follows an integer is read twice, never made a token.
+: PAST-REF ( str n -- n )
+   {: s:str at:n :}
+   s at PAST-LAYOUT {: gen:n :} s gen PAST-DIGITS {: end:n :}
+   end gen = if at exit then
+   s end PAST-LAYOUT {: mark:n :}
+   mark end = s mark PEEK-AT 82 <> or if at exit then
+   s mark 1+ PEEK-AT DELIMITER? if mark PAUSE-AT mark 1+ else at then ;
+\ Past the integer at AT, or AT when another token stands there.
+: PAST-INTEGER ( str n -- n )
+   {: s:str at:n :}
+   s at PAST-DIGITS {: end:n :} s end PEEK-AT DELIMITER? if end else at then ;
+: WHOLE ( ^CURSOR:cursor -- str ) {: c:^ :} c 0 c CURSOR:SIZE CURSOR:SLICE ;
+\ Skip one already-read value. Containers are balanced iteratively; an
+\ indirect reference is recognized without consuming the next dictionary key.
 : VALUE-REST ( ^CURSOR:cursor str -- )
    {: c:^ first:str :}
    first s" [" STR:= first s" <<" STR:= or if
@@ -372,20 +395,21 @@ private
          else tok s" ]" STR:= tok s" >>" STR:= or if depth 1- else depth then then
       repeat drop exit
    then
-   first DIGITS? if c CURSOR:POSITION {: at:n :} c TEXT DIGITS? if
-      c TEXT s" R" STR:= if exit then then c at CURSOR:SEEK then ;
+   first DIGITS? if c c WHOLE c CURSOR:POSITION PAST-REF CURSOR:SEEK then ;
 \ The next key of a dictionary and true, or its >> and false.
 : KEY? ( ^CURSOR:cursor -- str bool )
    TEXT {: key:str :} key s" >>" STR:= if key false exit then
    key STR:LEN 0= if E-SYNTAX throw then key 0 AT 47 <> if E-SYNTAX throw then key true ;
-public
-\ Borrow the next complete object value, not its enclosing whitespace.
-\ Containers and indirect references are consumed in one traversal.
-: VALUE ( ^CURSOR:cursor -- str )
-   {: c:^ :} c TOKEN drop {: first:str :}
+\ The value whose first token, FIRST, the cursor has just passed.
+: VALUE-FROM ( ^CURSOR:cursor str -- str )
+   {: c:^ first:str :}
    first STR:LEN 0= first s" ]" STR:= or first s" >>" STR:= or if E-SYNTAX throw then
    c CURSOR:POSITION first STR:LEN - {: at:n :}
    c first VALUE-REST c at c CURSOR:POSITION at - CURSOR:SLICE ;
+public
+\ Borrow the next complete object value, not its enclosing whitespace.
+\ Containers and indirect references are consumed in one traversal.
+: VALUE ( ^CURSOR:cursor -- str ) {: c:^ :} c c TEXT VALUE-FROM ;
 \ Stream a dictionary's top-level key/value pairs. Both spans borrow
 \ the immutable object; the callback must not move the dictionary cursor.
 : DICT-EACH ( ^CURSOR:cursor [ str str -- ] -- )
@@ -787,6 +811,24 @@ private
 : RESOLVED ( ^index str ^CURSOR:cursor -- str )
    {: ix:^ raw:str c:^ :} raw raw STR:LEN 1- AT 82 <> if raw exit then
    ix raw c RESOLVE c VALUE ;
+public
+\ The next element of the array the cursor is in, as the value it stands for,
+\ or ] at the array's end. A reference is followed as RESOLVE follows it, and
+\ the cursor then stands after it in the array.
+: ELEMENT ( ^index ^CURSOR:cursor -- str )
+   {: ix:^ c:^ :} c WHOLE {: s:str :}
+   s c CURSOR:POSITION PAST-LAYOUT {: at:n :} s at PAST-INTEGER {: end:n :}
+   end at = if c at CURSOR:SEEK
+      c TEXT dup s" ]" STR:= if exit then {: first:str :} c first VALUE-FROM exit
+   then
+   s end PAST-REF {: past:n :} s at past at - STR:SLICE {: raw:str :}
+   past end = if raw else ix raw c RESOLVE c VALUE s c CURSOR:INIT then
+   c past CURSOR:SEEK ;
+private
+\ A value that is null, or refers to it, leaves what the page inherits.
+: INHERITABLE! ( ^index str ^CURSOR:cursor ^str -- )
+   {: ix:^ value:str c:^ slot:^ :}
+   ix value c RESOLVE c TEXT s" null" STR:= 0= if value slot ! then ;
 STRUCTURE catalog OPAQUE DERIVE addr
    FIELD pages reference
    FIELD typed bool
@@ -816,9 +858,9 @@ STRUCTURE catalog OPAQUE DERIVE addr
    key s" /Count" NAME= if f PAGE-FRAME-COUNT @ -1 <> if E-SYNTAX throw then
       ix value c RESOLVED UNSIGNED f PAGE-FRAME-COUNT ! exit then
    value s" null" STR:= if exit then
-   key s" /Resources" NAME= if value p PDF-PAGE:RESOURCES ! exit then
-   key s" /MediaBox" NAME= if value p PDF-PAGE:MEDIA-BOX ! exit then
-   key s" /CropBox" NAME= if value p PDF-PAGE:CROP-BOX ! exit then
+   key s" /Resources" NAME= if ix value c p PDF-PAGE:RESOURCES INHERITABLE! exit then
+   key s" /MediaBox" NAME= if ix value c p PDF-PAGE:MEDIA-BOX INHERITABLE! exit then
+   key s" /CropBox" NAME= if ix value c p PDF-PAGE:CROP-BOX INHERITABLE! exit then
    key s" /Rotate" NAME= if value p PDF-PAGE:ROTATE ! exit then
    key s" /Contents" NAME= if value p PDF-PAGE:CONTENTS ! exit then ;
 : CURSOR-IN ( ^ARENA:arena -- ^CURSOR:cursor ) ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW ;

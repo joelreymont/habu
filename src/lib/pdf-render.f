@@ -385,16 +385,17 @@ STRUCTURE annotation OPAQUE DERIVE addr
 : ANNOTATION-VALUE ( ^PDF:index str ^CURSOR:cursor -- str )
    {: ix:^ raw:str c:^ :} raw STR:LEN 0= raw s" null" STR:= or if s" " exit then
    ix raw c PDF:RESOLVE c PDF:VALUE dup s" null" STR:= if drop s" " then ;
-: FINITE-REAL ( ^CURSOR:cursor -- r )
-   PDF:TOKEN drop PDF:REAL dup FMATH:FINITE? 0= if PDF:E-SYNTAX throw then ;
-: ANNOTATION-RECT-CHECK ( str ^CURSOR:cursor -- )
-   {: raw:str c:^ :} raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
-   4 0 ?do c FINITE-REAL drop loop c PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then ;
+\ The next element of an array, a number.
+: FINITE-REAL ( ^PDF:index ^CURSOR:cursor -- r )
+   PDF:ELEMENT PDF:REAL dup FMATH:FINITE? 0= if PDF:E-SYNTAX throw then ;
+: ANNOTATION-RECT-CHECK ( ^PDF:index str ^CURSOR:cursor -- )
+   {: ix:^ raw:str c:^ :} raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   4 0 ?do ix c FINITE-REAL drop loop c PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then ;
 : ZERO-BORDER? ( ^PDF:index ^annotation ^CURSOR:cursor -- bool )
    {: ix:^ p:^ c:^ :}
    ix p ANNOTATION-COLOUR @ c ANNOTATION-VALUE {: colour:str :}
    colour STR:LEN 0<> if colour c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
-      c PDF:TOKEN drop s" ]" STR:= if true exit then then
+      ix c PDF:ELEMENT s" ]" STR:= if true exit then then
    ix p ANNOTATION-STYLE @ c ANNOTATION-VALUE {: style:str :}
    style STR:LEN 0<> if
       ix ix style s" /W" c PDF:MEMBER c ANNOTATION-VALUE
@@ -404,13 +405,13 @@ STRUCTURE annotation OPAQUE DERIVE addr
    ix p ANNOTATION-BORDER @ c ANNOTATION-VALUE {: border:str :}
    border STR:LEN 0= if false exit then border c CURSOR:INIT
    c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
-   2 0 ?do c FINITE-REAL 0.0 f< if PDF:E-SYNTAX throw then loop
-   c FINITE-REAL dup 0.0 f< if PDF:E-SYNTAX throw then 0.0 f= {: zero:bool :}
+   2 0 ?do ix c FINITE-REAL 0.0 f< if PDF:E-SYNTAX throw then loop
+   ix c FINITE-REAL dup 0.0 f< if PDF:E-SYNTAX throw then 0.0 f= {: zero:bool :}
    c PDF:TOKEN drop s" ]" STR:= zero and ;
 : ANNOTATION-CHECK ( ^PDF:index str ^annotation ^CURSOR:cursor -- )
    {: ix:^ raw:str p:^ c:^ :} p ANNOTATION-RESET
    ix raw c PDF:RESOLVE c [: p ANNOTATION-FIELD ;] PDF:DICT-EACH
-   ix p ANNOTATION-RECT @ c ANNOTATION-VALUE c ANNOTATION-RECT-CHECK
+   ix ix p ANNOTATION-RECT @ c ANNOTATION-VALUE c ANNOTATION-RECT-CHECK
    ix p ANNOTATION-SUBTYPE @ c ANNOTATION-VALUE {: subtype:str :}
    subtype STR:LEN 1 <= if PDF:E-SYNTAX throw then subtype STR:DATA c@ 47 <> if PDF:E-SYNTAX throw then
    ix p ANNOTATION-FLAGS @ c ANNOTATION-VALUE dup STR:LEN 0= if drop 0 else PDF:UNSIGNED then {: flags:n :}
@@ -432,10 +433,9 @@ STRUCTURE annotation OPAQUE DERIVE addr
    a ARENA:ALLOCATOR {: al:^ :}
    al [type] CURSOR:cursor ALLOC:NEW {: value:^ :}
    al [type] annotation ALLOC:NEW {: record:^ :}
-   begin 0 TASK:HALT-UNWIND c CURSOR:POSITION {: at:n :}
-      c PDF:TOKEN drop s" ]" STR:= if exit then c at CURSOR:SEEK
-      ix c PDF:VALUE record value ANNOTATION-CHECK
-   again ;
+   begin 0 TASK:HALT-UNWIND ix c PDF:ELEMENT {: entry:str :}
+      entry s" ]" STR:= 0= while ix entry record value ANNOTATION-CHECK
+   repeat ;
 public
 : CHECK-ANNOTATIONS ( ^PDF:index ^PDF:page ^ARENA:arena -- )
    {: ix:^ p:^ a:^ :} ix p a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW a ANNOTATIONS-IN ;

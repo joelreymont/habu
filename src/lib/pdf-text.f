@@ -409,27 +409,26 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
 : EXT-DEFAULT ( bool -- ) 0= if PDF:E-STREAM-FORM throw then ;
 : EXT-ALPHA ( str -- r ) PDF:REAL dup 0.0 f< over 1.0 f> or if PDF:E-SYNTAX throw then ;
 : EXT-ENUM ( str -- n ) PDF:UNSIGNED dup 2 > if PDF:E-SYNTAX throw then ;
-: EXT-BLEND? ( str ^CURSOR:cursor -- bool )
-   {: raw:str c:^ :}
+\ The next element of the array the page's cursor is in.
+: ELEMENT ( ^page-state -- str ) {: s:^ :} s PAGE-STATE-INDEX @ s PAGE-STATE-CURSOR @ PDF:ELEMENT ;
+: EXT-BLEND? ( str ^page-state -- bool )
+   {: raw:str s:^ :} s PAGE-STATE-CURSOR @ {: c:^ :}
    raw s" /Normal" PDF:NAME= raw s" /Compatible" PDF:NAME= or if true exit then
    raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if false exit then
-   c PDF:TOKEN drop {: first:str :}
-   first s" /Normal" PDF:NAME= first s" /Compatible" PDF:NAME= or {: normal:bool :}
-   begin c PDF:TOKEN {: next:str kind:PDF:token-kind :}
-      next s" ]" STR:= if c PDF:TOKEN drop STR:LEN 0= normal and exit then
-      kind KIND 2 <> if false exit then
+   s ELEMENT {: first:str :}
+   first s" /Normal" PDF:NAME= first s" /Compatible" PDF:NAME= or 0= if false exit then
+   begin s ELEMENT {: next:str :}
+      next s" ]" STR:= if c PDF:TOKEN drop STR:LEN 0= exit then
+      next s" /" STR:STARTS-WITH? 0= if false exit then
    again ;
 : EXT-DASH ( str ^page-state -- ^VEC:vector<r> r )
    {: raw:str s:^ :} s PAGE-STATE-CURSOR @ {: c:^ :}
    raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
-   c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
-   s PAGE-STATE-OWNER @ ARENA:ALLOCATOR 0 [type] r VEC:NEW {: values:^ :}
-   begin c PDF:TOKEN {: token:str kind:PDF:token-kind :} kind KIND 6 <> while
-      kind KIND 1 <> if PDF:E-SYNTAX throw then token PDF:REAL values VEC:PUSH !
-   repeat
-   c PDF:TOKEN {: phase-value:str phase-kind:PDF:token-kind :}
-   phase-kind KIND 1 <> if PDF:E-SYNTAX throw then phase-value PDF:REAL {: phase:r :}
+   s ELEMENT {: dash:str :} s ELEMENT PDF:REAL {: phase:r :}
    c PDF:TOKEN drop s" ]" STR:= 0= c PDF:TOKEN drop STR:LEN 0<> or if PDF:E-SYNTAX throw then
+   dash c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   s PAGE-STATE-OWNER @ ARENA:ALLOCATOR 0 [type] r VEC:NEW {: values:^ :}
+   begin s ELEMENT dup s" ]" STR:= 0= while PDF:REAL values VEC:PUSH ! repeat drop
    values phase DASH-CHECK
    values VEC:COUNT 0= if NULL-PTR 0.0 else values phase then ;
 : EXT-MEMBER ( str str str ^ext-state ^page-state -- )
@@ -447,7 +446,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    key s" /FL" PDF:NAME= if value PDF:REAL dup 0.0 f< over 100.0 f> or if PDF:E-SYNTAX throw then ext EXT-STATE-FLATNESS ! 16 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
    key s" /CA" PDF:NAME= if value EXT-ALPHA ext EXT-STATE-STROKE-ALPHA ! 64 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
    key s" /ca" PDF:NAME= if value EXT-ALPHA ext EXT-STATE-FILL-ALPHA ! 128 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
-   key s" /BM" PDF:NAME= if value s PAGE-STATE-CURSOR @ EXT-BLEND? EXT-DEFAULT exit then
+   key s" /BM" PDF:NAME= if value s EXT-BLEND? EXT-DEFAULT exit then
    key s" /SMask" PDF:NAME= if value s" /None" PDF:NAME= EXT-DEFAULT exit then
    key s" /AIS" PDF:NAME= key s" /OP" PDF:NAME= or key s" /op" PDF:NAME= or key s" /SA" PDF:NAME= or
    if value s" false" STR:= EXT-DEFAULT exit then
@@ -542,9 +541,8 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    s PAGE-STATE-CURSOR @ {: c:^ :}
    s PAGE-STATE-INDEX @ raw c PDF:RESOLVE
    c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
-   c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL
-   c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL
-   c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL
+   s ELEMENT PDF:REAL s ELEMENT PDF:REAL s ELEMENT PDF:REAL
+   s ELEMENT PDF:REAL s ELEMENT PDF:REAL s ELEMENT PDF:REAL
    c PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then PDF--GRAPHICS-MATRIX:MAKE ;
 
 : BBOX ( str ^page-state -- box )
@@ -553,8 +551,8 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    s PAGE-STATE-CURSOR @ {: c:^ :}
    s PAGE-STATE-INDEX @ raw c PDF:RESOLVE
    c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
-   c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL
-   c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL {: x0:r y0:r x1:r y1:r :}
+   s ELEMENT PDF:REAL s ELEMENT PDF:REAL s ELEMENT PDF:REAL s ELEMENT PDF:REAL
+   {: x0:r y0:r x1:r y1:r :}
    x0 x1 f> y0 y1 f> or if PDF:E-SYNTAX throw then
    c PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then x0 y0 x1 y1 BOX-MAKE ;
 : IMAGE-SIDE ( str ^page-state -- n )

@@ -40,8 +40,8 @@ private
 : BOX ( ^PDF:index str ^CURSOR:cursor -- r r r r )
    {: ix:^ raw:str c:^ :}
    ix raw c PDF:RESOLVE c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
-   c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL
-   c PDF:TOKEN drop PDF:REAL c PDF:TOKEN drop PDF:REAL {: x0:r y0:r x1:r y1:r :}
+   ix c PDF:ELEMENT PDF:REAL ix c PDF:ELEMENT PDF:REAL
+   ix c PDF:ELEMENT PDF:REAL ix c PDF:ELEMENT PDF:REAL {: x0:r y0:r x1:r y1:r :}
    c PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then
    x0 x1 FMATH:FMIN y0 y1 FMATH:FMIN x0 x1 FMATH:FMAX y0 y1 FMATH:FMAX ;
 : NUMBER ( ^PDF:index str r ^CURSOR:cursor -- r )
