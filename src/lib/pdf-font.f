@@ -4,6 +4,7 @@
 \ Unsupported encodings and other missing representations are explicit errors.
 require src/lib/pdf.f
 require src/lib/pdf-cmap.f
+require src/lib/pdf-type3.f
 require src/lib/pdf-sfnt.f
 require src/lib/pdf-encoding.f
 require src/lib/glyph-names.f
@@ -89,6 +90,8 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD cid-presence ^VEC:vector<u8>
    FIELD gids str
    FIELD native option<FONT:font>
+   FIELD charprocs str
+   FIELD type3 ^VEC:vector<^PDF-TYPE3:glyph>
 ;STRUCTURE
 public
 STRUCTURE fonts OPAQUE DERIVE addr
@@ -106,6 +109,7 @@ STRUCTURE fonts OPAQUE DERIVE addr
    FIELD joined ^VEC:vector<u8>
    FIELD carry-show n
    FIELD carry-font n
+   FIELD type3-work ^ARENA:arena
 ;STRUCTURE
 private
 : CURSOR ( ^fonts -- ^CURSOR:cursor ) FONTS-CURSOR @ ;
@@ -342,6 +346,30 @@ private
       none OF PDF:E-STREAM-FORM throw ENDOF
       some OF p FACE-ENCODING ! ENDOF
    ;MATCH ;
+: TYPE3! ( str ^face ^fonts -- )
+   {: dict:str p:^ f:^ :}
+   f CURSOR {: c:^ :}
+   f FONTS-INDEX @ dict s" /FontMatrix" f LOOK c PDF:RESOLVE
+   c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   c PDF:TOKEN drop PDF:REAL s" 0.001" PDF:REAL f= c PDF:TOKEN drop PDF:REAL 0.0 f= and
+   c PDF:TOKEN drop PDF:REAL 0.0 f= and c PDF:TOKEN drop PDF:REAL s" 0.001" PDF:REAL f= and
+   c PDF:TOKEN drop PDF:REAL 0.0 f= and c PDF:TOKEN drop PDF:REAL 0.0 f= and
+   c PDF:TOKEN drop s" ]" STR:= and 0= if PDF:E-STREAM-FORM throw then
+   f FONTS-INDEX @ dict s" /FontBBox" f LOOK c PDF:RESOLVE
+   c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   c PDF:TOKEN drop PDF:REAL {: x0:r :} c PDF:TOKEN drop PDF:REAL {: y0:r :}
+   c PDF:TOKEN drop PDF:REAL {: x1:r :} c PDF:TOKEN drop PDF:REAL {: y1:r :}
+   c PDF:TOKEN drop s" ]" STR:= 0= x0 x1 f> or y0 y1 f> or if PDF:E-SYNTAX throw then
+   dict s" /CharProcs" f LOOK {: chars:str :} chars STR:LEN 0= if PDF:E-SYNTAX throw then
+   chars p FACE-CHARPROCS !
+   dict p f ENCODING! p FACE-BASE-ENCODING @ {: base:str :}
+   base STR:LEN 0= if p FACE-DIFFERENCES @ NULL-PTR = if PDF:E-STREAM-FORM throw then
+   else base s" /StandardEncoding" PDF:NAME= if 1 p FACE-STANDARD-ENCODING !
+   else base s" /MacRomanEncoding" PDF:NAME= if 4 p FACE-STANDARD-ENCODING !
+   else base s" /WinAnsiEncoding" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then p WINANSI! then then then
+   dict p f WIDTHS
+   f FONTS-OWNER @ ARENA:ALLOCATOR 256 [type] ^PDF-TYPE3:glyph VEC:NEW-N p FACE-TYPE3 !
+   p FACE-BASE-NAME @ STR:LEN 0= if dict s" /Name" f LOOK p FACE-BASE-NAME ! then ;
 \ PDF's fourteen standard faces use these metric-compatible
 \ URW Base35 files. No arbitrary font-name substitution is performed.
 : STANDARD-FILE ( str -- str )
@@ -430,12 +458,13 @@ private
    dict s" /BaseFont" f LOOK p FACE-BASE-NAME !
    false p FACE-COMPOSITE !
    subtype s" /Type0" PDF:NAME= if dict p f COMPOSITE
+   else subtype s" /Type3" PDF:NAME= if dict p f TYPE3!
    else
       subtype s" /Type1" PDF:NAME= subtype s" /TrueType" PDF:NAME= or
       subtype s" /MMType1" PDF:NAME= or 0= if PDF:E-STREAM-FORM throw then
       subtype s" /TrueType" PDF:NAME= if dict p f SIMPLE-FILE!
       else dict p f ENCODING! subtype s" /Type1" PDF:NAME= if dict p f POSTSCRIPT! then then
-      dict p f WIDTHS dict p f METRICS! then
+      dict p f WIDTHS dict p f METRICS! then then
 
    p f FINISH-DIFFS
    dict s" /ToUnicode" f LOOK {: cmap:str :}
@@ -443,7 +472,7 @@ private
       f FONTS-INDEX @ cmap f CURSOR PDF:REF-OF f FONTS-OWNER @ PDF-CMAP:READ p FACE-UNICODE !
       false p FACE-ANSI !
    else
-      p FACE-COMPOSITE @ p FACE-SYMBOLIC @ or if PDF:E-STREAM-FORM throw then
+      p FACE-COMPOSITE @ p FACE-SYMBOLIC @ or p FACE-TYPE3 @ NULL-PTR <> or if PDF:E-STREAM-FORM throw then
       p FACE-BUILTIN @ if true p FACE-ANSI ! else
       p FACE-STANDARD-ENCODING @ 0= if p FACE-BASE-ENCODING @ s" /WinAnsiEncoding" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then then
       p FACE-STANDARD-ENCODING @ 0= if p WINANSI! then true p FACE-ANSI ! then
@@ -772,13 +801,31 @@ private
       else 2drop PDF:E-STREAM-FORM throw then else drop then else drop then
    loop
    0 p FACE-FIRST ! widths p FACE-WIDTHS ! p FACE-DIFFERENCES @ NULL-PTR = if widths slot ! then ;
+private
+: TYPE3-WORK ( ^fonts -- ^ARENA:arena )
+   {: f:^ :} f FONTS-TYPE3-WORK @ dup NULL-PTR = if drop ARENA:NEW dup f FONTS-TYPE3-WORK ! then ;
+: TYPE3-GLYPH ( ^face n ^fonts -- ^PDF-TYPE3:glyph )
+   {: p:^ code:n f:^ :}
+   code 0< code 255 > or if PDF:E-REFERENCE throw then
+   p FACE-TYPE3 @ code VEC:AT {: slot:^ :} slot @ dup NULL-PTR <> if exit then drop
+   code p FACE-FIRST @ - {: at:n :}
+   at 0< at p FACE-WIDTHS @ VEC:COUNT >= or if PDF:E-STREAM-FORM throw then
+   p code DIFF-NAME dup STR:LEN 0= if drop
+      p FACE-BASE-ENCODING @ STR:LEN 0= if PDF:E-STREAM-FORM throw then p code BASE-GLYPH-NAME then {: name:str :}
+   name STR:LEN 0= if PDF:E-STREAM-FORM throw then
+   SB-RESET s" /" SB-APPEND name SB-APPEND
+   p FACE-CHARPROCS @ SB$ f LOOK {: raw:str :} raw STR:LEN 0= if PDF:E-STREAM-FORM throw then
+   raw f CURSOR PDF:REF-OF p FACE-WIDTHS @ at VEC:AT @ f FONTS-OWNER @ PDF-TYPE3:NEW dup slot ! ;
 public
+: TYPE3? ( ^fonts n -- bool )
+   FONT-AT FACE-TYPE3 @ NULL-PTR <> ;
 \ Glyph geometry follows the declared CID map or the nonsymbolic embedded
 \ TrueType font’s WinAnsi cmap, or a standard face’s encoding; never
 \ the text-extraction ToUnicode map.
 : GLYPH-BOUNDS ( ^fonts n n -- n n n n n bool )
    {: f:^ id:n code:n :} f id FONT-AT {: p:^ :}
    p FACE-READY @ 0= if PDF:E-REFERENCE throw then
+   p FACE-TYPE3 @ NULL-PTR <> if f FONTS-INDEX @ p code f TYPE3-GLYPH f TYPE3-WORK PDF-TYPE3:BOUNDS exit then
    p f GEOMETRY MATCH option
       none OF 0 0 0 0 0 false ENDOF
       some OF {: native:FONT:font :}
@@ -791,6 +838,7 @@ public
    {: f:^ id:n code:n o:^ context:^ sink :}
    f id FONT-AT {: p:^ :}
    p FACE-READY @ 0= if PDF:E-REFERENCE throw then
+   p FACE-TYPE3 @ NULL-PTR <> if f FONTS-INDEX @ p code f TYPE3-GLYPH context sink f TYPE3-WORK PDF-TYPE3:OUTLINE 1000 true exit then
    p f GEOMETRY MATCH option
       none OF 0 false ENDOF
       some OF {: native:FONT:font :}
@@ -800,6 +848,7 @@ public
 : UNITS ( ^fonts n -- n bool )
    {: f:^ id:n :} f id FONT-AT {: p:^ :}
    p FACE-READY @ 0= if PDF:E-REFERENCE throw then
+   p FACE-TYPE3 @ NULL-PTR <> if 1000 true exit then
    p f GEOMETRY MATCH option none OF 0 false ENDOF some OF FONT:UNITS true ENDOF ;MATCH ;
 \ A renderer must establish composite glyph availability even when the
 \ current show paints no pixels: its advance can move later visible text.
@@ -820,7 +869,8 @@ public
    loop
    f FONTS-STANDARD @ {: standard:^ :}
    standard VEC:COUNT 0 ?do standard i VEC:AT STANDARD-FACE-NATIVE @ FONT:CLOSE loop
-   standard 0 VEC:RESIZE-N ;
+   standard 0 VEC:RESIZE-N
+   f FONTS-TYPE3-WORK @ dup NULL-PTR <> if ARENA:RELEASE NULL-PTR f FONTS-TYPE3-WORK ! else drop then ;
 private
 : WIDTH ( ^face n -- r )
    {: p:^ code:n :} p FACE-COMPOSITE @ if p code CID-WIDTH exit then

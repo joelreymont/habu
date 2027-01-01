@@ -1106,8 +1106,43 @@ EXPORT FONT:FONT>N
    3 5 9 2 true false SCALED
    [: 2 2 5 3 false false -1 a SCALED-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
    [: 5 3 2 2 true true 1 a SCALED-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
+: TYPE3-A$ ( -- str ) s" 500 0 0 0 400 600 d1 0 0 400 600 re f" ;
+: TYPE3-B$ ( -- str ) s" 650 0 100 0 500 650 d1 q 1 0 0 1 100 0 cm 0 0 m 400 0 l 200 650 l h f Q" ;
+: TYPE3-DOC ( str str ^ARENA:arena -- ^PDF:index )
+   {: body:str first:str a:^ :}
+   body first TYPE3-B$ s" [0.001 0 0 0.001 0 0]" s" [0 0 500 650]" a PDF-FIXTURE:TYPE3-DOCUMENT VEC:BYTES a PDF:INDEX ;
+: TYPE3-G ( str n r r r ^VEC:vector<u8> -- )
+   {: raw:str code:n off:r width:r step:r out:^ :}
+   code 65 = if raw s" A" STR:= off 0.0 f= and width 50.0 f= and step 50.0 f= and TTRUE
+   else code 66 T= raw s" B" STR:= off 50.0 f= and width 65.0 f= and step 65.0 f= and TTRUE then
+   raw out VEC:APPEND ;
+: TYPE3-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   s" /F1" p PDF-PAGE:RESOURCES @ fonts PDF-FONT:RESOLVE {: id:n :}
+   fonts id PDF-FONT:TYPE3? TTRUE
+   fonts id 65 PDF-FONT:GLYPH-BOUNDS TTRUE 1000 T= 600 T= 400 T= 0 T= 0 T=
+   fonts id 66 PDF-FONT:GLYPH-BOUNDS TTRUE 1000 T= 650 T= 500 T= 0 T= 100 T=
+   [: ix p [: fonts PDF-FONT:RESOLVE ;] [: drop fonts [: out TYPE3-G ;] PDF-FONT:GLYPHS-EACH ;] PDF-TEXT:TEXT-EACH ;]
+   [: fonts PDF-FONT:CLOSE ;] finally out VEC:BYTES s" AB" T$= ;
+: TYPE3-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" 1 0 0 rg BT /F1 100 Tf 1 0 0 1 10 10 Tm (AB) Tj ET" TYPE3-A$ a TYPE3-DOC {: ix:^ :}
+   ix [: ix swap a TYPE3-PAGE ;] PDF:PAGES-EACH 1 T=
+   ix a RENDER RASTER:PIXELS 2drop drop {: raster:str :}
+   s" 1 0 0 rg 10 10 40 60 re f 70 10 m 110 10 l 90 75 l h f" a DOC a RENDER RASTER:PIXELS 2drop drop raster T$=
+   s" 1 0 0 rg BT /F1 100 Tf 3 Tr 1 0 0 1 10 10 Tm (AB) Tj ET" TYPE3-A$ a TYPE3-DOC a RENDER RASTER:PIXELS 2drop drop raster T$=
+   [: s" BT /F1 100 Tf (A) Tj ET" s" 500 0 d0 0 0 400 600 re f" a TYPE3-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" BT /F1 100 Tf (A) Tj ET" s" 501 0 0 0 400 600 d1 0 0 400 600 re f" a TYPE3-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" BT /F1 100 Tf (A) Tj ET" s" 500 0 0 0 400 600 d1 0 0 400 600 re f*" a TYPE3-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" BT /F1 100 Tf (A) Tj ET" s" 500 0 0 0 10 10 d1 0 0 400 600 re f" a TYPE3-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" BT /F1 100 Tf (A) Tj ET" TYPE3-A$ TYPE3-B$ s" [0.001 0 0 0.001 0 0]" s" /Bogus"
+      a PDF-FIXTURE:TYPE3-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" BT /F1 100 Tf (A) Tj ET" TYPE3-A$ TYPE3-B$ s" [0.001 0 0 0.001 0 0]" s" [20 0 10 650]"
+      a PDF-FIXTURE:TYPE3-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" BT /F1 100 Tf (A) Tj ET" s" 500 0 0 0 400 600 d1 0 0 400 600 re f 0 0 200 300 re f" a TYPE3-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE

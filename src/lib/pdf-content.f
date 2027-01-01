@@ -322,15 +322,14 @@ public
 : OPERATORS-STREAMED ( ^PDF:index ^PDF:page [ str ^stream -- ] -- )
    {: ix:^ p:^ sink :} ARENA:NEW {: a:^ :}
    [: ix p sink a STREAM-PAGE ;] [: a ARENA:RELEASE ;] finally ;
-private
-: STREAM-FORM ( ^PDF:index PDF:reference [ str ^stream -- ] ^ARENA:arena -- )
+public
+: FORM-OPERATORS-IN ( ^PDF:index PDF:reference [ str ^stream -- ] ^ARENA:arena -- )
    {: ix:^ ref:PDF:reference sink a:^ :} a STREAM-NEW {: s:^ :} a PDF:LEXER {: l:^ :}
    ix ref [: l swap [: s sink STREAM-TOKEN ;] PDF:FEED-TOKEN-PARTS ;] PDF:STREAM-EACH drop
    l [: s sink STREAM-TOKEN ;] PDF:FINISH-FRAGMENTS s STREAM-DONE ;
-public
 : FORM-OPERATORS-STREAMED ( ^PDF:index PDF:reference [ str ^stream -- ] -- )
    {: ix:^ ref:PDF:reference sink :} ARENA:NEW {: a:^ :}
-   [: ix ref sink a STREAM-FORM ;] [: a ARENA:RELEASE ;] finally ;
+   [: ix ref sink a FORM-OPERATORS-IN ;] [: a ARENA:RELEASE ;] finally ;
 private
 8192 constant DECODE-PIECE
 ENUM decode-mode normal escaped octal cr escaped-cr ;ENUM
@@ -460,4 +459,13 @@ public
    {: s:^ o:^ scratch:^ number:^ :}
    o OPERANDS-BUF @ 0 VEC:RESIZE-N o OPERANDS-ITEMS @ 0 VEC:RESIZE-N scratch 0 VEC:RESIZE-N
    number PDF:DECIMAL-RESET s [: o scratch number FIXED-PIECE ;] STREAM-EACH ;
+private
+: NUMBER-PIECE ( str PDF:token-kind bool ^operands ^VEC:vector<u8> ^PDF:decimal -- )
+   {: part:str kind:PDF:token-kind final:bool o:^ scratch:^ number:^ :}
+   kind KIND-ID 1 <> if PDF:E-SYNTAX throw then part kind final o scratch number FIXED-PIECE ;
+public
+: NUMBER-OPERANDS ( ^stream ^operands ^VEC:vector<u8> ^PDF:decimal -- )
+   {: s:^ o:^ scratch:^ number:^ :}
+   o OPERANDS-BUF @ 0 VEC:RESIZE-N o OPERANDS-ITEMS @ 0 VEC:RESIZE-N scratch 0 VEC:RESIZE-N
+   number PDF:DECIMAL-RESET s [: o scratch number NUMBER-PIECE ;] STREAM-EACH ;
 ;package
