@@ -1,4 +1,4 @@
-\ TIFF 6.0 ordinary single-image chunky strips and tiles. Metadata borrows the source
+\ TIFF 6.0 ordinary single-image strips and tiles. Metadata borrows the source
 \ directory/arrays, pixel fragments are bounded even for wide rows. The
 \ decoder does not copy strips/tiles or retain a raster. Tiled images use
 \ anonymous tile-band byte spools for bounded row reconstruction. Unsupported topology,
@@ -16,6 +16,7 @@ require src/lib/ccitt.f
 require src/lib/fs-anchored.f
 require src/lib/fs-mutate.f
 require src/lib/fd.f
+require src/lib/vector.f
 
 package TIFF
 public
@@ -46,6 +47,7 @@ STRUCTURE image OPAQUE DERIVE addr
    FIELD photo n
    FIELD samples n
    FIELD planar n
+   FIELD separate bool
    FIELD orientation n
    FIELD predictor n
    FIELD fill-order n
@@ -140,7 +142,7 @@ private
    true g IMAGE-TILED ! ;
 : ORGANIZATION ( ^image -- ) {: g:^ :}
    g IMAGE-WIDTH @ 0= g IMAGE-HEIGHT @ 0= or g IMAGE-ROWS @ 0= or if E-DATA throw then
-   g IMAGE-PLANAR @ 1 <> g IMAGE-ORIENTATION @ 1 <> or if E-FORM throw then
+   g IMAGE-PLANAR @ dup 1 <> swap 2 <> and g IMAGE-ORIENTATION @ 1 <> or if E-FORM throw then
    g IMAGE-PHOTO @ case
       0 OF 1 ENDOF 1 OF 1 ENDOF 2 OF 3 ENDOF 3 OF 1 ENDOF E-FORM throw
    endcase {: base:n :}
@@ -151,6 +153,7 @@ private
       g IMAGE-PHOTO @ 3 = if E-FORM throw then true g IMAGE-ALPHA !
    then
    g IMAGE-SAMPLES @ base g IMAGE-ALPHA @ if 1+ then <> if E-FORM throw then
+   g IMAGE-PLANAR @ 2 = g IMAGE-SAMPLES @ 1 > and g IMAGE-SEPARATE !
    g SAMPLE-BITS {: bits:n :} bits g IMAGE-BITS !
    bits 1 = bits 2 = or bits 4 = or bits 8 = or bits 16 = or 0= if E-FORM throw then
    base 1 > g IMAGE-ALPHA @ or bits 8 < and if E-FORM throw then
@@ -178,10 +181,11 @@ private
       g TILE-COUNT
    else g IMAGE-HEIGHT @ 1- g IMAGE-ROWS @ / 1+ then {: n:n :}
    g g IMAGE-OFFSETS @ ARRAY {: off:n unit:n have:n :}
-   have n <> if E-DATA throw then
+   n g IMAGE-SEPARATE @ if g IMAGE-SAMPLES @ * then {: total:n :}
+   have total <> if E-DATA throw then
    g off have unit * SLICE g IMAGE-OFFSET-DATA ! unit g IMAGE-OFFSET-UNIT !
    g g IMAGE-SIZES @ ARRAY {: sizes:n size-unit:n size-count:n :}
-   size-count n <> if E-DATA throw then
+   size-count total <> if E-DATA throw then
    g sizes size-count size-unit * SLICE g IMAGE-SIZE-DATA ! size-unit g IMAGE-SIZE-UNIT ! n g IMAGE-STRIPS ! ;
 public
 : OPEN ( str ^ARENA:arena -- ^image ) {: s:str ar:^ :}
@@ -286,35 +290,79 @@ STRUCTURE reader DERIVE addr
          r READER-HELD @ target = if r r READER-RAW @ target >str sink PAINT r target ADVANCE then
       then at n +
    again ;
-: PACKBITS ( ^reader str [ str str -- ] -- ) {: r:^ data:str sink :}
-   0 begin {: at:n :}
-      at data STR:LEN = if exit then
-      data STR:DATA at + c@ {: code:n :}
-      code 128 < if
-         code 1+ {: n:n :} n data STR:LEN at 1+ - > if E-DATA throw then
-         r data at 1+ n STR:SLICE sink FEED at n 1+ +
-      else code 128 = if at 1+ else
-         at 1+ data STR:LEN >= if E-DATA throw then
-         257 code - {: n:n :} data STR:DATA at 1+ + c@ {: v:n :}
-         v >U8 r READER-DECODED @ n SPAN:MAKE SPAN:FILL
-         r r READER-DECODED @ n >str sink FEED at 2 +
-      then then
+STRUCTURE pull DERIVE addr
+   FIELD data str
+   FIELD codec n
+   FIELD input-pos n
+   FIELD done bool
+   FIELD pending n
+   FIELD repeated bool
+   FIELD value n
+   FIELD lzw nullable<LZW:decoder>
+   FIELD zlib nullable<ZLIB:zstream>
+;STRUCTURE
+CAST: >PULL ( ^u8 -- ^pull )
+: PULL-DISPOSE ( ^u8 -- )
+   >PULL PULL-ZLIB @ MATCH nullable none OF ENDOF some OF ZLIB:INFLATE-CLOSE ENDOF ;MATCH ;
+: OPEN-PULL ( str n ^ARENA:arena -- ^pull ) {: data:str codec:n ar:^ :}
+   ar [type] pull width>n ['] PULL-DISPOSE ARENA:ALLOC-DISPOSE drop >PULL {: p:^ :}
+   data p PULL-DATA ! codec p PULL-CODEC !
+   0 p PULL-INPUT-POS ! false p PULL-DONE ! 0 p PULL-PENDING !
+   false p PULL-REPEATED ! 0 p PULL-VALUE ! NULLABLE:NONE p PULL-LZW ! NULLABLE:NONE p PULL-ZLIB !
+   codec 5 = if 1 ar LZW:OPEN NULLABLE:SOME p PULL-LZW ! then
+   codec 8 = codec 32946 = or if ZLIB:INFLATE-FRAMED-OPEN NULLABLE:SOME p PULL-ZLIB ! then p ;
+: RAW-PULL ( ^pull ^u8 n -- n ) {: p:^ dest:^ room:n :}
+   p PULL-DATA @ {: data:str :} p PULL-INPUT-POS @ {: at:n :}
+   data STR:LEN at - room min {: n:n :}
+   data STR:DATA at + dest n BYTE-COPY n p PULL-INPUT-POS +!
+   p PULL-INPUT-POS @ data STR:LEN = if true p PULL-DONE ! then n ;
+: PACK-PACKET ( ^pull -- ) {: p:^ :}
+   p PULL-DATA @ {: data:str :}
+   begin p PULL-INPUT-POS @ data STR:LEN < while
+      data STR:DATA p PULL-INPUT-POS @ + c@ {: code:n :} 1 p PULL-INPUT-POS +!
+      code 128 <> if
+         code 128 < if
+            code 1+ {: count:n :} count data STR:LEN p PULL-INPUT-POS @ - > if E-DATA throw then
+            count p PULL-PENDING ! false p PULL-REPEATED !
+         else
+            p PULL-INPUT-POS @ data STR:LEN = if E-DATA throw then
+            data STR:DATA p PULL-INPUT-POS @ + c@ p PULL-VALUE ! 1 p PULL-INPUT-POS +!
+            257 code - p PULL-PENDING ! true p PULL-REPEATED !
+         then exit
+      then
+   repeat true p PULL-DONE ! ;
+: PACK-PULL ( ^pull ^u8 n -- n ) {: p:^ dest:^ room:n :}
+   p PULL-PENDING @ 0= if p PACK-PACKET then
+   p PULL-DONE @ if 0 exit then
+   p PULL-PENDING @ room min {: n:n :}
+   p PULL-REPEATED @ if p PULL-VALUE @ >U8 dest n SPAN:MAKE SPAN:FILL
+   else p PULL-DATA @ STR:DATA p PULL-INPUT-POS @ + dest n BYTE-COPY n p PULL-INPUT-POS +! then
+   n negate p PULL-PENDING +! n ;
+: COMPRESSED-PULL ( ^pull ^u8 n -- n ) {: p:^ dest:^ room:n :}
+   p PULL-DATA @ {: data:str :} p PULL-INPUT-POS @ {: at:n :}
+   data at data STR:LEN at - STR:SLICE {: input:str :}
+   dest room SPAN:MAKE {: output:SPAN:span<u8> :}
+   p PULL-CODEC @ 5 = if
+      p PULL-LZW @ MATCH nullable some OF input output LZW:STEP ENDOF none OF E-DATA throw ENDOF ;MATCH
+   else p PULL-ZLIB @ MATCH nullable some OF input output ZLIB:INFLATE-STEP ENDOF none OF E-DATA throw ENDOF ;MATCH then
+   {: used:n n:n done:bool :} used p PULL-INPUT-POS +!
+   done if p PULL-INPUT-POS @ data STR:LEN <> if E-DATA throw then true p PULL-DONE !
+   else used n + 0= if E-DATA throw then then n ;
+: PULL-READ ( ^pull ^u8 n -- n ) {: p:^ dest:^ room:n :}
+   0 begin {: made:n :}
+      made room = p PULL-DONE @ or if made exit then
+      p PULL-CODEC @ case
+         1 OF p dest made + room made - RAW-PULL ENDOF
+         32773 OF p dest made + room made - PACK-PULL ENDOF
+         drop p dest made + room made - COMPRESSED-PULL 0
+      endcase made +
    again ;
-: LZW-IN ( ^reader str [ str str -- ] ^ARENA:arena -- ) {: r:^ data:str sink ar:^ :}
-   1 ar LZW:OPEN {: d:^ :}
-   0 begin {: at:n :}
-      d data at data STR:LEN at - STR:SLICE r READER-DECODED @ WINDOW SPAN:MAKE LZW:STEP {: used:n n:n done:bool :}
+: PULLED ( ^reader str [ str str -- ] ^ARENA:arena -- ) {: r:^ data:str sink ar:^ :}
+   data r READER-IMAGE @ IMAGE-COMPRESSION @ ar OPEN-PULL {: p:^ :}
+   begin p PULL-DONE @ 0= while
+      p r READER-DECODED @ WINDOW PULL-READ {: n:n :}
       r r READER-DECODED @ n >str sink FEED
-      done if at used + data STR:LEN <> if E-DATA throw then exit then
-      used n + 0= if E-DATA throw then at used +
-   again ;
-: FLATE-IN ( ^reader str [ str str -- ] ^ZLIB:zstream -- ) {: r:^ data:str sink d:^ :}
-   0 begin {: at:n :}
-      d data at data STR:LEN at - STR:SLICE r READER-DECODED @ WINDOW SPAN:MAKE ZLIB:INFLATE-STEP {: used:n n:n done:bool :}
-      r r READER-DECODED @ n >str sink FEED
-      done if at used + data STR:LEN <> if E-DATA throw then exit then
-      used n + 0= if E-DATA throw then at used +
-   again ;
+   repeat ;
 : FAX-RUN ( bool n ^reader [ str str -- ] -- ) {: black:bool n:n r:^ sink :}
    black if r READER-IMAGE @ IMAGE-PHOTO @ 0= else r READER-IMAGE @ IMAGE-PHOTO @ 1 = then if 0 else 255 then {: v:n :}
    n begin {: remaining:n :} remaining 0 > while
@@ -335,21 +383,53 @@ STRUCTURE reader DERIVE addr
    data STR:DATA i unit * + g IMAGE-LITTLE @ if
       unit 2 = if LE:U16@ else LE:U32@ then
    else unit 2 = if BE:U16@ else BE:U32@ then then ;
+: STRIP-DATA ( ^image n -- str ) {: g:^ i:n :}
+   g g IMAGE-OFFSET-DATA @ g IMAGE-OFFSET-UNIT @ i STRIP-VALUE
+   g g IMAGE-SIZE-DATA @ g IMAGE-SIZE-UNIT @ i STRIP-VALUE {: at:n bytes:n :}
+   g at bytes SLICE ;
+: PLANAR-CHUNK ( ^reader ^VEC:vector<^pull> n [ str str -- ] -- ) {: r:^ pulls:^ n:n sink :}
+   r READER-IMAGE @ {: g:^ :} g IMAGE-DEPTH @ 8 / {: unit:n :}
+   g IMAGE-COLOURS @ {: colours:n :} colours unit * {: stride:n :}
+   n unit * {: bytes:n :}
+   g IMAGE-SAMPLES @ 0 ?do
+      i {: plane:n :}
+      pulls plane VEC:AT @ r READER-RAW @ bytes PULL-READ bytes <> if E-DATA throw then
+      n 0 ?do
+         r g r READER-RAW @ i unit * + INPUT@ plane PREDICT {: v:n :}
+         plane colours < if
+            colours 1 = if g v SCALED else v then
+            r READER-COLOUR @ i stride * + plane unit * + unit OUTPUT!
+         else v r READER-MASK @ i unit * + unit OUTPUT! then
+      loop
+   loop
+   r READER-COLOUR @ n stride * >str g IMAGE-ALPHA @ if r READER-MASK @ bytes >str else s" " then sink execute ;
+: PLANAR-ROW ( ^reader ^VEC:vector<^pull> [ str str -- ] -- ) {: r:^ pulls:^ sink :}
+   r READER-IMAGE @ {: g:^ :} g IMAGE-COLOURS @ g IMAGE-DEPTH @ 8 / * {: stride:n :}
+   8 0 ?do 0 >U8 r READER-PRIOR @ i + c! loop
+   r READER-WIDTH @ begin {: left:n :} left 0 > while
+      left WINDOW stride / min {: n:n :}
+      r pulls n sink PLANAR-CHUNK left n -
+   repeat ;
+: PLANAR-IN ( ^reader n [ str str -- ] ^ARENA:arena -- ) {: r:^ part:n sink ar:^ :}
+   r READER-IMAGE @ {: g:^ :} ar ARENA:ALLOCATOR g IMAGE-SAMPLES @ [type] ^pull VEC:NEW-N {: pulls:^ :}
+   g IMAGE-SAMPLES @ 0 ?do
+      g i g IMAGE-STRIPS @ * part + STRIP-DATA g IMAGE-COMPRESSION @ ar OPEN-PULL pulls i VEC:AT !
+   loop
+   r READER-ROWS @ 0 ?do r pulls sink PLANAR-ROW loop
+   g IMAGE-SAMPLES @ 0 ?do
+      pulls i VEC:AT @ r READER-RAW @ 1 PULL-READ 0<> if E-DATA throw then
+   loop 0 r READER-ROWS ! ;
 : STRIP ( ^reader n [ str str -- ] -- ) {: r:^ i:n sink :}
    r READER-IMAGE @ {: g:^ :}
    g IMAGE-TILED @ if g IMAGE-TILE-HEIGHT @ else g IMAGE-HEIGHT @ i g IMAGE-ROWS @ * - g IMAGE-ROWS @ min then r READER-ROWS !
-   g g IMAGE-OFFSET-DATA @ g IMAGE-OFFSET-UNIT @ i STRIP-VALUE
-   g g IMAGE-SIZE-DATA @ g IMAGE-SIZE-UNIT @ i STRIP-VALUE {: at:n bytes:n :}
-   g at bytes SLICE {: data:str :}
-   g IMAGE-COMPRESSION @ case
-      1 OF r data sink FEED ENDOF
-      32773 OF r data sink PACKBITS ENDOF
-      5 OF r data sink ['] LZW-IN ARENA:WITH ENDOF
-      8 OF r data sink ['] FLATE-IN ZLIB:WITH-INFLATE-FRAMED ENDOF
-      32946 OF r data sink ['] FLATE-IN ZLIB:WITH-INFLATE-FRAMED ENDOF
-      2 OF r data sink FAX ENDOF 3 OF r data sink FAX ENDOF 4 OF r data sink FAX ENDOF
-      E-FORM throw
-   endcase
+   g IMAGE-SEPARATE @ if r i sink ['] PLANAR-IN ARENA:WITH
+   else g i STRIP-DATA {: data:str :}
+      g IMAGE-COMPRESSION @ case
+         1 OF r data sink FEED ENDOF
+         2 OF r data sink FAX ENDOF 3 OF r data sink FAX ENDOF 4 OF r data sink FAX ENDOF
+         r data sink ['] PULLED ARENA:WITH
+      endcase
+   then
    r READER-ROWS @ r READER-HELD @ or r READER-POS @ or 0<> if E-DATA throw then ;
 : TILE-WRITE ( n n str -- ) {: file:n offset:n data:str :}
    file >FD offset FD:SEEK file >FD data FD:WRITE-FULL ;

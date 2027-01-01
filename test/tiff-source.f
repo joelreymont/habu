@@ -137,7 +137,82 @@ private
    g TIFF:INFO 8 T= 1 T= 17 T= width T=
    ar ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :}
    g [: alpha width count TILE-CHECK ;] ar TIFF:EACH count @ width 17 * T= ;
+: PLANE-STRIP ( n n n ^ARENA:arena -- str ) {: plane:n y:n bits:n ar:^ :}
+   ar ARENA:ALLOCATOR VEC:NEW-BYTES {: raw:^ :}
+   bits 16 = if raw 4 VEC:RESIZE-N
+      plane 1+ 256 * y 16 * + raw 0 VEC:AT BE:U16! 1 raw 2 VEC:AT BE:U16!
+   else plane 32 * y 4 * + >U8 raw VEC:PUSH c! 1 >U8 raw VEC:PUSH c! then
+   raw VEC:BYTES ;
+: PLANAR-MAKE ( n bool n ^ARENA:arena -- str ) {: bits:n alpha:bool compression:n ar:^ :}
+   alpha if 4 else 3 then {: samples:n :} alpha if 12 else 11 then {: tags:n :}
+   8 2 + tags 12 * + 4 + {: bps:n :} bps samples 2 * + {: offsets:n :}
+   offsets samples 8 * + {: sizes:n :} sizes samples 8 * + {: payload:n :}
+   ar ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :} out payload VEC:RESIZE-N payload 0 ?do 0 >U8 out i VEC:AT c! loop
+   samples 0 ?do
+      i {: plane:n :} 2 0 ?do
+         plane i bits ar PLANE-STRIP {: raw:str :} ar ARENA:ALLOCATOR VEC:NEW-BYTES {: packed:^ :}
+         compression case
+            8 OF raw packed ZLIB:DEFLATE-FRAMED ENDOF
+            5 OF raw 1 100 ar LZW-FIXTURE:LITERALS packed VEC:APPEND ENDOF
+            32773 OF raw STR:LEN 1- >U8 packed VEC:PUSH c! raw packed VEC:APPEND ENDOF
+            raw packed VEC:APPEND
+         endcase
+         plane 2 * i + {: idx:n :} out VEC:COUNT out offsets idx 4 * + VEC:AT BE:U32!
+         packed VEC:COUNT out sizes idx 4 * + VEC:AT BE:U32! packed VEC:BYTES out VEC:APPEND
+      loop
+   loop
+   out VEC:BYTES STR:DATA {: p:^ :} s" MM" str> p swap BYTE-COPY 42 p 2 + BE:U16! 8 p 4 + BE:U32! tags p 8 + BE:U16!
+   256 2 p 10 + false LONG+ 257 2 p 22 + false LONG+
+   258 3 samples bps p 34 + false ENTRY 259 compression p 46 + false SHORT+
+   262 2 p 58 + false SHORT+ 273 4 samples 2 * offsets p 70 + false ENTRY
+   277 samples p 82 + false SHORT+ 278 1 p 94 + false LONG+ 279 4 samples 2 * sizes p 106 + false ENTRY
+   284 2 p 118 + false SHORT+ 317 2 p 130 + false SHORT+ alpha if 338 2 p 142 + false SHORT+ then
+   samples 0 ?do bits p bps i 2 * + + BE:U16! loop out VEC:BYTES ;
+: PLANAR-CASES ( ^ARENA:arena -- ) {: ar:^ :}
+   16 true 8 ar PLANAR-MAKE
+   s\" \x01\x00\x02\x00\x03\x00\x01\x01\x02\x01\x03\x01\x01\x10\x02\x10\x03\x10\x01\x11\x02\x11\x03\x11"
+   s\" \x04\x00\x04\x01\x04\x10\x04\x11" ar READ-ALPHA
+   8 false 5 ar PLANAR-MAKE s\" \x00\x20\x40\x01\x21\x41\x04\x24\x44\x05\x25\x45" ar READ
+   8 false 32773 ar PLANAR-MAKE s\" \x00\x20\x40\x01\x21\x41\x04\x24\x44\x05\x25\x45" ar READ
+   8 false 1 ar PLANAR-MAKE s\" \x00\x20\x40\x01\x21\x41\x04\x24\x44\x05\x25\x45" ar READ ;
+: PLANAR-TILE-DATA ( n n ^ARENA:arena -- str ) {: plane:n tile:n ar:^ :}
+   ar ARENA:ALLOCATOR VEC:NEW-BYTES {: raw:^ :}
+   16 0 ?do
+      tile 2 / 16 * i + {: y:n :} tile 2 mod 16 * {: x:n :}
+      plane 32 * x + y 3 * + 255 and >U8 raw VEC:PUSH c!
+      15 0 ?do 1 >U8 raw VEC:PUSH c! loop
+   loop raw VEC:BYTES ;
+: PLANAR-TILE ( ^ARENA:arena -- str ) {: ar:^ :}
+   170 {: bps:n :} bps 8 + {: offsets:n :} offsets 64 + {: sizes:n :} sizes 64 + {: payload:n :}
+   ar ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :} out payload VEC:RESIZE-N payload 0 ?do 0 >U8 out i VEC:AT c! loop
+   4 0 ?do i {: plane:n :}
+      4 0 ?do
+         ar ARENA:ALLOCATOR VEC:NEW-BYTES {: packed:^ :}
+         plane i ar PLANAR-TILE-DATA packed ZLIB:DEFLATE-FRAMED
+         plane 4 * i + {: idx:n :} out VEC:COUNT out offsets idx 4 * + VEC:AT LE:U32!
+         packed VEC:COUNT out sizes idx 4 * + VEC:AT LE:U32! packed VEC:BYTES out VEC:APPEND
+      loop
+   loop
+   out VEC:BYTES STR:DATA {: p:^ :} s" II" str> p swap BYTE-COPY 42 p 2 + LE:U16! 8 p 4 + LE:U32! 13 p 8 + LE:U16!
+   256 18 p 10 + true LONG+ 257 17 p 22 + true LONG+ 258 3 4 bps p 34 + true ENTRY
+   259 8 p 46 + true SHORT+ 262 2 p 58 + true SHORT+ 277 4 p 70 + true SHORT+
+   284 2 p 82 + true SHORT+ 317 2 p 94 + true SHORT+ 322 16 p 106 + true LONG+ 323 16 p 118 + true LONG+
+   324 4 16 offsets p 130 + true ENTRY 325 4 16 sizes p 142 + true ENTRY 338 2 p 154 + true SHORT+
+   4 0 ?do 8 p bps i 2 * + + LE:U16! loop out VEC:BYTES ;
+: PLANAR-TILE-CHECK ( str str ^n -- ) {: rgb:str alpha:str count:^ :}
+   rgb STR:LEN alpha STR:LEN 3 * T=
+   true alpha STR:LEN 0 ?do count @ i + {: idx:n :}
+      idx 18 mod idx 18 / 3 * + {: value:n :} rgb STR:DATA i 3 * + {: p:^ :}
+      p c@ value 255 and = and p 1+ c@ value 32 + 255 and = and p 2 + c@ value 64 + 255 and = and
+      alpha STR:DATA i + c@ value 96 + 255 and = and
+   loop TTRUE alpha STR:LEN count +! ;
+: PLANAR-TILE-CASE ( ^ARENA:arena -- ) {: ar:^ :}
+   ar PLANAR-TILE ar TIFF:OPEN {: g:^ :}
+   ar ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :}
+   g [: count PLANAR-TILE-CHECK ;] ar TIFF:EACH count @ 306 T= ;
 : CASES ( ^ARENA:arena -- ) {: ar:^ :}
+   ar PLANAR-TILE-CASE
+   ar PLANAR-CASES
    7 false 1 ar TILE-CASE 18 true 8 ar TILE-CASE
    ar FAX-CASES
    ar WIDE [: ar TRUNCATED ;] TIFF:E-DATA TTHROWSQ
