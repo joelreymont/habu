@@ -9,6 +9,7 @@ require src/lib/vector.f
 require src/lib/sort.f
 require src/lib/string.f
 require src/lib/utf8-scalar.f
+require src/lib/spool.f
 
 package PDF-CMAP
 private
@@ -26,7 +27,6 @@ STRUCTURE cmap OPAQUE DERIVE addr
    FIELD ranges ^VEC:vector<^range>
    FIELD notdef ^VEC:vector<^range>
    FIELD cid bool
-   FIELD buf ^VEC:vector<u8>
 ;STRUCTURE
 private
 STRUCTURE reader DERIVE addr
@@ -38,6 +38,9 @@ STRUCTURE reader DERIVE addr
    FIELD wmode bool
    FIELD decoder ^PDF-CONTENT:decoder
    FIELD token ^VEC:vector<u8>
+   FIELD source ^VEC:vector<u8>
+   FIELD destination ^SPOOL:stream
+   FIELD dest bool
    FIELD fragment bool
    FIELD numeric bool
    FIELD overflow bool
@@ -53,7 +56,7 @@ STRUCTURE reader DERIVE addr
    a ARENA:ALLOCATOR 0 [type] ^range VEC:NEW m CMAP-SPACES !
    a ARENA:ALLOCATOR 0 [type] ^range VEC:NEW m CMAP-RANGES !
    cid if a ARENA:ALLOCATOR 0 [type] ^range VEC:NEW m CMAP-NOTDEF ! then
-   a ARENA:ALLOCATOR VEC:NEW-BYTES m CMAP-BUF ! m ;
+   m ;
 : BYTE ( str n -- n ) {: s:str i:n :} s STR:DATA i + c@ ;
 : CODE ( str -- n )
    {: s:str :} s STR:LEN dup 1 < swap 4 > or if PDF:E-SYNTAX throw then
@@ -69,7 +72,7 @@ STRUCTURE reader DERIVE addr
    {: r:^ lo:n hi:n dest:str space:bool :}
    r READER-MAP @ {: m:^ :}
    r lo hi space if m CMAP-SPACES @ else m CMAP-RANGES @ then ADD-ROW
-   dest m CMAP-OWNER @ ARENA:COPY swap RANGE-MAPPED ! ;
+   dest swap RANGE-MAPPED ! ;
 : ADD-CID ( ^reader n n n bool -- )
    {: r:^ lo:n hi:n cid:n notdef:bool :}
    cid 65535 > hi lo < or if PDF:E-SYNTAX throw then
@@ -77,16 +80,6 @@ STRUCTURE reader DERIVE addr
    r READER-MAP @ {: m:^ :}
    r lo hi notdef if m CMAP-NOTDEF @ else m CMAP-RANGES @ then ADD-ROW
    cid swap RANGE-CID ! ;
-: DECODE ( str PDF:token-kind ^reader -- str )
-   {: raw:str kind:PDF:token-kind r:^ :}
-   r READER-MAP @ CMAP-BUF @ {: b:^ :} b 0 VEC:RESIZE-N
-   kind MATCH PDF:token-kind
-      hex-string OF raw kind b PDF-CONTENT:STRING+ ENDOF
-      eof OF PDF:E-SYNTAX throw ENDOF word OF PDF:E-SYNTAX throw ENDOF
-      name OF PDF:E-SYNTAX throw ENDOF literal OF PDF:E-SYNTAX throw ENDOF
-      array-open OF PDF:E-SYNTAX throw ENDOF array-close OF PDF:E-SYNTAX throw ENDOF
-      dict-open OF PDF:E-SYNTAX throw ENDOF dict-close OF PDF:E-SYNTAX throw ENDOF
-   ;MATCH b VEC:BYTES ;
 : FINISH-ENTRY ( ^reader -- )
    {: r:^ :} r READER-COUNT @ dup 0 <= if PDF:E-SYNTAX throw then 1- r READER-COUNT !
    0 r READER-PHASE ! ;
@@ -98,9 +91,6 @@ STRUCTURE reader DERIVE addr
    {: r:^ kind:n :}
    r READER-KIND @ kind <> r READER-COUNT @ 0<> or r READER-PHASE @ 0<> or if PDF:E-SYNTAX throw then
    0 r READER-KIND ! -1 r READER-LAST ! ;
-: INTEGER? ( str -- bool )
-   {: s:str :} s STR:LEN 0= if false exit then
-   s STR:LEN 0 ?do s i BYTE dup 48 < swap 57 > or if false unloop exit then loop true ;
 : CONTROL ( str ^reader -- bool )
    {: word:str r:^ :}
    word s" begincodespacerange" STR:= if r 1 START true exit then
@@ -119,34 +109,7 @@ STRUCTURE reader DERIVE addr
    word s" endnotdefrange" STR:= if r 7 END true exit then
    word s" usecmap" STR:= if PDF:E-STREAM-FORM throw then
    false ;
-: DEST ( str -- str )
-   dup STR:LEN dup 0= swap 2 mod 0<> or if PDF:E-SYNTAX throw then ;
-: TOK ( str PDF:token-kind ^reader -- )
-   {: raw:str kind:PDF:token-kind r:^ :}
-   raw r CONTROL if exit then
-   r READER-KIND @ {: group:n :}
-   group 0= if raw INTEGER? if raw PDF:UNSIGNED else -1 then r READER-LAST ! exit then
-   r READER-COUNT @ 0 <= if PDF:E-SYNTAX throw then
-   r READER-PHASE @ {: phase:n :}
-   phase 0= if
-      raw kind r DECODE {: s:str :} s CODE r READER-LOW ! s STR:LEN r READER-WIDTH !
-      1 r READER-PHASE ! exit
-   then
-   group 2 = if r r READER-LOW @ dup raw kind r DECODE DEST false ADD r FINISH-ENTRY exit then
-   phase 1 = if
-      raw kind r DECODE {: s:str :} s STR:LEN r READER-WIDTH @ <> if PDF:E-SYNTAX throw then
-      s CODE {: hi:n :} hi r READER-LOW @ < if PDF:E-SYNTAX throw then hi r READER-HIGH !
-      group 1 = if r r READER-LOW @ hi s" " true ADD r FINISH-ENTRY
-      else 2 r READER-PHASE ! then exit
-   then
-   phase 2 = if
-      raw s" [" STR:= if 3 r READER-PHASE ! exit then
-      r r READER-LOW @ r READER-HIGH @ raw kind r DECODE DEST false ADD r FINISH-ENTRY exit
-   then
-   phase 4 = if raw s" ]" STR:= 0= if PDF:E-SYNTAX throw then r FINISH-ENTRY exit then
-   r READER-LOW @ {: code:n :} r code code raw kind r DECODE DEST false ADD
-   code r READER-HIGH @ = if 4 r READER-PHASE ! else code 1+ r READER-LOW ! then ;
-: CID-VALUE ( n ^reader -- )
+: NUMBER-IN ( n ^reader -- )
    {: value:n r:^ :} r READER-KIND @ {: group:n :}
    group 0= if r READER-WMODE @ if value 0<> if PDF:E-STREAM-FORM throw then
          false r READER-WMODE ! -1 r READER-LAST ! else value r READER-LAST ! then exit then
@@ -157,21 +120,31 @@ STRUCTURE reader DERIVE addr
    group 5 = group 7 = or phase 2 = and if
       r r READER-LOW @ r READER-HIGH @ value group 7 = ADD-CID r FINISH-ENTRY exit then
    PDF:E-SYNTAX throw ;
-: CID-CODE ( str ^reader -- )
+: SOURCE-IN ( str ^reader -- )
    {: bytes:str r:^ :} r READER-KIND @ {: group:n :}
    r READER-COUNT @ 0 <= if PDF:E-SYNTAX throw then
    bytes CODE {: value:n :} r READER-PHASE @ {: phase:n :}
    phase 0= if value r READER-LOW ! bytes STR:LEN r READER-WIDTH ! 1 r READER-PHASE ! exit then
-   phase 1 <> group 4 = group 6 = or or if PDF:E-SYNTAX throw then
+   phase 1 <> group 1 = group 3 = or group 5 = or group 7 = or 0= or if PDF:E-SYNTAX throw then
    bytes STR:LEN r READER-WIDTH @ <> value r READER-LOW @ < or if PDF:E-SYNTAX throw then
    value r READER-HIGH ! group 1 = if r r READER-LOW @ value s" " true ADD r FINISH-ENTRY
    else 2 r READER-PHASE ! then ;
-: CID-DECODED ( str ^reader -- )
-   {: bytes:str r:^ :} r READER-MAP @ CMAP-BUF @ {: b:^ :}
-   bytes STR:LEN b VEC:COUNT + 4 > if PDF:E-SYNTAX throw then bytes b VEC:APPEND ;
+: DEST? ( ^reader -- bool )
+   {: r:^ :} r READER-KIND @ {: group:n :} r READER-PHASE @ {: phase:n :}
+   group 2 = phase 1 = and group 3 = phase 2 = phase 3 = or and or ;
+: DECODED ( str ^reader -- )
+   {: bytes:str r:^ :} r READER-DEST @ if bytes r READER-DESTINATION @ SPOOL:APPEND exit then
+   r READER-SOURCE @ {: b:^ :} bytes STR:LEN b VEC:COUNT + 4 > if PDF:E-SYNTAX throw then bytes b VEC:APPEND ;
+: DESTINATION ( ^reader -- )
+   {: r:^ :} r READER-DESTINATION @ {: spool:^ :}
+   spool SPOOL:SIZE dup 0= swap 2 mod 0<> or if PDF:E-SYNTAX throw then
+   spool r READER-MAP @ CMAP-OWNER @ SPOOL:TAKE {: dest:str :}
+   r READER-LOW @ {: lo:n :} r READER-KIND @ 2 = if r lo lo dest false ADD r FINISH-ENTRY exit then
+   r READER-PHASE @ 2 = if r lo r READER-HIGH @ dest false ADD r FINISH-ENTRY exit then
+   r lo lo dest false ADD lo r READER-HIGH @ = if 4 r READER-PHASE ! else lo 1+ r READER-LOW ! then ;
 \ Keep only enough spelling for grammar words and escaped /WMode.
 \ Decimal values are folded independently, including arbitrary leading zeros.
-: CID-TEXT ( str ^reader -- )
+: TOKEN-TEXT ( str ^reader -- )
    {: part:str r:^ :} r READER-TOKEN @ {: b:^ :}
    24 b VEC:COUNT - part STR:LEN min {: take:n :}
    part 0 take STR:SLICE b VEC:APPEND
@@ -182,37 +155,40 @@ STRUCTURE reader DERIVE addr
          r READER-NUMBER @ dup 9223372036854775807 digit - 10 / > if drop true r READER-NUMBER-BAD !
          else 10 * digit + r READER-NUMBER ! then then
    loop then ;
-: CID-FINISH-TEXT ( ^reader -- )
-   {: r:^ :} r READER-NUMERIC @ if r READER-NUMBER-BAD @ if PDF:E-SYNTAX throw then r READER-NUMBER @ r CID-VALUE exit then
+: TEXT-END ( ^reader -- )
+   {: r:^ :} r READER-NUMERIC @ if r READER-NUMBER-BAD @ if PDF:E-SYNTAX throw then r READER-NUMBER @ r NUMBER-IN exit then
    r READER-WMODE @ if PDF:E-SYNTAX throw then
    r READER-TOKEN @ VEC:BYTES {: token:str :}
    r READER-OVERFLOW @ 0= if token r CONTROL if exit then then
    r READER-KIND @ 0<> r READER-WMODE @ or if PDF:E-SYNTAX throw then
-   r READER-OVERFLOW @ 0= if token s" /WMode" PDF:NAME= if true r READER-WMODE ! then then -1 r READER-LAST ! ;
+   r READER-OVERFLOW @ 0= r READER-MAP @ CMAP-CID @ and if token s" /WMode" PDF:NAME= if true r READER-WMODE ! then then -1 r READER-LAST ! ;
 : WORD? ( PDF:token-kind -- bool )
    MATCH PDF:token-kind word OF true ENDOF name OF false ENDOF hex-string OF false ENDOF literal OF false ENDOF
       array-open OF false ENDOF array-close OF false ENDOF dict-open OF false ENDOF dict-close OF false ENDOF eof OF false ENDOF ;MATCH ;
 : HEX? ( PDF:token-kind -- bool )
    MATCH PDF:token-kind hex-string OF true ENDOF word OF false ENDOF name OF false ENDOF literal OF false ENDOF
       array-open OF false ENDOF array-close OF false ENDOF dict-open OF false ENDOF dict-close OF false ENDOF eof OF false ENDOF ;MATCH ;
-: CID-PART ( str PDF:token-kind bool ^reader -- )
+: MAP-PART ( str PDF:token-kind bool ^reader -- )
    {: part:str kind:PDF:token-kind final:bool r:^ :}
    r READER-FRAGMENT @ 0= if
       r READER-TOKEN @ 0 VEC:RESIZE-N false r READER-OVERFLOW ! false r READER-NUMBER-BAD ! 0 r READER-NUMBER !
       kind WORD? r READER-NUMERIC ! true r READER-FRAGMENT !
       kind HEX? r READER-KIND @ 0<> and if
-         r READER-MAP @ CMAP-BUF @ 0 VEC:RESIZE-N kind r READER-DECODER @ PDF-CONTENT:DECODE-START then
+         r DEST? r READER-DEST ! r READER-SOURCE @ 0 VEC:RESIZE-N
+         kind r READER-DECODER @ PDF-CONTENT:DECODE-START then
    then
    kind MATCH PDF:token-kind
-      word OF part r CID-TEXT final if r CID-FINISH-TEXT then ENDOF
-      name OF part r CID-TEXT final if r CID-FINISH-TEXT then ENDOF
+      word OF part r TOKEN-TEXT final if r TEXT-END then ENDOF
+      name OF part r TOKEN-TEXT final if r TEXT-END then ENDOF
       hex-string OF r READER-KIND @ 0<> if
-         part final r READER-DECODER @ [: r CID-DECODED ;] PDF-CONTENT:DECODE-FEED
-         final if r READER-MAP @ CMAP-BUF @ VEC:BYTES r CID-CODE then
+         part final r READER-DECODER @ [: r DECODED ;] PDF-CONTENT:DECODE-FEED
+         final if r READER-DEST @ if r DESTINATION else r READER-SOURCE @ VEC:BYTES r SOURCE-IN then then
       else final if r READER-WMODE @ if PDF:E-SYNTAX throw then -1 r READER-LAST ! then then ENDOF
       literal OF r READER-KIND @ 0<> r READER-WMODE @ or if PDF:E-SYNTAX throw then final if -1 r READER-LAST ! then ENDOF
-      array-open OF r READER-KIND @ 0<> r READER-WMODE @ or if PDF:E-SYNTAX throw then -1 r READER-LAST ! ENDOF
-      array-close OF r READER-KIND @ 0<> r READER-WMODE @ or if PDF:E-SYNTAX throw then -1 r READER-LAST ! ENDOF
+      array-open OF r READER-KIND @ 3 = r READER-PHASE @ 2 = and if 3 r READER-PHASE !
+         else r READER-KIND @ 0<> r READER-WMODE @ or if PDF:E-SYNTAX throw then -1 r READER-LAST ! then ENDOF
+      array-close OF r READER-KIND @ 3 = r READER-PHASE @ 4 = and if r FINISH-ENTRY
+         else r READER-KIND @ 0<> r READER-WMODE @ or if PDF:E-SYNTAX throw then -1 r READER-LAST ! then ENDOF
       dict-open OF r READER-KIND @ 0<> r READER-WMODE @ or if PDF:E-SYNTAX throw then -1 r READER-LAST ! ENDOF
       dict-close OF r READER-KIND @ 0<> r READER-WMODE @ or if PDF:E-SYNTAX throw then -1 r READER-LAST ! ENDOF
       eof OF PDF:E-SYNTAX throw ENDOF
@@ -254,16 +230,16 @@ STRUCTURE reader DERIVE addr
 : READER ( ^cmap ^ARENA:arena -- ^reader )
    {: m:^ a:^ :} a ARENA:ALLOCATOR [type] reader ALLOC:NEW {: r:^ :}
    m r READER-MAP ! 0 r READER-KIND ! -1 r READER-LAST ! 0 r READER-PHASE ! 0 r READER-COUNT ! false r READER-WMODE !
-   m CMAP-CID @ if a PDF-CONTENT:DECODER r READER-DECODER ! a ARENA:ALLOCATOR VEC:NEW-BYTES r READER-TOKEN ! false r READER-FRAGMENT ! then r ;
+   a PDF-CONTENT:DECODER r READER-DECODER ! a ARENA:ALLOCATOR VEC:NEW-BYTES r READER-TOKEN !
+   a ARENA:ALLOCATOR VEC:NEW-BYTES r READER-SOURCE ! false r READER-FRAGMENT !
+   m CMAP-CID @ 0= if a SPOOL:OPEN r READER-DESTINATION ! then r ;
 : PARSE-IN ( str ^cmap ^ARENA:arena -- ^cmap )
    {: raw:str m:^ tmp:^ :} m tmp READER {: r:^ :} tmp PDF:LEXER {: l:^ :}
-   m CMAP-CID @ if l raw [: r CID-PART ;] PDF:FEED-TOKEN-PARTS l [: r CID-PART ;] PDF:FINISH-FRAGMENTS
-   else l raw [: r TOK ;] PDF:FEED l [: r TOK ;] PDF:FINISH then r FINISH ;
+   l raw [: r MAP-PART ;] PDF:FEED-TOKEN-PARTS l [: r MAP-PART ;] PDF:FINISH-FRAGMENTS r FINISH ;
 : READ-IN ( ^PDF:index PDF:reference ^cmap ^ARENA:arena -- ^cmap )
    {: ix:^ ref:PDF:reference m:^ tmp:^ :} m tmp READER {: r:^ :} tmp PDF:LEXER {: l:^ :}
-   m CMAP-CID @ if ix ref [: l swap [: r CID-PART ;] PDF:FEED-TOKEN-PARTS ;] PDF:STREAM-EACH drop
-      l [: r CID-PART ;] PDF:FINISH-FRAGMENTS
-   else ix ref [: l swap [: r TOK ;] PDF:FEED ;] PDF:STREAM-EACH drop l [: r TOK ;] PDF:FINISH then r FINISH ;
+   ix ref [: l swap [: r MAP-PART ;] PDF:FEED-TOKEN-PARTS ;] PDF:STREAM-EACH drop
+   l [: r MAP-PART ;] PDF:FINISH-FRAGMENTS r FINISH ;
 public
 : PARSE ( str ^ARENA:arena -- ^cmap )
    {: raw:str a:^ :} a false NEW {: m:^ :} ARENA:NEW {: tmp:^ :}
@@ -289,27 +265,37 @@ private
 : FIND ( ^VEC:vector<^range> n n -- ^range )
    {: v:^ width:n code:n :}
    v width code FIRST-RANGE dup NULL-PTR <> if dup RANGE-LOW @ code > if drop NULL-PTR then then ;
-: UTF16 ( str ^VEC:vector<u8> -- )
-   {: bytes:str out:^ :}
-   0 begin dup bytes STR:LEN < while {: at:n :}
-      bytes at BYTE 256 * bytes at 1+ BYTE + {: unit:n :}
+: UTF16-EACH ( n [ n -- n ] ^VEC:vector<u8> -- )
+   {: len:n byte out:^ :}
+   0 begin dup len < while {: at:n :}
+      at byte execute 256 * at 1+ byte execute + {: unit:n :}
       unit $D800 >= unit $DBFF <= and if
-         at 3 + bytes STR:LEN >= if PDF:E-SYNTAX throw then
-         bytes at 2 + BYTE 256 * bytes at 3 + BYTE + {: tail:n :}
+         at 3 + len >= if PDF:E-SYNTAX throw then
+         at 2 + byte execute 256 * at 3 + byte execute + {: tail:n :}
          tail $DC00 < tail $DFFF > or if PDF:E-SYNTAX throw then
          unit $D800 - 1024 * tail $DC00 - + $10000 + out UTF8:APPEND-SCALAR at 4 +
-      else unit $DC00 >= unit $DFFF <= and if PDF:E-SYNTAX throw then
-         unit out UTF8:APPEND-SCALAR at 2 +
+      else unit $DC00 >= unit $DFFF <= and if PDF:E-SYNTAX throw then unit out UTF8:APPEND-SCALAR at 2 +
       then
    repeat drop ;
-: INCREMENT ( str n ^VEC:vector<u8> -- str )
-   {: raw:str offset:n b:^ :}
-   b 0 VEC:RESIZE-N raw b VEC:APPEND
-   offset raw STR:LEN begin dup 0 > over 0<> and while {: carry:n i:n :}
-      i 1- {: at:n :} b at VEC:AT {: ptr:^ :}
-      ptr c@ carry + {: n-byte:n :} n-byte 255 and >U8 ptr c!
-      n-byte 256 / at
-   repeat drop 0<> if PDF:E-SYNTAX throw then b VEC:BYTES ;
+: UTF16 ( str ^VEC:vector<u8> -- )
+   {: raw:str out:^ :} raw STR:LEN [: raw swap BYTE ;] out UTF16-EACH ;
+\ Source ranges contain at most 32-bit offsets. Add just the tail, then
+\ represent any carry through preceding FF bytes without copying the mapping.
+: CARRY-AT ( str n -- n )
+   {: raw:str start:n :} start begin dup 0 > while 1- dup raw swap BYTE 255 <> if exit then repeat
+   drop PDF:E-SYNTAX throw ;
+: ADD-TAIL ( str n -- n n n )
+   {: raw:str offset:n :} raw STR:LEN 4 min {: width:n :} raw STR:LEN width - {: start:n :}
+   1 width 8 * lshift {: mod:n :} raw start width STR:SLICE CODE offset + {: sum:n :}
+   start sum mod 1- and sum mod >= if raw start CARRY-AT else start then ;
+: ADDED-BYTE ( n str n n n -- n )
+   {: at:n raw:str start:n tail:n carry:n :}
+   at start >= if tail raw STR:LEN at - 1- OCTET exit then
+   at carry < if raw at BYTE exit then at carry = if raw at BYTE 1+ else 0 then ;
+: UTF16-ADDED ( str n ^VEC:vector<u8> -- )
+   {: raw:str offset:n out:^ :} offset 0= if raw out UTF16 exit then
+   raw offset ADD-TAIL {: start:n tail:n carry:n :}
+   raw STR:LEN [: raw start tail carry ADDED-BYTE ;] out UTF16-EACH ;
 : SPACE-CODE? ( ^range n n -- bool )
    {: row:^ width:n code:n :}
    width row RANGE-WIDTH @ > if false exit then
@@ -340,7 +326,7 @@ private
    {: m:^ width:n code:n out:^ :}
    m CMAP-RANGES @ width code FIND {: row:^ :}
    row NULL-PTR = if PDF:E-REFERENCE throw then
-   row RANGE-MAPPED @ code row RANGE-LOW @ - m CMAP-BUF @ INCREMENT out UTF16 ;
+   row RANGE-MAPPED @ code row RANGE-LOW @ - out UTF16-ADDED ;
 public
 \ A font Encoding CMap has already determined the code width and value.
 : APPEND-CODE ( ^cmap n n ^VEC:vector<u8> -- )
