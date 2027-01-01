@@ -60,7 +60,6 @@ HB-TARGET-WINDOWS? 0= [if]
    1600 false MEASURE {: sparse:n :} 1600 true MEASURE {: dense:n :}
    s" visibility sparse/dense arena peak bytes: " type sparse . dense . cr
    sparse 100000 < TTRUE dense sparse > TTRUE dense 6000000 < TTRUE ;
-EXPORT PDF-VISIBILITY:OVER-RGB
 EXPORT PDF-VISIBILITY:RGB@
 EXPORT PDF-VISIBILITY:RGB!
 TYPED-VARIABLE CONFIG PROP:config
@@ -69,7 +68,7 @@ TYPED-VARIABLE CONFIG PROP:config
    h 0 ?do w 0 ?do
       bytes STR:DATA j stride * i 4 * + + {: sample:^ :}
       out VEC:BYTES STR:DATA y j + row * x i + 4 * + + {: pixel:^ :}
-      sample RGB@ pixel RGB@ sample 3 + c@ OVER-RGB pixel RGB!
+      sample RGB@ pixel RGB@ sample 3 + c@ RASTER:OVER-RGB pixel RGB!
    loop loop ;
 : CHANNEL ( -- r ) 0 255 PROP:BETWEEN s>f 255.0 f/ ;
 : WITHIN-LSB? ( str str -- bool )

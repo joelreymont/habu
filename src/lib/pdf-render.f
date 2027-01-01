@@ -73,6 +73,63 @@ CAST: >PAGE ( ^u8 -- ^page )
 : STROKE ( ^page bool n -- )
    {: p:^ keep:bool id:n :} p PAGE-RASTER @ {: s:^ :}
    p true id keep [: s keep RASTER:STROKE ;] TRACK ;
+: PARTIAL? ( ^PDF-GRAPHICS:style -- bool )
+   dup PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= swap PDF--GRAPHICS-STYLE:STROKE-ALPHA @ 1.0 f= and 0= ;
+32 constant GROUP-SIDE
+GROUP-SIDE 4 * constant GROUP-ROW
+GROUP-SIDE GROUP-ROW * constant GROUP-BYTES
+\ The stroke replaces fill by geometric shape, not by its paint opacity.
+\ The final premultiplied source is composited once against the page.
+: LAYER ( str n n n n n str n n n -- )
+   {: samples:str x:n y:n w:n h:n stride:n dst:str left:n top:n kind:n :}
+   x left < y top < or w GROUP-SIDE > or h GROUP-SIDE > or
+   x left - w + GROUP-SIDE > or y top - h + GROUP-SIDE > or if PDF:E-SYNTAX throw then
+   h 0 ?do w 0 ?do
+      dst STR:DATA y top - j + GROUP-ROW * x left - i + 4 * + + {: d:^ :}
+      samples STR:DATA j stride * i kind 1 = if 1 else 4 then * + + {: s:^ :}
+      kind 1 = if s c@ {: shape:n :}
+         4 0 ?do 0 d i + c@ shape RASTER:OVER-BYTE >U8 d i + c! loop
+      else kind 0 = if 4 0 ?do s i + c@ d i + c! loop
+         else 4 0 ?do s i + c@ d i + c@ + 255 min >U8 d i + c! loop then
+      then
+   loop loop ;
+: GROUP-TILE ( ^page ^PDF-GRAPHICS:style bool n n n str -- )
+   {: p:^ style:^ even:bool id:n x:n y:n bytes:str :}
+   p PAGE-RASTER @ {: s:^ :}
+   0 bytes STR:DATA GROUP-BYTES SPAN:MAKE SPAN:FILL
+   s x y GROUP-SIDE GROUP-SIDE
+   [: s style PDF--GRAPHICS-STYLE:FILL style PDF--GRAPHICS-STYLE:FILL-ALPHA @ COLOUR s even true RASTER:FILL ;]
+   [: bytes x y 0 LAYER ;] RASTER:PAINT-SAMPLE
+   s x y GROUP-SIDE GROUP-SIDE
+   [: s 0.0 0.0 0.0 1.0 RASTER:COLOUR s true RASTER:STROKE ;]
+   [: bytes x y 1 LAYER ;] RASTER:COVERAGE
+   s x y GROUP-SIDE GROUP-SIDE
+   [: s style PDF--GRAPHICS-STYLE:STROKE style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ COLOUR s true RASTER:STROKE ;]
+   [: bytes x y 2 LAYER ;] RASTER:PAINT-SAMPLE
+   s RASTER:PIXELS drop {: raw:str ww:n hh:n :}
+   ww x - GROUP-SIDE min {: w:n :} hh y - GROUP-SIDE min {: h:n :}
+   p PAGE-VISIBILITY @ MATCH nullable
+      none OF s bytes x y w h GROUP-ROW RASTER:OPAQUE-OVER ENDOF
+      some OF {: v:^ :} bytes x y w h GROUP-ROW id v PDF-VISIBILITY:SOURCE ENDOF
+   ;MATCH ;
+: COMBINED ( ^page ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix bool n -- )
+   {: p:^ style:^ ctm:PDF-GRAPHICS:matrix even:bool id:n :} p PAGE-RASTER @ {: s:^ :}
+   s false RASTER:BOUNDS {: fx:n fy:n fw:n fh:n :}
+   p style ctm PEN
+   s true RASTER:BOUNDS {: sx:n sy:n sw:n sh:n :}
+   fw 0= fh 0= or if sx sy sx sw + sy sh +
+   else sw 0= sh 0= or if fx fy fx fw + fy fh +
+   else fx sx min fy sy min fx fw + sx sw + max fy fh + sy sh + max then then
+   {: left:n top:n right:n bottom:n :}
+   left right >= top bottom >= or if exit then
+   ARENA:NEW {: a:^ :}
+   a ARENA:ALLOCATOR GROUP-BYTES ALLOC:BYTES >str {: bytes:str :}
+   [:
+      bottom GROUP-SIDE 1- + GROUP-SIDE / top GROUP-SIDE / ?do
+         right GROUP-SIDE 1- + GROUP-SIDE / left GROUP-SIDE / ?do
+            p style even id i GROUP-SIDE * j GROUP-SIDE * bytes GROUP-TILE
+         loop
+      loop ;] [: a ARENA:RELEASE ;] finally ;
 : GLYPH-ID ( ^page -- n )
    PAGE-VISIBILITY @ MATCH nullable
       none OF 0 ENDOF some OF PDF-VISIBILITY:GLYPH ENDOF ;MATCH ;
@@ -83,8 +140,9 @@ public
    flags 16 = if s RASTER:RESTORE exit then
    path p PATH path PDF-GRAPHICS:CLIP {: clip:n :}
    flags 1 and 0<> {: stroke:bool :}
-   stroke flags 6 and 0<> and if
-      style PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ 1.0 f= and 0= if PDF:E-STREAM-FORM throw then then
+   stroke flags 6 and 0<> and style PARTIAL? and if
+      p style ctm flags 4 and 0<> 0 COMBINED
+      clip 0<> if s clip 2 = false RASTER:CLIP else s RASTER:PATH then exit then
    flags 6 and 0<> if
       s style PDF--GRAPHICS-STYLE:FILL style PDF--GRAPHICS-STYLE:FILL-ALPHA @ COLOUR
       p flags 4 and 0<> stroke clip 0<> or 0 FILL
@@ -121,6 +179,7 @@ private
    0= if drop PDF:E-STREAM-FORM throw then units <> if PDF:E-SYNTAX throw then
    g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
    g PDF--TEXT-TEXT--STATE:MODE @ {: mode:n :}
+   mode 2 = style PARTIAL? and if p style g PDF--TEXT-TEXT--STATE:CTM @ false id COMBINED s RASTER:PATH exit then
    mode 1 <> if s style PDF--GRAPHICS-STYLE:FILL style PDF--GRAPHICS-STYLE:FILL-ALPHA @ COLOUR p false mode 2 = id FILL then
    mode 0<> if p style g PDF--TEXT-TEXT--STATE:CTM @ PEN s style PDF--GRAPHICS-STYLE:STROKE style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ COLOUR p false id STROKE then ;
 : GLYPH-EVENT ( str n r r r ^PDF-TEXT:text-state PDF-GRAPHICS:matrix n ^page [ str n r r r n -- ] -- )
@@ -141,7 +200,7 @@ public
    g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
    mode 1 <> style PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= 0= and
    mode 0<> style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ 1.0 f= 0= and or
-   if mode 2 = g PDF--TEXT-TEXT--STATE:KNOCKOUT @ or if PDF:E-STREAM-FORM throw then then
+   if g PDF--TEXT-TEXT--STATE:KNOCKOUT @ if PDF:E-STREAM-FORM throw then then
    fonts g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:UNITS 0= if drop PDF:E-STREAM-FORM throw then {: units:n :}
    raw g fonts [: g m units p sink GLYPH-EVENT ;] PDF-FONT:GLYPHS-EACH ;
 : SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^page -- r )

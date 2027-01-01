@@ -178,6 +178,27 @@ public
    image C-STRIDE {: stride:n :} stride 0 <= if E-IMAGE throw then
    image C-DATA stride s SURFACE-HEIGHT @ * >str
    s SURFACE-WIDTH @ s SURFACE-HEIGHT @ stride ;
+\ Pixman integer premultiplied OVER, shared with PDF ownership tracking.
+: OVER-BYTE ( n n n -- n )
+   {: src:n dst:n alpha:n :} dst 255 alpha - * 128 + dup 8 rshift + 8 rshift src + ;
+: OVER-RGB ( n n n -- n )
+   {: src:n dst:n alpha:n :}
+   src 255 and dst 255 and alpha OVER-BYTE
+   src 8 rshift 255 and dst 8 rshift 255 and alpha OVER-BYTE 8 lshift or
+   src 16 rshift dst 16 rshift alpha OVER-BYTE 16 lshift or ;
+\ Composite an already-clipped premultiplied tile onto an opaque destination.
+: OPAQUE-OVER ( ^surface str n n n n n -- )
+   {: s:^ samples:str x:n y:n w:n h:n stride:n :}
+   s PIXELS {: raw:str ww:n hh:n row:n :}
+   x 0< y 0< or w 0 <= or h 0 <= or x ww > or y hh > or w ww x - > or h hh y - > or if E-IMAGE throw then
+   stride w 4 * < stride samples STR:LEN h / > or if E-IMAGE throw then
+   h 0 ?do w 0 ?do
+      samples STR:DATA j stride * i 4 * + + {: src:^ :}
+      src 3 + c@ {: alpha:n :}
+      alpha 0<> if raw STR:DATA y j + row * x i + 4 * + + {: dst:^ :}
+         3 0 ?do src i + c@ dst i + c@ alpha OVER-BYTE >U8 dst i + c! loop
+      then
+   loop loop s x y w h DIRTY ;
 \ The caller has made an opaque page (white background, ordinary OVER
 \ painting). premultiplied BGRA is then identical to straight-alpha BGRA.
 : OPAQUE-WEBP ( ^surface [ str -- ] -- ) {: s:^ sink :} s PIXELS sink WEBP:ENCODE-BGRA ;

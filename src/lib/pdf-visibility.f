@@ -147,14 +147,6 @@ private
       v VISIBILITY-AL @ PIXELS 3 * ALLOC:BYTES drop {: bytes:^ :}
       bytes t TILE-COUNTER ! PIXELS 0 ?do t i BACKDROP@ bytes i 3 * + RGB! loop
    then color t TILE-COUNTER @ index 3 * + RGB! ;
-\ Premultiplied Pixman integer OVER, including the rounding step.
-: OVER-BYTE ( n n n -- n )
-   {: src:n dst:n alpha:n :} dst 255 alpha - * 128 + dup 8 rshift + 8 rshift src + ;
-: OVER-RGB ( n n n -- n )
-   {: src:n dst:n alpha:n :}
-   src 255 and dst 255 and alpha OVER-BYTE
-   src 8 rshift 255 and dst 8 rshift 255 and alpha OVER-BYTE 8 lshift or
-   src 16 rshift dst 16 rshift alpha OVER-BYTE 16 lshift or ;
 : HEAD@ ( ^tile n -- n )
    {: t:^ index:n :} t TILE-HEADS @ {: heads:^ :}
    heads NULL-PTR = if 0 exit then
@@ -253,13 +245,13 @@ private
    t index PRIMARY-ID {: old:n :} t index BACKDROP@ {: background:n :}
    t index COUNTER@ {: baseline:n :}
    id 0= if
-      source background alpha OVER-RGB {: backdrop:n :}
-      source baseline alpha OVER-RGB {: absent:n :}
+      source background alpha RASTER:OVER-RGB {: backdrop:n :}
+      source baseline alpha RASTER:OVER-RGB {: absent:n :}
       final absent = final backdrop = or if v t index true PRIMARY-DROP
       else v t index backdrop BACKDROP! v t index absent COUNTER! then exit then
    final background = if v t index true PRIMARY-DROP exit then
    id old = if final baseline = if v t index true PRIMARY-DROP then exit then
-   source baseline alpha OVER-RGB {: absent-old:n :}
+   source baseline alpha RASTER:OVER-RGB {: absent-old:n :}
    absent-old final <> if
       final original <> if
          v t index false PRIMARY-DROP
@@ -277,14 +269,14 @@ private
    {: v:^ t:^ index:n id:n source:n alpha:n final:n :}
    0 t index HEAD@ begin dup 0<> while {: prior:n ix:n :}
       t ix EXTRA-GET {: next:n glyph:n baseline:n :}
-      glyph id <> if source baseline alpha OVER-RGB else baseline then {: updated:n :}
+      glyph id <> if source baseline alpha RASTER:OVER-RGB else baseline then {: updated:n :}
       updated final = if v t index prior ix true EXTRA-DROP prior swap
       else updated t ix BASELINE! ix next then
    repeat 2drop ;
 : UPDATE-MULTI ( ^visibility ^tile n n n n n n -- )
    {: v:^ t:^ index:n id:n source:n alpha:n original:n final:n :}
    t index BACKDROP@ {: background:n :}
-   id 0= if source background alpha OVER-RGB else background then {: backdrop:n :}
+   id 0= if source background alpha RASTER:OVER-RGB else background then {: backdrop:n :}
    final backdrop = if v t index CLEAR-PIXEL exit then
    v t index backdrop BACKDROP!
    t index id EXTRA-HAS? {: had:bool :}
@@ -321,7 +313,7 @@ private
          x i + {: px:n :} y j + {: py:n :}
          original STR:DATA py row * px 4 * + + {: pixel:^ :}
          sample RGB@ {: source:n :} pixel RGB@ {: before:n :}
-         source before alpha OVER-RGB {: final:n :}
+         source before alpha RASTER:OVER-RGB {: final:n :}
          v slot px py PIXEL id source alpha before final UPDATE-PIXEL final pixel RGB!
       then
    loop loop
@@ -342,6 +334,15 @@ private
       v VISIBILITY-TILES @ j v VISIBILITY-COLS @ * i + VEC:AT @ NULLABLE:NONE <> if true unloop unloop exit then
    loop loop false ;
 public
+\ Apply an already-clipped source to the actual raster and all witnesses,
+\ within one ownership tile. The source is never retained.
+: SOURCE ( str n n n n n n ^visibility -- )
+   {: pixels:str x:n y:n w:n h:n stride:n id:n v:^ :}
+   v VISIBILITY-RASTER @ RASTER:PIXELS drop {: raw:str ww:n hh:n :}
+   x 0< y 0< or w 0 <= or h 0 <= or x SIDE mod w + SIDE > or y SIDE mod h + SIDE > or if PDF:E-SYNTAX throw then
+   x ww > y hh > or w ww x - > or h hh y - > or stride w 4 * < or stride pixels STR:LEN h / > or if PDF:E-SYNTAX throw then
+   v x SIDE / y SIDE / TILE-SLOT {: slot:^ :}
+   pixels x y w h stride id v slot SAMPLE ;
 \ Paint through exact clipped tile samples only when creating new glyph
 \ attribution or touching existing glyph ink. The same premultiplied integer
 \ OVER updates the actual raster and every no-glyph counterfactual, avoiding
