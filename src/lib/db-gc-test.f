@@ -14,6 +14,8 @@
 \ the record removed collects; a checked store grown past the threshold
 \ with no collector running collects at its next start; one grown past it
 \ with live bodies only walks, publishes nothing and records the size it walked.
+\ A commit made between a pass's estimate and its copy leaves the pass to
+\ publish, that commit in the copy, so a store written all the time shrinks.
 \ REQUEST-GC has a store collected that has not grown enough for a write
 \ or a start to. A lock file an earlier Habu left empty is read, written,
 \ collected and asked for a collection, and stays empty.
@@ -21,10 +23,17 @@ require src/lib/db.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/string.f
+require src/lib/task.f
+require src/lib/adt/result.f
 require src/lib/test/wait.f
 
 package DB-GC-TEST
 private
+EXPORT DB:GATE
+EXPORT DB:GATE-HELD
+EXPORT DB:DATABASE-FIRST
+EXPORT DB:DATABASE-LAST
+EXPORT DB:GC-ATTEMPT
 EXPORT DB:DATABASE-GC-DUE
 EXPORT DB:STAT-PAGE-READS
 TYPED-VARIABLE STORE DB:database
@@ -33,6 +42,7 @@ TYPED-VARIABLE KEPT DB:database
 variable CALLS
 variable PARKED
 variable GO
+variable HOLDS
 variable LAST-ID
 create RAW DB:HANDLE-BYTES allot
 create BEFORE 4096 allot
@@ -260,6 +270,44 @@ variable STEPS
    SIZE {: walked:n :}  PUBLISHED? 0= CHECK
    RECORD walked = CHECK TOKEN = CHECK
    s" a walk that finds no copy worth making records the size it walked" type cr ;
+\ KEPT passes every check and holds the last step's body.
+: WHOLE ( -- )
+   KEPT [: [: DB:VERIFY  STEPS @ 1 and 0= if BEFORE else AFTER then EXPECT ;]
+      DB:SNAPSHOT ;] DB:WITH-SESSION ;
+\ How many tasks wait for KEPT's writer turn: none, one, or two for more.
+: QUEUED ( -- n )
+   KEPT DATABASE-FIRST @ {: first:^ :}
+   first NULL-PTR = if 0 exit then
+   first KEPT DATABASE-LAST @ = if 1 else 2 then ;
+: WAITERS ( -- n ) KEPT GATE ['] QUEUED GATE-HELD ;
+\ Holds the turn until the pass waits for it and LATE behind the pass.
+: HOLDER ( -- )
+   KEPT [: [: 1 HOLDS atomic!  [: WAITERS 2 = ;] TEST-WAIT:POLL ;] DB:WRITE ;] DB:WITH-SESSION
+   0 TASK:RETURN ;
+\ Has the turn between the pass's two holds of it, and commits only once the
+\ pass waits for the second, its estimate made.
+: LATE ( -- )
+   [: WAITERS 1 = ;] TEST-WAIT:POLL
+   KEPT [: [: [: WAITERS 1 = ;] TEST-WAIT:POLL
+      1 41 STEPS @ 1 and 0= if AFTER else BEFORE then 4096 >str DB:PUT-BODY ;]
+      DB:UPDATE ;] DB:WITH-SESSION
+   1 STEPS +!  0 TASK:RETURN ;
+: STARTED ( [ -- ] -- ^n ) {: body :} 1048576 TASK:NEW {: t:^n :} body t TASK:ACTIVATE t ;
+: JOINED ( ^n -- ) {: t:^n :}
+   t TASK:JOIN MATCH result ok OF drop ENDOF err OF throw ENDOF ;MATCH t TASK:FREE ;
+\ A pass of the collector on this task, which LATE's commit overtakes.
+: OVERTAKEN ( -- bool )
+   0 HOLDS !  ['] HOLDER STARTED {: holder:^n :}
+   [: HOLDS atomic@ 1 = ;] TEST-WAIT:POLL
+   ['] LATE STARTED {: late:^n :}
+   KEPT GC-ATTEMPT  holder JOINED late JOINED ;
+: OVERTAKEN-CASE ( -- )
+   RECORD nip 1224 + GARBAGE-TO  TOKEN {: held:n :}
+   OVERTAKEN TOKEN held = or if
+      s" a commit during a collector's estimate ended its pass with no copy" type cr -1 throw
+   then
+   RECORD drop TOKEN = CHECK  WHOLE
+   s" a commit during a collector's estimate does not end its pass" type cr ;
 \ Rewrites that make a copy worth making and stay under the 1024 pages past
 \ the check record that a write and a start ask after.
 : REWRITTEN ( -- ) RECORD nip 800 + GARBAGE-TO ;
@@ -271,10 +319,6 @@ variable STEPS
    KEPT DATABASE-GC-DUE atomic@ 0= TOKEN held = and CHECK
    KEPT DB:REQUEST-GC
    [: TOKEN held <> ;] TEST-WAIT:POLL ;
-\ KEPT passes every check and holds the last step's body.
-: WHOLE ( -- )
-   KEPT [: [: DB:VERIFY  STEPS @ 1 and 0= if BEFORE else AFTER then EXPECT ;]
-      DB:SNAPSHOT ;] DB:WITH-SESSION ;
 : REQUEST-CASE ( -- )
    REWRITTEN  KEPT DB:REQUEST-GC  KEPT DATABASE-GC-DUE atomic@ 0= CHECK
    0 CALLS !  KEPT ['] COUNTED DB:START-GC-WITH
@@ -296,6 +340,6 @@ variable STEPS
    WHOLE
    s" a lock file an earlier Habu left empty is a store's, and stays empty" type cr ;
 : RUN ( -- )
-   SETUP [: CASES BASELINE KEPT-CASE CHECKED-CASES REQUEST-CASE UNTAGGED-CASE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
+   SETUP [: CASES BASELINE KEPT-CASE CHECKED-CASES OVERTAKEN-CASE REQUEST-CASE UNTAGGED-CASE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
 RUN
 ;package

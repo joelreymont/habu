@@ -3878,10 +3878,10 @@ HB-TARGET-LINUX? 0= [if]
 \ Estimate on the same pinned read used by ordinary requests. The
 \ append-only committed pages remain valid even if the selector rotates.
 \ BEGIN LEAN GENERATED GC ESTIMATE
-: ESTIMATE-OPEN ( ^session n n -- n n n n n )
+: ESTIMATE-OPEN ( ^session n n -- n n n )
    {: st:^ token:n checked:n :}
    COMMITTED-END @ {: pages:n :}
-   token GENERATION @ COMMITTED-ROOT @ pages
+   token pages
    pages checked WALK-DUE? if
       pages NEXT-GC-CHECK st SESSION-DB @ DATABASE-GC-NEXT atomic!
       COMMITTED-ROOT @ 0 COPY-COST dup WORTH-COPY? 0= if drop 0 then
@@ -3889,28 +3889,45 @@ HB-TARGET-LINUX? 0= [if]
       checked NEXT-GC-CHECK st SESSION-DB @ DATABASE-GC-NEXT atomic!
       -1
    then ;
-: ESTIMATE ( ^session n n -- n n n n n )
+: ESTIMATE ( ^session n n -- n n n )
    {: st:^ held:n checked:n :}
    st OPEN-SELECTED-MODE {: token:n :}
    [: st token token held = if checked else 0 then ESTIMATE-OPEN ;] ['] CLOSE finally ;
 \ END LEAN GENERATED GC ESTIMATE
 
+\ The most pages a copy of the committed tree takes, where a walk of the store
+\ at pages pages counted projected for it. A pair's commits only append, so what
+\ was dead then is dead now, and each page added since adds at most one to the
+\ copy.
 \ BEGIN LEAN GENERATED RECLAIM CURRENT
-: RECLAIM-CURRENT ( ^session n n n n n -- n )
-   {: st:^ token:n generation:n root:n pages:n projected:n :}
-   st STABLE-SELECTED token <> if -3 exit then
-   projected 0= if -1 else
+: COPY-MOST ( n n -- n ) {: pages:n projected:n :}
+   projected COMMITTED-END @ pages - + ;
+
+\ Decides at the committed root while no writer can move it, without a second
+\ walk, so that commits made since the estimate never end a pass undecided.
+\ Answers the store's pages, COPY-MOST and RECLAIM's answer, -1 for no copy.
+: RECLAIM-OPEN ( ^session n n n -- n n n )
+   {: st:^ token:n pages:n projected:n :}
+   pages projected COPY-MOST {: most:n :}
+   COMMITTED-END @ most
+   most WORTH-COPY? if st token most RECLAIM else -1 then ;
+
+\ RECLAIM-OPEN's answers for the estimate of a walk of pages pages, 0 projected
+\ for no copy worth making; -3, stale, only when another process's collection
+\ has moved the selection. A pass that leaves the pair selected records the
+\ pages its walk covered, so growth since counts towards the next walk.
+: RECLAIM-CURRENT ( ^session n n n -- n n n )
+   {: st:^ token:n pages:n projected:n :}
+   st STABLE-SELECTED token <> if pages projected -3 exit then
+   projected 0= if pages 0 -1 else
       token st DB-SLOT OPEN
-      [: generation root pages GENERATION @ COMMITTED-ROOT @ COMMITTED-END @
-         NATIVE-COMPACTION:SAME-STAMP if st token projected RECLAIM
-         else -3 then ;]
-      ['] CLOSE finally
-   then {: result:n :}
-   result 0< result -3 <> and if st SESSION-LOCK @ token pages CHECKED! then
-   result ;
+      [: st token pages projected RECLAIM-OPEN ;] ['] CLOSE finally
+   then {: size:n most:n result:n :}
+   result 0< if st SESSION-LOCK @ token pages CHECKED! then
+   size most result ;
 
 : REPORT-RECLAIM ( n n n n -- )
-   {: pages:n projected:n start:n result:n :}
+   {: start:n pages:n projected:n result:n :}
    result -2 = if
       LOG:WARN s" native-gc" LOG:LINE s" skipped: insufficient shadow copy headroom" LOG:TEXT+ LOG:;LINE exit
    then
@@ -3926,13 +3943,13 @@ HB-TARGET-LINUX? 0= [if]
    st [: st STABLE-SELECTED dup st swap RETIRE-INACTIVE
       st SESSION-LOCK @ over st DB-ROOT CHECKED@ ;] WITH-STABLE-WRITER
    {: held:n checked:n :}
-   st held checked ESTIMATE {: token:n generation:n root:n pages:n projected:n :}
+   st held checked ESTIMATE {: token:n pages:n projected:n :}
    projected -1 = if false exit then
-   st [: mono-ns st token generation root pages projected RECLAIM-CURRENT ;] WITH-STABLE-WRITER
-   {: start:n result:n :}
+   st [: mono-ns st token pages projected RECLAIM-CURRENT ;] WITH-STABLE-WRITER
+   {: start:n size:n most:n result:n :}
    result -3 = if true exit then
    projected 0= if false exit then
-   [: pages projected start result REPORT-RECLAIM ;] catch drop false ;
+   [: start size most result REPORT-RECLAIM ;] catch drop false ;
 \ END LEAN GENERATED RECLAIM CURRENT
 \ Cuts the lock file f, held, to its tag; an empty one stays empty.
 : CUT-RECORD ( fd -- ) {: f:fd :}
@@ -3981,7 +3998,9 @@ HB-TARGET-LINUX? 0= [if]
 \ - Maintaining runs the maintenance callback, in scheduled mode only, on a
 \   new UTC day or while its last answer said more work is left.
 \ - Collecting runs GC-ATTEMPT on the first pass, after a stale attempt, or
-\   when the signal is set; it takes the signal either way.
+\   when the signal is set; it takes the signal either way. An attempt is
+\   stale when another process's collection moved the selection under it, never
+\   for a commit (RECLAIM-CURRENT).
 \ - Waiting is skipped while the signal is set; otherwise it parks until a
 \   wake or the timeout: 10 ms after a stale attempt or while maintenance
 \   has more, the next UTC day in scheduled mode, none otherwise. A wake is

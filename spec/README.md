@@ -2822,8 +2822,8 @@ atomic; successful data/file and directory fsync provide their respective
 durability; data reachable from a committed root is immutable; retaining a
 read FD preserves its inode after unlink. The model abstracts physical
 files and root contents, checksum/corruption detection, write-back latency,
-file-system failures outside those assumptions, and GC estimates (stale
-estimates are checked again under the writer lease in RECLAIM-CURRENT).
+file-system failures outside those assumptions, and GC estimates (one that
+commits have passed is bounded under the writer lease, in RECLAIM-CURRENT).
 It does not prove B-tree key order, record decoding, fairness of lock
 acquisition, or behavior under physical power loss. Process-kill tests are
 not a substitute for hardware power-cut tests.
