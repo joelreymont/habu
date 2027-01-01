@@ -39,7 +39,10 @@
 \ check as it is (test/fixtures/memory-profile/require.f). Eight tasks that
 \ take and free, pinned to one CPU, end with status 0
 \ (test/fixtures/memory-profile/contend.f).
+\ Under `--check` the profile ends with the process, whether the check rejects
+\ the program or not, though a rejection drops the program's own exit actions.
 \ Each case starts a fresh hb: the flag is read at its start.
+require src/core/exit-status.f
 require src/lib/test/assert.f
 require src/lib/memory.f
 require src/lib/fs.f
@@ -70,6 +73,7 @@ $1000000 constant CAP
 160 constant RECORDS     \ the header's bytes
 1024 constant PATH-CAP
 create PATH-BUF PATH-CAP allot
+create PROGRAM-BUF PATH-CAP allot
 variable BUF
 \ The host's page, the unit the profile counts written memory in.
 : PAGE ( -- n ) OS-MEMORY:PAGE-SIZE ;
@@ -199,6 +203,28 @@ variable BUF
    s" MEMORY-PROFILE-TAKES:MAP-A" 0 SEES
    s" MEMORY-PROFILE-TAKES:MAP-B" 0 SEES
    s" MEMORY-PROFILE-TAKES:MAP-C" 0 SEES ;
+
+\ Runs text, dir's file name, under --memory-profile and --check into
+\ dir's check.prof, left in BUF: the status hb ended with.
+: CHECKED ( str str str -- n ) {: dir:str name:str text:str :}
+   dir s" check.prof" PATH-BUF FS:JOIN-PATH PATH-BUF swap >str {: prof:str :}
+   dir name PROGRAM-BUF FS:JOIN-PATH PROGRAM-BUF swap >str {: program:str :}
+   program text FS:WRITE-ALL
+   ENGINE-CANDIDATE:PATH$ PROCESS:NEW
+   s" --memory-profile" PROCESS:ARG  prof PROCESS:ARG
+   s" --check" PROCESS:ARG  program PROCESS:ARG
+   PROCESS:SPAWN PROCESS:WAIT PROCESS:STATUS>RC RC>N
+   dir s" check.prof" READ-PROFILE ;
+
+\ A check's profile ends with the process whether or not the check rejects.
+: CHECKS ( str -- ) {: dir:str :}
+   dir s" good.f" s\" : GOOD ( -- n ) 1 ;\n" CHECKED
+   s" a check's status" T-LABEL  0 T=
+   s" a check's profile ended" T-LABEL  16 AT 1 T=
+   STAMPED
+   dir s" bad.f" s\" : BAD ( -- n ) ;\n" CHECKED
+   s" a rejecting check's status" T-LABEL  EXIT-STATUS:REJECTED T=
+   s" a rejecting check's profile ended" T-LABEL  16 AT 1 T= ;
 
 \ A SIGKILL mid-run: the file holds what was live when it came.
 : KILLED ( str -- ) {: dir:str :}
@@ -609,7 +635,7 @@ $10000 constant GRAIN                 \ USIGS-GRAIN
    T-RESET
    CAP MEM-ALLOC-PTR >N BUF !
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
-   dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir PEAKED
+   dir ENDS  dir CHECKS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir PEAKED
    dir REPORTED  dir SPARSE  dir BLOCKED  dir POOLED  dir REQUIRED  dir SMALL
    dir UNMAPPED  dir FILED  dir WITHHELD  dir CONTENDED
    dir FS:REMOVE-TREE

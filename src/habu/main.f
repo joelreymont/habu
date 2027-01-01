@@ -10,6 +10,7 @@
 
 require src/core/exit-status.f
 require src/lib/error.f
+require src/lib/adt/nullable.f
 require src/lib/string.f
 require src/lib/fs.f
 require src/core/bytes.f
@@ -323,14 +324,23 @@ variable CHECK-N
 variable JSON-N
 variable OVERLAY-N
 variable PROFILE-N
+TYPED-VARIABLE PROFILE-Z nullable<u8>   \ the FILE after `--memory-profile`
 
-\ Takes the `--memory-profile` at FLAG-AT and the FILE after it, which the
-\ profile starts recording into.
+\ Takes the `--memory-profile` at FLAG-AT and the FILE after it.
 : TAKE-PROFILE ( -- )
    FLAG-AT @ 1+ ARGC < 0= if NO-PROFILE then
-   ARGV-BASE FLAG-AT @ 1+ ptr-field @ {: z:^ :}
-   z PROFILE-TO 0= if z dup ZLEN >str CANNOT-PROFILE then
+   ARGV-BASE FLAG-AT @ 1+ ptr-field @ NULLABLE:SOME PROFILE-Z !
    1 PROFILE-N +!  2 FLAG-AT +! ;
+
+\ A check keeps no descriptor it inherited; the profile opens its own after.
+: START-PROFILE ( -- )
+   CHECK-N @ 0 > if OS-FILE:CLOSE-INHERITED 0 < if E-FS-IO throw then then
+   PROFILE-Z @ MATCH nullable
+      none OF ENDOF
+      some OF {: z:^ :}
+         z PROFILE-TO 0= if z dup ZLEN >str CANNOT-PROFILE then
+      ENDOF
+   ;MATCH ;
 
 \ Whether argv[FLAG-AT] is `--root`, the first `--check`, `--json` or `--overlay`
 \ or, on Linux, the first `--memory-profile`; ROUTE rejects a second one of these
@@ -380,10 +390,11 @@ variable PROFILE-N
 \ and the roots' strings to the vector's start, where SOURCE-ROOT:NAMED reads
 \ them. Whether `--check` was among them.
 : TAKE-FLAGS ( -- bool )
+   1 FLAG-AT !  0 ROOT-N !  0 CHECK-N !  0 JSON-N !  0 OVERLAY-N !  0 PROFILE-N !
+   NULLABLE:NONE PROFILE-Z !
    ARGC 2 < if false exit then
    ARGV-BASE {: argv:^ :}
    argv @ {: prog:^ :}
-   1 FLAG-AT !  0 ROOT-N !  0 CHECK-N !  0 JSON-N !  0 OVERLAY-N !  0 PROFILE-N !
    begin FLAG? while TAKE-FLAG repeat
    JSON-N @ JSON$ NEEDS-CHECK  OVERLAY-N @ OVERLAY$ NEEDS-CHECK
    argv ROOT-N @ NAMED!
@@ -482,7 +493,9 @@ variable PROFILE-N
          ARGV-BASE 1 ARG s" --version" STR:= if SHOW-VERSION exit then
          ARGV-BASE 1 ARG s" --sources" STR:= if SHOW-SOURCES exit then
       then
-      TAKE-FLAGS if [: CHECK-ROUTED ;] ERROR:TOP-LEVEL exit then
+      TAKE-FLAGS {: checks:bool :}
+      [: START-PROFILE ;] ERROR:TOP-LEVEL
+      checks if [: CHECK-ROUTED ;] ERROR:TOP-LEVEL exit then
       ARGC 1 > if [: ARGV-BASE ARGC RUN ;] ERROR:TOP-LEVEL exit then
    then
    [: LINE-EDITOR:TTY? if SHOW-VERSION REPL else STDIN true RUN-ROOT then ;] ERROR:TOP-LEVEL ;

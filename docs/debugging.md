@@ -465,7 +465,8 @@ message saying which.
 ## Memory profiler
 
 `hb --memory-profile FILE` before `--load` or the program records, on Linux,
-the program's memory into FILE, as src/habu/memory-profiler.f's header says. A
+the program's memory into FILE, as src/habu/memory-profiler.f's header says;
+with `--check`, which it may stand before or after, the check's. A
 program killed for memory leaves FILE as it was at its last event. Print it
 with the hb that ran the program:
 

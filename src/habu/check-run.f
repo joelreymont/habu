@@ -220,7 +220,7 @@ EXPORT XREF:SEAL-NDICT@
 EXPORT SOURCE-ROOT:INTERPRET-XT
 EXPORT SOURCE-INPUT:CANON-XT
 EXPORT SOURCE-INPUT:READ-XT
-EXPORT AT-EXIT:DROP-ALL
+EXPORT AT-EXIT:DROP-ADDED
 EXPORT AT-EXIT:HOLD
 EXPORT AT-EXIT:RUN-BY
 EXPORT AT-EXIT:RUN-ACTIONS
@@ -543,7 +543,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
 \ Ends the stop's record and the process with status rc.
 : STOP-END ( n -- ) {: rc:n :}
    \ The program's exit actions would run on memory a skipped word did not write.
-   DROP-ALL
+   DROP-ADDED
    rc REJECTION:END ;
 
 \ Ends the check at t, whose word does what the text says, adding hook's when
@@ -713,7 +713,7 @@ CAST: >ROUTINE ( n -- [ -- ] )
    STEP-TOKEN$ {: t:str :}
    \ Only an exit action runs once the program has ended; its run is skipped
    \ here, so none left after it runs either.
-   STATE @ ENDED = if  DROP-ALL  s" " AT-EXIT:EXIT-CODE die  then
+   STATE @ ENDED = if  DROP-ADDED  s" " AT-EXIT:EXIT-CODE die  then
    REJECTED 0<> {: after:bool :}
    after 0= if sym ENTERS LOOSEN then
    after  RUN-PARSES @ or  RUN-LAST @ 0= or if
@@ -735,7 +735,7 @@ CAST: >ROUTINE ( n -- [ -- ] )
       t sym s" a check does not run, and after which a `;package` closes no package open in its input"
       STOP-ENTERED
    then
-   DROP-ALL  ENDED WHERE @ GO  s" " EXIT-STATUS:SUCCESS die ;
+   DROP-ADDED  ENDED WHERE @ GO  s" " EXIT-STATUS:SUCCESS die ;
 
 \ ---- the check's start and ends ------------------------------------------------
 \ Ends the process, status 70, with a record of how many rejections it counted.
@@ -798,7 +798,6 @@ CAST: >ROUTINE ( n -- [ -- ] )
 
 : START ( -- )
    \ Each failure's cause is in the task's errno cell, where its call left it.
-   OS-FILE:CLOSE-INHERITED 0 < if E-FS-IO throw then
    FD:STDERR FD:DUPLICATE FD>N KEPT-ERR !
    OS-FILE:NULL-PATH STR:DATA FS:O-WRONLY 0 OS-FILE:OPEN {: n:n :}
    n 0 < if E-FS-OPEN throw then

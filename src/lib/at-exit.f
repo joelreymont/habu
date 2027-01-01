@@ -40,6 +40,8 @@ SCRATCH-VARIABLE POOL
 \ scratch numbers, so a built program starts with no actions: a typed address
 \ cell is never scratch.
 SCRATCH-VARIABLE NEWEST
+\ The newest entry not yet taken of those HOLD found, 0 for none.
+SCRATCH-VARIABLE KEPT
 variable MUTEX
 
 : LOCK ( -- )
@@ -58,13 +60,15 @@ CAST: XT>N ( [ -- ] -- n )
 \ HOLD's test: false until HOLD runs.
 TYPED-VARIABLE HELD [ -- bool ]
 
-\ The newest action, taken off; false when HELD answers true or none is left.
+\ The newest action, taken off; false when none is left. While HELD answers true
+\ those added since HOLD are dropped first.
 : TAKE ( -- [ -- ] bool )
    LOCK
-   HELD @ execute if 0 NEWEST ! then
+   HELD @ execute if KEPT @ NEWEST ! then
    NEWEST @ {: at:n :}
    at 0= if UNLOCK [: ;] false exit then
    at >ENTRY {: r:^ :}
+   at KEPT @ = if r ENTRY-OLDER @ KEPT ! then
    r ENTRY-OLDER @ NEWEST !
    r ENTRY-RUN @
    UNLOCK true ;
@@ -122,12 +126,13 @@ public
 
 private
 
-\ Drops every action, none of them run.
-: DROP-ALL ( -- )
-   LOCK 0 NEWEST ! UNLOCK ;
+\ Drops every action added since HOLD, none of them run.
+: DROP-ADDED ( -- )
+   LOCK KEPT @ NEWEST ! UNLOCK ;
 
-\ From now on no action runs while q answers true.
-: HOLD ( [ -- bool ] -- ) HELD ! ;
+\ No action added from now on runs while q answers true; those there now do.
+: HOLD ( [ -- bool ] -- ) {: q :}
+   LOCK  NEWEST @ KEPT !  q HELD !  UNLOCK ;
 
 \ The process's exit runs q in place of RUN-ACTIONS, which q calls after its own
 \ work.
