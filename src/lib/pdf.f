@@ -15,8 +15,7 @@ require src/lib/lzw.f
 require src/lib/base85.f
 require src/lib/spool.f
 require src/lib/fd.f
-require src/lib/map.f
-require src/lib/map-core.f
+require src/lib/le.f
 
 package PDF
 public
@@ -798,19 +797,19 @@ STRUCTURE catalog OPAQUE DERIVE addr
    key s" /Rotate" NAME= if value p PDF-PAGE:ROTATE ! exit then
    key s" /Contents" NAME= if value p PDF-PAGE:CONTENTS ! exit then ;
 : CURSOR-IN ( ^ARENA:arena -- ^CURSOR:cursor ) ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW ;
-: SEEN ( ^index reference SPAN:span<u8> -- ^entry bool )
-   {: ix:^ ref:reference bits :}
-   ref PDF-REFERENCE:UNMAKE drop ix swap ENTRY-INDEX {: at:n :}
-   at 8 / {: byte:n :} 1 at 7 and lshift {: mask:n :}
-   bits byte SPAN:U8@ {: prior:n :}
-   prior mask or >U8 bits byte SPAN:U8!
-   ix at INDEX-ROW prior mask and 0<> ;
-: PAGE-KEY ( ^entry -- str ) ENTRY-NUMBER BYTE-VIEW 1 cells >str ;
-: FIRST-PAGE ( ^entry bool n ^^n ^ALLOC:allocator -- n )
-   {: e:^ seen:bool ordinal:n firsts:^ al:^ :}
-   seen if firsts @ dup NULL-PTR = if drop E-REFERENCE throw then
-      e PAGE-KEY MAP:GET MATCH option none OF E-REFERENCE throw ENDOF some OF ENDOF ;MATCH exit then
-   firsts al MAP:ROOM ordinal firsts @ e PAGE-KEY MAP:SET ordinal ;
+\ Zero is unseen; the all-ones value is an internal Pages node; every
+\ other value is the first ordinal of a Page. Choose the narrowest width
+\ that holds the declared count, without an arbitrary maximum page count.
+: FIRST-WIDTH ( n -- n )
+   dup $FFFF < if drop 2 exit then $FFFFFFFF < if 4 else 8 then ;
+: INTERNAL ( n -- n ) case 2 of $FFFF endof 4 of $FFFFFFFF endof -1 swap endcase ;
+: FIRST-SLOT ( ^index reference ^u8 n -- ^u8 )
+   {: ix:^ ref:reference data:^ width:n :}
+   ref PDF-REFERENCE:UNMAKE drop ix swap ENTRY-INDEX width * data + ;
+: FIRST@ ( ^u8 n -- n )
+   {: slot:^ width:n :} width 2 = if slot LE:U16@ exit then width 4 = if slot LE:U32@ exit then slot LE:U64@ ;
+: FIRST! ( n ^u8 n -- )
+   {: value:n slot:^ width:n :} width 2 = if value slot LE:U16! exit then width 4 = if value slot LE:U32! exit then value slot LE:U64! ;
 : LOAD-NODE ( ^index reference reference page n ^page-frame ^CURSOR:cursor ^CURSOR:cursor -- )
    {: ix:^ ref:reference parent:reference inherited:page total:n f:^ c:^ value:^ :}
    inherited f PAGE-FRAME-VIEW ! f PAGE-FRAME-VIEW {: p:^ :}
@@ -847,12 +846,16 @@ private
    {: ix:^ sink a:^ :}
    a CURSOR-IN {: c:^ :} a CURSOR-IN {: value:^ :}
    a ARENA:ALLOCATOR 0 [type] page-frame VEC:NEW {: stack:^ :}
-   a ARENA:ALLOCATOR {: al:^ :} al [type] ^n ALLOC:NEW {: firsts:^ :}
-   a ix INDEX-ENTRIES @ VEC:COUNT 7 + 8 / ARENA:ALLOC SPAN:MAKE {: seen :}
-   0 >U8 seen SPAN:FILL
-   ix c value a PAGE-ROOT {: root:reference :} ix root seen SEEN 2drop
+   ix c value a PAGE-ROOT {: root:reference :}
    ix root 0 0 PDF-REFERENCE:MAKE EMPTY-PAGE 0 stack VEC:PUSH c value LOAD-NODE
    stack STACK-LAST PAGE-FRAME-KIND @ 2 <> if E-SYNTAX throw then
+   stack STACK-LAST PAGE-FRAME-COUNT @ {: declared:n :}
+   declared FIRST-WIDTH {: width:n :} width INTERNAL {: internal:n :}
+   ix INDEX-ENTRIES @ VEC:COUNT {: entries:n :}
+   entries 9223372036854775807 width / > if E-SYNTAX throw then
+   a entries width * ARENA:ALLOC drop {: firsts:^ :}
+   0 >U8 firsts entries width * SPAN:MAKE SPAN:FILL
+   internal ix root firsts width FIRST-SLOT width FIRST!
    0 begin stack VEC:COUNT 0<> while {: total:n :}
       stack STACK-LAST {: f:^ :}
       f PAGE-FRAME-KIND @ 1 = if
@@ -866,14 +869,18 @@ private
             stack stack VEC:COUNT 1- VEC:RESIZE-N total
          else
             c REF {: child:reference :} c CURSOR:POSITION f PAGE-FRAME-NEXT !
-            ix child seen SEEN {: e:^ repeated:bool :}
+            ix child firsts width FIRST-SLOT {: slot:^ :}
+            slot width FIRST@ {: prior:n :}
+            prior internal = if E-REFERENCE throw then
             f PAGE-FRAME-VIEW @ {: inherited:page :}
             f PAGE-FRAME-VIEW PDF-PAGE:REF @ {: parent:reference :}
             ix child parent inherited total stack VEC:PUSH c value LOAD-NODE
             stack STACK-LAST {: child-frame:^ :}
             child-frame PAGE-FRAME-KIND @ 1 = if
-               e repeated total 1+ firsts al FIRST-PAGE child-frame PAGE-FRAME-VIEW PDF-PAGE:FIRST !
-            else repeated if E-REFERENCE throw then then total
+               total declared >= if E-SYNTAX throw then
+               prior 0= if total 1+ dup slot width FIRST! else prior then
+               child-frame PAGE-FRAME-VIEW PDF-PAGE:FIRST !
+            else prior 0<> if E-REFERENCE throw then internal slot width FIRST! then total
          then
       then
    repeat ;
@@ -882,8 +889,8 @@ public
 \ leaf occurrence; a repeated leaf under the same parent has its original
 \ ordinal in FIRST. The lent page record is reused; its spans live with the index.
 \ Malformed links/counts throw, so a caller commits output only after
-\ completion. Scratch is a depth stack, one bit per index entry and one map
-\ entry per distinct leaf (keys borrow immutable xref entries).
+\ completion. Scratch is a depth stack and one compact ordinal/state slot
+\ per index entry, normally two bytes, with no string keys or hashing.
 : PAGES-EACH ( ^index [ ^page -- ] -- n )
    {: ix:^ sink :} ARENA:NEW {: a:^ :}
    [: ix sink a PAGES-IN ;] [: a ARENA:RELEASE ;] finally ;
