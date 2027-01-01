@@ -299,7 +299,7 @@ DYNAMIC-BUFFER ENTRY-OFFS n          \ a read object's entries' offsets in OBJEC
 DYNAMIC-BUFFER GRANTS n              \ the built packages a checked piece gives a private wordlist, by record
 variable GRANTS-N
 DYNAMIC-BUFFER EM-OFFS n             \ a read object's emissions' offsets in OBJECT, each at its S
-DYNAMIC-BUFFER FILES-BUILT n           \ its FILES entry k, from 1, as that file's BUILT entry index
+DYNAMIC-BUFFER FILES-BUILT n           \ FILES or REFS entry k, from 1, as its resolved BUILT entry index
 DYNAMIC-BUFFER ALIASES n             \ the linked file's aliases, each its record index, then its source's
 variable ALIASES-N
 
@@ -351,14 +351,16 @@ DYNAMIC-BUFFER WORD-TIMES n          \ the build's word times by record index, 0
 \ count at 2r + 1, from 0, among the earlier records of its part with that sum (IDENTIFY).
 DYNAMIC-BUFFER REC-IDS n
 variable IDENTIFIED                  \ every record below it that a piece holds has its identity
-\ Slot s holds at 6s the key's first cell plus 1 (0 while empty), its second, a file key's part or a key -2 or -3's
-\ kind, sum, count, value; at most half full, so a probe ends. Key -2's slots are in OWN-PLACES, none in PLACES.
+\ A slot holds the resolved BUILT entry plus 1 (0 while empty), kind (0 for
+\ a record), stable sum, count and value. It is at most half full. The own
+\ part's slots use owner -2 in OWN-PLACES, never in PLACES.
+5 constant PLACE-CELLS
 DYNAMIC-BUFFER PLACES n
 DYNAMIC-BUFFER OLD-PLACES n          \ PLACES' slots as it grows
 variable PLACES-CAP                  \ its slots, a power of two
 variable PLACES-N                    \ its filled slots
-\ The last check's records and extents (OWN-IDS!), which a link reads, as PLACES' slots under key -2 with second cell
-\ 0; each check empties it, sized to be at most half full.
+\ The last check's records and extents (OWN-IDS!), which a link reads, as
+\ slots under owner -2; each check empties it, sized to be at most half full.
 DYNAMIC-BUFFER OWN-PLACES n
 variable OWN-CAP                     \ its slots, a power of two
 \ IDENTIFY's counts by name sum, refilled by each call: slot s holds at 2s the sum plus 1 (0 while empty), then the
@@ -643,7 +645,7 @@ variable RUN-ID                      \ the running run's id, from 1
    0 HSTORES-N !  0 STORERS-N !  0 STORED-N !  0 ALIASES-N !  0 GRANTS-N !
    0 EDGES-N !  0 BUILT-EXTS-N !
    1024 NAMES-CLEAR  1024 RUN-CLEAR  FIRST-REC @ INDEXED !  0 IDENTIFIED !  FIRST-REC @ REC-BUILT-N !
-   1024 6 * PLACES-RESERVE  1024 6 * 0 ?do 0 i PLACES ! loop  1024 PLACES-CAP !  0 PLACES-N ! ;
+   1024 PLACE-CELLS * PLACES-RESERVE  1024 PLACE-CELLS * 0 ?do 0 i PLACES ! loop  1024 PLACES-CAP !  0 PLACES-N ! ;
 
 \ All or none: DISPOSE-OBJECTS deletes the vectors INIT-BUFFERS made before it threw.
 : INIT-OBJECTS ( -- )
@@ -835,19 +837,14 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
 
 : TOPPED ( n -- n ) dup TOP-FILE @ max TOP-FILE ! ;
 
-\ The object's FILES entry from 0 naming the BUILT entry's piece by its file's key and its number, the
-\ count of entries for none: REF-OF's entry when its mark is the object's serial, else the first match.
+\ The object's FILES entry from 0 naming a resolved BUILT entry, or the
+\ count of entries for none. A load's key has its load ordinal (KEY!), and
+\ its part number advances at each request; only one BUILT entry owns it.
 : FIND-REF ( n -- n )
    {: entry:n :}
    entry 1 + 2 * REF-OF-RESERVE
    entry 2 * REF-OF @ OBJECT-SERIAL @ = if  entry 2 * 1 + REF-OF @ 1 -  exit then
-   entry BUILT-AT {: at:^ :}
-   REFS BYTES@ BYTES$ {: refs:str :}
-   refs STR:LEN FILES-ENTRY-BYTES / {: n:n :}
-   n 0 ?do
-      refs STR:DATA i FILES-ENTRY-BYTES * +  KEY-BYTES 8 + >str  at KEY-BYTES 8 + >str  STR:= if i unloop exit then
-   loop
-   n ;
+   REFS BYTES@ BYTES$ STR:LEN FILES-ENTRY-BYTES / ;
 
 \ The FILES entry from 1 naming the BUILT entry's piece, added on first use and marked in REF-OF. Its time is the piece's
 \ once a use is whole, else 0: only WORDS and EXTENTS entries and REACHED's stores times decide.
@@ -866,6 +863,7 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
       i 1 + TOPPED exit
    then
    at FILES-ENTRY-BYTES >str REFS BYTES@ VEC:APPEND
+   n 2 + FILES-BUILT-RESERVE  entry n 1 + FILES-BUILT !
    whole 0= if  0  REFS BYTES@ BYTES$ STR:DATA  n FILES-ENTRY-BYTES * +  BUILT-TIME +  LE:U64!  then
    n 1 + TOPPED ;
 
@@ -936,57 +934,58 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
 \ private key sums, can be. Two keys that sum alike only open more names.
 : PUBLIC-KEY ( str -- n ) {: p:str :}  FNV:BASIS32 p NAME-STEP 58 FNV:STEP32 NONZERO ;
 
-\ Whether the slot at the address holds a key other than the key's two cells, third cell, sum and count.
-: SLOT-OTHER? ( ^n n n n n n -- bool )
-   {: entry:^ path:n seen:n third:n sum:n count:n :}
-   entry @ {: first:n :}
-   first 0= if false exit then
-   first path 1 + <>  entry 1 cells + @ seen <>  or
-   entry 2 cells + @ third <>  or
-   entry 3 cells + @ sum <>  or  entry 4 cells + @ count <>  or ;
-
-\ The slot that holds the key's two cells, that third cell, sum and count, else the empty slot the probe from
-\ their hash ends at: of OWN-PLACES for key -2, else of PLACES.
-: PLACE-SLOT ( n n n n n -- ^n )
-   {: path:n seen:n third:n sum:n count:n :}
-   path -2 = if 0 OWN-PLACES OWN-CAP @ else 0 PLACES PLACES-CAP @ then {: table:^ cap:n :}
+\ The slot holding an already resolved owner, kind and stable identity,
+\ or the first empty slot. A different identity's sum needs no further
+\ comparisons.
+: PLACE-SLOT ( n n n n -- ^n )
+   {: owner:n kind:n sum:n count:n :}
+   owner -2 = if 0 OWN-PLACES OWN-CAP @ else 0 PLACES PLACES-CAP @ then {: table:^ cap:n :}
    cap 1 - {: mask:n :}
-   sum  path $9E3779B1 * +  seen $C2B2AE3D * +  count $85EBCA77 * +  third $27D4EB2F * +  mask and
-   begin dup 6 * cells table +  path seen third sum count SLOT-OTHER? while 1 + mask and repeat
-   6 * cells table + ;
+   sum owner $9E3779B1 * + count $85EBCA77 * + kind $27D4EB2F * + mask and
+   begin
+      dup PLACE-CELLS * cells table + {: slot:^ :}
+      slot @ {: first:n :}
+      first 0= if drop slot exit then
+      slot 2 cells + @ sum = if
+         first owner 1 + = slot 1 cells + @ kind = and
+         slot 3 cells + @ count = and if drop slot exit then
+      then
+      1 + mask and
+   again ;
 
-\ The value in the slot PLACE-SLOT answers for the key, third cell and identity, -1 for none.
-: PLACE-VALUE ( n n n n n -- n )
+\ The value in the slot PLACE-SLOT answers, -1 for none.
+: PLACE-VALUE ( n n n n -- n )
    PLACE-SLOT {: entry:^ :}
    entry @ 0= if -1 exit then
-   entry 5 cells + @ ;
+   entry 4 cells + @ ;
 
-\ The record with that sum and count of the part whose FILES entry is at the address, -1 for none.
-: PLACE ( ^u8 n n -- n )
-   {: key:^ sum:n count:n :}
-   key LE:U64@  key 8 + LE:U64@  key KEY-BYTES + LE:U64@  sum count PLACE-VALUE ;
+\ The record of a resolved BUILT entry with that sum and count, -1 for none.
+: PLACE ( n n n -- n )
+   {: entry:n sum:n count:n :}
+   entry 0< if -1 exit then
+   entry 0 sum count PLACE-VALUE ;
 
 \ The running part's record with that sum and count, -1 for none.
 : PART-REC ( n n -- n )
    {: sum:n count:n :}
-   FILE-KEY LE:U64@  FILE-KEY 8 + LE:U64@  FILE-PART @  sum count PLACE-VALUE ;
+   BUILT-N sum count PLACE ;
 
 \ The number in its piece of the checked piece's record with that sum and count (OWN-IDS!), -1 for
 \ none.
 : OWN-REC ( n n -- n )
    {: sum:n count:n :}
-   -2 0 0 sum count PLACE-VALUE ;
+   -2 0 sum count PLACE-VALUE ;
 
 \ The number in its part of the checked part's extent of that kind, sum and count (OWN-IDS!), -1
 \ for none.
 : OWN-EXT ( n n n -- n )
    {: kind:n sum:n count:n :}
-   -2 0 kind sum count PLACE-VALUE ;
+   -2 kind sum count PLACE-VALUE ;
 
 \ The BUILT-EXTS entry of the BUILT entry's extent of that kind, sum and count (BUILT+), -1 for none.
 : ENTRY-EXT ( n n n n -- n )
    {: entry:n kind:n sum:n count:n :}
-   -3 entry kind sum count PLACE-VALUE ;
+   entry kind sum count PLACE-VALUE ;
 
 \ Cell f of extent e.
 : EXT ( n n -- ^n ) swap EXT-CELLS * + EXTS ;
@@ -1016,19 +1015,19 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
    n PLACES-N @ +  2 * {: need:n :}
    cap begin dup need < while 2 * repeat {: grown:n :}
    grown cap > if
-      cap 6 * OLD-PLACES-RESERVE
-      cap 6 * 0 ?do  i PLACES @  i OLD-PLACES !  loop
-      grown 6 * PLACES-RESERVE
-      grown 6 * 0 ?do  0 i PLACES !  loop
+      cap PLACE-CELLS * OLD-PLACES-RESERVE
+      cap PLACE-CELLS * 0 ?do  i PLACES @  i OLD-PLACES !  loop
+      grown PLACE-CELLS * PLACES-RESERVE
+      grown PLACE-CELLS * 0 ?do  0 i PLACES !  loop
       grown PLACES-CAP !
       0 PLACES-N !
       cap 0 ?do
-         i 6 * {: o:n :}
+         i PLACE-CELLS * {: o:n :}
          o OLD-PLACES @ {: first:n :}
          first 0<> if
-            first 1 -  o 1 + OLD-PLACES @  o 2 + OLD-PLACES @  o 3 + OLD-PLACES @  o 4 + OLD-PLACES @
+            first 1 -  o 1 + OLD-PLACES @  o 2 + OLD-PLACES @  o 3 + OLD-PLACES @
             PLACE-SLOT {: entry:^ :}
-            6 0 ?do  o i + OLD-PLACES @  entry i cells + !  loop
+            PLACE-CELLS 0 ?do  o i + OLD-PLACES @  entry i cells + !  loop
             1 PLACES-N +!
          then
       loop
@@ -1036,12 +1035,12 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
 
 
 \ The value v into the empty slot PLACE-SLOT answers, counted in PLACES-N when it is PLACES'.
-: PLACE! ( n n n n n n -- )
-   {: path:n seen:n third:n sum:n count:n v:n :}
-   path seen third sum count PLACE-SLOT {: entry:^ :}
-   path 1 + entry !  seen entry 1 cells + !  third entry 2 cells + !  sum entry 3 cells + !
-   count entry 4 cells + !  v entry 5 cells + !
-   path -2 <> if 1 PLACES-N +! then ;
+: PLACE! ( n n n n n -- )
+   {: owner:n kind:n sum:n count:n v:n :}
+   owner kind sum count PLACE-SLOT {: entry:^ :}
+   owner 1 + entry !  kind entry 1 cells + !  sum entry 2 cells + !
+   count entry 3 cells + !  v entry 4 cells + !
+   owner -2 <> if 1 PLACES-N +! then ;
 
 
 \ The running piece's records from FILE-REC or IDENTIFIED into REC-IDS and PLACES, each counted among part FILE-PART's
@@ -1050,7 +1049,7 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
 : IDENTIFY ( -- )
    FILE-REC @ IDENTIFIED @ max {: start:n :}
    ndict@ 2 * REC-IDS-RESERVE
-   FILE-KEY LE:U64@  FILE-KEY 8 + LE:U64@ {: path:n seen:n :}
+   BUILT-N {: owner:n :}
    ndict@ start - 0 max PLACES-ROOM
    ndict@ start > if
       ndict@ FILE-REC @ - 2 * {: need:n :}
@@ -1071,7 +1070,7 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
          sum 1 + at SUMS-SEEN !  count 1 + at 1 + SUMS-SEEN !
          i start >= if
             sum i 2 * REC-IDS !  count i 2 * 1 + REC-IDS !
-            path seen FILE-PART @ sum count i PLACE!
+            owner 0 sum count i PLACE!
          then
       loop
    then
@@ -2995,7 +2994,7 @@ EXPORT CHECK:HELD-AMENDED
    obj OBJECT BYTES@ BYTES$ BUILD-OUT:STAGE$ FS:PUBLISH-FILE ;
 
 \ The running part's extents (EXTS) into the build table as BUILT entry BUILT-N's, each also into
-\ PLACES under -3; lengths and times come from EXTS, since FILE-END by now may lie past laid texts.
+\ PLACES under their resolved owner; lengths and times come from EXTS, since FILE-END by now may lie past laid texts.
 : BUILT-EXTS+ ( -- )
    EXTS-N @ {: n:n :}
    BUILT-N {: entry:n :}
@@ -3007,7 +3006,7 @@ EXPORT CHECK:HELD-AMENDED
       i 1 EXT @  i 2 EXT @  i 3 EXT @ {: kind:n sum:n count:n :}
       entry b 0 BUILT-EXT !  kind b 1 BUILT-EXT !  sum b 2 BUILT-EXT !  count b 3 BUILT-EXT !
       i 0 EXT @ b 4 BUILT-EXT !  i 9 EXT @ b 5 BUILT-EXT !  i 10 EXT @ b 6 BUILT-EXT !
-      -3 entry kind sum count b PLACE!
+      entry kind sum count b PLACE!
    loop
    n BUILT-EXTS-N +!
    entry 1 + 2 * ENTRY-EXTS-RESERVE
@@ -3023,7 +3022,7 @@ EXPORT CHECK:HELD-AMENDED
    text 8 +  text OBJ-PTR LE:U64@ +  text ;
 
 \ The BUILT entry's build-table entry for the text laid at start, FACTS entry count's, with no time and
-\ no references, put into PLACES under -3; TEXT-EXTS+ sets its length.
+\ no references, put into PLACES under its resolved owner; TEXT-EXTS+ sets its length.
 : TEXT-EXT+ ( n n n -- )
    {: count:n start:n entry:n :}
    BUILT-EXTS-N @ {: b:n :}
@@ -3032,7 +3031,7 @@ EXPORT CHECK:HELD-AMENDED
    1 PLACES-ROOM
    entry b 0 BUILT-EXT !  2 b 1 BUILT-EXT !  0 b 2 BUILT-EXT !  count b 3 BUILT-EXT !
    start b 4 BUILT-EXT !  0 b 5 BUILT-EXT !  0 b 6 BUILT-EXT !
-   -3 entry 2 0 count b PLACE!
+   entry 2 0 count b PLACE!
    1 BUILT-EXTS-N +! ;
 
 \ After BUILT-EXTS+, each text the part laid past its D bytes (in FACTS entry order, as LINK-FACTS lays them) for BUILT-N:
@@ -3341,13 +3340,13 @@ variable RD-AT
    at 8 +  n WORD-BYTES * +  OBJ@ {: x:n :}
    n x +  2 * {: need:n :}
    1 begin dup need < while 2 * repeat {: cap:n :}
-   cap 6 * OWN-PLACES-RESERVE
-   cap 6 * 0 ?do  0 i OWN-PLACES !  loop
+   cap PLACE-CELLS * OWN-PLACES-RESERVE
+   cap PLACE-CELLS * 0 ?do  0 i OWN-PLACES !  loop
    cap OWN-CAP !
    n 0 ?do
       at 8 +  i WORD-BYTES * + {: w:n :}
       w 9 8 * + OBJ@  w 10 8 * + OBJ@ {: sum:n count:n :}
-      -2 0 0 sum count i PLACE!
+      -2 0 sum count i PLACE!
    loop
    x EXT-CELLS * EXTS-RESERVE
    x EXTS-N !
@@ -3358,7 +3357,7 @@ variable RD-AT
       PIECE-AT @  r 8 + OBJ@ +  24 + OBJ@ {: u:n :}
       start i 0 EXT !  kind i 1 EXT !  sum i 2 EXT !  count i 3 EXT !  u i 9 EXT !
       r OBJ@ i 10 EXT !
-      -2 0 kind sum count i PLACE!
+      -2 kind sum count i PLACE!
       start u +
    loop drop ;
 
@@ -3377,7 +3376,7 @@ variable RD-AT
    GOOD? 0= if exit then
    u WORD-ENTRY-BYTES / 0 ?do
       RD-U64 RD-U64 RD-U64 RD-U64 {: k:n sum:n count:n t:n :}
-      k FILES-ENTRY sum count PLACE {: r:n :}
+      k FILES-BUILT @ sum count PLACE {: r:n :}
       r 0< if BAD unloop exit then
       r REC-TIME  t <> if BAD unloop exit then
       r FOUND-LISTED
@@ -3562,7 +3561,7 @@ variable RD-AT
 : PKG-REF ( -- n n )
    RD-U64 RD-U64 RD-U64 {: file:n sum:n count:n :}
    file 0= if 0 -1 exit then
-   file  file FILES-ENTRY sum count PLACE ;
+   file  file FILES-BUILT @ sum count PLACE ;
 
 
 \ A built package, by record index, that an earlier entry of the checked part gave a private wordlist.
@@ -4146,7 +4145,7 @@ variable PRIOR-STORES-SIZE
    CALLS-U @ CALL-ENTRY-BYTES / 0 ?do
       CALLS-AT @ i CALL-ENTRY-BYTES * + {: at:n :}
       at OBJ@  at 8 + OBJ@  at 16 + OBJ@  at 24 + OBJ@ {: k:n sum:n count:n n:n :}
-      k HB-FILE = if sum else k FILES-ENTRY sum count PLACE then {: r:n :}
+      k HB-FILE = if sum else k FILES-BUILT @ sum count PLACE then {: r:n :}
       r 0< if false unloop exit then
       r REQUIRES:ALLOWED? 0= if
          r REQUIRES:RECORD-FILE n ACT-ID? 0= if false unloop exit then
@@ -4250,7 +4249,7 @@ variable LINK-OWNER                  \ the record that emission makes, -1 for no
       sum count OWN-REC {: o:n :}
       FILE-REC @ o + exit
    then
-   file FILES-ENTRY sum count PLACE ;
+   file FILES-BUILT @ sum count PLACE ;
 
 
 \ A quotation reference's address (file, owner's sum and count, f), adding the edge to the owner's emission: f of the
@@ -4626,14 +4625,12 @@ CAST: >XT-CELL ( ^n -- ^[ -- ] )
 
 
 \ A facts entry's record (file, sum, count; ID-REF+) as a dictionary index: hb's, the index, for HB-FILE; else a link's by
-\ ID-REC, a compile's by PART-REC for file 0, else by PLACE at REFS' entry, which starts with the part's key.
+\ ID-REC, a compile's by PART-REC for file 0, else by the BUILT entry REF-FILE kept.
 : FACT-REC ( bool n n n -- n )
    {: read:bool file:n sum:n count:n :}
    file HB-FILE = if sum exit then
    read if file sum count ID-REC exit then
-   file 0= if  sum count PART-REC  else
-      REFS BYTES@ BYTES$ STR:DATA  file 1 - FILES-ENTRY-BYTES * +  sum count PLACE
-   then ;
+   file 0= if sum count PART-REC else file FILES-BUILT @ sum count PLACE then ;
 
 \ A retirement entry: a link retires its record again (XREF:RETIRE) in the compile's order (DUE!), so both see one
 \ wordlist; either way an earlier piece's or hb's record counts as changed by this piece (CHANGER+).
