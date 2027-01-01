@@ -23,7 +23,30 @@ private
    ar ARENA:ALLOCATOR VEC:NEW-BYTES {: c:^ :} ar ARENA:ALLOCATOR VEC:NEW-BYTES {: a:^ :}
    g [: c a KEEP ;] ar BMP:EACH
    c VEC:BYTES rgb T$= a VEC:BYTES alpha T$= ;
+: RLE-PALETTE ( -- str ) s\" \x00\x00\x00\x00\x00\x00\xFF\x00\x00\xFF\x00\x00" ;
+: RLE-CASES ( ^ARENA:arena -- ) {: ar:^ :}
+   4 3 40 8 1 3 RLE-PALETTE s\" \x02\x01\x00\x02\x01\x00\x01\x02\x00\x00\x00\x02\x01\x01\x00\x03\x02\x01\x02\x00\x00\x01" ar MAKE
+   s\" \x00\x00\x00\x00\xFF\x00\xFF\x00\x00\x00\xFF\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xFF\x00\x00\xFF\x00\x00\x00\x00\x00\x00\xFF\x00" s" " 8 ar READ
+   5 2 40 4 2 3 RLE-PALETTE s\" \x05\x12\x00\x00\x00\x05\x21\x20\x10\x00\x00\x01" ar MAKE
+   s\" \x00\xFF\x00\xFF\x00\x00\x00\xFF\x00\x00\x00\x00\xFF\x00\x00\xFF\x00\x00\x00\xFF\x00\xFF\x00\x00\x00\xFF\x00\xFF\x00\x00" s" " 8 ar READ
+   2 2 40 8 1 3 RLE-PALETTE s\" \x00\x01" ar MAKE
+   s\" \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" s" " 8 ar READ
+   [: 2 1 40 8 1 3 RLE-PALETTE s\" \x03\x01\x00\x01" ar MAKE ar BMP:OPEN [: 2drop ;] ar BMP:EACH ;] BMP:E-DATA TTHROWSQ
+   [: 4 1 40 8 1 3 RLE-PALETTE s\" \x00\x03\x01\x02" ar MAKE ar BMP:OPEN [: 2drop ;] ar BMP:EACH ;] BMP:E-DATA TTHROWSQ ;
+: RLE-WIDE-CHECK ( str str ^n -- ) {: rgb:str mask:str count:^ :}
+   mask STR:LEN 0 T= true rgb STR:LEN 3 / 0 ?do
+      rgb STR:DATA i 3 * + 3 >str s\" \xFF\x00\x00" STR:= and
+   loop TTRUE rgb STR:LEN 3 / count +! ;
+: RLE-WIDE ( ^ARENA:arena -- ) {: ar:^ :}
+   ar ARENA:ALLOCATOR VEC:NEW-BYTES {: compressed:^ :}
+   78 0 ?do s\" \xFF\x01" compressed VEC:APPEND loop
+   s\" \x6E\x01\x00\x01" compressed VEC:APPEND
+   20000 1 40 8 1 3 RLE-PALETTE compressed VEC:BYTES ar MAKE ar BMP:OPEN {: g:^ :}
+   ar ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :}
+   g [: count RLE-WIDE-CHECK ;] ar BMP:EACH count @ 20000 T= ;
 : CASES ( ^ARENA:arena -- ) {: ar:^ :}
+   ar RLE-WIDE
+   ar RLE-CASES
    2 -2 40 24 0 0 s" " s\" \x00\x00\xFF\x00\xFF\x00\x00\x00\xFF\x00\x00\xFF\xFF\xFF\x00\x00" ar MAKE
    s\" \xFF\x00\x00\x00\xFF\x00\x00\x00\xFF\xFF\xFF\xFF" s" " 8 ar READ
    2 1 40 32 0 0 s" " s\" \x03\x02\x01\x00\x06\x05\x04\xFF" ar MAKE
