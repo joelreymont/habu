@@ -94,7 +94,51 @@ private
    3 0 1 0 s\" \x00\x17\x00\x13\x5C" ar FAX-TIFF s\" \xFF\xFF\x00\x00" ar READ
    3 0 1 1 s\" \x00\x1B\x80\x08\x9A\xE0" ar FAX-TIFF s\" \xFF\xFF\x00\x00" ar READ
    4 0 1 0 s\" \x93\x5C\x00\x40\x04" ar FAX-TIFF s\" \xFF\xFF\x00\x00" ar READ ;
+: TILE-DATA ( n n bool ^ARENA:arena -- ^VEC:vector<u8> ) {: tile:n across:n alpha:bool ar:^ :}
+   ar ARENA:ALLOCATOR VEC:NEW-BYTES {: raw:^ :}
+   16 0 ?do tile across / 16 * i + {: y:n :}
+      16 0 ?do tile across mod 16 * i + {: x:n :}
+         x y 3 * + 255 and >U8 raw VEC:PUSH c!
+         alpha if x 255 and >U8 raw VEC:PUSH c! then
+      loop
+   loop raw ;
+: TILE-MAKE ( n bool n ^ARENA:arena -- str ) {: width:n alpha:bool compression:n ar:^ :}
+   width 1- 16 / 1+ {: across:n :} across 2 * {: tiles:n :}
+   alpha if 12 else 11 then {: tags:n :}
+   8 2 + tags 12 * + 4 + {: arrays:n :} arrays tiles 8 * + {: payload:n :}
+   ar ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   out payload VEC:RESIZE-N
+   payload 0 ?do 0 >U8 out i VEC:AT c! loop
+   tiles 0 ?do
+      i across alpha ar TILE-DATA {: raw:^ :} ar ARENA:ALLOCATOR VEC:NEW-BYTES {: packed:^ :}
+      compression 8 = if raw VEC:BYTES packed ZLIB:DEFLATE-FRAMED else raw VEC:BYTES packed VEC:APPEND then
+      out VEC:COUNT out arrays i 4 * + VEC:AT LE:U32!
+      packed VEC:COUNT out arrays tiles 4 * + i 4 * + VEC:AT LE:U32!
+      packed VEC:BYTES out VEC:APPEND
+   loop
+   out VEC:BYTES STR:DATA {: p:^ :}
+   s" II" str> p swap BYTE-COPY 42 p 2 + LE:U16! 8 p 4 + LE:U32! tags p 8 + LE:U16!
+   256 width p 10 + true LONG+ 257 17 p 22 + true LONG+
+   alpha if 258 3 2 $00080008 p 34 + true ENTRY else 258 8 p 34 + true SHORT+ then
+   259 compression p 46 + true SHORT+ 262 1 p 58 + true SHORT+
+   277 alpha if 2 else 1 then p 70 + true SHORT+ 284 1 p 82 + true SHORT+
+   322 16 p 94 + true LONG+ 323 16 p 106 + true LONG+
+   324 4 tiles arrays p 118 + true ENTRY 325 4 tiles arrays tiles 4 * + p 130 + true ENTRY
+   alpha if 338 2 p 142 + true SHORT+ then out VEC:BYTES ;
+: TILE-CHECK ( str str bool n ^n -- ) {: rgb:str mask:str alpha:bool width:n count:^ :}
+   alpha if mask STR:LEN rgb STR:LEN T= else mask STR:LEN 0 T= then
+   true rgb STR:LEN 0 ?do count @ i + {: pos:n :}
+      pos width mod {: x:n :} pos width / {: y:n :}
+      rgb STR:DATA i + c@ x y 3 * + 255 and = and
+      alpha if mask STR:DATA i + c@ x 255 and = and then
+   loop TTRUE rgb STR:LEN count +! ;
+: TILE-CASE ( n bool n ^ARENA:arena -- ) {: width:n alpha:bool compression:n ar:^ :}
+   width alpha compression ar TILE-MAKE ar TIFF:OPEN {: g:^ :}
+   g TIFF:INFO 8 T= 1 T= 17 T= width T=
+   ar ARENA:ALLOCATOR [type] n ALLOC:NEW {: count:^ :}
+   g [: alpha width count TILE-CHECK ;] ar TIFF:EACH count @ width 17 * T= ;
 : CASES ( ^ARENA:arena -- ) {: ar:^ :}
+   7 false 1 ar TILE-CASE 18 true 8 ar TILE-CASE
    ar FAX-CASES
    ar WIDE [: ar TRUNCATED ;] TIFF:E-DATA TTHROWSQ
    ar MULTI s\" \x01\x02\x03\x04" ar READ
