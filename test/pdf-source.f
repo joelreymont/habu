@@ -1515,6 +1515,18 @@ EXPORT PDF-FONT:FONT-WRITE
    s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><005A> endbfchar"
    false file fields a PDF-FIXTURE:POSTSCRIPT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
    ix [: ix swap a POSTSCRIPT-TEXT-PAGE ;] PDF:PAGES-EACH 1 T= ;
+: BUILTIN-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n str -- )
+   {: ix:^ page:^ a:^ gid:n text:str :} ix page a gid text POSTSCRIPT-PAGE ;
+: BUILTIN-CHECK ( str str str str str ^ARENA:arena n str -- )
+   {: raw:str encoding:str cmap:str file:str fields:str a:^ gid:n text:str :}
+   raw encoding s" BT /F1 10 Tf (A) Tj ET" cmap true file fields a PDF-FIXTURE:POSTSCRIPT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a gid text BUILTIN-PAGE ;] PDF:PAGES-EACH 1 T= ;
+: CUSTOM-CHECK ( str ^ARENA:arena n -- )
+   {: pfb:str a:^ gid-a:n :} pfb a PDF-FIXTURE:TYPE1-CUSTOM {: raw:str fields:str :}
+   GEOMETRY-FONT @ s" B" FONT:GLYPH-NAMED TTRUE {: gid-b:n :}
+   raw s" " s" " s" /FontFile" fields a gid-b s" B" BUILTIN-CHECK
+   raw s" " s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><005A> endbfchar" s" /FontFile" fields a gid-b s" Z" BUILTIN-CHECK
+   raw s" << /Differences [65 /A] >>" s" " s" /FontFile" fields a gid-a s" A" BUILTIN-CHECK ;
 : POSTSCRIPT-IN ( ^ARENA:arena -- )
    {: a:^ :} a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: otf:^ :} al VEC:NEW-BYTES {: pfb:^ :}
    s" /usr/share/fonts/opentype/urw-base35/NimbusSans-Regular.otf" otf FS:READ-FILE+ TTRUE
@@ -1522,9 +1534,11 @@ EXPORT PDF-FONT:FONT-WRITE
    otf VEC:BYTES 0 FONT:OPEN GEOMETRY-FONT !
    GEOMETRY-FONT @ s" A" FONT:GLYPH-NAMED TTRUE {: gid:n :}
    pfb VEC:BYTES a PDF-FIXTURE:TYPE1-PARTS {: type1:str fields:str :}
-   [: type1 s" " s" /FontFile" fields a POSTSCRIPT-TEXT
-   type1 s" << /Differences [65 /A] >>" s" /FontFile" fields a POSTSCRIPT-TEXT
+   [: type1 s" " s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><005A> endbfchar" s" /FontFile" fields a gid s" Z" BUILTIN-CHECK
+      type1 s" << /Differences [65 /A] >>" s" " s" /FontFile" fields a gid s" A" BUILTIN-CHECK
    otf VEC:BYTES s" /WinAnsiEncoding" s" /FontFile3" s"  /Subtype /OpenType" a POSTSCRIPT-TEXT
+      otf VEC:BYTES PDF-FIXTURE:CFF-DATA s" " s" " s" /FontFile3" s"  /Subtype /Type1C" a gid s" A" BUILTIN-CHECK
+      pfb VEC:BYTES a gid CUSTOM-CHECK
       type1 s" /FontFile" fields false a gid POSTSCRIPT-CHECK
       type1 s" /FontFile" fields true a gid POSTSCRIPT-CHECK
       otf VEC:BYTES PDF-FIXTURE:CFF-DATA s" /FontFile3" s"  /Subtype /Type1C" true a gid POSTSCRIPT-CHECK

@@ -811,7 +811,17 @@ EXPORT FONT:FONT>N
    second a RENDER RASTER:PIXELS 2drop drop {: c:str :}
    reference a RENDER RASTER:PIXELS 2drop drop {: r:str :}
    p r T$= c r T$=
-   [: type1 s" " s" BT /F1 40 Tf 20 40 Td (A) Tj ET" s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><005A> endbfchar" true s" /FontFile" fields a PDF-FIXTURE:POSTSCRIPT-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
+   pfb VEC:BYTES a PDF-FIXTURE:TYPE1-CUSTOM {: custom:str lengths:str :}
+   custom s" " body s" " true s" /FontFile" lengths a PDF-FIXTURE:POSTSCRIPT-DOCUMENT VEC:BYTES a PDF:INDEX {: built:^ :}
+   built [: built swap a s" BAC" 20.0 STANDARD-PAGE ;] PDF:PAGES-EACH 1 T=
+   s" BT /F1 40 Tf 20 40 Td (B) Tj 50 0 Td (A) Tj 50 0 Td (C) Tj ET"
+   s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /FirstChar 65 /LastChar 67 /Widths [500 500 500] >>"
+   a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX {: want:^ :}
+   built a RENDER RASTER:PIXELS 2drop drop want a RENDER RASTER:PIXELS 2drop drop T$=
+   otf VEC:BYTES PDF-FIXTURE:CFF-DATA s" " body s" " false s" /FontFile3" s"  /Subtype /Type1C" a PDF-FIXTURE:POSTSCRIPT-DOCUMENT VEC:BYTES a PDF:INDEX {: cf:^ :}
+   cf [: cf swap a s" ABC" 20.0 STANDARD-PAGE ;] PDF:PAGES-EACH 1 T=
+   cf a RENDER RASTER:PIXELS 2drop drop r T$=
+   [: otf VEC:BYTES s" /WinAnsiEncoding" s" BT /F1 40 Tf 20 40 Td (A) Tj ET" s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><005A> endbfchar" true s" /FontFile3" s"  /Subtype /OpenType" a PDF-FIXTURE:POSTSCRIPT-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
 : STANDARD-CASES ( ^ARENA:arena -- )
    {: a:^ :}
    a POSTSCRIPT-RENDER a EMBEDDED-RENDER a SHARED-STANDARD a DIFF-SHARED a MAC-SHARED a ESCAPED-FONTS

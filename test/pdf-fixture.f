@@ -425,19 +425,29 @@ public
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: fields:^ :}
    s"  /Length1 " fields +$ font STR:LEN fields NUMBER+
    font flags encoding body cmap compressed s" /TrueType" s" /FontFile2" fields VEC:BYTES a EMBEDDED-FONT-DOCUMENT ;
-: TYPE1-PARTS ( str ^ARENA:arena -- str str )
-   {: pfb:str a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+: CUSTOM-ENCODING ( str ^ARENA:arena -- str )
+   {: clear:str a:^ :} s" /Encoding StandardEncoding def" {: before:str :}
+   clear before STR:FIND-SUB MATCH option none OF -1 throw ENDOF some OF IDX>N ENDOF ;MATCH {: at:n :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   clear 0 at STR:SLICE out VEC:APPEND
+   s" /Encoding 256 array 0 1 255 {1 index exch /.notdef put} for dup 65 /B put dup 66 /A put dup 67 /C put readonly def" out VEC:APPEND
+   clear at before STR:LEN + clear STR:LEN at before STR:LEN + - STR:SLICE out VEC:APPEND out VEC:BYTES ;
+: TYPE1-PARTS-IN ( str bool ^ARENA:arena -- str str )
+   {: pfb:str custom:bool a:^ :} a ARENA:ALLOCATOR {: al:^ :}
    al VEC:NEW-BYTES {: body:^ :} al VEC:NEW-BYTES {: fields:^ :}
    0 3 0 ?do {: at:n :}
       pfb STR:LEN at - 6 < if -1 throw then
       pfb STR:DATA at + c@ 128 <> pfb STR:DATA at 1+ + c@ i 1 = if 2 else 1 then <> or if -1 throw then
       pfb STR:DATA at 2 + + LE:U32@ {: len:n :}
-      pfb at 6 + len STR:SLICE body VEC:APPEND
-      s"  /Length" fields +$ i 1+ fields NUMBER+ S\" \x20" fields +$ len fields NUMBER+
+      pfb at 6 + len STR:SLICE i 0= custom and if a CUSTOM-ENCODING then {: part:str :}
+      part body VEC:APPEND
+      s"  /Length" fields +$ i 1+ fields NUMBER+ S\" \x20" fields +$ part STR:LEN fields NUMBER+
       at 6 + len +
    loop {: end:n :}
    pfb end 2 STR:SLICE S\" \x80\x03" STR:= 0= if -1 throw then
    body VEC:BYTES fields VEC:BYTES ;
+: TYPE1-PARTS ( str ^ARENA:arena -- str str ) {: pfb:str a:^ :} pfb false a TYPE1-PARTS-IN ;
+: TYPE1-CUSTOM ( str ^ARENA:arena -- str str ) {: pfb:str a:^ :} pfb true a TYPE1-PARTS-IN ;
 : CFF-DATA ( str -- str )
    {: raw:str :} raw STR:DATA 4 + BE:U16@ 0 ?do 12 i 16 * + {: at:n :}
       raw STR:DATA at + BE:U32@ $43464620 = if

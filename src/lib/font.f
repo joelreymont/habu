@@ -76,6 +76,7 @@ FUNCTION: FONT-DESTROY hb_font_destroy ( ^u8 -- ) ;FUNCTION
 FUNCTION: FONT-REFERENCE hb_font_reference ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: NOMINAL-GLYPH hb_font_get_nominal_glyph ( ^u8 n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: NAMED-GLYPH hb_font_get_glyph_from_name ( ^u8 ^u8 i32 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: NATIVE-NAME hb_font_get_glyph_name ( ^u8 n ^u8 u32 -- i32 ) ;FUNCTION
 FUNCTION: GLYPH-EXTENTS hb_font_get_glyph_extents ( ^u8 n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: NATIVE-ADVANCE hb_font_get_glyph_h_advance ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: DRAW-FUNCS hb_draw_funcs_create ( -- nullable<u8> ) ;FUNCTION
@@ -118,6 +119,8 @@ FUNCTION: COLOR-PNG hb_ot_color_glyph_reference_png
 
 VERSIONED-LIBRARY freetype 6
 FUNCTION: FT-FORMAT FT_Get_Font_Format ( ^u8 -- nullable<u8> ) ;FUNCTION
+FUNCTION: FT-CHAR-INDEX FT_Get_Char_Index ( ^u8 n -- u32 ) ;FUNCTION
+FUNCTION: FT-SET-CHARMAP FT_Set_Charmap ( ^u8 ^u8 -- i32 ) ;FUNCTION
 VERSIONED-LIBRARY harfbuzz-vector 0
 FUNCTION: DRAW-CREATE hb_vector_draw_create_or_fail
    ( n -- nullable<u8> ) ;FUNCTION
@@ -235,8 +238,39 @@ STRUCTURE ft-face-head DERIVE addr
    FIELD face-flags n
    FIELD style-flags n
    FIELD num-glyphs n
+   FIELD family-name ^u8
+   FIELD style-name ^u8
+   FIELD num-fixed-sizes u32
+   FIELD available-sizes ^u8
+   FIELD num-charmaps u32
+   FIELD charmaps ^^u8
+   FIELD generic-data ^u8
+   FIELD generic-finalizer ^u8
+   FIELD x-min n
+   FIELD y-min n
+   FIELD x-max n
+   FIELD y-max n
+   FIELD units-per-em u16
+   FIELD ascender u16
+   FIELD descender u16
+   FIELD height u16
+   FIELD max-advance-width u16
+   FIELD max-advance-height u16
+   FIELD underline-position u16
+   FIELD underline-thickness u16
+   FIELD glyph ^u8
+   FIELD size ^u8
+   FIELD charmap ^u8
 ;STRUCTURE
 CAST: >FT-FACE ( ^u8 -- ^ft-face-head )
+\ The public FT_CharMapRec has a face pointer, encoding tag and two IDs.
+STRUCTURE ft-charmap DERIVE addr
+   FIELD face ^u8
+   FIELD encoding u32
+   FIELD platform-id u16
+   FIELD encoding-id u16
+;STRUCTURE
+CAST: >FT-CHARMAP ( ^u8 -- ^ft-charmap )
 : FT-FORMAT-IN ( ^u8 -- n )
    FT-FORMAT E-OPEN MADE {: ptr:^ :}
    0 begin ptr over + c@ 0<> while 1+ repeat ptr swap >str {: name:str :}
@@ -768,6 +802,42 @@ public
    [: true KEEP-OPEN ;] [: RELEASE-OPEN ;] finally ;
 \ Kind of a geometry-only PostScript face: Type1=1, CFF=2; sfnt=0.
 : POSTSCRIPT-KIND ( font -- n ) LOCK [: FONT-NODE POSTSCRIPT @ ;] [: UNLOCK ;] finally ;
+private
+: ADOBE-MAP? ( n -- bool )
+   dup $41444F42 = over $41444245 = or over $41444243 = or swap $6C617431 = or ;
+: FT-ADOBE-MAP ( ^ft-face-head -- ^u8 )
+   {: face:^ :} NULL-PTR face FT-FACE-HEAD-NUM-CHARMAPS @ 0 ?do {: found:^ :}
+      face FT-FACE-HEAD-CHARMAPS @ i cells + @ {: map:^ :}
+      map >FT-CHARMAP FT-CHARMAP-ENCODING @ ADOBE-MAP? if
+         found NULL-PTR <> if E-GLYPH throw then map
+      else found then
+   loop ;
+: FT-CODES-IN ( ^u8 str -- )
+   {: raw:^ bytes:str :} raw >FT-FACE {: face:^ :}
+   face FT-FACE-HEAD-CHARMAP @ {: previous:^ :}
+   face FT-ADOBE-MAP {: map:^ :}
+   previous NULL-PTR = map NULL-PTR = or if E-GLYPH throw then
+   raw map FT-SET-CHARMAP 0<> if E-GLYPH throw then
+   [: 256 0 ?do raw i FT-CHAR-INDEX dup 65535 > if E-GLYPH throw then bytes STR:DATA i 2 * + LE:U16! loop ;]
+   [: raw previous FT-SET-CHARMAP 0<> if E-GLYPH throw then ;] finally ;
+: PS-CODES-IN ( ^u8 str -- )
+   {: geometry:^ bytes:str :} geometry FT-LOCK E-GLYPH MADE {: face:^ :}
+   [: face bytes FT-CODES-IN ;] [: geometry FT-UNLOCK ;] finally ;
+public
+\ Write the exact 256-code built-in Adobe charmap in little-endian u16 IDs.
+: POSTSCRIPT-CODES ( font SPAN:span<u8> -- )
+   SPAN:$ {: handle:font bytes:str :}
+   bytes STR:LEN 512 <> handle POSTSCRIPT-KIND 0= or if E-GLYPH throw then
+   handle GEOMETRY-REF 2drop {: geometry:^ :}
+   [: geometry bytes PS-CODES-IN ;] [: geometry FONT-DESTROY ;] finally ;
+: GLYPH-NAME ( font n SPAN:span<u8> -- n bool )
+   SPAN:$ {: handle:font gid:n dst:str :}
+   dst STR:LEN 2 < dst STR:LEN $FFFFFFFF > or gid 0< or if 0 false exit then
+   handle GEOMETRY-REF {: geometry:^ units:n count:n :}
+   gid count >= if geometry FONT-DESTROY 0 false exit then
+   [: geometry gid dst STR:DATA dst STR:LEN >U32 NATIVE-NAME 0= if 0 false exit then
+      0 begin dup dst STR:LEN < while dup dst STR:DATA + c@ 0= if dup dst STR:LEN 1- < exit then 1+ repeat drop 0 false ;]
+   [: geometry FONT-DESTROY ;] finally ;
 : CLOSE ( font -- )
    LOCK [: FONT-NODE dup FONTS REMOVE ;] [: UNLOCK ;] finally
       {: node:^ :}

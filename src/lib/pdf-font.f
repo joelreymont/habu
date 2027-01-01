@@ -23,6 +23,8 @@ require src/lib/map-core.f
 require src/lib/fs.f
 require src/lib/spool.f
 require src/lib/fd.f
+require src/lib/le.f
+require src/lib/span.f
 
 package PDF-FONT
 private
@@ -77,6 +79,8 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD cid-widths ^VEC:vector<^width-range>
    FIELD font-file str
    FIELD postscript n
+   FIELD builtin bool
+   FIELD builtin-texts ^VEC:vector<str>
    FIELD font-owner ^ARENA:arena
    FIELD cid-map str
    FIELD gids str
@@ -390,7 +394,7 @@ private
    base s" /WinAnsiEncoding" PDF:NAME= if p WINANSI!
    else base s" /MacRomanEncoding" PDF:NAME= if 4 p FACE-STANDARD-ENCODING !
    else base s" /StandardEncoding" PDF:NAME= if 1 p FACE-STANDARD-ENCODING !
-   else exit then then then
+   else base STR:LEN 0= if true p FACE-BUILTIN ! else exit then then then then
    file p FACE-FONT-FILE ! kind p FACE-POSTSCRIPT ! true p FACE-SIMPLE ! ;
 : LOAD ( ^face ^fonts -- )
    {: p:^ f:^ :} p FACE-READY @ if exit then
@@ -412,8 +416,9 @@ private
       false p FACE-ANSI !
    else
       p FACE-COMPOSITE @ p FACE-SYMBOLIC @ or if PDF:E-STREAM-FORM throw then
+      p FACE-BUILTIN @ if true p FACE-ANSI ! else
       p FACE-STANDARD-ENCODING @ 0= if p FACE-BASE-ENCODING @ s" /WinAnsiEncoding" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then then
-      p FACE-STANDARD-ENCODING @ 0= if p WINANSI! then true p FACE-ANSI !
+      p FACE-STANDARD-ENCODING @ 0= if p WINANSI! then true p FACE-ANSI ! then
    then true p FACE-READY ! ;
 : FONT-AT ( ^fonts n -- ^face )
    {: f:^ id:n :} id 0< id f FONTS-FACES @ VEC:COUNT >= or if PDF:E-REFERENCE throw then f FONTS-FACES @ id VEC:AT @ ;
@@ -598,11 +603,17 @@ private
 : FONT-BYTES ( str str str ^ARENA:arena -- str )
    {: raw:str filter:str parms:str owner:^ :}
    owner [: raw filter parms owner FONT-DECODE-TO ;] SPOOL:MAP ;
-: POSTSCRIPT-GIDS ( ^face ^fonts FONT:font -- )
-   {: p:^ f:^ native:FONT:font :}
+: BUILTIN-GIDS ( FONT:font ^VEC:vector<u8> ^ARENA:arena -- )
+   {: native:FONT:font map:^ tmp:^ :}
+   tmp 512 ARENA:ALLOC SPAN:MAKE {: codes:SPAN:span<u8> :}
+   [: native codes FONT:POSTSCRIPT-CODES ;] catch dup FONT:E-GLYPH = if drop PDF:E-STREAM-FORM throw then dup 0<> if throw then drop
+   256 0 ?do codes SPAN:$ STR:DATA i 2 * + LE:U16@ map i MAP-GID loop ;
+: POSTSCRIPT-GIDS ( ^face ^fonts ^ARENA:arena FONT:font -- )
+   {: p:^ f:^ tmp:^ native:FONT:font :}
    f FONTS-OWNER @ ARENA:ALLOCATOR 512 [type] u8 VEC:NEW-N {: map:^ :}
-   256 0 ?do p i DIFF-NAME dup STR:LEN 0= if drop p i BASE-GLYPH-NAME then {: name:str :}
-      name STR:LEN 0<> if native name FONT:GLYPH-NAMED if dup 65535 > if drop PDF:E-STREAM-FORM throw then map i MAP-GID else drop then then
+   p FACE-BUILTIN @ if native map tmp BUILTIN-GIDS then
+   256 0 ?do p i DIFF-NAME dup STR:LEN 0= p FACE-BUILTIN @ 0= and if drop p i BASE-GLYPH-NAME then {: name:str :}
+      name STR:LEN 0<> if native name FONT:GLYPH-NAMED if dup 65535 > if drop PDF:E-STREAM-FORM throw then else drop 0 then map i MAP-GID then
    loop map VEC:BYTES p FACE-GIDS ! ;
 : LENGTH-PART ( str str ^fonts -- n )
    {: raw:str key:str f:^ :} raw key f LOOK {: value:str :}
@@ -619,7 +630,7 @@ private
    p FACE-POSTSCRIPT @ 2 = if bytes STR:LEN 4 < if PDF:E-SYNTAX throw then bytes STR:DATA c@ 1 <> if PDF:E-SYNTAX throw then then
    p FACE-POSTSCRIPT @ 0<> if bytes FONT:OPEN-POSTSCRIPT else bytes 0 FONT:OPEN-BORROWED then {: native:FONT:font :}
    p FACE-SIMPLE @ if
-      [: p FACE-POSTSCRIPT @ 0<> if native FONT:POSTSCRIPT-KIND p FACE-POSTSCRIPT @ <> if PDF:E-SYNTAX throw then p f native POSTSCRIPT-GIDS else bytes p f tmp native EMBEDDED-GIDS then ;] catch {: code:n :}
+      [: p FACE-POSTSCRIPT @ 0<> if native FONT:POSTSCRIPT-KIND p FACE-POSTSCRIPT @ <> if PDF:E-SYNTAX throw then p f tmp native POSTSCRIPT-GIDS else bytes p f tmp native EMBEDDED-GIDS then ;] catch {: code:n :}
       code 0<> if native FONT:CLOSE code throw then
    then native ;
 : EMBEDDED-GEOMETRY ( ^face ^fonts ^ARENA:arena -- FONT:font )
@@ -658,7 +669,7 @@ private
 : GID ( ^face n -- n bool )
    {: p:^ code:n :}
    code 0< code 65535 > or if 0 false exit then
-   p FACE-SIMPLE @ if code 255 > if 0 false exit then code 32 < p code DIFF-NAME STR:LEN 0= and p FACE-SYMBOLIC @ 0= and if 0 false exit then then
+   p FACE-SIMPLE @ if code 255 > if 0 false exit then code 32 < p code DIFF-NAME STR:LEN 0= and p FACE-SYMBOLIC @ 0= and p FACE-BUILTIN @ 0= and if 0 false exit then then
    p FACE-GIDS @ {: mapping:str :}
    mapping STR:LEN 0= if code true exit then
    code 2 * {: i:n :}
@@ -729,12 +740,28 @@ private
    {: p:^ code:n :} p FACE-COMPOSITE @ if p code CID-WIDTH exit then
    code p FACE-FIRST @ - {: idx:n :}
    idx 0< idx p FACE-WIDTHS @ VEC:COUNT >= or if p FACE-MISSING @ else p FACE-WIDTHS @ idx VEC:AT @ then ;
+: BUILTIN-TEXTS ( ^face ^fonts -- )
+   {: p:^ f:^ :} p FACE-BUILTIN @ p FACE-ANSI @ and 0= if exit then
+   p FACE-BUILTIN-TEXTS @ NULL-PTR <> if exit then
+   p f GEOMETRY MATCH option none OF PDF:E-STREAM-FORM throw ENDOF some OF ENDOF ;MATCH {: native:FONT:font :}
+   f FONTS-OWNER @ {: owner:^ :}
+   owner ARENA:ALLOCATOR {: al:^ :} al 256 [type] str VEC:NEW-N {: texts:^ :}
+   al VEC:NEW-BYTES {: decoded:^ :} owner 256 ARENA:ALLOC SPAN:MAKE {: name:SPAN:span<u8> :}
+   256 0 ?do
+      p i DIFF-NAME STR:LEN 0<> if p i DIFF-TEXT texts i VEC:AT !
+      else p i GID if native swap name FONT:GLYPH-NAME if
+         name SPAN:$ swap 0 swap STR:SLICE decoded 0 VEC:RESIZE-N
+         decoded GLYPH-NAMES:APPEND if decoded VEC:BYTES owner ARENA:COPY texts i VEC:AT ! then
+      else drop then else drop then then
+   loop texts p FACE-BUILTIN-TEXTS ! ;
 : GLYPH ( ^face str n ^VEC:vector<u8> -- )
    {: p:^ raw:str i:n out:^ :}
    p FACE-ANSI @ if
       raw STR:DATA i + c@ {: code:n :}
       p code DIFF-NAME STR:LEN 0<> if p code DIFF-TEXT dup STR:LEN 0= if PDF:E-REFERENCE throw then out VEC:APPEND exit then
    then
+   p FACE-ANSI @ p FACE-BUILTIN @ and if
+      p FACE-BUILTIN-TEXTS @ raw STR:DATA i + c@ VEC:AT @ dup STR:LEN 0= if drop PDF:E-REFERENCE throw then out VEC:APPEND exit then
    p FACE-ANSI @ if p FACE-STANDARD-ENCODING @ 0<> if p raw STR:DATA i + c@ STANDARD-SCALAR dup 0< if drop PDF:E-REFERENCE throw then out UTF8:APPEND-SCALAR
       else raw i 1 STR:SLICE p out ANSI+ then exit then
    p FACE-UNICODE @ raw i out PDF-CMAP:NEXT i p FACE-COMPOSITE @ if 2 else 1 then + <> if PDF:E-STREAM-FORM throw then ;
@@ -758,6 +785,7 @@ public
    f g PDF--TEXT-TEXT--STATE:FONT @ FONT-AT {: p:^ :}
    p FACE-READY @ 0= if PDF:E-REFERENCE throw then
    p f ENSURE-WIDTHS
+   p f BUILTIN-TEXTS
    p FACE-COMPOSITE @ if 2 else 1 then {: stride:n :}
    raw STR:LEN stride mod 0<> if PDF:E-SYNTAX throw then
    f FONTS-GLYPH @ {: buf:^ :}
@@ -777,6 +805,7 @@ public
    f g PDF--TEXT-TEXT--STATE:FONT @ FONT-AT {: p:^ :}
    p FACE-READY @ 0= if PDF:E-REFERENCE throw then
    p f ENSURE-WIDTHS
+   p f BUILTIN-TEXTS
    p FACE-COMPOSITE @ if 2 else 1 then {: stride:n :}
    raw STR:LEN stride mod 0<> if PDF:E-SYNTAX throw then
    0.0 0 begin dup raw STR:LEN < while {: total:r i:n :}
