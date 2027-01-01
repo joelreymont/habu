@@ -1,7 +1,7 @@
 \ Page font resources, lazy resolution and exact declared simple-font
 \ widths. ToUnicode maps glyph codes; WinAnsi is decoded by ENCODING.
-\ Identity-H composite fonts keep declared CID widths. Font-specific
-\ encodings and other missing representations are explicit errors.
+\ Embedded horizontal CMaps and Identity-H keep declared CID widths.
+\ Unsupported encodings and other missing representations are explicit errors.
 require src/lib/pdf.f
 require src/lib/pdf-cmap.f
 require src/lib/pdf-sfnt.f
@@ -70,6 +70,7 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD first n
    FIELD missing r
    FIELD unicode ^PDF-CMAP:cmap
+   FIELD cid-cmap ^PDF-CMAP:cmap
    FIELD ansi bool
    FIELD encoding ENCODING:encoding
    FIELD ready bool
@@ -98,6 +99,10 @@ STRUCTURE fonts OPAQUE DERIVE addr
    FIELD face-map ^n
    FIELD cursor ^CURSOR:cursor
    FIELD glyph ^VEC:vector<u8>
+   FIELD carry ^VEC:vector<u8>
+   FIELD joined ^VEC:vector<u8>
+   FIELD carry-show n
+   FIELD carry-font n
 ;STRUCTURE
 private
 : CURSOR ( ^fonts -- ^CURSOR:cursor ) FONTS-CURSOR @ ;
@@ -143,6 +148,7 @@ private
    f FONTS-OWNER @ ARENA:ALLOCATOR {: al:^ :}
    al [type] face ALLOC:NEW {: p:^ :}
    value p FACE-VALUE ! false p FACE-READY ! false p FACE-SIMPLE ! NULL-PTR p FACE-UNICODE !
+   NULL-PTR p FACE-CID-CMAP !
    NULL-PTR p FACE-WIDTHS ! s" " p FACE-FONT-FILE ! s" " p FACE-CID-MAP !
    s" " p FACE-GIDS ! OPTION:NONE p FACE-NATIVE !
    f FONTS-FACES @ {: faces:^ :} faces VEC:COUNT {: id:n :}
@@ -162,6 +168,8 @@ public
    NULL-PTR f FONTS-FACE-MAP !
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW f FONTS-CURSOR !
    a ARENA:ALLOCATOR VEC:NEW-BYTES f FONTS-GLYPH !
+   a ARENA:ALLOCATOR VEC:NEW-BYTES f FONTS-CARRY !
+   a ARENA:ALLOCATOR VEC:NEW-BYTES f FONTS-JOINED !
    page PDF-PAGE:RESOURCES @ f ENSURE drop f ;
 private
 : METRICS! ( str ^face ^fonts -- )
@@ -233,9 +241,19 @@ private
    n 2 < if exit then
    v 0 VEC:AT n [: CID-BEFORE? ;] SORT:SORT!
    n 1 ?do v i 1- VEC:AT @ WIDTH-RANGE-HIGH @ v i VEC:AT @ WIDTH-RANGE-LOW @ >= if PDF:E-SYNTAX throw then loop ;
+: CID-ENCODING ( str ^face ^fonts -- )
+   {: dict:str p:^ f:^ :}
+   dict s" /Encoding" f LOOK {: enc:str :}
+   enc s" /Identity-H" PDF:NAME= if exit then
+   enc STR:LEN 0= if PDF:E-STREAM-FORM throw then
+   enc STR:DATA c@ 47 = if PDF:E-STREAM-FORM throw then
+   enc s" /WMode" f LOOK dup STR:LEN 0<> if PDF:UNSIGNED 0<> if PDF:E-STREAM-FORM throw then else drop then
+   enc s" /UseCMap" f LOOK STR:LEN 0<> if PDF:E-STREAM-FORM throw then
+   f FONTS-INDEX @ enc f CURSOR PDF:REF-OF
+   f FONTS-OWNER @ PDF-CMAP:READ-CID p FACE-CID-CMAP ! ;
 : COMPOSITE ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
-   dict s" /Encoding" f LOOK s" /Identity-H" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
+   dict p f CID-ENCODING
    dict s" /DescendantFonts" f LOOK {: raw:str :}
    f FONTS-INDEX @ raw f CURSOR PDF:RESOLVE
    f CURSOR PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
@@ -760,20 +778,53 @@ private
          decoded GLYPH-NAMES:APPEND if decoded VEC:BYTES owner ARENA:COPY texts i VEC:AT ! then
       else drop then else drop then then
    loop texts p FACE-BUILTIN-TEXTS ! ;
-: GLYPH ( ^face str n ^VEC:vector<u8> -- )
+: GLYPH ( ^face str n ^VEC:vector<u8> -- n )
    {: p:^ raw:str i:n out:^ :}
    p FACE-ANSI @ if
       raw STR:DATA i + c@ {: code:n :}
-      p code DIFF-NAME STR:LEN 0<> if p code DIFF-TEXT dup STR:LEN 0= if PDF:E-REFERENCE throw then out VEC:APPEND exit then
+      p code DIFF-NAME STR:LEN 0<> if p code DIFF-TEXT dup STR:LEN 0= if PDF:E-REFERENCE throw then out VEC:APPEND i 1+ exit then
    then
    p FACE-ANSI @ p FACE-BUILTIN @ and if
-      p FACE-BUILTIN-TEXTS @ raw STR:DATA i + c@ VEC:AT @ dup STR:LEN 0= if drop PDF:E-REFERENCE throw then out VEC:APPEND exit then
+      p FACE-BUILTIN-TEXTS @ raw STR:DATA i + c@ VEC:AT @ dup STR:LEN 0= if drop PDF:E-REFERENCE throw then out VEC:APPEND i 1+ exit then
    p FACE-ANSI @ if p FACE-STANDARD-ENCODING @ 0<> if p raw STR:DATA i + c@ STANDARD-SCALAR dup 0< if drop PDF:E-REFERENCE throw then out UTF8:APPEND-SCALAR
-      else raw i 1 STR:SLICE p out ANSI+ then exit then
-   p FACE-UNICODE @ raw i out PDF-CMAP:NEXT i p FACE-COMPOSITE @ if 2 else 1 then + <> if PDF:E-STREAM-FORM throw then ;
+      else raw i 1 STR:SLICE p out ANSI+ then i 1+ exit then
+   p FACE-UNICODE @ raw i out PDF-CMAP:NEXT ;
 : CODE ( str n n -- n )
-   {: raw:str i:n stride:n :}
-   raw STR:DATA i + c@ stride 2 = if 256 * raw STR:DATA i 1+ + c@ + then ;
+   {: raw:str at:n stride:n :}
+   0 stride 0 ?do 256 * raw STR:DATA at i + + c@ + loop ;
+: IDENTIFY ( ^face str n ^VEC:vector<u8> -- n n n )
+   {: p:^ raw:str i:n out:^ :}
+   p FACE-CID-CMAP @ dup NULL-PTR <> if
+      raw i PDF-TEXT:MORE-SHOW? PDF-CMAP:NEXT-CID-PART
+      {: cid:n code:n next:n :}
+      next 0 >= if p FACE-UNICODE @ next i - code out PDF-CMAP:APPEND-CODE then
+      cid code next exit
+   then drop
+   p raw i out GLYPH {: next:n :}
+   p FACE-COMPOSITE @ if 2 else 1 then next i - <> if PDF:E-STREAM-FORM throw then
+   raw i next i - CODE dup next ;
+: SHOW-BYTES ( str ^face ^PDF-TEXT:text-state ^fonts -- str )
+   {: raw:str p:^ g:^ f:^ :}
+   f FONTS-CARRY @ {: carry:^ :}
+   carry VEC:COUNT 0<> if
+      f FONTS-CARRY-SHOW @ PDF-TEXT:SHOW-ID <> if carry 0 VEC:RESIZE-N else
+         f FONTS-CARRY-FONT @ g PDF--TEXT-TEXT--STATE:FONT @ <> if PDF:E-REFERENCE throw then
+      then
+   then
+   p FACE-CID-CMAP @ NULL-PTR = if
+      p FACE-COMPOSITE @ if 2 else 1 then raw STR:LEN swap mod 0<> if PDF:E-SYNTAX throw then
+      raw exit then
+   carry VEC:COUNT 0= if raw exit then
+   f FONTS-JOINED @ {: joined:^ :} joined 0 VEC:RESIZE-N
+   carry VEC:BYTES joined VEC:APPEND raw joined VEC:APPEND
+   carry 0 VEC:RESIZE-N joined VEC:BYTES ;
+: HOLD-PREFIX ( ^fonts ^PDF-TEXT:text-state str n -- )
+   {: f:^ g:^ raw:str at:n :}
+   PDF-TEXT:MORE-SHOW? 0= if PDF:E-REFERENCE throw then
+   raw STR:LEN at - dup 3 > if PDF:E-SYNTAX throw then
+   raw at rot STR:SLICE f FONTS-CARRY @ VEC:APPEND
+   PDF-TEXT:SHOW-ID f FONTS-CARRY-SHOW !
+   g PDF--TEXT-TEXT--STATE:FONT @ f FONTS-CARRY-FONT ! ;
 : GLYPH-WIDTH ( ^face n ^PDF-TEXT:text-state -- r )
    {: p:^ code:n g:^ :} p code WIDTH 1000.0 f/ g PDF--TEXT-TEXT--STATE:SIZE @ f* ;
 : ADVANCE ( r n n ^PDF-TEXT:text-state -- r )
@@ -781,7 +832,7 @@ private
    width g PDF--TEXT-TEXT--STATE:CHAR-SPACE @ f+
    stride 1 = code 32 = and if g PDF--TEXT-TEXT--STATE:WORD-SPACE @ f+ then ;
 public
-\ Visit glyphs with borrowed Unicode text, original source code, unscaled
+\ Visit glyphs with borrowed Unicode text, font code (CID for composite), unscaled
 \ offset from the show origin, declared glyph width and spacing-inclusive
 \ advance. The scratch buffer is reused for every glyph; the callback
 \ must not keep the text pointer after returning. No glyph boxes are
@@ -792,16 +843,15 @@ public
    p FACE-READY @ 0= if PDF:E-REFERENCE throw then
    p f ENSURE-WIDTHS
    p f BUILTIN-TEXTS
-   p FACE-COMPOSITE @ if 2 else 1 then {: stride:n :}
-   raw STR:LEN stride mod 0<> if PDF:E-SYNTAX throw then
    f FONTS-GLYPH @ {: buf:^ :}
-   0.0 0 begin dup raw STR:LEN < while {: total:r i:n :}
-      buf 0 VEC:RESIZE-N p raw i buf GLYPH
-      raw i stride CODE {: code:n :}
+   raw p g f SHOW-BYTES {: bytes:str :}
+   0.0 0 begin dup bytes STR:LEN < while {: total:r i:n :}
+      buf 0 VEC:RESIZE-N p bytes i buf IDENTIFY {: code:n source:n next:n :}
+      next 0< if f g bytes i HOLD-PREFIX total exit then
       p code g GLYPH-WIDTH {: width:r :}
-      width code stride g ADVANCE {: step:r :}
+      width source next i - g ADVANCE {: step:r :}
       buf VEC:BYTES code total width step sink execute
-      total step f+ i stride +
+      total step f+ next
    repeat drop ;
 public
 \ Append each decoded glyph's Unicode and supply its exact horizontal
@@ -812,12 +862,10 @@ public
    p FACE-READY @ 0= if PDF:E-REFERENCE throw then
    p f ENSURE-WIDTHS
    p f BUILTIN-TEXTS
-   p FACE-COMPOSITE @ if 2 else 1 then {: stride:n :}
-   raw STR:LEN stride mod 0<> if PDF:E-SYNTAX throw then
-   0.0 0 begin dup raw STR:LEN < while {: total:r i:n :}
-      p raw i out GLYPH
-      raw i stride CODE {: code:n :}
-      p code g GLYPH-WIDTH code stride g ADVANCE total f+
-      i stride +
+   raw p g f SHOW-BYTES {: bytes:str :}
+   0.0 0 begin dup bytes STR:LEN < while {: total:r i:n :}
+      p bytes i out IDENTIFY {: code:n source:n next:n :}
+      next 0< if f g bytes i HOLD-PREFIX total exit then
+      p code g GLYPH-WIDTH source next i - g ADVANCE total f+ next
    repeat drop ;
 ;package

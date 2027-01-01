@@ -327,19 +327,19 @@ STRUCTURE decoder OPAQUE DERIVE addr
    true d DECODER-FIRST ! true d DECODER-ACTIVE ! -1 d DECODER-VALUE ! 0 d DECODER-DIGITS !
    d DECODER-CHUNK @ 0 VEC:RESIZE-N ;
 private
-: DECODE-FLUSH ( ^decoder [ str -- ] -- )
-   {: d:^ sink :} d DECODER-CHUNK @ {: v:^ :}
-   v VEC:COUNT 0<> if v VEC:BYTES sink execute v 0 VEC:RESIZE-N then ;
-: DECODE-BYTE ( n ^decoder [ str -- ] -- )
+: DECODE-FLUSH ( ^decoder bool [ str bool -- ] -- )
+   {: d:^ final:bool sink :} d DECODER-CHUNK @ {: v:^ :}
+   v VEC:COUNT 0<> if v VEC:BYTES final sink execute v 0 VEC:RESIZE-N then ;
+: DECODE-BYTE ( n ^decoder [ str bool -- ] -- )
    {: byte:n d:^ sink :}
-   byte d DECODER-CHUNK @ APPEND
-   d DECODER-CHUNK @ VEC:COUNT DECODE-PIECE = if d sink DECODE-FLUSH then ;
+   d DECODER-CHUNK @ VEC:COUNT DECODE-PIECE = if d false sink DECODE-FLUSH then
+   byte d DECODER-CHUNK @ APPEND ;
 : ESCAPED-BYTE ( n -- n )
    {: c:n :} c 110 = if 10 else c 114 = if 13 else c 116 = if 9 else
       c 98 = if 8 else c 102 = if 12 else c then then then then then ;
-: OCTAL-OUT ( ^decoder [ str -- ] -- )
+: OCTAL-OUT ( ^decoder [ str bool -- ] -- )
    {: d:^ sink :} d DECODER-VALUE @ d sink DECODE-BYTE construct decode-mode normal d DECODER-MODE ! ;
-: LITERAL-BYTE ( n ^decoder [ str -- ] -- )
+: LITERAL-BYTE ( n ^decoder [ str bool -- ] -- )
    {: c:n d:^ sink :}
    begin
       d DECODER-MODE @ MATCH decode-mode
@@ -365,11 +365,11 @@ private
          escaped-cr OF construct decode-mode normal d DECODER-MODE ! c 10 = if exit then ENDOF
       ;MATCH
    again ;
-: HEX-BYTE ( n ^decoder [ str -- ] -- )
+: HEX-BYTE ( n ^decoder [ str bool -- ] -- )
    {: c:n d:^ sink :} c SPACE? if exit then c HEX {: low:n :}
    d DECODER-VALUE @ dup 0< if drop low d DECODER-VALUE ! exit then
    16 * low + d sink DECODE-BYTE -1 d DECODER-VALUE ! ;
-: LITERAL-END ( ^decoder [ str -- ] -- )
+: LITERAL-END ( ^decoder [ str bool -- ] -- )
    {: d:^ sink :}
    d DECODER-MODE @ MATCH decode-mode
       octal OF d sink OCTAL-OUT ENDOF escaped OF PDF:E-SYNTAX throw ENDOF
@@ -384,7 +384,7 @@ public
 \ escapes, CRLF continuations and hex half bytes carry across boundaries.
 \ All nonfinal output pieces contain 8192 bytes, so 1- and 2-byte font codes
 \ cannot be split. The final short piece is the only possible odd length.
-: DECODE-FEED ( str bool ^decoder [ str -- ] -- )
+: DECODE-FEED-FINAL ( str bool ^decoder [ str bool -- ] -- )
    {: part:str final:bool d:^ sink :}
    d DECODER-ACTIVE @ 0= if PDF:E-SYNTAX throw then
    part STR:LEN 0= if PDF:E-SYNTAX throw then
@@ -403,7 +403,10 @@ public
       end start ?do part i BYTE d sink HEX-BYTE loop
       final if d DECODER-VALUE @ dup 0< if drop else 16 * d sink DECODE-BYTE then then
    then
-   final if d sink DECODE-FLUSH false d DECODER-ACTIVE ! then ;
+   final if d true sink DECODE-FLUSH false d DECODER-ACTIVE ! then ;
+: DECODE-FEED ( str bool ^decoder [ str -- ] -- )
+   {: part:str final:bool d:^ sink :}
+   part final d [: drop sink execute ;] DECODE-FEED-FINAL ;
 public
 : OPERANDS ( ^ARENA:arena -- ^operands ) NEW ;
 private

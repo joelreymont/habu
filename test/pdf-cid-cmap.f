@@ -1,0 +1,200 @@
+\ Independent numeric CID range and mixed-width font tests. Encoding
+\ and ToUnicode deliberately disagree; geometry follows CID not Unicode.
+require test/pdf-fixture.f
+require src/lib/pdf-cmap.f
+require src/lib/pdf-font.f
+require src/lib/pdf-text.f
+require src/lib/pdf.f
+require src/lib/pdf-graphics.f
+require src/lib/pdf-render.f
+require src/lib/raster.f
+require src/lib/arena.f
+require src/lib/allocator.f
+require src/lib/vector.f
+require src/lib/property.f
+require src/lib/fmt.f
+require src/lib/string.f
+require src/lib/font.f
+require src/lib/fs.f
+require src/lib/fmath.f
+require src/lib/test/assert.f
+package CID-CMAP-TEST
+private
+TYPED-VARIABLE CONFIG PROP:config
+: HEX+ ( n n -- ) {: code:n width:n :}
+   code width 2 * FMT:HEX-WIDTH$ SB-APPEND ;
+: CODE+ ( n n ^VEC:vector<u8> -- ) {: code:n width:n out:^ :}
+   width 0 ?do code width i - 1- 8 * rshift 255 and >U8 out VEC:PUSH c! loop ;
+: RANGE-CASE ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   1 4 PROP:BETWEEN {: width:n :}
+   0 63 PROP:BETWEEN {: start:n :}
+   1 31 PROP:BETWEEN {: len:n :}
+   1 65000 PROP:BETWEEN {: cid:n :}
+   width 1- 8 * 128 swap lshift start + {: lo:n :}
+   lo len + {: hi:n :}
+   SB-RESET s" 1 begincodespacerange <" SB-APPEND lo width HEX+
+   s" ><" SB-APPEND hi width HEX+
+   s" > endcodespacerange 1 begincidrange <" SB-APPEND lo width HEX+
+   s" ><" SB-APPEND hi width HEX+ s" > " SB-APPEND cid FMT:SB-INT
+   s"  endcidrange" SB-APPEND
+   SB$ a ARENA:COPY {: source:str :}
+   0 1 PROP:BETWEEN 0= if source a PDF-CMAP:PARSE-CID else
+      source s" " 0 0 7 PROP:BETWEEN 0 a PDF-FIXTURE:CONTENT-DOCUMENT
+      VEC:BYTES a PDF:INDEX 4 0 PDF-REFERENCE:MAKE a PDF-CMAP:READ-CID then {: m:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
+   8 0 do
+      0 len PROP:BETWEEN {: off:n :}
+      bytes 0 VEC:RESIZE-N lo off + width bytes CODE+
+      m bytes VEC:BYTES 0 PDF-CMAP:NEXT-CID {: got:n next:n :}
+      got cid off + <> next width <> or if false unloop exit then
+   loop true ;
+: GENERATED? ( -- bool ) ARENA:NEW {: a:^ :} [: a RANGE-CASE ;] [: a ARENA:RELEASE ;] finally ;
+: REFUSES? ( str n ^ARENA:arena -- bool )
+   {: s:str code:n a:^ :} s a [: PDF-CMAP:PARSE-CID drop ;] catch code = ;
+: CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" /WMode 1 def 1 begincodespacerange <00><7F> endcodespacerange" PDF:E-STREAM-FORM a REFUSES? TTRUE
+   s" 1 begincodespacerange <00><7F> endcodespacerange /Base usecmap" PDF:E-STREAM-FORM a REFUSES? TTRUE
+   s" 1 begincodespacerange <00><7F> endcodespacerange 1 begincidrange <01><02> 65535 endcidrange" PDF:E-SYNTAX a REFUSES? TTRUE
+   s" 1 begincodespacerange <00><7F> endcodespacerange 2 begincidrange <01><03> 1 <02><05> 5 endcidrange" PDF:E-SYNTAX a REFUSES? TTRUE
+   s" 2 begincodespacerange <00><7F> <8100><81FF> endcodespacerange 1 begincidchar <01> 3 endcidchar 1 beginnotdefrange <00><7F> 9 endnotdefrange 1 begincidrange <8100><8102> 20 endcidrange" a PDF-CMAP:PARSE-CID {: m:^ :}
+   m S\" \x01\x02\x81\x01" 0 PDF-CMAP:NEXT-CID 1 T= 3 T=
+   m S\" \x01\x02\x81\x01" 1 PDF-CMAP:NEXT-CID 2 T= 9 T=
+   m S\" \x01\x02\x81\x01" 2 PDF-CMAP:NEXT-CID 4 T= 21 T=
+   m S\" \x81" 0 true PDF-CMAP:NEXT-CID-PART -1 T= 2drop
+   m S\" \x81" 0 [: PDF-CMAP:NEXT-CID 2drop ;] catch PDF:E-REFERENCE T=
+   s" 2 begincodespacerange <81><81> <8100><81FF> endcodespacerange 1 begincidchar <81> 1 endcidchar" a PDF-CMAP:PARSE-CID {: bad:^ :}
+   bad S\" \x81" 0 true [: PDF-CMAP:NEXT-CID-PART 2drop drop ;] catch PDF:E-SYNTAX T= 
+   s" 1 begincodespacerange <90000000><90FFFFFF> endcodespacerange 1 begincidchar <90000001> 17 endcidchar" a PDF-CMAP:PARSE-CID {: four:^ :}
+   four S\" \x90\x00\x00" 0 true PDF-CMAP:NEXT-CID-PART -1 T= 2drop
+   four S\" \x90\x00\x00\x01" 0 PDF-CMAP:NEXT-CID 4 T= 17 T= ;
+: RECTANGLES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" 1 begincodespacerange <8140><9FFC> endcodespacerange 1 beginnotdefrange <8140><9FFC> 7 endnotdefrange" a PDF-CMAP:PARSE-CID {: m:^ :}
+   m S\" \x82\x40" 0 PDF-CMAP:NEXT-CID 2 T= 7 T=
+   m S\" \x82\x00" 0 [: PDF-CMAP:NEXT-CID 2drop ;] catch PDF:E-REFERENCE T=
+   m S\" \x82\xFF" 0 [: PDF-CMAP:NEXT-CID 2drop ;] catch PDF:E-REFERENCE T=
+   m S\" \x82" 0 true PDF-CMAP:NEXT-CID-PART -1 T= 2drop
+   s" 2 begincodespacerange <8100><827F> <8180><82FF> endcodespacerange 2 begincidchar <8200> 4 <8180> 5 endcidchar" a PDF-CMAP:PARSE-CID {: disjoint:^ :}
+   disjoint S\" \x82\x00" 0 PDF-CMAP:NEXT-CID 2 T= 4 T=
+   disjoint S\" \x81\x80" 0 PDF-CMAP:NEXT-CID 2 T= 5 T=
+   s" 1 begincodespacerange <817F><8200> endcodespacerange" PDF:E-SYNTAX a REFUSES? TTRUE
+   s" 2 begincodespacerange <8100><827F> <8140><82FF> endcodespacerange" PDF:E-SYNTAX a REFUSES? TTRUE ;
+: REPEAT+ ( n n ^VEC:vector<u8> -- )
+   {: byte:n count:n v:^ :} count 0 ?do byte >U8 v VEC:PUSH c! loop ;
+: LEX-PEAK ( str -- n )
+   {: source:str :} ARENA:NEW {: work:^ :} work PDF:LEXER {: l:^ :}
+   [: l source [: 2drop drop ;] PDF:FEED-TOKEN-PARTS l [: 2drop drop ;] PDF:FINISH-FRAGMENTS work ARENA:PEAK ;]
+   [: work ARENA:RELEASE ;] finally ;
+: LONG-TOKENS ( ^ARENA:arena -- )
+   {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   s" /" v VEC:APPEND 65 65536 v REPEAT+ s"  (" v VEC:APPEND 65 65536 v REPEAT+
+   s" ) <" v VEC:APPEND 65 65536 v REPEAT+ s" > " v VEC:APPEND 65 65536 v REPEAT+
+   s"  " v VEC:APPEND 48 65536 v REPEAT+ s" 1 begincodespacerange <" v VEC:APPEND
+   32 65536 v REPEAT+ s" 01><7F> endcodespacerange 1 begincidchar <01> 9 endcidchar" v VEC:APPEND
+   v VEC:BYTES LEX-PEAK s" /X (A) <01> A " LEX-PEAK T=
+   v VEC:BYTES a PDF-CMAP:PARSE-CID {: m:^ :}
+   m S\" \x01" 0 PDF-CMAP:NEXT-CID 1 T= 9 T=
+   v 0 VEC:RESIZE-N s" 1 begincodespacerange <" v VEC:APPEND 65 65536 v REPEAT+
+   s" ><7F> endcodespacerange" v VEC:APPEND v VEC:BYTES PDF:E-SYNTAX a REFUSES? TTRUE ;
+: ENCODING$ ( -- str )
+   s" /WMode 0 def 3 begincodespacerange <00><7F> <8100><81FF> <90000000><90FFFFFF> endcodespacerange 3 begincidchar <41> 3 <20> 4 <90000000> 2 endcidchar 1 begincidrange <8100><8101> 1 endcidrange" ;
+: UNICODE$ ( -- str )
+   s" 3 begincodespacerange <00><7F> <8100><81FF> <90000000><90FFFFFF> endcodespacerange 5 beginbfchar <41><0042> <20><0078> <8100><0041> <8101><0043> <90000000><0044> endbfchar" ;
+: FONT$ ( ^ARENA:arena -- str )
+   {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   s" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" dup FS:FILE? 0= if
+      drop s" /usr/share/fonts/TTF/DejaVuSans.ttf" then
+   v FS:READ-FILE+ TTRUE v VEC:BYTES ;
+: GID ( FONT:font n -- n )
+   FONT:GLYPH-ID TTRUE ;
+: MAPPING ( FONT:font ^ARENA:arena -- str )
+   {: font:FONT:font a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   0 2 v CODE+ font 87 GID 2 v CODE+ font 105 GID 2 v CODE+
+   font 65 GID 2 v CODE+ font 32 GID 2 v CODE+ v VEC:BYTES ;
+: DOCUMENT ( str str str ^ARENA:arena -- ^PDF:index )
+   {: body:str font:str gids:str a:^ :}
+   body font gids ENCODING$ UNICODE$ s"  /W [1 [500 600 700 800]]" a PDF-FIXTURE:CID-ENCODING-DOCUMENT
+   VEC:BYTES a PDF:INDEX ;
+: SAME-BOX ( ^PDF-FONT:fonts n n FONT:font n -- )
+   {: f:^ id:n cid:n font:FONT:font gid:n :}
+   font gid FONT:GLYPH-BOUNDS {: x:n y:n x1:n y1:n u:n have:bool :}
+   f id cid PDF-FONT:GLYPH-BOUNDS {: xx:n yy:n xx1:n yy1:n uu:n found:bool :}
+   have found and x xx = and y yy = and x1 xx1 = and y1 yy1 = and u uu = and TTRUE ;
+: NEAR? ( r r -- bool ) f- fabs 0.001 f< ;
+: GLYPH-CHECK ( str n r r r ^VEC:vector<u8> -- )
+   {: text:str cid:n at:r width:r advance:r out:^ :}
+   cid case
+      3 of s" B" 0.0 7.0 7.5 endof
+      4 of s" x" 7.5 8.0 10.5 endof
+      1 of s" A" 18.0 5.0 5.5 endof
+      2 of s" C" 23.5 6.0 6.5 endof
+      PDF:E-SYNTAX throw
+   endcase {: want:str offset:r w:r step:r :}
+   text want STR:= at offset NEAR? and width w NEAR? and advance step NEAR? and TTRUE
+   text out VEC:APPEND ;
+: GLYPH-PAGE ( ^PDF:index ^PDF:page ^PDF-FONT:fonts FONT:font ^ARENA:arena -- )
+   {: ix:^ p:^ fonts:^ font:FONT:font a:^ :}
+   s" /F1" p PDF-PAGE:RESOURCES @ fonts PDF-FONT:RESOLVE {: id:n :}
+   fonts id 1 font font 87 GID SAME-BOX
+   fonts id 2 font font 105 GID SAME-BOX
+   fonts id 3 font font 65 GID SAME-BOX
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   ix p [: fonts PDF-FONT:RESOLVE ;]
+   [: drop fonts [: out GLYPH-CHECK ;] PDF-FONT:GLYPHS-EACH ;] PDF-TEXT:TEXT-EACH
+   out VEC:BYTES s" BxAC" STR:= TTRUE ;
+: PAGE ( ^PDF:index ^PDF:page FONT:font ^ARENA:arena -- )
+   {: ix:^ p:^ font:FONT:font a:^ :}
+   ix p a PDF-FONT:OPEN {: fonts:^ :}
+   [: ix p fonts font a GLYPH-PAGE ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+: LONG-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   {: ix:^ p:^ a:^ :}
+   ix p a PDF-FONT:OPEN {: fonts:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   [: ix p [: fonts PDF-FONT:RESOLVE ;]
+      [: drop fonts out PDF-FONT:SHOW+ ;]
+      [: drop drop 2drop ;] [: 2drop PDF:E-STREAM-FORM throw ;] [: drop ;]
+      PDF-TEXT:PAGE-VISIT-STREAMED ;] [: fonts PDF-FONT:CLOSE ;] finally
+   out VEC:COUNT 8194 T=
+   8191 0 do out i VEC:AT c@ 66 <> if PDF:E-SYNTAX throw then loop
+   out VEC:BYTES 8191 3 STR:SLICE s" DAx" STR:= TTRUE ;
+: PAINTED ( ^PDF:index ^PDF:page ^ARENA:arena ^^RASTER:surface -- )
+   {: ix:^ p:^ a:^ out:^ :}
+   ix p a PDF-FONT:OPEN {: fonts:^ :}
+   [: ix p fonts 200 a PDF-RENDER:PAGE out ! ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+: RASTERED ( ^PDF:index ^ARENA:arena -- str )
+   {: ix:^ a:^ :}
+   a ARENA:ALLOCATOR [type] ^RASTER:surface ALLOC:NEW {: out:^ :}
+   ix [: ix swap a out PAINTED ;] PDF:PAGES-EACH 1 T=
+   out @ RASTER:PIXELS 2drop drop ;
+: RENDER-CASE ( str str ^ARENA:arena -- )
+   {: bytes:str gids:str a:^ :}
+   s" BT /F1 30 Tf 1 0 0 1 10 130 Tm <412081008101> Tj ET" bytes gids a DOCUMENT a RASTERED {: mapped:str :}
+   s" BT /F1 30 Tf 1 0 0 1 10 130 Tm <0003000400010002> Tj ET" bytes gids s" "
+   s" 1 begincodespacerange <0000><FFFF> endcodespacerange 4 beginbfchar <0001><0041> <0002><0043> <0003><0042> <0004><0078> endbfchar"
+   s"  /W [1 [500 600 700 800]]" a PDF-FIXTURE:CID-ENCODING-DOCUMENT VEC:BYTES a PDF:INDEX
+   a RASTERED mapped STR:= TTRUE ;
+: FONT-CASES ( str FONT:font ^ARENA:arena -- )
+   {: bytes:str font:FONT:font a:^ :}
+   font a MAPPING {: gids:str :}
+   s" BT /F1 10 Tf 0.5 Tc 2 Tw <412081008101> Tj ET" bytes gids a DOCUMENT {: ix:^ :}
+   ix [: ix swap font a PAGE ;] PDF:PAGES-EACH 1 T=
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: body:^ :}
+   s" BT /F1 10 Tf <" body VEC:APPEND
+   8191 0 do s" 41" body VEC:APPEND loop
+   s" 90000000810020> Tj ET" body VEC:APPEND
+   body VEC:BYTES bytes gids a DOCUMENT {: large:^ :}
+   large [: large swap a LONG-PAGE ;] PDF:PAGES-EACH 1 T=
+   bytes gids a RENDER-CASE ;
+: RUN-IN ( ^ARENA:arena -- )
+   {: a:^ :} a CASES a RECTANGLES a LONG-TOKENS
+   a FONT$ {: bytes:str :} bytes 0 FONT:OPEN {: native:FONT:font :}
+   [: bytes native a FONT-CASES ;] [: native FONT:CLOSE ;] finally ;
+: RUN ( -- )
+   48 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
+   CONFIG [: GENERATED? ;] PROP:CHECK TTRUE
+   ARENA:NEW {: a:^ :} [: a RUN-IN ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
+RUN
+;package

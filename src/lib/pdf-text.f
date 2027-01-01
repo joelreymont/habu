@@ -10,8 +10,19 @@ require src/lib/allocator.f
 require src/lib/vector.f
 require src/lib/string.f
 require src/lib/fmath.f
+require src/lib/task.f
 
 package PDF-TEXT
+private
+TASK:+USER MORE-SHOW bool
+TASK:+USER SHOW-SERIAL n
+TASK:+USER SHOW-TOKEN n
+: NEW-SHOW ( -- n ) 1 SHOW-SERIAL +! SHOW-SERIAL @ ;
+public
+\ True only during a nonfinal glyph sink fragment. Existing callbacks and
+\ text-state layout remain unchanged. A font may retain a code prefix.
+: MORE-SHOW? ( -- bool ) MORE-SHOW @ ;
+: SHOW-ID ( -- n ) SHOW-TOKEN @ ;
 public
 STRUCTURE text-state DERIVE addr
    FIELD ctm PDF-GRAPHICS:matrix
@@ -60,6 +71,7 @@ STRUCTURE streaming OPAQUE DERIVE addr
    FIELD count n
    FIELD mode n
    FIELD active bool
+   FIELD serial n
    FIELD phase r
 ;STRUCTURE
 STRUCTURE ext-state OPAQUE DERIVE addr
@@ -205,13 +217,19 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    {: s:^ dx:r :}
    dx s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:SCALE @ f* {: shift:r :}
    s PAGE-STATE-TEXT-MATRIX @ shift 0.0 PDF-GRAPHICS:MOVE s PAGE-STATE-TEXT-MATRIX ! ;
+: SHOW-CHUNK ( str bool n ^page-state [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
+   {: part:str final:bool serial:n s:^ sink :}
+   MORE-SHOW @ {: outer:bool :} SHOW-TOKEN @ {: old:n :}
+   final 0= MORE-SHOW ! serial SHOW-TOKEN !
+   [: part s PAGE-STATE-GRAPHICS s PAGE-STATE-TEXT-MATRIX @ sink execute ;]
+   [: outer MORE-SHOW ! old SHOW-TOKEN ! ;] finally {: advance:r :}
+   advance FMATH:FINITE? 0= if PDF:E-SYNTAX throw then s advance ADVANCE ;
 : SHOW ( ^PDF-CONTENT:operands n ^page-state [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
    {: o:^ i:n s:^ sink :}
    s PAGE-STATE-INSIDE @ 0= s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:FONT @ 0< or if PDF:E-SYNTAX throw then
    s PAGE-STATE-GLYPHS @ {: b:^ :} b 0 VEC:RESIZE-N
    o i PDF-CONTENT:OPERAND b PDF-CONTENT:STRING+
-   b VEC:BYTES s PAGE-STATE-GRAPHICS s PAGE-STATE-TEXT-MATRIX @ sink execute {: advance:r :}
-   advance FMATH:FINITE? 0= if PDF:E-SYNTAX throw then s advance ADVANCE ;
+   b VEC:BYTES true NEW-SHOW s sink SHOW-CHUNK ;
 : ARRAY-SHOW ( ^PDF-CONTENT:operands ^page-state [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
    {: o:^ s:^ sink :}
    s PAGE-STATE-INSIDE @ 0= s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:FONT @ 0< or if PDF:E-SYNTAX throw then
@@ -547,18 +565,15 @@ private
    a PDF-CONTENT:OPERANDS z STREAMING-OPERANDS !
    a PDF-CONTENT:DECODER z STREAMING-DECODER !
    al VEC:NEW-BYTES z STREAMING-SCALAR ! z s PAGE-STATE-STREAMING ! ;
-: SHOW-CHUNK ( str ^page-state [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
-   {: part:str s:^ sink :}
-   part s PAGE-STATE-GRAPHICS s PAGE-STATE-TEXT-MATRIX @ sink execute {: advance:r :}
-   advance FMATH:FINITE? 0= if PDF:E-SYNTAX throw then s advance ADVANCE ;
 : STRING-PIECE ( str PDF:token-kind bool ^page-state ^streaming [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
    {: part:str kind:PDF:token-kind final:bool s:^ z:^ sink :}
    kind KIND dup 3 = swap 4 = or 0= if PDF:E-SYNTAX throw then
    z STREAMING-ACTIVE @ 0= if
       z STREAMING-MODE @ 3 = if s NEXT-LINE then
       kind z STREAMING-DECODER @ PDF-CONTENT:DECODE-START true z STREAMING-ACTIVE !
+      NEW-SHOW z STREAMING-SERIAL !
    then
-   part final z STREAMING-DECODER @ [: s sink SHOW-CHUNK ;] PDF-CONTENT:DECODE-FEED
+   part final z STREAMING-DECODER @ [: z STREAMING-SERIAL @ s sink SHOW-CHUNK ;] PDF-CONTENT:DECODE-FEED-FINAL
    final if false z STREAMING-ACTIVE ! then ;
 : SCALAR-PIECE ( str bool ^streaming -- option<r> )
    {: part:str final:bool z:^ :} z STREAMING-SCALAR @ {: v:^ :}
