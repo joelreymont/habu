@@ -254,12 +254,14 @@ TYPED-VARIABLE CONFIG PROP:config
    {: p:^ :}
    p PDF-PAGE:REF @ PDF-REFERENCE:UNMAKE {: id:n gen:n :}
    gen 0= id p PDF-PAGE:ORDINAL @ 2 + = and
+   p PDF-PAGE:FIRST @ p PDF-PAGE:ORDINAL @ = and
    p PDF-PAGE:RESOURCES @ s" << >>" STR:= and
    p PDF-PAGE:MEDIA-BOX @ STR:LEN 0<> and
    p PDF-PAGE:CROP-BOX @ STR:DATA p PDF-PAGE:MEDIA-BOX @ STR:DATA = and ;
 : PAGE-COUNT ( ^VEC:vector<u8> n ^ARENA:arena -- bool )
    {: v:^ expected:n a:^ :}
-   v VEC:BYTES a PDF:INDEX [: PAGE-VALID? 0= if PDF:E-SYNTAX throw then ;] PDF:PAGES-EACH expected = ;
+   v VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix PDF:DECLARED-PAGES expected = ix [: PAGE-VALID? 0= if PDF:E-SYNTAX throw then ;] PDF:PAGES-EACH expected = and ;
 : TREE ( ^ARENA:arena -- bool )
    {: a:^ :} a PDF-FIXTURE:DOCUMENT a PAGE-COUNT
    a PDF-FIXTURE:STREAM-DOCUMENT a PAGE-COUNT and
@@ -302,6 +304,18 @@ TYPED-VARIABLE CONFIG PROP:config
    ;MATCH
    source a PDF:INDEX [: IGNORE-PAGES ;] catch PDF:E-REFERENCE = ;
 : DUPLICATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a DUPLICATE ;] [: a ARENA:RELEASE ;] finally ;
+: REPEATED-PAGE ( ^PDF:page -- )
+   {: p:^ :} p PDF-PAGE:ORDINAL @ case
+      1 of p PDF-PAGE:FIRST @ 1 T= endof
+      2 of p PDF-PAGE:FIRST @ 2 T= endof
+      3 of p PDF-PAGE:FIRST @ 1 T= endof
+      4 of p PDF-PAGE:FIRST @ 4 T= endof
+      5 of p PDF-PAGE:FIRST @ 2 T= endof
+      PDF:E-SYNTAX throw
+   endcase ;
+: REPEATED ( ^ARENA:arena -- )
+   {: a:^ :} a PDF-FIXTURE:REPEATED-DOCUMENT VEC:BYTES a PDF:INDEX
+   dup PDF:DECLARED-PAGES 5 T= [: REPEATED-PAGE ;] PDF:PAGES-EACH 5 T= ;
 : REVISED-PAGE? ( ^PDF:page -- bool )
    {: p:^ :} p PDF-PAGE:REF @ PDF-REFERENCE:UNMAKE {: id:n gen:n :}
    gen 0= id p PDF-PAGE:ORDINAL @ 2 * 1+ = and
@@ -1786,7 +1800,7 @@ EXPORT PDF-FONT:FONT-WRITE
    CONFIG [: COUNT-ERROR? ;] PROP:CHECK TTRUE
    BOUNDARIES? TTRUE
    FILTERS ESCAPED-NAMES
-   ARENA:NEW {: a:^ :} [: a OPEN-DICTIONARY a TAILS a LINEARIZED ;] [: a ARENA:RELEASE ;] finally
+   ARENA:NEW {: a:^ :} [: a OPEN-DICTIONARY a TAILS a LINEARIZED a REPEATED ;] [: a ARENA:RELEASE ;] finally
    CONFIG [: CONTENTS? ;] PROP:CHECK TTRUE
    CONFIG [: LEX-GENERATE? ;] PROP:CHECK TTRUE
    EVERY-SPLIT? TTRUE LEX-LIFETIME? TTRUE CONTENT-LEX? TTRUE

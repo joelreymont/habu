@@ -15,6 +15,8 @@ require src/lib/lzw.f
 require src/lib/base85.f
 require src/lib/spool.f
 require src/lib/fd.f
+require src/lib/map.f
+require src/lib/map-core.f
 
 package PDF
 public
@@ -718,6 +720,7 @@ public
 STRUCTURE page DERIVE addr
    FIELD ref reference
    FIELD ordinal n
+   FIELD first n
    FIELD resources str
    FIELD media-box str
    FIELD crop-box str
@@ -795,12 +798,19 @@ STRUCTURE catalog OPAQUE DERIVE addr
    key s" /Rotate" NAME= if value p PDF-PAGE:ROTATE ! exit then
    key s" /Contents" NAME= if value p PDF-PAGE:CONTENTS ! exit then ;
 : CURSOR-IN ( ^ARENA:arena -- ^CURSOR:cursor ) ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW ;
-: SEEN ( ^index reference SPAN:span<u8> -- )
+: SEEN ( ^index reference SPAN:span<u8> -- ^entry bool )
    {: ix:^ ref:reference bits :}
    ref PDF-REFERENCE:UNMAKE drop ix swap ENTRY-INDEX {: at:n :}
    at 8 / {: byte:n :} 1 at 7 and lshift {: mask:n :}
    bits byte SPAN:U8@ {: prior:n :}
-   prior mask and 0<> if E-REFERENCE throw then prior mask or >U8 bits byte SPAN:U8! ;
+   prior mask or >U8 bits byte SPAN:U8!
+   ix at INDEX-ROW prior mask and 0<> ;
+: PAGE-KEY ( ^entry -- str ) ENTRY-NUMBER BYTE-VIEW 1 cells >str ;
+: FIRST-PAGE ( ^entry bool n ^^n ^ALLOC:allocator -- n )
+   {: e:^ seen:bool ordinal:n firsts:^ al:^ :}
+   seen if firsts @ dup NULL-PTR = if drop E-REFERENCE throw then
+      e PAGE-KEY MAP:GET MATCH option none OF E-REFERENCE throw ENDOF some OF ENDOF ;MATCH exit then
+   firsts al MAP:ROOM ordinal firsts @ e PAGE-KEY MAP:SET ordinal ;
 : LOAD-NODE ( ^index reference reference page n ^page-frame ^CURSOR:cursor ^CURSOR:cursor -- )
    {: ix:^ ref:reference parent:reference inherited:page total:n f:^ c:^ value:^ :}
    inherited f PAGE-FRAME-VIEW ! f PAGE-FRAME-VIEW {: p:^ :}
@@ -818,15 +828,29 @@ STRUCTURE catalog OPAQUE DERIVE addr
    f PAGE-FRAME-KIND @ 2 <> f PAGE-FRAME-COUNT @ 0< or if E-SYNTAX throw then
    f PAGE-FRAME-KIDS @ c CURSOR:INIT c s" [" EXPECT c CURSOR:POSITION f PAGE-FRAME-NEXT ! ;
 : EMPTY-PAGE ( -- page )
-   0 0 PDF-REFERENCE:MAKE 0 s" " s" " s" " s" " s" " PDF-PAGE:MAKE ;
+   0 0 PDF-REFERENCE:MAKE 0 0 s" " s" " s" " s" " s" " PDF-PAGE:MAKE ;
+: DECLARED-IN ( ^index ^ARENA:arena -- n )
+   {: ix:^ a:^ :} a CURSOR-IN {: c:^ :} a CURSOR-IN {: value:^ :}
+   ix c value a PAGE-ROOT {: root:reference :}
+   a ARENA:ALLOCATOR [type] page-frame ALLOC:NEW {: f:^ :}
+   ix root 0 0 PDF-REFERENCE:MAKE EMPTY-PAGE 0 f c value LOAD-NODE
+   f PAGE-FRAME-KIND @ 2 <> if E-SYNTAX throw then f PAGE-FRAME-COUNT @ ;
+public
+\ The root's declared Count, a header hint only. PAGES-EACH checks the
+\ actual tree and count before its caller may commit output.
+: DECLARED-PAGES ( ^index -- n )
+   {: ix:^ :} ARENA:NEW {: a:^ :}
+   [: ix a DECLARED-IN ;] [: a ARENA:RELEASE ;] finally ;
+private
 : STACK-LAST ( ^VEC:vector<page-frame> -- ^page-frame ) dup VEC:COUNT 1- VEC:AT ;
 : PAGES-IN ( ^index [ ^page -- ] ^ARENA:arena -- n )
    {: ix:^ sink a:^ :}
    a CURSOR-IN {: c:^ :} a CURSOR-IN {: value:^ :}
    a ARENA:ALLOCATOR 0 [type] page-frame VEC:NEW {: stack:^ :}
+   a ARENA:ALLOCATOR {: al:^ :} al [type] ^n ALLOC:NEW {: firsts:^ :}
    a ix INDEX-ENTRIES @ VEC:COUNT 7 + 8 / ARENA:ALLOC SPAN:MAKE {: seen :}
    0 >U8 seen SPAN:FILL
-   ix c value a PAGE-ROOT {: root:reference :} ix root seen SEEN
+   ix c value a PAGE-ROOT {: root:reference :} ix root seen SEEN 2drop
    ix root 0 0 PDF-REFERENCE:MAKE EMPTY-PAGE 0 stack VEC:PUSH c value LOAD-NODE
    stack STACK-LAST PAGE-FRAME-KIND @ 2 <> if E-SYNTAX throw then
    0 begin stack VEC:COUNT 0<> while {: total:n :}
@@ -842,18 +866,24 @@ STRUCTURE catalog OPAQUE DERIVE addr
             stack stack VEC:COUNT 1- VEC:RESIZE-N total
          else
             c REF {: child:reference :} c CURSOR:POSITION f PAGE-FRAME-NEXT !
-            ix child seen SEEN
+            ix child seen SEEN {: e:^ repeated:bool :}
             f PAGE-FRAME-VIEW @ {: inherited:page :}
             f PAGE-FRAME-VIEW PDF-PAGE:REF @ {: parent:reference :}
-            ix child parent inherited total stack VEC:PUSH c value LOAD-NODE total
+            ix child parent inherited total stack VEC:PUSH c value LOAD-NODE
+            stack STACK-LAST {: child-frame:^ :}
+            child-frame PAGE-FRAME-KIND @ 1 = if
+               e repeated total 1+ firsts al FIRST-PAGE child-frame PAGE-FRAME-VIEW PDF-PAGE:FIRST !
+            else repeated if E-REFERENCE throw then then total
          then
       then
    repeat ;
 public
 \ Iterative ordered traversal with inherited values and one callback per
-\ leaf. The lent page record is reused; its spans live with the index.
+\ leaf occurrence; a repeated leaf under the same parent has its original
+\ ordinal in FIRST. The lent page record is reused; its spans live with the index.
 \ Malformed links/counts throw, so a caller commits output only after
-\ completion. Scratch is a depth stack plus one bit per index entry.
+\ completion. Scratch is a depth stack, one bit per index entry and one map
+\ entry per distinct leaf (keys borrow immutable xref entries).
 : PAGES-EACH ( ^index [ ^page -- ] -- n )
    {: ix:^ sink :} ARENA:NEW {: a:^ :}
    [: ix sink a PAGES-IN ;] [: a ARENA:RELEASE ;] finally ;

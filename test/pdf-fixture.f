@@ -57,6 +57,21 @@ public
    s" trailer" v +$ S\" \n<< /Size " v +$ count 1+ v NUMBER+
    S\"  /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$
    v pages ;
+\ Same Page object repeated within its own Pages node. Distinct objects are
+\ deliberately allowed to have identical geometry; their identity is not a
+\ content hash.
+: REPEATED-DOCUMENT ( ^ARENA:arena -- ^VEC:vector<u8> )
+   {: a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ARENA:ALLOCATOR 6 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+
+   2 v offsets OBJ+
+   S\" << /Type /Pages /Count 5 /Kids [3 0 R 4 0 R 3 0 R 5 0 R 4 0 R] /MediaBox [0 0 200 200] /Resources << >> >>\nendobj\n" v +$
+   6 3 ?do i v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R >>\nendobj\n" v +$ loop
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   6 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+
+   S\" \n%%EOF\n" v +$ v ;
 private
 : PAIR+ ( ^VEC:vector<u8> ^VEC:vector<n> n -- )
    {: v:^ offsets:^ second:n :} 2 v offsets OBJ+
