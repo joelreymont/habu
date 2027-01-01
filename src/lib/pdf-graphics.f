@@ -173,6 +173,19 @@ public
 \ Paint flags: bit 0 stroke, bit 1 winding fill, bit 2 even-odd fill.
 \ CLIP on the path is 0 none, 1 winding, 2 even-odd. The sink applies
 \ pending clipping after painting. Coordinates are already transformed.
+\ Only interpreted graphics operators have fixed operands; -1 means another
+\ interpreter owns the operator (or has deliberately ignored it).
+: ARITY ( str -- n )
+   {: op:str :}
+   op s" m" STR:= op s" l" STR:= or if 2 exit then
+   op s" c" STR:= if 6 exit then
+   op s" v" STR:= op s" y" STR:= or op s" re" STR:= or op s" K" STR:= or op s" k" STR:= or if 4 exit then
+   op s" RG" STR:= op s" rg" STR:= or if 3 exit then
+   op s" w" STR:= op s" J" STR:= or op s" j" STR:= or op s" M" STR:= or
+   op s" i" STR:= or op s" G" STR:= or op s" g" STR:= or if 1 exit then
+   op s" h" STR:= op s" W" STR:= or op s" W*" STR:= or op s" S" STR:= or op s" s" STR:= or
+   op s" f" STR:= or op s" F" STR:= or op s" f*" STR:= or op s" B" STR:= or op s" B*" STR:= or
+   op s" b" STR:= or op s" b*" STR:= or op s" n" STR:= or if 0 exit then -1 ;
 : STEP ( str ^PDF-CONTENT:operands matrix ^style ^path [ ^path ^style matrix n -- ] -- bool )
    {: op:str o:^ m:matrix g:^ p:^ sink :}
    op s" m" STR:= if o 2 COUNT= o 0 m PT p START true exit then

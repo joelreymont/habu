@@ -781,6 +781,25 @@ EXPORT PDF-CONTENT:STREAM-PAGE
    shown @ 2 = and matched @ 2 = and ;
 : CHECKED-FORMS? ( -- bool ) ARENA:NEW {: a:^ :} [: a CHECKED-FORMS ;] [: a ARENA:RELEASE ;] finally ;
 
+: TAG-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^n -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix seen:^ :}
+   raw s" A" STR:= 0= if PDF:E-SYNTAX throw then 1 seen +! 5.0 ;
+: TAG-RUN ( ^PDF:index bool ^n ^n -- )
+   {: ix:^ streamed:bool shown:^ all:^ :} 0 shown ! 0 all !
+   ix [: ix swap [: drop FONT-ID ;] [: shown TAG-SHOW ;]
+      [: drop drop 2drop ;] [: 2drop PDF:E-SYNTAX throw ;] [: drop 1 all +! ;]
+      streamed if PDF-TEXT:PAGE-VISIT-STREAMED else PDF-TEXT:PAGE-VISIT-CHECKED then ;] PDF:PAGES-EACH drop ;
+: TAGGED-STREAM ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   s" /P << /MCID 0 >> BDC BT /F1 10 Tf (A) Tj ET EMC /Span << /Lang (en) /ActualText <4142> /Properties [1 2 3] >> DP"
+   s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR {: al:^ :} al [type] n ALLOC:NEW {: shown:^ :} al [type] n ALLOC:NEW {: all:^ :}
+   ix false shown all TAG-RUN shown @ 1 = all @ 7 = and
+   ix true shown all TAG-RUN shown @ 1 = all @ 7 = and and
+   s" [2 3] 0 d" s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT VEC:BYTES a PDF:INDEX {: dash:^ :}
+   [: dash false shown all TAG-RUN ;] catch PDF:E-STREAM-FORM = and
+   [: dash true shown all TAG-RUN ;] catch PDF:E-STREAM-FORM = and ;
+: TAGGED-STREAM? ( -- bool ) ARENA:NEW {: a:^ :} [: a TAGGED-STREAM ;] [: a ARENA:RELEASE ;] finally ;
 EXPORT PDF-TEXT:TEXT-IN
 EXPORT PDF-TEXT:STREAMED-IN
 : TEXT-NOOP ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^n -- r )
@@ -1260,6 +1279,7 @@ TYPED-VARIABLE GEOMETRY-BYTES str
    s 32768 FILL-SPOOL a ARENA:MARK warm = {: bounded:bool :}
    s count REPLAY s count REPLAY and {: exact:bool :}
    [: s [: drop PDF:E-SYNTAX throw ;] SPOOL:EACH ;] catch PDF:E-SYNTAX =
+   s 1 FILL-SPOOL
    s count REPLAY and a ARENA:MARK warm = and {: recovery:bool :}
    s SPOOL:RESET s SPOOL:SIZE 0= s 3 FILL-SPOOL s count REPLAY and
    small and bounded and exact and recovery and ;
@@ -1288,7 +1308,7 @@ TYPED-VARIABLE GEOMETRY-BYTES str
    CONFIG [: LITERAL-GENERATE? ;] PROP:CHECK TTRUE
    LITERAL-FORMS? TTRUE OPS-ERRORS? TTRUE DECODE-FORMS? TTRUE DECODE-BOUND? TTRUE
    CONFIG [: TEXT-GENERATE? ;] PROP:CHECK TTRUE TEXT-STATE? TTRUE TEXT-ERRORS? TTRUE TEXT-LIFETIME? TTRUE
-   CONFIG [: CHECKED? ;] PROP:CHECK TTRUE CHECKED-FORMS? TTRUE
+   CONFIG [: CHECKED? ;] PROP:CHECK TTRUE CHECKED-FORMS? TTRUE TAGGED-STREAM? TTRUE
    CMAP-FORMS? TTRUE CONFIG [: CMAP-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: FONT-GENERATE? ;] PROP:CHECK TTRUE
    CMAP-ERRORS? TTRUE ANSI-SOURCE? TTRUE
