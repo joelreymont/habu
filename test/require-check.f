@@ -61,8 +61,8 @@
 \ directory, and check.f --verify-only follows that root into them, suggests
 \ the require that root resolves, and ends a root a file it requires sets with
 \ that file.
-\ hb-build.f and check.f read their argv, so they are spawned, one process per
-\ file.
+\ Build and load tests exercise real process boundaries; two verifier cases check
+\ the command line, then the remaining cases call its public checker directly.
 
 require src/core/exit-status.f
 require src/lib/string.f
@@ -83,6 +83,8 @@ require src/habu/verify-source.f
 require src/lib/time.f
 require src/lib/task.f
 require src/lib/test/wait.f
+require src/lib/test/runner.f
+require tools/check-core.f
 require src/lib/fd.f
 
 package RQC-TEST
@@ -746,7 +748,7 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    g k u w REJECTED-FROM  g k u w FOLLOWED-FROM ;
 
 \ check.f --verify-only of the file f: its rc.
-: VERIFY ( CMD:command str -- CMD:command n )
+: VERIFY-CLI ( CMD:command str -- CMD:command n )
    {: f:str :}
    CMD:RESET
    s" --load" CMD:ARG+  s" tools/check.f" CMD:ARG+  s" --" CMD:ARG+
@@ -755,18 +757,32 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
+\ The same verifier core, without starting a redundant CLI wrapper.
+: VERIFY ( CMD:command str -- CMD:command n )
+   {: f:str :}
+   LSP-CHECK:RESET
+   s" verify-only" LSP-CHECK:OPT
+   f LSP-CHECK:FILE
+   [: LSP-CHECK:RUN ;] DIR$ [: GT-OUT-ROOM ;] [: GT-ERR-ROOM ;] GT-CAPTURE-ACTION
+   {: o:len e:len rc:n :}
+   o LEN>N GT-OUT-U !  e LEN>N GT-ERR-U !
+   rc ;
+
+: VERIFY-ERR-HAS ( CMD:command str -- CMD:command )
+   GT-ERR$ swap STR:CONTAINS? TTRUE ;
+
 : VERIFIES ( CMD:command str str -- CMD:command )
    {: f:str w:str :}
    w T-LABEL
    f VERIFY {: rc:n :}
-   rc 0<> if CMD:ERR$ type cr then
+   rc 0<> if GT-ERR$ type cr then
    rc 0 T= ;
 
 \ check.f --verify-only rejects the file f, naming head and place.
 : VERIFY-REJECTS ( CMD:command str str str -- CMD:command )
    {: f:str h:str p:str :}
    f VERIFY EXIT-STATUS:REJECTED T=
-   h ERR-HAS  p ERR-HAS ;
+   h VERIFY-ERR-HAS  p VERIFY-ERR-HAS ;
 
 \ DIR$'s below/test/main.f sets its root to below and requires src/x.f, which
 \ requires src/y.f of text y.
@@ -798,8 +814,8 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s\" s\q ..\q SOURCE-ROOT:ROOT!\nrequire src/x.f\n: RQC-BELOW-USE ( -- n ) RQC-BELOW-Y ;\n"
    FS:WRITE-ALL
    s" below/test/def.f" IN-DIR VERIFY EXIT-STATUS:REJECTED T=
-   s" error[E-UNREQUIRED]: `RQC-BELOW-Y`" ERR-HAS
-   s" = help: add `require src/y.f`" ERR-HAS
+   s" error[E-UNREQUIRED]: `RQC-BELOW-Y`" VERIFY-ERR-HAS
+   s" = help: add `require src/y.f`" VERIFY-ERR-HAS
    s" and ends a root a file it requires sets with that file" T-LABEL
    s" below/src/src" IN-DIR FS:MAKE-DIRS
    s" below/src/n.f" IN-DIR
@@ -841,15 +857,15 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
 : VERIFY-STOPS ( CMD:command str str str -- CMD:command )
    {: f:str h:str p:str :}
    f VERIFY EXIT-STATUS:FAILURE T=
-   h ERR-HAS  p ERR-HAS ;
+   h VERIFY-ERR-HAS  p VERIFY-ERR-HAS ;
 
 \ check.f --verify-only passes the file f, follows its `[if]` and names no
 \ place in the line p the block skips.
 : VERIFY-SKIPS ( CMD:command str str str -- CMD:command )
    {: f:str p:str w:str :}
    f w VERIFIES
-   CMD:ERR$ s" W-CHECK-STOPPED" STR:CONTAINS? TFALSE
-   CMD:ERR$ p STR:CONTAINS? TFALSE ;
+   GT-ERR$ s" W-CHECK-STOPPED" STR:CONTAINS? TFALSE
+   GT-ERR$ p STR:CONTAINS? TFALSE ;
 
 : USE-CASES ( CMD:command -- CMD:command )
    s" check.f --verify-only rejects a top-level token as the load does" T-LABEL
@@ -941,8 +957,8 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" and each rejected token after a definer it rejects" T-LABEL
    s" test/fixtures/require-check/definer-rest.f" REST-HEAD
    s" require-check/definer-rest.f:4:1" VERIFY-REJECTS
-   s" error[E-UNDEFINED]: cannot find word `RQC-REST-NAME`" ERR-HAS
-   REST-LAST-HEAD ERR-HAS
+   s" error[E-UNDEFINED]: cannot find word `RQC-REST-NAME`" VERIFY-ERR-HAS
+   REST-LAST-HEAD VERIFY-ERR-HAS
    s" and `.(`, which no word is" T-LABEL
    s" test/fixtures/require-check/print-paren.f"
    s" error[E-UNDEFINED]: cannot find word `.(`"
@@ -991,8 +1007,8 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" and leaves to the run an EXPORT after text that may open a package" T-LABEL
    s" test/fixtures/require-check/export-text.f" VERIFY 0 T=
    s" warning[W-CHECK-DEFERRED]: the check leaves `EXPORT` to the run because rendered source may change what it does"
-   ERR-HAS
-   s" require-check/export-text.f:5:1" ERR-HAS
+   VERIFY-ERR-HAS
+   s" require-check/export-text.f:5:1" VERIFY-ERR-HAS
    s" and a family a SUMTYPE payload names, at its token" T-LABEL
    s" test/fixtures/require-check/type-pay.f" TYPE-PAY-HEAD
    s" require-check/type-pay.f:5:15" VERIFY-REJECTS
@@ -1074,15 +1090,15 @@ variable FREE-BOUND
 : VERIFY-CASES ( CMD:command -- CMD:command )
    s" check.f --verify-only rejects a call only another file's require loaded"
    T-LABEL
-   s" test/fixtures/require-check/bad.f" BAD-HEAD
-   s" require-check/bad.f:5:18" VERIFY-REJECTS
-   s" test/fixtures/require-check/good.f"
-   s" and passes the file that requires it" VERIFIES
+   s" test/fixtures/require-check/bad.f" VERIFY-CLI EXIT-STATUS:REJECTED T=
+   BAD-HEAD ERR-HAS s" require-check/bad.f:5:18" ERR-HAS
+   s" and passes the file that requires it" T-LABEL
+   s" test/fixtures/require-check/good.f" VERIFY-CLI 0 T=
    s" check.f --verify-only rejects a call of a word hb carries with no require"
    T-LABEL
    s" test/fixtures/require-check/exists-bad.f" VERIFY EXIT-STATUS:REJECTED T=
    s" error[E-UNREQUIRED]: `FS:EXISTS?` is defined in `src/lib/fs.f`, which `test/fixtures/require-check/exists-bad.f` does not require"
-   ERR-HAS
+   VERIFY-ERR-HAS
    s" test/fixtures/require-check/exists-good.f"
    s" and passes the file that requires it" VERIFIES
    s" test/fixtures/require-check/incl-req.f"
