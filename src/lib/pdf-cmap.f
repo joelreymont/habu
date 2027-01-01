@@ -1,5 +1,5 @@
 \ Unicode and horizontal CID CMaps share indexed source-code ranges.
- Larger destination strings and multi-byte range carries are nonconforming
+\ Larger destination strings and multi-byte range carries are nonconforming
 \ but retain the reader's established permissive input semantics.
 \ Direct ranges remain ranges; sequential decoding reuses a small buffer.
 \ No PostScript is executed.

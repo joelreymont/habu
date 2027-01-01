@@ -1,5 +1,5 @@
 \ Bounded ToUnicode source spelling and retained destination bytes.
- Long destination/carry cases deliberately exercise permissive legacy inputs,
+\ Long destination/carry cases deliberately exercise permissive legacy inputs,
 \ not the standard's 512-byte destination and last-byte increment limits.
 require src/lib/pdf-cmap.f
 require src/lib/pdf.f
