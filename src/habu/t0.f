@@ -4611,20 +4611,38 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
    kind K-TICK = if k 1+ TOKEN$ s" " NOT-FOUND then ;
 
 EXPORT TFAM:TFAM-NAME$
+EXPORT CHECK:REC-HOME-SYM
+EXPORT CHECK:DECLARATION-SYM?
+EXPORT CHECK:UNSAFE-HELP
+
+\ Whether token k calls a word no stack effect describes, as `evaluate`.
+: NO-EFFECT? ( n -- bool ) {: k:n :}
+   k TOKEN-KIND @ {: kind:n :}
+   kind K-NAME =  kind K-CALL =  or 0= if false exit then
+   k TOKEN-A0 @ XREF-REC REC-HOME-SYM DECLARATION-SYM? ;
 
 \ A token that lost a width fact leaves no cells to place its wide value from.
 : LOST-WIDTH ( n -- ) {: k:n :}
    k TOKEN-LOST @ {: fam:n :}
+   k NO-EFFECT? {: blind:bool :}
    s" E-NELAB-BUNDLE" REJECTION:OPEN
-   s" the body of " SAY  NDEFINITION:NAME$ TICKS
-   s"  loses the width of a multi-cell value, so its cells cannot be placed" SAY
-   k TOKEN$ REJECTION:AT  s" the value's width is lost here" SAY
+   blind if
+      k TOKEN$ TICKS  s"  has no stack effect, so the cells of a multi-cell value before it in the body of " SAY
+      NDEFINITION:NAME$ TICKS  s"  cannot be placed" SAY
+      k TOKEN$ REJECTION:AT  s" what it takes and leaves is not known" SAY
+   else
+      s" the body of " SAY  NDEFINITION:NAME$ TICKS
+      s"  loses the width of a multi-cell value, so its cells cannot be placed" SAY
+      k TOKEN$ REJECTION:AT  s" the value's width is lost here" SAY
+   then
    fam 0< 0= if
       s" family" REJECTION:NOTE  fam TFAM-NAME$ SAY
    then
    REJECTION:HELP
-   s" take the value apart with " SAY  s" MATCH" TICKS
-   s"  before a word that reads one cell, or pass it whole to a word whose signature takes its type" SAY
+   blind if k TOKEN$ UNSAFE-HELP else
+      s" take the value apart with " SAY  s" MATCH" TICKS
+      s"  before a word that reads one cell, or pass it whole to a word whose signature takes its type" SAY
+   then
    REJECT ;
 
 : LOST-CK ( n -- ) {: k:n :}

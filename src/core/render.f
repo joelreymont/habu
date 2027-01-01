@@ -3268,11 +3268,11 @@ OPTION-CELL HOLDER-FIRST
    TOP-STEP @ IF s"  in place of calling it here"
    ELSE s"  in place of calling it from this body" THEN EMIT-STR ;
 
-: UNSAFE-HELP ( -- )
-   PIN-TOK$ s" evaluate" STR:=CI IF
-      s" call `evaluate-closed` in place of " EMIT-STR  TOK-SPAN EXIT
+: UNSAFE-HELP ( str -- ) {: t:str :}
+   t s" evaluate" STR:=CI IF
+      s" call `evaluate-closed` in place of " EMIT-STR  t CODE-SPAN EXIT
    THEN
-   s" move " EMIT-STR  TOK-SPAN  s"  out of the body to top level" EMIT-STR ;
+   s" move " EMIT-STR  t CODE-SPAN  s"  out of the body to top level" EMIT-STR ;
 
 : SCOPED-TICK-HELP ( -- )
    s" call " EMIT-STR  TOK-SPAN
@@ -3467,7 +3467,7 @@ OPTION-CELL HOLDER-FIRST
    k RF-DEAD = IF DEAD-HELP EXIT THEN
    k RF-NP = IF NP-HELP EXIT THEN
    k RF-CAP = IF CAP-HELP EXIT THEN
-   k RF-UNSAFE = IF UNSAFE-HELP EXIT THEN
+   k RF-UNSAFE = IF PIN-TOK$ UNSAFE-HELP EXIT THEN
    k RF-LINLOCAL = IF LINLOCAL-HELP EXIT THEN
    k RF-REASON = IF
       MDIAG @ MD-SCOPED-TICK = IF SCOPED-TICK-HELP EXIT THEN

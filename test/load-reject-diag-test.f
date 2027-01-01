@@ -759,6 +759,12 @@ undefine include
    BODY$ RUN
    s" error[E-NELAB-BUNDLE]: the body of `E1` loses the width of a multi-cell value"
       s" :1:67" BODY-REJECT-AT
+   s" T0 names the call with no stack effect that loses a width" T-LABEL
+   BODY$ s" TRUSTED: LRD-EV ( str -- ) evaluate ;" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-NELAB-BUNDLE]: `evaluate` has no stack effect"
+      s" :1:28" BODY-REJECT-AT
+   ERR$ s" = help: call `evaluate-closed` in place of `evaluate`" STR:CONTAINS? TTRUE
    s" T0 rejects a width lost after one lost inside a quotation" T-LABEL
    BODY$ s" SUMTYPE lrd-choice VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: MKS ( -- str ) 0 0 ; TRUSTED: W6 ( -- n ) [: MKS @ ;] drop construct lrd-choice scalar 3 MATCH lrd-choice empty OF 0 ENDOF scalar OF ENDOF ;MATCH ;" FS:WRITE-ALL
    BODY$ RUN
