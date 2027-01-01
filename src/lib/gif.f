@@ -9,6 +9,7 @@ require src/lib/span.f
 require src/lib/le.f
 require src/lib/lzw.f
 require src/lib/fs.f
+require src/lib/fs-anchored.f
 require src/lib/fs-mutate.f
 require src/lib/fd.f
 
@@ -155,19 +156,17 @@ STRUCTURE reader DERIVE addr
          full OF ENDOF eof OF E-DATA throw ENDOF ;MATCH
       r r READER-INDICES @ n >str sink PAINT left n -
    repeat drop ;
-: INTERLACED ( ^reader ^LZW:decoder str [ str str -- ] -- ) {: r:^ d:^ scratch:str sink :}
-   scratch s" " FS:WRITE-ALL
-   [: scratch FS:OPEN-RDWR-NOFOLLOW FD>N r READER-FILE !
-      [: r d sink DECODE r sink REPLAY ;] [: r READER-FILE @ FS:CLOSE-FD drop ;] finally ;]
-   [: scratch FS:REMOVE-FILE ;] finally ;
+: INTERLACED ( ^reader ^LZW:decoder [ str str -- ] -- ) {: r:^ d:^ sink :}
+   s" habu-gif" FS:TEMP-FILE FD>N r READER-FILE !
+   [: r d sink DECODE r sink REPLAY ;] [: r READER-FILE @ FS:CLOSE-FD drop ;] finally ;
 public
 \ Sink borrows RGB8 and optional alpha8 spans during the call only.
-\ Scratch is a caller-owned disposable path, used only for interlace.
-: EACH ( ^image str [ str str -- ] ^ARENA:arena -- ) {: g:^ scratch:str sink ar:^ :}
+\ Interlaced indices use an anonymous scratch descriptor.
+: EACH ( ^image [ str str -- ] ^ARENA:arena -- ) {: g:^ sink ar:^ :}
    ar ARENA:ALLOCATOR [type] reader ALLOC:NEW {: r:^ :} g r READER-IMAGE !
    ar WINDOW 3 * ARENA:ALLOC drop r READER-RGB !
    ar WINDOW ARENA:ALLOC drop r READER-MASK !
    ar WINDOW ARENA:ALLOC drop r READER-INDICES !
    g IMAGE-MINIMUM @ ar LZW:OPEN-GIF {: d:^ :}
-   g IMAGE-INTERLACE @ if r d scratch sink INTERLACED else r d sink DECODE then ;
+   g IMAGE-INTERLACE @ if r d sink INTERLACED else r d sink DECODE then ;
 ;package
