@@ -2490,7 +2490,10 @@ charged once to its agent and a worker's once to its lead's workers
 (WorkerInside); and that MODEL:CLOSE never meets a started call (CloseIdle).
 The facts it rests on are in its header, with the code they read: START clears
 a call's counts before it can throw, and the report and transcript words a
-line's action calls return.
+line's action calls return. In an opted-in quota wait, an unbilled refusal
+projects to the idle state before Send, a billed refusal below the limit
+charges once without a TURNING line, and one at the limit fails. Ends assumes
+that each series of unbilled refusals ends; it does not bound a provider outage.
 The bounds are a limit of two units, replies of up to two units and one free
 replay.
 
@@ -2510,11 +2513,11 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/AgentFollows.cfg spec/Agen
 ```
 
 A pass ends "Model checking completed. No error has been found.", with
-3,472 distinct states, depth 19, in about a second.
+3,522 distinct states, depth 19, in about a second.
 
 One mutant must fail: `Agent-free.cfg` (FreeFails), a free cut asked again
 instead of failed, violates Ends, as cuts that cost nothing never move the
-spend toward the limit, at 3,562 distinct states, depth 20:
+spend toward the limit, at 3,630 distinct states, depth 20:
 
 ```sh
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/Agent-free.cfg spec/Agent.tla
@@ -3160,14 +3163,14 @@ atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3654`
 taking the mark, the worker's other notifiers posting a hint (`Foreign`:
 `COUNT` in Zen's src/chain.f, `WOKEN` in Zen's src/jobs/turns.f and
 the render pool's `POOL-WAKE` in Zen's src/document/read.f,
-`WAKE-STARTER src/lib/net/model.f:7650`, and curl's transfer loop waking a
+`WAKE-STARTER src/lib/net/model.f:7652`, and curl's transfer loop waking a
 transfer's owner in src/lib/net/curl.f), a wait inside a turn that takes a
 hint (`InnerTake`: `OWN-JOINED` in Zen's src/chain.f, `JOIN` in Zen's
 src/chain.f, `TURN` in Zen's src/model-step.f, `AWAITED` in
 Zen's src/jobs/turns.f and `POOL-TAKE` in Zen's src/document/read.f, and
 `TASK:WAIT src/lib/net/curl.f:3156`, `TASK:WAIT src/lib/net/curl.f:3559`,
 `TASK:WAIT src/lib/net/curl.f:3599` and
-`TASK:WAIT-MS src/lib/net/model.f:7645`) and the worker's stop, `TASK:HALT`
+`TASK:WAIT-MS src/lib/net/model.f:7647`) and the worker's stop, `TASK:HALT`
 (`Halt`). The worker's park holds at most one hint, as `TaskPark.tla`
 states: `TASK:WAKE src/lib/task.f:2073` leaves one, a wake while it holds one
 changes nothing, and `TASK:WAIT-MS src/lib/task.f:2063` takes it, then

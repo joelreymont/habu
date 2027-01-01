@@ -1,21 +1,21 @@
 -------------------------------- MODULE Agent --------------------------------
 \* AGENT's run (src/lib/net/agent.f): a lead's turns as its TURNING table
-\* runs them (TURNING src/lib/net/agent.f:802), the workers it calls, one at
+\* runs them (TURNING src/lib/net/agent.f:810), the workers it calls, one at
 \* a time, and the settling of each agent's MODEL call by
-\* SETTLING src/lib/net/agent.f:906 as FREED src/lib/net/agent.f:930 runs it
+\* SETTLING src/lib/net/agent.f:914 as FREED src/lib/net/agent.f:938 runs it
 \* on every exit, under one halt of the run's task at any point where the
 \* run waits.
 \*
 \* Each action named after a line of TURNING or SETTLING is that line: its
 \* sense's answer, its action and its move; a line to GOING moves to limited
 \* once the spend after the turn is at the limit, else to asking
-\* (GOING src/lib/net/agent.f:756). In asking, Send is START sending the
+\* (GOING src/lib/net/agent.f:764). In asking, Send is START sending the
 \* request (MODEL:CHAT's START, which clears the call's counts first,
-\* START src/lib/net/model.f:7750-7754); each asking line is ASKED taking the
+\* START src/lib/net/model.f:7783-7788); each asking line is ASKED taking the
 \* reply (MODEL:AWAIT), ASK's finally charging the call's counts
-\* (CHARGED src/lib/net/agent.f:500, to the agent's own tally and its lead's
-\* workers, LEAD-CHARGED src/lib/net/agent.f:490), the reply classified by
-\* WHOLE src/lib/net/agent.f:665 or CUT-SENSED src/lib/net/agent.f:705, and
+\* (CHARGED src/lib/net/agent.f:502, to the agent's own tally and its lead's
+\* workers, LEAD-CHARGED src/lib/net/agent.f:488), the reply classified by
+\* WHOLE src/lib/net/agent.f:664 or CUT-SENSED src/lib/net/agent.f:713, and
 \* the line's action and move. A halt comes before AWAIT returns or after the
 \* charge: one in the line's action, in a report or transcript word that
 \* waits, unwinds with the reply charged and the call idle, as one after the
@@ -23,45 +23,45 @@
 \* before the request leaves is the failed line at no cost.
 \*
 \* Spend is in units; a reply costs 0..MaxCost, what the call's counts
-\* price (METERED src/lib/net/agent.f:466). A live whole reply costs at least
+\* price (METERED src/lib/net/agent.f:464). A live whole reply costs at least
 \* one unit: one whose usage counts no input token is refused E-RESPONSE
-\* after ACCEPT-USAGE (USAGE-CHECK src/lib/net/model.f:4548; READ-CHAT's
-\* USAGE-CHECK src/lib/net/model.f:5335), the failed line (CUT-SENSED).
+\* after ACCEPT-USAGE (USAGE-CHECK src/lib/net/model.f:4549; READ-CHAT's
+\* USAGE-CHECK src/lib/net/model.f:5336), the failed line (CUT-SENSED).
 \* A journal replay of a whole reply charges nothing:
-\* JOURNAL-RESTORE src/lib/net/model.f:5485 reads a chat record by
-\* PARSE-CHAT src/lib/net/model.f:5505, which reads no usage, so the counts
+\* JOURNAL-RESTORE src/lib/net/model.f:5486 reads a chat record by
+\* PARSE-CHAT src/lib/net/model.f:5506, which reads no usage, so the counts
 \* stay as START's CLEAR-COUNTS zeroed them; only a compaction record's
-\* replay reads usage (COMPACT-PARSE src/lib/net/model.f:5519), and AGENT
+\* replay reads usage (COMPACT-PARSE src/lib/net/model.f:5520), and AGENT
 \* calls no MODEL:COMPACT. Journal bounds those replays in a run. A cut
 \* costs anything; one that costs nothing is free (CUT-SENSED), the failed
 \* line, as only the limit bounds how often a cut is asked again. A cut
 \* whose record failed (MODEL:RECORD-FAULT) is the failed line as any fault
 \* is.
 \*
-\* A worker is opened (MADE src/lib/net/agent.f:946) by the lead's WORKED
-\* (WORKER-CALLED src/lib/net/agent.f:997) with what is left of the lead's
-\* limit, set up (SET-UP src/lib/net/agent.f:982), run to its FINAL row
-\* (RAN src/lib/net/agent.f:958), answered, then freed by WORKER-CALLED's
+\* A worker is opened (MADE src/lib/net/agent.f:954) by the lead's WORKED
+\* (WORKER-CALLED src/lib/net/agent.f:1006) with what is left of the lead's
+\* limit, set up (SET-UP src/lib/net/agent.f:991), run to its FINAL row
+\* (RAN src/lib/net/agent.f:967), answered, then freed by WORKER-CALLED's
 \* finally; its charges reach the lead's workers as it spends. MADE's throw
 \* frees what it made and is the worked failed line; a setup refusal answers
 \* the call, more; a throw of the setup, of the worker's run (its FAILED row)
 \* or of the answer, of the worker's settling (CALL-FAULTED, or CLOSE's own
 \* failure on a landed call), or of the lead's turn line after the free
-\* (TURN-REPORTED src/lib/net/agent.f:1001) is the worked failed line, caught
-\* by WORKER-SENSED src/lib/net/agent.f:1003.
+\* (TURN-REPORTED src/lib/net/agent.f:1010) is the worked failed line, caught
+\* by WORKER-SENSED src/lib/net/agent.f:1012.
 \* The model's worker calls no worker of its own.
 \*
 \* A halt is no input of TURNING: it unwinds the task through every finally
 \* (HALT-UNWIND src/lib/task.f:1506-1513, once per run), the worker's first,
 \* as WORKER-CALLED's finally frees it, then the lead's, which RUN's caller
-\* CLOSEs in a finally (RUN src/lib/net/agent.f:1106). A halt while
+\* CLOSEs in a finally (RUN src/lib/net/agent.f:1123). A halt while
 \* MODEL:CHAT waits runs ASK's finally, which charges the counts START
 \* cleared, and leaves the call started (a SERVE with nothing to take),
 \* landed E-CANCELLED (a take that gives a running transfer up) or landed
 \* with its outcome (a take of a transfer that had ended),
-\* SERVE src/lib/net/model.f:7792. SETTLING's MARKED is
-\* MODEL:CANCEL src/lib/net/model.f:7730
-\* (CANCEL-LOCKED src/lib/net/model.f:7586): an idle call is clear, a
+\* SERVE src/lib/net/model.f:7825. SETTLING's MARKED is
+\* MODEL:CANCEL src/lib/net/model.f:7763
+\* (CANCEL-LOCKED src/lib/net/model.f:7588): an idle call is clear, a
 \* started one marked, a landed one either; AWAITED lands a marked call
 \* cancelled, or faulted by a cut record or put run again; CLOSE then frees
 \* it. Once the unwind began, a cleanup that pauses yields instead of
@@ -71,25 +71,35 @@
 \*
 \* Resting on the code, not modelled:
 \* - MODEL:START never throws before CLEAR-COUNTS on an idle call: its
-\*   TAKE-PREPARED src/lib/net/model.f:1258-1267 throws only on a started
+\*   TAKE-PREPARED src/lib/net/model.f:1259-1268 throws only on a started
 \*   or landed call, so ASK's finally never charges the previous reply's
 \*   counts again. Send clearing the counts is what keeps ChargedOnce.
 \* - Ends holds only if the report and transcript words that
-\*   UNGIVEN src/lib/net/agent.f:746,
-\*   UNKNOWN-ANSWERED src/lib/net/agent.f:750,
-\*   MESSAGE-TAKEN src/lib/net/agent.f:753 and
-\*   CUT-REPORTED src/lib/net/agent.f:653 call return: a throw there leaves
+\*   UNGIVEN src/lib/net/agent.f:754,
+\*   UNKNOWN-ANSWERED src/lib/net/agent.f:758,
+\*   MESSAGE-TAKEN src/lib/net/agent.f:761 and
+\*   CUT-REPORTED src/lib/net/agent.f:652 call return: a throw there leaves
 \*   TURNING with no FINAL row, as no catch is around them, where the same
-\*   throw in BODY-RAN src/lib/net/agent.f:736 or WORKED is the failed line;
+\*   throw in BODY-RAN src/lib/net/agent.f:744 or WORKED is the failed line;
 \*   RUN's caller gets the same code either way, and the agent is still freed
 \*   by its CLOSE. A throw in a FINAL row's action
-\*   (DONE-ENDED src/lib/net/agent.f:780-797) comes once the row is reached,
+\*   (DONE-ENDED src/lib/net/agent.f:788-805) comes once the row is reached,
 \*   as Ends asks.
-\* - A send refused for a spent quota leaves the call idle, its counts zero as
-\*   START cleared them, and the agent asking: the state before Send. So Send
-\*   is the send the account took, and the rest before it
-\*   (QUOTA-RESTED src/lib/net/agent.f:678) no step; a halt in that rest is one
-\*   in asking before Send. That the rest ends is that the account is restored.
+\* - A spent quota fails as any fault unless the caller installed QUOTA!
+\*   (QUOTA! src/lib/net/agent.f:1112). ASK-QUOTA src/lib/net/agent.f:692
+\*   retains the same request, and QUOTA-CHARGED src/lib/net/agent.f:675
+\*   counts a billed refusal once. QuotaBilled is that intermediate reply
+\*   while still below the limit, before any TURNING line; a billed refusal
+\*   exhausting the limit is Fault, as ASK-QUOTA does not retry it. A quota
+\*   wait (QUOTA-WAIT src/lib/net/model.f:7745) and any unbilled refusals
+\*   in an opted-in run project to the idle state before Send: runtime
+\*   CLEAR-COUNTS clears the unbilled attempt, while the abstract counts
+\*   keep the last modeled charge until Send. The own and worker tallies
+\*   count every billed attempt. Direct stop or a notice fault ends by the
+\*   idle arm of Fault, without a fictitious Send; a task halt is Halt and
+\*   Unwind from asking with an idle call. Ends assumes
+\*   each such series of unbilled refusals ends (account restored, a billed
+\*   or other failed reply, or stop/halt). It does not bound account waiting.
 \* - Every wait ends: MODEL's own deadlines end a reply's, and a tool's body,
 \*   setup and answer and the caller's words return or throw.
 EXTENDS Naturals
@@ -117,8 +127,9 @@ Stages == {"asking", "running", "working"} \cup Finals
 \* run from MADE to the end of its turns, settle while FREED settles its
 \* call, gone once freed. call: the MODEL call's state. sst: its SETTLING
 \* state. own: the agent's own spend (AGENT-OWN); workers: the lead's
-\* workers' (AGENT-WORKERS). counts: what the call's counts price, which
-\* CHARGED adds. wlim: the worker's limit, the lead's LEFT at MADE. joined:
+\* workers' (AGENT-WORKERS). counts: the modeled reply's price, reset by Send
+\* and added by CHARGED; an ignored unbilled quota attempt does not model
+\* its runtime count reset. wlim: the worker's limit, the lead's LEFT at MADE. joined:
 \* the worker set up. wend: how the worker's part of WORKED ended, the
 \* worked input once the worker is freed. halted: the task's one halt came.
 \* replays: the journal's free whole replies so far. sensed, mine and wpaid
@@ -228,9 +239,30 @@ Cut(a) ==
 Free(a) == Reply(a, 0, "free", IF FreeFails THEN "failed" ELSE "GOING")
            /\ UNCHANGED replays
 
+\* Between sends, an idle quota wait can be stopped or its notice can fault.
+\* Asking has no separate quota-wait state: this also admits other failures
+\* before Send, with no change to the last modeled charge. Only a joined
+\* worker can be asking in this sense.
+IdleFault(a) ==
+    /\ Turning(a) /\ stage[a] = "asking" /\ call[a] = "idle"
+    /\ a = W => joined
+    /\ stage' = [stage EXCEPT ![a] = "failed"]
+    /\ sensed' = [sensed EXCEPT ![a] = "failed"]
+    /\ UNCHANGED <<life, call, sst, own, workers, counts, wlim, joined,
+                   wend, halted, replays, mine, wpaid>>
+
 Fault(a) ==
-    \E c \in 0 .. MaxCost :
-        Reply(a, c, "failed", "failed") /\ UNCHANGED replays
+    \/ IdleFault(a)
+    \/ \E c \in 0 .. MaxCost :
+           Reply(a, c, "failed", "failed") /\ UNCHANGED replays
+
+\* A billed refusal in an opted-in run, with a subsequent send still within
+\* the spending limit. No TURNING line runs until ASK-QUOTA returns or throws.
+QuotaBilled(a) ==
+    \E c \in 1 .. MaxCost :
+        /\ Reply(a, c, sensed[a], "asking")
+        /\ Going(a, own', workers') = "asking"
+        /\ UNCHANGED replays
 
 \* ---- running: BODY-RAN ----
 
@@ -395,7 +427,7 @@ Settles(a) == Clear(a) \/ Marked(a) \/ Cancelled(a) \/ Faulted(a)
 Next ==
     \/ Make \/ SetUp \/ WorkedMore \/ WorkedFailed \/ Halt \/ Over
     \/ \E a \in Agents :
-          \/ Send(a) \/ Asked(a) \/ Running(a) \/ Return(a)
+          \/ Send(a) \/ QuotaBilled(a) \/ Asked(a) \/ Running(a) \/ Return(a)
           \/ Unwind(a) \/ Settles(a) \/ Close(a)
 
 Spec == Init /\ [][Next]_vars /\ WF_vars(Next)
