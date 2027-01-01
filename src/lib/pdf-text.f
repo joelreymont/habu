@@ -67,6 +67,7 @@ STRUCTURE streaming OPAQUE DERIVE addr
    FIELD operands ^PDF-CONTENT:operands
    FIELD decoder ^PDF-CONTENT:decoder
    FIELD scalar ^VEC:vector<u8>
+   FIELD decimal ^PDF:decimal
    FIELD position n
    FIELD count n
    FIELD mode n
@@ -140,9 +141,7 @@ private
       hex-string OF 4 ENDOF array-open OF 5 ENDOF array-close OF 6 ENDOF
       dict-open OF 7 ENDOF dict-close OF 8 ENDOF
    ;MATCH ;
-: NUM ( ^PDF-CONTENT:operands n -- r )
-   PDF-CONTENT:OPERAND {: raw:str kind:PDF:token-kind :}
-   kind KIND 1 <> if PDF:E-SYNTAX throw then raw PDF:REAL ;
+: NUM ( ^PDF-CONTENT:operands n -- r ) PDF-CONTENT:NUMBER ;
 : MAT ( ^PDF-CONTENT:operands -- PDF-GRAPHICS:matrix )
    {: o:^ :} o 6 COUNT=
    o 0 NUM o 1 NUM o 2 NUM o 3 NUM o 4 NUM o 5 NUM PDF--GRAPHICS-MATRIX:MAKE ;
@@ -564,7 +563,7 @@ private
    al [type] streaming ALLOC:NEW {: z:^ :}
    a PDF-CONTENT:OPERANDS z STREAMING-OPERANDS !
    a PDF-CONTENT:DECODER z STREAMING-DECODER !
-   al VEC:NEW-BYTES z STREAMING-SCALAR ! z s PAGE-STATE-STREAMING ! ;
+   al VEC:NEW-BYTES z STREAMING-SCALAR ! a PDF:DECIMAL z STREAMING-DECIMAL ! z s PAGE-STATE-STREAMING ! ;
 : STRING-PIECE ( str PDF:token-kind bool ^page-state ^streaming [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
    {: part:str kind:PDF:token-kind final:bool s:^ z:^ sink :}
    kind KIND dup 3 = swap 4 = or 0= if PDF:E-SYNTAX throw then
@@ -576,9 +575,9 @@ private
    part final z STREAMING-DECODER @ [: z STREAMING-SERIAL @ s sink SHOW-CHUNK ;] PDF-CONTENT:DECODE-FEED-FINAL
    final if false z STREAMING-ACTIVE ! then ;
 : SCALAR-PIECE ( str bool ^streaming -- option<r> )
-   {: part:str final:bool z:^ :} z STREAMING-SCALAR @ {: v:^ :}
-   part v VEC:APPEND
-   final if v VEC:BYTES PDF:REAL v 0 VEC:RESIZE-N OPTION:SOME else OPTION:NONE then ;
+   {: part:str final:bool z:^ :} z STREAMING-DECIMAL @ {: number:^ :}
+   part number PDF:DECIMAL-FEED
+   final if number PDF:DECIMAL-REAL number PDF:DECIMAL-RESET OPTION:SOME else OPTION:NONE then ;
 : ARRAY-PIECE ( str PDF:token-kind bool ^page-state ^streaming [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
    {: part:str kind:PDF:token-kind final:bool s:^ z:^ sink :}
    z STREAMING-POSITION @ {: at:n :}
@@ -622,7 +621,7 @@ private
    0= if PDF:E-SYNTAX throw then
    s PAGE-STATE-STREAMING @ {: z:^ :}
    mode z STREAMING-MODE ! n z STREAMING-COUNT ! 0 z STREAMING-POSITION !
-   false z STREAMING-ACTIVE ! z STREAMING-SCALAR @ 0 VEC:RESIZE-N
+   false z STREAMING-ACTIVE ! z STREAMING-DECIMAL @ PDF:DECIMAL-RESET
    mode 2 = if s NEXT-LINE then
    o [: s z sink SHOW-PIECE ;] PDF-CONTENT:STREAM-EACH
    z STREAMING-POSITION @ n <> z STREAMING-ACTIVE @ or if PDF:E-SYNTAX throw then ;
@@ -666,7 +665,7 @@ private
    {: o:^ s:^ :} o PDF-CONTENT:STREAM# {: n:n :}
    n 3 < if PDF:E-SYNTAX throw then n 3 - $7FFFFFFF > if PDF:E-STREAM-FORM throw then
    s DASH-VALUES {: values:^ :} s PAGE-STATE-STREAMING @ {: z:^ :}
-   n z STREAMING-COUNT ! 0 z STREAMING-POSITION ! z STREAMING-SCALAR @ 0 VEC:RESIZE-N
+   n z STREAMING-COUNT ! 0 z STREAMING-POSITION ! z STREAMING-DECIMAL @ PDF:DECIMAL-RESET
    o [: z values DASH-PIECE ;] PDF-CONTENT:STREAM-EACH
    z STREAMING-POSITION @ n <> if PDF:E-SYNTAX throw then
    values z STREAMING-PHASE @ s DASH-SET ;
@@ -681,7 +680,7 @@ private
    op FIXED-ARITY dup 0< if drop op UNSUPPORTED? if PDF:E-STREAM-FORM throw then exit then
    o PDF-CONTENT:STREAM# <> if PDF:E-SYNTAX throw then
    s PAGE-STATE-STREAMING @ {: z:^ :} z STREAMING-OPERANDS @ {: fixed:^ :}
-   o fixed z STREAMING-SCALAR @ PDF-CONTENT:FIXED-OPERANDS
+   o fixed z STREAMING-SCALAR @ z STREAMING-DECIMAL @ PDF-CONTENT:FIXED-OPERANDS
    op s" Do" STR:= if
       fixed s OBJECT-SPEC {: row:^ :}
       row XOBJECT-IS-IMAGE @ if row XOBJECT-IMAGE @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:CTM @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT images execute

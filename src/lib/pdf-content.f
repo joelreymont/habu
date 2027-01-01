@@ -9,9 +9,11 @@ require src/lib/string.f
 require src/lib/span.f
 require src/lib/spool.f
 require src/lib/le.f
+require src/lib/ieee754.f
 
 package PDF-CONTENT
 private
+\ Negative offset marks a cached fixed-arity real; LEN then holds IEEE64 bits.
 STRUCTURE operand-slot OPAQUE DERIVE addr
    FIELD off n
    FIELD len n
@@ -42,8 +44,21 @@ public
 : OPERAND ( ^operands n -- str PDF:token-kind )
    {: o:^ at:n :} at 0< at o OPERANDS# >= or if PDF:E-SYNTAX throw then
    o OPERANDS-ITEMS @ at VEC:AT {: row:^ :}
-   o OPERANDS-BUF @ VEC:BYTES row OPERAND-SLOT-OFF @ row OPERAND-SLOT-LEN @ STR:SLICE row OPERAND-SLOT-KIND @ ;
+   row OPERAND-SLOT-OFF @ 0< if s" " else o OPERANDS-BUF @ VEC:BYTES row OPERAND-SLOT-OFF @ row OPERAND-SLOT-LEN @ STR:SLICE then
+   row OPERAND-SLOT-KIND @ ;
+: NUMBER ( ^operands n -- r )
+   {: o:^ at:n :} at 0< at o OPERANDS# >= or if PDF:E-SYNTAX throw then
+   o OPERANDS-ITEMS @ at VEC:AT {: row:^ :}
+   row OPERAND-SLOT-OFF @ 0< if row OPERAND-SLOT-LEN @ IEEE754:BITS>F64 exit then
+   o at OPERAND {: raw:str kind:PDF:token-kind :}
+   kind MATCH PDF:token-kind word OF raw PDF:REAL ENDOF
+      eof OF PDF:E-SYNTAX throw ENDOF name OF PDF:E-SYNTAX throw ENDOF literal OF PDF:E-SYNTAX throw ENDOF
+      hex-string OF PDF:E-SYNTAX throw ENDOF array-open OF PDF:E-SYNTAX throw ENDOF array-close OF PDF:E-SYNTAX throw ENDOF
+      dict-open OF PDF:E-SYNTAX throw ENDOF dict-close OF PDF:E-SYNTAX throw ENDOF ;MATCH ;
 private
+: NUMBER-HOLD ( r ^operands -- )
+   {: value:r o:^ :} o OPERANDS-ITEMS @ VEC:PUSH {: row:^ :}
+   -1 row OPERAND-SLOT-OFF ! value IEEE754:F64>BITS row OPERAND-SLOT-LEN ! PDF-TOKEN--KIND:WORD row OPERAND-SLOT-KIND ! ;
 : BYTE ( str n -- n ) {: s:str at:n :} s STR:DATA at + c@ ;
 : DIGIT? ( n -- bool ) dup 48 >= swap 57 <= and ;
 : NUMBER? ( str -- bool )
@@ -189,19 +204,26 @@ STRUCTURE replay OPAQUE DERIVE addr
    al VEC:NEW-BYTES r REPLAY-HEADER ! -1 r REPLAY-REMAIN ! r ;
 public
 STRUCTURE stream OPAQUE DERIVE addr
+   FIELD owner ^ARENA:arena
    FIELD spool ^SPOOL:stream
    FIELD count n
    FIELD open ^VEC:vector<n>
    FIELD header ^VEC:vector<u8>
    FIELD replay ^replay
+   FIELD word ^VEC:vector<u8>
+   FIELD word-file ^SPOOL:stream
+   FIELD mode n
+   FIELD digit bool
+   FIELD dot bool
 ;STRUCTURE
 private
 : STREAM-NEW ( ^ARENA:arena -- ^stream )
    {: a:^ :} a ARENA:ALLOCATOR {: al:^ :}
    al [type] stream ALLOC:NEW {: s:^ :}
-   a SPOOL:OPEN s STREAM-SPOOL ! 0 s STREAM-COUNT !
+   a s STREAM-OWNER ! a SPOOL:OPEN s STREAM-SPOOL ! 0 s STREAM-COUNT !
    al 0 [type] n VEC:NEW s STREAM-OPEN !
-   al VEC:NEW-BYTES {: h:^ :} h RECORD-SIZE VEC:RESIZE-N h s STREAM-HEADER ! a REPLAY-NEW s STREAM-REPLAY ! s ;
+   al VEC:NEW-BYTES {: h:^ :} h RECORD-SIZE VEC:RESIZE-N h s STREAM-HEADER ! a REPLAY-NEW s STREAM-REPLAY !
+   al VEC:NEW-BYTES s STREAM-WORD ! NULL-PTR s STREAM-WORD-FILE ! 0 s STREAM-MODE ! s ;
 : RECORD ( str PDF:token-kind bool ^stream -- )
    {: part:str kind:PDF:token-kind final:bool s:^ :}
    s STREAM-HEADER @ VEC:BYTES {: header:str :}
@@ -220,10 +242,45 @@ private
    s STREAM-OPEN @ VEC:COUNT 0<> if PDF:E-SYNTAX throw then
    op s" BI" STR:= if PDF:E-STREAM-FORM throw then
    op s sink execute s STREAM-SPOOL @ SPOOL:RESET 0 s STREAM-COUNT ! ;
+: NUMBER-START? ( n -- bool )
+   dup DIGIT? over 43 = or over 45 = or swap 46 = or ;
+: NUMBER-PART ( str n bool ^stream -- )
+   {: part:str start:n final:bool s:^ :}
+   s STREAM-DIGIT @ s STREAM-DOT @ part STR:LEN start ?do {: digit:bool dot:bool :}
+      part i BYTE {: ch:n :} ch DIGIT? if true dot
+      else ch 46 = dot 0= and if digit true else PDF:E-SYNTAX throw then then
+   loop {: digit:bool dot:bool :}
+   final digit 0= and if PDF:E-SYNTAX throw then
+   digit s STREAM-DIGIT ! dot s STREAM-DOT !
+   part PDF-TOKEN--KIND:WORD final s RECORD ;
+: LONG-WORD ( ^stream [ str ^stream -- ] -- )
+   {: s:^ sink :} ARENA:NEW {: a:^ :}
+   [: s STREAM-WORD-FILE @ a SPOOL:TAKE s sink STREAM-OP ;] [: a ARENA:RELEASE ;] finally ;
+: WORD-FILE ( ^stream -- ^SPOOL:stream )
+   {: s:^ :} s STREAM-WORD-FILE @ dup NULL-PTR = if drop s STREAM-OWNER @ SPOOL:OPEN dup s STREAM-WORD-FILE ! then ;
+: WORD-PART ( str bool ^stream [ str ^stream -- ] -- )
+   {: part:str final:bool s:^ sink :} s STREAM-MODE @ {: mode:n :}
+   mode 0= final and if part VALUE-WORD? if part PDF-TOKEN--KIND:WORD true s RECORD
+      else part s sink STREAM-OP then exit then
+   mode 0= if part STR:LEN 0= if PDF:E-SYNTAX throw then
+      part 0 BYTE {: first:n :} first NUMBER-START? if
+         false s STREAM-DIGIT ! false s STREAM-DOT ! 1 s STREAM-MODE !
+         part first 43 = first 45 = or if 1 else 0 then false s NUMBER-PART exit then
+      2 s STREAM-MODE ! s STREAM-WORD @ 0 VEC:RESIZE-N
+   then
+   s STREAM-MODE @ 1 = if part 0 final s NUMBER-PART
+   else s STREAM-MODE @ 3 = if part s WORD-FILE SPOOL:APPEND final if s sink LONG-WORD then
+   else s STREAM-WORD @ {: b:^ :}
+      part STR:LEN b VEC:COUNT + 5 > if
+         b VEC:BYTES s WORD-FILE SPOOL:APPEND b 0 VEC:RESIZE-N part s WORD-FILE SPOOL:APPEND
+         3 s STREAM-MODE ! final if s sink LONG-WORD then
+      else part b VEC:APPEND final if b VEC:BYTES dup VALUE-WORD? if PDF-TOKEN--KIND:WORD true s RECORD
+         else s sink STREAM-OP then b 0 VEC:RESIZE-N then then
+   then then final if 0 s STREAM-MODE ! then ;
 : STREAM-TOKEN ( str PDF:token-kind bool ^stream [ str ^stream -- ] -- )
    {: part:str kind:PDF:token-kind final:bool s:^ sink :}
    kind MATCH PDF:token-kind
-      word OF part VALUE-WORD? if part kind final s RECORD else part s sink STREAM-OP then ENDOF
+      word OF part final s sink WORD-PART ENDOF
       name OF part kind final s RECORD ENDOF
       literal OF part kind final s RECORD ENDOF
       hex-string OF part kind final s RECORD ENDOF
@@ -278,10 +335,10 @@ public
 private
 : STREAM-DONE ( ^stream -- )
    {: s:^ :}
-   s STREAM-COUNT @ 0<> s STREAM-OPEN @ VEC:COUNT 0<> or if PDF:E-SYNTAX throw then ;
+   s STREAM-COUNT @ 0<> s STREAM-OPEN @ VEC:COUNT 0<> or s STREAM-MODE @ 0<> or if PDF:E-SYNTAX throw then ;
 : STREAM-PAGE ( ^PDF:index ^PDF:page [ str ^stream -- ] ^ARENA:arena -- )
    {: ix:^ p:^ sink a:^ :} a STREAM-NEW {: s:^ :}
-   ix p [: s sink STREAM-TOKEN ;] PDF:CONTENT-FRAGMENTS s STREAM-DONE ;
+   ix p [: s sink STREAM-TOKEN ;] PDF:CONTENT-TOKEN-PARTS s STREAM-DONE ;
 public
 \ The postfix operator arrives only after all its operands have been
 \ lexically validated. No operand or glyph is emitted before the callback.
@@ -291,7 +348,7 @@ public
 private
 : STREAM-FORM ( ^PDF:index PDF:reference [ str ^stream -- ] ^ARENA:arena -- )
    {: ix:^ ref:PDF:reference sink a:^ :} a STREAM-NEW {: s:^ :} a PDF:LEXER {: l:^ :}
-   ix ref [: l swap [: s sink STREAM-TOKEN ;] PDF:FEED-FRAGMENTS ;] PDF:STREAM-EACH drop
+   ix ref [: l swap [: s sink STREAM-TOKEN ;] PDF:FEED-TOKEN-PARTS ;] PDF:STREAM-EACH drop
    l [: s sink STREAM-TOKEN ;] PDF:FINISH-FRAGMENTS s STREAM-DONE ;
 public
 : FORM-OPERATORS-STREAMED ( ^PDF:index PDF:reference [ str ^stream -- ] -- )
@@ -410,17 +467,20 @@ public
 public
 : OPERANDS ( ^ARENA:arena -- ^operands ) NEW ;
 private
-: FIXED-PIECE ( str PDF:token-kind bool ^operands ^VEC:vector<u8> -- )
-   {: part:str kind:PDF:token-kind final:bool o:^ scratch:^ :}
-   kind KIND-ID dup 1 = swap 2 = or 0= if PDF:E-SYNTAX throw then
+: FIXED-PIECE ( str PDF:token-kind bool ^operands ^VEC:vector<u8> ^PDF:decimal -- )
+   {: part:str kind:PDF:token-kind final:bool o:^ scratch:^ number:^ :}
+   kind KIND-ID dup 1 = if drop part number PDF:DECIMAL-FEED
+      final if number PDF:DECIMAL-REAL o NUMBER-HOLD number PDF:DECIMAL-RESET then exit then
+   2 <> if PDF:E-SYNTAX throw then
    final scratch VEC:COUNT 0= and if part kind o HOLD exit then
    part scratch VEC:APPEND
    final if scratch VEC:BYTES kind o HOLD scratch 0 VEC:RESIZE-N then ;
 public
-\ For ordinary fixed-arity operators only: recover word/name operands in
-\ reusable storage. Strings and arrays keep their streamed representation.
-: FIXED-OPERANDS ( ^stream ^operands ^VEC:vector<u8> -- )
-   {: s:^ o:^ scratch:^ :}
+\ Fixed-arity operands retain numeric values, not their spellings; NUMBER
+\ reads the values directly. Names keep their spelling. Strings and arrays
+\ use their streamed representation.
+: FIXED-OPERANDS ( ^stream ^operands ^VEC:vector<u8> ^PDF:decimal -- )
+   {: s:^ o:^ scratch:^ number:^ :}
    o OPERANDS-BUF @ 0 VEC:RESIZE-N o OPERANDS-ITEMS @ 0 VEC:RESIZE-N scratch 0 VEC:RESIZE-N
-   s [: o scratch FIXED-PIECE ;] STREAM-EACH ;
+   number PDF:DECIMAL-RESET s [: o scratch number FIXED-PIECE ;] STREAM-EACH ;
 ;package

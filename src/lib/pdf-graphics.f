@@ -171,15 +171,7 @@ private
    {: p:^ :} p PATH-PARTS @ 0 VEC:RESIZE-N false p PATH-CURRENT ! 0 p PATH-CLIP ! ;
 : COUNT= ( ^PDF-CONTENT:operands n -- )
    swap PDF-CONTENT:OPERANDS# <> if PDF:E-SYNTAX throw then ;
-: NUM ( ^PDF-CONTENT:operands n -- r )
-   PDF-CONTENT:OPERAND {: raw:str kind:PDF:token-kind :}
-   kind MATCH PDF:token-kind
-      word OF raw PDF:REAL ENDOF
-      eof OF PDF:E-SYNTAX throw ENDOF name OF PDF:E-SYNTAX throw ENDOF
-      literal OF PDF:E-SYNTAX throw ENDOF hex-string OF PDF:E-SYNTAX throw ENDOF
-      array-open OF PDF:E-SYNTAX throw ENDOF array-close OF PDF:E-SYNTAX throw ENDOF
-      dict-open OF PDF:E-SYNTAX throw ENDOF dict-close OF PDF:E-SYNTAX throw ENDOF
-   ;MATCH ;
+: NUM ( ^PDF-CONTENT:operands n -- r ) PDF-CONTENT:NUMBER ;
 : PT ( ^PDF-CONTENT:operands n matrix -- r r )
    {: o:^ idx:n m:matrix :} m o idx NUM o idx 1+ NUM POINT ;
 : RECT ( ^PDF-CONTENT:operands matrix ^path -- )
