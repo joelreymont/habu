@@ -562,6 +562,44 @@ STRUCTURE expected-token DERIVE addr
    s" [2 3] 0 d" PDF:E-STREAM-FORM a TEXT-ERROR and ;
 : TEXT-ERRORS? ( -- bool ) ARENA:NEW {: a:^ :} [: a TEXT-ERRORS ;] [: a ARENA:RELEASE ;] finally ;
 
+: CHECK-OP ( str ^n ^n n str -- )
+   {: op:str all:^ matched:^ stop:n target:str :}
+   1 all +!
+   op target STR:= if
+      1 matched +! matched @ stop = if PDF:E-STREAM-FORM throw then
+   then ;
+: CHECKED-RUN ( ^PDF:index ^n ^n ^n n str -- )
+   {: ix:^ shown:^ all:^ matched:^ stop:n target:str :}
+   ix [: ix swap [: drop FONT-ID ;] [: 2drop drop 1 shown +! 0.0 ;]
+      [: drop drop 2drop ;] [: 2drop PDF:E-SYNTAX throw ;]
+      [: all matched stop target CHECK-OP ;] PDF-TEXT:PAGE-VISIT-CHECKED ;]
+   PDF:PAGES-EACH drop ;
+: CHECKED-CASE ( ^ARENA:arena -- bool )
+   {: a:^ :} 0 32 PROP:BETWEEN {: n:n :}
+   a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: body:^ :}
+   n 0 ?do s" q Q " body VEC:APPEND loop
+   s" BT /F1 10 Tf (A) Tj ET" body VEC:APPEND
+   body VEC:BYTES s" " 0 0 0 a PDF-FIXTURE:CONTENT-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   al [type] n ALLOC:NEW {: shown:^ :} al [type] n ALLOC:NEW {: all:^ :}
+   al [type] n ALLOC:NEW {: matched:^ :}
+   0 shown ! 0 all ! 0 matched !
+   ix shown all matched -1 s" Tj" CHECKED-RUN
+   shown @ 1 = all @ n 2 * 4 + = and matched @ 1 = and
+   0 shown ! 0 all ! 0 matched !
+   [: ix shown all matched 1 s" Tj" CHECKED-RUN ;] catch PDF:E-STREAM-FORM = and
+   shown @ 0= and all @ n 2 * 3 + = and matched @ 1 = and ;
+: CHECKED? ( -- bool ) ARENA:NEW {: a:^ :} [: a CHECKED-CASE ;] [: a ARENA:RELEASE ;] finally ;
+: CHECKED-FORMS ( ^ARENA:arena -- bool )
+   {: a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   1 false a PDF-FIXTURE:FORM-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   al [type] n ALLOC:NEW {: shown:^ :} al [type] n ALLOC:NEW {: all:^ :}
+   al [type] n ALLOC:NEW {: matched:^ :}
+   0 shown ! 0 all ! 0 matched !
+   [: ix shown all matched 2 s" Do" CHECKED-RUN ;] catch PDF:E-STREAM-FORM =
+   shown @ 2 = and matched @ 2 = and ;
+: CHECKED-FORMS? ( -- bool ) ARENA:NEW {: a:^ :} [: a CHECKED-FORMS ;] [: a ARENA:RELEASE ;] finally ;
+
 EXPORT PDF-TEXT:TEXT-IN
 : TEXT-NOOP ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^n -- r )
    {: bytes:str g:^ m:PDF-GRAPHICS:matrix seen:^ :}
@@ -1004,6 +1042,7 @@ TYPED-VARIABLE GEOMETRY-BYTES str
    CONFIG [: LITERAL-GENERATE? ;] PROP:CHECK TTRUE
    LITERAL-FORMS? TTRUE OPS-ERRORS? TTRUE
    CONFIG [: TEXT-GENERATE? ;] PROP:CHECK TTRUE TEXT-STATE? TTRUE TEXT-ERRORS? TTRUE TEXT-LIFETIME? TTRUE
+   CONFIG [: CHECKED? ;] PROP:CHECK TTRUE CHECKED-FORMS? TTRUE
    CMAP-FORMS? TTRUE CONFIG [: CMAP-GENERATE? ;] PROP:CHECK TTRUE
    CONFIG [: FONT-GENERATE? ;] PROP:CHECK TTRUE
    CMAP-ERRORS? TTRUE ANSI-SOURCE? TTRUE

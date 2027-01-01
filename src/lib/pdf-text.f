@@ -252,8 +252,9 @@ private
    ref path VEC:PUSH ! ARENA:NEW {: tmp:^ :}
    [: s ref resources transform bounds dispatch paint tmp FORM-IN ;]
    [: tmp ARENA:RELEASE path depth VEC:RESIZE-N ;] finally ;
-: OP ( str ^PDF-CONTENT:operands ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] -- )
-   {: op:str o:^ s:^ resolve sink paint images :}
+: OP ( str ^PDF-CONTENT:operands ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] -- )
+   {: op:str o:^ s:^ resolve sink paint images check :}
+   op check execute
    s PAGE-STATE-GRAPHICS {: g:^ :}
    op s" q" STR:= if o 0 COUNT= s SAVE s PAGE-STATE-PAINT-PATH @ g PDF--TEXT-TEXT--STATE:PAINT g PDF--TEXT-TEXT--STATE:CTM @ 8 paint execute exit then
    op s" Q" STR:= if o 0 COUNT= s RESTORE s PAGE-STATE-PAINT-PATH @ g PDF--TEXT-TEXT--STATE:PAINT g PDF--TEXT-TEXT--STATE:CTM @ 16 paint execute exit then
@@ -280,17 +281,20 @@ private
    \ Until resolved, report unsupported rather than lose their content.
    op s" Do" STR:= if o s OBJECT-SPEC {: row:^ :}
       row XOBJECT-IS-IMAGE @ if row XOBJECT-IMAGE @ g PDF--TEXT-TEXT--STATE:CTM @ images execute
-      else row s [: resolve sink paint images recurse ;] paint WITH-FORM then exit then
+      else row s [: resolve sink paint images check recurse ;] paint WITH-FORM then exit then
    op s" gs" STR:= op s" d" STR:= or op s" CS" STR:= or op s" cs" STR:= or
    op s" SC" STR:= or op s" SCN" STR:= or op s" sc" STR:= or op s" scn" STR:= or op s" sh" STR:= or if PDF:E-STREAM-FORM throw then ;
 
  : IGNORE-PAINT ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ) drop drop 2drop ;
-: PAGE-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] ^ARENA:arena -- )
-   {: ix:^ p:^ resolve sink paint images a:^ :}
+: CHECKED-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] ^ARENA:arena -- )
+   {: ix:^ p:^ resolve sink paint images check a:^ :}
    a ARENA:ALLOCATOR 0 [type] PDF:reference VEC:NEW {: path:^ :}
    a ARENA:ALLOCATOR 0 [type] ^xobject VEC:NEW {: objects:^ :}
    ix p PDF-PAGE:RESOURCES @ path objects a a NEW {: s:^ :}
-   ix p [: s resolve sink paint images OP ;] PDF-CONTENT:OPERATORS-EACH s CHECK-END ;
+   ix p [: s resolve sink paint images check OP ;] PDF-CONTENT:OPERATORS-EACH s CHECK-END ;
+: PAGE-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] ^ARENA:arena -- )
+   {: ix:^ p:^ resolve sink paint images a:^ :}
+   ix p resolve sink paint images [: drop ;] a CHECKED-IN ;
 : TEXT-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] ^ARENA:arena -- )
    {: ix:^ p:^ resolve sink a:^ :}
    ix p resolve sink [: IGNORE-PAINT ;] [: 2drop PDF:E-STREAM-FORM throw ;] a PAGE-IN ;
@@ -299,9 +303,12 @@ public
 \ save/restore state. Paint flags 8 and 16 mark graphics scope entry/exit.
 \ A font resolver maps a name and resource dictionary
 \ to a stable ID. The glyph sink returns advance before horizontal scaling.
+\ The check sees every operator, including nested Forms, before its effects.
+: PAGE-VISIT-CHECKED ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] [ str -- ] -- )
+   {: ix:^ p:^ resolve sink paint images check :} ARENA:NEW {: a:^ :}
+   [: ix p resolve sink paint images check a CHECKED-IN ;] [: a ARENA:RELEASE ;] finally ;
 : PAGE-VISIT ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix -- ] -- )
-   {: ix:^ p:^ resolve sink paint images :} ARENA:NEW {: a:^ :}
-   [: ix p resolve sink paint images a PAGE-IN ;] [: a ARENA:RELEASE ;] finally ;
+   [: drop ;] PAGE-VISIT-CHECKED ;
 : PAGE-EACH ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
    [: drop drop PDF:E-STREAM-FORM throw ;] PAGE-VISIT ;
 \ Text-only clients use the same interpreter without retaining paint events.
