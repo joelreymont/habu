@@ -258,28 +258,30 @@ private
    slot @ dup 0= if drop
       raw s" " DIFFERENCE-MAKE entries VEC:PUSH ! entries VEC:COUNT >U16 slot !
    else 1- entries swap VEC:AT DIFFERENCE-NAME raw swap ! then ;
-: FINISH-DIFF ( ^difference ^VEC:vector<u8> ^ARENA:arena -- )
-   {: entry:^ scratch:^ owner:^ :} entry DIFFERENCE-NAME @ {: raw:str :}
+: FINISH-DIFF ( ^difference ^VEC:vector<u8> ^ARENA:arena bool -- )
+   {: entry:^ scratch:^ owner:^ dingbat:bool :} entry DIFFERENCE-NAME @ {: raw:str :}
    scratch 0 VEC:RESIZE-N raw 1 raw STR:LEN 1- STR:SLICE scratch PDF:NAME+
    scratch VEC:BYTES dup STR:LEN 0= if PDF:E-SYNTAX throw then owner ARENA:COPY {: name:str :}
    name entry DIFFERENCE-NAME ! scratch 0 VEC:RESIZE-N
-   name scratch GLYPH-NAMES:APPEND if scratch VEC:BYTES owner ARENA:COPY else s" " then entry DIFFERENCE-TEXT ! ;
+   name scratch dingbat if GLYPH-NAMES:DINGBATS+ else GLYPH-NAMES:APPEND then if scratch VEC:BYTES owner ARENA:COPY else s" " then entry DIFFERENCE-TEXT ! ;
 : DIFFS ( str ^face ^fonts -- )
    {: raw:str p:^ f:^ :}
    raw STR:LEN 0= if exit then
    f FONTS-OWNER @ {: owner:^ :}
    owner ARENA:ALLOCATOR 0 [type] difference VEC:NEW p FACE-DIFFERENCES !
    owner ARENA:ALLOCATOR 256 [type] u16 VEC:NEW-N p FACE-DIFFERENCE-INDEX !
-   f FONTS-GLYPH @ {: scratch:^ :}
    f CURSOR {: c:^ :} f FONTS-INDEX @ raw c PDF:RESOLVE
    c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
    -1 begin c PDF:TOKEN drop dup s" ]" STR:= 0= while {: code:n item:str :}
       item STR:LEN 0= if PDF:E-SYNTAX throw then
       item STR:DATA c@ 47 = if item code p DIFF+ code 1+
       else item PDF:UNSIGNED dup 255 > if PDF:E-SYNTAX throw then then
-   repeat 2drop
-   p FACE-DIFFERENCES @ {: entries:^ :}
-   entries VEC:COUNT 0 ?do entries i VEC:AT scratch owner FINISH-DIFF loop ;
+   repeat 2drop ;
+: FINISH-DIFFS ( ^face ^fonts -- )
+   {: p:^ f:^ :} p FACE-DIFFERENCES @ {: entries:^ :}
+   entries NULL-PTR = if exit then
+   f FONTS-GLYPH @ {: scratch:^ :} f FONTS-OWNER @ {: owner:^ :}
+   entries VEC:COUNT 0 ?do entries i VEC:AT scratch owner p FACE-STANDARD-ENCODING @ 3 = FINISH-DIFF loop ;
 : ENCODING! ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
    dict s" /Encoding" f LOOK {: raw:str :} raw STR:LEN 0= if s" " p FACE-BASE-ENCODING ! exit then
@@ -361,6 +363,7 @@ private
       subtype s" /Type1" PDF:NAME= if dict p f STANDARD! then
       dict p f WIDTHS dict p f METRICS!
       subtype s" /TrueType" PDF:NAME= if dict p f SIMPLE-FILE! then then
+   p f FINISH-DIFFS
    dict s" /ToUnicode" f LOOK {: cmap:str :}
    cmap STR:LEN 0<> if
       f FONTS-INDEX @ cmap f CURSOR PDF:REF-OF f FONTS-OWNER @ PDF-CMAP:READ p FACE-UNICODE !
@@ -427,7 +430,9 @@ private
    p code DIFF-NAME {: name:str :}
    native name FONT:GLYPH-NAMED if exit then drop
    p FACE-STANDARD-FILE @ STR:LEN 0<> if name STANDARD-LIGATURE dup STR:LEN 0<> if
-      native swap FONT:GLYPH-NAMED if exit then drop else drop then then
+      native swap FONT:GLYPH-NAMED if exit then drop else drop then 0 exit then
+   p FACE-SIMPLE @ 0= p FACE-FONT-FILE @ STR:LEN 0= or if 0 exit then
+   name s" ." STR:CONTAINS? name s" _" STR:CONTAINS? or if 0 exit then
    \ A nonsymbolic face without a PostScript name may expose the same
    \ single Unicode scalar in its native cmap. Never invent a glyph from
    \ multiple scalars, or an unknown name.

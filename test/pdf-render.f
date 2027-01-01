@@ -374,7 +374,11 @@ EXPORT FONT:FONT>N
    a PDF-FIXTURE:DIFFERENT-FONTS VEC:BYTES a PDF:INDEX {: ix:^ :}
    ix [: ix swap a DIFF-SHARED-PAGE ;] PDF:PAGES-EACH 1 T=
    [: s" BT /F1 20 Tf 20 20 Td (A) Tj ET" s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /nonsenseglyph] >> >>"
-      a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-REFERENCE TTHROWSQ ;
+      a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-REFERENCE TTHROWSQ
+   [: s" BT /F1 20 Tf 20 20 Td (A) Tj ET" s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /a1] >> >>"
+      a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-REFERENCE TTHROWSQ
+   [: s" BT /F1 20 Tf 20 20 Td (A) Tj ET" s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /A.swash] >> >>"
+      a PDF-FIXTURE:STANDARD-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
 : STANDARD-CASES ( ^ARENA:arena -- )
    {: a:^ :}
    a SHARED-STANDARD a DIFF-SHARED

@@ -30,24 +30,26 @@ private
    raw VEC:BYTES 10 [: expected modern LINE ;] STR:EACH-SPLIT
    256 0 ?do i actual execute expected i VEC:AT @ dup 0= if drop -1 then T= loop ;
 : SCALAR+ ( str ^VEC:vector<u8> -- ) {: raw:str out:^ :} raw HEX out UTF8:APPEND-SCALAR ;
-: GLYPH-LINE ( str ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: line:str expected:^ actual:^ :}
+: GLYPH-LINE ( str ^VEC:vector<u8> ^VEC:vector<u8> bool -- )
+   {: line:str expected:^ actual:^ dingbat:bool :}
    line STR:LEN 0= if exit then line STR:DATA c@ 35 = if exit then
    line 59 0 STR:SPLIT-NEXT drop {: name:str at:n :}
    line at line STR:LEN at - STR:SLICE {: values:str :}
-   name GLYPH-NAMES:FIND values T$=
+   name dingbat if GLYPH-NAMES:DINGBAT else GLYPH-NAMES:FIND then values T$=
    expected 0 VEC:RESIZE-N actual 0 VEC:RESIZE-N
    values 32 [: expected SCALAR+ ;] STR:EACH-SPLIT
-   name actual GLYPH-NAMES:APPEND TTRUE actual VEC:BYTES expected VEC:BYTES T$= ;
-: GLYPH-LIST ( str ^ARENA:arena -- )
-   {: path:str a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   name actual dingbat if GLYPH-NAMES:DINGBATS+ else GLYPH-NAMES:APPEND then TTRUE actual VEC:BYTES expected VEC:BYTES T$= ;
+: GLYPH-LIST ( str bool ^ARENA:arena -- )
+   {: path:str dingbat:bool a:^ :} a ARENA:ALLOCATOR {: al:^ :}
    al VEC:NEW-BYTES {: raw:^ :} al VEC:NEW-BYTES {: expected:^ :} al VEC:NEW-BYTES {: actual:^ :}
    path raw FS:READ-FILE+ TTRUE
-   raw VEC:BYTES 10 [: expected actual GLYPH-LINE ;] STR:EACH-SPLIT ;
+   raw VEC:BYTES 10 [: expected actual dingbat GLYPH-LINE ;] STR:EACH-SPLIT ;
 : GLYPH-CASES ( ^ARENA:arena -- )
    {: a:^ :}
-   s" data/encoding/adobe/glyphlist.txt" a GLYPH-LIST s" data/encoding/adobe/zapfdingbats.txt" a GLYPH-LIST
+   s" data/encoding/adobe/glyphlist.txt" false a GLYPH-LIST s" data/encoding/adobe/zapfdingbats.txt" true a GLYPH-LIST
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   s" a1" out GLYPH-NAMES:APPEND 0= TTRUE out VEC:COUNT 0 T=
+   s" a1" out GLYPH-NAMES:DINGBATS+ TTRUE out VEC:BYTES S" ✁" T$= out 0 VEC:RESIZE-N
    s" f_i.alt" out GLYPH-NAMES:APPEND TTRUE out VEC:BYTES s" fi" T$=
    out 0 VEC:RESIZE-N s" uni004103A9_u1F600" out GLYPH-NAMES:APPEND TTRUE out VEC:BYTES S" AΩ😀" T$=
    s" f_unmapped" out GLYPH-NAMES:APPEND 0= TTRUE out VEC:BYTES S" AΩ😀" T$=
