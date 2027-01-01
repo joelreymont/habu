@@ -1998,7 +1998,8 @@ $50 constant RM.VPRSN
 $58 constant RM.PDECL-END                  \ the kept parses declarations' end
 $60 constant RM.DFEREND
 $68 constant RM.SIMMN                      \ the source-immediate table's size
-$70 constant RM-REC
+$70 constant RM.POLICYN                    \ the policy symbols' count
+$78 constant RM-REC
 
 : STORE-MARK ( ^n -- ) {: r:^ :}
    UEND @ r RM.UEND + !
@@ -2015,7 +2016,8 @@ $70 constant RM-REC
    VERIFY-PARSES-N @ r RM.VPRSN + !
    PDECL-END @ r RM.PDECL-END + !
    DFER-END @ r RM.DFEREND + !
-   SIMM-N @ r RM.SIMMN + ! ;
+   SIMM-N @ r RM.SIMMN + !
+   POLICY-SYM-N @ r RM.POLICYN + ! ;
 
 \ A scope's cut too can take the record the live window names.
 : STORE-CUT ( ^n -- ) {: r:^ :}
@@ -2028,7 +2030,8 @@ $70 constant RM-REC
    r RM.VPRSN + @ VERIFY-PARSES-N !
    r RM.PDECL-END + @ PDECL-REWIND
    r RM.DFEREND + @ DFER-REWIND
-   r RM.SIMMN + @ SIMM-REWIND ;
+   r RM.SIMMN + @ SIMM-REWIND
+   r RM.POLICYN + @ POLICY-SYM-N ! ;
 
 EXPORT TFAM:TF-MARK
 EXPORT TFAM:TF-REWIND

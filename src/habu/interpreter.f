@@ -106,6 +106,7 @@ EXPORT CHECK:TOP-MOVE
 EXPORT CHECK:TOP-REJECTED
 EXPORT CHECK:TOP-CONSTANT-ACTS
 EXPORT CHECK:NAME-ACTS
+EXPORT CHECK:POLICY-TICK
 EXPORT CHECK:STEP-SYM
 EXPORT CHECK:STEP-FACTS
 EXPORT CHECK:STEP-TAKEN
@@ -113,7 +114,6 @@ EXPORT CHECK:STEP-LEFT
 EXPORT CHECK:STEP-LOST
 EXPORT CHECK:STEP-RUNS
 EXPORT CHECK:CTL-ACTS
-EXPORT CHECK:CTL-FLAGS-SYM
 EXPORT CHECK-RUN:ON?
 EXPORT CHECK-RUN:LOOSE?
 EXPORT CHECK-RUN:LOOSEN
@@ -127,8 +127,8 @@ EXPORT CHECK-RUN:LEFT-UNKNOWN
 EXPORT CHECK-RUN:VERDICT
 EXPORT CHECK-RUN:MAY-RUN
 EXPORT CHECK-RUN:ITSELF
-EXPORT CHECK-RUN:PARSES?
 EXPORT CHECK-RUN:STOP-UNTOLD
+EXPORT CHECK-RUN:STOP-BODY
 EXPORT CHECK-RUN:RUN-STEP
 EXPORT CHECK-RUN:RUN-IMMEDIATE
 EXPORT CHECK-RUN:REST-COMMENT
@@ -401,8 +401,6 @@ variable ANSWERED
          f EVAL-PREV FR-ADDR@  f EVAL-PREV FR@ 0<>  rest  open f FRAME-CLOSABLE +
       then
    again ;
-
-: NOTHING-LEFT? ( str -- bool ) REST-AFTER drop ;
 
 \ A word or the hook runs through execute-floor, which answers whether it left
 \ the stack below its base and then resets the stack to the base.
@@ -718,7 +716,7 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
    depth STEP-LEFT @ - {: p:n :}
    p 0 p RAN
    p STEP-LEFT @ cause MARK
-   t cause why  STEP-SYM @ STEP-FACTS @ PARSES?  t NOTHING-LEFT?  LOOSEN ;
+   cause why LOOSEN ;
 
 \ Runs q, the step's word, and answers why it counts as not run, MAY-RUN when it
 \ does not: it threw or was rejected in LOOSE. last: no step follows its token;
@@ -1022,6 +1020,7 @@ CAST: TICK-ACTION ( n -- [ str -- bool ] )
 : CHECK-TICK ( -- )
    SEARCH
    LOST? if [: 0 TOP-EV-TICK HOOK ;] CELL-LITERAL RUN-LITERAL else PUSH-TICK then
+   STEP-SYM @ POLICY-TICK
    depth {: top:n :}
    STEP-LOST @ 0<> if top 1 - 1 STEP-SYM @ MARK exit then
    STEP-FACTS @ CTL-ACTS and 0= if exit then
@@ -2183,9 +2182,8 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
    CURSOR @  cnt 0 ?do ine BLANKS-END ine WORD-END loop {: end:^ :}
    ON? if TOKEN$ NAME-ACTS {: sym:n :}
       sym 0<> if
-         end CURSOR !
-         TOKEN$ sym CAUSE-OF ITSELF  sym sym CTL-FLAGS-SYM PARSES?  TOKEN$ NOTHING-LEFT?
-         LOOSEN  exit
+         TOKEN$ sym CAUSE-OF ITSELF STOP-BODY
+         end CURSOR !  sym CAUSE-OF ITSELF LOOSEN  exit
       then
    then
    cnt 0 > if end INPUT-END ! then

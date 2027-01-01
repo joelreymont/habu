@@ -1,9 +1,10 @@
 \ acts-test.f - which words act outside the process, as `hb --check FILE` reads
 \ them. Each program defines P, a flag made by the word under test, and takes it
-\ in `[if]`: a P that acts is skipped, and the check stops at P naming the word
-\ P names that acts. A definer under test runs at top level, where a
-\ skipped one stops the check because it may define a name. A `%` in a
-\ program's text is the root's path; no program may leave x under it.
+\ in `[if]`: a P that acts is skipped, and the check stops at `[if]`, which
+\ takes its flag, naming the word P names that acts. A definer under test runs
+\ at top level, where a skipped one stops the check because it may define a
+\ name. A `%` in a program's text is the root's path; no program may leave x
+\ under it.
 
 require src/lib/string.f
 require src/lib/fs.f
@@ -38,12 +39,12 @@ create SPOT-BUF PATH-CAP allot
    GE-HB-RESET  s" --check" GE-ARG+  PROG$ GE-ARG+  GE-HB$ GE-RUN-ENV
    s" x" SPOT$ FS:EXISTS? if s" a check acted outside the process" GE-FAIL then ;
 
-\ The check stops at P because the word spelled as cause acts.
+\ P's flag is unknown because the word spelled as cause acts.
 : ACTS ( str str str -- ) {: name:str text:str cause:str :}
    name text CHECK
    1 PROG$ GE-EXPECT-RC
-   s" error[E-CHECK-STOPPED]: the check ends at `P`" PROG$ GE-EXPECT-ERR-HAS
-   SB-RESET  s" because: `" SB-APPEND  cause SB-APPEND
+   s" error[E-CHECK-STOPPED]: the check ends at `[if]`" PROG$ GE-EXPECT-ERR-HAS
+   SB-RESET  s" because: it takes a value that is not known: `" SB-APPEND  cause SB-APPEND
    s" ` acts outside the process" SB-APPEND
    SB$ PROG$ GE-EXPECT-ERR-HAS ;
 

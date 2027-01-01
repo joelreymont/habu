@@ -89,6 +89,8 @@ dup constant LINE-U-OFF  1 cells +
 dup constant LEAD-U-OFF  1 cells +
 dup constant LAST-U-OFF  1 cells +
 dup constant LAST-AT-OFF  1 cells +
+dup constant CODE-A-OFF  1 cells +
+dup constant CODE-U-OFF  1 cells +
 dup constant EVALUATED-OFF  1 cells +
 dup constant EVALUATED-A-OFF  1 cells +
 dup constant EVALUATED-U-OFF  1 cells +
@@ -714,6 +716,9 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL PEND-NAME
 : LAST-BUF ( -- ^u8 ) BLOCK LAST-BUF-OFF + ;
 : LAST-U ( -- ^n ) LAST-U-OFF CELL-AT ;
 : LAST-AT ( -- ^n ) LAST-AT-OFF CELL-AT ;
+\ The newest record's code, its opener's bytes.
+: CODE-A ( -- ^^u8 ) CODE-A-OFF PTR-AT ;
+: CODE-U ( -- ^n ) CODE-U-OFF CELL-AT ;
 \ A token in an evaluated text is placed where the evaluation ran, followed by
 \ the line EVALUATED-A EVALUATED-U, the token EVAL-LEAD-U bytes in.
 : EVALUATED ( -- ^n ) EVALUATED-OFF CELL-AT ;
@@ -1306,7 +1311,7 @@ private
 : WARNING ( -- ^n ) WARNING-OFF CELL-AT ;           \ the open record is a warning
 : BEGIN-RECORD ( str str -- ) {: sev:str code:str :}
    1 DEST !  0 TEXT-LEN !  NO-NOTES NOTES !  1 GUTTER !  0 EVALUATED !  0 WORD-U !
-   0 LAST-U !  0 LAST-AT !
+   0 LAST-U !  0 LAST-AT !  code STR:DATA CODE-A !  code STR:LEN CODE-U !
    NO-PART PART !
    JSON @ IF
       123 EMIT1  s" severity" JSON-KEY  sev JSON-STRING

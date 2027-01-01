@@ -26612,11 +26612,61 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
 : CTL-MASKS ( str -- n n ) {: s:str :}
    s CHECKER-FIND-ACTIVE-SYM CTL-MASKS-SYM ;
 
+\ In a check, the symbols whose call may change which names or files the source
+\ may use: those the check starts with, then each definition that names one.
+\ No type states it, as any task may seal its own policy.
+SCRATCH{
+TABLE-BASE POLICY-SYM-P   variable POLICY-SYM-CAP   variable POLICY-SYM-N
+variable POLICY-KEPT   \ whether code that may was kept as a value, so any word may run it
+}SCRATCH
+
+\ An export is the word it names.
+: POLICY-SYM? ( n -- bool ) {: sym:n :}
+   sym 0= IF RES-FALSE EXIT THEN
+   sym CHECKER-SYM-SOURCE {: src:n :}
+   POLICY-SYM-N @ 0 ?do
+      i cells POLICY-SYM-P @ + @ src = IF RES-TRUE unloop EXIT THEN
+   loop
+   RES-FALSE ;
+
+: POLICY-SYM+ ( n -- ) {: sym:n :}
+   sym POLICY-SYM? IF EXIT THEN
+   POLICY-SYM-P POLICY-SYM-CAP POLICY-SYM-N @ 1 + 1 ARENA-ENTRIES-ENSURE
+   sym POLICY-SYM-N @ cells POLICY-SYM-P @ + !
+   POLICY-SYM-N @ 1 + POLICY-SYM-N ! ;
+
+\ In a check, a run keeps a token of sym. No scope's or failed text's cut takes
+\ it back: the cell it went to, and the code, stay.
+: POLICY-TICK ( n -- ) POLICY-SYM? IF -1 POLICY-KEPT ! THEN ;
+
+\ The walked body keeps code that may, unless it is a candidate's or a replay's,
+\ of which no code is made.
+: POLICY-KEEP ( -- )
+   CHECKER-VERIFY-WINDOW @ VERIFY-WINDOW-NONE <> CHK-CAND @ 0 <> or IF EXIT THEN
+   -1 POLICY-KEPT ! ;
+
+\ In a check, the walked body names sym. A quotation literal keeps it, and so
+\ does a does> clause, which has no name here: the words its definer makes run it.
+: POLICY-NOTE ( n -- ) {: sym:n :}
+   TOP-STEP @ 0 <> IF EXIT THEN
+   sym POLICY-SYM? 0= IF EXIT THEN
+   QDEPTH @ 0 <>  NMU @ 0=  or IF POLICY-KEEP THEN
+   NMU @ 0 <> IF NMA @ NMU @ >str CHECKER-RECORD-SYM POLICY-SYM+ THEN ;
+
 \ Under TOP-ASKED, keeps sym as ACTS-FROM when it is the first that acts and
 \ is named outside a quotation literal, whose acting does not charge the body.
 : ACTS-NOTE ( n -- ) {: sym:n :}
-   TOP-ASKED @ 0=  ACTS-FROM @ 0 <>  or  QDEPTH @ 0 <>  or IF EXIT THEN
+   TOP-ASKED @ 0= IF EXIT THEN
+   sym POLICY-NOTE
+   ACTS-FROM @ 0 <>  QDEPTH @ 0 <>  or IF EXIT THEN
    sym CTL-FLAGS-SYM CTL-ACTS and 0 <> IF sym ACTS-FROM ! THEN ;
+
+\ ACTS-NOTE of a tick, whose word acts for the body unless stops: its code stops
+\ a check where it is entered.
+: TICK-NOTE ( n bool -- ) {: sym:n stops:bool :}
+   TOP-ASKED @ 0= IF EXIT THEN
+   sym POLICY-SYM? IF POLICY-KEEP THEN
+   stops IF sym POLICY-NOTE ELSE sym ACTS-NOTE THEN ;
 
 \ `id INTRINSIC`, at top level right after the source definition of an engine
 \ word, tags it as that engine word, as `immediate` marks the latest word. A
@@ -27825,11 +27875,12 @@ variable TCLOSE  variable TBEST  variable TREACH
 
 EXPORT CHECKER-OVERLAY:VALUE
 
-\ A call of a `constant` of known value leaves it as a literal does; one that
-\ acts holds a skipped step's stand-in, whose value only the run knows.
+\ A call of a `constant` of known value leaves it as a literal does. One that
+\ acts holds a skipped step's stand-in, whose value only the run knows, so it
+\ leaves 1: every integer type holds it, and it may divide and be thrown.
 : CONST-FACT! ( nullable<n> n -- ) {: sym:n :}
    VALUE IF
-      sym CTL-FLAGS-SYM CTL-ACTS and 0<> IF drop EXIT THEN
+      sym CTL-FLAGS-SYM CTL-ACTS and 0<> IF drop 1 THEN
       LIT-FACT!
    ELSE drop THEN ;
 
@@ -34023,8 +34074,8 @@ EXPORT XREF:SEAL-NDICT@
    \ does, unless its code stops where it is entered.
    sym CTL-FLAGS-SYM {: flags:n :}
    flags CTL-ACTS and 0 <> IF BIND-REC @ LOADED-TICK? ELSE RES-FALSE THEN {: stops:bool :}
-   stops IF flags CTL-ROOTS and INH-ADD
-   ELSE flags CTL-ROOTS CTL-ACTS or and INH-ADD  sym ACTS-NOTE THEN
+   flags  stops IF CTL-ROOTS ELSE CTL-ROOTS CTL-ACTS or THEN  and INH-ADD
+   sym stops TICK-NOTE
    FEP-HIT? IF
       FEP@ ER.ACTIVE @ EFF-RECOVERY = IF
          FEP@ RECOVERY-RECORD? 0= IF -1 CAPREQ ! 0 OK ! -1 FAILSET ! EXIT THEN

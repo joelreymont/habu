@@ -884,21 +884,15 @@ forth.md: **Errors**, **Integer arithmetic**.
   entry's compile included; a built program takes none.
   `bin/hb --check` before those arguments loads the program without running
   what acts outside the process; naming or storing the program's acting code
-  runs, and a run that enters it is skipped there, or after a rejected
-  definition stops the check, status 70, with nothing after it checked:
-  status 0, or 70 for rejected code, with `E-CHECK-REJECTED` counting its
-  rejections;
-  the load's ending for a throw or `die` before a word was skipped;
-  `E-CHECK-STOPPED`, status 1, at a skipped word with no rejection before it
-  that reads text, runs as an immediate in a definition, or has more than
-  blanks, comments and `;package` after it, or whose run entered acting code
-  while an input open at it would end with cells on the stack or inside an
-  unclosed `(` comment, or a `;package` after it closes no package open in its
-  input;
-  or
-  `E-CHECK-STOPPED` where only a skipped word's run tells what follows, status
-  70 after a rejected definition, else 1. After a rejected definition or a
-  skipped word no exit action the program added runs.
+  runs. It reads on past a word it does not run, taking it to return as its type
+  says, and after one runs none of the program's words or exit actions. Status
+  0, or 70 for rejected code, with `E-CHECK-REJECTED` counting its rejections;
+  the load's ending for a throw or `die` before a word was skipped; or
+  `E-CHECK-STOPPED`, status 70 after a rejected definition, else 1, where only a
+  run it did not make tells what follows: a skipped word that may define a name,
+  load source, change which names the source may use, read text or not return, a
+  source that starts after one, or a run that entered acting code before the
+  program's last step.
 
 forth.md: **Files**, **Packages**.
 

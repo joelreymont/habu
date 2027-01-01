@@ -42,8 +42,8 @@ create SPOT-BUF PATH-CAP allot
    name PROG-BUF GT-PATH PROG-U !
    name text WRITE ;
 
-\ A program whose first line, R0, the load rejects, so the check reads on past a
-\ word that does not run.
+\ A program whose first line, R0, the load rejects, so a stop or an end after it
+\ has status 70.
 : LOOSE-WRITE ( str str -- ) {: name:str text:str :}
    name s" : R0 ( -- n ) 1 2 ; " text WRITE-LED ;
 
@@ -225,13 +225,19 @@ create SPOT-BUF PATH-CAP allot
    s" error[E-EXPORT-UNDEFINED]" PROG$ GE-EXPECT-ERR-HAS
    2 RECORDS= ;
 
-\ Before any rejection a check ends at a word that does not run, unless it is
-\ the last step and reads no text; then no exit action the program added runs.
-: STOPS-FIRST ( -- )
-   \ The comment after W ends at its line, so Q is left after W.
+\ The check reads on past a word that does not run and stops where only its run
+\ tells what follows; then no exit action the program added runs.
+: READS-ON ( -- )
+   s" act-bad.f" S\" require src/lib/fs.f\ns\" %/x\" s\" a\" FS:WRITE-ALL\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" act-bad.f:3:18" 70 CHECKS
+   1 RECORDS=
+   s" actreq.f" S\" : Q ( -- ) ;\n" WRITE
+   s" act-req.f" S\" require src/lib/fs.f\ns\" %/x\" s\" a\" FS:WRITE-ALL\nrequire %/actreq.f\n" PROGRAM
+   s" E-CHECK-STOPPED" s" act-req.f:3:1" 1 CHECKS
+   s" which reads source a word that did not run may have written" PROG$ GE-EXPECT-ERR-HAS
+   \ The comment after W ends at its line, so Q is read after W.
    s" line-comment.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nW \\ c\n: Q ( -- ) ;\n" PROGRAM
-   s" E-CHECK-STOPPED" s" line-comment.f:3:1" 1 CHECKS
-   s" the check ends at `W`, which a check does not run" PROG$ GE-EXPECT-ERR-HAS
+   s" " s" " 0 CHECKS
    \ W reads one token, not the ten it declares.
    s" parses.f" S\" require src/lib/fs.f\nvariable F : W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL parse-name drop F @ if parse-name drop then ;\nparses: W 10\nW X : Q ( -- n ) 1 2 ;\n" PROGRAM
    s" E-CHECK-STOPPED" s" parses.f:4:1" 1 CHECKS
@@ -244,11 +250,20 @@ create SPOT-BUF PATH-CAP allot
    s" parses-loose.f:4:1" STOPS
    2 RECORDS=
    s" the check ends at `W`" PROG$ GE-EXPECT-ERR-HAS
-   \ MAIN ends the load with 0 before BAD.
+   \ MAIN ends the load with 0 before BAD, which the check reads.
    s" dies.f" S\" require src/lib/fs.f\n: MAIN ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  s\" %/x\" FS:EXISTS? if s\" \" 0 die then ;\nMAIN\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
-   s" E-CHECK-STOPPED" s" dies.f:3:1" 1 CHECKS
-   s" imm-stop.f" S\" require src/lib/fs.f\n: IW ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ; immediate\n: X ( -- n ) IW 1 ;\n" PROGRAM
-   s" E-CHECK-STOPPED" s" imm-stop.f:3:14" 1 CHECKS
+   s" E-MISMATCH" s" dies.f:4:18" 70 CHECKS
+   s" imm-act.f" S\" require src/lib/fs.f\n: IW ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ; immediate\n: X ( -- n ) IW 1 ;\n" PROGRAM
+   s" " s" " 0 CHECKS
+   \ After FIX's skip IM does not run: it would throw without FIX's write.
+   s" imm-throw.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: IM ( -- ) V @ 0= if 5 throw then ; immediate\nFIX\n: X ( -- n ) IM 1 ;\nX drop\n" PROGRAM
+   s" " s" " 0 CHECKS
+   \ The load ends 3 at the first IM, which the check does not run.
+   s" imm-dead.f" S\" require src/lib/fs.f\n: IM ( -- ) s\" bad table\" 3 die ; immediate\ns\" %/x\" s\" a\" FS:WRITE-ALL\n: X ( -- n ) IM 1 ;\n" PROGRAM
+   s" E-CHECK-STOPPED" s" imm-dead.f:4:14" 1 CHECKS
+   s" the check ends at `IM`, which does not return" PROG$ GE-EXPECT-ERR-HAS
+   s" imm-dead-act.f" S\" require src/lib/fs.f\n: IM ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  5 throw ; immediate\n: X ( -- n ) IM 1 ;\n" PROGRAM
+   s" E-CHECK-STOPPED" s" imm-dead-act.f:3:14" 1 CHECKS
    s" listed.f" S\" require src/lib/fs.f\n: BAD ( -- n ) 1 2 ;\ns\" %/z\" s\" a\" FS:WRITE-ALL\n: BAD2 ( -- n ) 1 2 ;\n" PROGRAM
    s" E-MISMATCH" s" listed.f:2:18" 70 CHECKS
    2 RECORDS=
@@ -262,9 +277,12 @@ create SPOT-BUF PATH-CAP allot
    \ The check runs no exit action after FIX's skip, so H does not die.
    s" " s" " 0 CHECKS
    s" bye" PROG$ GE-EXPECT-ERR-LACKS
-   \ The check's H would die 0 after the stop.
+   \ H, added after the skip, does not run either.
+   s" exit-added.f" S\" require src/lib/fs.f\nrequire src/lib/at-exit.f\nvariable V\n: H ( -- ) V @ 0= if s\" bye\" 3 die then ;\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nFIX\n' H AT-EXIT:ADD\n" PROGRAM
+   s" " s" " 0 CHECKS
+   \ The check's H would die 0 after Q's rejection.
    s" exit-stop.f" S\" require src/lib/fs.f\nrequire src/lib/at-exit.f\nvariable V\n: H ( -- ) V @ 0= if s\" bye\" 0 die then ;\n' H AT-EXIT:ADD\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nFIX\n: Q ( -- n ) 1 2 ;\n" PROGRAM
-   s" E-CHECK-STOPPED" s" exit-stop.f:7:1" 1 CHECKS
+   s" E-MISMATCH" s" exit-stop.f:8:16" 70 CHECKS
    \ The load ends at BAD, before H is added.
    s" exit-after.f" S\" require src/lib/at-exit.f\n: BAD ( -- n ) 1 2 ;\n: H ( -- ) s\" bye\" 0 die ;\n' H AT-EXIT:ADD\n" PROGRAM
    s" E-MISMATCH" s" exit-after.f:2:18" 70 AGREES ;
@@ -285,9 +303,9 @@ create SPOT-BUF PATH-CAP allot
    \ RUN-NOW takes every action, so none waits after FIX.
    s" end-taken.f" S\" require src/lib/fs.f\nrequire src/lib/at-exit.f\nAT-EXIT:RUN-NOW\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nFIX\n" PROGRAM
    s" " s" " 0 CHECKS
-   \ H, added after RUN-NOW, would die 0 after the stop.
+   \ H, added after RUN-NOW, would die 0 after Q's rejection.
    s" end-taken-stop.f" S\" require src/lib/fs.f\nrequire src/lib/at-exit.f\nvariable V\n: H ( -- ) V @ 0= if s\" bye\" 0 die then ;\nAT-EXIT:RUN-NOW\n' H AT-EXIT:ADD\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nFIX\n: Q ( -- n ) 1 2 ;\n" PROGRAM
-   s" E-CHECK-STOPPED" s" end-taken-stop.f:8:1" 1 CHECKS
+   s" E-MISMATCH" s" end-taken-stop.f:9:16" 70 CHECKS
    \ H, added after BAD, never runs: it would not return.
    s" end-hang.f" S\" require src/lib/at-exit.f\n: H ( -- ) begin again ;\n: BAD ( -- n ) 1 2 ;\n' H AT-EXIT:ADD\ns\" \" 5 die\n" PROGRAM
    s" E-MISMATCH" s" end-hang.f:3:18" 70 CHECKS
@@ -303,15 +321,15 @@ create SPOT-BUF PATH-CAP allot
    s" end-moved.f" S\" require src/lib/at-exit.f\nvariable V0\n: H ( -- ) here NULL-PTR - V0 @ <> if s\" moved\" 0 die then ;\n' H AT-EXIT:ADD\nhere NULL-PTR - V0 !\n: BAD ( -- n ) 1 2 ;\nvariable W\n" PROGRAM
    s" E-MISMATCH" s" end-moved.f:6:18" 70 CHECKS ;
 
-\ A word that calls one that acts, or ticks the image's, does not run; a run
-\ that enters the program's acting word or quotation stops the check there.
+\ A word that calls one that acts, or ticks the image's, does not run, and after
+\ it none of the program's runs, such as W3, which only holds acting code.
 : ACTING ( -- )
    s" write.f" S\" require src/lib/fs.f\ns\" %/x\" s\" a\" FS:WRITE-ALL\n: W2 ( -- ) s\" %/y\" s\" a\" ['] FS:WRITE-ALL execute ;\n: W3 ( -- ) s\" %/z\" s\" a\" [: FS:WRITE-ALL ;] execute ;\nW2 W3\n: BAD ( -- n ) 1 2 ;\n" LOOSE-PROGRAM
-   s" write.f:5:4" STOPS
+   s" E-MISMATCH" s" write.f:6:18" 70 CHECKS
    s" spawn.f" S\" require src/lib/process.f\nrequire src/lib/spawn.f\ns\" /usr/bin/touch\" PROCESS:NEW s\" %/x\" PROCESS:ARG PROCESS:SPAWN PROCESS:WAIT drop\n: S2 ( -- ) s\" /usr/bin/touch\" PROCESS:NEW s\" %/y\" PROCESS:ARG ['] PROCESS:SPAWN execute PROCESS:WAIT drop ;\n: S3 ( -- ) s\" /usr/bin/touch\" PROCESS:NEW s\" %/z\" PROCESS:ARG [: PROCESS:SPAWN ;] execute PROCESS:WAIT drop ;\nS2 S3\n: BAD ( -- n ) 1 2 ;\n" LOOSE-PROGRAM
-   s" spawn.f:6:4" STOPS
+   s" E-MISMATCH" s" spawn.f:7:18" 70 CHECKS
    s" function.f" S\" require src/lib/ffi-abi.f\nPROCESS-SYMBOLS\nFUNCTION: MKD mkdir ( ^u8 n -- i32 ) ;FUNCTION\nS\\\" %/x\\z\" STR:DATA 448 MKD drop\n: M2 ( -- ) S\\\" %/y\\z\" STR:DATA 448 ['] MKD execute drop ;\n: M3 ( -- ) S\\\" %/z\\z\" STR:DATA 448 [: MKD ;] execute drop ;\nM2 M3\n: BAD ( -- n ) 1 2 ;\n" LOOSE-PROGRAM
-   s" function.f:7:1" STOPS ;
+   s" E-MISMATCH" s" function.f:8:18" 70 CHECKS ;
 
 \ GP's getpid acts. Naming or storing the program's acting word runs; entering
 \ one stops the check, or ends an exit action's run with the status decided.
@@ -391,7 +409,14 @@ create SPOT-BUF PATH-CAP allot
 : UNKNOWN ( -- )
    s" constant.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN constant K\n: USE ( -- ) K 0= if s\" zero\" 3 die then ;\nUSE\n: BAD ( -- n ) 1 2 ;\n" LOOSE-PROGRAM
    s" E-MISMATCH" s" constant.f:6:18" 70 CHECKS
-   \ The checker knows no value of such a constant: no zero divisor here.
+   \ WAIT would not return without FIX's write, as a step, from an engine word or
+   \ as an immediate.
+   s" wait.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: WAIT ( -- ) begin V @ 0<> until ;\n: IW ( -- ) WAIT ; immediate\nFIX\nWAIT\n' WAIT execute\n: X ( -- n ) IW 1 ;\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" wait.f:10:18" 70 CHECKS
+   1 RECORDS=
+   \ The constant's value, 65 in the load, fits a byte and divides.
+   s" const-fits.f" S\" require src/lib/fs.f\n: T ( u8 -- ) drop ;\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 65 ;\nN constant K\nK T\n: F ( -- u8 ) K dup T ;\n: G ( -- n ) 7 K / ;\n" PROGRAM
+   s" " s" " 0 CHECKS
    s" divisor.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN constant K\n: F ( -- n ) 7 K / ;\n" LOOSE-PROGRAM
    s" E-MISMATCH" s" divisor.f:1:17" 70 CHECKS
    1 RECORDS=
@@ -425,34 +450,28 @@ create SPOT-BUF PATH-CAP allot
    s" mk-under.f" S\" require src/lib/fs.f\n: NOP ( -- ) ;\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\n: MK-UNDER ( R n [ R -- R ] -- R n ) swap >r execute r> create ;\nN 1 ' NOP MK-UNDER FOO\n" LOOSE-PROGRAM
    s" mk-under.f:5:11" STOPS
    s" a word before it did not run: `FS:WRITE-ALL`" PROG$ GE-EXPECT-ERR-HAS
-   \ A loader hook that holds the program stops a step in LOOSE, and a run in which a skip leaves EXACT.
+   \ After a skip a loader word does not run the program's hook, and a skip in a
+   \ run while a hook holds the program stops the check.
    \ MYLOAD runs the loader's quotation from LQ: as its own input, its facts would be the loader's.
    s" hookbad.f" S\" : BAD ( -- n ) 1 2 ;\n" WRITE
    s" hookfix.f" S\" FIX\n" WRITE
    s" hook1.f" S\" require src/lib/fs.f\nvariable V  TYPED-VARIABLE LQ [ n n -- nominal ]\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MYLOAD ( str str str [ n n -- nominal ] -- ) {: p:str r:str s:str q :} q LQ !  V @ if 0 s STR:LEN LQ @ execute then ;\n' MYLOAD SOURCE-UNIT:USE\nFIX\ns\" %/hookbad.f\"\nincluded\n" LOOSE-PROGRAM
    s" hook1.f:8:1" STOPS
-   s" which may run a loader hook's word `MYLOAD`, which may define a name" PROG$ GE-EXPECT-ERR-HAS
+   s" the check ends at `included`, which may define words or load source" PROG$ GE-EXPECT-ERR-HAS
    s" hook2.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nTYPED-VARIABLE NQ [ -- nominal ]\n: NOP ( -- ) ;\n' NOP NQ !\n: MYINT ( str n n -- ) {: s:str a:n b:n :} V @ if NQ @ execute then ;\n' MYINT SOURCE-ROOT:USE-INTERPRETER\nFIX\ns\" %/hookbad.f\"\nincluded\n" LOOSE-PROGRAM
    s" hook2.f:11:1" STOPS
-   s" a loader hook's word `MYINT`" PROG$ GE-EXPECT-ERR-HAS
    s" hook3.f" S\" require src/lib/fs.f\nvariable V  TYPED-VARIABLE LQ [ n n -- nominal ]\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MYLOAD ( str str str [ n n -- nominal ] -- ) {: p:str r:str s:str q :} q LQ !  V @ 0= if 0 s STR:LEN LQ @ execute then ;\n' MYLOAD SOURCE-UNIT:USE\ns\" %/hookfix.f\"\nincluded\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
    s" E-CHECK-STOPPED" s" hook3.f:7:1" 1 CHECKS
    s" quot.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MYLOAD ( str str str [ n n -- nominal ] -- ) {: p:str r:str s:str q :} V @ if 0 s STR:LEN q execute then ;\n: INST ( -- ) [: MYLOAD ;] SOURCE-UNIT:USE ;\nINST\nFIX\ns\" %/hookbad.f\"\nincluded\n" LOOSE-PROGRAM
    s" quot.f:9:1" STOPS
-   s" which may run a loader hook's quotation, whose effect only its run tells" PROG$ GE-EXPECT-ERR-HAS
    \ The `--load` stream's steps are the program's reading, as a check's top level.
    s" hook4.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MYLOAD ( str str str [ n n -- nominal ] -- ) {: p:str r:str s:str q :} V @ if 0 s STR:LEN q execute then ;\n' MYLOAD SOURCE-UNIT:USE\nFIX\n: Z ( -- ) ;\n" PROGRAM
-   s" E-CHECK-STOPPED" s" hook4.f:6:1" 1 CHECKS
-   s" " RUN-STREAM  UNTOUCHED  s" E-CHECK-STOPPED" s" hook4.f:6:1" 1 GIVES
-   s" the check ends at `FIX`, which a check does not run" PROG$ GE-EXPECT-ERR-HAS
-   s" script-required" PROG$ GE-EXPECT-ERR-LACKS
+   s" " s" " 0 CHECKS
+   s" " RUN-STREAM  UNTOUCHED  s" " s" " 0 GIVES
    s" door.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: INST ( -- ) ['] SOURCE-ROOT:CANON-OS [: V @ if drop s\" \" else SOURCE-ROOT:READ-OS then ;] SOURCE-INPUT:USE ;\nINST\nFIX\ns\" %/hookbad.f\"\nincluded\n" LOOSE-PROGRAM
    s" door.f:8:1" STOPS
-   s" the check ends at `included`, which may run a loader hook's quotation, whose effect only its run tells" PROG$ GE-EXPECT-ERR-HAS
    s" E-MISMATCH" s" <input>:8:1" 70 CHECKS-STDIN
-   s" the check ends at `included`, which may run a loader hook's quotation, whose effect only its run tells" PROG$ GE-EXPECT-ERR-HAS
    s" " RUN-STREAM  UNTOUCHED  s" E-MISMATCH" s" door.f:8:1" 70 GIVES
-   s" the check ends at `included`, which may run a loader hook's quotation, whose effect only its run tells" PROG$ GE-EXPECT-ERR-HAS
    s" fixf.f" S\" FIX\n" WRITE
    s" mk2.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MK ( -- ) s\" %/fixf.f\" included  V @ if create else parse-name drop then ;\nMK FOO\nFOO drop\n" PROGRAM
    s" E-CHECK-STOPPED" s" mk2.f:5:1" 1 CHECKS
@@ -471,8 +490,8 @@ create SPOT-BUF PATH-CAP allot
    s" E-UNREQUIRED" s" rejected.f:1:24" 70 CHECKS
    s" `P` was rejected" PROG$ GE-EXPECT-ERR-HAS ;
 
-\ After a skip a throw is no verdict: a word that throws counts as not run, and
-\ `throw` and `die` stop the check.
+\ After a skip a word that would throw does not run, and `throw`, `die` and a
+\ word whose type does not tell what it does stop the check.
 : ENDINGS ( -- )
    s" throw.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: T ( n -- ) 0<> if 5 throw then ;\nW  1 T\n: BAD ( -- n ) 1 2 ;\n" LOOSE-PROGRAM
    s" E-MISMATCH" s" throw.f:5:18" 70 CHECKS
@@ -499,6 +518,15 @@ create SPOT-BUF PATH-CAP allot
    s" decl-zero.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN drop\nSTRUCTURE sq DERIVE addr BUFFER raw 0 ;STRUCTURE\n" LOOSE-PROGRAM
    s" decl-zero.f:4:1" STOPS
    s" `STRUCTURE` was rejected" PROG$ GE-EXPECT-ERR-HAS
+   \ The stop notes the rejection the run records, or throws, with its place.
+   s" decl-type.f" S\" require src/lib/fs.f\ns\" %/x\" s\" a\" FS:WRITE-ALL\nSTRUCTURE page FIELD x nope ;STRUCTURE\n" PROGRAM
+   s" E-CHECK-STOPPED" s" decl-type.f:3:1" 1 CHECKS
+   s" = rejection: E-BAD-DECLARATION at " PROG$ GE-EXPECT-ERR-HAS
+   s" decl-type.f:3:24" PROG$ GE-EXPECT-ERR-HAS
+   s" decl-user.f" S\" require src/lib/fs.f\nrequire src/lib/task.f\ns\" %/x\" s\" a\" FS:WRITE-ALL\n8 TASK:+USER dup\n" PROGRAM
+   s" E-CHECK-STOPPED" s" decl-user.f:4:3" 1 CHECKS
+   s" = rejection: E-DUPLICATE-DEFINITION at " PROG$ GE-EXPECT-ERR-HAS
+   s" decl-user.f:4:14" PROG$ GE-EXPECT-ERR-HAS
    s" decl-exact.f" S\" STRUCTURE sq DERIVE addr BUFFER raw 0 ;STRUCTURE\nbogusword\n: U ( -- n ) SQ:BYTES ;\n" PROGRAM
    s" E-BAD-DECLARATION" s" decl-exact.f:1:37" 70 AGREES ;
 
@@ -595,6 +623,134 @@ create SPOT-BUF PATH-CAP allot
    s" lib1.f" PROG-BUF GT-PATH PROG-U !
    s" " RUN-STREAM  UNTOUCHED  s" E-MISMATCH" s" lib1.f:3:18" 70 GIVES ;
 
+\ Checks a program that stops at place, at tok, as the policy it would set is
+\ not known.
+: POLICY-STOPS ( str str -- ) {: place:str tok:str :}
+   s" E-CHECK-STOPPED" place 1 CHECKS
+   SB-RESET  s" the check ends at `" SB-APPEND  tok SB-APPEND
+   s" `, which may change which names the source may use" SB-APPEND
+   SB$ PROG$ GE-EXPECT-ERR-HAS ;
+
+\ Checks a program that skips W, which makes call: the check stops there only
+\ while check-run.f lists the word the call names.
+: LISTED ( str -- ) {: call:str :}
+   SB-RESET
+   S\" require src/lib/fs.f\nrequire src/core/requires.f\nrequire src/core/include.f\n" SB-APPEND
+   S\" require src/core/checker.f\nrequire src/core/layout-buffer.f\nrequire src/habu/xref.f\n" SB-APPEND
+   S\" require src/habu/interpreter.f\nrequire src/compiler/native/publish.f\n" SB-APPEND
+   S\" require src/compiler/native/definition.f\n" SB-APPEND
+   S\" variable V  256 BUFFER: B  : S ( -- str ) s\" a\" ;\n: W ( -- ) " SB-APPEND
+   call SB-APPEND
+   S\"  ;\ns\" %/x\" s\" a\" FS:WRITE-ALL\nW\n" SB-APPEND
+   s" pol-call.f" SB$ PROGRAM
+   s" --check" RUN  UNTOUCHED  1 call GE-EXPECT-RC
+   s" the check ends at `W`, which may change which names the source may use"
+   call GE-EXPECT-ERR-HAS ;
+
+: LISTEDS ( -- )
+   s" S policy-admit" LISTED
+   s" policy-seal" LISTED
+   s" S provided" LISTED
+   s" S 1 XREF-RETIRE-WL" LISTED
+   s" 1 XREF-RETIRE-INDEX" LISTED
+   s" S [: ;] SOURCE-ROOT:POLICY-ROOT" LISTED
+   s" S SOURCE-ROOT:POLICY-ROOT!" LISTED
+   s" S [: ;] [: ;] SOURCE-ROOT:POLICY-WITH-ROOT" LISTED
+   s" SOURCE-ROOT:PUSHPATH" LISTED
+   s" S S SOURCE-ROOT:REQUIRE-HELD" LISTED
+   s" S 1 S SOURCE-ROOT:REQUIRE-STORED drop" LISTED
+   s" [: true ;] [: ;] SOURCE-INPUT:USE" LISTED
+   s" SOURCE-INPUT:RESET" LISTED
+   s" B V REQUIRES:POLICY-ROOT!" LISTED
+   s" B V REQUIRES:CWD!" LISTED
+   s" B V REQUIRES:ENGINE!" LISTED
+   s" 1 REQUIRES:CURRENT!" LISTED
+   s" S S REQUIRES:MINT drop" LISTED
+   s" S 1 REQUIRES:EDGE" LISTED
+   s" 1 1 1 REQUIRES:SPAN" LISTED
+   s" REQUIRES:PERSIST" LISTED
+   s" S REQUIRE-REG:APPEND" LISTED
+   s" S REQUIRE-REG:APPEND-FILE" LISTED
+   s" 1 REQUIRE-REG:REWIND" LISTED
+   s" 1 REQUIRE-REG:TRUNCATE" LISTED
+   s" 1 REQUIRE-REG:REMOVE" LISTED
+   s" REQUIRE-REG:PERSIST" LISTED
+   s" 1 S REQUIRE-REG:MINT drop" LISTED
+   s" REQUIRE-REG:SNAPSHOT" LISTED
+   s" REQUIRE-REG:RESTORE" LISTED
+   s" V XREF:RETIRE" LISTED
+   s" 1 XREF:RETIRE-ABOVE" LISTED
+   s" S XREF:UNDEFINE-NAME" LISTED
+   s" V XREF:SEAL" LISTED
+   s" V XREF:MARK-COPY" LISTED
+   s" V XREF:CLEAR-COPY" LISTED
+   s" V XREF:MARK-UNITS" LISTED
+   s" S true INTERPRETER:PACKAGE-RECORD drop" LISTED
+   s" 1 INTERPRETER:PACKAGE-PRIVATE" LISTED
+   s" S S 1 1 INTERPRETER:DEF-RECORD" LISTED
+   s" S true CHECKER-OVERLAY:NS-ENSURE drop" LISTED
+   s" S CHECK:DEFINITION drop" LISTED
+   s" S 1 LBUF:TYPED-VARIABLE-NODE" LISTED
+   s" NDEFINITION:CHECK-SOURCE drop" LISTED
+   s" NDEFINITION:CHECK-DOES-HEAD" LISTED
+   s" NDEFINITION:DECLARE-SIG drop" LISTED
+   s" NPUB:PUBLISH-PENDING" LISTED
+   s" NPUB:PUBLISH-RAW" LISTED
+   s" S NPUB:PUBLISH-RAW-COPY" LISTED
+   s" 1 NPUB:PUBLISH-PENDING-DEFER" LISTED
+   s" S NPUB:PUBLISH-PENDING-COPY" LISTED
+   s" 1 NPUB:PUBLISH-PENDING-DOES" LISTED
+   s" S true S 1 1 NPUB:IMPORT-PENDING drop" LISTED
+   s" S true 1 S 1 1 NPUB:IMPORT-PENDING-DOES drop" LISTED
+   s" S true 1 S 1 1 NPUB:IMPORT-PENDING-DEFER drop" LISTED
+   s" S true S S 1 1 NPUB:IMPORT-PENDING-COPY drop" LISTED
+   s" 1 1 NPUB:IMPORT-ENTRY drop" LISTED
+   s" NPUB:UNCOPY" LISTED ;
+
+\ A skipped word that may change which names or files the source may use stops
+\ the check, however the program reaches it.
+: POLICIES ( -- )
+   s" pol-b.f" S\" package VP public : W ( -- n ) 7 ; ;package\n" WRITE
+   s" pol-a.f" S\" require %/pol-b.f\n" WRITE
+   s" sub/pol-in.f" S\" : IN ( -- n ) 7 ;\n" WRITE
+   \ The load accepts X, whose VP:W needs the admission.
+   s" pol-use.f" S\" require src/lib/vocabulary.f\nrequire src/lib/fs.f\nrequire %/pol-a.f\nvariable V  : FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nFIX\ns\" VP\" VOCABULARY:ALLOW-PACKAGE\nVOCABULARY:RESTRICT\n: X ( -- n ) VP:W ;\n" PROGRAM
+   s" pol-use.f:6:8" s" VOCABULARY:ALLOW-PACKAGE" POLICY-STOPS
+   \ The load rejects `+`, which the sealed source may not use.
+   s" pol-seal.f" S\" require src/lib/vocabulary.f\nrequire src/lib/fs.f\nrequire %/pol-a.f\nvariable V  : FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\ns\" VP\" VOCABULARY:ALLOW-PACKAGE\nFIX\nVOCABULARY:RESTRICT\n: X ( -- n ) 1 2 + ;\n" PROGRAM
+   s" pol-seal.f:7:1" s" VOCABULARY:RESTRICT" POLICY-STOPS
+   s" pol-root.f" S\" require src/lib/vocabulary.f\nrequire src/lib/fs.f\nrequire %/pol-a.f\nvariable V  : FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nFIX\ns\" %/sub\"\nVOCABULARY:SOURCE-ROOT!\nVOCABULARY:RESTRICT\nrequire pol-in.f\n" PROGRAM
+   s" pol-root.f:7:1" s" VOCABULARY:SOURCE-ROOT!" POLICY-STOPS
+   s" pol-wrap.f" S\" require src/lib/vocabulary.f\nrequire src/lib/fs.f\nrequire %/pol-a.f\nvariable V  : FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: ADMIT ( -- ) s\" VP\" VOCABULARY:ALLOW-PACKAGE ;\nFIX\nADMIT\nVOCABULARY:RESTRICT\n: X ( -- n ) VP:W ;\n" PROGRAM
+   s" pol-wrap.f:7:1" s" ADMIT" POLICY-STOPS
+   s" pol-export.f" S\" require src/lib/vocabulary.f\nrequire src/lib/fs.f\nrequire %/pol-a.f\nvariable V  : FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\npackage PEX public EXPORT VOCABULARY:RESTRICT ;package\nFIX\nPEX:RESTRICT\n" PROGRAM
+   s" pol-export.f:7:1" s" PEX:RESTRICT" POLICY-STOPS
+   \ Once code that seals is kept, in a does> clause, a cell or a quotation, any
+   \ word may run it, so the next skip stops.
+   s" pol-does.f" S\" require src/lib/vocabulary.f\nrequire src/lib/fs.f\nrequire %/pol-a.f\nvariable V  : FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MK ( -- ) create does> ( -- ) drop VOCABULARY:RESTRICT ;\nMK Z\nFIX\nZ\n" PROGRAM
+   s" pol-does.f:7:1" s" FIX" POLICY-STOPS
+   s" pol-tick.f" S\" require src/lib/vocabulary.f\nrequire src/lib/fs.f\nrequire %/pol-a.f\nvariable V  : FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nTYPED-VARIABLE KV [ -- ]\n' VOCABULARY:RESTRICT KV !\n: GO ( -- ) KV @ execute ;\nFIX\nGO\n" PROGRAM
+   s" pol-tick.f:8:1" s" FIX" POLICY-STOPS
+   s" pol-quote.f" S\" require src/lib/vocabulary.f\nrequire src/lib/fs.f\nrequire %/pol-a.f\nvariable V  : FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nTYPED-VARIABLE KV [ -- ]\n: HOLD-SEAL ( -- ) [: VOCABULARY:RESTRICT ;] KV ! ;\nHOLD-SEAL\nFIX\n" PROGRAM
+   s" pol-quote.f:8:1" s" FIX" POLICY-STOPS
+   s" pol-imm.f" S\" require src/lib/vocabulary.f\nrequire src/lib/fs.f\nrequire %/pol-a.f\nvariable V  : FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: IM ( -- ) VOCABULARY:RESTRICT ; immediate\nFIX\n: X ( -- n ) IM 1 2 + ;\n" PROGRAM
+   s" pol-imm.f:7:14" s" IM" POLICY-STOPS
+   \ Before a skip the seal runs as in the load.
+   s" pol-exact.f" S\" require src/lib/vocabulary.f\nVOCABULARY:RESTRICT\n: X ( -- n ) 1 2 + ;\n" PROGRAM
+   s" E-POLICY" s" pol-exact.f:3:18" 70 AGREES
+   \ VP's file is reached through pol-a.f alone, so X needs the policy root MOVE takes away.
+   s" pol-move.f" S\" require src/core/requires.f\nrequire src/lib/fs.f\nrequire %/pol-a.f\n256 BUFFER: RB  variable RU  variable V  : FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MOVE ( -- ) s\" %/none\" {: s:str :} s STR:DATA RB s STR:LEN BYTE-COPY  s STR:LEN RU !  RB RU REQUIRES:POLICY-ROOT! ;\nFIX\nMOVE\n: X ( -- n ) VP:W ;\n" PROGRAM
+   s" pol-move.f:7:1" s" MOVE" POLICY-STOPS
+   \ The scope gives AA's symbol number back, and BA takes it.
+   s" pol-scope.f" S\" require src/lib/fs.f\nrequire src/core/check-walk.f\nrequire src/habu/verify-source.f\nvariable V  : FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: CK ( -- ) [: S\\\" : AA ( -- ) policy-seal ;\\n\" VERIFY:SOURCE-BUF-IN-SCOPE ;] CHECK:SCOPED ;\nCK\n: BA ( -- ) V @ drop ;\nFIX\nBA\n: X ( -- n ) 1 ;\n" PROGRAM
+   s" --check" RUN  UNTOUCHED  0 PROG$ GE-EXPECT-RC
+   \ A checked text whose code is not made keeps nothing, though its quotation seals.
+   s" pol-replay.f" S\" require src/lib/fs.f\nrequire src/core/check-walk.f\nrequire src/habu/verify-source.f\n: CK ( -- ) [: S\\\" : AA ( -- ) [: policy-seal ;] drop ;\\n\" VERIFY:SOURCE-BUF-IN-SCOPE ;] CHECK:SCOPED ;\nCK\ns\" %/x\" s\" a\" FS:WRITE-ALL\n: X ( -- n ) 1 ;\n" PROGRAM
+   s" --check" RUN  UNTOUCHED  0 PROG$ GE-EXPECT-RC
+   \ A token a failed text stored is still there, so the next skip stops.
+   s" pol-failed.f" S\" require src/lib/fs.f\nvariable V  : FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nTYPED-VARIABLE KV [ -- ]\n: T ( -- ) s\" : AA ( -- ) policy-seal ; ' AA KV ! 5 throw\" evaluate-closed ;\n' T catch drop\nFIX\n" PROGRAM
+   s" pol-failed.f:6:1" s" FIX" POLICY-STOPS ;
+
 \ A descriptor the check inherited reaches nothing: a `write` to it leaves the
 \ file it is open on empty.
 : INHERITED ( -- )
@@ -680,8 +836,8 @@ public
    T-RESET
    s" habu-check-run" GT-START
    s" sub" SPOT$ FS:MAKE-DIR
-   STACKS EVALUATES EXPORTS DEFINERS WITHHELD STOPS-FIRST EXITS-HELD ACTING SETUP RUNNING UNKNOWN ENDINGS
-   RUN-RECORDS OWNED PROBED COUNTS INHERITED
+   STACKS EVALUATES EXPORTS DEFINERS WITHHELD READS-ON EXITS-HELD ACTING SETUP RUNNING UNKNOWN ENDINGS
+   RUN-RECORDS LISTEDS POLICIES OWNED PROBED COUNTS INHERITED
    GT-CLEANUP
    T-REPORT ;
 

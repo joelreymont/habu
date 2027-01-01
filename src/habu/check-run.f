@@ -5,8 +5,7 @@
 \
 \   OFF       every load and build: the interpreter reads STATE and nothing else
 \   EXACT     everything so far ran as the load runs it
-\   LOOSE     some word did not run after a rejected definition, or as the
-\             program's last step, so memory may differ from the load's
+\   LOOSE     some word did not run, so memory may differ from the load's
 \   ENDED     the program's end was reached, or a stop was recorded
 \
 \   READ      the interpreter reads source
@@ -15,35 +14,38 @@
 \             states it defines nothing runs as a step, or a step inside one
 \   OWN-READ  the interpreter reads a source inside OWN
 \
-\ Every move between states is GO's. In LOOSE at RUN or OWN, and only there,
-\ standard error is the null device and nothing recorded is the check's: GO
-\ mutes it entering such a state and, leaving it, puts it back and drops from
-\ the count what was recorded since. At OWN and OWN-READ the multi-error flag
-\ is off, so a rejection throws and a word that catches it owns it, as in the
-\ load. The flag is on only at READ and RUN, and no routine the program loaded
-\ and no checker probe a program calls runs there: in a check each begins by
-\ reading the flag and, finding it on, runs itself through OWN-RUN. The count,
-\ REJECTED, is the rejections recorded at READ and RUN that no mute dropped: a
-\ definition's, a top-level token's or a source's. At OWN and OWN-READ it is the
-\ count as the outermost OWN began, OWN-AT.
+\ Every move between states is GO's. In LOOSE at RUN, and only there, standard
+\ error is the null device and nothing recorded is the check's: GO mutes it
+\ entering that state and, leaving it, puts it back and drops from the count
+\ what was recorded since. At OWN and OWN-READ the multi-error flag is off, so a
+\ rejection throws and a word that catches it owns it, as in the load. The flag
+\ is on only at READ and RUN, and no routine the program loaded and no checker
+\ probe a program calls runs there: in a check each begins by reading the flag
+\ and, finding it on, runs itself through OWN-RUN. The count, REJECTED, is the
+\ rejections recorded at READ and RUN that no mute dropped: a definition's, a
+\ top-level token's or a source's. At OWN and OWN-READ it is the count as the
+\ outermost OWN began, OWN-AT.
 \
 \   state           input                        next            count, status
 \   OFF             START                        EXACT READ
-\   EXACT, LOOSE    a step that may run:
+\   EXACT           a step that may run:
 \     READ            a word the program loaded, OWN             OWN-AT := count
 \                     `catch`, or a word whose
 \                     type states no `renders`,
 \                     `creates` or `nominal`
 \     READ            another word               RUN
 \     OWN-READ        any word                   OWN
+\   LOOSE           a step that may run          RUN
 \   EXACT, LOOSE    the step's run returns or    the place it    the count as the
 \                   throws                       left            run began, for OWN
 \   EXACT, LOOSE    the step's run returns in    as above; each cell it left is
 \                   LOOSE                        unknown
-\   not OFF         a routine the program        OWN             OWN-AT := count
-\                   loaded, or a checker probe,
-\                   is entered at READ or RUN
-\   not OFF         that routine returns or      the place it    the count as it
+\   LOOSE           a routine the program        unchanged       it throws in place
+\                   loaded, or a checker probe,                  of running
+\                   is entered
+\   EXACT           such a routine is entered    OWN             OWN-AT := count
+\                   at READ or RUN
+\   EXACT           that routine returns or      the place it    the count as it
 \                   throws                       left            was entered; what
 \                                                                it recorded is no
 \                                                                REJECTS cause of
@@ -57,27 +59,23 @@
 \   LOOSE           the step's run at RUN        as a throw
 \                   records a rejection and
 \                   returns
+\   EXACT, LOOSE    an immediate inside a        ENDED           as a step only
+\                   definition does not run,                     whose run tells
+\                   and its type says it never
+\                   returns or the policy may
+\                   change
 \   EXACT, LOOSE    a step that may not run, and LOOSE
 \                   its type tells what it does
-\   EXACT           as above, with no definition ENDED           as a step only
-\                   rejected, and its word reads                 whose run tells
-\                   text, or a step is left
-\                   after its token
 \   EXACT, LOOSE    a step that may not run, and ENDED           the stop record;
 \                   only its run tells                           70 if REJECTED,
 \                                                                else 1
-\   LOOSE           a step whose run reaches a   ENDED           as a step only
-\                   word the program loaded                      whose run tells
-\                   whose type does not tell
-\                   what it does
-\   LOOSE           a step that may run while a  ENDED           as a step only
-\                   loader hook holds a word the                 whose run tells
-\                   program loaded whose type
-\                   does not tell what it does,
-\                   or a quotation
 \   EXACT           a step that may not run      ENDED           as a step only
-\                   inside a run while a loader                  whose run tells
-\                   hook holds such a word
+\                   inside a run that reaches,                   whose run tells
+\                   or while a loader hook
+\                   holds, a word the program
+\                   loaded whose type does not
+\                   tell what it does, or a
+\                   quotation
 \   EXACT           a step that may not run, in  ENDED           as a step only
 \                   text not the program's own                   whose run tells
 \   LOOSE           a source starts              ENDED           as a step only
@@ -91,19 +89,13 @@
 \                   into the program's own text  left
 \   LOOSE           the source ends or throws    ENDED           as a step only
 \                   into other text                              whose run tells
-\   EXACT           a run enters a word that     ENDED           as the skip of
-\                   acts, no definition                          the running
-\                   rejected                                     step: the stop
-\                                                                record and 1, or
-\                                                                0 with nothing
-\                                                                left to run or
-\                                                                reject
+\   EXACT           a run enters a word that     ENDED           the stop record
+\                   acts, no definition                          and 1, or 0 with
+\                   rejected                                     nothing left to
+\                                                                run or reject
 \   EXACT           a run enters a word that     ENDED           the stop record;
 \                   acts, after a rejected                       70
 \                   definition
-\   LOOSE           a run enters a word that     ENDED           the stop record;
-\                   acts                                         70 if REJECTED,
-\                                                                else 1
 \   ENDED           a run enters a word that     -               the status the
 \                   acts                                         process exits
 \                                                                with
@@ -112,41 +104,50 @@
 \                                                                else the die's
 \   EXACT           a rejection's end            -               the load's
 \   LOOSE           `die`; a rejection's end at  ENDED           as a step only
-\                   RUN or OWN                                   whose run tells
+\                   RUN                                          whose run tells
 \   LOOSE           a rejection's end elsewhere  -               the load's
 \   EXACT, LOOSE    the program's end            ENDED READ      70 if REJECTED,
 \                                                                with its count
 \
-\ Once a definition was rejected, no exit action the program added runs: START
-\ holds them, so the process's exit and RUN-NOW drop them, and the status is 70.
-\ Once a word was skipped, none runs either: it could read what the skipped
-\ word did not write.
+\ Once a definition was rejected or a word skipped, no exit action the program
+\ added runs: START holds them, so the process's exit and RUN-NOW drop them. One
+\ could read what the skipped word did not write, and a rejection's status is 70.
 \
-\ The check reads on past a step that does not run only after a rejected
-\ definition, where the load has ended and what follows only adds
-\ rejections, or when its word reads no text after it and nothing is left to
-\ run: the rest of every input is blanks, comments and `;package`. Any word
-\ that runs after the step may read what the skipped word did not write, and a
-\ word that reads text may take a comment's first token, so the load reads the
-\ rest as code. No run of a word the program loaded goes on after such a step:
+\ A rejection a step's run in LOOSE recorded or threw may rest on what the skip
+\ left unknown, so it is not the check's; a stop at that step notes its code and
+\ place.
+\
+\ The check reads on past a step that does not run, which it takes to return as
+\ its type says: text after a word that ends the process is checked though the
+\ load never reads it. A run it is inside cannot go on without the code it
+\ entered, so entering acting code ends the check: with 0 when the step reads no
+\ text and nothing is left to run, the rest of every input being blanks,
+\ comments and `;package`, else with the stop.
+\
+\ In LOOSE memory is unknown, and nothing the program loaded runs: a step of its
+\ own is skipped, or stops the check when its type does not tell what it does,
+\ and a routine an engine word enters throws, so that step did not run either.
+\ An immediate of its own writes nothing into the body it runs in, so the body
+\ is judged the same. No run of a word the program loaded goes on after a skip:
 \ a skip inside one stops the check first, as the text it reads is not the
 \ program's own, or its run loads source, so its type does not tell what it
-\ does, or a loader hook holds it. A program that writes memory it does not
+\ does, or a loader hook (the unit runner, the file interpreter, the source
+\ reader's canon or read) holds it. A program that writes memory it does not
 \ own, the reader's included, may change what the check relies on, so the check
 \ claims nothing for it.
 \
+\ A word that may change which names or files the source may use, which the
+\ checker lists (POLICY-SYM?), is one whose type does not tell what it does;
+\ once a token or a quotation that runs one is kept as a value, any word may run
+\ it, so every skip after that stops the check.
+\
 \ A step may run when its word does not act, was not rejected in this load and
-\ takes no unknown cell, and, in LOOSE, when its run reaches no word the program
-\ loaded whose type does not tell what it does: such a word may decide by memory
-\ what it defines or reads. Once a loader hook (the unit runner, the file
-\ interpreter, the source reader's canon or read) holds such a word, or a
-\ quotation, whose effect no type states, any engine step may run it, and in
-\ LOOSE the check cannot follow it. A skipped step's cells are dropped and as
-\ many zeros as it leaves are pushed, each marked unknown. In LOOSE every cell
-\ a step's run leaves is marked unknown too, since the check cannot tell which
-\ runs read memory a skipped word would have written. A mark is kept by its
-\ cell's address, so an evaluated text sees its caller's; no mark lies at or
-\ above the top of the stack between steps.
+\ takes no unknown cell, and, in LOOSE, is not the program's. A skipped step's
+\ cells are dropped and as many zeros as it leaves are pushed, each marked
+\ unknown. In LOOSE every cell a step's run leaves is marked unknown too, since
+\ the check cannot tell which runs read memory a skipped word would have
+\ written. A mark is kept by its cell's address, so an evaluated text sees its
+\ caller's; no mark lies at or above the top of the stack between steps.
 \
 \ Every routine the check compiles whose facts say it acts begins with a call
 \ of ENTERED, so a run that reaches acting code, through a cell or a hook,
@@ -176,6 +177,9 @@ private
 EXPORT BOOT:data-base
 EXPORT CHECK:TOP-ASKED
 EXPORT CHECK:ACTS-FROM
+EXPORT CHECK:POLICY-SYM+
+EXPORT CHECK:POLICY-SYM?
+EXPORT CHECK:POLICY-KEPT
 EXPORT CHECK:CK-CLOSED-SYM
 EXPORT CHECK:MULTI-ERR
 EXPORT CHECK:MULTI-ERR-BASE
@@ -199,11 +203,18 @@ EXPORT CHECK:SYM-PKG$
 EXPORT CHECK:PACKAGE-NAME$
 EXPORT CHECK:SYM-SPELLING$
 EXPORT CHECK:SYM-ENTRY
+EXPORT CHECK:CHECKER-FIND-ACTIVE-SYM
 EXPORT CHECK:SYM.VIS
 EXPORT REJECTION:LOADER
 EXPORT REJECTION:LINK@
 EXPORT REJECTION:FRAME-BYTES$
 EXPORT REJECTION:FRAME-FILE$
+EXPORT REJECTION:CODE-A
+EXPORT REJECTION:CODE-U
+EXPORT REJECTION:LAST-U
+EXPORT REJECTION:PLACE-FILE$
+EXPORT REJECTION:AT-LINE
+EXPORT REJECTION:AT-COLUMN
 EXPORT CHECK:REC-HOME-SYM
 EXPORT XREF:SEAL-NDICT@
 EXPORT SOURCE-ROOT:INTERPRET-XT
@@ -307,12 +318,12 @@ variable MARKS-CAP
 
 \ ---- the answer for the step the checker just typed ----------------------------
 0 constant MAY-RUN
-1 constant ITSELF        \ the word acts, was rejected or threw
+1 constant ITSELF        \ the word acts or was rejected
 2 constant UNKNOWN       \ it takes an unknown cell
 3 constant EARLIER       \ a word before it did not run
 4 constant REJECTS       \ its run recorded a rejection and returned
-5 constant HOOKS         \ in LOOSE, a loader hook holds a word HOOKED answers
-6 constant ENTERS        \ its run entered the word, which acts (ENTERED)
+5 constant ENTERS        \ its run entered the word, which acts (ENTERED)
+6 constant THREW         \ its run threw
 
 \ Whether the run of word sym with facts reads no text: false when only its run
 \ tells, as for a word declared `parses:`, whose count its body need not keep.
@@ -330,6 +341,10 @@ CTL-RENDERS CTL-CREATES or CTL-NOMINAL or constant DEFINES
    sym PDECL-FIND {: cnt:n ends:str kept:bool :}
    kept  facts CTL-PARSES CTL-CREATES or CTL-READS-MORE or and 0<>  or ;
 
+\ What a skip of word sym leaves untold of the policy, empty for nothing.
+: POLICY-OF ( n -- str )
+   POLICY-SYM?  POLICY-KEPT @ 0<> or if s" may change which names the source may use" else s" " then ;
+
 \ What only the run of word sym, with facts and leaving left cells (-1: its
 \ effect does not count them), tells; empty when its type tells all a skip needs.
 : UNTOLD-OF ( n n n -- str ) {: sym:n facts:n left:n :}
@@ -341,7 +356,7 @@ CTL-RENDERS CTL-CREATES or CTL-NOMINAL or constant DEFINES
    then
    facts CTL-DEAD and 0<> if s" does not return" exit then
    left 0 < if s" leaves cells its effect does not count" exit then
-   s" " ;
+   sym POLICY-OF ;
 
 : UNTOLD$ ( -- str ) STEP-SYM @ STEP-FACTS @ STEP-LEFT @ UNTOLD-OF ;
 
@@ -369,7 +384,7 @@ CAST: XT>N ( [ R -- S renders nominal roots ] -- n )
 
 : HOOK-UNTOLD$ ( n -- str ) {: sym:n :} sym  sym CTL-FLAGS-SYM  0 UNTOLD-OF ;
 
-\ What a step may do while a loader hook holds hook, a word or UNNAMED.
+\ What a run may do while a loader hook holds hook, a word or UNNAMED.
 : HOOK-WHAT$ ( n -- str )
    UNNAMED = if s" may run a loader hook's quotation, whose effect only its run tells" exit then
    s" may run a loader hook's word" ;
@@ -387,16 +402,15 @@ CAST: XT>N ( [ R -- S renders nominal roots ] -- n )
 
 variable LOOSE-SYM       \ the word whose skip left EXACT
 
-\ Why the step begun with had cells may not run, and its cause, for HOOKS the
-\ hook's word; own: its word is the program's, or runs a quotation adding facts.
+\ Why the step begun with had cells may not run, and its cause; own: its word is
+\ the program's, or runs a quotation adding facts.
 : VERDICT ( n bool -- n n ) {: had:n own:bool :}
    STEP-SYM @ {: sym:n :}
    STEP-LOST @ 0<> if sym ITSELF exit then
    STEP-FACTS @ CTL-ACTS and 0<> if sym CAUSE-OF ITSELF exit then
    had STEP-TAKEN @ - STEP-TAKEN @ MARKED if UNKNOWN exit then
    drop
-   own LOOSE? and if UNTOLD$ STR:LEN 0<> if LOOSE-SYM @ EARLIER exit then then
-   LOOSE? if HOOKED {: hook:n :} hook 0<> if hook HOOKS exit then then
+   own LOOSE? and if LOOSE-SYM @ EARLIER exit then
    0 MAY-RUN ;
 
 \ In LOOSE, marks unknown the cells a step's run left, from position p to the
@@ -439,7 +453,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
 
 : ALONE? ( n -- bool ) {: w:n :} w OWN =  w OWN-READ =  or ;
 
-: MUTED? ( -- bool ) LOOSE?  WHERE @ RUN =  WHERE @ OWN =  or  and ;
+: MUTED? ( -- bool ) LOOSE?  WHERE @ RUN =  and ;
 
 \ The rejections that are the check's so far, while the multi-error flag is on.
 : COUNTED ( -- n ) REJECTION:TALLY MULTI-ERR-BASE @ - ;
@@ -482,7 +496,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    why REJECTS = if s"  was rejected after a word that did not run" SAY exit then
    sym RECOVERY-LIVE 0<> if s"  was rejected" SAY exit then
    sym CTL-FLAGS-SYM CTL-ACTS and 0<> if s"  acts outside the process" SAY exit then
-   s"  threw after a word that did not run" SAY ;
+   s"  did not finish after a word that did not run" SAY ;
 
 \ Whether t lies in root text the command line generated, which no file holds
 \ and no record places.
@@ -504,6 +518,21 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
          ;MATCH ENDOF
    ;MATCH ;
 
+\ The rejection the run of the step a check stops at for why recorded or threw:
+\ its code, empty for none, then its file, empty for no place, line and column.
+: RUN-REJECTION ( n -- str str n n ) {: why:n :}
+   why REJECTS =  why THREW =  or 0= if s" " s" " 0 0 exit then
+   CODE-A @ CODE-U @ >str
+   LAST-U @ 0= if s" " else PLACE-FILE$ then
+   AT-LINE @ AT-COLUMN @ ;
+
+: NOTE-REJECTION ( str str n n -- ) {: code:str file:str line:n col:n :}
+   code STR:LEN 0= if exit then
+   s" rejection" REJECTION:NOTE  code SAY
+   file STR:LEN 0= if exit then
+   s"  at " SAY  file SAY
+   s" :" SAY  line REJECTION:EMIT-U  s" :" SAY  col REJECTION:EMIT-U ;
+
 \ Opens the stop's record: the status it ends with.
 : STOP-OPEN ( -- n )
    ENDED WHERE @ GO
@@ -521,6 +550,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
 \ nonzero; a nonempty file is named for t and placed at bytes; help names after.
 : STOPPED ( str n n str str str str n -- )
    {: t:str sym:n why:n what:str after:str file:str bytes:str hook:n :}
+   why RUN-REJECTION {: code:str at:str line:n col:n :}
    STOP-OPEN {: rc:n :}
    file STR:LEN 0<> {: stream:bool :}
    stream if file else t then TICKS
@@ -533,6 +563,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
       s" not run; nothing after it is checked" SAY
    then
    sym why BECAUSE
+   code at line col NOTE-REJECTION
    REJECTION:HELP
    stream if
       s" check " SAY  file TICKS  s"  on its own, or load the program to run it" SAY
@@ -542,15 +573,18 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    then
    rc STOP-END ;
 
-\ Stops at t when the skipped word's type does not tell what it would do, or for
-\ HOOKS; the help names where the step ended, past t when its run read source.
+\ Stops at t when the skipped word's type does not tell what it would do; the
+\ help names where the step ended, past t when its run read source.
 : STOP-UNTOLD ( str n n -- ) {: t:str sym:n why:n :}
-   why HOOKS = if
-      t LOOSE-SYM @ EARLIER sym HOOK-WHAT$
-      SRCLOC:TOKEN$ >str s" " s" " sym STOPPED
-   then
    UNTOLD$ {: what:str :}
    what STR:LEN 0<> if t sym why what SRCLOC:TOKEN$ >str s" " s" " 0 STOPPED then ;
+
+\ Stops at the immediate t in a definition, which does not run because of sym
+\ for why, when its type says it never returns or the policy may change.
+: STOP-BODY ( str n n -- ) {: t:str sym:n why:n :}
+   t CHECKER-FIND-ACTIVE-SYM {: imm:n :}
+   imm CTL-FLAGS-SYM CTL-DEAD and 0<> if s" does not return" else imm POLICY-OF then {: what:str :}
+   what STR:LEN 0<> if t sym why what t s" " s" " 0 STOPPED then ;
 
 \ The running step's token, or with no run open the token being read.
 : STEP-TOKEN$ ( -- str )
@@ -563,9 +597,8 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    s" reads source a word that did not run may have written"
    after file bytes 0 STOPPED ;
 
-\ Leaves EXACT at the skip of t's step, which sym causes for why; parses: its
-\ word may read text after t; last: no step of the program follows t.
-: LOOSEN ( str n n bool bool -- ) {: t:str sym:n why:n parses:bool last:bool :}
+\ Leaves EXACT at the skip of a step, which sym causes for why.
+: LOOSEN ( n n -- ) {: sym:n why:n :}
    STATE @ EXACT <> if exit then
    sym LOOSE-SYM !  LOOSE WHERE @ GO
    OWN-TEXT @ 0= if STEP-TOKEN$ s" " s" " UNREAD then
@@ -578,12 +611,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    hook 0<> if
       RUN-TOKEN @ sym cause hook HOOK-WHAT$ RUN-TOKEN @ s" " s" "
       hook STOPPED
-   then
-   REJECTED 0<> if exit then
-   \ Nothing runs after the skip, so the check reads on: no exit action the
-   \ program added runs.
-   parses 0=  last and if  DROP-ALL exit  then
-   t sym why s" a check does not run" t s" " s" " 0 STOPPED ;
+   then ;
 
 \ ---- a step's run and a source's reading ----------------------------------------
 \ Runs q, the step's word; own: the program loaded it; last: no step follows; rest:
@@ -610,7 +638,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    counts  own STEP-RUNS @ 0<> or  and  UNTOLD$ STR:LEN 0<> and if
       UNTOLD$ RUN-UNTOLD !  step UNTOLD-TOKEN !
    then
-   own  STEP-FACTS @ DEFINES and 0=  or {: mine:bool :}
+   own  STEP-FACTS @ DEFINES and 0=  or  LOOSE? 0=  and {: mine:bool :}
    back ALONE? mine or if OWN else RUN then {: at:n :}
    back ALONE? 0=  mine and if start OWN-AT ! then
    0 DROPPED !
@@ -623,18 +651,21 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    mine if REJECTION:TALLY start - MULTI-ERR-BASE ! then
    DROPPED @ {: kept:n :}
    outer DROPPED !
+   kept 0=  REJECTION:CARRIED? 0=  and if 0 CODE-U ! then
    rc 0=  at RUN =  and  kept 0<> and if EXIT-STATUS:REJECTED REJECTS exit then
-   rc  rc 0= if MAY-RUN else ITSELF then ;
+   rc  rc 0= if MAY-RUN else THREW then ;
 
 \ Runs q, the immediate the token t names inside a definition, as the running
 \ step: the definition's end, or an input end the load rejects, follows it, so
-\ it is never the program's last step.
+\ it is never the program's last step. One that throws in LOOSE did not run.
 : RUN-IMMEDIATE ( [ -- ] str -- ) {: q t:str :}
    RUN-TOKEN @ RUN-LAST @ {: token:str last:bool :}
    t RUN-TOKEN !  false RUN-LAST !
    q catch {: rc:n :}
    token RUN-TOKEN !  last RUN-LAST !
-   rc 0<> if rc throw then ;
+   rc 0= if exit then
+   LOOSE? 0= if rc throw then
+   t LOOSE-SYM @ EARLIER STOP-BODY ;
 
 \ Runs q, the interpreter reading a source; own: the program's own text.
 : READING ( bool [ -- ] -- ) {: own:bool q :}
@@ -654,20 +685,22 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
 CAST: >ROUTINE ( n -- [ -- ] )
 
 \ Runs the program's routine or the probe at address n at OWN; leaving, it
-\ restores the place and the count and keeps its records out of the open mute.
+\ restores the place and the count. In LOOSE it throws in place of running it.
 : OWN-RUN ( n -- ) {: n:n :}
-   WHERE @ COUNTED DROPPED @ {: back:n start:n outer:n :}
-   REJECTION:TALLY MUTE-AT @ MUTED? {: from:n mute:n muted:bool :}
+   LOOSE? if EXIT-STATUS:FAILURE throw then
+   WHERE @ COUNTED {: back:n start:n :}
    start OWN-AT !
    STATE @ OWN GO
    n >ROUTINE catch {: rc:n :}
    STATE @ back GO
-   MUTED? muted and if  REJECTION:TALLY from - mute + MUTE-AT !  then
    REJECTION:TALLY start - MULTI-ERR-BASE !
-   outer DROPPED !
    rc 0<> if rc throw then ;
 
 \ ---- an entry into acting code --------------------------------------------------
+\ Stops at the running step t, whose run entered sym, which acts.
+: STOP-ENTERED ( str n str -- ) {: t:str sym:n what:str :}
+   t sym ENTERS what t s" " s" " 0 STOPPED ;
+
 \ The stop of a routine that acts: sym is its word, 0 for a quotation or
 \ `does>` clause. The running step is skipped as it runs; it never returns.
 : ENTERED ( n -- ) {: sym:n :}
@@ -675,27 +708,28 @@ CAST: >ROUTINE ( n -- [ -- ] )
    \ Only an exit action runs once the program has ended; its run is skipped
    \ here, so none left after it runs either.
    STATE @ ENDED = if  DROP-ALL  s" " AT-EXIT:EXIT-CODE die  then
-   STATE @ EXACT <>  REJECTED 0<> or if
-      t sym ENTERS s" a check does not run" t s" " s" " 0 STOPPED
+   REJECTED 0<> {: after:bool :}
+   after 0= if sym ENTERS LOOSEN then
+   after  RUN-PARSES @ or  RUN-LAST @ 0= or if
+      t sym s" a check does not run" STOP-ENTERED
    then
-   t sym ENTERS RUN-PARSES @ RUN-LAST @ LOOSEN
    \ The load would reject an input that ends with cells left on it or inside a
    \ comment it never closes, or a `;package` after the step that closes no
    \ package open in its input; the run may end otherwise than its type says,
    \ so the check stops there.
    RUN-HELD @ if
-      t sym ENTERS s" a check does not run, and whose input would end with cells on the stack"
-      t s" " s" " 0 STOPPED
+      t sym s" a check does not run, and whose input would end with cells on the stack"
+      STOP-ENTERED
    then
    RUN-REST @ REST-COMMENT = if
-      t sym ENTERS s" a check does not run, and whose input would end inside a comment"
-      t s" " s" " 0 STOPPED
+      t sym s" a check does not run, and whose input would end inside a comment"
+      STOP-ENTERED
    then
    RUN-REST @ STRAY-PACKAGE = if
-      t sym ENTERS s" a check does not run, and after which a `;package` closes no package open in its input"
-      t s" " s" " 0 STOPPED
+      t sym s" a check does not run, and after which a `;package` closes no package open in its input"
+      STOP-ENTERED
    then
-   ENDED WHERE @ GO  s" " EXIT-STATUS:SUCCESS die ;
+   DROP-ALL  ENDED WHERE @ GO  s" " EXIT-STATUS:SUCCESS die ;
 
 \ ---- the check's start and ends ------------------------------------------------
 \ Ends the process, status 70, with a record of how many rejections it counted.
@@ -721,6 +755,41 @@ CAST: >ROUTINE ( n -- [ -- ] )
       endof
    endcase ;
 
+\ Lists the engine's word s.
+: POLICY-WORD ( str -- ) CHECKER-FIND-ACTIVE-SYM POLICY-SYM+ ;
+
+\ Every engine word whose call may change which names or files the source may
+\ use. LINKER:WITH puts back what it found.
+: POLICY-WORDS ( -- )
+   s" policy-admit" POLICY-WORD  s" policy-seal" POLICY-WORD  s" provided" POLICY-WORD
+   s" XREF-RETIRE-WL" POLICY-WORD  s" XREF-RETIRE-INDEX" POLICY-WORD
+   s" SOURCE-ROOT:POLICY-ROOT" POLICY-WORD  s" SOURCE-ROOT:POLICY-ROOT!" POLICY-WORD
+   s" SOURCE-ROOT:POLICY-WITH-ROOT" POLICY-WORD  s" SOURCE-ROOT:PUSHPATH" POLICY-WORD
+   s" SOURCE-ROOT:REQUIRE-HELD" POLICY-WORD  s" SOURCE-ROOT:REQUIRE-STORED" POLICY-WORD
+   s" SOURCE-INPUT:USE" POLICY-WORD  s" SOURCE-INPUT:RESET" POLICY-WORD
+   s" REQUIRES:POLICY-ROOT!" POLICY-WORD  s" REQUIRES:CWD!" POLICY-WORD
+   s" REQUIRES:ENGINE!" POLICY-WORD  s" REQUIRES:CURRENT!" POLICY-WORD
+   s" REQUIRES:MINT" POLICY-WORD  s" REQUIRES:EDGE" POLICY-WORD  s" REQUIRES:SPAN" POLICY-WORD
+   s" REQUIRES:PERSIST" POLICY-WORD  s" REQUIRE-REG:APPEND" POLICY-WORD
+   s" REQUIRE-REG:APPEND-FILE" POLICY-WORD  s" REQUIRE-REG:REWIND" POLICY-WORD
+   s" REQUIRE-REG:TRUNCATE" POLICY-WORD  s" REQUIRE-REG:REMOVE" POLICY-WORD
+   s" REQUIRE-REG:PERSIST" POLICY-WORD  s" REQUIRE-REG:MINT" POLICY-WORD
+   s" REQUIRE-REG:SNAPSHOT" POLICY-WORD  s" REQUIRE-REG:RESTORE" POLICY-WORD
+   s" XREF:RETIRE" POLICY-WORD  s" XREF:RETIRE-ABOVE" POLICY-WORD
+   s" XREF:UNDEFINE-NAME" POLICY-WORD  s" XREF:SEAL" POLICY-WORD  s" XREF:MARK-COPY" POLICY-WORD
+   s" XREF:CLEAR-COPY" POLICY-WORD  s" XREF:MARK-UNITS" POLICY-WORD
+   s" INTERPRETER:PACKAGE-RECORD" POLICY-WORD  s" INTERPRETER:PACKAGE-PRIVATE" POLICY-WORD
+   s" INTERPRETER:DEF-RECORD" POLICY-WORD  s" CHECKER-OVERLAY:NS-ENSURE" POLICY-WORD
+   s" CHECK:DEFINITION" POLICY-WORD  s" LBUF:TYPED-VARIABLE-NODE" POLICY-WORD
+   s" NDEFINITION:CHECK-SOURCE" POLICY-WORD  s" NDEFINITION:CHECK-DOES-HEAD" POLICY-WORD
+   s" NDEFINITION:DECLARE-SIG" POLICY-WORD  s" NPUB:PUBLISH-PENDING" POLICY-WORD
+   s" NPUB:PUBLISH-RAW" POLICY-WORD  s" NPUB:PUBLISH-RAW-COPY" POLICY-WORD
+   s" NPUB:PUBLISH-PENDING-DEFER" POLICY-WORD  s" NPUB:PUBLISH-PENDING-COPY" POLICY-WORD
+   s" NPUB:PUBLISH-PENDING-DOES" POLICY-WORD  s" NPUB:IMPORT-PENDING" POLICY-WORD
+   s" NPUB:IMPORT-PENDING-DOES" POLICY-WORD  s" NPUB:IMPORT-PENDING-DEFER" POLICY-WORD
+   s" NPUB:IMPORT-PENDING-COPY" POLICY-WORD  s" NPUB:IMPORT-ENTRY" POLICY-WORD
+   s" NPUB:UNCOPY" POLICY-WORD ;
+
 : START ( -- )
    \ Each failure's cause is in the task's errno cell, where its call left it.
    OS-FILE:CLOSE-INHERITED 0 < if E-FS-IO throw then
@@ -728,10 +797,11 @@ CAST: >ROUTINE ( n -- [ -- ] )
    OS-FILE:NULL-PATH STR:DATA FS:O-WRONLY 0 OS-FILE:OPEN {: n:n :}
    n 0 < if E-FS-OPEN throw then
    n >FD FD:FD-CLOEXEC!  n NULL-ERR !
-   [: REJECTED 0<> ;] HOLD
+   [: REJECTED 0<>  LOOSE-SYM @ 0<>  or ;] HOLD
    [: EXITING RUN-ACTIONS ;] RUN-BY
    ['] ENTERED XT>N STOP-XT !
    ['] OWN-RUN XT>N OWN-XT !
+   POLICY-WORDS
    MULTI-ERR-BEGIN  -1 TOP-ASKED !  EXACT READ GO ;
 
 \ The program's end, reached or thrown past: whether a definition was rejected.

@@ -314,12 +314,14 @@ no location, so neither can say where every word of a tree is defined and used.
 the checker's regular use: the checker checks each definition at `;`, and the
 interpreter runs everything else, effects included. A check, the editor's or
 the check tool's, is that same load run by `hb --check`, with one setting: a word
-that acts outside the process does not run. Everything else runs, because
-running words decides which names exist: `ENUM` and the sum-type definers
-generate definitions by `evaluate`, and `STRUCTURE` reads ahead. The check's
-process exits, so what ran leaves nothing behind, and its verdict is the load's,
-except for a program that writes memory it does not own, which may change what
-the check relies on.
+that acts outside the process does not run. Until one was skipped everything
+else runs, because running words decides which names exist: `ENUM` and the
+sum-type definers generate definitions by `evaluate`, and `STRUCTURE` reads
+ahead. The check's process exits, so what ran leaves nothing behind. Its verdict
+on the text the load reads is the load's, or a stop, except where that rests on
+the value of a constant a skip left unknown or on a throw or `die` of a word the
+check did not run, or the program writes memory it does not own, which may
+change what the check relies on.
 - **What acts.** A primitive acts when it changes a file, a process or a signal,
   or calls foreign code. A `FUNCTION:` word acts unless its declaration says
   `READ-ONLY`, which the checker trusts as it does the signature. A check's
@@ -333,39 +335,40 @@ the check relies on.
   that acts, in a tick or a quotation literal: its code has no stop. Every
   routine a check compiles that acts begins with a stop, so naming or storing
   the program's acting code, in a tick or a quotation literal, runs, and a run
-  that enters such code ends the check there, as a skip of the running step
-  would; after a rejected definition it stops the check, status 70, and nothing
-  after it is checked. Once the program has ended, an exit action that enters it
-  is skipped there, and the process ends with the status already decided.
-  Image code has no
-  stop: the image keeps a quotation that acts only where no check runs it, the
-  program's entry, the profiler and the linker's exit, and no type says whether
-  a quotation acts.
+  that enters such code ends the check there, status 70 after a rejected
+  definition, and nothing after it is checked. Once the program has ended, an
+  exit action that enters it is skipped there, and the process ends with the
+  status already decided. Image code has no stop: the image keeps a quotation
+  that acts only where no check runs it, the program's entry, the profiler and
+  the linker's exit, and no type says whether a quotation acts.
 - **A top-level word runs only when it does not act, takes no unknown value and
-  was not rejected.** Before any definition was rejected the check stops at a
-  word that does not run, unless it reads no text after it and nothing but
-  blanks, comments and `;package` is left after it: a word that ran after it
-  could read what it did not write. An exit action could too, so once a word
-  was skipped no exit action the program added runs. It stops too where the
-  word's run entered acting code and an input open at it would end with cells
-  on the stack or inside an unclosed `(` comment, or a `;package` after it
-  closes no package open in its input: the
-  load would reject that end or that `;package`, but the run may end otherwise
-  than its type says.
-  After a rejected definition the load has ended, no exit action the program
-  added runs and the status is 70; the check reads on to list later
-  rejections, only in text the reader reads with none of the program's code
-  running, where the load's throw would reach nothing but the reader: the
-  checker applies the word's type and its
-  outputs are unknown; a tick of an image word that acts is unknown too. When a word
-  that does not run may define a name, load a file, move the source root or
-  read text of a length only a run can tell, the check stops there and says
-  why.
-- **An immediate word that acts is not run in a body**: before any rejection
-  the check stops at it; after one it adds nothing to the body, so the
-  definition is checked whole.
-- **After a word was not run, memory may differ from the load's**, so a throw
-  from a later top-level word is no verdict: that word counts as not run.
+  was not rejected.** The check reads on past one that does not run, taking it
+  to return as its type says: text after a word that ends the process is
+  checked, though the load never reads it. The checker applies the word's type
+  and its outputs are unknown; a tick of an image word that acts is unknown too.
+- **After a word was not run, memory is unknown, so none of the program's words
+  runs**, neither as a step, nor as an immediate in a body, which takes nothing
+  from it, nor from a word of the engine's, such as `execute`; a value an engine
+  word leaves is unknown, and its throw is no verdict: that word counts as not
+  run. No exit action the program added runs, nor after a rejected definition.
+  A constant whose number is unknown is checked as 1, which every integer type
+  holds.
+- **The check stops, and says why, where what follows is not known**: when a
+  word that does not run may define a name, load a file, move the source root,
+  change which names the source may use, read text of a length only a run can
+  tell or never returns; when a source starts after a word that did not run,
+  which may have written it; and when a run entered acting code, unless nothing
+  but blanks, comments and `;package` is left after its step and the input there
+  ends as the load requires.
+  A stop at a word whose run was rejected gives the rejection's code and place.
+- **An immediate word that acts is not run in a body**, and adds nothing to it,
+  so the definition is checked whole.
+- **Later rejections are listed** only in text the reader reads with none of the
+  program's code running, where the load's throw would reach nothing but the
+  reader.
+- **The status** is 70 after a rejection, else 1 after a stop, else the load's:
+  0 at the program's end, or that of a throw or `die` before any word was
+  skipped.
 
 No definer acts: `require`, `create`, `STRUCTURE`, `SUMTYPE`, `ENUM`,
 `FUNCTION:` and the buffer and variable definers change no file, process or
