@@ -386,8 +386,11 @@ STRUCTURE annotation OPAQUE DERIVE addr
    ix p ANNOTATION-RECT @ c ANNOTATION-VALUE c ANNOTATION-RECT-CHECK
    ix p ANNOTATION-SUBTYPE @ c ANNOTATION-VALUE {: subtype:str :}
    subtype STR:LEN 1 <= if PDF:E-SYNTAX throw then subtype STR:DATA c@ 47 <> if PDF:E-SYNTAX throw then
-   ix p ANNOTATION-FLAGS @ c ANNOTATION-VALUE dup STR:LEN 0= if drop 0 else PDF:UNSIGNED then
-   34 and 0<> if exit then \ Hidden or NoView; Invisible alone is not sufficient.
+   ix p ANNOTATION-FLAGS @ c ANNOTATION-VALUE dup STR:LEN 0= if drop 0 else PDF:UNSIGNED then {: flags:n :}
+   flags 2 and 0<> if exit then
+   flags 32 and 0<> if
+      flags 256 and 0<> if PDF:E-STREAM-FORM throw then exit then
+   \ Invisible alone is not sufficient; ToggleNoView can depend on interaction.
    subtype s" /Link" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
    ix p ANNOTATION-APPEARANCE @ c ANNOTATION-VALUE STR:LEN 0<> if PDF:E-STREAM-FORM throw then
    ix p c ZERO-BORDER? 0= if PDF:E-STREAM-FORM throw then ;

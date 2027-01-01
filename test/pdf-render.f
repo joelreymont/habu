@@ -912,6 +912,9 @@ EXPORT FONT:FONT>N
    100 100 PIX 255 255 255 RGB= TTRUE
    s" [6 0 R]" s" << /Type /Annot /Subtype /Text /Rect [0 0 200 200] /F 32 /AP << /N 7 0 R >> >>" a ANNOTATED
    100 100 PIX 255 255 255 RGB= TTRUE
+   s" [6 0 R]" s" << /Type /Annot /Subtype /Widget /Rect [0 0 200 200] /F 290 /AP << /N 7 0 R >> >>" a ANNOTATED
+   100 100 PIX 255 255 255 RGB= TTRUE
+   [: s" [6 0 R]" s" << /Type /Annot /Subtype /Text /Rect [0 0 200 200] /F 288 /AP << /N 7 0 R >> >>" a ANNOTATED drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" /Border [0 0 1]" a LINK drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" /BS << /W 1 >> /Border [0 0 0]" a LINK drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" /Border [0 0 0] /AP << /N 7 0 R >>" a LINK drop ;] PDF:E-STREAM-FORM TTHROWSQ
