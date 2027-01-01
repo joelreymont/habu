@@ -423,7 +423,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
       value
    else parms then {: dict:str :}
    dict s" null" STR:= if -1 exit then
-   ix dict s" /ColorTransform" c PDF:MEMBER dup STR:LEN 0= if drop -1 else
+   ix dict s" /ColorTransform" c VALUE dup STR:LEN 0= if drop -1 else
       PDF:UNSIGNED dup 1 > if PDF:E-STREAM-FORM throw then then ;
 : DIMENSIONS ( n n ^decoder -- )
    {: w:n h:n d:^ :} w d DECODER-WIDTH @ <> h d DECODER-HEIGHT @ <> or if PDF:E-SYNTAX throw then ;

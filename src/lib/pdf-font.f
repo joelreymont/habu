@@ -116,6 +116,14 @@ private
 : LOOK ( str str ^fonts -- str )
    {: dict:str key:str f:^ :}
    f FONTS-INDEX @ dict key f CURSOR PDF:MEMBER ;
+\ RAW is a value's exact spelling: one that does not end in R is direct.
+: RESOLVED ( str ^fonts -- str )
+   {: raw:str f:^ :} raw STR:LEN 0= if raw exit then
+   raw STR:DATA raw STR:LEN 1- + c@ 82 <> if raw exit then
+   f FONTS-INDEX @ raw f CURSOR PDF:RESOLVE f CURSOR PDF:VALUE ;
+\ LOOK answers a member as written, for a stream's reference; VALUE answers
+\ what it stands for.
+: VALUE ( str str ^fonts -- str ) {: f:^ :} f LOOK f RESOLVED ;
 : FONT-KEY ( str ^VEC:vector<u8> -- str )
    {: raw:str scratch:^ :} raw 35 STR:COUNT-CHAR 0= if raw exit then
    scratch 0 VEC:RESIZE-N raw scratch PDF:NAME+ scratch VEC:BYTES ;
@@ -133,10 +141,7 @@ private
    {: raw:str f:^ :}
    f FONTS-BINDINGS @ {: bindings:^ :}
    f FONTS-RESOURCES @ raw SAME-SOURCE? if bindings exit then
-   raw s" /Font" f LOOK {: value:str :}
-   value STR:LEN 0<> if
-      f FONTS-INDEX @ value f CURSOR PDF:RESOLVE f CURSOR PDF:VALUE
-   else s" " then {: dict:str :}
+   raw s" /Font" f VALUE {: dict:str :}
    f FONTS-DICTIONARY @ dict STR:= if raw f FONTS-RESOURCES ! bindings exit then
    \ Bindings are scoped to the active font dictionary, not retained per page.
    \ The shared immutable faces remain available when a scope is revisited.
@@ -149,7 +154,7 @@ private
    dict f FONTS-DICTIONARY ! raw f FONTS-RESOURCES ! bindings ;
 : FACE-ID ( str ^fonts -- n )
    {: raw:str f:^ :}
-   f FONTS-INDEX @ raw f CURSOR PDF:RESOLVE f CURSOR PDF:VALUE {: value:str :}
+   raw f RESOLVED {: value:str :}
    f FONTS-FACE-MAP @ value MAP-ID {: known:n :}
    known 0 >= if known exit then
    f FONTS-OWNER @ ARENA:ALLOCATOR {: al:^ :}
@@ -185,16 +190,16 @@ private
    false p FACE-METRICS ! 0.0 p FACE-ASCENT ! 0.0 p FACE-DESCENT !
    dict s" /FontDescriptor" f LOOK {: descriptor:str :}
    descriptor STR:LEN 0= if exit then
-   descriptor s" /Ascent" f LOOK {: up:str :}
-   descriptor s" /Descent" f LOOK {: down:str :}
+   descriptor s" /Ascent" f VALUE {: up:str :}
+   descriptor s" /Descent" f VALUE {: down:str :}
    up STR:LEN 0= down STR:LEN 0= or if exit then
    up PDF:REAL {: ascent:r :} down PDF:REAL {: descent:r :}
    ascent descent f< if PDF:E-SYNTAX throw then
    ascent p FACE-ASCENT ! descent p FACE-DESCENT ! true p FACE-METRICS ! ;
 : WIDTHS ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
-   dict s" /FirstChar" f LOOK {: first:str :}
-   dict s" /LastChar" f LOOK {: last:str :}
+   dict s" /FirstChar" f VALUE {: first:str :}
+   dict s" /LastChar" f VALUE {: last:str :}
    dict s" /Widths" f LOOK {: widths:str :}
    first STR:LEN 0= last STR:LEN 0= and widths STR:LEN 0= and p FACE-STANDARD-FILE @ STR:LEN 0<> and if exit then
    first STR:LEN 0= last STR:LEN 0= or widths STR:LEN 0= or if PDF:E-STREAM-FORM throw then
@@ -209,7 +214,7 @@ private
       v VEC:COUNT hi lo - 1+ > if PDF:E-SYNTAX throw then
    repeat drop
    v VEC:COUNT hi lo - 1+ <> if PDF:E-SYNTAX throw then v p FACE-WIDTHS !
-   dict s" /FontDescriptor" f LOOK s" /MissingWidth" f LOOK
+   dict s" /FontDescriptor" f LOOK s" /MissingWidth" f VALUE
    dup STR:LEN 0= if drop 0.0 else PDF:REAL then p FACE-MISSING ! ;
  : CID-ADD ( n n r ^VEC:vector<^width-range> ^ARENA:arena -- )
    {: lo:n hi:n w:r v:^ a:^ :}
@@ -230,7 +235,7 @@ private
 : CID-BEFORE? ( ^width-range ^width-range -- bool ) {: left:^ right:^ :} left WIDTH-RANGE-LOW @ right WIDTH-RANGE-LOW @ < ;
 : CID-WIDTHS ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
-   dict s" /DW" f LOOK dup STR:LEN 0= if drop 1000.0 else PDF:REAL then p FACE-MISSING !
+   dict s" /DW" f VALUE dup STR:LEN 0= if drop 1000.0 else PDF:REAL then p FACE-MISSING !
    f FONTS-OWNER @ {: a:^ :}
    a ARENA:ALLOCATOR 0 [type] ^width-range VEC:NEW {: v:^ :} v p FACE-CID-WIDTHS !
    dict s" /W" f LOOK {: raw:str :} raw STR:LEN 0= if exit then
@@ -251,12 +256,12 @@ private
    n 1 ?do v i 1- VEC:AT @ WIDTH-RANGE-HIGH @ v i VEC:AT @ WIDTH-RANGE-LOW @ >= if PDF:E-SYNTAX throw then loop ;
 : CID-ENCODING ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
-   dict s" /Encoding" f LOOK {: enc:str :}
+   dict s" /Encoding" f LOOK {: raw:str :} raw f RESOLVED {: enc:str :}
    enc s" /Identity-H" PDF:NAME= if exit then
    enc STR:LEN 0= if PDF:E-STREAM-FORM throw then
    enc STR:DATA c@ 47 = if PDF:E-STREAM-FORM throw then
-   enc s" /WMode" f LOOK dup STR:LEN 0<> if PDF:UNSIGNED 0<> if PDF:E-STREAM-FORM throw then else drop then
-   f FONTS-INDEX @ enc f CURSOR PDF:REF-OF
+   enc s" /WMode" f VALUE dup STR:LEN 0<> if PDF:UNSIGNED 0<> if PDF:E-STREAM-FORM throw then else drop then
+   f FONTS-INDEX @ raw f CURSOR PDF:REF-OF
    f FONTS-OWNER @ PDF-CMAP:READ-CID p FACE-CID-CMAP ! ;
 : COMPOSITE ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
@@ -266,7 +271,7 @@ private
    f CURSOR PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
    f CURSOR PDF:VALUE {: child:str :}
    f CURSOR PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then
-   child s" /Subtype" f LOOK {: subtype:str :}
+   child s" /Subtype" f VALUE {: subtype:str :}
    subtype s" /CIDFontType0" PDF:NAME= subtype s" /CIDFontType2" PDF:NAME= or 0= if PDF:E-STREAM-FORM throw then
    child p f CID-WIDTHS child p f METRICS! true p FACE-COMPOSITE !
    subtype s" /CIDFontType2" PDF:NAME= if
@@ -276,7 +281,7 @@ private
    else
       child s" /FontDescriptor" f LOOK {: descriptor:str :}
       descriptor s" /FontFile3" f LOOK {: cff:str :}
-      cff STR:LEN 0<> if cff s" /Subtype" f LOOK {: form:str :}
+      cff STR:LEN 0<> if cff s" /Subtype" f VALUE {: form:str :}
          form s" /CIDFontType0C" PDF:NAME= if cff p FACE-FONT-FILE ! 3 p FACE-POSTSCRIPT !
          else form s" /OpenType" PDF:NAME= if cff p FACE-FONT-FILE ! 4 p FACE-POSTSCRIPT ! then then
       then
@@ -332,13 +337,10 @@ private
    entries VEC:COUNT 0 ?do entries i VEC:AT scratch owner p FACE-STANDARD-ENCODING @ 3 = FINISH-DIFF loop ;
 : ENCODING! ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
-   dict s" /Encoding" f LOOK {: raw:str :} raw STR:LEN 0= if s" " p FACE-BASE-ENCODING ! exit then
-   f FONTS-INDEX @ raw f CURSOR PDF:RESOLVE f CURSOR PDF:VALUE {: value:str :}
-   value STR:LEN 0= if PDF:E-SYNTAX throw then
+   dict s" /Encoding" f VALUE {: value:str :} value STR:LEN 0= if s" " p FACE-BASE-ENCODING ! exit then
    value STR:DATA c@ 47 = if value p FACE-BASE-ENCODING ! exit then
    true p FACE-ENCODING-DICT !
-   value s" /BaseEncoding" f LOOK {: base:str :}
-   base STR:LEN 0<> if f FONTS-INDEX @ base f CURSOR PDF:RESOLVE f CURSOR PDF:VALUE else base then p FACE-BASE-ENCODING !
+   value s" /BaseEncoding" f VALUE p FACE-BASE-ENCODING !
    value s" /Differences" f LOOK p f DIFFS ;
 : WINANSI! ( ^face -- )
    {: p:^ :}
@@ -419,7 +421,7 @@ private
 : SIMPLE-FILE! ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
    dict s" /FontDescriptor" f LOOK {: descriptor:str :}
-   descriptor s" /Flags" f LOOK {: flags:str :}
+   descriptor s" /Flags" f VALUE {: flags:str :}
    flags STR:LEN 0= if dict p f ENCODING! exit then
    flags PDF:UNSIGNED {: mask:n :}
    mask 36 and 36 = if PDF:E-SYNTAX throw then
@@ -443,7 +445,7 @@ private
    type1 STR:LEN 0<> cff STR:LEN 0<> and if PDF:E-SYNTAX throw then
    type1 STR:LEN 0<> if type1 1
    else cff STR:LEN 0= if dict p f STANDARD! exit then
-      cff s" /Subtype" f LOOK s" /Type1C" PDF:NAME= 0= if exit then
+      cff s" /Subtype" f VALUE s" /Type1C" PDF:NAME= 0= if exit then
       cff 2
    then {: file:str kind:n :}
    p FACE-BASE-ENCODING @ {: base:str :}
@@ -454,8 +456,8 @@ private
    file p FACE-FONT-FILE ! kind p FACE-POSTSCRIPT ! true p FACE-SIMPLE ! ;
 : LOAD ( ^face ^fonts -- )
    {: p:^ f:^ :} p FACE-READY @ if exit then
-   p FACE-VALUE @ {: dict:str :} dict s" /Subtype" f LOOK {: subtype:str :}
-   dict s" /BaseFont" f LOOK p FACE-BASE-NAME !
+   p FACE-VALUE @ {: dict:str :} dict s" /Subtype" f VALUE {: subtype:str :}
+   dict s" /BaseFont" f VALUE p FACE-BASE-NAME !
    false p FACE-COMPOSITE !
    subtype s" /Type0" PDF:NAME= if dict p f COMPOSITE
    else subtype s" /Type3" PDF:NAME= if dict p f TYPE3!
@@ -506,7 +508,7 @@ private
 : GID-MAP ( ^face ^fonts ^ARENA:arena -- )
    {: p:^ f:^ tmp:^ :}
    p FACE-CID-MAP @ {: mapping:str :}
-   mapping STR:LEN 0= mapping s" /Identity" PDF:NAME= or if exit then
+   mapping STR:LEN 0= if exit then mapping f RESOLVED s" /Identity" PDF:NAME= if exit then
    tmp ARENA:ALLOCATOR VEC:NEW-BYTES {: bytes:^ :}
    f FONTS-INDEX @ mapping f CURSOR PDF:REF-OF
    [: bytes GIDS+ ;] PDF:STREAM-EACH drop
@@ -673,9 +675,8 @@ private
       name STR:LEN 0<> if native name FONT:GLYPH-NAMED if dup 65535 > if drop PDF:E-STREAM-FORM throw then else drop 0 then map i MAP-GID then
    loop map VEC:BYTES p FACE-GIDS ! ;
 : LENGTH-PART ( str str ^fonts -- n )
-   {: raw:str key:str f:^ :} raw key f LOOK {: value:str :}
-   value STR:LEN 0= if PDF:E-SYNTAX throw then
-   f FONTS-INDEX @ value f CURSOR PDF:RESOLVE f CURSOR PDF:VALUE PDF:UNSIGNED ;
+   {: raw:str key:str f:^ :} raw key f VALUE {: value:str :}
+   value STR:LEN 0= if PDF:E-SYNTAX throw then value PDF:UNSIGNED ;
 : TYPE1-LENGTHS ( str ^face ^fonts -- )
    {: bytes:str p:^ f:^ :} p FACE-FONT-FILE @ {: raw:str :}
    raw s" /Length1" f LENGTH-PART {: one:n :} raw s" /Length2" f LENGTH-PART {: two:n :}

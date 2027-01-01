@@ -590,6 +590,7 @@ SUITE pdf-source
    test/pdf-source.f
    test/pdf-cid-cff.f
    test/pdf-cid-cmap.f
+   test/pdf-indirect.f
    test/pdf-unicode-memory.f
    test/pdf-numeric-stream.f
    test/pdf-stream.f

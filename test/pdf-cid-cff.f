@@ -93,11 +93,18 @@ private
 : PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
    {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
    [: ix p fonts a GLYPHS ;] [: fonts PDF-FONT:CLOSE ;] finally ;
-: DOCUMENT ( str str bool ^ARENA:arena -- )
+: CHECK ( str ^ARENA:arena -- )
+   {: doc:str a:^ :} doc a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a PAGE ;] PDF:PAGES-EACH 1 T= ;
+: SOURCE ( str str bool ^ARENA:arena -- str )
    {: font:str subtype:str compressed:bool a:^ :}
    s" BT /F1 100 Tf 1 0 0 1 10 20 Tm <00110385> Tj ET" font subtype compressed a PDF-FIXTURE:CID-CFF-DOCUMENT
-   VEC:BYTES a PDF:INDEX {: ix:^ :}
-   ix [: ix swap a PAGE ;] PDF:PAGES-EACH 1 T= ;
+   VEC:BYTES ;
+: DOCUMENT ( str str bool ^ARENA:arena -- ) {: a:^ :} a SOURCE a CHECK ;
+: INDIRECT-SUBTYPES ( ^ARENA:arena -- )
+   {: a:^ :} a CFF s" /CIDFontType0C" false a SOURCE {: doc:str :}
+   doc 9 s" /Subtype /CIDFontType0" s" /Subtype 99 0 R" s" /CIDFontType0" a PDF-FIXTURE:UPDATED a CHECK
+   doc 14 s" /Subtype /CIDFontType0C" s" /Subtype 99 0 R" s" /CIDFontType0C" a PDF-FIXTURE:UPDATED a CHECK ;
 : ENCODED-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
    {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
    [: ix p fonts a PAINTED ;] [: fonts PDF-FONT:CLOSE ;] finally ;
@@ -160,6 +167,6 @@ private
    face FONT:CLOSE a CFF s" /CIDFontType0C" false a DOCUMENT a CFF s" /CIDFontType0C" true a DOCUMENT
    a CFF a OTF s" /OpenType" false a DOCUMENT a CFF a OTF s" /OpenType" true a DOCUMENT
    a CFF s" /CIDFontType0C" a ENCODED a CFF a OTF s" /OpenType" a ENCODED
-   a SWAPPED a DEFAULT-CID a INVISIBLE a ARENA:RELEASE T-REPORT ;
+   a INDIRECT-SUBTYPES a SWAPPED a DEFAULT-CID a INVISIBLE a ARENA:RELEASE T-REPORT ;
 RUN
 ;package

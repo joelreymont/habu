@@ -742,14 +742,19 @@ STRUCTURE page-frame DERIVE addr
 : REF-VALUE ( str ^CURSOR:cursor -- reference )
    {: raw:str c:^ :} raw c CURSOR:INIT c REF {: ref:reference :}
    c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then ref ;
+: REF? ( ^CURSOR:cursor -- bool )
+   {: c:^ :} c CURSOR:POSITION {: at:n :}
+   c LAYOUT c CURSOR:PEEK dup 48 < swap 57 > or if c at CURSOR:SEEK false exit then
+   c TEXT DIGITS? if c TEXT DIGITS? if c TEXT s" R" STR:= else false then else false then
+   c at CURSOR:SEEK ;
 public
 \ Open either a direct value or the indirect reference it names. The
-\ cursor borrows its immutable source; no new object tree is made.
+\ cursor borrows its immutable source; no new object tree is made. An
+\ object that is itself a reference is an error, so no cycle is followed.
 : RESOLVE ( ^index str ^CURSOR:cursor -- )
    {: ix:^ raw:str c:^ :} raw c CURSOR:INIT
-   c TEXT DIGITS? if c TEXT DIGITS? if c TEXT s" R" STR:= if
-      ix raw c REF-VALUE c OBJECT exit then then then
-   raw c CURSOR:INIT ;
+   c REF? 0= if exit then
+   ix raw c REF-VALUE c OBJECT c REF? if E-REFERENCE throw then ;
 : REF-OF ( str ^CURSOR:cursor -- reference ) REF-VALUE ;
 \ Return a top-level dictionary member by its PDF name. Direct and
 \ indirect dictionaries share the same immutable object view.
@@ -765,31 +770,39 @@ public
    again ;
 
 private
+\ The value a dictionary member stands for. RAW is its exact spelling: one
+\ that does not end in R is direct, and a long array is not read twice.
+: RESOLVED ( ^index str ^CURSOR:cursor -- str )
+   {: ix:^ raw:str c:^ :} raw raw STR:LEN 1- AT 82 <> if raw exit then
+   ix raw c RESOLVE c VALUE ;
 STRUCTURE catalog OPAQUE DERIVE addr
    FIELD pages reference
    FIELD typed bool
 ;STRUCTURE
-: CATALOG-FIELD ( str str ^catalog ^CURSOR:cursor -- )
-   {: key:str value:str cat:^ c:^ :}
+: CATALOG-FIELD ( str str ^index ^catalog ^CURSOR:cursor -- )
+   {: key:str value:str ix:^ cat:^ c:^ :}
    key s" /Type" NAME= if cat CATALOG-TYPED @ if E-SYNTAX throw then
-      value s" /Catalog" NAME= 0= if E-SYNTAX throw then true cat CATALOG-TYPED ! exit then
+      ix value c RESOLVED s" /Catalog" NAME= 0= if E-SYNTAX throw then true cat CATALOG-TYPED ! exit then
    key s" /Pages" NAME= if cat CATALOG-PAGES @ PDF-REFERENCE:UNMAKE drop 0<> if E-SYNTAX throw then
       value c REF-VALUE cat CATALOG-PAGES ! then ;
 : PAGE-ROOT ( ^index ^CURSOR:cursor ^CURSOR:cursor ^ARENA:arena -- reference )
    {: ix:^ c:^ value:^ a:^ :}
    a ARENA:ALLOCATOR [type] catalog ALLOC:NEW {: cat:^ :}
-   ix ix ROOT c OBJECT c [: cat value CATALOG-FIELD ;] DICT-EACH
+   ix ix ROOT c OBJECT c [: ix cat value CATALOG-FIELD ;] DICT-EACH
    cat CATALOG-PAGES @ PDF-REFERENCE:UNMAKE drop 0= cat CATALOG-TYPED @ 0= or if E-SYNTAX throw then
    cat CATALOG-PAGES @ ;
-: PAGE-FIELD ( str str ^page-frame ^CURSOR:cursor -- )
-   {: key:str value:str f:^ c:^ :} f PAGE-FRAME-VIEW {: p:^ :}
+: PAGE-FIELD ( str str ^index ^page-frame ^CURSOR:cursor -- )
+   {: key:str value:str ix:^ f:^ c:^ :} f PAGE-FRAME-VIEW {: p:^ :}
    key s" /Type" NAME= if
       f PAGE-FRAME-KIND @ 0<> if E-SYNTAX throw then
-      value s" /Page" NAME= if 1 else value s" /Pages" NAME= if 2 else E-SYNTAX throw then then f PAGE-FRAME-KIND ! exit then
+      ix value c RESOLVED {: kind:str :}
+      kind s" /Page" NAME= if 1 else kind s" /Pages" NAME= if 2 else E-SYNTAX throw then then f PAGE-FRAME-KIND ! exit then
    key s" /Parent" NAME= if f PAGE-FRAME-PARENT-SET @ if E-SYNTAX throw then
       value c REF-VALUE f PAGE-FRAME-PARENT ! true f PAGE-FRAME-PARENT-SET ! exit then
-   key s" /Kids" NAME= if f PAGE-FRAME-KIDS @ STR:LEN 0<> if E-SYNTAX throw then value f PAGE-FRAME-KIDS ! exit then
-   key s" /Count" NAME= if f PAGE-FRAME-COUNT @ -1 <> if E-SYNTAX throw then value UNSIGNED f PAGE-FRAME-COUNT ! exit then
+   key s" /Kids" NAME= if f PAGE-FRAME-KIDS @ STR:LEN 0<> if E-SYNTAX throw then
+      ix value c RESOLVED f PAGE-FRAME-KIDS ! exit then
+   key s" /Count" NAME= if f PAGE-FRAME-COUNT @ -1 <> if E-SYNTAX throw then
+      ix value c RESOLVED UNSIGNED f PAGE-FRAME-COUNT ! exit then
    value s" null" STR:= if exit then
    key s" /Resources" NAME= if value p PDF-PAGE:RESOURCES ! exit then
    key s" /MediaBox" NAME= if value p PDF-PAGE:MEDIA-BOX ! exit then
@@ -816,7 +829,7 @@ STRUCTURE catalog OPAQUE DERIVE addr
    ref p PDF-PAGE:REF ! s" " p PDF-PAGE:CONTENTS !
    0 f PAGE-FRAME-KIND ! false f PAGE-FRAME-PARENT-SET ! -1 f PAGE-FRAME-COUNT !
    s" " f PAGE-FRAME-KIDS ! total f PAGE-FRAME-START !
-   ix ref c OBJECT c [: f value PAGE-FIELD ;] DICT-EACH
+   ix ref c OBJECT c [: ix f value PAGE-FIELD ;] DICT-EACH
    parent PDF-REFERENCE:UNMAKE drop 0= if f PAGE-FRAME-PARENT-SET @ if E-REFERENCE throw then
    else f PAGE-FRAME-PARENT-SET @ 0= if E-REFERENCE throw then
       f PAGE-FRAME-PARENT @ parent REF= 0= if E-REFERENCE throw then then

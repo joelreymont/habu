@@ -5,6 +5,7 @@ require src/lib/arena.f
 require src/lib/vector.f
 require src/lib/fmt.f
 require src/lib/string.f
+require src/lib/string-option.f
 require src/lib/property.f
 require src/lib/zlib.f
 require src/lib/le.f
@@ -768,4 +769,37 @@ public
    S\" trailer\n<< /Size 10 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 : DIFFERENT-FONTS ( str str str ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str first:str second:str a:^ :} body first second s" /F1" s" /F2" a NAMED-FONTS ;
+private
+: FIND ( str str n -- n )
+   {: text:str part:str from:n :}
+   text part from STR:FIND-SUB-FROM MATCH option none OF -1 throw ENDOF some OF IDX>N ENDOF ;MATCH ;
+: LAST ( str str -- n )
+   {: text:str part:str :} text part 0 FIND begin {: at:n :}
+      text part at 1+ STR:FIND-SUB-FROM MATCH option none OF at exit ENDOF some OF IDX>N ENDOF ;MATCH
+   again ;
+: UPDATE-ROW+ ( ^VEC:vector<u8> n n -- )
+   {: v:^ id:n offset:n :}
+   id v NUMBER+ S\"  1\n" v +$ offset 10 v PAD+ S\"  00000 n \n" v +$ ;
+public
+\ An incremental update of a document of one revision and fewer than 99
+\ objects: in object ID the text OLD becomes FRESH, and object 99 holds BODY.
+\ With an empty BODY nothing defines object 99. CONTENT+ may write a length
+\ under a number its caller uses again, so the last object ID is the one read.
+: UPDATED ( str n str str str ^ARENA:arena -- str )
+   {: doc:str id:n old:str fresh:str body:str a:^ :}
+   a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: v:^ :} al VEC:NEW-BYTES {: head:^ :}
+   S\" \n" head +$ id head NUMBER+ S\"  0 obj\n" head +$
+   doc head VEC:BYTES LAST 1+ {: start:n :}
+   doc S\" \nendobj\n" start FIND 8 + {: end:n :}
+   doc 0 end STR:SLICE old start FIND {: at:n :} at old STR:LEN + {: rest:n :}
+   doc s" startxref" 0 FIND 10 + {: prior:n :}
+   doc prior doc S\" \n" prior FIND prior - STR:SLICE {: previous:str :}
+   doc v +$ v VEC:COUNT {: first:n :}
+   doc start at start - STR:SLICE v +$ fresh v +$ doc rest end rest - STR:SLICE v +$
+   v VEC:COUNT {: second:n :}
+   body STR:LEN 0<> if S\" 99 0 obj\n" v +$ body v +$ S\" \nendobj\n" v +$ then
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ v id first UPDATE-ROW+
+   body STR:LEN 0<> if v 99 second UPDATE-ROW+ then
+   S\" trailer\n<< /Size 100 /Root 1 0 R /Prev " v +$ previous v +$
+   S\"  >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v VEC:BYTES ;
 ;package

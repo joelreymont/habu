@@ -424,7 +424,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    scope s" /XObject" s GET name s GET {: raw:str :}
    raw STR:LEN 0= if PDF:E-REFERENCE throw then
    s PAGE-STATE-STRICT-PAINT @ if raw s" /OC" s REFUSE-MEMBER raw s" /Group" s REFUSE-MEMBER then
-   raw s" /Subtype" s GET {: kind:str :}
+   raw s" /Subtype" s GET s RESOLVED {: kind:str :}
    raw s PAGE-STATE-CURSOR @ PDF:REF-OF {: ref:PDF:reference :}
    s PAGE-STATE-OWNER @ {: a:^ :}
    a ARENA:ALLOCATOR [type] xobject ALLOC:NEW {: row:^ :}
