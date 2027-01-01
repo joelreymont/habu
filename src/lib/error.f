@@ -428,6 +428,7 @@ require src/os/env-base.f
 \ JPEG scanlines (package JPEG): -10390..-10399, minted in src/lib/jpeg.f.
 \ CCITT fax (package CCITT): -10400..-10409, minted in src/lib/ccitt.f.
 \ LZW (package LZW): -10410..-10419, minted in src/lib/lzw.f.
+\ GIF (package GIF): -10420..-10429, minted in src/lib/gif.f.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST
