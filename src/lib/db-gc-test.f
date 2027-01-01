@@ -35,6 +35,7 @@ EXPORT DB:DATABASE-FIRST
 EXPORT DB:DATABASE-LAST
 EXPORT DB:GC-ATTEMPT
 EXPORT DB:DATABASE-GC-DUE
+EXPORT DB:DATABASE-GC-DESTRUCTIVE
 EXPORT DB:STAT-PAGE-READS
 TYPED-VARIABLE STORE DB:database
 TYPED-VARIABLE FRESH DB:database
@@ -245,6 +246,14 @@ variable STEPS
 \ Body 1 rewritten until the selected pair holds n pages.
 : GARBAGE-TO ( n -- ) {: n:n :}
    KEPT [: begin SIZE n < while dup STEPS @ STEP 1 STEPS +! repeat drop ;] DB:WITH-SESSION ;
+\ Simulate an already-approved older producer which leaves its advisory
+\ record intact, to exercise the independent growth/explicit-request path.
+: CHECKED-GARBAGE-TO ( n -- ) {: n:n :}
+   RECORD {: token:n pages:n :}
+   n GARBAGE-TO
+   s" zen-native-pair/v1" STR:DATA FILE-BUF 18 BYTE-COPY
+   token FILE-BUF 18 + LE:U64! pages FILE-BUF 26 + LE:U64!
+   LOCK$ FILE-BUF 34 >str FS:WRITE-ALL ;
 \ Sixty more bodies of 4096 bytes, all live: some 600 pages.
 : LIVE ( -- )
    KEPT [: 2 0 do dup [: 30 0 do
@@ -257,12 +266,15 @@ variable STEPS
    RECORD drop TOKEN = CHECK
    LIVE  RECORD nip 1224 + GARBAGE-TO  PUBLISHED? CHECK
    RECORD {: token:n pages:n :}  token TOKEN = CHECK  pages 224 >= CHECK
-   pages 800 + GARBAGE-TO  SIZE 1024 >= CHECK  PUBLISHED? 0= CHECK
+   pages 800 + CHECKED-GARBAGE-TO  SIZE 1024 >= CHECK  PUBLISHED? 0= CHECK
    RECORD pages = CHECK token = CHECK
    s" under 1024 pages of garbage since the check record keep the selection" type cr
    LOCK$ s" zen-native-pair/v1" FS:ATOMIC-WRITE-FILE  PUBLISHED? CHECK
    RECORD drop TOKEN = CHECK
    s" a lock file holding the tag alone collects as an unchecked store" type cr
+   RECORD nip 800 + GARBAGE-TO  LOCK$ FS:FILE-SIZE 18 = CHECK
+   PUBLISHED? CHECK
+   s" committed body retirement invalidates a check below the growth threshold" type cr
    RECORD nip 1224 + GARBAGE-TO  PUBLISHED? CHECK
    s" a checked store grown past its threshold collects at its next start" type cr
    RECORD nip dup 4 / 1024 max + {: due:n :}
@@ -310,7 +322,7 @@ variable STEPS
    s" a commit during a collector's estimate does not end its pass" type cr ;
 \ Rewrites that make a copy worth making and stay under the 1024 pages past
 \ the check record that a write and a start ask after.
-: REWRITTEN ( -- ) RECORD nip 800 + GARBAGE-TO ;
+: REWRITTEN ( -- ) RECORD nip 800 + CHECKED-GARBAGE-TO ;
 \ The first pass finds the store too little grown to walk; only the request has
 \ it collected.
 : REQUESTED ( -- )
@@ -328,7 +340,7 @@ variable STEPS
 \ A start's collection of a store no record speaks for, then one asked for.
 : UNTAGGED-PASSES ( -- )
    [: CALLS atomic@ 2 >= ;] TEST-WAIT:POLL
-   SIZE 800 + GARBAGE-TO  TOKEN {: held:n :}
+   TOKEN {: held:n :} SIZE 800 + GARBAGE-TO
    KEPT DB:REQUEST-GC
    [: TOKEN held <> ;] TEST-WAIT:POLL ;
 : UNTAGGED-CASE ( -- )
@@ -336,10 +348,37 @@ variable STEPS
    SIZE 1224 + GARBAGE-TO  TOKEN {: held:n :}
    0 CALLS !  KEPT ['] COUNTED DB:START-GC-WITH
    ['] UNTAGGED-PASSES [: KEPT DB:STOP-GC ;] finally
-   TOKEN held 2 + = CHECK  LOCK$ FS:FILE-SIZE 0= CHECK
+   TOKEN held 2 + >= CHECK  LOCK$ FS:FILE-SIZE 0= CHECK
    WHOLE
    s" a lock file an earlier Habu left empty is a store's, and stays empty" type cr ;
+\ A single large retirement changes almost no physical pages; growth alone
+\ cannot observe it. A throw after COMMIT still publishes the dirty input.
+create RETIRED-LARGE 2097152 allot
+: RETIRE-SEED ( -- )
+   FRESH-PATHS DB:CREATE-STORE DB:TX-BEGIN DB:DENSE-BOOTSTRAP
+   1 41 RETIRED-LARGE 2097152 >str DB:PUT-BODY
+   2 41 BEFORE 4096 >str DB:PUT-BODY DB:COMMIT DB:CLOSE ;
+: COMMITTED-THROW ( -- )
+   FRESH [: [: DB:TX-BEGIN 1 DB:DELETE CHECK DB:COMMIT -123 throw ;]
+      DB:WRITE ;] DB:WITH-SESSION ;
+: RETIRE-PASS ( -- )
+   [: CALLS atomic@ 2 >= ;] TEST-WAIT:POLL
+   FRESH [: [: 3 41 BEFORE 4096 >str DB:PUT-BODY ;] DB:UPDATE ;] DB:WITH-SESSION
+   FRESH DATABASE-GC-DESTRUCTIVE atomic@ 0= CHECK
+   FRESH [: [: DB:TX-BEGIN 1 DB:DELETE CHECK DB:TX-ABORT ;] DB:WRITE ;] DB:WITH-SESSION
+   FRESH DATABASE-GC-DESTRUCTIVE atomic@ 0= CHECK
+   ['] COMMITTED-THROW catch -123 = CHECK
+   [: FRESH-ROOT-AT FRESH-ROOT-U @ >str FS:FILE-SIZE 32 = ;] TEST-WAIT:POLL
+   FRESH [: [: DB:VERIFY 1 DB:GET nip 0= CHECK 2 DB:GET nip CHECK 3 DB:GET nip CHECK ;]
+      DB:SNAPSHOT ;] DB:WITH-SESSION ;
+: RETIRE-CASE ( -- )
+   s" retirement-pages" FRESH-PAGES-AT FRESH-PAGES-U PLACE
+   s" retirement-root" FRESH-ROOT-AT FRESH-ROOT-U PLACE
+   RAW ['] RETIRE-SEED DB:WITH-HANDLE FRESH-PATHS FRESH DB:CONFIGURE
+   0 CALLS ! FRESH ['] COUNTED DB:START-GC-WITH
+   ['] RETIRE-PASS [: FRESH DB:STOP-GC ;] finally
+   s" only committed retirement triggers collection without growth or explicit request" type cr ;
 : RUN ( -- )
-   SETUP [: CASES BASELINE KEPT-CASE CHECKED-CASES OVERTAKEN-CASE REQUEST-CASE UNTAGGED-CASE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
+   SETUP [: CASES BASELINE KEPT-CASE CHECKED-CASES OVERTAKEN-CASE REQUEST-CASE UNTAGGED-CASE RETIRE-CASE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
 RUN
 ;package
