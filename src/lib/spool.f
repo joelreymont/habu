@@ -115,4 +115,15 @@ public
    ;MATCH ;
 : RESET ( ^stream -- )
    {: b:^ :} b DROP-FILE b STREAM-CHUNK @ 0 VEC:RESIZE-N 0 b STREAM-LENGTH ! ;
+\ Consume a completed spool into immutable caller-owned bytes. Small values
+\ copy once; large values map the existing anonymous file without a copy.
+private
+: TAKE-IN ( ^stream ^ARENA:arena -- str )
+   {: b:^ a:^ :} b STREAM-FILE @ MATCH option
+      none OF b STREAM-CHUNK @ VEC:BYTES a ARENA:COPY ENDOF
+      some OF {: file:fd :} b FLUSH file a FINISH ENDOF
+   ;MATCH ;
+public
+: TAKE ( ^stream ^ARENA:arena -- str )
+   {: b:^ a:^ :} [: b a TAKE-IN ;] [: b RESET ;] finally ;
 ;package
