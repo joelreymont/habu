@@ -136,7 +136,67 @@ variable CALLS
    v END 10 10 ar METAFILE:RENDER drop
    ar HEADER {: bad:^ :} bad 5 TRANSFORM bad END {: invalid:str :}
    [: invalid 10 10 ar METAFILE:RENDER drop ;] METAFILE:E-DATA TTHROWSQ ;
-: CASES ( ^ARENA:arena -- ) {: ar:^ :} ar BASIC ar PATHS ar PATH-CURVE ar REJECTS ar WMF-CASE ar MODES ;
+: XY! ( n n ^u8 n -- ) {: x:n y:n p:^ stride:n :}
+   stride 4 = if x p LE:U16! y p 2 + LE:U16! else x p LE:U32! y p 4 + LE:U32! then ;
+: RING! ( ^u8 n n -- ) {: p:^ stride:n offset:n :}
+   10 offset + 10 offset + p stride XY!
+   90 offset - 10 offset + p stride + stride XY!
+   90 offset - 90 offset - p stride 2 * + stride XY!
+   10 offset + 90 offset - p stride 3 * + stride XY! ;
+: EMF-RINGS ( ^VEC:vector<u8> n bool -- ) {: v:^ stride:n reverse:bool :}
+   v stride 4 = if 91 else 8 then 40 stride 8 * + RECORD {: p:^ :}
+   2 p 24 + LE:U32! 8 p 28 + LE:U32! 4 p 32 + LE:U32! 4 p 36 + LE:U32!
+   p 40 + stride 0 RING!
+   p 40 stride 4 * + + {: inner:^ :}
+   reverse if
+      30 30 inner stride XY! 30 70 inner stride + stride XY!
+      70 70 inner stride 2 * + stride XY! 70 30 inner stride 3 * + stride XY!
+   else inner stride 20 RING! then ;
+: EMF-MULTI-FILL ( n bool bool ^ARENA:arena -- ) {: stride:n winding:bool reverse:bool ar:^ :}
+   ar HEADER {: v:^ :}
+   v 1 $0000FF BRUSH v 37 1 ARG v 37 $80000008 ARG
+   winding if v 19 2 ARG then
+   v stride reverse EMF-RINGS
+   v END 100 100 ar METAFILE:RENDER {: s:^ :}
+   s 20 20 $FFFF0000 PIXEL
+   s 50 50 winding reverse 0= and if $FFFF0000 else $FFFFFFFF then PIXEL
+   s 5 5 $FFFFFFFF PIXEL ;
+: EMF-MULTI-LINES ( n ^ARENA:arena -- ) {: stride:n ar:^ :}
+   ar HEADER {: v:^ :}
+   v 1 4 $00FF00 PEN v 37 1 ARG
+   v stride 4 = if 90 else 7 then 40 stride 4 * + RECORD {: p:^ :}
+   2 p 24 + LE:U32! 4 p 28 + LE:U32! 2 p 32 + LE:U32! 2 p 36 + LE:U32!
+   p 40 + {: a:^ :}
+   10 10 a stride XY! 30 10 a stride + stride XY!
+   70 70 a stride 2 * + stride XY! 90 70 a stride 3 * + stride XY!
+   v END 100 100 ar METAFILE:RENDER {: s:^ :}
+   s 20 10 $FF00FF00 PIXEL s 80 70 $FF00FF00 PIXEL s 50 40 $FFFFFFFF PIXEL ;
+: WMF-MULTI-FILL ( ^ARENA:arena -- ) {: ar:^ :}
+   ar PLACE {: v:^ :}
+   v $0000FF WBRUSH v WNULL-PEN v $012D 0 WARG v $012D 1 WARG
+   v $0538 22 WREC {: p:^ :}
+   2 p 6 + LE:U16! 4 p 8 + LE:U16! 4 p 10 + LE:U16!
+   p 12 + {: a:^ :}
+   20 30 a 4 XY! 100 30 a 4 + 4 XY! 100 110 a 8 + 4 XY! 20 110 a 12 + 4 XY!
+   40 50 a 16 + 4 XY! 80 50 a 20 + 4 XY! 80 90 a 24 + 4 XY! 40 90 a 28 + 4 XY!
+   v WEND 100 100 ar METAFILE:RENDER {: s:^ :}
+   s 20 20 $FFFF0000 PIXEL s 50 50 $FFFFFFFF PIXEL s 5 5 $FFFFFFFF PIXEL ;
+: CONTOUR-STOP ( -- ) 1 CALLS +! CALLS @ 7 = if METAFILE:E-FORM throw then ;
+: MULTI-REJECTS ( ^ARENA:arena -- ) {: ar:^ :}
+   ar HEADER {: v:^ :}
+   v 1 $0000FF BRUSH v 37 1 ARG v 37 $80000008 ARG
+   v VEC:COUNT {: at:n :} v 4 false EMF-RINGS v END {: source:str :}
+   0 CALLS ! [: source 100 100 100 100 0 0 100 100 ['] CONTOUR-STOP ar METAFILE:RENDER-PART drop ;] METAFILE:E-FORM TTHROWSQ CALLS @ 7 T=
+   5 source STR:DATA at 32 + + LE:U32!
+   [: source 100 100 ar METAFILE:RENDER drop ;] METAFILE:E-DATA TTHROWSQ
+   3 source STR:DATA at 32 + + LE:U32!
+   [: source 100 100 ar METAFILE:RENDER drop ;] METAFILE:E-DATA TTHROWSQ
+   4 source STR:DATA at 32 + + LE:U32! 7 source STR:DATA at 28 + + LE:U32!
+   [: source 100 100 ar METAFILE:RENDER drop ;] METAFILE:E-DATA TTHROWSQ ;
+: MULTIS ( ^ARENA:arena -- ) {: ar:^ :}
+   8 false false ar EMF-MULTI-FILL 4 true false ar EMF-MULTI-FILL 8 true true ar EMF-MULTI-FILL
+   8 ar EMF-MULTI-LINES 4 ar EMF-MULTI-LINES ar WMF-MULTI-FILL ar MULTI-REJECTS ;
+: CASES ( ^ARENA:arena -- ) {: ar:^ :} ar BASIC ar PATHS ar PATH-CURVE ar REJECTS ar WMF-CASE ar MODES ar MULTIS ;
 public
 : MAIN ( -- ) T-RESET ['] CASES ARENA:WITH T-REPORT ;
 ;package

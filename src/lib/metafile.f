@@ -152,6 +152,31 @@ STRUCTURE player DERIVE addr
    to if p r 28 count 1- stride * + stride UPDATE-POS then
    kind 3 = if s RASTER:CLOSE then
    p kind 3 = FINISH ;
+\ Compound polygons must share one fill operation: independent fills lose
+\ holes and overlap parity. Count and point arrays are borrowed from the
+\ record, consumed once without accumulating a second geometry representation.
+: MULTI ( ^player str str n n bool [ -- ] -- )
+   {: p:^ counts:str points:str unit:n stride:n close:bool check :}
+   counts STR:LEN unit / {: n:n :}
+   points STR:LEN stride / {: total:n :}
+   n 0= points STR:LEN stride mod 0<> or counts STR:LEN unit mod 0<> or if E-DATA throw then
+   p READY p PLAYER-PATH @ 1 = close 0= and if E-FORM throw then
+   p END-FIGURE p PLAYER-SURFACE @ {: s:^ :}
+   0 n 0 ?do
+      {: at:n :}
+      unit 2 = if counts i unit * U16 else counts i unit * U32 then {: count:n :}
+      count 2 < count total at - > or if E-DATA throw then
+      check execute s points at stride * stride POINT RASTER:MOVE
+      count 1 ?do
+         i $3FF and 0= if check execute then s points at i + stride * stride POINT RASTER:LINE
+      loop
+      close if s RASTER:CLOSE then at count +
+   loop total <> if E-DATA throw then p close FINISH ;
+: EMF-MULTI ( ^player str n bool [ -- ] -- ) {: p:^ r:str stride:n close:bool check :}
+   r 24 U32 {: n:n :} r 28 U32 {: total:n :}
+   n 4 * {: count-bytes:n :} total stride * {: point-bytes:n :}
+   r 32 count-bytes + point-bytes + EXACT
+   p r 32 count-bytes STR:SLICE r 32 count-bytes + point-bytes STR:SLICE 4 stride close check MULTI ;
 : BOX ( ^player n n n n bool -- ) {: p:^ x:n y:n right:n bottom:n clip:bool :}
    p READY right x - {: w:n :} bottom y - {: h:n :}
    w 0 <= h 0 <= or if E-DATA throw then
@@ -232,6 +257,8 @@ STRUCTURE player DERIVE addr
 : PLAY ( ^player str n [ -- ] -- ) {: p:^ r:str kind:n check :}
    kind 2 >= kind 6 <= and if p r kind 8 check POINTS exit then
    kind 85 >= kind 89 <= and if p r kind 83 - 4 check POINTS exit then
+   kind 7 = kind 8 = or if p r 8 kind 8 = check EMF-MULTI exit then
+   kind 90 = kind 91 = or if p r 4 kind 91 = check EMF-MULTI exit then
    kind 9 >= kind 12 <= and if p r kind MAP exit then
    kind 59 >= kind 68 <= and if p r kind PATH-RECORD exit then
    kind case
@@ -317,6 +344,10 @@ STRUCTURE place DERIVE addr
    else x 0= y 0= or if E-DATA throw then x d DC-WW ! y d DC-WH ! then p MATRIX ;
 : WMF-BOX ( ^player str bool -- ) {: p:^ r:str clip:bool :}
    r 14 EXACT p r 12 S16 r 10 S16 r 8 S16 r 6 S16 clip BOX ;
+: WMF-MULTI ( ^player str [ -- ] -- ) {: p:^ r:str check :}
+   r 6 U16 2 * {: count-bytes:n :}
+   r 8 count-bytes NEED
+   p r 8 count-bytes STR:SLICE r 8 count-bytes + r STR:LEN 8 count-bytes + - STR:SLICE 2 4 true check MULTI ;
 : WMF-PLAY ( ^player str n [ -- ] -- ) {: p:^ r:str kind:n check :}
    kind case
       $0103 of r 8 EXACT r 6 U16 8 <> if E-FORM throw then endof
@@ -334,6 +365,7 @@ STRUCTURE place DERIVE addr
       $0416 of p r true WMF-BOX endof
       $0324 of p r true check WMF-POINTS endof
       $0325 of p r false check WMF-POINTS endof
+      $0538 of p r check WMF-MULTI endof
       $001E of r 6 EXACT p SAVE endof
       $0127 of r 8 EXACT p r 6 S16 RESTORE endof
       $02FA of p r WMF-PEN endof
