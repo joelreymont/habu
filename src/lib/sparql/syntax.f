@@ -55,8 +55,9 @@ private
    s" at most 512 patterns, sources they match and variables"
    s" nest fewer EXISTS and MINUS groups in each other, split the query, or state predicates so that fewer sources match" ;
 
-\ The bytes a query's arena may map while the query parses, and while it
-\ compiles, its parse's included.
+\ The bytes a query's arena may map while it compiles, its parse's included. It
+\ bounds a compile's time, whose square terms come from walking a group's other
+\ patterns for each of its patterns, OPTIONALs, MINUSes, BINDs and sub-SELECTs.
 1048576 constant MOST-MAPPED
 
 \ What a rejection past MOST-MAPPED expects.

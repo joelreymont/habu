@@ -3,8 +3,7 @@
 \ endpoint drops included, reads exactly its text and following its fixes
 \ takes one per mistake it holds. Flat chains of 700 parse, variables
 \ under nested groups make at most 10 nodes per token, relative IRIs take
-\ little more arena than their text, and only nesting and length are
-\ bounded.
+\ little more arena than their text, and only nesting is bounded.
 
 require src/lib/test/assert.f
 require src/lib/sparql/parse.f
@@ -2513,31 +2512,33 @@ REJECTIONS
    out VEC:BYTES arena PARSE-IN drop
    arena ARENA:MARK from - ;
 
-\ BASE of n segments, then references <../x1>, <../x2>... and spaces to
-\ 16,379 characters: each a text of its own, resolved to one of the base's
-\ length.
-: DEEP-BASE ( ^VEC:vector<u8> n -- str )
-   {: out segments:n :}
-   s" BASE <http://h" out VEC:APPEND
-   out s" /a" segments TIMES
-   s" /> ASK { VALUES ?x {" out VEC:APPEND
-   1 begin out VEC:COUNT 16364 < while
-      s"  <../x" out VEC:APPEND  dup FMT:INT$ out VEC:APPEND
-      s" >" out VEC:APPEND  1+
-   repeat drop
-   begin out VEC:COUNT 16375 < while s"  " out VEC:APPEND repeat
+\ Numbers 0 to n-1, each between the two texts.
+: NUMBERS ( ^VEC:vector<u8> n str str -- )
+   {: out n:n before:str after:str :}
+   n 0 ?do
+      before out VEC:APPEND  i FMT:INT$ out VEC:APPEND  after out VEC:APPEND
+   loop ;
+
+\ The query of a VALUES of n ids.
+: IDS-QUERY ( ^VEC:vector<u8> n -- str )
+   {: out n:n :}
+   s" ASK { VALUES ?x {" out VEC:APPEND
+   n 0 ?do
+      s"  <urn:x" out VEC:APPEND  i FMT:INT$ out VEC:APPEND
+      s" >" out VEC:APPEND
+   loop
    s"  } }" out VEC:APPEND  out VEC:BYTES ;
 
-\ What the bounded parse of the query throws, and its arena's peak.
-: PARSE-PEAK ( str ^ARENA:arena -- n n )
-   {: q:str arena:^ :}
-   [: q arena PARSE-MAPPED drop ;] catch arena ARENA:PEAK ;
+\ Parses a VALUES of n ids in an arena limited to most bytes, 0 for no limit;
+\ answers what it throws and the arena's peak.
+: IDS-PARSE ( n n ^ARENA:arena ^ARENA:arena -- n n )
+   {: n:n most:n texts:^ arena:^ :}
+   texts ARENA:ALLOCATOR 0 [type] u8 VEC:NEW n IDS-QUERY {: q:str :}
+   arena most ARENA:LIMIT!
+   [: q arena PARSE-IN drop ;] catch  arena ARENA:PEAK ;
 
-\ PARSE-PEAK of the query on a base of n segments.
-: MAPPED-PARSE ( n ^ARENA:arena -- n n )
-   {: segments:n arena:^ :}
-   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW segments DEEP-BASE
-   dup STR:LEN 16379 T=  [: PARSE-PEAK ;] ARENA:WITH ;
+: PARSED-IDS ( n n -- n n )
+   [: [: IDS-PARSE ;] ARENA:WITH ;] ARENA:WITH ;
 
 : LIMITS ( -- )
    s" flat chains of 700 alternatives and terms parse" T-LABEL
@@ -2568,17 +2569,55 @@ REJECTIONS
    [: RESOLVED-BYTES ;] ARENA:WITH
       dup 0 > swap RESOLVED-MOST-BYTES < and TTRUE ;
 
-\ A parse past MOST-MAPPED is rejected, one under it is not.
-: MAPPED ( -- )
-   s" a parse past 1 MiB is rejected at the term it stands on, under 1 MiB and a chunk" T-LABEL
-   [: 2000 swap MAPPED-PARSE ;] ARENA:WITH {: rc:n peak:n :}
-   rc E-QUERY T=
+400000 constant LINKS  \ well past what overflows the stack at a frame a link
+
+\ A group of the chain, opened, LINKS times its link and closed, n times over.
+: CHAIN-PARSE ( ^ARENA:arena str str str n -- )
+   {: arena:^ open:str link:str close:str n:n :}
+   arena ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   s" ASK {" out VEC:APPEND
+   n 0 ?do
+      open out VEC:APPEND  out link LINKS TIMES  close out VEC:APPEND
+   loop
+   s" }" out VEC:APPEND  out VEC:BYTES arena PARSE-IN drop ;
+
+: CHAIN-PARSES ( str str str n -- )
+   {: open:str link:str close:str n:n :}
+   [: open link close n CHAIN-PARSE ;] ARENA:WITH ;
+
+\ `*` in a grouped query that uses ?n, ?n0 and each ?n after it.
+: NAMES-USED ( ^ARENA:arena -- )
+   {: arena:^ :}
+   arena ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   s" SELECT * WHERE { VALUES (?n" out VEC:APPEND
+   out LINKS s"  ?n" s" " NUMBERS
+   s" ) {} } HAVING(COUNT(*)>1)" out VEC:APPEND
+   out VEC:BYTES arena PARSE-IN drop ;
+
+\ Each chain of LINKS is as deep in a parse's nodes as it is long.
+: LONG-CHAINS ( -- )
+   s" a FILTER of 400,000 operators parses, and is found again" T-LABEL
+   s"  FILTER(1" s" -1" s" )" 2 CHAIN-PARSES
+   s"  FILTER(?s" s" ||?s" s" )" 2 CHAIN-PARSES
+   s"  FILTER(?s" s" &&?s" s" )" 1 CHAIN-PARSES
+   s" and so is an IN of 400,000 members" T-LABEL
+   s"  FILTER(?s IN (1" s" ,1" s" ))" 2 CHAIN-PARSES
+   s" a repeated path of 400,000 alternatives or steps parses" T-LABEL
+   s"  ?s (<urn:p>" s" |<urn:p>" s" )* ?o" 1 CHAIN-PARSES
+   s"  ?s (<urn:p>*" s" /<urn:p>*" s" )* ?o" 1 CHAIN-PARSES
+   s" 400,000 names taken, the fix is the next" T-LABEL
+   [: [: NAMES-USED ;] ARENA:WITH ;] E-QUERY TTHROWSQ
    E-QUERY REASON:TEXT$
-   s\" 1:6388: expected a query that compiles in at most 1 MiB, found `<../x247>`; split the query, or shorten its BASE and prefixes\n1 | ...<../x243> <../x244> <../x245> <../x246> <../x247> <../x248> <../x249> <../x250> ...\n                                               ^"
-      T$=
-   peak MOST-MAPPED 65536 + <= TTRUE
-   s" and one of the same length on a short base parses" T-LABEL
-   [: 1 swap MAPPED-PARSE ;] ARENA:WITH drop 0 T= ;
+   s" replace * with (COUNT(*) AS ?n400000)" STR:CONTAINS? TTRUE ;
+
+\ The parse takes what its caller gives it.
+: ROOM ( -- )
+   s" 100,000 ids parse in at most ten times the memory of 10,000" T-LABEL
+   10000 0 PARSED-IDS {: few-rc:n few:n :}  few-rc 0 T=
+   100000 0 PARSED-IDS {: many-rc:n many:n :}  many-rc 0 T=
+   many few 10 * <= TTRUE
+   s" and past the limit of the caller's arena throw the arena's error" T-LABEL
+   100000 1048576 PARSED-IDS drop ARENA:E-LIMIT T= ;
 
 \ ex:a read three times, the third by its kept text, then ex:ab, which a byte
 \ not in UTF-8 ends at ex:a.
@@ -2596,7 +2635,8 @@ REJECTIONS
 
 SPELLING-KEPT
 LIMITS
-MAPPED
+LONG-CHAINS
+ROOM
 T-REPORT
 
 ;package

@@ -4462,7 +4462,7 @@ private
 : PAIR-COMPILE ( str str str ^VEC:vector<u8> ^ARENA:arena -- )
    {: query:str store:str keys:str sql:^ arena:^ :}
    store arena READ-STORE {: st:^ :}
-   query arena PARSE-MAPPED st keys sql sql PARAMETERS COMPILE-IN
+   query arena PARSE-IN st keys sql sql PARAMETERS COMPILE-IN
    sql EMIT-TEST-HIDDEN-CTES ;
 
 \ The statement the query compiles to on the store text and keys text.
@@ -4906,11 +4906,11 @@ private
    q VEC:APPEND  MIXED q VEC:APPEND  q VEC:BYTES TAGGED-STORE al PAIR-SQL
    MIXED TAGGED-STORE al PAIR-SQL T$= ;
 
-\ PARSE-MAPPED rejects the query behind a comment of n bytes with the text.
+\ PARSE-IN rejects the query behind a comment of n bytes with the text.
 : REJECTED-BEHIND ( n str str ^ARENA:arena -- )
    {: n:n query:str want:str arena:^ :}
    n query arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW BEHIND {: q:str :}
-   [: q [: PARSE-MAPPED drop ;] ARENA:WITH ;] E-QUERY TTHROWSQ
+   [: q [: PARSE-IN drop ;] ARENA:WITH ;] E-QUERY TTHROWSQ
    E-QUERY REASON:TEXT$ want T$=  REASON:RELEASE ;
 
 : TEST-LENGTH ( ^ARENA:arena -- ) {: arena:^ :}

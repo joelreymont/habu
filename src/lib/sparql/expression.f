@@ -1006,37 +1006,58 @@ FILL-TERM-FOLLOWS
    state a TEXT$ state b TEXT$ STR:=
    state a NODE-FLAGS@ state b NODE-FLAGS@ = and ;
 
+\ A HEADED? node's parts, 0 for none: two of a depth the parser bounds, then
+\ the one that may be as deep as the query is long: a list's tail, else child a.
+: HEAD-PARTS ( ^syntax n -- n n n )
+   {: state node:n :}
+   state node NODE-A@ state node NODE-B@ {: a:n b:n :}
+   state node NODE-K N-LIST = if a 0 b exit then
+   b state node NODE-C@ a ;
+
 \ Whether expressions a and b are one: one term, or one head over parts that
 \ are one.
 : SAME-EXPRESSION? ( ^syntax n n -- bool )
-   {: state a:n b:n :}
-   a b = if true exit then
-   a 0= b 0= or if false exit then
-   state a NODE-K {: k:n :}
-   state b NODE-K k <> if false exit then
-   k TERM-KIND? if state a b SAME-NODE? exit then
-   state a b SAME-HEAD? 0= if false exit then
-   state state a NODE-A@ state b NODE-A@ RECURSE 0= if false exit then
-   state state a NODE-B@ state b NODE-B@ RECURSE 0= if false exit then
-   state state a NODE-C@ state b NODE-C@ RECURSE ;
+   {: state x:n y:n :}
+   x y begin {: a:n b:n :}
+      a b = if true exit then
+      a 0= b 0= or if false exit then
+      state a NODE-K {: k:n :}
+      state b NODE-K k <> if false exit then
+      k TERM-KIND? if state a b SAME-NODE? exit then
+      state a b SAME-HEAD? 0= if false exit then
+      state a HEAD-PARTS {: a1:n a2:n a3:n :}
+      state b HEAD-PARTS {: b1:n b2:n b3:n :}
+      state a1 b1 RECURSE 0= if false exit then
+      state a2 b2 RECURSE 0= if false exit then
+      a3 b3
+   again ;
 
 \ Absorbs expression e, or 0, so that expressions SAME-EXPRESSION? finds one
 \ absorb the same words. A head's op follows its text, but an IRI's call's
 \ is 0.
 : ABSORB-EXPRESSION ( ^syntax ^SIPHASH:state n -- )
    {: state sip e:n :}
-   e 0= if sip -1 SIPHASH:ABSORB-WORD exit then
-   state e NODE-K {: k:n :}
-   sip k SIPHASH:ABSORB-WORD
-   k N-VAR = if sip state e NODE-VALUE@ SIPHASH:ABSORB-WORD exit then
-   k N-BNODE = if exit then
-   k TERM-KIND? state e HEADED? 0= or if sip e SIPHASH:ABSORB-WORD exit then
-   state e NODE-OP@ {: op:n :}
-   op 0= if sip state e TEXT$ ABSORB-TEXT else sip op SIPHASH:ABSORB-WORD then
-   sip state e NODE-FLAGS@ SIPHASH:ABSORB-WORD
-   state sip state e NODE-A@ RECURSE
-   state sip state e NODE-B@ RECURSE
-   state sip state e NODE-C@ RECURSE ;
+   e begin dup 0<> while {: each:n :}
+      state each NODE-K {: k:n :}
+      sip k SIPHASH:ABSORB-WORD
+      k N-VAR = if sip state each NODE-VALUE@ SIPHASH:ABSORB-WORD exit then
+      k N-BNODE = if exit then
+      k TERM-KIND? state each HEADED? 0= or if
+         sip each SIPHASH:ABSORB-WORD exit
+      then
+      state each NODE-OP@ {: op:n :}
+      op 0= if sip state each TEXT$ ABSORB-TEXT
+      else sip op SIPHASH:ABSORB-WORD then
+      sip state each NODE-FLAGS@ SIPHASH:ABSORB-WORD
+      k N-LIST = if
+         state sip state each NODE-A@ RECURSE  state each NODE-B@
+      else
+         state sip state each NODE-B@ RECURSE
+         state each NODE-C@ {: c:n :}
+         c 0= if sip -1 SIPHASH:ABSORB-WORD else state sip c RECURSE then
+         state each NODE-A@
+      then
+   repeat drop sip -1 SIPHASH:ABSORB-WORD ;
 
 \ A digest that only filters what SAME-EXPRESSION? settles; keyed, as
 \ crafted expressions of one digest would each be compared with all the others.

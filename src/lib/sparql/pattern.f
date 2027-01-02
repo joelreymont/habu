@@ -188,20 +188,20 @@ FILL-VERB
 : WALK? ( ^syntax n -- bool )
    NODE-OP@ OP-ZERO-OR-MORE OP-ZERO-OR-ONE BETWEEN? ;
 
-\ Whether path n can take no step: whether it matches the empty path.
+\ Whether path n can take no step: whether it matches the empty path; a loop on
+\ left, as a | or / chain is as long as the query.
 : MATCHES-EMPTY? ( ^syntax n -- bool )
    {: state path:n :}
-   state path NODE-OP@ {: op:n :}
-   op OP-ZERO-OR-MORE = op OP-ZERO-OR-ONE = or if true exit then
-   op OP-ONE-OR-MORE = op OP-INVERSE = or if
-      state state path NODE-A@ RECURSE exit
-   then
-   op OP-ALTERNATIVE = if
-      state state path NODE-A@ RECURSE state state path NODE-B@ RECURSE or exit
-   then
-   op OP-SEQUENCE = if
-      state state path NODE-A@ RECURSE state state path NODE-B@ RECURSE and exit
-   then false ;
+   path begin {: each:n :}
+      state each NODE-OP@ {: op:n :}
+      op OP-ZERO-OR-MORE = op OP-ZERO-OR-ONE = or if true exit then
+      op OP-ALTERNATIVE = op OP-SEQUENCE = or if
+         state state each NODE-B@ RECURSE {: empty:bool :}
+         op OP-ALTERNATIVE = empty xor 0= if empty exit then
+      else
+         op OP-ONE-OR-MORE = op OP-INVERSE = or 0= if false exit then
+      then state each NODE-A@
+   again ;
 
 \ The operand under the walks on path n.
 : UNDER-WALKS ( ^syntax n -- n )

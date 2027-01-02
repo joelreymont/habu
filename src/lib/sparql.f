@@ -7,11 +7,12 @@
 \ which outlives it, and serves any number of compiles.
 \ SPARQL:PARSE parses a read-only SPARQL query; SPARQL:COMPILE compiles
 \ the parsed query to one PostgreSQL statement on a store. PARSE takes
-\ the query text, a vector and two quotations, and rejects a query whose
-\ parse would map more than 1 MiB, at the term being parsed. True: the
-\ first quotation is run on each constant's name, an IRI's whole text or
-\ a plain xsd:string literal's lexical form, a text perhaps twice, then
-\ the second on the parsed query, which lasts until it returns. COMPILE
+\ the query text, of any size, a vector and two quotations. Nothing bounds
+\ a parse but the process's memory; running out throws E-MEM-MAP and gives
+\ back all it took. True: the first quotation is run on each constant's
+\ name, an IRI's whole text or a plain xsd:string literal's lexical form,
+\ a text perhaps twice, then the second on the parsed query, which lasts
+\ until it returns. COMPILE
 \ takes the parsed query, a store, the keys text (store.f), which lists
 \ each key set's members for this compile, a vector and a vector of
 \ PG:parameter. True: the statement is appended to the first and a
@@ -259,7 +260,7 @@ private
 : PARSE-WITH ( str ^VEC:vector<u8> [ str -- ] [ ^query -- ] ^ARENA:arena -- bool )
    {: text:str sql:^ named body arena:^ :}
    arena ARENA:ALLOCATOR [type] query ALLOC:NEW {: q:^ :}
-   [: text arena PARSE-MAPPED QUERY-MAKE q ! ;] sql CATCH-REJECTION
+   [: text arena PARSE-IN QUERY-MAKE q ! ;] sql CATCH-REJECTION
    0= if false exit then
    q @ QUERY-UNMAKE named TERM-NAMES
    [: q body execute ;] sql CATCH-REJECTION ;

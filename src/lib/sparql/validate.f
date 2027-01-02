@@ -524,18 +524,20 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
    {: state name:str :}
    state N-VAR name FIRST-NAME 0<> ;
 
-\ The first of the names nK, nK+1 ... the query does not use, n for n0.
-: UNUSED-NAME ( ^syntax n -- str )
-   {: state k:n :}
-   k 0= if s" n" else state s" n" k FMT:INT$ JOIN$ then {: name:str :}
-   state name USED? if state k 1+ RECURSE exit then name ;
+\ The first of the names n, n1, n2 ... the query does not use.
+: UNUSED-NAME ( ^syntax -- str )
+   {: state :}
+   s" n" 1 begin {: name:str k:n :}
+      state name USED? 0= if name exit then
+      state s" n" k FMT:INT$ JOIN$ k 1+
+   again ;
 
 \ The fix of `*` in a grouped query: the variables it may select, else a
 \ count under a name the query does not use.
 : STAR-FIX ( ^syntax n ^var-set -- str )
    {: state query:n grouped :}
    grouped MEMBER-COUNT 0= if
-      state s" replace * with (COUNT(*) AS ?" state 0 UNUSED-NAME JOIN$
+      state s" replace * with (COUNT(*) AS ?" state UNUSED-NAME JOIN$
       state swap s" )" JOIN$ exit
    then state s" replace * with " state query grouped VARS-FIX JOIN$ ;
 

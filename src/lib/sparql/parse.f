@@ -406,21 +406,37 @@ FILL-LIST-END
       then
    repeat drop ;
 
-\ Flags F-REPEATED each conjunct of e's `&&` chain one with a FILTER of
-\ whole or a conjunct of seen, which takes the others, and each `&&` both of
-\ whose operands are; whether e is.
+\ Flags F-REPEATED conjunct e, no `&&`, where it is one with a FILTER of whole
+\ or a conjunct of seen, which takes it otherwise; whether it is.
+: CONJUNCT-REPEAT? ( ^syntax ^seen-set ^seen-set n -- bool )
+   {: state whole:^ seen:^ e:n :}
+   state e HEADED? 0= if false exit then
+   state e EXPRESSION-HASH {: h:n :}
+   state whole e h SEEN-IN? state seen e h SEEN-IN? or
+   dup if state e F-REPEATED +FLAG else seen e h +SEEN then ;
+
+\ SPINE's list and node of e's `&&` chain.
+: CONJUNCTS ( ^syntax n -- nullable<link> n )
+   {: state e:n :}
+   state SYNTAX-WORK @ ARENA:ALLOCATOR {: al:^ :}
+   NULLABLE:NONE e begin state over OP-AND OP? while
+      {: list node:n :}
+      al [type] link ALLOC:NEW {: at:^ :}
+      node at LINK-NODE !  list at LINK-NEXT !
+      at NULLABLE:SOME state node NODE-A@
+   repeat ;
+
+\ CONJUNCT-REPEAT? of each conjunct of e's `&&` chain, from the first, and
+\ flags F-REPEATED each `&&` both of whose operands are; whether e is.
 : CONJUNCT-REPEATS ( ^syntax ^seen-set ^seen-set n -- bool )
    {: state whole:^ seen:^ e:n :}
-   state e OP-AND OP? if
-      state whole seen state e NODE-A@ RECURSE
-      state whole seen state e NODE-B@ RECURSE and
-   else
-      state e HEADED? 0= if false exit then
-      state e EXPRESSION-HASH {: h:n :}
-      state whole e h SEEN-IN? state seen e h SEEN-IN? or
-      dup 0= if seen e h +SEEN then
-   then
-   dup if state e F-REPEATED +FLAG then ;
+   state e CONJUNCTS {: spine first:n :}
+   state whole seen first CONJUNCT-REPEAT?
+   spine begin NEXT-LINK while
+      {: left:bool rest node:n :}
+      state whole seen state node NODE-B@ RECURSE left and
+      dup if state node F-REPEATED +FLAG then rest
+   repeat 2drop ;
 
 \ Flags F-REPEATED each HEADED? FILTER of the group one with an earlier
 \ one; seen keeps the first of each.
@@ -483,18 +499,6 @@ FILL-LIST-END
 
 : PARSE-IN ( str ^ARENA:arena -- ^syntax )
    SYNTAX-NEW dup PARSE-SYNTAX ;
-
-\ PARSE-IN with the arena's limit MOST-MAPPED, then 0; a parse past it is
-\ rejected at the token the parser stands on.
-: PARSE-MAPPED ( str ^ARENA:arena -- ^syntax )
-   {: text:str arena:^ :}
-   text arena SYNTAX-NEW {: state:^ :}
-   arena MOST-MAPPED ARENA:LIMIT!
-   [: [: state PARSE-SYNTAX -1 ;] [: state SYNTAX-CURSOR @ ;] UNDER-LIMIT ;]
-   [: arena 0 ARENA:LIMIT! ;] finally {: at:n :}
-   at 0< if state exit then
-   state at MAPPED-TEXT s" split the query, or shorten its BASE and prefixes"
-   REJECT-TOKEN ;
 
 : INSTALL-PARSER ( -- )
    ['] SELECT-QUERY is SUBQUERY ;
