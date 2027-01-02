@@ -209,7 +209,8 @@ public
    src 255 and dst 255 and alpha OVER-BYTE
    src 8 rshift 255 and dst 8 rshift 255 and alpha OVER-BYTE 8 lshift or
    src 16 rshift dst 16 rshift alpha OVER-BYTE 16 lshift or ;
-\ Composite an already-clipped premultiplied tile onto an opaque destination.
+\ Composite an already-clipped premultiplied tile onto the surface, which stays
+\ opaque where it was.
 : OPAQUE-OVER ( ^surface str n n n n n -- )
    {: s:^ samples:str x:n y:n w:n h:n stride:n :}
    s PIXELS {: raw:str ww:n hh:n row:n :}
@@ -219,7 +220,7 @@ public
       samples STR:DATA j stride * i 4 * + + {: src:^ :}
       src 3 + c@ {: alpha:n :}
       alpha 0<> if raw STR:DATA y j + row * x i + 4 * + + {: dst:^ :}
-         3 0 ?do src i + c@ dst i + c@ alpha OVER-BYTE >U8 dst i + c! loop
+         4 0 ?do src i + c@ dst i + c@ alpha OVER-BYTE >U8 dst i + c! loop
       then
    loop loop s x y w h DIRTY ;
 \ The caller has made an opaque page (white background, ordinary OVER

@@ -619,18 +619,23 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    space 1 = if paint PDF--GRAPHICS-STYLE:FILL GREYED paint PDF--GRAPHICS-STYLE:STROKE GREYED exit then
    press 2 and 0<> if paint PDF--GRAPHICS-STYLE:FILL INK-CHECK then
    press 1 and 0<> if paint PDF--GRAPHICS-STYLE:STROKE INK-CHECK then ;
+\ Whether a Form's /Group is drawn in part: then it is painted whole first, with
+\ every element opaque to those under it, and its alpha counts once for all of it
+\ (ISO 32000-2 11.4.1, 11.6.6). The stroke's alpha counts for no group.
+: GROUP-PART? ( str ^page-state -- bool )
+   {: form:str s:^ :} form STR:LEN 0= if false exit then
+   form s" /Group" s GET s PRESENT? 0= if false exit then
+   s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= 0= ;
 \ What the /Group of a Form's dictionary makes of the state its content starts
-\ in, a copy of the one it is drawn in (ISO 32000-2 11.6.6). The alpha it is
-\ drawn with is the whole group's, and its content starts opaque. A group drawn
-\ opaque shows what its content shows painted alone, isolated or not. One drawn
-\ in part, which would be painted whole first, is refused. A space counts for an
-\ isolated group only; within a grey one all still shows as grey.
+\ in, a copy of the one it is drawn in (ISO 32000-2 11.6.6): its content starts
+\ opaque. A group drawn opaque shows what its content shows painted alone,
+\ isolated or not. A space counts for an isolated group only; within a grey one
+\ all still shows as grey.
 : FORM-GROUP ( str ^page-state -- )
    {: form:str s:^ :} form s" /Group" s GET {: group:str :}
    group s PRESENT? 0= if exit then
    s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :}
-   paint PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= EXT-DEFAULT
-   1.0 paint PDF--GRAPHICS-STYLE:STROKE-ALPHA !
+   1.0 paint PDF--GRAPHICS-STYLE:FILL-ALPHA ! 1.0 paint PDF--GRAPHICS-STYLE:STROKE-ALPHA !
    group s GROUP-SPACE {: own:n :}
    group s" /I" s GROUP-FLAG own 0<> and s PAGE-STATE-SPACE @ 1 <> and
    if own s PAGE-STATE-SPACE ! then ;
@@ -723,8 +728,8 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    path VEC:COUNT 0 ?do path i VEC:AT @ ref REF= if PDF:E-REFERENCE throw then loop
    row XOBJECT-RESOURCES @ dup STR:LEN 0= if drop s PAGE-STATE-RESOURCES @ then {: resources:str :}
    ref resources row XOBJECT-TRANSFORM @ row XOBJECT-BOUNDS @ ;
-: FORM-START ( ^page-state str PDF-GRAPHICS:matrix box [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] ^ARENA:arena -- ^page-state PDF-GRAPHICS:matrix )
-   {: parent:^ resources:str transform:PDF-GRAPHICS:matrix bounds:box paint a:^ :}
+: FORM-START ( ^page-state str PDF-GRAPHICS:matrix box n [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] ^ARENA:arena -- ^page-state PDF-GRAPHICS:matrix )
+   {: parent:^ resources:str transform:PDF-GRAPHICS:matrix bounds:box opening:n paint a:^ :}
    parent PAGE-STATE-INDEX @ {: ix:^ :}
    ix resources parent PAGE-STATE-ANCESTORS @ parent PAGE-STATE-SCOPES @ parent PAGE-STATE-OWNER @ a NEW {: s:^ :}
    parent PAGE-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
@@ -736,14 +741,14 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    s PAGE-STATE-PAINT-PATH @ {: path:^ :}
    g PDF--TEXT-TEXT--STATE:PAINT {: style:^ :} g PDF--TEXT-TEXT--STATE:CTM @ {: ctm:PDF-GRAPHICS:matrix :}
    path style ctm 8 paint execute
-   ctm bounds BOX-UNMAKE path style paint PDF-GRAPHICS:CLIP-BOX
+   ctm bounds BOX-UNMAKE path style [: drop opening paint execute ;] PDF-GRAPHICS:CLIP-BOX
    s ctm ;
 : FORM-DONE ( ^page-state PDF-GRAPHICS:matrix [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
    {: s:^ ctm:PDF-GRAPHICS:matrix paint :}
    s PAGE-STATE-PAINT-PATH @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT ctm 16 paint execute ;
 : FORM-IN ( ^page-state PDF:reference str PDF-GRAPHICS:matrix box [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] ^ARENA:arena -- )
    {: parent:^ ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box dispatch paint a:^ :}
-   parent resources transform bounds paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
+   parent resources transform bounds 0 paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
    s PAGE-STATE-INDEX @ ref [: s dispatch execute ;] PDF-CONTENT:STREAM-OPERATORS
    s dispatch a CLOSE s ctm paint FORM-DONE ;
 : FORM-WITH ( ^xobject ^page-state [ ^page-state PDF:reference str PDF-GRAPHICS:matrix box ^ARENA:arena -- ] -- )
@@ -897,13 +902,18 @@ private
    mode 2 = if s NEXT-LINE then
    o [: s z sink SHOW-PIECE ;] PDF-CONTENT:STREAM-EACH
    z STREAMING-POSITION @ n <> z STREAMING-ACTIVE @ or if PDF:E-SYNTAX throw then ;
+: PAGE-SCOPE ( ^page-state n [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
+   {: s:^ flags:n paint :}
+   s PAGE-STATE-PAINT-PATH @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT
+   PDF-GRAPHICS:IDENTITY flags paint execute ;
 : FORM-STREAMED ( ^page-state PDF:reference str PDF-GRAPHICS:matrix box ^ARENA:arena [ str ^PDF-CONTENT:stream ^page-state -- ] [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] str -- )
    {: parent:^ ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box a:^ dispatch closing paint grouped:str :}
-   parent resources transform bounds paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
+   grouped parent GROUP-PART? {: part:bool :}
+   parent resources transform bounds part if 32 else 0 then paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
    grouped STR:LEN 0<> if grouped s FORM-GROUP then
    s a STREAM-INIT
    s PAGE-STATE-INDEX @ ref [: s dispatch execute ;] PDF-CONTENT:FORM-OPERATORS-STREAMED
-   s closing a CLOSE s ctm paint FORM-DONE ;
+   s closing a CLOSE part if s 64 paint PAGE-SCOPE then s ctm paint FORM-DONE ;
 : MARKED? ( str -- bool )
    {: op:str :}
    op s" BMC" STR:= op s" BDC" STR:= or op s" MP" STR:= or op s" DP" STR:= or ;
@@ -1352,7 +1362,7 @@ private
    \ The typographic ascent/descent box is centered in the field rectangle;
    \ this is the generated appearance's baseline, rather than a guessed glyph box.
    y0 y1 f+ 2.0 f/ size ascent descent f+ f* 2000.0 f/ f- {: baseline:r :}
-   parent resources PDF-GRAPHICS:IDENTITY rect paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
+   parent resources PDF-GRAPHICS:IDENTITY rect 0 paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
    a PDF-CONTENT:OPERANDS {: none:^ :}
    s" BT" none s resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP
    s" Tf" check execute name resources resolve execute dup 0< if PDF:E-REFERENCE throw then s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:FONT !
@@ -1389,10 +1399,6 @@ private
 : MISSING ( str box ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ str -- ] -- )
    {: raw:str rect:box s:^ resolve sink paint check :} ARENA:NEW {: a:^ :}
    [: raw rect s resolve sink paint check a MISSING-IN ;] [: a ARENA:RELEASE ;] finally ;
-: PAGE-SCOPE ( ^page-state n [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
-   {: s:^ flags:n paint :}
-   s PAGE-STATE-PAINT-PATH @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT
-   PDF-GRAPHICS:IDENTITY flags paint execute ;
 : STREAMED-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] bool ^ARENA:arena -- )
    {: ix:^ p:^ resolve sink paint images check strict:bool a:^ :}
    a ARENA:ALLOCATOR 0 [type] PDF:reference VEC:NEW {: path:^ :}
@@ -1408,6 +1414,9 @@ public
 \ input is delivered in even chunks (except the final chunk of a string).
 \ The operator check runs before any of its effects, including nested Forms.
 \ The image callback also borrows the current paint style (for stencils).
+\ Besides a path's flags (PDF-GRAPHICS:ARITY) the paint callback gets 8 and 16
+\ where a scope opens and closes, and 32 and 64 where a group drawn in part does:
+\ 32 with the path that clips it, in the style whose fill alpha it is drawn with.
 : PAGE-VISIT-PAINTED ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] -- )
    {: ix:^ p:^ resolve sink paint images check :} ARENA:NEW {: a:^ :}
    [: ix p resolve sink paint images check true a STREAMED-IN ;] [: a ARENA:RELEASE ;] finally ;

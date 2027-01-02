@@ -2,6 +2,10 @@
 \ compact tile palette. Only overlapping pixels have additional counterfactual
 \ contributions. Tiles with a varied non-text backdrop allocate RGB samples;
 \ flat backgrounds use one color. Nothing is retained by render-only callers.
+\ A group's visibility holds four channels and counts no glyph: one opened on the
+\ page's surface is painted by GROUP-SOURCE into its own tiles and ended by
+\ GROUP-END; one opened on a clear surface of its own is painted as a page is, by
+\ PAINT and SOURCE, and merged by MERGE.
 require src/lib/pdf.f
 require src/lib/raster.f
 require src/lib/arena.f
@@ -104,10 +108,10 @@ public
 : VISIBLE? ( ^visibility n -- bool )
    {: v:^ id:n :} v VISIBILITY-COUNTS @ id VEC:AT @ 0 > ;
 private
-: ADD-TILE ( ^visibility -- ^tile )
-   {: v:^ :} v VISIBILITY-AL @ {: al:^ :}
+: ADD-TILE ( ^visibility bool -- ^tile )
+   {: v:^ sources:bool :} v VISIBILITY-AL @ {: al:^ :}
    v VISIBILITY-TRACKED @ if PIXEL-BYTES else 0 then {: owners:n :}
-   v VISIBILITY-GROUP @ if PIXELS 4 * else 0 then {: source:n :}
+   sources if PIXELS 4 * else 0 then {: source:n :}
    al TILE-BYTES owners + source + ALLOC:BYTES drop >TILE {: t:^ :}
    v VISIBILITY-GROUP @ t TILE-RGBA !
    owners 0<> if t BYTE-VIEW TILE-BYTES + t TILE-OWNERS !
@@ -329,7 +333,7 @@ private
    {: v:^ slot:^ index:n id:n source:n alpha:n original:n final:n :}
    slot @ MATCH nullable
       none OF id 0<> final original <> and if
-         v ADD-TILE dup NULLABLE:SOME slot ! {: t:^ :}
+         v false ADD-TILE dup NULLABLE:SOME slot ! {: t:^ :}
          v t index original BACKDROP! v t index original COUNTER! v t index id true PRIMARY-ADD then
       ENDOF
       some OF {: t:^ :}
@@ -340,15 +344,21 @@ private
    ;MATCH ;
 : SAMPLE ( str n n n n n n ^visibility ^nullable<tile> -- )
    {: pixels:str x:n y:n w:n h:n stride:n id:n v:^ slot:^ :}
-   v VISIBILITY-RASTER @ RASTER:PIXELS {: original:str ww:n hh:n row:n :}
+   v VISIBILITY-RASTER @ RASTER:PIXELS {: original:str ww:n hh:n row:n :} v VISIBILITY-GROUP @ {: group:bool :}
    h 0 ?do w 0 ?do
       pixels STR:DATA j stride * i 4 * + + {: sample:^ :} sample 3 + c@ {: alpha:n :}
       alpha 0<> if
          x i + {: px:n :} y j + {: py:n :}
          original STR:DATA py row * px 4 * + + {: pixel:^ :}
-         sample RGB@ {: source:n :} pixel RGB@ {: before:n :}
-         source before alpha RASTER:OVER-RGB {: final:n :}
-         v slot px py PIXEL id source alpha before final UPDATE-PIXEL final pixel RGB!
+         group if
+            sample LE:U32@ {: source:n :} pixel LE:U32@ {: before:n :}
+            source before alpha RASTER:OVER-RGBA {: final:n :}
+            v slot px py PIXEL id source alpha before final UPDATE-PIXEL final >U32 pixel LE:U32!
+         else
+            sample RGB@ {: source:n :} pixel RGB@ {: before:n :}
+            source before alpha RASTER:OVER-RGB {: final:n :}
+            v slot px py PIXEL id source alpha before final UPDATE-PIXEL final pixel RGB!
+         then
       then
    loop loop
    v VISIBILITY-RASTER @ x y w h RASTER:DIRTY
@@ -414,7 +424,7 @@ private
    slot @ MATCH nullable
       some OF ENDOF
       none OF
-         g ADD-TILE {: t:^ :} t NULLABLE:SOME slot !
+         g true ADD-TILE {: t:^ :} t NULLABLE:SOME slot !
          y SIDE / g VISIBILITY-COLS @ * x SIDE / + g VISIBILITY-TOUCHED @ VEC:PUSH ! t
       ENDOF
    ;MATCH ;
@@ -457,19 +467,25 @@ private
    else drop then
    t index HEAD@ 0= if v t index id true PRIMARY-ADD v t index baseline COUNTER!
    else v t index id baseline true EXTRA-ADD then ;
-: ON-BACKDROP ( n n -- n )
-   {: source:n backdrop:n :} source $FFFFFF and backdrop source 24 rshift RASTER:OVER-RGB ;
+: ON-BACKDROP ( n n ^tile -- n )
+   {: source:n backdrop:n t:^ :} source 24 rshift {: alpha:n :}
+   t TILE-RGBA @ if source backdrop alpha RASTER:OVER-RGBA
+   else source $FFFFFF and backdrop alpha RASTER:OVER-RGB then ;
+\ A group's premultiplied colour, scaled to the part of it that is drawn.
+: PART ( n n -- n ) {: color:n cover:n :} 0 color 255 cover - RASTER:OVER-RGBA ;
 : MERGE-WITNESS ( ^visibility ^tile n n n n n -- )
    {: v:^ t:^ index:n id:n absent:n before:n final:n :}
-   absent before ON-BACKDROP {: baseline:n :}
+   absent before t ON-BACKDROP {: baseline:n :}
    baseline final <> if v t index id baseline WITNESS+ then ;
-: MERGE-PRIOR ( ^visibility ^tile n n n -- )
-   {: v:^ t:^ index:n source:n final:n :}
+\ The glyphs seen before a source, under it; backdrop is the pixel without any.
+: MERGE-PRIOR ( ^visibility ^tile n n n n -- )
+   {: v:^ t:^ index:n source:n backdrop:n final:n :}
    t index PRIMARY-ID 0<> if
-      source t index COUNTER@ ON-BACKDROP {: after:n :}
+      source t index COUNTER@ t ON-BACKDROP {: after:n :} v t index backdrop BACKDROP!
       after final = if v t index true PRIMARY-DROP else v t index after COUNTER! then
    else
-      v t index 0 source $FFFFFF and source 24 rshift final UPDATE-EXTRAS
+      v t index backdrop BACKDROP!
+      v t index 0 t TILE-RGBA @ if source else source $FFFFFF and then source 24 rshift final UPDATE-EXTRAS
    then ;
 : NORMALIZE ( ^visibility ^tile n -- )
    {: v:^ t:^ index:n :}
@@ -477,38 +493,51 @@ private
       t ix EXTRA-GET {: next:n id:n baseline:n :}
       next 0= if v t index 0 ix false EXTRA-DROP drop v t index id false PRIMARY-ADD v t index baseline COUNTER! then
    else drop then v t EXTRA-CLEAN ;
-: MERGE-INK ( ^visibility ^tile ^tile n n n n -- )
-   {: v:^ dst:^ src:^ index:n source:n before:n final:n :}
-   dst index HAS-INK? if dst index BACKDROP@
-   else before v dst index before BACKDROP! then {: backdrop:n :}
+\ The glyph on top at a pixel, 0 without any.
+: INK-ID ( ^tile n -- n )
+   {: t:^ index:n :} t index PRIMARY-ID dup 0<> if exit then drop
+   t index HEAD@ dup 0<> if t swap EXTRA-GET drop nip then ;
+\ A group's pixel, `source` as drawn, and each glyph's absence from it. Where the
+\ group's ink hides the same ink, none is missed alone: its glyph stands for both.
+: MERGE-INK ( ^visibility ^tile ^tile n n n n n -- )
+   {: v:^ dst:^ src:^ index:n source:n cover:n before:n final:n :}
+   src index HAS-INK? if src index BACKDROP@ cover PART else source then
+   dst index HAS-INK? if dst index BACKDROP@ else before then dst ON-BACKDROP {: backdrop:n :}
    final backdrop = if v dst index CLEAR-PIXEL exit then
-   v dst index source final MERGE-PRIOR
+   v dst index source backdrop final MERGE-PRIOR
    src index PRIMARY-ID dup 0<> if
-      {: id:n :} v dst index id src index COUNTER@ before final MERGE-WITNESS
+      {: id:n :} v dst index id src index COUNTER@ cover PART before final MERGE-WITNESS
    else drop
       src index HEAD@ begin dup 0<> while src swap EXTRA-GET {: next:n id:n baseline:n :}
-         v dst index id baseline before final MERGE-WITNESS next
+         v dst index id baseline cover PART before final MERGE-WITNESS next
       repeat drop
    then
-   v dst index NORMALIZE ;
-: MERGE-TILE ( ^visibility ^tile n n n n -- )
-   {: v:^ src:^ x:n y:n w:n h:n :}
+   v dst index NORMALIZE
+   dst index HAS-INK? src index INK-ID 0= or if exit then
+   v dst index src index INK-ID true PRIMARY-ADD v dst index backdrop COUNTER! ;
+\ A group's tile, its pixels as drawn, onto the destination's surface and glyphs.
+\ covers tells how much of each was drawn, all of it when empty.
+: MERGE-TILE ( ^visibility ^tile str str n n n n -- )
+   {: v:^ src:^ pixels:str covers:str x:n y:n w:n h:n :} v VISIBILITY-GROUP @ {: group:bool :}
    v x SIDE / y SIDE / TILE-SLOT {: slot:^ :}
    v VISIBILITY-RASTER @ RASTER:PIXELS {: raw:str ww:n hh:n stride:n :}
    h 0 ?do w 0 ?do
-      j SIDE * i + {: index:n :} src SOURCE-BYTES index 4 * + LE:U32@ {: source:n :}
-      source 24 rshift 0<> if
+      j SIDE * i + {: index:n :} pixels STR:DATA index 4 * + LE:U32@ {: source:n :}
+      source 24 rshift {: alpha:n :}
+      alpha 0<> if
+         covers STR:LEN 0= if 255 else covers STR:DATA index + c@ then {: cover:n :}
          raw STR:DATA y j + stride * x i + 4 * + + {: pixel:^ :}
-         pixel RGB@ {: before:n :} source before ON-BACKDROP {: final:n :}
+         group if pixel LE:U32@ else pixel RGB@ then {: before:n :}
+         group if source before alpha RASTER:OVER-RGBA else source $FFFFFF and before alpha RASTER:OVER-RGB then {: final:n :}
          slot @ NULLABLE:NONE = src index HAS-INK? and if
-            v ADD-TILE NULLABLE:SOME slot !
+            v false ADD-TILE NULLABLE:SOME slot !
          then
          slot @ MATCH nullable
             none OF ENDOF
             some OF {: t:^ :}
-               t index HAS-INK? src index HAS-INK? or if v t src index source before final MERGE-INK then
+               t index HAS-INK? src index HAS-INK? or if v t src index source cover before final MERGE-INK then
             ENDOF
-         ;MATCH final pixel RGB!
+         ;MATCH group if final >U32 pixel LE:U32! else final pixel RGB! then
       then
    loop loop
    v VISIBILITY-RASTER @ x y w h RASTER:DIRTY
@@ -517,11 +546,21 @@ private
    ;MATCH ;
 : GROUP-COMMIT-TILE ( ^visibility ^tile n n n n nullable<visibility> -- )
    {: g:^ tile:^ x:n y:n w:n h:n destination:nullable<visibility> :}
+   tile SOURCE-BYTES SIDE SIDE * 4 * >str {: pixels:str :}
    destination MATCH nullable
-      none OF g VISIBILITY-RASTER @ tile SOURCE-BYTES SIDE SIDE * 4 * >str x y w h SIDE 4 * RASTER:OPAQUE-OVER ENDOF
-      some OF {: v:^ :} v tile x y w h MERGE-TILE ENDOF
+      none OF g VISIBILITY-RASTER @ pixels x y w h SIDE 4 * RASTER:OPAQUE-OVER ENDOF
+      some OF {: v:^ :} v tile pixels s" " x y w h MERGE-TILE ENDOF
    ;MATCH ;
 public
+\ Draw one tile of a group painted on a surface of its own onto destination's. Its
+\ rows of 32 pixels are as drawn, each scaled by its byte of covers; a glyph is
+\ seen where the destination would show otherwise without it.
+: MERGE ( str str n n n n ^visibility ^visibility -- )
+   {: pixels:str covers:str x:n y:n w:n h:n g:^ destination:^ :}
+   g x SIDE / y SIDE / TILE-SLOT @ MATCH nullable
+      none OF pixels x y w h SIDE 4 * 0 destination SOURCE ENDOF
+      some OF {: t:^ :} destination t pixels covers x y w h MERGE-TILE ENDOF
+   ;MATCH ;
 \ Merge each touched tile exactly once, then return all text-object scratch.
 : GROUP-END ( ^visibility nullable<visibility> -- )
    {: g:^ destination:nullable<visibility> :}

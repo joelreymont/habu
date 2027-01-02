@@ -31,7 +31,10 @@ ENUM text-object closed open drawing ;ENUM
 \ once, `held` when its samples are kept too. They are kept from its second drawing
 \ on, so an image drawn once costs nothing, and only while no other is drawn: at most
 \ as many as the page has pixels, as the image's own or, when it has more, as the
-\ page's pixels it falls on, which serve where its matrix is the same.
+\ page's pixels it falls on, which serve where its matrix is the same. A group's
+\ surface has the page's pixels, so they serve there too, and their arena is of the
+\ page's, `owner`, not the group's. `top`, whether the image lies on the raster as it
+\ was painted, is of one surface alone.
 ENUM hold-state new met held ;ENUM
 STRUCTURE piece DERIVE addr
    FIELD from n
@@ -46,6 +49,7 @@ STRUCTURE hold DERIVE addr
    FIELD fill PDF-GRAPHICS:colour
    FIELD matrix PDF-GRAPHICS:matrix
    FIELD top bool
+   FIELD owner ^ARENA:arena
    FIELD arena nullable<ARENA:arena>
    FIELD samples ^VEC:vector<u8>
    FIELD pieces ^VEC:vector<piece>
@@ -75,7 +79,18 @@ STRUCTURE page OPAQUE DERIVE addr
    FIELD y r
    FIELD start-x r
    FIELD start-y r
+   FIELD ids nullable<PDF-VISIBILITY:visibility>
+   FIELD outer ^page
+   FIELD alpha r
+   FIELD left n
+   FIELD top n
+   FIELD right n
+   FIELD bottom n
 ;STRUCTURE
+\ A group drawn in part is painted on a clear surface of its own: `raster`, and
+\ `visibility` of it, are then the group's. `outer` keeps the page as it was, which
+\ the group is drawn on at its end, its alpha and the tiles it may reach beside it.
+\ `ids` is the page's own visibility, which counts the glyphs of every group.
 private
 CAST: >PAGE ( ^u8 -- ^page )
 : MATRIX ( ^RASTER:surface PDF-GRAPHICS:matrix -- )
@@ -205,7 +220,7 @@ GROUP-SIDE GROUP-ROW * constant GROUP-BYTES
    ARENA:NEW {: a:^ :}
    [: p style even id left top right bottom a GROUP-TILES ;] [: a ARENA:RELEASE ;] finally ;
 : GLYPH-ID ( ^page -- n )
-   PAGE-VISIBILITY @ MATCH nullable
+   PAGE-IDS @ MATCH nullable
       none OF 0 ENDOF some OF PDF-VISIBILITY:GLYPH ENDOF ;MATCH ;
 : INSIDE? ( ^page -- bool )
    PAGE-TEXT @ MATCH text-object
@@ -246,12 +261,65 @@ GROUP-SIDE GROUP-ROW * constant GROUP-BYTES
    ax x1 f= ay y0 f= and bx x0 f= and by y1 f= and
    ax x0 f= ay y1 f= and bx x1 f= and by y0 f= and or ;
 \ `clipped` is the depth, from 1, of the outermost scope whose clip may cut the raster.
+: CLIPS ( ^PDF-GRAPHICS:path ^page -- )
+   {: path:^ p:^ :}
+   p PAGE-CLIPPED @ 0= if path p COVERS? 0= if p PAGE-DEPTH @ 1+ p PAGE-CLIPPED ! then then ;
 : CUT ( ^PDF-GRAPHICS:path ^page -- )
    {: path:^ p:^ :}
    path PDF-GRAPHICS:CLIP dup 0= if drop p PAGE-RASTER @ RASTER:PATH exit then {: clip:n :}
-   p PAGE-CLIPPED @ 0= if path p COVERS? 0= if p PAGE-DEPTH @ 1+ p PAGE-CLIPPED ! then then
-   p PAGE-RASTER @ clip 2 = false RASTER:CLIP ;
+   path p CLIPS p PAGE-RASTER @ clip 2 = false RASTER:CLIP ;
 : PAINTED ( ^page -- ) false swap PAGE-HOLD @ HOLD-TOP ! ;
+: GROUP-OPEN ( ^page r -- )
+   {: p:^ alpha:r :}
+   p PAGE-RASTER @ false RASTER:BOUNDS {: x:n y:n w:n h:n :}
+   p PAGE-ARENA @ ARENA:NEW-IN {: a:^ :}
+   a ARENA:ALLOCATOR [type] page ALLOC:NEW {: outer:^ :} p @ outer !
+   p PAGE-WIDTH @ p PAGE-HEIGHT @ a RASTER:OPEN {: s:^ :}
+   s p PAGE-RASTER ! a p PAGE-ARENA ! outer p PAGE-OUTER ! alpha p PAGE-ALPHA !
+   x GROUP-SIDE / p PAGE-LEFT ! y GROUP-SIDE / p PAGE-TOP !
+   x w + GROUP-SIDE 1- + GROUP-SIDE / p PAGE-RIGHT ! y h + GROUP-SIDE 1- + GROUP-SIDE / p PAGE-BOTTOM !
+   NULLABLE:NONE p PAGE-TEXT-GROUP ! 0 p PAGE-CLIPPED ! p PAINTED
+   p PAGE-VISIBILITY @ NULLABLE:NONE <> if s a true PDF-VISIBILITY:GROUP-OPEN NULLABLE:SOME p PAGE-VISIBILITY ! then ;
+: CLEAR-TILE? ( str n n n n n -- bool )
+   {: raw:str stride:n x:n y:n w:n h:n :}
+   h 0 ?do raw STR:DATA y i + stride * x 4 * + + {: row:^ :}
+      w 0 ?do row i 4 * + LE:U32@ 0<> if false unloop unloop exit then loop
+   loop true ;
+\ A group's tile at x y as the page shows it, in bytes: scaled by its alpha and the
+\ page's clip, which are in covers.
+: GROUP-PART ( ^page ^page n n n n str str -- )
+   {: p:^ outer:^ x:n y:n w:n h:n bytes:str covers:str :}
+   0 bytes STR:DATA GROUP-BYTES SPAN:MAKE SPAN:FILL 0 covers STR:DATA GROUP-SIDE GROUP-SIDE * SPAN:MAKE SPAN:FILL
+   outer PAGE-RASTER @ {: s:^ :}
+   s PDF-GRAPHICS:IDENTITY MATRIX s RASTER:PATH s x s>f y s>f w s>f h s>f RASTER:RECT
+   s x y w h [: s 0.0 0.0 0.0 p PAGE-ALPHA @ RASTER:COLOUR s false true RASTER:FILL ;]
+   [: covers x y SHAPE-LAYER ;] RASTER:COVERAGE s RASTER:PATH
+   p PAGE-RASTER @ RASTER:PIXELS {: raw:str ww:n hh:n stride:n :}
+   h 0 ?do w 0 ?do
+      raw STR:DATA y j + stride * x i + 4 * + + LE:U32@ {: color:n :}
+      color 0<> if 0 color 255 covers STR:DATA j GROUP-SIDE * i + + c@ - RASTER:OVER-RGBA
+         >U32 bytes STR:DATA j GROUP-ROW * i 4 * + + LE:U32! then
+   loop loop ;
+: GROUP-DRAWN ( ^page ^page n n str str -- )
+   {: p:^ outer:^ x:n y:n bytes:str covers:str :}
+   p PAGE-WIDTH @ x - GROUP-SIDE min {: w:n :} p PAGE-HEIGHT @ y - GROUP-SIDE min {: h:n :}
+   p PAGE-RASTER @ RASTER:PIXELS {: raw:str ww:n hh:n stride:n :}
+   raw stride x y w h CLEAR-TILE? if exit then
+   p outer x y w h bytes covers GROUP-PART
+   outer PAGE-VISIBILITY @ MATCH nullable
+      none OF outer PAGE-RASTER @ bytes x y w h GROUP-ROW RASTER:OPAQUE-OVER ENDOF
+      some OF {: v:^ :} p PAGE-VISIBILITY @ MATCH nullable
+         none OF PDF:E-SYNTAX throw ENDOF
+         some OF {: g:^ :} bytes covers x y w h g v PDF-VISIBILITY:MERGE ENDOF ;MATCH ENDOF
+   ;MATCH ;
+: GROUP-CLOSE ( ^page -- )
+   {: p:^ :} p PAGE-OUTER @ {: outer:^ :} p PAGE-ARENA @ {: a:^ :}
+   a ARENA:ALLOCATOR GROUP-BYTES ALLOC:BYTES >str {: bytes:str :}
+   a ARENA:ALLOCATOR GROUP-SIDE GROUP-SIDE * ALLOC:BYTES >str {: covers:str :}
+   p PAGE-BOTTOM @ p PAGE-TOP @ ?do p PAGE-RIGHT @ p PAGE-LEFT @ ?do 0 TASK:HALT-UNWIND
+      p outer i GROUP-SIDE * j GROUP-SIDE * bytes covers GROUP-DRAWN
+   loop loop
+   outer @ p ! p PAINTED a ARENA:RELEASE ;
 \ ---- a dashed path that goes over itself ------------------------------------------
 
 \ Cairo lays a path's dashes by steps rounded to 1/256 of a pixel, so those of a line
@@ -404,6 +472,8 @@ public
    {: path:^ style:^ ctm:PDF-GRAPHICS:matrix flags:n p:^ :} p PAGE-RASTER @ {: s:^ :}
    flags 8 = if p SCOPE-OPEN s RASTER:SAVE exit then
    flags 16 = if p SCOPE-CLOSE s RASTER:RESTORE exit then
+   flags 64 = if p GROUP-CLOSE exit then
+   flags 32 = if path p PATH path p CLIPS s false true RASTER:CLIP p style PDF--GRAPHICS-STYLE:FILL-ALPHA @ GROUP-OPEN s RASTER:PATH exit then
    p INSIDE? if PDF:E-STREAM-FORM throw then 0 TASK:HALT-UNWIND
    path p PATH path PDF-GRAPHICS:CLIP {: clip:n :}
    flags 1 and 0<> {: stroke:bool :}
@@ -583,7 +653,7 @@ private
    a ARENA:ALLOCATOR [type] page ALLOC:NEW {: render:^ :}
    ix render PAGE-INDEX ! s render PAGE-RASTER ! a FONT:OUTLINE render PAGE-OUTLINE !
    a ARENA:ALLOCATOR [type] hold ALLOC:NEW render PAGE-HOLD !
-   construct hold-state new render PAGE-HOLD @ HOLD-STATE ! NULLABLE:NONE render PAGE-HOLD @ HOLD-ARENA !
+   a render PAGE-HOLD @ HOLD-OWNER ! construct hold-state new render PAGE-HOLD @ HOLD-STATE ! NULLABLE:NONE render PAGE-HOLD @ HOLD-ARENA !
    a render PAGE-ARENA ! construct text-object closed render PAGE-TEXT !
    a ARENA:ALLOCATOR 0 [type] n VEC:NEW render PAGE-FORMS !
    w render PAGE-WIDTH ! h render PAGE-HEIGHT !
@@ -612,10 +682,10 @@ public
    rw rh a OPEN-IN ;
 : OPEN-VISIBLE ( ^PDF:index ^PDF:page ^PDF-FONT:fonts n ^ARENA:arena -- ^page )
    {: ix:^ p:^ fonts:^ maximum:n a:^ :} ix p fonts maximum a OPEN {: render:^ :}
-   render PAGE-RASTER @ a PDF-VISIBILITY:OPEN NULLABLE:SOME render PAGE-VISIBILITY ! render ;
+   render PAGE-RASTER @ a PDF-VISIBILITY:OPEN NULLABLE:SOME dup render PAGE-IDS ! render PAGE-VISIBILITY ! render ;
 : SURFACE ( ^page -- ^RASTER:surface ) PAGE-RASTER @ ;
 : VISIBLE? ( ^page n -- bool )
-   {: p:^ id:n :} p PAGE-VISIBILITY @ MATCH nullable
+   {: p:^ id:n :} p PAGE-IDS @ MATCH nullable
       none OF PDF:E-STREAM-FORM throw ENDOF some OF id PDF-VISIBILITY:VISIBLE? ENDOF ;MATCH ;
 private
 : TILE ( str n n n n PDF-GRAPHICS:matrix r ^page -- )
@@ -684,7 +754,7 @@ private
    [: image m fill p x y w h a PLACED ;] [: a ARENA:RELEASE ;] finally ;
 : KEEP ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^page -- )
    {: image:PDF-TEXT:image m:PDF-GRAPHICS:matrix style:^ p:^ :} p PAGE-HOLD @ {: k:^ :}
-   p PAGE-ARENA @ ARENA:NEW-IN {: a:^ :} a NULLABLE:SOME k HOLD-ARENA !
+   k HOLD-OWNER @ ARENA:NEW-IN {: a:^ :} a NULLABLE:SOME k HOLD-ARENA !
    a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES k HOLD-SAMPLES ! al 0 [type] piece VEC:NEW k HOLD-PIECES !
    style PDF--GRAPHICS-STYLE:FILL {: fill:^ :}
    image p SMALL? if p PAGE-INDEX @ image fill [: k PIECE+ ;] PDF-IMAGE:TILES else image m fill p PLACE then

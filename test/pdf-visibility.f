@@ -247,6 +247,94 @@ STRUCTURE paint-case DERIVE addr
    g NULLABLE:NONE PDF-VISIBILITY:GROUP-END
    c2 c1 f2 BLEND 255 a2 a1 f2 BLEND BLEND s 0 0 GRAY@ = ;
 : GROUP? ( -- bool ) ARENA:NEW {: a:^ :} [: a GROUP-PROPERTY ;] [: a ARENA:RELEASE ;] finally ;
+: BLEND4 ( n n -- n )
+   {: source:n dest:n :} source 24 rshift {: alpha:n :}
+   0 4 0 ?do source i 8 * rshift 255 and dest i 8 * rshift 255 and alpha BLEND i 8 * lshift or loop ;
+: SCALED ( n n -- n )
+   {: color:n cover:n :} 0 4 0 ?do 0 color i 8 * rshift 255 and 255 cover - BLEND i 8 * lshift or loop ;
+\ One pixel's painting: a colour over what is there for glyph id, no glyph for 0;
+\ or the start of a group; or its end, drawn to the part `value` of 255.
+ENUM layer-step ink start end ;ENUM
+STRUCTURE layer-op DERIVE addr
+   FIELD step layer-step FIELD value n FIELD id n
+;STRUCTURE
+\ The page's colour and each open group's after the first n steps, without glyph
+\ omit; 0 omits every glyph and -1 none.
+: LAYER-REPLAY ( ^VEC:vector<layer-op> n n ^VEC:vector<n> -- )
+   {: ops:^ count:n omit:n stack:^ :} stack 0 VEC:RESIZE-N $FFFFFFFF stack VEC:PUSH !
+   count 0 ?do ops i VEC:AT {: op:^ :} op LAYER-OP-VALUE @ {: value:n :}
+      stack VEC:COUNT 1- {: top:n :} op LAYER-OP-ID @ {: id:n :}
+      op LAYER-OP-STEP @ MATCH layer-step
+         ink OF omit 0= if id 0= else id omit <> then if value stack top VEC:AT @ BLEND4 stack top VEC:AT ! then ENDOF
+         start OF 0 stack VEC:PUSH ! ENDOF
+         end OF stack top VEC:AT @ value SCALED {: drawn:n :} stack top VEC:RESIZE-N
+            drawn stack top 1- VEC:AT @ BLEND4 stack top 1- VEC:AT ! ENDOF
+      ;MATCH
+   loop ;
+: LAYER-AT ( ^VEC:vector<layer-op> n n n ^VEC:vector<n> -- n )
+   {: ops:^ count:n omit:n level:n stack:^ :} ops count omit stack LAYER-REPLAY stack level VEC:AT @ ;
+\ Whether the ink of step `at` is seen at the end: never, where it lies, did all
+\ the text or the glyph alone leave the same colour. A glyph whose own ink, or its
+\ group's, hides the same ink may stand for both: 1, where 2 is seen and 0 not.
+: LAYER-SEEN ( ^VEC:vector<layer-op> n ^VEC:vector<n> -- n )
+   {: ops:^ at:n stack:^ :} ops at VEC:AT LAYER-OP-ID @ {: id:n :}
+   ops at -1 stack LAYER-REPLAY 2 stack VEC:COUNT 1-
+   ops VEC:COUNT at ?do {: seen:n level:n :}
+      ops i 1+ -1 stack LAYER-REPLAY
+      stack VEC:COUNT 1- level < {: merged:bool :} merged if level 1- else level then {: now:n :}
+      ops i 1+ -1 now stack LAYER-AT {: all:n :}
+      ops i 1+ 0 now stack LAYER-AT all = if 0 now unloop drop exit then
+      ops i 1+ id now stack LAYER-AT all = if
+         i at = merged or seen 1 = or if 1 else 0 now unloop drop exit then
+      else seen then now
+   loop drop ;
+: PICK ( n n n -- n ) {: a:n b:n c:n :} 0 3 PROP:BETWEEN case 0 of a endof 1 of b endof 2 of c endof drop 0 255 PROP:BETWEEN 0 endcase ;
+: INK ( ^VEC:vector<layer-op> n -- )
+   {: ops:^ id:n :} 64 128 255 PICK {: alpha:n :}
+   0 0 alpha PICK alpha min {: c:n :} 0 alpha alpha PICK alpha min {: d:n :}
+   construct layer-step ink c c 8 lshift or d 16 lshift or alpha 24 lshift or id LAYER-OP-MAKE ops VEC:PUSH ! ;
+: LAYER-OPS ( ^VEC:vector<layer-op> ^PDF-VISIBILITY:visibility -- )
+   {: ops:^ v:^ :} 0 3 12 PROP:BETWEEN 0 ?do {: depth:n :}
+      0 5 PROP:BETWEEN {: kind:n :}
+      kind 0= if construct layer-step start 0 0 LAYER-OP-MAKE ops VEC:PUSH ! depth 1+
+      else kind 1 = depth 0<> and if construct layer-step end 2 128 255 PICK 0 LAYER-OP-MAKE ops VEC:PUSH ! depth 1-
+      else ops kind 3 > if 0 else v PDF-VISIBILITY:GLYPH then INK depth then then
+   loop 0 ?do construct layer-step end 2 128 255 PICK 0 LAYER-OP-MAKE ops VEC:PUSH ! loop ;
+: LAYER-PAINT ( ^VEC:vector<layer-op> ^RASTER:surface ^PDF-VISIBILITY:visibility ^ARENA:arena -- )
+   {: ops:^ s:^ v:^ a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al 4096 ALLOC:BYTES >str {: bytes:str :} al 1024 ALLOC:BYTES >str {: covers:str :}
+   al 0 [type] ^RASTER:surface VEC:NEW {: faces:^ :} s faces VEC:PUSH !
+   al 0 [type] ^PDF-VISIBILITY:visibility VEC:NEW {: views:^ :} v views VEC:PUSH !
+   ops VEC:COUNT 0 ?do ops i VEC:AT {: op:^ :} op LAYER-OP-VALUE @ {: value:n :} faces VEC:COUNT 1- {: top:n :}
+      op LAYER-OP-STEP @ MATCH layer-step
+         ink OF value >U32 bytes STR:DATA LE:U32! bytes 0 0 1 1 4 op LAYER-OP-ID @ views top VEC:AT @ PDF-VISIBILITY:SOURCE ENDOF
+         start OF 8 8 a RASTER:OPEN dup faces VEC:PUSH ! a true PDF-VISIBILITY:GROUP-OPEN views VEC:PUSH ! ENDOF
+         end OF faces top VEC:AT @ RASTER:PIXELS 2drop drop STR:DATA LE:U32@ value SCALED >U32 bytes STR:DATA LE:U32!
+            value >U8 covers STR:DATA c!
+            bytes covers 0 0 1 1 views top VEC:AT @ views top 1- VEC:AT @ PDF-VISIBILITY:MERGE
+            faces top VEC:RESIZE-N views top VEC:RESIZE-N ENDOF
+      ;MATCH
+   loop ;
+: LAYERED-IN ( ^ARENA:arena -- bool )
+   {: a:^ :} 8 8 a RASTER:OPEN {: s:^ :} s 1.0 1.0 1.0 1.0 RASTER:CLEAR
+   s a PDF-VISIBILITY:OPEN {: v:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] layer-op VEC:NEW {: ops:^ :} al 0 [type] n VEC:NEW {: stack:^ :}
+   ops v LAYER-OPS ops s v a LAYER-PAINT
+   s RASTER:PIXELS 2drop drop STR:DATA LE:U32@ ops dup VEC:COUNT -1 0 stack LAYER-AT <> if false exit then
+   ops VEC:COUNT 0 ?do ops i VEC:AT LAYER-OP-ID @ {: id:n :} id 0<> if
+      ops i stack LAYER-SEEN {: seen:n :} v id PDF-VISIBILITY:VISIBLE? {: shown:bool :}
+      seen 2 = shown 0= and seen 0= shown and or if false unloop exit then then
+   loop true ;
+: LAYERED? ( -- bool ) ARENA:NEW {: a:^ :} [: a LAYERED-IN ;] [: a ARENA:RELEASE ;] finally ;
+\ A group's black glyph on the page's: neither is missed, the group's is seen.
+: SAME-INK ( ^ARENA:arena -- )
+   {: a:^ :} 8 8 a RASTER:OPEN {: s:^ :} s 1.0 1.0 1.0 1.0 RASTER:CLEAR
+   s a PDF-VISIBILITY:OPEN {: v:^ :} a ARENA:ALLOCATOR 0 [type] layer-op VEC:NEW {: ops:^ :}
+   construct layer-step ink $FF000000 v PDF-VISIBILITY:GLYPH LAYER-OP-MAKE ops VEC:PUSH !
+   construct layer-step start 0 0 LAYER-OP-MAKE ops VEC:PUSH !
+   construct layer-step ink $FF000000 v PDF-VISIBILITY:GLYPH LAYER-OP-MAKE ops VEC:PUSH !
+   construct layer-step end 255 0 LAYER-OP-MAKE ops VEC:PUSH !
+   ops s v a LAYER-PAINT v 1 PDF-VISIBILITY:VISIBLE? TFALSE v 2 PDF-VISIBILITY:VISIBLE? TTRUE ;
 : IDENTICAL-KNOCKOUT ( ^ARENA:arena -- )
    {: a:^ :}
    16 16 a RASTER:OPEN {: s:^ :} s 1.0 1.0 1.0 1.0 RASTER:CLEAR
@@ -284,7 +372,8 @@ STRUCTURE paint-case DERIVE addr
    100 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED ! CONFIG [: SAMPLE? ;] PROP:CHECK TTRUE
    CONFIG [: OVERLAP? ;] PROP:CHECK TTRUE
    CONFIG [: GROUP? ;] PROP:CHECK TTRUE
-   ARENA:NEW {: a:^ :} [: a CASES a OVERLAP-CASES a ROUNDING-CASE a GROUP-CASES a IDENTICAL-KNOCKOUT ;] [: a ARENA:RELEASE ;] finally MEMORY-CASES OVERLAP-MEMORY GROUP-MEMORY-CASES T-REPORT ;
+   2000 CONFIG PROP-CONFIG:COUNT ! s" glyphs seen through groups" T-LABEL CONFIG [: LAYERED? ;] PROP:CHECK TTRUE T-LABEL-CLEAR
+   ARENA:NEW {: a:^ :} [: a CASES a OVERLAP-CASES a ROUNDING-CASE a GROUP-CASES a SAME-INK a IDENTICAL-KNOCKOUT ;] [: a ARENA:RELEASE ;] finally MEMORY-CASES OVERLAP-MEMORY GROUP-MEMORY-CASES T-REPORT ;
 RUN
 [then]
 ;package

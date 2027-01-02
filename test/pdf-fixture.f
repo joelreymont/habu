@@ -832,6 +832,25 @@ public
    10 v offsets OBJ+ S\" << /Type /OCG /Name (hidden) >>\nendobj\n" v +$
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 11 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 11 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+\ A page whose body may draw /A, a group that may draw /B, another. Each has
+\ Helvetica as /F1, a picture /Im, black at its left and grey at its right, and the
+\ states given; group is added to both dictionaries.
+: GROUPED-DOCUMENT ( str str str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str outer:str inner:str group:str states:str a:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :} a ARENA:ALLOCATOR 9 [type] n VEC:NEW-N {: offsets:^ :}
+   S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
+   3 v offsets OBJ+ s" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources 7 0 R /Contents 4 0 R " v +$ S\"  >>\nendobj\n" v +$
+   body 4 0 v offsets a CONTENT+
+   2 0 ?do
+      i 5 + v offsets OBJ+ s" << /Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources 7 0 R /Group << /S /Transparency " v +$
+      group v +$ s"  >> /Length " v +$ i 0= if outer else inner then {: child:str :}
+      child STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$ child v +$ S\" \nendstream\nendobj\n" v +$
+   loop
+   7 v offsets OBJ+ s" << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> /XObject << /A 5 0 R /B 6 0 R /Im 8 0 R >> /ExtGState << " v +$
+   states v +$ S\"  >> >>\nendobj\n" v +$
+   8 v offsets OBJ+ S\" << /Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray /Length 2 >>\nstream\n\x00\x80\nendstream\nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 9 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 \ Puts a name in place of each of another as long, so no offset moves.
 : RENAME ( str str str -- )
    {: bytes:str name:str new:str :} name STR:LEN new STR:LEN <> if -1 throw then

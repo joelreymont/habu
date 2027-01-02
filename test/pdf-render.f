@@ -1220,12 +1220,89 @@ EXPORT FONT:FONT>N
    \ The content starts opaque whatever the stroke's alpha outside, which comes back.
    s" 6 w 20 20 m 90 20 l S /S gs 20 90 m 90 90 l S"
    s" /T gs 6 w /Fm Do 20 90 m 90 90 l S" s" " s" 20 20 m 90 20 l S" 0 a FORM-GROUP
-   s" " s" /S gs /Fm Do" s" " child PDF:E-STREAM-FORM a FORM-GROUP
    s" " s" /Fm Do" s" /K true" child PDF:E-STREAM-FORM a FORM-GROUP
    s" 0 1 0 rg 10 10 80 80 re f .3 g 20 20 80 80 re f /S gs .11 g 60 60 80 80 re f"
    s" 0 1 0 rg 10 10 80 80 re f  /Fm Do" s" /I true /CS /DeviceGray" child 0 a FORM-GROUP
    \ A group that is not isolated has the page's space, whatever its own.
    shown s" 0 1 0 rg 10 10 80 80 re f  /Fm Do" s" /CS /DeviceGray" child 0 a FORM-GROUP ;
+\ Groups drawn in part: painted whole, then drawn once with the alpha outside.
+: GROUPED ( str str str ^ARENA:arena -- ^PDF:index )
+   {: body:str outer:str inner:str a:^ :}
+   body outer inner s" /I true" s" /H << /ca 0.5 /CA 0.5 >> /Z << /ca 0 >>" a PDF-FIXTURE:GROUPED-DOCUMENT VEC:BYTES a PDF:INDEX ;
+: SHOWS ( ^RASTER:surface n n n n n str -- )
+   {: s:^ x:n y:n red:n green:n blue:n label:str :} label T-LABEL s x y PIX red green blue RGB-NEAR TTRUE T-LABEL-CLEAR ;
+: GROUP-PARTS ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" a group drawn in part" T-LABEL [: s" /H gs /A Do" s" 0 0 9 9 re f" s" " a GROUPED a RENDER drop ;] catch {: code:n :}
+   code 0 T= T-LABEL-CLEAR code 0<> if exit then
+   s" 0 1 0 rg 0 0 100 100 re f q /H gs /A Do 0 g 150 150 40 40 re f Q 0 g 150 0 40 40 re f"
+   s" 1 0 0 rg 0 0 150 50 re f 0 0 1 rg 50 0 50 150 re f" s" " a GROUPED a RENDER {: once:^ :}
+   once 25 175 127 127 0 s" a group's red over green" SHOWS
+   once 75 175 0 127 127 s" a group's blue hides its red" SHOWS
+   once 75 75 127 127 255 s" a group's blue over paper" SHOWS
+   once 25 25 255 255 255 s" a group's empty place" SHOWS
+   once 170 30 127 127 127 s" the alpha after a group" SHOWS
+   once 170 180 0 0 0 s" the alpha before its scope" SHOWS
+   s" /H gs /A Do" s" 1 0 0 rg 0 0 100 100 re f /H gs /B Do 0 g 150 150 40 40 re f" s" 0 0 1 rg 50 50 100 100 re f" a GROUPED a RENDER {: inner:^ :}
+   inner 75 125 191 127 191 s" a group in a group over its red" SHOWS
+   inner 125 75 191 191 255 s" a group in a group over paper" SHOWS
+   inner 170 30 191 191 191 s" an alpha in a group" SHOWS
+   s" q 0 0 50 200 re W n /H gs BT /A Do ET Q" s" 0 0 1 rg 10 100 180 80 re f" s" " a GROUPED a RENDER {: cut:^ :}
+   cut 25 50 127 127 255 s" a group in the page's clip" SHOWS
+   cut 75 50 255 255 255 s" a group past the page's clip" SHOWS
+   s" /Z gs /A Do" s" 0 g 0 0 200 200 re f" s" " a GROUPED a RENDER 100 100 255 255 255 s" a group of no alpha" SHOWS ;
+\ What is known of a picture drawn before is known of the surface it was drawn on,
+\ and its samples outlast the group that kept them.
+: GROUP-PICTURES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" q /H gs /A Do Q q 200 0 0 200 0 0 cm /Im Do Q" s" q 200 0 0 200 0 0 cm /Im Do Q" s" " a GROUPED a RENDER {: after:^ :}
+   after 50 100 0 0 0 s" a picture after the same in a group" SHOWS
+   after 150 100 128 128 128 s" the grey of a picture after the same in a group" SHOWS
+   s" q 200 0 0 200 0 0 cm /Im Do Q q /H gs /A Do Q" s" q 200 0 0 200 0 0 cm /Im Do Q 1 g 0 0 200 100 re f" s" " a GROUPED a RENDER {: before:^ :}
+   before 50 50 0 0 0 s" a picture in a group after the same" SHOWS
+   before 50 150 127 127 127 s" a group's white over its picture" SHOWS
+   s" q /H gs /A Do Q 1 g 0 0 200 200 re f q 100 0 0 100 0 0 cm /Im Do Q"
+   s" q 200 0 0 200 0 0 cm /Im Do Q 0 0 1 1 re f q 200 0 0 200 0 0 cm /Im Do Q" s" " a GROUPED a RENDER {: kept:^ :}
+   kept 25 150 0 0 0 s" a picture kept in a group and drawn after it" SHOWS
+   kept 75 150 128 128 128 s" the grey of a picture kept in a group" SHOWS
+   s" q 0 0 190 200 re W n /H gs /A Do Q" s" q 0 0 100 200 re W n 200 0 0 200 0 0 cm /Im Do Q q 200 0 0 200 0 0 cm /Im Do Q" s" " a GROUPED a RENDER {: cut:^ :}
+   cut 50 100 127 127 127 s" a picture drawn in part, then whole, in a group" SHOWS
+   cut 150 100 191 191 191 s" the part of a group's picture drawn last" SHOWS
+   cut 195 100 255 255 255 s" a group's picture past the page's clip" SHOWS ;
+\ Painted through tiles or by Cairo alone a channel may differ by one.
+: SAME-PICTURE? ( str str -- bool )
+   {: a:str b:str :} a STR:LEN b STR:LEN <> if false exit then
+   a STR:LEN 0 ?do a STR:DATA i + c@ b STR:DATA i + c@ - abs 1 > if false unloop exit then loop true ;
+\ The glyphs seen on a page, as digits in the order shown.
+: SEEN-IN ( ^PDF:index ^PDF:page ^PDF-FONT:fonts ^PDF-RENDER:page str n ^ARENA:arena -- )
+   {: ix:^ p:^ fonts:^ render:^ wanted:str side:n a:^ :}
+   ix p fonts render PDF-RENDER:RENDER RASTER:PIXELS 2drop drop {: drawn:str :}
+   wanted STR:LEN 0 ?do render i 1+ PDF-RENDER:VISIBLE? if 49 else 48 then wanted STR:DATA i + c@ T= loop
+   ix p fonts side a PDF-RENDER:PAGE RASTER:PIXELS 2drop drop drawn SAME-PICTURE? TTRUE ;
+: SEEN-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n str -- )
+   {: ix:^ p:^ a:^ side:n wanted:str :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   [: ix p fonts ix p fonts side a PDF-RENDER:OPEN-VISIBLE wanted side a SEEN-IN ;] [: fonts PDF-FONT:CLOSE ;] finally ;
+: SEEN-AT ( ^PDF:index str str n ^ARENA:arena -- )
+   {: ix:^ wanted:str label:str side:n a:^ :} label T-LABEL [: ix [: ix swap a side wanted SEEN-PAGE ;] PDF:PAGES-EACH 1 T= ;] catch 0 T= T-LABEL-CLEAR ;
+: SEEN ( ^PDF:index str str ^ARENA:arena -- ) {: a:^ :} 200 a SEEN-AT ;
+: GROUP-SEEN ( ^ARENA:arena -- )
+   {: a:^ :}
+   \ A is under the group and shows through it, B is on it and C under its white.
+   s" BT /F1 40 Tf 20 100 Td (A) Tj ET q /H gs /A Do Q"
+   s" BT /F1 40 Tf 110 100 Td (C) Tj ET 1 g 0 80 200 80 re f 0 g BT /F1 40 Tf 60 100 Td (B) Tj ET" s" " a GROUPED
+   s" 101" s" glyphs under, in and on a group" a SEEN
+   s" /Z gs BT /F1 40 Tf 20 100 Td (A) Tj ET /A Do" s" BT /F1 40 Tf 60 100 Td (B) Tj ET" s" " a GROUPED
+   s" 00" s" glyphs in a group of no alpha" a SEEN
+   s" q /H gs /A Do Q 1 g 50 80 50 80 re f" s" BT /F1 40 Tf 20 100 Td (A) Tj ET /H gs /B Do"
+   s" 0 0 1 rg BT /F1 40 Tf 60 100 Td (B) Tj 60 0 Td (C) Tj ET" a GROUPED
+   s" 101" s" glyphs of a group in a group" a SEEN
+   s" 0 g 0 80 100 80 re f q 0 0 100 200 re W n /H gs /A Do Q" s" BT /F1 40 Tf 20 100 Td (A) Tj 100 0 Td (B) Tj ET" s" " a GROUPED
+   s" 00" s" black glyphs on black, and past the clip" a SEEN
+   s" /H gs /A Do" s" /H gs BT /F1 40 Tf -20 Tc 20 100 Td (AB) Tj ET 1 g 0 80 30 90 re f" s" " a GROUPED
+   s" 11" s" a text object of its own in a group" a SEEN
+   \ Over more rows of tiles than are painted at once.
+   s" /H gs /A Do" s" BT /F1 40 Tf 20 150 Td (A) Tj 0 -130 Td (B) Tj 100 0 Td (C) Tj ET 1 g 0 0 90 145 re f" s" " a GROUPED
+   s" 101" s" glyphs under a tall white in a group" 600 a SEEN-AT ;
 \ A picture and its mask show the same with and without /Interpolate.
 : SMOOTH-CASE ( str str str n ^ARENA:arena -- )
    {: label:str picture:str mask:str want:n a:^ :}
@@ -1543,7 +1620,7 @@ variable ENDED
    ix [: THREE-SHOWN drop ;] LEAVES-NONE ix [: THREE-CLOSED ;] LEAVES-NONE
    a EMBEDDED-ENDS ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a PAGE-GROUPS a FORM-GROUPS a UNSEEN-STATES a SMOOTH-CASES a MATTE-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a PAGE-GROUPS a FORM-GROUPS a GROUP-PARTS a GROUP-PICTURES a UNSEEN-STATES a SMOOTH-CASES a MATTE-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a GROUP-SEEN a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE
