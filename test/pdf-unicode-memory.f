@@ -1,6 +1,7 @@
 \ Bounded ToUnicode source spelling and retained destination bytes.
 \ Long destination/carry cases deliberately exercise permissive legacy inputs,
 \ not the standard's 512-byte destination and last-byte increment limits.
+\ A source code longer than four bytes is passed over in constant memory.
 require src/lib/pdf-cmap.f
 require src/lib/pdf.f
 require src/lib/arena.f
@@ -28,7 +29,7 @@ private
    s" 0041" count v REPEAT+ s" > endbfchar" v VEC:APPEND v VEC:BYTES ;
 : BAD-SOURCE ( str -- n )
    {: raw:str :} ARENA:NEW {: owner:^ :}
-   [: raw owner [: PDF-CMAP:PARSE drop ;] catch PDF:E-SYNTAX T= owner ARENA:PEAK ;]
+   [: raw owner PDF-CMAP:PARSE drop owner ARENA:PEAK ;]
    [: owner ARENA:RELEASE ;] finally ;
 : CASES ( ^ARENA:arena -- )
    {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: body:^ :}

@@ -47,6 +47,7 @@ EXPORT PDF-TEXT:SCOPE
 EXPORT PDF-TEXT:NAMED
 EXPORT PDF:LAYOUT
 EXPORT PDF-SFNT:LETTER-OF
+EXPORT PDF-CMAP:BLANK?
 STRUCTURE width-range OPAQUE DERIVE addr
    FIELD low n
    FIELD high n
@@ -559,6 +560,14 @@ private
    else base s" /StandardEncoding" PDF:NAME= if 1 p FACE-STANDARD-ENCODING !
    else base STR:LEN 0= if true p FACE-BUILTIN ! else exit then then then then
    file p FACE-FONT-FILE ! kind p FACE-POSTSCRIPT ! true p FACE-SIMPLE ! ;
+\ A ToUnicode is a stream (ISO 32000-2 Table 109). A name, as /Identity-H, or
+\ another object there, and a map that names no code, are as none.
+: UNICODE! ( str ^face ^fonts -- )
+   {: dict:str p:^ f:^ :} dict s" /ToUnicode" f LOOK {: raw:str :}
+   raw STR:LEN 0= if exit then raw STR:DATA raw STR:LEN 1- + c@ 82 <> if exit then
+   raw f RESOLVED dup STR:LEN 2 < if drop exit then 0 2 STR:SLICE s" <<" STR:= 0= if exit then
+   f FONTS-INDEX @ raw f CURSOR PDF:REF-OF f FONTS-OWNER @ PDF-CMAP:READ {: map:^ :}
+   map BLANK? 0= if map p FACE-UNICODE ! then ;
 : LOAD ( ^face ^fonts -- )
    {: p:^ f:^ :} p FACE-READY @ if exit then
    p FACE-VALUE @ {: dict:str :} dict s" /Subtype" f VALUE {: subtype:str :}
@@ -575,10 +584,7 @@ private
       dict p f WIDTHS dict p f METRICS! then then
 
    p f FONTS-GLYPH @ f FONTS-OWNER @ FINISH-DIFFS
-   dict s" /ToUnicode" f LOOK {: cmap:str :}
-   cmap STR:LEN 0<> if
-      f FONTS-INDEX @ cmap f CURSOR PDF:REF-OF f FONTS-OWNER @ PDF-CMAP:READ p FACE-UNICODE !
-   then true p FACE-READY ! ;
+   dict p f UNICODE! true p FACE-READY ! ;
 : FONT-AT ( ^fonts n -- ^face )
    {: f:^ id:n :} id 0< id f FONTS-FACES @ VEC:COUNT >= or if PDF:E-REFERENCE throw then f FONTS-FACES @ id VEC:AT @ ;
 \ The row of a font's value, or -1. The row of the last name, kept until the

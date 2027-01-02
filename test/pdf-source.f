@@ -1052,12 +1052,30 @@ EXPORT PDF-TEXT:PAGE-STATE-GRAPHICS
    text VEC:BYTES mapped if s" Afi😀" else s" ABC" then STR:= and ;
 : FONT-GENERATE? ( -- bool ) ARENA:NEW {: a:^ :} [: a FONT-GENERATE ;] [: a ARENA:RELEASE ;] finally ;
 
+\ The texts a damaged ToUnicode CMap gives some codes, each ended by a slash.
+: LEFT= ( str str str ^ARENA:arena -- )
+   {: raw:str codes:str expected:str a:^ :}
+   raw a PDF-CMAP:PARSE {: m:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   codes STR:LEN 0 ?do m 1 codes STR:DATA i + c@ out PDF-CMAP:APPEND-CODE s" /" out VEC:APPEND loop
+   out VEC:BYTES expected T$= ;
+: DAMAGED-CMAPS ( ^ARENA:arena -- )
+   {: a:^ :} s" a damaged ToUnicode" T-LABEL
+   s" 1 beginbfchar <41> <0041> endbfchar" s" AB" s" A//" a LEFT=
+   s" beginbfchar <41> <0041> <42> <0042>" s" AB" s" A/B/" a LEFT=
+   s" 9 beginbfchar <41> <0041> endbfchar 1 beginbfrange <42> <43> <0042> endbfrange" s" ABC" s" A/B/C/" a LEFT=
+   s" 1 beginbfrange <41><44> [<0058> /gone <0059>] endbfrange" s" ABCD" s" X//Y//" a LEFT=
+   s" 1 beginbfrange <41><42> [<0058> <0059> <005A>] <43> <43> <0043> endbfrange" s" ABC" s" X/Y/C/" a LEFT=
+   s" 3 beginbfchar <41> <D800> <42> <004200> <43> <> <44> /D <4142434445> <0045> <46> <0046> endbfchar" s" ABCDEF" s" /////F/" a LEFT=
+   s" 2 beginbfrange <42> <41> <0058> <43> <0044> <0059> <45> <45> <0045> endbfrange" s" ABCDE" s" ////E/" a LEFT=
+   s" 2 beginbfchar <41> <0041> <42> [<0043> <0044>] <45> <0045> endbfchar 1 beginbfchar <46> <0046> endbfchar" s" ABCDEF" s" A/////F/" a LEFT=
+   s" 2 beginbfchar <41> <58> <42> <000059> endbfchar" s" AB" s" X//" a LEFT=
+   s" 1 beginbfchar <41> <0041> endbfchar 1 beginbfchar <42> <00#" s" AB" s" A//" a LEFT=
+   s" 1 begincodespacerange <00> <FFFF> endcodespacerange 1 begincidrange <41> <42> 7 endcidrange 1 beginbfchar <43> <0043> endbfchar" s" AC" s" /C/" a LEFT= ;
 : CMAP-ERROR ( str n ^ARENA:arena -- bool )
    {: raw:str code:n a:^ :} raw a [: PDF-CMAP:PARSE drop ;] catch code = ;
 : CMAP-ERRORS ( ^ARENA:arena -- bool )
-   {: a:^ :}
-   s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfrange <10><12> [<0041>] endbfrange" PDF:E-SYNTAX a CMAP-ERROR
-   s" /Other usecmap" PDF:E-STREAM-FORM a CMAP-ERROR and ;
+   {: a:^ :} [: a DAMAGED-CMAPS ;] T-CASE
+   s" /Other usecmap" PDF:E-STREAM-FORM a CMAP-ERROR ;
 : CMAP-ERRORS? ( -- bool ) ARENA:NEW {: a:^ :} [: a CMAP-ERRORS ;] [: a ARENA:RELEASE ;] finally ;
 : ANSI-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-FONT:fonts ^VEC:vector<u8> -- r )
    {: raw:str g:^ m:PDF-GRAPHICS:matrix f:^ text:^ :} raw g f text PDF-FONT:SHOW+ ;
@@ -1579,6 +1597,21 @@ EXPORT PDF-FONT:FONT-WRITE
    s" x" 4 s" << /BaseEncoding /WinAnsiEncoding /Differences [66 /bullet] >>" ABC$
       s" 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar <41><0041> endbfchar" a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT
       s" A•C" s" 65 A 0 500 66 • 500 500 67 C 1000 500 " a GLYPHS= ;
+\ Spoils the check that ends an object's compressed stream.
+: SPOIL-STREAM ( str str -- )
+   {: bytes:str head:str :}
+   bytes head STR:FIND-SUB MATCH option none OF -1 throw ENDOF some OF IDX>N ENDOF ;MATCH {: at:n :}
+   bytes at bytes STR:LEN at - STR:SLICE S\" \nendstream"
+   STR:FIND-SUB MATCH option none OF -1 throw ENDOF some OF IDX>N ENDOF ;MATCH at + 1- {: last:n :}
+   bytes STR:DATA last + dup c@ 255 xor >U8 swap c! ;
+\ What a damaged stream held stays; a ToUnicode that is no stream is none.
+: DAMAGED-MAPS ( ^ARENA:arena -- )
+   {: a:^ :} s" a damaged ToUnicode stream" T-LABEL
+   ABC$ s" 2 beginbfchar <41><0058> <42><0059> endbfchar" 1 0 a PDF-FIXTURE:FONT-DOCUMENT {: doc:^ :}
+   doc VEC:BYTES S\" \n10 0 obj" SPOIL-STREAM
+   doc s" XYC" s" 65 X 0 500 66 Y 500 600 67 C 1100 700 " a GLYPHS=
+   s" BT /F1 10 Tf <41> Tj ET" s" /WinAnsiEncoding /ToUnicode /Identity-H" a ENCODED-FONT s" A" s" 65 A 0 500 " a GLYPHS=
+   s" BT /F1 10 Tf <41> Tj ET" s" /WinAnsiEncoding /ToUnicode 8 0 R" a ENCODED-FONT s" A" s" 65 A 0 500 " a GLYPHS= ;
 \ A code nothing names keeps its glyph, without text.
 : UNMAPPED-BARE ( ^ARENA:arena -- )
    {: a:^ :}
@@ -1611,7 +1644,7 @@ EXPORT PDF-FONT:FONT-WRITE
       true s" /FontFile" fields a PDF-FIXTURE:POSTSCRIPT-DOCUMENT
       s" ZA" s" 65 Z 0 500 68  500 500 66 A 1000 500 " a GLYPHS= ;
 : UNMAPPED-CASES ( -- )
-   ARENA:NEW {: a:^ :} [: a UNMAPPED-NAMED a UNMAPPED-BARE a UNMAPPED-CID ;] [: a ARENA:RELEASE ;] finally ;
+   ARENA:NEW {: a:^ :} [: a UNMAPPED-NAMED [: a DAMAGED-MAPS ;] T-CASE a UNMAPPED-BARE a UNMAPPED-CID ;] [: a ARENA:RELEASE ;] finally ;
 : POSTSCRIPT-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n str -- )
    {: ix:^ page:^ a:^ gid:n text:str :} ix page a PDF-FONT:OPEN {: fonts:^ :}
    [: ix page a 65 gid text fonts EXACT-CMAP-PAGE ;] [: fonts PDF-FONT:CLOSE ;] finally ;
