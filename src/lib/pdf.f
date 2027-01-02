@@ -1383,19 +1383,22 @@ private
 : PAGE-BOXES ( ^page -- )
    {: p:^ :} p PDF-PAGE:MEDIA-BOX @ STR:LEN 0= if E-SYNTAX throw then
    p PDF-PAGE:CROP-BOX @ STR:LEN 0= if p PDF-PAGE:MEDIA-BOX @ p PDF-PAGE:CROP-BOX ! then ;
-: LOAD-NODE ( ^index reference page ^page-frame ^CURSOR:cursor ^CURSOR:cursor -- )
-   {: ix:^ ref:reference inherited:page f:^ c:^ value:^ :}
-   inherited f PAGE-FRAME-VIEW ! f PAGE-FRAME-VIEW {: p:^ :}
-   ref p PDF-PAGE:REF ! s" " p PDF-PAGE:CONTENTS !
-   s" " f PAGE-FRAME-TYPE ! s" " f PAGE-FRAME-LIST !
+: EMPTY-PAGE ( reference -- page ) 0 0 s" " s" " s" " s" " s" " PDF-PAGE:MAKE ;
+\ What a page or node says itself; INHERIT then gives it the rest.
+: READ-NODE ( ^index reference ^page-frame ^CURSOR:cursor ^CURSOR:cursor -- )
+   {: ix:^ ref:reference f:^ c:^ value:^ :}
+   ref EMPTY-PAGE f PAGE-FRAME-VIEW ! s" " f PAGE-FRAME-TYPE ! s" " f PAGE-FRAME-LIST !
    ix ref c OBJECT c CURSOR:POSITION {: at:n :}
    c TEXT s" null" STR:= if 0 f PAGE-FRAME-KIND ! exit then c at CURSOR:SEEK
    c [: ix f value PAGE-FIELD ;] DICT-EACH
-   f NODE-KIND dup f PAGE-FRAME-KIND ! 1 = if p PAGE-BOXES exit then
+   f NODE-KIND dup f PAGE-FRAME-KIND ! 1 = if exit then
    ix f PAGE-FRAME-LIST @ c RESOLVED dup f PAGE-FRAME-KIDS !
    c CURSOR:INIT c s" [" EXPECT c CURSOR:POSITION f PAGE-FRAME-NEXT ! ;
-: EMPTY-PAGE ( -- page )
-   0 0 PDF-REFERENCE:MAKE 0 0 s" " s" " s" " s" " s" " PDF-PAGE:MAKE ;
+: INHERIT! ( str ^str -- ) {: value:str slot:^ :} slot @ STR:LEN 0= if value slot ! then ;
+: INHERIT ( ^page ^page -- )
+   {: from:^ p:^ :}
+   from PDF-PAGE:RESOURCES @ p PDF-PAGE:RESOURCES INHERIT! from PDF-PAGE:MEDIA-BOX @ p PDF-PAGE:MEDIA-BOX INHERIT!
+   from PDF-PAGE:CROP-BOX @ p PDF-PAGE:CROP-BOX INHERIT! from PDF-PAGE:ROTATE @ p PDF-PAGE:ROTATE INHERIT! ;
 : DECLARED-IN ( ^index ^ARENA:arena -- n )
    {: ix:^ a:^ :} a CURSOR-IN {: c:^ :}
    ix ix c a CURSOR-IN PAGE-ROOT c OBJECT c VALUE {: dict:str :}
@@ -1409,10 +1412,12 @@ public
 private
 \ What the walk has made of an index entry: FIRST is the ordinal of a page's
 \ first place and PARENT the place after its parent's, or FIRST is one of the
-\ two below. Zero is unseen.
+\ two below. Zero is unseen. KEPT is the place after the page's in the walk's
+\ KEPT, where a page that stands again is, so that it is read twice at most.
 STRUCTURE page-slot DERIVE addr
    FIELD first u32
    FIELD parent u32
+   FIELD kept u32
 ;STRUCTURE
 $FFFFFFFF constant NODE-OPEN
 $FFFFFFFE constant NODE-SPENT
@@ -1422,6 +1427,7 @@ STRUCTURE page-walk DERIVE addr
    FIELD index ^index
    FIELD stack ^VEC:vector<page-frame>
    FIELD slots ^VEC:vector<page-slot>
+   FIELD kept ^VEC:vector<page>
    FIELD cursor ^CURSOR:cursor
    FIELD value ^CURSOR:cursor
    FIELD total n
@@ -1429,7 +1435,7 @@ STRUCTURE page-walk DERIVE addr
 : NEW-WALK ( ^index ^ARENA:arena -- ^page-walk )
    {: ix:^ a:^ :} a ARENA:ALLOCATOR {: al:^ :} al [type] page-walk ALLOC:NEW {: w:^ :}
    ix w PAGE-WALK-INDEX ! a CURSOR-IN w PAGE-WALK-CURSOR ! a CURSOR-IN w PAGE-WALK-VALUE !
-   al 0 [type] page-frame VEC:NEW w PAGE-WALK-STACK !
+   al 0 [type] page-frame VEC:NEW w PAGE-WALK-STACK ! al 0 [type] page VEC:NEW w PAGE-WALK-KEPT !
    al ix INDEX-ENTRIES @ VEC:COUNT [type] page-slot VEC:NEW-N w PAGE-WALK-SLOTS ! w ;
 : STACK-LAST ( ^VEC:vector<page-frame> -- ^page-frame ) dup VEC:COUNT 1- VEC:AT ;
 : STACK-DROP ( ^VEC:vector<page-frame> -- ) dup VEC:COUNT 1- VEC:RESIZE-N ;
@@ -1447,18 +1453,25 @@ STRUCTURE page-walk DERIVE addr
    {: w:^ slot:^ parent:n :} w PAGE-WALK-TOTAL @ 1+ {: here:n :}
    slot PAGE-SLOT-FIRST @ 0= if here >U32 slot PAGE-SLOT-FIRST ! parent >U32 slot PAGE-SLOT-PARENT ! here exit then
    slot PAGE-SLOT-PARENT @ parent = if slot PAGE-SLOT-FIRST @ else here then ;
+\ The page or node REF at SLOT, read or as it was kept.
+: LOAD-NODE ( ^page-walk reference ^page-slot ^page-frame -- )
+   {: w:^ ref:reference slot:^ f:^ :} w PAGE-WALK-KEPT @ {: kept:^ :}
+   slot PAGE-SLOT-KEPT @ 0<> if kept slot PAGE-SLOT-KEPT @ 1- VEC:AT @ f PAGE-FRAME-VIEW ! 1 f PAGE-FRAME-KIND ! exit then
+   w PAGE-WALK-INDEX @ ref f w PAGE-WALK-CURSOR @ w PAGE-WALK-VALUE @ READ-NODE
+   f PAGE-FRAME-KIND @ 1 = slot PAGE-SLOT-FIRST @ 0<> and if
+      f PAGE-FRAME-VIEW @ kept VEC:PUSH ! kept VEC:COUNT >U32 slot PAGE-SLOT-KEPT ! then ;
 \ A node that stands open above is a loop, which Poppler and qpdf pass over.
-: ENTER ( ^page-walk reference page n -- )
-   {: w:^ ref:reference inherited:page parent:n :}
-   w PAGE-WALK-INDEX @ ref PLACE {: at:n :}
+: ENTER ( ^page-walk reference -- )
+   {: w:^ ref:reference :} w PAGE-WALK-INDEX @ ref PLACE {: at:n :}
    at 0< if w PAGE-WALK-INDEX @ ref LOST? if E-REFERENCE throw then exit then w at SLOT-AT {: slot:^ :}
    slot PAGE-SLOT-FIRST @ NODE-OPEN = if exit then
    slot PAGE-SLOT-FIRST @ NODE-SPENT = if E-REFERENCE throw then
-   w PAGE-WALK-STACK @ {: stack:^ :} stack VEC:PUSH {: f:^ :} at f PAGE-FRAME-PLACE !
-   w PAGE-WALK-INDEX @ ref inherited f w PAGE-WALK-CURSOR @ w PAGE-WALK-VALUE @ LOAD-NODE
-   f PAGE-FRAME-KIND @ {: kind:n :}
-   kind 0= if stack STACK-DROP exit then
-   kind 1 = if w slot parent FIRST-PLACE f PAGE-FRAME-VIEW PDF-PAGE:FIRST ! exit then
+   w PAGE-WALK-STACK @ {: stack:^ :} stack VEC:COUNT {: above:n :}
+   stack VEC:PUSH {: f:^ :} at f PAGE-FRAME-PLACE ! w ref slot f LOAD-NODE
+   f PAGE-FRAME-KIND @ {: kind:n :} kind 0= if stack STACK-DROP exit then
+   above 0= if 0 else stack above 1- VEC:AT {: parent:^ :}
+      parent PAGE-FRAME-VIEW f PAGE-FRAME-VIEW INHERIT parent PAGE-FRAME-PLACE @ 1+ then {: home:n :}
+   kind 1 = if f PAGE-FRAME-VIEW PAGE-BOXES w slot home FIRST-PLACE f PAGE-FRAME-VIEW PDF-PAGE:FIRST ! exit then
    NODE-OPEN slot PAGE-SLOT-FIRST ! w f PAGE-FRAME-LIST @ CLAIM-KIDS ;
 \ The next kid of the node F, or the node's end.
 : NEXT-KID ( ^page-walk ^page-frame -- )
@@ -1467,10 +1480,10 @@ STRUCTURE page-walk DERIVE addr
    c LAYOUT c CURSOR:PEEK 93 = if
       NODE-SPENT w f PAGE-FRAME-PLACE @ SLOT-AT PAGE-SLOT-FIRST ! w PAGE-WALK-STACK @ STACK-DROP exit then
    c REF {: kid:reference :} c CURSOR:POSITION f PAGE-FRAME-NEXT !
-   w kid f PAGE-FRAME-VIEW @ f PAGE-FRAME-PLACE @ 1+ ENTER ;
+   w kid ENTER ;
 : PAGES-IN ( ^index [ ^page -- ] ^ARENA:arena -- n )
    {: ix:^ sink a:^ :} ix a NEW-WALK {: w:^ :} w PAGE-WALK-STACK @ {: stack:^ :}
-   w ix w PAGE-WALK-CURSOR @ w PAGE-WALK-VALUE @ PAGE-ROOT EMPTY-PAGE 0 ENTER
+   w ix w PAGE-WALK-CURSOR @ w PAGE-WALK-VALUE @ PAGE-ROOT ENTER
    stack VEC:COUNT 0= if E-SYNTAX throw then
    begin stack VEC:COUNT 0<> while
       stack STACK-LAST {: f:^ :}

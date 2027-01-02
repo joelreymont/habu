@@ -78,10 +78,10 @@ private
 \ under its own, it is the first.
 : REPEATS ( ^ARENA:arena -- )
    {: a:^ :} s" a page under two nodes" T-LABEL a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
-   S\" << /Pages 2 0 R /Type /Catalog >>~<< /Type /Pages /Kids [3 0 R 4 0 R 3 0 R] >>~<< /Type /Page /MediaBox [0 0 9 9] >>~<< /Type /Pages /Rotate 90 /Kids [3 0 R] >>"
+   S\" << /Pages 2 0 R /Type /Catalog >>~<< /Type /Pages /Kids [3 0 R 4 0 R 3 0 R 3 0 R] >>~<< /Type /Page /MediaBox [0 0 9 9] >>~<< /Type /Pages /Rotate 90 /Kids [3 0 R] >>"
    5 a PDF-FIXTURE:WRITTEN a PDF:INDEX
-   [: dup PDF-PAGE:FIRST @ 48 + >U8 out VEC:PUSH c! PDF-PAGE:ROTATE @ out VEC:APPEND ;] PDF:PAGES-EACH 3 T=
-   out VEC:BYTES s" 12901" T$= ;
+   [: dup PDF-PAGE:FIRST @ 48 + >U8 out VEC:PUSH c! PDF-PAGE:ROTATE @ out VEC:APPEND ;] PDF:PAGES-EACH 4 T=
+   out VEC:BYTES s" 129011" T$= ;
 \ A node that stands twice, or two nodes of one /Kids array, would let a few
 \ bytes make pages without end.
 : GROWING ( ^ARENA:arena -- )
