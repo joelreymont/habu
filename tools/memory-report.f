@@ -405,7 +405,7 @@ variable BASE     \ where the .map's code offsets count from
       9 of s" [heap]" endof
       10 of s" by allocating word, below" endof
       11 of s" anonymous, no recorded call" endof
-      13 of s" shared with a child being started" endof
+      13 of s" shared with a forked child" endof
       s" profile" swap
    endcase ;
 

@@ -343,8 +343,9 @@ $27C8 constant CLAIMS
 \ REGION-ALIAS:DELTA-CELL: the code region's RW alias minus its RX base. The
 \ region is mapped twice: code runs from the base and every store into the region
 \ goes to its address plus this delta. Each run maps its own alias, so the cell
-\ is live state: the boot publishes it and every task region copies it. Below
-\ $7FF8 so `DATA <off> LDR` names it directly.
+\ is live state: the boot publishes it and every task region copies it. A
+\ forked child maps its own alias at the parent's alias address, so the delta it
+\ inherits stays true. Below $7FF8 so `DATA <off> LDR` names it directly.
 \ Neither view changes protection after boot: compiling never calls mprotect.
 package REGION-ALIAS
 public

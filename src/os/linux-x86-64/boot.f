@@ -44,6 +44,8 @@ EXPORT ELF:HEAP-PAD-BYTES
 
 16 constant DONTDUMP         \ MADV_DONTDUMP, include/uapi/asm-generic/mman-common.h
 
+public
+
 \ r8 = rsi bytes shared anonymous RX at rdi by `flags`, rdi = their RW alias;
 \ a failure unmaps what it mapped, jumps to `bad`. Keeps rsi, in r9 past the
 \ mmap, at `bad` too. A core leaves both views out, since writing one fills
@@ -64,6 +66,8 @@ EXPORT ELF:HEAP-PAD-BYTES
    RDI R8 ASM-SINK ENC-MOV-RR
    unview X64CODE:LBL,  RSI R9 ASM-SINK ENC-MOV-RR  NR-MUNMAP SYS,  bad JMP,
    done X64CODE:LBL, ;
+
+private
 
 \ The twin of STACK-GUARD:EMIT-MAP (src/habu/rt.f): map one guarded VM stack of
 \ `cap` bytes and leave its base in `dst`. The first mapping reserves cap plus

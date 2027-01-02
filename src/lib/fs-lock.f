@@ -4,8 +4,8 @@
 \ shared holders and excludes only an exclusive one. TRY and TRY-SHARED never
 \ wait and answer false only when another holder blocks them; WAIT and
 \ WAIT-SHARED retry EINTR. RELEASE unlocks either kind for the open file
-\ description, so the lock goes even while another descriptor of it (a
-\ starting child's copy) stays open. None owns or closes the descriptor.
+\ description, so the lock goes even while another descriptor of it (a forked
+\ child's copy) stays open. None owns or closes the descriptor.
 \ OPEN-DIR's descriptor is O_CLOEXEC so an exec child cannot prolong ownership.
 \ Other flock failures are E-FS-IO with their errno in FS:ERRNO; an OPEN-DIR
 \ failure is E-FS-OPEN stating the path, with its errno in FS:ERRNO.

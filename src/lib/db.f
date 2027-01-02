@@ -4717,7 +4717,7 @@ TASK:FACILITY RELEASES-LOCK
    [: RELEASING @ c CLIENT-NEXT !  c RELEASING ! ;] LISTED ;
 \ The store's flock released, then its directory closed: the close alone
 \ would leave the flock to another descriptor of its open file description
-\ (a starting child's copy). A failed release is left to the close, so this
+\ (a forked child's copy). A failed release is left to the close, so this
 \ answers nothing and its callers go on whatever the release answers.
 : CLOSE-LOCK ( ^client -- ) {: c:^ :}
    [: c CLIENT-LOCK @ 1- >FD FS-LOCK:RELEASE ;] catch drop
@@ -4750,7 +4750,7 @@ TASK:FACILITY RELEASES-LOCK
 \ with no directory at its path. A directory a drop removed while this
 \ opened it or waited for its flock, its link count 0, has its flock
 \ released and is closed (CLOSE-LOCK), so another session that opened it
-\ meets no flock left to a starting child's copy, finds the link count 0 in
+\ meets no flock left to a forked child's copy, finds the link count 0 in
 \ turn and is not refused busy; it is unlisted (no waiter waits for this
 \ session's flock outside its finally), and the path opened again: a
 \ session holding a flock holds its path's directory, so no drop removes,

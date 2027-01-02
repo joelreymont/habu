@@ -12,7 +12,7 @@
 \ opened beside the program, and gets the bundle's licence texts in LICENSES/
 \ there, whose record keeps another target's line; its build with a directory where that DLL goes
 \ is refused, naming the path, before it writes the program. A program that
-\ calls setpgid, a primitive the Windows kernel lacks, is rejected at the link by
+\ calls fork, a primitive the Windows kernel lacks, is rejected at the link by
 \ name; one that calls thread-self, another, finds no such word, as on Linux; a
 \ FUNCTION: under PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is
 \ not defined there: each is rejected. A top level that catches a missing
@@ -271,17 +271,17 @@ HEADERS-PAGE BUFFER: IMAGE
    CMD:ERR$ want STR:CONTAINS? TTRUE
    rc 70 T= ;
 
-: FOREIGN-SRC ( -- str )
-   s" : MAIN ( -- ) 0 0 setpgid drop ;" ;
+: FORK-SRC ( -- str )
+   s" : MAIN ( -- ) fork drop ;" ;
 
 \ Windows has no process-wide symbol table.
 : PROCESS-SRC ( -- str )
    s\" require src/lib/ffi-abi.f\nPROCESS-SYMBOLS\nFUNCTION: PID GetCurrentProcessId ( -- u32 ) ;FUNCTION\n: MAIN ( -- ) PID . ;" ;
 
 : REJECTIONS ( CMD:command -- CMD:command )
-   FOREIGN-SRC s" setpgid.f" s" setpgid.exe" CASE!
-   s" a program calling setpgid is rejected at the link by name" T-LABEL
-   s" error[E-LINK-FOREIGN-WORD]: `MAIN` calls `setpgid`" REJECTED
+   FORK-SRC s" fork.f" s" fork.exe" CASE!
+   s" a program calling fork is rejected at the link by name" T-LABEL
+   s" error[E-LINK-FOREIGN-WORD]: `MAIN` calls `fork`" REJECTED
    PROCESS-SRC s" process.f" s" process.exe" CASE!
    s" a FUNCTION: under PROCESS-SYMBOLS is rejected" T-LABEL
    s" error[E-FFI-LIBRARY]: Windows has no process-wide symbols" REJECTED

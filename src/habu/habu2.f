@@ -1522,7 +1522,7 @@ public
       \ The anonymous pages become the RX view, and the RW alias is remapped
       \ from them.
       SP SP 32 SUBI,  13 SP 0 STR,  14 SP 8 STR,  15 SP 16 STR,  0 SP 24 STR,
-      16 XREG-RBASE 0 ADDI,  11 REGION LIT64,  afail LIBC-OS:REGION-REMAP
+      16 XREG-RBASE 0 ADDI,  11 REGION LIT64,  false afail LIBC-OS:REGION-REMAP
       21 0 0 ADDI,
       0 SP 24 LDR,  1 REGION LIT64,  2 5 MOVZ,  NR-MPROTECT SYS,
       C-CS afail BCOND,

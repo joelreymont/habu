@@ -26411,7 +26411,6 @@ package CHECK
    s" kill-errno" CTL-ACTS NORET-AXIOM
    s" setpgid" CTL-ACTS NORET-AXIOM
    s" close-range" CTL-ACTS NORET-AXIOM
-   s" fork" CTL-ACTS NORET-AXIOM
    s" execve" CTL-ACTS NORET-AXIOM
    s" spawn-io" CTL-ACTS NORET-AXIOM
    s" spawn-argv-io" CTL-ACTS NORET-AXIOM
