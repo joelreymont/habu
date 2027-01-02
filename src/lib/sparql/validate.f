@@ -1,8 +1,16 @@
-\ Scope restrictions from SPARQL 1.1 sections 18.2.1 and 19.8. A scope is a
-\ bit vector over variable numbers; expression-only uses never introduce
-\ bindings. A walker follows a left-leaning chain of operators or UNIONs in a
-\ loop and recurses only where the parser recursed, so the parser's nesting
-\ bound bounds it.
+\ Scope restrictions from SPARQL 1.1 sections 18.2.1 and 19.8;
+\ expression-only uses never introduce bindings. A walker follows a
+\ left-leaning chain of operators or UNIONs in a loop and recurses only where
+\ the parser recursed, so the parser's nesting bound bounds it.
+\ Every set of variables lives in one log of additions. A variable's place in
+\ a set is how long its last addition to it made the log, 0 for none. A set is
+\ opened at a mark, the log's length then, and holds the variables whose place
+\ is past the mark. So a group's variables join those of the group around it,
+\ opened before it, by staying in the log, and a set costs what is added to
+\ it, whatever the query holds besides. An addition keeps the place it
+\ replaces, which UNDONE gives back.
+\ The log lies in the work arena, so a word that cuts it takes back the
+\ additions past its mark.
 
 require src/lib/sparql/pattern.f
 require src/lib/sparql/syntax.f
@@ -21,53 +29,102 @@ require src/lib/utf8-scalar.f
 package SPARQL
 private
 
-\ Bits is span cells; a variable's bit is its number.
-STRUCTURE var-set DERIVE addr
-   FIELD bits ^n
-   FIELD span n
-;STRUCTURE
+\ The sets a variable has a place in.
+0 constant SCOPED  \ in scope
+1 constant KEYED  \ named by GROUP BY or, in a grouped query, its VALUES
+2 constant PROJECTED  \ selected by name, not by `*`; a grouped ASK's, in scope
+3 constant SETS
 
-defer SCOPE ( ^syntax n -- ^var-set )
-defer QUERY-SCOPE ( ^syntax n -- ^var-set )
+\ The cells each variable has in the places: its place in each set, then the
+\ last query whose STAR-NAMES listed it.
+SETS 1+ constant STRIDE
+
+\ Adds pattern n's variables to SCOPED.
+defer SCOPE ( ^syntax n -- )
+\ Checks query n, whose own variables stay in SCOPED.
+defer QUERY-SCOPE ( ^syntax n -- )
 
 : VAR-COUNT ( ^syntax -- n ) SYNTAX-VARIABLES @ ;
 
-\ A set lives in the work arena; ADD-SCOPE cuts a child's sets once unioned.
-: NEW-SET ( ^syntax -- ^var-set )
+\ Empties every set; runs before a word that adds to one or reads one.
+: NEW-SETS ( ^syntax -- )
    {: state :}
-   state SYNTAX-WORK @ {: arena :}
-   arena ARENA:ALLOCATOR [type] var-set ALLOC:NEW {: set :}
-   state VAR-COUNT 64 / 1+ {: span:n :}
-   arena span cells ARENA:ALLOC drop CELL-VIEW set VAR-SET-BITS !
-   span set VAR-SET-SPAN ! set ;
+   state SYNTAX-WORK @ ARENA:ALLOCATOR state VAR-COUNT 1+ STRIDE *
+      [type] u32 VEC:NEW-N state SYNTAX-PLACES !
+   NULLABLE:NONE state SYNTAX-ADDITION !  0 state SYNTAX-ADDITIONS ! ;
+
+\ The mark of a set opened here.
+: SET-MARK ( ^syntax -- n ) SYNTAX-ADDITIONS @ ;
+
+\ Adds variable number k to the set from the mark.
+: ADD-NUMBER ( ^syntax n n n -- )
+   {: state set:n mark:n k:n :}
+   k STRIDE * set + {: slot:n :}
+   state SYNTAX-PLACES @ slot VEC:AT {: at:^ :}
+   at @ {: before :}
+   before mark > if exit then
+   state SYNTAX-WORK @ ARENA:ALLOCATOR [type] addition ALLOC:NEW {: new :}
+   state SYNTAX-ADDITION @ new ADDITION-OLDER !
+   slot >U32 new ADDITION-SLOT !  before new ADDITION-BEFORE !
+   new NULLABLE:SOME state SYNTAX-ADDITION !
+   1 state SYNTAX-ADDITIONS +!  state SYNTAX-ADDITIONS @ >U32 at ! ;
+
+\ Runs the action on each addition past the mark, newest first.
+: EACH-ADDED ( R ^syntax n [ R ^addition -- R ] -- R )
+   {: state mark:n action :}
+   state SYNTAX-ADDITION @ state SYNTAX-ADDITIONS @ begin dup mark > while
+      {: newest count:n :}
+      newest MATCH nullable
+         none OF NULLABLE:NONE 0 ENDOF
+         some OF {: new :}
+            new action execute  new ADDITION-OLDER @ count 1-
+         ENDOF
+      ;MATCH
+   repeat 2drop ;
+
+: TAKE-BACK ( ^syntax ^addition -- )
+   {: state new :}
+   new ADDITION-BEFORE @ state SYNTAX-PLACES @ new ADDITION-SLOT @ VEC:AT !
+   new ADDITION-OLDER @ state SYNTAX-ADDITION ! ;
+
+\ Runs the action on node n, then takes back what it added to any set.
+: UNDONE ( ^syntax n [ ^syntax n -- ] -- )
+   {: state node:n action :}
+   state SYNTAX-WORK @ {: work:^ :}
+   work ARENA:MARK {: room:n :}
+   state SET-MARK {: mark:n :}
+   state node action execute
+   state mark [: state swap TAKE-BACK ;] EACH-ADDED
+   mark state SYNTAX-ADDITIONS !
+   work room ARENA:CUT ;
 
 \ The number of variable node n.
 : NUMBER@ ( ^syntax n -- n ) NODE-VALUE@ ;
 
-\ Cell n of the set.
-: SCOPE-CELL ( ^var-set n -- ^n ) cells swap VAR-SET-BITS @ + ;
+\ The cell of variable node n's place in the set.
+: PLACE-IN ( ^syntax n n -- ^u32 )
+   {: state set:n name:n :}
+   state SYNTAX-PLACES @ state name NUMBER@ STRIDE * set + VEC:AT ;
 
-\ The cell and the mask of variable node n's bit.
-: SCOPE-BIT ( ^syntax ^var-set n -- ^n n )
-   {: state set name:n :}
-   state name NUMBER@ {: number:n :}
-   set number 64 / SCOPE-CELL 1 number 64 mod lshift ;
+\ Whether the set from the mark holds variable node n.
+: MEMBER? ( ^syntax n n n -- bool )
+   {: state set:n mark:n name:n :}
+   state set name PLACE-IN @ mark > ;
 
-: MEMBER? ( ^syntax ^var-set n -- bool )
-   SCOPE-BIT swap @ and 0<> ;
-
-: SCOPE-ADD ( ^syntax ^var-set n -- )
-   {: state set name:n :}
+\ Adds node n where it is a variable.
+: SCOPE-ADD ( ^syntax n n n -- )
+   {: state set:n mark:n name:n :}
    state name NODE-K N-VAR <> if exit then
-   state set name SCOPE-BIT {: at:^ mask:n :}
-   at @ mask or at ! ;
+   state set mark state name NUMBER@ ADD-NUMBER ;
 
-\ Adds the second set's members to the first.
-: SCOPE-UNION ( ^var-set ^var-set -- )
-   {: into from :}
-   into VAR-SET-SPAN @ 0 ?do
-      into i SCOPE-CELL from i SCOPE-CELL @ over @ or swap !
-   loop ;
+\ Adds the list's variables.
+: LIST-ADD ( ^syntax n n n -- )
+   {: state set:n mark:n list:n :}
+   list begin dup 0<> while
+      {: at:n :}
+      state set mark state at NODE-A@ SCOPE-ADD
+      state at NODE-B@
+   repeat drop ;
 
 \ `use a new variable instead of ?x` for variable node n.
 : FRESH-FIX ( ^syntax n -- str )
@@ -75,22 +132,25 @@ defer QUERY-SCOPE ( ^syntax n -- ^var-set )
    state s" use a new variable instead of ?"
       state state name TEXT$ FIX-NAME JOIN$ ;
 
-: FRESH-VAR ( ^syntax ^var-set n -- )
-   {: state set name:n :}
-   state set name MEMBER? if
+: CHECK-FRESH ( ^syntax n n n -- )
+   {: state set:n mark:n name:n :}
+   state set mark name MEMBER? if
       state name s" a variable not already in scope"
          state name FRESH-FIX REJECT-NODE
-   then
-   state set name SCOPE-ADD ;
+   then ;
 
-: UNIQUE-NAMES ( ^syntax n -- ^var-set )
+: FRESH-VAR ( ^syntax n n n -- )
+   {: state set:n mark:n name:n :}
+   state set mark name CHECK-FRESH  state set mark name SCOPE-ADD ;
+
+: UNIQUE-NAMES ( ^syntax n -- )
    {: state list:n :}
-   state NEW-SET {: names :}
+   state SET-MARK {: mark:n :}
    list begin dup 0<> while
       {: current:n :}
-      state names state current NODE-A@ FRESH-VAR
+      state SCOPED mark state current NODE-A@ FRESH-VAR
       state current NODE-B@
-   repeat drop names ;
+   repeat drop ;
 
 STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
 
@@ -182,11 +242,14 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
       state leaf NODE-A@
    else 0 then ;
 
+\ Checks pattern n, whose variables nothing around it sees.
+: SCOPE-ALONE ( ^syntax n -- ) [: SCOPE ;] UNDONE ;
+
 : EXISTS-SCOPE ( ^syntax n -- )
    {: state leaf:n :}
    state leaf NODE-K N-CALL <> if exit then
    state leaf EXISTS-CALL? if
-      state state leaf NODE-A@ SCOPE drop
+      state state leaf NODE-A@ SCOPE-ALONE
    then ;
 
 : PLAIN-LEAF ( ^syntax n -- n )
@@ -210,108 +273,97 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
 : EXPRESSION-CHECK ( ^syntax n bool -- )
    if [: OUTPUT-LEAF ;] WALK else [: PLAIN-LEAF ;] WALK then ;
 
-: TRIPLE-SCOPE ( ^syntax ^var-set n -- )
-   {: state names triple:n :}
-   state names state triple NODE-A@ SCOPE-ADD
-   state names state triple NODE-B@ SCOPE-ADD
-   state names state triple NODE-C@ SCOPE-ADD ;
+: TRIPLE-SCOPE ( ^syntax n n -- )
+   {: state mark:n triple:n :}
+   state SCOPED mark state triple NODE-A@ SCOPE-ADD
+   state SCOPED mark state triple NODE-B@ SCOPE-ADD
+   state SCOPED mark state triple NODE-C@ SCOPE-ADD ;
 
 \ The objects of list n as those of triples whose subject and predicate
 \ are already in.
-: OBJECTS-SCOPE ( ^syntax ^var-set n n -- )
-   {: state names list:n bgp:n :}
+: OBJECTS-SCOPE ( ^syntax n n n -- )
+   {: state mark:n list:n bgp:n :}
    list begin dup 0<> while
       {: cell:n :} state cell NODE-A@ {: object:n :}
       state object bgp BLANK-LABEL
-      state names object SCOPE-ADD
+      state SCOPED mark object SCOPE-ADD
       state cell NODE-B@
    repeat drop ;
 
 \ A triple, an N-OBJECTS or an N-COLLECTION as its triples; a member's
 \ blank node, rdf:first, rdf:rest and rdf:nil add no label or name.
-: TRIPLES-SCOPE ( ^syntax ^var-set n n -- )
-   {: state names pattern:n bgp:n :}
+: TRIPLES-SCOPE ( ^syntax n n n -- )
+   {: state mark:n pattern:n bgp:n :}
    state pattern NODE-K N-COLLECTION = if
-      state names state pattern NODE-A@ bgp OBJECTS-SCOPE exit
+      state mark state pattern NODE-A@ bgp OBJECTS-SCOPE exit
    then
    state pattern bgp TRIPLE-LABELS
-   state names pattern TRIPLE-SCOPE
+   state mark pattern TRIPLE-SCOPE
    state pattern NODE-K N-OBJECTS <> if exit then
-   state names state pattern NODE-D@ bgp OBJECTS-SCOPE ;
+   state mark state pattern NODE-D@ bgp OBJECTS-SCOPE ;
 
-: BIND-SCOPE ( ^syntax n ^var-set -- )
-   {: state binding:n names :}
+: BIND-SCOPE ( ^syntax n n -- )
+   {: state mark:n binding:n :}
    state state binding NODE-A@ false EXPRESSION-CHECK
-   state names state binding NODE-B@ FRESH-VAR ;
+   state SCOPED mark state binding NODE-B@ FRESH-VAR ;
 
-\ Adds pattern n's scope to the set and frees the sets that made it.
-: ADD-SCOPE ( ^syntax ^var-set n -- )
-   {: state names pattern:n :}
-   state SYNTAX-WORK @ {: work:^ :}
-   work ARENA:MARK {: mark:n :}
-   names state pattern SCOPE SCOPE-UNION
-   work mark ARENA:CUT ;
-
-: GROUP-SCOPE ( ^syntax n -- ^var-set )
+: GROUP-SCOPE ( ^syntax n -- )
    {: state group:n :}
-   state NEW-SET {: names :}
+   state SET-MARK {: mark:n :}
    0 state group NODE-A@ begin dup 0<> while
       {: bgp:n list:n :}
       state list NODE-A@ {: pattern:n :}
       state pattern NODE-K {: kind:n :}
       kind N-TRIPLE = kind N-OBJECTS = or kind N-COLLECTION = or if
          bgp 0= if pattern else bgp then {: current:n :}
-         state names pattern current TRIPLES-SCOPE current
+         state mark pattern current TRIPLES-SCOPE current
       else
          kind N-BIND = if
-            state pattern names BIND-SCOPE 0
+            state mark pattern BIND-SCOPE 0
          else
-            state names pattern ADD-SCOPE
+            state pattern SCOPE
             kind N-FILTER = if bgp else 0 then
          then
       then state list NODE-B@
-   repeat 2drop names ;
+   repeat 2drop ;
 
-: UNION-SCOPE ( ^syntax n -- ^var-set )
+: UNION-SCOPE ( ^syntax n -- )
    {: state pattern:n :}
-   state NEW-SET {: names :}
-   state SYNTAX-WORK @ {: work:^ :}
-   work ARENA:MARK {: mark:n :}
    state pattern N-UNION N-UNION SPINE {: spine leaf:n :}
-   state names leaf ADD-SCOPE
+   state leaf SCOPE
    spine begin NEXT-LINK while
       {: rest node:n :}
-      state names state node NODE-B@ ADD-SCOPE rest
-   repeat 2drop
-   work mark ARENA:CUT names ;
+      state state node NODE-B@ SCOPE rest
+   repeat 2drop ;
 
-: GRAPH-SCOPE ( ^syntax n -- ^var-set )
+: GRAPH-SCOPE ( ^syntax n -- )
    {: state pattern:n :}
-   state state pattern NODE-B@ SCOPE {: names :}
-   state names state pattern NODE-A@ SCOPE-ADD names ;
+   state SET-MARK {: mark:n :}
+   state state pattern NODE-B@ SCOPE
+   state SCOPED mark state pattern NODE-A@ SCOPE-ADD ;
 
-: PATTERN-SCOPE ( ^syntax n -- ^var-set )
+\ A subquery's scope is what it projects.
+: SUBQUERY-SCOPE ( ^syntax n -- )
+   {: state query:n :}
+   state SET-MARK {: mark:n :}
+   state query [: QUERY-SCOPE ;] UNDONE
+   state SCOPED mark state query QUERY-NAMES LIST-ADD ;
+
+: PATTERN-SCOPE ( ^syntax n -- )
    {: state pattern:n :}
    state pattern NODE-K case
       N-GROUP of state pattern GROUP-SCOPE endof
       N-OPTIONAL of state state pattern NODE-A@ SCOPE endof
       N-UNION of state pattern UNION-SCOPE endof
       N-GRAPH of state pattern GRAPH-SCOPE endof
-      N-MINUS of
-         state state pattern NODE-A@ SCOPE drop state NEW-SET
-      endof
+      N-MINUS of state state pattern NODE-A@ SCOPE-ALONE endof
       N-FILTER of
          state state pattern NODE-A@ false EXPRESSION-CHECK
-         state NEW-SET
-      endof
-      N-BIND of
-         state NEW-SET {: names :}
-         state pattern names BIND-SCOPE names
       endof
       N-VALUES of state state pattern NODE-A@ UNIQUE-NAMES endof
-      \ N-SELECT, a subquery: a group adds its own triples and the parser
-      \ makes no other pattern.
-      state pattern QUERY-SCOPE swap
+      \ N-SELECT: a group adds its own triples and BINDs and the parser makes
+      \ no other pattern.
+      state pattern SUBQUERY-SCOPE
    endcase ;
 
 \ Each aggregate call is reached once: the parser shares no nodes and the
@@ -334,19 +386,19 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
       else found then state list NODE-B@
    repeat drop ;
 
-\ Adds GROUP BY's names to grouped and its aliases to names.
-: GROUPED-NAMES ( ^syntax n ^var-set ^var-set -- )
-   {: state expressions:n names grouped :}
+\ Adds GROUP BY's names to KEYED and its aliases to SCOPED, from their marks.
+: GROUPED-NAMES ( ^syntax n n n -- )
+   {: state expressions:n scope:n keys:n :}
    expressions begin dup 0<> while
       {: list:n :}
       state list NODE-A@ {: expression:n :}
       state expression false EXPRESSION-CHECK
       state expression NODE-K N-ALIAS = if
          state expression NODE-B@ {: name:n :}
-         state names name FRESH-VAR
-         state grouped name SCOPE-ADD
+         state SCOPED scope name FRESH-VAR
+         state KEYED keys name SCOPE-ADD
       else
-         state grouped expression SCOPE-ADD
+         state KEYED keys expression SCOPE-ADD
       then state list NODE-B@
    repeat drop ;
 
@@ -440,22 +492,34 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
    state swap var JOIN$
    state swap s" )" JOIN$ ;
 
-\ Rejects leaf n where it is a variable grouped lacks, its fix from the
+\ Rejects leaf n where it is a variable the test fails, its fix from the
 \ SELECT list selects, 0 for none; answers what WALK walks next.
-: GROUPED-LEAF ( ^syntax n ^var-set n -- n )
-   {: state leaf:n grouped selects:n :}
+: GROUPED-LEAF ( ^syntax n [ n -- bool ] n -- n )
+   {: state leaf:n test selects:n :}
    state leaf NODE-K N-VAR = if
-      state grouped leaf MEMBER? 0= if
+      leaf test execute 0= if
          state leaf s" a variable in GROUP BY or in an aggregate"
             state leaf selects GROUP-FIX REJECT-NODE
       then
    then
    state leaf AGGREGATE-CALL? if 0 else state leaf OPERAND then ;
 
-\ Rejects a variable outside aggregates that grouped does not hold.
-: CHECK-GROUPED ( ^syntax n ^var-set n -- )
-   {: state expression:n grouped selects:n :}
-   state expression [: grouped selects GROUPED-LEAF ;] WALK ;
+\ Rejects a variable outside aggregates that fails the test.
+: CHECK-GROUPED ( ^syntax n [ n -- bool ] n -- )
+   {: state expression:n test selects:n :}
+   state expression [: test selects GROUPED-LEAF ;] WALK ;
+
+\ Whether GROUP BY, which added to KEYED between the marks, names variable
+\ node n.
+: GROUP-KEY? ( ^syntax n n n -- bool )
+   {: state name:n keys:n grouped:n :}
+   state KEYED name PLACE-IN @ {: place:n :}
+   place keys > place grouped <= and ;
+
+\ Whether KEYED or PROJECTED, each from its mark, holds variable node n.
+: KEY-OR-PROJECTED? ( ^syntax n n n -- bool )
+   {: state name:n keys:n projected:n :}
+   state KEYED keys name MEMBER?  state PROJECTED projected name MEMBER? or ;
 
 \ The list's first node of kind k, 0 for none.
 : KIND-NODE ( ^syntax n n -- n )
@@ -469,40 +533,42 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
 : GROUP-BY-NODE ( ^syntax n -- n )
    {: state query:n :} state state query NODE-D@ N-GROUPBY KIND-NODE ;
 
-: TAIL-NAMES ( ^syntax n -- ^var-set )
-   {: state query:n :}
-   state query QUERY-VALUES@ dup 0<> if state swap SCOPE
-   else drop state NEW-SET then ;
+\ Counts the addition where it is the variable's first to the set from the mark.
+: COUNT-MEMBER ( n ^addition n n -- n )
+   {: new set:n mark:n :}
+   new ADDITION-SLOT @ STRIDE mod set =
+   new ADDITION-BEFORE @ mark <= and if 1+ then ;
 
-: BIT-COUNT ( n -- n )
-   0 swap begin dup 0<> while dup 1- and swap 1+ swap repeat drop ;
+\ How many variables the set from the mark holds.
+: MEMBER-COUNT ( ^syntax n n -- n )
+   {: state set:n mark:n :}
+   0 state mark [: set mark COUNT-MEMBER ;] EACH-ADDED ;
 
-: MEMBER-COUNT ( ^var-set -- n )
-   {: set :}
-   0 set VAR-SET-SPAN @ 0 ?do set i SCOPE-CELL @ BIT-COUNT + loop ;
+\ Whether node n is a variable the set from the mark holds and query n has
+\ not listed, which it then has.
+: STARRED? ( ^syntax n n n n -- bool )
+   {: state query:n set:n mark:n node:n :}
+   state node NODE-K N-VAR <> if false exit then
+   state set mark node MEMBER? 0= if false exit then
+   state SETS node PLACE-IN {: at:^ :}
+   at @ query <>  query >U32 at ! ;
 
-\ The variables `*` selects from the scope, in order of first use. Each has
-\ a node after the query's own.
-: STAR-NAMES ( ^syntax n ^var-set -- n )
-   {: state query:n scope :}
-   state NEW-SET {: rest :}
-   rest scope SCOPE-UNION
-   0 query scope MEMBER-COUNT begin dup 0<> while
+\ The variables `*` selects from the set from the mark, in order of first use.
+\ Each has a node after the query's own.
+: STAR-NAMES ( ^syntax n n n -- n )
+   {: state query:n set:n mark:n :}
+   0 query state set mark MEMBER-COUNT begin dup 0<> while
       {: list:n node:n count:n :}
-      state node NODE-K N-VAR = if
-         state rest node MEMBER?
-      else false then if
-         state rest node SCOPE-BIT {: at:^ mask:n :}
-         at @ mask xor at !
+      state query set mark node STARRED? if
          state node list CONS node 1+ count 1-
       else list node 1+ count then
    repeat 2drop state swap REVERSE ;
 
 \ The set's variables as a fix writes them, `?a ?b`, in order of first use.
 \ A first pass sizes the text, so its bytes are written once.
-: VARS-FIX ( ^syntax n ^var-set -- str )
-   {: state query:n set :}
-   state query set STAR-NAMES {: names:n :}
+: VARS-FIX ( ^syntax n n n -- str )
+   {: state query:n set:n mark:n :}
+   state query set mark STAR-NAMES {: names:n :}
    names 0= if s" " exit then
    0 names begin dup 0<> while
       {: sum:n list:n :}
@@ -534,61 +600,60 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
 
 \ The fix of `*` in a grouped query: the variables it may select, else a
 \ count under a name the query does not use.
-: STAR-FIX ( ^syntax n ^var-set -- str )
-   {: state query:n grouped :}
-   grouped MEMBER-COUNT 0= if
+: STAR-FIX ( ^syntax n n -- str )
+   {: state query:n keys:n :}
+   state KEYED keys MEMBER-COUNT 0= if
       state s" replace * with (COUNT(*) AS ?" state UNUSED-NAME JOIN$
       state swap s" )" JOIN$ exit
-   then state s" replace * with " state query grouped VARS-FIX JOIN$ ;
+   then state s" replace * with " state query KEYED keys VARS-FIX JOIN$ ;
 
-\ The set of the projected variables, which become the query's names in
-\ projection order. Scope gains the aliases; grouped, a set of the caller's
-\ own, gains each projected name, as an expression may use the names
-\ projected before it.
-: PROJECT-SCOPE ( ^syntax n ^var-set ^var-set bool -- ^var-set )
-   {: state query:n scope grouped aggregate:bool :}
+\ The projected variables become the query's names in projection order
+\ and join PROJECTED, as an expression may use the names projected before it.
+: PROJECT-SCOPE ( ^syntax n n n n bool -- )
+   {: state query:n scope:n keys:n projected:n aggregate:bool :}
    state query NODE-FLAGS@ F-STAR and 0<> if
       aggregate if
          state state query QUERY-STAR
             s" SELECT with named variables in a grouped query"
-            state query grouped STAR-FIX REJECT-TOKEN
+            state query keys STAR-FIX REJECT-TOKEN
       then
-      state query state query scope STAR-NAMES QUERY-NAMES! scope exit
+      state query state query SCOPED scope STAR-NAMES QUERY-NAMES! exit
    then
-   state NEW-SET {: projected :}
    0 state query NODE-A@ begin dup 0<> while
       {: names:n list:n :}
       state list NODE-A@ {: expression:n :}
       state expression true EXPRESSION-CHECK
-      aggregate if state expression grouped 0 CHECK-GROUPED then
+      aggregate if
+         state expression
+         [: state swap keys projected KEY-OR-PROJECTED? ;] 0 CHECK-GROUPED
+      then
       state expression NODE-K N-ALIAS = if
          state expression NODE-B@ {: name:n :}
-         state scope name FRESH-VAR
-         state projected name FRESH-VAR
-         state grouped name SCOPE-ADD
+         state SCOPED scope name CHECK-FRESH
+         state PROJECTED projected name FRESH-VAR
          state name names CONS
       else
-         state grouped expression SCOPE-ADD
-         state projected expression MEMBER? if names else
-            state projected expression SCOPE-ADD
+         state PROJECTED projected expression MEMBER? if names else
+            state PROJECTED projected expression SCOPE-ADD
             state expression names CONS
          then
       then state list NODE-B@
    repeat drop {: names:n :}
-   state query state names REVERSE QUERY-NAMES! projected ;
+   state query state names REVERSE QUERY-NAMES! ;
 
-\ What ORDER BY may name in a grouped query.
-: ORDER-SCOPE ( ^syntax n ^var-set ^var-set -- ^var-set )
-   {: state query:n grouped projected :}
-   state NEW-SET {: names :}
-   names grouped SCOPE-UNION
-   names projected SCOPE-UNION
-   names state query TAIL-NAMES SCOPE-UNION names ;
+\ Adds the variable of an addition to SCOPED to PROJECTED from the mark.
+: PROJECT-ADDED ( ^syntax ^addition n -- )
+   {: state new projected:n :}
+   new ADDITION-SLOT @ STRIDE /mod {: set:n k:n :}
+   set SCOPED = if state PROJECTED projected k ADD-NUMBER then ;
 
-: QUERY-MODIFIERS ( ^syntax n ^var-set ^var-set bool -- )
-   {: state query:n grouped projected aggregate:bool :}
-   aggregate if state query grouped projected ORDER-SCOPE
-   else grouped then {: ordered :}
+\ Adds the variables SCOPED holds from the first mark to PROJECTED.
+: PROJECT-SCOPED ( ^syntax n n -- )
+   {: state scope:n projected:n :}
+   state scope [: state swap projected PROJECT-ADDED ;] EACH-ADDED ;
+
+: QUERY-MODIFIERS ( ^syntax n n n n bool -- )
+   {: state query:n keys:n grouped:n projected:n aggregate:bool :}
    state query NODE-D@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: modifier:n :}
       state modifier NODE-K dup N-ORDER = swap N-HAVING = or if
@@ -596,22 +661,15 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
          state expression true EXPRESSION-CHECK
          aggregate if
             state expression
-            state modifier NODE-K N-ORDER = if ordered 0
-            else grouped state query NODE-A@ then
+            state modifier NODE-K N-ORDER = if
+               [: state swap keys projected KEY-OR-PROJECTED? ;] 0
+            else
+               [: state swap keys grouped GROUP-KEY? ;] state query NODE-A@
+            then
             CHECK-GROUPED
          then
       then state list NODE-B@
    repeat drop ;
-
-\ Whether variable node v is one of the list's names.
-: PROJECTED-VAR? ( ^syntax n n -- bool )
-   {: state names:n v:n :}
-   state v NODE-VALUE@ {: k:n :}
-   names begin dup 0<> while
-      {: list:n :}
-      state state list NODE-A@ NODE-VALUE@ k = if true exit then
-      state list NODE-B@
-   repeat drop false ;
 
 \ Whether leaf n may differ between solutions equal on the names.
 : GROUP-VARIES? ( ^syntax n -- bool )
@@ -629,24 +687,31 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
    state leaf GROUP-VARIES? if false 0 exit then
    same state leaf OPERAND ;
 
-\ Whether solutions equal on the projected names are equal on ORDER BY's keys.
-: ORDER-NAMED? ( ^syntax n -- bool )
-   {: state query:n :}
-   state query QUERY-NAMES {: names:n :}
+\ Flags query n F-ORDER-VARIES by the names it selects, which the set holds
+\ from the mark.
+: FLAG-ORDER ( ^syntax n n n -- )
+   {: state query:n set:n mark:n :}
    true state query NODE-D@ begin dup 0<> while
       {: named:bool list:n :} state list NODE-A@ {: m:n :}
       state m NODE-K N-ORDER = if
          named state state m NODE-A@
-         [: [: state names rot PROJECTED-VAR? ;] SAME-LEAF ;] WALK
+         [: [: >r state set mark r> MEMBER? ;] SAME-LEAF ;] WALK
       else named then state list NODE-B@
-   repeat drop ;
+   repeat drop
+   if exit then state state query QUERY-INFO F-ORDER-VARIES NODE-FLAGS! ;
+
+\ Whether solutions equal on the names query n, a SELECT DISTINCT, selects are
+\ equal on ORDER BY's keys.
+: ORDER-NAMED? ( ^syntax n -- bool )
+   {: state query:n :}
+   state state query QUERY-INFO NODE-FLAGS@ F-ORDER-VARIES and 0= ;
 
 : HOLDS-KIND? ( ^syntax n n -- bool ) KIND-NODE 0<> ;
 
 \ Whether each GROUP BY key of query n is a variable, or a `(E AS ?k)`,
-\ whose name the list names holds.
-: KEYS-NAMED? ( ^syntax n n -- bool )
-   {: state query:n names:n :}
+\ whose name the set holds from the mark.
+: KEYS-NAMED? ( ^syntax n n n -- bool )
+   {: state query:n set:n mark:n :}
    state query GROUP-BY-NODE {: by:n :}
    by 0= if true exit then
    state by NODE-A@ begin dup 0<> while
@@ -654,18 +719,18 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
       state key NODE-K N-ALIAS = if state key NODE-B@ else key then
       {: name:n :}
       state name NODE-K N-VAR <> if false exit then
-      state names name PROJECTED-VAR? 0= if false exit then
+      state set mark name MEMBER? 0= if false exit then
       state list NODE-B@
    repeat drop true ;
 
-\ Whether query n groups, by keys the list names holds, and no trailing
-\ VALUES joins its groups: one solution each, distinct on those names.
-: GROUPS-DISTINCT? ( ^syntax n n -- bool )
-   {: state query:n names:n :}
+\ Whether query n groups, by keys the set holds from the mark, and no trailing
+\ VALUES joins its groups: one solution each, distinct on the set's names.
+: GROUPS-DISTINCT? ( ^syntax n n n -- bool )
+   {: state query:n set:n mark:n :}
    state query QUERY-VALUES@ 0<> if false exit then
    state query GROUP-BY-NODE 0= state query QUERY-AGGREGATES 0= and if
       false exit
-   then state query names KEYS-NAMED? ;
+   then state query set mark KEYS-NAMED? ;
 
 \ The one subquery group n holds, in nested groups or not, beside FILTERs
 \ and BINDs alone, which neither repeat a solution; else 0.
@@ -683,16 +748,25 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
    repeat drop ;
 
 \ Whether query n, without trailing VALUES, groups by keys it projects or,
-\ ungrouped, reads alone one subquery that does and projects its keys.
-: DISTINCT-ALREADY? ( ^syntax n bool -- bool )
-   {: state query:n aggregate:bool :}
-   state query QUERY-NAMES {: names:n :}
-   aggregate if state query names GROUPS-DISTINCT? exit then
+\ ungrouped, reads alone one subquery that does and projects its keys; the set
+\ holds the names it projects from the mark.
+: DISTINCT-ALREADY? ( ^syntax n n n bool -- bool )
+   {: state query:n set:n mark:n aggregate:bool :}
+   aggregate if state query set mark GROUPS-DISTINCT? exit then
    state query QUERY-VALUES@ 0<> if false exit then
    state state query NODE-B@ LONE-SUBQUERY {: sub:n :}
    sub 0= if false exit then
-   state sub state sub QUERY-NAMES GROUPS-DISTINCT? 0= if false exit then
-   state sub names KEYS-NAMED? ;
+   state sub set mark KEYS-NAMED? 0= if false exit then
+   state SET-MARK {: own:n :}
+   state PROJECTED own state sub QUERY-NAMES LIST-ADD
+   state sub PROJECTED own GROUPS-DISTINCT? ;
+
+\ Clears query n's F-DISTINCT where it is DISTINCT-ALREADY?.
+: DROP-DISTINCT ( ^syntax n n n bool -- )
+   {: state query:n set:n mark:n aggregate:bool :}
+   state query set mark aggregate DISTINCT-ALREADY? if
+      state query state query NODE-FLAGS@ F-DISTINCT invert and NODE-FLAGS!
+   then ;
 
 \ Turns SELECT DISTINCT of variables not already distinct into GROUP BY of
 \ them, grouping a union branch by branch on native columns before terms.
@@ -710,6 +784,18 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
    state by state first NODE-TOKEN@ NODE-TOKEN!
    state query state by state query NODE-D@ CONS NODE-D!
    state query flags F-DISTINCT invert and NODE-FLAGS! ;
+
+\ Makes query n, a SELECT DISTINCT, one that groups or needs no DISTINCT where
+\ it can; its names in scope and projected are past the marks.
+: REWRITE-DISTINCT ( ^syntax n n n bool -- )
+   {: state query:n scope:n projected:n aggregate:bool :}
+   state query NODE-FLAGS@ {: flags:n :}
+   flags F-DISTINCT and 0= if exit then
+   flags F-STAR and 0<> if SCOPED scope else PROJECTED projected then
+   {: set:n mark:n :}
+   state query set mark FLAG-ORDER
+   state query [: set mark aggregate DROP-DISTINCT ;] UNDONE
+   state query aggregate DISTINCT-GROUPS ;
 
 \ Drops a subquery's ORDER BY with no slice once checked, and the aggregates
 \ only it calls, but not those that alone make the solutions one group.
@@ -733,31 +819,34 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
       state query kept QUERY-AGGREGATES!
    then ;
 
-: CHECK-QUERY ( ^syntax n -- ^var-set )
+: CHECK-QUERY ( ^syntax n -- )
    {: state query:n :}
-   state state query NODE-B@ SCOPE {: names :}
+   state SET-MARK {: scope:n :}
+   state state query NODE-B@ SCOPE
    state query GROUP-BY-NODE {: grouping:n :}
    state query FIND-AGGREGATES {: aggregates:n :}
    state query aggregates QUERY-AGGREGATES!
    aggregates 0<> grouping 0<> or {: aggregate:bool :}
-   state NEW-SET {: grouped :}
+   state SET-MARK {: keys:n :}
    grouping 0<> if
-      state state grouping NODE-A@ names grouped GROUPED-NAMES
+      state state grouping NODE-A@ scope keys GROUPED-NAMES
    then
-   names state query TAIL-NAMES SCOPE-UNION
+   state SET-MARK {: grouped:n :}
+   state query QUERY-VALUES@ {: data:n :}
+   data 0<> if
+      state data SCOPE
+      aggregate if state KEYED keys state data NODE-A@ LIST-ADD then
+   then
+   state SET-MARK {: projected:n :}
    state query NODE-K N-SELECT = if
-      state NEW-SET {: extended :}
-      extended grouped SCOPE-UNION
-      extended state query TAIL-NAMES SCOPE-UNION
-      state query names extended aggregate PROJECT-SCOPE
-   else names then {: projected :}
-   state query grouped projected aggregate QUERY-MODIFIERS
-   state query DROP-UNREAD-ORDER
-   state query aggregate DISTINCT-ALREADY? if
-      state query state query NODE-FLAGS@ F-DISTINCT invert and NODE-FLAGS!
+      state query scope keys projected aggregate PROJECT-SCOPE
+   else
+      \ ORDER BY of a grouped ASK may name what is in scope.
+      aggregate if state scope projected PROJECT-SCOPED then
    then
-   state query aggregate DISTINCT-GROUPS
-   projected ;
+   state query keys grouped projected aggregate QUERY-MODIFIERS
+   state query DROP-UNREAD-ORDER
+   state query scope projected aggregate REWRITE-DISTINCT ;
 
 : INSTALL-VALIDATION ( -- )
    ['] PATTERN-SCOPE is SCOPE

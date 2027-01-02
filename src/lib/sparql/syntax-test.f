@@ -3,7 +3,9 @@
 \ endpoint drops included, reads exactly its text and following its fixes
 \ takes one per mistake it holds. Flat chains of 700 parse, variables
 \ under nested groups make at most 10 nodes per token, relative IRIs take
-\ little more arena than their text, and only nesting is bounded.
+\ little more arena than their text, a parse's instructions follow the
+\ query's length whatever groups its variables are in and however many a
+\ DISTINCT selects, and only nesting is bounded.
 
 require src/lib/test/assert.f
 require src/lib/sparql/parse.f
@@ -2805,6 +2807,93 @@ HB-TARGET-LINUX? 0= [if]
 : ONE-NODE ( -- )
    s" an IRI on a long BASE is one node however it is written" T-LABEL
    [: DEEP-NODES ;] ARENA:WITH 1 T= 7 T= ;
+
+\ perf_event_open(2) is Linux's.
+HB-TARGET-LINUX? [if]
+
+: PAIR ( ^VEC:vector<u8> n n -- )
+   {: out a:n b:n :}
+   s"  ?a" out VEC:APPEND  a FMT:INT$ out VEC:APPEND
+   s"  <urn:p> ?b" out VEC:APPEND  b FMT:INT$ out VEC:APPEND
+   s"  ." out VEC:APPEND ;
+
+\ Item i's triple of its own variables or, where shared, its variable's with
+\ the first item's and with the last's.
+: ITEM-TRIPLES ( ^VEC:vector<u8> n n bool -- )
+   {: out i:n last:n shared:bool :}
+   shared if out 0 i PAIR  out last i PAIR else out i i PAIR then ;
+
+\ The query of n items, each an opening text, its triples and a closing text,
+\ nested in each other by depth.
+: ITEMS-QUERY ( ^VEC:vector<u8> str str n n bool -- str )
+   {: out open:str close:str depth:n n:n shared:bool :}
+   s" SELECT * { { }" out VEC:APPEND
+   n depth / 0 ?do
+      depth 0 ?do
+         open out VEC:APPEND  out j depth * i + n 1- shared ITEM-TRIPLES
+      loop
+      out close depth TIMES
+   loop
+   s"  }" out VEC:APPEND  out VEC:BYTES ;
+
+: ITEMS-COST ( str str n n bool ^ARENA:arena -- n )
+   {: open:str close:str depth:n n:n shared:bool arena:^ :}
+   arena ARENA:ALLOCATOR VEC:NEW-BYTES
+      open close depth n shared ITEMS-QUERY {: q:str :}
+   arena [: q ACCEPT ;] PERF:INSTRUCTIONS ;
+
+\ Whether 100,000 items take under 12 times the instructions of 10,000, as
+\ cost answers them; true where no count is to be had.
+: LINE-COST? ( [ n ^ARENA:arena -- n ] -- bool )
+   {: cost :}
+   [: 10000 [: cost execute ;] ARENA:WITH
+      100000 [: cost execute ;] ARENA:WITH ;] catch
+   {: code:n :}
+   code PERF:E-PMU = if 2drop true exit then
+   code 0<> if code throw then
+   {: few:n many:n :} many few 12 * < {: held:bool :}
+   held 0= if s" instructions: " type few . many . cr then held ;
+
+: LINE-COST ( str str n str -- )
+   {: open:str close:str depth:n label:str :}
+   label T-LABEL
+   [: >r >r open close depth r> false r> ITEMS-COST ;] LINE-COST? TTRUE
+   [: >r >r open close depth r> true r> ITEMS-COST ;] LINE-COST? TTRUE ;
+
+: LINE-COSTS ( -- )
+   s"  OPTIONAL {" s"  }" 1 s" OPTIONALs cost in line with the query" LINE-COST
+   s"  {" s"  }" 1 s" and groups" LINE-COST
+   s"  UNION {" s"  }" 1 s" and UNION branches" LINE-COST
+   s"  { SELECT * {" s"  } }" 1 s" and sub-SELECTs of *" LINE-COST
+   s"  { SELECT (COUNT(*) AS ?n) {" s"  } }" 1 s" and grouped ones" LINE-COST
+   s"  {" s"  }" 250 s" and groups nested 250 deep" LINE-COST ;
+
+LINE-COSTS
+
+: +NAMES ( ^VEC:vector<u8> n -- )
+   {: out n:n :}
+   n 0 ?do s"  ?a" out VEC:APPEND  i FMT:INT$ out VEC:APPEND loop ;
+
+\ A SELECT DISTINCT of n names, then the modifier on each of them.
+: DISTINCT-QUERY ( ^VEC:vector<u8> str n -- str )
+   {: out modifier:str n:n :}
+   s" SELECT DISTINCT" out VEC:APPEND  out n +NAMES
+   s"  { ?a0 <urn:p> ?b } " out VEC:APPEND
+   modifier out VEC:APPEND  out n +NAMES  out VEC:BYTES ;
+
+: DISTINCT-COST ( str n ^ARENA:arena -- n )
+   {: modifier:str n:n arena:^ :}
+   arena ARENA:ALLOCATOR VEC:NEW-BYTES modifier n DISTINCT-QUERY {: q:str :}
+   arena [: q ACCEPT ;] PERF:INSTRUCTIONS ;
+
+: DISTINCT-COSTS ( -- )
+   s" DISTINCT names cost in line with the query under ORDER BY" T-LABEL
+   [: >r >r s" ORDER BY" r> r> DISTINCT-COST ;] LINE-COST? TTRUE
+   s" and under GROUP BY" T-LABEL
+   [: >r >r s" GROUP BY" r> r> DISTINCT-COST ;] LINE-COST? TTRUE ;
+
+DISTINCT-COSTS
+[then]
 
 SPELLING-KEPT
 ONE-NODE

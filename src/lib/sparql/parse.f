@@ -92,16 +92,11 @@ FILL-LIST-END
 \ those its pattern binds, else its removal.
 : GROUP-BY-FIX ( ^syntax n -- str )
    {: state query:n :}
-   state NEW-SET {: keys :}
-   state query NODE-A@ begin dup 0<> while
-      {: list:n :}
-      state keys  state list NODE-A@  SCOPE-ADD
-      state list NODE-B@
-   repeat drop
-   keys MEMBER-COUNT 0= if state state query NODE-B@ SCOPE else keys then
-      {: names :}
-   names MEMBER-COUNT 0= if s" remove GROUP BY" exit then
-   state s" write " state query names VARS-FIX JOIN$
+   state NEW-SETS
+   state SCOPED 0 state query NODE-A@ LIST-ADD
+   state SET-MARK 0= if state state query NODE-B@ SCOPE then
+   state SET-MARK 0= if s" remove GROUP BY" exit then
+   state s" write " state query SCOPED 0 VARS-FIX JOIN$
    state swap s"  after GROUP BY" JOIN$ ;
 
 \ GROUP BY's keys, read past GROUP, where their node is placed.
@@ -490,7 +485,7 @@ FILL-LIST-END
    {: state :}
    state READ-QUERY
    state SYNTAX-ROOT @ {: root:n :}
-   state root QUERY-SCOPE drop
+   state NEW-SETS  state root QUERY-SCOPE
    \ The nodes a compile adds call nothing; an N-SELECT among them is
    \ neither sliced nor ordered.
    state SYNTAX-FLAG-CALLS @ if state root FLAG-CALLS drop then

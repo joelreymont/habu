@@ -130,6 +130,9 @@ private
 \ An N-SELECT at the node, or in a part of it other than its next, is sliced
 \ or reads an aggregate whose value can depend on read order; set by PARSE.
 128 constant F-ORDERED
+\ An N-QUERY-INFO, whose only flag it is: solutions equal on the names its
+\ SELECT DISTINCT selects may differ on ORDER BY's keys; set by PARSE.
+1 constant F-ORDER-VARIES
 
 \ A term (IRI, literal, variable, blank node, UNDEF) has no parts; its
 \ fields hold its head, datatype, language and number. Any other node's
@@ -293,6 +296,13 @@ STRUCTURE spelling DERIVE addr
 9 constant KNOWN-BOOLEAN
 10 constant KNOWN-IRIS
 
+\ A variable added to a set: the cell of the places it set, and what that held.
+STRUCTURE addition DERIVE addr
+   FIELD older nullable<addition>
+   FIELD slot u32
+   FIELD before u32
+;STRUCTURE
+
 \ The parser reads the tokens before, at and after the cursor, which is the
 \ current token's decoded offset; a token of kind 0 is the end.
 \ Names holds the first variable, prefix and blank node label node of each
@@ -319,6 +329,9 @@ STRUCTURE syntax DERIVE addr
    FIELD cursor n
    FIELD root n
    FIELD variables n  \ how many variables there are
+   FIELD places ^VEC:vector<u32>  \ the validator's, each variable's in each set
+   FIELD addition nullable<addition>  \ the validator's newest
+   FIELD additions n  \ how many the validator keeps
    FIELD declared-base n
    FIELD base ^iri-base
    FIELD reference iri-parts  \ the reference being resolved, refilled by each split
