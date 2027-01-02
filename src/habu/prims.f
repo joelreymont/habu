@@ -136,7 +136,7 @@ CAST: >LINK ( ^n -- ^nullable<n> )
 : NAME-SPAN, ( str -- ) {: s:str :}
    s STR:LEN 0 ?do s STR:DATA i + c@ c, loop ;
 
-: CODE, ( n -- ) {: code:n :}
+: CODE, ( u8 -- ) {: code:u8 :}
    F-REF-LEN OPEN-FIELD @ 0 <> IF
       s" prims: an atom follows REF in entry " ERROR-TEXT:TYPE
       NEWEST-ENTRY BYTE-VIEW F-NAME-OFF OPEN-FIELD @ + F-NAME-LEN OPEN-FIELD @ >str
@@ -531,7 +531,7 @@ EPRIM: scope-kind?  PE-N PE-IN PE-N PE-OUT EPRIM;
 EPRIM: allot        PE-N PE-IN EPRIM;
 EPRIM: align        EPRIM;
 EPRIM: ,            PE-N PE-IN EPRIM;
-EPRIM: c,           PE-N PE-IN EPRIM;
+EPRIM: c,           PE-U8 PE-IN EPRIM;
 EPRIM: type         PE-STR PE-IN EPRIM;
 EPRIM: throw        PE-N PE-IN EPRIM;
 EPPRIM: TASK halt-throw PE-N PE-IN ECLOSE-PRIVATE

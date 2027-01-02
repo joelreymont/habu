@@ -89,17 +89,17 @@ $7FFFFFFFFFFFFFFF constant MAX-SIZE
    byte $22 = byte $27 = or if 0 else IN-VALUE then or
    byte $5D = if 0 else IN-TEXT then or ;
 
-: BYTE-BITS ( n -- n )
+: BYTE-BITS ( n -- u8 )
    {: byte:n :}
    byte $9 = byte $A = or if
-      IN-TEXT IN-MARKUP or KEPT-TEXT or ENDS-NAME or exit
+      IN-TEXT IN-MARKUP or KEPT-TEXT or ENDS-NAME or >U8 exit
    then
    byte $D = if ENDS-NAME exit then
    byte $20 < if 0 exit then
    byte $26 = if 0 else KEPT-ATTR KEPT-TEXT or then
-   byte $80 >= if exit then
+   byte $80 >= if >U8 exit then
    byte PLAIN-BITS or
-   byte NAME-BITS dup 0= if drop ENDS-NAME then or ;
+   byte NAME-BITS dup 0= if drop ENDS-NAME then or >U8 ;
 
 \ The bits of -1, which stands for the input's end, then of each byte.
 : BITS, ( -- ) ENDS-NAME c, 256 0 do i BYTE-BITS c, loop ;

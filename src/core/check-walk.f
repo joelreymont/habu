@@ -4186,10 +4186,12 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
    [: kw name TOP-TAKE-STEP ;] live TOP-STEP-LOAD
    TOP-RELEASE ;
 
-\ The type atop the row; a fresh raw variable, lettered `a`, for an unknown one.
+\ The type atop the row, `n` for a raw cell's value; a fresh raw variable,
+\ lettered `a`, for an unknown one.
 : TOP-VALUE-TYPE ( -- n )
    DCUR @ R-RES P>TYPE T-RES {: t:n :}
    t ISVAR 0= IF t EXIT THEN
+   t PAY KIND-CELL @ RAW-MARKS and 0 <> IF CC-N MK-CON EXIT THEN
    FRESH {: id:n :}
    97 id TVS!  id TVK-RAW!  id MK-VAR ;
 

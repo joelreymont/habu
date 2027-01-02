@@ -283,14 +283,14 @@ private
 92 constant LAST-ESCAPED
 8 constant ESC-WIDTH
 : ZEROS, ( n -- ) 0 ?do 0 c, loop ;
-: PAIR, ( n -- ) 2 c, 92 c, c, 5 ZEROS, ;
+: PAIR, ( u8 -- ) 2 c, 92 c, c, 5 ZEROS, ;
 : ESCAPE, ( n -- ) {: c:n :}
    c case
       10 of 110 PAIR, endof
       13 of 114 PAIR, endof
       9 of 116 PAIR, endof
-      34 of c PAIR, endof
-      92 of c PAIR, endof
+      34 of 34 PAIR, endof
+      92 of 92 PAIR, endof
       c 32 < IF
          6 c, 92 c, 117 c, 48 c, 48 c,
          c 4 rshift HEX-CHAR c,  c 15 and HEX-CHAR c,  0 c,

@@ -71,11 +71,11 @@ package PROGRAM-DIAGNOSTICS
    s" test/bootstrap-created-effect-src.f"
       S\" = expected: (nothing)\n" S\" = found: ^a\n" CREATED-MISMATCH
    s" test/bootstrap-created-raw-src.f"
-      S\" = expected: nom-id\n" S\" = found: a\n" CREATED-MISMATCH
+      S\" = expected: nom-id\n" S\" = found: n\n" CREATED-MISMATCH
    s" test/bootstrap-created-const-src.f"
-      S\" = expected: kon-id\n" S\" = found: a\n" CREATED-MISMATCH
+      S\" = expected: kon-id\n" S\" = found: n\n" CREATED-MISMATCH
    s" test/bootstrap-created-does-src.f"
-      S\" = expected: dow-id\n" S\" = found: a\n" CREATED-MISMATCH ;
+      S\" = expected: dow-id\n" S\" = found: n\n" CREATED-MISMATCH ;
 
 \ Each rejected signature of a multi-error load is counted once and written once:
 \ a second report of one would be a fourth record on stderr and a count of 2.

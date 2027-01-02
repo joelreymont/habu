@@ -748,7 +748,8 @@ variable RLENT   0 RLENT !
    THEN
    x T-RES {: r:n :}
    r TAG case
-      T-VAR of r PAY SEEN-IDX VAR-NAME endof
+      \ A raw cell's fetched value is what an effect record names it, `n`.
+      T-VAR of r PAY RAW-VALUE? IF CC-N CON-OUT ELSE r PAY SEEN-IDX VAR-NAME THEN endof
       T-CON of r PAY CON-OUT endof
       T-PTR of s" ^" RSTR  RPOL @ 0 RPOL !  r PTR>INNER d 0 RECURSE  RPOL ! endof
       \ A cell a caught throw may have overwritten names the type it lost.
@@ -2233,6 +2234,7 @@ variable MDV-I   variable MDV-F
 : CLOSER-PINNED? ( -- bool )
    PIN-TOK$ s" ;" STR:=  PIN-TOK$ s" does>" STR:=  or ;
 
+EXPORT CHECKER-RESOLVE:KEYWORD-ID
 EXPORT CHECKER-RESOLVE:TOP-KEYWORD-ID
 EXPORT CHECKER-RESOLVE:TOP-KEYWORD?
 EXPORT CHECKER-RESOLVE:TOP-PARSER?
@@ -2780,12 +2782,16 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
 
 : TEXT-NOTE ( str str -- ) {: ks:str vs:str :}
    ks REJECTION:NOTE  vs SIG-RTRIM EMIT-STR ;
-\ The quotation at slot k from the top of row s, 0 for none.
-: ROW-QUOT-AT ( n n -- n ) {: s:n k:n :}
+\ The type at slot k from the top of row s, 0 for none.
+: ROW-TYPE-AT ( n n -- n ) {: s:n k:n :}
    k 0 < IF 0 EXIT THEN
    s R-RES  k 0 ?do dup TAG S-PUSH <> IF drop 0 unloop EXIT THEN P>REST R-RES loop
    dup TAG S-PUSH <> IF drop 0 EXIT THEN
-   P>TYPE T-RES  dup TAG T-QUOT <> IF drop 0 THEN ;
+   P>TYPE ;
+\ The quotation there, 0 for none.
+: ROW-QUOT-AT ( n n -- n )
+   ROW-TYPE-AT  dup 0= IF EXIT THEN
+   T-RES  dup TAG T-QUOT <> IF drop 0 THEN ;
 \ Whether quotation s, which a judgement charged, is found or a copy made from it.
 : FOUND-CHARGED? ( n n -- bool ) {: found:n s:n :}
    s BEGIN dup 0 <> WHILE
@@ -3019,6 +3025,38 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       THEN
    THEN
    en P>REST an P>REST RECURSE ;
+\ The type expected where the rejected value is a raw cell's, 0 when it is not.
+: RAW-VALUE-WANT ( -- n )
+   DEXP @ DPOS @ ROW-TYPE-AT  DACT @ DPOS @ ROW-TYPE-AT {: e:n got:n :}
+   e 0=  got ISVAR 0=  or IF 0 EXIT THEN
+   got T-BOUND-VAR? IF got T-BIND-END ELSE got THEN {: held:n :}
+   e T-RES {: want:n :}
+   held PAY want MEETS-AS-N? IF want ELSE 0 THEN ;
+: CONVERTER$ ( n -- str ) {: t:n :}
+   t PAY CC-U8 =  t PAY CC-CHAR =  or IF s" >U8" EXIT THEN
+   t PAY CC-U16 = IF s" >U16" EXIT THEN
+   t PAY CC-U32 = IF s" >U32" EXIT THEN
+   s" " ;
+\ Whether a word could stand in the pinned token's place: not in a keyword's,
+\ nor in that of a word which takes what the callable it runs takes.
+: OTHER-WORD? ( -- bool )
+   PIN-TOK$ {: t:str :}
+   t KEYWORD-ID 0 >=
+   t s" execute" STR:=CI or  t s" catch" STR:=CI or  t s" finally" STR:=CI or  0= ;
+\ The help for a raw cell's value where narrower type t is wanted, and true,
+\ else false. A `u8` is not moved by `@`, so its cell is not one to declare.
+: RAW-VALUE-HELP? ( -- bool )
+   AT-PIN RAW-VALUE-WANT ;AT-PIN {: t:n :}
+   t 0= IF RES-FALSE EXIT THEN
+   s" the value is an undeclared cell's: " EMIT-STR
+   t CONVERTER$ {: c:str :}
+   c STR:LEN 0 <> IF s" convert it with " EMIT-STR  c CODE-SPAN THEN
+   t PAY CC-U8 <> IF
+      c STR:LEN 0 <> IF s" , or " EMIT-STR THEN
+      s" declare the cell, as `TYPED-VARIABLE NAME " EMIT-STR  t REND-TYPE  96 EMIT1
+   THEN
+   DEND @ 0=  OTHER-WORD? and IF s" , or call a word that takes `n`" EMIT-STR THEN
+   RES-TRUE ;
 \ The stack misses values only where the found row holds fewer values and fewer
 \ cells than expected: a narrower value is a wrong one, a wider one fills cells.
 : TAKES-HELP ( -- )
@@ -3034,6 +3072,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       s" `: give it to a word that takes that region with it, in place of " EMIT-STR
       TOK-SPAN EXIT
    THEN
+   RAW-VALUE-HELP? IF EXIT THEN
    s" give " EMIT-STR  TOK-SPAN  32 EMIT1  AT-PIN DEXP @ WANT-WORD ;AT-PIN
    s" : convert or replace the value before it" EMIT-STR ;
 
@@ -3449,7 +3488,13 @@ OPTION-CELL HOLDER-FIRST
 
 : DIAG-HELP ( -- )
    DKIND {: k:n :}
-   k RF-MISMATCH = IF DEND @ 0 <> IF END-HELP ELSE TAKES-HELP THEN EXIT THEN
+   k RF-MISMATCH = IF
+      DEND @ 0= IF TAKES-HELP EXIT THEN
+      AT-PIN  DACT @ ROW-VALUES DEXP @ ROW-VALUES =  ;AT-PIN IF
+         RAW-VALUE-HELP? IF EXIT THEN
+      THEN
+      END-HELP EXIT
+   THEN
    k RF-UNDEF = IF
       PIN-TOK$ LOCALS-END? IF LOCALS-END-HELP EXIT THEN
       PIN-TOK$

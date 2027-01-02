@@ -417,6 +417,10 @@ SUITE raw-cell-pointer-rejections
    test/compiler/raw-cell-pointer-rejections.f
 ;SUITE
 
+SUITE raw-cell-value-rejections
+   test/compiler/raw-cell-value-rejections.f
+;SUITE
+
 SUITE stored-type-param
    test/compiler/stored-type-param.f
 ;SUITE

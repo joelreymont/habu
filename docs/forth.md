@@ -1802,6 +1802,12 @@ An undeclared cell's address is never a pointer to `bool`, `char`, `u16` or
 through `byte-view` once a whole-cell move has reached the address; a cell of a
 narrow type is declared (`TYPED-VARIABLE F bool`).
 
+The value `@` fetches from an undeclared cell is an `n` where a `u8`, `char`,
+`u16`, `u32` or `addr` is wanted or joins it, so `V @` is rejected there and
+`V @ >U8` passes. A `constant`, a `does>` clause or an unsigned word that
+carries it out says `n`, so its value is no `bool`, `i64` or role: sign the
+word, `: F? ( -- bool ) F @ ;`.
+
 `ptr-field`'s row `( ^a n -- ^^b )` cannot carry the rejection, so its
 base is checked first: a base whose pointee is still RAW is rejected at the
 `ptr-field` token (`V ! V 0 ptr-field @ @`). Over a base that holds
@@ -1810,7 +1816,7 @@ rejects what `X @` does, for every declared pointer cell.
 
 The seal is applied where the cell is published, so it holds on every load
 path: `: N>ID ( n -- CAD-KIND:region ) V ! V @ ;` rejects with
-`expected: cad-kind:region actual: a`.
+`expected: cad-kind:region`, `found: n`.
 
 **A cell that holds an address is declared.** `PTR-VARIABLE`,
 `PERSISTED-PTR-VARIABLE`, `TYPED-VARIABLE NAME ^t`, `TYPED-BUFFER NAME
@@ -1831,14 +1837,16 @@ a later piece reads is file data, and scratch top-level code would make is made
 where it is first used.
 
 Records that mix a pointer field with scalars use `STRUCTURE … DERIVE addr`
-(**Structures And Enums**). Two launders remain open and certify today:
+(**Structures And Enums**). Three launders remain open and certify today:
 `ptr-field`'s free result pointee where the base's pointee is not a pointer at
 the token: a scalar (`TYPED-VARIABLE T n` then `( -- ^u8 ) T 0 ptr-field @`), a
 parameter (`: F ( ^a -- ^^u8 ) 0 ptr-field ;` over a `create`d cell,
 or `NULL-PTR swap ptr-field @ @`), or a quotation literal's input
-(`X [: 0 ptr-field @ ;] execute`); and a
+(`X [: 0 ptr-field @ ;] execute`); a
 scalar store through a view of a declared pointer cell
-(`V BYTE-VIEW CELL-VIEW !`). The reach is not closed either: `^a n + -- ^a`
+(`V BYTE-VIEW CELL-VIEW !`); and an undeclared cell's address through a
+`PTR-VARIABLE PV`, whose pointee is free at each mention (`V PV ! PV @ @`). The
+reach is not closed either: `^a n + -- ^a`
 admits any offset; a span carries the reach for its caller to keep within
 (**Spans: a pointer that carries its reach**).
 

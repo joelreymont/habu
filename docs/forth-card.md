@@ -501,7 +501,7 @@ width, cell count or byte count worked out by hand: a type's width can change.
 
 | form | for | accessor |
 |---|---|---|
-| `variable V` | a raw scalar, role or atom cell, moved whole: never `^bool`, `^char`, `^u16` or `^u32`; bytes through `byte-view` | `V @` / `V !` |
+| `variable V` | a raw scalar, role or atom cell, moved whole: never `^bool`, `^char`, `^u16` or `^u32`; bytes through `byte-view` | `V @` / `V !`; `V @` is an `n` where a `u8`, `char`, `u16`, `u32` or `addr` is wanted |
 | `SCRATCH-VARIABLE V` | a `variable` whose value a build leaves out | `( -- ^a )` |
 | `datum` | a nameless datum laid at top level | none: the datum's address is `here` after it |
 | `create B 256 allot` | static dictionary storage | `B`, pointee bound by the use (`B 4 >str type`, `B @`) |

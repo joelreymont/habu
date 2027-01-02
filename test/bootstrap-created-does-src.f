@@ -3,7 +3,7 @@
 \ The third publisher: the effect a `does>` clause declares for the words its
 \ defining word creates. It is published through `trust-raw` for the same reason
 \ - the created word owns a cell of raw dictionary storage - so a declared
-\ `( -- a )` carries a TVK-RAW variable and cannot be read back as a nominal.
+\ `( -- a )` that fetches it is recorded `( -- n )` and is no nominal.
 
 package BCD
 NEWTYPE dow-id

@@ -11,16 +11,16 @@ package A64DIS
 
 : U64, ( n -- )
    {: v :}
-   8 0 ?do v i 8 * rshift 255 and c, loop ;
+   8 0 ?do v i 8 * rshift >U8 c, loop ;
 
 
 variable DTB-N
 
 \ Lays a DTB row [mask:8][val:8][kind:1][nlen:1][name]. DIS1 takes the first row
 \ that matches and DVALID? admits, so an alias's row precedes its instruction's.
-: ROW, ( n n n str -- )
-   {: mask val kind name:str :}
-   mask U64,  val U64,  kind c,  name STR:LEN c,
+: ROW, ( n n u8 str -- )
+   {: mask val kind:u8 name:str :}
+   mask U64,  val U64,  kind c,  name STR:LEN >U8 c,
    name STR:LEN 0 ?do name STR:DATA i + c@ c, loop
    1 DTB-N +! ;
 

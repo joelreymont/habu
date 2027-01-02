@@ -305,7 +305,7 @@ variable PEEP-P
    k PEEP-KIND !  at PEEP-AT !  HERE-OFF PEEP-END !
    rd PEEP-RD !  rn PEEP-RN !  rm PEEP-RM !  0 PEEP-P ! ;
 
-: UNDO ( -- ) RAW PEEP-AT @ VEC:RESIZE  PEEP-OFF ;
+: UNDO ( -- ) RAW PEEP-AT @ VEC:RESIZE-N  PEEP-OFF ;
 
 \ The register an operation about to overwrite rd reads rd's value from: a
 \ copy's source, the copy then cut.
@@ -336,7 +336,7 @@ variable PEEP-P
 
 \ The field's words rewritten from PEEP-AT.
 : FIELD-EMIT ( n -- ) {: rd:n :}
-   RAW PEEP-AT @ VEC:RESIZE
+   RAW PEEP-AT @ VEC:RESIZE-N
    rd PEEP-RN @ PEEP-LO @ PEEP-W @ PEEP-P @ FIELD-OUT
    HERE-OFF PEEP-END ! ;
 

@@ -208,8 +208,8 @@
 \ those levels, and a shared type met at one level costs its size.
 \
 \ Raw cells: a raw storage definer (here, create, variable) mints a RAW
-\ type var marked RAW-CELL, and a fetch from the cell yields a fresh RAW var,
-\ never the cell's. RAW-OK? admits a plain
+\ type var marked RAW-CELL, and a fetch from the cell yields a fresh RAW var
+\ marked RAW-VALUE, never the cell's. RAW-OK? admits a plain
 \ scalar, a role con or an atom and raises a var argument to RAW; it rejects a
 \ nominal family or layout value, which would forge an arity-0 family
 \ identity, a linear con, a pointer and an executable value. Role cons stay
@@ -1428,10 +1428,16 @@ private
 \ var. 0 none, 1 a cell, 2 four bytes, 3 two bytes.
 $300 constant MEM-MARK
 \ RAW-CELL, bit 10 of a live or saved TVK cell: the var types an undeclared
-\ cell's storage, moved whole, so it never binds bool, char, u16 or u32.
+\ cell's storage, moved whole, so it never binds bool, char, u16 or u32, and
+\ meets an address as `n` (MEETS-AS-N?).
 $400 constant RAW-CELL
+\ RAW-VALUE, bit 11 of a live or interpret row's TVK cell: the var types a
+\ value fetched from an undeclared cell, which is `n` once it meets a narrower
+\ integer or an address (MEETS-AS-N?), and in an effect record (SAVED-AS-N?).
+$800 constant RAW-VALUE
+RAW-CELL RAW-VALUE or constant RAW-MARKS
 \ The bits a kind change keeps.
-MEM-MARK RAW-CELL or constant KIND-MARKS
+MEM-MARK RAW-MARKS or constant KIND-MARKS
 : KIND-CELL ( n -- ^n ) cells TVK + ;
 \ The kind in a TVK cell or a saved one, without its marks.
 : KIND-OF ( n -- n ) $FF and ;
@@ -1443,6 +1449,9 @@ MEM-MARK RAW-CELL or constant KIND-MARKS
 : RAW-CELL? ( n -- bool ) KIND-CELL @ RAW-CELL and 0 <> ;
 \ Marks var id a raw cell's, untrailed, as a definer's effect is built.
 : RAW-CELL! ( n -- ) KIND-CELL dup @ RAW-CELL or swap ! ;
+: RAW-VALUE? ( n -- bool ) KIND-CELL @ RAW-VALUE and 0 <> ;
+\ Marks var id a raw cell's fetched value, untrailed.
+: RAW-VALUE! ( n -- ) KIND-CELL dup @ RAW-VALUE or swap ! ;
 \ The least bytes the mark in TVK cell or saved kind n stands for, 0 for none.
 : MARK>BYTES ( n -- n )
    8 rshift 3 and  dup 1 = IF drop CELL EXIT THEN
@@ -2077,11 +2086,12 @@ TABLE-BASE FAIL-SEEN-P   variable FAIL-SEEN-CAP   variable FAIL-SEEN-N
    id KIND-CELL @  id 2 TRAIL-LINK
    bytes id MEM-SET ;
 
-\ Marks var id a raw cell's, trailed.
-: RAW-CELL-RAISE ( n -- ) {: id:n :}
-   id RAW-CELL? IF EXIT THEN
-   id KIND-CELL @  id 2 TRAIL-LINK
-   id RAW-CELL! ;
+\ Adds marks, of RAW-MARKS or none, to var id's, trailed.
+: RAW-RAISE ( n n -- ) {: marks:n id:n :}
+   id KIND-CELL @ {: old:n :}
+   old marks or old = IF EXIT THEN
+   old  id 2 TRAIL-LINK
+   old marks or  id KIND-CELL ! ;
 
 \ A variable with no state takes state; two different states join to NS-KEPT.
 : NSCOPE-RAISE-TO ( n n -- ) {: id:n state:n :}
@@ -7844,13 +7854,25 @@ variable XT-DECL
    DOES-CELL @ MK-VAR T-RES  dup ISVAR IF PAY vid = ELSE drop RES-FALSE THEN
    IF DOES-CELL @ ELSE vid THEN ;
 
-\ Every bind of var vid to term: a var term takes vid's mark and RAW-CELL, so
-\ the verdict is the joined class's, whichever pair binds first.
+\ Whether var id, a raw cell's or its fetched value's, is `n` where it meets t: an
+\ address for either, a narrower integer for the value. The value stays itself
+\ where it meets a bool, so `V @ if` certifies.
+: MEETS-AS-N? ( n n -- bool ) {: id:n t:n :}
+   id KIND-CELL @ RAW-MARKS and {: marks:n :}
+   marks 0= IF RES-FALSE EXIT THEN
+   t TAG T-CON <> IF RES-FALSE EXIT THEN
+   t PAY CC-ADDR = IF RES-TRUE EXIT THEN
+   marks RAW-VALUE and 0= IF RES-FALSE EXIT THEN
+   t STORAGE-BYTE-W 0 <>  t PAY CC-BOOL <> and ;
+
+\ Every bind of var vid to term: a var term takes vid's marks, so the verdict
+\ is the joined class's, whichever pair binds first.
 : MEM-NARROW? ( n n -- bool ) {: vid:n t:n :}
+   vid KIND-CELL @ KIND-MARKS and 0= IF RES-FALSE EXIT THEN
    vid MEM-BYTES  vid RAW-CELL? {: m:n raw:bool :}
-   m 0=  raw 0= and IF RES-FALSE EXIT THEN
    t ISVAR IF
-      m t PAY MEM-RAISE  raw IF t PAY RAW-CELL-RAISE THEN  RES-FALSE EXIT
+      m t PAY MEM-RAISE  vid KIND-CELL @ RAW-MARKS and t PAY RAW-RAISE
+      RES-FALSE EXIT
    THEN
    t STORAGE-BYTE-W {: w:n :}
    w 0= IF RES-FALSE EXIT THEN
@@ -9583,6 +9605,11 @@ Q-OPEN-INSTALL
 \ TV-TAKE and TV-BIND bind, and an end's unlink cuts t's chain, so t is resolved again after them.
 : U-BIND ( n n n n bool -- ) {: a:n b:n x:n y:n first:bool :}
    first IF x PAY b ROLE-D2 y ELSE y PAY a ROLE-D1 x THEN {: id:n t:n mask:n r:n :}
+   \ A raw cell's var is `n` from here, a rejection's view included, and the pair
+   \ is judged as `n`'s.
+   id r MEETS-AS-N? IF
+      CC-N MK-CON id 0 TV-TAKE  TRAIL-N @ STEP-MARK !  a b PAIR EXIT
+   THEN
    first IF a ELSE b THEN {: side:n :}
    side t APART-COPY {: c:n :}
    c 0 <> IF
@@ -9723,7 +9750,7 @@ Q-OPEN-INSTALL
 \ Binds rebind i again as it was recorded, with the flows its bind made, and records it again:
 \ an own copy it holds keeps its copy flow, so its origin and facts. The bind is
 \ judged again, by RAW-BLOCK? and TV-JUDGE: the undo took back the marks its first
-\ judgement raised, RAW-CELL and the scope and linear marks on the term's variables.
+\ judgement raised, RAW-CELL, RAW-VALUE and the scope and linear marks on the term's variables.
 : REBIND-AGAIN ( n -- ) REBIND-WIDTH * cells REBINDS @ + {: e:^ :}
    e @ {: id:n :}   e cell+ @ {: link:n :}   e 3 cells + @ {: first:n :}   e 4 cells + @ {: n:n :}
    id TV-REOPEN
@@ -10033,12 +10060,17 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    a T-RES b T-RES = IF a PLACE-OF b PLACE-OF = IF a b EXIT THEN THEN
    a 1 OWN-TERM  b 1 OWN-TERM ;
 
+\ The integer type of t where it meets u, both resolved, 0 for none.
+: INT-MET ( n n -- n ) {: t:n u:n :}
+   t ISVAR 0= IF t INT-OF EXIT THEN
+   t PAY u MEETS-AS-N? IF CC-N ELSE 0 THEN ;
+
 \ The concrete integer cell a join keeps on both arms; 0 for other types.
 \ Rank breaks n/cell's representation tie; numeric code breaks equal-width
 \ aliases' tie, so interchanging arms does not change the result.
 : JOIN-INTEGER ( n n -- n ) {: a:n b:n :}
-   a T-RES INT-OF {: ac:n :}
-   b T-RES INT-OF {: bc:n :}
+   a T-RES b T-RES {: x:n y:n :}
+   x y INT-MET  y x INT-MET {: ac:n bc:n :}
    ac 0=  bc 0= or IF 0 EXIT THEN
    ac bc INT-BELOW?  bc ac INT-BELOW? and IF ac bc min MK-CON EXIT THEN
    ac bc 0 INT-JOIN dup 0<> IF MK-CON THEN ;
@@ -16260,9 +16292,9 @@ variable QCON-IN    variable QCON-OUT
 : CELL-STORE-ROWS ( n n -- n n ) {: p:n v:n :}   \ v ^p --
    FRESH MK-ROW {: rest:n :}
    p MK-PTR  v rest MK-PUSH  MK-PUSH  rest ;
-: CAS-ROWS ( n n -- n n ) {: p:n v:n :}   \ v v ^p -- v
+: CAS-ROWS ( n n n -- n n ) {: p:n v:n was:n :}   \ v v ^p -- was
    FRESH MK-ROW {: rest:n :}
-   p MK-PTR  v  v rest MK-PUSH  MK-PUSH  MK-PUSH  v rest MK-PUSH ;
+   p MK-PTR  v  v rest MK-PUSH  MK-PUSH  MK-PUSH  was rest MK-PUSH ;
 
 \ The value a step moves through pointee t: through an undeclared cell, a
 \ fresh fenced var, so the cell's var never takes the value's type; else t.
@@ -16286,12 +16318,16 @@ variable QCON-IN    variable QCON-OUT
    x base ARGS-SAME? IF base PARAM-SCR-N !  t EXIT THEN
    base x PARAM>NAME-A x PARAM>NAME-U >str x PARAM>FAM MK-PARAM ;
 
+\ The value a fetch through pointee t answers: a raw cell's is marked.
+: FETCH-VALUE ( n bool -- n n ) {: t:n raw:bool :}
+   t raw STEP-VALUE  raw IF dup PAY RAW-VALUE! THEN ;
+
 \ The fetch and the store step through a fresh pointee of kind k, which they answer; raw
 \ when the pointee is an undeclared cell's. A fetch given a nonzero v answers a v.
 : STEP-FETCH ( n n bool -- n ) {: v:n k:n raw:bool :}
    FRESH MK-VAR {: t:n :}
    k t PAY TVK!
-   v 0= IF t raw STEP-VALUE ELSE t v THEN CELL-FETCH-ROWS RECORDED-STEP t ;
+   v 0= IF t raw FETCH-VALUE ELSE t v THEN CELL-FETCH-ROWS RECORDED-STEP t ;
 
 : STEP-STORE ( n bool -- n ) {: k:n raw:bool :}
    FRESH MK-VAR {: t:n :}
@@ -16306,7 +16342,8 @@ variable QCON-IN    variable QCON-OUT
 : STEP-ATOMIC-CAS ( bool -- n ) {: raw:bool :}
    FRESH MK-VAR {: t:n :}
    t PAY TVK-CELL!
-   t raw STEP-VALUE CAS-ROWS RECORDED-STEP t ;
+   t raw STEP-VALUE  t raw FETCH-VALUE nip
+   CAS-ROWS RECORDED-STEP t ;
 
 \ The boot holds the grammar's effects a product starts with; a load grows the
 \ store on demand.
@@ -18380,6 +18417,10 @@ TABLE-BASE ES-SS-P   variable ES-SS-CAP   variable ES-EPOCH
    THEN
    node P>TYPE node P>REST ;
 
+\ Whether a record names var id `n`: a value fetched from an undeclared cell,
+\ but in the interpret row, which keeps the value's own var.
+: SAVED-AS-N? ( n -- bool ) RAW-VALUE?  TOP-COPYING @ 0=  and ;
+
 \ Copy t, resolved (E-RES). Callers answer 0 for a 0 term, so a t of 0 resolved to the closed row
 \ and copies as a con, since offset 0 means no term (EN-STALE's EN.A, TOP-ROW-OFF).
 : E-COPY* ( n -- n ) {: t:n :}
@@ -18390,6 +18431,7 @@ TABLE-BASE ES-SS-P   variable ES-SS-CAP   variable ES-EPOCH
          r>
       endof
       T-VAR of
+         t PAY SAVED-AS-N? IF CC-N MK-CON RECURSE EXIT THEN
          EN-VAR E-NODE-NEW E-WOFF >r
          t PAY E-TV-ID r@ E-WPTR EN.A !
          t PAY SAVED-KIND r@ E-WPTR EN.B !   \ persist the var kind for freshening + snapshot
@@ -20229,6 +20271,7 @@ package CHECK
          r@ EN.B @ KIND-OF dup E-KIND-KEPT? IF over PAY TVK! ELSE drop THEN   \ no kind rises between occurrences: E-I-QUOT's flows close after the walk, on facts and caps
          r@ EN.B @ MARK>BYTES dup 0 <> IF over PAY MEM-SET ELSE drop THEN
          r@ EN.B @ RAW-CELL and 0 <> IF dup PAY RAW-CELL! THEN
+         r@ EN.B @ RAW-VALUE and 0 <> IF dup PAY RAW-VALUE! THEN
          r@ EN.C @ 0 <> IF dup PAY r@ EN.C @ NSCOPE-RAISE-TO THEN   \ a RECURSE instance shares the live one
          r@ EN.D @ 0 <> IF r@ EN.D @ over PAY NLINEAR-RAISE THEN
          pool TOP-READ-POOL? IF r@ EN.F @ over PAY TVO!  r@ EN.G @ over PAY TVI! THEN
@@ -28384,13 +28427,13 @@ $10 constant WFN-INIT
    pt ptr NULLABLE-POINTEE? {: null:bool :}
    pt ptr MEM-POINTEE {: cell:n :}
    2 STORE-STALE-REJECT? IF
-      null IF cell LAYOUT-CAS-ROWS ELSE cell cell CAS-ROWS THEN SKIPPED-STEP EXIT
+      null IF cell LAYOUT-CAS-ROWS ELSE cell cell cell CAS-ROWS THEN SKIPPED-STEP EXIT
    THEN
    null IF cell dup LAYOUT-CAS-ROWS LAYOUT-MEM-STEP EXIT THEN
    ptr IF pt BYTE-CON? ELSE RES-FALSE THEN {: bad :}
    pt ptr RAW-POINTEE? {: raw:bool :}
    FETCHED-LINEAR? STORED-LINEAR? or IF
-      MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET !  cell cell CAS-ROWS SKIPPED-STEP EXIT
+      MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET !  cell cell cell CAS-ROWS SKIPPED-STEP EXIT
    THEN
    STORE-QUOT-CONTRACT {: contract:n retained:bool :}
    retained IF contract QCON-BEGIN THEN
