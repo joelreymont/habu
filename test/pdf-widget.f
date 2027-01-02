@@ -72,6 +72,21 @@ TYPED-VARIABLE CONFIG PROP:config
    turn 2 = if s 125 115 PIX 255 0 0 RGB= s 75 65 PIX 0 0 255 RGB= and else
    s 125 65 PIX 255 0 0 RGB= s 75 115 PIX 0 0 255 RGB= and then then then and ;
 : PLACEMENT ( -- bool ) ARENA:NEW {: a:^ :} [: a PLACEMENT? ;] [: a ARENA:RELEASE ;] finally ;
+: GENERATED-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^VEC:vector<u8> ^PDF-RENDER:page -- r )
+   {: bytes:str state:^ matrix:PDF-GRAPHICS:matrix shown:^ render:^ :}
+   state matrix PDF-TEXT:POSITION {: x:r y:r :}
+   x 52.0 f- fabs 0.000001 f< TTRUE y 66.934 f- fabs 0.000001 f< TTRUE
+   bytes state matrix shown render RECORD-SHOW ;
+: GENERATED-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   ix p fonts 200 a PDF-RENDER:OPEN-VISIBLE {: render:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: shown:^ :}
+   [: ix p [: fonts PDF-FONT:RESOLVE ;] [: shown render GENERATED-SHOW ;]
+      [: render PDF-RENDER:PAINT ;] [: render PDF-RENDER:IMAGE ;] [: render PDF-RENDER:OPERATOR ;] PDF-TEXT:PAGE-VISIT-PAINTED
+      shown VEC:BYTES s" Field value" STR:= TTRUE render 1 PDF-RENDER:VISIBLE? TTRUE
+      render PDF-RENDER:SURFACE 5 195 PIX 0 0 255 RGB= TTRUE
+      render PDF-RENDER:SURFACE 49 143 PIX 255 255 255 RGB= TTRUE ;]
+   [: fonts PDF-FONT:CLOSE ;] finally ;
 : BLANK-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
    RENDER {: s:^ :} s 75 130 PIX 255 255 255 RGB= TTRUE s 5 195 PIX 0 0 255 RGB= TTRUE ;
 : GENERATED-CASES ( ^ARENA:arena -- )
@@ -85,12 +100,16 @@ TYPED-VARIABLE CONFIG PROP:config
    a [: BLANK-PAGE ;] RUN-DOC
    [: s" " acro s" " s" " s" " s" [50 60 150 80]" s" << /FT /Ch /T (Owner) /Kids [5 0 R] /Ff 131072 /Opt [(Alpha) (Beta)] /I [1] >>" false a PDF-FIXTURE:WIDGET-OWNER
       a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
-   [: s" " acro s" " s" " s" " s" [50 60 150 80]" s" << /FT /Tx /T (Owner) /Kids [5 0 R] /V (inherited) >>" false a PDF-FIXTURE:WIDGET-OWNER
-      a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
+   s" " acro s" " s" " s" " s" [50 60 150 80]" s" << /FT /Tx /T (Owner) /Kids [5 0 R] /V (Field value) /DA (/F1 12 Tf 0 g) >>" false a PDF-FIXTURE:WIDGET-OWNER
+   a [: GENERATED-PAGE ;] RUN-DOC
    [: s" " acro s" /MK << /BG [1 0 0] >>" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
       a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
-   [: s" " acro s" /V (Field value)" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
-      a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ ;
+   s" " acro s" /V (Field value)" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
+   a [: GENERATED-PAGE ;] RUN-DOC
+   [: s" " acro s" /V (Field value) /DA (/F1 0 Tf 0 g)" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
+      a [: GENERATED-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" " acro s" /V (ABCDEFGHIJKLMNO)" s" " s" " s" [50 60 75 80]" false a PDF-FIXTURE:WIDGET-AT
+      a [: RENDER drop ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ ;
 : RUN-IN ( ^ARENA:arena -- )
    {: a:^ :} a GENERATED-CASES
    s" BT /F1 25 Tf 60 80 Td (A) Tj ET 0 0 1 1 re W n" s" "

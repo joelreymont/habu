@@ -258,6 +258,13 @@ STRUCTURE entry OPAQUE DERIVE addr
    FIELD section n
    FIELD decoded nullable<object-stream>
 ;STRUCTURE
+STRUCTURE form-defaults OPAQUE DERIVE addr
+   FIELD da str
+   FIELD dr str
+   FIELD alignment str
+   FIELD xfa str
+   FIELD needs str
+;STRUCTURE
 STRUCTURE index OPAQUE DERIVE addr
    FIELD arena ^ARENA:arena
    FIELD source str
@@ -266,6 +273,7 @@ STRUCTURE index OPAQUE DERIVE addr
    FIELD size n
    FIELD section n
    FIELD authored-appearances n
+   FIELD form-defaults ^form-defaults
 ;STRUCTURE
 
 private
@@ -861,14 +869,25 @@ private
    {: ix:^ raw:str c:^ :} raw DIRECT? if raw exit then
    ix raw c RESOLVE c VALUE ;
 : ABSENT? ( str -- bool ) dup STR:LEN 0= swap s" null" STR:= or ;
+: FORM-MEMBER! ( str ^str -- )
+   {: value:str slot:^ :} slot @ STR:LEN 0<> if E-SYNTAX throw then value slot ! ;
+: FORM-DEFAULT ( str str ^form-defaults -- )
+   {: key:str value:str f:^ :}
+   key s" /DA" NAME= if value f FORM-DEFAULTS-DA FORM-MEMBER! exit then
+   key s" /DR" NAME= if value f FORM-DEFAULTS-DR FORM-MEMBER! exit then
+   key s" /Q" NAME= if value f FORM-DEFAULTS-ALIGNMENT FORM-MEMBER! exit then
+   key s" /XFA" NAME= if value f FORM-DEFAULTS-XFA FORM-MEMBER! exit then
+   key s" /NeedAppearances" NAME= if value f FORM-DEFAULTS-NEEDS FORM-MEMBER! then ;
 : AUTHORED-POLICY? ( ^index ^CURSOR:cursor -- bool )
    {: ix:^ c:^ :}
    ix ix ix ROOT c OBJECT c VALUE s" /AcroForm" c MEMBER
    ix swap c RESOLVED {: form:str :}
    form ABSENT? if true exit then
-   ix ix form s" /XFA" c MEMBER c RESOLVED ABSENT? 0= if false exit then
-   ix ix form s" /NeedAppearances" c MEMBER c RESOLVED
-   dup ABSENT? swap s" false" STR:= or ;
+   ix INDEX-ARENA @ ARENA:ALLOCATOR [type] form-defaults ALLOC:NEW {: f:^ :}
+   form c CURSOR:INIT c [: f FORM-DEFAULT ;] DICT-EACH
+   ix f FORM-DEFAULTS-XFA @ c RESOLVED ABSENT? 0= if false exit then
+   ix f FORM-DEFAULTS-NEEDS @ c RESOLVED dup ABSENT? swap s" false" STR:= or {: authored:bool :}
+   authored if f ix INDEX-FORM-DEFAULTS ! then authored ;
 public
 \ The AcroForm is document-wide, and its Fields array can be large. The
 \ zeroed index owns an unread, authored (1), or unsupported (-1) decision.
@@ -876,6 +895,11 @@ public
 : AUTHORED-APPEARANCES? ( ^index ^CURSOR:cursor -- bool )
    {: ix:^ c:^ :} ix INDEX-AUTHORED-APPEARANCES @ dup 0= if drop
       ix c AUTHORED-POLICY? if 1 else -1 then dup ix INDEX-AUTHORED-APPEARANCES ! then 0 > ;
+\ The inherited form defaults, in their original PDF spelling.
+: ACROFORM-DEFAULTS ( ^index ^CURSOR:cursor -- str str str )
+   {: ix:^ c:^ :} ix c AUTHORED-APPEARANCES? 0= if E-STREAM-FORM throw then
+   ix INDEX-FORM-DEFAULTS @ dup NULL-PTR = if drop s" " s" " s" " exit then
+   {: f:^ :} f FORM-DEFAULTS-DA @ f FORM-DEFAULTS-DR @ f FORM-DEFAULTS-ALIGNMENT @ ;
 \ The next element of the array the cursor is in, as the value it stands for,
 \ or ] at the array's end. A reference is followed as RESOLVE follows it, and
 \ the cursor then stands after it in the array.

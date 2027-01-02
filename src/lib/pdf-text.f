@@ -1196,6 +1196,52 @@ private
 : FIELD-UNSIGNED ( str -- n ) dup STR:LEN 0= if drop 0 else PDF:UNSIGNED then ;
 : EMPTY-VALUE? ( str -- bool )
    dup STR:LEN 0= over s" ()" STR:= or swap s" <>" STR:= or ;
+: FIELD-STRING ( str ^page-state ^VEC:vector<u8> -- str )
+   {: raw:str s:^ bytes:^ :} bytes 0 VEC:RESIZE-N
+   raw STR:LEN 0= if s" " exit then
+   s PAGE-STATE-CURSOR @ {: c:^ :} raw c CURSOR:INIT c PDF:TOKEN bytes PDF-CONTENT:STRING+
+   bytes VEC:BYTES ;
+: ASCII-FIELD? ( str -- bool )
+   {: text:str :} text STR:LEN 0 ?do text STR:DATA i + c@ dup 32 < swap 126 > or if false unloop exit then loop true ;
+\ A native normal appearance for text needs its actual font and its current
+\ nonstroking color; an arbitrary default-appearance program is not inferred.
+: DEFAULT-APPEARANCE ( str ^page-state ^VEC:vector<u8> -- str r PDF-GRAPHICS:colour )
+   {: da:str s:^ bytes:^ :} da s bytes FIELD-STRING {: content:str :}
+   s PAGE-STATE-CURSOR @ {: c:^ :} content c CURSOR:INIT
+   c PDF:TOKEN {: name:str kind:PDF:token-kind :} kind KIND 2 <> if PDF:E-STREAM-FORM throw then
+   c PDF:TOKEN drop PDF:REAL {: size:r :} size FMATH:FINITE? 0= size 0.0 f<= or if PDF:E-STREAM-FORM throw then
+   c PDF:TOKEN drop s" Tf" STR:= 0= if PDF:E-STREAM-FORM throw then
+   c PDF:TOKEN {: v:str vk:PDF:token-kind :}
+   vk KIND 0= if name size 1 0.0 0.0 0.0 0.0 PDF--GRAPHICS-COLOUR:MAKE exit then
+   v PDF:REAL {: gray:r :} gray FMATH:FINITE? 0= gray 0.0 f< or gray 1.0 f> or if PDF:E-STREAM-FORM throw then
+   c PDF:TOKEN drop s" g" STR:= 0= if PDF:E-STREAM-FORM throw then
+   c PDF:TOKEN nip KIND 0<> if PDF:E-STREAM-FORM throw then
+   name size 1 gray 0.0 0.0 0.0 PDF--GRAPHICS-COLOUR:MAKE ;
+: RAW-ABSENT? ( str -- bool ) dup STR:LEN 0= swap s" null" STR:= or ;
+\ The selected WinAnsi font maps printable ASCII PDF text strings without
+\ conversion or custom CMaps. For base Helvetica use its standard AFM metrics;
+\ declared vertical metrics take precedence for other WinAnsi simple faces.
+: FIELD-FONT ( str str ^page-state -- r r )
+   {: name:str resources:str s:^ :}
+   resources s FIELD-MAP drop {: resources-map:^ :}
+   s" /Font" resources-map s FIELD-ENTRY {: table:str :}
+   table RAW-ABSENT? if PDF:E-STREAM-FORM throw then
+   table s FIELD-MAP drop {: font-map:^ :}
+   name font-map s FIELD-ENTRY {: font:str :}
+   font RAW-ABSENT? if PDF:E-STREAM-FORM throw then
+   font s FIELD-MAP drop {: face:^ :}
+   s" /Subtype" face s FIELD-ENTRY s NONNULL {: subtype:str :}
+   subtype s" /Type1" PDF:NAME= subtype s" /TrueType" PDF:NAME= or 0= if PDF:E-STREAM-FORM throw then
+   s" /Encoding" face s FIELD-ENTRY s NONNULL s" /WinAnsiEncoding" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
+   s" /ToUnicode" face s FIELD-ENTRY s NONNULL STR:LEN 0<> if PDF:E-STREAM-FORM throw then
+   s" /FontDescriptor" face s FIELD-ENTRY {: descriptor:str :}
+   descriptor RAW-ABSENT? if
+      s" /BaseFont" face s FIELD-ENTRY s NONNULL s" /Helvetica" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
+      718.0 -207.0 exit then
+   descriptor s FIELD-MAP drop {: metrics:^ :}
+   s" /Ascent" metrics s FIELD-ENTRY s NONNULL dup STR:LEN 0= if PDF:E-STREAM-FORM throw then PDF:REAL {: up:r :}
+   s" /Descent" metrics s FIELD-ENTRY s NONNULL dup STR:LEN 0= if PDF:E-STREAM-FORM throw then PDF:REAL {: down:r :}
+   up FMATH:FINITE? down FMATH:FINITE? and up 0.0 f> and down 0.0 f<= and 0= if PDF:E-STREAM-FORM throw then up down ;
 : EMPTY-ARRAY? ( str ^page-state -- bool )
    {: raw:str s:^ :} raw STR:LEN 0= if true exit then
    s PAGE-STATE-CURSOR @ {: c:^ :} raw c CURSOR:INIT
@@ -1245,8 +1291,50 @@ private
    flags 32768 and 0= if PDF:E-STREAM-FORM throw then
    value STR:DATA c@ 47 <> if PDF:E-STREAM-FORM throw then
    s PAGE-STATE-INDEX @ normal value s PAGE-STATE-NAME-BYTES @ DECODED s PAGE-STATE-CURSOR @ PDF:MEMBER STR:LEN 0<> if PDF:E-STREAM-FORM throw then ;
-: UNDRAWN-IN ( str ^page-state ^ARENA:arena -- )
-   {: raw:str s:^ a:^ :} raw s UNSTYLED
+: FIELD-PIECE ( str bool n ^page-state r [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
+   {: part:str final:bool serial:n s:^ right:r sink :} part ASCII-FIELD? 0= if PDF:E-STREAM-FORM throw then
+   part final serial s sink SHOW-CHUNK
+   \ A range or page is usable only on a successful visitor return. Refuse
+   \ instead of publishing clipped generated field text as a complete value.
+   s PAGE-STATE-TEXT-MATRIX PDF--GRAPHICS-MATRIX:E @
+   dup FMATH:FINITE? 0= swap right f> or if PDF:E-STREAM-FORM throw then ;
+: SHOW-FIELD ( str ^page-state r [ str ^text-state PDF-GRAPHICS:matrix -- r ] ^ARENA:arena -- )
+   {: raw:str s:^ right:r sink a:^ :} s PAGE-STATE-CURSOR @ {: c:^ :}
+   raw c CURSOR:INIT c PDF:TOKEN {: token:str kind:PDF:token-kind :}
+   a PDF-CONTENT:DECODER {: decoder:^ :} kind decoder PDF-CONTENT:DECODE-START
+   NEW-SHOW {: serial:n :}
+   token STR:LEN {: count:n :} 0 begin dup count < while {: at:n :} 0 TASK:HALT-UNWIND
+      count at - 8192 min {: take:n :} token at take STR:SLICE at take + count = decoder
+      [: serial s right sink FIELD-PIECE ;] PDF-CONTENT:DECODE-FEED-FINAL at take +
+   repeat drop ;
+: PAINT-FIELD ( str str box ^page-state ^VEC:vector<n> [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ str -- ] ^ARENA:arena -- )
+   {: raw:str value:str rect:box page:^ seen:^ resolve sink paint check a:^ :}
+   page PAGE-STATE-INDEX @ {: ix:^ :}
+   ix s" " page PAGE-STATE-ANCESTORS @ page PAGE-STATE-SCOPES @ page PAGE-STATE-OWNER @ a NEW {: parent:^ :}
+   true parent PAGE-STATE-STRICT-PAINT !
+   ix parent PAGE-STATE-CURSOR @ PDF:ACROFORM-DEFAULTS {: default-da:str resources:str default-q:str :}
+   raw s" /DA" parent seen FIELD-INHERITED dup STR:LEN 0= if drop default-da parent NONNULL then {: da:str :}
+   raw s" /Q" parent seen FIELD-INHERITED dup STR:LEN 0= if drop default-q parent NONNULL then FIELD-UNSIGNED 0<> if PDF:E-STREAM-FORM throw then
+   resources RAW-ABSENT? if PDF:E-STREAM-FORM throw then
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: da-bytes:^ :} da parent da-bytes DEFAULT-APPEARANCE {: name:str size:r color:PDF-GRAPHICS:colour :}
+   name resources parent FIELD-FONT {: ascent:r descent:r :}
+   rect BOX-UNMAKE {: x0:r y0:r x1:r y1:r :}
+   x1 x0 f- 4.0 f<= y1 y0 f<= or size ascent descent f- f* 1000.0 f/ y1 y0 f- f> or if PDF:E-STREAM-FORM throw then
+   \ The typographic ascent/descent box is centered in the field rectangle;
+   \ this is the generated appearance's baseline, rather than a guessed glyph box.
+   y0 y1 f+ 2.0 f/ size ascent descent f+ f* 2000.0 f/ f- {: baseline:r :}
+   parent resources PDF-GRAPHICS:IDENTITY rect paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
+   a PDF-CONTENT:OPERANDS {: none:^ :}
+   s" BT" none s resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP
+   s" Tf" check execute name resources resolve execute dup 0< if PDF:E-REFERENCE throw then s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:FONT !
+   size s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:SIZE !
+   s" g" check execute color s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT PDF--GRAPHICS-STYLE:FILL !
+   s" Tm" check execute PDF-GRAPHICS:IDENTITY x0 2.0 f+ baseline PDF-GRAPHICS:MOVE s PAGE-STATE-TEXT-MATRIX !
+   s" Tj" check execute value s x1 2.0 f- sink a SHOW-FIELD
+   s" ET" none s resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP
+   s ctm paint FORM-DONE ;
+: MISSING-IN ( str box ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ str -- ] ^ARENA:arena -- )
+   {: raw:str rect:box s:^ resolve sink paint check a:^ :} raw s UNSTYLED
    a ARENA:ALLOCATOR {: al:^ :} al 0 [type] n VEC:NEW {: seen:^ :}
    raw s" /FT" s seen FIELD-INHERITED {: kind:str :}
    kind s" /Btn" PDF:NAME= if raw s seen OFF-UNDRAWN exit then
@@ -1256,10 +1344,13 @@ private
       raw s" /I" s seen FIELD-INHERITED s EMPTY-ARRAY? 0= if PDF:E-STREAM-FORM throw then then
    raw s" /RV" s seen FIELD-INHERITED STR:LEN 0<> if PDF:E-STREAM-FORM throw then
    raw s" /AA" s seen FIELD-INHERITED STR:LEN 0<> if PDF:E-STREAM-FORM throw then
-   raw s" /V" s seen FIELD-INHERITED EMPTY-VALUE? 0= if PDF:E-STREAM-FORM throw then ;
-: UNDRAWN ( str ^page-state -- )
-   {: raw:str s:^ :} ARENA:NEW {: a:^ :}
-   [: raw s a UNDRAWN-IN ;] [: a ARENA:RELEASE ;] finally ;
+   raw s" /V" s seen FIELD-INHERITED {: value:str :}
+   value EMPTY-VALUE? if exit then
+   kind s" /Tx" PDF:NAME= 0= flags 4096 and 0<> or if PDF:E-STREAM-FORM throw then
+   raw value rect s seen resolve sink paint check a PAINT-FIELD ;
+: MISSING ( str box ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ str -- ] -- )
+   {: raw:str rect:box s:^ resolve sink paint check :} ARENA:NEW {: a:^ :}
+   [: raw rect s resolve sink paint check a MISSING-IN ;] [: a ARENA:RELEASE ;] finally ;
 : PAGE-SCOPE ( ^page-state n [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
    {: s:^ flags:n paint :}
    s PAGE-STATE-PAINT-PATH @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT
@@ -1273,7 +1364,7 @@ private
    s [: resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP ;] a CLOSE
    strict if s 16 paint PAGE-SCOPE
       ix p a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW a
-      [: if drop s UNDRAWN else s resolve sink paint images check APPEARANCE then ;] ANNOTATIONS-IN then ;
+      [: if s resolve sink paint check MISSING else s resolve sink paint images check APPEARANCE then ;] ANNOTATIONS-IN then ;
 public
 \ Checked page visitor with bounded string and TJ operand storage. Glyph
 \ input is delivered in even chunks (except the final chunk of a string).
