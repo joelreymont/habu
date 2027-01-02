@@ -1,5 +1,5 @@
-\ lsp-diag.f - the checker's packets (tools/check-verify-core.f schema-1 JSON,
-\ one per line, each naming its file by canonical absolute path) published as LSP
+\ lsp-diag.f - the checker's packets (LSP-CHECK:VERIFY-OUT$, a JSON object per
+\ line, each naming its file by canonical absolute path) published as LSP
 \ diagnostics for the checked document and each other file they name. A line
 \ that is not an object with a string absolute `file` goes to stderr after
 \ `lsp: `, as it came. Strings are copied as the packet escapes them, never
@@ -104,11 +104,11 @@ variable ITEMS                           \ and the diagnostics in it so far
 \ LSP counting (lines by LF, characters in UTF-16 units); a missing start is 0, a
 \ missing end the start, both held to the text and the end to no less than the
 \ start; the packet's numbers stay in data. severity: 1 for an error, 2 for a
-\ warning, else the client's. code, and source "habu". message: the packet's,
-\ then `evaluated: ` and the evaluated place's source line when the packet has
-\ one, then a `key: value` line for each string note in the packet's order, a
-\ line for each string item of an array note, then `help: ` and its help when
-\ non-empty. data: the whole packet.
+\ warning or a check's stop, else the client's. code, and source "habu".
+\ message: the packet's, then `evaluated: ` and the evaluated place's source
+\ line when the packet has one, then a `key: value` line for each string note in
+\ the packet's order, a line for each string item of an array note, then
+\ `help: ` and its help when non-empty. data: the whole packet.
 
 : QUOTE ( ^JSON:writer -- ^JSON:writer )  s\" \"" WRITE-RAW ;
 
@@ -116,9 +116,12 @@ variable ITEMS                           \ and the diagnostics in it so far
    {: s:str :}
    QUOTE s WRITE-RAW QUOTE ;
 
+\ A check that stops found no fault there, only that it cannot go on: a warning.
 : SEVERITY ( ^JSON:writer JSON:value -- ^JSON:writer )
-   s" severity" STRING-MEMBER 0= if drop exit then
+   {: s :}
+   s s" severity" STRING-MEMBER 0= if drop exit then
    {: v:str :}
+   s s" code" s" E-CHECK-STOPPED" JSON:MEMBER= if WRITE-COMMA s" severity" WARNING-SEVERITY WRITE-FIELD-U exit then
    v s" error" STR:= if WRITE-COMMA s" severity" ERROR-SEVERITY WRITE-FIELD-U exit then
    v s" warning" STR:= if WRITE-COMMA s" severity" WARNING-SEVERITY WRITE-FIELD-U then ;
 

@@ -72,6 +72,8 @@ EXPORT SOURCE-ROOT:OPEN-STAT
 EXPORT SOURCE-ROOT:REQUEST-AT
 EXPORT SOURCE-ROOT:CLOSER
 EXPORT SOURCE-EVENT:OBSERVE
+EXPORT SOURCE-EVENT:STATE-MISSING
+EXPORT SOURCE-EVENT:STATE-UNREAD
 EXPORT OVERLAY:FRAMED?
 EXPORT OVERLAY:READ
 EXPORT BOOT:data-base
@@ -140,10 +142,20 @@ DYNAMIC-BUFFER VISIT-TEXT u8
          ;] LINE ENDOF
    ;MATCH ;
 
-\ A loader act's request s, the path it resolved to, its kind and state.
+\ What a loader act of this kind and state came to; empty for one FILE-LINES
+\ tells, or that reads nothing.
+: OUTCOME$ ( n n -- str ) {: kind:n state:n :}
+   state STATE-MISSING = if s" missing" exit then
+   state STATE-UNREAD = if s" unread" exit then
+   state SOURCE-EVENT:STATE-KNOWN =  kind SOURCE-EVENT:KIND-PROVIDED <>  and
+   if s" held" else s" " then ;
+
+\ A loader act's request s, or the place of one the loader rejects, the path it
+\ resolved to or was looked for at, its kind and state.
 : LOADER-ACT ( str str n n -- ) {: s:str path:str kind:n state:n :}
-   state SOURCE-EVENT:STATE-KNOWN <>  kind SOURCE-EVENT:KIND-PROVIDED =  or if exit then
-   s SRCLOC:ORIGIN$ path s" held" LOAD-LINE ;
+   kind state OUTCOME$ {: outcome:str :}
+   outcome STR:LEN 0= if exit then
+   s SRCLOC:ORIGIN$ path outcome LOAD-LINE ;
 
 : STAT-MEMBER ( n str -- ) {: off:n k:str :}
    OPEN-STAT off + CELL-VIEW @ k N-MEMBER ;

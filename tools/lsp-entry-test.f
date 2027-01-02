@@ -80,8 +80,9 @@ create BODY 4096 allot
    DRIVER DRIVER-U @ >str SB$ FS:WRITE-ALL
    DRIVER DRIVER-U @ >str ;
 
-\ A document request forces the server to run its verifier child.
-\ Loading the entry and reaching EOF alone never crosses that boundary.
+\ The document's check starts the engine, and completion the verifier child,
+\ whose body belongs to the server's tree. Loading the entry and reaching EOF
+\ alone never crosses either boundary.
 : FRAME ( -- )
    SB$ {: s:str :}
    s STR:DATA BODY s STR:LEN BYTE-COPY
@@ -108,7 +109,11 @@ create BODY 4096 allot
    s\" \"},\"position\":{\"line\":2,\"character\":13}}}" SB-APPEND FRAME
    SB-RESET
    s\" {\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"textDocument/documentLink\",\"params\":{\"textDocument\":{\"uri\":\"" SB-APPEND
-   URI+ s\" \"}}}" SB-APPEND FRAME ;
+   URI+ s\" \"}}}" SB-APPEND FRAME
+   SB-RESET
+   s\" {\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"textDocument/completion\",\"params\":{\"textDocument\":{\"uri\":\"" SB-APPEND
+   URI+
+   s\" \"},\"position\":{\"line\":1,\"character\":14}}}" SB-APPEND FRAME ;
 
 : STREAM-PATH ( str str -- str )
    {: name:str suffix:str :}
@@ -132,7 +137,9 @@ create BODY 4096 allot
    out s\" \"version\":1,\"diagnostics\":[]" STR:CONTAINS? TTRUE
    out s\" \"id\":2,\"result\":[{\"range\":{\"start\":{\"line\":1,\"character\":2},\"end\":{\"line\":1,\"character\":3}},\"kind\":1}" STR:CONTAINS? TTRUE
    out s\" \"id\":3,\"result\":[{\"range\":" STR:CONTAINS? TTRUE
-   out s" dep.f" PROJECT-PATH STR:CONTAINS? TTRUE ;
+   out s" dep.f" PROJECT-PATH STR:CONTAINS? TTRUE
+   out s\" \"id\":4,\"result\":{" STR:CONTAINS? TTRUE
+   out s\" {\"label\":\"DEP\"" STR:CONTAINS? TTRUE ;
 
 : SERVER-CASE ( str str -- )
    [: SERVER-RUN ;] CMD:WITH-COMMAND ;

@@ -1,5 +1,7 @@
-\ check-verify-child.f - the verifier child LSP-CHECK:VERIFY-BYTES,
-\ LSP-CHECK:VERIFY-BYTES-AT and LSP-CHECK:PREVERIFY-BYTES run. Only
+\ check-verify-child.f - the verifier child, which checks what `hb --check` does
+\ not answer: prose records (LSP-CHECK:VERIFY-BYTES), a cursor
+\ (VERIFY-BYTES-AT), a tail (VERIFY-BYTES-OF, the batches), the standalone
+\ index (INDEX-BYTES) and the pre-pass (PREVERIFY-BYTES). Only
 \ tools/check-verify-core.f spawns it, on the engine src/lib/engine-candidate.f
 \ names, by its absolute path in that file's tree, in the caller's working
 \ directory.

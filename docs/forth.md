@@ -1229,7 +1229,9 @@ named words, with one word that runs them in order.
   counted from 1, its `source` `disk` with the `size`, `mtime_sec`, `mtime_ns`,
   `ctime_sec` and `ctime_ns` of the file read, or `overlay`; `load`, a file's
   loader act, with the file it stands `in`, its operand's `byte_start` and
-  `byte_end`, the file's `path` and the `outcome`, `read` or `held`;
+  `byte_end`, the file's `path` and the `outcome`, `read` or `held`, or, before
+  the rejection of an act that read nothing, `missing` for each path looked for, in
+  that order, or `unread` for a file that is there and cannot be read;
   `definition`, a name a file declares, with the `kind` of statement, its `class`
   (`word`, `constant`, `storage`, `export` or `constructor`), the `word` as
   spelled, `decl_visit`, the number of its file, `decl_name`, `package` and

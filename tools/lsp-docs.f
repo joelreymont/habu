@@ -82,8 +82,8 @@ public
 : DOC-DEPS$ ( n -- str )  SLOTS ENTRY-DEPS BYTES$ ;
 : DOC-DEPS! ( str n -- )  SLOTS ENTRY-DEPS STORE ;
 
-\ The loads the last completed check reported, one JSON object per line as
-\ LSP-CHECK:VERIFY-LOADS$ gives them.
+\ The loader acts in the document that the last completed check reported, one
+\ JSON object per line as LSP-CHECK:VERIFY-LOADS$ gives them.
 : DOC-LOADS$ ( n -- str )  SLOTS ENTRY-LOADS BYTES$ ;
 : DOC-LOADS! ( str n -- )  SLOTS ENTRY-LOADS STORE ;
 

@@ -21,11 +21,10 @@
 \ A running server checks the documents and publishes their diagnostics; each
 \ check reads every other open document's text in place of its file. Opening
 \ or changing a document leaves it waiting, with every open document whose
-\ last completed check read its file. A save leaves every open document
-\ waiting: the loader finds files on disk, and a saved file may be one a check
-\ could not find or one that now precedes the file it found. Closing one
-\ publishes an empty list, drops its definitions and leaves waiting each
-\ document whose last check read its file. The document to check now is the
+\ last check read its file or looked for it. A save leaves every open document
+\ waiting: a saved file may be one that now precedes the file a check found.
+\ Closing one publishes an empty list, drops its definitions and leaves waiting
+\ each document whose last check read its file. The document to check now is the
 \ next one waiting after the last checked, while the server runs, no message
 \ waits or is held and reading is not over. A check then takes a document's
 \ newest text, and the versions published only rise.
@@ -293,24 +292,16 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
 
 \ ---- notifications -----------------------------------------------------------
 
-\ An editor event changes checks that consumed this path. A watched disk
-\ event also changes checks stopped at this path before they could read it.
 \ A document holding the path itself still supplies its editor text.
-: DIRTY-DEPENDENTS ( str bool -- )
-   {: path include-unread:bool :}
+: READERS-DIRTY-PATH ( str -- )
+   {: path:str :}
    DOC-SLOTS 0 ?do
       i DOC-LIVE? if
          i DOC-CANON$ path STR:= 0= if
-            include-unread if
-               i path LSP-DEFS:DEFS-DEPENDS?
-            else
-               i path LSP-DEFS:DEFS-READ?
-            then if i DOC-DIRTY then
+            i path LSP-DEFS:DEFS-DEPENDS? if i DOC-DIRTY then
          then
       then
    loop ;
-
-: READERS-DIRTY-PATH ( str -- )  false DIRTY-DEPENDENTS ;
 
 : READERS-DIRTY ( n -- )  DOC-CANON$ READERS-DIRTY-PATH ;
 
@@ -347,7 +338,7 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
 : WATCHED-URI ( JSON:value -- )
    URI-B @ STRING-OF PATH
    SOURCE-ROOT:CANONICAL drop
-   true DIRTY-DEPENDENTS ;
+   READERS-DIRTY-PATH ;
 
 : WATCH-CHANGE ( JSON:value -- )
    OBJECT s" uri" JSON:FIND MATCH option
@@ -638,11 +629,14 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
 
 \ Checks the document in this slot now, as its turn: the next check due is of
 \ a waiting document after it.
-: CHECK-NOW ( n -- )  dup LAST-CHECKED ! -1 LSP-CHECK:RUN-AT ;
+: CHECK-NOW ( n -- )
+   dup LAST-CHECKED !
+   -1 LSP-CHECK:CHECK-MS >MS LSP-CHECK:RUN-AT ;
 
 \ Checks the document in this slot first if it waits for a check, so a request
 \ about it is answered from the text the client asked about: LSP orders a
-\ request after the changes sent before it.
+\ request after the changes sent before it. A check is not run again while what
+\ it read stands, whatever its end.
 : CHECK-WAITING ( n -- )
    dup DOC-DIRTY? if CHECK-NOW exit then
    dup LSP-DEFS:DEFS-INPUTS-FRESH? 0= if CHECK-NOW exit then
@@ -881,14 +875,10 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
    {: i p :}
    i p POSITION? 0= if exit then
    AT-BYTE!
-   AT-SLOT @ LAST-CHECKED !
-   AT-SLOT @ AT-BYTE @ LSP-CHECK:RUN-AT
+   AT-SLOT @ AT-BYTE @ LSP-CHECK:CHECK-MS >MS LSP-CHECK:RUN-AT
    READ-WAITING
    i UNCHANGED? 0= if exit then
-   AT-SLOT @ CURRENT-INPUTS-FRESH? 0= if
-      i CONTENT-MODIFIED s" content modified" REPLY-ERROR exit
-   then
-   WRITER i RESULT AT-SLOT @ LSP-COMPLETION:ANSWER END SENT ;
+   WRITER i RESULT LSP-COMPLETION:ANSWER END SENT ;
 
 : DOCUMENT-LINKS ( JSON:value option<JSON:value> -- )
    {: i p :}

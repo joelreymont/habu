@@ -1,5 +1,7 @@
 \ lsp-defs.f - the definitions and uses the open documents' last completed checks retained,
 \ decoded once per check (DEFS-KEEP) and grouped by the file defining them, for tools/lsp-*.f.
+\ A check that did not complete keeps what it read and looked for, no definition and no use,
+\ and the one before it stays aside with its definitions.
 \ Positions count through the bytes the check read: the checked document's text, an open
 \ document's text for a file it holds, else the file on disk. The stamps and strings are the
 \ store's own: a caller copies what it needs before the store keeps or drops another check.
@@ -15,6 +17,7 @@
 
 require src/lib/string.f
 require src/lib/string-option.f
+require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/span.f
 require src/lib/uri.f
@@ -24,6 +27,7 @@ require src/lib/adt/option.f
 require src/lib/json.f
 require src/lib/fs.f
 require tools/lsp-docs.f
+require tools/lsp-line.f
 require tools/lsp-text.f
 require src/lib/json/value.f
 require src/lib/json/write.f
@@ -55,11 +59,14 @@ private
 2 constant ST-DISK                      \ bytes acquired from disk
 3 constant ST-UNUSABLE                  \ malformed or conflicting visits
 4 constant ST-SUBJECT                   \ subject bytes before their owner is known
+5 constant ST-MISSING                   \ no file there where a loader looked
+6 constant ST-UNREAD                    \ a file there that the loader did not read
 
 \ A check's block: the slot of the document checked, its first group,
 \ record, byte, use and decl, 1 while its positions are of the document's
-\ current text, 1 when the check's verdict was verified, then the one loader
-\ target a completed check failed to read and its state at that failure.
+\ current text, 1 when the check's verdict was verified, then for a check that
+\ did not complete the offset and length in BYTES of the open documents' ids
+\ and versions, length 0 for one that did.
 0 constant B-SLOT
 1 constant B-GROUP
 2 constant B-REC
@@ -68,21 +75,15 @@ private
 5 constant B-DECL
 6 constant B-CURRENT
 7 constant B-VERIFIED
-8 constant B-UNREAD
-9 constant B-UNREAD-U
-10 constant B-UNREAD-STAT
-11 constant B-UNREAD-MODE
-12 constant B-UNREAD-SIZE
-13 constant B-UNREAD-MSEC
-14 constant B-UNREAD-MNS
-15 constant B-UNREAD-CSEC
-16 constant B-UNREAD-CNS
-17 constant BLOCK-CELLS
+8 constant B-OPENS
+9 constant B-OPENS-U
+10 constant BLOCK-CELLS
 
 \ A group: 1 while another group for its file answers in its place, its
 \ path's offset and length in BYTES, its URI's JSON string's, its first and
 \ last records, 1 when its file is the one its check is of, then its source
-\ kind, document supplier and version or disk metadata.
+\ kind, document supplier and version or disk metadata, and 1 when its check
+\ did not complete.
 0 constant G-OVER
 1 constant G-PATH
 2 constant G-PATH-U
@@ -100,7 +101,9 @@ private
 14 constant G-CNS
 15 constant G-SOURCE                    \ document slot supplying the bytes,
 16 constant G-ID                        \ opening identity of that slot
-17 constant GROUP-CELLS
+17 constant G-MODE                      \ an unread file's mode
+18 constant G-PART
+19 constant GROUP-CELLS
 
 \ A record: its group's next record, -1 after the last, its class, the line
 \ and character its token starts at and ends at, its word's and package's
@@ -271,6 +274,7 @@ TYPED-VARIABLE ESC-W JSON:writer
    {: v :}
    v s" subject" JSON:STRING= if ST-SUBJECT exit then
    v s" document" JSON:STRING= if ST-DOCUMENT exit then
+   v s" overlay" JSON:STRING= if ST-DOCUMENT exit then
    v s" disk" JSON:STRING= if ST-DISK exit then
    ST-UNUSABLE ;
 
@@ -395,14 +399,20 @@ private
 
 : KEPT-SLOT ( -- n )  BLOCK-N @ 1- B-SLOT BLOCK@ ;
 
+\ Whether the path is the file of the document the kept check is of, which
+\ another open document may hold too.
+: KEPT-FILE? ( str -- bool )
+   KEPT-SLOT {: p:str slot:n :}
+   slot 0 < if false exit then
+   slot DOC-CANON$ p STR:= ;
+
 \ A new group of this check's, for the file at this path, which does not lie
 \ in BYTES, with no file visit yet: its index.
 : GROUP+ ( str -- n )
    {: p:str :}
    GROUP-N @ {: g:n :}
    g 1+ GROUP-CELLS * GROUPS-RESERVE
-   KEPT-SLOT {: slot:n :}
-   slot 0 >= if p slot DOC-CANON$ STR:= else false then {: own:bool :}
+   p KEPT-FILE? {: own:bool :}
    0 g G-OVER GROUP!
    ST-UNSEEN g G-STAMP GROUP!
    p BYTES+ g G-PATH GROUP!
@@ -413,6 +423,7 @@ private
    -1 g G-FIRST GROUP!
    -1 g G-LAST GROUP!
    own if 1 else 0 then g G-OWN GROUP!
+   0 g G-PART GROUP!
    1 GROUP-N +!
    g ;
 
@@ -551,14 +562,15 @@ private
    IDS-DOWN
    FILE-GROUP DECL+ ;
 
-\ A supplied file's version is the one held while the child ran: incoming
-\ changes are queued until the check returns. A disk subject's stamp comes
-\ from the caller's read, which finished before the child was launched.
+\ A supplied file's version is the one held while the check ran: incoming
+\ changes are queued until it returns. A disk subject's stamp comes from the
+\ caller's read, which finished before its check was launched.
 : SUBJECT-OWNER ( -- option<n> )
    KEPT-SLOT dup 0 >= if OPTION:SOME exit then
    drop PROBE-SOURCE @ dup 0 >= if OPTION:SOME else drop OPTION:NONE then ;
 
 : LINE-SOURCE ( -- )
+   STAMP-V @ ST-DOCUMENT = if FILE$ KEPT-FILE? if ST-SUBJECT STAMP-V ! then then
    STAMP-V @ ST-SUBJECT = if
       SUBJECT-OWNER MATCH option
          some OF
@@ -660,12 +672,23 @@ private
    {: s:str xt :}
    0 begin dup s STR:LEN < while s swap xt STEP repeat drop ;
 
+: UNREAD? ( n -- bool )
+   G-STAMP GROUP@ dup ST-MISSING = swap ST-UNREAD = or ;
+
+\ Whether the group's check read its file and completed, so that it says which
+\ definitions the file holds.
+: TELLS? ( n -- bool )
+   {: g:n :}
+   g G-PART GROUP@ 0<> if false exit then
+   g UNREAD? 0= ;
+
 \ Whether group H answers for its file in place of group G: the group of the
 \ check of the document holding the file in place of another check's, which
 \ read the file as that check found it, the text of the document open there
 \ or else the bytes on disk; else the later group, which is a later check's.
 : OUTRANKS? ( n n -- bool )
    {: h:n g:n :}
+   h TELLS? 0= if false exit then
    h G-OWN GROUP@ g G-OWN GROUP@ {: ho:n go:n :}
    ho go <> if ho go > exit then
    h g > ;
@@ -770,9 +793,7 @@ private
       i B-REC BLOCK@ dr - i B-REC BLOCK!
       i B-DECL BLOCK@ dd - i B-DECL BLOCK!
       i B-BYTE BLOCK@ dt - i B-BYTE BLOCK!
-      i B-UNREAD-U BLOCK@ 0<> if
-         i B-UNREAD BLOCK@ dt - i B-UNREAD BLOCK!
-      then
+      i B-OPENS BLOCK@ dt - i B-OPENS BLOCK!
    loop ;
 
 : BLOCK-OF ( n -- option<n> )
@@ -812,43 +833,110 @@ private
    DECL-N @ k B-DECL BLOCK!
    1 k B-CURRENT BLOCK!
    verified if 1 else 0 then k B-VERIFIED BLOCK!
-   0 k B-UNREAD-U BLOCK!
-   0 k B-UNREAD-STAT BLOCK!
+   BYTES-N k B-OPENS BLOCK!
+   0 k B-OPENS-U BLOCK!
    1 BLOCK-N +!
    -1 CUR-G ! ;
 
-: UNREAD-PATH$ ( n -- str )
-   dup B-UNREAD BLOCK@ swap B-UNREAD-U BLOCK@ AT$ ;
+\ The state of the file just asked about, as the group's.
+: STAT! ( n -- )
+   {: g:n :}
+   FS:STAT-MODE@ g G-MODE GROUP!
+   FS:STAT-SIZE@ g G-SIZE GROUP!
+   FS:STAT-MTIME-SEC@ g G-MSEC GROUP!
+   FS:STAT-MTIME-NS@ g G-MNS GROUP!
+   FS:STAT-CTIME-SEC@ g G-CSEC GROUP!
+   FS:STAT-CTIME-NS@ g G-CNS GROUP! ;
 
-\ A completed check may stop at one loader target it could not read. Keep its
-\ actual path and stat at failure; the path is separate from files it read.
-: UNREAD! ( str n -- )
-   {: path:str k:n :}
-   path STR:LEN 0= if exit then
-   path BYTES+ k B-UNREAD BLOCK!
-   path STR:LEN k B-UNREAD-U BLOCK!
-   path FS:TRY-STAT 0= if exit then
-   1 k B-UNREAD-STAT BLOCK!
-   FS:STAT-MODE@ k B-UNREAD-MODE BLOCK!
-   FS:STAT-SIZE@ k B-UNREAD-SIZE BLOCK!
-   FS:STAT-MTIME-SEC@ k B-UNREAD-MSEC BLOCK!
-   FS:STAT-MTIME-NS@ k B-UNREAD-MNS BLOCK!
-   FS:STAT-CTIME-SEC@ k B-UNREAD-CSEC BLOCK!
-   FS:STAT-CTIME-NS@ k B-UNREAD-CNS BLOCK! ;
+: STAT-SAME? ( n -- bool )
+   {: g:n :}
+   FS:STAT-SIZE@ g G-SIZE GROUP@ =
+   FS:STAT-MTIME-SEC@ g G-MSEC GROUP@ = and
+   FS:STAT-MTIME-NS@ g G-MNS GROUP@ = and
+   FS:STAT-CTIME-SEC@ g G-CSEC GROUP@ = and
+   FS:STAT-CTIME-NS@ g G-CNS GROUP@ = and ;
 
-: UNREAD-STABLE? ( n -- bool )
+\ A path at which a loader looked for a file it did not read, with the file's
+\ state now: one that came after the loader looked is there already.
+: UNREAD-LINE ( str -- )
+   GROUP-AT {: g:n :}
+   g PATH$ FS:TRY-STAT 0= if ST-MISSING g G-STAMP GROUP! exit then
+   ST-UNREAD g G-STAMP GROUP!
+   g STAT! ;
+
+\ Whether no file has come or changed there, on disk or in an open document.
+: UNREAD-FRESH? ( n -- bool )
+   {: g:n :}
+   g PATH$ DOC-HOLDING MATCH option
+      some OF drop false exit ENDOF
+      none OF ENDOF
+   ;MATCH
+   g PATH$ FS:TRY-STAT {: now:bool :}
+   g G-STAMP GROUP@ ST-MISSING = if now 0= exit then
+   now 0= if false exit then
+   FS:STAT-MODE@ g G-MODE GROUP@ = g STAT-SAME? and ;
+
+: PARTIAL? ( n -- bool )  B-OPENS-U BLOCK@ 0<> ;
+
+: OPEN$ ( n -- str )
+   {: slot:n :}
+   SB-RESET
+   slot DOC-ID@ FMT:SB-INT s"  " SB-APPEND
+   slot DOC-VERSION@ FMT:SB-INT s"  " SB-APPEND
+   SB$ ;
+
+: OPENS! ( n -- )
    {: k:n :}
-   k B-UNREAD-U BLOCK@ 0= if true exit then
-   k UNREAD-PATH$ FS:TRY-STAT {: now:bool :}
-   k B-UNREAD-STAT BLOCK@ 0<> {: had:bool :}
-   now 0= if had 0= exit then
-   had 0= if false exit then
-   FS:STAT-MODE@ k B-UNREAD-MODE BLOCK@ =
-   FS:STAT-SIZE@ k B-UNREAD-SIZE BLOCK@ = and
-   FS:STAT-MTIME-SEC@ k B-UNREAD-MSEC BLOCK@ = and
-   FS:STAT-MTIME-NS@ k B-UNREAD-MNS BLOCK@ = and
-   FS:STAT-CTIME-SEC@ k B-UNREAD-CSEC BLOCK@ = and
-   FS:STAT-CTIME-NS@ k B-UNREAD-CNS BLOCK@ = and ;
+   BYTES-N k B-OPENS BLOCK!
+   DOC-SLOTS 0 ?do i DOC-LIVE? if i OPEN$ BYTES+ drop then loop
+   BYTES-N k B-OPENS BLOCK@ - k B-OPENS-U BLOCK! ;
+
+\ Whether the open documents are the ones OPENS! kept, with their texts.
+: OPENS-SAME? ( n -- bool )
+   {: k:n :}
+   k B-OPENS BLOCK@ k B-OPENS-U BLOCK@ + {: end:n :}
+   k B-OPENS BLOCK@
+   DOC-SLOTS 0 ?do
+      i DOC-LIVE? if
+         i OPEN$ {: s:str :}
+         dup s STR:LEN + end > if drop false unloop exit then
+         dup s STR:LEN AT$ s STR:= 0= if drop false unloop exit then
+         s STR:LEN +
+      then
+   loop
+   end = ;
+
+\ The newest block becomes a check that did not complete: it answers no position,
+\ and hides no definition another check kept.
+: PARTIAL! ( n -- )
+   {: k:n :}
+   0 k B-CURRENT BLOCK!
+   k OPENS!
+   GROUP-N @ k B-GROUP BLOCK@ ?do 1 i G-PART GROUP! loop ;
+
+\ The slot number of the completed check kept aside for the document in this
+\ slot once a later check did not complete; for the probe's, no block's.
+: ASIDE ( n -- n )  -3 swap - ;
+
+: REMOVE-OF ( n -- )
+   BLOCK-OF MATCH option
+      some OF REMOVE ENDOF
+      none OF ENDOF
+   ;MATCH ;
+
+\ The document's completed check set aside, without its uses; an earlier
+\ one that did not complete goes.
+: SET-ASIDE ( n -- )
+   {: slot:n :}
+   slot BLOCK-OF MATCH option
+      none OF ENDOF
+      some OF
+         {: k:n :}
+         k PARTIAL? if k REMOVE exit then
+         k CUT-USES
+         slot ASIDE k B-SLOT BLOCK!
+      ENDOF
+   ;MATCH ;
 
 public
 
@@ -861,9 +949,9 @@ public
 
 : DEFS-DROP ( n -- )
    {: slot:n :}
-   BLOCK-N @ 0 ?do
-      i B-SLOT BLOCK@ slot = if i REMOVE SUPERSEDE unloop exit then
-   loop ;
+   BLOCK-N @ {: kept:n :}
+   slot REMOVE-OF  slot ASIDE REMOVE-OF
+   BLOCK-N @ kept <> if SUPERSEDE then ;
 
 \ Removes the uses the last check of the document in this slot kept, and keeps
 \ its definitions, whose positions are no longer of the document's text.
@@ -873,27 +961,26 @@ public
       none OF ENDOF
    ;MATCH ;
 
-\ Keeps these file, definition and use lines of the completed check of the
-\ document in this slot, its failed loader target if any, and whether its
-\ verdict was verified.
-: DEFS-KEEP ( str str str str n bool -- )
-   {: fs:str s:str us:str unread:str slot:n verified:bool :}
-   slot DEFS-DROP
+\ Keeps the check of the document in this slot, or for PROBE of the one a
+\ completion asked about: the file, definition and use lines it wrote, the paths
+\ it looked at in vain, each ended by LF, whether it completed, and whether its
+\ verdict was verified. Of one that did not complete no definition and no use
+\ is kept, and the definitions of the last that did stay.
+: DEFS-KEEP ( str str str str n bool bool -- )
+   {: fs:str s:str us:str unread:str slot:n complete:bool verified:bool :}
+   complete if slot DEFS-DROP else slot SET-ASIDE then
    slot verified BLOCK+
    BLOCK-N @ 1- {: k:n :}
-   s [: RECORD ;] LINES
+   complete if s [: RECORD ;] LINES then
    fs [: FILE-LINE ;] LINES
-   us [: KEEP-USE ;] LINES
-   unread k UNREAD!
+   complete if us [: KEEP-USE ;] LINES then
+   unread [: UNREAD-LINE ;] LSP-LINE:EACH-LINE
+   complete 0= if k PARTIAL! then
    SUPERSEDE ;
 
 \ Removes the probe, if the store keeps one. No group answered in another's
 \ place for it, so none answers in another's place once it is gone.
-: DEFS-UNPROBE ( -- )
-   PROBE BLOCK-OF MATCH option
-      some OF REMOVE ENDOF
-      none OF ENDOF
-   ;MATCH ;
+: DEFS-UNPROBE ( -- )  PROBE REMOVE-OF ;
 
 \ Keeps these file, definition and use lines of a completed check of a file,
 \ of an open document's text or of the file on disk, whether its verdict
@@ -1076,6 +1163,7 @@ public
 \ actual load error.
 : GROUP-FRESH? ( n -- bool )
    {: g:n :}
+   g UNREAD? if g UNREAD-FRESH? exit then
    g G-STAMP GROUP@ ST-DOCUMENT = if
       g G-SOURCE GROUP@ {: slot:n :}
       slot DOC-LIVE? 0= if false exit then
@@ -1094,11 +1182,7 @@ public
    ;MATCH
    g PATH$ FS:TRY-STAT 0= if false exit then
    FS:STAT-MODE@ FS:S-IFMT and FS:S-IFREG <> if false exit then
-   FS:STAT-SIZE@ g G-SIZE GROUP@ =
-   FS:STAT-MTIME-SEC@ g G-MSEC GROUP@ = and
-   FS:STAT-MTIME-NS@ g G-MNS GROUP@ = and
-   FS:STAT-CTIME-SEC@ g G-CSEC GROUP@ = and
-   FS:STAT-CTIME-NS@ g G-CNS GROUP@ = and ;
+   g STAT-SAME? ;
 
 \ Load exactly the group's source and check its revision. A disk read changed
 \ midstream has no valid stamp.
@@ -1136,7 +1220,9 @@ public
       none OF 0 0 ENDOF
    ;MATCH ;
 
-\ Groups created only by an origin/use line were not a consumed input.
+\ Groups created only by an origin/use line were not a consumed input. What a
+\ check that did not complete would have read next is unknown, so every open
+\ document is its input.
 : DEFS-INPUTS-FRESH? ( n -- bool )
    {: slot:n :}
    slot DEFS-GROUP-RANGE ?do
@@ -1145,7 +1231,7 @@ public
       then
    loop
    slot BLOCK-OF MATCH option
-      some OF UNREAD-STABLE? ENDOF
+      some OF {: k:n :} k PARTIAL? 0= if true else k OPENS-SAME? then ENDOF
       none OF true ENDOF
    ;MATCH ;
 
@@ -1153,13 +1239,12 @@ public
 \ changing read. Try it once more when a request needs this check; a request
 \ still answers from the new check if the target's state remains unchanged.
 : DEFS-UNREAD-RETRY? ( n -- bool )
-   BLOCK-OF MATCH option
-      some OF
-         dup B-UNREAD-U BLOCK@ 0<>
-         swap B-UNREAD-STAT BLOCK@ 0<> and
-      ENDOF
-      none OF false ENDOF
-   ;MATCH ;
+   {: slot:n :}
+   slot DEFS-GROUP-RANGE ?do
+      i G-PART GROUP@ 0=  i G-STAMP GROUP@ ST-UNREAD = and
+      if true unloop exit then
+   loop
+   false ;
 
 : DECL-GROUP ( n -- n )  D-GROUP DECL@ ;
 
@@ -1275,6 +1360,20 @@ private
    loop
    OPTION:NONE ;
 
+\ The group for the path in the check the store keeps under this slot number.
+: NAMED-IN ( n str -- option<n> )
+   {: slot:n p:str :}
+   slot BLOCK-OF MATCH option
+      some OF p GROUP-IN ENDOF
+      none OF OPTION:NONE ENDOF
+   ;MATCH ;
+
+: SOME? ( option<n> -- bool )
+   MATCH option
+      some OF drop true ENDOF
+      none OF false ENDOF
+   ;MATCH ;
+
 : PATH-IN ( n str -- option<n> )
    {: k:n p:str :}
    k B-CURRENT BLOCK@ 0= if OPTION:NONE exit then
@@ -1292,36 +1391,25 @@ public
       none OF OPTION:NONE ENDOF
    ;MATCH ;
 
-\ Whether the last completed check of the document in this slot read the file
-\ at this canonical path, whether or not a check of it has started since;
-\ false if the store keeps no check of it.
+\ Whether the last check of the document in this slot, or the last that
+\ completed, read the file at this canonical path; false if the store keeps no
+\ check of it.
 : DEFS-READ? ( n str -- bool )
    {: slot:n p:str :}
-   slot BLOCK-OF MATCH option
-      some OF
-         {: k:n :}
-         k p GROUP-IN MATCH option
-            some OF drop true ENDOF
-            none OF false ENDOF
-         ;MATCH
-      ENDOF
+   slot p NAMED-IN MATCH option
+      some OF UNREAD? 0= if true exit then ENDOF
+      none OF ENDOF
+   ;MATCH
+   slot ASIDE p NAMED-IN MATCH option
+      some OF UNREAD? 0= ENDOF
       none OF false ENDOF
    ;MATCH ;
 
-\ A check depends on files it read and on the loader target at which it
-\ stopped. The latter has no source group because the check read no bytes.
+\ A check depends on the files it read and on the paths it looked at in vain.
 : DEFS-DEPENDS? ( n str -- bool )
    {: slot:n p:str :}
-   slot p DEFS-READ? if true exit then
-   slot BLOCK-OF MATCH option
-      some OF
-         {: k:n :}
-         k B-UNREAD-U BLOCK@ 0<> if
-            k UNREAD-PATH$ p STR:=
-         else false then
-      ENDOF
-      none OF false ENDOF
-   ;MATCH ;
+   slot p NAMED-IN SOME? if true exit then
+   slot ASIDE p NAMED-IN SOME? ;
 
 \ The group for the file at this path in the last completed check of the
 \ document in this slot, while that check's positions are of the document's

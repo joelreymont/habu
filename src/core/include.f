@@ -1731,8 +1731,34 @@ private
 
 ;package
 
+\ Who hears of each loader act: the log below, a check's facts, or neither.
+package SOURCE-EVENT
+private
+
+\ Bits: KEPT, each event is recorded; WATCHED, each is told to WATCHER.
+1 constant KEPT
+2 constant WATCHED
+variable EVENT-ON-V
+TYPED-VARIABLE WATCHER [ str str n n -- ] SCRATCH-ONLY
+\ States only WATCHER hears, each of a path a rejection names.
+2 constant STATE-MISSING
+3 constant STATE-UNREAD
+
+\ From here on q takes each event: the request, its path, its kind and state.
+: OBSERVE ( [ str str n n -- ] -- )
+   WATCHER !  EVENT-ON-V @ WATCHED or EVENT-ON-V ! ;
+
+\ Tells WATCHER of an event; that of a path a rejection names has kind 0.
+: TELL ( str str n n -- ) {: s:str path:str kd:n st:n :}
+   EVENT-ON-V @ WATCHED and 0<> if s path kd st WATCHER @ execute then ;
+
+;package
+
 package SOURCE-ROOT
 EXPORT REQUIRE-REG:ENTRY-IN
+EXPORT SOURCE-EVENT:STATE-MISSING
+EXPORT SOURCE-EVENT:STATE-UNREAD
+EXPORT SOURCE-EVENT:TELL
 EXPORT REQUIRE-REG:REQUIRE-BOOT-LIMIT
 EXPORT REQUIRE-REG:REQUIRE-KNOWN?
 private
@@ -2051,6 +2077,7 @@ private
 \ with path in a note labelled note, else unplaced; written through its help.
 : UNREAD-OS-RECORD ( str str str n str -- )
    {: t:str path:str why:str e:n note:str :}
+   t path 0 STATE-UNREAD TELL
    s" E-UNREADABLE-SOURCE" REJECTION:OPEN
    s" cannot read `" REJECTION:EMIT-STR
    t STR:LEN 0= if
@@ -2224,6 +2251,10 @@ HB-TARGET-WINDOWS? [if]
    s" `; else ask its owner to let you search it" REJECTION:EMIT-STR
    EXIT-STATUS:IOERR REJECTION:STOP ;
 
+\ Names path, where the request at place p was looked for.
+: SEARCHED ( str str -- ) {: p:str path:str :}
+   p path 0 STATE-MISSING TELL  path REJECTION:EMIT-STR ;
+
 \ The record of request s, which no root holds, at place p, unplaced when p is
 \ empty, through its help; as unreadable where a denied lookup hides it. An
 \ entry is searched for and helped as a command-line path.
@@ -2242,16 +2273,16 @@ HB-TARGET-WINDOWS? [if]
    p STR:LEN 0 <> if p REJECTION:AT  s" not found" REJECTION:EMIT-STR then
    s" searched" REJECTION:NOTE
    entry  s PATH-ABSOLUTE?  or if
-      CWD$ s JOIN CANONICAL drop REJECTION:EMIT-STR
+      p CWD$ s JOIN CANONICAL drop SEARCHED
    else
-      CURRENT$ s JOIN CANONICAL drop REJECTION:EMIT-STR
+      p CURRENT$ s JOIN CANONICAL drop SEARCHED
       ENGINE-SEARCHED? if
          s" , " REJECTION:EMIT-STR
-         ENGINE$ s JOIN CANONICAL drop REJECTION:EMIT-STR
+         p ENGINE$ s JOIN CANONICAL drop SEARCHED
       then
       CWD-SEARCHED? if
          s" , " REJECTION:EMIT-STR
-         CWD$ s JOIN CANONICAL drop REJECTION:EMIT-STR
+         p CWD$ s JOIN CANONICAL drop SEARCHED
       then
    then
    REJECTION:HELP
@@ -2418,11 +2449,6 @@ variable EVENT-RECS-CAP
 variable EVENT-POOL-CAP
 variable EVENT-N
 variable EVENT-POOL-N
-\ Bits: KEPT, each event is recorded; WATCHED, each is told to WATCHER.
-1 constant KEPT
-2 constant WATCHED
-variable EVENT-ON-V
-TYPED-VARIABLE WATCHER [ str str n n -- ] SCRATCH-ONLY
 variable EVENT-DISC-V
 
 : EVENT-ON? ( -- bool )   EVENT-ON-V @ 0= 0= ;
@@ -2436,10 +2462,6 @@ public
 : DISCOVERY-OFF ( -- )    0 EVENT-DISC-V ! ;
 
 private
-
-\ From here on q takes each event: the request, its path, its kind and state.
-: OBSERVE ( [ str str n n -- ] -- )
-   WATCHER !  EVENT-ON-V @ WATCHED or EVENT-ON-V ! ;
 
 : EVENT-RECS@ ( -- ^u8 ) EVENT-RECS @ ;
 : EVENT-POOL@ ( -- ^u8 ) EVENT-POOL @ ;
@@ -2542,7 +2564,7 @@ private
 : EVENT-RECORD ( str str n n -- )
    {: s:str path:str kd:n st:n :}
    EVENT-ON? 0= if exit then
-   EVENT-ON-V @ WATCHED and 0<> if s path kd st WATCHER @ execute then
+   s path kd st TELL
    EVENT-ON-V @ KEPT and 0= if exit then
    EVENT-RECS-ROOM
    EVENT-N @ {: ix:n :}

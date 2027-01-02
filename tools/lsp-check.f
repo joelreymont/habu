@@ -1,26 +1,42 @@
 \ lsp-check.f - the language server's check of one open document through
-\ VERIFY-BYTES-AT (tools/check-verify-core.f), which runs none of the text.
+\ VERIFY-BYTES-AT (tools/check-verify-core.f).
 \ Every check reads each other open document in place of its file on disk,
 \ under the file's canonical path. STORAGE CLASS. PROCESS-GLOBAL: the check in
 \ progress belongs to the server's one task.
+\
+\ Whatever a document's check comes to, the document's list is published: the
+\ records the check wrote; before them, when it did not complete, one saying
+\ why; after them, for each rejection in a file another open document holds,
+\ whose own check may not make it, the same at the document's act that loads the
+\ file.
 
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/fd.f
+require src/lib/heap.f
+require src/lib/vector.f
 require src/lib/process.f
+require src/lib/adt/option.f
+require src/lib/json.f
+require src/lib/json/value.f
+require src/lib/json/write.f
 require tools/check-verify-core.f
 require tools/lsp-docs.f
+require tools/lsp-line.f
 require tools/lsp-defs.f
 require tools/lsp-diag.f
 
 package LSP-CHECK
 using LSP-DOCS
+using LSP-LINE
+using JSON
 
 public
 
-\ A deadlock guard and nothing else: a check measured 43 ms for one definition
-\ and 317 ms for src/lib/sparql/emit.f's whole closure.
+\ A guard against a deadlock, or a document whose load does not end, and nothing
+\ else: a check of src/lib/sparql/emit.f's whole closure takes about half a
+\ second.
 60000 constant CHECK-MS
 
 private
@@ -30,7 +46,9 @@ private
 variable SUBJECT                         \ the slot being checked
 variable PUBLISHABLE                     \ whether its check completed,
 TYPED-VARIABLE VERIFIED bool             \ whether its verdict was verified,
-variable CURSOR                          \ and the byte of its cursor, -1 for none
+TYPED-VARIABLE ENDED bool                \ whether it ended, so that its records are whole,
+variable CURSOR                          \ the byte of its cursor, -1 for none,
+TYPED-VARIABLE DEADLINE ms               \ and the time it is given
 TYPED-VARIABLE SRC-A ^u8              \ the bytes checked for uses,
 variable SRC-U
 TYPED-VARIABLE SRC-P ^u8              \ its path,
@@ -42,15 +60,20 @@ variable SRC-OWNER                      \ slot supplying a probe's subject, -1 f
 variable OUTCOME-U
 variable BATCH-CODE
 variable BATCH-K
+TYPED-VARIABLE SHOWN-B ^VEC:vector<u8> SCRATCH-ONLY \ the records being published,
+TYPED-VARIABLE LINE-B ^VEC:vector<u8> SCRATCH-ONLY \ one the server writes,
+TYPED-VARIABLE FILE-B ^VEC:vector<u8> SCRATCH-ONLY \ and the file whose load is sought
+TYPED-VARIABLE W JSON:writer
+TYPED-VARIABLE LOAD-V JSON:value         \ the first load line of that file,
+TYPED-VARIABLE LOADED bool               \ if there is one
 
 : ERR ( str -- )
    {: s:str :}
    FD:STDERR s FD:WRITE-FULL ;
 
-: NUMBER$ ( n -- str )  SB-RESET FMT:SB-INT SB$ ;
-
-\ A check that did not complete says why on one stderr line; the verifier's prose
-\ follows it verbatim, as it follows a completed check's verdict line:
+\ A check that did not complete says why on one stderr line; the text the
+\ program or the verifier wrote follows it, as it follows a completed check's
+\ verdict line:
 \    lsp: URI: not checked: exit N | signal N | deadline passed
 \    lsp: URI: not checked: the verifier's image holds it
 \    lsp: URI: not checked: throw N
@@ -67,35 +90,40 @@ variable BATCH-K
    s ERR
    s STR:DATA s STR:LEN + 1- c@ LF <> if NEWLINE then ;
 
-\ A check that completed with this verdict: said only when the verifier wrote
-\ prose.
-: COMPLETED ( str -- )
+\ A check that completed with this verdict: said only when it wrote text
+\ besides its records. It gives no reason it was not checked.
+: COMPLETED ( str -- str )
    {: s:str :}
    true PUBLISHABLE !
-   VERIFY-LOG$ STR:LEN 0= if exit then
-   HEAD s ERR NEWLINE RELAY ;
+   VERIFY-LOG$ STR:LEN 0<> if HEAD s ERR NEWLINE RELAY then
+   s" " ;
 
-: UNFINISHED ( PROCESS:ending -- )
-   HEAD s" not checked: " ERR
+: ENDING$ ( PROCESS:ending -- str )
+   SB-RESET s" not checked: " SB-APPEND
    MATCH PROCESS:ending
-      exited OF s" exit " ERR NUMBER$ ERR ENDOF
-      signaled OF s" signal " ERR NUMBER$ ERR ENDOF
-      timeout OF s" deadline passed" ERR ENDOF
+      exited OF s" exit " SB-APPEND FMT:SB-INT ENDOF
+      signaled OF s" signal " SB-APPEND FMT:SB-INT ENDOF
+      timeout OF s" deadline passed" SB-APPEND ENDOF
    ;MATCH
-   NEWLINE RELAY ;
+   SB$ ;
+
+: THROWN$ ( n -- str )
+   SB-RESET s" not checked: throw " SB-APPEND FMT:SB-INT SB$ ;
 
 : OTHERS ( [ str str -- ] -- )  SUBJECT @ swap DOC-EACH-BUT ;
 
-: VERIFY ( -- )
+\ Why the check did not complete, empty when it did.
+: VERIFY ( -- str )
    SUBJECT @ {: slot:n :}
-   slot DOC-TEXT$ slot DOC-PATH$ CURSOR @ [: OTHERS ;] CHECK-MS >MS
+   slot DOC-TEXT$ slot DOC-PATH$ CURSOR @ [: OTHERS ;] DEADLINE @
    VERIFY-BYTES-AT
+   true ENDED !
    MATCH verdict
       verified OF true VERIFIED ! s" verified" COMPLETED ENDOF
       rejected OF s" rejected" COMPLETED ENDOF
       engine-provided OF s" engine-provided" COMPLETED ENDOF
-      held OF HEAD s" not checked: the verifier's image holds it" ERR NEWLINE RELAY ENDOF
-      incomplete OF UNFINISHED ENDOF
+      held OF s" not checked: the verifier's image holds it" ENDOF
+      incomplete OF ENDING$ ENDOF
       deferred OF s" deferred" COMPLETED ENDOF
    ;MATCH ;
 
@@ -139,32 +167,161 @@ variable BATCH-K
    then
    dup execute ;
 
-public
-
-\ A completed check replaces the document's definitions, uses and loads; another
-\ end keeps its definitions for workspace symbols. A negative cursor is none.
-: RUN-AT ( n n -- )
-   {: slot:n at:n :}
-   slot DOC-CLEAN
-   slot LSP-DEFS:DEFS-USES-DROP
-   s" " slot DOC-LOADS!
-   slot SUBJECT !
-   at CURSOR !
+\ Runs the check, its end said on standard error: why it did not complete, empty
+\ when it did.
+: CHECK ( -- str )
    false PUBLISHABLE !
    false VERIFIED !
-   [: VERIFY ;] catch {: code:n :}
-   code 0<> if
-      HEAD s" not checked: throw " ERR code NUMBER$ ERR NEWLINE RELAY
-   then
-   PUBLISHABLE @ if
-      VERIFY-LOADS$ slot DOC-LOADS!
-      VERIFY-FILES$ VERIFY-DEFS$ VERIFY-USES$
-      VERIFY-UNREAD$ slot
-      VERIFIED @ LSP-DEFS:DEFS-KEEP
-   then
-   VERIFY-OUT$ STR:LEN 0<> PUBLISHABLE @ or if
-      slot VERIFY-OUT$ LSP-DIAG:PUBLISH
-   then ;
+   false ENDED !
+   [: VERIFY ;] catch {: why code:n :}
+   code 0= if why else code THROWN$ then {: w:str :}
+   w STR:LEN 0<> if HEAD w ERR NEWLINE RELAY then
+   w ;
+
+\ ---- what a check publishes ------------------------------------------------------
+
+: SUBJECT$ ( -- str )  SUBJECT @ DOC-CANON$ ;
+: FILE$ ( -- str )  FILE-B @ VEC:BYTES ;
+: SHOWN+ ( str -- )  SHOWN-B @ VEC:APPEND ;
+: LINE+ ( str -- )  SHOWN+ s\" \n" SHOWN+ ;
+
+\ The records of a check that threw are not yet told from its other lines.
+: RECORDS$ ( -- str )  ENDED @ if VERIFY-OUT$ else s" " then ;
+
+: NOTICE ( str -- )
+   {: why:str :}
+   W LINE-B @ JSON:OPEN WRITE-OBJECT-START
+   s" severity" s" warning" WRITE-FIELD-S WRITE-COMMA
+   s" code" s" W-NOT-CHECKED" WRITE-FIELD-S WRITE-COMMA
+   s" message" why WRITE-FIELD-S WRITE-COMMA
+   s" file" SUBJECT$ WRITE-FIELD-S
+   WRITE-OBJECT-END
+   WRITTEN$ LINE+  W JSON:CLOSE ;
+
+\ The string member of this name decoded into FILE-B, empty without one.
+: FILE! ( JSON:value str -- )
+   FILE-B @ 0 VEC:RESIZE
+   FIND MATCH option
+      none OF ENDOF
+      some OF {: f :} f STRING? if f FILE-B @ APPEND-STRING then ENDOF
+   ;MATCH ;
+
+: LOAD-LINE ( str -- )
+   {: line:str :}
+   LOADED @ if exit then
+   line PARSE {: v :}
+   v s" path" FILE$ MEMBER= if v LOAD-V !  true LOADED ! then ;
+
+\ The bytes of the operand of the document's act that loads the file in FILE$,
+\ itself or through the files it loads; 0 and 0 when no load line names it. A
+\ file's first load is written before anything in it, so each step goes back.
+: ACT ( -- n n )
+   begin
+      false LOADED !
+      VERIFY-LOADS$ [: LOAD-LINE ;] EACH-LINE
+      LOADED @ 0= if 0 0 exit then
+      LOAD-V @ s" in" SUBJECT$ MEMBER= 0=
+   while
+      LOAD-V @ s" in" FILE!
+   repeat
+   LOAD-V @ s" byte_start" INT-MEMBER drop
+   LOAD-V @ s" byte_end" INT-MEMBER drop ;
+
+: TEXT-OF ( ^JSON:writer JSON:value str -- ^JSON:writer )
+   STRING-MEMBER if WRITE-RAW else drop then ;
+
+\ The record's message after its file and line.
+: PLACED ( ^JSON:writer JSON:value -- ^JSON:writer )
+   {: v :}
+   s\" \"" WRITE-RAW
+   v s" file" TEXT-OF s" :" WRITE-RAW
+   v s" line" INT-MEMBER if WRITE-U s" :" WRITE-RAW else drop then
+   s"  " WRITE-RAW
+   v s" message" TEXT-OF
+   s\" \"" WRITE-RAW ;
+
+: PLACE? ( JSON:value -- bool )
+   {: name :}
+   name s" file" STRING=  name s" line" STRING= or
+   name s" column" STRING= or  name s" byte_start" STRING= or
+   name s" byte_end" STRING= or  name s" message" STRING= or ;
+
+: OTHER-MEMBER ( ^JSON:writer JSON:value JSON:value -- ^JSON:writer )
+   {: name v :}
+   name PLACE? if exit then
+   WRITE-COMMA name RAW$ v TEXT$ WRITE-FIELD-RAW ;
+
+: AT-ACT ( JSON:value -- )
+   {: v :}
+   ACT {: from:n to:n :}
+   W LINE-B @ JSON:OPEN WRITE-OBJECT-START
+   s" file" SUBJECT$ WRITE-FIELD-S WRITE-COMMA
+   s" byte_start" from WRITE-FIELD-U WRITE-COMMA
+   s" byte_end" to WRITE-FIELD-U WRITE-COMMA
+   s" message" WRITE-KEY v PLACED
+   v [: OTHER-MEMBER ;] EACH-MEMBER
+   WRITE-OBJECT-END
+   WRITTEN$ LINE+  W JSON:CLOSE ;
+
+: BORROWED ( str -- )
+   {: line:str :}
+   line PARSE {: v :}
+   v s" severity" s" error" MEMBER= 0= if exit then
+   v s" file" FILE!
+   FILE$ SUBJECT$ STR:= if exit then
+   FILE$ DOC-HOLDING MATCH option
+      none OF ENDOF
+      some OF drop v AT-ACT ENDOF
+   ;MATCH ;
+
+: SHOWS ( str -- )
+   {: why:str :}
+   why STR:LEN 0<> if why NOTICE then
+   RECORDS$ SHOWN+
+   RECORDS$ [: BORROWED ;] EACH-LINE ;
+
+: OWN-LOAD ( str -- )
+   {: line:str :}
+   line PARSE s" in" SUBJECT$ MEMBER= if line LINE+ then ;
+
+\ The document's own loads, for its links.
+: LOADS! ( -- )
+   SHOWN-B @ 0 VEC:RESIZE
+   VERIFY-LOADS$ [: OWN-LOAD ;] EACH-LINE
+   SHOWN-B @ VEC:BYTES SUBJECT @ DOC-LOADS! ;
+
+\ A completed check replaces the document's definitions, uses and loads; another
+\ end keeps its definitions for workspace symbols.
+: KEEPS ( -- )
+   SUBJECT @ DOC-CLEAN
+   PUBLISHABLE @ 0<> {: complete:bool :}
+   complete if LOADS! else s" " SUBJECT @ DOC-LOADS! then
+   VERIFY-FILES$ VERIFY-DEFS$ VERIFY-USES$ VERIFY-UNREAD$
+   SUBJECT @ complete VERIFIED @ LSP-DEFS:DEFS-KEEP ;
+
+: BUFS! ( -- )
+   HEAP:ALLOCATOR VEC:NEW-BYTES SHOWN-B !
+   HEAP:ALLOCATOR VEC:NEW-BYTES LINE-B !
+   HEAP:ALLOCATOR VEC:NEW-BYTES FILE-B ! ;
+
+: BUFS-DELETE ( -- )
+   SHOWN-B @ VEC:DELETE  LINE-B @ VEC:DELETE  FILE-B @ VEC:DELETE ;
+
+public
+
+\ Checks the document in this slot, given this long, keeps what the check read
+\ and publishes its list. At a cursor, a byte no less than 0, the check only
+\ offers VERIFY-CANDIDATES$: the document still waits for a check if it did, and
+\ keeps its last one's results.
+: RUN-AT ( n n ms -- )
+   DEADLINE ! CURSOR ! SUBJECT !
+   CHECK {: why:str :}
+   CURSOR @ 0 >= if exit then
+   BUFS!
+   why SHOWS
+   SUBJECT @ SHOWN-B @ VEC:BYTES LSP-DIAG:PUBLISH
+   KEEPS
+   BUFS-DELETE ;
 
 \ Checks the bytes as the file at the path, silently; a completed check is the
 \ store's probe (LSP-DEFS:DEFS-PROBE) only while GATHER runs.
@@ -233,5 +390,7 @@ public
 : OUTCOME$ ( -- str )  OUTCOME-B OUTCOME-U @ >str ;
 
 
+;using
+;using
 ;using
 ;package

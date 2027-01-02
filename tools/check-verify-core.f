@@ -1,9 +1,13 @@
-\ check-verify-core.f - check a subject's bytes as its file, in its load context, without running it.
-\ LSP-CHECK:VERIFY-BYTES answers what `bin/hb --load PATH` would reject of the bytes, but for what
-\ the top-level stack rejects, for a language server's buffer. The closure is composed over the bytes with PATH
-\ as the subject's identity, so a dependency that requires PATH back meets the bytes; a load of an
-\ open document other than PATH meets its text, the first of two for one path holding. A child
-\ (VFY-EXE) runs the check; LSP-CHECK:PREVERIFY-BYTES runs its second form (tools/check-verify-child.f).
+\ check-verify-core.f - check a subject's bytes as its file, in its load
+\ context, for a language server's buffer. `hb --check --json --overlay PATH`
+\ checks them by loading them (docs/forth.md "Files"), the bytes and each open
+\ document's text in place of their files: LSP-CHECK:VERIFY-BYTES and
+\ VERIFY-BYTES-AT. What that command does not answer the verifier child does,
+\ which composes the closure over the bytes and runs none of it
+\ (tools/check-verify-child.f): prose records, a completion cursor, a tail's
+\ uses, the batches, the standalone index and the pre-pass. In both a
+\ dependency that requires PATH back meets the bytes, and of two texts for one
+\ path the first holds.
 \
 \ A batch wave assembles one immutable input snapshot per lane on the calling
 \ task before it starts; each lane's task touches only its lane's record and
@@ -22,6 +26,8 @@ require src/lib/vector.f
 require src/lib/adt/result.f
 require src/lib/fs.f
 require src/lib/source.f
+require src/lib/span.f
+require src/lib/spawn.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
@@ -29,7 +35,10 @@ require src/lib/process-command.f
 require src/lib/reason.f
 require src/lib/task.f
 require src/lib/engine-candidate.f
+require src/lib/adt/option.f
 require src/lib/json.f
+require src/lib/json/read.f
+require src/lib/json/value.f
 require src/habu/verify-source.f
 
 package LSP-CHECK
@@ -53,7 +62,8 @@ variable CHK-BYTES-U
 public
 
 \ Only verified and rejected judge PATH, rejected for any file of its closure;
-\ deferred leaves its warnings' tokens to the run; held: verifier only.
+\ deferred leaves what follows its stop, or the verifier's warnings' tokens, to
+\ the run; held: verifier only.
 ENUM verdict
    VARIANT verified ;VARIANT
    VARIANT rejected ;VARIANT
@@ -79,7 +89,7 @@ $0A constant VFY-LF
 7 constant VFY-FULL
 8 constant VFY-STOPPED
 
-DYNAMIC-BUFFER VFY-OUT u8               \ the child's stdout, then VERIFY-OUT$
+DYNAMIC-BUFFER VFY-OUT u8               \ the child's or the check's lines, then VERIFY-OUT$
 DYNAMIC-BUFFER VFY-LOG u8
 DYNAMIC-BUFFER VFY-REC u8               \ VFY-OUT's records alone
 DYNAMIC-BUFFER VFY-DEFS u8
@@ -101,6 +111,8 @@ variable VFY-AT                         \ the child's completion cursor, -1 for 
 variable VFY-OUT-U
 variable VFY-LOG-U
 variable VFY-ANSWER
+variable VFY-STATUS                     \ the check's exit status, -1 when the child ran
+TYPED-VARIABLE VFY-STOP bool            \ the check wrote E-CHECK-STOPPED
 TYPED-VARIABLE VFY-DEADLINE ms
 create VFY-PATH PATH-CAP allot
 variable VFY-PATH-U
@@ -120,8 +132,8 @@ variable VFY-LABEL-U
 TYPED-VARIABLE VFY-ENTRY bool           \ ... or on entry text, which no label names
 TYPED-VARIABLE VFY-OF-A ^u8          \ the tail whose uses the child writes in every file,
 variable VFY-OF-U                       \ 0 for none
-create VFY-TARGET PATH-CAP allot        \ a missing or unread answer's file, empty for none
-variable VFY-TARGET-U
+DYNAMIC-BUFFER VFY-UNREADS u8           \ the files a load looked for and did not read, each ended by LF
+variable VFY-UNREADS-U
 
 
 : VFY-CHILD$ ( -- str )
@@ -141,7 +153,9 @@ variable VFY-TARGET-U
    -1 VFY-AT !
    0 VFY-OF-U !
    VFY-NONE VFY-ANSWER !
-   0 VFY-TARGET-U !
+   -1 VFY-STATUS !
+   false VFY-STOP !
+   0 VFY-UNREADS-U !
    false VFY-PREPASS !
    false VFY-ENTRY !
    false VFY-INDEX? !
@@ -293,18 +307,23 @@ variable VFY-EXE-U
    ;MATCH ;
 
 
+: VFY-UNREAD+ ( str -- )
+   {: p:str :}
+   VFY-UNREADS-U @ p STR:LEN + 1+ VFY-UNREADS-RESERVE
+   p STR:DATA VFY-UNREADS-U @ VFY-UNREADS p STR:LEN BYTE-COPY
+   p STR:LEN VFY-UNREADS-U +!
+   VFY-LF VFY-UNREADS-U @ VFY-UNREADS c!
+   1 VFY-UNREADS-U +! ;
+
+
 \ ANSWER when the line A U is TAG alone, or TAG, a space and TARGET, which is
-\ kept in VFY-TARGET; VFY-NONE for any other line or a TARGET longer than
-\ PATH-CAP.
+\ kept in VFY-UNREADS; VFY-NONE for any other line.
 : VFY-TARGET-ANSWER ( str str n -- n )
    {: s:str tag:str answer:n :}
    s tag STR:STARTS-WITH? 0= if VFY-NONE exit then
-   s STR:LEN tag STR:LEN = if 0 VFY-TARGET-U ! answer exit then
+   s STR:LEN tag STR:LEN = if answer exit then
    s STR:DATA tag STR:LEN + c@ $20 <> if VFY-NONE exit then
-   s STR:LEN tag STR:LEN - 1- {: tu:n :}
-   tu PATH-CAP > if VFY-NONE exit then
-   s STR:DATA tag STR:LEN + 1+ VFY-TARGET tu BYTE-COPY
-   tu VFY-TARGET-U !
+   s STR:DATA tag STR:LEN + 1+ s STR:LEN tag STR:LEN - 1- >str VFY-UNREAD+
    answer ;
 
 
@@ -340,10 +359,6 @@ variable VFY-EXE-U
    end 1- VFY-LINE-START {: at:n :}
    at end 1- VFY-ANSWER-AT VFY-ANSWER !
    VFY-ANSWER @ VFY-NONE <> if at VFY-OUT-U ! then ;
-
-
-: VFY-TARGET$ ( -- str )
-   VFY-TARGET VFY-TARGET-U @ >str ;
 
 
 : VFY-REC+ ( str -- )
@@ -540,8 +555,123 @@ variable VFY-EXE-U
    o RESULT:ERR ;
 
 
-\ The check of VERIFY-BYTES-AT and VERIFY-BYTES-OF, once VFY-RESET has run and
-\ the cursor or the tail is set.
+\ ---- the engine's own check ----------------------------------------------------
+
+: VFY-LOG+ ( str -- )
+   {: s:str :}
+   VFY-LOG-U @ s STR:LEN + VFY-LOG-RESERVE
+   s STR:DATA VFY-LOG-U @ VFY-LOG s STR:LEN BYTE-COPY
+   s STR:LEN VFY-LOG-U +! ;
+
+\ The check of the frames in VFY-IN: the lines it wrote on standard error, in
+\ VFY-OUT, and how it ended.
+: CHECK-RUN ( -- PROCESS:ending )
+   CHK-ENGINE$ PROCESS:NEW
+   s" --check" PROCESS:ARG  s" --json" PROCESS:ARG  s" --overlay" PROCESS:ARG
+   VFY-PATH$ PROCESS:ARG
+   0 VFY-IN VFY-IN-U @ SPAN:MAKE PROCESS-STDIO:PIPE
+   PROCESS-STDIO:NULL
+   [: VFY-OUT+ ;] PROCESS-STDIO:SINK
+   VFY-DEADLINE @ PROCESS:RUN-BOUNDED
+   nip nip ;
+
+\ The line's JSON object, if it is one.
+: OBJECT-OF ( str -- option<JSON:value> )
+   [: JSON:PARSE ;] catch {: v code:n :}
+   code 0<> if
+      code JSON:INPUT-FAULT? 0= if code throw then
+      OPTION:NONE exit
+   then
+   v JSON:OBJECT? if v OPTION:SOME else OPTION:NONE then ;
+
+\ The path of a load line that read nothing: the check is worth repeating once a
+\ file is there.
+: UNREAD-LOAD ( JSON:value -- )
+   s" path" JSON:FIND MATCH option
+      none OF ENDOF
+      some OF [: VFY-UNREAD+ ;] JSON:WITH-STRING ENDOF
+   ;MATCH ;
+
+: CHECK-LOAD ( str -- )
+   {: line:str :}
+   line JSON:PARSE {: v :}
+   v s" outcome" s" missing" JSON:MEMBER=  v s" outcome" s" unread" JSON:MEMBER=  or
+   if v UNREAD-LOAD exit then
+   line VFY-LOADS+ s\" \n" VFY-LOADS+ ;
+
+\ The record a check that rejected ends with counts its rejections, and is none.
+: CHECK-RECORD ( str JSON:value -- )
+   {: line:str v :}
+   v s" code" s" E-CHECK-REJECTED" JSON:MEMBER= if exit then
+   v s" code" s" E-CHECK-STOPPED" JSON:MEMBER= if true VFY-STOP ! then
+   line VFY-REC+ s\" \n" VFY-REC+ ;
+
+: CHECK-TEXT ( str -- )  VFY-LOG+ s\" \n" VFY-LOG+ ;
+
+\ The check's line to the buffer of its fact, a record to VFY-REC, and text the
+\ program wrote, as a `die` does, to VFY-LOG.
+: CHECK-LINE ( str -- )
+   {: line:str :}
+   line s\" {\"fact\":\"definition\"," STR:STARTS-WITH? if line VFY-DEFS+ s\" \n" VFY-DEFS+ exit then
+   line s\" {\"fact\":\"use\"," STR:STARTS-WITH? if line VFY-USES+ s\" \n" VFY-USES+ exit then
+   line s\" {\"fact\":\"file\"," STR:STARTS-WITH? if line VFY-FILES+ s\" \n" VFY-FILES+ exit then
+   line s\" {\"fact\":\"load\"," STR:STARTS-WITH? if line CHECK-LOAD exit then
+   line OBJECT-OF MATCH option
+      none OF line CHECK-TEXT ENDOF
+      some OF line swap CHECK-RECORD ENDOF
+   ;MATCH ;
+
+\ Whether the line from AT to END is a fact with no line feed: the check was
+\ ended while it wrote it.
+: CUT-FACT? ( n n -- bool )
+   {: at:n end:n :}
+   end VFY-OUT-U @ < if false exit then
+   at VFY-OUT end at - >str s\" {\"fact\":" STR:STARTS-WITH? ;
+
+\ VFY-OUT's records alone, every other line in its buffer.
+: CHECK-SORT ( -- )
+   0 VFY-REC-U !
+   0 begin dup VFY-OUT-U @ < while
+      {: at:n :}
+      at VFY-LINE-END {: end:n :}
+      at end CUT-FACT? 0= if at VFY-OUT end at - >str CHECK-LINE then
+      end 1+
+   repeat drop
+   VFY-REC-U @ VFY-OUT-U !
+   VFY-REC-U @ 0<> if 0 VFY-REC 0 VFY-OUT VFY-REC-U @ BYTE-COPY then ;
+
+\ The verdict of a check that exited with this status: a throw or a `die` of the
+\ program's own ends the load there, rejected when a record says so.
+: CHECK-EXITED ( n -- verdict )
+   {: rc:n :}
+   rc EXIT-STATUS:SUCCESS = if LSP--CHECK-VERDICT:VERIFIED exit then
+   rc EXIT-STATUS:REJECTED = if LSP--CHECK-VERDICT:REJECTED exit then
+   rc EXIT-STATUS:FAILURE =  VFY-STOP @  and if LSP--CHECK-VERDICT:DEFERRED exit then
+   VFY-OUT-U @ 0<> if LSP--CHECK-VERDICT:REJECTED exit then
+   rc PROCESS-ENDING:EXITED LSP--CHECK-VERDICT:INCOMPLETE ;
+
+: CHECK-VERDICT ( PROCESS:ending -- verdict )
+   {: o :}
+   o PROCESS:ENDING>DEADLINE-RC RC>N VFY-STATUS !
+   o MATCH PROCESS:ending
+      exited OF CHECK-EXITED ENDOF
+      signaled OF PROCESS-ENDING:SIGNALED LSP--CHECK-VERDICT:INCOMPLETE ENDOF
+      timeout OF PROCESS-ENDING:TIMEOUT LSP--CHECK-VERDICT:INCOMPLETE ENDOF
+   ;MATCH ;
+
+: CHECK-BYTES ( str str [ [ str str -- ] -- ] ms -- verdict )
+   {: src:str path:str open deadline :}
+   path VFY-PATH!
+   VFY-PATH$ REQUIRE-REG:ENGINE-PROVIDES? if LSP--CHECK-VERDICT:ENGINE-PROVIDED exit then
+   VFY-PATH$ src VFY-OPEN+
+   [: VFY-OPEN+ ;] open execute
+   deadline VFY-DEADLINE !
+   CHECK-RUN CHECK-SORT CHECK-VERDICT ;
+
+\ ---- the verifier child ---------------------------------------------------------
+
+\ The child's check of the bytes, once VFY-RESET has run and the cursor or the
+\ tail is set.
 : VFY-BYTES ( str str [ [ str str -- ] -- ] ms -- verdict )
    {: src:str path:str open deadline :}
    path VFY-PATH!
@@ -556,23 +686,24 @@ variable VFY-EXE-U
 
 public
 
-\ The records of the last VERIFY-BYTES or PREVERIFY-BYTES: the checker's
-\ schema-1 packets, one JSON object per line, or prose records when the call's
-\ JSON is false. A packet names the subject PATH's canonical absolute path,
-\ LABEL after PREVERIFY-BYTES, and counts positions in the bytes, a dependency
-\ its file and counts there. A stop's record is the last. Every VERIFY-*$
+\ The records of the last VERIFY-BYTES or PREVERIFY-BYTES: a JSON object per
+\ line (docs/forth.md "Files"), or prose records when the call's JSON is false.
+\ A packet names the subject PATH's canonical absolute path, LABEL after
+\ PREVERIFY-BYTES, and counts positions in the bytes, a dependency its file and
+\ counts there. A stop's record is the last. Every VERIFY-*$
 \ holds until the next call.
 : VERIFY-OUT$ ( -- str )
    VFY-OUT-U @ 0= if s" " exit then
    0 VFY-OUT VFY-OUT-U @ >str ;
 
-\ The child's stderr from the last VERIFY-BYTES or PREVERIFY-BYTES.
+\ What else the last VERIFY-BYTES or PREVERIFY-BYTES wrote on standard error,
+\ such as the text of a program's `die`.
 : VERIFY-LOG$ ( -- str )
    VFY-LOG-U @ 0= if s" " exit then
    0 VFY-LOG VFY-LOG-U @ >str ;
 
 \ The definitions the last VERIFY-BYTES retained, one JSON object per line, in
-\ the order the verifier read them.
+\ the order they were read.
 : VERIFY-DEFS$ ( -- str )
    VFY-DEFS-U @ 0= if s" " exit then
    0 VFY-DEFS VFY-DEFS-U @ >str ;
@@ -591,8 +722,10 @@ public
    VFY-USES-U @ 0= if s" " exit then
    0 VFY-USES VFY-USES-U @ >str ;
 
-\ The top-level loaders of the last VERIFY-BYTES's subject that reached a file,
-\ one JSON object per line, in the subject's order; none for PREVERIFY-BYTES.
+\ The loader acts that reached a file, one JSON object per line, in the order
+\ they were read: of every file the last VERIFY-BYTES read, each naming the one
+\ it stands `in`; from the child, the subject's alone, which name none; none for
+\ PREVERIFY-BYTES.
 : VERIFY-LOADS$ ( -- str )
    VFY-LOADS-U @ 0= if s" " exit then
    0 VFY-LOADS VFY-LOADS-U @ >str ;
@@ -609,31 +742,31 @@ public
    VFY-INDEX-U @ 0= if s" " exit then
    0 VFY-INDEX VFY-INDEX-U @ >str ;
 
-\ Check the bytes as the file at PATH, the child given DEADLINE, with the
+\ Check the bytes as the file at PATH, the process given DEADLINE, with the
 \ documents open that OPEN gives: OPEN is given a word taking an open
 \ document's canonical path and text, and calls it once for each. The records
-\ are packets when JSON is true and prose when false. A throw that ends the
-\ verification after its record rejects it: the record ends VERIFY-OUT$, after
-\ every record made before it, and VERIFY-STATUS says with what status. A
-\ loader's fault is such a stop: a loader form the composition rejects, a
-\ string or a locals group a file never closes, or a file a loader word names
-\ that is not there or cannot be read, which VERIFY-UNREAD$ names. An empty
+\ are packets when JSON is true; when false they are prose, from the child. A
+\ rejection that ends the load ends VERIFY-OUT$, after every record made before
+\ it, and VERIFY-STATUS says with what status; VERIFY-UNREAD$ names each file
+\ a loader word looked for that is not there or cannot be read. An empty
 \ PATH is E-FS-PATH; an engine src/lib/engine-candidate.f rejects (E-FS-OPEN)
-\ or a failed spawn throws as well. stdout is kept whole; more than 256 KiB of
-\ the child's stderr is E-PROC-STDERR-CAPACITY, VERIFY-OUT$ then holding every
-\ complete record received before it.
+\ or a failed spawn throws as well. The records are kept whole; more than
+\ 256 KiB of the child's stderr is E-PROC-STDERR-CAPACITY, VERIFY-OUT$ then
+\ holding every complete record received before it.
 : VERIFY-BYTES ( str str [ [ str str -- ] -- ] ms bool -- verdict )
    {: src:str path:str open deadline json:bool :}
    VFY-RESET
-   json VFY-JSON !
+   json if src path open deadline CHECK-BYTES exit then
+   false VFY-JSON !
    src path open deadline VFY-BYTES ;
 
-\ VERIFY-BYTES with packets, the child offering as well the spellings that
-\ would bind at byte AT of the bytes, VERIFY-CANDIDATES$; a negative AT is no
-\ cursor.
+\ VERIFY-BYTES with packets; at a byte AT of the bytes, no less than 0, the
+\ child checks them and offers as well the spellings that would bind there,
+\ VERIFY-CANDIDATES$.
 : VERIFY-BYTES-AT ( str str n [ [ str str -- ] -- ] ms -- verdict )
    {: src:str path:str at:n open deadline :}
    VFY-RESET
+   at 0 < if src path open deadline CHECK-BYTES exit then
    at VFY-AT !
    src path open deadline VFY-BYTES ;
 
@@ -645,8 +778,8 @@ public
    true VFY-INDEX? !
    src path [: drop ;] deadline VFY-BYTES ;
 
-\ VERIFY-BYTES with packets and VERIFY-USES$ holding as well every use the check binds to
-\ a located declaration in a file other than the subject when the declaration's
+\ The child's check of the bytes, VERIFY-USES$ holding as well every use the
+\ check binds to a located declaration in a file other than the subject when the declaration's
 \ canonical tail is TAIL, byte for byte: a use of the word wherever the
 \ composition reads it. An empty TAIL names no word.
 : VERIFY-BYTES-OF ( str str str [ [ str str -- ] -- ] ms -- verdict )
@@ -721,7 +854,7 @@ TYPED-VARIABLE VFY-BATCH-OUTCOME PROCESS:ending
    0 VFY-OUT-U ! 0 VFY-DEFS-U ! 0 VFY-FILES-U !
    0 VFY-USES-U ! 0 VFY-LOADS-U ! 0 VFY-CANDS-U !
    VFY-NONE VFY-ANSWER !
-   0 VFY-TARGET-U ! ;
+   0 VFY-UNREADS-U ! ;
 
 : VFY-BATCH-SUBJECT ( n -- )
    {: k:n :}
@@ -1031,21 +1164,25 @@ public
    true VFY-ENTRY !
    src path deadline json VFY-PREPASS-RUN ;
 
-\ What the last VERIFY-BYTES or PREVERIFY-BYTES failed with: 70 rejected or a
-\ source missing, 74 one unreadable, 90 a fixed space filled, 1 a stop, else 0.
+\ The exit status of the last VERIFY-BYTES's check, 128 and the signal for one a
+\ signal ended, 124 for one its deadline ended; of a child's check what it failed
+\ with: 70 rejected or a source missing, 74 one unreadable, 90 a fixed space
+\ filled, 1 a stop, else 0.
 : VERIFY-STATUS ( -- n )
+   VFY-STATUS @ 0 >= if VFY-STATUS @ exit then
    VFY-ANSWER @ VFY-STOPPED = if EXIT-STATUS:FAILURE exit then
    VFY-ANSWER @ VFY-UNREAD = if EXIT-STATUS:IOERR exit then
    VFY-ANSWER @ VFY-FULL = if EXIT-STATUS:FULL exit then
    VFY-ANSWER @ VFY-REJECTED =  VFY-ANSWER @ VFY-MISSING =  or if EXIT-STATUS:REJECTED exit then
    0 ;
 
-\ The file a loader of the last verification named that is not there or could
-\ not be read, as it was resolved, else empty. The next verification replaces
-\ these bytes; a consumer keeps its own copy.
+\ Each path at which a loader of the last verification looked for a file that is
+\ not there or could not be read, in the order looked for, ended by LF; the
+\ child's one, as it was resolved. The next verification replaces these bytes; a
+\ consumer keeps its own copy.
 : VERIFY-UNREAD$ ( -- str )
-   VFY-ANSWER @ VFY-MISSING =  VFY-ANSWER @ VFY-UNREAD =  or
-   if VFY-TARGET$ else s" " then ;
+   VFY-UNREADS-U @ 0= if s" " exit then
+   0 VFY-UNREADS VFY-UNREADS-U @ >str ;
 
 ;using
 ;package

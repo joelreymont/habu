@@ -97,9 +97,14 @@
 \   retracting the old dependency diagnostic ............ dependency-watched
 \ - a previously missing target created on disk and announced by a watcher
 \   leaving its open reader's missing-source diagnostic ... dependency-created
-\ - a document whose check found no dependency on disk not checked again once
-\   the dependency, open, is written there and saved, or one whose check
-\   verified not checked again then ....................... dependency-saved
+\ - a rejection only the loading document's context makes, in a dependency that is
+\   open, or loaded through another file, not shown in that document's list at
+\   its act that leads there, with the dependency's file and line
+\   ..................................................... dependency-context
+\ - a document whose check found no dependency not checked again once the
+\   dependency opens, unsaved, or is saved ................ dependency-saved
+\ - one not checked again once the dependency opens at the second path the
+\   loader looked at ................................ dependency-second-path
 \ - a dependency's list at its canonical URI kept once the client, naming it
 \   through a symlink, opens it with other text, or a check reading the text
 \   on disk in place of that one .......................... dependency-symlink
@@ -107,13 +112,15 @@
 \   published again by that one's check, or kept once neither does
 \   ...................................................... dependency-shared
 \ - one document's words seen by another's check ................ two-in-turn
-\ - a check that ended without a verdict and wrote no packet publishing, or
-\   not saying how it ended ................................ incomplete, held
-\ - the packets a check wrote before it ended without a verdict not
-\   published ............................................ incomplete-packets
-\ - a definition never ended, at which the verifier stops, not said rejected
-\   with the verifier's prose, or its stop not published at it ...... unended
-\ - a definer with nothing after it, at which the verifier stops, not said
+\ - a check that ended without a verdict and wrote no packet leaving the list of
+\   the text before, or a list or standard error that does not say how it ended
+\   .................................................... incomplete, deadline
+\ - the packets a check wrote before it ended with a status that is no
+\   verdict not published, or the document not said rejected
+\   ...................................................... incomplete-packets
+\ - a definition never ended, at which the check ends, not said rejected, or
+\   its rejection not published at it ............................... unended
+\ - a definer with nothing after it, at which the check ends, not said
 \   rejected, or the missing name not published at it ........... missing-name
 \ - a packet placed at the name of the definition it rejects, a public word
 \   of a private word's name, not published at that name, or the check not
@@ -129,23 +136,23 @@
 \   requires defines, not published at the name defined again
 \   ......................................... duplicate, duplicate-of-required
 \ - a top-level word no scope defines not published at it as
-\   E-UNDEFINED; the line after a word that parses its own input
-\   rejected, or not deferred to the run at that word ................. top-level
+\   E-UNDEFINED; what a word that parses its own input reads rejected; or a
+\   check's stop at a word it cannot run not published there as a warning
+\   ............................................................... top-level
+\ - a top-level word given a cell its effect does not take not published at
+\   it, or one whose dependency, open and unsaved, declares the effect judged
+\   by the text on disk ..................................... top-level-effect
 \ - a stored signature that does not parse, of a TRUSTED: that replaces a
 \   colon definition `undefine` removed, not published as
 \   E-BAD-STORED-SIGNATURE at its bad type ................. replaced-signature
 \ - a signature note over two lines not published as its lines, the second
 \   without the note's key ...................................... split-signature
-\ - a name with two qualifiers, in a defer or in a definition rejected for an
-\   undefined word, given no E-BAD-QUALIFIED-RECORD at it after the body's
-\   packet, or the statement's stop not published
+\ - a name with two qualifiers, in a defer or in a definition whose body holds
+\   an undefined word, given no E-BAD-QUALIFIED-RECORD at it, or the body it
+\   keeps the load from reading given a packet
 \   ....................................... malformed-record, malformed-rejected
-\ - `evaluate` of a text, and a body naming a word only that text may define,
-\   not each deferred to the run at its token, or that body rejected
-\   ........................................................ deferred-definition
-\ - a definition deferred to the run, then one never ended: the deferral or
-\   the stop's record not published, or the document not said rejected
-\   ....................................................... deferred-unended
+\ - a body naming a word that only an evaluated text defines rejected
+\   ....................................................... evaluated-definition
 \
 \ Workspace symbols
 \ - a definition whose word holds the query, in an open document or a file one
@@ -167,9 +174,10 @@
 \   ................................................ workspace-symbol-retained
 \ - a duplicate declaration with another effect, or with the
 \   effect of the one before it, published other than as a duplicate or
-\   listed; the declaration retained before it, a definition after it, or a
-\   rejected body whose signature the checker kept not listed; a malformed
-\   declaration with none before it listed ....... workspace-symbol-redeclared
+\   listed; the declaration retained before it, a definition after it, a
+\   rejected body whose signature the checker kept, or a declaration with a
+\   malformed effect and none before it not listed
+\   .............................................. workspace-symbol-redeclared
 \ - a definition in a file a check reads twice listed twice
 \   ........................................... workspace-symbol-reinclude
 \ - an open document's definitions answered from another document's check,
@@ -262,9 +270,9 @@
 \   other text, or not with its declaration there when it makes none
 \   ................................................... definition-prefix-origin
 \ - in a structure, a constant used or ticked, or a word ticked, before or
-\   after a line deferred at a word that parses, not answered with its
-\   declaration; BEGIN-STRUCTURE, +FIELD or END-STRUCTURE, or a token `char`
-\   or that word parses, answered .................. definition-prefix-structure
+\   after a line whose word parses, not answered with its declaration;
+\   BEGIN-STRUCTURE, +FIELD or END-STRUCTURE, or a token `char` or that word
+\   parses, answered .................. definition-prefix-structure
 \ - a definer's call whose operand declares a word of the same spelling
 \   answered with that new word's declaration ......... definition-prefix-shadow
 \
@@ -318,8 +326,8 @@
 \   from the uses of the text before it; a request with a change of its
 \   document read behind it answered other than -32801
 \   ..................................................... highlight-after-change
-\ - a use in a document whose last check was rejected, or deferred at a
-\   top-level word that parses, answered other than null: neither verdict
+\ - a use in a document whose last check was rejected, or stopped at a
+\   top-level word it does not run, answered other than null: neither verdict
 \   says the check reported every use; go to definition at that byte not
 \   answered from the same check .......................... unproved-requests
 \ - a use asked about after a change whose check did not complete answered
@@ -352,8 +360,8 @@
 \   ...................................................... deftype-requests
 \ - a use of a dependency on disk, its global or, qualified, its public word,
 \   not typed by its declaration there .................. dependency-requests
-\ - a document whose last check was rejected, or deferred at a top-level word
-\   that parses, not given the tokens of the words that check bound
+\ - a document whose last check was rejected, or stopped at a top-level word
+\   it does not run, not given the tokens of the words that check bound
 \   ..................................................... unproved-requests
 \ - tokens asked after a change whose check did not complete answered from
 \   the check of the text before it ................... incomplete-requests
@@ -378,13 +386,15 @@
 \   share one token, with its own effect, qualified or not ...... completion
 \ - a position in a document not open answered other than -32602
 \   ................................................... completion-not-open
-\ - a cursor asked about in the turn of a change answered before the check of
-\   the changed text, or not from it ........................... completion
+\ - a cursor asked about in the turn of a change not answered from the changed
+\   text, or that text not checked after the answer ............. completion
+\ - a completion publishing a list, or a rename applied after it in a document
+\   whose check rejected it ............................ completion-rejected
 \ - a bare prefix, or a package's name and an edge colon, answered without
 \   a qualified spelling a qualified prefix offers there, or with another
 \   detail .......................................................... completion
-\ - an incomplete check after an edit answered -32801 from the old check's
-\   source stamp ........................................ completion-incomplete
+\ - a completion whose check did not complete answered other than with an empty
+\   list, or its document not checked after it ......... completion-incomplete
 \
 \ Document links
 \ - a loader of an open document whose file its last completed check read not
@@ -461,7 +471,8 @@
 \ - a queued edit of a file a rejected probe consumed answered from old bindings
 \   ................................................. references-partial-edit
 \ - an incomplete check after an edit answered -32801 from the old check's
-\   source stamp .......................................... incomplete-requests
+\   source stamp, or run again for each request while nothing changes, or not
+\   run again once another document opens ................ incomplete-requests
 \ - two open aliases with different text treated as one source revision, or
 \   ROOK's declaration and use placed at DUCK's URI .. references-open-alias
 \ - a resolved use in an open rejected document rejected without its known
@@ -629,8 +640,7 @@
 \
 \ Cancellation
 \ - a request with a cancel of it read behind it answered other than -32800,
-\   or its work done: two completions and a cancel of the first publish
-\   twice .................................................. cancel-completion
+\   the first of two completions ........................... cancel-completion
 \ - a hover cancelled by its string id spelt another way served
 \   ............................................................. cancel-hover
 \ - a completion with a change of its document read behind it answered other
@@ -666,10 +676,9 @@
 \
 \ Not proven here: a packet line that is not JSON, that names no file, or that
 \ names its file by a relative path, goes to stderr, but the checker writes
-\ none of them - every packet names its file, and the verifier names every
-\ file by the canonical absolute path the closure gave it - so no conversation
-\ can make one. Nor can one make a check outlast LSP-CHECK's deadline or
-\ overflow the verifier's capture.
+\ none of them - every packet names its file, by the canonical absolute path
+\ the load gave it - so no conversation can make one. Nor can one make a check
+\ outlast LSP-CHECK's deadline.
 \
 \ An isolated conversation is written to the server's stdin whole, and the
 \ input then ends; its stdout, stderr and exit code are read after. The replies
@@ -1858,6 +1867,30 @@ variable PUB-COUNT
    loop
    false LABEL$ T-LABEL TTRUE ;
 
+\ The next frame begins as composed.
+: BEGINS ( -- )
+   HEAR NEXT-BODY {: b:str :}
+   b STR:DATA b STR:LEN EXP$ STR:LEN min >str EXP$ ALIKE ;
+
+\ The warning for the document at PATH whose check did not complete.
+: NOTICE+ ( str str -- )
+   {: p:str why:str :}
+   s\" {\"severity\":\"warning\",\"code\":\"W-NOT-CHECKED\",\"message\":\"" TXT-B BYTES!
+   why TXT-B BYTES+
+   s\" \",\"file\":\"" TXT-B BYTES+ p SOURCE-ROOT:CANONICAL drop TXT-B BYTES+
+   s\" \"}" TXT-B BYTES+
+   0 0 0 0 RANGE+
+   s\" ,\"severity\":2" EXP+
+   s" W-NOT-CHECKED" TXT$ CODED+ ;
+
+\ The dependency's rejection on this line of the file at PATH as the document that
+\ loads it shows it, up to the message.
+: LENT+ ( str n str -- )
+   {: p:str l:n c:str :}
+   s\" ,\"severity\":1,\"code\":\"" EXP+ c EXP+
+   s\" \",\"source\":\"habu\",\"message\":\"" EXP+ p EXP+
+   s" :" EXP+ l INT$ EXP+ s" : " EXP+ ;
+
 \ The next frame is the empty list of the document at PATH at this version,
 \ heard as it comes: the test runs no check of its own first, so the turn
 \ after it is written while the server goes on.
@@ -2275,9 +2308,9 @@ variable PUB-COUNT
    S-PATH 1 EXPECT 1 15 1 16 1 s" E-INPUT-UNDERFLOW" DIAG+ PUBLISHES ;
 
 \ dep.f, broken on disk, opened and then closed. Open, it has its own list, and
-\ S, whose check read dep.f, is checked again over the open text and leaves
-\ dep.f to that list. dep.f's close publishes its empty list, and S, checked
-\ again, publishes dep.f's list from disk again.
+\ S, whose check read dep.f, is checked again over the open text and shows the
+\ rejection at its own require. dep.f's close publishes its empty list, and S,
+\ checked again, publishes dep.f's list from disk again.
 : DEP-CLOSE-TURNS ( -- )
    DEP-BROKEN DEP-WRITTEN
    SESSION-INITIALIZE
@@ -2294,7 +2327,7 @@ variable PUB-COUNT
    DEP-PATH DEP-BROKEN BESIDE!
    TEXT-S S-PATH CHECKS-BESIDE
    S-PATH s" rejected" COMPLETED
-   S-PATH 1 EXPECT PUBLISHES
+   S-PATH 1 EXPECT 0 8 0 13 RANGE+ DEP-CANON 1 s" E-MISMATCH" LENT+ BEGINS
    \ A document opened by an alias publishes at that URI. Withdraw the prior
    \ disk list at the canonical URI as well, so it cannot leave stale errors.
    DEP-CANON DEP-PATH STR:= 0= if DEP-CANON -1 EXPECT PUBLISHES then
@@ -2303,6 +2336,36 @@ variable PUB-COUNT
    DEP-PATH -1 EXPECT PUBLISHES
    TEXT-S S-PATH 1 s" rejected" LISTED
    DEP-CANON -1 D-LISTED ;
+
+: CX-PATH ( -- str )  s" ctx.f" FIXTURE ;
+: CX-MID-PATH ( -- str )  s" ctx-mid.f" FIXTURE ;
+: TEXT-CX ( -- str )  s\" : OK ( -- ) ;\n: XX ( -- ) ;\n" ;
+: LOADS-CX ( -- str )  s\" : XX ( -- ) ;\nrequire ctx.f\n" ;
+: LOADS-CX-MID ( -- str )  s\" : XX ( -- ) ;\nrequire ctx-mid.f\n" ;
+
+\ ctx.f, open, is right alone and its XX a duplicate only where S loads it: S's
+\ list says so, at the require that leads to it, through ctx-mid.f too.
+: DEP-CONTEXT-TURNS ( -- )
+   CX-PATH TEXT-CX FS:WRITE-ALL
+   CX-MID-PATH s\" require ctx.f\n" FS:WRITE-ALL
+   SESSION-INITIALIZE
+   CX-PATH TEXT-CX 1 OPENS
+   SAY
+   SESSION-CAPABILITIES
+   TEXT-CX CX-PATH 1 s" verified" LISTED
+   CX-PATH TEXT-CX BESIDE!
+   S-PATH LOADS-CX 1 OPENS
+   SAY
+   LOADS-CX S-PATH CHECKS-BESIDE
+   S-PATH s" rejected" COMPLETED
+   S-PATH 1 EXPECT 1 8 1 13 RANGE+
+   CX-PATH SOURCE-ROOT:CANONICAL drop 2 s" E-DUPLICATE-DEFINITION" LENT+ BEGINS
+   S-PATH LOADS-CX-MID 2 CHANGES
+   SAY
+   LOADS-CX-MID S-PATH CHECKS-BESIDE
+   S-PATH s" rejected" COMPLETED
+   S-PATH 2 EXPECT 1 8 1 17 RANGE+
+   CX-PATH SOURCE-ROOT:CANONICAL drop 2 s" E-DUPLICATE-DEFINITION" LENT+ BEGINS ;
 
 : SV-PATH ( -- str )  s" sv.f" FIXTURE ;
 : SV-NEW-PATH ( -- str )  s" sv-new.f" FIXTURE ;
@@ -2318,14 +2381,12 @@ variable PUB-COUNT
 : UR-DEP-PATH ( -- str )  s" ur-dep.f" FIXTURE ;
 : TEXT-UR ( -- str )  s\" require ur-dep.f\n: U ( -- ) ;\n" ;
 
-\ sv.f requires sv-new.f, which is open but on no disk: the loader finds no
-\ file to read the open text for, so sv.f's list holds E-MISSING-SOURCE, and
-\ sv-new.f's opening, which sv.f's check did not read, leaves sv.f as it is.
-\ Written to disk and saved, sv-new.f is found: a save leaves every open
-\ document waiting, so sv.f, unchanged, is checked again over the open text
-\ and verifies, and sv-new.f, verified, is checked again too. sv.f comes first:
-\ the server checks the next waiting document after the last one checked,
-\ sv-new.f, wrapping round to the first.
+\ sv.f requires sv-new.f, which is nowhere: its list holds E-MISSING-SOURCE.
+\ Opened, unsaved, sv-new.f is found: sv.f's check had looked for it, so sv.f,
+\ unchanged, is checked again over the open text and verifies. Written and
+\ saved, it leaves every open document waiting, and both are checked again:
+\ sv-new.f comes first each time, the next waiting document after sv.f, the last
+\ one checked.
 : SAVE-TURNS ( -- )
    SESSION-INITIALIZE
    SV-PATH TEXT-SV 1 OPENS
@@ -2337,14 +2398,38 @@ variable PUB-COUNT
    SV-NEW-PATH TEXT-SV-NEW 1 OPENS
    SAY
    TEXT-SV-NEW SV-NEW-PATH 1 s" verified" LISTED
-   SV-NEW-PATH TEXT-SV-NEW FS:WRITE-ALL
-   SV-NEW-PATH SAVES
-   SAY
    SV-NEW-PATH TEXT-SV-NEW BESIDE!
    TEXT-SV SV-PATH CHECKS-BESIDE
    SV-PATH s" verified" COMPLETED
    SV-PATH 1 EXPECT PUBLISHES
-   TEXT-SV-NEW SV-NEW-PATH 1 s" verified" LISTED ;
+   SV-NEW-PATH TEXT-SV-NEW FS:WRITE-ALL
+   SV-NEW-PATH SAVES
+   SAY
+   TEXT-SV-NEW SV-NEW-PATH 1 s" verified" LISTED
+   TEXT-SV SV-PATH CHECKS-BESIDE
+   SV-PATH s" verified" COMPLETED
+   SV-PATH 1 EXPECT PUBLISHES ;
+
+: SP-NEW-PATH ( -- str )  s" lspt-second-path.f" IN-TREE ;
+: TEXT-SP ( -- str )  s\" require lspt-second-path.f\n: S ( -- ) N ;\n" ;
+
+\ The loader looks for the file beside sv.f, then in the server's tree, where it
+\ opens, unsaved.
+: SECOND-PATH-TURNS ( -- )
+   SESSION-INITIALIZE
+   SV-PATH TEXT-SP 1 OPENS
+   SAY
+   SESSION-CAPABILITIES
+   TEXT-SP SV-PATH CHECKS
+   SV-PATH s" rejected" COMPLETED
+   SV-PATH 1 EXPECT 0 8 0 26 1 s" E-MISSING-SOURCE" DIAG+ PUBLISHES
+   SP-NEW-PATH TEXT-SV-NEW 1 OPENS
+   SAY
+   TEXT-SV-NEW SP-NEW-PATH 1 s" verified" LISTED
+   SP-NEW-PATH TEXT-SV-NEW BESIDE!
+   TEXT-SP SV-PATH CHECKS-BESIDE
+   SV-PATH s" verified" COMPLETED
+   SV-PATH 1 EXPECT PUBLISHES ;
 
 : MISSING-WATCH-TURNS ( -- )
    SESSION-INITIALIZE
@@ -2459,19 +2544,53 @@ variable PUB-COUNT
 
 : TEXT-INC ( -- str )  s\" : INC-K ( -- n ) 1 ;\n" ;
 
+\ The first text's rejection goes with it: the new text's list says only that it
+\ was not checked.
 : INCOMPLETE-TURNS ( -- )
-   SESSION-INITIALIZE
-   A-PATH TEXT-INC 1 OPENS
+   F-OPENED
+   A-PATH TEXT-INC 2 CHANGES
    INCOMPLETE-ON
    SAY
-   SESSION-CAPABILITIES
    TEXT-INC A-PATH CHECKS
    A-PATH s" not checked: exit 89" SAID
+   A-PATH 2 EXPECT A-PATH s" not checked: exit 89" NOTICE+ PUBLISHES
    LOGGED
    INCOMPLETE-OFF ;
 
-\ H1 is rejected, and the check gate ends the check incomplete after the
-\ verifier wrote H1's packet, which is published.
+\ s" and the text, which holds no quote, and a quote.
+: LITERAL+ ( str -- )
+   s\" s\" " TXT-B BYTES+ TXT-B BYTES+ s\" \"" TXT-B BYTES+ ;
+
+\ A program that checks TEXT-F given the server's deadline, then a text whose load
+\ never ends given one of a millisecond.
+: DEADLINE-PROGRAM ( str -- )
+   {: p:str :}
+   s\" require tools/lsp-check.f\nrequire tools/lsp-docs.f\nrequire tools/lsp-defs.f\nrequire tools/lsp-diag.f\nLSP-DIAG:PREPARE\nLSP-DEFS:DEFS-PREPARE\n" TXT-B BYTES!
+   p URI-OF LITERAL+ s"  1 " TXT-B BYTES+ p LITERAL+ s"  " TXT-B BYTES+
+   TEXT-F LITERAL+ s\"  LSP-DOCS:DOC-OPEN\n" TXT-B BYTES+
+   s\" 0 -1 LSP-CHECK:CHECK-MS >MS LSP-CHECK:RUN-AT\n0 2 s\\\" " TXT-B BYTES+
+   s" : L ( -- ) begin again ;\nL\n" TXT-B BYTES+
+   s\" \" LSP-DOCS:DOC-CHANGE\n0 -1 1 >MS LSP-CHECK:RUN-AT\n" TXT-B BYTES+ ;
+
+\ A process of its own: RUN-AT publishes on standard output.
+: TEST-DEADLINE ( -- )
+   s" deadline" CONVERSATION
+   A-PATH DEADLINE-PROGRAM
+   s" deadline.f" FIXTURE TXT$ FS:WRITE-ALL
+   ENGINE-CANDIDATE:PATH$
+   s" --load" PROC-ARGV+ s" deadline.f" FIXTURE PROC-ARGV+ PROC-ENV-INHERIT-MISSING
+   s" " OUT-SPAN SPAN:$ dup STR:DATA swap STR:LEN >LEN ERR-SPAN SPAN:$ dup STR:DATA swap STR:LEN >LEN TIME:FOREVER
+   RUN-ARGV-ENV-STDIN-CAPTURE-OUTCOME {: o:len e:len r :}
+   o LEN>N OUT-LEN !
+   e LEN>N ERR-LEN !
+   r 0 EXITED
+   A-PATH 1 F-LISTED
+   A-PATH s" not checked: deadline passed" SAID
+   A-PATH 2 EXPECT A-PATH s" not checked: deadline passed" NOTICE+ PUBLISHES
+   ENDS ;
+
+\ The check gate ends the check with a status of its own after the check wrote
+\ H1's packet: the packet rejects the document.
 : TEXT-H1 ( -- str )  s\" : H1 ( n -- n ) NOSUCHWORD ;\n" ;
 
 : INCOMPLETE-PACKET-TURNS ( -- )
@@ -2481,21 +2600,9 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    TEXT-H1 A-PATH CHECKS
-   A-PATH s" not checked: exit 89" SAID
+   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 0 16 0 26 1 s" E-UNDEFINED" DIAG+ PUBLISHES
    INCOMPLETE-OFF ;
-
-\ The verifier's own image holds tools/check-verify-child-lib.f.
-: HELD-PATH ( -- str )  s" tools/check-verify-child-lib.f" IN-TREE ;
-
-: HELD-TURNS ( -- )
-   SESSION-INITIALIZE
-   HELD-PATH TEXT-F 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   TEXT-F HELD-PATH CHECKS
-   HELD-PATH s" not checked: the verifier's image holds it" SAID
-   LOGGED ;
 
 \ The public W shares the private W's tail: the packet is at the public
 \ definition's name. The rejection rejects W alone: the check goes on, and M's
@@ -2593,7 +2700,10 @@ variable PUB-COUNT
    A-PATH 1 EXPECT 1 2 1 9 1 s" E-DUPLICATE-DEFINITION" DIAG+ PUBLISHES ;
 
 : UNDEFINED-AT-TOP ( -- str )  s\" 1 NOSUCHWORD drop\n" ;
-: DEFERRED-AT-TOP ( -- str )  s\" : GRAB ( -- ) parse-name drop ;\nGRAB x\n" ;
+\ GRAB's run reads the x as the load does, and HAND's enters a quotation whose
+\ signal a check does not send: the check cannot tell what its load leaves.
+: STOPS-AT-TOP ( -- str )
+   s\" : GRAB ( -- ) parse-name drop ;\nGRAB x\n: HAND ( -- ) [: 0 0 kill drop ;] execute ;\nHAND\n: LATER ( -- ) ;\n" ;
 
 : TOP-LEVEL-TURNS ( -- )
    SESSION-INITIALIZE
@@ -2603,42 +2713,47 @@ variable PUB-COUNT
    UNDEFINED-AT-TOP A-PATH CHECKS
    A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 0 2 0 12 1 s" E-UNDEFINED" DIAG+ PUBLISHES
-   A-PATH DEFERRED-AT-TOP 2 CHANGES
+   A-PATH STOPS-AT-TOP 2 CHANGES
    SAY
-   DEFERRED-AT-TOP A-PATH CHECKS
+   STOPS-AT-TOP A-PATH CHECKS
    A-PATH s" deferred" COMPLETED
-   A-PATH 2 EXPECT 1 0 1 4 2 s" W-CHECK-STOPPED" DIAG+ PUBLISHES ;
+   A-PATH 2 EXPECT 3 0 3 4 2 s" E-CHECK-STOPPED" DIAG+ PUBLISHES ;
 
-: DEFERRED-IN-BODY ( -- str )  s\" s\" : G ( -- n ) 2 ;\" evaluate\n: F ( -- n ) NOSUCH ;\n" ;
+: U3-PATH ( -- str )  s" u3.f" FIXTURE ;
+: TEXT-U3-N ( -- str )  s\" : U3 ( n -- ) drop ;\n" ;
+: TEXT-U3-BOOL ( -- str )  s\" : U3 ( bool -- ) drop ;\n" ;
+: GIVES-U3 ( -- str )  s\" : U3 ( bool -- ) drop ;\n5 U3\n" ;
+: REQUIRES-U3 ( -- str )  s\" require u3.f\n5 U3\n" ;
 
-: DEFINITION-TURNS ( -- )
+\ u3.f on disk takes the 5; open, it does not.
+: TOP-EFFECT-TURNS ( -- )
+   U3-PATH TEXT-U3-N FS:WRITE-ALL
    SESSION-INITIALIZE
-   A-PATH DEFERRED-IN-BODY 1 OPENS
+   A-PATH GIVES-U3 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   DEFERRED-IN-BODY A-PATH CHECKS
-   A-PATH s" deferred" COMPLETED
-   A-PATH 1 EXPECT
-   0 21 0 29 2 s" W-CHECK-DEFERRED" DIAG+
-   1 13 1 19 2 s" W-CHECK-DEFERRED" DIAG+ PUBLISHES ;
-
-: DEFERRED-UNENDED-TEXT ( -- )
-   TXT-B CLEAR
-   DEFERRED-IN-BODY TXT-B BYTES+
-   UNENDED TXT-B BYTES+ ;
-
-: DEFERRED-UNENDED-TURNS ( -- )
-   SESSION-INITIALIZE
-   DEFERRED-UNENDED-TEXT
-   A-PATH TXT$ 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   TXT$ A-PATH CHECKS
+   GIVES-U3 A-PATH CHECKS
    A-PATH s" rejected" COMPLETED
-   A-PATH 1 EXPECT
-   0 21 0 29 2 s" W-CHECK-DEFERRED" DIAG+
-   1 13 1 19 2 s" W-CHECK-DEFERRED" DIAG+
-   2 2 2 4 1 s" E-VS-UNTERMINATED-DEFINITION" DIAG+ PUBLISHES ;
+   A-PATH 1 EXPECT 1 2 1 4 1 s" E-MISMATCH" DIAG+ PUBLISHES
+   A-PATH REQUIRES-U3 2 CHANGES
+   SAY
+   REQUIRES-U3 A-PATH 2 s" verified" LISTED
+   U3-PATH TEXT-U3-BOOL 1 OPENS
+   SAY
+   TEXT-U3-BOOL U3-PATH 1 s" verified" LISTED
+   U3-PATH TEXT-U3-BOOL BESIDE!
+   REQUIRES-U3 A-PATH CHECKS-BESIDE
+   A-PATH s" rejected" COMPLETED
+   A-PATH 2 EXPECT 1 2 1 4 1 s" E-MISMATCH" DIAG+ PUBLISHES ;
+
+: EVALUATED ( -- str )  s\" s\" : G ( -- n ) 2 ;\" evaluate\n: F ( -- n ) G ;\n" ;
+
+: EVALUATED-TURNS ( -- )
+   SESSION-INITIALIZE
+   A-PATH EVALUATED 1 OPENS
+   SAY
+   SESSION-CAPABILITIES
+   EVALUATED A-PATH 1 s" verified" LISTED ;
 
 \ ---- workspace symbols ------------------------------------------------------------
 
@@ -2918,6 +3033,7 @@ variable PUB-COUNT
    s" 3" SYMBOLS-START
    s" NAV-WIDE" 12 REDECLARED-PATH URI-OF 0 9 17 s" " SYMBOL+
    s" NAV-SAME" 12 REDECLARED-PATH URI-OF 2 9 17 s" " SYMBOL+
+   s" NAV-ODD" 12 REDECLARED-PATH URI-OF 4 9 16 s" " SYMBOL+
    s" NAV-KEPT" 12 REDECLARED-PATH URI-OF 5 2 10 s" " SYMBOL+
    s" NAV-LATER" 12 REDECLARED-PATH URI-OF 6 2 11 s" " SYMBOL+
    SYMBOLS-END ;
@@ -3337,10 +3453,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
    PREFIX-STRUCT-PATH PREFIX-STRUCT 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   PREFIX-STRUCT PREFIX-STRUCT-PATH CHECKS
-   PREFIX-STRUCT-PATH s" deferred" COMPLETED
-   PREFIX-STRUCT-PATH 1 EXPECT
-   9 0 9 11 2 s" W-CHECK-DEFERRED" DIAG+ PUBLISHES
+   PREFIX-STRUCT PREFIX-STRUCT-PATH 1 s" verified" LISTED
    s" 8" PREFIX-STRUCT-PATH 1 2 DEFINITION-ASK
    s" 9" PREFIX-STRUCT-PATH 2 2 DEFINITION-ASK
    s" 10" PREFIX-STRUCT-PATH 2 18 DEFINITION-ASK
@@ -3743,7 +3856,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
 : HD-PATH ( -- str )  s" hd.f" FIXTURE ;
 : TEXT-HU ( -- str )  s\" : HU-ONE ( -- n ) 1 ;\n: HU-BAD ( -- ) HU-ONE ;\n" ;
 : TEXT-HD ( -- str )
-   s\" : HD-ONE ( -- n ) 1 ;\n: HD-TWO ( -- n ) HD-ONE ;\n: PN ( -- ) parse-name drop ;\nPN anything\n" ;
+   s\" : HD-ONE ( -- n ) 1 ;\n: HD-TWO ( -- n ) HD-ONE ;\n: PN ( -- ) [: 0 0 kill drop ;] execute ;\nPN\n: LATER ( -- ) ;\n" ;
 
 : HL-COMMON-PATH ( -- str )  s" hl-common.f" FIXTURE ;
 : HL-TWICE-PATH ( -- str )  s" hl-twice.f" FIXTURE ;
@@ -3820,7 +3933,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
    107 110 HL-CASE-USE+
    111 114 HL-CASE-USE+
    PAR$ {: a:str :}
-   a STR:DATA files >str  a STR:DATA files + defs files - >str  a STR:DATA defs + a STR:LEN defs - >str  s" " slot true
+   a STR:DATA files >str  a STR:DATA files + defs files - >str  a STR:DATA defs + a STR:LEN defs - >str  s" " slot true true
    LSP-DEFS:DEFS-KEEP
    slot 8 20 s" highlight-case-reread: P:K" HL-NULL-AT
    slot 8 24 s" highlight-case-reread: Q:k" HL-NULL-AT ;
@@ -3941,7 +4054,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
    SAY
    TEXT-HD HD-PATH CHECKS
    HD-PATH s" deferred" COMPLETED
-   HD-PATH 1 EXPECT 3 0 3 2 2 s" W-CHECK-STOPPED" DIAG+ PUBLISHES
+   HD-PATH 1 EXPECT 3 0 3 2 2 s" E-CHECK-STOPPED" DIAG+ PUBLISHES
    s" 3" HU-PATH 1 16 HIGHLIGHT-ASK
    s" 4" HU-PATH 1 16 DEFINITION-ASK
    s" 5" HD-PATH 1 18 HIGHLIGHT-ASK
@@ -4006,7 +4119,7 @@ create WAS-B HDR-BYTES allot
    slot LSP-DOCS:DOC-TEXT$ slot LSP-DOCS:DOC-PATH$ ID-CHECK {: ok:bool :}
    l T-LABEL ok TTRUE
    LSP-CHECK:VERIFY-FILES$ LSP-CHECK:VERIFY-DEFS$ LSP-CHECK:VERIFY-USES$
-   LSP-CHECK:VERIFY-UNREAD$ slot ok
+   LSP-CHECK:VERIFY-UNREAD$ slot true ok
    LSP-DEFS:DEFS-KEEP ;
 
 : SNAP-GROUP ( n -- )
@@ -4159,14 +4272,13 @@ create WAS-B HDR-BYTES allot
    HEAR
    MSG$ HEARD ;
 
-\ Each request checks the document with its cursor, as its turn, so the
-\ document's list comes before each answer. In CMPQ-USE's body, at CMPQ, the
+\ A request publishes nothing but its answer. In CMPQ-USE's body, at CMPQ, the
 \ package's name, a bare prefix, and at CMPQ:, its name and an edge colon,
 \ each answer holds every qualified spelling that the qualified prefixes
 \ CMPQ:> and CMPQ:C there offer, with the same detail: the client's filter of
 \ the first answer as the token grows to either keeps what a later request
 \ would offer. CMPL asked about in the turn of the change that renamed
-\ CMPL-ONE checks the changed text, so its list comes before the answer.
+\ CMPL-ONE is answered from the changed text, whose own check still follows.
 : CMP-TURNS ( -- )
    CMP-DEP-PATH TEXT-CMP-DEP FS:WRITE-ALL
    CMP-A-PATH TEXT-CMP-A 1 OPENS
@@ -4181,45 +4293,29 @@ create WAS-B HDR-BYTES allot
    s" 9" CMP-A-PATH 12 26 COMPLETION-ASK
    s" 10" CMP-A-PATH 12 27 COMPLETION-ASK
    SAY
-   CMP-A-PATH s" verified" COMPLETED
-   CMP-A-PATH 1 CLEAN
    s" 3" ITEMS-START
    s" CMPL-DEP" s" ( n -- n )" ITEM+
    s" CMPL-ONE" s" ( -- n ) \\ package cmpa" ITEM+
    ITEMS-END
-   CMP-A-PATH s" verified" COMPLETED
-   CMP-A-PATH 1 CLEAN
    s" 4" ITEMS-START
    s" swap" s" " ITEM+
    ITEMS-END
-   CMP-A-PATH s" verified" COMPLETED
-   CMP-A-PATH 1 CLEAN
    s" 5" ITEMS-START
    s" >CMPL-T" s" ( n -- cmpl-t )" ITEM+
    ITEMS-END
-   CMP-A-PATH s" verified" COMPLETED
-   CMP-A-PATH 1 CLEAN
    s" 6" ITEMS-START
    s" CMPL-T>N" s" ( cmpl-t -- n )" ITEM+
    ITEMS-END
-   CMP-A-PATH s" verified" COMPLETED
-   CMP-A-PATH 1 CLEAN
    s" 7" ITEMS-START
    s" CMPQ:>CMPQ-T" s" ( n -- cmpq-t ) \\ package cmpq" ITEM+
    ITEMS-END
-   CMP-A-PATH s" verified" COMPLETED
-   CMP-A-PATH 1 CLEAN
    s" 8" ITEMS-START
    s" CMPQ:CMPQ-T>N" s" ( cmpq-t -- n ) \\ package cmpq" ITEM+
    ITEMS-END
-   CMP-A-PATH s" verified" COMPLETED
-   CMP-A-PATH 1 CLEAN
    s" 9" ITEMS-START
    s" CMPQ:>CMPQ-T" s" ( n -- cmpq-t ) \\ package cmpq" ITEM+
    s" CMPQ:CMPQ-T>N" s" ( cmpq-t -- n ) \\ package cmpq" ITEM+
    ITEMS-END
-   CMP-A-PATH s" verified" COMPLETED
-   CMP-A-PATH 1 CLEAN
    s" 10" ITEMS-START
    s" CMPQ:>CMPQ-T" s" ( n -- cmpq-t ) \\ package cmpq" ITEM+
    s" CMPQ:CMPQ-T>N" s" ( cmpq-t -- n ) \\ package cmpq" ITEM+
@@ -4227,13 +4323,29 @@ create WAS-B HDR-BYTES allot
    CMP-A-PATH TEXT-CMP-A-NEW 2 CHANGES
    s" 11" CMP-A-PATH 3 24 COMPLETION-ASK
    SAY
-   TEXT-CMP-A-NEW CMP-A-PATH 2 s" verified" LISTED
    s" 11" ITEMS-START
    s" CMPL-DEP" s" ( n -- n )" ITEM+
    s" CMPL-NEW" s" ( -- n ) \\ package cmpa" ITEM+
    ITEMS-END
+   TEXT-CMP-A-NEW CMP-A-PATH 2 s" verified" LISTED
    CMP-A-PATH CLOSES SAY
    CMP-A-PATH -1 EXPECT PUBLISHES ;
+
+\ A completion in a document whose check rejected it leaves that check's answer:
+\ no list comes, and the rename is not applied.
+: CMP-REJECTED-TURNS ( -- )
+   SESSION-INITIALIZE
+   A-PATH GIVES-U3 1 OPENS
+   SAY
+   SESSION-CAPABILITIES
+   GIVES-U3 A-PATH CHECKS
+   A-PATH s" rejected" COMPLETED
+   A-PATH 1 EXPECT 1 2 1 4 1 s" E-MISMATCH" DIAG+ PUBLISHES
+   s" 3" A-PATH 0 18 COMPLETION-ASK
+   s" textDocument/prepareRename" s" 4" A-PATH 0 3 AT-ASK
+   SAY
+   s" 3" ITEMS-START MSG$ EXP-B BYTES! BEGINS
+   HEAR s" 4" -32803 REJECTED ;
 
 : CMP-NOT-OPEN-TURNS ( -- )
    s" 3" CMP-A-PATH 2 24 COMPLETION-ASK
@@ -4396,6 +4508,7 @@ create WAS-B HDR-BYTES allot
    SAY
    TEXT-LK-MOVED LK-PATH CHECKS
    LK-PATH s" not checked: exit 89" SAID
+   LK-PATH 2 EXPECT LK-PATH s" not checked: exit 89" NOTICE+ PUBLISHES
    s" 3" LINKS-START LINKS-END
    LOGGED
    INCOMPLETE-OFF ;
@@ -4567,8 +4680,11 @@ variable WS-ROOT-U
 : TEXT-RE ( -- str )  s\" require f.f\n: EU ( -- n ) ROOK ROOK + ;\n" ;
 : TEXT-RS ( -- str )  s\" require f.f\n: SU ( -- n ) ROOK ;\n" ;
 : TEXT-RS-BAD ( -- str )  s\" require f.f\n: SU ( -- ) ROOK ;\n" ;
+\ The file's check as a document, by loading it, and its check by the verifier,
+\ for references and rename, both stop or defer at PN: it parses and enters a
+\ quotation whose signal a check does not send.
 : TEXT-RS-PN ( -- str )
-   s\" require f.f\n: SU ( -- n ) ROOK ;\n: PN ( -- ) parse-name drop ;\nPN anything\n" ;
+   s\" require f.f\n: SU ( -- n ) ROOK ;\n: PN ( -- ) parse-name drop [: 0 0 kill drop ;] execute ;\nPN anything\n: LATER ( -- ) ;\n" ;
 : TEXT-RS-DEP ( -- str )
    s\" require ../out/u.f\n: PN ( -- ) parse-name drop ;\nPN anything\n" ;
 : TEXT-RU-DEP ( -- str )
@@ -4827,12 +4943,12 @@ variable WS-ROOT-U
    s" 14" HOVER-CVT-PATH 6 30 DECL-NOT REFS-ASK
    s" 15" HOVER-CVT-PATH 3 9 DECL-TOO REFS-ASK
    SAY
-   s" >CVT-T" s" n -- cvt-t" CVT-MD s" 3" s" markdown" 4 20 26 HOVERED
-   s" CVT-T>N" s" cvt-t -- n" CVT-MD s" 4" s" markdown" 4 27 34 HOVERED
-   s" >CVT-T" s" n -- cvt-t" CVT-MD s" 5" s" markdown" 4 35 41 HOVERED
-   s" CVT-T>N" s" cvt-t -- n" CVT-MD s" 6" s" markdown" 4 42 49 HOVERED
-   s" >CVT-T" s" n -- cvt-t" CVT-MD s" 7" s" markdown" 6 18 29 HOVERED
-   s" CVT-T>N" s" cvt-t -- n" CVT-MD s" 8" s" markdown" 6 30 42 HOVERED
+   s" >CVT-T" s" n -- hv-p:cvt-t" CVT-MD s" 3" s" markdown" 4 20 26 HOVERED
+   s" CVT-T>N" s" hv-p:cvt-t -- n" CVT-MD s" 4" s" markdown" 4 27 34 HOVERED
+   s" >CVT-T" s" n -- hv-p:cvt-t" CVT-MD s" 5" s" markdown" 4 35 41 HOVERED
+   s" CVT-T>N" s" hv-p:cvt-t -- n" CVT-MD s" 6" s" markdown" 4 42 49 HOVERED
+   s" >CVT-T" s" n -- hv-p:cvt-t" CVT-MD s" 7" s" markdown" 6 18 29 HOVERED
+   s" CVT-T>N" s" hv-p:cvt-t -- n" CVT-MD s" 8" s" markdown" 6 30 42 HOVERED
    s" 9" SYMBOLS-START
    3 8 13 HIGHLIGHT+ 4 20 26 HIGHLIGHT+ 4 35 41 HIGHLIGHT+ 6 18 29 HIGHLIGHT+
    SYMBOLS-END
@@ -4901,7 +5017,7 @@ variable WS-ROOT-U
    SAY
    TEXT-RS-PN s" refs-unv/w/s.f" FIXTURE CHECKS
    s" refs-unv/w/s.f" FIXTURE s" deferred" COMPLETED
-   s" refs-unv/w/s.f" FIXTURE 1 EXPECT 3 0 3 2 2 s" W-CHECK-STOPPED" DIAG+ PUBLISHES
+   s" refs-unv/w/s.f" FIXTURE 1 EXPECT 3 0 3 2 2 s" E-CHECK-STOPPED" DIAG+ PUBLISHES
    1 NAMED s" refs-unv/w/s.f" CANON s" deferred" NAMED+ NAMED-END
    s" 5" true 14 UNV-ANSWER
    s" 6" SYMBOLS-START SYMBOLS-END ;
@@ -5945,6 +6061,8 @@ variable PROBE-DECLS
 \ completed. Each request about the document finds that check's inputs stale
 \ and checks it again (CHECK-WAITING), so each of the five ends without a
 \ verdict and says so.
+\ The five requests about the document share the check the first one starts; once
+\ another document opens, a sixth starts the next.
 : INCOMPLETE-ASKS-TURNS ( -- )
    SESSION-INITIALIZE
    DEF-A-PATH TEXT-DEF-C 1 OPENS
@@ -5961,7 +6079,8 @@ variable PROBE-DECLS
    INCOMPLETE-ON
    SAY
    TEXT-DEF-C-SWAPPED DEF-A-PATH CHECKS
-   5 0 ?do DEF-A-PATH s" not checked: exit 89" SAID loop
+   DEF-A-PATH s" not checked: exit 89" SAID
+   DEF-A-PATH 2 EXPECT DEF-A-PATH s" not checked: exit 89" NOTICE+ PUBLISHES
    s" 3" NOWHERE
    s" 4" SYMBOLS-START
    s" DEF-ONE" 12 DEF-A-PATH URI-OF 0 2 9 s" " SYMBOL+
@@ -5973,7 +6092,13 @@ variable PROBE-DECLS
    s" 7" TOKENS-START TOKENS-END
    s" 8" NOWHERE
    LOGGED
-   INCOMPLETE-OFF ;
+   INCOMPLETE-OFF
+   B-PATH TEXT-INC 1 OPENS
+   s" 9" DEF-A-PATH 2 19 DEFINITION-ASK
+   SAY
+   TEXT-DEF-C-SWAPPED DEF-A-PATH 2 s" verified" LISTED
+   s" 9" DEF-A-PATH URI-OF 1 2 9 LOCATED
+   TEXT-INC B-PATH 1 s" verified" LISTED ;
 
 : TEST-REFERENCES ( -- )
    s" references" [: REFS-TURNS ;] TALK
@@ -6198,7 +6323,7 @@ variable PROBE-DECLS
    SESSION-CAPABILITIES
    TEXT-RS-PN s" rn-unv/w/s.f" FIXTURE CHECKS
    s" rn-unv/w/s.f" FIXTURE s" deferred" COMPLETED
-   s" rn-unv/w/s.f" FIXTURE 1 EXPECT 3 0 3 2 2 s" W-CHECK-STOPPED" DIAG+ PUBLISHES
+   s" rn-unv/w/s.f" FIXTURE 1 EXPECT 3 0 3 2 2 s" E-CHECK-STOPPED" DIAG+ PUBLISHES
    s" 3" s" rn-unv/w/s.f" FIXTURE 1 14 PREPARE-ASK
    s" 4" s" rn-unv/w/s.f" FIXTURE 1 14 CROW RENAME-ASK
    SAY
@@ -6483,8 +6608,6 @@ variable PROBE-DECLS
    s" 3" CANCELS
    SAY
    HEAR s" 3" -32800 REJECTED
-   CMP-A-PATH s" verified" COMPLETED
-   CMP-A-PATH 1 CLEAN
    s" 4" ITEMS-START
    s" swap" s" " ITEM+
    ITEMS-END ;
@@ -6726,6 +6849,8 @@ variable PROBE-DECLS
    s" cancel-stray" [: STRAY-TURNS ;] TALK
    s" definition-growth" [: DEF-GROWTH-TURNS ;] TALK ;
 
+\ The completion's check ends and its answer comes; the document still waits, and
+\ its own check, which ends so too, follows.
 : COMPLETION-INCOMPLETE-TURNS ( -- )
    SESSION-INITIALIZE
    DEF-A-PATH TEXT-DEF-C 1 OPENS
@@ -6736,13 +6861,15 @@ variable PROBE-DECLS
    UNRUN-ON
    SAY
    TEXT-DEF-C-SWAPPED DEF-A-PATH CHECKS
-   DEF-A-PATH s" not checked: exit 89" SAID
+   2 0 ?do DEF-A-PATH s" not checked: exit 89" SAID loop
    s" 3" ITEMS-START ITEMS-END
+   DEF-A-PATH 2 EXPECT DEF-A-PATH s" not checked: exit 89" NOTICE+ PUBLISHES
    LOGGED
    INCOMPLETE-OFF ;
 
 : COMPLETION-CASES ( -- )
    s" completion" [: CMP-TURNS ;] TALK
+   s" completion-rejected" [: CMP-REJECTED-TURNS ;] TALK
    s" completion-not-open" [: CMP-NOT-OPEN-TURNS ;] TALK
    s" completion-incomplete" [: COMPLETION-INCOMPLETE-TURNS ;] TALK ;
 
@@ -6887,7 +7014,6 @@ false constant ENGINE-ORIGINS?
    MALFORMED-REJECTED A-PATH CHECKS
    A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT
-   0 15 0 19 1 s" E-UNDEFINED" DIAG+
    0 2 0 7 1 s" E-BAD-QUALIFIED-RECORD" DIAG+ PUBLISHES ;
 
 : UQ-PATH ( -- str )  s" uq/r/a.f" FIXTURE ;
@@ -6936,7 +7062,9 @@ false constant ENGINE-ORIGINS?
    s" dependency-watched" [: DEP-WATCH-TURNS ;] TALK
    s" dependency-open-edit" [: DEP-OPEN-EDIT-TURNS ;] TALK
    s" dependency-close" [: DEP-CLOSE-TURNS ;] TALK
+   s" dependency-context" [: DEP-CONTEXT-TURNS ;] TALK
    s" dependency-saved" [: SAVE-TURNS ;] TALK
+   s" dependency-second-path" [: SECOND-PATH-TURNS ;] TALK
    s" dependency-created" [: MISSING-WATCH-TURNS ;] TALK
    s" dependency-symlink" [: DEP-SYMLINK-TURNS ;] TALK
    s" dependency-shared" [: DEP-SHARED-TURNS ;] TALK
@@ -6945,7 +7073,6 @@ false constant ENGINE-ORIGINS?
    s" missing-name" [: MISSING-NAME-TURNS ;] TALK
    s" incomplete" [: INCOMPLETE-TURNS ;] TALK
    s" incomplete-packets" [: INCOMPLETE-PACKET-TURNS ;] TALK
-   s" held" [: HELD-TURNS ;] TALK
    s" duplicate-section" [: SECTION-DUP-TURNS ;] TALK
    s" not-recorded" [: NOT-RECORDED-TURNS ;] TALK
    s" using-ambiguous" [: TWO-USED-TURNS ;] TALK
@@ -6954,12 +7081,12 @@ false constant ENGINE-ORIGINS?
    s" duplicate" [: DUPLICATE-TURNS ;] TALK
    s" duplicate-of-required" [: DUP-REQUIRED-TURNS ;] TALK
    s" top-level" [: TOP-LEVEL-TURNS ;] TALK
+   s" top-level-effect" [: TOP-EFFECT-TURNS ;] TALK
    s" replaced-signature" [: REPLACED-SIGNATURE-TURNS ;] TALK
    s" split-signature" [: SPLIT-SIGNATURE-TURNS ;] TALK
    s" malformed-record" [: MALFORMED-RECORD-TURNS ;] TALK
    s" malformed-rejected" [: MALFORMED-REJECTED-TURNS ;] TALK
-   s" deferred-definition" [: DEFINITION-TURNS ;] TALK
-   s" deferred-unended" [: DEFERRED-UNENDED-TURNS ;] TALK ;
+   s" evaluated-definition" [: EVALUATED-TURNS ;] TALK ;
 
 public
 
@@ -7031,6 +7158,7 @@ public
 : SPECIAL-CASES ( -- )
    s" references-workspace" [: REFS-WS-TURNS ;] TALK
    s" references-folders-empty" [: REFS-FE-TURNS ;] TALK
+   TEST-DEADLINE
    s" hover-plaintext" [: HOVER-PLAIN-TURNS ;] TALK
    s" document-symbol-after-change" [: OUTLINE-AFTER-CHANGE-TURNS ;] TALK
    REFS-HALTS ;

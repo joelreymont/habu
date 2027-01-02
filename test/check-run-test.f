@@ -1110,6 +1110,17 @@ ENUM line DERIVE eq record fact use ;ENUM
    3 s" {'fact':'definition','kind':':','class':'word','word':'D','decl_visit':2,'decl_name':'d','package':'','visibility':'global','effect':'-- n','file':'%/fact-dep.f','byte_start':2,'byte_end':3}" FACT=
    4 s" {'fact':'load','in':'%/fact-reads.f','byte_start':27,'byte_end':37,'path':'%/fact-dep.f','outcome':'held'}" FACT= ;
 
+\ An act the loader rejects tells the paths it looked for, the program's
+\ directory first and the engine's root after it, or the one it cannot read.
+: UNREAD-FACTS ( -- )
+   s" fact-none.f" S\" require fact-gone.f\n" PROGRAM
+   RUN-JSON  2 70 JSON-GIVES  FACTS 3 = REQUIRE
+   1 s" {'fact':'load','in':'%/fact-none.f','byte_start':8,'byte_end':19,'path':'%/fact-gone.f','outcome':'missing'}" FACT=
+   2 LINE-FACT LINE$ JSON:PARSE s" outcome" s" missing" JSON:MEMBER= REQUIRE
+   s" fact-unread.f" S\" require /\n" PROGRAM
+   RUN-JSON  2 70 JSON-GIVES  FACTS 2 = REQUIRE
+   1 s" {'fact':'load','in':'%/fact-unread.f','byte_start':8,'byte_end':9,'path':'/','outcome':'unread'}" FACT= ;
+
 \ Fact k is a definition with these members, its token at byte at.
 : DEFINES ( n str str str str n -- )
    {: k:n kind:str class:str word:str effect:str at:n :}

@@ -1,9 +1,8 @@
 \ ffi-struct-verify.f - LSP-CHECK:VERIFY-BYTES reads FUNCTION:
 \ declarations. Loaded by src/lib/ffi-test.f inside package FFI-TEST. Each
-\ declaration is its own source, checked in a verifier child that stops at its
-\ first rejection. Sources select PROCESS-SYMBOLS (LIBRARY leaves the rest of
-\ its file to the run and would hide the clauses) and name no defined symbol,
-\ so a clean certify shows the check resolves none.
+\ declaration is its own source, whose check ends at its first rejection.
+\ Sources select PROCESS-SYMBOLS and name no defined symbol, so a clean certify
+\ shows the check resolves none.
 
 require src/lib/engine-candidate.f
 require src/lib/fs-mutate.f
@@ -25,7 +24,7 @@ require tools/check-verify-core.f
    E2E-TREE:ROOT$ FS:CLEANUP-TREE+ ;
 
 
-\ The source under check, copied out of SB, which the verifier also uses.
+\ The source under check, copied out of SB, which the check also uses.
 DYNAMIC-BUFFER FFI-SV-SRC u8
 variable FFI-SV-SRC-U
 
@@ -111,12 +110,6 @@ variable FFI-SV-SRC-U
    kind 1 T=
    LSP-CHECK:VERIFY-OUT$ code STR:CONTAINS? TTRUE ;
 
-\ The source is deferred, with the warning STR in the output.
-: FFI-SV-WARNS ( n str -- )
-   {: kind:n w:str :}
-   kind 2 <> IF FFI-SV-SHOW THEN
-   kind 2 T=
-   w FFI-SV-SAYS ;
 
 : FFI-SV-REJECTED ( str str -- )
    {: decl:str code:str :}
@@ -171,7 +164,7 @@ variable FFI-SV-SRC-U
    s" ( i32 ^u8 -- n ) 1 16 STRUCT-ARG" FFI-SV-PASS
    s" ( str ^u8 -- n ) 1 16 STRUCT-ARG" FFI-SV-PASS
    s" ( ^u8 ^u8 -- ) 0 16 STRUCT-ARG 16 STRUCT-RESULT" FFI-SV-PASS
-   \ An operand the check cannot establish leaves the clause to the load.
+   \ A constant as the operand.
    s" ( ^u8 -- ) FFI-SV-W STRUCT-RESULT" FFI-SV-PASS
    s" ( ^u8 -- n ) 0 FFI-SV-W STRUCT-ARG" FFI-SV-PASS
    s" ( r r r r r r r r r f32 ^u8 -- n ) 10 16 STRUCT-ARG" FFI-SV-PASS
@@ -258,66 +251,31 @@ variable FFI-SV-SRC-U
    FFI-SV-SAYS
    S\" \"column\":1," FFI-SV-SAYS
    S\" \"help\":\"close it with `END-STRUCTURE` before `include`\"" FFI-SV-SAYS
-   \ A renderer in a structure body is deferred at its token.
+   \ An evaluated loader is a load too.
    S\" BEGIN-STRUCTURE FFI-SV-S\ns\" include ffi-sv-none.f\" evaluate\nEND-STRUCTURE"
-   dup T-LABEL  FFI-SV-SOURCE s" W-CHECK-DEFERRED" FFI-SV-WARNS
+   dup T-LABEL  FFI-SV-SOURCE
+   S\" \"code\":\"E-UNCLOSED\"" FFI-SV-REJECTS
    s" ;FUNCTION"
    S\" \"message\":\";FUNCTION with no declaration open\""
    S\" \"token\":\";FUNCTION\"" FFI-SV-UNOPENED
-   \ Neither a deferral the check follows nor rendered text opens a declaration.
-   S\" : FFI-SV-HB ( -- n ) 16 ;\nFFI-SV-HB constant FFI-SV-K\nSTRUCTURE ffisvk BUFFER id FFI-SV-K ;STRUCTURE\n;FUNCTION"
-   S\" \"message\":\";FUNCTION with no declaration open\""
-   S\" \"token\":\";FUNCTION\"" FFI-SV-UNOPENED
-   S\" W-CHECK-DEFERRED" FFI-SV-SAYS
-   S\" s\" 1 drop\" evaluate\n;FUNCTION"
-   S\" \"message\":\";FUNCTION with no declaration open\""
-   S\" \"token\":\";FUNCTION\"" FFI-SV-UNOPENED
-   S\" W-CHECK-DEFERRED" FFI-SV-SAYS
-   \ A does> clause runs nothing where it is defined.
-   S\" s\" : FFI-SV-RD ( n -- ) drop ;\" evaluate\n: FFI-SV-MK ( n -- ) create , does> ( -- ) @ FFI-SV-RD ;\n;FUNCTION"
-   S\" \"message\":\";FUNCTION with no declaration open\""
-   S\" \"token\":\";FUNCTION\"" FFI-SV-UNOPENED
-   S\" W-CHECK-DEFERRED" FFI-SV-SAYS
    s" FUNCTION: FFI-SV no_symbol ( n --"
    S\" \"message\":\"the line ended before the declaration did\""
    S\" \"token\":\"--\"" FFI-SV-UNOPENED ;
 
-\ A declaration a deferral leaves to the run takes its clauses and ;FUNCTION
-\ silently.
-: FFI-SV-DEFERRED ( -- )
-   S\" : FFI-SV-DEF: ( -- ) FFI:OPEN-FUNCTION ;\nparses: FFI-SV-DEF: 9\nFFI-SV-DEF: FFI-SV-G printf ( ^u8 n -- n )\n1 VARIADIC\n;FUNCTION"
-   {: src:str :}
-   src T-LABEL
-   src FFI-SV-SOURCE s" W-CHECK-DEFERRED" FFI-SV-WARNS
-   LSP-CHECK:VERIFY-OUT$ s" E-FFI-SYNTAX" STR:CONTAINS?
-   dup IF FFI-SV-SHOW THEN TFALSE ;
+\ A program's own word, or evaluated text, may open or close a declaration, as
+\ the load runs it.
+: FFI-SV-OWN ( str -- )
+   dup T-LABEL  FFI-SV-SOURCE FFI-SV-CLEAN ;
 
-\ The source is deferred, and no declaration is rejected.
-: FFI-SV-LEFT ( str -- )
-   {: src:str :}
-   src T-LABEL
-   src FFI-SV-SOURCE s" W-CHECK-DEFERRED" FFI-SV-WARNS
-   LSP-CHECK:VERIFY-OUT$ s" E-FFI-SYNTAX" STR:CONTAINS?
-   LSP-CHECK:VERIFY-OUT$ s" E-UNCLOSED" STR:CONTAINS?  or
-   dup IF FFI-SV-SHOW THEN TFALSE ;
-
-\ Code the check never read may open or close a declaration, so the check
-\ leaves its close to the run.
 : FFI-SV-RENDERED ( -- )
-   S\" FUNCTION: FFI-SV-R getpid ( -- n ) s\" ;FUNCTION\" evaluate"
-   FFI-SV-LEFT
-   S\" s\" : FFI-SV-FN: ( -- ) FFI:OPEN-FUNCTION ;\" evaluate\nFUNCTION: FFI-SV-A getpid ( -- n ) ;FUNCTION\nFFI-SV-FN: FFI-SV-P getpid ( -- n ) ;FUNCTION\nFFI-SV-P drop"
-   FFI-SV-LEFT
+   S\" : FFI-SV-DEF: ( -- ) FFI:OPEN-FUNCTION ;\nparses: FFI-SV-DEF: 9\nFFI-SV-DEF: FFI-SV-G printf ( ^u8 n -- n )\n1 VARIADIC\n;FUNCTION"
+   FFI-SV-OWN
    S\" s\" : FFI-SV-CLOSE ( -- ) FFI:CLOSE-FUNCTION ;\" evaluate\nFUNCTION: FFI-SV-P getpid ( -- n ) FFI-SV-CLOSE\nFFI-SV-P drop"
-   FFI-SV-LEFT
+   FFI-SV-OWN
    S\" 1 constant FFI-SV-ONE\nFUNCTION: FFI-SV-QB printf ( ^u8 n -- n ) FFI-SV-ONE VARIADIC\ns\" ;FUNCTION\" evaluate"
-   FFI-SV-LEFT
-   S\" 1 constant FFI-SV-FIXED\nFUNCTION: FFI-SV-RA getpid ( -- n )\ns\" 1 drop\" evaluate\n;FUNCTION\nFUNCTION: FFI-SV-RB printf ( ^u8 n -- n ) FFI-SV-FIXED VARIADIC\ns\" 1 drop\" evaluate\n;FUNCTION"
-   FFI-SV-LEFT
+   FFI-SV-OWN
    S\" require src/lib/ffi-callback.f\nCALLBACK: FFI-SV-CR ( -- ) s\" ;CALLBACK\" evaluate"
-   FFI-SV-LEFT
-   S\" require src/lib/ffi-callback.f\nCALLBACK: FFI-SV-CD ( -- )\ns\" 1 drop\" evaluate\n;CALLBACK\nFFI-SV-CD drop"
-   FFI-SV-LEFT ;
+   FFI-SV-OWN ;
 
 
 \ After a group, a name nothing resolves and a type nothing declares are
@@ -330,11 +288,10 @@ variable FFI-SV-SRC-U
    dup T-LABEL  FFI-SV-SOURCE
    S\" \"code\":\"E-UNKNOWN-SIGNATURE-TYPE\"" FFI-SV-REJECTS ;
 
-\ A program's own `;FUNCTION` closes no group: called at top level, this
-\ defer stops the check, and the run rejects the group.
+\ A program's own `;FUNCTION` closes no group.
 : FFI-SV-GROUP-REDEFINED ( -- )
    S\" package FFI-SV-P\npublic\n: NOP ( -- ) ;\ndefer ;FUNCTION ( -- )\n: SET ( -- ) ['] NOP is ;FUNCTION ;\nSET\nPROCESS-SYMBOLS FUNCTION: FFI-SV-H no_symbol ( ^u8 n -- i32 ) ;FUNCTION\n;package"
-   dup T-LABEL  FFI-SV-SOURCE s" W-CHECK-STOPPED" FFI-SV-WARNS ;
+   dup T-LABEL  FFI-SV-SOURCE S\" \"code\":\"E-UNCLOSED\"" FFI-SV-REJECTS ;
 
 
 \ A clause is the declarer's word only where the token resolves to it: a
@@ -396,7 +353,8 @@ variable FFI-SV-SRC-U
 
 
 \ A declaration is read before its library is checked, so one that cannot be
-\ read and selects none gets the same record from the load and the check.
+\ read and selects none gets the same record from the load and the verifier
+\ child, which checks when the records are to be prose.
 : FFI-SV-UNSELECTED-HAS ( str -- )
    {: out:str :}
    out s" error[E-FFI-SYNTAX]: expected '(' after the C symbol" STR:CONTAINS? TTRUE
@@ -421,7 +379,6 @@ variable FFI-SV-SRC-U
    FFI-SV-STRUCT-ARG
    FFI-SV-STRUCT-RESULT
    FFI-SV-DECLARATIONS
-   FFI-SV-DEFERRED
    FFI-SV-RENDERED
    FFI-SV-GROUP-CLOSE
    FFI-SV-GROUP-REDEFINED

@@ -88,11 +88,11 @@ DYNAMIC-BUFFER NAME-B u8                 \ a symbol's qualified name
    FUNCTION-KIND ;
 
 \ name: PKG:TAIL for a definition recorded public in a package, else the word as
-\ written. kind: from the class the verifier states for the declaring path
-\ (tools/check-verify-child.f): Constant, Variable for storage, Function for a
-\ word or a re-export. location: the declaring token's range, at the checked
-\ document's URI for its own file, else at the URI of the open document that
-\ held the file when the check completed, else at its path's file URI.
+\ written. kind: from the class the check states for the definition: Constant,
+\ Variable for storage, Function for a word or a re-export. location: the
+\ declaring token's range, at the checked document's URI for its own file, else
+\ at the URI of the open document that held the file when the check completed,
+\ else at its path's file URI.
 \ containerName: the package the word was recorded under; a global has none.
 : NAMED ( ^JSON:writer n n str -- ^JSON:writer )
    {: g:n r:n nm:str :}

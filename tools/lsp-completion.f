@@ -28,7 +28,6 @@ variable TARGET-V                        \ and the bytes its declaring token
 variable TARGET-END-V                    \ starts and ends at there
 TYPED-VARIABLE DETAIL-B ^VEC:vector<u8> SCRATCH-ONLY \ an item's detail
 TYPED-VARIABLE OUT ^JSON:writer \ the answer's writer,
-variable ASKED                           \ the slot of the document asked about,
 variable SHOWN-N                         \ and the items written so far
 
 : WORD$ ( -- str )  WORD-B @ VEC:BYTES ;
@@ -57,7 +56,7 @@ variable SHOWN-N                         \ and the items written so far
 
 : TARGET-REC ( -- option<n> )
    FILE-B @ VEC:COUNT 0= if OPTION:NONE exit then
-   ASKED @ FILE$ DEFS-GROUP-OF MATCH option
+   PROBE FILE$ DEFS-GROUP-OF MATCH option
       some OF TARGET-V @ TARGET-END-V @ WORD$ GROUP-REC-NAMED ENDOF
       none OF OPTION:NONE ENDOF
    ;MATCH ;
@@ -104,15 +103,18 @@ public
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW FILE-B !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW DETAIL-B ! ;
 
-: ANSWER ( ^JSON:writer n -- ^JSON:writer )
-   {: w slot:n :}
+\ The definitions the cursor's check read are the store's probe while the items
+\ are written: the document's own stay its last check's.
+: ANSWER ( ^JSON:writer -- ^JSON:writer )
+   {: w :}
    w OUT !
-   slot ASKED !
    0 SHOWN-N !
+   s" " LSP-CHECK:VERIFY-DEFS$ s" " s" " PROBE true false DEFS-KEEP
    w WRITE-OBJECT-START
    s" isIncomplete" false WRITE-FIELD-BOOL WRITE-COMMA
    s" items" WRITE-KEY WRITE-ARRAY-START drop
    LSP-CHECK:VERIFY-CANDIDATES$ [: ITEM ;] LSP-LINE:EACH-LINE
+   PROBE DEFS-DROP
    w WRITE-ARRAY-END WRITE-OBJECT-END ;
 
 ;using

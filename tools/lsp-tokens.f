@@ -37,7 +37,7 @@ variable PREV-CHAR                       \ one written last
 : TOKEN@ ( n n -- n )  swap TOKEN-CELLS * + TOKENS @ ;
 : TOKEN! ( n n n -- )  swap TOKEN-CELLS * + TOKENS ! ;
 
-\ An export's record gets no token, nor a use bound to one: the verifier states
+\ An export's record gets no token, nor a use bound to one: the check states
 \ the export's own class, not the exported word's.
 : GATHER ( n n n -- )
    {: from:n to:n class:n :}
