@@ -1088,6 +1088,9 @@ STRUCTURE annotation OPAQUE DERIVE addr
    flags 256 and 0<> if PDF:E-STREAM-FORM throw then
    ix p ANNOTATION-OPTIONAL @ c ANNOTATION-VALUE STR:LEN 0<> if PDF:E-STREAM-FORM throw then
    subtype s" /Widget" PDF:NAME= if
+      \ Invisible signatures have a point rectangle and no display stream.
+      rect BOX-UNMAKE {: x0:r y0:r x1:r y1:r :}
+      x0 x1 f= y0 y1 f= and if exit then
       flags 24 and 0<> ix c PDF:AUTHORED-APPEARANCES? 0= or if PDF:E-STREAM-FORM throw then
       ix p c NORMAL-FORM rect widget execute exit then
    subtype STATIC-APPEARANCE? 0= if PDF:E-STREAM-FORM throw then

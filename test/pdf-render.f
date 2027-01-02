@@ -1045,6 +1045,8 @@ EXPORT FONT:FONT>N
    s" [6 0 R]" s" << /Type /Annot /Subtype /FreeText /Rect [20 20 180 180] /AP << /N 7 0 R >> >>" a ANNOTATED
    100 100 PIX 255 0 0 RGB= TTRUE
    [: s" [6 0 R]" s" << /Type /Annot /Subtype /Text /Rect [0 0 200 200] /F 1 >>" a ANNOTATED drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   s" [6 0 R]" s" << /Type /Annot /Subtype /Widget /FT /Sig /T (s) /F 4 /Rect [0 0 0 0] /V << /Type /Sig >> >>" a ANNOTATED
+   dup 1 199 PIX 0 0 0 RGB= TTRUE 100 100 PIX 255 255 255 RGB= TTRUE
    [: s" [6 0 R]" s" << /Type /Annot /Subtype /Widget /Rect [0 0 200 200] >>" a ANNOTATED drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" [6 0 R]" s" << /Type /Annot /Subtype /Link /Border [0 0 0] >>" a ANNOTATED drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : DASH-FORM ( ^ARENA:arena -- )
