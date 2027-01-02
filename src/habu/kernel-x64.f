@@ -265,8 +265,8 @@ CELL 4 * constant DIAG-BYTES
    colon s" : " X64CODE:DATA-AFTER
    done X64CODE:LBL, ;
 
-\ The index at HIDXP-CELL: HIDX-SLOTS u32 slots, each 0 or a record index + 1,
-\ keyed on the folded name's hash and the wid. A re-key leaves the old slot.
+\ The index at HIDXP-CELL is keyed on the folded name's hash and the wid. A
+\ re-key leaves the old slot.
 
 public
 
@@ -320,8 +320,6 @@ variable FIND-SCAN-CELL
 variable BUILD-CELL
 variable ADD-CELL
 variable REKEY-CELL
-variable REBUILD-CELL
-variable FULL-CELL
 variable HEAD-ROW-CELL
 : FIND-LBL ( -- label ) FIND-CELL @ >LABEL ;
 : FIND-PAIR-LBL ( -- label ) FIND-PAIR-CELL @ >LABEL ;
@@ -329,8 +327,6 @@ variable HEAD-ROW-CELL
 : BUILD-LBL ( -- label ) BUILD-CELL @ >LABEL ;
 : ADD-LBL ( -- label ) ADD-CELL @ >LABEL ;
 : REKEY-LBL ( -- label ) REKEY-CELL @ >LABEL ;
-: REBUILD-LBL ( -- label ) REBUILD-CELL @ >LABEL ;
-: FULL-LBL ( -- label ) FULL-CELL @ >LABEL ;
 : HEAD-ROW-LBL ( -- label ) HEAD-ROW-CELL @ >LABEL ;
 
 : FOLD, ( r64 -- ) {: r:r64 :}
@@ -378,20 +374,25 @@ variable HEAD-ROW-CELL
    second X64CODE:LBL,
    name len h cur byte prime HASH-SPAN, ;
 
-\ h = the first slot of hash h's chain in wid; clobbers tmp.
-: SLOT, ( r64 r64 r64 -- ) {: h:r64 wid:r64 tmp:r64 :}
+\ mask = the slot count less 1 of the table at rax, h = the first slot of hash
+\ h's chain in wid, the product's top bits: a shift by cl counts modulo 64, so
+\ not bsr shifts by 64 less the count's log. Clobbers tmp, which may be rax, and
+\ rcx, which may be wid.
+: SLOT, ( r64 r64 r64 r64 -- ) {: h:r64 wid:r64 tmp:r64 mask:r64 :}
+   mask RAX MEM-AT ASM-SINK ENC-MOV-RM
    h wid ASM-SINK ENC-XOR-RR
    tmp HIDX-MIX IMM64,
    h tmp ASM-SINK ENC-IMUL-RR
-   h 64 HIDX-BITS - >IMM8 ASM-SINK ENC-SHR-RI8 ;
+   RCX mask ASM-SINK ENC-BSR  RCX ASM-SINK ENC-NOT
+   h ASM-SINK ENC-SHR-CL ;
 
-: NEXT-SLOT, ( r64 -- ) {: slot:r64 :}
+: NEXT-SLOT, ( r64 r64 -- ) {: slot:r64 mask:r64 :}
    slot ASM-SINK ENC-INC
-   slot HIDX-SLOTS 1- >IMM32 ASM-SINK ENC-AND-RI32 ;
+   slot mask ASM-SINK ENC-AND-RR ;
 
 : SLOT@, ( r64 r64 -- ) {: dst:r64 slot:r64 :}
    RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
-   dst R64>N >R32 RAX slot 4 0 MEM-IDX ASM-SINK ENC-MOV32-RM ;
+   dst R64>N >R32 RAX slot 4 CELL MEM-IDX ASM-SINK ENC-MOV32-RM ;
 
 : ROW, ( r64 -- ) {: r:r64 :}
    r r DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
@@ -515,13 +516,12 @@ variable HEAD-ROW-CELL
       RCX RAX SRCLOC:READS-PROBE-N MEM-OFF ASM-SINK ENC-MOV-MR
    done X64CODE:LBL, ;
 
-\ The hash probe: the first live row in the name's chain; an empty slot
-\ answers absent and a chain with none takes the scan.
+\ The hash probe, rax the table: the first live row in the name's chain; an
+\ empty slot, which every chain has, answers absent.
 : HASH-PROBE, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: probe:label miss:label next:label absent:label :}
-   R10 RDX RAX SLOT,                                   \ r10 = the slot
-   R11 HIDX-SLOTS IMM32,                               \ r11 = slots left to walk
+   R10 RDX RAX R11 SLOT,                               \ r10 = the slot
    probe X64CODE:LBL,
    RCX R10 SLOT@,
    RCX RCX ASM-SINK ENC-TEST-RR  C-E absent JCC,       \ an empty slot
@@ -537,15 +537,14 @@ variable HEAD-ROW-CELL
    miss X64CODE:LBL,
    R11 ASM-SINK ENC-POP  R10 ASM-SINK ENC-POP
    next X64CODE:LBL,
-   R11 ASM-SINK ENC-DEC  C-E FIND-SCAN-LBL JCC,
-   R10 NEXT-SLOT,
+   R10 R11 NEXT-SLOT,
    probe JMP,
    absent X64CODE:LBL,
    RAX ZERO-REG,
    FIND-PAIR-LBL RETRY, ;
 
 \ The scan: the last matching row, kept at [rsp] while rcx walks the records.
-\ The probe branches to FIND-SCAN-LBL inside its frame record; the retry calls
+\ FIND-HELPER, branches to FIND-SCAN-LBL inside its frame record; the retry calls
 \ `entry`, which opens one. FIND-SCAN-LBL lies in the record (SCAN) `entry`
 \ starts, never at a record's start.
 : SCAN, ( label -- ) {: entry:label :}
@@ -618,19 +617,20 @@ variable HEAD-ROW-CELL
    RECORD-CLOSE,  RET,
    end X64CODE:LBL, ;
 
-\ r8 = the first slot of record rdi's chain, r9 = the most slots a walk of it
-\ visits. It keeps rdi and clobbers rax rcx rdx rsi r10 r11.
+\ r8 = the first slot of record rdi's chain, r9 = the slot count less 1. It keeps
+\ rdi and clobbers rax rcx rdx rsi r10 r11.
 : CHAIN, ( -- )
    RAX RDI ASM-SINK ENC-MOV-RR  RAX ROW,
    RCX RAX REC-WID MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RDX R8 NAME-LEN,
    RAX RSI R8 NAME-AT,
    RSI RDX R8 R9 R10 R11 HASH,
-   R8 RCX R10 SLOT,
-   R9 HIDX-SLOTS IMM32, ;
+   RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   R8 RCX R10 R9 SLOT, ;
 
 \ Index record rdi at the first empty or stale slot of its chain; meeting rdi
-\ before either writes nothing. Keeps rdi, clobbers rax rcx rdx rsi r8-r11.
+\ before either writes nothing. Keeps rdi, r9 = the slot count less 1, clobbers
+\ rax rcx rdx rsi r8 r10 r11.
 : INSERT, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: probe:label empty:label put:label done:label :}
@@ -641,8 +641,7 @@ variable HEAD-ROW-CELL
    R10 ASM-SINK ENC-DEC
    R10 RDI ASM-SINK ENC-CMP-RR  C-E done JCC,
    R10 NDICT-REG ASM-SINK ENC-CMP-RR  C-GE put JCC,    \ stale: reuse its claim
-   R9 ASM-SINK ENC-DEC  C-E FULL-LBL JCC,
-   R8 NEXT-SLOT,
+   R8 R9 NEXT-SLOT,
    probe JMP,
    empty X64CODE:LBL,
    R10 DATA-REG HIDX:CLAIMS MEM-OFF ASM-SINK ENC-MOV-RM
@@ -650,7 +649,7 @@ variable HEAD-ROW-CELL
    R10 DATA-REG HIDX:CLAIMS MEM-OFF ASM-SINK ENC-MOV-MR
    put X64CODE:LBL,
    R10 RDI 1 MEM-OFF ASM-SINK ENC-LEA
-   R10 R64>N >R32 RAX R8 4 0 MEM-IDX ASM-SINK ENC-MOV32-MR
+   R10 R64>N >R32 RAX R8 4 CELL MEM-IDX ASM-SINK ENC-MOV32-MR
    done X64CODE:LBL, ;
 
 \ Branch to `held` when rdi's chain holds rdi before its first empty slot, as a
@@ -663,137 +662,9 @@ variable HEAD-ROW-CELL
    R10 R10 ASM-SINK ENC-TEST-RR  C-E none JCC,
    R10 ASM-SINK ENC-DEC
    R10 RDI ASM-SINK ENC-CMP-RR  C-E held JCC,
-   R9 ASM-SINK ENC-DEC  C-E none JCC,
-   R8 NEXT-SLOT,
+   R8 R9 NEXT-SLOT,
    probe JMP,
    none X64CODE:LBL, ;
-
-\ HIDX-EMIT:LREBUILD's twin: zero the table and HIDX:CLAIMS, then index the live
-\ records [0, r14). With no table it returns at once. NDICT <= DICT-CAP <
-\ HIDX:LOAD-MAX, so the rebuilt table stays under the bound. Like ADD-LBL and
-\ REKEY-LBL it opens a frame record, in which FULL-LBL dies; its record
-\ (REBUILD) holds FULL-LBL's code.
-: REBUILD-HELPER, ( -- )
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: zero:label fill:label done:label :}
-   REBUILD-LBL X64CODE:LBL,  RECORD-OPEN,
-   RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
-   RCX ZERO-REG,                                       \ rcx = the byte offset
-   RDX ZERO-REG,
-   zero X64CODE:LBL,
-   RDX RAX RCX 1 0 MEM-IDX ASM-SINK ENC-MOV-MR
-   RCX CELL >IMM8 ASM-SINK ENC-ADD-RI8
-   RCX HIDX-BYTES >IMM32 ASM-SINK ENC-CMP-RI32  C-B zero JCC,
-   RDX DATA-REG HIDX:CLAIMS MEM-OFF ASM-SINK ENC-MOV-MR
-   RDI ZERO-REG,                                       \ rdi = the record
-   fill X64CODE:LBL,
-   RDI NDICT-REG ASM-SINK ENC-CMP-RR  C-GE done JCC,
-   INSERT,
-   RDI ASM-SINK ENC-INC
-   fill JMP,
-   done X64CODE:LBL,
-   RECORD-CLOSE,  RET, ;
-
-\ ADD-LBL indexes the record just published, r14 - 1; REKEY-LBL indexes record
-\ rdi after a store to its wid cell.
-: ADD-HELPER, ( -- )
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: insert:label done:label end:label :}
-   s" (ADD)" ADD-LBL LABEL>N REKEY-LBL LABEL>N ENGINE-PRIMS:HELPER-REGISTER
-   s" (REKEY)" REKEY-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
-   ADD-LBL X64CODE:LBL,  RECORD-OPEN,
-   RDI NDICT-REG -1 MEM-OFF ASM-SINK ENC-LEA
-   RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
-   insert X64CODE:LBL,
-   INSERT,
-   RAX DATA-REG HIDX:CLAIMS MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX HIDX:LOAD-MAX >IMM32 ASM-SINK ENC-CMP-RI32  C-L done JCC,
-   REBUILD-LBL CALL,
-   done X64CODE:LBL,
-   RECORD-CLOSE,  RET,
-   REKEY-LBL X64CODE:LBL,  RECORD-OPEN,
-   RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
-   done HELD,
-   insert JMP,
-   end X64CODE:LBL, ;
-
-\ LHIDXBUILD's twin: map the table once, HIDX-BYTES of fresh zero pages with no
-\ claims, then rebuild it; a table already mapped is refilled in place. The
-\ mapping runs inside a frame record, since Windows maps by a call.
-: BUILD-HELPER, ( -- )
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: have:label fail:label end:label :}
-   s" (BUILD)" BUILD-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
-   BUILD-LBL X64CODE:LBL,  RECORD-OPEN,
-   RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX RAX ASM-SINK ENC-TEST-RR  C-NE have JCC,
-   RSI HIDX-BYTES IMM32,  MAP-ANON,  C-B fail JCC,
-   RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-MR
-   RCX ZERO-REG,
-   RCX DATA-REG HIDX:CLAIMS MEM-OFF ASM-SINK ENC-MOV-MR
-   have X64CODE:LBL,  RECORD-CLOSE,
-   REBUILD-LBL JMP,                                    \ its ret is this one's
-   fail X64CODE:LBL,
-   s" hb: mapping the dictionary index failed; raise the address-space limit (ulimit -v) above its size in bytes:"
-   EXIT-STATUS:SYSTEM RSI X64CRASH:DIE-LINE-VALUE-LEAVE,
-   end X64CODE:LBL,  X64CODE:DATA-AFTER, ;
-
-\ HIDX-EMIT:LFULL's twin: the index cannot be kept, which is loud, never a quiet
-\ fall back to the scan. An insert reaches it by a jump inside the frame
-\ record of ADD-LBL, REKEY-LBL or REBUILD-LBL, which closes just before the die
-\ line: its lr is their return address.
-: FULL-HELPER, ( -- )
-   FULL-LBL X64CODE:LBL,
-   s" E-DICT-INDEX habu: dictionary index exhausted" EXIT-STATUS:INTERNAL X64CRASH:DIE-LINE-LEAVE, ;
-
-: INDEX-HELPERS, ( -- )
-   X64CODE:LBL FIND-CELL !  X64CODE:LBL FIND-PAIR-CELL !
-   X64CODE:LBL FIND-SCAN-CELL !
-   X64CODE:LBL BUILD-CELL !  X64CODE:LBL ADD-CELL !  X64CODE:LBL REBUILD-CELL !
-   X64CODE:LBL REKEY-CELL !
-   X64CODE:LBL FULL-CELL !  X64CODE:LBL HEAD-ROW-CELL !
-   FIND-HELPER,  HEAD-ROW-HELPER,  BUILD-HELPER,  ADD-HELPER,
-   X64CODE:LBL {: end:label :}
-   s" (REBUILD)" REBUILD-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
-   REBUILD-HELPER,  FULL-HELPER,
-   end X64CODE:LBL,  X64CODE:DATA-AFTER, ;
-
-public
-
-\ The index's call sites, the twins of habu1.f's LHIDXBUILD, LHIDXADD and
-\ HIDX-EMIT:LREBUILD calls, for the rows that move r14: build the table (a rejected
-\ mapping exits 71 and says its size), index the record just published, and
-\ rebuild the table over [0, r14). Each call keeps every VM register and clobbers
-\ rax rcx rdx rsi rdi and r8-r11; one that cannot keep the index exits 89 with
-\ `E-DICT-INDEX habu: dictionary index exhausted`.
-: HIDX-BUILD, ( -- ) BUILD-LBL CALL, ;
-: HIDX-ADD, ( -- ) ADD-LBL CALL, ;
-: HIDX-REBUILD, ( -- ) REBUILD-LBL CALL, ;
-
-private
-
-: DSP ( -- r64 ) ENGINE-GPR:X64-DSTACK >R64 ;
-: INDEX-REG ( -- r64 ) ENGINE-GPR:X64-INDEX >R64 ;
-: FRAME-REG ( -- r64 ) ENGINE-GPR:X64-FRAME >R64 ;
-: POP, ( r64 -- ) R64>N G-POP ;
-: PUSH, ( r64 -- ) R64>N G-PUSH ;
-: DROP, ( -- ) DSP CELL >IMM8 ASM-SINK ENC-SUB-RI8 ;
-
-: PEEK, ( r64 n -- ) {: r:r64 depth:n :}
-   r DSP depth 1+ CELL * negate MEM-OFF ASM-SINK ENC-MOV-RM ;
-
-\ Fresh anonymous storage: ( bytes -- ptr ior ), a null pointer and -1 for a
-\ length that is not positive or a mapping that fails.
-: MAP-ANON-ROW ( -- )
-   X64CODE:LBL X64CODE:LBL {: failed:label done:label :}
-   RSI POP,
-   RSI RSI ASM-SINK ENC-TEST-RR  C-LE failed JCC,
-   MAP-ANON,  C-B failed JCC,
-   RCX ZERO-REG,  done JMP,
-   failed X64CODE:LBL,
-   RAX ZERO-REG,  RCX -1 >IMM32 ASM-SINK ENC-MOV-RI32
-   done X64CODE:LBL,
-   0 G-PUSH  1 G-PUSH ;
 
 HB-TARGET-LINUX? [if]
 -12 constant -ENOMEM
@@ -839,6 +710,119 @@ HB-TARGET-LINUX? 0= [if]
 
 : SHRINK-REFUSED, ( label label -- ) 2drop ;
 [then]
+
+\ size = the bytes of a table whose slot count less 1 is mask.
+: TABLE-BYTES, ( r64 r64 -- ) {: size:r64 mask:r64 :}
+   size mask ASM-SINK ENC-MOV-RR
+   size 2 >IMM8 ASM-SINK ENC-SHL-RI8  size 12 >IMM8 ASM-SINK ENC-ADD-RI8 ;
+
+\ EMIT-HIDX's twin, whose comment says what the three do: ADD-LBL indexes record
+\ r14 - 1, REKEY-LBL record rdi, and BUILD-LBL makes the table and indexes
+\ [0, r14). The cell under each frame record holds the record after the last one
+\ to index.
+: INDEX-HELPER, ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: fill:label done:label build:label move:label fresh:label ready:label fail:label end:label :}
+   s" (ADD)" ADD-LBL LABEL>N REKEY-LBL LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (REKEY)" REKEY-LBL LABEL>N BUILD-LBL LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (BUILD)" BUILD-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   ADD-LBL X64CODE:LBL,  RECORD-OPEN,
+   RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
+   RDI NDICT-REG -1 MEM-OFF ASM-SINK ENC-LEA
+   NDICT-REG ASM-SINK ENC-PUSH
+   fill X64CODE:LBL,                                   \ index records [rdi, [rsp])
+   INSERT,
+   RDI ASM-SINK ENC-INC
+   RDI RSP MEM-AT ASM-SINK ENC-CMP-RM  C-L fill JCC,
+   RAX R9 ASM-SINK ENC-MOV-RR  RAX 2 >IMM8 ASM-SINK ENC-SHR-RI8
+   R9 RAX ASM-SINK ENC-SUB-RR                          \ r9 = 3/4 of the slots
+   R9 DATA-REG HIDX:CLAIMS MEM-OFF ASM-SINK ENC-CMP-RM  C-LE build JCC,
+   done X64CODE:LBL,
+   ASM-SINK ENC-LEAVE  RET,
+   REKEY-LBL X64CODE:LBL,  RECORD-OPEN,
+   RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
+   done HELD,
+   RAX RDI 1 MEM-OFF ASM-SINK ENC-LEA  RAX ASM-SINK ENC-PUSH
+   fill JMP,
+   BUILD-LBL X64CODE:LBL,  RECORD-OPEN,
+   NDICT-REG ASM-SINK ENC-PUSH
+   build X64CODE:LBL,
+   RDX NDICT-REG ASM-SINK ENC-MOV-RR
+   RDX 2 >IMM8 ASM-SINK ENC-SHL-RI8  RDX ASM-SINK ENC-DEC
+   RDX $3FFFF >IMM32 ASM-SINK ENC-OR-RI32
+   RCX RDX ASM-SINK ENC-BSR  RCX ASM-SINK ENC-NOT
+   RDX -1 >IMM32 ASM-SINK ENC-MOV-RI32
+   RDX ASM-SINK ENC-SHR-CL                             \ rdx = the slot count less 1
+   RDI DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RDI RDI ASM-SINK ENC-TEST-RR  C-E fresh JCC,
+   RCX RDI MEM-AT ASM-SINK ENC-MOV-RM
+   RSI RCX TABLE-BYTES,
+   RCX RDX ASM-SINK ENC-CMP-RR  C-NE move JCC,
+   RDI CELL >IMM8 ASM-SINK ENC-ADD-RI8
+   RCX RSI CELL negate MEM-OFF ASM-SINK ENC-LEA
+   RAX ZERO-REG,  ASM-SINK ENC-REP-STOSB
+   ready JMP,
+   move X64CODE:LBL,
+   SPAN-RELEASE,                                       \ keeps rdx
+   fresh X64CODE:LBL,
+   RDX ASM-SINK ENC-PUSH
+   RSI RDX TABLE-BYTES,
+   MAP-ANON,  C-B fail JCC,
+   RDX ASM-SINK ENC-POP
+   RDX RAX MEM-AT ASM-SINK ENC-MOV-MR
+   RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   ready X64CODE:LBL,
+   RDI ZERO-REG,
+   RDI DATA-REG HIDX:CLAIMS MEM-OFF ASM-SINK ENC-MOV-MR
+   NDICT-REG RSP MEM-AT ASM-SINK ENC-MOV-MR
+   fill JMP,
+   fail X64CODE:LBL,
+   s" hb: mapping the dictionary index failed; raise the address-space limit (ulimit -v) above its size in bytes:"
+   EXIT-STATUS:SYSTEM RSI X64CRASH:DIE-LINE-VALUE-LEAVE,
+   end X64CODE:LBL,  X64CODE:DATA-AFTER, ;
+
+: INDEX-HELPERS, ( -- )
+   X64CODE:LBL FIND-CELL !  X64CODE:LBL FIND-PAIR-CELL !
+   X64CODE:LBL FIND-SCAN-CELL !
+   X64CODE:LBL BUILD-CELL !  X64CODE:LBL ADD-CELL !  X64CODE:LBL REKEY-CELL !
+   X64CODE:LBL HEAD-ROW-CELL !
+   FIND-HELPER,  HEAD-ROW-HELPER,  INDEX-HELPER, ;
+
+public
+
+\ The index's call sites, the twins of habu1.f's LHIDXBUILD and LHIDXADD calls:
+\ build the table over [0, r14) and index the record just published. Each keeps
+\ every VM register and clobbers rax rcx rdx rsi rdi and r8-r11; a rejected
+\ mapping exits 71 and says its size.
+: HIDX-BUILD, ( -- ) BUILD-LBL CALL, ;
+: HIDX-ADD, ( -- ) ADD-LBL CALL, ;
+
+private
+
+: DSP ( -- r64 ) ENGINE-GPR:X64-DSTACK >R64 ;
+: INDEX-REG ( -- r64 ) ENGINE-GPR:X64-INDEX >R64 ;
+: FRAME-REG ( -- r64 ) ENGINE-GPR:X64-FRAME >R64 ;
+: POP, ( r64 -- ) R64>N G-POP ;
+: PUSH, ( r64 -- ) R64>N G-PUSH ;
+: DROP, ( -- ) DSP CELL >IMM8 ASM-SINK ENC-SUB-RI8 ;
+
+: PEEK, ( r64 n -- ) {: r:r64 depth:n :}
+   r DSP depth 1+ CELL * negate MEM-OFF ASM-SINK ENC-MOV-RM ;
+
+\ Fresh anonymous storage: ( bytes -- ptr ior ), a null pointer and -1 for a
+\ length that is not positive or a mapping that fails.
+: MAP-ANON-ROW ( -- )
+   X64CODE:LBL X64CODE:LBL {: failed:label done:label :}
+   RSI POP,
+   RSI RSI ASM-SINK ENC-TEST-RR  C-LE failed JCC,
+   MAP-ANON,  C-B failed JCC,
+   RCX ZERO-REG,  done JMP,
+   failed X64CODE:LBL,
+   RAX ZERO-REG,  RCX -1 >IMM32 ASM-SINK ENC-MOV-RI32
+   done X64CODE:LBL,
+   0 G-PUSH  1 G-PUSH ;
 
 \ ( addr len -- 0|-1 ).
 : MUNMAP-ROW ( -- )  RSI POP, RDI POP,  SPAN-RELEASE,  SYS-PUSH ;
@@ -3596,8 +3580,7 @@ public
 \ protected wid after the seal EXIT-STATUS:SEAL-WORDLIST, and every other rejection
 \ EXIT-STATUS:SEAL-VIOLATION. The exception is an open overlay in def-open,
 \ namespace-private and alias-record: OVERLAY-GUARD, throws E-OVERLAY-OPEN.
-\ Past the checks the index helper exits EXIT-STATUS:SYSTEM when its mapping fails,
-\ or EXIT-STATUS:INTERNAL for an internal index invariant.
+\ Past the checks the index helper exits EXIT-STATUS:SYSTEM when its mapping fails.
 
 private
 

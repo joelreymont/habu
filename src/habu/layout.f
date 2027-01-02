@@ -339,13 +339,13 @@ $3C88 constant TASK-TCB-CELL
 \ only that task's thread writes it. $3870 is below $7FF8 for `DATA <off> LDR`.
 $3870 constant HALT-UNWIND-CELL
 $3C90 constant TASKS-LIVE-CELL
+\ HIDXP-CELL: the name index, its own mapping: a cell holding the slot count less
+\ 1, the count a power of two, then the u32 slots, each 0 or a record index + 1.
 $3C98 constant HIDXP-CELL
 \ REMAP-LOCK-CELL: src/core/dynamic-storage.f's remap lock, main's region only.
 $3CA8 constant REMAP-LOCK-CELL
-\ HIDX:CLAIMS: hash-index slots ever claimed, live entries plus the stale slots
-\ rollback leaves. C-HIDX-INS raises it only when it claims an EMPTY slot, only
-\ the rebuild (from live [0,NDICT)) lowers it, and LHIDXADD compacts the table
-\ when it crosses HIDX:LOAD-MAX. Engine-emitted code is its only writer.
+\ HIDX:CLAIMS: the index's slots that are not 0, live entries plus the stale
+\ ones rollback leaves. Engine-emitted code is its only writer.
 package HIDX
 public
 $27C8 constant CLAIMS
@@ -453,22 +453,8 @@ $4338 constant CB-TLS-KEY
 $40 constant CB-FRAME-FLOATS
 \ The address of C's first stack argument, which every thunk stores.
 $80 constant CB-FRAME-STACK
-\ Dict-name hash index: twice DICT-CAP u32 slots; live keys fill half at most.
 \ HIDX-MIX spreads one name's sequential wids, which a bare XOR packs in a run.
-DICT-BITS 1 + constant HIDX-BITS
-1 HIDX-BITS lshift constant HIDX-SLOTS
 $9E3779B97F4A7C15 constant HIDX-MIX
-HIDX-SLOTS 4 * constant HIDX-BYTES
-\ HIDX:LOAD-MAX: the claimed-slot count at which LHIDXADD compacts the table
-\ in place instead of letting chains grow toward a full wrap. Three quarters of
-\ the table: strictly above DICT-CAP, so a compaction always lands the
-\ count back at NDICT with room to spare and can never itself be at the bound,
-\ and strictly below HIDX-SLOTS, so an insert always meets an empty slot within
-\ its chain and the full-wrap path is unreachable.
-package HIDX
-public
-HIDX-SLOTS 3 * 4 / constant LOAD-MAX
-;package
 \ ENGINE-MAIN:XT-CELL is the DATA cell an engine's boot calls its MAIN through.
 \ It is a separate cell from APP-ENTRY:XT-CELL because that one also switches
 \ the argv and stdin conventions to a saved application's. A fresh DATA mapping

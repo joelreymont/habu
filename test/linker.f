@@ -478,37 +478,41 @@ variable T-AT                        \ LK-T0's record index, below the build's f
 
 CASE-T
 
-\ From a fresh table one build cannot reach HIDX:LOAD-MAX, which lies above
-\ DICT-CAP; a close keeps its build's claims, so builds add them up until one more
-\ can. U-MANY stops short of LOAD-MAX, so the compaction falls in U-RETIRE's build.
+\ The name index is rebuilt when its claims reach U-MAX, which for the smallest
+\ table lies above DICT-CAP; a close keeps its build's claims, so builds add them up
+\ until one more can. U-MANY stops short of U-MAX, so the rebuild falls in
+\ U-RETIRE's build.
 variable U-SEQ
 variable U-LAST
-TYPED-VARIABLE U-COMPACTED bool
+TYPED-VARIABLE U-REBUILT bool
 
 \ The main task's DATA sits at DATA-VA.
-: U-CLAIMS ( -- n ) NULL-PTR DATA-VA + HIDX:CLAIMS + CELL-VIEW @ ;
+: U-CELL ( n -- n ) NULL-PTR DATA-VA + swap + CELL-VIEW @ ;
+: U-CLAIMS ( -- n ) HIDX:CLAIMS U-CELL ;
+\ Three quarters of the slots, whose count less 1 the table starts with.
+: U-MAX ( -- n ) NULL-PTR HIDXP-CELL U-CELL + CELL-VIEW @  1+ 3 * 4 / ;
 : U-LETTERS ( n -- ) begin dup 26 mod 65 + SB-APPEND-C 26 / dup 0= until drop ;
 : U-ONE ( -- ) SB-RESET s" create LK-U" SB-APPEND U-SEQ @ U-LETTERS 1 U-SEQ +! SB$ evaluate-closed ;
 : U-ROOM ( -- n ) DICT-CAP ndict@ - 256 - ;
-: U-MANY ( -- ) U-ROOM  HIDX:LOAD-MAX U-CLAIMS - 1-  min 0 ?do U-ONE loop ;
+: U-MANY ( -- ) U-ROOM  U-MAX U-CLAIMS - 1-  min 0 ?do U-ONE loop ;
 
 : U-RETIRE ( -- )
    T-AT @ XREF-REC XREF:RETIRE
-   false U-COMPACTED !
+   false U-REBUILT !
    U-ROOM 0 ?do
       U-CLAIMS U-LAST !  U-ONE
-      U-CLAIMS U-LAST @ < if true U-COMPACTED ! leave then
+      U-CLAIMS U-LAST @ < if true U-REBUILT ! leave then
    loop ;
 
 : CASE-U ( -- )
    s" LK-T0" XREF-FIND-CURRENT-INDEX T-AT !
    U-ROOM 0 > TTRUE
-   begin HIDX:LOAD-MAX U-CLAIMS - U-ROOM >= while [: U-MANY ;] BUILD repeat
+   begin U-MAX U-CLAIMS - U-ROOM >= while [: U-MANY ;] BUILD repeat
    [: U-RETIRE ;] BUILD
-   U-COMPACTED @ TTRUE
+   U-REBUILT @ TTRUE
    s" : LK-U1 ( -- n ) LK-T0 ;" TEST-EVAL:RC 0 T=
    s" LK-U1" TEST-EVAL:N 7 T=
-   s" u: a revived hb word is found after a compaction in its build" SAY ;
+   s" u: a revived hb word is found after an index rebuild in its build" SAY ;
 
 CASE-U
 

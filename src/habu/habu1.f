@@ -142,13 +142,9 @@ public
 variable LDPBAD   \ DP-CHECK's out-of-range target: throws E-DATA-SPACE (habu2.f EM-COMPILE-DIE)
 variable LBGROWFAIL   \ the body text could not grow: throws E-BODY-TEXT (habu2.f EM-BODY-GROW-DIE)
 ;package
-\ Hash-index label ids, bound in EMIT-HIDX: LREBUILD for the in-place compaction
-\ LHIDXADD and LHIDXBUILD call, LFULL for the cannot-maintain exit, LREKEY for
-\ the re-key after a write to a record's wid cell.
+\ Bound in EMIT-HIDX.
 package HIDX-EMIT
 public
-variable LREBUILD
-variable LFULL
 variable LREKEY
 ;package
 package ENGINE-EMIT
@@ -4162,12 +4158,14 @@ public
       c7 c7 1 ADDI,  hl B,
    hc LBL,  c4 $3A MOVZ,  hr c3 c4 C-HIDX-STEP,
    hd LBL,  nr lr hr c3 c4 c7 C-HIDX-SPAN, ;
-\ Emit dr = the first slot of hash hr's chain in wid wr; clobbers c.
+\ Emit x8 = the slot count less 1 of the table at x14, and dr = the first slot
+\ of hash hr's chain in wid wr, the product's top bits; clobbers c.
 : C-HIDX-SLOT, ( n n n n -- ) {: dr:n hr:n wr:n c:n :}
+   8 14 0 LDR,
    dr hr wr EOR,
    c HIDX-MIX LIT64,
    dr dr c MUL,
-   dr dr 64 HIDX-BITS - LSRI, ;
+   c 8 CLZ,  dr dr c LSRV, ;
 ;package
 
 \ WLFIND:LENTRY is the name's record in one wordlist and the whole of
@@ -4187,9 +4185,9 @@ public
 \   - WL:RETIRED is not a wordlist: xref.f XREF:RETIRE stamps it onto records
 \     still keyed under their published wid, and retiring one name twice puts
 \     two records under the key, so that wid always takes the scan.
-\ The scan also answers for no table and for a chain with no empty slot. An
-\ empty slot means absent: every record below NDICT is in the table and slots
-\ only go empty -> occupied.
+\ The scan also answers for no table. An empty slot, which every chain has,
+\ means absent: every record below NDICT is in the table and slots only go
+\ empty -> occupied.
 \ A miss in the global wid asks WL:PRIMITIVES by the same entry's rule and
 \ answers that, with x2 restored.
 package WLFIND
@@ -4286,13 +4284,12 @@ public
    11 0 MOVZ,
    12 0 MOVZ,
    \ Hash probe. x0 (name), x1 (len), x2 (wid), x9/x10 (first part) and x11
-   \ (result) are preserved across it for the scan the two fallbacks reach.
+   \ (result) are preserved across it for the scan.
    4 WL:RETIRED LIT64,  2 4 CMP,  C-EQ plin BCOND,
    14 XREG-RBASE HIDXP-CELL LDR,  14 plin CBZ,
    6 15 2 5 C-HIDX-SLOT,
-   8 HIDX-SLOTS LIT64,
    ploop LBL,
-      17 6 2 LSLI,  17 14 17 ADD,  3 17 0 LDRW,            \ x3 = slot value (index+1)
+      17 6 2 LSLI,  17 14 17 ADD,  3 17 8 LDRW,            \ x3 = slot value (index+1)
       3 pend CBZ,
       4 3 1 SUBI,  4 NDICT CMP,  C-GE pnext BCOND,         \ stale (truncated) index
       5 DREC MOVZ,  5 4 5 MUL,  5 DBASE 5 ADD,             \ x5 = record ptr
@@ -4307,8 +4304,7 @@ public
       pmatch LBL,
          11 5 0 LDR,  12 5 0 ADDI,  RET,
       pnext LBL,
-         8 8 1 SUBI,  8 plin CBZ,
-         6 6 1 ADDI,  5 HIDX-SLOTS 1 - LIT64,  6 6 5 AND,  ploop B,
+         6 6 1 ADDI,  6 6 8 AND,  ploop B,
    plin LBL,
    5 DBASE 0 ADDI,  6 NDICT 0 ADDI,
    SWL-LOOP LABEL@ LBL,  6 SWL-END LABEL@ CBZ,
@@ -4898,8 +4894,8 @@ public
 variable LHIDXBUILD
 
 private
-\ Emit: x6 = the first slot of record x3's key, its folded name and wid cell;
-\ x8 = HIDX-SLOTS, a walk's most slots. Clobbers x2 x4 x5 x7 x15 x16.
+\ Emit: x6 = the first slot of record x3's key, its folded name and wid cell, in
+\ table x14; x8 = its slot count less 1. Clobbers x2 x4 x5 x7 x15 x16.
 : C-HIDX-CHAIN ( -- )
    LBL {: rinl:label :}
    5 DREC MOVZ,  5 3 5 MUL,  5 DBASE 5 ADD,
@@ -4910,26 +4906,24 @@ private
       16 5 24 LDR,
    rinl LBL,
    16 15 6 4 5 7 C-HIDX-HASH
-   6 6 2 5 C-HIDX-SLOT,
-   8 HIDX-SLOTS LIT64, ;
+   6 6 2 5 C-HIDX-SLOT, ;
 
 \ Emit: index record x3 in table x14 at its chain's first empty or stale slot;
-\ meeting x3 before either writes nothing, and a walk of every slot dies.
-\ Clobbers x2 x4 x5 x6 x7 x8 x15 x16 x17.
+\ meeting x3 before either writes nothing. x8 = the slot count less 1.
+\ Clobbers x2 x4 x5 x6 x7 x15 x16 x17.
 : C-HIDX-INS ( -- )
    LBL LBL LBL LBL {: iloop:label iempty:label iput:label idone:label :}
    C-HIDX-CHAIN
    iloop LBL,
-      17 6 2 LSLI,  17 14 17 ADD,  4 17 0 LDRW,
+      17 6 2 LSLI,  17 14 17 ADD,  4 17 8 LDRW,
       4 iempty CBZ,
       4 4 1 SUBI,  4 3 CMP,  C-EQ idone BCOND,
       4 NDICT CMP,  C-GE iput BCOND,
-      8 8 1 SUBI,  8 HIDX-EMIT:LFULL LABEL@ CBZ,
-      6 6 1 ADDI,  5 HIDX-SLOTS 1 - LIT64,  6 6 5 AND,  iloop B,
+      6 6 1 ADDI,  6 6 8 AND,  iloop B,
    iempty LBL,
       4 XREG-RBASE HIDX:CLAIMS LDR,  4 4 1 ADDI,  4 XREG-RBASE HIDX:CLAIMS STR,
    iput LBL,
-      4 3 1 ADDI,  4 17 0 STRW,
+      4 3 1 ADDI,  4 17 8 STRW,
    idone LBL, ;
 
 \ Emit: branch to `held` when record x3's chain in table x14 holds x3 before
@@ -4939,111 +4933,78 @@ private
    LBL LBL {: hloop:label hnone:label :}
    C-HIDX-CHAIN
    hloop LBL,
-      17 6 2 LSLI,  17 14 17 ADD,  4 17 0 LDRW,
+      17 6 2 LSLI,  17 14 17 ADD,  4 17 8 LDRW,
       4 hnone CBZ,
       4 4 1 SUBI,  4 3 CMP,  C-EQ held BCOND,
-      8 8 1 SUBI,  8 hnone CBZ,
-      6 6 1 ADDI,  5 HIDX-SLOTS 1 - LIT64,  6 6 5 AND,  hloop B,
+      6 6 1 ADDI,  6 6 8 AND,  hloop B,
    hnone LBL, ;
 
-\ LHIDXADD's and HIDX-EMIT:LREKEY's frame: a record, then every register their
-\ walks, insert and load bound clobber; EMIT-HIDX's aret closes it.
+\ The index routines' frame: a record, then every register they clobber;
+\ EMIT-HIDX's aret closes it.
 : HIDX-SAVE, ( -- )
-   RECORD-OPEN,  SP SP 96 SUBI,
-   2 SP 0 STR,  3 SP 8 STR,  4 SP 16 STR,  5 SP 24 STR,
-   6 SP 32 STR,  7 SP 40 STR,  14 SP 48 STR,  15 SP 56 STR,  16 SP 64 STR,  17 SP 72 STR,
-   8 SP 80 STR, ;
+   RECORD-OPEN,  SP SP 112 SUBI,
+   0 1 SP 0 STP,  2 3 SP 16 STP,  4 5 SP 32 STP,  6 7 SP 48 STP,
+   8 13 SP 64 STP,  14 15 SP 80 STP,  16 17 SP 96 STP, ;
 
-\ LHIDXADD inserts record NDICT-1 mid-publish, saving its whole clobber set, and
-\ compacts the table when HIDX:CLAIMS crosses HIDX:LOAD-MAX, sweeping the stale
-\ slots rollback leaves. HIDX-EMIT:LREBUILD zeroes the table and HIDX:CLAIMS and
-\ re-inserts [0,NDICT): the only operation that lowers HIDX:CLAIMS.
-\ HIDX-EMIT:LFULL is the loud exit for the unreachable full wrap.
-\ HIDX-EMIT:LREKEY (x3 = record index) re-indexes a record under its current wid
-\ cell unless its chain already holds it, register-transparent.
-\ A writer of a published record's wid cell calls it after the store: a rebuild
-\ keys a record under the cell it holds then.
+\ The name index's three routines, each keeping every register. LHIDXADD indexes
+\ record NDICT-1. HIDX-EMIT:LREKEY indexes record x3 under its current wid cell
+\ unless its chain holds it: a writer of a published record's wid cell calls it
+\ after the store, as a rebuild keys a record under the cell it holds then.
+\ LHIDXBUILD makes the table of the power of two at or above 4 * NDICT slots, at
+\ least 2^18, and indexes [0,NDICT), which is never empty; the other two end in
+\ it once claims reach three quarters of the slots. So each insert starts under
+\ three quarters, and every chain, an insert's or a probe's, meets an empty slot.
 : EMIT-HIDX ( -- )
-   LBL LBL LBL LBL LBL LBL LBL
-   {: aret:label bfail:label floop:label fdone:label rret:label zloop:label
-      zdone:label :}
-   LBL LBL LBL {: bhave:label ains:label end:label :}
+   LBL LBL LBL LBL LBL LBL LBL LBL LBL
+   {: aret:label bfail:label fill:label build:label move:label fresh:label
+      ready:label zloop:label end:label :}
    s" (ADD)" LHIDXADD LABEL@ LABEL>N HIDX-EMIT:LREKEY LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    s" (REKEY)" HIDX-EMIT:LREKEY LABEL@ LABEL>N LHIDXBUILD LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
-   s" (BUILD)" LHIDXBUILD LABEL@ LABEL>N HIDX-EMIT:LREBUILD LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
-   s" (REBUILD)" HIDX-EMIT:LREBUILD LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (BUILD)" LHIDXBUILD LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LHIDXADD LABEL@ LBL,
       HIDX-SAVE,
       14 XREG-RBASE HIDXP-CELL LDR,  14 aret CBZ,
-      3 NDICT 0 ADDI,  3 3 1 SUBI,
-      ains LBL,
+      13 NDICT 0 ADDI,  3 13 1 SUBI,
+      fill LBL,                                            \ index records [x3, x13)
       C-HIDX-INS
-      \ the load bound: compact before chains can approach a full wrap
-      4 XREG-RBASE HIDX:CLAIMS LDR,  5 HIDX:LOAD-MAX LIT64,  4 5 CMP,  C-LT aret BCOND,
-      HIDX-EMIT:LREBUILD LABEL@ BL,
+      3 3 1 ADDI,  3 13 CMP,  C-LT fill BCOND,
+      4 XREG-RBASE HIDX:CLAIMS LDR,
+      5 8 2 LSRI,  5 8 5 SUB,  4 5 CMP,  C-GE build BCOND,  \ x5 = 3/4 of the slots
       aret LBL,
-      2 SP 0 LDR,  3 SP 8 LDR,  4 SP 16 LDR,  5 SP 24 LDR,
-      6 SP 32 LDR,  7 SP 40 LDR,  14 SP 48 LDR,  15 SP 56 LDR,  16 SP 64 LDR,  17 SP 72 LDR,
-      8 SP 80 LDR,
-      SP SP 96 ADDI,  RECORD-CLOSE,  RET,
+      0 1 SP 0 LDP,  2 3 SP 16 LDP,  4 5 SP 32 LDP,  6 7 SP 48 LDP,
+      8 13 SP 64 LDP,  14 15 SP 80 LDP,  16 17 SP 96 LDP,
+      SP SP 112 ADDI,  RECORD-CLOSE,  RET,
    HIDX-EMIT:LREKEY LABEL@ LBL,
       HIDX-SAVE,
       14 XREG-RBASE HIDXP-CELL LDR,  14 aret CBZ,
       aret C-HIDX-HELD?
-      ains B,
+      13 3 1 ADDI,  fill B,
    LHIDXBUILD LABEL@ LBL,
-      \ Startup BLs here between source setup and the interpret loop: save all
-      \ it and the mmap syscall touch. A seeded start builds before the seed
-      \ registers and the runtime-state pass reaches here again: an existing
-      \ table is refilled in place, never mapped twice.
-      RECORD-OPEN,  SP SP 112 SUBI,
-      0 SP 0 STR,   1 SP 8 STR,   2 SP 16 STR,  3 SP 24 STR,
-      4 SP 32 STR,   5 SP 40 STR,  6 SP 48 STR,  7 SP 56 STR,  8 SP 64 STR,
-      13 SP 72 STR,  14 SP 80 STR, 15 SP 88 STR, 16 SP 96 STR, 17 SP 104 STR,
-      14 XREG-RBASE HIDXP-CELL LDR,  14 bhave CBNZ,
-      0 0 MOVZ,  1 HIDX-BYTES LIT64,  2 3 MOVZ,
+      HIDX-SAVE,
+      build LBL,
+      13 NDICT 2 LSLI,  13 13 1 SUBI,  13 13 $3FFFF ORRI,
+      13 13 CLZ,  4 0 MOVN,  13 4 13 LSRV,                 \ x13 = the slot count less 1
+      14 XREG-RBASE HIDXP-CELL LDR,  14 fresh CBZ,
+      4 14 0 LDR,  1 4 2 LSLI,  1 1 12 ADDI,               \ x1 = the held mapping's bytes
+      4 13 CMP,  C-NE move BCOND,
+      1 14 1 ADD,  5 14 8 ADDI,  4 0 MOVZ,
+      zloop LBL,
+         4 5 0 STR,  5 5 8 ADDI,  5 1 CMP,  C-CC zloop BCOND,
+      ready B,
+      move LBL,
+      0 14 0 ADDI,  SPAN-RELEASE,
+      fresh LBL,
+      0 0 MOVZ,  1 13 2 LSLI,  1 1 12 ADDI,  2 3 MOVZ,
       3 MAP-ANON-PRIVATE LIT64,  4 0 MOVN,  5 0 MOVZ,  NR-MMAP SYS,
-      4 C-CS CSET,  4 bfail CBNZ,
-      14 0 0 ADDI,  14 XREG-RBASE HIDXP-CELL STR,
-      4 0 MOVZ,  4 XREG-RBASE HIDX:CLAIMS STR,             \ fresh pages hold no claims
-      bhave LBL,
-      HIDX-EMIT:LREBUILD LABEL@ BL,
-      0 SP 0 LDR,   1 SP 8 LDR,   2 SP 16 LDR,  3 SP 24 LDR,
-      4 SP 32 LDR,   5 SP 40 LDR,  6 SP 48 LDR,  7 SP 56 LDR,  8 SP 64 LDR,
-      13 SP 72 LDR,  14 SP 80 LDR, 15 SP 88 LDR, 16 SP 96 LDR, 17 SP 104 LDR,
-      SP SP 112 ADDI,  RECORD-CLOSE,  RET,
+      C-CS bfail BCOND,
+      14 0 0 ADDI,  13 14 0 STR,  14 XREG-RBASE HIDXP-CELL STR,
+      ready LBL,
+      4 0 MOVZ,  4 XREG-RBASE HIDX:CLAIMS STR,
+      3 0 MOVZ,  13 NDICT 0 ADDI,  fill B,
       bfail LBL,
-         3 HIDX-BYTES LIT64,
+         3 13 2 LSLI,  3 3 12 ADDI,
          s" hb: mapping the dictionary index failed; raise the address-space limit (ulimit -v) above its size in bytes:"
          EXIT-STATUS:SYSTEM 3 DIE-LINE-VALUE,
-   HIDX-EMIT:LREBUILD LABEL@ LBL,
-      \ register-transparent: LHIDXADD and LHIDXBUILD call it mid-primitive
-      \ with caller state live.
-      SP SP 160 SUBI,
-      30 SP 0 STR,   2 SP 8 STR,   3 SP 16 STR,  4 SP 24 STR,  5 SP 32 STR,
-      6 SP 40 STR,   7 SP 48 STR,  8 SP 56 STR,  13 SP 64 STR, 14 SP 72 STR,
-      15 SP 80 STR,  16 SP 88 STR, 17 SP 96 STR,
-      14 XREG-RBASE HIDXP-CELL LDR,  14 rret CBZ,          \ pre-build window: nothing to compact
-      \ NDICT <= DICT-CAP < HIDX:LOAD-MAX: the rebuilt table stays under the bound
-      13 0 A64ICODE:MOVZ,  4 0 A64ICODE:MOVZ,  15 HIDX-BYTES A64ICODE:LIT64,
-      zloop A64ICODE:LBL,
-         13 15 A64ICODE:CMP,  A64ASM:C-GE zdone A64ICODE:BCOND,
-         17 14 13 A64ICODE:ADD,  4 17 0 A64ICODE:STR,
-         13 13 8 A64ICODE:ADDI,  zloop A64ICODE:B,
-      zdone A64ICODE:LBL,
-      4 XREG-RBASE HIDX:CLAIMS A64ICODE:STR,
-      13 0 A64ICODE:MOVZ,
-      floop A64ICODE:LBL,  13 NDICT A64ICODE:CMP,  A64ASM:C-GE fdone A64ICODE:BCOND,
-         3 13 0 A64ICODE:ADDI,  C-HIDX-INS
-         13 13 1 A64ICODE:ADDI,  floop A64ICODE:B,
-      fdone A64ICODE:LBL,
-      rret A64ICODE:LBL,
-      30 A64ICODE:SP 0 A64ICODE:LDR,   2 A64ICODE:SP 8 A64ICODE:LDR,   3 A64ICODE:SP 16 A64ICODE:LDR,  4 A64ICODE:SP 24 A64ICODE:LDR,  5 A64ICODE:SP 32 A64ICODE:LDR,
-      6 A64ICODE:SP 40 A64ICODE:LDR,   7 A64ICODE:SP 48 A64ICODE:LDR,  8 A64ICODE:SP 56 A64ICODE:LDR,  13 A64ICODE:SP 64 A64ICODE:LDR, 14 A64ICODE:SP 72 A64ICODE:LDR,
-      15 A64ICODE:SP 80 A64ICODE:LDR,  16 A64ICODE:SP 88 A64ICODE:LDR, 17 A64ICODE:SP 96 A64ICODE:LDR,
-      A64ICODE:SP A64ICODE:SP 160 A64ICODE:ADDI,  A64ICODE:RET,
-   HIDX-EMIT:LFULL A64ICODE:LABEL@ A64ICODE:LBL,
-      s" E-DICT-INDEX habu: dictionary index exhausted" EXIT-STATUS:INTERNAL CRASH:DIE-LINE,
    end A64ICODE:LBL,  A64ICODE:DATA-AFTER, ;
 
 \ A dictionary slot's occurrence is owned by one anonymous mapping. The first
