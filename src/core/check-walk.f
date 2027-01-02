@@ -9,6 +9,7 @@ package CHECK
 using BASE
 using TERM
 using REG
+using NUMBER
 using PREFLIGHT
 EXPORT BODY-ITEMS:EFFECT-CELL
 EXPORT TFAM:EFFECT-ROWS-ON
@@ -1328,10 +1329,12 @@ EXPORT REJECTION:TOKEN-LEN
 ;using
 ;using
 ;using
+;using
 package CAST-ERROR
 using BASE
 using TERM
 using REG
+using NUMBER
 using PREFLIGHT
 \ Zeros outside a declaration, so a saved image holds none of the build
 \ process's addresses.
@@ -1394,10 +1397,12 @@ public
 ;using
 ;using
 ;using
+;using
 ;package
 using BASE
 using TERM
 using REG
+using NUMBER
 using PREFLIGHT
 
 \ The family TAGGED-HIT? last found, or -1 for a type variable.
@@ -2354,6 +2359,7 @@ EXPORT CHECKER-OVERLAY:CLOSE-SCOPE
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-DECL-FRAME
 EXPORT CHECK:RBF-REC
@@ -2424,6 +2430,7 @@ package CHECK
 using BASE
 using TERM
 using REG
+using NUMBER
 using PREFLIGHT
 
 EXPORT CHECKER-OVERLAY:OPEN-SCOPE
@@ -2485,11 +2492,13 @@ EXPORT CHECKER-OVERLAY:OPEN?
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
+using NUMBER
 using PREFLIGHT
 
 : CHECK-CANDIDATE-START ( -- )
@@ -2572,6 +2581,7 @@ CAST: >OWN-RUN ( n -- [ str n -- n nominal ] )
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-PREFIX
 EXPORT CHECK:CHECK-SCAN
@@ -2607,6 +2617,7 @@ package CHECK
 using BASE
 using TERM
 using REG
+using NUMBER
 using PREFLIGHT
 
 \ The quiet probe: a caller that wants a verdict without a rejection diagnostic
@@ -2717,11 +2728,13 @@ EXPORT CHECKER-EFFECT-AUTHORITY:SCAN
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
+using NUMBER
 using PREFLIGHT
 
 \ A clause's data-field address is the created word's raw storage, so its
@@ -2766,10 +2779,12 @@ variable CD-DOUT-CELLS
 ;using
 ;using
 ;using
+;using
 package CHECKER-IDENTITY
 using BASE
 using TERM
 using REG
+using NUMBER
 using PREFLIGHT
 \ Rejects the type token the signature parse named under E-CAST-FAM: why wa wu
 \ says what is wrong.
@@ -2883,10 +2898,12 @@ public
 ;using
 ;using
 ;using
+;using
 ;package
 using BASE
 using TERM
 using REG
+using NUMBER
 using PREFLIGHT
 : CHECKER-DEFCAST ( str str -- )
    s" cast:" [: CHECKER-IDENTITY:CAST ;] CAST-ERROR:DECLARE ;
@@ -2896,11 +2913,13 @@ using PREFLIGHT
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
+using NUMBER
 using PREFLIGHT
 
 \ The record takes the seal the run gives a made word; a certified clause left
@@ -3759,11 +3778,13 @@ NULL-PTR TOP-LEFT-A !  0 TOP-LEFT-U !
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
+using NUMBER
 using PREFLIGHT
 \ CHECKER-REG:TS-PTR calls TS-AT-XT. Bind it before the first park or unpark.
 : BIND-REG-TS-AT ( -- ) ['] TS-AT is TS-AT-XT ;
@@ -4459,6 +4480,7 @@ variable TOP-MOVE-PLACES
 ;using
 ;using
 ;using
+;using
 ;package
 
 \ Emitted code calls REC-WIDE-PUBLISH through its owner-record field.
@@ -4467,6 +4489,7 @@ package CHECK
 using BASE
 using TERM
 using REG
+using NUMBER
 using PREFLIGHT
 
 \ ---- the facts reader ---------------------------------------------------------
@@ -4942,6 +4965,7 @@ FACTS-READ-INSTALL
 : PRIMS-END ( -- )
    SYM-N @ BUILD-SYM-END !
    NORET-AXIOMS ;
+;using
 ;using
 ;using
 ;using

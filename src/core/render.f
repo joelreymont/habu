@@ -9,6 +9,7 @@ package CHECK
 using BASE
 using TERM
 using REG
+using NUMBER
 EXPORT TFAM:SUMV-FAM@
 EXPORT TFAM:SUMV-NAME$
 EXPORT TFAM:TFAM-ACTIVE-PKG$
@@ -3616,10 +3617,12 @@ OPTION-CELL HOLDER-FIRST
 ;using
 ;using
 ;using
+;using
 package CAST-ERROR
 using BASE
 using TERM
 using REG
+using NUMBER
 : CODE$ ( n -- str ) {: code:n :}
    code E-CAST-ARITY = IF s" E-CAST-ARITY" EXIT THEN
    code E-CAST-CLASS = IF s" E-CAST-CLASS" EXIT THEN
@@ -3662,15 +3665,18 @@ using REG
 ;using
 ;using
 ;using
+;using
 ;package
 using BASE
 using TERM
 using REG
+using NUMBER
 
 global
 \ `+` and `cell+` reject a layout pointee; bounds stay the caller's.
 : record-at ( ^a n -- ^a ) cells + ;  INTRINSIC-RECORD-AT INTRINSIC
 
+;using
 ;using
 ;using
 ;using

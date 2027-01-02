@@ -98,6 +98,7 @@ private
    CHECKER COMMON s" src/core/check/base.f" FILE
    CHECKER COMMON s" src/core/check/reg.f" FILE
    CHECKER COMMON s" src/core/check/term.f" FILE
+   CHECKER COMMON s" src/core/check/number.f" FILE
    CHECKER COMMON s" src/core/checker.f" FILE
    CHECKER COMMON s" src/core/srcloc/late.f" FILE
    CHECKER COMMON s" src/core/check/preflight.f" FILE
