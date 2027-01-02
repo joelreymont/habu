@@ -658,9 +658,17 @@ ENUM escaped
    then
    lo hi r kept PAIR!  kept 1+ ;
 
+\ Whether the pairs ascend already, none overlapping or touching the next.
+: APART? ( ^n n -- bool ) {: r:^ k:n :}
+   k 0 ?do
+      r i r i PAIR@ drop JOINS? if unloop false exit then
+   loop
+   true ;
+
 \ Sorts the pairs and joins those that overlap or touch; answers how many
 \ are left.
 : NORMALIZE ( ^n n -- n ) {: r:^ k:n :}
+   r k APART? if k exit then
    r k SORT-PAIRS
    0 k 0 ?do r swap i MERGE-PAIR loop ;
 

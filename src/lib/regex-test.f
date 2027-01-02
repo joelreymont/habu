@@ -95,7 +95,8 @@ package REGEX-TEST
    T-LABEL
    s" a.c" dup S\" a\rc" NO S\" a\xE2\x80\xA8c" NO
    s" ^\uD83D\uDE00$" dup S\" \xF0\x9F\x98\x80" YES s" a" NO
-   s" ^[α-ω]+$" dup s" λογος" YES s" Λ" NO ;
+   s" ^[α-ω]+$" dup s" λογος" YES s" Λ" NO
+   s" ^[a-zb]$" s" x" YES ;
 
 \ The model maps offsets a node may start at to those it may end at, a bit
 \ each; a match ends anywhere from any start, a whole one at the end from 0.
