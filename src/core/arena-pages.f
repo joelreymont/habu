@@ -61,6 +61,7 @@ global
 \ Zeroes cells from..to-1, storing only over a non-zero cell, so a page no
 \ store reached holds no memory.
 : ARENA-CELLS-ZERO ( ^n n n -- ) {: base:^ from:n to:n :}
+   from to >= IF EXIT THEN
    from begin dup to < while
       dup cells base + dup @ 0 <> IF 0 swap ! ELSE drop THEN
       1 +
