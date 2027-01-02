@@ -145,7 +145,17 @@ private
    s" contents that are free" T-LABEL
    [: PAGES$ 5 a PDF-FIXTURE:WRITTEN a FREED a READING drop ;] PDF:E-REFERENCE TTHROWSQ
    s" a page that is not there" s" /Kids [9 0 R 3 0 R]" s" " ONE$ a TREE ;
+: STREAMS ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" a /Length too long" s" /Length 3" s" /Length 9" a BROKEN
+   s" a /Length too short" s" /Length 3" s" /Length 1" a BROKEN
+   s" no /Length" s" /Length 3" s" /Extent 3" a BROKEN
+   s" a CR alone after stream" S\" stream\n1" S\" stream\r1" a BROKEN
+   s" no endobj" S\" endstream\nendobj" S\" endstream\n      " a BROKEN
+   s" a catalog without its /Type" s" /Type /Catalog" s" /Typo /Catalog" a BROKEN
+   s" a key given twice" s" /Type /Pages /Count 1" s" /Kids [9 0 R]        " a BROKEN
+   s" spaces after stream" PAGES$ S\" \nstream\n1 w" S\" stream \n1 w" a EDITED 5 a PDF-FIXTURE:WRITTEN ONE$ a READS ;
 : RUN ( -- )
-   ARENA:NEW {: a:^ :} [: a SIZES a EMPTIES a TREES a REPEATS a GROWING a TABLES a HOLDING a PACKED a NOWHERE ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
+   ARENA:NEW {: a:^ :} [: a SIZES a EMPTIES a TREES a REPEATS a GROWING a TABLES a HOLDING a PACKED a NOWHERE a STREAMS ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
 RUN
 ;package

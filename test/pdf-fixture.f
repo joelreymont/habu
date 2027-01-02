@@ -192,7 +192,7 @@ public
    last 1+ first ?do rows offsets i omitted XROW+ loop
    0 2 PROP:BETWEEN {: mode:n :} rows mode columns a ENCODE {: encoded:str :}
    s" << /Type /XRef /Size " v +$ last 1+ v NUMBER+ s"  /Root 1 0 R /W [ " v +$
-   omitted if s" 0 4 2" else s" 1 4 2" then v +$ s" ] /Index [ " v +$
+   omitted if s" 0 4 2" else s" 1 4 2" then v +$ s" ] /Index [ 0 0 " v +$
    first v NUMBER+ s"  " v +$ last 1+ first - v NUMBER+ s" ] /Length " v +$ encoded STR:LEN v NUMBER+
    mode 0<> if s"  /Filter /FlateDecode" v +$ then
    mode 2 = if s"  /DecodeParms << /Predictor 12 /Columns " v +$ columns v NUMBER+ s"  >>" v +$ then

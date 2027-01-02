@@ -114,11 +114,13 @@ STRUCTURE bench DERIVE addr
    {: id:n old:str fresh:str t:^ :} id fresh LABEL
    id old fresh s" null" t t BENCH-NULL @ OUTCOME id old fresh s" " t t BENCH-MOVED @ OUTCOME T=
    id fresh LABEL t BENCH-MOVED @ VEC:BYTES t BENCH-NULL @ VEC:BYTES STR:= TTRUE ;
-\ Object 4 is each document's page contents.
-: MOVED ( n str str str ^bench -- )
+: SAME ( n str str str ^bench -- )
    {: id:n old:str fresh:str body:str t:^ :} id fresh LABEL
    [: id old fresh body t t BENCH-MOVED @ UPDATED ;] catch 0 T=
-   id fresh LABEL t BENCH-MOVED @ VEC:BYTES t BENCH-DIRECT @ VEC:BYTES STR:= TTRUE
+   id fresh LABEL t BENCH-MOVED @ VEC:BYTES t BENCH-DIRECT @ VEC:BYTES STR:= TTRUE ;
+\ Object 4 is each document's page contents.
+: MOVED ( n str str str ^bench -- )
+   {: id:n old:str fresh:str body:str t:^ :} id old fresh body t SAME
    id old fresh s" 4 0 R" t REFUSES
    id old fresh s" 99 0 R" t REFUSES
    id old fresh t NOWHERE ;
@@ -143,7 +145,6 @@ STRUCTURE bench DERIVE addr
 : PAGE-KEYS ( ^bench -- )
    {: t:^ :}
    s" BT /F1 10 Tf (ABC) Tj ET" s" " 0 0 t BENCH-ARENA @ PDF-FIXTURE:FONT-DOCUMENT t DOC!
-   1 s" /Type" s" /Catalog" t KEY
    2 s" /Type" s" /Pages" t KEY 2 s" /Kids" s" [ 3 0 R ]" t KEY
    3 s" /Type" s" /Page" t KEY 3 s" /MediaBox [0 0 " s" 200" t AFTER
    8 s" /Subtype" s" /Type1" t KEY 8 s" /BaseFont" s" /Helvetica" t KEY
@@ -297,7 +298,7 @@ STRUCTURE bench DERIVE addr
    5 s" /DecodeParms" s" [<< /Predictor 1 >>]" t KEY
    5 s" /DecodeParms [" s" << /Predictor 1 >>" t AFTER 5 s" /Predictor" s" 1" t KEY
    SB-RESET s" /Length " SB-APPEND length SB-APPEND SB$ a ARENA:COPY {: old:str :}
-   5 old s" /Length 4 0 R" s" null" t REFUSES ;
+   5 old s" /Length 4 0 R" s" null" t SAME ;
 : FONT$ ( ^ARENA:arena -- str )
    {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    s" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" dup FS:FILE? 0= if

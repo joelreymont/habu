@@ -444,11 +444,13 @@ private
 : HEX-VALUE ( n -- n )
    {: digit:n :} digit HEX? 0= if E-SYNTAX throw then
    digit 57 <= if digit 48 - exit then digit 32 or 97 - 10 + ;
+\ A # that no two hexadecimal digits follow stands for itself, as Poppler and
+\ qpdf read it.
 : NAME-BYTE ( str n -- n n )
    {: name:str at:n :} name at AT {: byte:n :}
-   byte 35 <> if byte at 1+ exit then
-   at 2 + name STR:LEN >= if E-SYNTAX throw then
-   name at 1+ AT HEX-VALUE 16 * name at 2 + AT HEX-VALUE + at 3 + ;
+   byte 35 <> at 2 + name STR:LEN >= or if byte at 1+ exit then
+   name at 1+ AT {: high:n :} name at 2 + AT {: low:n :}
+   high HEX? low HEX? and if high HEX-VALUE 16 * low HEX-VALUE + at 3 + else byte at 1+ then ;
 public
 \ Compare a PDF name spelling to an ordinary, unescaped name.
 : NAME+ ( str ^VEC:vector<u8> -- )
@@ -547,13 +549,15 @@ STRUCTURE rows OPAQUE DERIVE addr
    FIELD stride n
    FIELD prior SPAN:span<u8>
 ;STRUCTURE
+\ An empty range is passed over.
 : RANGE-NEXT ( ^rows -- )
-   {: r:^ :} r ROWS-DIRECTORY @ {: d:^ :} d DIRECTORY-RANGES @ {: ranges:^ :}
-   r ROWS-RANGE @ {: at:n :}
-   at ranges VEC:COUNT >= if 0 r ROWS-REMAINING ! exit then
-   ranges at VEC:AT @ {: first:n :} ranges at 1+ VEC:AT @ {: count:n :}
-   count 9223372036854775807 first - > count 0= or if E-SYNTAX throw then
-   first r ROWS-NEXT ! count r ROWS-REMAINING ! at 2 + r ROWS-RANGE ! ;
+   {: r:^ :} r ROWS-DIRECTORY @ DIRECTORY-RANGES @ {: ranges:^ :}
+   begin r ROWS-RANGE @ {: at:n :}
+      at ranges VEC:COUNT >= if 0 r ROWS-REMAINING ! exit then
+      ranges at VEC:AT @ {: first:n :} ranges at 1+ VEC:AT @ {: count:n :}
+      count 9223372036854775807 first - > if E-SYNTAX throw then
+      first r ROWS-NEXT ! count r ROWS-REMAINING ! at 2 + r ROWS-RANGE ! count 0=
+   while at PAUSE-AT repeat ;
 : ROWS-NEW ( ^index ^directory ^ARENA:arena -- ^rows )
    {: ix:^ d:^ a:^ :}
    d DIRECTORY-TYPED @ d DIRECTORY-WIDTHS @ and 0= d DIRECTORY-LENGTH @ 0< or d DIRECTORY-TOTAL @ 1 < or if E-XREF-FORM throw then
@@ -622,10 +626,24 @@ STRUCTURE rows OPAQUE DERIVE addr
       done if rest 0<> in used + data STR:LEN <> or if E-SYNTAX throw then exit then
       used made + 0= if E-SYNTAX throw then in used + rest
    again ;
+\ Where the data of a stream starts whose word stream ends at AT, or -1. It
+\ starts on the next line (7.3.8.1); a CR alone ends a line here, and spaces
+\ before it count for nothing, as Poppler and qpdf read it.
+: DATA-START ( str n -- n )
+   {: s:str at:n :}
+   at begin s over PEEK-AT dup 32 = swap 9 = or while dup PAUSE-AT 1+ repeat {: eol:n :}
+   s eol PEEK-AT {: ch:n :}
+   ch 10 = if eol 1+ exit then
+   ch 13 = if s eol 1+ PEEK-AT 10 = if eol 2 + else eol 1+ then else -1 then ;
+\ The data that starts at AT ends after LEN bytes.
+: LENGTH-HOLDS? ( str n n -- bool )
+   {: s:str at:n len:n :} len 0< len s STR:LEN at - > or if false exit then
+   s at len + WINDOW {: w:str :} w w 0 PAST-SPACE s" endstream" HOLDS? ;
+: DATA-AT ( ^CURSOR:cursor -- n )
+   {: c:^ :} c s" stream" EXPECT c WHOLE c CURSOR:POSITION DATA-START dup 0< if E-SYNTAX throw then ;
 : STREAM-DATA ( ^CURSOR:cursor n -- str )
-   {: c:^ len:n :} c s" stream" EXPECT
-   c CURSOR:NEXT dup 13 = if drop c CURSOR:NEXT then 10 <> if E-SYNTAX throw then
-   c len CURSOR:TAKE c s" endstream" EXPECT c s" endobj" EXPECT ;
+   {: c:^ len:n :} c WHOLE {: s:str :} c DATA-AT {: at:n :}
+   s at len LENGTH-HOLDS? 0= if E-SYNTAX throw then s at len STR:SLICE ;
 : STREAM-XREF ( ^CURSOR:cursor ^index ^directory ^ARENA:arena -- )
    {: c:^ ix:^ d:^ a:^ :}
    c INTEGER drop c INTEGER 65535 > if E-SYNTAX throw then c s" obj" EXPECT
@@ -924,11 +942,6 @@ STRUCTURE finder OPAQUE DERIVE addr
    from begin dup s STR:LEN < while {: at:n :} at PAUSE-AT
       s from at MARK-AT {: mark:n :} mark 0 >= if mark f FINDER-MARK ! mark exit then at 1+
    repeat dup f FINDER-MARK ! ;
-\ The byte after the end of the line in which the word stream stands.
-: DATA-START ( str n -- n )
-   {: s:str at:n :} s at PEEK-AT 13 = if at 1+ else at then {: eol:n :}
-   s eol PEEK-AT 10 = if eol 1+ else eol then ;
-: ENDS-AT? ( str n -- bool ) {: s:str at:n :} s s at DATA-START s" endstream" HOLDS? ;
 : CLOSED-AT? ( str n -- bool )
    {: s:str at:n :} s at s" endstream" HOLDS? if true else s at s" endobj" HOLDS? then ;
 \ Where a stream of no known length ends: the next endstream, or the endobj
@@ -957,7 +970,7 @@ STRUCTURE finder OPAQUE DERIVE addr
 \ endstream stands there, else at STREAM-END. With none left it is no stream.
 : PAST-STREAM ( ^finder n -- n )
    {: f:^ at:n :} f FINDER-SOURCE @ {: s:str :} f LENGTH-OF {: len:n :}
-   len 0 >= len s STR:LEN at - <= and if s at len + ENDS-AT? if at len + exit then then
+   s at len LENGTH-HOLDS? if at len + exit then
    f FINDER-ENDLESS @ if at exit then
    s at STREAM-END {: end:n :} end s STR:LEN < if end exit then true f FINDER-ENDLESS ! at ;
 : FOUND-FIELD ( str str ^finder -- )
@@ -981,7 +994,8 @@ STRUCTURE finder OPAQUE DERIVE addr
    s body f body NEXT-MARK body - STR:SLICE c CURSOR:INIT
    c TEXT s" <<" STR:= 0= if exit then c 0 CURSOR:SEEK
    c [: f FOUND-FIELD ;] DICT-EACH f KIND-FOUND body c CURSOR:POSITION + f FINDER-NEXT !
-   c TEXT s" stream" STR:= if f s body c CURSOR:POSITION + DATA-START PAST-STREAM f FINDER-NEXT ! then ;
+   c TEXT s" stream" STR:= if s body c CURSOR:POSITION + DATA-START {: at:n :}
+      at 0 >= if f at PAST-STREAM f FINDER-NEXT ! then then ;
 \ What reading a damaged file throws.
 : DAMAGE? ( n -- bool )
    {: code:n :} code E-SYNTAX = code E-XREF-FORM = or code E-REFERENCE = or
@@ -1046,19 +1060,34 @@ STRUCTURE finder OPAQUE DERIVE addr
       e ENTRY-KIND @ 0= if NULLABLE:NONE exit then then
    ix FIND-PLAIN ix INDEX-PLAIN @ num SEARCH {: at:n :} at 0< if NULLABLE:NONE exit then
    ix INDEX-PLAIN @ at VEC:AT {: e:^ :} e ENTRY-GENERATION @ gen = if e NULLABLE:SOME else NULLABLE:NONE then ;
+\ The value of /Length, or -1 when it is none.
+: LENGTH-N ( str -- n ) {: raw:str :} raw DIGITS? raw STR:LEN 19 < and if raw UNSIGNED else -1 then ;
+\ The data of the object E, whose word stream the cursor stands before. When
+\ its length is wrong it ends at the next endstream, as Poppler and qpdf take
+\ it, and the end of line before that is none of it. This is asked only of an
+\ object that stands in no other's stream, so that no two share their bytes.
+: RAW-DATA ( ^index ^entry ^CURSOR:cursor n -- str )
+   {: ix:^ e:^ c:^ len:n :} ix INDEX-SOURCE @ {: s:str :} c DATA-AT {: at:n :}
+   s at len LENGTH-HOLDS? if s at len STR:SLICE exit then
+   ix FIND-PLAIN ix INDEX-PLAIN @ {: es:^ :} es e ENTRY-NUMBER @ SEARCH {: k:n :}
+   k 0< if E-SYNTAX throw then es k VEC:AT ENTRY-OFFSET @ e ENTRY-OFFSET @ <> if E-SYNTAX throw then
+   s at STREAM-END {: end:n :} end s STR:LEN = if E-SYNTAX throw then
+   end at > if s end 1- AT 10 = if end 1- else end then else end then {: cut:n :}
+   cut at > if s cut 1- AT 13 = if cut 1- else cut then else cut then at - {: size:n :}
+   s at size STR:SLICE ;
 : PRESENT ( nullable<entry> -- ^entry ) MATCH nullable none OF E-REFERENCE throw ENDOF some OF ENDOF ;MATCH ;
 STRUCTURE stream-fields OPAQUE DERIVE addr
    FIELD length str
    FIELD filter str
    FIELD parms str
 ;STRUCTURE
-: ONCE! ( str ^str -- )
-   {: value:str slot:^ :} slot @ STR:LEN 0<> if E-SYNTAX throw then value slot ! ;
+\ Of a key given twice the last value holds, here and in every dictionary, as
+\ Poppler and qpdf read it.
 : STREAM-FIELD ( str str ^stream-fields -- )
    {: key:str value:str f:^ :}
-   key s" /Length" NAME= if value f STREAM-FIELDS-LENGTH ONCE! exit then
-   key s" /Filter" NAME= if value f STREAM-FIELDS-FILTER ONCE! exit then
-   key s" /DecodeParms" NAME= if value f STREAM-FIELDS-PARMS ONCE! then ;
+   key s" /Length" NAME= if value f STREAM-FIELDS-LENGTH ! exit then
+   key s" /Filter" NAME= if value f STREAM-FIELDS-FILTER ! exit then
+   key s" /DecodeParms" NAME= if value f STREAM-FIELDS-PARMS ! then ;
 STRUCTURE object-stream-fields OPAQUE DERIVE addr
    FIELD stream stream-fields
    FIELD kind str
@@ -1067,9 +1096,9 @@ STRUCTURE object-stream-fields OPAQUE DERIVE addr
 ;STRUCTURE
 : OBJECT-STREAM-FIELD ( str str ^object-stream-fields -- )
    {: key:str value:str f:^ :}
-   key s" /Type" NAME= if value f OBJECT-STREAM-FIELDS-KIND ONCE! exit then
-   key s" /N" NAME= if value f OBJECT-STREAM-FIELDS-COUNT ONCE! exit then
-   key s" /First" NAME= if value f OBJECT-STREAM-FIELDS-FIRST ONCE! exit then
+   key s" /Type" NAME= if value f OBJECT-STREAM-FIELDS-KIND ! exit then
+   key s" /N" NAME= if value f OBJECT-STREAM-FIELDS-COUNT ! exit then
+   key s" /First" NAME= if value f OBJECT-STREAM-FIELDS-FIRST ! exit then
    key s" /Encrypt" NAME= if value s" null" STR:= 0= if E-ENCRYPTED throw then exit then
    key value f OBJECT-STREAM-FIELDS-STREAM STREAM-FIELD ;
 \ A value of an object stream's own dictionary. A reference there names no
@@ -1104,7 +1133,7 @@ STRUCTURE object-stream-fields OPAQUE DERIVE addr
    ix e c RAW-OBJECT c [: f OBJECT-STREAM-FIELD ;] DICT-EACH
    ix f OBJECT-STREAM-FIELDS-KIND @ value RAW-RESOLVED s" /ObjStm" NAME= 0= if E-XREF-FORM throw then
    f OBJECT-STREAM-FIELDS-STREAM {: s:^ :}
-   c ix s STREAM-FIELDS-LENGTH @ value RAW-RESOLVED UNSIGNED STREAM-DATA {: raw:str :}
+   ix e c ix s STREAM-FIELDS-LENGTH @ value RAW-RESOLVED LENGTH-N RAW-DATA {: raw:str :}
    ix s STREAM-FIELDS-PARMS @ c value OBJECT-STREAM-PARMS
    ix s STREAM-FIELDS-FILTER @ value FLATE? if raw a scratch DECODING else raw then
    ix f OBJECT-STREAM-FIELDS-COUNT @ value RAW-RESOLVED UNSIGNED
@@ -1275,7 +1304,7 @@ public
       name s" >>" STR:= if found exit then
       name STR:LEN 0= if E-SYNTAX throw then
       c VALUE {: value:str :}
-      name key NAME= if found STR:LEN 0<> if E-SYNTAX throw then value else found then
+      name key NAME= if value else found then
    again ;
 
 private
@@ -1333,26 +1362,13 @@ private
 : INHERITABLE! ( ^index str ^CURSOR:cursor ^str -- )
    {: ix:^ value:str c:^ slot:^ :}
    ix value c RESOLVE c TEXT s" null" STR:= 0= if value slot ! then ;
-STRUCTURE catalog OPAQUE DERIVE addr
-   FIELD pages reference
-   FIELD typed bool
-;STRUCTURE
-: CATALOG-FIELD ( str str ^index ^catalog ^CURSOR:cursor -- )
-   {: key:str value:str ix:^ cat:^ c:^ :}
-   key s" /Type" NAME= if cat CATALOG-TYPED @ if E-SYNTAX throw then
-      ix value c RESOLVED s" /Catalog" NAME= 0= if E-SYNTAX throw then true cat CATALOG-TYPED ! exit then
-   key s" /Pages" NAME= if cat CATALOG-PAGES @ PDF-REFERENCE:UNMAKE drop 0<> if E-SYNTAX throw then
-      value c REF-VALUE cat CATALOG-PAGES ! then ;
-: PAGE-ROOT ( ^index ^CURSOR:cursor ^CURSOR:cursor ^ARENA:arena -- reference )
-   {: ix:^ c:^ value:^ a:^ :}
-   a ARENA:ALLOCATOR [type] catalog ALLOC:NEW {: cat:^ :}
-   ix ix ROOT c OBJECT c [: ix cat value CATALOG-FIELD ;] DICT-EACH
-   cat CATALOG-PAGES @ PDF-REFERENCE:UNMAKE drop 0= cat CATALOG-TYPED @ 0= or if E-SYNTAX throw then
-   cat CATALOG-PAGES @ ;
+\ The catalog is the trailer's /Root whatever its /Type says.
+: PAGE-ROOT ( ^index ^CURSOR:cursor ^CURSOR:cursor -- reference )
+   {: ix:^ c:^ value:^ :} ix ix ROOT c OBJECT ix c VALUE s" /Pages" c MEMBER value REF-VALUE ;
 : PAGE-FIELD ( str str ^index ^page-frame ^CURSOR:cursor -- )
    {: key:str value:str ix:^ f:^ c:^ :} f PAGE-FRAME-VIEW {: p:^ :}
-   key s" /Type" NAME= if ix value c RESOLVED f PAGE-FRAME-TYPE ONCE! exit then
-   key s" /Kids" NAME= if value f PAGE-FRAME-LIST ONCE! exit then
+   key s" /Type" NAME= if ix value c RESOLVED f PAGE-FRAME-TYPE ! exit then
+   key s" /Kids" NAME= if value f PAGE-FRAME-LIST ! exit then
    value s" null" STR:= if exit then
    key s" /Resources" NAME= if ix value c p PDF-PAGE:RESOURCES INHERITABLE! exit then
    key s" /MediaBox" NAME= if ix value c p PDF-PAGE:MEDIA-BOX INHERITABLE! exit then
@@ -1382,7 +1398,7 @@ STRUCTURE catalog OPAQUE DERIVE addr
    0 0 PDF-REFERENCE:MAKE 0 0 s" " s" " s" " s" " s" " PDF-PAGE:MAKE ;
 : DECLARED-IN ( ^index ^ARENA:arena -- n )
    {: ix:^ a:^ :} a CURSOR-IN {: c:^ :}
-   ix ix c a CURSOR-IN a PAGE-ROOT c OBJECT c VALUE {: dict:str :}
+   ix ix c a CURSOR-IN PAGE-ROOT c OBJECT c VALUE {: dict:str :}
    ix ix dict s" /Count" c MEMBER c RESOLVED UNSIGNED ;
 public
 \ The count the root node says it has, which a file can say wrong: PAGES-EACH
@@ -1454,7 +1470,7 @@ STRUCTURE page-walk DERIVE addr
    w kid f PAGE-FRAME-VIEW @ f PAGE-FRAME-PLACE @ 1+ ENTER ;
 : PAGES-IN ( ^index [ ^page -- ] ^ARENA:arena -- n )
    {: ix:^ sink a:^ :} ix a NEW-WALK {: w:^ :} w PAGE-WALK-STACK @ {: stack:^ :}
-   w ix w PAGE-WALK-CURSOR @ w PAGE-WALK-VALUE @ a PAGE-ROOT EMPTY-PAGE 0 ENTER
+   w ix w PAGE-WALK-CURSOR @ w PAGE-WALK-VALUE @ PAGE-ROOT EMPTY-PAGE 0 ENTER
    stack VEC:COUNT 0= if E-SYNTAX throw then
    begin stack VEC:COUNT 0<> while
       stack STACK-LAST {: f:^ :}
@@ -1475,11 +1491,6 @@ public
    {: ix:^ sink :} ARENA:NEW {: a:^ :}
    [: ix sink a PAGES-IN ;] [: a ARENA:RELEASE ;] finally ;
 private
-: STREAM-LENGTH ( ^index str ^CURSOR:cursor -- n )
-   {: ix:^ raw:str c:^ :}
-   raw DIGITS? if raw UNSIGNED exit then
-   raw c REF-VALUE {: ref:reference :}
-   ix ref c OBJECT c INTEGER ;
 : FILTER-ID ( str -- n )
    {: name:str :}
    name s" /FlateDecode" NAME= if 1 exit then
@@ -1530,10 +1541,10 @@ public
    {: ix:^ ref:reference a:^ :}
    a CURSOR-IN {: c:^ :} a CURSOR-IN {: value:^ :}
    a ARENA:ALLOCATOR [type] stream-fields ALLOC:NEW {: f:^ :}
-   ix ref c OBJECT
-   c [: f STREAM-FIELD ;] DICT-EACH
-   ix f STREAM-FIELDS-LENGTH @ value STREAM-LENGTH {: len:n :}
-   c len STREAM-DATA
+   ix ref PLACE {: at:n :} at 0< if E-SYNTAX throw then
+   ix at PLACE-ENTRY {: e:^ :} e ENTRY-KIND @ 2 = if E-SYNTAX throw then
+   ix e c RAW-OBJECT c [: f STREAM-FIELD ;] DICT-EACH
+   ix e c ix f STREAM-FIELDS-LENGTH @ value RESOLVED LENGTH-N RAW-DATA
    ix f STREAM-FIELDS-FILTER @ value RESOLVED ix f STREAM-FIELDS-PARMS @ value RESOLVED ;
 public
 \ The exact encoded bytes, then the values of /Filter and /DecodeParms, empty
