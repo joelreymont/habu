@@ -1612,6 +1612,19 @@ EXPORT PDF-FONT:FONT-WRITE
    doc s" XYC" s" 65 X 0 500 66 Y 500 600 67 C 1100 700 " a GLYPHS=
    s" BT /F1 10 Tf <41> Tj ET" s" /WinAnsiEncoding /ToUnicode /Identity-H" a ENCODED-FONT s" A" s" 65 A 0 500 " a GLYPHS=
    s" BT /F1 10 Tf <41> Tj ET" s" /WinAnsiEncoding /ToUnicode 8 0 R" a ENCODED-FONT s" A" s" 65 A 0 500 " a GLYPHS= ;
+\ A held font that leaves out an entry its widths need takes them from its
+\ program: in DejaVu Sans A, B and C are 1401, 1405 and 1430 units of 2048 wide.
+: UNSTATED-WIDTHS ( ^ARENA:arena str -- )
+   {: a:^ key:str :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: font:^ :}
+   s" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" dup FS:FILE? 0= if drop s" /usr/share/fonts/TTF/DejaVuSans.ttf" then font FS:READ-FILE+ TTRUE
+   font VEC:BYTES 32 s" /WinAnsiEncoding" ABC$ s" " a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT {: doc:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: gone:^ :} key gone VEC:APPEND gone 1 VEC:AT 88 swap c!
+   doc VEC:BYTES key gone VEC:BYTES PDF-FIXTURE:RENAME
+   doc s" ABC" s" 65 A 0 684 66 B 684 686 67 C 1370 698 " a GLYPHS= ;
+: UNSTATED-CASES ( ^ARENA:arena -- )
+   {: a:^ :} s" a held font without widths" T-LABEL
+   a s" /Widths" UNSTATED-WIDTHS a s" /FirstChar" UNSTATED-WIDTHS a s" /LastChar" UNSTATED-WIDTHS ;
 \ A code nothing names keeps its glyph, without text.
 : UNMAPPED-BARE ( ^ARENA:arena -- )
    {: a:^ :}
@@ -1644,7 +1657,7 @@ EXPORT PDF-FONT:FONT-WRITE
       true s" /FontFile" fields a PDF-FIXTURE:POSTSCRIPT-DOCUMENT
       s" ZA" s" 65 Z 0 500 68  500 500 66 A 1000 500 " a GLYPHS= ;
 : UNMAPPED-CASES ( -- )
-   ARENA:NEW {: a:^ :} [: a UNMAPPED-NAMED [: a DAMAGED-MAPS ;] T-CASE a UNMAPPED-BARE a UNMAPPED-CID ;] [: a ARENA:RELEASE ;] finally ;
+   ARENA:NEW {: a:^ :} [: a UNMAPPED-NAMED [: a DAMAGED-MAPS ;] T-CASE [: a UNSTATED-CASES ;] T-CASE a UNMAPPED-BARE a UNMAPPED-CID ;] [: a ARENA:RELEASE ;] finally ;
 : POSTSCRIPT-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena n str -- )
    {: ix:^ page:^ a:^ gid:n text:str :} ix page a PDF-FONT:OPEN {: fonts:^ :}
    [: ix page a 65 gid text fonts EXACT-CMAP-PAGE ;] [: fonts PDF-FONT:CLOSE ;] finally ;

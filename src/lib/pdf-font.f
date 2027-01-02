@@ -242,13 +242,17 @@ private
    up PDF:REAL {: ascent:r :} down PDF:REAL {: descent:r :}
    ascent descent f< if PDF:E-SYNTAX throw then
    ascent p FACE-ASCENT ! descent p FACE-DESCENT ! true p FACE-METRICS ! ;
+\ The widths a font states agree with its program's (ISO 32000-2 9.2.4), so a
+\ font that leaves out one of the three entries takes them all from there, by
+\ ENSURE-WIDTHS: a width without its first code belongs to no letter. A Type 3
+\ font has no program.
 : WIDTHS ( str ^face ^fonts -- )
    {: dict:str p:^ f:^ :}
    dict s" /FirstChar" f VALUE {: first:str :}
    dict s" /LastChar" f VALUE {: last:str :}
    dict s" /Widths" f LOOK {: widths:str :}
-   first STR:LEN 0= last STR:LEN 0= and widths STR:LEN 0= and p FACE-STANDARD-FILE @ STR:LEN 0<> and if exit then
-   first STR:LEN 0= last STR:LEN 0= or widths STR:LEN 0= or if PDF:E-STREAM-FORM throw then
+   first STR:LEN 0= last STR:LEN 0= or widths STR:LEN 0= or if
+      p FACE-STANDARD-FILE @ STR:LEN 0= p FACE-SIMPLE @ 0= and if PDF:E-STREAM-FORM throw then exit then
    first PDF:UNSIGNED {: lo:n :} last PDF:UNSIGNED {: hi:n :}
    lo hi > hi 255 > or if PDF:E-SYNTAX throw then
    lo p FACE-FIRST !
@@ -956,9 +960,17 @@ private
          then
       ENDOF
    ;MATCH ;
+\ The advances of a held font's program.
+: HELD-WIDTHS ( ^face ^fonts -- )
+   {: p:^ f:^ :} p f GEOMETRY MATCH option none OF PDF:E-STREAM-FORM throw ENDOF some OF ENDOF ;MATCH {: native:FONT:font :}
+   f FONTS-OWNER @ ARENA:ALLOCATOR 256 [type] r VEC:NEW-N {: widths:^ :}
+   256 0 ?do p i GID if native swap FONT:GLYPH-ADVANCE if
+         {: advance:n units:n :} advance s>f 1000.0 f* units s>f f/ widths i VEC:AT !
+      else 2drop then else drop then loop
+   0 p FACE-FIRST ! widths p FACE-WIDTHS ! ;
 : ENSURE-WIDTHS ( ^face ^fonts -- )
    {: p:^ f:^ :} p FACE-COMPOSITE @ p FACE-WIDTHS @ NULL-PTR <> or if exit then
-   p FACE-STANDARD-FILE @ STR:LEN 0= if PDF:E-STREAM-FORM throw then
+   p FACE-STANDARD-FILE @ STR:LEN 0= if p f HELD-WIDTHS exit then
    p f GEOMETRY MATCH option none OF PDF:E-STREAM-FORM throw ENDOF some OF ENDOF ;MATCH {: native:FONT:font :}
    f FONTS-STANDARD @ p FACE-STANDARD @ VEC:AT {: shared:^ :}
    p FACE-STANDARD-ENCODING @ 0= if shared STANDARD-FACE-ANSI-WIDTHS
