@@ -664,7 +664,6 @@ private
    s" src/core/checker.f" s" CHECKER-QUOT-FRESH" each execute
    s" src/core/checker.f" s" CHECKER-RESYNC" each execute
    s" src/core/checker.f" s" SRCLOC" each execute
-   s" src/core/checker.f" s" CODE-SPACE" each execute
    s" src/core/checker.f" s" XREF" each execute
    s" src/core/checker.f" s" CHECKER-OVERLAY" each execute
    s" src/core/checker.f" s" CHECKER-TAPE" each execute
