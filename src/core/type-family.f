@@ -456,8 +456,10 @@ variable TF-PK-N   0 TF-PK-N !
 21 cells constant TF.SEAL-OFF
 \ TF.BYTES: a product's storage size in bytes, whole cells; 0 for any other kind.
 22 cells constant TF.BYTES-OFF
+\ TF.FIELDS: the newest field record the family itself owns, its id + 1 (PF-OWNED).
+23 cells constant TF.FIELDS-OFF
 
-23 cells constant TF-REC
+24 cells constant TF-REC
 
 : TF.PKG-OFF ( ^a -- ^a ) TF.PKG-OFF-AT + ;
 : TF.PKG-U ( ^a -- ^a ) TF.PKG-U-OFF + ;
@@ -484,6 +486,7 @@ variable TF-PK-N   0 TF-PK-N !
 : TF.FILE ( ^a -- ^a ) TF.FILE-OFF + ;
 : TF.SEAL ( ^a -- ^a ) TF.SEAL-OFF + ;
 : TF.BYTES ( ^a -- ^a ) TF.BYTES-OFF + ;
+: TF.FIELDS ( ^a -- ^a ) TF.FIELDS-OFF + ;
 
 
 \ Each boot store holds the built-in families this file declares, so a written
@@ -815,6 +818,7 @@ EXPORT BOOT:TYPES-WL
    0 r TF.OPAQUE !
    0 r TF.ENTRY !
    0 r TF.AT-NAME !
+   0 r TF.FIELDS !
    REQUIRES:FILE@ r TF.FILE !
    REQUIRES:SEAL@ r TF.SEAL !
    id TFX-ADD                             \ the record's tail is written: it can be found now
@@ -839,8 +843,10 @@ NOMINAL-PROVIDER
 7 cells constant SV.CTOR-NAME-OFF
 8 cells constant SV.CTOR-PKG-OFF-AT
 9 cells constant SV.CTOR-PKG-U-OFF
+\ SV.FIELDS: the variant's newest field record, its id + 1 (PF-OWNED).
+10 cells constant SV.FIELDS-OFF
 
-10 cells constant SUMV-REC
+11 cells constant SUMV-REC
 
 : SV.FAM ( ^a -- ^a ) SV.FAM-OFF + ;
 : SV.NAME-OFF ( ^a -- ^a ) SV.NAME-OFF-AT + ;
@@ -852,6 +858,7 @@ NOMINAL-PROVIDER
 : SV.CTOR-NAME ( ^a -- ^a ) SV.CTOR-NAME-OFF + ;
 : SV.CTOR-PKG-OFF ( ^a -- ^a ) SV.CTOR-PKG-OFF-AT + ;
 : SV.CTOR-PKG-U ( ^a -- ^a ) SV.CTOR-PKG-U-OFF + ;
+: SV.FIELDS ( ^a -- ^a ) SV.FIELDS-OFF + ;
 
 
 4 constant SUMV-CAP-INIT
@@ -1162,6 +1169,7 @@ private
    tag r SV.TAG !   sc 0= IF 0 ELSE ss THEN r SV.SCH-START !
    sc r SV.SCH-COUNT !   pc r SV.PAYCELLS !
    0 r SV.CTOR-NAME !   0 r SV.CTOR-PKG-OFF !   0 r SV.CTOR-PKG-U !
+   0 r SV.FIELDS !
    id VNX-PUSH   SUMV-N @ VNX-HI !
    TFM-EPOCH+
    id ;
@@ -1304,8 +1312,10 @@ private
 \ PF.ACCESSOR-NAME: the name of the field's generated accessor (GEN-NAME!), 0
 \ when it has none.
 11 cells constant PF.ACCESSOR-NAME-OFF
+\ PF.OLDER: the owner's field record before this one, its id + 1 (PF-OWNED).
+12 cells constant PF.OLDER-OFF
 
-12 cells constant PF-REC
+13 cells constant PF-REC
 : PF.FAM ( ^a -- ^a ) PF.FAM-OFF + ;
 : PF.VAR ( ^a -- ^a ) PF.VAR-OFF + ;
 : PF.NAME-OFF ( ^a -- ^a ) PF.NAME-OFF-AT + ;
@@ -1319,6 +1329,7 @@ private
 : PF.FLAGS ( ^a -- ^a ) PF.FLAGS-OFF + ;
 
 : PF.ACCESSOR-NAME ( ^a -- ^a ) PF.ACCESSOR-NAME-OFF + ;
+: PF.OLDER ( ^a -- ^a ) PF.OLDER-OFF + ;
 
 16 constant PF-CAP-INIT            \ holds the built-ins' fields (TF-CAP-INIT)
 variable PF-CAP-V   PF-CAP-INIT PF-CAP-V !
@@ -1370,112 +1381,47 @@ PF-REC CELL / constant PF-REC-CELLS   \ product-field record stride, in cells
 
 : PF-N@ ( -- n ) PF-COMMIT-N @ ;
 
-\ --- field owner index (FVX). Every question about one owner's fields (is this
-\ name taken, does this layout overlap, what is this variant's payload) wants
-\ the records of one (family, variant) pair; an ENUM asks once per field or
-\ variant, so a store walk is quadratic. Records chain by the hash of their owner;
-\ a bucket can hold other owners' records, so a reader keeps only its owner's.
-\ Chains run newest first. VNX's discipline: PF-ADD pushes each record in id order,
-\ PF-REWIND pops retired records newest first while their owner cells are intact.
-\ Buckets and links are process-local: a capture drops them, and a capacity
-\ change or a store moved outside those seams rebuilds them.
+\ --- an owner's fields. Every question about one owner's fields (is this name
+\ taken, does this layout overlap, what is this variant's payload) wants the
+\ records of one (family, variant) pair, and asks them at each use of the type.
+\ So the owner's own record holds its newest field and each field the one
+\ before it: the cost is that owner's fields, whatever other types are declared.
+\ A link is a record id + 1, 0 for none. PF-ADD pushes and PF-REWIND pops, each
+\ in id order.
 
-32 constant FVX-SLOTS-INIT              \ power of two; grown to keep load <= 1/2
-variable FVX-SLOTS-V   FVX-SLOTS-INIT FVX-SLOTS-V !
-: FVX-SLOTS ( -- n ) FVX-SLOTS-V @ ;
-create FVX-B-BOOT   FVX-SLOTS-INIT cells allot
-PERSISTED-TABLE-BASE FVX-B-P   FVX-B-BOOT FVX-B-P !
-create FVX-L-BOOT   PF-CAP-INIT cells allot
-PERSISTED-TABLE-BASE FVX-L-P   FVX-L-BOOT FVX-L-P !
-variable FVX-LCAP   PF-CAP-INIT FVX-LCAP !   \ records the link array holds
-variable FVX-READY   0 FVX-READY !
-variable FVX-HI      0 FVX-HI !      \ PF-N the chains cover
-variable FVX-CAP     0 FVX-CAP !     \ PF-CAP the buckets were sized for
+\ The cell holding the newest field of a family, or of its variant var.
+: PF-OWNED ( n n -- ^n ) {: fam:n var:n :}
+   var PF-NO-VARIANT = IF fam TF-REC@ TF.FIELDS EXIT THEN
+   var SUMV-REC@ SV.FIELDS ;
 
-: FVX-BKT ( n -- ^n ) {: slot:n :}   \ bucket head: record id + 1, 0 = empty
-   slot cells FVX-B-P @ + ;
-: FVX-LINK ( n -- ^n ) {: id:n :}    \ next record id + 1 in the record's bucket
-   id cells FVX-L-P @ + ;
+: PF-OLDER@ ( n -- n ) 1 - PF-REC@ PF.OLDER @ ;   \ the link after a nonzero link
 
-: FVX-HASH ( n n -- n ) {: fam:n var:n :}
-   FNV:BASIS fam FNV:STEP var FNV:STEP
-   FVX-SLOTS 1 - and ;
+\ Makes written record id its owner's newest.
+: PF-PUSH ( n -- ) {: id:n :}
+   id PF-FAM@ id PF-VAR@ PF-OWNED {: newest:^ :}
+   newest @ id PF-REC@ PF.OLDER !
+   id 1 + newest ! ;
 
-: PF-OWNER? ( n n ^n -- bool ) {: fam:n var:n r:^ :}
-   r PF.FAM @ fam = r PF.VAR @ var = and ;
+\ A retired owner's record is scrubbed before its fields rewind.
+: PF-OWNER-LIVE? ( n -- bool ) {: id:n :}
+   id PF-VAR@ dup PF-NO-VARIANT = IF drop id PF-FAM@ TFAM-N @ < EXIT THEN
+   SUMV-N @ < ;
 
-: FVX-ID-BKT ( n -- ^n ) {: id:n :}
-   id PF-REC@ {: r:^ :}
-   r PF.FAM @ r PF.VAR @ FVX-HASH FVX-BKT ;
+\ Takes its owner's newest record id off a live owner.
+: PF-POP ( n -- ) {: id:n :}
+   id PF-OWNER-LIVE? 0= IF EXIT THEN
+   id PF-REC@ PF.OLDER @  id PF-FAM@ id PF-VAR@ PF-OWNED ! ;
 
-: FVX-PUSH ( n -- ) {: id:n :}
-   id FVX-ID-BKT {: b:^ :}
-   b @ id FVX-LINK !
-   id 1 + b ! ;
-
-: FVX-POP ( n -- ) {: id:n :}
-   id FVX-ID-BKT {: b:^ :}
-   id FVX-LINK @ b ! ;
-
-\ The links follow the field store's capacity and the buckets keep the load
-\ factor at or below one half. Both only ever grow: PF-CAP never shrinks.
-: FVX-RESIZE ( -- )
-   PF-CAP FVX-CAP !
-   PF-CAP FVX-LCAP @ > IF
-      FVX-L-P  FVX-LCAP @ cells  PF-CAP cells  GROW
-      PF-CAP FVX-LCAP !
-   THEN
-   FVX-SLOTS-INIT BEGIN dup PF-CAP 2 * < WHILE 2 * REPEAT {: need:n :}
-   need FVX-SLOTS <= IF EXIT THEN
-   FVX-B-P  FVX-SLOTS cells  need cells  GROW
-   need FVX-SLOTS-V ! ;
-
-: FVX-BUILD ( -- )
-   FVX-RESIZE
-   FVX-B-P @ 0 FVX-SLOTS ARENA-CELLS-ZERO
-   0 BEGIN dup PF-N @ < WHILE dup FVX-PUSH 1 + REPEAT drop
-   PF-N @ FVX-HI !
-   -1 FVX-READY ! ;
-
-\ Three cell reads on every lookup: built, covering exactly the live records, and
-\ sized for the store's current capacity.
-: FVX-ENSURE ( -- )
-   FVX-READY @ 0=
-   PF-N @ FVX-HI @ <> or
-   FVX-CAP @ PF-CAP <> or IF FVX-BUILD THEN ;
-
-\ Pops records [newn, PF-N) before PF-N rewinds to newn, newest first. Chains that
-\ no longer cover exactly the live records are dropped for a rebuild instead.
-\ Scopes and loads restore last saved first, so newn never lies above PF-N.
-: FVX-RETIRE ( n -- ) {: newn:n :}
-   FVX-READY @ 0= IF EXIT THEN
-   FVX-HI @ PF-N @ <> IF 0 FVX-READY ! EXIT THEN
-   PF-N @ 1 -
-   BEGIN dup newn >= WHILE dup FVX-POP 1 - REPEAT drop
-   newn FVX-HI ! ;
-
-\ One owner's records, newest first: FVX-FIRST answers the cursor of its bucket's
-\ newest record and FVX-NEXT the cursor after a cursor's record, each a record id + 1
-\ with 0 for the end. The cursor lives on the stack, so a reader may recurse
-\ into another owner's walk.
-: FVX-FIRST ( n n -- n ) {: fam:n var:n :}
-   FVX-ENSURE
-   fam var FVX-HASH FVX-BKT @ ;
-: FVX-NEXT ( n -- n ) 1 - FVX-LINK @ ;
-
-\ PF-LINK ( n -- ) : chain record id, which PF-ADD has written and is about to
-\ publish as PF-N's next value.
-: PF-LINK ( n -- ) {: id:n :}
-   FVX-ENSURE                             \ covers [0, id) and fits the capacity
-   id FVX-PUSH
-   id 1 + FVX-HI ! ;
+\ Pops records [newn, PF-N), newest first. Scopes and loads restore last saved
+\ first, so newn never lies above PF-N.
+: PF-RETIRE ( n -- ) {: newn:n :}
+   PF-N @ BEGIN dup newn > WHILE 1 - dup PF-POP REPEAT drop ;
 
 \ THE field store rewind: every restore puts the records back to a saved mark
 \ through here.
-\ The index pops the retired records before the scrub clears the owner cells it
-\ finds their buckets by.
+\ The retired records pop before the scrub clears their owners and links.
 : PF-REWIND ( n n -- ) {: pfn:n commitn:n :}
-   pfn FVX-RETIRE
+   pfn PF-RETIRE
    pfn PF-N @ <>  commitn PF-COMMIT-N @ <> or IF TFM-EPOCH+ THEN
    pfn PF-N @ PF-SCRUB                    \ scrub the records this rewind retires
    pfn PF-N !
@@ -1745,21 +1691,20 @@ variable TFM-CAP   TF-CAP-INIT TFM-CAP !   \ families TFM-P holds
 \ product family keeps positional schemas
 \ for its make/unmake variants. An all-empty family has no payload either way.
 
-\ A variant's named payload is the records of its owner chain (FVX) that sit inside
-\ its family's field slice. The chain can also hold the owner's records outside the
-\ slice, provisional ones included, which no reader counts; it runs newest
-\ first, so declaration order is counted back from its far end.
-: SUMV-SLICE-FIELD? ( n n n -- bool ) {: fam:n vid:n id:n :}
+\ A variant's named payload is its records (PF-OWNED) that sit inside its family's
+\ field slice: a declaration still open may have some outside it, which no
+\ reader counts. They run newest first, so declaration order is counted back
+\ from the far end.
+: SUMV-SLICE-FIELD? ( n n -- bool ) {: fam:n id:n :}
    fam TFAM-FLD-START@ {: base:n :}
-   id base <  id base fam TFAM-FLD-COUNT@ + >=  or IF RES-FALSE EXIT THEN
-   fam vid id PF-REC@ PF-OWNER? ;
+   id base >=  id base fam TFAM-FLD-COUNT@ + <  and ;
 
 : SUMV-SLICE-N ( n n -- n ) {: fam:n vid:n :}    \ the variant's records in the slice
-   0  fam vid FVX-FIRST
+   0  fam vid PF-OWNED @
    BEGIN dup 0 <> WHILE
       dup 1 - {: id:n :}
-      fam vid id SUMV-SLICE-FIELD? IF swap 1 + swap THEN
-      FVX-NEXT
+      fam id SUMV-SLICE-FIELD? IF swap 1 + swap THEN
+      PF-OLDER@
    REPEAT drop ;
 
 : SUMV-NAMED-FIELD ( n n -- n bool ) {: vid:n wanted:n :}
@@ -1773,14 +1718,14 @@ variable TFM-CAP   TF-CAP-INIT TFM-CAP !   \ families TFM-P holds
    count PF-COMMIT-N @ base - > IF 0 RES-FALSE EXIT THEN
    fam vid SUMV-SLICE-N wanted - 1 -             \ the variant's records newer than the wanted one
    dup 0 < IF drop 0 RES-FALSE EXIT THEN
-   fam vid FVX-FIRST
+   fam vid PF-OWNED @
    BEGIN dup 0 <> WHILE
       dup 1 - {: id:n :}
-      fam vid id SUMV-SLICE-FIELD? IF
+      fam id SUMV-SLICE-FIELD? IF
          over 0= IF 2drop id RES-TRUE EXIT THEN
          swap 1 - swap
       THEN
-      FVX-NEXT
+      PF-OLDER@
    REPEAT 2drop 0 RES-FALSE ;
 
 : SUM-NAMED-PAYLOAD? ( n -- bool ) {: fam:n :}
@@ -1807,11 +1752,11 @@ variable TFM-CAP   TF-CAP-INIT TFM-CAP !   \ families TFM-P holds
 : SUMV-PAYCELLS@ ( n -- n ) {: vid:n :}
    vid SUMV-NAMED-PAYLOAD? 0= IF vid SUMV-RAW-PAYCELLS@ EXIT THEN
    vid SUMV-FAM@ {: fam:n :}
-   0  fam vid FVX-FIRST
+   0  fam vid PF-OWNED @
    BEGIN dup 0 <> WHILE
       dup 1 - {: id:n :}
-      fam vid id SUMV-SLICE-FIELD? IF swap id PF-CELLS@ + swap THEN
-      FVX-NEXT
+      fam id SUMV-SLICE-FIELD? IF swap id PF-CELLS@ + swap THEN
+      PF-OLDER@
    REPEAT drop ;
 
 \ --- instantiated width. A schema application's width is its family's width at
@@ -1889,13 +1834,13 @@ defer TFAM-WIDTH-SLOT-FWD ( n n -- bool )   \ ( fam slot -- reads? ) forward ref
 \ and the cursor stays on the stack while a field's width recurses.
 : TFW-SUMV-NAMED ( n n n -- n ) {: vid:n base:n top:n :}
    vid SUMV-FAM@ {: fam:n :}
-   0  fam vid FVX-FIRST
+   0  fam vid PF-OWNED @
    BEGIN dup 0 <> WHILE
       dup 1 - {: id:n :}
-      fam vid id SUMV-SLICE-FIELD? IF
+      fam id SUMV-SLICE-FIELD? IF
          swap id PF-SCH@ SCHEMA-ROOT@ base top TFW-NODE + swap
       THEN
-      FVX-NEXT
+      PF-OLDER@
    REPEAT drop ;
 
 : TFW-SUM ( n n n -- n ) {: fam:n base:n top:n :}   \ tag + max variant payload width
@@ -1915,12 +1860,15 @@ defer TFAM-WIDTH-SLOT-FWD ( n n -- bool )   \ ( fam slot -- reads? ) forward ref
    fam TFAM-SUM? fam TFAM-ENUM? or IF fam base top TFW-SUM EXIT THEN
    1 ;
 
-\ A family with no parameter answers from its record, so a chain of closed
-\ families holding one another costs no walk. A parametric one is walked per
-\ frame.
+\ The declared width takes every parameter as one cell, so a family whose
+\ arguments are, one with none included, answers from its record; any other is
+\ walked per frame.
+: TFW-CELLS? ( n n -- bool ) {: base:n top:n :}
+   top base ?do i TFW@ 1 <> IF RES-FALSE unloop EXIT THEN loop
+   RES-TRUE ;
 : TFW-FAM-IMPL ( n n n -- n ) {: fam:n base:n top:n :}
-   fam TFAM-ARITY@ 0 > IF fam base top TFW-FAM-WALK EXIT THEN
-   fam TFAM-WIDTH@ ;
+   base top TFW-CELLS? IF fam TFAM-WIDTH@ EXIT THEN
+   fam base top TFW-FAM-WALK ;
 : TFW-FAM-INSTALL ( -- ) [: TFW-FAM-IMPL ;] is TFW-FAM ;
 TFW-FAM-INSTALL
 
@@ -1937,8 +1885,6 @@ TFW-FAM-INSTALL
    term idx 1 + count RECURSE
    w idx TFW! ;
 
-\ A closed family answers from its record; a parametric one is walked per
-\ instance.
 : TFAM-INST-WIDTH@ ( n -- n ) {: term:n :}      \ instantiated logical width of a resolved layout term
    term PARAM>FAM {: fam:n :}
    fam TFAM-BOXED-OR-NICHE? IF 1 EXIT THEN
@@ -2291,18 +2237,18 @@ variable REACH-TOP   variable REACH-READER
    k REACH-MASK @ ;
 
 
-: PF-MATCH? ( n n str n -- bool ) {: fam:n var:n ns:str id:n :}
-   id PF-REC@ {: r:^ :}
-   fam var r PF-OWNER? 0= IF RES-FALSE EXIT THEN
-   r PF.NAME-OFF @ r PF.NAME-U @ TF-OFF$ ns STR:= ;
+\ The link of the owner's field named ns, 0 for none.
+: PF-NAMED ( n n str -- n ) {: fam:n var:n ns:str :}
+   fam var PF-OWNED @
+   BEGIN dup 0 <> WHILE
+      dup 1 - PF-NAME$ ns STR:= IF EXIT THEN
+      PF-OLDER@
+   REPEAT ;
 
-: PF-FIND ( n n str -- n bool ) {: fam:n var:n ns:str :}
-   0 BEGIN dup PF-COMMIT-N @ < WHILE
-      {: i:n :}
-      fam var ns i PF-MATCH? IF i RES-TRUE EXIT THEN
-      i 1 +
-   REPEAT drop
-   0 RES-FALSE ;
+\ A committed field's id.
+: PF-FIND ( n n str -- n bool )
+   PF-NAMED dup 0 <> over PF-COMMIT-N @ <= and IF 1 - RES-TRUE EXIT THEN
+   drop 0 RES-FALSE ;
 
 \ The most bytes a field reaches.
 $7FFFFFFFFFFFFFFF constant PF-MAX-N
@@ -2680,22 +2626,11 @@ defer TFAM-SCH-ROW-ARITY ( n n -- n )   \ ( owner rownode -- bad-idx ) forward r
 : TFAM-SCH-ROW-ARITY-INSTALL ( -- ) [: TFAM-SCH-ROW-ARITY-IMPL ;] is TFAM-SCH-ROW-ARITY ;
 TFAM-SCH-ROW-ARITY-INSTALL
 
-: PF-DUP? ( n n str -- bool ) {: fam:n var:n ns:str :}
-   fam var FVX-FIRST
-   BEGIN dup 0 <> WHILE
-      dup 1 - PF-REC@ {: r:^ :}
-      fam var r PF-OWNER? IF
-         r PF.NAME-OFF @ r PF.NAME-U @ TF-OFF$ ns STR:= IF drop RES-TRUE EXIT THEN
-      THEN
-      FVX-NEXT
-   REPEAT
-   drop RES-FALSE ;
-
 : PF-ADD ( n n str n n n n n n n -- )
    {: fam:n var:n ns:str sch:n slot:n cellsn:n boff:n bytesn:n al:n flags:n :}
    WRITE-WINDOW-CK
    ns PF-NAME-REQUIRE
-   fam var ns PF-DUP? IF E-TFAM-DUP throw THEN
+   fam var ns PF-NAMED 0 <> IF E-TFAM-DUP throw THEN
    PF-ENSURE
    ns TF-INTERN {: noff:n :}
    PF-N @ {: id:n :}
@@ -2705,7 +2640,7 @@ TFAM-SCH-ROW-ARITY-INSTALL
    slot r PF.SLOT !   cellsn r PF.CELLS !
    boff r PF.BYTE-OFF !   bytesn r PF.BYTES !
    al r PF.ALIGN !   flags r PF.FLAGS !   0 r PF.ACCESSOR-NAME !
-   id PF-LINK                       \ chain the record under its owner before publishing it
+   id PF-PUSH
    id 1 + PF-N !
    TFM-EPOCH+ ;
 
@@ -3229,7 +3164,6 @@ TFS-FAM-INSTALL
    0 GNX-RETIRE                          \ every generated name the pool holds is going
    0 TFX-READY !                         \ ... and every family record the tail index chains
    0 VNX-READY !                         \ ... and every record the variant tail index chains
-   0 FVX-READY !                         \ ... and every record the field owner index chains
    TFM-EPOCH+                            \ ... and every family a memoized fact describes
    0 TFAM-N @ ENTRIES-RETIRED
    0 TFAM-N @ TF-SCRUB   0 TF-STR-U @ TF-STR-SCRUB   0 TF-PK-N @ TF-PK-SCRUB
@@ -3268,7 +3202,7 @@ TFAM-RESET
    layn LAY-N ! ;
 
 \ A family mark: the counts a scope's or a load's cut moves back. A count moved
-\ back retires the records past it from PF-FIND and LAY-FIND, which scan [0,N).
+\ back retires the records past it from LAY-FIND, which scans [0,N).
 
 0 cells constant TFRB.TFAMN-OFF
 1 cells constant TFRB.STRU-OFF
@@ -5676,11 +5610,6 @@ VNX-HI 0 CELL-ENTRY+
 VNX-CAP 0 CELL-ENTRY+
 PF-A-P PF-CAP-V PF-REC PF-N STORE+
 PF-COMMIT-N PF-COMMIT-N @ CELL-ENTRY+
-FVX-B-P FVX-SLOTS-V CELL TABLE+
-FVX-L-P FVX-LCAP CELL TABLE+
-FVX-READY 0 CELL-ENTRY+
-FVX-HI 0 CELL-ENTRY+
-FVX-CAP 0 CELL-ENTRY+
 GNX-E-P GNX-CAP-V CELL GNX-N STORE+
 GNX-B-P GNX-SLOTS-V GNX-SLOT-BYTES TABLE+
 GNX-READY 0 CELL-ENTRY+

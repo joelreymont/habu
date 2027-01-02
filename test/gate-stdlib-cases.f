@@ -1341,6 +1341,13 @@ SUITE checker-completion
    test/checker-completion.f
 ;SUITE
 
+\ perf_event_open(2) is Linux's.
+HB-TARGET-LINUX? [if]
+SUITE checker-growth
+   test/checker-growth-test.f
+;SUITE
+[then]
+
 SUITE checker-dead-path
    test/checker-dead-path-suite.f
 ;SUITE
