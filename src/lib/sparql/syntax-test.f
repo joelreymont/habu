@@ -215,6 +215,11 @@ NAMES
       N-IRI s" http://h/d" PARSES-TO
    s" BASE <http://h/a/../b/c> BASE <?q> ASK { ?s <urn:p> <#f> }"
       N-IRI s" http://h/a/../b/c?q#f" PARSES-TO
+   s" a BASE resolved to a path that starts with // has an authority in its place" T-LABEL
+   s" BASE <s:/a/b> BASE <..//c/d> ASK { ?s <urn:p> <../e> }"
+      N-IRI s" s://c/e" PARSES-TO
+   s" BASE <s:/.//b/c/d> BASE <../> ASK { ?s <urn:p> <x> }"
+      N-IRI s" s://b/x" PARSES-TO
    s" a BASE resolved against another leaves a prefix before it as it was" T-LABEL
    s" BASE <http://h/a/b/> PREFIX p: <c> BASE <../d/> ASK { ?s <urn:p> p: }"
       N-IRI s" http://h/a/b/c" PARSES-TO ;
@@ -2606,6 +2611,77 @@ REJECTIONS
    s" BASE <" out VEC:APPEND  out s" s" n TIMES  s" ://h>" out VEC:APPEND
    out s"  BASE <//a>" n TIMES  s"  ASK { ?s ?p <x> }" out VEC:APPEND ;
 
+\ One name of each of n prefixes on a BASE long past another, which an
+\ unrelated one follows.
+: HIDDEN-BASE ( ^VEC:vector<u8> n -- )
+   {: out n:n :}
+   out n s" BASE" DECLARE-LONG  s"  BASE <" out VEC:APPEND  out s" a/" n TIMES
+   s" >" out VEC:APPEND  out n s"  PREFIX p" s" : <i/>" NUMBERS
+   s"  BASE <http://o/>" out VEC:APPEND  out n s"  p" s" :x" VALUES-TERMS ;
+
+\ One name of a prefix on each BASE of a chain.
+: PREFIX-CHAIN ( ^VEC:vector<u8> n -- )
+   {: out n:n :}
+   s" BASE <http://h/>" out VEC:APPEND
+   out n s"  BASE <b/> PREFIX p" s" : <i/>" NUMBERS
+   out n s"  p" s" :x" VALUES-TERMS ;
+
+\ And on each of n that leave a long one at its last segment.
+: PREFIX-SIBLINGS ( ^VEC:vector<u8> n -- )
+   2dup s" BASE" DECLARE-LONG
+   2dup s"  BASE <../b/> PREFIX p" s" : <i/>" NUMBERS
+   s"  p" s" :x" VALUES-TERMS ;
+
+\ References up from a BASE that ends in a segment of 2n letters.
+: LONG-SEGMENT ( ^VEC:vector<u8> n -- )
+   {: out n:n :}
+   s" BASE <http://h/" out VEC:APPEND  out s" aa" n TIMES  s" />" out VEC:APPEND
+   out n s"  <../x" s" >" VALUES-TERMS ;
+
+\ Each number i before n between the first two texts and the last two.
+: PAIRS ( ^VEC:vector<u8> n str str str -- )
+   {: out n:n first:str second:str last:str :}
+   n 0 ?do
+      first out VEC:APPEND  i FMT:INT$ out VEC:APPEND
+      second out VEC:APPEND  i FMT:INT$ out VEC:APPEND  last out VEC:APPEND
+   loop ;
+
+\ A long IRI as a prefix and the BASE, and a longer one as another prefix; n
+\ names of each prefix, then the same IRIs as references.
+: THREE-HEADS ( ^VEC:vector<u8> n -- )
+   {: out n:n :}
+   s" PREFIX q: <http://h" out VEC:APPEND  out s" /a" n TIMES
+   s" /b/>  " out VEC:APPEND
+   out n s" PREFIX p:" DECLARE-LONG  s"  " out VEC:APPEND
+   out n s" BASE" DECLARE-LONG  out OPEN-VALUES
+   out n s"  p:b\/x" s"  q:y" s" " PAIRS
+   out n s"  <b/x" s" > <b/y" s" >" PAIRS  out CLOSE-VALUES ;
+
+\ A BASE k segments long past 120 letters, a prefix on it and another on what
+\ the one before it is of.
+: STEP-BASE ( ^VEC:vector<u8> n -- )
+   {: out k:n :}
+   s"  BASE <http://h/" out VEC:APPEND  out s" aaaaaa" 20 TIMES
+   s" /" out VEC:APPEND  out s" c/" k TIMES  s" d/> PREFIX a" out VEC:APPEND
+   k FMT:INT$ out VEC:APPEND  s" : <../> PREFIX b" out VEC:APPEND
+   k FMT:INT$ out VEC:APPEND  s" : <../../>" out VEC:APPEND ;
+
+\ A name of each prefix of many such BASEs, then the same n IRIs by the first
+\ and by one on the last.
+: MANY-HEADS ( ^VEC:vector<u8> n -- )
+   {: out n:n :}
+   n 25 / 40 + {: k:n :}
+   k 0 ?do out i STEP-BASE loop
+   s"  PREFIX z: <" out VEC:APPEND  out s" ../" k TIMES  s" >" out VEC:APPEND
+   out OPEN-VALUES  out k s"  a" s" :x b" s" :x" PAIRS
+   out n s"  a0:y" s"  z:y" s" " PAIRS  out CLOSE-VALUES ;
+
+\ A long BASE's IRI whole, then as n references.
+: WHOLE-FIRST ( ^VEC:vector<u8> n -- )
+   {: out n:n :}
+   out n s" BASE" DECLARE-LONG  out OPEN-VALUES  out n s" " DECLARE-LONG
+   out n s"  <y" s" /..>" NUMBERS  out CLOSE-VALUES ;
+
 \ The instructions the quotation takes, 0 on a host that counts none.
 HB-TARGET-LINUX? [if]
 : INSTRUCTIONS ( [ -- ] ^ARENA:arena -- n )
@@ -2749,6 +2825,20 @@ HB-TARGET-LINUX? 0= [if]
    [: BASES ;] GROWS-IN-LINE
    s" and a chain of BASEs with no path after a long scheme" T-LABEL
    [: PATHLESS-BASES ;] GROWS-IN-LINE
+   s" and names of prefixes on a BASE long past another" T-LABEL
+   [: HIDDEN-BASE ;] GROWS-IN-LINE
+   s" and of a prefix on each of a chain of BASEs" T-LABEL
+   [: PREFIX-CHAIN ;] GROWS-IN-LINE
+   s" and of one on each BASE beside a long one" T-LABEL
+   [: PREFIX-SIBLINGS ;] GROWS-IN-LINE
+   s" and references up from a BASE of one long segment" T-LABEL
+   [: LONG-SEGMENT ;] GROWS-IN-LINE
+   s" and IRIs written by two long prefixes and the BASE" T-LABEL
+   [: THREE-HEADS ;] GROWS-IN-LINE
+   s" and by prefixes on many long BASEs" T-LABEL
+   [: MANY-HEADS ;] GROWS-IN-LINE
+   s" and references to one first written whole" T-LABEL
+   [: WHOLE-FIRST ;] GROWS-IN-LINE
    s" 100,000 ids parse in at most ten times the memory of 10,000" T-LABEL
    10000 0 PARSED-IDS {: few-rc:n few:n :}  few-rc 0 T=
    100000 0 PARSED-IDS {: many-rc:n many:n :}  many-rc 0 T=

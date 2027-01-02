@@ -4913,6 +4913,16 @@ private
    [: q [: PARSE-IN drop ;] ARENA:WITH ;] E-QUERY TTHROWSQ
    E-QUERY REASON:TEXT$ want T$=  REASON:RELEASE ;
 
+\ open, then n links of text, then close.
+: LINKS ( str str n str ^VEC:vector<u8> -- str )
+   {: open:str link:str n:n close:str q:^ :}
+   open q VEC:APPEND  n 0 ?do link q VEC:APPEND loop
+   close q VEC:APPEND  q VEC:BYTES ;
+
+\ One source, of urn:p.
+: LONE-STORE ( -- str )
+   s\" {\"bytes\": 1000, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
+
 : TEST-LENGTH ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a query past 1,000,000 characters compiles as it does alone" T-LABEL
@@ -4923,6 +4933,12 @@ private
    FAR MIXED STR:LEN 2 / - s" " al SAME-BEHIND
    s" so does one of 1,200,000 with an escape, whose decoded copy no limit counts" T-LABEL
    1200000 s\" # \\u00E9\n" al SAME-BEHIND
+   s" and 120 calls of IRI on a 9 KB BASE that another resolves to" T-LABEL
+   s" BASE <http://h/" s" aaaaaaaa" 1100
+      s" /> BASE <./> ASK { ?s ?p ?o FILTER(?s IN (IRI(?o)"
+      al VEC:NEW-BYTES LINKS {: open:str :}
+   open s" ,IRI(?o)" 119 s" )) }" al VEC:NEW-BYTES LINKS
+      LONE-STORE al PAIR-SQL STR:LEN 0<> TTRUE
    s" a term past 9,000,000 characters is rejected at its place" T-LABEL
    9000000 s" SELECT ?s ?x WHERE { ?s ?p ?x } GROUP BY ?s"
    s\" 2:11: expected a variable in GROUP BY or in an aggregate, found `?x`; add ?x to GROUP BY or wrap it in SAMPLE(?x)\n2 | SELECT ?s ?x WHERE { ?s ?p ?x } GROUP BY ?s\n              ^"
@@ -4931,12 +4947,6 @@ private
    1200000 s\" SELECT ?s WHERE { ?s <urn:\\u00E9> ?o } }"
    s\" 2:40: expected the end of the query, found `}`; remove it\n2 | SELECT ?s WHERE { ?s <urn:\\u00E9> ?o } }\n                                           ^"
    arena REJECTED-BEHIND ;
-
-\ open, then n links of text, then close.
-: LINKS ( str str n str ^VEC:vector<u8> -- str )
-   {: open:str link:str n:n close:str q:^ :}
-   open q VEC:APPEND  n 0 ?do link q VEC:APPEND loop
-   close q VEC:APPEND  q VEC:BYTES ;
 
 \ The query of 5,000 links compiles on the store.
 : LINKS-COMPILE ( str str str str str ^ALLOC:allocator -- )
@@ -4969,10 +4979,6 @@ private
    al 0 [type] u8 VEC:NEW LINKS {: q:str :}
    [: q arena PARSE-IN drop ;] E-QUERY TTHROWSQ
    E-QUERY REASON:TEXT$ s" 1:44: " STR:STARTS-WITH? TTRUE  REASON:RELEASE ;
-
-\ One source, of urn:p.
-: LONE-STORE ( -- str )
-   s\" {\"bytes\": 1000, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ The statement of ?s :p ?o under the FILTER.
 : FILTERED-SQL ( str ^ALLOC:allocator -- str )

@@ -150,7 +150,7 @@ private
 \ LIMIT's and OFFSET's value, a number the query writes, is the second
 \ extra cell. An IRI's value is, on a node a PREFIX declares that has a head,
 \ how many bytes of its text names have copied, and on a node that is a head,
-\ 1 more than the index of its first state in SYNTAX-HEADS, 0 before it.
+\ where its first step's id is in LONG-HEADS-IDS, 0 before it.
 \   IRI: c d value              literal: a value b
 \   variable, blank node, prefix: value
 \   call, triple: a b c         list: a b value d
@@ -242,19 +242,26 @@ STRUCTURE iri-parts DERIVE addr
    FIELD flags n
 ;STRUCTURE
 
-\ What a reference resolves against, by offsets in two whole texts: the
-\ base's own, and one that starts with its path's directory, dot segments
-\ removed. A BASE without a scheme overwrites one of them from where its IRI
-\ leaves the base before it, so a chain takes the room of its longest.
+\ A text IRIs start with, and a head for them, an IRI node. A BASE without a
+\ scheme overwrites the bytes from where its IRI leaves the base before it, so
+\ a chain takes the room of its longest.
+STRUCTURE base-text DERIVE addr
+   FIELD buf ^VEC:vector<u8>
+   FIELD head n
+   FIELD kept n  \ how many of the bytes the head's text starts with
+   FIELD grown ^VEC:vector<u8>  \ the head's text where GROW-HEAD made it
+;STRUCTURE
+
+\ What a reference resolves against, by offsets in two texts: the base's own,
+\ and one that starts with its path's directory, dot segments removed.
 STRUCTURE iri-base DERIVE addr
-   FIELD text ^VEC:vector<u8>
+   FIELD text ^base-text
    FIELD scheme-end n  \ past the colon
    FIELD path n
    FIELD path-end n
    FIELD query-end n
-   FIELD directory-text ^VEC:vector<u8>  \ text, when that one starts so
-   FIELD directory-end n
-   FIELD directory-node n  \ an IRI node whose text starts so
+   FIELD directory ^base-text  \ text, when that one starts so
+   FIELD slashes ^VEC:vector<n>  \ the offsets of the directory's slashes
 ;STRUCTURE
 
 STRUCTURE intern-table DERIVE addr
@@ -273,6 +280,20 @@ STRUCTURE interns DERIVE addr
    FIELD k1 n
    FIELD arena ^ARENA:arena
    FIELD sip SIPHASH:state
+;STRUCTURE
+
+\ HEAD-STEP bytes that follow another step of a head, or start one. Two heads
+\ have one step where all their bytes through it are equal.
+STRUCTURE head-step DERIVE addr
+   FIELD before n  \ that step's id, 0 for none
+   FIELD text str
+   FIELD sip SIPHASH:state  \ the interns' hash of a head through this step
+;STRUCTURE
+
+STRUCTURE long-heads DERIVE addr
+   FIELD ids ^segs<u32>  \ each long head's step ids, in order, from index 1
+   FIELD steps ^segs<head-step>  \ by id, from 1
+   FIELD interns interns  \ the ids by the step before and the text
 ;STRUCTURE
 
 \ An IRI token's text by decoded offset and length, and its node; a token
@@ -339,9 +360,7 @@ STRUCTURE syntax DERIVE addr
    FIELD group n
    FIELD nesting n
    FIELD interns interns  \ the IRI and literal nodes by key
-   \ The interns' hash after each HEAD-STEP bytes of a long head, head after
-   \ head; none before the first.
-   FIELD heads nullable<segs<SIPHASH:state>>
+   FIELD heads nullable<long-heads>  \ none before the first long head
    FIELD names interns
    FIELD spelled n  \ how many spellings are kept
    \ The kept IRI texts by NAME-HASH, linearly probed: no slots until the
