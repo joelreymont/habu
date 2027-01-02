@@ -1196,7 +1196,7 @@ private
 : FIELD-UNSIGNED ( str -- n ) dup STR:LEN 0= if drop 0 else PDF:UNSIGNED then ;
 : EMPTY-VALUE? ( str -- bool )
    dup STR:LEN 0= over s" ()" STR:= or swap s" <>" STR:= or ;
-: NO-COLOUR? ( str ^page-state -- bool )
+: EMPTY-ARRAY? ( str ^page-state -- bool )
    {: raw:str s:^ :} raw STR:LEN 0= if true exit then
    s PAGE-STATE-CURSOR @ {: c:^ :} raw c CURSOR:INIT
    c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
@@ -1204,8 +1204,8 @@ private
 : MK-EMPTY? ( str ^page-state -- bool )
    {: raw:str s:^ :} raw STR:LEN 0= if true exit then
    raw s FIELD-MAP drop {: map:^ :}
-   s" /BG" map s FIELD-ENTRY s NONNULL s NO-COLOUR? 0= if false exit then
-   s" /BC" map s FIELD-ENTRY s NONNULL s NO-COLOUR? 0= if false exit then
+   s" /BG" map s FIELD-ENTRY s NONNULL s EMPTY-ARRAY? 0= if false exit then
+   s" /BC" map s FIELD-ENTRY s NONNULL s EMPTY-ARRAY? 0= if false exit then
    s" /R" map s FIELD-ENTRY s NONNULL dup STR:LEN 0<> if
       PDF:REAL 0.0 f= 0= if false exit then else drop then
    \ Only these keys can be present without introducing a normal caption,
@@ -1216,7 +1216,7 @@ private
    map MAP:COUNT@ COUNT>N = ;
 : BORDER-EMPTY? ( str ^page-state -- bool )
    {: raw:str s:^ :}
-   raw s" /C" s GET s NONNULL s NO-COLOUR? 0= if false exit then
+   raw s" /C" s GET s NONNULL s EMPTY-ARRAY? 0= if false exit then
    raw s" /BS" s GET s NONNULL {: style:str :}
    style STR:LEN 0<> if style s" /W" s GET s NONNULL dup STR:LEN 0= if drop false exit then PDF:REAL 0.0 f= exit then
    raw s" /Border" s GET s NONNULL {: border:str :}
@@ -1252,7 +1252,8 @@ private
    kind s" /Btn" PDF:NAME= if raw s seen OFF-UNDRAWN exit then
    raw s" /Ff" s seen FIELD-INHERITED FIELD-UNSIGNED {: flags:n :}
    kind s" /Tx" PDF:NAME= if flags 6295559 invert and 0<> if PDF:E-STREAM-FORM throw then
-   else kind s" /Ch" PDF:NAME= 0= flags 131072 and 0= or flags 2097152 and 0<> or if PDF:E-STREAM-FORM throw then then
+   else kind s" /Ch" PDF:NAME= 0= flags 131072 and 0= or flags 2097152 and 0<> or if PDF:E-STREAM-FORM throw then
+      raw s" /I" s seen FIELD-INHERITED s EMPTY-ARRAY? 0= if PDF:E-STREAM-FORM throw then then
    raw s" /RV" s seen FIELD-INHERITED STR:LEN 0<> if PDF:E-STREAM-FORM throw then
    raw s" /AA" s seen FIELD-INHERITED STR:LEN 0<> if PDF:E-STREAM-FORM throw then
    raw s" /V" s seen FIELD-INHERITED EMPTY-VALUE? 0= if PDF:E-STREAM-FORM throw then ;

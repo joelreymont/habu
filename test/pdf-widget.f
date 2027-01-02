@@ -81,6 +81,10 @@ TYPED-VARIABLE CONFIG PROP:config
    a [: BLANK-PAGE ;] RUN-DOC
    s" " acro s" " s" " s" " s" [50 60 150 80]" s" << /FT /Tx /T (Owner) /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
    a [: BLANK-PAGE ;] RUN-DOC
+   s" " acro s" " s" " s" " s" [50 60 150 80]" s" << /FT /Ch /T (Owner) /Kids [5 0 R] /Ff 131072 /Opt [(Alpha) (Beta)] /I [] >>" false a PDF-FIXTURE:WIDGET-OWNER
+   a [: BLANK-PAGE ;] RUN-DOC
+   [: s" " acro s" " s" " s" " s" [50 60 150 80]" s" << /FT /Ch /T (Owner) /Kids [5 0 R] /Ff 131072 /Opt [(Alpha) (Beta)] /I [1] >>" false a PDF-FIXTURE:WIDGET-OWNER
+      a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" " acro s" " s" " s" " s" [50 60 150 80]" s" << /FT /Tx /T (Owner) /Kids [5 0 R] /V (inherited) >>" false a PDF-FIXTURE:WIDGET-OWNER
       a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" " acro s" /MK << /BG [1 0 0] >>" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
