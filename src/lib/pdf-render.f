@@ -22,6 +22,30 @@ private
 \ `drawing` is a text object from its Do to the scope of the Form drawn or, past
 \ an image, to the next operator.
 ENUM text-object closed open drawing ;ENUM
+\ The image drawn last, for the next: `new` before any, `met` when it has been drawn
+\ once, `held` when its samples are kept too. They are kept from its second drawing
+\ on, so an image drawn once costs nothing, and only while no other is drawn: at most
+\ as many as the page has pixels, as the image's own or, when it has more, as the
+\ page's pixels it falls on, which serve where its matrix is the same.
+ENUM hold-state new met held ;ENUM
+STRUCTURE piece DERIVE addr
+   FIELD from n
+   FIELD x n
+   FIELD y n
+   FIELD width n
+   FIELD height n
+;STRUCTURE
+STRUCTURE hold DERIVE addr
+   FIELD state hold-state
+   FIELD ref PDF:reference
+   FIELD fill PDF-GRAPHICS:colour
+   FIELD matrix PDF-GRAPHICS:matrix
+   FIELD top bool
+   FIELD arena nullable<ARENA:arena>
+   FIELD samples ^VEC:vector<u8>
+   FIELD pieces ^VEC:vector<piece>
+   FIELD cursor CURSOR:cursor
+;STRUCTURE
 public
 STRUCTURE page OPAQUE DERIVE addr
    FIELD index ^PDF:index
@@ -33,6 +57,8 @@ STRUCTURE page OPAQUE DERIVE addr
    FIELD text-mode n
    FIELD text text-object
    FIELD depth n
+   FIELD clipped n
+   FIELD hold ^hold
    FIELD forms ^VEC:vector<n>
    FIELD group-bytes str
    FIELD group-shapes str
@@ -192,7 +218,35 @@ GROUP-SIDE GROUP-ROW * constant GROUP-BYTES
    {: p:^ :} p PAGE-FORMS @ {: forms:^ :} forms VEC:COUNT {: count:n :}
    count 0<> if forms count 1- VEC:AT @ p PAGE-DEPTH @ = if
       forms count 1- VEC:RESIZE-N construct text-object open p PAGE-TEXT !
-   then then -1 p PAGE-DEPTH +! ;
+   then then
+   p PAGE-CLIPPED @ p PAGE-DEPTH @ > if 0 p PAGE-CLIPPED ! then -1 p PAGE-DEPTH +! ;
+: KIND ( ^PDF-GRAPHICS:element -- n )
+   PDF--GRAPHICS-ELEMENT:KIND @ MATCH PDF-GRAPHICS:segment
+      move OF 0 ENDOF line OF 1 ENDOF cubic OF 2 ENDOF close OF 3 ENDOF ;MATCH ;
+: CORNER ( ^PDF-GRAPHICS:path n ^page -- r r )
+   {: path:^ at:n p:^ :} path at PDF-GRAPHICS:ELEMENT {: e:^ :}
+   p PAGE-MATRIX @ e PDF--GRAPHICS-ELEMENT:X1 @ e PDF--GRAPHICS-ELEMENT:Y1 @ PDF-GRAPHICS:POINT ;
+\ Whether v to w, in either order, holds 0 to most.
+: SPANS? ( r r n -- bool )
+   {: v:r w:r most:n :} v w FMATH:FMIN 0.0 f<= v w FMATH:FMAX most s>f f>= and ;
+\ Whether the path is an upright rectangle round the whole raster, which cuts nothing.
+: COVERS? ( ^PDF-GRAPHICS:path ^page -- bool )
+   {: path:^ p:^ :}
+   path PDF-GRAPHICS:COUNT 5 <> if false exit then
+   path 0 p CORNER path 2 p CORNER {: x0:r y0:r x1:r y1:r :}
+   x0 x1 p PAGE-WIDTH @ SPANS? y0 y1 p PAGE-HEIGHT @ SPANS? and 0= if false exit then
+   4 1 ?do path i PDF-GRAPHICS:ELEMENT KIND 1 <> if false unloop exit then loop
+   path 4 PDF-GRAPHICS:ELEMENT KIND 3 <> if false exit then
+   path 1 p CORNER path 3 p CORNER {: ax:r ay:r bx:r by:r :}
+   ax x1 f= ay y0 f= and bx x0 f= and by y1 f= and
+   ax x0 f= ay y1 f= and bx x1 f= and by y0 f= and or ;
+\ `clipped` is the depth, from 1, of the outermost scope whose clip may cut the raster.
+: CUT ( ^PDF-GRAPHICS:path ^page -- )
+   {: path:^ p:^ :}
+   path PDF-GRAPHICS:CLIP dup 0= if drop p PAGE-RASTER @ RASTER:PATH exit then {: clip:n :}
+   p PAGE-CLIPPED @ 0= if path p COVERS? 0= if p PAGE-DEPTH @ 1+ p PAGE-CLIPPED ! then then
+   p PAGE-RASTER @ clip 2 = false RASTER:CLIP ;
+: PAINTED ( ^page -- ) false swap PAGE-HOLD @ HOLD-TOP ! ;
 public
 : PAINT ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n ^page -- )
    {: path:^ style:^ ctm:PDF-GRAPHICS:matrix flags:n p:^ :} p PAGE-RASTER @ {: s:^ :}
@@ -201,9 +255,10 @@ public
    p INSIDE? if PDF:E-STREAM-FORM throw then 0 TASK:HALT-UNWIND
    path p PATH path PDF-GRAPHICS:CLIP {: clip:n :}
    flags 1 and 0<> {: stroke:bool :}
+   flags 7 and 0<> if p PAINTED then
    stroke flags 6 and 0<> and style PARTIAL? and if
       p style ctm flags 4 and 0<> 0 COMBINED
-      clip 0<> if s clip 2 = false RASTER:CLIP else s RASTER:PATH then exit then
+      path p CUT exit then
    flags 6 and 0<> if
       s style PDF--GRAPHICS-STYLE:FILL style PDF--GRAPHICS-STYLE:FILL-ALPHA @ COLOUR
       p flags 4 and 0<> stroke clip 0<> or 0 FILL
@@ -212,7 +267,7 @@ public
       p style ctm PEN s style PDF--GRAPHICS-STYLE:STROKE style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ COLOUR
       p clip 0<> 0 STROKE
    then
-   clip 0<> if s clip 2 = false RASTER:CLIP else s RASTER:PATH then ;
+   path p CUT ;
 private
 : CURRENT ( r r ^page -- )
    {: x:r y:r p:^ :} x p PAGE-X ! y p PAGE-Y ! ;
@@ -287,7 +342,7 @@ private
    loop ;
 \ The font has outlines, so a code without one shows nothing.
 : GLYPH ( n r ^PDF-TEXT:text-state PDF-GRAPHICS:matrix n n ^page -- )
-   {: code:n off:r g:^ m:PDF-GRAPHICS:matrix units:n id:n p:^ :}
+   {: code:n off:r g:^ m:PDF-GRAPHICS:matrix units:n id:n p:^ :} p PAINTED
    p PAGE-RASTER @ {: s:^ :} p PAGE-FONTS @ {: fonts:^ :}
    p PAGE-MATRIX @ g m off units PDF-TEXT:GLYPH-MATRIX PDF-GRAPHICS:PRODUCT
    s swap MATRIX s RASTER:PATH
@@ -372,6 +427,8 @@ private
    w h a RASTER:OPEN {: s:^ :} s 1.0 1.0 1.0 1.0 RASTER:CLEAR
    a ARENA:ALLOCATOR [type] page ALLOC:NEW {: render:^ :}
    ix render PAGE-INDEX ! s render PAGE-RASTER ! a FONT:OUTLINE render PAGE-OUTLINE !
+   a ARENA:ALLOCATOR [type] hold ALLOC:NEW render PAGE-HOLD !
+   construct hold-state new render PAGE-HOLD @ HOLD-STATE ! NULLABLE:NONE render PAGE-HOLD @ HOLD-ARENA !
    a render PAGE-ARENA ! construct text-object closed render PAGE-TEXT !
    a ARENA:ALLOCATOR 0 [type] n VEC:NEW render PAGE-FORMS !
    w render PAGE-WIDTH ! h render PAGE-HEIGHT !
@@ -412,14 +469,96 @@ private
    p PAGE-VISIBILITY @ MATCH nullable none OF ENDOF some OF drop
       s RASTER:PATH s 0.0 0.0 w s>f h s>f RASTER:RECT ENDOF ;MATCH
    p false 0 false [: s bytes w h w 4 * alpha RASTER:BLIT-ALPHA ;] TRACK ;
+\ An image mask's samples take their colour from the style.
+: COLOUR= ( PDF-GRAPHICS:colour PDF-GRAPHICS:colour -- bool )
+   PDF--GRAPHICS-COLOUR:UNMAKE {: n:n a:r b:r c:r d:r :} PDF--GRAPHICS-COLOUR:UNMAKE {: m:n e:r f:r g:r h:r :}
+   n m = a e f= and b f f= and c g f= and d h f= and ;
+: MATRIX= ( PDF-GRAPHICS:matrix PDF-GRAPHICS:matrix -- bool )
+   PDF--GRAPHICS-MATRIX:UNMAKE {: a:r b:r c:r d:r e:r f:r :}
+   PDF--GRAPHICS-MATRIX:UNMAKE {: g:r h:r i:r j:r k:r l:r :}
+   a g f= b h f= and c i f= and d j f= and e k f= and f l f= and ;
+: REF= ( PDF:reference PDF:reference -- bool )
+   PDF-REFERENCE:UNMAKE {: a:n ag:n :} PDF-REFERENCE:UNMAKE {: b:n bg:n :} a b = ag bg = and ;
+: SMALL? ( PDF-TEXT:image ^page -- bool )
+   {: image:PDF-TEXT:image p:^ :}
+   image PDF--TEXT-IMAGE:UNMAKE {: ref:PDF:reference dict:str w:n h:n mask:bool :}
+   h p PAGE-WIDTH @ p PAGE-HEIGHT @ * w / <= ;
+\ Whether what is known of the image drawn last is this one's too.
+: AGAIN? ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^page -- bool )
+   {: image:PDF-TEXT:image m:PDF-GRAPHICS:matrix style:^ p:^ :} p PAGE-HOLD @ {: h:^ :}
+   h HOLD-STATE @ MATCH hold-state new OF false exit ENDOF met OF ENDOF held OF ENDOF ;MATCH
+   image PDF--TEXT-IMAGE:UNMAKE {: ref:PDF:reference dict:str iw:n ih:n mask:bool :}
+   ref h HOLD-REF @ REF= 0= if false exit then
+   mask if style PDF--GRAPHICS-STYLE:FILL @ h HOLD-FILL @ COLOUR= 0= if false exit then then
+   image p SMALL? if true exit then m h HOLD-MATRIX @ MATRIX= ;
+: SOLID? ( PDF-TEXT:image ^page -- bool )
+   {: image:PDF-TEXT:image p:^ :}
+   image PDF--TEXT-IMAGE:UNMAKE {: ref:PDF:reference dict:str w:n h:n mask:bool :}
+   mask if false exit then p PAGE-HOLD @ HOLD-CURSOR {: c:^ :}
+   p PAGE-INDEX @ dict s" /SMask" c PDF:MEMBER STR:LEN 0= p PAGE-INDEX @ dict s" /Mask" c PDF:MEMBER STR:LEN 0= and ;
+\ Whether what is painted now stays as it is: no clip cuts it and no alpha mixes it in.
+: WHOLE? ( ^PDF-GRAPHICS:style ^page -- bool )
+   {: style:^ p:^ :} p PAGE-CLIPPED @ 0= style PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= and ;
+\ Whether the image lies on the raster as it would be painted: whole samples of it
+\ cover whole pixels, and it was painted whole.
+: SHOWN? ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^page -- bool )
+   {: image:PDF-TEXT:image m:PDF-GRAPHICS:matrix style:^ p:^ :} p PAGE-HOLD @ {: h:^ :}
+   h HOLD-TOP @ style p WHOLE? and 0= if false exit then
+   m h HOLD-MATRIX @ MATRIX= if image p SOLID? else false then ;
+: FORGET ( ^hold -- )
+   {: h:^ :} h HOLD-ARENA @ MATCH nullable none OF ENDOF some OF ARENA:RELEASE ENDOF ;MATCH
+   NULLABLE:NONE h HOLD-ARENA ! construct hold-state new h HOLD-STATE ! ;
+: PIECE+ ( str n n n n ^hold -- )
+   {: bytes:str x:n y:n w:n h:n k:^ :} k HOLD-SAMPLES @ {: all:^ :}
+   all VEC:COUNT x y w h PIECE-MAKE k HOLD-PIECES @ VEC:PUSH ! bytes all VEC:APPEND ;
+: ONTO ( str n n n n ^RASTER:surface PDF-GRAPHICS:matrix -- )
+   {: bytes:str x:n y:n w:n h:n s:^ m:PDF-GRAPHICS:matrix :}
+   s m x s>f y s>f PDF-GRAPHICS:MOVE MATRIX s bytes w h w 4 * RASTER:BLIT ;
+\ The pixels of the w by h rectangle at x y on the raster that the image falls on, as one piece.
+: PLACED ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:colour ^page n n n n ^ARENA:arena -- )
+   {: image:PDF-TEXT:image m:PDF-GRAPHICS:matrix fill:^ p:^ x:n y:n w:n h:n a:^ :}
+   PDF-GRAPHICS:IDENTITY x negate s>f y negate s>f PDF-GRAPHICS:MOVE m PDF-GRAPHICS:PRODUCT {: at:PDF-GRAPHICS:matrix :}
+   w h a RASTER:OPEN {: s:^ :}
+   p PAGE-INDEX @ image fill [: s at ONTO ;] PDF-IMAGE:TILES
+   s RASTER:PIXELS drop 2drop x y w h p PAGE-HOLD @ PIECE+ ;
+: PLACE ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:colour ^page -- )
+   {: image:PDF-TEXT:image m:PDF-GRAPHICS:matrix fill:^ p:^ :}
+   image PDF--TEXT-IMAGE:UNMAKE {: ref:PDF:reference dict:str iw:n ih:n mask:bool :} p PAGE-RASTER @ {: s:^ :}
+   s m MATRIX s RASTER:PATH s 0.0 0.0 iw s>f ih s>f RASTER:RECT s false RASTER:BOUNDS s RASTER:PATH
+   {: x:n y:n w:n h:n :} w 0= h 0= or if exit then ARENA:NEW {: a:^ :}
+   [: image m fill p x y w h a PLACED ;] [: a ARENA:RELEASE ;] finally ;
+: KEEP ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^page -- )
+   {: image:PDF-TEXT:image m:PDF-GRAPHICS:matrix style:^ p:^ :} p PAGE-HOLD @ {: k:^ :}
+   p PAGE-ARENA @ ARENA:NEW-IN {: a:^ :} a NULLABLE:SOME k HOLD-ARENA !
+   a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES k HOLD-SAMPLES ! al 0 [type] piece VEC:NEW k HOLD-PIECES !
+   style PDF--GRAPHICS-STYLE:FILL {: fill:^ :}
+   image p SMALL? if p PAGE-INDEX @ image fill [: k PIECE+ ;] PDF-IMAGE:TILES else image m fill p PLACE then
+   construct hold-state held k HOLD-STATE ! ;
+: REPAINT ( PDF-TEXT:image PDF-GRAPHICS:matrix r ^page -- )
+   {: image:PDF-TEXT:image m:PDF-GRAPHICS:matrix alpha:r p:^ :} p PAGE-HOLD @ {: k:^ :}
+   image p SMALL? if m else PDF-GRAPHICS:IDENTITY then {: at:PDF-GRAPHICS:matrix :}
+   k HOLD-PIECES @ {: pieces:^ :}
+   pieces VEC:COUNT 0 ?do 0 TASK:HALT-UNWIND pieces i VEC:AT @ PIECE-UNMAKE {: from:n x:n y:n w:n h:n :}
+      k HOLD-SAMPLES @ VEC:BYTES from w h * 4 * STR:SLICE x y w h at alpha p TILE loop ;
+: DECODED ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^page -- )
+   {: image:PDF-TEXT:image m:PDF-GRAPHICS:matrix style:^ p:^ :}
+   p PAGE-INDEX @ image style PDF--GRAPHICS-STYLE:FILL [: m style PDF--GRAPHICS-STYLE:FILL-ALPHA @ p TILE ;] PDF-IMAGE:TILES ;
 public
 : IMAGE ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^page -- )
    {: image:PDF-TEXT:image ctm:PDF-GRAPHICS:matrix style:^ p:^ :}
    image PDF--TEXT-IMAGE:UNMAKE {: ref:PDF:reference dict:str w:n h:n mask:bool :}
    p PAGE-MATRIX @ ctm PDF-GRAPHICS:PRODUCT
    1.0 w s>f f/ 0.0 0.0 -1.0 h s>f f/ 0.0 1.0 PDF--GRAPHICS-MATRIX:MAKE PDF-GRAPHICS:PRODUCT {: m:PDF-GRAPHICS:matrix :}
-   p PAGE-RASTER @ {: s:^ :}
-   p PAGE-INDEX @ image style PDF--GRAPHICS-STYLE:FILL [: m style PDF--GRAPHICS-STYLE:FILL-ALPHA @ p TILE ;] PDF-IMAGE:TILES ;
+   p PAGE-HOLD @ {: k:^ :}
+   image m style p AGAIN? if
+      image m style p SHOWN? if exit then
+      k HOLD-STATE @ MATCH hold-state
+         new OF ENDOF met OF image m style p KEEP ENDOF held OF ENDOF ;MATCH
+      image m style PDF--GRAPHICS-STYLE:FILL-ALPHA @ p REPAINT
+   else
+      k FORGET image m style p DECODED
+      ref k HOLD-REF ! style PDF--GRAPHICS-STYLE:FILL @ k HOLD-FILL ! construct hold-state met k HOLD-STATE !
+   then m k HOLD-MATRIX ! style p WHOLE? k HOLD-TOP ! ;
 \ Convenience for render-only callers; a text reader may compose the same
 \ SHOW and PAINT visitors with its own glyph evidence in one interpretation.
 : RENDER ( ^PDF:index ^PDF:page ^PDF-FONT:fonts ^page -- ^RASTER:surface )
