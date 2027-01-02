@@ -1323,6 +1323,11 @@ SUITE checker-soundness
    test/checker-soundness-suite.f
 ;SUITE
 
+\ WS2: fast one-rule checker suite
+SUITE checker-rules
+   test/checker-rules-suite.f
+;SUITE
+
 SUITE checker-verify-pkg-scope
    test/checker-verify-pkg-scope.f
 ;SUITE
