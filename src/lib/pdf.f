@@ -270,7 +270,6 @@ STRUCTURE index OPAQUE DERIVE addr
    FIELD source str
    FIELD entries ^VEC:vector<entry>
    FIELD root reference
-   FIELD size n
    FIELD section n
    FIELD authored-appearances n
    FIELD form-defaults ^form-defaults
@@ -516,12 +515,12 @@ STRUCTURE directory OPAQUE DERIVE addr
    repeat drop ;
 : TRAILER ( ^index ^directory -- n )
    {: ix:^ d:^ :}
-   d DIRECTORY-TOTAL @ 1 < if E-SYNTAX throw then
    d DIRECTORY-ROOTED @ if ix INDEX-ROOT @ PDF-REFERENCE:UNMAKE drop 0= if d DIRECTORY-ROOT @ ix INDEX-ROOT ! then then
-   ix INDEX-SECTION @ 2 / 0= if d DIRECTORY-TOTAL @ ix INDEX-SIZE ! then
    d DIRECTORY-PREVIOUS @ ;
 \ Stream rows are decoded into the same numeric index as classic rows.
-\ /W widths describe integer fields, /Index the sparse row numbers.
+\ /W widths describe integer fields, /Index the sparse row numbers. A row past
+\ /Size is an object all the same: ISO 32000-1, 7.5.5, calls it missing, but
+\ writers miscount (Word's hybrid stream, pdfunite) and every reader takes it.
 STRUCTURE rows OPAQUE DERIVE addr
    FIELD directory ^directory
    FIELD index ^index
@@ -537,7 +536,7 @@ STRUCTURE rows OPAQUE DERIVE addr
    r ROWS-RANGE @ {: at:n :}
    at ranges VEC:COUNT >= if 0 r ROWS-REMAINING ! exit then
    ranges at VEC:AT @ {: first:n :} ranges at 1+ VEC:AT @ {: count:n :}
-   first d DIRECTORY-TOTAL @ > count d DIRECTORY-TOTAL @ first - > or count 0= or if E-SYNTAX throw then
+   count 9223372036854775807 first - > count 0= or if E-SYNTAX throw then
    first r ROWS-NEXT ! count r ROWS-REMAINING ! at 2 + r ROWS-RANGE ! ;
 : ROWS-NEW ( ^index ^directory ^ARENA:arena -- ^rows )
    {: ix:^ d:^ a:^ :}
@@ -622,7 +621,7 @@ STRUCTURE rows OPAQUE DERIVE addr
    r ROWS-REMAINING @ 0<> if E-SYNTAX throw then ;
 \ Hybrid files take their table as the main section. Its supplemental
 \ stream outranks any duplicate in the table, and both outrank /Prev.
-\ A supplemental /Prev is ambiguous across implementations; refuse it.
+\ A supplemental /Prev is not followed: the table's own is (7.5.8.4).
 \ Prev may point forward: a linearized file's newest section stands first.
 \ A cycle comes back to the section kept last, the 1st, 2nd, 4th, 8th...
 : SECTIONS-IN ( ^CURSOR:cursor ^index n ^ARENA:arena -- )
@@ -639,9 +638,7 @@ STRUCTURE rows OPAQUE DERIVE addr
       supplement -1 <> if
          classic 0= supplement offset = or if E-XREF-FORM throw then
          section ix INDEX-SECTION ! c supplement CURSOR:SEEK
-         scratch NEW-DIRECTORY {: extra:^ :} c ix extra scratch STREAM-XREF
-         extra DIRECTORY-PREVIOUS @ -1 <> extra DIRECTORY-SUPPLEMENT @ -1 <> or
-         extra DIRECTORY-TOTAL @ d DIRECTORY-TOTAL @ <> or if E-XREF-FORM throw then
+         c ix scratch NEW-DIRECTORY scratch STREAM-XREF
       then
       prev kept = if E-XREF-FORM throw then
       scratch ARENA:RESET section 2 + ix INDEX-SECTION ! prev kept
@@ -660,8 +657,6 @@ public
    a ARENA:ALLOCATOR 0 [type] entry VEC:NEW ix INDEX-ENTRIES !
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
    s c CURSOR:INIT c ix s TAIL-OFFSET SECTIONS ix a ORDER
-   ix INDEX-SIZE @ 1 < if E-SYNTAX throw then
-   ix INDEX-ENTRIES @ VEC:COUNT 0 ?do i PAUSE-AT ix i INDEX-ROW ENTRY-NUMBER @ ix INDEX-SIZE @ >= if E-SYNTAX throw then loop
    ix INDEX-ROOT @ PDF-REFERENCE:UNMAKE {: number:n generation:n :}
    ix number LOOKUP {: e:^ :}
    e ENTRY-KIND @ 0= if E-REFERENCE throw then

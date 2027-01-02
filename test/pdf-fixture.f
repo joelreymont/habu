@@ -877,6 +877,22 @@ public
 : DIFFERENT-FONTS ( str str str ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str first:str second:str a:^ :} body first second s" /F1" s" /F2" a NAMED-FONTS ;
 private
+: BODY+ ( str ^VEC:vector<u8> ^VEC:vector<n> -- )
+   {: body:str v:^ offsets:^ :}
+   offsets VEC:COUNT {: id:n :} v VEC:COUNT offsets VEC:PUSH !
+   id v NUMBER+ S\"  0 obj\n" v +$ body v +$ S\" \nendobj\n" v +$ ;
+public
+\ Objects 1, 2... whose bodies BODIES holds with ~ between them, then a
+\ table of them all whose trailer says SIZE.
+: WRITTEN ( str n ^ARENA:arena -- str )
+   {: bodies:str size:n a:^ :} a OPEN+ {: v:^ offsets:^ :}
+   offsets 0 VEC:RESIZE-N 0 offsets VEC:PUSH !
+   bodies 126 [: v offsets BODY+ ;] STR:EACH-SPLIT
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$
+   offsets VEC:COUNT 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Root 1 0 R /Size " v +$ size v NUMBER+
+   S\"  >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v VEC:BYTES ;
+private
 : FIND ( str str n -- n )
    {: text:str part:str from:n :}
    text part from STR:FIND-SUB-FROM MATCH option none OF -1 throw ENDOF some OF IDX>N ENDOF ;MATCH ;
