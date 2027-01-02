@@ -70,18 +70,23 @@ global
 
 \ A scratch slot (SCRATCH-ALLOT) is saved as null; a slot whose value must survive an image or
 \ capture uses a PERSISTED- definer.
-TRUSTED: PERSISTED-PTR-VARIABLE ( -- )
-   1 ROOM create here 0 , ptr-cell-mark does> ( -- ^^a ) ;
+\ The clause casts the created body: `create` leaves a raw address, and a raw
+\ pointee rejects a pointer.
+: PERSISTED-PTR-VARIABLE ( -- )
+   1 ROOM create here 0 , ptr-cell-mark
+   does> ( -- ^^a ) >ADDRESS-CELL ;
 
 \ A PTR-U8-TABLE whose cells keep their addresses across a save.
-TRUSTED: PERSISTED-PTR-U8-TABLE ( n -- )
+: PERSISTED-PTR-U8-TABLE ( n -- )
    dup ROOM create here over cells allot
-   swap 0 ?do dup i cells + ptr-cell-mark loop drop does> ( -- ^^u8 ) ;
+   swap 0 ?do dup i cells + ptr-cell-mark loop drop
+   does> ( -- ^^u8 ) >ADDRESS-CELL ;
 
 \ A persisted cell holding a PTR-U8-TABLE's base: the head of an arena that
 \ starts in a boot table and is repointed at a grown allocation.
-TRUSTED: PERSISTED-PTR-U8-TABLE-VARIABLE ( -- )
-   1 ROOM create here 0 , ptr-cell-mark does> ( -- ^^^u8 ) ;
+: PERSISTED-PTR-U8-TABLE-VARIABLE ( -- )
+   1 ROOM create here 0 , ptr-cell-mark
+   does> ( -- ^^^u8 ) >ADDRESS-CELL ;
 
 private
 \ A growable table's base, paired with a scratch capacity; read only below the
@@ -106,13 +111,14 @@ private
    dup ROOM create cells SCRATCH-ALLOT does> ( -- ^^u8 ) >ADDRESS-CELL ;
 global
 
-\ An empty clause declares the effect only, so a read costs one load. A public
-\ definer whose cell holds an address is TRUSTED: and lays marked storage.
+\ SCRATCH-VARIABLE's clause reads a scalar, so the created body stays `^a`.
+\ A pointer cell's clause casts that body to the declared pointer.
 : SCRATCH-VARIABLE ( -- )
    1 ROOM create 1 cells SCRATCH-ALLOT does> ( -- ^a ) ;
 
-TRUSTED: PTR-VARIABLE ( -- )
-   1 ROOM create 1 cells SCRATCH-ALLOT does> ( -- ^^a ) ;
+: PTR-VARIABLE ( -- )
+   1 ROOM create 1 cells SCRATCH-ALLOT
+   does> ( -- ^^a ) >ADDRESS-CELL ;
 
 \ ---- a cell whose pointee the declaration chooses -----------------------------
 \ `create` mints the clause's type variables raw, and a raw pointee rejects a pointer, so
@@ -124,9 +130,11 @@ TRUSTED: PTR-VARIABLE ( -- )
 \ A table of byte pointers: `n` cells, each holding a `^u8`. `n PTR-U8-TABLE
 \ NAME` publishes NAME as the table's BASE, so `i cells NAME + 0 ptr-field` takes
 \ the field of a declared pointer cell rather than of raw dictionary storage.
-TRUSTED: PTR-U8-TABLE ( n -- )
-   dup ROOM create cells SCRATCH-ALLOT does> ( -- ^^u8 ) ;
+: PTR-U8-TABLE ( n -- )
+   dup ROOM create cells SCRATCH-ALLOT
+   does> ( -- ^^u8 ) >ADDRESS-CELL ;
 
-TRUSTED: PTR-U8-TABLE-VARIABLE ( -- )
-   1 ROOM create 1 cells SCRATCH-ALLOT does> ( -- ^^^u8 ) ;
+: PTR-U8-TABLE-VARIABLE ( -- )
+   1 ROOM create 1 cells SCRATCH-ALLOT
+   does> ( -- ^^^u8 ) >ADDRESS-CELL ;
 ;package

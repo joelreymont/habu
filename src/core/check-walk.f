@@ -3343,15 +3343,13 @@ global
 \ generates: D ( effect ) at top level, after D's definition: a declared
 \ boundary, not a checked body: its declaration id bars it from checked bodies.
 \ The keyword is the last token the engine read when the word starts (TKA-CELL).
-TRUSTED: generates: ( -- )
-   data-base TKA-CELL + @  data-base TKL-CELL + @
-   {: ka:^ ku:n :}
-   parse-name
-   {: na:^ nu:n :}
-   nu 0= IF ka ku GENR-NO-NAME THEN
-   na nu GENR-SIG-READ
-   {: sa:^ su:n :}
-   na nu sa su RES-FALSE CHECKER-GENERATES
+: generates: ( -- )
+   data-base TKA-CELL + 0 ptr-field @
+   data-base TKL-CELL + @ >str {: ks:str :}
+   parse-name {: ns:str :}
+   ns STR:LEN 0= IF ks GENR-NO-NAME THEN
+   ns GENR-SIG-READ {: ss:str :}
+   ns ss RES-FALSE CHECKER-GENERATES
    {: sym:n rec:n :}
    rec 0= IF EXIT THEN
    BIND-REC @ {: selected:nullable<n> :}
