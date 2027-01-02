@@ -846,13 +846,201 @@ private
          [: resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP ;] paint FORM-STREAMED ;] FORM-WITH then exit
    then
    op fixed s resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] [: drop ;] OP ;
+\ Paint authored normal appearances as Form XObjects; display-inactive
+\ annotations contribute no evidence. Refuse viewer-generated or interactive visible semantics.
+STRUCTURE annotation OPAQUE DERIVE addr
+   FIELD subtype str
+   FIELD flags str
+   FIELD rect str
+   FIELD appearance str
+   FIELD state str
+   FIELD optional str
+   FIELD border str
+   FIELD style str
+   FIELD colour str
+;STRUCTURE
+: ANNOTATION-RESET ( ^annotation -- )
+   {: p:^ :} s" " p ANNOTATION-SUBTYPE ! s" " p ANNOTATION-FLAGS ! s" " p ANNOTATION-RECT !
+   s" " p ANNOTATION-APPEARANCE ! s" " p ANNOTATION-STATE ! s" " p ANNOTATION-OPTIONAL !
+   s" " p ANNOTATION-BORDER ! s" " p ANNOTATION-STYLE ! s" " p ANNOTATION-COLOUR ! ;
+: ANNOTATION! ( str ^str -- )
+   {: value:str slot:^ :} slot @ STR:LEN 0<> if PDF:E-SYNTAX throw then value slot ! ;
+: ANNOTATION-FIELD ( str str ^annotation -- )
+   {: key:str value:str p:^ :}
+   key s" /Subtype" PDF:NAME= if value p ANNOTATION-SUBTYPE ANNOTATION! exit then
+   key s" /F" PDF:NAME= if value p ANNOTATION-FLAGS ANNOTATION! exit then
+   key s" /Rect" PDF:NAME= if value p ANNOTATION-RECT ANNOTATION! exit then
+   key s" /AP" PDF:NAME= if value p ANNOTATION-APPEARANCE ANNOTATION! exit then
+   key s" /AS" PDF:NAME= if value p ANNOTATION-STATE ANNOTATION! exit then
+   key s" /OC" PDF:NAME= if value p ANNOTATION-OPTIONAL ANNOTATION! exit then
+   key s" /Border" PDF:NAME= if value p ANNOTATION-BORDER ANNOTATION! exit then
+   key s" /BS" PDF:NAME= if value p ANNOTATION-STYLE ANNOTATION! exit then
+   key s" /C" PDF:NAME= if value p ANNOTATION-COLOUR ANNOTATION! then ;
+: ANNOTATION-VALUE ( ^PDF:index str ^CURSOR:cursor -- str )
+   {: ix:^ raw:str c:^ :} raw STR:LEN 0= raw s" null" STR:= or if s" " exit then
+   ix raw c PDF:RESOLVE c PDF:VALUE dup s" null" STR:= if drop s" " then ;
+\ The next element of an array, a number.
+: FINITE-REAL ( ^PDF:index ^CURSOR:cursor -- r )
+   PDF:ELEMENT PDF:REAL dup FMATH:FINITE? 0= if PDF:E-SYNTAX throw then ;
+: RECT-BOX ( ^PDF:index str ^CURSOR:cursor -- box )
+   {: ix:^ raw:str c:^ :} raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   ix c FINITE-REAL ix c FINITE-REAL ix c FINITE-REAL ix c FINITE-REAL
+   {: x0:r y0:r x1:r y1:r :} c PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then
+   x0 x1 FMATH:FMIN y0 y1 FMATH:FMIN x0 x1 FMATH:FMAX y0 y1 FMATH:FMAX BOX-MAKE ;
+: ZERO-BORDER? ( ^PDF:index ^annotation ^CURSOR:cursor -- bool )
+   {: ix:^ p:^ c:^ :}
+   ix p ANNOTATION-COLOUR @ c ANNOTATION-VALUE {: colour:str :}
+   colour STR:LEN 0<> if colour c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+      ix c PDF:ELEMENT s" ]" STR:= if true exit then then
+   ix p ANNOTATION-STYLE @ c ANNOTATION-VALUE {: style:str :}
+   style STR:LEN 0<> if
+      ix ix style s" /W" c PDF:MEMBER c ANNOTATION-VALUE
+      dup STR:LEN 0= if drop false exit then PDF:REAL
+      dup FMATH:FINITE? 0= over 0.0 f< or if PDF:E-SYNTAX throw then 0.0 f= exit
+   then
+   ix p ANNOTATION-BORDER @ c ANNOTATION-VALUE {: border:str :}
+   border STR:LEN 0= if false exit then border c CURSOR:INIT
+   c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   2 0 ?do ix c FINITE-REAL 0.0 f< if PDF:E-SYNTAX throw then loop
+   ix c FINITE-REAL dup 0.0 f< if PDF:E-SYNTAX throw then 0.0 f= {: zero:bool :}
+   c PDF:TOKEN drop s" ]" STR:= zero and ;
+\ A visible widget whose viewer may regenerate its appearance is not settled
+\ by the stream alone. XFA is a separate document representation.
+: AUTHORED? ( ^PDF:index ^CURSOR:cursor -- bool )
+   {: ix:^ c:^ :}
+   ix ix ix PDF:ROOT c PDF:OBJECT c PDF:VALUE s" /AcroForm" c PDF:MEMBER
+   ix swap c ANNOTATION-VALUE {: form:str :}
+   form STR:LEN 0= if true exit then
+   ix ix form s" /XFA" c PDF:MEMBER c ANNOTATION-VALUE STR:LEN 0<> if false exit then
+   ix ix form s" /NeedAppearances" c PDF:MEMBER c ANNOTATION-VALUE
+   dup STR:LEN 0= swap s" false" STR:= or ;
+\ Select the authored normal stream, never infer an appearance from /V or
+\ /DV. A state dictionary must name the exact selected /AS stream.
+: NORMAL-FORM ( ^PDF:index ^annotation ^CURSOR:cursor -- str )
+   {: ix:^ p:^ c:^ :}
+   ix p ANNOTATION-APPEARANCE @ c ANNOTATION-VALUE {: ap:str :}
+   ap STR:LEN 0= if PDF:E-STREAM-FORM throw then
+   ix ap s" /N" c PDF:MEMBER {: normal:str :}
+   normal STR:LEN 0= if PDF:E-STREAM-FORM throw then
+   ix normal c PDF:RESOLVE c PDF:VALUE {: value:str :}
+   c PDF:TOKEN drop s" stream" STR:= if normal exit then
+   ix p ANNOTATION-STATE @ c ANNOTATION-VALUE {: state:str :}
+   state STR:LEN 1 <= if PDF:E-STREAM-FORM throw then
+   state STR:DATA c@ 47 <> if PDF:E-STREAM-FORM throw then
+   ix value state c PDF:MEMBER {: selected:str :}
+   selected STR:LEN 0= if PDF:E-STREAM-FORM throw then
+   ix selected c PDF:RESOLVE c PDF:VALUE drop
+   c PDF:TOKEN drop s" stream" STR:= 0= if PDF:E-STREAM-FORM throw then selected ;
+: STATIC-APPEARANCE? ( str -- bool )
+   {: subtype:str :}
+   subtype s" /Link" PDF:NAME= subtype s" /FreeText" PDF:NAME= or
+   subtype s" /Square" PDF:NAME= or subtype s" /Circle" PDF:NAME= or
+   subtype s" /Line" PDF:NAME= or subtype s" /Polygon" PDF:NAME= or subtype s" /PolyLine" PDF:NAME= or
+   subtype s" /Highlight" PDF:NAME= or subtype s" /Underline" PDF:NAME= or
+   subtype s" /Squiggly" PDF:NAME= or subtype s" /StrikeOut" PDF:NAME= or
+   subtype s" /Stamp" PDF:NAME= or subtype s" /Ink" PDF:NAME= or ;
+: ANNOTATION-CHECK ( ^PDF:index str ^annotation ^CURSOR:cursor [ str box -- ] -- )
+   {: ix:^ raw:str p:^ c:^ widget :} p ANNOTATION-RESET
+   ix raw c PDF:RESOLVE c [: p ANNOTATION-FIELD ;] PDF:DICT-EACH
+   ix ix p ANNOTATION-RECT @ c ANNOTATION-VALUE c RECT-BOX {: rect:box :}
+   ix p ANNOTATION-SUBTYPE @ c ANNOTATION-VALUE {: subtype:str :}
+   subtype STR:LEN 1 <= if PDF:E-SYNTAX throw then subtype STR:DATA c@ 47 <> if PDF:E-SYNTAX throw then
+   ix p ANNOTATION-FLAGS @ c ANNOTATION-VALUE dup STR:LEN 0= if drop 0 else PDF:UNSIGNED then {: flags:n :}
+   flags 2 and 0<> if exit then
+   flags 32 and 0<> if
+      flags 256 and 0<> if PDF:E-STREAM-FORM throw then exit then
+   \ Invisible alone is not sufficient; ToggleNoView can depend on interaction.
+   flags 256 and 0<> if PDF:E-STREAM-FORM throw then
+   ix p ANNOTATION-OPTIONAL @ c ANNOTATION-VALUE STR:LEN 0<> if PDF:E-STREAM-FORM throw then
+   subtype s" /Widget" PDF:NAME= if
+      flags 24 and 0<> ix c AUTHORED? 0= or if PDF:E-STREAM-FORM throw then
+      ix p c NORMAL-FORM rect widget execute exit then
+   subtype STATIC-APPEARANCE? 0= if PDF:E-STREAM-FORM throw then
+   ix p ANNOTATION-APPEARANCE @ c ANNOTATION-VALUE STR:LEN 0<> if
+      flags 24 and 0<> if PDF:E-STREAM-FORM throw then
+      ix p c NORMAL-FORM rect widget execute exit then
+   subtype s" /Link" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
+   ix p c ZERO-BORDER? 0= if PDF:E-STREAM-FORM throw then ;
+: ANNOTATIONS-IN ( ^PDF:index ^PDF:page ^CURSOR:cursor ^ARENA:arena [ str box -- ] -- )
+   {: ix:^ p:^ c:^ a:^ widget :}
+   ix p PDF-PAGE:REF @ c PDF:OBJECT c PDF:VALUE {: dict:str :}
+   ix dict s" /Annots" c PDF:MEMBER {: raw:str :}
+   raw STR:LEN 0= raw s" null" STR:= or if exit then
+   ix raw c PDF:RESOLVE
+   c PDF:TOKEN drop {: first:str :} first s" null" STR:= if exit then
+   first s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   a ARENA:ALLOCATOR {: al:^ :}
+   al [type] CURSOR:cursor ALLOC:NEW {: value:^ :}
+   al [type] annotation ALLOC:NEW {: record:^ :}
+   begin 0 TASK:HALT-UNWIND ix c PDF:ELEMENT {: entry:str :}
+      entry s" ]" STR:= 0= while ix entry record value widget ANNOTATION-CHECK
+   repeat ;
+public
+: CHECK-ANNOTATIONS ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   {: ix:^ p:^ a:^ :} ix p a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW a
+   [: 2drop PDF:E-STREAM-FORM throw ;] ANNOTATIONS-IN ;
+private
+\ PDF 1.7 §12.5.5: transform all four BBox corners by the Form Matrix;
+\ fit the resulting bounding rect into the annotation Rect, then multiply
+\ this fit by the Form Matrix. The same Form visitor clips and paints it.
+: FIT-ANNOTATION ( box PDF-GRAPHICS:matrix box -- PDF-GRAPHICS:matrix )
+   {: bounds:box form:PDF-GRAPHICS:matrix rect:box :}
+   form PDF--GRAPHICS-MATRIX:UNMAKE {: fa:r fb:r fc:r fd:r fe:r ff:r :}
+   fa fd f* fb fc f* f- 0.0 f= if PDF:E-STREAM-FORM throw then
+   bounds BOX-UNMAKE {: x0:r y0:r x1:r y1:r :}
+   form x0 y0 PDF-GRAPHICS:POINT {: a:r b:r :}
+   form x1 y0 PDF-GRAPHICS:POINT {: c:r d:r :}
+   form x0 y1 PDF-GRAPHICS:POINT {: e:r f:r :}
+   form x1 y1 PDF-GRAPHICS:POINT {: g:r h:r :}
+   a c FMATH:FMIN e FMATH:FMIN g FMATH:FMIN {: left:r :}
+   b d FMATH:FMIN f FMATH:FMIN h FMATH:FMIN {: bottom:r :}
+   a c FMATH:FMAX e FMATH:FMAX g FMATH:FMAX left f- {: width:r :}
+   b d FMATH:FMAX f FMATH:FMAX h FMATH:FMAX bottom f- {: height:r :}
+   rect BOX-UNMAKE {: rx0:r ry0:r rx1:r ry1:r :}
+   width FMATH:FINITE? height FMATH:FINITE? and width 0.0 f> and height 0.0 f> and
+   rx1 rx0 f> and ry1 ry0 f> and 0= if PDF:E-STREAM-FORM throw then
+   rx1 rx0 f- width f/ {: sx:r :} ry1 ry0 f- height f/ {: sy:r :}
+   rx0 sx left f* f- {: tx:r :} ry0 sy bottom f* f- {: ty:r :}
+   sx FMATH:FINITE? sy FMATH:FINITE? and tx FMATH:FINITE? and ty FMATH:FINITE? and
+   sx 0.0 f> and sy 0.0 f> and 0= if PDF:E-STREAM-FORM throw then
+   sx 0.0 0.0 sy tx ty PDF--GRAPHICS-MATRIX:MAKE form PDF-GRAPHICS:PRODUCT ;
+: APPEARANCE-IN ( str box ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] ^ARENA:arena -- )
+   {: raw:str rect:box page:^ resolve sink paint images check a:^ :}
+   page PAGE-STATE-INDEX @ {: ix:^ :}
+   ix page PAGE-STATE-RESOURCES @ page PAGE-STATE-ANCESTORS @ page PAGE-STATE-SCOPES @
+   page PAGE-STATE-OWNER @ a NEW {: parent:^ :}
+   true parent PAGE-STATE-STRICT-PAINT !
+   raw s" /Subtype" parent GET parent RESOLVED s" /Form" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
+   raw s" /OC" parent REFUSE-MEMBER raw s" /Group" parent REFUSE-MEMBER
+   raw parent PAGE-STATE-CURSOR @ PDF:REF-OF {: ref:PDF:reference :}
+   raw s" /BBox" parent GET parent BBOX {: bounds:box :}
+   raw s" /Matrix" parent GET parent FORM-MATRIX {: form:PDF-GRAPHICS:matrix :}
+   bounds form rect FIT-ANNOTATION {: fitted:PDF-GRAPHICS:matrix :}
+   a ARENA:ALLOCATOR [type] xobject ALLOC:NEW {: row:^ :}
+   ref row XOBJECT-REF ! bounds row XOBJECT-BOUNDS ! fitted row XOBJECT-TRANSFORM !
+   raw s" /Resources" parent GET {: own:str :}
+   own parent PRESENT? if own row XOBJECT-RESOURCES ! then
+   false row XOBJECT-IS-IMAGE !
+   row parent [: [: resolve sink paint images check STREAMED-OP ;]
+      [: resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP ;] paint FORM-STREAMED ;] FORM-WITH ;
+: APPEARANCE ( str box ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] -- )
+   {: raw:str rect:box page:^ resolve sink paint images check :}
+   ARENA:NEW {: a:^ :}
+   [: raw rect page resolve sink paint images check a APPEARANCE-IN ;] [: a ARENA:RELEASE ;] finally ;
+: PAGE-SCOPE ( ^page-state n [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
+   {: s:^ flags:n paint :}
+   s PAGE-STATE-PAINT-PATH @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT
+   PDF-GRAPHICS:IDENTITY flags paint execute ;
 : STREAMED-IN ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] bool ^ARENA:arena -- )
    {: ix:^ p:^ resolve sink paint images check strict:bool a:^ :}
    a ARENA:ALLOCATOR 0 [type] PDF:reference VEC:NEW {: path:^ :}
    ix p PDF-PAGE:RESOURCES @ path a SCOPES-NEW a a NEW {: s:^ :} s a STREAM-INIT
-   strict s PAGE-STATE-STRICT-PAINT ! strict if p s CHECK-PAGE then
+   strict s PAGE-STATE-STRICT-PAINT ! strict if p s CHECK-PAGE s 8 paint PAGE-SCOPE then
    ix p [: s resolve sink paint images check STREAMED-OP ;] PDF-CONTENT:OPERATORS-STREAMED
-   s [: resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP ;] a CLOSE ;
+   s [: resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP ;] a CLOSE
+   strict if s 16 paint PAGE-SCOPE
+      ix p a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW a
+      [: s resolve sink paint images check APPEARANCE ;] ANNOTATIONS-IN then ;
 public
 \ Checked page visitor with bounded string and TJ operand storage. Glyph
 \ input is delivered in even chunks (except the final chunk of a string).

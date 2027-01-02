@@ -609,6 +609,7 @@ SUITE pdf-source
 
 SUITE pdf-render
    test/pdf-render.f
+   test/pdf-widget.f
    test/png-filter.f
    test/jpeg.f
    test/pdf-visibility.f

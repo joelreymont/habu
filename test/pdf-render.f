@@ -1042,7 +1042,9 @@ EXPORT FONT:FONT>N
    [: s" [6 0 R]" s" << /Type /Annot /Subtype /Text /Rect [0 0 200 200] /F 288 /AP << /N 7 0 R >> >>" a ANNOTATED drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" /Border [0 0 1]" a LINK drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" /BS << /W 1 >> /Border [0 0 0]" a LINK drop ;] PDF:E-STREAM-FORM TTHROWSQ
-   [: s" /Border [0 0 0] /AP << /N 7 0 R >>" a LINK drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   s" /Border [0 0 0] /AP << /N 7 0 R >>" a LINK 100 100 PIX 255 0 0 RGB= TTRUE
+   s" [6 0 R]" s" << /Type /Annot /Subtype /FreeText /Rect [20 20 180 180] /AP << /N 7 0 R >> >>" a ANNOTATED
+   100 100 PIX 255 0 0 RGB= TTRUE
    [: s" [6 0 R]" s" << /Type /Annot /Subtype /Text /Rect [0 0 200 200] /F 1 >>" a ANNOTATED drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" [6 0 R]" s" << /Type /Annot /Subtype /Widget /Rect [0 0 200 200] >>" a ANNOTATED drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" [6 0 R]" s" << /Type /Annot /Subtype /Link /Border [0 0 0] >>" a ANNOTATED drop ;] PDF:E-SYNTAX TTHROWSQ ;

@@ -1,0 +1,92 @@
+\ Actual PDF appearance streams, selection/placement and paint-order proof.
+require test/pdf-fixture.f
+require src/lib/pdf-render.f
+require src/lib/pdf-font.f
+require src/lib/pdf-text.f
+require src/lib/pdf-graphics.f
+require src/lib/pdf.f
+require src/lib/raster.f
+require src/lib/arena.f
+require src/lib/string.f
+require src/lib/vector.f
+require src/lib/test/assert.f
+require src/lib/property.f
+require src/lib/fmt.f
+
+package PDF-WIDGET-TEST
+private
+HB-TARGET-WINDOWS? 0= [if]
+: PIX ( ^RASTER:surface n n -- n n n )
+   {: s:^ x:n y:n :} s RASTER:PIXELS {: bytes:str w:n h:n stride:n :}
+   bytes STR:DATA y stride * + x 4 * + {: p:^ :}
+   p 3 + c@ 255 = TTRUE p 2 + c@ p 1+ c@ p c@ ;
+: RGB= ( n n n n n n -- bool )
+   {: r:n g:n b:n rr:n gg:n bb:n :} r rr = g gg = and b bb = and ;
+: RECORD-SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^VEC:vector<u8> ^PDF-RENDER:page -- r )
+   {: bytes:str state:^ matrix:PDF-GRAPHICS:matrix shown:^ render:^ :}
+   bytes shown VEC:APPEND bytes state matrix render PDF-RENDER:SHOW ;
+: VISIBLE-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   ix p fonts 200 a PDF-RENDER:OPEN-VISIBLE {: render:^ :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: shown:^ :}
+   [: ix p [: fonts PDF-FONT:RESOLVE ;] [: shown render RECORD-SHOW ;]
+      [: render PDF-RENDER:PAINT ;] [: render PDF-RENDER:IMAGE ;] [: render PDF-RENDER:OPERATOR ;] PDF-TEXT:PAGE-VISIT-PAINTED
+      shown VEC:BYTES s" AB" STR:= TTRUE
+      render 1 PDF-RENDER:VISIBLE? TFALSE render 2 PDF-RENDER:VISIBLE? TTRUE
+      render PDF-RENDER:SURFACE 52 42 PIX 255 0 0 RGB= TTRUE
+      render PDF-RENDER:SURFACE 49 42 PIX 255 255 255 RGB= TTRUE ;]
+   [: fonts PDF-FONT:CLOSE ;] finally ;
+: BLUE ( ^RASTER:surface -- ) {: surface:^ :}
+   surface 52 42 PIX 0 0 255 RGB= TTRUE surface 49 42 PIX 255 255 255 RGB= TTRUE ;
+: RENDER ( ^PDF:index ^PDF:page ^ARENA:arena -- ^RASTER:surface )
+   {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   [: ix p fonts 200 a PDF-RENDER:PAGE ;]
+   [: fonts PDF-FONT:CLOSE ;] finally ;
+: RENDER-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- ) RENDER BLUE ;
+: RUN-DOC ( ^VEC:vector<u8> ^ARENA:arena [ ^PDF:index ^PDF:page ^ARENA:arena -- ] -- )
+   {: v:^ a:^ run :} v VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a run execute ;] PDF:PAGES-EACH 1 T= ;
+TYPED-VARIABLE CONFIG PROP:config
+: NUMBER+ ( n ^VEC:vector<u8> -- )
+   {: num:n v:^ :} num FMT:INT$ v VEC:APPEND 32 v VEC:PUSH c! ;
+: PLACEMENT? ( ^ARENA:arena -- bool )
+   {: a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: matrix:^ :}
+   1 4 PROP:BETWEEN {: sx:n :} 1 4 PROP:BETWEEN {: sy:n :} 0 3 PROP:BETWEEN {: turn:n :}
+   s" /Matrix [" matrix VEC:APPEND
+   turn 0= if sx 0 0 sy else
+   turn 1 = if 0 sx sy negate 0 else
+   turn 2 = if sx negate 0 0 sy negate else 0 sx negate sy 0 then then then
+   {: aa:n bb:n cc:n dd:n :} aa matrix NUMBER+ bb matrix NUMBER+ cc matrix NUMBER+ dd matrix NUMBER+
+   -100 100 PROP:BETWEEN matrix NUMBER+ -100 100 PROP:BETWEEN matrix NUMBER+ s" ] " matrix VEC:APPEND
+   s" " s" " s" /AP << /N 6 0 R >>" matrix VEC:BYTES
+   s" 1 0 0 rg 10 20 50 100 re f 0 0 1 rg 60 20 50 100 re f" false a PDF-FIXTURE:WIDGET-DOCUMENT
+   VEC:BYTES a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] ^RASTER:surface ALLOC:NEW {: out:^ :}
+   ix [: ix swap a RENDER out ! ;] PDF:PAGES-EACH 1 <> if false exit then
+   out @ {: s:^ :}
+   s 49 90 PIX 255 255 255 RGB= s 150 90 PIX 255 255 255 RGB= and
+   turn 0= if s 75 65 PIX 255 0 0 RGB= s 125 115 PIX 0 0 255 RGB= and else
+   turn 1 = if s 75 115 PIX 255 0 0 RGB= s 125 65 PIX 0 0 255 RGB= and else
+   turn 2 = if s 125 115 PIX 255 0 0 RGB= s 75 65 PIX 0 0 255 RGB= and else
+   s 125 65 PIX 255 0 0 RGB= s 75 115 PIX 0 0 255 RGB= and then then then and ;
+: PLACEMENT ( -- bool ) ARENA:NEW {: a:^ :} [: a PLACEMENT? ;] [: a ARENA:RELEASE ;] finally ;
+: RUN-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" BT /F1 25 Tf 60 80 Td (A) Tj ET 0 0 1 1 re W n" s" "
+   s" /F 4 /V (Not visible) /AP << /N 6 0 R >>"
+   s" /Matrix [2 0 0 3 -20 -40] " s" 1 0 0 rg 10 20 100 100 re f 0 g BT /F1 22 Tf 20 45 Td (B) Tj ET" true a PDF-FIXTURE:WIDGET-DOCUMENT
+   a [: VISIBLE-PAGE ;] RUN-DOC
+   s" " s" " s" /AS /Other /AP << /N << /Yes 6 0 R /Other 7 0 R >> >>"
+   s" " s" 1 0 0 rg 10 20 100 100 re f" false a PDF-FIXTURE:WIDGET-DOCUMENT a [: RENDER-PAGE ;] RUN-DOC
+   [: s" " s" /NeedAppearances true " s" /AP << /N 6 0 R >>" s" " s" " false a PDF-FIXTURE:WIDGET-DOCUMENT
+      a [: RENDER-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" " s" " s" /AS /Missing /AP << /N << /Yes 6 0 R >> >>" s" " s" " false a PDF-FIXTURE:WIDGET-DOCUMENT
+      a [: RENDER-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ ;
+public
+: RUN ( -- )
+   24 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
+   CONFIG [: PLACEMENT ;] PROP:CHECK TTRUE
+   ARENA:NEW {: a:^ :} [: a RUN-IN ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
+RUN
+[then]
+;package
