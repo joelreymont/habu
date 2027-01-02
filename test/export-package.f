@@ -144,7 +144,7 @@ DYNAMIC-BUFFER XPK-ERR u8
    s" CAST: >ROW ( n -- [ str str -- bool ] )" XPK-LINE
    s" : GO ( -- )" XPK-LINE
    S\"    s\" TWO\" s\" -- n n\"" XPK-LINE
-   s"    CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:TRUST-DECL-OFF +" XPK-LINE
+   s"    CHECK:DECLARATIONS CHECKER-OWNER-ABI:TRUST-DECL-OFF +" XPK-LINE
    s"    @ >ROW execute drop ;" XPK-LINE
    s" GO" XPK-LINE
    s" : USE ( -- n ) TWO + ;" XPK-LINE
@@ -924,7 +924,7 @@ DYNAMIC-BUFFER XPK-ERR u8
    s" BOOT:xt!" XPK-SEALED-FORGE$ s" BOOT:xt!"
    s" error[E-SEALED-PACKAGE]" s" 3 | EXPORT BOOT:xt!" XPK-CELL-WORD
    s" a program cannot reach the checker's declaration table" T-LABEL
-   XPK-DECLARATIONS-FORGE$ s" CHECKER-REG:DECLARATIONS" XPK-ENGINE-ONLY
+   XPK-DECLARATIONS-FORGE$ s" CHECK:DECLARATIONS" XPK-ENGINE-ONLY
    s" a program cannot reach a built body's effect cell" T-LABEL
    XPK-EFFECT-CELL-FORGE$ s" BODY-ITEMS:EFFECT-CELL" XPK-ENGINE-ONLY
    s" a word the checker judges rejects (E-EXPORT-PRIM)" T-LABEL

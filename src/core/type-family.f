@@ -150,7 +150,7 @@ PERSISTED-TABLE-BASE TF-STR-P   TF-STR-BOOT TF-STR-P !
 
 variable TF-STR-U   0 TF-STR-U !
 
-EXPORT CHECKER-REG:GROW
+EXPORT CHECK:GROW
 
 : TF-STR-GROW ( n -- ) {: need:n :}
    need TF-STR-CAP-V @ 2 * max {: nc:n :}
@@ -640,8 +640,8 @@ private
    c id TF-REC@ TF.FLD-COUNT !
    TFM-EPOCH+ ;
 
-EXPORT CHECKER-REG:SCRATCH{
-EXPORT CHECKER-REG:}SCRATCH
+EXPORT CHECK:SCRATCH{
+EXPORT CHECK:}SCRATCH
 \ The kind memo's current generation, 0 for none, and the last one handed out.
 SCRATCH{
 variable PF-GEN   variable PF-GEN-N

@@ -1347,6 +1347,10 @@ SUITE alias-addr-does
    test/alias-addr-does-test.f
 ;SUITE
 
+SUITE check-public-api
+   test/check-public-api-test.f
+;SUITE
+
 SUITE checker-verify-pkg-scope
    test/checker-verify-pkg-scope.f
 ;SUITE

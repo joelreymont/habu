@@ -6,6 +6,9 @@
 \ +!; bytes go out through REJECTION.
 using REJECTION
 package CHECK
+using BASE
+using TERM
+using REG
 EXPORT TFAM:SUMV-FAM@
 EXPORT TFAM:SUMV-NAME$
 EXPORT TFAM:TFAM-ACTIVE-PKG$
@@ -3610,7 +3613,13 @@ OPTION-CELL HOLDER-FIRST
    REC-REJECT-DIAG ;
 
 \ The text of a rejected `cast:` or `linear:` declaration.
+;using
+;using
+;using
 package CAST-ERROR
+using BASE
+using TERM
+using REG
 : CODE$ ( n -- str ) {: code:n :}
    code E-CAST-ARITY = IF s" E-CAST-ARITY" EXIT THEN
    code E-CAST-CLASS = IF s" E-CAST-CLASS" EXIT THEN
@@ -3650,10 +3659,19 @@ package CAST-ERROR
    TOK-A @ SIG-A @ - {: d:n :}
    TOK-U @ 0 >  d 0 >= and  d SIG-U @ < and IF TOK-A @ TOK-U @ >str EXIT THEN
    WORD$ ;
+;using
+;using
+;using
 ;package
+using BASE
+using TERM
+using REG
 
 global
 \ `+` and `cell+` reject a layout pointee; bounds stay the caller's.
 : record-at ( ^a n -- ^a ) cells + ;  INTRINSIC-RECORD-AT INTRINSIC
 
+;using
+;using
+;using
 ;package

@@ -77,7 +77,7 @@ variable SCH-ROOT-N   \ next schema-root index
 : SCH-ROOT-SCRUB ( n n -- ) {: lo:n hi:n :} \ zero the roots [lo,hi)
    SCH-ROOT-BASE lo hi ARENA-CELLS-ZERO ;
 
-EXPORT CHECKER-REG:GROW
+EXPORT CHECK:GROW
 
 : SCHEMA-RESET ( -- )           \ base state; node 0, the nil sentinel, stays
    1 SCH-N @ SCH-SCRUB
