@@ -264,12 +264,11 @@ SPN-ACTION 4 CELL * + 15 + -16 and constant SPN-FRAME
 : CLONE-ARGS, ( -- )
    RDI CLONE-SIGCHLD IMM32,  RSI ZERO-REG,  RDX ZERO-REG,  R10 ZERO-REG,  R8 ZERO-REG, ;
 
-\ Copy the used region into the fresh region's RW view before clone: the code to
-\ the larger of CP and the end of every record's span, as habu1.f FORK states.
-: FORK-COPY, ( -- )
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
-   {: scan:label next:label span:label scanned:label :}
-   X64CODE:LBL {: written:label :}
+\ r9 = the end of the code in use, as habu1.f CODE-USED, states. Clobbers rax,
+\ rdx, r8 and r10.
+: CODE-USED, ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: scan:label next:label span:label scanned:label written:label :}
    X64ASM:R10 SHARED-DATA,
    X64ASM:R9 CP-REG X64CODE:ASM-SINK X64ASM:ENC-MOV-RR
    X64ASM:R10 X64ASM:R10 NDICT-HW-CELL X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-MOV-RM
@@ -291,13 +290,18 @@ SPN-ACTION 4 CELL * + 15 + -16 and constant SPN-FRAME
    R9 RAX ASM-SINK ENC-CMP-RR  C-B R9 RAX ASM-SINK ENC-CMOVCC
    next X64CODE:LBL,
    R8 DREC >IMM8 ASM-SINK ENC-ADD-RI8  scan JMP,
-   scanned X64CODE:LBL,
-   X64ASM:R9 7 X64ASM:>IMM8 X64CODE:ASM-SINK X64ASM:ENC-ADD-RI8
-   X64ASM:R9 -8 X64ASM:>IMM8 X64CODE:ASM-SINK X64ASM:ENC-AND-RI8
-   X64ASM:RSI REGION-START,
-   X64ASM:RCX X64ASM:R9 X64CODE:ASM-SINK X64ASM:ENC-MOV-RR  X64ASM:RCX X64ASM:RSI X64CODE:ASM-SINK X64ASM:ENC-SUB-RR
-   X64ASM:RDI 0 FRAME@,
-   X64CODE:ASM-SINK X64ASM:ENC-REP-MOVSB ;
+   scanned X64CODE:LBL, ;
+
+\ Copy the region's [rsi, r9) into FORK,'s fresh one. Clobbers rcx, rdi and rsi.
+: FORK-COPY, ( -- )
+   RDI RSI ASM-SINK ENC-MOV-RR  RCX REGION-START,  RDI RCX ASM-SINK ENC-SUB-RR
+   RCX 0 FRAME@,  RDI RCX ASM-SINK ENC-ADD-RR
+   RCX R9 ASM-SINK ENC-MOV-RR  RCX RSI ASM-SINK ENC-SUB-RR
+   ASM-SINK ENC-REP-MOVSB ;
+
+\ Branch on a thread whose DATA is main's. Clobbers rax.
+: MAIN-DATA, ( label -- ) {: main:label :}
+   RAX SHARED-DATA,  RAX DATA-REG ASM-SINK ENC-CMP-RR  C-E main JCC, ;
 
 \ r = the region's length: the code area's end less its start, main's cells.
 \ Clobbers r11.
@@ -305,20 +309,26 @@ SPN-ACTION 4 CELL * + 15 + -16 and constant SPN-FRAME
    R11 SHARED-DATA,  r R11 END-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    r R11 START-CELL MEM-OFF ASM-SINK ENC-SUB-RM ;
 
-\ The parent fills a fresh shared region before clone and unmaps it after;
-\ the child moves its RW view to the alias and its RX view over its own.
+\ The parent fills a fresh shared region before clone and unmaps it after, and
+\ the child of a task adds the code above its CP, as habu1.f FORK states; the
+\ child moves its RW view to the alias and its RX view over its own.
 : FORK, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: unmap:label failed:label parent:label dead:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: plain:label done:label out:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: main:label copy:label whole:label :}
    RSP 16 >IMM8 ASM-SINK ENC-SUB-RI8            \ [0] the RW view, [8] the RX view
    RAX REGION-ALIAS:DELTA-CELL CELL@,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E plain JCC,
    RDI ZERO-REG,  RSI REGION-BYTES,  MAP-ANON-SHARED failed X64BOOT:REGION-PAIR,
    RDI 0 FRAME!,  R8 8 FRAME!,
-   FORK-COPY,
+   main MAIN-DATA,  R9 CP-REG ASM-SINK ENC-MOV-RR  copy JMP,
+   main X64CODE:LBL,  CODE-USED,
+   copy X64CODE:LBL,  RSI REGION-START,  FORK-COPY,
    CLONE-ARGS,  NR-FORK SYS,  C-B unmap JCC,
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE parent JCC,
+   whole MAIN-DATA,  CODE-USED,  RSI CP-REG ASM-SINK ENC-MOV-RR  FORK-COPY,
+   whole X64CODE:LBL,
    RDI 0 FRAME@,  RSI REGION-BYTES,  RDX RSI ASM-SINK ENC-MOV-RR  R10 MREMAP-MOVE-FIXED IMM32,
    R8 REGION-START,  R8 WRITE-ALIAS,
    NR-MREMAP SYS,  C-B dead JCC,

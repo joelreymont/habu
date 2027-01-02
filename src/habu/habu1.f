@@ -2905,13 +2905,57 @@ public
    HB-TARGET-MACOS? IF s" strerror_r" ELSE s" __xpg_strerror_r" THEN SLOT,
    16 FOREIGN-BLR,  0 0 32 LSLI,  0 0 32 ASRI,  0 G-PUSH ;
 
+private
+\ x9 = the end of the code in use, every region byte a Habu word can reach: the
+\ larger of CP and the end of every record's span, by layout.f DREC's scan: a
+\ task's CP is that of its start, and main may have published code since; after
+\ a rollback a retired record's code sits above CP. An abandoned definition's
+\ span is code main wrote, or empty. Clobbers x2, x10, x11, x13-x15.
+: CODE-USED, ( -- )
+   LBL LBL LBL LBL LBL {: scan:label written:label span:label next:label scanned:label :}
+   9 CP 0 ADDI,
+   2 DATA-VA LIT64,  2 2 NDICT-HW-CELL LDR,
+   10 DREC MOVZ,  2 2 10 MUL,  2 DBASE 2 ADD,        \ x2 = the slot at the high-water
+   11 DBASE 0 ADDI,
+   scan LBL,
+      13 11 16 LDR,  13 written CBNZ,
+      11 2 CMP,  C-CC next BCOND,  scanned B,
+   written LBL,
+      13 11 40 LDR,  14 WL:RETIRED invert MOVN,  13 14 CMP,  C-EQ span BCOND,
+      13 0 CMPI,  C-LT next BCOND,                      \ a package record, live or retired
+   span LBL,
+      13 11 0 LDR,  14 11 8 LDR,
+      15 13 14 ADD,  15 9 CMP,  C-LS next BCOND,  9 15 0 ADDI,
+   next LBL,
+      11 11 DREC ADDI,  scan B,
+   scanned LBL, ;
+
+\ Copy the region's [x1, x9), widened to cells, into FORK's fresh one and keep
+\ the end in its frame. Clobbers x1-x4, x9, x10, x12.
+: FORK-COPY, ( -- )
+   1 1 3 LSRI,  1 1 3 LSLI,
+   9 9 7 ADDI,  9 9 3 LSRI,  9 9 3 LSLI,  9 SP 16 STR,  2 9 0 ADDI,
+   10 DATA-VA LIT64,  10 10 START-CELL LDR,
+   12 SP 8 LDR,  12 12 10 SUB,        \ x12 = the RW view - the region's base
+   ALIAS-COPY, ;
+
+\ Branch on a thread whose DATA is main's.
+: MAIN-DATA, ( label -- ) {: main:label :}
+   10 DATA-VA LIT64,  XREG-RBASE 10 CMP,  C-EQ main BCOND, ;
+public
+
 \ A child owns its region before any Habu code runs, and starts with no exit
 \ owner, so its own exit runs the actions.
+\ Main's fork copies the code in use before the clone, as main may write over it
+\ after. Beside a task main publishes code, and patches it with `does>`, up to
+\ the clone that freezes the child's DATA. So a task's fork copies the code
+\ below its CP, and the child copies the rest, to the end its own DATA gives,
+\ from the region it still shares: a word main published keeps its code, even
+\ one a failed text drops.
 : FORK ( -- )                         \ ( -- pid|-1 )
    HB-TARGET-LINUX? IF
       LBL LBL LBL LBL LBL {: unmap:label failed:label parent:label done:label dead:label :}
-      LBL LBL LBL LBL {: scan:label next:label scanned:label plain:label :}
-      LBL LBL LBL {: written:label span:label out:label :}
+      LBL LBL LBL LBL LBL {: plain:label out:label main:label copy:label whole:label :}
       SP SP 32 SUBI,                    \ [0] the copy's RX view, [8] its RW view, [16] code end,
                                         \ [24] the region's length
       \ Delta 0 = no alias (a stripped image): the startup maps one anywhere but the region.
@@ -2923,34 +2967,14 @@ public
       \ shared copy, filled before the clone and unmapped by the parent after it.
       0 0 MOVZ,  3 MAP-ANON-SHARED LIT64,  failed REGION-PAIR
       9 SP 0 STR,  10 SP 8 STR,
-      \ The used extent, every region byte a Habu word in the child can reach:
-      \ the code up to the larger of CP and the end of every record's span, by
-      \ layout.f DREC's scan: a task's CP is that of its start, and main may have
-      \ published code since; after a rollback a retired record's code sits above
-      \ CP. An abandoned definition's span is code main wrote, or empty.
-      9 CP 0 ADDI,
-      2 DATA-VA LIT64,  2 2 NDICT-HW-CELL LDR,
-      10 DREC MOVZ,  2 2 10 MUL,  2 DBASE 2 ADD,        \ x2 = the slot at the high-water
-      11 DBASE 0 ADDI,
-      scan LBL,
-         13 11 16 LDR,  13 written CBNZ,
-         11 2 CMP,  C-CC next BCOND,  scanned B,
-      written LBL,
-         13 11 40 LDR,  14 WL:RETIRED invert MOVN,  13 14 CMP,  C-EQ span BCOND,
-         13 0 CMPI,  C-LT next BCOND,                      \ a package record, live or retired
-      span LBL,
-         13 11 0 LDR,  14 11 8 LDR,
-         15 13 14 ADD,  15 9 CMP,  C-LS next BCOND,  9 15 0 ADDI,
-      next LBL,
-         11 11 DREC ADDI,  scan B,
-      scanned LBL,
-      9 9 7 ADDI,  9 9 3 LSRI,  9 9 3 LSLI,  9 SP 16 STR,
-      1 DATA-VA LIT64,  1 1 START-CELL LDR,  2 9 0 ADDI,
-      10 SP 8 LDR,  12 10 1 SUB,        \ x12 = the RW view - the region's base
-      ALIAS-COPY,
+      main MAIN-DATA,  9 CP 0 ADDI,  copy B,
+      main LBL,  CODE-USED,
+      copy LBL,  1 DATA-VA LIT64,  1 1 START-CELL LDR,  FORK-COPY,
       0 17 MOVZ,  1 0 MOVZ,  2 0 MOVZ,  3 0 MOVZ,  4 0 MOVZ,
       NR-FORK SYS,
       C-CS unmap BCOND,  0 parent CBNZ,
+      whole MAIN-DATA,  CODE-USED,  1 CP 0 ADDI,  FORK-COPY,
+      whole LBL,
       \ The child moves the copy's RW view to the region's base + delta, so no
       \ delta cell changes, and its RX view over the inherited one.
       12 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  9 DATA-VA LIT64,  9 9 START-CELL LDR,
