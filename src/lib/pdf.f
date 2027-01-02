@@ -233,8 +233,7 @@ public
    loop ;
 
 \ Cross-reference index. Only offsets and generations are kept; object
-\ bodies remain in their seekable source. No recovery scan through stream
-\ bytes.
+\ bodies remain in their seekable source.
 public
 -9486 s" unsupported PDF cross-reference form" ERROR:CODE E-XREF-FORM
 -9487 s" PDF indirect object does not match its cross reference" ERROR:CODE E-REFERENCE
@@ -272,6 +271,14 @@ STRUCTURE index OPAQUE DERIVE addr
    FIELD section n
    FIELD authored-appearances n
    FIELD form-defaults ^form-defaults
+   FIELD plain ^VEC:vector<entry>
+   FIELD streams ^VEC:vector<n>
+   FIELD found ^VEC:vector<entry>
+   FIELD found-root reference
+   FIELD scanned bool
+   FIELD gathered bool
+   FIELD recovered bool
+   FIELD encrypted bool
 ;STRUCTURE
 
 private
@@ -287,10 +294,10 @@ private
    {: s:str at:n :} s at 1- AT SPACE? if s at s" startxref" HOLDS? else false then ;
 \ The offset the last startxref gives. What follows its %%EOF is no part of
 \ the document, such as what a mail or web server added. An update cut short
-\ after its startxref is rejected; cut before it, it looks like such bytes.
+\ after its startxref leaves no table to read; cut before it, it looks like
+\ such bytes.
 : TAIL-OFFSET ( str -- n )
    {: s:str :}
-   s 0 s" %PDF-" HOLDS? 0= if E-SYNTAX throw then
    s STR:LEN begin dup 5 <= if E-SYNTAX throw then s over MARKER? 0= while dup PAUSE-AT 1- repeat {: marker:n :}
    s marker 9 + PAST-SPACE {: start:n :} s start PAST-DIGITS {: end:n :}
    s s end PAST-SPACE s" %%EOF" HOLDS? 0= if E-SYNTAX throw then
@@ -303,7 +310,7 @@ public
 private
 : REF ( ^CURSOR:cursor -- reference )
    {: c:^ :} c INTEGER c INTEGER {: num:n gen:n :}
-   gen 65535 > num 0= or if E-REFERENCE throw then
+   gen 65535 > if E-REFERENCE throw then
    c s" R" EXPECT num gen PDF-REFERENCE:MAKE ;
 : SUBSECTION ( ^CURSOR:cursor ^index n n -- )
    {: c:^ ix:^ first:n count:n :}
@@ -313,7 +320,6 @@ private
       flag s" f" STR:= {: free:bool :}
       free 0= flag s" n" STR:= 0= and if E-SYNTAX throw then
       gen 65535 > if E-SYNTAX throw then
-      free 0= offset ix INDEX-SOURCE @ STR:LEN >= and if E-REFERENCE throw then
       ix INDEX-ENTRIES @ VEC:PUSH {: e:^ :}
       first i + e ENTRY-NUMBER ! gen e ENTRY-GENERATION ! offset e ENTRY-OFFSET ! free if 0 else 1 then e ENTRY-KIND !
       ix INDEX-SECTION @ e ENTRY-SECTION ! NULLABLE:NONE e ENTRY-DECODED !
@@ -321,13 +327,11 @@ private
 \ All effective entries stand in increasing object-number order. Newest
 \ sections are read first, and an explicit free entry hides an older one.
 : INDEX-ROW ( ^index n -- ^entry ) {: ix:^ at:n :} ix INDEX-ENTRIES @ at VEC:AT ;
-: ENTRY-INDEX ( ^index n -- n )
-   {: ix:^ num:n :}
-   ix INDEX-ENTRIES @ VEC:COUNT {: count:n :}
-   0 count [: ix swap INDEX-ROW ENTRY-NUMBER @ num < ;] SORT:PARTITION-POINT {: at:n :}
-   at count >= if E-REFERENCE throw then
-   ix at INDEX-ROW ENTRY-NUMBER @ num <> if E-REFERENCE throw then at ;
-: LOOKUP ( ^index n -- ^entry ) over swap ENTRY-INDEX INDEX-ROW ;
+\ Where the entry of an object number stands in a sorted vector, or -1.
+: SEARCH ( ^VEC:vector<entry> n -- n )
+   {: es:^ num:n :} es VEC:COUNT {: count:n :}
+   0 count [: es swap VEC:AT ENTRY-NUMBER @ num < ;] SORT:PARTITION-POINT {: at:n :}
+   at count = if -1 exit then es at VEC:AT ENTRY-NUMBER @ num = if at else -1 then ;
 : BEFORE? ( ^VEC:vector<entry> n n -- bool )
    {: es:^ a:n b:n :}
    es a VEC:AT ENTRY-NUMBER @ {: x:n :} es b VEC:AT ENTRY-NUMBER @ {: y:n :}
@@ -348,17 +352,17 @@ private
    sorted VEC:COUNT begin dup 1 > while {: left:n :} left PAUSE-AT
       sorted 0 VEC:AT left [: es -rot BEFORE? ;] SORT:HEAP-POP! drop left 1-
    repeat drop ;
-: ORDER ( ^index ^ARENA:arena -- )
-   {: ix:^ a:^ :} ix INDEX-ENTRIES @ {: es:^ :}
+: ORDER ( ^VEC:vector<entry> ^ARENA:arena -- ^VEC:vector<entry> )
+   {: es:^ a:^ :}
    true es VEC:COUNT 1 > if es VEC:COUNT 1 ?do i PAUSE-AT
       es i 1- VEC:AT ENTRY-NUMBER @ es i VEC:AT ENTRY-NUMBER @ < and loop then
-   if exit then
+   if es exit then
    a ARENA:ALLOCATOR 0 [type] n VEC:NEW {: sorted:^ :}
    es VEC:COUNT 0 ?do i PAUSE-AT i sorted VEC:PUSH ! loop
    sorted VEC:COUNT 1 > if es sorted SORT-ENTRIES then
    a ARENA:ALLOCATOR 0 [type] entry VEC:NEW {: out:^ :}
    es sorted out MERGE
-   out ix INDEX-ENTRIES ! es VEC:DELETE sorted VEC:DELETE ;
+   es VEC:DELETE sorted VEC:DELETE out ;
 : TABLE ( ^CURSOR:cursor ^index -- )
    {: c:^ ix:^ :}
    c TEXT s" xref" STR:= 0= if E-XREF-FORM throw then
@@ -390,6 +394,19 @@ private
 : PAST-INTEGER ( str n -- n )
    {: s:str at:n :}
    s at PAST-DIGITS {: end:n :} s end PEEK-AT DELIMITER? if end else at then ;
+\ The number and generation in the object header at AT and where its body
+\ starts; the number is -1 when no header stands there.
+: HEADER-IN ( str n -- n n n )
+   {: s:str at:n :} s at PAST-LAYOUT {: a:n :} s a PAST-DIGITS {: b:n :}
+   s b PAST-LAYOUT {: c:n :} s c PAST-DIGITS {: d:n :} s d PAST-LAYOUT {: e:n :}
+   b a = b a - 18 > or c b = or d c = or d c - 18 > or if -1 0 0 exit then
+   s e s" obj" HOLDS? if s e 3 + PEEK-AT DELIMITER? else false then 0= if -1 0 0 exit then
+   s a b a - STR:SLICE UNSIGNED s c d c - STR:SLICE UNSIGNED e 3 + ;
+\ As much of S from AT on as a header or a number takes, so that many entries
+\ that lead to one long run of spaces read little of it.
+: WINDOW ( str n -- str )
+   {: s:str at:n :} at s STR:LEN >= if s" " else s at s STR:LEN at - 128 min STR:SLICE then ;
+: HEADER-AT ( str n -- n n n ) {: s:str at:n :} s at WINDOW 0 HEADER-IN at + ;
 : WHOLE ( ^CURSOR:cursor -- str ) {: c:^ :} c 0 c CURSOR:SIZE CURSOR:SLICE ;
 \ Skip one already-read value. Containers are balanced iteratively; an
 \ indirect reference is recognized without consuming the next dictionary key.
@@ -582,9 +599,7 @@ STRUCTURE rows OPAQUE DERIVE addr
    d DIRECTORY-W0 @ {: w0:n :} d DIRECTORY-W1 @ {: w1:n :} d DIRECTORY-W2 @ {: w2:n :}
    w0 0= if 1 else row 0 w0 FIELD-N then {: kind:n :}
    row w0 w1 FIELD-N {: offset:n :} row w0 w1 + w2 FIELD-N {: gen:n :}
-   kind 2 > if E-XREF-FORM throw then
    r ROWS-INDEX @ {: ix:^ :}
-   kind 1 = offset ix INDEX-SOURCE @ STR:LEN >= and if E-REFERENCE throw then
    kind 2 <> gen 65535 > and if E-SYNTAX throw then
    ix INDEX-ENTRIES @ VEC:PUSH {: e:^ :}
    r ROWS-NEXT @ e ENTRY-NUMBER ! offset e ENTRY-OFFSET ! gen e ENTRY-GENERATION ! kind e ENTRY-KIND ! ix INDEX-SECTION @ e ENTRY-SECTION ! NULLABLE:NONE e ENTRY-DECODED !
@@ -646,41 +661,6 @@ STRUCTURE rows OPAQUE DERIVE addr
    {: c:^ ix:^ latest:n :} ARENA:NEW {: scratch:^ :}
    [: c ix latest scratch SECTIONS-IN ;] [: scratch ARENA:RELEASE ;] finally ;
 
-public
-\ Read the cross-reference index, of tables, streams or both, including
-\ previous revisions. Its immutable source must outlive the caller's arena.
-: INDEX ( str ^ARENA:arena -- ^index )
-   {: s:str a:^ :}
-   a ARENA:ALLOCATOR [type] index ALLOC:NEW {: ix:^ :}
-   s ix INDEX-SOURCE ! a ix INDEX-ARENA !
-   a ARENA:ALLOCATOR 0 [type] entry VEC:NEW ix INDEX-ENTRIES !
-   a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
-   s c CURSOR:INIT c ix s TAIL-OFFSET SECTIONS ix a ORDER
-   ix INDEX-ROOT @ PDF-REFERENCE:UNMAKE {: number:n generation:n :}
-   ix number LOOKUP {: e:^ :}
-   e ENTRY-KIND @ 0= if E-REFERENCE throw then
-   e ENTRY-KIND @ 2 = if generation 0<> if E-REFERENCE throw then
-   else e ENTRY-GENERATION @ generation <> if E-REFERENCE throw then then ix ;
-: ROOT ( ^index -- reference ) INDEX-ROOT @ ;
-private
-: ENTRY-OF ( ^index reference -- ^entry )
-   {: ix:^ ref:reference :} ref PDF-REFERENCE:UNMAKE {: num:n gen:n :}
-   ix num LOOKUP {: e:^ :}
-   e ENTRY-KIND @ 0= if E-REFERENCE throw then
-   e ENTRY-KIND @ 2 = if gen 0<> if E-REFERENCE throw then
-   else e ENTRY-GENERATION @ gen <> if E-REFERENCE throw then then e ;
-public
-\ A live object is either at a file offset (index 0, false) or in an
-\ object stream (stream object number, ordinal in that stream, true).
-: LOCATION ( ^index reference -- n n bool )
-   ENTRY-OF {: e:^ :} e ENTRY-OFFSET @ e ENTRY-KIND @ 2 = if e ENTRY-GENERATION @ true else 0 false then ;
-private
-: RAW-OBJECT ( ^index ^entry ^CURSOR:cursor -- )
-   {: ix:^ e:^ c:^ :}
-   e ENTRY-KIND @ 1 <> if E-REFERENCE throw then
-   ix INDEX-SOURCE @ c CURSOR:INIT c e ENTRY-OFFSET @ CURSOR:SEEK
-   c INTEGER e ENTRY-NUMBER @ <> c INTEGER e ENTRY-GENERATION @ <> or if E-REFERENCE throw then
-   c s" obj" EXPECT ;
 private
 \ One filter of a stream's chain. It takes bytes from its window and makes
 \ bytes until either runs out; what it has begun stays here. The first one's
@@ -894,6 +874,179 @@ private
 : DIRECT? ( str -- bool )
    {: raw:str :} raw STR:LEN 0= if true exit then raw raw STR:LEN 1- AT 82 <> ;
 : CURSOR-IN ( ^ARENA:arena -- ^CURSOR:cursor ) ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW ;
+: ABSENT? ( str -- bool ) dup STR:LEN 0= swap s" null" STR:= or ;
+private
+\ A file whose table cannot be read, or gives an object wrong, is gone through
+\ once from start to end, and the last object of a number holds, as an update
+\ appends. Poppler and qpdf do the same, but take an object that stands inside
+\ a stream for the file's own; here a stream is stepped over.
+STRUCTURE finder OPAQUE DERIVE addr
+   FIELD source str
+   FIELD entries ^VEC:vector<entry>
+   FIELD streams ^VEC:vector<n>
+   FIELD lengths nullable<VEC:vector<entry>>
+   FIELD root reference
+   FIELD catalog reference
+   FIELD encrypted bool
+   FIELD unsure bool
+   FIELD endless bool
+   FIELD mark n
+   FIELD start n
+   FIELD number n
+   FIELD generation n
+   FIELD body n
+   FIELD next n
+   FIELD type str
+   FIELD length str
+   FIELD link str
+   FIELD security str
+   FIELD cursor ^CURSOR:cursor
+   FIELD value ^CURSOR:cursor
+;STRUCTURE
+: SPACES-BEFORE ( str n n -- n )
+   {: s:str from:n at:n :} at begin dup from > if s over 1- AT SPACE? else false then while dup PAUSE-AT 1- repeat ;
+: DIGITS-BEFORE ( str n n -- n )
+   {: s:str from:n at:n :} at begin dup from > if s over 1- AT dup 48 >= swap 57 <= and else false then while dup PAUSE-AT 1- repeat ;
+\ Where the object starts whose word obj stands at AT, or -1; no byte before
+\ FROM is looked at.
+: HEADER-BEFORE ( str n n -- n )
+   {: s:str from:n at:n :} s at s" obj" HOLDS? 0= if -1 exit then
+   s from s from s from s from at SPACES-BEFORE DIGITS-BEFORE SPACES-BEFORE DIGITS-BEFORE {: start:n :}
+   s start HEADER-IN {: num:n gen:n body:n :} num 0 > body at 3 + = and if start else -1 then ;
+: MARK-AT ( str n n -- n )
+   {: s:str from:n at:n :} s at AT {: ch:n :}
+   ch 111 = if s from at HEADER-BEFORE exit then
+   ch 116 = if s at s" trailer" HOLDS? if at exit then then -1 ;
+\ The place of the next object or trailer from FROM on, or the file's length.
+: NEXT-MARK ( ^finder n -- n )
+   {: f:^ from:n :} f FINDER-SOURCE @ {: s:str :}
+   from f FINDER-MARK @ <= if f FINDER-MARK @ exit then
+   from begin dup s STR:LEN < while {: at:n :} at PAUSE-AT
+      s from at MARK-AT {: mark:n :} mark 0 >= if mark f FINDER-MARK ! mark exit then at 1+
+   repeat dup f FINDER-MARK ! ;
+\ The byte after the end of the line in which the word stream stands.
+: DATA-START ( str n -- n )
+   {: s:str at:n :} s at PEEK-AT 13 = if at 1+ else at then {: eol:n :}
+   s eol PEEK-AT 10 = if eol 1+ else eol then ;
+: ENDS-AT? ( str n -- bool ) {: s:str at:n :} s s at DATA-START s" endstream" HOLDS? ;
+: CLOSED-AT? ( str n -- bool )
+   {: s:str at:n :} s at s" endstream" HOLDS? if true else s at s" endobj" HOLDS? then ;
+\ Where a stream of no known length ends: the next endstream, or the endobj
+\ of one that lost it. The file's length when none is left.
+: STREAM-END ( str n -- n )
+   {: s:str from:n :}
+   from begin dup s STR:LEN < if s over CLOSED-AT? 0= else false then while dup PAUSE-AT 1+ repeat ;
+\ The number at AT, or -1.
+: NUMBER-AT ( str n -- n )
+   {: s:str at:n :} s at WINDOW {: w:str :}
+   w 0 PAST-SPACE {: a:n :} w a PAST-DIGITS {: b:n :}
+   b a = b a - 18 > or if -1 else w a b a - STR:SLICE UNSIGNED then ;
+\ The value of /Length, or -1 when it is not known. One kept in an object of
+\ its own is known once every object is, so the file is then gone through again.
+: LENGTH-OF ( ^finder -- n )
+   {: f:^ :} f FINDER-LENGTH @ {: raw:str :}
+   raw STR:LEN 0= if -1 exit then raw 0 NUMBER-AT {: num:n :}
+   raw DIRECT? if num exit then true f FINDER-UNSURE !
+   f FINDER-LENGTHS @ MATCH nullable
+      none OF -1 ENDOF
+      some OF {: es:^ :} es num SEARCH {: at:n :} at 0< if -1 exit then
+         f FINDER-SOURCE @ {: s:str :} s es at VEC:AT ENTRY-OFFSET @ HEADER-IN {: id:n gen:n body:n :}
+         s body NUMBER-AT ENDOF
+   ;MATCH ;
+\ Where the stream ends whose data starts at AT: where its length says when an
+\ endstream stands there, else at STREAM-END. With none left it is no stream.
+: PAST-STREAM ( ^finder n -- n )
+   {: f:^ at:n :} f FINDER-SOURCE @ {: s:str :} f LENGTH-OF {: len:n :}
+   len 0 >= len s STR:LEN at - <= and if s at len + ENDS-AT? if at len + exit then then
+   f FINDER-ENDLESS @ if at exit then
+   s at STREAM-END {: end:n :} end s STR:LEN < if end exit then true f FINDER-ENDLESS ! at ;
+: FOUND-FIELD ( str str ^finder -- )
+   {: key:str value:str f:^ :}
+   key s" /Type" NAME= if value f FINDER-TYPE ! exit then
+   key s" /Length" NAME= if value f FINDER-LENGTH ! exit then
+   key s" /Root" NAME= if value f FINDER-LINK ! exit then
+   key s" /Encrypt" NAME= if value f FINDER-SECURITY ! then ;
+: TRAILER-FOUND ( ^finder -- )
+   {: f:^ :} f FINDER-SECURITY @ ABSENT? 0= if true f FINDER-ENCRYPTED ! then
+   f FINDER-LINK @ {: root:str :} root DIRECT? 0= if root f FINDER-VALUE @ REF-VALUE f FINDER-ROOT ! then ;
+: KIND-FOUND ( ^finder -- )
+   {: f:^ :} f FINDER-TYPE @ {: type:str :} f FINDER-NUMBER @ {: num:n :}
+   num 0= type s" /XRef" NAME= or if f TRAILER-FOUND exit then
+   type s" /Catalog" NAME= if num f FINDER-GENERATION @ PDF-REFERENCE:MAKE f FINDER-CATALOG ! exit then
+   type s" /ObjStm" NAME= if num f FINDER-STREAMS @ VEC:PUSH ! f FINDER-START @ f FINDER-STREAMS @ VEC:PUSH ! then ;
+\ The dictionary is read no further than the next mark, so that the ones left
+\ open cost no more than the file's length together.
+: READ-FOUND ( ^finder -- )
+   {: f:^ :} f FINDER-SOURCE @ {: s:str :} f FINDER-BODY @ {: body:n :} f FINDER-CURSOR @ {: c:^ :}
+   s body f body NEXT-MARK body - STR:SLICE c CURSOR:INIT
+   c TEXT s" <<" STR:= 0= if exit then c 0 CURSOR:SEEK
+   c [: f FOUND-FIELD ;] DICT-EACH f KIND-FOUND body c CURSOR:POSITION + f FINDER-NEXT !
+   c TEXT s" stream" STR:= if f s body c CURSOR:POSITION + DATA-START PAST-STREAM f FINDER-NEXT ! then ;
+\ What reading a damaged file throws.
+: DAMAGE? ( n -- bool )
+   {: code:n :} code E-SYNTAX = code E-XREF-FORM = or code E-REFERENCE = or
+   code CURSOR:E-RANGE = or code CURSOR:E-END = or code ZLIB:E-DATA = or ;
+\ The section falls with the place, so that the last object is the newest.
+: FOUND+ ( ^finder -- )
+   {: f:^ :} f FINDER-ENTRIES @ VEC:PUSH {: e:^ :} f FINDER-START @ {: at:n :}
+   f FINDER-NUMBER @ e ENTRY-NUMBER ! f FINDER-GENERATION @ e ENTRY-GENERATION !
+   at e ENTRY-OFFSET ! 1 e ENTRY-KIND ! f FINDER-SOURCE @ STR:LEN at - e ENTRY-SECTION ! NULLABLE:NONE e ENTRY-DECODED ! ;
+\ An object that cannot be read on is all its header says.
+: TAKE-MARK ( ^finder n -- )
+   {: f:^ at:n :} at f FINDER-START ! f FINDER-SOURCE @ at HEADER-IN {: num:n gen:n body:n :}
+   num 0 > if num f FINDER-NUMBER ! gen f FINDER-GENERATION ! body f FINDER-BODY ! f FOUND+
+   else 0 f FINDER-NUMBER ! at 7 + f FINDER-BODY ! then f FINDER-BODY @ f FINDER-NEXT !
+   s" " f FINDER-TYPE ! s" " f FINDER-LENGTH ! s" " f FINDER-LINK ! s" " f FINDER-SECURITY !
+   [: f READ-FOUND ;] catch {: code:n :} code 0<> if code DAMAGE? 0= if code throw then then ;
+: NEW-FINDER ( str nullable<VEC:vector<entry>> ^ARENA:arena -- ^finder )
+   {: s:str lengths a:^ :} a ARENA:ALLOCATOR {: al:^ :} al [type] finder ALLOC:NEW {: f:^ :}
+   s f FINDER-SOURCE ! lengths f FINDER-LENGTHS ! -1 f FINDER-MARK !
+   a CURSOR-IN f FINDER-CURSOR ! a CURSOR-IN f FINDER-VALUE !
+   al 0 [type] entry VEC:NEW f FINDER-ENTRIES ! al 0 [type] n VEC:NEW f FINDER-STREAMS ! f ;
+: GO-THROUGH ( str nullable<VEC:vector<entry>> ^ARENA:arena -- ^finder )
+   NEW-FINDER {: f:^ :}
+   0 begin f swap NEXT-MARK {: at:n :} at f FINDER-SOURCE @ STR:LEN < while
+      0 TASK:HALT-UNWIND f at TAKE-MARK f FINDER-NEXT @
+   repeat f ;
+\ The object streams that are still the last object of their number, as places
+\ in PLAIN.
+: LIVE-STREAMS ( ^index ^finder -- )
+   {: ix:^ f:^ :} f FINDER-STREAMS @ {: all:^ :} ix INDEX-PLAIN @ {: es:^ :}
+   ix INDEX-ARENA @ ARENA:ALLOCATOR 0 [type] n VEC:NEW {: live:^ :}
+   all VEC:COUNT 2 / 0 ?do i PAUSE-AT
+      es all i 2 * VEC:AT @ SEARCH {: at:n :}
+      es at VEC:AT ENTRY-OFFSET @ all i 2 * 1+ VEC:AT @ = if at live VEC:PUSH ! then
+   loop live ix INDEX-STREAMS ! ;
+: FIND-IN ( ^index ^ARENA:arena -- )
+   {: ix:^ scratch:^ :} ix INDEX-SOURCE @ {: s:str :} ix INDEX-ARENA @ {: a:^ :}
+   s NULLABLE:NONE scratch GO-THROUGH {: first:^ :}
+   first FINDER-UNSURE @ if s first FINDER-ENTRIES @ scratch ORDER NULLABLE:SOME scratch GO-THROUGH else first then {: f:^ :}
+   a ARENA:ALLOCATOR 0 [type] entry VEC:NEW {: out:^ :} f FINDER-ENTRIES @ scratch ORDER {: es:^ :}
+   es VEC:COUNT 0 ?do i PAUSE-AT es i VEC:AT @ out VEC:PUSH ! loop out ix INDEX-PLAIN ! ix f LIVE-STREAMS
+   f FINDER-ROOT @ PDF-REFERENCE:UNMAKE drop 0= if f FINDER-CATALOG @ else f FINDER-ROOT @ then ix INDEX-FOUND-ROOT !
+   f FINDER-ENCRYPTED @ ix INDEX-ENCRYPTED ! true ix INDEX-SCANNED ! ;
+: FIND-PLAIN ( ^index -- )
+   {: ix:^ :} ix INDEX-SCANNED @ if exit then ARENA:NEW {: scratch:^ :}
+   [: ix scratch FIND-IN ;] [: scratch ARENA:RELEASE ;] finally ;
+: RAW-OBJECT ( ^index ^entry ^CURSOR:cursor -- )
+   {: ix:^ e:^ c:^ :}
+   ix INDEX-SOURCE @ c CURSOR:INIT c e ENTRY-OFFSET @ CURSOR:SEEK
+   c INTEGER e ENTRY-NUMBER @ <> c INTEGER e ENTRY-GENERATION @ <> or if E-REFERENCE throw then
+   c s" obj" EXPECT ;
+: RAW-HOLDS? ( ^index ^entry n -- bool )
+   {: ix:^ e:^ want:n :} e ENTRY-KIND @ 1 <> e ENTRY-GENERATION @ want <> or if false exit then
+   e ENTRY-DECODED @ NULLABLE:NONE = 0= if true exit then
+   ix INDEX-SOURCE @ e ENTRY-OFFSET @ HEADER-AT {: num:n gen:n body:n :}
+   num e ENTRY-NUMBER @ = gen want = and ;
+\ The entry of an object that stands in the file itself.
+: RAW-ENTRY ( ^index reference -- nullable<entry> )
+   {: ix:^ ref:reference :} ref PDF-REFERENCE:UNMAKE {: num:n gen:n :}
+   ix INDEX-ENTRIES @ num SEARCH {: k:n :}
+   k 0 >= if ix k INDEX-ROW {: e:^ :} ix e gen RAW-HOLDS? if e NULLABLE:SOME exit then
+      e ENTRY-KIND @ 0= if NULLABLE:NONE exit then then
+   ix FIND-PLAIN ix INDEX-PLAIN @ num SEARCH {: at:n :} at 0< if NULLABLE:NONE exit then
+   ix INDEX-PLAIN @ at VEC:AT {: e:^ :} e ENTRY-GENERATION @ gen = if e NULLABLE:SOME else NULLABLE:NONE then ;
+: PRESENT ( nullable<entry> -- ^entry ) MATCH nullable none OF E-REFERENCE throw ENDOF some OF ENDOF ;MATCH ;
 STRUCTURE stream-fields OPAQUE DERIVE addr
    FIELD length str
    FIELD filter str
@@ -924,8 +1077,10 @@ STRUCTURE object-stream-fields OPAQUE DERIVE addr
 : RAW-RESOLVED ( ^index str ^CURSOR:cursor -- str )
    {: ix:^ raw:str c:^ :} raw DIRECT? if raw exit then
    raw c CURSOR:INIT c REF? 0= if raw exit then
-   ix ix raw c REF-VALUE ENTRY-OF c RAW-OBJECT
-   c REF? if E-REFERENCE throw then c VALUE ;
+   ix raw c REF-VALUE RAW-ENTRY MATCH nullable
+      none OF s" null" exit ENDOF
+      some OF {: e:^ :} ix e c RAW-OBJECT ENDOF
+   ;MATCH c REF? if E-REFERENCE throw then c VALUE ;
 \ A filter or its parameters, alone or in an array of one.
 : SOLE-VALUE ( ^index str ^CURSOR:cursor -- str )
    {: ix:^ raw:str c:^ :} ix raw c RAW-RESOLVED {: value:str :}
@@ -957,37 +1112,124 @@ STRUCTURE object-stream-fields OPAQUE DERIVE addr
 : READ-OBJECT-STREAM ( ^index ^entry ^ARENA:arena -- ^object-stream )
    {: ix:^ e:^ a:^ :} ARENA:NEW {: scratch:^ :}
    [: ix e a scratch STREAM-IN ;] [: scratch ARENA:RELEASE ;] finally ;
-: STORED ( ^index n -- ^object-stream )
-   {: ix:^ number:n :}
-   ix number LOOKUP {: e:^ :}
+\ The stream a compressed entry E stands in. A found one's is a place in PLAIN,
+\ counted down from -1, as the table may name an older stream of that number.
+: CONTAINER ( ^index ^entry -- nullable<entry> )
+   {: ix:^ e:^ :} e ENTRY-OFFSET @ {: at:n :}
+   at 0< if ix INDEX-PLAIN @ -1 at - VEC:AT NULLABLE:SOME else ix at 0 PDF-REFERENCE:MAKE RAW-ENTRY then ;
+: STORED ( ^index ^entry -- ^object-stream )
+   {: ix:^ e:^ :}
    e ENTRY-DECODED @ MATCH nullable
       some OF ENDOF
       none OF
-         ix INDEX-ARENA @ {: a:^ :} a ARENA:MARK {: mark:n :}
+         ix INDEX-ARENA @ {: a:^ :} a ARENA:MARK {: mark:n :} ix INDEX-SCANNED @ {: scanned:bool :}
          [: ix e a READ-OBJECT-STREAM dup NULLABLE:SOME e ENTRY-DECODED ! ;]
-         [: e ENTRY-DECODED @ NULLABLE:NONE = if a mark ARENA:CUT then ;] finally
+         [: e ENTRY-DECODED @ NULLABLE:NONE = ix INDEX-SCANNED @ scanned xor 0= and if a mark ARENA:CUT then ;] finally
       ENDOF
+   ;MATCH ;
+: SLOT? ( ^object-stream ^entry -- bool )
+   {: stream:^ e:^ :} stream OBJECT-STREAM-SLOTS @ {: slots:^ :} e ENTRY-GENERATION @ {: ordinal:n :}
+   ordinal slots VEC:COUNT < if slots ordinal VEC:AT OBJECT-SLOT-NUMBER @ e ENTRY-NUMBER @ = else false then ;
+: STORED? ( ^index ^entry -- bool )
+   {: ix:^ e:^ :} e ENTRY-DECODED @ MATCH nullable
+      some OF drop true ENDOF
+      none OF [: ix e STORED drop ;] catch {: code:n :} code 0= if true else code DAMAGE? 0= if code throw then false then ENDOF
+   ;MATCH ;
+: SLOT-HOLDS? ( ^index ^entry -- bool )
+   {: ix:^ e:^ :} ix e CONTAINER MATCH nullable
+      none OF false ENDOF
+      some OF {: home:^ :} ix home STORED? if ix home STORED e SLOT? else false then ENDOF
    ;MATCH ;
 : COMPRESSED-OBJECT ( ^index ^entry ^CURSOR:cursor -- )
    {: ix:^ e:^ c:^ :}
-   ix e ENTRY-OFFSET @ STORED {: stream:^ :}
-   stream OBJECT-STREAM-SLOTS @ {: slots:^ :}
-   e ENTRY-GENERATION @ {: ordinal:n :} ordinal slots VEC:COUNT >= if E-REFERENCE throw then
-   slots ordinal VEC:AT {: row:^ :}
-   row OBJECT-SLOT-NUMBER @ e ENTRY-NUMBER @ <> if E-REFERENCE throw then
-   row OBJECT-SLOT-OFFSET @ {: at:n :}
+   ix ix e CONTAINER PRESENT STORED {: stream:^ :}
+   stream OBJECT-STREAM-SLOTS @ {: slots:^ :} e ENTRY-GENERATION @ {: ordinal:n :}
+   slots ordinal VEC:AT OBJECT-SLOT-OFFSET @ {: at:n :}
    stream OBJECT-STREAM-DATA @ {: bytes:str :}
    ordinal 1+ slots VEC:COUNT < if slots ordinal 1+ VEC:AT OBJECT-SLOT-OFFSET @
    else bytes STR:LEN then {: end:n :}
    bytes at end at - STR:SLICE c CURSOR:INIT ;
-
+: FOUND-IN ( ^index n ^VEC:vector<entry> -- )
+   {: ix:^ at:n out:^ :} ix INDEX-PLAIN @ at VEC:AT {: home:^ :}
+   ix home STORED OBJECT-STREAM-SLOTS @ {: slots:^ :}
+   slots VEC:COUNT 0 ?do i PAUSE-AT out VEC:PUSH {: e:^ :}
+      slots i VEC:AT OBJECT-SLOT-NUMBER @ e ENTRY-NUMBER ! i e ENTRY-GENERATION ! -1 at - e ENTRY-OFFSET !
+      2 e ENTRY-KIND ! home ENTRY-SECTION @ e ENTRY-SECTION ! NULLABLE:NONE e ENTRY-DECODED !
+   loop ;
+\ Every object there is, the ones in object streams too. A stream that cannot
+\ be read is an error: what it held is not known.
+: FIND-ALL ( ^index -- )
+   {: ix:^ :} ix INDEX-GATHERED @ if exit then ix FIND-PLAIN
+   ix INDEX-PLAIN @ {: plain:^ :} ix INDEX-STREAMS @ {: streams:^ :}
+   streams VEC:COUNT 0= if plain else
+      ix INDEX-ARENA @ {: a:^ :} a ARENA:ALLOCATOR 0 [type] entry VEC:NEW {: all:^ :}
+      plain VEC:COUNT 0 ?do i PAUSE-AT plain i VEC:AT @ all VEC:PUSH ! loop
+      streams VEC:COUNT 0 ?do TASK:PAUSE ix streams i VEC:AT @ all FOUND-IN loop
+      all a ORDER
+   then ix INDEX-FOUND ! true ix INDEX-GATHERED ! ;
+\ Where the index keeps the object REF names: its row in the table when the
+\ table is right about it, then the found ones; -1 when there is none, which
+\ makes the reference null (ISO 32000-1, 7.3.10). A free row is none, and so is
+\ one of a type a later PDF may bring (7.5.8.3).
+: PLACE ( ^index reference -- n )
+   {: ix:^ ref:reference :} ref PDF-REFERENCE:UNMAKE {: num:n gen:n :} ix INDEX-ENTRIES @ {: rows:^ :}
+   rows num SEARCH {: k:n :}
+   k 0 >= if rows k VEC:AT {: e:^ :} e ENTRY-KIND @ {: kind:n :}
+      kind 1 = if ix e gen RAW-HOLDS? if k exit then
+      else kind 2 <> if -1 exit then gen 0= if ix e SLOT-HOLDS? if k exit then then then then
+   num 0= if -1 exit then
+   ix FIND-ALL ix INDEX-FOUND @ num SEARCH {: at:n :} at 0< if -1 exit then
+   ix INDEX-FOUND @ at VEC:AT {: e:^ :}
+   e ENTRY-KIND @ 2 = if 0 else e ENTRY-GENERATION @ then gen = if rows VEC:COUNT at + else -1 then ;
+: PLACE-ENTRY ( ^index n -- ^entry )
+   {: ix:^ at:n :} ix INDEX-ENTRIES @ VEC:COUNT {: rows:n :}
+   at rows < if ix at INDEX-ROW else ix INDEX-FOUND @ at rows - VEC:AT then ;
+\ REF is null, but the table lists it, or there is no table to say that it
+\ never was: a page or its contents may be lost, so neither is passed over.
+: LOST? ( ^index reference -- bool )
+   {: ix:^ ref:reference :} ix ref PLACE 0 >= if false exit then
+   ix INDEX-RECOVERED @ if true exit then
+   ix INDEX-ENTRIES @ ref PDF-REFERENCE:UNMAKE drop SEARCH 0 >= ;
+\ A table that cannot be read, or whose root is nowhere, says nothing of the
+\ others. With no trailer to name it, the last catalog is the root.
+: RECOVER ( ^index -- )
+   {: ix:^ :} ix INDEX-ARENA @ ARENA:ALLOCATOR 0 [type] entry VEC:NEW ix INDEX-ENTRIES ! true ix INDEX-RECOVERED !
+   ix FIND-PLAIN ix INDEX-ENCRYPTED @ if E-ENCRYPTED throw then
+   ix INDEX-FOUND-ROOT @ {: root:reference :} root ix INDEX-ROOT !
+   ix root PLACE 0< if E-SYNTAX throw then ;
+: READ-TABLE ( ^index ^CURSOR:cursor -- )
+   {: ix:^ c:^ :} ix INDEX-SOURCE @ c CURSOR:INIT
+   c ix ix INDEX-SOURCE @ TAIL-OFFSET SECTIONS ix INDEX-ENTRIES @ ix INDEX-ARENA @ ORDER ix INDEX-ENTRIES ! ;
+\ What a server or mail program put before the header is no part of the file,
+\ whose places count from the header, looked for in the first 1024 bytes.
+: FROM-HEADER ( str -- str )
+   {: s:str :} s 0 s STR:LEN 1024 min STR:SLICE s" %PDF-" STR:FIND-SUB MATCH option
+      none OF s ENDOF
+      some OF IDX>N {: at:n :} s at s STR:LEN at - STR:SLICE ENDOF
+   ;MATCH ;
 public
-\ Borrow an ordinary object body. Compressed objects borrow only their
-\ exact extent in a once-decoded object stream; they have no endobj.
-\ Cache and backing mappings belong to the index's arena, not the cursor.
+\ Read the cross-reference index, of tables, streams or both, including
+\ previous revisions. Its immutable source must outlive the caller's arena.
+: INDEX ( str ^ARENA:arena -- ^index )
+   {: s:str a:^ :}
+   a ARENA:ALLOCATOR [type] index ALLOC:NEW {: ix:^ :} s FROM-HEADER ix INDEX-SOURCE ! a ix INDEX-ARENA !
+   a ARENA:ALLOCATOR 0 [type] entry VEC:NEW ix INDEX-ENTRIES ! a CURSOR-IN {: c:^ :}
+   [: ix c READ-TABLE ;] catch {: code:n :}
+   code 0<> if code DAMAGE? 0= if code throw then ix RECOVER ix exit then
+   ix ix INDEX-ROOT @ PLACE 0< if ix RECOVER then ix ;
+: ROOT ( ^index -- reference ) INDEX-ROOT @ ;
+\ A live object is either at a file offset (index 0, false) or in an
+\ object stream (stream object number, ordinal in that stream, true).
+: LOCATION ( ^index reference -- n n bool )
+   {: ix:^ ref:reference :} ix ref PLACE {: at:n :} at 0< if E-REFERENCE throw then ix at PLACE-ENTRY {: e:^ :}
+   e ENTRY-KIND @ 2 = if ix e CONTAINER PRESENT ENTRY-NUMBER @ e ENTRY-GENERATION @ true else e ENTRY-OFFSET @ 0 false then ;
+\ Borrow an ordinary object body, or null for a reference to none. Compressed
+\ objects borrow only their exact extent in a once-decoded object stream; they
+\ have no endobj. Cache and backing mappings belong to the index's arena, not
+\ the cursor.
 : OBJECT ( ^index reference ^CURSOR:cursor -- )
-   {: ix:^ ref:reference c:^ :} ix ref ENTRY-OF {: e:^ :}
-   e ENTRY-KIND @ 2 = if ix e c COMPRESSED-OBJECT else ix e c RAW-OBJECT then ;
+   {: ix:^ ref:reference c:^ :} ix ref PLACE {: at:n :} at 0< if s" null" c CURSOR:INIT exit then
+   ix at PLACE-ENTRY {: e:^ :} e ENTRY-KIND @ 2 = if ix e c COMPRESSED-OBJECT else ix e c RAW-OBJECT then ;
 public
 \ Borrowed page metadata. Inheritable values name the exact source object
 \ value; equal inherited resources share the same immutable span. An
@@ -1041,7 +1283,6 @@ private
 : RESOLVED ( ^index str ^CURSOR:cursor -- str )
    {: ix:^ raw:str c:^ :} raw DIRECT? if raw exit then
    ix raw c RESOLVE c VALUE ;
-: ABSENT? ( str -- bool ) dup STR:LEN 0= swap s" null" STR:= or ;
 : FORM-MEMBER! ( str ^str -- )
    {: value:str slot:^ :} slot @ STR:LEN 0<> if E-SYNTAX throw then value slot ! ;
 : FORM-DEFAULT ( str str ^form-defaults -- )
@@ -1176,12 +1417,13 @@ STRUCTURE page-walk DERIVE addr
    al ix INDEX-ENTRIES @ VEC:COUNT [type] page-slot VEC:NEW-N w PAGE-WALK-SLOTS ! w ;
 : STACK-LAST ( ^VEC:vector<page-frame> -- ^page-frame ) dup VEC:COUNT 1- VEC:AT ;
 : STACK-DROP ( ^VEC:vector<page-frame> -- ) dup VEC:COUNT 1- VEC:RESIZE-N ;
-: SLOT-AT ( ^page-walk n -- ^page-slot ) {: w:^ at:n :} w PAGE-WALK-SLOTS @ at VEC:AT ;
-: PLACE ( ^page-walk reference -- n )
-   {: w:^ ref:reference :} ref PDF-REFERENCE:UNMAKE drop w PAGE-WALK-INDEX @ swap ENTRY-INDEX ;
+\ An object that the table gives wrong has its place after the table's rows.
+: SLOT-AT ( ^page-walk n -- ^page-slot )
+   {: w:^ at:n :} w PAGE-WALK-SLOTS @ {: slots:^ :}
+   at slots VEC:COUNT >= if slots at 1+ VEC:RESIZE-N then slots at VEC:AT ;
 : CLAIM-KIDS ( ^page-walk str -- )
    {: w:^ raw:str :} raw DIRECT? if exit then
-   w w raw w PAGE-WALK-VALUE @ REF-VALUE PLACE SLOT-AT PAGE-SLOT-FIRST {: slot:^ :}
+   w w PAGE-WALK-INDEX @ raw w PAGE-WALK-VALUE @ REF-VALUE PLACE SLOT-AT PAGE-SLOT-FIRST {: slot:^ :}
    slot @ 0<> if E-REFERENCE throw then NODE-SPENT slot ! ;
 \ A page met again under the same node is the same page; under another one it
 \ inherits what that node gives.
@@ -1192,7 +1434,8 @@ STRUCTURE page-walk DERIVE addr
 \ A node that stands open above is a loop, which Poppler and qpdf pass over.
 : ENTER ( ^page-walk reference page n -- )
    {: w:^ ref:reference inherited:page parent:n :}
-   w ref PLACE {: at:n :} w at SLOT-AT {: slot:^ :}
+   w PAGE-WALK-INDEX @ ref PLACE {: at:n :}
+   at 0< if w PAGE-WALK-INDEX @ ref LOST? if E-REFERENCE throw then exit then w at SLOT-AT {: slot:^ :}
    slot PAGE-SLOT-FIRST @ NODE-OPEN = if exit then
    slot PAGE-SLOT-FIRST @ NODE-SPENT = if E-REFERENCE throw then
    w PAGE-WALK-STACK @ {: stack:^ :} stack VEC:PUSH {: f:^ :} at f PAGE-FRAME-PLACE !
@@ -1236,9 +1479,7 @@ private
    {: ix:^ raw:str c:^ :}
    raw DIGITS? if raw UNSIGNED exit then
    raw c REF-VALUE {: ref:reference :}
-   ix ref c OBJECT c INTEGER {: len:n :}
-   ix ref ENTRY-OF ENTRY-KIND @ 1 = if c s" endobj" EXPECT
-   else c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then then len ;
+   ix ref c OBJECT c INTEGER ;
 : FILTER-ID ( str -- n )
    {: name:str :}
    name s" /FlateDecode" NAME= if 1 exit then
@@ -1289,7 +1530,7 @@ public
    {: ix:^ ref:reference a:^ :}
    a CURSOR-IN {: c:^ :} a CURSOR-IN {: value:^ :}
    a ARENA:ALLOCATOR [type] stream-fields ALLOC:NEW {: f:^ :}
-   ix ix ref ENTRY-OF c RAW-OBJECT
+   ix ref c OBJECT
    c [: f STREAM-FIELD ;] DICT-EACH
    ix f STREAM-FIELDS-LENGTH @ value STREAM-LENGTH {: len:n :}
    c len STREAM-DATA
@@ -1338,10 +1579,6 @@ private
       first if total else S\" \n" sink execute total 1+ then
       ix ref sink STREAM-EACH + false
    again ;
-: CONTENT-END ( ^index reference ^CURSOR:cursor -- )
-   {: ix:^ ref:reference c:^ :}
-   ix ref ENTRY-OF ENTRY-KIND @ 1 = if c s" endobj" EXPECT
-   else c TOKEN drop STR:LEN 0<> if E-SYNTAX throw then then ;
 : CONTENTS-IN ( ^index str [ str -- ] ^ARENA:arena -- n )
    {: ix:^ contents:str sink a:^ :}
    contents STR:LEN 0= contents s" null" STR:= or if 0 exit then
@@ -1351,8 +1588,8 @@ private
    then
    contents c REF-VALUE {: ref:reference :} ix ref c OBJECT
    c TEXT {: first:str :}
-   first s" [" STR:= if ix c sink ARRAY-CONTENTS ix ref c CONTENT-END exit then
-   first s" null" STR:= if ix ref c CONTENT-END 0 exit then
+   first s" [" STR:= if ix c sink ARRAY-CONTENTS exit then
+   first s" null" STR:= if ix ref LOST? if E-REFERENCE throw then 0 exit then
    first s" <<" STR:= 0= if E-SYNTAX throw then ix ref sink STREAM-EACH ;
 public
 \ Feed a page's Contents in declared order, whether one stream or an

@@ -1103,6 +1103,8 @@ STRUCTURE annotation OPAQUE DERIVE addr
       ix p c NORMAL-FORM dup STR:LEN 0= if PDF:E-STREAM-FORM throw then rect false widget execute exit then
    subtype s" /Link" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
    ix p c ZERO-BORDER? 0= if PDF:E-STREAM-FORM throw then ;
+\ A null in /Annots is no annotation, and so is a reference to an object that
+\ is nowhere (ISO 32000-1, 7.3.10).
 : ANNOTATIONS-IN ( ^PDF:index ^PDF:page ^CURSOR:cursor ^ARENA:arena [ str box bool -- ] -- )
    {: ix:^ p:^ c:^ a:^ widget :}
    ix p PDF-PAGE:REF @ c PDF:OBJECT c PDF:VALUE {: dict:str :}
@@ -1116,7 +1118,8 @@ STRUCTURE annotation OPAQUE DERIVE addr
    al [type] annotation ALLOC:NEW {: record:^ :}
    al VEC:NEW-BYTES record ANNOTATION-NAME-BYTES !
    begin 0 TASK:HALT-UNWIND ix c PDF:ELEMENT {: entry:str :}
-      entry s" ]" STR:= 0= while ix p entry record value widget ANNOTATION-CHECK
+      entry s" ]" STR:= 0= while
+      entry s" null" STR:= 0= if ix p entry record value widget ANNOTATION-CHECK then
    repeat ;
 public
 : CHECK-ANNOTATIONS ( ^PDF:index ^PDF:page ^ARENA:arena -- )

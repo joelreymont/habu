@@ -83,6 +83,7 @@ private
 STRUCTURE bench DERIVE addr
    FIELD direct ^VEC:vector<u8>
    FIELD moved ^VEC:vector<u8>
+   FIELD null ^VEC:vector<u8>
    FIELD doc str
    FIELD drawn bool
    FIELD arena ^ARENA:arena
@@ -100,9 +101,19 @@ STRUCTURE bench DERIVE addr
 : LABEL ( n str -- )
    {: id:n fresh:str :}
    SB-RESET id FMT:SB-INT s"  0 obj " SB-APPEND fresh SB-APPEND SB$ T-LABEL ;
+\ An object stream that cannot be read leaves the file without a root.
 : REFUSES ( n str str str ^bench -- )
    {: id:n old:str fresh:str body:str t:^ :} id fresh LABEL
-   [: id old fresh body t t BENCH-MOVED @ UPDATED ;] PDF:E-REFERENCE TTHROWSQ ;
+   [: id old fresh body t t BENCH-MOVED @ UPDATED ;] catch {: code:n :}
+   code PDF:E-REFERENCE = code PDF:E-SYNTAX = or TTRUE ;
+: OUTCOME ( n str str str ^bench ^VEC:vector<u8> -- n )
+   {: id:n old:str fresh:str body:str t:^ out:^ :}
+   [: id old fresh body t out UPDATED ;] catch dup 0<> if out 0 VEC:RESIZE-N then ;
+\ A reference to an object that is nowhere reads as one to null.
+: NOWHERE ( n str str ^bench -- )
+   {: id:n old:str fresh:str t:^ :} id fresh LABEL
+   id old fresh s" null" t t BENCH-NULL @ OUTCOME id old fresh s" " t t BENCH-MOVED @ OUTCOME T=
+   id fresh LABEL t BENCH-MOVED @ VEC:BYTES t BENCH-NULL @ VEC:BYTES STR:= TTRUE ;
 \ Object 4 is each document's page contents.
 : MOVED ( n str str str ^bench -- )
    {: id:n old:str fresh:str body:str t:^ :} id fresh LABEL
@@ -110,7 +121,7 @@ STRUCTURE bench DERIVE addr
    id fresh LABEL t BENCH-MOVED @ VEC:BYTES t BENCH-DIRECT @ VEC:BYTES STR:= TTRUE
    id old fresh s" 4 0 R" t REFUSES
    id old fresh s" 99 0 R" t REFUSES
-   id old fresh s" " t REFUSES ;
+   id old fresh t NOWHERE ;
 \ VALUE moves from where it follows BEFORE.
 : AFTER ( n str str ^bench -- )
    {: id:n before:str value:str t:^ :} t BENCH-ARENA @ {: a:^ :}
@@ -273,6 +284,7 @@ STRUCTURE bench DERIVE addr
    {: t:^ :}
    s" [6 0 R]" s" << /Type /Annot /Subtype /Link /Rect [0 0 200 200] /C [1 0 0] /Border [0 0 0] >>"
    t BENCH-ARENA @ PDF-FIXTURE:ANNOTATED t PICTURE!
+   5 s" [" s" [99 0 R " s" null" t MOVED
    6 s" /Rect [0 0 " s" 200" t AFTER 6 s" /C [" s" 1" t AFTER 6 s" /Border [0 0 " s" 0" t AFTER ;
 \ The last case's Length is the number the stream itself holds.
 : OBJECT-STREAM-KEYS ( ^bench -- )
@@ -294,7 +306,7 @@ STRUCTURE bench DERIVE addr
 : KEYS ( ^ARENA:arena -- )
    {: a:^ :} a ARENA:ALLOCATOR {: al:^ :}
    al [type] bench ALLOC:NEW {: t:^ :} a t BENCH-ARENA !
-   al VEC:NEW-BYTES t BENCH-DIRECT ! al VEC:NEW-BYTES t BENCH-MOVED !
+   al VEC:NEW-BYTES t BENCH-DIRECT ! al VEC:NEW-BYTES t BENCH-MOVED ! al VEC:NEW-BYTES t BENCH-NULL !
    a FONT$ {: font:str :}
    t CONTENTS-KEYS t FORM-CHAIN t OBJECT-STREAM-KEYS
    t PAGE-KEYS t NULLS t FORM-KEYS font t TRUETYPE-KEYS t TYPE1-KEYS

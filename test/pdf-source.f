@@ -184,8 +184,8 @@ TYPED-VARIABLE CONFIG PROP:config
 
 \ The effective indexed graph agrees with a freshly authored document,
 \ not just with a round trip from the reader. The old free object is dead.
-: FREED-OBJECT ( ^PDF:index ^CURSOR:cursor -- )
-   {: ix:^ c:^ :} ix 4 0 PDF-REFERENCE:MAKE c PDF:OBJECT ;
+: FREED? ( ^PDF:index ^CURSOR:cursor -- bool )
+   {: ix:^ c:^ :} ix 4 0 PDF-REFERENCE:MAKE c PDF:OBJECT c PDF:VALUE s" null" STR:= ;
 : PAGE-WIDTH ( ^PDF:index ^CURSOR:cursor -- n )
    {: ix:^ c:^ :} ix 3 0 PDF-REFERENCE:MAKE c PDF:OBJECT
    c s" <<" ASSERT-TOKEN c s" /Type" ASSERT-TOKEN and c s" /Page" ASSERT-TOKEN and 0= if PDF:E-SYNTAX throw then
@@ -205,7 +205,7 @@ TYPED-VARIABLE CONFIG PROP:config
 : EFFECTIVE? ( ^PDF:index ^CURSOR:cursor n -- bool )
    {: ix:^ c:^ width:n :}
    ix c PAGE-WIDTH width = ix c SHARED-PAGE? and
-   ix c [: FREED-OBJECT ;] catch PDF:E-REFERENCE = and ;
+   ix c FREED? and ;
 : REVISIONS ( ^ARENA:arena -- bool )
    {: a:^ :} a PDF-FIXTURE:REVISED {: appended:^ fresh:^ width:n :}
    appended VEC:BYTES a PDF:INDEX {: ix:^ :}
@@ -1879,14 +1879,15 @@ EXPORT PDF-FONT:FONT-WRITE
    {: a:^ :}
    [: S\" %PDF-1.5\n1 0 obj\n<< /Type /XRef /DecodeParms <<\nstartxref\n9\n%%EOF\n"
       a PDF:INDEX drop ;] PDF:E-SYNTAX TTHROWSQ ;
-\ What follows the last %%EOF is passed over; a startxref there is not.
+\ What follows the last %%EOF is passed over. A startxref there leads to no
+\ table, and the last object of each number is then the file's.
 : TAILS ( ^ARENA:arena -- )
    {: a:^ :} a PDF-FIXTURE:REVISED nip {: source:^ width:n :}
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
    S\" x\x00%%EOF </html> startxre" source VEC:APPEND
    source VEC:BYTES a PDF:INDEX c width EFFECTIVE? TTRUE
    S\" \nstartxref\n9" source VEC:APPEND
-   [: source VEC:BYTES a PDF:INDEX drop ;] PDF:E-SYNTAX TTHROWSQ ;
+   source VEC:BYTES a PDF:INDEX c PAGE-WIDTH width T= ;
 : LINEARIZED ( ^ARENA:arena -- )
    {: a:^ :} a false PDF-FIXTURE:LINEARIZED {: linear:^ fresh:^ width:n :}
    a ARENA:ALLOCATOR [type] CURSOR:cursor ALLOC:NEW {: c:^ :}
@@ -1895,7 +1896,7 @@ EXPORT PDF-FONT:FONT-WRITE
    ix [: REVISED-PAGE? 0= if PDF:E-SYNTAX throw then ;] PDF:PAGES-EACH 2 T=
    fresh VEC:BYTES a PDF:INDEX c width EFFECTIVE? TTRUE
    a true PDF-FIXTURE:LINEARIZED 2drop {: cyclic:^ :}
-   [: cyclic VEC:BYTES a PDF:INDEX drop ;] PDF:E-XREF-FORM TTHROWSQ ;
+   cyclic VEC:BYTES a PDF:INDEX [: REVISED-PAGE? 0= if PDF:E-SYNTAX throw then ;] PDF:PAGES-EACH 2 T= ;
 : RUN ( -- )
    300 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: DOCUMENT? ;] PROP:CHECK TTRUE

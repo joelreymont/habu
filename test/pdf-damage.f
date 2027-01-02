@@ -90,7 +90,62 @@ private
    [: s" /Kids [5 0 R 5 0 R]" s" ~<< /Kids [3 0 R] >>" a TREE$ a READING drop ;] PDF:E-REFERENCE TTHROWSQ
    s" two nodes of one array" T-LABEL
    [: s" /Kids [5 0 R 6 0 R]" s" ~<< /Kids 7 0 R >>~<< /Kids 7 0 R >>~[3 0 R]" a TREE$ a READING drop ;] PDF:E-REFERENCE TTHROWSQ ;
+\ One page whose contents are object 4, then MORE's objects from 5 on.
+: FILE$ ( str ^ARENA:arena -- str )
+   {: more:str a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   PAGES$ v VEC:APPEND more v VEC:APPEND v VEC:BYTES 9 a PDF-FIXTURE:WRITTEN ;
+: JOINED ( str str ^ARENA:arena -- str )
+   {: first:str second:str a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   first v VEC:APPEND second v VEC:APPEND v VEC:BYTES ;
+\ The file with its first OLD made FRESH still reads as the whole one.
+: BROKEN ( str str str ^ARENA:arena -- )
+   {: label:str old:str fresh:str a:^ :}
+   label PAGES$ 5 a PDF-FIXTURE:WRITTEN old fresh a EDITED ONE$ a READS ;
+\ MORE after a file without a table gives object 4 its contents, 2 w.
+: APPENDED ( str str ^ARENA:arena -- )
+   {: label:str more:str a:^ :}
+   label PAGES$ 5 a PDF-FIXTURE:WRITTEN s" startxref" s" startxrfe" a EDITED more a JOINED s" [0 0 200 200]:2 w;" a READS ;
+: TABLES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" no startxref" s" startxref" s" startxrfe" a BROKEN
+   s" no table" S\" \nxref" S\" \nxrfe" a BROKEN
+   s" a table that starts at 1" S\" xref\n0" S\" xref\n1" a BROKEN
+   s" no trailer" s" trailer" s" trialer" a BROKEN
+   s" an entry that leads elsewhere" s" 0000000009 00000 n" s" 0000000011 00000 n" a BROKEN
+   s" an entry past the end" s" 0000000009 00000 n" s" 9000000009 00000 n" a BROKEN
+   s" an entry of another generation" s" 0000000009 00000 n" s" 0000000009 00007 n" a BROKEN
+   s" bytes before the header" S\" HTTP/1.1 200 OK\r\n\r\n" PAGES$ 5 a PDF-FIXTURE:WRITTEN a JOINED ONE$ a READS
+   s" the last object of a number holds"
+   S\" 4 0 obj\n<< /Length 3 >>\nstream\n2 w\nendstream\nendobj\n" a APPENDED
+   s" an object after a stream that lost its end"
+   S\" 5 0 obj\n<< /Length 9 >>\nstream\n1 w\nendobj\n4 0 obj\n<< /Length 3 >>\nstream\n2 w\nendstream\nendobj\n" a APPENDED ;
+\ An object inside a stream is none of the file's. STREAM$'s data is 51 bytes.
+: STREAM$ ( -- str ) S\" \nstream\n4 0 obj\n<< /Length 3 >>\nstream\n2 w\nendstream\nendobj\nendstream" ;
+: HELD ( str str ^ARENA:arena -- )
+   {: label:str length:str a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   s" ~<< /Length " v VEC:APPEND length v VEC:APPEND s"  >>" v VEC:APPEND STREAM$ v VEC:APPEND s" ~51" v VEC:APPEND
+   label v VEC:BYTES a FILE$ s" startxref" s" startxrfe" a EDITED ONE$ a READS ;
+: HOLDING ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" an object in a stream of known length" s" 51" a HELD
+   s" an object in a stream whose length is an object" s" 6 0 R" a HELD ;
+\ Object 4 of a file whose objects are in object streams.
+: PACKED ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" object streams without a startxref" a false PDF-FIXTURE:COMPRESSED-DOCUMENT VEC:BYTES s" startxref" s" startxrfe" a EDITED a SUPPLEMENT
+   s" a hybrid file without a startxref" a true PDF-FIXTURE:COMPRESSED-DOCUMENT VEC:BYTES s" startxref" s" startxrfe" a EDITED a SUPPLEMENT ;
+\ The table's last row, object 4's, made free.
+: FREED ( str ^ARENA:arena -- str )
+   {: doc:str a:^ :} doc S\"  00000 n \ntrailer" S\"  00000 f \ntrailer" a EDITED ;
+\ Nothing is where the reference leads. Contents the table once had are lost,
+\ not empty: Poppler shows what a freed object 4 holds.
+: NOWHERE ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" contents that no table lists" PAGES$ 5 a PDF-FIXTURE:WRITTEN s" /Contents 4" s" /Contents 9" a EDITED s" [0 0 200 200]:;" a READS
+   s" contents that are free" T-LABEL
+   [: PAGES$ 5 a PDF-FIXTURE:WRITTEN a FREED a READING drop ;] PDF:E-REFERENCE TTHROWSQ
+   s" a page that is not there" s" /Kids [9 0 R 3 0 R]" s" " ONE$ a TREE ;
 : RUN ( -- )
-   ARENA:NEW {: a:^ :} [: a SIZES a EMPTIES a TREES a REPEATS a GROWING ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
+   ARENA:NEW {: a:^ :} [: a SIZES a EMPTIES a TREES a REPEATS a GROWING a TABLES a HOLDING a PACKED a NOWHERE ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
 RUN
 ;package
