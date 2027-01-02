@@ -806,6 +806,12 @@ public
    10 v offsets OBJ+ S\" << /Type /OCG /Name (hidden) >>\nendobj\n" v +$
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 11 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 11 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+\ Puts a name in place of each of another as long, so no offset moves.
+: RENAME ( str str str -- )
+   {: bytes:str name:str new:str :} name STR:LEN new STR:LEN <> if -1 throw then
+   bytes STR:LEN name STR:LEN - 0 ?do
+      bytes i name STR:LEN STR:SLICE name STR:= if new STR:DATA bytes STR:DATA i + name STR:LEN BYTE-COPY then
+   loop ;
 : ANNOTATED-PAIR ( str str str ^ARENA:arena -- ^VEC:vector<u8> )
    {: annots:str annotation:str second:str a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}

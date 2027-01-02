@@ -152,8 +152,27 @@ TYPED-VARIABLE CONFIG PROP:config
       a [: GENERATED-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" " acro s" /V (ABCDEFGHIJKLMNO)" s" " s" " s" [50 60 75 80]" false a PDF-FIXTURE:WIDGET-AT
       a [: RENDER drop ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ ;
+: APPEARANCE ( ^ARENA:arena -- str )
+   {: a:^ :} s" " s" " s" /AP << /N 6 0 R >>" s" " s" 0 g BT /F1 40 Tf 20 45 Td (AB) Tj ET" false
+   a PDF-FIXTURE:WIDGET-DOCUMENT VEC:BYTES ;
+: PICTURE ( str ^ARENA:arena -- str )
+   {: bytes:str a:^ :} bytes a PDF:INDEX {: ix:^ :}
+   a ARENA:ALLOCATOR [type] ^RASTER:surface ALLOC:NEW {: out:^ :}
+   ix [: ix swap a RENDER out ! ;] PDF:PAGES-EACH 1 T= out @ RASTER:PIXELS 2drop drop ;
+\ One the reader writes itself from the field's value, in a named font.
+: WRITTEN ( str ^ARENA:arena -- str )
+   {: name:str a:^ :}
+   SB-RESET s" /DA (/F1 12 Tf 0 g) /DR << /Font << /F1 << /Type /Font /Subtype /TrueType /Encoding /WinAnsiEncoding /BaseFont /" SB-APPEND name SB-APPEND
+   s"  /FontDescriptor << /Type /FontDescriptor /Flags 32 /Ascent 718 /Descent -207 >> >> >> >> " SB-APPEND
+   s" " SB$ a ARENA:COPY s" /V (Field value)" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT VEC:BYTES ;
+: UNHELD-FONT ( ^ARENA:arena -- )
+   {: a:^ :} s" a field's font not held" T-LABEL
+   a APPEARANCE {: bytes:str :}
+   bytes s" /Helvetica" s" /Arial-Reg" PDF-FIXTURE:RENAME
+   bytes a PICTURE a APPEARANCE a PICTURE T$=
+   s" ArialMT" a WRITTEN a PICTURE s" Helvetica" a WRITTEN a PICTURE T$= ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a GENERATED-CASES a STYLE-CASES
+   {: a:^ :} [: a UNHELD-FONT ;] T-CASE a GENERATED-CASES a STYLE-CASES
    s" BT /F1 25 Tf 60 80 Td (A) Tj ET 0 0 1 1 re W n" s" "
    s" /F 4 /V (Not visible) /AP << /N 6 0 R >>"
    s" /Matrix [2 0 0 3 -20 -40] " s" 1 0 0 rg 10 20 100 100 re f 0 g BT /F1 22 Tf 20 45 Td (B) Tj ET" true a PDF-FIXTURE:WIDGET-DOCUMENT

@@ -4,12 +4,15 @@
 \ The font gives a code its length: one byte in a simple font, two under
 \ Identity-H, else what the Encoding CMap says. A code ToUnicode lacks takes the
 \ character of a simple font's encoding; a code nothing names has empty text.
+\ A font the file does not hold is drawn with a stand-in, each letter at the
+\ width the file states.
 \ Unsupported encodings and other missing representations are explicit errors.
 require src/lib/pdf.f
 require src/lib/pdf-cmap.f
 require src/lib/pdf-type3.f
 require src/lib/pdf-sfnt.f
 require src/lib/pdf-encoding.f
+require src/lib/pdf-font/stand-in.f
 require src/lib/glyph-names.f
 require src/lib/pdf-text.f
 require src/lib/cursor.f
@@ -24,6 +27,7 @@ require src/lib/sort.f
 require src/lib/font.f
 require src/lib/map.f
 require src/lib/map-core.f
+require src/lib/fmath.f
 require src/lib/fs.f
 require src/lib/spool.f
 require src/lib/fd.f
@@ -66,6 +70,7 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD standard-file str
    FIELD standard n
    FIELD standard-encoding n
+   FIELD stand-in bool
    FIELD differences ^VEC:vector<difference>
    FIELD difference-index ^VEC:vector<u16>
    FIELD base-encoding str
@@ -100,6 +105,12 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD charprocs str
    FIELD type3 ^VEC:vector<^PDF-TYPE3:glyph>
 ;STRUCTURE
+\ Whom a stand-in's outline goes to, and how much its letter is widened.
+STRUCTURE fit DERIVE addr
+   FIELD scale r
+   FIELD sink [ r r r r r r FONT:outline-op ^u8 -- ]
+   FIELD context ^u8
+;STRUCTURE
 public
 STRUCTURE fonts OPAQUE DERIVE addr
    FIELD owner ^ARENA:arena
@@ -122,10 +133,13 @@ STRUCTURE fonts OPAQUE DERIVE addr
    FIELD carry-font n
    FIELD held ^ARENA:arena
    FIELD type3-work ^ARENA:arena
+   FIELD fit ^fit
+   FIELD letter ^VEC:vector<u8>
 ;STRUCTURE
 private
 CAST: >FONTS ( ^u8 -- ^fonts )
 CAST: >SLOT ( ^u8 -- ^option<FONT:font> )
+CAST: >FIT ( ^u8 -- ^fit )
 \ What these fonts hold open until CLOSE or the owner's end: native fonts, their
 \ decoded programs and the work of Type 3 glyphs. No child of the owner, whose
 \ CUT would leave it.
@@ -208,6 +222,8 @@ public
    a ARENA:ALLOCATOR VEC:NEW-BYTES f FONTS-GLYPH !
    a ARENA:ALLOCATOR VEC:NEW-BYTES f FONTS-CARRY !
    a ARENA:ALLOCATOR VEC:NEW-BYTES f FONTS-JOINED !
+   a ARENA:ALLOCATOR VEC:NEW-BYTES f FONTS-LETTER !
+   a ARENA:ALLOCATOR [type] fit ALLOC:NEW f FONTS-FIT !
    page PDF-PAGE:RESOURCES @ f FONT-NAMES drop f ;
 private
 : METRICS! ( str ^face ^fonts -- )
@@ -300,7 +316,8 @@ private
    enc s" /WMode" f VALUE dup STR:LEN 0<> if PDF:UNSIGNED 0<> if PDF:E-STREAM-FORM throw then else drop then
    f FONTS-INDEX @ raw f CURSOR PDF:REF-OF
    f FONTS-OWNER @ PDF-CMAP:READ-CID p FACE-CID-CMAP ! ;
-: COMPOSITE ( str ^face ^fonts -- )
+\ Answers the descendant font.
+: COMPOSITE ( str ^face ^fonts -- str )
    {: dict:str p:^ f:^ :}
    dict p f CID-ENCODING
    dict s" /DescendantFonts" f LOOK {: raw:str :}
@@ -323,7 +340,7 @@ private
          form s" /CIDFontType0C" PDF:NAME= if cff p FACE-FONT-FILE ! 3 p FACE-POSTSCRIPT !
          else form s" /OpenType" PDF:NAME= if cff p FACE-FONT-FILE ! 4 p FACE-POSTSCRIPT ! then then
       then
-   then ;
+   then child ;
 : CID-WIDTH ( ^face n -- r )
    {: p:^ code:n :} p FACE-CID-WIDTHS @ {: v:^ :}
    0 v VEC:COUNT begin 2dup < while {: lo:n hi:n :}
@@ -333,6 +350,10 @@ private
          row WIDTH-RANGE-LIST @ dup NULL-PTR = if drop row WIDTH-RANGE-VALUE @
          else code row WIDTH-RANGE-LOW @ - VEC:AT @ then exit then then
    repeat 2drop p FACE-MISSING @ ;
+: WIDTH ( ^face n -- r )
+   {: p:^ code:n :} p FACE-COMPOSITE @ if p code CID-WIDTH exit then
+   code p FACE-FIRST @ - {: idx:n :}
+   idx 0< idx p FACE-WIDTHS @ VEC:COUNT >= or if p FACE-MISSING @ else p FACE-WIDTHS @ idx VEC:AT @ then ;
 : DIFFERENCE ( ^face n -- ^difference )
    {: p:^ code:n :} p FACE-DIFFERENCES @ {: entries:^ :}
    entries NULL-PTR = if NULL-PTR exit then
@@ -409,7 +430,7 @@ private
    f FONTS-OWNER @ ARENA:ALLOCATOR 256 [type] ^PDF-TYPE3:glyph VEC:NEW-N p FACE-TYPE3 !
    p FACE-BASE-NAME @ STR:LEN 0= if dict s" /Name" f LOOK p FACE-BASE-NAME ! then ;
 \ PDF's fourteen standard faces use these metric-compatible
-\ URW Base35 files. No arbitrary font-name substitution is performed.
+\ URW Base35 files, each by its exact name.
 : STANDARD-FILE ( str -- str )
    {: name:str :}
    name s" /Helvetica" PDF:NAME= if s" NimbusSans-Regular.otf" exit then
@@ -447,12 +468,54 @@ private
    else encoding s" /MacRomanEncoding" PDF:NAME= if 4 p FACE-STANDARD-ENCODING !
    else encoding s" /WinAnsiEncoding" PDF:NAME= 0= if exit then p WINANSI! then then then then
    file p FACE-STANDARD-FILE ! true p FACE-SIMPLE ! ;
+\ The standard-encoding of a font that is not held and whose codes get no
+\ letters from an encoding named here.
+5 constant NO-BASE
+: FLAGS ( str ^fonts -- n )
+   {: descriptor:str f:^ :}
+   descriptor s" /Flags" f VALUE dup STR:LEN 0= if drop 0 else PDF:UNSIGNED then ;
+\ The font's own encoding is known for Symbol and ZapfDingbats alone. Any other
+\ symbolic TrueType font's Encoding is not its codes' (9.6.5.4), save where the
+\ name shows that the font is one of letters.
+: STAND-IN-BASE! ( str str n ^face -- )
+   {: name:str file:str flags:n p:^ :}
+   p FACE-BASE-ENCODING @ {: base:str :}
+   p FACE-SYMBOLIC @ base STR:LEN 0= or {: own:bool :}
+   own file s" StandardSymbolsPS.otf" STR:= and if 2 p FACE-STANDARD-ENCODING ! exit then
+   own file s" D050000L.otf" STR:= and if 3 p FACE-STANDARD-ENCODING ! exit then
+   p FACE-SYMBOLIC @ name STAND-IN:LATIN? 0= and if NO-BASE p FACE-STANDARD-ENCODING ! exit then
+   base s" /WinAnsiEncoding" PDF:NAME= if p WINANSI! exit then
+   base s" /MacRomanEncoding" PDF:NAME= if 4 p FACE-STANDARD-ENCODING ! exit then
+   base s" /StandardEncoding" PDF:NAME= base STR:LEN 0= flags 4 and 0= and or
+   if 1 else NO-BASE then p FACE-STANDARD-ENCODING ! ;
+\ A simple font neither held nor one of the fourteen.
+: STAND-IN! ( str ^face ^fonts -- )
+   {: dict:str p:^ f:^ :}
+   dict s" /FontDescriptor" f LOOK {: descriptor:str :}
+   p FACE-STANDARD-FILE @ STR:LEN 0<> descriptor f EMBEDDED? or if exit then
+   descriptor f FLAGS {: flags:n :}
+   p FACE-BASE-NAME @ f FONTS-LETTER @ STAND-IN:LETTERS {: name:str :}
+   name flags STAND-IN:FILE {: file:str :} file STR:LEN 0= if exit then
+   p FACE-SYMBOLIC @ if dict p f ENCODING! then
+   name file flags p STAND-IN-BASE!
+   false p FACE-SYMBOLIC ! file p FACE-STANDARD-FILE !
+   true p FACE-SIMPLE ! true p FACE-STAND-IN ! ;
+\ A composite font not held has its letters from its ToUnicode: a CID of an
+\ Identity ordering numbers the glyphs of a font that is not there (9.7.4.2).
+\ One whose Encoding is a CMap of the file is refused where it is drawn.
+: COMPOSITE-STAND-IN! ( str ^face ^fonts -- )
+   {: child:str p:^ f:^ :}
+   child s" /FontDescriptor" f LOOK {: descriptor:str :}
+   p FACE-CID-CMAP @ NULL-PTR <> descriptor f EMBEDDED? or if exit then
+   p FACE-BASE-NAME @ f FONTS-LETTER @ STAND-IN:LETTERS descriptor f FLAGS STAND-IN:FILE
+   dup STR:LEN 0<> p FACE-STAND-IN ! p FACE-STANDARD-FILE ! ;
 : STANDARD-SCALAR ( ^face n -- n )
    {: p:^ code:n :}
    p FACE-STANDARD-ENCODING @ case
       1 of code PDF-ENCODING:STANDARD endof
       2 of code PDF-ENCODING:SYMBOL endof
       3 of code PDF-ENCODING:DINGBATS endof
+      NO-BASE of -1 endof
       4 of code PDF-ENCODING:MACROMAN dup 0< p FACE-ENCODING-DICT @ and p FACE-FONT-FILE @ STR:LEN 0<> and p FACE-POSTSCRIPT @ 0= and if drop code PDF-ENCODING:STANDARD then endof
       PDF:E-STREAM-FORM throw
    endcase ;
@@ -497,13 +560,14 @@ private
    p FACE-VALUE @ {: dict:str :} dict s" /Subtype" f VALUE {: subtype:str :}
    dict s" /BaseFont" f VALUE p FACE-BASE-NAME !
    false p FACE-COMPOSITE !
-   subtype s" /Type0" PDF:NAME= if dict p f COMPOSITE
+   subtype s" /Type0" PDF:NAME= if dict p f COMPOSITE p f COMPOSITE-STAND-IN!
    else subtype s" /Type3" PDF:NAME= if dict p f TYPE3!
    else
       subtype s" /Type1" PDF:NAME= subtype s" /TrueType" PDF:NAME= or
       subtype s" /MMType1" PDF:NAME= or 0= if PDF:E-STREAM-FORM throw then
       subtype s" /TrueType" PDF:NAME= if dict p f SIMPLE-FILE!
       else dict p f ENCODING! subtype s" /Type1" PDF:NAME= if dict p f POSTSCRIPT! then then
+      dict p f STAND-IN!
       dict p f WIDTHS dict p f METRICS! then then
 
    p f FONTS-GLYPH @ f FONTS-OWNER @ FINISH-DIFFS
@@ -579,14 +643,29 @@ private
    name s" f_f" STR:= if s" ff" exit then
    name s" f_f_i" STR:= if s" ffi" exit then
    name s" f_f_l" STR:= if s" ffl" exit then s" " ;
+: ONE-SCALAR ( str -- n )
+   {: raw:str :} raw STR:LEN 0= if -1 exit then
+   raw 0 UTF8:NEXT MATCH UTF8:scalar-step
+      scalar OF {: value:n next:n :} next raw STR:LEN = if value else -1 then ENDOF
+      raw-byte OF 2drop -1 ENDOF
+   ;MATCH ;
+\ The map entry of a code whose letter a stand-in lacks or nothing tells.
+65534 constant UNDRAWN
+\ The glyph of a text that is one character, or a ligature of two.
+: LETTER-ID ( FONT:font str -- n )
+   {: native:FONT:font text:str :}
+   text s" fi" STR:= if $FB01 else text s" fl" STR:= if $FB02 else text ONE-SCALAR then then
+   native swap FONT:GLYPH-ID 0= if drop UNDRAWN then ;
 : NAMED-ID ( FONT:font ^face n -- n )
    {: native:FONT:font p:^ code:n :}
    p code DIFF-NAME {: name:str :}
    native name FONT:GLYPH-NAMED if exit then drop
-   name STANDARD-LIGATURE dup STR:LEN 0<> if native swap FONT:GLYPH-NAMED if exit then drop else drop then 0 ;
+   name STANDARD-LIGATURE dup STR:LEN 0<> if native swap FONT:GLYPH-NAMED if exit then drop else drop then
+   p FACE-STAND-IN @ if native p code DIFF-TEXT LETTER-ID else 0 then ;
 : ANSI-GID ( FONT:font str ^face ^VEC:vector<u8> -- n )
    {: native:FONT:font raw:str p:^ buf:^ :}
    raw STR:DATA c@ {: code:n :} p code DIFF-NAME STR:LEN 0<> if native p code NAMED-ID exit then
+   p FACE-STANDARD-ENCODING @ NO-BASE = if UNDRAWN exit then
    code 32 < if 0 exit then
    p FACE-STANDARD-ENCODING @ dup 2 = swap 3 = or if native raw STR:DATA c@ FONT:GLYPH-ID drop exit then
    p FACE-STANDARD-ENCODING @ dup 1 = swap 4 = or if p raw STR:DATA c@ STANDARD-SCALAR dup 0< if drop 0 exit then
@@ -620,12 +699,6 @@ private
    bytes VEC:BYTES 0 FONT:OPEN {: native:FONT:font :} native OPTION:SOME slot !
    known VEC:COUNT {: id:n :} known VEC:PUSH {: entry:^ :} id p FACE-STANDARD !
    file entry STANDARD-FACE-FILE ! native entry STANDARD-FACE-NATIVE ! native ;
-: ONE-SCALAR ( str -- n )
-   {: raw:str :} raw STR:LEN 0= if -1 exit then
-   raw 0 UTF8:NEXT MATCH UTF8:scalar-step
-      scalar OF {: value:n next:n :} next raw STR:LEN = if value else -1 then ENDOF
-      raw-byte OF 2drop -1 ENDOF
-   ;MATCH ;
 : EMBEDDED-TABLE ( str -- str bool )
    {: cmap:str :}
    cmap 3 1 PDF-SFNT:SUBTABLE dup STR:LEN 0<> if false exit then drop
@@ -814,7 +887,38 @@ private
    code 2 * {: i:n :}
    i 2 + mapping STR:LEN > if 0 false exit then
    mapping STR:DATA i + BE:U16@ dup NO-GLYPH <> ;
-private
+\ The stand-in's glyph for a code: the one its name finds, else the one its
+\ text does. What the page shows for a code with neither is not known, nor can
+\ a letter the stand-in lacks be drawn: both are refused.
+: STAND-IN-GID ( ^face n FONT:font ^fonts -- n )
+   {: p:^ code:n native:FONT:font f:^ :}
+   p FACE-COMPOSITE @ 0= if p code GID drop dup UNDRAWN <> if exit then drop then
+   p FACE-UNICODE @ NULL-PTR = if PDF:E-STREAM-FORM throw then
+   f FONTS-LETTER @ {: buf:^ :} buf 0 VEC:RESIZE-N
+   p FACE-UNICODE @ p FACE-COMPOSITE @ if 2 else 1 then code buf PDF-CMAP:APPEND-CODE
+   native buf VEC:BYTES LETTER-ID dup UNDRAWN = if PDF:E-STREAM-FORM throw then ;
+: DRAWN-GID ( ^face n FONT:font ^fonts -- n bool )
+   {: p:^ code:n native:FONT:font f:^ :}
+   p FACE-STAND-IN @ if p code native f STAND-IN-GID true else p code GID then ;
+\ How much wider than its own letter a stand-in's is drawn.
+: STAND-IN-SCALE ( ^face n n FONT:font -- r )
+   {: p:^ code:n gid:n native:FONT:font :}
+   p FACE-COMPOSITE @ 0= p FACE-WIDTHS @ NULL-PTR = and if 1.0 exit then
+   native gid FONT:GLYPH-ADVANCE 0= if 2drop 1.0 exit then {: advance:n units:n :}
+   p code WIDTH units s>f f* 1000.0 f/ {: width:r :}
+   advance 0 <= width 0.0 f> 0= or if 1.0 else width advance s>f f/ then ;
+: FIT-SEGMENT ( r r r r r r FONT:outline-op ^u8 -- )
+   {: x0:r y0:r x1:r y1:r x2:r y2:r op:FONT:outline-op data:^ :}
+   data >FIT {: t:^ :} t FIT-SCALE @ {: k:r :}
+   x0 k f* y0 x1 k f* y1 x2 k f* y2 op t FIT-CONTEXT @ t FIT-SINK @ execute ;
+: FIT-OUTLINE ( FONT:font n r ^FONT:outline ^u8 [ r r r r r r FONT:outline-op ^u8 -- ] ^fonts -- n bool )
+   {: native:FONT:font gid:n scale:r o:^ context:^ sink f:^ :}
+   f FONTS-FIT @ {: t:^ :} scale t FIT-SCALE ! context t FIT-CONTEXT ! sink t FIT-SINK !
+   native gid o t BYTE-VIEW ['] FIT-SEGMENT FONT:GLYPH-OUTLINE ;
+: FIT-BOUNDS ( FONT:font n r -- n n n n n bool )
+   {: native:FONT:font gid:n scale:r :}
+   native gid FONT:GLYPH-BOUNDS {: x0:n y0:n x1:n y1:n units:n ink:bool :}
+   x0 s>f scale f* FMATH:FFLOOR y0 x1 s>f scale f* FMATH:FCEIL y1 units ink ;
 : RAW-CID-PRESENT? ( ^face n FONT:font ^fonts -- bool )
    {: p:^ cid:n native:FONT:font f:^ :}
    cid p FACE-GLYPH-COUNT @ >= if false exit then
@@ -838,6 +942,7 @@ private
 : EFFECTIVE-CID ( ^face n n n ^fonts -- n )
    {: p:^ code:n source:n width:n f:^ :}
    p FACE-COMPOSITE @ 0= if code exit then
+   p FACE-STAND-IN @ if code exit then
    p FACE-NATIVE @ MATCH option
       none OF code ENDOF
       some OF {: native:FONT:font :}
@@ -857,7 +962,7 @@ private
    slot @ NULL-PTR <> p FACE-DIFFERENCES @ NULL-PTR = and if slot @ p FACE-WIDTHS ! exit then
    f FONTS-OWNER @ ARENA:ALLOCATOR 256 [type] r VEC:NEW-N {: widths:^ :}
    256 0 ?do
-      p i GID if dup 0<> if native swap FONT:GLYPH-ADVANCE if
+      p i GID if dup 0<> over UNDRAWN <> and if native swap FONT:GLYPH-ADVANCE if
          {: advance:n units:n :} advance s>f 1000.0 f* units s>f f/ widths i VEC:AT !
       else 2drop PDF:E-STREAM-FORM throw then else drop then else drop then
    loop
@@ -890,7 +995,9 @@ public
    p f GEOMETRY MATCH option
       none OF 0 0 0 0 0 false ENDOF
       some OF {: native:FONT:font :}
-         p code GID if native swap FONT:GLYPH-BOUNDS else drop 0 0 0 0 0 false then
+         p code native f DRAWN-GID 0= if drop 0 0 0 0 0 false exit then {: gid:n :}
+         p FACE-STAND-IN @ if native gid p code gid native STAND-IN-SCALE FIT-BOUNDS
+         else native gid FONT:GLYPH-BOUNDS then
       ENDOF
    ;MATCH ;
 \ Use the same native face and CID/cmap glyph identity as GLYPH-BOUNDS.
@@ -903,7 +1010,9 @@ public
    p f GEOMETRY MATCH option
       none OF 0 false ENDOF
       some OF {: native:FONT:font :}
-         p code GID if native swap o context sink FONT:GLYPH-OUTLINE else drop 0 false then
+         p code native f DRAWN-GID 0= if drop 0 false exit then {: gid:n :}
+         p FACE-STAND-IN @ if native gid p code gid native STAND-IN-SCALE o context sink f FIT-OUTLINE
+         else native gid o context sink FONT:GLYPH-OUTLINE then
       ENDOF
    ;MATCH ;
 : UNITS ( ^fonts n -- n bool )
@@ -926,10 +1035,6 @@ public
    f FONTS-STANDARD @ 0 VEC:RESIZE-N NULL-PTR f FONTS-TYPE3-WORK !
    f FONTS-HELD @ NULL-PTR f FONTS-HELD ! ARENA:RELEASE ;
 private
-: WIDTH ( ^face n -- r )
-   {: p:^ code:n :} p FACE-COMPOSITE @ if p code CID-WIDTH exit then
-   code p FACE-FIRST @ - {: idx:n :}
-   idx 0< idx p FACE-WIDTHS @ VEC:COUNT >= or if p FACE-MISSING @ else p FACE-WIDTHS @ idx VEC:AT @ then ;
 \ ISO 32000-1 Table 114: a nonsymbolic font that is not embedded and names no
 \ base encoding has StandardEncoding.
 : STANDARD-BASE? ( ^face ^fonts -- bool )

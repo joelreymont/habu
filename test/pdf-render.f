@@ -983,9 +983,53 @@ EXPORT FONT:FONT>N
    {: a:^ :} a ABSENT-STANDARD a ABSENT-POSTSCRIPT a ABSENT-TRUETYPE
    ABC$ s" << /Differences [66 /g17] >>" a ABC-FONT VEC:BYTES a PDF:INDEX {: ix:^ :}
    ix [: ix swap a ABSENT-EVENTS ;] PDF:PAGES-EACH 1 T= ;
+\ A font the file does not hold: `name` with its Flags, letters A to C.
+: UNHELD$ ( str str str str -- str )
+   {: name:str flags:str widths:str more:str :}
+   SB-RESET s" << /Type /Font /Subtype /TrueType /BaseFont " SB-APPEND name SB-APPEND
+   s"  /FirstChar 65 /LastChar 67 /Widths " SB-APPEND widths SB-APPEND
+   s"  /FontDescriptor << /Type /FontDescriptor /Ascent 905 /Descent -212 /Flags " SB-APPEND flags SB-APPEND
+   s"  >> " SB-APPEND more SB-APPEND s"  >>" SB-APPEND SB$ ;
+: UNHELD ( str str str str str ^ARENA:arena -- str )
+   {: body:str name:str flags:str widths:str more:str a:^ :}
+   body name flags widths more UNHELD$ a PDF-FIXTURE:STANDARD-DOCUMENT a PICTURE ;
+: NAMED-STANDARD ( str str ^ARENA:arena -- str )
+   {: body:str name:str a:^ :}
+   SB-RESET s" << /Type /Font /Subtype /Type1 /BaseFont " SB-APPEND name SB-APPEND s"  /Encoding /WinAnsiEncoding >>" SB-APPEND
+   body SB$ a PDF-FIXTURE:STANDARD-DOCUMENT a PICTURE ;
+: ANSI$ ( -- str ) s" /Encoding /WinAnsiEncoding" ;
+\ The standard font's own widths draw the standard font's picture.
+: STANDS-FOR ( str str str str ^ARENA:arena -- )
+   {: name:str flags:str widths:str standard:str a:^ :}
+   ABC$ name flags widths ANSI$ a UNHELD ABC$ standard a NAMED-STANDARD T$= ;
+: UNHELD-COMPOSITE ( str ^ARENA:arena -- str )
+   {: unicode:str a:^ :}
+   s" BT /F1 40 Tf 20 100 Td <00410002> Tj ET" unicode
+   s" << /Type /Font /Subtype /Type0 /BaseFont /ArialMT /Encoding /Identity-H /DescendantFonts [9 0 R] "
+   s" << /Type /Font /Subtype /CIDFontType2 /BaseFont /ArialMT /DW 667 /FontDescriptor << /Flags 4 >> >>"
+   0 0 a PDF-FIXTURE:FONT-DOCUMENT-IN a PICTURE ;
+: STAND-IN-CASES ( ^ARENA:arena -- )
+   {: a:^ :} s" a font not held" T-LABEL
+   s" /ArialMT" s" 32" s" [667 667 722]" s" /Helvetica" a STANDS-FOR
+   s" /ABCDEF+Arial,Bold#49talic" s" 32" s" [722 722 722]" s" /Helvetica-BoldOblique" a STANDS-FOR
+   s" /Times#20New#20Roman" s" 32" s" [722 667 667]" s" /Times-Roman" a STANDS-FOR
+   s" /CourierNewPS-BoldMT" s" 32" s" [600 600 600]" s" /Courier-Bold" a STANDS-FOR
+   s" /Odd" s" 98" s" [611 611 667]" s" /Times-Italic" a STANDS-FOR
+   s" /Odd" s" 33" s" [600 600 600]" s" /Courier" a STANDS-FOR
+   \ A letter is drawn at the width the file states.
+   s" BT /F1 40 Tf 20 100 Td (A) Tj ET" s" /ArialMT" s" 32" s" [1334 667 722]" ANSI$ a UNHELD
+   s" BT 200 Tz /F1 40 Tf 20 100 Td (A) Tj ET" s" /Helvetica" a NAMED-STANDARD T$=
+   \ No Encoding of a symbolic font names its codes; its ToUnicode does.
+   [: ABC$ s" /Odd" s" 4" s" [667 667 722]" ANSI$ a UNHELD drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: ABC$ s" /Wingdings-Regular" s" 4" s" [667 667 722]" ANSI$ a UNHELD drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   \ A composite font has its letters from its ToUnicode, or is refused.
+   s" 1 begincodespacerange <0000><FFFF> endcodespacerange 2 beginbfchar <0041><0041> <0002><0042> endbfchar" a UNHELD-COMPOSITE
+   s" BT /F1 40 Tf 20 100 Td (AB) Tj ET" s" /Helvetica" a NAMED-STANDARD T$=
+   [: s" 1 begincodespacerange <0000><FFFF> endcodespacerange 2 beginbfchar <0041><0041> <0002><4E2D> endbfchar" a UNHELD-COMPOSITE drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
 : STANDARD-CASES ( ^ARENA:arena -- )
    {: a:^ :}
    a POSTSCRIPT-RENDER a EMBEDDED-RENDER a SHARED-STANDARD a DIFF-SHARED a MAC-SHARED a ESCAPED-FONTS a UNMAPPED-RENDER a ABSENT-CASES
+   [: a STAND-IN-CASES ;] T-CASE
    s" BT /F1 20 Tf 20 20 Td <DB> Tj 35 0 Td <8E> Tj 30 0 Td <80> Tj ET"
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /MacRomanEncoding >>"
    S" ¤éÄ" 11.12 a STANDARD-CASE
