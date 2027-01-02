@@ -1088,6 +1088,7 @@ EXPORT NUMBER:NUM-CLASS
 EXPORT NUMBER:NUM-INT
 EXPORT NUMBER:NUM-NONE
 EXPORT NUMBER:NUM-REAL
+EXPORT NAV:NAV-CELL
 EXPORT BASE:T-BVAR
 EXPORT BASE:T-FORALL
 EXPORT BASE:T-VAR
@@ -1220,6 +1221,7 @@ EXPORT REG:}SCRATCH
 using TERM
 using REG
 using NUMBER
+using NAV
 EXPORT ARENA-PAGES:ARENA-ALLOC-BYTES-FOR
 EXPORT ARENA-PAGES:ARENA-BYTES-GROW
 EXPORT POINTER-STORAGE:OPTION-CELL
@@ -1271,6 +1273,7 @@ variable CHECKER-PACKAGE-MODE
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-USE
 variable SOURCE-FLOOR
@@ -1281,6 +1284,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 EXPORT BOOT:data-base
 EXPORT ARENA-PAGES:DATA-OFF
 
@@ -1325,6 +1329,7 @@ global
 2 constant CK-REC-FLAGS-SLOT                \ = xref.f XREF-FLAGS-SLOT
 3 constant CK-REC-NAME-SLOT                 \ = xref.f XREF-NAME-SLOT
 private
+;using
 ;using
 ;using
 ;using
@@ -1459,6 +1464,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 \ On while a top-level step runs: it applies a body's type, storage and
 \ trusted-only rules, takes top-only rows, binds names outside a package context.
@@ -2887,6 +2893,7 @@ ENTRIES-PENDING 0 CELL-ENTRY+
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 public
@@ -2900,11 +2907,13 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 global
 \ The facts text's offset from its DATA, 0 for none; an export's holds -1 minus
 \ its source's index instead (READ-BOUND).
 4 constant CK-REC-FACTS-SLOT
+;using
 ;using
 ;using
 ;using
@@ -2952,6 +2961,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 \ A new linear type `s` owned by package `ps` ("" for none).
 : CT-LINEAR-SET ( str str -- ) {: s:str ps:str :}
@@ -4015,6 +4025,7 @@ variable NW-LINKS   \ LINK-GEN as the epoch began
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-QUOT-FRESH
 EXPORT CHECK:SCRATCH{
@@ -4847,6 +4858,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 EXPORT CHECKER-QUOT-FRESH:OWN-TERM
 EXPORT CHECKER-QUOT-FRESH:OWN-COPIES
@@ -14931,10 +14943,6 @@ TABLE-BASE PU-P     variable PU-CAP   variable PU-N      \ pending uses, in entr
 6 constant DL-WIDTH                    \ record offset, visit, start, end, name offset, length
 7 constant PU-WIDTH                    \ use start, end, record offset, symbol, visit, start, end
 
-: NAV-CELL ( ^^n n n -- ^n )
-   {: pv:^ i:n width:n :}
-   pv @ i width * cells + ;
-
 : NAV-CLEAR ( -- )
    0 DL-N !  0 DLB-N !  0 PU-N !  0 DL-NEW ! ;
 
@@ -15236,12 +15244,14 @@ TABLE-BASE SYM-FOLD-P   variable SYM-FOLD-CAP
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 \ PKG and NAME are folded, as stored names are.
 : SYM-MATCH? ( str n str n -- bool )
@@ -17859,12 +17869,14 @@ variable OWN-XT
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 global
 7156 constant E-BAD-STORED-SIGNATURE
 private
@@ -17979,6 +17991,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 : TOP-NAME$ ( -- str )
@@ -18020,6 +18033,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 EXPORT CHECKER-RESOLVE:HEAD-RECORD
 EXPORT CHECKER-RESOLVE:PART-RECORD
@@ -18034,6 +18048,7 @@ EXPORT CHECKER-RESOLVE:PART-RECORD
       1 +
    REPEAT drop ;
 
+;using
 ;using
 ;using
 ;using
@@ -18154,6 +18169,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 \ A name's tail as written: past its one inner colon, if it has one.
 : ROW-TAIL$ ( str -- str ) {: s:str :}
@@ -20128,6 +20144,7 @@ private
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-USE
 EXPORT CHECK:CK-USE-NAMES
@@ -20143,6 +20160,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 \ A held entry's kind, where a record's facts carry the record's index.
 -1 constant HELD-LAID
@@ -20354,12 +20372,14 @@ EXPORT CHECKER-USE:NAME!
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 
 global
@@ -20468,6 +20488,7 @@ CTOR-PROT-DEFAULTS
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESYNC
 EXPORT CHECK:DECLARATIONS
@@ -20513,6 +20534,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 \ The package name s has a colon it may not have.
 : PACKAGE-COLON-REJECT ( str -- ) {: s:str :}
@@ -20563,6 +20585,7 @@ variable CHECKER-QBAD-TOK
 : CHECKER-QTAIL$ ( -- str )
    CHECKER-TA@ CHECKER-TU @ >str ;
 
+;using
 ;using
 ;using
 ;using
@@ -20869,6 +20892,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 EXPORT CHECKER-RESOLVE:DEF-NAME-REJECT?
 EXPORT CHECKER-RESOLVE:DEF-NAME-BAD?
 
@@ -20880,6 +20904,7 @@ defer DOES-COMPANION?-XT ( n -- bool )
 \ source definition.
 defer FIRST-RECORD-XT ( -- n )
 
+;using
 ;using
 ;using
 ;using
@@ -21722,6 +21747,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 EXPORT CHECKER-OVERLAY:OPEN-USING
 
@@ -21741,12 +21767,14 @@ EXPORT CHECKER-OVERLAY:OPEN-PACKAGE
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 EXPORT CHECKER-OVERLAY:SECTION
 
@@ -21757,12 +21785,14 @@ EXPORT CHECKER-OVERLAY:SECTION
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 : CHECKER-PRIVATE ( -- )
    CHECKER-VERIFY-WINDOW @ VERIFY-WINDOW-NONE <> IF PKG-PRI-CELL SECTION THEN
@@ -21771,12 +21801,14 @@ using NUMBER
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 EXPORT CHECKER-OVERLAY:GLOBAL-SECTION
 
@@ -21798,12 +21830,14 @@ EXPORT CHECKER-OVERLAY:CLOSE-PACKAGE
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 EXPORT CHECKER-OVERLAY:SCOPE-BYTES
 EXPORT CHECKER-OVERLAY:SAVE-SCOPE
@@ -21839,12 +21873,14 @@ EXPORT CHECKER-OVERLAY:RESTORE-SCOPE
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 \ --- storage declaration rejections ---------------------------------------------
 1 constant STG-UNKNOWN-TYPE     \ the type names nothing the checker knows
@@ -22259,6 +22295,7 @@ variable CK-PEND-IX
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 \ The package a part's path `A:B` names first: A, whose words a part binds
@@ -22271,6 +22308,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 EXPORT CHECKER-RESOLVE:TOP$
 EXPORT XREF:OCC@
@@ -22479,6 +22517,7 @@ FACTS-READ-DEFAULT
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 \ Whether scope-find's record REC is only the used publics' record USED: the
@@ -22501,6 +22540,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 EXPORT CHECKER-RESOLVE:USED-ONLY?
 
@@ -22633,6 +22673,7 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 EXPORT CHECK:USING-UNBOUND
@@ -22690,6 +22731,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 \ The using rejection the selector took: its token and what the walk captured for
 \ it, kept from the later lookups and rejections that move them.
@@ -22738,12 +22780,14 @@ EXPORT CHECKER-RESOLVE:WALK
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 \ The two used-scope rejections belong to the definition being checked. Anything
 \ else the walk throws propagates, so the pre-pass reports it.
@@ -23499,6 +23543,7 @@ variable MWIN-KIND                   \ CW-MATCH-CELLS, or CW-PAD-PEND for a PADQ
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-TAPE
 
@@ -23538,6 +23583,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 \ The event the token now being judged publishes, latched by the step that
 \ judged it and filed by the report that follows.
@@ -23660,6 +23706,7 @@ EXPORT CHECKER-TAPE:K-OPERAND
 ;using
 ;using
 ;using
+;using
 ;package
 \ Rejects the record name s, placed at token AT: a name given as a
 \ string, as `define-word`'s, is not the token the load stands on.
@@ -23684,6 +23731,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 EXPORT CHECKER-RESOLVE:REJECT-QUALIFIED
 
 \ No record may carry 0: a defer entry keyed 0 is DFERS' terminator and hides every
@@ -24016,6 +24064,7 @@ variable LBUF-INFO-W
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-LBUF
 EXPORT CHECK:CHECKER-LBUF-EXTENT?
@@ -24061,6 +24110,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 : CHECKER-LBUF-SIG$ ( str -- str ) {: type:str :}
    0 LBUF-SIG-U !
@@ -24716,12 +24766,14 @@ RECORD-LINK-HOOKS
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 \ A later annotation of the record the registrar selected, when its link is current:
 \ its text, written before, lacks the new tag, so the amendment is held for its file's end.
@@ -25510,6 +25562,7 @@ variable NO-ACTS
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-EFFECT-AUTHORITY
 private
@@ -25548,6 +25601,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 \ ---- what a definer creates, asked by the pre-pass --------------------------
 \ The created word is registered from the rows the clause certified, not
@@ -26203,12 +26257,14 @@ EXPORT CHECKER-OVERLAY:CARRIES?
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 \ TRIAL? saves the SV- cursors below; the trial frame it opens takes back its
 \ binds and failure record.
@@ -27384,6 +27440,7 @@ defer NAMED-OPERAND-XT ( -- )
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-ITEMS
 EXPORT BOOT:data-base
@@ -27421,6 +27478,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 \ Per wordlist id, one plus the index of the namespace record whose public or
 \ private wordlist it is, 0 for none, over the records below NS-SEEN; no two live
@@ -31609,12 +31667,14 @@ private
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 private
 
 \ The symbol of the effect the last created record links, 0 when it links none.
@@ -31834,12 +31894,14 @@ private
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 : OPERANDS-SKIP ( n -- ) {: cnt:n :}
    0 BEGIN dup cnt < WHILE
@@ -31858,12 +31920,14 @@ variable OPERANDS-SPENT
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 : REJECT-IMMEDIATE ( -- )
    -1 IMMERR !  RF-IMM CREJECT!  0 OK !  -1 FAILSET ! ;
@@ -32276,6 +32340,7 @@ defer VIS-VISIT ( str n n n -- )
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 EXPORT CHECK:CUR-OWNED
@@ -32297,6 +32362,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 \ The check reached the cursor: keep what binds there for the owner's exit.
 : CUR-FIRE ( str n -- )
@@ -33387,6 +33453,7 @@ variable SD-FLOOR   0 SD-FLOOR !   \ the least id derived: a quotation literal's
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-TAPE
 private
@@ -33510,6 +33577,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 -1 constant VERDICT-CHECKED
 global
@@ -33769,6 +33837,7 @@ variable CUR-OPEN   variable CUR-PSIG
 
 \ The `cast:` or `linear:` declaration being certified and the token its
 \ rejection names.
+;using
 ;using
 ;using
 ;using

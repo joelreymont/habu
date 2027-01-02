@@ -5,6 +5,7 @@ using BASE
 using TERM
 using REG
 using NUMBER
+using NAV
 
 private
 \ The keyword token the engine just read, as the declaration's first operand.
@@ -39,6 +40,7 @@ INTRINSIC-PARSES-THROUGH INTRINSIC
    DECL-KEYWORD$
    parse-name CHECKER-NAMES-DECL ;
 INTRINSIC-NAMES INTRINSIC
+;using
 ;using
 ;using
 ;using
