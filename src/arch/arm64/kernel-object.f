@@ -90,8 +90,8 @@ variable K0                          \ the kernel's first word position
    A64ICODE:NLBL @ 0 ?do
       i A64ICODE:FXH @
       begin dup 0 >= while
-         dup cells A64ICODE:FXS + @ U64+  i U64+  dup cells A64ICODE:FXK + @ U64+  ENTRY
-         cells A64ICODE:FXN + @
+         dup A64ICODE:FXS @ U64+  i U64+  dup A64ICODE:FXK @ U64+  ENTRY
+         A64ICODE:FXN @
       repeat drop
    loop
    ;SECTION ;
@@ -108,7 +108,7 @@ variable K0                          \ the kernel's first word position
             s" kernel-object: a reference to a label nothing places label=" SB-APPEND
             i A64ICODE:IDEC$ SB-APPEND
             s"  site=" SB-APPEND
-            i A64ICODE:FXH @ cells A64ICODE:FXS + @ A64ICODE:IDEC$ SB-APPEND
+            i A64ICODE:FXH @ A64ICODE:FXS @ A64ICODE:IDEC$ SB-APPEND
             SB$ EXIT-STATUS:ENCODE die
          then
       then

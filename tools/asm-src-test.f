@@ -48,11 +48,39 @@ $2000000000000000 constant AST-DNAME-EXT
    ASM-LEN $4 T=
    0 AST-U32@ $D2E40009 T= ;
 
+$6001 constant AST-FIXUPS
+
+\ Forward branches to one label, B and CBZ by turns: each kind's own field.
+: AST-BRANCHES ( label -- ) {: end:label :}
+   AST-FIXUPS 0 ?do
+      i 1 and 0 <> if 3 end CBZ, else end B, then
+   loop ;
+
+: AST-BRANCH ( n -- n ) {: i:n :}
+   AST-FIXUPS i - $4 * {: bytes:n :}
+   i 1 and 0 <> if 3 bytes ENC-CBZ else bytes ENC-B then ;
+
+: AST-WRONG ( n -- n ) {: first:n :}
+   0  AST-FIXUPS 0 ?do
+      first i + AST-U32@ i AST-BRANCH <> if 1 + then
+   loop ;
+
+\ The second label's branches reuse the slots the first one's gave back.
+: AST-TEST-PENDING ( -- )
+   ASM-INIT
+   2 0 ?do
+      LBL {: end:label :}
+      end AST-BRANCHES  end LBL,
+      AST-FIXUPS i * AST-WRONG 0 T=
+   loop
+   ASM-RELEASE ;
+
 : AST-MAIN ( -- )
    T-RESET
    AST-TEST-CORE
    AST-TEST-LIMM
    AST-TEST-ICODE
+   AST-TEST-PENDING
    T-REPORT
    s" asm-src-test: ok" type cr ;
 

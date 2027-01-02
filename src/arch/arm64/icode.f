@@ -24,14 +24,7 @@ public
 $1E00000 constant AOT-SECTION-CAP  \ aggregate payload budget, including framing/alignment
 ADR-HI AOT-SECTION-CAP + constant CODE-CAP-BYTES
 CODE-CAP-BYTES 4 / constant CODE-CAP-WORDS
-\ The fixup tables FXS, FXN and FXK hold $2000 entries each: the native recovery
-\ build's identity shadow branches pass 4096 labels, and their pending fixups
-\ share these tables. LBLP and FXH grow on demand.
-$2000 constant ICODE-TAB-CELLS
-$3 constant ICODE-TAB-COUNT
-ICODE-TAB-CELLS ICODE-TAB-COUNT * cells constant ICODE-TAB-BYTES
 TYPED-VARIABLE CODE-A nullable<u8> SCRATCH-ONLY
-TYPED-VARIABLE ICODE-TAB-A nullable<n> SCRATCH-ONLY
 variable ASM-CP
 variable I-SITE
 variable I-LBL
@@ -51,20 +44,6 @@ variable I-W
       none OF CODE-ALLOC dup NULLABLE:SOME CODE-A ! ENDOF
       some OF ENDOF
    ;MATCH ;
-
-: ICODE-TAB-ALLOC ( -- ^n )
-   ICODE-TAB-BYTES map-anon 0 <> if
-      drop ICODE-TAB-BYTES s" the image writer's instruction table" REJECTION:MAP-PASS then
-   CELL-VIEW ;
-
-: ICODE-TABS ( -- ^n )
-   ICODE-TAB-A @ MATCH nullable
-      none OF ICODE-TAB-ALLOC dup NULLABLE:SOME ICODE-TAB-A ! ENDOF
-      some OF ENDOF
-   ;MATCH ;
-
-: ICODE-TAB ( n -- ^n )
-   ICODE-TABS swap ICODE-TAB-CELLS * cells + ;
 
 private
 
@@ -120,7 +99,6 @@ public
 
 : ARESET ( -- )
    CODE drop
-   ICODE-TABS drop
    0 ASM-CP !
    0 NREF !  0 NSPAN !
    LITERAL-POOL:EMPTY ;
@@ -152,21 +130,22 @@ DYNAMIC-BUFFER LBLP n
 variable NLBL
 \ Fixups: FXS site word, FXN next slot (pending chain or free list), FXK
 \ kind; FXH[label] heads its pending chain. A kind is checked before any change.
+\ FX-FREE heads the free list, -1 when empty; FX-NEW is the first slot never taken.
 0 constant FX-B26                              \ B/BL: 26-bit word delta
 1 constant FX-B19                              \ cond/CBZ/CBNZ: 19-bit word delta
 2 constant FX-ADR                              \ ADR: 21-bit byte delta
 3 constant FX-LOFF                             \ movz/movk pair: label byte offset
-: FXS ( -- ^n ) 0 ICODE-TAB ;
-: FXN ( -- ^n ) 1 ICODE-TAB ;
-: FXK ( -- ^n ) 2 ICODE-TAB ;
+DYNAMIC-BUFFER FXS n
+DYNAMIC-BUFFER FXN n
+DYNAMIC-BUFFER FXK n
 DYNAMIC-BUFFER FXH n
-variable NFX
 variable FX-FREE
 variable FX-NEW
 
 : FX-INIT ( -- )
    -1 FX-FREE !
    0 FX-NEW ! ;
+FX-INIT
 
 private
 
@@ -174,44 +153,22 @@ private
    munmap 0 <> if s" icode: unmap failed" EXIT-STATUS:SYSTEM die then ;
 
 : BUFFERS-RELEASE ( -- )
-   LBLP-RELEASE FXH-RELEASE
+   LBLP-RELEASE FXH-RELEASE FXS-RELEASE FXN-RELEASE FXK-RELEASE
    REF-SITES-RELEASE REF-LABELS-RELEASE REF-KINDS-RELEASE CUT-MAP-RELEASE
    SPAN-FIRSTS-RELEASE SPAN-ENDS-RELEASE
-   0 NREF !  0 NSPAN !  0 NLBL !  0 NFX !  FX-INIT ;
+   0 NREF !  0 NSPAN !  0 NLBL !  FX-INIT ;
 
 public
 
 : ASM-INIT ( -- ) ARESET BUFFERS-RELEASE ;
 
-\ Unmaps the window and the tables the assembler fills; the next emit maps again.
+\ Unmaps the window and releases the buffers; the next emit maps again.
 : ASM-RELEASE ( -- )
    CODE-A @ MATCH nullable
       none OF ENDOF
       some OF CODE-CAP-BYTES ICODE-UNMAP  NULLABLE:NONE CODE-A ! ENDOF
    ;MATCH
-   ICODE-TAB-A @ MATCH nullable
-      none OF ENDOF
-      some OF ICODE-TAB-BYTES ICODE-UNMAP  NULLABLE:NONE ICODE-TAB-A ! ENDOF
-   ;MATCH
    0 ASM-CP !  BUFFERS-RELEASE ;
-
-: FX-FREE-BAD? ( -- bool )
-   FX-NEW @ 0 <
-   FX-NEW @ ICODE-TAB-CELLS > or
-   FX-FREE @ -1 < or
-   FX-FREE @ 0 >= if
-      FX-FREE @ FX-NEW @ >= or
-   else
-      FX-NEW @ ICODE-TAB-CELLS >=
-      NFX @ ICODE-TAB-CELLS < and or
-   then ;
-
-: FX? ( -- )
-   NFX @ 0 < if s" icode: fixup count corrupt" EXIT-STATUS:ENCODE die then
-   NFX @ ICODE-TAB-CELLS 1 - > if
-      s" icode: out of fixups" EXIT-STATUS:ENCODE die
-   then
-   FX-FREE-BAD? if s" icode: fixup free list corrupt" EXIT-STATUS:ENCODE die then ;
 
 : LBL ( -- label )
    NLBL @ dup 1 + LBLP-RESERVE
@@ -243,22 +200,20 @@ public
 : DATA-SPAN-END ( n -- n ) SPAN-ENDS @ ;
 
 : FX-TAKE ( -- n )
-   FX?
    FX-FREE @ 0 >= if
-      FX-FREE @ dup cells FXN + @ FX-FREE !
-   else
-      FX-NEW @ dup 1 + FX-NEW !
+      FX-FREE @ dup FXN @ FX-FREE ! exit
    then
-   NFX @ 1 + NFX ! ;
+   FX-NEW @ dup 1 +
+   dup FXS-RESERVE  dup FXN-RESERVE  dup FXK-RESERVE
+   FX-NEW ! ;
 
 : FX-PUT ( n -- )
-   dup FX-FREE @ swap cells FXN + !
-   FX-FREE !
-   NFX @ 1 - NFX ! ;
+   dup FX-FREE @ swap FXN !
+   FX-FREE ! ;
 
 : FX-LINK ( n -- )
    I-W !
-   I-LBL @ FXH @ I-W @ cells FXN + !
+   I-LBL @ FXH @ I-W @ FXN !
    I-W @ I-LBL @ FXH ! ;
 
 : FX-KIND-OK? ( n -- bool )
@@ -275,8 +230,8 @@ public
    I-KIND ! LABEL>N I-LBL ! I-SITE !
    ?FX-KIND
    FX-TAKE I-W !
-   I-SITE @ I-W @ cells FXS + !
-   I-KIND @ I-W @ cells FXK + !
+   I-SITE @ I-W @ FXS !
+   I-KIND @ I-W @ FXK !
    I-W @ FX-LINK ;
 
 \ ---- what a reach rejection names ----------------------------------------------
@@ -511,7 +466,7 @@ public
 \ A chain is not atomic: LBL, clears FXH first, and fixups patched before a
 \ failing one keep their deltas and are freed.
 : FX-PATCH ( -- )
-   LBI @ cells FXK + @  LBI @ cells FXS + @  ASM-CP @  FX-FILL ;
+   LBI @ FXK @  LBI @ FXS @  ASM-CP @  FX-FILL ;
 
 
 : LBL, ( label -- )
@@ -521,7 +476,7 @@ public
    ASM-CP @ I-LBL @ LBLP !
    begin LBI @ 0 >= while
       FX-PATCH
-      LBI @ cells FXN + @ I-N !
+      LBI @ FXN @ I-N !
       LBI @ FX-PUT
       I-N @ LBI !
    repeat ;
