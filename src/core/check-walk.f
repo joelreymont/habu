@@ -330,7 +330,11 @@ EXPORT TFAM:TFL-VPADS
    FEP-HIT? IF
       CURSYM @ CALL-AUTHORITY
       dup CALL-REJECTED = IF drop -1 CAPREQ !  0 OK !  -1 FAILSET !  EXIT THEN
-      dup CALL-RECOVERS = IF RES-TRUE RECOVERY-USED! THEN
+      dup CALL-RECOVERS = IF
+         \ A top-level step stops the check at the word (CHECK-RUN:UNTOLD-OF).
+         FEP@ ER.ACTIVE @ EFF-UNKNOWN =  TOP-STEP @ 0=  and IF drop USE-UNKNOWN EXIT THEN
+         RES-TRUE RECOVERY-USED!
+      THEN
       CALL-PRIMS <> IF
          FEP@ {: h:^ :}
          h EFF-APPLY  h CALL-CLASS-NOTE  CURSYM @ h LEFT-TYPES EXIT
@@ -1731,33 +1735,48 @@ CTL-STATABLE CTL-READS-MORE or CTL-OPAQUE invert and constant SKIP-FACTS
    sym  facts SKIP-FACTS and  0 0  0  sym NORET-NONZERO@  sym NORET-PASS@
    facts CTL-READS and 0 <>  reads 0 >  and IF reads ELSE -1 THEN
    NORET-ADD-READS ;
-\ A definition rejected in a multi-error load keeps its declared signature as
-\ source authority, so a later caller checks against it, unless that signature
-\ is bad or too big to record.
-: MULTI-REJECTED ( -- )
-   DECLARED-ROW-REPORTS? IF EXIT THEN
-   CHECK-SIG? SGBAD @ 0= and UNFIT @ 0= and IF
-      NMA @ NMU @ >str CHECK-REC-ADMIT
-      NMA @ NMU @ >str CHECKER-RECORD-SYM INH-FACTS READN @ SKIPPED-FACTS
-      NMA @ NMU @ >str  NMOFF @ TADDR NMU @ >str  RES-FALSE CHECKER-USIG-CERT-ADD-PENDING
-      NMOFF @ TADDR NMU @ >str RECOVERY-RECORD
-      NMA @ NMU @ >str CHECKER-RECORD-SYM CK-CLOSE!
-   THEN ;
-\ Records S, the name of a definition rejected before CHECK recorded it, with its
-\ declared signature SS as MULTI-REJECTED does; one that does not read records none.
-: REJECTED-DECLARED ( str str -- )
+\ Records the name s with the signature ss, which no check certified; false, with
+\ nothing recorded, when ss does not read.
+: SIGNED-RECORD ( str str -- bool )
    {: s:str ss:str :}
    NEW
    SGBAD-CLEAR
    ss PARSE-SIG-RAW {: din:n dout:n rin:n rout:n :}
    ss din dout rin rout SGBAD-UNFIT!
-   SGBAD @ 0 <> SIG-UNRES @ 0 <> or IF SGBAD-CLEAR SIG-UNRES-CLEAR EXIT THEN
+   SGBAD @ 0 <> SIG-UNRES @ 0 <> or IF SGBAD-CLEAR SIG-UNRES-CLEAR RES-FALSE EXIT THEN
    s CHECKER-REC-NAME!  0 DL-NEW !
    s 0 NORET-ADD
    din dout rin rout SGHASR @ RES-FALSE STORED-DERIVE-ROWS
    ss s din dout rin rout RES-FALSE 0 USIG-ADD-ROWS drop
    DL-TAKE
-   s RECOVERY-RECORD ;
+   RES-TRUE ;
+\ In a check, records s, a rejected definition whose effect is not known.
+: UNKNOWN-RECORD ( str -- ) {: s:str :}
+   TOP-ASKED @ 0= IF EXIT THEN
+   s s" -- " SIGNED-RECORD drop
+   s CHECKER-REC-SYM @ EFF-UNKNOWN RECOVERY-STATE! ;
+\ A definition rejected in a multi-error load keeps its declared signature as
+\ source authority, so a later caller checks against it; with none, or one that
+\ is bad or too big to record, its effect is not known.
+: MULTI-REJECTED ( -- )
+   DECLARED-ROW-REPORTS? IF EXIT THEN
+   CHECK-SIG? SGBAD @ 0= and UNFIT @ 0= and {: declared:bool :}
+   declared  TOP-ASKED @ 0 <>  or 0= IF EXIT THEN
+   NMA @ NMU @ >str CHECK-REC-ADMIT
+   INH-FACTS READN @ {: facts:n reads:n :}
+   declared IF
+      NMA @ NMU @ >str  NMOFF @ TADDR NMU @ >str  RES-FALSE CHECKER-USIG-CERT-ADD-PENDING
+      NMOFF @ TADDR NMU @ >str RECOVERY-RECORD
+   ELSE NMOFF @ TADDR NMU @ >str UNKNOWN-RECORD THEN
+   NMA @ NMU @ >str CHECKER-RECORD-SYM {: sym:n :}
+   sym facts reads SKIPPED-FACTS
+   sym CK-CLOSE! ;
+\ Records s, the name of a definition rejected before CHECK recorded it, with its
+\ declared signature ss, empty for none, as MULTI-REJECTED does.
+: REJECTED-DECLARED ( str str -- )
+   {: s:str ss:str :}
+   ss STR:LEN 0 <> IF s ss SIGNED-RECORD ELSE RES-FALSE THEN
+   IF s RECOVERY-RECORD ELSE s UNKNOWN-RECORD THEN ;
 
 \ ---- what the source of a definition a check read past tells --------------------
 \ The interpreter names each word the source names, in order. As in a walk, their
@@ -1834,9 +1853,10 @@ variable NAMED-POLICY  \ nonzero when a word named is POLICY-SYM?
    s sym EFF-MADE RECOVERY-STATE!
    sym ;
 
-\ Marks S, a rejected TRUSTED: definition, when its declared signature is on record.
+\ Marks s, a rejected TRUSTED: definition, whose effect is known when its declared
+\ signature is on record.
 : TRUST-REJECTED ( str -- ) {: s:str :}
-   s OWN-RECORD 0= IF EXIT THEN
+   s OWN-RECORD 0= IF s UNKNOWN-RECORD EXIT THEN
    s  s CHECKER-RECORD-SYM?  RECOVERY-RECORD-OF ;
 : CHECK-UNRECORDED-DIN ( -- n ) UNREC-DIN @ ;
 : CHECK-UNRECORDED-DOUT ( -- n ) UNREC-DOUT @ ;
@@ -2015,7 +2035,7 @@ variable NAMED-POLICY  \ nonzero when a word named is POLICY-SYM?
    {: may:bool :}
    dup DVERD !
    dup 0= IF RIGID-DIAG-CLASSIFY THEN
-   BWIN-UNJUDGED @ 0=  over TOKENS-REFUSED?  or {: says:bool :}
+   BWIN-UNJUDGED @ 0=  over TOKENS-REFUSED?  or  UNKNOWN-USED @ 0=  and {: says:bool :}
    dup VERDICT-REJECTED =  over VERDICT-UNCHECKABLE =  or
    REJECTION:QUIET@ 0= and  says and IF DIAG-PRINT THEN
    \ The declared rows stay on, with their record where there is one, until the
@@ -2978,7 +2998,7 @@ package CHECK
    v -1 = v 2 = or IF v EXIT THEN
    ns DOES-NAME!
    v DVERD !
-   REJECTION:QUIET@ 0= IF DIAG-PRINT THEN
+   REJECTION:QUIET@ 0=  UNKNOWN-USED @ 0=  and IF DIAG-PRINT THEN
    SIG-EFF-DROP
    v ;
 
@@ -3467,10 +3487,11 @@ private
 \ A declaration on a deferred or opaque word stands unjudged: what the word runs is unseen. With no
 \ checker symbol to key it, a declaration that stands bounds nothing (none). A judged word whose
 \ facts read without CTL-READS-MORE reads at most one token, so takes only `parses: W 1`; one
-\ whose every call reads N tokens takes only `parses: W N`.
+\ whose every call reads N tokens takes only `parses: W N`. Nothing is asked of a word the load rejected.
 : PARSES-TARGET ( str str n bool -- n n nullable<n> )
    {: ks:str s:str cnt:n through:bool :}
    s TOP-BINDING-REC {: sym:n eff1:n ctl:n rec:nullable<n> :}
+   s rec REJECTED-AHEAD? IF 0 0 NULLABLE:NONE EXIT THEN
    sym 0= IF
       ctl CHECKER-OWNER-ABI:BINDING-DEFER and 0 <> IF 0 0 NULLABLE:NONE EXIT THEN
       ctl CTL-OPAQUE and 0 <> IF 0 0 NULLABLE:NONE EXIT THEN
@@ -3588,6 +3609,7 @@ private
    {: ks:str ts:str :}
    ts STR:LEN 0= IF ks ts PARSES-NO-TARGET NAMES-REJECT EXIT THEN
    ts TOP-BINDING-REC {: sym:n eff1:n ctl:n selected:nullable<n> :}
+   ts selected REJECTED-AHEAD? IF EXIT THEN
    sym 0= IF
       ctl 0 <> IF EXIT THEN
       ts DECL-UNBOUND {: kind:n :}

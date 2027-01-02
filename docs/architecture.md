@@ -394,9 +394,15 @@ signal and call no foreign code. The words that act are entry words such as
 **A check reports every independent error.** When the check sets the
 multi-error flag, a rejected definition is rewound as always and the
 interpreter goes on after its `;`, or after the name and signature a definer
-with no `;` reads. A mention of a rejected word is undefined. The tool counts a
-definition whose first defect is such a mention as rejected, without reporting
-it. An error outside a definition ends the file.
+with no `;` reads. A check knows the name it defined, unless the name itself is
+what was rejected: with its signature when that reads, else with an effect it does
+not know. A definition that uses such a word is not made, and its own signature
+stands for its later uses. Its own errors are reported, up to its first use of a
+word of unknown effect, past which nothing of it is judged. One with none to
+report is neither reported nor counted: the count at the end is the records'. At
+top level a word of unknown effect stops the check. `parses:`, `parses-through:`
+and `names:` of a rejected word mark nothing. An error outside a definition ends
+the file.
 
 **A lint that states a language rule is a rejection.** The definer rejects a
 reserved name, a broad `TRUSTED:` and a global that shadows a primitive. Facts

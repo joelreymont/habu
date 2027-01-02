@@ -731,8 +731,11 @@
 \ the lookup's record (RECOVERY-BIND) only inside a body's walk (BODY-WALK) or
 \ the compile window, or in a check (TOP-ASKED, TOP-REJECTED): at a top-level
 \ step, which then runs nothing; at a definer's call, whose spelling the body
-\ walk then binds (CALL-RUN); and at an EXPORT, which publishes nothing and
-\ records the export rejected in turn (CHECKER-EXPORT-WITHHELD). The bind
+\ walk then binds (CALL-RUN); at a `parses:`, `parses-through:` or `names:`,
+\ which then marks nothing (REJECTED-AHEAD?); and at an EXPORT, which publishes
+\ nothing and records the export rejected in turn (CHECKER-EXPORT-WITHHELD). A
+\ record whose effect is not known (EFF-UNKNOWN) ends the judging of the body
+\ that binds it (USE-UNKNOWN), and a check at a top-level step that does. The bind
 \ follows the engine's search order: the open package's private then public
 \ wordlist, inside a part its package's private then public one, the globals,
 \ then the used publics in import order, which EXPORT never searches. A
@@ -10863,6 +10866,7 @@ PTR-VARIABLE DEFER-NAME-A  variable DEFER-NAME-U   \ the call it names, empty fo
 SCRATCH{
 variable UNJ-TOK          \ inside an unjudged token: the splice is armed
 variable UNSEEN           \ a token that leaves the rest of the body to the run
+variable UNKNOWN-USED     \ the body's first failure is its use of a word whose effect is not known
 }SCRATCH
 
 \ No failure is pinned yet; inside an unjudged token, that token has not failed.
@@ -17254,9 +17258,12 @@ variable RT-DROPS   \ entries the walking cut left with neither symbol nor link
 1 constant EFF-ACTIVE
 2 constant EFF-RECOVERY          \ current-run analysis fact, never a source grant
 3 constant EFF-MADE              \ one of a word a skipped definer makes, whose name is taken
+4 constant EFF-UNKNOWN           \ one of a rejected definition with no effect to read; its rows say nothing
 
 \ Whether an ER.ACTIVE state is a recovery record's.
 : EFF-RECOVERS? ( n -- bool ) EFF-RECOVERY >= ;
+\ Whether it is a rejected definition's, whose name stays free.
+: EFF-REJECTED? ( n -- bool ) dup EFF-RECOVERY =  swap EFF-UNKNOWN =  or ;
 
 0 constant EN-CON
 1 constant EN-VAR
@@ -19417,7 +19424,10 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
    \ and a load arms no declaration entry, so this entry keeps it.
    rec1 DL-ENTRY-OF nip 0= IF rec1 s 0 0 0 DL-ADD-NAMED THEN ;
 
-: RECOVERY-RECORD-OF ( str n -- ) EFF-RECOVERY RECOVERY-STATE! ;
+\ A record whose effect is not known stays one.
+: RECOVERY-RECORD-OF ( str n -- ) {: s:str sym:n :}
+   sym USIG-NEWEST 1- E-PTR ER.ACTIVE @ EFF-UNKNOWN = IF EXIT THEN
+   s sym EFF-RECOVERY RECOVERY-STATE! ;
 : RECOVERY-RECORD ( str -- ) CHECKER-REC-SYM @ RECOVERY-RECORD-OF ;
 
 \ A rollback lowers SYM-N, SYM-STR-U, SYM-PKG-N and SYM-PKG-STR-U only here. The
@@ -21248,6 +21258,11 @@ private
    sym SYM-VISIBLE 0= IF 0 EXIT THEN
    sym USIG-NEWEST-VISIBLE dup 0= IF drop 0 EXIT THEN
    1 - E-PTR RECOVERY-RECORD? IF sym ELSE 0 THEN ;
+
+\ Whether sym is a definition the load rejected whose effect is not known.
+: EFFECT-UNKNOWN? ( n -- bool ) {: sym:n :}
+   sym RECOVERY-LIVE 0= IF RES-FALSE EXIT THEN
+   sym USIG-NEWEST-VISIBLE 1 - E-PTR ER.ACTIVE @ EFF-UNKNOWN = ;
 
 \ A source `undefine` is stronger than a stale engine wordlist entry. The
 \ visible newest record decides, so a later declaration makes the name live.
@@ -23750,7 +23765,7 @@ variable CK-PEND-IX
 : CK-CLOSE! ( n -- ) {: sym:n :}
    CK-LIVE-PEND? 0= IF EXIT THEN
    sym USIG-NEWEST {: off:n :}
-   off 1 - E-PTR ER.ACTIVE @ EFF-RECOVERY = IF
+   off 1 - E-PTR ER.ACTIVE @ EFF-REJECTED? IF
       0 CK-CLOSED-SYM ! EXIT
    THEN
    sym CK-CLOSED-SYM !  ndict@ CK-CLOSED-IX !  off CK-CLOSED-OFF !  -1 CK-CLOSED-OPEN ! ;
@@ -24006,6 +24021,15 @@ variable BODY-WALK      \ a definition body's walk runs (CHECK-SCAN)
 : TOP-REJECTED ( str -- n ) {: s:str :}
    TOP-ASKED @ 0=  MULTI-ERR? 0=  or IF 0 EXIT THEN
    s NULLABLE:NONE  s CHECKER-QUALIFIED?  RECOVERY-BIND ;
+
+\ In a check, whether s names a definition the load rejected ahead of its dictionary
+\ record rec. A declaration asks as it runs, where the check has the multi-error flag off.
+: REJECTED-AHEAD? ( str nullable<n> -- bool ) {: s:str rec:nullable<n> :}
+   TOP-ASKED @ 0= IF RES-FALSE EXIT THEN
+   MULTI-ERR @ {: was:n :}
+   -1 MULTI-ERR !
+   s rec  s CHECKER-QUALIFIED?  RECOVERY-BIND 0 <>
+   was MULTI-ERR ! ;
 
 \ Reads a bound record's facts text into the stores the first time a lookup binds
 \ it (CHECK:READ-BOUND, which needs words defined below).
@@ -25248,7 +25272,7 @@ EXPORT CHECKER-OVERLAY:TARGET-REC
 \ Whether the record in FEP is a rejected definition's recovery record, whose name
 \ stays free though the overlay holds it.
 : FEP-RECOVERY? ( -- bool )
-   FEP@ ER.ACTIVE @ EFF-RECOVERY = ;
+   FEP@ ER.ACTIVE @ EFF-REJECTED? ;
 
 \ The record section VIS of package PKG holds under tail S, or none.
 : SECTION-REC ( str n str -- nullable<n> ) {: pkg:str vis:n s:str :}
@@ -25283,7 +25307,7 @@ EXPORT CHECKER-OVERLAY:TARGET-REC
 : NAME-HELD ( nullable<n> n -- n bool ) {: rec:nullable<n> sym:n :}
    sym LIVE-OFF {: off1:n :}
    off1 0 <> IF
-      off1 1 - E-PTR ER.ACTIVE @ EFF-RECOVERY = IF sym RES-FALSE EXIT THEN
+      off1 1 - E-PTR ER.ACTIVE @ EFF-REJECTED? IF sym RES-FALSE EXIT THEN
    THEN
    rec DUPLICATE-AT? IF sym RES-TRUE EXIT THEN
    CHK-CAND @ 0= IF sym  off1 0 <>  EXIT THEN
@@ -27652,6 +27676,7 @@ EXPORT CHECKER-OVERLAY:CARRIES?
    {: s:str src:n priv:nullable<n> publish:bool :}
    s priv EXPORT-CARRIES? {: carries:bool :}
    FEP@ RECOVERY-RECORD? {: recovery:bool :}
+   FEP@ ER.ACTIVE @ EFF-UNKNOWN = IF EFF-UNKNOWN ELSE EFF-RECOVERY THEN {: state:n :}
    \ A failed declaration's record is uncertified outside its own run, and no copy
    \ can carry that.
    FEP@ ER.ACTIVE @ EFF-RECOVERS? recovery 0= and IF s EXPORT-REJECTED THEN
@@ -27661,7 +27686,7 @@ EXPORT CHECKER-OVERLAY:CARRIES?
    src EFFECT-EXTERNAL-SYM? E-ADD-EFFECT
    DL-NEW @ {: effect:n :}
    DL-TAKE-TAIL
-   recovery IF s EXPORT-TAIL$ RECOVERY-RECORD THEN
+   recovery IF s EXPORT-TAIL$ CHECKER-REC-SYM @ state RECOVERY-STATE! THEN
    s src EXPORT-META-COPY
    carries IF s EXPORT-TAIL$ SOURCE-CLAUSE THEN
    \ Only the declaration callback has an engine alias to link to this record.
@@ -33951,6 +33976,14 @@ variable IS-PEND-U                   \ and its length
    THEN
    sym ;
 
+EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED!
+\ The body uses a word whose effect is not known, so nothing from there on is
+\ judged: one that had not failed is rejected without a record.
+: USE-UNKNOWN ( -- )
+   RES-TRUE RECOVERY-USED!
+   FAILSET @ 0=  SGBAD @ 0=  and IF -1 UNKNOWN-USED ! THEN
+   0 OK !  -1 FAILSET ! ;
+
 EXPORT CHECKER-TAPE:K-IS
 
 : IS-TOK ( -- )
@@ -33958,7 +33991,9 @@ EXPORT CHECKER-TAPE:K-IS
    IS-TARGET-SYM {: sym:n :}
    K-IS  BIND-REC @ FOUND>INDEX  0 EVENT!
    sym 0=  IS-TA@ IS-TU @ >str UNSEEN-COVERS?  and IF TICK-PIN  UNSEEN-RAISE  EXIT THEN
-   sym DFER-FIND-SYM 0= IF sym IS-TARGET-FAIL EXIT THEN
+   sym DFER-FIND-SYM 0= IF
+      sym EFFECT-UNKNOWN? IF USE-UNKNOWN ELSE sym IS-TARGET-FAIL THEN EXIT
+   THEN
    TKF TKFU @ >str CHECKER-FIND-ACTIVE-SIG
    FEP-HIT? 0= IF IS-FAIL EXIT THEN
    sym DEFER-QUOT sym IS-APPLY ;
@@ -34059,7 +34094,6 @@ EXPORT CHECKER-TAPE:K-IS
    sym OWNED-TICK-REJECTED? ;
 
 EXPORT CHECKER-TAPE:K-TICK
-EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED!
 EXPORT XREF:SEAL-NDICT@
 
 \ Under TOP-ASKED, whether a tick bound to rec names code the program loaded,
@@ -34088,6 +34122,7 @@ EXPORT XREF:SEAL-NDICT@
    FEP-HIT? IF
       FEP@ ER.ACTIVE @ EFF-RECOVERS? IF
          FEP@ RECOVERY-RECORD? 0= IF -1 CAPREQ ! 0 OK ! -1 FAILSET ! EXIT THEN
+         FEP@ ER.ACTIVE @ EFF-UNKNOWN = IF USE-UNKNOWN OPAQUE-XT BTICK-PUSH EXIT THEN
          RES-TRUE RECOVERY-USED!
       THEN
       FEP@ BTICK-EDGE
@@ -34187,14 +34222,17 @@ variable XPORT-TAIL
 
 \ A body left to the run keeps its pin. Else the first token the load cannot compile takes it from
 \ every failure before, else the first name a used public rejects (CUSING), else the first failure.
+\ Past a use of a word whose effect is not known no token takes it.
 : REJECTION-STEP ( str -- )
    {: s:str :}
    LEFT-OFF? IF EXIT THEN
    CREJECT @ 0 <>  RCOMPILE @ 0=  and IF
+      UNKNOWN-USED @ IF EXIT THEN
       CRTGT @ IF TARGET-PIN! ELSE s FAIL-PIN! THEN
       CREJECT @ REJECTION-TAKE  -1 RCOMPILE !  EXIT
    THEN
    CUSING @ 0 <>  RCOMPILE @ 0=  and  REJECTION @ USING-KIND? 0=  and IF
+      UNKNOWN-USED @ IF EXIT THEN
       s FAIL-PIN!  CUSING @ REJECTION-TAKE  EXIT
    THEN
    \ Past a token left to the run a failed check names no rejection; the checks at ; do.
@@ -35069,7 +35107,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    0 THDEDGES !  0 THREDGES !  0 THSET !  0 RECUR-ASSUMED !  -1 LOOP-EDGES !  0 0 RECUR-KEEP!  0 XIN !  0 INHSET !  0 ACTS-FROM !  0 READN !  0 LOOPED !  0 RECURSED !  0 DUE-N !
    0 REJECTION !  0 CREJECT !  0 CRTGT !  0 RCOMPILE !  0 CUSING !  0 PIN-BODY-CALL !
    SGBAD-CLEAR  SIG-UNRES-CLEAR
-   0 UNSAFE !  0 RETIRED !  0 IMMERR !  0 LOCALBAD !  0 LOCALBAD-KIND !  0 LINLOCBAD !  0 UNDEFERR !  0 UNSEEN !  0 LEFT-CALL !  0 TAKES-LEFT !  0 QUALBAD !  0 CAPREQ !
+   0 UNSAFE !  0 RETIRED !  0 IMMERR !  0 LOCALBAD !  0 LOCALBAD-KIND !  0 LINLOCBAD !  0 UNDEFERR !  0 UNSEEN !  0 UNKNOWN-USED !  0 LEFT-CALL !  0 TAKES-LEFT !  0 QUALBAD !  0 CAPREQ !
    0 NP-ORIG-N !  0 CALL-MINT-N !  0 RECUR-MAP-N !  0 RECUR-INST-N !  0 SELF-LINK-N !  0 OUT-LINK-N !  0 OUT-PAST-N !
    CLEAR  SG-ROWS-RESET
    0 NPBAD !  0 NPBAD-KIND !  0 NPBAD-Q1 !  0 NPBAD-Q2 !  0 NPBAD-TERM !

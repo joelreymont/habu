@@ -204,6 +204,7 @@ EXPORT CHECK:CTL-READS-MORE
 EXPORT CHECK:CTL-ROOTS
 EXPORT CHECK:CTL-FLAGS-SYM
 EXPORT CHECK:RECOVERY-LIVE
+EXPORT CHECK:EFFECT-UNKNOWN?
 EXPORT CHECK:PDECL-FIND
 EXPORT CHECK:NORET-CREATES@
 EXPORT CHECK:NORET-READS@
@@ -392,6 +393,7 @@ CTL-RENDERS CTL-CREATES or CTL-NOMINAL or constant DEFINES
 \ What only the run of word sym, with facts and leaving left cells (-1: its
 \ effect does not count them), tells; empty when its type tells all a skip needs.
 : UNTOLD-OF ( n n n -- str ) {: sym:n facts:n left:n :}
+   sym EFFECT-UNKNOWN? if s" has a stack effect the check does not know" exit then
    facts CTL-RENDERS and 0<> if s" may define words or load source" exit then
    facts CTL-CREATES CTL-NOMINAL or and 0<> if s" may define a name" exit then
    facts CTL-ROOTS and 0<> if s" may move the source root" exit then

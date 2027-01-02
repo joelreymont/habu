@@ -6146,6 +6146,89 @@ variable MADE-RECORD     \ the records of the check compared so far
    S\" require src/lib/fs.f\n: MK ( n -- ) create dup , 0= if exit then does> ( -- n ) @ ;\ns\" x\" s\" y\" FS:WRITE-ALL\n0 MK ZERO\n"
    [: s" MK" 4 MADE-STOP ;] 1 MADE-CHECK ;
 
+\ ---- the later uses of a rejected name ----------------------------------------
+: TEST-REJECTED-USES ( -- )
+   s" a rejected name's later uses"
+   S\" CAST: X ( n -- nosuch )\n: A ( n -- ) X drop ;\n: Y ( -- nosuch ) 1 ;\n: C ( -- n ) Y ;\n: Z 1 2 nope ;\n: D ( -- n ) Z drop ;\n: W ( -- n ) nope ;\n: E ( -- n ) W ;\nparses: W 1\n: F ( -- ) also-nope ;\n"
+   [: s" E-CAST-FAM" s" nosuch" 1 MADE-AT
+      s" E-UNKNOWN-SIGNATURE-TYPE" s" nosuch" 3 MADE-AT
+      s" E-UNDEFINED" s" nope" 5 MADE-AT  s" E-UNDEFINED" s" nope" 7 MADE-AT
+      s" E-UNDEFINED" s" also-nope" 10 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" a body's errors before its use of a word of unknown effect, and after"
+   S\" : Z 1 2 nope ;\n: A ( -- ) nope2 Z ;\n: B ( -- ) Z nope3 drop ;\n: C ( -- n ) B ;\n: D ( -- ) B drop ;\n: E ( n -- ) [: Z ;] execute ['] Z drop drop ;\n"
+   [: s" E-UNDEFINED" s" nope" 1 MADE-AT  s" E-UNDEFINED" s" nope2" 2 MADE-AT
+      s" E-MISMATCH" s" B" 4 MADE-AT  s" E-INPUT-UNDERFLOW" s" drop" 5 MADE-AT
+      MADE-END ;] 70 MADE-CHECK
+   s" a definer with a does> that uses one"
+   S\" : Z nope ;\n: MK ( n -- ) Z create , does> ( -- n ) @ Z ;\n: U ( -- ) 5 MK ;\n: V ( -- ) MK ;\n"
+   [: s" E-UNDEFINED" s" nope" 1 MADE-AT
+      s" E-INPUT-UNDERFLOW" s" MK" 4 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" a definer whose signature is missing or does not read"
+   S\" CAST: X\n: A ( n -- n ) X ;\ndefer D\n: B ( -- ) [: ;] is D D ;\nTRUSTED: K 5 ;\n: C ( -- n ) K ;\nTRUSTED: S ( -- nosuch ) 5 ;\n: E ( -- n ) S ;\nlinear: Q\n: G ( n -- ) Q ;\n: F ( -- ) also-nope ;\n"
+   [: s" E-MISSING-SIGNATURE" s" X" 1 MADE-AT
+      s" E-MISSING-SIGNATURE" s" D" 3 MADE-AT
+      s" E-MISSING-SIGNATURE" s" K" 5 MADE-AT
+      s" E-BAD-STORED-SIGNATURE" s" nosuch" 7 MADE-AT
+      s" E-MISSING-SIGNATURE" s" Q" 9 MADE-AT
+      s" E-UNDEFINED" s" also-nope" 11 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" an export of a word of unknown effect"
+   S\" package P\n: Z nope ;\npublic\nEXPORT Z\n;package\n: A ( -- n ) P:Z ;\n: F ( -- ) also-nope ;\n"
+   [: s" E-UNDEFINED" s" nope" 2 MADE-AT
+      s" E-UNDEFINED" s" also-nope" 7 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" a word of unknown effect defined again"
+   S\" : Z nope ;\n: Z ( -- n ) 5 ;\n: A ( -- ) Z ;\n"
+   [: s" E-UNDEFINED" s" nope" 1 MADE-AT
+      s" E-MISMATCH" s" Z" 3 MADE-AT  MADE-END ;] 70 MADE-CHECK ;
+
+\ The message of the check's last record names TOK as a word of unknown effect.
+: UNKNOWN-STOP ( str n -- ) {: tok:str line:n :}
+   tok line MADE-STOP
+   SB-RESET s" the check ends at `" SB-APPEND tok SB-APPEND
+   s" `, which has a stack effect the check does not know" SB-APPEND
+   MADE-RECORD @ 1 - s" message" SB$ FIELD= ;
+
+: TEST-REJECTED-TOP ( -- )
+   s" a top-level call of a word of unknown effect"
+   S\" : Z 1 2 nope ;\nZ\n: F ( -- ) also-nope ;\n"
+   [: s" E-UNDEFINED" s" nope" 1 MADE-AT  s" Z" 2 UNKNOWN-STOP ;] 70 MADE-CHECK
+   s" a top-level tick of one"
+   S\" : Z 1 2 nope ;\n' Z drop\n"
+   [: s" E-UNDEFINED" s" nope" 1 MADE-AT  s" Z" 2 UNKNOWN-STOP ;] 70 MADE-CHECK ;
+
+: TEST-REJECTED-NAMES ( -- )
+   s" a name rejected as a name leaves nothing"
+   S\" : 42 ( -- n ) nope ;\n: A ( -- n ) 42 ;\nvariable if\n: B ( bool -- ) if then ;\n: V ( -- n ) 1 ;\n: V nope ;\ndefer V\n: C ( -- ) V ;\n"
+   [: s" E-NUMERIC-DEFINITION" s" 42" 1 MADE-AT
+      s" E-RESERVED-DEFINITION" s" if" 3 MADE-AT
+      s" E-DUPLICATE-DEFINITION" s" V" 6 MADE-AT
+      s" E-MISSING-SIGNATURE" s" V" 7 MADE-AT
+      s" E-MISMATCH" s" V" 8 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" parses:, parses-through: and names: of a rejected word"
+   S\" : W ( -- n ) nope ;\n: Z nope ;\nparses: W 1\nparses-through: Z 0 ( ;Z )\nnames: W\nnames: Z\n: F ( -- ) also-nope ;\nparses: G 1\n"
+   [: s" E-UNDEFINED" s" nope" 1 MADE-AT  s" E-UNDEFINED" s" nope" 2 MADE-AT
+      s" E-UNDEFINED" s" also-nope" 7 MADE-AT
+      s" E-PARSES-DECL" s" G" 8 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" names: of a name nothing defined"
+   S\" names: G\n"
+   [: s" E-NAMES-DECL" s" G" 1 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" parses: of a rejected word a global hides behind"
+   S\" : W ( -- ) ;\npackage P\n: W ( -- n ) nope ;\nparses: W 1\n;package\n: F ( -- ) also-nope ;\n"
+   [: s" E-UNDEFINED" s" nope" 3 MADE-AT
+      s" E-UNDEFINED" s" also-nope" 6 MADE-AT  MADE-END ;] 70 MADE-CHECK ;
+
+: TEST-NAME-MISSED ( -- )
+   s" a comment in a definer's name place, the name on the next line"
+   S\" variable \\ note\n  FOO\n5 constant \\ note\n\\ and more\nFIVE\nCAST: \\ note\nX ( n -- n )\n: F ( -- ) also-nope ;\n"
+   [: s" E-MISSING-NAME" S\" \\" 1 MADE-AT  s" E-MISSING-NAME" S\" \\" 3 MADE-AT
+      s" E-MISSING-NAME" S\" \\" 6 MADE-AT
+      s" E-UNDEFINED" s" also-nope" 8 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" a comment in a definer's name place, then the program"
+   S\" : G ( n -- ) drop ;\nvariable \\ a keyword\n: A ( -- ) nope ;\n6 variable \\ a word\nG\nvariable \\ a number\n6 G\n: W ( n -- ) nope ;\n6 variable \\ a rejected word\nW\n: F ( -- ) also-nope ;\n"
+   [: s" E-MISSING-NAME" S\" \\" 2 MADE-AT  s" E-UNDEFINED" s" nope" 3 MADE-AT
+      s" E-MISSING-NAME" S\" \\" 4 MADE-AT  s" E-MISSING-NAME" S\" \\" 6 MADE-AT
+      s" E-UNDEFINED" s" nope" 8 MADE-AT  s" E-MISSING-NAME" S\" \\" 9 MADE-AT
+      s" E-UNDEFINED" s" also-nope" 11 MADE-AT  MADE-END ;] 70 MADE-CHECK ;
+
 : MAIN ( -- )
    T-RESET
    ROOT!
@@ -6349,6 +6432,10 @@ variable MADE-RECORD     \ the records of the check compared so far
    TEST-CONSTANT-CELL
    TEST-MADE-REJECTED
    TEST-MADE-LOOSE
+   TEST-REJECTED-USES
+   TEST-REJECTED-TOP
+   TEST-REJECTED-NAMES
+   TEST-NAME-MISSED
    FS:CLEANUP-RUN
    T-REPORT
    s" diag-position-test: ok" type cr ;

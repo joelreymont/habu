@@ -117,6 +117,7 @@ EXPORT CHECK:TOP-TAKE
 EXPORT CHECK:TOP-CONSTANT
 EXPORT CHECK:TOP-MOVE
 EXPORT CHECK:TOP-REJECTED
+EXPORT CHECK:EFFECT-UNKNOWN?
 EXPORT CHECK:TOP-CONSTANT-ACTS
 EXPORT CHECK:NAME-ACTS
 EXPORT CHECK:POLICY-TICK
@@ -1049,11 +1050,12 @@ CAST: TICK-ACTION ( n -- [ str -- bool ] )
    ;MATCH ;
 
 \ In a check the token of a word that acts and that the program did not load,
-\ and 0 for one it rejected, is marked.
+\ and 0 for one it rejected, is marked; one whose effect is not known stops the check.
 : CHECK-TICK ( -- )
    SEARCH
    LOST? if [: 0 TOP-EV-TICK HOOK ;] CELL-LITERAL RUN-LITERAL else PUSH-TICK then
    STEP-SYM @ POLICY-TICK
+   STEP-SYM @ EFFECT-UNKNOWN? if TOKEN$ STEP-SYM @ ITSELF STOP-UNTOLD then
    depth {: top:n :}
    STEP-LOST @ 0<> if top 1 - 1 STEP-SYM @ MARK exit then
    STEP-FACTS @ CTL-ACTS and 0= if exit then
@@ -2920,9 +2922,9 @@ variable QUOT-HEAD   false QUOT-HEAD !
    rc EXIT-STATUS:REJECTED =  REJECTION:TALLY tally >  and if true exit then
    rc throw ;
 
-\ A word with no declared signature is not known after its rejection.
+\ Tells the checker of the open definition a record rejected, whose source was
+\ read past.
 : DEF-REJECTED ( -- )
-   TSIG-U-CELL CELL@ 0= if exit then
    DEF-CAPTURED-NAME TSIG-A-CELL ADDR@ TSIG-U-CELL CELL@ >str REJECTED-DECLARED
    false DEF-TOLD ;
 
@@ -2943,16 +2945,30 @@ variable QUOT-HEAD   false QUOT-HEAD !
    ENTRY-PEND @ 0= if CAPTURE-CHECKED else CAPTURE then
    true ;
 
+\ Whether the definition a definer named the token for is open. One rejected
+\ before its name was judged is opened here, unless the name is rejected too.
+: NAME-OPEN? ( -- bool )
+   PEND-CELL CELL@ 0<> if true exit then
+   REJECTION:QUIET@ {: was:n :}
+   -1 REJECTION:QUIET!
+   [: s" " TOKEN$ REJECTION:NOT-A-NAME  0 DEF-START ;] catch {: rc:n :}
+   was REJECTION:QUIET!
+   rc 0= if true exit then
+   rc EXIT-STATUS:REJECTED = if false exit then
+   rc throw ;
+
 \ The skip reads the name raw, but a comment opener where the name is missing
 \ as the comment it opens.
 : HEAD ( bool -- ) {: trusted:bool :}
    MULTI-ERR? 0= if trusted DEF-HEAD exit then
    CURSOR @ {: at:^ :}
    [: trusted DEF-HEAD ;] REJECTED? 0= if exit then
-   DEF-ABORT
+   PEND-CELL CELL@ 0= if DEF-ABORT then
    at CURSOR !
-   TOKEN if SKIP-COMMENT? drop then
-   SKIP-BODY  DEF-DROP ;
+   TOKEN if NAME-OPEN? SKIP-COMMENT? drop else false then {: open:bool :}
+   SKIP-BODY
+   open if DEF-REJECTED then
+   DEF-DROP ;
 
 \ Whether a check reads on past the definer's name that comes next: a definer
 \ with none left in the input ends the source.
@@ -2961,13 +2977,33 @@ variable QUOT-HEAD   false QUOT-HEAD !
    CURSOR @ INPUT-END @ {: p:^ e:^ :}
    p e BLANKS-END e < ;
 
-\ Whether a record rejected the name q defines, which is then dropped; the input
+\ Whether the token is a keyword, a number or a word, one the check rejected
+\ included.
+: NAMES? ( -- bool )
+   TOKEN$ KEYWORD-ID 0 >= if true exit then
+   TOKEN$ NUMERAL:READ {: v:n flt:bool num:bool range:bool :}
+   num range or if true exit then
+   TOKEN$ bare-scope-find {: rec:nullable<n> used:nullable<n> used2:nullable<n> flags:n :}
+   rec NULLABLE:SOME?  flags SCOPE-FIND-AMBIGUOUS and 0<>  or if true exit then
+   TOKEN$ TOP-REJECTED 0<> ;
+
+\ Passes the comments after one read as a name, and the token after them when it
+\ names nothing: the name the definer missed. The token stays.
+: SKIP-MISSED ( -- )
+   TKA-CELL ADDR@ TKL-CELL CELL@ {: a:^ u:n :}
+   begin CURSOR @  TOKEN if SKIP-COMMENT? else false then while drop repeat
+   {: at:^ :}
+   NAMES? if at CURSOR ! then
+   a TKA-CELL ADDR!  u TKL-CELL CELL! ;
+
+\ Whether a record rejected the word q defines, which is then dropped; the input
 \ goes on after the name, or after the comment a `(` or `\` in its place opens.
 : NAME-REJECTED? ( [ -- ] -- bool )
    REJECTED? 0= if false exit then
+   NAME-OPEN? if DEF-REJECTED then
    DEF-DROP
    TKA-CELL ADDR@ TKL-CELL CELL@ + CURSOR !
-   SKIP-COMMENT? drop
+   SKIP-COMMENT? if SKIP-MISSED then
    true ;
 
 : SKIP-SIGNATURE ( -- )
