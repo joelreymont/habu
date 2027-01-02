@@ -17,7 +17,7 @@
 \ 2. not Habu code -- a saved x20 of 0, code interrupted on this thread's
 \    signal stack, or a code pc in the engine's signal handlers (the crash,
 \    signal-stub, trap and profiler handlers) or outside the image's text and
-\    the live region, or a fetch from a BLR to foreign code, whose return
+\    the code area, or a fetch from a BLR to foreign code, whose return
 \    point lr holds FOREIGN-MARK: the dump, read through no x20. The code pc
 \    is the pc, or for a fetch the BLR at lr - 4, which jumped;
 \ 3. FAULT-MARK-CELL set, a fault while one is delivered: the dump;
@@ -69,6 +69,7 @@ using A64ICODE
 using FAULT-RECORD
 
 package CRASH
+EXPORT CODE:START-CELL
 EXPORT CODE:END-CELL
 : CRH-BYTE+ ( ^u8 n -- ^u8 ) + ;
 
@@ -528,14 +529,19 @@ private
 : C-CRASH-REGION>R10 ( -- )
    10 DATA-VA DBASE-CELL + LIT64,  10 10 0 LDR, ;
 
+\ x10 = the code area's start, read as the live region's base is. Where no
+\ area is mapped it equals the area's end, or both are 0, and no pc passes.
+: C-CRASH-START>R10 ( -- )
+   10 DATA-VA START-CELL + LIT64,  10 10 0 LDR, ;
+
 : C-CRASH-PC-WORD ( n -- )
    CR-OFF !
    LBL CR-L1 !  LBL CR-L2 !
    C-CRASH-PC>R9
    CR-OFF @ 0< IF 9 9 CR-OFF @ negate SUBI, ELSE 9 9 CR-OFF @ ADDI, THEN
-   \ x9 holds the PC being classified; x10 = region base, then the code
-   \ area's end - 4, the end read at DATA-VA + END-CELL.
-   C-CRASH-REGION>R10  10 CR-L1 LABEL@ CBZ,
+   \ x9 holds the PC being classified; x10 = the code area's
+   \ start, then its end - 4, the end read at DATA-VA + END-CELL.
+   C-CRASH-START>R10
    9 10 CMP,  C-LT CR-L1 LABEL@ BCOND,
    10 DATA-VA END-CELL + LIT64,  10 10 0 LDR,  10 10 4 SUBI,
    9 10 CMP,  C-GT CR-L1 LABEL@ BCOND,
@@ -591,7 +597,7 @@ variable CRS-BOUNDS
    CRS-NEXT LABEL@ LBL, ;
 
 \ The routine at CRS-MARK: x9 = the word at the saved lr when that is
-\ 4-aligned and lies in the image's text or the live region, whose aligned
+\ 4-aligned and lies in the image's text or the code area, whose aligned
 \ words are all mapped; 0 otherwise. Clobbers x10..x12.
 : C-CRASH-MARK ( -- )
    LBL LBL LBL {: region:label in:label none:label :}
@@ -603,7 +609,7 @@ variable CRS-BOUNDS
    11 10 0 ADDI,  11 12 TEXT-SIZE,  10 10 11 ADD,
    9 10 CMP,  C-CC in BCOND,
    region LBL,
-   C-CRASH-REGION>R10  10 none CBZ,
+   C-CRASH-START>R10
    9 10 CMP,  C-CC none BCOND,
    10 DATA-VA END-CELL + LIT64,  10 10 0 LDR,  9 10 CMP,  C-CS none BCOND,
    in LBL,  9 9 0 LDRW,  RET,
@@ -708,7 +714,7 @@ variable CRS-BOUNDS
    11 10 0 ADDI,  11 12 TEXT-SIZE,  10 10 11 ADD,
    9 10 CMP,  C-CC habu BCOND,
    region LBL,
-   C-CRASH-REGION>R10  10 other CBZ,
+   C-CRASH-START>R10
    9 10 CMP,  C-CC other BCOND,
    10 DATA-VA END-CELL + LIT64,  10 10 0 LDR,  9 10 CMP,  C-CS other BCOND,
    habu LBL,

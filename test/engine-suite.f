@@ -2058,9 +2058,9 @@ $44000000000 constant ES-MACOS-DATA-VA
    HB-TARGET-LINUX? if ES-LINUX-DATA-VA exit then
    HB-TARGET-MACOS? if ES-MACOS-DATA-VA exit then
    ES-TARGET-UNKNOWN ;
-dbase@ rbase > TTRUE                                 \ the code region sits above __text
+CODE:START rbase > TTRUE                             \ the code area sits above __text
 dbase@ PROT-PAGE-MAX 1 - and 0= TTRUE
-dbase@ REGION + rbase - BL-REACH < TTRUE             \ whole region within BL's +/-128 MiB of __text
+CODE:END rbase - BL-REACH < TTRUE                    \ whole area within BL's +/-128 MiB of __text
 variable ES-IN-DATA                                  \ DATA sits at the target's fixed address
 ES-IN-DATA NULL-PTR - ES-DATA-VA >= TTRUE
 ES-IN-DATA NULL-PTR - ES-DATA-VA DATA-SIZE + < TTRUE

@@ -22415,6 +22415,7 @@ public
 
 \ ---- the code ceiling ----------------------------------------------------------
 package CODE-SPACE
+EXPORT CODE:RESERVE
 
 \ A long name copied to CP takes one whole target code slot.
 : SLOT ( -- n )
@@ -22422,7 +22423,7 @@ package CODE-SPACE
 
 public
 
-: CEILING ( -- n ) dbase@ CODE-CEILING + ;
+: CEILING ( -- n ) CODE:END RESERVE - ;
 
 \ The bytes n bytes written at CP take: whole target code slots.
 : SLOTS ( n -- n )

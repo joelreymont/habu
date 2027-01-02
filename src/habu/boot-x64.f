@@ -40,13 +40,12 @@ variable TEXT0                       \ the stream's byte 0, which OPEN, binds
 \ stores it; no code between writes that register.
 : DELTA-REG ( -- r64 ) ENGINE-GPR:X64-INDEX >R64 ;
 
-\ Where the crash handler keeps the signal, the siginfo, the ucontext, the text
-\ base and the code region's base.
+\ Where the crash handler keeps the signal, the siginfo, the ucontext and the
+\ text base.
 : SIG-REG ( -- r64 ) R12 ;
 : INFO-REG ( -- r64 ) R13 ;
 : UC-REG ( -- r64 ) RBX ;
 : TEXT-REG ( -- r64 ) R14 ;
-: REGION-REG ( -- r64 ) R15 ;
 
 : CELL! ( r64 n -- ) {: r:r64 off:n :}
    r RBASE-REG off MEM-OFF ASM-SINK ENC-MOV-MR ;
@@ -75,7 +74,7 @@ variable TEXT0                       \ the stream's byte 0, which OPEN, binds
    RAX cp DICT-SIZE negate MEM-OFF ASM-SINK ENC-LEA
    RAX DBASE-CELL CELL!
    cp START-CELL CELL!
-   RAX RAX REGION MEM-OFF ASM-SINK ENC-LEA
+   RAX cp REGION DICT-SIZE - MEM-OFF ASM-SINK ENC-LEA
    RAX END-CELL CELL! ;
 
 : ALIAS-DELTA, ( -- ) DELTA-REG REGION-ALIAS:DELTA-CELL CELL! ;

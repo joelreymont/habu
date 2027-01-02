@@ -610,7 +610,7 @@ EPPRIM: DEBUG patch32 PE-N PE-IN PE-PTR-U8 PE-IN ECLOSE-PRIVATE
 \ a four-byte instruction word on ARM64 and a 16-byte slot on x86-64. Every CP
 \ writer keeps it one:
 \ `cp!` sets a CP an earlier writer made, the boot starts it past the
-\ breakpoint trampolines at DBASE+DICT-SIZE, `code-publish` and `code-place`
+\ breakpoint trampolines at CODE:START, `code-publish` and `code-place`
 \ move it to the first slot at or past dst+len, x86-64 filling the gap with int3,
 \ `does-record` pads the name it writes at CP to a slot with zeros,
 \ and `namespace-record`, `alias-record` and `def-open` move it past a long
@@ -679,8 +679,8 @@ EPPRIM: DEF-OCC def-occ-resolve PE-N PE-IN PE-N PE-IN PE-PTR-N PE-OUT ECLOSE-PRI
 \ The three record writers store a name of at least one byte: up to DNAME-INL
 \ bytes inline, a longer one at CP rounded up to a code slot, 4 bytes on ARM64
 \ and 16 on x86-64, as `:` stores one. Each rejects an empty name, a name the wid already holds,
-\ NDICT at DICT-CAP, a name copy that would reach the code ceiling (REGION -
-\ $4000 above DBASE, compared unsigned) and a pending definition, whose record
+\ NDICT at DICT-CAP, a name copy that would reach the code ceiling
+\ (CODE:END less CODE's RESERVE, compared unsigned) and a pending definition, whose record
 \ occupies slot NDICT.
 \
 \ namespace-record ( ^u8 n bool -- n ): publish a namespace record at NDICT and

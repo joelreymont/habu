@@ -23,7 +23,7 @@
 \    EXIT-STATUS:STACK-BOUNDS;
 \ 2. not Habu code -- a saved r13 of 0, code interrupted on this thread's
 \    Linux signal stack, or a code pc in the handlers FAULT-STUBS, lays out
-\    or outside the image's text and the code region's code, or a fetch from
+\    or outside the image's text and the code area, or a fetch from
 \    a call to foreign code, whose return point holds its FOREIGN-MARK: where
 \    NOT-OURS sends it, the dump on Linux, passed on on Windows so a DLL's own
 \    handler gets its own faults; when none takes it, the dump comes from
@@ -58,9 +58,9 @@
 \ The dump writes to fd 2, one write per line: HEAD$, then sixteen lowercase
 \ hex digits per line for the signal or the exception code, the sixteen
 \ registers by number and rip, then the 24 bytes from rip - 8 as three cells in
-\ memory order, each 0 unless its eight bytes lie in the code region.
-\ The region lies a fixed distance past the text, so its base comes
-\ rip-relative, never from a saved register, and the handler reads no address it
+\ memory order, each 0 unless its eight bytes lie in the code area.
+\ The area's bounds and the dictionary's base come from main's header at
+\ DATA-VA, never from a saved register, and the handler reads no address it
 \ cannot prove mapped. Then FAULT-DIE,, as row 0 without the dump: Linux dies
 \ by the signal, Windows passes the exception on, which ends the process with
 \ its code when no later handler takes it.
@@ -89,7 +89,9 @@ package X64BOOT
 using X64ASM
 using X64CODE
 
-REGION-OFF FIXED-LAYOUT:CODE-OFF - constant REGION-FROM-TEXT
+\ r = the dictionary's base.
+: DICT-BASE@, ( r64 -- ) {: r:r64 :}
+   r FIXED-LAYOUT:DATA-VA IMM64,  r r DBASE-CELL MEM-OFF ASM-SINK ENC-MOV-RM ;
 
 \ A line is sixteen digits and a newline, built in LINE-FRAME bytes below rsp.
 \ Digit n takes the value's nibble n, counted from the least significant, to
@@ -197,14 +199,14 @@ $F constant NIBBLE
    [: RAX STACK-ABI:LOOP-BYTES >IMM32 ASM-SINK ENC-ADD-RI32 ;]
    STACK-ABI:LOOP-BASE-CELL lhit GUARD-CASE, ;
 
-\ The dictionary base a stack record reads: the code region's when Habu code
+\ The dictionary base a stack record reads: main's when Habu code
 \ faulted, 0 otherwise. The interrupted rbp stays in the ucontext.
 : DICT-REG ( -- r64 ) RBP ;
 
 \ A stack record's entry at the label, a VM stack's or the machine stack's:
-\ Habu code faulted, so DICT-REG is the code region's.
+\ Habu code faulted, so DICT-REG is the dictionary's base.
 : HIT, ( label -- )
-   X64CODE:LBL,  DICT-REG REGION-REG ASM-SINK ENC-MOV-RR ;
+   X64CODE:LBL,  DICT-REG DICT-BASE@, ;
 
 \ rdi = DATA: with a catch frame in HND-CELL, the stack's message stored in
 \ the REASON text cells as the kind's and a jump to `bounds`, the throw; with
@@ -247,8 +249,8 @@ $F constant NIBBLE
    run X64CODE:LBL, ;
 
 \ The routine at the label: rcx = the disp32 of the mark at the return point
-\ in rax when its seven bytes lie in the image's text or the code region's
-\ code, 0 otherwise. It keeps rax and clobbers rdx.
+\ in rax when its seven bytes lie in the image's text or the code area,
+\ 0 otherwise. It keeps rax and clobbers rdx.
 : MARK, ( label -- ) {: at:label :}
    X64CODE:LBL X64CODE:LBL {: in:label none:label :}
    at X64CODE:LBL,
@@ -258,9 +260,11 @@ $F constant NIBBLE
    RDX RDX TEXT-SIZE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RDX MARK-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
    RCX RDX ASM-SINK ENC-CMP-RR  C-BE in JCC,
-   RCX RAX ASM-SINK ENC-MOV-RR  RCX REGION-REG ASM-SINK ENC-SUB-RR
-   RCX DICT-SIZE >IMM32 ASM-SINK ENC-SUB-RI32
-   RCX REGION DICT-SIZE - MARK-BYTES - >IMM32 ASM-SINK ENC-CMP-RI32  C-A none JCC,
+   RDX FIXED-LAYOUT:DATA-VA IMM64,
+   RAX RDX START-CELL MEM-OFF ASM-SINK ENC-CMP-RM  C-B none JCC,
+   RCX RDX END-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX MARK-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
+   RAX RCX ASM-SINK ENC-CMP-RR  C-A none JCC,
    in X64CODE:LBL,
    ecx RAX MEM-AT ASM-SINK ENC-MOV32-RM
    RCX $FFFFFF >IMM32 ASM-SINK ENC-AND-RI32
@@ -329,16 +333,14 @@ $F constant NIBBLE
    RCX at MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-B text JCC,
    RCX last MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-BE other JCC,
    text X64CODE:LBL,
-   RAX TEXT-REG ASM-SINK ENC-CMP-RR  C-B region JCC,
    RDI FIXED-LAYOUT:DATA-VA IMM64,
+   RAX TEXT-REG ASM-SINK ENC-CMP-RR  C-B region JCC,
    RCX RDI TEXT-SIZE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RCX TEXT-REG ASM-SINK ENC-ADD-RR
    RAX RCX ASM-SINK ENC-CMP-RR  C-B owned JCC,
    region X64CODE:LBL,
-   RCX REGION-REG DICT-SIZE MEM-OFF ASM-SINK ENC-LEA
-   RAX RCX ASM-SINK ENC-CMP-RR  C-B other JCC,
-   RCX REGION-REG REGION MEM-OFF ASM-SINK ENC-LEA
-   RAX RCX ASM-SINK ENC-CMP-RR  C-AE other JCC,
+   RAX RDI START-CELL MEM-OFF ASM-SINK ENC-CMP-RM  C-B other JCC,
+   RAX RDI END-CELL MEM-OFF ASM-SINK ENC-CMP-RM  C-AE other JCC,
    owned X64CODE:LBL,
    RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
    RAX INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-CMP-RM  C-NE kept JCC,
@@ -397,7 +399,7 @@ $F constant NIBBLE
    RSI ASM-SINK ENC-POP
    fault if s" address" RSI X64CRASH:FAULT-ADDRESS, then
    RDI ASM-SINK ENC-POP
-   RSI REGION-REG ASM-SINK ENC-MOV-RR
+   RSI DICT-BASE@,
    RDX UC-REG ENGINE-GPR:X64-NDICT >R64 UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
    X64CRASH:FAULT-IN,
    RAX UC-REG RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
@@ -464,14 +466,17 @@ $F constant NIBBLE
    marks MARK, ;
 
 \ One code line: the cell at the saved rip plus `off`, in memory order, when
-\ all eight of its bytes lie in the code region at REGION-REG; 0 otherwise.
+\ all eight of its bytes lie in the code area; 0 otherwise.
 : CODE-LINE, ( n label -- ) {: off:n hex:label :}
    X64CODE:LBL {: print:label :}
    RSI UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
    RSI RSI off MEM-OFF ASM-SINK ENC-LEA
-   RCX RSI ASM-SINK ENC-MOV-RR  RCX REGION-REG ASM-SINK ENC-SUB-RR
    RAX ZERO-REG,
-   RCX REGION CELL - >IMM32 ASM-SINK ENC-CMP-RI32  C-A print JCC,
+   RCX FIXED-LAYOUT:DATA-VA IMM64,
+   RSI RCX START-CELL MEM-OFF ASM-SINK ENC-CMP-RM  C-B print JCC,
+   RCX RCX END-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX CELL >IMM8 ASM-SINK ENC-SUB-RI8
+   RSI RCX ASM-SINK ENC-CMP-RR  C-A print JCC,
    RAX RSI MEM-AT ASM-SINK ENC-MOV-RM
    print X64CODE:LBL,
    hex MEMORY-ORDER PRINT, ;
@@ -485,7 +490,6 @@ $F constant NIBBLE
       RAX UC-REG i >R64 UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM  hex VALUE-ORDER PRINT,
    loop
    RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM  hex VALUE-ORDER PRINT,
-   REGION-REG TEXT-REG REGION-FROM-TEXT MEM-OFF ASM-SINK ENC-LEA
    CELL negate hex CODE-LINE,  0 hex CODE-LINE,  CELL hex CODE-LINE,
    raise X64CODE:LBL,
    rest FAULT-DIE, ;
@@ -500,8 +504,7 @@ variable DUMP-AT
 \ dump read its registers.
 : CRASH-ENTRY, ( -- )
    FAULT-ENTRY,
-   TEXT-REG TEXT-BASE,
-   REGION-REG TEXT-REG REGION-FROM-TEXT MEM-OFF ASM-SINK ENC-LEA ;
+   TEXT-REG TEXT-BASE, ;
 
 \ Binds the handler at at, then the printer; rest is Linux's restorer or the end
 \ of Windows' handler code, last the end of the handlers FAULT-STUBS, lays out.

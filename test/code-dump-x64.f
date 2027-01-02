@@ -500,11 +500,11 @@ variable FLOAT-LOADS
    s" , qword ptr [rsp" s" float locals a replay binds in a loop load no slot"
    GE-EXPECT-OUT-LACKS ;
 
-\ A kernel record lies in the engine's text, below dbase@.
+\ A kernel record lies in the engine's text, below the code area.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}
    rec XREF-RETIRED? if false exit then
    rec XREF-WORDLIST BOOT:NAMESPACE-WL = if false exit then
-   rec XREF-CODE-BYTES 0 > rec XREF-START dbase@ < and ;
+   rec XREF-CODE-BYTES 0 > rec XREF-START CODE:START < and ;
 
 : REC-BYTES ( ^n -- str ) {: rec:^ :}
    rec XREF-START rec XREF-CODE-BYTES CODE-BYTES:AT ;

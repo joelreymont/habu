@@ -3201,6 +3201,8 @@ public
 ;package
 
 package ENGINE-EMIT
+EXPORT CODE:START-CELL
+
 : BCLOSE ( -- )
    0 G-POP  NR-CLOSE SYS, ;
 
@@ -3885,7 +3887,7 @@ private
    9 XREG-RBASE CUR-CELL LDR,  9 G-PUSH ;
 
 \ set-check ( xt -- ): install the checker hook. The xt must lie in
-\ [DBASE, CP) (x26/x28): every real hook is a source-loaded word compiled
+\ [CODE:START, CP): every real hook is a source-loaded word compiled
 \ there, and a wild install (0, 1, a DATA address, a baked-primitive xt) dies
 \ here with a named rc-70 diagnostic instead of at the next publish's BLR. The
 \ window cannot tell a word entry from another in-range address.
@@ -3893,7 +3895,8 @@ private
    A64ICODE:LBL A64ICODE:LBL A64ICODE:LBL {: bad:label done:label msg:label :}
    S\" set-check: invalid checker xt\n" {: text:str :}
    A RT:G-POP                               \ x9 = candidate xt
-   9 DBASE A64ICODE:CMP,  A64ASM:C-CC bad A64ICODE:BCOND,
+   11 DATA-VA LIT64,  11 11 START-CELL LDR,
+   9 11 A64ICODE:CMP,  A64ASM:C-CC bad A64ICODE:BCOND,
    9 CP A64ICODE:CMP,     A64ASM:C-CS bad A64ICODE:BCOND,
    A XREG-RBASE HOOK-CELL A64ICODE:STR,
    done A64ICODE:B,
@@ -3967,7 +3970,8 @@ private
       bad A64ICODE:B,
    empty A64ICODE:LBL,
       A invalid A64ICODE:CBZ,
-      A DBASE A64ICODE:CMP,  A64ASM:C-CC invalid A64ICODE:BCOND,
+      11 DATA-VA LIT64,  11 11 START-CELL LDR,
+      A 11 A64ICODE:CMP,  A64ASM:C-CC invalid A64ICODE:BCOND,
       A CP A64ICODE:CMP,     A64ASM:C-CS invalid A64ICODE:BCOND,
    A XREG-RBASE COMPILE-PREFLIGHT-CELL A64ICODE:STR,
    done A64ICODE:B,

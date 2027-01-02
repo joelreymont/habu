@@ -687,6 +687,13 @@ public
 
 \ A record's name is stored once for every definer.
 package DEFWRITE
+EXPORT CODE:END-CELL
+EXPORT CODE:RESERVE
+
+\ x<r> = the code ceiling. The definition writers run on main only, whose
+\ header holds the cell.
+: CEILING ( n -- ) {: r:n :}
+   r XREG-RBASE END-CELL LDR,  r r RESERVE SUBI-4K, ;
 
 public
 
@@ -696,7 +703,7 @@ public
 : NAME-ROOM ( label -- ) {: full:label :}
    LBL {: fits:label :}
    12 DNAME-INL CMPI,  C-LS fits BCOND,
-   11 CODE-CEILING LIT64,  11 DBASE 11 ADD,
+   11 CEILING
    CP 11 CMP,  C-CS full BCOND,                       \ CP is already at the ceiling
    11 11 CP SUB,                                      \ x11 = the room below it
    12 11 CMP,  C-CS full BCOND,                       \ the bytes alone reach it
@@ -1272,7 +1279,7 @@ variable LREPLAYTRAP
    bad REAL-WID,
    prot OPEN-WID,
    bad NOT-PENDING,
-   9 CODE-CEILING LIT64,  9 DBASE 9 ADD,  CP 9 CMP,  C-CS bad BCOND,
+   9 CEILING  CP 9 CMP,  C-CS bad BCOND,
    bad DICT-ROOM,
    bad NAME-SIZE,
    13 4 0 ADDI,

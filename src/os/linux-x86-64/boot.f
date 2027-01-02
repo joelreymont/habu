@@ -45,19 +45,22 @@ EXPORT ELF:HEAP-PAD-BYTES
 
 public
 
-\ r8 = REGION bytes shared anonymous RX at rdi by `flags`, rdi = their RW alias;
-\ a failure unmaps what it mapped, jumps to `bad`. Clobbers rax, rcx, rdx, rsi, r9-r11.
+\ r8 = rsi bytes shared anonymous RX at rdi by `flags`, rdi = their RW alias;
+\ a failure unmaps what it mapped, jumps to `bad`. Keeps rsi, in r9 past the
+\ mmap. Clobbers rax, rcx, rdx, r9-r11.
 : REGION-PAIR, ( n label -- ) {: flags:n bad:label :}
    X64CODE:LBL X64CODE:LBL {: unview:label done:label :}
-   REGION PROT-RX flags MMAP,  C-B bad JCC,
-   RDI RAX ASM-SINK ENC-MOV-RR  RSI ZERO-REG,  RDX REGION IMM64,  R10 MREMAP-MAYMOVE IMM64,
+   RDX PROT-RX IMM64,  R10 flags IMM64,  R8 -1 IMM64,  R9 ZERO-REG,
+   NR-MMAP SYS,  C-B bad JCC,
+   R9 RSI ASM-SINK ENC-MOV-RR
+   RDI RAX ASM-SINK ENC-MOV-RR  RSI ZERO-REG,  RDX R9 ASM-SINK ENC-MOV-RR  R10 MREMAP-MAYMOVE IMM64,
    NR-MREMAP SYS,  C-B unview JCC,
    R8 RDI ASM-SINK ENC-MOV-RR
-   RDI RAX ASM-SINK ENC-MOV-RR  RSI REGION IMM64,  RDX PROT-RW IMM64,
+   RDI RAX ASM-SINK ENC-MOV-RR  RSI R9 ASM-SINK ENC-MOV-RR  RDX PROT-RW IMM64,
    NR-MPROTECT SYS,  C-AE done JCC,
    NR-MUNMAP SYS,
    RDI R8 ASM-SINK ENC-MOV-RR
-   unview X64CODE:LBL,  RSI REGION IMM64,  NR-MUNMAP SYS,  bad JMP,
+   unview X64CODE:LBL,  RSI R9 ASM-SINK ENC-MOV-RR  NR-MUNMAP SYS,  bad JMP,
    done X64CODE:LBL, ;
 
 private
@@ -89,7 +92,7 @@ private
 : CODE-REGION, ( -- )
    ENGINE-GPR:X64-CP >R64 {: cp:r64 :}
    cp RBASE-REG REGION-OFF FIXED-LAYOUT:CODE-OFF - MEM-OFF ASM-SINK ENC-LEA
-   RDI cp ASM-SINK ENC-MOV-RR
+   RDI cp ASM-SINK ENC-MOV-RR  RSI REGION IMM64,
    MAP-ANON-SHARED-FIXED REGION-BAD @ >LABEL REGION-PAIR,
    DELTA-REG RDI ASM-SINK ENC-MOV-RR
    DELTA-REG cp ASM-SINK ENC-SUB-RR
@@ -319,7 +322,7 @@ private
 
 \ The breakpoint handler, the twin of src/habu/habu2.f EMIT-TRAPH, entered on
 \ SIGTRAP with rdi = the signal, rsi = the siginfo and rdx = the ucontext; int3
-\ leaves the saved rip one past itself. A trap outside the code region, where
+\ leaves the saved rip one past itself. A trap outside the code area, where
 \ the saved r13 is not DATA, or at an address no BPTAB slot holds, is no
 \ breakpoint: it jumps to the crash handler with rdi, rsi and rdx as the kernel
 \ gave them. A hit adds one to the slot's hits and, past its skip, writes
@@ -444,9 +447,9 @@ private
    s" (BP-HANDLER)" at LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    at X64CODE:LBL,
    RAX RDX UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM  RAX ASM-SINK ENC-DEC
-   R8 TEXT-BASE,  R8 R8 REGION-FROM-TEXT MEM-OFF ASM-SINK ENC-LEA
-   RCX RAX ASM-SINK ENC-MOV-RR  RCX R8 ASM-SINK ENC-SUB-RR
-   RCX REGION >IMM32 ASM-SINK ENC-CMP-RI32  C-AE crash JCC,
+   R8 FIXED-LAYOUT:DATA-VA IMM64,
+   RAX R8 START-CELL MEM-OFF ASM-SINK ENC-CMP-RM  C-B crash JCC,
+   RAX R8 END-CELL MEM-OFF ASM-SINK ENC-CMP-RM  C-AE crash JCC,
    crash BP-SCAN,
    RAX R12 BP-HITS MEM-OFF ASM-SINK ENC-MOV-RM  RAX ASM-SINK ENC-INC
    RAX R12 BP-HITS MEM-OFF ASM-SINK ENC-MOV-MR

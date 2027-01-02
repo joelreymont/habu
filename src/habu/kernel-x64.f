@@ -19,6 +19,7 @@ require src/habu/stack-abi.f
 require src/habu/fnv.f
 require src/habu/primitive-registry.f
 require src/habu/boot-x64.f
+require src/habu/code.f
 HB-TARGET-LINUX? [if]
    require src/os/linux-x86-64/boot.f
 [then]
@@ -48,6 +49,9 @@ using X64ASM
 using X64CODE
 using X64RT
 using FIXED-LAYOUT   \ the guard
+EXPORT CODE:START-CELL
+EXPORT CODE:END-CELL
+EXPORT CODE:RESERVE
 
 public
 
@@ -2242,7 +2246,7 @@ variable SEAL-TRAP-CELL
 32 constant PUB-FRAME
 
 \ code-publish ( ^u8 n n -- ): the twin of BCODEPUBLISH. The span is nonzero,
-\ does not wrap and lies in [DBASE+DICT-SIZE, DBASE+REGION), and dst is CP: a
+\ does not wrap and lies in [CODE:START, CODE:END), and dst is CP: a
 \ publication is an append. int3 fills [dst+len, slot). Without sync it is
 \ code-place, which leaves the serializing to code-flush.
 : PUBLISH, ( bool -- ) {: sync:bool :}
@@ -2253,10 +2257,9 @@ variable SEAL-TRAP-CELL
    X64ASM:RSI X64ASM:RSI X64CODE:ASM-SINK X64ASM:ENC-TEST-RR  X64ASM:C-E SEAL-TRAP-LBL CALL-IF,    \ a window of nothing
    X64ASM:RAX X64ASM:RDI X64ASM:RSI 1 0 X64ASM:MEM-IDX X64CODE:ASM-SINK X64ASM:ENC-LEA            \ rax = the span's end
    X64ASM:RAX X64ASM:RDI X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-B SEAL-TRAP-LBL CALL-IF,     \ an unsigned wrap
-   X64ASM:RCX DBASE@,  X64ASM:RCX X64ASM:RCX DICT-SIZE X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-LEA
-   X64ASM:RDI X64ASM:RCX X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-B SEAL-TRAP-LBL CALL-IF,     \ below the code interval
-   X64ASM:RCX X64ASM:RCX REGION DICT-SIZE - X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-LEA
-   X64ASM:RAX X64ASM:RCX X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-A SEAL-TRAP-LBL CALL-IF,     \ past the region
+   X64ASM:RCX SHARED-DATA,
+   X64ASM:RDI X64ASM:RCX START-CELL X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-CMP-RM  X64ASM:C-B SEAL-TRAP-LBL CALL-IF,  \ below the code area
+   X64ASM:RAX X64ASM:RCX END-CELL X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-CMP-RM  X64ASM:C-A SEAL-TRAP-LBL CALL-IF,    \ past it
    X64ASM:RDI cp X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-NE SEAL-TRAP-LBL CALL-IF,     \ not an append at CP
    X64ASM:RSP PUB-FRAME X64ASM:>IMM8 X64CODE:ASM-SINK X64ASM:ENC-SUB-RI8
    X64ASM:RDX X64ASM:RSP PUB-SRC MOV-STORE,  X64ASM:RDI X64ASM:RSP PUB-DST MOV-STORE,  X64ASM:RSI X64ASM:RSP PUB-LEN MOV-STORE,
@@ -2627,11 +2630,12 @@ private
    s" space" [: RAX STR:SPACE IMM32,  G-EMITC ;] FPRIM
    s" type" [: RDX POP,  RSI POP,  G-OUT ;] FPRIM ;
 
-\ Branch to the label unless rax is a live code entry, DBASE <= rax < CP,
-\ unsigned: set-check's install window. It catches a wild
-\ install, not a well-formed pointer into live code.
+\ Branch to the label unless rax is a live code entry, CODE:START <= rax <
+\ CP, unsigned: set-check's install window. It catches a wild
+\ install, not a well-formed pointer into live code. Clobbers rdx.
 : WINDOW, ( label -- ) {: bad:label :}
-   RAX DBASE-AT ASM-SINK ENC-CMP-RM  C-B bad JCC,
+   RDX SHARED-DATA,
+   RAX RDX START-CELL MEM-OFF ASM-SINK ENC-CMP-RM  C-B bad JCC,
    RAX CP-REG ASM-SINK ENC-CMP-RR  C-AE bad JCC, ;
 
 \ set-check ( xt -- ): the xt must lie in the window, so 0 dies too; the rule
@@ -3608,6 +3612,11 @@ $3A constant NAME-COLON                \ a qualified name's separator
 : DICT-ROOM, ( -- )
    NDICT-REG DICT-CAP >IMM32 ASM-SINK ENC-CMP-RI32  C-AE SEAL-TRAP-LBL CALL-IF, ;
 
+\ rax = the code ceiling. The definition writers run on main only, whose
+\ header holds the cell.
+: CEILING, ( -- )
+   RAX END-CELL CELL@,  RAX RESERVE >IMM32 ASM-SINK ENC-SUB-RI32 ;
+
 \ The frame's name: reject an empty one, and a long one whose slots at CP
 \ would reach the code ceiling. The compares are unsigned and never wrap: a CP
 \ already at the ceiling, and a length no region holds, a negative one among
@@ -3617,7 +3626,7 @@ $3A constant NAME-COLON                \ a qualified name's separator
    RSI RSP DW-LEN MOV-LOAD,
    RSI RSI ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL CALL-IF,
    RSI DNAME-INL >IMM8 ASM-SINK ENC-CMP-RI8  C-BE fits JCC,
-   RAX DBASE@,  RAX RAX CODE-CEILING MEM-OFF ASM-SINK ENC-LEA
+   CEILING,
    CP-REG RAX ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL CALL-IF,
    RAX CP-REG ASM-SINK ENC-SUB-RR                     \ rax = the room below it
    RSI RAX ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL CALL-IF,   \ the bytes alone reach it
@@ -3881,7 +3890,7 @@ $3A constant NAME-COLON                \ a qualified name's separator
    REAL-WID,
    prot OPEN-WID,
    NOT-PENDING,
-   RAX DBASE@,  RAX RAX CODE-CEILING MEM-OFF ASM-SINK ENC-LEA
+   CEILING,
    CP-REG RAX ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL CALL-IF,
    DICT-ROOM,
    NAME-SIZE,

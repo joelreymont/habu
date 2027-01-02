@@ -8,6 +8,10 @@ EXPORT BOOT:MAIN-REGION
 $2DF8 constant START-CELL
 $2E00 constant END-CELL
 
+\ A definition's CP and name slots stay this far below END, so the region's
+\ last $4000 bytes stay the runtime's protected tail.
+$4000 constant RESERVE
+
 public
 
 \ The first address code may occupy.
