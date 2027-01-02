@@ -1199,14 +1199,6 @@ STRUCTURE annotation OPAQUE DERIVE addr
    selected STR:LEN 0= if state s" /Off" PDF:NAME= if s" " exit then PDF:E-STREAM-FORM throw then
    ix selected c PDF:RESOLVE c PDF:VALUE drop
    c PDF:TOKEN drop s" stream" STR:= 0= if PDF:E-STREAM-FORM throw then selected ;
-: CLOSED-POPUP? ( ^PDF:index str ^annotation ^CURSOR:cursor -- bool )
-   {: ix:^ raw:str p:^ c:^ :}
-   ix p ANNOTATION-APPEARANCE @ c ANNOTATION-VALUE STR:LEN 0<> if false exit then
-   ix ix raw s" /Open" c PDF:MEMBER c ANNOTATION-VALUE
-   dup STR:LEN 0= swap s" false" STR:= or 0= if false exit then
-   ix raw s" /Parent" c PDF:MEMBER {: parent:str :}
-   parent STR:LEN 0= if false exit then
-   ix ix parent s" /Open" c PDF:MEMBER c ANNOTATION-VALUE dup STR:LEN 0= swap s" false" STR:= or ;
 : STATIC-APPEARANCE? ( str -- bool )
    {: subtype:str :}
    subtype s" /Link" PDF:NAME= subtype s" /FreeText" PDF:NAME= or
@@ -1215,6 +1207,31 @@ STRUCTURE annotation OPAQUE DERIVE addr
    subtype s" /Highlight" PDF:NAME= or subtype s" /Underline" PDF:NAME= or
    subtype s" /Squiggly" PDF:NAME= or subtype s" /StrikeOut" PDF:NAME= or
    subtype s" /Stamp" PDF:NAME= or subtype s" /Ink" PDF:NAME= or ;
+: SAME-DICT? ( str str -- bool )
+   {: a:str b:str :} a STR:LEN 0<> a STR:LEN b STR:LEN = and
+   a STR:DATA PTR>N b STR:DATA PTR>N = and ;
+\ ISO 32000-1 12.5.6.14, Table 183: a Popup is the editing window of
+\ its parent, with no own appearance or action. Open controls viewer UI,
+\ not the saved page ink. Admit an open overlay only for a linked Text note.
+: POPUP-OVERLAY? ( ^PDF:index str str ^CURSOR:cursor -- bool )
+   {: ix:^ raw:str owner:str c:^ :}
+   ix raw c ANNOTATION-VALUE {: popup:str :} ix owner c ANNOTATION-VALUE {: parent:str :}
+   popup STR:LEN 0= parent STR:LEN 0= or if false exit then
+   ix ix popup s" /Subtype" c PDF:MEMBER c ANNOTATION-VALUE s" /Popup" PDF:NAME= 0= if false exit then
+   ix ix parent s" /Popup" c PDF:MEMBER c ANNOTATION-VALUE popup SAME-DICT? 0= if false exit then
+   ix ix popup s" /Parent" c PDF:MEMBER c ANNOTATION-VALUE parent SAME-DICT? 0= if false exit then
+   ix ix popup s" /AP" c PDF:MEMBER c ANNOTATION-VALUE STR:LEN 0<> if false exit then
+   ix ix popup s" /A" c PDF:MEMBER c ANNOTATION-VALUE STR:LEN 0<> if false exit then
+   ix ix popup s" /AA" c PDF:MEMBER c ANNOTATION-VALUE STR:LEN 0<> if false exit then
+   ix ix popup s" /OC" c PDF:MEMBER c ANNOTATION-VALUE STR:LEN 0<> if false exit then
+   ix ix popup s" /F" c PDF:MEMBER c ANNOTATION-VALUE dup STR:LEN 0= if drop 0 else PDF:UNSIGNED then
+   256 and 0<> if false exit then
+   ix ix parent s" /Open" c PDF:MEMBER c ANNOTATION-VALUE dup STR:LEN 0= swap s" false" STR:= or 0= if false exit then
+   ix ix parent s" /Subtype" c PDF:MEMBER c ANNOTATION-VALUE {: subtype:str :}
+   ix ix popup s" /Open" c PDF:MEMBER c ANNOTATION-VALUE {: open:str :}
+   open s" true" STR:= if subtype s" /Text" PDF:NAME= exit then
+   open STR:LEN 0= open s" false" STR:= or 0= if false exit then
+   subtype s" /Text" PDF:NAME= subtype STATIC-APPEARANCE? subtype s" /Link" PDF:NAME= 0= and or ;
 : CANONICAL-PAGE? ( ^PDF:index ^PDF:page ^CURSOR:cursor -- bool )
    PDF-GRAPHICS:PAGE-MATRIX 2drop PDF--GRAPHICS-MATRIX:UNMAKE {: a:r b:r c:r d:r e:r f:r :}
    a 1.0 f= b 0.0 f= and c 0.0 f= and d -1.0 f= and ;
@@ -1231,7 +1248,8 @@ STRUCTURE annotation OPAQUE DERIVE addr
    \ Invisible alone is not sufficient; ToggleNoView can depend on interaction.
    flags 256 and 0<> if PDF:E-STREAM-FORM throw then
    ix p ANNOTATION-OPTIONAL @ c ANNOTATION-VALUE STR:LEN 0<> if PDF:E-STREAM-FORM throw then
-   subtype s" /Popup" PDF:NAME= if ix raw p c CLOSED-POPUP? 0= if PDF:E-STREAM-FORM throw then exit then
+   subtype s" /Popup" PDF:NAME= if
+      ix raw ix raw s" /Parent" c PDF:MEMBER c POPUP-OVERLAY? 0= if PDF:E-STREAM-FORM throw then exit then
    subtype s" /Widget" PDF:NAME= if
       \ Invisible signatures have a point rectangle and no display stream.
       rect BOX-UNMAKE {: x0:r y0:r x1:r y1:r :}
@@ -1244,15 +1262,11 @@ STRUCTURE annotation OPAQUE DERIVE addr
       ix p c NORMAL-FORM dup STR:LEN 0= if drop raw rect true widget execute exit then
       rect false widget execute exit then
    subtype s" /Text" PDF:NAME= if
-      \ A closed note has only its authored icon; popup content is not page ink.
+      \ The note has only its authored icon; its linked popup is a viewer overlay.
       ix ix raw s" /Open" c PDF:MEMBER c ANNOTATION-VALUE
       dup STR:LEN 0= swap s" false" STR:= or 0= if PDF:E-STREAM-FORM throw then
       ix ix raw s" /Popup" c PDF:MEMBER c ANNOTATION-VALUE {: popup:str :}
-      popup STR:LEN 0<> if
-         ix ix popup s" /Subtype" c PDF:MEMBER c ANNOTATION-VALUE s" /Popup" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
-         ix ix popup s" /Open" c PDF:MEMBER c ANNOTATION-VALUE
-         dup STR:LEN 0= swap s" false" STR:= or 0= if PDF:E-STREAM-FORM throw then
-         ix ix popup s" /AP" c PDF:MEMBER c ANNOTATION-VALUE STR:LEN 0<> if PDF:E-STREAM-FORM throw then then
+      popup STR:LEN 0<> if ix popup raw c POPUP-OVERLAY? 0= if PDF:E-STREAM-FORM throw then then
       ix p ANNOTATION-APPEARANCE @ c ANNOTATION-VALUE STR:LEN 0= if PDF:E-STREAM-FORM throw then
       flags 24 and 0<> if ix page c CANONICAL-PAGE? 0= if PDF:E-STREAM-FORM throw then then
       ix p c NORMAL-FORM dup STR:LEN 0= if PDF:E-STREAM-FORM throw then rect false widget execute exit then

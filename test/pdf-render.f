@@ -1110,7 +1110,14 @@ EXPORT FONT:FONT>N
    s" << /Type /Annot /Subtype /Text /Rect [30 30 80 80] /F 28 /C [1 0 0] /AP << /N 7 0 R >> /Popup 8 0 R >>" {: note:str :}
    s" [6 0 R 8 0 R]" note s" << /Type /Annot /Subtype /Popup /Rect [90 90 190 190] /F 28 /Parent 6 0 R /Open false >>" a PDF-FIXTURE:ANNOTATED-PAIR VEC:BYTES a PDF:INDEX a RENDER {: note-page:^ :}
    note-page 50 150 PIX 255 0 0 RGB= TTRUE note-page 120 80 PIX 255 255 255 RGB= TTRUE
-   [: s" [6 0 R]" note s" << /Type /Annot /Subtype /Popup /Rect [90 90 190 190] /F 28 /Parent 6 0 R /Open true >>" a PDF-FIXTURE:ANNOTATED-PAIR VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   s" << /Type /Annot /Subtype /Popup /Rect [90 90 190 190] /F 28 /Parent 6 0 R /Open true >>" {: opened:str :}
+   s" [6 0 R]" note opened a PDF-FIXTURE:ANNOTATED-PAIR VEC:BYTES a PDF:INDEX a RENDER {: unlisted:^ :}
+   unlisted 50 150 PIX 255 0 0 RGB= TTRUE unlisted 120 80 PIX 255 255 255 RGB= TTRUE
+   s" [6 0 R 8 0 R]" note opened a PDF-FIXTURE:ANNOTATED-PAIR VEC:BYTES a PDF:INDEX a RENDER {: listed:^ :}
+   listed 50 150 PIX 255 0 0 RGB= TTRUE listed 120 80 PIX 255 255 255 RGB= TTRUE
+   [: s" [6 0 R]" note s" << /Type /Annot /Subtype /Popup /Rect [90 90 190 190] /F 28 /Parent 8 0 R /Open true >>" a PDF-FIXTURE:ANNOTATED-PAIR VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" [6 0 R]" note s" << /Type /Annot /Subtype /Popup /Rect [90 90 190 190] /F 28 /Parent 6 0 R /Open true /AP << /N 7 0 R >> >>" a PDF-FIXTURE:ANNOTATED-PAIR VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" [6 0 R]" note s" << /Type /Annot /Subtype /Popup /Rect [90 90 190 190] /F 284 /Parent 6 0 R /Open true >>" a PDF-FIXTURE:ANNOTATED-PAIR VEC:BYTES a PDF:INDEX a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" " s" " s" /Rotate 90 /Annots [<< /Type /Annot /Subtype /Text /Rect [30 30 80 80] /F 28 /AP << /N 8 0 R >> >>]" s" " s" " s" 1 0 0 rg 0 0 200 200 re f" a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" " s" " s" /UserUnit 2 /Annots [<< /Type /Annot /Subtype /Text /Rect [30 30 80 80] /F 28 /AP << /N 8 0 R >> >>]" s" " s" " s" 1 0 0 rg 0 0 200 200 re f" a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" [6 0 R]" s" << /Type /Annot /Subtype /Text /Rect [30 30 80 80] /F 28 /AP << /N 7 0 R >> /Open true >>" a ANNOTATED drop ;] PDF:E-STREAM-FORM TTHROWSQ
