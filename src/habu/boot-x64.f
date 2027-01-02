@@ -66,15 +66,13 @@ variable TEXT0                       \ the stream's byte 0, which OPEN, binds
    ENGINE-GPR:X64-NDICT >R64 ZERO-REG,
    DELTA-REG ZERO-REG, ;
 
-\ An engine's DBASE-CELL and code bounds, stored after DATA-INIT,: r15 is the
-\ region's base, as CODE-REGION, left it. Clobbers rax.
+\ An engine's DBASE-CELL and the code area's start, stored after DATA-INIT,:
+\ r15 is the region's base, as CODE-REGION, left it. Clobbers rax.
 : REGION-DBASE, ( -- )
    ENGINE-GPR:X64-CP >R64 {: cp:r64 :}
    RAX FIXED-LAYOUT:DATA-VA FIXED-LAYOUT:DATA-SIZE DICT-AT + IMM64,
    RAX DBASE-CELL CELL!
-   cp START-CELL CELL!
-   RAX cp REGION MEM-OFF ASM-SINK ENC-LEA
-   RAX END-CELL CELL! ;
+   cp START-CELL CELL! ;
 
 : ALIAS-DELTA, ( -- ) DELTA-REG REGION-ALIAS:DELTA-CELL CELL! ;
 

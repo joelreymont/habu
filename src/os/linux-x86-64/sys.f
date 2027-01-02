@@ -35,8 +35,11 @@ using X64CODE
 5 constant PROT-RX                    \ PROT_READ|PROT_EXEC
 $22 constant MAP-ANON-PRIVATE
 $32 constant MAP-ANON-PRIVATE-FIXED
-$21 constant MAP-ANON-SHARED          \ MAP_SHARED | MAP_ANONYMOUS
-$31 constant MAP-ANON-SHARED-FIXED    \ the same | MAP_FIXED
+\ The code region's pages, which both its views map: MAP_SHARED $01 |
+\ MAP_ANONYMOUS $20 | MAP_NORESERVE $4000, charged as they are touched, and
+\ with MAP_FIXED $10 at an exact address.
+$4021 constant MAP-ANON-SHARED
+$4031 constant MAP-ANON-SHARED-FIXED
 
 \ MAP-DATA-RESERVE maps the DATA window: MAP_PRIVATE $02 | MAP_ANONYMOUS $20 |
 \ MAP_NORESERVE $4000 | MAP_FIXED_NOREPLACE $100000. MAP_NORESERVE is Linux's

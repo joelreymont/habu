@@ -42,17 +42,22 @@ EXPORT ELF:HEAP-PAD-BYTES
    RAX RDI ASM-SINK ENC-CMP-RR
    C-NE bad JCC, ;
 
+16 constant DONTDUMP         \ MADV_DONTDUMP, include/uapi/asm-generic/mman-common.h
+
 public
 
 \ r8 = rsi bytes shared anonymous RX at rdi by `flags`, rdi = their RW alias;
 \ a failure unmaps what it mapped, jumps to `bad`. Keeps rsi, in r9 past the
-\ mmap. Clobbers rax, rcx, rdx, r9-r11.
+\ mmap, at `bad` too. A core leaves both views out, since writing one fills
+\ every page of a shared mapping; mremap's copy keeps the mark. madvise is
+\ syscall 28. Clobbers rax, rcx, rdx, r9-r11.
 : REGION-PAIR, ( n label -- ) {: flags:n bad:label :}
    X64CODE:LBL X64CODE:LBL {: unview:label done:label :}
    RDX PROT-RX IMM64,  R10 flags IMM64,  R8 -1 IMM64,  R9 ZERO-REG,
    NR-MMAP SYS,  C-B bad JCC,
    R9 RSI ASM-SINK ENC-MOV-RR
-   RDI RAX ASM-SINK ENC-MOV-RR  RSI ZERO-REG,  RDX R9 ASM-SINK ENC-MOV-RR  R10 MREMAP-MAYMOVE IMM64,
+   RDI RAX ASM-SINK ENC-MOV-RR  RDX DONTDUMP IMM64,  28 SYS,
+   RSI ZERO-REG,  RDX R9 ASM-SINK ENC-MOV-RR  R10 MREMAP-MAYMOVE IMM64,
    NR-MREMAP SYS,  C-B unview JCC,
    R8 RDI ASM-SINK ENC-MOV-RR
    RDI RAX ASM-SINK ENC-MOV-RR  RSI R9 ASM-SINK ENC-MOV-RR  RDX PROT-RW IMM64,
@@ -85,16 +90,26 @@ private
    C-NE bad JCC,
    dst RDI ASM-SINK ENC-MOV-RR ;
 
-\ r15 = the region, shared anonymous RX at image base + REGION-OFF; r12 = its RW
-\ alias (mremap of old size 0) - r15; r14 = 0.
+\ r15 = the region, shared anonymous RX where the image's region header says;
+\ r12 = its RW alias (mremap of old size 0) - r15; r14 = 0. A failure reaches
+\ REGION-BAD with rsi = the region's bytes, the size its line prints.
 : CODE-REGION, ( -- )
    ENGINE-GPR:X64-CP >R64 {: cp:r64 :}
-   cp RBASE-REG REGION-OFF FIXED-LAYOUT:CODE-OFF - MEM-OFF ASM-SINK ENC-LEA
-   RDI cp ASM-SINK ENC-MOV-RR  RSI REGION IMM64,
+   cp RBASE-REG FIXED-LAYOUT:IMAGE-REGION-VA-OFF FIXED-LAYOUT:CODE-OFF - MEM-OFF ASM-SINK ENC-MOV-RM
+   RSI RBASE-REG FIXED-LAYOUT:IMAGE-REGION-SIZE-OFF FIXED-LAYOUT:CODE-OFF - MEM-OFF ASM-SINK ENC-MOV-RM
+   RDI cp ASM-SINK ENC-MOV-RR
    MAP-ANON-SHARED-FIXED REGION-BAD @ >LABEL REGION-PAIR,
    DELTA-REG RDI ASM-SINK ENC-MOV-RR
    DELTA-REG cp ASM-SINK ENC-SUB-RR
    ENGINE-GPR:X64-NDICT >R64 ZERO-REG, ;
+
+\ The code area's end, r15 its start, by the image's region header; stored
+\ after DATA-INIT,. Clobbers rax.
+: REGION-END, ( -- )
+   RAX RBASE-REG RBASE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX FIXED-LAYOUT:IMAGE-REGION-SIZE-OFF FIXED-LAYOUT:CODE-OFF - MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX ENGINE-GPR:X64-CP >R64 ASM-SINK ENC-ADD-RR
+   RAX END-CELL CELL! ;
 
 \ The failure lines of MAP-STACK,, DATA-REGION, and CODE-REGION,, each followed
 \ by the size the mapping asked for.

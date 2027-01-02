@@ -70,11 +70,11 @@ public
 
 ;package
 
-\ Fixed budget for code, including the retained build host's and its
-\ replacement core's.
+\ The code region's bytes on macOS and Windows; a Linux image's header states
+\ its own (src/os/linux/elf.f PT-CODE-REGION).
 $2300000 constant REGION
 \ The code region's offset past the largest text and its read-write tail: from
-\ the image's base where Linux reserves it, from __text where macOS hints it.
+\ the image's base on Windows, from __text where macOS hints it.
 $2000000 constant REGION-OFF
 \ AArch64 BL imm26 reach (+/-128 MiB): direct-BL emission relies on the code
 \ region lying within it of __text.

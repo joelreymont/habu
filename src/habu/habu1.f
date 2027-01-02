@@ -2797,15 +2797,20 @@ EXPORT CODE:END-CELL
    0 2 A64ICODE:MOVZ,  1 A64ICODE:SP 0 A64ICODE:ADDI,  2 s STR:LEN A64ICODE:MOVZ,  SYSCALL:NR-WRITE SYSCALL:SYS,
    A64ICODE:SP A64ICODE:SP frame A64ICODE:ADDI, ;
 
+16 constant DONTDUMP         \ MADV_DONTDUMP, include/uapi/asm-generic/mman-common.h
+
 public
 
 \ Linux: x9 = x11 shared anonymous RX bytes at x0 by flags x3, x10 = a RW view;
 \ x11, the region's length, is the caller's and survives. A failure unmaps
-\ what it mapped and jumps to fail. Clobbers x0-x5, x8, x16.
+\ what it mapped and jumps to fail. A core leaves both views out, since writing
+\ one fills every page of a shared mapping; mremap's copy keeps the mark.
+\ madvise is syscall 233. Clobbers x0-x5, x8, x16.
 : REGION-PAIR ( label -- ) {: fail:label :}
    LBL LBL {: unview:label done:label :}
    1 11 0 ADDI,  2 5 MOVZ,  4 0 MOVN,  5 0 MOVZ,  NR-MMAP SYS,  C-CS fail BCOND,
-   9 0 0 ADDI,  1 0 MOVZ,  2 11 0 ADDI,  3 MREMAP-MAYMOVE MOVZ,
+   9 0 0 ADDI,  2 DONTDUMP MOVZ,  233 SYS,
+   0 9 0 ADDI,  1 0 MOVZ,  2 11 0 ADDI,  3 MREMAP-MAYMOVE MOVZ,
    NR-MREMAP SYS,  C-CS unview BCOND,
    10 0 0 ADDI,  1 11 0 ADDI,  2 3 MOVZ,  NR-MPROTECT SYS,  C-CC done BCOND,
    0 10 0 ADDI,  NR-MUNMAP SYS,

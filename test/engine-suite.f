@@ -2033,6 +2033,13 @@ s" mmap: MAP_FIXED binds the hint, replacing the live page" T-LABEL
 ES-MAPA @ PROT-PAGE-MAX 3 $1012 -1 0 mmap ES-MAPA @ T=
 ES-MAPA @ MAP>BYTES c@ 0 T=
 ES-MAPA @ MAP>CELLS PROT-PAGE-MAX 2 * munmap 0 T=
+HB-TARGET-LINUX? [if]
+   s" the code area is where the image's region header says" T-LABEL
+   CAST: >HEADER ( n -- ^n )
+   : HEADER@ ( n -- n ) rbase FIXED-LAYOUT:CODE-OFF - + >HEADER @ ;
+   FIXED-LAYOUT:IMAGE-REGION-VA-OFF HEADER@ CODE:START T=
+   FIXED-LAYOUT:IMAGE-REGION-SIZE-OFF HEADER@ CODE:END CODE:START - T=
+[then]
 ;package
 
 : TFP ( -- bool ) 1.5 2.5 f+ 4.0 f= ;
@@ -2060,7 +2067,11 @@ $44000000000 constant ES-MACOS-DATA-VA
    ES-TARGET-UNKNOWN ;
 CODE:START rbase > TTRUE                             \ the code area sits above __text
 dbase@ PROT-PAGE-MAX 1 - and 0= TTRUE
-CODE:END rbase - BL-REACH < TTRUE                    \ whole area within BL's +/-128 MiB of __text
+\ The code area ends where its last byte still reaches __text by a branch: an
+\ arm64 BL's 128 MiB, and on x86-64, whose rel32 passes it, where DATA starts.
+: ES-REACH ( -- n )
+   HB-TARGET-X86-64? if ES-DATA-VA else rbase BL-REACH + then ;
+CODE:END ES-REACH <= TTRUE
 variable ES-IN-DATA                                  \ DATA sits at the target's fixed address
 ES-IN-DATA NULL-PTR - ES-DATA-VA >= TTRUE
 ES-IN-DATA NULL-PTR - ES-DATA-VA DATA-SIZE + < TTRUE
@@ -2068,8 +2079,13 @@ dbase@ ES-DATA-VA >= TTRUE                           \ and the records in DATA
 dbase@ ndict@ DREC * + ES-DATA-VA DATA-SIZE + < TTRUE
 ndict@ 0 > TTRUE
 s" the boot stores the code area's bounds, CP between them" T-LABEL
-CODE:START PROT-PAGE-MAX 1 - and 0= TTRUE
-CODE:END CODE:START REGION + T=
+CODE:START $FFF and 0= TTRUE
+HB-TARGET-LINUX? [if]
+   ES-REACH CODE:END - PROT-PAGE-MAX < TTRUE
+[then]
+HB-TARGET-LINUX? 0= [if]
+   CODE:END CODE:START REGION + T=
+[then]
 CODE:START CODE:END < TTRUE
 cp@ CODE:START >= TTRUE
 cp@ CODE:END < TTRUE

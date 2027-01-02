@@ -8,9 +8,11 @@
 \ The image offsets are ELF64 format facts: IMAGE-TEXT-SIZE-OFF is the first
 \ program header's p_filesz (64-byte header, then type, flags, offset, vaddr and
 \ paddr), IMAGE-TAIL-VA-OFF the second's p_vaddr, the read-write tail's
-\ address (56-byte headers). DATA-VA is an OS fact, not an architecture fact:
-\ on Linux, x86_64 as aarch64, nothing maps from the code region's end, $4700000 above
-\ a non-PIE image at $400000, up to the window, and at 2 GiB the window's first
+\ address (56-byte headers), IMAGE-REGION-VA-OFF and IMAGE-REGION-SIZE-OFF the
+\ fifth's p_vaddr and p_memsz, the code region's address and bytes. DATA-VA is
+\ an OS fact, not an architecture fact: on Linux, x86_64 as aarch64, the
+\ kernel places no mapping of its own choice between a non-PIE image at $400000
+\ and the window, where the code region lies, and at 2 GiB the window's first
 \ 2 GiB lie below 4 GiB.
 \
 \ DATA is one lazy anonymous reservation of DATA-SIZE bytes at DATA-VA, taken by
@@ -39,6 +41,8 @@ package FIXED-LAYOUT
 public
 96 constant IMAGE-TEXT-SIZE-OFF
 136 constant IMAGE-TAIL-VA-OFF
+304 constant IMAGE-REGION-VA-OFF
+328 constant IMAGE-REGION-SIZE-OFF
 $1000 constant IMAGE-TEXT-CONTENT-ADJ
 0 constant IMAGE-TEXT-TRAILER-ADJ
 $80000000 constant DATA-VA

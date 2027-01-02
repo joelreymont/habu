@@ -74,10 +74,15 @@ record come after them. Records are writable memory: only code is protected.
 ### Code space
 
 Code has its own space and pointer because a page is writable or executable,
-never both ([xcomp.md](xcomp.md#linking-and-publication)). On arm64 the engine
-maps the code region twice: code runs from a read-execute view, and every store
-into the region goes to a read-write alias of the same memory. Neither view
-changes protection after boot: compiling a word never calls mprotect.
+never both ([xcomp.md](xcomp.md#linking-and-publication)). The engine maps
+the code region twice: code runs from a read-execute view, and every store into
+the region goes to a read-write alias of the same memory. Neither view changes
+protection after boot: compiling a word never calls mprotect.
+
+On Linux the region runs from the page after the image to where a branch's
+reach back to the engine's text ends, or to the next fixed address when that
+comes first. The image's own header states its address and size. Memory is
+charged only for the pages code fills.
 
 ### Stacks
 

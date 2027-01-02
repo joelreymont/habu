@@ -184,8 +184,10 @@ A fault the crash handler does not name prints the `habu-crash regs` dump on
 fd 2 and then ends by its own signal, delivered again at the faulting pc
 (`src/habu/crash.f` C-CRASH-RERAISE, `src/os/linux-x86-64/boot.f` DUMP,): the parent
 sees the signal (a shell shows 128 + n, 139 for SIGSEGV), and a core or a
-debugger shows the faulting pc, sp and caller frames, not the handler's. A core
-is written only when RLIMIT_CORE allows it: `ulimit -c unlimited` before the
+debugger shows the faulting pc, sp and caller frames, not the handler's. On
+Linux a core leaves out the code region, so it holds no bytes of a word
+compiled after boot: read those with a debugger on the live process. A core is
+written only when RLIMIT_CORE allows it: `ulimit -c unlimited` before the
 run. Linux writes it where `/proc/sys/kernel/core_pattern` says
 (`coredumpctl` when that is systemd-coredump). macOS writes it to
 `sysctl kern.corefile` (`/cores/core.%P`), and `/cores` is root-owned mode 755,

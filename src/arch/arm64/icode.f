@@ -68,8 +68,8 @@ variable I-W
 
 private
 
-\ The code region lies past the largest text and its tail, and its far end
-\ within BL reach of __text.
+\ On macOS the code region lies past the largest text and its tail, and its far
+\ end within BL reach of __text; a Linux image's follows its own text.
 : REGION-CHECK ( -- )
    CODE-OFF CODE-CAP-BYTES + PROT-PAGE-MAX + REGION-OFF > if
       s" layout: the largest text and its tail pass REGION-OFF"

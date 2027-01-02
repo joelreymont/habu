@@ -8,11 +8,16 @@
 \ above the address that follows the code, so the two never share a kernel
 \ page, and code finds the tail through its program header's p_vaddr.
 \
-\ The code region is a PT_LOAD of REGION bytes at the image's base plus
-\ REGION-OFF that holds no file bytes: the kernel reserves it at exec, so the
-\ brk heap starts above it and nothing mapped before entry takes its range. An
-\ engine's boot maps the region's views over it; a stripped program keeps its
-\ readable zero pages, which the x86-64 crash dump reads.
+\ The code region runs from the first page past the text and the read-write
+\ tail to REACH-END, past which a branch would not reach back to the text. Its
+\ address and size are in a program header of this writer's own type,
+\ PT-CODE-REGION, which an engine's boot reads and maps and which a stripped
+\ program leaves. The header is no PT_LOAD: the kernel backs a load that holds
+\ no file bytes with private memory it charges whole at exec, so a machine with
+\ less than the region's size would kill the program there. So the range is not
+\ reserved before the boot maps it: the brk heap starts past the carrier and
+\ the kernel places mappings far above, but one a library asks for at a low
+\ address (x86-64's MAP_32BIT) can lie in it.
 \
 \ The carrier holds what the boot stores and moves into the DATA window; its
 \ bytes end the file. The linker gives the address of its first byte, which
@@ -31,7 +36,7 @@
 \
 \ OPEN reads the extents of such an executable: the ELF header, its seven
 \ program headers (the text's PT_LOAD, the read-write tail's PT_LOAD, PT_INTERP,
-\ PT_DYNAMIC, the code region's PT_LOAD, the carrier's PT_LOAD and PT_NOTE), the
+\ PT_DYNAMIC, PT-CODE-REGION, the carrier's PT_LOAD and PT_NOTE), the
 \ note, the interpreter path, the hash, symbol, string and relocation tables the
 \ dynamic section names, and the section names and headers. The code starts at
 \ the entry, and the text's PT_LOAD maps the file from offset 0, so a file offset
@@ -70,6 +75,7 @@ $401 constant ELF-R-AARCH64-GLOB-DAT
 2 constant PT-DYNAMIC
 3 constant PT-INTERP
 4 constant PT-NOTE
+$68616275 constant PT-CODE-REGION    \ in PT_LOOS to PT_HIOS, which the kernel and ld.so skip
 1 constant PF-X
 2 constant PF-W
 4 constant PF-R
@@ -131,6 +137,23 @@ TYPED-VARIABLE ARCH CTARGET:arch
       c66x OF NO-MACHINE ENDOF
       wasm OF NO-MACHINE ENDOF
    ;MATCH ;
+
+\ The bytes an x86-64 rel32 reaches back.
+$80000000 constant REL32-REACH
+
+\ The end of the code region beside text at va: each of the region's bytes lies
+\ within a branch's reach of va, and the region below the next fixed address.
+: REACH-END ( n CTARGET:arch -- n ) {: va:n arch:CTARGET:arch :}
+   arch MATCH CTARGET:arch
+      aarch64 OF va BL-REACH + ENDOF
+      x86-64 OF va REL32-REACH + FIXED-LAYOUT:DATA-VA min ENDOF
+      ptx OF NO-MACHINE ENDOF
+      a32 OF NO-MACHINE ENDOF
+      thumb2 OF NO-MACHINE ENDOF
+      c66x OF NO-MACHINE ENDOF
+      wasm OF NO-MACHINE ENDOF
+   ;MATCH
+   arch ARCH-ENTRY nip nip nip negate and ;
 : INTERPRETER$ ( -- str ) ARCH @ ARCH-ENTRY 2drop drop ;
 : E-MACHINE ( -- n ) ARCH @ ARCH-ENTRY 2drop nip ;
 : GOT-RELOC ( -- n ) ARCH @ ARCH-ENTRY drop nip nip ;
@@ -276,6 +299,11 @@ private
 : ELF-RW-VA ( -- n )
    VMBASE @ ELF-RW-AT + ELF-PAGE + ;
 
+\ The code region's first address and the one after its last.
+: ELF-REGION-VA ( -- n ) ELF-RW-VA ELF-RW-SZ + ELF-PAGE-UP ;
+: ELF-REGION-END ( -- n )
+   VMBASE @ FIXED-LAYOUT:CODE-OFF + ARCH @ REACH-END ;
+
 : ELF-SLOT-VA ( n -- n )
    SLOT-OFF ELF-RW-VA + ;
 
@@ -320,7 +348,8 @@ private
    PT-DYNAMIC PF-RW ELF-RW-AT ELF-RW-VA ELF-DYNAMIC-SZ dup 8 ELF-PHDR, ;
 
 : ELF-REGION-PHDR, ( -- )
-   PT-LOAD PF-RW 0 REGION-OFF ELF-VA 0 REGION ELF-PAGE ELF-PHDR, ;
+   ELF-REGION-VA {: va:n :}
+   PT-CODE-REGION PF-RX 0 va 0 ELF-REGION-END va - ELF-PAGE ELF-PHDR, ;
 
 \ From the carrier's page boundary, or past the program headers when that is 0.
 : ELF-CARRIER-PHDR, ( -- )
@@ -333,7 +362,7 @@ private
    PT-NOTE PF-R ELF-NOTE-OFF ELF-NOTE-OFF ELF-VA ELF-NOTE-SZ dup 4
    ELF-PHDR, ;
 
-\ The loads ascend by address: text, read-write tail, code region, carrier.
+\ The loads ascend by address: text, read-write tail, carrier.
 : ELF-PHDRS, ( -- )
    ELF-RX-PHDR,
    ELF-RW-PHDR,
@@ -480,8 +509,8 @@ SHA256-CTX-BYTES SCRATCH-BUFFER: ID-CTX
    ID-SUM  MBUF ELF-NOTE-OFF + NOTE-ID-OFF +  ELF-ID-SZ BYTE-COPY ;
 
 : BUILD-ELF ( -- )
-   ELF-RW-AT ELF-PAGE + ELF-RW-SZ + REGION-OFF > if
-      s" elf: the text overlaps the runtime code region" EXIT-STATUS:IMAGE die
+   ELF-REGION-VA ELF-REGION-END >= if
+      s" elf: the text leaves no code region within a branch's reach" EXIT-STATUS:IMAGE die
    then
    ELF-TABLES-END FIXED-LAYOUT:CODE-OFF > if
       SB-RESET  s" elf: " SB-APPEND  IMPORT-NAMES:COUNT FMT:SB-U
@@ -609,16 +638,15 @@ private
    kind PT-LOAD = flags PF-RX = and if off RX-HDR UNIQUE! exit then
    kind PT-INTERP = flags PF-R = and if off INTERP-HDR UNIQUE! exit then
    kind PT-NOTE = flags PF-R = and if off NOTE-HDR UNIQUE! exit then
+   kind PT-CODE-REGION = flags PF-RX = and if off REGION-HDR UNIQUE! exit then
    kind PT-DYNAMIC = flags PF-RW = and
    s" elf: a program header the linker does not write" CHECK
    off DYN-HDR UNIQUE! ;
 
-\ Of the read-write loads, the code region's holds no file bytes; of the others,
-\ in header order, which ELF keeps ascending by address, the first is the
-\ read-write tail and the second the carrier.
+\ Of the read-write loads, in header order, which ELF keeps ascending by
+\ address, the first is the read-write tail and the second the carrier.
 : RW-PHDR ( n -- ) {: off:n :}
    off RW-LOAD? 0= if exit then
-   off P-FILESZ 0= if off REGION-HDR UNIQUE! exit then
    RW-HDR @ 0= if off RW-HDR ! exit then
    off CARRIER-HDR UNIQUE! ;
 
@@ -633,11 +661,17 @@ private
 : POW2? ( n -- bool ) {: n:n :}
    n 0 > n n 1- and 0= and ;
 
+\ The machine CHECK-HEADER took.
+: FILE-ARCH ( -- CTARGET:arch )
+   FILE 18 U16@ EM-AARCH64 = if CTARGET-ARCH:AARCH64 else CTARGET-ARCH:X86-64 then ;
+
+\ The code region runs from the page past the read-write load to the reach.
 : CHECK-REGION ( -- )
    REGION-HDR @ {: r:n :}
-   r P-VA RX-VA REGION-OFF + = r P-MEMSZ REGION = and
-   r P-ALIGN TEXT-ALIGN = and  r P-VA RW-HDR @ P-VA RW-BYTES + >= and
-   s" elf: the code region's load is not REGION bytes at REGION-OFF past the text" CHECK ;
+   RW-HDR @ P-VA RW-BYTES +  TEXT-ALIGN 1- +  TEXT-ALIGN negate and  r P-VA =
+   FILE 24 U64@ FILE-ARCH REACH-END  r P-VA r P-MEMSZ + = and
+   r P-FILESZ 0= and  r P-ALIGN TEXT-ALIGN = and
+   s" elf: the code region does not run from the read-write load to the reach" CHECK ;
 
 \ The read-write load's end, where the carrier's bytes may start.
 : RW-END ( -- n ) RW-OFF RW-BYTES + ;

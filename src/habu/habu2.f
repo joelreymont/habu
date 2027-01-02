@@ -43,6 +43,7 @@ require src/habu/fault-record.f
 require src/habu/habu1.f
 require src/habu/primitive-registry.f
 require src/habu/rt.f
+require src/os/fixed-layout.f
 HB-TARGET-LINUX? [if]
    require src/os/linux-aarch64/sys.f
 [then]
@@ -1455,21 +1456,33 @@ public
    10 XREG-RBASE STACK-ABI:LOOP-BASE-CELL STR,
    10 XREG-RBASE LOOPSP-CELL STR, ;
 
+\ x<rd> = the code region's bytes, from the text base x<rd> holds: on Linux the
+\ size the image's region header states. Clobbers x<tmp>.
+: EM-REGION-BYTES ( n n -- )
+   {: rd:n tmp:n :}
+   HB-TARGET-LINUX? IF
+      tmp CODE-OFF LIT64,  rd rd tmp SUB,
+      rd rd FIXED-LAYOUT:IMAGE-REGION-SIZE-OFF LDR,  exit
+   THEN
+   HB-TARGET-MACOS? IF rd REGION LIT64,  exit THEN
+   C-TARGET-UNKNOWN ;
+
 : EM-MMAP-CODE-REGION ( -- )
    \ Leaves x0 = the base code runs from and x21 = the RW alias - base; x13-x15
    \ (argc, argv, envp), x19 and x20 survive.
    HB-TARGET-LINUX? IF
-      \ Shared anonymous RX pages over the image's own load; mremap of old size
-      \ 0 maps them again, RX like the view it copies, and that alias goes RW.
+      \ Shared anonymous RX pages where the image's region header says; mremap of
+      \ old size 0 maps them again, RX like the view it copies, and that alias
+      \ goes RW.
       LBL LBL {: vfail:label vdone:label :}
       9 CODE-OFF MOVZ,  9 XREG-RBASE 9 SUB,           \ x9 = this run's image base
-      10 REGION-OFF LIT64,  9 9 10 ADD,               \ x9 = region base
-      0 9 0 ADDI,  3 MAP-ANON-SHARED-FIXED LIT64,  11 REGION LIT64,  vfail LIBC-OS:REGION-PAIR
+      0 9 FIXED-LAYOUT:IMAGE-REGION-VA-OFF LDR,
+      11 9 FIXED-LAYOUT:IMAGE-REGION-SIZE-OFF LDR,
+      3 MAP-ANON-SHARED-FIXED LIT64,  vfail LIBC-OS:REGION-PAIR
       21 10 9 SUB,  0 9 0 ADDI,  vdone B,
       vfail LBL,
-         3 REGION LIT64,
          s" hb: mapping the code region failed; raise the address-space limit (ulimit -v) above its size in bytes:"
-         EXIT-STATUS:SYSTEM 3 DIE-LINE-VALUE,
+         EXIT-STATUS:SYSTEM 11 DIE-LINE-VALUE,
       vdone LBL,
    ELSE
       \ A macOS image is placed by ASLR and reserves no region: hint it at

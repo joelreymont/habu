@@ -1,10 +1,12 @@
-\ protection-span-full.f - fills the image's code space with ordinary
-\ definitions to one empty word below the ceiling, checks a body and a long name
-\ that would reach the ceiling are rejected where an empty word still fits, then
-\ that `:`, `create` and `constant` are each rejected E-CODE-SPACE-FULL at the
-\ ceiling. A word that would pass the ceiling is rejected EXIT-STATUS:FULL and
-\ leaves nothing. `2 0 ?do loop` is much code per token read, so the fill takes
-\ seconds.
+\ protection-span-full.f - on Linux, runs the last word of 36 MiB of ordinary
+\ definitions; then, from PST-LEFT below the ceiling, runs a word there and
+\ fills the code space to one empty word below the ceiling, checks a body and a
+\ long name that would reach the ceiling are rejected where an empty word still
+\ fits, then that `:`, `create` and `constant` are each rejected
+\ E-CODE-SPACE-FULL at the ceiling. A word that would pass the ceiling is
+\ rejected EXIT-STATUS:FULL and leaves nothing. `2 0 ?do loop` is much code per
+\ token read, so the definitions take a second. The x86-64 area is 2 GiB: CP
+\ skips to PST-LEFT, so no page between is written.
 \
 \ The fill places bodies of 100 units, then of half as many, down to one unit,
 \ each while the room after it keeps PST-MARGIN. A body's bytes depend on the
@@ -16,6 +18,7 @@
 
 require src/lib/test/assert.f
 require src/lib/test/eval.f
+require src/lib/string.f
 
 $800 constant PST-CAP
 create PST-SRC PST-CAP allot
@@ -82,6 +85,29 @@ variable PST-LEVEL
    len 3 - 0 ?do [char] X PST-SRC PST-U @ + c!  PST-U @ 1 + PST-U ! loop
    s"  ( -- ) ;" PST+  PST-SRC PST-U @ >str TEST-EVAL:RC 0 T= ;
 
+\ A word over the engine's text and this program's first code runs where CP is.
+: PST-LOW ( -- n ) 7 ;
+: PST-RUNS ( -- )
+   s" : PST-HIGH ( -- n ) PST-LOW mono-ns 0 > if 1 + then ; PST-HIGH" TEST-EVAL:N
+   8 T=
+   s" undefine PST-HIGH" TEST-EVAL:RC 0 T= ;
+
+$2400000 constant PST-FAR-BYTES
+: PST-FAR ( -- )
+   100 PST-TEXT
+   begin cp@ CODE:START - PST-FAR-BYTES < while PST-PUT repeat
+   PST-RUNS ;
+
+\ The entry of cp!, private to the engine: only this fixture moves CP, as a
+\ 2 GiB area cannot be filled.
+: PST-SETTER ( -- n )
+   0 begin dup XREF-REC XREF-NAME$ s" cp!" STR:= 0= while 1 + repeat
+   XREF-REC XREF-START ;
+TRUSTED: PST-CP! ( n -- ) PST-SETTER execute ;
+
+$100000 constant PST-LEFT
+: PST-SKIP ( -- ) CODE-SPACE:CEILING PST-LEFT - PST-CP!  PST-RUNS ;
+
 : PST-FILL ( -- )
    PST-MEASURE  PST-BODIES
    PST-NAME-LEN {: len:n :}  len 0<> if len PST-LONG then
@@ -98,4 +124,5 @@ variable PST-LEVEL
    s" 1 constant PST-C" TEST-EVAL:RC EXIT-STATUS:FULL T=
    T-REPORT ;
 
-PST-FILL PST-FULL
+HB-TARGET-LINUX? [if] PST-FAR [then]
+PST-SKIP PST-FILL PST-FULL

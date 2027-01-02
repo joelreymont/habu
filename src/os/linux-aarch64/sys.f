@@ -32,9 +32,10 @@ $3 constant MREMAP-MOVE-FIXED
 \ MREMAP_MAYMOVE 1.
 $1 constant MREMAP-MAYMOVE
 \ The code region's pages, which both its views map: MAP_SHARED $01 |
-\ MAP_ANONYMOUS $20, and with MAP_FIXED $10 at an exact address.
-$21 constant MAP-ANON-SHARED
-$31 constant MAP-ANON-SHARED-FIXED
+\ MAP_ANONYMOUS $20 | MAP_NORESERVE $4000, charged as they are touched, and
+\ with MAP_FIXED $10 at an exact address.
+$4021 constant MAP-ANON-SHARED
+$4031 constant MAP-ANON-SHARED-FIXED
 
 private
 93  constant NR-EXIT

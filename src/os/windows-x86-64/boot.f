@@ -612,11 +612,13 @@ $20 constant FILE-MAP-EXECUTE
 \ image base + REGION-OFF; r12 = its read/write view, where Windows places it,
 \ - r15; r14 = 0. The views
 \ keep the section once its handle closes. A failure unmaps and closes what it
-\ made, then jumps to REGION-BAD. Clobbers rax, rcx, r8 and r11.
+\ made, then jumps to REGION-BAD with rsi = the region's bytes, which every
+\ call keeps. Clobbers rax, rcx, rsi, r8 and r11.
 : CODE-REGION, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: unview:label close:label done:label :}
    ENGINE-GPR:X64-CP >R64 {: cp:r64 :}
    cp RBASE-REG REGION-OFF FIXED-LAYOUT:CODE-OFF - MEM-OFF ASM-SINK ENC-LEA
+   RSI REGION IMM64,
    0 PUSH-IMM,  REGION PUSH-IMM,  0 PUSH-IMM,
    PAGE-EXECUTE-READWRITE PUSH-IMM,  0 PUSH-IMM,  -1 PUSH-IMM,   \ INVALID_HANDLE_VALUE
    s" CreateFileMappingW" 6 WIN-CALL,
@@ -639,6 +641,11 @@ $20 constant FILE-MAP-EXECUTE
    close X64CODE:LBL,  R8 ASM-SINK ENC-PUSH  s" CloseHandle" 1 WIN-CALL,
    REGION-BAD @ >LABEL JMP,
    done X64CODE:LBL, ;
+
+\ The code area's end, r15 its start, stored after DATA-INIT,. Clobbers rax.
+: REGION-END, ( -- )
+   RAX ENGINE-GPR:X64-CP >R64 REGION MEM-OFF ASM-SINK ENC-LEA
+   RAX END-CELL CELL! ;
 
 \ A Windows engine has no breakpoint trap or handler: these emit nothing.
 : BP-HANDLER, ( label label -- ) 2drop ;

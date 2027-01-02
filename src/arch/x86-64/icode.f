@@ -20,8 +20,9 @@ package X64CODE
 using X64ASM
 public
 
-\ The linked text and ELF's writable tail end below the runtime code region.
-\ Reserve one protection page for the tail and its alignment.
+\ The bytes a Windows image's text has below the runtime code region, one
+\ protection page kept for the tail and its alignment. Nothing checks a text
+\ against it.
 REGION-OFF PROT-PAGE-MAX - FIXED-LAYOUT:CODE-OFF - constant CODE-CAP-BYTES
 
 private

@@ -128,7 +128,6 @@ EXPORT BOOT:OCC-AT
    data-end X64CODE:LBL,
    engine if
       s" (REGION-BAD)" REGION-BAD @ >LABEL region-end BAD-LINE,
-      X64ASM:RSI REGION IMM64,
       REGION-BAD$ EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
       region-end X64CODE:LBL,
    then
@@ -169,7 +168,7 @@ public
    image end DATA-FILL,
    engine if records records-end COPY-RECORDS, then
    RAX FIXED-LAYOUT:DATA-VA IMM64,
-   DATA-INIT,  engine if REGION-DBASE, else NO-CODE-REGION, then  ALIAS-DELTA,
+   DATA-INIT,  engine if REGION-DBASE, REGION-END, else NO-CODE-REGION, then  ALIAS-DELTA,
    crash rest stub engine SETTLE,
    engine if TRAMPOLINES, trap rest TRAP, then
    go JMP,
