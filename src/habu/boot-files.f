@@ -95,6 +95,7 @@ private
    CHECKER COMMON s" src/core/requires.f" FILE
    CHECKER COMMON s" src/core/checker-decl.f" FILE
    CHECKER COMMON s" src/core/code-space.f" FILE
+   CHECKER COMMON s" src/core/check-base.f" FILE
    CHECKER COMMON s" src/core/checker.f" FILE
    CHECKER COMMON s" src/core/srcloc/late.f" FILE
    CHECKER COMMON s" src/core/checker-preflight.f" FILE

@@ -1081,42 +1081,11 @@ HEADED DECLARATIONS
    OWNER-BYTES allot
 ;package
 
-package CHECK
-global
-0 constant T-CON
-private
-1 constant T-VAR
-global
-2 constant T-PTR
-private
-3 constant S-ROW
-global
-4 constant S-PUSH
-5 constant T-QUOT  6 constant T-ATOM  7 constant T-PARAM
-\ T-STALE wraps the type a cell had before a caught throw path may have overwritten it.
-\ Fourteen tags need a four-bit field, whose width only TAG-SHIFT and TAG-MASK write.
-8 constant T-STALE
-private
-9 constant T-FORALL  10 constant T-BVAR  11 constant T-SCOPE
-\ An own term's place for a type or a row (MK-PLACE).
-12 constant T-PLACE  13 constant R-PLACE
-global
-4 constant TAG-SHIFT
-private
-$F constant TAG-MASK
-EXPORT ARENA-PAGES:ARENA-ALLOC-BYTES-FOR
-EXPORT ARENA-PAGES:ARENA-BYTES-GROW
-\ Trusted checker internals below are confined to typed views and nulls over
-\ checker arenas and one raw effect query.
-: REG-GROW1 ( ^^a n n -- ) {: pv:^ ob:n nb:n :}
-   pv @ ob nb ARENA-BYTES-GROW pv ! ;
-
-;package
 package CHECKER-REG
 EXPORT BOOT:data-base
 EXPORT BOOT:scratch-cell-mark
 EXPORT BOOT:xt!
-EXPORT CHECK:REG-GROW1
+EXPORT CHECK-BASE:REG-GROW1
 \ Grows a store whose boot buffer lies in DATA, so it holds numbers and no
 \ address. One in an open build's space is the program's: it grows there at
 \ `here`, so the linker writes it with the file that grew it. Any other grows
@@ -1131,35 +1100,8 @@ EXPORT CHECK:REG-GROW1
    pv @ ob ARENA-ABANDON
    dst pv ! ;
 ;package
-package CHECK
-
-: ARENA-ENTRIES-ENSURE ( ^^a ^n n n -- )
-   {: pv:^ capv:^ need:n width:n :}
-   need capv @ <= IF EXIT THEN
-   need capv @ 2 * max 8 max {: nc:n :}
-   pv capv @ width * cells nc width * cells REG-GROW1
-   nc capv ! ;
-
-\ Room for need bytes in the scratch store pv points at, its cap in bytes at
-\ capv.
-: ARENA-BYTES-ENSURE ( ^^a ^n n -- ) {: pv:^ capv:^ need:n :}
-   need capv @ <= IF EXIT THEN
-   need capv @ 2 * max 64 max {: nc:n :}
-   pv capv @ nc REG-GROW1
-   nc capv ! ;
-
-: ARENA-ENTRIES-RELEASE ( ^^n ^n n -- )
-   {: pv:^ capv:^ width:n :}
-   pv @ capv @ width * cells ARENA-UNMAP
-   0 capv ! ;
-
-\ --- scratch spans -----------------------------------------------------------
-EXPORT POINTER-STORAGE:OPTION-CELL
-OPTION-CELL SCRATCH-OPEN   \ the open span's start, none outside one
-
-;package
 package CHECKER-REG
-EXPORT CHECK:SCRATCH-OPEN
+EXPORT CHECK-BASE:SCRATCH-OPEN
 \ Rejects with message m, label l and help h; given no token, the record
 \ stands at the token being read.
 : SCRATCH-REJECT ( str str str -- )
@@ -1193,6 +1135,23 @@ EXPORT CHECK:SCRATCH-OPEN
    NULLABLE:NONE SCRATCH-OPEN ! ;
 ;package
 package CHECK
+
+EXPORT CHECK-BASE:T-VAR
+EXPORT CHECK-BASE:S-ROW
+EXPORT CHECK-BASE:T-FORALL
+EXPORT CHECK-BASE:T-BVAR
+EXPORT CHECK-BASE:T-SCOPE
+EXPORT CHECK-BASE:T-PLACE
+EXPORT CHECK-BASE:R-PLACE
+EXPORT CHECK-BASE:TAG-MASK
+EXPORT CHECK-BASE:REG-GROW1
+EXPORT CHECK-BASE:ARENA-ENTRIES-ENSURE
+EXPORT CHECK-BASE:ARENA-BYTES-ENSURE
+EXPORT CHECK-BASE:ARENA-ENTRIES-RELEASE
+EXPORT CHECK-BASE:SCRATCH-OPEN
+EXPORT ARENA-PAGES:ARENA-ALLOC-BYTES-FOR
+EXPORT ARENA-PAGES:ARENA-BYTES-GROW
+EXPORT POINTER-STORAGE:OPTION-CELL
 
 EXPORT BOOT:scratch-cell-mark
 EXPORT BOOT:xt!
