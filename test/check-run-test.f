@@ -250,6 +250,128 @@ create SPOT-BUF PATH-CAP allot
    s" error[E-EXPORT-UNDEFINED]" PROG$ GE-EXPECT-ERR-HAS
    2 RECORDS= ;
 
+variable TOLD-N
+
+: TOLD-AT ( str -- ) {: at:str :}
+   SB-RESET  PROG$ SB-APPEND  s" :" SB-APPEND  at SB-APPEND  GE-SB-LF
+   SB$ PROG$ GE-EXPECT-ERR-HAS  TOLD-N @ 1 + TOLD-N ! ;
+
+\ Checks the program, whose rejections are one at each place, line:column, in places.
+: TOLD ( str -- ) {: places:str :}
+   s" --check" RUN  70 PROG$ GE-EXPECT-RC  70 COUNTED-END
+   0 TOLD-N !  places 32 [: TOLD-AT ;] STR:EACH-SPLIT
+   TOLD-N @ RECORDS= ;
+
+\ A rejected declaration of a type is one rejection, whatever uses its type, a word it
+\ would have made, `construct` or MATCH after it.
+: TYPES-ONCE ( -- )
+   s" once-types.f" S\" package TO\nSTRUCTURE s1 FIELD x nosuch FIELD y n ;STRUCTURE\n: S1A ( ^s1 -- n ) S1-Y @ ;\n: S1B ( n n -- s1 ) S1:MAKE ;\n: S1C ( -- ) {: p:^s1 :} ;\n: S1D ( -- ) [: ( ^s1 -- ) drop ;] drop ;\nMUTUAL m1 m2\nSTRUCTURE m1 FIELD x ^m2 FIELD y nosuch ;STRUCTURE\nSTRUCTURE m2 FIELD x ^m1 ;STRUCTURE\n;MUTUAL\n: M1A ( ^m1 -- ) drop ;\n: M2A ( ^m2 -- n ) M2-X @ drop 0 ;\nTYPED-VARIABLE MV ^m2\n: M2B ( -- ) MV @ drop ;\nNEWTYPE w1 nosuch\n: W1A ( w1 -- w1 ) ;\nCAST: >W1 ( n -- w1 )\n: W1B ( -- ) 1 >W1 drop ;\ndefer W1D ( w1 -- )\n: W1E ( -- ) 1 >W1 W1D ;\nENUM e1 red green 7 ;ENUM\n: E1A ( -- e1 ) construct e1 red ;\n: E1B ( e1 -- n ) MATCH e1 red OF 1 ENDOF green OF 2 ENDOF ;MATCH ;\nSTRUCTURE s2 FIELD c e1 ;STRUCTURE\n: S2A ( ^s2 -- ) S2-C drop ;\nSUMTYPE u1 VARIANT one nosuch ;VARIANT VARIANT two ;VARIANT ;SUMTYPE\n: U1A ( u1 -- ) drop ;\n: U1B ( -- ) construct u1 two drop ;\n: U1C ( -- ) [type] u1 drop ;\nDEFTYPE d1 no:such\n: D1A ( d1 -- ) drop ;\n: D1B ( n -- ) >D1 drop ;\nDEFLINEAR n\nVALUE-RECORD vr x nosuch END-VALUE-RECORD\n: VRA ( vr -- ) drop ;\n: VRB ( -- vr ) 1 2 ;\n: LAST ( -- n ) 1 2 ;\n;package\n" PROGRAM
+   s" 2:22 8:34 15:12 21:19 26:24 30:12 33:11 34:19 37:19" TOLD
+   \ Its package holds the words a public one would have made, for every package.
+   s" once-public.f" S\" package TP public\nSTRUCTURE pt FIELD x nosuch ;STRUCTURE\nTYPED-VARIABLE PV nosuch\n;package\n: A ( ^TP:pt -- n ) TP-PT:X @ ;\n: B ( -- ) TP:PV @ drop ;\npackage TQ public using TP\n: C ( ^pt -- n ) TP-PT:X @ ;\nEXPORT TP:PV\n: D ( -- ) PV @ drop ;\n;package\n: E ( -- ) TQ:PV @ drop ;\n: F ( -- ) TP:NONE ;\n: G ( TP:none -- ) drop ;\n" PROGRAM
+   s" 2:22 3:19 13:12 14:7" TOLD
+   \ A `TRUSTED:` definition that names it is rejected too.
+   s" once-trusted.f" S\" STRUCTURE bad FIELD x nosuch ;STRUCTURE\nNEWTYPE wt nosuch\nTRUSTED: TA ( ^bad -- ) drop ;\nTRUSTED: TB ( wt -- ) drop ;\nTRUSTED: TC ( n -- ) create , does> ( -- wt ) @ ;\nTRUSTED: TD ( wt -- ) create drop does> ( -- n ) @ ;\n: A ( ^bad -- ) TA ;\n: B ( -- ) 1 TB 1 TC ;\n: LAST ( -- ) 1 ;\n" PROGRAM
+   s" 1:23 2:12 9:15" TOLD
+   \ A comment may stand in MUTUAL's list; a DEFTYPE with no base is over n.
+   s" once-lists.f" S\" MUTUAL m1 \\ a structure\n   m2 ( a structure ) m3\nSTRUCTURE m1 FIELD x nosuch ;STRUCTURE\nSTRUCTURE m2 FIELD x ^m1 ;STRUCTURE\nSTRUCTURE m3 FIELD x ^m1 ;STRUCTURE\n;MUTUAL\n: A ( ^m2 -- ^m3 ) ;\n: B ( structure -- ) drop ;\nSTRUCTURE df FIELD x n ;STRUCTURE\nDEFTYPE df\n: C ( n -- n ) >DF DF>N ;\n: D ( -- ) DF>: ;\n" PROGRAM
+   s" 3:22 8:7 10:9 12:12" TOLD ;
+
+\ So is one of storage, a `defer`, a cast or a mark.
+: WORDS-ONCE ( -- )
+   s" once-words.f" S\" package WO\nTYPED-VARIABLE V nosuch\n: VA ( -- ) V @ drop ;\n3 TYPED-BUFFER B nosuch\n: BA ( -- ) 0 B @ drop ;\n-3 TYPED-BUFFER B2 n\n: BB ( -- ) 0 B2 @ drop ;\n3 LAYOUT-BUFFER L nosuch\n: LA ( -- ) 0 L drop ;\nDEFER-LAYOUT-BUFFER DL nosuch\n: DLA ( -- ) 3 DL-BIND 4 DL-GROW 0 DL drop ;\n: DLB ( -- ) 4 DL-GROW ;\nDYNAMIC-BUFFER Y nosuch\n: YA ( -- ) 3 Y-RESERVE 0 Y @ drop ;\n: YB ( -- ) Y-RELEASE ;\nHEAP H nosuch\n: HA ( -- ) H-NEW drop ;\n: HB ( n -- ) H-RELEASE ;\nARENA N nosuch\n: NA ( -- ) N-NEW drop ;\n: NB ( -- ) N-NEW-DISPOSE drop ;\ndefer D ( nosuch -- )\n: DA ( -- ) 1 D ;\n: DB ( -- ) [: drop ;] is D ;\n: DC ( -- ) ['] D drop ;\nCAST: >K ( nosuch -- n )\n: KA ( -- ) 1 >K drop ;\nLINEAR: TAKE ( nosuch -- nosuch )\n: TA ( -- ) 1 TAKE drop ;\n: LAST ( -- n ) 1 2 ;\n;package\n" PROGRAM
+   s" 2:18 4:18 6:17 8:19 10:24 13:18 16:8 19:9 22:11 26:12 28:16 30:19" TOLD
+   \ A name alone may be what is rejected.
+   s" once-names.f" S\" DEFLINEAR n\nPTR-VARIABLE 7\nVALUE-RECORD if x n END-VALUE-RECORD\n: LAST ( -- ) 1 ;\n" PROGRAM
+   s" 1:11 2:14 3:14 4:15" TOLD
+   s" once-marks.f" S\" : Z ( -- ) parse-name drop 1 ;\nparses: Z 1\nparses-through: Z 1 ( x )\ngenerates: Z ( -- n )\nnames: Z\nundefine Z\n: Z ( -- n ) 1 ;\n: Q ( -- ) Z ;\nTYPED-VARIABLE V nosuch\ngenerates: V ( -- n )\nundefine V\nundefine V\n" PROGRAM
+   s" 1:28 8:12 9:18 12:10" TOLD
+   \ A storage definer rejected for a taken name leaves the others it would have made.
+   s" once-derived.f" S\" STRUCTURE bx FIELD x n ;STRUCTURE\n: Y-RESERVE ( -- ) ;\nDYNAMIC-BUFFER Y n\n: A ( -- ) 0 Y drop Y-RELEASE ;\n: B ( -- ) 1 Y-RESERVE ;\n: DL-GROW ( -- ) ;\nDEFER-LAYOUT-BUFFER DL bx\n: C ( -- ) 0 DL drop 1 DL-BIND ;\n: H-RELEASE ( -- ) ;\nHEAP H bx\n: D ( -- ) H-NEW drop ;\n: E ( -- ) H ;\n: N-NEW-DISPOSE ( -- ) ;\nARENA N bx\n: F ( -- ) N-NEW drop ;\nDYNAMIC-BUFFER 7 n\n: G ( -- ) 7 ;\nTYPED-VARIABLE swap n\n: K ( n -- ) swap ;\n" PROGRAM
+   s" 3:16 5:14 7:21 10:6 12:12 14:7 16:16 17:12 18:16 19:14" TOLD ;
+
+\ Checks text with a bad definition on the line after it: the check ends at place, before that.
+: ENDS ( str str -- ) {: text:str place:str :}
+   s" once-end.f" PROG-BUF GT-PATH PROG-U !
+   s" once-end.f" text S\" \n: LAST ( -- ) 1 ;\n" WRITE-LED
+   place TOLD ;
+
+\ The check ends at a rejected declaration that may have text left: one with no name on its
+\ line, a comment in the name's place, or more than blanks and comments after the last token
+\ it read.
+: TEXT-LEFT ( -- )
+   s" TYPED-VARIABLE ( x ) V n  PTR-VARIABLE PW" s" 1:16" ENDS
+   s" TYPED-VARIABLE ( who ) HOST str" s" 1:16" ENDS
+   s" TYPED-VARIABLE V ( x ) n" s" 1:18" ENDS
+   s" STRUCTURE ( x ) s2 FIELD y n ;STRUCTURE" s" 1:11" ENDS
+   s" VALUE-RECORD ( x ) r1 y n END-VALUE-RECORD" s" 1:14" ENDS
+   s" parses: ( x ) v 1" s" 1:9" ENDS
+   s" NEWTYPE w1 nosuch 5 constant K" s" 1:12" ENDS
+   s" NEWTYPE w1 nosuch : A ( -- ) ;" s" 1:12" ENDS
+   s" STRUCTURE s1 FIELD x nosuch ;STRUCTURE 5" s" 1:22" ENDS
+   s" generates: NOPE ( -- n ) 5 constant K" s" 1:12" ENDS
+   s" names: NOPE 5" s" 1:8" ENDS
+   S\" NEWTYPE\n: AA ( -- ) ;" s" 2:1" ENDS
+   S\" TYPED-VARIABLE\nV n" s" 1:1" ENDS
+   S\" STRUCTURE\ns1 FIELD x nosuch ;STRUCTURE" s" 2:12" ENDS
+   \ A mark with no count takes the next line's token for it.
+   S\" : R ( -- ) parse-name drop ;\nparses: R\nnosuch" s" 2:9" ENDS
+   \ So does one whose only fault is a rejected type.
+   S\" NEWTYPE w1 nosuch\nTYPED-VARIABLE V w1 5 constant K" s" 1:12" ENDS ;
+
+\ It reads on past one that only comments follow, and past a comment in the name's place for a
+\ keyword such as `variable`.
+: COMMENTS-PASSED ( -- )
+   s" once-comment.f" S\" TYPED-VARIABLE V nosuch \\ V n\nNEWTYPE w1 nosuch ( a base ) ( of\n w1 ) \\ its own\ngenerates: NOPE ( -- n ) \\ it\nparses: NOPE 1 ( it )\nMUTUAL \\ two\n ( of them ) m1 m2\nSTRUCTURE m1 FIELD x nosuch ;STRUCTURE\nSTRUCTURE m2 FIELD x ^m1 ;STRUCTURE\n;MUTUAL \\ end\nvariable ( x ) V3\ncreate ( x ) V4\n5 constant ( x ) V5\ndefer ( x ) V6 ( -- )\nCAST: ( x ) V7 ( n -- n )\nLINEAR: ( x ) V8 ( n -- n )\n: ( x ) V9 ( -- ) ;\n: LAST ( -- ) 1 ;\n" PROGRAM
+   s" 1:18 2:12 4:12 5:9 8:22 11:10 12:8 13:12 14:7 15:7 16:9 17:3 18:15" TOLD ;
+
+\ What no rejected declaration would have made is still told, in the order the scope finds it.
+: STILL-TOLD ( -- )
+   s" told.f" S\" package ST\nSTRUCTURE good FIELD x n ;STRUCTURE\nSTRUCTURE bad FIELD x nosuch ;STRUCTURE\n: A ( ^good -- n ) GOOD-Z @ ;\n: B ( -- ) BADX ;\n: C ( badx -- ) drop ;\nTYPED-VARIABLE V nosuch\n: D ( -- ) V-X ;\n: E ( -- n ) 1 2 {: p:^bad :} ;\n: F ( -- ) nope {: p:^bad :} ;\n: G ( -- ) nope [: ( ^bad -- ) drop ;] drop ;\nSTRUCTURE bad FIELD x n ;STRUCTURE\n: H ( ^bad -- ) BAD-X @ ;\nTYPED-VARIABLE V n\n: K ( -- ) V @ ;\n;package\nTYPED-VARIABLE V n\n: L ( -- ) V @ ;\n" PROGRAM
+   s" 3:23 4:20 5:12 6:7 7:18 8:12 10:12 11:12 13:17 15:14 18:14" TOLD
+   s" told-again.f" S\" STRUCTURE gg FIELD x nosuch ;STRUCTURE\nSTRUCTURE gg DERIVE addr FIELD x n ;STRUCTURE\n: A ( ^gg -- n ) GG:X @ ;\n: B ( ^gg -- n ) GG:Q @ ;\n" PROGRAM
+   s" 1:22 4:18" TOLD
+   \ A rejected type's words land where a good one's would: NAME-tail in its package when the
+   \ type is private or OPAQUE, else HOLDER:tail.
+   s" once-homes.f" S\" STRUCTURE pt FIELD x nosuch ;STRUCTURE\n: A ( -- ) PT:X ;\n: B ( -- ) PT-X ;\npackage P public\nSTRUCTURE sd FIELD x nosuch ;STRUCTURE\n: C ( -- ) P-SD:X ;\n: D ( -- ) SD:X ;\n: E ( -- ) SD-X ;\nSTRUCTURE op OPAQUE FIELD x nosuch ;STRUCTURE\n: F ( -- ) OP-X ;\n: G ( -- ) P-OP:X ;\nMUTUAL m1 m2\nSTRUCTURE m1 FIELD x nosuch ;STRUCTURE\nSTRUCTURE m2 DERIVE addr OPAQUE FIELD x ^m1 ;STRUCTURE\n;MUTUAL\n: H ( -- ) P-M1:X M2-X ;\n: U ( -- ) M1-X ;\n: V ( -- ) P-M2:X ;\nprivate\nSTRUCTURE pv FIELD x nosuch ;STRUCTURE\n: K ( -- ) PV-X ;\n: L ( -- ) P-PV:X ;\npackage S public\nSTRUCTURE pp FIELD x nosuch ;STRUCTURE\n: M ( -- ) S-PP:X ;\n: N ( -- ) PV-X OP-X ;\n;package\n: O ( -- ) S-PP:X ;\n: Q ( -- ) PP-X ;\n;package\n: R ( -- ) P-SD:X ;\n: S ( -- ) P-PV:X ;\n: T ( -- ) OP-X ;\nSTRUCTURE gob OPAQUE FIELD x n ;STRUCTURE\n: W ( -- ) GOB:X ;\n: X ( -- ) GOB-X ;\n" PROGRAM
+   s" 1:22 3:12 5:22 7:12 8:12 9:29 11:12 13:22 17:12 18:12 20:22 22:12 24:22 29:12 32:12 33:12 34:15 36:12" TOLD
+   \ A good package or word of the spelling is no rejected type's.
+   s" once-holders.f" S\" package GG public\n: FINE ( -- ) ;\n;package\n: STR-LEN2 ( -- n ) 1 ;\npackage Q\nSTRUCTURE gg FIELD x nosuch ;STRUCTURE\nSTRUCTURE arena FIELD x nosuch ;STRUCTURE\nSTRUCTURE str FIELD x nosuch ;STRUCTURE\n: A ( -- ) GG:FINE ;\n: B ( -- ) GG:FINEX ;\n: C ( -- ) ARENA:NOPE ;\n: D ( -- ) STR-LEN2 ;\n: E ( -- ) STR-LEN3 ;\n;package\n" PROGRAM
+   s" 6:22 7:25 8:23 10:12 11:12 12:12" TOLD ;
+
+\ A top-level step that would run a word of a rejected type or storage runs nothing, and the
+\ check reads on with what the stack holds below it not known.
+: STEPS-ONCE ( -- )
+   s" once-steps.f" S\" STRUCTURE pt FIELD x nosuch FIELD y n ;STRUCTURE\nTYPED-VARIABLE V nosuch\n5 V !\n: A ( -- ) 1 ;\n' V drop\nV @ constant K\nK drop\n7 V @ PT:Y +!\n: B ( -- n ) K ;\n1 2 + constant TH\n: C ( -- ) TH ;\nV dup swap over rot drop\nSTRUCTURE qq FIELD x n ;STRUCTURE\n: D ( ^qq -- ) QQ-X @ ;\nTYPED-VARIABLE W n\nV @ W !\n: E ( -- ) W @ ;\n5 s\" x\" +\n" PROGRAM
+   s" 1:22 2:18 4:12 11:12 14:16 17:14 18:9" TOLD
+   \ A `defer` may hold a word that reads the text after it.
+   s" once-defer.f" S\" defer D ( nosuch -- )\n1 D\n: A ( -- ) 1 ;\n" PROGRAM
+   s" E-BAD-STORED-SIGNATURE" s" once-defer.f:1:11" 70 CHECKS
+   s" the check ends at `D`" PROG$ GE-EXPECT-ERR-HAS
+   2 RECORDS=
+   \ After a skip a declaration that names a rejected type is read past as before it.
+   s" once-loose.f" S\" STRUCTURE bad FIELD x nosuch ;STRUCTURE\nTYPED-VARIABLE V bad\nV @ drop\nSTRUCTURE s2 FIELD x bad ;STRUCTURE\nENUM e2 VARIANT one FIELD x bad ;VARIANT ;ENUM\nSUMTYPE u2 VARIANT one bad ;VARIANT ;SUMTYPE\nTYPED-VARIABLE W bad\n3 TYPED-BUFFER WB bad\n3 LAYOUT-BUFFER WL bad\nDEFER-LAYOUT-BUFFER WF bad\nDYNAMIC-BUFFER WD bad\nHEAP WH bad\nARENA WA bad\nNEWTYPE wt bad\nDEFTYPE dt bad\nVALUE-RECORD vr x bad END-VALUE-RECORD\nCAST: >K ( bad -- n )\ndefer DD ( bad -- )\nLINEAR: TK ( bad -- bad )\nMUTUAL m1 m2\nSTRUCTURE m1 FIELD x ^m2 FIELD y bad ;STRUCTURE\nSTRUCTURE m2 FIELD x ^m1 ;STRUCTURE\n;MUTUAL\n: A ( -- ) W @ drop 0 WB @ drop WH-NEW drop ;\n: B ( s2 e2 u2 wt dt vr ^m1 ^m2 -- ) ;\n: LAST ( -- ) 1 ;\n" PROGRAM
+   s" 1:23 26:15" TOLD
+   \ A required file's stack is its own, so what its step left unknown ends with it.
+   s" once-below-req.f" S\" STRUCTURE pt FIELD x nosuch ;STRUCTURE\nPT:X\n" WRITE
+   s" once-below.f" S\" require %/once-below-req.f\ndrop\n" PROGRAM
+   s" E-BAD-DECLARATION" s" once-below-req.f:1:22" 70 CHECKS
+   s" once-below.f:2:1" PROG$ GE-EXPECT-ERR-HAS
+   2 RECORDS=
+   \ The stop names the type that was rejected, since no record rejected G.
+   s" once-cause.f" S\" STRUCTURE bad FIELD x nosuch ;STRUCTURE\n: G ( -- ^bad ) 1 ;\nG\n" PROGRAM
+   s" E-BAD-DECLARATION" s" once-cause.f:1:23" 70 CHECKS
+   s" because: `bad` was rejected" PROG$ GE-EXPECT-ERR-HAS
+   s" once-cause-cast.f" S\" STRUCTURE bad FIELD x nosuch ;STRUCTURE\nCAST: >K ( bad -- n )\n1 >K\n" PROGRAM
+   s" E-BAD-DECLARATION" s" once-cause-cast.f:1:23" 70 CHECKS
+   s" because: `bad` was rejected" PROG$ GE-EXPECT-ERR-HAS
+   \ A word whose `parses:` mark was rejected is not told again as having none, nor its export.
+   s" once-reads.f" S\" : V ( -- ) parse-name drop ; immediate\nparses: V 0\n: F ( -- ) V ;\npackage RQ public\nEXPORT V\n;package\n: H ( -- ) RQ:V ;\n: G ( -- ) 1 ;\n" PROGRAM
+   s" 2:9 8:12" TOLD
+   \ An immediate with no count ends no check in a body a rejected word left unjudged.
+   s" once-unjudged.f" S\" : K ( -- ) parse-name drop ; immediate\n: BAD ( -- nosuch ) 1 ;\n: F ( -- ) BAD K ;\n: G ( -- ) 1 ;\n" PROGRAM
+   s" 2:12 4:12" TOLD ;
+
 \ The check reads on past a word that does not run and stops where only its run
 \ tells what follows; then no exit action the program added runs.
 : READS-ON ( -- )
@@ -1082,14 +1204,15 @@ ENUM line DERIVE eq record fact use ;ENUM
    s" E-MISMATCH" s" ghost.f:2:17" 70 FRAMED-GIVES ;
 
 \ A name its step takes back, or the check never knew, has no fact, nor does a
-\ later name in the record it had.
+\ later name in the record it had. A rejected `defer` has one without its effect.
 : TAKEN-BACK ( -- )
    s" fact-back.f" S\" : TRY ( str -- ) {: s:str :} [: s evaluate-closed ;] catch drop ;\npackage O public : W ( -- n ) 1 ; ;package\npackage P public\ns\" : QA ( -- n ) 1 ; : QB ( -- n ) 2 ; 7 throw\" TRY\nEXPORT O:W\n;package\ns\" 5 constant Q1 undefine Q1\" evaluate\ndefer D1 ( zork -- )\nSTRUCTURE pt DERIVE init FIELD x n FIELD y u8 ;STRUCTURE\n: A ( -- n ) 1 2 ;\n: A true if 1 then ;\n" PROGRAM
-   RUN-JSON  5 70 JSON-GIVES  FACTS 6 = REQUIRE
+   RUN-JSON  5 70 JSON-GIVES  FACTS 7 = REQUIRE
    2 s" :" s" word" s" W" s" -- n" 85 DEFINES
    3 s" EXPORT" s" export" s" O:W" s" -- n" 185 DEFINES
-   4 s" :" s" word" s" A" s" -- n" 317 DEFINES
-   5 s" {'fact':'definition','kind':':','class':'word','word':'A','decl_visit':1,'decl_name':'a','package':'','visibility':'global','file':'%/fact-back.f','byte_start':336,'byte_end':337}" FACT= ;
+   4 s" {'fact':'definition','kind':'defer','class':'word','word':'D1','decl_visit':1,'decl_name':'d1','package':'','visibility':'global','file':'%/fact-back.f','byte_start':243,'byte_end':245}" FACT=
+   5 s" :" s" word" s" A" s" -- n" 317 DEFINES
+   6 s" {'fact':'definition','kind':':','class':'word','word':'A','decl_visit':1,'decl_name':'a','package':'','visibility':'global','file':'%/fact-back.f','byte_start':336,'byte_end':337}" FACT= ;
 
 \ What an evaluated text makes before it loads a file waits for the text's end: QA
 \ goes with its throw, D stays. GX's record becomes the package's.
@@ -1325,7 +1448,8 @@ public
    T-RESET
    s" habu-check-run" GT-START
    s" sub" SPOT$ FS:MAKE-DIR
-   STACKS EVALUATES EXPORTS DEFINERS THROWN WITHHELD READS-ON EXITS-HELD ACTING SETUP RUNNING
+   STACKS EVALUATES EXPORTS DEFINERS THROWN WITHHELD
+   TYPES-ONCE WORDS-ONCE TEXT-LEFT COMMENTS-PASSED STILL-TOLD STEPS-ONCE READS-ON EXITS-HELD ACTING SETUP RUNNING
    UNKNOWN ENDINGS
    RUN-RECORDS LISTEDS POLICIES OWNED PROBED COUNTS INHERITED
    JSONS JSON-STDIN READ-FACTS KIND-FACTS REJECTED-FACTS MUTED-FACTS

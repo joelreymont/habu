@@ -735,7 +735,13 @@
 \ which then marks nothing (REJECTED-AHEAD?); and at an EXPORT, which publishes
 \ nothing and records the export rejected in turn (CHECKER-EXPORT-WITHHELD). A
 \ record whose effect is not known (EFF-UNKNOWN) ends the judging of the body
-\ that binds it (USE-UNKNOWN), and a check at a top-level step that does. The bind
+\ that binds it (USE-UNKNOWN), and a check at a top-level step that does. In a
+\ check a rejected declaration leaves such a record of each word it would have
+\ made, but of EFF-LOST for a type's or storage, which read no source and run no
+\ word of the program's, so the check goes on after the step (STEP-LOSES). A type
+\ leaves its marks (LOST-TYPE, LOST-WORDS), which a use of it (LOST-TYPE-OF) and
+\ of a name only its generated words have (LOST-BIND) finds where a good one
+\ would be. The bind
 \ follows the engine's search order: the open package's private then public
 \ wordlist, inside a part its package's private then public one, the globals,
 \ then the used publics in import order, which EXPORT never searches. A
@@ -2977,6 +2983,13 @@ package CHECK
 \ On while a top-level step runs: it applies a body's type, storage and
 \ trusted-only rules, takes top-only rows, binds names outside a package context.
 variable TOP-STEP
+
+\ Nonzero once a step of a check ran a word of EFF-LOST: cells not known lie below those the
+\ row holds. BELOW-TAKEN is nonzero when the step judged takes one.
+variable BELOW-LOST
+0 BELOW-LOST !
+variable BELOW-TAKEN
+0 BELOW-TAKEN !
 
 variable WALK-ITEMS   \ the items of the text walked, 0 when it has none
 
@@ -10898,7 +10911,7 @@ PTR-VARIABLE DEFER-NAME-A  variable DEFER-NAME-U   \ the call it names, empty fo
 SCRATCH{
 variable UNJ-TOK          \ inside an unjudged token: the splice is armed
 variable UNSEEN           \ a token that leaves the rest of the body to the run
-variable UNKNOWN-USED     \ the body's first failure is its use of a word whose effect is not known
+variable UNKNOWN-USED     \ the word or type, not known, whose use is the body's first failure
 }SCRATCH
 
 \ No failure is pinned yet; inside an unjudged token, that token has not failed.
@@ -11315,6 +11328,10 @@ SCRATCH{
 variable UF-NEED   variable UF-HAVE   variable UF-MARK   variable UF-PRE
 }SCRATCH
 
+\ Notes that a top-level step takes a cell below those the row holds, when those are not known.
+: BELOW-TAKE ( -- )
+   BELOW-LOST @ 0 <>  TOP-STEP @ 0 <>  and IF -1 BELOW-TAKEN ! THEN ;
+
 : STEP-AT-BASE? ( n -- bool ) {: need:n :}   \ does the data row hold fewer than need cells over the sealed base?
    SGDBASE @ 0= IF RES-FALSE EXIT THEN            \ no declared signature: no sealed base
    DCUR @ need ROW-CELLS-UPTO {: have:n tail:n :}
@@ -11324,6 +11341,7 @@ variable UF-NEED   variable UF-HAVE   variable UF-MARK   variable UF-PRE
    tail  SGDBASE @ ROW-TAIL  <> IF RES-FALSE EXIT THEN
    have UF-HAVE !
    TRAIL-N @ UF-MARK !  DCUR @ UF-PRE !
+   BELOW-TAKE
    RES-TRUE ;
 
 : NEEDS-MORE? ( n -- bool )
@@ -11334,6 +11352,7 @@ variable UF-NEED   variable UF-HAVE   variable UF-MARK   variable UF-PRE
    ROW-CELLS dup UF-NEED !  STEP-AT-BASE? ;
 
 : STEP-UNDERFLOW! ( -- )
+   BELOW-TAKE
    FAILSET @ 0=  OK @ and IF
       MDIAG @ 0= IF
          UF-NEED @ MDIAG-NEED !  UF-HAVE @ MDIAG-HAVE !
@@ -17296,11 +17315,14 @@ variable RT-DROPS   \ entries the walking cut left with neither symbol nor link
 2 constant EFF-RECOVERY          \ current-run analysis fact, never a source grant
 3 constant EFF-MADE              \ one of a word a skipped definer makes, whose name is taken
 4 constant EFF-UNKNOWN           \ one of a rejected definition with no effect to read; its rows say nothing
+5 constant EFF-LOST              \ the same of a word a rejected type or storage declaration would have made
 
 \ Whether an ER.ACTIVE state is a recovery record's.
 : EFF-RECOVERS? ( n -- bool ) EFF-RECOVERY >= ;
 \ Whether it is a rejected definition's, whose name stays free.
-: EFF-REJECTED? ( n -- bool ) dup EFF-RECOVERY =  swap EFF-UNKNOWN =  or ;
+: EFF-REJECTED? ( n -- bool ) dup EFF-RECOVERY =  swap EFF-UNKNOWN >=  or ;
+\ Whether a record's rows say nothing.
+: EFF-UNTOLD? ( n -- bool ) EFF-UNKNOWN >= ;
 
 0 constant EN-CON
 1 constant EN-VAR
@@ -19438,13 +19460,16 @@ private
 \ definition the load rejected.
 variable TOP-ASKED
 0 TOP-ASKED !
+\ Nonzero once this run left a recovery record: until then no name asks for one.
+variable RECOVERED
+0 RECOVERED !
 \ Under TOP-ASKED, the first word the walked body names that acts, 0 for none.
 variable ACTS-FROM
 0 ACTS-FROM !
 
 public
 : MULTI-ERR-BEGIN ( -- )
-   UEND @ RECOVERY-START
+   UEND @ RECOVERY-START  0 RECOVERED !  0 BELOW-LOST !
    -1 MULTI-ERR !  REJECTION:TALLY MULTI-ERR-BASE ! ;
 
 : MULTI-ERR-END ( -- n )
@@ -19473,14 +19498,14 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
 : RECOVERY-STATE! ( str n n -- )
    {: s:str sym:n state:n :}
    sym USIG-NEWEST {: rec1:n :}
-   state rec1 1- E-PTR ER.ACTIVE !
+   state rec1 1- E-PTR ER.ACTIVE !  -1 RECOVERED !
    \ S is the name as read: a rejected word's spelling is in no dictionary record,
    \ and a load arms no declaration entry, so this entry keeps it.
    rec1 DL-ENTRY-OF nip 0= IF rec1 s 0 0 0 DL-ADD-NAMED THEN ;
 
 \ A record whose effect is not known stays one.
 : RECOVERY-RECORD-OF ( str n -- ) {: s:str sym:n :}
-   sym USIG-NEWEST 1- E-PTR ER.ACTIVE @ EFF-UNKNOWN = IF EXIT THEN
+   sym USIG-NEWEST 1- E-PTR ER.ACTIVE @ EFF-UNTOLD? IF EXIT THEN
    s sym EFF-RECOVERY RECOVERY-STATE! ;
 : RECOVERY-RECORD ( str -- ) CHECKER-REC-SYM @ RECOVERY-RECORD-OF ;
 
@@ -21314,10 +21339,16 @@ private
    sym USIG-NEWEST-VISIBLE dup 0= IF drop 0 EXIT THEN
    1 - E-PTR RECOVERY-RECORD? IF sym ELSE 0 THEN ;
 
+\ The state of sym's recovery record, 0 for none.
+: RECOVERY-STATE ( n -- n ) {: sym:n :}
+   sym RECOVERY-LIVE 0= IF 0 EXIT THEN
+   sym USIG-NEWEST-VISIBLE 1 - E-PTR ER.ACTIVE @ ;
+
 \ Whether sym is a definition the load rejected whose effect is not known.
-: EFFECT-UNKNOWN? ( n -- bool ) {: sym:n :}
-   sym RECOVERY-LIVE 0= IF RES-FALSE EXIT THEN
-   sym USIG-NEWEST-VISIBLE 1 - E-PTR ER.ACTIVE @ EFF-UNKNOWN = ;
+: EFFECT-UNKNOWN? ( n -- bool ) RECOVERY-STATE EFF-UNKNOWN = ;
+
+\ Whether its one untold fact is how many cells it takes and leaves.
+: EFFECT-LOST? ( n -- bool ) RECOVERY-STATE EFF-LOST = ;
 
 \ A source `undefine` is stronger than a stale engine wordlist entry. The
 \ visible newest record decides, so a later declaration makes the name live.
@@ -21939,10 +21970,16 @@ global
 7202 constant E-CHECKER-STORAGE-UNRESOLVED
 7205 constant E-CHECKER-IDENTITY-UNRESOLVED
 private
+\ Whether the throw code n ends a declaration that names a type not declared: 7202 to 7205,
+\ and TYPE-DECL's DECL-FRONT:E-UNRESOLVED, 7192.
+: NAMES-NO-TYPE? ( n -- bool ) {: n:n :}
+   n 7202 >=  n 7205 <= and  n 7192 = or ;
+defer TYPE-HELD?-XT ( str str -- bool )   \ a good type of a package's, ahead of a rejected one
 defer CTOR-OWNER-XT ( str -- str str bool )   \ the family a ctor package is of
 defer CTOR-WORD?-XT ( str -- bool )
 defer CTOR-EXTEND?-XT ( str -- bool )    \ new tail in a closed ctor package?
 : CTOR-PROT-DEFAULTS ( -- )
+   [: 2drop RES-FALSE ;] is TYPE-HELD?-XT
    [: STR:DATA dup 0 >str swap 0 >str RES-FALSE ;] is CTOR-OWNER-XT
    [: drop RES-FALSE ;] is CTOR-WORD?-XT
    [: drop RES-FALSE ;] is CTOR-EXTEND?-XT ;
@@ -24063,10 +24100,95 @@ variable BODY-WALK      \ a definition body's walk runs (CHECK-SCAN)
    rank RB-NONE = IF s RECOVERY-USED-BIND EXIT THEN
    0 ;
 
+\ A mark's name, which holds a space, so no token spells it.
+TABLE-BASE MARK-NAME-P          \ the mark, grown on demand
+SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
+
+\ PREFIX then NAME, valid until the next call.
+: MARK-NAME$ ( str str -- str ) {: ps:str s:str :}
+   MARK-NAME-P MARK-NAME-CAP ps STR:LEN s STR:LEN + ARENA-BYTES-ENSURE
+   MARK-NAME-P @ {: buf:^ :}
+   ps STR:DATA buf ps STR:LEN >span ARENA-COPY
+   s STR:DATA buf ps STR:LEN + s STR:LEN >span ARENA-COPY
+   buf ps STR:LEN s STR:LEN + >str ;
+
+\ A rejected type declaration leaves a recovery record of `rejected type NAME` where its type
+\ would land and, when it names words after the type, a mark where they would (FAMILY-HOME):
+\ `rejected words of NAME` in a package's private wordlist, `rejected words` in a holder.
+: LOST-TYPE$ ( str -- str ) s" rejected type " swap MARK-NAME$ ;
+: LOST-OF$ ( str -- str ) s" rejected words of " swap MARK-NAME$ ;
+: LOST-WORDS$ ( -- str ) s" rejected words" ;
+
+\ The mark of the rejected type of package pkg whose word s, NAME-tail, its private wordlist
+\ would hold; 0 for none.
+: LOST-TAIL ( str str -- n ) {: pkg:str s:str :}
+   s STR:LEN 0 ?DO
+      s STR:DATA i + c@ 45 = IF
+         s STR:DATA i >str {: type:str :}
+         pkg SYM-PRIVATE type LOST-OF$ CHECKER-PKG-SYM? RECOVERY-LIVE {: sym:n :}
+         sym 0 <> IF  pkg type TYPE-HELD?-XT 0= IF sym UNLOOP EXIT THEN  THEN
+      THEN
+   LOOP 0 ;
+
+\ The same of bare s, seen from package pkg.
+: LOST-BARE ( str str -- n ) {: pkg:str s:str :}
+   pkg STR:LEN 0= IF 0 EXIT THEN
+   pkg s LOST-TAIL dup 0 <> IF EXIT THEN drop
+   pkg CHECKER-COLON-SCAN drop 0= IF 0 EXIT THEN
+   pkg TOP$ s LOST-TAIL ;
+
+\ The mark of the rejected types whose holder package h is, 0 for none.
+: LOST-HOLDER ( str -- n ) {: h:str :}
+   h CTOR-OWNER-XT {: pkg:str type:str owned:bool :}
+   owned IF 0 EXIT THEN
+   h LOST-WORDS$ CHECKER-PUBLIC-SYM? RECOVERY-LIVE ;
+
+EXPORT CHECKER-RESOLVE:PART-PATH
+\ The same of the name split by CHECKER-QUALIFIED?, whose head may be a part's holder as its
+\ package writes it.
+: LOST-QUALIFIED ( -- n )
+   CHECKER-QPKG$ LOST-HOLDER dup 0 <> IF EXIT THEN drop
+   CHECKER-QPKG$ CHECKER-COLON-SCAN drop 0 <> IF 0 EXIT THEN
+   CHECKER-QPKG$ PART-PATH LOST-HOLDER ;
+
+\ The mark of the rejected type that would have made the word s, which the dictionary does
+\ not hold; 0 for none. q is its CHECKER-QUALIFIED?, just asked.
+: LOST-BIND ( str bool -- n ) {: s:str q:bool :}
+   q IF LOST-QUALIFIED EXIT THEN
+   CHECKER-QBAD-TOK @ IF 0 EXIT THEN
+   CHECKER-AUTH-PACKAGE$ s LOST-BARE ;
+
 \ s is split as SPLIT-SYM? takes it.
 : RECOVERY-BIND ( str nullable<n> bool -- n ) {: s:str rec:nullable<n> q:bool :}
-   q IF rec RECOVERY-QUALIFIED EXIT THEN
-   s rec RECOVERY-RANK RANK-BIND ;
+   RECOVERED @ 0= IF 0 EXIT THEN
+   q IF rec RECOVERY-QUALIFIED ELSE s rec RECOVERY-RANK RANK-BIND THEN
+   dup 0 <>  rec NULLABLE:SOME?  or IF EXIT THEN drop
+   s q LOST-BIND ;
+
+\ The rank of a family of package OF seen from package FROM, as RANK-BIND takes it.
+: FAMILY-RANK ( str str -- n ) {: of:str from:str :}
+   of from STR:=CI IF RB-PRIVATE EXIT THEN
+   of STR:LEN 0= IF RB-GLOBAL EXIT THEN
+   of from TOP$ STR:=CI IF RB-ENCLOSING-PRIVATE ELSE RB-USED THEN ;
+
+\ The mark of the rejected declaration that would have made the type s names ahead of one of
+\ rank RANK, 0 for none.
+: LOST-TYPE-OF ( str n -- n ) {: s:str rank:n :}
+   RECOVERED @ 0= IF 0 EXIT THEN
+   s CHECKER-QUALIFIED? 0= IF s LOST-TYPE$ rank RANK-BIND EXIT THEN
+   rank RB-NONE <> IF 0 EXIT THEN
+   CHECKER-QPKG$ CHECKER-QTAIL$ LOST-TYPE$ CHECKER-PUBLIC-SYM? RECOVERY-LIVE
+   dup 0 <> IF EXIT THEN drop
+   CHECKER-QPKG$ CHECKER-AUTH-PACKAGE$ STR:=CI 0= IF 0 EXIT THEN
+   CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ LOST-TYPE$ CHECKER-PKG-SYM? RECOVERY-LIVE ;
+
+\ The mark of the rejected declaration for which no type has the name s, 0 for none.
+: NO-TYPE-OF ( str -- n ) RB-NONE LOST-TYPE-OF ;
+
+\ The same of the type a signature left unresolved.
+: SIG-LOST ( -- n )
+   SIG-UNRES @ 0= IF 0 EXIT THEN
+   SIG-UNRES-A @ SIG-UNRES-U @ >str NO-TYPE-OF ;
 
 \ The definition of s the load rejected, when a check asks; 0 for none. The
 \ dictionary holds no record of s.
@@ -24362,17 +24484,6 @@ package CHECK
 
 \ `unseen NAME` marks the one word NAME the run may define, and `unresolved
 \ nominal type NAME` the one type.
-TABLE-BASE MARK-NAME-P          \ the mark, grown on demand
-SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
-
-\ PREFIX then NAME, valid until the next call.
-: MARK-NAME$ ( str str -- str ) {: ps:str s:str :}
-   MARK-NAME-P MARK-NAME-CAP ps STR:LEN s STR:LEN + ARENA-BYTES-ENSURE
-   MARK-NAME-P @ {: buf:^ :}
-   ps STR:DATA buf ps STR:LEN >span ARENA-COPY
-   s STR:DATA buf ps STR:LEN + s STR:LEN >span ARENA-COPY
-   buf ps STR:LEN s STR:LEN + >str ;
-
 : UNSEEN-EACH$ ( -- str ) s" unseen " ;
 : TYPE-MARK-EACH$ ( -- str ) s" unresolved nominal type " ;
 : UNSEEN-NAME$ ( str -- str ) UNSEEN-EACH$ swap MARK-NAME$ ;
@@ -24399,6 +24510,8 @@ SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
 \ Whether the type just read fails only on a name the run may still define.
 : STORAGE-UNRESOLVED? ( -- bool )
    SIG-UNRES @ 0 <> SGBAD @ 0= and LBI-BAD @ 0= and LBI-SCHEME @ 0= and ;
+
+: STORAGE-LEFT? ( -- bool ) STORAGE-UNRESOLVED?  SIG-LOST 0=  and ;
 
 \ The depth and outermost open bracket after byte i of type ts, from
 \ those before it.
@@ -24441,19 +24554,60 @@ SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
    CHECKER-STORAGE-REJECT ;
 
 : CHECKER-STORAGE-TYPE-REJECT ( str str -- ) {: ns:str ts:str :}
-   STORAGE-UNRESOLVED? IF ns CHECKER-UNSEEN-NAME THEN
+   STORAGE-LEFT? IF ns CHECKER-UNSEEN-NAME THEN
    ns ts RES-FALSE STORAGE-TYPE-REJECT ;
 
 : CHECKER-LAYOUT-TYPE-REJECT ( str str -- ) {: ns:str ts:str :}
-   STORAGE-UNRESOLVED? IF ns CHECKER-UNSEEN-NAME THEN
+   STORAGE-LEFT? IF ns CHECKER-UNSEEN-NAME THEN
    ns ts RES-TRUE STORAGE-TYPE-REJECT ;
 
-\ A `global` section declares types into its package's public families.
-: TYPE-MARK-RECORD ( str -- ) {: s:str :}
+\ The symbol of the mark s where a type declared now would land: a `global` section
+\ declares types into its package's public families.
+: TYPE-MARK-SYM ( str -- n ) {: s:str :}
    CHECKER-PKG-CONTEXT {: pkg:str vis:n :}
-   vis CHECKER-PACKAGE-GLOBAL = IF
-      pkg SYM-PUBLIC s CHECKER-PKG-SYM
-   ELSE s CHECKER-RECORD-SYM THEN drop ;
+   vis CHECKER-PACKAGE-GLOBAL = IF pkg SYM-PUBLIC s CHECKER-PKG-SYM EXIT THEN
+   s CHECKER-RECORD-SYM ;
+: TYPE-MARK-RECORD ( str -- ) TYPE-MARK-SYM drop ;
+
+\ Records sym, of the name s as read, as declared and rejected, in state.
+: LOST-SYM ( str n n -- ) {: s:str sym:n state:n :}
+   CHECKER-REC-SYM @ {: was:n :}
+   sym CHECKER-REC-SYM !
+   s" -- " s RES-FALSE USIG-ADD-AS drop  0 DL-NEW !
+   s sym state RECOVERY-STATE!
+   was CHECKER-REC-SYM ! ;
+
+\ In a check, records in state the word s that a rejected declaration would have made. One
+\ this scope already holds stays.
+: LOST-AS ( str n -- ) {: s:str state:n :}
+   s OWN-RECORD 0 <> IF EXIT THEN
+   s CHECKER-RECORD-SYM {: sym:n :}
+   sym 0 <> IF s sym state LOST-SYM THEN ;
+
+\ A word of a type or a storage definer.
+: LOST-WORD ( str -- ) EFF-LOST LOST-AS ;
+
+\ A word whose run the declaration does not tell: a `defer`, a word a definer makes.
+: LOST-NAME ( str -- ) EFF-UNKNOWN LOST-AS ;
+
+EXPORT CHECKER-RESOLVE:HOLDER$
+\ The package and the section in which the words named after the type s, declared here, land:
+\ the declaring package's private one when the type is private there or OPAQUE, else the public
+\ one of its holder.
+: FAMILY-HOME ( str bool -- str n ) {: s:str opaque:bool :}
+   CHECKER-PKG-CONTEXT {: pkg:str vis:n :}
+   opaque  pkg STR:LEN 0 <>  and  vis CHECKER-PACKAGE-PRIVATE =  or IF pkg SYM-PRIVATE EXIT THEN
+   pkg s HOLDER$ SYM-PUBLIC ;
+
+\ In a check, records the type s that a rejected declaration would have made.
+: LOST-TYPE ( str -- ) {: s:str :}
+   s  s LOST-TYPE$ TYPE-MARK-SYM EFF-LOST LOST-SYM ;
+
+\ In a check, records every word it would have named after s.
+: LOST-WORDS ( str bool -- ) {: s:str opaque:bool :}
+   s opaque FAMILY-HOME {: pkg:str vis:n :}
+   vis SYM-PRIVATE = IF s LOST-OF$ ELSE LOST-WORDS$ THEN {: mark:str :}
+   s  pkg vis mark CHECKER-PKG-SYM EFF-LOST LOST-SYM ;
 
 \ Marks the nominal type NAME, which the run may register, where its
 \ declaration lands.
@@ -25469,11 +25623,15 @@ EXPORT CHECKER-OVERLAY:OTHER-SHAPE?
    t  rs STR:LEN ns STR:LEN = IF RES-TRUE EXIT THEN
    t STR:DATA 1 - c@ 58 = ;
 
+\ Whether sym is a mark a rejected type left, whose entry keeps the type's name.
+: LOST-MARK? ( n -- bool ) SYM-NAME$ s" rejected " SIG-PREFIX? ;
+
 \ The verifier compiles nothing, so only a declaration keeps the source's case;
 \ it may write a qualifier first.
 : SYM-SPELLING$ ( n -- str ) {: sym:n :}
    sym USIG-NEWEST-VISIBLE DL-ENTRY-OF {: i:n named:bool :}
    named IF
+      sym LOST-MARK? IF i DL-NAME$ EXIT THEN
       i DL-NAME$ sym SYM-NAME$ DECL-TAIL IF EXIT THEN drop
    THEN
    sym VIS-SYM-REC MATCH nullable
@@ -25762,9 +25920,27 @@ variable LBUF-NM-I
 \ storage definer derives from NAME.
 : CHECKER-UNSEEN-PAIR ( str str str -- )
    {: name:str s1:str s2:str :}
-   STORAGE-UNRESOLVED? 0= IF EXIT THEN
+   STORAGE-LEFT? 0= IF EXIT THEN
    name s1 CHECKER-LBUF-SUFFIXED$ CHECKER-UNSEEN-NAME
    name s2 CHECKER-LBUF-SUFFIXED$ CHECKER-UNSEEN-NAME ;
+
+\ In a check, records NAME+S1 and NAME+S2.
+: LOST-PAIR ( str str str -- ) {: name:str s1:str s2:str :}
+   name s1 CHECKER-LBUF-SUFFIXED$ LOST-WORD
+   name s2 CHECKER-LBUF-SUFFIXED$ LOST-WORD ;
+
+\ In a check, records what the rejected storage definer kw would have made of NAME.
+: LOST-STORAGE ( str str -- ) {: kw:str name:str :}
+   kw s" heap" STR:=CI IF name s" -NEW" s" -RELEASE" LOST-PAIR EXIT THEN
+   kw s" arena" STR:=CI IF name s" -NEW" s" -NEW-DISPOSE" LOST-PAIR EXIT THEN
+   kw s" dynamic-buffer" STR:=CI IF name s" -RESERVE" s" -RELEASE" LOST-PAIR THEN
+   kw s" defer-layout-buffer" STR:=CI IF name s" -BIND" s" -GROW" LOST-PAIR THEN
+   name DEF-NAME-BAD? 0= IF name LOST-WORD THEN ;
+
+\ In a check, records the converters a rejected DEFTYPE of NAME over BASE would have made.
+: LOST-CONVERTERS ( str str -- ) {: name:str base:str :}
+   s" >" name CHECKER-LBUF-SUFFIXED$ LOST-WORD
+   name s" >" CHECKER-LBUF-SUFFIXED$ base MARK-NAME$ LOST-WORD ;
 
 \ A storage definer that makes only NAME+S1 and NAME+S2 rejects an unstorable
 \ TYPE, marking those two when it is unresolved.
@@ -26580,9 +26756,12 @@ PDECL-P PDECL-CAP-V 1 PDECL-END STORE+
 : PDECL-NEXT ( n -- n )
    dup PDECL.LEN PDECL@  CELL + 1 - CELL / cells +  PDECL-HEAD + ;
 
+\ The count of an entry a rejected declaration left in a check.
+-2 constant READS-LOST
+
 \ Sym's newest declaration: its count and terminators, borrowed until the next
-\ entry or rewind, and true; false when none names it or its count is -1, the
-\ entry undefining the word appends.
+\ entry or rewind, and true; false when none names it or its count is READS-LOST
+\ or -1, the entry undefining the word appends.
 : PDECL-FIND ( n -- n str bool )
    {: sym:n :}
    0 0 BEGIN dup PDECL-END @ < WHILE
@@ -26591,15 +26770,18 @@ PDECL-P PDECL-CAP-V 1 PDECL-END STORE+
    REPEAT drop {: hit:n :}
    sym 0=  hit 0=  or IF 0 PDECL 0 >str RES-FALSE EXIT THEN
    hit 1 - {: at:n :}
-   at PDECL.COUNT PDECL@ 0 < IF 0 PDECL 0 >str RES-FALSE EXIT THEN
+   at PDECL.COUNT PDECL@ 0 < IF at PDECL.COUNT PDECL@ PDECL 0 >str RES-FALSE EXIT THEN
    at PDECL.COUNT PDECL@  PDECL at + PDECL-HEAD +  at PDECL.LEN PDECL@ >str
    RES-TRUE ;
+
+: READS-LOST? ( n -- bool ) PDECL-FIND {: cnt:n t:str kept:bool :} cnt READS-LOST = ;
 
 \ Keeps src's newest declaration for dst too. The terminators are borrowed from
 \ the table, so it grows first and they are found again where it put them.
 : PDECL-COPY ( n n -- )
    {: src:n dst:n :}
    src PDECL-FIND {: cnt:n t:str kept:bool :}
+   cnt READS-LOST = IF dst READS-LOST 0 PDECL-ADD THEN
    kept 0= IF EXIT THEN
    PDECL-END @ PDECL-HEAD + t STR:LEN + CELL + PDECL-ENSURE
    dst  src PDECL-FIND drop  PDECL-ADD-TEXT ;
@@ -27727,7 +27909,7 @@ EXPORT CHECKER-OVERLAY:CARRIES?
    {: s:str src:n priv:nullable<n> publish:bool :}
    s priv EXPORT-CARRIES? {: carries:bool :}
    FEP@ RECOVERY-RECORD? {: recovery:bool :}
-   FEP@ ER.ACTIVE @ EFF-UNKNOWN = IF EFF-UNKNOWN ELSE EFF-RECOVERY THEN {: state:n :}
+   FEP@ ER.ACTIVE @ dup EFF-UNTOLD? 0= IF drop EFF-RECOVERY THEN {: state:n :}
    \ A failed declaration's record is uncertified outside its own run, and no copy
    \ can carry that.
    FEP@ ER.ACTIVE @ EFF-RECOVERS? recovery 0= and IF s EXPORT-REJECTED THEN
@@ -27754,15 +27936,20 @@ EXPORT CHECKER-OVERLAY:CARRIES?
 \ EXPORT-PRIVATE does.
 : EXPORT-WITHHELD-SYM ( str -- n ) {: s:str :}
    TOP-ASKED @ 0=  MULTI-ERR? 0=  or IF 0 EXIT THEN
-   s CHECKER-QUALIFIED? 0= IF s RB-USED RANK-BIND EXIT THEN
-   NULLABLE:NONE RECOVERY-QUALIFIED dup 0 <> IF EXIT THEN drop
+   s CHECKER-QUALIFIED? 0= IF
+      s RB-USED RANK-BIND dup 0 <> IF EXIT THEN drop
+      s RES-FALSE LOST-BIND EXIT
+   THEN
+   s NULLABLE:NONE RES-TRUE RECOVERY-BIND dup 0 <> IF EXIT THEN drop
    s EXPORT-OWNER MATCH nullable
       none OF 0 EXIT ENDOF
       some OF ENDOF
    ;MATCH {: rec:^ :}
    rec PACKAGE-SEALED? IF 0 EXIT THEN
    s CHECKER-QUALIFIED? drop
-   CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ CHECKER-PKG-SYM? RECOVERY-LIVE ;
+   CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ CHECKER-PKG-SYM? RECOVERY-LIVE
+   dup 0 <> IF EXIT THEN drop
+   CHECKER-QPKG$ CHECKER-QTAIL$ LOST-TAIL ;
 
 \ Declares the export of a definition this check rejected, when the operand s
 \ names one, and answers whether it did. The engine holds no record to alias,
@@ -33136,9 +33323,10 @@ private
    ns ss TRUST-USIG!
    {: outcome:n :}
    DL-TAKE
-   \ A quiet declaration comes only from the verifier's pre-pass, whose quiet types
-   \ QUIET-TYPE-REPORT reports; the run declares it again.
-   outcome CHECKER-DECL:QUIET = IF outcome EXIT THEN
+   \ A quiet declaration names a type the run may still register, in the verifier's pre-pass,
+   \ where QUIET-TYPE-REPORT reports it, or in a check one a rejected declaration would have
+   \ made.
+   outcome CHECKER-DECL:QUIET = IF SIG-LOST UNKNOWN-USED !  outcome EXIT THEN
    \ A kept declaration's stated facts join its control word.
    PD-FACTS @
    \ The parser filled both input rows. An unchecked body may throw after
@@ -33153,13 +33341,16 @@ private
    outcome ;
 
 : TRUST-DECL-REJECTED? ( str str -- bool )
-   TRUST-DECL-RECORD CHECKER-DECL:REJECTED = ;
+   TRUST-DECL-RECORD CHECKER-DECL:KEPT <> ;
 
 \ EFFECT-OFF's registrar, which only a defer's declaration reaches, so its
-\ outputs may end in fact words.
+\ outputs may end in fact words. In a check a rejected one throws, which drops the defer.
 : TRUST-DECL ( str str -- )
    RES-TRUE SIG-STATES-FACTS !
-   [: TRUST-DECL-RECORD ;] [: RES-FALSE SIG-STATES-FACTS ! ;] finally drop ;
+   [: TRUST-DECL-RECORD ;] [: RES-FALSE SIG-STATES-FACTS ! ;] finally {: outcome:n :}
+   TOP-ASKED @ 0=  MULTI-ERR? 0=  or IF EXIT THEN
+   outcome CHECKER-DECL:REJECTED = IF EXIT-STATUS:REJECTED throw THEN
+   outcome CHECKER-DECL:QUIET = IF E-CHECKER-IDENTITY-UNRESOLVED throw THEN ;
 ' TRUST-DECL DECLARATIONS CHECKER-OWNER-ABI:EFFECT-OFF + xt!
 ' TRUST-DECL-REJECTED? DECLARATIONS CHECKER-OWNER-ABI:TRUST-DECL-OFF + xt!
 
@@ -33350,6 +33541,18 @@ EXPORT CHECKER-OVERLAY:RETIRE
    CHECKER-VERIFY-WINDOW @ VERIFY-WINDOW-NONE = IF EXIT THEN
    s RETIRE
    sym SOURCE-IMM? IF sym 0 SIMM-APPEND THEN ;
+
+\ In a check, whether the name s, which the dictionary does not hold here, is one a rejected
+\ declaration would have made here; its record retires.
+: UNDEFINE-LOST? ( str -- bool ) {: s:str :}
+   TOP-ASKED @ 0= IF RES-FALSE EXIT THEN
+   MULTI-ERR @ {: was:n :}
+   -1 MULTI-ERR !
+   s CHECKER-RECORD-SYM? RECOVERY-LIVE 0 <> {: own:bool :}
+   s  s CHECKER-QUALIFIED?  LOST-BIND 0 <> {: made:bool :}
+   was MULTI-ERR !
+   own IF s CHECKER-UNDEFINE THEN
+   own made or ;
 
 \ Whether a binding to SYM is immediate: IMM, its record's flag, or the
 \ verifier's `immediate`.
@@ -34028,11 +34231,11 @@ variable IS-PEND-U                   \ and its length
    sym ;
 
 EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED!
-\ The body uses a word whose effect is not known, so nothing from there on is
-\ judged: one that had not failed is rejected without a record.
-: USE-UNKNOWN ( -- )
+\ The body uses sym, a word whose effect is not known or a type's mark, so nothing from
+\ there on is judged: one that had not failed is rejected without a record.
+: USE-UNKNOWN ( n -- ) {: sym:n :}
    RES-TRUE RECOVERY-USED!
-   FAILSET @ 0=  SGBAD @ 0=  and IF -1 UNKNOWN-USED ! THEN
+   FAILSET @ 0=  SGBAD @ 0=  and IF sym UNKNOWN-USED ! THEN
    0 OK !  -1 FAILSET ! ;
 
 EXPORT CHECKER-TAPE:K-IS
@@ -34043,10 +34246,11 @@ EXPORT CHECKER-TAPE:K-IS
    K-IS  BIND-REC @ FOUND>INDEX  0 EVENT!
    sym 0=  IS-TA@ IS-TU @ >str UNSEEN-COVERS?  and IF TICK-PIN  UNSEEN-RAISE  EXIT THEN
    sym DFER-FIND-SYM 0= IF
-      sym EFFECT-UNKNOWN? IF USE-UNKNOWN ELSE sym IS-TARGET-FAIL THEN EXIT
+      sym RECOVERY-STATE EFF-UNTOLD? IF sym USE-UNKNOWN ELSE sym IS-TARGET-FAIL THEN EXIT
    THEN
    TKF TKFU @ >str CHECKER-FIND-ACTIVE-SIG
    FEP-HIT? 0= IF IS-FAIL EXIT THEN
+   FEP@ ER.ACTIVE @ EFF-UNTOLD? IF sym USE-UNKNOWN EXIT THEN
    sym DEFER-QUOT sym IS-APPLY ;
 
 \ A tick retains the target effect through calls, locals and typed storage.
@@ -34173,7 +34377,7 @@ EXPORT XREF:SEAL-NDICT@
    FEP-HIT? IF
       FEP@ ER.ACTIVE @ EFF-RECOVERS? IF
          FEP@ RECOVERY-RECORD? 0= IF -1 CAPREQ ! 0 OK ! -1 FAILSET ! EXIT THEN
-         FEP@ ER.ACTIVE @ EFF-UNKNOWN = IF USE-UNKNOWN OPAQUE-XT BTICK-PUSH EXIT THEN
+         FEP@ ER.ACTIVE @ EFF-UNTOLD? IF sym USE-UNKNOWN OPAQUE-XT BTICK-PUSH EXIT THEN
          RES-TRUE RECOVERY-USED!
       THEN
       FEP@ BTICK-EDGE
@@ -34677,6 +34881,10 @@ variable XPORT-TAIL
 \ later token moves, and pushes a width of a fresh type no later token
 \ rejects.
 : TYPE-LIT-DEFER ( -- )
+   SIG-LOST {: lost:n :}
+   lost 0 <> IF
+      SIG-UNRES-CLEAR  lost USE-UNKNOWN  FRESH MK-VAR TYPE-LIT-WIDTH STEP-TYPE-OUT EXIT
+   THEN
    SIG-UNRES-A @ SIG-UNRES-U @ >str FAIL-PIN!
    SIG-UNRES-A @ TBASE@ - FAILB !  FAILB @ SIG-UNRES-U @ + FAILE !
    -1 FAILSET !

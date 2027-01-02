@@ -657,13 +657,20 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" code" s" E-CAP-TRUSTED" FIELD=
    0 s" ffi-call" 2 19 42 50 AT ;
 
-\ The fixture's one record is E-PARSES-DECL at TOK.
-: DECL-REJECTED ( str n n n n -- )
+\ The fixture's first record is E-PARSES-DECL at TOK.
+: DECL-FIRST ( str n n n n -- )
    {: tok:str line:n col:n bs:n be:n :}
    CHECK
-   GJA-LINE# @ 1 T=
    0 s" code" s" E-PARSES-DECL" FIELD=
    0 tok line col bs be AT ;
+
+\ It is the only one.
+: DECL-REJECTED ( str n n n n -- )
+   DECL-FIRST  GJA-LINE# @ 1 T= ;
+
+\ The check reads on and finds one more, of CODE.
+: DECL-AND ( str n n n n str -- ) {: code:str :}
+   DECL-FIRST  GJA-LINE# @ 2 T=  1 s" code" code FIELD= ;
 
 : TEST-PARSES-REJECT ( -- )
    s" a parses: declaration naming an undefined word" T-LABEL
@@ -796,20 +803,16 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" label" s" generated declaration already defined" FIELD=
    0 s" word" ws NOTE= ;
 
-\ The rejected family registers no type for a later use.
+\ A later use of the rejected family is no second rejection.
 : TEST-GENERATED-NAME ( -- )
    s" a generated name already defined" T-LABEL
    s" : HUE-USE ( hue -- ) drop ;" HUE-FIXTURE
    CHECK
-   GJA-LINE# @ 2 T=  s" HUE-RED" GENERATED-AT  0 s" hue" 3 9 44 47 AT
-   1 s" code" s" E-UNKNOWN-SIGNATURE-TYPE" FIELD=
-   1 s" hue" 4 13 112 115 AT
+   GJA-LINE# @ 1 T=  s" HUE-RED" GENERATED-AT  0 s" hue" 3 9 44 47 AT
    s" a structure's generated name already defined" T-LABEL
    s" : CKDPROD-USE ( ckdprod -- ) drop ;" CKDPROD-FIXTURE
    CHECK
-   GJA-LINE# @ 2 T=  s" CKDPROD-MAKE" GENERATED-AT  0 s" ckdprod" 3 11 59 66 AT
-   1 s" code" s" E-UNKNOWN-SIGNATURE-TYPE" FIELD=
-   1 s" ckdprod" 4 17 104 111 AT ;
+   GJA-LINE# @ 1 T=  s" CKDPROD-MAKE" GENERATED-AT  0 s" ckdprod" 3 11 59 66 AT ;
 
 \ A malformed parameter list is reported at its complete header.
 : TEST-NEWTYPE ( -- )
@@ -2197,13 +2200,13 @@ variable PROGRAMS
    s" parses: W 10" SB-APPEND LF+
    s" W X : Q ( -- n ) 1 2 ;" SB-APPEND LF+
    s" parses-past-one.f" FIXTURE!
-   s" W" 2 9 37 38 DECL-REJECTED
+   s" W" 2 9 37 38 s" E-MISMATCH" DECL-AND
    s" a parses-through: declaration on a one-token reader" T-LABEL
    PARSES-ONE-READER
    s" parses-through: W 0 ( ;W )" SB-APPEND LF+
    s" W a b ;W" SB-APPEND LF+
    s" parses-through-one.f" FIXTURE!
-   s" W" 2 17 45 46 DECL-REJECTED
+   s" W" 2 17 45 46 s" E-UNDEFINED" DECL-AND
    s" a one-token reader declared again with a larger count" T-LABEL
    PARSES-ONE-READER
    s" parses: W 1" SB-APPEND LF+
@@ -2223,7 +2226,7 @@ variable PROGRAMS
    s" W a b" SB-APPEND LF+
    s" : X ( -- n ) ;" SB-APPEND LF+
    s" parses-past-two.f" FIXTURE!
-   s" W" 2 9 53 54 DECL-REJECTED
+   s" W" 2 9 53 54 s" E-MISMATCH" DECL-AND
    s" a parses: count of the two tokens the body reads" T-LABEL
    PARSES-TWO-READER
    s" parses: W 2" SB-APPEND LF+
@@ -5999,19 +6002,12 @@ variable RO-BYTES        \ the offset of the next line to compare
    kw S\"  S ( n -- n ) 99999999999999999999999 s\" a ; b\" ( ; ) [char] ; {: ; :} s\\\" a\\\" ; b\" ['] ; postpone ; [type] n PN s\" PN ; {: PN:n :} PN ;"
    s" E-LITERAL-RANGE" s" 99999999999999999999999" row execute ;
 
-: REJECTED-RECORDS ( [ str str str str -- ] str -- ) {: row kw:str :}
-   kw s" VALUE-RECORD vr x nofam END-VALUE-RECORD"
-   s" E-BAD-DECLARATION" s" nofam" row execute
-   kw s" VALUE-RECORD if x n END-VALUE-RECORD"
-   s" E-RESERVED-DEFINITION" s" if" row execute ;
-
 : TEST-READS-ON ( -- )
    s" package RO private : H ( n -- n ) ; : PN ( -- ) parse-name drop ; immediate parses: PN 1 public : G ( n -- n ) ;"
    {: head:str :}
    s" :" head [: REJECTED-DEFINITIONS ;] READS-ON
    s" TRUSTED:" head [: REJECTED-DEFINITIONS ;] READS-ON
    s" kernel:" head [: REJECTED-DEFINITIONS ;] READS-ON
-   s" " s" \ value records" [: REJECTED-RECORDS ;] READS-ON
    s" variable T : H ( -- n ) 5 ;" {: names:str :}
    s" variable" names [: REJECTED-UNSIGNED ;] READS-ON
    s" create" names [: REJECTED-UNSIGNED ;] READS-ON

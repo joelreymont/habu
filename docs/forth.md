@@ -1260,11 +1260,20 @@ named words, with one word that runs them in order.
   `E-CHECK-FRAME`, status 65.
   The check reads on past a word it does not run, taking it to return as its type
   says, and after one runs none of the program's words and no exit action it
-  added. When `hb` carries every file the command line names, it loads nothing
-  and rejects each, `E-ENGINE-PROVIDED`, status 70: rebuild `bin/hb` to check a
-  change to one. It ends at the program's end, status 0, or 70 when it rejected
-  code, with `E-CHECK-REJECTED` counting its rejections; at a throw, `die` or fault
-  before any word was skipped, with the load's record and status; or with `E-CHECK-STOPPED`, status
+  added. A use of a name that a rejected declaration would
+  have made is no second rejection. The check reads on past one when none of its
+  text can be left: it has a name, on its own line or after only comments, and
+  blanks and comments alone stand after the last token it read, to that line's
+  end, which is the name's line unless it declares a type. Any other ends the
+  check there with the rejections so far, as do a
+  rejected `FUNCTION:` or `TASK:+USER` and a bad name given to a definer of the
+  program's own; what follows one of `:`, `variable`, `create`, `constant`,
+  `defer`, `CAST:` and `LINEAR:` is always read. When `hb` carries every file the
+  command line names, it loads nothing and rejects each, `E-ENGINE-PROVIDED`,
+  status 70: rebuild `bin/hb` to check a change to one. It ends at the program's
+  end, status 0, or 70 when it rejected code, with `E-CHECK-REJECTED` counting
+  its rejections; at any other throw, `die` or fault before any word was
+  skipped, with the load's record and status; or with `E-CHECK-STOPPED`, status
   70 when a definition was rejected before it, else 1, where only a run it did
   not make tells what follows: a word it does not run may define a name, unless it
   is the program's `create … does>` definer, which reads only the name it makes and

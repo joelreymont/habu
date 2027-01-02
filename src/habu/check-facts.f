@@ -48,7 +48,8 @@ EXPORT CHECK:RQM
 EXPORT CHECK:STEP-SYM
 EXPORT CHECK:REC-HOME-SYM
 EXPORT CHECK:UEND
-EXPORT CHECK:EFFECT-UNKNOWN?
+EXPORT CHECK:EFF-UNTOLD?
+EXPORT CHECK:RECOVERY-STATE
 EXPORT CHECK:CHECKER-DECL-AT!
 EXPORT CHECK:CHECKER-DECL-AT-OFF
 EXPORT CHECK:CHECKER-WITH-USES
@@ -356,7 +357,7 @@ variable STATEMENT-SYM                  \ STATEMENT's word, an export's source
 : EFFECT-MEMBER ( n n -- ) {: sym:n k:n :}
    k SIG$ {: sig:str :}
    sig STR:LEN 0 > if sig s" effect" TEXT-MEMBER exit then
-   sym EFFECT-UNKNOWN? 0= if sym RENDERED-MEMBER then ;
+   sym RECOVERY-STATE EFF-UNTOLD? 0= if sym RENDERED-MEMBER then ;
 
 \ The line of held name k, whose symbol is sym. The effect is read from the
 \ symbol, as the record's text would be: a created word's may not be laid yet,

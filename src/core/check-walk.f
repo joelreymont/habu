@@ -331,8 +331,8 @@ EXPORT TFAM:TFL-VPADS
       CURSYM @ CALL-AUTHORITY
       dup CALL-REJECTED = IF drop -1 CAPREQ !  0 OK !  -1 FAILSET !  EXIT THEN
       dup CALL-RECOVERS = IF
-         \ A top-level step stops the check at the word (CHECK-RUN:UNTOLD-OF).
-         FEP@ ER.ACTIVE @ EFF-UNKNOWN =  TOP-STEP @ 0=  and IF drop USE-UNKNOWN EXIT THEN
+         \ A top-level step tells at the word (STEP-LOSES, CHECK-RUN:UNTOLD-OF).
+         FEP@ ER.ACTIVE @ EFF-UNTOLD?  TOP-STEP @ 0=  and IF drop CURSYM @ USE-UNKNOWN EXIT THEN
          RES-TRUE RECOVERY-USED!
       THEN
       CALL-PRIMS <> IF
@@ -432,9 +432,12 @@ EXPORT CHECKER-TAPE:K-MATCH
    0= IF drop K-MATCH -1 0 EVENT!  MATCH-ABANDON EXIT THEN
    MATCH-FAM-STEP ;
 
+\ The family s was not found: one a rejected declaration would have made ends the judging.
+: FAMILY-MISSED ( str -- ) NO-TYPE-OF {: lost:n :} lost 0 <> IF lost USE-UNKNOWN THEN ;
+
 : MATCH-FAM-TOK ( str str -- )
    {: t:str s:str :}
-   t s TFAM-MATCH-FAM MATCH-FAM-FOUND ;
+   t s TFAM-MATCH-FAM  dup 0= IF s FAMILY-MISSED THEN  MATCH-FAM-FOUND ;
 
 EXPORT CHECKER-TAPE:K-MATCH-END
 
@@ -519,7 +522,7 @@ EXPORT CHECKER-TAPE:K-MATCH-OF
 : CONSTRUCT-TOK ( str str -- ) {: t:str s:str :}   \ source token, folded
    CONM @ 1 = IF
       EV-OPERAND                       \ the family compiles nothing
-      t s TFAM-CONSTRUCT-FAM CONSTRUCT-FAM-FOUND EXIT
+      t s TFAM-CONSTRUCT-FAM  dup 0= IF s FAMILY-MISSED THEN  CONSTRUCT-FAM-FOUND EXIT
    THEN
    s CONSTRUCT-VARIANT ;
 
@@ -592,7 +595,9 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
 \ number's; a call's binding is made on the first ask.
 : CALL-STEP ( str nullable<n> -- ) {: s:str rec :}
    TKF TKFU @ >str SPELLED-STEP? IF EXIT THEN
-   rec CALL-IMM? IF REJECT-IMMEDIATE THEN
+   rec CALL-IMM? IF
+      TOK-SYM @ READS-LOST? IF TOK-SYM @ USE-UNKNOWN ELSE REJECT-IMMEDIATE THEN
+   THEN
    s IMM-SKIP? IF EXIT THEN
    DCUR @ RCUR @ CALL-OPEN
    0 CALL-DEAD !
@@ -859,6 +864,7 @@ private
    TSTART @ TADDR  TI @ TSTART @ -  >str QSIG-PARSE {: base:n :} 2drop {: pin:n pout:n :}
    SGBAD-FAIL!
    SIG-UNRES @ SGBAD @ 0= and IF
+      SIG-LOST 0 <>  FAILSET @ 0 <>  and IF RES-TRUE EXIT THEN
       SIG-UNRES-A @ TBASE@ - FAILB !
       FAILB @ SIG-UNRES-U @ + FAILE !
       RES-TRUE EXIT
@@ -1905,6 +1911,12 @@ variable NAMED-POLICY  \ nonzero when a word named is POLICY-SYM?
    CTLRNEW !  CTLDNEW !
    sig IF NZ-FACT ELSE 0 THEN CTLZNEW ! ;
 
+\ The body names a type a rejected declaration would have made, so nothing from there on is
+\ judged: one that had not failed before it is rejected without a record.
+: TYPE-UNKNOWN ( -- )
+   FAILSET @ 0=  TBASE@ FAILB @ + SIG-UNRES-A @ - 0 >=  or IF SIG-LOST UNKNOWN-USED ! THEN
+   SIG-UNRES-CLEAR  0 OK !  -1 FAILSET ! ;
+
 \ One walk to the verdict: the verdict, PATH-MAY? before MAY-END and whether
 \ the walk reached the verdict; a walk stopped short answers 2.
 : CHECK-JUDGE ( str -- n bool bool )
@@ -1918,6 +1930,7 @@ variable NAMED-POLICY  \ nonzero when a word named is POLICY-SYM?
    \ A definition left to the run makes only itself, so it marks its own name.
    SIG-UNRES @ SGBAD @ 0= and IF
       0 LAYOUT-XPORT !  0 BIND-HORIZON !  CK-CLOSE-CLEAR
+      SIG-LOST 0 <> IF TYPE-UNKNOWN CHECK-VERDICT RES-FALSE RES-TRUE EXIT THEN
       NMA @ NMU @ >str CHECKER-UNSEEN-NAME
       2 RES-FALSE RES-FALSE EXIT
    THEN
@@ -2922,8 +2935,11 @@ package CHECK
    RES-TRUE ;
 
 : CHECK-DOES-RUN {: bs:str ss:str ns:str :}
-   bs ss ns CLAUSE-START 0= IF 2 EXIT THEN
+   bs ss ns CLAUSE-START 0= IF
+      SIG-LOST 0 <> IF TYPE-UNKNOWN VERDICT-REJECTED ELSE VERDICT-DEFERRED THEN EXIT
+   THEN
    s" ;" CHECK-SCAN
+   SIG-LOST 0 <> IF TYPE-UNKNOWN THEN
    TORDER-SCAN-UNKNOWN @ IF WRAP-CLEAR SIG-EFF-DROP 2 EXIT THEN
    \ A clause that walked no token reads nothing through the address: under a
    \ TRUSTED: definer, its signature alone types the cell; elsewhere it stays raw.
@@ -3333,6 +3349,18 @@ variable SRC-DOES-MADE
 EXPORT SRCLOC:CURSOR
 EXPORT SRCLOC:INPUT-END
 
+\ In a check, whether the definer s was rejected, so its declaration marks nothing.
+: TARGET-REJECTED? ( str -- bool ) {: s:str :}
+   s TOP-BINDING-REC {: sym:n eff1:n ctl:n rec:nullable<n> :}
+   s rec REJECTED-AHEAD? ;
+
+\ In a check, records that a rejected declaration would have said what word s reads, when no
+\ other says it.
+: LOST-READS ( str -- ) {: s:str :}
+   s TOP-BINDING 2drop {: sym:n :}
+   sym PDECL-FIND {: cnt:n ends:str kept:bool :}
+   sym 0=  kept or 0= IF sym READS-LOST 0 PDECL-ADD THEN ;
+
 \ The effect after D's name NA NU, read as a definition head reads a signature.
 : GENR-SIG-READ ( str -- str )
    {: ns:str :}
@@ -3357,6 +3385,7 @@ TRUSTED: generates: ( -- )
    nu 0= IF ka ku GENR-NO-NAME THEN
    na nu GENR-SIG-READ
    {: sa:^ su:n :}
+   na nu >str TARGET-REJECTED? IF EXIT THEN
    na nu sa su RES-FALSE CHECKER-GENERATES
    {: sym:n rec:n :}
    rec 0= IF EXIT THEN
@@ -3875,7 +3904,7 @@ variable STEP-LOST
 variable STEP-RUNS
 }SCRATCH
 
-: STEP-ASK ( -- ) DCUR @ STEP-ROW !  0 STEP-SYM !  0 TOK-SYM ! ;
+: STEP-ASK ( -- ) 0 BELOW-TAKEN !  DCUR @ STEP-ROW !  0 STEP-SYM !  0 TOK-SYM ! ;
 
 \ The cells row holds above rest, -1 when rest is not part of it or an entry's
 \ cell count is not known here.
@@ -3906,6 +3935,14 @@ variable STEP-RUNS
    took kept + STEP-TAKEN !
    end TAG S-PUSH =  end rest =  or IF DCUR @ end CELLS-OVER ELSE -1 THEN {: left:n :}
    left 0 < IF left ELSE left kept + THEN STEP-LEFT ! ;
+
+\ After a step of a word of EFF-LOST, or one that took a cell it left, what the stack of live
+\ cells holds is not known: the step takes them all.
+: STEP-LOSES ( n -- ) {: live:n :}
+   STEP-LOST @ BELOW-TAKEN @ or 0= IF EXIT THEN
+   STEP-SYM @ EFFECT-LOST? IF -1 BELOW-LOST ! ELSE BELOW-TAKEN @ 0= IF EXIT THEN THEN
+   live STEP-TAKEN !  0 STEP-LEFT !
+   FRESH MK-ROW DCUR ! ;
 
 \ `evaluate` has no row: the text it reads steps itself, one level deeper on
 \ this segment, so the step takes its string and leaves the rest of the row as
@@ -3975,7 +4012,7 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
 \ The token's verdict as DO-TOK1 and CHECK take it: a checked step runs, as
 \ does one deferred to the run; a rejected or uncheckable one renders the
 \ diagnostic the same token gets in a body and throws the checker's rc, so the
-\ word never runs.
+\ word never runs. One that takes a cell not known (BELOW-TAKEN) is not judged.
 : TOP-JUDGE ( -- )
    EXEC-OPAQUE @ IF MD-EXEC-OPAQUE MDIAG! THEN
    CATCH-OPAQUE @ IF MD-CATCH-OPAQUE MDIAG! THEN
@@ -3984,6 +4021,7 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
    CHECK-NO-BORROW
    OK @ 0= FAILSET @ 0= and IF -1 FAILSET ! THEN
    0 USING-HOLD !
+   BELOW-TAKEN @ 0 <> IF VERDICT-CHECKED DVERD ! EXIT THEN
    TOK-SPELL-A @ TOK-SPELL-U @ >str REJECTION-STEP
    CHECK-VERDICT dup DVERD ! {: v:n :}
    v VERDICT-CHECKED =  v VERDICT-DEFERRED =  or  RCOMPILE @ 0=  and IF EXIT THEN
@@ -4131,7 +4169,7 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
    live CHECKER-TOP-LOAD
    TOP-ASKED @ IF STEP-ASK THEN
    TOK-SPELL-A @ TOK-SPELL-U @ >str [: q TOP-RUN ;] REJECTION:READING
-   TOP-ASKED @ IF STEP-TELL THEN ;
+   TOP-ASKED @ IF STEP-TELL live STEP-LOSES THEN ;
 
 : CHECKER-TOP-WORD ( str n -- )
    {: s:str live:n :}
@@ -4174,7 +4212,10 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
 \ Then the keyword's own row judges the cell it takes.
 : TOP-TAKE-STEP ( str str -- )
    {: kw:str name:str :}
-   DCUR @ ROW-CELLS 0= IF kw name TOP-EMPTY-TAKE-REJECT THEN
+   DCUR @ ROW-CELLS 0= IF
+      BELOW-LOST @ 0 <> IF TOP-BEGIN  -1 BELOW-TAKEN ! EXIT THEN
+      kw name TOP-EMPTY-TAKE-REJECT
+   THEN
    DCUR @ 1 TOP-WIDE-IN-K? IF kw name TOP-CONSTANT-REJECT THEN
    TOP-WORD-STEP ;
 

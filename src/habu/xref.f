@@ -450,6 +450,7 @@ seal-package
 package XREF
 private
 EXPORT CHECK:CHECKER-UNDEFINE
+EXPORT CHECK:UNDEFINE-LOST?
 EXPORT CHECK:REJECT-QUALIFIED
 EXPORT CHECK:DOES-COMPANION?-XT
 \ The checker overlay asks this same test of a live definer a replayed
@@ -523,6 +524,7 @@ public
 : UNDEFINE-NAME ( str -- )
    XREF-SN !
    XREF-SN @ XREF-UNDEFINE-GUARD
+   XREF-SN @ UNDEFINE-FIND 0 < if  XREF-SN @ UNDEFINE-LOST? if exit then  then
    XREF-SN @ UNDEFINE-INDEX XREF-IDX !
    XREF-SN @ CHECKER-UNDEFINE   \ guarded checker mutation completes before retirement
    XREF-IDX @ XREF-RETIRE-INDEX ;

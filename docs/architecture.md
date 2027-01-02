@@ -356,6 +356,10 @@ on one line.
   to return as its type says: text after a word that ends the process is
   checked, though the load never reads it. The checker applies the word's type
   and its outputs are unknown; a tick of an image word that acts is unknown too.
+- **A rejected declaration is one rejection.** The checker records the names it would
+  have made and the types it names, so a use of one is not reported. What a word of
+  a rejected type or storage takes and leaves is unknown, so its skip at top level
+  makes the whole stack unknown.
 - **After a word was not run, memory is unknown, so none of the program's words
   runs**, neither as a step, nor as an immediate in a body, which takes nothing
   from it, nor from a word of the engine's, such as `execute`; a value an engine

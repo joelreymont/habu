@@ -123,6 +123,20 @@ EXPORT CHECK:TOP-CONSTANT-ACTS
 EXPORT CHECK:NAME-ACTS
 EXPORT CHECK:POLICY-TICK
 EXPORT CHECK:STEP-SYM
+EXPORT CHECK:HOST-DECLARATION-SYM?
+EXPORT CHECK:LOST-CONVERTERS
+EXPORT CHECK:LOST-TYPE
+EXPORT CHECK:LOST-WORDS
+EXPORT CHECK:LOST-NAME
+EXPORT CHECK:LOST-STORAGE
+EXPORT CHECK:LOST-READS
+EXPORT CHECK:LOST-WORD
+EXPORT CHECK:UNKNOWN-USED
+EXPORT CHECK:SIG-LOST
+EXPORT CHECK:EFFECT-LOST?
+EXPORT CHECK:BELOW-TAKEN
+EXPORT CHECK:NAMES-NO-TYPE?
+EXPORT TYPE-DECL:DECL-FAMILY-NAME
 EXPORT CHECK:STEP-FACTS
 EXPORT CHECK:STEP-TAKEN
 EXPORT CHECK:STEP-LEFT
@@ -141,6 +155,8 @@ EXPORT CHECK-RUN:RAN
 EXPORT CHECK-RUN:LEFT-UNKNOWN
 EXPORT CHECK-RUN:VERDICT
 EXPORT CHECK-RUN:MAY-RUN
+EXPORT CHECK-RUN:REJECTED-DECL
+EXPORT CHECK-RUN:WITHHELD
 EXPORT CHECK-RUN:ITSELF
 EXPORT CHECK-RUN:STOP-UNTOLD
 EXPORT CHECK-RUN:MAKES
@@ -763,13 +779,132 @@ defer MAKE-NAME ( n n -- )
    cause why STEP-SKIPPED
    effect cause MAKE-NAME ;
 
+\ ---- a rejected declaration ---------------------------------------------------
+
+: SKIP-COMMENT? ( -- bool )
+   TOKEN$ COMMENT-END {: c:n :}
+   c 0= if false exit then
+   c SKIP-PAST drop true ;
+
+\ The next token, no bytes at the input's end.
+: NEXT-NAME ( -- str ) TOKEN if TOKEN$ else s" " then ;
+
+\ The same past the comments before it.
+: NEXT-CODE ( -- str )
+   begin NEXT-NAME dup STR:LEN 0<> if SKIP-COMMENT? else false then while drop repeat ;
+
+\ Whether blanks alone part the cursor from p.
+: REACHED? ( ^u8 -- bool ) {: p:^ :} CURSOR @ INPUT-END @ BLANKS-END p < 0= ;
+
+: LINE-END ( -- ^u8 ) CURSOR @ INPUT-END @ NEWLINE BYTE-PAST drop ;
+
+\ Whether the cursor's line holds no more token.
+: LINE-DONE? ( -- bool ) LINE-END REACHED? ;
+
+\ Whether s is one of the words that declare a family, and words named after it.
+: NAMES-WORDS? ( str -- bool ) {: kw:str :}
+   kw s" structure" STR:=CI  kw s" enum" STR:=CI or  kw s" sumtype" STR:=CI or ;
+
+\ Whether the clauses of a STRUCTURE after its name hold OPAQUE.
+: OPAQUE-NEXT? ( -- bool )
+   begin
+      NEXT-CODE {: s:str :}
+      s s" opaque" STR:=CI if true exit then
+      s s" policy" STR:=CI  s s" derive" STR:=CI or if NEXT-CODE drop true else false then
+   while repeat false ;
+
+\ The type s and the words a rejected declaration would have named after it.
+: FAMILY+ ( str bool -- ) {: s:str opaque:bool :}
+   s LOST-TYPE  s opaque LOST-WORDS ;
+
+\ Whether a STRUCTURE of the MUTUAL whose text starts at from declares s OPAQUE.
+: MEMBER-OPAQUE? ( ^u8 str -- bool ) {: from:^ s:str :}
+   CURSOR @ {: back:^ :}
+   from CURSOR !
+   false begin
+      NEXT-CODE {: t:str :}
+      t s" structure" STR:=CI if
+         NEXT-NAME DECL-FAMILY-NAME s STR:=CI if drop OPAQUE-NEXT? false else true then
+      else t STR:LEN 0<>  t s" ;mutual" STR:=CI 0=  and then
+   while repeat
+   back CURSOR ! ;
+
+\ The types a rejected MUTUAL lists.
+: MEMBERS-LOST ( -- )
+   CURSOR @ {: from:^ :}
+   begin
+      NEXT-CODE {: s:str :}
+      s STR:LEN 0=  s s" structure" STR:=CI or  s s" ;mutual" STR:=CI or if exit then
+      s DECL-FAMILY-NAME {: name:str :}
+      name  from name MEMBER-OPAQUE?  FAMILY+
+   again ;
+
+\ The base a DEFTYPE's line gives after its name; `n` when it gives none.
+: BASE-NAME ( -- str )
+   LINE-DONE? if s" n" exit then
+   NEXT-NAME COMMENT-END 0<> if s" n" else TOKEN$ then ;
+
+\ The type a rejected declaration of word kw reads next, and the words it would have made.
+: FAMILY-LOST ( str -- ) {: kw:str :}
+   kw s" mutual" STR:=CI if MEMBERS-LOST exit then
+   NEXT-NAME DECL-FAMILY-NAME {: s:str :}
+   kw NAMES-WORDS? if
+      s  kw s" structure" STR:=CI if OPAQUE-NEXT? else false then  FAMILY+ exit
+   then
+   s LOST-TYPE
+   kw s" deftype" STR:=CI if s BASE-NAME LOST-CONVERTERS then ;
+
+\ Tells the checker what the rejected declaration whose text starts at the cursor would have
+\ made. kw is its word's name, empty for no word of the engine.
+: DECLARED-LOST ( str n -- ) {: kw:str facts:n :}
+   facts CTL-NOMINAL and 0<> if kw FAMILY-LOST exit then
+   kw s" parses:" STR:=CI  kw s" parses-through:" STR:=CI or if NEXT-NAME LOST-READS exit then
+   kw s" generates:" STR:=CI  kw s" names:" STR:=CI or if exit then
+   NEXT-NAME {: s:str :}
+   kw STR:LEN 0<> if kw s LOST-STORAGE else s LOST-NAME then ;
+
+\ Whether a name follows the word kw on its line, or after only comments; MUTUAL alone reads
+\ past one.
+: NAMED? ( str -- bool ) {: kw:str :}
+   LINE-DONE? if false exit then
+   NEXT-NAME COMMENT-END 0=  kw s" mutual" STR:=CI or ;
+
+\ Whether the rejected declaration of word kw, whose text starts at from and which read to the
+\ cursor, left no text that may be its own and took none that may not: it has a name, blanks and
+\ comments alone end the line of the last token it read, and that is the name's line unless it
+\ declares a type, whose closer ends it: a mark with no count reads the next line's token.
+: READ-WHOLE? ( ^u8 str n -- bool ) {: from:^ kw:str facts:n :}
+   CURSOR @ {: at:^ :}
+   from CURSOR !
+   kw NAMED? 0= if false exit then
+   facts CTL-NOMINAL and 0=  LINE-END at <  and if false exit then
+   from CURSOR !
+   begin at REACHED? 0= while TOKEN drop SKIP-COMMENT? drop repeat
+   \ A cursor past at left it in a comment.
+   at CURSOR @ < if false exit then
+   LINE-END {: end:^ :}
+   begin end REACHED? 0= while
+      TOKEN drop  SKIP-COMMENT? 0= if false exit then
+   repeat true ;
+
+\ Reads on past the rejected declaration of word sym, whose text starts at from: the checker is
+\ told what it would have made. One not read whole ends the check. The token stays.
+: DECLARED-DROPPED ( ^u8 n n -- ) {: from:^ sym:n facts:n :}
+   CURSOR @ TKA-CELL ADDR@ TKL-CELL CELL@ TOKENS-CELL CELL@ {: at:^ a:^ u:n read:n :}
+   sym HOST-DECLARATION-SYM? if sym SYM-NAME$ else s" " then {: kw:str :}
+   from kw facts READ-WHOLE? 0= if EXIT-STATUS:REJECTED throw then
+   from CURSOR !
+   kw facts DECLARED-LOST
+   at CURSOR !
+   a TKA-CELL ADDR!  u TKL-CELL CELL!  read TOKENS-CELL CELL! ;
+
 \ Runs q, the step's word, and answers why it counts as not run, MAY-RUN when it
 \ does not: it threw or was rejected in LOOSE. last: no step follows its token;
 \ rest: what the reader rejects after it, as REST-AFTER answers.
 : FELL ( [ -- ] bool bool n -- n ) {: q own:bool last:bool rest:n :}
    q own last rest RUN-STEP {: rc:n why:n :}
    why MAY-RUN = if MAY-RUN exit then
-   LOOSE? if why exit then
+   why REJECTED-DECL =  LOOSE?  or if why exit then
    rc throw ;
 
 \ Runs or skips the step whose word q runs, begun with had cells, input at from;
@@ -781,6 +916,12 @@ defer MAKE-NAME ( n n -- )
    STEP-SYM @ STEP-FACTS @ {: sym:n facts:n :}
    STEP-TAKEN @ STEP-LEFT @ {: took:n left:n :}
    q own t REST-AFTER FELL {: fell:n :}
+   fell REJECTED-DECL = if
+      begin depth had took - > while ['] drop COMP:XT>N execute-floor FLOORED repeat
+      from sym facts DECLARED-DROPPED
+      depth {: kept:n :}
+      kept 0 kept RAN exit
+   then
    fell MAY-RUN <> if
       sym STEP-SYM !  facts STEP-FACTS !  took STEP-TAKEN !  left STEP-LEFT !
       from t sym fell SKIP-STEP exit
@@ -803,7 +944,7 @@ variable MOVE-PLACES
    CURSOR @ {: from:^ :}
    depth {: had:n :}
    TOP-MOVE {: w:n places:n :}
-   xt ['] drop COMP:XT>N = if
+   xt ['] drop COMP:XT>N =  BELOW-TAKEN @ 0=  and if
       xt w places MOVE-CELLS
       depth {: top:n :}
       top 0 top RAN exit
@@ -1072,7 +1213,11 @@ CAST: TICK-ACTION ( n -- [ str -- bool ] )
    SEARCH
    LOST? if [: 0 TOP-EV-TICK HOOK ;] CELL-LITERAL RUN-LITERAL else PUSH-TICK then
    STEP-SYM @ POLICY-TICK
-   STEP-SYM @ EFFECT-UNKNOWN? if TOKEN$ STEP-SYM @ ITSELF STOP-UNTOLD then
+   STEP-SYM @ EFFECT-UNKNOWN? if TOKEN$ STEP-SYM @ CAUSE-OF ITSELF STOP-UNTOLD then
+   STEP-SYM @ EFFECT-LOST? if
+      ['] drop COMP:XT>N execute-floor FLOORED
+      STEP-SYM @ CAUSE-OF ITSELF STEP-SKIPPED exit
+   then
    depth {: top:n :}
    STEP-LOST @ 0<> if top 1 - 1 STEP-SYM @ MARK exit then
    STEP-FACTS @ CTL-ACTS and 0= if exit then
@@ -2379,11 +2524,6 @@ TRUSTED: DEF-PREFIX-BIND ( -- )
 
 : SKIP-TOKENS ( n -- ) 0 ?do TOKEN drop loop ;
 
-: SKIP-COMMENT? ( -- bool )
-   TOKEN$ COMMENT-END {: c:n :}
-   c 0= if false exit then
-   c SKIP-PAST drop true ;
-
 : SKIP-GROUP ( -- )
    begin TOKEN while
       s" :}" TOKEN-IS? if exit then
@@ -2514,6 +2654,7 @@ variable CLOSED-CP
 \ multi-error run throws. One whose check certified it calls a rejected word and has
 \ its own facts; a `TRUSTED:` body's walk records none.
 : DEF-RECOVERED ( bool -- ) {: built:bool :}
+   DEF-CAPTURED-NAME WITHHELD
    M-VERDICT @ -1 = if built DEFINER-END  DEF-DROP exit then
    built 0= if TRUSTED-CELL CELL@ 0= DEF-TOLD then  DEF-DROP ;
 
@@ -2920,18 +3061,24 @@ variable QUOT-HEAD   false QUOT-HEAD !
 
 \ ---- reading on past a rejected definition -----------------------------------
 
-\ Whether a record rejected what q reads; any other throw goes on.
+\ Whether a record rejected what q reads, or an earlier one a type or word it uses, which
+\ UNKNOWN-USED then holds; any other throw goes on.
 : REJECTED? ( [ -- ] -- bool )
    REJECTION:TALLY {: q tally:n :}
+   0 UNKNOWN-USED !
    q catch {: rc:n :}
    rc 0= if false exit then
-   rc EXIT-STATUS:REJECTED =  REJECTION:TALLY tally >  and if true exit then
+   rc NAMES-NO-TYPE? if SIG-LOST UNKNOWN-USED !  true exit then
+   REJECTION:TALLY tally >  UNKNOWN-USED @ 0<> or
+   rc EXIT-STATUS:REJECTED =  and if true exit then
    rc throw ;
 
 \ Tells the checker of the open definition a record rejected, whose source was
 \ read past.
 : DEF-REJECTED ( -- )
-   DEF-CAPTURED-NAME TSIG-A-CELL ADDR@ TSIG-U-CELL CELL@ >str REJECTED-DECLARED
+   DEF-CAPTURED-NAME {: name:str :}
+   name TSIG-A-CELL ADDR@ TSIG-U-CELL CELL@ >str REJECTED-DECLARED
+   name WITHHELD
    false DEF-TOLD ;
 
 \ The token's locals and an immediate's input end are put back before the skip.
@@ -3149,6 +3296,7 @@ variable DEF-VALUE
    TOKEN$ {: kw:str :}
    [: DEF-CONSTANT-NAME ;] NAME-REJECTED? {: bad:bool :}
    kw TOKEN$ TOP-TAKE
+   BELOW-TAKEN @ 0<> if bad 0= if TOKEN$ LOST-WORD then exit then
    bad if CONSTANT-DROP exit then
    [: DEF-CONSTANT-TAIL ;] NAME-REJECTED? if CONSTANT-DROP then ;
 

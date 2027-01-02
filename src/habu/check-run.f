@@ -30,7 +30,8 @@
 \   OFF             START                        EXACT READ
 \   EXACT           a step that may run:
 \     READ            a word the program loaded, OWN             OWN-AT := count
-\                     `catch`, or a word whose
+\                     `catch`, or a word that
+\                     declares nothing and whose
 \                     type states no `renders`,
 \                     `creates` or `nominal`
 \     READ            another word               RUN
@@ -55,6 +56,13 @@
 \                                                                program's last
 \   EXACT           the step's run throws        the place it    the load's
 \                                                left
+\   EXACT           a declaration's run at RUN   the place it    the count as the
+\                   recorded a rejection         left            run left it
+\   EXACT, LOOSE    a declaration's run at RUN   the place it    the same
+\                   throws for a type whose      left
+\                   own was rejected
+\   EXACT, LOOSE    such a declaration left      ENDED           as the end of a
+\                   text that may be its own                     rejection
 \   LOOSE           the step's run throws        as a step that may not run
 \   LOOSE           the step's run at RUN        as a throw
 \                   records a rejection and
@@ -155,6 +163,10 @@
 \ written. A mark is kept by its cell's address, so an evaluated text sees its
 \ caller's; no mark lies at or above the top of the stack between steps.
 \
+\ How many cells a word of a rejected type or storage declaration takes and leaves is not
+\ known, so the skip of one drops the whole stack; a later step that takes a cell from below
+\ those left since is skipped the same way, and one that takes none is judged as ever.
+\
 \ Every routine the check compiles whose facts say it acts begins with a call
 \ of ENTERED, so a run that reaches acting code, through a cell or a hook,
 \ ends there.
@@ -184,6 +196,7 @@ private
 EXPORT BOOT:data-base
 EXPORT CHECK:TOP-ASKED
 EXPORT CHECK:ACTS-FROM
+EXPORT CHECK:UNKNOWN-USED
 EXPORT CHECK:POLICY-SYM+
 EXPORT CHECK:POLICY-SYM?
 EXPORT CHECK:POLICY-KEPT
@@ -206,6 +219,10 @@ EXPORT CHECK:CTL-ROOTS
 EXPORT CHECK:CTL-FLAGS-SYM
 EXPORT CHECK:RECOVERY-LIVE
 EXPORT CHECK:EFFECT-UNKNOWN?
+EXPORT CHECK:BELOW-LOST
+EXPORT CHECK:BELOW-TAKEN
+EXPORT CHECK:HOST-DECLARATION-SYM?
+EXPORT CHECK:NAMES-NO-TYPE?
 EXPORT CHECK:PDECL-FIND
 EXPORT CHECK:NORET-CREATES@
 EXPORT CHECK:NORET-READS@
@@ -214,6 +231,7 @@ EXPORT CHECK:HEAD-EXITS
 EXPORT CHECK:SYM-PKG$
 EXPORT CHECK:PACKAGE-NAME$
 EXPORT CHECK:SYM-SPELLING$
+EXPORT CHECK:LOST-MARK?
 EXPORT CHECK:SYM-ENTRY
 EXPORT CHECK:CHECKER-FIND-ACTIVE-SYM
 EXPORT CHECK:SYM.VIS
@@ -258,7 +276,8 @@ OFF STATE !
 \ ---- why a word acts -----------------------------------------------------------
 \ Per definition of this load that acts, its symbol and the first word it names
 \ that acts; per constant of an unknown cell, the word that left it unknown; per
-\ word a skipped definer makes, the word the skip is for.
+\ word a skipped definer makes, the word the skip is for; per definition dropped
+\ for its use of a rejected name alone, that name.
 DYNAMIC-BUFFER FROM-WORD n
 DYNAMIC-BUFFER FROM-CAUSE n
 variable FROM-N
@@ -282,6 +301,11 @@ variable FROM-CAP
    CK-CLOSED-SYM @ ACTS-FROM @ {: sym:n cause:n :}
    sym 0=  cause 0=  or if exit then
    sym cause NAMEABLE? if sym cause FROM+ then ;
+
+\ The definition s was dropped: the word or type not known that it uses, if any, is why.
+: WITHHELD ( str -- ) {: s:str :}
+   UNKNOWN-USED @ {: cause:n :}
+   cause 0<> if  s CHECKER-RECORD-SYM?  cause FROM+ then ;
 
 \ The word that acts which sym reaches: a word only names older ones, so each
 \ pair is sought below the last.
@@ -376,6 +400,7 @@ variable MARKS-CAP
 4 constant REJECTS       \ its run recorded a rejection and returned
 5 constant ENTERS        \ its run entered the word, which acts (ENTERED)
 6 constant THREW         \ its run threw
+7 constant REJECTED-DECL \ it declares, and a record rejected the declaration
 
 \ Whether the run of word sym with facts reads no text: false when only its run
 \ tells, as for a word declared `parses:`, whose count its body need not keep.
@@ -469,6 +494,7 @@ variable LOOSE-SYM       \ the word whose skip left EXACT
    STEP-SYM @ {: sym:n :}
    STEP-LOST @ 0<> if sym CAUSE-OF ITSELF exit then
    STEP-FACTS @ CTL-ACTS and 0<> if sym CAUSE-OF ITSELF exit then
+   BELOW-TAKEN @ 0<> if LOOSE-SYM @ UNKNOWN exit then
    had STEP-TAKEN @ - STEP-TAKEN @ MARKED if UNKNOWN exit then
    drop
    own LOOSE? and if LOOSE-SYM @ EARLIER exit then
@@ -541,7 +567,9 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
 
 : SAY-WORD ( n -- ) {: sym:n :}
    96 REJECTION:EMIT1
-   sym SYM-PKG$ STR:LEN 0<> if sym SYM-PKG$ PACKAGE-NAME$ SAY  s" :" SAY then
+   sym SYM-PKG$ STR:LEN 0<>  sym LOST-MARK? 0=  and if
+      sym SYM-PKG$ PACKAGE-NAME$ SAY  s" :" SAY
+   then
    sym SYM-SPELLING$ SAY
    96 REJECTION:EMIT1 ;
 
@@ -681,6 +709,15 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    rc EXIT-STATUS:REJECTED =  COUNTED start > and if 1 else 0 then {: thrown:n :}
    REJECTION:TALLY start - thrown - MULTI-ERR-BASE ! ;
 
+\ Whether the step's word is a declaration that leaves no cell: the engine's, or a definer
+\ whose type states no read past the name it makes.
+: DECLARES? ( -- bool )
+   STEP-LEFT @ 0<> if false exit then
+   STEP-SYM @ {: sym:n :}
+   sym HOST-DECLARATION-SYM? if true exit then
+   STEP-FACTS @ CTL-CREATES CTL-RENDERS or CTL-READS-MORE or and CTL-CREATES =
+   sym NORET-READS@ 2 <  and ;
+
 \ Runs q, the step's word; own: the program loaded it; last: no step follows; rest:
 \ what the reader rejects after it, as RUN-REST. Answers its throw and verdict.
 : RUN-STEP ( [ -- ] bool bool n -- n n ) {: q own:bool last:bool rest:n :}
@@ -705,7 +742,8 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    counts  own STEP-RUNS @ 0<> or  and  UNTOLD$ STR:LEN 0<> and if
       UNTOLD$ RUN-UNTOLD !  step UNTOLD-TOKEN !
    then
-   own  STEP-FACTS @ DEFINES and 0=  or  LOOSE? 0=  and {: mine:bool :}
+   DECLARES? {: declares:bool :}
+   own  STEP-FACTS @ DEFINES and 0=  declares 0=  and  or  LOOSE? 0=  and {: mine:bool :}
    back ALONE? mine or if OWN else RUN then {: at:n :}
    back ALONE? 0=  mine and if start OWN-AT ! then
    0 DROPPED !
@@ -722,6 +760,8 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    outer DROPPED !
    kept 0=  REJECTION:CARRIED? 0=  and if 0 CODE-U ! then
    rc 0=  at RUN =  and  kept 0<> and if EXIT-STATUS:REJECTED REJECTS exit then
+   rc 0=  rc EXIT-STATUS:REJECTED =  or  LOOSE? 0=  and  COUNTED start >  and {: told:bool :}
+   at RUN =  declares and  told rc NAMES-NO-TYPE? or  and if rc REJECTED-DECL exit then
    rc  rc 0= if MAY-RUN else THREW then ;
 
 \ Runs q, the immediate the token t names inside a definition, as the running
@@ -746,6 +786,8 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    STATE @  back ALONE? if OWN-READ else READ then  GO
    own SOURCE-IN {: files:n floor:n said:str :}
    q catch {: rc:n :}
+   \ No source starts on a stack not known, and its end gives the loader's back.
+   0 BELOW-LOST !
    files floor said own SOURCE-OUT
    outer OWN-TEXT !
    STATE @ back GO

@@ -1309,6 +1309,7 @@ EXPORT CHECK:UNSEEN-COVERS?
 
 EXPORT CHECK:CHECKER-TYPE-MARK
 EXPORT CHECK:CHECKER-UNSEEN-MARK-IN
+EXPORT CHECK:FAMILY-HOME
 
 public
 
@@ -1316,12 +1317,7 @@ public
 \ mark in the declaring scope, the unseen mark where its words land.
 : LEFT-MARK ( str bool -- ) {: ns:str opaque:bool :}
    ns CHECKER-TYPE-MARK
-   TFAM-ACTIVE-PKG$ {: ps:str :}
-   opaque  TDECL-VIS CHECKER-PACKAGE-PUBLIC <>  or IF
-      ps STR:LEN 0= IF EXIT THEN
-      ps SYM-PRIVATE CHECKER-UNSEEN-MARK-IN EXIT
-   THEN
-   ps ns HOLDER$ SYM-PUBLIC CHECKER-UNSEEN-MARK-IN ;
+   ns opaque FAMILY-HOME CHECKER-UNSEEN-MARK-IN ;
 
 private
 

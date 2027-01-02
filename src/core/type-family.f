@@ -220,6 +220,12 @@ EXPORT CHECK:CHECKER-PKG-SYM
 EXPORT CHECK:CHECKER-PKG-SYM?
 EXPORT CHECK:CHECKER-SYM-IDENTITY
 EXPORT CHECK:CHECKER-TYPE-MARK-COVERS?
+EXPORT CHECK:RECOVERED
+EXPORT CHECK:TYPE-HELD?-XT
+EXPORT CHECK:LOST-TYPE-OF
+EXPORT CHECK:NO-TYPE-OF
+EXPORT CHECK:FAMILY-RANK
+EXPORT CHECK:RB-USED
 EXPORT CHECK:CHECKER-USING$
 EXPORT CHECK:CHECKER-USING-N
 EXPORT CHECK:CK-REC-WID
@@ -4123,6 +4129,12 @@ variable TFQ-COLON
    ns TFQ-SPLIT? 0= IF 0 RES-FALSE EXIT THEN
    ps TFAM-EXACT-IN SR-FOUND = ;
 
+\ Whether a rejected declaration hides the family id, or the ambiguous one, that the bare
+\ ns names in package ps.
+: TFAM-LOST? ( str str n n -- bool ) {: ps:str ns:str id:n sr:n :}
+   sr SR-ABSENT = IF RES-FALSE EXIT THEN
+   ns  sr SR-FOUND = IF id TFAM-PKG$ ps FAMILY-RANK ELSE RB-USED THEN  LOST-TYPE-OF 0 <> ;
+
 \ The family source token ns names in package ps and how it resolved.
 : TFAM-SCOPE-RESOLVE ( str str -- n n )
    {: ps:str ns:str :}
@@ -4132,9 +4144,11 @@ variable TFQ-COLON
       TFAM-QUAL-RESOLVE EXIT
    THEN
    [: ps ns TFAM-RESOLVE ;] catch {: id flag rc:n :}
-   rc 0= IF id flag IF SR-FOUND ELSE SR-ABSENT THEN EXIT THEN
-   rc E-TFAM-AMBIG = IF 0 SR-AMBIG EXIT THEN
-   rc throw ;
+   rc 0=  rc E-TFAM-AMBIG =  or 0= IF rc throw THEN
+   rc 0= IF id  flag IF SR-FOUND ELSE SR-ABSENT THEN ELSE 0 SR-AMBIG THEN
+   RECOVERED @ 0= IF EXIT THEN
+   {: fam:n sr:n :}
+   ps ns fam sr TFAM-LOST? IF 0 SR-ABSENT ELSE fam sr THEN ;
 
 \ The require check of source token t, which names family id.
 : TFAM-REQUIRE-CK ( str n -- ) {: t:str id:n :}
@@ -4168,6 +4182,7 @@ variable TFQ-COLON
 \ malformed qualifier or a noncanonical family tail is not an absent
 \ declaration a quiet producer may explain.
 : TFAM-MAY-ARRIVE? ( str -- bool ) {: s:str :}
+   s NO-TYPE-OF 0 <> IF RES-TRUE EXIT THEN
    SIG-SCOPE$ s TFAM-SIG-RESOLVE nip {: sr:n :}
    sr SR-AMBIG =  sr SR-HIDDEN = or IF RES-FALSE EXIT THEN
    s TFQ-SPLIT? IF TFQ-TA @ TFQ-TU @ >str TF-CANON?
@@ -5559,6 +5574,7 @@ TFAM-BARE-MASK-INSTALL
    [: TFAM-CLAIMED? ;] is TFAM-CLAIMED?-XT
    \ The constructor checks answer from the records read: a linked family is read first.
    [: READ-PENDING TFAM-CTOR-OWNER ;]   is CTOR-OWNER-XT    \ package reopen
+   [: TFAM-SCOPE-RESOLVE nip SR-FOUND = ;] is TYPE-HELD?-XT
    [: READ-PENDING TFAM-CTOR-WORD? ;]   is CTOR-WORD?-XT    \ generated-word undefine
    \ A name with no package part extends no package, so it reads nothing.
    [: dup TF-CW-SPLIT? IF READ-PENDING TFAM-CTOR-EXTEND? ELSE drop RES-FALSE THEN ;]
