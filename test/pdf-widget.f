@@ -120,7 +120,19 @@ TYPED-VARIABLE CONFIG PROP:config
    a [: BLANK-PAGE ;] RUN-DOC
    s" " acro s" /Ff 12587008 /AA << /K << /S /JavaScript /JS (1) >> >>" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
    a [: BLANK-PAGE ;] RUN-DOC
-   [: s" " acro s" /Ff 8388608 /AA << /F << /S /JavaScript /JS (1) >> >>" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
+   s" " acro s" /Ff 8388608 /AA << /C << /S /JavaScript /JS (1) >> /D << /S /JavaScript /JS (1) >> /F << /S /JavaScript /JS (1) >> /K << /S /JavaScript /JS (1) >> >>" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
+   a [: STYLE-BLANK ;] RUN-DOC
+   s" " acro s" /AA << /C << /S /JavaScript /JS (1) >> >>" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
+   a [: STYLE-BLANK ;] RUN-DOC
+   [: s" " acro s" /AA << /Unknown << /S /JavaScript /JS (1) >> >>" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
+      a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" " acro s" /AA << /F (malformed) >>" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
+      a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" " acro s" /DV (Default) /AA << /F << /S /JavaScript /JS (1) >> >>" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
+      a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" " acro s" /V () /AA << /F << /S /JavaScript /JS (1) >> >>" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
+      a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" " s" /NeedAppearances true " s" /AA << /C << /S /JavaScript /JS (1) >> >>" s" " s" " s" [50 60 150 80]" s" " s" " false a PDF-FIXTURE:WIDGET-PAIR
       a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" " acro s" /Ff 8388608 /V (Field value) /AA << /K << /S /JavaScript /JS (1) >> >>" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
       a [: GENERATED-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
