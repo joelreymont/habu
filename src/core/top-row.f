@@ -13,6 +13,7 @@ using REG
 using NUMBER
 using NAV
 using TOKBUF
+using REC
 
 : TR-PUSHED ( n -- n ) {: cls:n :}
    cls TOP-EV-WORD = IF 0 EXIT THEN
@@ -65,6 +66,7 @@ using TOKBUF
    data-base STACK-ABI:BASE-CELL + @ CHECKER-TOP-SEGMENT
    depth CHECKER-TOP-MOVE ;
 
+;using
 ;using
 ;using
 ;using
