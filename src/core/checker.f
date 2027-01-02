@@ -23075,6 +23075,24 @@ variable TOK-LIVE-REC
 variable TOK-DEAD
 variable TOK-PEND-IX   variable TOK-PEND-OFF
 variable TOK-SEEDED
+;using
+;using
+;using
+;using
+;using
+;using
+;using
+;using
+package WINDOW
+using QUOT
+using BASE
+using TERM
+using REG
+using NUMBER
+using NAV
+using TOKBUF
+using REC
+public
 variable BWIN-HIT
 SCRATCH{
 OPTION-CELL TOK-REC
@@ -23475,6 +23493,40 @@ variable MWIN-KIND                   \ CW-MATCH-CELLS, or CW-PAD-PEND for a PADQ
    k PADQ-AT 2 cells + @ {: off:n :}
    off TADDR  TBLEN @ off -  >str FIRST-TOKEN  RF-REASON PIN-REJECTED! ;
 
+: REC-RESET ( -- )
+   0 REC-IX !  -1 REC-ON !
+   CWIN-RESET  MWIN-RESET  BWIN-RESET ;
+private
+;package
+using WINDOW
+using QUOT
+using QUOT
+using BASE
+using TERM
+using REG
+using NUMBER
+using NAV
+using TOKBUF
+using REC
+EXPORT WINDOW:CW-MEMBER-OFFSET
+EXPORT WINDOW:CW-MEMBER-SPAN
+EXPORT WINDOW:CW-MEMBER-STRIDE
+EXPORT WINDOW:CWIN-ADD
+EXPORT WINDOW:MWIN-CELLS!
+EXPORT WINDOW:CWIN-CELLS
+EXPORT WINDOW:CWIN-MATCH-PAYLOAD
+EXPORT WINDOW:REC-RESET
+EXPORT WINDOW:EFFECT-FIELD-SPAN
+EXPORT WINDOW:EFFECT-INIT-LAYOUT
+EXPORT WINDOW:EFFECT-MEMBER-OFFSET
+EXPORT WINDOW:EFFECT-MEMBER-SPAN
+EXPORT WINDOW:EFFECT-MEMBER-STRIDE
+EXPORT WINDOW:PADQ-ADD
+EXPORT WINDOW:PADQ-AT
+EXPORT WINDOW:PADQ-N
+EXPORT WINDOW:PADQ-PIN
+EXPORT WINDOW:TOK-REC
+
 \ ---- what the source tape says each token was ---------------------------------
 \ The checker records each fact where it judges the token, and no codegen
 \ reads a checker internal.
@@ -23521,6 +23573,7 @@ package CHECKER-TAPE
 
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -23574,9 +23627,6 @@ EXPORT CHECKER-TAPE:K-OPERAND
 
 \ ---- the recording unit's lifecycle ------------------------------------------
 \ The entries outlive the unit: the consumer reads them after it closes.
-: REC-RESET ( -- )
-   0 REC-IX !  -1 REC-ON !
-   CWIN-RESET  MWIN-RESET  BWIN-RESET ;
 
 \ The tape's ordinal and the ends of its call and bound windows, which a walk
 \ of the body appends to; a walk again from REC-CUT files from the same ordinal.
@@ -23655,6 +23705,7 @@ EXPORT CHECKER-TAPE:K-OPERAND
 ;using
 ;using
 ;using
+;using
 ;package
 \ Rejects the record name s, placed at token AT: a name given as a
 \ string, as `define-word`'s, is not the token the load stands on.
@@ -23675,6 +23726,7 @@ private
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -24019,6 +24071,7 @@ variable LBUF-INFO-W
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-LBUF
 EXPORT CHECK:CHECKER-LBUF-EXTENT?
@@ -24060,6 +24113,7 @@ EXPORT CHECKER-OVERLAY:VALUE
    ns s STG-COUNT-WORD CHECKER-STORAGE-REJECT RES-FALSE ;
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -24727,8 +24781,10 @@ RECORD-LINK-HOOKS
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -25529,6 +25585,7 @@ variable NO-ACTS
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-EFFECT-AUTHORITY
 private
@@ -25563,6 +25620,7 @@ EXPORT CHECKER-OVERLAY:PUBLISH-SYM
 INSTALL
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -26230,8 +26288,10 @@ EXPORT CHECKER-OVERLAY:CARRIES?
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -27419,6 +27479,7 @@ defer NAMED-OPERAND-XT ( -- )
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-ITEMS
 EXPORT BOOT:data-base
@@ -27452,6 +27513,7 @@ EXPORT CHECKER-RESOLVE:REC-AT
    NULLABLE:NONE ;
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -31652,8 +31714,10 @@ private
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -31884,8 +31948,10 @@ EXPORT CHECKER-OVERLAY:RETIRE
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -31916,8 +31982,10 @@ variable OPERANDS-SPENT
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -32342,6 +32410,7 @@ defer VIS-VISIT ( str n n n -- )
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 EXPORT CHECK:CUR-OWNED
@@ -32359,6 +32428,7 @@ EXPORT CHECK:VIS-ENUM
    VIS-ENUM ;
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -33461,6 +33531,7 @@ variable SD-FLOOR   0 SD-FLOOR !   \ the least id derived: a quotation literal's
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-TAPE
 private
@@ -33580,6 +33651,7 @@ EXPORT CHECK:TKF
 
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -33846,6 +33918,7 @@ variable CUR-OPEN   variable CUR-PSIG
 
 \ The `cast:` or `linear:` declaration being certified and the token its
 \ rejection names.
+;using
 ;using
 ;using
 ;using

@@ -6,6 +6,7 @@
 $100 constant GENR-SIG-CAP
 
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -1338,6 +1339,7 @@ EXPORT REJECTION:TOKEN-LEN
 ;using
 ;using
 ;using
+;using
 package CAST-ERROR
 using BASE
 using TERM
@@ -1413,6 +1415,7 @@ public
 ;using
 ;using
 ;package
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -2447,6 +2450,7 @@ EXPORT CHECK:RBF-TOP
 
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -2521,8 +2525,10 @@ EXPORT CHECKER-OVERLAY:OPEN?
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -2618,6 +2624,7 @@ CAST: >OWN-RUN ( n -- [ str n -- n nominal ] )
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-PREFIX
 EXPORT CHECK:CHECK-SCAN
@@ -2650,6 +2657,7 @@ EXPORT CHECK:WRITE-WINDOW-CK
 
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -2773,8 +2781,10 @@ EXPORT CHECKER-EFFECT-AUTHORITY:SCAN
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -2823,6 +2833,7 @@ variable CD-DOUT-CELLS
 
 \ Certifies `cast:` and `linear:` for both front ends, the engine's reader
 \ keyword and verify-source's pre-pass.
+;using
 ;using
 ;using
 ;using
@@ -2958,6 +2969,7 @@ public
 ;using
 ;using
 ;package
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -2981,6 +2993,7 @@ using PREFLIGHT
 ;using
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -3852,8 +3865,10 @@ NULL-PTR TOP-LEFT-A !  0 TOP-LEFT-U !
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -4562,11 +4577,13 @@ variable TOP-MOVE-PLACES
 ;using
 ;using
 ;using
+;using
 ;package
 
 \ Emitted code calls REC-WIDE-PUBLISH through its owner-record field.
 
 package CHECK
+using WINDOW
 using QUOT
 using BASE
 using TERM
@@ -5050,6 +5067,7 @@ FACTS-READ-INSTALL
 : PRIMS-END ( -- )
    SYM-N @ BUILD-SYM-END !
    NORET-AXIOMS ;
+;using
 ;using
 ;using
 ;using
