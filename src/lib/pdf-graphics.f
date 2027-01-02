@@ -184,7 +184,9 @@ public
    p idx BLOCK / READ-BLOCK p PATH-NEAR @ idx BLOCK mod VEC:AT ;
 : CLIP ( ^path -- n ) PATH-CLIP @ ;
 private
-: NEED-CURRENT ( ^path -- ) PATH-CURRENT @ 0= if PDF:E-SYNTAX throw then ;
+\ Whether the path has no current point. A line, a curve or a close is passed
+\ over there, as Poppler passes over it.
+: NOWHERE? ( ^path -- bool ) PATH-CURRENT @ 0= ;
 : ADD ( element ^path -- )
    {: p:^ :} p PATH-PARTS @ VEC:COUNT BLOCK = if p FILE-BLOCK then p PATH-PARTS @ VEC:PUSH ! ;
 : AT! ( r r ^path -- )
@@ -194,13 +196,13 @@ private
    construct segment move x y 0.0 0.0 0.0 0.0 PDF--GRAPHICS-ELEMENT:MAKE p ADD
    x y p AT! x p PATH-SX ! y p PATH-SY ! ;
 : LINE ( r r ^path -- )
-   {: x:r y:r p:^ :} p NEED-CURRENT
+   {: x:r y:r p:^ :} p NOWHERE? if exit then
    construct segment line x y 0.0 0.0 0.0 0.0 PDF--GRAPHICS-ELEMENT:MAKE p ADD x y p AT! ;
 : CURVE ( r r r r r r ^path -- )
-   {: x1:r y1:r x2:r y2:r x3:r y3:r p:^ :} p NEED-CURRENT
+   {: x1:r y1:r x2:r y2:r x3:r y3:r p:^ :} p NOWHERE? if exit then
    construct segment cubic x1 y1 x2 y2 x3 y3 PDF--GRAPHICS-ELEMENT:MAKE p ADD x3 y3 p AT! ;
 : CLOSE-PATH ( ^path -- )
-   {: p:^ :} p NEED-CURRENT
+   {: p:^ :} p NOWHERE? if exit then
    construct segment close 0.0 0.0 0.0 0.0 0.0 0.0 PDF--GRAPHICS-ELEMENT:MAKE p ADD
    p PATH-SX @ p PATH-SY @ p AT! ;
 : CLEAR ( ^path -- )
@@ -245,7 +247,7 @@ public
    op s" m" STR:= if o 2 COUNT= o 0 m PT p START true exit then
    op s" l" STR:= if o 2 COUNT= o 0 m PT p LINE true exit then
    op s" c" STR:= if o 6 COUNT= o 0 m PT o 2 m PT o 4 m PT p CURVE true exit then
-   op s" v" STR:= if o 4 COUNT= p NEED-CURRENT p PATH-CX @ p PATH-CY @ o 0 m PT o 2 m PT p CURVE true exit then
+   op s" v" STR:= if o 4 COUNT= p PATH-CX @ p PATH-CY @ o 0 m PT o 2 m PT p CURVE true exit then
    op s" y" STR:= if o 4 COUNT= o 0 m PT o 2 m PT o 2 m PT p CURVE true exit then
    op s" h" STR:= if o 0 COUNT= p CLOSE-PATH true exit then
    op s" re" STR:= if o m p RECT true exit then
