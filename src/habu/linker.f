@@ -5454,7 +5454,7 @@ EXPORT CHECK:DROP-FACTS
    ;MATCH ;
 
 \ Owned entry r's record, published as MAKE-DEF publishes a definition's, with the code, immediate and
-\ wide bits of hb's record, the bits alias-record keeps.
+\ wide bits of hb's record, the bits alias-record keeps beside the value or address stamp.
 : MAKE-OWNED ( n -- )
    {: r:n :}
    r 0 OWNED@ XREF-REC {: src:^ :}

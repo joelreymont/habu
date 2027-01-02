@@ -3777,10 +3777,11 @@ $3A constant NAME-COLON                \ a qualified name's separator
    RAX WIDN-CELL CELL!,
    DICT-CHANGED, ;
 
-\ alias-record: record NDICT with the source's [0], [8] and IMM, WIDE, TARGET, COPY and immutable VAL
-\ bits; a namespace, retired or DNAME-INT source is rejected, whose alias would run an internal body.
+\ alias-record: record NDICT with the source's [0], [8] and IMM, WIDE, TARGET, COPY and the
+\ VAL or ADDR stamp; a namespace, retired or DNAME-INT source is rejected, whose alias would run an internal body.
+\ ADDR travels with the stamp: a mention of the alias folds the data address, as a mention of the source does.
 : ALIAS-RECORD-BODY ( -- )
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: prot:label done:label notval:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: prot:label done:label notval:label notaddr:label :}
    s" alias-record" TASK-GUARD,
    OVERLAY-GUARD,
    FRAME-OPEN,
@@ -3811,7 +3812,11 @@ $3A constant NAME-COLON                \ a qualified name's separator
    RCX DKIND:MASK IMM64,  RAX RCX ASM-SINK ENC-AND-RR
    RCX DKIND:VAL IMM64,  RAX RCX ASM-SINK ENC-CMP-RR  C-NE notval JCC,
       RCX RDI REC-FLAGS MEM-OFF ASM-SINK ENC-OR-MR
+      notaddr JMP,
    notval X64CODE:LBL,
+   RCX DKIND:ADDR IMM64,  RAX RCX ASM-SINK ENC-CMP-RR  C-NE notaddr JCC,
+      RCX RDI REC-FLAGS MEM-OFF ASM-SINK ENC-OR-MR
+   notaddr X64CODE:LBL,
    RAX RSP DW-WID MOV-LOAD,  RAX RDI REC-WID MOV-STORE,
    PUBLISH-RECORD,
    FRAME-CLOSE,
@@ -4378,7 +4383,7 @@ JMP-BYTES 1+ constant PATCH-SLOT       \ the jump and the return
 
 \ Clear the DKIND of the record LASTC-CELL names and of every record that
 \ shares its body: the twin of habu2.f DOESPATCH CLEAR-KIND. An alias
-\ (alias-record) copies its source's [0] and DKIND:VAL, so the patch falsifies
+\ (alias-record) copies its source's [0] and DKIND:VAL or DKIND:ADDR, so the patch falsifies
 \ its stamp too. An alias is newer than its source, so the scan walks the
 \ records above LASTC, in every wordlist, and only when LASTC had a stamp. Each
 \ match is written through its alias.

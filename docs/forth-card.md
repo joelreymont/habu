@@ -125,7 +125,8 @@ public
   top-level package of that name is defined, any case; it changes no search
   order and runs on any task, seeing the packages defined before it started.
 - `EXPORT NAME` in a public section re-exports an existing word under its own
-  tail: same xt, same effect, no body. `EXPORT PKG:NAME` also takes a private
+  tail: same xt, same effect, no body. A constant or variable keeps its stamp,
+  so a mention of the alias folds as a mention of the source does. `EXPORT PKG:NAME` also takes a private
   `NAME` of a package that is not sealed (`E-SEALED-PACKAGE` once sealed),
   an engine-owned primitive such as `BOOT:data-base` included; a global
   primitive (`dup`) is `E-EXPORT-PRIM`. A bare `NAME` only a `using` brings

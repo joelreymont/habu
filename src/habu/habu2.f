@@ -558,8 +558,8 @@ package DOESPATCH
 \ Clear the kind of the patched record x11 and of every record that shares its
 \ body. The body is a clause now, not a push or cell definer, so no record whose
 \ code pointer [0] is that body may keep a stamp: an `EXPORT` alias copies its
-\ target's code pointer and DKIND:VAL, and a stale VAL folds the alias into the
-\ value it pushed when it was folded. An alias is made of an existing word, so
+\ target's code pointer and DKIND:VAL or DKIND:ADDR, and a stale stamp folds the alias into the
+\ value or address it pushed when it was folded. An alias is made of an existing word, so
 \ every one is newer than its target, and the scan walks only the records above
 \ x11, in every wordlist. A record with no stamp has no alias with one, so it
 \ scans nothing. Each match is rewritten through the alias. Clobbers x0, x5, x10
@@ -999,7 +999,7 @@ variable LREPLAYTRAP
 
 \ alias-record ( ^u8 n n n -- ) name, source index, wid
 : ALIAS-RECORD ( -- )
-   LBL LBL LBL LBL {: bad prot notval done :}
+   LBL LBL LBL LBL LBL {: bad prot notval notaddr done :}
    s" E-TASK-COMPILE" s" alias-record" B-TASK-GUARD
    OVERLAY-EMIT:GUARD,
    2 G-POP  4 G-POP  1 G-POP  0 G-POP                 \ x2 = the wid, x4 = the source, x1/x0 = the name
@@ -1025,8 +1025,12 @@ variable LREPLAYTRAP
    15 DNAME-IMM DNAME-WIDE or DNAME-TARGET or DNAME-COPY or DNAME-UNITS or LIT64,  14 16 15 AND,
    15 DKIND:MASK LIT64,  16 16 15 AND,
    15 DKIND:VAL LIT64,  16 15 CMP,  C-NE notval BCOND,
-      14 14 15 ORR,                                    \ only an immutable value keeps its fixed kind
+      14 14 15 ORR,                                    \ an immutable value keeps its fixed kind
+      notaddr B,
    notval LBL,
+   15 DKIND:ADDR LIT64,  16 15 CMP,  C-NE notaddr BCOND,
+      14 14 15 ORR,                                    \ a data word's alias folds the same address
+   notaddr LBL,
    15 9 16 LDR,  15 15 14 ORR,  15 11 16 STR,
    3 11 40 STR,
    PUBLISH,
