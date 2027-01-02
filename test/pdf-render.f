@@ -1026,10 +1026,31 @@ EXPORT FONT:FONT>N
    s" 1 begincodespacerange <0000><FFFF> endcodespacerange 2 beginbfchar <0041><0041> <0002><0042> endbfchar" a UNHELD-COMPOSITE
    s" BT /F1 40 Tf 20 100 Td (AB) Tj ET" s" /Helvetica" a NAMED-STANDARD T$=
    [: s" 1 begincodespacerange <0000><FFFF> endcodespacerange 2 beginbfchar <0041><0041> <0002><4E2D> endbfchar" a UNHELD-COMPOSITE drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
+: TYPE3-A$ ( -- str ) s" 500 0 0 0 400 600 d1 0 0 400 600 re f" ;
+: TYPE3-B$ ( -- str ) s" 650 0 100 0 500 650 d1 q 1 0 0 1 100 0 cm 0 0 m 400 0 l 200 650 l h f Q" ;
+\ A document whose font has lost its ToUnicode: each text and its glyph.
+: UNTOLD ( ^VEC:vector<u8> str r ^ARENA:arena -- )
+   {: doc:^ expected:str width:r a:^ :}
+   doc VEC:BYTES s" /ToUnicode" s" /NoUnicode" PDF-FIXTURE:RENAME
+   doc VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a expected width STANDARD-PAGE ;] PDF:PAGES-EACH 1 T= ;
+: UNTOLD-CASES ( ^ARENA:arena -- )
+   {: a:^ :} s" a font without ToUnicode" T-LABEL
+   s" BT /F1 40 Tf 20 20 Td (A) Tj 50 0 Td (B) Tj 50 0 Td (A) Tj ET" TYPE3-A$ TYPE3-B$ s" [0.001 0 0 0.001 0 0]" s" [0 0 500 650]"
+   a PDF-FIXTURE:TYPE3-DOCUMENT s" ABA" 20.0 a UNTOLD
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: font:^ :} FONT$ font FS:READ-FILE+ TTRUE
+   \ The Mac table finds a symbolic font's glyphs, its Unicode one their letters.
+   font VEC:BYTES 4 s" /WinAnsiEncoding" s" BT /F1 40 Tf 20 40 Td (A) Tj 50 0 Td (.) Tj 50 0 Td <8E> Tj ET" s" " a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT
+   s" A.é" 20.0 a UNTOLD
+   s" BT /F1 40 Tf 20 40 Td <0001> Tj 50 0 Td <0002> Tj 50 0 Td <0001> Tj ET" font VEC:BYTES S\" \x00\x00\x00\x24\x00\x25" 2 a PDF-FIXTURE:CID-GEOMETRY-CONTENT
+   s" ABA" 20.0 a UNTOLD
+   \ Where no list knows a glyph's name, the font's Unicode table tells its letter.
+   s" BT /F1 40 Tf 20 40 Td (A) Tj 50 0 Td (B) Tj 50 0 Td (A) Tj ET" {: body:str :}
+   font VEC:BYTES 4 s" << /Differences [65 /g36] >>" body s" " a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT s" ABA" 20.0 a UNTOLD ;
 : STANDARD-CASES ( ^ARENA:arena -- )
    {: a:^ :}
    a POSTSCRIPT-RENDER a EMBEDDED-RENDER a SHARED-STANDARD a DIFF-SHARED a MAC-SHARED a ESCAPED-FONTS a UNMAPPED-RENDER a ABSENT-CASES
-   [: a STAND-IN-CASES ;] T-CASE
+   [: a STAND-IN-CASES ;] T-CASE [: a UNTOLD-CASES ;] T-CASE
    s" BT /F1 20 Tf 20 20 Td <DB> Tj 35 0 Td <8E> Tj 30 0 Td <80> Tj ET"
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /MacRomanEncoding >>"
    S" ¤éÄ" 11.12 a STANDARD-CASE
@@ -1409,8 +1430,6 @@ EXPORT FONT:FONT>N
    3 5 9 2 true false SCALED
    [: 2 2 5 3 false false -1 a SCALED-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
    [: 5 3 2 2 true true 1 a SCALED-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
-: TYPE3-A$ ( -- str ) s" 500 0 0 0 400 600 d1 0 0 400 600 re f" ;
-: TYPE3-B$ ( -- str ) s" 650 0 100 0 500 650 d1 q 1 0 0 1 100 0 cm 0 0 m 400 0 l 200 650 l h f Q" ;
 : TYPE3-DOC ( str str ^ARENA:arena -- ^PDF:index )
    {: body:str first:str a:^ :}
    body first TYPE3-B$ s" [0.001 0 0 0.001 0 0]" s" [0 0 500 650]" a PDF-FIXTURE:TYPE3-DOCUMENT VEC:BYTES a PDF:INDEX ;

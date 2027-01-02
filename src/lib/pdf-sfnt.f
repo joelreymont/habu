@@ -121,4 +121,32 @@ public
       12 of tab code GLYPH12 endof
       PDF:E-STREAM-FORM throw
    endcase ;
+private
+\ Whether a code tells a letter: no control and none of private use.
+: LETTER? ( n -- bool )
+   {: code:n :}
+   code 32 >= code 127 < code 159 > or and code $E000 < code $F8FF > or and ;
+: LETTER4 ( str n n -- n )
+   {: tab:str segment:n gid:n :}
+   tab 6 U16 2 / {: n:n :} segment 2 * {: at:n :}
+   tab 14 at + U16 {: end:n :} tab 16 n 2 * + at + U16 {: start:n :}
+   tab 16 n 6 * + at + U16 0= if
+      gid tab 16 n 4 * + at + S16 - 65535 and {: code:n :}
+      code start >= code end <= and code LETTER? and if code else -1 then exit
+   then
+   end 1+ start ?do i LETTER? if
+      tab i GLYPH gid = if i unloop exit then then loop -1 ;
+: LETTER12 ( str n n -- n )
+   {: tab:str group:n gid:n :} 16 group 12 * + {: at:n :}
+   gid tab at 8 + U32 - {: offset:n :} tab at U32 offset + {: code:n :}
+   offset 0 >= code tab at 4 + U32 <= and code LETTER? and if code else -1 then ;
+\ The lowest letter a subtable gives a glyph, or -1: the glyph's text where the
+\ subtable is one of Unicode.
+: LETTER-OF ( str n -- n )
+   {: tab:str gid:n :} tab STR:LEN 0= gid 0 <= or if -1 exit then
+   tab 0 U16 {: form:n :}
+   form 4 = if tab 6 U16 2 / 0 ?do tab i gid LETTER4 dup 0 >= if unloop exit then drop loop -1 exit then
+   form 12 = if tab 12 U32 0 ?do tab i gid LETTER12 dup 0 >= if unloop exit then drop loop -1 exit then
+   form 6 = if tab 6 U16 tab 8 U16 else 0 256 then {: first:n count:n :}
+   first count + first ?do i LETTER? if tab i GLYPH gid = if i unloop exit then then loop -1 ;
 ;package

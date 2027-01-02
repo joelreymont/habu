@@ -1,9 +1,11 @@
 \ Page font resources, lazy resolution and exact declared simple-font
-\ widths. ToUnicode maps glyph codes; WinAnsi is decoded by ENCODING.
+\ widths. A code's text is the first that names one (ISO 32000-2 9.10.2): its
+\ ToUnicode, its encoding with Differences and, which that clause leaves open,
+\ the font program's own Unicode cmap and glyph names.
 \ Embedded horizontal CMaps and Identity-H keep declared CID widths.
 \ The font gives a code its length: one byte in a simple font, two under
-\ Identity-H, else what the Encoding CMap says. A code ToUnicode lacks takes the
-\ character of a simple font's encoding; a code nothing names has empty text.
+\ Identity-H, else what the Encoding CMap says. A code nothing names has empty
+\ text: a letter that is shown and could not be read.
 \ A font the file does not hold is drawn with a stand-in, each letter at the
 \ width the file states.
 \ Unsupported encodings and other missing representations are explicit errors.
@@ -44,6 +46,7 @@ EXPORT PDF-TEXT:KEEP
 EXPORT PDF-TEXT:SCOPE
 EXPORT PDF-TEXT:NAMED
 EXPORT PDF:LAYOUT
+EXPORT PDF-SFNT:LETTER-OF
 STRUCTURE width-range OPAQUE DERIVE addr
    FIELD low n
    FIELD high n
@@ -83,7 +86,6 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD missing r
    FIELD unicode ^PDF-CMAP:cmap
    FIELD cid-cmap ^PDF-CMAP:cmap
-   FIELD ansi bool
    FIELD winansi bool
    FIELD encoding ENCODING:encoding
    FIELD encoding-read bool
@@ -93,6 +95,8 @@ STRUCTURE face OPAQUE DERIVE addr
    FIELD symbolic bool
    FIELD cid-widths ^VEC:vector<^width-range>
    FIELD font-file str
+   FIELD program str
+   FIELD letters option<str>
    FIELD postscript n
    FIELD builtin bool
    FIELD builtin-texts ^VEC:vector<str>
@@ -190,7 +194,7 @@ CAST: >FIT ( ^u8 -- ^fit )
    value p FACE-VALUE ! false p FACE-READY ! false p FACE-SIMPLE ! NULL-PTR p FACE-UNICODE !
    NULL-PTR p FACE-CID-CMAP !
    NULL-PTR p FACE-CID-PRESENCE !
-   NULL-PTR p FACE-WIDTHS ! s" " p FACE-FONT-FILE ! s" " p FACE-CID-MAP !
+   NULL-PTR p FACE-WIDTHS ! s" " p FACE-FONT-FILE ! s" " p FACE-CID-MAP ! s" " p FACE-PROGRAM ! OPTION:NONE p FACE-LETTERS !
    s" " p FACE-GIDS ! OPTION:NONE p FACE-NATIVE !
    f FONTS-FACES @ {: faces:^ :} faces VEC:COUNT {: id:n :}
    f FONTS-FACE-MAP al MAP:ROOM id f FONTS-FACE-MAP @ value MAP:SET
@@ -574,12 +578,6 @@ private
    dict s" /ToUnicode" f LOOK {: cmap:str :}
    cmap STR:LEN 0<> if
       f FONTS-INDEX @ cmap f CURSOR PDF:REF-OF f FONTS-OWNER @ PDF-CMAP:READ p FACE-UNICODE !
-      false p FACE-ANSI !
-   else
-      p FACE-COMPOSITE @ p FACE-SYMBOLIC @ or p FACE-TYPE3 @ NULL-PTR <> or if PDF:E-STREAM-FORM throw then
-      p FACE-BUILTIN @ if true p FACE-ANSI ! else
-      p FACE-STANDARD-ENCODING @ 0= if p FACE-BASE-ENCODING @ s" /WinAnsiEncoding" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then then
-      p FACE-STANDARD-ENCODING @ 0= if p WINANSI! then true p FACE-ANSI ! then
    then true p FACE-READY ! ;
 : FONT-AT ( ^fonts n -- ^face )
    {: f:^ id:n :} id 0< id f FONTS-FACES @ VEC:COUNT >= or if PDF:E-REFERENCE throw then f FONTS-FACES @ id VEC:AT @ ;
@@ -823,7 +821,7 @@ private
 : OPEN-EMBEDDED ( str ^face ^fonts ^ARENA:arena -- FONT:font )
    {: bytes:str p:^ f:^ tmp:^ :} p FACE-POSTSCRIPT @ 1 = if bytes p f TYPE1-LENGTHS then
    p FACE-POSTSCRIPT @ dup 2 >= swap 3 <= and if bytes STR:LEN 4 < if PDF:E-SYNTAX throw then bytes STR:DATA c@ 1 <> if PDF:E-SYNTAX throw then then
-   f SLOT {: slot:^ :}
+   f SLOT {: slot:^ :} bytes p FACE-PROGRAM !
    p FACE-POSTSCRIPT @ 0<> if bytes FONT:OPEN-POSTSCRIPT else bytes 0 FONT:OPEN-BORROWED then {: native:FONT:font :}
    native OPTION:SOME slot !
    p FACE-POSTSCRIPT @ 0<> if native FONT:POSTSCRIPT-KIND p FACE-POSTSCRIPT @ <> if PDF:E-SYNTAX throw then then
@@ -1031,7 +1029,8 @@ public
 \ opens its font anew.
 : CLOSE ( ^fonts -- )
    {: f:^ :}
-   f FONTS-FACES @ VEC:COUNT 0 ?do OPTION:NONE f i FONT-AT FACE-NATIVE ! loop
+   f FONTS-FACES @ VEC:COUNT 0 ?do f i FONT-AT {: p:^ :}
+      OPTION:NONE p FACE-NATIVE ! s" " p FACE-PROGRAM ! OPTION:NONE p FACE-LETTERS ! loop
    f FONTS-STANDARD @ 0 VEC:RESIZE-N NULL-PTR f FONTS-TYPE3-WORK !
    f FONTS-HELD @ NULL-PTR f FONTS-HELD ! ARENA:RELEASE ;
 private
@@ -1052,8 +1051,8 @@ private
    base s" /WinAnsiEncoding" PDF:NAME= if p WINANSI! exit then
    base s" /MacRomanEncoding" PDF:NAME= if 4 p FACE-STANDARD-ENCODING ! exit then
    p f STANDARD-BASE? if 1 p FACE-STANDARD-ENCODING ! then ;
-\ What LOAD leaves unread of the encoding of a font with ToUnicode. A symbolic
-\ TrueType font's Encoding names its text, never its glyphs.
+\ What LOAD leaves unread of a font's encoding. A symbolic TrueType font's
+\ Encoding never names its glyphs, and its text only where they tell none.
 : ENCODING-READ ( ^face ^fonts -- )
    {: p:^ f:^ :} p FACE-ENCODING-READ @ if exit then
    p FACE-SYMBOLIC @ if
@@ -1062,45 +1061,83 @@ private
       p owner ARENA:ALLOCATOR VEC:NEW-BYTES owner FINISH-DIFFS
    then
    p f TEXT-BASE! true p FACE-ENCODING-READ ! ;
+\ The Unicode cmap of a TrueType or OpenType program, empty where it has none.
+: UNICODE-TABLE ( ^face -- str )
+   {: p:^ :} p FACE-POSTSCRIPT @ dup 0<> swap 4 <> and if s" " exit then
+   p FACE-PROGRAM @ PDF-SFNT:CMAP {: cmap:str :}
+   cmap 3 10 PDF-SFNT:SUBTABLE dup STR:LEN 0<> if exit then drop
+   cmap 3 1 PDF-SFNT:SUBTABLE dup STR:LEN 0<> if exit then drop
+   cmap 0 4 PDF-SFNT:SUBTABLE dup STR:LEN 0<> if exit then drop
+   cmap 0 3 PDF-SFNT:SUBTABLE ;
+: LETTERS ( ^face -- str )
+   {: p:^ :} p FACE-LETTERS @ MATCH option
+      some OF exit ENDOF none OF ENDOF ;MATCH
+   p UNICODE-TABLE dup OPTION:SOME p FACE-LETTERS ! ;
+: GLYPH-NAME+ ( FONT:font n ^VEC:vector<u8> ^fonts -- )
+   {: native:FONT:font gid:n out:^ f:^ :}
+   f FONTS-LETTER @ {: buf:^ :} buf 256 VEC:RESIZE-N
+   buf 0 VEC:AT 256 SPAN:MAKE {: name:SPAN:span<u8> :}
+   native gid name FONT:GLYPH-NAME if
+      name SPAN:$ STR:DATA swap >str out GLYPH-NAMES:APPEND drop
+   else drop then ;
+\ What a held font's glyph says of itself.
+: GLYPH-TEXT+ ( ^face n ^VEC:vector<u8> ^fonts -- )
+   {: p:^ code:n out:^ f:^ :}
+   p FACE-FONT-FILE @ STR:LEN 0= if exit then
+   p f GEOMETRY MATCH option none OF exit ENDOF some OF ENDOF ;MATCH {: native:FONT:font :}
+   p code GID 0= over 0= or if drop exit then {: gid:n :}
+   p LETTERS gid LETTER-OF dup 0 >= if out UTF8:APPEND-SCALAR exit then drop
+   p FACE-POSTSCRIPT @ 3 <> if native gid out f GLYPH-NAME+ then ;
+\ The texts of a simple font's codes as its own glyphs give them.
 : BUILTIN-TEXTS ( ^face ^fonts -- ^VEC:vector<str> )
    {: p:^ f:^ :} p FACE-BUILTIN-TEXTS @ dup NULL-PTR <> if exit then drop
-   p f GEOMETRY MATCH option none OF PDF:E-STREAM-FORM throw ENDOF some OF ENDOF ;MATCH {: native:FONT:font :}
    f FONTS-OWNER @ {: owner:^ :}
    owner ARENA:ALLOCATOR {: al:^ :} al 256 [type] str VEC:NEW-N {: texts:^ :}
-   al VEC:NEW-BYTES {: decoded:^ :} owner 256 ARENA:ALLOC SPAN:MAKE {: name:SPAN:span<u8> :}
+   al VEC:NEW-BYTES {: decoded:^ :}
    256 0 ?do
-      p i DIFF-NAME STR:LEN 0<> if p i DIFF-TEXT texts i VEC:AT !
-      else p i GID over 0<> and if native swap name FONT:GLYPH-NAME if
-         name SPAN:$ swap 0 swap STR:SLICE decoded 0 VEC:RESIZE-N
-         decoded GLYPH-NAMES:APPEND if decoded VEC:BYTES owner ARENA:COPY texts i VEC:AT ! then
-      else drop then else drop then then
+      decoded 0 VEC:RESIZE-N p i decoded f GLYPH-TEXT+
+      decoded VEC:COUNT 0<> if decoded VEC:BYTES owner ARENA:COPY texts i VEC:AT ! then
    loop texts p FACE-BUILTIN-TEXTS ! texts ;
+: OWN-TEXT+ ( ^face n ^VEC:vector<u8> ^fonts -- )
+   {: p:^ code:n out:^ f:^ :}
+   p FACE-UNICODE @ NULL-PTR = if p f BUILTIN-TEXTS code VEC:AT @ out VEC:APPEND then ;
 : ENCODED+ ( ^face str n ^VEC:vector<u8> ^fonts -- )
    {: p:^ raw:str i:n out:^ f:^ :}
    raw STR:DATA i + c@ {: code:n :}
-   p code DIFF-NAME STR:LEN 0<> if p code DIFF-TEXT out VEC:APPEND exit then
-   p FACE-BUILTIN @ if p f BUILTIN-TEXTS code VEC:AT @ out VEC:APPEND exit then
+   p FACE-SYMBOLIC @ if out VEC:COUNT {: start:n :}
+      p code out f OWN-TEXT+ out VEC:COUNT start <> if exit then
+   then
+   p code DIFF-NAME STR:LEN 0<> if
+      p code DIFF-TEXT dup STR:LEN 0<> if out VEC:APPEND else drop p code out f OWN-TEXT+ then exit
+   then
    p FACE-STANDARD-ENCODING @ 0<> if
       p code STANDARD-SCALAR dup 0< if drop else out UTF8:APPEND-SCALAR then exit then
-   p FACE-WINANSI @ if raw i 1 STR:SLICE p out ANSI+ then ;
+   p FACE-WINANSI @ if raw i 1 STR:SLICE p out ANSI+ exit then
+   p FACE-BUILTIN @ if p f BUILTIN-TEXTS code VEC:AT @ out VEC:APPEND else p code out f OWN-TEXT+ then ;
 : SIMPLE-TEXT ( ^face str n ^VEC:vector<u8> ^fonts -- )
    {: p:^ raw:str i:n out:^ f:^ :}
-   p FACE-ANSI @ if p raw i out f ENCODED+ exit then
-   out VEC:COUNT {: start:n :}
-   p FACE-UNICODE @ 1 raw STR:DATA i + c@ out PDF-CMAP:APPEND-CODE
-   out VEC:COUNT start <> if exit then
+   p FACE-UNICODE @ NULL-PTR <> if
+      out VEC:COUNT {: start:n :}
+      p FACE-UNICODE @ 1 raw STR:DATA i + c@ out PDF-CMAP:APPEND-CODE
+      out VEC:COUNT start <> if exit then
+   then
    p f ENCODING-READ p raw i out f ENCODED+ ;
+\ The text of a composite font's code and of the CID it selects.
+: COMPOSITE-TEXT ( ^face n n n ^VEC:vector<u8> ^fonts -- )
+   {: p:^ width:n code:n cid:n out:^ f:^ :}
+   p FACE-UNICODE @ dup NULL-PTR = if drop p cid out f GLYPH-TEXT+
+   else width code out PDF-CMAP:APPEND-CODE then ;
 : IDENTIFY ( ^face str n ^VEC:vector<u8> ^fonts -- n n n )
    {: p:^ raw:str i:n out:^ f:^ :}
    p FACE-CID-CMAP @ dup NULL-PTR <> if
       raw i PDF-TEXT:MORE-SHOW? PDF-CMAP:NEXT-CID-PART
       {: cid:n code:n next:n :}
-      next 0 >= if p FACE-UNICODE @ next i - code out PDF-CMAP:APPEND-CODE then
+      next 0 >= if p next i - code cid out f COMPOSITE-TEXT then
       cid code next exit
    then drop
    p FACE-COMPOSITE @ if
       raw STR:DATA i + BE:U16@ {: code:n :}
-      p FACE-UNICODE @ 2 code out PDF-CMAP:APPEND-CODE
+      p 2 code code out f COMPOSITE-TEXT
       code code i 2 + exit
    then
    p raw i out f SIMPLE-TEXT raw STR:DATA i + c@ dup i 1+ ;
