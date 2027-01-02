@@ -478,10 +478,9 @@ variable T-AT                        \ LK-T0's record index, below the build's f
 
 CASE-T
 
-\ The name index is rebuilt when its claims reach U-MAX, which for the smallest
-\ table lies above DICT-CAP; a close keeps its build's claims, so builds add them up
-\ until one more can. U-MANY stops short of U-MAX, so the rebuild falls in
-\ U-RETIRE's build.
+\ The name index is rebuilt when its claims reach U-MAX. A close keeps its
+\ build's claims, so builds add them up until one more can. U-MANY stops short
+\ of U-MAX, so the rebuild falls in U-RETIRE's build.
 variable U-SEQ
 variable U-LAST
 TYPED-VARIABLE U-REBUILT bool
