@@ -1,42 +1,55 @@
 \ html-stream.f - an HTML page read as events, package HTML-STREAM, with no
 \ tree and no libxml2. SOURCE settles a page's encoding and gives its text in
 \ UTF-8; NEXT steps a cursor over that text to each element's start, each text
-\ and each element's end, in document order: the elements HTML:OPEN's tree has
-\ for the page without its formatting tags, those the page leaves out or
-\ unclosed included, and the formatting elements the HTML standard's tree has.
-\ SCAN gives the tags and texts as the page writes them.
+\ and each element's end, in document order. SCAN gives the tags and texts as the
+\ page writes them.
 \ EVENTS. A cursor's names are in lower case, SCAN's as written. A start's
 \ attributes are raw: ATTR finds one and TEXT reads its character references.
 \ An element whose start is marked empty has no end event. A text marked raw,
 \ such as a script's or a style's, has no references to read.
-\ FORMATTING ELEMENTS, such as b and a, overlap blocks: a text has over it those
-\ the standard's tree has, told inside its innermost block, so an element is
-\ told again, with its first start's attributes, in each block it goes on in:
-\ `<b>x<p>y</b>z` is `<b>x</b><p><b>y</b>z</p>`. The open blocks are frames. A
-\ mark is a formatting element, or an ordinary one begun in one. The marks are
-\ the standard's stack between the frames, each placed by the count of frames
-\ under it, and its list of active formatting elements (13.2.4.2, 13.2.4.3). A
-\ block's start ends the marks' elements and its end takes its marks off the
-\ stack; a text or an ordinary start puts the listed ones back on it
-\ and tells those on it; an end tag runs the adoption agency (13.2.6.4.7),
-\ which places a mark in the blocks over it one after the other. A mark with no
-\ text is told where it leaves the stack, for it may be an anchor. A formatting
-\ tag before the body waits for it, and is read where the body, or a frameset,
-\ begins.
-\ WHERE THEY DIFFER from the standard's. Blanks straight in a table start none.
-\ Of more than three alike over a text three are told. All others over it are told
-\ in each block, so a page's events, and the work where none is told, can number
-\ its open formatting elements times its blocks. A text keeps what is over it when
-\ it is read, where the agency later takes out the fourth and farther of those in a
-\ mark it ends.
+\ BLOCKS. Every element but a formatting one is a block here, span too. Blocks nest, as
+\ in HTML:OPEN's tree of the page without its formatting tags, but that a formatting
+\ element's end tag also ends an ordinary block begun in it, such as span: at once, or
+\ with the block in it where that is not ordinary.
+\ FORMATTING ELEMENTS are a, b, big, code, em, font, i, nobr, s, small, strike,
+\ strong, tt and u. Each has one start, where its tag is, and one end, where the
+\ HTML standard takes it out for good, and holds over each text between the two, in
+\ whatever blocks: `<b>x<p>y</b>z` is b's start, x, p's start, y, b's end, z, p's
+\ end. They overlap blocks and each other, so a reader keeps those open in a list,
+\ and an end says by SERIAL which one it ends: an older b can end before a newer
+\ one. DEPTH counts blocks alone.
+\ A SERIAL names one open element at a time, and those of the formatting elements open
+\ rise in the order they stand, the outermost first. The standard's end tag passes
+\ eight blocks at most and has its element go on in the eighth. Where formatting
+\ elements that stood in it then stand round it, they and it are told ended there and
+\ begun again, and share out the serials they had in their new order.
+\ A CELL (td, th, caption, object, applet, marquee or template) shuts out those whose
+\ block has ended and that no text has brought back since: in `<p><b>T</p><table>
+\ <tr><td>x` x is not bold, and a text behind the table is. MARKER says at its start
+\ from which SERIAL on.
+\ At a block's end the ends of the formatting elements that go with it come first,
+\ the newest first, and at the page's all that are open end before html. Where
+\ anything but blanks and comments follows `</html>`, they stay open past html's end
+\ and may end with no block open. A formatting tag before the body waits for it, or
+\ for a frameset.
+\ WHERE THEY DIFFER from the standard's. A text has the formatting elements of the
+\ tree as it stands when the text is read: an end tag that later moves the text's
+\ block (`<a><b><i><u><s><div>x</a>`) changes no text already told. Where a block
+\ here is not the standard's (HTML:OPEN's blocks: a page without a doctype, a table
+\ part with no table or row, `<p/>`), its formatting elements follow the block here.
+\ One whose block has ended still holds, by these events, over blanks straight in a
+\ table and over raw text in the body (a script's, a style's, a title's). An object,
+\ applet or marquee that another element's end closes ends here as with its own end tag.
+\ The standard leaves its marker, so that the cell or caption round it clears that one
+\ and not its own: in `<table><tr><td><b><object>x</table>y` y is bold there, not here.
 \ WHERE OPEN DIFFERS. CR and CR LF stay as written, a boolean attribute without
 \ a value is empty, a frameset's own text and the text after it are dropped, a
 \ tag the page ends in gives no event, and neither a name's length nor the open
 \ elements are limited.
 \ STORAGE CLASS. CALLER-OWNED: the caller keeps the text whole while a cursor
-\ reads it and closes each cursor, which holds its open elements, the formatting
-\ elements that go on, and the events of one tag or text at most. The tables are
-\ only read after load.
+\ reads it and closes each cursor, which holds its open elements and the events of
+\ one tag or text, or those SEEK gathers, at most. The tables are only read after
+\ load.
 require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/adt/option.f
@@ -382,6 +395,7 @@ private
 s" a" R-ID constant A-ID
 s" base" R-ID constant BASE-ID
 s" body" R-ID constant BODY-ID
+s" br" R-ID constant BR-ID
 s" frame" R-ID constant FRAME-ID
 s" frameset" R-ID constant FRAMESET-ID
 s" head" R-ID constant HEAD-ID
@@ -396,8 +410,9 @@ s" select" R-ID constant SELECT-ID
 s" style" R-ID constant STYLE-ID
 s" table" R-ID constant TABLE-ID
 s" title" R-ID constant TITLE-ID
-\ order numbers frames and marks as they begin; the others hold what the state's
-\ fields of those names held before the frame.
+\ order numbers frames and marks by their starts' serials. prior-changed and
+\ prior-cell are the state's changed and cell from before the frame, and post its
+\ slot among the marks, 0 where none was alive when it began.
 STRUCTURE stream-frame DERIVE addr
    FIELD name str
    FIELD owned bool
@@ -406,72 +421,88 @@ STRUCTURE stream-frame DERIVE addr
    FIELD prior-rank n
    FIELD begun n
    FIELD prior-changed n
-   FIELD prior-showed n
    FIELD prior-cell n
+   FIELD post n
 ;STRUCTURE
-\ free: the slot holds no mark. idle: listed, and off the stack. held: on the
-\ stack, its element not open. told: on the stack, its element open.
-ENUM mark-state DERIVE eq free idle held told ;ENUM
+\ free: the slot holds no mark. listed: in the standard's list. loose: out of it,
+\ its element open. dead: a loose one's element ended, its slot still in the heap.
+ENUM mark-state DERIVE eq free listed loose dead ;ENUM
 STRUCTURE mark-link DERIVE addr
    FIELD older n
    FIELD newer n
 ;STRUCTURE
-\ place counts the frames under it. events is how many were told before its tag,
-\ cell the begun of the cell it began in, key the hash of an unknown name or, for
-\ a formatting one, of its tag and attributes. The formatting marks with one tag
-\ and the same attributes have one likeness, and brief is the shortest of those
-\ attributes as written that one of them was compared by. Of more than three alike
-\ on the stack all but three are hidden, which are not told. A left one is off the
-\ standard's stack but not out of its tree: it goes with the frame or the mark
-\ straight over it. A mark is linked on the stack, there among those not hidden,
-\ in the list or, an ordinary one, among its like, by tag in the list, and by
-\ name, if not left, on the stack. Three hash tables, whose heads are the slots'
-\ chain fields, link those on the stack: by name the unknown ones, by key the
-\ formatting ones, and by key again the `a`s not left, for only an `a` is left.
+\ THE MACHINE. A mark is an open formatting element, and a post a block begun while
+\ one was open. `ring` links them round ROOT: the standard's stack, oldest first,
+\ then from `dormant` on the marks whose blocks have ended; `place` numbers them so, and
+\ their serials rise along it. A mark stands in the block whose post is the nearest
+\ before it. A move costs the marks it ends and a few steps more, at most the logarithm
+\ of their number.
+\ A start: the dormant marks stand, then the new one, last (M-START).
+\ A block's start: its post goes before the dormant marks (R-POST); a cell's goes
+\   after them, which shuts them out until the cell ends.
+\ A block's end: its loose marks end and the listed are dormant (R-CLEAR); a cell's
+\   all end (M-END-PAST), as all do when the page ends.
+\ Reconstructing: only `dormant` moves (R-REBUILD).
+\ An end tag (M-ADOPT): the agency's rounds pass the blocks over the mark, end all but
+\   three of what stands between two and take an ordinary block there `out`: no tag
+\   finds it, and it ends with the block in it. Then the mark ends and those over it
+\   are dormant. After eight rounds it goes behind the eighth block's post, and where
+\   that takes it past marks, at most three a round, they all are told again (M-SETTLE).
+\ A second `a`: the first is `left`, out of the standard's stack and not of its
+\   tree; it goes with what stands straight over it, a mark or a block (M-LEAVE).
+\ The rule of three: the oldest of three alike becomes loose (M-NOAH).
+\ `under` and `block` are the state's post and block before a post, `dormant` a cell's
+\ shut-out marks.
+\ The listed marks are linked by tag (`same`) and by the hash of tag and attributes
+\ (`alike`, whose heads are the slots' alike-chain fields); the loose ones are a
+\ pairing heap on the same links, the last in place on top; all but the left ones are
+\ linked by tag (`named`). Marks with one tag and the same attributes have one
+\ likeness, and brief is the shortest of those attributes as written that one of
+\ them was compared by.
 STRUCTURE stream-mark DERIVE addr
-   FIELD name str
-   FIELD owned bool
    FIELD ident n
+   FIELD begun n
+   FIELD ring mark-link
+   FIELD state mark-state
+   FIELD place n
+   FIELD left bool
    FIELD attrs str
    FIELD brief str
    FIELD key n
    FIELD likeness n
-   FIELD begun n
-   FIELD cell n
-   FIELD place n
-   FIELD events n
-   FIELD state mark-state
-   FIELD listed bool
-   FIELD hidden bool
-   FIELD left bool
-   FIELD stack mark-link
-   FIELD seen mark-link
-   FIELD list mark-link
    FIELD same mark-link
    FIELD named mark-link
    FIELD alike mark-link
-   FIELD twin mark-link
-   FIELD name-chain n
    FIELD alike-chain n
-   FIELD twin-chain n
+   FIELD under n
+   FIELD block n
+   FIELD dormant n
+   FIELD out bool
+;STRUCTURE
+\ Sixteen slots. place is the block's number and one, 0 where there is none.
+STRUCTURE mark-block DERIVE addr
+   FIELD place n
+   FIELD held ^VEC:vector<stream-mark>
 ;STRUCTURE
 \ phase is how far the page has come: 0 nothing, 1 a head, 2 a frameset and no
-\ body, 3 a body. ending counts the open elements that an end tag, or the
-\ source's end, ends and whose ends are still to be told: one at a time, so a
-\ cursor copied between two of them reads only those it asks for.
-\ marks holds the slots in blocks and is null until the first mark; a mark is
-\ named by its slot from 1, and 0 is none. A copy's block is null until it
-\ reads a mark there, when it copies its original's. buckets is a hash table's
-\ heads, and full the slots that double them. standing has by tag the newest on
-\ the stack that is not left. top is the stack's newest, seen and base the
-\ newest and the oldest of it not hidden, last the list's newest, inline the
-\ newest ordinary mark, told the newest told one of told-count, and fresh the
-\ newest no start was told of, fresh-from the begun of the oldest. changed and
-\ showed are the least begun of a mark that changed, and that was first told,
-\ in the innermost frame. waiting counts the formatting tags that wait for the
-\ body, waits-at is the first's byte and waits-after what events was there.
-\ events counts the events told and the root tags that meant nothing. event-tag
-\ and noted are of the event being told.
+\ body, 3 a body. ending counts the open blocks that an end tag, or the source's
+\ end, ends and whose ends are still to be told: one at a time, so a cursor copied
+\ between two of them reads only those it asks for. closing: no event follows
+\ html's end. outs counts the blocks taken out.
+\ marks holds the slots' blocks, which blocks counts, and is null until the first
+\ mark; a mark is named by its slot from 1, and 0 is none. A copy's marks is a hash
+\ table of the blocks it has read a mark in, `taken` many, each a copy of its
+\ original's. buckets is the number of the heads of the table of marks alike, and full
+\ the slots that double them. standing has by tag the newest `named` mark and known,
+\ for a formatting tag, the newest listed one. alive counts the marks, and
+\ loose is the heap's top. post is the innermost block's post, or the nearest under
+\ it, and block that of the innermost that is not ordinary, ROOT for none. cell is
+\ the innermost cell's begun. changed is the least begun of a mark that changed in
+\ the innermost block. waiting counts the tags that wait for the body,
+\ waits-at is the first's byte and waits-after what events was there, -1 once a root
+\ tag that means nothing came after it. events counts the events told. event-tag,
+\ serial, marker and noted are of the event being told; marker is 0 where it is the
+\ serial.
 STRUCTURE stream-state DERIVE addr
    FIELD allocator ^ALLOC:allocator
    FIELD source str
@@ -485,9 +516,13 @@ STRUCTURE stream-state DERIVE addr
    FIELD phase n
    FIELD discarded n
    FIELD ending n
+   FIELD closing bool
+   FIELD outs n
    FIELD retired ^VEC:vector<str>
    FIELD owned n
-   FIELD marks ^VEC:vector<^VEC:vector<stream-mark>>
+   FIELD marks ^VEC:vector<mark-block>
+   FIELD blocks n
+   FIELD taken n
    FIELD standing ^VEC:vector<n>
    FIELD mine ^VEC:vector<n>
    FIELD theirs ^VEC:vector<n>
@@ -497,33 +532,30 @@ STRUCTURE stream-state DERIVE addr
    FIELD buckets n
    FIELD full n
    FIELD spare n
-   FIELD top n
-   FIELD seen n
-   FIELD base n
-   FIELD last n
-   FIELD inline n
-   FIELD told n
-   FIELD told-count n
-   FIELD fresh n
-   FIELD fresh-from n
-   FIELD clock n
-   FIELD changed n
-   FIELD showed n
+   FIELD alive n
+   FIELD loose n
+   FIELD dormant n
+   FIELD post n
+   FIELD block n
    FIELD cell n
+   FIELD changed n
    FIELD events n
    FIELD waiting n
    FIELD waits-at n
    FIELD waits-after n
    FIELD event-tag n
+   FIELD serial n
+   FIELD marker n
    FIELD noted n
 ;STRUCTURE
-\ What noted says at an element's end: that SEEK must read the element through,
-\ or else that it first told marks begun before it, and that it leaves one begun
-\ in it in the list. At a start it is 0 where the page writes the start.
+\ What noted says at an element's end: that SEEK must read the element through. At
+\ a start it is 0 where the page writes the start.
 4 constant READ-THROUGH
-8 constant SHOWS
-16 constant LEAVES
 $7FFFFFFFFFFFFFFF constant UNCHANGED
+\ The slot `ring` begins and ends at.
+1 constant ROOT
+\ How far apart marks are placed: as many that stand at once fit as memory holds.
+1 32 lshift constant STEP
 : R-LOCAL ( ^stream-state -- n ) STREAM-STATE-FRAMES @ VEC:COUNT ;
 : R-DEPTH ( ^stream-state -- n ) dup STREAM-STATE-PREFIX @ swap R-LOCAL + ;
 : R-FRAME ( ^stream-state n -- ^stream-frame ) {: state:^ i:n :}
@@ -546,10 +578,6 @@ $7FFFFFFFFFFFFFFF constant UNCHANGED
       at name R-OWNED-NAME MATCH option some OF exit ENDOF none OF ENDOF ;MATCH
       at STREAM-STATE-PARENT @ dup NULL-PTR = if drop 0 exit then
    again ;
-: R-FOUND ( ^stream-state str n -- n ) {: state:^ name:str id:n :}
-   id 0<> if state id R-KNOWN @ exit then
-   state name R-FIND-UNKNOWN ;
-: R-LIVE ( ^stream-state str -- n ) dup R-ID R-FOUND ;
 : R-RANK-AT ( ^stream-state n -- ^n ) {: state:^ rank:n :} state STREAM-STATE-RANKS @ rank VEC:AT ;
 : R-GIVE ( ^stream-state str -- ) {: state:^ name:str :}
    -1 state STREAM-STATE-OWNED +!
@@ -558,14 +586,16 @@ $7FFFFFFFFFFFFFFF constant UNCHANGED
    state STREAM-STATE-RETIRED @ dup NULL-PTR = if drop exit then {: retired:^ :}
    retired VEC:COUNT 0 ?do state STREAM-STATE-ALLOCATOR @ retired i VEC:AT @ STR:DATA ALLOC:FREE loop
    retired 0 VEC:RESIZE ;
-: R-TICK ( ^stream-state -- n ) STREAM-STATE-CLOCK {: clock:^ :} 1 clock +! clock @ ;
-: R-LEAST ( ^n n -- ) {: least:^ order:n :} least @ order min least ! ;
 \ A mark that began at the order number differs now from what it was.
-: R-TOUCH ( ^stream-state n -- ) swap STREAM-STATE-CHANGED swap R-LEAST ;
-\ The start of every mark on the stack is told of.
-: R-SHOW ( ^stream-state -- ) {: state:^ :}
-   state STREAM-STATE-FRESH @ 0= if exit then
-   state STREAM-STATE-SHOWED state STREAM-STATE-FRESH-FROM @ R-LEAST 0 state STREAM-STATE-FRESH ! ;
+: R-TOUCH ( ^stream-state n -- ) swap STREAM-STATE-CHANGED {: order:n least:^ :} least @ order min least ! ;
+: R-MARKED? ( ^stream-state -- bool ) STREAM-STATE-ALIVE @ 0<> ;
+\ The serial of a start or a text told next.
+: R-NEXT ( ^stream-state -- n ) STREAM-STATE-EVENTS @ 1+ ;
+\ The event told next has the serial, an end that of its start.
+: R-COUNT-IN ( ^stream-state n -- ) {: state:^ serial:n :}
+   serial state STREAM-STATE-SERIAL ! 1 state STREAM-STATE-EVENTS +! ;
+: R-SAY-TEXT ( ^stream-state str bool [ &stream-event -- ] -- ) {: state:^ text:str raw:bool emit :}
+   state state R-NEXT R-COUNT-IN text raw construct stream-event text emit execute ;
 
 \ ---- a mark's links ------------------------------------------------------
 
@@ -573,150 +603,136 @@ $7FFFFFFFFFFFFFFF constant UNCHANGED
 1 BLOCK-SHIFT lshift constant BLOCK
 : M-NEW-BLOCK ( ^stream-state -- ^VEC:vector<stream-mark> )
    STREAM-STATE-ALLOCATOR @ BLOCK [type] stream-mark VEC:NEW-N ;
-\ The block where the nearest state that has it does.
-: M-LENT ( ^stream-state n -- ^VEC:vector<stream-mark> ) {: state:^ at:n :}
-   state begin {: from:^ :}
-      from STREAM-STATE-MARKS @ at VEC:AT @ dup NULL-PTR <> if exit then
-      drop from STREAM-STATE-PARENT @
+\ Where the state has the block with the number, or a copy would.
+: M-HOME ( ^stream-state n -- ^mark-block ) {: state:^ at:n :}
+   state STREAM-STATE-MARKS @ {: marks:^ :}
+   state STREAM-STATE-PARENT @ NULL-PTR = if marks at VEC:AT exit then
+   marks VEC:COUNT 1- {: mask:n :} state STREAM-STATE-SECRET1 @ 1 or at 1+ * 32 rshift begin
+      mask and marks over VEC:AT {: home:^ :}
+      home MARK-BLOCK-PLACE @ dup 0= swap at 1+ = or if drop home exit then 1+
    again ;
-\ A copy takes the block as its own; the names stay the original's.
-: M-TAKE ( ^stream-state n -- ^stream-mark ) {: state:^ slot:n :}
-   slot BLOCK-SHIFT rshift {: at:n :} state at M-LENT {: from:^ :} state M-NEW-BLOCK {: own:^ :}
-   BLOCK 0 do from i VEC:AT @ own i VEC:AT ! false own i VEC:AT STREAM-MARK-OWNED ! loop
-   own state STREAM-STATE-MARKS @ at VEC:AT ! own slot BLOCK 1- and VEC:AT ;
+\ Makes room for one block more.
+: M-WIDEN ( ^stream-state -- ) {: state:^ :}
+   state STREAM-STATE-MARKS @ {: marks:^ :}
+   state STREAM-STATE-PARENT @ NULL-PTR = if marks VEC:PUSH drop exit then
+   state STREAM-STATE-TAKEN {: taken:^ :} 1 taken +! taken @ 2 * marks VEC:COUNT <= if exit then
+   state STREAM-STATE-ALLOCATOR @ marks VEC:COUNT 2 * [type] mark-block VEC:NEW-N state STREAM-STATE-MARKS !
+   marks VEC:COUNT 0 ?do marks i VEC:AT {: from:^ :}
+      from MARK-BLOCK-PLACE @ dup 0<> if 1- state swap M-HOME from @ swap ! else drop then
+   loop marks VEC:DELETE ;
+: M-OWN ( ^stream-state n -- ^VEC:vector<stream-mark> ) {: state:^ at:n :}
+   state M-WIDEN state M-NEW-BLOCK {: own:^ :} at 1+ own MARK-BLOCK-MAKE state at M-HOME ! own ;
+\ A copy takes the block of the nearest state that has it.
+: M-TAKE ( ^stream-state n -- ^VEC:vector<stream-mark> ) {: state:^ at:n :}
+   state at M-OWN {: own:^ :}
+   state STREAM-STATE-PARENT @ begin dup at M-HOME MARK-BLOCK-HELD @ NULL-PTR = while STREAM-STATE-PARENT @ repeat
+   at M-HOME MARK-BLOCK-HELD @ {: from:^ :}
+   BLOCK 0 do from i VEC:AT @ own i VEC:AT ! loop own ;
 \ A mark's address stays as it is.
 : M-AT ( ^stream-state n -- ^stream-mark ) 1- {: state:^ slot:n :}
-   state STREAM-STATE-MARKS @ slot BLOCK-SHIFT rshift VEC:AT @ {: block:^ :}
-   block NULL-PTR = if state slot M-TAKE else block slot BLOCK 1- and VEC:AT then ;
+   slot BLOCK-SHIFT rshift {: at:n :}
+   state STREAM-STATE-PARENT @ NULL-PTR = if state STREAM-STATE-MARKS @ at VEC:AT MARK-BLOCK-HELD @ else
+      state at M-HOME MARK-BLOCK-HELD @ dup NULL-PTR = if drop state at M-TAKE then
+   then slot BLOCK 1- and VEC:AT ;
 : M-IS? ( ^stream-mark mark-state -- bool ) swap STREAM-MARK-STATE @ MARK-STATE-EQ ;
-\ Links mark m, whose link is given, between two neighbours, 0 for none; tail
-\ holds the newest.
-: M-JOIN ( ^stream-state ^n n n n ^mark-link [ ^stream-mark -- ^mark-link ] -- )
-   {: state:^ tail:^ older:n newer:n m:n at:^ link :}
-   older at MARK-LINK-OLDER ! newer at MARK-LINK-NEWER !
-   older 0<> if m state older M-AT link execute MARK-LINK-NEWER ! then
-   newer 0<> if m state newer M-AT link execute MARK-LINK-OLDER ! else m tail ! then ;
+: M-LISTED? ( ^stream-mark -- bool ) construct mark-state listed M-IS? ;
+: M-OLDER ( ^stream-state n -- n ) M-AT STREAM-MARK-RING MARK-LINK-OLDER @ ;
+: M-NEWER ( ^stream-state n -- n ) M-AT STREAM-MARK-RING MARK-LINK-NEWER @ ;
+\ Where the slot is, ROOT as the end.
+: M-FAR ( ^stream-state n -- n ) {: state:^ m:n :}
+   m ROOT = if state state ROOT M-OLDER M-AT STREAM-MARK-PLACE @ STEP 2 * + else state m M-AT STREAM-MARK-PLACE @ then ;
+\ Makes room after the slot: spreads those after it over the first stretch wide
+\ enough for its slots, the square of their number (Dietz and Sleator).
+: M-SPREAD ( ^stream-state n -- ) {: state:^ low:n :}
+   state low M-AT STREAM-MARK-PLACE @ {: base:n :}
+   1 state low M-NEWER begin over dup * {: room:n :} state over M-FAR base - room <= while
+      state swap M-NEWER swap 1+ swap
+   repeat state swap M-FAR base - over / {: gap:n :} {: count:n :}
+   state low M-NEWER count 1 ?do
+      {: at:n :} base gap i * + state at M-AT STREAM-MARK-PLACE ! state at M-NEWER
+   loop drop ;
+\ Puts slot m in order straight before another.
+: M-PUT ( ^stream-state n n -- ) {: state:^ next:n m:n :}
+   state next M-AT {: high:^ :} high STREAM-MARK-RING MARK-LINK-OLDER @ {: older:n :}
+   state older M-AT {: low:^ :} low STREAM-MARK-PLACE @ {: base:n :}
+   next ROOT = if STEP 2 * else high STREAM-MARK-PLACE @ base - then {: gap:n :}
+   gap 1 <= if state older M-SPREAD state next m RECURSE exit then
+   state m M-AT {: mark:^ :} base gap 2 / + mark STREAM-MARK-PLACE !
+   older mark STREAM-MARK-RING MARK-LINK-OLDER ! next mark STREAM-MARK-RING MARK-LINK-NEWER !
+   m low STREAM-MARK-RING MARK-LINK-NEWER ! m high STREAM-MARK-RING MARK-LINK-OLDER ! ;
+: M-PULL ( ^stream-state n -- ) {: state:^ m:n :}
+   state m M-AT STREAM-MARK-RING {: at:^ :} at MARK-LINK-OLDER @ at MARK-LINK-NEWER @ {: older:n newer:n :}
+   newer state older M-AT STREAM-MARK-RING MARK-LINK-NEWER !
+   older state newer M-AT STREAM-MARK-RING MARK-LINK-OLDER !
+   state STREAM-STATE-DORMANT {: dormant:^ :} dormant @ m = if newer dormant ! then ;
+\ Links mark m in a chain as its newest, which tail holds.
 : M-PUSH ( ^stream-state ^n n ^mark-link [ ^stream-mark -- ^mark-link ] -- )
-   {: state:^ tail:^ m:n at:^ link :} state tail tail @ 0 m at link M-JOIN ;
+   {: state:^ tail:^ m:n at:^ link :} tail @ {: older:n :}
+   older at MARK-LINK-OLDER ! 0 at MARK-LINK-NEWER !
+   older 0<> if m state older M-AT link execute MARK-LINK-NEWER ! then m tail ! ;
+: M-BEFORE? ( ^stream-state n n -- bool ) {: state:^ a:n b:n :}
+   state a M-AT STREAM-MARK-PLACE @ state b M-AT STREAM-MARK-PLACE @ < ;
 : M-CUT ( ^stream-state ^n ^mark-link [ ^stream-mark -- ^mark-link ] -- )
    {: state:^ tail:^ at:^ link :} at MARK-LINK-OLDER @ at MARK-LINK-NEWER @ {: older:n newer:n :}
    older 0<> if newer state older M-AT link execute MARK-LINK-NEWER ! then
    newer 0<> if older state newer M-AT link execute MARK-LINK-OLDER ! else older tail ! then ;
-: M-UNDER ( ^stream-state n -- n ) M-AT STREAM-MARK-STACK MARK-LINK-OLDER @ ;
-: M-OVER ( ^stream-state n -- n ) M-AT STREAM-MARK-STACK MARK-LINK-NEWER @ ;
-\ Puts mark m on the stack straight over another, 0 when the stack is empty.
-: M-STACK-IN ( ^stream-state n n -- ) {: state:^ under:n m:n :}
-   under 0= if 0 else state under M-OVER then {: over:n :}
-   state state STREAM-STATE-TOP under over m state m M-AT STREAM-MARK-STACK [: STREAM-MARK-STACK ;] M-JOIN ;
-: M-STACK-OUT ( ^stream-state ^stream-mark -- ) {: state:^ mark:^ :}
-   state state STREAM-STATE-TOP mark STREAM-MARK-STACK [: STREAM-MARK-STACK ;] M-CUT ;
-\ Seen over all others, a revealed one too: of marks alike it is not told which is
-\ which.
-: M-SEE ( ^stream-state n ^stream-mark -- ) {: state:^ m:n mark:^ :}
-   state STREAM-STATE-SEEN {: tail:^ :}
-   tail @ 0= if m state STREAM-STATE-BASE ! then
-   state tail m mark STREAM-MARK-SEEN [: STREAM-MARK-SEEN ;] M-PUSH ;
-: M-UNSEE ( ^stream-state ^stream-mark -- ) {: state:^ mark:^ :}
-   mark STREAM-MARK-SEEN {: at:^ :}
-   at MARK-LINK-OLDER @ 0= if at MARK-LINK-NEWER @ state STREAM-STATE-BASE ! then
-   state state STREAM-STATE-SEEN at [: STREAM-MARK-SEEN ;] M-CUT ;
-: M-LATER ( ^stream-state n -- n ) M-AT STREAM-MARK-LIST MARK-LINK-NEWER @ ;
-: M-LIST-IN ( ^stream-state n n -- ) {: state:^ after:n m:n :}
-   after 0= if 0 else state after M-LATER then {: before:n :}
-   state state STREAM-STATE-LAST after before m state m M-AT STREAM-MARK-LIST [: STREAM-MARK-LIST ;] M-JOIN ;
-: M-LIST-OUT ( ^stream-state ^stream-mark -- ) {: state:^ mark:^ :}
-   state state STREAM-STATE-LAST mark STREAM-MARK-LIST [: STREAM-MARK-LIST ;] M-CUT ;
-\ A page cannot aim at a bucket: the state's secret is in the key of a name and
-\ of a tag with attributes, and the tags without are few.
-: M-HEAD ( ^stream-state n -- ^stream-mark ) {: state:^ key:n :}
-   state key state STREAM-STATE-BUCKETS @ 1- and 1+ M-AT ;
-: M-NAME-HASH ( ^stream-state str -- n ) {: state:^ name:str :}
-   state STREAM-STATE-SECRET0 @ state STREAM-STATE-SECRET1 @ name SIPHASH:BYTES ;
-\ The cell that names the newest mark with a tag, or with an unknown name's key,
-\ and the two with a formatting mark's key.
-: M-NAME-TAIL ( ^stream-state n n -- ^n ) {: state:^ id:n key:n :}
-   id 0<> if state STREAM-STATE-STANDING @ id VEC:AT else state key M-HEAD STREAM-MARK-NAME-CHAIN then ;
-: M-ALIKE-TAIL ( ^stream-state ^stream-mark -- ^n ) STREAM-MARK-KEY @ M-HEAD STREAM-MARK-ALIKE-CHAIN ;
-: M-TWIN-TAIL ( ^stream-state ^stream-mark -- ^n ) STREAM-MARK-KEY @ M-HEAD STREAM-MARK-TWIN-CHAIN ;
-: M-FILED ( ^stream-state ^stream-mark -- ^n ) {: state:^ mark:^ :}
-   state mark STREAM-MARK-IDENT @ mark STREAM-MARK-KEY @ M-NAME-TAIL ;
-\ A chain's marks stand in the stack's order.
-: M-FILE ( ^stream-state n ^stream-mark -- ) {: state:^ m:n mark:^ :}
-   state state mark M-FILED m mark STREAM-MARK-NAMED [: STREAM-MARK-NAMED ;] M-PUSH ;
-: M-UNFILE ( ^stream-state ^stream-mark -- ) {: state:^ mark:^ :}
-   state state mark M-FILED mark STREAM-MARK-NAMED [: STREAM-MARK-NAMED ;] M-CUT ;
+\ A page cannot aim at a bucket: the state's secret is in the key of a tag with
+\ attributes, and the tags without are few.
+: M-ALIKE-TAIL ( ^stream-state ^stream-mark -- ^n ) {: state:^ mark:^ :}
+   state mark STREAM-MARK-KEY @ state STREAM-STATE-BUCKETS @ 1- and 1+ M-AT STREAM-MARK-ALIKE-CHAIN ;
 : M-GROUP ( ^stream-state n ^stream-mark -- ) {: state:^ m:n mark:^ :}
    state state mark M-ALIKE-TAIL m mark STREAM-MARK-ALIKE [: STREAM-MARK-ALIKE ;] M-PUSH ;
-: M-UNGROUP ( ^stream-state ^stream-mark -- ) {: state:^ mark:^ :}
-   state state mark M-ALIKE-TAIL mark STREAM-MARK-ALIKE [: STREAM-MARK-ALIKE ;] M-CUT ;
-: M-PAIR ( ^stream-state n ^stream-mark -- ) {: state:^ m:n mark:^ :}
-   state state mark M-TWIN-TAIL m mark STREAM-MARK-TWIN [: STREAM-MARK-TWIN ;] M-PUSH ;
-: M-UNPAIR ( ^stream-state ^stream-mark -- ) {: state:^ mark:^ :}
-   state state mark M-TWIN-TAIL mark STREAM-MARK-TWIN [: STREAM-MARK-TWIN ;] M-CUT ;
+: M-NAME-TAIL ( ^stream-state ^stream-mark -- ^n ) STREAM-MARK-IDENT @ swap STREAM-STATE-STANDING @ swap VEC:AT ;
+: M-UNFILE ( ^stream-state ^stream-mark -- ) {: state:^ mark:^ :}
+   state state mark M-NAME-TAIL mark STREAM-MARK-NAMED [: STREAM-MARK-NAMED ;] M-CUT ;
 
 \ ---- a mark's room --------------------------------------------------------
 
-: M-SLOTS ( ^stream-state -- n ) STREAM-STATE-MARKS @ VEC:COUNT BLOCK * ;
-\ Another block of slots, each spare.
+: M-SLOTS ( ^stream-state -- n ) STREAM-STATE-BLOCKS @ BLOCK * ;
+\ A spare slot's next one is its newer.
+: M-SPARE ( ^stream-state n -- ) {: state:^ m:n :}
+   construct mark-state free state m M-AT STREAM-MARK-STATE !
+   state STREAM-STATE-SPARE @ state m M-AT STREAM-MARK-RING MARK-LINK-NEWER ! m state STREAM-STATE-SPARE ! ;
+: M-SLOT ( ^stream-state -- n ) {: state:^ :}
+   state STREAM-STATE-SPARE @ {: m:n :} state m M-NEWER state STREAM-STATE-SPARE ! m ;
 : M-EXTEND ( ^stream-state -- ) {: state:^ :}
    state M-SLOTS {: first:n :}
-   state STREAM-STATE-MARKS @ VEC:PUSH {: at:^ :} state M-NEW-BLOCK at !
-   BLOCK 1 do first i + 1+ state first i + M-AT STREAM-MARK-STACK MARK-LINK-NEWER ! loop
-   first 1+ state STREAM-STATE-SPARE ! ;
+   state state STREAM-STATE-BLOCKS @ M-OWN drop 1 state STREAM-STATE-BLOCKS +!
+   0 BLOCK 1- ?do state first i + 1+ M-SPARE -1 +loop ;
 \ Empties a bucket and puts its marks, the oldest first, where the doubled
 \ table has them.
-: M-MOVE ( ^stream-state ^n [ ^stream-mark -- ^mark-link ] [ ^stream-state n ^stream-mark -- ] -- )
-   {: state:^ tail:^ link file :}
-   tail @ 0 tail !
-   0 swap begin dup 0<> while nip state over M-AT link execute MARK-LINK-OLDER @ repeat drop
-   begin dup 0<> while
-      {: m:n :} state m M-AT {: mark:^ :} mark link execute MARK-LINK-NEWER @ state m mark file execute
-   repeat drop ;
 : M-REFILE ( ^stream-state n -- ) {: state:^ slot:n :}
-   state slot M-AT {: head:^ :}
-   state head STREAM-MARK-NAME-CHAIN [: STREAM-MARK-NAMED ;] [: M-FILE ;] M-MOVE
-   state head STREAM-MARK-ALIKE-CHAIN [: STREAM-MARK-ALIKE ;] [: M-GROUP ;] M-MOVE
-   state head STREAM-MARK-TWIN-CHAIN [: STREAM-MARK-TWIN ;] [: M-PAIR ;] M-MOVE ;
+   state slot M-AT STREAM-MARK-ALIKE-CHAIN {: tail:^ :} tail @ 0 tail !
+   0 swap begin dup 0<> while nip state over M-AT STREAM-MARK-ALIKE MARK-LINK-OLDER @ repeat drop
+   begin dup 0<> while
+      {: m:n :} state m M-AT {: mark:^ :} mark STREAM-MARK-ALIKE MARK-LINK-NEWER @ state m mark M-GROUP
+   repeat drop ;
 : M-DOUBLE ( ^stream-state -- ) {: state:^ :}
    state STREAM-STATE-BUCKETS {: buckets:^ :} buckets @ {: count:n :}
    count 2 * buckets ! count 4 * state STREAM-STATE-FULL !
    count 1+ 1 do state i M-REFILE loop ;
-: M-VECTORS ( ^stream-state n -- ) {: state:^ blocks:n :}
+: M-VECTORS ( ^stream-state -- ) {: state:^ :}
    state STREAM-STATE-ALLOCATOR @ {: al:^ :}
    al 0 [type] n VEC:NEW state STREAM-STATE-MINE !
    al 0 [type] n VEC:NEW state STREAM-STATE-THEIRS !
    al R-COUNT >U32 [type] n VEC:NEW state STREAM-STATE-STANDING !
-   al blocks [type] ^VEC:vector<stream-mark> VEC:NEW-N state STREAM-STATE-MARKS ! ;
+   al state STREAM-STATE-PARENT @ NULL-PTR = if 0 else 4 then [type] mark-block VEC:NEW-N state STREAM-STATE-MARKS ! ;
 : M-BEGIN ( ^stream-state -- ) {: state:^ :}
-   state 0 M-VECTORS BLOCK state STREAM-STATE-BUCKETS ! BLOCK 2 * state STREAM-STATE-FULL !
-   MAP:HASH-KEY state STREAM-STATE-SECRET1 ! state STREAM-STATE-SECRET0 ! ;
+   state M-VECTORS BLOCK state STREAM-STATE-BUCKETS ! BLOCK 2 * state STREAM-STATE-FULL !
+   MAP:HASH-KEY state STREAM-STATE-SECRET1 ! state STREAM-STATE-SECRET0 !
+   state M-EXTEND state state M-SLOT M-AT {: root:^ :}
+   ROOT root STREAM-MARK-RING MARK-LINK-OLDER ! ROOT root STREAM-MARK-RING MARK-LINK-NEWER ! ;
 \ Makes sure of a spare slot.
 : M-ROOM ( ^stream-state -- ) {: state:^ :}
-   state STREAM-STATE-SPARE @ 0<> if exit then
    state STREAM-STATE-MARKS @ NULL-PTR = if state M-BEGIN then
+   state STREAM-STATE-SPARE @ 0<> if exit then
    state M-EXTEND state M-SLOTS state STREAM-STATE-FULL @ >= if state M-DOUBLE then ;
-: M-FREE ( ^stream-state n ^stream-mark -- ) {: state:^ m:n mark:^ :}
-   construct mark-state free mark STREAM-MARK-STATE !
-   state STREAM-STATE-SPARE @ mark STREAM-MARK-STACK MARK-LINK-NEWER ! m state STREAM-STATE-SPARE !
-   mark STREAM-MARK-OWNED @ if false mark STREAM-MARK-OWNED ! state mark STREAM-MARK-NAME @ R-GIVE then ;
 \ Before a body the page has no place for a formatting element but where the
 \ body will be.
 : M-EARLY? ( ^stream-state -- bool ) {: state:^ :}
    state R-DEPTH 0= if true exit then
    state STREAM-STATE-PHASE @ 3 >= if false exit then
    state R-TOP STREAM-FRAME-IDENT @ dup HTML-ID = swap HEAD-ID = or ;
-: M-PLACE ( ^stream-state -- n ) {: state:^ :}
-   state M-EARLY? if 1 else state R-DEPTH then
-   state STREAM-STATE-TOP @ dup 0<> if state swap M-AT STREAM-MARK-PLACE @ max else drop then ;
-\ A new mark in a spare slot, in no chain yet.
-: M-NEW ( ^stream-state str bool n str n -- n ) {: state:^ name:str owned:bool id:n attrs:str key:n :}
-   state STREAM-STATE-SPARE @ {: m:n :} state m M-AT {: mark:^ :}
-   mark STREAM-MARK-STACK MARK-LINK-NEWER @ state STREAM-STATE-SPARE !
-   name mark STREAM-MARK-NAME ! owned mark STREAM-MARK-OWNED ! id mark STREAM-MARK-IDENT !
-   attrs mark STREAM-MARK-ATTRS ! key mark STREAM-MARK-KEY !
-   state R-TICK mark STREAM-MARK-BEGUN ! state STREAM-STATE-CELL @ mark STREAM-MARK-CELL !
-   state STREAM-STATE-EVENTS @ mark STREAM-MARK-EVENTS !
-   false mark STREAM-MARK-HIDDEN ! false mark STREAM-MARK-LISTED ! false mark STREAM-MARK-LEFT ! m ;
 
 \ ---- marks alike: one name and the same attributes --------------------------
 
@@ -769,25 +785,26 @@ $FF constant PART-END
    mine VEC:COUNT 0 ?do
       mine i VEC:AT @ {: at:n :} hash attrs at M-MIX-NAME hash attrs at A-VALUE M-MIX-VALUE
    loop hash SIPHASH:FINISH ;
-: A-READ ( str -- ^VEC:vector<u8> )
-   HEAP:ALLOCATOR VEC:NEW-BYTES {: value:str v:^ :} value true [: v VEC:APPEND ;] TEXT v ;
-: A-SAME-TEXT? ( str str -- bool ) {: a:str b:str :}
-   a A-READ {: read:^ :} b A-READ {: other:^ :}
-   read VEC:BYTES other VEC:BYTES STR:= read VEC:DELETE other VEC:DELETE ;
-: A-SAME-VALUE? ( str str -- bool ) {: a:str b:str :}
-   a b STR:= if true else a b A-SAME-TEXT? then ;
-: A-ALIKE? ( str n str n -- bool ) {: a:str i:n b:str j:n :}
-   a i b j A-ORDER 0= if a i A-VALUE b j A-VALUE A-SAME-VALUE? else false then ;
-: A-SAME-ALL? ( str ^VEC:vector<n> str ^VEC:vector<n> -- bool ) {: a:str x:^ b:str y:^ :}
+: A-READ ( str ^VEC:vector<u8> -- ) {: value:str v:^ :} value true [: v VEC:APPEND ;] TEXT ;
+: A-BOTH? ( str str ^VEC:vector<u8> -- bool ) {: a:str b:str v:^ :}
+   a v A-READ v VEC:COUNT {: k:n :} b v A-READ v VEC:BYTES {: both:str :}
+   both 0 k S-SLICE both k both STR:LEN S-SLICE STR:= ;
+: A-SAME-TEXT? ( ^ALLOC:allocator str str -- bool ) {: al:^ a:str b:str :}
+   al VEC:NEW-BYTES {: v:^ :} [: a b v A-BOTH? ;] [: v VEC:DELETE ;] finally ;
+: A-SAME-VALUE? ( ^ALLOC:allocator str str -- bool ) {: al:^ a:str b:str :}
+   a b STR:= if true else al a b A-SAME-TEXT? then ;
+: A-ALIKE? ( ^ALLOC:allocator str n str n -- bool ) {: al:^ a:str i:n b:str j:n :}
+   a i b j A-ORDER 0= if al a i A-VALUE b j A-VALUE A-SAME-VALUE? else false then ;
+: A-SAME-ALL? ( ^ALLOC:allocator str ^VEC:vector<n> str ^VEC:vector<n> -- bool ) {: al:^ a:str x:^ b:str y:^ :}
    x VEC:COUNT y VEC:COUNT <> if false exit then
-   x VEC:COUNT 0 ?do a x i VEC:AT @ b y i VEC:AT @ A-ALIKE? 0= if false unloop exit then loop true ;
+   x VEC:COUNT 0 ?do al a x i VEC:AT @ b y i VEC:AT @ A-ALIKE? 0= if false unloop exit then loop true ;
 : M-SAME-ATTRS? ( ^stream-state str str -- bool ) {: state:^ a:str b:str :}
    a b STR:= if true exit then
    state STREAM-STATE-MINE @ {: mine:^ :} state STREAM-STATE-THEIRS @ {: theirs:^ :}
-   a mine A-SORTED b theirs A-SORTED a mine b theirs A-SAME-ALL? ;
-\ Gives a new mark the likeness of one on the stack with its tag and attributes,
-\ or its own. The shorter attributes stand for both from then on, so long ones
-\ are compared once, not with every mark after them.
+   a mine A-SORTED b theirs A-SORTED state STREAM-STATE-ALLOCATOR @ a mine b theirs A-SAME-ALL? ;
+\ Gives a new mark the likeness of a listed one with its tag and attributes, or its
+\ own. The shorter attributes stand for both from then on, so long ones are
+\ compared once, not with every mark after them.
 : M-LIKEN ( ^stream-state ^stream-mark -- ) {: state:^ mark:^ :}
    mark STREAM-MARK-ATTRS @ {: attrs:str :}
    attrs mark STREAM-MARK-BRIEF !
@@ -799,341 +816,196 @@ $FF constant PART-END
          brief STR:LEN attrs STR:LEN > if attrs old else brief mark then STREAM-MARK-BRIEF ! exit
       then old STREAM-MARK-ALIKE MARK-LINK-OLDER @
    repeat drop mark STREAM-MARK-BEGUN @ mark STREAM-MARK-LIKENESS ! ;
-\ The nth newest mark of a likeness in the chain that ends at a mark, or 0.
-: M-NTH ( ^stream-state n n n [ ^stream-mark -- ^mark-link ] -- n ) {: state:^ like:n tail:n nth:n link :}
-   0 tail begin dup 0<> while
+\ The third newest listed mark alike to a new one, or 0.
+: M-THIRD ( ^stream-state ^stream-mark -- n ) {: state:^ new:^ :}
+   new STREAM-MARK-LIKENESS @ {: like:n :}
+   0 state new M-ALIKE-TAIL @ begin dup 0<> while
       {: seen:n at:n :} state at M-AT {: mark:^ :}
       mark STREAM-MARK-LIKENESS @ like = if seen 1+ else seen then
-      dup nth = if drop at exit then
-      mark link execute MARK-LINK-OLDER @
+      dup 3 = if drop at exit then
+      mark STREAM-MARK-ALIKE MARK-LINK-OLDER @
    repeat nip ;
-\ Whether four alike or more stand, the mark among them.
-: M-FOURTH? ( ^stream-state ^stream-mark -- bool ) {: state:^ mark:^ :}
-   state mark STREAM-MARK-LIKENESS @ state mark M-ALIKE-TAIL @ 4 [: STREAM-MARK-ALIKE ;] M-NTH 0<> ;
-\ The newest hidden mark alike, or 0. Only seen ones, at most three, are newer.
-: M-HIDDEN ( ^stream-state ^stream-mark -- n ) {: state:^ mark:^ :}
-   mark STREAM-MARK-LIKENESS @ {: like:n :}
-   state mark M-ALIKE-TAIL @ begin dup 0<> while
-      {: m:n :} state m M-AT {: at:^ :}
-      at STREAM-MARK-LIKENESS @ like = at STREAM-MARK-HIDDEN @ and if m exit then
-      at STREAM-MARK-ALIKE MARK-LINK-OLDER @
-   repeat ;
 
-\ ---- a mark's moves from state to state ------------------------------------
+\ ---- the loose marks --------------------------------------------------------
 
-\ The mark that stands newest under a name, no left one, or 0.
-: M-FIND ( ^stream-state str n -- n ) {: state:^ name:str id:n :}
-   state STREAM-STATE-TOP @ 0= if 0 exit then
-   id 0<> if state STREAM-STATE-STANDING @ id VEC:AT @ exit then
-   state 0 state name M-NAME-HASH M-NAME-TAIL @ begin dup 0<> while
-      {: m:n :} state m M-AT {: mark:^ :}
-      mark STREAM-MARK-NAME @ name STR:= if m exit then mark STREAM-MARK-NAMED MARK-LINK-OLDER @
-   repeat ;
-\ Whether the mark stands in the innermost frame.
-: M-INNER? ( ^stream-state n -- bool ) {: state:^ m:n :}
-   m 0= if false else state m M-AT STREAM-MARK-PLACE @ state R-DEPTH >= then ;
-\ It is told over the others from now on.
-: M-REVEAL ( ^stream-state n -- ) {: state:^ m:n :}
-   state m M-AT {: mark:^ :} false mark STREAM-MARK-HIDDEN !
-   state mark STREAM-MARK-BEGUN @ R-TOUCH state m mark M-SEE ;
-: M-A? ( ^stream-mark -- bool ) STREAM-MARK-IDENT @ A-ID = ;
-\ A formatting mark joins those alike on the stack. Three of them are seen, or all
-\ when they are fewer; it is hidden past the third, so that one begun in a cell
-\ changes none outside it.
-: M-MEET ( ^stream-state n ^stream-mark -- ) {: state:^ m:n mark:^ :}
-   state m mark M-GROUP mark M-A? if state m mark M-PAIR then
-   state mark M-FOURTH? dup mark STREAM-MARK-HIDDEN ! 0= if state m mark M-SEE then ;
-: M-PART ( ^stream-state ^stream-mark -- ) {: state:^ mark:^ :}
-   mark STREAM-MARK-HIDDEN @ 0= if
-      state mark M-UNSEE state mark M-HIDDEN dup 0<> if state swap M-REVEAL else drop then
-   then state mark M-UNGROUP mark M-A? mark STREAM-MARK-LEFT @ 0= and if state mark M-UNPAIR then ;
-\ The marks that stand for the standard's stack are found without the left one.
-: M-LEAVE ( ^stream-state ^stream-mark -- ) {: state:^ mark:^ :}
-   true mark STREAM-MARK-LEFT ! state mark M-UNFILE state mark M-UNPAIR ;
-\ idle to held, or a new mark to held.
-: M-STAND ( ^stream-state n ^stream-mark -- ) {: state:^ m:n mark:^ :}
-   state M-PLACE mark STREAM-MARK-PLACE !
-   state state STREAM-STATE-TOP m mark STREAM-MARK-STACK [: STREAM-MARK-STACK ;] M-PUSH
-   state m mark M-FILE construct mark-state held mark STREAM-MARK-STATE !
-   mark STREAM-MARK-IDENT @ R-KIND FORMATTING = if state m mark M-MEET else state m mark M-SEE then ;
-\ held to told.
-: M-TELL ( ^stream-state n ^stream-mark [ &stream-event -- ] -- ) {: state:^ m:n mark:^ emit :}
-   mark STREAM-MARK-EVENTS @ state STREAM-STATE-EVENTS @ <> if READ-THROUGH else 0 then state STREAM-STATE-NOTED !
-   mark STREAM-MARK-IDENT @ state STREAM-STATE-EVENT-TAG !
-   construct mark-state told mark STREAM-MARK-STATE !
-   m state STREAM-STATE-TOLD ! 1 state STREAM-STATE-TOLD-COUNT +!
-   mark STREAM-MARK-NAME @ mark STREAM-MARK-ATTRS @ false construct stream-event start emit execute ;
-\ told to held: the newest told mark's element ends.
-: M-END ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
-   state state STREAM-STATE-TOLD @ M-AT {: mark:^ :}
-   READ-THROUGH state STREAM-STATE-NOTED ! mark STREAM-MARK-IDENT @ state STREAM-STATE-EVENT-TAG !
-   mark STREAM-MARK-NAME @ construct stream-event end emit execute
-   construct mark-state held mark STREAM-MARK-STATE !
-   mark STREAM-MARK-SEEN MARK-LINK-OLDER @ state STREAM-STATE-TOLD ! -1 state STREAM-STATE-TOLD-COUNT +! ;
-\ Ends the elements of the told marks down to this one.
-: M-END-TO ( ^stream-state ^stream-mark [ &stream-event -- ] -- ) {: state:^ mark:^ emit :}
-   begin mark construct mark-state told M-IS? while state emit M-END repeat ;
-\ held to idle when the list has it, else to free.
-: M-DROP ( ^stream-state n ^stream-mark -- ) {: state:^ m:n mark:^ :}
-   mark STREAM-MARK-IDENT @ R-KIND FORMATTING = {: formatting:bool :}
-   mark STREAM-MARK-LEFT @ 0= if state mark M-UNFILE then
-   formatting if state mark M-PART else state mark M-UNSEE then state mark M-STACK-OUT
-   mark STREAM-MARK-LISTED @ if construct mark-state idle mark STREAM-MARK-STATE ! exit then
-   formatting 0= if state state STREAM-STATE-INLINE mark STREAM-MARK-LIST [: STREAM-MARK-LIST ;] M-CUT then
-   state m mark M-FREE ;
-: M-LEFT? ( ^stream-state n n -- bool ) {: state:^ m:n place:n :}
-   m 0= if false exit then
-   state m M-AT {: mark:^ :} mark STREAM-MARK-LEFT @ mark STREAM-MARK-PLACE @ place = and ;
-\ The left marks at the place go, from the one straight under what has gone down.
-: M-ORPHANS ( ^stream-state n n [ &stream-event -- ] -- ) {: state:^ m:n place:n emit :}
-   m begin state over place M-LEFT? while
-      {: at:n :} state at M-AT {: mark:^ :}
-      mark STREAM-MARK-STACK MARK-LINK-OLDER @ state mark emit M-END-TO state at mark M-DROP
+: M-CHILD ( ^stream-mark -- ^n ) STREAM-MARK-ALIKE MARK-LINK-OLDER ;
+: M-SIBLING ( ^stream-mark -- ^n ) STREAM-MARK-ALIKE MARK-LINK-NEWER ;
+: M-MELD ( ^stream-state n n -- n ) {: state:^ a:n b:n :}
+   a 0= if b exit then b 0= if a exit then
+   state a b M-BEFORE? if b a else a b then {: top:n low:n :}
+   state top M-AT M-CHILD {: child:^ :} child @ state low M-AT M-SIBLING ! low child ! top ;
+: M-HEAP-IN ( ^stream-state n -- ) {: state:^ m:n :}
+   state m M-AT {: mark:^ :} 0 mark M-CHILD ! 0 mark M-SIBLING !
+   state STREAM-STATE-LOOSE {: loose:^ :} state loose @ m M-MELD loose ! ;
+\ Takes the first of a row of siblings off it.
+: M-SPLIT ( ^stream-state n -- n n ) {: state:^ m:n :}
+   m 0= if 0 0 exit then state m M-AT M-SIBLING {: next:^ :} m next @ 0 next ! ;
+\ Siblings melded two by two, in a row.
+: M-PAIRS ( ^stream-state n -- n ) {: state:^ row:n :}
+   0 row begin dup 0<> while
+      {: pairs:n at:n :} state at M-SPLIT {: a:n more:n :} state more M-SPLIT {: b:n rest:n :}
+      state a b M-MELD {: top:n :} pairs state top M-AT M-SIBLING ! top rest
    repeat drop ;
-\ Mark m leaves the stack, its element ended.
-: M-GO ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ m:n emit :}
-   state m M-AT {: mark:^ :} mark STREAM-MARK-STACK MARK-LINK-OLDER @ mark STREAM-MARK-PLACE @ {: under:n place:n :}
-   state mark emit M-END-TO state m mark M-DROP state under place emit M-ORPHANS ;
-\ Out of the list: idle to free, and a mark on the stack is held or told on,
-\ as an ordinary one is.
-: M-UNLIST ( ^stream-state n -- ) {: state:^ m:n :}
-   state m M-AT {: mark:^ :} state mark STREAM-MARK-BEGUN @ R-TOUCH
-   state mark M-LIST-OUT false mark STREAM-MARK-LISTED !
+: M-HEAP-OUT ( ^stream-state -- n ) {: state:^ :}
+   state STREAM-STATE-LOOSE {: loose:^ :} loose @ {: top:n :}
+   0 state state top M-AT M-CHILD @ M-PAIRS begin dup 0<> while
+      {: whole:n row:n :} state row M-SPLIT {: a:n rest:n :} state whole a M-MELD rest
+   repeat drop loose ! top ;
+
+\ ---- a mark's start and end -------------------------------------------------
+
+\ Out of the list.
+: M-UNLIST ( ^stream-state ^stream-mark -- ) {: state:^ mark:^ :}
+   state mark STREAM-MARK-BEGUN @ R-TOUCH construct mark-state loose mark STREAM-MARK-STATE !
    state state mark STREAM-MARK-IDENT @ R-KNOWN mark STREAM-MARK-SAME [: STREAM-MARK-SAME ;] M-CUT
-   mark construct mark-state idle M-IS? if state m mark M-FREE then ;
-
-\ ---- the formatting elements over what comes next --------------------------
-
-\ The first idle mark after the last marker and the last standing one, or 0.
-: M-IDLE ( ^stream-state -- n ) {: state:^ :}
-   0 state STREAM-STATE-LAST @ begin
-      dup 0= if drop exit then
-      {: first:n m:n :} state m M-AT {: mark:^ :}
-      mark STREAM-MARK-CELL @ state STREAM-STATE-CELL @ <> mark construct mark-state idle M-IS? 0= or if first exit then
-      m mark STREAM-MARK-LIST MARK-LINK-OLDER @
-   again ;
-\ The standard's "reconstruct the active formatting elements", told of later.
-: R-REBUILD ( ^stream-state -- ) {: state:^ :}
-   state M-IDLE begin dup 0<> while
-      {: m:n :} state m M-AT {: mark:^ :} state m mark M-STAND mark STREAM-MARK-LIST MARK-LINK-NEWER @
-   repeat drop ;
-: M-NEXT-SEEN ( ^stream-state n -- n ) M-AT STREAM-MARK-SEEN MARK-LINK-NEWER @ ;
-\ Starts the element of every held mark that is not hidden.
-: R-TELL ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
-   state R-SHOW
-   state STREAM-STATE-TOLD @ dup 0= if drop state STREAM-STATE-BASE @ else state swap M-NEXT-SEEN then
-   begin dup 0<> while
-      {: m:n :} state m M-AT {: mark:^ :} state m mark emit M-TELL mark STREAM-MARK-SEEN MARK-LINK-NEWER @
-   repeat drop ;
-: R-MARKED? ( ^stream-state -- bool ) {: state:^ :} state STREAM-STATE-TOP @ state STREAM-STATE-LAST @ or 0<> ;
-: R-FORMAT ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :} state R-REBUILD state emit R-TELL ;
-: R-SHUT ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
-   begin state STREAM-STATE-TOLD @ 0<> while state emit M-END repeat ;
-\ The marks of the innermost frame leave the stack; what no start was told of is
-\ told here first, so that an anchor is not lost.
+   state state mark M-ALIKE-TAIL mark STREAM-MARK-ALIKE [: STREAM-MARK-ALIKE ;] M-CUT ;
+: M-SAY-END ( ^stream-state ^stream-mark [ &stream-event -- ] -- ) {: state:^ mark:^ emit :}
+   mark STREAM-MARK-IDENT @ {: id:n :} id state STREAM-STATE-EVENT-TAG ! READ-THROUGH state STREAM-STATE-NOTED !
+   state mark STREAM-MARK-BEGUN @ R-COUNT-IN id R-NAME construct stream-event end emit execute ;
+\ noted says whether the page writes the mark's tag here.
+: M-SAY-START ( ^stream-state ^stream-mark n [ &stream-event -- ] -- ) {: state:^ mark:^ noted:n emit :}
+   mark STREAM-MARK-IDENT @ {: id:n :} id state STREAM-STATE-EVENT-TAG ! noted state STREAM-STATE-NOTED !
+   0 state STREAM-STATE-MARKER ! state mark STREAM-MARK-BEGUN @ R-COUNT-IN
+   id R-NAME mark STREAM-MARK-ATTRS @ false construct stream-event start emit execute ;
+\ One mark's element ends; those left under it stay.
+: M-END-ONE ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ m:n emit :}
+   state m M-AT {: mark:^ :} state mark emit M-SAY-END
+   state mark STREAM-MARK-BEGUN @ R-TOUCH state m M-PULL -1 state STREAM-STATE-ALIVE +!
+   mark STREAM-MARK-LEFT @ 0= if state mark M-UNFILE then
+   mark M-LISTED? if state mark M-UNLIST state m M-SPARE else construct mark-state dead mark STREAM-MARK-STATE ! then ;
+\ A mark's element ends, and those left straight under it.
+: M-END ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ m:n emit :}
+   m begin {: at:n :} state at M-OLDER {: under:n :} state at emit M-END-ONE
+      under state under M-AT STREAM-MARK-LEFT @ 0= until drop ;
+\ Ends the loose marks after the slot, the last first.
+: M-END-LOOSE ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ low:n emit :}
+   begin state STREAM-STATE-LOOSE @ dup 0<> if state low rot M-BEFORE? else drop false then while
+      state STREAM-STATE-LOOSE @ {: m:n :}
+      state m M-AT construct mark-state dead M-IS? 0= if state m emit M-END then
+      state state M-HEAP-OUT M-SPARE
+   repeat ;
+\ Ends every mark after the post, the newest first.
+: M-END-PAST ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ post:n emit :}
+   begin state ROOT M-OLDER dup post <> while {: m:n :} state m emit M-END repeat drop
+   state post emit M-END-LOOSE ;
+\ The marks after the slot are dormant from now on.
+: M-SLEEP ( ^stream-state n -- ) {: state:^ low:n :} state low M-NEWER state STREAM-STATE-DORMANT ! ;
+\ The marks of the innermost block leave the standard's stack.
 : R-CLEAR ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
-   state STREAM-STATE-TOP @ 0= if exit then
-   state state STREAM-STATE-FRESH @ M-INNER? if state emit R-TELL then
-   state emit R-SHUT
-   begin state state STREAM-STATE-TOP @ M-INNER? while state state STREAM-STATE-TOP @ emit M-GO repeat ;
-\ Mark m and those over it leave the stack.
-: M-DROP-TO ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ m:n emit :}
-   state STREAM-STATE-FRESH @ 0<> if state emit R-TELL then
-   begin state STREAM-STATE-TOP @ {: top:n :} state top emit M-GO top m = until ;
-
-\ ---- the adoption agency ----------------------------------------------------
-
-: M-LAST-IN ( ^stream-state n -- n ) {: state:^ m:n :}
-   state m M-AT STREAM-MARK-PLACE @ {: place:n :}
-   m begin state over M-OVER dup 0<> if state over M-AT STREAM-MARK-PLACE @ place = else false then while nip repeat drop ;
-\ Of the marks from m down to e the nearest three keep their places, an ordinary
-\ one counted and dropped. Answers the nearest kept, or e.
-: M-THIN ( ^stream-state n n [ &stream-event -- ] -- n ) {: state:^ e:n m:n emit :}
-   e 1 m begin dup e <> while
-      {: kept:n nth:n at:n :} state at M-AT {: mark:^ :}
-      mark STREAM-MARK-STACK MARK-LINK-OLDER @ mark STREAM-MARK-LEFT @ {: under:n left:bool :}
-      mark STREAM-MARK-LISTED @ nth 3 <= and if
-         kept e = if at else kept then
-      else
-         mark STREAM-MARK-LISTED @ if state at M-UNLIST then
-         state mark emit M-END-TO state at mark M-DROP kept
-      then nth left if else 1+ then under
-   repeat 2drop ;
-\ One round of the algorithm: e, over its marks' nearest three, goes into the
-\ first block open over it.
-: M-LIFT ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ e:n emit :}
-   state e M-AT {: mark:^ :} mark STREAM-MARK-STACK MARK-LINK-OLDER @ mark STREAM-MARK-PLACE @ {: under:n place:n :}
-   state e state e M-LAST-IN emit M-THIN {: after:n :}
-   after e <> if
-      mark STREAM-MARK-HIDDEN @ 0= if state mark M-UNSEE state e mark M-SEE then
-      state mark M-STACK-OUT state after e M-STACK-IN state mark M-LIST-OUT state after e M-LIST-IN
-   then place 1+ mark STREAM-MARK-PLACE ! state under place emit M-ORPHANS ;
-: M-LIFTS ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ e:n emit :}
-   state R-DEPTH state e M-AT STREAM-MARK-PLACE @ - {: blocks:n :}
-   blocks 8 min 0 ?do state e emit M-LIFT loop
-   blocks 8 < if state e emit M-DROP-TO state e M-UNLIST then ;
+   state R-MARKED? 0= if exit then
+   state STREAM-STATE-POST @ {: post:n :} state post emit M-END-LOOSE state post M-SLEEP ;
+\ The standard's "reconstruct the active formatting elements".
+: R-REBUILD ( ^stream-state -- ) ROOT swap STREAM-STATE-DORMANT ! ;
+: M-DORMANT? ( ^stream-state n -- bool ) {: state:^ m:n :}
+   state STREAM-STATE-DORMANT @ {: first:n :} first ROOT = if false else state m first M-BEFORE? 0= then ;
+\ The standard's current node, a mark or the innermost block's post.
+: M-CURRENT ( ^stream-state -- n ) dup STREAM-STATE-DORMANT @ M-OLDER ;
 \ The newest mark with the tag in the list after the last marker, or 0.
 : M-LISTED ( ^stream-state n -- n ) {: state:^ id:n :}
    state id R-KNOWN @ dup 0<> if
-      state over M-AT STREAM-MARK-CELL @ state STREAM-STATE-CELL @ <> if drop 0 then
+      state over M-AT STREAM-MARK-BEGUN @ state STREAM-STATE-CELL @ <= if drop 0 then
    then ;
-\ Whether a table or a select is open over the mark. A cell is not: a listed mark
-\ comes after the last marker.
-: M-BARRED? ( ^stream-state n -- bool ) {: state:^ m:n :}
-   state m M-AT STREAM-MARK-PLACE @ {: place:n :}
-   state TABLE-ID R-KNOWN @ place > state SELECT-ID R-KNOWN @ place > or ;
-: M-ADOPT ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ e:n emit :}
-   state e M-AT {: mark:^ :} mark construct mark-state idle M-IS? if state e M-UNLIST exit then
-   state e M-BARRED? if exit then
-   state STREAM-STATE-FRESH @ 0<> if state emit R-TELL then
-   state mark emit M-END-TO
-   state mark STREAM-MARK-BEGUN @ R-TOUCH state e emit M-LIFTS ;
-\ Whether the standard's current node is a mark with the tag that the list lacks.
-: M-CURRENT? ( ^stream-state n -- bool ) {: state:^ id:n :}
-   state STREAM-STATE-TOP @ {: m:n :} state m M-INNER? 0= if false exit then
-   state m M-AT {: mark:^ :} mark STREAM-MARK-IDENT @ id = mark STREAM-MARK-LISTED @ 0= and ;
-\ A formatting element's end tag.
-: R-UNFORMAT ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ id:n emit :}
-   state id M-CURRENT? if state state STREAM-STATE-TOP @ emit M-DROP-TO exit then
-   state id M-LISTED dup 0<> if {: e:n :} state e emit M-ADOPT exit then drop
-   id R-NAME {: name:str :} state name id M-FIND {: m:n :}
-   state m M-INNER? if state m emit M-DROP-TO then ;
-\ An `a` ends the one the list has. Behind a table that one is left: the tree has
-\ it over what stands on it. One the eight rounds moved stays, as the standard
-\ has it.
-: R-SECOND-A ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
-   state A-ID M-LISTED {: m:n :} m 0= if exit then
-   state m M-AT {: mark:^ :} mark STREAM-MARK-PLACE @ {: place:n :}
-   state A-ID emit R-UNFORMAT
-   mark STREAM-MARK-PLACE @ place <> mark STREAM-MARK-LISTED @ 0= or if exit then
-   state STREAM-STATE-FRESH @ 0<> if state emit R-TELL then
-   state m M-UNLIST mark construct mark-state free M-IS? if exit then
-   state mark M-LEAVE
-   state m M-INNER? state m M-OVER 0= and if state m emit M-GO then ;
-\ Of three in the list after the last marker that are alike to a new mark the
-\ earliest leaves it. They are the newest of those on the stack.
-: M-NOAH ( ^stream-state ^stream-mark -- ) {: state:^ mark:^ :}
-   mark STREAM-MARK-LIKENESS @ {: like:n :}
-   mark M-A? if state like state mark M-TWIN-TAIL @ 3 [: STREAM-MARK-TWIN ;] M-NTH
-   else state like state mark M-ALIKE-TAIL @ 3 [: STREAM-MARK-ALIKE ;] M-NTH then {: third:n :} third 0= if exit then
-   state third M-AT {: old:^ :}
-   old STREAM-MARK-LISTED @ old STREAM-MARK-CELL @ state STREAM-STATE-CELL @ = and if state third M-UNLIST then ;
-\ A new formatting mark in the list and on the stack.
-: M-START ( ^stream-state n str -- ) {: state:^ id:n attrs:str :}
-   state M-ROOM
-   state id R-NAME false id attrs state id attrs M-KEY M-NEW {: m:n :}
-   state m M-AT {: mark:^ :} state mark M-LIKEN state mark M-NOAH
-   true mark STREAM-MARK-LISTED !
-   state state STREAM-STATE-LAST m mark STREAM-MARK-LIST [: STREAM-MARK-LIST ;] M-PUSH
-   state state id R-KNOWN m mark STREAM-MARK-SAME [: STREAM-MARK-SAME ;] M-PUSH state m mark M-STAND
-   state STREAM-STATE-FRESH @ 0= if mark STREAM-MARK-BEGUN @ state STREAM-STATE-FRESH-FROM ! then
-   m state STREAM-STATE-FRESH ! ;
-\ A formatting element's start tag. That it is written empty means nothing.
-: R-FORMATTING ( ^stream-state n str [ &stream-event -- ] -- ) {: state:^ id:n attrs:str emit :}
-   id A-ID = if state emit R-SECOND-A then
-   state R-REBUILD
-   id NOBR-ID = if state id emit R-UNFORMAT state R-REBUILD then
-   state id attrs M-START ;
-
-\ ---- formatting tags before the body -------------------------------------------
-
-\ The formatting tag at the address waits. SEEK must read what is open through,
-\ or the tag is lost.
-: R-WAIT ( ^stream-state ^u8 -- ) {: state:^ tag:^ :}
-   state STREAM-STATE-WAITING @ 0= if
-      tag state STREAM-STATE-SOURCE @ STR:DATA - state STREAM-STATE-WAITS-AT !
-      state STREAM-STATE-EVENTS @ state STREAM-STATE-WAITS-AFTER !
-   then
-   1 state STREAM-STATE-WAITING +! state 0 R-TOUCH ;
-\ A mark whose tag waited past an event is not told where the page writes it.
-: R-LATE ( ^stream-state n str bool [ &stream-event -- ] -- ) {: state:^ id:n attrs:str passed:bool emit :}
-   state id attrs emit R-FORMATTING
-   passed if -1 state state STREAM-STATE-FRESH @ M-AT STREAM-MARK-EVENTS ! then ;
-: R-REPLAY ( ^stream-state stream-event bool [ &stream-event -- ] -- )
-   {: state:^ event:stream-event passed:bool emit :}
-   event MATCH stream-event
-      start OF {: name:str attrs:str slash:bool :} name R-ID {: id:n :}
-         id R-KIND FORMATTING = if -1 state STREAM-STATE-WAITING +! state id attrs passed emit R-LATE then ENDOF
-      end OF R-ID {: id:n :}
-         id R-KIND FORMATTING = if -1 state STREAM-STATE-WAITING +! state id emit R-UNFORMAT then ENDOF
-      text OF 2drop ENDOF
-   ;MATCH ;
-\ Reads the tags that wait again, now that their elements have a place. What is
-\ open then is read through by SEEK, for its own token may have begun them.
-: R-SETTLE ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
-   state STREAM-STATE-WAITING @ 0= if exit then
-   state 0 R-TOUCH
-   state STREAM-STATE-SOURCE @ {: source:str :}
-   state STREAM-STATE-EVENTS @ state STREAM-STATE-WAITS-AFTER @ <> {: passed:bool :}
-   state STREAM-STATE-WAITS-AT @ begin state STREAM-STATE-WAITING @ 0<> while
-      source source rot s" <" S-FIND [: state swap passed emit R-REPLAY ;] S-MARKUP
-   repeat drop ;
+: M-NOAH ( ^stream-state ^stream-mark -- ) {: state:^ new:^ :}
+   state new M-THIRD {: m:n :} m 0= if exit then state m M-AT {: mark:^ :}
+   mark STREAM-MARK-BEGUN @ state STREAM-STATE-CELL @ <= if exit then
+   state mark M-UNLIST state m M-HEAP-IN ;
+: M-START ( ^stream-state n str n [ &stream-event -- ] -- ) {: state:^ id:n attrs:str noted:n emit :}
+   state M-ROOM state id attrs M-KEY {: key:n :} state M-SLOT {: m:n :} state m M-AT {: mark:^ :}
+   id mark STREAM-MARK-IDENT ! attrs mark STREAM-MARK-ATTRS ! key mark STREAM-MARK-KEY !
+   state R-NEXT mark STREAM-MARK-BEGUN ! false mark STREAM-MARK-LEFT !
+   state mark M-LIKEN state mark M-NOAH
+   construct mark-state listed mark STREAM-MARK-STATE ! 1 state STREAM-STATE-ALIVE +!
+   state state id R-KNOWN m mark STREAM-MARK-SAME [: STREAM-MARK-SAME ;] M-PUSH
+   state state mark M-NAME-TAIL m mark STREAM-MARK-NAMED [: STREAM-MARK-NAMED ;] M-PUSH
+   state m mark M-GROUP state ROOT m M-PUT state mark noted emit M-SAY-START ;
 
 \ ---- frames ------------------------------------------------------------------
 
-\ Whether an element with the tag opens as a mark: an ordinary one over a mark.
-: R-MARK? ( ^stream-state n -- bool ) {: state:^ id:n :}
-   state STREAM-STATE-TOP @ 0<> if id R-KIND ORDINARY = else false then ;
+\ The newest open element with the name is the one at the place, 0 for none.
+: R-FILE ( ^stream-state n str n -- ) {: state:^ place:n name:str id:n :}
+   id 0<> if place state id R-KNOWN ! exit then
+   state STREAM-STATE-NAMES @ {: names:^ :}
+   place state STREAM-STATE-PREFIX @ > if place names name MAP:SET exit then
+   names NULL-PTR <> if names name MAP:REMOVE drop then
+   state STREAM-STATE-BORROWED-NAMES state STREAM-STATE-ALLOCATOR @ MAP:ROOM
+   place state STREAM-STATE-BORROWED-NAMES @ name MAP:SET ;
+: R-OUT? ( ^stream-state n -- bool ) {: state:^ place:n :}
+   state place 1- R-FRAME STREAM-FRAME-POST @ dup 0<> if state swap M-AT STREAM-MARK-OUT @ else drop false then ;
+\ The newest open element with the name that is not out, or 0. Those passed are
+\ passed once.
+: R-FOUND ( ^stream-state str n -- n ) {: state:^ name:str id:n :}
+   id 0<> if state id R-KNOWN @ else state name R-FIND-UNKNOWN then
+   state STREAM-STATE-OUTS @ 0= if exit then
+   {: first:n :}
+   first begin dup 0<> if state over R-OUT? else false then while 1- state swap R-FRAME STREAM-FRAME-PREVIOUS @ repeat
+   dup first <> if state over name id R-FILE then ;
 : R-ROOM ( ^stream-state n -- ) {: state:^ id:n :}
-   state id R-MARK? if state M-ROOM else
-      id 0= if state STREAM-STATE-NAMES state STREAM-STATE-ALLOCATOR @ MAP:ROOM then
-      state STREAM-STATE-FRAMES @ state R-LOCAL 1+ VEC:RESERVE-N
-   then
+   state R-MARKED? if state M-ROOM then
+   id 0= if state STREAM-STATE-NAMES state STREAM-STATE-ALLOCATOR @ MAP:ROOM then
+   state STREAM-STATE-FRAMES @ state R-LOCAL 1+ VEC:RESERVE-N
    state STREAM-STATE-RETIRED @ dup NULL-PTR <> if
       dup VEC:COUNT state STREAM-STATE-OWNED @ + 1+ VEC:RESERVE-N else drop then ;
-\ A cell's order number stands for its marker in the list.
+\ The post of a frame that begins.
+: R-POST ( ^stream-state n -- n ) {: state:^ id:n :}
+   state M-SLOT {: m:n :} state m M-AT {: at:^ :}
+   id at STREAM-MARK-IDENT ! false at STREAM-MARK-LEFT ! false at STREAM-MARK-OUT !
+   state STREAM-STATE-POST @ at STREAM-MARK-UNDER ! state STREAM-STATE-BLOCK @ at STREAM-MARK-BLOCK !
+   state STREAM-STATE-DORMANT {: dormant:^ :}
+   id R-KIND CELL-KIND = if
+      dormant @ {: first:n :} first at STREAM-MARK-DORMANT !
+      first ROOT <> if state first M-AT STREAM-MARK-BEGUN @ state STREAM-STATE-MARKER ! then ROOT dormant !
+   then state dormant @ m M-PUT
+   m state STREAM-STATE-POST ! id R-KIND ORDINARY <> if m state STREAM-STATE-BLOCK ! then m ;
 : R-PUSH ( ^stream-state str bool n -- ) {: state:^ name:str owned:bool id:n :}
    state name id R-FOUND {: prev:n :}
    state id R-RANK R-RANK-AT @ {: prior:n :}
-   state R-TICK {: order:n :}
-   name owned id prev prior order
-   state STREAM-STATE-CHANGED @ state STREAM-STATE-SHOWED @ state STREAM-STATE-CELL @
+   state R-NEXT {: order:n :}
+   name owned id prev prior order state STREAM-STATE-CHANGED @ state STREAM-STATE-CELL @
+   state R-MARKED? if state id R-POST else 0 then
    STREAM-FRAME-MAKE state STREAM-STATE-FRAMES @ VEC:PUSH !
-   UNCHANGED state STREAM-STATE-CHANGED ! UNCHANGED state STREAM-STATE-SHOWED !
+   UNCHANGED state STREAM-STATE-CHANGED !
    id R-KIND CELL-KIND = if order state STREAM-STATE-CELL ! then
    id 0<> if state R-DEPTH state id R-KNOWN ! else state R-DEPTH state STREAM-STATE-NAMES @ name MAP:SET then
    state R-DEPTH state id R-RANK R-RANK-AT ! ;
-\ Drops the list back to the marker of the cell with the order number.
-: R-MARKER ( ^stream-state n -- ) {: state:^ cell:n :}
-   begin state STREAM-STATE-LAST @ dup 0<> if state swap M-AT STREAM-MARK-CELL @ cell = else drop false then while
-      state state STREAM-STATE-LAST @ M-UNLIST
-   repeat ;
-\ Whether the list's newest mark is the one the page begins after the order
-\ number that the list still has, and is off the stack.
-: R-LEAVES? ( ^stream-state n -- bool ) {: state:^ order:n :}
-   state M-EARLY? if false exit then
-   state state STREAM-STATE-LAST @ M-AT {: mark:^ :}
-   mark STREAM-MARK-LIST MARK-LINK-OLDER @
-   dup 0<> if state swap M-AT STREAM-MARK-BEGUN @ order < else drop true then
-   mark STREAM-MARK-ATTRS @ STR:LEN 0<> and mark STREAM-MARK-STATE @ construct mark-state idle MARK-STATE-EQ and ;
-\ What the frame with the order number did to the marks, as noted says it.
+\ Ends the marks that go with the innermost frame, and html's when the page ends.
+\ One taken out has none: those in it stand in the frame under it.
+: R-EMPTY ( ^stream-state n n [ &stream-event -- ] -- ) {: state:^ id:n post:n emit :}
+   post 0<> if state post M-AT STREAM-MARK-OUT @ if exit then then
+   id R-KIND CELL-KIND = state STREAM-STATE-CLOSING @ id HTML-ID = and or if
+      state state STREAM-STATE-POST @ emit M-END-PAST exit
+   then
+   state emit R-CLEAR post 0= if exit then
+   state post M-OLDER {: under:n :} state under M-AT STREAM-MARK-LEFT @ if state under emit M-END then ;
+: M-FORMAT? ( ^stream-state n -- bool ) M-AT STREAM-MARK-IDENT @ R-KIND FORMATTING = ;
+\ Whether SEEK must read the frame that began at the order number through: it
+\ changed a mark begun before it, or one begun in it goes on. None does where a post
+\ stands last: the frame's own, or that of one round it.
 : R-EFFECT ( ^stream-state n -- n ) {: state:^ order:n :}
    state STREAM-STATE-CHANGED @ order < if READ-THROUGH exit then
-   state STREAM-STATE-SHOWED @ order < if SHOWS else 0 then
-   state STREAM-STATE-LAST @ dup 0= if drop exit then
-   state swap M-AT STREAM-MARK-BEGUN @ order < if exit then
-   state order R-LEAVES? if LEAVES or else drop READ-THROUGH then ;
-\ A raw frame opens inside the told marks, any other ends those told in it.
+   state R-MARKED? 0= if 0 exit then
+   state ROOT M-OLDER {: last:n :} state last M-FORMAT? 0= if 0 exit then
+   state last M-AT STREAM-MARK-BEGUN @ order > if READ-THROUGH else 0 then ;
 : R-LEAVE ( ^stream-state ^stream-frame [ &stream-event -- ] -- ) {: state:^ frame:^ emit :}
-   frame STREAM-FRAME-BEGUN @ {: begun:n :}
-   state R-MARKED? if
-      frame STREAM-FRAME-IDENT @ R-KIND RAW <> if
-         state emit R-CLEAR state state STREAM-STATE-TOP @ state R-DEPTH 1- emit M-ORPHANS
-      then
-      state STREAM-STATE-CELL @ begun = if state begun R-MARKER then
-   then
-   state STREAM-STATE-CELL {: cell:^ :} cell @ begun = if frame STREAM-FRAME-PRIOR-CELL @ cell ! then
-   state begun R-EFFECT state STREAM-STATE-NOTED ! ;
+   frame STREAM-FRAME-IDENT @ frame STREAM-FRAME-POST @ {: id:n post:n :}
+   state R-MARKED? if state id post emit R-EMPTY then
+   frame STREAM-FRAME-PRIOR-CELL @ state STREAM-STATE-CELL !
+   post 0<> if id R-KIND CELL-KIND = if state post M-AT STREAM-MARK-DORMANT @ state STREAM-STATE-DORMANT ! then then
+   state frame STREAM-FRAME-BEGUN @ R-EFFECT state STREAM-STATE-NOTED ! ;
+: R-UNPOST ( ^stream-state n -- ) {: state:^ m:n :}
+   state m M-AT {: at:^ :} at STREAM-MARK-OUT @ if -1 state STREAM-STATE-OUTS +! else state m M-PULL then
+   at STREAM-MARK-UNDER @ state STREAM-STATE-POST !
+   state STREAM-STATE-BLOCK {: block:^ :} block @ m = if at STREAM-MARK-BLOCK @ block ! then
+   state m M-SPARE ;
 : R-POP ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
    state R-TOP {: frame:^ :} state frame emit R-LEAVE
-   frame @ STREAM-FRAME-UNMAKE {: name:str owned:bool id:n prev:n prior:n order:n changed:n showed:n cell:n :}
+   frame @ STREAM-FRAME-UNMAKE {: name:str owned:bool id:n prev:n prior:n order:n changed:n cell:n post:n :}
    id 0= state R-LOCAL 0= and if
       \ A borrowed name's remaining occurrence (including none) is remembered
       \ in the fork only. Repeated closes need not retraverse its parent.
       state STREAM-STATE-BORROWED-NAMES state STREAM-STATE-ALLOCATOR @ MAP:ROOM
    then
-   id state STREAM-STATE-EVENT-TAG ! name construct stream-event end emit execute
-   state changed R-TOUCH state STREAM-STATE-SHOWED showed R-LEAST
+   id state STREAM-STATE-EVENT-TAG ! state order R-COUNT-IN name construct stream-event end emit execute
+   state changed R-TOUCH
    id 0<> if prev state id R-KNOWN ! else
       state R-LOCAL 0<> if
          prev state STREAM-STATE-PREFIX @ > if prev state STREAM-STATE-NAMES @ name MAP:SET
@@ -1142,40 +1014,173 @@ $FF constant PART-END
       then
    then
    prior state id R-RANK R-RANK-AT !
+   post 0<> if state post R-UNPOST then
    state R-LOCAL 0<> if
       state STREAM-STATE-FRAMES @ dup VEC:COUNT 1- VEC:RESIZE-N
       owned if state name R-GIVE then
    else -1 state STREAM-STATE-PREFIX +! then ;
+: R-TOP-OUT? ( ^stream-state -- bool ) {: state:^ :}
+   state STREAM-STATE-OUTS @ 0= if false else state state R-DEPTH R-OUT? then ;
+\ Ends the innermost element, and those taken out under it.
+: R-END-INNER ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
+   begin state emit R-POP state R-TOP-OUT? 0= until ;
 : R-UNTIL ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ depth:n emit :}
    begin state R-DEPTH depth > while state emit R-POP repeat ;
+
+\ ---- the adoption agency ----------------------------------------------------
+
+\ The next post of a block that is not ordinary.
+: M-BLOCK-OVER ( ^stream-state n -- n ) {: state:^ m:n :}
+   m begin state swap M-NEWER state over M-AT STREAM-MARK-IDENT @ R-KIND dup ORDINARY <> swap FORMATTING <> and until ;
+: M-PASS-OUT ( ^stream-state n ^stream-mark -- ) {: state:^ m:n mark:^ :}
+   true mark STREAM-MARK-OUT ! 1 state STREAM-STATE-OUTS +! state m M-PULL ;
+\ Of what stands between two slots the nearest three under the upper one stay, if
+\ they are listed marks.
+: M-THIN ( ^stream-state n n [ &stream-event -- ] -- ) {: state:^ low:n high:n emit :}
+   1 state high M-OLDER begin dup low <> while
+      {: nth:n at:n :} state at M-AT {: mark:^ :} state at M-OLDER {: under:n :}
+      mark STREAM-MARK-LEFT @ {: left:bool :}
+      mark STREAM-MARK-IDENT @ R-KIND FORMATTING <> if state at mark M-PASS-OUT else
+         mark M-LISTED? nth 3 <= and 0= if state at emit M-END-ONE then
+      then nth left if else 1+ then under
+   repeat 2drop ;
+\ The rounds the agency makes over the mark, and the slot they bring it to.
+: M-ROUNDS ( ^stream-state n [ &stream-event -- ] -- n n ) {: state:^ m:n emit :}
+   state STREAM-STATE-BLOCK @ {: inner:n :}
+   0 m begin {: count:n at:n :}
+      at m = if state m inner M-BEFORE? else at inner <> then count 8 < and 0= if count at exit then
+      state at M-BLOCK-OVER {: block:n :} state at block emit M-THIN count 1+ block
+   again ;
+\ Whether a mark is between the two slots, which the agency's rounds have thinned.
+: M-BETWEEN? ( ^stream-state n n -- bool ) {: state:^ low:n high:n :}
+   state high M-OLDER begin dup low <> while
+      state over M-FORMAT? if drop true exit then state swap M-OLDER
+   repeat drop false ;
+\ Tells the mark and those between it and the post ended, the newest first.
+: M-SAY-ENDS ( ^stream-state n n [ &stream-event -- ] -- ) {: state:^ m:n post:n emit :}
+   post begin dup m <> while
+      state swap M-OLDER {: at:n :} state at M-FORMAT? if state state at M-AT emit M-SAY-END then at
+   repeat drop ;
+\ Tells the marks from the slot on to m begun, the first with the serial m has and each
+\ other with that of the one before it.
+: M-SHARE ( ^stream-state n n [ &stream-event -- ] -- ) {: state:^ first:n m:n emit :}
+   state m M-AT STREAM-MARK-BEGUN @ first begin
+      {: serial:n at:n :} state at M-FORMAT? if
+         state at M-AT {: mark:^ :} mark STREAM-MARK-BEGUN @ serial mark STREAM-MARK-BEGUN !
+         state mark READ-THROUGH emit M-SAY-START
+      else serial then
+      at m <> while state at M-NEWER
+   repeat drop ;
+\ The mark stands first in the post's block from now on.
+: M-SETTLE ( ^stream-state n n [ &stream-event -- ] -- ) {: state:^ m:n post:n emit :}
+   state m M-OLDER state m M-NEWER state m post M-BETWEEN? {: under:n next:n passes:bool :}
+   state state m M-AT STREAM-MARK-BEGUN @ R-TOUCH passes if state m post emit M-SAY-ENDS then
+   state m M-PULL state state post M-NEWER m M-PUT passes if state next m emit M-SHARE then
+   state under M-AT STREAM-MARK-LEFT @ if state under emit M-END then ;
+\ The mark and all over it leave the standard's stack, none but ordinary blocks.
+: M-DROP ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ m:n emit :}
+   begin state m state STREAM-STATE-POST @ M-BEFORE? while state emit R-POP repeat
+   state m emit M-END-LOOSE state m M-SLEEP state m emit M-END ;
+\ Whether a table or a select is open over the mark. A cell is not: a listed mark
+\ comes after the last marker.
+: M-BARRED-BY? ( ^stream-state n n -- bool ) {: state:^ m:n id:n :}
+   state id R-KNOWN @ dup 0= if drop false exit then
+   1- state swap R-FRAME STREAM-FRAME-POST @ dup 0= if drop false exit then
+   state m rot M-BEFORE? ;
+: M-ADOPT ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ m:n emit :}
+   state m M-DORMANT? if state m emit M-END exit then
+   state m TABLE-ID M-BARRED-BY? state m SELECT-ID M-BARRED-BY? or if exit then
+   state m emit M-ROUNDS {: count:n at:n :}
+   count 8 = if state m at emit M-SETTLE exit then
+   count 0= if state m emit M-DROP exit then
+   begin state STREAM-STATE-POST @ at <> while state emit R-POP repeat
+   state emit R-CLEAR state m emit M-END ;
+\ A formatting element's end tag.
+: R-UNFORMAT ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ id:n emit :}
+   state R-MARKED? 0= if exit then
+   state M-CURRENT {: m:n :} state m M-AT {: mark:^ :}
+   mark STREAM-MARK-IDENT @ id = if mark M-LISTED? 0= if state m emit M-DROP exit then then
+   state id M-LISTED dup 0<> if {: e:n :} e m = if state e emit M-END else state e emit M-ADOPT then exit then drop
+   state STREAM-STATE-STANDING @ id VEC:AT @ {: o:n :} o 0= if exit then
+   state o state STREAM-STATE-BLOCK @ M-BEFORE? 0= if state o emit M-DROP then ;
+\ The mark is out of the list and the standard's stack. What stands straight over
+\ it is in its element still.
+: M-LEAVE ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ m:n emit :}
+   state M-CURRENT m = if state m emit M-END exit then
+   state m M-AT {: mark:^ :} state mark M-UNLIST state mark M-UNFILE
+   true mark STREAM-MARK-LEFT ! state m M-HEAP-IN ;
+\ An `a` ends the one the list has; one the eight rounds moved stays, as the
+\ standard has it.
+: R-SECOND-A ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
+   state A-ID M-LISTED {: m:n :} m 0= if exit then
+   state m M-OLDER {: under:n :} state A-ID emit R-UNFORMAT
+   state m M-AT M-LISTED? state m M-OLDER under = and if state m emit M-LEAVE then ;
+\ A formatting element's start tag. That it is written empty means nothing.
+: R-FORMATTING ( ^stream-state n str n [ &stream-event -- ] -- ) {: state:^ id:n attrs:str noted:n emit :}
+   id A-ID = if state emit R-SECOND-A then
+   state R-REBUILD
+   id NOBR-ID = if state id emit R-UNFORMAT state R-REBUILD then
+   state id attrs noted emit M-START ;
+
+\ ---- formatting tags before the body -------------------------------------------
+
+\ The tag at the address waits: a formatting one, or `</br>` behind one. SEEK must read what is open through,
+\ or the tag is lost.
+: R-WAIT ( ^stream-state ^u8 -- ) {: state:^ tag:^ :}
+   state STREAM-STATE-WAITING @ 0= if
+      tag state STREAM-STATE-SOURCE @ STR:DATA - state STREAM-STATE-WAITS-AT !
+      state STREAM-STATE-EVENTS @ state STREAM-STATE-WAITS-AFTER !
+   then
+   1 state STREAM-STATE-WAITING +! state 0 R-TOUCH ;
+: R-REPLAY ( ^stream-state stream-event n [ &stream-event -- ] -- )
+   {: state:^ event:stream-event noted:n emit :}
+   event MATCH stream-event
+      start OF {: name:str attrs:str slash:bool :} name R-ID {: id:n :}
+         id R-KIND FORMATTING = if -1 state STREAM-STATE-WAITING +! state id attrs noted emit R-FORMATTING then ENDOF
+      end OF R-ID {: id:n :}
+         id R-KIND FORMATTING = if -1 state STREAM-STATE-WAITING +! state id emit R-UNFORMAT then
+         id BR-ID = if -1 state STREAM-STATE-WAITING +! state R-REBUILD then ENDOF
+      text OF 2drop ENDOF
+   ;MATCH ;
+\ Reads the tags that wait again, now that their elements have a place. What is
+\ open then is read through by SEEK, for its own token may have begun them. One whose
+\ tag waited past an event is not told where the page writes it.
+: R-SETTLE ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
+   state STREAM-STATE-WAITING @ 0= if exit then
+   state 0 R-TOUCH
+   state STREAM-STATE-SOURCE @ {: source:str :}
+   state STREAM-STATE-EVENTS @ state STREAM-STATE-WAITS-AFTER @ = if 0 else READ-THROUGH then {: noted:n :}
+   state STREAM-STATE-WAITS-AT @ begin state STREAM-STATE-WAITING @ 0<> while
+      source source rot s" <" S-FIND [: state swap noted emit R-REPLAY ;] S-MARKUP
+   repeat drop ;
+
+\ ---- end tags ------------------------------------------------------------------
+
 \ Whether an element open over the place keeps an end tag from it.
 : R-BARRED? ( ^stream-state n n -- bool ) {: state:^ place:n id:n :}
    8 id R-RANK 1+ ?do
       state i R-RANK-AT @ place > if true unloop exit then
    loop false ;
-\ The end tag of an ordinary mark ends the frames over it too.
-: R-END-MARK ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ m:n emit :}
-   state m M-INNER? if state m emit M-DROP-TO exit then
-   state m M-AT {: mark:^ :} mark STREAM-MARK-PLACE @ {: place:n :}
-   state place mark STREAM-MARK-IDENT @ R-BARRED? if exit then
-   state m emit M-GO
-   state R-DEPTH place - state STREAM-STATE-ENDING ! ;
-: R-END ( ^stream-state str n [ &stream-event -- ] -- ) {: state:^ name:str id:n emit :}
-   state name id M-FIND dup 0<> if {: m:n :} state m emit R-END-MARK exit then drop
+\ Whether nothing after the end tag with the name, as the page writes it, gives an
+\ event.
+: R-LAST? ( ^stream-state str -- bool ) {: state:^ spelling:str :}
+   state STREAM-STATE-SOURCE @ {: source:str :}
+   source spelling STR:DATA source STR:DATA - spelling STR:LEN + s" >" S-PASS
+   begin source swap S-SPACES {: at:n :}
+      at source STR:LEN >= if true exit then
+      source at s" <!" S-PREFIX? source at s" <?" S-PREFIX? or while
+      source at [: drop ;] S-MARKUP
+   repeat false ;
+: R-END ( ^stream-state str str n [ &stream-event -- ] -- ) {: state:^ spelling:str name:str id:n emit :}
    state name id R-FOUND {: count:n :}
    count 0= if exit then
    state count id R-BARRED? if exit then
+   id HTML-ID = if state spelling R-LAST? state STREAM-STATE-CLOSING ! then
    state R-DEPTH count - 1+ state STREAM-STATE-ENDING ! ;
 : R-ENDING? ( ^stream-state -- bool ) STREAM-STATE-ENDING @ 0<> ;
-\ The ordinary mark that is the innermost element but for formatting ones, or 0.
-: R-INLINE ( ^stream-state -- n ) {: state:^ :}
-   state STREAM-STATE-INLINE @ {: m:n :} state m M-INNER? if m else 0 then ;
-\ The tag of the innermost element that is not a formatting one.
+\ The innermost element's tag, 0 for none.
 : R-INNER ( ^stream-state -- n ) {: state:^ :}
-   state R-INLINE dup 0<> if state swap M-AT STREAM-MARK-IDENT @ exit then drop
    state R-DEPTH 0= if 0 else state R-TOP STREAM-FRAME-IDENT @ then ;
-: R-END-INNER ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
-   state R-INLINE {: m:n :} m 0<> if state m emit M-DROP-TO else state emit R-POP then ;
 : R-AUTO ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ id:n emit :}
    begin state R-INNER id R-CLOSE? while state emit R-END-INNER repeat ;
 
@@ -1185,42 +1190,30 @@ $FF constant PART-END
 : R-MAKE-WAY ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ id:n emit :}
    state R-MARKED? 0= if exit then
    id TABLE-PART R-TRAIT? if
-      state R-TOP STREAM-FRAME-IDENT @ TABLE-CONTEXT R-TRAIT?
-      state state STREAM-STATE-TOP @ M-INNER? and if state emit R-CLEAR then
+      state R-INNER TABLE-CONTEXT R-TRAIT? if state emit R-CLEAR then
    then
-   id RECONSTRUCTS R-TRAIT? if state R-REBUILD then
-   id R-KIND case
-      ORDINARY of state emit R-FORMAT endof
-      RAW of id RECONSTRUCTS R-TRAIT? if state emit R-TELL then endof
-      state emit R-SHUT
-   endcase ;
-\ Marks straight in html when a body opens, behind an earlier body or a frameset,
-\ stand in that body and go with it: what is open round it is read through by SEEK.
-: R-EMBODY ( ^stream-state -- ) {: state:^ :}
-   state STREAM-STATE-TOP @ dup 0= if drop exit then
-   state over M-AT STREAM-MARK-PLACE @ 1 > if drop exit then
-   state 0 R-TOUCH
-   begin dup 0<> while {: m:n :} state R-DEPTH state m M-AT STREAM-MARK-PLACE ! state m M-UNDER repeat drop ;
+   id RECONSTRUCTS R-TRAIT? id R-KIND ORDINARY = or if state R-REBUILD then ;
+\ A body that begins behind an earlier one or a frameset takes in the marks that
+\ stand straight in html: what is open round it is read through by SEEK.
+: R-EMBODY ( ^stream-state str bool n -- ) {: state:^ name:str owned:bool id:n :}
+   state R-MARKED? state R-DEPTH 1 = and {: takes:bool :}
+   takes if state state STREAM-STATE-POST @ M-SLEEP then
+   state name owned id R-PUSH
+   takes if state 0 R-TOUCH state R-REBUILD then ;
 : R-PHASE ( ^stream-state n -- ) {: state:^ phase:n :}
    state STREAM-STATE-PHASE @ phase max state STREAM-STATE-PHASE ! ;
-: R-OPEN-MARK ( ^stream-state str bool n str [ &stream-event -- ] -- )
-   {: state:^ name:str owned:bool id:n attrs:str emit :}
-   state name owned id attrs id 0= if state name M-NAME-HASH else 0 then M-NEW {: m:n :}
-   state m M-AT {: mark:^ :} state state STREAM-STATE-INLINE m mark STREAM-MARK-LIST [: STREAM-MARK-LIST ;] M-PUSH
-   state m mark M-STAND state m mark emit M-TELL ;
 : R-OPEN ( ^stream-state str n bool str bool [ &stream-event -- ] -- )
    {: state:^ name:str id:n owned:bool attrs:str empty:bool emit :}
    id HEAD-ID = if state 1 R-PHASE then
    id FRAMESET-ID = if state 2 R-PHASE then
    id BODY-ID = if state 3 R-PHASE then
-   id state STREAM-STATE-EVENT-TAG ! 0 state STREAM-STATE-NOTED !
+   0 state STREAM-STATE-MARKER !
+   empty 0= if state name owned id id BODY-ID = if R-EMBODY else R-PUSH then then
+   id state STREAM-STATE-EVENT-TAG ! 0 state STREAM-STATE-NOTED ! state state R-NEXT R-COUNT-IN
    empty if
       [: name attrs true construct stream-event start emit execute ;]
       [: owned if state name R-GIVE then ;] finally exit
    then
-   state id R-MARK? if state name owned id attrs emit R-OPEN-MARK exit then
-   state name owned id R-PUSH
-   id BODY-ID = if state R-EMBODY then
    name attrs false construct stream-event start emit execute
    id BODY-ID = if state emit R-SETTLE then ;
 : R-IMPLY ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ id:n emit :}
@@ -1240,17 +1233,14 @@ $FF constant PART-END
          state emit R-SETTLE
       then
    then
-   state STREAM-STATE-TOP @ 0<> if
-      state R-TOP STREAM-FRAME-IDENT @ R-KIND RAW <> if
-         state state STREAM-STATE-FRESH @ M-INNER? if state emit R-TELL then
-         state STREAM-STATE-TOLD @ 0<> if state emit M-END exit then
-      then
-   then -1 state STREAM-STATE-ENDING +! state emit R-POP ;
+   -1 state STREAM-STATE-ENDING +! state emit R-POP
+   state R-ENDING? 0= if state R-TOP-OUT? if 1 state STREAM-STATE-ENDING ! then then ;
 \ The source's end. Tags that wait with no element open get html, where R-ENDS
-\ finds them a place.
+\ finds them a place. Marks that html's own end tag left behind end with no block open.
 : R-FINISH ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
    state STREAM-STATE-WAITING @ 0<> state R-DEPTH 0= and if state HTML-ID emit R-IMPLY then
-   state R-DEPTH state STREAM-STATE-ENDING ! ;
+   state R-DEPTH 0= state R-MARKED? and if state ROOT emit M-END-PAST then
+   true state STREAM-STATE-CLOSING ! state R-DEPTH state STREAM-STATE-ENDING ! ;
 : R-HEAD? ( n -- bool ) {: id:n :}
    id SCRIPT-ID = id STYLE-ID = or id META-ID = or id LINK-ID = or id TITLE-ID = or id BASE-ID = or ;
 : R-IMPLIED ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ id:n emit :}
@@ -1265,19 +1255,19 @@ $FF constant PART-END
    state STREAM-STATE-PHASE @ 3 >= if true else state HEAD-ID R-KNOWN @ state BODY-ID R-KNOWN @ or 0<> then
    0= if state BODY-ID emit R-IMPLY exit then
    state STREAM-STATE-WAITING @ 0<> if id R-HEAD? 0= if state emit R-SETTLE then then ;
-\ A root tag that means nothing. A mark begun before it is told after it, where a
-\ reader that resumed at the mark's tag would count it again.
+\ A root tag that means nothing. A reader that resumed at the tag of a mark that
+\ waits would count it again.
 : R-DISCARD ( ^stream-state n -- ) {: state:^ more:n :}
-   more state STREAM-STATE-DISCARDED +! 1 state STREAM-STATE-EVENTS +! ;
+   more state STREAM-STATE-DISCARDED +! state STREAM-STATE-WAITING @ 0<> if -1 state STREAM-STATE-WAITS-AFTER ! then ;
  : R-START ( ^stream-state str str bool [ &stream-event -- ] -- ) {: state:^ spelling:str attrs:str slash:bool emit :}
    spelling R-ID {: id:n :}
    id R-KIND FORMATTING = if
       state M-EARLY? if state attrs STR:DATA id R-NAME STR:LEN 1+ - R-WAIT exit then
-      state emit R-SETTLE state id attrs emit R-FORMATTING exit
+      state emit R-SETTLE state id attrs 0 emit R-FORMATTING exit
    then
    state id emit R-AUTO state id emit R-IMPLIED
    id HTML-ID = state R-DEPTH 0<> and
-   id HEAD-ID = state R-DEPTH 1 <> state STREAM-STATE-INLINE @ 0<> or and or
+   id HEAD-ID = state R-DEPTH 1 <> and or
    id BODY-ID = state BODY-ID R-KNOWN @ 0<> and or if
       \ Misplaced html/head/body tags are discarded: one count pairs their
       \ later end tags, and a self-closing one still closes the current
@@ -1314,20 +1304,20 @@ $FF constant PART-END
    state R-INNER dup FRAMESET-ID = swap HTML-ID = or ;
 \ Blanks straight in a table or a part of it start no formatting element.
 : R-BARE? ( ^stream-state str -- bool ) {: state:^ text:str :}
-   state state STREAM-STATE-TOP @ M-INNER? if false exit then
-   state R-TOP STREAM-FRAME-IDENT @ TABLE-CONTEXT R-TRAIT? 0= if false exit then
+   state M-CURRENT state STREAM-STATE-POST @ <> if false exit then
+   state R-INNER TABLE-CONTEXT R-TRAIT? 0= if false exit then
    text R-WHITE-END text STR:LEN = ;
 : R-FORMAT-TEXT ( ^stream-state str [ &stream-event -- ] -- ) {: state:^ text:str emit :}
    state emit R-SETTLE
-   state R-MARKED? 0= if exit then
-   state text R-BARE? 0= if state emit R-FORMAT then ;
+   state STREAM-STATE-DORMANT @ ROOT = if exit then
+   state text R-BARE? 0= if state R-REBUILD then ;
 : R-TEXT ( ^stream-state str bool [ &stream-event -- ] -- ) {: state:^ text:str raw:bool emit :}
    \ Raw and RCDATA parsing emits character data directly. In particular
    \ a script following an explicit head must never imply a body inside it.
    state R-DEPTH 0<> if state R-TOP STREAM-FRAME-IDENT @ R-KIND RAW = else false then if
-      text raw construct stream-event text emit execute exit
+      state text raw emit R-SAY-TEXT exit
    then
-   raw if state emit R-FORMAT text true construct stream-event text emit execute exit then
+   raw if state R-REBUILD state text true emit R-SAY-TEXT exit then
    \ Once a body has been entered, ordinary character data cannot insert
    \ another body. Avoid decoding merely to classify such content.
    state STREAM-STATE-PHASE @ 3 >= state R-DEPTH 0<> and if
@@ -1335,21 +1325,21 @@ $FF constant PART-END
       \ ordinary character data closes that head before being visible.
       state R-INNER HEAD-ID <> if
          state text emit R-FORMAT-TEXT
-         text false construct stream-event text emit execute exit
+         state text false emit R-SAY-TEXT exit
       then
    then
    text R-WHITE-END {: first:n :}
    first text STR:LEN = if
-      state R-DEPTH 0<> if text false construct stream-event text emit execute then exit
+      state R-DEPTH 0<> if state text false emit R-SAY-TEXT then exit
    then
    state R-DEPTH 0<> first 0<> and if
-      text 0 first STR:SLICE false construct stream-event text emit execute
+      state text 0 first STR:SLICE false emit R-SAY-TEXT
    then
    state R-FRAMED? if exit then
    state R-INNER HEAD-ID = if state P-ID emit R-AUTO then
    state P-ID emit R-IMPLIED
-   state emit R-FORMAT
-   text first text STR:LEN S-SLICE false construct stream-event text emit execute ;
+   state R-REBUILD
+   state text first text STR:LEN S-SLICE false emit R-SAY-TEXT ;
 : R-EVENT ( ^stream-state stream-event [ &stream-event -- ] -- ) {: state:^ event:stream-event emit :}
    event MATCH stream-event
       start OF {: name:str attrs:str slash:bool :} state name attrs slash emit R-START ENDOF
@@ -1364,16 +1354,17 @@ $FF constant PART-END
             state M-EARLY? if state spelling STR:DATA 2 - R-WAIT exit then
             state emit R-SETTLE state id emit R-UNFORMAT exit
          then
+         \ The standard reads `</br>` as `<br>`; the br itself is not told.
+         id BR-ID = if
+            state STREAM-STATE-WAITING @ 0<> if state spelling STR:DATA 2 - R-WAIT exit then
+            state BODY-ID R-KNOWN @ 0<> if state R-REBUILD then exit
+         then
          spelling id state STREAM-STATE-ALLOCATOR @ R-KEY {: name:str owned:bool :}
-         [: state name id emit R-END ;] [: owned if state STREAM-STATE-ALLOCATOR @ name STR:DATA ALLOC:FREE then ;] finally
+         [: state spelling name id emit R-END ;] [: owned if state STREAM-STATE-ALLOCATOR @ name STR:DATA ALLOC:FREE then ;] finally
       ENDOF
       text OF {: value:str raw:bool :} state value raw emit R-TEXT ENDOF
    ;MATCH ;
-: R-FREE-BLOCK ( ^stream-state ^VEC:vector<stream-mark> -- ) {: state:^ block:^ :}
-   block NULL-PTR = if exit then
-   BLOCK 0 do block i VEC:AT {: mark:^ :}
-      mark STREAM-MARK-OWNED @ if state STREAM-STATE-ALLOCATOR @ mark STREAM-MARK-NAME @ STR:DATA ALLOC:FREE then
-   loop block VEC:DELETE ;
+
 : R-RELEASE ( ^stream-state -- ) {: state:^ :}
    state STREAM-STATE-NAMES @ dup NULL-PTR <> if BYTE-VIEW state STREAM-STATE-ALLOCATOR @ swap ALLOC:FREE else drop then
    state STREAM-STATE-BORROWED-NAMES @ dup NULL-PTR <> if BYTE-VIEW state STREAM-STATE-ALLOCATOR @ swap ALLOC:FREE else drop then
@@ -1383,7 +1374,7 @@ $FF constant PART-END
       loop frames VEC:DELETE
    else drop then
    state STREAM-STATE-MARKS @ dup NULL-PTR <> if {: marks:^ :}
-      marks VEC:COUNT 0 ?do state marks i VEC:AT @ R-FREE-BLOCK loop marks VEC:DELETE
+      marks VEC:COUNT 0 ?do marks i VEC:AT MARK-BLOCK-HELD @ VEC:DELETE loop marks VEC:DELETE
    else drop then
    state STREAM-STATE-MINE @ VEC:DELETE state STREAM-STATE-THEIRS @ VEC:DELETE state STREAM-STATE-STANDING @ VEC:DELETE
    state STREAM-STATE-KNOWN @ VEC:DELETE state STREAM-STATE-RANKS @ VEC:DELETE
@@ -1391,8 +1382,8 @@ $FF constant PART-END
 : R-ENDS-ALL ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
    begin state R-ENDING? while state emit R-ENDS repeat ;
 : R-NEW ( str ^stream-state -- ) {: source:str state:^ :}
-   source state STREAM-STATE-SOURCE !
-   UNCHANGED state STREAM-STATE-CHANGED ! UNCHANGED state STREAM-STATE-SHOWED ! ;
+   source state STREAM-STATE-SOURCE ! UNCHANGED state STREAM-STATE-CHANGED !
+   ROOT state STREAM-STATE-DORMANT ! ROOT state STREAM-STATE-POST ! ROOT state STREAM-STATE-BLOCK ! ;
 : R-READ ( str [ &stream-event -- ] ^ARENA:arena -- ) {: source:str emit arena:^ :}
    arena ARENA:ALLOCATOR [type] stream-state ALLOC:NEW {: state:^ :}
    HEAP:ALLOCATOR state STREAM-STATE-ALLOCATOR ! source state R-NEW
@@ -1405,20 +1396,26 @@ $FF constant PART-END
 public
 \ Repaired HTML events. Names are canonical lower case for the lifetime of
 \ each open element. Implied html/head/body, void tags and the closes of
-\ html/recovery.bin are applied. Consumers may process the pairs
-\ with a stack, never a document tree. Empty tags emit only a start event.
+\ html/recovery.bin are applied. The blocks nest and the formatting elements
+\ overlap them; a cursor's SERIAL tells which one ends. Empty tags emit only a
+\ start event.
 : READ ( str [ &stream-event -- ] -- ) ['] R-READ ARENA:WITH ;
 
 private
+\ before counts the events before it.
 STRUCTURE stream-queued DERIVE addr
    FIELD event stream-event
    FIELD depth n
    FIELD tag-id n
    FIELD noted n
+   FIELD serial n
+   FIELD marker n
+   FIELD before n
 ;STRUCTURE
 public
 \ queue holds the events of the token at hand: own, or in a copy, until its
-\ first fill or SEEK, the queue its original reads.
+\ first fill or SEEK, the queue its original reads. kept is where SEEK gathers what
+\ it read through, null until then.
 STRUCTURE reader OPAQUE DERIVE addr
    FIELD allocator ^ALLOC:allocator
    FIELD source str
@@ -1429,35 +1426,25 @@ STRUCTURE reader OPAQUE DERIVE addr
    FIELD state ^stream-state
    FIELD queue ^VEC:vector<stream-queued>
    FIELD own ^VEC:vector<stream-queued>
+   FIELD kept ^VEC:vector<stream-queued>
    FIELD offset n
-   FIELD serial n
    FIELD ended bool
 ;STRUCTURE
 private
 \ The byte a start tag begins at, of its name and what it holds after it.
 : Q-TAG-AT ( ^reader str str -- n ) {: c:^ name:str attrs:str :}
    attrs STR:DATA PTR>N c READER-SOURCE @ STR:DATA PTR>N - name STR:LEN - 1- ;
-\ What noted says of an end, with the byte after that of the left mark's tag
-\ in place of LEAVES.
-: Q-NOTED ( ^reader -- n ) {: c:^ :}
-   c READER-STATE @ {: state:^ :} state STREAM-STATE-NOTED @ {: noted:n :}
-   noted LEAVES and 0= if noted exit then
-   state state STREAM-STATE-LAST @ M-AT {: mark:^ :}
-   c mark STREAM-MARK-NAME @ mark STREAM-MARK-ATTRS @ Q-TAG-AT 1+ LEAVES * noted SHOWS and + ;
-: Q-ADD ( ^reader stream-event n n n -- ) {: c:^ event:stream-event depth:n id:n noted:n :}
-   1 c READER-STATE @ STREAM-STATE-EVENTS +!
-   event depth id noted STREAM-QUEUED-MAKE c READER-QUEUE @ VEC:PUSH ! ;
+\ A block's start and end are as deep as the block is, all else as deep as a child of
+\ the innermost block.
 : Q-EVENT ( ^reader stream-event -- ) {: c:^ event:stream-event :}
-   c READER-STATE @ {: state:^ :}
-   state R-DEPTH state STREAM-STATE-TOLD-COUNT @ + {: depth:n :}
+   c READER-STATE @ {: state:^ :} state R-DEPTH {: depth:n :}
    state STREAM-STATE-EVENT-TAG @ {: id:n :}
-   event MATCH stream-event
-      start OF {: name:str attrs:str empty:bool :}
-         c name attrs empty construct stream-event start
-         depth empty 0= if 1- then id state STREAM-STATE-NOTED @ Q-ADD ENDOF
-      end OF {: name:str :} c name construct stream-event end depth 1- id c Q-NOTED Q-ADD ENDOF
-      text OF {: value:str raw:bool :} c value raw construct stream-event text depth 0 0 Q-ADD ENDOF
-   ;MATCH ;
+   event event MATCH stream-event
+      start OF nip nip if depth else id R-KIND FORMATTING = if depth else depth 1- then then id ENDOF
+      end OF drop id R-KIND FORMATTING = if depth else depth 1- then id ENDOF
+      text OF 2drop depth 0 ENDOF
+   ;MATCH state STREAM-STATE-NOTED @ state STREAM-STATE-SERIAL @ state STREAM-STATE-MARKER @
+   state STREAM-STATE-EVENTS @ 1- STREAM-QUEUED-MAKE c READER-QUEUE @ VEC:PUSH ! ;
 : Q-RAW ( ^reader stream-event -- ) {: c:^ event:stream-event :}
    c READER-STATE @ event [: c swap Q-EVENT ;] R-EVENT ;
 \ The next token starts at byte i, or the source ends there: what SITE answers
@@ -1497,7 +1484,7 @@ public
    c READER-STATE @ dup NULL-PTR <> if {: state:^ :}
       state R-RELEASE c ALLOCATOR state ALLOC:DELETE
    else drop then
-   c READER-OWN @ dup NULL-PTR <> if VEC:DELETE else drop then
+   c READER-OWN @ VEC:DELETE c READER-KEPT @ VEC:DELETE
    c ALLOCATOR c ALLOC:DELETE ;
 private
 : Q-INIT ( ^reader -- ^reader ) {: c:^ :}
@@ -1523,66 +1510,104 @@ public
    c READER-OFFSET @ c READER-QUEUE @ VEC:COUNT >= if
       c Q-FILL c READER-QUEUE @ VEC:COUNT 0= if false exit then
    then
-   1 c READER-OFFSET +! 1 c READER-SERIAL +! true ;
+   1 c READER-OFFSET +! true ;
 private
 : Q-CURRENT ( ^reader -- ^stream-queued ) {: c:^ :}
    c READER-QUEUE @ c READER-OFFSET @ 1- VEC:AT ;
 public
-\ Current event, its element-relative depth (text is one level deeper),
-\ and its stable ordinal among this source's normalized events. Valid from a
-\ NEXT that answered true until the next NEXT or SEEK.
+\ The current event. Valid from a NEXT that answered true until the next NEXT or
+\ SEEK.
 : EVENT ( ^reader -- stream-event ) Q-CURRENT STREAM-QUEUED-EVENT @ ;
+\ The blocks open round the event: round a block, for its start and end, and round
+\ a child of the innermost one for a formatting element's and for a text.
 : DEPTH ( ^reader -- n ) Q-CURRENT STREAM-QUEUED-DEPTH @ ;
 : EVENT-TAG-ID ( ^reader -- n ) Q-CURRENT STREAM-QUEUED-TAG-ID @ ;
-: SERIAL ( ^reader -- n ) READER-SERIAL @ ;
+\ The event's ordinal among this source's, from 1. At an end that of its element's
+\ start, 0 for one open where RESUME-WITH began; at the start of a formatting element
+\ told again one that an end before it had.
+: SERIAL ( ^reader -- n ) Q-CURRENT STREAM-QUEUED-SERIAL @ ;
+\ At a start: the formatting elements with a SERIAL from this one up to the
+\ element's own do not hold in the element. It is the element's own where all hold.
+: MARKER ( ^reader -- n ) Q-CURRENT {: at:^ :} at STREAM-QUEUED-MARKER @ dup 0= if drop at STREAM-QUEUED-SERIAL @ then ;
 \ A start's byte offset, repair phase, discarded root tags and the events before
 \ it, in the order RESUME-WITH takes them. At an element's end, the place SEEK
 \ passes the element to: the token that ends it, an end tag, a start tag that
-\ implies the end, or the source's end. The phase then also says, for SEEK, what
-\ the element did to the formatting elements round it: 4 more that it must be
-\ read through; else 8 more that it was the first to tell those open round it,
-\ and 16 times a byte's offset and one more that the tag there began one in it
-\ which goes on behind it. A text, and a start the page does not write there, is
-\ E-STR-BOUNDS.
+\ implies the end, or the source's end. The phase is then 4 more where SEEK must
+\ read the element through: a formatting element begun before it ended or changed
+\ in it, or one begun in it goes on behind it. A text, and a start the page does
+\ not write there, is E-STR-BOUNDS.
 : SITE ( ^reader -- n n n n ) {: c:^ :}
+   c Q-CURRENT {: at:^ :} at STREAM-QUEUED-BEFORE @ {: before:n :}
    c EVENT MATCH stream-event
       start OF {: name:str attrs:str empty:bool :}
          \ What a written start holds after its name ends in `>`.
-         attrs STR:LEN 0= c Q-CURRENT STREAM-QUEUED-NOTED @ 0<> or if E-STR-BOUNDS throw then
+         attrs STR:LEN 0= at STREAM-QUEUED-NOTED @ 0<> or if E-STR-BOUNDS throw then
          c name attrs Q-TAG-AT
-         c READER-STATE @ STREAM-STATE-PHASE @ c READER-STATE @ STREAM-STATE-DISCARDED @ c READER-SERIAL @ 1- ENDOF
+         c READER-STATE @ STREAM-STATE-PHASE @ c READER-STATE @ STREAM-STATE-DISCARDED @ before ENDOF
       end OF drop c READER-TOKEN @
-         c READER-TOKEN-PHASE @ c Q-CURRENT STREAM-QUEUED-NOTED @ +
-         c READER-TOKEN-DISCARDED @ c READER-SERIAL @ 1- ENDOF
+         c READER-TOKEN-PHASE @ at STREAM-QUEUED-NOTED @ +
+         c READER-TOKEN-DISCARDED @ before ENDOF
       text OF 2drop E-STR-BOUNDS throw ENDOF
    ;MATCH ;
 private
 \ The reader goes on at a place SITE answered, with the elements open now.
 : Q-PLACE ( ^reader n n n n -- ) {: c:^ pos:n phase:n discarded:n before:n :}
-   c Q-EMPTY pos c READER-POSITION ! before c READER-SERIAL !
-   c READER-STATE @ {: state:^ :} 1 state STREAM-STATE-EVENTS +!
+   c Q-EMPTY pos c READER-POSITION !
+   c READER-STATE @ {: state:^ :} before state STREAM-STATE-EVENTS !
    phase state STREAM-STATE-PHASE ! discarded state STREAM-STATE-DISCARDED ! ;
-\ Begins the formatting element whose tag is at the byte. None before it that it
-\ would end is open, for SITE has such an element read through.
-: Q-LEFT ( ^reader n -- ) {: c:^ at:n :}
-   c READER-SOURCE @ at S-START 2drop drop {: name:str attrs:str :}
-   c READER-STATE @ {: state:^ :} state R-REBUILD state name R-ID attrs M-START ;
-: Q-READ-TO ( ^reader n -- ) {: c:^ before:n :}
-   begin c READER-SERIAL @ before < if c NEXT else false then while repeat ;
+: Q-END? ( ^stream-queued -- bool )
+   STREAM-QUEUED-EVENT @ MATCH stream-event
+      start OF 2drop drop false ENDOF end OF drop true ENDOF text OF 2drop false ENDOF
+   ;MATCH ;
+\ Keeps a formatting element's event, but an end straight behind its start takes it out.
+: Q-KEEP ( ^reader -- ) {: c:^ :}
+   c Q-CURRENT {: at:^ :} at STREAM-QUEUED-TAG-ID @ R-KIND FORMATTING <> if exit then
+   c READER-KEPT @ {: kept:^ :} kept VEC:COUNT {: count:n :}
+   count 0<> if kept count 1- VEC:AT STREAM-QUEUED-SERIAL @ at STREAM-QUEUED-SERIAL @ = else false then
+   if at Q-END? else false then if kept count 1- VEC:RESIZE-N else at @ kept VEC:PUSH ! then ;
+\ The depth of a kept event that is not told.
+-1 constant UNTOLD
+\ The serial of the kept event that is nth in order, -1 for none.
+: Q-NTH ( ^VEC:vector<stream-queued> ^VEC:vector<n> n -- n ) {: kept:^ order:^ nth:n :}
+   nth 0< nth order VEC:COUNT >= or if -1 else kept order nth VEC:AT @ VEC:AT STREAM-QUEUED-SERIAL @ then ;
+: Q-BEFORE? ( n n ^VEC:vector<stream-queued> -- bool ) {: a:n b:n kept:^ :}
+   kept a VEC:AT STREAM-QUEUED-SERIAL @ kept b VEC:AT STREAM-QUEUED-SERIAL @ - dup 0= if drop a b - then 0< ;
+\ The kept events with one serial are ends and starts by turns: of them the first is told
+\ if it is an end, and the last if it is a start.
+: Q-SIFT ( ^VEC:vector<stream-queued> ^VEC:vector<n> -- ) {: kept:^ order:^ :}
+   kept VEC:COUNT {: count:n :} count 0= if exit then
+   order 0 VEC:RESIZE count 0 ?do i order VEC:PUSH ! loop
+   order 0 VEC:AT count [: kept Q-BEFORE? ;] SORT:SORT!
+   count 0 ?do
+      kept order i VEC:AT @ VEC:AT {: at:^ :}
+      kept order i at Q-END? if 1- else 1+ then Q-NTH at STREAM-QUEUED-SERIAL @ = if UNTOLD at STREAM-QUEUED-DEPTH ! then
+   loop ;
+\ The kept events are told next, at the depth, and then the rest of the queue.
+: Q-SPLICE ( ^reader n -- ) {: c:^ depth:n :}
+   c READER-KEPT @ {: kept:^ :} c READER-QUEUE @ {: queue:^ :}
+   0 kept VEC:COUNT 0 ?do
+      {: count:n :} kept i VEC:AT {: at:^ :}
+      at STREAM-QUEUED-DEPTH @ UNTOLD = if count else
+         depth at STREAM-QUEUED-DEPTH ! at @ kept count VEC:AT ! count 1+ then
+   loop kept swap VEC:RESIZE-N
+   queue VEC:COUNT c READER-OFFSET @ ?do queue i VEC:AT @ kept VEC:PUSH ! loop
+   c READER-OWN @ c READER-KEPT ! kept c READER-OWN ! kept c READER-QUEUE ! 0 c READER-OFFSET ! ;
+: Q-PASS ( ^reader n -- ) {: c:^ before:n :}
+   c READER-KEPT @ NULL-PTR = if c ALLOCATOR 0 [type] stream-queued VEC:NEW c READER-KEPT ! then
+   c READER-KEPT @ 0 VEC:RESIZE c DEPTH 1+ {: depth:n :}
+   begin c Q-CURRENT STREAM-QUEUED-BEFORE @ 1+ before < if c NEXT else false then while c Q-KEEP repeat
+   c READER-KEPT @ c READER-STATE @ STREAM-STATE-MINE @ Q-SIFT c depth Q-SPLICE ;
 public
-\ The reader, at an element's start, passes what the element holds: the next
-\ event is its end, whose SITE a reader of the same source has answered. What
-\ the element's own token opened in it, as a tag that implies it does, is
-\ closed untold. An element is read through where SITE's numbers do not hold what
-\ it did to the formatting elements round it.
+\ The reader, at a block's start, passes what the block holds: the next event is its
+\ end, whose SITE a reader of the same source has answered. What the block's own
+\ token opened in it, as a tag that implies it does, is closed untold. Where SITE has
+\ it read through, the ends in it of the formatting elements begun before it and the
+\ starts of those that go on behind it are told first, each with the SERIAL that
+\ reading it all gives: one told again in it has both.
 : SEEK ( ^reader n n n n -- ) {: c:^ pos:n phase:n discarded:n before:n :}
-   phase READ-THROUGH and 0<> if c before Q-READ-TO exit then
-   c READER-STATE @ {: state:^ :}
-   state c DEPTH 1+ [: drop ;] R-UNTIL
-   state R-TOP STREAM-FRAME-IDENT @ R-KIND RAW <> if state [: drop ;] R-SHUT then
-   c pos phase 3 and discarded before Q-PLACE
-   phase LEAVES / dup 0<> if c swap 1- Q-LEFT else drop then
-   phase SHOWS >= if state R-SHOW then ;
+   phase READ-THROUGH and 0<> if c before Q-PASS exit then
+   c READER-STATE @ c DEPTH 1+ [: drop ;] R-UNTIL
+   c pos phase discarded before Q-PLACE ;
 \ Known canonical names and source-backed bytes do not need retaining.
 : STABLE-NAME? ( ^reader str -- bool ) {: c:^ name:str :}
    name R-ID 0<> if true exit then
@@ -1590,22 +1615,24 @@ public
    name STR:DATA PTR>N source STR:DATA PTR>N - {: offset:n :}
    offset 0< 0= offset name STR:LEN + source STR:LEN <= and ;
 private
-\ An element open where a reader resumes; its own attributes are not known.
+\ A block open where a reader resumes; its own attributes are not known, and its
+\ serial is 0.
 : Q-OPEN ( ^stream-state str n -- ) {: state:^ name:str id:n :}
-   id R-KIND FORMATTING = if state id s" " [: drop ;] R-FORMATTING state [: drop ;] R-TELL exit then
-   state id [: drop ;] R-MAKE-WAY state id R-ROOM
-   state name id false s" " false [: drop ;] R-OPEN ;
+   state id R-ROOM state name id false s" " false [: drop ;] R-OPEN
+   0 state R-TOP STREAM-FRAME-BEGUN ! 0 state STREAM-STATE-CELL ! ;
 : Q-RESUME ( ^reader n n n n n [ n -- str ] -- ^reader ) {: c:^ pos:n phase:n discarded:n before:n parents:n names :}
-   c pos phase discarded before Q-PLACE c READER-STATE @ {: state:^ :}
+   c READER-STATE @ {: state:^ :}
    parents 0 ?do
       i names execute {: name:str :}
       state name name R-ID Q-OPEN
-   loop c ;
+   loop c pos phase discarded before Q-PLACE c ;
 public
-\ Resume at an exact lexical start from SITE. `names` supplies its canonical
-\ ancestors, 0 through parents-1 (borrowed until the cursor closes). A formatting
-\ element that goes on there without being open round it is not among them, so
-\ the texts after it lack it.
+\ Resume at an exact lexical start from SITE. `names` supplies its blocks, 0
+\ through parents-1, the outermost first (borrowed until the cursor closes). The
+\ formatting elements open there are the caller's: the cursor knows none of them, so
+\ none of their ends is told, an end tag for one is passed by, and no MARKER shuts one
+\ out. Where reading the page through ends one of them behind the start, this
+\ cursor's SERIALs and SITEs run behind that reading's: neither goes to the other.
 : RESUME-WITH ( str n n n n n [ n -- str ] ^ALLOC:allocator -- ^reader ) {: source:str pos:n phase:n discarded:n before:n parents:n names al:^ :}
    source al OPEN-WITH {: c:^ :}
    c [: pos phase discarded before parents names Q-RESUME ;] catch {: fault:n :}
@@ -1614,47 +1641,37 @@ public
 : RESUME ( str n n n n n [ n -- str ] -- ^reader ) HEAP:ALLOCATOR RESUME-WITH ;
 
 private
-: Q-COPY-COUNTS ( ^stream-state ^stream-state -- ) {: from:^ dest:^ :}
-   from STREAM-STATE-CLOCK @ dest STREAM-STATE-CLOCK !
-   from STREAM-STATE-CHANGED @ dest STREAM-STATE-CHANGED !
-   from STREAM-STATE-SHOWED @ dest STREAM-STATE-SHOWED !
-   from STREAM-STATE-WAITING @ dest STREAM-STATE-WAITING !
-   from STREAM-STATE-WAITS-AT @ dest STREAM-STATE-WAITS-AT !
-   from STREAM-STATE-WAITS-AFTER @ dest STREAM-STATE-WAITS-AFTER !
-   from STREAM-STATE-CELL @ dest STREAM-STATE-CELL ! from STREAM-STATE-EVENTS @ dest STREAM-STATE-EVENTS ! ;
 : Q-COPY-TAGS ( ^VEC:vector<n> ^VEC:vector<n> -- ) {: from:^ dest:^ :}
    R-COUNT 0 ?do from i VEC:AT @ dest i VEC:AT ! loop ;
-\ The copy's hash tables are its original's, and double only once the copy's own
+: Q-COPY-COUNTS ( ^stream-state ^stream-state -- ) {: from:^ dest:^ :}
+   from STREAM-STATE-PHASE @ dest STREAM-STATE-PHASE !
+   from STREAM-STATE-DISCARDED @ dest STREAM-STATE-DISCARDED !
+   from STREAM-STATE-ENDING @ dest STREAM-STATE-ENDING ! from STREAM-STATE-CLOSING @ dest STREAM-STATE-CLOSING !
+   from STREAM-STATE-OUTS @ dest STREAM-STATE-OUTS ! from STREAM-STATE-CELL @ dest STREAM-STATE-CELL !
+   from STREAM-STATE-CHANGED @ dest STREAM-STATE-CHANGED ! from STREAM-STATE-EVENTS @ dest STREAM-STATE-EVENTS !
+   from STREAM-STATE-WAITING @ dest STREAM-STATE-WAITING !
+   from STREAM-STATE-WAITS-AT @ dest STREAM-STATE-WAITS-AT !
+   from STREAM-STATE-WAITS-AFTER @ dest STREAM-STATE-WAITS-AFTER ! ;
+\ The copy's hash table is its original's, and doubles only once the copy's own
 \ marks outnumber those.
-: Q-COPY-TABLES ( ^stream-state ^stream-state -- ) {: from:^ dest:^ :}
-   dest from STREAM-STATE-MARKS @ VEC:COUNT M-VECTORS
+: Q-COPY-MARKS ( ^stream-state ^stream-state -- ) {: from:^ dest:^ :}
+   from STREAM-STATE-MARKS @ NULL-PTR = if exit then
+   dest M-VECTORS from STREAM-STATE-BLOCKS @ dest STREAM-STATE-BLOCKS !
    from STREAM-STATE-SECRET0 @ dest STREAM-STATE-SECRET0 !
    from STREAM-STATE-SECRET1 @ dest STREAM-STATE-SECRET1 !
    from STREAM-STATE-BUCKETS @ dest STREAM-STATE-BUCKETS !
    from STREAM-STATE-FULL @ from M-SLOTS 2 * max dest STREAM-STATE-FULL !
-   from STREAM-STATE-TOP @ 0<> if from STREAM-STATE-STANDING @ dest STREAM-STATE-STANDING @ Q-COPY-TAGS then ;
-: Q-COPY-MARKS ( ^stream-state ^stream-state -- ) {: from:^ dest:^ :}
-   from dest Q-COPY-COUNTS
-   from STREAM-STATE-MARKS @ NULL-PTR = if exit then
-   from dest Q-COPY-TABLES
-   from STREAM-STATE-SPARE @ dest STREAM-STATE-SPARE ! from STREAM-STATE-TOP @ dest STREAM-STATE-TOP !
-   from STREAM-STATE-SEEN @ dest STREAM-STATE-SEEN ! from STREAM-STATE-BASE @ dest STREAM-STATE-BASE !
-   from STREAM-STATE-LAST @ dest STREAM-STATE-LAST ! from STREAM-STATE-INLINE @ dest STREAM-STATE-INLINE !
-   from STREAM-STATE-FRESH @ dest STREAM-STATE-FRESH !
-   from STREAM-STATE-FRESH-FROM @ dest STREAM-STATE-FRESH-FROM !
-   from STREAM-STATE-TOLD @ dest STREAM-STATE-TOLD !
-   from STREAM-STATE-TOLD-COUNT @ dest STREAM-STATE-TOLD-COUNT ! ;
+   from STREAM-STATE-SPARE @ dest STREAM-STATE-SPARE ! from STREAM-STATE-ALIVE @ dest STREAM-STATE-ALIVE !
+   from STREAM-STATE-LOOSE @ dest STREAM-STATE-LOOSE ! from STREAM-STATE-DORMANT @ dest STREAM-STATE-DORMANT !
+   from STREAM-STATE-POST @ dest STREAM-STATE-POST ! from STREAM-STATE-BLOCK @ dest STREAM-STATE-BLOCK !
+   from R-MARKED? if from STREAM-STATE-STANDING @ dest STREAM-STATE-STANDING @ Q-COPY-TAGS then ;
 : Q-COPY ( ^reader ^reader -- ^reader ) {: old:^ new:^ :}
-   old READER-POSITION @ new READER-POSITION !
-   old READER-SERIAL @ new READER-SERIAL ! old READER-ENDED @ new READER-ENDED !
+   old READER-POSITION @ new READER-POSITION ! old READER-ENDED @ new READER-ENDED !
    old READER-TOKEN @ new READER-TOKEN !
    old READER-TOKEN-PHASE @ new READER-TOKEN-PHASE ! old READER-TOKEN-DISCARDED @ new READER-TOKEN-DISCARDED !
    old READER-STATE @ {: from:^ :} new READER-STATE @ {: dest:^ :}
-   from STREAM-STATE-PHASE @ dest STREAM-STATE-PHASE !
-   from STREAM-STATE-DISCARDED @ dest STREAM-STATE-DISCARDED !
-   from STREAM-STATE-ENDING @ dest STREAM-STATE-ENDING !
-   from dest Q-COPY-MARKS
    from dest STREAM-STATE-PARENT ! from R-DEPTH dest STREAM-STATE-PREFIX !
+   from dest Q-COPY-COUNTS from dest Q-COPY-MARKS
    from STREAM-STATE-KNOWN @ dest STREAM-STATE-KNOWN @ Q-COPY-TAGS
    8 0 ?do from i R-RANK-AT @ dest i R-RANK-AT ! loop
    old READER-QUEUE @ new READER-QUEUE ! old READER-OFFSET @ new READER-OFFSET !

@@ -125,78 +125,116 @@ private
    ;MATCH ;
 : IN-BODY ( str -- str ) {: events:str :}
    s" <html><body>" STR:LEN {: head:n :}
-   events head events STR:LEN head - s" </body></html>" STR:LEN - STR:SLICE ;
+   events head events STR:LEN head - s" </html>" STR:LEN - STR:SLICE ;
 : FORMATTED ( str str -- ) {: page:str expected:str :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    [: page [: v BRIEF ;] HTML-STREAM:READ v VEC:BYTES IN-BODY expected T$= ;]
    [: v VEC:DELETE ;] finally ;
-\ In each the texts have the standard's formatting elements and its blocks.
 : FORMATTING ( -- )
-   s" a formatting element is told in each block its texts are in" T-LABEL
-   s" <b><p>x</p></b>y" s" <p><b>x</b></p>y" FORMATTED
-   s" <i><p>x</p></i>y" s" <p><i>x</i></p>y" FORMATTED
-   s" <u><p>x</p></u>y" s" <p><u>x</u></p>y" FORMATTED
-   s" <small><p>x</p></small>y" s" <p><small>x</small></p>y" FORMATTED
-   s" <div><b><p>x</p></b>y</div>" s" <div><p><b>x</b></p>y</div>" FORMATTED
-   s" <table><tr><td><b><p>x</p></b>y</table>" s" <table><tr><td><p><b>x</b></p>y</td></tr></table>" FORMATTED
-   s" <ul><li><b><p>x</p></b>y</ul>" s" <ul><li><p><b>x</b></p>y</li></ul>" FORMATTED
-   s" <b><i><p>one<p>two</i></b><p>three" s" <p><b><i>one</i></b></p><p><b><i>two</i></b></p><p>three</p>" FORMATTED
-   s" <b><center>x</center></b>y" s" <center><b>x</b></center>y" FORMATTED
-   s" <a href=u><table><tr><td>x</table></a>y" s" <table><tr><td><a href=u>x</a></td></tr></table>y" FORMATTED
-   s" <a href=u><div>x</div></a>y" s" <div><a href=u>x</a></div>y" FORMATTED
+   s" a formatting element goes on over the blocks in it" T-LABEL
+   s" <b><p>x</p></b>y" s" <b><p>x</p></b>y</body>" FORMATTED
+   s" <i><p>x</p></i>y" s" <i><p>x</p></i>y</body>" FORMATTED
+   s" <u><p>x</p></u>y" s" <u><p>x</p></u>y</body>" FORMATTED
+   s" <small><p>x</p></small>y" s" <small><p>x</p></small>y</body>" FORMATTED
+   s" <div><b><p>x</p></b>y</div>" s" <div><b><p>x</p></b>y</div></body>" FORMATTED
+   s" <table><tr><td><b><p>x</p></b>y</table>" s" <table><tr><td><b><p>x</p></b>y</td></tr></table></body>" FORMATTED
+   s" <ul><li><b><p>x</p></b>y</ul>" s" <ul><li><b><p>x</p></b>y</li></ul></body>" FORMATTED
+   s" <b><i><p>one<p>two</i></b><p>three" s" <b><i><p>one</p><p>two</i></b></p><p>three</p></body>" FORMATTED
+   s" <b><center>x</center></b>y" s" <b><center>x</center></b>y</body>" FORMATTED
+   s" <a href=u><table><tr><td>x</table></a>y" s" <a href=u><table><tr><td>x</td></tr></table></a>y</body>" FORMATTED
+   s" <a href=u><div>x</div></a>y" s" <a href=u><div>x</div></a>y</body>" FORMATTED
    s" its end tag leaves the block open" T-LABEL
-   s" <b>x<p>y</b>z" s" <b>x</b><p><b>y</b>z</p>" FORMATTED
-   s" <strong>x<p>y</strong>z" s" <strong>x</strong><p><strong>y</strong>z</p>" FORMATTED
-   s" <a href=u>x<p>y</a>z" s" <a href=u>x</a><p><a href=u>y</a>z</p>" FORMATTED
-   s" <h1><b>x<p>y</b></h1>z" s" <h1><b>x</b></h1><p><b>y</b>z</p>" FORMATTED
+   s" <b>x<p>y</b>z" s" <b>x<p>y</b>z</p></body>" FORMATTED
+   s" <strong>x<p>y</strong>z" s" <strong>x<p>y</strong>z</p></body>" FORMATTED
+   s" <a href=u>x<p>y</a>z" s" <a href=u>x<p>y</a>z</p></body>" FORMATTED
+   s" <h1><b>x<p>y</b></h1>z" s" <h1><b>x</h1><p>y</b>z</p></body>" FORMATTED
    s" it outlives the block it began in" T-LABEL
-   s" <p><b>x<p>y" s" <p><b>x</b></p><p><b>y</b></p>" FORMATTED
-   s" <p><b>x</p>y" s" <p><b>x</b></p><b>y</b>" FORMATTED
-   s" <ul><li><strong>x<li>y</ul>" s" <ul><li><strong>x</strong></li><li><strong>y</strong></li></ul>" FORMATTED
+   s" <p><b>x<p>y" s" <p><b>x</p><p>y</p></body></b>" FORMATTED
+   s" <p><b>x</p>y" s" <p><b>x</p>y</body></b>" FORMATTED
+   s" <ul><li><strong>x<li>y</ul>" s" <ul><li><strong>x</li><li>y</li></ul></body></strong>" FORMATTED
    s" but not the cell" T-LABEL
-   s" <table><tr><td><strong>x<td>y</table>" s" <table><tr><td><strong>x</strong></td><td>y</td></tr></table>" FORMATTED
+   s" <table><tr><td><strong>x<td>y</table>" s" <table><tr><td><strong>x</strong></td><td>y</td></tr></table></body>" FORMATTED
    s" those begun in it go on after its end tag" T-LABEL
-   s" <p><b>x<i>y</b>z</i>w" s" <p><b>x<i>y</i></b><i>z</i>w</p>" FORMATTED
+   s" <p><b>x<i>y</b>z</i>w" s" <p><b>x<i>y</b>z</i>w</p></body>" FORMATTED
    s" an ordinary element ends with it, and ends those in it" T-LABEL
-   s" <b>x<span>y</b>z</span>w" s" <b>x<span>y</span></b>zw" FORMATTED
-   s" <b><span>x<i>y</span>z</b>w" s" <b><span>x<i>y</i></span><i>z</i></b><i>w</i>" FORMATTED
-   s" <b><Word id=1>x<p>y</word>z" s" <b><word id=1>x</word></b><p><b><word id=1>y</word></b></p><b>z</b>" FORMATTED
+   s" <b>x<span>y</b>z</span>w" s" <b>x<span>y</span></b>zw</body>" FORMATTED
+   s" <b><span>x<i>y</span>z</b>w" s" <b><span>x<i>y</span>z</b>w</body></i>" FORMATTED
+   s" <b><Word id=1>x<p>y</word>z" s" <b><word id=1>x<p>y</p></word>z</body></b>" FORMATTED
    s" a second link ends the first, in a table too" T-LABEL
-   s" <a id=1>x<a id=2>y" s" <a id=1>x</a><a id=2>y</a>" FORMATTED
-   s" <a id=1>x<table><a id=2>y</table>z" s" <a id=1>x</a><table><a id=1><a id=2>y</a></a></table><a id=2>z</a>" FORMATTED
-   s" one with no text is told where it ends" T-LABEL
-   s" x<a name=top></a><p>y" s" x<a name=top></a><p>y</p>" FORMATTED
-   s" <p><a name=top></p>" s" <p><a name=top></a></p>" FORMATTED
-   s" straight in a table it is over its text, not over the cells" T-LABEL
-   s" <table><b> <tr> <td>x</table>y" s" <table><b> </b><tr> <td>x</td></tr></table><b>y</b>" FORMATTED
-   s" of four alike, whatever their attributes' order, the oldest three are told" T-LABEL
-   s" <b id=1 class=a&amp;b><b class='a&b' id=1><b id=1 class=a&b><b id=1 id=2 class=a&b>x<p>y"
-   s" <b id=1 class=a&amp;b><b class='a&b' id=1><b id=1 class=a&b>x</b></b></b><p><b id=1 class=a&amp;b><b class='a&b' id=1><b id=1 class=a&b>y</b></b></b></p>" FORMATTED
-   s" <b id=x&#65;y><b id=xAy><b id=xAy><b id=xAy>x" s" <b id=x&#65;y><b id=xAy><b id=xAy>x</b></b></b>" FORMATTED
+   s" <a id=1>x<a id=2>y" s" <a id=1>x</a><a id=2>y</body></a>" FORMATTED
+   s" <a id=1>x<table><a id=2>y</table>z" s" <a id=1>x<table><a id=2>y</a></table>z</body></a>" FORMATTED
+   s" one with no text is told all the same" T-LABEL
+   s" x<a name=top></a><p>y" s" x<a name=top></a><p>y</p></body>" FORMATTED
+   s" <p><a name=top></p>" s" <p><a name=top></p></body></a>" FORMATTED
+   s" one begun straight in a table goes on behind it" T-LABEL
+   s" <table><b> <tr> <td>x</table>y" s" <table><b> <tr> <td>x</td></tr></table>y</body></b>" FORMATTED
+   s" of four alike, whatever their attributes' order, the oldest ends with its block" T-LABEL
+   s" <b id=1 class=a&amp;b><b class='a&b' id=1><b id=1 class=a&b><b id=1 id=2 class=a&b>x<p>y" s" <b id=1 class=a&amp;b><b class='a&b' id=1><b id=1 class=a&b><b id=1 id=2 class=a&b>x<p>y</p></b></body></b></b></b>" FORMATTED
+   s" <b id=x&#65;y><b id=xAy><b id=xAy><b id=xAy>x" s" <b id=x&#65;y><b id=xAy><b id=xAy><b id=xAy>x</b></body></b></b></b>" FORMATTED
    s" an anchor before the body stands in it" T-LABEL
    s" <a name=top></a><p>hi" s" +html|;+body|;+a| name=top>;-a;+p|>;T:hi;-p;-body;-html;" TREE
    s" <a name=top></a>" s" +html|;+body|;+a| name=top>;-a;-body;-html;" TREE
    s" <head><a name=top></a><title>t</title></head>"
    s" +html|;+head|>;+title|>;T:t;-title;-head;+body|;+a| name=top>;-a;-body;-html;" TREE
+   s" an object ends those begun in it" T-LABEL
+   s" <object><i>x</object>y" s" <object><i>x</i></object>y</body>" FORMATTED
+   s" one that the cell's end closes is as one with an end tag: the standard has y bold, and z not italic" T-LABEL
+   s" <table><tr><td><b><object>x</td></tr></table>y" s" <table><tr><td><b><object>x</object></b></td></tr></table>y</body>" FORMATTED
+   s" <p><i>x</p><table><tr><td><object>y</td></tr></table>z" s" <p><i>x</p><table><tr><td><object>y</object></td></tr></table>z</body></i>" FORMATTED
+   s" one begun in a select goes on behind it" T-LABEL
+   s" <select><b>x</select>y" s" <select><b>x</select>y</body></b>" FORMATTED
    s" that it is written empty means nothing" T-LABEL
-   s" <b/>x" s" <b/>x</b>" FORMATTED ;
+   s" <b/>x" s" <b/>x</body></b>" FORMATTED ;
+\ A page's events with their depths and serials, and a start with its marker last.
+: TOLD+ ( ^HTML-STREAM:reader ^VEC:vector<u8> -- ) {: c:^ v:^ :}
+   c HTML-STREAM:EVENT v BRIEF s"  " v ADD c HTML-STREAM:DEPTH FMT:INT$ v ADD s"  " v ADD c HTML-STREAM:SERIAL FMT:INT$ v ADD
+   c HTML-STREAM:EVENT MATCH HTML-STREAM:stream-event
+      start OF 2drop drop s"  " v ADD c HTML-STREAM:MARKER FMT:INT$ v ADD ENDOF end OF drop ENDOF text OF 2drop ENDOF
+   ;MATCH s" ; " v ADD ;
+: TOLD ( str str -- ) {: page:str expected:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :} page HTML-STREAM:OPEN {: c:^ :}
+   [: begin c HTML-STREAM:NEXT while c v TOLD+ repeat v VEC:BYTES expected T$= ;]
+   [: c HTML-STREAM:CLOSE v VEC:DELETE ;] finally ;
+: RANGES ( -- )
+   s" a b whose block ended does not hold in a cell, and holds again behind the table" T-LABEL
+   s" <p><b>T</p><table><tr><td>x</table>y"
+   s" <html> 0 1 1; <body> 1 2 2; <p> 2 3 3; <b> 3 4 4; T 3 5; </p> 2 3; <table> 2 7 7; <tr> 3 8 8; <td> 4 9 4; x 5 10; </td> 4 9; </tr> 3 8; </table> 2 7; y 2 14; </body> 1 2; </b> 1 4; </html> 0 1; " TOLD
+   s" an older b that ends before a newer one: of four alike the first goes with its block" T-LABEL
+   s" <p><b>1<b>2<b>3<b>4</p>5"
+   s" <html> 0 1 1; <body> 1 2 2; <p> 2 3 3; <b> 3 4 4; 1 3 5; <b> 3 6 6; 2 3 7; <b> 3 8 8; 3 3 9; <b> 3 10 10; 4 3 11; </b> 3 4; </p> 2 3; 5 2 14; </body> 1 2; </b> 1 10; </b> 1 8; </b> 1 6; </html> 0 1; " TOLD
+   s" a link not closed goes on over the next block: one start and one end" T-LABEL
+   s" <p><a href=u>x<p>y</a>z"
+   s" <html> 0 1 1; <body> 1 2 2; <p> 2 3 3; <a href=u> 3 4 4; x 3 5; </p> 2 3; <p> 2 7 7; y 3 8; </a> 3 4; z 3 10; </p> 2 7; </body> 1 2; </html> 0 1; " TOLD
+   s" a template shuts out a b whose block ended, and ends those begun in it" T-LABEL
+   s" <p><b>1</p><template>2<i>3</template>4"
+   s" <html> 0 1 1; <body> 1 2 2; <p> 2 3 3; <b> 3 4 4; 1 3 5; </p> 2 3; <template> 2 7 4; 2 3 8; <i> 3 9 9; 3 3 10; </i> 3 9; </template> 2 7; 4 2 13; </body> 1 2; </b> 1 4; </html> 0 1; " TOLD
+   s" a br's end tag brings a b back as its start does: the cell shuts none out" T-LABEL
+   s" <!DOCTYPE html><p><b>1</p></br><table><tr><td>2"
+   s" <html> 0 1 1; <body> 1 2 2; <p> 2 3 3; <b> 3 4 4; 1 3 5; </p> 2 3; <table> 2 7 7; <tr> 3 8 8; <td> 4 9 9; 2 5 10; </td> 4 9; </tr> 3 8; </table> 2 7; </body> 1 2; </b> 1 4; </html> 0 1; " TOLD
+   s" so does one that waits for the body with them" T-LABEL
+   s" <i><b></i></br><table><tr><td>1"
+   s" <html> 0 1 1; <body> 1 2 2; <i> 2 3 3; <b> 2 4 4; </i> 2 3; <table> 2 6 6; <tr> 3 7 7; <td> 4 8 8; 1 5 9; </td> 4 8; </tr> 3 7; </table> 2 6; </body> 1 2; </b> 1 4; </html> 0 1; " TOLD
+   s" a link that eight blocks take past a b shares serials with it, and holds in a later cell" T-LABEL
+   s" <a><b><div><div><div><div><div><div><div><div><a><font></div>x</a><table><td>x"
+   s" <html> 0 1 1; <body> 1 2 2; <a> 2 3 3; <b> 2 4 4; <div> 2 5 5; <div> 3 6 6; <div> 4 7 7; <div> 5 8 8; <div> 6 9 9; <div> 7 10 10; <div> 8 11 11; <div> 9 12 12; </b> 10 4; </a> 10 3; <b> 10 3 3; <a> 10 4 4; <a> 10 17 17; <font> 10 18 18; </div> 9 12; x 9 20; </a> 9 17; <table> 9 22 22; <td> 10 23 18; x 11 24; </td> 10 23; </table> 9 22; </div> 8 11; </div> 7 10; </div> 6 9; </div> 5 8; </div> 4 7; </div> 3 6; </div> 2 5; </body> 1 2; </font> 1 18; </a> 1 4; </b> 1 3; </html> 0 1; " TOLD ;
 : NO-SITE ( ^HTML-STREAM:reader n -- ) {: c:^ count:n :}
    count 0 ?do c HTML-STREAM:NEXT TTRUE loop
    [: c HTML-STREAM:SITE 2drop 2drop ;] catch E-STR-BOUNDS T= ;
-\ A start has a site where the page writes it, and none where it is told later.
+\ A start has a site where the page writes it, and none where an event comes between
+\ its tag and the body it waits for.
 : PLACED ( -- )
    s" a start told where the page writes it has a site" T-LABEL
    s" <body><p><b>x<p>y" HTML-STREAM:OPEN {: c:^ :}
    [: 4 0 ?do c HTML-STREAM:NEXT TTRUE loop
-      c HTML-STREAM:SITE 3 T= 0 T= 3 T= 9 T=
-      c 5 NO-SITE ;] [: c HTML-STREAM:CLOSE ;] finally
-   s" and none past a root tag that means nothing" T-LABEL
-   s" <body><b><html>x</b></html>y</html>z" HTML-STREAM:OPEN {: d:^ :}
+      c HTML-STREAM:SITE 3 T= 0 T= 3 T= 9 T= ;] [: c HTML-STREAM:CLOSE ;] finally
+   s" and none where it waited for the body" T-LABEL
+   s" <b>x" HTML-STREAM:OPEN {: d:^ :}
    [: d 3 NO-SITE ;] [: d HTML-STREAM:CLOSE ;] finally ;
 : TABLE-END? ( HTML-STREAM:stream-event -- bool )
    MATCH HTML-STREAM:stream-event
       start OF 2drop drop false ENDOF end OF s" table" STR:= ENDOF text OF 2drop false ENDOF
    ;MATCH ;
+: TABLE? ( ^HTML-STREAM:reader -- bool ) HTML-STREAM:EVENT-TAG-ID s" table" HTML-STREAM:TAG-ID = ;
 \ SITE's second number at the end of the page's first table.
 : TABLE-PHASE ( str -- n )
    HTML-STREAM:OPEN {: c:^ :}
@@ -205,11 +243,11 @@ private
 : PHASED ( -- )
    s" a table that changes no formatting element round it is passed in one step" T-LABEL
    s" <b>x<table><tr><td><i>y</i><td>z</table></b>" TABLE-PHASE 3 T=
-   s" so is one in which those round it are first told" T-LABEL
-   s" <b><table><tr><td>y</table></b>" TABLE-PHASE 3 8 + T=
-   s" and one that leaves one it began, the tag at byte 7" T-LABEL
-   s" <table><b><tr><td>y</table>z" TABLE-PHASE 3 7 1+ 16 * + T=
-   s" one that leaves two is read through" T-LABEL
+   s" so is one before any text of the element round it" T-LABEL
+   s" <b><table><tr><td>y</table></b>" TABLE-PHASE 3 T=
+   s" one that leaves an element open is read through" T-LABEL
+   s" <table><b><tr><td>y</table>z" TABLE-PHASE 3 4 + T=
+   s" and so is one that leaves two" T-LABEL
    s" <table><b><i><tr><td>y</table>z" TABLE-PHASE 3 4 + T= ;
 \ Length-framed event receipt: punctuation and control-like delimiters in
 \ generated names/attributes/text cannot make distinct events compare equal.
@@ -298,25 +336,26 @@ private
    [: 1002 0 do c HTML-STREAM:NEXT TTRUE loop ;] catch {: fault:n :}
    fault 0<> if c HTML-STREAM:CLOSE fault throw then
    c HTML-STREAM:LOOK {: look:^ :}
-   [: begin look HTML-STREAM:NEXT while look ID-CHECK repeat
-      look HTML-STREAM:SERIAL 2008 T= c HTML-STREAM:SERIAL 1002 T= ;]
+   [: 0 begin look HTML-STREAM:NEXT while look ID-CHECK 1+ repeat 1006 T= c HTML-STREAM:SERIAL 1002 T= ;]
    [: look HTML-STREAM:CLOSE c HTML-STREAM:CLOSE ;] finally ;
 : MANY-LOOK ( -- )
    HEAP:ALLOCATOR VEC:NEW-BYTES {: page:^ :}
    [: page MANY-LOOK-ON ;] [: page VEC:DELETE ;] finally ;
 \ Resume starts at the same lexical table, with a saved ancestor path and
 \ the same duplicate-root recovery state. Compare events and exact depths.
+\ Three elements are open where it resumes, and their ends have no serial there.
+: HERE+ ( ^HTML-STREAM:reader ^VEC:vector<u8> -- ) {: c:^ v:^ :}
+   c HTML-STREAM:SERIAL {: serial:n :}
+   c HTML-STREAM:DEPTH v BYTE+ serial 3 <= if 0 else serial then v BYTE+ c HTML-STREAM:EVENT v FRAMED ;
 : DEPTH-DRAIN ( ^HTML-STREAM:reader ^VEC:vector<u8> -- ) {: c:^ v:^ :}
-   begin c HTML-STREAM:NEXT while
-      c HTML-STREAM:DEPTH v BYTE+ c HTML-STREAM:SERIAL v BYTE+ c HTML-STREAM:EVENT v FRAMED
-   repeat ;
+   begin c HTML-STREAM:NEXT while c v HERE+ repeat ;
 : SAVED-ANCESTOR ( n -- str ) {: i:n :}
    i 0= if s" html" exit then i 1 = if s" body" exit then s" outer" ;
 : RESUME-ON ( str ^HTML-STREAM:reader ^VEC:vector<u8> ^VEC:vector<u8> -- ) {: source:str c:^ a:^ b:^ :}
    4 0 do c HTML-STREAM:NEXT TTRUE loop
    c HTML-STREAM:SITE {: pos:n phase:n discarded:n before:n :}
    source pos phase discarded before 3 ['] SAVED-ANCESTOR HTML-STREAM:RESUME {: resumed:^ :}
-   c HTML-STREAM:DEPTH a BYTE+ c HTML-STREAM:SERIAL a BYTE+ c HTML-STREAM:EVENT a FRAMED c a DEPTH-DRAIN
+   c a HERE+ c a DEPTH-DRAIN
    [: resumed b DEPTH-DRAIN ;] [: resumed HTML-STREAM:CLOSE ;] finally
    a VEC:BYTES b VEC:BYTES T$= ;
 : RESUMING ( -- )
@@ -324,53 +363,21 @@ private
    source HTML-STREAM:OPEN {: c:^ :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: a:^ :} HEAP:ALLOCATOR VEC:NEW-BYTES {: b:^ :}
    [: source c a b RESUME-ON ;] [: c HTML-STREAM:CLOSE a VEC:DELETE b VEC:DELETE ;] finally ;
-\ An element passed by SEEK gives the events that reading through it gives
-\ from its end on, with their depths and ordinals; a copy that passes it
-\ leaves the reader it was made of where it stood.
-: HERE+ ( ^HTML-STREAM:reader ^VEC:vector<u8> -- ) {: c:^ v:^ :}
-   c HTML-STREAM:DEPTH v BYTE+ c HTML-STREAM:SERIAL v BYTE+ c HTML-STREAM:EVENT v FRAMED ;
-: READ-THROUGH ( ^HTML-STREAM:reader ^VEC:vector<u8> -- n n n n ) {: c:^ v:^ :}
-   c HTML-STREAM:DEPTH {: depth:n :}
-   begin c HTML-STREAM:NEXT TTRUE c HTML-STREAM:DEPTH depth = until
-   c HTML-STREAM:SITE c v HERE+ c v DEPTH-DRAIN ;
-: PASS-ON ( ^HTML-STREAM:reader ^VEC:vector<u8> ^VEC:vector<u8> -- ) {: c:^ a:^ b:^ :}
-   c HTML-STREAM:SERIAL {: serial:n :}
-   c HTML-STREAM:LOOK {: look:^ :} [: look a READ-THROUGH ;] [: look HTML-STREAM:CLOSE ;] finally
-   {: pos:n phase:n discarded:n before:n :}
-   c HTML-STREAM:LOOK {: copy:^ :}
-   [: copy pos phase discarded before HTML-STREAM:SEEK copy b DEPTH-DRAIN ;] [: copy HTML-STREAM:CLOSE ;] finally
-   b VEC:BYTES a VEC:BYTES T$= c HTML-STREAM:SERIAL serial T=
-   b 0 VEC:RESIZE c pos phase discarded before HTML-STREAM:SEEK c b DEPTH-DRAIN b VEC:BYTES a VEC:BYTES T$= ;
-: HOLDS? ( HTML-STREAM:stream-event -- bool )
-   MATCH HTML-STREAM:stream-event
-      start OF {: name:str attrs:str empty:bool :} empty 0= ENDOF end OF drop false ENDOF text OF 2drop false ENDOF
-   ;MATCH ;
-\ The page's event n, when it starts an element that has an end, and whether there is one.
-: PASS-AT ( str n -- bool ) {: page:str n:n :}
+: REST-TOLD ( ^HTML-STREAM:reader str -- ) {: c:^ expected:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   [: begin c HTML-STREAM:NEXT while c v TOLD+ repeat v VEC:BYTES expected T$= ;] [: v VEC:DELETE ;] finally ;
+\ The page, whose table stands straight in its body, resumed there.
+: RESUME-TABLE ( str -- ^HTML-STREAM:reader ) {: page:str :}
    page HTML-STREAM:OPEN {: c:^ :}
-   HEAP:ALLOCATOR VEC:NEW-BYTES {: a:^ :} HEAP:ALLOCATOR VEC:NEW-BYTES {: b:^ :}
-   [: true n 0 ?do c HTML-STREAM:NEXT and loop
-      dup if c HTML-STREAM:EVENT HOLDS? if c a b PASS-ON then then ;]
-   [: c HTML-STREAM:CLOSE a VEC:DELETE b VEC:DELETE ;] finally ;
-: PASS-EACH ( str -- ) {: page:str :} 1 begin page over PASS-AT while 1+ repeat 1 > TTRUE ;
-: PASSING ( -- )
-   s" tables in tables are passed as they are read" T-LABEL
-   s" <p>a<table><tr><td>b<table><tr><td><b>c</table>d<table><td>e</table></td></tr></table>f<br>g" PASS-EACH
-   s" a dl is passed to the start tag that ends it" T-LABEL
-   s" <ul><li>a<dl><dt>b<dd><table><tr><td>c</table>d<li>e<dl>f<form>g</form>h</ul>i" PASS-EACH
-   s" so is an element an outer end ends, misplaced roots in it" T-LABEL
-   s" <div><OUTER><html><table><tr><td>x<html></div></html>y</OUTER>z</html>w" PASS-EACH
-   s" and one with raw text, one text ends and those the page's end ends" T-LABEL
-   s" <head><title>t&amp;</title><script>s<b></script> u<table><td>v<textarea><i>" PASS-EACH
-   s" one that leaves a formatting element open, or ends an older one, is read through" T-LABEL
-   s" <b>a<div><i>b<p>c</b>d</div>e</i><p>f<table><b><td>g</b></table>h<span><u>k</span>l" PASS-EACH
-   s" one tag that stays straight in a table, or in a cell, begins again behind it" T-LABEL
-   s" <i>a<table><b id=1><tr><td>c<table><b id=1><tr><td>d</table>e</table>f</b>g" PASS-EACH
-   s" tags that wait for the body" T-LABEL
-   s" <head><a name=top></a><b><title>t</title></head>x<body><p>y</b>z" PASS-EACH
-   s" <html><b><frameset><p></b></frameset><td></b><p>x" PASS-EACH
-   s" and a frameset with text in it and after it" T-LABEL
-   s" <frameset>a<frameset>b</frameset>c<noframes>d</noframes></frameset>e<p>f" PASS-EACH ;
+   [: begin c HTML-STREAM:NEXT TTRUE c TABLE? until c HTML-STREAM:SITE ;] [: c HTML-STREAM:CLOSE ;] finally
+   {: pos:n phase:n discarded:n before:n :}
+   page pos phase discarded before 2 ['] SAVED-ANCESTOR HTML-STREAM:RESUME ;
+: RESUMED-FORMATS ( -- )
+   s" the end of an element open where a cursor resumed is not told, and its serials run behind" T-LABEL
+   s" <a><i></a><table></i>1" {: page:str :}
+   page s" <html> 0 1 1; <body> 1 2 2; <a> 2 3 3; <i> 2 4 4; </a> 2 3; <table> 2 6 6; </i> 3 4; 1 3 8; </table> 2 6; </body> 1 2; </html> 0 1; " TOLD
+   page RESUME-TABLE {: c:^ :}
+   [: c s" <table> 2 6 6; 1 3 7; </table> 2 6; </body> 1 0; </html> 0 0; " REST-TOLD ;] [: c HTML-STREAM:CLOSE ;] finally ;
  : DECODED-SOURCE ( str str str -- ) {: original:str label:str expected:str :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    [: original label v HTML-STREAM:SOURCE expected T$= ;] [: v VEC:DELETE ;] finally ;
@@ -465,39 +472,7 @@ private
       page VEC:BYTES [: actual FRAMED ;] HTML-STREAM:SCAN
       expected VEC:BYTES actual VEC:BYTES T$= ;]
    [: page VEC:DELETE expected VEC:DELETE actual VEC:DELETE ;] finally ;
-\ A room rejection may happen on any allocation of a cursor, name, queue,
-\ lookahead or resume. After unwinding, the old room is available again.
-: LIMITED-LOOK ( ^HTML-STREAM:reader -- ) {: current:^ :}
-   current HTML-STREAM:LOOK {: look:^ :}
-   [: begin look HTML-STREAM:NEXT while repeat ;] [: look HTML-STREAM:CLOSE ;] finally ;
-: LIMITED-DRAIN ( ^HTML-STREAM:reader -- ) {: current:^ :}
-   begin current HTML-STREAM:NEXT while
-      current HTML-STREAM:SERIAL 7 = if current LIMITED-LOOK then
-   repeat ;
-: LIMITED-CURSOR ( ^ALLOC:allocator -- ) {: al:^ :}
-   s" <ONE><TWO><THREE><FOUR><FIVE><SIX><SEVEN><EIGHT><NINE>x</ONE><TEN/><TEN>y</TEN>" al HTML-STREAM:OPEN-WITH {: c:^ :}
-   [: c LIMITED-DRAIN ;] [: c HTML-STREAM:CLOSE ;] finally ;
-: LIMITED-RESUME ( ^ALLOC:allocator -- ) {: al:^ :}
-   s" <html><body><outer><table>x</table></outer></body></html>" {: source:str :}
-   source 19 3 0 3 3 ['] SAVED-ANCESTOR al HTML-STREAM:RESUME-WITH {: c:^ :}
-   [: c LIMITED-DRAIN ;] [: c HTML-STREAM:CLOSE ;] finally ;
-: LIMITED-ON ( ^ARENA:arena n bool -- ) {: a:^ room:n resume:bool :}
-   a ARENA:ALLOCATOR [type] ALLOC:allocator ALLOC:NEW {: al:^ :}
-   a al ARENA:ACCOUNTED-HEAP
-   a ARENA:PEAK {: baseline:n :}
-   a baseline room + ARENA:LIMIT!
-   [: resume if al LIMITED-RESUME else al LIMITED-CURSOR then ;] catch {: fault:n :}
-   fault 0= fault ARENA:E-LIMIT = or TTRUE
-   \ This allocation fits only if all prior accounted bytes were freed.
-   a baseline 17 + ARENA:LIMIT!
-   al 1 ALLOC:BYTES drop al swap ALLOC:FREE ;
-: LIMITED-CASE ( n bool -- ) {: room:n resume:bool :}
-   ARENA:NEW {: a:^ :}
-   [: a room resume LIMITED-ON ;] [: a ARENA:RELEASE ;] finally ;
-: LIMITED ( -- )
-   s" every partial cursor, fork and resume allocation unwinds with the existing room" T-LABEL
-   160 0 do i 64 * false LIMITED-CASE i 64 * true LIMITED-CASE loop ;
-\ An allocator over the heap refuses the request ASKS counts down to, and BLOCKS
+\ An allocator over the heap refuses the request ASKS counts down to, and BLOCKS-OUT
 \ counts those it has out.
 variable ASKS
 variable BLOCKS-OUT
@@ -509,17 +484,41 @@ variable BLOCKS-OUT
 : REFUSING ( ^ARENA:arena -- ^ALLOC:allocator ) {: a:^ :}
    a ARENA:ALLOCATOR [type] ALLOC:allocator ALLOC:NEW {: al:^ :}
    a BYTE-VIEW [: REFUSING-ALLOC ;] [: REFUSING-RESIZE ;] [: REFUSING-FREE ;] al ALLOC:INIT al ;
-\ Whether a copy makes so many requests. The last is refused.
-: REFUSED? ( ^HTML-STREAM:reader n -- bool ) {: c:^ nth:n :}
-   BLOCKS-OUT @ {: before:n :} nth ASKS !
-   [: c HTML-STREAM:LOOK HTML-STREAM:CLOSE ;] catch {: fault:n :} 0 ASKS !
+\ Whether the run makes so many requests. The last is refused.
+: REFUSED? ( [ -- ] n -- bool ) {: run nth:n :}
+   BLOCKS-OUT @ {: before:n :} nth ASKS ! run catch {: fault:n :} 0 ASKS !
    BLOCKS-OUT @ before T=
    fault 0= fault ARENA:E-LIMIT = or TTRUE fault 0<> ;
+: EACH-REFUSED ( [ -- ] -- ) {: run :} 1 begin run over REFUSED? while 1+ repeat 1 > TTRUE ;
+\ A copy reads on from a table's start to the page's end, and the cursor passes the table.
+: LIMITED-PASS ( ^HTML-STREAM:reader -- ) {: c:^ :}
+   c HTML-STREAM:LOOK {: look:^ :}
+   [: begin look HTML-STREAM:NEXT TTRUE look HTML-STREAM:EVENT TABLE-END? until look HTML-STREAM:SITE
+      begin look HTML-STREAM:NEXT while repeat ;] [: look HTML-STREAM:CLOSE ;] finally
+   {: pos:n phase:n discarded:n before:n :} c pos phase discarded before HTML-STREAM:SEEK ;
+: LIMITED-DRAIN ( ^HTML-STREAM:reader -- ) {: c:^ :}
+   begin c HTML-STREAM:NEXT while
+      c TABLE? c HTML-STREAM:EVENT TABLE-END? 0= and if c LIMITED-PASS then
+   repeat ;
+\ Formatting tags that wait for the body, more of them than a block of marks holds, two
+\ alike but in how their value is written, and unknown names, which are copied.
+: LIMITED-CURSOR ( ^ALLOC:allocator -- ) {: al:^ :}
+   s" <b id='x&amp;y'><i><title>t</title><b id='x&#38;y'><u><s><em><tt><big><code><font><small><strong><strike><nobr><i><u><s><em><tt><ONE><TWO><THREE><FOUR><FIVE><SIX><SEVEN><EIGHT><NINE>x<table><b><tr><td>z</table>w</ONE><TEN/><TEN>y</TEN>"
+   al HTML-STREAM:OPEN-WITH {: c:^ :}
+   [: c LIMITED-DRAIN ;] [: c HTML-STREAM:CLOSE ;] finally ;
+: LIMITED-RESUME ( ^ALLOC:allocator -- ) {: al:^ :}
+   s" <html><body><outer><table>x</table></outer></body></html>" {: source:str :}
+   source 19 3 0 3 3 ['] SAVED-ANCESTOR al HTML-STREAM:RESUME-WITH {: c:^ :}
+   [: c LIMITED-DRAIN ;] [: c HTML-STREAM:CLOSE ;] finally ;
+: LIMITED ( ^ARENA:arena -- ) REFUSING {: al:^ :} 0 BLOCKS-OUT !
+   s" a cursor, its copy and its SEEK refused any one request leave no block" T-LABEL
+   [: al LIMITED-CURSOR ;] EACH-REFUSED
+   s" nor does a resumed one" T-LABEL [: al LIMITED-RESUME ;] EACH-REFUSED ;
 : REFUSED-LOOKS ( ^ARENA:arena -- ) REFUSING {: al:^ :}
    s" a copy refused any one request leaves no block" T-LABEL
    0 ASKS ! 0 BLOCKS-OUT ! s" <b id=1><p><i>x" al HTML-STREAM:OPEN-WITH {: c:^ :}
    [: 6 0 do c HTML-STREAM:NEXT TTRUE loop
-      1 begin c over REFUSED? while 1+ repeat 1 > TTRUE ;] [: c HTML-STREAM:CLOSE ;] finally
+      [: c HTML-STREAM:LOOK HTML-STREAM:CLOSE ;] EACH-REFUSED ;] [: c HTML-STREAM:CLOSE ;] finally
    BLOCKS-OUT @ 0 T= ;
 \ Reads the page to its text, with room left for eight of the ends after it.
 : ENDS-ON ( ^ARENA:arena str -- ) {: a:^ page:str :}
@@ -820,6 +819,7 @@ FRESH BARE !
 11 constant N-I
 12 constant N-A
 13 constant N-FONT
+14 constant N-U
 STRUCTURE node DERIVE addr
    FIELD parent n
    FIELD kind n
@@ -832,9 +832,11 @@ TYPED-VARIABLE STACK ^VEC:vector<n>
 TYPED-VARIABLE ACTIVE ^VEC:vector<n>
 TYPED-VARIABLE MODE mode
 TYPED-VARIABLE FOSTER bool
-\ How often the list held three alike, and the algorithm ran its eight rounds.
+\ How often the list held three alike, and on this page the algorithm ran its eight
+\ rounds; EIGHT-PAGES counts the pages where it did.
 variable ARKS
 variable EIGHTS
+variable EIGHT-PAGES
 : NO-NODES ( -- ^VEC:vector<node> ) HEAP:ALLOCATOR 0 [type] node VEC:NEW ;
 : NUMBERS ( -- ^VEC:vector<n> ) HEAP:ALLOCATOR 0 [type] n VEC:NEW ;
 NO-NODES NODES !
@@ -1001,17 +1003,15 @@ variable BOOKMARK
    kind N-TABLE = if TABLE-END exit then
    kind N-TD = if END-CELL exit then
    TABLES? if [: kind BODY-END ;] FOSTERED else kind BODY-END then ;
-\ The elements open over a text, each a kind and its attributes. Of those alike
-\ the stream tells three at most.
+\ The elements open over a text, each a kind and its attributes.
 TYPED-VARIABLE OVER-IT ^VEC:vector<n>
 NUMBERS OVER-IT !
 : CODE ( n n -- n ) {: kind:n attrs:n :} kind 16 * attrs + ;
-: ALIKE ( n -- n ) {: code:n :}
-   0 OVER-IT @ VEC:COUNT 0 ?do OVER-IT @ i VEC:AT @ code = if 1+ then loop ;
-\ The text, its nearest block, 0 in a table, and its formatting elements.
-: OVER+ ( str n ^VEC:vector<u8> -- ) {: text:str block:n v:^ :}
-   text v ADD s" :" v ADD block 48 + v BYTE+
-   N-FONT 1+ 16 * N-B 16 * do i ALIKE 3 min 0 ?do j v BYTE+ loop loop s\" \n" v ADD ;
+\ The text, its nearest block, 0 in a table, whether it is in a cell, and its
+\ formatting elements, the innermost first.
+: OVER+ ( str n bool ^VEC:vector<u8> -- ) {: text:str block:n cell:bool v:^ :}
+   text v ADD s" :" v ADD block 48 + v BYTE+ cell if s" c" v ADD then
+   OVER-IT @ VEC:COUNT 0 ?do OVER-IT @ i VEC:AT @ v BYTE+ loop s\" \n" v ADD ;
 \ Gathers the elements from the node up; answers the nearest block.
 : OVER ( n -- n ) {: at:n :}
    OVER-IT @ 0 VEC:RESIZE 0 at begin dup 0< 0= while
@@ -1019,16 +1019,17 @@ NUMBERS OVER-IT !
       kind FORMAT? if kind node NODE-ATTRS @ CODE OVER-IT @ PUT then
       block 0= kind SPECIAL? and if kind else block then node NODE-PARENT @
    repeat drop ;
+: IN-CELL? ( -- bool ) ACTIVE @ -1 swap WHERE 0< 0= ;
 : M-TEXT ( str -- ) {: text:str :}
-   TABLES? if [: RECONSTRUCT CURRENT HOME OVER drop text 0 WANT @ OVER+ ;] FOSTERED
-   else RECONSTRUCT text CURRENT OVER WANT @ OVER+ then ;
-: M-BEGIN ( -- ) WANT @ 0 VEC:RESIZE
+   TABLES? if [: RECONSTRUCT CURRENT HOME OVER drop text 0 IN-CELL? WANT @ OVER+ ;] FOSTERED
+   else RECONSTRUCT text CURRENT OVER IN-CELL? WANT @ OVER+ then ;
+: M-BEGIN ( -- ) WANT @ 0 VEC:RESIZE 0 EIGHTS !
    NODES @ 0 VEC:RESIZE STACK @ 0 VEC:RESIZE ACTIVE @ 0 VEC:RESIZE false FOSTER ! construct mode in-body MODE !
    -1 N-HTML 0 ADD-NODE STACK @ PUT N-BODY 0 INSERT ;
 
 \ ---- what the stream has over a text -----------------------------------------
 
-: KINDS$ ( -- str ) s" html body p div table tbody tr td span b i a font" ;
+: KINDS$ ( -- str ) s" html body p div table tbody tr td span b i a font u" ;
 : KIND-OF ( str -- n ) {: name:str :}
    KINDS$ 1 begin
       {: rest:str kind:n :} rest 32 STR:CUT {: word:str more:str any:bool :}
@@ -1037,24 +1038,68 @@ NUMBERS OVER-IT !
 \ The number of an attribute's value, none 0.
 : DIGIT ( str str -- n ) HTML-STREAM:ATTR {: value:str has:bool :} has if value STR:DATA c@ 48 - else 0 then ;
 : ATTRS-OF ( str -- n ) {: attrs:str :} attrs s" id" DIGIT attrs s" class" DIGIT 2 * + ;
-\ The elements open in the stream, a block's code below 0.
-TYPED-VARIABLE OPENED-IN ^VEC:vector<n>
-NUMBERS OPENED-IN !
+\ The elements open in the stream as a reader of it keeps them: the blocks a stack,
+\ each with its serial, its marker and its kind, and the formatting elements a list in
+\ the order of their serials, each with its serial and its code.
+TYPED-VARIABLE OPEN-BLOCKS ^VEC:vector<n>
+TYPED-VARIABLE OPEN-FORMS ^VEC:vector<n>
+NUMBERS OPEN-BLOCKS !
+NUMBERS OPEN-FORMS !
+: BLOCK-AT ( n n -- n ) {: nth:n field:n :} OPEN-BLOCKS @ nth 3 * field + VEC:AT @ ;
+: FORM-AT ( n n -- n ) {: nth:n field:n :} OPEN-FORMS @ nth 2 * field + VEC:AT @ ;
+: BLOCKS-OPEN ( -- n ) OPEN-BLOCKS @ VEC:COUNT 3 / ;
+: FORMS-OPEN ( -- n ) OPEN-FORMS @ VEC:COUNT 2 / ;
+\ Whether a block open shuts the formatting element with the serial out.
+: SHUT-OUT? ( n -- bool ) {: serial:n :}
+   BLOCKS-OPEN 0 ?do i 1 BLOCK-AT serial <= serial i 0 BLOCK-AT < and if true unloop exit then loop false ;
+\ Gathers the formatting elements that hold, the innermost first; answers the nearest
+\ block that is not a span.
 : STREAM-OVER ( -- n )
-   OVER-IT @ 0 VEC:RESIZE 0 OPENED-IN @ VEC:COUNT 0 ?do
-      OPENED-IN @ i VEC:AT @ dup N-B 16 * >= if OVER-IT @ PUT else 16 / dup SPECIAL? if nip else drop then then
-   loop ;
+   OVER-IT @ 0 VEC:RESIZE FORMS-OPEN {: forms:n :}
+   forms 0 ?do forms 1- i - {: at:n :} at 0 FORM-AT SHUT-OUT? 0= if at 1 FORM-AT OVER-IT @ PUT then loop
+   0 BLOCKS-OPEN 0 ?do i 2 BLOCK-AT dup SPECIAL? if nip else drop then loop ;
 \ The stream's table holds what the standard moves out of it.
 : STREAM-TEXT ( str -- ) {: text:str :}
    text s\" \t" STR:= if exit then
-   STREAM-OVER dup ROWS? if drop 0 then text swap GOT @ OVER+ ;
-: STREAM-EVENT ( HTML-STREAM:stream-event -- )
-   MATCH HTML-STREAM:stream-event
-      start OF {: name:str attrs:str empty:bool :} empty 0= if name KIND-OF attrs ATTRS-OF CODE OPENED-IN @ PUT then ENDOF
-      end OF drop OPENED-IN @ CUT-LAST ENDOF
-      text OF drop STREAM-TEXT ENDOF
+   STREAM-OVER dup ROWS? if drop 0 then text swap
+   false BLOCKS-OPEN 0 ?do i 2 BLOCK-AT N-TD = or loop GOT @ OVER+ ;
+\ A page's events keep the contract where each of these holds.
+: HELD ( bool str -- ) {: held:bool what:str :} held 0= if what PROP:FAIL then ;
+: DEEP ( ^HTML-STREAM:reader n -- ) swap HTML-STREAM:DEPTH = s" depth" HELD ;
+: FORM-START ( n n -- ) {: serial:n code:n :}
+   0 begin dup FORMS-OPEN < if dup 0 FORM-AT serial < else false then while 1+ repeat {: at:n :}
+   at FORMS-OPEN = if true else at 0 FORM-AT serial <> then s" a serial of one still open" HELD
+   code at 2 * OPEN-FORMS @ PUT-AT serial at 2 * OPEN-FORMS @ PUT-AT ;
+: STREAM-START ( ^HTML-STREAM:reader n n -- ) {: c:^ kind:n attrs:n :}
+   c BLOCKS-OPEN DEEP c HTML-STREAM:SERIAL {: serial:n :}
+   kind FORMAT? if serial kind attrs CODE FORM-START exit then
+   serial OPEN-BLOCKS @ PUT c HTML-STREAM:MARKER OPEN-BLOCKS @ PUT kind OPEN-BLOCKS @ PUT ;
+: FORM-END ( n n -- ) {: serial:n kind:n :}
+   FORMS-OPEN begin 1- dup 0< if drop s" an end without a start" PROP:FAIL then dup 0 FORM-AT serial = until {: at:n :}
+   at 1 FORM-AT 16 / kind = s" an end with another's serial" HELD
+   at 2 * OPEN-FORMS @ TAKE-AT at 2 * OPEN-FORMS @ TAKE-AT ;
+: STREAM-END ( ^HTML-STREAM:reader n -- ) {: c:^ kind:n :}
+   c HTML-STREAM:SERIAL {: serial:n :}
+   kind FORMAT? if serial kind FORM-END c BLOCKS-OPEN DEEP exit then
+   BLOCKS-OPEN 1- {: last:n :} c last DEEP
+   last 0 BLOCK-AT serial = last 2 BLOCK-AT kind = and s" blocks that do not nest" HELD
+   OPEN-BLOCKS @ last 3 * VEC:RESIZE-N
+   last 0<> FORMS-OPEN 0= or s" open behind html" HELD ;
+: STREAM-EVENT ( ^HTML-STREAM:reader -- ) {: c:^ :}
+   c HTML-STREAM:EVENT MATCH HTML-STREAM:stream-event
+      start OF {: name:str attrs:str empty:bool :} empty 0= if c name KIND-OF attrs ATTRS-OF STREAM-START then ENDOF
+      end OF {: name:str :} c name KIND-OF STREAM-END ENDOF
+      text OF drop {: text:str :} c BLOCKS-OPEN DEEP text STREAM-TEXT ENDOF
    ;MATCH ;
-: STREAM-TEXTS ( str -- ) GOT @ 0 VEC:RESIZE OPENED-IN @ 0 VEC:RESIZE [: STREAM-EVENT ;] HTML-STREAM:READ ;
+: STREAM-REST ( ^HTML-STREAM:reader -- ) {: c:^ :} begin c HTML-STREAM:NEXT while c STREAM-EVENT repeat ;
+: FORM? ( ^HTML-STREAM:reader -- bool )
+   HTML-STREAM:EVENT MATCH HTML-STREAM:stream-event
+      start OF 2drop KIND-OF FORMAT? ENDOF end OF KIND-OF FORMAT? ENDOF text OF 2drop false ENDOF
+   ;MATCH ;
+: NONE-OPEN ( -- ) GOT @ 0 VEC:RESIZE OPEN-BLOCKS @ 0 VEC:RESIZE OPEN-FORMS @ 0 VEC:RESIZE ;
+: STREAM-TEXTS ( str -- )
+   NONE-OPEN HTML-STREAM:OPEN {: c:^ :}
+   [: c STREAM-REST ;] [: c HTML-STREAM:CLOSE ;] finally ;
 
 \ ---- drawn tags ------------------------------------------------------------------
 
@@ -1155,28 +1200,88 @@ TYPED-VARIABLE HAS-BODY bool
    begin longest PROP:MORE? while DRAW-TAG repeat ;
 : FORMATS-AGREE? ( -- bool )
    60 DRAW-PAGE PAGE$ PROP:NOTE PAGE$ STREAM-TEXTS
+   EIGHTS @ 0<> if 1 EIGHT-PAGES +! then
    GOT @ VEC:BYTES WANT @ VEC:BYTES s" texts" PROP:AGREE$ true ;
 : DRAWN-FORMATS ( -- )
    1500 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    s" each text of a drawn page has the standard's formatting elements and block" T-LABEL
-   CONFIG [: FORMATS-AGREE? ;] PROP:CHECK TTRUE ARKS @ 0 > TTRUE EIGHTS @ 0 > TTRUE ;
+   CONFIG [: FORMATS-AGREE? ;] PROP:CHECK TTRUE ARKS @ 0 > TTRUE EIGHT-PAGES @ 0 > TTRUE ;
 
 \ ---- drawn elements passed ------------------------------------------------------------
 
-\ At each start of a drawn page SEEK leaves what reading through leaves.
+\ A block that SEEK passes leaves what reading it through leaves from its end on:
+\ each event with its depth, serial and marker, and the formatting elements open.
+: HOLDS? ( HTML-STREAM:stream-event -- bool )
+   MATCH HTML-STREAM:stream-event
+      start OF {: name:str attrs:str empty:bool :} empty 0= ENDOF end OF drop false ENDOF text OF 2drop false ENDOF
+   ;MATCH ;
 TYPED-VARIABLE THROUGH ^VEC:vector<u8>
 FRESH THROUGH !
-: PASSES? ( ^HTML-STREAM:reader -- bool ) {: c:^ :}
-   GOT @ 0 VEC:RESIZE THROUGH @ 0 VEC:RESIZE
-   c HTML-STREAM:LOOK {: look:^ :} [: look THROUGH @ READ-THROUGH ;] [: look HTML-STREAM:CLOSE ;] finally
+TYPED-VARIABLE WERE-BLOCKS ^VEC:vector<n>
+TYPED-VARIABLE WERE-FORMS ^VEC:vector<n>
+NUMBERS WERE-BLOCKS !
+NUMBERS WERE-FORMS !
+: COPIED ( ^VEC:vector<n> ^VEC:vector<n> -- ) {: from:^ to:^ :}
+   to 0 VEC:RESIZE from VEC:COUNT 0 ?do from i VEC:AT @ to PUT loop ;
+: N+ ( n -- ) FMT:INT$ GOT @ ADD s"  " GOT @ ADD ;
+: EVENT-REST+ ( ^HTML-STREAM:reader -- ) {: c:^ :}
+   c HTML-STREAM:EVENT GOT @ FRAMED c HTML-STREAM:DEPTH N+ c HTML-STREAM:SERIAL N+
+   c HTML-STREAM:EVENT HOLDS? if c HTML-STREAM:MARKER N+ then
+   FORMS-OPEN 0 ?do i 0 FORM-AT N+ loop ;
+\ Reads on to the end of a block so deep and, gathering the rest, to the page's end;
+\ answers the site of the block's end.
+: READ-ON ( ^HTML-STREAM:reader n -- n n n n ) {: c:^ depth:n :}
+   begin c HTML-STREAM:NEXT TTRUE c STREAM-EVENT c HTML-STREAM:DEPTH depth = until
+   GOT @ 0 VEC:RESIZE c HTML-STREAM:SITE c EVENT-REST+
+   begin c HTML-STREAM:NEXT while c STREAM-EVENT c EVENT-REST+ repeat ;
+: AS-READ? ( ^HTML-STREAM:reader n n n n -- bool ) {: c:^ pos:n phase:n discarded:n before:n :}
+   WERE-BLOCKS @ OPEN-BLOCKS @ COPIED WERE-FORMS @ OPEN-FORMS @ COPIED
+   c HTML-STREAM:DEPTH {: depth:n :} c pos phase discarded before HTML-STREAM:SEEK
+   c depth READ-ON 2drop 2drop GOT @ VEC:BYTES THROUGH @ VEC:BYTES STR:= ;
+\ The reader stands at the block's start, and is left to pass it where the flag is set.
+: PASSES? ( ^HTML-STREAM:reader bool -- bool ) {: c:^ self:bool :}
+   OPEN-BLOCKS @ WERE-BLOCKS @ COPIED OPEN-FORMS @ WERE-FORMS @ COPIED
+   c HTML-STREAM:LOOK {: look:^ :} [: look c HTML-STREAM:DEPTH READ-ON ;] [: look HTML-STREAM:CLOSE ;] finally
    {: pos:n phase:n discarded:n before:n :}
+   THROUGH @ 0 VEC:RESIZE GOT @ VEC:BYTES THROUGH @ ADD
    c HTML-STREAM:LOOK {: copy:^ :}
-   [: copy pos phase discarded before HTML-STREAM:SEEK copy GOT @ DEPTH-DRAIN ;] [: copy HTML-STREAM:CLOSE ;] finally
-   GOT @ VEC:BYTES THROUGH @ VEC:BYTES STR:= ;
+   [: copy pos phase discarded before AS-READ? ;] [: copy HTML-STREAM:CLOSE ;] finally
+   self if c pos phase discarded before AS-READ? and then
+   WERE-BLOCKS @ OPEN-BLOCKS @ COPIED WERE-FORMS @ OPEN-FORMS @ COPIED ;
+\ A block whose end is told.
+: PASSED-BLOCK? ( ^HTML-STREAM:reader -- bool ) {: c:^ :}
+   c HTML-STREAM:EVENT HOLDS? c FORM? 0= and ;
 : ALL-PASS ( ^HTML-STREAM:reader -- ) {: c:^ :}
-   begin c HTML-STREAM:NEXT while
-      c HTML-STREAM:EVENT HOLDS? if c PASSES? 0= if s" passed otherwise" PROP:FAIL then then
+   NONE-OPEN begin c HTML-STREAM:NEXT while
+      c STREAM-EVENT c PASSED-BLOCK? if c false PASSES? 0= if s" passed otherwise" PROP:FAIL then then
    repeat ;
+\ Passes the page's event n where it is such a start; whether there is an event n.
+: PASS-AT ( str n -- bool ) {: page:str n:n :}
+   NONE-OPEN page HTML-STREAM:OPEN {: c:^ :}
+   [: true n 0 ?do c HTML-STREAM:NEXT if c STREAM-EVENT else drop false leave then loop
+      dup if c PASSED-BLOCK? if c true PASSES? TTRUE then then ;] [: c HTML-STREAM:CLOSE ;] finally ;
+: PASS-EACH ( str -- ) {: page:str :} 1 begin dup page swap PASS-AT while 1+ repeat 1 > TTRUE ;
+: PASSING ( -- )
+   s" tables in tables are passed as they are read" T-LABEL
+   s" <p>a<table><tr><td>b<table><tr><td><b>c</table>d<table><td>e</table></td></tr></table>f<br>g" PASS-EACH
+   s" a dl is passed to the start tag that ends it" T-LABEL
+   s" <ul><li>a<dl><dt>b<dd><table><tr><td>c</table>d<li>e<dl>f<form>g</form>h</ul>i" PASS-EACH
+   s" so is an element an outer end ends, misplaced roots in it" T-LABEL
+   s" <div><OUTER><html><table><tr><td>x<html></div></html>y</OUTER>z</html>w" PASS-EACH
+   s" and one with raw text, one text ends and those the page's end ends" T-LABEL
+   s" <head><title>t&amp;</title><script>s<b></script> u<table><td>v<textarea><i>" PASS-EACH
+   s" one that leaves a formatting element open, or ends an older one" T-LABEL
+   s" <b>a<div><i>b<p>c</b>d</div>e</i><p>f<table><b><td>g</b></table>h<span><u>k</span>l" PASS-EACH
+   s" one left open in a table goes on behind it, and one in a cell does not" T-LABEL
+   s" <i>a<table><b id=1><tr><td>c<table><b id=1><tr><td>d</table>e</table>f</b>g" PASS-EACH
+   s" one in which two share serials with a third, old and begun in it" T-LABEL
+   s" <b><u><i><div><div><div><div><div><div><div><div>a</u></b>c</i>d<p>e" PASS-EACH
+   s" <ul><li><b><u><i><div><div><div><div><div><div><div><div>a</u></b><table><td>c</table></i>d</ul>e" PASS-EACH
+   s" tags that wait for the body" T-LABEL
+   s" <head><a name=top></a><b><title>t</title></head>x<body><p>y</b>z" PASS-EACH
+   s" <html><b><frameset><p></b></frameset><td></b><p>x" PASS-EACH
+   s" and a frameset with text in it and after it" T-LABEL
+   s" <frameset>a<frameset>b</frameset>c<noframes>d</noframes></frameset>e<p>f" PASS-EACH ;
 : PASSABLE? ( -- bool )
    40 DRAW-PAGE PAGE$ PROP:NOTE PAGE$ HTML-STREAM:OPEN {: c:^ :}
    [: c ALL-PASS ;] [: c HTML-STREAM:CLOSE ;] finally true ;
@@ -1222,7 +1327,31 @@ FRESH THROUGH !
 : BOLD-CELLS ( n ^VEC:vector<u8> -- ) {: n:n v:^ :} s" <table><tr><td><b>" n v TIMES+ ;
 : TABLES-WITH-BOLD ( n ^VEC:vector<u8> -- ) {: n:n v:^ :} s" <table><b><tr><td>" n v TIMES+ ;
 
-: PASSED-OVER ( ^HTML-STREAM:reader -- ) {: c:^ :} begin c HTML-STREAM:NEXT while repeat ;
+: SPAN-BLOCKS ( n ^VEC:vector<u8> -- ) {: n:n v:^ :} s" <b><span>" n v TIMES+ s" <p>x" n v TIMES+ ;
+: LEFT-BUTTONS ( n ^VEC:vector<u8> -- ) {: n:n v:^ :}
+   s" <p>" v ADD n 0 ?do s" <b id=" v ADD i FMT:INT$ v ADD s" >" v ADD loop s" </p>" v ADD
+   s" <p><button></button></p>" n v TIMES+ ;
+: UNDER-BOLDS ( n ^VEC:vector<u8> -- ) {: n:n v:^ :}
+   n 0 ?do s" <b class=" v ADD i FMT:INT$ v ADD s" >" v ADD loop
+   s" <div>y</div><table><tr><td>x</td></table>" n v TIMES+ ;
+: BOLD-DIVS ( n ^VEC:vector<u8> -- ) {: n:n v:^ :}
+   n 0 ?do s" <div>" v ADD 4 0 do s" <b class=" v ADD j 4 * i + FMT:INT$ v ADD s" >" v ADD loop loop
+   s" </div>x" n v TIMES+ ;
+\ Elements begun before eight blocks with three more before each: of their end tags every
+\ second takes one past the 24, and the next ends it there.
+: NUMBERED ( str n ^VEC:vector<u8> -- ) {: tag:str n:n v:^ :} n 0 ?do tag v ADD i FMT:INT$ v ADD s" >" v ADD loop ;
+: OVER-EIGHT ( n ^VEC:vector<u8> -- ) {: n:n v:^ :}
+   s" <b class=" n v NUMBERED
+   24 0 do s" <i class=" v ADD i FMT:INT$ v ADD s" >" v ADD i 3 mod 2 = if s" <div>" v ADD then loop ;
+: PASSED-24 ( n ^VEC:vector<u8> -- ) {: n:n v:^ :} n v OVER-EIGHT s" </b>" n v TIMES+ ;
+: PASSED-UNDER ( n ^VEC:vector<u8> -- ) {: n:n v:^ :} n v OVER-EIGHT s" <u class=" n v NUMBERED s" </b>" n v TIMES+ ;
+: PASSED-CLOSED ( n ^VEC:vector<u8> -- ) {: n:n v:^ :}
+   n v OVER-EIGHT s" <p>" v ADD s" <u class=" n v NUMBERED s" </p>" v ADD s" </b>" n v TIMES+ ;
+: PASSED-TABLE ( n ^VEC:vector<u8> -- ) {: n:n v:^ :} s" <table>" v ADD n v PASSED-24 s" </table>x" v ADD ;
+
+\ The events of the page read last.
+variable READ-EVENTS
+: PASSED-OVER ( ^HTML-STREAM:reader -- ) {: c:^ :} 0 begin c HTML-STREAM:NEXT while 1+ repeat READ-EVENTS ! ;
 : LOOKED ( ^HTML-STREAM:reader -- ) {: c:^ :}
    begin c HTML-STREAM:NEXT while c HTML-STREAM:LOOK HTML-STREAM:CLOSE repeat ;
 \ As LOOKED, each copy read on to the next event.
@@ -1238,7 +1367,6 @@ NUMBERS SITES !
 \ The latest site, which goes.
 : SITE- ( -- n n n n ) SITES @ {: v:^ :} v VEC:COUNT 4 - {: at:n :}
    v at VEC:AT @ v at 1+ VEC:AT @ v at 2 + VEC:AT @ v at 3 + VEC:AT @ v at VEC:RESIZE-N ;
-: TABLE? ( ^HTML-STREAM:reader -- bool ) HTML-STREAM:EVENT-TAG-ID s" table" HTML-STREAM:TAG-ID = ;
 \ Reads the page, then again, a copy passing each table from its start.
 : TABLES-PASSED ( ^HTML-STREAM:reader -- ) {: c:^ :}
    SITES @ 0 VEC:RESIZE c HTML-STREAM:LOOK {: first:^ :}
@@ -1255,8 +1383,10 @@ NUMBERS SITES !
    {: shape run n:n label:str a:^ :} label T-LABEL
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: some:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: more:^ :}
    n some shape execute n 2 * more shape execute
+   some ['] PASSED-OVER RUN-OVER READ-EVENTS @ more ['] PASSED-OVER RUN-OVER READ-EVENTS @ swap 27 * 10 / < TTRUE
    [: some run RUN-OVER ;] [: more run RUN-OVER ;] a LINEAR? TTRUE ;
-\ A page twice as long costs twice as much, whatever its formatting elements.
+\ A page twice as long has twice the events and costs twice as much, whatever its
+\ formatting elements.
 : GROWTH ( ^ARENA:arena -- ) {: a:^ :}
    ['] LONG-VALUES ['] PASSED-OVER 250 s" two alike with a long value, over each block" a GROWS
    ['] LETTER-CASES ['] PASSED-OVER 60 s" values that differ in letter case" a GROWS
@@ -1268,12 +1398,20 @@ NUMBERS SITES !
    ['] OPEN-BOLDS ['] LOOKED-ON 500 s" a copy at each event, read on" a GROWS
    ['] BOLD-TABLES ['] TABLES-PASSED 60 s" each table in one element passed" a GROWS
    ['] BOLD-CELLS ['] TABLES-PASSED 60 s" each table passed, a tag left open in each cell" a GROWS
-   ['] TABLES-WITH-BOLD ['] TABLES-PASSED 60 s" each table that leaves one open passed" a GROWS ;
+   ['] TABLES-WITH-BOLD ['] PASSED-OVER 500 s" tables that leave one open each" a GROWS
+   ['] SPAN-BLOCKS ['] PASSED-OVER 500 s" blocks under open elements and spans" a GROWS
+   ['] LEFT-BUTTONS ['] PASSED-OVER 500 s" buttons behind elements left open" a GROWS
+   ['] UNDER-BOLDS ['] PASSED-OVER 500 s" cells under open elements" a GROWS
+   ['] BOLD-DIVS ['] PASSED-OVER 250 s" a text after each block that leaves four open" a GROWS
+   ['] PASSED-24 ['] PASSED-OVER 250 s" end tags that take elements past 24 more" a GROWS
+   ['] PASSED-UNDER ['] PASSED-OVER 250 s" the same under many open" a GROWS
+   ['] PASSED-CLOSED ['] PASSED-OVER 250 s" the same before many closed" a GROWS
+   ['] PASSED-TABLE ['] TABLES-PASSED 250 s" a table in which they do, passed" a GROWS ;
 
 public
 : RUN ( -- )
-   T-RESET CASES MALFORMED REFERENCES REPAIR FORMATTING PLACED PHASED LOOKING LOOK-CHAIN LOOK-QUEUED LOOK-MARKS MANY-LOOK
-   RESUMING PASSING ENCODINGS LONG-TOKEN LIMITED [: REFUSED-LOOKS ;] ARENA:WITH ENDS-TOLD
+   T-RESET CASES MALFORMED REFERENCES REPAIR FORMATTING RANGES PLACED PHASED LOOKING LOOK-CHAIN LOOK-QUEUED LOOK-MARKS MANY-LOOK
+   RESUMING RESUMED-FORMATS PASSING ENCODINGS LONG-TOKEN [: LIMITED ;] ARENA:WITH [: REFUSED-LOOKS ;] ARENA:WITH ENDS-TOLD
    2000 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    s" lexical events of generated concatenated independent tokens" T-LABEL
    CONFIG [: PROPERTY ;] PROP:CHECK TTRUE
