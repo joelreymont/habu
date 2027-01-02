@@ -1088,6 +1088,12 @@ STRUCTURE annotation OPAQUE DERIVE addr
       \ A closed note has only its authored icon; popup content is not page ink.
       ix ix raw s" /Open" c PDF:MEMBER c ANNOTATION-VALUE
       dup STR:LEN 0= swap s" false" STR:= or 0= if PDF:E-STREAM-FORM throw then
+      ix ix raw s" /Popup" c PDF:MEMBER c ANNOTATION-VALUE {: popup:str :}
+      popup STR:LEN 0<> if
+         ix ix popup s" /Subtype" c PDF:MEMBER c ANNOTATION-VALUE s" /Popup" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
+         ix ix popup s" /Open" c PDF:MEMBER c ANNOTATION-VALUE
+         dup STR:LEN 0= swap s" false" STR:= or 0= if PDF:E-STREAM-FORM throw then
+         ix ix popup s" /AP" c PDF:MEMBER c ANNOTATION-VALUE STR:LEN 0<> if PDF:E-STREAM-FORM throw then then
       ix p ANNOTATION-APPEARANCE @ c ANNOTATION-VALUE STR:LEN 0= if PDF:E-STREAM-FORM throw then
       flags 24 and 0<> if ix page c CANONICAL-PAGE? 0= if PDF:E-STREAM-FORM throw then then
       ix p c NORMAL-FORM dup STR:LEN 0= if PDF:E-STREAM-FORM throw then rect false widget execute exit then
