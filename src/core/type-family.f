@@ -464,8 +464,10 @@ variable TF-PK-N   0 TF-PK-N !
 22 cells constant TF.BYTES-OFF
 \ TF.FIELDS: the newest field record the family itself owns, its id + 1 (PF-OWNED).
 23 cells constant TF.FIELDS-OFF
+\ TF.LAID: the family's layout record, its id + 1, 0 for none (LAY-FIND).
+24 cells constant TF.LAID-OFF
 
-24 cells constant TF-REC
+25 cells constant TF-REC
 
 : TF.PKG-OFF ( ^a -- ^a ) TF.PKG-OFF-AT + ;
 : TF.PKG-U ( ^a -- ^a ) TF.PKG-U-OFF + ;
@@ -493,6 +495,7 @@ variable TF-PK-N   0 TF-PK-N !
 : TF.SEAL ( ^a -- ^a ) TF.SEAL-OFF + ;
 : TF.BYTES ( ^a -- ^a ) TF.BYTES-OFF + ;
 : TF.FIELDS ( ^a -- ^a ) TF.FIELDS-OFF + ;
+: TF.LAID ( ^a -- ^a ) TF.LAID-OFF + ;
 
 
 \ Each boot store holds the built-in families this file declares, so a written
@@ -825,6 +828,7 @@ EXPORT BOOT:TYPES-WL
    0 r TF.ENTRY !
    0 r TF.AT-NAME !
    0 r TF.FIELDS !
+   0 r TF.LAID !
    REQUIRES:FILE@ r TF.FILE !
    REQUIRES:SEAL@ r TF.SEAL !
    id TFX-ADD                             \ the record's tail is written: it can be found now
@@ -1048,21 +1052,82 @@ PTR-VARIABLE TF-CW-HEAD-A   variable TF-CW-HEAD-U   \ the split head, resolved
 : TFAM-OWNER ( n -- str str bool ) {: fam:n :}
    fam TFAM-PKG$ fam TFAM-NAME$ RES-TRUE ;
 
+\ --- from a generated name back to its family. HOLDER$ doubles each hyphen of a
+\ constructor package's segments and joins them with one, and a private word
+\ joins its family's tail to its member's with one. Either way the name holds
+\ the family's tail, which TFX finds, so no reader walks a store.
+
+TABLE-BASE TF-CTOR-P             \ a name derived or read back, grown on demand
+SCRATCH-VARIABLE TF-CTOR-CAP     \ TF-CTOR-P's room, in cells
+variable TF-CTOR-U               \ its length
+: TF-CTOR-BUF ( -- ^u8 ) TF-CTOR-P @ ;
+
+: TF-CTOR-C, ( u8 -- )
+   TF-CTOR-P TF-CTOR-CAP  TF-CTOR-U @ CELL / 1 +  1 ARENA-ENTRIES-ENSURE
+   TF-CTOR-BUF TF-CTOR-U @ + c!
+   TF-CTOR-U @ 1 + TF-CTOR-U ! ;
+
+: HYPHENS? ( str n -- bool ) {: s:str i:n :}   \ two hyphens at i
+   i 1 + s STR:LEN >= IF RES-FALSE EXIT THEN
+   s STR:DATA i + c@ 45 =  s STR:DATA i + 1 + c@ 45 =  and ;
+
+\ The family tail a constructor package named s has: what follows its last
+\ hyphen that is not doubled.
+: CTOR-PKG-TAIL$ ( str -- str ) {: s:str :}
+   0 TF-CTOR-U !
+   0 BEGIN dup s STR:LEN < WHILE
+      {: i:n :}
+      s i HYPHENS? IF
+         45 >U8 TF-CTOR-C,  i 2 +
+      ELSE
+         s STR:DATA i + c@ {: c:u8 :}
+         c 45 =  c 58 =  or IF 0 TF-CTOR-U ! ELSE c STR:ASCII-LOWER >U8 TF-CTOR-C, THEN
+         i 1 +
+      THEN
+   REPEAT drop
+   TF-CTOR-BUF TF-CTOR-U @ >str ;
+
+\ The family whose recorded constructor package is s. A family's variants all
+\ record the same one.
+: CTOR-FAMILY ( str -- n bool ) {: s:str :}
+   TFX-ENSURE
+   s CTOR-PKG-TAIL$ TFX-HASH TFX-BKT @
+   BEGIN dup 0 <> WHILE
+      1 - {: id:n :}
+      id TFAM-VAR-COUNT@ 0 > IF
+         s id TFAM-VAR-START@ SUMV-CTOR-PKG-MATCH? IF id RES-TRUE EXIT THEN
+      THEN
+      id TF-REC@ TF.TAILNEXT @
+   REPEAT RES-FALSE ;
+
+: TF-CTOR-LOWER$ ( str -- str ) {: s:str :}   \ s in lowercase
+   0 TF-CTOR-U !
+   s STR:LEN 0 ?do s STR:DATA i + c@ STR:ASCII-LOWER >U8 TF-CTOR-C, loop
+   TF-CTOR-BUF TF-CTOR-U @ >str ;
+
+\ The family of the open package at whose tail s, a private generated word's
+\ name, splits at a hyphen, and that of? accepts for s.
+: PRIV-FAMILY ( str [ str n -- bool ] -- n bool ) {: s:str of? :}
+   CHECKER-AUTH-PACKAGE-ACTIVE? 0= IF 0 RES-FALSE EXIT THEN
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ 45 = IF
+         CHECKER-AUTH-PACKAGE$  s STR:DATA i >str TF-CTOR-LOWER$ TFAM-FIND-IN IF
+            s over of? execute IF RES-TRUE unloop EXIT THEN
+         THEN drop
+      THEN
+   loop 0 RES-FALSE ;
+
 \ The package and name of the family whose constructor package s is: a
 \ recorded ctor package, or a part `TOP:X` where X is one of a family of TOP.
 : TFAM-CTOR-OWNER ( str -- str str bool ) {: s:str :}
+   s CTOR-FAMILY IF TFAM-OWNER EXIT THEN drop
    s CHECKER-COLON-SCAN {: cn:n ci:n :}
-   cn 1 =  ci 0 >  and {: part:bool :}
-   SUMV-N @ 0 ?do
-      s i SUMV-CTOR-PKG-MATCH? IF i SUMV-FAM@ TFAM-OWNER unloop EXIT THEN
-      part IF
-         s STR:DATA ci + 1 +  s STR:LEN ci - 1 - >str  i SUMV-CTOR-PKG-MATCH? IF
-            s STR:DATA ci >str  i SUMV-FAM@ TFAM-PKG$ STR:=CI IF
-               i SUMV-FAM@ TFAM-OWNER unloop EXIT
-            THEN
-         THEN
-      THEN
-   loop s STR:DATA 0 >str s STR:DATA 0 >str RES-FALSE ;
+   cn 1 =  ci 0 >  and IF
+      s STR:DATA ci + 1 +  s STR:LEN ci - 1 - >str CTOR-FAMILY IF
+         s STR:DATA ci >str over TFAM-PKG-MATCH? IF TFAM-OWNER EXIT THEN
+      THEN drop
+   THEN
+   s STR:DATA 0 >str s STR:DATA 0 >str RES-FALSE ;
 
 : TFAM-CTOR-PKG? ( str -- bool )
    TFAM-CTOR-OWNER {: p:str n:str owned:bool :} owned ;
@@ -1111,17 +1176,15 @@ EXPORT CHECKER-RESOLVE:HEAD-RECORD
    fam TFAM-PRODUCT? IF RES-FALSE EXIT THEN   \ products get no discriminant
    s s" tag" STR:=CI ;                  \ tag rides ANY derive on sum/enum
 
-: TFAM-DERIVED-AT? ( str n -- bool ) {: s:str id:n :}   \ split name = id-family derived word?
-   id SUMV-FAM@ TFAM-DERIVE-ANY? 0= IF RES-FALSE EXIT THEN
-   TF-CW-HEAD$ id SUMV-CTOR-PKG-MATCH? 0= IF RES-FALSE EXIT THEN
-   s TF-CW-TAIL$ id SUMV-FAM@ TFAM-DERIVED-KIND-TAIL? ;
+: TFAM-DERIVED? ( str n -- bool ) {: t:str fam:n :}   \ tail t = a derived word fam generates?
+   fam TFAM-DERIVE-ANY? IF t fam TFAM-DERIVED-KIND-TAIL? ELSE RES-FALSE THEN ;
 
 \ The QUALIFIED half of the generated-word scan. Its private half, and the two
 \ recognizers that join them, sit beside TF-CTOR-PRIV$ below: a recognizer must
 \ read the spelling from the derivation that generates it, never restate it.
 \ A constructor word's head and tail are its variant's package and tail, so
-\ only the records in their CPX bucket can be one. A derived word is recognized
-\ from its family, not a record, so only the derived tails still walk the store.
+\ only the records in their CPX bucket can be one. A derived word is its
+\ package's family's.
 : TF-CTOR-QUAL-FIND ( str -- n bool ) {: s:str :}   \ family, found
    s TF-CW-TAIL$ {: t:str :}
    VNX-ENSURE
@@ -1131,10 +1194,8 @@ EXPORT CHECKER-RESOLVE:HEAD-RECORD
       s id TFAM-CTOR-WORD-AT? IF id SUMV-FAM@ RES-TRUE EXIT THEN
       id CPX-LINK @ VNX-CUR !
    REPEAT
-   t TFAM-DERIVED-TAIL? 0= IF 0 RES-FALSE EXIT THEN
-   SUMV-N @ 0 ?do
-      s i TFAM-DERIVED-AT? IF i SUMV-FAM@ RES-TRUE unloop EXIT THEN
-   loop 0 RES-FALSE ;
+   TF-CW-HEAD$ CTOR-FAMILY 0= IF RES-FALSE EXIT THEN
+   t over TFAM-DERIVED? ;
 
 ;package
 
@@ -1180,17 +1241,8 @@ private
    TFM-EPOCH+
    id ;
 
-TABLE-BASE TF-CTOR-P             \ the derived name, grown on demand
-SCRATCH-VARIABLE TF-CTOR-CAP     \ TF-CTOR-P's room, in cells
-variable TF-CTOR-U               \ derived-name length
-: TF-CTOR-BUF ( -- ^u8 ) TF-CTOR-P @ ;
-
 : TF-UPPER-C ( u8 -- u8 ) {: c:u8 :} c TF-LOWER? IF c 32 - >U8 EXIT THEN c ;   \ a-z -> A-Z
 
-: TF-CTOR-C, ( u8 -- )
-   TF-CTOR-P TF-CTOR-CAP  TF-CTOR-U @ CELL / 1 +  1 ARENA-ENTRIES-ENSURE
-   TF-CTOR-BUF TF-CTOR-U @ + c!
-   TF-CTOR-U @ 1 + TF-CTOR-U ! ;
 : TF-CTOR-TAIL ( str -- ) {: s:str :}      \ raw uppercased private tail
    0 BEGIN dup s STR:LEN < WHILE
       {: i:n :}
@@ -1239,19 +1291,15 @@ variable TF-CTOR-U               \ derived-name length
    s STR:DATA p STR:LEN +  s STR:LEN p STR:LEN - >str  fam TFAM-DERIVED-KIND-TAIL? ;
 
 \ A private or OPAQUE family's generated words resolve only while its package
-\ is open; outside it the name belongs to whoever spells it.
+\ is open (PRIV-FAMILY); outside it the name belongs to whoever spells it.
 : TF-CTOR-PRIV-FAM? ( str n -- bool ) {: s:str fam:n :}
    fam TFAM-GEN-PUBLIC? IF RES-FALSE EXIT THEN
    fam TFAM-VAR-COUNT@ 0= IF RES-FALSE EXIT THEN
-   CHECKER-AUTH-PACKAGE-ACTIVE? 0= IF RES-FALSE EXIT THEN
-   CHECKER-AUTH-PACKAGE$ fam TFAM-PKG-MATCH? 0= IF RES-FALSE EXIT THEN
    s fam TF-PRIV-NAME? IF RES-TRUE EXIT THEN
    s fam TF-PRIV-DERIVED? ;
 
-: TF-CTOR-PRIV-FIND ( str -- n bool ) {: s:str :}   \ family, found
-   TFAM-N @ 0 ?do
-      s i TF-CTOR-PRIV-FAM? IF i RES-TRUE unloop EXIT THEN
-   loop 0 RES-FALSE ;
+: TF-CTOR-PRIV-FIND ( str -- n bool )   \ family, found
+   ['] TF-CTOR-PRIV-FAM? PRIV-FAMILY ;
 
 \ `DERIVE addr` and `init` members are recognized from the field registry,
 \ declared further down, so the scan is an xt bound there.
@@ -1286,9 +1334,7 @@ private
 
 \ A private family reserves no namespace, so it has no package for a stray tail
 \ to extend and this stays the qualified rule alone.
-\ The generated-word test runs first: it answers every generated definition
-\ from the tail index, while the package test walks the variant store and is
-\ needed only for a name the generator does not own.
+\ The package test is needed only for a name the generator does not own.
 : TFAM-CTOR-EXTEND? ( str -- bool ) {: s:str :}   \ new tail in a ctor package?
    s TF-CW-SPLIT? 0= IF RES-FALSE EXIT THEN
    TF-CW-HEAD$ {: h:str :}
@@ -2713,12 +2759,8 @@ private
    s TFAM-ADDR-FIXED-TAIL? IF RES-TRUE EXIT THEN
    s fam TFAM-ADDR-FIELD-TAIL? ;
 
-: TFAM-ADDR-AT? ( str n -- bool ) {: s:str id:n :}   \ split name = id-family accessor?
-   TF-CW-HEAD$ id SUMV-CTOR-PKG-MATCH? 0= IF RES-FALSE EXIT THEN
-   s TF-CW-TAIL$ id SUMV-FAM@ TFAM-ADDR-TAIL? ;
-
 \ The private spelling carries no colon, so the member is recovered by deriving
-\ each candidate spelling and comparing, as TFAM-PRIV-MEMBER? does.
+\ each candidate spelling and comparing, as TF-PRIV-NAME? does.
 : TFAM-ADDR-PRIV-FIXED? ( str n -- bool ) {: s:str fam:n :}
    s  fam TFAM-NAME$ s" at"    TF-CTOR-PRIV$ STR:=CI IF RES-TRUE EXIT THEN
    s  fam TFAM-NAME$ s" bytes" TF-CTOR-PRIV$ STR:=CI IF RES-TRUE EXIT THEN
@@ -2733,34 +2775,19 @@ private
       THEN
    loop RES-FALSE ;
 
-: TFAM-ADDR-PRIV-AT? ( str n -- bool ) {: s:str id:n :}
-   id SUMV-FAM@ {: fam:n :}
+: TFAM-ADDR-PRIV? ( str n -- bool ) {: s:str fam:n :}
    fam TFAM-GEN-PUBLIC? IF RES-FALSE EXIT THEN
    fam TFAM-DERIVE-ADDR? 0= IF RES-FALSE EXIT THEN
-   CHECKER-AUTH-PACKAGE-ACTIVE? 0= IF RES-FALSE EXIT THEN
-   CHECKER-AUTH-PACKAGE$ fam TFAM-PKG-MATCH? 0= IF RES-FALSE EXIT THEN
    s fam TFAM-ADDR-PRIV-FIXED? IF RES-TRUE EXIT THEN
    s fam TFAM-ADDR-PRIV-FIELD? ;
 
-\ Both spellings, over the variant records every addr family owns (a STRUCTURE with
-\ fields always has its make/unmake pair; visiting a family twice is free).
 : TFAM-ADDR-QUAL-FIND ( str -- n bool ) {: s:str :}
-   0 BEGIN dup SUMV-N @ < WHILE
-      {: j:n :}
-      s j TFAM-ADDR-AT? IF j SUMV-FAM@ RES-TRUE EXIT THEN
-      j 1 +
-   REPEAT drop 0 RES-FALSE ;
-
-: TFAM-ADDR-PRIV-FIND ( str -- n bool ) {: s:str :}
-   0 BEGIN dup SUMV-N @ < WHILE
-      {: j:n :}
-      s j TFAM-ADDR-PRIV-AT? IF j SUMV-FAM@ RES-TRUE EXIT THEN
-      j 1 +
-   REPEAT drop 0 RES-FALSE ;
+   TF-CW-HEAD$ CTOR-FAMILY 0= IF RES-FALSE EXIT THEN
+   s TF-CW-TAIL$ over TFAM-ADDR-TAIL? ;
 
 : TFAM-ADDR-FIND ( str -- n bool ) {: s:str :}   \ accessor family
    s TF-CW-SPLIT? IF s TFAM-ADDR-QUAL-FIND EXIT THEN
-   s TFAM-ADDR-PRIV-FIND ;
+   s ['] TFAM-ADDR-PRIV? PRIV-FAMILY ;
 
 \ A FIELD name is canonical, while the two public initialized members add a
 \ final @ or !. Keep the suffix in its own buffer: TF-CTOR-PRIV$ builds into
@@ -2787,17 +2814,8 @@ SCRATCH-VARIABLE TF-INIT-CAP     \ TF-INIT-P's room, in cells
       THEN
    loop RES-FALSE ;
 
-: TFAM-INIT-QUAL-AT? ( str n -- bool ) {: s:str id:n :}
-   id SUMV-FAM@ {: fam:n :}
-   fam TFAM-GEN-PUBLIC? 0= IF RES-FALSE EXIT THEN
-   TF-CW-HEAD$ id SUMV-CTOR-PKG-MATCH? 0= IF RES-FALSE EXIT THEN
-   s TF-CW-TAIL$ fam TFAM-INIT-TAIL? ;
-
-: TFAM-INIT-PRIV-AT? ( str n -- bool ) {: s:str id:n :}
-   id SUMV-FAM@ {: fam:n :}
+: TFAM-INIT-PRIV? ( str n -- bool ) {: s:str fam:n :}
    fam TFAM-DERIVE-INIT? 0= IF RES-FALSE EXIT THEN
-   CHECKER-AUTH-PACKAGE-ACTIVE? 0= IF RES-FALSE EXIT THEN
-   CHECKER-AUTH-PACKAGE$ fam TFAM-PKG-MATCH? 0= IF RES-FALSE EXIT THEN
    fam TFAM-FLD-START@ {: fs:n :}
    fam TFAM-FLD-COUNT@ 0 ?do
       fs i + {: fid:n :}
@@ -2812,22 +2830,12 @@ SCRATCH-VARIABLE TF-INIT-CAP     \ TF-INIT-P's room, in cells
    loop RES-FALSE ;
 
 : TFAM-INIT-QUAL-FIND ( str -- n bool ) {: s:str :}
-   0 BEGIN dup SUMV-N @ < WHILE
-      {: j:n :}
-      s j TFAM-INIT-QUAL-AT? IF j SUMV-FAM@ RES-TRUE EXIT THEN
-      j 1 +
-   REPEAT drop 0 RES-FALSE ;
-
-: TFAM-INIT-PRIV-FIND ( str -- n bool ) {: s:str :}
-   0 BEGIN dup SUMV-N @ < WHILE
-      {: j:n :}
-      s j TFAM-INIT-PRIV-AT? IF j SUMV-FAM@ RES-TRUE EXIT THEN
-      j 1 +
-   REPEAT drop 0 RES-FALSE ;
+   TF-CW-HEAD$ CTOR-FAMILY 0= IF RES-FALSE EXIT THEN
+   s TF-CW-TAIL$ over TFAM-INIT-TAIL? ;
 
 : TFAM-INIT-FIND ( str -- n bool ) {: s:str :}
    s TF-CW-SPLIT? IF s TFAM-INIT-QUAL-FIND EXIT THEN
-   s TFAM-INIT-PRIV-FIND ;
+   s ['] TFAM-INIT-PRIV? PRIV-FAMILY ;
 
 : TFAM-ADDR-FIND-INSTALL ( -- )
    [: dup TFAM-ADDR-FIND IF nip RES-TRUE EXIT THEN
@@ -2946,13 +2954,9 @@ variable LAY-N   0 LAY-N !
 : LAY-ALIGN@ ( n -- n ) LAY-REC@ LAY.ALIGN @ ;
 : LAY-TAGW@ ( n -- n ) LAY-REC@ LAY.TAGW @ ;
 
-: LAY-FIND ( n -- n bool ) {: fam:n :}
-   0 BEGIN dup LAY-N @ < WHILE
-      {: i:n :}
-      i LAY-FAM@ fam = IF i RES-TRUE EXIT THEN
-      i 1 +
-   REPEAT drop
-   0 RES-FALSE ;
+: LAY-FIND ( n -- n bool )
+   TF-REC@ TF.LAID @ dup 0= IF RES-FALSE EXIT THEN
+   1 - RES-TRUE ;
 
 : LAY-ADD ( n n n n n -- n ) {: fam:n p:n sz:n al:n tw:n :}
    WRITE-WINDOW-CK
@@ -2963,7 +2967,14 @@ variable LAY-N   0 LAY-N !
    id LAY-REC@ {: r:^ :}
    fam r LAY.FAM !   p r LAY.POLICY !   sz r LAY.SIZE !
    al r LAY.ALIGN !   tw r LAY.TAGW !
+   id 1 + fam TF-REC@ TF.LAID !
    id ;
+
+\ Takes records [newn, LAY-N) off their families, all still in their store.
+: LAY-RETIRE ( n -- ) {: newn:n :}
+   LAY-N @ BEGIN dup newn > WHILE
+      1 - 0 over LAY-FAM@ TF-REC@ TF.LAID !
+   REPEAT drop ;
 
 \ packed memory ABI descriptor (TL-PACKED-TAG). packed keeps the stack width W
 \ of stack-cell-tag and adds a memory descriptor for ABI-stable buffers. Payloads
@@ -3195,6 +3206,7 @@ TFAM-RESET
    tfamn TFX-RETIRE                      \ unchain the records before their ids go out of range
    stru GNX-RETIRE                       \ and the generated names past the pool's mark
    sumvn VNX-RETIRE                      \ and the tail chains
+   layn LAY-RETIRE                       \ and the layout records from their families
    tfamn TFAM-N @ TF-SCRUB               \ then scrub the records this rewind retires
    sumvn SUMV-N @ SUMV-SCRUB
    pkn TF-PK-N @ TF-PK-SCRUB
@@ -3207,8 +3219,7 @@ TFAM-RESET
    sumvn SUMV-N !
    layn LAY-N ! ;
 
-\ A family mark: the counts a scope's or a load's cut moves back. A count moved
-\ back retires the records past it from LAY-FIND, which scans [0,N).
+\ A family mark: the counts a scope's or a load's cut moves back.
 
 0 cells constant TFRB.TFAMN-OFF
 1 cells constant TFRB.STRU-OFF

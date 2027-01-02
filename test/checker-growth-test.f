@@ -1,5 +1,5 @@
-\ checker-growth-test.f - a definition costs the checker what its own types
-\ hold, whatever other types are declared: counted in instructions.
+\ checker-growth-test.f - a definition or a declaration costs the checker what
+\ its own types hold, whatever other types are declared: counted in instructions.
 \ Run: bin/hb --load test/checker-growth-test.f
 
 HB-TARGET-LINUX? ?TARGET
@@ -18,8 +18,9 @@ package CHECKER-GROWTH-TEST
 100 constant RECORDS
 100 constant FIELDS
 300 constant ENUMS
+2000 constant TAGS
 1 62 lshift constant NO-COST
-variable MADE                           \ definitions named so far
+variable MADE                           \ definitions and declarations named so far
 variable LEAST
 variable MOST
 
@@ -52,13 +53,34 @@ variable MOST
    s"  ) " out VEC:APPEND  body out VEC:APPEND  s"  ;" out VEC:APPEND
    out RUN ;
 
-\ Instructions to define one: the least of three, as a table may grow in one; 0
-\ on a host without a CPU PMU, where it is defined all the same.
-: COST ( str str ^ARENA:arena -- n ) {: type:str body:str a:^ :}
-   type body a DEFINE
-   [: NO-COST 3 0 ?do a [: type body a DEFINE ;] PERF:INSTRUCTIONS min loop ;] catch {: code:n :}
+\ Instructions of a run of q: the least of three, as a table may grow in one; 0
+\ on a host without a CPU PMU, where it runs all the same.
+: LEAST-COST ( [ -- ] ^ARENA:arena -- n ) {: q a:^ :}
+   q execute
+   [: NO-COST 3 0 ?do a q PERF:INSTRUCTIONS min loop ;] catch {: code:n :}
    code PERF:E-PMU = if drop 0 exit then
    code 0<> if code throw then ;
+
+: COST ( str str ^ARENA:arena -- n ) {: type:str body:str a:^ :}
+   [: type body a DEFINE ;] a LEAST-COST ;
+
+\ ENUM cg-tag<k>, which has a layout record.
+: TAGGED ( ^ARENA:arena -- ) {: a:^ :}
+   a TEXT {: out:^ :}
+   s" ENUM cg-tag" out VEC:APPEND  MADE @ out N+  1 MADE +!
+   s"  POLICY packed-tag VARIANT dark ;VARIANT VARIANT light ;VARIANT ;ENUM" out VEC:APPEND
+   out RUN ;
+
+: TAGGED-COST ( ^ARENA:arena -- n ) {: a:^ :} [: a TAGGED ;] a LEAST-COST ;
+
+\ STRUCTURE cg-init<k>, whose generated words each ask which type they are of.
+: INITIALIZED ( ^ARENA:arena -- ) {: a:^ :}
+   a TEXT {: out:^ :}
+   s" STRUCTURE cg-init" out VEC:APPEND  MADE @ out N+  1 MADE +!
+   s"  DERIVE init FIELD left n FIELD right n ;STRUCTURE" out VEC:APPEND
+   out RUN ;
+
+: INITIALIZED-COST ( ^ARENA:arena -- n ) {: a:^ :} [: a INITIALIZED ;] a LEAST-COST ;
 
 : USE-COST ( str ^ARENA:arena -- n ) {: type:str a:^ :} type s" dup drop" a COST ;
 
@@ -87,6 +109,8 @@ variable MOST
    s" STRUCTURE cg-first DERIVE init FIELD left n FIELD right n ;STRUCTURE" evaluate-closed
    s" option<str>" a USE-COST {: use:n :}
    s" cg-first" a LOAN-COST {: loan:n :}
+   a TAGGED-COST {: tagged:n :}
+   a INITIALIZED-COST {: initialized:n :}
    ENUMS 0 ?do i a ENUMERATION loop
    RECORDS 0 ?do i a RECORD loop
    s" STRUCTURE cg-last DERIVE init FIELD left n FIELD right n ;STRUCTURE" evaluate-closed
@@ -95,7 +119,12 @@ variable MOST
    s" and the same whichever of many like types it uses" T-LABEL
    a LIKE-COSTS  LEAST @ MOST @ NEAR? TTRUE
    s" a field's loan costs the same in the first record and the last" T-LABEL
-   loan  s" cg-last" a LOAN-COST  NEAR? TTRUE ;
+   loan  s" cg-last" a LOAN-COST  NEAR? TTRUE
+   TAGS 0 ?do a TAGGED loop
+   s" the last of many declarations costs what the first did" T-LABEL
+   tagged  a TAGGED-COST  NEAR? TTRUE
+   s" and one of another shape what it did before them" T-LABEL
+   initialized  a INITIALIZED-COST  NEAR? TTRUE ;
 
 public
 
