@@ -403,7 +403,7 @@ s" TDMV-17 ( str n -- n n ) [: swap TDMV-USS ;] execute" CHECK-QUIET-CANDIDATE! 
 s" TDMV-18 ( str n -- str n n ) [: over TDMV-USS ;] execute" CHECK-QUIET-CANDIDATE! -1 T=
 s" TDMV-19 ( str -- n ) [: >r r> TDMV-USS ;] execute" CHECK-QUIET-CANDIDATE! -1 T=
 s" TDMV-20 ( str -- n ) [: drop 7 ;] TDMV-TAKE" CHECK-QUIET-CANDIDATE! -1 T=
-s" TDMV-21 ( str -- str n n ) [: dup TDMV-USS ;] catch" CHECK-QUIET-CANDIDATE! -1 T=
+s" TDMV-21 ( str -- str n ) [: dup TDMV-USS drop ;] catch" CHECK-QUIET-CANDIDATE! -1 T=
 s" TDMV-22 dup TDMV-USS" CHECK-QUIET-CANDIDATE! -1 T=
 s\" TDMV-23 ( str bool -- str str ) [: IF dup ELSE s\" x\" THEN ;] execute" CHECK-QUIET-CANDIDATE! -1 T=
 s\" TDMV-24 ( str -- str ) [: BEGIN drop s\" x\" dup TDMV-USS 0= UNTIL ;] execute" CHECK-QUIET-CANDIDATE! -1 T=
