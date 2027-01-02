@@ -13,6 +13,15 @@
 \
 \ Run: bin/hb --load test/checker-prop-diff.f -- \
 \   ENGINE-A ENGINE-B CORPUS-DIR
+\ Own sources in the corpus are named with `__` for `/`. When the
+\ corpus holds any, pass the two trees as well:
+\   ENGINE-A ENGINE-B CORPUS-DIR BASE-TREE CAND-TREE
+\ An own-source file is compared only when both trees hold that
+\ relative path. A path only the candidate holds is printed
+\ `new, not compared`. A path only the baseline holds is printed
+\ `absent from the candidate, not compared`. Generated corpus files
+\ are compared either way. The trees decide membership; the engines
+\ still check the corpus copy.
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -44,6 +53,17 @@ PATH-CAP BUFFER: CORPUS
 variable CORPUS-U
 PATH-CAP BUFFER: FILE
 variable FILE-U
+PATH-CAP BUFFER: BASE
+variable BASE-U
+PATH-CAP BUFFER: CAND
+variable CAND-U
+PATH-CAP BUFFER: REL
+variable REL-U
+PATH-CAP BUFFER: JOIN
+variable JOIN-U
+variable TREES
+variable NEW
+variable GONE
 
 DYNAMIC-BUFFER ERR-A u8
 DYNAMIC-BUFFER ERR-B u8
@@ -68,6 +88,10 @@ variable PB
 : ENG-B$ ( -- str ) ENG-B ENG-B-U @ >str ;
 : CORPUS$ ( -- str ) CORPUS CORPUS-U @ >str ;
 : FILE$ ( -- str ) FILE FILE-U @ >str ;
+: BASE$ ( -- str ) BASE BASE-U @ >str ;
+: CAND$ ( -- str ) CAND CAND-U @ >str ;
+: REL$ ( -- str ) REL REL-U @ >str ;
+: JOIN$ ( -- str ) JOIN JOIN-U @ >str ;
 : ERR-A$ ( -- str ) 0 ERR-A ERR-A-U @ >str ;
 : ERR-B$ ( -- str ) 0 ERR-B ERR-B-U @ >str ;
 
@@ -207,38 +231,145 @@ variable PB
    ENG-B$ FILE$ 1 CHECK-ONE
    SAME? drop ;
 
+variable CUR
+
+\ The corpus copy's own-source name, `src__core__checker.f`, as the
+\ relative path `src/core/checker.f`. A generated name has no `__`.
+: DECODE ( str -- ) {: s:str :}
+   0 REL-U !  0 CUR !
+   begin
+      CUR @ s STR:LEN <
+   while
+      s STR:DATA CUR @ + c@ {: c:n :}
+      c 95 =  CUR @ 1 + s STR:LEN < and
+      s STR:DATA CUR @ 1 + + c@ 95 = and if
+         47 REL REL-U @ + c!
+         REL-U @ 1 + REL-U !
+         CUR @ 2 + CUR !
+      else
+         c REL REL-U @ + c!
+         REL-U @ 1 + REL-U !
+         CUR @ 1 + CUR !
+      then
+   repeat ;
+
+: OWN? ( str -- bool ) {: s:str :}
+   s s" src__" STR:STARTS-WITH?
+   s s" test__" STR:STARTS-WITH? or
+   s s" tools__" STR:STARTS-WITH? or ;
+
+: BASE-NAME ( str -- str ) {: p:str :}
+   p STR:LEN CUR !
+   begin
+      CUR @ 0= if p exit then
+      CUR @ 1 - CUR !
+      p STR:DATA CUR @ + c@ 47 =
+   until
+   p STR:DATA CUR @ 1 + +  p STR:LEN CUR @ 1 + -  >str ;
+
+: TREE-HAS? ( str str -- bool ) {: tree:str rel:str :}
+   tree STR:LEN rel STR:LEN + 1 + PATH-CAP > if false exit then
+   tree STR:DATA JOIN tree STR:LEN BYTE-COPY
+   47 JOIN tree STR:LEN + c!
+   rel STR:DATA JOIN tree STR:LEN 1 + + rel STR:LEN BYTE-COPY
+   tree STR:LEN rel STR:LEN + 1 + JOIN-U !
+   JOIN$ FS:FILE? ;
+
+: NOTE ( str str -- ) {: name:str why:str :}
+   s" checker-prop-diff: " type name type
+   s"  " type why type cr ;
+
 : VISIT ( str -- )
    {: p:str :}
    p FS:FILE? 0= if exit then
    p s" .f" STR:ENDS-WITH? 0= if exit then
    p STR:DATA FILE p STR:LEN BYTE-COPY
    p STR:LEN FILE-U !
-   [: CHECK-FILE ;] CMD:WITH-COMMAND ;
+   p BASE-NAME {: name:str :}
+   TREES @ 0= if
+      name OWN? if
+         s" checker-prop-diff: own sources need BASE-TREE and CAND-TREE"
+         EXIT-STATUS:USAGE die
+      then
+      [: CHECK-FILE ;] CMD:WITH-COMMAND exit
+   then
+   name OWN? 0= if
+      [: CHECK-FILE ;] CMD:WITH-COMMAND exit
+   then
+   name DECODE
+   BASE$ REL$ TREE-HAS? {: in-base:bool :}
+   CAND$ REL$ TREE-HAS? {: in-cand:bool :}
+   in-base in-cand and if
+      [: CHECK-FILE ;] CMD:WITH-COMMAND exit
+   then
+   in-cand if
+      1 NEW +!
+      REL$ s" new, not compared" NOTE exit
+   then
+   1 GONE +!
+   REL$ s" absent from the candidate, not compared" NOTE ;
+
+: UNDER ( str str -- str ) {: tree:str dir:str :}
+   tree STR:DATA JOIN tree STR:LEN BYTE-COPY
+   dir STR:DATA JOIN tree STR:LEN + dir STR:LEN BYTE-COPY
+   tree STR:LEN dir STR:LEN + JOIN-U !
+   JOIN$ ;
+
+: BASE-ONLY ( str -- )
+   {: p:str :}
+   p FS:FILE? 0= if exit then
+   p s" .f" STR:ENDS-WITH? 0= if exit then
+   p STR:DATA BASE$ STR:LEN 1 + +
+   p STR:LEN BASE$ STR:LEN 1 + - >str {: rel:str :}
+   CAND$ rel TREE-HAS? if exit then
+   1 GONE +!
+   rel s" absent from the candidate, not compared" NOTE ;
+
+: WALK-BASE ( -- )
+   BASE$ s" /src" UNDER [: BASE-ONLY ;] FS:WALK-FILES
+   BASE$ s" /test" UNDER [: BASE-ONLY ;] FS:WALK-FILES
+   BASE$ s" /tools" UNDER [: BASE-ONLY ;] FS:WALK-FILES ;
 
 : WALK ( -- )
    CORPUS$ [: VISIT ;] FS:WALK-FILES ;
 
 : USAGE ( -- )
-   s" usage: checker-prop-diff ENGINE-A ENGINE-B DIR"
+   s" usage: checker-prop-diff ENGINE-A ENGINE-B DIR [BASE-TREE CAND-TREE]"
    EXIT-STATUS:USAGE die ;
 
 public
 
 : MAIN ( -- )
-   SCRIPT-ARGC 3 <> if USAGE then
+   SCRIPT-ARGC 3 <>  SCRIPT-ARGC 5 <> and if USAGE then
    0 SCRIPT-ARGV$ ENG-A ENG-A-U KEEP
    1 SCRIPT-ARGV$ ENG-B ENG-B-U KEEP
    2 SCRIPT-ARGV$ CORPUS CORPUS-U KEEP
+   SCRIPT-ARGC 5 = if
+      3 SCRIPT-ARGV$ BASE BASE-U KEEP
+      4 SCRIPT-ARGV$ CAND CAND-U KEEP
+      1 TREES !
+   else
+      0 TREES !
+   then
    CORPUS$ FS:DIR? 0= if
       s" checker-prop-diff: corpus is not a directory"
       EXIT-STATUS:NOINPUT die
    then
+   TREES @ if
+      BASE$ FS:DIR? 0=  CAND$ FS:DIR? 0= or if
+         s" checker-prop-diff: a tree is not a directory"
+         EXIT-STATUS:NOINPUT die
+      then
+   then
    TIME:MONO-NS START-NS !
-   0 FILES !  0 FAILS !
+   0 FILES !  0 FAILS !  0 NEW !  0 GONE !
    WALK
+   TREES @ if WALK-BASE then
    s" checker-prop-diff: " type FILES @ FMT:.INT
    s"  files, " type FAILS @ FMT:.INT
    s"  mismatches, " type
+   NEW @ FMT:.INT s"  new, not compared, " type
+   GONE @ FMT:.INT s"  absent from the candidate, not compared, " type
    START-NS @ TIME:ELAPSED-MS FMT:.INT
    s"  ms" type cr
    FAILS @ 0= if exit then
