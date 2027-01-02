@@ -10,5 +10,5 @@ Problem: which load or run cost of T0 (tier 0, the compiler that replaced the JI
 Acceptance: a profile of a load and one of an Etch run or the suite, on arm64 after step 1, report the biggest load item and any run-time hot spot at file:line, each filed as its own dot with its bar.
 Files: none changed; the dots filed under habu-run-one-tier-705c2c00.
 Verify: the two profiles and the filed dots.
-Depends: habu-read-fetch-facts-61426492, habu-delete-the-jit-d9fdaf67.
+Depends: none.
 Ownership: unassigned. Claim: unassigned.
