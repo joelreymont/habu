@@ -1016,6 +1016,7 @@ EXPORT FONT:FONT>N
    s" BT /F1 20 Tf 20 20 Td (A') Tj 30 0 Td (.) Tj ET"
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 39 /LastChar 65 /Widths [500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500] >>"
    S\" A\xe2\x80\x99." 10.0 a STANDARD-CASE ;
+: HALF$ ( -- str ) s" /ExtGState << /S << /ca 0.5 /CA 0.5 >> >>" ;
 : EXTRA ( str str str str str str ^ARENA:arena -- ^RASTER:surface )
    {: body:str cat:str page:str colors:str form:str child:str a:^ :}
    body cat page colors form child a PDF-FIXTURE:PAINT-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER ;
@@ -1071,6 +1072,42 @@ EXPORT FONT:FONT>N
    s" 0 0 20 20 re f" s" " s" " s" /ColorSpace << /DefaultGray /DeviceGray /DefaultRGB /DeviceRGB >>" s" " s" " a EXTRA 1 199 PIX 0 0 0 RGB= TTRUE
    [: s" 0 1 1 0 k 0 0 20 20 re f" s" " s" " s" /ColorSpace << /DefaultCMYK [/ICCBased 10 0 R] >>" s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
    s" 0 1 1 0 k 0 0 20 20 re f" s" " s" " s" /ColorSpace << /DefaultCMYK /DeviceCMYK >>" s" " s" " a EXTRA 1 199 PIX 255 0 0 RGB= TTRUE ;
+\ A drawing's outcome: 0 when its pixels are those wanted, 1 when they are not,
+\ or the error that refused it.
+: DRAWN-AS ( str str str str str ^ARENA:arena -- n )
+   {: wanted:str body:str page:str form:str child:str a:^ :}
+   [: body s" " page HALF$ form child a EXTRA RASTER:PIXELS 2drop drop
+      wanted STR:= if 0 else 1 then ;] catch {: code:n :} code 0<> if drop code then ;
+\ The page whose group dictionary holds the text shows what it shows without.
+: PAGE-GROUP ( str str n ^ARENA:arena -- )
+   {: group:str body:str want:n a:^ :}
+   body s" " s" " HALF$ s" " s" " a EXTRA RASTER:PIXELS 2drop drop {: plain:str :}
+   SB-RESET s" /Group << /S /Transparency " SB-APPEND group SB-APPEND s"  >>" SB-APPEND SB$ a ARENA:COPY {: page:str :}
+   plain body page s" " s" " a DRAWN-AS page T-LABEL want T= T-LABEL-CLEAR ;
+: NOTED-PAGE ( str str n ^ARENA:arena -- )
+   {: child:str group:str want:n a:^ :}
+   child s" " s" " HALF$ s" " s" " a EXTRA RASTER:PIXELS 2drop drop {: plain:str :}
+   SB-RESET s" /Group << /S /Transparency " SB-APPEND group SB-APPEND s"  >>" SB-APPEND SB$ a ARENA:COPY {: page:str :}
+   plain s" " page s" " child a DRAWN-AS child T-LABEL want T= T-LABEL-CLEAR ;
+: PAGE-GROUPS ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" 1 0 0 rg 20 20 80 80 re f /S gs 0 0 1 rg 60 60 80 80 re f" {: half:str :}
+   s" /CS /DeviceRGB" half 0 a PAGE-GROUP
+   s" /I false /K false" half 0 a PAGE-GROUP
+   s" /I true /CS [/ICCBased << /N 3 >>]" half 0 a PAGE-GROUP
+   s" /K true" half PDF:E-STREAM-FORM a PAGE-GROUP
+   s" /CS [/CalRGB << /WhitePoint [1 1 1] >>]" half PDF:E-STREAM-FORM a PAGE-GROUP
+   \ A grey group greys what it holds; here a colour refuses it.
+   s" /CS /DeviceGray" s" .5 g 20 20 80 80 re f .2 .2 .2 rg 60 60 80 80 re f" 0 a PAGE-GROUP
+   s" /CS /DeviceGray" half PDF:E-STREAM-FORM a PAGE-GROUP
+   \ Blending CMYK is blending RGB until black and an ink pass full.
+   s" /CS /DeviceCMYK" half 0 a PAGE-GROUP
+   s" /CS /DeviceCMYK" s" 1 1 1 1 k 20 20 80 80 re f 1 0 0 0 k /S gs 60 60 80 80 re f" 0 a PAGE-GROUP
+   s" /CS /DeviceCMYK" s" 1 1 1 1 k /S gs 20 20 80 80 re f" PDF:E-STREAM-FORM a PAGE-GROUP
+   \ An annotation's appearance is drawn in the page's space too.
+   s" /CS /DeviceGray >> /Annots [<< /Type /Annot /Subtype /Square /Rect [0 0 200 200] /AP << /N 8 0 R >> >>] /X <<" {: noted:str :}
+   s" .5 g 20 20 80 80 re f" noted 0 a NOTED-PAGE
+   s" 1 0 0 rg 20 20 80 80 re f" noted PDF:E-STREAM-FORM a NOTED-PAGE ;
 : CROP-IN ( ^PDF:index ^PDF:page ^ARENA:arena n n n n ^PDF-FONT:fonts -- )
    {: ix:^ p:^ a:^ x:n y:n w:n h:n fonts:^ :}
    ix p fonts ix p fonts 2.0 3.0 0 0 400 600 a PDF-RENDER:OPEN-REGION PDF-RENDER:RENDER {: full:^ :}
@@ -1326,7 +1363,7 @@ variable ENDED
    ix [: THREE-SHOWN drop ;] LEAVES-NONE ix [: THREE-CLOSED ;] LEAVES-NONE
    a EMBEDDED-ENDS ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a PAGE-GROUPS a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE

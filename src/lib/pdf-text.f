@@ -129,6 +129,7 @@ STRUCTURE page-state DERIVE addr
    FIELD streaming ^streaming
    FIELD inside bool
    FIELD strict-paint bool
+   FIELD space n
 ;STRUCTURE
 public
 \ Physical origin of a glyph, including text rise and the current CTM.
@@ -319,6 +320,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    a ARENA:ALLOCATOR VEC:NEW-BYTES s PAGE-STATE-NAME-BYTES !
    PDF-GRAPHICS:IDENTITY PDF-GRAPHICS:DEFAULT -1 0.0 0.0 0.0 1.0 0.0 0.0 0 true false PDF--TEXT-TEXT--STATE:MAKE s PAGE-STATE-GRAPHICS !
    PDF-GRAPHICS:IDENTITY s PAGE-STATE-TEXT-MATRIX ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-LINE-MATRIX !
+   0 s PAGE-STATE-SPACE !
    a ARENA:ALLOCATOR 0 [type] saved-state VEC:NEW s PAGE-STATE-STACK !
    a ARENA:ALLOCATOR VEC:NEW-BYTES s PAGE-STATE-GLYPHS !
    a PDF-GRAPHICS:NEW s PAGE-STATE-PAINT-PATH !
@@ -526,12 +528,74 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
 : CHECK-SCOPE ( str ^page-state -- )
    {: resources:str s:^ :}
    resources s EXT-STATES? s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:EXT-STATES ! ;
+\ A group's colours are blended in the space at its /CS (ISO 32000-2 11.3.4,
+\ 11.6.6). `space` holds its components while that may show otherwise than a
+\ blend in RGB, the raster's space: one for grey and four for CMYK. A profile
+\ counts as the device space of as many, as no colour here is managed.
+\ Calibrated spaces are refused: their gamma blends to other shades.
+: DEVICE-SIZE ( str -- n )
+   {: name:str :}
+   name s" /DeviceGray" PDF:NAME= if 1 exit then
+   name s" /DeviceRGB" PDF:NAME= if 3 exit then
+   name s" /DeviceCMYK" PDF:NAME= if 4 exit then 0 ;
+: PROFILE-SIZE ( str ^page-state -- n )
+   {: profile:str s:^ :}
+   profile s" /N" s GET s RESOLVED PDF:UNSIGNED
+   dup 1 = over 3 = or over 4 = or 0= if PDF:E-SYNTAX throw then ;
+: SPACE-SIZE ( str ^page-state -- n )
+   {: raw:str s:^ :} s PAGE-STATE-CURSOR @ {: c:^ :}
+   raw DEVICE-SIZE dup 0<> if exit then drop
+   raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= EXT-DEFAULT
+   s ELEMENT {: kind:str :}
+   kind s" /ICCBased" PDF:NAME= if c PDF:VALUE s PROFILE-SIZE exit then
+   kind DEVICE-SIZE dup 0<> EXT-DEFAULT ;
+\ The space of a group's dictionary, 0 when it names none. An element of a
+\ knockout group (/K true) shows nothing of those before it: refused.
+: GROUP-SPACE ( str ^page-state -- n )
+   {: group:str s:^ :}
+   group s" /S" s GET s RESOLVED s" /Transparency" PDF:NAME= EXT-DEFAULT
+   group s" /K" s GET s RESOLVED {: knockout:str :}
+   knockout STR:LEN 0= knockout s" null" STR:= or knockout s" false" STR:= or EXT-DEFAULT
+   group s" /CS" s GET {: space:str :}
+   space s PRESENT? if space s RESOLVED s SPACE-SIZE else 0 then ;
+: GREY? ( ^PDF-GRAPHICS:colour -- bool )
+   PDF-GRAPHICS:DEVICE-RGB {: red:r green:r blue:r :} red green f= green blue f= and ;
+\ Whether a part of it would show in RGB as it does blended in CMYK: unless
+\ black and another ink together pass full, which the page's RGB cuts off.
+: PART-SHOWN? ( ^PDF-GRAPHICS:colour r -- bool )
+   {: c:^ alpha:r :}
+   alpha 1.0 f= c PDF--GRAPHICS-COLOUR:COMPONENTS @ 4 <> or if true exit then
+   c PDF--GRAPHICS-COLOUR:A @ c PDF--GRAPHICS-COLOUR:B @ FMATH:FMAX
+   c PDF--GRAPHICS-COLOUR:C @ FMATH:FMAX c PDF--GRAPHICS-COLOUR:D @ f+ 1.0 f<= ;
+\ In a grey group a colour would show as its grey: refused.
+: SPACE-CHECK ( ^page-state -- )
+   {: s:^ :} s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :}
+   s PAGE-STATE-SPACE @ case
+      1 of paint PDF--GRAPHICS-STYLE:FILL GREY? paint PDF--GRAPHICS-STYLE:STROKE GREY? and EXT-DEFAULT endof
+      4 of paint PDF--GRAPHICS-STYLE:FILL paint PDF--GRAPHICS-STYLE:FILL-ALPHA @ PART-SHOWN?
+         paint PDF--GRAPHICS-STYLE:STROKE paint PDF--GRAPHICS-STYLE:STROKE-ALPHA @ PART-SHOWN? and EXT-DEFAULT endof
+   endcase ;
+\ A picture's colours are not looked at: one in a grey group must be grey, and
+\ one drawn in part in a CMYK group must not be CMYK.
+: SPACE-IMAGE ( image ^page-state -- )
+   {: im:image s:^ :} s PAGE-STATE-SPACE @ {: size:n :}
+   size 1 <> size 4 <> and im PDF--TEXT-IMAGE:UNMAKE {: ref:PDF:reference dict:str w:n h:n mask:bool :} mask or if exit then
+   dict s" /ColorSpace" s GET s RESOLVED DEVICE-SIZE {: own:n :}
+   size 1 = if own 1 = EXT-DEFAULT exit then
+   s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f=
+   dict s" /SMask" s GET s PRESENT? 0= and own 1 = or own 3 = or EXT-DEFAULT ;
+\ A page's elements make a group over white paper (ISO 32000-2 11.4.7), named
+\ or not. Without another blend mode it shows what they show painted on the
+\ paper, transparent ones too; only its space can tell. Its /I counts for
+\ nothing: a page's group is isolated always.
 : CHECK-PAGE ( ^PDF:page ^page-state -- )
    {: p:^ s:^ :}
    s PAGE-STATE-INDEX @ {: ix:^ :} s PAGE-STATE-CURSOR @ {: c:^ :}
    ix ix PDF:ROOT c PDF:OBJECT c PDF:VALUE s" /OCProperties" s REFUSE-MEMBER
    ix p PDF-PAGE:REF @ c PDF:OBJECT c PDF:VALUE {: raw:str :}
-   raw s" /OC" s REFUSE-MEMBER raw s" /Group" s REFUSE-MEMBER
+   raw s" /OC" s REFUSE-MEMBER
+   raw s" /Group" s GET {: group:str :}
+   group s PRESENT? if group s GROUP-SPACE s PAGE-STATE-SPACE ! then
    p PDF-PAGE:RESOURCES @ s CHECK-SCOPE ;
 : REF= ( PDF:reference PDF:reference -- bool )
    PDF-REFERENCE:UNMAKE {: b:n bg:n :} PDF-REFERENCE:UNMAKE {: a:n ag:n :} a b = ag bg = and ;
@@ -612,6 +676,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    ix resources parent PAGE-STATE-ANCESTORS @ parent PAGE-STATE-SCOPES @ parent PAGE-STATE-OWNER @ a NEW {: s:^ :}
    parent PAGE-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
    parent PAGE-STATE-STRICT-PAINT @ s PAGE-STATE-STRICT-PAINT !
+   parent PAGE-STATE-SPACE @ s PAGE-STATE-SPACE !
    s PAGE-STATE-STRICT-PAINT @ if resources s CHECK-SCOPE then
    s PAGE-STATE-GRAPHICS {: g:^ :}
    g PDF--TEXT-TEXT--STATE:CTM @ transform PDF-GRAPHICS:PRODUCT g PDF--TEXT-TEXT--STATE:CTM !
@@ -827,10 +892,16 @@ private
    o [: z values DASH-PIECE ;] PDF-CONTENT:STREAM-EACH
    z STREAMING-POSITION @ n <> if PDF:E-SYNTAX throw then
    values z STREAMING-PHASE @ s DASH-SET ;
+: PAINTS? ( str -- bool )
+   {: op:str :}
+   op s" f" STR:= op s" F" STR:= or op s" f*" STR:= or op s" S" STR:= or op s" s" STR:= or
+   op s" B" STR:= or op s" B*" STR:= or op s" b" STR:= or op s" b*" STR:= or
+   op s" Do" STR:= or op SHOW-MODE 0 >= or ;
 : STREAMED-OP ( str ^PDF-CONTENT:stream ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] -- )
    {: op:str o:^ s:^ resolve sink paint images check :}
    op check execute
    s PAGE-STATE-STRICT-PAINT @ op MARKED? and if o s CHECK-MARKED then
+   s PAGE-STATE-SPACE @ 0<> if op PAINTS? if s SPACE-CHECK then then
    op SHOW-MODE dup 0 >= if o swap s sink SHOW-STREAM exit then drop
    op s" d" STR:= if o s DASH-STREAM exit then
    \ Ignored operators, including marked-content property lists, need no
@@ -841,7 +912,8 @@ private
    o fixed z STREAMING-SCALAR @ z STREAMING-DECIMAL @ PDF-CONTENT:FIXED-OPERANDS
    op s" Do" STR:= if
       fixed s OBJECT-SPEC {: row:^ :}
-      row XOBJECT-IS-IMAGE @ if row XOBJECT-IMAGE @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:CTM @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT images execute
+      row XOBJECT-IS-IMAGE @ if row XOBJECT-IMAGE @ s SPACE-IMAGE
+         row XOBJECT-IMAGE @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:CTM @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT images execute
       else row s [: [: resolve sink paint images check recurse ;]
          [: resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP ;] paint FORM-STREAMED ;] FORM-WITH then exit
    then
@@ -1001,7 +1073,7 @@ private
    page PAGE-STATE-INDEX @ {: ix:^ :}
    ix page PAGE-STATE-RESOURCES @ page PAGE-STATE-ANCESTORS @ page PAGE-STATE-SCOPES @
    page PAGE-STATE-OWNER @ a NEW {: parent:^ :}
-   true parent PAGE-STATE-STRICT-PAINT !
+   true parent PAGE-STATE-STRICT-PAINT ! page PAGE-STATE-SPACE @ parent PAGE-STATE-SPACE !
    raw s" /Subtype" parent GET parent RESOLVED s" /Form" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
    raw s" /OC" parent REFUSE-MEMBER raw s" /Group" parent REFUSE-MEMBER
    raw parent PAGE-STATE-CURSOR @ PDF:REF-OF {: ref:PDF:reference :}
