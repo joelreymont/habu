@@ -207,38 +207,40 @@ public
    tvn rvn max TV-ENSURE ;
 private
 
+\ Planes map on first FRESH / TV-ENSURE. Accessors take no branch, so T0
+\ copies them into each caller; a read before the first mint is a caller bug.
 public
 : TV-READY ( -- ) 1 TV-ENSURE ;
 private
 public
-: TVT ( -- ^n ) TV-READY TVT-P @ ;       : RVT ( -- ^n ) TV-READY RVT-P @ ;
+: TVT ( -- ^n ) TVT-P @ ;       : RVT ( -- ^n ) RVT-P @ ;
 private
 public
-: TVK ( -- ^n ) TV-READY TVK-P @ ;
+: TVK ( -- ^n ) TVK-P @ ;
 private
 public
-: TVO ( -- ^n ) TV-READY TVO-P @ ;       : TVI ( -- ^n ) TV-READY TVI-P @ ;
+: TVO ( -- ^n ) TVO-P @ ;       : TVI ( -- ^n ) TVI-P @ ;
 private
 public
-: TVS ( -- ^n ) TV-READY TVS-P @ ;       : EC-LET ( -- ^n ) TV-READY EC-LET-P @ ;
+: TVS ( -- ^n ) TVS-P @ ;       : EC-LET ( -- ^n ) EC-LET-P @ ;
 private
 public
-: TVL ( -- ^n ) TV-READY TVL-P @ ;       : RVL ( -- ^n ) TV-READY RVL-P @ ;
+: TVL ( -- ^n ) TVL-P @ ;       : RVL ( -- ^n ) RVL-P @ ;
 private
 public
-: NSCOPE ( -- ^n ) TV-READY NSCOPE-P @ ;
+: NSCOPE ( -- ^n ) NSCOPE-P @ ;
 private
 public
-: TVP ( -- ^n ) TV-READY TVP-P @ ;
+: TVP ( -- ^n ) TVP-P @ ;
 private
 public
-: TVT-AT ( -- ^n ) TV-READY TVT-AT-P @ ;
+: TVT-AT ( -- ^n ) TVT-AT-P @ ;
 private
 public
-: OLDR ( -- ^n ) TV-READY OLDR-P @ ;
+: OLDR ( -- ^n ) OLDR-P @ ;
 private
 public
-: NWR ( -- ^n ) TV-READY NWR-P @ ;
+: NWR ( -- ^n ) NWR-P @ ;
 private
 \ Var or row id's age; the id is minted, so the planes are mapped. It takes no branch, so T0 copies
 \ it into each caller.
@@ -260,19 +262,19 @@ public
 : FOUND? ( n -- bool ) cells FOUND-P @ + @ FOUND-GEN @ = ;
 private
 public
-: QCON-IDS ( -- ^n ) TV-READY QCON-IDS-P @ ;
+: QCON-IDS ( -- ^n ) QCON-IDS-P @ ;
 private
 public
-: QCON-KINDS ( -- ^n ) TV-READY QCON-KINDS-P @ ;
+: QCON-KINDS ( -- ^n ) QCON-KINDS-P @ ;
 private
 public
-: QCON-RIDS ( -- ^n ) TV-READY QCON-RIDS-P @ ;
+: QCON-RIDS ( -- ^n ) QCON-RIDS-P @ ;
 private
 public
-: QCON-NLIN ( -- ^n ) TV-READY QCON-NLIN-P @ ;
+: QCON-NLIN ( -- ^n ) QCON-NLIN-P @ ;
 private
 public
-: QCON-SEEN ( -- ^n ) TV-READY QCON-SEEN-P @ ;
+: QCON-SEEN ( -- ^n ) QCON-SEEN-P @ ;
 private
 \ NSCOPE cell: 0 takes any scope; NS-KEPT none, on a block var a type keeping its quotation;
 \ NS-HELD what a word with no body takes (NO-SCOPE?*); NS-LEFT a block only the run judges.
@@ -298,7 +300,7 @@ public
 : NSCOPE! ( n -- ) NS-KEPT swap NSCOPE-SET ;
 private
 public
-: NLINEAR ( -- ^n ) TV-READY NLINEAR-P @ ;
+: NLINEAR ( -- ^n ) NLINEAR-P @ ;
 private
 \ A var's NLINEAR cell: 0 takes any type. MD-STORED-LINEAR binds only a type a
 \ cast's stored position may name; a taint row's reason binds no linear value.
@@ -329,16 +331,16 @@ public
 : TV-PROV? ( n -- bool ) TV-HOW TVP-PROV and 0 <> ;
 private
 public
-: VRC-TV ( -- ^n ) TV-READY VRC-TV-P @ ; : VRC-RV ( -- ^n ) TV-READY VRC-RV-P @ ;
+: VRC-TV ( -- ^n ) VRC-TV-P @ ; : VRC-RV ( -- ^n ) VRC-RV-P @ ;
 private
 public
-: VRI-TV ( -- ^n ) TV-READY VRI-TV-P @ ; : VRI-RV ( -- ^n ) TV-READY VRI-RV-P @ ;
+: VRI-TV ( -- ^n ) VRI-TV-P @ ; : VRI-RV ( -- ^n ) VRI-RV-P @ ;
 private
 public
-: EC-TV ( -- ^n ) TV-READY EC-TV-P @ ;   : EC-RV ( -- ^n ) TV-READY EC-RV-P @ ;
+: EC-TV ( -- ^n ) EC-TV-P @ ;   : EC-RV ( -- ^n ) EC-RV-P @ ;
 private
 public
-: EI-TV ( -- ^n ) TV-READY EI-TV-P @ ;   : EI-RV ( -- ^n ) TV-READY EI-RV-P @ ;
+: EI-TV ( -- ^n ) EI-TV-P @ ;   : EI-RV ( -- ^n ) EI-RV-P @ ;
 private
 
 public
@@ -1597,6 +1599,7 @@ private
 }SCRATCH
 public
 : FRESH ( -- n )
+   TV-READY
    FV @ 1 + TV-ENSURE
    FV @ dup TV-MINT  dup 1 + dup FV !  AGE-HW @ max AGE-HW ! ;
 private
