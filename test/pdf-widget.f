@@ -34,10 +34,12 @@ HB-TARGET-WINDOWS? 0= [if]
       shown VEC:BYTES s" AB" STR:= TTRUE
       render 1 PDF-RENDER:VISIBLE? TFALSE render 2 PDF-RENDER:VISIBLE? TTRUE
       render PDF-RENDER:SURFACE 52 42 PIX 255 0 0 RGB= TTRUE
-      render PDF-RENDER:SURFACE 49 42 PIX 255 255 255 RGB= TTRUE ;]
+      render PDF-RENDER:SURFACE 49 42 PIX 255 255 255 RGB= TTRUE
+      render PDF-RENDER:SURFACE 5 195 PIX 0 0 255 RGB= TTRUE ;]
    [: fonts PDF-FONT:CLOSE ;] finally ;
 : BLUE ( ^RASTER:surface -- ) {: surface:^ :}
-   surface 52 42 PIX 0 0 255 RGB= TTRUE surface 49 42 PIX 255 255 255 RGB= TTRUE ;
+   surface 52 42 PIX 0 0 255 RGB= TTRUE surface 49 42 PIX 255 255 255 RGB= TTRUE
+   surface 5 195 PIX 0 0 255 RGB= TTRUE ;
 : RENDER ( ^PDF:index ^PDF:page ^ARENA:arena -- ^RASTER:surface )
    {: ix:^ p:^ a:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
    [: ix p fonts 200 a PDF-RENDER:PAGE ;]
@@ -77,6 +79,8 @@ TYPED-VARIABLE CONFIG PROP:config
    s" /Matrix [2 0 0 3 -20 -40] " s" 1 0 0 rg 10 20 100 100 re f 0 g BT /F1 22 Tf 20 45 Td (B) Tj ET" true a PDF-FIXTURE:WIDGET-DOCUMENT
    a [: VISIBLE-PAGE ;] RUN-DOC
    s" " s" " s" /AS /Other /AP << /N << /Yes 6 0 R /Other 7 0 R >> >>"
+   s" " s" 1 0 0 rg 10 20 100 100 re f" false a PDF-FIXTURE:WIDGET-DOCUMENT a [: RENDER-PAGE ;] RUN-DOC
+   s" " s" " s" /AS /Oth#65r /AP << /N << /Yes 6 0 R /Ot#68er 7 0 R >> >>"
    s" " s" 1 0 0 rg 10 20 100 100 re f" false a PDF-FIXTURE:WIDGET-DOCUMENT a [: RENDER-PAGE ;] RUN-DOC
    [: s" " s" /NeedAppearances true " s" /AP << /N 6 0 R >>" s" " s" " false a PDF-FIXTURE:WIDGET-DOCUMENT
       a [: RENDER-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ

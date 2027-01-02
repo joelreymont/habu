@@ -821,16 +821,17 @@ public
    S\" trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 \ The two authored appearance streams have unequal paint; normal state
 \ selection and fitting are independent of /V and the page's graphics.
+\ A second widget shares the document policy and paints a disjoint square.
 : WIDGET-DOCUMENT ( str str str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str acro:str widget:str matrix:str appearance:str contents:bool a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
-   a ARENA:ALLOCATOR 9 [type] n VEC:NEW-N {: offsets:^ :}
+   a ARENA:ALLOCATOR 10 [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$
-   1 v offsets OBJ+ s" << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] " v +$
+   1 v offsets OBJ+ s" << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 9 0 R] " v +$
    acro v +$ S\"  >> >>\nendobj\n" v +$
    v offsets 1 PAGES+
    3 v offsets OBJ+ s" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R >> >> " v +$
-   contents if s" /Contents 4 0 R " v +$ then S\" /Annots [5 0 R] >>\nendobj\n" v +$
+   contents if s" /Contents 4 0 R " v +$ then S\" /Annots [5 0 R 9 0 R] >>\nendobj\n" v +$
    body 4 0 v offsets a CONTENT+
    5 v offsets OBJ+ s" << /Type /Annot /Subtype /Widget /FT /Tx /T (Field) /Rect [50 60 150 160] " v +$
    widget v +$ S\"  >>\nendobj\n" v +$
@@ -841,8 +842,9 @@ public
    s" 0 0 1 rg 0 0 100 100 re f" STR:LEN v NUMBER+ s"  >>" v +$
    S\" \nstream\n0 0 1 rg 0 0 100 100 re f\nendstream\nendobj\n" v +$
    8 v offsets OBJ+ S\" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n" v +$
-   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 9 0 ?do v offsets i ROW+ loop
-   S\" trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+   9 v offsets OBJ+ S\" << /Type /Annot /Subtype /Widget /FT /Tx /T (Second) /Rect [0 0 10 10] /AP << /N 7 0 R >> >>\nendobj\n" v +$
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 10 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size 10 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 : NAMED-FONTS ( str str str str str ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str first:str second:str name1:str name2:str a:^ :} a ARENA:ALLOCATOR {: al:^ :}
    al VEC:NEW-BYTES {: v:^ :} al 10 [type] n VEC:NEW-N {: offsets:^ :}

@@ -265,6 +265,7 @@ STRUCTURE index OPAQUE DERIVE addr
    FIELD root reference
    FIELD size n
    FIELD section n
+   FIELD authored-appearances n
 ;STRUCTURE
 
 private
@@ -859,7 +860,22 @@ private
 : RESOLVED ( ^index str ^CURSOR:cursor -- str )
    {: ix:^ raw:str c:^ :} raw DIRECT? if raw exit then
    ix raw c RESOLVE c VALUE ;
+: ABSENT? ( str -- bool ) dup STR:LEN 0= swap s" null" STR:= or ;
+: AUTHORED-POLICY? ( ^index ^CURSOR:cursor -- bool )
+   {: ix:^ c:^ :}
+   ix ix ix ROOT c OBJECT c VALUE s" /AcroForm" c MEMBER
+   ix swap c RESOLVED {: form:str :}
+   form ABSENT? if true exit then
+   ix ix form s" /XFA" c MEMBER c RESOLVED ABSENT? 0= if false exit then
+   ix ix form s" /NeedAppearances" c MEMBER c RESOLVED
+   dup ABSENT? swap s" false" STR:= or ;
 public
+\ The AcroForm is document-wide, and its Fields array can be large. The
+\ zeroed index owns an unread, authored (1), or unsupported (-1) decision.
+\ Only an actual visible widget needs this immutable document property.
+: AUTHORED-APPEARANCES? ( ^index ^CURSOR:cursor -- bool )
+   {: ix:^ c:^ :} ix INDEX-AUTHORED-APPEARANCES @ dup 0= if drop
+      ix c AUTHORED-POLICY? if 1 else -1 then dup ix INDEX-AUTHORED-APPEARANCES ! then 0 > ;
 \ The next element of the array the cursor is in, as the value it stands for,
 \ or ] at the array's end. A reference is followed as RESOLVE follows it, and
 \ the cursor then stands after it in the array.

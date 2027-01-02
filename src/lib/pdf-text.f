@@ -858,6 +858,7 @@ STRUCTURE annotation OPAQUE DERIVE addr
    FIELD border str
    FIELD style str
    FIELD colour str
+   FIELD name-bytes ^VEC:vector<u8>
 ;STRUCTURE
 : ANNOTATION-RESET ( ^annotation -- )
    {: p:^ :} s" " p ANNOTATION-SUBTYPE ! s" " p ANNOTATION-FLAGS ! s" " p ANNOTATION-RECT !
@@ -904,16 +905,6 @@ STRUCTURE annotation OPAQUE DERIVE addr
    2 0 ?do ix c FINITE-REAL 0.0 f< if PDF:E-SYNTAX throw then loop
    ix c FINITE-REAL dup 0.0 f< if PDF:E-SYNTAX throw then 0.0 f= {: zero:bool :}
    c PDF:TOKEN drop s" ]" STR:= zero and ;
-\ A visible widget whose viewer may regenerate its appearance is not settled
-\ by the stream alone. XFA is a separate document representation.
-: AUTHORED? ( ^PDF:index ^CURSOR:cursor -- bool )
-   {: ix:^ c:^ :}
-   ix ix ix PDF:ROOT c PDF:OBJECT c PDF:VALUE s" /AcroForm" c PDF:MEMBER
-   ix swap c ANNOTATION-VALUE {: form:str :}
-   form STR:LEN 0= if true exit then
-   ix ix form s" /XFA" c PDF:MEMBER c ANNOTATION-VALUE STR:LEN 0<> if false exit then
-   ix ix form s" /NeedAppearances" c PDF:MEMBER c ANNOTATION-VALUE
-   dup STR:LEN 0= swap s" false" STR:= or ;
 \ Select the authored normal stream, never infer an appearance from /V or
 \ /DV. A state dictionary must name the exact selected /AS stream.
 : NORMAL-FORM ( ^PDF:index ^annotation ^CURSOR:cursor -- str )
@@ -927,7 +918,7 @@ STRUCTURE annotation OPAQUE DERIVE addr
    ix p ANNOTATION-STATE @ c ANNOTATION-VALUE {: state:str :}
    state STR:LEN 1 <= if PDF:E-STREAM-FORM throw then
    state STR:DATA c@ 47 <> if PDF:E-STREAM-FORM throw then
-   ix value state c PDF:MEMBER {: selected:str :}
+   ix value state p ANNOTATION-NAME-BYTES @ DECODED c PDF:MEMBER {: selected:str :}
    selected STR:LEN 0= if PDF:E-STREAM-FORM throw then
    ix selected c PDF:RESOLVE c PDF:VALUE drop
    c PDF:TOKEN drop s" stream" STR:= 0= if PDF:E-STREAM-FORM throw then selected ;
@@ -953,7 +944,7 @@ STRUCTURE annotation OPAQUE DERIVE addr
    flags 256 and 0<> if PDF:E-STREAM-FORM throw then
    ix p ANNOTATION-OPTIONAL @ c ANNOTATION-VALUE STR:LEN 0<> if PDF:E-STREAM-FORM throw then
    subtype s" /Widget" PDF:NAME= if
-      flags 24 and 0<> ix c AUTHORED? 0= or if PDF:E-STREAM-FORM throw then
+      flags 24 and 0<> ix c PDF:AUTHORED-APPEARANCES? 0= or if PDF:E-STREAM-FORM throw then
       ix p c NORMAL-FORM rect widget execute exit then
    subtype STATIC-APPEARANCE? 0= if PDF:E-STREAM-FORM throw then
    ix p ANNOTATION-APPEARANCE @ c ANNOTATION-VALUE STR:LEN 0<> if
@@ -972,6 +963,7 @@ STRUCTURE annotation OPAQUE DERIVE addr
    a ARENA:ALLOCATOR {: al:^ :}
    al [type] CURSOR:cursor ALLOC:NEW {: value:^ :}
    al [type] annotation ALLOC:NEW {: record:^ :}
+   al VEC:NEW-BYTES record ANNOTATION-NAME-BYTES !
    begin 0 TASK:HALT-UNWIND ix c PDF:ELEMENT {: entry:str :}
       entry s" ]" STR:= 0= while ix entry record value widget ANNOTATION-CHECK
    repeat ;
