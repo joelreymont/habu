@@ -967,22 +967,26 @@ variable TRUST-U
    TEST-TLS-PEER:CN-MISMATCH DISTRUSTED
    END-CASE ;
 
-\ The plain server answers nothing to the ClientHello, so the handshake waits
-\ until the stall deadline.
-: TEST-HTTPS-SILENT ( -- )
-   construct script silent SCRIPT-IS
-   s" localhost" s" ca.pem" PORT-CELL @ ROOM-CAP BEGIN-HTTPS-AT
+\ A SEND the plain server never answers, given this stall.
+: UNANSWERED ( n -- ) {: stall:n :}
    LINK s" GET" s" /" HTTPC:REQUEST
-   LINK TIME:FOREVER MS>N SHORT-STALL-MS HTTPC:DEADLINES!
+   LINK TIME:FOREVER MS>N stall HTTPC:DEADLINES!
    TIME:MONO-NS {: started:n :}
    LINK s" " HTTPC:SEND  WIDE-SPAN READ-ALL
    s" a handshake the peer never answers fails `timeout` at the stall"
    T-LABEL
    HTTPC-FAULT:TIMEOUT true FAULT-IS
-   started TIME:ELAPSED-MS SHORT-STALL-MS >= TTRUE
-   END-CASE
-   s" the plain server took the connection" T-LABEL
-   ACCEPTS 1 SERVER-TASK TEST-WAIT:FOR-CELL ;
+   started TIME:ELAPSED-MS stall >= TTRUE ;
+
+\ The plain server answers nothing to the ClientHello, so the handshake waits
+\ until the stall deadline. On a busy machine a stall can pass before the
+\ client has dialled, so it doubles until the server took a connection.
+: TEST-HTTPS-SILENT ( -- )
+   construct script silent SCRIPT-IS
+   s" localhost" s" ca.pem" PORT-CELL @ ROOM-CAP BEGIN-HTTPS-AT
+   SHORT-STALL-MS
+   begin dup UNANSWERED  ACCEPTS atomic@ 0= while 2 * repeat drop
+   END-CASE ;
 
 \ The plain server answers the ClientHello by its script; the handshake
 \ fails with mbedTLS's code as CAUSE.
