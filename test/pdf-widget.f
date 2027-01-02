@@ -140,6 +140,14 @@ TYPED-VARIABLE CONFIG PROP:config
       a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
    s" " acro s" /V (Field value)" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
    a [: GENERATED-PAGE ;] RUN-DOC
+   s" " s" " s" /DA (/F1 12 Tf 0 g)" s" " s" " s" [50 60 150 80]" s" << /FT /Ch /V (Field value) /Ff 131072 /Opt [(Other) (Field value)] /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
+   a [: GENERATED-PAGE ;] RUN-DOC
+   [: s" " s" " s" /DA (/F1 12 Tf 0 g)" s" " s" " s" [50 60 150 80]" s" << /FT /Ch /V (Field value) /Ff 131072 /Opt [[(Field value) (Shown label)]] /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
+      a [: GENERATED-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" " s" " s" /DA (/F1 12 Tf 0 g)" s" " s" " s" [50 60 150 80]" s" << /FT /Ch /V (Field value) /Ff 131072 /Opt [(Other) (Field value)] /I [0] /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
+      a [: GENERATED-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" " s" " s" /DA (/F1 12 Tf 0 g)" s" " s" " s" [50 60 150 80]" s" << /FT /Ch /V (Field value) /Ff 131072 /Opt [(Other)] /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
+      a [: GENERATED-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" " acro s" /V (Field value) /DA (/F1 0 Tf 0 g)" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
       a [: GENERATED-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" " acro s" /V (ABCDEFGHIJKLMNO)" s" " s" " s" [50 60 75 80]" false a PDF-FIXTURE:WIDGET-AT

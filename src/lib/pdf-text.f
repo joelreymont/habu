@@ -1223,6 +1223,18 @@ private
    s PAGE-STATE-CURSOR @ {: c:^ :} raw c CURSOR:INIT
    c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
    c PDF:TOKEN drop s" ]" STR:= ;
+\ Plain combo options have identical export and display strings. Only an
+\ unambiguous exact selected string is synthesized, never a paired option.
+: COMBO-LABEL? ( str str ^page-state -- bool )
+   {: options:str value:str s:^ :} options STR:LEN 0= if false exit then
+   s PAGE-STATE-CURSOR @ {: c:^ :} options c CURSOR:INIT
+   c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   0 begin {: matches:n :} 0 TASK:HALT-UNWIND s PAGE-STATE-INDEX @ c PDF:ELEMENT {: item:str :}
+      item s" ]" STR:= if matches 1 = exit then
+      item STR:LEN 0= if PDF:E-SYNTAX throw then
+      item STR:DATA c@ 40 <> if false exit then
+      matches item value STR:= if 1+ then
+   again ;
 : MK-EMPTY? ( str bool ^page-state -- bool )
    {: raw:str off:bool s:^ :} raw STR:LEN 0= if true exit then
    raw s FIELD-MAP drop {: map:^ :}
@@ -1298,9 +1310,12 @@ private
    page PAGE-STATE-INDEX @ {: ix:^ :}
    ix s" " page PAGE-STATE-ANCESTORS @ page PAGE-STATE-SCOPES @ page PAGE-STATE-OWNER @ a NEW {: parent:^ :}
    true parent PAGE-STATE-STRICT-PAINT !
-   ix parent PAGE-STATE-CURSOR @ PDF:ACROFORM-DEFAULTS {: default-da:str resources:str default-q:str :}
+   ix parent PAGE-STATE-CURSOR @ PDF:ACROFORM-DEFAULTS {: default-da:str form-resources:str default-q:str :}
    raw s" /DA" parent seen FIELD-INHERITED dup STR:LEN 0= if drop default-da parent NONNULL then {: da:str :}
    raw s" /Q" parent seen FIELD-INHERITED dup STR:LEN 0= if drop default-q parent NONNULL then FIELD-UNSIGNED 0<> if PDF:E-STREAM-FORM throw then
+   \ A missing AcroForm resource dictionary can resolve the explicitly named
+   \ font in this page's resources, never a conflicting form dictionary.
+   form-resources RAW-ABSENT? if page PAGE-STATE-RESOURCES @ else form-resources then {: resources:str :}
    resources RAW-ABSENT? if PDF:E-STREAM-FORM throw then
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: da-bytes:^ :} da parent da-bytes DEFAULT-APPEARANCE {: name:str size:r color:PDF-GRAPHICS:colour :}
    name resources parent FIELD-FONT {: ascent:r descent:r :}
@@ -1338,7 +1353,10 @@ private
    raw s" /AA" s seen FIELD-INHERITED STR:LEN 0<> if PDF:E-STREAM-FORM throw then
    raw s" /V" s seen FIELD-INHERITED {: value:str :}
    value EMPTY-VALUE? if exit then
-   authored 0= kind s" /Tx" PDF:NAME= 0= or flags 4096 and 0<> or if PDF:E-STREAM-FORM throw then
+   authored 0= if PDF:E-STREAM-FORM throw then
+   kind s" /Tx" PDF:NAME= if flags 4096 and 0<> if PDF:E-STREAM-FORM throw then
+   else flags 131079 invert and 0<> if PDF:E-STREAM-FORM throw then
+      raw s" /Opt" s seen FIELD-INHERITED value s COMBO-LABEL? 0= if PDF:E-STREAM-FORM throw then then
    raw value rect s seen resolve sink paint check a PAINT-FIELD ;
 : MISSING ( str box ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ str -- ] -- )
    {: raw:str rect:box s:^ resolve sink paint check :} ARENA:NEW {: a:^ :}
