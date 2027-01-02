@@ -1446,6 +1446,10 @@ SUITE ndict-count
    test/ndict-count.f
 ;SUITE
 
+SUITE def-open-rejection
+   test/def-open-rejection.f
+;SUITE
+
 SUITE load-argv-contract
    tools/load-argv-test.f
 ;SUITE

@@ -39,6 +39,7 @@ require src/arch/arm64/icode.f
 require src/arch/arm64/asm.f
 require src/arch/arm64/mnem.f
 require src/habu/crash.f
+require src/habu/fault-record.f
 require src/habu/habu1.f
 require src/habu/primitive-registry.f
 require src/habu/rt.f
@@ -967,7 +968,7 @@ variable LREPLAYTRAP
    HW-RAISE,                                          \ an overlay's record dies at replay-close
    9 NDICT 1 SUBI,  9 G-PUSH
    done B,
-   s" E-SEAL-VIOLATION habu: namespace-record with a definition pending, no record room, an empty name or one reaching the code ceiling, a colon at an edge or twice, or a name already recorded"
+   FAULT-RECORD:NAMESPACE-RECORD-BAD$
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
    done LBL, ;
 
@@ -987,7 +988,7 @@ variable LREPLAYTRAP
    14 14 1 ADDI,  14 XREG-RBASE WIDN-CELL STR,
    14 XREG-RBASE DICT-CHANGES-CELL LDR,  14 14 1 ADDI,  14 XREG-RBASE DICT-CHANGES-CELL STR,
    done B,
-   s" E-SEAL-VIOLATION habu: namespace-private index not a live package record below NDICT, or a record that has a private wordlist"
+   FAULT-RECORD:NAMESPACE-PRIVATE-BAD$
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
    done LBL, ;
 
@@ -1024,9 +1025,9 @@ variable LREPLAYTRAP
    3 9 40 STR,
    PUBLISH,
    done B,
-   s" E-SEAL-VIOLATION habu: alias-record with a marker wid, a definition pending, a source that is no live definition or is internal, no record room, an empty name or one reaching the code ceiling, or a name taken"
+   FAULT-RECORD:ALIAS-RECORD-BAD$
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
-   s" E-SEAL-WORDLIST habu: alias-record into a wordlist protected by the seal"
+   FAULT-RECORD:ALIAS-RECORD-SEALED$
    prot EXIT-STATUS:SEAL-WORDLIST REJECT-AT
    done LBL, ;
 
@@ -1075,7 +1076,7 @@ variable LREPLAYTRAP
    11 XREG-RBASE PKG-PUB-CELL STR,  12 XREG-RBASE PKG-PRI-CELL STR,
    1 XREG-RBASE PKG-PARENT-CELL STR,  9 XREG-RBASE PKG-REC-CELL STR,
    done B,
-   s" E-SEAL-VIOLATION habu: package-scope! index not a live package record below NDICT with a private wordlist, a part outside a package or inside a part, or -1 with a parent"
+   FAULT-RECORD:PACKAGE-SCOPE-BAD$
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
    done LBL, ;
 
@@ -1098,7 +1099,7 @@ variable LREPLAYTRAP
    NDICT 8 REPLAY-SCOPE:HW BAND-OFF STR,
    14 1 MOVZ,  14 8 REPLAY-SCOPE:LATCH BAND-OFF STR,
    done B,
-   s" E-SEAL-VIOLATION habu: replay-open with an overlay open, or a definition pending while a task is live"
+   FAULT-RECORD:REPLAY-OPEN-BAD$
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
    done LBL, ;
 
@@ -1125,7 +1126,7 @@ variable LREPLAYTRAP
    PUBLISH,
    HW-RAISE,
    done B,
-   s" E-SEAL-VIOLATION habu: replay-record with a marker wid, no overlay, a definition pending, no record room, an empty name or one reaching the code ceiling, or a name taken"
+   FAULT-RECORD:REPLAY-RECORD-BAD$
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
    done LBL, ;
 
@@ -1158,7 +1159,7 @@ variable LREPLAYTRAP
    13 9 40 STR,
    HIDX-EMIT:LREKEY LABEL@ BL,
    done B,
-   s" E-SEAL-VIOLATION habu: record-wid! with no overlay, an index at or past NDICT, or an old or new wid neither a wordlist nor a retired marker"
+   FAULT-RECORD:RECORD-WID-BAD$
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
    done LBL, ;
 
@@ -1193,7 +1194,7 @@ variable LREPLAYTRAP
    14 XREG-RBASE WIDN-CELL LDR,  14 9 8 STR,
    14 14 1 ADDI,  14 XREG-RBASE WIDN-CELL STR,
    done B,
-   s" E-SEAL-VIOLATION habu: replay-private with no overlay, an index not a live package record below NDICT, a grant to a record that has one, or a take-back below the saved WIDN"
+   FAULT-RECORD:REPLAY-PRIVATE-BAD$
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
    done LBL, ;
 
@@ -1232,7 +1233,7 @@ variable LREPLAYTRAP
    14 0 MOVZ,  14 XREG-RBASE REPLAY-SCOPE:PEND STR,
    DREC 0 do  14 XREG-RBASE REPLAY-SCOPE:PEND-REC i + STR,  CELL +loop
    done B,
-   s" E-SEAL-VIOLATION habu: replay-close with no overlay, a definition pending, a parked definition while a task is live, NDICT below the saved count or above HW, CP below the saved CP, or WIDN below the saved WIDN"
+   FAULT-RECORD:REPLAY-CLOSE-BAD$
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
    done LBL, ;
 
@@ -1253,7 +1254,7 @@ variable LREPLAYTRAP
    15 XREG-RBASE WIDN-CELL LDR,  13 15 CMP,  C-HI bad BCOND,
    13 XREG-RBASE WIDN-CELL STR,
    done B,
-   s" E-SEAL-VIOLATION habu: replay-widn! with no overlay, or a mark below the saved WIDN or above WIDN"
+   FAULT-RECORD:REPLAY-WIDN-BAD$
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
    done LBL, ;
 
@@ -1287,9 +1288,9 @@ variable LREPLAYTRAP
    14 XREG-RBASE CLAUSE-CELL STR,
    14 COMP-LATCH  14 XREG-RBASE NCOMP-DISPATCH:COMP-LATCH-CELL STR,
    done B,
-   s" E-SEAL-VIOLATION habu: def-open with a bad kind, a marker wid, a definition pending, CP at the code ceiling, no record room, an empty name or one reaching the code ceiling, or a name taken"
+   FAULT-RECORD:DEF-OPEN-BAD$
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
-   s" E-SEAL-WORDLIST habu: def-open into a wordlist protected by the seal"
+   FAULT-RECORD:DEF-OPEN-SEALED$
    prot EXIT-STATUS:SEAL-WORDLIST REJECT-AT
    done LBL, ;
 
@@ -1304,7 +1305,7 @@ variable LREPLAYTRAP
    12 15 CMP,  C-CS bad BCOND,                        \ BODYLEN + u + 1 wraps
    LBCS LABEL@ BL,
    done B,
-   s" E-SEAL-VIOLATION habu: body-capture past the body text capacity or wrapping"
+   FAULT-RECORD:BODY-CAPTURE-BAD$
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
    done LBL, ;
 
@@ -1321,12 +1322,12 @@ variable LREPLAYTRAP
 
 \ trust-sig! ( ^u8 n -- )
 : TRUST-SIG ( -- )
-   s" E-SEAL-VIOLATION habu: trust-sig! with no definition pending"
+   FAULT-RECORD:TRUST-SIG-BAD$
    TSIG-A-CELL TSIG-U-CELL PENDING-SPAN ;
 
 \ created-sig! ( ^u8 n -- )
 : CREATED-SIG ( -- )
-   s" E-SEAL-VIOLATION habu: created-sig! with no definition pending"
+   FAULT-RECORD:CREATED-SIG-BAD$
    TCSIG-A-CELL TCSIG-U-CELL PENDING-SPAN ;
 
 \ The close def-close runs; PEND-CELL clears last.
@@ -1346,7 +1347,7 @@ variable LREPLAYTRAP
    nolast LBL,
    NATIVE-CLOSE
    done B,
-   s" E-SEAL-VIOLATION habu: def-close with no definition pending or no compiler latched"
+   FAULT-RECORD:DEF-CLOSE-BAD$
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
    done LBL, ;
 

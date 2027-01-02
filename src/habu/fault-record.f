@@ -139,6 +139,49 @@ public
 : TASK-GUARD-HELP$ ( -- str )
    s" define and allot on the main thread before the task starts" ;
 
+\ The lines both kernels' dictionary and code primitives print on a rejection,
+\ with the lr and, after a colon, the rejected value: no fault record.
+: NAMESPACE-RECORD-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: namespace-record with a definition pending, no record room, an empty name or one reaching the code ceiling, a colon at an edge or twice, or a name already recorded" ;
+: NAMESPACE-PRIVATE-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: namespace-private index not a live package record below NDICT, or a record that has a private wordlist" ;
+: ALIAS-RECORD-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: alias-record with a marker wid, a definition pending, a source that is no live definition or is internal, no record room, an empty name or one reaching the code ceiling, or a name taken" ;
+: ALIAS-RECORD-SEALED$ ( -- str )
+   s" E-SEAL-WORDLIST habu: alias-record into a wordlist protected by the seal" ;
+: PACKAGE-SCOPE-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: package-scope! index not a live package record below NDICT with a private wordlist, a part outside a package or inside a part, or -1 with a parent" ;
+: REPLAY-OPEN-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: replay-open with an overlay open, or a definition pending while a task is live" ;
+: REPLAY-RECORD-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: replay-record with a marker wid, no overlay, a definition pending, no record room, an empty name or one reaching the code ceiling, or a name taken" ;
+: RECORD-WID-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: record-wid! with no overlay, an index at or past NDICT, or an old or new wid neither a wordlist nor a retired marker" ;
+: REPLAY-PRIVATE-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: replay-private with no overlay, an index not a live package record below NDICT, a grant to a record that has one, or a take-back below the saved WIDN" ;
+: REPLAY-CLOSE-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: replay-close with no overlay, a definition pending, a parked definition while a task is live, NDICT below the saved count or above HW, CP below the saved CP, or WIDN below the saved WIDN" ;
+: REPLAY-WIDN-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: replay-widn! with no overlay, or a mark below the saved WIDN or above WIDN" ;
+: DEF-OPEN-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: def-open with a bad kind, a marker wid, a definition pending, CP at the code ceiling, no record room, an empty name or one reaching the code ceiling, or a name taken" ;
+: DEF-OPEN-SEALED$ ( -- str )
+   s" E-SEAL-WORDLIST habu: def-open into a wordlist protected by the seal" ;
+: BODY-CAPTURE-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: body-capture past the body text capacity or wrapping" ;
+: TRUST-SIG-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: trust-sig! with no definition pending" ;
+: CREATED-SIG-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: created-sig! with no definition pending" ;
+: DEF-CLOSE-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: def-close with no definition pending or no compiler latched" ;
+: CODE-DEST-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: code destination is not CP:" ;
+: RETARGET-INDEX-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: xref-retarget record index above NDICT:" ;
+: RETARGET-LEN-BAD$ ( -- str )
+   s" E-SEAL-VIOLATION habu: xref-retarget length 0 or above CODE-SPAN:MAX:" ;
+
 \ "`<name>` <rest>", held until the record's next PIECE,.
 : GUARD-MSG$ ( str str -- str )
    {: p:str r:str :}

@@ -3121,7 +3121,7 @@ private
    A SP 8 STR,  B SP 16 STR,  C SP 24 STR,
    9 SP 8 LDR,  10 SP 16 LDR,
    10 CP CMP,  C-EQ atcp BCOND,
-      s" E-SEAL-VIOLATION habu: code destination is not CP:"
+      FAULT-RECORD:CODE-DEST-BAD$
       EXIT-STATUS:SEAL-VIOLATION 10 DIE-LINE-VALUE,
    atcp LBL,
    9 SP 8 LDR,  10 SP 16 LDR,  11 SP 24 LDR,
@@ -3172,10 +3172,10 @@ public
    14 CODE-SPAN:MAX LIT64,  10 14 CMP,  C-HI badlen BCOND,  10 badlen CBZ,
    checked B,
    bad LBL,
-   s" E-SEAL-VIOLATION habu: xref-retarget record index above NDICT:"
+   FAULT-RECORD:RETARGET-INDEX-BAD$
    EXIT-STATUS:SEAL-VIOLATION A DIE-LINE-VALUE,
    badlen LBL,
-   s" E-SEAL-VIOLATION habu: xref-retarget length 0 or above CODE-SPAN:MAX:"
+   FAULT-RECORD:RETARGET-LEN-BAD$
    EXIT-STATUS:SEAL-VIOLATION B DIE-LINE-VALUE,
    checked LBL,
    SP SP 32 SUBI,  30 SP 0 STR,  9 SP 8 STR,  10 SP 16 STR,  11 SP 24 STR,
