@@ -662,22 +662,17 @@ private
    s" src/core/checker.f" s" CHECKER-USE" each execute
    s" src/core/checker.f" s" CHECKER-RESOLVE" each execute
    s" src/core/checker.f" s" CHECKER-QUOT-FRESH" each execute
-   s" src/core/checker.f" s" CHECKER-DECL" each execute
    s" src/core/checker.f" s" CHECKER-RESYNC" each execute
-   s" src/core/checker.f" s" SRCLOC" each execute
-   s" src/core/checker.f" s" CODE-SPACE" each execute
    s" src/core/checker.f" s" XREF" each execute
    s" src/core/checker.f" s" CHECKER-OVERLAY" each execute
    s" src/core/checker.f" s" CHECKER-TAPE" each execute
    s" src/core/checker.f" s" CHECKER-LBUF" each execute
    s" src/core/checker.f" s" CHECKER-ITEMS" each execute
-   s" src/core/checker.f" s" CHECKER-PREFLIGHT" each execute
    s" src/habu/layout.f" s" ENGINE-GPR" each execute
    s" src/habu/layout.f" s" ENGINE-FPR" each execute
    s" src/habu/layout.f" s" DKIND" each execute
    s" src/habu/layout.f" s" BREAKPOINT" each execute
    s" src/habu/layout.f" s" EVAL-FRAME" each execute
-   s" src/habu/layout.f" s" SRCLOC" each execute
    s" src/habu/layout.f" s" HIDX" each execute
    s" src/habu/layout.f" s" REGION-ALIAS" each execute
    s" src/habu/layout.f" s" SIGNAL-ABI" each execute
@@ -741,7 +736,6 @@ private
    s" src/core/check-walk.f" s" CHECKER-DECL-FRAME" each execute
    s" src/core/check-walk.f" s" CHECKER-REG" each execute
    s" src/core/check-walk.f" s" CHECKER-PREFIX" each execute
-   s" src/core/check-walk.f" s" CHECKER-PREFLIGHT" each execute
    s" src/habu/xref.f" s" XREF" each execute
    s" src/habu/xref.f" s" GENERATED-DECL-NAME-PREFLIGHT" each execute
    s" src/habu/xref.f" s" DEF-OCC" each execute

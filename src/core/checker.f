@@ -3191,6 +3191,9 @@ global
 
 : RES-FALSE ( -- bool )
    0 0= 0= ;
+\ CODE-SPACE loads before this file and calls FALSE-XT for the false result.
+: BIND-CODE-FALSE ( -- ) ['] RES-FALSE is CODE-SPACE:FALSE-XT ;
+BIND-CODE-FALSE
 private
 
 \ A stale tail (MK-STALE-ROW) is a row value: a row variable may take it whole.
@@ -19365,14 +19368,6 @@ variable MULTI-ERR-BASE   \ REJECTION:TALLY at MULTI-ERR-BEGIN
 variable OWN-XT
 0 OWN-XT !
 ;package
-\ A declaration's outcome: stored, left unstored with its type unresolved and
-\ no record, or rejected with its record written.
-package CHECKER-DECL
-public
-0 constant KEPT
-1 constant QUIET
-2 constant REJECTED
-;package
 package CHECK
 global
 7156 constant E-BAD-STORED-SIGNATURE
@@ -22348,138 +22343,7 @@ defer DOES-COMPANION?-XT ( n -- bool )
 defer FIRST-RECORD-XT ( -- n )
 
 ;package
-package SRCLOC
-EXPORT BOOT:data-base
-EXPORT CHECK:DICT-CELL@
-private
-TKA-CELL RESERVED-PTR-U8-CELL LAST-TOKEN
-\ The last string literal copied out of its source: the copy, and the literal's
-\ bytes between its quotes as written. Only the main thread reads source.
-PTR-VARIABLE COPY-A   variable COPY-U
-PTR-VARIABLE TEXT-A   variable TEXT-U
-\ The engine's buffer and its count of tokens read as the literal was recorded.
-variable REC-INB   variable REC-TOKENS
-public
 
-\ The token the engine read last.
-: TOKEN$ ( -- ^u8 n ) LAST-TOKEN @ data-base TKL-CELL + @ ;
-
-\ Restates the token read last, so a record placed at it names another token.
-: TOKEN! ( ^u8 n -- ) data-base TKL-CELL + ! LAST-TOKEN ! ;
-
-\ Records the copy c of a string literal whose text in the source is t; an
-\ empty copy matches nothing, so it drops the record.
-: LITERAL! ( str str -- ) {: c:str t:str :}
-   c STR:DATA COPY-A !  c STR:LEN COPY-U !  t STR:DATA TEXT-A !  t STR:LEN TEXT-U !
-   data-base INB-CELL + @ REC-INB !  data-base TOKENS-CELL + @ REC-TOKENS ! ;
-
-private
-\ A literal's record holds while the engine reads the text it was recorded in
-\ and has read at most one token since, the loader it is passed to.
-: HELD? ( -- bool )
-   data-base INB-CELL + @ REC-INB @ <> IF 0 0= 0= EXIT THEN
-   data-base TOKENS-CELL + @ REC-TOKENS @ - {: k:n :}
-   k 0 =  k 1 =  or ;
-
-\ The source text of the last string literal when s is exactly its copy and
-\ its record holds, else empty.
-: LITERAL$ ( str -- str ) {: s:str :}
-   s STR:DATA COPY-A @ =  s STR:LEN COPY-U @ =  and IF
-      HELD? IF TEXT-A @ TEXT-U @ >str EXIT THEN
-   THEN
-   s" " ;
-public
-
-\ The source bytes a nonempty s stands for: itself where a source holds it,
-\ else the literal it copies where a source holds that; else empty.
-: ORIGIN$ ( str -- str ) {: s:str :}
-   s STR:LEN 0= IF s" " EXIT THEN
-   s STR:DATA REJECTION:PLACES-IN? IF s EXIT THEN
-   s LITERAL$ {: t:str :}
-   t STR:LEN 0= IF s" " EXIT THEN
-   t STR:DATA REJECTION:PLACES-IN? IF t EXIT THEN
-   s" " ;
-
-\ Whether record b enters where the record a, if any, does.
-: SAME-ENTRY? ( nullable<n> ^n -- bool ) {: b:^ :}
-   MATCH nullable
-      none OF RES-FALSE ENDOF
-      some OF 0 DICT-CELL@ b 0 DICT-CELL@ = ENDOF
-   ;MATCH ;
-
-\ Whether two lookups found words that enter at one place.
-: SAME-WORD? ( nullable<n> nullable<n> -- bool )
-   MATCH nullable
-      none OF drop RES-FALSE ENDOF
-      some OF SAME-ENTRY? ENDOF
-   ;MATCH ;
-
-\ The token read last and true when it finds the same word as w; else w and b
-\ as given. A w of length 0 is spelled by no token. A note (LINKER's
-\ NOTE-TABLE): a stripped program reads no source, so it skips the call and
-\ keeps w and b, as a call that finds no token does.
-: SPELLED ( str bool -- str bool ) {: w:str b:bool :}
-   w STR:LEN 0= IF w b EXIT THEN
-   TOKEN$ {: t:^ tu:n :}
-   tu 0= IF w b EXIT THEN
-   w scope-find drop drop drop
-   t tu >str scope-find drop drop drop SAME-WORD?
-   IF t tu >str 0 0= EXIT THEN
-   w b ;
-;package
-
-\ ---- the code ceiling ----------------------------------------------------------
-package CODE-SPACE
-EXPORT CODE:RESERVE
-
-\ A long name copied to CP takes one whole target code slot.
-: SLOT ( -- n )
-   HB-TARGET-X86-64? IF 16 ELSE 4 THEN ;
-
-public
-
-: CEILING ( -- n ) CODE:END RESERVE - ;
-
-\ The bytes n bytes written at CP take: whole target code slots.
-: SLOTS ( n -- n )
-   SLOT {: slot:n :}
-   slot 1 - + slot negate and ;
-
-: SPAN ( n -- n )
-   dup DNAME-INL <= IF drop 0 EXIT THEN
-   SLOTS ;
-
-private
-
-\ A name of u bytes copied at `at` and used bytes after it fit when they end at
-\ or below the ceiling and a long name's copy ends below it, as def-open's name
-\ test demands. Signed comparisons, as the engine's head makes them: `U>` loads
-\ after this file.
-: FITS-AFTER? ( n n n -- bool ) {: u:n used:n at:n :}
-   u SPAN {: span:n :}
-   CEILING at - {: room:n :}
-   span 0 > IF room span > 0= IF RES-FALSE EXIT THEN THEN
-   span used + room > 0= ;
-
-public
-
-\ Whether the name, empty when its copy is placed, and used bytes of code after
-\ it at at fit below the ceiling.
-: FITS? ( str n n -- bool ) {: name:str used:n at:n :}
-   name STR:LEN used at FITS-AFTER? ;
-
-\ Rejects the name and used bytes after it at at, placed at t, unless they
-\ fit. A definition places at least one byte.
-: ROOM ( str str n n -- ) {: name:str t:str used:n at:n :}
-   name used at FITS? IF EXIT THEN
-   s" E-CODE-SPACE-FULL" REJECTION:OPEN
-   s" the code space is full at `" REJECTION:EMIT-STR
-   t REJECTION:EMIT-STR  s" `" REJECTION:EMIT-STR
-   t REJECTION:AT  s" no code space left" REJECTION:EMIT-STR
-   REJECTION:HELP
-   s" load fewer or smaller definitions into this image" REJECTION:EMIT-STR
-   EXIT-STATUS:FULL REJECTION:STOP ;
-;package
 
 \ ---- retiring records ----------------------------------------------------------
 package XREF
@@ -25084,11 +24948,6 @@ variable EV-HIT   variable EV-KIND   variable EV-A0   variable EV-A1
    REC-ON @ 0= IF EXIT THEN
    kind EV-KIND !  a0 EV-A0 !  a1 EV-A1 !  -1 EV-HIT ! ;
 
-EXPORT CHECKER-TAPE:K-OPERAND
-
-: EV-OPERAND ( -- )
-   K-OPERAND 0 0 EVENT! ;
-
 \ One event (kind, a0, a1) per reported token; event i is the token at ordinal
 \ EV-LO + i.
 TABLE-BASE EV-P     variable EV-CAP
@@ -25096,6 +24955,14 @@ variable EV-LO   variable EV-N
 global
 3 constant EV-CELLS
 private
+
+: REC-OFF ( -- )
+   0 REC-ON ! ;
+
+EXPORT CHECKER-TAPE:K-OPERAND
+
+: EV-OPERAND ( -- )
+   K-OPERAND 0 0 EVENT! ;
 
 : EV-START ( -- )
    REC-IX @ EV-LO !  0 EV-N ! ;
@@ -25125,9 +24992,6 @@ private
 
 : REC-CUT ( n n n -- )
    BWIN-N !  CWIN-N !  REC-IX !  0 CWIN-LAST ! ;
-
-: REC-OFF ( -- )
-   0 REC-ON ! ;
 
 : REC-COMMIT ( -- )
    REC-ON @ 0= IF EXIT THEN
@@ -33340,42 +33204,6 @@ private
    s sym BIND-IMM @ IMM-READS ;
 
 ;package
-package CHECKER-PREFLIGHT
-
-PTR-VARIABLE TARGET-A
-variable TARGET-U
-variable ACTIVE
-
-: TARGET-A@ ( -- ^u8 )
-   TARGET-A @ ;
-
-: TARGET-A! ( ^u8 -- )
-   TARGET-A ! ;
-
-EXPORT CHECK:BIND-TOK
-EXPORT CHECK:CHECKER-FIND-USIG-SYM
-EXPORT CHECK:CK-REC-WID
-EXPORT CHECK:IMM-READS
-EXPORT CHECK:TBLEN
-EXPORT CHECK:TBYTE@
-EXPORT CHECK:TI
-EXPORT CHECK:TOK-IMM
-EXPORT CHECK:TOK-REC
-EXPORT CHECK:TOK-SYM
-EXPORT CHECK:TOK-SYM-IMM?
-: TAIL-WS? ( -- bool )
-   TI @ BEGIN dup TBLEN @ < WHILE
-      dup TBYTE@ 32 > IF drop RES-FALSE EXIT THEN
-      1 +
-   REPEAT
-   drop RES-TRUE ;
-
-: FORCED? ( str -- bool ) {: s:str :}
-   ACTIVE @ 0= IF RES-FALSE EXIT THEN
-   TAIL-WS? 0= IF RES-FALSE EXIT THEN
-   s TARGET-A@ TARGET-U @ >str STR:=CI ;
-
-;package
 package CHECK
 
 : OPERANDS-SKIP ( n -- ) {: cnt:n :}
@@ -33390,28 +33218,6 @@ package CHECK
 \ present, and they bracket the flag to 0.
 variable OPERANDS-SPENT
 -1 OPERANDS-SPENT !
-
-;package
-package CHECKER-PREFLIGHT
-EXPORT CHECK:DICT-CELL@
-
-\ Whether rec is an immediate primitive's record.
-: PRIM-IMM? ( ^n -- bool ) {: rec:^ :}
-   rec CK-REC-WID WL:PRIMITIVES <> IF RES-FALSE EXIT THEN
-   rec CK-REC-FLAGS-SLOT DICT-CELL@ DNAME-IMM and 0 <> ;
-
-: BODY-TOK? ( str -- bool ) {: s:str :}
-   s FORCED? IF RES-TRUE EXIT THEN
-   s BIND-TOK
-   TOK-SYM @ {: sym:n :}
-   sym CHECKER-FIND-USIG-SYM 0= IF
-      TOK-REC @ MATCH nullable
-         none OF RES-FALSE ENDOF
-         some OF PRIM-IMM? ENDOF
-      ;MATCH EXIT
-   THEN
-   s sym TOK-IMM @ IMM-READS 0 >= IF RES-FALSE EXIT THEN
-   TOK-IMM @ sym TOK-SYM-IMM? ;
 
 ;package
 package CHECK
