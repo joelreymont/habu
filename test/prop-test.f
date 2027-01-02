@@ -524,20 +524,34 @@ variable CASE-EXP
    PBUF$ TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    PBUF$ out err oc 0 T-ENDING-EXITED=  out ;
 
-\ The first case throws one code and leaves state that makes every later run
-\ throw another, as a write that fails on a full disk leaves its transaction.
+\ The first case throws one code, stating no text, and leaves state that makes
+\ every later run throw another with a text, as a write that fails on a full
+\ disk leaves its transaction.
 : FIRST-FAULT ( -- )
    s" a report names the fault the first failing case met" T-LABEL
    SUBJECT-START
+   s" require src/lib/reason.f " P+
    S\" -9985 s\" the first fault\" ERROR:CODE E-FIRST-FAULT " P+
    S\" -9986 s\" the broken state's fault\" ERROR:CODE E-BROKEN-STATE " P+
    s" variable BROKEN : SUBJECT-CASE ( -- bool ) 100 PROP:RND% drop " P+
-   s" BROKEN @ 0<> if E-BROKEN-STATE throw then " P+
+   S\" BROKEN @ 0<> if s\" page 7 is torn\" E-BROKEN-STATE REASON:THROW then " P+
    s" 1 BROKEN ! E-FIRST-FAULT throw ; " P+
    CHECKED$ {: out:str :}
-   out s" prop:   threw -9985 E-FIRST-FAULT" STR:CONTAINS? TTRUE
-   out s" on replay the reduced case threw -9986 E-BROKEN-STATE"
+   out S\" prop:   threw -9985 E-FIRST-FAULT\n" STR:CONTAINS? TTRUE
+   out S\" the reduced case threw -9986 E-BROKEN-STATE: page 7 is torn\n"
    STR:CONTAINS? TTRUE ;
+
+\ Every draw above 9 throws one code, and the text names the draw.
+: STATED-TEXT ( -- )
+   s" a report prints the text the reduced case's throw stated" T-LABEL
+   SUBJECT-START
+   s" require src/lib/fmt.f require src/lib/reason.f " P+
+   S\" -9985 s\" a bad draw\" ERROR:CODE E-BAD-DRAW " P+
+   s" : SUBJECT-CASE ( -- bool ) 100 PROP:RND% {: v:n :} v 9 > if " P+
+   S\" REASON:OPEN S\\\" draw\\n\" REASON:APPEND v FMT:INT$ REASON:APPEND " P+
+   s" E-BAD-DRAW REASON:STOP then true ; " P+
+   CHECKED$
+   S\" prop:   threw -9985 E-BAD-DRAW: drawU+000A10\n" STR:CONTAINS? TTRUE ;
 
 \ The first case answers false and every later run passes.
 : PASSED-ON-REPLAY ( -- )
@@ -551,6 +565,7 @@ variable CASE-EXP
 
 : REPORTS ( -- )
    FIRST-FAULT
+   STATED-TEXT
    PASSED-ON-REPLAY
    T-LABEL-CLEAR ;
 

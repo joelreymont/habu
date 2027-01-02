@@ -7,7 +7,8 @@
 \ BETWEEN, MORE? and RND, once per case; a case fails when the property
 \ answers false or throws.
 \ FAIL, and AGREE or AGREE$ on a mismatch, throw E-CASE-FAILED with a reason
-\ the report prints in place of the code.
+\ the report prints in place of the code; another throw's report prints its
+\ code, the code's name and the text the throw stated, if any.
 \
 \ A draw asks for a range lo..hi. A value's rank is its place in the range,
 \ counted from 0 at the simplest value: up from lo when lo >= 0, down from hi
@@ -361,13 +362,16 @@ public
 
 private
 
+\ Leaves the run's code in CODE and in REASON why it failed: FAIL's reason, or
+\ the text another throw stated, none for a plain one.
 : FAILS? ( [ -- bool ] -- bool )
    {: p :}
    SEEN 0 VEC:RESIZE  NOTED 0 VEC:RESIZE  REASON 0 VEC:RESIZE
    p catch {: code:n :}
    code CODE !
-   code 0<> if drop true exit then
-   0= ;
+   code 0= if 0= exit then
+   code E-CASE-FAILED <> if code REASON:TEXT$ START-REASON then
+   drop true ;
 
 \ Keeps the code and reason of the run that drew BEST: a property that keeps
 \ state between runs may pass or fail another way when BEST is replayed.
@@ -474,13 +478,14 @@ private
    BEST TRY COPY  p FAILS? ;
 
 \ How a failing run ended: FAIL's reason, false answered, or another throw's
-\ code.
+\ code, its name and the text it stated.
 : ENDED ( n str -- )
    {: code:n why:str :}
    code E-CASE-FAILED = if s" failed: " type why type exit then
    code 0= if s" answered false" type exit then
    s" threw " type code FMT:.INT space
-   code ERROR:NAME$ type ;
+   code ERROR:NAME$ type
+   why STR:LEN 0<> if s" : " type why type then ;
 
 \ How BEST's last replay ended, when not as BEST's own run did.
 : STATEFUL ( bool -- )
