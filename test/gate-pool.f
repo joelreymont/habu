@@ -121,13 +121,15 @@ require src/lib/adt/result.f
 
 5000 constant GT-HEARTBEAT-MS
 $64 constant GT-POOL-POLL-MS
-$1000 constant GT-POOL-CHUNK-CAP
+$1000 constant GT-POOL-CHUNK-CAP   \ the bytes one read of a capture's scan takes
+\ A pool name is at most `pool-`, a pid, `-`, a count and `-out.log`.
 64 constant GT-POOL-NAME-CAP
 \ A root that catches SIGTERM ends itself inside this (GT-POOL-ASK-END).
 10000 constant GT-POOL-GRACE-MS
 \ Suffixes a taken socket directory moves through (GT-POOL-CHILD-SOCK!).
 16 constant GT-POOL-SOCK-TRIES
-\ The bytes of each stream's tail a red child's report prints.
+\ The bytes of each stream's tail a red child's report prints: a longer one is
+\ cut to stay readable, and GT-POOL-TRUNC-LINE names the whole capture.
 32768 constant GT-POOL-TAIL-CAP
 
 \ The main thread's buffers.
@@ -212,7 +214,7 @@ STRUCTURE child DERIVE addr
    FIELD reaper-code n     \ PROCESS:REAPER-STOP's throw, 0 for none
    FIELD signals-code n    \ a throw reading the signals it catches, 0 for none
    FIELD fault n           \ a throw that is no host rejection, 0 for none
-   FIELD fault-u n         \ the bytes of its text, kept in the scan buffer
+   FIELD fault-text SPAN:span<u8>  \ its text, empty for none; freed with the child
    FIELD moved n           \ captures GT-POOL-RED-KEEP moved, stdout first
    FIELD opened n          \ captures opened, stdout first
    FIELD recorded bool     \ the stdout capture holds a failure record line
@@ -428,9 +430,10 @@ TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^child>
    code E-PROC-SPAWN = c GT-POOL-REJECTED? and if exit then
    code c CHILD:FAULT !
    code REASON:CAUGHT$ {: s:str :}
-   s STR:LEN GT-POOL-CHUNK-CAP min {: u:n :}
-   s STR:DATA c GT-POOL-CHUNK-AT GT-POOL-BYTES u BYTE-COPY
-   u c CHILD:FAULT-U ! ;
+   s STR:LEN 0= if exit then
+   s STR:LEN MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN {: text :}
+   s text SPAN:COPY
+   text c CHILD:FAULT-TEXT ! ;
 
 \ The code making the child's socket directory threw, 0 once it is made.
 : GT-POOL-SOCK-MAKE ( ^child -- n ) {: c:^ :}
@@ -712,7 +715,7 @@ TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^child>
    s" test pool: task of " type c GT-POOL-LABEL$ type
    s"  threw " type c CHILD:FAULT @ FMT:.INT
    s" : " type
-   c GT-POOL-CHUNK-AT GT-POOL-BYTES c CHILD:FAULT-U @ >str type cr ;
+   c CHILD:FAULT-TEXT @ SPAN:$ type cr ;
 
 \ ---- a child's captures ------------------------------------------------------
 
@@ -899,6 +902,7 @@ TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^child>
 
 : GT-POOL-CHILD-DELETE ( ^child -- ) {: c:^ :}
    c CHILD:TEXT @ MEM:FREE-SPAN
+   c CHILD:FAULT-TEXT @ MEM:FREE-SPAN
    c GT-POOL-CHILDREN-RELEASE ;
 
 : GT-POOL-CHILD-FREE ( idx -- ) {: idx:idx :}
