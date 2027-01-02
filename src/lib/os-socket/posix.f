@@ -70,6 +70,14 @@ FUNCTION: QUEUED ioctl ( n n ^u8 -- i32 )
 ;FUNCTION
 
 private
+: SO-LINGER ( -- n ) HB-TARGET-LINUX? if 13 else $1080 then ;   \ macOS's SO_LINGER_SEC: its SO_LINGER counts ticks.
+
+\ Has the socket's close send a reset: a struct linger, two ints, on for 0
+\ seconds, in the 8 bytes at addr. The setsockopt's answer.
+: RESET-AT-CLOSE ( n ^u8 -- n )
+   {: fd:n addr :}
+   1 addr LE:U32!  0 addr 4 + LE:U32!
+   fd SOL-SOCKET SO-LINGER addr 8 >str OPTION! ;
 
 $80000 constant SOCK-CLOEXEC       \ Linux's: socket(2)'s type flag for a socket no child inherits.
 $80800 constant ACCEPT-FLAGS       \ SOCK_CLOEXEC | SOCK_NONBLOCK on the accepted connection.

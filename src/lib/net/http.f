@@ -717,10 +717,12 @@ ENUM drained whole short ;ENUM
 
 
 \ Closes the connection unless a taker holds it or it is closed: the CAS of
-\ serving-live from 1 to 0 decides, so it closes once.
+\ serving-live from 1 to 0 decides, so it closes once. A close would end a
+\ CUT-UNTOLD? answer as if it were whole, so that one ends in a reset.
 : DROP-SERVING ( ^conn -- ) {: rec:^conn :}
    1 0 rec CONN-SERVING-LIVE atomic-cas 1 <> if exit then
-   rec CONN-SERVING @ CLOSE-CONNECTION ;
+   rec CONN-SERVING @
+   rec CUT-UNTOLD? if TCP4:ABORT DROP-STATUS else CLOSE-CONNECTION then ;
 
 
 \ `errno <n>: <text>`, the host's text for errno n.
@@ -1933,11 +1935,13 @@ public
 \ client until the close. From there the status, headers and request body are
 \ settled: STATUS!, HEADER!, ERROR!, TAKE-OVER, BODY$ and READ are E-STATE, and
 \ a handler that throws or returns short of its stated length cuts the answer,
-\ its connection closing with no end of body sent; to an HTTP/1.0 client one with
-\ no stated length then looks whole, so state it. HEAD and a status without a body
-\ count the pieces and send the head alone. WRITE waits while the peer is slow
-\ to read; one that is gone, or has read nothing for the config's idle, throws
-\ E-HTTP-BODY-WRITE, no fault of the handler's.
+\ its connection closing with no end of body sent. An HTTP/1.0 client given no
+\ length would take that close for the body's end, so its connection is reset;
+\ the unix socket has no reset, and there such an answer looks whole: state its
+\ length. HEAD and a status without a body count the pieces and send the head
+\ alone. WRITE waits while the peer is slow to read; one that is gone, or has
+\ read nothing for the config's idle, throws E-HTTP-BODY-WRITE, no fault of the
+\ handler's.
 \ After BODY!, JSON! or BYTES!, after TAKE-OVER, or past the stated length, it
 \ is E-STATE.
 : WRITE ( response str -- ) {: subject:response piece:str :}
@@ -1952,6 +1956,7 @@ public
       ENDOF
       gathering OF piece rec GATHER-PIECE ENDOF
       flowing OF piece rec FLOW-PIECE ENDOF
+      ended OF E-STATE throw ENDOF
       broken OF E-BODY-WRITE throw ENDOF
    ;MATCH ;
 

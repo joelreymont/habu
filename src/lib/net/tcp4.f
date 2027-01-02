@@ -119,6 +119,8 @@ E-TCP4-RESULT constant E-RESULT
 
 private
 
+EXPORT OS-SOCKET:RESET-AT-CLOSE
+
 $10 constant SOCKADDR-BYTES
 $FFFF constant MAX-PORT
 $FFFFFFFF constant MAX-ADDRESS
@@ -139,12 +141,12 @@ $7FFFFFFFFFFFFFFF constant NO-DEADLINE   \ a mono-ns deadline that never passes.
 24 constant EMFILE
 
 \ Endpoint storage is per task: a $10 sockaddr_in, a $04 socklen_t and the
-\ $04 int a socket option is set from, raw bytes the kernel reads and
+\ $08 bytes a socket option is set from, raw bytes the kernel reads and
 \ fills. Calls must not nest within one task; readers sharing a connection
 \ coordinate themselves.
 $10 TASK:+USERS SOCKADDR-SLOT u8
 4 TASK:+USERS ADDRLEN-SLOT u8
-4 TASK:+USERS OPTION-SLOT u8
+8 TASK:+USERS OPTION-SLOT u8
 : SOCKADDR ( -- ^u8 ) 0 SOCKADDR-SLOT ;
 : ADDRLEN ( -- ^u8 ) 0 ADDRLEN-SLOT ;
 : OPTION ( -- ^u8 ) 0 OPTION-SLOT ;
@@ -753,6 +755,20 @@ HB-TARGET-WINDOWS? 0= [if]
 \ image capture.
 : CLOSE ( connection -- status )
    CONNECTION>N CLOSE-RAW RC>STATUS ;
+
+
+\ RFC 9293's ABORT: closes the connection, a handle as CLOSE takes it, with a
+\ reset. What was not yet delivered is discarded, and the peer's next read fails
+\ where after CLOSE it finds the end of the stream. A rejected request for the
+\ reset is the status answered, and the connection is closed without one. A unix
+\ socket has no reset: there it closes as CLOSE does.
+: ABORT ( connection -- status ) {: conn:connection :}
+   conn CONNECTION>N OPTION RESET-AT-CLOSE RC>STATUS {: asked:status :}
+   conn CLOSE {: closed:status :}
+   asked MATCH status
+      ok OF closed ENDOF
+      failed OF TCP4-STATUS:FAILED ENDOF
+   ;MATCH ;
 
 
 : CLOSE-LISTENER ( listener -- status )

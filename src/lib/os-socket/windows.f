@@ -263,6 +263,15 @@ public
 : ERRNO ( -- n ) LAST-ERROR >ERRNO ;
 
 private
+$80 constant SO-LINGER
+
+\ Has the socket's close send a reset: a struct linger, two u_shorts, on for 0
+\ seconds, in the 4 bytes at addr. The setsockopt's answer.
+: RESET-AT-CLOSE ( n ^u8 -- n )
+   {: fd:n addr :}
+   1 addr LE:U16!  0 addr 2 + LE:U16!
+   fd SOL-SOCKET SO-LINGER addr 4 >str OPTION! ;
+
 \ WSAPoll's count as POLL answers it.
 : POLLED ( n -- n n )
    {: count:n :}

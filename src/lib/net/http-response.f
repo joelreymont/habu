@@ -257,6 +257,21 @@ E-HTTP-BODY-WRITE constant E-BODY-WRITE
    rec SLOT-VERSION$ s" HTTP/1.1" STR:= ;
 
 
+\ Whether the answer was cut short, by its handler, a send or a halt, and its
+\ client has neither a length nor chunks to tell it so.
+: CUT-UNTOLD? ( ^conn -- bool ) {: rec:^conn :}
+   rec CONN-ANSWER @ MATCH answering
+      building OF false ENDOF
+      whole OF false ENDOF
+      gathering OF false ENDOF
+      flowing OF true ENDOF
+      ended OF false ENDOF
+      broken OF true ENDOF
+   ;MATCH
+   0= if false exit then
+   rec CONN-STATED @ 0 < rec CHUNKING? 0= and ;
+
+
 \ The head of an answer in pieces, built before the first of it is sent.
 : PIECES-HEAD ( ^conn -- ) {: rec:^conn :}
    rec CONN-STATED @ {: stated:n :}
@@ -330,7 +345,9 @@ E-HTTP-BODY-WRITE constant E-BODY-WRITE
 
 
 : SEND-END ( ^conn -- bool ) {: rec:^conn :}
-   rec CONN-ROOM-U @ rec LAST-CHUNK rec SEND-ROOM ;
+   rec CONN-ROOM-U @ rec LAST-CHUNK rec SEND-ROOM 0= if false exit then
+   construct answering ended rec CONN-ANSWER !
+   true ;
 
 
 \ The handler has returned: what is left of its answer, true when all of it went.
@@ -341,6 +358,7 @@ E-HTTP-BODY-WRITE constant E-BODY-WRITE
       whole OF conn rec SEND-WHOLE ENDOF
       gathering OF conn rec SEND-WHOLE ENDOF
       flowing OF rec SEND-END ENDOF
+      ended OF true ENDOF
       broken OF false ENDOF
    ;MATCH ;
 
@@ -413,6 +431,7 @@ E-HTTP-BODY-WRITE constant E-BODY-WRITE
       whole OF false ENDOF
       gathering OF true ENDOF
       flowing OF true ENDOF
+      ended OF true ENDOF
       broken OF true ENDOF
    ;MATCH ;
 

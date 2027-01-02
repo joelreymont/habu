@@ -444,7 +444,7 @@ Accept(c) ==
 
 (* A throw from the record's allocation, TASK:NEW or the thread start:     *)
 (* the connection is answered 500 and closed                               *)
-(* (ACCEPTED src/lib/net/http.f:942).                                      *)
+(* (ACCEPTED src/lib/net/http.f:944).                                      *)
 Starved(c) ==
     /\ lis = "listening"
     /\ lstep = "wait"
@@ -462,7 +462,7 @@ Starved(c) ==
 (* An accept short of descriptors with the spare held: the connection is   *)
 (* accepted on the spare's descriptor, answered 500 and shut down, its     *)
 (* socket kept as the spare, so it stops pending with no record or task    *)
-(* (STARVED src/lib/net/http.f:1010, SHED src/lib/net/http.f:975).         *)
+(* (STARVED src/lib/net/http.f:1012, SHED src/lib/net/http.f:977).         *)
 Shed(c) ==
     /\ lis = "listening"
     /\ lstep = "wait"
@@ -613,7 +613,7 @@ Begin(c) ==
 
 (* The body stores the record and its queue's open throws, short of a      *)
 (* descriptor: the catch answers 500 and reports it                        *)
-(* (SERVE-QUEUED src/lib/net/http.f:765), and the finally closes the       *)
+(* (SERVE-QUEUED src/lib/net/http.f:767), and the finally closes the       *)
 (* connection.                                                             *)
 QueueFails(c) ==
     /\ conn[c] = "accepted"
@@ -701,7 +701,7 @@ WaitThrows(c) ==
 (* The handler returns: its answer goes, or first the body it left unread *)
 (* is drained (DRAIN src/lib/net/http.f:600, which ANSWER calls through   *)
 (* DRAINED src/lib/net/http.f:626). An answer in pieces began inside the  *)
-(* handler, after a drain there (FIRST-SEND src/lib/net/http.f:1890), and *)
+(* handler, after a drain there (FIRST-SEND src/lib/net/http.f:1892), and *)
 (* ends here. A head the server rejects is a handler that returns at      *)
 (* once: a declared length past the cap is drained before its 413         *)
 (* (SERVE-ONE-RUN's DRAIN src/lib/net/http.f:673), then the connection    *)

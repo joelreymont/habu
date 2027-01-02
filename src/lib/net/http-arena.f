@@ -89,9 +89,10 @@ ENUM access unrequested unanswered undelivered unread delivered handed-off ;ENUM
 
 \ How a record's answer is given: not yet, as one whole body, or in pieces,
 \ which gather in the room until one does not fit, then flow, the head sent.
-\ It breaks when a send fails or it ends other than its head said: nothing more
-\ goes out and the connection closes. A zeroed record reads building.
-ENUM answering DERIVE eq building whole gathering flowing broken ;ENUM
+\ It has ended once the last of its pieces went. It breaks when a send fails or
+\ it ends other than its head said: nothing more goes out and the connection
+\ closes. A zeroed record reads building.
+ENUM answering DERIVE eq building whole gathering flowing ended broken ;ENUM
 
 \ How one request ended: complete, rejected with a status (400, 431, 413, 501),
 \ or over before it was whole or answered (the deadline passed, the connection
@@ -498,6 +499,7 @@ private
       whole OF false ENDOF
       gathering OF false ENDOF
       flowing OF true ENDOF
+      ended OF true ENDOF
       broken OF true ENDOF
    ;MATCH ;
 

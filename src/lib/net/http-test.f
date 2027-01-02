@@ -6427,6 +6427,7 @@ variable PIECES-DONE              \ raised as each such handler ends
 1 TYPED-BUFFER PIECES-CONN TCP4:connection
 variable PIECES-TOOK              \ set: the handler took PIECES-CONN and closes it
 TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
+variable GOT-ERRNO                \ what its last read failed with, 0 for none
 
 
 : PATTERN$ ( n n -- str ) {: at:n len:n :}
@@ -6580,15 +6581,17 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
    T-LABEL-CLEAR ;
 
 
-\ One read of n bytes at most behind what GOT holds; false at the end.
+\ One read of n bytes at most behind what GOT holds; false at the end, whose
+\ errno GOT-ERRNO keeps.
 : GOT-READ ( TCP4:connection n -- bool ) {: conn:TCP4:connection most:n :}
    GOT @ VEC:COUNT {: old:n :}
    GOT @ old most + VEC:RESIZE-N
+   0 GOT-ERRNO !
    conn GOT @ VEC:SPAN old SPAN:SKIP SPAN:$ str> TCP4:TRANSFER-BYTES TCP4:READ
    MATCH TCP4:read-result
       data OF BLEN>N true ENDOF
       closed OF drop 0 false ENDOF
-      failed OF drop 0 false ENDOF
+      failed OF TCP4:ERRNO>N GOT-ERRNO ! 0 false ENDOF
    ;MATCH {: got:n more:bool :}
    GOT @ old got + VEC:RESIZE-N
    more ;
@@ -6621,6 +6624,10 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
 
 : CLOSE-HEADERS ( -- str )
    s\"  HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" ;
+
+
+: HTTP10-HEADERS ( -- str )
+   s\"  HTTP/1.0\r\nConnection: keep-alive\r\n\r\n" ;
 
 
 : PIECES-GET ( str -- ) {: steps:str :}
@@ -6726,11 +6733,19 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
 
 : PIECES-HTTP10-CASE ( -- )
    s" an HTTP/1.0 answer in pieces ends at the close" T-LABEL
-   s" GET" s" lf" s\"  HTTP/1.0\r\nConnection: keep-alive\r\n\r\n" PIECES-RAW
+   s" GET" s" lf" HTTP10-HEADERS PIECES-RAW
    s" Transfer-Encoding" HEAD-COUNT 0 T=
    s" Content-Length" HEAD-COUNT 0 T=
    s\" Connection: close\r\n" HEAD-HAS
    GOT-BODY$ HTTP-TEST:ROOM 6 + PATTERNED? TTRUE
+   GOT-ERRNO @ 0 T=
+   s" one its handler's throw cuts ends in a reset" T-LABEL
+   s" GET" s" lfz" HTTP10-HEADERS PIECES-RAW
+   GOT-ERRNO @ ECONNRESET T=
+   s" one cut short of the length it stated ends at the close" T-LABEL
+   s" GET" s" Mlf" HTTP10-HEADERS PIECES-RAW
+   GOT-BODY$ STR:LEN HTTP-TEST:ROOM T=
+   GOT-ERRNO @ 0 T=
    T-LABEL-CLEAR ;
 
 
@@ -6900,6 +6915,7 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
    GOT$ s" HTTP/1.1 " STR:COUNT-SUB 1 T=
    s" HTTP/1.1 200 OK" HEAD-HAS
    GOT-BODY$ STR:LEN n T=
+   GOT-ERRNO @ 0 T=
    T-LABEL-CLEAR ;
 
 
@@ -7021,8 +7037,8 @@ TYPED-VARIABLE ERROR-PAGE error-page
 
 
 \ The peer reads the head and leaves the body unread.
-: PIECES-BEGUN ( str -- TCP4:connection ) {: steps:str :}
-   REQ-RESET s" GET /api/pieces?" REQ+ steps REQ+ CLOSE-HEADERS REQ+
+: PIECES-BEGUN ( str str -- TCP4:connection ) {: steps:str rest:str :}
+   REQ-RESET s" GET /api/pieces?" REQ+ steps REQ+ rest REQ+
    RAW-OPEN {: conn:TCP4:connection :}
    conn REQ$ RAW-SEND
    conn s" HTTP/1.1 200 OK" RAW-COLLECT TTRUE
@@ -7032,8 +7048,26 @@ TYPED-VARIABLE ERROR-PAGE error-page
 \ Then it closes.
 : PIECES-LEFT ( str -- ) {: steps:str :}
    PIECES-DONE @ {: before:n :}
-   steps PIECES-BEGUN TCP4:CLOSE DROP-TCP-STATUS
+   steps CLOSE-HEADERS PIECES-BEGUN TCP4:CLOSE DROP-TCP-STATUS
    before [: dup PIECES-DONE @ < ;] TEST-WAIT:POLL drop ;
+
+
+: STOP-AT-ONCE ( -- )
+   HTTP-TEST:STOP-GRACE {: grace:n :}
+   0 HTTP-TEST:STOP-GRACE!
+   HTTP:STOP
+   grace HTTP-TEST:STOP-GRACE! ;
+
+
+: PIECES-STOP-CASE ( -- )
+   s" a stop that ends an HTTP/1.0 answer in pieces resets it" T-LABEL
+   LOOPBACK 0 FAR-MS SERVE-ON
+   s" w" HTTP10-HEADERS PIECES-BEGUN {: conn:TCP4:connection :}
+   STOP-AT-ONCE
+   HTTP:KILLED-TASKS 1 T=
+   conn GOT-DRAIN
+   GOT-ERRNO @ ECONNRESET T=
+   T-LABEL-CLEAR ;
 
 
 : LOGGED-PIECES ( -- )
@@ -7049,11 +7083,8 @@ TYPED-VARIABLE ERROR-PAGE error-page
    E-HTTP-BODY-WRITE TRIES-ARE
    s" HEAD" s" tf" CLOSE-HEADERS PIECES-RAW
    s" lh" PIECES-GET
-   s" w" PIECES-BEGUN {: conn:TCP4:connection :}
-   HTTP-TEST:STOP-GRACE {: grace:n :}
-   0 HTTP-TEST:STOP-GRACE!
-   HTTP:STOP
-   grace HTTP-TEST:STOP-GRACE!
+   s" w" CLOSE-HEADERS PIECES-BEGUN {: conn:TCP4:connection :}
+   STOP-AT-ONCE
    conn TCP4:CLOSE DROP-TCP-STATUS
    s" a stop ends a handler whose peer has stopped reading" T-LABEL
    HTTP:KILLED-TASKS 1 T=
@@ -7316,6 +7347,7 @@ HB-TARGET-WINDOWS? [if]
    SENDING-PEER-CASE
    FLOOD-CASE
    PIECES-HOOK-CASE
+   PIECES-STOP-CASE
    PIECES-LOG-CASE
    UNREAD-CASE
    SLOW-READER-CASE
