@@ -1115,6 +1115,12 @@ EXPORT FONT:FONT>N
    s" /Border [0 0 0] /A << /S /URI /URI (https://example.invalid/) >>" a LINK 100 100 PIX 255 255 255 RGB= TTRUE
    s" /BS << /W 0 >> /Border [0 0 1]" a LINK 100 100 PIX 255 255 255 RGB= TTRUE
    s" /C []" a LINK 100 100 PIX 255 255 255 RGB= TTRUE
+   s" [6 0 R]" s" << /Type /Annot /Subtype /Square /Rect [130 30 30 130] /F 64 /Border [0 0 0] /Contents (Note only) >>" a ANNOTATED
+   RASTER:PIXELS 2drop drop empty RASTER:PIXELS 2drop drop T$=
+   [: s" [6 0 R]" s" << /Subtype /Square /Rect [30 30 130 130] /F 64 /Border [0 0 1] >>" a ANNOTATED drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" [6 0 R]" s" << /Subtype /Square /Rect [30 30 130 130] /F 64 /Border [0 0 0] /IC [1 0 0] >>" a ANNOTATED drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   s" [6 0 R]" s" << /Subtype /Square /Rect [30 30 130 130] /F 2 /Border [0 0 1] /IC [1 0 0] >>" a ANNOTATED
+   RASTER:PIXELS 2drop drop empty RASTER:PIXELS 2drop drop T$=
    s" << /Type /Annot /Subtype /Ink /Rect [30 30 80 80] /InkList [[30 30 80 80]] /F 4 /AP << /N 7 0 R >> /Popup 8 0 R >>" {: ink:str :}
    s" [6 0 R 8 0 R]" ink s" << /Type /Annot /Subtype /Popup /Rect [90 90 190 190] /F 28 /Parent 6 0 R /Open false >>" a PDF-FIXTURE:ANNOTATED-PAIR VEC:BYTES a PDF:INDEX a RENDER {: popup:^ :}
    popup 50 150 PIX 255 0 0 RGB= TTRUE popup 120 80 PIX 255 255 255 RGB= TTRUE

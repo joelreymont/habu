@@ -1235,6 +1235,11 @@ STRUCTURE annotation OPAQUE DERIVE addr
 : CANONICAL-PAGE? ( ^PDF:index ^PDF:page ^CURSOR:cursor -- bool )
    PDF-GRAPHICS:PAGE-MATRIX 2drop PDF--GRAPHICS-MATRIX:UNMAKE {: a:r b:r c:r d:r e:r f:r :}
    a 1.0 f= b 0.0 f= and c 0.0 f= and d -1.0 f= and ;
+: SQUARE-EFFECT ( str str -- )
+   {: key:str value:str :}
+   key s" /IC" PDF:NAME= key s" /BE" PDF:NAME= or key s" /RD" PDF:NAME= or
+   key s" /CA" PDF:NAME= or key s" /ca" PDF:NAME= or key s" /Popup" PDF:NAME= or
+   key s" /A" PDF:NAME= or key s" /AA" PDF:NAME= or if PDF:E-STREAM-FORM throw then ;
 : ANNOTATION-CHECK ( ^PDF:index ^PDF:page str ^annotation ^CURSOR:cursor [ str box bool -- ] -- )
    {: ix:^ page:^ raw:str p:^ c:^ widget :} p ANNOTATION-RESET
    ix raw c PDF:RESOLVE c [: p ANNOTATION-FIELD ;] PDF:DICT-EACH
@@ -1274,6 +1279,15 @@ STRUCTURE annotation OPAQUE DERIVE addr
    ix p ANNOTATION-APPEARANCE @ c ANNOTATION-VALUE STR:LEN 0<> if
       flags 24 and 0<> if PDF:E-STREAM-FORM throw then
       ix p c NORMAL-FORM dup STR:LEN 0= if PDF:E-STREAM-FORM throw then rect false widget execute exit then
+   subtype s" /Square" PDF:NAME= if
+      \ ISO 32000-1 12.5.6.8: without border or interior there is no
+      \ page ink. Contents belong to the annotation note, not the page.
+      flags 68 invert and 0<> if PDF:E-STREAM-FORM throw then
+      ix raw c PDF:RESOLVE c [: SQUARE-EFFECT ;] PDF:DICT-EACH
+      ix p ANNOTATION-COLOUR @ c ANNOTATION-VALUE STR:LEN 0<> if PDF:E-STREAM-FORM throw then
+      ix p ANNOTATION-STYLE @ c ANNOTATION-VALUE STR:LEN 0<> if PDF:E-STREAM-FORM throw then
+      ix p ANNOTATION-STATE @ c ANNOTATION-VALUE STR:LEN 0<> if PDF:E-STREAM-FORM throw then
+      ix p c ZERO-BORDER? 0= if PDF:E-STREAM-FORM throw then exit then
    subtype s" /Link" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
    ix p c ZERO-BORDER? 0= if PDF:E-STREAM-FORM throw then ;
 \ A null in /Annots is no annotation, and so is a reference to an object that
