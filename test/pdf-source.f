@@ -1791,19 +1791,13 @@ EXPORT PDF-FONT:FONT-WRITE
    s" 4 1 42 4>" s" /ASCIIHexDecode" S\" AB@" FILTER-ONE
    s" 9jqo^ z @:E^~>" s" /ASCII85Decode" S\" Man \x00\x00\x00\x00abc" FILTER-ONE
    S\" \x02ABC\xfeX\x00Z\x80" s" /RunLengthDecode" s" ABCXXXZ" FILTER-ONE
-   s" " s" /ASCIIHexDecode" BAD-FILTER s" 44" s" /ASCIIHexDecode" BAD-FILTER
-   s" 4X>" s" /ASCIIHexDecode" BAD-FILTER s" 44>junk" s" /ASCIIHexDecode" BAD-FILTER
+   s" " s" /ASCIIHexDecode" s" " FILTER-ONE s" 444" s" /ASCIIHexDecode" s" D@" FILTER-ONE
+   s" 4X>" s" /ASCIIHexDecode" BAD-FILTER s" 44>junk" s" /ASCIIHexDecode" s" D" FILTER-ONE
    s" 9~>" s" /ASCII85Decode" BAD-FILTER s" 9jzqo~>" s" /ASCII85Decode" BAD-FILTER
-   s" uuuuu~>" s" /ASCII85Decode" BAD-FILTER s" 9jqo^" s" /ASCII85Decode" BAD-FILTER
-   S\" \x02A\x80" s" /RunLengthDecode" BAD-FILTER S\" \x80\x00" s" /RunLengthDecode" BAD-FILTER ;
-: B85-ENCODE ( str ^VEC:vector<u8> -- )
-   {: raw:str out:^ :} 0 begin dup raw STR:LEN < while {: at:n :}
-      raw STR:LEN at - 4 min {: n:n :}
-      0 n 0 ?do 8 lshift raw STR:DATA at i + + c@ or loop 4 n - 8 * lshift {: word:n :}
-      word 0= n 4 = and if 122 >U8 out VEC:PUSH c!
-      else n 1+ 0 ?do word 52200625 i 0 ?do 85 / loop / 85 mod 33 + >U8 out VEC:PUSH c! loop then
-      at n +
-   repeat drop s" ~>" out VEC:APPEND ;
+   s" uuuuu~>" s" /ASCII85Decode" BAD-FILTER s" 9jqo^9" s" /ASCII85Decode" BAD-FILTER
+   s" 9jqo^" s" /ASCII85Decode" s" Man " FILTER-ONE s" @:E^~" s" /ASCII85Decode" s" abc" FILTER-ONE
+   S\" \x02A\x80" s" /RunLengthDecode" BAD-FILTER S\" \x80\x00" s" /RunLengthDecode" s" " FILTER-ONE
+   S\" \x00Z" s" /RunLengthDecode" s" Z" FILTER-ONE ;
 : RLE-ENCODE ( str ^VEC:vector<u8> -- )
    {: raw:str out:^ :} 0 begin dup raw STR:LEN < while {: at:n :}
       raw STR:LEN at - 128 min {: n:n :}
@@ -1847,7 +1841,7 @@ EXPORT PDF-FONT:FONT-WRITE
       raw expected VEC:BYTES i 7 31 LZW-DIRECT {: peak:n :}
       raw armor HEX:ENCODE+ s" >" armor VEC:APPEND
       armor VEC:BYTES s" [/ASCIIHexDecode /LZWDecode]" i true LZW-PARMS expected VEC:BYTES 257 FILTER-PULL drop
-      armor 0 VEC:RESIZE-N raw armor B85-ENCODE
+      armor 0 VEC:RESIZE-N raw armor PDF-FIXTURE:B85-ENCODE
       armor VEC:BYTES s" [/ASCII85Decode /LZWDecode]" i true LZW-PARMS expected VEC:BYTES 257 FILTER-PULL drop
       armor 0 VEC:RESIZE-N raw armor RLE-ENCODE
       armor VEC:BYTES s" [/RunLengthDecode /LZWDecode]" i true LZW-PARMS expected VEC:BYTES 257 FILTER-PULL drop
@@ -1865,6 +1859,7 @@ EXPORT PDF-FONT:FONT-WRITE
    S\" \x80\x10\x40" s" /LZWDecode" BAD-FILTER
    S\" \x20\xc0\x40" s" /LZWDecode" s" A" FILTER-ONE
    S\" \x80\x40\x80\x00" s" /LZWDecode" BAD-FILTER
+   S\" \x80\x40\x40\x00" s" /LZWDecode" s" " FILTER-ONE
    S\" \x80\x40\x40" s" /LZWDecode" s" " FILTER-ONE
    S\" \x80\x40\x41" s" /LZWDecode" BAD-FILTER
    S\" \x80\x10\x65\x90\x10" s" /LZWDecode" BAD-FILTER
@@ -1876,7 +1871,7 @@ EXPORT PDF-FONT:FONT-WRITE
    expected VEC:BYTES compressed ZLIB:DEFLATE-FRAMED
    compressed VEC:BYTES encoded HEX:ENCODE+ s" >" encoded VEC:APPEND
    encoded VEC:BYTES s" [/ASCIIHexDecode /FlateDecode]" s" [null << /Predictor 1 >>]" expected VEC:BYTES 4093 FILTER-PULL {: peak:n :}
-   encoded 0 VEC:RESIZE-N compressed VEC:BYTES encoded B85-ENCODE
+   encoded 0 VEC:RESIZE-N compressed VEC:BYTES encoded PDF-FIXTURE:B85-ENCODE
    encoded VEC:BYTES s" [/ASCII85Decode /FlateDecode]" s" [null null]" expected VEC:BYTES 4093 FILTER-PULL peak T=
    encoded 0 VEC:RESIZE-N compressed VEC:BYTES encoded RLE-ENCODE
    encoded VEC:BYTES s" [/RunLengthDecode /FlateDecode]" s" " expected VEC:BYTES 4093 FILTER-PULL peak T=

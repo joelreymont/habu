@@ -876,6 +876,14 @@ public
    S\" trailer\n<< /Size 10 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
 : DIFFERENT-FONTS ( str str str ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str first:str second:str a:^ :} body first second s" /F1" s" /F2" a NAMED-FONTS ;
+: B85-ENCODE ( str ^VEC:vector<u8> -- )
+   {: raw:str out:^ :} 0 begin dup raw STR:LEN < while {: at:n :}
+      raw STR:LEN at - 4 min {: n:n :}
+      0 n 0 ?do 8 lshift raw STR:DATA at i + + c@ or loop 4 n - 8 * lshift {: word:n :}
+      word 0= n 4 = and if 122 >U8 out VEC:PUSH c!
+      else n 1+ 0 ?do word 52200625 i 0 ?do 85 / loop / 85 mod 33 + >U8 out VEC:PUSH c! loop then
+      at n +
+   repeat drop s" ~>" out VEC:APPEND ;
 private
 : BODY+ ( str ^VEC:vector<u8> ^VEC:vector<n> -- )
    {: body:str v:^ offsets:^ :}

@@ -12,7 +12,6 @@ require src/lib/sort.f
 require src/lib/span.f
 require src/lib/zlib.f
 require src/lib/lzw.f
-require src/lib/base85.f
 require src/lib/spool.f
 require src/lib/fd.f
 require src/lib/le.f
@@ -682,10 +681,190 @@ private
    ix INDEX-SOURCE @ c CURSOR:INIT c e ENTRY-OFFSET @ CURSOR:SEEK
    c INTEGER e ENTRY-NUMBER @ <> c INTEGER e ENTRY-GENERATION @ <> or if E-REFERENCE throw then
    c s" obj" EXPECT ;
-: DECODE-TO ( fd str -- )
-   {: file:fd data:str :} data [: TASK:PAUSE file swap FD:WRITE-FULL ;] ZLIB:INFLATE-FRAMED-EACH drop ;
-: DECODING ( str ^ARENA:arena -- str )
-   {: data:str a:^ :} a [: data DECODE-TO ;] SPOOL:MAP ;
+private
+\ One filter of a stream's chain. It takes bytes from its window and makes
+\ bytes until either runs out; what it has begun stays here. The first one's
+\ window is the encoded stream, and each later one's is filled by the last.
+\ What stands after a filter's end-of-data is no part of the stream, and the
+\ end of the input is a missing end-of-data of the filters that only spell
+\ bytes: both are as Poppler and qpdf read them.
+STRUCTURE stage OPAQUE DERIVE addr
+   FIELD filter n
+   FIELD window str
+   FIELD position n
+   FIELD size n
+   FIELD fed bool
+   FIELD done bool
+   FIELD inflater nullable<ZLIB:zstream>
+   FIELD lzw nullable<LZW:decoder>
+   FIELD early n
+   FIELD group n
+   FIELD count n
+   FIELD word n
+   FIELD held n
+   FIELD closing bool
+;STRUCTURE
+\ Each step answers the bytes used and made, and whether the filter ended.
+: PLAIN-STEP ( str str -- n n bool )
+   {: in:str out:str :} in STR:LEN out STR:LEN min {: n:n :}
+   in STR:DATA out STR:DATA n BYTE-COPY n n in STR:LEN 0= ;
+: PUT ( n str n -- ) {: byte:n out:str at:n :} byte >U8 out STR:DATA at + c! ;
+: NIBBLE ( ^stage n str n -- n )
+   {: s:^ digit:n out:str made:n :}
+   s STAGE-COUNT @ 0= if digit s STAGE-GROUP ! 1 s STAGE-COUNT ! made exit then
+   s STAGE-GROUP @ 16 * digit + out made PUT 0 s STAGE-COUNT ! made 1+ ;
+: HEX-STEP ( ^stage str str -- n n bool )
+   {: s:^ in:str out:str :}
+   0 0 begin {: at:n made:n :}
+      at in STR:LEN = made out STR:LEN = or if at made false exit then
+      in at AT {: ch:n :} at 1+
+      ch 62 = if s STAGE-COUNT @ 0<> if s 0 out made NIBBLE else made then true exit then
+      ch SPACE? if made else s ch HEX-VALUE out made NIBBLE then
+   again ;
+: HOLD ( ^stage n n -- )
+   {: s:^ word:n count:n :} word $FFFFFFFF > if E-SYNTAX throw then
+   word s STAGE-WORD ! count s STAGE-HELD ! 0 s STAGE-GROUP ! 0 s STAGE-COUNT ! ;
+: B85-DIGIT ( ^stage n -- )
+   {: s:^ digit:n :} digit 0< digit 84 > or if E-SYNTAX throw then
+   s STAGE-GROUP @ 85 * digit + s STAGE-GROUP ! 1 s STAGE-COUNT +!
+   s STAGE-COUNT @ 5 = if s s STAGE-GROUP @ 4 HOLD then ;
+\ A last group of n digits spells n-1 bytes, as if u filled it.
+: B85-CLOSE ( ^stage -- )
+   {: s:^ :} true s STAGE-CLOSING ! s STAGE-COUNT @ {: n:n :}
+   n 0= if exit then n 1 = if E-SYNTAX throw then
+   s STAGE-GROUP @ 5 n ?do 85 * 84 + loop s swap n 1- HOLD ;
+: B85-BYTE ( ^stage n -- )
+   {: s:^ ch:n :}
+   ch SPACE? if exit then
+   ch 126 = if s B85-CLOSE exit then
+   ch 122 = if s STAGE-COUNT @ 0<> if E-SYNTAX throw then s 0 4 HOLD exit then
+   s ch 33 - B85-DIGIT ;
+: RELEASE-BYTE ( ^stage str n -- )
+   {: s:^ out:str made:n :} s STAGE-WORD @ {: word:n :}
+   word 24 rshift out made PUT word $FFFFFF and 8 lshift s STAGE-WORD ! -1 s STAGE-HELD +! ;
+: B85-STEP ( ^stage str str -- n n bool )
+   {: s:^ in:str out:str :}
+   0 0 begin {: at:n made:n :}
+      s STAGE-HELD @ 0<> if
+         made out STR:LEN = if at made false exit then s out made RELEASE-BYTE at made 1+
+      else at in STR:LEN = if at made false exit then
+         in at AT {: ch:n :}
+         s STAGE-CLOSING @ ch SPACE? 0= and if ch 62 <> if E-SYNTAX throw then at 1+ made true exit then
+         s ch B85-BYTE at 1+ made
+      then
+   again ;
+\ COUNT is what is left of a run: above 0 bytes to copy, below 0 times to
+\ repeat GROUP, which is -1 until read.
+: RUN-LENGTH ( ^stage n -- )
+   {: s:^ ch:n :} ch 128 < if ch 1+ else -1 s STAGE-GROUP ! ch 257 - then s STAGE-COUNT ! ;
+: RUN-BYTES ( ^stage str str -- n n )
+   {: s:^ in:str out:str :} s STAGE-COUNT @ {: count:n :}
+   count 0 > if
+      count in STR:LEN min out STR:LEN min {: n:n :}
+      in STR:DATA out STR:DATA n BYTE-COPY count n - s STAGE-COUNT ! n n exit then
+   s STAGE-GROUP @ 0< if in STR:LEN 0= if 0 0 else in 0 AT s STAGE-GROUP ! 1 0 then exit then
+   count negate out STR:LEN min {: n:n :}
+   s STAGE-GROUP @ >U8 out STR:DATA n SPAN:MAKE SPAN:FILL count n + s STAGE-COUNT ! 0 n ;
+: REST ( str n -- str ) {: s:str at:n :} s at s STR:LEN at - STR:SLICE ;
+: RUN-STEP ( ^stage str str -- n n bool )
+   {: s:^ in:str out:str :}
+   0 0 begin {: at:n made:n :}
+      s STAGE-COUNT @ 0= if
+         at in STR:LEN = if at made false exit then
+         in at AT {: ch:n :} at 1+ made ch 128 = if true exit then
+         s ch RUN-LENGTH
+      else s in at REST out made REST RUN-BYTES {: used:n n:n :}
+         used n + 0= if at made false exit then at used + made n +
+      then
+   again ;
+: BAD-DATA ( ^stage -- ) STAGE-FILTER @ 1 = if ZLIB:E-DATA throw else E-SYNTAX throw then ;
+: INFLATE-STEP ( ^stage str str -- n n bool )
+   {: s:^ in:str out:str :} s STAGE-INFLATER @ MATCH nullable
+      some OF in out STR:DATA out STR:LEN SPAN:MAKE ZLIB:INFLATE-STEP ENDOF
+      none OF E-STREAM-FORM throw ENDOF ;MATCH ;
+: LZW-STEP ( ^stage str str -- n n bool )
+   {: s:^ in:str out:str :} s STAGE-LZW @ MATCH nullable
+      some OF {: lzw:^ :} [: lzw in out STR:DATA out STR:LEN SPAN:MAKE LZW:STEP ;] catch
+         dup LZW:E-DATA = if drop E-SYNTAX throw then dup 0<> if throw then drop ENDOF
+      none OF E-STREAM-FORM throw ENDOF ;MATCH ;
+: STEP ( ^stage str str -- n n bool )
+   {: s:^ in:str out:str :} s STAGE-FILTER @ {: id:n :}
+   id 1 = if s in out INFLATE-STEP exit then id 2 = if s in out HEX-STEP exit then
+   id 3 = if s in out B85-STEP exit then id 4 = if s in out RUN-STEP exit then
+   id 5 = if s in out LZW-STEP exit then in out PLAIN-STEP ;
+: END-MARK ( ^stage -- str )
+   {: s:^ :} s STAGE-FILTER @ {: id:n :}
+   id 2 = if s" >" exit then id 3 = if s STAGE-CLOSING @ if s" >" else s" ~>" then exit then
+   id 4 = s STAGE-COUNT @ 0= and if S\" \x80" else s" " then ;
+\ One step of a filter whose input has ENDED or stands in its window. An
+\ input that never held a byte is an empty stream, whatever the filter:
+\ qpdf writes a blank page's contents so.
+: RUN-STAGE ( ^stage bool str -- n )
+   {: s:^ ended:bool out:str :} s STAGE-POSITION @ {: at:n :}
+   s STAGE-WINDOW @ at s STAGE-SIZE @ at - 65536 min STR:SLICE {: in:str :}
+   ended in STR:LEN 0= and {: last:bool :}
+   last s STAGE-FED @ 0= and if true s STAGE-DONE ! 0 exit then
+   s last if s END-MARK else in then out STEP {: used:n made:n done:bool :}
+   last 0= if used s STAGE-POSITION +! then
+   used 0<> if true s STAGE-FED ! then
+   done if true s STAGE-DONE ! else used made + 0= if s BAD-DATA then then made ;
+public
+STRUCTURE stream-reader OPAQUE DERIVE addr
+   FIELD stages ^VEC:vector<stage>
+   FIELD level n
+;STRUCTURE
+private
+CAST: >STREAM-READER ( ^u8 -- ^stream-reader )
+: DROP-STREAM ( ^u8 -- )
+   >STREAM-READER STREAM-READER-STAGES @ {: ss:^ :}
+   ss VEC:COUNT 0 ?do ss i VEC:AT STAGE-INFLATER @ MATCH nullable
+      none OF ENDOF some OF ZLIB:INFLATE-CLOSE ENDOF ;MATCH loop ;
+: NEW-STAGES ( ^ARENA:arena -- ^VEC:vector<stage> ) ARENA:ALLOCATOR 0 [type] stage VEC:NEW ;
+: STAGE+ ( n ^VEC:vector<stage> -- )
+   {: id:n ss:^ :} ss VEC:PUSH {: s:^ :} id s STAGE-FILTER ! 1 s STAGE-EARLY ! ;
+\ The filters share their windows' bytes, so a long chain holds no more.
+: STAGE-OPEN ( ^stage n ^ARENA:arena -- )
+   {: s:^ room:n a:^ :}
+   room 0<> if a room ARENA:ALLOC >str s STAGE-WINDOW ! then
+   s STAGE-FILTER @ 1 = if ZLIB:INFLATE-FRAMED-OPEN NULLABLE:SOME s STAGE-INFLATER ! then
+   s STAGE-FILTER @ 5 = if s STAGE-EARLY @ a LZW:OPEN NULLABLE:SOME s STAGE-LZW ! then ;
+\ A pull decoder of RAW through the filters of SS, which are not yet open.
+: CHAIN ( str ^VEC:vector<stage> ^ARENA:arena -- ^stream-reader )
+   {: raw:str ss:^ a:^ :} ss VEC:COUNT 0= if 0 ss STAGE+ then
+   a [type] stream-reader width>n [: DROP-STREAM ;] ARENA:ALLOC-DISPOSE drop >STREAM-READER {: r:^ :}
+   ss r STREAM-READER-STAGES !
+   65536 ss VEC:COUNT / 16384 min 16 max {: room:n :}
+   ss VEC:COUNT 0 ?do ss i VEC:AT i 0= if 0 else room then a STAGE-OPEN loop
+   ss 0 VEC:AT {: s:^ :} raw s STAGE-WINDOW ! raw STR:LEN s STAGE-SIZE ! r ;
+\ A filter below the last fills the next one's window, which is empty.
+: FILL-NEXT ( ^stream-reader ^stage bool ^stage -- )
+   {: r:^ s:^ ended:bool next:^ :}
+   s ended next STAGE-WINDOW @ RUN-STAGE dup next STAGE-SIZE ! 0 next STAGE-POSITION !
+   0<> if 1 r STREAM-READER-LEVEL +! then ;
+public
+\ Pull at most the supplied room. Zero means the stream's end (for nonempty
+\ destination); a truncated stream refuses before it. The filter at LEVEL runs
+\ next: below it stands its input, above it the ones that wait for its bytes.
+: STREAM-READ ( ^stream-reader SPAN:span<u8> -- n )
+   SPAN:$ {: r:^ dst:str :} dst STR:LEN 0= if 0 exit then
+   r STREAM-READER-STAGES @ {: ss:^ :} ss VEC:COUNT 1- {: top:n :}
+   0 begin {: made:n :}
+      r STREAM-READER-LEVEL @ {: at:n :} ss at VEC:AT {: s:^ :}
+      at 0= if true else ss at 1- VEC:AT STAGE-DONE @ then {: ended:bool :}
+      s STAGE-DONE @ if
+         at top = if made exit then 1 r STREAM-READER-LEVEL +! made
+      else s STAGE-POSITION @ s STAGE-SIZE @ = ended 0= and if -1 r STREAM-READER-LEVEL +! made
+      else at top = if s ended dst made REST RUN-STAGE made + dup dst STR:LEN = if exit then
+      else r s ended ss at 1+ VEC:AT FILL-NEXT made then then then
+   again ;
+private
+: DECODE-TO ( fd str ^ARENA:arena -- )
+   {: file:fd data:str a:^ :} a NEW-STAGES {: ss:^ :} 1 ss STAGE+ data ss a CHAIN {: r:^ :}
+   a 16384 ARENA:ALLOC SPAN:MAKE {: buffer:SPAN:span<u8> :}
+   begin r buffer STREAM-READ dup 0<> while {: n:n :} TASK:PAUSE
+      file buffer n SPAN:TAKE SPAN:$ FD:WRITE-FULL repeat drop ;
+: DECODING ( str ^ARENA:arena ^ARENA:arena -- str )
+   {: data:str a:^ scratch:^ :} a [: data scratch DECODE-TO ;] SPOOL:MAP ;
 : OBJECT-SLOTS ( str n n ^ARENA:arena ^ARENA:arena -- ^object-stream )
    {: data:str count:n first:n a:^ scratch:^ :}
    first 0< first data STR:LEN >= or count 1 < or if E-SYNTAX throw then
@@ -772,7 +951,7 @@ STRUCTURE object-stream-fields OPAQUE DERIVE addr
    f OBJECT-STREAM-FIELDS-STREAM {: s:^ :}
    c ix s STREAM-FIELDS-LENGTH @ value RAW-RESOLVED UNSIGNED STREAM-DATA {: raw:str :}
    ix s STREAM-FIELDS-PARMS @ c value OBJECT-STREAM-PARMS
-   ix s STREAM-FIELDS-FILTER @ value FLATE? if raw a DECODING else raw then
+   ix s STREAM-FIELDS-FILTER @ value FLATE? if raw a scratch DECODING else raw then
    ix f OBJECT-STREAM-FIELDS-COUNT @ value RAW-RESOLVED UNSIGNED
    ix f OBJECT-STREAM-FIELDS-FIRST @ value RAW-RESOLVED UNSIGNED a scratch OBJECT-SLOTS ;
 : READ-OBJECT-STREAM ( ^index ^entry ^ARENA:arena -- ^object-stream )
@@ -1060,42 +1239,38 @@ private
    name s" /ASCII85Decode" NAME= if 3 exit then
    name s" /RunLengthDecode" NAME= if 4 exit then
    name s" /LZWDecode" NAME= if 5 exit then E-STREAM-FORM throw ;
-: CODEC? ( n -- bool ) dup 1 = swap 5 = or ;
-: STREAM-FILTER ( ^index str ^CURSOR:cursor -- n n )
-   {: ix:^ raw:str c:^ :}
-   raw STR:LEN 0= raw s" null" STR:= or if 0 0 exit then
+: FILTER+ ( ^index str ^CURSOR:cursor ^VEC:vector<stage> -- )
+   {: ix:^ raw:str c:^ ss:^ :}
+   raw STR:LEN 0= raw s" null" STR:= or if exit then
    raw c CURSOR:INIT c TEXT {: first:str :}
-   first s" [" STR:= if ix c ELEMENT FILTER-ID {: kind:n :}
-      ix c ELEMENT {: next:str :}
-      next s" ]" STR:= if kind CODEC? if 0 kind else kind 0 then
-      else next FILTER-ID {: codec:n :}
-         kind CODEC? codec CODEC? 0= or if E-STREAM-FORM throw then
-         c s" ]" EXPECT kind codec then
-   else first FILTER-ID dup CODEC? if 0 swap else 0 then then
+   first s" [" STR:= if
+      begin ix c ELEMENT dup s" ]" STR:= 0= while FILTER-ID ss STAGE+ repeat drop
+   else first FILTER-ID ss STAGE+ then
    c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then ;
-: DECODE-PARM ( str str ^index n ^n ^CURSOR:cursor -- )
-   {: key:str value:str ix:^ codec:n early:^ c:^ :}
+\ The filters that only spell bytes take no parameters.
+: DECODE-PARM ( str str ^index ^stage ^CURSOR:cursor -- )
+   {: key:str value:str ix:^ s:^ c:^ :}
    key s" /Predictor" NAME= if ix value c RESOLVED UNSIGNED 1 <> if E-STREAM-FORM throw then exit then
    key s" /EarlyChange" NAME= if
-      codec 5 <> if E-STREAM-FORM throw then
-      ix value c RESOLVED UNSIGNED dup 1 > if E-SYNTAX throw then early ! then ;
-\ Leaves the cursor at the codec's own dictionary of parameters, if it has one.
-: CODEC-PARMS? ( ^index str ^CURSOR:cursor n n -- bool )
-   {: ix:^ raw:str c:^ armor:n codec:n :}
-   raw STR:LEN 0= raw s" null" STR:= or if false exit then
+      s STAGE-FILTER @ 5 <> if E-STREAM-FORM throw then
+      ix value c RESOLVED UNSIGNED dup 1 > if E-SYNTAX throw then s STAGE-EARLY ! then ;
+: STAGE-PARMS ( ^index str ^stage ^ARENA:arena -- )
+   {: ix:^ raw:str s:^ a:^ :} raw s" null" STR:= if exit then
+   a CURSOR-IN {: c:^ :} a CURSOR-IN {: value:^ :} raw c CURSOR:INIT
+   s STAGE-FILTER @ dup 1 = swap 5 = or if c [: ix s value DECODE-PARM ;] DICT-EACH
+   else c s" <<" EXPECT c s" <<" VALUE-REST then
+   c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then ;
+\ An array gives each filter its own, null or a dictionary, and a filter past
+\ its end has none; a dictionary alone is a sole filter's.
+: PARMS+ ( ^index str ^CURSOR:cursor ^VEC:vector<stage> ^ARENA:arena -- )
+   {: ix:^ raw:str c:^ ss:^ a:^ :}
+   raw STR:LEN 0= raw s" null" STR:= or if exit then
    raw c CURSOR:INIT c TEXT s" [" STR:= 0= if
-      armor 0<> if E-STREAM-FORM throw then c 0 CURSOR:SEEK true exit then
-   armor 0<> if ix c ELEMENT s" null" STR:= 0= if E-SYNTAX throw then then
-   codec 0<> armor 0= or if ix c ELEMENT else s" null" then {: dict:str :}
-   dict s" null" STR:= 0= {: given:bool :} given codec 0= and if E-STREAM-FORM throw then
-   c s" ]" EXPECT c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then
-   given if dict c CURSOR:INIT then given ;
-: STREAM-PARMS ( ^index str ^CURSOR:cursor n n ^ARENA:arena -- n )
-   {: ix:^ raw:str c:^ armor:n codec:n a:^ :}
-   ix raw c armor codec CODEC-PARMS? 0= if 1 exit then
-   a ARENA:ALLOCATOR [type] n ALLOC:NEW {: early:^ :} 1 early ! a CURSOR-IN {: value:^ :}
-   c [: ix codec early value DECODE-PARM ;] DICT-EACH
-   c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then early @ ;
+      ss VEC:COUNT 1 <> if E-STREAM-FORM throw then ix raw ss 0 VEC:AT a STAGE-PARMS exit then
+   0 begin {: at:n :} ix c ELEMENT {: dict:str :} dict s" ]" STR:= 0= while
+      at ss VEC:COUNT >= if E-STREAM-FORM throw then
+      ix dict ss at VEC:AT a STAGE-PARMS at 1+
+   repeat c TOKEN drop STR:LEN 0<> if E-STREAM-FORM throw then ;
 : RAW-EACH ( str [ str -- ] -- n )
    {: raw:str sink :}
    0 begin dup raw STR:LEN < while {: at:n :} TASK:PAUSE
@@ -1119,159 +1294,18 @@ public
 : ENCODED-STREAM ( ^index reference -- str str str )
    {: ix:^ ref:reference :} ARENA:NEW {: a:^ :}
    [: ix ref a STREAM-SOURCE ;] [: a ARENA:RELEASE ;] finally ;
-private
-STRUCTURE armor-reader OPAQUE DERIVE addr
-   FIELD raw str
-   FIELD position n
-   FIELD kind n
-   FIELD done bool
-   FIELD group ^u8
-   FIELD pending ^u8
-   FIELD available n
-   FIELD pending-at n
-;STRUCTURE
-: ARMOR-NEW ( str n ^ARENA:arena -- ^armor-reader )
-   {: raw:str kind:n a:^ :} a ARENA:ALLOCATOR [type] armor-reader ALLOC:NEW {: r:^ :}
-   raw r ARMOR-READER-RAW ! kind r ARMOR-READER-KIND !
-   a 5 ARENA:ALLOC drop r ARMOR-READER-GROUP ! a 128 ARENA:ALLOC drop r ARMOR-READER-PENDING ! r ;
-: ARMOR-BYTE ( ^armor-reader -- n )
-   {: r:^ :} r ARMOR-READER-POSITION @ {: at:n :} r ARMOR-READER-RAW @ {: raw:str :}
-   at raw STR:LEN >= if E-SYNTAX throw then at 1+ r ARMOR-READER-POSITION !
-   raw STR:DATA at + c@ ;
-: ARMOR-NONSPACE ( ^armor-reader -- n )
-   {: r:^ :} begin r ARMOR-BYTE dup SPACE? while drop repeat ;
-: ARMOR-END ( ^armor-reader -- )
-   {: r:^ :} r ARMOR-READER-RAW @ {: raw:str :}
-   raw STR:LEN r ARMOR-READER-POSITION @ ?do raw STR:DATA i + c@ SPACE? 0= if E-SYNTAX throw then loop
-   raw STR:LEN r ARMOR-READER-POSITION ! true r ARMOR-READER-DONE ! ;
-: HEX-GROUP ( ^armor-reader -- n )
-   {: r:^ :} r ARMOR-NONSPACE {: hi:n :}
-   hi 62 = if r ARMOR-END 0 exit then hi HEX? 0= if E-SYNTAX throw then
-   r ARMOR-NONSPACE {: lo:n :} hi HEX-VALUE 4 lshift
-   lo 62 = if r ARMOR-END else lo HEX? 0= if E-SYNTAX throw then lo HEX-VALUE or then
-   >U8 r ARMOR-READER-PENDING @ c! 1 ;
-: B85-DECODE ( ^armor-reader n -- n )
-   {: r:^ n:n :}
-   [: r ARMOR-READER-GROUP @ n >str r ARMOR-READER-PENDING @ 4 SPAN:MAKE BASE85:DECODE ;] catch
-   dup BASE85:E-FIRST <= over BASE85:E-LAST >= and if drop E-SYNTAX throw then dup 0<> if throw then drop ;
-: B85-GROUP ( ^armor-reader -- n )
-   {: r:^ :} 0 begin {: n:n :} r ARMOR-NONSPACE {: ch:n :}
-      ch 126 = if r ARMOR-BYTE 62 <> if E-SYNTAX throw then r ARMOR-END
-         n 0= if 0 exit then n 1 = if E-SYNTAX throw then
-         r n B85-DECODE exit then
-      ch 122 = if n 0<> if E-SYNTAX throw then
-         0 >U8 r ARMOR-READER-PENDING @ 4 SPAN:MAKE SPAN:FILL 4 exit then
-      ch 33 < ch 117 > or if E-SYNTAX throw then
-      ch >U8 r ARMOR-READER-GROUP @ n + c!
-      n 1+ dup 5 = if drop r 5 B85-DECODE exit then
-   again ;
-: RLE-GROUP ( ^armor-reader -- n )
-   {: r:^ :} r ARMOR-BYTE {: count:n :}
-   count 128 = if r ARMOR-READER-POSITION @ r ARMOR-READER-RAW @ STR:LEN <> if E-SYNTAX throw then
-      true r ARMOR-READER-DONE ! 0 exit then
-   count 128 < if count 1+ {: n:n :}
-      n 0 ?do r ARMOR-BYTE >U8 r ARMOR-READER-PENDING @ i + c! loop n
-   else 257 count - {: n:n :} r ARMOR-BYTE >U8 r ARMOR-READER-PENDING @ n SPAN:MAKE SPAN:FILL n then ;
-: ARMOR-READY? ( ^armor-reader -- bool )
-   {: r:^ :} r ARMOR-READER-PENDING-AT @ r ARMOR-READER-AVAILABLE @ < if true exit then
-   r ARMOR-READER-DONE @ if false exit then
-   r ARMOR-READER-KIND @ case
-      2 of r HEX-GROUP endof 3 of r B85-GROUP endof 4 of r RLE-GROUP endof E-STREAM-FORM throw
-   endcase dup r ARMOR-READER-AVAILABLE ! 0 r ARMOR-READER-PENDING-AT ! 0<> ;
-: ARMOR-READ ( ^armor-reader str -- n )
-   {: r:^ dst:str :} 0 begin dup dst STR:LEN < while {: made:n :}
-      r ARMOR-READY? 0= if made exit then
-      r ARMOR-READER-AVAILABLE @ r ARMOR-READER-PENDING-AT @ - dst STR:LEN made - min {: n:n :}
-      r ARMOR-READER-PENDING @ r ARMOR-READER-PENDING-AT @ + dst STR:DATA made + n BYTE-COPY
-      n r ARMOR-READER-PENDING-AT +! made n +
-   repeat ;
-public
-STRUCTURE stream-reader OPAQUE DERIVE addr
-   FIELD raw str
-   FIELD position n
-   FIELD inflater nullable<ZLIB:zstream>
-   FIELD lzw nullable<LZW:decoder>
-   FIELD codec n
-   FIELD armor nullable<armor-reader>
-   FIELD input str
-   FIELD input-at n
-   FIELD input-size n
-   FIELD done bool
-;STRUCTURE
-private
-CAST: >STREAM-READER ( ^u8 -- ^stream-reader )
-: DROP-STREAM ( ^u8 -- )
-   >STREAM-READER STREAM-READER-INFLATER @ MATCH nullable
-      none OF ENDOF some OF ZLIB:INFLATE-CLOSE ENDOF ;MATCH ;
 public
 \ Borrow encoded source and open one independent pull decoder. The owner
 \ releases the libz state even on refusal; raw streams need no decoder.
 : STREAM-OPEN ( ^index str str str ^ARENA:arena -- ^stream-reader )
    {: ix:^ raw:str filter:str parms:str a:^ :}
-   a CURSOR-IN {: c:^ :} ix filter c STREAM-FILTER {: armor:n codec:n :}
-   ix parms c armor codec a STREAM-PARMS {: early:n :}
-   a [type] stream-reader width>n [: DROP-STREAM ;] ARENA:ALLOC-DISPOSE drop >STREAM-READER {: reader:^ :}
-   raw reader STREAM-READER-RAW !
-   codec reader STREAM-READER-CODEC !
-   armor 0<> if raw armor a ARMOR-NEW NULLABLE:SOME reader STREAM-READER-ARMOR !
-      codec 0<> if a 16384 ARENA:ALLOC >str reader STREAM-READER-INPUT ! then then
-   codec 1 = if ZLIB:INFLATE-FRAMED-OPEN NULLABLE:SOME reader STREAM-READER-INFLATER ! then
-   codec 5 = if early a LZW:OPEN NULLABLE:SOME reader STREAM-READER-LZW ! then reader ;
-private
-: COMPRESSED? ( ^stream-reader -- bool )
-   STREAM-READER-CODEC @ 0<> ;
-: BAD-COMPRESSED ( ^stream-reader -- )
-   STREAM-READER-CODEC @ 5 <> if ZLIB:E-DATA throw else E-SYNTAX throw then ;
-: COMPRESSED-STEP ( ^stream-reader str SPAN:span<u8> -- n n bool )
-   {: r:^ input:str dst:SPAN:span<u8> :}
-   r STREAM-READER-LZW @ MATCH nullable
-      some OF {: lzw:^ :} [: lzw input dst LZW:STEP ;] catch dup LZW:E-DATA = if drop E-SYNTAX throw then dup 0<> if throw then drop ENDOF
-      none OF r STREAM-READER-INFLATER @ MATCH nullable some OF input dst ZLIB:INFLATE-STEP ENDOF none OF E-STREAM-FORM throw ENDOF ;MATCH ENDOF
-   ;MATCH ;
-: ARMORED-COMPRESSED ( ^stream-reader str ^armor-reader -- n )
-   {: r:^ dst:str armor:^ :} r STREAM-READER-INPUT @ {: input:str :}
-   0 begin dup dst STR:LEN < while {: made:n :}
-      r STREAM-READER-INPUT-AT @ r STREAM-READER-INPUT-SIZE @ = if
-         armor input ARMOR-READ r STREAM-READER-INPUT-SIZE ! 0 r STREAM-READER-INPUT-AT ! then
-      r STREAM-READER-INPUT-AT @ {: at:n :}
-      r input at r STREAM-READER-INPUT-SIZE @ at - STR:SLICE
-      dst STR:DATA made + dst STR:LEN made - SPAN:MAKE COMPRESSED-STEP
-      {: used:n count:n done:bool :} used r STREAM-READER-INPUT-AT +!
-      done if r STREAM-READER-INPUT-AT @ r STREAM-READER-INPUT-SIZE @ <> if r BAD-COMPRESSED then
-         armor input 0 1 STR:SLICE ARMOR-READ 0<> if r BAD-COMPRESSED then
-         true r STREAM-READER-DONE ! made count + exit then
-      used count + 0= if r BAD-COMPRESSED then made count +
-   repeat ;
-: COMPRESSED-READ ( ^stream-reader str -- n )
-   {: reader:^ dst:str :} reader STREAM-READER-RAW @ {: raw:str :}
-   0 begin dup dst STR:LEN < while {: count:n :}
-      reader STREAM-READER-POSITION @ {: at:n :}
-      reader raw at raw STR:LEN at - 65536 min STR:SLICE
-      dst STR:DATA count + dst STR:LEN count - SPAN:MAKE COMPRESSED-STEP {: used:n made:n done:bool :}
-      used reader STREAM-READER-POSITION +!
-      done if reader STREAM-READER-POSITION @ raw STR:LEN <> if reader BAD-COMPRESSED then
-         true reader STREAM-READER-DONE ! count made + exit then
-      used made + 0= if reader BAD-COMPRESSED then count made +
-   repeat ;
-public
-\ Pull at most the supplied room. Zero means clean end (for nonempty
-\ destination); a truncated or trailing encoded stream refuses before EOF.
-: STREAM-READ ( ^stream-reader SPAN:span<u8> -- n )
-   SPAN:$ {: reader:^ dst:str :}
-   reader STREAM-READER-DONE @ if 0 exit then
-   reader COMPRESSED? if reader STREAM-READER-ARMOR @ MATCH nullable
-      none OF reader dst COMPRESSED-READ ENDOF some OF reader dst rot ARMORED-COMPRESSED ENDOF
-   ;MATCH exit then
-   reader STREAM-READER-ARMOR @ MATCH nullable
-      some OF dst ARMOR-READ exit ENDOF none OF ENDOF ;MATCH
-   reader STREAM-READER-RAW @ {: raw:str :} reader STREAM-READER-POSITION @ {: at:n :}
-   raw STR:LEN at - dst STR:LEN min {: count:n :}
-   raw STR:DATA at + dst STR:DATA count BYTE-COPY count reader STREAM-READER-POSITION +! count ;
+   a CURSOR-IN {: c:^ :} a NEW-STAGES {: ss:^ :}
+   ix filter c ss FILTER+ ix parms c ss a PARMS+ raw ss a CHAIN ;
 private
 : DECODE-IN ( ^index str str str [ str -- ] ^ARENA:arena -- n )
    {: ix:^ raw:str filter:str parms:str sink a:^ :}
    ix raw filter parms a STREAM-OPEN {: r:^ :}
-   r COMPRESSED? 0= if r STREAM-READER-ARMOR @ MATCH nullable none OF raw sink RAW-EACH exit ENDOF some OF drop ENDOF ;MATCH then
+   r STREAM-READER-STAGES @ 0 VEC:AT STAGE-FILTER @ 0= if raw sink RAW-EACH exit then
    a 16384 ARENA:ALLOC SPAN:MAKE {: buffer:SPAN:span<u8> :}
    0 begin r buffer STREAM-READ dup 0<> while {: n:n :} TASK:PAUSE
       buffer n SPAN:TAKE SPAN:$ sink execute n +

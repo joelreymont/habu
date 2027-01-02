@@ -70,8 +70,12 @@ CAST: >READER ( ^u8 -- ^reader )
    {: ix:^ dict:str key:str default:n c:^ :}
    ix dict key c PDF:MEMBER {: raw:str :}
    raw STR:LEN 0= if default else ix raw c PDF:RESOLVE c PDF:VALUE PDF:UNSIGNED then ;
-: STREAM-PARMS ( ^PDF:index str str ^CURSOR:cursor -- str )
-   {: ix:^ dict:str filter:str c:^ :}
+: LAST-PARMS ( n str ^ARENA:arena -- str )
+   {: count:n dict:str a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   s" [" out VEC:APPEND count 1- 0 ?do s" null " out VEC:APPEND loop
+   dict out VEC:APPEND s" ]" out VEC:APPEND out VEC:BYTES ;
+: STREAM-PARMS ( ^PDF:index str str ^CURSOR:cursor ^ARENA:arena -- str )
+   {: ix:^ dict:str filter:str c:^ a:^ :}
    dict STR:LEN 0= if s" " exit then
    ix dict s" /EarlyChange" c PDF:MEMBER STR:LEN 0= if s" " exit then
    ix filter c FILTER-COUNT {: count:n codec:n :}
@@ -79,7 +83,7 @@ CAST: >READER ( ^u8 -- ^reader )
    ix dict s" /EarlyChange" 1 c PARAM {: early:n :}
    early 1 > if PDF:E-SYNTAX throw then
    early 1 = if s" " exit then
-   count 1 = if s" << /EarlyChange 0 >>" else s" [null << /EarlyChange 0 >>]" then ;
+   count s" << /EarlyChange 0 >>" a LAST-PARMS ;
 public
 \ Image width and sample layout are authoritative. A declared predictor must
 \ describe the same dimensions; no reinterpretation of mismatched rows.
@@ -99,7 +103,7 @@ public
    then
    a [type] reader width>n [: DISPOSE ;] ARENA:ALLOC-DISPOSE drop >READER {: r:^ :}
    OPTION:NONE r READER-FILE !
-   ix raw filter ix dict filter c STREAM-PARMS a PDF:STREAM-OPEN r READER-SOURCE !
+   ix raw filter ix dict filter c a STREAM-PARMS a PDF:STREAM-OPEN r READER-SOURCE !
    predictor r READER-PREDICTOR !
    predictor 1 <> if
       columns colors * bits * 7 + 8 / {: bytes:n :}

@@ -50,7 +50,13 @@ private
    a true PDF-FIXTURE:COMPRESSED-DOCUMENT VEC:BYTES {: hybrid:str :}
    s" the supplement's /Size below its row" hybrid s" /Size 7" s" /Size 4" a EDITED a SUPPLEMENT
    s" the supplement's own /Prev" hybrid s" /Info 4 0 R" s" /Prev 9    " a EDITED a SUPPLEMENT ;
+\ qpdf writes a blank page's contents as no byte at all.
+: EMPTIES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" an empty /FlateDecode stream"
+   S\" << /Type /Catalog /Pages 2 0 R >>~<< /Type /Pages /Count 1 /Kids [3 0 R] >>~<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents [4 0 R 5 0 R] >>~<< /Length 3 >>\nstream\n1 w\nendstream~<< /Filter /FlateDecode /Length 0 >>\nstream\n\nendstream"
+   6 a PDF-FIXTURE:WRITTEN S\" [0 0 200 200]:1 w\n;" a READS ;
 : RUN ( -- )
-   ARENA:NEW {: a:^ :} [: a SIZES ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
+   ARENA:NEW {: a:^ :} [: a SIZES a EMPTIES ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
 RUN
 ;package
