@@ -479,7 +479,8 @@ $F constant NIBBLE
    hex MEMORY-ORDER PRINT, ;
 
 \ The dump: HEAD$ from the label, the signal, the registers, rip and the three
-\ code lines, then, from the raise label, FAULT-DIE, with the restorer label.
+\ code lines and KEEP-CODE,, then, from the raise label, FAULT-DIE, with the
+\ restorer label.
 : DUMP, ( label label label label -- ) {: head:label hex:label rest:label raise:label :}
    X64ASM:RDI STDERR IMM64,  X64ASM:RSI head X64CODE:MOVABS,  X64ASM:RDX HEAD$ STR:LEN IMM64,  OS-WRITE,
    X64ASM:RAX SIG-REG X64CODE:ASM-SINK X64ASM:ENC-MOV-RR  hex VALUE-ORDER PRINT,
@@ -488,6 +489,7 @@ $F constant NIBBLE
    loop
    RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM  hex VALUE-ORDER PRINT,
    CELL negate hex CODE-LINE,  0 hex CODE-LINE,  CELL hex CODE-LINE,
+   KEEP-CODE,
    raise X64CODE:LBL,
    rest FAULT-DIE, ;
 

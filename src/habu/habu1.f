@@ -2804,7 +2804,8 @@ public
 \ Linux: x9 = x11 shared anonymous RX bytes at x0 by flags x3, x10 = a RW view;
 \ x11, the region's length, is the caller's and survives. A failure unmaps
 \ what it mapped and jumps to fail. A core leaves both views out, since writing
-\ one fills every page of a shared mapping; mremap's copy keeps the mark.
+\ one fills every page of a shared mapping, but for the code crash.f
+\ C-CRASH-KEEP-CODE marks; mremap's copy keeps the mark.
 \ madvise is syscall 233. Clobbers x0-x5, x8, x16.
 : REGION-PAIR ( label -- ) {: fail:label :}
    LBL LBL {: unview:label done:label :}

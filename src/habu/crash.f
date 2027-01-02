@@ -937,6 +937,21 @@ public
    10 SP $10 STRW, ;
 
 private
+17 constant DODUMP           \ MADV_DODUMP, include/uapi/asm-generic/mman-common.h
+
+\ Linux: a core takes in the code compiled so far, which the boot marks to be
+\ left out with the rest of its region (src/habu/habu1.f REGION-PAIR). It ends
+\ at the interrupted code pointer, which lies outside the region where C code
+\ was running. It comes before the re-raise a nested fault goes to, so a fault
+\ here cannot come back to it. madvise is syscall 233.
+: C-CRASH-KEEP-CODE ( -- )
+   LBL {: none:label :}
+   1 21 LINUX-MCTX-X0-OFF CP 8 * + LDR,
+   0 DATA-VA START-CELL + LIT64,  0 0 0 LDR,  1 0 CMP,  C-CC none BCOND,
+   10 DATA-VA END-CELL + LIT64,  10 10 0 LDR,  1 10 CMP,  C-CS none BCOND,
+   1 1 0 SUB,  2 DODUMP MOVZ,  233 SYS,
+   none LBL, ;
+
 \ The end of a reported crash: the process dies by the signal itself, so the
 \ parent sees it and a core (when RLIMIT_CORE allows) shows the faulting
 \ context. x27 = the signal; on macOS x24 = the trampoline's infostyle and x5
@@ -995,6 +1010,7 @@ public
       C-CRASH-PC-4
       C-CRASH-PC0
       C-CRASH-PC+4
+      HB-TARGET-LINUX? IF C-CRASH-KEEP-CODE THEN
       C-CRASH-RERAISE
    end LBL,
    LHDR A64ICODE:LABEL@  CRH CRHL @ >str A64ICODE:DATA-AFTER

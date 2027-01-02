@@ -173,6 +173,20 @@ $10 constant SI-ADDR                    \ siginfo_t._sifields._sigfault.si_addr
 \ `ret` enters the restorer, rt_sigreturn.
 : FAULT-RESUME, ( -- ) RET, ;
 
+17 constant DODUMP           \ MADV_DODUMP, include/uapi/asm-generic/mman-common.h
+
+\ A core takes in the code compiled so far, as crash.f C-CRASH-KEEP-CODE says.
+\ madvise is syscall 28. It clobbers rax rcx rdx rdi rsi r11.
+: KEEP-CODE, ( -- )
+   X64CODE:LBL {: none:label :}
+   RSI UC-REG ENGINE-GPR:X64-CP >R64 UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RDI FIXED-LAYOUT:DATA-VA IMM64,
+   RSI RDI END-CELL MEM-OFF ASM-SINK ENC-CMP-RM  C-AE none JCC,
+   RDI RDI START-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RSI RDI ASM-SINK ENC-SUB-RR  C-B none JCC,
+   RDX DODUMP IMM64,  28 SYS,
+   none X64CODE:LBL, ;
+
 \ Die by the signal itself, as crash.f C-CRASH-RERAISE does: SIG_DFL for it,
 \ tgkill to this thread, where it stays pending while its handler runs, and
 \ rt_sigreturn, which restores the interrupted context and mask, so it is

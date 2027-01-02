@@ -49,8 +49,8 @@ public
 \ r8 = rsi bytes shared anonymous RX at rdi by `flags`, rdi = their RW alias;
 \ a failure unmaps what it mapped, jumps to `bad`. Keeps rsi, in r9 past the
 \ mmap, at `bad` too. A core leaves both views out, since writing one fills
-\ every page of a shared mapping; mremap's copy keeps the mark. madvise is
-\ syscall 28. Clobbers rax, rcx, rdx, r9-r11.
+\ every page of a shared mapping, but for the code fault-frame.f KEEP-CODE,
+\ marks; mremap's copy keeps the mark. madvise is syscall 28. Clobbers rax, rcx, rdx, r9-r11.
 : REGION-PAIR, ( n label -- ) {: flags:n bad:label :}
    X64CODE:LBL X64CODE:LBL {: unview:label done:label :}
    RDX PROT-RX IMM64,  R10 flags IMM64,  R8 -1 IMM64,  R9 ZERO-REG,

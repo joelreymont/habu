@@ -78,6 +78,9 @@ UC-GREGS 16 CELL * + constant UC-RIP
 : FAULT-RESUME, ( -- )
    FRAME-POP,  RAX -1 IMM64,  RET, ;
 
+\ What a dump of a Windows process holds is its writer's choice.
+: KEEP-CODE, ( -- ) ;
+
 \ Pass the exception on: the process ends with its code unless a later
 \ handler takes it. No restorer: the label is unused.
 : FAULT-DIE, ( label -- )
