@@ -81,6 +81,7 @@ private
    CHECKER WASM s" src/arch/wasm/profile.f" FILE
    CHECKER WASM s" src/os/wasm/layout.f" FILE
    CHECKER COMMON s" src/habu/layout.f" FILE
+   CHECKER COMMON s" src/core/srcloc.f" FILE
    CHECKER COMMON s" src/habu/code.f" FILE
    CHECKER COMMON s" src/habu/fnv.f" FILE
    CHECKER COMMON s" src/core/rejection.f" FILE
@@ -95,6 +96,7 @@ private
    CHECKER COMMON s" src/core/checker-decl.f" FILE
    CHECKER COMMON s" src/core/code-space.f" FILE
    CHECKER COMMON s" src/core/checker.f" FILE
+   CHECKER COMMON s" src/core/srcloc/late.f" FILE
    CHECKER COMMON s" src/core/type-schema.f" FILE
    CHECKER COMMON s" src/core/roles.f" FILE
    CHECKER COMMON s" src/core/bytes.f" FILE

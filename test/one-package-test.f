@@ -663,7 +663,6 @@ private
    s" src/core/checker.f" s" CHECKER-RESOLVE" each execute
    s" src/core/checker.f" s" CHECKER-QUOT-FRESH" each execute
    s" src/core/checker.f" s" CHECKER-RESYNC" each execute
-   s" src/core/checker.f" s" SRCLOC" each execute
    s" src/core/checker.f" s" XREF" each execute
    s" src/core/checker.f" s" CHECKER-OVERLAY" each execute
    s" src/core/checker.f" s" CHECKER-TAPE" each execute
@@ -675,7 +674,6 @@ private
    s" src/habu/layout.f" s" DKIND" each execute
    s" src/habu/layout.f" s" BREAKPOINT" each execute
    s" src/habu/layout.f" s" EVAL-FRAME" each execute
-   s" src/habu/layout.f" s" SRCLOC" each execute
    s" src/habu/layout.f" s" HIDX" each execute
    s" src/habu/layout.f" s" REGION-ALIAS" each execute
    s" src/habu/layout.f" s" SIGNAL-ABI" each execute
