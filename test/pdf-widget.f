@@ -191,8 +191,18 @@ TYPED-VARIABLE CONFIG PROP:config
    bytes s" /Helvetica" s" /Arial-Reg" PDF-FIXTURE:RENAME
    bytes a PICTURE a APPEARANCE a PICTURE T$=
    s" ArialMT" a WRITTEN a PICTURE s" Helvetica" a WRITTEN a PICTURE T$= ;
+: APPEARANCE-TAGS ( ^ARENA:arena -- )
+   {: a:^ :} a APPEARANCE {: bytes:str :}
+   bytes s" /Type /XObject /Subtype /Form" s"                              " PDF-FIXTURE:RENAME
+   bytes a PICTURE a APPEARANCE a PICTURE T$=
+   a APPEARANCE {: wrong:str :}
+   wrong s" /Subtype /Form" s" /Subtype /Font" PDF-FIXTURE:RENAME
+   [: wrong a PICTURE drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   a APPEARANCE {: wrong-type:str :}
+   wrong-type s" /Type /XObject" s" /Type /XObjecX" PDF-FIXTURE:RENAME
+   [: wrong-type a PICTURE drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} [: a UNHELD-FONT ;] T-CASE a GENERATED-CASES a STYLE-CASES
+   {: a:^ :} [: a UNHELD-FONT ;] T-CASE a GENERATED-CASES a STYLE-CASES a APPEARANCE-TAGS
    s" BT /F1 25 Tf 60 80 Td (A) Tj ET 0 0 1 1 re W n" s" "
    s" /F 4 /V (Not visible) /AP << /N 6 0 R >>"
    s" /Matrix [2 0 0 3 -20 -40] " s" 1 0 0 rg 10 20 100 100 re f 0 g BT /F1 22 Tf 20 45 Td (B) Tj ET" true a PDF-FIXTURE:WIDGET-DOCUMENT

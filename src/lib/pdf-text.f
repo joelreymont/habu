@@ -1330,7 +1330,12 @@ private
    page PAGE-STATE-OWNER @ a NEW {: parent:^ :}
    true parent PAGE-STATE-STRICT-PAINT ! page PAGE-STATE-SPACE @ parent PAGE-STATE-SPACE !
    page PAGE-STATE-KNOCKS @ parent PAGE-STATE-KNOCKS !
-   raw s" /Subtype" parent GET parent RESOLVED s" /Form" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
+   \ ISO 32000-1 12.5.5 defines a selected annotation appearance as a
+   \ form. Its role supplies omitted tags; conflicting tags still refuse.
+   raw s" /Subtype" parent GET parent RESOLVED
+   dup STR:LEN 0= over s" null" STR:= or swap s" /Form" PDF:NAME= or 0= if PDF:E-STREAM-FORM throw then
+   raw s" /Type" parent GET parent RESOLVED
+   dup STR:LEN 0= over s" null" STR:= or swap s" /XObject" PDF:NAME= or 0= if PDF:E-STREAM-FORM throw then
    raw s" /OC" parent REFUSE-MEMBER
    raw parent PAGE-STATE-CURSOR @ PDF:REF-OF {: ref:PDF:reference :}
    raw s" /BBox" parent GET parent BBOX {: bounds:box :}
