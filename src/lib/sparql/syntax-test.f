@@ -17,6 +17,7 @@ require src/lib/vector.f
 require src/lib/reason.f
 require src/lib/utf8-scalar.f
 require src/lib/fmt.f
+HB-TARGET-LINUX? [if] require src/lib/perf.f [then]
 
 package SPARQL
 package SYNTAX-TEST
@@ -2533,16 +2534,52 @@ REJECTIONS
       before out VEC:APPEND  i FMT:INT$ out VEC:APPEND  after out VEC:APPEND
    loop ;
 
-\ A BASE of n segments and a VALUES of n references, each the text and its
-\ number.
-: REFERENCES ( ^VEC:vector<u8> n str -- )
-   {: out n:n reference:str :}
-   s" BASE <http://h" out VEC:APPEND  out s" /a" n TIMES
-   s" /> ASK { VALUES ?x {" out VEC:APPEND
-   out n reference s" >" NUMBERS  s"  } }" out VEC:APPEND ;
+: OPEN-VALUES ( ^VEC:vector<u8> -- )
+   {: out :} s"  ASK { VALUES ?x {" out VEC:APPEND ;
 
-: UP-REFERENCES ( ^VEC:vector<u8> n -- ) s"  <../x" REFERENCES ;
-: INNER-REFERENCES ( ^VEC:vector<u8> n -- ) s"  <a/../../x" REFERENCES ;
+: CLOSE-VALUES ( ^VEC:vector<u8> -- )
+   {: out :} s"  } }" out VEC:APPEND ;
+
+\ NUMBERS's texts as a VALUES block's terms.
+: VALUES-TERMS ( ^VEC:vector<u8> n str str -- )
+   {: out n:n before:str after:str :}
+   out OPEN-VALUES  out n before after NUMBERS  out CLOSE-VALUES ;
+
+\ The declaration, of an IRI of n segments.
+: DECLARE-LONG ( ^VEC:vector<u8> n str -- )
+   {: out n:n declare:str :}
+   declare out VEC:APPEND  s"  <http://h" out VEC:APPEND
+   out s" /a" n TIMES  s" />" out VEC:APPEND ;
+
+: UP-REFERENCES ( ^VEC:vector<u8> n -- )
+   2dup s" BASE" DECLARE-LONG  s"  <../x" s" >" VALUES-TERMS ;
+
+\ References up, then others to the same IRIs, whose own segments go up past
+\ them.
+: INNER-REFERENCES ( ^VEC:vector<u8> n -- )
+   {: out n:n :}
+   out n s" BASE" DECLARE-LONG  out OPEN-VALUES
+   out n s"  <../x" s" >" NUMBERS  out n s"  <a/../../x" s" >" NUMBERS
+   out CLOSE-VALUES ;
+
+\ References that keep the whole base and less of it in turn.
+: TURN-REFERENCES ( ^VEC:vector<u8> n -- )
+   2dup s" BASE" DECLARE-LONG  s"  <../x> <x" s" >" VALUES-TERMS ;
+
+: LONG-NAMES ( ^VEC:vector<u8> n -- )
+   2dup s" PREFIX p:" DECLARE-LONG  s"  p:x" s" " VALUES-TERMS ;
+
+\ One name of each of n prefixes.
+: MANY-PREFIXES ( ^VEC:vector<u8> n -- )
+   2dup s" BASE" DECLARE-LONG
+   2dup s"  PREFIX p" s" : <i/>" NUMBERS  s"  p" s" :x" VALUES-TERMS ;
+
+\ Names of a prefix whose own text is as long as the base.
+: LONG-RESTS ( ^VEC:vector<u8> n -- )
+   {: out n:n :}
+   out n s" BASE" DECLARE-LONG
+   s"  PREFIX p: <" out VEC:APPEND  out s" b/" n TIMES  s" >" out VEC:APPEND
+   out n s"  p:x" s" " VALUES-TERMS ;
 
 \ A BASE, then n more, each a segment longer than the one before it.
 : BASES ( ^VEC:vector<u8> n -- )
@@ -2557,19 +2594,35 @@ REJECTIONS
    s" BASE <" out VEC:APPEND  out s" s" n TIMES  s" ://h>" out VEC:APPEND
    out s"  BASE <//a>" n TIMES  s"  ASK { ?s ?p <x> }" out VEC:APPEND ;
 
-: PARSE-PEAK ( str ^ARENA:arena -- n )
-   dup >r PARSE-IN drop r> ARENA:PEAK ;
+\ The instructions the quotation takes, 0 on a host that counts none.
+HB-TARGET-LINUX? [if]
+: INSTRUCTIONS ( [ -- ] ^ARENA:arena -- n )
+   {: run arena:^ :}
+   [: arena run PERF:INSTRUCTIONS ;] catch {: code:n :}
+   code 0= if exit then
+   drop code PERF:E-PMU <> if code throw then
+   run execute 0 ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: INSTRUCTIONS ( [ -- ] ^ARENA:arena -- n ) drop execute 0 ;
+[then]
 
-: SHAPE-PEAK ( n [ ^VEC:vector<u8> n -- ] ^ARENA:arena -- n )
+\ The instructions and the arena bytes the parse of the shape of n takes.
+: SHAPE-COST ( n [ ^VEC:vector<u8> n -- ] ^ARENA:arena -- n n )
    {: n:n shape texts:^ :}
    texts ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
-   out n shape execute  out VEC:BYTES [: PARSE-PEAK ;] ARENA:WITH ;
+   out n shape execute
+   texts ARENA:NEW-IN {: arena:^ :}
+   [: out VEC:BYTES arena PARSE-IN drop ;] texts INSTRUCTIONS
+   arena ARENA:PEAK ;
 
-\ The shape of 5,000 takes at most ten times the memory of 500.
+\ The shape of 5,000 takes ten times the memory and the instructions of 500,
+\ give or take a fifth, as the arena and the terms' tables grow in steps.
 : GROWS-IN-LINE ( [ ^VEC:vector<u8> n -- ] -- )
    {: shape :}
-   500 shape [: SHAPE-PEAK ;] ARENA:WITH {: few:n :}
-   5000 shape [: SHAPE-PEAK ;] ARENA:WITH few 10 * <= TTRUE ;
+   500 shape [: SHAPE-COST ;] ARENA:WITH {: few:n small:n :}
+   5000 shape [: SHAPE-COST ;] ARENA:WITH {: many:n large:n :}
+   large small 12 * <= TTRUE  many few 12 * <= TTRUE ;
 
 \ The query of a VALUES of n ids.
 : IDS-QUERY ( ^VEC:vector<u8> n -- str )
@@ -2664,10 +2717,18 @@ REJECTIONS
 
 \ The parse takes what its caller gives it.
 : ROOM ( -- )
-   s" references up from a long BASE take memory in line with the query" T-LABEL
+   s" references up from a long BASE take memory and time in line with the query" T-LABEL
    [: UP-REFERENCES ;] GROWS-IN-LINE
-   s" and those whose own segments go up past them" T-LABEL
+   s" and others to the same IRIs, whose own segments go up past them" T-LABEL
    [: INNER-REFERENCES ;] GROWS-IN-LINE
+   s" and those that keep all of it and less in turn" T-LABEL
+   [: TURN-REFERENCES ;] GROWS-IN-LINE
+   s" and names of a prefix with a long IRI" T-LABEL
+   [: LONG-NAMES ;] GROWS-IN-LINE
+   s" and names of many prefixes on a long BASE" T-LABEL
+   [: MANY-PREFIXES ;] GROWS-IN-LINE
+   s" and names of a prefix long past a long BASE" T-LABEL
+   [: LONG-RESTS ;] GROWS-IN-LINE
    s" and a chain of relative BASEs" T-LABEL
    [: BASES ;] GROWS-IN-LINE
    s" and a chain of BASEs with no path after a long scheme" T-LABEL
@@ -2693,7 +2754,46 @@ REJECTIONS
    s\" 1:52: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | PREFIX ex: <urn:> ASK { ex:a ex:a ex:a . ?s ?p ex:a\\xFFb }\n                                                       ^"
    T$= ;
 
+\ The IRI http://h, 300 segments a, then b/c/d.
+: DEEP-IRI ( ^VEC:vector<u8> -- )
+   {: out :}
+   s" http://h" out VEC:APPEND  out s" /a" 300 TIMES
+   s" /b/c/d" out VEC:APPEND ;
+
+\ DEEP-IRI past the BASE, as a name of a prefix on that BASE, of one on a
+\ BASE in between, of one part way down it, and whole.
+: DEEP-TERMS ( ^VEC:vector<u8> -- )
+   {: out :}
+   out 300 s" BASE" DECLARE-LONG  s"  PREFIX p: <b/>" out VEC:APPEND
+   s"  BASE <b/> PREFIX r: <c/> BASE <../>" out VEC:APPEND
+   out 200 s"  PREFIX q:" DECLARE-LONG
+   s"  ASK { VALUES ?x { <b/c/d> p:c\/d r:d q:" out VEC:APPEND
+   out s" a\/" 100 TIMES  s" b\/c\/d <" out VEC:APPEND
+   out DEEP-IRI  s" > } }" out VEC:APPEND ;
+
+\ How many IRI nodes there are, and how many of them are the text's.
+: IRI-NODES ( ^syntax str -- n n )
+   {: state text:str :}
+   0 0 state SYNTAX-NODES @ SEG-COUNT 1 ?do
+      state i NODE-K N-IRI = if
+         swap 1+ swap  state i WHOLE-IRI$ text STR:= if 1+ then
+      then
+   loop ;
+
+: DEEP-NODES ( ^ARENA:arena -- n n )
+   {: arena :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al VEC:NEW-BYTES {: query:^ :}  query DEEP-TERMS
+   al VEC:NEW-BYTES {: iri:^ :}  iri DEEP-IRI
+   query VEC:BYTES arena PARSE-IN iri VEC:BYTES IRI-NODES ;
+
+\ The six declarations have a node each.
+: ONE-NODE ( -- )
+   s" an IRI on a long BASE is one node however it is written" T-LABEL
+   [: DEEP-NODES ;] ARENA:WITH 1 T= 7 T= ;
+
 SPELLING-KEPT
+ONE-NODE
 LIMITS
 LONG-CHAINS
 ROOM

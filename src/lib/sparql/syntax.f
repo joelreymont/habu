@@ -145,7 +145,9 @@ private
 \ holds the index of the node's extra cells: the second field, the later
 \ ones in order, the side text's index, then the offset.
 \ LIMIT's and OFFSET's value, a number the query writes, is the second
-\ extra cell.
+\ extra cell. An IRI's value is, on a node a PREFIX declares that has a head,
+\ how many bytes of its text names have copied, and on a node that is a head,
+\ 1 more than the index of its first state in SYNTAX-HEADS, 0 before it.
 \   IRI: c d value              literal: a value b
 \   variable, blank node, prefix: value
 \   call, triple: a b c         list: a b value d
@@ -324,6 +326,9 @@ STRUCTURE syntax DERIVE addr
    FIELD group n
    FIELD nesting n
    FIELD interns interns  \ the IRI and literal nodes by key
+   \ The interns' hash after each HEAD-STEP bytes of a long head, head after
+   \ head; none before the first.
+   FIELD heads nullable<segs<SIPHASH:state>>
    FIELD names interns
    FIELD spelled n  \ how many spellings are kept
    \ The kept IRI texts by NAME-HASH, linearly probed: no slots until the

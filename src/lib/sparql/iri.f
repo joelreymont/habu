@@ -106,25 +106,36 @@ private
    {: state index:n :}
    state state index NODE-C@ state index NODE-D@ HEAD-BYTES ;
 
-\ Writes the IRI node's first n bytes: each node's own, then its head's.
-: COPY-IRI ( ^syntax n ^u8 n -- )
-   {: state node:n out:^ size:n :}
-   node size begin over 0<> while
+: IRI-LEN ( ^syntax n -- n )
+   {: state index:n :}
+   state index NODE-D@ state index TEXT$ STR:LEN + ;
+
+\ Writes the IRI node's bytes from the first offset to the second: each
+\ node's own, then its head's.
+: COPY-IRI ( ^syntax n ^u8 n n -- )
+   {: state node:n out:^ from:n to:n :}
+   node to begin dup from > while
       {: index:n end:n :}
       state index NODE-D@ end min {: keep:n :}
-      state index TEXT$ STR:DATA out keep + end keep - BYTE-COPY
+      keep from max {: at:n :}
+      state index TEXT$ STR:DATA at keep - +
+         out at from - + end at - BYTE-COPY
       state index NODE-C@ keep
    repeat 2drop ;
+
+\ A copy of the IRI node's bytes from offset n on.
+: IRI-AFTER$ ( ^syntax n n -- str )
+   {: state index:n from:n :}
+   state index IRI-LEN {: to:n :}
+   state SYNTAX-ARENA @ ARENA:ALLOCATOR to from - ALLOC:BYTES {: out size:n :}
+   state index out from to COPY-IRI  out size >str ;
 
 \ IRI node n's whole text, the node left as it is: a compile reads a parse it
 \ shares with SYNTAX-FORK, so it must not write a node.
 : WHOLE-IRI$ ( ^syntax n -- str )
    {: state index:n :}
    state index NODE-C@ 0= if state index TEXT$ exit then
-   state SYNTAX-ARENA @ ARENA:ALLOCATOR
-      state index NODE-D@ state index TEXT$ STR:LEN + ALLOC:BYTES
-      {: out size:n :}
-   state index out size COPY-IRI  out size >str ;
+   state index 0 IRI-AFTER$ ;
 
 \ IRI node n's whole text; a headed node is made whole, once.
 : IRI$ ( ^syntax n -- str )

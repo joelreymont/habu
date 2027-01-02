@@ -378,15 +378,58 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
    {: state hash:n index:n :}
    state SYNTAX-NAMES hash index +INTERN ;
 
-\ A term's key: its kind, its text after a head's bytes, its datatype node
-\ and its language tag, which compares and hashes as if lower case.
-: TERM-HASH ( ^syntax n str str n str -- n )
-   {: state kind:n head:str text:str datatype:n language:str :}
+\ The bytes between two kept states of a head: a term hashes fewer than these
+\ of its head again, and a shorter head, hashed at each term, keeps none. They
+\ hash in a quarter of what a name takes to read; a state takes 48 bytes.
+128 constant HEAD-STEP
+
+\ The heads' states, made at the first long head.
+: HEAD-STATES ( ^syntax -- ^segs<SIPHASH:state> )
+   {: state :}
+   state SYNTAX-HEADS @ MATCH nullable
+      none OF state SYNTAX-WORK @ ARENA:ALLOCATOR SEG-NEW
+         dup NULLABLE:SOME state SYNTAX-HEADS ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ Keeps the head's states, in one pass of its text.
+: +HEAD-STATES ( ^syntax n -- )
+   {: state head:n :}
+   state HEAD-STATES {: states:^ :}
+   state head states SEG-COUNT 1+ NODE-VALUE!
+   state head TEXT$ {: text:str :}
    state SYNTAX-INTERNS INTERNS-HASH {: sip :}
+   text STR:LEN HEAD-STEP / 0 ?do
+      sip text i HEAD-STEP * HEAD-STEP STR:SLICE SIPHASH:ABSORB$
+      sip @ states [type] SIPHASH:state SEG-PUSH !
+   loop ;
+
+\ The head's state after n steps, one or more.
+: HEAD-STATE ( ^syntax n n -- ^SIPHASH:state )
+   {: state head:n steps:n :}
+   state head NODE-VALUE@ 0= if state head +HEAD-STATES then
+   state HEAD-STATES
+      state head NODE-VALUE@ 1- steps 1- + [type] SIPHASH:state SEG-AT ;
+
+\ The interns' hash of the head's first n bytes, to absorb more.
+: HEAD-HASH ( ^syntax n n -- ^SIPHASH:state )
+   {: state head:n keep:n :}
+   state SYNTAX-INTERNS INTERNS-HASH {: sip :}
+   keep 0= if sip exit then
+   keep HEAD-STEP < if sip state head keep HEAD-BYTES SIPHASH:ABSORB$ sip exit then
+   keep HEAD-STEP / {: steps:n :}
+   state head steps HEAD-STATE @ sip !  steps HEAD-STEP * {: at:n :}
+   sip state head keep HEAD-BYTES at keep at - STR:SLICE SIPHASH:ABSORB$ sip ;
+
+\ A term's key: its kind, its text after a head's first bytes, its datatype
+\ node and its language tag, which compares and hashes as if lower case. Head
+\ and text hash as one text, and first.
+: TERM-HASH ( ^syntax n n n str n str -- n )
+   {: state kind:n head:n keep:n text:str datatype:n language:str :}
+   state head keep HEAD-HASH {: sip :}
+   sip text SIPHASH:ABSORB$
    sip kind language str> nip 8 lshift or datatype 32 lshift or
       SIPHASH:ABSORB-WORD
-   sip head SIPHASH:ABSORB$
-   sip text SIPHASH:ABSORB$
    language str> {: tag size:n :}
    size 0 ?do sip tag i + c@ STR:ASCII-LOWER >U8 SIPHASH:ABSORB-BYTE loop
    sip SIPHASH:FINISH ;
@@ -415,13 +458,26 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
       a-head a-tail b-head b-tail SHORTER-SAME? exit
    then b-head b-tail a-head a-tail SHORTER-SAME? ;
 
-: SAME-TERM? ( n ^syntax n str str n str -- bool )
-   {: index state kind:n head:str text:str datatype:n language:str :}
+\ The head's bytes from the first offset to the second.
+: HEAD-PART ( ^syntax n n n -- str )
+   {: state head:n from:n to:n :}
+   state head to HEAD-BYTES from to from - STR:SLICE ;
+
+\ Whether node index's text is the head's first keep bytes then the text. On
+\ one head, what both keep is not compared.
+: SAME-TEXT? ( ^syntax n n n str -- bool )
+   {: state index:n head:n keep:n text:str :}
+   state index NODE-C@ {: other:n :}
+   state index NODE-D@ {: kept:n :}
+   other head = if keep kept min else 0 then {: same:n :}
+   state other same kept HEAD-PART  state index TEXT$
+      state head same keep HEAD-PART  text SAME-PARTS? ;
+
+: SAME-TERM? ( n ^syntax n n n str n str -- bool )
+   {: index state kind:n head:n keep:n text:str datatype:n language:str :}
    state index NODE-K kind <> if false exit then
    state index NODE-A@ datatype <> if false exit then
-   state index HEAD$ state index TEXT$ head text SAME-PARTS? 0= if
-      false exit
-   then
+   state index head keep text SAME-TEXT? 0= if false exit then
    state index NODE-B@ {: tag:n :}
    tag 0= if language str> nip 0= exit then
    state tag TEXT$ language STR:=CI ;
@@ -448,10 +504,9 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
 \ The IRI or literal node of the key, made when the query has none yet.
 : SHARED-TERM ( ^syntax n n n str n str n -- n )
    {: state kind:n head:n keep:n text:str datatype:n language:str at:n :}
-   state head keep HEAD-BYTES {: bytes:str :}
-   state kind bytes text datatype language TERM-HASH {: hash:n :}
+   state kind head keep text datatype language TERM-HASH {: hash:n :}
    state SYNTAX-INTERNS {: table:^ :}
-   table hash [: state kind bytes text datatype language SAME-TERM? ;]
+   table hash [: state kind head keep text datatype language SAME-TERM? ;]
       INTERNED dup 0<> if exit then drop
    state kind head keep text datatype language at NEW-TERM {: term:n :}
    table hash term +INTERN term ;
@@ -511,16 +566,52 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
    state fix s" : <...>" JOIN$ {: full:str :}
    state s" a declared prefix" full REJECT ;
 
-\ The prefix's IRI node as the head, all its bytes kept, then the local
-\ part decoded.
+\ The first whole node down the heads of IRI node index, and how many of
+\ index's bytes it starts with.
+: WHOLE-HEAD ( ^syntax n -- n n )
+   {: state index:n :}
+   index state index IRI-LEN begin over state swap NODE-C@ dup 0<> while
+      {: at:n kept:n head:n :} head state at NODE-D@ kept min
+   repeat drop ;
+
+\ Heads the node by that whole one, its text the bytes after.
+: REHEAD ( ^syntax n -- )
+   {: state index:n :}
+   state index WHOLE-HEAD {: head:n keep:n :}
+   state index keep IRI-AFTER$ {: rest:str :}
+   state index rest TEXT!
+   state index head NODE-C! state index keep NODE-D! ;
+
+\ The head of a name whose prefix's IRI is node index: a whole node, the bytes
+\ of it kept and the text before the local part. A headed index's own text is
+\ that text, and nothing of its head is copied; each name copies the text, so
+\ once the copies pass the head's bytes, index is made whole and heads its
+\ names itself: they copy at most twice its IRI.
+: NAME-HEAD ( ^syntax n -- n n str )
+   {: state index:n :}
+   state index NODE-C@ {: head:n :}
+   head 0= if index state index TEXT$ STR:LEN s" " exit then
+   state head NODE-C@ 0<> if state index REHEAD then
+   state index NODE-VALUE@ {: copied:n :}
+   state index NODE-D@ {: keep:n :}
+   copied keep > if
+      state index 0 NODE-VALUE!  index state index IRI$ STR:LEN s" " exit
+   then
+   state index TEXT$ {: text:str :}
+   state index copied text STR:LEN + NODE-VALUE!
+   state index NODE-C@ keep text ;
+
+\ The name as a whole head IRI node, the bytes of it kept and the rest, which
+\ ends with the local part decoded.
 : EXPAND-NAME ( ^syntax str -- n n str )
    {: state name:str :}
    name str> {: text size:n :}
    name 58 CHAR-OFF {: colon:n :}
    state text colon >str PREFIX-IRI {: prefix:n :}
    state THROW-REJECTED
-   prefix state prefix IRI$ str> nip
-   state text colon 1+ + size colon - 1- >str false DECODE$ ;
+   state prefix NAME-HEAD {: before:str :}
+   state text colon 1+ + size colon - 1- >str false DECODE$
+   before STR:LEN 0<> if {: local:str :} state before local JOIN$ then ;
 
 \ The current token, an IRI or a prefixed name, as a head IRI node, the
 \ bytes of it kept and the rest.
