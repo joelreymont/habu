@@ -3643,6 +3643,7 @@ FO-BOOT FO-P !  FO-INIT-CAP FO-CAP !
    cap FO-CAP ! ;
 
 : FO-RESET ( -- )
+   FO-HI @ 0= IF EXIT THEN
    FO-P @ 0 FO-HI @ ARENA-CELLS-ZERO  0 FO-HI ! ;
 
 : FO-MATCH? ( n n -- bool )
@@ -9531,10 +9532,12 @@ variable ROWMAP-HW   \ one past the highest slot written since the reset
 \ NMAP's cells hold a slot's value plus one: zero means UNBOUND, so a grown
 \ tail's fresh bytes read unbound unwritten and a reset clears below NMAP-HW.
 : NMAP-RESET ( -- )
+   NMAP-HW @ 0= IF EXIT THEN
    NMAP-P @ 0 NMAP-HW @ ARENA-CELLS-ZERO  0 NMAP-HW ! ;
 \ ROWMAP's cells hold a variable id plus one: zero means UNBOUND, so a grown
 \ tail's fresh bytes read unbound unwritten and a reset clears below ROWMAP-HW.
 : ROWMAP-RESET ( -- )
+   ROWMAP-HW @ 0= IF EXIT THEN
    ROWMAP-P @ 0 ROWMAP-HW @ ARENA-CELLS-ZERO  0 ROWMAP-HW ! ;
 
 \ Row slot N's cell, the table doubled to hold it when N is past its end.
@@ -17597,6 +17600,7 @@ variable KEEP-PF     \ the highest proof handle it may hold
 \ An age is a value, not a stamp of a generation that moves on: one a check lowered would make
 \ the next check's var of that id look old, so BIND-OCC? would walk where it skips. NEW frees every id.
 : AGES-RESET ( -- )
+   AGE-HW @ 0= IF EXIT THEN
    AGE-P @ 0 AGE-HW @ ARENA-CELLS-ZERO  0 AGE-HW ! ;
 
 \ A kept row is written out before the pools it is in reset. The copy pairs and
