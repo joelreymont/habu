@@ -892,6 +892,7 @@ $A constant LF
 variable WRONG
 variable CLAIMED
 variable REDEEM-RC
+TYPED-VARIABLE PERSONLESS bool         \ whether its text says no person was admitted
 variable RENEWAL-U
 variable LIFETIME
 
@@ -987,7 +988,11 @@ HINT-LEN BUFFER: HINT
    {: asked:HTTP:request answer:HTTP:response :}
    asked answer BEARER:ADMIT? 0= if exit then
    HEAP:WIPING 0 [type] u8 VEC:NEW {: v:^ :}
-   [: answer [: asked HTTP:BODY$ v PERSON-TOKEN-OF swap VEC:APPEND ;] HTTP:BYTES! ;] catch REDEEM-RC !
+   [: answer [: asked HTTP:BODY$ v PERSON-TOKEN-OF swap VEC:APPEND ;] HTTP:BYTES! ;] catch {: code:n :}
+   code REASON:TEXT$
+   s" BEARER:PERSON-TOKEN-AT outside an admitted request of a person; "
+   STR:STARTS-WITH? PERSONLESS !
+   code REDEEM-RC !
    v VEC:DELETE
    answer 200 HTTP:STATUS! ;
 
@@ -1016,6 +1021,7 @@ HINT-LEN BUFFER: HINT
    ENDPOINT$ s" app" s" s3cr&t+1" BEARER:CLIENT!
    OWN-TOKEN drop s" same" PERSON-TOKEN-ASK 200 T=
    REDEEM-RC @ E-HTTP-STATE T=
+   PERSONLESS @ TTRUE
    s" a rejected exchange neither prints the reflected error nor reads its token" T-LABEL
    PERSON-REFLECTED FAULT-MODE ! [: ASSERTION$ s" echo" PERSON-TOKEN-ASK 200 T= ;] CAPTURED
    REDEEM-RC @ BEARER:E-REJECTED T=
@@ -1035,6 +1041,8 @@ HINT-LEN BUFFER: HINT
 : BEARER-GRANTS ( -- )
    s" TOKEN before CLIENT! is E-HTTP-STATE" T-LABEL
    [: OWN-TOKEN drop drop ;] E-HTTP-STATE TTHROWSQ
+   E-HTTP-STATE REASON:TEXT$
+   s" BEARER:TOKEN before BEARER:CLIENT!; state the client first" T$=
    ENDPOINT$ s" app" s" s3cr&t+1" BEARER:CLIENT!
    ONE-CONNECTION
    s" TOKEN's client credentials token is admitted, azp the client, for expires_in" T-LABEL

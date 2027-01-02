@@ -11,6 +11,7 @@ require src/lib/fs-list.f
 require src/lib/memory.f
 require src/lib/span.f
 require src/lib/string.f
+require src/lib/reason.f
 require src/lib/net/http-arena.f
 require src/lib/net/http-request.f
 require src/lib/net/http-response.f
@@ -385,7 +386,11 @@ public
 : STATIC-ROOT ( str -- ) {: root:str :}
    root STR:LEN 0= if E-STATIC throw then
    root STR:LEN PATH-CAP >= if E-STATIC throw then
-   FILE-COUNT @ 0 <> if E-STATE throw then
+   s" HTTP:STATIC-ROOT" NOT-RUNNING
+   FILE-COUNT @ 0 <> if
+      s" HTTP:STATIC-ROOT while an earlier one's files are held; call it once before HTTP:START"
+      E-STATE REASON:THROW
+   then
    root FS:DIR? 0= if E-STATIC throw then
    root ROOT-BUF SPAN:COPY
    root STR:LEN ROOT-U !

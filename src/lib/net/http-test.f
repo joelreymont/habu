@@ -650,6 +650,28 @@ variable SWALLOWED
    answer [: PING-BODY ;] HTTP:JSON! ;
 
 
+\ The texts a handler's catches read, a line each, for the client's task.
+\ Its room is taken once, so no case's task gives the starved cases' heap a block.
+TYPED-VARIABLE TOLD ^VEC:vector<u8>
+$1000 constant TOLD-CAP
+
+: TOLD+ ( n -- n ) {: code:n :}
+   code 0= if code exit then
+   code REASON:TEXT$ TOLD @ VEC:APPEND  s\" \n" TOLD @ VEC:APPEND
+   code ;
+
+: TOLD-RESET ( -- ) TOLD @ 0 VEC:RESIZE ;
+
+: TELLS ( str -- ) TOLD @ VEC:BYTES swap T$=  TOLD-RESET ;
+
+: STATE-SAID ( str -- ) HTTP:E-STATE REASON:TEXT$ swap T$= ;
+
+: SERVING-SAID ( str -- ) {: call:str :}
+   SB-RESET call SB-APPEND
+   s"  while HTTP serves; call it before HTTP:START or after HTTP:STOP" SB-APPEND
+   SB$ STATE-SAID ;
+
+
 variable FOREIGN-CODE             \ what BODY$ threw on the spawned task
 variable TAKEN-CODE               \ what BODY$ threw after TAKE-OVER
 variable FOREIGN-READ-CODE        \ what READ threw on the spawned task
@@ -686,8 +708,8 @@ TASK:MIN-STACK TASK:TASK PROBE-TASK
       err OF throw ENDOF
    ;MATCH
    asked HTTP:TAKE-OVER drop {: conn:TCP4:connection :}
-   [: PROBE-READ ;] catch TAKEN-CODE !
-   [: PROBE-PIECE ;] catch TAKEN-READ-CODE !
+   [: PROBE-READ ;] catch TOLD+ TAKEN-CODE !
+   [: PROBE-PIECE ;] catch TOLD+ TAKEN-READ-CODE !
    conn TCP4:CLOSE DROP-TCP-STATUS ;
 
 
@@ -783,14 +805,14 @@ variable WAY-CODE                  \ what the other way of reading threw
 \ READ, then BODY$, then READ again.
 : READ-FIRST ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
    asked 1 TAKE-PIECE {: got:n :}
-   [: asked HTTP:BODY$ drop ;] catch WAY-CODE !
+   [: asked HTTP:BODY$ drop ;] catch TOLD+ WAY-CODE !
    answer got asked 9 TAKE-PIECE + BYTES-ANSWER ;
 
 
 \ BODY$, then READ, then BODY$ again.
 : BODY-FIRST ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
    asked HTTP:BODY$ STR:LEN {: len:n :}
-   [: asked 1 TAKE-PIECE drop ;] catch WAY-CODE !
+   [: asked 1 TAKE-PIECE drop ;] catch TOLD+ WAY-CODE !
    asked HTTP:BODY$ 0 LETTERS? 0= if E-BOOM throw then
    answer len asked HTTP:BODY$ STR:LEN + BYTES-ANSWER ;
 
@@ -2948,7 +2970,9 @@ variable V6-TARGET
    FOREIGN-CODE @ HTTP:E-HANDLE T=
    TAKEN-CODE @ HTTP:E-STATE T=
    FOREIGN-READ-CODE @ HTTP:E-HANDLE T=
-   TAKEN-READ-CODE @ HTTP:E-STATE T= ;
+   TAKEN-READ-CODE @ HTTP:E-STATE T=
+   s\" HTTP:BODY$ after HTTP:TAKE-OVER; use the connection and the bytes it gave\nHTTP:READ after HTTP:TAKE-OVER; use the connection and the bytes it gave\n"
+   TELLS ;
 
 
 : PARK-AWAIT ( -- )
@@ -3080,6 +3104,7 @@ variable V6-TARGET
    32 0 LARGE-SPAN @ SPAN:FILL
    LOOPBACK 0 FAR-MS SERVE-ON
    [: LARGE-CAP HTTP:BODY-CAP! ;] HTTP:E-STATE TTHROWSQ
+   s" HTTP:BODY-CAP!" SERVING-SAID
    LARGE-CONTENT-CASE
    LARGE-CHUNK-CASE
    LARGE-PIPELINE-CASE
@@ -3120,6 +3145,7 @@ variable V6-TARGET
    [: MEM-MAX-N 4 / 1+ HTTP:HEAD-CAP! ;] HTTP:E-CAPACITY TTHROWSQ
    LOOPBACK 0 FAR-MS SERVE-ON
    [: $10000 HTTP:HEAD-CAP! ;] HTTP:E-STATE TTHROWSQ
+   s" HTTP:HEAD-CAP!" SERVING-SAID
    LONG-TARGET-ASK
    s" HTTP/1.1 431" BEGINS? TTRUE
    HTTP:STOP
@@ -3376,6 +3402,7 @@ variable V6-TARGET
    1 HTTP:BODY-TIMEOUT!
    LOOPBACK 0 FAR-MS SERVE-ON
    [: -1 HTTP:BODY-TIMEOUT! ;] HTTP:E-STATE TTHROWSQ
+   s" HTTP:BODY-TIMEOUT!" SERVING-SAID
    BODY-MS 1 T=
    RAW-OPEN {: late:TCP4:connection :}
    late s\" POST /api/late-read HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" WATCH-READ
@@ -3691,14 +3718,17 @@ variable CUT-GOT                   \ body bytes before it
 
 : ONE-WAY-CASE ( -- )
    s" a body is read by READ or by BODY$, never both" T-LABEL
+   TOLD-RESET
    0 WAY-CODE !
    s\" POST /api/read-first HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd" RAW-ONE
    S\" {\qbytes\q:4}" HAS? TTRUE
    WAY-CODE @ HTTP:E-STATE T=
+   s\" HTTP:BODY$ after HTTP:READ; take a request's body by one of them\n" TELLS
    0 WAY-CODE !
    s\" POST /api/body-first HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd" RAW-ONE
    S\" {\qbytes\q:8}" HAS? TTRUE
-   WAY-CODE @ HTTP:E-STATE T= ;
+   WAY-CODE @ HTTP:E-STATE T=
+   s\" HTTP:READ after HTTP:BODY$; take a request's body by one of them\n" TELLS ;
 
 
 : CONTINUE-READ-CASE ( -- )
@@ -3920,7 +3950,8 @@ variable CUT-GOT                   \ body bytes before it
 \ Installing an error hook on a running server is rejected: a server is set up
 \ only while none runs.
 : HOOK-LIVE-CASES ( -- )
-   [: ADD-ERROR-HOOK ;] HTTP:E-STATE TTHROWSQ ;
+   [: ADD-ERROR-HOOK ;] HTTP:E-STATE TTHROWSQ
+   s" HTTP:ON-ERROR" SERVING-SAID ;
 
 
 : ADD-LIVE-ROUTE ( -- )
@@ -3935,10 +3966,15 @@ variable CUT-GOT                   \ body bytes before it
 : ROUTE-LIVE-CASES ( -- )
    s" a route added while serving" T-LABEL
    [: ADD-LIVE-ROUTE ;] HTTP:E-STATE TTHROWSQ
+   s" HTTP:ROUTE" SERVING-SAID
    PING-ANSWERS
    s" the routes reset while serving" T-LABEL
    [: HTTP:ROUTES-RESET ;] HTTP:E-STATE TTHROWSQ
+   s" HTTP:ROUTES-RESET" SERVING-SAID
    PING-ANSWERS
+   s" a tree given while serving" T-LABEL
+   [: ROOT$ HTTP:STATIC-ROOT ;] HTTP:E-STATE TTHROWSQ
+   s" HTTP:STATIC-ROOT" SERVING-SAID
    T-LABEL-CLEAR ;
 
 
@@ -4345,9 +4381,6 @@ TASK:MIN-STACK TASK:TASK FLOOD-TASK
       bound OF TCP4:CLOSE-LISTENER DROP-TCP-STATUS false ENDOF
       failed OF TCP4:ERRNO>N EADDRINUSE = ENDOF
    ;MATCH ;
-
-
-: STATE-SAID ( str -- ) HTTP:E-STATE REASON:TEXT$ swap T$= ;
 
 
 : SOCKET-SAID ( str -- ) HTTP:E-SOCKET REASON:TEXT$ swap T$= ;
@@ -6483,7 +6516,7 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
    c [char] T = if 1 TRYING ! exit then
    TRYING @ 0= if asked answer c STEP exit then
    0 TRYING !
-   [: asked answer c STEP ;] catch TRIED+ ;
+   [: asked answer c STEP ;] catch TOLD+ TRIED+ ;
 
 
 : PIECES-END ( -- )
@@ -6494,6 +6527,7 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
 : PIECES ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    0 GIVEN-U ! 0 TRYING ! 0 TRIES-N ! 0 PIECES-TOOK !
+   TOLD-RESET
    HTTP-TEST:MARK
    asked HTTP:QUERY$ {: steps:str :}
    [: steps STR:LEN 0 ?do asked answer steps STR:DATA i + c@ RUN-STEP loop ;]
@@ -6718,6 +6752,8 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
    s" GET" s" 3fT23tT2" s" HTTP/1.1 304 " HEAD-ALONE
    s" a status with a body cannot follow pieces dropped for one without" T-LABEL
    0 TRIES @ 0 T=  1 TRIES @ HTTP:E-STATE T=
+   s\" HTTP:STATUS! gives a body to an answer whose HTTP:WRITE bytes a status without one dropped; set the status before the first HTTP:WRITE\n"
+   TELLS
    s" f3f2f" PIECES-GET
    GOT-BODY$ 15 PATTERNED? TTRUE
    T-LABEL-CLEAR ;
@@ -6771,7 +6807,29 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
    s" RlTRf" PIECES-DRAIN
    TRIES-N @ 1 T=
    HTTP:E-STATE TRIES-ARE
+   s\" HTTP:READ after the answer's first bytes went; call it before the first HTTP:WRITE\n"
+   TELLS
    T-LABEL-CLEAR ;
+
+
+\ The line TOLD holds for a call after the answer's first bytes, and for a
+\ whole body after a piece.
+: SENT+ ( str -- )
+   SB-APPEND
+   s\"  after the answer's first bytes went; call it before the first HTTP:WRITE\n"
+   SB-APPEND ;
+
+: PIECED+ ( str -- )
+   SB-APPEND
+   s\"  after HTTP:WRITE; give a body whole or in pieces, never both\n"
+   SB-APPEND ;
+
+: PIECED-BODIES+ ( -- )
+   s" HTTP:BODY!" PIECED+  s" HTTP:JSON!" PIECED+  s" HTTP:BYTES!" PIECED+ ;
+
+: WHOLE-TOLD ( -- )
+   s\" HTTP:WRITE after a whole body; give a body whole or in pieces, never both\n"
+   TELLS ;
 
 
 : PIECES-STATE-CASE ( -- )
@@ -6779,22 +6837,30 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
    s" lT2ThTxTbTjTyTkTBTRf" PIECES-GET
    TRIES-N @ 9 T=
    HTTP:E-STATE TRIES-ARE
+   SB-RESET
+   s" HTTP:STATUS!" SENT+  s" HTTP:HEADER!" SENT+  s" HTTP:ERROR!" SENT+
+   PIECED-BODIES+
+   s" HTTP:TAKE-OVER" SENT+  s" HTTP:BODY$" SENT+  s" HTTP:READ" SENT+
+   SB$ TELLS
    HTTP-TEST:ROOM s\" 10000\r\n" 6 s\" \r\n6\r\n" CHUNKS-ARE
    s" a body is given whole or in pieces" T-LABEL
    s" fTbTjTyf" PIECES-GET
    TRIES-N @ 3 T=
    HTTP:E-STATE TRIES-ARE
+   SB-RESET PIECED-BODIES+ SB$ TELLS
    GOT-BODY$ 10 PATTERNED? TTRUE
    s" bTf" PIECES-GET
-   HTTP:E-STATE TRIES-ARE
+   HTTP:E-STATE TRIES-ARE  WHOLE-TOLD
    s" jTf" PIECES-GET
-   HTTP:E-STATE TRIES-ARE
+   HTTP:E-STATE TRIES-ARE  WHOLE-TOLD
    s" yTf" PIECES-GET
-   HTTP:E-STATE TRIES-ARE
+   HTTP:E-STATE TRIES-ARE  WHOLE-TOLD
    GOT-BODY$ s" bytes" T$=
    s" a handler that took the connection writes no piece" T-LABEL
    s" kTf" PIECES-GET
    HTTP:E-STATE TRIES-ARE
+   s\" HTTP:WRITE after HTTP:TAKE-OVER; use the connection and the bytes it gave\n"
+   TELLS
    GOT$ STR:LEN 0 T=
    s" CLIENT-GONE? answers while the answer goes" T-LABEL
    s" lTg" PIECES-GET
@@ -6854,6 +6920,8 @@ TYPED-VARIABLE GOT ^VEC:vector<u8> \ an answer longer than RES holds
    s" StTf" room 3 * PIECES-CUT
    s" a piece past the stated length is E-STATE" T-LABEL
    HTTP:E-STATE TRIES-ARE
+   s\" HTTP:WRITE past the Content-Length HTTP:HEADER! stated, 196612; state the body's length, or none\n"
+   TELLS
    T-LABEL-CLEAR ;
 
 
@@ -6977,6 +7045,7 @@ TYPED-VARIABLE ERROR-PAGE error-page
    TRIES-N @ 2 T=
    E-HTTP-BODY-WRITE TRIES-ARE
    s" HEAD" s" tf" CLOSE-HEADERS PIECES-RAW
+   s" lh" PIECES-GET
    s" w" PIECES-BEGUN {: conn:TCP4:connection :}
    HTTP-TEST:STOP-GRACE {: grace:n :}
    0 HTTP-TEST:STOP-GRACE!
@@ -7002,12 +7071,17 @@ TYPED-VARIABLE ERROR-PAGE error-page
    s" req r2-1 GET /api/pieces 200 unsent " ACCESS? TTRUE
    s" req r3-1 GET /api/pieces 200 unsent " ACCESS? TTRUE
    s" req r7-1 GET /api/pieces 200 unsent " ACCESS? TTRUE
+   s" req r8-1 GET /api/pieces 200 unsent " ACCESS? TTRUE
    ERR$ s"  error http: request r2-1 failed, throw -9990 " STR:CONTAINS? TTRUE
-   ERR$ s"  error http: request r3-1 failed, throw -9340 " STR:CONTAINS? TTRUE
+   ERR$ s\"  error http: request r3-1 failed, throw -9340 E-HTTP-STATE: HTTP:HEADER! stated a Content-Length of 65543 for a body of 65542 bytes; state the body's length, or none\n"
+   STR:CONTAINS? TTRUE
+   s" a handler that calls HEADER! after its first WRITE went is told so" T-LABEL
+   ERR$ s\"  error http: request r7-1 failed, throw -9340 E-HTTP-STATE: HTTP:HEADER! after the answer's first bytes went; call it before the first HTTP:WRITE\n"
+   STR:CONTAINS? TTRUE
    s" a peer that left is no fault" T-LABEL
    s" req r4-1 GET /api/pieces 200 unsent " ACCESS? TTRUE
    s" req r5-1 GET /api/pieces 200 unsent " ACCESS? TTRUE
-   ERR$ s"  error " STR:COUNT-SUB 2 T=
+   ERR$ s"  error " STR:COUNT-SUB 3 T=
    T-LABEL-CLEAR ;
 
 
@@ -7142,6 +7216,8 @@ HB-TARGET-WINDOWS? [if]
 : LIFECYCLE ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW RES !
    RES @ RES-CAP VEC:RESERVE
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW TOLD !
+   TOLD @ TOLD-CAP VEC:RESERVE
    SETTINGS-CASE
    MAKE-STATIC
    ROUTE-COVER-CASES
@@ -7252,6 +7328,7 @@ HB-TARGET-WINDOWS? [if]
    UNIX-CASES
    PASSED-CASES
    PIECES-FREE
+   TOLD @ VEC:DELETE
    RES @ VEC:DELETE
    ROOT$ FS:REMOVE-TREE ;
 

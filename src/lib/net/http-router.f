@@ -239,7 +239,6 @@ SCRATCH-VARIABLE ROUTE-COUNT
 
 : ADD-ROUTE ( str str n [ request response -- ] -- )
    {: method:str pattern:str cap:n handler :}
-   NOT-RUNNING
    method TOKEN? 0= if E-ROUTE throw then
    pattern STR:LEN 0= if E-ROUTE throw then
    pattern STR:DATA c@ SLASH <> if E-ROUTE throw then
@@ -266,6 +265,7 @@ public
 \ equal to the later's, as /items/new after /items/{id}.
 : ROUTE ( str str [ &request &response -- ] -- )
    {: method:str pattern:str handler :}
+   s" HTTP:ROUTE" NOT-RUNNING
    method pattern -1 handler ADD-ROUTE ;
 
 
@@ -274,11 +274,12 @@ public
 : ROUTE-CAPPED ( str str n [ &request &response -- ] -- )
    {: method:str pattern:str cap:n handler :}
    cap 0 < if E-CAPACITY throw then
+   s" HTTP:ROUTE-CAPPED" NOT-RUNNING
    method pattern cap handler ADD-ROUTE ;
 
 
 : ROUTES-RESET ( -- )
-   NOT-RUNNING
+   s" HTTP:ROUTES-RESET" NOT-RUNNING
    0 ROUTE-COUNT !
    0 MOST-BINDS ! ;
 

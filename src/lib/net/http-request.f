@@ -46,6 +46,7 @@ require src/lib/task.f
 require src/lib/uri.f
 require src/lib/vector.f
 require src/lib/time.f
+require src/lib/reason.f
 
 package HTTP
 
@@ -154,6 +155,9 @@ SCRATCH-VARIABLE RUN                \ the run's tag, read and written atomically
 : RUN-MOVE ( run run -- run ) {: from:run to:run :}
    from RUN-TAG to RUN-TAG RUN atomic-cas RUN-TAG> ;
 
+: SERVES? ( run -- bool ) {: now:run :}
+   now construct run idle RUN-EQ  now construct run bound RUN-EQ  or 0= ;
+
 public
 
 \ True once a stop has been asked for, which is when a handler that took its
@@ -164,15 +168,16 @@ public
 
 \ False while idle or bound: a socket BIND holds serves nothing until START.
 : RUNNING? ( -- bool )
-   RUN@ {: now:run :}
-   now construct run idle RUN-EQ  now construct run bound RUN-EQ  or 0= ;
+   RUN@ SERVES? ;
 
 private
 
-\ What is set before START is E-STATE from then until STOP returns: a
-\ connection's task reads it unordered.
-: NOT-RUNNING ( -- )
-   RUNNING? if E-STATE throw then ;
+\ What is set before START is E-STATE, for the call named, from then until STOP
+\ returns: a connection's task reads it unordered.
+: NOT-RUNNING ( str -- ) {: call:str :}
+   RUNNING? 0= if exit then
+   call s" while HTTP serves; call it before HTTP:START or after HTTP:STOP"
+   OUT-OF-TURN ;
 
 
 -1 constant UNTAKEN                 \ the late budget before a read finds the deadline passed
@@ -1176,8 +1181,16 @@ FSM:DEFINE FRAMING ( ^conn ) body-phase body-step
    construct body-phase failed BODY-PHASE? if E-BODY-READ throw then ;
 
 
-: HOLDING ( ^conn -- ) {: rec:^conn :}
-   rec CONN-HOLDER @ OFFERED <> if E-STATE throw then ;
+: OFFERED? ( ^conn -- bool )
+   CONN-HOLDER @ OFFERED = ;
+
+
+\ E-STATE for the call named on a request that is not OFFERED?.
+: UNOFFERED ( ^conn str -- ) {: rec:^conn call:str :}
+   rec CONN-HOLDER @ TAKEN = if call AFTER-TAKEN then
+   rec BEGUN? if call AFTER-SENT then
+   call s" outside the request's handler; call it in that handler"
+   OUT-OF-TURN ;
 
 
 \ The whole body into its vector, which grows only by bytes received.
@@ -1196,23 +1209,31 @@ FSM:DEFINE FRAMING ( ^conn ) body-phase body-step
 \ Reads the body on the first ask, from the request's own task inside its
 \ handler; a later ask finds it whole or throws again.
 : BODY-READY ( ^conn -- ) {: rec:^conn :}
-   rec HOLDING
+   rec OFFERED? 0= if rec s" HTTP:BODY$" UNOFFERED then
    rec CONN-BODY-WAY @ MATCH body-way
       unasked OF rec GATHER-BODY ENDOF
-      pieces OF E-STATE throw ENDOF
+      pieces OF
+         s" HTTP:BODY$ after HTTP:READ; take a request's body by one of them"
+         E-STATE REASON:THROW
+      ENDOF
       gathering OF E-BODY-READ throw ENDOF
       gathered OF ENDOF
    ;MATCH ;
 
 
+: READ-AFTER-BODY ( -- )
+   s" HTTP:READ after HTTP:BODY$; take a request's body by one of them"
+   E-STATE REASON:THROW ;
+
+
 \ The handler takes the body in pieces from here on.
 : BY-PIECES ( ^conn -- ) {: rec:^conn :}
-   rec HOLDING
+   rec OFFERED? 0= if rec s" HTTP:READ" UNOFFERED then
    rec CONN-BODY-WAY @ MATCH body-way
       unasked OF construct body-way pieces rec CONN-BODY-WAY ! ENDOF
       pieces OF ENDOF
-      gathering OF E-STATE throw ENDOF
-      gathered OF E-STATE throw ENDOF
+      gathering OF READ-AFTER-BODY ENDOF
+      gathered OF READ-AFTER-BODY ENDOF
    ;MATCH ;
 
 
@@ -1351,7 +1372,9 @@ public
 \ its handler unless the first send of its answer's WRITEs has gone.
 : CLIENT-GONE? ( request -- bool )
    CONN-OF-REQUEST {: rec:^conn :}
-   rec BEGUN? 0= if rec HOLDING then
+   rec BEGUN? rec OFFERED? or 0= if
+      rec s" HTTP:CLIENT-GONE?" UNOFFERED
+   then
    rec CONN-SERVING @ TCP4:HUNG-UP? ;
 
 

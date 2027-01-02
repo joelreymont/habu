@@ -211,6 +211,7 @@ EXPORT BEARER:UNAVAILABLE
 EXPORT BEARER:WOKEN
 EXPORT BEARER:PARKED-UNTIL
 EXPORT HTTP:COOKIE-NEXT
+EXPORT HTTP:NOT-RUNNING
 
 $20 constant RAW-BYTES              \ a secret's random bytes; a SHA-256 digest
 43 constant SECRET-LEN              \ RAW-BYTES in unpadded base64url
@@ -927,7 +928,8 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    MATCH kind
       sign-in OF SCOPE$ RENEWAL VEC:BYTES ANSWER BEARER:REFRESH ENDOF
       link OF
-         LINK-CLIENT LINK-SCOPE$ RENEWAL VEC:BYTES ANSWER REFRESH-AT
+         LINK-CLIENT LINK-SCOPE$ RENEWAL VEC:BYTES ANSWER
+         s" OAUTH-LINK:TOKEN's renewal" REFRESH-AT
       ENDOF
    ;MATCH ;
 
@@ -1718,10 +1720,11 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    s" openid offline_access" buf VEC:APPEND ;
 
 \ True unless BEARER's key set lacks the kid of the vector's token and its last
-\ fetch failed: false has then answered 503 and emptied the vector.
-: TOKEN-CHECKED? ( HTTP:request HTTP:response ^VEC:vector<u8> -- bool )
-   {: asked:HTTP:request answer:HTTP:response dest:^ :}
-   asked dest VEC:BYTES SESSION-OUTCOME
+\ fetch failed: false has then answered 503 and emptied the vector. The text
+\ names the word asking.
+: TOKEN-CHECKED? ( HTTP:request HTTP:response ^VEC:vector<u8> str -- bool )
+   {: asked:HTTP:request answer:HTTP:response dest:^ call:str :}
+   asked dest VEC:BYTES call SESSION-OUTCOME
    UNAVAILABLE <> if true exit then
    dest 0 VEC:RESIZE
    answer 503 HTTP:STATUS! false ;
@@ -1783,7 +1786,7 @@ public
 
 : START ( ^config -- )
    {: cfg:^config :}
-   HTTP:RUNNING? if E-HTTP-STATE throw then
+   s" WEB-SESSION:START" NOT-RUNNING
    [: ASKING? ;] TABLED if
       REASON:OPEN
       s" WEB-SESSION:START while a renewal asks or a request waits on one; "
@@ -1793,7 +1796,7 @@ public
       s" or OAUTH-LINK:TOKEN-SERIAL first" REASON:APPEND
       E-HTTP-STATE REASON:STOP
    then
-   REDEEMABLE
+   s" WEB-SESSION:START" REDEEMABLE
    cfg WEB--SESSION-CONFIG:AUTHORIZE @ {: url:str :}
    cfg WEB--SESSION-CONFIG:REDIRECT @ {: back:str :}
    cfg WEB--SESSION-CONFIG:SCOPE @ {: scope:str :}
@@ -1817,13 +1820,15 @@ public
 : ADMIT? ( HTTP:request HTTP:response ^VEC:vector<u8> -- bool )
    {: asked:HTTP:request answer:HTTP:response dest:^ :}
    asked answer dest GUARDED answer GUARD-ANSWERED? 0= if false exit then
-   asked answer dest TOKEN-CHECKED? ;
+   asked answer dest s" WEB-SESSION:ADMIT?" TOKEN-CHECKED? ;
 
 : ADMIT-PAGE? ( HTTP:request HTTP:response ^VEC:vector<u8> -- bool )
    {: asked:HTTP:request answer:HTTP:response dest:^ :}
    asked answer dest GUARDED
    MATCH guard
-      admitted OF drop asked answer dest TOKEN-CHECKED? ENDOF
+      admitted OF
+         drop asked answer dest s" WEB-SESSION:ADMIT-PAGE?" TOKEN-CHECKED?
+      ENDOF
       rejected OF false ENDOF
       absent OF asked answer ATTEMPT false ENDOF
       unavailable OF answer 503 HTTP:STATUS! false ENDOF

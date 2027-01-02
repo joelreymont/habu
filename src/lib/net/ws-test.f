@@ -17,6 +17,7 @@ require src/lib/net/http-router.f
 require src/lib/net/ws-frame.f
 require src/lib/test/assert.f
 require src/lib/string.f
+require src/lib/reason.f
 require src/lib/fd.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -329,6 +330,7 @@ variable BAD-TEXT                 \ what the handler's send of text that is not 
 variable BAD-CODE                 \ what the handler's close under 1005 threw
 variable LATE-SEND                \ what the handler's send behind its own close threw
 variable SECOND-ACCEPT            \ what accepting one request twice threw
+TYPED-VARIABLE SECOND-SAID bool   \ whether that throw's text names its state
 variable HANDLER-STOP             \ what the handler's WS:STOP threw
 variable GATE-READY               \ set once STOP-TASK waits at the gate
 variable GATE-OPEN                \ set to let it through
@@ -973,7 +975,10 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    asked 0 KEPT-REQUEST !
    answer 0 KEPT-RESPONSE !
    asked answer [: NOTE ;] 0 WS:ACCEPT KEEP
-   [: ACCEPT-AGAIN ;] catch SECOND-ACCEPT ! ;
+   [: ACCEPT-AGAIN ;] catch {: code:n :}
+   code REASON:TEXT$ s" HTTP:TAKE-OVER after HTTP:TAKE-OVER; " STR:STARTS-WITH?
+   SECOND-SAID !
+   code SECOND-ACCEPT ! ;
 
 : TWICE ( HTTP:request HTTP:response -- )
    [: 2dup ACCEPT-TWICE ;] ROUTED ;
@@ -1461,10 +1466,11 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 
 : TWICE-CASE ( -- )
    s" one request accepted twice" SECTION
-   0 SECOND-ACCEPT !
+   0 SECOND-ACCEPT !  false SECOND-SAID !
    s" /twice" UPGRADE OPENED {: conn:TCP4:connection sock:WS:socket :}
    conn WS-OPCODE:TEXT s" still here" EXCHANGE
    SECOND-ACCEPT @ HTTP:E-STATE T=
+   SECOND-SAID @ TTRUE
    conn FAREWELL
    sock 1000 CLOSED-WITH
    s" the rejected accept keeps no slot" T-LABEL

@@ -139,6 +139,7 @@ variable SESSION-CODE               \ what SESSION-OUTCOME threw for TOKEN$
 variable SESSION-ANSWER             \ what SESSION-OUTCOME answered for TOKEN$
 variable SESSION-HELD               \ TOKEN$ answered true after it
 variable EARLY-CODE                 \ what ADMIT? threw before ISSUER!
+variable EARLY-SAID                 \ nonzero: that throw's text is ADMIT?'s
 variable RELEASED                   \ the test lets the stalled /keys answer
 TYPED-VARIABLE PENDING CURL:handle  \ the request ASKER sends
 \ ASKER's body, apart from BODY, which the main task's requests fill while
@@ -243,7 +244,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 
 : SESSION-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
-   -1 [: drop asked TOKEN$ SESSION-OUTCOME ;] catch {: outcome code:n :}
+   -1 [: drop asked TOKEN$ s" /session" SESSION-OUTCOME ;] catch {: outcome code:n :}
    code SESSION-CODE atomic!
    code 0= if
       outcome SESSION-ANSWER atomic!
@@ -353,6 +354,9 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 : EARLY-ROUTE ( HTTP:request HTTP:response -- )
    [: 2dup BEARER:ADMIT? drop ;] catch
    {: asked:HTTP:request answer:HTTP:response code:n :}
+   code REASON:TEXT$
+   s" BEARER:ADMIT? before BEARER:ISSUER!; state the issuer first" STR:=
+   bool>n EARLY-SAID atomic!
    code EARLY-CODE atomic! ;
 
 
@@ -916,6 +920,9 @@ TASK:MIN-STACK TASK:TASK HALTEE
 : PERSON ( -- str ) s" person entra:t-1:o-1" ;
 : APP ( -- str ) s" app app:t-1:app-1" ;
 
+\ The text of the last E-HTTP-STATE is the span.
+: STATE-SAID ( str -- ) E-HTTP-STATE REASON:TEXT$ swap T$= ;
+
 \ The text of the last E-OPERAND is the span.
 : SAID ( str -- ) BEARER:E-OPERAND REASON:TEXT$ swap T$= ;
 
@@ -930,6 +937,8 @@ TASK:MIN-STACK TASK:TASK HALTEE
    SAID
    s" CALLER-KEY outside a request throws E-HTTP-STATE" T-LABEL
    [: KEY-OUT @ BEARER:CALLER-KEY ;] E-HTTP-STATE TTHROWSQ
+   s" BEARER:CALLER-KEY outside an admitted request of a person or a listed app; call it once BEARER:CALLER? answers true"
+   STATE-SAID
    s" app-0" BEARER:APP!
    s" app-1" BEARER:APP! ;
 
@@ -1091,12 +1100,19 @@ TASK:MIN-STACK TASK:TASK HALTEE
    s" ADMIT? before ISSUER! throws E-HTTP-STATE" T-LABEL
    s" /early" OPEN FINISH drop
    EARLY-CODE atomic@ E-HTTP-STATE T=
+   EARLY-SAID atomic@ 0<> TTRUE
    s" ISSUER! while HTTP serves throws E-HTTP-STATE" T-LABEL
    [: s" a" s" b" s" c" BEARER:ISSUER! ;] E-HTTP-STATE TTHROWSQ
+   s" BEARER:ISSUER! while HTTP serves; call it before HTTP:START or after HTTP:STOP"
+   STATE-SAID
    s" METADATA! while HTTP serves throws E-HTTP-STATE" T-LABEL
    [: METADATA$ SCOPE$ BEARER:METADATA! ;] E-HTTP-STATE TTHROWSQ
+   s" BEARER:METADATA! while HTTP serves; call it before HTTP:START or after HTTP:STOP"
+   STATE-SAID
    s" APP! while HTTP serves throws E-HTTP-STATE" T-LABEL
    [: s" app-2" BEARER:APP! ;] E-HTTP-STATE TTHROWSQ
+   s" BEARER:APP! while HTTP serves; call it before HTTP:START or after HTTP:STOP"
+   STATE-SAID
    HTTP:STOP ;
 
 : ISSUE ( -- )

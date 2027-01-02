@@ -1776,7 +1776,7 @@ public
 \ each as `, <text>`, before ` in <ms> ms`. No header value is written. It lasts
 \ across STOP; E-STATE while running.
 : LOG ( -- )
-   NOT-RUNNING
+   s" HTTP:LOG" NOT-RUNNING
    1 LOGGING ! ;
 
 \ Appends `, ` and the text, copied, to the access line of the request the
@@ -1797,14 +1797,14 @@ public
 \ Configure the incoming body bound before START. Zero accepts only empty
 \ bodies; the setting persists across STOP and a failed START.
 : BODY-CAP! ( n -- ) {: limit:n :}
-   NOT-RUNNING
+   s" HTTP:BODY-CAP!" NOT-RUNNING
    limit 0 < if E-CAPACITY throw then
    limit BODY-LIMIT ! ;
 
 \ Configure the request-head bound, in bytes, before START. The setting
 \ persists across STOP and a failed START.
 : HEAD-CAP! ( n -- ) {: limit:n :}
-   NOT-RUNNING
+   s" HTTP:HEAD-CAP!" NOT-RUNNING
    \ A region takes three times the limit and a fixed part: a quarter of the range
    \ keeps that sum from wrapping.
    limit 1 < limit MEM-MAX-N 4 / > or if E-CAPACITY throw then
@@ -1825,7 +1825,7 @@ public
 \ its connection closes once the answer has lingered; the server's own read
 \ sends its answer, then closes. The setting persists across STOP.
 : BODY-TIMEOUT! ( n -- ) {: ms:n :}
-   NOT-RUNNING
+   s" HTTP:BODY-TIMEOUT!" NOT-RUNNING
    ms OPTION:SOME BODY-TIMEOUT-MS ! ;
 
 \ None until a program calls BODY-TIMEOUT!, then the n it last set.
@@ -1845,14 +1845,14 @@ public
 \ the plain-text default with code error_hook and the status it was owed, so
 \ the task answers and goes on to the connection's next request.
 : ON-ERROR ( [ response n str str -- ] -- ) {: q :}
-   NOT-RUNNING
+   s" HTTP:ON-ERROR" NOT-RUNNING
    q 0 ERROR-HOOK ! ;
 
 
 \ The Cache-Control value a static file is sent with, given its path. It
 \ replaces the default, `no-cache` for every file.
 : CACHE-RULE! ( [ str -- str ] -- ) {: q :}
-   NOT-RUNNING
+   s" HTTP:CACHE-RULE!" NOT-RUNNING
    q 0 CACHE-HOOK ! ;
 
 
@@ -1861,7 +1861,7 @@ public
 \ single-page application answers its client routes with its one page this
 \ way.
 : FALLBACK-RULE! ( [ str -- str ] -- ) {: q :}
-   NOT-RUNNING
+   s" HTTP:FALLBACK-RULE!" NOT-RUNNING
    q 0 FALLBACK-HOOK ! ;
 
 
@@ -1870,7 +1870,7 @@ public
 \ a second time or once the first send of the answer's WRITEs has gone.
 : TAKE-OVER ( request -- TCP4:connection str ) {: subject:request :}
    subject CONN-OF-REQUEST {: rec:^conn :}
-   rec HOLDING
+   rec OFFERED? 0= if rec s" HTTP:TAKE-OVER" UNOFFERED then
    TAKEN rec CONN-HOLDER !
    construct access handed-off rec ACCESS-STATE!
    0 rec CONN-SERVING-LIVE atomic!
@@ -1891,8 +1891,16 @@ private
    rec SEND-HEAD ;
 
 
+: PAST-LENGTH ( ^conn -- ) {: rec:^conn :}
+   REASON:OPEN
+   s" HTTP:WRITE past the Content-Length HTTP:HEADER! stated, " REASON:APPEND
+   rec CONN-STATED @ FMT:INT$ REASON:APPEND
+   REASON:FIX s" state the body's length, or none" REASON:APPEND
+   E-STATE REASON:STOP ;
+
+
 : FLOW-PIECE ( str ^conn -- ) {: piece:str rec:^conn :}
-   piece rec PAST-STATED? if E-STATE throw then
+   piece rec PAST-STATED? if rec PAST-LENGTH then
    piece STR:LEN rec ROOM-LEFT <= if piece rec GATHER exit then
    piece rec SPILL ;
 
@@ -1904,7 +1912,7 @@ private
       piece rec GATHER exit
    then
    rec NO-BODY? if piece STR:LEN rec CONN-BODY-LEN +! exit then
-   piece rec PAST-STATED? if E-STATE throw then
+   piece rec PAST-STATED? if rec PAST-LENGTH then
    rec FIRST-SEND
    piece rec SPILL ;
 
@@ -1930,10 +1938,13 @@ public
 : WRITE ( response str -- ) {: subject:response piece:str :}
    subject CONN-OF-RESPONSE {: rec:^conn :}
    piece STR:LEN 0= if exit then
-   rec CONN-HOLDER @ TAKEN = if E-STATE throw then
+   rec CONN-HOLDER @ TAKEN = if s" HTTP:WRITE" AFTER-TAKEN then
    rec CONN-ANSWER @ MATCH answering
       building OF rec OPEN-ROOM piece rec GATHER-PIECE ENDOF
-      whole OF E-STATE throw ENDOF
+      whole OF
+         s" HTTP:WRITE after a whole body; give a body whole or in pieces, never both"
+         E-STATE REASON:THROW
+      ENDOF
       gathering OF piece rec GATHER-PIECE ENDOF
       flowing OF piece rec FLOW-PIECE ENDOF
       broken OF E-BODY-WRITE throw ENDOF
@@ -1997,13 +2008,25 @@ private
    code 0 <> if DROP-LISTENERS construct run idle RUN! code throw then ;
 
 
+\ E-STATE for the call named on a run it cannot move, with the fix.
+: RUN-REJECTED ( run str str -- ) {: found:run call:str fix:str :}
+   REASON:OPEN call REASON:APPEND
+   s"  while the server is " REASON:APPEND found RUN-NAME$ REASON:APPEND
+   REASON:FIX fix REASON:APPEND
+   E-STATE REASON:STOP ;
+
+
+: START-REJECTED ( run -- )
+   s" HTTP:START" s" call it once, or again after HTTP:STOP" RUN-REJECTED ;
+
+
 \ START's claim of the run: true for the socket BIND holds, false for an idle
 \ run, which has none.
 : CLAIM-START ( -- bool )
    construct run bound construct run starting RUN-MOVE
    construct run bound RUN-EQ if true exit then
-   construct run idle construct run starting RUN-MOVE
-   construct run idle RUN-EQ 0= if E-STATE throw then
+   construct run idle construct run starting RUN-MOVE {: found:run :}
+   found construct run idle RUN-EQ 0= if found START-REJECTED then
    false ;
 
 
@@ -2107,7 +2130,8 @@ public
    cfg HTTP-CONFIG:PORT @ {: port:n :}
    cfg HTTP-CONFIG:UNIX @ {: path:str :}
    cfg HTTP-CONFIG:IDLE @ MS>N {: idle:n :}
-   NOT-RUNNING
+   RUN@ {: now:run :}
+   now SERVES? if now START-REJECTED then
    idle 1 < if
       s" idle" idle s"  ms" START-SETTING s" at least 1 ms" REASON:APPEND
       REASON:FIX
@@ -2151,8 +2175,11 @@ public
    construct run bound construct run stopping RUN-MOVE
    construct run bound RUN-EQ if UNBIND exit then
    TASK:SELF 0 STOPPER-TCB !   \ before the run moves: a task that reads stopping hints it
-   construct run running construct run stopping RUN-MOVE
-   construct run running RUN-EQ 0= if E-STATE throw then
+   construct run running construct run stopping RUN-MOVE {: found:run :}
+   found construct run running RUN-EQ 0= if
+      found s" HTTP:STOP" s" call it once after HTTP:BIND or HTTP:START returns"
+      RUN-REJECTED
+   then
    WAKER AIO:WAKE
    LISTENER-TASK TASK:KILL
    WAKE-LIVE

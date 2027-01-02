@@ -13,6 +13,7 @@ require src/lib/net/tcp4.f
 require src/lib/byte-buffer.f
 require src/lib/json/write.f
 require src/lib/reason.f
+require src/lib/fmt.f
 
 package HTTP
 
@@ -387,6 +388,14 @@ E-HTTP-BODY-WRITE constant E-BODY-WRITE
    stated 0 >= rec BODY-LEN@ piece STR:LEN + stated > and ;
 
 
+: LENGTH-DIFFERS ( ^conn -- ) {: rec:^conn :}
+   REASON:OPEN s" HTTP:HEADER! stated a Content-Length of " REASON:APPEND
+   rec CONN-STATED @ FMT:INT$ REASON:APPEND
+   s"  for a body of " REASON:APPEND rec BODY-LEN@ FMT:INT$ REASON:APPEND
+   s"  bytes; state the body's length, or none" REASON:APPEND
+   E-STATE REASON:STOP ;
+
+
 \ A body of another length than its handler stated is the handler's fault. HEAD
 \ and a status without a body may state one and give nothing, and a broken
 \ answer has already failed.
@@ -394,22 +403,23 @@ E-HTTP-BODY-WRITE constant E-BODY-WRITE
    rec CONN-STATED @ {: stated:n :}
    stated 0 < stated rec BODY-LEN@ = or if exit then
    rec NO-BODY? rec BROKEN? or if exit then
-   E-STATE throw ;
+   rec LENGTH-DIFFERS ;
 
 
-: UNBEGUN ( ^conn -- )
-   BEGUN? if E-STATE throw then ;
-
-
-\ A body is given whole or in pieces, never both.
-: UNPIECED ( ^conn -- )
+\ Whether WRITE has given some of the body.
+: PIECED? ( ^conn -- bool )
    CONN-ANSWER @ MATCH answering
-      building OF ENDOF
-      whole OF ENDOF
-      gathering OF E-STATE throw ENDOF
-      flowing OF E-STATE throw ENDOF
-      broken OF E-STATE throw ENDOF
+      building OF false ENDOF
+      whole OF false ENDOF
+      gathering OF true ENDOF
+      flowing OF true ENDOF
+      broken OF true ENDOF
    ;MATCH ;
+
+
+: AFTER-PIECE ( str -- )
+   s" after HTTP:WRITE; give a body whole or in pieces, never both"
+   OUT-OF-TURN ;
 
 
 \ The record's writer over the record's JSON vector, empty and ready to be
@@ -473,7 +483,10 @@ E-HTTP-BODY-WRITE constant E-BODY-WRITE
 \ A status that gives a body cannot follow pieces dropped for one that has none.
 : PIECES-KEPT ( ^conn -- ) {: rec:^conn :}
    rec CONN-ANSWER @ construct answering gathering ANSWERING-EQ 0= if exit then
-   rec PIECES-DROPPED? rec HEAD? 0= and if E-STATE throw then ;
+   rec PIECES-DROPPED? rec HEAD? 0= and if
+      s" HTTP:STATUS! gives a body to an answer whose HTTP:WRITE bytes a status without one dropped; set the status before the first HTTP:WRITE"
+      E-STATE REASON:THROW
+   then ;
 
 
 public
@@ -481,7 +494,7 @@ public
 \ E-STATE once the first send of the answer's WRITEs has gone.
 : STATUS! ( response n -- ) {: subject:response status:n :}
    subject CONN-OF-RESPONSE {: rec:^conn :}
-   rec UNBEGUN
+   rec BEGUN? if s" HTTP:STATUS!" AFTER-SENT then
    status BODYLESS? 0= if rec PIECES-KEPT then
    status rec SLOT-STATUS! ;
 
@@ -505,7 +518,7 @@ public
    name TOKEN? 0= if name BAD-NAME then
    value FIELD-VALUE? 0= if name value BAD-VALUE then
    subject CONN-OF-RESPONSE {: rec:^conn :}
-   rec UNBEGUN
+   rec BEGUN? if s" HTTP:HEADER!" AFTER-SENT then
    name s" Content-Length" STR:=CI if value rec STATE-LENGTH exit then
    name s" Connection" STR:=CI if
       value s" close" LIST-HAS? if 0 rec KEEP-ALIVE! exit then
@@ -524,7 +537,7 @@ public
 \ pieces by WRITE: one of them after a WRITE is E-STATE.
 : BODY! ( response str -- ) {: subject:response bytes:str :}
    subject CONN-OF-RESPONSE {: rec:^conn :}
-   rec UNPIECED
+   rec PIECED? if s" HTTP:BODY!" AFTER-PIECE then
    bytes rec RESPONSE-BODY! ;
 
 
@@ -537,7 +550,7 @@ public
 : JSON! ( response [ ^JSON:writer -- ^JSON:writer ] -- )
    {: subject:response body :}
    subject CONN-OF-RESPONSE {: rec:^conn :}
-   rec UNPIECED
+   rec PIECED? if s" HTTP:JSON!" AFTER-PIECE then
    rec OPEN-JSON
    [: rec CONN-JSON-W body execute
       JSON:WRITTEN$ rec RESPONSE-BODY! ;]
@@ -559,7 +572,7 @@ public
 : BYTES! ( response [ &^VEC:vector<u8> -- ] -- )
    {: subject:response body :}
    subject CONN-OF-RESPONSE {: rec:^conn :}
-   rec UNPIECED
+   rec PIECED? if s" HTTP:BYTES!" AFTER-PIECE then
    rec DROP-BODY
    rec JSON-OUT {: out:^VEC:vector<u8> :}
    out 0 VEC:RESIZE
@@ -695,7 +708,7 @@ public
 : ERROR! ( response n str str -- )
    {: subject:response status:n code:str message:str :}
    subject CONN-OF-RESPONSE {: rec:^conn :}
-   rec UNBEGUN
+   rec BEGUN? if s" HTTP:ERROR!" AFTER-SENT then
    rec DROP-BODY
    rec DROP-BODY-HEADERS
    subject status code message 0 ERROR-HOOK @ execute

@@ -247,6 +247,9 @@ variable CALLS                      \ requests the quotation was given
 : SETTER-CASES ( -- )
    s" ROUTES with no METADATA! URL stated throws E-HTTP-STATE" T-LABEL
    ['] ADD-ROUTES E-HTTP-STATE TTHROWSQ
+   E-HTTP-STATE REASON:TEXT$
+   s" BEARER:METADATA-ROUTES with no BEARER:METADATA! URL stated; state one first"
+   T$=
    s" ORIGIN! rejects an origin with a path" T-LABEL
    [: s" https://x.example/" MCP:ORIGIN! ;] MCP:E-SCHEMA TTHROWSQ
    s" origin `https://x.example/`: expected http or https, a host and an optional port, alone; write it as a browser's Origin header does, like `https://chat.example`" SAID

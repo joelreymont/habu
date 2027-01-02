@@ -90,6 +90,7 @@ require src/lib/json/write.f
 
 package TEST-ISSUER
 private
+EXPORT HTTP:NOT-RUNNING
 
 variable LIFE-S
 3600 LIFE-S !
@@ -1114,7 +1115,6 @@ TASK:SEMAPHORE PASSED               \ the last released refresh posts it
 \ covering every person.
 : HOLD ( str str str -- )
    {: id:str res:str oid:str :}
-   HTTP:RUNNING? if E-HTTP-STATE throw then
    HELD-COUNT @ {: k:n :}
    k 0= if NEW-VEC HELD ! then
    k 1+ HELD-AT-RESERVE
@@ -1168,7 +1168,7 @@ public
 \ refresh, and an empty URI states none. E-HTTP-STATE while HTTP serves.
 : CLIENT+ ( str str str -- )
    {: id:str secret:str uri:str :}
-   HTTP:RUNNING? if E-HTTP-STATE throw then
+   s" TEST-ISSUER:CLIENT+" NOT-RUNNING
    CLIENT-COUNT @ {: k:n :}
    k 0= if NEW-VEC CLIENTS ! then
    k 1+ CLIENT-AT-RESERVE
@@ -1188,13 +1188,15 @@ public
 \ copied: from then on the client's On-Behalf-Of requests for the resource
 \ are rejected for every person, as Entra rejects them when no one has
 \ consented. E-HTTP-STATE while HTTP serves.
-: WITHHOLD-CONSENT ( str str -- ) s" " HOLD ;
+: WITHHOLD-CONSENT ( str str -- )
+   s" TEST-ISSUER:WITHHOLD-CONSENT" NOT-RUNNING  s" " HOLD ;
 
 \ A client id, a resource as WITHHOLD-CONSENT takes it and a person's oid,
 \ copied: from then on the client's On-Behalf-Of requests for the resource
 \ are rejected for that person only, whose assertion carries the oid, as
 \ Entra rejects them when that person has not consented. An empty oid is
 \ every person. E-HTTP-STATE while HTTP serves.
-: WITHHOLD-FOR ( str str str -- ) HOLD ;
+: WITHHOLD-FOR ( str str str -- )
+   s" TEST-ISSUER:WITHHOLD-FOR" NOT-RUNNING  HOLD ;
 
 ;package

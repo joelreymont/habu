@@ -30,6 +30,7 @@ require src/lib/adt/option.f
 require src/core/exit-status.f
 require src/lib/net/tcp4.f
 require src/lib/json/write.f
+require src/lib/reason.f
 
 package HTTP
 
@@ -503,6 +504,23 @@ private
 
 : BROKEN? ( ^conn -- bool )
    CONN-ANSWER @ construct answering broken ANSWERING-EQ ;
+
+
+\ E-STATE for the call named, in the state and with the fix the second text says.
+: OUT-OF-TURN ( str str -- ) {: call:str why:str :}
+   REASON:OPEN call REASON:APPEND
+   s"  " REASON:APPEND why REASON:APPEND
+   E-STATE REASON:STOP ;
+
+
+: AFTER-SENT ( str -- )
+   s" after the answer's first bytes went; call it before the first HTTP:WRITE"
+   OUT-OF-TURN ;
+
+
+: AFTER-TAKEN ( str -- )
+   s" after HTTP:TAKE-OVER; use the connection and the bytes it gave"
+   OUT-OF-TURN ;
 
 
 : BUF$ ( ^n -- str )  BUF:SPAN$ BUF:BLEN>N >str ;

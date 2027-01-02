@@ -106,6 +106,8 @@ public
 private
 EXPORT URI:DOT
 EXPORT URI:HTTP-READ
+EXPORT HTTP:OUT-OF-TURN
+EXPORT HTTP:NOT-RUNNING
 -9630 constant E-FIRST
 -9639 constant E-LAST
 
@@ -770,11 +772,15 @@ ENUM lookup-step
    TOKEN? 0= if NO-TOKEN exit then
    VERDICT ;
 
+: NO-ISSUER ( str -- )
+   s" before BEARER:ISSUER!; state the issuer first" OUT-OF-TURN ;
+
 \ Admits the request as ADMIT? does by a session's token, borrowed while it
-\ is answered, writing no response: VERDICT's outcome.
-: SESSION-OUTCOME ( HTTP:request str -- n )
-   {: asked:HTTP:request token:str :}
-   ISSUER$ STR:LEN 0= if E-HTTP-STATE throw then
+\ is answered, writing no response: VERDICT's outcome. The second text names the
+\ public word asking.
+: SESSION-OUTCOME ( HTTP:request str str -- n )
+   {: asked:HTTP:request token:str call:str :}
+   ISSUER$ STR:LEN 0= if call NO-ISSUER then
    0 PASSED !
    token STR:DATA token STR:LEN SPAN:MAKE PRESENT
    VERDICT {: outcome:n :}
@@ -1052,7 +1058,7 @@ public
 \ rejection's REASON:TEXT$ names the setting, the value and the fix.
 : ISSUER! ( str str str -- )
    {: iss:str aud:str url:str :}
-   HTTP:RUNNING? if E-HTTP-STATE throw then
+   s" BEARER:ISSUER!" NOT-RUNNING
    iss s" ISSUER!'s iss" SECURE  url s" ISSUER!'s key set URL" SECURE
    iss ISSUER !  aud AUDIENCE !  url KEYS-URL !
    0 KEYS-U ! 0 KEYS-AT ! ;
@@ -1075,7 +1081,7 @@ public
 \ E-HTTP-STATE while HTTP serves.
 : METADATA! ( str str -- )
    {: url:str scope:str :}
-   HTTP:RUNNING? if E-HTTP-STATE throw then
+   s" BEARER:METADATA!" NOT-RUNNING
    url QUOTABLE
    url WELL-KNOWN-AT {: end:n :}
    scope s" METADATA!'s scope" SCOPE-TOKENS
@@ -1086,6 +1092,12 @@ public
    url STR:LEN RESOURCE-LEN RESOURCE-U !
    was MEM:FREE-SPAN ;
 
+private
+
+: NO-METADATA ( str -- )
+   s" with no BEARER:METADATA! URL stated; state one first" OUT-OF-TURN ;
+
+public
 
 \ The route handler a host gives HTTP:ROUTE for the GET of METADATA!'s URL
 \ path: 200 with the protected-resource metadata (RFC 9728 2), naming the
@@ -1094,7 +1106,8 @@ public
 \ scope. E-HTTP-STATE before ISSUER! or with no METADATA! URL stated.
 : RESOURCE-METADATA ( HTTP:request HTTP:response -- )
    nip {: answer:HTTP:response :}
-   ISSUER$ STR:LEN 0= RESOURCE-U @ 0= or if E-HTTP-STATE throw then
+   ISSUER$ STR:LEN 0= if s" BEARER:RESOURCE-METADATA" NO-ISSUER then
+   RESOURCE-U @ 0= if s" BEARER:RESOURCE-METADATA" NO-METADATA then
    answer 200 HTTP:STATUS!
    answer [: RESOURCE-BODY ;] HTTP:JSON! ;
 
@@ -1122,7 +1135,8 @@ public
 \ them at run time. E-HTTP-STATE with no METADATA! URL stated or while HTTP
 \ serves.
 : METADATA-ROUTES ( -- )
-   HTTP:RUNNING? RESOURCE-U @ 0= or if E-HTTP-STATE throw then
+   s" BEARER:METADATA-ROUTES" NOT-RUNNING
+   RESOURCE-U @ 0= if s" BEARER:METADATA-ROUTES" NO-METADATA then
    METADATA-PATH {: path:str :}
    path METADATA-ROUTE
    path WELL-KNOWN STR:= if exit then
@@ -1138,7 +1152,7 @@ public
 \ E-HTTP-STATE before ISSUER!.
 : ADMIT? ( HTTP:request HTTP:response -- bool )
    {: asked:HTTP:request answer:HTTP:response :}
-   ISSUER$ STR:LEN 0= if E-HTTP-STATE throw then
+   ISSUER$ STR:LEN 0= if s" BEARER:ADMIT?" NO-ISSUER then
    0 PASSED !
    asked OUTCOME {: outcome:n :}
    outcome ADMITTED <> if answer outcome REJECT false exit then
@@ -1296,7 +1310,7 @@ public
 \ byte outside $21..$7E, whose REASON:TEXT$ names the id and the byte.
 : APP! ( str -- )
    {: id:str :}
-   HTTP:RUNNING? if E-HTTP-STATE throw then
+   s" BEARER:APP!" NOT-RUNNING
    id ID? 0= if id APP-WRONG then
    id APPS MADE-VEC WORD+ ;
 
@@ -1338,7 +1352,10 @@ public
    PERSON? if
       s" entra:" buf TENANT+  s" oid" buf CLAIM+ exit
    then
-   APP? 0= if E-HTTP-STATE throw then
+   APP? 0= if
+      s" BEARER:CALLER-KEY outside an admitted request of a person or a listed app; call it once BEARER:CALLER? answers true"
+      E-HTTP-STATE REASON:THROW
+   then
    s" app:" buf TENANT+  APP-ID buf VEC:APPEND ;
 
 
@@ -1825,12 +1842,20 @@ POOL-LOCK TASK:FACILITY-INIT
    c PROCESS-CLIENT <> if buf ERROR-LINE exit then
    s" : " LOG:TEXT+  buf VEC:BYTES LOG:TEXT+  LOG:;LINE ;
 
-: STATED ( ^client -- ) CLIENT-URL @ SPAN:LEN 0= if E-HTTP-STATE throw then ;
+\ E-HTTP-STATE for the call named before the word that states its client.
+: STATED ( ^client str -- )
+   {: c:^client call:str :}
+   c CLIENT-URL @ SPAN:LEN 0<> if exit then
+   c PROCESS-CLIENT = if
+      call s" before BEARER:CLIENT!; state the client first" OUT-OF-TURN
+   then
+   call s" before OAUTH-LINK:START; call OAUTH-LINK:START first" OUT-OF-TURN ;
 
-\ E-HTTP-STATE before CLIENT! or ISSUER!, which REDEEM needs.
-: REDEEMABLE ( -- )
-   PROCESS-CLIENT STATED
-   ISSUER$ STR:LEN 0= if E-HTTP-STATE throw then ;
+\ E-HTTP-STATE for the call named before CLIENT! or ISSUER!, which REDEEM needs.
+: REDEEMABLE ( str -- )
+   {: call:str :}
+   PROCESS-CLIENT call STATED
+   ISSUER$ STR:LEN 0= if call NO-ISSUER then ;
 
 : ASKED-WITH ( ^client ^VEC:vector<u8> [ CURL:handle -- bool ]
    [ CURL:http-status -- n ] [ ^client n ^VEC:vector<u8> -- ] -- n )
@@ -1907,10 +1932,11 @@ POOL-LOCK TASK:FACILITY-INIT
    if E-REJECTED else E-RESPONSE then ;
 
 \ REFRESH at the client's token endpoint. A stated client's link outlives a
-\ fault that fixing a setting clears; a lost sign-in costs only a sign-in.
-: REFRESH-AT ( ^client str str ^VEC:vector<u8> -- str str n )
-   {: c:^client scope:str r:str buf:^ :}
-   c STATED
+\ fault that fixing a setting clears; a lost sign-in costs only a sign-in. The
+\ last text names the call.
+: REFRESH-AT ( ^client str str ^VEC:vector<u8> str -- str str n )
+   {: c:^client scope:str r:str buf:^ call:str :}
+   c call STATED
    c scope r buf REFRESH-FORM
    c buf [: c buf REQUESTED? ;]
    [: c PROCESS-CLIENT = if STATUS-ERROR else buf GRANT-ERROR then ;] ASKED
@@ -1934,7 +1960,7 @@ public
 : TOKEN ( str grant ^VEC:vector<u8> -- str n )
    {: scope:str g buf:^ :}
    PROCESS-CLIENT {: c:^client :}
-   c STATED
+   c s" BEARER:TOKEN" STATED
    c scope g buf FORM
    c buf [: c buf REQUESTED? ;] [: STATUS-ERROR ;] ASKED
    buf false false ISSUED {: a:str r:str id:str secs:n :}
@@ -1948,8 +1974,15 @@ public
 \ E-HTTP-STATE without an authenticated person on this request.
 : PERSON-TOKEN-AT ( str str str str ^VEC:vector<u8> -- str n )
    {: url:str id:str secret:str scope:str buf:^ :}
-   PERSON? 0= if E-HTTP-STATE throw then
-   TOKEN$ 0= if drop E-HTTP-STATE throw then {: assertion:str :}
+   PERSON? 0= if
+      s" BEARER:PERSON-TOKEN-AT outside an admitted request of a person; call it once BEARER:ADMIT? and BEARER:PERSON? answer true"
+      E-HTTP-STATE REASON:THROW
+   then
+   TOKEN$ 0= if
+      drop
+      s" BEARER:PERSON-TOKEN-AT after the request's admission ended; call it before BEARER:REDEEM"
+      E-HTTP-STATE REASON:THROW
+   then {: assertion:str :}
    url s" PERSON-TOKEN-AT's token endpoint" SECURE
    url ISSUER$ URI:SAME-ORIGIN? 0= if
       url s" PERSON-TOKEN-AT's token endpoint" SETTING
@@ -1975,7 +2008,7 @@ public
 \ vector.
 : REFRESH ( str str ^VEC:vector<u8> -- str str n )
    {: scope:str r:str buf:^ :}
-   PROCESS-CLIENT scope r buf REFRESH-AT ;
+   PROCESS-CLIENT scope r buf s" BEARER:REFRESH" REFRESH-AT ;
 
 private
 
@@ -2051,7 +2084,7 @@ public
 : REDEEM ( str str str str ^VEC:vector<u8> -- str str n )
    {: code:str back:str verifier:str nonce:str buf:^ :}
    0 PASSED !
-   REDEEMABLE
+   s" BEARER:REDEEM" REDEEMABLE
    PROCESS-CLIENT {: c:^client :}
    c code back verifier buf CODE-FORM
    c buf [: c buf REQUESTED? ;] [: STATUS-ERROR ;] ASKED {: status:n :}
@@ -2065,7 +2098,7 @@ private
 \ a server that issues no ID token: none is read. It fails as REFRESH does.
 : REDEEM-AT ( ^client str str str ^VEC:vector<u8> -- str str n )
    {: c:^client code:str back:str verifier:str buf:^ :}
-   c STATED
+   c s" OAUTH-LINK's callback" STATED
    c code back verifier buf CODE-FORM
    c buf [: c buf REQUESTED? ;] [: STATUS-ERROR ;] ASKED {: status:n :}
    status buf true false ISSUED {: a:str r:str id:str secs:n :}
@@ -2358,7 +2391,7 @@ public
 \ and assertion are borrowed for the call. E-HTTP-STATE before CLIENT!.
 : CURRENT ( str grant [ &str -- ] -- )
    {: scope:str g q :}
-   PROCESS-CLIENT STATED
+   PROCESS-CLIENT s" BEARER:CURRENT" STATED
    scope g GRANT-ENTRY g q HELD ;
 
 \ Azure's metadata service (IMDS); production passes it to IDENTITY-TOKEN
