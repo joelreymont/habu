@@ -92,6 +92,7 @@ private
    CHECKER COMMON s" src/habu/escape.f" FILE
    CHECKER COMMON s" src/core/compile-reads.f" FILE
    CHECKER COMMON s" src/core/requires.f" FILE
+   CHECKER COMMON s" src/core/checker-decl.f" FILE
    CHECKER COMMON s" src/core/checker.f" FILE
    CHECKER COMMON s" src/core/type-schema.f" FILE
    CHECKER COMMON s" src/core/roles.f" FILE

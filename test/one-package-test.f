@@ -662,7 +662,6 @@ private
    s" src/core/checker.f" s" CHECKER-USE" each execute
    s" src/core/checker.f" s" CHECKER-RESOLVE" each execute
    s" src/core/checker.f" s" CHECKER-QUOT-FRESH" each execute
-   s" src/core/checker.f" s" CHECKER-DECL" each execute
    s" src/core/checker.f" s" CHECKER-RESYNC" each execute
    s" src/core/checker.f" s" SRCLOC" each execute
    s" src/core/checker.f" s" CODE-SPACE" each execute

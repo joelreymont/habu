@@ -19365,14 +19365,6 @@ variable MULTI-ERR-BASE   \ REJECTION:TALLY at MULTI-ERR-BEGIN
 variable OWN-XT
 0 OWN-XT !
 ;package
-\ A declaration's outcome: stored, left unstored with its type unresolved and
-\ no record, or rejected with its record written.
-package CHECKER-DECL
-public
-0 constant KEPT
-1 constant QUIET
-2 constant REJECTED
-;package
 package CHECK
 global
 7156 constant E-BAD-STORED-SIGNATURE
