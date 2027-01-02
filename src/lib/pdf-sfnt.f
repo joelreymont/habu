@@ -54,6 +54,9 @@ private
       PDF:E-STREAM-FORM throw
    endcase ;
 public
+\ The font's bytes from its cmap table on, empty for no such table. They do
+\ not end where the table's stated length does: fonts are in use that state it
+\ a few bytes short of their last subtable, which the file holds.
 : CMAP ( str -- str )
    {: font:str :} font 0 U32 {: signature:n :}
    signature $10000 <> signature $74727565 <> and signature $4F54544F <> and if PDF:E-STREAM-FORM throw then
@@ -63,8 +66,8 @@ public
       12 i 16 * + {: at:n :}
       font at U32 $636D6170 = if
          found STR:LEN 0<> if PDF:E-SYNTAX throw then
-         font at 12 + U32 dup 4 < if PDF:E-SYNTAX throw then {: length:n :}
-         font font at 8 + U32 length RANGE
+         font at 12 + U32 4 < if PDF:E-SYNTAX throw then
+         font at 8 + U32 {: from:n :} font from font STR:LEN from - RANGE
       else found then
    loop ;
 : SUBTABLE ( str n n -- str )
