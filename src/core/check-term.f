@@ -37,7 +37,8 @@ EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
 \ zero means UNBOUND, so fresh memory reads unbound and a grow fills nothing.
 \ A saved program starts with none: the planes and TV-CAP are scratch, so
 \ TV-ENSURE takes the arena on first use.
-8 constant MAXTV-INIT
+\ First plane capacity. A sparql --check doubles from here twice, not nine times.
+256 constant MAXTV-INIT
 31 constant TV-PLANES
 8 constant LINE-CELLS            \ cells in a 64-byte cache line
 $7FFFFFFFFFFFFFFF TV-PLANES CELL * / 2 LINE-CELLS * - constant TV-MAX-CAP
