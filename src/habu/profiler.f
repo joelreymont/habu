@@ -16,6 +16,7 @@ HB-TARGET-LINUX? [if] require src/habu/memory-profiler.f [then]
 package PROFILER
 using PROF-ABI
 private
+EXPORT BOOT:DICT-RECORDS
 
 0  constant PROF-TOT        \ sample intervals elapsed: each sample weighs the intervals since ARN-LAST
 8  constant PROF-LIM        \ report + exit(EXIT-STATUS:PROF-LIMIT) at this many,
@@ -37,7 +38,7 @@ private
 
 \ The arena, mapped once per process: every table sits at a build-time offset
 \ from PROF-ARENA. A dictionary walk cost 240,021 instructions per tick at ndict 15,835.
-224 constant ARN-HDR        \ arena header bytes, then the qualifier table
+240 constant ARN-HDR        \ arena header bytes, then the caller table
 0  constant ARN-COUNT       \ index entries
 8  constant ARN-LO          \ lowest code address in the index
 16 constant ARN-HI          \ one past the highest
@@ -50,7 +51,7 @@ private
 72 constant ARN-SPILL       \ new-code samples the deferred buffer had no room for
 80 constant ARN-DEFER       \ deferred slots waiting for the next report to name them
 88 constant ARN-OLDHI       \ the high mark before a rebuild: what the handler could name
-96 constant ARN-IDS         \ profile identities issued this session, at most PROF-RECS
+96 constant ARN-IDS         \ profile identities issued this session, at most DICT-RECORDS
 104 constant ARN-CHUNKS      \ linked chunks holding copied names
 \ prof-on leaves both 0 when the host does not say the owner's stack: no SP lies in [0, 0).
 112 constant ARN-STACK-TOP   \ the owner's stack top
@@ -66,11 +67,14 @@ private
 \ this, not by DATA-VA.
 184 constant ARN-OWNER-DATA  \ the owner's DATA (x20 on aarch64, r13 on x86-64)
 192 constant ARN-TIMER       \ the owner's timer id, held while ARN-OWNER-TID is non-zero
-200 constant ARN-FREE        \ the newest free ID plus one, 0 for none (ORD-RETIRE)
 \ The index is a mapping of its own, entries then as many for the sort's second
 \ half, sized at each build for the code units it maps.
-208 constant ARN-IDX-AT      \ the index's address, 0 before the first build
-216 constant ARN-IDX-CAP     \ the entries it has room for
+200 constant ARN-IDX-AT      \ the index's address, 0 before the first build
+208 constant ARN-IDX-CAP     \ the entries it has room for
+216 constant ARN-ORDS        \ one past the highest ordinal given an ID this session
+\ The qualifier table is a mapping SNAPSHOT makes and releases.
+224 constant ARN-QUAL-AT
+232 constant ARN-QUAL-MASK   \ its slots less one
 32 constant PROF-ENT        \ index entry bytes
 0  constant ENT-START
 8  constant ENT-END
@@ -79,10 +83,9 @@ private
 
 $10000 constant PROF-CALL-SLOTS
 $FFFF  constant PROF-CALL-MASK          \ the slot index, PROF-CALL-SLOTS wide
-18 constant PROF-REC-BITS               \ a record index plus the one value above it
-$3FFFF constant PROF-REC-MASK
-1 PROF-REC-BITS 1- lshift constant PROF-RECS   \ the records and identities a session holds (IDS-FIT)
-PROF-RECS constant PROF-CALLER-NONE     \ no record index reaches it: the unknown caller
+32 constant PROF-REC-BITS               \ a caller-table key's halves: an ID each, or the caller's
+$FFFFFFFF constant PROF-REC-MASK        \ PROF-CALLER-NONE
+DICT-RECORDS constant PROF-CALLER-NONE  \ no ID reaches it: the unknown caller
 24 constant PROF-CALL-ENT               \ key+1, the count, then the ARN-SEQ that last counted it
 8  constant PROF-CALL-PROBE
 $9E3779B97F4A7C15 constant PROF-HASH    \ golden-ratio multiplier; the top 16 bits index
@@ -106,18 +109,11 @@ $40000 constant PROF-DEFER-SLOTS
                                         \ which carry a large inclusive share on a small exclusive one, reach the report
 5  constant PROF-CALLERS                \ caller lines under each row: the top few, not every one
 PROF-CALL-SLOTS PROF-CALL-ENT * constant ARN-CALL-BYTES
-\ The qualifier table: wids, at most two per record, at half load or less.
-PROF-RECS 4 * constant PROF-QUAL-SLOTS
-PROF-QUAL-SLOTS 1- constant PROF-QUAL-MASK
 32 constant PROF-QUAL-BITS
-PROF-QUAL-SLOTS cells constant ARN-QUAL-BYTES
-ARN-HDR constant ARN-QUAL
-ARN-QUAL ARN-QUAL-BYTES + constant ARN-CALL    \ the caller table
-PROF-RECS cells constant ARN-INCL-BYTES
 PROF-DEFER-SLOTS PROF-DEFER-ENT * constant ARN-DEF-BYTES
-ARN-CALL ARN-CALL-BYTES + constant ARN-INCL    \ inclusive samples, one per RECORD
-ARN-INCL ARN-INCL-BYTES + constant ARN-STAMP   \ the sample serial each record was last counted in
-ARN-STAMP ARN-INCL-BYTES + constant ARN-DEF    \ the deferred samples
+ARN-HDR constant ARN-CALL                      \ the caller table
+ARN-CALL ARN-CALL-BYTES + constant ARN-DEF     \ the deferred samples
+ARN-DEF ARN-DEF-BYTES + constant ARN-BYTES
 \ An ID keeps its copied name after its ordinal is reused; RID-OWNER -1 marks
 \ a trimmed or reclaimed record, which has no index entry.
 40 constant PROF-ID-ENT
@@ -126,11 +122,15 @@ ARN-STAMP ARN-INCL-BYTES + constant ARN-DEF    \ the deferred samples
 16 constant RID-LEN
 24 constant RID-START
 32 constant RID-END
-PROF-RECS PROF-ID-ENT * constant ARN-RECS-BYTES
-PROF-RECS cells constant ARN-LIVE-BYTES
-ARN-DEF ARN-DEF-BYTES + constant ARN-RECS
-ARN-RECS ARN-RECS-BYTES + constant ARN-LIVE
-ARN-LIVE ARN-LIVE-BYTES + constant ARN-BYTES
+\ The tables with an entry for each ID or ordinal the dictionary's range holds,
+\ PROF-REC-BYTES in all, at their offsets in the band. Their pages are sparse:
+\ no word may loop over the entries a session has not used.
+DICT-RECORDS cells constant TAB-BYTES
+PROF-STATE-BYTES constant TAB-CNT              \ exclusive samples, one per ID
+TAB-CNT TAB-BYTES + constant TAB-INCL          \ inclusive samples, one per ID
+TAB-INCL TAB-BYTES + constant TAB-STAMP        \ the sample serial each ID was last counted in
+TAB-STAMP TAB-BYTES + constant TAB-LIVE        \ each ordinal's ID plus one, 0 for none
+TAB-LIVE TAB-BYTES + constant TAB-RECS         \ each ID's record
 \ Exact-length name copies live in mmap chunks linked from ARN-CHUNKS. A name
 \ larger than the ordinary chunk gets a chunk large enough for that name.
 $10000 constant PROF-NAME-CHUNK
@@ -171,10 +171,12 @@ host
 \ neither its key nor an empty slot adds its weight to ARN-DROP. A sample
 \ counts once in an entry's inclusive count and once in a pair's: the ID's or
 \ the slot's stamp is set to ARN-SEQ, the sample's serial, and a stamp already
-\ equal to it is a word or a pair the walk met twice. FIND, EDGE, INCL-ONCE
-\ and DEFER-SAMPLE run in a sample, with the region register zero: they use no
-\ return stack, do loop, throw or region cell. Addresses are below 2^63, so
-\ the signed order is theirs.
+\ equal to it is a word or a pair the walk met twice. The caller table and
+\ the deferred samples have fixed sizes, which bound a sample's work; a
+\ report states what they dropped. FIND, EDGE, INCL-ONCE and
+\ DEFER-SAMPLE run in a sample, with the region register zero: they use no
+\ return stack, do loop, throw or region cell. Addresses are below 2^63, so the
+\ signed order is theirs.
 private
 target
 
@@ -333,7 +335,8 @@ $ED3145EB894D constant DATA-CLEARS
    id caller EDGE-KEY {: key:n :}
    key w  key PROF-HASH * 48 rshift  PROF-CALL-PROBE PROBE ;
 
-: STAMP ( n -- ^n ) cells ARN-STAMP + ARENA-CELL ;
+: STAMP ( n -- ^n ) cells TAB-STAMP + BAND-CELL ;
+: INCL-CELL ( n -- ^n ) cells TAB-INCL + BAND-CELL ;
 
 : INCL-ONCE ( n n -- )
    {: entry:n w:n :}
@@ -362,10 +365,10 @@ $ED3145EB894D constant DATA-CLEARS
    slot PROF-DEFER-SLOTS >= if w ARN-SPILL ARENA+! exit then
    pc link next frame outer third fourth w slot DEFER-PUT  1 ARN-DEFER ARENA+! ;
 
-\ The entry's inclusive count moves into its ID's ARN-INCL cell.
+\ The entry's inclusive count moves into its ID's INCL-CELL.
 : ENTRY-FOLD ( n -- )
    {: entry:n :}
-   entry ENT-INCL ENT-FIELD @  entry ENT-ID@ cells ARN-INCL + ARENA+!
+   entry ENT-INCL ENT-FIELD @  entry ENT-ID@ INCL-CELL +!
    0 entry ENT-INCL ENT-FIELD ! ;
 
 \ The clock is stopped; folded, the entries are free to move in a rebuild.
@@ -381,7 +384,6 @@ $ED3145EB894D constant DATA-CLEARS
    0 ARN-SPILL ARENA!  0 ARN-DEFER ARENA!  0 ARN-FCALLED ARENA!
    0 ARN-CARRY ARENA!       \ a phase's weights sum to its own armed time
    PROF-WALK-CELLS ARN-WALK ARENA!
-   ARN-INCL ARN-DEF CELLS-CLEAR   \ the inclusive counts, then the stamps
    ARN-COUNT ARENA@ 0 ?do 0 i IDX-ENTRY ENT-INCL ENT-FIELD ! loop ;
 
 \ Every caller edge of the last phase goes before this one counts.
@@ -393,13 +395,13 @@ $ED3145EB894D constant DATA-CLEARS
 host
 
 \ THE INDEX. A profile ID names one dictionary record for the session: LIVE
-\ maps an ordinal to its ID, -1 for none, and RECS holds each ID's owner,
-\ copied name and code span, so a row keeps its name after the record goes.
-\ SNAPSHOT gives an ID to every ordinal below ndict with none and copies its
-\ name as "QUAL:NAME", QUAL the name of the package record whose public or
-\ private wid is the record's wordlist. To find it, the sort scratch first
-\ maps each wid to its first package record, open-addressed from the low bits
-\ of wid * PROF-HASH: a cell packs wid, low 32 bits, and its index + 1, high, and
+\ maps an ordinal to its ID plus one, 0 for none, and TAB-RECS holds each ID's
+\ owner, copied name and code span, so a row keeps its name after the record
+\ goes. SNAPSHOT gives an ID to every ordinal below ndict with none and copies
+\ its name as "QUAL:NAME", QUAL the name of the package record whose public or
+\ private wid is the record's wordlist. To find it, QUAL-INDEX first maps each
+\ wid to its first package record, open-addressed from the low bits of
+\ wid * PROF-HASH: a cell packs wid, low 32 bits, and its index + 1, high, and
 \ zero is empty. Names go into mmap chunks of PROF-NAME-CHUNK bytes, or one
 \ big enough for a longer name. INDEX-BUILD makes one entry per code unit
 \ of each ID with code, a definition's and each quotation's or clause's its
@@ -434,27 +436,38 @@ target
 : NAME-FREE$ ( -- str ) s" hb: profiler cannot release name snapshot" ;
 
 : ARENA-AT ( n -- n ) PROF-ARENA BAND-CELL @ + ;
-: LIVE ( n -- ^n ) cells ARN-LIVE + ARENA-CELL ;
-: CNT-CELL ( n -- ^n ) cells PROF-STATE-BYTES + BAND-CELL ;
+: LIVE ( n -- ^n ) cells TAB-LIVE + BAND-CELL ;
+: CNT-CELL ( n -- ^n ) cells TAB-CNT + BAND-CELL ;
 
 \ ID id's cell at a field offset of its record.
-: ID-CELL ( n n -- ^n ) swap PROF-ID-ENT * + ARN-RECS + ARENA-CELL ;
+: ID-CELL ( n n -- ^n ) swap PROF-ID-ENT * + TAB-RECS + BAND-CELL ;
+
+\ Zero the first n cells of the table at an offset in the band.
+: TABLE-CLEAR ( n n -- )
+   {: tab:n n:n :}
+   n 0 ?do 0 i cells tab + BAND-CELL ! loop ;
+
+\ The memory a snapshot maps, for names and for the qualifier table.
+: NAME-MAP ( n -- n )
+   map-anon 0<> if NAME-MAP$ DIE then PTR>N ;
+: NAME-FREE ( n n -- )
+   swap N>CELL swap munmap 0< if NAME-FREE$ DIE then ;
 
 : CHUNK-CELL ( n n -- ^n ) + N>CELL ;
 
 : CHUNK-DROP ( n -- )
    {: c:n :}
    c CHUNK-NEXT CHUNK-CELL @ ARN-CHUNKS ARENA!
-   c N>CELL  c CHUNK-LEN CHUNK-CELL @  munmap 0< if NAME-FREE$ DIE then ;
+   c  c CHUNK-LEN CHUNK-CELL @  NAME-FREE ;
 
 : SESSION-START ( -- )
-   0 ARN-IDS ARENA!  0 ARN-FREE ARENA!
+   0 ARN-IDS ARENA!
    begin ARN-CHUNKS ARENA@ dup 0<> while CHUNK-DROP repeat drop
-   PROF-RECS 0 ?do -1 i LIVE ! loop ;
+   TAB-LIVE ARN-ORDS ARENA@ TABLE-CLEAR  0 ARN-ORDS ARENA! ;
 
-: QUAL-SLOT ( n -- ^n ) cells ARN-QUAL + ARENA-CELL ;
-: QUAL-HASH ( n -- n ) PROF-HASH * PROF-QUAL-MASK and ;
-: QUAL-NEXT ( n -- n ) 1+ PROF-QUAL-MASK and ;
+: QUAL-SLOT ( n -- ^n ) cells ARN-QUAL-AT ARENA@ + N>CELL ;
+: QUAL-HASH ( n -- n ) PROF-HASH * ARN-QUAL-MASK ARENA@ and ;
+: QUAL-NEXT ( n -- n ) 1+ ARN-QUAL-MASK ARENA@ and ;
 
 \ Whether a cell holds another wid than wid.
 : QUAL-OTHER? ( n n -- bool )
@@ -481,9 +494,17 @@ target
    rec XREF-PKG-PUBLIC q QUAL-PUT
    rec XREF-PKG-PRIVATE q QUAL-PUT ;
 
+\ The least power of two at or above four slots a record: with at most two
+\ wids each, the table is half full at most.
+: QUAL-SLOTS ( -- n )
+   1 begin dup ndict@ 4 * < while 2 * repeat ;
+
 : QUAL-INDEX ( -- )
-   ARN-QUAL dup ARN-QUAL-BYTES + CELLS-CLEAR
+   QUAL-SLOTS  dup cells NAME-MAP ARN-QUAL-AT ARENA!  1- ARN-QUAL-MASK ARENA!
    ndict@ 0 ?do i QUAL-ADD loop ;
+
+: QUAL-DROP ( -- )
+   ARN-QUAL-AT ARENA@  ARN-QUAL-MASK ARENA@ 1+ cells  NAME-FREE ;
 
 \ The package record a record's wordlist belongs to, else -1.
 : QUAL-OF ( ^n -- n )
@@ -496,14 +517,11 @@ target
    dup 0< if drop 0 exit then
    XREF-REC XREF-NAME-LEN 1+ ;
 
-: CHUNK-MAP ( n -- n )
-   map-anon 0<> if NAME-MAP$ DIE then PTR>N ;
-
 \ A new chunk, made the newest, with len bytes taken; their address.
 : CHUNK-NEW ( n -- n )
    {: len:n :}
    len CHUNK-DATA + PROF-NAME-CHUNK max {: size:n :}
-   size CHUNK-MAP {: c:n :}
+   size NAME-MAP {: c:n :}
    ARN-CHUNKS ARENA@ c CHUNK-NEXT CHUNK-CELL !
    size c CHUNK-LEN CHUNK-CELL !
    len CHUNK-DATA + c CHUNK-USED CHUNK-CELL !
@@ -543,14 +561,8 @@ target
    dst len ;
 
 : ID-TAKE ( -- n )
-   ARN-FREE ARENA@ {: free:n :}
-   free 0<> if
-      free 1- {: id:n :}
-      id RID-END ID-CELL @ ARN-FREE ARENA!
-      id exit
-   then
    ARN-IDS ARENA@ {: id:n :}
-   id PROF-RECS >= if IDS-FULL$ DIE then
+   id DICT-RECORDS >= if IDS-FULL$ DIE then
    1 ARN-IDS ARENA+!  id ;
 
 : ID-NEW ( n -- )
@@ -559,16 +571,13 @@ target
    ord NAME-SAVE  id RID-LEN ID-CELL !  id RID-NAME ID-CELL !
    ord id RID-OWNER ID-CELL !
    0 id RID-START ID-CELL !  0 id RID-END ID-CELL !
-   id ord LIVE ! ;
-
-\ LIVE and the qualifier table hold PROF-RECS ordinals: a larger dictionary ends
-\ the process.
-: IDS-FIT ( -- ) ndict@ PROF-RECS > if IDS-FULL$ DIE then ;
+   id 1+ ord LIVE !
+   ord 1+ ARN-ORDS ARENA@ max ARN-ORDS ARENA! ;
 
 \ The first ordinal below ndict with no ID, else ndict.
 : PENDING ( -- n )
    0 begin dup ndict@ < while
-      dup LIVE @ -1 = if exit then
+      dup LIVE @ 0= if exit then
       1+
    repeat ;
 
@@ -576,7 +585,8 @@ target
 : SNAPSHOT ( -- )
    PENDING dup ndict@ >= if drop exit then
    QUAL-INDEX
-   ndict@ swap ?do i LIVE @ -1 = if i ID-NEW then loop ;
+   ndict@ swap ?do i LIVE @ 0= if i ID-NEW then loop
+   QUAL-DROP ;
 
 : INDEX-CLEAR ( -- )
    0 ARN-COUNT ARENA!  -1 ARN-LO ARENA!  0 ARN-HI ARENA! ;
@@ -739,7 +749,7 @@ target
    ARN-COUNT ARENA@  INDEX-CLEAR
    0 ?do i IDX-ENTRY ENTRY-KEEP loop ;
 
-: INCL+ ( n n -- ) swap cells ARN-INCL + ARENA+! ;
+: INCL+ ( n n -- ) swap INCL-CELL +! ;
 
 \ The entry of the word a deferred slot's cell returns into, 0 for none.
 : SLOT-ENTRY ( n n -- n ) DEF-CELL @ 1- FIND ;
@@ -856,7 +866,6 @@ HB-TARGET-ARM64? 0= [if]
 \ Run from Habu code only, never from a sample.
 : SYNC ( -- )
    PROF-ARENA BAND-CELL @ 0= if exit then
-   IDS-FIT
    ARN-HI ARENA@ ARN-OLDHI ARENA!
    FOLD SNAPSHOT INDEX-BUILD INDEX-SORT REPLAY ;
 
@@ -865,16 +874,11 @@ HB-TARGET-ARM64? 0= [if]
    -1 id RID-OWNER ID-CELL !
    0 id RID-START ID-CELL !  0 id RID-END ID-CELL ! ;
 
-\ An ID no sample counted is free again, its RID-END linking the next free one:
-\ RETIRE runs after a sync folded every count, a retired ID takes no more, and
-\ every caller edge's two IDs each took its weight.
 : ORD-RETIRE ( n -- )
    {: ord:n :}
-   ord LIVE @ {: id:n :}
+   ord LIVE @ 1- {: id:n :}
    id 0< if exit then
-   -1 ord LIVE !  id ID-RETIRE
-   id CNT-CELL @  id cells ARN-INCL + ARENA@  or 0<> if exit then
-   ARN-FREE ARENA@ id RID-END ID-CELL !  id 1+ ARN-FREE ARENA! ;
+   0 ord LIVE !  id ID-RETIRE ;
 
 \ The ordinal keeps its ID, so SNAPSHOT does not name the stale span again
 \ before the ordinal itself is retired.
@@ -993,9 +997,9 @@ target
    {: j:str t:str json:bool :}
    json if j else t then ;
 
-: REC ( n -- n ) PROF-ID-ENT * ARN-RECS + ARENA-AT ;
+: REC ( n -- n ) PROF-ID-ENT * TAB-RECS + BAND + ;
 : CNT ( n -- n ) CNT-CELL @ ;
-: INCL ( n -- n ) cells ARN-INCL + ARENA@ ;
+: INCL ( n -- n ) INCL-CELL @ ;
 : RANK ( n bool -- n ) if INCL else CNT then ;
 
 \ The copied qualified name of a profile ID.
@@ -1642,21 +1646,22 @@ FUNCTION: STACKSIZE-CALL pthread_get_stacksize_np ( n -- n ) ;FUNCTION
       THREAD-BOUNDS ARN-STACK-LOW ARENA!  ARN-STACK-TOP ARENA!
    then ;
 
-\ PROF-TOT, its buckets and every ID's count.
+\ PROF-TOT, its buckets and, for every ID issued since SESSION-START, its counts
+\ and its stamp. Needs the arena.
 : BAND-CLEAR ( -- )
    0 PROF-TOT BAND-CELL !  0 PROF-OTHER BAND-CELL !
    0 PROF-FOREIGN BAND-CELL !
-   PROF-RECS 0 ?do 0 i CNT-CELL ! loop ;
+   ARN-IDS ARENA@ {: ids:n :}
+   TAB-CNT ids TABLE-CLEAR  TAB-INCL ids TABLE-CLEAR  TAB-STAMP ids TABLE-CLEAR ;
 
 \ soft is the soft RLIMIT_STACK. The clock is stopped through the clears
-\ and the rebuild; CLOCK-ARM starts it.
+\ and the rebuild; CLOCK-ARM starts it. BAND-CLEAR runs over the last session's
+\ IDs, which SESSION-START forgets.
 : START ( n n -- )
    {: n:n soft:n :}
-   IDS-FIT
    0 LEAVE-RUNS
-   n PROF-LIM BAND-CELL !
-   BAND-CLEAR  dbase@ PROF-DBASE BAND-CELL !
-   ARENA-MAP  soft OWNER
+   n PROF-LIM BAND-CELL !  dbase@ PROF-DBASE BAND-CELL !
+   ARENA-MAP  BAND-CLEAR  soft OWNER
    SESSION-START SNAPSHOT INDEX-BUILD INDEX-SORT
    COUNTERS-CLEAR CALL-CLEAR
    sample-signal  CLOCK-MARK  ARN-TICKS ARENA@ CLOCK-ARM ;
@@ -1672,8 +1677,8 @@ FUNCTION: STACKSIZE-CALL pthread_get_stacksize_np ( n -- n ) ;FUNCTION
 
 \ The index stays, so the next phase skips the sort.
 : RESET ( -- )
-   LOCK  CLOCK-HOLD  BAND-CLEAR
-   PROF-ARENA BAND-CELL @ 0<> if COUNTERS-CLEAR CALL-CLEAR then
+   LOCK  CLOCK-HOLD
+   PROF-ARENA BAND-CELL @ 0<> if BAND-CLEAR COUNTERS-CLEAR CALL-CLEAR then
    CLOCK-RESUME  UNLOCK ;
 
 \ Takes a report's OUT-CAUSE; the caller has freed the lock, which no throw frees.
@@ -1695,7 +1700,7 @@ FUNCTION: STACKSIZE-CALL pthread_get_stacksize_np ( n -- n ) ;FUNCTION
    {: n:n :}
    PROF-ARENA BAND-CELL @ 0= if -1 exit then
    n 0<  n ndict@ >=  or if -1 exit then
-   n LIVE @ ;
+   n LIVE @ 1- ;
 
 : ROW ( n -- )
    LOCK  CLOCK-HOLD  SYNC  ROW-ID ROW-REPORT  CLOCK-RESUME  UNLOCK  ?SENT ;
@@ -1718,7 +1723,7 @@ FUNCTION: STACKSIZE-CALL pthread_get_stacksize_np ( n -- n ) ;FUNCTION
 \ Whether an ordinal at or above nd has an ID.
 : LIVE-FROM? ( n -- bool )
    begin dup ndict@ < while
-      dup LIVE @ -1 <> if drop true exit then
+      dup LIVE @ 0<> if drop true exit then
       1+
    repeat
    drop false ;
@@ -1777,7 +1782,6 @@ FUNCTION: STACKSIZE-CALL pthread_get_stacksize_np ( n -- n ) ;FUNCTION
    {: cp:n nd:n :}
    PROF-ARENA BAND-CELL @ 0= if exit then
    ARN-IDS ARENA@ 0= if exit then
-   IDS-FIT
    cp nd REWIND? 0= if exit then
    CLOCK-HOLD  SYNC  cp nd RETIRE  PRUNE  CLOCK-RESUME ;
 

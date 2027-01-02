@@ -1405,12 +1405,15 @@ package BOOT
 private
 \ The dictionary's range ends DATA and is sparse like the rest of it: the
 \ records, growing up, then an occurrence number for each, then the profiler's
-\ cells and a sample counter for each. A Wasm program has no records.
+\ cells and its tables. A Wasm program has no records.
 : DICT-BYTES ( -- n ) HB-TARGET-WASM? if 0 else $1000000000 then ;
-\ The records the range holds, about 2^30: Maki's STEP import alone makes over
+\ The profiler's bytes for each record: a sample counter, an inclusive count, a
+\ stamp, an ID's 40-byte record and an ordinal's ID.
+72 constant PROF-REC-BYTES
+\ The records the range holds, about 2^29: Maki's STEP import alone makes over
 \ 65,536. The slot past the last is a `does>` clause's, written one past its
 \ definer's before either is published.
-DICT-BYTES PROF-STATE-BYTES - CELL - DREC -  DREC 2 cells + /  constant DICT-RECORDS
+DICT-BYTES PROF-STATE-BYTES - CELL - DREC -  DREC CELL + PROF-REC-BYTES + /  constant DICT-RECORDS
 \ The offsets of the records and of their occurrence numbers in a DATA of n bytes.
 : DICT-AT ( n -- n ) DICT-BYTES - ;
 : OCC-AT ( n -- n ) DICT-AT  DICT-RECORDS 1+ DREC * + ;

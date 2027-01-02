@@ -5,7 +5,6 @@
 require src/core/exit-status.f
 require src/lib/test/eval.f
 require src/habu/profiler.f
-require src/lib/fmt.f
 
 variable TRIM-IX
 variable TRIM-PC
@@ -61,22 +60,3 @@ S\" : PROF-RECLAIM-DONOR ( -- ) 100000000 0 ?do i drop loop ;\ns\" PROF-RECLAIM-
    prof-off
    prof-json ;
 VERIFY-RECLAIM
-
-\ A profiled session outlives more failed texts' words than the dictionary has
-\ slots: each round's sampled word names its IDs, and an ID no sample counted
-\ is given again, so 600 rounds of 301 words complete.
-create PROF-IDS-TEXT 20000 allot
-variable PROF-IDS-N
-: PROF-IDS+ ( str -- ) {: s:str :}
-   s STR:DATA  PROF-IDS-TEXT PROF-IDS-N @ +  s STR:LEN BYTE-COPY
-   s STR:LEN PROF-IDS-N +! ;
-: PROF-IDS-MAKE ( -- )
-   0 PROF-IDS-N !
-   300 0 ?do s" : PROF-IDS-W" PROF-IDS+  i FMT:INT$ PROF-IDS+  s"  ( -- n ) 1 ; " PROF-IDS+ loop
-   s" : PROF-IDS-SPIN ( -- ) 3000000 0 ?do i drop loop ; PROF-IDS-SPIN 73 throw" PROF-IDS+ ;
-: PROF-IDS-ROUND ( -- ) PROF-IDS-TEXT PROF-IDS-N @ >str FAIL-TEXT ;
-: VERIFY-IDS ( -- )
-   PROF-IDS-MAKE  0 prof-on
-   600 0 ?do PROF-IDS-ROUND loop
-   prof-off ;
-VERIFY-IDS

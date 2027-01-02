@@ -8,11 +8,12 @@ require src/habu/layout.f
 package PROF-ABI
 private
 EXPORT BOOT:DICT-RECORDS
+EXPORT BOOT:PROF-REC-BYTES
 public
-\ The band: PROF-STATE-BYTES of state cells, then a counter for each record the
-\ dictionary's range holds. It closes the DATA region of size bytes at base.
+\ The band: PROF-STATE-BYTES of state cells, then PROF-REC-BYTES for each record
+\ the dictionary's range holds. It closes the DATA region of size bytes at base.
 : PROF-BAND-AT ( n n -- n ) {: base:n size:n :}
-   base size +  DICT-RECORDS cells -  PROF-STATE-BYTES - ;
+   base size +  DICT-RECORDS PROF-REC-BYTES * -  PROF-STATE-BYTES - ;
 1000000 constant USEC-PER-SEC   \ setitimer rejects a tv_usec at or above it
 14  constant SIGALRM
 \ SA_ONSTACK: the handler runs on the thread's alternate signal stack, the crash handler's.

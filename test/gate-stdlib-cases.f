@@ -1784,6 +1784,7 @@ SUITE native-gate-debug
 
 SUITE profiler-index
    test/prof-index.f
+   test/prof-count.f
 ;SUITE
 
 SUITE profiler-rewind
