@@ -55,6 +55,15 @@ STRUCTURE hold DERIVE addr
    FIELD pieces ^VEC:vector<piece>
    FIELD cursor CURSOR:cursor
 ;STRUCTURE
+\ A soft mask painted on a surface of its own, in force until the scope at its depth
+\ ends: its surface's luminosity or its alpha masks. `prior` is the one under it.
+STRUCTURE mask OPAQUE DERIVE addr
+   FIELD arena ^ARENA:arena
+   FIELD raster ^RASTER:surface
+   FIELD luminous bool
+   FIELD depth n
+   FIELD prior ^mask
+;STRUCTURE
 public
 STRUCTURE page OPAQUE DERIVE addr
    FIELD index ^PDF:index
@@ -86,11 +95,16 @@ STRUCTURE page OPAQUE DERIVE addr
    FIELD top n
    FIELD right n
    FIELD bottom n
+   FIELD mask ^mask
+   FIELD veil ^mask
+   FIELD unseen bool
 ;STRUCTURE
 \ A group drawn in part is painted on a clear surface of its own: `raster`, and
 \ `visibility` of it, are then the group's. `outer` keeps the page as it was, which
 \ the group is drawn on at its end, its alpha and the tiles it may reach beside it.
 \ `ids` is the page's own visibility, which counts the glyphs of every group.
+\ `mask` is the mask painted last, and `veil` the one the group itself is under. A
+\ mask's group is painted so too, `unseen` as nothing of it is on the page.
 private
 CAST: >PAGE ( ^u8 -- ^page )
 : MATRIX ( ^RASTER:surface PDF-GRAPHICS:matrix -- )
@@ -269,24 +283,58 @@ GROUP-SIDE GROUP-ROW * constant GROUP-BYTES
    path PDF-GRAPHICS:CLIP dup 0= if drop p PAGE-RASTER @ RASTER:PATH exit then {: clip:n :}
    path p CLIPS p PAGE-RASTER @ clip 2 = false RASTER:CLIP ;
 : PAINTED ( ^page -- ) false swap PAGE-HOLD @ HOLD-TOP ! ;
-: GROUP-OPEN ( ^page r -- )
-   {: p:^ alpha:r :}
-   p PAGE-RASTER @ false RASTER:BOUNDS {: x:n y:n w:n h:n :}
-   p PAGE-ARENA @ ARENA:NEW-IN {: a:^ :}
+\ The masks set at this depth or deeper are no longer in force.
+: MASK-DROP ( ^page n -- )
+   {: p:^ depth:n :}
+   begin p PAGE-MASK @ {: m:^ :} m NULL-PTR <> if m MASK-DEPTH @ depth >= else false then while
+      m MASK-ARENA @ {: a:^ :} m MASK-PRIOR @ p PAGE-MASK ! a ARENA:RELEASE
+   repeat ;
+\ What follows is painted on a clear surface of its own, under no mask.
+: LAYER-OPEN ( ^page -- )
+   {: p:^ :} p PAGE-ARENA @ ARENA:NEW-IN {: a:^ :}
    a ARENA:ALLOCATOR [type] page ALLOC:NEW {: outer:^ :} p @ outer !
-   p PAGE-WIDTH @ p PAGE-HEIGHT @ a RASTER:OPEN {: s:^ :}
-   s p PAGE-RASTER ! a p PAGE-ARENA ! outer p PAGE-OUTER ! alpha p PAGE-ALPHA !
+   p PAGE-WIDTH @ p PAGE-HEIGHT @ a RASTER:OPEN p PAGE-RASTER !
+   a p PAGE-ARENA ! outer p PAGE-OUTER ! NULL-PTR p PAGE-MASK !
+   NULLABLE:NONE p PAGE-TEXT-GROUP ! 0 p PAGE-TEXT-MODE ! 0 p PAGE-CLIPPED ! p PAINTED ;
+: MASK-OPEN ( ^page ^PDF-GRAPHICS:style -- )
+   {: p:^ style:^ :} p p PAGE-DEPTH @ 1- MASK-DROP p LAYER-OPEN
+   p PAGE-RASTER @ style PDF--GRAPHICS-STYLE:FILL PDF-GRAPHICS:DEVICE-RGB style PDF--GRAPHICS-STYLE:FILL-ALPHA @ RASTER:CLEAR
+   style PDF--GRAPHICS-STYLE:FILL-ALPHA @ p PAGE-ALPHA ! construct text-object closed p PAGE-TEXT !
+   NULLABLE:NONE p PAGE-VISIBILITY ! NULLABLE:NONE p PAGE-IDS ! true p PAGE-UNSEEN ! ;
+\ The mask belongs to the scope around its own.
+: MASK-CLOSE ( ^page -- )
+   {: p:^ :} p PAGE-OUTER @ {: outer:^ :} p PAGE-ARENA @ {: a:^ :}
+   a ARENA:ALLOCATOR [type] mask ALLOC:NEW {: m:^ :}
+   a m MASK-ARENA ! p PAGE-RASTER @ m MASK-RASTER ! p PAGE-ALPHA @ 0.0 f= 0= m MASK-LUMINOUS !
+   outer PAGE-DEPTH @ 1- m MASK-DEPTH ! outer PAGE-MASK @ m MASK-PRIOR !
+   outer @ p ! p PAINTED m p PAGE-MASK ! ;
+: GROUP-OPEN ( ^page r bool -- )
+   {: p:^ alpha:r masked:bool :}
+   p PAGE-RASTER @ false RASTER:BOUNDS {: x:n y:n w:n h:n :}
+   masked if p PAGE-MASK @ else NULL-PTR then {: veil:^ :}
+   p LAYER-OPEN p PAGE-RASTER @ p PAGE-ARENA @ {: s:^ a:^ :} alpha p PAGE-ALPHA ! veil p PAGE-VEIL !
    x GROUP-SIDE / p PAGE-LEFT ! y GROUP-SIDE / p PAGE-TOP !
    x w + GROUP-SIDE 1- + GROUP-SIDE / p PAGE-RIGHT ! y h + GROUP-SIDE 1- + GROUP-SIDE / p PAGE-BOTTOM !
-   NULLABLE:NONE p PAGE-TEXT-GROUP ! 0 p PAGE-CLIPPED ! p PAINTED
    p PAGE-VISIBILITY @ NULLABLE:NONE <> if s a true PDF-VISIBILITY:GROUP-OPEN NULLABLE:SOME p PAGE-VISIBILITY ! then ;
 : CLEAR-TILE? ( str n n n n n -- bool )
    {: raw:str stride:n x:n y:n w:n h:n :}
    h 0 ?do raw STR:DATA y i + stride * x 4 * + + {: row:^ :}
       w 0 ?do row i 4 * + LE:U32@ 0<> if false unloop unloop exit then loop
    loop true ;
-\ A group's tile at x y as the page shows it, in bytes: scaled by its alpha and the
-\ page's clip, which are in covers.
+\ Covers scaled by the shares the mask makes of its pixels (ISO 32000-2 11.5.3).
+: VEIL-PART ( ^mask n n n n str -- )
+   {: m:^ x:n y:n w:n h:n covers:str :} m NULL-PTR = if exit then
+   m MASK-LUMINOUS @ {: luminous:bool :} m MASK-RASTER @ RASTER:PIXELS {: raw:str ww:n hh:n stride:n :}
+   h 0 ?do w 0 ?do
+      covers STR:DATA j GROUP-SIDE * i + + {: cover:^ :}
+      cover c@ 0<> if
+         raw STR:DATA y j + stride * x i + 4 * + + LE:U32@ {: color:n :}
+         luminous if color 255 and 28 * color 8 rshift 255 and 151 * + color 16 rshift 255 and 77 * + 128 + 8 rshift
+         else color 24 rshift then
+         cover c@ * 128 + dup 8 rshift + 8 rshift >U8 cover c! then
+   loop loop ;
+\ A group's tile at x y as the page shows it, in bytes: scaled by its alpha, its
+\ mask and the page's clip, which are in covers.
 : GROUP-PART ( ^page ^page n n n n str str -- )
    {: p:^ outer:^ x:n y:n w:n h:n bytes:str covers:str :}
    0 bytes STR:DATA GROUP-BYTES SPAN:MAKE SPAN:FILL 0 covers STR:DATA GROUP-SIDE GROUP-SIDE * SPAN:MAKE SPAN:FILL
@@ -294,6 +342,7 @@ GROUP-SIDE GROUP-ROW * constant GROUP-BYTES
    s PDF-GRAPHICS:IDENTITY MATRIX s RASTER:PATH s x s>f y s>f w s>f h s>f RASTER:RECT
    s x y w h [: s 0.0 0.0 0.0 p PAGE-ALPHA @ RASTER:COLOUR s false true RASTER:FILL ;]
    [: covers x y SHAPE-LAYER ;] RASTER:COVERAGE s RASTER:PATH
+   p PAGE-VEIL @ x y w h covers VEIL-PART
    p PAGE-RASTER @ RASTER:PIXELS {: raw:str ww:n hh:n stride:n :}
    h 0 ?do w 0 ?do
       raw STR:DATA y j + stride * x i + 4 * + + LE:U32@ {: color:n :}
@@ -312,6 +361,7 @@ GROUP-SIDE GROUP-ROW * constant GROUP-BYTES
          none OF PDF:E-SYNTAX throw ENDOF
          some OF {: g:^ :} bytes covers x y w h g v PDF-VISIBILITY:MERGE ENDOF ;MATCH ENDOF
    ;MATCH ;
+\ A text object drawn under a mask began before its group and ends in it.
 : GROUP-CLOSE ( ^page -- )
    {: p:^ :} p PAGE-OUTER @ {: outer:^ :} p PAGE-ARENA @ {: a:^ :}
    a ARENA:ALLOCATOR GROUP-BYTES ALLOC:BYTES >str {: bytes:str :}
@@ -319,7 +369,7 @@ GROUP-SIDE GROUP-ROW * constant GROUP-BYTES
    p PAGE-BOTTOM @ p PAGE-TOP @ ?do p PAGE-RIGHT @ p PAGE-LEFT @ ?do 0 TASK:HALT-UNWIND
       p outer i GROUP-SIDE * j GROUP-SIDE * bytes covers GROUP-DRAWN
    loop loop
-   outer @ p ! p PAINTED a ARENA:RELEASE ;
+   p PAGE-TEXT @ {: text:text-object :} outer @ p ! text p PAGE-TEXT ! p PAINTED a ARENA:RELEASE ;
 \ ---- a dashed path that goes over itself ------------------------------------------
 
 \ Cairo lays a path's dashes by steps rounded to 1/256 of a pixel, so those of a line
@@ -471,9 +521,14 @@ public
 : PAINT ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n ^page -- )
    {: path:^ style:^ ctm:PDF-GRAPHICS:matrix flags:n p:^ :} p PAGE-RASTER @ {: s:^ :}
    flags 8 = if p SCOPE-OPEN s RASTER:SAVE exit then
-   flags 16 = if p SCOPE-CLOSE s RASTER:RESTORE exit then
+   flags 16 = if p p PAGE-DEPTH @ MASK-DROP p SCOPE-CLOSE s RASTER:RESTORE exit then
    flags 64 = if p GROUP-CLOSE exit then
-   flags 32 = if path p PATH path p CLIPS s false true RASTER:CLIP p style PDF--GRAPHICS-STYLE:FILL-ALPHA @ GROUP-OPEN s RASTER:PATH exit then
+   flags 128 = if p style MASK-OPEN exit then
+   flags 256 = if p MASK-CLOSE exit then
+   flags 32 and 0<> if
+      path PDF-GRAPHICS:CLIP 0<> if path p PATH path p CLIPS s false true RASTER:CLIP
+      else s PDF-GRAPHICS:IDENTITY MATRIX s RASTER:PATH s 0.0 0.0 p PAGE-WIDTH @ s>f p PAGE-HEIGHT @ s>f RASTER:RECT then
+      p style PDF--GRAPHICS-STYLE:FILL-ALPHA @ flags 128 and 0<> GROUP-OPEN s RASTER:PATH exit then
    p INSIDE? if PDF:E-STREAM-FORM throw then 0 TASK:HALT-UNWIND
    path p PATH path PDF-GRAPHICS:CLIP {: clip:n :}
    flags 1 and 0<> {: stroke:bool :}
@@ -584,12 +639,7 @@ private
    p GLYPH-ID {: id:n :}
    code off g m units id p GLYPH
    raw code off width step id sink execute ;
-public
-\ Borrow each already decoded glyph exactly once, after its actual paint.
-\ Its ID is valid until this rendered page ends; mode 3 and space retain
-\ evidence but contribute no painted pixels. The text-state is lent by the
-\ enclosing show visitor. Render-only pages assign ID zero.
-: SHOW-EACH ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^page [ str n r r r n -- ] -- r )
+: SHOWN ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^page [ str n r r r n -- ] -- r )
    {: raw:str g:^ m:PDF-GRAPHICS:matrix p:^ sink :}
    p PAGE-FONTS @ {: fonts:^ :} fonts g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:TYPE3? if 0 else g PDF--TEXT-TEXT--STATE:MODE @ then {: mode:n :}
    mode 3 = if fonts g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:ADVANCE-FACE raw g fonts [: p GLYPH-ID sink execute ;] PDF-FONT:GLYPHS-EACH exit then
@@ -603,8 +653,16 @@ public
    else g PDF--TEXT-TEXT--STATE:KNOCKOUT @ style mode TEXT-PARTIAL? and if PDF:E-STREAM-FORM throw then then
    fonts g PDF--TEXT-TEXT--STATE:FONT @ PDF-FONT:UNITS 0= if drop PDF:E-STREAM-FORM throw then {: units:n :}
    raw g fonts [: g m units p sink GLYPH-EVENT ;] PDF-FONT:GLYPHS-EACH ;
-: SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^page -- r )
-   [: 2drop 2drop 2drop ;] SHOW-EACH ;
+public
+: SHOW ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^page -- r ) [: 2drop 2drop 2drop ;] SHOWN ;
+\ Borrow each already decoded glyph exactly once, after its actual paint.
+\ Its ID is valid until this rendered page ends; mode 3 and space retain
+\ evidence but contribute no painted pixels. The text-state is lent by the
+\ enclosing show visitor. Render-only pages assign ID zero. The glyphs of a soft
+\ mask are painted and not lent, as the page has no such text.
+: SHOW-EACH ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^page [ str n r r r n -- ] -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix p:^ sink :}
+   p PAGE-UNSEEN @ if raw g m p SHOW else raw g m p sink SHOWN then ;
 : CHECK ( str -- )
    {: op:str :}
    op PDF-GRAPHICS:ARITY 0 >= if exit then

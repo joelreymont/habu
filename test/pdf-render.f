@@ -103,7 +103,8 @@ TYPED-VARIABLE CONFIG PROP:config
    [: s" /A#42 gs 20 30 m 60 30 l S /A#2342 gs 70 30 m 110 30 l S"
       s" /ExtGState << /A#2342 << /BM /Multiply >> /A#42 << /LW 1 >> >>" a EXT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
    s" /ExtGState << /S << /BM /Multiply >> >>" a BAD-EXT
-   s" /ExtGState << /S << /SMask 8 0 R >> >>" a BAD-EXT [: s" /S gs 20 20 m 40 40 l S" s" /ExtGState << /S << /D [[0 0] 0] >> >>" a EXT-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" /S gs" s" /ExtGState << /S << /SMask 8 0 R >> >>" a EXT-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
+   [: s" /S gs 20 20 m 40 40 l S" s" /ExtGState << /S << /D [[0 0] 0] >> >>" a EXT-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
    s" /ExtGState << /S << /TR << /FunctionType 2 /Domain [0 1] /N 1 >> >> >>" a BAD-EXT
    s" /ExtGState << /S << /TR /Default >> >>" a BAD-EXT
    [: s" BT /S gs /F1 20 Tf 20 100 Td (A) Tj ET" s" /ExtGState << /S << /TK true >> >>" a EXT-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
@@ -1303,6 +1304,127 @@ EXPORT FONT:FONT>N
    \ Over more rows of tiles than are painted at once.
    s" /H gs /A Do" s" BT /F1 40 Tf 20 150 Td (A) Tj 0 -130 Td (B) Tj 100 0 Td (C) Tj ET 1 g 0 0 90 145 re f" s" " a GROUPED
    s" 101" s" glyphs under a tall white in a group" 600 a SEEN-AT ;
+\ Soft masks: /M masks with group B, of luminosity or alpha as the keys say.
+: MASKED ( str str str str ^ARENA:arena -- ^PDF:index )
+   {: body:str outer:str mask:str keys:str a:^ :}
+   SB-RESET s" /M << /SMask << " SB-APPEND keys SB-APPEND
+   s"  /G 6 0 R >> >> /O << /SMask /None >> /H << /ca 0.5 /CA 0.5 >> /Z << /ca 0 >> /T << /TK false >> /P << /AIS true >>" SB-APPEND SB$ a ARENA:COPY {: states:str :}
+   body outer mask s" /CS /DeviceGray" states a PDF-FIXTURE:GROUPED-DOCUMENT VEC:BYTES a PDF:INDEX ;
+\ What the mask of a white left half, half grey to 150 and nothing beyond shows.
+: HALVED ( str str ^ARENA:arena -- ^PDF:index )
+   {: body:str outer:str a:^ :} body outer s" 1 g 0 0 100 200 re f .5 g 100 0 50 200 re f" s" /S /Luminosity" a MASKED ;
+: MASK-PARTS ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" an object under a mask" T-LABEL [: s" /M gs 0 0 9 9 re f" s" " a HALVED a RENDER drop ;] catch {: code:n :}
+   code 0 T= T-LABEL-CLEAR code 0<> if exit then
+   s" 0 1 0 rg 0 0 200 100 re f q /M gs 0 0 1 rg 0 50 200 100 re f 1 0 0 RG 10 w 0 20 m 200 20 l S Q 0 g 160 160 40 40 re f" s" " a HALVED a RENDER {: each:^ :}
+   each 50 125 0 0 255 s" a fill where its mask is white" SHOWS
+   each 125 125 0 127 128 s" a fill where its mask is grey" SHOWS
+   each 175 125 0 255 0 s" a fill where its mask is black" SHOWS
+   each 50 180 255 0 0 s" a stroke where its mask is white" SHOWS
+   each 125 180 128 127 0 s" a stroke where its mask is grey" SHOWS
+   each 180 20 0 0 0 s" the page after its mask" SHOWS
+   \ Two objects are masked one by one, a group and its alpha at once.
+   s" /M gs 1 0 0 rg 0 0 200 200 re f 0 0 1 rg 0 0 200 200 re f" s" " a HALVED a RENDER 125 100 127 63 191 s" an object over another under a mask" SHOWS
+   s" /M gs /A Do" s" 1 0 0 rg 0 0 200 200 re f 0 0 1 rg 0 0 200 200 re f" a HALVED a RENDER 125 100 127 127 255 s" a group under a mask" SHOWS
+   s" /M gs /H gs /A Do" s" 0 0 1 rg 0 0 200 200 re f" a HALVED a RENDER {: both:^ :}
+   both 50 100 127 127 255 s" a group of half alpha where its mask is white" SHOWS
+   both 125 100 191 191 255 s" a group of half alpha where its mask is grey" SHOWS
+   s" q .5 0 0 .5 0 0 cm /M gs Q 0 0 200 200 re f q .5 0 0 .5 0 0 cm /M gs 2 0 0 2 0 0 cm 0 0 200 200 re f Q" s" " a HALVED a RENDER {: small:^ :}
+   small 60 150 0 0 0 s" a mask not in force after Q" SHOWS
+   s" q .5 0 0 .5 0 0 cm /M gs 2 0 0 2 0 0 cm 0 0 200 200 re f Q" s" " a HALVED a RENDER {: placed:^ :}
+   placed 25 150 0 0 0 s" a mask in the matrix of its gs" SHOWS
+   placed 60 150 127 127 127 s" a mask in the matrix of its gs, grey" SHOWS
+   placed 90 150 255 255 255 s" a mask in the matrix of its gs, black" SHOWS
+   s" /M gs 0 0 200 100 re f q /O gs 0 100 200 50 re f /M gs Q 0 150 200 50 re f" s" " a HALVED a RENDER {: turns:^ :}
+   turns 175 150 255 255 255 s" a mask in force" SHOWS
+   turns 175 75 0 0 0 s" a mask turned off" SHOWS
+   turns 175 25 255 255 255 s" a mask back after Q" SHOWS
+   s" q /M gs 20 20 160 160 re W f 0 0 1 rg 0 0 200 200 re f Q 0 0 9 9 re f" s" " a HALVED a RENDER {: cut:^ :}
+   cut 10 100 255 255 255 s" a clip set by a masked fill" SHOWS
+   cut 50 100 0 0 255 s" in a clip set by a masked fill" SHOWS
+   cut 4 196 0 0 0 s" after a clip set by a masked fill" SHOWS
+   s" /M gs 0 0 200 200 re f" s" " s" 0 g 50 50 100 100 re f" s" /S /Luminosity /BC [1]" a MASKED a RENDER {: lit:^ :}
+   lit 20 100 0 0 0 s" a mask's backdrop" SHOWS
+   lit 100 100 255 255 255 s" a mask's black on its backdrop" SHOWS
+   s" /M gs 0 0 200 200 re f" s" " s" 0 g 0 0 100 200 re f /H gs 1 g 100 0 50 200 re f" s" /S /Alpha /BC [1] /TR /Identity" a MASKED a RENDER {: clear:^ :}
+   clear 50 100 0 0 0 s" an alpha mask, opaque" SHOWS
+   clear 125 100 127 127 127 s" an alpha mask, half" SHOWS
+   clear 175 100 255 255 255 s" an alpha mask, clear" SHOWS
+   s" /P gs /H gs /M gs 0 0 200 200 re f" s" " a HALVED a RENDER 50 100 127 127 127 s" one object whose alpha is shape" SHOWS ;
+\ What is kept of a picture or left out of a dashed path meets a mask as all else does.
+: MASK-REPEATS ( ^ARENA:arena -- )
+   {: a:^ :} s" q 200 0 0 200 0 0 cm /Im Do Q" {: full:str :}
+   s" q 200 0 0 200 0 0 cm /Im Do Q /M gs 1 0 0 rg 0 0 200 200 re f" s" " full s" /S /Luminosity" a MASKED a RENDER {: under:^ :}
+   under 50 100 0 0 0 s" a mask of the picture shown before, black" SHOWS
+   under 150 100 192 64 64 s" a mask of the picture shown before, grey" SHOWS
+   s" /M gs /O gs q 200 0 0 200 0 0 cm /Im Do Q" s" " full s" /S /Luminosity" a MASKED a RENDER {: after:^ :}
+   after 50 100 0 0 0 s" a picture after a mask of it" SHOWS
+   after 150 100 128 128 128 s" the grey of a picture after a mask of it" SHOWS
+   s" /M gs q 200 0 0 50 0 0 cm /Im Do Q q 200 0 0 50 0 60 cm /Im Do Q q 200 0 0 50 0 120 cm /Im Do Q" s" " a HALVED a RENDER {: kept:^ :}
+   4 1 ?do
+      kept 50 i 60 * 5 - PIX 0 0 0 RGB-NEAR kept 125 i 60 * 5 - PIX 191 191 191 RGB-NEAR and kept 175 i 60 * 5 - PIX 255 255 255 RGB-NEAR and
+      s" a picture drawn again under a mask" T-LABEL TTRUE T-LABEL-CLEAR
+   loop
+   s" /M gs [10 6] 0 d 2 w 80 40 m 120 40 l 120 80 l 80 80 l 80 40 l 120 40 l 120 80 l 80 80 l 80 40 l 120 40 l 120 80 l 80 80 l 80 40 l S" s" " a HALVED a RENDER {: laps:^ :}
+   laps 85 159 0 0 0 s" a dash gone over again where its mask is white" SHOWS
+   laps 93 159 255 255 255 s" a gap of it" SHOWS
+   laps 103 159 127 127 127 s" a dash gone over again where its mask is grey" SHOWS
+   laps 109 159 255 255 255 s" a gap of it under grey" SHOWS ;
+: MASK-CASE ( str str n str ^ARENA:arena -- )
+   {: body:str keys:str want:n label:str a:^ :}
+   [: body s" 0 0 50 50 re f" s" 1 g 0 0 100 200 re f" keys a MASKED a RENDER drop ;] catch label T-LABEL want T= T-LABEL-CLEAR ;
+: MASK-CASES ( ^ARENA:arena -- )
+   {: a:^ :} s" /S /Luminosity" {: lit:str :}
+   s" /M gs /A Do" s" /S /Luminosity /TR << /FunctionType 2 /Domain [0 1] /N 1 /C0 [1] /C1 [0] >>" PDF:E-STREAM-FORM s" a mask turned by a function" a MASK-CASE
+   s" /M gs /A Do" s" /S /Shape" PDF:E-SYNTAX s" a mask of no kind" a MASK-CASE
+   s" /M gs /A Do" s" /S /Luminosity /BC [1 1 1]" PDF:E-SYNTAX s" a backdrop of another space" a MASK-CASE
+   s" /M gs /P gs 0 0 9 9 re B" lit PDF:E-STREAM-FORM s" a fill and its stroke whose mask is shape" a MASK-CASE
+   s" /P gs /H gs 0 0 9 9 re B" lit PDF:E-STREAM-FORM s" a fill and its stroke whose alpha is shape" a MASK-CASE
+   s" /P gs 0 0 9 9 re B" lit 0 s" an opaque fill and its stroke" a MASK-CASE
+   s" /M gs /T gs BT /F1 9 Tf (A) Tj ET" lit PDF:E-STREAM-FORM s" glyphs each masked alone" a MASK-CASE
+   s" BT /F1 9 Tf (A) Tj /M gs (B) Tj ET" lit PDF:E-STREAM-FORM s" a text object masked from its middle" a MASK-CASE
+   s" /M gs BT /F1 9 Tf (A) Tj /O gs (B) Tj ET" lit PDF:E-STREAM-FORM s" a text object masked to its middle" a MASK-CASE
+   s" /M gs BT /F1 9 Tf q (A) Tj Q ET" lit PDF:E-STREAM-FORM s" a mask's scope past its Q" a MASK-CASE
+   s" /M gs BT /F1 9 Tf (A) Tj q ET Q" lit PDF:E-STREAM-FORM s" a mask's scope within a q" a MASK-CASE
+   s" BT /M gs /F1 9 Tf q Q (A) Tj q (B) Tj Q /A Do (C) Tj" lit 0 s" a mask's text left open" a MASK-CASE ;
+\ A is shown, B under black, C in half grey; a mask's own glyphs are not the page's.
+: MASK-SEEN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" /M gs BT /F1 40 Tf 20 100 Td (A) Tj 135 0 Td (B) Tj -55 0 Td (C) Tj ET" s" " a HALVED
+   s" 101" s" glyphs under a mask" a SEEN
+   s" /M gs /A Do BT /F1 40 Tf 20 20 Td (A) Tj ET" s" BT /F1 40 Tf 155 100 Td (B) Tj -55 0 Td (C) Tj ET" a HALVED
+   s" 011" s" glyphs of a group under a mask" a SEEN
+   s" /M gs /A Do" s" BT /F1 40 Tf 20 150 Td (A) Tj 0 -130 Td (B) Tj 100 0 Td (C) Tj ET 1 g 0 0 90 145 re f" a HALVED
+   s" 101" s" glyphs under a tall white in a masked group" 600 a SEEN-AT
+   s" BT /F1 40 Tf 20 100 Td (A) Tj 135 0 Td (B) Tj ET q /M gs 1 g 0 80 200 80 re f Q" s" " a HALVED
+   s" 01" s" glyphs under masked paint" a SEEN
+   s" /M gs BT /F1 40 Tf 20 100 Td (A) Tj 100 0 Td (B) Tj ET" s" " s" 1 g BT /F1 200 Tf 0 50 Td (I) Tj ET" s" /S /Luminosity" a MASKED
+   s" 10" s" glyphs under a mask of text" a SEEN ;
+\ What a page's visitor is told, a letter each; a mask's path clips all away.
+: TOLD ( ^PDF-GRAPHICS:path n ^VEC:vector<u8> -- )
+   {: path:^ flags:n out:^ :}
+   flags case 8 of 40 endof 16 of 41 endof 32 of 91 endof 64 of 93 endof 160 of 60 endof 256 of 125 endof 0 of 46 endof
+      128 of path PDF-GRAPHICS:CLIP 1 T= path PDF-GRAPHICS:COUNT 5 T=
+         path 0 PDF-GRAPHICS:ELEMENT PDF--GRAPHICS-ELEMENT:X1 @ path 2 PDF-GRAPHICS:ELEMENT PDF--GRAPHICS-ELEMENT:X1 @ f= TTRUE 123 endof
+      112 swap endcase >U8 out VEC:PUSH c! ;
+: TOLD-PAINT ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n ^PDF-RENDER:page ^VEC:vector<u8> -- )
+   {: path:^ style:^ ctm:PDF-GRAPHICS:matrix flags:n render:^ out:^ :}
+   path flags out TOLD path style ctm flags render PDF-RENDER:PAINT ;
+: LENT ( str ^PDF-TEXT:text-state PDF-GRAPHICS:matrix ^PDF-RENDER:page ^VEC:vector<u8> -- r )
+   {: raw:str g:^ m:PDF-GRAPHICS:matrix render:^ out:^ :}
+   raw g m render [: 2drop 2drop 2drop 103 >U8 out VEC:PUSH c! ;] PDF-RENDER:SHOW-EACH ;
+: TOLD-PAGE ( ^PDF:index ^PDF:page str ^ARENA:arena -- )
+   {: ix:^ p:^ wanted:str a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :} ix p a PDF-FONT:OPEN {: fonts:^ :}
+   ix p fonts 200 a PDF-RENDER:OPEN-VISIBLE {: render:^ :}
+   [: ix p [: fonts PDF-FONT:RESOLVE ;] [: render out LENT ;]
+      [: render out TOLD-PAINT ;]
+      [: render PDF-RENDER:IMAGE ;] [: render PDF-RENDER:OPERATOR ;] PDF-TEXT:PAGE-VISIT-PAINTED ;]
+   [: fonts PDF-FONT:CLOSE ;] finally out VEC:BYTES wanted T$= ;
+: TOLD-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" /M gs 0 0 9 9 re f BT /F1 9 Tf (A) Tj ET" s" " s" 0 0 9 9 re f BT /F1 9 Tf (B) Tj ET" s" /S /Luminosity" a MASKED
+   {: ix:^ :} ix [: ix swap s" (({(.p)})(<p])(<g]))" a TOLD-PAGE ;] PDF:PAGES-EACH 1 T= ;
 \ A picture and its mask show the same with and without /Interpolate.
 : SMOOTH-CASE ( str str str n ^ARENA:arena -- )
    {: label:str picture:str mask:str want:n a:^ :}
@@ -1620,7 +1742,7 @@ variable ENDED
    ix [: THREE-SHOWN drop ;] LEAVES-NONE ix [: THREE-CLOSED ;] LEAVES-NONE
    a EMBEDDED-ENDS ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a PAGE-GROUPS a FORM-GROUPS a GROUP-PARTS a GROUP-PICTURES a UNSEEN-STATES a SMOOTH-CASES a MATTE-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a GROUP-SEEN a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a PAGE-GROUPS a FORM-GROUPS a GROUP-PARTS a GROUP-PICTURES a MASK-PARTS a MASK-REPEATS a MASK-CASES a UNSEEN-STATES a SMOOTH-CASES a MATTE-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a GROUP-SEEN a MASK-SEEN a TOLD-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE

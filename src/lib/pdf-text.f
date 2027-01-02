@@ -98,13 +98,17 @@ STRUCTURE ext-state OPAQUE DERIVE addr
    FIELD phase r
    FIELD press-set n
    FIELD press n
+   FIELD mask str
+   FIELD mask-form ^xobject
 ;STRUCTURE
-\ `press` is the part of a state only a press or a CMYK group reads, as bits:
-\ 1 a stroke and 2 a fill overprints, 4 zero inks then leave what is under them
-\ (/OPM 1).
+\ `press` is the part of a state few pages set and fewer read, as bits: 1 a stroke
+\ and 2 a fill overprints, 4 zero inks then leave what is under them (/OPM 1), 8
+\ alphas and masks count as shape (/AIS). `masked` tells of a soft mask, which the
+\ paint callback got where it was set.
 STRUCTURE saved-state DERIVE addr
    FIELD graphics text-state
    FIELD press n
+   FIELD masked bool
    FIELD dash-arena ^ARENA:arena
 ;STRUCTURE
 \ A page's resource dictionaries; what an entry opens as is at its value's row.
@@ -114,7 +118,11 @@ STRUCTURE scopes DERIVE addr
    FIELD rows ^VEC:vector<str>
    FIELD objects ^VEC:vector<^xobject>
    FIELD ext-states ^VEC:vector<^ext-state>
+   FIELD blank ^PDF-GRAPHICS:path
 ;STRUCTURE
+\ What a text object has shown: nothing, text under no mask, or text under one,
+\ whose group is then open.
+ENUM text-veil unshown bare veiled ;ENUM
 STRUCTURE page-state DERIVE addr
    FIELD owner ^ARENA:arena
    FIELD scopes ^scopes
@@ -138,6 +146,9 @@ STRUCTURE page-state DERIVE addr
    FIELD strict-paint bool
    FIELD space n
    FIELD press n
+   FIELD masked bool
+   FIELD veil text-veil
+   FIELD veil-depth n
 ;STRUCTURE
 public
 \ Physical origin of a glyph, including text rise and the current CTM.
@@ -312,7 +323,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
 : SCOPES-NEW ( ^ARENA:arena -- ^scopes )
    ARENA:ALLOCATOR {: al:^ :}
    al [type] scopes ALLOC:NEW {: k:^ :}
-   NULL-PTR k SCOPES-PLACES !
+   NULL-PTR k SCOPES-PLACES ! NULL-PTR k SCOPES-BLANK !
    al 0 [type] ^n VEC:NEW k SCOPES-MAPS !
    al 0 [type] str VEC:NEW k SCOPES-ROWS !
    al 0 [type] ^xobject VEC:NEW k SCOPES-OBJECTS !
@@ -329,6 +340,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    PDF-GRAPHICS:IDENTITY PDF-GRAPHICS:DEFAULT -1 0.0 0.0 0.0 1.0 0.0 0.0 0 true false PDF--TEXT-TEXT--STATE:MAKE s PAGE-STATE-GRAPHICS !
    PDF-GRAPHICS:IDENTITY s PAGE-STATE-TEXT-MATRIX ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-LINE-MATRIX !
    0 s PAGE-STATE-SPACE ! 0 s PAGE-STATE-PRESS !
+   false s PAGE-STATE-MASKED ! construct text-veil unshown s PAGE-STATE-VEIL !
    a ARENA:ALLOCATOR 0 [type] saved-state VEC:NEW s PAGE-STATE-STACK !
    a ARENA:ALLOCATOR VEC:NEW-BYTES s PAGE-STATE-GLYPHS !
    a PDF-GRAPHICS:NEW s PAGE-STATE-PAINT-PATH !
@@ -336,6 +348,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
 : SAVE ( ^page-state -- )
    {: s:^ :} s PAGE-STATE-STACK @ VEC:PUSH {: saved:^ :}
    s PAGE-STATE-GRAPHICS @ saved SAVED-STATE-GRAPHICS ! s PAGE-STATE-PRESS @ saved SAVED-STATE-PRESS !
+   s PAGE-STATE-MASKED @ saved SAVED-STATE-MASKED !
    s PAGE-STATE-DASH-ARENA @ saved SAVED-STATE-DASH-ARENA !
    NULL-PTR s PAGE-STATE-DASH-ARENA ! ;
 \ The state saved last, at the index given, is the current one again.
@@ -343,7 +356,8 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    {: s:^ idx:n :} s PAGE-STATE-STACK @ {: stack:^ :}
    stack idx VEC:AT {: saved:^ :}
    s PAGE-STATE-DASH-ARENA @ FREE-DASH saved SAVED-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
-   saved SAVED-STATE-PRESS @ s PAGE-STATE-PRESS ! saved SAVED-STATE-DASH-ARENA @ s PAGE-STATE-DASH-ARENA !
+   saved SAVED-STATE-PRESS @ s PAGE-STATE-PRESS ! saved SAVED-STATE-MASKED @ s PAGE-STATE-MASKED !
+   saved SAVED-STATE-DASH-ARENA @ s PAGE-STATE-DASH-ARENA !
    stack idx VEC:RESIZE-N ;
 : LINE ( ^page-state r r -- )
    {: s:^ x:r y:r :}
@@ -485,8 +499,9 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    key s" /CA" PDF:NAME= if value EXT-ALPHA ext EXT-STATE-STROKE-ALPHA ! 64 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
    key s" /ca" PDF:NAME= if value EXT-ALPHA ext EXT-STATE-FILL-ALPHA ! 128 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
    key s" /BM" PDF:NAME= if value s EXT-BLEND? EXT-DEFAULT exit then
-   key s" /SMask" PDF:NAME= if value s" /None" PDF:NAME= EXT-DEFAULT exit then
-   key s" /AIS" PDF:NAME= if value s" false" STR:= EXT-DEFAULT exit then
+   key s" /SMask" PDF:NAME= if value s" /None" PDF:NAME= if s" " else s PAGE-STATE-STRICT-PAINT @ EXT-DEFAULT value then
+      ext EXT-STATE-MASK ! 512 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
+   key s" /AIS" PDF:NAME= if 8 value EXT-FLAG ext PRESS! exit then
    key s" /TK" PDF:NAME= if value s" true" STR:= value s" false" STR:= or EXT-DEFAULT
       value s" true" STR:= ext EXT-STATE-KNOCKOUT !
       32 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
@@ -526,9 +541,14 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    raw s PAGE-STATE-DICT-CURSOR @ CURSOR:INIT
    s PAGE-STATE-DICT-CURSOR @ [: raw ext s EXT-MEMBER ;] PDF:DICT-EACH
    ext slot ! ext ;
-: EXT-APPLY ( ^PDF-CONTENT:operands ^page-state -- )
+: EXT-SPEC ( ^PDF-CONTENT:operands ^page-state -- ^ext-state )
    {: o:^ s:^ :} 0 TASK:HALT-UNWIND o 1 COUNT= o 0 PDF-CONTENT:OPERAND {: name:str kind:PDF:token-kind :}
-   kind KIND 2 <> if PDF:E-SYNTAX throw then name s EXT-CACHE {: ext:^ :}
+   kind KIND 2 <> if PDF:E-SYNTAX throw then name s EXT-CACHE ;
+: VEILED? ( ^page-state -- bool )
+   PAGE-STATE-VEIL @ MATCH text-veil
+      unshown OF false ENDOF bare OF false ENDOF veiled OF true ENDOF ;MATCH ;
+: EXT-APPLY ( ^ext-state ^page-state -- )
+   {: ext:^ s:^ :}
    s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :} ext EXT-STATE-CHANGED @ {: changed:n :}
    s PAGE-STATE-PRESS @ ext EXT-STATE-PRESS-SET @ invert and ext EXT-STATE-PRESS @ or s PAGE-STATE-PRESS !
    changed 1 and 0<> if ext EXT-STATE-WIDTH @ paint PDF--GRAPHICS-STYLE:WIDTH ! then
@@ -539,7 +559,8 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    changed 32 and 0<> if s PAGE-STATE-INSIDE @ if PDF:E-SYNTAX throw then ext EXT-STATE-KNOCKOUT @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:KNOCKOUT ! then
    changed 64 and 0<> if ext EXT-STATE-STROKE-ALPHA @ paint PDF--GRAPHICS-STYLE:STROKE-ALPHA ! then
    changed 128 and 0<> if ext EXT-STATE-FILL-ALPHA @ paint PDF--GRAPHICS-STYLE:FILL-ALPHA ! then
-   changed 256 and 0<> if s DROP-DASH ext EXT-STATE-DASH @ paint PDF--GRAPHICS-STYLE:DASH ! ext EXT-STATE-PHASE @ paint PDF--GRAPHICS-STYLE:PHASE ! then ;
+   changed 256 and 0<> if s DROP-DASH ext EXT-STATE-DASH @ paint PDF--GRAPHICS-STYLE:DASH ! ext EXT-STATE-PHASE @ paint PDF--GRAPHICS-STYLE:PHASE ! then
+   changed 512 and 0<> if s VEILED? 0= EXT-DEFAULT ext EXT-STATE-MASK @ STR:LEN 0<> s PAGE-STATE-MASKED ! then ;
 : CHECK-COLORS ( str ^page-state -- )
    {: resources:str s:^ :}
    resources s" /ColorSpace" s GET s RESOLVED {: colors:str :}
@@ -561,19 +582,21 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    {: resources:str s:^ :}
    resources s EXT-STATES? s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:EXT-STATES ! ;
 \ The space a group's colours blend in, its /CS (ISO 32000-2 11.3.4, 11.6.6):
-\ 1 grey, 4 CMYK, 0 any other. All are drawn in RGB. What is partly transparent
+\ 1 grey, 3 RGB, 4 CMYK, 0 any other. All are drawn in RGB. What is partly transparent
 \ then has another shade than blended in CMYK or a calibrated space, as half a
 \ black of four full inks, grey in RGB and near black in CMYK; what is there and
 \ where does not differ, but for SPACE-CHECK's two cases.
 : SPACE-SIZE ( str ^page-state -- n )
    {: raw:str s:^ :} s PAGE-STATE-CURSOR @ {: c:^ :}
    raw s" /DeviceGray" PDF:NAME= if 1 exit then
+   raw s" /DeviceRGB" PDF:NAME= if 3 exit then
    raw s" /DeviceCMYK" PDF:NAME= if 4 exit then
    raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if 0 exit then
    s ELEMENT {: kind:str :}
    kind s" /CalGray" PDF:NAME= if 1 exit then
+   kind s" /CalRGB" PDF:NAME= if 3 exit then
    kind s" /ICCBased" PDF:NAME= 0= if 0 exit then
-   c PDF:VALUE s" /N" s GET s RESOLVED PDF:UNSIGNED dup 1 <> over 4 <> and if drop 0 then ;
+   c PDF:VALUE s" /N" s GET s RESOLVED PDF:UNSIGNED dup 1 <> over 3 <> and over 4 <> and if drop 0 then ;
 : GROUP-FLAG ( str str ^page-state -- bool )
    {: group:str key:str s:^ :} group key s GET s RESOLVED {: value:str :}
    value s" true" STR:= if true exit then
@@ -614,29 +637,51 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
 \ The colours an operator is about to paint with, in the group's space.
 : SPACE-CHECK ( str ^page-state -- )
    {: op:str s:^ :} s PAGE-STATE-SPACE @ {: space:n :} s PAGE-STATE-PRESS @ {: press:n :}
-   space 1 = space 4 = press 4 > and or 0= if exit then op PAINTS? 0= if exit then
+   space 1 = space 4 = press 7 and 4 > and or 0= if exit then op PAINTS? 0= if exit then
    s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :}
    space 1 = if paint PDF--GRAPHICS-STYLE:FILL GREYED paint PDF--GRAPHICS-STYLE:STROKE GREYED exit then
    press 2 and 0<> if paint PDF--GRAPHICS-STYLE:FILL INK-CHECK then
    press 1 and 0<> if paint PDF--GRAPHICS-STYLE:STROKE INK-CHECK then ;
-\ Whether a Form's /Group is drawn in part: then it is painted whole first, with
-\ every element opaque to those under it, and its alpha counts once for all of it
-\ (ISO 32000-2 11.4.1, 11.6.6). The stroke's alpha counts for no group.
-: GROUP-PART? ( str ^page-state -- bool )
-   {: form:str s:^ :} form STR:LEN 0= if false exit then
-   form s" /Group" s GET s PRESENT? 0= if false exit then
-   s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= 0= ;
+\ Whether a stroke, a fill, or either of both that an operator paints with is
+\ partly transparent, by its alpha or a mask.
+: PARTLY? ( str ^page-state -- bool )
+   {: op:str s:^ :} s PAGE-STATE-MASKED @ if true exit then
+   s PAGE-STATE-GRAPHICS {: g:^ :} g PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :}
+   op SHOW-MODE 0 >= if g PDF--TEXT-TEXT--STATE:MODE @ 3 and 1+ else
+      op s" S" STR:= op s" s" STR:= or if 2 else
+      op s" f" STR:= op s" F" STR:= or op s" f*" STR:= or if 1 else 3 then then then {: painted:n :}
+   painted 2 <> painted 4 <> and paint PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= 0= and
+   painted 1 <> painted 4 <> and paint PDF--GRAPHICS-STYLE:STROKE-ALPHA @ 1.0 f= 0= and or ;
+\ Alphas and masks that count as shape (/AIS true) leave the same picture as those
+\ that count as opacity, but where one element replaces another (ISO 32000-2
+\ 11.3.7.2, 11.4.6): what it is in part then shows the other still. A fill and its
+\ stroke and the glyphs of one text object are such elements: refused.
+: SHAPE-CHECK ( str ^page-state -- )
+   {: op:str s:^ :} s PAGE-STATE-PRESS @ 8 and 0= if exit then op PAINTS? 0= if exit then
+   op s" S" STR:= op s" s" STR:= or op s" f" STR:= or op s" F" STR:= or op s" f*" STR:= or if exit then
+   op SHOW-MODE 0 >= s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:KNOCKOUT @ 0= and if exit then
+   op s PARTLY? 0= EXT-DEFAULT ;
+\ How the paint callback is to open the /Group of a Form, 0 as a mere Form: 32
+\ when it is drawn in part, and 128 with it under a mask. Then it is painted whole
+\ first, with every element opaque to those under it, and its alpha and mask count
+\ once for all of it (ISO 32000-2 11.4.1, 11.6.6). The stroke's alpha counts for no
+\ group.
+: GROUP-FLAGS ( str ^page-state -- n )
+   {: form:str s:^ :} form STR:LEN 0= if 0 exit then
+   form s" /Group" s GET s PRESENT? 0= if 0 exit then
+   s PAGE-STATE-MASKED @ if 160 exit then
+   s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= if 0 else 32 then ;
 \ What the /Group of a Form's dictionary makes of the state its content starts
 \ in, a copy of the one it is drawn in (ISO 32000-2 11.6.6): its content starts
-\ opaque. A group drawn opaque shows what its content shows painted alone,
-\ isolated or not. A space counts for an isolated group only; within a grey one
-\ all still shows as grey.
+\ opaque and under no mask. A group drawn opaque shows what its content shows
+\ painted alone, isolated or not. A space counts for an isolated group only; within
+\ a grey one all still shows as grey.
 : FORM-GROUP ( str ^page-state -- )
    {: form:str s:^ :} form s" /Group" s GET {: group:str :}
    group s PRESENT? 0= if exit then
    s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :}
    1.0 paint PDF--GRAPHICS-STYLE:FILL-ALPHA ! 1.0 paint PDF--GRAPHICS-STYLE:STROKE-ALPHA !
-   group s GROUP-SPACE {: own:n :}
+   false s PAGE-STATE-MASKED ! group s GROUP-SPACE {: own:n :}
    group s" /I" s GROUP-FLAG own 0<> and s PAGE-STATE-SPACE @ 1 <> and
    if own s PAGE-STATE-SPACE ! then ;
 \ A page's elements make a group over white paper (ISO 32000-2 11.4.7), named
@@ -692,12 +737,8 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    raw s" /Height" s GET s IMAGE-SIDE {: h:n :}
    raw s" /ImageMask" s GET s IMAGE-MASK? {: mask:bool :}
    ref dictionary w h mask PDF--TEXT-IMAGE:MAKE ;
-: OBJECT-CACHE ( str ^page-state -- ^xobject )
-   {: name:str s:^ :}
-   name s" /XObject" s PAGE-STATE-OBJECT-NAMES s FIND-ROW {: at:n :}
-   s PAGE-STATE-SCOPES @ SCOPES-OBJECTS @ at s ROW-SLOT {: slot:^ :}
-   slot @ dup NULL-PTR <> if exit then drop
-   at s ROW-TEXT {: raw:str :}
+: OBJECT-ROW ( str ^page-state -- ^xobject )
+   {: raw:str s:^ :}
    s PAGE-STATE-STRICT-PAINT @ if raw s" /OC" s REFUSE-MEMBER then
    raw s" /Subtype" s GET s RESOLVED {: kind:str :}
    raw s PAGE-STATE-CURSOR @ PDF:REF-OF {: ref:PDF:reference :}
@@ -715,8 +756,13 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
       then
       raw s" /Matrix" s GET s FORM-MATRIX row XOBJECT-TRANSFORM !
       false row XOBJECT-IS-IMAGE !
-   then
-   row slot ! row ;
+   then row ;
+: OBJECT-CACHE ( str ^page-state -- ^xobject )
+   {: name:str s:^ :}
+   name s" /XObject" s PAGE-STATE-OBJECT-NAMES s FIND-ROW {: at:n :}
+   s PAGE-STATE-SCOPES @ SCOPES-OBJECTS @ at s ROW-SLOT {: slot:^ :}
+   slot @ dup NULL-PTR <> if exit then drop
+   at s ROW-TEXT s OBJECT-ROW dup slot ! ;
 : OBJECT-SPEC ( ^PDF-CONTENT:operands ^page-state -- ^xobject )
    {: o:^ s:^ :} 0 TASK:HALT-UNWIND
    o 1 COUNT= o 0 PDF-CONTENT:OPERAND {: name:str kind:PDF:token-kind :}
@@ -735,6 +781,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    parent PAGE-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
    parent PAGE-STATE-STRICT-PAINT @ s PAGE-STATE-STRICT-PAINT !
    parent PAGE-STATE-SPACE @ s PAGE-STATE-SPACE ! parent PAGE-STATE-PRESS @ s PAGE-STATE-PRESS !
+   parent PAGE-STATE-MASKED @ s PAGE-STATE-MASKED !
    s PAGE-STATE-STRICT-PAINT @ if resources s CHECK-SCOPE then
    s PAGE-STATE-GRAPHICS {: g:^ :}
    g PDF--TEXT-TEXT--STATE:CTM @ transform PDF-GRAPHICS:PRODUCT g PDF--TEXT-TEXT--STATE:CTM !
@@ -751,6 +798,63 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    parent resources transform bounds 0 paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
    s PAGE-STATE-INDEX @ ref [: s dispatch execute ;] PDF-CONTENT:STREAM-OPERATORS
    s dispatch a CLOSE s ctm paint FORM-DONE ;
+: PAGE-SCOPE ( ^page-state n [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
+   {: s:^ flags:n paint :}
+   s PAGE-STATE-PAINT-PATH @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT
+   PDF-GRAPHICS:IDENTITY flags paint execute ;
+\ A path of the page's that holds nothing between its uses.
+: BLANK ( ^page-state -- ^PDF-GRAPHICS:path )
+   {: s:^ :} s PAGE-STATE-SCOPES @ SCOPES-BLANK {: slot:^ :}
+   slot @ NULL-PTR = if s PAGE-STATE-OWNER @ PDF-GRAPHICS:NEW slot ! then slot @ ;
+\ A mask scales each object drawn under it by itself (ISO 32000-2 11.6.4.3): a
+\ path, a picture, a group, or the text of one text object, which make a group of
+\ their own alphas. A Form without /Group is not one object but those it draws.
+: MASK-ON ( ^page-state [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
+   {: s:^ paint :} s 8 paint PAGE-SCOPE
+   s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
+   style PDF--GRAPHICS-STYLE:FILL-ALPHA @ {: alpha:r :} 1.0 style PDF--GRAPHICS-STYLE:FILL-ALPHA !
+   s BLANK style PDF-GRAPHICS:IDENTITY 160 paint execute alpha style PDF--GRAPHICS-STYLE:FILL-ALPHA ! ;
+: MASK-OFF ( ^page-state [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
+   {: s:^ paint :} s 64 paint PAGE-SCOPE s 16 paint PAGE-SCOPE ;
+\ A path under the mask; its own clip outlasts the mask's scope.
+: MASKED-PATH ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n ^page-state [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
+   {: path:^ style:^ ctm:PDF-GRAPHICS:matrix flags:n s:^ paint :}
+   flags 7 and 0= if path style ctm flags paint execute exit then
+   s paint MASK-ON path style ctm flags paint execute s paint MASK-OFF
+   path PDF-GRAPHICS:CLIP 0<> if path style ctm 0 paint execute then ;
+\ The glyphs of a text object replace each other (/TK true), so all of them are
+\ masked as one. Refused: glyphs that do not, as each is then masked alone, and a
+\ text object that shows text under one mask and under another or none.
+: VEIL ( ^page-state [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
+   {: s:^ paint :} s PAGE-STATE-MASKED @ {: masked:bool :}
+   s PAGE-STATE-VEIL @ MATCH text-veil
+      unshown OF masked if
+            s PAGE-STATE-INSIDE @ 0= if PDF:E-SYNTAX throw then
+            s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:KNOCKOUT @ EXT-DEFAULT
+            s paint MASK-ON s PAGE-STATE-STACK @ VEC:COUNT s PAGE-STATE-VEIL-DEPTH !
+            construct text-veil veiled else construct text-veil bare then s PAGE-STATE-VEIL ! ENDOF
+      bare OF masked 0= EXT-DEFAULT ENDOF
+      veiled OF masked EXT-DEFAULT ENDOF
+   ;MATCH ;
+\ The text shown so far ends, at ET or where a Do draws over it. A q between has to
+\ be closed by then, as its scope lies in the mask's.
+: UNVEIL ( ^page-state [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
+   {: s:^ paint :}
+   s VEILED? if s PAGE-STATE-VEIL-DEPTH @ s PAGE-STATE-STACK @ VEC:COUNT = EXT-DEFAULT s paint MASK-OFF then
+   construct text-veil unshown s PAGE-STATE-VEIL ! ;
+: SHARE ( ^page-state -- r ) ELEMENT PDF:REAL 0.0 FMATH:FMAX 1.0 FMATH:FMIN ;
+\ The colour a luminosity mask's group is painted on, its /BC in the group's space,
+\ black when none is given (ISO 32000-2 table 142).
+: BACKDROP ( str str ^page-state -- PDF-GRAPHICS:colour )
+   {: mask:str form:str s:^ :}
+   mask s" /BC" s GET {: raw:str :}
+   raw s PRESENT? 0= if 1 0.0 0.0 0.0 0.0 PDF--GRAPHICS-COLOUR:MAKE exit then
+   form s" /Group" s GET s GROUP-SPACE dup 0<> EXT-DEFAULT {: inks:n :}
+   s PAGE-STATE-CURSOR @ {: c:^ :}
+   raw s RESOLVED c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   inks 1 = if 1 s SHARE 0.0 0.0 0.0 else
+      inks 3 = if 3 s SHARE s SHARE s SHARE 0.0 else 4 s SHARE s SHARE s SHARE s SHARE then then
+   PDF--GRAPHICS-COLOUR:MAKE c PDF:TOKEN drop s" ]" STR:= 0= if PDF:E-SYNTAX throw then ;
 : FORM-WITH ( ^xobject ^page-state [ ^page-state PDF:reference str PDF-GRAPHICS:matrix box ^ARENA:arena -- ] -- )
    {: row:^ s:^ run :}
    row s FORM-SPEC {: ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box :}
@@ -761,6 +865,37 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
 : WITH-FORM ( ^xobject ^page-state [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
    {: row:^ s:^ dispatch paint :}
    row s [: dispatch paint rot FORM-IN ;] FORM-WITH ;
+\ A soft mask (ISO 32000-2 11.5, 11.6.4.3, 11.6.5.2): a transparency group, painted
+\ by itself when gs sets it, in the state and matrix in force there, which makes of
+\ each place a share of what is drawn under it: the group's alpha, or its luminosity
+\ over /BC. Outside its /BBox that is 0 or the backdrop's. A /TR function turns the
+\ shares into others, as white to black: refused, as no function is read here.
+: MASK-FORM ( ^ext-state ^page-state -- ^xobject )
+   {: ext:^ s:^ :} ext EXT-STATE-MASK-FORM @ dup NULL-PTR <> if exit then drop
+   ext EXT-STATE-MASK @ {: mask:str :}
+   mask s" /TR" s GET {: turned:str :}
+   turned s PRESENT? if turned s RESOLVED s" /Identity" PDF:NAME= EXT-DEFAULT then
+   mask s" /G" s GET s OBJECT-ROW {: row:^ :}
+   row XOBJECT-IS-IMAGE @ row XOBJECT-GROUP @ STR:LEN 0= or if PDF:E-SYNTAX throw then
+   row ext EXT-STATE-MASK-FORM ! row ;
+: LUMINOUS? ( str ^page-state -- bool )
+   {: mask:str s:^ :} mask s" /S" s GET s RESOLVED {: kind:str :}
+   kind s" /Luminosity" PDF:NAME= if true exit then
+   kind s" /Alpha" PDF:NAME= 0= if PDF:E-SYNTAX throw then false ;
+\ Its group is isolated whatever it says, as nothing lies under it.
+: MASK-PAINTED ( ^ext-state ^page-state [ -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
+   {: ext:^ s:^ run paint :} ext s MASK-FORM {: row:^ :} ext EXT-STATE-MASK @ {: mask:str :}
+   s PAGE-STATE-SPACE @ s PAGE-STATE-STACK @ VEC:COUNT {: space:n saved:n :}
+   s SAVE false s PAGE-STATE-MASKED ! s 8 paint PAGE-SCOPE
+   s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
+   style PDF--GRAPHICS-STYLE:FILL @ {: fill:PDF-GRAPHICS:colour :}
+   mask s LUMINOUS? if mask row XOBJECT-GROUP @ s BACKDROP style PDF--GRAPHICS-STYLE:FILL ! 1.0 else 0.0 then
+   style PDF--GRAPHICS-STYLE:FILL-ALPHA !
+   PDF-GRAPHICS:IDENTITY 0.0 0.0 0.0 0.0 s BLANK style [: drop 128 paint execute ;] PDF-GRAPHICS:CLIP-BOX
+   fill style PDF--GRAPHICS-STYLE:FILL ! 1.0 style PDF--GRAPHICS-STYLE:FILL-ALPHA !
+   row XOBJECT-GROUP @ s" /Group" s GET s GROUP-SPACE s PAGE-STATE-SPACE !
+   run execute
+   space s PAGE-STATE-SPACE ! s 256 paint PAGE-SCOPE s 16 paint PAGE-SCOPE s saved RESTORE ;
 : UNSUPPORTED? ( str -- bool )
    {: op:str :}
    op s" CS" STR:= op s" cs" STR:= or
@@ -778,13 +913,14 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    op check execute
    s PAGE-STATE-GRAPHICS {: g:^ :}
    op s" q" STR:= if o 0 COUNT= s SAVE s PAGE-STATE-PAINT-PATH @ g PDF--TEXT-TEXT--STATE:PAINT g PDF--TEXT-TEXT--STATE:CTM @ 8 paint execute exit then
-   op s" Q" STR:= if o 0 COUNT= s PAGE-STATE-STACK @ VEC:COUNT dup 0= if drop exit then s swap 1- RESTORE s PAGE-STATE-PAINT-PATH @ g PDF--TEXT-TEXT--STATE:PAINT g PDF--TEXT-TEXT--STATE:CTM @ 16 paint execute exit then
+   op s" Q" STR:= if o 0 COUNT= s PAGE-STATE-STACK @ VEC:COUNT dup 0= if drop exit then
+      s VEILED? if s PAGE-STATE-VEIL-DEPTH @ over < EXT-DEFAULT then s swap 1- RESTORE s PAGE-STATE-PAINT-PATH @ g PDF--TEXT-TEXT--STATE:PAINT g PDF--TEXT-TEXT--STATE:CTM @ 16 paint execute exit then
    op s" cm" STR:= if g PDF--TEXT-TEXT--STATE:CTM @ o MAT PDF-GRAPHICS:PRODUCT g PDF--TEXT-TEXT--STATE:CTM ! exit then
-   op s" gs" STR:= if o s EXT-APPLY exit then
+   op s" gs" STR:= if o s EXT-SPEC s EXT-APPLY exit then
    op s" d" STR:= if o s DASH-FIXED exit then
    op o g PDF--TEXT-TEXT--STATE:CTM @ g PDF--TEXT-TEXT--STATE:PAINT s PAGE-STATE-PAINT-PATH @ paint PDF-GRAPHICS:STEP if exit then
    op s" BT" STR:= if o 0 COUNT= s PAGE-STATE-INSIDE @ if PDF:E-SYNTAX throw then true s PAGE-STATE-INSIDE ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-TEXT-MATRIX ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-LINE-MATRIX ! exit then
-   op s" ET" STR:= if o 0 COUNT= s TEXT-OPEN? false s PAGE-STATE-INSIDE ! exit then
+   op s" ET" STR:= if o 0 COUNT= s TEXT-OPEN? s paint UNVEIL false s PAGE-STATE-INSIDE ! exit then
    op s" Tf" STR:= if o s resolve FONT exit then
    op s" Tc" STR:= if o 1 COUNT= o 0 NUM g PDF--TEXT-TEXT--STATE:CHAR-SPACE ! exit then
    op s" Tw" STR:= if o 1 COUNT= o 0 NUM g PDF--TEXT-TEXT--STATE:WORD-SPACE ! exit then
@@ -902,18 +1038,14 @@ private
    mode 2 = if s NEXT-LINE then
    o [: s z sink SHOW-PIECE ;] PDF-CONTENT:STREAM-EACH
    z STREAMING-POSITION @ n <> z STREAMING-ACTIVE @ or if PDF:E-SYNTAX throw then ;
-: PAGE-SCOPE ( ^page-state n [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
-   {: s:^ flags:n paint :}
-   s PAGE-STATE-PAINT-PATH @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT
-   PDF-GRAPHICS:IDENTITY flags paint execute ;
 : FORM-STREAMED ( ^page-state PDF:reference str PDF-GRAPHICS:matrix box ^ARENA:arena [ str ^PDF-CONTENT:stream ^page-state -- ] [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] str -- )
    {: parent:^ ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box a:^ dispatch closing paint grouped:str :}
-   grouped parent GROUP-PART? {: part:bool :}
-   parent resources transform bounds part if 32 else 0 then paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
+   grouped parent GROUP-FLAGS {: opening:n :}
+   parent resources transform bounds opening paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
    grouped STR:LEN 0<> if grouped s FORM-GROUP then
    s a STREAM-INIT
    s PAGE-STATE-INDEX @ ref [: s dispatch execute ;] PDF-CONTENT:FORM-OPERATORS-STREAMED
-   s closing a CLOSE part if s 64 paint PAGE-SCOPE then s ctm paint FORM-DONE ;
+   s closing a CLOSE opening 0<> if s 64 paint PAGE-SCOPE then s ctm paint FORM-DONE ;
 : MARKED? ( str -- bool )
    {: op:str :}
    op s" BMC" STR:= op s" BDC" STR:= or op s" MP" STR:= or op s" DP" STR:= or ;
@@ -956,8 +1088,8 @@ private
    {: op:str o:^ s:^ resolve sink paint images check :}
    op check execute
    s PAGE-STATE-STRICT-PAINT @ op MARKED? and if o s CHECK-MARKED then
-   op s SPACE-CHECK
-   op SHOW-MODE dup 0 >= if o swap s sink SHOW-STREAM exit then drop
+   op s SPACE-CHECK op s SHAPE-CHECK
+   op SHOW-MODE dup 0 >= if s paint VEIL o swap s sink SHOW-STREAM exit then drop
    op s" d" STR:= if o s DASH-STREAM exit then
    \ Ignored operators, including marked-content property lists, need no
    \ materialised operands. The check has already made the caller's decision.
@@ -965,15 +1097,23 @@ private
    o PDF-CONTENT:STREAM# <> if PDF:E-SYNTAX throw then
    s PAGE-STATE-STREAMING @ {: z:^ :} z STREAMING-OPERANDS @ {: fixed:^ :}
    o fixed z STREAMING-SCALAR @ z STREAMING-DECIMAL @ PDF-CONTENT:FIXED-OPERANDS
-   op s" Do" STR:= if
+   op s" Do" STR:= if s paint UNVEIL
       fixed s OBJECT-SPEC {: row:^ :}
       row XOBJECT-IS-IMAGE @ if
          row XOBJECT-IMAGE PDF--TEXT-IMAGE:MASK @ if s" f" s SPACE-CHECK then
+         s PAGE-STATE-MASKED @ if s paint MASK-ON then
          row XOBJECT-IMAGE @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:CTM @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT images execute
+         s PAGE-STATE-MASKED @ if s paint MASK-OFF then
       else row s [: [: resolve sink paint images check recurse ;]
          [: resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP ;] paint row XOBJECT-GROUP @ FORM-STREAMED ;] FORM-WITH then exit
    then
-   op fixed s resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] [: drop ;] OP ;
+   op s" gs" STR:= if fixed s EXT-SPEC {: ext:^ :} ext s EXT-APPLY
+      ext EXT-STATE-MASK @ STR:LEN 0= if exit then ext s MASK-FORM {: row:^ :}
+      ext s [: row s [: [: resolve sink paint images check recurse ;]
+         [: resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP ;] paint row XOBJECT-GROUP @ FORM-STREAMED ;] FORM-WITH ;]
+      paint MASK-PAINTED exit then
+   op fixed s resolve sink s PAGE-STATE-MASKED @ if [: s paint MASKED-PATH ;] else paint then
+   [: 2drop PDF:E-STREAM-FORM throw ;] [: drop ;] OP ;
 \ Paint authored normal appearances as Form XObjects; display-inactive
 \ annotations contribute no evidence. Refuse viewer-generated or interactive visible semantics.
 STRUCTURE annotation OPAQUE DERIVE addr
@@ -1417,6 +1557,11 @@ public
 \ Besides a path's flags (PDF-GRAPHICS:ARITY) the paint callback gets 8 and 16
 \ where a scope opens and closes, and 32 and 64 where a group drawn in part does:
 \ 32 with the path that clips it, in the style whose fill alpha it is drawn with.
+\ 128 and 256 open and close a soft mask's group, whose paint, pictures and text make
+\ the mask and are themselves not on the page: the path given with 128 clips them all
+\ away. Its style's fill is what the group lies on, and its luminosity masks where
+\ that is opaque, its alpha where that is clear. 160 is 32 for a group under the mask
+\ painted last in the scopes open then.
 : PAGE-VISIT-PAINTED ( ^PDF:index ^PDF:page [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] -- )
    {: ix:^ p:^ resolve sink paint images check :} ARENA:NEW {: a:^ :}
    [: ix p resolve sink paint images check true a STREAMED-IN ;] [: a ARENA:RELEASE ;] finally ;
