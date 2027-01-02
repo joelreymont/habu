@@ -119,6 +119,19 @@ using X64CODE
    crash rest stub last FAULT-STUBS,
    X64CODE:DATA-AFTER, ;
 
+\ The kernel mapped the records at DBASE; count them and leave the bytes.
+: SET-NDICT, ( label label -- )
+   {: first:label last:label :}
+   LBL LBL {: more:label done:label :}
+   R8 first MOVABS, R9 last MOVABS,
+   ENGINE-GPR:X64-NDICT >R64 ZERO-REG,
+   more LBL,
+   R8 R9 ASM-SINK ENC-CMP-RR C-AE done JCC,
+   R8 DREC >IMM8 ASM-SINK ENC-ADD-RI8
+   ENGINE-GPR:X64-NDICT >R64 ASM-SINK ENC-INC
+   more JMP,
+   done LBL, ;
+
 : COPY-RECORDS, ( label label -- )
    {: first:label last:label :}
    LBL LBL {: more:label done:label :}
@@ -137,6 +150,13 @@ using X64CODE
    more JMP,
    done LBL, ;
 
+HB-TARGET-LINUX? [if]
+: PICK-RECORDS, ( label label -- ) SET-NDICT, ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: PICK-RECORDS, ( label label -- ) COPY-RECORDS, ;
+[then]
+
 public
 
 \ Both images use fixed ELF addresses. The linker has already relocated
@@ -147,7 +167,7 @@ public
    LBL LBL LBL LBL LBL {: go:label crash:label rest:label stub:label trap:label :}
    OPEN,  engine if CODE-REGION, then  DATA-REGION,
    image end DATA-FILL,
-   engine if records records-end COPY-RECORDS, then
+   engine if records records-end PICK-RECORDS, then
    RAX FIXED-LAYOUT:DATA-VA IMM64,
    DATA-INIT,  engine if REGION-DBASE, else NO-CODE-REGION, then  ALIAS-DELTA,
    crash rest stub engine SETTLE,

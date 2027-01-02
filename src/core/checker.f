@@ -20936,11 +20936,10 @@ EXPORT BOOT:data-base
 EXPORT CHECK:CK-REC-WID
 EXPORT CHECKER-RESOLVE:REC-AT
 
-\ The record's wordlist cell is write-protected: one aligned store through the
-\ region's write alias, so a task reads the old cell or the new one.
+\ The record's wordlist cell is one aligned store into the writable dictionary
+\ mapping, so a task reads the old cell or the new one.
 : WL-STAMP ( n ^n -- ) {: wid:n rec:^ :}
-   data-base REGION-ALIAS:DELTA-CELL + @ {: delta:n :}
-   wid  rec DICT-WORDLIST-SLOT cells + delta +  ! ;
+   wid  rec DICT-WORDLIST-SLOT cells +  ! ;
 
 : RETIRE-RAW ( ^n -- ) WL:RETIRED swap WL-STAMP ;
 
