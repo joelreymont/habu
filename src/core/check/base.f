@@ -52,20 +52,27 @@ package CHECK
 private
 package BASE
 
+\ Whether need fits in the capacity cell. The common ENSURE call finds room
+\ already, so the compare runs without a locals group.
+: ROOM? ( ^n n -- bool ) swap @ <= ;
+
+\ The common call finds room already: compare without a locals group, which
+\ a sparql --check enters more than a million times.
 public
 : ARENA-ENTRIES-ENSURE ( ^^a ^n n n -- )
+   >r over over ROOM? r> swap IF drop 2drop drop EXIT THEN
    {: pv:^ capv:^ need:n width:n :}
-   need capv @ <= IF EXIT THEN
    need capv @ 2 * max 8 max {: nc:n :}
    pv capv @ width * cells nc width * cells REG-GROW1
    nc capv ! ;
 private
 
 \ Room for need bytes in the scratch store pv points at, its cap in bytes at
-\ capv.
+\ capv. The common call finds room already: compare without a locals group.
 public
-: ARENA-BYTES-ENSURE ( ^^a ^n n -- ) {: pv:^ capv:^ need:n :}
-   need capv @ <= IF EXIT THEN
+: ARENA-BYTES-ENSURE ( ^^a ^n n -- )
+   over over ROOM? IF 2drop drop EXIT THEN
+   {: pv:^ capv:^ need:n :}
    need capv @ 2 * max 64 max {: nc:n :}
    pv capv @ nc REG-GROW1
    nc capv ! ;
