@@ -61,6 +61,7 @@ private
 4 constant ST-SUBJECT                   \ subject bytes before their owner is known
 5 constant ST-MISSING                   \ no file there where a loader looked
 6 constant ST-UNREAD                    \ a file there that the loader did not read
+7 constant ST-SETTLED                   \ the same, in two checks running
 
 \ A check's block: the slot of the document checked, its first group,
 \ record, byte, use and decl, 1 while its positions are of the document's
@@ -175,6 +176,11 @@ variable USE-N
 DYNAMIC-BUFFER DECLS n                   \ their decls,
 variable DECL-N
 TYPED-VARIABLE BYTES ^VEC:vector<u8> SCRATCH-ONLY \ and the bytes these name
+
+\ For each path the check looked at in vain, 1 when it is ST-SETTLED, and the
+\ number of the next.
+TYPED-VARIABLE SETTLED ^VEC:vector<n> SCRATCH-ONLY
+variable UNREAD-I
 
 TYPED-VARIABLE FILE-B ^VEC:vector<u8> SCRATCH-ONLY \ the line's file, decoded,
 TYPED-VARIABLE IN-B ^VEC:vector<u8> SCRATCH-ONLY \ the file a use line's use is in,
@@ -673,7 +679,7 @@ private
    0 begin dup s STR:LEN < while s swap xt STEP repeat drop ;
 
 : UNREAD? ( n -- bool )
-   G-STAMP GROUP@ dup ST-MISSING = swap ST-UNREAD = or ;
+   G-STAMP GROUP@ ST-MISSING >= ;
 
 \ Whether the group's check read its file and completed, so that it says which
 \ definitions the file holds.
@@ -856,12 +862,42 @@ private
    FS:STAT-CTIME-SEC@ g G-CSEC GROUP@ = and
    FS:STAT-CTIME-NS@ g G-CNS GROUP@ = and ;
 
+\ Whether the unread file is there as its group has it.
+: UNREAD-SAME? ( n -- bool )
+   {: g:n :}
+   g PATH$ FS:TRY-STAT 0= if false exit then
+   FS:STAT-MODE@ g G-MODE GROUP@ = g STAT-SAME? and ;
+
+\ Whether block K's check did not read the file at this path, which is as it
+\ was then.
+: UNREAD-IN? ( str n -- bool )
+   {: p:str k:n :}
+   k B-GROUP GROUP-N @ BLOCK-END k B-GROUP BLOCK@ ?do
+      i G-STAMP GROUP@ ST-UNREAD >= if
+         i PATH$ p STR:= if i UNREAD-SAME? unloop exit then
+      then
+   loop
+   false ;
+
+\ Notes whether the document's check before this one, which the store still
+\ keeps, did not read the file at this path either and found there what is there
+\ now. Then this check's loader met that too. One check alone cannot say so, for
+\ it takes the file's state after the loader looked.
+: SETTLED+ ( str n -- )
+   BLOCK-OF MATCH option
+      some OF UNREAD-IN? ENDOF
+      none OF drop false ENDOF
+   ;MATCH
+   if 1 else 0 then SETTLED @ VEC:PUSH ! ;
+
 \ A path at which a loader looked for a file it did not read, with the file's
 \ state now: one that came after the loader looked is there already.
 : UNREAD-LINE ( str -- )
    GROUP-AT {: g:n :}
+   SETTLED @ UNREAD-I @ VEC:AT @ {: settled:n :}
+   1 UNREAD-I +!
    g PATH$ FS:TRY-STAT 0= if ST-MISSING g G-STAMP GROUP! exit then
-   ST-UNREAD g G-STAMP GROUP!
+   settled 0<> if ST-SETTLED else ST-UNREAD then g G-STAMP GROUP!
    g STAT! ;
 
 \ Whether no file has come or changed there, on disk or in an open document.
@@ -871,10 +907,8 @@ private
       some OF drop false exit ENDOF
       none OF ENDOF
    ;MATCH
-   g PATH$ FS:TRY-STAT {: now:bool :}
-   g G-STAMP GROUP@ ST-MISSING = if now 0= exit then
-   now 0= if false exit then
-   FS:STAT-MODE@ g G-MODE GROUP@ = g STAT-SAME? and ;
+   g G-STAMP GROUP@ ST-MISSING = if g PATH$ FS:TRY-STAT 0= exit then
+   g UNREAD-SAME? ;
 
 : PARTIAL? ( n -- bool )  B-OPENS-U BLOCK@ 0<> ;
 
@@ -944,6 +978,7 @@ public
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW BYTES !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW FILE-B !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW IN-B !
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW SETTLED !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ESC-OUT !
    false PROBE-DISK-VALID ! ;
 
@@ -968,6 +1003,8 @@ public
 \ is kept, and the definitions of the last that did stay.
 : DEFS-KEEP ( str str str str n bool bool -- )
    {: fs:str s:str us:str unread:str slot:n complete:bool verified:bool :}
+   SETTLED @ 0 VEC:RESIZE  0 UNREAD-I !
+   unread [: slot SETTLED+ ;] LSP-LINE:EACH-LINE
    complete if slot DEFS-DROP else slot SET-ASIDE then
    slot verified BLOCK+
    BLOCK-N @ 1- {: k:n :}
@@ -1235,9 +1272,9 @@ public
       none OF true ENDOF
    ;MATCH ;
 
-\ An existing target that a loader could not read may have failed during a
-\ changing read. Try it once more when a request needs this check; a request
-\ still answers from the new check if the target's state remains unchanged.
+\ Whether a file there that the completed check did not read may have come or
+\ changed after the check looked at it: a request checks again until two checks
+\ running found it the same.
 : DEFS-UNREAD-RETRY? ( n -- bool )
    {: slot:n :}
    slot DEFS-GROUP-RANGE ?do

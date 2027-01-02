@@ -232,7 +232,8 @@
 \ - a definition request after a missing loader target appears on disk
 \   answering before its root is rechecked ..... definition-created-dependency
 \ - a definition request after an unreadable loader target becomes readable
-\   answering before its root is rechecked .... definition-readable-dependency
+\   answering before its root is rechecked, or its root checked a third time
+\   while the target stays as it is ........... definition-readable-dependency
 \ - a use in a document whose file is open by another URI too not answered at
 \   the URI the client opened the document by
 \   ......................................... workspace-symbol-open-dependency
@@ -3234,11 +3235,20 @@ variable LENGTH-N
    TEXT-UR UR-PATH CHECKS
    UR-PATH s" rejected" COMPLETED
    UR-PATH 1 EXPECT 0 8 0 16 1 s" E-UNREADABLE-SOURCE" DIAG+ PUBLISHES
-   UR-DEP-PATH FS:MODE-0644 FS:CHMOD-MODE
    s" 3" UR-PATH 1 2 DEFINITION-ASK
    SAY
+   TEXT-UR UR-PATH CHECKS
+   UR-PATH s" rejected" COMPLETED
+   UR-PATH 1 EXPECT 0 8 0 16 1 s" E-UNREADABLE-SOURCE" DIAG+ PUBLISHES
+   s" 3" NOWHERE
+   s" 4" UR-PATH 1 2 DEFINITION-ASK
+   SAY
+   s" 4" NOWHERE
+   UR-DEP-PATH FS:MODE-0644 FS:CHMOD-MODE
+   s" 5" UR-PATH 1 2 DEFINITION-ASK
+   SAY
    TEXT-UR UR-PATH 1 s" verified" LISTED
-   s" 3" NOWHERE ;
+   s" 5" NOWHERE ;
 
 : DEF-TURNS ( -- )
    SESSION-INITIALIZE
