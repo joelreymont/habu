@@ -9,10 +9,11 @@
 \ page, and code finds the tail through its program header's p_vaddr.
 \
 \ The code region is a PT_LOAD of REGION bytes at the image's base plus
-\ REGION-OFF that holds no file bytes: the kernel reserves it at exec, so the
-\ brk heap starts above it and nothing mapped before entry takes its range. An
-\ engine's boot maps the region's views over it; a stripped program keeps its
-\ readable zero pages, which the x86-64 crash dump reads.
+\ REGION-OFF. An engine's file bytes there are its dictionary records, mapped
+\ private at exec, so a record page stays clean until a store copies it. The
+\ kernel reserves the rest of the region at exec, so the brk heap starts above
+\ it. An engine's boot leaves the dictionary pages and maps the code band over
+\ the reservation past them. A stripped program's region holds no file bytes.
 \
 \ The carrier holds what the boot stores and moves into the DATA window; its
 \ bytes end the file. The linker gives the address of its first byte, which
@@ -249,6 +250,8 @@ PTR-VARIABLE TEXT
 PTR-VARIABLE CARRIER-A
 variable CARRIER-N
 variable CARRIER-BASE                \ the address of the carrier's first byte
+PTR-VARIABLE REGION-A
+variable REGION-N                    \ dictionary record bytes, 0 for none
 
 : ELF-PAGE ( -- n ) ARCH @ PAGE-BYTES ;
 
@@ -267,8 +270,15 @@ private
 : ELF-CARRIER-AT ( -- n )
    ELF-RW-AT ELF-RW-SZ +  ELF-CARRIER-IN -  ELF-PAGE-UP  ELF-CARRIER-IN + ;
 
+\ The region payload's file offset: the first page at or past the carrier.
+: ELF-REGION-AT ( -- n )
+   ELF-CARRIER-AT CARRIER-N @ + ELF-PAGE-UP ;
+
 \ The buffer fits the file BUILD-ELF writes.
-: ELF-MSIZE! ( -- ) ELF-CARRIER-AT CARRIER-N @ + MSIZE! ;
+: ELF-MSIZE! ( -- )
+   REGION-N @ 0= if ELF-CARRIER-AT CARRIER-N @ +
+   else ELF-REGION-AT REGION-N @ ELF-PAGE-UP + then
+   MSIZE! ;
 
 : ELF-VA ( n -- n )
    VMBASE @ + ;
@@ -320,7 +330,12 @@ private
    PT-DYNAMIC PF-RW ELF-RW-AT ELF-RW-VA ELF-DYNAMIC-SZ dup 8 ELF-PHDR, ;
 
 : ELF-REGION-PHDR, ( -- )
-   PT-LOAD PF-RW 0 REGION-OFF ELF-VA 0 REGION ELF-PAGE ELF-PHDR, ;
+   REGION-N @ 0= if
+      PT-LOAD PF-RW 0 REGION-OFF ELF-VA 0 REGION ELF-PAGE ELF-PHDR,
+   else
+      PT-LOAD PF-RW ELF-REGION-AT REGION-OFF ELF-VA
+      REGION-N @ ELF-PAGE-UP REGION ELF-PAGE ELF-PHDR,
+   then ;
 
 \ From the carrier's page boundary, or past the program headers when that is 0.
 : ELF-CARRIER-PHDR, ( -- )
@@ -472,6 +487,12 @@ private
    ELF-CARRIER-AT M-OFF M-PAD-OFF
    CARRIER-A @ CARRIER-N @ >str M-BYTES ;
 
+: ELF-REGION, ( -- )
+   REGION-N @ 0= if exit then
+   ELF-REGION-AT M-OFF M-PAD-OFF
+   REGION-A @ REGION-N @ >str M-BYTES
+   REGION-N @ ELF-PAGE-UP REGION-N @ ?do 0 IMG-M8 loop ;
+
 SHA256-CTX-BYTES SCRATCH-BUFFER: ID-CTX
 32 SCRATCH-BUFFER: ID-SUM
 
@@ -496,6 +517,7 @@ SHA256-CTX-BYTES SCRATCH-BUFFER: ID-CTX
    TEXT @ CODELEN @ >str M-BYTES
    ELF-RW-AT ELF-RW-AT,
    ELF-CARRIER,
+   ELF-REGION,
    M-HERE MLEN!
    BUILD-ID! ;
 
@@ -503,6 +525,10 @@ SHA256-CTX-BYTES SCRATCH-BUFFER: ID-CTX
    dup STR:LEN CARRIER-N ! STR:DATA CARRIER-A ! CARRIER-BASE ! ;
 
 public
+\ The dictionary records an engine's region load maps. Empty for a stripped program.
+: REGION! ( str -- )
+   dup STR:LEN REGION-N ! STR:DATA REGION-A ! ;
+
 \ The ELF file for the architecture: the code maps at the first address, the
 \ GOT binds the import names, the carrier's bytes load at the second address.
 : BUILD ( str n str n str CTARGET:arch -- img )
@@ -511,7 +537,8 @@ public
    IMPORT-NAMES:SPAN!
    FIXED-LAYOUT:CODE-OFF - VMBASE !
    dup STR:LEN CODELEN ! STR:DATA TEXT !
-   BUILD-ELF IMG-PHASE ;
+   BUILD-ELF IMG-PHASE
+   0 REGION-N ! ;
 
 private
 
@@ -613,12 +640,12 @@ private
    s" elf: a program header the linker does not write" CHECK
    off DYN-HDR UNIQUE! ;
 
-\ Of the read-write loads, the code region's holds no file bytes; of the others,
-\ in header order, which ELF keeps ascending by address, the first is the
-\ read-write tail and the second the carrier.
+\ Of the read-write loads, the code region is the one at REGION-OFF past the
+\ text; of the others, in header order, which ELF keeps ascending by address,
+\ the first is the read-write tail and the second the carrier.
 : RW-PHDR ( n -- ) {: off:n :}
    off RW-LOAD? 0= if exit then
-   off P-FILESZ 0= if off REGION-HDR UNIQUE! exit then
+   off P-VA RX-VA REGION-OFF + = if off REGION-HDR UNIQUE! exit then
    RW-HDR @ 0= if off RW-HDR ! exit then
    off CARRIER-HDR UNIQUE! ;
 
@@ -637,6 +664,7 @@ private
    REGION-HDR @ {: r:n :}
    r P-VA RX-VA REGION-OFF + = r P-MEMSZ REGION = and
    r P-ALIGN TEXT-ALIGN = and  r P-VA RW-HDR @ P-VA RW-BYTES + >= and
+   r P-FILESZ REGION <= and
    s" elf: the code region's load is not REGION bytes at REGION-OFF past the text" CHECK ;
 
 \ The read-write load's end, where the carrier's bytes may start.

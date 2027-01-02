@@ -86,17 +86,17 @@ private
    C-NE bad JCC,
    dst RDI ASM-SINK ENC-MOV-RR ;
 
-\ DBASE = the region, shared anonymous RX at image base + REGION-OFF; r15 =
-\ DBASE + DICT-SIZE, past its records; r12 = its RW alias (mremap of old size
-\ 0) - DBASE; r14 = 0.
+\ DBASE = the dictionary pages the kernel mapped at image base + REGION-OFF.
+\ The code band past DICT-SIZE is shared anonymous RX, with its RW alias;
+\ r12 = that alias minus the code band; r15 = the code band; r14 = 0.
 : CODE-REGION, ( -- )
    ENGINE-GPR:X64-CP >R64 {: cp:r64 :}
    cp RBASE-REG REGION-OFF FIXED-LAYOUT:CODE-OFF - MEM-OFF ASM-SINK ENC-LEA
-   RDI cp ASM-SINK ENC-MOV-RR  RSI REGION IMM64,
+   cp cp DICT-SIZE MEM-OFF ASM-SINK ENC-LEA
+   RDI cp ASM-SINK ENC-MOV-RR  RSI REGION DICT-SIZE - IMM64,
    MAP-ANON-SHARED-FIXED REGION-BAD @ >LABEL REGION-PAIR,
    DELTA-REG RDI ASM-SINK ENC-MOV-RR
    DELTA-REG cp ASM-SINK ENC-SUB-RR
-   cp cp DICT-SIZE MEM-OFF ASM-SINK ENC-LEA
    ENGINE-GPR:X64-NDICT >R64 ZERO-REG, ;
 
 \ The failure lines of MAP-STACK,, DATA-REGION,, OCC-INIT, and CODE-REGION,,

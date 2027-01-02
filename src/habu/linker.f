@@ -4303,10 +4303,9 @@ variable LINK-OWNER                  \ the record that emission makes, -1 for no
    0 ;
 
 
-\ Record idx's flags cell, through the alias as habu2.f C-IMMEDIATE writes it.
+\ Record idx's flags cell, in the writable dictionary mapping.
 : REC-FLAGS ( n -- ^n )
-   XREF-REC BYTE-VIEW XREF-FLAGS-SLOT cells +
-   REGION-ALIAS:DELTA-CELL HOST@ + CELL-VIEW ;
+   XREF-REC BYTE-VIEW XREF-FLAGS-SLOT cells + CELL-VIEW ;
 
 
 \ The saved flags into record idx's cell, which keeps its own name length and EXT:

@@ -779,6 +779,10 @@ variable COPY-RUN-AT
       elf OF
          sig ELF:SET-SIGID
          NATIVE:X64? if NATIVE:TEXT-VA X64CODE:FIXUPS! then
+         ENGINE? @ if
+            LRECS-END LABEL-OFFSET LRECS LABEL-OFFSET {: re:n rs:n :}
+            NATIVE:CODE rs +  re rs -  >str ELF:REGION!
+         then
          NATIVE:CODE NATIVE:SIZE >str NATIVE:TEXT-VA NATIVE:ELF-IMPORTS$
          CARRIER-AT CARRIER$ TARGET @ RTARGET:ARCH@ ELF:BUILD
          ELF:CODESIG2

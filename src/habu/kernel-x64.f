@@ -184,11 +184,20 @@ public
    s" x64kernel: no registered body named " type name type cr
    s" x64kernel: ENTRY-LABEL names no registered body" EXIT-STATUS:INTERNAL die ;
 
-\ An RX address becomes its RW alias for an engine store. Addresses
-\ stored in records, code and DATA remain RX identities. No scratch register
-\ is needed and no page changes protection while a task can execute it.
+\ A code-band address becomes its RW alias for an engine store. A dictionary
+\ address stays, because those pages are the writable file mapping. Addresses
+\ stored in records, code and DATA remain the identities readers use.
 : WRITE-ALIAS, ( r64 -- )
-   DATA-REG REGION-ALIAS:DELTA-CELL MEM-OFF ASM-SINK ENC-ADD-RM ;
+   {: r:r64 :}
+   X64CODE:LBL {: done:label :}
+   RAX ASM-SINK ENC-PUSH
+   RAX DATA-REG DBASE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX DICT-SIZE >IMM32 ASM-SINK ENC-ADD-RI32
+   r RAX ASM-SINK ENC-CMP-RR
+   RAX ASM-SINK ENC-POP
+   C-B done JCC,
+   r DATA-REG REGION-ALIAS:DELTA-CELL MEM-OFF ASM-SINK ENC-ADD-RM
+   done X64CODE:LBL, ;
 
 private
 
