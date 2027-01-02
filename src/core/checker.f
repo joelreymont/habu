@@ -18984,25 +18984,45 @@ CAST: N>HANDLER ( n -- [ n n n n n n -- ] )
 : NAV-NO-USE ( -- n n n n n n n bool )
    0 0 0 0 0 0 0 RES-FALSE ;
 
-\ The first primitive entry with this symbol's package and name; overloads
-\ share a symbol. A package's primitive is private: a public symbol has none.
+\ The engine's primitives by the hash of their folded name, made at the first
+\ question. Entry i is primitive COUNT - 1 - i, so a chain gives the first
+\ declared first.
+3 constant PRIM-NAMES-WIDTH
+SCRATCH{
+TABLE-BASE PRIM-NAMES-P   variable PRIM-NAMES-CAP   variable PRIM-NAMES-N
+}SCRATCH
+: PRIM-NAMES ( -- ^^n ^n ^n n )
+   PRIM-NAMES-P PRIM-NAMES-CAP PRIM-NAMES-N PRIM-NAMES-WIDTH ;
+
+: PRIM-HASH ( str -- n ) SYM-FOLD {: s:str :} FNV:BASIS s HIDX-H$ ;
+
+: PRIM-NAMES-MAKE ( -- )
+   PRIM-SPEC:COUNT begin dup 0 > while
+      1 -  dup PRIM-SPEC:NAME$ PRIM-HASH PRIM-NAMES CHAIN-ADD drop
+   repeat drop ;
+
+\ Whether primitive entry E is the symbol of this package, visibility and name.
+: PRIM-IS? ( n str n str -- bool ) {: e:n pkg:str vis:n name:str :}
+   e PRIM-SPEC:KIND@ PRIM-SPEC:K-PKG-PRIVATE = if SYM-PRIVATE else SYM-GLOBAL then
+   vis = 0= if false exit then
+   e PRIM-SPEC:PKG$ pkg STR:=CI  e PRIM-SPEC:NAME$ name STR:=CI and ;
+
+\ The first primitive entry with this symbol's package and name, -1 for none;
+\ overloads share a symbol. A package's primitive is private: a public symbol
+\ has none.
 : NAV-PRIM-ENTRY ( n -- n )
    {: sym:n :}
-   sym SYM-ENTRY SYM.VIS @ {: vis:n :}
-   vis SYM-PUBLIC = if -1 exit then
-   sym SYM-PKG$ {: pkg:str :}
-   sym SYM-NAME$ {: name:str :}
-   PRIM-SPEC:COUNT 0 ?do
-      i PRIM-SPEC:KIND@ {: kind:n :}
-      vis SYM-GLOBAL = if
-         kind PRIM-SPEC:K-PRIM = kind PRIM-SPEC:K-ELAB = or
-      else
-         kind PRIM-SPEC:K-PKG-PRIVATE =
-      then if
-         i PRIM-SPEC:PKG$ pkg STR:=CI
-         i PRIM-SPEC:NAME$ name STR:=CI and if i unloop exit then
-      then
-   loop
+   PRIM-NAMES-N @ 0= if PRIM-NAMES-MAKE then
+   sym SYM-PKG$  sym SYM-ENTRY SYM.VIS @  sym SYM-NAME$ {: pkg:str vis:n name:str :}
+   name PRIM-HASH {: h:n :}
+   h PRIM-NAMES CHAIN-FIRST
+   begin dup 0 <> while
+      1 - {: i:n :}
+      PRIM-SPEC:COUNT 1 - i - {: e:n :}
+      i PRIM-NAMES-P PRIM-NAMES-WIDTH CHAIN-AT {: at:^ :}
+      at @ h = if e pkg vis name PRIM-IS? if e exit then then
+      at CHAIN-NEXT cells + @
+   repeat drop
    -1 ;
 
 \ SYM spelled as T, S bytes into the armed source: the use's range, the bound
