@@ -668,7 +668,6 @@ private
    s" src/core/checker.f" s" CHECKER-TAPE" each execute
    s" src/core/checker.f" s" CHECKER-LBUF" each execute
    s" src/core/checker.f" s" CHECKER-ITEMS" each execute
-   s" src/core/checker.f" s" CHECKER-PREFLIGHT" each execute
    s" src/habu/layout.f" s" ENGINE-GPR" each execute
    s" src/habu/layout.f" s" ENGINE-FPR" each execute
    s" src/habu/layout.f" s" DKIND" each execute
@@ -737,7 +736,6 @@ private
    s" src/core/check-walk.f" s" CHECKER-DECL-FRAME" each execute
    s" src/core/check-walk.f" s" CHECKER-REG" each execute
    s" src/core/check-walk.f" s" CHECKER-PREFIX" each execute
-   s" src/core/check-walk.f" s" CHECKER-PREFLIGHT" each execute
    s" src/habu/xref.f" s" XREF" each execute
    s" src/habu/xref.f" s" GENERATED-DECL-NAME-PREFLIGHT" each execute
    s" src/habu/xref.f" s" DEF-OCC" each execute

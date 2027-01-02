@@ -2678,21 +2678,6 @@ EXPORT CHECKER-EFFECT-AUTHORITY:SCAN
    v ;
 
 ;package
-package CHECKER-PREFLIGHT
-
-: RESET ( -- )
-   0 ACTIVE !
-   NULL-PTR TARGET-A!  0 TARGET-U ! ;
-
-\ Runs Q, the check of a text whose last token is the immediate TS, and
-\ rejects TS there whatever the checker knows of it.
-: WITH-TARGET ( str [ -- n ] -- n )
-   {: ts:str q :}
-   ts STR:DATA TARGET-A!  ts STR:LEN TARGET-U !
-   -1 ACTIVE !
-   q [: RESET ;] finally ;
-
-;package
 package CHECK
 
 \ A clause's data-field address is the created word's raw storage, so its
