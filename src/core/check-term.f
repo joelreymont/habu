@@ -148,17 +148,19 @@ TABLE-BASE LTNT-SEEN-P
 : TV-ENSURE-MAX ( n n -- ) {: tvn:n rvn:n :}
    tvn rvn max TV-ENSURE ;
 
+\ Planes map on first FRESH / TV-ENSURE. Accessors take no branch, so T0
+\ copies them into each caller; a read before the first mint is a caller bug.
 : TV-READY ( -- ) 1 TV-ENSURE ;
-: TVT ( -- ^n ) TV-READY TVT-P @ ;       : RVT ( -- ^n ) TV-READY RVT-P @ ;
-: TVK ( -- ^n ) TV-READY TVK-P @ ;
-: TVO ( -- ^n ) TV-READY TVO-P @ ;       : TVI ( -- ^n ) TV-READY TVI-P @ ;
-: TVS ( -- ^n ) TV-READY TVS-P @ ;       : EC-LET ( -- ^n ) TV-READY EC-LET-P @ ;
-: TVL ( -- ^n ) TV-READY TVL-P @ ;       : RVL ( -- ^n ) TV-READY RVL-P @ ;
-: NSCOPE ( -- ^n ) TV-READY NSCOPE-P @ ;
-: TVP ( -- ^n ) TV-READY TVP-P @ ;
-: TVT-AT ( -- ^n ) TV-READY TVT-AT-P @ ;
-: OLDR ( -- ^n ) TV-READY OLDR-P @ ;
-: NWR ( -- ^n ) TV-READY NWR-P @ ;
+: TVT ( -- ^n ) TVT-P @ ;       : RVT ( -- ^n ) RVT-P @ ;
+: TVK ( -- ^n ) TVK-P @ ;
+: TVO ( -- ^n ) TVO-P @ ;       : TVI ( -- ^n ) TVI-P @ ;
+: TVS ( -- ^n ) TVS-P @ ;       : EC-LET ( -- ^n ) EC-LET-P @ ;
+: TVL ( -- ^n ) TVL-P @ ;       : RVL ( -- ^n ) RVL-P @ ;
+: NSCOPE ( -- ^n ) NSCOPE-P @ ;
+: TVP ( -- ^n ) TVP-P @ ;
+: TVT-AT ( -- ^n ) TVT-AT-P @ ;
+: OLDR ( -- ^n ) OLDR-P @ ;
+: NWR ( -- ^n ) NWR-P @ ;
 \ Var or row id's age; the id is minted, so the planes are mapped. It takes no branch, so T0 copies
 \ it into each caller.
 : AGE@ ( n -- n ) dup cells AGE-P @ + @ - ;
@@ -170,11 +172,11 @@ variable FOUND-GEN
 \ them into each caller.
 : FOUND! ( n -- ) FOUND-GEN @ swap cells FOUND-P @ + ! ;
 : FOUND? ( n -- bool ) cells FOUND-P @ + @ FOUND-GEN @ = ;
-: QCON-IDS ( -- ^n ) TV-READY QCON-IDS-P @ ;
-: QCON-KINDS ( -- ^n ) TV-READY QCON-KINDS-P @ ;
-: QCON-RIDS ( -- ^n ) TV-READY QCON-RIDS-P @ ;
-: QCON-NLIN ( -- ^n ) TV-READY QCON-NLIN-P @ ;
-: QCON-SEEN ( -- ^n ) TV-READY QCON-SEEN-P @ ;
+: QCON-IDS ( -- ^n ) QCON-IDS-P @ ;
+: QCON-KINDS ( -- ^n ) QCON-KINDS-P @ ;
+: QCON-RIDS ( -- ^n ) QCON-RIDS-P @ ;
+: QCON-NLIN ( -- ^n ) QCON-NLIN-P @ ;
+: QCON-SEEN ( -- ^n ) QCON-SEEN-P @ ;
 \ NSCOPE cell: 0 takes any scope; NS-KEPT none, on a block var a type keeping its quotation;
 \ NS-HELD what a word with no body takes (NO-SCOPE?*); NS-LEFT a block only the run judges.
 -1 constant NS-KEPT
@@ -184,7 +186,7 @@ variable FOUND-GEN
 : NSCOPE-SET ( n n -- ) {: state:n id:n :} state id cells NSCOPE + ! ;
 : NSCOPE@ ( n -- bool ) NSCOPE-OF 0 <> ;
 : NSCOPE! ( n -- ) NS-KEPT swap NSCOPE-SET ;
-: NLINEAR ( -- ^n ) TV-READY NLINEAR-P @ ;
+: NLINEAR ( -- ^n ) NLINEAR-P @ ;
 \ A var's NLINEAR cell: 0 takes any type. MD-STORED-LINEAR binds only a type a
 \ cast's stored position may name; a taint row's reason binds no linear value.
 68 constant MD-STORED-LINEAR \ a type bound to a stored type variable may hold a linear value (STORED-TAKES?, TV-HOLD! STORED-TERM-HIT)
@@ -197,10 +199,10 @@ variable FOUND-GEN
 16 constant TVP-TURN-UP   32 constant TVP-TURN-DOWN
 : TV-HOW ( n -- n ) cells TVP + @ ;
 : TV-PROV? ( n -- bool ) TV-HOW TVP-PROV and 0 <> ;
-: VRC-TV ( -- ^n ) TV-READY VRC-TV-P @ ; : VRC-RV ( -- ^n ) TV-READY VRC-RV-P @ ;
-: VRI-TV ( -- ^n ) TV-READY VRI-TV-P @ ; : VRI-RV ( -- ^n ) TV-READY VRI-RV-P @ ;
-: EC-TV ( -- ^n ) TV-READY EC-TV-P @ ;   : EC-RV ( -- ^n ) TV-READY EC-RV-P @ ;
-: EI-TV ( -- ^n ) TV-READY EI-TV-P @ ;   : EI-RV ( -- ^n ) TV-READY EI-RV-P @ ;
+: VRC-TV ( -- ^n ) VRC-TV-P @ ; : VRC-RV ( -- ^n ) VRC-RV-P @ ;
+: VRI-TV ( -- ^n ) VRI-TV-P @ ; : VRI-RV ( -- ^n ) VRI-RV-P @ ;
+: EC-TV ( -- ^n ) EC-TV-P @ ;   : EC-RV ( -- ^n ) EC-RV-P @ ;
+: EI-TV ( -- ^n ) EI-TV-P @ ;   : EI-RV ( -- ^n ) EI-RV-P @ ;
 
 0 constant TVK-ANY
 1 constant TVK-RAW
@@ -1003,6 +1005,7 @@ SCRATCH{
 variable AGE-HW   \ one past the highest id FRESH minted since NEW, which a trial's restore of FV can sit below
 }SCRATCH
 : FRESH ( -- n )
+   TV-READY
    FV @ 1 + TV-ENSURE
    FV @ dup TV-MINT  dup 1 + dup FV !  AGE-HW @ max AGE-HW ! ;
 
