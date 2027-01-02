@@ -1056,8 +1056,11 @@ STRUCTURE annotation OPAQUE DERIVE addr
    subtype s" /Highlight" PDF:NAME= or subtype s" /Underline" PDF:NAME= or
    subtype s" /Squiggly" PDF:NAME= or subtype s" /StrikeOut" PDF:NAME= or
    subtype s" /Stamp" PDF:NAME= or subtype s" /Ink" PDF:NAME= or ;
-: ANNOTATION-CHECK ( ^PDF:index str ^annotation ^CURSOR:cursor [ str box bool -- ] -- )
-   {: ix:^ raw:str p:^ c:^ widget :} p ANNOTATION-RESET
+: CANONICAL-PAGE? ( ^PDF:index ^PDF:page ^CURSOR:cursor -- bool )
+   PDF-GRAPHICS:PAGE-MATRIX 2drop PDF--GRAPHICS-MATRIX:UNMAKE {: a:r b:r c:r d:r e:r f:r :}
+   a 1.0 f= b 0.0 f= and c 0.0 f= and d -1.0 f= and ;
+: ANNOTATION-CHECK ( ^PDF:index ^PDF:page str ^annotation ^CURSOR:cursor [ str box bool -- ] -- )
+   {: ix:^ page:^ raw:str p:^ c:^ widget :} p ANNOTATION-RESET
    ix raw c PDF:RESOLVE c [: p ANNOTATION-FIELD ;] PDF:DICT-EACH
    ix ix p ANNOTATION-RECT @ c ANNOTATION-VALUE c RECT-BOX {: rect:box :}
    ix p ANNOTATION-SUBTYPE @ c ANNOTATION-VALUE {: subtype:str :}
@@ -1081,6 +1084,13 @@ STRUCTURE annotation OPAQUE DERIVE addr
       policy 1 <> if PDF:E-STREAM-FORM throw then
       ix p c NORMAL-FORM dup STR:LEN 0= if drop raw rect true widget execute exit then
       rect false widget execute exit then
+   subtype s" /Text" PDF:NAME= if
+      \ A closed note has only its authored icon; popup content is not page ink.
+      ix ix raw s" /Open" c PDF:MEMBER c ANNOTATION-VALUE
+      dup STR:LEN 0= swap s" false" STR:= or 0= if PDF:E-STREAM-FORM throw then
+      ix p ANNOTATION-APPEARANCE @ c ANNOTATION-VALUE STR:LEN 0= if PDF:E-STREAM-FORM throw then
+      flags 24 and 0<> if ix page c CANONICAL-PAGE? 0= if PDF:E-STREAM-FORM throw then then
+      ix p c NORMAL-FORM dup STR:LEN 0= if PDF:E-STREAM-FORM throw then rect false widget execute exit then
    subtype STATIC-APPEARANCE? 0= if PDF:E-STREAM-FORM throw then
    ix p ANNOTATION-APPEARANCE @ c ANNOTATION-VALUE STR:LEN 0<> if
       flags 24 and 0<> if PDF:E-STREAM-FORM throw then
@@ -1100,7 +1110,7 @@ STRUCTURE annotation OPAQUE DERIVE addr
    al [type] annotation ALLOC:NEW {: record:^ :}
    al VEC:NEW-BYTES record ANNOTATION-NAME-BYTES !
    begin 0 TASK:HALT-UNWIND ix c PDF:ELEMENT {: entry:str :}
-      entry s" ]" STR:= 0= while ix entry record value widget ANNOTATION-CHECK
+      entry s" ]" STR:= 0= while ix p entry record value widget ANNOTATION-CHECK
    repeat ;
 public
 : CHECK-ANNOTATIONS ( ^PDF:index ^PDF:page ^ARENA:arena -- )
