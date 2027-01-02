@@ -113,11 +113,8 @@
 \ it escape.
 \ `catch` runs what it is given as `execute` does. A program is also unsafe,
 \ wherever the read stands, when it runs or stores a value a caught body left
-\ after dropping the code, or returns the output of a caught RECURSE so, and
-\ the body may throw: it calls a defer, a runner or a word that may throw,
-\ prints, rethrows, or runs a value not known as a literal that throws nothing
-\ (one moved by stack words, an `if` or a word that returns it). A RECURSE
-\ throws only what its word throws otherwise.
+\ after dropping the code, or returns the output of a caught RECURSE so: any
+\ body may overflow a stack.
 \
 \ PATHS. The model runs one path at a time, each taking the choices of the
 \ one before up to the last it turns, its acts numbered as that one's. What
@@ -481,7 +478,6 @@ variable VARS-N
 64 constant GS-CAP
 GS-CAP TYPED-BUFFER GS n
 GS-CAP TYPED-BUFFER GV n
-GS-CAP TYPED-BUFFER GT bool          \ running it may throw, as the checker knows the value
 GS-CAP TYPED-BUFFER GO n             \ the helper input it is, moved by stack words only, else -1
 variable GS-N
 variable GS-BASE
@@ -490,24 +486,22 @@ variable GS-BASE
 
 : GS-PUSH ( n n -- ) {: s:n v:n :}
    GS-N @ GS-CAP >= if E-STR-CAPACITY throw then
-   s GS-N @ GS !  v GS-N @ GV !  true GS-N @ GT !  -1 GS-N @ GO !  1 GS-N +! ;
+   s GS-N @ GS !  v GS-N @ GV !  -1 GS-N @ GO !  1 GS-N +! ;
 
 : GS-POP ( -- n ) -1 GS-N +!  GS-N @ GS @ ;
 : GS-AT ( n -- n ) GS-N @ 1- swap - ;
 : GS-PICK ( n -- n ) GS-AT GS @ ;
 : GV-PICK ( n -- n ) GS-AT GV @ ;
-: GT-PICK ( n -- bool ) GS-AT GT @ ;
 : GO-PICK ( n -- n ) GS-AT GO @ ;
-: TOP-THROWS! ( bool -- ) 0 GS-AT GT ! ;
 : TOP-ORIGIN! ( n -- ) 0 GS-AT GO ! ;
 : GS-COPY ( n -- ) {: k:n :}
-   k GS-PICK k GV-PICK GS-PUSH  k 1+ GT-PICK TOP-THROWS!  k 1+ GO-PICK TOP-ORIGIN! ;
+   k GS-PICK k GV-PICK GS-PUSH  k 1+ GO-PICK TOP-ORIGIN! ;
 : PUSH-KNOWN ( n -- ) true VAR-NEW GS-PUSH ;
 : TOP-KNOWN? ( -- bool ) 0 GV-PICK KNOWN? ;
 
 : SLOT-SWAP ( n n -- ) {: a:n b:n :}
    a GS @ b GS @ a GS ! b GS !  a GV @ b GV @ a GV ! b GV !
-   a GT @ b GT @ a GT ! b GT !  a GO @ b GO @ a GO ! b GO ! ;
+   a GO @ b GO @ a GO ! b GO ! ;
 
 : GS-SWAP ( -- ) 0 GS-AT 1 GS-AT SLOT-SWAP ;
 
@@ -517,21 +511,15 @@ variable GS-BASE
 variable LAST-NOUT
 variable LAST-OUT
 variable LAST-VAR
-TYPED-VARIABLE LAST-THROWS bool
 variable LAST-ORIGIN
-TYPED-VARIABLE IN-THROWS bool     \ GEN-BODY's input may throw when run: false for an arm's value that throws nothing
 TYPED-VARIABLE IN-ORIGINS bool    \ GEN-BODY's inputs are a helper's, each its own origin
-
-\ ( body -- bool ) whether running the body may throw.
-defer BODY-THROWS? ( n -- bool )
 
 \ ( nin in0 in1 var0 var1 output level -- body )
 defer GEN-BODY ( n n n n n n n -- n )
 
 \ Pushes literal b, of shape s.
 : LIT-PUSHED ( n n -- ) {: b:n s:n :}
-   K-LIT b 0 OP+  s PUSH-KNOWN
-   b BODY-THROWS? TOP-THROWS! ;
+   K-LIT b 0 OP+  s PUSH-KNOWN ;
 
 : PUSH-LIT ( n n -- ) {: s:n lvl:n :}
    s SH-NIN @  s SH-IN @  -1  UNKNOWN-VAR UNKNOWN-VAR
@@ -564,9 +552,8 @@ defer GEN-BODY ( n n n n n n n -- n )
 : EXEC-OUT ( n -- ) {: s:n :}
    s SH-NOUT @ 0 > if s SH-OUT @ PUSH-KNOWN then ;
 
-\ Executes the top, of shape s; c: whether it may throw, which the checker knows from the
-\ literal a value is, moved by stack words, `>r r>` or a word that returns it.
-: EXEC-OP+ ( n -- ) K-EXEC swap 0 OP+  0 GT-PICK if 1 else 0 then OPS-N @ 1- OP-C ! ;
+\ Executes the top, of shape s.
+: EXEC-OP+ ( n -- ) K-EXEC swap 0 OP+ ;
 
 \ Executes the known top, handing it a fresh value when it takes one.
 : EXEC-FRESH ( n -- ) {: lvl:n :}
@@ -617,7 +604,7 @@ defer GEN-BODY ( n n n n n n n -- n )
 
 : KEPT ( n n n -- )
    LAST-VAR !  LAST-OUT !  dup LAST-NOUT !
-   0 > if 0 GT-PICK 0 GO-PICK else true -1 then  LAST-ORIGIN !  LAST-THROWS ! ;
+   0 > if 0 GO-PICK else -1 then  LAST-ORIGIN ! ;
 
 : KEEP-TOP ( n -- ) {: lvl:n :}
    begin GS-DEPTH 1 > while K-SWAP OP0+ GS-SWAP lvl CONSUME-TOP repeat
@@ -679,16 +666,14 @@ defer GEN-BODY ( n n n n n n n -- n )
 : G-PAIR ( n -- ) {: lvl:n :}
    PAIR-SHAPE {: s:n :}
    s lvl SEG-BODY  s lvl SEG-BODY {: x:n y:n :}
-   K-PAIR x y OP+ FLIP+  s PUSH-KNOWN
-   x BODY-HEAD @ {: op:n :}
-   op OP-KIND @ K-LIT = if op OP-A @ BODY-THROWS? TOP-THROWS! then ;
+   K-PAIR x y OP+ FLIP+  s PUSH-KNOWN ;
 
 : G-PICK ( n -- ) {: lvl:n :}
    GS-DEPTH 2 >= if
       0 GS-PICK 1 GS-PICK = if
          K-PICK OP0+  0 GS-PICK  0 GV-PICK 1 GV-PICK true UNION {: s:n v:n :}
-         1 GT-PICK 1 GO-PICK {: t:bool o:n :}   \ QF-PICK2 returns the lower
-         GS-POP drop GS-POP drop  s v GS-PUSH  t TOP-THROWS!  o TOP-ORIGIN! exit
+         1 GO-PICK {: o:n :}   \ QF-PICK2 returns the lower
+         GS-POP drop GS-POP drop  s v GS-PUSH  o TOP-ORIGIN! exit
       then
    then
    lvl G-PAIR ;
@@ -743,11 +728,11 @@ defer GEN-BODY ( n n n n n n n -- n )
    h H-REC @ if MOST-COUNT 1+ PROP:RND% OPS-N @ 1- OP-C ! then
    h PIN-ARGS  h CALL-VAR {: v:n :}
    h H-PASS @ {: pass:n :}
-   pass 0< if true -1 else h H-NIN @ 1- pass - dup GT-PICK swap GO-PICK then {: t:bool o:n :}
+   pass 0< if -1 else h H-NIN @ 1- pass - GO-PICK then {: o:n :}
    h H-NIN @ 0 ?do GS-POP drop loop
    h h H-OUT @ AS-SHAPE {: out:n :}
    out 0< if exit then
-   out v GS-PUSH  t TOP-THROWS!  o TOP-ORIGIN!
+   out v GS-PUSH  o TOP-ORIGIN!
    out SH-NIN @ 0 >  2 PROP:RND% 0<> and if lvl G-EXEC then ;
 
 : G-CALL ( n -- ) {: lvl:n :}
@@ -792,14 +777,14 @@ defer GEN-BODY ( n n n n n n n -- n )
    GS-DEPTH {: above:n :}
    false BOOL-LIVE !
    above 0 > if 2 PROP:RND% else 0 then {: m:n :}
-   m 0 > if 0 GS-PICK 0 GV-PICK 0 GT-PICK GS-POP drop else -1 -1 true then {: in:n v:n vt:bool :}
+   m 0 > if 0 GS-PICK 0 GV-PICK GS-POP drop else -1 -1 then {: in:n v:n :}
    2 PROP:RND% 0<> if RUN-SHAPE else FREE then {: first:n :}
-   vt IN-THROWS !  m in -1 v -1 first lvl GEN-BODY {: a:n :}
-   LAST-NOUT @ 0 > if LAST-OUT @ else NONE then  LAST-VAR @ LAST-THROWS @ {: out:n va:n ta:bool :}
-   vt IN-THROWS !  m in -1 v -1 out lvl GEN-BODY {: b:n :}
+   m in -1 v -1 first lvl GEN-BODY {: a:n :}
+   LAST-NOUT @ 0 > if LAST-OUT @ else NONE then  LAST-VAR @ {: out:n va:n :}
+   m in -1 v -1 out lvl GEN-BODY {: b:n :}
    K-IF a b OP+ FLIP+  above OPS-N @ 1- OP-C !
    out 0< if exit then
-   out  va LAST-VAR @ false UNION  GS-PUSH  ta LAST-THROWS @ or TOP-THROWS!
+   out  va LAST-VAR @ false UNION  GS-PUSH
    out SH-NIN @ 0 >  2 PROP:RND% 0<> and 0= if exit then
    lvl G-EXEC
    GS-DEPTH 0= if exit then
@@ -857,31 +842,6 @@ defer GEN-BODY ( n n n n n n n -- n )
    else 3 PROP:RND% 3 PROP:RND% then {: x:n y:n :}
    K-NEST  5 PROP:RND%  4 PROP:RND% 1+  OP+ FLIP+
    fam x y TWINS-OF OPS-N @ 1- OP-C ! ;
-
-\ A runner, an apply runner, a defer, a print, a QF-W run, a run of a value not known as a
-\ literal that throws nothing, a call of a word that may throw and a rethrow may throw; a
-\ RECURSE throws only what its word throws otherwise, as the checker proves by induction.
-: OP-THROWS? ( n -- bool ) {: op:n :}
-   op OP-KIND @ op OP-A @ op OP-B @ {: k:n a:n b:n :}
-   k K-RW =  k K-RP = or  k K-RUN = or  k K-APPLY = or if true exit then
-   k K-READ = if a 0<> exit then
-   k K-EXEC = if op OP-C @ 0<> exit then
-   k K-CALL = if a H-BODY @ BODY-THROWS? exit then
-   k K-IF =  k K-ZERO = or if a BODY-THROWS?  b BODY-THROWS? or exit then
-   k K-NEST = if a NT-RUN2 =  a NT-EXEC = or  a NT-ONE-EXEC = or  a NT-ONE-RUN2 = or exit then
-   k K-CATCH = if b 3 and CF-RETHROW = exit then
-   k K-LOOP = if a BODY-THROWS? exit then
-   k K-RECUR = if b CF-RETHROW 1+ = exit then
-   false ;
-
-: BODY-THROWS-NOW ( n -- bool )
-   BODY-HEAD @ begin dup 0< 0= while
-      dup OP-THROWS? if drop true exit then
-      OP-NEXT @
-   repeat drop false ;
-
-: THROWS-INSTALL ( -- ) [: BODY-THROWS-NOW ;] is BODY-THROWS? ;
-THROWS-INSTALL
 
 : RUNNER-TOP? ( -- bool ) GS-DEPTH 0 > if 0 GS-PICK 2 < else false then ;
 
@@ -954,8 +914,8 @@ THROWS-INSTALL
    2 PROP:RND% 0= if 0 else 3 PROP:RND% then LOOP-VALUE
    3 PROP:RND% 0= if KEEP-COPY then ;
 
-\ The checker knows a value a loop carries as any quotation, which may throw.
-: CARRIED-SLOTS ( n -- ) 0 ?do true i GS-AT GT !  -1 i GS-AT GO ! loop ;
+\ The checker knows a value a loop carries as any quotation.
+: CARRIED-SLOTS ( n -- ) 0 ?do -1 i GS-AT GO ! loop ;
 
 : G-LOOP ( -- )
    true LOOP-DRAWN !
@@ -1095,13 +1055,13 @@ MOST-LEVEL 1- constant LEAN       \ a literal drawn here has no ops but its lead
 
 : GEN-BODY-NOW ( n n n n n n n -- n )
    {: nin:n in0:n in1:n v0:n v1:n out:n lvl:n :}
-   NEXT-LIT @ IN-THROWS @ IN-ORIGINS @ {: lit:bool in-t:bool origins:bool :}
-   false NEXT-LIT !  true IN-THROWS !  false IN-ORIGINS !
+   NEXT-LIT @ IN-ORIGINS @ {: lit:bool origins:bool :}
+   false NEXT-LIT !  false IN-ORIGINS !
    CUR-BODY @ GS-BASE @ CUR-LIT @ {: outer:n base:n encl:n :}
    BODY-NEW {: b:n :}
    lit if b CUR-LIT !  true b B-LIT !  nin b B-NIN !  in0 b B-IN ! then
    b CUR-BODY !  GS-N @ GS-BASE !
-   nin 0 > if in0 v0 IN-VAR GS-PUSH  in-t TOP-THROWS!  origins if 0 TOP-ORIGIN! then then
+   nin 0 > if in0 v0 IN-VAR GS-PUSH  origins if 0 TOP-ORIGIN! then then
    nin 1 > if in1 v1 IN-VAR GS-PUSH  origins if 1 TOP-ORIGIN! then then
    lit LOCALS-ON @ and if
       2 PROP:RND% 0= if K-READ 2 PROP:RND% 0 OP+ then
@@ -2213,15 +2173,10 @@ variable ALONE-LIT
       op OP-B @ CF-DROP 1+ =  op OP-A @ H-OUT @ 0< 0= and exit
    then false ;
 
-\ Such a read is stale when the caught body may throw: a RECURSE when its word may.
-: STALE-READ? ( n -- bool ) {: op:n :}
-   op STALE-READER? 0= if false exit then
-   op OP-KIND @ K-CATCH = if op OP-A @ else op OP-A @ H-BODY @ then BODY-THROWS? ;
-
 \ A stale read is static: the checker rejects it in a body no path runs.
 : STALE-SCAN ( -- )
    OPS-N @ DRAWN-OPS @ ?do
-      i STALE-READ? if
+      i STALE-READER? if
          true STALE !
          BROKE? if TEXT-N @ s" a read of a cell a catch left stale" T+ WHY-CLOSE then
       then

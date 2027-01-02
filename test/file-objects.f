@@ -1999,7 +1999,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" package FILE-OBJECTS-LAID-P public\n" SRC+
    s\" : PX ( n n n n n n n n n n n -- ) 2drop 2drop 2drop 2drop 2drop drop ;\n;package\n" SRC+
    s" p.f" NEST-WRITE
-   s\" : SAY ( -- str ) s\" ( n n n n n n n n n n n -- ) \" ;\n" SRC+
+   s\" : SAY ( -- str ) s\" ( n n n n n n n n n n n -- ) keeps 2047 \" ;\n" SRC+
    s\" : FO-LAID-MAIN ( -- ) SAY type cr ;\n" SRC+  s" m.f" NEST-WRITE
    false WRITE-LAID-ROOT ;
 
@@ -2579,7 +2579,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" PT\n7\n0\n0\n92\n9\n5\n" SB-APPEND                                          \ PT, EXTENT, FOUR
    s\" 10\n20\n30\n40\n5\n1\n2\n3\n7\n9\n2\n6\n11\n13\n" SB-APPEND                  \ PART-LINK
    first if s\" 10\n1\n30\n40\n3\n4\n" else s\" 10\n2\n30\n40\n5\n6\n" then SB-APPEND    \ MOVED, PFIELD
-   s\" 7\n( n n n n n n n n n n n -- ) \n7\n" SB-APPEND                             \ MUTUAL, LAID-IN, VREC
+   s\" 7\n( n n n n n n n n n n n -- ) keeps 2047 \n7\n" SB-APPEND                             \ MUTUAL, LAID-IN, VREC
    first if s\" 24\n7\n11\n13\n8\n16\n8\n" else s\" 32\n7\n11\n13\n8\n24\n16\n" then SB-APPEND  \ SPELLED, FOLDED
    first if s\" 16\n24\n7\n11\n8\n12\n" else s\" 24\n32\n7\n11\n8\n12\n" then SB-APPEND        \ PACKAGED
    first if s\" 0\n0\n0\n0\n0\n\n1\n1\n" else s\" 0\n1\n1\n1\n1\n\n2\n2\n" then SB-APPEND    \ SCOPED, EVALUATED, OPENED

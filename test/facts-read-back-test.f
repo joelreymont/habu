@@ -115,7 +115,7 @@ BARE @ 0 T=
    ;MATCH ;
 
 s" a word's text says its effect" T-LABEL
-s" FACTS-READ-BACK-TEST:FRB-PLAIN" TEXT-OF s" ( n -- n ) " T$=
+s" FACTS-READ-BACK-TEST:FRB-PLAIN" TEXT-OF s" ( n -- n ) keeps 1 " T$=
 
 \ Whether record k is a constant, a variable or an address word in a wordlist.
 : CREATED-REC? ( n -- bool ) XREF-REC {: rec:^ :}
@@ -176,7 +176,7 @@ s" FRB-SEEK" SLOT-OF WAS @ T=
 s" an amending file's end writes the word's text" T-LABEL
 S\" s\" test/fixtures/facts-read-back/amend.f\" included" TEST-EVAL:RC 0 T=
 s" FRB-SEEK" SLOT-OF WAS @ <> TTRUE
-s" FRB-SEEK" TEXT-OF s" ( str -- ) names " T$=
+s" FRB-SEEK" TEXT-OF s" ( str -- ) keeps 3 names " T$=
 
 \ Each program's amendment has no record to write at the stream's end, which is
 \ the child's exit: one the failed text defined, one undefined since.
