@@ -104,7 +104,7 @@ TYPED-VARIABLE CONFIG PROP:config
       s" /ExtGState << /A#2342 << /BM /Multiply >> /A#42 << /LW 1 >> >>" a EXT-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
    s" /ExtGState << /S << /BM /Multiply >> >>" a BAD-EXT
    s" /ExtGState << /S << /SMask 8 0 R >> >>" a BAD-EXT [: s" /S gs 20 20 m 40 40 l S" s" /ExtGState << /S << /D [[0 0] 0] >> >>" a EXT-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
-   s" /ExtGState << /S << /OP true >> >>" a BAD-EXT
+   s" /ExtGState << /S << /TR << /FunctionType 2 /Domain [0 1] /N 1 >> >> >>" a BAD-EXT
    s" /ExtGState << /S << /TR /Default >> >>" a BAD-EXT
    [: s" BT /S gs /F1 20 Tf 20 100 Td (A) Tj ET" s" /ExtGState << /S << /TK true >> >>" a EXT-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : RGB-NEAR ( n n n n n n -- bool )
@@ -1128,6 +1128,30 @@ EXPORT FONT:FONT>N
    s" " s" /Fm Do" s" /I true /CS /DeviceGray" child PDF:E-STREAM-FORM a FORM-GROUP
    \ A group that is not isolated has the page's space, whatever its own.
    shown s" 0 1 0 rg 10 10 80 80 re f  /Fm Do" s" /CS /DeviceGray" child 0 a FORM-GROUP ;
+\ The state's keys leave a page in the group's space as it is with none.
+: UNSEEN-STATE ( str str str n ^ARENA:arena -- )
+   {: keys:str group:str body:str want:n a:^ :}
+   body s" " s" " s" /ExtGState << /G << >> >>" s" " s" " a EXTRA RASTER:PIXELS 2drop drop {: plain:str :}
+   SB-RESET s" /ExtGState << /G << " SB-APPEND keys SB-APPEND s"  >> >>" SB-APPEND SB$ a ARENA:COPY {: states:str :}
+   SB-RESET s" /Group << /S /Transparency /CS " SB-APPEND group SB-APPEND s"  >>" SB-APPEND SB$ a ARENA:COPY {: page:str :}
+   [: body s" " page states s" " s" " a EXTRA RASTER:PIXELS 2drop drop plain STR:= if 0 else 1 then ;]
+   catch {: code:n :} code 0<> if drop code then keys T-LABEL want T= T-LABEL-CLEAR ;
+: UNSEEN-STATES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" /G gs 1 0 0 rg 20 20 80 80 re f .2 .3 0 0 k 60 60 80 80 re f 0 0 0 1 K 0 w 10.3 10.3 m 150 10.3 l S" {: drawn:str :}
+   s" /SA true" s" /DeviceRGB" drawn 0 a UNSEEN-STATE
+   s" /OP true /op true /OPM 1" s" /DeviceRGB" drawn 0 a UNSEEN-STATE
+   s" /RI /Saturation /UseBlackPtComp /ON" s" /DeviceRGB" drawn 0 a UNSEEN-STATE
+   s" /HT << /HalftoneType 1 /Frequency 60 /Angle 45 /SpotFunction /Round >> /HTO [0 0]" s" /DeviceRGB" drawn 0 a UNSEEN-STATE
+   s" /BG << /FunctionType 2 /Domain [0 1] /N 1 >> /UCR << /FunctionType 2 /Domain [0 1] /N 1 >>" s" /DeviceRGB" drawn 0 a UNSEEN-STATE
+   \ A CMYK group keeps inks, so what an overprinted zero ink lets through shows.
+   s" /OP true /OPM 1" s" /DeviceCMYK" drawn PDF:E-STREAM-FORM a UNSEEN-STATE
+   s" /OP true /op false /OPM 1" s" /DeviceCMYK" drawn 0 a UNSEEN-STATE
+   s" /OP true /OPM 0" s" /DeviceCMYK" drawn 0 a UNSEEN-STATE
+   s" /op true /OPM 1" s" /DeviceCMYK" s" .2 .3 0 0 k 60 60 80 80 re f q /G gs 0 0 0 1 k 20 20 80 80 re f Q .2 .3 0 0 k 30 30 9 9 re f" 0 a UNSEEN-STATE
+   s" /op true /OPM 1" s" /DeviceCMYK" s" 0 0 0 1 k q /G gs 20 20 80 80 re f Q .2 .3 0 0 k 30 30 9 9 re f" 0 a UNSEEN-STATE
+   s" /BG << /FunctionType 2 /Domain [0 1] /N 1 >>" s" /DeviceCMYK" drawn PDF:E-STREAM-FORM a UNSEEN-STATE
+   s" /OPM 2" s" /DeviceRGB" drawn PDF:E-SYNTAX a UNSEEN-STATE ;
 : CROP-IN ( ^PDF:index ^PDF:page ^ARENA:arena n n n n ^PDF-FONT:fonts -- )
    {: ix:^ p:^ a:^ x:n y:n w:n h:n fonts:^ :}
    ix p fonts ix p fonts 2.0 3.0 0 0 400 600 a PDF-RENDER:OPEN-REGION PDF-RENDER:RENDER {: full:^ :}
@@ -1383,7 +1407,7 @@ variable ENDED
    ix [: THREE-SHOWN drop ;] LEAVES-NONE ix [: THREE-CLOSED ;] LEAVES-NONE
    a EMBEDDED-ENDS ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a PAGE-GROUPS a FORM-GROUPS a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a PAGE-GROUPS a FORM-GROUPS a UNSEEN-STATES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE

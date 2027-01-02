@@ -96,9 +96,15 @@ STRUCTURE ext-state OPAQUE DERIVE addr
    FIELD knockout bool
    FIELD dash ^VEC:vector<r>
    FIELD phase r
+   FIELD press-set n
+   FIELD press n
 ;STRUCTURE
+\ `press` is the part of a state only a press or a CMYK group reads, as bits:
+\ 1 a stroke and 2 a fill overprints, 4 zero inks then leave what is under them
+\ (/OPM 1), 8 and 16 own black generation and undercolour removal.
 STRUCTURE saved-state DERIVE addr
    FIELD graphics text-state
+   FIELD press n
    FIELD dash-arena ^ARENA:arena
 ;STRUCTURE
 \ A page's resource dictionaries; what an entry opens as is at its value's row.
@@ -131,6 +137,7 @@ STRUCTURE page-state DERIVE addr
    FIELD inside bool
    FIELD strict-paint bool
    FIELD space n
+   FIELD press n
 ;STRUCTURE
 public
 \ Physical origin of a glyph, including text rise and the current CTM.
@@ -321,14 +328,14 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    a ARENA:ALLOCATOR VEC:NEW-BYTES s PAGE-STATE-NAME-BYTES !
    PDF-GRAPHICS:IDENTITY PDF-GRAPHICS:DEFAULT -1 0.0 0.0 0.0 1.0 0.0 0.0 0 true false PDF--TEXT-TEXT--STATE:MAKE s PAGE-STATE-GRAPHICS !
    PDF-GRAPHICS:IDENTITY s PAGE-STATE-TEXT-MATRIX ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-LINE-MATRIX !
-   0 s PAGE-STATE-SPACE !
+   0 s PAGE-STATE-SPACE ! 0 s PAGE-STATE-PRESS !
    a ARENA:ALLOCATOR 0 [type] saved-state VEC:NEW s PAGE-STATE-STACK !
    a ARENA:ALLOCATOR VEC:NEW-BYTES s PAGE-STATE-GLYPHS !
    a PDF-GRAPHICS:NEW s PAGE-STATE-PAINT-PATH !
    false s PAGE-STATE-INSIDE ! s ;
 : SAVE ( ^page-state -- )
    {: s:^ :} s PAGE-STATE-STACK @ VEC:PUSH {: saved:^ :}
-   s PAGE-STATE-GRAPHICS @ saved SAVED-STATE-GRAPHICS !
+   s PAGE-STATE-GRAPHICS @ saved SAVED-STATE-GRAPHICS ! s PAGE-STATE-PRESS @ saved SAVED-STATE-PRESS !
    s PAGE-STATE-DASH-ARENA @ saved SAVED-STATE-DASH-ARENA !
    NULL-PTR s PAGE-STATE-DASH-ARENA ! ;
 \ The state saved last, at the index given, is the current one again.
@@ -336,7 +343,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    {: s:^ idx:n :} s PAGE-STATE-STACK @ {: stack:^ :}
    stack idx VEC:AT {: saved:^ :}
    s PAGE-STATE-DASH-ARENA @ FREE-DASH saved SAVED-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
-   saved SAVED-STATE-DASH-ARENA @ s PAGE-STATE-DASH-ARENA !
+   saved SAVED-STATE-PRESS @ s PAGE-STATE-PRESS ! saved SAVED-STATE-DASH-ARENA @ s PAGE-STATE-DASH-ARENA !
    stack idx VEC:RESIZE-N ;
 : LINE ( ^page-state r r -- )
    {: s:^ x:r y:r :}
@@ -434,13 +441,45 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    begin s ELEMENT dup s" ]" STR:= 0= while PDF:REAL values VEC:PUSH ! repeat drop
    values phase DASH-CHECK
    values VEC:COUNT 0= if NULL-PTR 0.0 else values phase then ;
+\ Keys that change nothing seen on this raster, whatever they hold: rounding of
+\ thin strokes, which each device does its own way (ISO 32000-2 10.7.5); how
+\ colours outside a gamut and black are fitted, as none here is managed (8.6.5.8,
+\ 8.6.5.9); and halftones, which a device with continuous tones has none of (10.6).
+: EXT-UNSEEN? ( str -- bool )
+   {: key:str :}
+   key s" /SA" PDF:NAME= key s" /RI" PDF:NAME= or key s" /UseBlackPtComp" PDF:NAME= or
+   key s" /HT" PDF:NAME= or key s" /HTO" PDF:NAME= or ;
+: PRESS! ( n bool ^ext-state -- )
+   {: bits:n on:bool ext:^ :}
+   ext EXT-STATE-PRESS-SET @ bits or ext EXT-STATE-PRESS-SET !
+   ext EXT-STATE-PRESS @ bits invert and on if bits or then ext EXT-STATE-PRESS ! ;
+: EXT-FLAG ( str -- bool )
+   {: value:str :} value s" true" STR:= dup if exit then
+   value s" false" STR:= 0= if PDF:E-SYNTAX throw then ;
+\ Overprinting leaves the other inks a device has. This one has none, so every
+\ colour replaces what is under it, and /OPM does not apply (ISO 32000-2 8.6.7).
+\ Only a CMYK group keeps inks: SPACE-CHECK. /OP without /op sets both. Black
+\ generation and undercolour removal make CMYK of RGB (10.4.2.4): there only too.
+: EXT-PRESS? ( str str str ^ext-state ^page-state -- bool )
+   {: key:str value:str dict:str ext:^ s:^ :}
+   key s" /OP" PDF:NAME= if
+      dict s" /op" s GET s PRESENT? if 1 else 3 then value EXT-FLAG ext PRESS! true exit then
+   key s" /op" PDF:NAME= if 2 value EXT-FLAG ext PRESS! true exit then
+   key s" /OPM" PDF:NAME= if
+      value PDF:UNSIGNED dup 1 > if PDF:E-SYNTAX throw then 4 swap 0<> ext PRESS! true exit then
+   key s" /BG" PDF:NAME= key s" /BG2" PDF:NAME= or
+   if 8 value s" /Default" PDF:NAME= 0= ext PRESS! true exit then
+   key s" /UCR" PDF:NAME= key s" /UCR2" PDF:NAME= or
+   if 16 value s" /Default" PDF:NAME= 0= ext PRESS! true exit then false ;
 : EXT-MEMBER ( str str str ^ext-state ^page-state -- )
    {: key:str raw:str dict:str ext:^ s:^ :}
    key s" /TR" PDF:NAME= if dict s" /TR2" s GET s PRESENT? if exit then then
    key s" /BG" PDF:NAME= if dict s" /BG2" s GET s PRESENT? if exit then then
    key s" /UCR" PDF:NAME= if dict s" /UCR2" s GET s PRESENT? if exit then then
+   key EXT-UNSEEN? if exit then
    raw s RESOLVED {: value:str :}
    value s" null" STR:= if exit then
+   key value dict ext s EXT-PRESS? if exit then
    key s" /Type" PDF:NAME= if value s" /ExtGState" PDF:NAME= EXT-DEFAULT exit then
    key s" /LW" PDF:NAME= if value PDF:REAL dup 0.0 f< if PDF:E-SYNTAX throw then ext EXT-STATE-WIDTH ! 1 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
    key s" /LC" PDF:NAME= if value EXT-ENUM ext EXT-STATE-CAP ! 2 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
@@ -451,20 +490,15 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    key s" /ca" PDF:NAME= if value EXT-ALPHA ext EXT-STATE-FILL-ALPHA ! 128 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
    key s" /BM" PDF:NAME= if value s EXT-BLEND? EXT-DEFAULT exit then
    key s" /SMask" PDF:NAME= if value s" /None" PDF:NAME= EXT-DEFAULT exit then
-   key s" /AIS" PDF:NAME= key s" /OP" PDF:NAME= or key s" /op" PDF:NAME= or key s" /SA" PDF:NAME= or
-   if value s" false" STR:= EXT-DEFAULT exit then
+   key s" /AIS" PDF:NAME= if value s" false" STR:= EXT-DEFAULT exit then
    key s" /TK" PDF:NAME= if value s" true" STR:= value s" false" STR:= or EXT-DEFAULT
       value s" true" STR:= ext EXT-STATE-KNOCKOUT !
       32 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
-   key s" /OPM" PDF:NAME= if value PDF:UNSIGNED 0= EXT-DEFAULT exit then
-   key s" /RI" PDF:NAME= if value s" /RelativeColorimetric" PDF:NAME= EXT-DEFAULT exit then
    key s" /D" PDF:NAME= if value s EXT-DASH ext EXT-STATE-PHASE ! ext EXT-STATE-DASH !
       256 ext EXT-STATE-CHANGED @ or ext EXT-STATE-CHANGED ! exit then
    key s" /TR" PDF:NAME= if value s" /Identity" PDF:NAME= EXT-DEFAULT exit then
    key s" /TR2" PDF:NAME=
    if value s" /Identity" PDF:NAME= value s" /Default" PDF:NAME= or EXT-DEFAULT exit then
-   key s" /HT" PDF:NAME= key s" /BG2" PDF:NAME= or key s" /UCR2" PDF:NAME= or
-   if value s" /Default" PDF:NAME= EXT-DEFAULT exit then
    key s" /SM" PDF:NAME= if value PDF:REAL dup 0.0 f< swap 1.0 f> or 0= EXT-DEFAULT exit then
    PDF:E-STREAM-FORM throw ;
 : FIND-ROW ( str str ^^n ^page-state -- n )
@@ -500,6 +534,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    {: o:^ s:^ :} 0 TASK:HALT-UNWIND o 1 COUNT= o 0 PDF-CONTENT:OPERAND {: name:str kind:PDF:token-kind :}
    kind KIND 2 <> if PDF:E-SYNTAX throw then name s EXT-CACHE {: ext:^ :}
    s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :} ext EXT-STATE-CHANGED @ {: changed:n :}
+   s PAGE-STATE-PRESS @ ext EXT-STATE-PRESS-SET @ invert and ext EXT-STATE-PRESS @ or s PAGE-STATE-PRESS !
    changed 1 and 0<> if ext EXT-STATE-WIDTH @ paint PDF--GRAPHICS-STYLE:WIDTH ! then
    changed 2 and 0<> if ext EXT-STATE-CAP @ paint PDF--GRAPHICS-STYLE:CAP ! then
    changed 4 and 0<> if ext EXT-STATE-JOIN @ paint PDF--GRAPHICS-STYLE:JOIN ! then
@@ -572,13 +607,25 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    alpha 1.0 f= c PDF--GRAPHICS-COLOUR:COMPONENTS @ 4 <> or if true exit then
    c PDF--GRAPHICS-COLOUR:A @ c PDF--GRAPHICS-COLOUR:B @ FMATH:FMAX
    c PDF--GRAPHICS-COLOUR:C @ FMATH:FMAX c PDF--GRAPHICS-COLOUR:D @ f+ 1.0 f<= ;
+\ Whether a CMYK colour overprints in a CMYK group (ISO 32000-2 11.7.4.3) with
+\ an ink of zero, which then shows the ink under it. Full black hides that too.
+: LETS-INK? ( ^PDF-GRAPHICS:colour -- bool )
+   {: c:^ :} c PDF--GRAPHICS-COLOUR:COMPONENTS @ 4 <> if false exit then
+   c PDF--GRAPHICS-COLOUR:A @ 0.0 f= c PDF--GRAPHICS-COLOUR:B @ 0.0 f= or
+   c PDF--GRAPHICS-COLOUR:C @ 0.0 f= or c PDF--GRAPHICS-COLOUR:D @ 1.0 f< and ;
+\ The same of one colour, its alpha, and its overprint bit.
+: INK-SHOWN? ( ^PDF-GRAPHICS:colour r n ^page-state -- bool )
+   {: c:^ alpha:r over:n s:^ :} s PAGE-STATE-PRESS @ {: press:n :}
+   press over and 0<> press 4 and 0<> and if c LETS-INK? if false exit then then
+   press 24 and 0<> c PDF--GRAPHICS-COLOUR:COMPONENTS @ 3 = and if false exit then
+   c alpha PART-SHOWN? ;
 \ In a grey group a colour would show as its grey: refused.
 : SPACE-CHECK ( ^page-state -- )
    {: s:^ :} s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :}
    s PAGE-STATE-SPACE @ case
       1 of paint PDF--GRAPHICS-STYLE:FILL GREY? paint PDF--GRAPHICS-STYLE:STROKE GREY? and EXT-DEFAULT endof
-      4 of paint PDF--GRAPHICS-STYLE:FILL paint PDF--GRAPHICS-STYLE:FILL-ALPHA @ PART-SHOWN?
-         paint PDF--GRAPHICS-STYLE:STROKE paint PDF--GRAPHICS-STYLE:STROKE-ALPHA @ PART-SHOWN? and EXT-DEFAULT endof
+      4 of paint PDF--GRAPHICS-STYLE:FILL paint PDF--GRAPHICS-STYLE:FILL-ALPHA @ 2 s INK-SHOWN?
+         paint PDF--GRAPHICS-STYLE:STROKE paint PDF--GRAPHICS-STYLE:STROKE-ALPHA @ 1 s INK-SHOWN? and EXT-DEFAULT endof
    endcase ;
 \ A picture's colours are not looked at: one in a grey group must be grey, and
 \ one drawn in part in a CMYK group must not be CMYK.
@@ -587,6 +634,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    size 1 <> size 4 <> and im PDF--TEXT-IMAGE:UNMAKE {: ref:PDF:reference dict:str w:n h:n mask:bool :} mask or if exit then
    dict s" /ColorSpace" s GET s RESOLVED DEVICE-SIZE {: own:n :}
    size 1 = if own 1 = EXT-DEFAULT exit then
+   s PAGE-STATE-PRESS @ 24 and 0= own 1 = or own 4 = or EXT-DEFAULT
    s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f=
    dict s" /SMask" s GET s PRESENT? 0= and own 1 = or own 3 = or EXT-DEFAULT ;
 \ What the /Group of a Form's dictionary makes of the state its content starts
@@ -699,7 +747,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    ix resources parent PAGE-STATE-ANCESTORS @ parent PAGE-STATE-SCOPES @ parent PAGE-STATE-OWNER @ a NEW {: s:^ :}
    parent PAGE-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
    parent PAGE-STATE-STRICT-PAINT @ s PAGE-STATE-STRICT-PAINT !
-   parent PAGE-STATE-SPACE @ s PAGE-STATE-SPACE !
+   parent PAGE-STATE-SPACE @ s PAGE-STATE-SPACE ! parent PAGE-STATE-PRESS @ s PAGE-STATE-PRESS !
    s PAGE-STATE-STRICT-PAINT @ if resources s CHECK-SCOPE then
    s PAGE-STATE-GRAPHICS {: g:^ :}
    g PDF--TEXT-TEXT--STATE:CTM @ transform PDF-GRAPHICS:PRODUCT g PDF--TEXT-TEXT--STATE:CTM !
