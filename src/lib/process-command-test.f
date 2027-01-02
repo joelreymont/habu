@@ -190,8 +190,8 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
 
 \ Both usage words answer 0 before any run, and the reap of a child that
 \ touched a 64 MiB buffer answers its CPU time and at least 64 MiB of peak in
-\ bytes. A forked child's peak already holds hb's own resident size, about 14
-\ MB, so only a bound above that shows the child's own peak was read; a peak
+\ bytes. A child's peak already holds hb's own resident size, about 12 MB,
+\ so only a bound above that shows the child's own peak was read; a peak
 \ counted in KiB stays far below it.
 : USAGE ( CMD:command -- CMD:command )
    CMD:CPU-NS@ NS>N 0 T=

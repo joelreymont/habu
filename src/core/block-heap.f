@@ -64,11 +64,7 @@
 \ own blocks with plain loads and stores. The table's cell is a header cell of
 \ main's region, 0 in a built image as the own cell is, so a save holds no
 \ heap. A build runs this file over the running engine's cells: a table or
-\ record of another layout takes another table cell and own cell. A fork
-\ child has only the forking thread: a heap another thread held stays HELD,
-\ one on the free stack set aside by every claim, and blocks of it the child
-\ frees stay on its REMOTE; a record another thread had popped, set aside or
-\ was releasing at the fork is lost in the child only.
+\ record of another layout takes another table cell and own cell.
 \ CALLER-OWNED: the caller frees each block it takes.
 
 package BLOCK-HEAP

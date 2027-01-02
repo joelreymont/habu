@@ -175,7 +175,6 @@ TYPED-VARIABLE ORIGIN-CELL nullable<VEC:vector<u8>>   \ the files the last image
 : OS? ( RTARGET:os -- bool )
    TARGET @ RTARGET:OS@ RTARGET-OS:EQ ;
 
-\ The targets whose programs load the libc, fork and signal libraries.
 : POSIX? ( -- bool ) RTARGET-OS:LINUX OS? RTARGET-OS:MACOS OS? or ;
 
 : ARCH? ( CTARGET:arch -- bool )
@@ -811,7 +810,6 @@ CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
    then
    s" src/lib/fs-anchored.f" REQUIRE-FILE
    POSIX? if s" src/habu/profiler.f" REQUIRE-FILE then
-   s" src/lib/fork-child.f" REQUIRE-FILE
    s" src/lib/codegen.f" REQUIRE-FILE
    s" src/lib/ffi-callback.f" REQUIRE-FILE
    \ genio-core.f EXPORTs BOOT:data-base; process-env.f and the

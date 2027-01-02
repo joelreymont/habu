@@ -4,9 +4,7 @@
 \ in that group from its first instruction. When the write end closes, by
 \ REAPER-STOP or by the pool's death, SIGKILL included, the reaper reads end of
 \ file and kills every other process in its group, each with its tree.
-\ A child that leaves the group, by setsid or setpgid, is out of reach. A child
-\ the pool forks without exec holds the write end, so while it lives the pool's
-\ death goes unseen.
+\ A child that leaves the group, by setsid or setpgid, is out of reach.
 \ On Windows the reaper is a kill-on-close job the pool alone holds, so the
 \ pool's end by any means ends its members.
 

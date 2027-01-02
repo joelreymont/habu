@@ -333,8 +333,6 @@ $3C90 constant TASKS-LIVE-CELL
 \ HIDXP-CELL: the name index, its own mapping: a cell holding the slot count less
 \ 1, the count a power of two, then the u32 slots, each 0 or a record index + 1.
 $3C98 constant HIDXP-CELL
-\ REMAP-LOCK-CELL: src/core/dynamic-storage.f's remap lock, main's region only.
-$3CA8 constant REMAP-LOCK-CELL
 \ HIDX:CLAIMS: the index's slots that are not 0, live entries plus the stale
 \ ones rollback leaves. Engine-emitted code is its only writer.
 package HIDX

@@ -17,8 +17,7 @@
 \ cache is a cell, null until an atomic-cas sets it, once, to a finished text. A
 \ caller that finds null makes the text in storage of its own, and frees it when
 \ its fill throws or another caller's text is there first. No caller waits for
-\ another, and a child forked at any point finds null or a finished text.
-\ The storage is BLOCK-HEAP's, not libc's, whose lock a raw fork can leave held.
+\ another.
 \ STORAGE CLASS. PROCESS-WIDE: both cells, which a build leaves out, their texts,
 \ never freed, and PATH-KEY, for one PATH-KEY$ caller at a time.
 

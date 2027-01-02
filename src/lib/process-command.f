@@ -294,8 +294,6 @@ public
 \ at the run's end or this program's, SIGKILL too, the reaper kills each member
 \ with its tree, a leaver only via a parent in it. The child leads no group, so
 \ it can setsid, and then outlives this program. Windows: a kill-on-close job.
-\ A child this program forks without exec holds the reaper's pipe, so while it
-\ lives this program's death goes unseen.
 : REAPED ( CMD:command -- CMD:command )
    CTX 1 swap REAPS ! ;
 

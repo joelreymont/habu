@@ -16,8 +16,6 @@ private
 
 1 constant CONTROL-CELLS
 
-EXPORT BOOT:MAIN-REGION
-
 $7FFFFFFFFFFFFFFF constant MAX-BYTES
 
 $10000 constant OWN-MAP
@@ -64,51 +62,26 @@ CAST: >STORAGE ( ^u8 -- ^a )
       EXIT-STATUS:SYSTEM die
    then ;
 
-\ The spin lock a remap runs under, one for the process.
-: REMAP-LOCK ( -- ^n ) MAIN-REGION REMAP-LOCK-CELL + cell-view ;
-
-: LOCK ( ^n -- ) begin dup 0 1 rot atomic-cas 0= until drop ;
-: UNLOCK ( ^n -- ) 0 swap atomic! ;
-
-public
-
-\ Runs the quotation with the remap lock held, so a fork lands before or
-\ after a remap, never inside. Parent and child each unlock their own copy.
-: ACROSS-FORK ( [ -- n ] -- n )
-   REMAP-LOCK {: m:^ :}
-   m LOCK [: m UNLOCK ;] finally ;
-
-private
-
-\ The capacity decides: a fork child may hold a head stored before its
-\ capacity, or a capacity zeroed before its head.
-: HELD ( ^nullable<a> n -- nullable<a> )
-   0= if drop NULLABLE:NONE exit then @ ;
-
-\ Pointer before capacity: a fork child holds no capacity its storage lacks;
-\ fresh before the old's return and a remap in the remap lock: no freed storage.
+\ cap exceeds old, so a small cap makes both blocks.
 : ENLARGE ( ^a n n ^nullable<a> ^n -- )
    {: was:^ old:n cap:n cb:^ ctl:^ :}
-   \ cap exceeds old, so a small cap makes both blocks.
    cap SMALL? if
       was byte-view old cap BLOCK-HEAP:REFIT if cap ctl ! exit then
    then
    old SMALL? 0= if
-      [: was old cap mremap dup 0< if nip else
-         drop NULLABLE:SOME cb ! cap ctl ! 0 then ;]
-      ACROSS-FORK 0< if cap s" a dynamic buffer" REJECTION:MAP-PASS then
-      exit
+      was old cap mremap 0< if
+         drop cap s" a dynamic buffer" REJECTION:MAP-PASS
+      then NULLABLE:SOME cb !  cap ctl ! exit
    then
    cap TAKE {: fresh:^ :}
    was fresh old COPY
-   fresh NULLABLE:SOME cb !
-   cap ctl !
+   fresh NULLABLE:SOME cb !  cap ctl !
    was old GIVE ;
 
 : GROW ( n ^nullable<a> ^n n -- )
    {: need:n cb:^ ctl:^ old:n :}
    need old CAPACITY {: cap:n :}
-   cb old HELD MATCH nullable
+   cb @ MATCH nullable
       none OF cap TAKE NULLABLE:SOME cb !  cap ctl ! ENDOF
       some OF old cap cb ctl ENLARGE ENDOF
    ;MATCH ;
@@ -132,10 +105,9 @@ private
    count cb ctl width MAKE-ROOM ;
 
 : RELEASE ( ^nullable<a> ^n -- ) {: cb:^ ctl:^ :}
-   ctl @ {: cap:n :}
-   cb cap HELD MATCH nullable
+   cb @ MATCH nullable
       none OF ENDOF
-      some OF 0 ctl !  NULLABLE:NONE cb !  cap GIVE ENDOF
+      some OF ctl @  NULLABLE:NONE cb !  0 ctl !  GIVE ENDOF
    ;MATCH ;
 
 \ Each routine takes a DYNAMIC-BUFFER's record by its head, or by the cell

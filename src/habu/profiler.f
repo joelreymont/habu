@@ -148,18 +148,6 @@ target
 : BAND-CELL ( n -- ^n ) BAND + N>CELL ;
 : ARENA-CELL ( n -- ^n ) PROF-ARENA BAND-CELL @ + N>CELL ;
 
-public
-
-\ fork() leaves the child's timer off; the counts stay for a report. The owner's
-\ handle is cleared, never released: a Mach port name is the parent's.
-: CHILD-RESET ( -- )
-   0 PROF-IN BAND-CELL atomic!
-   0 PROF-ARMED BAND-CELL atomic!
-   PROF-CTL-NEXT BAND-CELL @ PROF-CTL-SERVE BAND-CELL atomic!
-   PROF-ARENA BAND-CELL @ 0<> if
-      0 ARN-OWNER ARENA-CELL atomic!
-      0 ARN-OWNER-TID ARENA-CELL atomic!
-   then ;
 host
 
 \ THE TABLES. The index holds ARN-COUNT entries sorted by start; FIND's binary
@@ -1796,21 +1784,6 @@ HB-TARGET-LINUX? [if]
 HB-TARGET-LINUX? 0= [if]
 : REWOUND ( n n -- ) REWIND ;
 [then]
-
-\ n is the fork's answer, 0 in the child, whose clock stays held; the parent's
-\ carry takes the fork's time, which is the program's.
-: HELD-FORK ( [ -- n ] -- n )
-   CLOCK-HOLD  mono-ns {: t:n :}  execute
-   dup 0<>  PROF-ARMED BAND-CELL atomic@ ARMED-HELD =  and if
-      mono-ns t - ARN-CARRY ARENA+!  CLOCK-RESUME
-   then ;
-
-public
-
-\ Runs the fork with the control lock and the clock held, so the child copies
-\ no control word's or sample's stores part way.
-: ACROSS-FORK ( [ -- n ] -- n )
-   LOCK [: HELD-FORK ;] [: UNLOCK ;] finally ;
 
 global
 

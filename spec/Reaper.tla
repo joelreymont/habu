@@ -26,11 +26,9 @@
 \* KILL-TREE's freeze of a tree, without the group the walk starts from or a
 \* member's death.
 \* Left out: R's own start; R killed or stopped, as by a signal a member
-\* sends its own group, or exiting non-zero; a child P forks without exec
-\* (PROC-FORK), which holds a copy of the write end until it exits or execs;
-\* P's other spawns, each holding one from its clone to its exec; a walk cut
-\* off (Yama ptrace_scope); and Windows, where the reaper is a kill-on-close
-\* job.
+\* sends its own group, or exiting non-zero; P's other spawns, each holding
+\* a write end from its clone to its exec; a walk cut off (Yama ptrace_scope);
+\* and Windows, where the reaper is a kill-on-close job.
 
 \* Fused: TRUE for macOS, where Clone, Join and Exec are one step. Mutant:
 \* "none" in the code; each other value is a mutant (see Reaper-*.cfg):
@@ -176,8 +174,8 @@ Next ==
     \/ Done
 
 \* C's way to its exec or exit and R's steps are weakly fair; R blocks
-\* SIGHUP (BLOCK-HUP src/lib/process-reaper.f:82) and the stop signals
-\* (BLOCK-STOPS src/lib/process-reaper.f:87), so nothing holds it. P, G
+\* SIGHUP (BLOCK-HUP src/lib/process-reaper.f:80) and the stop signals
+\* (BLOCK-STOPS src/lib/process-reaper.f:85), so nothing holds it. P, G
 \* and C's own life owe nothing. An exec, or a member asleep uninterruptibly
 \* (asleep src/lib/process-tree.f:926), that never returns holds R.
 Fairness ==

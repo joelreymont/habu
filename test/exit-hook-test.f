@@ -324,31 +324,6 @@ variable WANT-U
    outu erru rc 0 EXPECT-RC
    outu s" 69" OUT-HAS? TTRUE ;
 
-\ Reset k counts itself into RAN in the forked child, which exits with the
-\ count.
-: RESET-DEF ( n -- ) {: k:n :}
-   s" : R" TEXT+ k FMT:INT$ TEXT+ S\"  ( -- ) 1 RAN +! ;  ' R" TEXT+
-   k FMT:INT$ TEXT+ S\"  FORK-CHILD:REGISTER\n" TEXT+ ;
-
-\ A build is the boundary under test: the fork resets a source's top level
-\ registers are entries in its data, which the built program's forked child runs.
-: CASE-RESETS-MANY ( -- )
-   s" resets-many.f" s" resets-many-out" CASE-PATHS
-   0 TEXT-U !
-   S\" require src/lib/process.f\nrequire src/lib/process-fork.f\nrequire src/lib/fork-child.f\nvariable RAN\n" TEXT+
-   21 1 ?do i RESET-DEF loop
-   S\" : MAIN ( -- ) PROC-FORK:CHECKED {: pid:pid :}\n" TEXT+
-   S\"    pid PID>N 0= if s\q \q RAN @ die then\n" TEXT+
-   S\"    pid PROCESS:WAIT PROCESS:STATUS>RC RC>N s\q reaped \q type . cr ;\n" TEXT+
-   RUN-BUILD {: outu:n erru:n rc:n :}
-   s" a build carries its source's 20 fork resets into the target" T-LABEL
-   outu erru rc 0 EXPECT-RC
-   rc 0<> if exit then
-   RUN-TARGET {: poutu:n perru:n prc:n :}
-   s" a child the target forks runs each carried reset" T-LABEL
-   poutu s" reaped 20" OUT-HAS? TTRUE
-   poutu perru prc 0 EXPECT-RC ;
-
 \ FS:REPLACE-STAGED registers its stage directory, so a `die` inside the
 \ filler - the image writer's on a failed open or write - takes the stage
 \ with it, and the file it was replacing stays as it was: one file, its old
@@ -442,29 +417,29 @@ variable STAGED-FILES
    TREE$ FS:EXISTS? TFALSE ;
 
 \ The main thread's exit runs an action that blocks on a pipe until a task has
-\ forked a child that dies 9 and reaped it. The child starts with no exit owner,
-\ so it exits rather than waiting on the action's owner for good.
-: CASE-FORK-OWNER ( -- )
-   s" fork-owner.f" s" fork-owner-tree" CASE-PATHS
+\ started a program that exits 9 and reaped it: the exit holds no start back,
+\ and the action runs once.
+: CASE-EXIT-SPAWN ( -- )
+   s" exit-spawn.f" s" exit-spawn-tree" CASE-PATHS
    S\" require src/lib/task.f\nrequire src/lib/at-exit.f\nrequire src/lib/process.f\n" TEXT+
-   S\" require src/lib/process-fork.f\n$10000 TASK:TASK FORKER\n" TEXT+
+   S\" require src/lib/spawn.f\n$10000 TASK:TASK STARTER\n" TEXT+
    S\" variable GO-R variable GO-W variable REL-R variable REL-W\ncreate BYTE 8 allot\n" TEXT+
    S\" : PIPE-RC ( n -- ) 0<> if s\q pipe\q 2 die then ;\n" TEXT+
    S\" : PIPES ( -- ) pipe PIPE-RC GO-W ! GO-R ! pipe PIPE-RC REL-W ! REL-R ! ;\n" TEXT+
    S\" : ACT ( -- ) GO-W @ BYTE 1 >str write drop REL-R @ BYTE 1 SPAN:MAKE read drop\n" TEXT+
    S\"    s\q action: done\q type cr ;\n" TEXT+
-   S\" : WORK ( -- ) GO-R @ BYTE 1 SPAN:MAKE read drop PROC-FORK:CHECKED {: pid:pid :}\n" TEXT+
-   S\"    pid PID>N 0= if s\q \q 9 die then\n" TEXT+
-   S\"    pid PROCESS:WAIT PROCESS:STATUS>RC RC>N s\q reaped \q type . cr\n" TEXT+
+   S\" : NINE ( -- pid ) s\q /bin/sh\q PROCESS:NEW s\q -c\q PROCESS:ARG\n" TEXT+
+   S\"    s\q exit 9\q PROCESS:ARG PROCESS:SPAWN ;\n" TEXT+
+   S\" : WORK ( -- ) GO-R @ BYTE 1 SPAN:MAKE read drop\n" TEXT+
+   S\"    NINE PROCESS:WAIT PROCESS:STATUS>RC RC>N s\q reaped \q type .\n" TEXT+
    S\"    REL-W @ BYTE 1 >str write drop 0 TASK:RETURN ;\n" TEXT+
    S\" : CHILD-MAIN ( -- ) PIPES [: ACT ;] AT-EXIT:ADD\n" TEXT+
-   S\"    [: WORK ;] FORKER TASK:ACTIVATE s\q main: dying\q 5 die ;\n" TEXT+
+   S\"    [: WORK ;] STARTER TASK:ACTIVATE s\q main: dying\q 5 die ;\n" TEXT+
    S\" CHILD-MAIN\n" TEXT+
    RUN-CHILD {: outu:n erru:n rc:n :}
-   s" a child forked while another thread runs the exit actions exits" T-LABEL
+   s" a program a task starts while the exit actions run ends, and they run once" T-LABEL
    outu erru rc 5 EXPECT-RC
-   outu s" reaped 9" OUT-HAS? TTRUE
-   outu s" action: done" OUT-HAS? TTRUE ;
+   OUT outu >str S\" reaped 9\naction: done\n" T$= ;
 
 \ hb-build loads its source in its own process, so a source whose top level
 \ ends the process ends hb-build inside the build: the build fails 70 naming
@@ -842,12 +817,11 @@ variable KEPT-U
    CASE-HOOK-THROW
    CASE-EXIT-CODE
    CASE-ACTIONS-MANY
-   CASE-RESETS-MANY
    CASE-STAGED
    CASE-TASK-ADD
    CASE-TASK-DIE
    CASE-TASK-WAIT
-   CASE-FORK-OWNER
+   CASE-EXIT-SPAWN
    CASE-BUILD
    CASE-BUILD-INTERNAL
    CASE-BUILD-DIE

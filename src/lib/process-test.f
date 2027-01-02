@@ -1,6 +1,6 @@
 \ process-test.f -- focused tests for src/lib/process.f.
 \ Run: bin/hb --load src/lib/error.f src/lib/string.f src/lib/memory.f src/lib/fs.f src/lib/fs-mutate.f src/lib/process.f src/lib/process-argv.f src/lib/process-test.f
-\ Off on Windows: every case uses POSIX signals, fork, fcntl or /bin programs.
+\ Off on Windows: every case uses POSIX signals, fcntl or /bin programs.
 HB-TARGET-WINDOWS? 0= [if]
 
 require src/lib/error.f
@@ -14,7 +14,6 @@ require src/lib/fs-list.f
 require src/lib/process.f
 require src/lib/process-tree.f
 require src/lib/os-process.f
-require src/lib/process-fork.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/process-command.f           \ CMD runs `id -u` for PROCESS:EUID
@@ -49,7 +48,6 @@ variable PT-CAPTURE-EOF-U
 variable PT-TERM-MARKER-U
 variable PT-RUN-IN-U
 variable PT-RUN-OUT-U
-variable PT-FORK-CELL
 create PT-BUF 32 allot
 create PT-OUT 32 allot
 create PT-ERR 32 allot
@@ -220,56 +218,6 @@ create PT-RUN-OUT-BUF PATH-CAP allot
 : TEST-PROC-WAIT-RC ( -- )
    s" /usr/bin/false" -1 >FD -1 >FD -1 >FD PROCESS:SPAWN-IO
    PROCESS:WAIT PROCESS:STATUS>RC RC>N 1 T= ;
-
-: PT-FORK-EXIT ( n -- )
-   s" " swap die ;
-
-: TEST-PROC-FORK-WAIT ( -- )
-   FD:PIPE-PAIR PT-W ! PT-R !
-   PROC-FORK:CHECKED PID>N {: pid:n :}
-   pid 0= if
-      PT-R @ close
-      PT-W @ s" f" write 1 <> if 2 PT-FORK-EXIT then
-      PT-W @ close
-      0 PT-FORK-EXIT
-   then
-   PT-W @ close
-   PT-R @ TIME:FOREVER PROCESS:POLL-IN COUNT>N 1 T=
-   PT-R @ PT-READ 1 T=
-   PT-BUF c@ 102 T=
-   pid >PID PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T=
-   PT-R @ close ;
-
-: TEST-PROC-FORK-COW ( -- )
-   7 PT-FORK-CELL !
-   PROC-FORK:CHECKED PID>N {: pid:n :}
-   pid 0= if
-      9 PT-FORK-CELL !
-      0 PT-FORK-EXIT
-   then
-   pid >PID PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T=
-   PT-FORK-CELL @ 7 T= ;
-
-\ open-rd opens close-on-exec: a forked child that execs a shell leaves the
-\ descriptor behind, so the shell's `test ! -e /dev/fd/N` exits 0.
-: TEST-PROC-FORK-EXEC-OPEN-RD ( -- )
-   s" /dev/null" FS:>PATHZ open-rd {: fd:n :}
-   fd 0 < if E-FS-OPEN throw then
-   SB-RESET  s" test ! -e /dev/fd/" SB-APPEND  fd FMT:SB-INT
-   PROC-ARGV-RESET
-   s" -c" PROC-ARGV+
-   SB$ PROC-ARGV+
-   s" /bin/sh" PROC-ARGV-PREPARE {: path:^ argv:^ :}
-   PROC-ARGV-N @ COUNT>N 1+ >IDX PROC-ARGV-SLOT {: envp:^ :}
-   PROC-FORK:CHECKED PID>N {: pid:n :}
-   pid 0= if
-      path argv envp execve drop
-      127 PT-FORK-EXIT
-   then
-   PROC-ARGV-RESET
-   fd close
-   s" open-rd: a forked child's exec does not keep the descriptor" T-LABEL
-   pid >PID PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T= ;
 
 : TEST-PROC-WAIT-OUTCOME-EXIT ( -- )
    s" /usr/bin/false" -1 >FD -1 >FD -1 >FD PROCESS:SPAWN-IO PROCESS:WAIT
@@ -873,8 +821,8 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    PT-FDS-AFTER PT-FDS before T$=
    T-LABEL-CLEAR ;
 
-\ Stands in for PROC-FORK:RAW when the host has no process to give.
-: PT-FORKLESS-CAPTURE ( -- )
+\ Its spawn answers no pid.
+: PT-NO-PID-CAPTURE ( -- )
    TIME:FOREVER PROCESS:CAPTURE-BEGIN
    [: PROCESS:NO-PID >PID ;] PROCESS:CAPTURE-ADOPT-SPAWN ;
 
@@ -908,10 +856,10 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    PROCESS:PID @ PROCESS:NO-PID T=
    PROCESS:OUT-R @ PROCESS:NO-FD T=  PROCESS:OUT-W @ PROCESS:NO-FD T= ;
 
-: TEST-CAPTURE-FORK-FAILED ( -- )
-   s" capture: a failed fork states it" T-LABEL
-   [: PT-FORKLESS-CAPTURE ;] PT-SPAWN-TEXT
-   s" cannot start a child: the fork failed" T$=
+: TEST-CAPTURE-SPAWN-FAILED ( -- )
+   s" capture: a failed spawn states it" T-LABEL
+   [: PT-NO-PID-CAPTURE ;] PT-SPAWN-TEXT
+   s" cannot start a child: the spawn failed" T$=
    PROCESS:OUT-R @ PROCESS:NO-FD T=  PROCESS:OUT-W @ PROCESS:NO-FD T= ;
 
 \ test/process-term-child.f removes the marker only in its SIGTERM answer.
@@ -1346,6 +1294,22 @@ variable PT-SINK-PID                     \ the child that wrote the last one
    PT-FDS-AFTER PT-FDS before T$=
    T-LABEL-CLEAR ;
 
+\ open-rd opens close-on-exec: the shell this program becomes does not have the
+\ descriptor, so its `test ! -e` exits 0.
+: TEST-EXEC-OPEN-RD ( -- )
+   s\" require src/lib/fs.f\nrequire src/lib/fmt.f\nrequire src/lib/process-argv.f\n: RUN ( -- )\n   s\q /dev/null\q FS:>PATHZ open-rd {: fd:n :}\n   fd 0 < if E-FS-OPEN throw then\n   SB-RESET  s\q test ! -e /dev/fd/\q SB-APPEND  fd FMT:SB-INT\n   PROC-ARGV-RESET  s\q -c\q PROC-ARGV+  SB$ PROC-ARGV+\n   s\q /bin/sh\q PROC-ARGV-PREPARE PROC-ARGV-N @ COUNT>N 1+ >IDX PROC-ARGV-SLOT\n   execve throw ;\nRUN"
+   {: src:str :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str ending :}
+   s" open-rd: an exec does not keep the descriptor" T-LABEL
+   err s" " T$=
+   ending MATCH PROCESS:ending
+     exited OF 0 T= ENDOF
+     signaled OF drop 1 0 T= ENDOF
+     timeout OF
+        src out err SUBJECT:TIMED-OUT
+     ENDOF
+   ;MATCH ;
+
 : TEST-RUN-CLOSED-STDIN ( -- )
    s\" require src/lib/process-closed-stdin.f\nPROCESS-CLOSED-STDIN:RUN"
    {: src:str :}
@@ -1744,9 +1708,6 @@ variable PT-LOOKS                        \ the looks that ran
    TEST-PATHZ
    TEST-SPAWN-WAIT
    TEST-PROC-WAIT-RC
-   TEST-PROC-FORK-WAIT
-   TEST-PROC-FORK-COW
-   TEST-PROC-FORK-EXEC-OPEN-RD
    TEST-PROC-WAIT-OUTCOME-EXIT
    TEST-PROC-WAIT-OUTCOME-SIGNAL
    TEST-PROC-OUTCOME>RC
@@ -1791,7 +1752,7 @@ variable PT-LOOKS                        \ the looks that ran
    TEST-RUN-CAPTURE-FD-CLEANUP
    TEST-CAPTURE-SPAWN-THROWS
    TEST-CAPTURE-SETUP-REJECTED
-   TEST-CAPTURE-FORK-FAILED
+   TEST-CAPTURE-SPAWN-FAILED
    TEST-RUN-IO-CAT
    TEST-RUN-IO-FALSE
    TEST-RUN-CAPTURE-RESULT-OK
@@ -1815,6 +1776,7 @@ variable PT-LOOKS                        \ the looks that ran
    TEST-RUN-SINKS
    TEST-RUN-SINK-CAT
    TEST-RUN-SINK-THROW
+   TEST-EXEC-OPEN-RD
    TEST-RUN-CLOSED-STDIN
    TEST-RUN-NULL-STARVED
    TEST-RUN-MISSING

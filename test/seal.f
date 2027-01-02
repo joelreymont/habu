@@ -1,5 +1,5 @@
 \ seal.f - seal regressions: a sealed package, and every engine package hb's
-\ build seals, rejects a definition into it, under --load and in a SUBJECT fork.
+\ build seals, rejects a definition into it, under --load and in a SUBJECT child.
 \ Run: bin/hb --load src/lib/error.f src/lib/string.f src/lib/memory.f src/lib/fs.f
 \   src/lib/fs-mutate.f src/lib/process.f src/lib/process-argv.f test/seal.f
 

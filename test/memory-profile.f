@@ -1,8 +1,7 @@
 \ hb --memory-profile FILE: a program that takes and frees known sizes through
 \ named words (test/fixtures/memory-profile/takes.f) leaves FILE's caller tree
 \ holding exactly the asked bytes each word keeps live, after a normal end and
-\ after a SIGKILL, its forked children record nothing there
-\ (test/fixtures/memory-profile/fork.f), and code rewound under a word is
+\ after a SIGKILL, and code rewound under a word is
 \ named again for the word laid over it (test/fixtures/memory-profile/rewind.f).
 \ A snapshot gives a word the pages it wrote, even those of a mapping whose
 \ start a cell holds, and a forked child's shared pages their own container
@@ -30,9 +29,8 @@
 \ package after its words leave the symbol names in their boot pool
 \ (test/fixtures/memory-profile/derived-files.f). tools/memory-report.f prints the
 \ ended and the killed run's files, a take's owners past two generic words as
-\ its callers, a buffer's grower past the words that run DYNAMIC-STORAGE's
-\ quotation as its caller, a heap block's asker past the library's words that
-\ grew it, which follow it after `via`, HEAP:FILL among them where its
+\ its callers, a buffer's grower as its caller, a heap block's asker past the
+\ library's words that grew it, which follow it after `via`, HEAP:FILL among them where its
 \ quotation keeps a frame, and rejects one whose container no longer sums to
 \ Rss, corrupted on disk, or whose header holds another engine's stamp. A
 \ task's first sight of a word between main's requires leaves the require
@@ -244,17 +242,6 @@ variable BUF
    s" the old word's name takes nothing after the rewind" T-LABEL
    s" MEMORY-PROFILE-OLD" s" MEMORY-PROFILE-REWIND:BUILD-NEW" TAKEN? TFALSE ;
 
-\ Forked children, of `fork` and from a task, take and exit: none of it reaches
-\ the file, nor does their exit set its ended cell.
-: FORKED ( str -- ) {: dir:str :}
-   dir s" fork.prof" s" test/fixtures/memory-profile/fork.f" PROFILED
-   s" fork's status" T-LABEL  0 T<>
-   s" not ended" T-LABEL  16 AT 0 T=
-   s" MEMORY-PROFILE-FORKS:PARENT-PAGES" 4096 SEES
-   s" MEMORY-PROFILE-FORKS:CHILD-PAGES" UNSEEN
-   s" MEMORY-PROFILE-FORKS:CHILD-HEAP" UNSEEN
-   s" MEMORY-PROFILE-FORKS:TASK-CHILD-PAGES" UNSEEN ;
-
 \ The container after the one at at. A container is kind, bytes, word, name's
 \ length, name.
 : CON-NEXT ( n -- n ) {: at:n :} at 3 cells + AT 7 + -8 and 4 cells + at + ;
@@ -422,7 +409,6 @@ HB-TARGET-X86-64? [if]
    s"   finally via" SAYS-NOT
    SAYS-FILL
    s"   HEAP:FILL" SAYS-NOT
-   s\"   DYNAMIC-STORAGE:ACROSS-FORK\n" SAYS-NOT
    dir s" shared.prof" REPORTS
    s" the shared run's report" T-LABEL  0 T=
    s" shared with a forked child" SAYS
@@ -629,7 +615,7 @@ $10000 constant GRAIN                 \ USIGS-GRAIN
    T-RESET
    CAP MEM-ALLOC-PTR >N BUF !
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
-   dir ENDS  dir CHECKS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir PEAKED
+   dir ENDS  dir CHECKS  dir KILLED  dir REWOUND  dir TILED  dir SHARED  dir PEAKED
    dir REPORTED  dir SPARSE  dir BLOCKED  dir POOLED  dir REQUIRED  dir SMALL
    dir UNMAPPED  dir FILED  dir WITHHELD  dir CONTENDED
    dir FS:REMOVE-TREE

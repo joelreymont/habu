@@ -16,7 +16,6 @@ require src/lib/arena.f
 require src/lib/span.f
 require src/lib/adt/nullable.f
 require src/lib/task.f
-require src/lib/fork-child.f
 
 package ZIP
 using FFI
@@ -38,13 +37,6 @@ TASK:FACILITY STATE-LOCK
 STATE-LOCK TASK:FACILITY-INIT
 : STATE-GET ( -- ) STATE-LOCK TASK:GET ;
 : STATE-RELEASE ( -- ) STATE-LOCK TASK:RELEASE ;
-
-\ fork copies only its own thread, so a lock another thread held stays held;
-\ the list is whole at each pointer publication, so the child takes it anew.
-: CHILD-RESET ( -- ) STATE-LOCK TASK:FACILITY-INIT ;
-: REGISTER-RESET ( -- )
-   [: CHILD-RESET ;] FORK-CHILD:REGISTER ;
-REGISTER-RESET
 
 STRUCTURE entry-rec DERIVE addr
    FIELD link nullable<entry-rec>

@@ -1585,9 +1585,4 @@ public
    WALK-GET
    g [: LIVE-READ ;] [: WALK-RELEASE ;] finally ;
 
-\ Frees the walk a forked child inherits held (no walk forks), or its first walk
-\ waits for ever; it runs in the child alone.
-: CHILD-RESET ( -- )
-   WALK-RELEASE ;
-
 ;package

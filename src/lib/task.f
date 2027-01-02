@@ -401,10 +401,6 @@ CAST: SEM>ENTRY ( sem -- ^sem-entry )
 \ PARK-TAKE, by the owner once a wait took the count: HINTED to LIVE by CAS,
 \   before the caller re-checks its state. A wait that took nothing leaves
 \   the cell.
-\ MAIN-PARK-FORGET, in a forked child before any other thread: any to NONE.
-\ HINTS-SETTLE, in a forked child before any other thread, except on macOS,
-\   where fork copies no Mach port: a task's HINTED to LIVE where its park
-\   holds no count, since no post of the parent's lands.
 0 constant PARK-NONE
 1 constant PARK-OWED
 2 constant PARK-LIVE
@@ -455,12 +451,6 @@ SCRATCH-VARIABLE MAIN-HINT
 
 \ The main thread's TCB.QUEUE, scratch, so a program starts with no queue.
 SCRATCH-VARIABLE MAIN-QUEUE
-
-\ A forked child forgets the parent's park, never destroying it (fork does not
-\ copy a Darwin port name), and the hints owed to it.
-: MAIN-PARK-FORGET ( -- )
-   0 MAIN-PARK SEM-GUARD atomic!
-   PARK-NONE MAIN-HINT atomic! ;
 
 \ Main's park, made by its first wait. No caller of a wait can act on a host
 \ that refuses one, so the process ends, naming the failure.
@@ -513,7 +503,6 @@ SCRATCH-VARIABLE MAIN-QUEUE
 \   post to the new queue before the owner can wait on it.
 \ QUEUE-RELEASE, once the owner's thread is joined: WOKEN to EMPTY; MADE to
 \   EMPTY, then the close once no QUEUE-WAKE is counted in WAKERS.
-\ QUEUES-FORGET, in a forked child before any other thread: any to EMPTY.
 \ OWN-QUEUE answers 0, no queue, for EMPTY and WOKEN.
 \ A waker whose CAS comes after the release's read or store of EMPTY moves the
 \ cell to WOKEN. WOKEN holds nothing, so TASK:FREE and TCB-CLEAR, which keep
@@ -1140,50 +1129,6 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    0 tcb TCB.NDICT !
    0 tcb TCB.CP ! ;
 
-: CHAIN-QUEUES-FORGET ( nullable<n> -- )
-   MATCH nullable
-      none OF ENDOF
-      some OF {: tcb:^ :}
-         0 tcb TCB.QUEUE !  0 tcb TCB.WAKERS !
-         tcb TASK-LINK @ RECURSE
-      ENDOF
-   ;MATCH ;
-
-\ A fork copies every record's queue cell and wake count; the descriptors it
-\ inherits name the parent's instances, and no waker of the parent's runs here.
-: QUEUES-FORGET ( -- )
-   0 MAIN-QUEUE !
-   TASK-CHAIN@ CHAIN-QUEUES-FORGET
-   TCBS POOL:BOUNDS ?do
-      TCBS i POOL:AT BYTE-VIEW CELL-VIEW
-      0 over TCB.QUEUE ! 0 swap TCB.WAKERS !
-   loop ;
-
-\ A fork copies every record's hint cell: one a parent's waker set to HINTED
-\ just before the fork waits on a post that never lands here.
-: HINT-SETTLE ( ^n -- ) {: tcb:^ :}
-   tcb TASK-PARK-SEM SEM-LIVE? 0= if exit then
-   tcb TCB.HINT atomic@ PARK-HINTED <> if exit then
-   tcb TASK-PARK-SEM SEM-TRY-WAIT if tcb TASK-PARK-SEM SEM-SIGNAL exit then
-   PARK-LIVE tcb TCB.HINT atomic! ;
-
-: CHAIN-HINTS-SETTLE ( nullable<n> -- )
-   MATCH nullable
-      none OF ENDOF
-      some OF {: tcb:^ :}
-         tcb HINT-SETTLE
-         tcb TASK-LINK @ RECURSE
-      ENDOF
-   ;MATCH ;
-
-\ A macOS child settles nothing: fork copies no Mach port, so a try-wait dies.
-: HINTS-SETTLE ( -- )
-   HB-TARGET-MACOS? if exit then
-   TASK-CHAIN@ CHAIN-HINTS-SETTLE
-   TCBS POOL:BOUNDS ?do
-      TCBS i POOL:AT BYTE-VIEW CELL-VIEW HINT-SETTLE
-   loop ;
-
 \ Read with no lock: another thread's activation or release of the task meanwhile
 \ only changes which chain the entry joins.
 : EXIT-DECLARED? ( ^n -- bool ) {: tcb:^ :}
@@ -1382,19 +1327,11 @@ private
 : TASK-RUN-ARG ( -- )
    TASK-SELF dup TCB.ARG @ swap TCB.ARG-XT @ execute ;
 
-\ The task whose body forked this process, 0 when none did. Its thread is the
-\ child's first and has no joiner, and its cleanups are the parent's.
-SCRATCH-VARIABLE FORKED-BY
-
 \ An uncaught worker throw ends this task only: the code is recorded, the entry
-\ marks the task DONE and the other tasks keep running. In a child the task
-\ forked it ends the process, as a program's does. A worker `die` is not
+\ marks the task DONE and the other tasks keep running. A worker `die` is not
 \ catchable and exits the process with its own status (Linux uses exit_group).
 : TASK-RUN ( [ -- ] -- ) {: body :}
    [: KEY-ENSURE CALLER-REGISTER body execute ;] catch {: code:n :}
-   TASK-SELF-N FORKED-BY @ = if
-      [: code 0<> if code throw then ;] ERROR:CHILD-TOP
-   then
    code 0<> if code END-CODE! then
    TASK-END ;
 
@@ -2170,20 +2107,6 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 \ becomes the task's error if it has none and never leaves the task.
 : AT-EXIT ( [ -- ] ^n -- )
    TASK-AT-EXIT ;
-
-\ What a process just forked owes this runtime, before any code of its own:
-\ tasks do not cross a fork.
-\ fork copies only the thread that called it: the exit-chain lock another task
-\ held stays held in the child with nobody to free it, the main thread's
-\ park is the parent's, and so is every task's queue, and a task's hint may
-\ wait on a parent's post.
-\ The child makes the lock anew: unlocking a mutex it does not hold is undefined.
-: CHILD-RESET ( -- )
-   TASK-EXIT-LOCK BYTE-VIEW OS-TASK:LOCK-INIT
-   TASK-SELF-N FORKED-BY !
-   MAIN-PARK-FORGET
-   QUEUES-FORGET
-   HINTS-SETTLE ;
 
 \ The bytes of a facility in storage its owner allots, which FACILITY-INIT
 \ makes a lock.

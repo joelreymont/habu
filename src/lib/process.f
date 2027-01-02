@@ -12,10 +12,6 @@
 \ until then (src/habu/habu1.f's note "spawn-fds on Linux"). The child's fds 0, 1 and 2 are the fds a
 \ PROC-RAW word names; a negative one inherits the parent's fd of that number
 \ while it is open, close-on-exec or not, and the child gets no other descriptor.
-\ A forked child (src/lib/process-fork.f) copies every
-\ descriptor and keeps across exec those not marked close-on-exec: mark
-\ parent-only pipe and pty ends close-on-exec, or that child holds a writer and
-\ the parent never sees EOF. src/lib/fd-lock.f orders the mark against forks.
 \
 \ CAPTURE. A pipe, the null device or fcntl rejected before the child exists
 \ throws E-PROC-SPAWN, its errno in ERRNO; a read or poll that fails once it
@@ -79,7 +75,7 @@ s" src/lib/memory.f" required
 s" src/lib/adt/result.f" required            \ result<n,n> for RUN-IO-RC
 s" src/lib/adt/option.f" required            \ option<[ -- ]>, the capture's tick
 s" src/lib/task.f" required                  \ TASK:+USERS carries the per-task buffers
-s" src/lib/fd-lock.f" required               \ FD-LOCK:WITH orders descriptor creation against forks
+s" src/lib/fd-lock.f" required               \ FD-LOCK:WITH holds a descriptor's creation and mark
 s" src/lib/fd.f" required                    \ FD:PIPE, the capture pipes
 s" src/lib/os-file.f" required               \ OS-FILE:POLL and the descriptor marks
 s" src/lib/fs.f" required                    \ FS:O-RDONLY and O-WRONLY
@@ -1196,13 +1192,13 @@ public
 
 \ Runs a capture's spawn and starts the deadline once it answers with the
 \ child running. A caught code is thrown in this body, so it keeps its stated
-\ text; a negative pid, a failed fork's, holds no errno.
+\ text; a negative pid, a failed spawn's, holds no errno.
 : CAPTURE-ADOPT-SPAWN ( [ -- pid ] -- ) {: spawn :}
    [: spawn HALT-ENDS ;] catch {: pid code:n :}
    code 0<> if END-CAPTURE code throw then
    pid PID>N 0 < if
       END-CAPTURE
-      s" cannot start a child: the fork failed" E-PROC-SPAWN REASON:THROW
+      s" cannot start a child: the spawn failed" E-PROC-SPAWN REASON:THROW
    then
    RUN-MS @ >MS CAPTURE-DEADLINE!
    pid CAPTURE-PID!

@@ -1,6 +1,6 @@
 \ load-argv-test.f - the `bin/hb --load` argv loader contract: each path becomes
 \ `s" <path>" required`, so src/core/include.f decides and a path the engine
-\ already carries loads once. Every case forks the real bin/hb: the contract
+\ already carries loads once. Every case starts the real bin/hb: the contract
 \ exists only at the process entry point.
 \ Run: bin/hb --load src/lib/fs.f src/lib/fs-mutate.f src/lib/process.f \
 \   src/lib/process-argv.f tools/load-argv-test.f

@@ -1,5 +1,5 @@
 \ require-cap-test.f - the require inventory grows past 512 entries and still
-\ finds the entries a middle removal shifts. Each case forks a SUBJECT child
+\ finds the entries a middle removal shifts. Each case starts a SUBJECT child
 \ that resets the require registry, flips DISCOVERY so
 \ synthetic paths never touch the filesystem (required then skips the load), and
 \ drives `require` to a target count through the real loader's dedup scan and

@@ -6,7 +6,7 @@ dependencies. Its header states purpose, contract and storage class
 it as `<name>-test.f`.
 
 - `test/` holds the test framework: its assertions, suites, evaluated text,
-  runner and fork helpers.
+  runner and child-process helpers.
 - `net/` (TCP, UDP, TLS, HTTP, WebSocket, curl, event streams, model chat
   and embeddings, an agent loop on model chat), `crypto/`, `json/` (the
   reader, the reader of a text in pieces, the writer, pointers, copy,

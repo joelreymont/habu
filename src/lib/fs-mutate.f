@@ -1627,11 +1627,9 @@ host
 : MKTEMP ( str -- str fd )
    MKTEMP-SLOT ANSWER PATH-CAP SPAN:TAKE MKTEMP-INTO ;
 
-\ One task only: a forked child's inherited paths are its parent's to remove,
-\ and a registration another task was in at the fork leaves the lock held.
-: CLEANUP-RESET ( -- )
-   0 CLEANUP-N !
-   CLEANUP-RELEASE ;
+\ Forgets every registered path and removes none; no other task may be using
+\ the registry.
+: CLEANUP-RESET ( -- ) 0 CLEANUP-N ! ;
 
 private
 : CLEANUP-REMOVE ( n -- ) {: idx :}

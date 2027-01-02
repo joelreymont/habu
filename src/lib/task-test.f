@@ -15,7 +15,6 @@ require src/lib/test/eval.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/time.f
-HB-TARGET-WINDOWS? 0= [if] require src/lib/process-fork.f [then]
 require src/lib/engine-candidate.f
 require src/lib/task.f
 require src/lib/reason.f
@@ -3208,38 +3207,6 @@ TASK:MIN-STACK TASK:TASK HALT-Q-TASK
    HALT-Q-CLEAN atomic@ 1 T=
    HALT-Q-TASK TASK:JOIN E-TASK-NO-RESULT JOIN-ERR= ;
 
-variable FORK-Q-READY
-variable FORK-Q-GO
-variable FORK-Q-RC
-create FORK-Q-EVENT 2 cells allot
-TASK:MIN-STACK TASK:TASK FORK-Q-TASK
-
-: FORK-Q-WORK ( -- )
-   TASK:QUEUE {: q:n :}
-   1 FORK-Q-READY atomic!
-   [: FORK-Q-GO atomic@ 0<> ;] TEST-WAIT:POLL
-   q FORK-Q-EVENT 1 0 EPOLL-WAIT-CALL FORK-Q-RC ! ;
-
-: FORK-Q-CHILD ( -- )
-   [: FORK-Q-TASK TASK:QUEUE-WAKE ;] catch 0<> if s" " 2 die then
-   s" " 0 die ;
-
-\ A forked child's wake of a record whose run is the parent's posts nothing.
-: TASK-TEST-QUEUE-FORK ( -- )
-   0 FORK-Q-READY !  0 FORK-Q-GO !  -1 FORK-Q-RC !
-   ['] FORK-Q-WORK FORK-Q-TASK TASK:ACTIVATE
-   FORK-Q-READY 1 FORK-Q-TASK TEST-WAIT:FOR-CELL
-   PROC-FORK:CHECKED {: pid:pid :}
-   pid PID>N 0= if FORK-Q-CHILD then
-   s" a forked child's TASK:QUEUE-WAKE of a task record"
-   s" " s" " pid PROCESS:WAIT PROCESS:STATUS>ENDING 0 T-ENDING-EXITED=
-   1 FORK-Q-GO atomic!
-   FORK-Q-TASK APP-WAIT-DONE
-   s" a forked child's wake of a task record does not reach the parent's task"
-   T-LABEL
-   FORK-Q-RC @ 0 T=
-   FORK-Q-TASK TASK:JOIN JOIN-DROP ;
-
 100 constant CLOSE-Q-N
 variable CLOSE-Q-FDS
 CLOSE-Q-N TYPED-BUFFER CLOSE-Q-TASKS ^n
@@ -3272,38 +3239,10 @@ CLOSE-Q-N TYPED-BUFFER CLOSE-Q-TASKS ^n
    TASK-TEST-QUEUE-SAME
    TASK-TEST-QUEUE-WAKE
    TASK-TEST-QUEUE-HALT
-   TASK-TEST-QUEUE-FORK
    TASK-TEST-QUEUE-CLOSE ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 : TASK-TEST-QUEUE ( -- ) ;
-[then]
-
-HB-TARGET-WINDOWS? 0= [if]
-variable CHILD-CODE
-variable CHILD-PID
-TASK:MIN-STACK TASK:TASK CHILD-TASK
-
-: CHILD-WORK ( -- )
-   PROC-FORK:CHECKED PID>N {: pid:n :}
-   pid 0<> if pid CHILD-PID ! exit then
-   CHILD-CODE @ dup 0<> if throw then drop ;
-
-\ A child of CHILD-TASK whose body throws code, or returns at 0, exits with status.
-: CHILD-ENDS ( n n -- ) {: code:n status:n :}
-   code CHILD-CODE !  0 CHILD-PID !
-   ['] CHILD-WORK CHILD-TASK TASK:ACTIVATE
-   CHILD-TASK TASK:JOIN JOIN-DROP
-   s" a child a task forked ends as a program does" T-LABEL
-   s" " s" " s" " CHILD-PID @ >PID PROCESS:WAIT PROCESS:STATUS>ENDING status T-ENDING-EXITED= ;
-
-: TASK-TEST-CHILD-END ( -- )
-   0 0 CHILD-ENDS
-   7 7 CHILD-ENDS
-   E-TASK-NO-RESULT EXIT-STATUS:UNCAUGHT CHILD-ENDS ;
-[then]
-HB-TARGET-WINDOWS? [if]
-: TASK-TEST-CHILD-END ( -- ) ;
 [then]
 
 : TASK-TEST-RUN ( -- )
@@ -3436,7 +3375,6 @@ HB-TARGET-WINDOWS? [if]
    TASK-TEST-EXIT-GROW
    TASK-TEST-FREE-REJECTED
    TASK-TEST-QUEUE
-   TASK-TEST-CHILD-END
    TASK-TEST-WORKER-ACTIVATES
    T-REPORT ;
 

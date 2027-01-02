@@ -61,6 +61,11 @@ FUNCTION: SIGACTION-CALL sigaction ( n ^u8 ^u8 -- i32 )
 
 public
 
+\ Started with SIGUSR1 ignored, it lives on through the first raise.
+: RAISES-CHILD ( -- )
+   SIGNAL:SIGUSR1 RAISE
+   SIGNAL:SIGUSR2 RAISE ;
+
 \ The throwing action runs before the registry's, which was added first.
 : DIE-CHILD ( str -- ) {: path:str :}
    SIGNAL:INIT

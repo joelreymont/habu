@@ -195,7 +195,6 @@ create TAB
    BLOCK-HEAP-ABI:RECORDS-CELL        1 cells                 CLAIM BLOCK-HEAP-RECORDS-CELL
    BLOCK-HEAP-ABI:HEAP-OFF            1 cells                 CLAIM BLOCK-HEAP-OWN-CELL
    BLOCK-HEAP-ABI:LAST-OFF            1 cells                 CLAIM BLOCK-HEAP-LAST-CELL
-   REMAP-LOCK-CELL                    1 cells                 CLAIM REMAP-LOCK-CELL
    USER-BAND:AREA-CELL                1 cells                 CLAIM USER-AREA-CELL
    UNCGH-CELL                         1 cells                 CLAIM UNCGH-CELL
    CB-XDS                             CB-BAND-BYTES           CLAIM CALLBACK-BAND

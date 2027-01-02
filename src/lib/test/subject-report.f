@@ -1,7 +1,7 @@
 \ subject-report.f - reports of a test subject's run (package SUBJECT).
 \ SHOW prints a program and its captured streams; TIMED-OUT and RC-TIMED-OUT
 \ print them for an expired deadline and throw E-PROC-TIMEOUT. Nothing here
-\ forks, so a test that only reports loads on every platform.
+\ starts a process, so a test that only reports loads on every platform.
 \ STORAGE CLASS. CALLER-OWNED: no module state.
 
 require src/lib/error.f

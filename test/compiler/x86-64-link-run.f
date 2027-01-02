@@ -49,7 +49,7 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc SHOW then
    s" x86-64 program exits successfully" T-LABEL rc 0 T=
-   s" package, does>, defer, captured quotations, DATA and a fork run" T-LABEL
+   s" package, does>, defer, captured quotations, DATA and a spawn run" T-LABEL
    CMD:OUT$ s\" child ok\nHi\n" T$= ;
 
 : DIGEST ( ^u8 -- )

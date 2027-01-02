@@ -95,8 +95,7 @@ private
 
 \ libSystem's mach_task_self_ holds the task port name the process already
 \ owns, where each task_self_trap call adds a reference its caller must give
-\ back. The global's address, 0 until this process finds it; a call reads the
-\ name through it, since libSystem resets the global in a forked child.
+\ back. The global's address, 0 until this process finds it.
 SCRATCH-VARIABLE TASK-PORT-ADDR
 
 CAST: GLOBAL>PTR ( n -- ^u8 )

@@ -20,9 +20,6 @@
 \                                drained and closed: a number written before
 \                                DISARM is drained, a later signal reaches its
 \                                default, and no stub writes after the close
-\   ON   fork      -> child OFF  CHILD-RESET: in-flight count 0, stubs back to
-\                                default, fd word 0, pipe closed; ignores kept
-\   OFF  fork      -> child OFF  CHILD-RESET: in-flight count 0
 \ Any other input is E-SIGNAL-STATE: INIT when ON, every other word when OFF.
 \ The stub runs in either state, on any thread, between a +1 and a -1 of the
 \ in-flight count. Each transition keeps one invariant: while the stub is a
@@ -40,7 +37,6 @@ require src/lib/os-file.f
 require src/lib/fs.f
 require src/lib/os-process.f                 \ the host's signal calls
 require src/habu/layout.f                 \ package SIGNAL-ABI publishes the two cells
-require src/lib/fork-child.f                 \ CHILD-RESET, registered below
 require src/lib/at-exit.f                    \ AT-EXIT:RUN-NOW, which DIE-OF runs
 
 package SIGNAL
@@ -109,8 +105,8 @@ SCRATCH-VARIABLE READY             \ 1 from INIT to RELEASE, else 0
 : FD-WORD ( -- ^n )
    FD-WORD-A @ ;
 
-\ Bit (sig-1) per signal CHILD-RESET resets: set before the stub goes in and
-\ cleared after it is replaced. A rejected CATCH's reset is rejected too.
+\ Bit (sig-1) per signal the stub may answer: set before the stub goes in and
+\ cleared after it is replaced. A rejected CATCH leaves it set; no stub reads it.
 : STUBBED ( -- ^n )
    FD-WORD 1 cells + ;
 
@@ -183,27 +179,6 @@ SCRATCH-VARIABLE READY             \ 1 from INIT to RELEASE, else 0
 : FORGET-FDS ( -- )
    PROCESS:NO-FD READ-FD-CELL !
    PROCESS:NO-FD WRITE-FD-CELL ! ;
-
-\ A forked child keeps the stubs, the three words and both pipe ends, so it
-\ would write a stop signal into the parent's pipe and live on through it. Its
-\ count can hold a stub another thread was running at the fork, released or not.
-\ The stubs go before DISARM: a signal between them would find its bit set and
-\ the fd word 0 and send itself back to the stub.
-: CHILD-RESET ( -- )
-   FD-WORD-A @ NULL-PTR <> if 0 FLIGHT ! then
-   READY @ 0= if exit then
-   STUBBED @ [: OS-PROCESS:DEFAULT-SIGNAL drop ;] EACH-IN
-   0 STUBBED !
-   DISARM
-   READ-FD-CELL @ OS-FILE:CLOSE
-   WRITE-FD-CELL @ OS-FILE:CLOSE
-   FORGET-FDS
-   0 CAUGHT !
-   0 READY ! ;
-
-: REGISTER-RESET ( -- )
-   [: CHILD-RESET ;] FORK-CHILD:REGISTER ;
-REGISTER-RESET
 
 \ Both ends are closed whatever either close answers, so a rejected close never
 \ leaks the other end: E-SIGNAL-CLOSE when either was rejected, else 0.

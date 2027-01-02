@@ -2,10 +2,8 @@
 \ engine's process-exit vector: the engine clears it and calls it once just
 \ before the exit_group of a normal top-level exit, a `die`, an uncaught throw
 \ or a stripped program's return from MAIN, and the vector runs the actions.
-\ A forked child keeps the actions and starts with no exit owner, so when it
-\ exits it runs the actions not yet taken, even when it forked while another
-\ thread ran them. A build's space loads a second copy, whose RUN-ACTIONS goes to the
-\ space's own vector cell, which only the linker calls.
+\ A build's space loads a second copy, whose RUN-ACTIONS goes to the space's own
+\ vector cell, which only the linker calls.
 \ STORAGE CLASS. PROCESS-WIDE: one list of actions.
 
 require src/lib/prelude.f
@@ -97,8 +95,6 @@ RUNNER-INIT
    RUNNER @ VECTOR xt! ;
 VECTOR-INIT
 
-\ The entry is written before NEWEST admits it with a store-release, so a child
-\ forked mid-ADD has the whole action or none of it.
 : APPEND ( [ -- ] -- ) {: q :}
    NEWEST @ begin dup 0<> while
       >ENTRY dup ENTRY-RUN @ XT>N q XT>N = if drop exit then
@@ -108,7 +104,7 @@ VECTOR-INIT
    POOL @ >ARENA ENTRIES-NEW {: r:^ :}
    q r ENTRY-RUN !
    NEWEST @ r ENTRY-OLDER !
-   r ENTRY>N NEWEST atomic! ;
+   r ENTRY>N NEWEST ! ;
 
 public
 
@@ -119,10 +115,6 @@ public
 : ADD ( [ -- ] -- )
    LOCK [: APPEND ;] [: UNLOCK ;] finally
    ARM ;
-
-\ The lock, and POOL: a child forked mid-allocation has the arena half changed,
-\ so its next ADD makes its own.
-: CHILD-RESET ( -- ) 0 POOL ! UNLOCK ;
 
 private
 

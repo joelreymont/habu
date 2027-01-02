@@ -2,7 +2,7 @@
 \ only SIGUSR1 and SIGUSR2: SIGTERM and SIGINT would end the run on any path
 \ that reaches them before their disposition is installed. A subject child
 \ raises SIGTERM at itself.
-\ Off on Windows: every case uses POSIX signals, fork, fcntl or /bin programs.
+\ Off on Windows: every case uses POSIX signals, fcntl or /bin programs.
 HB-TARGET-WINDOWS? 0= [if]
 
 require src/lib/error.f
@@ -11,7 +11,6 @@ require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/fd.f
 require src/lib/process.f
-require src/lib/process-fork.f
 require src/lib/test/ending.f
 require src/lib/test/subject.f
 require src/lib/task.f
@@ -531,24 +530,6 @@ HB-TARGET-LINUX? 0= [if]
 
    SIGNAL:RELEASE drop ;
 
-\ The child raises both: the ignored SIGUSR1 leaves it running, and the caught
-\ SIGUSR2, back under the default action, ends it.
-: FORKED-RAISES ( -- )
-   SIGNAL:SIGUSR1 RAISE
-   SIGNAL:SIGUSR2 RAISE ;
-
-: FORK-CASE ( -- )
-   SIGNAL:INIT
-   SIGNAL:SIGUSR1 SIGNAL:IGNORE
-   SIGNAL:SIGUSR2 SIGNAL:CATCH
-   PROC-FORK:CHECKED {: pid:pid :}
-   pid PID>N 0= if [: FORKED-RAISES ;] ERROR:CHILD-TOP then
-   pid PROCESS:WAIT PROCESS:STATUS>ENDING {: done :}
-   SIGNAL:RELEASE drop
-
-   s" a forked child keeps an ignore and drops the stub of a catch" T-LABEL
-   s" FORKED-RAISES" s" " s" " done SIGNAL:SIGUSR2 T-ENDING-SIGNALED= ;
-
 \ A file under the scratch root, made by this process, so the child only
 \ registers it.
 : DIE-FILE ( str ^u8 -- n )
@@ -560,6 +541,16 @@ HB-TARGET-LINUX? 0= [if]
 : CHILD-WAIT ( str -- str str PROCESS:ending ) {: src:str :}
    SB-RESET s\" require src/lib/signal-children.f\n" SB-APPEND src SB-APPEND
    SB$ TIME:FOREVER SUBJECT:RUN ;
+
+: STARTED-CASE ( -- )
+   SIGNAL:INIT
+   SIGNAL:SIGUSR1 SIGNAL:IGNORE
+   SIGNAL:SIGUSR2 SIGNAL:CATCH
+   s" SIGNAL-TEST:RAISES-CHILD" CHILD-WAIT {: out:str err:str done :}
+   SIGNAL:RELEASE drop
+
+   s" a started program keeps an ignore and gets a catch's default" T-LABEL
+   s" RAISES-CHILD" out err done SIGNAL:SIGUSR2 T-ENDING-SIGNALED= ;
 
 : DIE-WAIT ( -- str str PROCESS:ending )
    SB-RESET s\" require src/lib/signal-children.f\ns\q " SB-APPEND
@@ -621,7 +612,7 @@ public
    RELEASE-CASE
    BROKEN-CASE
    IGNORE-CASE
-   FORK-CASE
+   STARTED-CASE
    DIE-OF-CASE
    BROKEN-DIE-CASE
    RESEND-CASE

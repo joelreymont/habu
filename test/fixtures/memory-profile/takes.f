@@ -61,8 +61,8 @@ variable CURSOR
 : TAKE-VIA ( n -- ^u8 ) 0 swap TAKE-FOR nip ; keep-call
 : OWN-A ( -- ) 8192 TAKE-VIA drop ; keep-call
 : OWN-B ( -- ) 4096 TAKE-VIA drop ; keep-call
-\ A buffer mapped past 64 KiB, then grown by an mremap that ENLARGE's quotation
-\ runs through ACROSS-FORK's `finally`: the report names BIG-RESERVE.
+\ A buffer mapped past 64 KiB, then grown by an mremap: the report names
+\ BIG-RESERVE.
 DYNAMIC-BUFFER BIG u8
 : GROW-BIG ( -- ) $100000 BIG-RESERVE  $400000 BIG-RESERVE ;
 \ Unmapped oldest first, each mapping's span is dropped from before the last.

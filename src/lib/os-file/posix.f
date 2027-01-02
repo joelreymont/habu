@@ -377,7 +377,7 @@ FUNCTION: SIGNAL-CALL signal ( n n -- n ) ;FUNCTION
 \ The count of CHANGE-SIGPIPE's changes to SIGPIPE's action.
 SCRATCH-VARIABLE SIGPIPE-CHANGES
 \ The count a hold read before it ignored SIGPIPE, plus 1: a change after
-\ that read leaves the next hold calling again. A fork keeps both.
+\ that read leaves the next hold calling again.
 SCRATCH-VARIABLE SIGPIPE-IGNORED
 \ Held by every change Habu makes to SIGPIPE's action, a hold's ignore
 \ included, so no ignore replaces an action set after its hold read the count.
@@ -425,11 +425,6 @@ public
 \ takes, and records the change, the flag true for the default: q's answer.
 : CHANGE-SIGPIPE ( [ -- n ] bool -- n ) {: q dfl:bool :}
    [: q execute  dfl RECORD-CHANGE ;] SIGPIPE-LOCKED ;
-
-\ Runs the fork under SIGPIPE-LOCK, so no child copies an uncounted change;
-\ parent and child each unlock their own copy: the fork's answer.
-: ACROSS-FORK ( [ -- n ] -- n )
-   SIGPIPE-LOCKED ;
 
 target
 \ Sets or clears macOS's no-SIGPIPE flag: 0. Linux has none and ignores SIGPIPE
