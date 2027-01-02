@@ -72,8 +72,23 @@ TYPED-VARIABLE CONFIG PROP:config
    turn 2 = if s 125 115 PIX 255 0 0 RGB= s 75 65 PIX 0 0 255 RGB= and else
    s 125 65 PIX 255 0 0 RGB= s 75 115 PIX 0 0 255 RGB= and then then then and ;
 : PLACEMENT ( -- bool ) ARENA:NEW {: a:^ :} [: a PLACEMENT? ;] [: a ARENA:RELEASE ;] finally ;
-: RUN-IN ( ^ARENA:arena -- )
+: BLANK-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   RENDER {: s:^ :} s 75 130 PIX 255 255 255 RGB= TTRUE s 5 195 PIX 0 0 255 RGB= TTRUE ;
+: GENERATED-CASES ( ^ARENA:arena -- )
    {: a:^ :}
+   s" /DR << /Font << /F1 8 0 R >> >> /DA (/F1 12 Tf 0 g) " {: acro:str :}
+   s" " acro s" /DA (/F1 0 Tf 0 g) /Ff 4096 /V () /MK << /BC [] /BG [] >> /BS << /W 0 >>" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
+   a [: BLANK-PAGE ;] RUN-DOC
+   s" " acro s" " s" " s" " s" [50 60 150 80]" s" << /FT /Tx /T (Owner) /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
+   a [: BLANK-PAGE ;] RUN-DOC
+   [: s" " acro s" " s" " s" " s" [50 60 150 80]" s" << /FT /Tx /T (Owner) /Kids [5 0 R] /V (inherited) >>" false a PDF-FIXTURE:WIDGET-OWNER
+      a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" " acro s" /MK << /BG [1 0 0] >>" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
+      a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" " acro s" /V (Field value)" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
+      a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ ;
+: RUN-IN ( ^ARENA:arena -- )
+   {: a:^ :} a GENERATED-CASES
    s" BT /F1 25 Tf 60 80 Td (A) Tj ET 0 0 1 1 re W n" s" "
    s" /F 4 /V (Not visible) /AP << /N 6 0 R >>"
    s" /Matrix [2 0 0 3 -20 -40] " s" 1 0 0 rg 10 20 100 100 re f 0 g BT /F1 22 Tf 20 45 Td (B) Tj ET" true a PDF-FIXTURE:WIDGET-DOCUMENT

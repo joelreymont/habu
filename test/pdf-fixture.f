@@ -822,18 +822,22 @@ public
 \ The two authored appearance streams have unequal paint; normal state
 \ selection and fitting are independent of /V and the page's graphics.
 \ A second widget shares the document policy and paints a disjoint square.
-: WIDGET-DOCUMENT ( str str str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
-   {: body:str acro:str widget:str matrix:str appearance:str contents:bool a:^ :}
+: WIDGET-OWNER ( str str str str str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str acro:str widget:str matrix:str appearance:str rect:str owner:str contents:bool a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
-   a ARENA:ALLOCATOR 10 [type] n VEC:NEW-N {: offsets:^ :}
+   owner STR:LEN 0= if 10 else 11 then {: count:n :}
+   a ARENA:ALLOCATOR count [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$
-   1 v offsets OBJ+ s" << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 9 0 R] " v +$
+   1 v offsets OBJ+ s" << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [" v +$
+   owner STR:LEN 0= if s" 5 0 R 9 0 R] " else s" 10 0 R 9 0 R] " then v +$
    acro v +$ S\"  >> >>\nendobj\n" v +$
    v offsets 1 PAGES+
    3 v offsets OBJ+ s" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R >> >> " v +$
    contents if s" /Contents 4 0 R " v +$ then S\" /Annots [5 0 R 9 0 R] >>\nendobj\n" v +$
    body 4 0 v offsets a CONTENT+
-   5 v offsets OBJ+ s" << /Type /Annot /Subtype /Widget /FT /Tx /T (Field) /Rect [50 60 150 160] " v +$
+   5 v offsets OBJ+ s" << /Type /Annot /Subtype /Widget " v +$
+   owner STR:LEN 0= if s" /FT /Tx " else s" /Parent 10 0 R " then v +$
+   s" /T (Field) /Rect " v +$ rect v +$ s" " v +$
    widget v +$ S\"  >>\nendobj\n" v +$
    6 v offsets OBJ+ s" << /Type /XObject /Subtype /Form /BBox [10 20 110 120] /Resources << /Font << /F1 8 0 R >> >> " v +$
    matrix v +$ s" /Length " v +$ appearance STR:LEN v NUMBER+ S\"  >>\nstream\n" v +$
@@ -841,10 +845,17 @@ public
    7 v offsets OBJ+ s" << /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Length " v +$
    s" 0 0 1 rg 0 0 100 100 re f" STR:LEN v NUMBER+ s"  >>" v +$
    S\" \nstream\n0 0 1 rg 0 0 100 100 re f\nendstream\nendobj\n" v +$
-   8 v offsets OBJ+ S\" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n" v +$
+   8 v offsets OBJ+ S\" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n" v +$
    9 v offsets OBJ+ S\" << /Type /Annot /Subtype /Widget /FT /Tx /T (Second) /Rect [0 0 10 10] /AP << /N 7 0 R >> >>\nendobj\n" v +$
-   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 10 0 ?do v offsets i ROW+ loop
-   S\" trailer\n<< /Size 10 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+   owner STR:LEN 0<> if 10 v offsets OBJ+ owner v +$ S\" \nendobj\n" v +$ then
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ count 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size " v +$ count v NUMBER+ S\"  /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+: WIDGET-AT ( str str str str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str acro:str widget:str matrix:str appearance:str rect:str contents:bool a:^ :}
+   body acro widget matrix appearance rect s" " contents a WIDGET-OWNER ;
+: WIDGET-DOCUMENT ( str str str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str acro:str widget:str matrix:str appearance:str contents:bool a:^ :}
+   body acro widget matrix appearance s" [50 60 150 160]" contents a WIDGET-AT ;
 : NAMED-FONTS ( str str str str str ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str first:str second:str name1:str name2:str a:^ :} a ARENA:ALLOCATOR {: al:^ :}
    al VEC:NEW-BYTES {: v:^ :} al 10 [type] n VEC:NEW-N {: offsets:^ :}

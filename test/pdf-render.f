@@ -1047,6 +1047,13 @@ EXPORT FONT:FONT>N
    [: s" [6 0 R]" s" << /Type /Annot /Subtype /Text /Rect [0 0 200 200] /F 1 >>" a ANNOTATED drop ;] PDF:E-STREAM-FORM TTHROWSQ
    s" [6 0 R]" s" << /Type /Annot /Subtype /Widget /FT /Sig /T (s) /F 4 /Rect [0 0 0 0] /V << /Type /Sig >> >>" a ANNOTATED
    dup 1 199 PIX 0 0 0 RGB= TTRUE 100 100 PIX 255 255 255 RGB= TTRUE
+   s" [6 0 R]" s" << /Type /Annot /Subtype /Widget /FT /Btn /V /Off /AS /Off /Rect [0 0 200 200] /AP << /N << /Yes 7 0 R >> >> /MK << >> >>" a ANNOTATED
+   100 100 PIX 255 255 255 RGB= TTRUE
+   s" [6 0 R]" s" << /Type /Annot /Subtype /Widget /FT /Btn /V /Yes /AS /Yes /Rect [0 0 200 200] /AP << /N << /Yes 7 0 R >> >> >>" a ANNOTATED
+   100 100 PIX 255 0 0 RGB= TTRUE
+   [: s" [6 0 R]" s" << /Type /Annot /Subtype /Widget /FT /Btn /V /Yes /AS /Off /Rect [0 0 200 200] /AP << /N << /Yes 7 0 R >> >> >>" a ANNOTATED drop ;] PDF:E-STREAM-FORM TTHROWSQ
+   s" [6 0 R]" s" << /Type /Annot /Subtype /Widget /FT /Ch /Ff 131072 /Opt [(a) (b)] /Rect [40 40 180 60] >>" a ANNOTATED
+   100 150 PIX 255 255 255 RGB= TTRUE
    [: s" [6 0 R]" s" << /Type /Annot /Subtype /Widget /Rect [0 0 200 200] >>" a ANNOTATED drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" [6 0 R]" s" << /Type /Annot /Subtype /Link /Border [0 0 0] >>" a ANNOTATED drop ;] PDF:E-SYNTAX TTHROWSQ ;
 : DASH-FORM ( ^ARENA:arena -- )
