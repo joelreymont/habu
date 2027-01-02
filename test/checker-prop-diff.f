@@ -1,15 +1,22 @@
 \ checker-prop-diff.f - compare two engines' full
 \ `hb --check --json` output over a corpus, package
 \ CHECKER-PROP-DIFF. Each `.f` file is checked by both engines.
-\ Exit status and the normalised JSONL must match. The first
+\ Exit status and the normalised output must match. The first
 \ mismatch prints a short line diff.
 \
-\ Normalised fields, and why they may differ between runs:
+\ A line that parses as a JSON object keeps the full JSON
+\ normalisation:
 \ - file: the path the check records; a copied corpus or a
 \   relative vs absolute spelling changes it, the verdict does not.
 \ - mtime_sec, mtime_ns, ctime_sec, ctime_ns: filesystem times of
 \   that file; a rewrite or copy changes them, the verdict does not.
 \ size stays: it is the byte length of the source under check.
+\
+\ A line that does not parse as JSON, or that parses as a value
+\ other than an object, is compared as raw text after the corpus
+\ file, the two engines, the corpus directory and, in two-tree
+\ mode, the two trees' absolute paths are replaced, so those
+\ spellings do not count as a difference.
 \
 \ Run: bin/hb --load test/checker-prop-diff.f -- \
 \   ENGINE-A ENGINE-B CORPUS-DIR
@@ -72,6 +79,7 @@ variable ERR-B-U
 
 TYPED-VARIABLE NORM-A ^VEC:vector<u8>
 TYPED-VARIABLE NORM-B ^VEC:vector<u8>
+TYPED-VARIABLE RAW ^VEC:vector<u8>
 TYPED-VARIABLE WRITER JSON:writer
 TYPED-VARIABLE WRITE-OUT ^VEC:vector<u8>
 
@@ -106,6 +114,12 @@ variable PB
       HEAP:ALLOCATOR 0 [type] u8 VEC:NEW NORM-B !
    then
    NORM-B @ ;
+
+: RAW-VEC ( -- ^VEC:vector<u8> )
+   RAW @ NULL-PTR = if
+      HEAP:ALLOCATOR 0 [type] u8 VEC:NEW RAW !
+   then
+   RAW @ ;
 
 : OUT-VEC ( -- ^VEC:vector<u8> )
    WRITE-OUT @ NULL-PTR = if
@@ -151,14 +165,85 @@ variable PB
    then
    w 0 JSON:WRITE-INT ;
 
-: NORM-LINE$ ( str -- str ) {: line:str :}
-   line STR:LEN 0= if line exit then
-   line JSON:PARSE {: v :}
-   v JSON:OBJECT? 0= if line exit then
+variable AT
+PATH-CAP BUFFER: BEST
+variable BEST-U
+
+: BEST$ ( -- str ) BEST BEST-U @ >str ;
+
+\ Whether path sits in line at AT. An empty path matches nowhere.
+: PATH-AT? ( str str -- bool ) {: line:str path:str :}
+   path STR:LEN 0= if false exit then
+   AT @ path STR:LEN + line STR:LEN > if false exit then
+   line AT @ path STR:LEN STR:SLICE path STR:= ;
+
+: KEEP-BEST ( str -- ) {: path:str :}
+   path STR:LEN BEST-U @ > if
+      path STR:DATA BEST path STR:LEN BYTE-COPY
+      path STR:LEN BEST-U !
+   then ;
+
+: TAKE-PATH ( str str -- ) {: line:str path:str :}
+   line path PATH-AT? if path KEEP-BEST then ;
+
+\ Longest of the known paths that sits at AT, or empty.
+: PATH-HERE$ ( str -- str ) {: line:str :}
+   0 BEST-U !
+   line FILE$ TAKE-PATH
+   line ENG-A$ TAKE-PATH
+   line ENG-B$ TAKE-PATH
+   line CORPUS$ TAKE-PATH
+   TREES @ if
+      line BASE$ TAKE-PATH
+      line CAND$ TAKE-PATH
+   then
+   BEST$ ;
+
+: TOKEN$ ( str -- str ) {: path:str :}
+   path FILE$ STR:= if s" FILE" exit then
+   path ENG-A$ STR:= if s" ENGINE" exit then
+   path ENG-B$ STR:= if s" ENGINE" exit then
+   path CORPUS$ STR:= if s" CORPUS" exit then
+   s" TREE" ;
+
+: RAW-BYTE ( str -- ) {: line:str :}
+   line STR:DATA AT @ + c@ RAW-VEC VEC:PUSH c!
+   AT @ 1+ AT ! ;
+
+: RAW-PATH ( str -- ) {: path:str :}
+   path TOKEN$ RAW-VEC VEC:APPEND
+   AT @ path STR:LEN + AT ! ;
+
+\ Raw text with the corpus file, engines, corpus directory and, in
+\ two-tree mode, the two trees replaced. The result lives until the
+\ next PATH-NORM$.
+: PATH-NORM$ ( str -- str ) {: line:str :}
+   RAW-VEC 0 VEC:RESIZE
+   0 AT !
+   begin
+      AT @ line STR:LEN <
+   while
+      line PATH-HERE$ {: path:str :}
+      path STR:LEN 0= if
+         line RAW-BYTE
+      else
+         path RAW-PATH
+      then
+   repeat
+   RAW-VEC VEC:BYTES ;
+
+: NORM-JSON$ ( JSON:value -- str ) {: v :}
    WRITER OUT-VEC JSON:OPEN drop
    v WRITER [: NORM-KEY? ;] [: NORM-EDIT ;]
    JSON:COPY-EDITED drop
    WRITER JSON:WRITTEN$ ;
+
+: NORM-LINE$ ( str -- str ) {: line:str :}
+   line STR:LEN 0= if line exit then
+   [: line JSON:PARSE ;] catch {: v code:n :}
+   code 0<> if line PATH-NORM$ exit then
+   v JSON:OBJECT? 0= if line PATH-NORM$ exit then
+   v NORM-JSON$ ;
 
 : NORM+ ( ^VEC:vector<u8> str -- ) {: out:^ line:str :}
    line NORM-LINE$ out VEC:APPEND
@@ -221,7 +306,7 @@ variable PB
    NORM-A-VEC VEC:BYTES NORM-B-VEC VEC:BYTES STR:= if
       true exit
    then
-   s" normalised JSON differs" FAIL+
+   s" normalised output differs" FAIL+
    NORM-A-VEC VEC:BYTES NORM-B-VEC VEC:BYTES LINE-DIFF
    false ;
 

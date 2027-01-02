@@ -270,6 +270,7 @@ SUITE prop
 SUITE checker-prop
    test/checker-prop-gen.f
    test/checker-prop-suite.f
+   test/checker-prop-diff-test.f
 ;SUITE
 
 \ Tests that compare with arm64 machine code live in test/gate-arm-cases.f;
