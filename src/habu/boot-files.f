@@ -96,6 +96,7 @@ private
    CHECKER COMMON s" src/core/checker-decl.f" FILE
    CHECKER COMMON s" src/core/code-space.f" FILE
    CHECKER COMMON s" src/core/check-base.f" FILE
+   CHECKER COMMON s" src/core/checker-reg.f" FILE
    CHECKER COMMON s" src/core/checker.f" FILE
    CHECKER COMMON s" src/core/srcloc/late.f" FILE
    CHECKER COMMON s" src/core/checker-preflight.f" FILE
@@ -105,6 +106,7 @@ private
    CHECKER COMMON s" src/core/type-family.f" FILE
    CHECKER COMMON s" src/core/render.f" FILE
    CHECKER COMMON s" src/core/check-walk.f" FILE
+   CHECKER COMMON s" src/core/checker-reg/install.f" FILE
    CHECKER COMMON s" src/core/sumtype.f" FILE
    CHECKER COMMON s" src/core/effect.f" FILE
    CHECKER COMMON s" src/habu/address-cells.f" FILE

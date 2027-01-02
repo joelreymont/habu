@@ -656,7 +656,6 @@ private
 \ The top-level packages each LISTED file opens today, a line each; a line goes
 \ when its file no longer opens the package, and no line is added.
 : RECORDS ( [ str str -- ] -- ) {: each :}
-   s" src/core/checker.f" s" CHECKER-REG" each execute
    s" src/core/checker.f" s" CHECK" each execute
    s" src/core/checker.f" s" CHECKER-EFFECT-AUTHORITY" each execute
    s" src/core/checker.f" s" CHECKER-USE" each execute
@@ -734,7 +733,6 @@ private
    s" src/core/include.f" s" CHECK" each execute
    s" src/core/check-walk.f" s" CHECK" each execute
    s" src/core/check-walk.f" s" CHECKER-DECL-FRAME" each execute
-   s" src/core/check-walk.f" s" CHECKER-REG" each execute
    s" src/core/check-walk.f" s" CHECKER-PREFIX" each execute
    s" src/habu/xref.f" s" XREF" each execute
    s" src/habu/xref.f" s" GENERATED-DECL-NAME-PREFLIGHT" each execute
