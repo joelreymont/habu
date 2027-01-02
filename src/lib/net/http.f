@@ -206,14 +206,19 @@ private
 \ fault, under a catch of its own. A hook that throws there is reported like a
 \ handler's fault, whatever it built is dropped, and the client gets the plain
 \ text default under the status it was owed, so the task still answers and
-\ lives on. PLAIN-ERROR is called directly: ERROR! would run the same hook.
+\ lives on. PLAIN-ERROR is called directly: ERROR! would run the same hook. With
+\ no memory for that text the status goes alone.
 : HOOK-FAULT ( ^conn n -- ) {: rec:^conn code:n :}
    code 0= if exit then
    rec code SEND-FAILED? 0= if rec code REPORT-FAULT then
    rec CUT if exit then
    rec DROP-ANSWER
-   rec RESPONSE-OF rec SLOT-STATUS@ s" error_hook"
-   s" the error hook did not finish this answer" PLAIN-ERROR ;
+   [: rec RESPONSE-OF rec SLOT-STATUS@ s" error_hook"
+      s" the error hook did not finish this answer" PLAIN-ERROR ;]
+   catch {: failed:n :}
+   failed 0= if exit then
+   rec failed REPORT-FAULT
+   rec DROP-ANSWER ;
 
 
 : FAULT-RESPONSE ( ^conn -- ) {: rec:^conn :}

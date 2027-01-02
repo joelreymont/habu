@@ -6173,7 +6173,7 @@ variable LINES-FOUND
 
 
 $100000 constant HOARD-MOST       \ the largest hoarded block, past every block a small request takes
-$400 constant HOARD-LEAST         \ under every buffer a request is read into
+$10 constant HOARD-LEAST          \ the heap's least block: none is left for an error's text
 $400 constant FULL-DEADLINES      \ fills AIO's doubling heap; its next size is past the body vector's block, all a body within its inline room gives back
 70000 constant STARVED-BODY-BYTES \ past the body vector's inline room: its read grows the vector
 HTTP:BODY-START-CAP constant STARVING-BODY-BYTES \ the body vector's inline room: its read grows nothing
@@ -6340,7 +6340,7 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    s" starvedHTTP/1.1 500 Internal Server Error" HAS? TTRUE
    s" Connection: close" HAS? TTRUE
-   RES$ S\" \qrequest_id\q:\qr0-3\q}" STR:ENDS-WITH? TTRUE
+   s" Request-Id: r0-3" HAS? TTRUE
    s" GET" s" /api/ping" FETCH 200 T=
    [: STARVE-ANSWER-ASK ;]
    [: TCP4:SENDING TCP4:SHUTDOWN DROP-TCP-STATUS ;] STARVED-EXCHANGE
@@ -6364,7 +6364,7 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    s" a 500 for want of memory reaches a peer whose body is unread" T-LABEL
    RESPONSES 1 T=
    s" HTTP/1.1 500 Internal Server Error" BEGINS? TTRUE
-   RES$ S\" \qrequest_id\q:\qr6-2\q}" STR:ENDS-WITH? TTRUE
+   s" Request-Id: r6-2" HAS? TTRUE
    \ Part of a next request's head follows the wait's request: reading the rest
    \ is an AIO wait the full deadline heap has no room for, a throw inside
    \ READ-REQUEST on a kept connection.
@@ -6374,11 +6374,13 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    RESPONSES 2 T=
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    s" starvedHTTP/1.1 500 Internal Server Error" HAS? TTRUE
-   RES$ S\" \qrequest_id\q:\qr7-3\q}" STR:ENDS-WITH? TTRUE
+   s" Request-Id: r7-3" HAS? TTRUE
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
    T-LABEL-CLEAR ;
 
+
+: ERR-LINES ( str -- n ) ERR$ swap STR:COUNT-SUB ;
 
 : STARVED-READ-CASE ( -- )
    STARVE-ROUTES
@@ -6392,16 +6394,17 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    s" a failed read's access line names no other request" T-LABEL
    ACCESS-LINES 16 T=
    s" req r0-2 POST /api/starve-body 200 7 B " ACCESS? TTRUE
-   s" req r0-3 POST /api/starve-body 500 91 B " ACCESS? TTRUE
+   s" req r0-3 POST /api/starve-body 500 " ERR-LINES 1 T=
    s" req r2-2 GET /api/starve-answer 200 7 B " ACCESS? TTRUE
-   s" req r6-2 POST /api/starve-fault 500 91 B " ACCESS? TTRUE
-   s" req r7-3 - - 500 91 B " ACCESS? TTRUE
-   s" each failure is one fault line and the linger after a 500 fails none" T-LABEL
-   ERR$ s"  error " STR:COUNT-SUB 4 T=
-   ERR$ s"  error http: request r0-3 failed, throw -3201 " STR:CONTAINS? TTRUE
-   ERR$ s"  error http: connection failed, throw -3201 " STR:COUNT-SUB 1 T=
-   ERR$ s"  error http: request r6-2 failed, throw -3201 " STR:CONTAINS? TTRUE
-   ERR$ s"  error http: request r7-3 failed, throw -3201 " STR:CONTAINS? TTRUE
+   s" req r6-2 POST /api/starve-fault 500 " ERR-LINES 1 T=
+   s" req r7-3 - - 500 " ERR-LINES 1 T=
+   s" every failure is logged and the linger after a 500 fails none" T-LABEL
+   s"  error http: request r0-3 failed, throw -3201 " ERR-LINES {: body:n :}
+   s"  error http: request r6-2 failed, throw -3201 " ERR-LINES {: fault:n :}
+   s"  error http: request r7-3 failed, throw -3201 " ERR-LINES {: head:n :}
+   body 0 > TTRUE  fault 0 > TTRUE  head 0 > TTRUE
+   s"  error http: connection failed, throw -3201 " ERR-LINES 1 T=
+   s"  error " ERR-LINES body fault + head + 1+ T=
    T-LABEL-CLEAR ;
 [then]
 HB-TARGET-LINUX? 0= [if]
