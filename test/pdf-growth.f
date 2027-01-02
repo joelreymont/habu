@@ -5,11 +5,13 @@ require src/lib/pdf-render.f
 require src/lib/pdf-font.f
 require src/lib/pdf.f
 require src/lib/pdf-visibility.f
+require src/lib/pdf-graphics.f
 require src/lib/raster.f
 require src/lib/arena.f
 require src/lib/allocator.f
 require src/lib/vector.f
 require src/lib/string.f
+require src/lib/fmt.f
 require src/lib/perf.f
 require src/lib/test/assert.f
 
@@ -128,7 +130,38 @@ HB-TARGET-WINDOWS? 0= [if]
    {: a:^ :} s" a long path over many tiles" T-LABEL
    [: 30 a HIDING ;] [: 256 a HIDING ;] 1200 a WITHIN? TTRUE T-LABEL-CLEAR ;
 
-: RUN-IN ( ^ARENA:arena -- ) {: a:^ :} a IMAGE-CASES a DASH-CASES a HIDING-CASES ;
+\ ---- long paths ----------------------------------------------------------------
+
+: N+ ( n ^VEC:vector<u8> -- ) {: n:n v:^ :} n FMT:INT$ v VEC:APPEND s"  " v VEC:APPEND ;
+\ n squares in rows, each with `each` after it and `last` after them all.
+: SQUARES ( n str str ^ARENA:arena -- ^PDF:index )
+   {: n:n each:str last:str a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   n 0 ?do i 66 mod 3 * v N+ i 66 / 66 mod 3 * v N+ s" 2 2 re " v VEC:APPEND each v VEC:APPEND loop
+   last v VEC:APPEND v VEC:BYTES 100 a IMAGED ;
+EXPORT PDF-GRAPHICS:START
+EXPORT PDF-GRAPHICS:LINE
+EXPORT PDF-GRAPHICS:CLEAR
+: LINES ( n ^PDF-GRAPHICS:path -- ) {: n:n p:^ :} 0.0 0.0 p START n 1 ?do i s>f 0.0 p LINE loop ;
+: LINE-AT? ( ^PDF-GRAPHICS:path n -- bool ) {: p:^ at:n :} p at PDF-GRAPHICS:ELEMENT PDF--GRAPHICS-ELEMENT:X1 @ at s>f f= ;
+: HELD ( n ^ARENA:arena -- n )
+   {: n:n a:^ :} a PDF-GRAPHICS:NEW {: p:^ :} n p LINES
+   p PDF-GRAPHICS:COUNT n T= n 0 ?do p i LINE-AT? p n 1- i - LINE-AT? and 0= if false TTRUE leave then loop
+   a ARENA:PEAK ;
+: PEAK ( n -- n ) ['] HELD ARENA:WITH ;
+\ 20,000 elements are four blocks of a path and more: filled, clipped with and painted
+\ through each goes through them all again.
+: PATH-CASES ( ^ARENA:arena -- )
+   {: a:^ :} s" a long path fills what its pieces do" T-LABEL
+   4000 s" " s" f" a SQUARES 4000 s" f " s" " a SQUARES a SAME-PICTURE? TTRUE
+   4000 s" " s" W f 0 0 200 200 re f" a SQUARES 4000 s" f " s" " a SQUARES a SAME-PICTURE? TTRUE
+   s" a longer path holds no more" T-LABEL
+   20000 PEAK {: small:n :} 80000 PEAK {: large:n :}
+   large small - 100000 < dup 0= if s" peak bytes: " type small . large . cr then TTRUE
+   s" a path begun again" T-LABEL
+   a PDF-GRAPHICS:NEW {: p:^ :} 9000 p LINES p 10 LINE-AT? TTRUE p CLEAR 3 p LINES p PDF-GRAPHICS:COUNT 3 T= p 2 LINE-AT? TTRUE
+   p CLEAR 0.0 0.0 p START 9000 1 ?do 7.0 0.0 p LINE loop p 10 PDF-GRAPHICS:ELEMENT PDF--GRAPHICS-ELEMENT:X1 @ 7.0 f= TTRUE T-LABEL-CLEAR ;
+
+: RUN-IN ( ^ARENA:arena -- ) {: a:^ :} a IMAGE-CASES a DASH-CASES a HIDING-CASES a PATH-CASES ;
 : RUN ( -- ) T-RESET ['] RUN-IN ARENA:WITH T-REPORT ;
 RUN
 [then]

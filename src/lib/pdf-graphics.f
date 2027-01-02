@@ -7,6 +7,8 @@ require src/lib/cursor.f
 require src/lib/arena.f
 require src/lib/allocator.f
 require src/lib/vector.f
+require src/lib/spool.f
+require src/lib/span.f
 require src/lib/string.f
 require src/lib/fmath.f
 
@@ -132,8 +134,17 @@ STRUCTURE element DERIVE addr
    FIELD x3 r
    FIELD y3 r
 ;STRUCTURE
+\ A path's last elements are in `parts`. Each time these are a block they go to a file,
+\ `filed` counting them, and the two blocks last asked for come back into `near` and `far`.
 STRUCTURE path OPAQUE DERIVE addr
+   FIELD arena ^ARENA:arena
    FIELD parts ^VEC:vector<element>
+   FIELD filed n
+   FIELD file ^SPOOL:stream
+   FIELD near ^VEC:vector<element>
+   FIELD near-block n
+   FIELD far ^VEC:vector<element>
+   FIELD far-block n
    FIELD current bool
    FIELD cx r
    FIELD cy r
@@ -143,14 +154,39 @@ STRUCTURE path OPAQUE DERIVE addr
 ;STRUCTURE
 : NEW ( ^ARENA:arena -- ^path )
    {: a:^ :} a ARENA:ALLOCATOR [type] path ALLOC:NEW {: p:^ :}
+   a p PATH-ARENA ! NULL-PTR p PATH-FILE ! 0 p PATH-FILED !
    a ARENA:ALLOCATOR 0 [type] element VEC:NEW p PATH-PARTS !
    false p PATH-CURRENT ! 0 p PATH-CLIP ! p ;
-: COUNT ( ^path -- n ) PATH-PARTS @ VEC:COUNT ;
-: ELEMENT ( ^path n -- ^element ) {: p:^ idx:n :} p PATH-PARTS @ idx VEC:AT ;
+: COUNT ( ^path -- n ) {: p:^ :} p PATH-FILED @ p PATH-PARTS @ VEC:COUNT + ;
+private
+4096 constant BLOCK
+: BLOCK-BYTES ( -- n ) [type] element width>n BLOCK * ;
+: BLOCK-DATA ( ^VEC:vector<element> -- ^u8 ) 0 VEC:AT BYTE-VIEW ;
+: NEW-BLOCK ( ^path -- ^VEC:vector<element> )
+   {: p:^ :} p PATH-ARENA @ ARENA:ALLOCATOR BLOCK [type] element VEC:NEW-N {: v:^ :} v BLOCK VEC:RESIZE-N v ;
+: FORGET-BLOCKS ( ^path -- ) {: p:^ :} -1 p PATH-NEAR-BLOCK ! -1 p PATH-FAR-BLOCK ! ;
+: FILE-BLOCK ( ^path -- )
+   {: p:^ :}
+   p PATH-FILE @ NULL-PTR = if
+      p PATH-ARENA @ SPOOL:OPEN p PATH-FILE ! p NEW-BLOCK p PATH-NEAR ! p NEW-BLOCK p PATH-FAR ! p FORGET-BLOCKS then
+   p PATH-PARTS @ {: v:^ :} v BLOCK-DATA BLOCK-BYTES >str p PATH-FILE @ SPOOL:APPEND
+   v 0 VEC:RESIZE-N BLOCK p PATH-FILED +! ;
+: READ-BLOCK ( ^path n -- )
+   {: p:^ block:n :} block p PATH-NEAR-BLOCK @ = if exit then
+   p PATH-NEAR @ p PATH-NEAR-BLOCK @ {: v:^ was:n :}
+   p PATH-FAR @ p PATH-NEAR ! p PATH-FAR-BLOCK @ p PATH-NEAR-BLOCK ! v p PATH-FAR ! was p PATH-FAR-BLOCK !
+   block p PATH-NEAR-BLOCK @ = if exit then -1 p PATH-NEAR-BLOCK !
+   p PATH-FILE @ block BLOCK-BYTES * p PATH-NEAR @ BLOCK-DATA BLOCK-BYTES SPAN:MAKE SPOOL:READ-AT block p PATH-NEAR-BLOCK ! ;
+public
+\ An element stays where it is until elements of two other blocks are asked for.
+: ELEMENT ( ^path n -- ^element )
+   {: p:^ idx:n :} idx p PATH-FILED @ - {: at:n :} at 0 >= if p PATH-PARTS @ at VEC:AT exit then
+   p idx BLOCK / READ-BLOCK p PATH-NEAR @ idx BLOCK mod VEC:AT ;
 : CLIP ( ^path -- n ) PATH-CLIP @ ;
 private
 : NEED-CURRENT ( ^path -- ) PATH-CURRENT @ 0= if PDF:E-SYNTAX throw then ;
-: ADD ( element ^path -- ) PATH-PARTS @ VEC:PUSH ! ;
+: ADD ( element ^path -- )
+   {: p:^ :} p PATH-PARTS @ VEC:COUNT BLOCK = if p FILE-BLOCK then p PATH-PARTS @ VEC:PUSH ! ;
 : AT! ( r r ^path -- )
    {: x:r y:r p:^ :} x p PATH-CX ! y p PATH-CY ! true p PATH-CURRENT ! ;
 : START ( r r ^path -- )
@@ -168,7 +204,8 @@ private
    construct segment close 0.0 0.0 0.0 0.0 0.0 0.0 PDF--GRAPHICS-ELEMENT:MAKE p ADD
    p PATH-SX @ p PATH-SY @ p AT! ;
 : CLEAR ( ^path -- )
-   {: p:^ :} p PATH-PARTS @ 0 VEC:RESIZE-N false p PATH-CURRENT ! 0 p PATH-CLIP ! ;
+   {: p:^ :} p PATH-PARTS @ 0 VEC:RESIZE-N
+   p PATH-FILED @ 0<> if p PATH-FILE @ SPOOL:RESET 0 p PATH-FILED ! p FORGET-BLOCKS then false p PATH-CURRENT ! 0 p PATH-CLIP ! ;
 : COUNT= ( ^PDF-CONTENT:operands n -- )
    swap PDF-CONTENT:OPERANDS# <> if PDF:E-SYNTAX throw then ;
 : NUM ( ^PDF-CONTENT:operands n -- r ) PDF-CONTENT:NUMBER ;
