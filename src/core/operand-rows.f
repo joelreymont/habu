@@ -2,6 +2,12 @@
 
 package CHECK
 
+private
+\ The keyword token the engine just read, as the declaration's first operand.
+: DECL-KEYWORD$ ( -- str )
+   data-base TKA-CELL + 0 ptr-field @
+   data-base TKL-CELL + @ >str ;
+
 global
 \ `parses: W n` and `parses-through: W n ( E1 E2 )`, at top level after W's
 \ definition, read as the source pre-verifier reads them, checked by the checker
@@ -11,13 +17,13 @@ global
 \ bars both from checked bodies. They load after the hook so this checker records them
 \ and INTRINSIC tags each (CTL-PARSES, INTRINSIC-CTL): a word checker.f defines is
 \ recorded by the build's checker, which may know no such word.
-TRUSTED: parses: ( -- )
-   data-base TKA-CELL + @  data-base TKL-CELL + @
+: parses: ( -- )
+   DECL-KEYWORD$
    parse-name parse-name s" " RES-FALSE RES-FALSE PARSES-KEEP ;
 INTRINSIC-PARSES INTRINSIC
 
-TRUSTED: parses-through: ( -- )
-   data-base TKA-CELL + @  data-base TKL-CELL + @
+: parses-through: ( -- )
+   DECL-KEYWORD$
    parse-name parse-name PARSES-LIST-LOAD RES-TRUE PARSES-KEEP ;
 INTRINSIC-PARSES-THROUGH INTRINSIC
 
@@ -25,8 +31,8 @@ INTRINSIC-PARSES-THROUGH INTRINSIC
 \ as a name, so a string literal before a call of W is a use of the word it
 \ names. Read as the source pre-verifier reads it, checked by the checker, which
 \ marks W's symbol, barred from checked bodies and tagged as the two above are.
-TRUSTED: names: ( -- )
-   data-base TKA-CELL + @  data-base TKL-CELL + @
+: names: ( -- )
+   DECL-KEYWORD$
    parse-name CHECKER-NAMES-DECL ;
 INTRINSIC-NAMES INTRINSIC
 ;package

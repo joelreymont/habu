@@ -2370,7 +2370,7 @@ EXPORT SOURCE-ROOT:TEXT-END
 \ The checker reads the body prefix for binding, leaving the definition's
 \ effect, open scopes and publication to its eventual `;`. A rejection lands in
 \ evaluate's existing frame, whose token mark removes only the failed token.
-TRUSTED: DEF-PREFIX-BIND ( -- )
+: DEF-PREFIX-BIND ( -- )
    ENTRY-PEND @ 0= if exit then
    BODY-TEXT:BASE-CELL ADDR@
    BODYLEN-CELL CELL@ >str TOKBODY-CELL CELL@
@@ -3400,8 +3400,9 @@ private
    s" defer-unset" BOOT:GLOBAL-WL HANDLE-PROBE XREF-START ;
 
 \ The cell holds an execution token, so xt! declares it one: a snapshot moves
-\ it with the code region.
-TRUSTED: DEF-XT! ( n n -- ) xt! ;
+\ it with the code region. The address arrives as a number from DEF-HERE.
+CAST: >DEFER-CELL ( n -- ^a )
+: DEF-XT! ( n n -- ) >DEFER-CELL xt! ;
 
 : DEFER-CELL ( n -- n )
    {: xt:n :}
