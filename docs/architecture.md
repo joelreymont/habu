@@ -330,11 +330,12 @@ on the text the load reads is the load's, or a stop, except where that rests on
 the value of a constant a skip left unknown, on a throw or `die` of a word the
 check did not run or on what a name it did not find reads or defines, or the
 program writes memory it does not own, which may change what the check relies
-on. A program that ends itself before its text ends, with `die` or `bye`, ends the
-check there as it ends the load, and the warning `W-CHECK-ENDED` says so. A tool
-runs the check with `--json`, which writes each rejection and fact as one JSON
-object on one line of standard output. It judges the text by those lines, not by
-the status, which is the program's own when the program ends itself.
+on. A program that ends itself before its text ends, with `die` or a throw of a
+status, ends the check there as it ends the load, and the warning `W-CHECK-ENDED`
+says so. A tool runs the check with `--json`, which writes each rejection and fact
+as one JSON object on one line of standard output. It judges the text by those
+lines, as [forth.md](forth.md#files) says, not by the status, which is the program's
+own when the program ends itself.
 - **What acts.** A primitive acts when it changes a file, a process or a signal,
   or calls foreign code. A `FUNCTION:` word acts unless its declaration says
   `READ-ONLY`, which the checker trusts as it does the signature. A check's
@@ -351,7 +352,8 @@ the status, which is the program's own when the program ends itself.
   that enters such code ends the check there, status 70 after a rejected
   definition, and nothing after it is checked. Once the program has ended, an
   exit action that enters it is skipped there, and the process ends with the
-  status already decided. Image code has no stop: the image keeps a quotation
+  status already decided, unless an error the action made may end the program,
+  which stops the check. Image code has no stop: the image keeps a quotation
   that acts only where no check runs it, the program's entry, the profiler and
   the linker's exit, and no type says whether a quotation acts.
 - **A top-level word runs only when it does not act, takes no unknown value and

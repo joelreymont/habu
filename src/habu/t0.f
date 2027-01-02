@@ -3171,7 +3171,7 @@ variable UNIT-END
 \ STAMP, TEXT-STAMP and PLACE-STAMP, PLACE-STAMP's place, where its chain
 \ restarts, and the hold depth (REASON-ABI's HOLDS-CELL); per counted catch a
 \ kept count, and a kept code when a hop call names it; per `finally` frame a
-\ held text, or none. Inputs and transitions:
+\ held throw, with its text or none. Inputs and transitions:
 \   a throw begins       THROWS := THROWS + 1, in the kernel; at `throw`, unless
 \                        PLACE-STAMP is THROWS, PLACE-STAMP := THROWS and
 \                        its place := the `throw` call, its chain empty;
@@ -3188,13 +3188,12 @@ variable UNIT-END
 \                        unless PLACE-STAMP is then THROWS + 1,
 \                        PLACE-STAMP := THROWS + 1 and its place := none, as
 \                        the place it went on from is lost;
-\   `finally` holds      in the kernel, at its body's throw landing, when
-\                        TEXT-STAMP is THROWS and the stated code is the
-\                        landing's: the frame keeps the text cells, the
-\                        FAULT- cells with them, and the hold depth :=
-\                        depth + 1;
-\   `finally` goes on    in the kernel, a frame that holds puts the text
-\                        and FAULT- cells back, TEXT-STAMP := the kept
+\   `finally` holds      in the kernel, at its body's throw landing: the hold
+\                        depth := depth + 1, and when TEXT-STAMP is THROWS
+\                        and the stated code is the landing's, the frame
+\                        keeps the text cells, the FAULT- cells with them;
+\   `finally` goes on    in the kernel, a frame that holds puts a kept text
+\                        and its FAULT- cells back, TEXT-STAMP := the kept
 \                        count, and the hold depth := depth - 1; then each
 \                        stamp equal to the kept count := THROWS + 1; a
 \                        PLACE-STAMP it does not move stays behind THROWS,

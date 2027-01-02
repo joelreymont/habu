@@ -840,8 +840,8 @@ $2CD0 constant FLOORREC-CELL
 \ and exits 102.
 \ A task's region starts it zero: src/lib/task.f copies only the cells it names.
 $2D48 constant FAULT-MARK-CELL
-\ FAULT-THROW-CELL: the throw a delivered memory fault or stack overflow began,
-\ 0 for no text pending.
+\ FAULT-THROW-CELL: the throw the last delivered memory fault or stack overflow
+\ began, negated once its text is written, 0 for none.
 $2D10 constant FAULT-THROW-CELL
 \ FAULT-ADDRESS-CELL: the address that fault read, wrote or jumped to.
 $2D18 constant FAULT-ADDRESS-CELL
@@ -851,7 +851,7 @@ $2D20 constant FAULT-AT-CELL
 $2D28 constant FAULT-OWNER-CELL
 \ READER-CATCH-CELL: the catch frame a text's reader runs the text in (src/lib/reason.f READER-RUN), 0 for none. A
 \ fault no catch inside it takes is the reader's to record, at the token it runs: the crash handler writes no
-\ record and zeroes the cell.
+\ record and zeroes the cell, or in an `hb --check --json` writes none of any fault and leaves the cell.
 $2D88 constant READER-CATCH-CELL
 \ DBASE-CELL: the first dictionary record's address, every engine thread's
 \ DBASE. An engine's boot stores it in the main DATA and src/lib/task.f copies
@@ -872,8 +872,7 @@ $2DD8 constant REJECTION-SENT-CELL
 \ the REJECTION copy that passed it, so a build's hb takes in its program's record before the space closes.
 $2DE0 constant REJECTION-CARRY-A-CELL
 $2DE8 constant REJECTION-CARRY-U-CELL
-\ REJECTION-ENDED-CELL: nonzero once REJECTION:END has begun ending the process on this thread, 2 when the
-\ record it ends on is a check's program's own, captured as prose. A region's own:
+\ REJECTION-ENDED-CELL: nonzero once REJECTION:END has begun ending the process on this thread. A region's own:
 \ the exit actions run on the thread whose `die` claims the exit, and another thread's `die` blocks.
 $2DF0 constant REJECTION-ENDED-CELL
 \ MAIN-STACK-TOP-CELL: the main thread's SP once an engine's boot has stored
@@ -1108,7 +1107,8 @@ $A000 constant S-IFLNK
 package REASON-ABI
 private
 \ HOLDS-CELL: the number of this task's `finally` and `c2-invoke` frames that
-\ hold a stated text while their cleanup runs; the kernel alone writes it.
+\ hold their body's throw, with any text it stated, while their cleanup runs; the
+\ kernel alone writes it.
 $27E0 constant HOLDS-CELL
 \ LEVELS-CELL: reason.f's text vector for each hold depth from 1, a
 \ nullable<VEC:vector<nullable<VEC:vector<u8>>>>; reason.f alone writes it.

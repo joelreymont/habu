@@ -1223,9 +1223,17 @@ named words, with one word that runs them in order.
   are the null device for the program. Without `--json` records go to standard
   error as prose. With it every line on the standard output the check was started
   with is one JSON object, whatever the program sets with `REJECTION:JSON!`,
-  `REJECTION:FD!` or `REJECTION:CAPTURE`, and standard error holds only what the
-  program writes there, a `die`'s text and the kernel's lines. A rejection or a
-  warning has `severity`, `code`
+  `REJECTION:FD!`, `REJECTION:QUIET!` or `REJECTION:CAPTURE`, and standard error
+  holds only what the program writes there, a `die`'s text and the kernel's lines.
+  A tool reads the lines so: every `error` line rejects the program but
+  `E-CHECK-STOPPED`, which as the warning `W-CHECK-ENDED` does says that what
+  follows was not checked. A subject with no `file` line was not read. A process
+  killed before its end checked nothing for sure. The errors of a run of the
+  program's own word or exit action have lines only when it ends by a throw or a
+  `die` with a status other than 0, and then all of them, those the program caught
+  too, but not one in a capture it turned off or left on at a `die`, which the load
+  drops too; `E-CHECK-REJECTED` at the step stands for those it made as prose. A
+  rejection or a warning has `severity`, `code`
   and `message`, and, where the record has them, its place (`file`, `line`,
   `column`, `byte_start`, `byte_end`, `token`, `source_line`, `label`), `notes`
   and `help`. `--json` also writes what the check reads, as it learns it, each a
@@ -1264,7 +1272,8 @@ named words, with one word that runs them in order.
   of its text. The load reads a framed file's text in place of the disk's, the
   program's own file included, and finds one no disk holds yet; of two frames of
   one file the first holds, and input that is no such frames is
-  `E-CHECK-FRAME`, status 65.
+  `E-CHECK-FRAME`, status 65. On Linux such a check ends with the process that
+  started it.
   The check reads on past a word it does not run, taking it to return as its type
   says, and after one runs none of the program's words and no exit action it
   added. A use of a name that a rejected declaration would
@@ -1281,7 +1290,8 @@ named words, with one word that runs them in order.
   end, status 0, or 70 when it rejected code, with `E-CHECK-REJECTED` counting
   its rejections; at any other throw, `die` or fault before any word was
   skipped, with the load's record and status, and for a `die`
-  or `bye` that leaves program text unread the warning `W-CHECK-ENDED` at the step
+  that leaves program text unread, or a throw of a status from 1 to 255 that does
+  and is no rejection of the check's, the warning `W-CHECK-ENDED` at the step
   that ended the process, since nothing after it is checked; or with `E-CHECK-STOPPED`, status
   70 when a definition was rejected before it, else 1, where only a run it did
   not make tells what follows: a word it does not run may define a name, unless it
@@ -1292,9 +1302,12 @@ named words, with one word that runs them in order.
   or not return; a source starts after one; the process ends after one; or a run
   entered acting code. Entering it in the program's last step is no stop while
   nothing was rejected, unless an input open there would end with cells on the
-  stack or inside an unclosed `(` comment, or a `;package` after it closes no
-  package open in its input. An exit action that enters acting code is skipped
-  there, the process ending with the status already decided. A program that
+  stack or inside an unclosed `(` comment, a `;package` after it closes no
+  package open in its input, or an error its run made may end the program: a
+  rejection, caught or not, or a throw that a `finally` or the like holds while
+  its cleanup runs. An exit action that enters acting code is skipped there, the
+  process ending with the status already decided, or is a stop when such an error
+  may end the program. A program that
   writes memory it does not own is outside what the check claims.
 - **`hb --root NAME=DIR` names a source root.** It is repeatable and comes
   with `--check` before any command line hb takes: `hb --root zen=../zen

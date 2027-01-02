@@ -108,8 +108,8 @@ WPROF:DATA-VA HOLDS-CELL + constant HOLDS-AT
 5 constant L-CLEANUP                 \ finally's cleanup xt
 6 constant L-BODY-CODE               \ finally's body's throw code
 7 constant L-COUNT                   \ the throw count when that code landed
-8 constant L-HELD-CODE               \ the code whose stated text it holds, 0 for none
-9 constant L-HELD-A                  \ that text's span and origin
+8 constant L-HELD-CODE               \ the code of the throw it holds, 0 for none
+9 constant L-HELD-A                  \ that throw's stated text, its origin 0 for none
 10 constant L-HELD-U
 11 constant L-HELD-ORIGIN
 
@@ -857,33 +857,35 @@ variable BUF-U
    0 I32,  0 I32,  OP-I64-LOAD ALIGN-64 HOLDS-AT MEM,  n I64,  OP-I64-ADD B,
    OP-I64-STORE ALIGN-64 HOLDS-AT MEM, ;
 
-\ At the body's throw landing: when the throw states or carries a text of its
-\ code (rejection.f NO-TEXT?'s rule), holds the text in locals and counts one
-\ more hold. No fault is delivered as a throw here, so unlike habu1.f
-\ BHOLD-TEXT it holds no FAULT- cells.
+\ At the body's throw landing: counts one more hold, and when the throw states or
+\ carries a text of its code (rejection.f NO-TEXT?'s rule), holds the text in
+\ locals. No fault is delivered as a throw here, so unlike habu1.f BHOLD-TEXT it
+\ holds no FAULT- cells.
 : HOLD-TEXT, ( -- )
+   L-BODY-CODE GET,  L-HELD-CODE SET,
+   1 HOLDS+,
    0 I32,  OP-I64-LOAD ALIGN-64 TEXT-CODE-AT MEM,  L-BODY-CODE GET,  OP-I64-EQ B,
    IF,
       0 I32,  OP-I64-LOAD ALIGN-64 TEXT-STAMP-AT MEM,  L-COUNT GET,  OP-I64-EQ B,
       IF,
-         L-BODY-CODE GET,  L-HELD-CODE SET,
          TEXT-A-AT L-HELD-A CELL>LOCAL,
          TEXT-U-AT L-HELD-U CELL>LOCAL,
          TEXT-ORIGIN-AT L-HELD-ORIGIN CELL>LOCAL,
-         1 HOLDS+,
       OP-END B,
    OP-END B, ;
 
-\ As the body's code goes on, puts a held text back with TEXT-STAMP the kept
-\ count and counts one hold fewer.
+\ As the body's code goes on, counts one hold fewer and puts a held text back with
+\ TEXT-STAMP the kept count.
 : GIVE-TEXT, ( -- )
    L-HELD-CODE GET,  0 I64,  OP-I64-NE B,  IF,
-      L-HELD-CODE TEXT-CODE-AT LOCAL>CELL,
-      L-HELD-A TEXT-A-AT LOCAL>CELL,
-      L-HELD-U TEXT-U-AT LOCAL>CELL,
-      L-HELD-ORIGIN TEXT-ORIGIN-AT LOCAL>CELL,
-      L-COUNT TEXT-STAMP-AT LOCAL>CELL,
       -1 HOLDS+,
+      L-HELD-ORIGIN GET,  0 I64,  OP-I64-NE B,  IF,
+         L-HELD-CODE TEXT-CODE-AT LOCAL>CELL,
+         L-HELD-A TEXT-A-AT LOCAL>CELL,
+         L-HELD-U TEXT-U-AT LOCAL>CELL,
+         L-HELD-ORIGIN TEXT-ORIGIN-AT LOCAL>CELL,
+         L-COUNT TEXT-STAMP-AT LOCAL>CELL,
+      OP-END B,
    OP-END B, ;
 
 \ finally ( body cleanup -- ): the body's throw code is stored again whether or

@@ -78,6 +78,7 @@ private
 EXPORT BOOT:data-base
 EXPORT BOOT:xt!
 EXPORT REASON:READER-RUN
+EXPORT REJECTION:HUSH+
 EXPORT CHECKER-RESOLVE:USED-ONLY?
 EXPORT CHECKER-RESOLVE:bare-scope-find
 
@@ -3104,10 +3105,9 @@ variable QUOT-HEAD   false QUOT-HEAD !
 \ before its name was judged is opened here, unless the name is rejected too.
 : NAME-OPEN? ( -- bool )
    PEND-CELL CELL@ 0<> if true exit then
-   REJECTION:QUIET@ {: was:n :}
-   -1 REJECTION:QUIET!
+   1 HUSH+
    [: s" " TOKEN$ REJECTION:NOT-A-NAME  0 DEF-START ;] catch {: rc:n :}
-   was REJECTION:QUIET!
+   -1 HUSH+
    rc 0= if true exit then
    rc EXIT-STATUS:REJECTED = if false exit then
    rc throw ;

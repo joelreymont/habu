@@ -33,7 +33,8 @@
 \    whose REASON:TEXT$ at the catch answers its kind, address and word.
 \ A throw of case 1, 5 or 6 whose catch frame READER-CATCH-CELL holds writes no
 \ record: src/lib/reason.f READER-RUN, which made that frame, writes it at the
-\ running token, where no signal handler can read the source.
+\ running token, where no signal handler can read the source. Under
+\ `--check --json` no throw made while a text is read writes one.
 \ The dump, which every other signal takes too, a real illegal instruction
 \ included, writes sig, x0..x28 and fp/lr/sp/pc as hex lines to stderr, and
 \ the process dies by the signal itself (C-CRASH-RERAISE).
@@ -295,13 +296,15 @@ private
 
 \ With x24 = DATA and the catch frame of its thread the text reader's, the
 \ record goes nowhere and READER-CATCH-CELL is zeroed, which has the reader
-\ write it. Clobbers x12 and x13.
+\ write it. In a check that writes JSON it goes nowhere whichever frame it is,
+\ as the reader writes what reaches it. Clobbers x12 and x13.
 : READER-SINK, ( -- )
-   LBL {: kept:label :}
+   LBL LBL {: none:label kept:label :}
    12 24 READER-CATCH-CELL LDR,  12 kept CBZ,
+   13 DATA-VA REJECTION-OUT-CELL + LIT64,  13 13 0 LDR,  13 none CBNZ,
    13 24 HND-CELL LDR,  12 13 CMP,  C-NE kept BCOND,
    12 0 MOVZ,  12 24 READER-CATCH-CELL STR,
-   17 17 1 ANDI,
+   none LBL,  17 17 1 ANDI,
    kept LBL, ;
 
 \ FLUSH, when fewer than n bytes of the frame are free. Clobbers x12, x13.

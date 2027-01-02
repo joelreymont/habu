@@ -3541,21 +3541,23 @@ private
 : GIVE-CELL ( n n -- ) {: cell:n at:n :}
    12 SP at LDR,  12 XREG-RBASE cell STR, ;
 
+\ The held text's origin among HELD-EACH's slots, which start at off.
+: HELD-ORIGIN ( n -- n ) 16 + ;
+
 \ At the body's throw landing, code x9 and the frame's held slots at SP+off,
-\ CODE then HELD-EACH's: when the throw states or carries a text of x9
-\ (rejection.f NO-TEXT?'s rule), keeps the cells there and counts one more
-\ hold, else zeroes the held CODE. It writes x10, x12.
+\ CODE then HELD-EACH's: counts one more hold with the code in CODE, or none for
+\ a halt's 0, and when the throw states or carries a text of x9 (rejection.f
+\ NO-TEXT?'s rule) keeps the cells there, else zeroes the held origin. It writes
+\ x10, x12.
 : BHOLD-TEXT ( n -- ) {: off:n :}
-   LBL LBL {: none:label done:label :}
-   10 XREG-RBASE REASON-ABI:CODE-OFF LDR,  10 9 CMP,  C-NE none BCOND,
-   9 none CBZ,
-   10 XREG-RBASE TEXT-STAMP-CELL LDR,  12 XREG-RBASE THROWS-CELL LDR,
-   10 12 CMP,  C-NE none BCOND,
-   9 SP off STR,
-   off 8 + [: HOLD-CELL ;] HELD-EACH
+   LBL {: done:label :}
+   9 SP off STR,  9 done CBZ,
    10 XREG-RBASE HOLDS-CELL LDR,  10 10 1 ADDI,  10 XREG-RBASE HOLDS-CELL STR,
-   done B,
-   none LBL,  31 SP off STR,
+   31 SP off 8 + HELD-ORIGIN STR,
+   10 XREG-RBASE REASON-ABI:CODE-OFF LDR,  10 9 CMP,  C-NE done BCOND,
+   10 XREG-RBASE TEXT-STAMP-CELL LDR,  12 XREG-RBASE THROWS-CELL LDR,
+   10 12 CMP,  C-NE done BCOND,
+   off 8 + [: HOLD-CELL ;] HELD-EACH
    done LBL, ;
 
 \ The body's catch, holding its throw's text at SP+off (BHOLD-TEXT); the
@@ -3563,16 +3565,18 @@ private
 : BCATCH-HOLDING ( n -- )
    BCATCH-RUN  BHOLD-TEXT  CATCH-PUSH LABEL@ LBL, ;
 
-\ With a nonzero code x9 going on and a text held at SP+off, puts the cells back
-\ with TEXT-STAMP the kept count x11 and counts one hold fewer. Its caller tests
-\ x9: a halt goes on with code 0 from a frame that holds nothing. It writes x12.
+\ With a nonzero code x9 going on and a hold at SP+off, counts one hold fewer
+\ and puts a held text's cells back with TEXT-STAMP the kept count x11. Its caller
+\ tests x9: a halt goes on with code 0 from a frame that holds nothing. It writes
+\ x12.
 : BGIVE-TEXT ( n -- ) {: off:n :}
    LBL {: done:label :}
    12 SP off LDR,  12 done CBZ,
-   12 XREG-RBASE REASON-ABI:CODE-OFF STR,
+   12 XREG-RBASE HOLDS-CELL LDR,  12 12 1 SUBI,  12 XREG-RBASE HOLDS-CELL STR,
+   12 SP off 8 + HELD-ORIGIN LDR,  12 done CBZ,
+   12 SP off LDR,  12 XREG-RBASE REASON-ABI:CODE-OFF STR,
    off 8 + [: GIVE-CELL ;] HELD-EACH
    11 XREG-RBASE TEXT-STAMP-CELL STR,
-   12 XREG-RBASE HOLDS-CELL LDR,  12 12 1 SUBI,  12 XREG-RBASE HOLDS-CELL STR,
    done LBL, ;
 
 \ Counts a new throw for the code to go on and moves to it each stamp that is x11,

@@ -1141,7 +1141,8 @@ ENUM line DERIVE eq record fact use ;ENUM
    RUN-JSON  1 110 JSON-GIVES  0 s" /run-fault.f" 2 32 PLACED
    s" run-deep.f" S\" : DEEP ( -- n ) recurse 1 + ;\nDEEP drop\n" s" E-STACK-BOUNDS" s" run-deep.f:2:1" 102
    s" help: give a recursion an exit, or keep fewer values on the stack" PLACED-RUN
-   RUN-JSON  1 102 JSON-GIVES  0 s" /run-deep.f" 2 30 PLACED ;
+   \ `drop` is left.
+   RUN-JSON  2 102 JSON-GIVES  0 s" /run-deep.f" 2 30 PLACED  1 102 2 30 ENDED-AT ;
 
 \ The test's root as the check names it, canonical: the first fact is the file of
 \ the program, which lies right under the root.
@@ -1358,6 +1359,206 @@ create PRIMS 131072 allot
 : NUM+ ( JSON:value str n -- ) {: v k:str c:n :}
    c GE-SRC-C  v k JSON:GET JSON:>N GE-SRC-U+ ;
 
+\ Adds a record's code; a line that is no JSON object throws here.
+: CODE+ ( str -- ) {: line:str :}
+   line JSON:PARSE {: v :}
+   v JSON:OBJECT? REQUIRE
+   line LINE-KIND LINE-RECORD LINE-EQ 0= if exit then
+   32 GE-SRC-C  v s" code" JSON:GET [: GE-SRC+ ;] JSON:WITH-STRING ;
+
+: CODES$ ( -- str )
+   GE-SRC-RESET
+   GT-OUT$ {: out:str :}
+   0 begin out 10 rot STR:SPLIT-NEXT {: line:str next:n more:bool :}
+      line STR:LEN 0<> if line CODE+ then
+   next more 0= until drop
+   GE-SRC-BUF GE-SRC-U @ >str ;
+
+\ Checks text after BAD, which a rejection leaves, MINE, which one of its own
+\ with the same status leaves, CATCHES, which catches BAD's, and FAULTS: the
+\ run's status and its records in order.
+: CATCH-GIVES ( str n str -- ) {: text:str rc:n want:str :}
+   s" catches.f" PROG-BUF GT-PATH PROG-U !
+   s" catches.f" S\" : BAD ( -- ) s\" : X ( -- n ) nope ;\" evaluate-closed ;\n: MINE ( -- ) s\" E-MINE\" REJECTION:OPEN 70 REJECTION:STOP ;\n: CATCHES ( -- ) [: BAD ;] catch drop ;\n: FAULTS ( -- ) NULL-PTR c@ drop ;\n" text WRITE-LED
+   RUN-JSON  rc PROG$ GE-EXPECT-RC
+   CODES$ {: got:str :}
+   got want STR:= 0= if got GE-FAIL then ;
+
+\ A run that returns has told none of its records; one that fails tells all of
+\ them, those the program had caught before too, in order.
+: CAUGHTS ( -- )
+   s\" CATCHES\n" 0 s" " CATCH-GIVES
+   s\" : T ( -- ) CATCHES BAD ;\nT\n" 70 s"  E-UNDEFINED E-UNDEFINED E-CHECK-REJECTED" CATCH-GIVES
+   s\" : T ( -- ) CATCHES s\" E-THREE\" REJECTION:OPEN 3 REJECTION:STOP ;\nT\n" 3 s"  E-UNDEFINED E-THREE" CATCH-GIVES
+   s\" : T ( -- ) ['] BAD catch ['] MINE catch drop throw ;\nT\n" 70 s"  E-UNDEFINED E-MINE E-CHECK-REJECTED" CATCH-GIVES
+   s\" : T ( -- ) [: BAD ;] [: ['] MINE catch drop ;] finally ;\nT\n" 70
+   s"  E-UNDEFINED E-MINE E-CHECK-REJECTED" CATCH-GIVES
+   \ A run that returns in one that fails, and one that fails in one that
+   \ returns, of a text and of a file.
+   s\" : T ( -- ) ['] MINE catch drop s\" CATCHES\" evaluate-closed BAD ;\nT\n" 70
+   s"  E-MINE E-UNDEFINED E-CHECK-REJECTED" CATCH-GIVES
+   s\" : T ( -- ) CATCHES BAD ;\n: U ( -- ) [: s\" T\" evaluate-closed ;] catch drop ;\nU\n" 0 s" " CATCH-GIVES
+   s" caught-bad.f" S\" CATCHES\nMINE\n" WRITE
+   s\" : T ( -- ) s\" caught-bad.f\" included ;\nT\n" 70 s"  E-MINE E-CHECK-REJECTED" CATCH-GIVES
+   s\" : T ( -- ) [: s\" caught-bad.f\" included ;] catch drop ;\nT\n" 0 s" " CATCH-GIVES
+   \ A probe the program calls, and words of its own the loader and the
+   \ compiler call.
+   s\" s\" X ( n -- str ) \" CHECK! drop\n" 0 s" " CATCH-GIVES
+   s" caught-dep.f" S\" : DEP ( -- ) ;\n" WRITE
+   s\" : MYREAD ( str -- str ) ['] FAULTS catch drop SOURCE-ROOT:READ-OS ;\n' SOURCE-ROOT:CANON-OS ' MYREAD SOURCE-INPUT:USE\ninclude caught-dep.f\n" 0 s" " CATCH-GIVES
+   s\" : R ( -- ) ['] FAULTS catch drop ; immediate\n: T ( -- ) R ;\n" 0 s" " CATCH-GIVES
+   \ A warning waits for nothing.
+   s\" : T ( -- ) CATCHES s\" defer D ( -- n ) : W [: D ;] catch ;\" evaluate-closed ;\nT\n" 0
+   s"  W-EFFECT-NOT-RECORDED" CATCH-GIVES ;
+
+\ A fault has one record once it leaves the code that could catch it.
+: FAULTS-LEAVE ( -- )
+   s\" : T ( -- ) ['] FAULTS catch drop ;\nT\n" 0 s" " CATCH-GIVES
+   s\" : T ( -- ) ['] FAULTS catch CATCHES throw ;\nT\n" 110 s"  E-UNDEFINED E-MEMORY-FAULT" CATCH-GIVES
+   1 RECORD s" notes" JSON:GET s" in" s" FAULTS" JSON:MEMBER= REQUIRE
+   s\" : T ( -- ) REJECTION:CAPTURE FAULTS ;\nT\n" 110 s"  E-MEMORY-FAULT" CATCH-GIVES
+   s\" : T ( -- ) false REJECTION:JSON! REJECTION:CAPTURE 1 REJECTION:QUIET! FAULTS ;\nT\n" 110
+   s"  E-MEMORY-FAULT" CATCH-GIVES
+   \ Under a nearer catch the record stands at the running step.
+   s\" : T ( -- ) [: FAULTS ;] [: ;] finally ;\nT\n" 110 s"  E-MEMORY-FAULT" CATCH-GIVES
+   0 s" label" s" this faulted" HOLDS  0 s" token" s" T" HOLDS
+   \ Two faults, the first thrown on: its address and word are the second's.
+   s\" : DEEPER ( -- ) NULL-PTR 8 + c@ drop ;\n: T ( -- ) ['] FAULTS catch ['] DEEPER catch drop throw ;\nT\n" 110
+   s"  E-MEMORY-FAULT" CATCH-GIVES
+   0 RECORD s" notes" JSON:FIND MATCH option none OF ENDOF some OF drop PROG$ GE-FAIL ENDOF ;MATCH
+   \ One whose text the program read, and one the text's own reader took first.
+   s\" require src/lib/reason.f\n: T ( -- ) ['] FAULTS catch dup REASON:TEXT$ drop CATCHES throw ;\nT\n" 110
+   s"  E-UNDEFINED E-MEMORY-FAULT" CATCH-GIVES
+   1 s" message" s" , in FAULTS" HOLDS
+   s\" : T ( -- ) s\" FAULTS\" evaluate-closed ;\nT\n" 110 s"  E-MEMORY-FAULT" CATCH-GIVES
+   s\" require src/lib/reason.f\n: T ( -- ) ['] FAULTS catch {: e:n :} e REASON:TEXT$ e REASON:THROW ;\nT\n" 110
+   s"  E-MEMORY-FAULT" CATCH-GIVES
+   \ A run that returned took its record of the fault with it.
+   s\" require src/lib/reason.f\nvariable E\n: IN ( -- ) [: s\" FAULTS\" evaluate-closed ;] catch E ! ;\n: T ( -- ) s\" IN\" evaluate-closed s\" lost\" E @ REASON:THROW ;\nT\n" 110
+   s"  E-MEMORY-FAULT" CATCH-GIVES
+   s\" require src/lib/reason.f\n: T ( -- ) ['] FAULTS catch {: e:n :} e REASON:TEXT$ e REASON:THROW ;\n: U ( -- ) s\" T\" evaluate-closed ;\nU\n" 110
+   s"  E-MEMORY-FAULT" CATCH-GIVES
+   \ The program's own throw of the code is no fault.
+   s\" : T ( -- ) ['] FAULTS catch drop 110 throw ;\nT\n" 110 s" " CATCH-GIVES ;
+
+\ A run the process ends in: by the program, or by the check.
+: ENDS-IN-RUN ( -- )
+   s\" : T ( -- ) CATCHES s\" \" 0 die ;\nT\n: LATER ( -- ) ;\n" 0 s"  W-CHECK-ENDED" CATCH-GIVES
+   s\" : T ( -- ) CATCHES s\" \" 1 die ;\nT\n: LATER ( -- ) ;\n" 1 s"  E-UNDEFINED W-CHECK-ENDED" CATCH-GIVES
+   s\" : T ( -- ) CATCHES s\" E-LAST\" REJECTION:OPEN 70 REJECTION:END ;\nT\n" 70
+   s"  E-UNDEFINED E-LAST" CATCH-GIVES
+   s\" : RUNQ ( [ -- ] -- ) execute ;\n: T ( -- ) CATCHES [: 0 0 kill drop ;] RUNQ ;\nT\n: LATER ( -- ) ;\n" 1
+   s"  E-CHECK-STOPPED" CATCH-GIVES
+   s\" : RUNQ ( [ -- ] -- ) execute ;\n: T ( -- ) ['] FAULTS catch drop [: 0 0 kill drop ;] RUNQ ;\nT\n" 0 s" " CATCH-GIVES
+   s\" : T ( -- ) [: BAD ;] [: 0 0 kill drop ;] finally ;\nT\n: LATER ( -- ) ;\n" 1
+   s"  E-CHECK-STOPPED" CATCH-GIVES
+   \ In the last step an error the load may still end on stops the check.
+   s\" : PARSE ( -- ) depth 0 >= if s\" E-ARG\" REJECTION:OPEN 64 REJECTION:STOP then ;\n: CLEAN ( -- ) 0 0 kill drop ;\n: T ( -- ) ['] PARSE ['] CLEAN finally ;\nT\n" 1
+   s"  E-CHECK-STOPPED" CATCH-GIVES
+   0 s" message" s" whose errors may end the program" HOLDS
+   s\" : T ( -- ) [: FAULTS ;] [: 0 0 kill drop ;] finally ;\nT\n" 1 s"  E-CHECK-STOPPED" CATCH-GIVES
+   s\" : F ( -- ) depth 0 >= if -4000 throw then ;\n: T ( -- ) ['] F [: 0 0 kill drop ;] finally ;\nT\n" 1
+   s"  E-CHECK-STOPPED" CATCH-GIVES
+   s\" : F ( -- ) depth 0 >= if -4000 throw then ;\n: T ( -- ) ['] F catch drop [: ;] [: 0 0 kill drop ;] finally ;\nT\n" 0
+   s" " CATCH-GIVES ;
+
+\ An exit action runs as a word of the program's does.
+: EXITS-RUN ( -- )
+   s\" require src/lib/at-exit.f\n: X ( -- ) ['] MINE catch drop ;\n' X AT-EXIT:ADD\n" 0 s" " CATCH-GIVES
+   s\" require src/lib/at-exit.f\n: X ( -- ) ['] MINE catch drop MINE ;\n' X AT-EXIT:ADD\n" 70 s"  E-MINE E-MINE" CATCH-GIVES
+   s\" require src/lib/at-exit.f\n: X ( -- ) ['] MINE catch drop s\" \" 5 die ;\n' X AT-EXIT:ADD\n" 5 s"  E-MINE" CATCH-GIVES
+   s\" require src/lib/at-exit.f\n' FAULTS AT-EXIT:ADD\n" 110 s"  E-MEMORY-FAULT" CATCH-GIVES
+   \ One after another: the first catches, the second fails.
+   s\" require src/lib/at-exit.f\n: X ( -- ) ['] MINE catch drop ;\n' MINE AT-EXIT:ADD\n' X AT-EXIT:ADD\n" 70 s"  E-MINE" CATCH-GIVES
+   \ After a run that caught one and ended the process, the program's word or an
+   \ exit action.
+   s\" require src/lib/at-exit.f\n' MINE AT-EXIT:ADD\n: T ( -- ) ['] MINE catch drop s\" \" 0 die ;\nT\n" 70 s"  E-MINE" CATCH-GIVES
+   s\" require src/lib/at-exit.f\n: X ( -- ) ['] MINE catch drop s\" \" 0 die ;\n' FAULTS AT-EXIT:ADD\n' X AT-EXIT:ADD\n" 110 s"  E-MEMORY-FAULT" CATCH-GIVES
+   s\" require src/lib/at-exit.f\n: X ( -- ) false REJECTION:JSON! REJECTION:CAPTURE ['] MINE catch drop REJECTION:RELEASE s\" \" 5 die ;\n' X AT-EXIT:ADD\n" 5
+   s"  E-CHECK-REJECTED" CATCH-GIVES
+   s\" require src/lib/at-exit.f\n: X ( -- ) ['] MINE [: 0 0 kill drop ;] finally ;\n' X AT-EXIT:ADD\n" 1
+   s"  E-CHECK-STOPPED" CATCH-GIVES
+   0 s" message" s" the check ends at an exit action" HOLDS
+   s\" require src/lib/at-exit.f\n: X ( -- ) 0 0 kill drop ;\n' X AT-EXIT:ADD\n: T ( -- ) [: FAULTS ;] [: s\" \" 3 die ;] finally ;\nT\n" 3
+   s" " CATCH-GIVES ;
+
+\ What a capture of the program's holds, in the form it chose.
+: CAPTURES ( -- )
+   s\" : T ( -- ) REJECTION:CAPTURE CATCHES REJECTION:BUFFER-OFF MINE ;\nT\n" 70 s"  E-MINE E-CHECK-REJECTED" CATCH-GIVES
+   s\" : T ( -- ) REJECTION:CAPTURE CATCHES REJECTION:RELEASE ;\nT\n" 0 s" " CATCH-GIVES
+   s\" : T ( -- ) CATCHES REJECTION:CAPTURE ['] MINE catch drop REJECTION:RELEASE s\" \" 3 die ;\nT\n" 3
+   s"  E-UNDEFINED E-MINE" CATCH-GIVES
+   s\" : T ( -- ) false REJECTION:JSON! REJECTION:CAPTURE CATCHES REJECTION:RELEASE ;\nT\n" 0 s" " CATCH-GIVES
+   GT-ERR$ s" error[E-UNDEFINED]" STR:STARTS-WITH? REQUIRE
+   s\" : T ( -- ) false REJECTION:JSON! REJECTION:CAPTURE CATCHES true REJECTION:JSON! ['] MINE catch drop REJECTION:RELEASE BAD ;\nT\n" 70
+   s"  E-MINE E-UNDEFINED E-CHECK-REJECTED E-CHECK-REJECTED" CATCH-GIVES
+   GT-ERR$ s" error[E-UNDEFINED]" STR:STARTS-WITH? REQUIRE
+   GT-ERR$ s" {" STR:CONTAINS? 0= REQUIRE
+   s\" : T ( -- ) false REJECTION:JSON! REJECTION:CAPTURE CATCHES REJECTION:RELEASE s\" \" 3 die ;\nT\n" 3
+   s"  E-CHECK-REJECTED" CATCH-GIVES
+   \ One a declaration or a load makes inside the run.
+   s\" : T ( -- ) false REJECTION:JSON! REJECTION:CAPTURE [: s\" DEFTYPE zz nosuch\" evaluate-closed ;] catch drop REJECTION:RELEASE s\" \" 3 die ;\nT\n" 3
+   s"  E-CHECK-REJECTED" CATCH-GIVES
+   s" prose-bad.f" S\" : Q ( -- n ) nope ;\n" WRITE
+   s\" : T ( -- ) false REJECTION:JSON! REJECTION:CAPTURE [: s\" require prose-bad.f\" evaluate-closed ;] catch drop REJECTION:RELEASE s\" \" 3 die ;\nT\n" 3
+   s"  E-CHECK-REJECTED" CATCH-GIVES
+   \ A later run answers for none of what one that returned left.
+   s\" : U ( -- ) false REJECTION:JSON! REJECTION:CAPTURE CATCHES ;\n: T ( -- ) 3 throw ;\nU\nT\n" 3 s" " CATCH-GIVES
+   \ A line of a prose record that starts as JSON does is none, and a record has
+   \ the form it was opened in.
+   s\" : T ( -- ) false REJECTION:JSON! REJECTION:CAPTURE s\" E-MINE\" REJECTION:OPEN S\\\" x\\n{ y\" REJECTION:EMIT-STR 70 REJECTION:STOP ;\nT\n" 70
+   s"  E-CHECK-REJECTED E-CHECK-REJECTED" CATCH-GIVES
+   GT-ERR$ S\" x\n{ y\n" STR:CONTAINS? REQUIRE
+   s\" : T ( -- ) false REJECTION:JSON! REJECTION:CAPTURE s\" E-MINE\" REJECTION:OPEN REJECTION:BUFFER-OFF true REJECTION:JSON! 3 REJECTION:STOP ;\nT\n" 3
+   s"  E-CHECK-REJECTED" CATCH-GIVES
+   \ One the program left on is sent as a throw ends the load, and not by a `die`.
+   s\" : T ( -- ) REJECTION:CAPTURE CATCHES 3 throw ;\nT\n" 3 s"  E-UNDEFINED" CATCH-GIVES
+   s\" : T ( -- ) REJECTION:CAPTURE CATCHES s\" \" 3 die ;\nT\n" 3 s" " CATCH-GIVES
+   \ The load ends on a rejection the program made prose.
+   s\" : T ( -- ) CATCHES false REJECTION:JSON! REJECTION:CAPTURE MINE ;\nT\n" 70
+   s"  E-UNDEFINED E-CHECK-REJECTED E-CHECK-REJECTED" CATCH-GIVES
+   1 s" message" s" it made as prose" HOLDS  1 s" token" s" T" HOLDS
+   GT-ERR$ s" error[E-MINE]" STR:CONTAINS? REQUIRE ;
+
+\ A rejection is the check's whatever the program's quiet scope says.
+: QUIETS ( -- )
+   s" quiet-def.f" S\" 1 REJECTION:QUIET!\n: A ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" quiet-def.f:2:16" 70 CHECKS
+   s\" 1 REJECTION:QUIET!\n: A ( -- n ) 1 2 ;\n" 70 s"  E-MISMATCH E-CHECK-REJECTED" CATCH-GIVES
+   s\" : T ( -- ) 1 REJECTION:QUIET! CATCHES 0 REJECTION:QUIET! ;\nT\n" 0 s" " CATCH-GIVES
+   s\" : T ( -- ) 1 REJECTION:QUIET! s\" : X ( -- n ) 1 2 ;\" evaluate-closed ;\nT\n" 70
+   s"  E-MISMATCH E-CHECK-REJECTED" CATCH-GIVES
+   s\" : T ( -- ) 1 REJECTION:QUIET! s\" E-LAST\" REJECTION:OPEN 70 REJECTION:END ;\nT\n" 70 s"  E-LAST" CATCH-GIVES
+   \ Nor what it says in a step after one that did not run.
+   s\" 1 REJECTION:QUIET!\n0 0 kill drop\nparses: NOPE 1\n" 1 s"  E-CHECK-STOPPED" CATCH-GIVES
+   \ A scope of the engine's drops what it holds.
+   s\" : T ( -- ) s\" X ( n -- str ) \" CHECK-QUIET-CANDIDATE! drop MINE ;\nT\n" 70 s"  E-MINE E-CHECK-REJECTED" CATCH-GIVES
+   \ The program reads the count it set.
+   s\" 1 REJECTION:QUIET!\n: T ( -- ) REJECTION:QUIET@ 1 <> if 0 REJECTION:QUIET! MINE then ;\nT\n" 0 s" " CATCH-GIVES ;
+
+\ A throw of a status ends the program as a `die` does.
+: THROWS-STATUS ( -- )
+   s" status.f" S\" : T ( -- ) 5 throw ;\nT\n: LATER ( -- n ) 1 2 ;\n" PROGRAM
+   RUN-JSON  1 5 JSON-GIVES  0 5 2 21 ENDED-AT
+   s" --check" RUN  5 PROG$ GE-EXPECT-RC
+   s" warning[W-CHECK-ENDED]: the program ends itself here with status 5" PROG$ GE-EXPECT-ERR-HAS
+   s\" : T ( -- ) 5 throw ;\nT\n" 5 s" " CATCH-GIVES
+   s\" s\" 5 throw : Z ( -- ) ;\" evaluate\n: LATER ( -- ) ;\n" 5 s"  W-CHECK-ENDED" CATCH-GIVES
+   s\" s\" 5 throw\" evaluate\n: LATER ( -- ) ;\n" 5 s"  W-CHECK-ENDED" CATCH-GIVES
+   s\" : R ( -- ) 5 throw ; immediate\n: T ( -- ) R ;\n" 5 s"  W-CHECK-ENDED" CATCH-GIVES
+   s\" : A ( -- n ) 1 2 ;\n5 throw\n: LATER ( -- ) ;\n" 70
+   s"  E-MISMATCH W-CHECK-ENDED E-CHECK-REJECTED" CATCH-GIVES
+   s\" : T ( -- ) [: 5 throw ;] catch drop ;\nT\n: LATER ( -- ) ;\n" 0 s" " CATCH-GIVES
+   \ A rejection the load throws with a status of its own has its record; the
+   \ program's own throw of one ends the program.
+   s\" require /\n: LATER ( -- ) ;\n" 70 s"  E-UNREADABLE-SOURCE E-CHECK-REJECTED" CATCH-GIVES
+   s\" : T ( -- ) s\" E-THREE\" REJECTION:OPEN 3 REJECTION:STOP ;\nT\n: LATER ( -- ) ;\n" 3
+   s"  E-THREE W-CHECK-ENDED" CATCH-GIVES
+   s\" : T ( -- ) 70 throw ;\nT\n: LATER ( -- ) ;\n" 70 s"  W-CHECK-ENDED" CATCH-GIVES
+   s\" BAD\n: LATER ( -- ) ;\n" 70 s"  E-UNDEFINED E-CHECK-REJECTED" CATCH-GIVES
+   s\" FAULTS\n: LATER ( -- ) ;\n" 110 s"  E-MEMORY-FAULT W-CHECK-ENDED" CATCH-GIVES
+   s\" : T ( -- ) ['] FAULTS catch drop 110 throw ;\nT\n: LATER ( -- ) ;\n" 110 s"  W-CHECK-ENDED" CATCH-GIVES ;
+
 \ The bytes at..end of prims.f are the name of the primitive a use's target is.
 : PRIM-AT ( str n n -- ) {: name:str at:n end:n :}
    end PRIMS-U @ <= REQUIRE
@@ -1554,6 +1755,7 @@ public
    UNKNOWN ENDINGS
    RUN-RECORDS LISTEDS POLICIES OWNED PROBED COUNTS INHERITED
    JSONS JSON-TEXTS JSON-HOLDS ENDS-ITSELF PLACED-RUNS STARTER-KILLED
+   CAUGHTS FAULTS-LEAVE ENDS-IN-RUN EXITS-RUN CAPTURES QUIETS THROWS-STATUS
    JSON-STDIN READ-FACTS KIND-FACTS REJECTED-FACTS MUTED-FACTS
    TAKEN-BACK TEXT-FACTS OPEN-RECORD EFFECT-FACTS STEP-FACTS FRAMED-FACTS
    PRIMS-READ KIND-USES DEFINER-USES REJECTED-USES WAITING-USES FRAMED-USES

@@ -139,6 +139,9 @@
 \   E-UNDEFINED; what a word that parses its own input reads rejected; or a
 \   check's stop at a word it cannot run not published there as a warning
 \   ............................................................... top-level
+\ - a rejection or a fault a word's run catches before it returns or is stopped
+\   published, or saying the document rejected; or one of a run that fails, or
+\   the one the check makes after it, not published ........... top-level-caught
 \ - a top-level word given a cell its effect does not take not published at
 \   it, or one whose dependency, open and unsaved, declares the effect judged
 \   by the text on disk ..................................... top-level-effect
@@ -1055,21 +1058,10 @@ variable OPEN-N
    m p TELL
    m code w IGNORED-WHY ;
 
-\ The line about the check of the document at PATH, these words after its URI,
-\ then the prose of the test's own check, ended by LF.
+\ The line about the check of the document at PATH, these words after its URI.
 : SAID ( str str -- )
    {: p:str w:str :}
-   s" lsp: " WANT+ p URI-OF WANT+ s" : " WANT+ w WANT+ s\" \n" WANT+
-   LSP-CHECK:VERIFY-LOG$ {: log:str :}
-   log STR:LEN 0= if exit then
-   log WANT+
-   log STR:DATA log STR:LEN + 1- c@ 10 <> if s\" \n" WANT+ then ;
-
-\ The lines about a check that completed with this verdict: none unless the
-\ test's own check wrote prose.
-: COMPLETED ( str str -- )
-   LSP-CHECK:VERIFY-LOG$ STR:LEN 0= if drop drop exit then
-   SAID ;
+   s" lsp: " WANT+ p URI-OF WANT+ s" : " WANT+ w WANT+ s\" \n" WANT+ ;
 
 \ ---- the check gate ------------------------------------------------------------
 
@@ -1692,8 +1684,8 @@ TYPED-VARIABLE GATE-W fd                 \ the test's end of the gate's FIFO
 variable PACKET-NEXT                     \ where the check's next packet starts
 
 \ The test's own check of the text as the file at PATH, with the documents open
-\ that OPEN gives, whose packets and prose the server's check of them must
-\ publish and write, given the time the server gives the same check.
+\ that OPEN gives, whose packets the server's check of them must
+\ publish, given the time the server gives the same check.
 : CHECKS-WITH ( str str [ [ str str -- ] -- ] -- )
    0 PACKET-NEXT !
    LSP-CHECK:CHECK-MS >MS true LSP-CHECK:VERIFY-BYTES MATCH LSP-CHECK:verdict
@@ -2091,7 +2083,6 @@ variable PUB-COUNT
 : F-LISTED ( str n -- )
    {: p:str v:n :}
    TEXT-F p CHECKS
-   p s" rejected" COMPLETED
    p v EXPECT 0 15 0 19 1 s" E-MISMATCH" DIAG+ PUBLISHES ;
 
 : F-OPENED ( -- )
@@ -2112,7 +2103,6 @@ variable PUB-COUNT
    A-PATH TEXT-U 2 CHANGES
    SAY
    TEXT-U A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 2 EXPECT
    0 21 0 25 1 s" E-UNDEFINED" DIAG+
    2 19 2 26 1 s" E-INPUT-UNDERFLOW" DIAG+
@@ -2126,7 +2116,6 @@ variable PUB-COUNT
    A-PATH s\" ( v4 )\n: S ( n -- n ) drop ;" 4 CHANGES
    SAY
    s\" ( v4 )\n: S ( n -- n ) drop ;" A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 4 EXPECT 1 15 1 19 1 s" E-MISMATCH" DIAG+ PUBLISHES ;
 
 : TEXT-X ( -- str )  s" : X ( n -- zz ) NOPE ;" ;
@@ -2136,7 +2125,6 @@ variable PUB-COUNT
    A-PATH TEXT-X 2 CHANGES
    SAY
    TEXT-X A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 2 EXPECT 0 16 0 20 1 s" E-UNDEFINED" DIAG+ PUBLISHES ;
 
 \ A TRUSTED: body's tokens are refused as a `:` body's are.
@@ -2147,7 +2135,6 @@ variable PUB-COUNT
    A-PATH TEXT-TRUSTED 2 CHANGES
    SAY
    TEXT-TRUSTED A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 2 EXPECT 0 18 0 22 1 s" E-UNDEFINED" DIAG+ PUBLISHES ;
 
 : REQUIRES-FMT ( -- str )  s\" require src/lib/fmt.f\n: G ( n -- ) FMT:SB-U ;\n" ;
@@ -2159,12 +2146,10 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    REQUIRES-FMT A-PATH CHECKS
-   A-PATH s" verified" COMPLETED
    A-PATH 1 EXPECT PUBLISHES
    A-PATH UNDERFLOWS-FMT 2 CHANGES
    SAY
    UNDERFLOWS-FMT A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 2 EXPECT 1 11 1 19 1 s" E-INPUT-UNDERFLOW" DIAG+ PUBLISHES ;
 
 : CLOSE-TURNS ( -- )
@@ -2194,7 +2179,6 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    TEXT-H A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 0 22 0 26 1 s" E-MISMATCH" DIAG+ PUBLISHES ;
 
 : BIG-PATH ( -- str )  s" big.f" FIXTURE ;
@@ -2212,7 +2196,6 @@ variable PUB-COUNT
    BIG-PATH TXT$ 1 OPENS
    SAY
    TXT$ BIG-PATH CHECKS
-   BIG-PATH s" rejected" COMPLETED
    BIG-PATH 1 EXPECT BIG-LINES 15 BIG-LINES 19 1 s" E-MISMATCH" DIAG+ PUBLISHES ;
 
 : S-PATH ( -- str )  s" s.f" FIXTURE ;
@@ -2231,16 +2214,14 @@ variable PUB-COUNT
 \ The path the packets name dep.f by: its canonical one.
 : DEP-CANON ( -- str )  DEP-PATH SOURCE-ROOT:CANONICAL drop ;
 
-: LISTED ( str str n str -- )
-   {: t:str p:str v:n w:str :}
+: LISTED ( str str n -- )
+   {: t:str p:str v:n :}
    t p CHECKS
-   p w COMPLETED
    p v EXPECT PUBLISHES ;
 
-: BATCH-LISTED ( str str n str -- )
-   {: t:str p:str v:n w:str :}
+: BATCH-LISTED ( str str n -- )
+   {: t:str p:str v:n :}
    t p CHECKS
-   p w COMPLETED
    p v EXPECT PUBLISHES-ANY ;
 
 \ The list at PATH, with this version or none for -1, holding the broken D's
@@ -2259,22 +2240,20 @@ variable PUB-COUNT
    S-PATH TEXT-S 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-S S-PATH 1 s" rejected" LISTED
+   TEXT-S S-PATH 1 LISTED
    DEP-CANON -1 D-LISTED
    DEP-FIXED DEP-WRITTEN
    S-PATH TEXT-S 2 CHANGES
    SAY
-   TEXT-S S-PATH 2 s" verified" LISTED
+   TEXT-S S-PATH 2 LISTED
    DEP-CANON -1 EXPECT PUBLISHES
    DEP-BROKEN DEP-WRITTEN
    DEP-PATH DEP-FIXED 1 OPENS
    SAY
    DEP-FIXED DEP-PATH CHECKS
-   DEP-PATH s" verified" COMPLETED
    DEP-PATH 1 EXPECT PUBLISHES
    DEP-PATH DEP-FIXED BESIDE!
    TEXT-S S-PATH CHECKS-BESIDE
-   S-PATH s" verified" COMPLETED
    S-PATH 2 EXPECT PUBLISHES ;
 
 : DEP-WATCH-TURNS ( -- )
@@ -2283,12 +2262,12 @@ variable PUB-COUNT
    S-PATH TEXT-S 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-S S-PATH 1 s" rejected" LISTED
+   TEXT-S S-PATH 1 LISTED
    DEP-CANON -1 D-LISTED
    DEP-FIXED DEP-WRITTEN
    DEP-PATH WATCHES
    SAY
-   TEXT-S S-PATH 1 s" verified" LISTED
+   TEXT-S S-PATH 1 LISTED
    DEP-CANON -1 EXPECT PUBLISHES ;
 
 \ S calls D in dep.f, fixed on disk. Opened with a D taking two cells, unsaved,
@@ -2300,13 +2279,12 @@ variable PUB-COUNT
    S-PATH TEXT-SD 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-SD S-PATH 1 s" verified" LISTED
+   TEXT-SD S-PATH 1 LISTED
    DEP-PATH DEP-TWO 1 OPENS
    SAY
-   DEP-TWO DEP-PATH 1 s" verified" LISTED
+   DEP-TWO DEP-PATH 1 LISTED
    DEP-PATH DEP-TWO BESIDE!
    TEXT-SD S-PATH CHECKS-BESIDE
-   S-PATH s" rejected" COMPLETED
    S-PATH 1 EXPECT 1 15 1 16 1 s" E-INPUT-UNDERFLOW" DIAG+ PUBLISHES ;
 
 \ dep.f, broken on disk, opened and then closed. Open, it has its own list, and
@@ -2319,16 +2297,14 @@ variable PUB-COUNT
    S-PATH TEXT-S 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-S S-PATH 1 s" rejected" LISTED
+   TEXT-S S-PATH 1 LISTED
    DEP-CANON -1 D-LISTED
    DEP-PATH DEP-BROKEN 1 OPENS
    SAY
    DEP-BROKEN DEP-PATH CHECKS
-   DEP-PATH s" rejected" COMPLETED
    DEP-PATH 1 D-LISTED
    DEP-PATH DEP-BROKEN BESIDE!
    TEXT-S S-PATH CHECKS-BESIDE
-   S-PATH s" rejected" COMPLETED
    S-PATH 1 EXPECT 0 8 0 13 RANGE+ DEP-CANON 1 s" E-MISMATCH" LENT+ BEGINS
    \ A document opened by an alias publishes at that URI. Withdraw the prior
    \ disk list at the canonical URI as well, so it cannot leave stale errors.
@@ -2336,7 +2312,7 @@ variable PUB-COUNT
    DEP-PATH CLOSES
    SAY
    DEP-PATH -1 EXPECT PUBLISHES
-   TEXT-S S-PATH 1 s" rejected" LISTED
+   TEXT-S S-PATH 1 LISTED
    DEP-CANON -1 D-LISTED ;
 
 : CX-PATH ( -- str )  s" ctx.f" FIXTURE ;
@@ -2354,18 +2330,16 @@ variable PUB-COUNT
    CX-PATH TEXT-CX 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-CX CX-PATH 1 s" verified" LISTED
+   TEXT-CX CX-PATH 1 LISTED
    CX-PATH TEXT-CX BESIDE!
    S-PATH LOADS-CX 1 OPENS
    SAY
    LOADS-CX S-PATH CHECKS-BESIDE
-   S-PATH s" rejected" COMPLETED
    S-PATH 1 EXPECT 1 8 1 13 RANGE+
    CX-PATH SOURCE-ROOT:CANONICAL drop 2 s" E-DUPLICATE-DEFINITION" LENT+ BEGINS
    S-PATH LOADS-CX-MID 2 CHANGES
    SAY
    LOADS-CX-MID S-PATH CHECKS-BESIDE
-   S-PATH s" rejected" COMPLETED
    S-PATH 2 EXPECT 1 8 1 17 RANGE+
    CX-PATH SOURCE-ROOT:CANONICAL drop 2 s" E-DUPLICATE-DEFINITION" LENT+ BEGINS ;
 
@@ -2395,21 +2369,18 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    TEXT-SV SV-PATH CHECKS
-   SV-PATH s" rejected" COMPLETED
    SV-PATH 1 EXPECT 0 8 0 16 1 s" E-MISSING-SOURCE" DIAG+ PUBLISHES
    SV-NEW-PATH TEXT-SV-NEW 1 OPENS
    SAY
-   TEXT-SV-NEW SV-NEW-PATH 1 s" verified" LISTED
+   TEXT-SV-NEW SV-NEW-PATH 1 LISTED
    SV-NEW-PATH TEXT-SV-NEW BESIDE!
    TEXT-SV SV-PATH CHECKS-BESIDE
-   SV-PATH s" verified" COMPLETED
    SV-PATH 1 EXPECT PUBLISHES
    SV-NEW-PATH TEXT-SV-NEW FS:WRITE-ALL
    SV-NEW-PATH SAVES
    SAY
-   TEXT-SV-NEW SV-NEW-PATH 1 s" verified" LISTED
+   TEXT-SV-NEW SV-NEW-PATH 1 LISTED
    TEXT-SV SV-PATH CHECKS-BESIDE
-   SV-PATH s" verified" COMPLETED
    SV-PATH 1 EXPECT PUBLISHES ;
 
 : SP-NEW-PATH ( -- str )  s" lspt-second-path.f" IN-TREE ;
@@ -2423,14 +2394,12 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    TEXT-SP SV-PATH CHECKS
-   SV-PATH s" rejected" COMPLETED
    SV-PATH 1 EXPECT 0 8 0 26 1 s" E-MISSING-SOURCE" DIAG+ PUBLISHES
    SP-NEW-PATH TEXT-SV-NEW 1 OPENS
    SAY
-   TEXT-SV-NEW SP-NEW-PATH 1 s" verified" LISTED
+   TEXT-SV-NEW SP-NEW-PATH 1 LISTED
    SP-NEW-PATH TEXT-SV-NEW BESIDE!
    TEXT-SP SV-PATH CHECKS-BESIDE
-   SV-PATH s" verified" COMPLETED
    SV-PATH 1 EXPECT PUBLISHES ;
 
 : MISSING-WATCH-TURNS ( -- )
@@ -2439,12 +2408,11 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    TEXT-MW MW-PATH CHECKS
-   MW-PATH s" rejected" COMPLETED
    MW-PATH 1 EXPECT 0 8 0 16 1 s" E-MISSING-SOURCE" DIAG+ PUBLISHES
    MW-NEW-PATH TEXT-SV-NEW FS:WRITE-ALL
    MW-NEW-PATH WATCHES
    SAY
-   TEXT-MW MW-PATH 1 s" verified" LISTED ;
+   TEXT-MW MW-PATH 1 LISTED ;
 
 : LINK-S ( -- str )  s" link/s.f" FIXTURE ;
 : LINK-DEP ( -- str )  s" link/dep.f" FIXTURE ;
@@ -2468,14 +2436,13 @@ variable PUB-COUNT
    LINK-S TEXT-SD 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-SD LINK-S 1 s" rejected" LISTED
+   TEXT-SD LINK-S 1 LISTED
    REAL-CANON -1 D-LISTED
    LINK-DEP DEP-TWO 1 OPENS
    SAY
-   DEP-TWO LINK-DEP 1 s" verified" LISTED
+   DEP-TWO LINK-DEP 1 LISTED
    LINK-DEP DEP-TWO BESIDE!
    TEXT-SD LINK-S CHECKS-BESIDE
-   LINK-S s" rejected" COMPLETED
    LINK-S 1 EXPECT 1 15 1 16 1 s" E-INPUT-UNDERFLOW" DIAG+ PUBLISHES
    REAL-CANON -1 EXPECT PUBLISHES ;
 
@@ -2490,20 +2457,20 @@ variable PUB-COUNT
    S-PATH TEXT-S 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-S S-PATH 1 s" rejected" LISTED
+   TEXT-S S-PATH 1 LISTED
    DEP-CANON -1 D-LISTED
    T-PATH TEXT-T 1 OPENS
    SAY
-   TEXT-T T-PATH 1 s" rejected" LISTED
+   TEXT-T T-PATH 1 LISTED
    DEP-CANON -1 D-LISTED
    S-PATH ALONE-S 2 CHANGES
    SAY
-   ALONE-S S-PATH 2 s" verified" LISTED
-   TEXT-T T-PATH 1 s" rejected" LISTED
+   ALONE-S S-PATH 2 LISTED
+   TEXT-T T-PATH 1 LISTED
    DEP-CANON -1 D-LISTED
    T-PATH ALONE-T 2 CHANGES
    SAY
-   ALONE-T T-PATH 2 s" verified" LISTED
+   ALONE-T T-PATH 2 LISTED
    DEP-CANON -1 EXPECT PUBLISHES ;
 
 : DEFINES-A ( -- str )  s" : LSPT-ONLY-A ( -- ) ;" ;
@@ -2516,10 +2483,8 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    DEFINES-A A-PATH CHECKS
-   A-PATH s" verified" COMPLETED
    A-PATH 1 EXPECT PUBLISHES
    CALLS-A B-PATH CHECKS
-   B-PATH s" rejected" COMPLETED
    B-PATH 1 EXPECT 0 16 0 27 1 s" E-UNDEFINED" DIAG+ PUBLISHES ;
 
 : UNENDED ( -- str )  s" : H6 ( n -- n ) 1" ;
@@ -2530,7 +2495,6 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    UNENDED A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 0 2 0 4 1 s" E-VS-UNTERMINATED-DEFINITION" DIAG+ PUBLISHES ;
 
 : MISSING-NAME ( -- str )  s" :" ;
@@ -2541,7 +2505,6 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    MISSING-NAME A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 0 0 0 1 1 s" E-MISSING-NAME" DIAG+ PUBLISHES ;
 
 : TEXT-INC ( -- str )  s\" : INC-K ( -- n ) 1 ;\n" ;
@@ -2619,7 +2582,6 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    SECTION-DUP A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 4 2 4 3 1 s" E-DUPLICATE-DEFINITION" DIAG+
    6 16 6 17 1 s" E-MISMATCH" DIAG+ PUBLISHES ;
 
@@ -2634,7 +2596,6 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    WIDENS A-PATH CHECKS
-   A-PATH s" verified" COMPLETED
    A-PATH 1 EXPECT 1 2 1 11 2 s" W-EFFECT-NOT-RECORDED" DIAG+ PUBLISHES ;
 
 : TWO-USED ( -- str )
@@ -2646,7 +2607,6 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    TWO-USED A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 10 18 10 24 1 s" E-USING-AMBIGUOUS" DIAG+
    11 16 11 17 1 s" E-MISMATCH" DIAG+ PUBLISHES ;
 
@@ -2659,7 +2619,6 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    GLOBAL-USED A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 6 19 6 26 1 s" E-USING-SHADOW-GLOBAL" DIAG+
    7 16 7 17 1 s" E-MISMATCH" DIAG+ PUBLISHES ;
 
@@ -2672,7 +2631,6 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    CLAUSE-USED A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 12 43 12 50 1 s" E-USING-SHADOW-GLOBAL" DIAG+
    13 43 13 50 1 s" E-USING-AMBIGUOUS" DIAG+
    14 16 14 17 1 s" E-MISMATCH" DIAG+ PUBLISHES ;
@@ -2686,7 +2644,6 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    TEXT-DUP A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 1 2 1 4 1 s" E-DUPLICATE-DEFINITION" DIAG+ PUBLISHES ;
 
 : DD-DEP ( -- str )  s" dd-dep.f" FIXTURE ;
@@ -2699,7 +2656,6 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    TEXT-DD A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 1 2 1 9 1 s" E-DUPLICATE-DEFINITION" DIAG+ PUBLISHES ;
 
 : UNDEFINED-AT-TOP ( -- str )  s\" 1 NOSUCHWORD drop\n" ;
@@ -2722,26 +2678,46 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    UNDEFINED-AT-TOP A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 0 2 0 12 1 s" E-UNDEFINED" DIAG+ PUBLISHES
    A-PATH STOPS-AT-TOP 2 CHANGES
    SAY
    STOPS-AT-TOP A-PATH CHECKS
-   A-PATH s" deferred" COMPLETED
    A-PATH 2 EXPECT 3 0 3 4 2 s" E-CHECK-STOPPED" DIAG+ PUBLISHES
    A-PATH ENDS-MIDWAY 3 CHANGES
    SAY
    ENDS-MIDWAY A-PATH CHECKS
-   A-PATH s" deferred" COMPLETED
    A-PATH 3 EXPECT 0 16 0 19 2 s" W-CHECK-ENDED" DIAG+ PUBLISHES
    A-PATH ENDS-LAST 4 CHANGES
    SAY
-   ENDS-LAST A-PATH 4 s" verified" LISTED
+   ENDS-LAST A-PATH 4 LISTED
    A-PATH REJECTS-PLACELESS 5 CHANGES
    SAY
    REJECTS-PLACELESS A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 5 EXPECT 0 0 0 0 1 s" E-MINE" DIAG+ PUBLISHES ;
+
+\ What a run catches is the program's when it returns, as in CATCHES, or is
+\ stopped, as in STOPS-CAUGHT. LEAVES-ONE's fails, so it is published too.
+: CATCHES ( -- str )
+   s\" : BAD ( -- ) s\" : X ( -- n ) nope ;\" evaluate-closed ;\n: C ( -- ) [: BAD ;] catch drop [: NULL-PTR c@ drop ;] catch drop ;\nC\n: LATER ( -- ) ;\n" ;
+: LEAVES-ONE ( -- str )
+   s\" : BAD ( -- ) s\" : X ( -- n ) nope ;\" evaluate-closed ;\n: C ( -- ) [: BAD ;] catch drop [: NULL-PTR c@ drop ;] catch drop ;\n: T ( -- ) C s\" : Y ( -- n ) 1 2 ;\" evaluate-closed ;\nT\n" ;
+: STOPS-CAUGHT ( -- str )
+   s\" : BAD ( -- ) s\" : X ( -- n ) nope ;\" evaluate-closed ;\n: RUNQ ( [ -- ] -- ) execute ;\n: S ( -- ) [: BAD ;] catch drop [: 0 0 kill drop ;] RUNQ ;\nS\n: LATER ( -- ) ;\n" ;
+
+: CAUGHT-TURNS ( -- )
+   SESSION-INITIALIZE
+   A-PATH CATCHES 1 OPENS
+   SAY
+   SESSION-CAPABILITIES
+   CATCHES A-PATH 1 LISTED
+   A-PATH LEAVES-ONE 2 CHANGES
+   SAY
+   LEAVES-ONE A-PATH CHECKS
+   A-PATH 2 EXPECT 3 0 3 1 1 s" E-UNDEFINED" DIAG+ 3 0 3 1 1 s" E-MISMATCH" DIAG+ PUBLISHES
+   A-PATH STOPS-CAUGHT 3 CHANGES
+   SAY
+   STOPS-CAUGHT A-PATH CHECKS
+   A-PATH 3 EXPECT 3 0 3 1 2 s" E-CHECK-STOPPED" DIAG+ PUBLISHES ;
 
 : U3-PATH ( -- str )  s" u3.f" FIXTURE ;
 : TEXT-U3-N ( -- str )  s\" : U3 ( n -- ) drop ;\n" ;
@@ -2757,17 +2733,15 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    GIVES-U3 A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 1 2 1 4 1 s" E-MISMATCH" DIAG+ PUBLISHES
    A-PATH REQUIRES-U3 2 CHANGES
    SAY
-   REQUIRES-U3 A-PATH 2 s" verified" LISTED
+   REQUIRES-U3 A-PATH 2 LISTED
    U3-PATH TEXT-U3-BOOL 1 OPENS
    SAY
-   TEXT-U3-BOOL U3-PATH 1 s" verified" LISTED
+   TEXT-U3-BOOL U3-PATH 1 LISTED
    U3-PATH TEXT-U3-BOOL BESIDE!
    REQUIRES-U3 A-PATH CHECKS-BESIDE
-   A-PATH s" rejected" COMPLETED
    A-PATH 2 EXPECT 1 2 1 4 1 s" E-MISMATCH" DIAG+ PUBLISHES ;
 
 : EVALUATED ( -- str )  s\" s\" : G ( -- n ) 2 ;\" evaluate\n: F ( -- n ) G ;\n" ;
@@ -2777,7 +2751,7 @@ variable PUB-COUNT
    A-PATH EVALUATED 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   EVALUATED A-PATH 1 s" verified" LISTED ;
+   EVALUATED A-PATH 1 LISTED ;
 
 \ ---- workspace symbols ------------------------------------------------------------
 
@@ -2912,10 +2886,10 @@ variable PUB-COUNT
    SYM-A-PATH TEXT-SYM-A 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-SYM-A SYM-A-PATH 1 s" verified" LISTED
+   TEXT-SYM-A SYM-A-PATH 1 LISTED
    SYM-B-PATH TEXT-SYM-B 1 OPENS
    SAY
-   TEXT-SYM-B SYM-B-PATH 1 s" verified" LISTED
+   TEXT-SYM-B SYM-B-PATH 1 LISTED
    s" 3" s\" {\"query\":\"qux\"}" SYMBOLS-ASK
    SAY
    s" 3" SYMBOLS-START
@@ -2926,7 +2900,7 @@ variable PUB-COUNT
    SYMBOLS-END
    SYM-A-PATH TEXT-SYM-A2 2 CHANGES
    SAY
-   TEXT-SYM-A2 SYM-A-PATH 2 s" verified" LISTED
+   TEXT-SYM-A2 SYM-A-PATH 2 LISTED
    s" 4" s\" {\"query\":\"Qux-\"}" SYMBOLS-ASK
    SAY
    s" 4" SYMBOLS-START
@@ -2952,7 +2926,7 @@ variable PUB-COUNT
    SYM-DEP-PATH TEXT-SYM-DEP2 FS:WRITE-ALL
    SYM-B-PATH TEXT-SYM-B 2 CHANGES
    SAY
-   TEXT-SYM-B SYM-B-PATH 2 s" verified" LISTED
+   TEXT-SYM-B SYM-B-PATH 2 LISTED
    s" 8" s\" {\"query\":\"qux\"}" SYMBOLS-ASK
    SAY
    s" 8" SYMBOLS-START
@@ -2979,12 +2953,12 @@ variable PUB-COUNT
    SYM-B-PATH TEXT-SYM-B 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-SYM-A SYM-A-PATH 1 s" verified" LISTED
-   TEXT-SYM-B SYM-B-PATH 1 s" verified" LISTED
+   TEXT-SYM-A SYM-A-PATH 1 LISTED
+   TEXT-SYM-B SYM-B-PATH 1 LISTED
    SYM-DEP-PATH TEXT-SYM-DEP3 FS:WRITE-ALL
    SYM-B-PATH TEXT-SYM-B 2 CHANGES
    SAY
-   TEXT-SYM-B SYM-B-PATH 2 s" verified" LISTED
+   TEXT-SYM-B SYM-B-PATH 2 LISTED
    s" 3" s\" {\"query\":\"qux\"}" SYMBOLS-ASK
    SAY
    s" 3" SYMBOLS-START
@@ -3028,7 +3002,6 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    TEXT-RETAINED RETAINED-PATH CHECKS
-   RETAINED-PATH s" rejected" COMPLETED
    RETAINED-PATH 1 EXPECT 1 9 1 19 1 s" E-DUPLICATE-DEFINITION" DIAG+ PUBLISHES
    s" 3" s\" {\"query\":\"nav-retain\"}" SYMBOLS-ASK
    SAY
@@ -3045,7 +3018,6 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    TXT$ REDECLARED-PATH CHECKS
-   REDECLARED-PATH s" rejected" COMPLETED
    REDECLARED-PATH 1 EXPECT
    1 9 1 17 1 s" E-DUPLICATE-DEFINITION" DIAG+
    3 9 3 17 1 s" E-DUPLICATE-DEFINITION" DIAG+
@@ -3075,7 +3047,7 @@ variable PUB-COUNT
    REP-PATH TEXT-REP 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-REP REP-PATH 1 s" verified" LISTED
+   TEXT-REP REP-PATH 1 LISTED
    s" 3" s\" {\"query\":\"rev-shared\"}" SYMBOLS-ASK
    SAY
    s" 3" SYMBOLS-START
@@ -3103,10 +3075,10 @@ variable PUB-COUNT
    OD-DEP-PATH TEXT-OD-EDIT 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-OD-EDIT OD-DEP-PATH 1 s" verified" LISTED
+   TEXT-OD-EDIT OD-DEP-PATH 1 LISTED
    OD-PATH TEXT-OD 1 OPENS
    SAY
-   TEXT-OD OD-PATH 1 s" verified" LISTED
+   TEXT-OD OD-PATH 1 LISTED
    s" 3" s\" {\"query\":\"rev-\"}" SYMBOLS-ASK
    s" 4" OD-DEP-PATH OUTLINE-ASK
    SAY
@@ -3120,8 +3092,8 @@ variable PUB-COUNT
    s" od-dep.f" OD-TWIN-PATH FS:MAKE-SYMLINK
    OD-TWIN-PATH TEXT-OD-TWIN 1 OPENS
    SAY
-   TEXT-OD-TWIN OD-TWIN-PATH 1 s" verified" LISTED
-   TEXT-OD OD-PATH 1 s" verified" LISTED
+   TEXT-OD-TWIN OD-TWIN-PATH 1 LISTED
+   TEXT-OD OD-PATH 1 LISTED
    s" 5" OD-TWIN-PATH OUTLINE-ASK
    s" 6" OD-DEP-PATH OUTLINE-ASK
    s" 7" OD-TWIN-PATH 3 19 DEFINITION-ASK
@@ -3137,7 +3109,7 @@ variable PUB-COUNT
    OD-TWIN-PATH CLOSES
    SAY
    OD-TWIN-PATH -1 EXPECT PUBLISHES
-   TEXT-OD OD-PATH 1 s" verified" LISTED
+   TEXT-OD OD-PATH 1 LISTED
    OD-DEP-PATH CLOSES
    s" 8" s\" {\"query\":\"rev-\"}" SYMBOLS-ASK
    SAY
@@ -3146,7 +3118,7 @@ variable PUB-COUNT
    s" REV-EDIT" 12 OD-DEP-PATH URI-OF 1 2 10 s" " SYMBOL+
    s" REV-A" 12 OD-PATH URI-OF 1 2 7 s" " SYMBOL+
    SYMBOLS-END
-   TEXT-OD OD-PATH 1 s" verified" LISTED
+   TEXT-OD OD-PATH 1 LISTED
    s" 9" s\" {\"query\":\"rev-\"}" SYMBOLS-ASK
    SAY
    s" 9" SYMBOLS-START
@@ -3181,7 +3153,7 @@ variable LENGTH-N
    LENGTH-PATH TXT$ 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TXT$ LENGTH-PATH 1 s" verified" LISTED
+   TXT$ LENGTH-PATH 1 LISTED
    s" 3" s\" {\"query\":\"z9\"}" SYMBOLS-ASK
    SAY
    s" 3" SYMBOLS-START
@@ -3217,12 +3189,11 @@ variable LENGTH-N
    SAY
    SESSION-CAPABILITIES
    TEXT-SR SR-PATH CHECKS
-   SR-PATH s" rejected" COMPLETED
    SR-PATH 1 EXPECT 0 8 0 16 1 s" E-MISSING-SOURCE" DIAG+ PUBLISHES
    SR-NEW-PATH TEXT-SV-NEW FS:WRITE-ALL
    s" 3" SR-PATH 1 2 DEFINITION-ASK
    SAY
-   TEXT-SR SR-PATH 1 s" verified" LISTED
+   TEXT-SR SR-PATH 1 LISTED
    s" 3" NOWHERE ;
 
 : UNREAD-REQUEST-TURNS ( -- )
@@ -3233,12 +3204,10 @@ variable LENGTH-N
    SAY
    SESSION-CAPABILITIES
    TEXT-UR UR-PATH CHECKS
-   UR-PATH s" rejected" COMPLETED
    UR-PATH 1 EXPECT 0 8 0 16 1 s" E-UNREADABLE-SOURCE" DIAG+ PUBLISHES
    s" 3" UR-PATH 1 2 DEFINITION-ASK
    SAY
    TEXT-UR UR-PATH CHECKS
-   UR-PATH s" rejected" COMPLETED
    UR-PATH 1 EXPECT 0 8 0 16 1 s" E-UNREADABLE-SOURCE" DIAG+ PUBLISHES
    s" 3" NOWHERE
    s" 4" UR-PATH 1 2 DEFINITION-ASK
@@ -3247,7 +3216,7 @@ variable LENGTH-N
    UR-DEP-PATH FS:MODE-0644 FS:CHMOD-MODE
    s" 5" UR-PATH 1 2 DEFINITION-ASK
    SAY
-   TEXT-UR UR-PATH 1 s" verified" LISTED
+   TEXT-UR UR-PATH 1 LISTED
    s" 5" NOWHERE ;
 
 : DEF-TURNS ( -- )
@@ -3314,7 +3283,6 @@ DYNAMIC-BUFFER TREE-TEXT u8
    SAY
    SESSION-CAPABILITIES
    AIO-PATH TREE$ AIO-PATH CHECKS
-   AIO-PATH s" verified" COMPLETED
    AIO-PATH 1 EXPECT PUBLISHES
    s" 3" AIO-PATH s"    res 0 >= if res AIO-OUTCOME:READY" PATH-LINE 32 DEFINITION-ASK
    s" 4" AIO-PATH s"    r REC.TIMED-OUT @ 0 <> if AIO-OUTCOME:TIMED-OUT" PATH-LINE 42 DEFINITION-ASK
@@ -3349,7 +3317,6 @@ DYNAMIC-BUFFER TREE-TEXT u8
    SAY
    AIO-PTR-PATH 1 EXPECT PUBLISHES
    AIO-PATH TREE$ AIO-PATH CHECKS
-   AIO-PATH s" verified" COMPLETED
    AIO-PATH 1 EXPECT PUBLISHES
    s" 20" AIO-PATH s" PTR-VARIABLE SQ-BASE" PATH-LINE 2 DEFINITION-ASK
    SAY
@@ -3377,7 +3344,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
    PRIM-PATH TEXT-PRIM-NAV 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-PRIM-NAV PRIM-PATH 1 s" verified" LISTED
+   TEXT-PRIM-NAV PRIM-PATH 1 LISTED
    s" 3" PRIM-PATH 0 24 DEFINITION-ASK
    s" 4" PRIM-PATH 1 4 DEFINITION-ASK
    s" 5" PRIM-PATH 2 2 DEFINITION-ASK
@@ -3407,7 +3374,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
    PRIM-PATH TEXT-PRIM-NAV 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-PRIM-NAV PRIM-PATH 1 s" verified" LISTED
+   TEXT-PRIM-NAV PRIM-PATH 1 LISTED
    PRIM-SOURCE-PATH s\" \\ changed\n" 1 OPENS
    SAY
    PRIM-SOURCE-PATH 1 EXPECT PUBLISHES
@@ -3418,7 +3385,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
    PRIM-SOURCE-PATH CLOSES
    SAY
    PRIM-SOURCE-PATH -1 EXPECT PUBLISHES
-   TEXT-PRIM-NAV PRIM-PATH 1 s" verified" LISTED
+   TEXT-PRIM-NAV PRIM-PATH 1 LISTED
    s" 4" PRIM-PATH 0 24 DEFINITION-ASK
    SAY
    s" 4" PRIM-SOURCE-PATH s" EPRIM: * " URI-LINE 7 8 LOCATED ;
@@ -3433,7 +3400,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
    PRIM-PATH TEXT-PRIM-NAV 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-PRIM-NAV PRIM-PATH 1 s" verified" LISTED
+   TEXT-PRIM-NAV PRIM-PATH 1 LISTED
    SCRIPT-ARGV-PATH ENGINE-OPEN-SOURCE 1 OPENS
    SAY
    SCRIPT-ARGV-PATH 1 EXPECT PUBLISHES
@@ -3461,7 +3428,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
    PREFIX-USE-PATH PREFIX-USE 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   PREFIX-USE PREFIX-USE-PATH 1 s" verified" LISTED
+   PREFIX-USE PREFIX-USE-PATH 1 LISTED
    s" 3" PREFIX-USE-PATH 0 2 DEFINITION-ASK
    s" 4" PREFIX-USE-PATH 0 2 DECLARATION-ASK
    s" 5" PREFIX-USE-PATH 1 28 DEFINITION-ASK
@@ -3486,7 +3453,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
    PREFIX-STRUCT-PATH PREFIX-STRUCT 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   PREFIX-STRUCT PREFIX-STRUCT-PATH 1 s" verified" LISTED
+   PREFIX-STRUCT PREFIX-STRUCT-PATH 1 LISTED
    s" 8" PREFIX-STRUCT-PATH 1 2 DEFINITION-ASK
    s" 9" PREFIX-STRUCT-PATH 2 2 DEFINITION-ASK
    s" 10" PREFIX-STRUCT-PATH 2 18 DEFINITION-ASK
@@ -3516,7 +3483,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
    PREFIX-SHADOW-PATH PREFIX-SHADOW 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   PREFIX-SHADOW PREFIX-SHADOW-PATH 1 s" verified" LISTED
+   PREFIX-SHADOW PREFIX-SHADOW-PATH 1 LISTED
    s" 3" PREFIX-SHADOW-PATH 2 2 DEFINITION-ASK
    SAY
    s" 3" NOWHERE ;
@@ -3580,13 +3547,13 @@ DYNAMIC-BUFFER TREE-TEXT u8
    SYM-A-PATH TEXT-SYM-A 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-SYM-A SYM-A-PATH 1 s" verified" LISTED
+   TEXT-SYM-A SYM-A-PATH 1 LISTED
    SYM-B-PATH TEXT-SYM-B 1 OPENS
    SAY
-   TEXT-SYM-B SYM-B-PATH 1 s" verified" LISTED
+   TEXT-SYM-B SYM-B-PATH 1 LISTED
    SYM-NONE-PATH TEXT-SYM-NONE 1 OPENS
    SAY
-   TEXT-SYM-NONE SYM-NONE-PATH 1 s" verified" LISTED
+   TEXT-SYM-NONE SYM-NONE-PATH 1 LISTED
    s" 3" SYM-A-PATH OUTLINE-ASK
    s" 4" SYM-B-PATH OUTLINE-ASK
    s" 5" SYM-NONE-PATH OUTLINE-ASK
@@ -3617,11 +3584,11 @@ DYNAMIC-BUFFER TREE-TEXT u8
    SYM-A-PATH TEXT-SYM-A 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-SYM-A SYM-A-PATH 1 s" verified" LISTED
+   TEXT-SYM-A SYM-A-PATH 1 LISTED
    SYM-A-PATH TEXT-SYM-A2 2 CHANGES
    s" 3" SYM-A-PATH OUTLINE-ASK
    SAY
-   TEXT-SYM-A2 SYM-A-PATH 2 s" verified" LISTED
+   TEXT-SYM-A2 SYM-A-PATH 2 LISTED
    s" 3" SYMBOLS-START
    s" QUX-AA" 12 SYM-A-PATH URI-OF 1 2 8 s" " SYMBOL+
    SYMBOLS-END
@@ -3629,7 +3596,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
    SYM-A-PATH TEXT-SYM-A 3 CHANGES
    SAY
    HEAR s" 4" -32801 REJECTED
-   TEXT-SYM-A SYM-A-PATH 3 s" verified" LISTED
+   TEXT-SYM-A SYM-A-PATH 3 LISTED
    s" 5" SYM-A-PATH OUTLINE-ASK
    SAY
    s" 5" SYMBOLS-START
@@ -3714,10 +3681,10 @@ DYNAMIC-BUFFER TREE-TEXT u8
    DEF-OD-DEP-PATH TEXT-DEF-OD-EDIT 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-DEF-OD-EDIT DEF-OD-DEP-PATH 1 s" verified" LISTED
+   TEXT-DEF-OD-EDIT DEF-OD-DEP-PATH 1 LISTED
    DEF-OD-PATH TEXT-DEF-OD 1 OPENS
    SAY
-   TEXT-DEF-OD DEF-OD-PATH 1 s" verified" LISTED
+   TEXT-DEF-OD DEF-OD-PATH 1 LISTED
    s" 3" DEF-OD-PATH 1 19 DEFINITION-ASK
    s" 4" DEF-OD-PATH 1 28 DEFINITION-ASK
    s" 5" DEF-OD-PATH 1 19 HOVER-ASK
@@ -3908,10 +3875,10 @@ DYNAMIC-BUFFER TREE-TEXT u8
    HL-TWICE-PATH TEXT-HL-TWICE 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-HL-TWICE HL-TWICE-PATH 1 s" verified" LISTED
+   TEXT-HL-TWICE HL-TWICE-PATH 1 LISTED
    HL-UNDEF-PATH TEXT-HL-UNDEF 1 OPENS
    SAY
-   TEXT-HL-UNDEF HL-UNDEF-PATH 1 s" verified" LISTED
+   TEXT-HL-UNDEF HL-UNDEF-PATH 1 LISTED
    s" 3" HL-TWICE-PATH 8 19 HIGHLIGHT-ASK
    s" 4" HL-TWICE-PATH 8 28 HIGHLIGHT-ASK
    s" 7" HL-UNDEF-PATH 1 17 HIGHLIGHT-ASK
@@ -4029,7 +3996,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
    TOK-PATH TEXT-TOK 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-TOK TOK-PATH 1 s" verified" LISTED
+   TEXT-TOK TOK-PATH 1 LISTED
    s" 3" TOK-PATH TOKENS-ASK
    SAY
    s" 3" TOKENS-START
@@ -4081,12 +4048,10 @@ DYNAMIC-BUFFER TREE-TEXT u8
    SAY
    SESSION-CAPABILITIES
    TEXT-HU HU-PATH CHECKS
-   HU-PATH s" rejected" COMPLETED
    HU-PATH 1 EXPECT 1 16 1 22 1 s" E-MISMATCH" DIAG+ PUBLISHES
    HD-PATH TEXT-HD 1 OPENS
    SAY
    TEXT-HD HD-PATH CHECKS
-   HD-PATH s" deferred" COMPLETED
    HD-PATH 1 EXPECT 3 0 3 2 2 s" E-CHECK-STOPPED" DIAG+ PUBLISHES
    s" 3" HU-PATH 1 16 HIGHLIGHT-ASK
    s" 4" HU-PATH 1 16 DEFINITION-ASK
@@ -4316,7 +4281,7 @@ create WAS-B HDR-BYTES allot
    CMP-DEP-PATH TEXT-CMP-DEP FS:WRITE-ALL
    CMP-A-PATH TEXT-CMP-A 1 OPENS
    SAY
-   TEXT-CMP-A CMP-A-PATH 1 s" verified" LISTED
+   TEXT-CMP-A CMP-A-PATH 1 LISTED
    s" 3" CMP-A-PATH 3 24 COMPLETION-ASK
    s" 4" CMP-A-PATH 3 45 COMPLETION-ASK
    s" 5" CMP-A-PATH 7 27 COMPLETION-ASK
@@ -4360,7 +4325,7 @@ create WAS-B HDR-BYTES allot
    s" CMPL-DEP" s" ( n -- n )" ITEM+
    s" CMPL-NEW" s" ( -- n ) \\ package cmpa" ITEM+
    ITEMS-END
-   TEXT-CMP-A-NEW CMP-A-PATH 2 s" verified" LISTED
+   TEXT-CMP-A-NEW CMP-A-PATH 2 LISTED
    CMP-A-PATH CLOSES SAY
    CMP-A-PATH -1 EXPECT PUBLISHES ;
 
@@ -4372,7 +4337,6 @@ create WAS-B HDR-BYTES allot
    SAY
    SESSION-CAPABILITIES
    GIVES-U3 A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 1 2 1 4 1 s" E-MISMATCH" DIAG+ PUBLISHES
    s" 3" A-PATH 0 18 COMPLETION-ASK
    s" textDocument/prepareRename" s" 4" A-PATH 0 3 AT-ASK
@@ -4461,7 +4425,6 @@ create WAS-B HDR-BYTES allot
    SAY
    SESSION-CAPABILITIES
    TEXT-LK LK-PATH CHECKS
-   LK-PATH s" rejected" COMPLETED
    LK-PATH 1 EXPECT 4 8 4 17 1 s" E-MISSING-SOURCE" DIAG+ PUBLISHES
    s" 3" LK-PATH LINKS-ASK
    SAY
@@ -4480,16 +4443,16 @@ create WAS-B HDR-BYTES allot
    LK-LINK-DOC TEXT-LK-ONE 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-LK-ONE LK-LINK-DOC 1 s" verified" LISTED
+   TEXT-LK-ONE LK-LINK-DOC 1 LISTED
    s" 3" LK-LINK-DOC LINKS-ASK
    SAY
    s" 3" LINKS-START 0 8 16 LK-REAL-DEP LK-CANON READ-LINK+ LINKS-END
    LK-LINK-DEP TEXT-LK-LOADED 1 OPENS
    s" 4" LK-LINK-DOC LINKS-ASK
    SAY
-   TEXT-LK-ONE LK-LINK-DOC 1 s" verified" LISTED
+   TEXT-LK-ONE LK-LINK-DOC 1 LISTED
    s" 4" LINKS-START 0 8 16 LK-LINK-DEP READ-LINK+ LINKS-END
-   TEXT-LK-LOADED LK-LINK-DEP 1 s" verified" LISTED ;
+   TEXT-LK-LOADED LK-LINK-DEP 1 LISTED ;
 
 : LINK-NOT-OPEN-TURNS ( -- )
    SESSION-INITIALIZE
@@ -4507,7 +4470,7 @@ create WAS-B HDR-BYTES allot
    s" 3" LK-PATH LINKS-ASK
    SAY
    SESSION-CAPABILITIES
-   TEXT-LK-ONE LK-PATH 1 s" verified" LISTED
+   TEXT-LK-ONE LK-PATH 1 LISTED
    s" 3" LINKS-START 0 8 16 LK-DEP-PATH LK-CANON READ-LINK+ LINKS-END ;
 
 : LINK-AFTER-CHANGE-TURNS ( -- )
@@ -4516,17 +4479,17 @@ create WAS-B HDR-BYTES allot
    LK-PATH TEXT-LK-ONE 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-LK-ONE LK-PATH 1 s" verified" LISTED
+   TEXT-LK-ONE LK-PATH 1 LISTED
    LK-PATH TEXT-LK-MOVED 2 CHANGES
    s" 3" LK-PATH LINKS-ASK
    SAY
-   TEXT-LK-MOVED LK-PATH 2 s" verified" LISTED
+   TEXT-LK-MOVED LK-PATH 2 LISTED
    s" 3" LINKS-START 1 8 16 LK-DEP-PATH LK-CANON READ-LINK+ LINKS-END
    s" 4" LK-PATH LINKS-ASK
    LK-PATH TEXT-LK-ONE 3 CHANGES
    SAY
    HEAR s" 4" -32801 REJECTED
-   TEXT-LK-ONE LK-PATH 3 s" verified" LISTED ;
+   TEXT-LK-ONE LK-PATH 3 LISTED ;
 
 : LINK-INCOMPLETE-TURNS ( -- )
    LK-DEP-PATH TEXT-LK-LOADED FS:WRITE-ALL
@@ -4534,7 +4497,7 @@ create WAS-B HDR-BYTES allot
    LK-PATH TEXT-LK-ONE 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-LK-ONE LK-PATH 1 s" verified" LISTED
+   TEXT-LK-ONE LK-PATH 1 LISTED
    LK-PATH TEXT-LK-MOVED 2 CHANGES
    s" 3" LK-PATH LINKS-ASK
    INCOMPLETE-ON
@@ -4845,7 +4808,7 @@ variable WS-ROOT-U
    REF-A-PATH TEXT-REF-A 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-REF-A REF-A-PATH 1 s" verified" LISTED
+   TEXT-REF-A REF-A-PATH 1 LISTED
    s" 3" REF-A-PATH 1 15 DECL-TOO REFS-ASK
    s" 4" REF-A-PATH 1 23 DECL-NOT REFS-ASK
    s" 5" REF-A-PATH 0 2 DECL-TOO REFS-ASK
@@ -4913,8 +4876,8 @@ variable WS-ROOT-U
    s" refs-ws/w/e.f" FIXTURE TEXT-RE 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RD s" refs-ws/w/d.f" FIXTURE 1 s" verified" LISTED
-   TEXT-RE s" refs-ws/w/e.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RD s" refs-ws/w/d.f" FIXTURE 1 LISTED
+   TEXT-RE s" refs-ws/w/e.f" FIXTURE 1 LISTED
    s" 3" s" refs-ws/w/d.f" FIXTURE 1 14 DECL-TOO REFS-ASK
    SAY
    s" 3" SYMBOLS-START s" refs-ws/w/f.f" DISK-URI 0 2 6 REF+ WS-USES+ SYMBOLS-END ;
@@ -4936,7 +4899,7 @@ variable WS-ROOT-U
    s" refs-id/id.f" FIXTURE TEXT-RID 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RID s" refs-id/id.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RID s" refs-id/id.f" FIXTURE 1 LISTED
    s" 3" s" refs-id/id.f" FIXTURE 9 14 DECL-TOO REFS-ASK
    s" 4" s" refs-id/id.f" FIXTURE 9 21 DECL-TOO REFS-ASK
    s" 7" s" refs-id/id.f" FIXTURE 14 7 DECL-TOO REFS-ASK
@@ -5010,7 +4973,7 @@ variable WS-ROOT-U
    s" refs-life/life.f" FIXTURE TEXT-LIFE 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-LIFE s" refs-life/life.f" FIXTURE 1 s" verified" LISTED
+   TEXT-LIFE s" refs-life/life.f" FIXTURE 1 LISTED
    s" 3" s" refs-life/life.f" FIXTURE 3 14 DECL-TOO REFS-ASK
    SAY
    1 NAMED s" refs-life/life.f" CANON s" several declaration visits" NAMED+ NAMED-END
@@ -5034,7 +4997,7 @@ variable WS-ROOT-U
    s" refs-unv/w/d.f" FIXTURE TEXT-RD 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RD s" refs-unv/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RD s" refs-unv/w/d.f" FIXTURE 1 LISTED
    s" 3" s" refs-unv/w/d.f" FIXTURE 1 14 DECL-TOO REFS-ASK
    SAY
    1 NAMED s" refs-unv/w/s.f" CANON s" rejected" NAMED+ NAMED-END
@@ -5049,7 +5012,6 @@ variable WS-ROOT-U
    s" 6" s" refs-unv/w/s.f" FIXTURE 3 4 DECL-TOO REFS-ASK
    SAY
    TEXT-RS-PN s" refs-unv/w/s.f" FIXTURE CHECKS
-   s" refs-unv/w/s.f" FIXTURE s" deferred" COMPLETED
    s" refs-unv/w/s.f" FIXTURE 1 EXPECT 3 0 3 2 2 s" E-CHECK-STOPPED" DIAG+ PUBLISHES
    1 NAMED s" refs-unv/w/s.f" CANON s" deferred" NAMED+ NAMED-END
    s" 5" true 14 UNV-ANSWER
@@ -5064,7 +5026,6 @@ variable WS-ROOT-U
    SAY
    SESSION-CAPABILITIES
    TEXT-RS-BAD s" refs-rejected/w/s.f" FIXTURE CHECKS
-   s" refs-rejected/w/s.f" FIXTURE s" rejected" COMPLETED
    s" refs-rejected/w/s.f" FIXTURE 1 EXPECT 1 12 1 16 1 s" E-MISMATCH" DIAG+ PUBLISHES
    s" 3" s" refs-rejected/w/s.f" FIXTURE 1 12 DECL-TOO REFS-ASK
    SAY
@@ -5084,7 +5045,7 @@ variable WS-ROOT-U
    s" refs-dep/w/d.f" FIXTURE TEXT-RD 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RD s" refs-dep/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RD s" refs-dep/w/d.f" FIXTURE 1 LISTED
    s" 3" s" refs-dep/w/d.f" FIXTURE 1 14 DECL-TOO REFS-ASK
    SAY
    1 NAMED s" refs-dep/w/s.f" CANON s" deferred" NAMED+ NAMED-END
@@ -5157,7 +5118,7 @@ variable WS-ROOT-U
    s" refs-ld/w/d.f" FIXTURE TEXT-RD 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RD s" refs-ld/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RD s" refs-ld/w/d.f" FIXTURE 1 LISTED
    s" 3" s" refs-ld/w/d.f" FIXTURE 1 14 DECL-TOO REFS-ASK
    SAY
    1 NAMED s" refs-ld/w/ld.f" CANON s" E-DISC-DYNAMIC" NAMED+ NAMED-END
@@ -5174,7 +5135,7 @@ variable WS-ROOT-U
    s" refs-uns/w/f.f" FIXTURE TEXT-RF-MOVED 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RF-MOVED s" refs-uns/w/f.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RF-MOVED s" refs-uns/w/f.f" FIXTURE 1 LISTED
    s" 3" s" refs-uns/w/f.f" FIXTURE 1 2 DECL-TOO REFS-ASK
    SAY
    s" 3" SYMBOLS-START
@@ -5190,11 +5151,11 @@ variable WS-ROOT-U
    s" refs-dig/w/d.f" FIXTURE TEXT-RD 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RD s" refs-dig/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RD s" refs-dig/w/d.f" FIXTURE 1 LISTED
    s" refs-dig/w/f.f" TEXT-RF-TAIL REFS-FILE
    s" 3" s" refs-dig/w/d.f" FIXTURE 1 14 DECL-TOO REFS-ASK
    SAY
-   TEXT-RD s" refs-dig/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RD s" refs-dig/w/d.f" FIXTURE 1 LISTED
    s" 3" SYMBOLS-START
    s" refs-dig/w/f.f" DISK-URI 0 2 6 REF+
    s" refs-dig/w/d.f" OPEN-URI 1 14 18 REF+
@@ -5211,11 +5172,11 @@ variable WS-ROOT-U
    s" refs-stl/w/d.f" FIXTURE TEXT-RSTL 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RSTL s" refs-stl/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RSTL s" refs-stl/w/d.f" FIXTURE 1 LISTED
    s" refs-stl/lib/f.f" TEXT-RF-MOVED REFS-FILE
    s" 3" s" refs-stl/w/d.f" FIXTURE 1 14 DECL-TOO REFS-ASK
    SAY
-   TEXT-RSTL s" refs-stl/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RSTL s" refs-stl/w/d.f" FIXTURE 1 LISTED
    s" 3" SYMBOLS-START
    s" refs-stl/lib/f.f" DISK-URI 1 2 6 REF+
    s" refs-stl/w/d.f" OPEN-URI 1 14 18 REF+
@@ -5231,12 +5192,11 @@ variable WS-ROOT-U
    s" refs-req/w/d.f" FIXTURE TEXT-RDB 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RDB s" refs-req/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RDB s" refs-req/w/d.f" FIXTURE 1 LISTED
    s" refs-req/w/b.f" s\" \\ nothing\n" REFS-FILE
    s" 3" s" refs-req/w/d.f" FIXTURE 1 14 DECL-NOT REFS-ASK
    SAY
    TEXT-RDB s" refs-req/w/d.f" FIXTURE CHECKS
-   s" refs-req/w/d.f" FIXTURE s" rejected" COMPLETED
    s" refs-req/w/d.f" FIXTURE 1 EXPECT
    1 14 1 18 1 s" E-UNDEFINED" DIAG+ PUBLISHES
    s" 3" SYMBOLS-START SYMBOLS-END ;
@@ -5251,7 +5211,7 @@ variable WS-ROOT-U
    s" refs-fe/w/d.f" FIXTURE TEXT-RD 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RD s" refs-fe/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RD s" refs-fe/w/d.f" FIXTURE 1 LISTED
    s" 3" s" refs-fe/w/d.f" FIXTURE 1 14 DECL-NOT REFS-ASK
    SAY
    s" 3" SYMBOLS-START s" refs-fe/w/d.f" OPEN-URI 1 14 18 REF+ SYMBOLS-END ;
@@ -5284,10 +5244,9 @@ variable WS-ROOT-U
    SAY
    SESSION-CAPABILITIES
    3 PUBLISH-BATCH
-   TEXT-RXB s" refs-rch/w/q/b.f" FIXTURE 1 s" verified" BATCH-LISTED
-   TEXT-RVE s" refs-rch/w/e.f" FIXTURE 1 s" verified" BATCH-LISTED
+   TEXT-RXB s" refs-rch/w/q/b.f" FIXTURE 1 BATCH-LISTED
+   TEXT-RVE s" refs-rch/w/e.f" FIXTURE 1 BATCH-LISTED
    TEXT-RVH s" refs-rch/h.f" FIXTURE CHECKS
-   s" refs-rch/h.f" FIXTURE s" rejected" COMPLETED
    s" refs-rch/h.f" FIXTURE 1 EXPECT 0 8 0 15 1 s" E-MISSING-SOURCE" DIAG+ PUBLISHES-ANY
    s" 3" s" refs-rch/w/q/b.f" FIXTURE 2 14 DECL-TOO REFS-ASK
    s" 4" s" refs-rch/w/e.f" FIXTURE 2 14 DECL-TOO REFS-ASK
@@ -5317,7 +5276,7 @@ variable WS-ROOT-U
    s" refs-frg/w/d.f" FIXTURE TEXT-RFD 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RFD s" refs-frg/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RFD s" refs-frg/w/d.f" FIXTURE 1 LISTED
    s" 3" s" refs-frg/w/d.f" FIXTURE 0 2 DECL-TOO REFS-ASK
    SAY
    s" 3" SYMBOLS-START
@@ -5341,7 +5300,7 @@ variable WS-ROOT-U
    s" refs-cnf/w/d.f" FIXTURE TEXT-RCD 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RCD s" refs-cnf/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RCD s" refs-cnf/w/d.f" FIXTURE 1 LISTED
    s" 3" s" refs-cnf/w/d.f" FIXTURE 0 2 DECL-TOO REFS-ASK
    SAY
    1 NAMED s" refs-cnf/w/z.f" 1 s" refs-cnf/w/e.f" ELSEWHERE+ NAMED-END
@@ -5371,7 +5330,7 @@ variable WS-ROOT-U
    s" refs-eng/w/d.f" FIXTURE TEXT-ENG-D 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-ENG-D s" refs-eng/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-ENG-D s" refs-eng/w/d.f" FIXTURE 1 LISTED
    s" 3" s" refs-eng/w/d.f" FIXTURE 1 2 DECL-TOO REFS-ASK
    s" 4" s" refs-eng/w/d.f" FIXTURE 2 2 DECL-TOO REFS-ASK
    SAY
@@ -5400,7 +5359,7 @@ variable WS-ROOT-U
    s" refs-pkg/w/f.f" FIXTURE TEXT-RF 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RF s" refs-pkg/w/f.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RF s" refs-pkg/w/f.f" FIXTURE 1 LISTED
    s" 3" s" refs-pkg/w/f.f" FIXTURE 0 2 DECL-TOO REFS-ASK
    SAY
    1 NAMED s" refs-pkg/w/q.f" CANON
@@ -5421,7 +5380,7 @@ variable WS-ROOT-U
    s" refs-vis/w/f.f" FIXTURE TEXT-RF 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RF s" refs-vis/w/f.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RF s" refs-vis/w/f.f" FIXTURE 1 LISTED
    s" 3" s" refs-vis/w/f.f" FIXTURE 0 2 DECL-TOO REFS-ASK
    SAY
    1 NAMED s" refs-vis/w/q2.f" CANON
@@ -5447,7 +5406,7 @@ variable WS-ROOT-U
    RN-PATH TEXT-RN 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RN RN-PATH 1 s" verified" LISTED
+   TEXT-RN RN-PATH 1 LISTED
    s" 3" RN-PATH 0 2 DECL-TOO REFS-ASK
    s" 4" RN-PATH 3 17 DECL-TOO REFS-ASK
    s" 5" RN-PATH 4 21 DECL-NOT REFS-ASK
@@ -5494,9 +5453,9 @@ variable WS-ROOT-U
    SAY
    SESSION-CAPABILITIES
    3 PUBLISH-BATCH
-   TEXT-PR-A PR-A-PATH 1 s" verified" BATCH-LISTED
-   TEXT-PR-C PR-C-PATH 1 s" verified" BATCH-LISTED
-   TEXT-PR-ELAB s" refs-prim/w/e.f" FIXTURE 1 s" verified" BATCH-LISTED
+   TEXT-PR-A PR-A-PATH 1 BATCH-LISTED
+   TEXT-PR-C PR-C-PATH 1 BATCH-LISTED
+   TEXT-PR-ELAB s" refs-prim/w/e.f" FIXTURE 1 BATCH-LISTED
    s" 3" PR-A-PATH 0 17 DECL-TOO REFS-ASK
    s" 4" PR-C-PATH 0 17 DECL-NOT REFS-ASK
    s" textDocument/prepareRename" s" 5" PR-A-PATH 0 17 AT-ASK
@@ -5526,7 +5485,7 @@ variable WS-ROOT-U
    s" refs-prim-upper/w/a.f" FIXTURE TEXT-PR-UPPER 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-PR-UPPER s" refs-prim-upper/w/a.f" FIXTURE 1 s" verified" LISTED
+   TEXT-PR-UPPER s" refs-prim-upper/w/a.f" FIXTURE 1 LISTED
    s" 3" s" refs-prim-upper/w/a.f" FIXTURE 0 12 DECL-NOT REFS-ASK
    SAY
    s" 3" SYMBOLS-START
@@ -5566,8 +5525,8 @@ variable WS-ROOT-U
    SAY
    SESSION-CAPABILITIES
    2 PUBLISH-BATCH
-   TEXT-PR-A 0 PRIM-WAVE-PATH FIXTURE 1 s" verified" BATCH-LISTED
-   TEXT-PR-DEP-OPEN s" refs-prim-wave/w/dep.f" FIXTURE 2 s" verified" BATCH-LISTED
+   TEXT-PR-A 0 PRIM-WAVE-PATH FIXTURE 1 BATCH-LISTED
+   TEXT-PR-DEP-OPEN s" refs-prim-wave/w/dep.f" FIXTURE 2 BATCH-LISTED
    s" 3" 0 PRIM-WAVE-PATH FIXTURE 0 17 DECL-NOT REFS-ASK
    SAY
    1 NAMED 33 PRIM-WAVE-PATH CANON s" rejected" NAMED+ NAMED-END
@@ -5596,7 +5555,7 @@ variable WS-ROOT-U
    s" refs-prim-fail/w/00.f" FIXTURE TEXT-PR-A 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-PR-A s" refs-prim-fail/w/00.f" FIXTURE 1 s" verified" LISTED
+   TEXT-PR-A s" refs-prim-fail/w/00.f" FIXTURE 1 LISTED
    s" 3" s" refs-prim-fail/w/00.f" FIXTURE 0 17 DECL-NOT REFS-ASK
    65 PRIM-FAIL-PATH CANON INCOMPLETE-FOR
    SAY
@@ -5621,7 +5580,7 @@ variable WS-ROOT-U
    s" refs-prim-missing/w/a.f" FIXTURE TEXT-PR-A 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-PR-A s" refs-prim-missing/w/a.f" FIXTURE 1 s" verified" LISTED
+   TEXT-PR-A s" refs-prim-missing/w/a.f" FIXTURE 1 LISTED
    PRIM-SOURCE-PATH s\" \\ changed\n" 1 OPENS
    SAY
    PRIM-SOURCE-PATH 1 EXPECT PUBLISHES
@@ -5649,7 +5608,7 @@ variable WS-ROOT-U
    PRIM-SOURCE-PATH dup TREE$ 1 OPENS
    STREAM
    2 PUBLISH-BATCH
-   TEXT-PR-A PR-DECL-A-PATH 1 s" verified" BATCH-LISTED
+   TEXT-PR-A PR-DECL-A-PATH 1 BATCH-LISTED
    PRIM-SOURCE-PATH 1 EXPECT PUBLISHES-ANY
    s" 3" PRIM-SOURCE-PATH s" EPRIM: * " PATH-LINE 7 DECL-TOO REFS-ASK
    s" 4" PRIM-SOURCE-PATH s" EPRIM: * " PATH-LINE 6 DECL-TOO REFS-ASK
@@ -5691,7 +5650,7 @@ variable WS-ROOT-U
    s" refs-prim-cover/w/a.f" FIXTURE TEXT-PR-A 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-PR-A s" refs-prim-cover/w/a.f" FIXTURE 1 s" verified" LISTED
+   TEXT-PR-A s" refs-prim-cover/w/a.f" FIXTURE 1 LISTED
    s" 3" s" refs-prim-cover/w/a.f" FIXTURE 0 17 DECL-TOO REFS-ASK
    SAY
    1 NAMED s" refs-prim-cover/w/bad.f" CANON s" rejected" NAMED+ NAMED-END
@@ -5709,7 +5668,7 @@ variable WS-ROOT-U
    s" refs-prim-conflict/w/z.f" FIXTURE TEXT-ENG-Z 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-ENG-Z s" refs-prim-conflict/w/z.f" FIXTURE 1 s" verified" LISTED
+   TEXT-ENG-Z s" refs-prim-conflict/w/z.f" FIXTURE 1 LISTED
    s" 3" s" refs-prim-conflict/w/z.f" FIXTURE 0 18 DECL-TOO REFS-ASK
    SAY
    1 NAMED s" refs-prim-conflict/w/z.f"
@@ -5824,7 +5783,7 @@ variable PROBE-DECLS
    BI-A-PATH TEXT-BI-A 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-BI-A BI-A-PATH 1 s" verified" LISTED
+   TEXT-BI-A BI-A-PATH 1 LISTED
    s" 3" BI-A-PATH 0 16 DECL-TOO REFS-ASK
    s" 4" BI-A-PATH 0 16 DECL-NOT REFS-ASK
    s" 12" BI-A-PATH 1 16 DECL-TOO REFS-ASK
@@ -6027,7 +5986,7 @@ variable PROBE-DECLS
    BI-OTHER-PATH TEXT-BI-OTHER 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-BI-OTHER BI-OTHER-PATH 1 s" verified" LISTED
+   TEXT-BI-OTHER BI-OTHER-PATH 1 LISTED
    s" 3" BI-OTHER-PATH 0 22 DECL-TOO REFS-ASK
    s" 4" BI-OTHER-PATH 1 32 DECL-TOO REFS-ASK
    s" 5" BI-OTHER-PATH 2 15 DEFINITION-ASK
@@ -6101,7 +6060,7 @@ variable PROBE-DECLS
    DEF-A-PATH TEXT-DEF-C 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-DEF-C DEF-A-PATH 1 s" verified" LISTED
+   TEXT-DEF-C DEF-A-PATH 1 LISTED
    DEF-A-PATH TEXT-DEF-C-SWAPPED 2 CHANGES
    s" 3" DEF-A-PATH 2 19 DEFINITION-ASK
    s" 4" s\" {\"query\":\"def-\"}" SYMBOLS-ASK
@@ -6129,9 +6088,9 @@ variable PROBE-DECLS
    B-PATH TEXT-INC 1 OPENS
    s" 9" DEF-A-PATH 2 19 DEFINITION-ASK
    SAY
-   TEXT-DEF-C-SWAPPED DEF-A-PATH 2 s" verified" LISTED
+   TEXT-DEF-C-SWAPPED DEF-A-PATH 2 LISTED
    s" 9" DEF-A-PATH URI-OF 1 2 9 LOCATED
-   TEXT-INC B-PATH 1 s" verified" LISTED ;
+   TEXT-INC B-PATH 1 LISTED ;
 
 : TEST-REFERENCES ( -- )
    s" references" [: REFS-TURNS ;] TALK
@@ -6177,7 +6136,6 @@ variable PROBE-DECLS
    HU-PATH TEXT-HU 1 OPENS
    SAY
    TEXT-HU HU-PATH CHECKS
-   HU-PATH s" rejected" COMPLETED
    HU-PATH 1 EXPECT 1 16 1 22 1 s" E-MISMATCH" DIAG+ PUBLISHES
    s" 3" RN-PREP-PATH 3 15 PREPARE-ASK
    s" 4" RN-PREP-PATH 3 18 PREPARE-ASK
@@ -6218,7 +6176,7 @@ variable PROBE-DECLS
    CHOICE-PATH CHOICE-TEXT 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   CHOICE-TEXT CHOICE-PATH 1 s" verified" LISTED
+   CHOICE-TEXT CHOICE-PATH 1 LISTED
    s" 3" CHOICE-PATH 1 11 PREPARE-ASK
    s" 4" CHOICE-PATH 4 29 PREPARE-ASK
    s" 5" CHOICE-PATH 4 29 CROW RENAME-ASK
@@ -6258,7 +6216,7 @@ variable PROBE-DECLS
    VARIANT-DEF-PATH VARIANT-DEF-TEXT 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   VARIANT-DEF-TEXT VARIANT-DEF-PATH 1 s" verified" LISTED
+   VARIANT-DEF-TEXT VARIANT-DEF-PATH 1 LISTED
    s" 3" VARIANT-DEF-PATH 1 11 PREPARE-ASK
    s" 4" VARIANT-DEF-PATH 2 22 CROW RENAME-ASK
    SAY
@@ -6323,7 +6281,7 @@ variable PROBE-DECLS
    s" rn-ws/w/d.f" FIXTURE TEXT-RD 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RD s" rn-ws/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RD s" rn-ws/w/d.f" FIXTURE 1 LISTED
    s" 3" s" rn-ws/w/d.f" FIXTURE 1 14 CROW RENAME-ASK
    SAY
    s" 3" EDITS-START
@@ -6341,7 +6299,7 @@ variable PROBE-DECLS
    s" rn-ld/w/d.f" FIXTURE TEXT-RD 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RD s" rn-ld/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RD s" rn-ld/w/d.f" FIXTURE 1 LISTED
    s" 3" s" rn-ld/w/d.f" FIXTURE 1 14 CROW RENAME-ASK
    SAY
    s" 3" 1 NOT-APPLIED s" rn-ld/w/ld.f" CANON s" E-DISC-DYNAMIC" NAMED+ NAMED-END ;
@@ -6355,7 +6313,6 @@ variable PROBE-DECLS
    SAY
    SESSION-CAPABILITIES
    TEXT-RS-PN s" rn-unv/w/s.f" FIXTURE CHECKS
-   s" rn-unv/w/s.f" FIXTURE s" deferred" COMPLETED
    s" rn-unv/w/s.f" FIXTURE 1 EXPECT 3 0 3 2 2 s" E-CHECK-STOPPED" DIAG+ PUBLISHES
    s" 3" s" rn-unv/w/s.f" FIXTURE 1 14 PREPARE-ASK
    s" 4" s" rn-unv/w/s.f" FIXTURE 1 14 CROW RENAME-ASK
@@ -6380,8 +6337,8 @@ variable PROBE-DECLS
    SAY
    SESSION-CAPABILITIES
    2 PUBLISH-BATCH
-   TEXT-RVD s" rn-out/w/d.f" FIXTURE 1 s" verified" BATCH-LISTED
-   TEXT-RVE s" rn-out/w/e.f" FIXTURE 1 s" verified" BATCH-LISTED
+   TEXT-RVD s" rn-out/w/d.f" FIXTURE 1 BATCH-LISTED
+   TEXT-RVE s" rn-out/w/e.f" FIXTURE 1 BATCH-LISTED
    s" 3" s" rn-out/w/d.f" FIXTURE 1 14 CROW RENAME-ASK
    s" 4" s" rn-out/w/e.f" FIXTURE 2 14 CROW RENAME-ASK
    SAY
@@ -6412,10 +6369,9 @@ variable PROBE-DECLS
    SAY
    SESSION-CAPABILITIES
    3 PUBLISH-BATCH
-   TEXT-RXB s" rn-rch/w/q/b.f" FIXTURE 1 s" verified" BATCH-LISTED
-   TEXT-RVE s" rn-rch/w/e.f" FIXTURE 1 s" verified" BATCH-LISTED
+   TEXT-RXB s" rn-rch/w/q/b.f" FIXTURE 1 BATCH-LISTED
+   TEXT-RVE s" rn-rch/w/e.f" FIXTURE 1 BATCH-LISTED
    TEXT-RVH s" rn-rch/h.f" FIXTURE CHECKS
-   s" rn-rch/h.f" FIXTURE s" rejected" COMPLETED
    s" rn-rch/h.f" FIXTURE 1 EXPECT 0 8 0 15 1 s" E-MISSING-SOURCE" DIAG+ PUBLISHES-ANY
    s" 3" s" rn-rch/w/q/b.f" FIXTURE 2 14 CROW RENAME-ASK
    s" 4" s" rn-rch/w/e.f" FIXTURE 2 14 CROW RENAME-ASK
@@ -6440,7 +6396,7 @@ variable PROBE-DECLS
    s" rn-frg/w/d.f" FIXTURE TEXT-RFD 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RFD s" rn-frg/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RFD s" rn-frg/w/d.f" FIXTURE 1 LISTED
    s" 3" s" rn-frg/w/d.f" FIXTURE 0 2 CROW RENAME-ASK
    SAY
    s" 3" EDITS-START
@@ -6458,7 +6414,7 @@ variable PROBE-DECLS
    s" rn-cnf/w/d.f" FIXTURE TEXT-RCD 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RCD s" rn-cnf/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RCD s" rn-cnf/w/d.f" FIXTURE 1 LISTED
    s" 3" s" rn-cnf/w/d.f" FIXTURE 0 2 CROW RENAME-ASK
    SAY
    s" 3" 1 NOT-APPLIED s" rn-cnf/w/z.f" 1 s" rn-cnf/w/e.f" ELSEWHERE+ NAMED-END
@@ -6478,7 +6434,7 @@ variable PROBE-DECLS
    s" rn-eng/w/d.f" FIXTURE TEXT-ENG-D 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-ENG-D s" rn-eng/w/d.f" FIXTURE 1 s" verified" LISTED
+   TEXT-ENG-D s" rn-eng/w/d.f" FIXTURE 1 LISTED
    s" 3" s" rn-eng/w/d.f" FIXTURE 1 2 CROW RENAME-ASK
    s" 4" s" rn-eng/w/d.f" FIXTURE 2 2 CROW RENAME-ASK
    SAY
@@ -6495,7 +6451,7 @@ variable PROBE-DECLS
    s" rn-pkg/w/f.f" FIXTURE TEXT-RF 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RF s" rn-pkg/w/f.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RF s" rn-pkg/w/f.f" FIXTURE 1 LISTED
    s" 3" s" rn-pkg/w/f.f" FIXTURE 0 2 CROW RENAME-ASK
    SAY
    s" 3" 1 NOT-APPLIED s" rn-pkg/w/q.f" CANON
@@ -6515,7 +6471,7 @@ variable PROBE-DECLS
    s" rn-vis/w/f.f" FIXTURE TEXT-RF 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RF s" rn-vis/w/f.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RF s" rn-vis/w/f.f" FIXTURE 1 LISTED
    s" 3" s" rn-vis/w/f.f" FIXTURE 0 2 CROW RENAME-ASK
    SAY
    s" 3" 1 NOT-APPLIED s" rn-vis/w/q2.f" CANON
@@ -6538,8 +6494,8 @@ variable PROBE-DECLS
    SAY
    SESSION-CAPABILITIES
    2 PUBLISH-BATCH
-   TEXT-RF s" rn-exp/w/f.f" FIXTURE 1 s" verified" BATCH-LISTED
-   TEXT-RU s" rn-exp/w/u.f" FIXTURE 1 s" verified" BATCH-LISTED
+   TEXT-RF s" rn-exp/w/f.f" FIXTURE 1 BATCH-LISTED
+   TEXT-RU s" rn-exp/w/u.f" FIXTURE 1 BATCH-LISTED
    s" 3" s" rn-exp/w/f.f" FIXTURE 0 2 CROW RENAME-ASK
    s" 4" s" rn-exp/w/u.f" FIXTURE 1 14 CROW RENAME-ASK
    s" 5" s" rn-exp/w/u.f" FIXTURE 1 14 PREPARE-ASK
@@ -6577,7 +6533,7 @@ variable PROBE-DECLS
    RNN-PATH TEXT-RNN 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RNN RNN-PATH 1 s" verified" LISTED
+   TEXT-RNN RNN-PATH 1 LISTED
    s" 3" RNN-PATH 0 2 CROW RENAME-ASK
    s" 4" RNN-PATH 3 18 CROW RENAME-ASK
    s" 5" RNN-PATH 8 2 CROW RENAME-ASK
@@ -6604,8 +6560,8 @@ variable PROBE-DECLS
    s" rn-uns/w/s.f" FIXTURE TEXT-RS 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-RF-DOWN s" rn-uns/w/f.f" FIXTURE 1 s" verified" LISTED
-   TEXT-RS s" rn-uns/w/s.f" FIXTURE 1 s" verified" LISTED
+   TEXT-RF-DOWN s" rn-uns/w/f.f" FIXTURE 1 LISTED
+   TEXT-RS s" rn-uns/w/s.f" FIXTURE 1 LISTED
    s" 3" s" rn-uns/w/s.f" FIXTURE 1 14 CROW RENAME-ASK
    SAY
    s" 3" EDITS-START
@@ -6635,7 +6591,7 @@ variable PROBE-DECLS
    CMP-A-PATH TEXT-CMP-A 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-CMP-A CMP-A-PATH 1 s" verified" LISTED
+   TEXT-CMP-A CMP-A-PATH 1 LISTED
    s" 3" CMP-A-PATH 3 24 COMPLETION-ASK
    s" 4" CMP-A-PATH 3 45 COMPLETION-ASK
    s" 3" CANCELS
@@ -6662,12 +6618,12 @@ variable PROBE-DECLS
    CMP-A-PATH TEXT-CMP-A 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   TEXT-CMP-A CMP-A-PATH 1 s" verified" LISTED
+   TEXT-CMP-A CMP-A-PATH 1 LISTED
    s" 3" CMP-A-PATH 3 24 COMPLETION-ASK
    CMP-A-PATH TEXT-CMP-A-NEW 2 CHANGES
    SAY
    HEAR s" 3" -32801 REJECTED
-   TEXT-CMP-A-NEW CMP-A-PATH 2 s" verified" LISTED ;
+   TEXT-CMP-A-NEW CMP-A-PATH 2 LISTED ;
 
 : STRAY-TURNS ( -- )
    SESSION-INITIALIZE
@@ -6888,7 +6844,7 @@ variable PROBE-DECLS
    SESSION-INITIALIZE
    DEF-A-PATH TEXT-DEF-C 1 OPENS
    SAY SESSION-CAPABILITIES
-   TEXT-DEF-C DEF-A-PATH 1 s" verified" LISTED
+   TEXT-DEF-C DEF-A-PATH 1 LISTED
    DEF-A-PATH TEXT-DEF-C-SWAPPED 2 CHANGES
    s" 3" DEF-A-PATH 20 0 COMPLETION-ASK
    UNRUN-ON
@@ -7010,7 +6966,6 @@ false constant ENGINE-ORIGINS?
    SAY
    SESSION-CAPABILITIES
    REPLACED-TRUSTED A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 2 16 2 18 1 s" E-BAD-STORED-SIGNATURE" DIAG+ PUBLISHES ;
 
 : SPLIT-SIGNATURE ( -- str )  s\" : X ( -- ) ;\nundefine X\nTRUSTED: X ( --\n   zz ) ;\n" ;
@@ -7021,7 +6976,6 @@ false constant ENGINE-ORIGINS?
    SAY
    SESSION-CAPABILITIES
    SPLIT-SIGNATURE A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 3 3 3 5 1 s" E-BAD-STORED-SIGNATURE" DIAG+ PUBLISHES
    LABEL$ T-LABEL  EXP$ s\" \\nsignature: --\\n   zz\\nhelp: " STR:CONTAINS? TTRUE ;
 
@@ -7033,7 +6987,6 @@ false constant ENGINE-ORIGINS?
    SAY
    SESSION-CAPABILITIES
    MALFORMED-DEFER A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT
    0 6 0 19 1 s" E-BAD-QUALIFIED-RECORD" DIAG+ PUBLISHES ;
 
@@ -7045,7 +6998,6 @@ false constant ENGINE-ORIGINS?
    SAY
    SESSION-CAPABILITIES
    MALFORMED-REJECTED A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT
    0 2 0 7 1 s" E-BAD-QUALIFIED-RECORD" DIAG+ PUBLISHES ;
 
@@ -7075,7 +7027,6 @@ false constant ENGINE-ORIGINS?
    SAY
    SESSION-CAPABILITIES
    TEXT-UQ UQ-PATH CHECKS
-   UQ-PATH s" rejected" COMPLETED
    UQ-PATH 1 EXPECT 1 13 1 19 1 s" E-UNREQUIRED" DIAG+
    EXP$ UQ-HELP$ STR:CONTAINS? s" the help's require" HOLDS
    PUBLISHES ;
@@ -7114,6 +7065,7 @@ false constant ENGINE-ORIGINS?
    s" duplicate" [: DUPLICATE-TURNS ;] TALK
    s" duplicate-of-required" [: DUP-REQUIRED-TURNS ;] TALK
    s" top-level" [: TOP-LEVEL-TURNS ;] TALK
+   s" top-level-caught" [: CAUGHT-TURNS ;] TALK
    s" top-level-effect" [: TOP-EFFECT-TURNS ;] TALK
    s" replaced-signature" [: REPLACED-SIGNATURE-TURNS ;] TALK
    s" split-signature" [: SPLIT-SIGNATURE-TURNS ;] TALK

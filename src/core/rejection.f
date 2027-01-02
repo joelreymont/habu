@@ -5,7 +5,7 @@
 \ path. Loads before the checker, where no emit exists, so bytes go out through
 \ a one-byte buffer. Every cell, buffer and first room it writes is the running
 \ task's own: its block, or its region's carry stamp, carried record and ended
-\ cells; SENT's cell, the main DATA's, is bumped atomically.
+\ cells, or a check's; SENT's cell, the main DATA's, is bumped atomically.
 \ A rejection is printed in parts, called in this order: OPEN, or WARN for a
 \ warning, at most one AT, any NOTEs, HELP, then STOP or KEEP. The caller
 \ writes each part's text with EMIT-STR, EMIT-U or EMIT1 before the next part
@@ -32,6 +32,7 @@ dup constant TEXT-P-OFF  1 cells +
 dup constant TEXT-CAP-OFF  1 cells +
 dup constant TEXT-LEN-OFF  1 cells +
 dup constant DEST-OFF  1 cells +
+dup constant AS-JSON-OFF  1 cells +
 dup constant IN-JSON-OFF  1 cells +
 dup constant UTF-NEED-OFF  1 cells +
 dup constant UTF-LO-OFF  1 cells +
@@ -47,6 +48,7 @@ dup constant HELD-N-OFF  1 cells +
 dup constant SAVED-P-OFF  1 cells +
 dup constant SAVED-CAP-OFF  1 cells +
 dup constant SAVED-U-OFF  1 cells +
+dup constant SAVED-JSON-OFF  1 cells +
 dup constant PENDING-P-OFF  1 cells +
 dup constant PENDING-CAP-OFF  1 cells +
 dup constant PENDING-U-OFF  1 cells +
@@ -111,6 +113,7 @@ dup constant LABELS-CAP-OFF  1 cells +
 dup constant LABELS-U-OFF  1 cells +
 dup constant EXIT-FILE-A-OFF  1 cells +
 dup constant EXIT-FILE-U-OFF  1 cells +
+dup constant HUSH-OFF  1 cells +
 dup constant CELLS-BYTES
 dup constant BYTE-BUF-OFF  1 ROUND +
 dup constant UTF-BUF-OFF  3 ROUND +
@@ -165,6 +168,7 @@ CAST: >OPTION-CELL ( ^u8 -- ^nullable<u8> )
 : SAVED-P ( -- ^^u8 ) SAVED-P-OFF PTR-AT ;
 : SAVED-CAP ( -- ^n ) SAVED-CAP-OFF CELL-AT ;
 : SAVED-U ( -- ^n ) SAVED-U-OFF CELL-AT ;
+: SAVED-JSON ( -- ^n ) SAVED-JSON-OFF CELL-AT ;    \ nonzero when it is JSON
 \ The record PEND kept, PENDING-U bytes, in a mapped room of PENDING-CAP bytes;
 \ PENDING-FAILS is nonzero while the rejection pending fails the build.
 : PENDING-P ( -- ^^u8 ) PENDING-P-OFF PTR-AT ;
@@ -188,20 +192,45 @@ CAST: >FLAG ( ^n -- ^bool )
 \ on; -1 makes it no such process. Private: a program a check runs calls no such
 \ word.
 : LINES-TO ( n -- ) 1 + OUT-CELL ! ;
-\ Whether the record being written is JSON: as the program set, or a check's own.
-: JSON? ( -- bool )
+\ Whether a record opened now is JSON: as the program set, or a check's own.
+: JSON-NOW? ( -- bool )
    OUT-CELL @ 0 <>  BUF-ON @ 0=  and  JSON @ or ;
+\ Whether the record being written is JSON, as it was when it was opened.
+: AS-JSON ( -- ^n ) AS-JSON-OFF CELL-AT ;
+: JSON? ( -- bool ) AS-JSON @ 0 <> ;
 : QUIET ( -- ^n ) QUIET-OFF CELL-AT ;
+: HUSH ( -- ^n ) HUSH-OFF CELL-AT ;                \ the quiet scopes the engine has open
+\ A check's own cells, the process's. LOUD is 0 where a quiet scope of the
+\ program's drops a record as in a load, 1 where only the engine's do, and 2
+\ where the program's errors wait too, in WAIT-U bytes of a mapped room, until
+\ src/habu/check-run.f sends them or cuts them back to a length it read before.
+variable LOUD        0 LOUD !
+variable WAIT-U      0 WAIT-U !
+variable WAIT-CAP    0 WAIT-CAP !
+PTR-VARIABLE WAIT-P
+\ HELD-PROSE is nonzero once the run of the program's made an error in prose, no
+\ line of the check's; src/habu/check-run.f cuts it back as it does WAIT-U.
+variable HELD-PROSE  0 HELD-PROSE !
+\ The capture's records in a check, by form: FORMS-N cells of a mapped room, each
+\ the byte where the form changes. The first stretch is JSON, empty or not.
+variable FORMS-N     0 FORMS-N !
+variable FORMS-CAP   0 FORMS-CAP !
+PTR-VARIABLE FORMS-P
+: HUSH+ ( n -- ) HUSH +! ;
+\ Whether a record ended now is dropped.
+: HUSHED? ( -- bool ) HUSH @ 0 <>  LOUD @ 0=  QUIET @ 0 <> and  or ;
 public
 \ True when every thread writes rejections as JSON.
 : JSON@ ( -- bool ) JSON @ ;
 \ Sets whether every thread writes rejections as JSON.
 : JSON! ( bool -- ) JSON ! ;
-\ The quiet-check scopes open in this task; a record ended in one is dropped.
+\ The quiet-check scopes open in this task; outside a check a record ended in one
+\ is dropped.
 : QUIET@ ( -- n ) QUIET @ ;
 \ Sets the count of quiet-check scopes open in this task.
 : QUIET! ( n -- ) QUIET ! ;
-\ The error records KEEP ended outside QUIET, sent or captured, in this task.
+\ The error records KEEP ended in this task and no quiet scope dropped, sent or
+\ captured.
 : TALLY ( -- n ) TALLY-CELL @ ;
 \ The error records this process wrote to a descriptor, from any thread.
 : SENT ( -- n ) SENT-CELL @ ;
@@ -399,14 +428,55 @@ public
 private
 : FD ( -- n )
    OUT-CELL @ 0 <> IF OUT-CELL @ 1 - ELSE BUF-FD @ 2 xor THEN ;
-\ Where a capture's text goes: one a checked program took as prose is no line of
-\ the check's.
-: HELD-FD ( -- n )
-   OUT-CELL @ 0 <>  JSON @ 0=  and IF 2 ELSE FD THEN ;
+\ FIT for a room of a check's own, mapped from the start.
+: MAPPED-FIT ( ^u8 n n n -- ^u8 n ) {: p:^ cap:n used:n u:n :}
+   TEXT-BASE {: f:^ :}
+   cap 0= IF f f 0 TEXT-FIRST ROOM-GROW TEXT-FIRST ELSE p cap THEN
+   {: q:^ c:n :}
+   q f c used u FIT ;
+: WAIT-APPEND ( str -- ) {: s:str :}
+   WAIT-P @ WAIT-CAP @ WAIT-U @ s STR:LEN MAPPED-FIT  WAIT-CAP !  WAIT-P !
+   s STR:DATA WAIT-P @ WAIT-U @ + s STR:LEN >span ARENA-COPY
+   WAIT-U @ s STR:LEN + WAIT-U ! ;
+\ Sends what waits and holds none.
+: WAIT-SEND ( -- )
+   WAIT-U @ 0= IF EXIT THEN
+   FD WAIT-P @ WAIT-U @ >str write drop  0 WAIT-U ! ;
+\ Sends a record no capture takes, or a capture's text. In a check prose is no
+\ line, and an error may have to wait: in a JSON record byte 13 starts the
+\ severity's value, `e` for an error.
+: SEND ( str bool -- ) {: s:str json:bool :}
+   OUT-CELL @ 0= IF FD s write drop EXIT THEN
+   json 0= IF 2 s write drop EXIT THEN
+   LOUD @ 1 >  s STR:DATA 13 + c@ 101 =  and IF s WAIT-APPEND EXIT THEN
+   FD s write drop ;
+\ Sends each line of a check's JSON by itself, as an error among them may wait.
+: SEND-LINES ( str -- ) {: s:str :}
+   0 s STR:LEN 0 ?do
+      s STR:DATA i + c@ 10 = IF
+         {: at:n :}  s STR:DATA at +  i 1 + at -  >str 0 0= SEND  i 1 +
+      THEN
+   loop drop ;
+: FORM-AT ( n -- ^n ) cells FORMS-P @ + cell-view ;
+\ Notes where the record a check's capture is about to take starts a stretch.
+: FORM-NOTE ( bool -- ) {: json:bool :}
+   FORMS-N @ {: n:n :}
+   json IF n 1 and 0= ELSE n 1 and 0 <> THEN IF EXIT THEN
+   FORMS-P @ FORMS-CAP @ n cells CELL MAPPED-FIT  FORMS-CAP !  FORMS-P !
+   HELD-U @ n FORM-AT !  n 1 + FORMS-N ! ;
+\ Sends a check's capture, each stretch of one form as that form goes.
+: SEND-FORMS ( -- )
+   0 FORMS-N @ 1 + 0 ?do
+      {: at:n :}
+      i FORMS-N @ < IF i FORM-AT @ ELSE HELD-U @ THEN {: end:n :}
+      HELD-P @ at +  end at -  >str
+      i 1 and 0= IF SEND-LINES ELSE 0 0= 0= SEND THEN
+      end
+   loop drop ;
 public
 
 : CAPTURE ( -- )
-   0 HELD-U !  0 HELD-N !
+   0 HELD-U !  0 HELD-N !  0 FORMS-N !
    -1 BUF-ON ! ;
 
 \ Records go to the file descriptor again; BUFFER$ still answers the capture.
@@ -418,9 +488,9 @@ public
 : RELEASE ( -- )
    BUF-ON @ 0= IF EXIT THEN
    0 BUF-ON !
-   HELD-FD HELD-P @ HELD-U @ >str write drop
+   OUT-CELL @ 0= IF HELD-P @ HELD-U @ >str 0 0= SEND ELSE SEND-FORMS THEN
    HELD-N @ SENT-CELL atomic-add drop
-   0 HELD-U !  0 HELD-N ! ;
+   0 HELD-U !  0 HELD-N !  0 FORMS-N ! ;
 
 : FD! ( n -- ) 2 xor BUF-FD ! ;
 
@@ -428,9 +498,10 @@ public
    HELD-P @ HELD-U @ >str ;
 private
 
-: BUF-APPEND ( str -- )
-   {: s:str :}
-   BUF-ON @ 0= IF FD s write drop EXIT THEN
+\ Sends the ended record s, JSON or prose, or adds it to the capture.
+: BUF-APPEND ( str bool -- ) {: s:str json:bool :}
+   BUF-ON @ 0= IF s json SEND EXIT THEN
+   OUT-CELL @ 0 <> IF json FORM-NOTE THEN
    s STR:LEN HELD-ROOM
    s STR:DATA HELD-P @ HELD-U @ + s STR:LEN >span ARENA-COPY
    HELD-U @ s STR:LEN + HELD-U ! ;
@@ -438,10 +509,12 @@ private
 : FLUSH ( -- )
    TEXT TEXT-LEN @ >str
    0 DEST !  0 TEXT-LEN !
-   BUF-APPEND ;
+   JSON? BUF-APPEND ;
 
-\ Counts an error record BUF-APPEND took: sent now, or by RELEASE of the capture.
-: COUNT-SENT ( -- )
+\ Counts an error record, JSON or prose, BUF-APPEND takes: sent now, or by RELEASE
+\ of the capture.
+: COUNT-SENT ( bool -- )
+   0= IF -1 HELD-PROSE ! THEN
    BUF-ON @ 0= IF  1 SENT-CELL atomic-add drop  EXIT  THEN
    HELD-N @ 1 + HELD-N ! ;
 
@@ -1326,16 +1399,16 @@ private
    JSON? IF  NOTES-CLOSE  125 EMIT1  THEN  10 EMIT1
    NO-PART PART ! ;
 
-\ Ends the record and sends it, or drops it under QUIET.
+\ Ends the record and sends it, or drops it where HUSHED? says so.
 : END-RECORD ( -- )
    CLOSE-RECORD
-   QUIET @ 0= IF FLUSH ELSE 0 TEXT-LEN !  0 DEST ! THEN ;
+   HUSHED? 0= IF FLUSH ELSE 0 TEXT-LEN !  0 DEST ! THEN ;
 
 : WARNING ( -- ^n ) WARNING-OFF CELL-AT ;           \ the open record is a warning
 : BEGIN-RECORD ( str str -- ) {: sev:str code:str :}
    1 DEST !  0 TEXT-LEN !  NO-NOTES NOTES !  1 GUTTER !  0 EVALUATED !  0 WORD-U !
    0 LAST-U !  0 LAST-AT !  code STR:DATA CODE-A !  code STR:LEN CODE-U !
-   NO-PART PART !
+   NO-PART PART !  JSON-NOW? IF -1 ELSE 0 THEN AS-JSON !
    JSON? IF
       123 EMIT1  s" severity" JSON-KEY  sev JSON-STRING
       s" code" FIELD  code JSON-STRING
@@ -1419,25 +1492,21 @@ public
       MARGIN  s" = help: " EMIT-STR
    THEN
    HELP-PART PART ! ;
-\ Ends the record and returns; an error record outside QUIET counts in TALLY, and in SENT once it reaches the descriptor.
+\ Ends the record and returns; an error HUSHED? does not drop counts in TALLY, and in SENT once it reaches the
+\ descriptor.
 : KEEP ( -- )
    END-RECORD
-   QUIET @ 0=  WARNING @ 0=  and IF  TALLY-CELL @ 1 + TALLY-CELL !  COUNT-SENT  THEN ;
+   HUSHED? 0=  WARNING @ 0=  and IF  TALLY-CELL @ 1 + TALLY-CELL !  JSON? COUNT-SENT  THEN ;
 \ Ends the record, counts it as KEEP does and throws status n.
 : STOP ( n -- )
    KEEP throw ;
 \ Ends the open record and the process with status n; a capture's records go
 \ out first, since `die` sends none.
 : END ( n -- ) {: rc:n :}
-   OUT-CELL @ 0 <>  JSON? 0=  and IF 2 ELSE 1 THEN ENDED-CELL !
+   1 ENDED-CELL !
    KEEP  RELEASE  s" " rc die ;
 \ True once END has begun ending the process on this thread.
 : ENDED? ( -- bool ) ENDED-CELL @ 0= 0= ;
-private
-\ True once END has ended a check's program on a record its capture took as
-\ prose, which is no line of the check's.
-: ENDED-PROSE? ( -- bool ) ENDED-CELL @ 2 = ;
-public
 
 private
 : CARRY-A ( -- ^^u8 ) REJECTION-CARRY-A-CELL DATA-CELL ;
@@ -1497,14 +1566,14 @@ private
 : KEEP-SAVED ( str -- ) {: s:str :}
    0 SAVED-U !  s STR:LEN SAVED-ROOM
    s STR:DATA SAVED-P @ s STR:LEN >span ARENA-COPY
-   s STR:LEN SAVED-U !  0 CARRY-U ! ;
+   s STR:LEN SAVED-U !  AS-JSON @ SAVED-JSON !  0 CARRY-U ! ;
 
 public
 \ Ends the record and keeps it, in place of the one kept before, for
-\ SEND-SAVED; under QUIET it keeps none.
+\ SEND-SAVED; one HUSHED? drops it does not keep.
 : SAVE ( -- )
    CLOSE-RECORD
-   QUIET @ 0= IF
+   HUSHED? 0= IF
       TEXT TEXT-LEN @ >str KEEP-SAVED
    ELSE
       0 SAVED-U !  0 CARRY-U !
@@ -1515,17 +1584,18 @@ public
 : SEND-SAVED ( -- )
    0 CARRY-U !
    SAVED-U @ 0= IF EXIT THEN
-   COUNT-SENT
-   SAVED-P @ SAVED-U @ >str  0 SAVED-U !  BUF-APPEND ;
+   SAVED-JSON @ 0 <> {: json:bool :}
+   json COUNT-SENT
+   SAVED-P @ SAVED-U @ >str  0 SAVED-U !  json BUF-APPEND ;
 
 \ Ends the record and keeps it pending for PASS-PENDING, marked to fail the build when fails, unless
-\ the one pending fails it and this one does not; QUIET keeps no bytes. A throw's record stays.
+\ the one pending fails it and this one does not; one HUSHED? drops keeps no bytes. A throw's record stays.
 : PEND ( bool -- ) {: fails:bool :}
    CLOSE-RECORD
    PENDING-FAILS @ 0 <>  fails 0=  and IF  0 TEXT-LEN !  0 DEST !  EXIT  THEN
    fails IF -1 ELSE 0 THEN PENDING-FAILS !
    0 PENDING-U !
-   QUIET @ 0= IF
+   HUSHED? 0= IF
       TEXT-LEN @ PENDING-ROOM IF
          TEXT PENDING-P @ TEXT-LEN @ >span ARENA-COPY
          TEXT-LEN @ PENDING-U !
@@ -1542,8 +1612,7 @@ public
 \ would be JSON.
 : CARRIED? ( -- bool )
    STAMP NEWEST?  CARRY-U @ 0 <>  and 0= IF 0 0= 0= EXIT THEN
-   OUT-CELL @ 0=  JSON? 0=  or IF 0 0= EXIT THEN
-   CARRY-A @ c@ 123 = ;
+   OUT-CELL @ 0=  JSON-NOW? 0=  or  SAVED-JSON @ 0 <>  or ;
 
 \ The text stated with code n, while the throw that stated it, or one carrying
 \ it on, is the newest this thread began; else empty.

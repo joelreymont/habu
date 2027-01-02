@@ -22,21 +22,23 @@
 \ keeps it, and a throw stating it again (THROW of TEXT$, THROW-KEPT,
 \ TASK:JOIN's err) takes its own. A word learns its throw's stamp before
 \ throwing through THROW-STAMPED.
-\ FAULT TEXT. Per task, FAULT-THROW-CELL is 0, no fault text pending, or k,
-\ the number of the throw a delivered memory fault began: the crash handler
-\ stores k from either state; the TEXT$ whose carried stamp is k stores 0 and
-\ writes the text; a TEXT$ of any other throw leaves it. A `finally` holds the
-\ FAULT- cells with the text, so its body's fault keeps its address and word
-\ past a fault or a TEXT$ in its cleanup.
+\ FAULT TEXT. Per task, FAULT-THROW-CELL is 0, no fault yet, k, the number of
+\ the throw the last delivered memory fault began, its text pending, or -k, its
+\ text written: the crash handler stores k from any state; the TEXT$ whose
+\ carried stamp is k stores -k and writes the text; a TEXT$ of any other throw
+\ leaves it. A `finally` holds the FAULT- cells with the text, so its body's
+\ fault keeps its address and word past a fault or a TEXT$ in its cleanup.
 \ READER'S CATCH. READER-CATCH-CELL is 0 or the catch frame READER-RUN runs a
 \ text in. READER-RUN stores its frame and puts back the one before; the crash
 \ handler, delivering a fault to that frame, stores 0 and writes no record, and
 \ READER-RUN, finding 0, writes it at the running token. A fault a nearer catch
-\ takes finds another frame: the handler writes its record, with no place.
+\ takes finds another frame: the handler writes its record, with no place. In an
+\ `hb --check --json` the handler writes none while any text is being read, and
+\ the first READER-RUN each fault reaches, whichever frame took it, writes it.
 \ STORAGE CLASS. TASK-LOCAL: per task two vector cells, the last text and the
 \ next, and a hide count in the REASON-ABI band (src/habu/layout.f), beside
 \ the text cells REJECTION keeps, and REASON-ABI's levels cell: a vector of
-\ the last text for each depth of cleanups that hold one, as its hold-depth
+\ the last text for each depth of cleanups that hold a throw, as its hold-depth
 \ cell counts them; a vector is made on its first use and TASK releases them
 \ all as each activation ends; the main task's vectors last the process.
 
@@ -59,6 +61,9 @@ EXPORT XREF:XREF-ADDR>REC
 EXPORT REASON-ABI:HOLDS-CELL
 EXPORT REASON-ABI:LEVELS-CELL
 EXPORT REJECTION:STEP-AT$
+EXPORT REJECTION:OUT-CELL
+EXPORT REJECTION:BUF-ON
+EXPORT REJECTION:HUSH
 
 \ The band states each cell's width in bytes; a narrower one would let the
 \ last cell's store reach the next band.
@@ -140,8 +145,8 @@ TYPED-VARIABLE DROP-MARK VEC:vector<u8>
    c DROPPED? if s" " exit then
    c MADE VEC:BYTES ;
 
-\ The number of frames holding a text while their cleanup runs, each one's in
-\ the vector of the depth below.
+\ The number of frames holding a throw while their cleanup runs, a text it stated
+\ in the vector of the depth below.
 : DEPTH ( -- n )  data-base HOLDS-CELL + @ ;
 
 CAST: >LEVELS ( ^n -- ^nullable<VEC:vector<nullable<VEC:vector<u8>>>> )
@@ -233,9 +238,9 @@ HB-TARGET-WASM? 0= [if]
 : FAULT-TEXT ( n -- ) {: code:n :}
    FAULT-THROW-CELL FAULT-CELL {: pending:^ :}
    pending @ {: k:n :}
-   k 0= if exit then
+   k 0 <= if exit then
    code REJECTION:CARRIED-STAMP k <> if exit then
-   0 pending !
+   k negate pending !
    code REJECTION:CARRIED-TEXT$ {: kind:str :}
    [: kind swap FAULT-PUT ;] LAST-WRITTEN {: s:str kept:bool :}
    kept 0= if
@@ -260,26 +265,50 @@ HB-TARGET-WASM? 0= [if]
    s" in" REJECTION:NOTE  owner XREF-ADDR>REC XREF-NAME$ REJECTION:EMIT-STR ;
 
 \ Writes the record the crash handler left of the fault thrown as code, at the
-\ running token, as the handler writes one (src/habu/fault-record.f).
+\ running token, as the handler writes one (src/habu/fault-record.f). A text
+\ already written has the address and the word; a lost one, neither.
 : FAULT-SAID ( n -- ) {: code:n :}
    code REJECTION:CARRIED-TEXT$ {: kind:str :}
    code EXIT-STATUS:MEMORY-FAULT = {: memory:bool :}
    memory if s" E-MEMORY-FAULT" else s" E-STACK-BOUNDS" then REJECTION:OPEN
-   kind REJECTION:EMIT-STR
+   kind STR:LEN 0= if s" a fault caught and thrown on" else kind then REJECTION:EMIT-STR
    STEP-AT$ {: t:str :}
    t STR:LEN 0<> if t REJECTION:AT  s" this faulted" REJECTION:EMIT-STR then
-   memory FAULT-NOTES
+   code REJECTION:CARRIED-STAMP FAULT-THROW-CELL FAULT-CELL @ = if memory FAULT-NOTES then
    memory 0= if REJECTION:HELP  BOUNDS-HELP$ REJECTION:EMIT-STR then
    REJECTION:SAVE  REJECTION:SEND-SAVED ;
+
+\ The throw of the last fault FAULT-LEFT recorded; src/habu/check-run.f puts back
+\ what it was as it drops the record.
+variable FAULT-TOLD
+
+\ Whether code is a fault's that a check that writes JSON has yet to record: a
+\ text goes with it, the fault's own or one stated again, or it lost its text to
+\ a later fault and is thrown on with no place, as no other is.
+: FAULT-UNTOLD? ( n -- bool ) {: code:n :}
+   OUT-CELL @ 0= if false exit then
+   code EXIT-STATUS:MEMORY-FAULT =  code EXIT-STATUS:STACK-BOUNDS =  or 0= if false exit then
+   FAULT-THROW-CELL FAULT-CELL @ abs {: last:n :}
+   last 0=  last FAULT-TOLD @ =  or if false exit then
+   code REJECTION:CARRIED-STAMP 0<> if true exit then
+   PLACE-STAMP-CELL FAULT-CELL @ THROWS-CELL FAULT-CELL @ =
+   CHAIN-N-CELL FAULT-CELL @ 0 <  and ;
+
+\ Records such a fault, past any capture or quiet scope, as the handler does.
+: FAULT-LEFT ( n -- ) {: code:n :}
+   code FAULT-UNTOLD? 0= if exit then
+   FAULT-THROW-CELL FAULT-CELL @ abs FAULT-TOLD !
+   BUF-ON @ HUSH @ {: on:n hush:n :}
+   0 BUF-ON !  0 HUSH !  code FAULT-SAID  on BUF-ON !  hush HUSH ! ;
 
 \ Runs q, which reads and runs a text, in a catch: the code it throws, 0 for
 \ none. A fault this catch takes has its record written here.
 : READER-RUN ( [ -- ] -- n ) {: q :}
    READER-CATCH-CELL FAULT-CELL @ {: outer:n :}
    [: HND-CELL FAULT-CELL @ READER-CATCH-CELL FAULT-CELL !  q execute ;] catch {: rc:n :}
-   READER-CATCH-CELL FAULT-CELL @ 0=  rc 0<>  and {: left:bool :}
+   READER-CATCH-CELL FAULT-CELL @ {: mine:n :}
    outer READER-CATCH-CELL FAULT-CELL !
-   left if rc FAULT-SAID then
+   rc 0<> if mine 0= if rc FAULT-SAID else rc FAULT-LEFT then then
    rc ;
 [then]
 

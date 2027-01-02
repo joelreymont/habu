@@ -96,13 +96,17 @@ variable DEC-CELL
 
 \ With r = a thread's DATA and its catch frame the text reader's, the record
 \ goes nowhere and READER-CATCH-CELL is zeroed, which has the reader write it.
-\ Clobbers r11.
+\ In a check that writes JSON it goes nowhere whichever frame it is, as the
+\ reader writes what reaches it. Clobbers r11.
 : READER-SINK, ( r64 -- ) {: r:r64 :}
-   LBL {: kept:label :}
+   LBL LBL {: none:label kept:label :}
    R11 r READER-CATCH-CELL MEM-OFF LOAD,  R11 TEST,  C-E kept JCC,
+   R11 FIXED-LAYOUT:DATA-VA IMM64,
+   R11 R11 REJECTION-OUT-CELL MEM-OFF LOAD,  R11 TEST,  C-NE none JCC,
+   R11 r READER-CATCH-CELL MEM-OFF LOAD,
    R11 r HND-CELL MEM-OFF ASM-SINK ENC-CMP-RM  C-NE kept JCC,
    R11 ZERO-REG,  R11 r READER-CATCH-CELL MEM-OFF ASM-SINK ENC-MOV-MR
-   SINK-REG 1 >IMM8 ASM-SINK ENC-AND-RI8
+   none LBL,  SINK-REG 1 >IMM8 ASM-SINK ENC-AND-RI8
    kept LBL, ;
 
 \ rdi = nonzero when the record is JSON, for PUT.

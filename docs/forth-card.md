@@ -836,7 +836,7 @@ forth.md: **Errors**, **Integer arithmetic**.
   says, and after one runs none of the program's words or exit actions. Status
   0, or 70 for rejected code, with `E-CHECK-REJECTED` counting its rejections;
   the load's ending for a throw or `die` before a word was skipped, with the
-  warning `W-CHECK-ENDED` when a `die` leaves program text unread; or
+  warning `W-CHECK-ENDED` when a `die` or a thrown status leaves program text unread; or
   `E-CHECK-STOPPED`, status 70 after a rejected definition, else 1, where only a
   run it did not make tells what follows: a skipped word that may define a name
   (all but the program's `create … does>` definers), load source, change which

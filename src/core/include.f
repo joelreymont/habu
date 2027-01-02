@@ -310,6 +310,7 @@ public
 \ access, open-dir, open-nowait, fstat64 and close OS primitives.
 package SOURCE-ROOT
 EXPORT REJECTION:STEP-AT$
+EXPORT REJECTION:HUSH+
 EXPORT ARENA-PAGES:ARENA-ROOM
 EXPORT BOOT:data-base
 EXPORT BOOT:ptr-cell!
@@ -2015,10 +2016,10 @@ private
 \ once resolved, or one a supplied canon answers badly, selects nothing.
 : SELECT-UNDER ( str str -- str bool ) {: r:str s:str :}
    CURRENT@ {: cur:str :}
-   REJECTION:QUIET@ 1 + REJECTION:QUIET!
+   1 HUSH+
    [: r CURRENT!  s REQUEST!  REQUIRE-BASE @ SEARCH-ROOTS ;]
    catch {: rc:n :}
-   REJECTION:QUIET@ 1 - REJECTION:QUIET!
+   -1 HUSH+
    cur CURRENT!
    rc 0= if nip exit then
    drop drop drop

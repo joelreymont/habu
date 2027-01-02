@@ -41,8 +41,6 @@ public
 
 private
 
-10 constant LF
-
 variable SUBJECT                         \ the slot being checked
 variable PUBLISHABLE                     \ whether its check completed,
 TYPED-VARIABLE VERIFIED bool             \ whether its verdict was verified,
@@ -71,9 +69,7 @@ TYPED-VARIABLE LOADED bool               \ if there is one
    {: s:str :}
    FD:STDERR s FD:WRITE-FULL ;
 
-\ A check that did not complete says why on one stderr line; the text the
-\ program or the verifier wrote follows it, as it follows a completed check's
-\ verdict line:
+\ A check that did not complete says why on one stderr line:
 \    lsp: URI: not checked: exit N | signal N | deadline passed
 \    lsp: URI: not checked: the verifier's image holds it
 \    lsp: URI: not checked: throw N
@@ -84,19 +80,9 @@ TYPED-VARIABLE LOADED bool               \ if there is one
 
 : NEWLINE ( -- )  s\" \n" ERR ;
 
-: RELAY ( -- )
-   VERIFY-LOG$ {: s:str :}
-   s STR:LEN 0= if exit then
-   s ERR
-   s STR:DATA s STR:LEN + 1- c@ LF <> if NEWLINE then ;
-
-\ A check that completed with this verdict: said only when it wrote text
-\ besides its records. It gives no reason it was not checked.
-: COMPLETED ( str -- str )
-   {: s:str :}
-   true PUBLISHABLE !
-   VERIFY-LOG$ STR:LEN 0<> if HEAD s ERR NEWLINE RELAY then
-   s" " ;
+\ A check that completed: it gives no reason it was not checked.
+: COMPLETED ( -- str )
+   true PUBLISHABLE !  s" " ;
 
 : ENDING$ ( PROCESS:ending -- str )
    SB-RESET s" not checked: " SB-APPEND
@@ -119,12 +105,12 @@ TYPED-VARIABLE LOADED bool               \ if there is one
    VERIFY-BYTES-AT
    true ENDED !
    MATCH verdict
-      verified OF true VERIFIED ! s" verified" COMPLETED ENDOF
-      rejected OF s" rejected" COMPLETED ENDOF
-      engine-provided OF s" engine-provided" COMPLETED ENDOF
+      verified OF true VERIFIED ! COMPLETED ENDOF
+      rejected OF COMPLETED ENDOF
+      engine-provided OF COMPLETED ENDOF
       held OF s" not checked: the verifier's image holds it" ENDOF
       incomplete OF ENDING$ ENDOF
-      deferred OF s" deferred" COMPLETED ENDOF
+      deferred OF COMPLETED ENDOF
    ;MATCH ;
 
 : OUTCOME! ( str -- )
@@ -175,7 +161,7 @@ TYPED-VARIABLE LOADED bool               \ if there is one
    false ENDED !
    [: VERIFY ;] catch {: why code:n :}
    code 0= if why else code THROWN$ then {: w:str :}
-   w STR:LEN 0<> if HEAD w ERR NEWLINE RELAY then
+   w STR:LEN 0<> if HEAD w ERR NEWLINE then
    w ;
 
 \ ---- what a check publishes ------------------------------------------------------

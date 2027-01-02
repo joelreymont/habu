@@ -1123,6 +1123,8 @@ variable WALK-ITEM    \ the first item the walk has not passed
 
 EXPORT CHECKER-TAPE:SCAN-TOKEN
 EXPORT REJECTION:TOKEN-LEN
+EXPORT REJECTION:HUSH+
+EXPORT REJECTION:HUSHED?
 
 \ Moves TI to the first byte c at or after it, or to TBLEN.
 : SCAN-TO ( n -- ) {: c:n :}
@@ -2052,7 +2054,7 @@ variable NAMED-POLICY  \ nonzero when a word named is POLICY-SYM?
    dup 0= IF RIGID-DIAG-CLASSIFY THEN
    BWIN-UNJUDGED @ 0=  over TOKENS-REFUSED?  or  UNKNOWN-USED @ 0=  and {: says:bool :}
    dup VERDICT-REJECTED =  over VERDICT-UNCHECKABLE =  or
-   REJECTION:QUIET@ 0= and  says and IF DIAG-PRINT THEN
+   HUSHED? 0= and  says and IF DIAG-PRINT THEN
    \ The declared rows stay on, with their record where there is one, until the
    \ diagnostic above renders them.
    SIG-EFF-DROP
@@ -2113,7 +2115,7 @@ variable NAMED-POLICY  \ nonzero when a word named is POLICY-SYM?
       NMA @ NMU @ >str  NMOFF @ TADDR NMU @ >str  RES-TRUE CHECKER-USIG-CERT-ADD-PENDING
    THEN
    dup 0 =  over 1 = or  MULTI-ERR? and  NMU @ 0 > and
-   REJECTION:QUIET@ 0= and BWIN-UNJUDGED @ 0= and IF
+   HUSHED? 0= and BWIN-UNJUDGED @ 0= and IF
       MULTI-REJECTED
    THEN
    BWIN-UNJUDGED @ 0 <> IF UNJUDGED-VERDICT THEN ;
@@ -2591,9 +2593,9 @@ package CHECK
 \ asks here, so the render counter stays inside this file.
 : CHECK-QUIET-TEXT! ( str -- n ) {: s:str :}
    WRITE-WINDOW-CK
-   REJECTION:QUIET@ 1 + REJECTION:QUIET!
+   1 HUSH+
    [: s CHECK-CANDIDATE-TEXT! ;] catch {: v rc:n :}
-   REJECTION:QUIET@ 1 - REJECTION:QUIET!
+   -1 HUSH+
    rc 0= IF v EXIT THEN
    rc throw ;
 
@@ -3022,7 +3024,7 @@ package CHECK
    v -1 = v 2 = or IF v EXIT THEN
    ns DOES-NAME!
    v DVERD !
-   REJECTION:QUIET@ 0=  UNKNOWN-USED @ 0=  and IF DIAG-PRINT THEN
+   HUSHED? 0=  UNKNOWN-USED @ 0=  and IF DIAG-PRINT THEN
    SIG-EFF-DROP
    v ;
 
@@ -4027,7 +4029,7 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
    TOK-SPELL-A @ TOK-SPELL-U @ >str REJECTION-STEP
    CHECK-VERDICT dup DVERD ! {: v:n :}
    v VERDICT-CHECKED =  v VERDICT-DEFERRED =  or  RCOMPILE @ 0=  and IF EXIT THEN
-   REJECTION:QUIET@ 0= IF DIAG-PRINT THEN
+   HUSHED? 0= IF DIAG-PRINT THEN
    EXIT-STATUS:REJECTED throw ;
 
 \ The flag is on while the step resolves and steps its token and its verdict is

@@ -1432,35 +1432,39 @@ private
 : GIVE-CELL, ( n n -- ) {: cell:n at:n :}
    RCX RSP at MOV-LOAD,  RCX DATA-REG cell MOV-STORE, ;
 
+\ The held text's origin among HELD-EACH's slots, which start at off.
+: HELD-ORIGIN ( n -- n ) 2 CELL * + ;
+
 \ At the body's throw landing, code rax and the frame's held slots at rsp+off,
 \ CODE then HELD-EACH's: habu1.f BHOLD-TEXT's twin. It writes rcx and rdx.
 : HOLD-TEXT, ( n -- ) {: off:n :}
-   X64CODE:LBL X64CODE:LBL {: none:label done:label :}
-   RCX DATA-REG REASON-ABI:CODE-OFF MOV-LOAD,
-   RCX RAX ASM-SINK ENC-CMP-RR  C-NE none JCC,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E none JCC,
-   RCX DATA-REG TEXT-STAMP-CELL MOV-LOAD,  RDX DATA-REG THROWS-CELL MOV-LOAD,
-   RCX RDX ASM-SINK ENC-CMP-RR  C-NE none JCC,
+   X64CODE:LBL {: done:label :}
    RAX RSP off MOV-STORE,
-   off CELL + [: HOLD-CELL, ;] HELD-EACH
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
    RCX DATA-REG HOLDS-CELL MOV-LOAD,  RCX ASM-SINK ENC-INC
    RCX DATA-REG HOLDS-CELL MOV-STORE,
-   done JMP,
-   none X64CODE:LBL,  RCX ZERO-REG,  RCX RSP off MOV-STORE,
+   RCX ZERO-REG,  RCX RSP off CELL + HELD-ORIGIN MOV-STORE,
+   RCX DATA-REG REASON-ABI:CODE-OFF MOV-LOAD,
+   RCX RAX ASM-SINK ENC-CMP-RR  C-NE done JCC,
+   RCX DATA-REG TEXT-STAMP-CELL MOV-LOAD,  RDX DATA-REG THROWS-CELL MOV-LOAD,
+   RCX RDX ASM-SINK ENC-CMP-RR  C-NE done JCC,
+   off CELL + [: HOLD-CELL, ;] HELD-EACH
    done X64CODE:LBL, ;
 
-\ With a nonzero code rax going on and a text held at rsp+off, puts the cells
-\ back with TEXT-STAMP the kept count rdx: habu1.f BGIVE-TEXT's twin. It writes
-\ rcx.
+\ With a nonzero code rax going on and a hold at rsp+off, counts one hold fewer
+\ and puts a held text's cells back with TEXT-STAMP the kept count rdx: habu1.f
+\ BGIVE-TEXT's twin. It writes rcx.
 : GIVE-TEXT, ( n -- ) {: off:n :}
    X64CODE:LBL {: done:label :}
    RCX RSP off MOV-LOAD,
    RCX RCX ASM-SINK ENC-TEST-RR  C-E done JCC,
-   RCX DATA-REG REASON-ABI:CODE-OFF MOV-STORE,
-   off CELL + [: GIVE-CELL, ;] HELD-EACH
-   RDX DATA-REG TEXT-STAMP-CELL MOV-STORE,
    RCX DATA-REG HOLDS-CELL MOV-LOAD,  RCX ASM-SINK ENC-DEC
    RCX DATA-REG HOLDS-CELL MOV-STORE,
+   RCX RSP off CELL + HELD-ORIGIN MOV-LOAD,
+   RCX RCX ASM-SINK ENC-TEST-RR  C-E done JCC,
+   RCX RSP off MOV-LOAD,  RCX DATA-REG REASON-ABI:CODE-OFF MOV-STORE,
+   off CELL + [: GIVE-CELL, ;] HELD-EACH
+   RDX DATA-REG TEXT-STAMP-CELL MOV-STORE,
    done X64CODE:LBL, ;
 
 \ finally ( xt xt -- ): run the body under CAUGHT-HELD, and then the cleanup
