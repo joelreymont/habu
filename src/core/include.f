@@ -3451,6 +3451,7 @@ create SOURCE-ORIGINAL-REQUIRED-ENTRY 0 ,
 \ Defined in CHECK's global section, as operand-rows.f defines `parses:`, so
 \ INTRINSIC and the loader ids, which are CHECK's, tag them.
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -3485,6 +3486,7 @@ INTRINSIC-REQUIRE INTRINSIC
 
 create SOURCE-ORIGINAL-REQUIRE-ENTRY 0 ,
 ' require SOURCE-ORIGINAL-REQUIRE-ENTRY xt!
+;using
 ;using
 ;using
 ;using

@@ -7,6 +7,7 @@
 \ rejected word or tick throws rc 70.
 
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -66,6 +67,7 @@ using REC
    data-base STACK-ABI:BASE-CELL + @ CHECKER-TOP-SEGMENT
    depth CHECKER-TOP-MOVE ;
 
+;using
 ;using
 ;using
 ;using

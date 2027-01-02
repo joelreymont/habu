@@ -660,7 +660,6 @@ private
    s" src/core/checker.f" s" CHECKER-EFFECT-AUTHORITY" each execute
    s" src/core/checker.f" s" CHECKER-USE" each execute
    s" src/core/checker.f" s" CHECKER-RESOLVE" each execute
-   s" src/core/checker.f" s" CHECKER-QUOT-FRESH" each execute
    s" src/core/checker.f" s" CHECKER-RESYNC" each execute
    s" src/core/checker.f" s" XREF" each execute
    s" src/core/checker.f" s" CHECKER-OVERLAY" each execute

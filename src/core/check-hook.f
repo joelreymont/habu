@@ -5,6 +5,8 @@
 \ words' texts are written.
 
 package CHECK
+using WINDOW
+using QUOT
 using BASE
 using TERM
 using REG
@@ -906,6 +908,8 @@ DECLARATIONS CHECKER-OWNER-ABI:TRUST-DECL-OFF + CELL-VIEW @ TRUST-REG xt!
 ' LINEAR-DECLARED DECLARATIONS CHECKER-OWNER-ABI:LINEAR-OFF + xt!
 INSTALL
 
+;using
+;using
 ;using
 ;using
 ;using
