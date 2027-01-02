@@ -105,7 +105,7 @@ variable WANT-U
 \ KEPT is a PTR-VARIABLE, which a save writes as null, so no image byte but the
 \ two texts holds the address.
 : SHIFTED$ ( -- str )
-   S\" require src/lib/error.f\nrequire src/lib/memory.f\nPTR-VARIABLE KEPT\n64 MEM-ALLOC-BYTES drop KEPT !\n: LAY ( -- ) KEPT @ NULL-PTR - {: a:n :} 8 0 do a i 8 * rshift $FF and c, loop ;\nalign 1 allot\n-110001 here BYTE-VIEW LAY 8 >str ERROR:CODE E-SHIFTED\nalign\n-110002 here BYTE-VIEW LAY 8 >str ERROR:CODE E-ALIGN8\n" ;
+   S\" require src/lib/error.f\nrequire src/lib/memory.f\nPTR-VARIABLE KEPT\n64 MEM-ALLOC-BYTES drop KEPT !\n: LAY ( -- ) KEPT @ NULL-PTR - {: a:n :} 8 0 do a i 8 * rshift $FF and >U8 c, loop ;\nalign 1 allot\n-110001 here BYTE-VIEW LAY 8 >str ERROR:CODE E-SHIFTED\nalign\n-110002 here BYTE-VIEW LAY 8 >str ERROR:CODE E-ALIGN8\n" ;
 
 : RECORD-SOURCE$ ( -- str )
    S\" require src/habu/xref.f\n1 PERSISTED-PTR-U8-TABLE T\n0 XREF-REC BYTE-VIEW T 0 ptr-field !\n: MAIN ( -- ) s\q ok\q type cr ;\n" ;
