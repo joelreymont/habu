@@ -267,6 +267,11 @@ SUITE prop
    test/trusted-audit-test.f
 ;SUITE
 
+SUITE checker-prop
+   test/checker-prop-gen.f
+   test/checker-prop-suite.f
+;SUITE
+
 \ Tests that compare with arm64 machine code live in test/gate-arm-cases.f;
 \ tests for every host stay here.
 package STDLIB-GATE
