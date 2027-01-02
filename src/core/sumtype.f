@@ -58,8 +58,8 @@ EXPORT TFAM:SUMV-ADD
 EXPORT TFAM:SUMV-CTOR-PKG!
 EXPORT TFAM:SUMV-CTOR-PKG$
 EXPORT TFAM:SUMV-CTOR-SYM!
-EXPORT TFAM:SUMV-FAM@
 EXPORT TFAM:SUMV-FROM-CTOR-SYM
+EXPORT TFAM:SUMV-IN?
 EXPORT TFAM:SUMV-N
 EXPORT TFAM:SUMV-N@
 EXPORT TFAM:SUMV-NAME$
@@ -656,18 +656,12 @@ private
 : TDECL-KEYWORD? ( str -- bool ) {: s:str :}
    s TF-GRAMMAR-KEYWORD? ;
 
-: TDECL-VAR-SCOPE? ( n -- bool )
-   SUMV-FAM@ TFAM-PKG$ {: ps:str :}
-   ps STR:LEN 0= IF RES-TRUE EXIT THEN
-   CHECKER-AUTH-PACKAGE-ACTIVE? 0= IF RES-FALSE EXIT THEN
-   ps CHECKER-AUTH-PACKAGE$ STR:=CI ;
-
+\ A variant is taken wherever its family is in scope: a global family's in
+\ every scope and a package family's inside its package.
 : TDECL-VAR-TAKEN? ( str -- bool ) {: s:str :}
-   SUMV-N @ 0 ?do
-      i SUMV-NAME$ s STR:= IF
-         i TDECL-VAR-SCOPE? IF RES-TRUE unloop EXIT THEN
-      THEN
-   loop RES-FALSE ;
+   s" " s SUMV-IN? IF RES-TRUE EXIT THEN
+   CHECKER-AUTH-PACKAGE-ACTIVE? 0= IF RES-FALSE EXIT THEN
+   CHECKER-AUTH-PACKAGE$ s SUMV-IN? ;
 
 \ A missing name is rejected before, at the keyword that wants it.
 : TDECL-REQUIRE-NAME ( str -- ) {: s:str :}

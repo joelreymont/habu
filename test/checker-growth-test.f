@@ -82,6 +82,24 @@ variable MOST
 
 : INITIALIZED-COST ( ^ARENA:arena -- n ) {: a:^ :} [: a INITIALIZED ;] a LEAST-COST ;
 
+\ ENUM result, public in package cg-pkg<k>.
+: PACKAGED ( ^ARENA:arena -- ) {: a:^ :}
+   a TEXT {: out:^ :}
+   s" package cg-pkg" out VEC:APPEND  MADE @ out N+  1 MADE +!
+   s"  public ENUM result VARIANT yes ;VARIANT VARIANT no ;VARIANT ;ENUM ;package" out VEC:APPEND
+   out RUN ;
+
+: PACKAGED-COST ( ^ARENA:arena -- n ) {: a:^ :} [: a PACKAGED ;] a LEAST-COST ;
+
+\ SUMTYPE cg-sum<k>, whose name no variant in scope may have.
+: SUMMED ( ^ARENA:arena -- ) {: a:^ :}
+   a TEXT {: out:^ :}
+   s" SUMTYPE cg-sum" out VEC:APPEND  MADE @ out N+  1 MADE +!
+   s"  VARIANT left n ;VARIANT VARIANT right ;VARIANT ;SUMTYPE" out VEC:APPEND
+   out RUN ;
+
+: SUMMED-COST ( ^ARENA:arena -- n ) {: a:^ :} [: a SUMMED ;] a LEAST-COST ;
+
 : USE-COST ( str ^ARENA:arena -- n ) {: type:str a:^ :} type s" dup drop" a COST ;
 
 : LOAN-COST ( str ^ARENA:arena -- n ) {: record:str a:^ :}
@@ -111,6 +129,8 @@ variable MOST
    s" cg-first" a LOAN-COST {: loan:n :}
    a TAGGED-COST {: tagged:n :}
    a INITIALIZED-COST {: initialized:n :}
+   a PACKAGED-COST {: packaged:n :}
+   a SUMMED-COST {: summed:n :}
    ENUMS 0 ?do i a ENUMERATION loop
    RECORDS 0 ?do i a RECORD loop
    s" STRUCTURE cg-last DERIVE init FIELD left n FIELD right n ;STRUCTURE" evaluate-closed
@@ -124,7 +144,12 @@ variable MOST
    s" the last of many declarations costs what the first did" T-LABEL
    tagged  a TAGGED-COST  NEAR? TTRUE
    s" and one of another shape what it did before them" T-LABEL
-   initialized  a INITIALIZED-COST  NEAR? TTRUE ;
+   initialized  a INITIALIZED-COST  NEAR? TTRUE
+   s" and a SUMTYPE, which asks for a variant of its name" T-LABEL
+   summed  a SUMMED-COST  NEAR? TTRUE
+   TAGS 0 ?do a PACKAGED loop
+   s" a type costs the same however many packages have one of its name" T-LABEL
+   packaged  a PACKAGED-COST  NEAR? TTRUE ;
 
 public
 
