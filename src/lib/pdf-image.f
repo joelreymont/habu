@@ -81,6 +81,12 @@ STRUCTURE decoder OPAQUE DERIVE addr
    {: value:str :} value STR:LEN 0<> value s" null" STR:= 0= and value s" /None" PDF:NAME= 0= and ;
 : REQUIRE-ABSENT ( ^PDF:index str str ^CURSOR:cursor -- )
    VALUE PRESENT? if PDF:E-STREAM-FORM throw then ;
+\ /Interpolate true asks for smoother samples; a reader may leave that undone
+\ (ISO 32000-2 8.9.5.3), and here each sample keeps its own square.
+: CHECK-INTERPOLATE ( ^PDF:index str ^CURSOR:cursor -- )
+   {: ix:^ dict:str c:^ :} ix dict s" /Interpolate" c VALUE {: value:str :}
+   value STR:LEN 0= value s" null" STR:= or value s" true" STR:= or value s" false" STR:= or
+   0= if PDF:E-SYNTAX throw then ;
 : POLARITY ( ^PDF:index str n ^CURSOR:cursor -- bool )
    {: ix:^ raw:str channels:n c:^ :}
    raw STR:LEN 0= if false exit then
@@ -167,7 +173,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
    ix mask s" /Height" c VALUE PDF:UNSIGNED {: mh:n :}
    mw 0 <= mh 0 <= or if PDF:E-SYNTAX throw then
    ix mask s" /SMask" c REQUIRE-ABSENT ix mask s" /Mask" c REQUIRE-ABSENT ix mask s" /Matte" c REQUIRE-ABSENT
-   ix mask s" /Interpolate" c VALUE dup PRESENT? if s" false" STR:= 0= if PDF:E-STREAM-FORM throw then else drop then mw mh ;
+   ix mask c CHECK-INTERPOLATE mw mh ;
 : ALPHA-OPEN ( ^PDF-IMAGE-STREAM:reader n n n ^decoder ^ARENA:arena -- )
    {: reader:^ mw:n mh:n bits:n d:^ a:^ :}
    reader NULLABLE:SOME d DECODER-ALPHA ! bits 1 = d DECODER-ALPHA-STENCIL !
@@ -224,7 +230,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
    al [type] decoder ALLOC:NEW {: d:^ :}
    image PDF--TEXT-IMAGE:UNMAKE {: ref:PDF:reference dict:str w:n h:n mask:bool :}
    ix dict s" /Matte" c REQUIRE-ABSENT
-   ix dict s" /Interpolate" c VALUE dup PRESENT? if s" false" STR:= 0= if PDF:E-STREAM-FORM throw then else drop then
+   ix dict c CHECK-INTERPOLATE
    ix dict s" /BitsPerComponent" c VALUE {: raw:str :}
    raw STR:LEN 0= mask and if 1 else raw PDF:UNSIGNED then {: bits:n :}
    mask if bits 1 <> if PDF:E-STREAM-FORM throw then 0

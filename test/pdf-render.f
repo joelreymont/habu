@@ -620,9 +620,7 @@ TYPED-VARIABLE CONFIG PROP:config
    {: a:^ :} a RGB-IMAGE a ESCAPED-IMAGES a PACKED-CASES a CMYK-CASES a DECODE-CASES a INDEXED-CASES a KEY-CASES a ARMORED-IMAGE a FAX-CASES a JPEG-IMAGE a SOFT-CASES a PREDICTOR-CASES false a MASK-IMAGE true a MASK-IMAGE a WIDE-IMAGE
    17 19 true 3 a PDF-FIXTURE:IMAGE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER {: repeated:^ :}
    repeated 11 181 PIX 0 0 0 RGB= TTRUE repeated 24 167 PIX 0 0 0 RGB= TTRUE
-   [: s" /Im Do" s" " s" /Width 8 /Height 8 /ImageMask true" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ
-   [: s" /Im Do" S\" \x00" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Interpolate true"
-      false a IMAGE-DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ ;
+   [: s" /Im Do" s" " s" /Width 8 /Height 8 /ImageMask true" false a IMAGE-DOC a RENDER drop ;] PDF:E-SYNTAX TTHROWSQ ;
 EXPORT PDF-IMAGE:TILES-IN
 : EXPECTED-SAMPLE ( n n n n -- n )
    {: x:n y:n channel:n bits:n :}
@@ -1128,6 +1126,25 @@ EXPORT FONT:FONT>N
    s" " s" /Fm Do" s" /I true /CS /DeviceGray" child PDF:E-STREAM-FORM a FORM-GROUP
    \ A group that is not isolated has the page's space, whatever its own.
    shown s" 0 1 0 rg 10 10 80 80 re f  /Fm Do" s" /CS /DeviceGray" child 0 a FORM-GROUP ;
+\ A picture and its mask show the same with and without /Interpolate.
+: SMOOTH-CASE ( str str str n ^ARENA:arena -- )
+   {: label:str picture:str mask:str want:n a:^ :}
+   s" 0 1 0 rg 20 20 90 90 re f q 120 0 0 120 30 30 cm /Im Do Q" {: body:str :}
+   S\" \xff\x00\x00\x00\xff\x00\x00\x00\xff\xff\xff\xff" {: raw:str :}
+   s" /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 9 0 R " {: dict:str :}
+   s" /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 " {: soft:str :}
+   SB-RESET dict SB-APPEND picture SB-APPEND SB$ a ARENA:COPY {: dict2:str :}
+   SB-RESET soft SB-APPEND mask SB-APPEND SB$ a ARENA:COPY {: soft2:str :}
+   body raw dict false S\" \xff\x80\x40\x00" soft false a PDF-FIXTURE:IMAGE-MASKED-DOCUMENT
+   VEC:BYTES a PDF:INDEX a RENDER RASTER:PIXELS 2drop drop {: plain:str :}
+   [: body raw dict2 false S\" \xff\x80\x40\x00" soft2 false a PDF-FIXTURE:IMAGE-MASKED-DOCUMENT
+      VEC:BYTES a PDF:INDEX a RENDER RASTER:PIXELS 2drop drop plain STR:= if 0 else 1 then ;]
+   catch {: code:n :} code 0<> if drop code then label T-LABEL want T= T-LABEL-CLEAR ;
+: SMOOTH-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" smooth picture" s" /Interpolate true" s" " 0 a SMOOTH-CASE
+   s" smooth mask" s" " s" /Interpolate true" 0 a SMOOTH-CASE
+   s" smooth neither" s" /Interpolate /Yes" s" " PDF:E-SYNTAX a SMOOTH-CASE ;
 \ The state's keys leave a page in the group's space as it is with none.
 : UNSEEN-STATE ( str str str n ^ARENA:arena -- )
    {: keys:str group:str body:str want:n a:^ :}
@@ -1407,7 +1424,7 @@ variable ENDED
    ix [: THREE-SHOWN drop ;] LEAVES-NONE ix [: THREE-CLOSED ;] LEAVES-NONE
    a EMBEDDED-ENDS ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a PAGE-GROUPS a FORM-GROUPS a UNSEEN-STATES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a PAGE-GROUPS a FORM-GROUPS a UNSEEN-STATES a SMOOTH-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE
