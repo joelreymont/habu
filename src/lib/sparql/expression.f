@@ -666,7 +666,7 @@ FILL-TERM-FOLLOWS
    state e NODE-K N-LITERAL <> if false false exit then
    state e NODE-A@ {: d:n :}
    d 0= if false false exit then
-   state d IRI$ XSD-BOOLEAN$ STR:= 0= if false false exit then
+   state d KNOWN-BOOLEAN KNOWN-IRI? 0= if false false exit then
    state e TEXT$ s" true" STR:= if true true exit then
    false state e TEXT$ s" false" STR:= ;
 
@@ -754,18 +754,31 @@ FILL-TERM-FOLLOWS
       then
    then ;
 
+\ Reads the brackets of call n, the parser past its name.
+: CALL-BRACKETS ( ^syntax n [ ^syntax -- bool ] -- )
+   {: state call:n follows :}
+   state PREVIOUS-AT state call rot NODE-TOKEN!
+   state [char] ( EXPECT state call follows CALL-ARGUMENTS
+   state call CHECK-CALL ;
+
+\ A call of the builtin the text names.
 : READ-CALL ( ^syntax str [ ^syntax -- bool ] -- n )
    {: state text:str follows :}
    text TEXT-ID ID-OPS @ {: op:n :}
-   op 0<> if op OP-NAMES @ else text then {: called:str :}
-   state N-CALL called TEXT-NODE {: call:n :}
+   state N-CALL op OP-NAMES @ TEXT-NODE {: call:n :}
    state call op NODE-OP!
    state call VOLATILE-CALL? state call BUILDS? or if
       true state SYNTAX-FLAG-CALLS !
    then
-   state PREVIOUS-AT state call rot NODE-TOKEN!
-   state [char] ( EXPECT state call follows CALL-ARGUMENTS
-   state call CHECK-CALL call ;
+   state call follows CALL-BRACKETS call ;
+
+\ A call of the function the IRI node names: its op is 0 and its b the node,
+\ set last, as an aggregate's b is its separator while its brackets are read.
+: READ-FUNCTION ( ^syntax n [ ^syntax -- bool ] -- n )
+   {: state name:n follows :}
+   state N-CALL ADD-NODE {: call:n :}
+   state call follows CALL-BRACKETS
+   state call name NODE-B! call ;
 
 : READ-EXISTS ( ^syntax bool n -- n )
    {: state negative:bool at:n :}
@@ -820,7 +833,7 @@ FILL-TERM-FOLLOWS
    state TERM? 0= if state follows NO-OPERAND then
    state [: TERM-FOLLOWS? ;] READ-TERM {: term:n :}
    state term NODE-K N-IRI = state [char] ( IS? and if
-      state state term IRI$ follows READ-CALL
+      state term follows READ-FUNCTION
    else term then ;
 
 \ Turns EXISTS call e into the opposite call in place: no node holds e yet.
@@ -1033,8 +1046,7 @@ FILL-TERM-FOLLOWS
    again ;
 
 \ Absorbs expression e, or 0, so that expressions SAME-EXPRESSION? finds one
-\ absorb the same words. A head's op follows its text, but an IRI's call's
-\ is 0.
+\ absorb the same words; a head's op follows its text.
 : ABSORB-EXPRESSION ( ^syntax ^SIPHASH:state n -- )
    {: state sip e:n :}
    e begin dup 0<> while {: each:n :}
@@ -1045,17 +1057,13 @@ FILL-TERM-FOLLOWS
       k TERM-KIND? state each HEADED? 0= or if
          sip each SIPHASH:ABSORB-WORD exit
       then
-      state each NODE-OP@ {: op:n :}
-      op 0= if sip state each TEXT$ ABSORB-TEXT
-      else sip op SIPHASH:ABSORB-WORD then
+      sip state each NODE-OP@ SIPHASH:ABSORB-WORD
       sip state each NODE-FLAGS@ SIPHASH:ABSORB-WORD
       k N-LIST = if
          state sip state each NODE-A@ RECURSE  state each NODE-B@
       else
          state sip state each NODE-B@ RECURSE
-         state each NODE-C@ {: c:n :}
-         c 0= if sip -1 SIPHASH:ABSORB-WORD else state sip c RECURSE then
-         state each NODE-A@
+         state sip state each NODE-C@ RECURSE  state each NODE-A@
       then
    repeat drop sip -1 SIPHASH:ABSORB-WORD ;
 

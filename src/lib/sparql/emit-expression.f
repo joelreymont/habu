@@ -153,6 +153,7 @@ require src/lib/sparql/syntax.f
 require src/lib/sparql/parse.f
 require src/lib/sparql/lex.f
 require src/lib/sparql/iri.f
+require src/lib/sparql/terms.f
 require src/lib/vector.f
 require src/lib/sparql/expression.f
 require src/lib/sparql/validate.f
@@ -384,6 +385,13 @@ defer VALUE-OF+ ( ^plan n ^form -- )
       plan e f [: RECURSE ;] CONCAT-BY+ exit
    then plan e f [: RECURSE ;] NAMED-BY+ ;
 
+\ The IRI a function's call names, a headed one made whole once a plan.
+: FUNCTION$ ( ^plan n -- str )
+   {: plan call:n :} plan TREE {: state :}
+   state call NODE-B@ {: iri:n :}
+   state iri NODE-C@ 0= if state iri TEXT$ exit then
+   plan iri DATATYPE@ DATATYPE-MEMBER-IRI @ ;
+
 \ An IRI's call: sparql.cast is NULL for an IRI that is no xsd
 \ constructor, which takes one argument.
 : CONSTRUCTOR+ ( ^plan n ^form -- )
@@ -391,7 +399,7 @@ defer VALUE-OF+ ( ^plan n ^form -- )
    state call CALL-COUNT 1 <> if
       plan s" NULL::jsonb" SQL+ exit
    then
-   plan s" sparql.cast(" SQL+ plan state call TEXT$ STRING+
+   plan s" sparql.cast(" SQL+ plan plan call FUNCTION$ STRING+
    plan s" ," SQL+ plan state call 0 ARGUMENT@ f 0 ARG-FORM TERM-OF+
    plan s" )" SQL+ ;
 
@@ -841,8 +849,8 @@ defer VALUE-OF+ ( ^plan n ^form -- )
 
 : INTEGER-CAST? ( ^syntax n -- bool )
    {: state e:n :}
-   state e TEXT$ s" http://www.w3.org/2001/XMLSchema#integer" STR:=
-   state e CALL-COUNT 1 = and ;
+   state e NODE-OP@ 0<> if false exit then
+   state state e NODE-B@ XSD-INTEGER$ IRI-IS?  state e CALL-COUNT 1 = and ;
 
 \ The size of STR of e: native text's own, by q; else 0 where e is unbound,
 \ 5 for a boolean, a settled IF's its branch's, an xsd:integer's argument's,

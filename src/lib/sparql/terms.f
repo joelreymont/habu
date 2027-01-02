@@ -694,12 +694,29 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
       state T-NAME s" an IRI or prefixed name" follows REQUIRE-KIND
    then state IRI-TERM ;
 
-\ Makes the datatype whole, as a compile only reads the parse's nodes; an
-\ xsd:string literal keeps none, as RDF makes it the plain string's term.
+\ Whether the IRI node's text is the text; the node is left as it is.
+: IRI-IS? ( ^syntax n str -- bool )
+   {: state node:n text:str :}
+   state node IRI-LEN text STR:LEN <> if false exit then
+   text state node HEAD$ state node TEXT$ SPLIT-SAME? ;
+
+\ Whether the IRI node is KNOWN$ n, whose one node KNOWN-AT keeps.
+: KNOWN-IRI? ( ^syntax n n -- bool )
+   {: state node:n known:n :}
+   state SYNTAX-KNOWN @ known VEC:AT @ {: made:n :}
+   made 0<> if node made = else state node known KNOWN$ IRI-IS? then ;
+
+\ The literal of the text and the datatype's IRI node, 0 for a plain string.
+: TYPED-NODE ( ^syntax str n n -- n )
+   {: state text:str datatype:n at:n :}
+   state N-LITERAL 0 0 text datatype s" " at SHARED-TERM ;
+
+\ An xsd:string literal keeps no datatype, as RDF makes it the plain string's
+\ term.
 : LITERAL-NODE ( ^syntax str n n -- n )
    {: state text:str datatype:n at:n :}
-   state datatype IRI$ XSD-STRING$ STR:= if 0 else datatype then {: kept:n :}
-   state N-LITERAL 0 0 text kept s" " at SHARED-TERM ;
+   state datatype KNOWN-STRING KNOWN-IRI? if 0 else datatype then {: kept:n :}
+   state text kept at TYPED-NODE ;
 
 \ The literal of the text and the language tag at the cursor.
 : READ-LANGUAGE ( ^syntax str n -- n )
@@ -758,7 +775,7 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
    {: state :}
    state state TOKEN-K NUMERIC-TYPE {: datatype:n :}
    state TOKEN$ {: text:str :}
-   state text datatype state SYNTAX-CURSOR @ LITERAL-NODE state NEXT-TOKEN ;
+   state text datatype state SYNTAX-CURSOR @ TYPED-NODE state NEXT-TOKEN ;
 
 : SIGNED-NUMBER? ( ^syntax -- bool )
    {: state :}
@@ -778,7 +795,7 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
    state TOKEN$ str> {: sign size:n :} state NEXT-TOKEN
    state state TOKEN-K NUMERIC-TYPE {: datatype:n :}
    state sign size state TOKEN$ str> nip + >str datatype at
-      LITERAL-NODE
+      TYPED-NODE
    state NEXT-TOKEN ;
 
 : BOOLEAN-TERM ( ^syntax -- n )
@@ -786,7 +803,7 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
    state K-TRUE IS? if s" true" else s" false" then
       {: text:str :}
    state text state KNOWN-BOOLEAN KNOWN-IRI state SYNTAX-CURSOR @
-      LITERAL-NODE
+      TYPED-NODE
    state NEXT-TOKEN ;
 
 \ The number of variable node n; a name not seen before takes the next.

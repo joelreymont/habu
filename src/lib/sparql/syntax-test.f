@@ -2581,6 +2581,16 @@ REJECTIONS
    s"  PREFIX p: <" out VEC:APPEND  out s" b/" n TIMES  s" >" out VEC:APPEND
    out n s"  p:x" s" " VALUES-TERMS ;
 
+\ Literals, each of a datatype of its own.
+: DATATYPES ( ^VEC:vector<u8> n -- )
+   2dup s" BASE" DECLARE-LONG  s\"  \"a\"^^<t" s" >" VALUES-TERMS ;
+
+\ Calls, each of a function of its own.
+: FUNCTIONS ( ^VEC:vector<u8> n -- )
+   {: out n:n :}
+   out n s" BASE" DECLARE-LONG  s"  ASK { ?s ?p ?o" out VEC:APPEND
+   out n s"  FILTER(<f" s" >(?o))" NUMBERS  s"  }" out VEC:APPEND ;
+
 \ A BASE, then n more, each a segment longer than the one before it.
 : BASES ( ^VEC:vector<u8> n -- )
    {: out n:n :}
@@ -2729,6 +2739,10 @@ HB-TARGET-LINUX? 0= [if]
    [: MANY-PREFIXES ;] GROWS-IN-LINE
    s" and names of a prefix long past a long BASE" T-LABEL
    [: LONG-RESTS ;] GROWS-IN-LINE
+   s" and literals of as many datatypes on a long BASE" T-LABEL
+   [: DATATYPES ;] GROWS-IN-LINE
+   s" and calls of as many functions on a long BASE" T-LABEL
+   [: FUNCTIONS ;] GROWS-IN-LINE
    s" and a chain of relative BASEs" T-LABEL
    [: BASES ;] GROWS-IN-LINE
    s" and a chain of BASEs with no path after a long scheme" T-LABEL

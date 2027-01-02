@@ -14201,10 +14201,11 @@ variable REJECT-LEFT
    s" <" out VEC:APPEND  p out VEC:APPEND  x out VEC:APPEND
    s" >" out VEC:APPEND ;
 
-: LITERAL+ ( str str str ^VEC:vector<u8> -- )
-   {: x:str d:str l:str out:^ :}
+: LITERAL+ ( str str str str ^VEC:vector<u8> -- )
+   {: x:str p:str d:str l:str out:^ :}
    s\" \"" out VEC:APPEND  x out VEC:APPEND  s\" \"^^" out VEC:APPEND
-   d out VEC:APPEND  s" @" out VEC:APPEND  l out VEC:APPEND ;
+   p out VEC:APPEND  d out VEC:APPEND  s" @" out VEC:APPEND
+   l out VEC:APPEND ;
 
 \ The mark, the name and #number.
 : NAMED+ ( str n str ^VEC:vector<u8> -- )
@@ -14410,8 +14411,8 @@ defer EXPRESSION+ ( SPARQL:query-part<SPARQL:expression> ^VEC:vector<u8> -- )
       var-ref OF {: k:n x:str :} s" ?" k x out NAMED+ ENDOF
       term OF out TERM+ ENDOF
       call OF {: x:str as :} x out VEC:APPEND  as out ARGUMENTS+ ENDOF
-      function OF {: x:str as :}
-         s" " x out IRI+  as out ARGUMENTS+ ENDOF
+      function OF {: p:str x:str as :}
+         p x out IRI+  as out ARGUMENTS+ ENDOF
       aggregate OF out AGGREGATE+ ENDOF
       exists OF {: negated:bool g :}
          negated if s" NOT " out VEC:APPEND then
@@ -14557,6 +14558,10 @@ VIEW-INSTALL
    s" a literal's language is lower case and a plain one has no datatype"
    s\" SELECT * WHERE { ?s <urn:p> \"Hi\"@EN, \"5\"^^<urn:dt>, \"plain\" }"
    s\" SELECT ?s#1 AS WHERE { (?s#1 <urn:p> \"Hi\"^^http://www.w3.org/1999/02/22-rdf-syntax-ns#langString@en \"5\"^^urn:dt@ \"plain\"^^@) } #1"
+   al VIEWS
+   s" a datatype's prefix and suffix join to its whole text, and a function's"
+   s\" PREFIX p: <urn:p:> SELECT ?s WHERE { ?s ?q \"5\"^^p:t, \"6\"^^p: FILTER(p:f(?s)) }"
+   s\" SELECT ?s#1 AS ?s#1 WHERE { (?s#1 ?q#2 \"5\"^^urn:p:t@ \"6\"^^urn:p:@) FILTER <urn:p:f>( ?s#1 ) } #2"
    al VIEWS
    s" an IRI's prefix and suffix join to its whole text"
    s" BASE <http://x/> PREFIX e: <q/> SELECT * WHERE { ?s <p> e:r }"
@@ -14896,12 +14901,12 @@ defer PRINT-NODE ( SPARQL:query-part<SPARQL:rdf-term>
    loop
    s\" \"" out VEC:APPEND ;
 
-: TYPED+ ( str str str ^VEC:vector<u8> -- )
-   {: x:str d:str l:str out:^ :}
+: TYPED+ ( str str str str ^VEC:vector<u8> -- )
+   {: x:str p:str d:str l:str out:^ :}
    x out QUOTED+
    l STR:LEN 0<> if s" @" out VEC:APPEND  l out VEC:APPEND exit then
-   d STR:LEN 0= if exit then
-   s" ^^" out VEC:APPEND  s" " d out IRI+ ;
+   p STR:LEN d STR:LEN + 0= if exit then
+   s" ^^" out VEC:APPEND  p d out IRI+ ;
 
 : VAR-NAME+ ( str ^VEC:vector<u8> -- )
    {: x:str out:^ :}
@@ -15011,7 +15016,7 @@ defer PRINT-NODE ( SPARQL:query-part<SPARQL:rdf-term>
       var-ref OF {: k:n x:str :} x out VAR-NAME+ ENDOF
       term OF out PRINT-TERM ENDOF
       call OF {: x:str as :} x out VEC:APPEND  as out ARGS+ ENDOF
-      function OF {: x:str as :} s" " x out IRI+  as out ARGS+ ENDOF
+      function OF {: p:str x:str as :} p x out IRI+  as out ARGS+ ENDOF
       aggregate OF out AGGREGATE-OF ENDOF
       exists OF {: negated:bool g :}
          negated if s" NOT " out VEC:APPEND then
@@ -15050,7 +15055,7 @@ defer PRINT-NODE ( SPARQL:query-part<SPARQL:rdf-term>
 : SERIAL ( SPARQL:query-part<SPARQL:rdf-term> -- n )
    SPARQL:RDF-TERM-VIEW MATCH SPARQL:rdf-term-view
       iri OF drop drop 0 ENDOF
-      literal OF drop drop drop 0 ENDOF
+      literal OF drop drop drop drop 0 ENDOF
       var-ref OF drop drop 0 ENDOF
       blank OF drop ENDOF
       undef OF 0 ENDOF
@@ -15504,7 +15509,8 @@ PRINT-INSTALL
    1 swap begin dup SPARQL:EXPRESSION-VIEW MATCH SPARQL:expression-view
       binary OF {: op l r :} drop l swap 1+ swap true ENDOF
       var-ref OF drop drop false ENDOF  term OF drop false ENDOF
-      call OF drop drop false ENDOF  function OF drop drop false ENDOF
+      call OF drop drop false ENDOF
+      function OF drop drop drop false ENDOF
       aggregate OF drop drop drop drop drop false ENDOF
       exists OF drop drop false ENDOF  unary OF drop drop false ENDOF
       in OF drop drop drop false ENDOF

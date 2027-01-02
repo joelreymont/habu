@@ -45,18 +45,18 @@
 \ LIMIT or OFFSET is absent, the subquery still grouped; SELECT * has an
 \ empty projection and its names hold the expansion; COUNT with no
 \ argument is COUNT(*); a call's name is a builtin's upper-case spelling
-\ or a function's whole IRI; an aggregate's separator is a space unless
-\ written; each ORDER BY key is a modifier; an IRI is a prefix then a
-\ suffix whose split means nothing; a plain literal has an empty
-\ datatype; a blank node made for [ ] or ( ) has a serial of 1 or more
-\ and no label, a written one serial 0 and its label; the triples of
-\ [ ... ] stand before the triple that uses it; a collection is an RDF
-\ list from blank node head, ending at rdf:nil when tail is 0, else
-\ continued by a later collection from tail; UNION and binary chains
-\ lean left and are not bounded by the nesting limit, so a walk loops on
-\ left; a part's rejection place is the token that makes it: a term's
-\ first occurrence, an operator's symbol, a keyword form's keyword, a
-\ bracketed form's opening bracket.
+\ or a function's IRI; an aggregate's separator is a space unless
+\ written; each ORDER BY key is a modifier; an IRI, a function's and a
+\ datatype's too, is a prefix then a suffix whose split means nothing; a
+\ plain literal's datatype is empty in both; a blank node made for [ ]
+\ or ( ) has a serial of 1 or more and no label, a written one serial 0
+\ and its label; the triples of [ ... ] stand before the triple that uses
+\ it; a collection is an RDF list from blank node head, ending at rdf:nil
+\ when tail is 0, else continued by a later collection from tail; UNION
+\ and binary chains lean left and are not bounded by the nesting limit, so
+\ a walk loops on left; a part's rejection place is the token that makes
+\ it: a term's first occurrence, an operator's symbol, a keyword form's
+\ keyword, a bracketed form's opening bracket.
 \ CONTRACT. The statement takes its parameters as text, of the types their
 \ records hold, and answers one row of one text, the SPARQL Results
 \ JSON document; once the document passes the description's `bytes` it
@@ -197,7 +197,7 @@ ENUM expression-view
    VARIANT term FIELD value query-part<rdf-term> ;VARIANT
    VARIANT call FIELD name str FIELD arguments cursor<expression> ;VARIANT
    VARIANT function
-      FIELD iri str FIELD arguments cursor<expression>
+      FIELD prefix str FIELD suffix str FIELD arguments cursor<expression>
    ;VARIANT
    VARIANT aggregate
       FIELD name str FIELD distinct bool
@@ -223,7 +223,8 @@ ENUM expression-view
 ENUM rdf-term-view
    VARIANT iri FIELD prefix str FIELD suffix str ;VARIANT
    VARIANT literal
-      FIELD text str FIELD datatype str FIELD language str
+      FIELD text str FIELD datatype-prefix str FIELD datatype-suffix str
+      FIELD language str
    ;VARIANT
    VARIANT var-ref FIELD ordinal n FIELD name str ;VARIANT
    VARIANT blank FIELD serial n FIELD label str ;VARIANT
@@ -365,15 +366,12 @@ private
    {: state node:n :}
    state node NODE-VALUE@ state node TEXT$ ;
 
-\ A tagged literal's datatype node is KNOWN-IRI's, which may be an IRI
-\ written with a prefix and so headed: its text is rdf:langString's own.
-: LITERAL-PARTS ( ^syntax n -- str str str )
+: LITERAL-PARTS ( ^syntax n -- str str str str )
    {: state node:n :}
-   state node NODE-B@ {: tag:n :}
+   state node NODE-A@ {: datatype:n :}
    state node TEXT$
-   tag 0<> if KNOWN-LANG-STRING KNOWN$
-   else state state node NODE-A@ TEXT-OF then
-   state tag TEXT-OF ;
+   datatype 0= if s" " s" " else state datatype PREFIX-SUFFIX then
+   state state node NODE-B@ TEXT-OF ;
 
 \ A variable, blank node or UNDEF node of kind k.
 : NAME-VIEW ( ^syntax n n -- rdf-term-view )
@@ -440,8 +438,8 @@ private
    state call NODE-B@ {: given:n :}
    given 0= if s"  " exit then state given TEXT$ ;
 
-\ A call's name is its text: a builtin's own spelling or a function's
-\ whole IRI, whose op is 0.
+\ A builtin's name is its text, its own spelling; a function's is the IRI at
+\ b, and its op 0.
 : CALL-VIEW ( ^syntax n -- expression-view )
    {: state call:n :}
    state call NODE-OP@ {: op:n :}
@@ -449,15 +447,17 @@ private
       op OP-NOT-EXISTS =  state call A-PART
       construct expression-view exists exit
    then
+   op 0= if
+      state state call NODE-B@ PREFIX-SUFFIX  state call A-CURSOR
+      construct expression-view function exit
+   then
    state call TEXT$  {: name:str :}
    op OP-COUNT OP-GROUP-CONCAT BETWEEN? if
       name  state call NODE-FLAGS@ F-DISTINCT and 0<>
       state call A-CURSOR  state call SEPARATOR-OF  state call C-CURSOR
       construct expression-view aggregate exit
    then
-   name state call A-CURSOR
-   op 0= if construct expression-view function exit then
-   construct expression-view call ;
+   name state call A-CURSOR construct expression-view call ;
 
 \ A unary or binary node of kind k; IN and NOT IN hold their list at b.
 : OPERATION-VIEW ( ^syntax n n -- expression-view )
