@@ -237,6 +237,21 @@ STRUCTURE iri-parts DERIVE addr
    FIELD flags n
 ;STRUCTURE
 
+\ What a reference resolves against, by offsets in two whole texts: the
+\ base's own, and one that starts with its path's directory, dot segments
+\ removed. A BASE without a scheme overwrites one of them from where its IRI
+\ leaves the base before it, so a chain takes the room of its longest.
+STRUCTURE iri-base DERIVE addr
+   FIELD text ^VEC:vector<u8>
+   FIELD scheme-end n  \ past the colon
+   FIELD path n
+   FIELD path-end n
+   FIELD query-end n
+   FIELD directory-text ^VEC:vector<u8>  \ text, when that one starts so
+   FIELD directory-end n
+   FIELD directory-node n  \ an IRI node whose text starts so
+;STRUCTURE
+
 STRUCTURE intern-table DERIVE addr
    FIELD older nullable<intern-table>
    FIELD indexes ^VEC:vector<u32>  \ the node indexes, by FIRST-SLOT
@@ -281,8 +296,8 @@ STRUCTURE spelling DERIVE addr
 \ Names holds the first variable, prefix and blank node label node of each
 \ name. That node's value is a variable's number, from 1 in order of first
 \ use, a prefix's IRI node, or the group a label was first used in. The
-\ declared base is the BASE IRI's node, 0 for none; base and directory are
-\ set with it. No name from position to word-end has a colon.
+\ declared base is the BASE IRI's node, 0 for none; base is set with it. No
+\ name from position to word-end has a colon.
 STRUCTURE syntax DERIVE addr
    FIELD arena ^ARENA:arena
    FIELD work ^ARENA:arena  \ a child of arena that frames cut back
@@ -303,9 +318,8 @@ STRUCTURE syntax DERIVE addr
    FIELD root n
    FIELD variables n  \ how many variables there are
    FIELD declared-base n
-   FIELD base ^iri-parts
+   FIELD base ^iri-base
    FIELD reference iri-parts  \ the reference being resolved, refilled by each split
-   FIELD directory str
    FIELD serial n
    FIELD group n
    FIELD nesting n

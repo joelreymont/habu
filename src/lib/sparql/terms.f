@@ -789,9 +789,14 @@ FILL-PROLOGUE-NEXT
    {: state :}
    state DECLARED-IRI
    state SYNTAX-DECLARED-BASE @ 0= if state BASE-SCHEME then
-   state TOKEN$ str> 2 - swap 1+ swap >str {: written:str :}
-   state DECLARED-NODE {: iri:n :}
-   state NEXT-TOKEN state iri written DECLARE-BASE ;
+   state state DECLARED-NODE DECLARE-BASE
+   state NEXT-TOKEN ;
+
+\ Makes whole the heads of the terms after the prologue.
+: WHOLE-BASE ( ^syntax -- )
+   {: state :}
+   state state SYNTAX-DECLARED-BASE @ IRI$ drop
+   state state SYNTAX-BASE @ IRI-BASE-DIRECTORY-NODE @ IRI$ drop ;
 
 : PROLOGUE ( ^syntax -- )
    {: state :}
@@ -800,6 +805,7 @@ FILL-PROLOGUE-NEXT
          state K-BASE TAKE? if state READ-BASE true
          else false then
       then
-   while repeat ;
+   while repeat
+   state SYNTAX-DECLARED-BASE @ 0<> if state WHOLE-BASE then ;
 
 ;package

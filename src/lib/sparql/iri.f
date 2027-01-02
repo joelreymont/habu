@@ -1,9 +1,10 @@
 \ RFC 3986 section 5.2 resolution of a reference without a scheme; one with a
 \ scheme is kept as written. Components remain byte spans: no case, percent
-\ escape, or default port normalization. The base's directory, its dot segments
-\ removed, is kept, so a reference adds only its own segments after it: a path
-\ being written is empty or ends at a slash, and `..` cuts back to the slash
-\ before.
+\ escape, or default port normalization. A reference resolves to the base's
+\ first bytes then a rest at most a slash longer than the reference. A path
+\ being written is part of the base's directory then the rest's own segments,
+\ each part empty or ending at a slash, and `..` cuts back to the slash before:
+\ in the rest, then in the directory.
 
 require src/lib/sparql/lex.f
 require src/lib/sparql-term.f
@@ -92,8 +93,9 @@ private
    {: state left:str right:str :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR left right JOIN-IN$ ;
 
-\ An IRI node's text follows the first d bytes of IRI node c, 0 for none.
-\ A head is whole: it is made whole before it becomes one.
+\ An IRI node's text follows the first d bytes of IRI node c, its head, 0 for
+\ none. A term's head is whole; one of a node a BASE or PREFIX declares may
+\ have a head itself.
 : HEAD-BYTES ( ^syntax n n -- str )
    {: state head:n keep:n :}
    head 0= if s" " exit then
@@ -104,12 +106,25 @@ private
    {: state index:n :}
    state state index NODE-C@ state index NODE-D@ HEAD-BYTES ;
 
+\ Writes the IRI node's first n bytes: each node's own, then its head's.
+: COPY-IRI ( ^syntax n ^u8 n -- )
+   {: state node:n out:^ size:n :}
+   node size begin over 0<> while
+      {: index:n end:n :}
+      state index NODE-D@ end min {: keep:n :}
+      state index TEXT$ STR:DATA out keep + end keep - BYTE-COPY
+      state index NODE-C@ keep
+   repeat 2drop ;
+
 \ IRI node n's whole text, the node left as it is: a compile reads a parse it
 \ shares with SYNTAX-FORK, so it must not write a node.
 : WHOLE-IRI$ ( ^syntax n -- str )
    {: state index:n :}
    state index NODE-C@ 0= if state index TEXT$ exit then
-   state state index HEAD$ state index TEXT$ JOIN$ ;
+   state SYNTAX-ARENA @ ARENA:ALLOCATOR
+      state index NODE-D@ state index TEXT$ STR:LEN + ALLOC:BYTES
+      {: out size:n :}
+   state index out size COPY-IRI  out size >str ;
 
 \ IRI node n's whole text; a headed node is made whole, once.
 : IRI$ ( ^syntax n -- str )
@@ -119,37 +134,58 @@ private
    state index whole TEXT!
    state index 0 NODE-C! state index 0 NODE-D! whole ;
 
-\ Cuts the last segment of the path that starts at n.
-: POP-SEGMENT ( ^VEC:vector<u8> n -- )
-   {: out from:n :}
-   out VEC:COUNT from = if exit then
-   out VEC:COUNT 1- begin
-      dup from > if out over 1- VEC:AT c@ 47 <> else false then
-   while 1- repeat
-   dup out swap VEC:RESIZE-N
-   from = if s" /" out VEC:APPEND then ;
+\ The path through its last slash, empty for none.
+: PATH-DIRECTORY ( str -- str )
+   str> {: text size:n :}
+   size begin dup 0 > while
+      dup 1- text + c@ 47 = if text swap >str exit then
+      1-
+   repeat text swap >str ;
 
-: SEGMENT+ ( ^VEC:vector<u8> n str -- )
-   {: out from:n segment:str :}
-   segment s" ." STR:= segment s" ./" STR:= or if exit then
+\ The directory less its last segment. The path's first segment leaves a
+\ slash, which out takes when the directory starts with none.
+: PARENT ( ^VEC:vector<u8> str -- str )
+   {: out directory:str :}
+   directory str> {: text size:n :}
+   size 0= if directory exit then
+   text size 1- >str PATH-DIRECTORY {: parent:str :}
+   parent STR:LEN 0<> if parent exit then
+   text c@ 47 = if text 1 >str exit then
+   s" /" out VEC:APPEND parent ;
+
+\ Cuts the last segment of the path that is the directory, then out from n;
+\ the directory left.
+: POP-SEGMENT ( ^VEC:vector<u8> n str -- str )
+   {: out from:n directory:str :}
+   out VEC:BYTES str> from - {: text size:n :}
+   size 0= if out directory PARENT exit then
+   text from + size 1- >str PATH-DIRECTORY STR:LEN {: kept:n :}
+   out from kept + VEC:RESIZE-N
+   kept 0= directory STR:LEN 0= and if s" /" out VEC:APPEND then
+   directory ;
+
+: SEGMENT+ ( ^VEC:vector<u8> n str str -- str )
+   {: out from:n directory:str segment:str :}
+   segment s" ." STR:= segment s" ./" STR:= or if directory exit then
    segment s" .." STR:= segment s" ../" STR:= or if
-      out from POP-SEGMENT exit
+      out from directory POP-SEGMENT exit
    then
-   segment out VEC:APPEND ;
+   segment out VEC:APPEND directory ;
 
 \ The length of the path's first segment, its slash included.
 : SEGMENT-LEN ( str -- n )
    {: path:str :}
-   path 47 CHAR-OFF 1+ path str> nip min ;
+   path 47 CHAR-OFF 1+ path STR:LEN min ;
 
-\ Appends the path, dot segments applied, to the path that starts at n.
-: PATH+ ( ^VEC:vector<u8> n str -- )
-   {: out from:n path:str :}
+\ Appends the path, dot segments applied, to the path that is the directory,
+\ then out from n; the directory left.
+: PATH+ ( ^VEC:vector<u8> n str str -- str )
+   {: out from:n directory:str path:str :}
    path str> {: text size:n :}
-   0 begin dup size < while
-      {: start:n :}
+   directory 0 begin dup size < while
+      {: kept:str start:n :}
       text start + size start - >str SEGMENT-LEN {: length:n :}
-      out from text start + length >str SEGMENT+
+      out from kept text start + length >str SEGMENT+
       start length +
    repeat drop ;
 
@@ -169,144 +205,159 @@ private
       start length +
    repeat drop true ;
 
-: PATH-DIRECTORY ( str -- str )
-   str> {: text size:n :}
-   size begin dup 0 > while
-      dup 1- text + c@ 47 = if text swap >str exit then
-      1-
-   repeat text swap >str ;
-
 : IRI-HAS? ( ^iri-parts n -- bool )
    swap IRI-PARTS-FLAGS @ and 0<> ;
 
-\ What section 5.2.3 merges before a reference's path, from a base without
-\ dot segments.
-: RESOLVED-DIRECTORY ( ^iri-parts -- str )
+\ The text's bytes from offset n to n.
+: TEXT-PART ( ^VEC:vector<u8> n n -- str )
+   {: text:^ from:n end:n :}
+   text VEC:BYTES from end from - STR:SLICE ;
+
+\ Sets where the path starts, past the authority when there is one.
+: FIND-PATH ( ^iri-base -- )
    {: base :}
-   base IRI-PARTS-PATH @ str> nip 0= base I-AUTHORITY IRI-HAS? and if
-      s" /" exit
+   base IRI-BASE-SCHEME-END @ base IRI-BASE-PATH-END @ {: from:n end:n :}
+   base IRI-BASE-TEXT @ {: text:^ :}
+   text from end TEXT-PART s" //" STR:STARTS-WITH? 0= if
+      from base IRI-BASE-PATH ! exit
    then
-   base IRI-PARTS-PATH @ PATH-DIRECTORY ;
+   text from 2 + end TEXT-PART 47 CHAR-OFF from + 2 + base IRI-BASE-PATH ! ;
 
-\ The same from any base.
-: DIRECTORY ( ^syntax ^iri-parts -- str )
-   {: state base :}
-   base RESOLVED-DIRECTORY {: raw:str :}
-   state SYNTAX-ARENA @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
-   out raw str> nip VEC:RESERVE-N
-   out 0 raw PATH+ out VEC:BYTES ;
-
-\ The node is the resolved base, the text the base as written: without a
-\ scheme, its dot segments are gone or its path is the base's before.
-: DECLARE-BASE ( ^syntax n str -- )
-   {: state node:n written:str :}
-   node state SYNTAX-DECLARED-BASE !
-   state node IRI$ {: whole:str :}
-   state SYNTAX-ARENA @ ARENA:ALLOCATOR [type] iri-parts ALLOC:NEW {: base :}
-   whole base IRI-SPLIT
-   state SYNTAX-REFERENCE {: ref :}
-   written ref IRI-SPLIT
-   base state SYNTAX-BASE !
-   ref IRI-PARTS-SCHEME @ str> nip 0<> if
-      state base DIRECTORY state SYNTAX-DIRECTORY ! exit
-   then
-   ref I-AUTHORITY IRI-HAS? ref IRI-PARTS-PATH @ str> nip 0<> or if
-      base RESOLVED-DIRECTORY state SYNTAX-DIRECTORY !
-   then ;
-
-: AUTHORITY+ ( ^VEC:vector<u8> ^iri-parts -- )
-   {: out parts :}
-   parts I-AUTHORITY IRI-HAS? if
-      s" //" out VEC:APPEND parts IRI-PARTS-AUTHORITY @ out VEC:APPEND
-   then ;
-
-: QUERY+ ( ^VEC:vector<u8> ^iri-parts -- )
-   {: out parts :}
-   parts I-QUERY IRI-HAS? if
-      s" ?" out VEC:APPEND parts IRI-PARTS-QUERY @ out VEC:APPEND
-   then ;
-
-: FRAGMENT+ ( ^VEC:vector<u8> ^iri-parts -- )
-   {: out parts :}
-   parts I-FRAGMENT IRI-HAS? if
-      s" #" out VEC:APPEND parts IRI-PARTS-FRAGMENT @ out VEC:APPEND
-   then ;
-
-: MERGED-PATH+ ( ^syntax ^VEC:vector<u8> ^iri-parts -- )
-   {: state out ref :}
-   out VEC:COUNT {: from:n :}
-   ref IRI-PARTS-PATH @ s" /" STR:STARTS-WITH? 0= if
-      state SYNTAX-DIRECTORY @ out VEC:APPEND
-   then
-   out from ref IRI-PARTS-PATH @ PATH+ ;
-
-: RESOLVED+ ( ^syntax ^VEC:vector<u8> ^iri-parts -- )
-   {: state out ref :}
+\ Gives the base a text of its own that starts with its directory: its bytes
+\ before the path, then the path, dot segments applied.
+: OWN-DIRECTORY ( ^syntax str -- )
+   {: state path:str :}
    state SYNTAX-BASE @ {: base :}
-   base IRI-PARTS-SCHEME @ out VEC:APPEND s" :" out VEC:APPEND
-   ref I-AUTHORITY IRI-HAS? if
-      out ref AUTHORITY+
-      out out VEC:COUNT ref IRI-PARTS-PATH @ PATH+
-      out ref QUERY+ exit
-   then
-   out base AUTHORITY+
-   ref IRI-PARTS-PATH @ str> nip 0<> if
-      state out ref MERGED-PATH+ out ref QUERY+ exit
-   then
-   base IRI-PARTS-PATH @ out VEC:APPEND
-   out ref I-QUERY IRI-HAS? if ref else base then QUERY+ ;
+   state SYNTAX-ARENA @ {: arena:^ :}
+   arena ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   base IRI-BASE-TEXT @ 0 base IRI-BASE-PATH @ TEXT-PART out VEC:APPEND
+   out out VEC:COUNT s" " path PATH+ out VEC:APPEND
+   out base IRI-BASE-DIRECTORY-TEXT !
+   out VEC:COUNT base IRI-BASE-DIRECTORY-END !
+   state N-IRI ADD-NODE {: node:n :}
+   state node out VEC:BYTES arena ARENA:COPY TEXT!
+   node base IRI-BASE-DIRECTORY-NODE ! ;
 
-\ One byte is the slash of a base with an authority and no path.
-: RESOLVED-MOST ( ^syntax str -- n )
-   {: state text:str :}
-   state state SYNTAX-DECLARED-BASE @ IRI$ str> nip
-      text str> nip + 1+ ;
-
-: RESOLVED$ ( ^syntax str ^iri-parts ^ALLOC:allocator -- str )
-   {: state text:str ref al:^ :}
-   al 0 [type] u8 VEC:NEW {: out :}
-   out state text RESOLVED-MOST VEC:RESERVE-N
-   state out ref RESOLVED+ out ref FRAGMENT+
-   out 0 VEC:TRIM out VEC:BYTES ;
-
-\ Where the part of the base's text starts in it.
-: BASE-AT ( ^syntax str -- n )
-   {: state part:str :}
-   state state SYNTAX-DECLARED-BASE @ IRI$ str> drop {: base :}
-   part str> drop base - ;
-
-\ The base's bytes up to the directory after the path start n, or -1 when
-\ they are not the directory.
-: DIRECTORY-KEPT ( ^syntax n -- n )
-   {: state start:n :}
-   state state SYNTAX-DECLARED-BASE @ IRI$ str> {: text size:n :}
-   state SYNTAX-DIRECTORY @ {: directory:str :}
-   start directory str> nip + {: end:n :}
-   end size > if -1 exit then
-   text start + end start - >str directory STR:= if end else -1 then ;
-
-\ The base's bytes an empty path keeps: through its path, or its query
-\ when the reference has none.
-: QUERY-KEPT ( ^syntax ^iri-parts -- n )
-   {: state ref :}
+\ Sets what section 5.2.3 merges before a reference's path. Only a base
+\ written with a scheme may hold dot segments.
+: SET-DIRECTORY ( ^syntax bool -- )
+   {: state absolute:bool :}
    state SYNTAX-BASE @ {: base :}
-   ref I-QUERY IRI-HAS? base I-QUERY IRI-HAS? 0= or if
-      state base IRI-PARTS-PATH @ BASE-AT base IRI-PARTS-PATH @ str> nip + exit
+   base IRI-BASE-PATH @ {: from:n :}
+   base IRI-BASE-TEXT @ from base IRI-BASE-PATH-END @ TEXT-PART {: path:str :}
+   path PATH-DIRECTORY {: directory:str :}
+   absolute if directory DOT-FREE? 0= else false then if
+      state directory OWN-DIRECTORY exit
    then
-   state base IRI-PARTS-QUERY @ BASE-AT base IRI-PARTS-QUERY @ str> nip + ;
+   base IRI-BASE-TEXT @ base IRI-BASE-DIRECTORY-TEXT !
+   from directory STR:LEN + base IRI-BASE-DIRECTORY-END !
+   state SYNTAX-DECLARED-BASE @ base IRI-BASE-DIRECTORY-NODE ! ;
 
-\ How many of the base's bytes the reference's resolution starts with, the
-\ reference as written following them; -1 when RESOLVED+ changes its path.
-: BASE-KEPT ( ^syntax ^iri-parts -- n )
-   {: state ref :}
-   state SYNTAX-BASE @ {: base :}
+\ Whether section 5.2.3 merges the reference's path with the base's.
+: MERGED-PATH? ( ^iri-parts -- bool )
+   {: ref :}
+   ref I-AUTHORITY IRI-HAS? if false exit then
    ref IRI-PARTS-PATH @ {: path:str :}
-   path DOT-FREE? 0= if -1 exit then
-   ref I-AUTHORITY IRI-HAS? if base IRI-PARTS-SCHEME @ str> nip 1+ exit then
-   path str> nip 0= if state ref QUERY-KEPT exit then
-   state base IRI-PARTS-PATH @ BASE-AT {: start:n :}
-   path s" /" STR:STARTS-WITH? if start exit then
-   state start DIRECTORY-KEPT ;
+   path STR:LEN 0= if false exit then
+   path STR:DATA c@ 47 <> ;
+
+\ How many of the base's bytes the reference's resolution starts with, before
+\ its dot segments cut any.
+: BASE-KEPT ( ^iri-base ^iri-parts -- n )
+   {: base ref :}
+   ref I-AUTHORITY IRI-HAS? if base IRI-BASE-SCHEME-END @ exit then
+   ref MERGED-PATH? if base IRI-BASE-DIRECTORY-END @ exit then
+   ref IRI-PARTS-PATH @ STR:LEN 0<> if base IRI-BASE-PATH @ exit then
+   ref I-QUERY IRI-HAS? if base IRI-BASE-PATH-END @
+   else base IRI-BASE-QUERY-END @ then ;
+
+\ The directory the reference's path is merged with, empty for none.
+: MERGED-DIRECTORY ( ^iri-base ^iri-parts -- str )
+   {: base ref :}
+   ref MERGED-PATH? 0= if s" " exit then
+   base IRI-BASE-DIRECTORY-TEXT @
+      base IRI-BASE-PATH @ base IRI-BASE-DIRECTORY-END @ TEXT-PART ;
+
+\ The slash section 5.2.3 puts before a path merged with a base that has an
+\ authority and no path; else empty.
+: MERGED-SLASH ( ^iri-base ^iri-parts -- str )
+   {: base ref :}
+   base IRI-BASE-PATH @ {: from:n :}
+   from base IRI-BASE-PATH-END @ = from base IRI-BASE-SCHEME-END @ > and if
+      ref MERGED-PATH? if s" /" exit then
+   then s" " ;
+
+\ BASE-REST of a reference whose path has dot segments; the text before and
+\ after its path stays as written.
+: DOTTED-REST ( ^iri-base str ^iri-parts ^ALLOC:allocator -- n str )
+   {: base text:str ref al:^ :}
+   al VEC:NEW-BYTES {: out:^ :}
+   out text STR:LEN 1+ VEC:RESERVE-N
+   ref IRI-PARTS-PATH @ {: path:str :}
+   path STR:DATA text STR:DATA - {: from:n :}
+   text 0 from STR:SLICE out VEC:APPEND  base ref MERGED-SLASH out VEC:APPEND
+   base ref MERGED-DIRECTORY {: directory:str :}
+   out from directory path PATH+ STR:LEN directory STR:LEN - {: cut:n :}
+   from path STR:LEN + {: after:n :}
+   text after text STR:LEN after - STR:SLICE out VEC:APPEND
+   base ref BASE-KEPT cut +  out VEC:BYTES ;
+
+\ The reference resolved: how many bytes of KEPT-FROM are kept, and the rest.
+: BASE-REST ( ^iri-base str ^iri-parts ^ALLOC:allocator -- n str )
+   {: base text:str ref al:^ :}
+   ref IRI-PARTS-PATH @ DOT-FREE? 0= if
+      base text ref al DOTTED-REST exit
+   then
+   base ref MERGED-SLASH {: slash:str :}
+   base ref BASE-KEPT
+   slash STR:LEN 0= if text else al slash text JOIN-IN$ then ;
+
+\ The text whose first bytes the reference's resolution keeps.
+: KEPT-FROM ( ^iri-base ^iri-parts -- ^VEC:vector<u8> )
+   MERGED-PATH? if IRI-BASE-DIRECTORY-TEXT @ else IRI-BASE-TEXT @ then ;
+
+: HAS-SCHEME? ( ^iri-parts -- bool )
+   IRI-PARTS-SCHEME @ str> nip 0<> ;
+
+\ Starts a base with no text yet, whose scheme will end at n.
+: NEW-BASE ( ^syntax n -- )
+   {: state end:n :}
+   state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
+   al [type] iri-base ALLOC:NEW {: base :}
+   end base IRI-BASE-SCHEME-END !  end base IRI-BASE-PATH !
+   al VEC:NEW-BYTES dup base IRI-BASE-TEXT ! base IRI-BASE-DIRECTORY-TEXT !
+   base state SYNTAX-BASE ! ;
+
+\ Makes the base's text that of the reference, resolved to the kept bytes
+\ and the rest.
+: BASE-TEXT! ( ^syntax ^iri-parts n str -- )
+   {: state ref keep:n rest:str :}
+   ref HAS-SCHEME? if state ref IRI-PARTS-SCHEME @ STR:LEN 1+ NEW-BASE then
+   state SYNTAX-BASE @ {: base :}
+   base ref KEPT-FROM {: text:^ :}
+   text keep VEC:RESIZE-N rest text VEC:APPEND
+   text base IRI-BASE-TEXT ! ;
+
+\ The base becomes the IRI node's, to which RESOLVE-WRITTEN has just resolved
+\ SYNTAX-REFERENCE. One with no scheme, authority or path keeps the directory
+\ of the base before.
+: DECLARE-BASE ( ^syntax n -- )
+   {: state node:n :}
+   state node NODE-D@ state node TEXT$ {: keep:n rest:str :}
+   state SYNTAX-REFERENCE {: ref :}
+   node state SYNTAX-DECLARED-BASE !
+   state ref keep rest BASE-TEXT!
+   state SYNTAX-BASE @ {: base :}
+   rest 35 CHAR-OFF keep + {: end:n :}
+   end base IRI-BASE-QUERY-END !
+   ref HAS-SCHEME? ref I-AUTHORITY IRI-HAS? or
+      ref IRI-PARTS-PATH @ STR:LEN 0<> or 0= if exit then
+   rest 63 CHAR-OFF keep + end min base IRI-BASE-PATH-END !
+   ref I-AUTHORITY IRI-HAS?
+      base IRI-BASE-PATH @ base IRI-BASE-SCHEME-END @ = or if
+      base FIND-PATH
+   then
+   state ref HAS-SCHEME? SET-DIRECTORY ;
 
 \ Whether a colon stands before any /, ? or #, which RFC 3986 section 4.2
 \ forbids in a reference without a scheme.
@@ -318,8 +369,16 @@ private
       byte 47 = byte 63 = or byte 35 = or if false unloop exit then
    loop false ;
 
-\ The resolved IRI as a head IRI node, the bytes of it kept and the rest:
-\ no head for one with a scheme or a path RESOLVED+ changes.
+\ The reference resolved against the base, as RESOLVE-WRITTEN answers it.
+: HEADED-PARTS ( ^syntax str ^iri-parts -- n n str )
+   {: state text:str ref :}
+   state SYNTAX-BASE @ {: base :}
+   ref MERGED-PATH? if base IRI-BASE-DIRECTORY-NODE
+   else state SYNTAX-DECLARED-BASE then @
+   base text ref state SYNTAX-ARENA @ ARENA:ALLOCATOR BASE-REST ;
+
+\ The resolved IRI as a head IRI node, the bytes of it kept and the rest: no
+\ head for one with a scheme.
 : RESOLVE-WRITTEN ( ^syntax str -- n n str )
    {: state text:str :}
    state SYNTAX-REFERENCE {: ref :}
@@ -335,12 +394,7 @@ private
       state s" an absolute IRI"
          s" write the full IRI or declare BASE <...>" REJECT
    then
-   state ref BASE-KEPT {: keep:n :}
-   keep 0< if
-      state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
-      0 0 state text ref al RESOLVED$ exit
-   then
-   state SYNTAX-DECLARED-BASE @ keep text ;
+   state text ref HEADED-PARTS ;
 
 \ Whether the string holds only bytes an IRI may hold.
 : IRI-TEXT? ( str -- bool ) {: text:str :}
@@ -353,10 +407,12 @@ private
    text IRI-TEXT? text PERCENTS? and 0= if s" " false exit then
    al [type] iri-parts ALLOC:NEW {: ref :}
    text ref IRI-SPLIT
-   ref IRI-PARTS-SCHEME @ str> nip 0<> if text true exit then
+   ref HAS-SCHEME? if text true exit then
    text COLON-FIRST? state SYNTAX-DECLARED-BASE @ 0= or if
       s" " false exit
    then
-   state text ref al RESOLVED$ true ;
+   state SYNTAX-BASE @ {: base :}
+   base text ref al BASE-REST {: keep:n rest:str :}
+   al base ref KEPT-FROM VEC:BYTES STR:DATA keep >str rest JOIN-IN$ true ;
 
 ;package

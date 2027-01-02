@@ -198,11 +198,25 @@ NAMES
 : RESOLVES ( str str -- )
    [: RESOLVES-IN ;] ARENA:WITH ;
 
-: DOTTED-AUTHORITY ( -- )
+: DOTTED ( -- )
    s" a reference with an authority loses its dot segments" T-LABEL
-   s" //g/a/../b" s" http://g/b" RESOLVES ;
+   s" //g/a/../b" s" http://g/b" RESOLVES
+   s" one with a path cuts BASE's directory, never past its path's start" T-LABEL
+   s" a/../../g?x/../y#z/./" s" http://a/b/g?x/../y#z/./" RESOLVES
+   s" ../../../g" s" http://a/g" RESOLVES
+   s" /../g/." s" http://a/g/" RESOLVES
+   s" BASE <urn:a/b> ASK { ?s <urn:p> <../../c> }"
+      N-IRI s" urn:/c" PARSES-TO
+   s" and a BASE's own is cut once, its text kept as written" T-LABEL
+   s" BASE <http://h/a/../b/c> ASK { ?s <urn:p> <../d> }"
+      N-IRI s" http://h/d" PARSES-TO
+   s" BASE <http://h/a/../b/c> BASE <?q> ASK { ?s <urn:p> <#f> }"
+      N-IRI s" http://h/a/../b/c?q#f" PARSES-TO
+   s" a BASE resolved against another leaves a prefix before it as it was" T-LABEL
+   s" BASE <http://h/a/b/> PREFIX p: <c> BASE <../d/> ASK { ?s <urn:p> p: }"
+      N-IRI s" http://h/a/b/c" PARSES-TO ;
 
-DOTTED-AUTHORITY
+DOTTED
 
 32 constant MOST-FIXES
 
@@ -2519,6 +2533,44 @@ REJECTIONS
       before out VEC:APPEND  i FMT:INT$ out VEC:APPEND  after out VEC:APPEND
    loop ;
 
+\ A BASE of n segments and a VALUES of n references, each the text and its
+\ number.
+: REFERENCES ( ^VEC:vector<u8> n str -- )
+   {: out n:n reference:str :}
+   s" BASE <http://h" out VEC:APPEND  out s" /a" n TIMES
+   s" /> ASK { VALUES ?x {" out VEC:APPEND
+   out n reference s" >" NUMBERS  s"  } }" out VEC:APPEND ;
+
+: UP-REFERENCES ( ^VEC:vector<u8> n -- ) s"  <../x" REFERENCES ;
+: INNER-REFERENCES ( ^VEC:vector<u8> n -- ) s"  <a/../../x" REFERENCES ;
+
+\ A BASE, then n more, each a segment longer than the one before it.
+: BASES ( ^VEC:vector<u8> n -- )
+   {: out n:n :}
+   s" BASE <http://h/>" out VEC:APPEND  out s"  BASE <a/>" n TIMES
+   s"  ASK { ?s ?p <../x> }" out VEC:APPEND ;
+
+\ A BASE with a scheme of n letters and no path, then n more, each an
+\ authority and no path.
+: PATHLESS-BASES ( ^VEC:vector<u8> n -- )
+   {: out n:n :}
+   s" BASE <" out VEC:APPEND  out s" s" n TIMES  s" ://h>" out VEC:APPEND
+   out s"  BASE <//a>" n TIMES  s"  ASK { ?s ?p <x> }" out VEC:APPEND ;
+
+: PARSE-PEAK ( str ^ARENA:arena -- n )
+   dup >r PARSE-IN drop r> ARENA:PEAK ;
+
+: SHAPE-PEAK ( n [ ^VEC:vector<u8> n -- ] ^ARENA:arena -- n )
+   {: n:n shape texts:^ :}
+   texts ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   out n shape execute  out VEC:BYTES [: PARSE-PEAK ;] ARENA:WITH ;
+
+\ The shape of 5,000 takes at most ten times the memory of 500.
+: GROWS-IN-LINE ( [ ^VEC:vector<u8> n -- ] -- )
+   {: shape :}
+   500 shape [: SHAPE-PEAK ;] ARENA:WITH {: few:n :}
+   5000 shape [: SHAPE-PEAK ;] ARENA:WITH few 10 * <= TTRUE ;
+
 \ The query of a VALUES of n ids.
 : IDS-QUERY ( ^VEC:vector<u8> n -- str )
    {: out n:n :}
@@ -2612,6 +2664,14 @@ REJECTIONS
 
 \ The parse takes what its caller gives it.
 : ROOM ( -- )
+   s" references up from a long BASE take memory in line with the query" T-LABEL
+   [: UP-REFERENCES ;] GROWS-IN-LINE
+   s" and those whose own segments go up past them" T-LABEL
+   [: INNER-REFERENCES ;] GROWS-IN-LINE
+   s" and a chain of relative BASEs" T-LABEL
+   [: BASES ;] GROWS-IN-LINE
+   s" and a chain of BASEs with no path after a long scheme" T-LABEL
+   [: PATHLESS-BASES ;] GROWS-IN-LINE
    s" 100,000 ids parse in at most ten times the memory of 10,000" T-LABEL
    10000 0 PARSED-IDS {: few-rc:n few:n :}  few-rc 0 T=
    100000 0 PARSED-IDS {: many-rc:n many:n :}  many-rc 0 T=
