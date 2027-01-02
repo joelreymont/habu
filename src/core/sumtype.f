@@ -1570,8 +1570,6 @@ private
 \ TYPE-DECL's parts install the transaction runner at load.
 defer TDECL-TXN-XT ( [ -- renders parses nominal ] -- renders parses nominal )
 
-defer TDECL-CAPACITY-PREFLIGHT-XT ( str n -- )
-
 EXPORT PROVIDED-XT:CHILD-RUN
 EXPORT PROVIDED-XT:DEFINE-RUN
 EXPORT PROVIDED-XT:ITEM-RUN
@@ -1603,12 +1601,8 @@ EXPORT PROVIDED-XT:ITEM-RUN
 : TDECL-NAME-PREFLIGHT-MISSING ( str -- )
    drop s" sumtype: generated name preflight not installed" EXIT-STATUS:INTERNAL die ;
 
-: TDECL-CAPACITY-PREFLIGHT-MISSING ( str n -- )
-   drop drop s" sumtype: generated capacity preflight not installed" EXIT-STATUS:INTERNAL die ;
-
 : TDECL-PREFLIGHT-DEFAULTS ( -- )
-   [: TDECL-NAME-PREFLIGHT-MISSING ;] is TDECL-NAME-PREFLIGHT-XT
-   [: TDECL-CAPACITY-PREFLIGHT-MISSING ;] is TDECL-CAPACITY-PREFLIGHT-XT ;
+   [: TDECL-NAME-PREFLIGHT-MISSING ;] is TDECL-NAME-PREFLIGHT-XT ;
 TDECL-PREFLIGHT-DEFAULTS
 
 TABLE-BASE TDGEN-P
@@ -1619,8 +1613,7 @@ variable TDGEN-U
 \ TDGEN-BUF holds the name being made. This plan arena grows before publication,
 \ so a large family cannot fail halfway through. Each entry keeps relocation-safe
 \ offsets for its name. The symbol table rejects collisions within the plan;
-\ post-xref name and capacity hooks validate live visibility and every
-\ plan-determined fixed registry.
+\ the post-xref name hook validates live visibility.
 $1000 constant TDPLAN-CAP-INIT
 4 constant TDPLAN-ENTRY-CAP-INIT
 6 cells constant TDPLAN-REC
@@ -1886,7 +1879,6 @@ variable TDPLAN-SYM-HI        \ the largest symbol an entry of this plan holds
 : TDPLAN-PREFLIGHT ( -- )
    TDPLAN-PREFLIGHT-NAMES
    TDPLAN-N @ 0= IF s" sumtype: empty generated declaration plan" EXIT-STATUS:INTERNAL die THEN
-   0 TDPLAN-NAME$ TDPLAN-N @ TDECL-CAPACITY-PREFLIGHT-XT
    TDPLAN-PREFLIGHT-CHECKER ;
 
 : TDGEN-CLEAR ( -- ) 0 TDGEN-U ! ;
@@ -2269,14 +2261,8 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
    ns din dout RES-FALSE CHECKER-CHILD-ROWS drop
    shape param  CHECKER-REC-SYM @  MEMBER-SYM! ;
 
-: TDECL-ADDR-ROOM ( n -- ) {: fam:n :}
-   fam s" at" TDECL-ADDR-NAME
-   fam TFAM-FLD-COUNT@ 1 +  fam TDECL-ADDR-SIZED? IF 2 + THEN
-   TDECL-CAPACITY-PREFLIGHT-XT ;
-
 : TDECL-ADDR-LIVE ( n -- n )
    dup [: TDECL-ADDR-FREE ;] TDECL-ADDR-EACH
-   dup TDECL-ADDR-ROOM
    dup [: TDECL-ADDR-MAKE ;] TDECL-ADDR-EACH ;
 
 : TDECL-ADDR-REPLAY-REG ( n -- n )
@@ -2398,13 +2384,8 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
       fam fs i + RES-TRUE TDINIT-NAME  CHILD-ABI:INIT-SET fs i +  xt execute
    loop ;
 
-: TDINIT-ROOM ( n -- ) {: fam:n :}
-   fam  fam TFAM-FLD-START@ RES-FALSE TDINIT-NAME
-   fam TFAM-FLD-COUNT@ 2 * TDECL-CAPACITY-PREFLIGHT-XT ;
-
 : TDINIT-CHECK ( n [ str n n -- ] -- n )
-   over swap TDINIT-EACH
-   dup TDINIT-ROOM ;
+   over swap TDINIT-EACH ;
 
 : TDINIT-LIVE ( n -- n )
    [: TDECL-ADDR-FREE ;] TDINIT-CHECK

@@ -1177,11 +1177,6 @@ EXPORT CHECK:ALIAS-HOLDER
    TOKEN if exit then
    TOKEN$ NAME-MISSING ;
 
-\ Rejects making the name s, placed at t, when no record is left.
-: PKG-DICT-ROOM ( str str -- ) {: s:str t:str :}
-   ndict@ DICT-CAP < if exit then
-   s t REJECTION:DICTIONARY-FULL ;
-
 : CODE-ROOM ( str str n -- ) {: s:str t:str used:n :}
    s t used cp@ CODE-SPACE:ROOM ;
 
@@ -1296,7 +1291,6 @@ private
       some OF PKG-REOPEN exit ENDOF
    ;MATCH
    OVERLAY-GUARD
-   TOKEN$ TOKEN$ PKG-DICT-ROOM
    TOKEN$ TOKEN$ PKG-CODE-ROOM
    TOKEN$ true namespace-record ;
 
@@ -1317,7 +1311,6 @@ public
    {: s:str own:bool :}
    s STR:LEN 1 < if E-COMP-STATE throw then
    s PKG-PATH-CK
-   s s PKG-DICT-ROOM
    s s PKG-CODE-ROOM
    s BOOT:NAMESPACE-WL WL-PROBE MATCH nullable
       none OF ENDOF
@@ -1474,10 +1467,7 @@ EXPORT CHECK:CHECKER-EXPORT-WITHHELD
 
 \ The clause takes the slot above the export's own, and its name follows the
 \ export's duplicate rule: a clash is rejected at the operand's tail.
-: PKG-CLAUSE-ROOM ( n -- ) {: k:n :}
-   ndict@ 1+ DICT-CAP < 0= if
-      PKG-TAIL CLAUSE-NAME TOKEN$ REJECTION:DICTIONARY-FULL
-   then
+: PKG-CLAUSE-FREE ( n -- ) {: k:n :}
    PKG-TAIL CLAUSE-NAME {: clause:str :}
    clause get-current k XREF-REC ALIAS-HOLDER {: holder:n :}
    holder OWN-WORDLIST = if
@@ -1500,7 +1490,6 @@ EXPORT CHECK:CHECKER-EXPORT-WITHHELD
    rec XREF-WORDLIST {: swid:n :}
    swid XREF:PACKAGE-WL?  swid XREF:RETIRED-WL?  or if E-COMP-STATE throw then
    rec XREF-FLAGS DNAME-INT and 0<> if E-COMP-STATE throw then
-   s s PKG-DICT-ROOM
    s s PKG-CODE-ROOM
    s  s wid rec ALIAS-HOLDER  PKG-DUPLICATE
    s src wid alias-record ;
@@ -1540,10 +1529,9 @@ private
    then
    found PKG-EXPORT-SOURCE {: src:^ :}
    PKG-TAIL {: tail:str :}
-   tail operand PKG-DICT-ROOM
    tail  tail get-current src ALIAS-HOLDER  PKG-DUPLICATE
    src PKG-CLAUSE {: clause:n :}
-   clause 0 >= if clause PKG-CLAUSE-ROOM then
+   clause 0 >= if clause PKG-CLAUSE-FREE then
    \ Both names an export writes must fit before its checker declaration becomes pending.
    tail tail PKG-CODE-ROOM
    clause 0 >= if
@@ -1798,7 +1786,6 @@ private
       none OF ENDOF
       some OF XREF-PKG-PUBLIC exit ENDOF
    ;MATCH
-   s TOKEN$ PKG-DICT-ROOM
    s s PKG-CODE-ROOM
    s false namespace-record XREF-REC XREF-PKG-PUBLIC ;
 
@@ -2034,12 +2021,11 @@ private
    REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:END ;
 
-\ The room, code room and protected-wordlist tests of a name past the wall and
+\ The code room and protected-wordlist tests of a name past the wall and
 \ the duplicate probe, each rejection placed at t, then the open. hosted: the
 \ word answers on the host, so a target section leaves it unmarked.
 : DEF-OPEN-RECORD ( str str n n bool -- )
    {: s:str t:str wid:n kind:n hosted:bool :}
-   ndict@ DICT-CAP >= if s t REJECTION:DICTIONARY-FULL then
    s t 1 CODE-ROOM
    SEAL-NDICT@ 0<>  wid XREF-WID-PROTECTED?  and if s t SEALED-FAIL then
    SECTION-CELL CELL@ 0<>  hosted 0= and
@@ -2055,7 +2041,7 @@ private
    ON? if  t  t CHECKER-CERT-HOLDER  PKG-DUPLICATE  then ;
 
 public
-\ The name s passes the wall, duplicate, room, code room and protected-wordlist
+\ The name s passes the wall, duplicate, code room and protected-wordlist
 \ tests, each rejection placed at t. kind: 0 (compiled), DKIND:ADDR, VAL or CAST.
 : DEF-RECORD ( str str n n -- )
    {: s:str t:str wid:n kind:n :}
@@ -2311,10 +2297,6 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
    DOESB-CELL CELL@ 0<> if
       TOKEN$ REJECTION:DOES-TWICE
       EXIT-STATUS:REJECTED REJECTION:STOP
-   then
-   ndict@ 1+ DICT-CAP < 0= if
-      DEF-TKA-CELL ADDR@ DEF-TKL-CELL CELL@ >str
-      TOKEN$ REJECTION:DICTIONARY-FULL
    then
    DEF-DOES-NAME
    BODYLEN-CELL CELL@ {: at:n :}
@@ -3713,7 +3695,7 @@ EXPORT SOURCE-ROOT:TEXT-UNWOUND
    LOCN-CELL CELL@ TOKLOCN-CELL CELL!
    CAPDEPTH-CELL CELL@ TOKDEPTH-CELL CELL!
    RAWNEXT-CELL CELL@ TOKRAW-CELL CELL!
-   cp@ dbase@ - TOKCP-CELL CELL!
+   cp@ TOKCP-CELL CELL!
    VSP-CELL CELL@ TOKVSP-CELL CELL! ;
 
 \ Reading source on a task's thread ends the process: only the main thread
@@ -3905,7 +3887,7 @@ CAST: AS-AT-MARK ( n -- [ ^u8 -- ] )
    TOKLOCN-CELL CELL@ LOCN-CELL CELL!
    TOKDEPTH-CELL CELL@ CAPDEPTH-CELL CELL!
    TOKRAW-CELL CELL@ RAWNEXT-CELL CELL!
-   dbase@ TOKCP-CELL CELL@ + TRUNCATE
+   TOKCP-CELL CELL@ TRUNCATE
    TOKVSP-CELL CELL@ VSP-CELL CELL! ;
 
 : FRAME-RESTORE-SCOPE ( ^u8 -- ) {: f:^ :}

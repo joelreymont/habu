@@ -125,7 +125,7 @@ $100000 constant OVER-STEP                \ over's first allot step, in bytes
 
 
 \ The bytes a program can allot from its heap floor to its ceiling.
-DATA-SIZE PROF-CNT-BYTES - DATA-START - constant OVER-ROOM
+dbase@ DATA-VA - DATA-START - constant OVER-ROOM
 
 
 : STORE-ENTRY ( str -- )

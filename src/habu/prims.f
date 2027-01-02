@@ -667,8 +667,7 @@ EPPRIM: DEF-OCC def-occ-select PE-PTR-N PE-IN PE-N PE-OUT PE-N PE-OUT ECLOSE-PRI
 EPPRIM: DEF-OCC def-occ-resolve PE-N PE-IN PE-N PE-IN PE-PTR-N PE-OUT ECLOSE-PRIVATE
 \ What `package`, `export`, `:`, `create`, `does>`, `;`, `immediate`, `cast:`
 \ and `defer` change is sealed state after the seal: CUR, WIDN, DEF-WL, TSIG,
-\ TCSIG, PKG-*, the body text, COMP-LATCH-CELL and the records behind the
-\ PROT window.
+\ TCSIG, PKG-*, the body text, COMP-LATCH-CELL and the records.
 \ These entries are how an interpreter written in Habu writes it. A rejection exits
 \ and never throws: 79 on a task's thread (the four dictionary entries), 84 for a
 \ protected wid after the seal (`alias-record`, `def-open`) and 83 for every
@@ -679,7 +678,7 @@ EPPRIM: DEF-OCC def-occ-resolve PE-N PE-IN PE-N PE-IN PE-PTR-N PE-OUT ECLOSE-PRI
 \ The three record writers store a name of at least one byte: up to DNAME-INL
 \ bytes inline, a longer one at CP rounded up to a code slot, 4 bytes on ARM64
 \ and 16 on x86-64, as `:` stores one. Each rejects an empty name, a name the wid already holds,
-\ NDICT at DICT-CAP, a name copy that would reach the code ceiling
+\ an NDICT the dictionary's range has no record for, a name copy that would reach the code ceiling
 \ (CODE:END less CODE's RESERVE, compared unsigned) and a pending definition, whose record
 \ occupies slot NDICT.
 \

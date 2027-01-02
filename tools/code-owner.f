@@ -29,9 +29,9 @@ variable HITS
 
 public
 
-\ The live region base this run got, so a caller can turn its own offsets into
+\ The code region's base in this run, so a caller can turn its own offsets into
 \ addresses the way REGION-OWNER. does.
-: BASE ( -- n ) dbase@ ;
+: BASE ( -- n ) CODE:START ;
 
 \ Every record whose routine contains `a`. Prints one line each and answers how
 \ many there were, so a caller can tell "no owner" (a primitive in the loaded

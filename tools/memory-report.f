@@ -395,8 +395,8 @@ variable BASE     \ where the .map's code offsets count from
 : KIND$ ( n -- str )
    case
       1 of s" image" endof
-      2 of s" dictionary band" endof
-      3 of s" code band" endof
+      2 of s" dictionary range" endof
+      3 of s" code region" endof
       4 of s" DATA below here" endof
       5 of s" DATA from here" endof
       6 of s" table" endof

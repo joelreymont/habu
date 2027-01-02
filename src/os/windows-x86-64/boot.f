@@ -2,14 +2,14 @@
 \ stacks, the DATA window, the commit of its static data and its fill from the
 \ PE carrier, the argument and environment vectors, the vectored exception
 \ handler, which commits DATA's other pages on first touch and gives any other
-\ exception crash.f's rows, the console stop stub, and an engine's code region
-\ and definition occurrence table.
+\ exception crash.f's rows, the console stop stub, and an engine's code region.
 \
 \ Windows never overcommits, so DATA is reserved whole at DATA-VA. A KERNEL32
 \ call that reaches an uncommitted page in kernel mode (ReadFile, WriteFile)
 \ fails with ERROR_NOACCESS, and no handler runs, so start-up commits the
-\ static data and main's task-variable area, and `allot` the bytes it hands
-\ out. The handler commits any other page when code first touches it.
+\ static data, main's task-variable area and the image's records, and `allot`
+\ the bytes it hands out. The handler commits any other page when code first
+\ touches it.
 \
 \ ARGS, builds what the Linux kernel hands a process from one UTF-16 command
 \ line and one block of NAME=value strings, both converted to WTF-8 by
@@ -86,8 +86,6 @@ variable AREA-BAD
    s" hb: reserving the fixed data region at its address failed; its size in bytes:" ;
 : ARGS-BAD$ ( -- str )
    s" hb: reading the arguments and environment failed: Windows is out of memory" ;
-: OCC-BAD$ ( -- str )
-   s" hb: reserving and committing the definition occurrence table failed; its size in bytes:" ;
 : REGION-BAD$ ( -- str )
    s" hb: creating or mapping the code region's section failed; its size in bytes:" ;
 : IMAGE-BAD$ ( -- str )
@@ -128,7 +126,7 @@ variable AREA-BAD
    0 >R32 RAX PE:CARRIER-RVA-OFF MEM-OFF ASM-SINK ENC-MOV32-RM
    RAX FIXED-LAYOUT:IMAGE-VA >IMM32 ASM-SINK ENC-ADD-RI32 ;
 
-\ Commits main's task-variable area, from the dictionary ceiling the link wrote,
+\ Commits main's task-variable area, from the DP ceiling the link wrote,
 \ rounded down to a page, to DATA + DP-CEILING-OFF, where the area ends: a
 \ KERNEL32 call may write into a variable before code touches it. Commits
 \ nothing while the ceiling is that end; rsi = the bytes at AREA-BAD.
@@ -137,7 +135,7 @@ variable AREA-BAD
    LBL AREA-BAD !
    RDI FIXED-LAYOUT:DATA-VA IMM64,
    RDI RDI BOOT:DP-CEILING-CELL MEM-OFF ASM-SINK ENC-MOV-RM
-   RSI FIXED-LAYOUT:DATA-VA FIXED-LAYOUT:DATA-SIZE + PROF-CNT-BYTES - IMM64,
+   RSI FIXED-LAYOUT:DATA-VA FIXED-LAYOUT:DATA-SIZE DICT-AT + IMM64,
    RSI RDI ASM-SINK ENC-CMP-RR  C-BE done JCC,
    RDI COMMIT-BYTES negate >IMM32 ASM-SINK ENC-AND-RI32
    RSI RDI ASM-SINK ENC-SUB-RR
@@ -145,6 +143,13 @@ variable AREA-BAD
    RSI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH  ALLOC,
    C-B AREA-BAD @ >LABEL JCC,
    done LBL, ;
+
+\ Commits the rsi bytes of DATA at rdi in one call, where the handler would take
+\ an exception for each page. A failure is left to the handler, whose line names
+\ it. Clobbers rax, rcx and r11.
+: DATA-COMMIT, ( -- )
+   PAGE-READWRITE PUSH-IMM,  MEM-COMMIT PUSH-IMM,
+   RSI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH  ALLOC, ;
 
 \ Commits DATA up to the table's last cell, rsi = it at COMMIT-BAD; then stores
 \ the cell runs the record [from][to] before it names, and the page runs, and
@@ -603,9 +608,9 @@ $40 constant PAGE-EXECUTE-READWRITE
 4 constant FILE-MAP-READ
 $20 constant FILE-MAP-EXECUTE
 
-\ DBASE = the region, a pagefile section of REGION bytes viewed read/execute
-\ at image base + REGION-OFF; r15 = DBASE + DICT-SIZE, past its records; r12 =
-\ its read/write view, where Windows places it, - DBASE; r14 = 0. The views
+\ r15 = the region, a pagefile section of REGION bytes viewed read/execute at
+\ image base + REGION-OFF; r12 = its read/write view, where Windows places it,
+\ - r15; r14 = 0. The views
 \ keep the section once its handle closes. A failure unmaps and closes what it
 \ made, then jumps to REGION-BAD. Clobbers rax, rcx, r8 and r11.
 : CODE-REGION, ( -- )
@@ -628,18 +633,12 @@ $20 constant FILE-MAP-EXECUTE
    DELTA-REG RAX ASM-SINK ENC-MOV-RR
    DELTA-REG cp ASM-SINK ENC-SUB-RR
    R8 ASM-SINK ENC-PUSH  s" CloseHandle" 1 WIN-CALL,
-   cp cp DICT-SIZE MEM-OFF ASM-SINK ENC-LEA
    ENGINE-GPR:X64-NDICT >R64 ZERO-REG,
    done JMP,
    unview X64CODE:LBL,  cp ASM-SINK ENC-PUSH  s" UnmapViewOfFile" 1 WIN-CALL,
    close X64CODE:LBL,  R8 ASM-SINK ENC-PUSH  s" CloseHandle" 1 WIN-CALL,
    REGION-BAD @ >LABEL JMP,
    done X64CODE:LBL, ;
-
-: OCC-INIT, ( -- )
-   RSI DEF-OCC:STATE-BYTES IMM64,  MAP-ANON,
-   C-B OCC-BAD @ >LABEL JCC,
-   OCC-FILL, ;
 
 \ A Windows engine has no breakpoint trap or handler: these emit nothing.
 : BP-HANDLER, ( label label -- ) 2drop ;

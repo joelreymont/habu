@@ -32,6 +32,7 @@ package X64BOOT
 private
 using X64ASM
 using X64CODE
+EXPORT BOOT:OCC-AT
 
 \ The twin of EM-DATA-INIT: publish the text base, then r13 becomes DATA; then
 \ the global and package wid cells, the data stack's extent and the argument
@@ -66,16 +67,37 @@ using X64CODE
 
 : OPEN, ( -- )
    X64CODE:LBL TEXT0 !  TEXT0 @ >LABEL X64CODE:LBL,
-   X64CODE:LBL STACK-BAD !  X64CODE:LBL REGION-BAD !  X64CODE:LBL DATA-BAD !  X64CODE:LBL OCC-BAD !
+   X64CODE:LBL STACK-BAD !  X64CODE:LBL REGION-BAD !  X64CODE:LBL DATA-BAD !
    X64CRASH:LABELS
    X64CODE:LBL LFAULTREC !  X64CODE:LBL LSWITCH !  X64CODE:LBL LSWITCHED !
    HEAP-TRIM,
    RBASE-REG TEXT-BASE,
    STACK-ABI:BOOT-BYTES DSTACK-REG STACK-BAD @ >LABEL MAP-STACK, ;
 
+\ An engine's occurrence numbers (layout.f DEF-OCC), which no stripped program
+\ reads, at their place in the dictionary's range. The records already counted,
+\ [0,NDICT), take the first numbers in order, as ARM64's EM-DEF-OCC LINIT issues
+\ them: slot i+1 holds i+1, and the first cell, the last number issued, holds
+\ NDICT. Without them a linked record has no selectable occurrence. Clobbers
+\ rax, rcx, rsi, rdi and r11.
+: OCC-FILL, ( -- )
+   X64CODE:LBL X64CODE:LBL {: issue:label issued:label :}
+   RDI FIXED-LAYOUT:DATA-VA FIXED-LAYOUT:DATA-SIZE OCC-AT + IMM64,
+   RSI ZERO-REG,  RSI RSI ENGINE-GPR:X64-NDICT >R64 CELL CELL MEM-IDX ASM-SINK ENC-LEA
+   DATA-COMMIT,
+   RDI DEF-OCC:PTR-CELL CELL!
+   RCX ZERO-REG,
+   issue X64CODE:LBL,
+      RCX ENGINE-GPR:X64-NDICT >R64 ASM-SINK ENC-CMP-RR  C-AE issued JCC,
+      RCX ASM-SINK ENC-INC
+      RCX RDI RCX CELL 0 MEM-IDX ASM-SINK ENC-MOV-MR
+      issue JMP,
+   issued X64CODE:LBL,
+   RCX RDI MEM-AT ASM-SINK ENC-MOV-MR ;
+
 : SETTLE, ( label label label bool -- ) {: crash:label rest:label stub:label engine:bool :}
    SIGNAL-STACK,                 \ once Linux's ARGS, has read rsp
-   engine if OCC-INIT, then
+   engine if OCC-FILL, then
    stub PUBLISH-STUB,
    FRAME-STACKS,
    crash rest INSTALL-CRASH, ;
@@ -95,17 +117,11 @@ using X64CODE
    \ the order they are made.
    X64CODE:LBL {: last:label :}
    X64CRASH:EMIT-FAULT-RECORD
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
-   {: stack-end:label occ-end:label data-end:label region-end:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: stack-end:label data-end:label region-end:label :}
    s" (STACK-BAD)" STACK-BAD @ >LABEL stack-end BAD-LINE,
    STACK-BAD$ EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    stack-end X64CODE:LBL,
-   engine if
-      s" (OCC-BAD)" OCC-BAD @ >LABEL occ-end BAD-LINE,
-      X64ASM:RSI DEF-OCC:STATE-BYTES IMM64,
-      OCC-BAD$ EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
-      occ-end X64CODE:LBL,
-   then
    s" (DATA-BAD)" DATA-BAD @ >LABEL data-end BAD-LINE,
    X64ASM:RSI FIXED-LAYOUT:DATA-SIZE IMM64,
    DATA-BAD$ EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
@@ -119,12 +135,16 @@ using X64CODE
    crash rest stub last FAULT-STUBS,
    X64CODE:DATA-AFTER, ;
 
+\ The record image [first, last) to the dictionary's range, r14 counting its
+\ records.
 : COPY-RECORDS, ( label label -- )
    {: first:label last:label :}
    LBL LBL {: more:label done:label :}
+   RDI FIXED-LAYOUT:DATA-VA FIXED-LAYOUT:DATA-SIZE DICT-AT + IMM64,
+   RSI last MOVABS,  R8 first MOVABS,  RSI R8 ASM-SINK ENC-SUB-RR
+   DATA-COMMIT,
    R8 first MOVABS, R9 last MOVABS,
-   R10 ENGINE-GPR:X64-CP >R64 DICT-SIZE negate MEM-OFF ASM-SINK ENC-LEA
-   R10 DELTA-REG ASM-SINK ENC-ADD-RR
+   R10 RDI ASM-SINK ENC-MOV-RR
    more LBL,
    R8 R9 ASM-SINK ENC-CMP-RR C-AE done JCC,
    DREC 0 ?do

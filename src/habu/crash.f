@@ -5,7 +5,7 @@
 \ A64ASM (src/arch/arm64/asm.f).
 \
 \ The crash handler gives a SIGSEGV or SIGBUS the first of these cases that
-\ holds. A SIGILL whose pc is a zero word of the live region, [DBASE,
+\ holds. A SIGILL whose pc is a zero word of the code area, [CODE:START,
 \ CODE:END), which arm64 decodes as udf, takes them as a fetch from its pc:
 \ 0. a fault in the crash handler itself: death by the signal, no dump;
 \ 1. not a fetch (pc = fault address), and the fault within MACHINE-REACH of
@@ -69,6 +69,7 @@ using A64ICODE
 using FAULT-RECORD
 
 package CRASH
+EXPORT BOOT:DICT-RECORDS
 EXPORT CODE:START-CELL
 EXPORT CODE:END-CELL
 : CRH-BYTE+ ( ^u8 n -- ^u8 ) + ;
@@ -328,14 +329,14 @@ private
 \ LFAULT-OWNER ( x3 = an address, x4 = the dictionary's base or 0, x6 = its
 \ record count -- x7 = the name of the word whose code holds the address, 0
 \ for none, x6 = its length, x10 = its record while x7 is nonzero ): a scan of
-\ the records, as many as DICT-CAP.
+\ the records, as many as the dictionary's range holds.
 \ Package records hold wordlist ids where a word's span is. Leaf; clobbers x10..x12.
 : EMIT-FAULT-OWNER ( -- )
    LBL LBL LBL LBL LBL {: scan:label code:label next:label hit:label done:label :}
    LFAULT-OWNER LABEL@ LBL,
    7 0 MOVZ,
    4 done CBZ,
-   10 DICT-CAP LIT64,  6 10 CMP,  6 6 10 C-CC CSEL,
+   10 DICT-RECORDS LIT64,  6 10 CMP,  6 6 10 C-CC CSEL,
    10 4 0 ADDI,
    scan LBL,
       6 done CBZ,
@@ -523,13 +524,13 @@ private
    C-CRASH-SP>R9  LHEX LABEL@ BL,
    C-CRASH-PC>R9  LHEX LABEL@ BL, ;
 
-\ x10 = the live region's base, 0 when there is none, read at the absolute
+\ x10 = the dictionary's base, 0 when there is none, read at the absolute
 \ address DATA-VA + DBASE-CELL and never from the saved x26: in foreign code
-\ x26 is anything, and a forged base would pass a pc in C as Habu code.
-: C-CRASH-REGION>R10 ( -- )
+\ x26 is anything.
+: C-CRASH-DICT>R10 ( -- )
    10 DATA-VA DBASE-CELL + LIT64,  10 10 0 LDR, ;
 
-\ x10 = the code area's start, read as the live region's base is. Where no
+\ x10 = the code area's start, read as the dictionary's base is. Where no
 \ area is mapped it equals the area's end, or both are 0, and no pc passes.
 : C-CRASH-START>R10 ( -- )
    10 DATA-VA START-CELL + LIT64,  10 10 0 LDR, ;
@@ -629,11 +630,11 @@ variable CRS-BOUNDS
    10 10 STACK-ABI:RECORD-LR LDR,  3 10 4 SUBI,
    own LBL, ;
 
-\ x3 = the interrupted pc, x4 = the live region's base, whose records the
+\ x3 = the interrupted pc, x4 = the dictionary's base, whose records the
 \ saved x27 counts in x6: FAULT-IN,'s registers, once Habu code faulted.
 : C-CRASH-OWNER>R3 ( -- )
    C-CRASH-PC>R9  3 9 0 ADDI,
-   C-CRASH-REGION>R10  4 10 0 ADDI,
+   C-CRASH-DICT>R10  4 10 0 ADDI,
    HB-TARGET-LINUX? IF 6 21 LINUX-MCTX-X0-OFF NDICT 8 * + LDR, exit THEN
    6 21 SS-OFF NDICT 8 * + LDR, ;
 
@@ -695,12 +696,12 @@ variable CRS-BOUNDS
    off LBL,
    SP SP SIGSTK-FRAME ADDI, ;
 
-\ Case 2, from the ucontext, the saved registers and DBASE-CELL, reading through
-\ none of the registers but lr, whose bounds C-CRASH-MARK>R9 checks: falls
-\ through when Habu code faulted and branches to the label when other code
-\ did. The signal handlers are the band [LCRASHH, LHANDLERS-END): the trap
-\ handler runs off the signal stack with x20 = DATA. Leaves x24 = the saved
-\ x20, DATA.
+\ Case 2, from the ucontext, the saved registers, START-CELL and END-CELL,
+\ reading through none of the registers but lr, whose bounds C-CRASH-MARK>R9
+\ checks: falls through when Habu code faulted and branches to the label when
+\ other code did. The signal handlers are the band [LCRASHH, LHANDLERS-END): the
+\ trap handler runs off the signal stack with x20 = DATA. Leaves x24 = the
+\ saved x20, DATA.
 : C-CRASH-HABU-PC ( label -- )
    LBL LBL LBL LBL {: other:label text:label region:label habu:label run:label :}
    C-CRASH-ONSTACK>R9  9 other CBNZ,
@@ -834,13 +835,13 @@ variable CRS-BOUNDS
    HB-TARGET-LINUX? 0= IF 1 26 0 ADDI, THEN
    C-CRASH-RESUME ;
 
-\ A SIGILL whose pc is a zero word in [DBASE, CODE:END - 4], every word of
+\ A SIGILL whose pc is a zero word in [CODE:START, CODE:END - 4], every word of
 \ which is mapped, as C-CRASH-PC-WORD reads them: x25 = the pc, a fetch's
 \ fault address, and on to the fetch's cases; any other SIGILL takes CRS-SKIP
 \ and dumps.
 : C-CRASH-ZERO-FETCH ( -- )
    C-CRASH-PC>R9
-   C-CRASH-REGION>R10  10 CRS-SKIP LABEL@ CBZ,
+   C-CRASH-START>R10  10 CRS-SKIP LABEL@ CBZ,
    9 10 CMP,  C-CC CRS-SKIP LABEL@ BCOND,
    10 DATA-VA END-CELL + LIT64,  10 10 0 LDR,  10 10 4 SUBI,
    9 10 CMP,  C-HI CRS-SKIP LABEL@ BCOND,

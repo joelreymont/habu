@@ -559,8 +559,8 @@ ARCHES TYPED-BUFFER KEEPS-ADDR bool
 \ The running task's data base, `data-base`'s value.
 : EMIT-BASE ( vreg -- ) dup WRITES  CUR @ EMIT-BASE-XT @ execute ;
 
-\ The code region's base, `dbase@`'s value. EMIT-DBASE?: the emitter has one;
-\ Wasm has no code region.
+\ The first record's address, `dbase@`'s value. EMIT-DBASE?: the emitter has one;
+\ Wasm has no records.
 : EMIT-DBASE ( vreg -- ) dup WRITES  CUR @ EMIT-DBASE-XT @ FILLED execute ;
 : EMIT-DBASE? ( -- bool ) CUR @ EMIT-DBASE-XT @ CALLABLE>N 0<> ;
 

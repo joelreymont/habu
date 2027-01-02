@@ -438,9 +438,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the twin builds compile 1, 1, 0 and 0 files" LABEL
    STATE-W STATE-W-U @ >str s\" twins: compiled 1 1 0 0\n" STR:CONTAINS? TTRUE
    s" the build after the body's caught text that left a record is rejected E-FAILED" LABEL
-   STATE-W STATE-W-U @ >str s\" none: compiled -9690\n" STR:CONTAINS? TTRUE
-   s" the full builds compile 3 and 0 files, then are rejected twice with 90 and the record a cold build prints" LABEL
-   STATE-W STATE-W-U @ >str s\" full: compiled 3 0 90 90 cold 90 same record -1\n" STR:CONTAINS? TTRUE ;
+   STATE-W STATE-W-U @ >str s\" none: compiled -9690\n" STR:CONTAINS? TTRUE ;
 
 \ A's map lists RUN as a word main.f loaded; a map lists only the code its
 \ program holds.

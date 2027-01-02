@@ -21,16 +21,16 @@ HB-TARGET-WINDOWS? [if]
 package X64BOOT
 using X64ASM
 using X64CODE
+EXPORT BOOT:DICT-AT
 EXPORT CODE:START-CELL
 EXPORT CODE:END-CELL
 
 2 constant STDERR
 
-\ The four failures the boot names, one label each per image.
+\ The three failures the boot names, one label each per image.
 variable STACK-BAD
 variable REGION-BAD
 variable DATA-BAD
-variable OCC-BAD
 variable TEXT0                       \ the stream's byte 0, which OPEN, binds
 
 : RBASE-REG ( -- r64 ) ENGINE-GPR:X64-RBASE >R64 ;
@@ -67,36 +67,17 @@ variable TEXT0                       \ the stream's byte 0, which OPEN, binds
    ENGINE-GPR:X64-NDICT >R64 ZERO-REG,
    DELTA-REG ZERO-REG, ;
 
-\ An engine's DBASE-CELL and code bounds, stored after DATA-INIT,: r15, the
-\ code's start, lies DICT-SIZE past DBASE, as CODE-REGION, left it. Clobbers rax.
+\ An engine's DBASE-CELL and code bounds, stored after DATA-INIT,: r15 is the
+\ region's base, as CODE-REGION, left it. Clobbers rax.
 : REGION-DBASE, ( -- )
    ENGINE-GPR:X64-CP >R64 {: cp:r64 :}
-   RAX cp DICT-SIZE negate MEM-OFF ASM-SINK ENC-LEA
+   RAX FIXED-LAYOUT:DATA-VA FIXED-LAYOUT:DATA-SIZE DICT-AT + IMM64,
    RAX DBASE-CELL CELL!
    cp START-CELL CELL!
-   RAX cp REGION DICT-SIZE - MEM-OFF ASM-SINK ENC-LEA
+   RAX cp REGION MEM-OFF ASM-SINK ENC-LEA
    RAX END-CELL CELL! ;
 
 : ALIAS-DELTA, ( -- ) DELTA-REG REGION-ALIAS:DELTA-CELL CELL! ;
-
-\ An engine's definition occurrence allocation (layout.f DEF-OCC) at rax, which
-\ no stripped program reads: a fresh allocation whatever DATA the image carried,
-\ whose pointer DATA-INIT's caller could not have restored. The records already
-\ counted, [0,NDICT), take the first numbers in order, as ARM64's EM-DEF-OCC
-\ LINIT issues them: slot i+1 holds i+1, and the first cell, the last number
-\ issued, holds NDICT. Without them a linked record has no selectable
-\ occurrence. Clobbers rcx.
-: OCC-FILL, ( -- )
-   X64CODE:LBL X64CODE:LBL {: issue:label issued:label :}
-   RAX DEF-OCC:PTR-CELL CELL!
-   RCX ZERO-REG,
-   issue X64CODE:LBL,
-      RCX ENGINE-GPR:X64-NDICT >R64 ASM-SINK ENC-CMP-RR  C-AE issued JCC,
-      RCX ASM-SINK ENC-INC
-      RCX RAX RCX CELL 0 MEM-IDX ASM-SINK ENC-MOV-MR
-      issue JMP,
-   issued X64CODE:LBL,
-   RCX RAX MEM-AT ASM-SINK ENC-MOV-MR ;
 
 \ Bind a failure at the label: one write of its line, newline included, to fd 2,
 \ then exit with the status. The line is readable before any region exists.

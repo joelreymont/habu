@@ -1451,7 +1451,7 @@ $4000 constant POSIX-SPAWN-CLOEXEC-DEFAULT
 
 : BCPFETCH ( -- ) 9 CP 0 ADDI,  A G-PUSH ;     \ ( -- addr ) live CP (snapshot writer)
 : BNDICTFETCH ( -- ) 9 NDICT 0 ADDI,  A G-PUSH ;  \ ( -- n ) live dict count
-: BDBASEFETCH ( -- ) 9 DBASE 0 ADDI,  A G-PUSH ;  \ ( -- addr ) region base
+: BDBASEFETCH ( -- ) 9 DBASE 0 ADDI,  A G-PUSH ;  \ ( -- addr ) the records' base
 : BDATAFETCH ( -- ) 9 XREG-RBASE 0 ADDI,  A G-PUSH ;   \ ( -- addr ) live DATA base
 : BNULLPTR ( -- ) 31 G-PUSH ;   \ ( -- 0 ) the null: register 31 as a store source is xzr
 : BCHECKFETCH ( -- ) 9 XREG-RBASE HOOK-CELL LDR,  A G-PUSH ;  \ ( -- xt ) live checker hook — getter for set-check ([x20/XREG-RBASE + HOOK-CELL])
@@ -1494,6 +1494,8 @@ variable LDIE
 ;package
 
 package ENGINE-EMIT
+EXPORT BOOT:DICT-RECORDS
+EXPORT BOOT:OCC-AT
 \ cp! and ndict! lower CP and NDICT. A caller lowers only with no task live and
 \ retires instead while one is, except a token's CP rewind in a pending body.
 : BCPSET ( -- )
@@ -1525,7 +1527,7 @@ private
    s" E-TASK-COMPILE" s" ndict-append" B-TASK-GUARD  A G-POP
    LBL LBL LBL {: owner:label bad:label done:label :}
    A NDICT CMP,  C-NE bad BCOND,
-   14 DICT-CAP LIT64,  A 14 CMP,  C-CS bad BCOND,
+   14 DICT-RECORDS LIT64,  A 14 CMP,  C-CS bad BCOND,
    14 XREG-RBASE NCOMP-DISPATCH:COMP-LATCH-CELL LDR,  14 bad CBZ,
    C DREC MOVZ,  B A C MUL,  B DBASE B ADD,
    14 XREG-RBASE PEND-CELL LDR,  14 bad CBZ,
@@ -1537,7 +1539,7 @@ private
    LHIDXADD LABEL@ BL,
    done B,
    bad LBL,  CALLER-LR,
-   s" E-SEAL-VIOLATION habu: ndict-append index not NDICT and the pending native record, or at or past DICT-CAP:"
+   s" E-SEAL-VIOLATION habu: ndict-append index not NDICT and the pending native record, or no record room:"
    EXIT-STATUS:SEAL-VIOLATION A DIE-LINE-VALUE,
    done LBL, ;
 
@@ -2912,29 +2914,22 @@ public
       LBL LBL {: span:label out:label :}
       SP SP 32 SUBI,                    \ [0] the copy's RX view, [8] its RW view, [16] code end,
                                         \ [24] the region's length
-      \ Delta 0 = no alias (a stripped image): the startup maps one anywhere but DBASE.
+      \ Delta 0 = no alias (a stripped image): the startup maps one anywhere but the region.
       9 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  9 plain CBZ,
-      \ The region's length: the code area's end, main's cell read at DATA-VA,
-      \ - DBASE.
-      11 DATA-VA LIT64,  11 11 END-CELL LDR,  11 11 DBASE SUB,  11 SP 24 STR,
+      \ The region's length: the code area's end less its start, main's cells
+      \ read at DATA-VA.
+      11 DATA-VA LIT64,  12 11 START-CELL LDR,  11 11 END-CELL LDR,  11 11 12 SUB,  11 SP 24 STR,
       \ Both views are the parent's live pages, so the child's region is a fresh
       \ shared copy, filled before the clone and unmapped by the parent after it.
       0 0 MOVZ,  3 MAP-ANON-SHARED LIT64,  failed REGION-PAIR
-      9 SP 0 STR,  10 SP 8 STR,  12 10 DBASE SUB,           \ x12 = RW view - DBASE
+      9 SP 0 STR,  10 SP 8 STR,
       \ The used extent, every region byte a Habu word in the child can reach:
-      \ the records below the larger of NDICT + 1 (DEF-OPEN keeps the open
-      \ definition's record at NDICT) and the high-water (the records a
-      \ lowering retired), within DICT-CAP; then the control-flow stack
-      \ and the code up to the larger of CP and the end of every record's span
+      \ the code up to the larger of CP and the end of every record's span
       \ below the high-water (after a rollback a retired record's code sits above
       \ CP). CP and NDICT are this thread's registers; a task's are the snapshot
       \ ACTIVATE took as it went live, and main may have published records and
       \ code past that snapshot since. The high-water is main's
       \ cell, read at DATA-VA: a task region does not hold it.
-      2 DATA-VA LIT64,  2 2 NDICT-HW-CELL LDR,  3 NDICT 1 ADDI,  2 3 CMP,  2 2 3 C-HI CSEL,
-      3 DICT-CAP LIT64,  2 3 CMP,  2 2 3 C-LS CSEL,
-      3 DREC MOVZ,  2 2 3 MUL,  2 DBASE 2 ADD,  1 DBASE 0 ADDI,
-      ALIAS-COPY,
       9 CP 0 ADDI,
       2 DATA-VA LIT64,  2 2 NDICT-HW-CELL LDR,  2 NDICT CMP,  2 2 NDICT C-HI CSEL,
       10 0 MOVZ,
@@ -2950,19 +2945,20 @@ public
          10 10 1 ADDI,  scan B,
       scanned LBL,
       9 9 7 ADDI,  9 9 3 LSRI,  9 9 3 LSLI,  9 SP 16 STR,
-      1 CFSTK-OFF LIT64,  1 DBASE 1 ADD,  2 9 0 ADDI,
+      1 DATA-VA LIT64,  1 1 START-CELL LDR,  2 9 0 ADDI,
+      10 SP 8 LDR,  12 10 1 SUB,        \ x12 = the RW view - the region's base
       ALIAS-COPY,
       0 17 MOVZ,  1 0 MOVZ,  2 0 MOVZ,  3 0 MOVZ,  4 0 MOVZ,
       NR-FORK SYS,
       C-CS unmap BCOND,  0 parent CBNZ,
-      \ The child moves the copy's RW view to DBASE + delta, so no delta cell
-      \ changes, and its RX view over the inherited one.
-      12 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,
+      \ The child moves the copy's RW view to the region's base + delta, so no
+      \ delta cell changes, and its RX view over the inherited one.
+      12 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  9 DATA-VA LIT64,  9 9 START-CELL LDR,
       0 SP 8 LDR,  1 SP 24 LDR,  2 SP 24 LDR,  3 MREMAP-MOVE-FIXED MOVZ,
-      4 DBASE 12 ADD,  NR-MREMAP SYS,  C-CS dead BCOND,
+      4 9 12 ADD,  NR-MREMAP SYS,  C-CS dead BCOND,
       0 SP 0 LDR,  1 SP 24 LDR,  2 SP 24 LDR,  3 MREMAP-MOVE-FIXED MOVZ,
-      4 DBASE 0 ADDI,  NR-MREMAP SYS,  C-CS dead BCOND,
-      9 DATA-VA LIT64,  9 9 START-CELL LDR,  11 SP 16 LDR,  LFLUSHTO LABEL@ BL,
+      4 9 0 ADDI,  NR-MREMAP SYS,  C-CS dead BCOND,
+      11 SP 16 LDR,  LFLUSHTO LABEL@ BL,
       0 0 MOVZ,  done B,
       dead LBL,
          S\" hb: fork: cannot map the child's own region\n" ERR-TEXT,
@@ -2991,16 +2987,15 @@ public
       0 0 32 LSLI,  0 0 32 ASRI,        \ signed pid_t -> Habu cell
       0 done CBNZ,
       \ The child: its RX view and alias are private copies, so it replaces the
-      \ alias, at the parent's address DBASE + delta, by an alias of its RX copy
+      \ alias, at the parent's address, by an alias of its RX copy
       \ and makes it RW. The delta is the parent's, so every region's inherited
       \ delta cell stays true and none is rewritten.
       1 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  1 done CBZ,   \ delta 0: no alias to re-establish (a stripped image)
-      1 1 DBASE ADD,
-      \ x11 = the region's length: the code area's end, main's cell read at
-      \ DATA-VA, - DBASE; REGION-REMAP keeps it for the mprotect.
-      11 DATA-VA LIT64,  11 11 END-CELL LDR,  11 11 DBASE SUB,
-      0 DBASE 0 ADDI,  16 XREG-RBASE RBASE-CELL LDR,  true dead REGION-REMAP
-      0 0 DBASE ADD,  1 11 0 ADDI,  2 3 MOVZ,  NR-MPROTECT SYS,
+      \ x11 = the region's length: the code area's end less its start, main's
+      \ cells read at DATA-VA; REGION-REMAP keeps it for the mprotect.
+      11 DATA-VA LIT64,  0 11 START-CELL LDR,  11 11 END-CELL LDR,  11 11 0 SUB,
+      1 1 0 ADD,  16 XREG-RBASE RBASE-CELL LDR,  true dead REGION-REMAP
+      1 DATA-VA LIT64,  1 1 START-CELL LDR,  0 0 1 ADD,  1 11 0 ADDI,  2 3 MOVZ,  NR-MPROTECT SYS,
       C-CS dead BCOND,
       0 0 MOVZ,  done B,
       dead LBL,
@@ -3190,9 +3185,8 @@ public
    15 0 MOVZ,  15 14 8 STR,
    pending LBL,
    14 DREC MOVZ,  9 9 14 MUL,  9 DBASE 9 ADD,   \ x9 = &record[idx]
-   15 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  15 9 15 ADD,   \ x15 = the record through the alias
-   10 15 8 STR,
-   11 15 STLR,
+   10 9 8 STR,
+   11 9 STLR,
    9 SP 8 LDR,  9 NDICT CMP,  C-EQ done BCOND,
    EM-DEF-OCC:LISSUE LABEL@ BL,
    done LBL,
@@ -3989,12 +3983,10 @@ private
 package ENGINE-EMIT
 \ wide-mark ( -- ): set DNAME-WIDE on the newest record: its effect carries a
 \ wider-than-cell layout value, so interpret-mode execute and tick reject it.
-\ It stores through the region's RW alias: the record's own address is
-\ read-only. The checker calls it at signature-record time.
+\ The checker calls it at signature-record time.
 : BWIDEMARK ( -- )
    9 NDICT 0 ADDI,  9 9 1 SUBI,  10 DREC MOVZ,  9 9 10 MUL,  9 DBASE 9 ADD,   \ x9 = &record[NDICT-1]
-   12 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  12 9 12 ADD,   \ x12 = the record through the alias
-   10 12 16 LDR,  10 10 DNAME-WIDE ORRI,  10 12 16 STR, ;
+   10 9 16 LDR,  10 10 DNAME-WIDE ORRI,  10 9 16 STR, ;
 
 \ record-facts! ( n n -- ) offset, index: stores the facts offset in bytes 32-39
 \ of a record. Its callers run on the main thread and pass an index from the
@@ -4002,8 +3994,7 @@ package ENGINE-EMIT
 : BRECFACTS ( -- )
    A G-POP  B G-POP                              \ x9 = record index, x10 = offset
    C DREC MOVZ,  A A C MUL,  A DBASE A ADD,      \ x9 = &record[n]
-   12 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  12 A 12 ADD,   \ x12 = the record through the alias
-   B 12 32 STR, ;
+   B A 32 STR, ;
 
 \ Lays the constants in a 256-byte frame on sp by immediates, two to a cell, not
 \ in the code: the AOT linker decodes a copied body's every word (ERR-TEXT,).
@@ -5011,16 +5002,16 @@ private
          EXIT-STATUS:SYSTEM 3 DIE-LINE-VALUE,
    end A64ICODE:LBL,  A64ICODE:DATA-AFTER, ;
 
-\ A dictionary slot's occurrence is owned by one anonymous mapping. The first
-\ cell is the last issued number; the remaining DICT-CAP cells are indexed by
-\ slot. None of these cells are in the rewindable DATA heap or captured image.
+\ A dictionary slot's occurrence number is a cell of the dictionary's range,
+\ past the records (BOOT:OCC-AT). The first cell is the last issued number; the
+\ rest are indexed by slot. None is in the rewindable DATA heap or an image.
 \ The last issued number rises by one per issue: 64 bits never run out.
 : EMIT-DEF-OCC ( -- )
    LBL LBL LBL LBL LBL LBL
    {: lower:label raise:label loop:label raised:label
       done:label clear-loop:label :}
-   LBL LBL LBL
-   {: init-bad:label append-done:label end:label :}
+   LBL LBL
+   {: append-done:label end:label :}
    s" (DEF-OCC-ISSUE)" EM-DEF-OCC:LISSUE LABEL@ LABEL>N EM-DEF-OCC:LCOUNT LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    s" (DEF-OCC-COUNT)" EM-DEF-OCC:LCOUNT LABEL@ LABEL>N EM-DEF-OCC:LAPPEND LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    s" (DEF-OCC-APPEND)" EM-DEF-OCC:LAPPEND LABEL@ LABEL>N EM-DEF-OCC:LINIT LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
@@ -5089,17 +5080,10 @@ private
    \ Fresh process installation. Seed records already occupy [0,NDICT).
    EM-DEF-OCC:LINIT LABEL@ LBL,
       RECORD-OPEN,  SP SP 32 SUBI,  13 SP 0 STR,  14 SP 8 STR,  15 SP 16 STR,
-      0 0 MOVZ,  1 DEF-OCC:STATE-BYTES LIT64,  2 3 MOVZ,
-      3 MAP-ANON-PRIVATE LIT64,  4 0 MOVN,  5 0 MOVZ,
-      NR-MMAP SYS,  C-CS init-bad BCOND,
-      0 XREG-RBASE DEF-OCC:PTR-CELL STR,
+      9 DATA-VA DATA-SIZE OCC-AT + LIT64,  9 XREG-RBASE DEF-OCC:PTR-CELL STR,
       9 NDICT 0 ADDI,  NDICT 0 MOVZ,  EM-DEF-OCC:LCOUNT LABEL@ BL,
       13 SP 0 LDR,  14 SP 8 LDR,  15 SP 16 LDR,
       SP SP 32 ADDI,  RECORD-CLOSE,  RET,
-   init-bad LBL,
-      3 DEF-OCC:STATE-BYTES LIT64,
-      s" hb: mapping the definition occurrence table failed; raise the address-space limit (ulimit -v) above its size in bytes:"
-      EXIT-STATUS:SYSTEM 3 CRASH:DIE-LINE-VALUE,
    end A64ICODE:LBL,  A64ICODE:DATA-AFTER, ;
 
 \ x9 names the four-byte patch (zero for an effect-only change); x10 names the

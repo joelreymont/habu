@@ -88,7 +88,7 @@ variable KERNEL-END
 \ which its stored region starts past a page boundary; 0 in any other image.
 variable SLIDE
 
-\ The record list's offsets from the dictionary band, ascending as the records
+\ The record list's offsets from the dictionary's base, ascending as the records
 \ are laid; the code offset of each build record's out-of-line name.
 DYNAMIC-BUFFER RLISTED n
 variable RLISTED-N
@@ -182,7 +182,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 
 \ Header cells valued as the target's boot leaves them, at the kernel object's
 \ offsets, and the cells it presets. Main's task-variable area ends at the
-\ DATA ceiling; the dictionary's ceiling is the area's start.
+\ DATA ceiling; DP's ceiling is the area's start.
 : HEADER-CELLS ( -- )
    NATIVE:DATA-VA {: va:n :}
    s" DATA-START" NATIVE:SYM {: start:n :}

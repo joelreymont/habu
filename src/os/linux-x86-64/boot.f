@@ -1,8 +1,7 @@
 \ boot.f - the linux-x86-64 seam's boot words, package X64BOOT: the boot's
-\ mappings (VM stacks, the code region and its alias, the DATA window, the
-\ occurrence table), the DATA fill from the ELF carrier, the text size and
-\ argument vector reads, and the signal machinery: the signal stack, the
-\ crash handler's install, the breakpoint handler, the signal stub and the
+\ mappings (VM stacks, the code region and its alias, the DATA window), the DATA
+\ fill from the ELF carrier, the text size and argument vector reads, and the
+\ signal machinery: the signal stack, the crash handler's install, the breakpoint handler, the signal stub and the
 \ profiler's sample entry. The signal and crash words are the x86-64 side of
 \ src/habu/crash.f. The Windows seam gives the same words its own forms.
 HB-TARGET-LINUX? HB-TARGET-X86-64? and ?TARGET
@@ -86,9 +85,8 @@ private
    C-NE bad JCC,
    dst RDI ASM-SINK ENC-MOV-RR ;
 
-\ DBASE = the region, shared anonymous RX at image base + REGION-OFF; r15 =
-\ DBASE + DICT-SIZE, past its records; r12 = its RW alias (mremap of old size
-\ 0) - DBASE; r14 = 0.
+\ r15 = the region, shared anonymous RX at image base + REGION-OFF; r12 = its RW
+\ alias (mremap of old size 0) - r15; r14 = 0.
 : CODE-REGION, ( -- )
    ENGINE-GPR:X64-CP >R64 {: cp:r64 :}
    cp RBASE-REG REGION-OFF FIXED-LAYOUT:CODE-OFF - MEM-OFF ASM-SINK ENC-LEA
@@ -96,17 +94,14 @@ private
    MAP-ANON-SHARED-FIXED REGION-BAD @ >LABEL REGION-PAIR,
    DELTA-REG RDI ASM-SINK ENC-MOV-RR
    DELTA-REG cp ASM-SINK ENC-SUB-RR
-   cp cp DICT-SIZE MEM-OFF ASM-SINK ENC-LEA
    ENGINE-GPR:X64-NDICT >R64 ZERO-REG, ;
 
-\ The failure lines of MAP-STACK,, DATA-REGION,, OCC-INIT, and CODE-REGION,,
-\ each followed by the size the mapping asked for.
+\ The failure lines of MAP-STACK,, DATA-REGION, and CODE-REGION,, each followed
+\ by the size the mapping asked for.
 : STACK-BAD$ ( -- str )
    s" hb: mapping a guarded VM stack failed; raise the address-space limit (ulimit -v) above its size in bytes:" ;
 : DATA-BAD$ ( -- str )
    s" hb: mapping the fixed data region failed; raise the address-space limit (ulimit -v) above its size in bytes:" ;
-: OCC-BAD$ ( -- str )
-   s" hb: mapping the definition occurrence table failed; raise the address-space limit (ulimit -v) above its size in bytes:" ;
 : REGION-BAD$ ( -- str )
    s" hb: mapping the code region failed; raise the address-space limit (ulimit -v) above its size in bytes:" ;
 
@@ -152,11 +147,8 @@ private
    RCX RSP CELL MEM-OFF ASM-SINK ENC-LEA  RCX ARGV-CELL CELL!
    RCX RCX RAX CELL CELL MEM-IDX ASM-SINK ENC-LEA  RCX ENVP-CELL CELL! ;
 
-: OCC-INIT, ( -- )
-   RDI ZERO-REG,
-   DEF-OCC:STATE-BYTES PROT-RW MAP-ANON-PRIVATE MMAP,
-   C-B OCC-BAD @ >LABEL JCC,
-   OCC-FILL, ;
+\ Linux backs DATA's pages as they are touched: nothing to commit.
+: DATA-COMMIT, ( -- ) ;
 
 \ The cell runs the table's last record [from][to] names are stored before any
 \ page run moves, since a move takes their pages; the syscall keeps rdi, rsi, r9.

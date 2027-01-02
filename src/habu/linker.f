@@ -4151,9 +4151,8 @@ variable PRIOR-STORES-SIZE
    true ;
 
 \ After INPUT!: true when part FILE-PART's object can stand for its compile: stamped (an UNLINKABLE part's INPUT-STAMP
-\ is 0 0 -1), whole and checked, its data laid from FILE-DP ending below FIXED-LAYOUT:DATA-LOW, its records fitting
-\ the dictionary, in the current root, its reads, roots and request answering as they did. A part whose records do not
-\ fit compiles, so a full dictionary is rejected at its source token.
+\ is 0 0 -1), whole and checked, its data laid from FILE-DP ending below FIXED-LAYOUT:DATA-LOW, in the current root,
+\ its reads, roots and request answering as they did.
 : PART-FRESH? ( -- bool )
    STAMPED? 0= if false exit then
    HITS-CLEAR                          \ the check replays NAMES into HITS
@@ -4163,7 +4162,6 @@ variable PRIOR-STORES-SIZE
    PIECE-CK
    GOOD? 0= if false exit then
    FILE-DP @ DATA-AT @ OBJ@ + DATA-N - FIXED-LAYOUT:DATA-LOW >= if false exit then
-   ndict@ RECS-N @ + DICT-CAP > if false exit then
    0 INPUT-AT FIELD$ ENTRY-HOLDS? 0= if false exit then
    2 INPUT-AT FIELD$ READS-HOLD? 0= if false exit then
    ACTS-WALK
@@ -4303,10 +4301,8 @@ variable LINK-OWNER                  \ the record that emission makes, -1 for no
    0 ;
 
 
-\ Record idx's flags cell, through the alias as habu2.f C-IMMEDIATE writes it.
-: REC-FLAGS ( n -- ^n )
-   XREF-REC BYTE-VIEW XREF-FLAGS-SLOT cells +
-   REGION-ALIAS:DELTA-CELL HOST@ + CELL-VIEW ;
+\ Record idx's flags cell.
+: REC-FLAGS ( n -- ^n ) XREF-REC XREF-FLAGS-SLOT cells + ;
 
 
 \ The saved flags into record idx's cell, which keeps its own name length and EXT:

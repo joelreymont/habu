@@ -10,11 +10,10 @@ require src/habu/code.f
 \ pair at engine build time, naming both, when an engine builder
 \ (src/habu/habu1.f, src/habu/kernel-x64.f) loads this file.
 \
-\ The map holds every claim with a declared extent, the profiler band among
-\ them: the top PROF-CNT-BYTES of DATA, as src/habu/prof-abi.f PROF-BAND-AT
-\ places it for the global DATA-SIZE. On a macOS host that is not an x86-64
-\ build's FIXED-LAYOUT:DATA-SIZE, so kernel-x64.f places the band again through
-\ BAND-ASSERT.
+\ The map holds every claim with a declared extent, the dictionary among them:
+\ the top BOOT:DICT-BYTES of DATA, the profiler's band included, placed for the
+\ global DATA-SIZE. On a macOS host that is not an x86-64 build's
+\ FIXED-LAYOUT:DATA-SIZE, so kernel-x64.f places it again through DICT-ASSERT.
 \
 \ Deliberate aliases are one claim: VVAL-STACK of VSMAX cells, inside which
 \ DEF-TKA-CELL and DEF-TKL-CELL live at $250/$258 because they are live only while the virtual stack is empty (the
@@ -22,6 +21,8 @@ require src/habu/code.f
 \ purpose.
 package DATA-CLAIMS
 private
+EXPORT BOOT:DICT-AT
+EXPORT BOOT:DICT-BYTES
 EXPORT CODE:START-CELL
 EXPORT CODE:END-CELL
 EXPORT REASON-ABI:HOLDS-CELL
@@ -237,8 +238,8 @@ create TAB
    CLAUSE-CELL                        1 cells                 CLAIM CLAUSE-CELL
    PKG-OUTSIDE-CELL                   1 cells                 CLAIM PKG-OUTSIDE-CELL
    SECTION-CELL                       1 cells                 CLAIM SECTION-CELL
-   \ The profiler band stays the last claim, where BAND-ASSERT places it again.
-   0 DATA-SIZE PROF-ABI:PROF-BAND-AT  PROF-CNT-BYTES          CLAIM PROF-BAND
+   \ The dictionary stays the last claim, where DICT-ASSERT places it again.
+   DATA-SIZE DICT-AT                  DICT-BYTES              CLAIM DICTIONARY
    0 ,  0 ,  0 ,
 
 : CLAIM-OFF ( n -- n )
@@ -294,25 +295,23 @@ public
       NEXT-CLAIM
    repeat drop ;
 
-LAST-CLAIM constant PROF-CLAIM
+LAST-CLAIM constant DICT-CLAIM
 
-\ The last claim is the band PROF-BAND-AT placed for the global DATA-SIZE; a
-\ claim added after it would be the one BAND-ASSERT moves instead.
-: PROF-CLAIM-ASSERT ( -- )
-   PROF-CLAIM CLAIM-OFF 0 DATA-SIZE PROF-ABI:PROF-BAND-AT <> if
+\ A claim added after the dictionary would be the one DICT-ASSERT moves instead.
+: DICT-CLAIM-ASSERT ( -- )
+   DICT-CLAIM CLAIM-OFF DATA-SIZE DICT-AT <> if
       s" E-DATA-CLAIM" REJECTION:OPEN
-      s" the last claim is not `PROF-BAND`" REJECTION:EMIT-STR
-      PROF-CLAIM EXTENT
-      REJECTION:HELP  s" keep `PROF-BAND` the last claim" REJECTION:EMIT-STR
+      s" the last claim is not `DICTIONARY`" REJECTION:EMIT-STR
+      DICT-CLAIM EXTENT
+      REJECTION:HELP  s" keep `DICTIONARY` the last claim" REJECTION:EMIT-STR
       EXIT-STATUS:REJECTED REJECTION:STOP
    then ;
-PROF-CLAIM-ASSERT
+DICT-CLAIM-ASSERT
 
-\ Place the profiler band for a target whose DATA is n bytes and check the
-\ table again, for a build whose target's DATA-SIZE is not the global one.
-: BAND-ASSERT ( n -- )
-   {: size :}
-   0 size PROF-ABI:PROF-BAND-AT  TAB PROF-CLAIM + !
+\ Place the dictionary for a target whose DATA is n bytes and check the table
+\ again, for a build whose target's DATA-SIZE is not the global one.
+: DICT-ASSERT ( n -- )
+   DICT-AT  TAB DICT-CLAIM + !
    CLAIMS-ASSERT ;
 
 CLAIMS-ASSERT

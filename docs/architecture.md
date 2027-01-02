@@ -66,8 +66,10 @@ program.
 
 ### Dictionary space
 
-A word's header and its data are laid down at `HERE` as it is defined, and
-`ALLOT` grows the space. Headers and data interleave, as in Forth.
+A word's data is laid down at `HERE` as it is defined, and `ALLOT` grows the
+space. The words' records fill a range of their own that ends the space,
+growing up from its start; an occurrence number and a profiler counter for each
+record come after them. Records are writable memory: only code is protected.
 
 ### Code space
 

@@ -1,6 +1,6 @@
 \ A failed REPL line rolls back at the tty line boundary, not through
 \ evaluate-closed's separate recovery: it empties the stack and leaves the
-\ dictionary unwritable. A 64 KiB line runs whole and is recalled.
+\ code region unwritable. A 64 KiB line runs whole and is recalled.
 require src/lib/test/assert.f
 require src/lib/heap.f
 require src/lib/vector.f
@@ -65,8 +65,8 @@ TYPED-VARIABLE LONG ^VEC:vector<u8>
    BUF-CLEAR s" : DROPPED ( -- n n ) 1 2 ; : UNDER ( -- ) SINK ;" SEND-LINE
    s" error[E-UNDERFLOW]" s" `SINK`" WAIT-AFTER TTRUE
    s" `SINK`" PROMPT-AFTER
-   s" a failed definition's recovery leaves the dictionary unwritable" T-LABEL
-   BUF-CLEAR s" TRUSTED: RLR-POKE ( -- ) 0 dbase@ ! ; RLR-POKE" SEND-LINE
+   s" a failed definition's recovery leaves the code region unwritable" T-LABEL
+   BUF-CLEAR s" TRUSTED: RLR-POKE ( -- ) 0 CODE:START ! ; RLR-POKE" SEND-LINE
    s" error[E-MEMORY-FAULT]" s" = address:" WAIT-AFTER TTRUE
    s" = address:" PROMPT-AFTER
    s" : DROPPED ( -- n ) 7 ;" STEP

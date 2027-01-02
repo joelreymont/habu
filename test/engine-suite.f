@@ -2064,11 +2064,12 @@ CODE:END rbase - BL-REACH < TTRUE                    \ whole area within BL's +/
 variable ES-IN-DATA                                  \ DATA sits at the target's fixed address
 ES-IN-DATA NULL-PTR - ES-DATA-VA >= TTRUE
 ES-IN-DATA NULL-PTR - ES-DATA-VA DATA-SIZE + < TTRUE
-cp@ dbase@ - 0 > TTRUE
+dbase@ ES-DATA-VA >= TTRUE                           \ and the records in DATA
+dbase@ ndict@ DREC * + ES-DATA-VA DATA-SIZE + < TTRUE
 ndict@ 0 > TTRUE
 s" the boot stores the code area's bounds, CP between them" T-LABEL
-CODE:START dbase@ DICT-SIZE + T=
-CODE:END dbase@ REGION + T=
+CODE:START PROT-PAGE-MAX 1 - and 0= TTRUE
+CODE:END CODE:START REGION + T=
 CODE:START CODE:END < TTRUE
 cp@ CODE:START >= TTRUE
 cp@ CODE:END < TTRUE

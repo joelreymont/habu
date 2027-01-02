@@ -4,35 +4,7 @@ package TYPE-DECL
 private
 package DECLARATION-TRANSACTION
 
-\ s is qualified: DICTIONARY-RECORDS asks NAMESPACED? first.
-: NAMESPACE-EXISTS? ( str -- bool ) {: s:str :}
-   s XREF-QUAL-INDEX {: split:n :}
-   s STR:DATA split >str HEAD-RECORD MATCH nullable
-      none OF false ENDOF
-      some OF drop true ENDOF
-   ;MATCH ;
-
-\ A generated declaration is qualified exactly when it reserves a constructor
-\ namespace; a private family's bare words (TF-CTOR-PRIV$) allocate no wordlist.
-: NAMESPACED? ( str -- bool )
-   XREF-QUAL-INDEX 0 >= ;
-
-\ words, the count a declaration generates, is at least 1.
-: DICTIONARY-RECORDS ( str n -- n ) {: s:str words:n :}
-   s NAMESPACED? 0= IF words EXIT THEN
-   s NAMESPACE-EXISTS? IF words EXIT THEN
-   words 1 + ;
-
-: PLAN-PREFLIGHT ( str n -- ) {: s:str words:n :}
-   s  s words DICTIONARY-RECORDS
-   GENERATED-DECL-DICTIONARY:PREFLIGHT ;
-
-EXPORT TYPE-DECL:TDECL-CAPACITY-PREFLIGHT-XT
 EXPORT TYPE-DECL:TDECL-TXN-XT
-
-: INSTALL ( -- )
-   [: PLAN-PREFLIGHT ;] is TDECL-CAPACITY-PREFLIGHT-XT ;
-INSTALL
 
 : SAVEPOINTS ( -- )
    CHECKER-DECL-FRAME:PART-SNAPSHOT
@@ -102,4 +74,3 @@ undefine CHECKER-DECL-FRAME:PART-ROLLBACK
 undefine CHECKER-DECL-FRAME:PART-RELEASE
 undefine GENERATED-DECL-DICTIONARY:SNAPSHOT
 undefine GENERATED-DECL-DICTIONARY:ROLLBACK
-undefine GENERATED-DECL-DICTIONARY:PREFLIGHT

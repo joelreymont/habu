@@ -5,10 +5,10 @@
 \ table names; on macOS it stores the table's cell runs. It adds the load
 \ offset to each cell the DATA list names, writes the run-time cells and
 \ branches to the kernel's CALL-EXIT,, which calls the entry the build stored.
-\ ENGINE-START, first maps the code region, copies the record image into its
-\ dictionary band and slides the record list, then builds the name index and
-\ branches there to enter the engine's main. Its caller binds the tail's
-\ labels.
+\ ENGINE-START, maps the code region first and, after DATA, copies the record
+\ image into the dictionary's range and slides the record list, then builds the
+\ name index and branches there to enter the engine's main. Its caller binds the
+\ tail's labels.
 HB-TARGET-ARM64? HB-TARGET-LINUX? HB-TARGET-MACOS? or and ?TARGET
 require src/core/exit-status.f
 require src/lib/le.f
@@ -50,6 +50,7 @@ using A64ICODE
 using CRASH
 using ENGINE-EMIT
 using SYSCALL
+EXPORT BOOT:DICT-AT
 EXPORT CODE:START-CELL
 EXPORT CODE:END-CELL
 HB-TARGET-LINUX? [if] EXPORT ELF:HEAP-PAD-BYTES [then]
@@ -143,7 +144,7 @@ HB-TARGET-MACOS? [if]
 : SLIDE, ( n label label label -- ) XREG-RBASE SLIDE-AT, ;
 
 
-\ Copy the record image [start, end) to x16, the dictionary band's alias, a
+\ Copy the record image [start, end) to x16, the dictionary's base, a
 \ record at a time, NDICT counting them.
 : COPY-RECORDS, ( label label label -- )
    {: text0:label start:label end:label :}
@@ -243,18 +244,17 @@ public
    text0 ENTRY,
    text0 TEXT-BASE,  XREG-RBASE 9 0 ADDI,
    EM-MMAP-CODE-REGION                      \ x0 = the region's base
-   DBASE 0 0 ADDI,
-   CP DBASE 0 ADDI,  5 DICT-SIZE LIT64,  CP CP 5 ADD,
-   17 21 0 ADDI,
-   16 DBASE 17 ADD,  text0 recs recs-end COPY-RECORDS,
-   16 DBASE 17 ADD,  linked text0 rlist rlist-end 16 SLIDE-AT,
+   CP 0 0 ADDI,  17 21 0 ADDI,
    linked text0 image image-end list list-end DATA,
+   DBASE DATA-VA DATA-SIZE DICT-AT + LIT64,
+   16 DBASE 0 ADDI,  text0 recs recs-end COPY-RECORDS,
+   16 DBASE 0 ADDI,  linked text0 rlist rlist-end 16 SLIDE-AT,
    17 XREG-RBASE REGION-ALIAS:DELTA-CELL STR,
    9 SP 0 ADDI,  9 XREG-RBASE MAIN-STACK-TOP-CELL STR,
    9 CB-SELF,  9 XREG-RBASE MAIN-THREAD-CELL STR,
    DBASE XREG-RBASE DBASE-CELL STR,
    CP XREG-RBASE START-CELL STR,
-   9 REGION LIT64,  9 DBASE 9 ADD,  9 XREG-RBASE END-CELL STR,
+   9 REGION LIT64,  9 CP 9 ADD,  9 XREG-RBASE END-CELL STR,
    TRAMPOLINES,
    EM-DEF-OCC:LINIT LABEL@ BL,
    text0 STACKS,  text0 TRAP,

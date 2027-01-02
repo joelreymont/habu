@@ -10,8 +10,8 @@
 \ program, built and run once, holds the sum and deferred-buffer subjects
 \ below, each a program that builds and runs.
 \ The second subject stores a dictionary-record address in a declared DATA
-\ cell laid with `allot`. The record lies outside hb's data and the build's
-\ space, so the linker rejects the file's object, which cannot name it.
+\ cell laid with `allot`. The record lies in hb's own data, outside the
+\ build's space, so the linker rejects the file's object, which cannot name it.
 \ The third subject is a file and a file it requires, each reading the loader at
 \ top level: SOURCE-ROOT:ACTIVE-SOURCE, CURRENT$, and CURRENT$ inside a WITH;
 \ the required file then sets its root with SOURCE-ROOT:ROOT!, which its load's
@@ -156,7 +156,7 @@ variable WANT-U
    RECORD$ RECORD-SOURCE$ FS:WRITE-ALL
    RECORD$ REJECTED$ HB-BUILD
    s" stripped build of a record pointer in a declared DATA cell" GE-EXPECT-NONZERO
-   s" outside hb's data and the build's space" s" the record-pointer rejection's found"
+   s" = found: hb's data +" s" the record-pointer rejection's found"
    GE-EXPECT-ERR-HAS
    s" or clear the cell before the file ends" s" the record-pointer rejection's fix"
    GE-EXPECT-ERR-HAS ;

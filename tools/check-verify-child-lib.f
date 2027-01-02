@@ -535,7 +535,7 @@ TYPED-VARIABLE JSON? bool   true JSON? ! \ records are JSON, false after `--pros
 \ The answer to a throw RC that ended the composition after its rejection wrote
 \ its record: `rejected` for a rejection, `missing` when the file a loader names
 \ is not there, `unread` for a file found but not readable, and `full` for a
-\ full dictionary. Any other code goes on with no answer.
+\ fixed space it filled. Any other code goes on with no answer.
 : STOP-RESULT ( n -- ) {: rc:n :}
    rc EXIT-STATUS:IOERR = if s" unread" TARGET-RESULT exit then
    rc EXIT-STATUS:FULL = if s" full" RESULT exit then

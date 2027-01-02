@@ -289,11 +289,8 @@ public
    rec RETIRE-RAW ;
 
 private
-\ Writes the flags cell f, in one aligned store a task sees whole; a record is
-\ data below the code band, so no code sync follows.
-: FLAGS! ( ^n n -- ) {: rec:^ f:n :}
-   data-base REGION-ALIAS:DELTA-CELL + @ {: delta:n :}
-   f  rec XREF-FLAGS-SLOT cells + delta +  ! ;
+\ Writes the flags cell f, in one aligned store a task sees whole.
+: FLAGS! ( ^n n -- ) {: rec:^ f:n :} f  rec XREF-FLAGS-SLOT cells +  ! ;
 
 \ Sets or clears flag f with the cell's other bits kept.
 : FLAG-SET ( ^n n -- ) {: rec:^ f:n :} rec  rec XREF-FLAGS f or  FLAGS! ;

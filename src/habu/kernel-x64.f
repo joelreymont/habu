@@ -2,8 +2,8 @@
 \ twins of habu1.f's bodies for the entries of src/habu/prims.f, written through
 \ X64ASM and registered in src/habu/primitive-registry.f as habu1.f FPRIM does.
 \ The kernel object contains startup, helpers and primitive entries; the common
-\ linker places it beside compiled Habu code in ELF text. REGION holds the
-\ runtime dictionary and newly compiled code. Tests:
+\ linker places it beside compiled Habu code in ELF text. REGION holds
+\ newly compiled code, and the top of DATA the dictionary. Tests:
 \ test/compiler/x86-64-link-run.f.
 require src/core/exit-status.f
 require src/lib/vector.f
@@ -49,6 +49,7 @@ using X64ASM
 using X64CODE
 using X64RT
 using FIXED-LAYOUT   \ the guard
+EXPORT BOOT:DICT-RECORDS
 EXPORT CODE:START-CELL
 EXPORT CODE:END-CELL
 EXPORT CODE:RESERVE
@@ -64,13 +65,9 @@ variable UNCAUGHT-ENTRY
    X64CODE:LBL dup LABEL>N FLOORREC-ENTRY !
    true FLOORREC-PENDING ! ;
 
-\ DATA's top less the profiler band: the highest DP offset the heap rows admit
-\ in an image that claims no task variable, as habu1.f DP-CHECK bounds it.
-FIXED-LAYOUT:DATA-SIZE PROF-CNT-BYTES - constant DP-CEILING
-
-\ The DATA claims place that band for the host's DATA-SIZE, which differs from
-\ the target's on a macOS host: check them with the target's band.
-FIXED-LAYOUT:DATA-SIZE DATA-CLAIMS:BAND-ASSERT
+\ The DATA claims place the dictionary for the host's DATA-SIZE, which differs
+\ from the target's on a macOS host: check them with the target's.
+FIXED-LAYOUT:DATA-SIZE DATA-CLAIMS:DICT-ASSERT
 
 \ Every CP is a multiple of the code slot.
 16 constant CODE-SLOT
@@ -184,7 +181,7 @@ public
    s" x64kernel: no registered body named " type name type cr
    s" x64kernel: ENTRY-LABEL names no registered body" EXIT-STATUS:INTERNAL die ;
 
-\ An RX address becomes its RW alias for an engine store. Addresses
+\ A code address, RX, becomes its RW alias for an engine store. Addresses
 \ stored in records, code and DATA remain RX identities. No scratch register
 \ is needed and no page changes protection while a task can execute it.
 : WRITE-ALIAS, ( r64 -- )
@@ -289,7 +286,7 @@ $41 constant FOLD-FIRST                \ A
 $5A constant FOLD-LAST                 \ Z
 $20 constant FOLD-BIT
 
-\ DBASE, the code region the records live in, is DATA's DBASE-CELL.
+\ DBASE, the first record's address, is DATA's DBASE-CELL.
 : DBASE-AT ( -- mem ) DATA-REG DBASE-CELL MEM-OFF ;
 : DBASE@, ( r64 -- ) DBASE-CELL CELL@, ;
 : NDICT-REG ( -- r64 ) ENGINE-GPR:X64-NDICT >R64 ;
@@ -2349,7 +2346,7 @@ variable SEAL-TRAP-CELL
 
 \ xref-retarget ( n n n -- ): the twin of BXREFRETARGET. The index names a live
 \ record or the pending one, NDICT, and none past it; a length of 0 or above
-\ CODE-SPAN:MAX traps. Through the alias the length, the cell after the code
+\ CODE-SPAN:MAX traps. The length, the cell after the code
 \ cell, is stored first and the address last: under total store order a plain
 \ store publishes after the one before it, where ARM64 needs STLR.
 : RETARGET, ( -- )
@@ -2369,7 +2366,6 @@ variable SEAL-TRAP-CELL
    RAX ZERO-REG,  RAX RDX MEM-AT ASM-SINK ENC-MOV-MR
    pending X64CODE:LBL,
    RCX RECORD-AT,
-   R8 WRITE-ALIAS,
    R9 R8 REC-CODE CELL + MOV-STORE,
    R10 R8 REC-CODE MOV-STORE,
    RDX RSP 0 MEM-OFF ASM-SINK ENC-MOV-RM
@@ -2448,7 +2444,7 @@ variable SEAL-TRAP-CELL
    ZERO-BYTES,                                         \ the zeros to the pad
    RDI NDICT-REG 1 MEM-OFF ASM-SINK ENC-LEA
    RDI RECORD-AT,
-   RDI R8 ASM-SINK ENC-MOV-RR  RDI WRITE-ALIAS,
+   RDI R8 ASM-SINK ENC-MOV-RR
    RAX RSP DR-ENTRY MOV-LOAD,  RAX RDI REC-CODE MOV-STORE,
    RAX RSP DR-LEN MOV-LOAD,  RAX RDI REC-CODE CELL + MOV-STORE,
    RAX DNAME-EXT IMM64,
@@ -2782,7 +2778,7 @@ private
    s" ndict-append" TASK-GUARD,
    RAX 0 PEEK,
    RAX NDICT-REG ASM-SINK ENC-CMP-RR  C-NE bad JCC,
-   RAX DICT-CAP >IMM32 ASM-SINK ENC-CMP-RI32  C-AE bad JCC,
+   RAX DICT-RECORDS >IMM32 ASM-SINK ENC-CMP-RI32  C-AE bad JCC,
    RCX NCOMP-DISPATCH:COMP-LATCH-CELL CELL@,
    RCX RCX ASM-SINK ENC-TEST-RR  C-E bad JCC,
    RDX RAX DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
@@ -2802,7 +2798,7 @@ private
    RECORD-PUBLISHED,
    done JMP,
    bad X64CODE:LBL,
-   s" E-SEAL-VIOLATION habu: ndict-append index not NDICT and the pending native record, or at or past DICT-CAP:"
+   s" E-SEAL-VIOLATION habu: ndict-append index not NDICT and the pending native record, or no record room:"
    EXIT-STATUS:SEAL-VIOLATION RAX X64CRASH:DIE-LINE-VALUE-LEAVE,
    done X64CODE:LBL, ;
 
@@ -2880,12 +2876,11 @@ private
    s" DRAIN-PRETRUST" [: DRAIN-BODY ;] FPRIM ;
 
 \ wide-mark ( -- ) and imm-mark ( -- ): set the flag, DNAME-WIDE or DNAME-IMM,
-\ on the newest record, r14 - 1, through the alias, like BWIDEMARK and
+\ on the newest record, r14 - 1, like BWIDEMARK and
 \ C-IMMEDIATE on ARM.
 : NEWEST-MARK-BODY ( n -- ) {: flag:n :}
    R8 NDICT-REG DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
    R8 DBASE-AT ASM-SINK ENC-ADD-RM  R8 R8 DREC negate MEM-OFF ASM-SINK ENC-LEA
-   R8 WRITE-ALIAS,
    RAX flag IMM64,
    RAX R8 REC-FLAGS MEM-OFF ASM-SINK ENC-OR-MR ;
 
@@ -3385,7 +3380,6 @@ MARK-NOTES 4 4 * CELL * + constant MARK-FRAME
 : RECORD-FACTS-BODY ( -- )
    RAX POP,  R9 POP,
    RAX RECORD-AT,
-   R8 WRITE-ALIAS,
    R9 R8 32 MOV-STORE, ;
 
 \ r9 = the answer. CPUID writes rbx, the data stack pointer, which waits in r8.
@@ -3608,9 +3602,9 @@ $3A constant NAME-COLON                \ a qualified name's separator
    RAX PEND-CELL CELL@,
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL CALL-IF, ;
 
-\ Slot DICT-CAP is the control-flow band, not a record.
+\ A record past the count would lie on the occurrence numbers.
 : DICT-ROOM, ( -- )
-   NDICT-REG DICT-CAP >IMM32 ASM-SINK ENC-CMP-RI32  C-AE SEAL-TRAP-LBL CALL-IF, ;
+   NDICT-REG DICT-RECORDS >IMM32 ASM-SINK ENC-CMP-RI32  C-AE SEAL-TRAP-LBL CALL-IF, ;
 
 \ rax = the code ceiling. The definition writers run on main only, whose
 \ header holds the cell.
@@ -3661,8 +3655,8 @@ $3A constant NAME-COLON                \ a qualified name's separator
 \ Store the frame's name in record NDICT, whose address DW-REC takes: [16]
 \ its length, with DNAME-EXT for a long one; [24] and [32] the bytes inline,
 \ zero past them, or [24] the address of a copy at CP, zero-padded to the
-\ next code slot, with CP moved to that slot. Stores use the alias; DW-REC
-\ and the long name's stored pointer keep their RX addresses.
+\ next code slot, with CP moved to that slot. The copy is stored through the
+\ region's alias; the record's pointer keeps its RX address.
 : NAME-STORE, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: banded:label long:label done:label :}
    NDICT-REG RECORD-AT,
@@ -3673,7 +3667,7 @@ $3A constant NAME-COLON                \ a qualified name's separator
    RDI RDI SLOT-UP,
    RDI RSP DW-SLOT MOV-STORE,
    banded X64CODE:LBL,
-   R8 RSP DW-REC MOV-LOAD,  R8 WRITE-ALIAS,
+   R8 RSP DW-REC MOV-LOAD,
    RSI RSP DW-NAME MOV-LOAD,  RCX RSP DW-LEN MOV-LOAD,
    RAX ZERO-REG,
    RAX R8 REC-NAME MOV-STORE,  RAX R8 REC-NAME CELL + MOV-STORE,
@@ -3741,7 +3735,7 @@ $3A constant NAME-COLON                \ a qualified name's separator
    RAX RSP DW-WID MOV-STORE,
    FRESH,
    NAME-STORE,
-   R8 RSP DW-REC MOV-LOAD,  R8 WRITE-ALIAS,
+   R8 RSP DW-REC MOV-LOAD,
    RAX WIDN-CELL CELL@,
    RAX R8 REC-CODE MOV-STORE,
    RAX ASM-SINK ENC-INC
@@ -3770,7 +3764,6 @@ $3A constant NAME-COLON                \ a qualified name's separator
    LIVE-NAMESPACE-OR-TRAP,
    RAX R8 REC-CODE CELL + MOV-LOAD,
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL CALL-IF,
-   R8 WRITE-ALIAS,
    RAX WIDN-CELL CELL@,
    RAX R8 REC-CODE CELL + MOV-STORE,
    RAX ASM-SINK ENC-INC
@@ -3800,7 +3793,7 @@ $3A constant NAME-COLON                \ a qualified name's separator
    NAME-SIZE,
    FRESH,
    NAME-STORE,
-   RDI RSP DW-REC MOV-LOAD,  RDI WRITE-ALIAS,
+   RDI RSP DW-REC MOV-LOAD,
    RCX RSP DW-ARG MOV-LOAD,  RCX RECORD-AT,           \ r8 = the source
    RAX R8 REC-CODE MOV-LOAD,  RAX RDI REC-CODE MOV-STORE,
    RAX R8 REC-CODE CELL + MOV-LOAD,  RAX RDI REC-CODE CELL + MOV-STORE,
@@ -3896,7 +3889,7 @@ $3A constant NAME-COLON                \ a qualified name's separator
    NAME-SIZE,
    FRESH,
    NAME-STORE,
-   R8 RSP DW-REC MOV-LOAD,  R8 WRITE-ALIAS,
+   R8 RSP DW-REC MOV-LOAD,
    CP-REG R8 REC-CODE MOV-STORE,
    RAX ZERO-REG,  RAX R8 REC-CODE CELL + MOV-STORE,
    RAX RSP DW-ARG MOV-LOAD,  RAX R8 REC-FLAGS MEM-OFF ASM-SINK ENC-OR-MR
@@ -3989,7 +3982,7 @@ variable REPLAY-TRAP-CELL
    REPLAY-REQUIRED,
    NOT-PENDING,  DICT-ROOM,  NAME-SIZE,  FRESH,
    NAME-STORE,
-   R8 RSP DW-REC MOV-LOAD,  R8 WRITE-ALIAS,
+   R8 RSP DW-REC MOV-LOAD,
    RAX REPLAY-TRAP-LBL MOVABS,  RAX R8 REC-CODE MOV-STORE,
    RAX ZERO-REG,  RAX R8 REC-CODE CELL + MOV-STORE,
    RAX RSP DW-WID MOV-LOAD,  RAX R8 REC-WID MOV-STORE,
@@ -4012,7 +4005,6 @@ variable REPLAY-TRAP-CELL
    R10 NDICT-REG ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL CALL-IF,
    R10 RECORD-AT,
    RAX R8 REC-WID MOV-LOAD,  RAX REPLAY-WID,  R9 REPLAY-WID,
-   R8 WRITE-ALIAS,
    R9 R8 REC-WID MOV-STORE,
    RDI R10 ASM-SINK ENC-MOV-RR  REKEY-LBL CALL, ;
 
@@ -4040,7 +4032,6 @@ variable REPLAY-TRAP-CELL
    R9 WIDN-CELL CELL@,
    RAX R9 1 MEM-OFF ASM-SINK ENC-LEA  RAX WIDN-CELL CELL!,
    store X64CODE:LBL,
-   R8 WRITE-ALIAS,
    R9 R8 REC-CODE CELL + MOV-STORE,
    DICT-CHANGED, ;
 
@@ -4066,7 +4057,7 @@ variable REPLAY-TRAP-CELL
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL CALL-IF,
    unparked X64CODE:LBL,
    RDI NDICT-REG DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
-   RDI DBASE-AT ASM-SINK ENC-ADD-RM  RDI WRITE-ALIAS,
+   RDI DBASE-AT ASM-SINK ENC-ADD-RM
    RCX REPLAY-SCOPE:HW CELL@,  RCX NDICT-REG ASM-SINK ENC-SUB-RR
    RCX RCX DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
    ZERO-BYTES,
@@ -4079,7 +4070,7 @@ variable REPLAY-TRAP-CELL
    ZERO-BYTES,
    RCX REPLAY-SCOPE:PEND CELL@,
    RCX RCX ASM-SINK ENC-TEST-RR  C-E done JCC,
-   NDICT-REG RECORD-AT,  R8 WRITE-ALIAS,
+   NDICT-REG RECORD-AT,
    DREC 0 do  RAX REPLAY-SCOPE:PEND-REC i + CELL@,  RAX R8 i MOV-STORE,  CELL +loop
    RCX PEND-CELL CELL!,
    RAX ZERO-REG,  RAX REPLAY-SCOPE:PEND CELL!,
@@ -4380,17 +4371,15 @@ JMP-BYTES 1+ constant PATCH-SLOT       \ the jump and the return
 \ shares its body: the twin of habu2.f DOESPATCH CLEAR-KIND. An alias
 \ (alias-record) copies its source's [0] and DKIND:VAL, so the patch falsifies
 \ its stamp too. An alias is newer than its source, so the scan walks the
-\ records above LASTC, in every wordlist, and only when LASTC had a stamp. Each
-\ match is written through its alias.
-\ Clobbers rax rcx rdx rsi rdi r8 r10.
+\ records above LASTC, in every wordlist, and only when LASTC had a stamp.
+\ Clobbers rax rcx rdx rsi r8 r10.
 : DOES-KIND-CLEAR, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: scan:label next:label done:label :}
    X64CODE:LBL {: hw:label :}
    R8 LASTC-CELL CELL@,
    RAX R8 REC-FLAGS MOV-LOAD,
-   RDI R8 ASM-SINK ENC-MOV-RR  RDI WRITE-ALIAS,
    RSI DKIND:MASK invert IMM64,
-   RSI RDI REC-FLAGS MEM-OFF ASM-SINK ENC-AND-MR
+   RSI R8 REC-FLAGS MEM-OFF ASM-SINK ENC-AND-MR
    RCX DKIND:MASK IMM64,  RAX RCX ASM-SINK ENC-AND-RR  C-E done JCC,
    R10 R8 DREC MEM-OFF ASM-SINK ENC-LEA                 \ the record above LASTC
    scan X64CODE:LBL,
@@ -4404,9 +4393,8 @@ JMP-BYTES 1+ constant PATCH-SLOT       \ the jump and the return
    R8 LASTC-CELL CELL@,  RCX R8 REC-CODE MOV-LOAD,      \ the patched body
    RDX R10 REC-CODE MOV-LOAD,
    RDX RCX ASM-SINK ENC-CMP-RR  C-NE next JCC,
-      RDI R10 ASM-SINK ENC-MOV-RR  RDI WRITE-ALIAS,
       RSI DKIND:MASK invert IMM64,
-      RSI RDI REC-FLAGS MEM-OFF ASM-SINK ENC-AND-MR
+      RSI R10 REC-FLAGS MEM-OFF ASM-SINK ENC-AND-MR
    next X64CODE:LBL,
    R10 DREC >IMM8 ASM-SINK ENC-ADD-RI8
    scan JMP,
@@ -4526,7 +4514,6 @@ JMP-BYTES 1+ constant PATCH-SLOT       \ the jump and the return
    RAX RAX ASM-SINK ENC-TEST-RR  C-E nocr JCC,
    RAW-PUBLISH,
    R8 LASTC-CELL CELL@,
-   R8 WRITE-ALIAS,
    RAX DNAME-WIDE invert IMM64,
    RAX R8 REC-FLAGS MEM-OFF ASM-SINK ENC-AND-MR
    WIDE-PUBLISH,

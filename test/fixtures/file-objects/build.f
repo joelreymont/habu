@@ -21,7 +21,6 @@ require src/habu/linker.f
 require src/habu/link-data.f
 require src/os/script-argv.f
 require src/core/rejection.f
-require test/dictionary-fixture.f
 
 package FILE-OBJECTS-BUILD
 
@@ -422,7 +421,7 @@ PATH-CAP BUFFER: LEAD-BUF  variable LEAD-U
    NONE-K$ s\" : FOB-K ( -- ) ;\n" FS:WRITE-ALL
    s" none: compiled " type  NONE-WRITTEN FMT:.INT cr ;
 
-\ ---- the full-dictionary case's source directory ----
+\ ---- the later cases' source directory ----
 PATH-CAP BUFFER: SEQ-DIR  variable SEQ-DIR-U   \ the directory the build loads from: LINKER:WITH keeps its quotation
 
 : SEQ-DIR! ( str -- )
@@ -430,129 +429,50 @@ PATH-CAP BUFFER: SEQ-DIR  variable SEQ-DIR-U   \ the directory the build loads f
    d STR:DATA SEQ-DIR d STR:LEN BYTE-COPY  d STR:LEN SEQ-DIR-U ! ;
 : SEQ-DIR$ ( -- str ) SEQ-DIR SEQ-DIR-U @ >str ;
 
-\ ---- a warm build at a full dictionary ----
-1024 constant RECORD-CAP
-RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
+\ ---- a target object of more than 65,536 records ----
+variable LARGE-RECS
 
-: FULL-A$ ( str -- str ) s" a.f" FIRST-BUF FILE-IN ;
-: FULL-FREE$ ( str -- str ) s" free.f" THIRD-BUF FILE-IN ;
-: FULL-B$ ( str -- str ) s" b.f" SECOND-BUF FILE-IN ;
+: LARGE-A$ ( -- str ) SEQ-DIR$ s" a.f" FIRST-BUF FILE-IN ;
+: LARGE-B$ ( -- str ) SEQ-DIR$ s" b.f" SECOND-BUF FILE-IN ;
 
-\ The directory's a.f, whose FILL creates words named from a number until the number of records it is given is free,
-\ counted from DICT-CAP, which a.f cannot spell, as a literal. a.f leaves 64 records free.
-: FULL-A! ( str -- )
-   {: d:str :}
-   d FULL-A$ s\" package FILE-OBJECTS-FULL\ncreate NB 15000 allot\n: ENTRY ( n n -- ) {: k:n at:n :}\n" FS:WRITE-ALL
-   d FULL-A$ s\"    15 0 do  s\" create F000000 \" str> drop i + c@  NB at 15 * + i + c!  loop\n" FS:APPEND-FILE
-   d FULL-A$ s\"    k  6 0 do  dup 10 mod s\" 0123456789\" str> drop + c@  NB at 15 * 13 + i - + c!  10 /  loop drop ;\n" FS:APPEND-FILE
-   d FULL-A$ s\" : CHUNK ( n n -- ) {: first:n k:n :}\n   k 0 ?do  first i +  i ENTRY  loop\n" FS:APPEND-FILE
-   d FULL-A$ s\"    NB k 15 * >str evaluate-closed ;\npublic\n: FILL ( n n -- ) {: free:n first:n :}\n   " FS:APPEND-FILE
-   d FULL-A$ DICT-CAP FMT:INT$ FS:APPEND-FILE
-   d FULL-A$ s\"  ndict@ - free - {: t:n :}\n   t 0 ?do  first i +  t i - 1000 min  CHUNK  1000 +loop ;\n" FS:APPEND-FILE
-   d FULL-A$ s\" 64 0 FILL\n;package\n" FS:APPEND-FILE ;
+\ a.f creates 66,000 words, 1,000 to an evaluate; b.f is one word more.
+: LARGE-A! ( -- )
+   LARGE-A$ s\" package FILE-OBJECTS-LARGE\ncreate NB 15000 allot\n: ENTRY ( n n -- ) {: k:n at:n :}\n" FS:WRITE-ALL
+   LARGE-A$ s\"    15 0 do  s\" create F000000 \" str> drop i + c@  NB at 15 * + i + c!  loop\n" FS:APPEND-FILE
+   LARGE-A$ s\"    k  6 0 do  dup 10 mod s\" 0123456789\" str> drop + c@  NB at 15 * 13 + i - + c!  10 /  loop drop ;\n" FS:APPEND-FILE
+   LARGE-A$ s\" : CHUNK ( n -- ) {: first:n :}\n   1000 0 do  first i +  i ENTRY  loop\n" FS:APPEND-FILE
+   LARGE-A$ s\"    NB 15000 >str evaluate-closed ;\npublic\n: FILL ( -- ) 66000 0 do  i CHUNK  1000 +loop ;\n" FS:APPEND-FILE
+   LARGE-A$ s\" FILL\n;package\n" FS:APPEND-FILE ;
+: LARGE-B! ( -- ) LARGE-B$ s\" : FILE-OBJECTS-LARGE-THREE ( -- n ) 3 ;\n" FS:WRITE-ALL ;
 
-\ The directory's free.f, which takes a.f's free records until the number the text spells is free, its words named
-\ past a.f's.
-: FULL-FREE! ( str str -- )
-   {: d:str free:str :}
-   d FULL-FREE$ free FS:WRITE-ALL
-   d FULL-FREE$ s\"  900000 FILE-OBJECTS-FULL:FILL\n" FS:APPEND-FILE ;
+: LARGE-PARTS ( -- )
+   ndict@ {: first:n :}
+   LARGE-A$ included
+   ndict@ first - LARGE-RECS !
+   LARGE-B$ included
+   s" FILE-OBJECTS-LARGE-THREE" ENTRY >ANSWER execute 3 s" large target: linked word returned wrong value" EXPECT ;
 
-\ The directory's b.f, three words spelling no name of a.f's.
-: FULL-B! ( str -- )
-   {: d:str :}
-   d FULL-B$ s\" : FILE-OBJECTS-FULL-ONE ( -- n ) 1 ;\n: FILE-OBJECTS-FULL-TWO ( -- n ) 2 ;\n" FS:WRITE-ALL
-   d FULL-B$ s\" : FILE-OBJECTS-FULL-THREE ( -- n ) 3 ;\n" FS:APPEND-FILE ;
+: LARGE-BUILD ( -- n ) s" app" RTARGET:HOST-TARGET ['] LARGE-PARTS LINKER:WITH  LINKER:COMPILED ;
 
-\ A build of the directory's a.f, free.f and b.f, the records it prints captured.
-variable TARGET-FIRST
-variable TARGET-A-RECS
-variable TARGET-FREE
-: FULL-PARTS ( -- )
-   ndict@ TARGET-FIRST !
-   SEQ-DIR$ FULL-A$ included
-   ndict@ TARGET-FIRST @ - TARGET-A-RECS !
-   SEQ-DIR$ FULL-FREE$ included
-   DICT-CAP ndict@ - TARGET-FREE !
-   SEQ-DIR$ FULL-B$ included
-   s" FILE-OBJECTS-FULL-THREE" ENTRY >ANSWER execute 3 s" full dictionary: linked word returned wrong value" EXPECT ;
-
-: FULL-BUILD ( str -- n )
-   SEQ-DIR!
-   REJECTION:QUIET@ {: q:n :}
-   0 REJECTION:QUIET!  REJECTION:CAPTURE
-   [: s" app" RTARGET:HOST-TARGET ['] FULL-PARTS LINKER:WITH ;]
-   catch RESULT
-   REJECTION:BUFFER-OFF  q REJECTION:QUIET! ;
-
-\ Whether WARM-RECORD is the cold build's record, whose path names full-cold where the warm one's names full.
-: SAME-RECORD? ( -- bool )
-   REJECTION:BUFFER$ {: cs:str :}
-   cs STR:DATA cs STR:LEN {: c:^ cu:n :}
-   WARM-RECORD WARM-RECORD-U @ {: w:^ wu:n :}
-   s" full-cold" DIR$ {: d:str :}
-   d STR:LEN {: du:n :}
-   cs d STR:FIND-SUB MATCH option
-      none OF -1 ENDOF
-      some OF IDX>N du + 5 - ENDOF
-   ;MATCH {: k:n :}
-   k 0< if false exit then
-   wu cu 5 - <> if false exit then
-   w k >str c k >str STR:= 0= if false exit then
-   w k + wu k - >str c k + 5 + wu k - >str STR:= ;
-
-\ free.f leaves eight records free, b.f links, and then two, fewer than b.f's three: b.f's object must not link past
-\ the dictionary's end, so b.f compiles and is rejected as a cold build of the same sources is. a.f, unchanged, links
-\ warm. A fourth build, after that caught rejection, links a.f and is rejected the same way. full-cold holds them.
-\ The bound is on ndict@ (host and target records), not the size of a cached
-\ target object. Fill the real host before the five full cases so their
-\ unrelated prefix need not be written to and read from the target cache.
-\ Measure the linker's own records; reserve 128 additional slots, enough for
-\ FULL-A's helper and 64 free slots. The actual bound still comes from DICT-CAP.
-variable OPEN-NDICT
-: OPEN-COUNT ( -- ) ndict@ OPEN-NDICT ! ;
-: FULL-PREPARE ( -- )
-   s" app" RTARGET:HOST-TARGET ['] OPEN-COUNT LINKER:WITH
-   OPEN-NDICT @ ndict@ - 128 + DICTIONARY-FIXTURE:LEAVE-FREE ;
-
-: BY-FULL ( -- )
-   s" full" DIR$ FS:MAKE-DIR  s" full-cold" DIR$ FS:MAKE-DIR
-   s" full" FULL-A!  s" full" s" 8" FULL-FREE!  s" full" FULL-B!
-   s" full" FULL-BUILD {: one:n :}
-   TARGET-FREE @ 8 s" full dictionary: cold B has wrong free slots" EXPECT
-   s" full" FULL-BUILD {: two:n :}
-   TARGET-FREE @ 8 s" full dictionary: warm B has wrong free slots" EXPECT
-   s" full" s" 2" FULL-FREE!
-   s" full" FULL-BUILD {: three:n :}
-   TARGET-FREE @ 2 s" full dictionary: cached B does not face two free slots" EXPECT
-   REJECTION:BUFFER$ {: r:str :}
-   r STR:LEN RECORD-CAP min {: u:n :}
-   r STR:DATA WARM-RECORD u BYTE-COPY  u WARM-RECORD-U !
-   s" full" FULL-BUILD {: four:n :}
-   TARGET-FREE @ 2 s" full dictionary: repeated failure has wrong free slots" EXPECT
-   s" full-cold" FULL-A!  s" full-cold" s" 2" FULL-FREE!  s" full-cold" FULL-B!
-   s" full-cold" FULL-BUILD {: cold:n :}
-   TARGET-FREE @ 2 s" full dictionary: fresh B has wrong free slots" EXPECT
-   s" full: compiled " one two three RESULTS.  space four FMT:.INT  s"  cold " type cold FMT:.INT
-   s"  same record " type  SAME-RECORD? bool>n FMT:.INT cr ;
-
-\ Preserve the independent large-target-object boundary: Maki reaches more than
-\ 65,536 records in a real source. Serialize that many actual target records
-\ once and reload the same object able to run a reached word. The separate
-\ capacity sequence needs no large serialized prefix after this witness.
+\ Maki reaches more than 65,536 records in a real source. Serialize that many
+\ actual target records once and reload the same object able to run a reached
+\ word.
 : LARGE-TARGET ( -- )
-   s" large-target" DIR$ FS:MAKE-DIR
-   s" large-target" FULL-A! s" large-target" s" 8" FULL-FREE! s" large-target" FULL-B!
-   s" large-target" FULL-BUILD 3 s" large target: cold build" EXPECT
-   TARGET-A-RECS @ 65536 > bool>n -1 s" large target: fewer than 65,537 real target records" EXPECT
-   s" large-target" FULL-BUILD 0 s" large target: warm build links the saved object" EXPECT
-   TARGET-A-RECS @ 65536 > bool>n -1 s" large target: warm record count below boundary" EXPECT ;
+   s" large-target" SEQ-DIR!  SEQ-DIR$ DIR$ FS:MAKE-DIR
+   LARGE-A! LARGE-B!
+   LARGE-BUILD 2 s" large target: cold build" EXPECT
+   LARGE-RECS @ 65536 > bool>n -1 s" large target: fewer than 65,537 real target records" EXPECT
+   LARGE-BUILD 0 s" large target: warm build links the saved object" EXPECT
+   LARGE-RECS @ 65536 > bool>n -1 s" large target: warm record count below boundary" EXPECT ;
 
 \ A saved object records names even when a definer derives them. These
 \ checks concern cache placement, not startup, the registry or CLI policy:
 \ run the actual linker with the same explicit load order. The cold and
 \ warm rejection must be byte-identical, and the independent cold object
 \ must really have compiled. No application image is needed.
+1024 constant RECORD-CAP
+RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
+
 : NAME-H$ ( -- str ) SEQ-DIR$ s" h.f" FIRST-BUF FILE-IN ;
 : NAME-W$ ( -- str ) SEQ-DIR$ s" w.f" SECOND-BUF FILE-IN ;
 : NAME-H ( -- ) NAME-H$ included ;
@@ -625,7 +545,7 @@ variable OPEN-NDICT
    MIXED EDITS TAILS HATS LENTS GLOBAL-HATS SHARES LAIDS PARTS TWINS NONES
    s" app" RTARGET:HOST-TARGET [: STOP-OLDER ;] LINKER:WITH
    NAME-CLAUSE DZ-CASE
-   LARGE-TARGET FULL-PREPARE BY-FULL
+   LARGE-TARGET
    s" stopped" type cr ;
 
 \ ---- facts mode: a body compiled against the words count.f and facts.f define ----

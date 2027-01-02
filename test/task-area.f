@@ -1,8 +1,8 @@
 \ task-area.f - main's task-variable area. The link writes its end into every
-\ image's header, this engine's included, at the DATA ceiling, and the
-\ dictionary's ceiling under the variables the image claimed; each later claim
-\ lowers the ceiling to its variable, whose accessor, and a word that only reads
-\ it, are copy words.
+\ image's header, this engine's included, at the DATA ceiling, and DP's
+\ ceiling under the variables the image claimed; each later claim lowers the
+\ ceiling to its variable, whose accessor, and a word that only reads it, are
+\ copy words.
 
 require src/lib/task.f
 require src/compiler/native/dict.f
@@ -17,8 +17,8 @@ CAST: >XT ( [ R -- S ] -- n )
 
 : HEADER@ ( n -- n ) DATA-VA + >CELL @ ;
 
-\ Where main's area ends: DATA's top less the profiler band.
-: AREA-END ( -- n ) DATA-VA DATA-SIZE + PROF-CNT-BYTES - ;
+\ Where main's area ends: at the dictionary, which ends DATA.
+: AREA-END ( -- n ) dbase@ ;
 
 : CEILING ( -- n ) BOOT:DP-CEILING-CELL HEADER@ ;
 
@@ -47,7 +47,7 @@ public
    T-RESET
    s" the header's area cell is the DATA ceiling" T-LABEL
    USER-BAND:AREA-CELL HEADER@ AREA-END T=
-   s" the dictionary ceiling lies under the claimed bytes" T-LABEL
+   s" DP's ceiling lies under the claimed bytes" T-LABEL
    CEILING AREA-END CLAIMED - T=
    s" a cell and three cells lower the ceiling by four cells" T-LABEL
    BEFORE @ AFTER @ - 4 cells T=

@@ -1812,15 +1812,6 @@ public
    AT  s" second `does>`" EMIT-STR
    HELP  s" keep one `does>` per definition" EMIT-STR ;
 
-\ Rejects a definition of NAME when the dictionary has no record left, placed
-\ at PLACE.
-: DICTIONARY-FULL ( str str -- ) {: s:str t:str :}
-   s" E-DICTIONARY-FULL" OPEN
-   s" the dictionary has no record left for `" EMIT-STR  s EMIT-STR  96 EMIT1
-   t AT  s" no record left" EMIT-STR
-   HELP  s" define fewer words in this load" EMIT-STR
-   EXIT-STATUS:FULL STOP ;
-
 \ The name a u would change a sealed package: the record stands at the source
 \ token t tu, which is not a u when the name is generated. It is written
 \ through its help, and the caller stops it.

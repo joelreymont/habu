@@ -562,14 +562,13 @@ package DOESPATCH
 \ value it pushed when it was folded. An alias is made of an existing word, so
 \ every one is newer than its target, and the scan walks only the records above
 \ x11, in every wordlist. A record with no stamp has no alias with one, so it
-\ scans nothing. Each match is rewritten through the alias. Clobbers x0, x5, x10
-\ and x13-x15.
+\ scans nothing. Clobbers x5, x10 and x13-x15.
 : CLEAR-KIND ( -- )
    LBL LBL LBL {: scan:label next:label done:label :}
    5 DKIND:MASK DNAME-CELL or -1 xor LIT64,
    13 11 16 LDR,  14 DKIND:MASK LIT64,  14 13 14 AND,
    13 13 5 AND,
-   0 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  0 11 0 ADD,  13 0 16 STR,
+   13 11 16 STR,
    14 done CBZ,
    13 11 0 LDR,                                          \ x13 = the patched body
    14 11 DREC ADDI,                                      \ x14 = the record above it
@@ -578,8 +577,7 @@ package DOESPATCH
    scan LBL,
    14 15 CMP,  C-CS done BCOND,
    10 14 0 LDR,  10 13 CMP,  C-NE next BCOND,
-      0 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  0 14 0 ADD,                \ x0 = the record through the alias
-      10 14 16 LDR,  10 10 5 AND,  10 0 16 STR,
+      10 14 16 LDR,  10 10 5 AND,  10 14 16 STR,
    next LBL,
    14 14 DREC ADDI,  scan B,
    done LBL, ;
@@ -673,8 +671,7 @@ public
       \ the old wide mark, so a scalar result clears it.
       9 XREG-RBASE LASTC-CELL LDR,
       12 9 16 LDR,  10 DNAME-WIDE -1 xor LIT64,
-      11 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  11 9 11 ADD,              \ x11 = the record through the alias
-      12 12 10 AND,  12 11 16 STR,
+      12 12 10 AND,  12 9 16 STR,
       EM-REC-WIDE-PUBLISH
       C-RUNTIME-CRSIG-CLEAR
    nocr LBL,
@@ -715,14 +712,13 @@ public
 \ Clobbers x10 x11 x13-x16.
 : NAME-COPY ( -- )
    LBL LBL LBL LBL LBL LBL {: short lcopy lcd scopy scd done :}
-   11 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  11 9 11 ADD,
-   14 0 MOVZ,  14 11 24 STR,  14 11 32 STR,           \ canonical name/padding before either form
+   14 0 MOVZ,  14 9 24 STR,  14 9 32 STR,             \ canonical name/padding before either form
    13 12 0 ADDI,
    12 DNAME-INL CMPI,  C-LS short BCOND,
-      14 DNAME-EXT LIT64,  13 13 14 ORR,  13 11 16 STR,
+      14 DNAME-EXT LIT64,  13 13 14 ORR,  13 9 16 STR,
       15 12 3 ADDI,  15 15 2 LSRI,  15 15 2 LSLI,
       16 CP 15 ADD,
-      CP 11 24 STR,
+      CP 9 24 STR,
       11 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  11 CP 11 ADD,
       14 12 0 ADDI,
       lcopy LBL,  14 lcd CBZ,
@@ -732,8 +728,8 @@ public
       CP 16 0 ADDI,
       done B,
    short LBL,
-      13 11 16 STR,
-      11 11 24 ADDI,  14 12 0 ADDI,
+      13 9 16 STR,
+      11 9 24 ADDI,  14 12 0 ADDI,
       scopy LBL,  14 scd CBZ,
          15 10 0 LDRB,  15 11 0 STRB,
          10 10 1 ADDI,  11 11 1 ADDI,  14 14 1 SUBI,  scopy B,
@@ -789,7 +785,6 @@ public
 : RECORD ( n n -- )
    {: entry:n len:n :}
    14 NDICT 1 ADDI,  9 DREC MOVZ,  14 14 9 MUL,  14 DBASE 14 ADD,
-   9 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  14 14 9 ADD,
    9 0 MOVZ,                                           \ a slot an abandoned definition may have written
    9 14 0 STR,  9 14 8 STR,  9 14 16 STR,
    9 14 24 STR,  9 14 32 STR,  9 14 40 STR,
@@ -827,6 +822,7 @@ public
 \ The bodies of the definition and replay writers: each checks before it writes
 \ a record, so no reader sees a half-written one. FPRIM frames x30 around each.
 package DEFWRITE
+EXPORT BOOT:DICT-RECORDS
 
 \ The rejection at the label: the text and the primitive's lr, which BLs in the
 \ body replace and the frame keeps.
@@ -841,9 +837,9 @@ package DEFWRITE
 : NOT-PENDING, ( label -- ) {: bad:label :}
    9 XREG-RBASE PEND-CELL LDR,  9 bad CBNZ, ;
 
-\ Slot DICT-CAP is the control-flow band, not a record.
+\ A record past the count would lie on the occurrence numbers.
 : DICT-ROOM, ( label -- ) {: bad:label :}
-   9 DICT-CAP LIT64,  NDICT 9 CMP,  C-CS bad BCOND, ;
+   9 DICT-RECORDS LIT64,  NDICT 9 CMP,  C-CS bad BCOND, ;
 
 \ An empty name, and one whose copy would reach the code ceiling. x1 = the
 \ length; x12 takes a copy for NAME-ROOM.
@@ -960,14 +956,13 @@ variable LREPLAYTRAP
    10 0 0 ADDI,  12 1 0 ADDI,  3 13 0 ADDI,           \ the name, the flag
    9 NDICT REC-AT,
    NAME-COPY
-   11 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  11 9 11 ADD,
-   14 XREG-RBASE WIDN-CELL LDR,  14 11 0 STR,                \ [0] = a fresh wid
+   14 XREG-RBASE WIDN-CELL LDR,  14 9 0 STR,                 \ [0] = a fresh wid
    14 14 1 ADDI,  15 0 MOVZ,
    3 nopri CBZ,
       15 14 0 ADDI,  14 14 1 ADDI,                    \ [8] = a second one
    nopri LBL,
-   15 11 8 STR,  14 XREG-RBASE WIDN-CELL STR,
-   15 XREG-RBASE BOOT:NAMESPACE-WL-CELL LDR,  15 11 40 STR,
+   15 9 8 STR,  14 XREG-RBASE WIDN-CELL STR,
+   15 XREG-RBASE BOOT:NAMESPACE-WL-CELL LDR,  15 9 40 STR,
    PUBLISH,
    HW-RAISE,                                          \ an overlay's record dies at replay-close
    9 NDICT 1 SUBI,  9 G-PUSH
@@ -988,8 +983,7 @@ variable LREPLAYTRAP
    15 WL:RETIRED invert MOVN,  14 15 CMP,  C-EQ bad BCOND,
    15 WL:RETIRED-NAMESPACE invert MOVN,  14 15 CMP,  C-EQ bad BCOND,
    14 9 8 LDR,  14 bad CBNZ,
-   11 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  11 9 11 ADD,
-   14 XREG-RBASE WIDN-CELL LDR,  14 11 8 STR,
+   14 XREG-RBASE WIDN-CELL LDR,  14 9 8 STR,
    14 14 1 ADDI,  14 XREG-RBASE WIDN-CELL STR,
    14 XREG-RBASE DICT-CHANGES-CELL LDR,  14 14 1 ADDI,  14 XREG-RBASE DICT-CHANGES-CELL STR,
    done B,
@@ -1017,18 +1011,17 @@ variable LREPLAYTRAP
    3 2 0 ADDI,  4 13 0 ADDI,  10 0 0 ADDI,  12 1 0 ADDI,
    9 NDICT REC-AT,
    NAME-COPY
-   11 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  11 9 11 ADD,
    5 4 REC-AT,
-   14 5 0 LDR,  14 11 0 STR,                           \ [0] = the source's entry
-   14 5 8 LDR,  14 11 8 STR,                           \ [8] = its recorded length
+   14 5 0 LDR,  14 9 0 STR,                            \ [0] = the source's entry
+   14 5 8 LDR,  14 9 8 STR,                            \ [8] = its recorded length
    16 5 16 LDR,
    15 DNAME-IMM DNAME-WIDE or DNAME-TARGET or DNAME-COPY or DNAME-UNITS or LIT64,  14 16 15 AND,
    15 DKIND:MASK LIT64,  16 16 15 AND,
    15 DKIND:VAL LIT64,  16 15 CMP,  C-NE notval BCOND,
       14 14 15 ORR,                                    \ only an immutable value keeps its fixed kind
    notval LBL,
-   15 9 16 LDR,  15 15 14 ORR,  15 11 16 STR,
-   3 11 40 STR,
+   15 9 16 LDR,  15 15 14 ORR,  15 9 16 STR,
+   3 9 40 STR,
    PUBLISH,
    done B,
    s" E-SEAL-VIOLATION habu: alias-record with a marker wid, a definition pending, a source that is no live definition or is internal, no record room, an empty name or one reaching the code ceiling, or a name taken"
@@ -1126,10 +1119,9 @@ variable LREPLAYTRAP
    3 2 0 ADDI,  10 0 0 ADDI,  12 1 0 ADDI,
    9 NDICT REC-AT,
    NAME-COPY
-   11 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  11 9 11 ADD,
-   14 LREPLAYTRAP LABEL@ ADR,  14 11 0 STR,            \ [0] = the trap
-   14 0 MOVZ,  14 11 8 STR,
-   3 11 40 STR,
+   14 LREPLAYTRAP LABEL@ ADR,  14 9 0 STR,             \ [0] = the trap
+   14 0 MOVZ,  14 9 8 STR,
+   3 9 40 STR,
    PUBLISH,
    HW-RAISE,
    done B,
@@ -1163,7 +1155,7 @@ variable LREPLAYTRAP
    15 WL:RETIRED invert MOVN,  13 15 CMP,  C-EQ store BCOND,
    15 WL:RETIRED-NAMESPACE invert MOVN,  13 15 CMP,  C-NE bad BCOND,
    store LBL,
-   14 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  14 9 14 ADD,  13 14 40 STR,
+   13 9 40 STR,
    HIDX-EMIT:LREKEY LABEL@ BL,
    done B,
    s" E-SEAL-VIOLATION habu: record-wid! with no overlay, an index at or past NDICT, or an old or new wid neither a wordlist nor a retired marker"
@@ -1194,13 +1186,11 @@ variable LREPLAYTRAP
    14 9 8 LDR,
    13 give CBNZ,
       15 8 REPLAY-SCOPE:WIDN BAND-OFF LDR,  14 15 CMP,  C-CC bad BCOND,
-      15 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  15 9 15 ADD,
-      14 0 MOVZ,  14 15 8 STR,
+      14 0 MOVZ,  14 9 8 STR,
       done B,
    give LBL,
    14 bad CBNZ,
-   15 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  15 9 15 ADD,
-   14 XREG-RBASE WIDN-CELL LDR,  14 15 8 STR,
+   14 XREG-RBASE WIDN-CELL LDR,  14 9 8 STR,
    14 14 1 ADDI,  14 XREG-RBASE WIDN-CELL STR,
    done B,
    s" E-SEAL-VIOLATION habu: replay-private with no overlay, an index not a live package record below NDICT, a grant to a record that has one, or a take-back below the saved WIDN"
@@ -1227,7 +1217,6 @@ variable LREPLAYTRAP
    unparked LBL,
    10 DREC MOVZ,  11 5 10 MUL,  10 NDICT 10 MUL,
    10 DBASE 10 ADD,  11 DBASE 11 ADD,                 \ records [x10, x11)
-   12 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  10 10 12 ADD,  11 11 12 ADD,
    ZERO-SPAN,
    8 BAND,
    0 0<> SCOPE,
@@ -1238,8 +1227,7 @@ variable LREPLAYTRAP
    ZERO-SPAN,
    14 XREG-RBASE REPLAY-SCOPE:PEND LDR,  14 done CBZ,
    9 NDICT REC-AT,
-   11 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  11 9 11 ADD,
-   DREC 0 do  14 XREG-RBASE REPLAY-SCOPE:PEND-REC i + LDR,  14 11 i STR,  CELL +loop
+   DREC 0 do  14 XREG-RBASE REPLAY-SCOPE:PEND-REC i + LDR,  14 9 i STR,  CELL +loop
    9 XREG-RBASE PEND-CELL STR,
    14 0 MOVZ,  14 XREG-RBASE REPLAY-SCOPE:PEND STR,
    DREC 0 do  14 XREG-RBASE REPLAY-SCOPE:PEND-REC i + STR,  CELL +loop
@@ -1287,11 +1275,10 @@ variable LREPLAYTRAP
    3 2 0 ADDI,  4 13 0 ADDI,  10 0 0 ADDI,  12 1 0 ADDI,
    9 NDICT REC-AT,
    NAME-COPY
-   11 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  11 9 11 ADD,
-   CP 11 0 STR,                                       \ [0] = the entry, past a long name
-   14 0 MOVZ,  14 11 8 STR,
-   14 9 16 LDR,  14 14 4 ORR,  14 11 16 STR,          \ the kind beside the length
-   3 11 40 STR,
+   CP 9 0 STR,                                        \ [0] = the entry, past a long name
+   14 0 MOVZ,  14 9 8 STR,
+   14 9 16 LDR,  14 14 4 ORR,  14 9 16 STR,           \ the kind beside the length
+   3 9 40 STR,
    9 XREG-RBASE PEND-CELL STR,  14 XREG-RBASE TKA-CELL LDR,  14 XREG-RBASE PENDTKA-CELL STR,
    14 0 MOVZ,
    14 XREG-RBASE TSIG-A-CELL STR,   14 XREG-RBASE TSIG-U-CELL STR,
@@ -1394,11 +1381,10 @@ package ENGINE-EMIT
 
 public
 \ `immediate` writes one flag cell of the record just published and emits
-\ nothing, through the alias. The imm-mark primitive's body is this word too.
+\ nothing. The imm-mark primitive's body is this word too.
 : C-IMMEDIATE ( -- )
    9 NDICT 0 ADDI,  9 9 1 SUBI,  10 DREC MOVZ,  9 9 10 MUL,  9 DBASE 9 ADD,
-   11 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  11 9 11 ADD,   \ x11 = the record through the alias
-   10 9 16 LDR,  10 10 DNAME-IMM ORRI,  10 11 16 STR, ;
+   10 9 16 LDR,  10 10 DNAME-IMM ORRI,  10 9 16 STR, ;
 
 private
 

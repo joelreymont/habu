@@ -241,8 +241,7 @@ private
    XREF-REC XREF-NAME$ STR:LEN
    DOES-CLAUSE:SUFFIX$ STR:LEN + CODE-SPACE:SLOTS ;
 
-\ The definer's `does>` rejected a clause with no record left. offs are the
-\ emission's units past its first.
+\ offs are the emission's units past its first.
 : DOES-PROVE ( n str -- n n n n ) {: fun:n offs:str :}
    PENDING-PROVE {: idx:n fn:n size:n :}
    idx DOES-NAME-PAD {: pad:n :}

@@ -1,10 +1,10 @@
 \ code-window.f - the code region's RX view is never writable. The region is
-\ mapped twice (src/habu/habu2.f EM-MMAP-CODE-REGION): code runs from DBASE and
-\ every store goes to the RW alias at DBASE plus REGION-ALIAS:DELTA-CELL. A
+\ mapped twice (src/habu/habu2.f EM-MMAP-CODE-REGION): code runs from CODE:START
+\ and every store goes to the RW alias, REGION-ALIAS:DELTA-CELL above it. A
 \ store that misses the alias faults in the build: `install --force` compiles
 \ the prefix through every definer and patch path, the AOT seed and pass 2.
 \ A raw store into the RX view faults: the view is one mapping, so a store above
-\ CP and one into the dictionary below it stand for every address in it. The
+\ CP and one at the region's first address stand for every address in it. The
 \ read control pins that the rejection is about writability, not an unmapped
 \ address.
 
@@ -42,11 +42,11 @@ package CODE-WINDOW-TEST
    s" TRUSTED: CW-FAR ( -- ) 0 cp@ $40000 + ! ; CW-FAR" TRAPS
    s" the same address reads, so the rejection is about writability" T-LABEL
    s" TRUSTED: CW-READ ( -- ) cp@ $40000 + @ drop ; CW-READ" ACCEPTS
-   s" the dictionary below CP is not writable either" T-LABEL
-   s" TRUSTED: CW-DICT ( -- ) 0 dbase@ ! ; CW-DICT" TRAPS ;
+   s" the region's first address is not writable either" T-LABEL
+   s" TRUSTED: CW-BASE ( -- ) 0 CODE:START ! ; CW-BASE" TRAPS ;
 
-\ undefine writes a dictionary record through the RW alias: a child sharing
-\ either mapping would hide CW-KEEP from the parent's next token.
+\ undefine writes a dictionary record: a child sharing the records would hide
+\ CW-KEEP from the parent's next token.
 : TEST-FORK-REGION ( -- )
    s" a forked child's dictionary writes leave the parent unchanged" T-LABEL
    S\" require src/lib/error.f\nrequire src/lib/process-fork.f\n: CW-KEEP ( -- n ) 17 ;\n: CW-CHILD ( -- ) s\" undefine CW-KEEP\" evaluate-closed ;\n: CW-FORK ( -- ) PROC-FORK:CHECKED dup PID>N 0= if drop ['] CW-CHILD ERROR:CHILD-TOP then PID>N wait-status 0<> if 75 throw then ;\nCW-FORK CW-KEEP .\n"

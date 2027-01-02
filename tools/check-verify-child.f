@@ -72,7 +72,7 @@
 \ A throw that ends the composition after its rejection wrote its record
 \ answers rejected, missing, unread or full. missing is a file a loader names
 \ that is not there, unread one found that cannot be read, and full a
-\ dictionary with no record left; TARGET, the rest of the line after a space
+\ fixed space the source filled; TARGET, the rest of the line after a space
 \ and absent when empty, is that file as it was resolved
 \ (VERIFY:FAULT-TARGET$). A throw of any other code ends the child with no
 \ result line.

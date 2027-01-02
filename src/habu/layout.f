@@ -70,8 +70,8 @@ public
 
 ;package
 
-\ Fixed budget for dictionary and code, including the retained build host and
-\ its replacement core.
+\ Fixed budget for code, including the retained build host's and its
+\ replacement core's.
 $2300000 constant REGION
 \ The code region's offset past the largest text and its read-write tail: from
 \ the image's base where Linux reserves it, from __text where macOS hints it.
@@ -80,11 +80,7 @@ $2000000 constant REGION-OFF
 \ region lying within it of __text.
 $8000000 constant BL-REACH
 
-\ DICT-SIZE = CFSTK-OFF (= DICT-CAP * DREC record slots) + $1000 control-flow
-\ stack; the code area follows at DBASE+DICT-SIZE inside the REGION.
-\ Keep DICT-BITS/CFSTK-OFF/DICT-SIZE in step. Maki's STEP
-\ import needs over 65,536 checked records.
-$601000 constant DICT-SIZE
+\ A dictionary record's bytes.
 48 constant DREC
 \ A name past DNAME-INL bytes or a `;does` clause's (DOES-REC) is out of line:
 \ [24] holds its address and [16] DNAME-EXT, which readers test, not the length.
@@ -144,19 +140,12 @@ $4000000000000000 constant DNAME-WIDE
 \ Compile-mode references (unchecked code, TRUSTED:
 \ bodies) are declared trusted boundaries and unaffected.
 $8000000000000000 constant DNAME-INT
-\ DICT-CAP: dictionary record slots.
-17 constant DICT-BITS
-1 DICT-BITS lshift constant DICT-CAP
-$600000 constant CFSTK-OFF
 
-\ Profiler counter band: one 64-bit sample counter per dictionary slot, reserved
-\ at the very top of the DATA region [DATA-SIZE - PROF-CNT-BYTES, DATA-SIZE).
-\ The band opens with PROF-STATE-BYTES of the profiler's own cells (sample
-\ total and limit, the two buckets, the dictionary base recorded by prof-on, the
-\ arena, the clock, the handlers inside and the control words' ticket lock) and
-\ the counters follow.
+\ The profiler's own cells, which open its counter band (BOOT:DICT-BYTES): the
+\ sample total and limit, the two buckets, the dictionary base recorded by
+\ prof-on, the arena, the clock, the handlers inside and the control words'
+\ ticket lock.
 80 constant PROF-STATE-BYTES
-DICT-CAP cells PROF-STATE-BYTES + constant PROF-CNT-BYTES
 
 0 constant DP-CELL
 8 constant HND-CELL
@@ -348,8 +337,8 @@ public
 $27C8 constant CLAIMS
 ;package
 
-\ REGION-ALIAS:DELTA-CELL: the region's RW alias minus its RX base (DBASE). The
-\ region is mapped twice: code runs from DBASE and every store into the region
+\ REGION-ALIAS:DELTA-CELL: the code region's RW alias minus its RX base. The
+\ region is mapped twice: code runs from the base and every store into the region
 \ goes to its address plus this delta. Each run maps its own alias, so the cell
 \ is live state: the boot publishes it and every task region copies it. A
 \ forked child maps its own alias at the parent's alias address, so the delta it
@@ -858,9 +847,9 @@ $2D18 constant FAULT-ADDRESS-CELL
 $2D20 constant FAULT-AT-CELL
 \ FAULT-OWNER-CELL: the dictionary record of the word owning that code, 0 for none.
 $2D28 constant FAULT-OWNER-CELL
-\ DBASE-CELL: the live region's base, every engine thread's DBASE. An
-\ engine's boot stores it in the main DATA and src/lib/task.f copies it to a
-\ task's region. An arm64 stripped program, which has no live region, leaves
+\ DBASE-CELL: the first dictionary record's address, every engine thread's
+\ DBASE. An engine's boot stores it in the main DATA and src/lib/task.f copies
+\ it to a task's region. An arm64 stripped program, which has no records, leaves
 \ it at its mapping's zero; an x86-64 one, which keeps DBASE nowhere else,
 \ stores its text content's end there.
 $2D90 constant DBASE-CELL
@@ -912,13 +901,12 @@ $2CE8 constant DATA-FLOOR-CELL
 \ PRIM-TABLE-CELL: the kernel's primitive table, count in the cell before, as
 \ an offset from RBASE-CELL's address; 0 in a stripped program.
 $2CF0 constant PRIM-TABLE-CELL
-\ DEF-OCC:PTR-CELL holds this process's dictionary occurrence allocation, not an
-\ image address: last-issued, then DICT-CAP u64 slots. Every engine boot maps a
-\ fresh one and stores it here; a stripped program has none.
+\ DEF-OCC:PTR-CELL holds the address of the dictionary's occurrence numbers,
+\ BOOT:OCC-AT: the last issued, then a u64 for each record. Every engine boot
+\ issues them afresh and stores it; a stripped program has none.
 package DEF-OCC
 public
 $2D08 constant PTR-CELL
-DICT-CAP 1+ cells constant STATE-BYTES
 ;package
 \ TEXT-SIZE-CELL: the running image's text content size in bytes from the base
 \ RBASE-CELL holds - the header's text-size field less IMAGE-TEXT-CONTENT-ADJ.
@@ -1415,8 +1403,22 @@ PD-TABLE-END constant DATA-START
 
 package BOOT
 private
+\ The dictionary's range ends DATA and is sparse like the rest of it: the
+\ records, growing up, then an occurrence number for each, then the profiler's
+\ cells and a sample counter for each. A Wasm program has no records.
+: DICT-BYTES ( -- n ) HB-TARGET-WASM? if 0 else $1000000000 then ;
+\ The records the range holds, about 2^30: Maki's STEP import alone makes over
+\ 65,536. The slot past the last is a `does>` clause's, written one past its
+\ definer's before either is published.
+DICT-BYTES PROF-STATE-BYTES - CELL - DREC -  DREC 2 cells + /  constant DICT-RECORDS
+\ The offsets of the records and of their occurrence numbers in a DATA of n bytes.
+: DICT-AT ( n -- n ) DICT-BYTES - ;
+: OCC-AT ( n -- n ) DICT-AT  DICT-RECORDS 1+ DREC * + ;
 \ The offsets from DATA-VA where the user's data starts and DP stops: a build lays the target's data between them.
-: DATA-BOUNDS ( -- n n ) DATA-START  DATA-SIZE PROF-CNT-BYTES - ;
+\ A Wasm memory ends where an i32 address wraps, and DP stops short of that; the
+\ distance is free, but each module states it, so a change changes every module.
+: DATA-BOUNDS ( -- n n )
+   DATA-START  DATA-SIZE HB-TARGET-WASM? if $100050 - else DICT-AT then ;
 ;package
 
 \ The bytes below a build's image where a routed header store marks its cell:

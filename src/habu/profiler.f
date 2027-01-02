@@ -50,7 +50,7 @@ private
 72 constant ARN-SPILL       \ new-code samples the deferred buffer had no room for
 80 constant ARN-DEFER       \ deferred slots waiting for the next report to name them
 88 constant ARN-OLDHI       \ the high mark before a rebuild: what the handler could name
-96 constant ARN-IDS         \ profile identities issued this session, at most DICT-CAP
+96 constant ARN-IDS         \ profile identities issued this session, at most PROF-RECS
 104 constant ARN-CHUNKS      \ linked chunks holding copied names
 \ prof-on leaves both 0 when the host does not say the owner's stack: no SP lies in [0, 0).
 112 constant ARN-STACK-TOP   \ the owner's stack top
@@ -81,7 +81,8 @@ $10000 constant PROF-CALL-SLOTS
 $FFFF  constant PROF-CALL-MASK          \ the slot index, PROF-CALL-SLOTS wide
 18 constant PROF-REC-BITS               \ a record index plus the one value above it
 $3FFFF constant PROF-REC-MASK
-DICT-CAP constant PROF-CALLER-NONE      \ no record index reaches it: the unknown caller
+1 PROF-REC-BITS 1- lshift constant PROF-RECS   \ the records and identities a session holds (IDS-FIT)
+PROF-RECS constant PROF-CALLER-NONE     \ no record index reaches it: the unknown caller
 24 constant PROF-CALL-ENT               \ key+1, the count, then the ARN-SEQ that last counted it
 8  constant PROF-CALL-PROBE
 $9E3779B97F4A7C15 constant PROF-HASH    \ golden-ratio multiplier; the top 16 bits index
@@ -106,13 +107,13 @@ $40000 constant PROF-DEFER-SLOTS
 5  constant PROF-CALLERS                \ caller lines under each row: the top few, not every one
 PROF-CALL-SLOTS PROF-CALL-ENT * constant ARN-CALL-BYTES
 \ The qualifier table: wids, at most two per record, at half load or less.
-DICT-CAP 4 * constant PROF-QUAL-SLOTS
+PROF-RECS 4 * constant PROF-QUAL-SLOTS
 PROF-QUAL-SLOTS 1- constant PROF-QUAL-MASK
 32 constant PROF-QUAL-BITS
 PROF-QUAL-SLOTS cells constant ARN-QUAL-BYTES
 ARN-HDR constant ARN-QUAL
 ARN-QUAL ARN-QUAL-BYTES + constant ARN-CALL    \ the caller table
-DICT-CAP cells constant ARN-INCL-BYTES
+PROF-RECS cells constant ARN-INCL-BYTES
 PROF-DEFER-SLOTS PROF-DEFER-ENT * constant ARN-DEF-BYTES
 ARN-CALL ARN-CALL-BYTES + constant ARN-INCL    \ inclusive samples, one per RECORD
 ARN-INCL ARN-INCL-BYTES + constant ARN-STAMP   \ the sample serial each record was last counted in
@@ -125,8 +126,8 @@ ARN-STAMP ARN-INCL-BYTES + constant ARN-DEF    \ the deferred samples
 16 constant RID-LEN
 24 constant RID-START
 32 constant RID-END
-DICT-CAP PROF-ID-ENT * constant ARN-RECS-BYTES
-DICT-CAP cells constant ARN-LIVE-BYTES
+PROF-RECS PROF-ID-ENT * constant ARN-RECS-BYTES
+PROF-RECS cells constant ARN-LIVE-BYTES
 ARN-DEF ARN-DEF-BYTES + constant ARN-RECS
 ARN-RECS ARN-RECS-BYTES + constant ARN-LIVE
 ARN-LIVE ARN-LIVE-BYTES + constant ARN-BYTES
@@ -449,7 +450,7 @@ target
 : SESSION-START ( -- )
    0 ARN-IDS ARENA!  0 ARN-FREE ARENA!
    begin ARN-CHUNKS ARENA@ dup 0<> while CHUNK-DROP repeat drop
-   DICT-CAP 0 ?do -1 i LIVE ! loop ;
+   PROF-RECS 0 ?do -1 i LIVE ! loop ;
 
 : QUAL-SLOT ( n -- ^n ) cells ARN-QUAL + ARENA-CELL ;
 : QUAL-HASH ( n -- n ) PROF-HASH * PROF-QUAL-MASK and ;
@@ -549,7 +550,7 @@ target
       id exit
    then
    ARN-IDS ARENA@ {: id:n :}
-   id DICT-CAP >= if IDS-FULL$ DIE then
+   id PROF-RECS >= if IDS-FULL$ DIE then
    1 ARN-IDS ARENA+!  id ;
 
 : ID-NEW ( n -- )
@@ -559,6 +560,10 @@ target
    ord id RID-OWNER ID-CELL !
    0 id RID-START ID-CELL !  0 id RID-END ID-CELL !
    id ord LIVE ! ;
+
+\ LIVE and the qualifier table hold PROF-RECS ordinals: a larger dictionary ends
+\ the process.
+: IDS-FIT ( -- ) ndict@ PROF-RECS > if IDS-FULL$ DIE then ;
 
 \ The first ordinal below ndict with no ID, else ndict.
 : PENDING ( -- n )
@@ -851,6 +856,7 @@ HB-TARGET-ARM64? 0= [if]
 \ Run from Habu code only, never from a sample.
 : SYNC ( -- )
    PROF-ARENA BAND-CELL @ 0= if exit then
+   IDS-FIT
    ARN-HI ARENA@ ARN-OLDHI ARENA!
    FOLD SNAPSHOT INDEX-BUILD INDEX-SORT REPLAY ;
 
@@ -1640,12 +1646,13 @@ FUNCTION: STACKSIZE-CALL pthread_get_stacksize_np ( n -- n ) ;FUNCTION
 : BAND-CLEAR ( -- )
    0 PROF-TOT BAND-CELL !  0 PROF-OTHER BAND-CELL !
    0 PROF-FOREIGN BAND-CELL !
-   DICT-CAP 0 ?do 0 i CNT-CELL ! loop ;
+   PROF-RECS 0 ?do 0 i CNT-CELL ! loop ;
 
 \ soft is the soft RLIMIT_STACK. The clock is stopped through the clears
 \ and the rebuild; CLOCK-ARM starts it.
 : START ( n n -- )
    {: n:n soft:n :}
+   IDS-FIT
    0 LEAVE-RUNS
    n PROF-LIM BAND-CELL !
    BAND-CLEAR  dbase@ PROF-DBASE BAND-CELL !
@@ -1770,6 +1777,7 @@ FUNCTION: STACKSIZE-CALL pthread_get_stacksize_np ( n -- n ) ;FUNCTION
    {: cp:n nd:n :}
    PROF-ARENA BAND-CELL @ 0= if exit then
    ARN-IDS ARENA@ 0= if exit then
+   IDS-FIT
    cp nd REWIND? 0= if exit then
    CLOCK-HOLD  SYNC  cp nd RETIRE  PRUNE  CLOCK-RESUME ;
 

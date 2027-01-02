@@ -1442,8 +1442,8 @@ SUITE load-reject-diag
    test/load-reject-diag-test.f
 ;SUITE
 
-SUITE dictionary-full
-   test/dictionary-full-test.f
+SUITE ndict-count
+   test/ndict-count.f
 ;SUITE
 
 SUITE load-argv-contract

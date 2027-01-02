@@ -64,7 +64,7 @@
 \ (bit 56), or a file's (bit 61), which a page smaps counts as Rss always is,
 \ or, in a mapping whose smaps Swap is 0, swapped (bit 62);
 \ the shared zero page is neither, and the scan skips it. Owned pages are
-\ given in order (the dictionary band, DATA below `here`, recorded spans, live
+\ given in order (DATA below `here`, the dictionary, recorded spans, live
 \ heap blocks, the profile's own) while the mapping's Rss lasts, a span every
 \ page it touches and a heap block only its own bytes of each, so blocks that
 \ share a page are given it once, a homed block's taken from its home, whose
@@ -597,10 +597,10 @@ $C0606610 constant PM-SCAN    \ PAGEMAP_SCAN, linux/fs.h's _IOWR of struct pm_sc
 
 \ The container kinds; a snapshot's containers sum to its Rss.
 1  constant K-IMAGE       \ the engine's image file outside DATA, by path
-2  constant K-DICT        \ the code region's dictionary band
-3  constant K-CODE        \ the code region's code band
+2  constant K-DICT        \ the dictionary's range, which ends the DATA window
+3  constant K-CODE        \ the code region
 4  constant K-DATA        \ the DATA window below `here`
-5  constant K-DATA-FREE   \ the DATA window from `here` up
+5  constant K-DATA-FREE   \ the DATA window from `here` up to the dictionary
 6  constant K-TABLE       \ a DYNAMIC-BUFFER's owned pages, by its word
 7  constant K-STACK
 8  constant K-FILE        \ any other named mapping, by its name
@@ -927,11 +927,10 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
 : HERE-N ( -- n ) here BYTE-VIEW NULL-PTR BYTE-VIEW - ;
 
 \ The code region's read-write view, which holds its pages a second time.
-: ALIAS ( -- n ) dbase@  DATA-VA REGION-ALIAS:DELTA-CELL + >CELL @  + ;
+: ALIAS ( -- n ) CODE:START  DATA-VA REGION-ALIAS:DELTA-CELL + >CELL @  + ;
 
-\ A view of the code region at base: its dictionary band, then its code band.
-: BANDS ( n n n -- ) {: s:n e:n base:n :}
-   s  e base CODE:START dbase@ - + min  PAGES GIVE K-DICT 0 0 0 CON+
+\ A view of the code region.
+: CODE-VIEW ( n n -- ) {: s:n e:n :}
    s e SHARED-IN GIVE K-SHARED 0 0 0 CON+
    REMAIN @ K-CODE 0 0 0 CON+ ;
 
@@ -943,10 +942,11 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    \ pagemap shows a page being moved as swapped, smaps counts it in Rss: with no Swap, each is one.
    i 6 cells V@ 0= if IS-SWAPPED else 0 then SWAP-HELD !
    s FBASE @ FILE-RESERVE WITHIN? if REMAIN @ K-PROFILE 0 0 0 CON+ exit then
-   s dbase@ CODE:END dbase@ - WITHIN? if s e dbase@ BANDS exit then
-   s ALIAS CODE:END dbase@ - WITHIN? if s e ALIAS BANDS exit then
+   CODE:END CODE:START - {: region:n :}
+   s CODE:START region WITHIN?  s ALIAS region WITHIN?  or if s e CODE-VIEW exit then
    s DATA-VA DATA-SIZE WITHIN? if
       s  e HERE-N PAGE-UP min  PAGES GIVE K-DATA 0 0 0 CON+
+      s dbase@ max  e  PAGES GIVE K-DICT 0 0 0 CON+
       s e SHARED-IN GIVE K-SHARED 0 0 0 CON+
       REMAIN @ K-DATA-FREE 0 0 0 CON+ exit
    then

@@ -25,6 +25,7 @@ HB-TARGET-WINDOWS? [if]
 require src/os/fixed-layout.f
 
 package X64CRASH
+EXPORT BOOT:DICT-RECORDS
 using X64ASM
 using X64CODE
 using FAULT-RECORD
@@ -136,14 +137,14 @@ variable DEC-CELL
 \ OWNER ( rdi = an address, rsi = the dictionary's base or 0, rdx = its record
 \ count -- rsi = the name of the word whose code holds the address, 0 for none,
 \ rdx = its length, rcx = its record while rsi is nonzero ): a scan of the
-\ records, as many as DICT-CAP. Package rows hold wordlist ids where a word's
-\ span is. Clobbers rax, r11 and, with no word, rcx; rdi survives.
+\ records, as many as the dictionary's range holds. Package rows hold wordlist
+\ ids where a word's span is. Clobbers rax, r11 and, with no word, rcx; rdi survives.
 : EMIT-FAULT-OWNER ( -- )
    LBL LBL LBL LBL LBL {: scan:label code:label next:label hit:label none:label :}
    LBL {: inline:label :}
    OWNER-LBL LBL,
    RSI TEST,  C-E none JCC,
-   RAX DICT-CAP IMM32,  RDX RAX ASM-SINK ENC-CMP-RR  C-A RDX RAX ASM-SINK ENC-CMOVCC
+   RAX DICT-RECORDS IMM32,  RDX RAX ASM-SINK ENC-CMP-RR  C-A RDX RAX ASM-SINK ENC-CMOVCC
    RCX RSI MOV,
    scan LBL,
       RDX TEST,  C-E none JCC,

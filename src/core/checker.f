@@ -22501,11 +22501,9 @@ EXPORT BOOT:data-base
 EXPORT CHECK:CK-REC-WID
 EXPORT CHECKER-RESOLVE:REC-AT
 
-\ The record's wordlist cell is write-protected: one aligned store through the
-\ region's write alias, so a task reads the old cell or the new one.
-: WL-STAMP ( n ^n -- ) {: wid:n rec:^ :}
-   data-base REGION-ALIAS:DELTA-CELL + @ {: delta:n :}
-   wid  rec DICT-WORDLIST-SLOT cells + delta +  ! ;
+\ One aligned store into the record's wordlist cell, so a task reads the old cell
+\ or the new one.
+: WL-STAMP ( n ^n -- ) DICT-WORDLIST-SLOT cells + ! ;
 
 : RETIRE-RAW ( ^n -- ) WL:RETIRED swap WL-STAMP ;
 
@@ -22746,9 +22744,6 @@ EXPORT CHECKER-RESOLVE:REC-AT
    r 0= IF -1 EXIT THEN
    r dbase@ - DREC / ;
 : NS-RECORD ( str -- nullable<n> ) BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE ;
-: ROOM ( str -- ) {: s:str :}
-   ndict@ DICT-CAP < IF EXIT THEN
-   s s REJECTION:DICTIONARY-FULL ;
 
 public
 \ A colon at an edge or a second colon is rejected, as namespace-record
@@ -22760,7 +22755,6 @@ public
       none OF ENDOF
       some OF EXIT ENDOF
    ;MATCH
-   s ROOM
    s s 0 cp@ CODE-SPACE:ROOM
    s own namespace-record REC-AT ;
 private
@@ -23094,7 +23088,6 @@ SNAP-CELLS cells constant SCOPE-BYTES
       none OF ENDOF
       some OF drop EXIT ENDOF
    ;MATCH
-   sym SYM-NAME$ ROOM
    sym SYM-NAME$ wid replay-record ;
 
 \ Duplicates: a does> clause, which no symbol records; while the overlay is open,
@@ -23131,7 +23124,6 @@ SNAP-CELLS cells constant SCOPE-BYTES
    ix MARK @ < IF EXIT THEN
    s STR:LEN t STR:LEN - {: q:n :}
    c STR:DATA q +  c STR:LEN q - >str {: ct:str :}
-   ct ROOM
    ct wid CHECKER-RESOLVE:WL-PROBE MATCH nullable
       none OF ENDOF
       some OF

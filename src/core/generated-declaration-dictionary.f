@@ -18,11 +18,6 @@ public
 : ROLLBACK ( -- )
    NDICT-MARK @ RETIRE-ABOVE ;
 
-\ Rejects a declaration whose first word is s when its n records do not fit,
-\ placed at the token read last, where the declaration ran out of room.
-: PREFLIGHT ( str n -- ) {: s:str n:n :}
-   n DICT-CAP ndict@ - > IF s SRCLOC:TOKEN$ >str REJECTION:DICTIONARY-FULL THEN ;
-
 private
 
 seal-package

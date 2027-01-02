@@ -331,7 +331,7 @@ so the message names the mechanism that caught the fault
 - `error[E-MEMORY-FAULT]: a read or write faulted`, or for a jump `a jump to
   an address holding no code` (exit 110), notes `address` and `in`: Habu code
   read, wrote or jumped to unmapped, unwritable or not executable memory, or
-  jumped to a zero word of the live region. It
+  jumped to a zero word of the code region. It
   is thrown on the faulting thread, so `catch` receives 110 and a task ends
   with it; the record is written even when a catch takes the throw.
 - These records have REJECTION's form, prose or JSON.
