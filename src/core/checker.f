@@ -24948,11 +24948,6 @@ variable EV-HIT   variable EV-KIND   variable EV-A0   variable EV-A1
    REC-ON @ 0= IF EXIT THEN
    kind EV-KIND !  a0 EV-A0 !  a1 EV-A1 !  -1 EV-HIT ! ;
 
-EXPORT CHECKER-TAPE:K-OPERAND
-
-: EV-OPERAND ( -- )
-   K-OPERAND 0 0 EVENT! ;
-
 \ One event (kind, a0, a1) per reported token; event i is the token at ordinal
 \ EV-LO + i.
 TABLE-BASE EV-P     variable EV-CAP
@@ -24960,6 +24955,14 @@ variable EV-LO   variable EV-N
 global
 3 constant EV-CELLS
 private
+
+: REC-OFF ( -- )
+   0 REC-ON ! ;
+
+EXPORT CHECKER-TAPE:K-OPERAND
+
+: EV-OPERAND ( -- )
+   K-OPERAND 0 0 EVENT! ;
 
 : EV-START ( -- )
    REC-IX @ EV-LO !  0 EV-N ! ;
@@ -24989,9 +24992,6 @@ private
 
 : REC-CUT ( n n n -- )
    BWIN-N !  CWIN-N !  REC-IX !  0 CWIN-LAST ! ;
-
-: REC-OFF ( -- )
-   0 REC-ON ! ;
 
 : REC-COMMIT ( -- )
    REC-ON @ 0= IF EXIT THEN
