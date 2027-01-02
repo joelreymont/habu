@@ -149,6 +149,7 @@ STRUCTURE page-state DERIVE addr
    FIELD masked bool
    FIELD veil text-veil
    FIELD veil-depth n
+   FIELD knocks bool
 ;STRUCTURE
 public
 \ Physical origin of a glyph, including text rise and the current CTM.
@@ -340,7 +341,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    PDF-GRAPHICS:IDENTITY PDF-GRAPHICS:DEFAULT -1 0.0 0.0 0.0 1.0 0.0 0.0 0 true false PDF--TEXT-TEXT--STATE:MAKE s PAGE-STATE-GRAPHICS !
    PDF-GRAPHICS:IDENTITY s PAGE-STATE-TEXT-MATRIX ! PDF-GRAPHICS:IDENTITY s PAGE-STATE-LINE-MATRIX !
    0 s PAGE-STATE-SPACE ! 0 s PAGE-STATE-PRESS !
-   false s PAGE-STATE-MASKED ! construct text-veil unshown s PAGE-STATE-VEIL !
+   false s PAGE-STATE-MASKED ! construct text-veil unshown s PAGE-STATE-VEIL ! false s PAGE-STATE-KNOCKS !
    a ARENA:ALLOCATOR 0 [type] saved-state VEC:NEW s PAGE-STATE-STACK !
    a ARENA:ALLOCATOR VEC:NEW-BYTES s PAGE-STATE-GLYPHS !
    a PDF-GRAPHICS:NEW s PAGE-STATE-PAINT-PATH !
@@ -602,12 +603,10 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    value s" true" STR:= if true exit then
    value STR:LEN 0= value s" null" STR:= or value s" false" STR:= or
    0= if PDF:E-SYNTAX throw then false ;
-\ The space of a group's dictionary, 0 when it names none. An element of a
-\ knockout group (/K true) shows nothing of those before it: refused.
+\ The space of a group's dictionary, 0 when it names none.
 : GROUP-SPACE ( str ^page-state -- n )
    {: group:str s:^ :}
    group s" /S" s GET s RESOLVED s" /Transparency" PDF:NAME= EXT-DEFAULT
-   group s" /K" s GROUP-FLAG 0= EXT-DEFAULT
    group s" /CS" s GET {: space:str :}
    space s PRESENT? if space s RESOLVED s SPACE-SIZE else 0 then ;
 \ A grey group shows a colour as its grey (ISO 32000-2 10.4.2.2), which can hide
@@ -652,12 +651,18 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
       op s" f" STR:= op s" F" STR:= or op s" f*" STR:= or if 1 else 3 then then then {: painted:n :}
    painted 2 <> painted 4 <> and paint PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= 0= and
    painted 1 <> painted 4 <> and paint PDF--GRAPHICS-STYLE:STROKE-ALPHA @ 1.0 f= 0= and or ;
+\ An element of a knockout group (/K true) lies on what was under the group, and
+\ nothing of the elements before it shows through (ISO 32000-2 11.4.6). Opaque ones
+\ hide those in any group, so `knocks`, in such a group and all drawn in it, refuses
+\ only what is partly transparent: under that the earlier ones would show.
 \ Alphas and masks that count as shape (/AIS true) leave the same picture as those
-\ that count as opacity, but where one element replaces another (ISO 32000-2
-\ 11.3.7.2, 11.4.6): what it is in part then shows the other still. A fill and its
-\ stroke and the glyphs of one text object are such elements: refused.
-: SHAPE-CHECK ( str ^page-state -- )
-   {: op:str s:^ :} s PAGE-STATE-PRESS @ 8 and 0= if exit then op PAINTS? 0= if exit then
+\ that count as opacity, but where one element replaces another so (11.3.7.2): what
+\ it is in part then shows the other still. A fill and its stroke and the glyphs of
+\ one text object are such elements: refused.
+: KNOCK-CHECK ( str ^page-state -- )
+   {: op:str s:^ :} s PAGE-STATE-KNOCKS @ {: knocks:bool :}
+   s PAGE-STATE-PRESS @ 8 and 0= knocks 0= and if exit then op PAINTS? 0= if exit then
+   knocks if op s PARTLY? 0= EXT-DEFAULT exit then
    op s" S" STR:= op s" s" STR:= or op s" f" STR:= or op s" F" STR:= or op s" f*" STR:= or if exit then
    op SHOW-MODE 0 >= s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:KNOCKOUT @ 0= and if exit then
    op s PARTLY? 0= EXT-DEFAULT ;
@@ -682,11 +687,12 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :}
    1.0 paint PDF--GRAPHICS-STYLE:FILL-ALPHA ! 1.0 paint PDF--GRAPHICS-STYLE:STROKE-ALPHA !
    false s PAGE-STATE-MASKED ! group s GROUP-SPACE {: own:n :}
+   group s" /K" s GROUP-FLAG if true s PAGE-STATE-KNOCKS ! then
    group s" /I" s GROUP-FLAG own 0<> and s PAGE-STATE-SPACE @ 1 <> and
    if own s PAGE-STATE-SPACE ! then ;
 \ A page's elements make a group over white paper (ISO 32000-2 11.4.7), named
 \ or not. Without another blend mode it shows what they show painted on the
-\ paper, transparent ones too; only its space can tell. Its /I counts for
+\ paper, transparent ones too; only its space and its /K can tell. Its /I counts for
 \ nothing: a page's group is isolated always.
 : CHECK-PAGE ( ^PDF:page ^page-state -- )
    {: p:^ s:^ :}
@@ -695,7 +701,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    ix p PDF-PAGE:REF @ c PDF:OBJECT c PDF:VALUE {: raw:str :}
    raw s" /OC" s REFUSE-MEMBER
    raw s" /Group" s GET {: group:str :}
-   group s PRESENT? if group s GROUP-SPACE s PAGE-STATE-SPACE ! then
+   group s PRESENT? if group s GROUP-SPACE s PAGE-STATE-SPACE ! group s" /K" s GROUP-FLAG s PAGE-STATE-KNOCKS ! then
    p PDF-PAGE:RESOURCES @ s CHECK-SCOPE ;
 : REF= ( PDF:reference PDF:reference -- bool )
    PDF-REFERENCE:UNMAKE {: b:n bg:n :} PDF-REFERENCE:UNMAKE {: a:n ag:n :} a b = ag bg = and ;
@@ -781,7 +787,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    parent PAGE-STATE-GRAPHICS @ s PAGE-STATE-GRAPHICS !
    parent PAGE-STATE-STRICT-PAINT @ s PAGE-STATE-STRICT-PAINT !
    parent PAGE-STATE-SPACE @ s PAGE-STATE-SPACE ! parent PAGE-STATE-PRESS @ s PAGE-STATE-PRESS !
-   parent PAGE-STATE-MASKED @ s PAGE-STATE-MASKED !
+   parent PAGE-STATE-MASKED @ s PAGE-STATE-MASKED ! parent PAGE-STATE-KNOCKS @ s PAGE-STATE-KNOCKS !
    s PAGE-STATE-STRICT-PAINT @ if resources s CHECK-SCOPE then
    s PAGE-STATE-GRAPHICS {: g:^ :}
    g PDF--TEXT-TEXT--STATE:CTM @ transform PDF-GRAPHICS:PRODUCT g PDF--TEXT-TEXT--STATE:CTM !
@@ -885,8 +891,8 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
 \ Its group is isolated whatever it says, as nothing lies under it.
 : MASK-PAINTED ( ^ext-state ^page-state [ -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
    {: ext:^ s:^ run paint :} ext s MASK-FORM {: row:^ :} ext EXT-STATE-MASK @ {: mask:str :}
-   s PAGE-STATE-SPACE @ s PAGE-STATE-STACK @ VEC:COUNT {: space:n saved:n :}
-   s SAVE false s PAGE-STATE-MASKED ! s 8 paint PAGE-SCOPE
+   s PAGE-STATE-SPACE @ s PAGE-STATE-KNOCKS @ s PAGE-STATE-STACK @ VEC:COUNT {: space:n knocks:bool saved:n :}
+   s SAVE false s PAGE-STATE-MASKED ! false s PAGE-STATE-KNOCKS ! s 8 paint PAGE-SCOPE
    s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: style:^ :}
    style PDF--GRAPHICS-STYLE:FILL @ {: fill:PDF-GRAPHICS:colour :}
    mask s LUMINOUS? if mask row XOBJECT-GROUP @ s BACKDROP style PDF--GRAPHICS-STYLE:FILL ! 1.0 else 0.0 then
@@ -895,7 +901,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    fill style PDF--GRAPHICS-STYLE:FILL ! 1.0 style PDF--GRAPHICS-STYLE:FILL-ALPHA !
    row XOBJECT-GROUP @ s" /Group" s GET s GROUP-SPACE s PAGE-STATE-SPACE !
    run execute
-   space s PAGE-STATE-SPACE ! s 256 paint PAGE-SCOPE s 16 paint PAGE-SCOPE s saved RESTORE ;
+   space s PAGE-STATE-SPACE ! knocks s PAGE-STATE-KNOCKS ! s 256 paint PAGE-SCOPE s 16 paint PAGE-SCOPE s saved RESTORE ;
 : UNSUPPORTED? ( str -- bool )
    {: op:str :}
    op s" CS" STR:= op s" cs" STR:= or
@@ -1041,6 +1047,7 @@ private
 : FORM-STREAMED ( ^page-state PDF:reference str PDF-GRAPHICS:matrix box ^ARENA:arena [ str ^PDF-CONTENT:stream ^page-state -- ] [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] str -- )
    {: parent:^ ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box a:^ dispatch closing paint grouped:str :}
    grouped parent GROUP-FLAGS {: opening:n :}
+   opening 0<> parent PAGE-STATE-KNOCKS @ and 0= EXT-DEFAULT
    parent resources transform bounds opening paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
    grouped STR:LEN 0<> if grouped s FORM-GROUP then
    s a STREAM-INIT
@@ -1088,7 +1095,7 @@ private
    {: op:str o:^ s:^ resolve sink paint images check :}
    op check execute
    s PAGE-STATE-STRICT-PAINT @ op MARKED? and if o s CHECK-MARKED then
-   op s SPACE-CHECK op s SHAPE-CHECK
+   op s SPACE-CHECK op s KNOCK-CHECK
    op SHOW-MODE dup 0 >= if s paint VEIL o swap s sink SHOW-STREAM exit then drop
    op s" d" STR:= if o s DASH-STREAM exit then
    \ Ignored operators, including marked-content property lists, need no
@@ -1101,6 +1108,8 @@ private
       fixed s OBJECT-SPEC {: row:^ :}
       row XOBJECT-IS-IMAGE @ if
          row XOBJECT-IMAGE PDF--TEXT-IMAGE:MASK @ if s" f" s SPACE-CHECK then
+         s PAGE-STATE-KNOCKS @ if
+            s" f" s PARTLY? row XOBJECT-IMAGE PDF--TEXT-IMAGE:DICTIONARY @ s" /SMask" s GET s PRESENT? or 0= EXT-DEFAULT then
          s PAGE-STATE-MASKED @ if s paint MASK-ON then
          row XOBJECT-IMAGE @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:CTM @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT images execute
          s PAGE-STATE-MASKED @ if s paint MASK-OFF then
@@ -1306,6 +1315,7 @@ private
    ix page PAGE-STATE-RESOURCES @ page PAGE-STATE-ANCESTORS @ page PAGE-STATE-SCOPES @
    page PAGE-STATE-OWNER @ a NEW {: parent:^ :}
    true parent PAGE-STATE-STRICT-PAINT ! page PAGE-STATE-SPACE @ parent PAGE-STATE-SPACE !
+   page PAGE-STATE-KNOCKS @ parent PAGE-STATE-KNOCKS !
    raw s" /Subtype" parent GET parent RESOLVED s" /Form" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
    raw s" /OC" parent REFUSE-MEMBER
    raw parent PAGE-STATE-CURSOR @ PDF:REF-OF {: ref:PDF:reference :}

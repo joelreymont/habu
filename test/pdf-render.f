@@ -1151,7 +1151,6 @@ EXPORT FONT:FONT>N
    {: a:^ :}
    [: s" 0 0 20 20 re f" s" /OCProperties << /OCGs [10 0 R] /D << /OFF [10 0 R] >> >>" s" " s" " s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" 0 0 20 20 re f" s" " s" /OC 10 0 R" s" " s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
-   [: s" 0 0 20 20 re f" s" " s" /Group << /S /Transparency /I true /K true >>" s" " s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" /Fm Do" s" " s" " s" " s" /OC 10 0 R" s" 0 0 20 20 re f" a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" /Im Do" s" " s" " s" " s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" /OC /P BDC 0 0 20 20 re f EMC" a DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
@@ -1191,6 +1190,7 @@ EXPORT FONT:FONT>N
    s" /I false /K false" half 0 a PAGE-GROUP
    s" /I true /CS [/ICCBased << /N 3 >>]" half 0 a PAGE-GROUP
    s" /K true" half PDF:E-STREAM-FORM a PAGE-GROUP
+   s" /K true" s" 1 0 0 rg 20 20 80 80 re f /T gs 0 0 1 rg 60 60 80 80 re f" 0 a PAGE-GROUP
    s" /CS [/CalRGB << /WhitePoint [1 1 1] >>]" half 0 a PAGE-GROUP
    \ A grey group greys the colours it holds: this red and this green to one.
    s" /CS /DeviceGray" s" .5 g 20 20 80 80 re f .5 .5 .5 rg 60 60 80 80 re f" 0 a PAGE-GROUP
@@ -1221,7 +1221,11 @@ EXPORT FONT:FONT>N
    \ The content starts opaque whatever the stroke's alpha outside, which comes back.
    s" 6 w 20 20 m 90 20 l S /S gs 20 90 m 90 90 l S"
    s" /T gs 6 w /Fm Do 20 90 m 90 90 l S" s" " s" 20 20 m 90 20 l S" 0 a FORM-GROUP
+   \ In a knockout group only what is partly transparent would differ.
    s" " s" /Fm Do" s" /K true" child PDF:E-STREAM-FORM a FORM-GROUP
+   s" " s" /Fm Do" s" /K true" s" 0 0 50 50 re f /T gs 0 0 50 50 re B" PDF:E-STREAM-FORM a FORM-GROUP
+   s" 0 1 0 rg 10 10 80 80 re f 1 0 0 rg 20 20 80 80 re f 0 0 1 rg 30 30 90 30 re f /S gs 60 60 80 80 re f"
+   s" 0 1 0 rg 10 10 80 80 re f /Fm Do 0 0 1 rg /S gs 60 60 80 80 re f" s" /K true" s" 1 0 0 rg 20 20 80 80 re f 0 0 1 rg /T gs 30 30 90 30 re f" 0 a FORM-GROUP
    s" 0 1 0 rg 10 10 80 80 re f .3 g 20 20 80 80 re f /S gs .11 g 60 60 80 80 re f"
    s" 0 1 0 rg 10 10 80 80 re f  /Fm Do" s" /I true /CS /DeviceGray" child 0 a FORM-GROUP
    \ A group that is not isolated has the page's space, whatever its own.
@@ -1388,6 +1392,30 @@ EXPORT FONT:FONT>N
    s" /M gs BT /F1 9 Tf q (A) Tj Q ET" lit PDF:E-STREAM-FORM s" a mask's scope past its Q" a MASK-CASE
    s" /M gs BT /F1 9 Tf (A) Tj q ET Q" lit PDF:E-STREAM-FORM s" a mask's scope within a q" a MASK-CASE
    s" BT /M gs /F1 9 Tf q Q (A) Tj q (B) Tj Q /A Do (C) Tj" lit 0 s" a mask's text left open" a MASK-CASE ;
+\ A knockout group's elements that are groups or masked themselves.
+: KNOCK-CASE ( str str n str ^ARENA:arena -- )
+   {: outer:str inner:str want:n label:str a:^ :}
+   [: s" /H gs /A Do" outer inner s" /K true" s" /H << /ca 0.5 >> /M << /SMask << /S /Alpha /G 6 0 R >> >>" a
+      PDF-FIXTURE:GROUPED-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;] catch label T-LABEL want T= T-LABEL-CLEAR ;
+: KNOCK-CASES ( ^ARENA:arena -- )
+   {: a:^ :} s" 0 0 50 50 re f" {: box:str :}
+   s" 0 0 99 99 re f /B Do" box 0 s" an opaque group in a knockout group" a KNOCK-CASE
+   s" 0 0 99 99 re f /H gs /B Do" box PDF:E-STREAM-FORM s" a group in part in a knockout group" a KNOCK-CASE
+   s" 0 0 99 99 re f /B Do" s" /H gs 0 0 50 50 re f" PDF:E-STREAM-FORM s" a group of parts in a knockout group" a KNOCK-CASE
+   s" /M gs 0 0 99 99 re f" box PDF:E-STREAM-FORM s" a masked fill in a knockout group" a KNOCK-CASE
+   s" /H gs BT /F1 9 Tf 1 Tr (A) Tj ET" box 0 s" a stroked text in a knockout group" a KNOCK-CASE
+   s" /H gs BT /F1 9 Tf (A) Tj ET" box PDF:E-STREAM-FORM s" a text in part in a knockout group" a KNOCK-CASE ;
+\ A picture on a knockout page, with a mask of shares or of whole points.
+: KNOCK-PICTURE ( str str str n ^ARENA:arena -- )
+   {: masked:str maskdict:str label:str want:n a:^ :}
+   SB-RESET s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 " SB-APPEND masked SB-APPEND SB$ a ARENA:COPY {: dict:str :}
+   [: s" 1 0 0 rg 0 0 99 99 re f q 50 0 0 50 0 0 cm /Im Do Q" S\" \x80" dict false S\" \x40" maskdict false
+      s" /XObject << /Im 8 0 R >> >> /Group << /S /Transparency /K true >> /X <<" a PDF-FIXTURE:IMAGE-RESOURCE-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER drop ;]
+   catch label T-LABEL want T= T-LABEL-CLEAR ;
+: KNOCK-PICTURES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" /SMask 9 0 R" s" /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8" s" a picture in part in a knockout group" PDF:E-STREAM-FORM a KNOCK-PICTURE
+   s" /Mask 9 0 R" s" /Width 1 /Height 1 /ImageMask true /BitsPerComponent 1" s" a cut picture in a knockout group" 0 a KNOCK-PICTURE ;
 \ A is shown, B under black, C in half grey; a mask's own glyphs are not the page's.
 : MASK-SEEN ( ^ARENA:arena -- )
    {: a:^ :}
@@ -1742,7 +1770,7 @@ variable ENDED
    ix [: THREE-SHOWN drop ;] LEAVES-NONE ix [: THREE-CLOSED ;] LEAVES-NONE
    a EMBEDDED-ENDS ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a PAGE-GROUPS a FORM-GROUPS a GROUP-PARTS a GROUP-PICTURES a MASK-PARTS a MASK-REPEATS a MASK-CASES a UNSEEN-STATES a SMOOTH-CASES a MATTE-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a GROUP-SEEN a MASK-SEEN a TOLD-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a PAGE-GROUPS a FORM-GROUPS a GROUP-PARTS a GROUP-PICTURES a MASK-PARTS a MASK-REPEATS a MASK-CASES a KNOCK-CASES a KNOCK-PICTURES a UNSEEN-STATES a SMOOTH-CASES a MATTE-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a GROUP-SEEN a MASK-SEEN a TOLD-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE
