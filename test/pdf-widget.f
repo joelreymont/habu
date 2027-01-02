@@ -120,6 +120,14 @@ TYPED-VARIABLE CONFIG PROP:config
    a [: BLANK-PAGE ;] RUN-DOC
    s" " acro s" " s" " s" " s" [50 60 150 80]" s" << /FT /Tx /T (Owner) /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
    a [: BLANK-PAGE ;] RUN-DOC
+   s" " s" /NeedAppearances true " s" " s" " s" " s" [50 60 150 80]" s" << /FT /Tx /V () /Kids [5 0 R] >>" s" " false a PDF-FIXTURE:WIDGET-PAIR
+   a [: STYLE-BLANK ;] RUN-DOC
+   s" " acro s" " s" " s" " s" [50 60 150 80]" s" << /FT /Sig /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
+   a [: BLANK-PAGE ;] RUN-DOC
+   [: s" " s" /NeedAppearances true " s" /V (Visible value)" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
+      a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" " acro s" " s" " s" " s" [50 60 150 80]" s" << /FT /Sig /V << /Type /Sig >> /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
+      a [: BLANK-PAGE ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
    s" " acro s" " s" " s" " s" [50 60 150 80]" s" << /FT /Ch /T (Owner) /Kids [5 0 R] /Ff 131072 /Opt [(Alpha) (Beta)] /I [] >>" false a PDF-FIXTURE:WIDGET-OWNER
    a [: BLANK-PAGE ;] RUN-DOC
    [: s" " acro s" " s" " s" " s" [50 60 150 80]" s" << /FT /Ch /T (Owner) /Kids [5 0 R] /Ff 131072 /Opt [(Alpha) (Beta)] /I [1] >>" false a PDF-FIXTURE:WIDGET-OWNER

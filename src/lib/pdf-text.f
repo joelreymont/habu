@@ -1065,9 +1065,11 @@ STRUCTURE annotation OPAQUE DERIVE addr
       \ Invisible signatures have a point rectangle and no display stream.
       rect BOX-UNMAKE {: x0:r y0:r x1:r y1:r :}
       x0 x1 f= y0 y1 f= and if exit then
-      flags 24 and 0<> ix c PDF:AUTHORED-APPEARANCES? 0= or if PDF:E-STREAM-FORM throw then
+      flags 24 and 0<> if PDF:E-STREAM-FORM throw then
+      ix c PDF:APPEARANCES {: policy:n :} policy 0< if PDF:E-STREAM-FORM throw then
       ix p ANNOTATION-APPEARANCE @ c ANNOTATION-VALUE STR:LEN 0= if
          raw rect true widget execute exit then
+      policy 1 <> if PDF:E-STREAM-FORM throw then
       ix p c NORMAL-FORM dup STR:LEN 0= if drop raw rect true widget execute exit then
       rect false widget execute exit then
    subtype STATIC-APPEARANCE? 0= if PDF:E-STREAM-FORM throw then
@@ -1321,9 +1323,14 @@ private
    {: raw:str rect:box s:^ resolve sink paint check a:^ :}
    a ARENA:ALLOCATOR {: al:^ :} al 0 [type] n VEC:NEW {: seen:^ :}
    raw s" /FT" s seen FIELD-INHERITED {: kind:str :}
+   s PAGE-STATE-INDEX @ s PAGE-STATE-CURSOR @ PDF:AUTHORED-APPEARANCES? {: authored:bool :}
+   authored 0= kind s" /Tx" PDF:NAME= 0= kind s" /Sig" PDF:NAME= 0= and and if PDF:E-STREAM-FORM throw then
    kind s" /Btn" PDF:NAME= if raw true s UNSTYLED raw s seen OFF-UNDRAWN exit then
    raw false s UNSTYLED
    raw s" /Ff" s seen FIELD-INHERITED FIELD-UNSIGNED {: flags:n :}
+   kind s" /Sig" PDF:NAME= if
+      flags 0= raw s" /V" s seen FIELD-INHERITED STR:LEN 0= and
+      raw s" /AA" s seen FIELD-INHERITED STR:LEN 0= and if exit then PDF:E-STREAM-FORM throw then
    kind s" /Tx" PDF:NAME= if flags 6295559 invert and 0<> if PDF:E-STREAM-FORM throw then
    else kind s" /Ch" PDF:NAME= 0= flags 131072 and 0= or flags 2097152 and 0<> or if PDF:E-STREAM-FORM throw then
       raw s" /I" s seen FIELD-INHERITED s EMPTY-ARRAY? 0= if PDF:E-STREAM-FORM throw then then
@@ -1331,7 +1338,7 @@ private
    raw s" /AA" s seen FIELD-INHERITED STR:LEN 0<> if PDF:E-STREAM-FORM throw then
    raw s" /V" s seen FIELD-INHERITED {: value:str :}
    value EMPTY-VALUE? if exit then
-   kind s" /Tx" PDF:NAME= 0= flags 4096 and 0<> or if PDF:E-STREAM-FORM throw then
+   authored 0= kind s" /Tx" PDF:NAME= 0= or flags 4096 and 0<> or if PDF:E-STREAM-FORM throw then
    raw value rect s seen resolve sink paint check a PAINT-FIELD ;
 : MISSING ( str box ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ str -- ] -- )
    {: raw:str rect:box s:^ resolve sink paint check :} ARENA:NEW {: a:^ :}

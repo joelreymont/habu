@@ -822,8 +822,8 @@ public
 \ The two authored appearance streams have unequal paint; normal state
 \ selection and fitting are independent of /V and the page's graphics.
 \ A second widget shares the document policy and paints a disjoint square.
-: WIDGET-OWNER ( str str str str str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
-   {: body:str acro:str widget:str matrix:str appearance:str rect:str owner:str contents:bool a:^ :}
+: WIDGET-PAIR ( str str str str str str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str acro:str widget:str matrix:str appearance:str rect:str owner:str second:str contents:bool a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    owner STR:LEN 0= if 10 else 11 then {: count:n :}
    a ARENA:ALLOCATOR count [type] n VEC:NEW-N {: offsets:^ :}
@@ -846,10 +846,13 @@ public
    s" 0 0 1 rg 0 0 100 100 re f" STR:LEN v NUMBER+ s"  >>" v +$
    S\" \nstream\n0 0 1 rg 0 0 100 100 re f\nendstream\nendobj\n" v +$
    8 v offsets OBJ+ S\" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n" v +$
-   9 v offsets OBJ+ S\" << /Type /Annot /Subtype /Widget /FT /Tx /T (Second) /Rect [0 0 10 10] /AP << /N 7 0 R >> >>\nendobj\n" v +$
+   9 v offsets OBJ+ s" << /Type /Annot /Subtype /Widget /FT /Tx /T (Second) /Rect [0 0 10 10] " v +$ second v +$ S\"  >>\nendobj\n" v +$
    owner STR:LEN 0<> if 10 v offsets OBJ+ owner v +$ S\" \nendobj\n" v +$ then
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$ count 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size " v +$ count v NUMBER+ S\"  /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+: WIDGET-OWNER ( str str str str str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: body:str acro:str widget:str matrix:str appearance:str rect:str owner:str contents:bool a:^ :}
+   body acro widget matrix appearance rect owner s" /AP << /N 7 0 R >>" contents a WIDGET-PAIR ;
 : WIDGET-AT ( str str str str str str bool ^ARENA:arena -- ^VEC:vector<u8> )
    {: body:str acro:str widget:str matrix:str appearance:str rect:str contents:bool a:^ :}
    body acro widget matrix appearance rect s" " contents a WIDGET-OWNER ;

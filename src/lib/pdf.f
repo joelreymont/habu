@@ -878,23 +878,25 @@ private
    key s" /Q" NAME= if value f FORM-DEFAULTS-ALIGNMENT FORM-MEMBER! exit then
    key s" /XFA" NAME= if value f FORM-DEFAULTS-XFA FORM-MEMBER! exit then
    key s" /NeedAppearances" NAME= if value f FORM-DEFAULTS-NEEDS FORM-MEMBER! then ;
-: AUTHORED-POLICY? ( ^index ^CURSOR:cursor -- bool )
+: APPEARANCE-POLICY ( ^index ^CURSOR:cursor -- n )
    {: ix:^ c:^ :}
    ix ix ix ROOT c OBJECT c VALUE s" /AcroForm" c MEMBER
    ix swap c RESOLVED {: form:str :}
-   form ABSENT? if true exit then
+   form ABSENT? if 1 exit then
    ix INDEX-ARENA @ ARENA:ALLOCATOR [type] form-defaults ALLOC:NEW {: f:^ :}
    form c CURSOR:INIT c [: f FORM-DEFAULT ;] DICT-EACH
-   ix f FORM-DEFAULTS-XFA @ c RESOLVED ABSENT? 0= if false exit then
-   ix f FORM-DEFAULTS-NEEDS @ c RESOLVED dup ABSENT? swap s" false" STR:= or {: authored:bool :}
-   authored if f ix INDEX-FORM-DEFAULTS ! then authored ;
+   ix f FORM-DEFAULTS-XFA @ c RESOLVED ABSENT? 0= if -1 exit then
+   ix f FORM-DEFAULTS-NEEDS @ c RESOLVED {: need:str :}
+   need ABSENT? need s" false" STR:= or if f ix INDEX-FORM-DEFAULTS ! 1 exit then
+   need s" true" STR:= if 2 exit then -1 ;
 public
 \ The AcroForm is document-wide, and its Fields array can be large. The
-\ zeroed index owns an unread, authored (1), or unsupported (-1) decision.
+\ zeroed index owns an unread, authored (1), regeneration (2), or unsupported (-1) decision.
 \ Only an actual visible widget needs this immutable document property.
-: AUTHORED-APPEARANCES? ( ^index ^CURSOR:cursor -- bool )
+: APPEARANCES ( ^index ^CURSOR:cursor -- n )
    {: ix:^ c:^ :} ix INDEX-AUTHORED-APPEARANCES @ dup 0= if drop
-      ix c AUTHORED-POLICY? if 1 else -1 then dup ix INDEX-AUTHORED-APPEARANCES ! then 0 > ;
+      ix c APPEARANCE-POLICY dup ix INDEX-AUTHORED-APPEARANCES ! then ;
+: AUTHORED-APPEARANCES? ( ^index ^CURSOR:cursor -- bool ) APPEARANCES 1 = ;
 \ The inherited form defaults, in their original PDF spelling.
 : ACROFORM-DEFAULTS ( ^index ^CURSOR:cursor -- str str str )
    {: ix:^ c:^ :} ix c AUTHORED-APPEARANCES? 0= if E-STREAM-FORM throw then
