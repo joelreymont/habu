@@ -6,6 +6,10 @@
 $100 constant GENR-SIG-CAP
 
 package CHECK
+using BASE
+using TERM
+using REG
+using PREFLIGHT
 EXPORT BODY-ITEMS:EFFECT-CELL
 EXPORT TFAM:EFFECT-ROWS-ON
 EXPORT TFAM:EFFECT-TYPE
@@ -561,7 +565,6 @@ EXPORT CHECKER-TAPE:K-MATCH-OF
    FREE-QUOT BTICK-PUSH
    COMPILE-CALL-REC POSTPONE-CALL ;
 
-EXPORT CHECKER-PREFLIGHT:BODY-TOK?
 
 \ Whether the call is of an immediate the body rejects, by its record, or by the
 \ spelling for a text token (none); never for an item of a `define-word` body.
@@ -1321,7 +1324,15 @@ EXPORT REJECTION:TOKEN-LEN
       TAG T-ATOM <> EXIT
    THEN
    RES-FALSE ;
+;using
+;using
+;using
+;using
 package CAST-ERROR
+using BASE
+using TERM
+using REG
+using PREFLIGHT
 \ Zeros outside a declaration, so a saved image holds none of the build
 \ process's addresses.
 : CLEAR ( -- )
@@ -1379,7 +1390,15 @@ public
    ss ns SGBAD-REJECTION
    ss ns SGBAD-PIN
    EXIT-STATUS:REJECTED REJECTION:STOP ;
+;using
+;using
+;using
+;using
 ;package
+using BASE
+using TERM
+using REG
+using PREFLIGHT
 
 \ The family TAGGED-HIT? last found, or -1 for a type variable.
 variable TAGGED-FAM
@@ -2331,6 +2350,10 @@ EXPORT CHECKER-OVERLAY:CLOSE-SCOPE
    RBF-DEPTH @ CLOSE-SCOPE
    RBF-DEPTH @ 1 - RBF-DEPTH ! ;
 
+;using
+;using
+;using
+;using
 ;package
 package CHECKER-DECL-FRAME
 EXPORT CHECK:RBF-REC
@@ -2398,6 +2421,10 @@ EXPORT CHECK:RBF-TOP
 
 ;package
 package CHECK
+using BASE
+using TERM
+using REG
+using PREFLIGHT
 
 EXPORT CHECKER-OVERLAY:OPEN-SCOPE
 
@@ -2454,8 +2481,16 @@ EXPORT CHECKER-OVERLAY:OPEN?
    win VERIFY-WINDOW-OWNED = IF RBF-POP THEN
    VERIFY-WINDOW-NONE CHECKER-VERIFY-WINDOW ! ;
 
+;using
+;using
+;using
+;using
 ;package
 package CHECK
+using BASE
+using TERM
+using REG
+using PREFLIGHT
 
 : CHECK-CANDIDATE-START ( -- )
    WRITE-WINDOW-CK
@@ -2533,6 +2568,10 @@ CAST: >OWN-RUN ( n -- [ str n -- n nominal ] )
    [: [: s CHECK-WINDOWED ;] [: arm DISARM-TEXT ;] finally ;]
    CANDIDATE-WALK ;
 
+;using
+;using
+;using
+;using
 ;package
 package CHECKER-PREFIX
 EXPORT CHECK:CHECK-SCAN
@@ -2565,6 +2604,10 @@ EXPORT CHECK:WRITE-WINDOW-CK
 
 ;package
 package CHECK
+using BASE
+using TERM
+using REG
+using PREFLIGHT
 
 \ The quiet probe: a caller that wants a verdict without a rejection diagnostic
 \ asks here, so the render counter stays inside this file.
@@ -2629,7 +2672,6 @@ EXPORT CHECKER-TAPE:DONE
       s" checker: a probe of no kind the checker knows" EXIT-STATUS:INTERNAL die
    THEN THEN THEN ;
 
-EXPORT CHECKER-REG:SOURCE-OWNER-A
 
 \ The probe operation of owner record p. A build hosted by an hb whose record
 \ ends before PROBE-OFF dies here: host it with an hb built from this tree.
@@ -2671,8 +2713,16 @@ EXPORT CHECKER-EFFECT-AUTHORITY:SCAN
    FIELD-LOAN-PENDING @ 0= and PARSE-COMPLETE @ 0= 0= and UWIN-VALID !
    v ;
 
+;using
+;using
+;using
+;using
 ;package
 package CHECK
+using BASE
+using TERM
+using REG
+using PREFLIGHT
 
 \ A clause's data-field address is the created word's raw storage, so its
 \ pointee is sealed RAW, as a `create`d cell's is.
@@ -2712,7 +2762,15 @@ variable CD-DOUT-CELLS
 
 \ Certifies `cast:` and `linear:` for both front ends, the engine's reader
 \ keyword and verify-source's pre-pass.
+;using
+;using
+;using
+;using
 package CHECKER-IDENTITY
+using BASE
+using TERM
+using REG
+using PREFLIGHT
 \ Rejects the type token the signature parse named under E-CAST-FAM: why wa wu
 \ says what is wrong.
 : FAM-RAISE ( str -- ) {: ws:str :}
@@ -2821,13 +2879,29 @@ public
    ss ns CHECKER-USIG-CERT-ADD
    CHECKER-REC-SYM @ CAST-PASS
    CHECKER-REC-SYM @ CK-CLOSE! ;
+;using
+;using
+;using
+;using
 ;package
+using BASE
+using TERM
+using REG
+using PREFLIGHT
 : CHECKER-DEFCAST ( str str -- )
    s" cast:" [: CHECKER-IDENTITY:CAST ;] CAST-ERROR:DECLARE ;
 : CHECKER-LINEAR ( str str -- )
    s" linear:" [: CHECKER-IDENTITY:LINEAR ;] CAST-ERROR:DECLARE ;
+;using
+;using
+;using
+;using
 ;package
 package CHECK
+using BASE
+using TERM
+using REG
+using PREFLIGHT
 
 \ The record takes the seal the run gives a made word; a certified clause left
 \ each declared variable unbound.
@@ -3681,12 +3755,19 @@ PTR-VARIABLE TOP-LEFT-A   variable TOP-LEFT-U
 NULL-PTR TOP-LEFT-A !  0 TOP-LEFT-U !
 
 : TS-AT ( n n -- ^n ) {: ix:n fld:n :} TOP-SEG-P ix TS-REC NAV-CELL fld cells + ;
+;using
+;using
+;using
+;using
 ;package
 package CHECK
+using BASE
+using TERM
+using REG
+using PREFLIGHT
 \ CHECKER-REG:TS-PTR calls TS-AT-XT. Bind it before the first park or unpark.
-: BIND-REG-TS-AT ( -- ) ['] TS-AT is CHECKER-REG:TS-AT-XT ;
+: BIND-REG-TS-AT ( -- ) ['] TS-AT is TS-AT-XT ;
 BIND-REG-TS-AT
-EXPORT CHECKER-REG:TS-PTR
 
 : TOP-SEG-UNMAP ( n -- ) {: ix:n :}
    ix TS.RP TS-PTR @ CELL-VIEW ix TS.RC TS-AT @ cells ARENA-UNMAP
@@ -4374,11 +4455,19 @@ variable TOP-MOVE-PLACES
    0 RQM !  NAMES-RESET
    DCUR @ ROW-NOTE  TOP-RELEASE ;
 
+;using
+;using
+;using
+;using
 ;package
 
 \ Emitted code calls REC-WIDE-PUBLISH through its owner-record field.
 
 package CHECK
+using BASE
+using TERM
+using REG
+using PREFLIGHT
 
 \ ---- the facts reader ---------------------------------------------------------
 \ A record's facts text (CHECK:FACTS@) is read into the stores the first time a
@@ -4853,4 +4942,8 @@ FACTS-READ-INSTALL
 : PRIMS-END ( -- )
    SYM-N @ BUILD-SYM-END !
    NORET-AXIOMS ;
+;using
+;using
+;using
+;using
 ;package

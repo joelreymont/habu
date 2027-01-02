@@ -7,8 +7,8 @@
 
 package ROLES
 
-EXPORT CHECKER-REG:SCRATCH{
-EXPORT CHECKER-REG:}SCRATCH
+EXPORT CHECK:SCRATCH{
+EXPORT CHECK:}SCRATCH
 EXPORT POINTER-STORAGE:TABLE-BASE
 
 \ The DTC-* words give the name and effect text of a nominal cell type's
