@@ -78,7 +78,7 @@ require test/fixtures/file-cut/retire.f
 : FCT-OLD ( n -- n ) 1 + ;
 private
 s" a word defined under a name a loaded file undefined has none of the old word's facts" T-LABEL
-s" FILE-CUT-TEST:FCT-OLD" TEXT-OF s" ( n -- n ) " T$=
+s" FILE-CUT-TEST:FCT-OLD" TEXT-OF s" ( n -- n ) keeps 1 " T$=
 
 T-REPORT
 ;package

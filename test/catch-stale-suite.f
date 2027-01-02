@@ -69,7 +69,7 @@ defer CS-GEN ( -- a )
 : WRUNPARTLY ( ^u8 -- ^u8 ) [: WPARTLY ;] execute ;
 : WFLIP ( n n -- n n ) swap ;
 : WOTHER ( n -- n ) drop 5 ;
-: WFLIPS ( n n -- n n ) WFLIP WFLIP E-CS-BOOM throw ;
+: WFLIPS ( n n -- n n ) WFLIP swap E-CS-BOOM throw ;
 : WFLIPT ( n n -- n n ) WFLIP E-CS-BOOM throw ;
 : WREPLCALL ( n -- n ) WOTHER E-CS-BOOM throw ;
 : WPASS ( a -- a ) ;
@@ -77,7 +77,7 @@ defer CS-GEN ( -- a )
 : WRUNPASS ( ^n -- ^n ) [: WPASS ;] execute dup @ 0= IF E-CS-BOOM throw THEN ;
 : WRUNSAME ( ^n -- ^n ) [: CS-TICK WPASS2 ;] execute dup @ 0= IF E-CS-BOOM throw THEN ;
 : WRUNREPL ( ^n -- ^n ) [: drop CS-TICK2 ;] execute dup @ 0= IF E-CS-BOOM throw THEN ;
-: WMAYFLIPS ( n n -- n n ) CS-TICK @ 0= IF E-CS-BOOM throw THEN WFLIP WFLIP ;
+: WMAYFLIPS ( n n -- n n ) CS-TICK @ 0= IF E-CS-BOOM throw THEN WFLIP swap ;
 : WMAYFLIP ( n n -- n n ) CS-TICK @ 0= IF E-CS-BOOM throw THEN WFLIP ;
 : WCATCHFLIPS ( n n -- n n ) ['] WMAYFLIPS catch drop E-CS-BOOM throw ;
 : WCATCHFLIP ( n n -- n n ) ['] WMAYFLIP catch drop E-CS-BOOM throw ;
@@ -104,8 +104,8 @@ TYPED-VARIABLE CS-RENDER [ -- renders ]
 : WKEEPSWAP ( n n [ n n -- ] -- n n [ n n -- ] )
    {: c s action :}
    s c action c s action execute ;
-: WKEEPTOP ( ^u8 n -- ^u8 n )
-   swap drop 5 swap E-CS-BOOM throw ;
+: WKEEPTOP ( ^u8 n -- n n )
+   {: a:^ n:n :} 5 n E-CS-BOOM throw ;
 : WNUMBER-NEW ( -- n )
    CS-TICK @ 0= if E-CS-BOOM throw then
    31 ;
@@ -122,7 +122,7 @@ TYPED-VARIABLE CS-RENDER [ -- renders ]
    [: 5 ['] WNUMBER catch dup 0= if drop 1+ else 2drop 0 then ;] execute
    E-CS-BOOM throw ;
 : OUTER-PARTIAL-QUOTE ( ^u8 n -- ^u8 n )
-   [: swap dup drop swap ['] WNUMBER catch
+   [: over drop ['] WNUMBER catch
       dup 0= if drop 1+ else 2drop 0 then ;] catch drop
    E-CS-BOOM throw ;
 : INNER-LATER ( n n -- n n )
@@ -414,16 +414,16 @@ variable CS-CHILD-ERR-U
       CS-CODE< CS-STALE? CS-CODE-END
    s" R15 ( n -- ) 0 > if 5 [: drop 0 RECURSE CS-TICK ;] catch 2drop then"
       CHECK-QUIET-CANDIDATE! -1 T=
-   \ a word that throws only by its own recursive call never throws
-   s" R16 ( -- n ) 3 ['] WRECUR catch drop" CHECK-QUIET-CANDIDATE! -1 T=
-   \ so a catch of its recursive call leaves no cell stale ...
+   \ a word that throws only by its own recursive call may still overflow in it,
+   \ its input replaced
+   s" R16 ( -- n ) 3 ['] WRECUR catch drop" CS-CODE< CS-STALE? CS-CODE-END
    s" V ( n -- n ) {: x:n :} x 0 > IF x [: 1 - RECURSE ;] catch drop ELSE x THEN"
-      CHECK-QUIET-CANDIDATE! -1 T=
-   \ ... until the word throws too
+      CS-CODE< CS-STALE? CS-CODE-END
+   \ ... as the word that throws too leaves it
    s" W ( n -- n ) {: x:n :} x 0 > IF x [: 1 - RECURSE ;] catch drop x 0< IF 5 throw THEN ELSE x THEN"
       CS-CODE< CS-STALE? CS-CODE-END
    \ a word that never throws is rejected for its own fault, not a stale read
-   s" WOWN ( n -- [ -- ] ) dup 0= if drop CS-RENDER @ else 1- [: RECURSE ;] catch drop then"
+   s" WOWN ( n -- [ -- ] ) dup 0= if drop CS-RENDER @ else 1- [: RECURSE ;] catch 0<> if drop [: ;] then then"
       CS-CODE< s\" \"code\":\"E-MISMATCH\"" CS-CODE? CS-CODE-END
    3 WRECUR-TWICE 0 T= ;
 
@@ -448,14 +448,18 @@ variable CS-CHILD-ERR-U
    \ a number in place of the number given
    s" C9 ( n -- n n ) [: WREPLN ;] catch" CS-CODE<
    CS-STALE?  CS-CODE-END
-   \ the second swap put both inputs back
-   s" C10 ( n n -- n n n ) [: WSWAPBACK ;] catch" CHECK-QUIET-CANDIDATE! -1 T=
+   \ the second swap put both inputs back, but between them each place held the
+   \ other cell, which compiled code may write there at any later step
+   s" C10 ( n n -- n n n ) [: WSWAPBACK ;] catch" CS-CODE<
+   CS-STALE?  CS-CODE-END
    \ the pass after the first throws over the inputs swapped
    s" C11 ( n n -- n n n ) [: WLOOPSWAP ;] catch" CS-CODE<
    CS-STALE?  CS-CODE-END
-   s" C12 ( n n -- n n n ) [: WLOOPBACK ;] catch" CHECK-QUIET-CANDIDATE! -1 T=
-   \ a called word's outputs are the inputs its body returns, at their places
-   s" C13 ( n n -- n n n ) [: WFLIPS ;] catch" CHECK-QUIET-CANDIDATE! -1 T=
+   s" C12 ( n n -- n n n ) [: WLOOPBACK ;] catch" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   \ a called word's outputs are the inputs its body returns
+   s" C13 ( n n -- n n n ) [: WFLIPS ;] catch" CS-CODE<
+   CS-STALE?  CS-CODE-END
    s" C14 ( n n -- n n n ) [: WFLIPT ;] catch" CS-CODE<
    CS-STALE?  CS-CODE-END
    s" C15 ( n -- n n ) [: WREPLCALL ;] catch" CS-CODE<
@@ -498,7 +502,7 @@ variable CS-CHILD-ERR-U
    s" A3 ( -- n ) [: 1 throw ;] catch" CHECK-QUIET-CANDIDATE! -1 T=
    \ the throw path left the window cell exactly where it was
    s" A4 ( ^u8 -- ^u8 n ) [: dup c@ drop -99 throw ;] catch" CHECK-QUIET-CANDIDATE! -1 T=
-   \ a body with no throw edge records nothing and stales nothing
+   \ a body that faults with its cell in place stales nothing
    s" A5 ( ^u8 -- ^u8 n ) [: WKEEP ;] catch" CHECK-QUIET-CANDIDATE! -1 T=
    \ a stale cell may be bound to an untyped local and never read
    s" A6 ( ^u8 -- ) [: WBOOM ;] catch {: v code:n :}" CHECK-QUIET-CANDIDATE! -1 T=
@@ -595,16 +599,21 @@ STRUCTURE cspt
    s" B13 ( -- n ) 1 2 CATCH--STALE--TEST-CSPT:MAKE 0 CS-TICK [: rot rot rot CS-PT-ID swap WMAYBEN swap ;] catch drop @ >r drop drop r>"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    \ a bundle seeded at open width sits below the address: the address is stale
-   s" B14 ( -- n ) 1 2 CATCH--STALE--TEST-CSPT:MAKE CS-TICK [: swap drop 0 swap CS-MAYP swap drop 3 4 CATCH--STALE--TEST-CSPT:MAKE swap ;] catch drop @ >r drop r>"
+   s" B14 ( -- n ) 1 2 CATCH--STALE--TEST-CSPT:MAKE CS-TICK [: >r drop 0 r> CS-MAYP >r drop 3 4 CATCH--STALE--TEST-CSPT:MAKE r> ;] catch drop @ >r drop r>"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    \ the option kept below the address is the input itself: the address is intact
    s" B16 ( -- n ) 5 OPTION:SOME CS-TICK [: CS-OPT-MAYP ;] catch drop @ swap MATCH option none OF 0 ENDOF some OF ENDOF ;MATCH +"
       CHECK-QUIET-CANDIDATE! -1 T=
-   \ a one-cell input the catch binds sits below the address: the address is intact
-   s" B17 ( -- n ) 5 CS-TICK [: swap drop 0 swap CS-MAYP swap drop 3 swap ;] catch drop @ nip"
+   \ a literal that states no row replaces an input of a width it leaves open: the
+   \ address above it is stale, and a row that says the width keeps it
+   s" B17 ( -- n ) 5 CS-TICK [: >r drop 0 r> CS-MAYP >r drop 3 r> ;] catch drop @ nip"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   s" B17K ( -- n ) 5 CS-TICK [: ( n ^n -- n ^n ) >r drop 0 r> CS-MAYP >r drop 3 r> ;] catch drop @ nip"
       CHECK-QUIET-CANDIDATE! -1 T=
-   \ a body that changes the stack but leaves the address where it found it: the address is intact
-   s" B22 ( -- n ) CS-TICK2 CS-TICK [: nip 0 swap CS-TICK @ 0= if 7 throw then ;] catch drop @ nip"
+   \ a body that changes the stack but leaves the address where it found it, the same way
+   s" B22 ( -- n ) CS-TICK2 CS-TICK [: >r drop 0 r> CS-TICK @ 0= if 7 throw then ;] catch drop @ nip"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   s" B22K ( -- n ) CS-TICK2 CS-TICK [: ( ^n ^n -- n ^n ) >r drop 0 r> CS-TICK @ 0= if 7 throw then ;] catch drop @ nip"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ an option of open width below the address: the window's cells do not pair
    \ with the output's, so the address is stale
@@ -615,31 +624,33 @@ STRUCTURE cspt
       CS-CODE<  s\" \"code\":\"E-LINEAR-DROP\"" CS-CODE?  CS-CODE-END
    \ an address the reshaping body pushes is intact: a literal the catch runs at once
    \ meets the input's address by changing only the literal's vars
-   s" B25 ( n n ^n -- n ) [: CS-TICK @ 0= if 7 throw then drop drop drop 5 OPTION:SOME CS-TICK ;] catch drop @ nip"
+   s" B25 ( n n ^n -- n ) [: CS-TICK @ 0= if 7 throw then 5 OPTION:SOME >r drop drop drop r> CS-TICK ;] catch drop @ nip"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ and a copy of the literal has vars of its own
-   s" B26 ( n n ^n -- n ) [: CS-TICK @ 0= if 7 throw then drop drop drop 5 OPTION:SOME CS-TICK ;] dup {: q :} catch drop @ nip"
+   s" B26 ( n n ^n -- n ) [: CS-TICK @ 0= if 7 throw then 5 OPTION:SOME >r drop drop drop r> CS-TICK ;] dup {: q :} catch drop @ nip"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ an older var the body binds to an address over the literal's var: the address is stale
    s" B27 ( n n ^n -- n ) CS-GEN {: g :} [: CS-TICK @ 0= if 7 throw then drop drop drop 5 OPTION:SOME g CS-P-ID ;] catch drop @ nip"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    \ an address pushed before the literal meets the literal's by binding the literal's var:
    \ the address is intact
-   s" B28 ( -- n ) 1 2 CS-TICK2 [: CS-TICK @ 0= if 7 throw then drop drop drop 5 OPTION:SOME CS-TICK ;] catch drop @ nip"
+   s" B28 ( -- n ) 1 2 CS-TICK2 [: CS-TICK @ 0= if 7 throw then 5 OPTION:SOME >r drop drop drop r> CS-TICK ;] catch drop @ nip"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ the reshaped cells above an option of open width keep their types with no throw
    1 CS-TICK !  CS-OPEN-RESHAPE-RT 0 T=  0 CS-TICK !
    \ a join of two literals that each overwrite the bundle below the address: the address is stale
-   s" B18 ( bool -- n ) >r 1 2 CATCH--STALE--TEST-CSPT:MAKE CS-TICK r> IF [: swap drop 0 swap CS-MAYP swap drop 3 4 CATCH--STALE--TEST-CSPT:MAKE swap ;] ELSE [: swap drop 0 swap CS-MAYP swap drop 3 4 CATCH--STALE--TEST-CSPT:MAKE swap ;] THEN catch drop @ >r drop r>"
+   s" B18 ( bool -- n ) >r 1 2 CATCH--STALE--TEST-CSPT:MAKE CS-TICK r> IF [: >r drop 0 r> CS-MAYP >r drop 3 4 CATCH--STALE--TEST-CSPT:MAKE r> ;] ELSE [: >r drop 0 r> CS-MAYP >r drop 3 4 CATCH--STALE--TEST-CSPT:MAKE r> ;] THEN catch drop @ >r drop r>"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    \ a `leave` that holds another cell ends the loop: the throw inside it meets the input
    s" B19 ( -- n ) CS-TICK [: dup drop 2 0 do begin CS-TICK @ if drop CS-TICK2 leave then CS-TICK2 @ 0= if 7 throw then CS-TICK2 @ until loop ;] catch drop @"
       CHECK-QUIET-CANDIDATE! -1 T=
-   \ a join of two literals reads each one's mask with the widths the catch binds
-   s" B20 ( bool -- n ) >r 5 CS-TICK r> IF [: swap drop 0 swap CS-MAYP swap drop 3 swap ;] ELSE [: swap drop 0 swap CS-MAYP swap drop 3 swap ;] THEN catch drop @ nip"
+   \ a join of two literals keeps what both keep
+   s" B20 ( bool -- n ) >r 5 CS-TICK r> IF [: >r drop 0 r> CS-MAYP >r drop 3 r> ;] ELSE [: >r drop 0 r> CS-MAYP >r drop 3 r> ;] THEN catch drop @ nip"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   s" B20K ( bool -- n ) >r 5 CS-TICK r> IF [: ( n ^n -- n ^n ) >r drop 0 r> CS-MAYP >r drop 3 r> ;] ELSE [: ( n ^n -- n ^n ) >r drop 0 r> CS-MAYP >r drop 3 r> ;] THEN catch drop @ nip"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ a window wider than the mask still judges its top cells
-   s" B21 ( -- n ) 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 CS-TICK [: CS-MAYP >r drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 r> ;] catch drop @ >r drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop r>"
+   s" B21 ( -- n ) 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 CS-TICK [: ( n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n ^n -- n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n n ^n ) CS-MAYP >r drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 r> ;] catch drop @ >r drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop r>"
       CHECK-QUIET-CANDIDATE! -1 T=
    CS-INLINE-RT 0 T= ;
 
@@ -765,9 +776,10 @@ defer CS-RSD ( R n -- S n )
    CS-TICK @ 0<> if E-CS-BOOM throw then  1 CS-TICK ! [: 2drop 7 9 CS-TICK RECURSE rot drop ;] execute ;
 : CS-RECUR ( n ^n -- n ^n )
    CS-TICK @ 0<> if E-CS-BOOM throw then  2drop 1 CS-TICK ! 7 9 CS-TICK RECURSE rot drop ;
-: CS-RECUR-KEEP ( n ^n -- n ^n ) over 0= if E-CS-BOOM throw then swap 1- swap RECURSE ;
+: CS-RECUR-KEEP ( n ^n -- n ^n ) over 0= if E-CS-BOOM throw then {: n p :} n 1- p RECURSE ;
+: CS-RECUR-SWAP ( n ^n -- n ^n ) over 0= if E-CS-BOOM throw then swap 1- swap RECURSE ;
 : CS-RECUR-KEEP-RUN ( n ^n -- n ^n )
-   over 0= if E-CS-BOOM throw then swap 1- swap [: RECURSE ;] execute ;
+   over 0= if E-CS-BOOM throw then {: n p :} n 1- p [: RECURSE ;] execute ;
 : CS-RECUR-REPL ( n ^n -- n ^n ) over 0= if E-CS-BOOM throw then swap 1- swap drop CS-TICK RECURSE ;
 
 : CS-SECTION-TICK ( -- )
@@ -780,9 +792,10 @@ defer CS-RSD ( R n -- S n )
    CS-STALE?  CS-CODE-END
    s" T13 ( n -- n n ) ['] WREPLN catch" CS-CODE<
    CS-STALE?  CS-CODE-END
-   s" T14 ( n n -- n n n ) ['] WSWAPBACK catch" CHECK-QUIET-CANDIDATE! -1 T=
-   \ a caught tick gives back the inputs its word returns in place
-   s" T15 ( n n -- n n n ) ['] WCATCHFLIPS catch" CHECK-QUIET-CANDIDATE! -1 T=
+   s" T14 ( n n -- n n n ) ['] WSWAPBACK catch" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" T15 ( n n -- n n n ) ['] WCATCHFLIPS catch" CS-CODE<
+   CS-STALE?  CS-CODE-END
    s" T16 ( n n -- n n n ) ['] WCATCHFLIP catch" CS-CODE<
    CS-STALE?  CS-CODE-END
    \ R6's twin: the callee that only reads its input keeps the address typed
@@ -805,10 +818,10 @@ defer CS-RSD ( R n -- S n )
    s" T8 ( ^u8 -- ^u8 n ) ['] WMAYBE {: x :} x catch" CHECK-QUIET-CANDIDATE! -1 T=
    \ a callee that runs its quotation over the row may replace the literal
    \ there; with no declared effect that row is the caller's own
-   s" T17 [: ;] swap CS-APPLY {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+   s" T17 [: dup drop ;] swap CS-APPLY {: q :} CS-TICK [: q execute ;] catch drop @"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    \ a stack word keeps the literal, and the edge with it
-   s" T18 ( -- n ) [: ;] dup drop {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+   s" T18 ( -- n ) [: dup drop ;] dup drop {: q :} CS-TICK [: q execute ;] catch drop @"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ a literal that leaves the row in place gives each cell under it its fact back
    s" T19 ( -- n ) 7 0 [: ;] CS-APPLY /" CS-CODE<
@@ -817,30 +830,30 @@ defer CS-RSD ( R n -- S n )
       s\" \"code\":\"E-DEAD-CODE\"" CS-CODE?  CS-CODE-END
    \ a quotation known only by its type, run or run as a finally's body or
    \ cleanup, may replace the literal under it that its row variable binds
-   s" T21 CS-SAME-ROW {: g :} [: ;] g execute {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+   s" T21 CS-SAME-ROW {: g :} [: dup drop ;] g execute {: q :} CS-TICK [: q execute ;] catch drop @"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
-   s" T22 CS-SAME-ROW {: g :} [: ;] g [: ;] finally {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+   s" T22 CS-SAME-ROW {: g :} [: dup drop ;] g [: ;] finally {: q :} CS-TICK [: q execute ;] catch drop @"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
-   s" T23 CS-SAME-ROW {: g :} [: ;] [: ;] g finally {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+   s" T23 CS-SAME-ROW {: g :} [: dup drop ;] [: ;] g finally {: q :} CS-TICK [: q execute ;] catch drop @"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    \ and so may a literal that runs one: run, as a finally's body or by a word
-   s" T25 CS-SAME-ROW {: g :} [: ;] [: g execute ;] execute {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+   s" T25 CS-SAME-ROW {: g :} [: dup drop ;] [: g execute ;] execute {: q :} CS-TICK [: q execute ;] catch drop @"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
-   s" T26 CS-SAME-ROW {: g :} [: ;] [: g execute ;] [: ;] finally {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+   s" T26 CS-SAME-ROW {: g :} [: dup drop ;] [: g execute ;] [: ;] finally {: q :} CS-TICK [: q execute ;] catch drop @"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
-   s" T27 CS-SAME-ROW {: g :} [: ;] [: g execute ;] CS-APPLY {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+   s" T27 CS-SAME-ROW {: g :} [: dup drop ;] [: g execute ;] CS-APPLY {: q :} CS-TICK [: q execute ;] catch drop @"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
-   s" T28 CS-SOME-ROW {: g :} [: ;] [: g execute ;] CS-APPLY {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+   s" T28 CS-SOME-ROW {: g :} [: dup drop ;] [: g execute ;] CS-APPLY {: q :} CS-TICK [: q execute ;] catch drop @"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    \ A literal that runs an input naming its tail keeps nothing below, whatever it is handed:
    \ its edge is fixed where it closes, as a ticked word's is.
-   s" T36 [: ;] swap [: CS-APPLY ;] execute {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+   s" T36 [: dup drop ;] swap [: CS-APPLY ;] execute {: q :} CS-TICK [: q execute ;] catch drop @"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
-   s" T39 ( -- n ) [: ;] [: ;] swap [: CS-APPLY ;] execute {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+   s" T39 ( -- n ) [: ;] [: dup drop ;] swap [: CS-APPLY ;] execute {: q :} CS-TICK [: q execute ;] catch drop @"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    \ typed storage cannot hold a quotation that names a row, so one read from it
    \ leaves the cells under its window to the caller
-   s" T24 ( -- n ) [: ;] CS-KEEP-RUN {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+   s" T24 ( -- n ) [: ;] CS-KEEP-RUN {: q :} CS-TICK [: q execute ;] catch drop @"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ the cell read and the parameter are terms of the declared xt type, which
    \ may throw, so the cell each catch keeps is stale
@@ -882,7 +895,10 @@ defer CS-RSD ( R n -- S n )
    3 CS-TICK ['] CS-RECUR-KEEP-RUN catch {: k5 p5 code5:n :}
    code5 E-CS-BOOM T=
    p5 CS-TICK = TTRUE
-   \ ... and the fixpoint clears a cell the body replaces before it recurses
+   \ ... but not one it put another cell over and back
+   s" T46 ( -- n ) 3 CS-TICK ['] CS-RECUR-SWAP catch {: k p code :} p @" CS-CODE<
+   CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   \ and the fixpoint clears a cell the body replaces before it recurses
    s" T42 ( -- n ) 3 CS-TICK ['] CS-RECUR-REPL catch {: k p code :} p @" CS-CODE<
    CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    \ a word that throws only by its own recursive call, direct or run, never throws;
@@ -892,14 +908,12 @@ defer CS-RSD ( R n -- S n )
    s" : T38 ( n -- ) dup 10 < if drop exit then dup 10 / [: RECURSE ;] execute drop ;"
       TEST-EVAL:RC 0 T=
    \ ... also when the literal it recurses in has an open row
-   s" : T47W ( R [ R -- R ] n -- R ) dup 0= if 2drop exit then 1- [: RECURSE ;] execute ; : T47 ( -- n ) 7 [: ;] 3 ['] T47W catch drop ; T47"
+   s" : T47W ( R [ R -- R ] n -- R ) dup 0= if 2drop exit then 1- [: RECURSE ;] execute ; : T47 ( -- n ) 7 [: ;] 3 T47W ; T47"
       TEST-EVAL:N 7 T=
    \ literals joined by an IF throw only by the word's own recursive calls, where
-   \ one side throws nothing too, so the word never throws ...
-   s" T34 ( -- n ) 3 ['] WRECUR-BOTH catch drop" CHECK-QUIET-CANDIDATE! -1 T=
-   3 ['] WRECUR-BOTH catch drop 2 T=
-   s" T35 ( -- n ) 3 ['] WRECUR-NONE catch drop" CHECK-QUIET-CANDIDATE! -1 T=
-   3 ['] WRECUR-NONE catch drop 3 T=
+   \ one side throws nothing too ...
+   3 WRECUR-BOTH 2 T=
+   3 WRECUR-NONE 3 T=
    \ ... but one side's own throw is the word's
    s" T35B ( -- n ) 3 ['] WRECUR-THROW catch drop" CS-CODE<
    CS-STALE?  CS-CODE-END
@@ -999,7 +1013,7 @@ defer CS-NP ( a -- ^a )
    \ R is a stale read
    s" O1 ( R [ R -- R ] -- R n ) catch" CS-CODE<
    s" stale<R> n" CS-CODE?  s\" \"code\":\"E-STALE-READ\"" CS-CODE?
-   s" returns cells `catch` left stale: a throw path of the caught body may have overwritten them" CS-CODE?
+   s" returns cells `catch` left stale: a throw or fault in the caught body may have overwritten them" CS-CODE?
    s\" \"help\":\"return them where the code is 0: after `code 0<> if code throw then`" CS-CODE?
    CS-CODE-END
    s" D1 ( R [ R -- R ] -- n ) catch" CS-CODE<
@@ -1030,7 +1044,7 @@ defer CS-NP ( a -- ^a )
    \ a step that takes the stale row whole reads the row
    s" O15 ( R [ R -- R ] -- R ) dup >r catch drop r> CS-TAKE" CS-CODE<
    s\" \"code\":\"E-STALE-READ\"" CS-CODE?
-   s" stale row: `CS-TAKE` takes cells `catch` left stale: a throw path of the caught body may have overwritten them" CS-CODE?
+   s" stale row: `CS-TAKE` takes cells `catch` left stale: a throw or fault in the caught body may have overwritten them" CS-CODE?
    s\" \"help\":\"pass them on where the code is 0: after `code 0<> if code throw then`" CS-CODE?
    CS-CODE-END
    \ a quotation on a side of the pair shows a row of its own by its cells alone
@@ -1168,19 +1182,19 @@ SUMTYPE csopt<a> VARIANT none ;VARIANT VARIANT some a ;VARIANT ;SUMTYPE
    s" I13 ( [ -- ] -- n ) {: u :} CATCH--STALE--TEST-CSOPT:NONE 2 0 do [: ;] CS-SAMEO MATCH csopt none OF 0 ENDOF some OF {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @ ENDOF ;MATCH drop u CATCH--STALE--TEST-CSOPT:SOME loop drop 0" CS-CODE<
    CS-STALE?  CS-CODE-END
    \ the literal's own cell, moved by stack words, a local or the return stack
-   s" I14 ( -- n ) 7 [: ;] swap drop dup drop {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @"
+   s" I14 ( -- n ) 7 [: dup drop ;] swap drop dup drop {: q :} CS-TICK2 [: q execute ;] catch drop @"
       CHECK-QUIET-CANDIDATE! -1 T=
-   s" I15 ( -- n ) [: ;] >r 7 r> swap drop {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @"
+   s" I15 ( -- n ) [: dup drop ;] >r 7 r> swap drop {: q :} CS-TICK2 [: q execute ;] catch drop @"
       CHECK-QUIET-CANDIDATE! -1 T=
    s" I16 ( -- n ) [: drop CS-TICK ;] {: q :} CS-TICK2 q catch drop @"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ two literals joined: what both guarantee
-   s" I17 ( bool -- n ) if [: ;] else [: CS-TICK drop ;] then {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @"
+   s" I17 ( bool -- n ) if [: dup drop ;] else [: dup @ drop ;] then {: q :} CS-TICK2 [: q execute ;] catch drop @"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ a call's output that passes its first input through, pushed in either order
-   s" I18 ( -- n ) [: ;] [: E-CS-BOOM throw ;] CS-SAME {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @"
+   s" I18 ( -- n ) [: dup drop ;] [: E-CS-BOOM throw ;] CS-SAME {: q :} CS-TICK2 [: q execute ;] catch drop @"
       CHECK-QUIET-CANDIDATE! -1 T=
-   s" I19 ( -- n ) [: E-CS-BOOM throw ;] [: ;] swap CS-SAME {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @"
+   s" I19 ( -- n ) [: E-CS-BOOM throw ;] [: dup drop ;] swap CS-SAME {: q :} CS-TICK2 [: q execute ;] catch drop @"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ a row callee that throws after running a literal: the cell under it is
    \ intact where the literal leaves it in place when it throws too
@@ -1190,14 +1204,14 @@ SUMTYPE csopt<a> VARIANT none ;VARIANT VARIANT some a ;VARIANT ;SUMTYPE
    CS-STALE?  CS-CODE-END
    \ what a literal keeps is measured when read: its input's type, open at `;]`,
    \ is known by the run that passes the other literal through
-   s" I22 ( -- n ) 9 [: ;] [: >r drop 8 r> ;] execute swap drop {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+   s" I22 ( -- n ) 9 [: dup drop ;] [: >r drop 8 r> ;] execute swap drop {: q :} CS-TICK [: q execute ;] catch drop @"
       CHECK-QUIET-CANDIDATE! -1 T=
    s" I23 ( [ -- ] -- n ) {: u :} 9 [: ;] [: >r drop 8 r> drop u ;] execute swap drop {: q :} 5 [: drop q execute CS-TICK ;] catch drop @" CS-CODE<
    CS-STALE?  CS-CODE-END
    \ a callee's quotation over its input row reaches the cells it passes on
-   s" I24 {: g :} [: ;] g [: ;] CS-RUN-PASS {: q :} 5 [: drop q execute CS-TICK ;] catch drop @" CS-CODE<
+   s" I24 {: g :} [: dup drop ;] g [: ;] CS-RUN-PASS {: q :} CS-TICK [: q execute ;] catch drop @" CS-CODE<
    CS-STALE?  CS-CODE-END
-   s" I25 ( -- n ) [: ;] [: ;] [: ;] CS-RUN-PASS {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+   s" I25 ( -- n ) [: dup drop ;] [: ;] [: ;] CS-RUN-PASS {: q :} CS-TICK [: q execute ;] catch drop @"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ an unsigned helper runs an input its cell types, which may throw
    s" I26 ( -- n ) [: [: E-CS-BOOM throw ;] CS-KEPT-RUN 1 ;] catch drop" CS-CODE<
@@ -1207,6 +1221,179 @@ SUMTYPE csopt<a> VARIANT none ;VARIANT VARIANT some a ;VARIANT ;SUMTYPE
       CS-CODE< CS-STALE? CS-CODE-END
    s" I28 ( [ -- ] n -- [ -- ] ) dup 0= if drop CS-KEPT-RUN [: ;] else 1- >r r> [: RECURSE ;] catch drop then"
       CS-CODE< CS-STALE? CS-CODE-END ;
+
+: CS-DEEP ( n -- n ) dup 0= if exit then 1- RECURSE 1+ ;
+: CS-NONE ( n -- n ) CS-DEEP ;
+\ What H's body does, in a word and with its input in a local.
+: CS-PUSHES ( ^n -- ^n )
+   drop 7 1 2 3 4 5 CS-DEEP drop drop drop drop drop drop CS-TICK2 ;
+: CS-LOCAL ( ^n -- ^n ) {: p:^ :} 1 2 3 CS-DEEP drop drop drop p ;
+: CS-PN ( ^u8 n -- ^u8 n ) {: a:^ u:n :} a 1000000 CS-NONE drop u ;
+: CS-NOP ( -- ) ;
+: CS-TURN ( ^u8 ^n -- ^u8 ^n ) swap CS-NOP swap ;
+: CS-DEREF ( ^n n -- ^n n ) over @ drop ;
+: CS-WRAPS ( ^n [ ^n -- ] -- ^n [ ^n -- ] ) {: s:^ run :} s run s run execute ;
+: CS-READS ( ^u8 n ^n bool -- ^u8 n ^n bool )
+   drop {: a:^ u:n b:^ :} a u b  a u drop drop b @ 0= ;
+: CS-TRIES ( ^n -- bool ) @ dup 0= if E-CS-BOOM throw then 1 > ;
+
+STRUCTURE csw10
+   FIELD a0 n  FIELD a1 n  FIELD a2 n  FIELD a3 n  FIELD a4 n
+   FIELD a5 n  FIELD a6 n  FIELD a7 n  FIELD a8 n  FIELD a9 n
+;STRUCTURE
+TYPED-VARIABLE CS-W10 csw10
+private
+CAST: CS-BAD ( n -- ^n )
+public
+\ Each faults, a pointer's place having held another cell or none: copied over by a
+\ wide `swap`, by a catch's count, by a call of a caught code, by a call. The KEEP
+\ of each leaves the pointer there.
+: CS-WIDE ( csw10 csw10 ^n -- csw10 csw10 ^n )
+   {: x y p:^ :} x y swap 2drop x y p 8 CS-BAD @ drop ;
+: CS-WIDE-KEEP2 ( csw10 csw10 ^n -- csw10 csw10 ^n )
+   {: x y p:^ :} x y 2drop x y p 8 CS-BAD @ drop ;
+: CS-COUNT ( n ^n -- n ^n )
+   {: a p :} [: 5 throw ;] catch {: c :} c 0<> if c throw then a p ;
+: CS-COUNT-KEEP ( n ^n -- n ^n ) [: 5 throw ;] catch {: c :} c 0<> if c throw then ;
+: CS-HOP ( n n -- n ) dup 0<> if throw then drop ;
+: CS-CODE-CALL ( n ^n -- n ^n ) {: a p :} 1 [: 5 throw ;] catch CS-HOP drop a p ;
+: CS-CODE-KEEP ( n ^n -- n ^n ) 1 [: 5 throw ;] catch CS-HOP drop ;
+: CS-SUB ( -- ) 11 22 33 cr drop drop drop ;
+: CS-CALLS ( n ^n -- n ^n ) {: a p :} CS-SUB a p 8 CS-BAD @ drop ;
+: CS-CALLS-KEEP ( n ^n -- n ^n ) {: a p :} a p CS-SUB 8 CS-BAD @ drop ;
+
+\ A place another cell stood in is lost at each later fault, though its cell
+\ came back, and so is one the body emptied while anything was written over the row.
+: CS-SECTION-LOST ( -- )
+   s" a place that held another cell" T-LABEL
+   s" L1 ( -- ^n ) CS-TICK 7 [: over 1 1 2drop drop swap 5 case 1 of endof 2 of endof endcase swap 8 CS-BAD @ drop ;] catch drop drop"
+      CS-CODE< CS-STALE? CS-CODE-END
+   s" L1K ( -- ^n ) CS-TICK 7 [: over 1 1 2drop drop 5 case 1 of endof 2 of endof endcase 8 CS-BAD @ drop ;] catch drop drop"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" L2 ( -- ^n ) CS-TICK 7 [: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 2drop 2drop 2drop 2drop 2drop 2drop 2drop 2drop swap 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 2drop 2drop 2drop 2drop 2drop 2drop 2drop 2drop swap 8 CS-BAD @ drop ;] catch drop drop"
+      CS-CODE< CS-STALE? CS-CODE-END
+   s" L2K ( -- ^n ) CS-TICK 7 [: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 2drop 2drop 2drop 2drop 2drop 2drop 2drop 2drop 2dup swap 2drop 8 CS-BAD @ drop ;] catch drop drop"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" L3 ( csw10 csw10 ^n -- ^n ) [: CS-WIDE ;] catch drop {: p:^ :} 2drop p" CS-CODE< CS-STALE? CS-CODE-END
+   s" L3K ( csw10 csw10 ^n -- ^n ) [: CS-WIDE-KEEP2 ;] catch drop {: p:^ :} 2drop p" CHECK-QUIET-CANDIDATE! -1 T=
+   s" L4 ( n ^n -- ^n ) [: CS-COUNT ;] catch drop nip" CS-CODE< CS-STALE? CS-CODE-END
+   s" L4K ( n ^n -- ^n ) [: CS-COUNT-KEEP ;] catch drop nip" CHECK-QUIET-CANDIDATE! -1 T=
+   s" L5 ( n ^n -- ^n ) [: CS-CODE-CALL ;] catch drop nip" CS-CODE< CS-STALE? CS-CODE-END
+   s" L5K ( n ^n -- ^n ) [: CS-CODE-KEEP ;] catch drop nip" CHECK-QUIET-CANDIDATE! -1 T=
+   s" L6 ( n ^n -- ^n ) [: CS-CALLS ;] catch drop nip" CS-CODE< CS-STALE? CS-CODE-END
+   s" L6K ( n ^n -- ^n ) [: CS-CALLS-KEEP ;] catch drop nip" CHECK-QUIET-CANDIDATE! -1 T=
+   s" L7 ( -- ^n ) CS-TICK [: 1 2 3 4 5 6 7 2drop 2drop 2drop drop drop 7 1 case 1 of endof endcase 1 2 3 4 5 1 case 1 of endof endcase 2drop 2drop drop drop CS-TICK ;] catch drop"
+      CS-CODE< CS-STALE? CS-CODE-END
+   s" L7K ( -- ^n ) CS-TICK [: 1 2 3 4 5 6 7 2drop 2drop 2drop drop 7 1 case 1 of endof endcase drop 1 2 3 4 5 1 case 1 of endof endcase 2drop 2drop drop drop CS-TICK ;] catch drop"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" L8 ( n ^n -- ^n ) [: swap swap 8 CS-BAD @ drop ;] catch drop nip" CS-CODE< CS-STALE? CS-CODE-END
+   s" L8K ( n ^n -- ^n ) [: 2dup swap 2drop 8 CS-BAD @ drop ;] catch drop nip" CHECK-QUIET-CANDIDATE! -1 T=
+   \ a zero divisor faults on x86-64
+   s" L9 ( ^n -- ^n ) [: drop 1 0 * 7 swap / drop CS-TICK ;] catch drop" CS-CODE< CS-STALE? CS-CODE-END
+   s" L9K ( ^n -- ^n ) [: 7 CS-TICK2 @ / drop ;] catch drop" CHECK-QUIET-CANDIDATE! -1 T=
+   \ a wide read may write its first cells over its address before it reads its last
+   s" L10 ( ^csw10 n n n n n n n n n n n n -- ^csw10 ) [: 2drop 2drop 2drop 2drop 2drop 2drop @ drop CS-W10 1 2 3 4 5 6 7 8 9 10 11 12 ;] catch drop 2drop 2drop 2drop 2drop 2drop 2drop"
+      CS-CODE< CS-STALE? CS-CODE-END
+   s" L10K ( ^n n n n n n n n n n n n n -- ^n ) [: ( ^n n n n n n n n n n n n n -- ^n n n n n n n n n n n n n ) 2drop 2drop 2drop 2drop 2drop 2drop @ drop CS-TICK 1 2 3 4 5 6 7 8 9 10 11 12 ;] catch drop 2drop 2drop 2drop 2drop 2drop 2drop"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ an arm's loss holds past the join, and the other arm's is no loss of its own
+   s" L11 ( n ^n -- ^n ) [: CS-TICK @ if swap swap then CS-NOP ;] catch drop nip" CS-CODE< CS-STALE? CS-CODE-END
+   s" L11K ( n ^n -- ^n ) [: CS-TICK @ if drop CS-TICK2 else CS-NOP then ;] catch drop nip" CHECK-QUIET-CANDIDATE! -1 T=
+   \ and a loop's in its next pass
+   s" L12 ( n ^n -- ^n ) [: begin CS-NOP swap swap CS-TICK @ until ;] catch drop nip" CS-CODE< CS-STALE? CS-CODE-END ;
+
+\ The pointer's place holds 7 where a stack may be full.
+: CS-OVER-ROW ( ^n cspt cspt -- ^n cspt cspt ) {: p:^ x y :} 7 x y swap 2drop drop CS-TICK2 x y ;
+: CS-OVER-ROWK ( ^n cspt cspt -- ^n cspt cspt ) {: p:^ x y :} 7 x y 2drop drop CS-TICK2 x y ;
+
+\ A step that may meet a stack's guard, or call the kernel, is one a body can fault at,
+\ though it writes over no cell: what the body had lost by then is lost.
+: CS-SECTION-GUARDS ( -- )
+   s" a step that may find a stack full" T-LABEL
+   \ the return stack
+   s" G1 ( ^n n n -- ^n ) [: 2drop drop 7 1 case 1 of endof endcase 1 2>r 2r> 2drop CS-TICK2 0 0 ;] catch drop 2drop"
+      CS-CODE< CS-STALE? CS-CODE-END
+   s" G1K ( ^n n n -- ^n ) [: 1 1 2>r 2r> 2drop 2drop drop CS-TICK2 0 0 ;] catch drop 2drop"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" G2 ( ^n n n -- ^n ) [: 2drop drop 7 1 case 1 of endof endcase >r r> drop CS-TICK2 0 0 ;] catch drop 2drop"
+      CS-CODE< CS-STALE? CS-CODE-END
+   \ the emptied place still holds its cell at a push that writes nothing over the row
+   s" G2K ( ^n n -- ^n ) [: >r >r r> r> ;] catch 2drop" CHECK-QUIET-CANDIDATE! -1 T=
+   \ a cell moved through the return stack is no more the input's than one put there
+   s" G3 ( ^n -- ^n ) [: drop CS-TICK2 >r r> ;] catch drop" CS-CODE< CS-STALE? CS-CODE-END
+   s" G3K ( ^n -- ^n ) [: >r r> drop CS-TICK2 ;] catch drop" CHECK-QUIET-CANDIDATE! -1 T=
+   \ the loop stack
+   s" G4 ( ^n n n -- ^n ) [: 2drop drop 7 1 case 1 of endof endcase 1 0 do leave loop drop CS-TICK2 0 0 ;] catch drop 2drop"
+      CS-CODE< CS-STALE? CS-CODE-END
+   s" G4K ( ^n n n -- ^n ) [: 1 0 do leave loop 2drop drop CS-TICK2 0 0 ;] catch drop 2drop"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" G5 ( ^n n n -- ^n ) [: 2drop drop 7 1 0 ?do leave loop drop CS-TICK2 0 0 ;] catch drop 2drop"
+      CS-CODE< CS-STALE? CS-CODE-END
+   \ the machine stack, under a kernel call
+   s" G6 ( ^n n n -- ^n ) [: 2drop drop 7 NULL-PTR char+ drop drop CS-TICK2 0 0 ;] catch drop 2drop"
+      CS-CODE< CS-STALE? CS-CODE-END
+   s" G6K ( ^n n n -- ^n ) [: 2drop drop 7 NULL-PTR cell+ drop drop CS-TICK2 0 0 ;] catch drop 2drop"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" G7 ( ^n n n -- ^n ) [: 2drop drop 7 create drop CS-TICK2 0 0 ;] catch drop 2drop"
+      CS-CODE< CS-STALE? CS-CODE-END
+   \ the data stack, under a move of wide values, which goes above the row
+   s" G8 ( ^n cspt cspt -- ^n ) [: CS-OVER-ROW ;] catch drop 2drop" CS-CODE< CS-STALE? CS-CODE-END
+   s" G8K ( ^n cspt cspt -- ^n ) [: CS-OVER-ROWK ;] catch drop 2drop" CHECK-QUIET-CANDIDATE! -1 T=
+   \ a cell the body leaves over its inputs was there only if no push failed
+   s" G9 ( n -- ^n ) [: 1 >r CS-TICK2 r> drop ;] catch drop nip" CS-CODE< CS-STALE? CS-CODE-END
+   \ a string is two pushes, and its parts are in place
+   s\" G10 ( ^n n n -- ^n ) [: 2drop drop s\" ab\" STR:LEN drop CS-TICK2 0 0 ;] catch drop 2drop"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s\" G11 ( ^n n n -- ^n ) [: 2drop drop 7 s\" ab\" STR:LEN 2drop CS-TICK2 0 0 ;] catch drop 2drop"
+      CHECK-QUIET-CANDIDATE! -1 T= ;
+
+\ A fault returns to the catch from where it happens: a cell is its own after
+\ the catch only where it stood at its place at each step that can fault.
+: CS-SECTION-FAULTS ( -- )
+   s" a fault in the body" T-LABEL
+   s" H1 ( ^n -- ^n n ) [: drop 7 1 2 3 4 5 CS-DEEP drop drop drop drop drop drop CS-TICK2 ;] catch"
+      CS-CODE< CS-STALE? CS-CODE-END
+   s" H2 ( ^n -- ^n n ) [: CS-PUSHES ;] catch" CS-CODE< CS-STALE? CS-CODE-END
+   s" H3 ( ^n -- ^n n ) [: [: drop 7 CS-DEEP drop CS-TICK2 ;] execute ;] catch"
+      CS-CODE< CS-STALE? CS-CODE-END
+   s" H4 ( ^n -- ^n n ) [: drop 7 [: 1 throw ;] catch 2drop CS-TICK2 ;] catch"
+      CS-CODE< CS-STALE? CS-CODE-END
+   s" H5 ( ^n -- ^n n ) [: CS-LOCAL ;] catch" CS-CODE< CS-STALE? CS-CODE-END
+   s" H6 ( ^u8 n -- ^u8 n n ) [: CS-PN ;] catch" CS-CODE< CS-STALE? CS-CODE-END
+   s" H7 ( ^u8 ^n -- ^u8 ^n n ) [: CS-TURN ;] catch" CS-CODE< CS-STALE? CS-CODE-END
+   s" H8 ( ^n -- ^n n ) [: drop 7 CS-TICK @ 2drop CS-TICK2 ;] catch"
+      CS-CODE< CS-STALE? CS-CODE-END
+   \ a push deeper than the body has been
+   s" H9 ( ^n -- ^n n ) [: drop 7 1 2drop CS-TICK2 ;] catch" CS-CODE< CS-STALE? CS-CODE-END
+   \ a cleanup that faults
+   s" H10 ( ^n -- ^n n ) [: [: drop 7 ;] [: CS-NOP ;] finally drop CS-TICK2 ;] catch"
+      CS-CODE< CS-STALE? CS-CODE-END
+   \ a tick's word, and the cell it overwrites in a loop's later pass
+   s" H11 ( ^n -- ^n n ) ['] CS-PUSHES catch" CS-CODE< CS-STALE? CS-CODE-END
+   s" H12 ( ^n ^n -- ^n ^n n ) [: 3 0 do CS-NOP swap loop ;] catch" CS-CODE< CS-STALE? CS-CODE-END
+   \ a depth only an arm or a loop's pass may have reached
+   s" H13 ( ^n -- ^n n ) [: CS-TICK @ 0= if 1 1 1 1 2drop 2drop then drop 7 1 1 2drop drop CS-TICK2 ;] catch"
+      CS-CODE< CS-STALE? CS-CODE-END
+   s" H14 ( ^n -- ^n n ) [: CS-TICK @ 0= if 1 1 1 1 2drop 2drop else drop 7 1 1 2drop drop CS-TICK2 then ;] catch"
+      CS-CODE< CS-STALE? CS-CODE-END
+   s" H15 ( ^n -- ^n n ) [: CS-TICK @ 0 ?do 1 1 1 1 2drop 2drop loop drop 7 1 1 1 2drop 2drop CS-TICK2 ;] catch"
+      CS-CODE< CS-STALE? CS-CODE-END
+   s" H16 ( ^n -- ^n n ) [: CS-TICK @ case 1 of 1 1 1 1 2drop 2drop endof 2 of drop 7 1 1 1 2drop 2drop CS-TICK2 endof endcase ;] catch"
+      CS-CODE< CS-STALE? CS-CODE-END
+   \ a cell over the inputs may find no room, though the body has been as deep before
+   s" H17 ( ^n -- ^n n ) [: CS-TICK @ 0= if 5 5 else 6 6 then rot drop CS-TICK2 nip nip ;] catch"
+      CS-CODE< CS-STALE? CS-CODE-END
+   \ an input put back after another cell stood in its place, then a call
+   s" H18 ( ^u8 ^n -- ^u8 ^n n ) [: swap swap CS-NOP ;] catch" CS-CODE< CS-STALE? CS-CODE-END
+   \ kept: every step that can fault has the cell at its place
+   s" K1 ( ^n n -- ^n n n ) [: CS-DEREF 1 2 3 CS-DEEP 2drop drop ;] catch" CHECK-QUIET-CANDIDATE! -1 T=
+   s" K2 ( ^n -- ^n n ) [: drop CS-TICK2 ;] catch" CHECK-QUIET-CANDIDATE! -1 T=
+   s" K4 ( ^n [ ^n -- ] -- n ) ['] CS-WRAPS catch {: s:^ run code:n :} s @ code +"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" K5 ( ^u8 n ^n -- n ) false ['] CS-READS catch {: a:^ u:n b:^ ok code:n :} b @ u + code +"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" K6 ( ^n -- n ) false [: over CS-TRIES nip ;] catch {: code:n :} drop @ code +"
+      CHECK-QUIET-CANDIDATE! -1 T= ;
 
 : RUN ( -- )
    T-RESET
@@ -1228,6 +1415,9 @@ SUMTYPE csopt<a> VARIANT none ;VARIANT VARIANT some a ;VARIANT ;SUMTYPE
    CS-SECTION-OPEN
    CS-SECTION-SPLIT
    CS-SECTION-INPUTS
+   CS-SECTION-FAULTS
+   CS-SECTION-LOST
+   CS-SECTION-GUARDS
    CS-SECTION-IMAGE
    T-REPORT ;
 

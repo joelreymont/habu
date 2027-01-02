@@ -1974,12 +1974,24 @@ exceptional edge for catchable `throw` paths:
 - `catch` consumes a quotation, then pushes a throw code (`0` on normal
   completion). A throw it takes abandons a definition opened since it began
   and keeps one open before it. Its exceptional path leaves both stacks at
-  the depths its row states, not their contents, so a cell of the quotation's
-  declared input window that a throw path may have overwritten comes back as
-  `stale<t>`: it may be moved, dropped or bound to an untyped local; reading it
-  is `E-STALE-READ` (`keep_value_before_catch`). A cell every throw path left
-  untouched is not stale: it holds what the throw left or what the body
-  returned, a quotation there with both's facts, and the body's where the code
+  the depths its row states, not their contents. A fault in the body, a stack
+  overflow or a read or write of a bad address, returns the same way from where
+  it happens. So to read one of the quotation's inputs after the catch, leave
+  its cell where it is in the body, or bind it to a local outside the catch. The
+  cell is lost once the body puts another in its place, even if it puts the
+  first one back: `swap swap` loses both. It is lost too if the body pops it,
+  with a stack word or a local, and then calls a word, throws, moves a value of
+  more than one cell, divides, or reads or writes memory before it pushes the
+  cell back in its place. Another cell put there for the body to return is no
+  loss while nothing after it can fault: no such step, no `>r`, `2>r`, `do` or
+  `?do`, and none that leaves more cells than the body was given. A literal that
+  states no row does not know how wide an input is that it only moves or drops:
+  another cell in that input's place loses each input above it too, so write the
+  row, `[: ( n ^n -- n ^n ) … ;]`.
+  A lost cell comes back as `stale<t>`: it may be moved, dropped or bound to
+  an untyped local; reading it is `E-STALE-READ` (`keep_value_before_catch`). A
+  cell that is not stale holds what the throw left or what the body returned, a
+  quotation there with both's facts, and the body's where the code
   is 0 (**Rules learned by rejection**). A body that changes the stack leaves
   each of its outputs `stale<t>` the same way, since a throw left none of them.
   A body whose output row ends in another tail than its input row,
@@ -3280,8 +3292,12 @@ sections above.
   on proven-intact input cells.
 
 - **A caught literal leaves possibly overwritten inputs stale.** In its
-  fixed input window, a cell keeps its type only if every throw path leaves
-  that exact value in place. Other cells become `stale<t>`;
+  fixed input window, a cell keeps its type only if the body leaves it where it
+  is while it can still throw or fault (**Exceptional control flow**):
+  `[: drop 7 1 drop drop V ;] catch` may overflow at `1`, with 7 in the
+  pointer's place, and `[: swap swap 8 BAD @ drop ;] catch` has moved both its
+  inputs. Leave the cell where it is, or bind it to a local outside the catch.
+  Other cells become `stale<t>`;
   `E-STALE-READ` (`keep_value_before_catch`) rejects `@`, `c@`, arithmetic,
   typed locals, a declared output and other typed reads. A stale value may be
   moved, dropped (unless linear), or bound to an untyped local. A cell stale
@@ -3303,18 +3319,19 @@ sections above.
   proofs do not escape its boundary; polymorphic effects transport types,
   not a particular catch's status.
 - **Callee throw evidence follows the callable term.** A callee records which
-  of its top declared input cells, up to a fixed depth, every throw path
-  leaves untouched; deeper inputs count as not intact.
-  A drop, swap or overwrite loses evidence even when the cell then holds
-  another value of the same type, and so do a local pushed back in another
-  input's place and a local read inside a quotation; a local pushed back in
-  its own input's place keeps it (catch-stale-suite.f C16, C17).
+  of its top declared input cells, up to a fixed depth, it leaves where they
+  are; deeper inputs count as not intact.
+  A swap or overwrite loses evidence even when the cell then holds
+  another value of the same type or its first one again, and so do a local
+  pushed back in another input's place and a local read inside a quotation; a
+  local pushed back in its own input's place before any step that can lose it
+  keeps it (catch-stale-suite.f C16, C17).
   A cast, or a word whose body
   returns an input unchanged, hands that input's evidence to the output it
-  becomes (`ERASE dup MINT swap` included). A called word that
-  throws is assumed to overwrite its declared inputs unless its own body
-  proves otherwise. The literal and `['] W` carry W's evidence in the cell
-  that holds them, never in their type: stack words, `>r r>`, a local bound
+  becomes (`ERASE dup MINT swap` included). A called word
+  is assumed to overwrite its declared inputs unless its own body
+  proves otherwise, for its caller's later steps as for its own.
+  The literal and `['] W` carry W's evidence in the cell that holds them, never in their type: stack words, `>r r>`, a local bound
   to it (read inside a quotation too) and a callee that passes that one input
   through carry it, and a quotation two paths pick from keeps the cells both
   keep. Any other quotation may throw and keeps no cell intact, so a catch of
@@ -3326,10 +3343,11 @@ sections above.
   local and run the local. A tick of a never-returning callee still fits
   against its declared output row.
 - **Linear and multi-cell values respect the stale boundary.** A linear
-  handle that a throw path of the caught body may replace or consume is
-  stale: reading it is `E-STALE-READ`, and dropping it is a linear rejection.
-  A callee whose every throw path keeps the handle leaves it live, through
-  its quotation literal or `['] W` alike. Open the handle inside the caught
+  handle that the caught body may have replaced or consumed where it throws or
+  faults is stale: reading it is `E-STALE-READ`, and dropping it is a linear
+  rejection. A callee that has the handle in place wherever it throws or faults
+  leaves it live, through its quotation literal or `['] W` alike. Open the
+  handle inside the caught
   body, or consume it before rethrowing. A body that changes the stack takes
   no cell that may be linear (`E-LINEAR-DROP`): a throw loses the cells it
   took. A linear output stays on the stack until the code is proved 0, and the

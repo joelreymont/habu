@@ -752,7 +752,7 @@ variable RLENT   0 RLENT !
       T-VAR of r PAY RAW-VALUE? IF CC-N CON-OUT ELSE r PAY SEEN-IDX VAR-NAME THEN endof
       T-CON of r PAY CON-OUT endof
       T-PTR of s" ^" RSTR  RPOL @ 0 RPOL !  r PTR>INNER d 0 RECURSE  RPOL ! endof
-      \ A cell a caught throw may have overwritten names the type it lost.
+      \ A cell a caught body may have overwritten names the type it lost.
       \ `stale<...>` is not a declarable type, so it sets RQM: REC-SIG never
       \ records a row carrying one.
       \ A stale row names the tail its chain of stale rows ends in, then the
@@ -1080,7 +1080,10 @@ LOCSHOW-INSTALL
 
 : CTL-THROWS-TAG ( n -- )
    {: ctl:n :}
-   ctl CTL-THROW and 0= IF EXIT THEN
+   ctl CTL-THROW and 0= IF
+      ctl XFER-KEEPS> {: kept:n :}
+      kept 0 <> IF s" keeps " EMIT-STR  kept RNUM  32 EMIT1 THEN EXIT
+   THEN
    s" throws " EMIT-STR  ctl XFER-DMASK RNUM  32 EMIT1  ctl XFER-RMASK RNUM  32 EMIT1 ;
 
 
@@ -1123,12 +1126,11 @@ LOCSHOW-INSTALL
 
 
 \ Control word n's tags for checker.f SIG-CTL-TAG, in bit order, appended at TEXT-LEN.
-\ RQM: a bit XFER-PACK does not keep, an unnamed intrinsic id, masks without CTL-THROW.
+\ RQM: a bit XFER-PACK does not keep, an unnamed intrinsic id.
 : REND-CTL ( n -- str )
    {: ctl:n :}
    1 DEST !
    ctl XFER-FLAGS  ctl XFER-DMASK  ctl XFER-RMASK  XFER-PACK  ctl <> IF UNSAID-GAP UNSAID THEN
-   ctl CTL-THROW and 0=  ctl XFER-DMASK ctl XFER-RMASK or 0 <>  and IF UNSAID-GAP UNSAID THEN
    ctl 0 CTL-FLAG-TAG
    ctl CTL-THROWS-TAG
    64 2 ?do
@@ -1683,7 +1685,7 @@ variable MDV-I   variable MDV-F
       MD-DBASE-PTR    of s" base address: a cell reached from a pointer computed off NULL-PTR, or from the engine's DATA base, holds a plain value at every pointee depth, never a nominal type or a pointer" endof
       MD-RAW-FIELD    of s" ptr-field: base is an undeclared raw storage cell, not a declared pointer cell" endof
       MD-RAW-EXEC     of s" raw storage cell: an undeclared cell cannot hold an execution token / a quotation" endof
-      MD-STALE-READ   of s" stale cell: this reads a cell `catch` left stale (a throw path of the caught body may have overwritten it)" endof
+      MD-STALE-READ   of s" stale cell: this reads a cell `catch` left stale (a throw or fault in the caught body may have overwritten it)" endof
       MD-TOP-UNKNOWN  of s" unknown cell: this reads a cell beneath the cells the interpret row knows (left before checking began)" endof
       MD-TAIL-ESCAPE  of s" callable row escape: a callable declared with an implicit input row cannot keep or name the stack it runs on" endof
       MD-LIT-FIT      of s" literal" endof
@@ -2577,7 +2579,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    STALE-ROW-READ? IF
       s" stale row: " EMIT-STR
       DEND @ 0 <> IF END-SUBJECT  s"  returns" ELSE TOK-SPAN  s"  takes" THEN EMIT-STR
-      s"  cells `catch` left stale: a throw path of the caught body may have overwritten them" EMIT-STR
+      s"  cells `catch` left stale: a throw or fault in the caught body may have overwritten them" EMIT-STR
       EXIT
    THEN
    MDIAG @ MD-DOES-ENTRY = IF

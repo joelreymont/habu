@@ -1308,6 +1308,10 @@ SUITE catch-stale
    test/catch-stale-suite.f
 ;SUITE
 
+SUITE calm-words
+   test/calm-words-test.f
+;SUITE
+
 SUITE create-axiom
    test/create-axiom-test.f
    test/prim-row-test.f

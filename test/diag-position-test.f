@@ -3562,8 +3562,8 @@ variable PROGRAMS
    MADE-THEN-DIES
    s" : LATE ( n -- n ) MADE ;" SB-APPEND LF+
    s\" : DD ( n -- ) LATE drop s\" x\" 1 die ;" SB-APPEND LF+
-   s" : C9 ( n -- n n ) [: DD ;] catch ;" SB-APPEND LF+
-   s" : E ( n -- n ) C9 drop ;" SB-APPEND LF+
+   s" : C9 ( n -- n ) [: DD ;] catch nip ;" SB-APPEND LF+
+   s" : E ( n -- n ) C9 1+ ;" SB-APPEND LF+
    s" maydie-catch.f" FIXTURE!
    s" " 0 LOADED ;
 
@@ -5568,7 +5568,7 @@ HB-TARGET-LINUX? 0= [if]
    CHECK
    0 s" drop" 2 26 62 66 AT
    0 s" code" s" E-STALE-READ" FIELD=
-   0 s" message" s" stale row: HELD returns cells `catch` left stale: a throw path of the caught body may have overwritten them" FIELD=
+   0 s" message" s" stale row: HELD returns cells `catch` left stale: a throw or fault in the caught body may have overwritten them" FIELD=
    0 s" expected" s" S" NOTE=
    0 s" found" s" stale<S>" NOTE= ;
 

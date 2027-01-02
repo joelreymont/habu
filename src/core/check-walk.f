@@ -291,7 +291,8 @@ EXPORT TFAM:TFL-VPADS
       f INH-JOIN  TOK-SYM @ ACTS-NOTE
       f CTL-READS and 0 <> IF runs IF TOK-SYM @ CALL-READS ELSE -1 THEN READS-ADD THEN
    THEN
-   id DEFINER-TOK IF EXIT THEN
+   id DEFINER-TOK IF STEP-FAULTS! EXIT THEN
+   id MEMORY-ID? IF STEP-FAULTS! THEN
    id INTRINSIC-CELL-FETCH = IF CELL-FETCH-TOK EXIT THEN
    id INTRINSIC-ATOMIC-FETCH = IF
       DCUR @ ROW-TOP-POINTEE NULLABLE-POINTEE? IF CELL-FETCH-TOK EXIT THEN
@@ -532,7 +533,7 @@ EXPORT CHECKER-TAPE:K-MATCH-OF
    run sym CALL-PRESET
    DCUR @ RCUR @ CALL-OPEN
    run CK-REC-NAME$ DO-TOK
-   OK @ IF THROW-CUR? IF CALL-THROW-EDGE THEN THEN ;
+   OK @ IF THROW-CUR? IF CALL-THROW-EDGE ELSE CALL-FAULT-EDGE THEN THEN ;
 
 : POSTPONE-IMM ( ^n -- ) {: rec:^ :}
    rec FACTS-READ-XT
@@ -603,7 +604,7 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
    0 CALL-DEAD !
    TKF TKFU @ >str DO-TOK
    CALL-SETTLE
-   OK @ IF THROW-CUR? IF CALL-THROW-EDGE THEN CALL-PASS THEN
+   OK @ IF THROW-CUR? IF CALL-THROW-EDGE ELSE CALL-FAULT-EDGE THEN CALL-PASS THEN
    OK @ IF
       DEAD-CUR?  CALL-DEAD @ 0 <> or IF s DEAD-OWNER! PATH-DEAD PATH! ELSE
       MAYDEAD-CUR? IF s MAY-CALL! PATH-MAY PATH! THEN THEN
@@ -1241,6 +1242,7 @@ EXPORT REJECTION:TOKEN-LEN
 \ a join left to the run is left and a rejection the join makes is pinned.
 : CHECK-FOLD-EXITS ( str -- )
    {: cs:str :}
+   LOSSES-END
    XSET @ 0= IF EXIT THEN
    [: EXITS-JOIN ;] PATH-LIVE MAY-LEFT? IF cs MAY-CALL$ DW-MAYJOIN CLOSER-LEFT!  PATH-DEAD PATH! THEN
    FAILSET @ FAILB @ FAILE @ {: pin-in:n b:n e:n :}
@@ -1895,19 +1897,19 @@ variable NAMED-POLICY  \ nonzero when a word named is POLICY-SYM?
    NO-ACTS @ IF CTL-ACTS invert and THEN CTLNEW !
    \ A recursive call keeps what the definition keeps: from all intact, AND in each edge's mask
    \ until none changes (induction on the throwing frame's depth). Without one no edge reads it.
-   thr sig and IF
+   INTACT @ 0=  XBASE-R ROW-TERMS 0=  and  sig 0=  or IF 0 0 ELSE
       RECURSED @ 0= IF
-         THDEDGES @ XEDGES-MASK XBASE-D ROW-TERMS XMASK-LOW
+         THDEDGES @ XEDGES-MASK INTACT @ and XBASE-D ROW-TERMS XMASK-LOW
          THREDGES @ XEDGES-MASK XBASE-R ROW-TERMS XMASK-LOW
       ELSE
          XMASK-ALL XMASK-ALL RECUR-KEEP!
          BEGIN
-            THDEDGES @ XEDGES-MASK XBASE-D ROW-TERMS XMASK-LOW  RECUR-DKEEP @ and
+            THDEDGES @ XEDGES-MASK INTACT @ and XBASE-D ROW-TERMS XMASK-LOW  RECUR-DKEEP @ and
             THREDGES @ XEDGES-MASK XBASE-R ROW-TERMS XMASK-LOW  RECUR-RKEEP @ and
             over RECUR-DKEEP @ <>  over RECUR-RKEEP @ <>  or
          WHILE RECUR-KEEP! REPEAT
       THEN
-   ELSE 0 0 THEN   \ a body that never throws keeps no masks: its facts say masks only with a throw
+   THEN   \ an input INTACT lost is in no mask
    CTLRNEW !  CTLDNEW !
    sig IF NZ-FACT ELSE 0 THEN CTLZNEW ! ;
 
@@ -3862,7 +3864,7 @@ EXPORT CHECKER-REG:TS-PTR
 \ CHECKER-TOP-MOVE judges, and for any other word.
 : TOP-XPORT-K ( -- n )
    TKF TKFU @ >str {: s:str :}
-   TOK-SPELLED@ 11 = IF 0 EXIT THEN   \ drop
+   TOK-SPELLED@ SPELL-DROP = IF 0 EXIT THEN
    s TOK-CORE-OP? IF WF-XPORT-K EXIT THEN
    0 ;
 
