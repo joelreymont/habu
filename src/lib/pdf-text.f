@@ -1522,6 +1522,13 @@ private
    s" Tj" check execute value s x1 2.0 f- sink a SHOW-FIELD
    s" ET" none s resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP
    s ctm paint FORM-DONE ;
+\ A blank static text field cannot trigger a keystroke. Formatting,
+\ calculation or other actions could alter its initial appearance.
+: BLANK-ACTIONS? ( str ^page-state -- bool )
+   {: raw:str s:^ :} raw STR:LEN 0= if true exit then
+   raw s FIELD-MAP drop {: map:^ :}
+   map MAP:COUNT@ COUNT>N dup 0= if drop true exit then
+   1 = s" /K" map s PAGE-STATE-NAME-BYTES @ NAMED 0 >= and ;
 : MISSING-IN ( str box ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ str -- ] ^ARENA:arena -- )
    {: raw:str rect:box s:^ resolve sink paint check a:^ :}
    a ARENA:ALLOCATOR {: al:^ :} al 0 [type] n VEC:NEW {: seen:^ :}
@@ -1534,13 +1541,17 @@ private
    kind s" /Sig" PDF:NAME= if
       flags 0= raw s" /V" s seen FIELD-INHERITED STR:LEN 0= and
       raw s" /AA" s seen FIELD-INHERITED STR:LEN 0= and if exit then PDF:E-STREAM-FORM throw then
-   kind s" /Tx" PDF:NAME= if flags 6295559 invert and 0<> if PDF:E-STREAM-FORM throw then
+   \ DoNotScroll (bit 24) only governs editing; FIELD-PIECE still checks fit.
+   kind s" /Tx" PDF:NAME= if flags 14684167 invert and 0<> if PDF:E-STREAM-FORM throw then
    else kind s" /Ch" PDF:NAME= 0= flags 131072 and 0= or flags 2097152 and 0<> or if PDF:E-STREAM-FORM throw then
       raw s" /I" s seen FIELD-INHERITED s EMPTY-ARRAY? 0= if PDF:E-STREAM-FORM throw then then
    raw s" /RV" s seen FIELD-INHERITED STR:LEN 0<> if PDF:E-STREAM-FORM throw then
-   raw s" /AA" s seen FIELD-INHERITED STR:LEN 0<> if PDF:E-STREAM-FORM throw then
+   raw s" /AA" s seen FIELD-INHERITED {: actions:str :}
    raw s" /V" s seen FIELD-INHERITED {: value:str :}
-   value EMPTY-VALUE? if exit then
+   value EMPTY-VALUE? if
+      kind s" /Tx" PDF:NAME= if actions s BLANK-ACTIONS? else actions STR:LEN 0= then
+      0= if PDF:E-STREAM-FORM throw then exit then
+   actions STR:LEN 0<> if PDF:E-STREAM-FORM throw then
    authored 0= if PDF:E-STREAM-FORM throw then
    kind s" /Tx" PDF:NAME= if flags 4096 and 0<> if PDF:E-STREAM-FORM throw then
    else flags 131079 invert and 0<> if PDF:E-STREAM-FORM throw then
