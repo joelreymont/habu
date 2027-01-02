@@ -1342,6 +1342,10 @@ SUITE checker-reg-bind
    test/checker-reg-bind-test.f
 ;SUITE
 
+SUITE alias-addr-does
+   test/alias-addr-does-test.f
+;SUITE
+
 SUITE checker-verify-pkg-scope
    test/checker-verify-pkg-scope.f
 ;SUITE
