@@ -35,16 +35,16 @@ using X64CODE
 5 constant PROT-RX                    \ PROT_READ|PROT_EXEC
 $22 constant MAP-ANON-PRIVATE
 $32 constant MAP-ANON-PRIVATE-FIXED
-\ The code region's pages, which both its views map: MAP_SHARED $01 |
-\ MAP_ANONYMOUS $20 | MAP_NORESERVE $4000, charged as they are touched, and
-\ with MAP_FIXED $10 at an exact address.
-$4021 constant MAP-ANON-SHARED
+\ The code region's pages, which both its views map, at an exact address and
+\ charged as they are touched: MAP_SHARED $01 | MAP_FIXED $10 |
+\ MAP_ANONYMOUS $20 | MAP_NORESERVE $4000.
 $4031 constant MAP-ANON-SHARED-FIXED
 
 \ MAP-DATA-RESERVE maps the DATA window: MAP_PRIVATE $02 | MAP_ANONYMOUS $20 |
 \ MAP_NORESERVE $4000 | MAP_FIXED_NOREPLACE $100000. MAP_NORESERVE is Linux's
 \ lazy anonymous memory under overcommit modes 0 and 1: the window is charged
-\ only for touched pages, neither at mmap nor again at fork. NOREPLACE makes
+\ only for touched pages, neither at mmap nor again when spawn-io's clone
+\ copies it. NOREPLACE makes
 \ "DATA-VA is free" a checked fact: an occupied range fails with EEXIST instead
 \ of being replaced, which is why MAP_FIXED $10 (it overrides NOREPLACE) is not
 \ in the set. A kernel before 4.17 treats NOREPLACE as a hint and may map
@@ -93,8 +93,7 @@ $1 constant MREMAP-MAYMOVE
 228 constant NR-CLOCK-GETTIME
 9   constant NR-MMAP
 271 constant NR-POLL              \ ppoll(fds, n, timespec, sigmask, sigsetsize)
-56  constant NR-SPAWN
-56  constant NR-FORK              \ clone(SIGCHLD, 0, 0, 0, 0)
+56  constant NR-SPAWN             \ clone
 264 constant NR-RENAME            \ renameat(olddirfd, old, newdirfd, new)
 258 constant NR-MKDIR             \ mkdirat(dirfd, path, mode)
 263 constant NR-RMDIR             \ unlinkat(dirfd, path, AT_REMOVEDIR)

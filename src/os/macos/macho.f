@@ -59,17 +59,16 @@ public
       0 of s" dlopen" endof
       1 of s" dlsym" endof
       2 of s" realpath" endof
-      3 of s" fork" endof
-      4 of s" mach_vm_remap" endof
-      5 of s" mach_task_self_" endof
-      6 of s" calloc" endof
-      7 of s" realloc" endof
-      8 of s" free" endof
-      9 of s" __error" endof
-      10 of s" strerror_r" endof
+      3 of s" mach_vm_remap" endof
+      4 of s" mach_task_self_" endof
+      5 of s" calloc" endof
+      6 of s" realloc" endof
+      7 of s" free" endof
+      8 of s" __error" endof
+      9 of s" strerror_r" endof
       s" macho: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-11 constant IMPORTS
+10 constant IMPORTS
 
 \ The slot whose C name this is; the build dies on a name the table lacks.
 : IMPORT-SLOT ( str -- n )

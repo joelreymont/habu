@@ -68,8 +68,9 @@
 \ heap blocks, the profile's own) while the mapping's Rss lasts, a span every
 \ page it touches and a heap block only its own bytes of each, so blocks that
 \ share a page are given it once, a homed block's taken from its home, whose
-\ span was given them, at most what the home holds; then the pages a forked
-\ child shares, which none of these counts: an anonymous mapping's smaps
+\ span was given them, at most what the home holds; then the pages a child
+\ spawn-io is starting shares until it execs, which none of these counts: an
+\ anonymous mapping's smaps
 \ Shared_Clean and Shared_Dirty bytes, and in the code region and the DATA
 \ window, where smaps also counts the file pages another process maps, the
 \ present pages pagemap finds neither owned nor a file's; and the rest goes to
@@ -83,8 +84,7 @@
 \ The hook runs under one lock; the thread holding it records none of
 \ its own calls. A rewind of code empties the return address and record
 \ tables under the lock, so a name is copied again for the code that follows.
-\ STORAGE CLASS. PROCESS-WIDE: one file, one index and one lock; a forked child
-\ records nothing: the hook records only in the process that started it.
+\ STORAGE CLASS. PROCESS-WIDE: one file, one index and one lock.
 require src/core/exit-status.f
 require src/lib/fs.f
 require src/lib/fd.f
@@ -170,12 +170,10 @@ SCRATCH-VARIABLE FSIZE
 SCRATCH-VARIABLE IBASE
 SCRATCH-VARIABLE SBASE
 SCRATCH-VARIABLE PAGE
-SCRATCH-VARIABLE PID        \ the process that started recording
 
 : F-CELL ( n -- ^n ) FBASE @ + >CELL ;
 : I-CELL ( n -- ^n ) IBASE @ + >CELL ;
 : SELF ( -- n ) data-base BYTE-VIEW NULL-PTR BYTE-VIEW - ;
-: MINE? ( -- bool ) getpid PID @ = ;
 
 : FULL ( -- )
    s" hb: the memory profile filled its reservation" EXIT-STATUS:FULL die ;
@@ -608,7 +606,7 @@ $C0606610 constant PM-SCAN    \ PAGEMAP_SCAN, linux/fs.h's _IOWR of struct pm_sc
 10 constant K-WORD        \ recorded anonymous memory's owned pages, by its leaf word
 11 constant K-ANON        \ anonymous memory no recorded call holds
 12 constant K-PROFILE     \ the profile's own file and index
-13 constant K-SHARED      \ pages a forked child shares, neither owned nor a file's
+13 constant K-SHARED      \ pages a child being started shares, neither owned nor a file's
 
 SCRATCH-VARIABLE WBASE
 SCRATCH-VARIABLE TXT-CAP    \ the text area's bytes touched
@@ -748,7 +746,7 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
 
 \ ---- pagemap: present (bit 63) and owned (56) or a file's page (61), or
 \ swapped (62) where SWAP-HELD says, as Rss counts; present and neither, shared
-\ with a forked child
+\ with a child being started
 
 : OWNED? ( n -- bool ) {: e:n :}
    e 63 rshift 0<>  e 56 rshift 1 and  e 61 rshift 1 and  or 0<>  and
@@ -1125,13 +1123,12 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
 
 \ PROVIDED-XT:MEMORY-CELL's word.
 : HOOK ( n n n n n n n n n n -- )
-   MINE? if LOCKED? else false then if
+   LOCKED? if
       RECORD  DUE? if SNAPSHOT then  UNLOCK exit
    then
    drop drop drop drop drop drop drop drop drop drop ;
 
 : ENDED ( -- )
-   MINE? 0= if exit then
    LOCKED? if SNAPSHOT UNLOCK then
    1 H-ENDED F-CELL ! ;
 
@@ -1162,7 +1159,6 @@ public
 \ passed as it is: return addresses and records may then name other words.
 : REWOUND ( n n -- ) {: cp:n nd:n :}
    FBASE @ 0= if exit then
-   MINE? 0= if exit then
    cp cp@ U<  nd ndict@ <  or 0= if exit then
    LOCKED? 0= if exit then
    RETS EMPTY  ORDS EMPTY  UNLOCK ;
@@ -1194,7 +1190,6 @@ public
    RES 16 1 TABLE  TBL 24 1 TABLE
    H-BYTES H-USED F-CELL !
    MAGIC H-MAGIC F-CELL !
-   getpid PID !
    ['] HOOK data-base PROVIDED-XT:MEMORY-CELL + xt!
    STAMP
    [: ENDED ;] AT-EXIT:ADD
