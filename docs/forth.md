@@ -396,8 +396,9 @@ public
   section of the package rejects `MK`, and a later `MK;does` is rejected.
 - `EXPORT NAME` inside an open package re-exports an EXISTING word into the
   current section under its own tail: same xt, same checked effect, defer and
-  control flags and immediate bits carried, no forwarding body, zero runtime
-  cost. `EXPORT EVAL:RUN` in `package MAKI public` publishes `MAKI:RUN`; a bare
+  control flags, immediate bits and the value or address stamp carried, no
+  forwarding body, zero runtime cost. A mention of an exported constant or
+  variable folds as a mention of the source does. `EXPORT EVAL:RUN` in `package MAKI public` publishes `MAKI:RUN`; a bare
   `EXPORT HELPER` in the public section promotes the private `HELPER`.
   `EXPORT PKG:NAME` also takes a private `NAME` of a package that is not
   sealed; an engine package imports a private checker word into its own private

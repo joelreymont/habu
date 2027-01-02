@@ -270,6 +270,7 @@ SUITE prop
 SUITE checker-prop
    test/checker-prop-gen.f
    test/checker-prop-suite.f
+   test/checker-prop-diff-test.f
 ;SUITE
 
 \ Tests that compare with arm64 machine code live in test/gate-arm-cases.f;
@@ -1336,6 +1337,14 @@ SUITE checker-rules
 
 SUITE code-space-bind
    test/code-space-bind-test.f
+;SUITE
+
+SUITE checker-reg-bind
+   test/checker-reg-bind-test.f
+;SUITE
+
+SUITE alias-addr-does
+   test/alias-addr-does-test.f
 ;SUITE
 
 SUITE checker-verify-pkg-scope
