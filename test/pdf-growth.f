@@ -81,7 +81,40 @@ HB-TARGET-WINDOWS? 0= [if]
    s" /S gs q 200 0 0 200 0 0 cm /Im Do Q /T gs " s" " 0 s" q 200 0 0 200 0 0 cm /Im Do Q" a BODY a FADED
    s" /T gs q 200 0 0 200 0 0 cm /Im Do Q" a FADED a SAME-PICTURE? TTRUE T-LABEL-CLEAR ;
 
-: RUN-IN ( ^ARENA:arena -- ) IMAGE-CASES ;
+\ ---- dashed paths --------------------------------------------------------------
+
+: PAGE-OF ( str str n str ^ARENA:arena -- ^PDF:index ) {: a:^ :} a BODY 100 a IMAGED ;
+: DARK? ( ^RASTER:surface n n -- bool )
+   {: s:^ x:n y:n :} s RASTER:PIXELS {: pixels:str w:n h:n stride:n :}
+   pixels STR:DATA y stride * x 4 * + + c@ 128 < ;
+\ A square of 40 gone round n times in dashes of 10 and gaps of 6: a lap is ten of them,
+\ so each lies on the lap before, and its first gap is from 50 to 56 along the lower edge.
+\ The scale makes their lengths no whole number of a pixel's 256ths.
+: ROUNDS ( n str ^ARENA:arena -- ^PDF:index )
+   {: n:n after:str a:^ :}
+   s" 1.02 0 0 1.02 0 0 cm [10 6] 0 d 2 w 40 40 m " s" 80 40 l 80 80 l 40 80 l 40 40 l " n after a PAGE-OF ;
+: GAPS ( ^RASTER:surface -- )
+   {: s:^ :} s 46 159 DARK? TTRUE s 54 159 DARK? TFALSE s 61 159 DARK? TTRUE s 70 159 DARK? TFALSE ;
+: DASH-CASES ( ^ARENA:arena -- )
+   {: a:^ :} s" a dashed path gone over again" T-LABEL
+   500 s" S" a ROUNDS {: some:^ :} 2000 s" S" a ROUNDS {: more:^ :}
+   [: some a DRAWN drop ;] [: more a DRAWN drop ;] 480 a WITHIN? TTRUE
+   s" its gaps stay open" T-LABEL more a DRAWN GAPS
+   s" a dashed path that fills too" T-LABEL
+   3 s" B" a ROUNDS a DRAWN {: full:^ :} full GAPS full 60 140 DARK? TTRUE
+   s" a dashed path that clips too" T-LABEL
+   3 s" W S 0 0 100 100 re f" a ROUNDS a DRAWN {: cut:^ :} cut 60 140 DARK? TTRUE cut 30 140 DARK? TFALSE cut 53 158 DARK? TTRUE
+   s" a closed dashed path" T-LABEL
+   s" 1.02 0 0 1.02 0 0 cm [10 6] 0 d 2 w " s" 40 40 m 80 40 l 80 80 l 40 80 l h " 3 s" S" a PAGE-OF a DRAWN GAPS
+   s" dashes finer than any pixel" T-LABEL
+   s" [0.0001] 0 d 40 40 m " s" 80 40 l 40 40 l " 2 s" S" a PAGE-OF {: fine:^ :}
+   [: some a DRAWN drop ;] [: fine a DRAWN drop ;] 200 a WITHIN? TTRUE
+   s" dashes far off the page" T-LABEL
+   s" [10 6] 0 d " s" 40 40 m 200000000 40 l 40 60 m 200000000 60 l " 1 s" S" a PAGE-OF {: out:^ :}
+   s" [10 6] 0 d " s" 40 40 m 200000000 40 l " 2 s" S" a PAGE-OF {: back:^ :}
+   [: out a DRAWN drop ;] [: back a DRAWN drop ;] 200 a WITHIN? TTRUE T-LABEL-CLEAR ;
+
+: RUN-IN ( ^ARENA:arena -- ) {: a:^ :} a IMAGE-CASES a DASH-CASES ;
 : RUN ( -- ) T-RESET ['] RUN-IN ARENA:WITH T-REPORT ;
 RUN
 [then]

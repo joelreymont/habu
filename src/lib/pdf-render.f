@@ -16,6 +16,11 @@ require src/lib/cursor.f
 require src/lib/fmath.f
 require src/lib/string.f
 require src/lib/task.f
+require src/lib/ieee754.f
+require src/lib/le.f
+require src/lib/map-core.f
+require src/lib/map.f
+require src/lib/sort.f
 
 package PDF-RENDER
 private
@@ -247,6 +252,153 @@ GROUP-SIDE GROUP-ROW * constant GROUP-BYTES
    p PAGE-CLIPPED @ 0= if path p COVERS? 0= if p PAGE-DEPTH @ 1+ p PAGE-CLIPPED ! then then
    p PAGE-RASTER @ clip 2 = false RASTER:CLIP ;
 : PAINTED ( ^page -- ) false swap PAGE-HOLD @ HOLD-TOP ! ;
+\ ---- a dashed path that goes over itself ------------------------------------------
+
+\ Cairo lays a path's dashes by steps rounded to 1/256 of a pixel, so those of a line
+\ gone over again fall beside the first ones, more at each time, and it goes through
+\ all that overlap for each row where one starts or ends. Such a path's dashes are
+\ laid here instead, in the user space's measure (ISO 32000-1 8.4.3.6), and one that
+\ falls on another, to that 1/256, is left out: a stroke shows the same for it.
+STRUCTURE dasher DERIVE addr
+   FIELD surface ^RASTER:surface
+   FIELD matrix PDF-GRAPHICS:matrix
+   FIELD user PDF-GRAPHICS:matrix
+   FIELD lengths ^VEC:vector<r>
+   FIELD cycle n
+   FIELD from n
+   FIELD from-left r
+   FIELD index n
+   FIELD left r
+   FIELD points ^VEC:vector<r>
+   FIELD first ^VEC:vector<r>
+   FIELD opening bool
+   FIELD inside bool
+   FIELD allocator ^ALLOC:allocator
+   FIELD key ^VEC:vector<u8>
+   FIELD seen ^n
+;STRUCTURE
+\ The length in user space of dx dy of the page.
+: USER-LENGTH ( r r PDF-GRAPHICS:matrix -- r )
+   {: dx:r dy:r ctm:PDF-GRAPHICS:matrix :} ctm PDF--GRAPHICS-MATRIX:UNMAKE {: a:r b:r c:r d:r e:r f:r :}
+   d dx f* c dy f* f- {: x:r :} a dy f* b dx f* f- {: y:r :} x x f* y y f* f+ fsqrt a d f* b c f* f- fabs f/ ;
+: LENGTH@ ( ^dasher -- r ) {: d:^ :} d DASHER-LENGTHS @ {: v:^ :} v d DASHER-INDEX @ v VEC:COUNT mod VEC:AT @ ;
+: ON? ( ^dasher -- bool ) DASHER-INDEX @ 1 and 0= ;
+: NEXT-LENGTH ( ^dasher -- )
+   {: d:^ :} d DASHER-INDEX @ 1+ d DASHER-CYCLE @ mod d DASHER-INDEX ! d LENGTH@ d DASHER-LEFT @ f+ d DASHER-LEFT ! ;
+: PHASE! ( r ^dasher -- )
+   {: phase:r d:^ :} d DASHER-LENGTHS @ {: v:^ :} v VEC:COUNT {: n:n :}
+   n n 1 and 0<> if 2 * then d DASHER-CYCLE !
+   0.0 d DASHER-CYCLE @ 0 ?do v i n mod VEC:AT @ f+ loop {: period:r :}
+   phase period FMATH:FMOD {: part:r :} part 0.0 f< if part period f+ else part then {: at:r :}
+   0 d DASHER-INDEX ! d LENGTH@ at f- d DASHER-LEFT !
+   begin d DASHER-LEFT @ 0.0 f<= while d NEXT-LENGTH repeat
+   d DASHER-INDEX @ d DASHER-FROM ! d DASHER-LEFT @ d DASHER-FROM-LEFT ! ;
+: POINT+ ( r r ^VEC:vector<r> -- ) {: x:r y:r v:^ :} x v VEC:PUSH ! y v VEC:PUSH ! ;
+: KEY+ ( n ^dasher -- ) DASHER-KEY @ 8 VEC:EXTEND-N SPAN:$ STR:DATA LE:U64! ;
+\ Whether no dash through these points of the raster was laid before.
+: NEW-DASH? ( ^VEC:vector<r> bool ^dasher -- bool )
+   {: v:^ closed:bool d:^ :} d DASHER-KEY @ {: key:^ :} key 0 VEC:RESIZE-N
+   closed if 1 else 0 then d KEY+
+   v VEC:COUNT 2 / 0 ?do
+      d DASHER-MATRIX @ v i 2 * VEC:AT @ v i 2 * 1+ VEC:AT @ PDF-GRAPHICS:POINT {: x:r y:r :}
+      x 256.0 f* FMATH:FROUND d KEY+ y 256.0 f* FMATH:FROUND d KEY+
+   loop
+   d DASHER-ALLOCATOR @ {: al:^ :} d DASHER-SEEN al MAP:ROOM
+   d DASHER-SEEN @ key VEC:BYTES MAP:HAS? if false exit then
+   al key VEC:COUNT ALLOC:BYTES >str {: kept:str :} key VEC:BYTES STR:DATA kept STR:DATA kept STR:LEN BYTE-COPY
+   1 d DASHER-SEEN @ kept MAP:SET true ;
+\ One point alone is a dash of no length, whose round cap Cairo draws.
+: DASH+ ( ^VEC:vector<r> bool ^dasher -- )
+   {: v:^ closed:bool d:^ :} v VEC:COUNT 2 / {: n:n :}
+   n 0= if exit then v closed d NEW-DASH? 0= if exit then
+   d DASHER-SURFACE @ {: s:^ :} s v 0 VEC:AT @ v 1 VEC:AT @ RASTER:MOVE
+   n 1 = if s v 0 VEC:AT @ v 1 VEC:AT @ RASTER:LINE exit then
+   n 1 ?do s v i 2 * VEC:AT @ v i 2 * 1+ VEC:AT @ RASTER:LINE loop closed if s RASTER:CLOSE then ;
+\ A subpath's first dash waits for its end, which may join it to the last.
+: DASH-END ( ^dasher -- )
+   {: d:^ :} d DASHER-POINTS @ {: v:^ :}
+   d DASHER-OPENING @ if d DASHER-FIRST @ d DASHER-POINTS ! v d DASHER-FIRST ! false d DASHER-OPENING !
+   else v false d DASH+ then d DASHER-POINTS @ 0 VEC:RESIZE-N ;
+: DASH-EDGE ( r r r r ^dasher -- )
+   {: x0:r y0:r x1:r y1:r d:^ :} 0 TASK:HALT-UNWIND
+   x1 x0 f- y1 y0 f- {: dx:r dy:r :} dx 0.0 f= dy 0.0 f= and if exit then
+   dx dy d DASHER-USER @ USER-LENGTH {: length:r :}
+   0.0 begin dup length f< while {: at:r :}
+      length at f- d DASHER-LEFT @ FMATH:FMIN {: take:r :}
+      take d DASHER-LEFT @ f= {: turns:bool :}
+      turns if at take f+ length FMATH:FMIN else length then {: to:r :}
+      to length f= if x1 y1 else x0 dx to length f/ f* f+ y0 dy to length f/ f* f+ then {: x:r y:r :}
+      d ON? if x y d DASHER-POINTS @ POINT+ then
+      turns if
+         d ON? if d DASH-END then 0.0 d DASHER-LEFT ! d NEXT-LENGTH
+         begin d DASHER-LEFT @ 0.0 f<= while
+            d ON? if x y d DASHER-POINTS @ POINT+ d DASH-END then d NEXT-LENGTH
+         repeat
+         d ON? if x y d DASHER-POINTS @ POINT+ then
+      else d DASHER-LEFT @ take f- d DASHER-LEFT ! then
+      to
+   repeat drop ;
+: SUB-START ( r r ^dasher -- )
+   {: x:r y:r d:^ :} d DASHER-FROM @ d DASHER-INDEX ! d DASHER-FROM-LEFT @ d DASHER-LEFT !
+   d DASHER-POINTS @ 0 VEC:RESIZE-N d DASHER-FIRST @ 0 VEC:RESIZE-N
+   true d DASHER-INSIDE ! d ON? dup d DASHER-OPENING ! if x y d DASHER-POINTS @ POINT+ then ;
+: SHOWN+ ( ^VEC:vector<r> ^dasher -- ) {: v:^ d:^ :} v VEC:COUNT 2 > if v false d DASH+ then ;
+\ A dash that begins where its subpath ends has no length, and shows nothing.
+: SUB-END ( bool ^dasher -- )
+   {: closed:bool d:^ :} d DASHER-INSIDE @ 0= if exit then false d DASHER-INSIDE ! d DASHER-POINTS @ {: last:^ :} d DASHER-FIRST @ {: first:^ :}
+   closed d ON? and if
+      d DASHER-OPENING @ if last true d DASH+ exit then
+      first VEC:COUNT 2 ?do first i VEC:AT @ last VEC:PUSH ! loop
+   else first d SHOWN+ then last d SHOWN+ ;
+: LAY-IN ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix ^page ^ARENA:arena -- )
+   {: path:^ style:^ ctm:PDF-GRAPHICS:matrix p:^ a:^ :} a ARENA:ALLOCATOR {: al:^ :}
+   al [type] dasher ALLOC:NEW {: d:^ :} p PAGE-RASTER @ d DASHER-SURFACE ! p PAGE-MATRIX @ d DASHER-MATRIX !
+   ctm d DASHER-USER ! style PDF--GRAPHICS-STYLE:DASH @ d DASHER-LENGTHS ! al d DASHER-ALLOCATOR !
+   al 0 [type] r VEC:NEW d DASHER-POINTS ! al 0 [type] r VEC:NEW d DASHER-FIRST ! al VEC:NEW-BYTES d DASHER-KEY !
+   NULL-PTR d DASHER-SEEN ! style PDF--GRAPHICS-STYLE:PHASE @ d PHASE!
+   p PAGE-RASTER @ p PAGE-MATRIX @ MATRIX p PAGE-RASTER @ RASTER:PATH
+   0.0 0.0 0.0 0.0 path PDF-GRAPHICS:COUNT 0 ?do {: x:r y:r sx:r sy:r :}
+      path i PDF-GRAPHICS:ELEMENT {: e:^ :} e PDF--GRAPHICS-ELEMENT:X1 @ e PDF--GRAPHICS-ELEMENT:Y1 @ {: nx:r ny:r :}
+      e KIND case
+         0 of false d SUB-END nx ny d SUB-START nx ny nx ny endof
+         1 of d DASHER-INSIDE @ 0= if x y d SUB-START then x y nx ny d DASH-EDGE nx ny sx sy endof
+         3 of x y sx sy d DASH-EDGE true d SUB-END sx sy sx sy endof
+         PDF:E-SYNTAX throw
+      endcase
+   loop 2drop 2drop false d SUB-END ;
+: LAY ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix ^page -- ) ['] LAY-IN ARENA:WITH ;
+: MIX ( n r -- n ) IEEE754:F64>BITS xor $9E3779B97F4A7C15 * dup 32 rshift xor ;
+\ Cairo evens out dashes much finer than a pixel and ends a line at 2^23 pixels, so a
+\ path of such stays its: laid here they would be without number.
+: FINE? ( ^VEC:vector<r> PDF-GRAPHICS:matrix -- bool )
+   {: dash:^ ctm:PDF-GRAPHICS:matrix :} ctm PDF--GRAPHICS-MATRIX:UNMAKE {: a:r b:r c:r d:r e:r f:r :}
+   0.0 dash VEC:COUNT 0 ?do dash i VEC:AT @ f+ loop {: period:r :}
+   period a d f* b c f* f- fabs f* a a f* b b f* f+ c c f* f+ d d f* f+ fsqrt 0.5 f* f> 0= ;
+: NEAR? ( r -- bool ) fabs 100000.0 f< ;
+\ Whether a path of lines alone draws one of them twice, told by 64 bits of each: two
+\ that share them by chance only have their dashes laid here for nothing. A line of no
+\ length has a round cap of its own, which the dashes here have not.
+: REPEATS-IN? ( ^PDF-GRAPHICS:path bool ^ARENA:arena -- bool )
+   {: path:^ round:bool a:^ :} a ARENA:ALLOCATOR 0 [type] n VEC:NEW {: lines:^ :}
+   0.0 0.0 path PDF-GRAPHICS:COUNT 0 ?do {: x:r y:r :}
+      path i PDF-GRAPHICS:ELEMENT {: e:^ :} e KIND {: kind:n :}
+      e PDF--GRAPHICS-ELEMENT:X1 @ e PDF--GRAPHICS-ELEMENT:Y1 @ {: nx:r ny:r :}
+      kind 2 = nx NEAR? ny NEAR? and 0= or if false unloop exit then
+      x nx f= y ny f= and {: dot:bool :}
+      kind 1 = dot and round and if false unloop exit then
+      kind 1 = dot 0= and if 0 x MIX y MIX nx MIX ny MIX lines VEC:PUSH ! then nx ny
+   loop 2drop lines VEC:COUNT {: n:n :}
+   n 2 < if false exit then lines 0 VEC:AT {: at:^ :} at n [: < ;] SORT:SORT!
+   n 1 ?do at i SORT:FX@ at i 1- SORT:FX@ = if true unloop exit then loop false ;
+\ Whether the style's dashes of the path are to be laid here. A dash of no length has a
+\ square cap turned as the line is, which Cairo draws only for a dash of its own.
+: REPEATS? ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix -- bool )
+   {: path:^ style:^ ctm:PDF-GRAPHICS:matrix :} style PDF--GRAPHICS-STYLE:DASH @ {: dash:^ :}
+   dash NULL-PTR = if false exit then path PDF-GRAPHICS:COUNT 3 < if false exit then
+   dash ctm FINE? if false exit then
+   style PDF--GRAPHICS-STYLE:CAP @ 2 = if
+      dash VEC:COUNT 0 ?do dash i VEC:AT @ 0.0 f= if false unloop exit then loop then
+   path style PDF--GRAPHICS-STYLE:CAP @ 1 = ['] REPEATS-IN? ARENA:WITH ;
 public
 : PAINT ( ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n ^page -- )
    {: path:^ style:^ ctm:PDF-GRAPHICS:matrix flags:n p:^ :} p PAGE-RASTER @ {: s:^ :}
@@ -264,8 +416,11 @@ public
       p flags 4 and 0<> stroke clip 0<> or 0 FILL
    then
    stroke if
-      p style ctm PEN s style PDF--GRAPHICS-STYLE:STROKE style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ COLOUR
+      path style ctm REPEATS? {: laid:bool :}
+      laid if path style ctm p LAY then
+      p style ctm PEN laid if s NULL-PTR 0.0 RASTER:DASH then s style PDF--GRAPHICS-STYLE:STROKE style PDF--GRAPHICS-STYLE:STROKE-ALPHA @ COLOUR
       p clip 0<> 0 STROKE
+      laid clip 0<> and if path p PATH then
    then
    path p CUT ;
 private
