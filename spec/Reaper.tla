@@ -133,8 +133,8 @@ Reap ==
     /\ UNCHANGED <<parent, stopped, writers, r, g, orphan>>
 
 \* REAPER-STOP closes P's end at any step: the gate pool stops while C runs,
-\* after its end pipe closes or a step throws (ended test/gate-pool.f:539,
-\* GT-POOL-REAPER-END test/gate-pool.f:600-618). Its wait for R is Ends.
+\* after its end pipe closes or a step throws (ended test/gate-pool.f:542,
+\* GT-POOL-REAPER-END test/gate-pool.f:603-621). Its wait for R is Ends.
 Stop ==
     /\ parent = "live" /\ ~stopped
     /\ stopped' = TRUE
