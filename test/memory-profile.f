@@ -18,10 +18,10 @@
 \ ARENA-ALLOC-BYTES and keeps are its own, in asked and resident bytes
 \ exactly, a take from an existing chunk moves no live asked bytes, and the
 \ containers sum to Rss (test/fixtures/memory-profile/pool.f).
-\ A program of one empty word ends with the checker's tables holding no more than a
-\ file id cell for each record, the pool chunk's pages its tables' first blocks fill
-\ and a page of the record table it binds records in, and unmaps no memory it
-\ never mapped (test/fixtures/memory-profile/empty.f). Sixteen loads of one
+\ A program of one empty word ends with the checker's tables holding no more than
+\ the pool chunk's pages its tables' first blocks fill and a page of the record
+\ table it binds records in, and unmaps no memory it never mapped
+\ (test/fixtures/memory-profile/empty.f). Sixteen loads of one
 \ file, each making words and rows of its own, end with the effect store, its node and
 \ content entries, the control entries and the symbol tables holding one load's
 \ (test/fixtures/memory-profile/files.f), as they do after a does> definer the
@@ -530,19 +530,13 @@ $4000 constant COARSE
 6 constant POOL-PAGES     \ the pool chunk's, which the tables' first blocks fill to 87 kB
 1 constant RECORD-PAGES   \ the record table's
 
-\ REQUIRES:STAMP maps the file runs and nothing else; this test's records bound them.
 : SMALL ( str -- ) {: dir:str :}
    dir s" empty.prof" s" test/fixtures/memory-profile/empty.f" PROFILED
    s" empty's status" T-LABEL  0 T=
-   s" REQUIRES:STAMP" KNOWN
    s" ARENA-PAGES:" T-LABEL  s" ARENA-PAGES:" NAMED-UNDER? TTRUE
-   112 AT s" REQUIRES:STAMP" HELD-IN {: ids:n :}
-   ndict@ cells COARSE + 1- COARSE / COARSE * {: room:n :}
-   s" an empty program's file runs hold at most a cell for each record" T-LABEL
-   ids room max room T=
    POOL-PAGES RECORD-PAGES + COARSE * {: most:n :}
-   s" its other checker tables hold their first blocks and the record table" T-LABEL
-   112 AT s" ARENA-PAGES:" HELD-UNDER ids - most max most T= ;
+   s" its checker tables hold their first blocks and the record table" T-LABEL
+   112 AT s" ARENA-PAGES:" HELD-UNDER most max most T= ;
 
 \ The empty program's run in the empty.prof SMALL wrote. Fails on an unmap of
 \ memory never mapped, such as a table of no bytes unmapped at address 0.

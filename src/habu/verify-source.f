@@ -5065,12 +5065,9 @@ private
    THEN {: subj:n :}
    \ Entry text is no file's, as on the load.
    ENTRY-TEXT @ IF 0 ELSE subj THEN {: id:n :}
-   REQUIRES:CURRENT@ {: was:n :}
    CSR-TAKE
    -1 COMPOSE-ON !
-   id REQUIRES:CURRENT!
-   [: COMPOSE-WITH-USES ;] catch {: rc:n :}
-   was REQUIRES:CURRENT!
+   [: id [: COMPOSE-WITH-USES ;] REQUIRES:WITH-FILE ;] catch {: rc:n :}
    VISITS-DROP
    CSR-RESET
    0 COMPOSE-ON !

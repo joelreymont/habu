@@ -2591,6 +2591,8 @@ EXPORT LOADER:INCLUDE-DIE
 EXPORT LOADER:INCLUDE-PATH
 EXPORT LOADER:INCLUDE-PATH-U
 EXPORT LOADER:INCLUDE-PATH0
+EXPORT REQUIRES:OPEN-READER
+EXPORT REQUIRES:CLOSE-READER
 private
 
 \ A frame carries its own resolved path: a nested include overwrites
@@ -2713,8 +2715,10 @@ private
    CURRENT$ {: root:str :}
    FR-PATH INCLUDE-PATH-U @ + root STR:LEN + CELL 1- + CELL negate and {: head:n :}
    head ROOM-MIN + {: bytes:n :}
+   OPEN-READER {: was:n :}
    bytes map-anon 0= 0= if
-      drop bytes s" a source frame" INCLUDE-PATH INCLUDE-PATH-U @ >str
+      drop was CLOSE-READER
+      bytes s" a source frame" INCLUDE-PATH INCLUDE-PATH-U @ >str
       REJECTION:MAP-PASS-FILE
    then
    {: frame:^ :}
@@ -2737,7 +2741,7 @@ private
    INCLUDE-PATH frame FR-PATH + INCLUDE-PATH-U @ BYTE-COPY
    root STR:LEN frame FR-ROOTLEN + CELL-VIEW !
    root STR:DATA frame FR-PATH + INCLUDE-PATH-U @ + root STR:LEN BYTE-COPY
-   REQUIRES:CURRENT@ frame FR-WAS + CELL-VIEW !
+   was frame FR-WAS + CELL-VIEW !
    frame TOP!
    PUBLISH-LOCATION ;
 
@@ -2755,7 +2759,7 @@ private
    frame FRAME-EXEC-COPY @ {: copy :}
    frame FR-SIZE + CELL-VIEW @ 1 max {: copyu:n :}
    frame FRAME-PREV @ TOP!
-   frame FR-WAS + CELL-VIEW @ REQUIRES:CURRENT!
+   frame FR-WAS + CELL-VIEW @ CLOSE-READER
    PUBLISH-LOCATION
    copy MATCH nullable
       none OF 0 ENDOF

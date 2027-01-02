@@ -46,7 +46,7 @@ STRUCTURE dict-entry DERIVE addr
    FIELD start n
    FIELD size len
 ;STRUCTURE
-DICT-CAP TYPED-BUFFER ENTRIES dict-entry   \ image A's entries
+DYNAMIC-BUFFER ENTRIES dict-entry   \ image A's entries
 \ Image B's first entry, and its first entry whose name or size differs
 \ from A's; CMP-BAD-HELD says whether CMP-BAD holds one.
 TYPED-VARIABLE CMP-B0 dict-entry
@@ -208,7 +208,7 @@ variable OKV
 : COUNTED-RUN ( n -- n ) {: at:n :}
    at 8 < if 0 exit then
    at 8 - I@ {: count:n :}
-   count 0= count DICT-CAP > or if 0 exit then
+   count 0= if 0 exit then
    count IL @ at - DREC / > if 0 exit then
    at at count DREC * + RUN#-TO count = if count else 0 then ;
 
@@ -341,16 +341,12 @@ variable OKV
    o E-S e DICT-ENTRY-START !
    o E-CODE-BYTES >LEN e DICT-ENTRY-SIZE ! ;
 
-: CAPTURE-A-ENTRY {: o idx :} ( n n -- )
-   idx DICT-CAP >= if s" imgdump: too many dict entries" EXIT-STATUS:FULL die then
-   o idx ENTRIES DECODE ;
-
 : CAPTURE-A ( -- )
-   0 A-N !
+   0 A-N !  BESTN @ ENTRIES-RESERVE
    DICT-START
    begin dup DICT-END < while
       dup ENT? 0= if s" imgdump: corrupt dict entry" EXIT-STATUS:DATAERR die then
-      dup A-N @ CAPTURE-A-ENTRY
+      dup A-N @ ENTRIES DECODE
       A-N @ 1 + A-N !
       DREC +
    repeat drop ;
@@ -422,7 +418,8 @@ variable OKV
 
 : COMPARE-IMG ( -- )
    0 SCRIPT-ARGV$ READ-IMG-PATH PREP-IMG CAPTURE-A
-   1 SCRIPT-ARGV$ READ-IMG-PATH PREP-IMG COMPARE-B REPORT-COMPARE ;
+   1 SCRIPT-ARGV$ READ-IMG-PATH PREP-IMG COMPARE-B REPORT-COMPARE
+   ENTRIES-RELEASE ;
 
 : PC-ARG ( n -- n )
    SCRIPT-ARGV$ IMG>NUMBER? MATCH option

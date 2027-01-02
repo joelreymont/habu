@@ -16,20 +16,20 @@
 \
 \ A record's file is the run it lies in: a run is a first record and a file id,
 \ and holds the records up to the next run's first. The loader names the file
-\ being read (CURRENT!) as a frame opens and closes; STAMP appends a run for the
-\ records made since the last change where the file differs from the last run's,
-\ and a record at or above the stamped count is the current file's. FILE-OF
-\ finds a record's run by bisection; a record below every run is id 0's. Where
-\ the engine lowered its count (a build's end, a replay) the stamped count and
-\ the runs follow it down.
-\ The runs are one table of DICT-CAP cells, mapped by the first STAMP, which
-\ seeds it from the image's spans: an out-of-memory unwind closes frames, so a
-\ close must not map. Each run holds a record, so DICT-CAP of them fit.
+\ being read as a frame opens (CURRENT!) and closes (CLOSE-READER); STAMP
+\ appends a run for the records made since the last change where the file
+\ differs from the last run's, and a record at or above the stamped count is
+\ the current file's. FILE-OF finds a record's run by bisection; a record below
+\ every run is id 0's. Where the engine lowered its count (a build's end, a
+\ replay) the stamped count and the runs follow it down.
+\ The runs are one table, which the first RUN-ROOM seeds from the image's spans.
+\ An out-of-memory unwind closes frames, so a close must not map: the table
+\ always has room for one more run for each open reader.
 \ A task reads a record's file and its path (FILE$, for the memory profiler's
 \ hook) with no lock: FILE-OF acquires READING, then STAMPED, then the run
-\ count, which CURRENT! and STAMP store by release; a run, an id's path entries
-\ and bytes are written once; and a path table grows into a fresh mapping and
-\ never unmaps the old.
+\ count, each stored by release, then reads the runs' table, which holds as many;
+\ a run, an id's path entries and bytes are written once; and a table of runs or
+\ paths grows into a fresh mapping and never unmaps the old.
 \
 \ A diagnostic spells the missing require for its reader: an engine root's file
 \ by its name there where the reader has no root or its require of that name
@@ -62,12 +62,14 @@ EXPORT ARENA-PAGES:ARENA-ROOM
 EXPORT BOOT:data-base
 EXPORT POINTER-STORAGE:TABLE-BASE
 EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
-EXPORT POINTER-STORAGE:OPTION-CELL
 EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
 \ Per run, its first record above bit 32 and its file id below: records stay
-\ below DICT-CAP, 2^17, and ids below 2^32, as an edge's key needs (EDGE-KEY).
-OPTION-CELL FILE-RUNS                \ (RUNS)
+\ below 2^32, as the name index's u32 slots need, and ids below 2^32, as an
+\ edge's key needs (EDGE-KEY).
+TABLE-BASE FILE-RUNS
+SCRATCH-VARIABLE RUNS-CAP            \ in cells
 SCRATCH-VARIABLE RUN-N               \ runs FILE-RUNS holds
+SCRATCH-VARIABLE OPEN-N              \ readers open: OPEN-READER
 SCRATCH-VARIABLE STAMPED             \ records the runs hold
 SCRATCH-VARIABLE READING             \ the reader: CURRENT@
 SCRATCH-VARIABLE MINTED              \ the newest id
@@ -156,10 +158,7 @@ SCRATCH-VARIABLE SPANS-CAP           \ in cells
    ndict@ {: n:n :}
    n STAMPED @ >= if exit then
    n STAMPED !
-   FILE-RUNS @ MATCH nullable
-      none OF ENDOF
-      some OF RUN-N @ n 1 - RUNS-TO RUN-N ! ENDOF
-   ;MATCH ;
+   FILE-RUNS @ RUN-N @ n 1 - RUNS-TO RUN-N ! ;
 
 : SPAN-AT ( n -- ^n ) {: k:n :}
    IMAGE-SPANS @ k 3 * cells + ;
@@ -176,25 +175,22 @@ SCRATCH-VARIABLE SPANS-CAP           \ in cells
    t first id RUN+
    end ;
 
-\ Fresh table t holds the image's spans, which ascend; the stamped count starts
-\ past them.
-: IMAGE-RUNS ( ^n -- ) {: t:^ :}
+\ Seeds the fresh table with the image's spans, which ascend, at most two runs
+\ each; the stamped count starts past them.
+: IMAGE-RUNS ( -- )
+   FILE-RUNS @ {: t:^ :}
    0 SPAN-N @ 0 ?do t i rot SPAN-RUN loop
    ndict@ min {: top:n :}
    t RUN-N @ top 1 - RUNS-TO RUN-N atomic!
    top STAMPED atomic! ;
 
-\ The runs' table, mapped and seeded on first use.
-: RUNS ( -- ^n )
-   FILE-RUNS @ MATCH nullable
-      none OF
-         DICT-CAP cells ARENA-ALLOC {: t:^ :}
-         t NULLABLE:SOME FILE-RUNS !
-         t IMAGE-RUNS
-         t
-      ENDOF
-      some OF ENDOF
-   ;MATCH ;
+\ Takes room for more runs, above 0, past the one each open reader's close may
+\ add; the first seeds the table.
+: RUN-ROOM ( n -- ) {: more:n :}
+   RUNS-CAP @ 0= {: fresh:bool :}
+   fresh if SPAN-N @ 2 * else RUN-N @ then {: k:n :}
+   FILE-RUNS RUNS-CAP  k OPEN-N @ + more +  GROW-KEPT
+   fresh if IMAGE-RUNS then ;
 
 public
 
@@ -205,25 +201,24 @@ private
 
 : STAMP ( -- )
    STAMP-SYNC
-   RUNS {: t:^ :}
    ndict@ {: n:n :}
-   n STAMPED @ > if t STAMPED @ FILE@ RUN+ then
+   n STAMPED @ > if FILE-RUNS @ STAMPED @ FILE@ RUN+ then
    n STAMPED atomic! ;
 
-\ The file of record idx in runs t.
-: RUN-FILE ( ^n n -- n ) {: t:^ idx:n :}
-   t RUN-N atomic@ idx RUNS-TO {: k:n :}
+\ The file of record idx in the runs; the count is read before the table that
+\ holds as many.
+: RUN-FILE ( n -- n ) {: idx:n :}
+   RUN-N atomic@ {: n:n :}
+   FILE-RUNS @ {: t:^ :}
+   t n idx RUNS-TO {: k:n :}
    k 0= if 0 exit then
    t k 1 - cells + @ RUN-ID ;
 
-\ The id of the file record idx came from; 0 while RUNS has mapped no table.
+\ The id of the file record idx came from.
 : FILE-OF ( n -- n ) {: idx:n :}
    FILE@ {: cur:n :}
    idx STAMPED atomic@ >= if cur exit then
-   FILE-RUNS @ MATCH nullable
-      none OF 0 ENDOF
-      some OF idx RUN-FILE ENDOF
-   ;MATCH ;
+   idx RUN-FILE ;
 
 : EDGE-KEY ( n n -- n ) {: from:n to:n :}
    from 32 lshift to or ;
@@ -628,7 +623,20 @@ public
 : CURRENT@ ( -- n ) READING @ ;
 
 \ The reader is now n: the records made so far are the last one's file's.
-: CURRENT! ( n -- ) STAMP READING atomic! ;
+: CURRENT! ( n -- ) 1 RUN-ROOM STAMP READING atomic! ;
+
+private
+
+\ Opens a reader: the one its close makes current again, with room for a run
+\ CURRENT! adds and the one the close may.
+: OPEN-READER ( -- n )
+   2 RUN-ROOM  OPEN-N @ 1 + OPEN-N !  READING @ ;
+
+\ Closes the newest reader OPEN-READER opened, which answered n; maps nothing.
+: CLOSE-READER ( n -- )
+   STAMP READING atomic!  OPEN-N @ 1 - OPEN-N ! ;
+
+public
 
 \ Runs q, which reads text a word evaluates, then the reader it found, on a
 \ throw too.
@@ -641,10 +649,10 @@ public
 \ Runs q with reader n current, then the one it found, on a throw too: text an
 \ `include` in q reads is n's.
 : WITH-FILE ( n [ -- ] -- ) {: id:n q :}
-   READING @ {: was:n :}
+   OPEN-READER {: was:n :}
    id CURRENT!
    q catch {: rc:n :}
-   was CURRENT!  rc 0 <> if rc throw then ;
+   was CLOSE-READER  rc 0 <> if rc throw then ;
 
 \ The requires the text of any file made so far.
 : ASKS ( -- n ) ASKED @ ;
