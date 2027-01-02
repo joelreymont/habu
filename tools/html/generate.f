@@ -13,8 +13,11 @@
 \ entry of 12 bytes for each, the closing matrix, then the names. ID 0 is any
 \ unknown tag, and the known ones are numbered by their names' FNV-1a hashes.
 \ An entry is the hash in 4 bytes, the name's offset in 2, and its length, its
-\ priority's rank and its voidness in 1 each. The matrix holds 1 at row r and
-\ column c where a start tag of ID c closes an open element of ID r.
+\ priority's rank, its voidness, its kind and its traits in 1 each. The kinds
+\ are 0 ordinary, as an unknown tag is, 1 formatting, 2 block, 3 cell and 4
+\ raw. The traits are 1 for a tag of `reconstruct`, 2 for one of
+\ `table_context` and 4 for one of `table_part`. The matrix holds 1 at row r
+\ and column c where a start tag of ID c closes an open element of ID r.
 
 require src/core/exit-status.f
 require src/lib/prelude.f
@@ -222,7 +225,7 @@ CODEGEN:BUFFER OUTPUT
    IDS 1 ?do
       i TAG TAG-NAME @ name JSON:STRING= if i unloop exit then
    loop
-   s" a pair in data/html/recovery.json names a tag it does not list" STOP ;
+   s" data/html/recovery.json names a tag it does not list" STOP ;
 
 : PRIORITY ( JSON:value -- n )
    s" priority" JSON:FIND MATCH option
@@ -237,6 +240,14 @@ CODEGEN:BUFFER OUTPUT
       s" data/html/recovery.json holds a priority without a rank" STOP
    endcase ;
 
+: KIND ( str -- n ) {: kind:str :}
+   kind s" ordinary" STR:= if 0 exit then
+   kind s" formatting" STR:= if 1 exit then
+   kind s" block" STR:= if 2 exit then
+   kind s" cell" STR:= if 3 exit then
+   kind s" raw" STR:= if 4 exit then
+   s" data/html/recovery.json holds an unknown kind" STOP ;
+
 : PUT-NAME ( str -- ) {: name:str :}
    NAMES SIZE 2 OUTPUT PUT
    name STR:LEN 1 OUTPUT PUT
@@ -248,7 +259,17 @@ CODEGEN:BUFFER OUTPUT
    name [: PUT-NAME ;] JSON:WITH-STRING
    info PRIORITY RANK 1 OUTPUT PUT
    info s" void" JSON:GET JSON:>N 1 OUTPUT PUT
-   0 3 OUTPUT PUT ;
+   info s" kind" JSON:GET [: KIND ;] JSON:WITH-STRING 1 OUTPUT PUT
+   0 2 OUTPUT PUT ;
+
+\ Adds the trait to the entry of the tag named so.
+: PUT-TRAIT ( JSON:value n -- ) {: name trait:n :}
+   name [: ID ;] JSON:WITH-STRING 12 * 4 + 10 +
+   OUTPUT CODEGEN:CONTENTS STR:DATA + {: at:^ :}
+   at c@ trait or >U8 at c! ;
+
+: PUT-TRAITS ( JSON:value str n -- ) {: doc name:str trait:n :}
+   doc name JSON:GET [: trait PUT-TRAIT ;] JSON:EACH ;
 
 : ZEROS ( n -- )
    0 ?do 0 OUTPUT CODEGEN:APPEND-BYTE loop ;
@@ -298,6 +319,9 @@ public
    IDS 4 OUTPUT PUT
    12 ZEROS
    IDS 1 ?do i PUT-TAG loop
+   doc s" reconstruct" 1 PUT-TRAITS
+   doc s" table_context" 2 PUT-TRAITS
+   doc s" table_part" 4 PUT-TRAITS
    doc s" start_close" JSON:GET PUT-MATRIX
    NAMES CODEGEN:CONTENTS OUTPUT CODEGEN:APPEND-STRING
    OUTPUT CODEGEN:CONTENTS ;

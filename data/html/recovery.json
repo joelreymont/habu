@@ -1,26 +1,18 @@
 {
+  "reconstruct": [
+    "applet",
+    "button",
+    "legend",
+    "marquee",
+    "noscript",
+    "object",
+    "optgroup",
+    "option",
+    "select",
+    "xmp"
+  ],
   "source": "https://github.com/GNOME/libxml2/blob/v2.15.4/HTMLparser.c",
   "start_close": [
-    [
-      "a",
-      "a"
-    ],
-    [
-      "a",
-      "fieldset"
-    ],
-    [
-      "a",
-      "table"
-    ],
-    [
-      "a",
-      "td"
-    ],
-    [
-      "a",
-      "th"
-    ],
     [
       "address",
       "dd"
@@ -44,26 +36,6 @@
     [
       "address",
       "ul"
-    ],
-    [
-      "b",
-      "center"
-    ],
-    [
-      "b",
-      "p"
-    ],
-    [
-      "b",
-      "td"
-    ],
-    [
-      "b",
-      "th"
-    ],
-    [
-      "big",
-      "p"
     ],
     [
       "caption",
@@ -172,18 +144,6 @@
     [
       "dt",
       "dl"
-    ],
-    [
-      "font",
-      "center"
-    ],
-    [
-      "font",
-      "td"
-    ],
-    [
-      "font",
-      "th"
     ],
     [
       "form",
@@ -311,10 +271,6 @@
     ],
     [
       "head",
-      "a"
-    ],
-    [
-      "head",
       "abbr"
     ],
     [
@@ -327,15 +283,7 @@
     ],
     [
       "head",
-      "b"
-    ],
-    [
-      "head",
       "bdo"
-    ],
-    [
-      "head",
-      "big"
     ],
     [
       "head",
@@ -356,10 +304,6 @@
     [
       "head",
       "cite"
-    ],
-    [
-      "head",
-      "code"
     ],
     [
       "head",
@@ -387,15 +331,7 @@
     ],
     [
       "head",
-      "em"
-    ],
-    [
-      "head",
       "fieldset"
-    ],
-    [
-      "head",
-      "font"
     ],
     [
       "head",
@@ -432,10 +368,6 @@
     [
       "head",
       "hr"
-    ],
-    [
-      "head",
-      "i"
     ],
     [
       "head",
@@ -483,27 +415,11 @@
     ],
     [
       "head",
-      "s"
-    ],
-    [
-      "head",
       "samp"
     ],
     [
       "head",
-      "small"
-    ],
-    [
-      "head",
       "span"
-    ],
-    [
-      "head",
-      "strike"
-    ],
-    [
-      "head",
-      "strong"
     ],
     [
       "head",
@@ -516,14 +432,6 @@
     [
       "head",
       "table"
-    ],
-    [
-      "head",
-      "tt"
-    ],
-    [
-      "head",
-      "u"
     ],
     [
       "head",
@@ -540,22 +448,6 @@
     [
       "hr",
       "form"
-    ],
-    [
-      "i",
-      "center"
-    ],
-    [
-      "i",
-      "p"
-    ],
-    [
-      "i",
-      "td"
-    ],
-    [
-      "i",
-      "th"
     ],
     [
       "legend",
@@ -822,16 +714,8 @@
       "ul"
     ],
     [
-      "s",
-      "p"
-    ],
-    [
       "script",
       "noscript"
-    ],
-    [
-      "small",
-      "p"
     ],
     [
       "span",
@@ -840,10 +724,6 @@
     [
       "span",
       "th"
-    ],
-    [
-      "strike",
-      "p"
     ],
     [
       "style",
@@ -934,22 +814,6 @@
       "tr"
     ],
     [
-      "tt",
-      "p"
-    ],
-    [
-      "u",
-      "p"
-    ],
-    [
-      "u",
-      "td"
-    ],
-    [
-      "u",
-      "th"
-    ],
-    [
       "ul",
       "address"
     ],
@@ -998,319 +862,503 @@
       "ul"
     ]
   ],
+  "table_context": [
+    "colgroup",
+    "table",
+    "tbody",
+    "tfoot",
+    "thead",
+    "tr"
+  ],
+  "table_part": [
+    "caption",
+    "col",
+    "colgroup",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "tr"
+  ],
   "tags": {
     "a": {
+      "kind": "formatting",
       "void": 0
     },
     "abbr": {
+      "kind": "ordinary",
       "void": 0
     },
     "acronym": {
+      "kind": "ordinary",
       "void": 0
     },
     "address": {
+      "kind": "block",
       "void": 0
     },
     "applet": {
+      "kind": "cell",
       "void": 0
     },
     "area": {
+      "kind": "ordinary",
       "void": 1
     },
+    "article": {
+      "kind": "block",
+      "void": 0
+    },
+    "aside": {
+      "kind": "block",
+      "void": 0
+    },
     "b": {
+      "kind": "formatting",
       "void": 0
     },
     "base": {
+      "kind": "raw",
       "void": 1
     },
     "basefont": {
+      "kind": "raw",
       "void": 1
     },
     "bdo": {
+      "kind": "ordinary",
       "void": 0
     },
     "bgsound": {
+      "kind": "raw",
       "void": 1
     },
     "big": {
+      "kind": "formatting",
       "void": 0
     },
     "blockquote": {
+      "kind": "block",
       "void": 0
     },
     "body": {
+      "kind": "block",
       "priority": 200,
       "void": 0
     },
     "br": {
+      "kind": "ordinary",
       "void": 1
     },
     "button": {
+      "kind": "block",
       "void": 0
     },
     "caption": {
+      "kind": "cell",
       "void": 0
     },
     "center": {
+      "kind": "block",
       "void": 0
     },
     "cite": {
+      "kind": "ordinary",
       "void": 0
     },
     "code": {
+      "kind": "formatting",
       "void": 0
     },
     "col": {
+      "kind": "raw",
       "void": 1
     },
     "colgroup": {
+      "kind": "block",
       "void": 0
     },
     "dd": {
+      "kind": "block",
       "void": 0
     },
     "del": {
+      "kind": "ordinary",
+      "void": 0
+    },
+    "details": {
+      "kind": "block",
       "void": 0
     },
     "dfn": {
+      "kind": "ordinary",
       "void": 0
     },
     "dir": {
+      "kind": "block",
       "void": 0
     },
     "div": {
+      "kind": "block",
       "priority": 150,
       "void": 0
     },
     "dl": {
+      "kind": "block",
       "void": 0
     },
     "dt": {
+      "kind": "block",
       "void": 0
     },
     "em": {
+      "kind": "formatting",
       "void": 0
     },
     "embed": {
+      "kind": "ordinary",
       "void": 1
     },
     "fieldset": {
+      "kind": "block",
+      "void": 0
+    },
+    "figcaption": {
+      "kind": "block",
+      "void": 0
+    },
+    "figure": {
+      "kind": "block",
       "void": 0
     },
     "font": {
+      "kind": "formatting",
+      "void": 0
+    },
+    "footer": {
+      "kind": "block",
       "void": 0
     },
     "form": {
+      "kind": "block",
       "void": 0
     },
     "frame": {
+      "kind": "raw",
       "void": 1
     },
     "frameset": {
+      "kind": "block",
       "void": 0
     },
     "h1": {
+      "kind": "block",
       "void": 0
     },
     "h2": {
+      "kind": "block",
       "void": 0
     },
     "h3": {
+      "kind": "block",
       "void": 0
     },
     "h4": {
+      "kind": "block",
       "void": 0
     },
     "h5": {
+      "kind": "block",
       "void": 0
     },
     "h6": {
+      "kind": "block",
       "void": 0
     },
     "head": {
+      "kind": "block",
       "priority": 200,
       "void": 0
     },
+    "header": {
+      "kind": "block",
+      "void": 0
+    },
+    "hgroup": {
+      "kind": "block",
+      "void": 0
+    },
     "hr": {
+      "kind": "raw",
       "void": 1
     },
     "html": {
+      "kind": "block",
       "priority": 220,
       "void": 0
     },
     "i": {
+      "kind": "formatting",
       "void": 0
     },
     "iframe": {
+      "kind": "raw",
       "void": 0
     },
     "img": {
+      "kind": "ordinary",
       "void": 1
     },
     "input": {
+      "kind": "ordinary",
       "void": 1
     },
     "ins": {
+      "kind": "ordinary",
       "void": 0
     },
     "isindex": {
+      "kind": "ordinary",
       "void": 1
     },
     "kbd": {
+      "kind": "ordinary",
       "void": 0
     },
     "keygen": {
+      "kind": "ordinary",
       "void": 1
     },
     "label": {
+      "kind": "ordinary",
       "void": 0
     },
     "legend": {
+      "kind": "block",
       "void": 0
     },
     "li": {
+      "kind": "block",
       "void": 0
     },
     "link": {
+      "kind": "raw",
       "void": 1
     },
     "listing": {
+      "kind": "block",
+      "void": 0
+    },
+    "main": {
+      "kind": "block",
       "void": 0
     },
     "map": {
+      "kind": "ordinary",
+      "void": 0
+    },
+    "marquee": {
+      "kind": "cell",
       "void": 0
     },
     "menu": {
+      "kind": "block",
       "void": 0
     },
     "meta": {
+      "kind": "raw",
       "void": 1
     },
+    "nav": {
+      "kind": "block",
+      "void": 0
+    },
+    "nobr": {
+      "kind": "formatting",
+      "void": 0
+    },
     "noembed": {
+      "kind": "raw",
       "void": 0
     },
     "noframes": {
+      "kind": "raw",
       "void": 0
     },
     "noscript": {
+      "kind": "block",
       "void": 0
     },
     "object": {
+      "kind": "cell",
       "void": 0
     },
     "ol": {
+      "kind": "block",
       "void": 0
     },
     "optgroup": {
+      "kind": "block",
       "void": 0
     },
     "option": {
+      "kind": "block",
       "void": 0
     },
     "p": {
+      "kind": "block",
       "void": 0
     },
     "param": {
+      "kind": "raw",
       "void": 1
     },
     "plaintext": {
+      "kind": "block",
       "void": 0
     },
     "pre": {
+      "kind": "block",
       "void": 0
     },
     "q": {
+      "kind": "ordinary",
       "void": 0
     },
     "s": {
+      "kind": "formatting",
       "void": 0
     },
     "samp": {
+      "kind": "ordinary",
       "void": 0
     },
     "script": {
+      "kind": "raw",
+      "void": 0
+    },
+    "search": {
+      "kind": "block",
+      "void": 0
+    },
+    "section": {
+      "kind": "block",
       "void": 0
     },
     "select": {
+      "kind": "block",
       "void": 0
     },
     "small": {
+      "kind": "formatting",
       "void": 0
     },
     "source": {
+      "kind": "raw",
       "void": 1
     },
     "span": {
+      "kind": "ordinary",
       "void": 0
     },
     "strike": {
+      "kind": "formatting",
       "void": 0
     },
     "strong": {
+      "kind": "formatting",
       "void": 0
     },
     "style": {
+      "kind": "raw",
       "void": 0
     },
     "sub": {
+      "kind": "ordinary",
+      "void": 0
+    },
+    "summary": {
+      "kind": "block",
       "void": 0
     },
     "sup": {
+      "kind": "ordinary",
       "void": 0
     },
     "table": {
+      "kind": "block",
       "priority": 190,
       "void": 0
     },
     "tbody": {
+      "kind": "block",
       "priority": 180,
       "void": 0
     },
     "td": {
+      "kind": "cell",
       "priority": 160,
       "void": 0
     },
+    "template": {
+      "kind": "cell",
+      "void": 0
+    },
     "textarea": {
+      "kind": "raw",
       "void": 0
     },
     "tfoot": {
+      "kind": "block",
       "priority": 180,
       "void": 0
     },
     "th": {
+      "kind": "cell",
       "priority": 160,
       "void": 0
     },
     "thead": {
+      "kind": "block",
       "priority": 180,
       "void": 0
     },
     "title": {
+      "kind": "raw",
       "void": 0
     },
     "tr": {
+      "kind": "block",
       "priority": 170,
       "void": 0
     },
     "track": {
+      "kind": "raw",
       "void": 1
     },
     "tt": {
+      "kind": "formatting",
       "void": 0
     },
     "u": {
+      "kind": "formatting",
       "void": 0
     },
     "ul": {
+      "kind": "block",
       "void": 0
     },
     "var": {
+      "kind": "ordinary",
       "void": 0
     },
     "wbr": {
+      "kind": "ordinary",
       "void": 1
     },
     "xmp": {
+      "kind": "raw",
       "void": 0
     }
   }
