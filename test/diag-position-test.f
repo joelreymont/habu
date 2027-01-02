@@ -4548,7 +4548,8 @@ HB-TARGET-LINUX? 0= [if]
    0 s" found" s" [ -- parses ]" NOTE= ;
 
 \ `compile,` keeps the word it compiles, so its type states what that word may
-\ do: compiling a reader is rejected there, and the check goes on to find no Q.
+\ do: compiling a reader is rejected there, and the check ends at MK, as only
+\ its run would tell what it defines.
 : TEST-COMPILE-KEPT ( -- )
    s" compile, keeping a reader its type does not state" T-LABEL
    SB-RESET
@@ -4556,12 +4557,9 @@ HB-TARGET-LINUX? 0= [if]
    s" parses: V 1" SB-APPEND LF+
    s" : MK ( str -- ) EFFECT:EMPTY define-word ['] V compile, postpone ; ;" SB-APPEND LF+
    s\" s\" Q\" MK" SB-APPEND LF+
-   s" : R ( -- ) Q ; immediate" SB-APPEND LF+
-   s" : P ( -- ) R x ;" SB-APPEND LF+
    s" imm-compile-kept.f" FIXTURE!
-   CHECK  GJA-LINE# @ 3 T=  COMPILE-KEPT
-   1 s" code" s" E-UNDEFINED" FIELD=  1 s" Q" 5 12 140 141 AT
-   2 s" code" s" E-UNDEFINED" FIELD=  2 s" x" 6 14 167 168 AT ;
+   CHECK  GJA-LINE# @ 2 T=  COMPILE-KEPT
+   1 s" code" s" E-CHECK-STOPPED" FIELD=  1 s" MK" 4 7 126 128 AT ;
 
 \ The check's one record is the immediate TOK at LINE:COL (BS BE), which may
 \ define words.
@@ -6036,6 +6034,118 @@ variable RO-BYTES        \ the offset of the next line to compare
    s" : A ( -- ) nope ; variable"
    s" E-MISSING-NAME" s" variable" 19 1 ENDS-AT ;
 
+\ ---- the words a skipped definer makes ----------------------------------------
+variable MADE-RECORD     \ the records of the check compared so far
+
+\ The offset of the fixture's line n, counted from 1.
+: LINE-START ( n -- n ) {: n:n :}
+   0 n 1 ?do
+      begin dup FX$ STR:DATA + c@ 10 <> while 1 + repeat 1 +
+   loop ;
+
+\ The next record is CODE at TOK's first place in line n.
+: MADE-AT ( str str n -- ) {: code:str tok:str line:n :}
+   line LINE-START {: from:n :}
+   FX$ STR:DATA from + FX-U @ from - >str tok OFFSET-OF {: at:n :}
+   MADE-RECORD @ {: k:n :}
+   k s" code" code FIELD=
+   k tok line at 1 + from at + from at + tok STR:LEN + AT
+   1 MADE-RECORD +! ;
+
+\ Checks the program TEXT, whose records the quotation compares; the check ends
+\ with status want.
+: MADE-CHECK ( str str [ -- ] n -- ) {: label:str text:str rows want:n :}
+   label T-LABEL
+   SB-RESET text SB-APPEND s" made.f" FIXTURE!
+   want CHECK-EXIT
+   0 MADE-RECORD !  rows execute ;
+
+\ The records compared are all of the check's, and it read to the end.
+: MADE-END ( -- )
+   MADE-RECORD @ {: n:n :}
+   GJA-LINE# @ n 1 + T=
+   SB-RESET s" the check ends after " SB-APPEND n FMT:SB-U
+   n 1 = if s"  rejection" else s"  rejections" then SB-APPEND
+   n s" message" SB$ FIELD= ;
+
+: MADE-STOP ( str n -- ) {: tok:str line:n :}
+   s" E-CHECK-STOPPED" tok line MADE-AT
+   GJA-LINE# @ MADE-RECORD @ T= ;
+
+: TEST-MADE-REJECTED ( -- )
+   s" a definer whose clause is rejected"
+   S\" : MK ( n -- ) create , does> ( -- n ) nope ;\n5 MK FIVE\n6 MK SIX\n: U ( -- n ) FIVE SIX + ;\n: A ( -- ) NOPE ;\n"
+   [: s" E-UNDEFINED" s" nope" 1 MADE-AT
+      s" E-UNDEFINED" s" NOPE" 5 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" a definer rejected before does>"
+   S\" : MK ( n -- ) nope create , does> ( -- n ) @ ;\n5 MK FIVE\n: U ( -- n ) FIVE ;\n: A ( -- ) NOPE ;\n"
+   [: s" E-UNDEFINED" s" nope" 1 MADE-AT
+      s" E-UNDEFINED" s" NOPE" 4 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" a definer whose reading was cut short"
+   S\" : MK ( n -- ) 99999999999999999999999 drop create , does> ( -- n ) @ ;\n5 MK FIVE\n: U ( -- n ) FIVE ;\n: W ( -- ) FIVE ;\n"
+   [: s" E-LITERAL-RANGE" s" 99999999999999999999999" 1 MADE-AT
+      s" E-MISMATCH" s" FIVE" 4 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" a definer that calls a rejected word"
+   S\" : F ( n -- n ) nope ;\n: MK ( n -- ) F create , does> ( -- n ) @ ;\n5 MK FIVE\n: W ( -- ) FIVE ;\n"
+   [: s" E-UNDEFINED" s" nope" 1 MADE-AT
+      s" E-MISMATCH" s" FIVE" 4 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" a name the definer made before"
+   S\" : MK ( n -- ) create , does> ( -- n ) nope ;\n5 MK FIVE\n6 MK FIVE\n"
+   [: s" E-UNDEFINED" s" nope" 1 MADE-AT
+      s" E-DUPLICATE-DEFINITION" s" FIVE" 3 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" a definition of a name the definer made"
+   S\" : MK ( n -- ) create , does> ( -- n ) nope ;\n5 MK FIVE\n: FIVE ( -- ) ;\n: U ( -- n ) FIVE ;\n"
+   [: s" E-UNDEFINED" s" nope" 1 MADE-AT
+      s" E-DUPLICATE-DEFINITION" s" FIVE" 3 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" a definer whose misspelled word is its creator"
+   S\" : MK ( n -- ) craete , does> ( -- n ) @ ;\n5 MK FIVE\n: U ( -- n ) FIVE ;\n: W ( -- ) FIVE ;\n"
+   [: s" E-UNDEFINED" s" craete" 1 MADE-AT
+      s" E-MISMATCH" s" FIVE" 4 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" a misspelled creator in a loop, which a run counts"
+   S\" : MKS ( n -- ) 0 ?do craete 0 , loop does> ( -- n ) @ ;\n2 MKS A B\n"
+   [: s" E-UNDEFINED" s" craete" 1 MADE-AT  s" MKS" 2 MADE-STOP ;] 70 MADE-CHECK
+   s" a misspelled creator whose clause states no effect"
+   S\" : MK ( n -- ) craete , does> @ ;\n5 MK A\n"
+   [: s" E-MISSING-SIGNATURE" s" does>" 1 MADE-AT  s" MK" 2 MADE-STOP ;] 70 MADE-CHECK
+   s" quotations given to a word made from a rejected clause"
+   S\" : MK ( n -- ) create , does> ( [ n -- n ] -- n ) @ swap execute nope ;\n5 MK FIVE\n: U ( n -- n ) {: k:n :} [: k + ;] FIVE ;\n: V ( -- n ) [: parse-name drop 1 + ;] FIVE ;\n: A ( -- ) NOPE ;\n"
+   [: s" E-UNDEFINED" s" nope" 1 MADE-AT
+      s" E-UNDEFINED" s" NOPE" 5 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" a rejected definer that reads a second token"
+   S\" : MK ( n -- ) nope create , parse-name drop does> ( -- n ) @ ;\n5 MK FIVE x\n"
+   [: s" E-UNDEFINED" s" nope" 1 MADE-AT  s" MK" 2 MADE-STOP ;] 70 MADE-CHECK
+   s" a rejected word that reads its source"
+   S\" : F ( -- ) nope [: parse-name drop ;] execute ;\nF foo\n"
+   [: s" E-UNDEFINED" s" nope" 1 MADE-AT  s" F" 2 MADE-STOP ;] 70 MADE-CHECK
+   s" a rejected TRUSTED: word that reads its source"
+   S\" TRUSTED: F ( -- ) nope parse-name drop ;\nF foo\n"
+   [: s" E-UNDEFINED" s" nope" 1 MADE-AT  s" F" 2 MADE-STOP ;] 70 MADE-CHECK
+   s" a rejected word that reads its source, its reading cut short"
+   S\" : F ( -- ) parse-name drop 99999999999999999999999 drop ;\nF foo\n"
+   [: s" E-LITERAL-RANGE" s" 99999999999999999999999" 1 MADE-AT
+      s" F" 2 MADE-STOP ;] 70 MADE-CHECK ;
+
+: TEST-MADE-LOOSE ( -- )
+   s" a definer used after a word that did not run"
+   S\" require src/lib/fs.f\n: MK ( n -- ) create , does> ( -- n ) @ ;\ns\" x\" s\" y\" FS:WRITE-ALL\n6 MK SIX\n: U ( -- n ) SIX ;\n: W ( -- ) SIX ;\n"
+   [: s" E-MISMATCH" s" SIX" 6 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" immediate after a word a definer makes"
+   S\" require src/lib/fs.f\n: MK ( n -- ) create , does> ( -- ) drop ;\n: G ( -- n ) 5 ;\ns\" x\" s\" y\" FS:WRITE-ALL\n6 MK SIX immediate\n: U ( -- n ) G ;\n: A ( -- ) NOPE ;\n"
+   [: s" E-UNDEFINED" s" NOPE" 7 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" postpone of a word a definer makes, and of one that calls it"
+   S\" require src/lib/fs.f\n: MK ( n -- ) create , does> ( -- n ) @ ;\ns\" x\" s\" y\" FS:WRITE-ALL\n6 MK SIX\n: U ( -- ) SIX drop ;\n: K ( -- ) postpone SIX ; immediate\n: L ( -- ) postpone U ; immediate\n: A ( -- ) NOPE ;\n"
+   [: s" E-UNDEFINED" s" NOPE" 8 MADE-AT  MADE-END ;] 70 MADE-CHECK
+   s" a word that calls a definer"
+   S\" require src/lib/fs.f\n: MK ( n -- ) create , does> ( -- n ) @ ;\n: MK2 ( n -- ) 1 + MK ;\ns\" x\" s\" y\" FS:WRITE-ALL\n6 MK2 SIX\n"
+   [: s" MK2" 5 MADE-STOP ;] 1 MADE-CHECK
+   s" a definer that reads a second token"
+   S\" require src/lib/fs.f\n: MK ( n -- ) create , parse-name drop does> ( -- n ) @ ;\ns\" x\" s\" y\" FS:WRITE-ALL\n6 MK SIX x\n"
+   [: s" MK" 4 MADE-STOP ;] 1 MADE-CHECK
+   \ 0 MK ZERO would leave ZERO pushing its address.
+   s" a definer that may end before does>"
+   S\" require src/lib/fs.f\n: MK ( n -- ) create dup , 0= if exit then does> ( -- n ) @ ;\ns\" x\" s\" y\" FS:WRITE-ALL\n0 MK ZERO\n"
+   [: s" MK" 4 MADE-STOP ;] 1 MADE-CHECK ;
+
 : MAIN ( -- )
    T-RESET
    ROOT!
@@ -6237,6 +6347,8 @@ variable RO-BYTES        \ the offset of the next line to compare
    TEST-NARROW-TOP
    TEST-READS-ON
    TEST-CONSTANT-CELL
+   TEST-MADE-REJECTED
+   TEST-MADE-LOOSE
    FS:CLEANUP-RUN
    T-REPORT
    s" diag-position-test: ok" type cr ;

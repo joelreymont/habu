@@ -141,6 +141,12 @@
 \ once a token or a quotation that runs one is kept as a value, any word may run
 \ it, so every skip after that stops the check.
 \
+\ A skipped step whose word is a definer that only reads the name of what it makes
+\ (MAKES) has the interpreter read that name and declare it, a word the check knows
+\ and does not run. A rejected definition has the facts its walk read or, where that
+\ was cut short or never began, of the words its source names, so what a skip of it
+\ leaves untold is theirs.
+\
 \ A step may run when its word does not act, was not rejected in this load and
 \ takes no unknown cell, and, in LOOSE, is not the program's. A skipped step's
 \ cells are dropped and as many zeros as it leaves are pushed, each marked
@@ -199,6 +205,10 @@ EXPORT CHECK:CTL-ROOTS
 EXPORT CHECK:CTL-FLAGS-SYM
 EXPORT CHECK:RECOVERY-LIVE
 EXPORT CHECK:PDECL-FIND
+EXPORT CHECK:NORET-CREATES@
+EXPORT CHECK:NORET-READS@
+EXPORT CHECK:CHECKER-RECORD-SYM?
+EXPORT CHECK:HEAD-EXITS
 EXPORT CHECK:SYM-PKG$
 EXPORT CHECK:PACKAGE-NAME$
 EXPORT CHECK:SYM-SPELLING$
@@ -239,7 +249,8 @@ OFF STATE !
 
 \ ---- why a word acts -----------------------------------------------------------
 \ Per definition of this load that acts, its symbol and the first word it names
-\ that acts; per constant of an unknown cell, the word that left it unknown.
+\ that acts; per constant of an unknown cell, the word that left it unknown; per
+\ word a skipped definer makes, the word the skip is for.
 DYNAMIC-BUFFER FROM-WORD n
 DYNAMIC-BUFFER FROM-CAUSE n
 variable FROM-N
@@ -271,6 +282,39 @@ variable FROM-CAP
       1 -
       2dup FROM-WORD @ = if nip dup FROM-CAUSE @ swap then
    repeat drop ;
+
+\ ---- what the program's definers make ---------------------------------------------
+\ Per `create ... does>` definer of this load, its created effect and its symbol,
+\ or 0 for the symbol when its part before `does>` may end there, which leaves the
+\ word it makes without that effect.
+DYNAMIC-BUFFER MAKER-EFFECT n
+DYNAMIC-BUFFER MAKER-SYM n
+variable MAKERS-N
+variable MAKERS-CAP
+
+: MAKER+ ( n n -- ) {: effect:n sym:n :}
+   MAKERS-N @ MAKERS-CAP @ = if
+      MAKERS-CAP @ 0= if 64 else MAKERS-CAP @ 2 * then
+      dup MAKER-EFFECT-RESERVE  dup MAKER-SYM-RESERVE  MAKERS-CAP !
+   then
+   effect MAKERS-N @ MAKER-EFFECT !  sym MAKERS-N @ MAKER-SYM !
+   MAKERS-N @ 1 + MAKERS-N ! ;
+
+\ The definer s just ended, its source read.
+: MAKER-END ( str -- ) CHECKER-RECORD-SYM? {: sym:n :}
+   sym NORET-CREATES@ {: effect:n :}
+   effect 0= if exit then
+   effect  HEAD-EXITS @ 0= if sym else 0 then  MAKER+ ;
+
+\ Whether sym is the definer its created effect came from: a word that calls
+\ one shares its effect, and an effect's place may be taken again.
+: MAKER? ( n -- bool ) {: sym:n :}
+   sym NORET-CREATES@ {: effect:n :}
+   effect 0= if false exit then
+   MAKERS-N @ begin dup 0 > while
+      1 -
+      dup MAKER-EFFECT @ effect = if MAKER-SYM @ sym = exit then
+   repeat drop false ;
 
 \ ---- unknown cells -------------------------------------------------------------
 DYNAMIC-BUFFER MARK-AT n       \ the cell's address
@@ -360,6 +404,14 @@ CTL-RENDERS CTL-CREATES or CTL-NOMINAL or constant DEFINES
 
 : UNTOLD$ ( -- str ) STEP-SYM @ STEP-FACTS @ STEP-LEFT @ UNTOLD-OF ;
 
+\ The created effect of the step's word when it is a definer whose one read is the
+\ name it makes, and its type tells all else a skip needs; else 0.
+: MAKES ( -- n )
+   STEP-SYM @ STEP-FACTS @ {: sym:n facts:n :}
+   facts CTL-CREATES and 0=  sym NORET-READS@ 1 <>  or if 0 exit then
+   sym  facts CTL-CREATES invert and  STEP-LEFT @  UNTOLD-OF STR:LEN 0<> if 0 exit then
+   sym MAKER? if sym NORET-CREATES@ else 0 then ;
+
 \ ---- the program's words in loader hooks ---------------------------------------
 \ The hooks' types state no fact beyond these.
 CAST: XT>N ( [ R -- S renders nominal roots ] -- n )
@@ -406,7 +458,7 @@ variable LOOSE-SYM       \ the word whose skip left EXACT
 \ the program's, or runs a quotation adding facts.
 : VERDICT ( n bool -- n n ) {: had:n own:bool :}
    STEP-SYM @ {: sym:n :}
-   STEP-LOST @ 0<> if sym ITSELF exit then
+   STEP-LOST @ 0<> if sym CAUSE-OF ITSELF exit then
    STEP-FACTS @ CTL-ACTS and 0<> if sym CAUSE-OF ITSELF exit then
    had STEP-TAKEN @ - STEP-TAKEN @ MARKED if UNKNOWN exit then
    drop

@@ -534,6 +534,11 @@ EXPORT CHECKER-TAPE:K-MATCH-OF
    K-OPERAND POST-KIND !  0 POST-A0 !
    rec sym POSTPONE-CALL ;
 
+\ The operand sym has no dictionary record: a word a check did not make leaves the
+\ definition unmade as well, and any other name is not found.
+: POSTPONE-UNHELD ( n -- )
+   RECOVERY-LIVE 0 <> IF RES-TRUE RECOVERY-USED! ELSE POSTPONE-UNDEFINED THEN ;
+
 \ compile,'s input is a quotation of any effect: W's effect is judged where
 \ the made word is checked.
 : POSTPONE-TOK ( -- )
@@ -541,7 +546,7 @@ EXPORT CHECKER-TAPE:K-MATCH-OF
    -1 CRTGT !                              \ a rejection names the operand, as a tick's does
    POSTPONE-TARGET {: sym:n :}
    MATCH nullable
-      none OF POSTPONE-UNDEFINED EXIT ENDOF
+      none OF sym POSTPONE-UNHELD EXIT ENDOF
       some OF ENDOF
    ;MATCH {: rec:^ :}
    rec POSTPONE-IMM?  sym SOURCE-IMM? or IF rec POSTPONE-IMM EXIT THEN
@@ -1718,6 +1723,14 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
 \ The declared row reported this definition's bad signature.
 : DECLARED-ROW-REPORTS? ( -- bool )
    BWIN-UNJUDGED @ 0= 0= SGDECL-BAD @ 0= 0= and ;
+\ The facts a check asks of a word it skips.
+CTL-STATABLE CTL-READS-MORE or CTL-OPAQUE invert and constant SKIP-FACTS
+\ Gives the rejected definition sym those of facts a skip asks and the count of
+\ tokens it reads, in place of what an earlier definition of its name had.
+: SKIPPED-FACTS ( n n n -- ) {: sym:n facts:n reads:n :}
+   sym  facts SKIP-FACTS and  0 0  0  sym NORET-NONZERO@  sym NORET-PASS@
+   facts CTL-READS and 0 <>  reads 0 >  and IF reads ELSE -1 THEN
+   NORET-ADD-READS ;
 \ A definition rejected in a multi-error load keeps its declared signature as
 \ source authority, so a later caller checks against it, unless that signature
 \ is bad or too big to record.
@@ -1725,7 +1738,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    DECLARED-ROW-REPORTS? IF EXIT THEN
    CHECK-SIG? SGBAD @ 0= and UNFIT @ 0= and IF
       NMA @ NMU @ >str CHECK-REC-ADMIT
-      NMA @ NMU @ >str 0 NORET-ADD
+      NMA @ NMU @ >str CHECKER-RECORD-SYM INH-FACTS READN @ SKIPPED-FACTS
       NMA @ NMU @ >str  NMOFF @ TADDR NMU @ >str  RES-FALSE CHECKER-USIG-CERT-ADD-PENDING
       NMOFF @ TADDR NMU @ >str RECOVERY-RECORD
       NMA @ NMU @ >str CHECKER-RECORD-SYM CK-CLOSE!
@@ -1745,6 +1758,82 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    ss s din dout rin rout RES-FALSE 0 USIG-ADD-ROWS drop
    DL-TAKE
    s RECOVERY-RECORD ;
+
+\ ---- what the source of a definition a check read past tells --------------------
+\ The interpreter names each word the source names, in order. As in a walk, their
+\ facts join in INHSET and READN counts the tokens their calls read.
+SCRATCH{
+variable HEAD-FACTS    \ of a definer's part before `does>`, the facts,
+variable HEAD-READN    \ READN,
+variable HEAD-EXITS    \ nonzero when it may end there
+variable HEAD-LOST     \ and NAMED-LOST
+variable NAMED-MAKES   \ nonzero once the source's first `does>` is read
+variable NAMED-LOST    \ nonzero when it names one word not found outside every block
+variable NAMED-POLICY  \ nonzero when a word named is POLICY-SYM?
+}SCRATCH
+
+: NAMED-START ( -- )
+   0 NAMED-MAKES !  0 NAMED-LOST !
+   0 INHSET !  0 READN !  0 XSET !  0 RECURSED !  0 LOOPED !  0 #CFC !  0 NAMED-POLICY ! ;
+
+\ The source names s: once, as a call outside every block, or any number of times.
+: NAMED ( str bool -- ) {: s:str once:bool :}
+   s CHECKER-FIND-QUIET-SYM {: bound:n :}
+   bound 0= IF s TOP-REJECTED ELSE bound THEN {: sym:n :}
+   sym 0=  once and  s NUM-CLASS NUM-NONE = and IF -1 NAMED-LOST ! THEN
+   sym CTL-FLAGS-SYM SKIP-FACTS and {: f:n :}
+   sym POLICY-SYM? IF -1 NAMED-POLICY ! THEN
+   f INH-JOIN
+   f CTL-READS and 0 <> IF once IF sym CALL-READS ELSE -1 THEN READS-ADD THEN ;
+
+: NAMED-EXIT ( -- ) -1 XSET ! ;
+: NAMED-AGAIN ( -- ) -1 RECURSED ! ;
+
+\ The names after it are the clause's.
+: NAMED-DOES ( -- )
+   INH-FACTS HEAD-FACTS !  READN @ HEAD-READN !  XSET @ HEAD-EXITS !  NAMED-LOST @ HEAD-LOST !
+   NAMED-POLICY @ NAMED-START NAMED-POLICY !  -1 NAMED-MAKES ! ;
+: NAMED-MAKES? ( -- bool ) NAMED-MAKES @ 0 <> ;
+
+\ Gives sym the effect ss of its clause, with the clause's facts, as what it makes.
+: SKIPPED-CLAUSE ( n str -- ) {: sym:n ss:str :}
+   ss RES-FALSE CREATED-RECORD-BUILD {: made:n :}
+   made 0= IF SGBAD-CLEAR SIG-UNRES-CLEAR EXIT THEN
+   made 1 -  INH-FACTS 0 0 XFER-PACK  0 0 REC-MADE!
+   sym  sym CTL-FLAGS-SYM MADE-FACTS  sym CTL-MASKS-SYM  made  sym NORET-NONZERO@
+   NORET-ADD-CREATES ;
+
+\ The definer sym makes its word before `does>`, so when no word its source names
+\ reads the name, one the check did not find does, taken to be `create`. How many
+\ names it reads is known only when one not found stands outside every block.
+: SKIPPED-CREATOR ( n -- ) {: sym:n :}
+   sym CTL-FLAGS-SYM {: facts:n :}
+   facts CTL-READS and 0 <> IF EXIT THEN
+   sym  facts CTL-CREATES or  HEAD-LOST @ 0 <> IF 1 ELSE -1 THEN  SKIPPED-FACTS ;
+
+\ Gives the rejected definition s what its source named; ss is its clause's
+\ signature, empty for none. A walk that read its own part whole, when walked,
+\ recorded that part's facts.
+: NAMED-GIVE ( str str bool -- ) {: s:str ss:str walked:bool :}
+   s CHECKER-RECORD-SYM? RECOVERY-LIVE {: sym:n :}
+   sym 0= IF EXIT THEN
+   NAMED-POLICY @ 0 <> IF sym POLICY-SYM+ THEN
+   NAMED-MAKES? {: makes:bool :}
+   makes 0= IF NAMED-DOES THEN
+   walked  PARSE-COMPLETE @ 0 <>  and 0= IF sym HEAD-FACTS @ HEAD-READN @ SKIPPED-FACTS THEN
+   makes IF sym SKIPPED-CREATOR THEN
+   ss STR:LEN 0 <> IF sym ss SKIPPED-CLAUSE THEN ;
+
+\ Records s, the token last read, as the word a skipped definer makes from its
+\ created effect made, and answers its symbol; a name taken is rejected.
+: SKIPPED-MADE ( str n -- n ) {: s:str made:n :}
+   s s USIG-CERT-ADMIT
+   WRAP-CLEAR
+   s made CHECKER-RECORD-CREATED drop
+   CHECKER-REC-SYM @ {: sym:n :}
+   s sym EFF-MADE RECOVERY-STATE!
+   sym ;
+
 \ Marks S, a rejected TRUSTED: definition, when its declared signature is on record.
 : TRUST-REJECTED ( str -- ) {: s:str :}
    s OWN-RECORD 0= IF EXIT THEN
@@ -3053,11 +3142,12 @@ variable SRC-DOES-MADE
    THEN
    v ns DOES-REPORT ;
 
-\ The definer sym's record takes creates, its clause's created effect or 0.
+\ The definer sym's record, this compile's own, takes creates, its clause's created
+\ effect or 0; a recovery record holds no grant.
 : CHECKER-NATIVE-DOES-PUBLISH ( n n -- ) {: sym:n creates:n :}
    creates 0= IF EXIT THEN
    sym CHECKER-FIND-USIG-SYM 0= IF EXIT THEN
-   sym EFFECT-EXTERNAL-SYM? 0= IF EXIT THEN
+   sym EFFECT-EXTERNAL-SYM?  sym RECOVERY-LIVE 0 <>  or 0= IF EXIT THEN
    creates sym NORET-CREATES@ = IF EXIT THEN
    sym sym CTL-FLAGS-SYM MADE-FACTS sym CTL-MASKS-SYM creates sym NORET-NONZERO@
    NORET-ADD-CREATES
@@ -3143,7 +3233,7 @@ variable SRC-DOES-MADE
    \ No check verifies the made words' effect, so it may bring no callback binder.
    WRITE-WINDOW-CK  NEW  SGBAD-CLEAR
    ss PARSE-SIG-RAW ROWS-SCHEME?  SGBAD @ 0= and IF ss ns USIG-SCHEME-REJECT THEN
-   ss CREATED-RECORD-BUILD
+   ss RES-TRUE CREATED-RECORD-BUILD
    {: rec:n :}
    rec 0= IF ns ss GENR-BADSIG GENERATES-REJECT sym 0 EXIT THEN
    flags MADE-FACTS flags <> IF

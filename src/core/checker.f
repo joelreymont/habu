@@ -17253,6 +17253,10 @@ variable RT-DROPS   \ entries the walking cut left with neither symbol nor link
 0 constant EFF-DELETED
 1 constant EFF-ACTIVE
 2 constant EFF-RECOVERY          \ current-run analysis fact, never a source grant
+3 constant EFF-MADE              \ one of a word a skipped definer makes, whose name is taken
+
+\ Whether an ER.ACTIVE state is a recovery record's.
+: EFF-RECOVERS? ( n -- bool ) EFF-RECOVERY >= ;
 
 0 constant EN-CON
 1 constant EN-VAR
@@ -19402,17 +19406,18 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
 \ restores the old record and retires any replaced tag.
 : RECOVERY-RECORD? ( ^u8 -- bool ) {: rec:^ :}
    MULTI-ERR? 0= IF RES-FALSE EXIT THEN
-   rec ER.ACTIVE @ EFF-RECOVERY =
+   rec ER.ACTIVE @ EFF-RECOVERS?
    rec USIG-OFF RECOVERY-NEW? and ;
 
-: RECOVERY-RECORD-OF ( str n -- )
-   {: s:str sym:n :}
+: RECOVERY-STATE! ( str n n -- )
+   {: s:str sym:n state:n :}
    sym USIG-NEWEST {: rec1:n :}
-   EFF-RECOVERY rec1 1- E-PTR ER.ACTIVE !
+   state rec1 1- E-PTR ER.ACTIVE !
    \ S is the name as read: a rejected word's spelling is in no dictionary record,
    \ and a load arms no declaration entry, so this entry keeps it.
    rec1 DL-ENTRY-OF nip 0= IF rec1 s 0 0 0 DL-ADD-NAMED THEN ;
 
+: RECOVERY-RECORD-OF ( str n -- ) EFF-RECOVERY RECOVERY-STATE! ;
 : RECOVERY-RECORD ( str -- ) CHECKER-REC-SYM @ RECOVERY-RECORD-OF ;
 
 \ A rollback lowers SYM-N, SYM-STR-U, SYM-PKG-N and SYM-PKG-STR-U only here. The
@@ -25239,8 +25244,8 @@ EXPORT CHECKER-OVERLAY:TARGET-REC
    sym CHECKER-FIND-USIG-SYM 0= IF RES-FALSE EXIT THEN
    sym FEP-OFF@ 1 - PE-ENTRY-EFF? 0= ;
 
-\ Whether the record in FEP is a recovery record, whose name stays free though
-\ the overlay holds it.
+\ Whether the record in FEP is a rejected definition's recovery record, whose name
+\ stays free though the overlay holds it.
 : FEP-RECOVERY? ( -- bool )
    FEP@ ER.ACTIVE @ EFF-RECOVERY = ;
 
@@ -26131,10 +26136,10 @@ private
    RTAB-CAP @ 0 ?do i RT-SLOT end RECORD-LINK-CUT loop
    RT-SETTLE ;
 
-\ The record a `generates:` declaration states, every quotation kept: no body
-\ shows what one keeps. 0 when no record holds it, SGBAD saying why.
-: CREATED-RECORD-BUILD ( str -- n )
-   {: ss:str :}
+\ The record of the made words' effect ss; kept marks every quotation kept, for
+\ when no body shows what one keeps. 0 when no record holds it, SGBAD saying why.
+: CREATED-RECORD-BUILD ( str bool -- n )
+   {: ss:str kept:bool :}
    WRITE-WINDOW-CK                       \ before the record symbol and parser move
    CHECKER-REC-SYM @
    {: was:n :}
@@ -26150,7 +26155,7 @@ private
    {: din:n dout:n rin:n rout:n :}
    ss din dout rin rout SGBAD-UNFIT!
    SGBAD @ IF was CHECKER-REC-SYM !  0 EXIT THEN
-   din KEEP-QUOTS  dout KEEP-QUOTS
+   kept IF din KEEP-QUOTS  dout KEEP-QUOTS THEN
    din dout rin rout SGHASR @ E-BUILD-EFFECT
    {: off:n :}
    was CHECKER-REC-SYM !
@@ -27648,7 +27653,7 @@ EXPORT CHECKER-OVERLAY:CARRIES?
    FEP@ RECOVERY-RECORD? {: recovery:bool :}
    \ A failed declaration's record is uncertified outside its own run, and no copy
    \ can carry that.
-   FEP@ ER.ACTIVE @ EFF-RECOVERY = recovery 0= and IF s EXPORT-REJECTED THEN
+   FEP@ ER.ACTIVE @ EFF-RECOVERS? recovery 0= and IF s EXPORT-REJECTED THEN
    NEW
    FEP-OFF@ 1 - E-PTR EXPORT-EFF-INST
    s EXPORT-TAIL$ src carries EXPORT-RECORD
@@ -29091,7 +29096,7 @@ EXPORT CHECKER-TAPE:K-NAME
    ENFORCED? 0= IF CALL-APPLIES EXIT THEN
    sym EFFECT-EXTERNAL-SYM? IF CALL-APPLIES EXIT THEN
    sym PRIM-SYM? IF CALL-PRIMS EXIT THEN
-   FEP@ ER.ACTIVE @ EFF-RECOVERY = IF CALL-REJECTED EXIT THEN
+   FEP@ ER.ACTIVE @ EFF-RECOVERS? IF CALL-REJECTED EXIT THEN
    CALL-APPLIES ;
 
 variable CHECKER-PREFIX-CUT
@@ -34080,7 +34085,7 @@ EXPORT XREF:SEAL-NDICT@
    flags  stops IF CTL-ROOTS ELSE CTL-ROOTS CTL-ACTS or THEN  and INH-ADD
    sym stops TICK-NOTE
    FEP-HIT? IF
-      FEP@ ER.ACTIVE @ EFF-RECOVERY = IF
+      FEP@ ER.ACTIVE @ EFF-RECOVERS? IF
          FEP@ RECOVERY-RECORD? 0= IF -1 CAPREQ ! 0 OK ! -1 FAILSET ! EXIT THEN
          RES-TRUE RECOVERY-USED!
       THEN

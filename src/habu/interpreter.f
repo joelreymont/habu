@@ -41,6 +41,7 @@ require src/habu/xref.f
 require src/compiler/native/dict.f
 require src/compiler/native/publish.f
 require src/compiler/native/shadow.f
+require src/compiler/native/definition.f
 require src/habu/t0.f
 require src/habu/escape.f
 require src/core/top-row.f
@@ -140,6 +141,7 @@ EXPORT CHECK-RUN:VERDICT
 EXPORT CHECK-RUN:MAY-RUN
 EXPORT CHECK-RUN:ITSELF
 EXPORT CHECK-RUN:STOP-UNTOLD
+EXPORT CHECK-RUN:MAKES
 EXPORT CHECK-RUN:STOP-BODY
 EXPORT CHECK-RUN:RUN-STEP
 EXPORT CHECK-RUN:RUN-IMMEDIATE
@@ -722,16 +724,32 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
    STEP-TAKEN @ 0 ?do ['] drop COMP:XT>N execute-floor FLOORED loop
    STEP-LEFT @ 0 ?do [: 0 ;] CELL-LITERAL RUN-LITERAL loop ;
 
-\ Skips the step whose word is the token t, which reads no text after it, so
-\ the input resumes at from, past t.
-: SKIP-STEP ( ^u8 str n n -- ) {: from:^ t:str cause:n why:n :}
-   t cause why STOP-UNTOLD
-   from CURSOR !
+\ Takes the step as not run because of cause, for why.
+: STEP-SKIPPED ( n n -- ) {: cause:n why:n :}
    STAND-IN
    depth STEP-LEFT @ - {: p:n :}
    p 0 p RAN
    p STEP-LEFT @ cause MARK
    cause why LOOSEN ;
+
+\ Skips the step whose word is the token t, which reads no text after it, so
+\ the input resumes at from, past t.
+: SKIP-STEP ( ^u8 str n n -- ) {: from:^ t:str cause:n why:n :}
+   t cause why STOP-UNTOLD
+   from CURSOR !
+   cause why STEP-SKIPPED ;
+
+\ Reads the name after a skipped definer as its run would, and declares it with
+\ the created effect effect; cause is the word the skip is for.
+defer MAKE-NAME ( n n -- )
+
+\ Skips a step that did not begin, as SKIP-STEP does, or a definer and the name
+\ it reads.
+: SKIP-UNRUN ( str n n -- ) {: t:str cause:n why:n :}
+   MAKES {: effect:n :}
+   effect 0= if CURSOR @ t cause why SKIP-STEP exit then
+   cause why STEP-SKIPPED
+   effect cause MAKE-NAME ;
 
 \ Runs q, the step's word, and answers why it counts as not run, MAY-RUN when it
 \ does not: it threw or was rejected in LOOSE. last: no step follows its token;
@@ -747,7 +765,7 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
 : JUDGED ( [ -- ] ^u8 n bool -- ) {: q from:^ had:n own:bool :}
    TOKEN$ {: t:str :}
    had  own STEP-RUNS @ 0<> or  VERDICT {: cause:n why:n :}
-   why MAY-RUN <> if from t cause why SKIP-STEP exit then
+   why MAY-RUN <> if t cause why SKIP-UNRUN exit then
    STEP-SYM @ STEP-FACTS @ {: sym:n facts:n :}
    STEP-TAKEN @ STEP-LEFT @ {: took:n left:n :}
    q own t REST-AFTER FELL {: fell:n :}
@@ -1139,6 +1157,7 @@ EXPORT CHECKER-RESOLVE:PKG-OUTSIDE-REJECT
 EXPORT CHECK:OWN-WORDLIST
 EXPORT CHECK:REJECT-DUPLICATE
 EXPORT CHECK:TAIL-HOLDER
+EXPORT CHECK:CHECKER-CERT-HOLDER
 EXPORT CHECK:ALIAS-HOLDER
 : PKG-DUPLICATE ( str n -- )   over swap REJECT-DUPLICATE ;
 
@@ -1591,6 +1610,17 @@ EXPORT CHECK:CHECKER-DYNAMIC-INFO
 EXPORT CHECK:EFFECT-RULES?
 EXPORT CHECKER-RESOLVE:REJECT-QUALIFIED
 EXPORT CHECK:REJECTED-DECLARED
+EXPORT CHECK:NAMED-START
+EXPORT CHECK:NAMED
+EXPORT CHECK:NAMED-EXIT
+EXPORT CHECK:NAMED-AGAIN
+EXPORT CHECK:NAMED-DOES
+EXPORT CHECK:NAMED-MAKES?
+EXPORT CHECK:NAMED-GIVE
+EXPORT CHECK:SKIPPED-MADE
+EXPORT CHECK-RUN:MAKER-END
+EXPORT NDEFINITION:M-DOES
+EXPORT NDEFINITION:M-VERDICT
 EXPORT CHECKER-PREFIX:BIND?
 EXPORT CHECKER-RESOLVE:KEYWORD-ID
 EXPORT CHECKER-RESOLVE:UNHELD-ID?
@@ -2000,13 +2030,19 @@ private
    \ def-open names no word for a protected wordlist; its record stays unpublished, at ndict@.
    s wid k def-open  ndict@ t DECL+ ;
 
+\ Rejects the name s, spelled and placed at t, when wordlist wid or a twin holds it.
+\ In a check no dictionary record holds a name a skipped definer made.
+: DEF-FREE ( str str n -- ) {: s:str t:str wid:n :}
+   t  s wid TAIL-HOLDER  PKG-DUPLICATE
+   ON? if  t  t CHECKER-CERT-HOLDER  PKG-DUPLICATE  then ;
+
 public
 \ The name s passes the wall, duplicate, room, code room and protected-wordlist
 \ tests, each rejection placed at t. kind: 0 (compiled), DKIND:ADDR, VAL or CAST.
 : DEF-RECORD ( str str n n -- )
    {: s:str t:str wid:n kind:n :}
    s t DEF-WALL
-   t  s wid TAIL-HOLDER  PKG-DUPLICATE
+   s t wid DEF-FREE
    kind DKIND:MASK and {: dk:n :}
    s t wid kind  dk DKIND:ADDR =  dk DKIND:VAL = or  DEF-OPEN-RECORD ;
 private
@@ -2328,6 +2364,120 @@ TRUSTED: DEF-PREFIX-BIND ( -- )
       rollback TOKBODY-CELL CELL! UNDEFINED
    then ;
 
+\ ---- the source of a definition read past --------------------------------------
+\ Skipping reads the source as CAPTURE does, so that no `;` it would take as
+\ data ends the definition, and writes no record: the definition has its own. It
+\ tells the checker which words the source names.
+
+: SKIP-TOKENS ( n -- ) 0 ?do TOKEN drop loop ;
+
+: SKIP-COMMENT? ( -- bool )
+   TOKEN$ COMMENT-END {: c:n :}
+   c 0= if false exit then
+   c SKIP-PAST drop true ;
+
+: SKIP-GROUP ( -- )
+   begin TOKEN while
+      s" :}" TOKEN-IS? if exit then
+      BODY-LOCAL-ONE
+   repeat ;
+
+\ A backslash in an escaped string takes the byte after it, a quote included.
+: SKIP-ESCAPED ( -- )
+   INPUT-END @ {: e:^ :}
+   CURSOR @
+   begin dup e < if dup c@ QUOTE <> else false then while
+      dup c@ [char] \ = if 2 else 1 then +
+   repeat {: q:^ :}
+   q e < if q 1 + else e then CURSOR ! ;
+
+: SKIP-TYPE ( -- )
+   0 begin
+      CURSOR @ {: at:^ :}
+      TOKEN 0= if drop exit then
+      TOKEN$ TYPE-SPAN-END? if drop  at CURSOR !  exit then
+      TOKEN$ CHECKER-TYPE-SPAN-STEP
+   until drop ;
+
+\ The raw tokens the token reads as an immediate, 0 when the checker does not admit
+\ it; -1 when it is none.
+: IMMEDIATE-READS ( n -- n ) {: kw:n :}
+   kw UNHELD-ID? if -1 exit then
+   TOKEN$ FIND-SCOPE MATCH nullable
+      none OF -1 exit ENDOF
+      some OF ENDOF
+   ;MATCH
+   XREF-FLAGS DNAME-IMM and 0= if -1 exit then
+   TOKEN$ NAME-IMM-READS 0 max ;
+
+variable SKIP-DEPTH             \ the blocks open around the token
+TYPED-VARIABLE SKIP-SIG str    \ the signature after `does>`, empty for none
+
+: SKIP-BLOCK ( n -- ) {: kw:n :}
+   kw BLOCK-OPENER-ID? if 1 SKIP-DEPTH +! then
+   kw BLOCK-CLOSER-ID? if -1 SKIP-DEPTH +! then ;
+
+\ Names the token, whose keyword id is kw, to the checker.
+: SKIP-NAME ( n -- ) {: kw:n :}
+   s" exit" TOKEN-IS? if NAMED-EXIT exit then
+   s" recurse" TOKEN-IS? if NAMED-AGAIN exit then
+   kw UNHELD-ID? if exit then
+   TOKEN$  SKIP-DEPTH @ 0=  NAMED ;
+
+\ `[']` and `postpone` name the word whose token they read.
+: SKIP-OPERAND ( -- )
+   s" [char]" TOKEN-IS? {: char:bool :}
+   1 SKIP-TOKENS
+   char if exit then
+   TOKEN$ false NAMED ;
+
+: SKIP-DOES ( -- )
+   0 LOCN-CELL CELL!  0 CAPDEPTH-CELL CELL!  0 SKIP-DEPTH !
+   NAMED-MAKES? if exit then
+   NAMED-DOES
+   DEF-SIG-START {: s:^ open:bool :}
+   open 0= if exit then
+   s DEF-SIG-END {: end:^ closed:bool :}
+   closed 0= if exit then
+   s 1 + end s - 2 - >str SKIP-SIG ! ;
+
+: SKIP-TOKEN ( -- )
+   SKIP-COMMENT? if exit then
+   BODY-LOCAL? if exit then
+   s" {:" TOKEN-IS? if SKIP-GROUP exit then
+   TOKEN$ KEYWORD-ID {: kw:n :}
+   kw BODY-BLOCK-STEP  kw SKIP-BLOCK
+   kw IMMEDIATE-READS {: reads:n :}
+   reads 0 >= if reads SKIP-TOKENS exit then
+   s" does>" TOKEN-IS? if SKIP-DOES exit then
+   PLAIN-OPENER? if QUOTE SKIP-PAST drop exit then
+   ESCAPED-OPENER? if SKIP-ESCAPED exit then
+   TOKEN$ SOURCE-SYNTAX:BODY-PARSING-KEYWORD? if SKIP-OPERAND exit then
+   s" [type]" TOKEN-IS? if SKIP-TYPE exit then
+   kw SKIP-NAME ;
+
+: SKIP-BODY ( -- )
+   begin TOKEN if s" ;" TOKEN-IS? 0= else false then while SKIP-TOKEN repeat ;
+
+\ Reads the definition the token ends again from its name, naming its words to
+\ the checker; the cursor and the token stay.
+: SKIP-AGAIN ( -- )
+   CURSOR @ TKA-CELL ADDR@ TKL-CELL CELL@ {: next:^ end:^ len:n :}
+   NAMED-START  0 SKIP-DEPTH !  s" " SKIP-SIG !
+   0 LOCN-CELL CELL!  0 CAPDEPTH-CELL CELL!
+   DEF-TKA-CELL ADDR@ DEF-TKL-CELL CELL@ + CURSOR !
+   begin TOKEN if TKA-CELL ADDR@ end < else false then while SKIP-TOKEN repeat
+   0 LOCN-CELL CELL!  0 CAPDEPTH-CELL CELL!
+   next CURSOR !  end TKA-CELL ADDR!  len TKL-CELL CELL! ;
+
+\ Gives the definition a check rejected the facts its source tells, before the
+\ capture that names it goes. walked: the checker walked its body.
+: DEF-TOLD ( bool -- ) {: walked:bool :}
+   SKIP-AGAIN
+   DEF-CAPTURED-NAME {: name:str :}
+   name SKIP-SIG @ walked NAMED-GIVE
+   SKIP-SIG @ STR:LEN 0<> if name MAKER-END then ;
+
 \ The latch is checked again here since a body immediate can have cleared it.
 : DEF-COMPILE ( str -- )
    DEF-DISPATCH DEF-COMPILER AS-COMPILE execute ;
@@ -2346,18 +2496,30 @@ variable CLOSED-CP
 : DROPPED? ( -- bool )
    ndict@ invert CLOSED-N @ =  cp@ CLOSED-CP @ =  and ;
 
-\ The end abandons the definition the compiler rejected with E-COMP-RECOVERY,
-\ which only a multi-error run throws, and reads on.
+\ In a check, what a closed definer makes: its source tells whether its part before
+\ `does>` may end there. built: no source holds the definition.
+: DEFINER-END ( bool -- ) {: built:bool :}
+   built  M-DOES @ 0=  or if exit then
+   SKIP-AGAIN  DEF-CAPTURED-NAME MAKER-END ;
+
+\ Abandons the definition the compiler rejected with E-COMP-RECOVERY, which only a
+\ multi-error run throws. One whose check certified it calls a rejected word and has
+\ its own facts; a `TRUSTED:` body's walk records none.
+: DEF-RECOVERED ( bool -- ) {: built:bool :}
+   M-VERDICT @ -1 = if built DEFINER-END  DEF-DROP exit then
+   built 0= if TRUSTED-CELL CELL@ 0= DEF-TOLD then  DEF-DROP ;
+
 : DEF-END ( -- )
    DEF-SOURCE-CLOSE
+   EFFECT-CELL CELL@ 0<> {: built:bool :}
    [: BODY-TEXT:BASE-CELL ADDR@ BODYLEN-CELL CELL@ >str DEF-COMPILE ;]
    catch
    {: rc:n :}
-   rc E-COMP-RECOVERY = if DEF-DROP exit then
+   rc E-COMP-RECOVERY = if built DEF-RECOVERED exit then
    rc 0<> if rc throw then
    DEF-CLOSE
    ndict@ CLOSED-N !  cp@ CLOSED-CP !
-   ON? if CLOSED then ;
+   ON? if CLOSED  built DEFINER-END then ;
 
 \ `;`, the one byte, ends the definition and joins no capture.
 : DEF-SEMI? ( -- bool )
@@ -2417,7 +2579,7 @@ EXPORT TFAM:TFAM-DECL-PARAM-COUNT
 : DEF-TARGET ( str -- str n ) {: s:str :}
    s DEF-QUALIFY-NAME {: tail:str wid:n :}
    tail  s DEF-NAME-PLACE DEF-WALL
-   s  tail wid TAIL-HOLDER  PKG-DUPLICATE
+   tail s wid DEF-FREE
    tail wid ;
 
 \ The checker reads the signature from the effect cell; the SIG item spells
@@ -2749,65 +2911,6 @@ variable QUOT-HEAD   false QUOT-HEAD !
    DEF-PREFIX-BIND ;
 
 \ ---- reading on past a rejected definition -----------------------------------
-\ Skipping reads the source as CAPTURE does, so that no `;` it would take as
-\ data ends the definition, and writes no record: the definition has its own.
-
-: SKIP-TOKENS ( n -- ) 0 ?do TOKEN drop loop ;
-
-: SKIP-COMMENT? ( -- bool )
-   TOKEN$ COMMENT-END {: c:n :}
-   c 0= if false exit then
-   c SKIP-PAST drop true ;
-
-: SKIP-GROUP ( -- )
-   begin TOKEN while
-      s" :}" TOKEN-IS? if exit then
-      BODY-LOCAL-ONE
-   repeat ;
-
-\ A backslash in an escaped string takes the byte after it, a quote included.
-: SKIP-ESCAPED ( -- )
-   INPUT-END @ {: e:^ :}
-   CURSOR @
-   begin dup e < if dup c@ QUOTE <> else false then while
-      dup c@ [char] \ = if 2 else 1 then +
-   repeat {: q:^ :}
-   q e < if q 1 + else e then CURSOR ! ;
-
-: SKIP-TYPE ( -- )
-   0 begin
-      CURSOR @ {: at:^ :}
-      TOKEN 0= if drop exit then
-      TOKEN$ TYPE-SPAN-END? if drop  at CURSOR !  exit then
-      TOKEN$ CHECKER-TYPE-SPAN-STEP
-   until drop ;
-
-\ The raw tokens the token reads as an immediate the checker admits, else 0.
-: IMMEDIATE-READS ( n -- n ) {: kw:n :}
-   kw UNHELD-ID? if 0 exit then
-   TOKEN$ FIND-SCOPE MATCH nullable
-      none OF 0 exit ENDOF
-      some OF ENDOF
-   ;MATCH
-   XREF-FLAGS DNAME-IMM and 0= if 0 exit then
-   TOKEN$ NAME-IMM-READS 0 max ;
-
-: SKIP-TOKEN ( -- )
-   SKIP-COMMENT? if exit then
-   BODY-LOCAL? if exit then
-   s" {:" TOKEN-IS? if SKIP-GROUP exit then
-   TOKEN$ KEYWORD-ID {: kw:n :}
-   kw BODY-BLOCK-STEP
-   kw IMMEDIATE-READS {: reads:n :}
-   reads 0 > if reads SKIP-TOKENS exit then
-   s" does>" TOKEN-IS? if 0 LOCN-CELL CELL!  0 CAPDEPTH-CELL CELL!  exit then
-   PLAIN-OPENER? if QUOTE SKIP-PAST drop exit then
-   ESCAPED-OPENER? if SKIP-ESCAPED exit then
-   TOKEN$ SOURCE-SYNTAX:BODY-PARSING-KEYWORD? if 1 SKIP-TOKENS exit then
-   s" [type]" TOKEN-IS? if SKIP-TYPE then ;
-
-: SKIP-BODY ( -- )
-   begin TOKEN if s" ;" TOKEN-IS? 0= else false then while SKIP-TOKEN repeat ;
 
 \ Whether a record rejected what q reads; any other throw goes on.
 : REJECTED? ( [ -- ] -- bool )
@@ -2820,7 +2923,8 @@ variable QUOT-HEAD   false QUOT-HEAD !
 \ A word with no declared signature is not known after its rejection.
 : DEF-REJECTED ( -- )
    TSIG-U-CELL CELL@ 0= if exit then
-   DEF-CAPTURED-NAME TSIG-A-CELL ADDR@ TSIG-U-CELL CELL@ >str REJECTED-DECLARED ;
+   DEF-CAPTURED-NAME TSIG-A-CELL ADDR@ TSIG-U-CELL CELL@ >str REJECTED-DECLARED
+   false DEF-TOLD ;
 
 \ The token's locals and an immediate's input end are put back before the skip.
 : CAPTURE-CHECKED ( -- )
@@ -2940,6 +3044,14 @@ variable QUOT-HEAD   false QUOT-HEAD !
    kw OPERAND  kw TOKEN$ REJECTION:NOT-A-NAME
    DKIND:ADDR DNAME-ALLOC or cell? if DNAME-CELL or then DEF-START
    DEF-ADDR-TAIL ;
+
+\ The name passes the tests `create` makes of it, and no word is made.
+: MADE-NAME ( n n -- ) {: effect:n cause:n :}
+   s" create" OPERAND  s" create" TOKEN$ REJECTION:NOT-A-NAME
+   DKIND:ADDR DEF-START  DEF-DROP
+   TOKEN$ effect SKIPPED-MADE  cause FROM+ ;
+: MAKE-NAME-INSTALL ( -- ) [: MADE-NAME ;] is MAKE-NAME ;
+MAKE-NAME-INSTALL
 
 \ A compiled defining word reaches `create` through the engine primitive,
 \ which calls this word through CREATEP-CELL. The keyword's hook belongs to the

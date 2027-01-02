@@ -320,10 +320,11 @@ else runs, because running words decides which names exist: `ENUM` and the
 sum-type definers generate definitions by `evaluate`, and `STRUCTURE` reads
 ahead. The check's process exits, so what ran leaves nothing behind. Its verdict
 on the text the load reads is the load's, or a stop, except where that rests on
-the value of a constant a skip left unknown or on a throw or `die` of a word the
-check did not run, or the program writes memory it does not own, which may
-change what the check relies on. A tool runs it with `--json`, which writes each
-rejection as one JSON object on one line.
+the value of a constant a skip left unknown, on a throw or `die` of a word the
+check did not run or on what a name it did not find reads or defines, or the
+program writes memory it does not own, which may change what the check relies
+on. A tool runs it with `--json`, which writes each rejection as one JSON object
+on one line.
 - **What acts.** A primitive acts when it changes a file, a process or a signal,
   or calls foreign code. A `FUNCTION:` word acts unless its declaration says
   `READ-ONLY`, which the checker trusts as it does the signature. A check's
@@ -355,10 +356,23 @@ rejection as one JSON object on one line.
   run. No exit action the program added runs, nor after a rejected definition.
   A constant whose number is unknown is checked as 1, which every integer type
   holds.
+- **A definer that is not run still makes its word.** When the program's own
+  `create … does>` definer reads nothing but the name of the word it makes, and
+  every path through its part before `does>` gets there, the check reads that
+  name and declares it with the effect its `does>` states, a word the check
+  knows and does not run. A name the definer could not take is rejected at the
+  name, and the made word's own name is taken from then on. A `TRUSTED:` definer
+  that was accepted, one a `parses:` names and an export of one stop the check.
+- **A rejected definition has the facts of the words it names**: one that
+  defines, loads or reads source is taken to do so when a step calls it, so the
+  check makes its word or stops there, and one that names no such word is
+  skipped as any other. A name it did not find is taken to read and define
+  nothing, or to be the `create` its `does>` needs when no other word it names
+  reads source.
 - **The check stops, and says why, where what follows is not known**: when a
-  word that does not run may define a name, load a file, move the source root,
-  change which names the source may use, read text of a length only a run can
-  tell or never returns; when a source starts after a word that did not run,
+  word that does not run may define any other name, load a file, move the source
+  root, change which names the source may use, read text of a length only a run
+  can tell or never returns; when a source starts after a word that did not run,
   which may have written it; and when a run entered acting code, unless nothing
   but blanks, comments and `;package` is left after its step and the input there
   ends as the load requires.

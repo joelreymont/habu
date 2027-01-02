@@ -1241,8 +1241,11 @@ named words, with one word that runs them in order.
   code, with `E-CHECK-REJECTED` counting its rejections; at a throw, `die` or fault
   before any word was skipped, with the load's record and status; or with `E-CHECK-STOPPED`, status
   70 when a definition was rejected before it, else 1, where only a run it did
-  not make tells what follows: a word it does not run may define a name, load
-  source, move the source root, change which names the source may use, read text
+  not make tells what follows: a word it does not run may define a name, unless it
+  is the program's `create … does>` definer, which reads only the name it makes and
+  whose word the check declares with the effect after `does>` (a `TRUSTED:` definer
+  that was accepted, one a `parses:` names and an export of one stop the check);
+  it may load source, move the source root, change which names the source may use, read text
   or not return; a source starts after one; the process ends after one; or a run
   entered acting code. Entering it in the program's last step is no stop while
   nothing was rejected, unless an input open there would end with cells on the
