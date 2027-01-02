@@ -4,7 +4,7 @@
 \ after a SIGKILL, and code rewound under a word is
 \ named again for the word laid over it (test/fixtures/memory-profile/rewind.f).
 \ A snapshot gives a word the pages it wrote, even those of a mapping whose
-\ start a cell holds, and a forked child's shared pages their own container
+\ start a cell holds, and a starting child's shared pages their own container
 \ (test/fixtures/memory-profile/shared.f), and the peak snapshot the pages a
 \ word wrote between two events (test/fixtures/memory-profile/peak.f). A
 \ mapping written page by page keeps its pages at the last snapshot when the
@@ -307,12 +307,13 @@ variable BUF
    s" a cell holding a span's start another word mapped does not name it" T-LABEL
    112 AT 10 s" MEMORY-PROFILE-TAKES:LAY-PAGES" HELD-BY 4 PAGE * T= ;
 
-\ Pages a forked child shares at the exit snapshot are the shared container's.
+\ Pages a child being started shares at the exit snapshot are the shared
+\ container's.
 : SHARED ( str -- ) {: dir:str :}
    dir s" shared.prof" s" test/fixtures/memory-profile/shared.f" PROFILED
    s" shared's status" T-LABEL  0 T=
    112 AT s" the shared run's last snapshot sums to its Rss" SUMS
-   s" the pages a forked child shares are named so" T-LABEL
+   s" the pages a child being started shares are named so" T-LABEL
    112 AT 13 s" " HELD-BY 8192 >= TTRUE ;
 
 \ Pages written with no event until the next call are in the peak snapshot.
@@ -411,7 +412,7 @@ HB-TARGET-X86-64? [if]
    s"   HEAP:FILL" SAYS-NOT
    dir s" shared.prof" REPORTS
    s" the shared run's report" T-LABEL  0 T=
-   s" shared with a forked child" SAYS
+   s" shared with a child being started" SAYS
    dir s" kill.prof" REPORTS
    s" the killed run's report" T-LABEL  0 T=
    s" the program was killed" SAYS

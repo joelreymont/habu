@@ -19,7 +19,6 @@
 HB-TARGET-LINUX? HB-TARGET-X86-64? and ?TARGET
 require src/core/exit-status.f
 require src/habu/layout.f
-require src/habu/wl.f
 require src/habu/spawn-abi.f
 require src/habu/stack-abi.f
 require src/habu/task-abi.f
@@ -255,106 +254,10 @@ SPN-ACTION 4 CELL * + 15 + -16 and constant SPN-FRAME
 : FRAME-AT, ( r64 n -- ) RP ASM-SINK ENC-LEA ;
 : MINUS-1, ( r64 -- ) -1 >IMM32 ASM-SINK ENC-MOV-RI32 ;
 
-\ r = the region's base: the code area's start, main's cell.
-: REGION-START, ( r64 -- ) {: r:r64 :}
-   r SHARED-DATA,  r r START-CELL MEM-OFF ASM-SINK ENC-MOV-RM ;
-
 \ clone(SIGCHLD, 0, 0, 0, 0): x86-64's order puts child_tid before tls where
 \ aarch64's puts tls first, and both are 0.
 : CLONE-ARGS, ( -- )
    RDI CLONE-SIGCHLD IMM32,  RSI ZERO-REG,  RDX ZERO-REG,  R10 ZERO-REG,  R8 ZERO-REG, ;
-
-\ r9 = the end of the code in use, as habu1.f CODE-USED, states. Clobbers rax,
-\ rdx, r8 and r10.
-: CODE-USED, ( -- )
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
-   {: scan:label next:label span:label scanned:label written:label :}
-   X64ASM:R10 SHARED-DATA,
-   X64ASM:R9 CP-REG X64CODE:ASM-SINK X64ASM:ENC-MOV-RR
-   X64ASM:R10 X64ASM:R10 NDICT-HW-CELL X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-MOV-RM
-   R8 DBASE@,
-   R10 R10 DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
-   R10 R8 ASM-SINK ENC-ADD-RR                         \ r10 = the slot at the high-water
-   scan X64CODE:LBL,
-   RDX R8 REC-FLAGS MEM-OFF ASM-SINK ENC-MOV-RM
-   RDX RDX ASM-SINK ENC-TEST-RR  C-NE written JCC,
-   R8 R10 ASM-SINK ENC-CMP-RR  C-B next JCC,  scanned JMP,
-   written X64CODE:LBL,
-   RDX R8 REC-WID MEM-OFF ASM-SINK ENC-MOV-RM
-   RDX WL:RETIRED >IMM8 ASM-SINK ENC-CMP-RI8  C-E span JCC,
-   RDX RDX ASM-SINK ENC-TEST-RR  C-S next JCC,
-   span X64CODE:LBL,
-   RAX R8 REC-CODE MEM-OFF ASM-SINK ENC-MOV-RM
-   RDX R8 REC-CODE CELL + MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX RDX ASM-SINK ENC-ADD-RR
-   R9 RAX ASM-SINK ENC-CMP-RR  C-B R9 RAX ASM-SINK ENC-CMOVCC
-   next X64CODE:LBL,
-   R8 DREC >IMM8 ASM-SINK ENC-ADD-RI8  scan JMP,
-   scanned X64CODE:LBL, ;
-
-\ Copy the region's [rsi, r9) into FORK,'s fresh one. Clobbers rcx, rdi and rsi.
-: FORK-COPY, ( -- )
-   RDI RSI ASM-SINK ENC-MOV-RR  RCX REGION-START,  RDI RCX ASM-SINK ENC-SUB-RR
-   RCX 0 FRAME@,  RDI RCX ASM-SINK ENC-ADD-RR
-   RCX R9 ASM-SINK ENC-MOV-RR  RCX RSI ASM-SINK ENC-SUB-RR
-   ASM-SINK ENC-REP-MOVSB ;
-
-\ Branch on a thread whose DATA is main's. Clobbers rax.
-: MAIN-DATA, ( label -- ) {: main:label :}
-   RAX SHARED-DATA,  RAX DATA-REG ASM-SINK ENC-CMP-RR  C-E main JCC, ;
-
-\ r = the region's length: the code area's end less its start, main's cells.
-\ Clobbers r11.
-: REGION-BYTES, ( r64 -- ) {: r:r64 :}
-   R11 SHARED-DATA,  r R11 END-CELL MEM-OFF ASM-SINK ENC-MOV-RM
-   r R11 START-CELL MEM-OFF ASM-SINK ENC-SUB-RM ;
-
-\ The parent fills a fresh shared region before clone and unmaps it after, and
-\ the child of a task adds the code above its CP, as habu1.f FORK states; the
-\ child moves its RW view to the alias and its RX view over its own.
-: FORK, ( -- )
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
-   {: unmap:label failed:label parent:label dead:label :}
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: plain:label done:label out:label :}
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: main:label copy:label whole:label :}
-   RSP 16 >IMM8 ASM-SINK ENC-SUB-RI8            \ [0] the RW view, [8] the RX view
-   RAX REGION-ALIAS:DELTA-CELL CELL@,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E plain JCC,
-   RDI ZERO-REG,  RSI REGION-BYTES,  MAP-ANON-SHARED failed X64BOOT:REGION-PAIR,
-   RDI 0 FRAME!,  R8 8 FRAME!,
-   main MAIN-DATA,  R9 CP-REG ASM-SINK ENC-MOV-RR  copy JMP,
-   main X64CODE:LBL,  CODE-USED,
-   copy X64CODE:LBL,  RSI REGION-START,  FORK-COPY,
-   CLONE-ARGS,  NR-FORK SYS,  C-B unmap JCC,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-NE parent JCC,
-   whole MAIN-DATA,  CODE-USED,  RSI CP-REG ASM-SINK ENC-MOV-RR  FORK-COPY,
-   whole X64CODE:LBL,
-   RDI 0 FRAME@,  RSI REGION-BYTES,  RDX RSI ASM-SINK ENC-MOV-RR  R10 MREMAP-MOVE-FIXED IMM32,
-   R8 REGION-START,  R8 WRITE-ALIAS,
-   NR-MREMAP SYS,  C-B dead JCC,
-   RDI 8 FRAME@,  R8 REGION-START,
-   NR-MREMAP SYS,  C-B dead JCC,
-   RAX ZERO-REG,  done JMP,
-   dead X64CODE:LBL,
-   S\" hb: fork: cannot map the child's own region\n" EXIT-STATUS:SYSTEM STDERR-EXIT,
-   unmap X64CODE:LBL,
-   RAX MINUS-1,
-   parent X64CODE:LBL,
-   R10 RAX ASM-SINK ENC-MOV-RR
-   RDI 0 FRAME@,  RSI REGION-BYTES,  NR-MUNMAP SYS,
-   RDI 8 FRAME@,  NR-MUNMAP SYS,
-   RAX R10 ASM-SINK ENC-MOV-RR  done JMP,
-   plain X64CODE:LBL,
-   CLONE-ARGS,  NR-FORK SYS,  C-AE done JCC,
-   failed X64CODE:LBL,
-   RAX MINUS-1,
-   done X64CODE:LBL,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-NE out JCC,
-   RDX SHARED-DATA,
-   RAX RDX EXIT-OWNER-CELL MEM-OFF ASM-SINK ENC-MOV-MR
-   out X64CODE:LBL,
-   RSP 16 >IMM8 ASM-SINK ENC-ADD-RI8
-   RAX PUSH, ;
 
 : CLOSE-SLOT, ( n -- ) {: off:n :}  RDI off FRAME32@,  NR-CLOSE SYS, ;
 
@@ -919,7 +822,6 @@ public
    s" proc-watch-open" [: BPROCWATCHOPEN ;] PRIM
    s" kill-errno" [: BKILLERRNO ;] PRIM
    s" execve" [: BEXECVE ;] PRIM
-   s" fork" [: FORK, ;] FPRIM
    s" wait-status" [: WAIT-STATUS-ROW ;] FPRIM
    s" spawn-io" [: SPAWN-IO-ROW ;] FPRIM
    s" spawn-argv-io" [: SPAWN-ARGV-IO-ROW ;] FPRIM

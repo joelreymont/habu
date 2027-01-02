@@ -2761,41 +2761,7 @@ $58 constant CBT-LR                     \ C's x30
 ;package
 
 package LIBC-OS
-EXPORT CODE:START-CELL
-EXPORT CODE:END-CELL
-
 : SLOT, ( str -- )   16 XREG-RBASE RBASE-CELL LDR,  SLOT-AT, ;
-
-\ Copy [x1, x2) of the region to the same offsets x12 bytes away, a cell at a
-\ time; x1 and x2 are 8-byte aligned. Clobbers x1, x3, x4.
-: ALIAS-COPY, ( -- )
-   LBL LBL {: top:label done:label :}
-   top LBL,  1 2 CMP,  C-CS done BCOND,
-      3 1 0 LDR,  4 1 12 ADD,  3 4 0 STR,
-      1 1 8 ADDI,  top B,
-   done LBL, ;
-
-\ The text's eight bytes from off as one little-endian cell, zero past its end.
-: TEXT-CELL ( str n -- n )
-   {: s:str off:n :}
-   0
-   8 0 ?do
-      8 lshift
-      off 7 + i -  dup s STR:LEN < if
-         s STR:DATA swap + c@ or
-      else drop then
-   loop ;
-
-\ Clobbers x0-x2, x9 and the system call's registers.
-: ERR-TEXT, ( str -- )
-   {: s:str :}
-   s STR:LEN 15 + -16 and {: frame:n :}
-   A64ICODE:SP A64ICODE:SP frame A64ICODE:SUBI,
-   frame 8 / 0 ?do
-      9 s i 8 * TEXT-CELL A64ICODE:LIT64,  9 A64ICODE:SP i 8 * A64ICODE:STR,
-   loop
-   0 2 A64ICODE:MOVZ,  1 A64ICODE:SP 0 A64ICODE:ADDI,  2 s STR:LEN A64ICODE:MOVZ,  SYSCALL:NR-WRITE SYSCALL:SYS,
-   A64ICODE:SP A64ICODE:SP frame A64ICODE:ADDI, ;
 
 16 constant DONTDUMP         \ MADV_DONTDUMP, include/uapi/asm-generic/mman-common.h
 
@@ -2820,25 +2786,21 @@ public
 
 \ macOS: map the region's RW alias over [x0, x0+x11) with mach_vm_remap
 \ (copy FALSE) and leave x0 = alias - x0. x16 = __text base and x11 = the
-\ region's length on entry, set by the caller; x11 survives. fixed
-\ maps the alias at exactly x1, replacing what is mapped there, else anywhere.
-\ A forked child inherits the alias as a private copy, like the RX view: libc's
-\ fork handlers allocate in the child before fork() returns, so the alias range
-\ must stay mapped until the child replaces it. Clobbers x0-x10 and x12-x17;
-\ jumps to fail with SP restored if the remap fails. Frame: [0] &cur [8] &max
-\ [16] inheritance (the call's stack arguments), [24] task port, [32] alias,
-\ [40] cur [44] max, [48] RX base, [56] __text base, [64] length.
-: REGION-REMAP ( bool label -- ) {: fixed:bool fail:label :}
+\ region's length on entry, set by the caller; x11 survives. Clobbers x0-x10
+\ and x12-x17; jumps to fail with SP restored if the remap fails. Frame: [0]
+\ &cur [8] &max [16] inheritance (the call's stack arguments), [24] task port,
+\ [32] alias, [40] cur [44] max, [48] RX base, [56] __text base, [64] length.
+: REGION-REMAP ( label -- ) {: fail:label :}
    LBL LBL {: bad:label ok:label :}
    SP SP 80 SUBI,
    0 SP 48 STR,  16 SP 56 STR,  11 SP 64 STR,
    9 SP 40 ADDI,  9 SP 0 STR,  9 SP 44 ADDI,  9 SP 8 STR,
    9 1 MOVZ,  9 SP 16 STR,                          \ VM_INHERIT_COPY
-   fixed if 1 SP 32 STR, else 9 0 MOVZ,  9 SP 32 STR, then
+   9 0 MOVZ,  9 SP 32 STR,
    s" mach_task_self_" SLOT-AT,  0 16 0 LDRW,  0 SP 24 STR,
    16 SP 56 LDR,  s" mach_vm_remap" SLOT-AT,
    0 SP 24 LDR,  1 SP 32 ADDI,  2 SP 64 LDR,  3 0 MOVZ,
-   fixed if 4 $4000 MOVZ, else 4 1 MOVZ, then       \ VM_FLAGS_FIXED | _OVERWRITE, or _ANYWHERE
+   4 1 MOVZ,                                        \ VM_FLAGS_ANYWHERE
    5 0 0 ADDI,  6 SP 48 LDR,  7 0 MOVZ,             \ copy FALSE
    16 FOREIGN-BLR,
    0 0 $FFFFFFFF ANDI,  0 bad CBNZ,                 \ kern_return_t
@@ -2910,135 +2872,6 @@ public
    2 G-POP  1 G-POP  0 G-POP
    HB-TARGET-MACOS? IF s" strerror_r" ELSE s" __xpg_strerror_r" THEN SLOT,
    16 FOREIGN-BLR,  0 0 32 LSLI,  0 0 32 ASRI,  0 G-PUSH ;
-
-private
-\ x9 = the end of the code in use, every region byte a Habu word can reach: the
-\ larger of CP and the end of every record's span, by layout.f DREC's scan: a
-\ task's CP is that of its start, and main may have published code since; after
-\ a rollback a retired record's code sits above CP. An abandoned definition's
-\ span is code main wrote, or empty. Clobbers x2, x10, x11, x13-x15.
-: CODE-USED, ( -- )
-   LBL LBL LBL LBL LBL {: scan:label written:label span:label next:label scanned:label :}
-   9 CP 0 ADDI,
-   2 DATA-VA LIT64,  2 2 NDICT-HW-CELL LDR,
-   10 DREC MOVZ,  2 2 10 MUL,  2 DBASE 2 ADD,        \ x2 = the slot at the high-water
-   11 DBASE 0 ADDI,
-   scan LBL,
-      13 11 16 LDR,  13 written CBNZ,
-      11 2 CMP,  C-CC next BCOND,  scanned B,
-   written LBL,
-      13 11 40 LDR,  14 WL:RETIRED invert MOVN,  13 14 CMP,  C-EQ span BCOND,
-      13 0 CMPI,  C-LT next BCOND,                      \ a package record, live or retired
-   span LBL,
-      13 11 0 LDR,  14 11 8 LDR,
-      15 13 14 ADD,  15 9 CMP,  C-LS next BCOND,  9 15 0 ADDI,
-   next LBL,
-      11 11 DREC ADDI,  scan B,
-   scanned LBL, ;
-
-\ Copy the region's [x1, x9), widened to cells, into FORK's fresh one and keep
-\ the end in its frame. Clobbers x1-x4, x9, x10, x12.
-: FORK-COPY, ( -- )
-   1 1 3 LSRI,  1 1 3 LSLI,
-   9 9 7 ADDI,  9 9 3 LSRI,  9 9 3 LSLI,  9 SP 16 STR,  2 9 0 ADDI,
-   10 DATA-VA LIT64,  10 10 START-CELL LDR,
-   12 SP 8 LDR,  12 12 10 SUB,        \ x12 = the RW view - the region's base
-   ALIAS-COPY, ;
-
-\ Branch on a thread whose DATA is main's.
-: MAIN-DATA, ( label -- ) {: main:label :}
-   10 DATA-VA LIT64,  XREG-RBASE 10 CMP,  C-EQ main BCOND, ;
-public
-
-\ A child owns its region before any Habu code runs, and starts with no exit
-\ owner, so its own exit runs the actions.
-\ Main's fork copies the code in use before the clone, as main may write over it
-\ after. Beside a task main publishes code, and patches it with `does>`, up to
-\ the clone that freezes the child's DATA. So a task's fork copies the code
-\ below its CP, and the child copies the rest, to the end its own DATA gives,
-\ from the region it still shares: a word main published keeps its code, even
-\ one a failed text drops.
-: FORK ( -- )                         \ ( -- pid|-1 )
-   HB-TARGET-LINUX? IF
-      LBL LBL LBL LBL LBL {: unmap:label failed:label parent:label done:label dead:label :}
-      LBL LBL LBL LBL LBL {: plain:label out:label main:label copy:label whole:label :}
-      SP SP 32 SUBI,                    \ [0] the copy's RX view, [8] its RW view, [16] code end,
-                                        \ [24] the region's length
-      \ Delta 0 = no alias (a stripped image): the startup maps one anywhere but the region.
-      9 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  9 plain CBZ,
-      \ The region's length: the code area's end less its start, main's cells
-      \ read at DATA-VA.
-      11 DATA-VA LIT64,  12 11 START-CELL LDR,  11 11 END-CELL LDR,  11 11 12 SUB,  11 SP 24 STR,
-      \ Both views are the parent's live pages, so the child's region is a fresh
-      \ shared copy, filled before the clone and unmapped by the parent after it.
-      0 0 MOVZ,  3 MAP-ANON-SHARED LIT64,  failed REGION-PAIR
-      9 SP 0 STR,  10 SP 8 STR,
-      main MAIN-DATA,  9 CP 0 ADDI,  copy B,
-      main LBL,  CODE-USED,
-      copy LBL,  1 DATA-VA LIT64,  1 1 START-CELL LDR,  FORK-COPY,
-      0 17 MOVZ,  1 0 MOVZ,  2 0 MOVZ,  3 0 MOVZ,  4 0 MOVZ,
-      NR-FORK SYS,
-      C-CS unmap BCOND,  0 parent CBNZ,
-      whole MAIN-DATA,  CODE-USED,  1 CP 0 ADDI,  FORK-COPY,
-      whole LBL,
-      \ The child moves the copy's RW view to the region's base + delta, so no
-      \ delta cell changes, and its RX view over the inherited one.
-      12 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  9 DATA-VA LIT64,  9 9 START-CELL LDR,
-      0 SP 8 LDR,  1 SP 24 LDR,  2 SP 24 LDR,  3 MREMAP-MOVE-FIXED MOVZ,
-      4 9 12 ADD,  NR-MREMAP SYS,  C-CS dead BCOND,
-      0 SP 0 LDR,  1 SP 24 LDR,  2 SP 24 LDR,  3 MREMAP-MOVE-FIXED MOVZ,
-      4 9 0 ADDI,  NR-MREMAP SYS,  C-CS dead BCOND,
-      11 SP 16 LDR,  LFLUSHTO LABEL@ BL,
-      0 0 MOVZ,  done B,
-      dead LBL,
-         S\" hb: fork: cannot map the child's own region\n" ERR-TEXT,
-         0 EXIT-STATUS:SYSTEM MOVZ,  OS-EXIT,
-      parent LBL,                       \ the copy is unmapped whatever munmap answers
-         9 0 0 ADDI,  0 SP 0 LDR,  1 SP 24 LDR,  NR-MUNMAP SYS,
-         0 SP 8 LDR,  1 SP 24 LDR,  NR-MUNMAP SYS,  0 9 0 ADDI,  done B,
-      plain LBL,
-         0 17 MOVZ,  1 0 MOVZ,  2 0 MOVZ,  3 0 MOVZ,  4 0 MOVZ,
-         NR-FORK SYS,  C-CC done BCOND,  failed B,
-      unmap LBL,
-         0 SP 0 LDR,  1 SP 24 LDR,  NR-MUNMAP SYS,
-         0 SP 8 LDR,  1 SP 24 LDR,  NR-MUNMAP SYS,
-      failed LBL,  0 0 MOVN,
-      done LBL,
-      0 out CBNZ,  9 DATA-VA LIT64,  0 9 EXIT-OWNER-CELL STR,
-      out LBL,
-      SP SP 32 ADDI,  0 G-PUSH
-      exit
-   THEN
-   \ Darwin's libc fork reinitializes libSystem's child state (Mach reply
-   \ ports): after a raw fork syscall the child's Mach VM queries fail.
-   HB-TARGET-MACOS? IF
-      LBL LBL LBL {: done:label dead:label out:label :}
-      s" fork" SLOT,  16 FOREIGN-BLR,
-      0 0 32 LSLI,  0 0 32 ASRI,        \ signed pid_t -> Habu cell
-      0 done CBNZ,
-      \ The child: its RX view and alias are private copies, so it replaces the
-      \ alias, at the parent's address, by an alias of its RX copy
-      \ and makes it RW. The delta is the parent's, so every region's inherited
-      \ delta cell stays true and none is rewritten.
-      1 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  1 done CBZ,   \ delta 0: no alias to re-establish (a stripped image)
-      \ x11 = the region's length: the code area's end less its start, main's
-      \ cells read at DATA-VA; REGION-REMAP keeps it for the mprotect.
-      11 DATA-VA LIT64,  0 11 START-CELL LDR,  11 11 END-CELL LDR,  11 11 0 SUB,
-      1 1 0 ADD,  16 XREG-RBASE RBASE-CELL LDR,  true dead REGION-REMAP
-      1 DATA-VA LIT64,  1 1 START-CELL LDR,  0 0 1 ADD,  1 11 0 ADDI,  2 3 MOVZ,  NR-MPROTECT SYS,
-      C-CS dead BCOND,
-      0 0 MOVZ,  done B,
-      dead LBL,
-         S\" hb: fork: cannot map the child's region alias\n" ERR-TEXT,
-         0 EXIT-STATUS:SYSTEM MOVZ,  OS-EXIT,
-      done LBL,
-      0 out CBNZ,  9 DATA-VA LIT64,  0 9 EXIT-OWNER-CELL STR,
-      out LBL,
-      0 G-PUSH
-      exit
-   THEN
-   ENGINE-EMIT:TARGET-UNKNOWN ;
-
 ;package
 
 package ENGINE-EMIT
@@ -4027,7 +3860,7 @@ package ENGINE-EMIT
    B A 32 STR, ;
 
 \ Lays the constants in a 256-byte frame on sp by immediates, two to a cell, not
-\ in the code: the AOT linker decodes a copied body's every word (ERR-TEXT,).
+\ in the code: the AOT linker decodes a copied body's every word.
 : SHA256-K, ( -- )
    SP SP 256 SUBI,
    32 0 DO
@@ -4470,7 +4303,6 @@ package ENGINE-EMIT
    s" spawn-argv-env-io" ['] BSPAWNARGVENVIO FPRIM-L
    s" spawn-argv-env-cwd-io" ['] BSPAWNARGVENVCWDIO FPRIM-L
    s" spawn-fds" ['] BSPAWNFDS FPRIM-L
-   s" fork" ['] LIBC-OS:FORK FPRIM
    s" wait-status" ['] BWAITSTATUS FPRIM-L ;
 ;package
 
@@ -4885,8 +4717,8 @@ package ENGINE-EMIT
 \ the end in x11 instead, for code that stands above CP. Clobbers x10..x13.
 \ macOS steps by 64 bytes: XNU leaves SCTLR_EL1.UCT clear, so a user-mode
 \ CTR_EL0 read traps.
-\ LFLUSHTO is registered as the sealed (FLUSHTO) engine helper: the fork
-\ primitive's Linux child branches to it directly.
+\ LFLUSHTO is registered as the sealed (FLUSHTO) engine helper: the
+\ code-flush primitive branches to it directly.
 : EMIT-FLUSH ( -- )
    LBL {: end:label :}
    s" (FLUSH)" LFLUSH LABEL@ LABEL>N LFLUSHTO LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER

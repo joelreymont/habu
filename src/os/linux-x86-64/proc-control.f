@@ -1,6 +1,6 @@
 \ proc-control.f -- Linux/x86-64 exact process-control primitive emitters.
 \
-\ Two child-process control syscalls the supervisor uses after fork:
+\ Two process-control system calls:
 \   kill-errno  ( pid sig -- rc )         send a signal, report failure as -errno
 \   execve      ( pathz argv envp -- rc ) replace the image; only returns on failure
 \ Both report success as 0 and failure as the NEGATED errno, so the supervisor

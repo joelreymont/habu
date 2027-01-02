@@ -11,13 +11,13 @@
 \* On Linux the spawn is clone(CLONE_VM | CLONE_VFORK | SIGCHLD) with no
 \* CLONE_FILES (LINUX-CLONE-VFORK src/habu/habu1.f:585, the clone's
 \* LINUX-CLONE-VFORK src/habu/habu1.f:636; on x86-64
-\* CLONE-VFORK src/os/linux-x86-64/rows.f:493), so C starts with a copy of
+\* CLONE-VFORK src/os/linux-x86-64/rows.f:396), so C starts with a copy of
 \* P's descriptor table, the write end included. C then calls setpgid into
 \* R's group (NR-SETPGID src/habu/habu1.f:702; on x86-64
-\* NR-SETPGID src/os/linux-x86-64/rows.f:591) and, just before its exec,
+\* NR-SETPGID src/os/linux-x86-64/rows.f:494) and, just before its exec,
 \* closes every descriptor it does not place, the write end among them
 \* (NR-CLOSE-RANGE src/habu/habu1.f:732; on x86-64
-\* NR-CLOSE-RANGE src/os/linux-x86-64/rows.f:621). On macOS posix_spawn
+\* NR-CLOSE-RANGE src/os/linux-x86-64/rows.f:524). On macOS posix_spawn
 \* with POSIX_SPAWN_SETPGROUP and POSIX_SPAWN_CLOEXEC_DEFAULT
 \* (POSIX-SPAWN-SETPGROUP src/habu/habu1.f:1401) makes C in R's group,
 \* exec'd, holding no write end: one step.
