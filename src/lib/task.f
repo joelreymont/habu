@@ -1269,7 +1269,7 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    0 reg GENIO-ABI:ACTIVE-CELL + !
    rbase reg RBASE-CELL + !
    data-base reg REGION-ALIAS:DELTA-CELL TASK-COPY-CELL
-   \ x86-64 code reads DBASE from the thread's DATA.
+   \ x86-64 code and arm64's guard records read DBASE from the thread's DATA.
    data-base reg DBASE-CELL TASK-COPY-CELL
    tcb TCB.STACK @ reg STACK-ABI:BASE-CELL TASK-PTR!
    tcb TCB.STACK-U @ reg STACK-ABI:CAP-CELL + !
@@ -1443,7 +1443,7 @@ SCRATCH-VARIABLE FORKED-BY
    \ The dictionary the task runs on is taken here, as it goes live, not at
    \ PREPARE: main may still compile between a public PREPARE and this start,
    \ or after a failed create, and the task's NDICT and CP registers, loaded
-   \ from these, bound what LIBC-OS:FORK copies on the task.
+   \ from these, bound the names it finds and the xts it enters without a fence.
    dbase@ tcb TCB.DBASE !
    ndict@ tcb TCB.NDICT !
    LIVE-CP tcb TCB.CP !

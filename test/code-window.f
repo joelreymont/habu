@@ -55,12 +55,24 @@ package CODE-WINDOW-TEST
    out S\" 17\n" T$=
    err STR:LEN 0 T= ;
 
+\ The word that forks is defined after its task started, past the CP and the
+\ record count the task holds. The child's own exit status is the evidence: one
+\ whose region lacks that word ends before it reaches CHILD.
+: TEST-LATE-FORK ( -- )
+   s" a child forked by a word newer than its task runs on in that word" T-LABEL
+   S\" require src/lib/task.f\nrequire src/lib/error.f\nrequire src/lib/process-fork.f\n65536 TASK:TASK WORKER\nTASK:SEMAPHORE GO\nTYPED-VARIABLE WORD [ -- ]\n0 GO TASK:SEMAPHORE-INIT\n: WORK ( -- ) GO TASK:WAIT-SEM WORD @ execute 0 TASK:RETURN ;\n' WORK WORKER TASK:ACTIVATE\n: CHILD ( -- ) s\" \" 7 die ;\n: LATE ( -- ) PROC-FORK:CHECKED dup PID>N 0= if drop ['] CHILD ERROR:CHILD-TOP then PID>N wait-status 256 / . ;\n' LATE WORD !\nGO TASK:SIGNAL-SEM\n: JOINED ( -- ) WORKER TASK:JOIN MATCH result ok OF . ENDOF err OF . ENDOF ;MATCH ;\nJOINED\n"
+   dup CAPTURE {: out:str err:str oc :}
+   out err oc 0 T-ENDING-EXITED=
+   out S\" 7\n0\n" T$=
+   err STR:LEN 0 T= ;
+
 public
 
 : RUN ( -- )
    T-RESET
    TEST-RX-VIEW
    TEST-FORK-REGION
+   TEST-LATE-FORK
    T-REPORT
    s" code-window: ok" type cr ;
 

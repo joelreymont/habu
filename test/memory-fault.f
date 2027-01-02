@@ -156,6 +156,25 @@ private
    SB$ label GE-EXPECT-OUT
    s" PASS: a fault in the cleanup leaves the body's fault text" type cr ;
 
+\ A failed text drops a word whose xt stays; the word faults, and a definition a
+\ cleanup makes takes its record before the text is read: the address stands.
+: DROPPED-TEXT ( -- )
+   s" a fault in a dropped word" {: label:str :}
+   TEXT-SRC-RESET
+   s" TYPED-VARIABLE KEPT [ -- ]" GE-SRC-LINE
+   s" : FAILS ( -- )" GE-SRC-LINE
+   S\"    s\" : GONE ( -- ) NULL-PTR BYTE-VIEW 8 + c@ . ; ' GONE KEPT ! 5 throw\"" GE-SRC-LINE
+   s"    evaluate-closed ;" GE-SRC-LINE
+   S\" : CLEANUP ( -- ) s\" : TAKES ( -- ) 7 . ;\" evaluate-closed ;" GE-SRC-LINE
+   s" : RUN ( -- )" GE-SRC-LINE
+   s"    ['] FAILS catch ." GE-SRC-LINE
+   s"    [: [: KEPT @ execute ;] [: CLEANUP ;] finally ;] catch" GE-SRC-LINE
+   s"    REASON:TEXT$ type cr ;" GE-SRC-LINE
+   s" RUN" GE-SRC-LINE
+   label GE-HB-RUN-STDIN
+   S\" 5\na read or write faulted, address 0x0000000000000008, at 0x" label GE-EXPECT-OUT-HAS
+   s" PASS: a fault in a dropped word never names the word that took its record" type cr ;
+
 \ Two tasks released together fault in their own words at their own addresses
 \ while main faults in a third: each catch answers its own task's text, every
 \ round.
@@ -194,24 +213,30 @@ private
    S\" 50\n50\n50\n" label GE-EXPECT-OUT
    s" PASS: tasks faulting at once each read their own text" type cr ;
 
-\ The joiner of a task a fault ended reads the fault's text in err.
+\ The joiner of a task a fault ended reads the fault's text in err. The word
+\ that faults is defined after the task started, past the record count it holds.
 : JOIN-TEXT ( -- )
    s" a faulting task's joiner" {: label:str :}
    TEXT-SRC-RESET
    s" require src/lib/adt/result.f" GE-SRC-LINE
    s" require src/lib/task.f" GE-SRC-LINE
+   s" TASK:SEMAPHORE GO" GE-SRC-LINE
+   s" TYPED-VARIABLE WORD [ -- ]" GE-SRC-LINE
    s" TASK:MIN-STACK TASK:TASK T" GE-SRC-LINE
+   s" : WORK ( -- ) GO TASK:WAIT-SEM WORD @ execute ;" GE-SRC-LINE
+   s" 0 GO TASK:SEMAPHORE-INIT  ' WORK T TASK:ACTIVATE" GE-SRC-LINE
+   s" : LATE ( -- ) NULL-PTR BYTE-VIEW 8 + c@ . ;" GE-SRC-LINE
+   s" ' LATE WORD !  GO TASK:SIGNAL-SEM" GE-SRC-LINE
    s" : RUN ( -- )" GE-SRC-LINE
-   s"    ['] W T TASK:ACTIVATE" GE-SRC-LINE
    s"    T TASK:JOIN MATCH result" GE-SRC-LINE
    S\"      ok OF .\" ok \" . ENDOF" GE-SRC-LINE
    s"      err OF dup . REASON:TEXT$ type ENDOF" GE-SRC-LINE
    s"    ;MATCH cr ;" GE-SRC-LINE
    s" RUN" GE-SRC-LINE
    label GE-HB-RUN-STDIN
-   SB-RESET  S\" 110\n" SB-APPEND  s" 0000000000000008" s" W" READ-AT+
+   SB-RESET  S\" 110\n" SB-APPEND  s" 0000000000000008" s" LATE" READ-AT+
    SB$ label GE-EXPECT-OUT
-   s" PASS: a faulting task's joiner reads its text" type cr ;
+   s" PASS: a faulting task's joiner reads its text, of a word newer than the task" type cr ;
 
 \ A fault never read leaves a later stated 110 its own text, and a later fault
 \ its own.
@@ -522,6 +547,7 @@ UNCAUGHT
 CAUGHT
 CAUGHT-TEXT
 CLEANUP-TEXT
+DROPPED-TEXT
 TASKS-TEXT
 JOIN-TEXT
 STATED-AFTER

@@ -55,13 +55,12 @@ variable TEXT0                       \ the stream's byte 0, which OPEN, binds
 : TEXT-BASE, ( r64 -- ) {: r:r64 :}
    r TEXT0 @ >LABEL X64CODE:LEA-REL, ;
 
-\ A stripped program maps no region: DBASE = r15 = both code bounds = the text
-\ content's end, read from DATA after DATA-INIT,; r14 = 0; r12 = 0, no alias.
+\ A stripped program maps no region: r15 = both code bounds = the text content's
+\ end, read from DATA after DATA-INIT,; r14 = 0; r12 = 0, no alias.
 : NO-CODE-REGION, ( -- )
    ENGINE-GPR:X64-CP >R64 {: cp:r64 :}
    cp RBASE-REG RBASE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    cp RBASE-REG TEXT-SIZE-CELL MEM-OFF ASM-SINK ENC-ADD-RM
-   cp DBASE-CELL CELL!
    cp START-CELL CELL!
    cp END-CELL CELL!
    ENGINE-GPR:X64-NDICT >R64 ZERO-REG,

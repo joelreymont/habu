@@ -69,7 +69,6 @@ using A64ICODE
 using FAULT-RECORD
 
 package CRASH
-EXPORT BOOT:DICT-RECORDS
 EXPORT CODE:START-CELL
 EXPORT CODE:END-CELL
 : CRH-BYTE+ ( ^u8 n -- ^u8 ) + ;
@@ -326,20 +325,24 @@ private
    plain LBL,  13 PUT-BYTE,  next B,
    done LBL,  RET, ;
 
-\ LFAULT-OWNER ( x3 = an address, x4 = the dictionary's base or 0, x6 = its
-\ record count -- x7 = the name of the word whose code holds the address, 0
-\ for none, x6 = its length, x10 = its record while x7 is nonzero ): a scan of
-\ the records, as many as the dictionary's range holds.
+\ LFAULT-OWNER ( x3 = an address, x4 = the dictionary's base or 0 -- x7 = the
+\ name of the word whose code holds the address, 0 for none, x6 = its length,
+\ x10 = its record while x7 is nonzero ): layout.f DREC's scan of the records,
+\ which a live one answers before a retired one whose code it reuses.
 \ Package records hold wordlist ids where a word's span is. Leaf; clobbers x10..x12.
 : EMIT-FAULT-OWNER ( -- )
-   LBL LBL LBL LBL LBL {: scan:label code:label next:label hit:label done:label :}
+   LBL LBL LBL LBL LBL LBL
+   {: scan:label written:label code:label next:label hit:label done:label :}
    LFAULT-OWNER LABEL@ LBL,
    7 0 MOVZ,
    4 done CBZ,
-   10 DICT-RECORDS LIT64,  6 10 CMP,  6 6 10 C-CC CSEL,
+   6 DATA-VA NDICT-HW-CELL + LIT64,  6 6 0 LDR,
+   10 DREC MOVZ,  6 6 10 MUL,  6 4 6 ADD,       \ x6 = the slot at the high-water
    10 4 0 ADDI,
    scan LBL,
-      6 done CBZ,
+      11 10 16 LDR,  11 written CBNZ,
+      10 6 CMP,  C-CC next BCOND,  done B,
+   written LBL,
       11 10 DICT-WORDLIST-SLOT 8 * LDR,
       11 0 CMPI,  C-GE code BCOND,
       12 WL:RETIRED LIT64,  11 12 CMP,  C-NE next BCOND,
@@ -348,7 +351,7 @@ private
       12 10 8 LDR,                              \ the code's byte count
       11 11 12 ADD,  3 11 CMP,  C-CC hit BCOND,
    next LBL,
-      10 10 DREC ADDI,  6 6 1 SUBI,  scan B,
+      10 10 DREC ADDI,  scan B,
    hit LBL,
       12 10 16 LDR,  6 12 DNAME-LEN-MASK ANDI,
       7 10 24 ADDI,
@@ -396,7 +399,7 @@ public
    17 DATA-VA REJECTION-JSON-CELL + LIT64,  17 17 0 LDR,
    PIECE, ;
 
-\ Note `in`: the word whose code holds the address in x3, read from the x6
+\ Note `in`: the word whose code holds the address in x3, read from the
 \ records at x4; x4 = 0 when the site cannot trust the dictionary. With no
 \ such word, note `at` and the address.
 : FAULT-IN, ( FAULT-RECORD:record -- FAULT-RECORD:record )
@@ -630,15 +633,13 @@ variable CRS-BOUNDS
    10 10 STACK-ABI:RECORD-LR LDR,  3 10 4 SUBI,
    own LBL, ;
 
-\ x3 = the interrupted pc, x4 = the dictionary's base, whose records the
-\ saved x27 counts in x6: FAULT-IN,'s registers, once Habu code faulted.
+\ x3 = the interrupted pc, x4 = the dictionary's base: FAULT-IN,'s registers,
+\ once Habu code faulted.
 : C-CRASH-OWNER>R3 ( -- )
    C-CRASH-PC>R9  3 9 0 ADDI,
-   C-CRASH-DICT>R10  4 10 0 ADDI,
-   HB-TARGET-LINUX? IF 6 21 LINUX-MCTX-X0-OFF NDICT 8 * + LDR, exit THEN
-   6 21 SS-OFF NDICT 8 * + LDR, ;
+   C-CRASH-DICT>R10  4 10 0 ADDI, ;
 
-\ The record of a stack's overflow, x3, x4 and x6 as FAULT-IN, reads them.
+\ The record of a stack's overflow, x3 and x4 as FAULT-IN, reads them.
 \ Never returns.
 : C-CRASH-GUARD-RECORD ( str -- ) {: msg:str :}
    s" E-STACK-BOUNDS" msg FAULT-OPEN,  FAULT-IN,

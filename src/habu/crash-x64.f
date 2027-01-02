@@ -25,7 +25,6 @@ HB-TARGET-WINDOWS? [if]
 require src/os/fixed-layout.f
 
 package X64CRASH
-EXPORT BOOT:DICT-RECORDS
 using X64ASM
 using X64CODE
 using FAULT-RECORD
@@ -134,20 +133,28 @@ variable DEC-CELL
    plain LBL,  RAX PUT-BYTE,  next JMP,
    done LBL,  X64RT:RECORD-CLOSE,  RET, ;
 
-\ OWNER ( rdi = an address, rsi = the dictionary's base or 0, rdx = its record
-\ count -- rsi = the name of the word whose code holds the address, 0 for none,
-\ rdx = its length, rcx = its record while rsi is nonzero ): a scan of the
-\ records, as many as the dictionary's range holds. Package rows hold wordlist
-\ ids where a word's span is. Clobbers rax, r11 and, with no word, rcx; rdi survives.
+\ OWNER ( rdi = an address, rsi = the dictionary's base or 0 -- rsi = the name of
+\ the word whose code holds the address, 0 for none, rdx = its length, rcx = its
+\ record while rsi is nonzero ): layout.f DREC's scan of the records, which a live
+\ one answers before a retired one whose code it reuses. On Windows the slot
+\ that ends it may lie on an uncommitted page: the read raises a fault of its
+\ own, also inside the crash handler, and boot.f's vectored handler, which takes
+\ a fault in DATA before any row reads the thread, commits the page and resumes
+\ the scan. Package rows hold wordlist ids where a word's span is. Clobbers rax,
+\ r11 and, with no word, rcx and rdx; rdi survives.
 : EMIT-FAULT-OWNER ( -- )
    LBL LBL LBL LBL LBL {: scan:label code:label next:label hit:label none:label :}
-   LBL {: inline:label :}
+   LBL LBL {: inline:label written:label :}
    OWNER-LBL LBL,
    RSI TEST,  C-E none JCC,
-   RAX DICT-RECORDS IMM32,  RDX RAX ASM-SINK ENC-CMP-RR  C-A RDX RAX ASM-SINK ENC-CMOVCC
+   RDX FIXED-LAYOUT:DATA-VA NDICT-HW-CELL + IMM64,  RDX RDX MEM-AT LOAD,
+   RDX RDX DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
+   RDX RSI ASM-SINK ENC-ADD-RR                  \ rdx = the slot at the high-water
    RCX RSI MOV,
    scan LBL,
-      RDX TEST,  C-E none JCC,
+      RAX RCX 16 MEM-OFF LOAD,  RAX TEST,  C-NE written JCC,
+      RCX RDX ASM-SINK ENC-CMP-RR  C-B next JCC,  none JMP,
+   written LBL,
       RAX RCX DICT-WORDLIST-SLOT CELL * MEM-OFF LOAD,
       RAX TEST,  C-NS code JCC,
       RAX WL:RETIRED CMP8,  C-NE next JCC,
@@ -156,7 +163,7 @@ variable DEC-CELL
       R11 RCX CELL MEM-OFF LOAD,                \ the code's byte count
       RAX R11 ASM-SINK ENC-ADD-RR  RDI RAX ASM-SINK ENC-CMP-RR  C-B hit JCC,
    next LBL,
-      RCX DREC ADD8,  RDX ASM-SINK ENC-DEC  scan JMP,
+      RCX DREC ADD8,  scan JMP,
    hit LBL,
       RAX RCX 16 MEM-OFF LOAD,
       RSI RCX 24 MEM-OFF ASM-SINK ENC-LEA
@@ -279,7 +286,7 @@ public
 : FAULT-PUT, ( FAULT-RECORD:record -- FAULT-RECORD:record )
    RDI JSON-REG MOV,  PUT-LBL CALL, ;
 
-\ Note `in`: the word whose code holds the address in rdi, read from the rdx
+\ Note `in`: the word whose code holds the address in rdi, read from the
 \ records at rsi; rsi = 0 when the site cannot trust the dictionary. With no
 \ such word, note `at` and the address. Leaves rcx = that word's record, 0 for
 \ none, from the same scan.

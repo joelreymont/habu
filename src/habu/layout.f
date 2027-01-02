@@ -80,7 +80,12 @@ $2000000 constant REGION-OFF
 \ region lying within it of __text.
 $8000000 constant BL-REACH
 
-\ A dictionary record's bytes.
+\ A dictionary record's bytes. Every record writer stores a nonzero [16], the
+\ name's length and flags, and the records grow up through zero pages, so a
+\ slot whose [16] is zero was never written or was zeroed by replay-close. A
+\ thread's NDICT bounds only the records it knew at its start: a scan for every
+\ record's code goes on while its slot lies below main's NDICT-HW-CELL, which
+\ every zeroed slot does, or is written, and ends at the first that is neither.
 48 constant DREC
 \ A name past DNAME-INL bytes or a `;does` clause's (DOES-REC) is out of line:
 \ [24] holds its address and [16] DNAME-EXT, which readers test, not the length.
@@ -849,9 +854,8 @@ $2D20 constant FAULT-AT-CELL
 $2D28 constant FAULT-OWNER-CELL
 \ DBASE-CELL: the first dictionary record's address, every engine thread's
 \ DBASE. An engine's boot stores it in the main DATA and src/lib/task.f copies
-\ it to a task's region. An arm64 stripped program, which has no records, leaves
-\ it at its mapping's zero; an x86-64 one, which keeps DBASE nowhere else,
-\ stores its text content's end there.
+\ it to a task's region. A stripped program, which has no records, leaves it at
+\ its mapping's zero.
 $2D90 constant DBASE-CELL
 \ REJECTION-JSON-CELL: true when rejections print as JSON. Every thread
 \ reads the main DATA's cell; a task region's stays false.
@@ -1413,11 +1417,12 @@ private
 72 constant PROF-REC-BYTES
 \ The records the range holds, about 2^29: Maki's STEP import alone makes over
 \ 65,536. The slot past the last is a `does>` clause's, written one past its
-\ definer's before either is published.
-DICT-BYTES PROF-STATE-BYTES - CELL - DREC -  DREC CELL + PROF-REC-BYTES + /  constant DICT-RECORDS
+\ definer's before either is published; the slot past that is never written and
+\ ends a scan of a full range.
+DICT-BYTES PROF-STATE-BYTES - CELL - DREC 2 * -  DREC CELL + PROF-REC-BYTES + /  constant DICT-RECORDS
 \ The offsets of the records and of their occurrence numbers in a DATA of n bytes.
 : DICT-AT ( n -- n ) DICT-BYTES - ;
-: OCC-AT ( n -- n ) DICT-AT  DICT-RECORDS 1+ DREC * + ;
+: OCC-AT ( n -- n ) DICT-AT  DICT-RECORDS 2 + DREC * + ;
 \ The offsets from DATA-VA where the user's data starts and DP stops: a build lays the target's data between them.
 \ A Wasm memory ends where an i32 address wraps, and DP stops short of that; the
 \ distance is free, but each module states it, so a change changes every module.

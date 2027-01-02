@@ -1462,7 +1462,7 @@ private
    {: c:str p:str r:str h:str :}
    3 30 0 A64ICODE:ADDI,
    c  p r FAULT-RECORD:GUARD-MSG$  CRASH:FAULT-OPEN,
-   4 DBASE 0 A64ICODE:ADDI,  6 NDICT 0 A64ICODE:ADDI,  CRASH:FAULT-IN,
+   4 XREG-RBASE DBASE-CELL A64ICODE:LDR,  CRASH:FAULT-IN,
    h EXIT-STATUS:TASK-COMPILE CRASH:FAULT-STOP, ;
 
 public
@@ -2287,7 +2287,7 @@ private
    busy LBL,
    3 SP STACK-ABI:RECORD-LR LDR,           \ the lr, saved by the primitive's frame
    s" E-CALLBACK" FAULT-RECORD:CB-CONTEXT-BUSY$ FAULT-OPEN,
-   4 DBASE 0 ADDI,  6 NDICT 0 ADDI,  FAULT-IN,
+   4 XREG-RBASE DBASE-CELL LDR,  FAULT-IN,
    FAULT-RECORD:CB-CONTEXT-BUSY-HELP$ EXIT-STATUS:CALLBACK FAULT-STOP,
    go LBL, ;
 
@@ -2911,7 +2911,7 @@ public
    HB-TARGET-LINUX? IF
       LBL LBL LBL LBL LBL {: unmap:label failed:label parent:label done:label dead:label :}
       LBL LBL LBL LBL {: scan:label next:label scanned:label plain:label :}
-      LBL LBL {: span:label out:label :}
+      LBL LBL LBL {: written:label span:label out:label :}
       SP SP 32 SUBI,                    \ [0] the copy's RX view, [8] its RW view, [16] code end,
                                         \ [24] the region's length
       \ Delta 0 = no alias (a stripped image): the startup maps one anywhere but the region.
@@ -2924,25 +2924,25 @@ public
       0 0 MOVZ,  3 MAP-ANON-SHARED LIT64,  failed REGION-PAIR
       9 SP 0 STR,  10 SP 8 STR,
       \ The used extent, every region byte a Habu word in the child can reach:
-      \ the code up to the larger of CP and the end of every record's span
-      \ below the high-water (after a rollback a retired record's code sits above
-      \ CP). CP and NDICT are this thread's registers; a task's are the snapshot
-      \ ACTIVATE took as it went live, and main may have published records and
-      \ code past that snapshot since. The high-water is main's
-      \ cell, read at DATA-VA: a task region does not hold it.
+      \ the code up to the larger of CP and the end of every record's span, by
+      \ layout.f DREC's scan: a task's CP is that of its start, and main may have
+      \ published code since; after a rollback a retired record's code sits above
+      \ CP. An abandoned definition's span is code main wrote, or empty.
       9 CP 0 ADDI,
-      2 DATA-VA LIT64,  2 2 NDICT-HW-CELL LDR,  2 NDICT CMP,  2 2 NDICT C-HI CSEL,
-      10 0 MOVZ,
+      2 DATA-VA LIT64,  2 2 NDICT-HW-CELL LDR,
+      10 DREC MOVZ,  2 2 10 MUL,  2 DBASE 2 ADD,        \ x2 = the slot at the high-water
+      11 DBASE 0 ADDI,
       scan LBL,
-         10 2 CMP,  C-CS scanned BCOND,
-         11 DREC MOVZ,  11 10 11 MUL,  11 DBASE 11 ADD,
+         13 11 16 LDR,  13 written CBNZ,
+         11 2 CMP,  C-CC next BCOND,  scanned B,
+      written LBL,
          13 11 40 LDR,  14 WL:RETIRED invert MOVN,  13 14 CMP,  C-EQ span BCOND,
          13 0 CMPI,  C-LT next BCOND,                      \ a package record, live or retired
       span LBL,
          13 11 0 LDR,  14 11 8 LDR,
          15 13 14 ADD,  15 9 CMP,  C-LS next BCOND,  9 15 0 ADDI,
       next LBL,
-         10 10 1 ADDI,  scan B,
+         11 11 DREC ADDI,  scan B,
       scanned LBL,
       9 9 7 ADDI,  9 9 3 LSRI,  9 9 3 LSLI,  9 SP 16 STR,
       1 DATA-VA LIT64,  1 1 START-CELL LDR,  2 9 0 ADDI,

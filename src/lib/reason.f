@@ -198,15 +198,20 @@ HB-TARGET-WASM? 0= [if]
       >U8 t VEC:PUSH c!
    loop ;
 
+\ Whether the record at the address, 0 for none, still holds code address n: a
+\ definition made since the fault may have taken the record of a dropped word.
+: HOLDS-CODE? ( n n -- bool ) {: owner:n at:n :}
+   owner 0= if false exit then
+   owner XREF-ADDR>REC {: rec:^ :}
+   at rec XREF-START - dup 0 >= swap rec XREF-CODE-BYTES < and ;
+
 \ The kind's text, then the address and the word or code address the FAULT-
 \ cells hold, as the vector's bytes.
 : FAULT-PUT ( str ^VEC:vector<u8> -- ) {: kind:str t:^ :}
-   FAULT-OWNER-CELL FAULT-CELL @ {: owner:n :}
+   FAULT-OWNER-CELL FAULT-CELL @  FAULT-AT-CELL FAULT-CELL @ {: owner:n at:n :}
    t 0 VEC:RESIZE  kind t VEC:APPEND
    s" , address " t VEC:APPEND  FAULT-ADDRESS-CELL FAULT-CELL @ t HEX-PUT
-   owner 0= if
-      s" , at " t VEC:APPEND  FAULT-AT-CELL FAULT-CELL @ t HEX-PUT exit
-   then
+   owner at HOLDS-CODE? 0= if  s" , at " t VEC:APPEND  at t HEX-PUT exit  then
    s" , in " t VEC:APPEND  owner XREF-ADDR>REC XREF-NAME$ t VEC:APPEND ;
 
 \ When code n's carried text is the kind a delivered memory fault or stack
