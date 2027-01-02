@@ -154,11 +154,19 @@ TASK-ABI:TCB-BYTES constant TASK-TCB-BYTES
 \ thread's AREA-CELL holds: REJECTION's block ends it, FS's path block lies
 \ under that, Windows OS-FILE's block under that, then the cell keeping the
 \ end code's text, TASK-END-TEXT-K bytes below the end, then each variable.
-\ TASK-USER-NEXT is the distance below the end of the lowest one.
+\ TASK-USER-NEXT is the distance below the end of the lowest byte claimed.
+\ Variables of LITTLE bytes or less fill pages of their own, the first the rest
+\ of that cell's page; LITTLE-NEXT is the newest one's distance. Among large
+\ ones, a task that writes a few would keep a page resident for each.
 REJECTION:BLOCK-BYTES FS-PATH-ABI:BYTES + OS-FILE-ABI:BYTES +
 CELL 1 - + CELL negate and CELL + constant TASK-END-TEXT-K
+64 constant LITTLE
+4096 constant LITTLE-PAGE
+: PAGE-UP ( n -- n ) LITTLE-PAGE 1 - + LITTLE-PAGE negate and ;
+variable LITTLE-NEXT
+TASK-END-TEXT-K LITTLE-NEXT !
 variable TASK-USER-NEXT
-TASK-END-TEXT-K TASK-USER-NEXT !
+TASK-END-TEXT-K PAGE-UP TASK-USER-NEXT !
 
 \ The link lowers an image's dictionary ceiling under main's area by the cell
 \ NEXT-CELL names, a store declared a DATA pointer so a build records it.
@@ -1802,7 +1810,7 @@ private
 : AREA-END ( -- n )
    data-base USER-BAND:AREA-CELL + @ ;
 
-\ The bytes a claim may still take: from here to the lowest variable.
+\ The bytes a claim may still take: from here to the lowest byte claimed.
 : USER-ROOM ( -- n )
    AREA-END TASK-USER-NEXT @ -  here FFI:>CELL - ;
 
@@ -1813,27 +1821,38 @@ private
 
 EXPORT CHECK:BUILDING?
 
-\ A claim of n bytes takes the cells under the lowest variable and answers the
-\ new one's distance below the area's end. Only main claims, and only while no
-\ task is live: a live task's area cannot grow. A task's own region holds 1 in
-\ TASKS-LIVE-CELL, so its claim throws. The dictionary's ceiling drops to the
-\ claim, so neither reaches the other, and Windows commits its pages. A build's
-\ claim lies in hb's own area, at the target's distance, and commits nothing:
-\ the image's start-up commits its area, and a cross build cannot run the
-\ target's commit; on a Windows host, build-time code that hands KERNEL32 a
-\ variable deeper than hb's own area gets ERROR_NOACCESS.
-: USER-NEXT ( n -- n ) {: size:n :}
-   data-base TASKS-LIVE-CELL + atomic@ 0<> if E-TASK-USER throw then
-   size USER-ROOM > if E-TASK-USER throw then
-   TASK-USER-NEXT @ {: old:n :}
-   old size + CELL 1 - + CELL negate and {: k:n :}
+\ Claims the bytes from TASK-USER-NEXT down to k below the area's end. DP's
+\ ceiling drops to them, so neither reaches the other, and Windows commits their
+\ pages. A build's claim lies in hb's own area, at the target's distance, and
+\ commits nothing: the image's start-up commits its area, and a cross build
+\ cannot run the target's commit; on a Windows host, build-time code that hands
+\ KERNEL32 a variable deeper than hb's own area gets ERROR_NOACCESS.
+: USER-LOWER ( n -- ) {: k:n :}
    AREA-END k - {: at:n :}
    at here FFI:>CELL < if E-TASK-USER throw then
    at CEILING-LOWER
    BUILDING? 0= if
-      at TASK-N>PTR BYTE-VIEW k old - >str OS-TASK:COMMIT
-   then
-   k ;
+      at TASK-N>PTR BYTE-VIEW k TASK-USER-NEXT @ - >str OS-TASK:COMMIT
+   then ;
+
+\ A distance for a little variable: below the last in its page, else in a page
+\ claimed below TASK-USER-NEXT.
+: LITTLE-CLAIM ( n -- n ) {: size:n :}
+   LITTLE-NEXT @ {: old:n :}
+   old size + old PAGE-UP <= if old size + exit then
+   TASK-USER-NEXT @ PAGE-UP {: top:n :}
+   top LITTLE-PAGE +  dup USER-LOWER  TASK-USER-NEXT !
+   top size + ;
+
+\ A claim of n bytes answers the new variable's distance below the area's end.
+\ Only main claims, and only while no task is live: a live task's area cannot
+\ grow. A task's own region holds 1 in TASKS-LIVE-CELL, so its claim throws.
+: USER-NEXT ( n -- n ) {: bytes:n :}
+   data-base TASKS-LIVE-CELL + atomic@ 0<> if E-TASK-USER throw then
+   bytes USER-ROOM > if E-TASK-USER throw then
+   bytes CELL 1 - + CELL negate and {: size:n :}
+   size LITTLE <= if size LITTLE-CLAIM exit then
+   TASK-USER-NEXT @ size + dup USER-LOWER ;
 
 EXPORT PROVIDED-XT:STORAGE-LINE
 EXPORT PROVIDED-XT:CHILD-RUN
@@ -1849,7 +1868,7 @@ EXPORT PROVIDED-XT:CHILD-RUN
    then
    count bytes * USER-NEXT {: k:n :}
    ns shape k ts CHILD-RUN drop
-   k TASK-USER-NEXT ! ;
+   k  k TASK-USER-NEXT @ <= if LITTLE-NEXT else TASK-USER-NEXT then ! ;
 
 public
 

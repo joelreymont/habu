@@ -398,9 +398,9 @@ distances the build's claims give them below hb's AREA-CELL (src/lib/task.f
 USER-NEXT); none of it reaches the image. A variable whose distance in the
 build differs from hb's is one of hb's other variables: one a tree inserts,
 removes, resizes or reorders before a claim of a file hb carries, a block whose
-size the tree changes, and, in a program build, which claims the engine
-library's variables in another order than hb's build (tools/hb-build-core.f
-APP-BODY against ENGINE-BODY), any variable. A warm build does not replay a
+size or offsets the tree changes, and, in a program build, which claims the
+engine library's variables in another order than hb's build
+(tools/hb-build-core.f APP-BODY against ENGINE-BODY), any variable. A warm build does not replay a
 value a file's top level stores in a task variable, so build-time code keeps no
 task-variable state past the file that stored it.
 
