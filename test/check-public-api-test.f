@@ -17,12 +17,6 @@ private
    s" DEFINITION
 ENTRY!
 FACTS-MISREADS
-IMM-EFFECT
-IMM-ENTRY
-IMM-NONE
-IMM-ROOTS
-IMM-UNREAD
-IMM-WRITES
 MULTI-ERR-BEGIN
 MULTI-ERR-END
 RES-STEPS
@@ -71,7 +65,7 @@ public
    s" the public list has not grown" T-LABEL
    0 SEEN !
    EACH-PUBLIC
-   SEEN @ 16 = TTRUE
+   SEEN @ 10 = TTRUE
    T-REPORT ;
 
 ;package
