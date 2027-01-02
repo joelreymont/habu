@@ -806,10 +806,11 @@ public
    10 v offsets OBJ+ S\" << /Type /OCG /Name (hidden) >>\nendobj\n" v +$
    v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 11 0 ?do v offsets i ROW+ loop
    S\" trailer\n<< /Size 11 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
-: ANNOTATED ( str str ^ARENA:arena -- ^VEC:vector<u8> )
-   {: annots:str annotation:str a:^ :}
+: ANNOTATED-PAIR ( str str str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: annots:str annotation:str second:str a:^ :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
-   a ARENA:ALLOCATOR 8 [type] n VEC:NEW-N {: offsets:^ :}
+   second STR:LEN 0= if 8 else 9 then {: count:n :}
+   a ARENA:ALLOCATOR count [type] n VEC:NEW-N {: offsets:^ :}
    S\" %PDF-1.4\n" v +$ v offsets CATALOG+ v offsets 1 PAGES+
    3 v offsets OBJ+ S\" << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents 4 0 R /Annots 5 0 R >>\nendobj\n" v +$
    s" 0 0 20 20 re f" 4 0 v offsets a CONTENT+
@@ -817,8 +818,10 @@ public
    6 v offsets OBJ+ annotation v +$ S\" \nendobj\n" v +$
    7 v offsets OBJ+ s" << /Type /XObject /Subtype /Form /BBox [0 0 200 200] /Length " v +$
    s" 1 0 0 rg 0 0 200 200 re f" STR:LEN v NUMBER+ S\"  >>\nstream\n1 0 0 rg 0 0 200 200 re f\nendstream\nendobj\n" v +$
-   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ 8 0 ?do v offsets i ROW+ loop
-   S\" trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+   second STR:LEN 0<> if 8 v offsets OBJ+ second v +$ S\" \nendobj\n" v +$ then
+   v VEC:COUNT {: cross:n :} S\" xref\n" v +$ count 0 ?do v offsets i ROW+ loop
+   S\" trailer\n<< /Size " v +$ count v NUMBER+ S\"  /Root 1 0 R >>\nstartxref\n" v +$ cross v NUMBER+ S\" \n%%EOF\n" v +$ v ;
+: ANNOTATED ( str str ^ARENA:arena -- ^VEC:vector<u8> ) {: annots:str annotation:str a:^ :} annots annotation s" " a ANNOTATED-PAIR ;
 \ The two authored appearance streams have unequal paint; normal state
 \ selection and fitting are independent of /V and the page's graphics.
 \ A second widget shares the document policy and paints a disjoint square.

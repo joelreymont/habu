@@ -1040,6 +1040,14 @@ STRUCTURE annotation OPAQUE DERIVE addr
    selected STR:LEN 0= if state s" /Off" PDF:NAME= if s" " exit then PDF:E-STREAM-FORM throw then
    ix selected c PDF:RESOLVE c PDF:VALUE drop
    c PDF:TOKEN drop s" stream" STR:= 0= if PDF:E-STREAM-FORM throw then selected ;
+: CLOSED-POPUP? ( ^PDF:index str ^annotation ^CURSOR:cursor -- bool )
+   {: ix:^ raw:str p:^ c:^ :}
+   ix p ANNOTATION-APPEARANCE @ c ANNOTATION-VALUE STR:LEN 0<> if false exit then
+   ix ix raw s" /Open" c PDF:MEMBER c ANNOTATION-VALUE
+   dup STR:LEN 0= swap s" false" STR:= or 0= if false exit then
+   ix raw s" /Parent" c PDF:MEMBER {: parent:str :}
+   parent STR:LEN 0= if false exit then
+   ix ix parent s" /Open" c PDF:MEMBER c ANNOTATION-VALUE dup STR:LEN 0= swap s" false" STR:= or ;
 : STATIC-APPEARANCE? ( str -- bool )
    {: subtype:str :}
    subtype s" /Link" PDF:NAME= subtype s" /FreeText" PDF:NAME= or
@@ -1061,6 +1069,7 @@ STRUCTURE annotation OPAQUE DERIVE addr
    \ Invisible alone is not sufficient; ToggleNoView can depend on interaction.
    flags 256 and 0<> if PDF:E-STREAM-FORM throw then
    ix p ANNOTATION-OPTIONAL @ c ANNOTATION-VALUE STR:LEN 0<> if PDF:E-STREAM-FORM throw then
+   subtype s" /Popup" PDF:NAME= if ix raw p c CLOSED-POPUP? 0= if PDF:E-STREAM-FORM throw then exit then
    subtype s" /Widget" PDF:NAME= if
       \ Invisible signatures have a point rectangle and no display stream.
       rect BOX-UNMAKE {: x0:r y0:r x1:r y1:r :}
