@@ -11,8 +11,35 @@ require src/lib/string-option.f
 require src/lib/fs.f
 require src/core/bytes.f
 
+HB-TARGET-LINUX? [if] require src/lib/ffi-abi.f [then]
+
 package OVERLAY
 private
+
+\ A server starts an overlaid check and may be killed while the program it
+\ checks loops, so on Linux the kernel kills the check as the thread that
+\ started it ends.
+\ macOS has no such call, and on Windows the job a child runs in
+\ (src/lib/os-process/windows.f JOB-FOR) has no kill at its last handle's close,
+\ so there the check runs on.
+HB-TARGET-LINUX? [if]
+1 constant PR-SET-PDEATHSIG             \ linux/prctl.h
+9 constant SIGKILL
+
+PROCESS-SYMBOLS
+FUNCTION: PROCESS-CONTROL prctl ( n n n n n -- i32 ) 1 VARIADIC ;FUNCTION
+FUNCTION: PARENT getppid ( -- i32 ) ;FUNCTION
+
+\ A parent gone before the call sends no signal: getppid then names another.
+: ENDS-WITH-PARENT ( -- )
+   PARENT {: was:n :}
+   PR-SET-PDEATHSIG SIGKILL 0 0 0 PROCESS-CONTROL 0<>  PARENT was <>  or if
+      s" " EXIT-STATUS:FAILURE die
+   then ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: ENDS-WITH-PARENT ( -- ) ;
+[then]
 
 $10000 constant READ-SIZE               \ bytes asked of one read: a Linux pipe's default capacity
 10 constant LF
@@ -128,8 +155,10 @@ variable FRAME-N
    loop
    false ;
 
-\ Reads the frames, which every load from here on sees.
+\ Ties the check to its starter and reads the frames, which every load from
+\ here on sees.
 : TAKE ( -- )
+   ENDS-WITH-PARENT
    READ-IN
    begin POS @ IN-U @ < while FRAME+ repeat
    ['] CANON ['] READ SOURCE-INPUT:USE ;

@@ -5,7 +5,7 @@
 \ process's argv and stdin. `--check` before any of these loads the same program
 \ without running what acts outside the process (src/habu/check-run.f),
 \ `--json` beside it writes each rejection, file, load, definition and use as
-\ one JSON object on one line (src/habu/check-facts.f), `--overlay` beside it
+\ one JSON object on one line of standard output (src/habu/check-facts.f), `--overlay` beside it
 \ reads files' texts from stdin (src/habu/overlay.f), and `--root NAME=DIR`
 \ names a root the program reads (SOURCE-ROOT:NAMED).
 
@@ -47,6 +47,7 @@ EXPORT CHECK-RUN:REJECTED-END
 EXPORT CHECK-FACTS:WITH-USES
 EXPORT CHECK-FACTS:OPERAND+
 EXPORT OVERLAY:TAKE
+EXPORT REJECTION:LINES-TO
 
 $2D constant DASH
 $23 constant HASH
@@ -101,7 +102,7 @@ ENUM route load plain ;ENUM
 \ The usage help lists the routes ROUTE knows.
 : USAGE-HELP ( -- )
    REJECTION:HELP
-   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process, and --json among the flags before the program writes each of its rejections, and each file, load, definition and use the check reads, as one JSON object on one line, and --overlay there reads from stdin the texts that stand in for files', each a line `PU U`, then PU bytes of the file's path and U bytes of its text; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED; on Linux, hb --memory-profile FILE before any of these records the program's memory by caller into FILE; hb --version reports the engine version and source revision; hb --sources prints the digest of the source files the engine was built from, then each one's SHA-256 and path under its tree"
+   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process, and --json among the flags before the program writes each of its rejections, and each file, load, definition and use the check reads, as one JSON object on one line of standard output, and --overlay there reads from stdin the texts that stand in for files', each a line `PU U`, then PU bytes of the file's path and U bytes of its text; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED; on Linux, hb --memory-profile FILE before any of these records the program's memory by caller into FILE; hb --version reports the engine version and source revision; hb --sources prints the digest of the source files the engine was built from, then each one's SHA-256 and path under its tree"
    REJECTION:EMIT-STR ;
 
 : USAGE ( str -- ) {: flag:str :}
@@ -370,9 +371,10 @@ TYPED-VARIABLE PROFILE-Z nullable<u8>   \ the FILE after `--memory-profile`
    z ARGV-BASE ROOT-N @ ptr-field !
    1 ROOT-N +!  2 FLAG-AT +! ;
 
-\ Takes the `--json` at FLAG-AT; what is rejected from here on is JSON.
+\ Takes the `--json` at FLAG-AT; what is rejected from here on is JSON on
+\ standard output.
 : TAKE-JSON ( -- )
-   true REJECTION:JSON!  1 JSON-N +!  1 FLAG-AT +! ;
+   true REJECTION:JSON!  1 LINES-TO  1 JSON-N +!  1 FLAG-AT +! ;
 
 \ Takes the flag FLAG? found at FLAG-AT.
 : TAKE-FLAG ( -- )
@@ -386,7 +388,7 @@ TYPED-VARIABLE PROFILE-Z nullable<u8>   \ the FILE after `--memory-profile`
 \ Without `--check`, flag, met n times, is an unknown flag.
 : NEEDS-CHECK ( n str -- ) {: n:n flag:str :}
    n 0=  CHECK-N @ 0<>  or if exit then
-   false REJECTION:JSON!  flag USAGE ;
+   false REJECTION:JSON!  -1 LINES-TO  flag USAGE ;
 
 \ Takes the leading `--check`, `--json`, `--overlay`, `--memory-profile FILE`
 \ and `--root NAME=DIR` flags, in any order, off the vector, so every reader of it
@@ -411,7 +413,7 @@ TYPED-VARIABLE PROFILE-Z nullable<u8>   \ the FILE after `--memory-profile`
    CHECK-N @ 0 > ;
 
 \ Standard input and output become the null device; a check's records go to
-\ standard error.
+\ standard error, or under `--json` to the copy of standard output START made.
 : TO-NULL ( -- )
    OS-FILE:NULL-PATH STR:DATA FS:O-RDWR 0 OS-FILE:OPEN {: n:n :}
    n 0 < if E-PROC-OUTPUT throw then
@@ -420,8 +422,8 @@ TYPED-VARIABLE PROFILE-Z nullable<u8>   \ the FILE after `--memory-profile`
 
 \ Loads the program q runs as a check.
 : CHECKED ( [ -- ] -- ) {: q :}
-   TO-NULL
    START
+   TO-NULL
    [: q WITH-USES ;] catch {: rc:n :}
    FINISH 0= if rc 0<> if rc throw then exit then
    rc 0 <  rc 255 >  or if rc ERROR:UNCAUGHT then

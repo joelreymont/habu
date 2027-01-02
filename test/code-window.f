@@ -17,9 +17,10 @@ require src/lib/time.f
 
 package CODE-WINDOW-TEST
 
-\ The uncaught fault's record up to its address.
+\ The uncaught fault's record up to its place, and its address after it.
 : FAULT-RECORD$ ( -- str )
-   S\" error[E-MEMORY-FAULT]: a read or write faulted\n  = address: 0x" ;
+   S\" error[E-MEMORY-FAULT]: a read or write faulted\n --> " ;
+: FAULT-ADDRESS$ ( -- str ) S\" this faulted\n  = address: 0x" ;
 
 : CAPTURE ( str -- str str PROCESS:ending ) {: src:str :}
    src TIME:FOREVER SUBJECT:RUN ;
@@ -33,7 +34,7 @@ package CODE-WINDOW-TEST
    src CAPTURE {: out:str err:str oc :}
    src out err oc 110
    T-ENDING-EXITED=
-   err FAULT-RECORD$ STR:STARTS-WITH? TTRUE ;
+   err FAULT-RECORD$ STR:STARTS-WITH?  err FAULT-ADDRESS$ STR:CONTAINS?  and TTRUE ;
 
 : ACCEPTS ( str -- )  0 EXPECT ;
 

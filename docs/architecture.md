@@ -330,8 +330,11 @@ on the text the load reads is the load's, or a stop, except where that rests on
 the value of a constant a skip left unknown, on a throw or `die` of a word the
 check did not run or on what a name it did not find reads or defines, or the
 program writes memory it does not own, which may change what the check relies
-on. A tool runs it with `--json`, which writes each rejection as one JSON object
-on one line.
+on. A program that ends itself before its text ends, with `die` or `bye`, ends the
+check there as it ends the load, and the warning `W-CHECK-ENDED` says so. A tool
+runs the check with `--json`, which writes each rejection and fact as one JSON
+object on one line of standard output. It judges the text by those lines, not by
+the status, which is the program's own when the program ends itself.
 - **What acts.** A primitive acts when it changes a file, a process or a signal,
   or calls foreign code. A `FUNCTION:` word acts unless its declaration says
   `READ-ONLY`, which the checker trusts as it does the signature. A check's

@@ -849,6 +849,10 @@ $2D18 constant FAULT-ADDRESS-CELL
 $2D20 constant FAULT-AT-CELL
 \ FAULT-OWNER-CELL: the dictionary record of the word owning that code, 0 for none.
 $2D28 constant FAULT-OWNER-CELL
+\ READER-CATCH-CELL: the catch frame a text's reader runs the text in (src/lib/reason.f READER-RUN), 0 for none. A
+\ fault no catch inside it takes is the reader's to record, at the token it runs: the crash handler writes no
+\ record and zeroes the cell.
+$2D88 constant READER-CATCH-CELL
 \ DBASE-CELL: the first dictionary record's address, every engine thread's
 \ DBASE. An engine's boot stores it in the main DATA and src/lib/task.f copies
 \ it to a task's region. A stripped program, which has no records, leaves it at
@@ -857,6 +861,10 @@ $2D90 constant DBASE-CELL
 \ REJECTION-JSON-CELL: true when rejections print as JSON. Every thread
 \ reads the main DATA's cell; a task region's stays false.
 $2D98 constant REJECTION-JSON-CELL
+\ REJECTION-OUT-CELL: one more than the descriptor `hb --check --json` writes its lines to, 0 in every other
+\ process. While it is set a record that no capture takes is JSON there, whatever REJECTION-JSON-CELL holds.
+\ Every thread reads the main DATA's cell; a task region's stays zero.
+$2D80 constant REJECTION-OUT-CELL
 \ REJECTION-SENT-CELL: the error records the process wrote to a descriptor. Every thread bumps the main
 \ DATA's cell, a build's program hb's; a task region's stays zero.
 $2DD8 constant REJECTION-SENT-CELL
@@ -864,7 +872,8 @@ $2DD8 constant REJECTION-SENT-CELL
 \ the REJECTION copy that passed it, so a build's hb takes in its program's record before the space closes.
 $2DE0 constant REJECTION-CARRY-A-CELL
 $2DE8 constant REJECTION-CARRY-U-CELL
-\ REJECTION-ENDED-CELL: nonzero once REJECTION:END has begun ending the process on this thread. A region's own:
+\ REJECTION-ENDED-CELL: nonzero once REJECTION:END has begun ending the process on this thread, 2 when the
+\ record it ends on is a check's program's own, captured as prose. A region's own:
 \ the exit actions run on the thread whose `die` claims the exit, and another thread's `die` blocks.
 $2DF0 constant REJECTION-ENDED-CELL
 \ MAIN-STACK-TOP-CELL: the main thread's SP once an engine's boot has stored

@@ -1,9 +1,10 @@
 \ lsp-diag.f - the checker's packets (LSP-CHECK:VERIFY-OUT$, a JSON object per
 \ line, each naming its file by canonical absolute path) published as LSP
-\ diagnostics for the checked document and each other file they name. A line
-\ that is not an object with a string absolute `file` goes to stderr after
-\ `lsp: `, as it came. Strings are copied as the packet escapes them, never
-\ decoded. PROCESS-GLOBAL: the buffers belong to the server's one task.
+\ diagnostics for the checked document and each other file they name. A packet
+\ that names no file by an absolute path is the checked document's, at its
+\ start. A line that is not an object goes to stderr after `lsp: `, as it came.
+\ Strings are copied as the packet escapes them, never decoded. PROCESS-GLOBAL:
+\ the buffers belong to the server's one task.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -51,6 +52,7 @@ create URI-BLOCK URI-BYTES SCRATCH-ALLOT
 TYPED-VARIABLE LINE-A ^u8             \ the packet line being screened,
 variable LINE-U
 TYPED-VARIABLE LINE-V JSON:value         \ and its value once it is read
+TYPED-VARIABLE UNPLACED bool             \ whether it names no file by an absolute path
 TYPED-VARIABLE PKTS-A ^u8             \ the packets being published
 variable PKTS-U
 variable SELF                            \ the slot whose lists are published
@@ -84,8 +86,8 @@ variable ITEMS                           \ and the diagnostics in it so far
       some OF FILE-OF ENDOF
    ;MATCH ;
 
-\ Whether the line is a diagnostic: an object whose file names an absolute
-\ path, which FILE$ then holds, and LINE-V the object.
+\ Whether the line is a diagnostic: an object, which LINE-V then holds, and
+\ FILE$ the file whose list it is in.
 : SCREENED ( str -- bool )
    {: s:str :}
    s STR:DATA LINE-A !
@@ -93,17 +95,22 @@ variable ITEMS                           \ and the diagnostics in it so far
    [: SCAN ;] catch {: code:n :}
    code 0<> if
       code JSON:INPUT-FAULT? 0= if code throw then
-      FILE-B @ 0 VEC:RESIZE
+      false exit
    then
+   LINE-V @ JSON:OBJECT? 0= if false exit then
    FILE$ {: f:str :}
-   f STR:LEN 0 > if f STR:DATA c@ SLASH = exit then
-   false ;
+   f STR:LEN 0= if true else f STR:DATA c@ SLASH <> then UNPLACED !
+   UNPLACED @ if
+      FILE-B @ 0 VEC:RESIZE  SELF @ DOC-CANON$ FILE-B @ VEC:APPEND
+   then
+   true ;
 
 \ ---- diagnostics ---------------------------------------------------------------
 \ One diagnostic per packet, fields verbatim. range: byte_start and byte_end in
-\ LSP counting (lines by LF, characters in UTF-16 units); a missing start is 0, a
-\ missing end the start, both held to the text and the end to no less than the
-\ start; the packet's numbers stay in data. severity: 1 for an error, 2 for a
+\ LSP counting (lines by LF, characters in UTF-16 units), or the document's first
+\ byte for an UNPLACED packet; a missing start is 0, a missing end the start,
+\ both held to the text and the end to no less than the start; the packet's
+\ numbers stay in data. severity: 1 for an error, 2 for a
 \ warning or a check's stop, else the client's. code, and source "habu".
 \ message: the packet's, then `evaluated: ` and the evaluated place's source
 \ line when the packet has one, then a `key: value` line for each string note in
@@ -194,7 +201,7 @@ variable ITEMS                           \ and the diagnostics in it so far
 : DIAGNOSTIC ( ^JSON:writer JSON:value -- ^JSON:writer )
    {: s :}
    WRITE-OBJECT-START
-   s RANGE
+   UNPLACED @ if 0 0 0 0 RANGE-AT else s RANGE then
    s SEVERITY
    s CODE-FIELD
    WRITE-COMMA s" source" s" habu" WRITE-FIELD-S
@@ -247,7 +254,7 @@ variable ITEMS                           \ and the diagnostics in it so far
 
 \ ---- the files besides the document ---------------------------------------------
 \ The document's own list always goes out, with its version, empty when no packet
-\ names it. Each other named file gets an unversioned list at its file URI, its
+\ is in it. Each other named file gets an unversioned list at its file URI, its
 \ positions counted in its text on disk, unless an open document holds it. A file
 \ the earlier check listed and this one does not is withdrawn with an empty list,
 \ unless an open document holds it or another document's last check published

@@ -31,6 +31,9 @@
 \    EXEC-MARK, a primitive's call of a passed execution token (execute,
 \    catch, c2-invoke ...), at its caller's BL, and the throw of MEMORY-FAULT,
 \    whose REASON:TEXT$ at the catch answers its kind, address and word.
+\ A throw of case 1, 5 or 6 whose catch frame READER-CATCH-CELL holds writes no
+\ record: src/lib/reason.f READER-RUN, which made that frame, writes it at the
+\ running token, where no signal handler can read the source.
 \ The dump, which every other signal takes too, a real illegal instruction
 \ included, writes sig, x0..x28 and fp/lr/sp/pc as hex lines to stderr, and
 \ the process dies by the signal itself (C-CRASH-RERAISE).
@@ -257,10 +260,11 @@ public
 
 \ ---- fault records ----
 \ A site emits FAULT-OPEN,, any notes, then FAULT-STOP, or FAULT-KEEP,. Of each
-\ part's texts (package FAULT-RECORD), the run writes the one x17, the flag
-\ FAULT-OPEN, reads, picks. The record grows in a FAULT-FRAME on sp at x14,
-\ written to fd 2 when it fills and at the record's end. It uses no region and
-\ no VM stack, and writes x0..x2, x6..x17 and x30, no other register.
+\ part's texts (package FAULT-RECORD), the run writes the one x17, the record's
+\ sink, picks: its low bit is set for JSON and the rest is the descriptor the
+\ record goes to, 0 for none. The record grows in a FAULT-FRAME on sp at x14,
+\ written when it fills and at the record's end. It uses no region and no VM
+\ stack, and writes x0..x2, x6..x17 and x30, no other register.
 private
 
 \ [x14] = the register's low byte, x14 one past it.
@@ -269,10 +273,36 @@ private
 \ [x14] = the byte n, through x12.
 : PUT-CHAR, ( n -- )  12 swap MOVZ,  12 PUT-BYTE, ;
 
-\ Writes [sp, x14) to fd 2 and empties the frame. Clobbers x0..x2.
+\ Writes [sp, x14) to the sink's descriptor and empties the frame. Clobbers
+\ x0..x2.
 : FLUSH, ( -- )
-   0 2 MOVZ,  1 SP 0 ADDI,  2 14 1 SUB,  NR-WRITE SYS,
+   LBL {: none:label :}
+   0 17 1 LSRI,  0 none CBZ,
+   1 SP 0 ADDI,  2 14 1 SUB,  NR-WRITE SYS,
+   none LBL,
    14 SP 0 ADDI, ;
+
+\ x17 = the sink where REJECTION's records go: a check's JSON descriptor, else
+\ fd 2 in the form the program set. Clobbers x12.
+: SINK, ( -- )
+   LBL LBL {: own:label done:label :}
+   12 DATA-VA REJECTION-OUT-CELL + LIT64,  17 12 0 LDR,  17 own CBZ,
+   17 17 1 LSLI,  17 17 1 SUBI,  done B,          \ the cell holds the descriptor + 1
+   own LBL,
+   12 DATA-VA REJECTION-JSON-CELL + LIT64,  17 12 0 LDR,
+   17 17 1 ANDI,  17 17 2 1 lshift ADDI,
+   done LBL, ;
+
+\ With x24 = DATA and the catch frame of its thread the text reader's, the
+\ record goes nowhere and READER-CATCH-CELL is zeroed, which has the reader
+\ write it. Clobbers x12 and x13.
+: READER-SINK, ( -- )
+   LBL {: kept:label :}
+   12 24 READER-CATCH-CELL LDR,  12 kept CBZ,
+   13 24 HND-CELL LDR,  12 13 CMP,  C-NE kept BCOND,
+   12 0 MOVZ,  12 24 READER-CATCH-CELL STR,
+   17 17 1 ANDI,
+   kept LBL, ;
 
 \ FLUSH, when fewer than n bytes of the frame are free. Clobbers x12, x13.
 : FLUSH-BELOW, ( n -- ) {: room:n :}
@@ -288,7 +318,8 @@ private
    FAULT-RECORD:FAULT-PROSE$ {: p:str :}
    FAULT-RECORD:FAULT-JSON$ {: j:str :}
    prose p A64ICODE:DATA-AFTER  json j A64ICODE:DATA-AFTER
-   10 prose A64ICODE:ADR,  11 p STR:LEN A64ICODE:MOVZ,  17 put A64ICODE:CBZ,
+   10 prose A64ICODE:ADR,  11 p STR:LEN A64ICODE:MOVZ,
+   12 17 1 ANDI,  12 put A64ICODE:CBZ,
    10 json A64ICODE:ADR,  11 j STR:LEN A64ICODE:MOVZ,
    put A64ICODE:LBL,  9 0 A64ICODE:MOVZ,  LFAULT-PUT A64ICODE:LABEL@ A64ICODE:BL,
    FAULT-RECORD:FAULT-EMPTY ;
@@ -384,20 +415,22 @@ private
    FAULT-IN {: was:n :}
    7 at CBZ,
    PIECE,
-   10 7 0 ADDI,  11 6 0 ADDI,  9 17 0 ADDI,  LFAULT-PUT LABEL@ BL,
+   10 7 0 ADDI,  11 6 0 ADDI,  9 17 1 ANDI,  LFAULT-PUT LABEL@ BL,
    done B,
    at LBL,
    was FAULT-AT  PIECE,  3 HEX,
    done LBL, ;
 
-public
-\ Opens a record with its code and message: sp drops FAULT-FRAME, x14 = its
-\ start, x17 = the JSON flag.
-: FAULT-OPEN, ( str str -- FAULT-RECORD:record )
+\ Opens a record with its code and message in the sink x17: sp drops
+\ FAULT-FRAME, x14 = its start.
+: FAULT-BEGIN, ( str str -- FAULT-RECORD:record )
    FAULT-OPEN
    SP SP FAULT-FRAME SUBI,  14 SP 0 ADDI,
-   17 DATA-VA REJECTION-JSON-CELL + LIT64,  17 17 0 LDR,
    PIECE, ;
+
+public
+\ FAULT-BEGIN, in the sink SINK, finds.
+: FAULT-OPEN, ( str str -- FAULT-RECORD:record )  SINK,  FAULT-BEGIN, ;
 
 \ Note `in`: the word whose code holds the address in x3, read from the
 \ records at x4; x4 = 0 when the site cannot trust the dictionary. With no
@@ -786,9 +819,10 @@ variable CRS-BOUNDS
 \ stack's message, and the help. It sets the mark, states the kind's text
 \ under k, the number of the throw the fault entry begins, keeps k, the
 \ address, the record's code address and its word's record in the FAULT-
-\ cells, writes the record from that one scan, stores the code in the saved
-\ x9 and resumes at the fault entry as C-CRASH-CALLED leaves it. x26 keeps
-\ macOS's infostyle across the write, and the record keeps x5, its token.
+\ cells, writes the record from that one scan, which READER-SINK, leaves to the
+\ reader of the text that faulted, stores the code in the saved x9 and resumes
+\ at the fault entry as C-CRASH-CALLED leaves it. x26 keeps macOS's infostyle
+\ across the write, and the record keeps x5, its token.
 : C-CRASH-THROW ( bool -- ) {: fault:bool :}
    LBL LBL LBL LBL LBL {: rw:label jump:label put:label own:label none:label :}
    s" a read or write faulted" {: rw-text:str :}
@@ -803,7 +837,7 @@ variable CRS-BOUNDS
    12 24 FAULT-THROW-CELL STR,  12 24 TEXT-STAMP-CELL STR,  12 24 TEXT-ORIGIN-CELL STR,
    12 code MOVZ,  12 24 REASON-ABI:CODE-OFF STR,
    25 24 FAULT-ADDRESS-CELL STR,
-   err s" " FAULT-OPEN,
+   SINK,  READER-SINK,  err s" " FAULT-BEGIN,
    fault IF
       10 rw ADR,  11 rw-text STR:LEN MOVZ,
       C-CRASH-PC>R9  9 25 CMP,  C-NE put BCOND,
@@ -813,7 +847,7 @@ variable CRS-BOUNDS
    ELSE
       10 24 REASON-ABI:TEXT-A-OFF LDR,  11 24 REASON-ABI:TEXT-U-OFF LDR,
    THEN
-   9 17 0 ADDI,  LFAULT-PUT LABEL@ BL,
+   9 17 1 ANDI,  LFAULT-PUT LABEL@ BL,
    fault IF s" address" 25 FAULT-ADDRESS, THEN
    C-CRASH-OWNER>R3
    3 25 CMP,  C-NE own BCOND,

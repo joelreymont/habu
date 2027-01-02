@@ -978,7 +978,7 @@ variable TOLD-N
    1 RECORDS= ;
 
 \ Checks the program with `--json`, each of whose records is one line of
-\ standard error, a JSON object.
+\ standard output, a JSON object.
 : RUN-JSON ( -- )
    GE-HB-RESET  s" --check" GE-ARG+  s" --json" GE-ARG+  PROG$ GE-ARG+
    GE-HB$ GE-RUN-ENV  UNTOUCHED ;
@@ -995,7 +995,7 @@ ENUM line DERIVE eq record fact use ;ENUM
 
 \ The line k, from 0, of those of a kind; empty past the last.
 : LINE$ ( n line -- str ) {: k:n kind:line :}
-   GT-ERR$ {: err:str :}
+   GT-OUT$ {: err:str :}
    k 0 begin
       err 10 rot STR:SPLIT-NEXT {: line:str next:n more:bool :}
       line LINE-KIND kind LINE-EQ if
@@ -1010,17 +1010,17 @@ ENUM line DERIVE eq record fact use ;ENUM
 
 : REQUIRE ( bool -- ) 0= if PROG$ GE-FAIL then ;
 
-: USES ( -- n ) GT-ERR$ USE$ STR:COUNT-SUB ;
+: USES ( -- n ) GT-OUT$ USE$ STR:COUNT-SUB ;
 
 \ The facts other than uses.
-: FACTS ( -- n ) GT-ERR$ FACT$ STR:COUNT-SUB  USES - ;
+: FACTS ( -- n ) GT-OUT$ FACT$ STR:COUNT-SUB  USES - ;
 
-\ The run's status and how many records it wrote, each of standard error's lines
+\ The run's status and how many records it wrote, each of standard output's lines
 \ ended by a line feed.
 : JSON-GIVES ( n n -- ) {: records:n rc:n :}
    rc PROG$ GE-EXPECT-RC
-   GT-ERR$ S\" \n" STR:COUNT-SUB  FACTS - USES -  records = REQUIRE
-   GT-ERR$ S\" }\n" STR:ENDS-WITH? REQUIRE ;
+   GT-OUT$ S\" \n" STR:COUNT-SUB  FACTS - USES -  records = REQUIRE
+   GT-OUT$ S\" }\n" STR:ENDS-WITH? REQUIRE ;
 
 \ Record k's severity and code.
 : CODED ( n str str -- ) {: k:n sev:str code:str :}
@@ -1065,6 +1065,83 @@ ENUM line DERIVE eq record fact use ;ENUM
    0 s" source_line" S\" ; \x01" HOLDS
    s" json-good.f" S\" : G ( -- n ) 1 ;\n" PROGRAM
    RUN-JSON  0 0 JSON-GIVES ;
+
+\ Record k is a warning that the program ends itself with status rc at the
+\ token at byte at of line.
+: ENDED-AT ( n n n n -- ) {: k:n rc:n line:n at:n :}
+   k s" warning" s" W-CHECK-ENDED" CODED  k PROG$ FS:BASENAME line at PLACED
+   SB-RESET  s" the program ends itself here with status " SB-APPEND  rc FMT:SB-U
+   s" , so nothing after it is checked" SB-APPEND
+   k s" message" SB$ HOLDS ;
+
+\ What the program writes on standard error stays there, and no line of the
+\ check's is glued to it.
+: JSON-TEXTS ( -- )
+   s" json-err.f" S\" : T ( -- ) 2 s\" half\" write drop ;\nT\n: A ( -- n ) 1 2 ;\n" PROGRAM
+   RUN-JSON  2 70 JSON-GIVES
+   0 s" error" s" E-MISMATCH" CODED  0 s" /json-err.f" 3 52 PLACED
+   GT-ERR$ s" half" STR:= REQUIRE
+   s" json-die.f" S\" s\\\" one\\ntwo\" 3 die\n: A ( -- n ) 1 2 ;\n" PROGRAM
+   RUN-JSON  1 3 JSON-GIVES  0 3 1 16 ENDED-AT
+   GT-ERR$ S\" one\ntwo\n" STR:= REQUIRE
+   s" json-die-end.f" S\" s\\\" one\\ntwo\" 3 die\n\\ nothing is left\n" PROGRAM
+   RUN-JSON  0 3 JSON-GIVES
+   GT-ERR$ S\" one\ntwo\n" STR:= REQUIRE
+   \ The count follows what the end left: the load rejects A, so it exits 70.
+   s" json-die-rej.f" S\" : A ( -- n ) 1 2 ;\ns\" \" 3 die\n: B ( -- n ) 1 2 ;\n" PROGRAM
+   RUN-JSON  3 70 JSON-GIVES
+   1 3 2 26 ENDED-AT  2 s" error" s" E-CHECK-REJECTED" CODED ;
+
+\ The same end without `--json`.
+: ENDS-ITSELF ( -- )
+   s" ends-mid.f" S\" : Q ( -- ) s\" bye\" 3 die ;\nQ\n: A ( -- n ) 1 ;\n" PROGRAM
+   s" --check" RUN  3 PROG$ GE-EXPECT-RC
+   s" warning[W-CHECK-ENDED]: the program ends itself here with status 3, so nothing after it is checked" PROG$ GE-EXPECT-ERR-HAS
+   s" /ends-mid.f:2:1" PROG$ GE-EXPECT-ERR-HAS
+   s" ends-last.f" S\" : Q ( -- ) s\" bye\" 3 die ;\nQ\n" PROGRAM
+   s" --check" RUN  3 PROG$ GE-EXPECT-RC
+   GT-ERR$ S\" bye\n" STR:= REQUIRE ;
+
+\ The check's lines are JSON on its descriptor whatever the program sets.
+: JSON-HOLDS ( -- )
+   s" json-off.f" S\" false REJECTION:JSON!\n2 REJECTION:FD!\n: A ( -- n ) 1 2 ;\nREJECTION:CAPTURE\n: B ( -- n ) 1 2 ;\nREJECTION:BUFFER-OFF\n: C ( -- n ) 1 2 ;\n" PROGRAM
+   RUN-JSON  4 70 JSON-GIVES
+   0 s" /json-off.f" 3 53 PLACED  1 s" /json-off.f" 5 90 PLACED
+   2 s" /json-off.f" 7 130 PLACED  3 s" error" s" E-CHECK-REJECTED" CODED
+   GT-ERR$ STR:LEN 0= REQUIRE
+   \ A record a word of the program's captures has the form the program reads.
+   s" json-own.f" S\" : BAD ( -- ) s\" : X ( -- n ) 1 2 ;\" evaluate-closed ;\n: W ( -- bool ) REJECTION:CAPTURE [: BAD ;] catch drop REJECTION:BUFFER$ s\" error[\" STR:STARTS-WITH? REJECTION:BUFFER-OFF ;\nfalse REJECTION:JSON!\nW 0= [if] no-such-word [then]\n: A ( -- n ) 1 2 ;\n" PROGRAM
+   RUN-JSON  2 70 JSON-GIVES
+   0 s" error" s" E-MISMATCH" CODED
+   \ The program ends on a rejection it captured as prose.
+   s" json-fatal.f" S\" : W ( -- ) REJECTION:CAPTURE s\" E-MINE\" REJECTION:OPEN 70 REJECTION:END ;\nfalse REJECTION:JSON!\nW\n" PROGRAM
+   RUN-JSON  1 70 JSON-GIVES
+   0 s" error" s" E-CHECK-REJECTED" CODED  0 s" /json-fatal.f" 3 96 PLACED
+   GT-ERR$ s" error[E-MINE]" STR:STARTS-WITH? REQUIRE ;
+
+\ A load or a fault in a word's run stands at the token that runs the word, with
+\ `--check` and without.
+: PLACED-RUN ( str str str str n str -- )
+   {: name:str text:str code:str place:str rc:n label:str :}
+   name text PROGRAM
+   code place rc AGREES
+   label PROG$ GE-EXPECT-ERR-HAS ;
+
+: PLACED-RUNS ( -- )
+   s" run-missing.f" S\" : LOADS ( -- ) s\" nothing.f\" included ;\nLOADS\n" s" E-MISSING-SOURCE" s" run-missing.f:2:1" 70
+   s" this word's run looked for the file" PLACED-RUN
+   RUN-JSON  2 70 JSON-GIVES
+   2 LINE-FACT LINE$ JSON:PARSE {: missing :}
+   missing s" outcome" s" missing" JSON:MEMBER= REQUIRE
+   missing s" byte_start" JSON:GET JSON:>N 40 = REQUIRE
+   s" run-dir.f" S\" : LOADS ( -- ) s\" sub\" included ;\nLOADS\n" s" E-UNREADABLE-SOURCE" s" run-dir.f:2:1" 74
+   s" this word's run looked for the file" PLACED-RUN
+   s" run-fault.f" S\" : BAD ( -- ) NULL-PTR c@ drop ;\nBAD\n" s" E-MEMORY-FAULT" s" run-fault.f:2:1" 110
+   S\" this faulted\n  = address: 0x0000000000000000\n  = in: BAD\n" PLACED-RUN
+   RUN-JSON  1 110 JSON-GIVES  0 s" /run-fault.f" 2 32 PLACED
+   s" run-deep.f" S\" : DEEP ( -- n ) recurse 1 + ;\nDEEP drop\n" s" E-STACK-BOUNDS" s" run-deep.f:2:1" 102
+   s" help: give a recursion an exit, or keep fewer values on the stack" PLACED-RUN
+   RUN-JSON  1 102 JSON-GIVES  0 s" /run-deep.f" 2 30 PLACED ;
 
 \ The test's root as the check names it, canonical: the first fact is the file of
 \ the program, which lies right under the root.
@@ -1342,7 +1419,7 @@ create PRIMS 131072 allot
    s" use-wait.f" S\" TYPED-VARIABLE NEXT-NAME str\n: GO ( -- ) NEXT-NAME @ evaluate-closed ;\n: TRY ( -- ) parse-name NEXT-NAME ! [: s\" : QB ( -- ) ; GO 7 throw\" evaluate-closed ;] catch drop ;\nparses: TRY 1\n: MADE ( -- ) parse-name NEXT-NAME ! s\" : QC ( -- ) ; GO\" evaluate-closed ;\nparses: MADE 1\nTRY QB\nMADE QC\n" PROGRAM
    RUN-JSON  0 0 JSON-GIVES
    s"  41>next-name@use-wait.f:15/1 51>@ 53>evaluate-closed 84>parse-name 95>next-name@use-wait.f:15/1 105>! 139>evaluate-closed 158>catch 164>drop 179>try@use-wait.f:73/1 199>parse-name 210>next-name@use-wait.f:15/1 220>! 243>evaluate-closed 269>made@use-wait.f:187/1 276>try@use-wait.f:73/1 283>made@use-wait.f:187/1 288>qc@use-wait.f:288/1" USES=
-   GT-ERR$ S\" \"decl_name\":\"qc\",\"package\":\"\",\"visibility\":\"global\"}\n" STR:ENDS-WITH? REQUIRE ;
+   GT-OUT$ S\" \"decl_name\":\"qc\",\"package\":\"\",\"visibility\":\"global\"}\n" STR:ENDS-WITH? REQUIRE ;
 
 \ The program's text from standard input has uses, at its bytes; the file it
 \ requires has none.
@@ -1395,6 +1472,19 @@ create PRIMS 131072 allot
    65 in GE-EXPECT-RC
    s" error[E-CHECK-FRAME]" in GE-EXPECT-ERR-HAS
    fault in GE-EXPECT-ERR-HAS ;
+
+\ A check under `--overlay` whose starter is killed while the program loops ends
+\ with it: its standard output closes with no fact of the word after the loop.
+\ The program's first line shows the check has begun.
+: STARTER-KILLED ( -- )
+   HB-TARGET-LINUX? 0= if exit then
+   s" looping.f" S\" : L ( -- ) 0 begin 1 + dup 100000000000 = until drop ;\nL\n: AFTER ( -- ) ;\n" PROGRAM
+   GE-HB-RESET  s" -c" GE-ARG+
+   S\" mkfifo \"$3\"; /bin/sh -c '\"$1\" --check --json --overlay \"$2\" </dev/null >\"$3\" & wait' starter \"$1\" \"$2\" \"$3\" & s=$!; exec 3<\"$3\"; read -r first <&3; kill -9 $s; cat <&3" GE-ARG+
+   s" sh" GE-ARG+  GE-HB$ GE-ARG+  PROG$ GE-ARG+  s" lines" SPOT$ GE-ARG+
+   s" /bin/sh" GE-RUN-ENV
+   0 PROG$ GE-EXPECT-RC
+   GT-OUT$ S\" \"word\":\"AFTER\"" STR:CONTAINS? 0= REQUIRE ;
 
 : BAD-FRAMES ( -- )
    s" bad-frame.f" S\" : G ( -- n ) 1 ;\n" PROGRAM
@@ -1463,7 +1553,8 @@ public
    TYPES-ONCE WORDS-ONCE TEXT-LEFT COMMENTS-PASSED STILL-TOLD STEPS-ONCE READS-ON EXITS-HELD ACTING SETUP RUNNING
    UNKNOWN ENDINGS
    RUN-RECORDS LISTEDS POLICIES OWNED PROBED COUNTS INHERITED
-   JSONS JSON-STDIN READ-FACTS KIND-FACTS REJECTED-FACTS MUTED-FACTS
+   JSONS JSON-TEXTS JSON-HOLDS ENDS-ITSELF PLACED-RUNS STARTER-KILLED
+   JSON-STDIN READ-FACTS KIND-FACTS REJECTED-FACTS MUTED-FACTS
    TAKEN-BACK TEXT-FACTS OPEN-RECORD EFFECT-FACTS STEP-FACTS FRAMED-FACTS
    PRIMS-READ KIND-USES DEFINER-USES REJECTED-USES WAITING-USES FRAMED-USES
    NAMED-USES LEXING-USES SCOPED-USES OVERLAYS BAD-FRAMES CARRIEDS COMMANDS

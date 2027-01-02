@@ -112,7 +112,9 @@ variable VFY-OUT-U
 variable VFY-LOG-U
 variable VFY-ANSWER
 variable VFY-STATUS                     \ the check's exit status, -1 when the child ran
-TYPED-VARIABLE VFY-STOP bool            \ the check wrote E-CHECK-STOPPED
+TYPED-VARIABLE VFY-STOP bool            \ the check stopped short: E-CHECK-STOPPED or W-CHECK-ENDED
+TYPED-VARIABLE VFY-ERROR bool           \ the check wrote any other error
+TYPED-VARIABLE VFY-READ bool            \ the check wrote the subject's `file` line
 TYPED-VARIABLE VFY-DEADLINE ms
 create VFY-PATH PATH-CAP allot
 variable VFY-PATH-U
@@ -155,6 +157,8 @@ variable VFY-UNREADS-U
    VFY-NONE VFY-ANSWER !
    -1 VFY-STATUS !
    false VFY-STOP !
+   false VFY-ERROR !
+   false VFY-READ !
    0 VFY-UNREADS-U !
    false VFY-PREPASS !
    false VFY-ENTRY !
@@ -557,21 +561,15 @@ variable VFY-EXE-U
 
 \ ---- the engine's own check ----------------------------------------------------
 
-: VFY-LOG+ ( str -- )
-   {: s:str :}
-   VFY-LOG-U @ s STR:LEN + VFY-LOG-RESERVE
-   s STR:DATA VFY-LOG-U @ VFY-LOG s STR:LEN BYTE-COPY
-   s STR:LEN VFY-LOG-U +! ;
-
-\ The check of the frames in VFY-IN: the lines it wrote on standard error, in
-\ VFY-OUT, and how it ended.
+\ The check of the frames in VFY-IN: the lines it wrote on standard output, in
+\ VFY-OUT, and how it ended. Its standard error is the program's own text.
 : CHECK-RUN ( -- PROCESS:ending )
    CHK-ENGINE$ PROCESS:NEW
    s" --check" PROCESS:ARG  s" --json" PROCESS:ARG  s" --overlay" PROCESS:ARG
    VFY-PATH$ PROCESS:ARG
    0 VFY-IN VFY-IN-U @ SPAN:MAKE PROCESS-STDIO:PIPE
-   PROCESS-STDIO:NULL
    [: VFY-OUT+ ;] PROCESS-STDIO:SINK
+   PROCESS-STDIO:NULL
    VFY-DEADLINE @ PROCESS:RUN-BOUNDED
    nip nip ;
 
@@ -599,25 +597,31 @@ variable VFY-EXE-U
    if v UNREAD-LOAD exit then
    line VFY-LOADS+ s\" \n" VFY-LOADS+ ;
 
-\ The record a check that rejected ends with counts its rejections, and is none.
+\ Whether the check wrote the subject's `file` line, this one among them.
+: CHECK-FILE ( str -- ) {: line:str :}
+   VFY-READ @ if exit then
+   line JSON:PARSE s" file" VFY-PATH$ JSON:MEMBER= VFY-READ ! ;
+
+\ The last record of a check that rejected counts its rejections, and is no
+\ rejection of its own unless the program kept them from the check.
 : CHECK-RECORD ( str JSON:value -- )
    {: line:str v :}
-   v s" code" s" E-CHECK-REJECTED" JSON:MEMBER= if exit then
-   v s" code" s" E-CHECK-STOPPED" JSON:MEMBER= if true VFY-STOP ! then
+   v s" code" s" E-CHECK-REJECTED" JSON:MEMBER=  VFY-ERROR @ and if exit then
+   v s" code" s" E-CHECK-STOPPED" JSON:MEMBER=  v s" code" s" W-CHECK-ENDED" JSON:MEMBER=  or
+   if true VFY-STOP ! else
+      v s" severity" s" error" JSON:MEMBER= if true VFY-ERROR ! then
+   then
    line VFY-REC+ s\" \n" VFY-REC+ ;
 
-: CHECK-TEXT ( str -- )  VFY-LOG+ s\" \n" VFY-LOG+ ;
-
-\ The check's line to the buffer of its fact, a record to VFY-REC, and text the
-\ program wrote, as a `die` does, to VFY-LOG.
+\ The check's line to the buffer of its fact, or a record to VFY-REC.
 : CHECK-LINE ( str -- )
    {: line:str :}
    line s\" {\"fact\":\"definition\"," STR:STARTS-WITH? if line VFY-DEFS+ s\" \n" VFY-DEFS+ exit then
    line s\" {\"fact\":\"use\"," STR:STARTS-WITH? if line VFY-USES+ s\" \n" VFY-USES+ exit then
-   line s\" {\"fact\":\"file\"," STR:STARTS-WITH? if line VFY-FILES+ s\" \n" VFY-FILES+ exit then
+   line s\" {\"fact\":\"file\"," STR:STARTS-WITH? if line VFY-FILES+ s\" \n" VFY-FILES+  line CHECK-FILE exit then
    line s\" {\"fact\":\"load\"," STR:STARTS-WITH? if line CHECK-LOAD exit then
    line OBJECT-OF MATCH option
-      none OF line CHECK-TEXT ENDOF
+      none OF ENDOF
       some OF line swap CHECK-RECORD ENDOF
    ;MATCH ;
 
@@ -640,14 +644,14 @@ variable VFY-EXE-U
    VFY-REC-U @ VFY-OUT-U !
    VFY-REC-U @ 0<> if 0 VFY-REC 0 VFY-OUT VFY-REC-U @ BYTE-COPY then ;
 
-\ The verdict of a check that exited with this status: a throw or a `die` of the
-\ program's own ends the load there, rejected when a record says so.
+\ The verdict of a check that exited with this status, by its lines: a program
+\ read to its end may end itself with any status, as a tool whose `die` is its
+\ usage line does.
 : CHECK-EXITED ( n -- verdict )
    {: rc:n :}
-   rc EXIT-STATUS:SUCCESS = if LSP--CHECK-VERDICT:VERIFIED exit then
-   rc EXIT-STATUS:REJECTED = if LSP--CHECK-VERDICT:REJECTED exit then
-   rc EXIT-STATUS:FAILURE =  VFY-STOP @  and if LSP--CHECK-VERDICT:DEFERRED exit then
-   VFY-OUT-U @ 0<> if LSP--CHECK-VERDICT:REJECTED exit then
+   VFY-ERROR @ if LSP--CHECK-VERDICT:REJECTED exit then
+   VFY-STOP @ if LSP--CHECK-VERDICT:DEFERRED exit then
+   VFY-READ @ if LSP--CHECK-VERDICT:VERIFIED exit then
    rc PROCESS-ENDING:EXITED LSP--CHECK-VERDICT:INCOMPLETE ;
 
 : CHECK-VERDICT ( PROCESS:ending -- verdict )
@@ -696,8 +700,8 @@ public
    VFY-OUT-U @ 0= if s" " exit then
    0 VFY-OUT VFY-OUT-U @ >str ;
 
-\ What else the last VERIFY-BYTES or PREVERIFY-BYTES wrote on standard error,
-\ such as the text of a program's `die`.
+\ What the verifier child of the last VERIFY-BYTES or PREVERIFY-BYTES wrote on
+\ standard error; empty after a check.
 : VERIFY-LOG$ ( -- str )
    VFY-LOG-U @ 0= if s" " exit then
    0 VFY-LOG VFY-LOG-U @ >str ;

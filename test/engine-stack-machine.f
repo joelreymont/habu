@@ -13,7 +13,6 @@
 \ become a jump.
 require test/gate-common.f
 require src/lib/engine-candidate.f
-require src/core/rejection.f
 require src/lib/test/runner.f
 require src/lib/fs.f
 require src/lib/fmt.f
@@ -185,55 +184,58 @@ variable IMAGE-U
 
 : DATA$ ( -- str ) s" the data stack ran past its bounds" ;
 
-\ The record REJECTION writes for a stack's overflow in the word, as JSON when
-\ json is set.
-: RECORD$ ( str str bool -- str ) {: msg:str word:str json:bool :}
-   REJECTION:JSON@ {: was:bool :}
-   json REJECTION:JSON!  REJECTION:CAPTURE
-   s" E-STACK-BOUNDS" REJECTION:OPEN
-   msg REJECTION:EMIT-STR
-   s" in" REJECTION:NOTE  word REJECTION:EMIT-STR
-   REJECTION:HELP
-   s" give a recursion an exit, or keep fewer values on the stack" REJECTION:EMIT-STR
-   REJECTION:KEEP  REJECTION:BUFFER-OFF  was REJECTION:JSON!
-   REJECTION:BUFFER$ ;
+\ The record of a stack's overflow in the word, which `0 WORD` on line 2 runs.
+: PROSE$ ( str str -- str ) {: msg:str word:str :}
+   SB-RESET
+   S\" error[E-STACK-BOUNDS]: " SB-APPEND  msg SB-APPEND
+   S\" \n --> <input>:2:3\n  |\n2 | 0 " SB-APPEND  word SB-APPEND
+   S\" \n  |   ^ this faulted\n  = in: " SB-APPEND  word SB-APPEND
+   S\" \n  = help: give a recursion an exit, or keep fewer values on the stack\n\n" SB-APPEND
+   SB$ ;
+
+\ The JSON record of a fault in W at byte at of line 3, which tail ends.
+: JSON$ ( str str str n n str str -- str )
+   {: code:str msg:str word:str column:n at:n line:str tail:str :}
+   SB-RESET
+   S\" {\"severity\":\"error\",\"code\":\"" SB-APPEND  code SB-APPEND
+   S\" \",\"message\":\"" SB-APPEND  msg SB-APPEND
+   S\" \",\"file\":\"<input>\",\"line\":3,\"column\":" SB-APPEND  column FMT:SB-U
+   S\" ,\"byte_start\":" SB-APPEND  at FMT:SB-U
+   S\" ,\"byte_end\":" SB-APPEND  at 1+ FMT:SB-U
+   S\" ,\"token\":\"" SB-APPEND  word SB-APPEND
+   S\" \",\"source_line\":\"" SB-APPEND  line SB-APPEND
+   S\" \",\"label\":\"this faulted\",\"notes\":{" SB-APPEND  tail SB-APPEND
+   S\" }\n" SB-APPEND
+   SB$ ;
 
 \ An overflow no catch of the program's takes: hb's own catch ends it with
 \ exit 102 and stderr is the record alone.
-: CONTROL ( str str str bool str -- )
-   {: src:str msg:str word:str json:bool label:str :}
+: CONTROL ( str str str -- ) {: src:str want:str label:str :}
    src RUN-SRC
    102 label GE-EXPECT-RC
-   msg word json RECORD$ label GE-EXPECT-ERR ;
+   want label GE-EXPECT-ERR ;
 
 : CONTROLS ( -- )
-   OVERFLOW$ DATA$ s" X" false s" a data-stack overflow" CONTROL
-   SB-RESET  S\" true REJECTION:JSON!\n" SB-APPEND  OVERFLOW$ SB-APPEND
-   SB$ DATA$ s" X" true s" a data-stack overflow in JSON" CONTROL
-   DEEP$ s" the machine stack ran past its bounds" s" M" false
+   OVERFLOW$  DATA$ s" X" PROSE$  s" a data-stack overflow" CONTROL
+   S\" true REJECTION:JSON!\n: X ( n -- ) begin dup recurse again ;\n0 X\n"
+   s" E-STACK-BOUNDS" DATA$ s" X" 3 62 s" 0 X"
+   S\" \"in\":\"X\"},\"help\":\"give a recursion an exit, or keep fewer values on the stack\"" JSON$
+   s" a data-stack overflow in JSON" CONTROL
+   DEEP$  s" the machine stack ran past its bounds" s" M" PROSE$
    s" a machine-stack overflow" CONTROL
    s" PASS: the uncaught data-stack and machine-stack records, in prose and in JSON" type cr ;
 
 : FAULT$ ( -- str )
    S\" true REJECTION:JSON!\n: W ( -- ) NULL-PTR BYTE-VIEW c@ drop ;\nW\n" ;
 
-\ The JSON record REJECTION writes for a load from address 0 in W.
-: FAULT-RECORD$ ( -- str )
-   REJECTION:JSON@ {: was:bool :}
-   true REJECTION:JSON!  REJECTION:CAPTURE
-   s" E-MEMORY-FAULT" REJECTION:OPEN
-   s" a read or write faulted" REJECTION:EMIT-STR
-   s" address" REJECTION:NOTE  s" 0x0000000000000000" REJECTION:EMIT-STR
-   s" in" REJECTION:NOTE  s" W" REJECTION:EMIT-STR
-   REJECTION:KEEP  REJECTION:BUFFER-OFF  was REJECTION:JSON!
-   REJECTION:BUFFER$ ;
-
 \ The record closes its notes and itself, so it parses.
 : FAULT-CONTROL ( -- )
    s" a memory fault in JSON" {: label:str :}
    FAULT$ RUN-SRC
    110 label GE-EXPECT-RC
-   FAULT-RECORD$ label GE-EXPECT-ERR
+   s" E-MEMORY-FAULT" s" a read or write faulted" s" W" 1 61 s" W"
+   S\" \"address\":\"0x0000000000000000\",\"in\":\"W\"}" JSON$
+   label GE-EXPECT-ERR
    GT-ERR$ S\" }}\n" STR:ENDS-WITH? 0= if label GE-FAIL then
    s" PASS: a memory fault's JSON record, notes and no help" type cr ;
 

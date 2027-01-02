@@ -1,9 +1,10 @@
 \ crash-x64.f - the x86-64 fault records and die lines, package X64CRASH: the
 \ twin of src/habu/crash.f's emitters over package FAULT-RECORD's texts. A site emits
 \ FAULT-OPEN,, any notes, then FAULT-STOP, or FAULT-KEEP,. Of each part's texts,
-\ the run writes the one r10, the flag FAULT-OPEN, reads, picks. The record
+\ the run writes the one r10, the record's sink, picks: its low bit is set for
+\ JSON and the rest is the descriptor the record goes to, 0 for none. The record
 \ grows in a FAULT-FRAME on rsp from r9, its start, at the cursor r8, and is
-\ written to fd 2 when it fills and at the record's end. It uses no region and
+\ written when it fills and at the record's end. It uses no region and
 \ no VM stack and writes rax, rcx, rdx, rsi, rdi and r8..r11, no other register:
 \ rbx, rbp and r12..r15 survive. Its pushes go below the frame, so a register a
 \ part takes is pushed first and may be any register that holds the value when
@@ -42,7 +43,7 @@ variable DEC-CELL
 
 : CUR-REG ( -- r64 ) R8 ;
 : FRAME-REG ( -- r64 ) R9 ;
-: JSON-REG ( -- r64 ) R10 ;
+: SINK-REG ( -- r64 ) R10 ;
 
 : MOV, ( r64 r64 -- ) ASM-SINK ENC-MOV-RR ;
 : LOAD, ( r64 mem -- ) ASM-SINK ENC-MOV-RM ;
@@ -59,13 +60,16 @@ variable DEC-CELL
 \ [r8] = the byte n, through r11.
 : PUT-CHAR, ( n -- )  R11 swap IMM32,  R11 PUT-BYTE, ;
 
-\ Writes [r9, r8) to fd 2 and empties the frame. rax, rcx, rdx, rsi and rdi
-\ are saved across the write; clobbers r11.
+\ Writes [r9, r8) to the sink's descriptor and empties the frame. rax, rcx, rdx,
+\ rsi and rdi are saved across the write; clobbers r11.
 : FLUSH, ( -- )
+   LBL {: none:label :}
    RAX PUSH,  RCX PUSH,  RDX PUSH,  RSI PUSH,  RDI PUSH,
-   RDI STDERR IMM32,  RSI FRAME-REG MOV,
+   RDI SINK-REG MOV,  RDI 1 >IMM8 ASM-SINK ENC-SHR-RI8  RDI TEST,  C-E none JCC,
+   RSI FRAME-REG MOV,
    RDX CUR-REG MOV,  RDX FRAME-REG ASM-SINK ENC-SUB-RR
    OS-WRITE,
+   none LBL,
    CUR-REG FRAME-REG MOV,
    RDI POP,  RSI POP,  RDX POP,  RCX POP,  RAX POP, ;
 
@@ -77,6 +81,34 @@ variable DEC-CELL
    FLUSH,
    fits LBL, ;
 
+\ r10 = the sink where REJECTION's records go: a check's JSON descriptor, else
+\ fd 2 in the form the program set. Clobbers r11.
+: SINK, ( -- )
+   LBL LBL {: own:label done:label :}
+   R11 FIXED-LAYOUT:DATA-VA IMM64,
+   SINK-REG R11 REJECTION-OUT-CELL MEM-OFF LOAD,  SINK-REG TEST,  C-E own JCC,
+   SINK-REG SINK-REG ASM-SINK ENC-ADD-RR  SINK-REG ASM-SINK ENC-DEC   \ the cell holds the descriptor + 1
+   done JMP,
+   own LBL,
+   SINK-REG R11 REJECTION-JSON-CELL MEM-OFF LOAD,
+   SINK-REG 1 >IMM8 ASM-SINK ENC-AND-RI8  SINK-REG STDERR 1 lshift ADD8,
+   done LBL, ;
+
+\ With r = a thread's DATA and its catch frame the text reader's, the record
+\ goes nowhere and READER-CATCH-CELL is zeroed, which has the reader write it.
+\ Clobbers r11.
+: READER-SINK, ( r64 -- ) {: r:r64 :}
+   LBL {: kept:label :}
+   R11 r READER-CATCH-CELL MEM-OFF LOAD,  R11 TEST,  C-E kept JCC,
+   R11 r HND-CELL MEM-OFF ASM-SINK ENC-CMP-RM  C-NE kept JCC,
+   R11 ZERO-REG,  R11 r READER-CATCH-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   SINK-REG 1 >IMM8 ASM-SINK ENC-AND-RI8
+   kept LBL, ;
+
+\ rdi = nonzero when the record is JSON, for PUT.
+: ESCAPED, ( -- )
+   RDI SINK-REG MOV,  RDI 1 >IMM8 ASM-SINK ENC-AND-RI8 ;
+
 \ Writes the prose or the JSON text as r10 says, then empties both.
 : PIECE, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: prose:label json:label put:label :}
@@ -84,7 +116,7 @@ variable DEC-CELL
    FAULT-RECORD:FAULT-JSON$ {: j:str :}
    prose p X64CODE:DATA-AFTER  json j X64CODE:DATA-AFTER
    X64ASM:RSI prose X64CODE:MOVABS,  X64ASM:RDX p STR:LEN IMM32,
-   JSON-REG TEST,  X64ASM:C-E put X64CODE:JCC,
+   SINK-REG 1 X64ASM:>IMM32 X64CODE:ASM-SINK X64ASM:ENC-TEST-RI32  X64ASM:C-E put X64CODE:JCC,
    X64ASM:RSI json X64CODE:MOVABS,  X64ASM:RDX j STR:LEN IMM32,
    put X64CODE:LBL,  X64ASM:RDI ZERO-REG,  PUT-LBL X64CODE:CALL,
    FAULT-RECORD:FAULT-EMPTY ;
@@ -210,7 +242,7 @@ variable DIE-CELL
 : EMIT-DIE-LINE ( -- )
    LBL {: bare:label :}
    DIE-LBL LBL,  X64RT:RECORD-OPEN,
-   R10 RDI MOV,
+   R12 RDI MOV,  SINK-REG STDERR 1 lshift IMM32,
    RSP FAULT-FRAME >IMM32 ASM-SINK ENC-SUB-RI32
    FRAME-REG RSP MOV,  CUR-REG RSP MOV,
    RAX PUSH,  RCX PUSH,
@@ -224,7 +256,7 @@ variable DIE-CELL
    RAX FRAME-REG FAULT-FRAME CELL + MEM-OFF LOAD,  HEX,
    $A PUT-CHAR,
    FLUSH,
-   RDI R10 MOV,  OS-EXIT, ;
+   RDI R12 MOV,  OS-EXIT, ;
 
 : BAD-DIE-TEXT ( str -- )
    {: t:str :}
@@ -270,21 +302,28 @@ public
    {: t:str status:n reg:X64ASM:r64 :}
    reg VALUE-TO-RAX,  t status 1 true DIE-LINE-SITE, ;
 
-public
-\ Opens a record with its code and message: rsp drops FAULT-FRAME, r9 = its
-\ start and r8 the cursor, r10 = the JSON flag.
-: FAULT-OPEN, ( str str -- FAULT-RECORD:record )
+private
+\ Opens a record with its code and message in the sink r10: rsp drops
+\ FAULT-FRAME, r9 = its start and r8 the cursor.
+: FAULT-BEGIN, ( str str -- FAULT-RECORD:record )
    FAULT-OPEN
    RSP FAULT-FRAME >IMM32 ASM-SINK ENC-SUB-RI32
    FRAME-REG RSP MOV,  CUR-REG RSP MOV,
-   JSON-REG FIXED-LAYOUT:DATA-VA REJECTION-JSON-CELL + IMM64,
-   JSON-REG JSON-REG MEM-AT LOAD,
    PIECE, ;
+
+public
+\ FAULT-BEGIN, in the sink SINK, finds.
+: FAULT-OPEN, ( str str -- FAULT-RECORD:record )  SINK,  FAULT-BEGIN, ;
+
+\ FAULT-OPEN, for a fault thrown in the thread whose DATA is in the register,
+\ which is not r10 or r11, by READER-SINK,'s rule.
+: FAULT-OPEN-THROWN, ( str str X64ASM:r64 -- FAULT-RECORD:record )
+   {: r:X64ASM:r64 :}  SINK,  r READER-SINK,  FAULT-BEGIN, ;
 
 \ The text at rsi, rdx bytes, in the open part, escaped for a JSON record.
 \ Clobbers rax, rcx, rsi, rdx, rdi and r11.
 : FAULT-PUT, ( FAULT-RECORD:record -- FAULT-RECORD:record )
-   RDI JSON-REG MOV,  PUT-LBL CALL, ;
+   ESCAPED,  PUT-LBL CALL, ;
 
 \ Note `in`: the word whose code holds the address in rdi, read from the
 \ records at rsi; rsi = 0 when the site cannot trust the dictionary. With no
@@ -297,7 +336,7 @@ public
    RSI TEST,  C-E at JCC,
    RCX PUSH,  RSI PUSH,  RDX PUSH,
    PIECE,
-   RDX POP,  RSI POP,  RDI JSON-REG MOV,  PUT-LBL CALL,
+   RDX POP,  RSI POP,  ESCAPED,  PUT-LBL CALL,
    done JMP,
    at LBL,
    RSI PUSH,  RDI PUSH,

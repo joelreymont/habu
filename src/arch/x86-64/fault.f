@@ -54,6 +54,8 @@
 \    with rax = EXIT-STATUS:MEMORY-FAULT and every other register as it faulted, so r13 is DATA, where the
 \    kernel's THROW, throws the code, whose REASON:TEXT$ at the catch answers
 \    its kind, address and word.
+\ A throw of row 1, 5 or 6 writes no record when READER-CATCH-CELL holds its
+\ catch frame, as crash.f's does.
 \
 \ The dump writes to fd 2, one write per line: HEAD$, then sixteen lowercase
 \ hex digits per line for the signal or the exception code, the sixteen
@@ -356,7 +358,8 @@ $F constant NIBBLE
 \ the stack's message, and the help. The mark; the kind's text stated under k,
 \ the number of the throw LFAULTREC begins; k, the address, the record's code
 \ address and its word's record kept in the FAULT- cells; the record, from
-\ that one scan FAULT-IN, makes; then the saved rax = the code and the saved
+\ that one scan FAULT-IN, makes, which READER-SINK, leaves to the reader of the
+\ text that faulted; then the saved rax = the code and the saved
 \ rip = LFAULTREC, and FAULT-RESUME, resumes the thread there. DATA is reread
 \ from the saved r13 once the record's parts clobber rdi. MARK,'s routine is
 \ at the label.
@@ -375,7 +378,7 @@ $F constant NIBBLE
    RAX RDI TEXT-ORIGIN-CELL MEM-OFF ASM-SINK ENC-MOV-MR
    RAX code IMM64,
    RAX RDI REASON-ABI:CODE-OFF MEM-OFF ASM-SINK ENC-MOV-MR
-   err s" " X64CRASH:FAULT-OPEN,
+   err s" " RDI X64CRASH:FAULT-OPEN-THROWN,
    marks OWNER-PC,
    RDX UC-REG RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
    RSI RDX FAULT-ADDRESS-CELL MEM-OFF ASM-SINK ENC-MOV-MR

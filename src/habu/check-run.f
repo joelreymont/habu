@@ -15,16 +15,20 @@
 \   OWN-READ  the interpreter reads a source inside OWN
 \
 \ Every move between states is GO's. In LOOSE at RUN, and only there, standard
-\ error is the null device and nothing recorded is the check's: GO mutes it
-\ entering that state and, leaving it, puts it back and drops from the count
-\ what was recorded since. At OWN and OWN-READ the multi-error flag is off, so a
-\ rejection throws and a word that catches it owns it, as in the load. The flag
-\ is on only at READ and RUN, and no routine the program loaded and no checker
-\ probe a program calls runs there: in a check each begins by reading the flag
-\ and, finding it on, runs itself through OWN-RUN. The count, REJECTED, is the
-\ rejections recorded at READ and RUN that no mute dropped: a definition's, a
-\ top-level token's or a source's. At OWN and OWN-READ it is the count as the
-\ outermost OWN began, OWN-AT.
+\ error and the JSON lines of `--json` go to the null device and nothing
+\ recorded is the check's: GO mutes both entering that state and, leaving it,
+\ puts them back and drops from the count what was recorded since. Under
+\ `--json` a record written at READ, at RUN in EXACT or in ENDED is the
+\ check's, JSON on its descriptor whatever the program set: GO sets a capture
+\ the program left on aside there, and puts it back where a word of the
+\ program's runs, whose records the capture takes. At OWN and OWN-READ the
+\ multi-error flag is off, so a rejection throws and a word that catches it
+\ owns it, as in the load. The flag is on only at READ and RUN, and no routine
+\ the program loaded and no checker probe a program calls runs there: in a
+\ check each begins by reading the flag and, finding it on, runs itself through
+\ OWN-RUN. The count, REJECTED, is the rejections recorded at READ and RUN that
+\ no mute dropped: a definition's, a top-level token's or a source's. At OWN
+\ and OWN-READ it is the count as the outermost OWN began, OWN-AT.
 \
 \   state           input                        next            count, status
 \   OFF             START                        EXACT READ
@@ -107,9 +111,13 @@
 \   ENDED           a run enters a word that     -               the status the
 \                   acts                                         process exits
 \                                                                with
-\   EXACT           `die`                        ENDED           70 if REJECTED,
+\   EXACT           `die`, text of the program   ENDED           W-CHECK-ENDED at the
+\                   left to run or reject                        step, then as below
+\   EXACT           `die`, nothing left          ENDED           70 if REJECTED,
 \                                                                with its count,
 \                                                                else the die's
+\   any             a rejection's end, captured  ENDED           E-CHECK-REJECTED at
+\                   as prose under `--json`                      the step, the load's
 \   EXACT           a rejection's end            -               the load's
 \   LOOSE           `die`; a rejection's end at  ENDED           as a step only
 \                   RUN                                          whose run tells
@@ -187,6 +195,7 @@ require src/lib/fd.f
 require src/habu/xref.f
 require src/core/include.f
 require src/lib/at-exit.f
+require src/lib/reason.f
 require src/habu/t0.f
 require src/habu/check-facts.f
 
@@ -235,6 +244,10 @@ EXPORT CHECK:LOST-MARK?
 EXPORT CHECK:SYM-ENTRY
 EXPORT CHECK:CHECKER-FIND-ACTIVE-SYM
 EXPORT CHECK:SYM.VIS
+EXPORT REJECTION:BUF-ON
+EXPORT REJECTION:ENDED-PROSE?
+EXPORT REJECTION:GENERATED?
+EXPORT REJECTION:LINES-TO
 EXPORT REJECTION:LOADER
 EXPORT REJECTION:LINK@
 EXPORT REJECTION:FRAME-BYTES$
@@ -262,6 +275,7 @@ EXPORT CHECK-FACTS:SOURCE-IN
 EXPORT CHECK-FACTS:SOURCE-OUT
 EXPORT CHECK-FACTS:STEP-IN
 EXPORT CHECK-FACTS:STEP-OUT
+EXPORT REASON:READER-RUN
 
 0 constant OFF
 1 constant EXACT
@@ -514,6 +528,9 @@ variable LOOSE-SYM       \ the word whose skip left EXACT
 variable WHERE
 READ WHERE !
 variable KEPT-ERR        \ a copy of standard error START makes
+variable LINES-FD        \ `--json`'s copy of standard output, which the lines
+                         \ go to; 0 without `--json`
+variable ASIDE           \ REJECTION:BUF-ON as GO set the program's capture aside
 variable NULL-ERR        \ the null device, opened by START
 variable MUTE-AT         \ REJECTION:TALLY as standard error went to NULL-ERR
 variable OWN-AT
@@ -542,18 +559,44 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
 
 : MUTED? ( -- bool ) LOOSE?  WHERE @ RUN =  and ;
 
+\ Whether a record written now is the check's, not one a word of the program's
+\ may take.
+: OURS? ( -- bool )
+   WHERE @ ALONE? 0=  STATE @ ENDED =  or  MUTED? 0=  and ;
+
+\ The JSON lines go to descriptor n, under `--json`.
+: LINES-GO ( n -- ) LINES-FD @ 0<> if LINES-TO else drop then ;
+
+\ Sets the program's capture aside as its place, was, turns the check's, and
+\ puts it back as that ends.
+: CAPTURE-GO ( bool -- ) {: was:bool :}
+   LINES-FD @ 0= if exit then
+   OURS? {: now:bool :}
+   was  now 0=  and if ASIDE @ BUF-ON ! then
+   now  was 0=  and if BUF-ON @ ASIDE !  0 BUF-ON ! then ;
+
+\ Ends the capture set aside and sends what it holds, as the load does once a
+\ rejection's throw leaves the program.
+: UNHELD ( -- )
+   OURS? 0=  ASIDE @ 0=  or if exit then
+   ASIDE @ BUF-ON !  0 ASIDE !  REJECTION:RELEASE ;
+
 \ The rejections that are the check's so far, while the multi-error flag is on.
 : COUNTED ( -- n ) REJECTION:TALLY MULTI-ERR-BASE @ - ;
 
 \ Moves the machine to verdict s at place w.
 : GO ( n n -- ) {: s:n w:n :}
-   MUTED? {: was:bool :}
+   MUTED? OURS? {: was:bool ours:bool :}
    s STATE !  w WHERE !
+   ours CAPTURE-GO
    w ALONE? if 0 else -1 then MULTI-ERR !
    MUTED? {: now:bool :}
-   now  was 0=  and if  NULL-ERR @ >FD FD:STDERR!  REJECTION:TALLY MUTE-AT !  exit then
+   now  was 0=  and if
+      NULL-ERR @ >FD FD:STDERR!  NULL-ERR @ LINES-GO
+      REJECTION:TALLY MUTE-AT !  exit
+   then
    was  now 0=  and if
-      KEPT-ERR @ >FD FD:STDERR!
+      KEPT-ERR @ >FD FD:STDERR!  LINES-FD @ LINES-GO
       REJECTION:TALLY MUTE-AT @ -
       dup MULTI-ERR-BASE @ +  MULTI-ERR-BASE !  DROPPED @ +  DROPPED !
    then ;
@@ -586,14 +629,6 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    sym RECOVERY-LIVE 0<> if s"  was rejected" SAY exit then
    sym CTL-FLAGS-SYM CTL-ACTS and 0<> if s"  acts outside the process" SAY exit then
    s"  did not finish after a word that did not run" SAY ;
-
-\ Whether t lies in root text the command line generated, which no file holds
-\ and no record places.
-: GENERATED? ( str -- bool ) {: t:str :}
-   REJECTION:ROOT-OWN? if false exit then
-   REJECTION:ROOT-TEXT$ {: root:str :}
-   t STR:DATA root STR:DATA - {: at:n :}
-   root STR:LEN 0<>  at 0 < 0=  and  at t STR:LEN + root STR:LEN > 0=  and ;
 
 \ The innermost open file and its bytes, empty until read, when t is
 \ GENERATED?; both empty otherwise.
@@ -707,7 +742,8 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
 \ those the run recorded, the last is the check's when its throw left the run.
 : LEFT-OWN ( n n -- ) {: start:n rc:n :}
    rc EXIT-STATUS:REJECTED =  COUNTED start > and if 1 else 0 then {: thrown:n :}
-   REJECTION:TALLY start - thrown - MULTI-ERR-BASE ! ;
+   REJECTION:TALLY start - thrown - MULTI-ERR-BASE !
+   thrown 0<> if UNHELD then ;
 
 \ Whether the step's word is a declaration that leaves no cell: the engine's, or a definer
 \ whose type states no read past the name it makes.
@@ -749,7 +785,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    0 DROPPED !
    step STEP-IN {: said:str :}
    STATE @ at GO
-   q catch {: rc:n :}
+   q READER-RUN {: rc:n :}
    said STEP-OUT
    token RUN-TOKEN !  untold RUN-UNTOLD !  at-untold UNTOLD-TOKEN !
    parses RUN-PARSES !  was-last RUN-LAST !  was-rest RUN-REST !  held RUN-HELD !
@@ -770,7 +806,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
 : RUN-IMMEDIATE ( [ -- ] str -- ) {: q t:str :}
    RUN-TOKEN @ RUN-LAST @ {: token:str last:bool :}
    t RUN-TOKEN !  false RUN-LAST !
-   q catch {: rc:n :}
+   q READER-RUN {: rc:n :}
    token RUN-TOKEN !  last RUN-LAST !
    rc 0= if exit then
    LOOSE? 0= if rc throw then
@@ -804,7 +840,7 @@ CAST: >ROUTINE ( n -- [ -- ] )
    WHERE @ COUNTED {: back:n start:n :}
    start OWN-AT !
    STATE @ OWN GO
-   n >ROUTINE catch {: rc:n :}
+   n >ROUTINE READER-RUN {: rc:n :}
    STATE @ back GO
    start rc LEFT-OWN
    rc 0<> if rc throw then ;
@@ -845,6 +881,19 @@ CAST: >ROUTINE ( n -- [ -- ] )
    DROP-ADDED  ENDED WHERE @ GO  s" " EXIT-STATUS:SUCCESS die ;
 
 \ ---- the check's start and ends ------------------------------------------------
+\ Whether the load would read, run or reject anything after the running step.
+: LEFT-AFTER? ( -- bool )
+   RUN-PARSES @  RUN-LAST @ 0=  or  RUN-HELD @ or  RUN-REST @ 0<>  or ;
+
+\ The program's `die` at the running step leaves text no check reads.
+: ENDED-SHORT ( -- )
+   STEP-TOKEN$ {: t:str :}
+   s" W-CHECK-ENDED" REJECTION:WARN
+   s" the program ends itself here with status " SAY  AT-EXIT:EXIT-CODE REJECTION:EMIT-N
+   s" , so nothing after it is checked" SAY
+   t REJECTION:AT  s" the process ends in this word's run" SAY
+   REJECTION:KEEP ;
+
 \ Ends the process, status 70, with a record of how many rejections it counted.
 : REJECTED-END ( -- )
    REJECTED {: n:n :}
@@ -853,11 +902,23 @@ CAST: >ROUTINE ( n -- [ -- ] )
    n 1 = if s"  rejection" else s"  rejections" then SAY
    EXIT-STATUS:REJECTED REJECTION:END ;
 
+\ The load ended on a rejection the program had captured as prose: the check's
+\ own record of it, at the running step.
+: PROSE-END ( -- )
+   STEP-TOKEN$ {: t:str :}
+   ENDED WHERE @ GO
+   s" E-CHECK-REJECTED" REJECTION:OPEN
+   s" the program ends on a rejection it wrote to standard error" SAY
+   t REJECTION:AT  s" the process ends in this word's run" SAY
+   REJECTION:KEEP ;
+
 \ Decides the status as the process exits; before FINISH only a `die` (the
 \ program's or an exit action's) or a rejection that ends the process calls it.
 : EXITING ( -- )
    FLUSH
-   REJECTION:ENDED?  MUTED? 0=  and if exit then
+   REJECTION:ENDED?  MUTED? 0=  and if
+      ENDED-PROSE? if PROSE-END then exit
+   then
    STATE @ case
       LOOSE of
          SRCLOC:TOKEN$ >str LOOSE-SYM @ EARLIER s" ends the process"
@@ -865,6 +926,7 @@ CAST: >ROUTINE ( n -- [ -- ] )
       endof
       EXACT of
          ENDED WHERE @ GO
+         RUN-TOKEN @ STR:LEN 0<>  LEFT-AFTER?  and if ENDED-SHORT then
          REJECTED 0<> if REJECTED-END then
       endof
    endcase ;
@@ -907,7 +969,10 @@ CAST: >ROUTINE ( n -- [ -- ] )
 : START ( -- )
    \ Each failure's cause is in the task's errno cell, where its call left it.
    FD:STDERR FD:DUPLICATE FD>N KEPT-ERR !
-   REJECTION:JSON@ if KEPT-ERR @ FACTS-TO then
+   REJECTION:JSON@ if
+      FD:STDOUT FD:DUPLICATE FD>N {: fd:n :}
+      fd LINES-FD !  fd LINES-TO  fd FACTS-TO
+   then
    OS-FILE:NULL-PATH STR:DATA FS:O-WRONLY 0 OS-FILE:OPEN {: n:n :}
    n 0 < if E-FS-OPEN throw then
    n >FD FD:FD-CLOEXEC!  n NULL-ERR !

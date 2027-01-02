@@ -260,15 +260,15 @@ private
    s" a program that misuses an ARENA ends 70" T-LABEL
    WRONG-SRC$ out err oc 70 T-ENDING-EXITED=
    s" each word called with the wrong effect is rejected at the call" T-LABEL
-   err S\" \"code\":\"E-MISMATCH\"" STR:COUNT-SUB 2 T=
-   err S\" \"token\":\"Q:X-NEW\"," STR:COUNT-SUB 1 T=
-   err S\" \"token\":\"Q:X-NEW-DISPOSE\"," STR:COUNT-SUB 1 T=
+   out S\" \"code\":\"E-MISMATCH\"" STR:COUNT-SUB 2 T=
+   out S\" \"token\":\"Q:X-NEW\"," STR:COUNT-SUB 1 T=
+   out S\" \"token\":\"Q:X-NEW-DISPOSE\"," STR:COUNT-SUB 1 T=
    s" and a qualified ARENA whose word is taken privately, at its name" T-LABEL
-   err S\" \"code\":\"E-DUPLICATE-DEFINITION\"" STR:COUNT-SUB 1 T=
-   err S\" \"token\":\"T:X\"," STR:COUNT-SUB 1 T=
+   out S\" \"code\":\"E-DUPLICATE-DEFINITION\"" STR:COUNT-SUB 1 T=
+   out S\" \"token\":\"T:X\"," STR:COUNT-SUB 1 T=
    s" with no other record but the count that ends a check" T-LABEL
-   err S\" \"code\":\"" STR:COUNT-SUB 4 T=
-   err S\" \"code\":\"E-CHECK-REJECTED\"" STR:COUNT-SUB 1 T= ;
+   out S\" \"code\":\"" STR:COUNT-SUB 4 T=
+   out S\" \"code\":\"E-CHECK-REJECTED\"" STR:COUNT-SUB 1 T= ;
 
 : WRONG-USES ( -- )
    [: WRONG-CHECKED ;] CMD:WITH-COMMAND ;

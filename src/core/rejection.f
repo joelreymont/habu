@@ -183,6 +183,14 @@ CAST: >OPTION-CELL ( ^u8 -- ^nullable<u8> )
 CAST: >FLAG ( ^n -- ^bool )
 : JSON ( -- ^bool )
    MAIN-REGION REJECTION-JSON-CELL + cell-view >FLAG ;
+: OUT-CELL ( -- ^n ) MAIN-REGION REJECTION-OUT-CELL + cell-view ;
+\ The lines of this process, an `hb --check --json`, go to descriptor n from here
+\ on; -1 makes it no such process. Private: a program a check runs calls no such
+\ word.
+: LINES-TO ( n -- ) 1 + OUT-CELL ! ;
+\ Whether the record being written is JSON: as the program set, or a check's own.
+: JSON? ( -- bool )
+   OUT-CELL @ 0 <>  BUF-ON @ 0=  and  JSON @ or ;
 : QUIET ( -- ^n ) QUIET-OFF CELL-AT ;
 public
 \ True when every thread writes rejections as JSON.
@@ -389,7 +397,12 @@ public
    0 IN-JSON !  34 EMIT-RAW ;
 
 private
-: FD ( -- n ) BUF-FD @ 2 xor ;
+: FD ( -- n )
+   OUT-CELL @ 0 <> IF OUT-CELL @ 1 - ELSE BUF-FD @ 2 xor THEN ;
+\ Where a capture's text goes: one a checked program took as prose is no line of
+\ the check's.
+: HELD-FD ( -- n )
+   OUT-CELL @ 0 <>  JSON @ 0=  and IF 2 ELSE FD THEN ;
 public
 
 : CAPTURE ( -- )
@@ -405,7 +418,7 @@ public
 : RELEASE ( -- )
    BUF-ON @ 0= IF EXIT THEN
    0 BUF-ON !
-   FD HELD-P @ HELD-U @ >str write drop
+   HELD-FD HELD-P @ HELD-U @ >str write drop
    HELD-N @ SENT-CELL atomic-add drop
    0 HELD-U !  0 HELD-N ! ;
 
@@ -770,20 +783,20 @@ public
 \ most WIDTH bytes: past its first line or its first WIDTH - 3 bytes, the rest
 \ becomes `...`. Other text a note holds, a path or a type, shows in full.
 : EMIT-CUT ( str -- ) {: s:str :}
-   JSON @ IF s EMIT-STR EXIT THEN
+   JSON? IF s EMIT-STR EXIT THEN
    s 10 BYTE-AT {: f:n :}
    f s STR:LEN =  s STR:LEN WIDTH <= and IF s EMIT-STR EXIT THEN
    s STR:DATA  s STR:DATA f WIDTH 3 - min >str CHAR-START  >str EMIT-STR
    s" ..." EMIT-STR ;
 \ Text a record quotes from outside the source, such as a path, shows on one line.
 : EMIT-ESC ( str -- ) {: s:str :}
-   JSON @ IF s EMIT-STR EXIT THEN
+   JSON? IF s EMIT-STR EXIT THEN
    0 BEGIN dup s STR:LEN < WHILE dup s STR:DATA + c@ ESC-BYTE 1 + REPEAT drop ;
 private
 : END-TEXT ( -- )
    PART @ GAP-PART = IF LABEL-PART PART ! THEN
    PART @ DROP-PART = IF LABEL-PART PART ! EXIT THEN
-   JSON @ IF JSON-CLOSE EXIT THEN
+   JSON? IF JSON-CLOSE EXIT THEN
    10 EMIT1 ;
 : BLANKS ( n -- ) {: k:n :}
    0 BEGIN dup k < WHILE 32 EMIT1 1 + REPEAT drop ;
@@ -1104,6 +1117,10 @@ public
       some OF a swap INVOKED-TOKEN$ ENDOF
    ;MATCH ;
 private
+\ Whether t lies in root text the command line generated, which no file holds
+\ and no record places.
+: GENERATED? ( str -- bool ) {: t:str :}
+   ROOT-OWN? 0=  ROOT-TEXT$ t HOLDS?  and ;
 \ Places the token t in the first source holding all of it, as itself or as the
 \ bytes a body copied it from; answers whether one did; never a definer's run.
 : PLACE-IN ( str -- bool ) {: t:str :}
@@ -1151,6 +1168,12 @@ public
    b STR:LEN 0 > 0= IF 0 0= 0= EXIT THEN
    TOOL-OWN? IF b STR:DATA >SOURCE nip ELSE b STR:DATA PLACES-IN? THEN ;
 private
+\ The running step's token, where a record places it: the place of what its
+\ word's run met and no source token spells. Empty for none.
+: STEP-AT$ ( -- str )
+   RUNNING @ data-base TKL-CELL + @ >str {: t:str :}
+   t STR:LEN 0=  t GENERATED?  or IF s" " EXIT THEN
+   t STR:DATA PLACES? IF t ELSE s" " THEN ;
 \ While exit actions run, places at their file and no line: the token an action
 \ reads last is no line of that file. Else places the token t tu, else the
 \ token that built its run, else the reader's token when it is on one or the
@@ -1269,7 +1292,7 @@ private
    SINGLE-NOTE NOTES !  TEXT-LEN @ KEY-AT !  k JSON-KEY  JSON-OPEN ;
 \ A note's key; its value follows.
 : NOTE-KEY ( str -- ) {: k:str :}
-   JSON @ IF
+   JSON? IF
       k JSON-NOTE-KEY
    ELSE
       MARGIN  s" = " EMIT-STR  k EMIT-STR  s" : " EMIT-STR
@@ -1300,7 +1323,7 @@ private
 \ Closes a notes object no HELP closed, then the record.
 : CLOSE-RECORD ( -- )
    CLOSE-PART
-   JSON @ IF  NOTES-CLOSE  125 EMIT1  THEN  10 EMIT1
+   JSON? IF  NOTES-CLOSE  125 EMIT1  THEN  10 EMIT1
    NO-PART PART ! ;
 
 \ Ends the record and sends it, or drops it under QUIET.
@@ -1313,7 +1336,7 @@ private
    1 DEST !  0 TEXT-LEN !  NO-NOTES NOTES !  1 GUTTER !  0 EVALUATED !  0 WORD-U !
    0 LAST-U !  0 LAST-AT !  code STR:DATA CODE-A !  code STR:LEN CODE-U !
    NO-PART PART !
-   JSON @ IF
+   JSON? IF
       123 EMIT1  s" severity" JSON-KEY  sev JSON-STRING
       s" code" FIELD  code JSON-STRING
       s" message" FIELD  JSON-OPEN
@@ -1326,7 +1349,7 @@ private
 \ label the caller gives.
 : EXIT-PLACE ( -- )
    s" raised by an exit action this file's top level registered" {: l:str :}
-   JSON @ IF
+   JSON? IF
       s" file" FIELD  PLACE-FILE$ JSON-STRING
       s" label" FIELD  l JSON-STRING
    ELSE
@@ -1358,7 +1381,7 @@ public
    \ The placed bytes as the file holds them: a checked copy stands its tokens
    \ one blank apart, so a span across blanks is not the copy's length.
    LINE-A @ LEAD-U @ +  AT-END @ AT-BYTE @ - >str {: p:str :}
-   JSON @ IF p PLACE-JSON  LABEL-PART PART !  EXIT THEN
+   JSON? IF p PLACE-JSON  LABEL-PART PART !  EXIT THEN
    p PLACE-PROSE
    EVALUATED @ 0= 0= IF
       0 EVALUATED !
@@ -1389,7 +1412,7 @@ public
 \ The help text follows.
 : HELP ( -- )
    CLOSE-PART
-   JSON @ IF
+   JSON? IF
       NOTES-CLOSE
       s" help" FIELD  JSON-OPEN
    ELSE
@@ -1406,10 +1429,15 @@ public
 \ Ends the open record and the process with status n; a capture's records go
 \ out first, since `die` sends none.
 : END ( n -- ) {: rc:n :}
-   1 ENDED-CELL !
+   OUT-CELL @ 0 <>  JSON? 0=  and IF 2 ELSE 1 THEN ENDED-CELL !
    KEEP  RELEASE  s" " rc die ;
 \ True once END has begun ending the process on this thread.
 : ENDED? ( -- bool ) ENDED-CELL @ 0= 0= ;
+private
+\ True once END has ended a check's program on a record its capture took as
+\ prose, which is no line of the check's.
+: ENDED-PROSE? ( -- bool ) ENDED-CELL @ 2 = ;
+public
 
 private
 : CARRY-A ( -- ^^u8 ) REJECTION-CARRY-A-CELL DATA-CELL ;
@@ -1509,8 +1537,13 @@ public
 
 : PENDING-FAILS? ( -- bool ) PENDING-FAILS @ 0 <> ;
 
-\ Whether the newest throw this thread began carries the kept record.
-: CARRIED? ( -- bool )  STAMP NEWEST?  CARRY-U @ 0 <>  and ;
+\ Whether the newest throw this thread began carries the kept record. One a
+\ checked program's capture had made prose is none once a line of the check's
+\ would be JSON.
+: CARRIED? ( -- bool )
+   STAMP NEWEST?  CARRY-U @ 0 <>  and 0= IF 0 0= 0= EXIT THEN
+   OUT-CELL @ 0=  JSON? 0=  or IF 0 0= EXIT THEN
+   CARRY-A @ c@ 123 = ;
 
 \ The text stated with code n, while the throw that stated it, or one carrying
 \ it on, is the newest this thread began; else empty.

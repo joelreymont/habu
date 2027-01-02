@@ -126,7 +126,7 @@ TYPED-VARIABLE READER-STORAGE JSON:cursor
 \ The stream's next line that is no fact the check writes beside its records.
 : NEXT-LINE ( -- str )
    begin
-      GT-ERR$ POS @ JSONL:SPLIT-LINE drop {: line:str next:n :}
+      GT-OUT$ POS @ JSONL:SPLIT-LINE drop {: line:str next:n :}
       next POS !  line
       line S\" {\"fact\":" STR:STARTS-WITH?
    while drop repeat ;
@@ -157,7 +157,7 @@ TYPED-VARIABLE READER-STORAGE JSON:cursor
    s" E-CHECK-REJECTED" JSON:READ-STR-EQ? 0= if JSON:READ-CLOSE
       s" a record no case wants" FAIL
    then JSON:READ-CLOSE
-   POS @ GT-ERR$ STR:LEN <> if s" the stream holds more after its last record" FAIL then ;
+   POS @ GT-OUT$ STR:LEN <> if s" the stream holds more after its last record" FAIL then ;
 
 public
 

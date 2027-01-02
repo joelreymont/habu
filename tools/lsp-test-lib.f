@@ -1079,7 +1079,8 @@ variable OPEN-N
 \ opens it and the waiting one reads its end. While check-gate/unrun exists the
 \ gate reads its stdin to the end and exits 89 without running the engine.
 \ While check-gate/incomplete exists, a check whose arguments or stdin hold its
-\ text, any check when it is empty, runs the engine without exec, then exits 89.
+\ text, any check when it is empty, runs the engine without exec, then kills
+\ itself.
 
 PROCESS-SYMBOLS
 FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
@@ -1125,7 +1126,7 @@ TYPED-VARIABLE GATE-W fd                 \ the test's end of the gate's FIFO
    TXT-B BYTES+
    s\"       esac\n   fi\nfi\n" TXT-B BYTES+
    s\" if [ -n \"$end\" ]; then\n   " TXT-B BYTES+
-   hb QUOTED+ s\"  \"$@\"\n   exit 89\nfi\nexec " TXT-B BYTES+
+   hb QUOTED+ s\"  \"$@\"\n   kill -KILL $$\nfi\nexec " TXT-B BYTES+
    hb QUOTED+ s\"  \"$@\"\n" TXT-B BYTES+ ;
 
 \ Written once, before the first server starts.
@@ -2552,8 +2553,8 @@ variable PUB-COUNT
    INCOMPLETE-ON
    SAY
    TEXT-INC A-PATH CHECKS
-   A-PATH s" not checked: exit 89" SAID
-   A-PATH 2 EXPECT A-PATH s" not checked: exit 89" NOTICE+ PUBLISHES
+   A-PATH s" not checked: signal 9" SAID
+   A-PATH 2 EXPECT A-PATH s" not checked: signal 9" NOTICE+ PUBLISHES
    LOGGED
    INCOMPLETE-OFF ;
 
@@ -2589,8 +2590,8 @@ variable PUB-COUNT
    A-PATH 2 EXPECT A-PATH s" not checked: deadline passed" NOTICE+ PUBLISHES
    ENDS ;
 
-\ The check gate ends the check with a status of its own after the check wrote
-\ H1's packet: the packet rejects the document.
+\ A signal ends the check after it wrote H1's packet: the packet stands after the
+\ line that says so.
 : TEXT-H1 ( -- str )  s\" : H1 ( n -- n ) NOSUCHWORD ;\n" ;
 
 : INCOMPLETE-PACKET-TURNS ( -- )
@@ -2600,8 +2601,9 @@ variable PUB-COUNT
    SAY
    SESSION-CAPABILITIES
    TEXT-H1 A-PATH CHECKS
-   A-PATH s" rejected" COMPLETED
-   A-PATH 1 EXPECT 0 16 0 26 1 s" E-UNDEFINED" DIAG+ PUBLISHES
+   A-PATH s" not checked: signal 9" SAID
+   A-PATH 1 EXPECT A-PATH s" not checked: signal 9" NOTICE+
+   0 16 0 26 1 s" E-UNDEFINED" DIAG+ PUBLISHES
    INCOMPLETE-OFF ;
 
 \ The public W shares the private W's tail: the packet is at the public
@@ -2705,6 +2707,14 @@ variable PUB-COUNT
 : STOPS-AT-TOP ( -- str )
    s\" : GRAB ( -- ) parse-name drop ;\nGRAB x\n: HAND ( -- ) [: 0 0 kill drop ;] execute ;\nHAND\n: LATER ( -- ) ;\n" ;
 
+\ A program may end itself with any status: text its load never reads is not
+\ checked, and one that ends at its end is.
+: ENDS-MIDWAY ( -- str )  s\" s\\\" one\\ntwo\" 3 die\n: LATER ( -- n ) ;\n" ;
+: ENDS-LAST ( -- str )  s\" s\\\" one\\ntwo\" 3 die\n" ;
+\ A record with no place stands at the document's start.
+: REJECTS-PLACELESS ( -- str )
+   s\" s\" E-MINE\" REJECTION:OPEN s\" mine\" REJECTION:EMIT-STR 70 REJECTION:END\n" ;
+
 : TOP-LEVEL-TURNS ( -- )
    SESSION-INITIALIZE
    A-PATH UNDEFINED-AT-TOP 1 OPENS
@@ -2717,7 +2727,20 @@ variable PUB-COUNT
    SAY
    STOPS-AT-TOP A-PATH CHECKS
    A-PATH s" deferred" COMPLETED
-   A-PATH 2 EXPECT 3 0 3 4 2 s" E-CHECK-STOPPED" DIAG+ PUBLISHES ;
+   A-PATH 2 EXPECT 3 0 3 4 2 s" E-CHECK-STOPPED" DIAG+ PUBLISHES
+   A-PATH ENDS-MIDWAY 3 CHANGES
+   SAY
+   ENDS-MIDWAY A-PATH CHECKS
+   A-PATH s" deferred" COMPLETED
+   A-PATH 3 EXPECT 0 16 0 19 2 s" W-CHECK-ENDED" DIAG+ PUBLISHES
+   A-PATH ENDS-LAST 4 CHANGES
+   SAY
+   ENDS-LAST A-PATH 4 s" verified" LISTED
+   A-PATH REJECTS-PLACELESS 5 CHANGES
+   SAY
+   REJECTS-PLACELESS A-PATH CHECKS
+   A-PATH s" rejected" COMPLETED
+   A-PATH 5 EXPECT 0 0 0 0 1 s" E-MINE" DIAG+ PUBLISHES ;
 
 : U3-PATH ( -- str )  s" u3.f" FIXTURE ;
 : TEXT-U3-N ( -- str )  s\" : U3 ( n -- ) drop ;\n" ;
@@ -4507,8 +4530,8 @@ create WAS-B HDR-BYTES allot
    INCOMPLETE-ON
    SAY
    TEXT-LK-MOVED LK-PATH CHECKS
-   LK-PATH s" not checked: exit 89" SAID
-   LK-PATH 2 EXPECT LK-PATH s" not checked: exit 89" NOTICE+ PUBLISHES
+   LK-PATH s" not checked: signal 9" SAID
+   LK-PATH 2 EXPECT LK-PATH s" not checked: signal 9" NOTICE+ PUBLISHES
    s" 3" LINKS-START LINKS-END
    LOGGED
    INCOMPLETE-OFF ;
@@ -6079,8 +6102,8 @@ variable PROBE-DECLS
    INCOMPLETE-ON
    SAY
    TEXT-DEF-C-SWAPPED DEF-A-PATH CHECKS
-   DEF-A-PATH s" not checked: exit 89" SAID
-   DEF-A-PATH 2 EXPECT DEF-A-PATH s" not checked: exit 89" NOTICE+ PUBLISHES
+   DEF-A-PATH s" not checked: signal 9" SAID
+   DEF-A-PATH 2 EXPECT DEF-A-PATH s" not checked: signal 9" NOTICE+ PUBLISHES
    s" 3" NOWHERE
    s" 4" SYMBOLS-START
    s" DEF-ONE" 12 DEF-A-PATH URI-OF 0 2 9 s" " SYMBOL+

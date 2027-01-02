@@ -158,9 +158,8 @@ DYNAMIC-BUFFER PADDED u8
 \ A check of BAD on stdin whose records are JSON.
 : JSON-PASS ( str -- ) {: label:str :}
    70 label GE-EXPECT-RC
-   s" " label GE-EXPECT-OUT
-   S\" {\"severity\":\"error\",\"code\":\"E-MISMATCH\"," label GE-EXPECT-ERR-HAS
-   s" error[" label GE-EXPECT-ERR-LACKS ;
+   s" " label GE-EXPECT-ERR
+   S\" {\"severity\":\"error\",\"code\":\"E-MISMATCH\"," label GE-EXPECT-OUT-HAS ;
 
 : BAD$ ( -- str ) S\" : BAD ( -- n ) 1 2 ;\n" ;
 
@@ -174,10 +173,9 @@ DYNAMIC-BUFFER PADDED u8
 
 : JSON-USAGE ( str str -- ) {: want:str label:str :}
    64 label GE-EXPECT-RC
-   s" " label GE-EXPECT-OUT
+   s" " label GE-EXPECT-ERR
    SB-RESET  S\" {\"severity\":\"error\",\"code\":\"E-HB-USAGE\",\"message\":\"" SB-APPEND
-   want SB-APPEND  SB$ label GE-EXPECT-ERR-HAS
-   s" error[" label GE-EXPECT-ERR-LACKS ;
+   want SB-APPEND  SB$ label GE-EXPECT-OUT-HAS ;
 
 : CHECK-JSON-USAGE ( -- )
    s" " [: s" --json" GE-ARG+ FILE-ARG ;] RUN

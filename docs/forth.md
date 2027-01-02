@@ -1220,8 +1220,12 @@ named words, with one word that runs them in order.
   process or takes a value such a word left (docs/architecture.md "Loading
   checks and runs"). Naming or storing the program's acting code, as a library's
   setup does with a tick or a quotation literal, runs. Standard input and output
-  are the null device; records go to standard error, as prose or, with `--json`,
-  each rejection or warning as one JSON object on one line: `severity`, `code`
+  are the null device for the program. Without `--json` records go to standard
+  error as prose. With it every line on the standard output the check was started
+  with is one JSON object, whatever the program sets with `REJECTION:JSON!`,
+  `REJECTION:FD!` or `REJECTION:CAPTURE`, and standard error holds only what the
+  program writes there, a `die`'s text and the kernel's lines. A rejection or a
+  warning has `severity`, `code`
   and `message`, and, where the record has them, its place (`file`, `line`,
   `column`, `byte_start`, `byte_end`, `token`, `source_line`, `label`), `notes`
   and `help`. `--json` also writes what the check reads, as it learns it, each a
@@ -1231,7 +1235,8 @@ named words, with one word that runs them in order.
   loader act, with the file it stands `in`, its operand's `byte_start` and
   `byte_end`, the file's `path` and the `outcome`, `read` or `held`, or, before
   the rejection of an act that read nothing, `missing` for each path looked for, in
-  that order, or `unread` for a file that is there and cannot be read;
+  that order, or `unread` for a file that is there and cannot be read, its operand
+  the token of the running step where a word's run passed a path no token spells;
   `definition`, a name a file declares, with the `kind` of statement, its `class`
   (`word`, `constant`, `storage`, `export` or `constructor`), the `word` as
   spelled, `decl_visit`, the number of its file, `decl_name`, `package` and
@@ -1275,7 +1280,9 @@ named words, with one word that runs them in order.
   status 70: rebuild `bin/hb` to check a change to one. It ends at the program's
   end, status 0, or 70 when it rejected code, with `E-CHECK-REJECTED` counting
   its rejections; at any other throw, `die` or fault before any word was
-  skipped, with the load's record and status; or with `E-CHECK-STOPPED`, status
+  skipped, with the load's record and status, and for a `die`
+  or `bye` that leaves program text unread the warning `W-CHECK-ENDED` at the step
+  that ended the process, since nothing after it is checked; or with `E-CHECK-STOPPED`, status
   70 when a definition was rejected before it, else 1, where only a run it did
   not make tells what follows: a word it does not run may define a name, unless it
   is the program's `create … does>` definer, which reads only the name it makes and

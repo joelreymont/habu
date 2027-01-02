@@ -159,7 +159,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 \ The check of the arguments added, with IN as its stdin, exits WANT; its
 \ records are split for FIELD=.
 : CHECKED ( str n -- )
-   STREAMED  GT-ERR$ GJA-SPLIT-LINES  RECORDS-KEPT ;
+   STREAMED  GT-OUT$ GJA-SPLIT-LINES  RECORDS-KEPT ;
 
 : CHECK-EXIT ( n -- )
    {: want:n :}
@@ -169,7 +169,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 \ The check accepts the fixture and writes no record.
 : CERTIFIED ( -- )
    0 CHECK-EXIT
-   GJA-LINE# @ 0<> IF GT-ERR$ type THEN
+   GJA-LINE# @ 0<> IF GT-OUT$ type THEN
    GJA-LINE# @ 0 T= ;
 
 : FIELD-MISSING ( str -- )
@@ -3880,15 +3880,13 @@ variable PROGRAMS
    s\"    s\" LOADX       \" PUT evaluate-closed ;" SB-APPEND LF+
    s" TWICE" SB-APPEND LF+
    s" spent-closed-twice.f" FIXTURE!
-   s" error[E-MISSING-SOURCE]" 70 RAN
-   GT-ERR$ s"  --> " STR:CONTAINS? TFALSE
+   s" E-MISSING-SOURCE" 9 1 RAN-AT
    GT-ERR$ s" = word:" STR:CONTAINS? TFALSE
    s" a literal a definition passes to `included` at run time" T-LABEL
    SB-RESET  s\" : GO ( -- ) s\" nofile.f\" included ;" SB-APPEND LF+
    s" GO" SB-APPEND LF+
    s" spent-run-time.f" FIXTURE!
-   s" error[E-MISSING-SOURCE]" 70 RAN
-   GT-ERR$ s"  --> " STR:CONTAINS? TFALSE
+   s" E-MISSING-SOURCE" 2 1 RAN-AT
    GT-ERR$ s" = word:" STR:CONTAINS? TFALSE ;
 
 \ A check of the fixture and the file DEP-PATH$ names, listed in that order.

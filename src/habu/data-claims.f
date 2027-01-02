@@ -130,8 +130,10 @@ create TAB
    FAULT-ADDRESS-CELL                 1 cells                 CLAIM FAULT-ADDRESS-CELL
    FAULT-AT-CELL                      1 cells                 CLAIM FAULT-AT-CELL
    FAULT-OWNER-CELL                   1 cells                 CLAIM FAULT-OWNER-CELL
+   READER-CATCH-CELL                  1 cells                 CLAIM READER-CATCH-CELL
    DBASE-CELL                         1 cells                 CLAIM DBASE-CELL
    REJECTION-JSON-CELL                1 cells                 CLAIM REJECTION-JSON-CELL
+   REJECTION-OUT-CELL                 1 cells                 CLAIM REJECTION-OUT-CELL
    REJECTION-SENT-CELL                1 cells                 CLAIM REJECTION-SENT-CELL
    REJECTION-CARRY-A-CELL             1 cells                 CLAIM REJECTION-CARRY-A-CELL
    REJECTION-CARRY-U-CELL             1 cells                 CLAIM REJECTION-CARRY-U-CELL

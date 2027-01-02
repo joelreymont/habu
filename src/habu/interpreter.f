@@ -48,6 +48,7 @@ require src/core/top-row.f
 require src/core/numeral.f
 require src/habu/check-run.f
 require src/habu/check-facts.f
+require src/lib/reason.f
 
 package INTERPRETER
 private
@@ -76,6 +77,7 @@ private
 
 EXPORT BOOT:data-base
 EXPORT BOOT:xt!
+EXPORT REASON:READER-RUN
 EXPORT CHECKER-RESOLVE:USED-ONLY?
 EXPORT CHECKER-RESOLVE:bare-scope-find
 
@@ -4256,7 +4258,7 @@ SCRATCH-VARIABLE CHAIN-FILE-CAP      \ in bytes
    s STR:DATA s STR:LEN + INPUT-END !
    TOKENS-CELL CELL@ 1 + TOKENS-CELL CELL!
    f NULLABLE:SOME FRAME-ARG !
-   [: FRAME-HELD FRAME-LINK true [: [: RUN-TOKENS ;] catch LEFT ;] READING ;]
+   [: FRAME-HELD FRAME-LINK true [: [: RUN-TOKENS ;] READER-RUN LEFT ;] READING ;]
    catch {: code:n :}
    code FRAME-EXIT {: out:n :}
    out case
@@ -4324,7 +4326,7 @@ SCRATCH-VARIABLE CHAIN-FILE-CAP      \ in bytes
    s STR:DATA first + CURSOR !  s STR:DATA SRCLOC:INB-CELL ADDR!
    s STR:DATA end + INPUT-END !
    f NULLABLE:SOME FRAME-ARG !
-   [: FRAME-HELD FRAME-LINK own [: [: RUN ;] catch LEFT ;] READING ;]
+   [: FRAME-HELD FRAME-LINK own [: [: RUN ;] READER-RUN LEFT ;] READING ;]
    catch {: code:n :}
    code FRAME-EXIT {: out:n :}
    out case

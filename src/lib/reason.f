@@ -28,6 +28,11 @@
 \ writes the text; a TEXT$ of any other throw leaves it. A `finally` holds the
 \ FAULT- cells with the text, so its body's fault keeps its address and word
 \ past a fault or a TEXT$ in its cleanup.
+\ READER'S CATCH. READER-CATCH-CELL is 0 or the catch frame READER-RUN runs a
+\ text in. READER-RUN stores its frame and puts back the one before; the crash
+\ handler, delivering a fault to that frame, stores 0 and writes no record, and
+\ READER-RUN, finding 0, writes it at the running token. A fault a nearer catch
+\ takes finds another frame: the handler writes its record, with no place.
 \ STORAGE CLASS. TASK-LOCAL: per task two vector cells, the last text and the
 \ next, and a hide count in the REASON-ABI band (src/habu/layout.f), beside
 \ the text cells REJECTION keeps, and REASON-ABI's levels cell: a vector of
@@ -53,6 +58,7 @@ EXPORT POINTER-STORAGE:DATA-CELL
 EXPORT XREF:XREF-ADDR>REC
 EXPORT REASON-ABI:HOLDS-CELL
 EXPORT REASON-ABI:LEVELS-CELL
+EXPORT REJECTION:STEP-AT$
 
 \ The band states each cell's width in bytes; a narrower one would let the
 \ last cell's store reach the next band.
@@ -189,14 +195,20 @@ HB-TARGET-WASM? 0= [if]
 \ crash handler keeps.
 : FAULT-CELL ( n -- ^n )  data-base swap + cell-view ;
 
-\ Appends 0x and n's 16 hex digits, lower case as the fault's record has them.
+\ Hex digit k of n's 16, the first the highest, lower case as the fault's
+\ record has them.
+: DIGIT ( n n -- u8 ) {: v:n k:n :}
+   v 60 k 4 * - rshift 15 and
+   dup 10 < if [char] 0 + else 10 - [char] a + then >U8 ;
+
+\ Appends 0x and n's 16 hex digits.
 : HEX-PUT ( n ^VEC:vector<u8> -- ) {: v:n t:^ :}
    s" 0x" t VEC:APPEND
-   16 0 ?do
-      v 60 i 4 * - rshift 15 and
-      dup 10 < if [char] 0 + else 10 - [char] a + then
-      >U8 t VEC:PUSH c!
-   loop ;
+   16 0 ?do v i DIGIT t VEC:PUSH c! loop ;
+
+: HEX-SAY ( n -- ) {: v:n :}
+   s" 0x" REJECTION:EMIT-STR
+   16 0 ?do v i DIGIT REJECTION:EMIT1 loop ;
 
 \ Whether the record at the address, 0 for none, still holds code address n: a
 \ definition made since the fault may have taken the record of a dropped word.
@@ -231,6 +243,44 @@ HB-TARGET-WASM? 0= [if]
    then
    s STR:DATA REASON-ABI:TEXT-A-OFF DATA-CELL !
    s STR:LEN REASON-ABI:TEXT-U-OFF FAULT-CELL ! ;
+
+\ A stack overflow's help, in fault-record.f CRS-HELP$'s words: that file is
+\ the builder's and hb holds no copy of it.
+: BOUNDS-HELP$ ( -- str )
+   s" give a recursion an exit, or keep fewer values on the stack" ;
+
+\ The notes of a fault's record: its address, for a memory fault, and the word
+\ whose code faulted, else that code's address.
+: FAULT-NOTES ( bool -- ) {: memory:bool :}
+   memory if
+      s" address" REJECTION:NOTE  FAULT-ADDRESS-CELL FAULT-CELL @ HEX-SAY
+   then
+   FAULT-OWNER-CELL FAULT-CELL @  FAULT-AT-CELL FAULT-CELL @ {: owner:n at:n :}
+   owner at HOLDS-CODE? 0= if  s" at" REJECTION:NOTE  at HEX-SAY exit  then
+   s" in" REJECTION:NOTE  owner XREF-ADDR>REC XREF-NAME$ REJECTION:EMIT-STR ;
+
+\ Writes the record the crash handler left of the fault thrown as code, at the
+\ running token, as the handler writes one (src/habu/fault-record.f).
+: FAULT-SAID ( n -- ) {: code:n :}
+   code REJECTION:CARRIED-TEXT$ {: kind:str :}
+   code EXIT-STATUS:MEMORY-FAULT = {: memory:bool :}
+   memory if s" E-MEMORY-FAULT" else s" E-STACK-BOUNDS" then REJECTION:OPEN
+   kind REJECTION:EMIT-STR
+   STEP-AT$ {: t:str :}
+   t STR:LEN 0<> if t REJECTION:AT  s" this faulted" REJECTION:EMIT-STR then
+   memory FAULT-NOTES
+   memory 0= if REJECTION:HELP  BOUNDS-HELP$ REJECTION:EMIT-STR then
+   REJECTION:SAVE  REJECTION:SEND-SAVED ;
+
+\ Runs q, which reads and runs a text, in a catch: the code it throws, 0 for
+\ none. A fault this catch takes has its record written here.
+: READER-RUN ( [ -- ] -- n ) {: q :}
+   READER-CATCH-CELL FAULT-CELL @ {: outer:n :}
+   [: HND-CELL FAULT-CELL @ READER-CATCH-CELL FAULT-CELL !  q execute ;] catch {: rc:n :}
+   READER-CATCH-CELL FAULT-CELL @ 0=  rc 0<>  and {: left:bool :}
+   outer READER-CATCH-CELL FAULT-CELL !
+   left if rc FAULT-SAID then
+   rc ;
 [then]
 
 \ Runs the part on the next text; a text dropped since OPEN takes none.

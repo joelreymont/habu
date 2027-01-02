@@ -15,17 +15,21 @@ require src/lib/test/runner.f
 package MEMORY-FAULT-TEST
 private
 
-\ The uncaught fault's record: the address and the word that read it.
+\ The uncaught fault's record: the token on line 2 whose run faulted, the
+\ address and the word that read it.
 : RECORD-0$ ( -- str )
    SB-RESET
    S\" error[E-MEMORY-FAULT]: a read or write faulted\n" SB-APPEND
+   S\"  --> <input>:2:1\n  |\n2 | W\n  | ^ this faulted\n" SB-APPEND
    S\"   = address: 0x0000000000000000\n  = in: W\n\n" SB-APPEND
    SB$ ;
 
-\ The jump's record: the address's 16 hex digits and the word that executed it.
-: RECORD-JUMP$ ( str str -- str ) {: addr:str name:str :}
+\ The jump's record: its place's lines, none for a caught one, the address's 16
+\ hex digits and the word that executed it.
+: RECORD-JUMP$ ( str str str -- str ) {: place:str addr:str name:str :}
    SB-RESET
    S\" error[E-MEMORY-FAULT]: a jump to an address holding no code\n" SB-APPEND
+   place SB-APPEND
    S\"   = address: 0x" SB-APPEND  addr SB-APPEND
    S\" \n  = in: " SB-APPEND
    name SB-APPEND  S\" \n\n" SB-APPEND
@@ -395,6 +399,7 @@ PATH-CAP BUFFER: BUILT-OUT    variable BUILT-OUT-U
    s" JUMP16" GE-SRC-LINE
    RUN-BUF
    110 s" an uncaught jump to address 16" GE-EXPECT-RC
+   S\"  --> <input>:2:1\n  |\n2 | JUMP16\n  | ^^^^^^ this faulted\n"
    s" 0000000000000010" s" JUMP16" RECORD-JUMP$ s" an uncaught jump to address 16" GE-EXPECT-ERR
    GE-SRC-RESET
    s" TRUSTED: JUMP16 ( -- ) 16 execute ;" GE-SRC-LINE
@@ -427,7 +432,7 @@ PATH-CAP BUFFER: BUILT-OUT    variable BUILT-OUT-U
    s" AIM CATCH16" GE-SRC-LINE
    RUN-BUF
    S\" caught 110\n" s" a jump to address 16 through catch" GE-EXPECT-OUT
-   s" 0000000000000010" s" CATCH16" RECORD-JUMP$ s" a jump to address 16 through catch" GE-EXPECT-ERR
+   s" " s" 0000000000000010" s" CATCH16" RECORD-JUMP$ s" a jump to address 16 through catch" GE-EXPECT-ERR
    s" PASS: a jump through catch names its caller" type cr ;
 
 \ Under a catch the main DATA's HND-CELL holds its frame's address, on the
@@ -525,7 +530,7 @@ PATH-CAP BUFFER: BUILT-OUT    variable BUILT-OUT-U
    s" AIM RUN" GE-SRC-LINE
    RUN-BUF
    S\" caught 110\n" s" a jump to a non-canonical address" GE-EXPECT-OUT
-   s" 0001000000000010" s" FAR" RECORD-JUMP$ s" a jump to a non-canonical address" GE-EXPECT-ERR
+   s" " s" 0001000000000010" s" FAR" RECORD-JUMP$ s" a jump to a non-canonical address" GE-EXPECT-ERR
    s" PASS: a jump to a non-canonical address names its caller" type cr ;
 
 \ A watchpoint at address 16 makes the trap handler itself load from the

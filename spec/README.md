@@ -2295,7 +2295,7 @@ end of its pipe, one child it spawns `REAPED src/lib/process-reaper.f:136-141`
 and one grandchild the child forks into the reaper's group. The reaper, this
 program started as habu-reaper
 (`REAPER-ENTRY src/lib/process-reaper.f:116-120`, called first by
-`ROUTED src/habu/main.f:504-505`), reads the pipe until end of file
+`ROUTED src/habu/main.f:506-507`), reads the pipe until end of file
 (`DRAIN src/lib/process-reaper.f:53-54`), then kills every process in its
 group, each with its tree
 (`PROC-TREE:KILL-PEERS src/lib/process-tree.f:1532`, a peer walk

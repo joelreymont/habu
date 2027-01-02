@@ -1,9 +1,10 @@
 \ fault-record.f - the text of the fault records a rejection's machine code
 \ writes. A fault record is the bytes package REJECTION writes for an unplaced
-\ rejection of the same parts, in prose or, when the main DATA's
-\ REJECTION-JSON-CELL is set, as one JSON object. A site's emitter opens the
-\ record with its code and message, adds notes, then stops or keeps it, the
-\ open record a linear token the checker holds to that order; each
+\ rejection of the same parts, in prose or as one JSON object, on the
+\ descriptor, as the main DATA's REJECTION-OUT-CELL and REJECTION-JSON-CELL
+\ say. A site's emitter opens the record with its code and message, adds notes,
+\ then stops or keeps it, the open record a linear token the checker holds to
+\ that order; each
 \ part's static text is built here twice, prose and JSON, and the run writes
 \ the one the flag picks. REJECTION is Forth on a thread's VM stacks, and these
 \ sites run where none can: a signal handler (no Forth word is

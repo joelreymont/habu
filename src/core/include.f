@@ -309,6 +309,7 @@ public
 \ layer uses only core bytes, mappings and the realpath, readlink, lstat64,
 \ access, open-dir, open-nowait, fstat64 and close OS primitives.
 package SOURCE-ROOT
+EXPORT REJECTION:STEP-AT$
 EXPORT ARENA-PAGES:ARENA-ROOM
 EXPORT BOOT:data-base
 EXPORT BOOT:ptr-cell!
@@ -1110,11 +1111,28 @@ private
    n CANON-U !
    CANON$ JOIN-BUF JOIN-U @ >str STR:= if CANON$ REAL! then ;
 
+\ The place of a load's rejection: the request's token t, else the running
+\ step's, whose word's run asked for the file. Empty for a command line's own.
+: ASKED-AT ( str -- str ) {: t:str :}
+   t STR:LEN 0 <> if t exit then
+   STEP-AT$ ;
+
+\ Whether p, the place of request s, is the running step's word and not the
+\ path a loader word read after itself.
+: STEPPED? ( str str -- bool ) {: p:str s:str :}
+   p STR:LEN 0 <>  p STR:DATA SRCLOC:TOKEN$ drop =  and  p s STR:= 0=  and ;
+
+: RUN-LOOKED ( -- )
+   s" this word's run looked for the file" REJECTION:EMIT-STR ;
+
 : OUTSIDE-ROOT ( str str -- ) {: s:str p:str :}
    s" E-POLICY" REJECTION:OPEN
    96 REJECTION:EMIT1  s REJECTION:EMIT-STR
    s" ` lies outside the source root" REJECTION:EMIT-STR
-   p STR:LEN 0 <> if p REJECTION:AT  s" outside the root" REJECTION:EMIT-STR then
+   p STR:LEN 0 <> if
+      p REJECTION:AT
+      p s STEPPED? if RUN-LOOKED else s" outside the root" REJECTION:EMIT-STR then
+   then
    s" root" REJECTION:NOTE
    POLICY-ROOT-BUF POLICY-ROOT-U @ >str REJECTION:EMIT-STR
    REJECTION:HELP
@@ -2012,7 +2030,7 @@ private
 SELECTED-INSTALL
 
 \ The source token an open that fails stands at: LOAD-RUN binds its caller's
-\ request token, empty for one no frame holds; RUN-PROGRAM, WITH-BYTES and
+\ request token, or the running step's for one no frame holds; RUN-PROGRAM, WITH-BYTES and
 \ WITH-SUPPLIED bind it empty. Each binds it for its load and puts the
 \ previous one back when the load ends.
 TYPED-VARIABLE REQUEST-AT str SCRATCH-ONLY
@@ -2074,15 +2092,18 @@ private
    s" check that the file exists and is readable" REJECTION:EMIT-STR ;
 
 \ The record of path, not read to its end, labelled why and os error e; at t tu
-\ with path in a note labelled note, else unplaced; written through its help.
+\ with path in a note labelled note, or at the running step; else unplaced;
+\ written through its help.
 : UNREAD-OS-RECORD ( str str str n str -- )
    {: t:str path:str why:str e:n note:str :}
    t path 0 STATE-UNREAD TELL
    s" E-UNREADABLE-SOURCE" REJECTION:OPEN
    s" cannot read `" REJECTION:EMIT-STR
-   t STR:LEN 0= if
+   t STR:LEN 0=  t REQUEST$ STEPPED?  or if
       path REJECTION:EMIT-STR  s" `: " REJECTION:EMIT-STR
-      why e UNREAD-WHY  REJECTION:HELP exit
+      why e UNREAD-WHY
+      t STR:LEN 0 <> if t REJECTION:AT  RUN-LOOKED then
+      REJECTION:HELP exit
    then
    t REJECTION:EMIT-STR  96 REJECTION:EMIT1
    t REJECTION:AT  why e UNREAD-WHY
@@ -2270,7 +2291,10 @@ HB-TARGET-WINDOWS? [if]
    s" E-MISSING-SOURCE" REJECTION:OPEN
    s" cannot open `" REJECTION:EMIT-STR  s REJECTION:EMIT-STR
    96 REJECTION:EMIT1
-   p STR:LEN 0 <> if p REJECTION:AT  s" not found" REJECTION:EMIT-STR then
+   p STR:LEN 0 <> if
+      p REJECTION:AT
+      p s STEPPED? if RUN-LOOKED else s" not found" REJECTION:EMIT-STR then
+   then
    s" searched" REJECTION:NOTE
    entry  s PATH-ABSOLUTE?  or if
       p CWD$ s JOIN CANONICAL drop SEARCHED
@@ -2327,7 +2351,7 @@ public
 
 private
 
-: LOAD-RESOLVE ( str str -- str bool ) {: s:str t:str :}
+: LOAD-RESOLVE ( str str -- str bool ) ASKED-AT {: s:str t:str :}
    s REQUEST! REQUIRE-BASE @ SELECT {: found:bool :}
    found 0= if REQUEST$ t INCLUDE-FALSE MISSING-SOURCE then
    >r REQUEST$ t CONFINE-AS r> ;
@@ -3286,11 +3310,11 @@ public
 private
 
 \ Loads a u, read by reader id, for w, the word the program called; an open of a
-\ u that fails stands at the request token t tu, or nowhere when it is empty; entry
+\ u that fails stands where ASKED-AT of the request token t tu says; entry
 \ is the one a load that throws before it commits removes, or NO-ENTRY.
 : LOAD-RUN ( str str str n n -- )
    {: t:str w:str s:str id:n entry:n :}
-   REQUEST-AT @ {: ra:str :}  t REQUEST-AT !
+   REQUEST-AT @ {: ra:str :}  t ASKED-AT REQUEST-AT !
    [: w s id entry LOAD-RAW ;] catch {: rc:n :}
    ra REQUEST-AT !
    rc 0 <> if rc throw then ;
