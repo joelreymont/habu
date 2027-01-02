@@ -89,6 +89,24 @@ TYPED-VARIABLE CONFIG PROP:config
    [: fonts PDF-FONT:CLOSE ;] finally ;
 : BLANK-PAGE ( ^PDF:index ^PDF:page ^ARENA:arena -- )
    RENDER {: s:^ :} s 75 130 PIX 255 255 255 RGB= TTRUE s 5 195 PIX 0 0 255 RGB= TTRUE ;
+: STYLE-BLANK ( ^PDF:index ^PDF:page ^ARENA:arena -- )
+   RENDER {: s:^ :}
+   \ Check the whole widget rectangle and its immediate border.
+   s RASTER:PIXELS {: bytes:str w:n h:n stride:n :}
+   141 119 ?do 151 49 ?do bytes STR:DATA j stride * + i 4 * + LE:u32@ 4294967295 <> if
+      false TTRUE unloop unloop exit then loop loop true TTRUE ;
+: STYLE-CASES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" " s" " s" /MK << >> /BS << /W 1 /S /U >>" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
+   a [: STYLE-BLANK ;] RUN-DOC
+   [: s" " s" " s" /MK << /BC [1 0 0] >> /BS << /W 1 /S /U >>" s" " s" " s" [50 60 150 80]" false a PDF-FIXTURE:WIDGET-AT
+      a [: STYLE-BLANK ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
+   s" " s" " s" /AS /Off /MK << /CA (4) >> /AP << /N << /Yes 6 0 R >> >>" s" " s" 1 0 0 rg 10 20 100 100 re f" s" [50 60 150 80]" s" << /FT /Btn /V /Off /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
+   a [: STYLE-BLANK ;] RUN-DOC
+   [: s" " s" " s" /AS /Off /MK << /CA (4) /BC [1 0 0] >> /AP << /N << /Yes 6 0 R >> >>" s" " s" 1 0 0 rg 10 20 100 100 re f" s" [50 60 150 80]" s" << /FT /Btn /V /Off /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
+      a [: STYLE-BLANK ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
+   s" " s" " s" /AS /Yes /MK << /CA (4) >> /AP << /N << /Yes 6 0 R >> >>" s" " s" 1 0 0 rg 10 20 100 100 re f" s" [50 60 150 80]" s" << /FT /Btn /V /Yes /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
+   a [: RENDER 75 130 PIX 255 0 0 RGB= TTRUE ;] RUN-DOC ;
 : GENERATED-CASES ( ^ARENA:arena -- )
    {: a:^ :}
    s" /DR << /Font << /F1 8 0 R >> >> /DA (/F1 12 Tf 0 g) " {: acro:str :}
@@ -111,7 +129,7 @@ TYPED-VARIABLE CONFIG PROP:config
    [: s" " acro s" /V (ABCDEFGHIJKLMNO)" s" " s" " s" [50 60 75 80]" false a PDF-FIXTURE:WIDGET-AT
       a [: RENDER drop ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a GENERATED-CASES
+   {: a:^ :} a GENERATED-CASES a STYLE-CASES
    s" BT /F1 25 Tf 60 80 Td (A) Tj ET 0 0 1 1 re W n" s" "
    s" /F 4 /V (Not visible) /AP << /N 6 0 R >>"
    s" /Matrix [2 0 0 3 -20 -40] " s" 1 0 0 rg 10 20 100 100 re f 0 g BT /F1 22 Tf 20 45 Td (B) Tj ET" true a PDF-FIXTURE:WIDGET-DOCUMENT

@@ -1247,8 +1247,8 @@ private
    s PAGE-STATE-CURSOR @ {: c:^ :} raw c CURSOR:INIT
    c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
    c PDF:TOKEN drop s" ]" STR:= ;
-: MK-EMPTY? ( str ^page-state -- bool )
-   {: raw:str s:^ :} raw STR:LEN 0= if true exit then
+: MK-EMPTY? ( str bool ^page-state -- bool )
+   {: raw:str off:bool s:^ :} raw STR:LEN 0= if true exit then
    raw s FIELD-MAP drop {: map:^ :}
    s" /BG" map s FIELD-ENTRY s NONNULL s EMPTY-ARRAY? 0= if false exit then
    s" /BC" map s FIELD-ENTRY s NONNULL s EMPTY-ARRAY? 0= if false exit then
@@ -1259,21 +1259,28 @@ private
    0 s" /BG" map s PAGE-STATE-NAME-BYTES @ NAMED 0 >= if 1+ then
    s" /BC" map s PAGE-STATE-NAME-BYTES @ NAMED 0 >= if 1+ then
    s" /R" map s PAGE-STATE-NAME-BYTES @ NAMED 0 >= if 1+ then
+   off if s" /CA" map s PAGE-STATE-NAME-BYTES @ NAMED 0 >= if 1+ then then
    map MAP:COUNT@ COUNT>N = ;
 : BORDER-EMPTY? ( str ^page-state -- bool )
    {: raw:str s:^ :}
    raw s" /C" s GET s NONNULL s EMPTY-ARRAY? 0= if false exit then
    raw s" /BS" s GET s NONNULL {: style:str :}
-   style STR:LEN 0<> if style s" /W" s GET s NONNULL dup STR:LEN 0= if drop false exit then PDF:REAL 0.0 f= exit then
+   style STR:LEN 0<> if
+      style s" /W" s GET s NONNULL dup STR:LEN 0= if drop false exit then PDF:REAL {: width:r :}
+      width 0.0 f= if true exit then
+      \ A width-one underline with no border colour has no visible stroke.
+      width 1.0 f= style s" /S" s GET s NONNULL s" /U" PDF:NAME= and
+      style s FIELD-MAP drop MAP:COUNT@ COUNT>N 2 = and
+      raw s" /Border" s GET s NONNULL STR:LEN 0= and exit then
    raw s" /Border" s GET s NONNULL {: border:str :}
    border STR:LEN 0= if true exit then
    s PAGE-STATE-CURSOR @ {: c:^ :} border c CURSOR:INIT
    c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
    2 0 ?do s PAGE-STATE-INDEX @ c FINITE-REAL 0.0 f< if PDF:E-SYNTAX throw then loop
    s PAGE-STATE-INDEX @ c FINITE-REAL 0.0 f= ;
-: UNSTYLED ( str ^page-state -- )
-   {: raw:str s:^ :}
-   raw s" /MK" s GET s NONNULL s MK-EMPTY? 0= if PDF:E-STREAM-FORM throw then
+: UNSTYLED ( str bool ^page-state -- )
+   {: raw:str off:bool s:^ :}
+   raw s" /MK" s GET s NONNULL off s MK-EMPTY? 0= if PDF:E-STREAM-FORM throw then
    raw s BORDER-EMPTY? 0= if PDF:E-STREAM-FORM throw then
    raw s" /CA" s REFUSE-MEMBER ;
 \ ISO 32000-1 12.7.4.2.3 permits an omitted Off appearance. Do not select
@@ -1334,10 +1341,11 @@ private
    s" ET" none s resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP
    s ctm paint FORM-DONE ;
 : MISSING-IN ( str box ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ str -- ] ^ARENA:arena -- )
-   {: raw:str rect:box s:^ resolve sink paint check a:^ :} raw s UNSTYLED
+   {: raw:str rect:box s:^ resolve sink paint check a:^ :}
    a ARENA:ALLOCATOR {: al:^ :} al 0 [type] n VEC:NEW {: seen:^ :}
    raw s" /FT" s seen FIELD-INHERITED {: kind:str :}
-   kind s" /Btn" PDF:NAME= if raw s seen OFF-UNDRAWN exit then
+   kind s" /Btn" PDF:NAME= if raw true s UNSTYLED raw s seen OFF-UNDRAWN exit then
+   raw false s UNSTYLED
    raw s" /Ff" s seen FIELD-INHERITED FIELD-UNSIGNED {: flags:n :}
    kind s" /Tx" PDF:NAME= if flags 6295559 invert and 0<> if PDF:E-STREAM-FORM throw then
    else kind s" /Ch" PDF:NAME= 0= flags 131072 and 0= or flags 2097152 and 0<> or if PDF:E-STREAM-FORM throw then
