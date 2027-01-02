@@ -754,8 +754,11 @@ HB-TARGET-LINUX? 0= [if]
    NDICT-REG ASM-SINK ENC-PUSH
    build X64CODE:LBL,
    RDX NDICT-REG ASM-SINK ENC-MOV-RR
-   RDX 2 >IMM8 ASM-SINK ENC-SHL-RI8  RDX ASM-SINK ENC-DEC
-   RDX $3FFFF >IMM32 ASM-SINK ENC-OR-RI32
+   \ Power of two at or above 2*NDICT slots, at least 2^13: half load at
+   \ build, rebuild at 3/4 claims. The old 4*NDICT / 2^18 floor mapped 1 MB
+   \ for every engine whose dictionary sat under 65,536 records.
+   RDX 1 >IMM8 ASM-SINK ENC-SHL-RI8  RDX ASM-SINK ENC-DEC
+   RDX $1FFF >IMM32 ASM-SINK ENC-OR-RI32
    RCX RDX ASM-SINK ENC-BSR  RCX ASM-SINK ENC-NOT
    RDX -1 >IMM32 ASM-SINK ENC-MOV-RI32
    RDX ASM-SINK ENC-SHR-CL                             \ rdx = the slot count less 1

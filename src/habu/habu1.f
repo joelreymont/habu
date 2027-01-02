@@ -4954,8 +4954,8 @@ private
 \ record NDICT-1. HIDX-EMIT:LREKEY indexes record x3 under its current wid cell
 \ unless its chain holds it: a writer of a published record's wid cell calls it
 \ after the store, as a rebuild keys a record under the cell it holds then.
-\ LHIDXBUILD makes the table of the power of two at or above 4 * NDICT slots, at
-\ least 2^18, and indexes [0,NDICT), which is never empty; the other two end in
+\ LHIDXBUILD makes the table of the power of two at or above 2 * NDICT slots, at
+\ least 2^13, and indexes [0,NDICT), which is never empty; the other two end in
 \ it once claims reach three quarters of the slots. So each insert starts under
 \ three quarters, and every chain, an insert's or a probe's, meets an empty slot.
 : EMIT-HIDX ( -- )
@@ -4986,7 +4986,7 @@ private
    LHIDXBUILD LABEL@ LBL,
       HIDX-SAVE,
       build LBL,
-      13 NDICT 2 LSLI,  13 13 1 SUBI,  13 13 $3FFFF ORRI,
+      13 NDICT 1 LSLI,  13 13 1 SUBI,  13 13 $1FFF ORRI,
       13 13 CLZ,  4 0 MOVN,  13 4 13 LSRV,                 \ x13 = the slot count less 1
       14 XREG-RBASE HIDXP-CELL LDR,  14 fresh CBZ,
       4 14 0 LDR,  1 4 2 LSLI,  1 1 12 ADDI,               \ x1 = the held mapping's bytes
