@@ -66,6 +66,7 @@ STRUCTURE box DERIVE addr
 STRUCTURE xobject OPAQUE DERIVE addr
    FIELD ref PDF:reference
    FIELD resources str
+   FIELD group str
    FIELD transform PDF-GRAPHICS:matrix
    FIELD bounds box
    FIELD image image
@@ -549,13 +550,17 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    s ELEMENT {: kind:str :}
    kind s" /ICCBased" PDF:NAME= if c PDF:VALUE s PROFILE-SIZE exit then
    kind DEVICE-SIZE dup 0<> EXT-DEFAULT ;
+: GROUP-FLAG ( str str ^page-state -- bool )
+   {: group:str key:str s:^ :} group key s GET s RESOLVED {: value:str :}
+   value s" true" STR:= if true exit then
+   value STR:LEN 0= value s" null" STR:= or value s" false" STR:= or
+   0= if PDF:E-SYNTAX throw then false ;
 \ The space of a group's dictionary, 0 when it names none. An element of a
 \ knockout group (/K true) shows nothing of those before it: refused.
 : GROUP-SPACE ( str ^page-state -- n )
    {: group:str s:^ :}
    group s" /S" s GET s RESOLVED s" /Transparency" PDF:NAME= EXT-DEFAULT
-   group s" /K" s GET s RESOLVED {: knockout:str :}
-   knockout STR:LEN 0= knockout s" null" STR:= or knockout s" false" STR:= or EXT-DEFAULT
+   group s" /K" s GROUP-FLAG 0= EXT-DEFAULT
    group s" /CS" s GET {: space:str :}
    space s PRESENT? if space s RESOLVED s SPACE-SIZE else 0 then ;
 : GREY? ( ^PDF-GRAPHICS:colour -- bool )
@@ -584,6 +589,21 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    size 1 = if own 1 = EXT-DEFAULT exit then
    s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f=
    dict s" /SMask" s GET s PRESENT? 0= and own 1 = or own 3 = or EXT-DEFAULT ;
+\ What the /Group of a Form's dictionary makes of the state its content starts
+\ in, a copy of the one it is drawn in (ISO 32000-2 11.6.6). The alpha it is
+\ drawn with is the whole group's, and its content starts opaque. A group drawn
+\ opaque shows what its content shows painted alone, isolated or not. One drawn
+\ in part, which would be painted whole first, is refused. A space counts for an
+\ isolated group only; within a grey one all still shows as grey.
+: FORM-GROUP ( str ^page-state -- )
+   {: form:str s:^ :} form s" /Group" s GET {: group:str :}
+   group s PRESENT? 0= if exit then
+   s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :}
+   paint PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= EXT-DEFAULT
+   1.0 paint PDF--GRAPHICS-STYLE:STROKE-ALPHA !
+   group s GROUP-SPACE {: own:n :}
+   group s" /I" s GROUP-FLAG own 0<> and s PAGE-STATE-SPACE @ 1 <> and
+   if own s PAGE-STATE-SPACE ! then ;
 \ A page's elements make a group over white paper (ISO 32000-2 11.4.7), named
 \ or not. Without another blend mode it shows what they show painted on the
 \ paper, transparent ones too; only its space can tell. Its /I counts for
@@ -643,7 +663,7 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    s PAGE-STATE-SCOPES @ SCOPES-OBJECTS @ at s ROW-SLOT {: slot:^ :}
    slot @ dup NULL-PTR <> if exit then drop
    at s ROW-TEXT {: raw:str :}
-   s PAGE-STATE-STRICT-PAINT @ if raw s" /OC" s REFUSE-MEMBER raw s" /Group" s REFUSE-MEMBER then
+   s PAGE-STATE-STRICT-PAINT @ if raw s" /OC" s REFUSE-MEMBER then
    raw s" /Subtype" s GET s RESOLVED {: kind:str :}
    raw s PAGE-STATE-CURSOR @ PDF:REF-OF {: ref:PDF:reference :}
    s PAGE-STATE-OWNER @ ARENA:ALLOCATOR [type] xobject ALLOC:NEW {: row:^ :}
@@ -655,6 +675,9 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
       raw s" /BBox" s GET s BBOX row XOBJECT-BOUNDS !
       raw s" /Resources" s GET {: own:str :}
       own s PRESENT? if own row XOBJECT-RESOURCES ! then
+      s PAGE-STATE-STRICT-PAINT @ if
+         raw s" /Group" s GET s PRESENT? if raw row XOBJECT-GROUP ! then
+      then
       raw s" /Matrix" s GET s FORM-MATRIX row XOBJECT-TRANSFORM !
       false row XOBJECT-IS-IMAGE !
    then
@@ -848,9 +871,10 @@ private
    mode 2 = if s NEXT-LINE then
    o [: s z sink SHOW-PIECE ;] PDF-CONTENT:STREAM-EACH
    z STREAMING-POSITION @ n <> z STREAMING-ACTIVE @ or if PDF:E-SYNTAX throw then ;
-: FORM-STREAMED ( ^page-state PDF:reference str PDF-GRAPHICS:matrix box ^ARENA:arena [ str ^PDF-CONTENT:stream ^page-state -- ] [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] -- )
-   {: parent:^ ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box a:^ dispatch closing paint :}
+: FORM-STREAMED ( ^page-state PDF:reference str PDF-GRAPHICS:matrix box ^ARENA:arena [ str ^PDF-CONTENT:stream ^page-state -- ] [ str ^PDF-CONTENT:operands ^page-state -- ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] str -- )
+   {: parent:^ ref:PDF:reference resources:str transform:PDF-GRAPHICS:matrix bounds:box a:^ dispatch closing paint grouped:str :}
    parent resources transform bounds paint a FORM-START {: s:^ ctm:PDF-GRAPHICS:matrix :}
+   grouped STR:LEN 0<> if grouped s FORM-GROUP then
    s a STREAM-INIT
    s PAGE-STATE-INDEX @ ref [: s dispatch execute ;] PDF-CONTENT:FORM-OPERATORS-STREAMED
    s closing a CLOSE s ctm paint FORM-DONE ;
@@ -915,7 +939,7 @@ private
       row XOBJECT-IS-IMAGE @ if row XOBJECT-IMAGE @ s SPACE-IMAGE
          row XOBJECT-IMAGE @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:CTM @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT images execute
       else row s [: [: resolve sink paint images check recurse ;]
-         [: resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP ;] paint FORM-STREAMED ;] FORM-WITH then exit
+         [: resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP ;] paint row XOBJECT-GROUP @ FORM-STREAMED ;] FORM-WITH then exit
    then
    op fixed s resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] [: drop ;] OP ;
 \ Paint authored normal appearances as Form XObjects; display-inactive
@@ -1075,7 +1099,7 @@ private
    page PAGE-STATE-OWNER @ a NEW {: parent:^ :}
    true parent PAGE-STATE-STRICT-PAINT ! page PAGE-STATE-SPACE @ parent PAGE-STATE-SPACE !
    raw s" /Subtype" parent GET parent RESOLVED s" /Form" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
-   raw s" /OC" parent REFUSE-MEMBER raw s" /Group" parent REFUSE-MEMBER
+   raw s" /OC" parent REFUSE-MEMBER
    raw parent PAGE-STATE-CURSOR @ PDF:REF-OF {: ref:PDF:reference :}
    raw s" /BBox" parent GET parent BBOX {: bounds:box :}
    raw s" /Matrix" parent GET parent FORM-MATRIX {: form:PDF-GRAPHICS:matrix :}
@@ -1084,9 +1108,10 @@ private
    ref row XOBJECT-REF ! bounds row XOBJECT-BOUNDS ! fitted row XOBJECT-TRANSFORM !
    raw s" /Resources" parent GET {: own:str :}
    own parent PRESENT? if own row XOBJECT-RESOURCES ! then
+   raw s" /Group" parent GET parent PRESENT? if raw row XOBJECT-GROUP ! then
    false row XOBJECT-IS-IMAGE !
    row parent [: [: resolve sink paint images check STREAMED-OP ;]
-      [: resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP ;] paint FORM-STREAMED ;] FORM-WITH ;
+      [: resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP ;] paint row XOBJECT-GROUP @ FORM-STREAMED ;] FORM-WITH ;
 : APPEARANCE ( str box ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] -- )
    {: raw:str rect:box page:^ resolve sink paint images check :}
    ARENA:NEW {: a:^ :}

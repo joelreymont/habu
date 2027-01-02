@@ -1016,7 +1016,7 @@ EXPORT FONT:FONT>N
    s" BT /F1 20 Tf 20 20 Td (A') Tj 30 0 Td (.) Tj ET"
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 39 /LastChar 65 /Widths [500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500] >>"
    S\" A\xe2\x80\x99." 10.0 a STANDARD-CASE ;
-: HALF$ ( -- str ) s" /ExtGState << /S << /ca 0.5 /CA 0.5 >> >>" ;
+: HALF$ ( -- str ) s" /ExtGState << /S << /ca 0.5 /CA 0.5 >> /T << /CA 0.5 >> >>" ;
 : EXTRA ( str str str str str str ^ARENA:arena -- ^RASTER:surface )
    {: body:str cat:str page:str colors:str form:str child:str a:^ :}
    body cat page colors form child a PDF-FIXTURE:PAINT-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER ;
@@ -1061,7 +1061,6 @@ EXPORT FONT:FONT>N
    [: s" 0 0 20 20 re f" s" /OCProperties << /OCGs [10 0 R] /D << /OFF [10 0 R] >> >>" s" " s" " s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" 0 0 20 20 re f" s" " s" /OC 10 0 R" s" " s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" 0 0 20 20 re f" s" " s" /Group << /S /Transparency /I true /K true >>" s" " s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
-   [: s" /Fm Do" s" " s" " s" " s" /Group << /S /Transparency /I true >>" s" 0 0 20 20 re f" a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" /Fm Do" s" " s" " s" " s" /OC 10 0 R" s" 0 0 20 20 re f" a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" /Im Do" s" " s" " s" " s" " s" " a EXTRA drop ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" /OC /P BDC 0 0 20 20 re f EMC" a DOC a RENDER drop ;] PDF:E-STREAM-FORM TTHROWSQ
@@ -1108,6 +1107,27 @@ EXPORT FONT:FONT>N
    s" /CS /DeviceGray >> /Annots [<< /Type /Annot /Subtype /Square /Rect [0 0 200 200] /AP << /N 8 0 R >> >>] /X <<" {: noted:str :}
    s" .5 g 20 20 80 80 re f" noted 0 a NOTED-PAGE
    s" 1 0 0 rg 20 20 80 80 re f" noted PDF:E-STREAM-FORM a NOTED-PAGE ;
+\ Form /Fm drawn with the group shows the picture of the first page, which has none.
+: FORM-GROUP ( str str str str n ^ARENA:arena -- )
+   {: wanted:str body:str group:str child:str want:n a:^ :}
+   wanted s" " s" " HALF$ s" " s" " a EXTRA RASTER:PIXELS 2drop drop {: plain:str :}
+   SB-RESET s" /Group << /S /Transparency " SB-APPEND group SB-APPEND s"  >> /Resources << " SB-APPEND
+   HALF$ SB-APPEND s"  >>" SB-APPEND SB$ a ARENA:COPY {: form:str :}
+   plain body s" " form child a DRAWN-AS body T-LABEL want T= T-LABEL-CLEAR ;
+: FORM-GROUPS ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" 0 1 0 rg 10 10 80 80 re f 1 0 0 rg 20 20 80 80 re f /S gs 0 0 1 rg 60 60 80 80 re f" {: shown:str :}
+   s" 1 0 0 rg 20 20 80 80 re f /S gs 0 0 1 rg 60 60 80 80 re f" {: child:str :}
+   shown s" 0 1 0 rg 10 10 80 80 re f /Fm Do" s" " child 0 a FORM-GROUP
+   shown s" q 0 1 0 rg 10 10 80 80 re f /Fm Do Q" s" /I true /CS /DeviceRGB" child 0 a FORM-GROUP
+   \ The content starts opaque whatever the stroke's alpha outside, which comes back.
+   s" 6 w 20 20 m 90 20 l S /S gs 20 90 m 90 90 l S"
+   s" /T gs 6 w /Fm Do 20 90 m 90 90 l S" s" " s" 20 20 m 90 20 l S" 0 a FORM-GROUP
+   s" " s" /S gs /Fm Do" s" " child PDF:E-STREAM-FORM a FORM-GROUP
+   s" " s" /Fm Do" s" /K true" child PDF:E-STREAM-FORM a FORM-GROUP
+   s" " s" /Fm Do" s" /I true /CS /DeviceGray" child PDF:E-STREAM-FORM a FORM-GROUP
+   \ A group that is not isolated has the page's space, whatever its own.
+   shown s" 0 1 0 rg 10 10 80 80 re f  /Fm Do" s" /CS /DeviceGray" child 0 a FORM-GROUP ;
 : CROP-IN ( ^PDF:index ^PDF:page ^ARENA:arena n n n n ^PDF-FONT:fonts -- )
    {: ix:^ p:^ a:^ x:n y:n w:n h:n fonts:^ :}
    ix p fonts ix p fonts 2.0 3.0 0 0 400 600 a PDF-RENDER:OPEN-REGION PDF-RENDER:RENDER {: full:^ :}
@@ -1363,7 +1383,7 @@ variable ENDED
    ix [: THREE-SHOWN drop ;] LEAVES-NONE ix [: THREE-CLOSED ;] LEAVES-NONE
    a EMBEDDED-ENDS ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a PAGE-GROUPS a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a PAGE-GROUPS a FORM-GROUPS a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE

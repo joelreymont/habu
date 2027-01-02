@@ -78,6 +78,11 @@ TYPED-VARIABLE CONFIG PROP:config
    s" /F 4 /V (Not visible) /AP << /N 6 0 R >>"
    s" /Matrix [2 0 0 3 -20 -40] " s" 1 0 0 rg 10 20 100 100 re f 0 g BT /F1 22 Tf 20 45 Td (B) Tj ET" true a PDF-FIXTURE:WIDGET-DOCUMENT
    a [: VISIBLE-PAGE ;] RUN-DOC
+   s" an appearance that is a group" T-LABEL [:
+      s" BT /F1 25 Tf 60 80 Td (A) Tj ET 0 0 1 1 re W n" s" "
+      s" /F 4 /AP << /N 6 0 R >>"
+      s" /Group << /S /Transparency /I true /CS /DeviceRGB >> " s" 1 0 0 rg 10 20 100 100 re f 0 g BT /F1 22 Tf 20 45 Td (B) Tj ET" true a PDF-FIXTURE:WIDGET-DOCUMENT
+      a [: VISIBLE-PAGE ;] RUN-DOC ;] catch 0 T= T-LABEL-CLEAR
    s" " s" " s" /AS /Other /AP << /N << /Yes 6 0 R /Other 7 0 R >> >>"
    s" " s" 1 0 0 rg 10 20 100 100 re f" false a PDF-FIXTURE:WIDGET-DOCUMENT a [: RENDER-PAGE ;] RUN-DOC
    s" " s" " s" /AS /Oth#65r /AP << /N << /Yes 6 0 R /Ot#68er 7 0 R >> >>"
