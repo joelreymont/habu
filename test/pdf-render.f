@@ -1047,10 +1047,16 @@ EXPORT FONT:FONT>N
    \ Where no list knows a glyph's name, the font's Unicode table tells its letter.
    s" BT /F1 40 Tf 20 40 Td (A) Tj 50 0 Td (B) Tj 50 0 Td (A) Tj ET" {: body:str :}
    font VEC:BYTES 4 s" << /Differences [65 /g36] >>" body s" " a PDF-FIXTURE:SIMPLE-ENCODED-DOCUMENT s" ABA" 20.0 a UNTOLD ;
+\ A font whose only glyph's name no list knows is drawn by its own encoding.
+: ODD-NAMES ( ^ARENA:arena -- )
+   {: a:^ :} s" a glyph name no list knows" T-LABEL
+   a PDF-FIXTURE:ODD-TYPE1 {: font:str fields:str :}
+   font s" " s" BT /F1 40 Tf 20 40 Td (A) Tj 50 0 Td (A) Tj 50 0 Td (A) Tj ET" s" " true s" /FontFile" fields a PDF-FIXTURE:POSTSCRIPT-DOCUMENT VEC:BYTES a PDF:INDEX {: ix:^ :}
+   ix [: ix swap a s" " 20.0 STANDARD-PAGE ;] PDF:PAGES-EACH 1 T= ;
 : STANDARD-CASES ( ^ARENA:arena -- )
    {: a:^ :}
    a POSTSCRIPT-RENDER a EMBEDDED-RENDER a SHARED-STANDARD a DIFF-SHARED a MAC-SHARED a ESCAPED-FONTS a UNMAPPED-RENDER a ABSENT-CASES
-   [: a STAND-IN-CASES ;] T-CASE [: a UNTOLD-CASES ;] T-CASE
+   [: a STAND-IN-CASES ;] T-CASE [: a UNTOLD-CASES ;] T-CASE [: a ODD-NAMES ;] T-CASE
    s" BT /F1 20 Tf 20 20 Td <DB> Tj 35 0 Td <8E> Tj 30 0 Td <80> Tj ET"
    s" << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /MacRomanEncoding >>"
    S" ¤éÄ" 11.12 a STANDARD-CASE

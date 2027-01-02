@@ -580,6 +580,32 @@ public
    body VEC:BYTES fields VEC:BYTES ;
 : TYPE1-PARTS ( str ^ARENA:arena -- str str ) {: pfb:str a:^ :} pfb false a TYPE1-PARTS-IN ;
 : TYPE1-CUSTOM ( str ^ARENA:arena -- str str ) {: pfb:str a:^ :} pfb true a TYPE1-PARTS-IN ;
+\ Adobe's Type 1 cipher, of a program's second part and of each glyph's strokes.
+: CIPHER+ ( str n ^VEC:vector<u8> -- )
+   {: clear:str key:n out:^ :}
+   key clear STR:LEN 0 ?do {: r:n :}
+      clear STR:DATA i + c@ r 8 rshift xor 255 and {: c:n :} c >U8 out VEC:PUSH c!
+      c r + 52845 * 22719 + 65535 and
+   loop drop ;
+: STROKES+ ( str str ^VEC:vector<u8> -- )
+   {: name:str strokes:str out:^ :}
+   name out +$ strokes STR:LEN out NUMBER+ s"  RD " out +$ strokes 4330 out CIPHER+ S\" \x20ND\n" out +$ ;
+\ A Type 1 program whose code 65 draws a square of 500 units, 50 from the left,
+\ in an advance of 600, under a name no list of glyphs knows; and its lengths.
+: ODD-TYPE1 ( ^ARENA:arena -- str str )
+   {: a:^ :} a ARENA:ALLOCATOR {: al:^ :} al VEC:NEW-BYTES {: body:^ :} al VEC:NEW-BYTES {: fields:^ :}
+   S\" %!PS-AdobeFont-1.0: Odd 1\n/FontType 1 def /PaintType 0 def /FontName /Odd def /FontMatrix [0.001 0 0 0.001 0 0] readonly def\n" body +$
+   S\" /FontBBox {0 0 600 600} readonly def /Encoding 256 array 0 1 255 {1 index exch /.notdef put} for\ndup 65 /oddsquare put\nreadonly def\ncurrentdict end\ncurrentfile eexec\n" body +$
+   body VEC:COUNT {: one:n :} al VEC:NEW-BYTES {: part:^ :}
+   S\" 0000dup /Private 5 dict dup begin /RD {string currentfile exch readstring pop} executeonly def /ND {def} def /NP {put} def\n" part +$
+   S\" /BlueValues [] def /password 5839 def /lenIV 4 def\n2 index /CharStrings 2 dict dup begin\n" part +$
+   s" /.notdef " S\" \x30\x30\x30\x30\x8B\xF8\xEC\x0D\x0E" part STROKES+
+   s" /oddsquare " S\" \x30\x30\x30\x30\x8B\xF8\xEC\x0D\xBD\x8B\x15\xF8\x88\x8B\x05\x8B\xF8\x88\x05\xFC\x88\x8B\x05\x09\x0E" part STROKES+
+   S\" end end readonly put noaccess put dup /FontName get exch definefont pop mark currentfile closefile\n" part +$
+   part VEC:BYTES 55665 body CIPHER+
+   s"  /Length1 " fields +$ one fields NUMBER+ s"  /Length2 " fields +$ part VEC:COUNT fields NUMBER+ s"  /Length3 " fields +$
+   body VEC:COUNT {: two:n :} 512 0 ?do s" 0" body +$ loop s" cleartomark" body +$ body VEC:COUNT two - fields NUMBER+
+   body VEC:BYTES fields VEC:BYTES ;
 : CFF-DATA ( str -- str )
    {: raw:str :} raw STR:DATA 4 + BE:U16@ 0 ?do 12 i 16 * + {: at:n :}
       raw STR:DATA at + BE:U32@ $43464620 = if

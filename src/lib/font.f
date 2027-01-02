@@ -852,14 +852,18 @@ private
          found NULL-PTR <> if E-GLYPH throw then map
       else found then
    loop ;
+\ FreeType makes a face's Unicode charmap from its glyph names and selects none
+\ where no name is known. FT_Set_Charmap takes no null, so that state is put
+\ back in the face's own public field.
 : FT-CODES-IN ( ^u8 str -- )
    {: raw:^ bytes:str :} raw >FT-FACE {: face:^ :}
    face FT-FACE-HEAD-CHARMAP @ {: previous:^ :}
    face FT-ADOBE-MAP {: map:^ :}
-   previous NULL-PTR = map NULL-PTR = or if E-GLYPH throw then
+   map NULL-PTR = if E-GLYPH throw then
    raw map FT-SET-CHARMAP 0<> if E-GLYPH throw then
    [: 256 0 ?do raw i FT-CHAR-INDEX dup 65535 > if E-GLYPH throw then bytes STR:DATA i 2 * + LE:U16! loop ;]
-   [: raw previous FT-SET-CHARMAP 0<> if E-GLYPH throw then ;] finally ;
+   [: previous NULL-PTR = if previous face FT-FACE-HEAD-CHARMAP !
+      else raw previous FT-SET-CHARMAP 0<> if E-GLYPH throw then then ;] finally ;
 : PS-CODES-IN ( ^u8 str -- )
    {: geometry:^ bytes:str :} geometry FT-LOCK E-GLYPH MADE {: face:^ :}
    [: face bytes FT-CODES-IN ;] [: geometry FT-UNLOCK ;] finally ;
