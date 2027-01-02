@@ -11,7 +11,8 @@
 \ expected code.
 \
 \ Run: bin/hb --load test/checker-prop-suite.f
-\   [-- --count N --seed S]
+\   [-- --count N --seed S --stress]
+\ The gate default is a few hundred cases. `--stress` runs 5000.
 \ `-- --dump DIR N SEED` writes N programs as DIR/cNNNNN.f and
 \ runs no property. The differential runner is
 \ test/checker-prop-diff.f.
@@ -41,8 +42,10 @@ package CHECKER-PROP-TEST
 
 private
 
-64 constant CASES
-16 constant WARM-CASES
+256 constant CASES
+5000 constant STRESS-CASES
+24 constant WARM-CASES
+5000 constant WARM-STRESS
 
 TYPED-VARIABLE HELD [ -- renders ]
 1001 constant UNDO-RC
@@ -302,6 +305,9 @@ private
 variable COUNT-ARG
 variable SEED-ARG
 variable DUMP-AT
+variable STRESS?
+variable START-NS
+variable WARM-N
 TYPED-VARIABLE ASSOC-RUN PROP:config
 TYPED-VARIABLE ALPHA-RUN PROP:config
 TYPED-VARIABLE WARM-CFG PROP:config
@@ -311,6 +317,8 @@ TYPED-VARIABLE SOUND-RUN PROP:config
    CASES COUNT-ARG !
    PROP:DEFAULT-SEED SEED-ARG !
    -1 DUMP-AT !
+   false STRESS? !
+   WARM-CASES WARM-N !
    SCRIPT-ARGC 0 ?do
       i SCRIPT-ARGV$ {: a:str :}
       a s" --count" STR:= if
@@ -318,6 +326,11 @@ TYPED-VARIABLE SOUND-RUN PROP:config
       then
       a s" --seed" STR:= if
          i 1+ ARG-N SEED-ARG !
+      then
+      a s" --stress" STR:= if
+         true STRESS? !
+         STRESS-CASES COUNT-ARG !
+         WARM-STRESS WARM-N !
       then
       a s" --dump" STR:= if i DUMP-AT ! then
    loop ;
@@ -327,13 +340,14 @@ TYPED-VARIABLE SOUND-RUN PROP:config
    SEED-ARG @ ASSOC-RUN PROP-CONFIG:SEED !
    COUNT-ARG @ ALPHA-RUN PROP-CONFIG:COUNT !
    SEED-ARG @ 1+ ALPHA-RUN PROP-CONFIG:SEED !
-   WARM-CASES WARM-CFG PROP-CONFIG:COUNT !
+   WARM-N @ WARM-CFG PROP-CONFIG:COUNT !
    SEED-ARG @ 2 + WARM-CFG PROP-CONFIG:SEED !
    COUNT-ARG @ SOUND-RUN PROP-CONFIG:COUNT !
    SEED-ARG @ 3 + SOUND-RUN PROP-CONFIG:SEED ! ;
 
 : PROPERTIES ( -- )
    T-RESET  CONFIGURE
+   TIME:MONO-NS START-NS !
    s" checker-prop: composition is associative" T-LABEL
    ASSOC-RUN [: ASSOC? ;] PROP:CHECK TTRUE
    s" checker-prop: alpha rename keeps verdict and code"
@@ -344,6 +358,10 @@ TYPED-VARIABLE SOUND-RUN PROP:config
    s" checker-prop: well-typed accepted, defect rejected"
    T-LABEL
    SOUND-RUN [: SOUND? ;] PROP:CHECK TTRUE
+   s" checker-prop: " type COUNT-ARG @ FMT:.INT
+   s"  cases, seed " type SEED-ARG @ FMT:.INT
+   s" , " type START-NS @ TIME:ELAPSED-MS FMT:.INT
+   s"  ms" type cr
    T-LABEL-CLEAR  T-REPORT ;
 
 public
