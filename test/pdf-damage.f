@@ -56,7 +56,41 @@ private
    s" an empty /FlateDecode stream"
    S\" << /Type /Catalog /Pages 2 0 R >>~<< /Type /Pages /Count 1 /Kids [3 0 R] >>~<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents [4 0 R 5 0 R] >>~<< /Length 3 >>\nstream\n1 w\nendstream~<< /Filter /FlateDecode /Length 0 >>\nstream\n\nendstream"
    6 a PDF-FIXTURE:WRITTEN S\" [0 0 200 200]:1 w\n;" a READS ;
+\ Objects 1 to 4 of one page, whose root node is ROOT, then MORE's from 5 on.
+: TREE$ ( str str ^ARENA:arena -- str )
+   {: root:str more:str a:^ :} a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   s" << /Type /Catalog /Pages 2 0 R >>~<< /Type /Pages " v VEC:APPEND root v VEC:APPEND
+   S\"  >>~<< /Type /Page /Parent 1 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents 4 0 R >>~<< /Length 3 >>\nstream\n1 w\nendstream" v VEC:APPEND
+   more v VEC:APPEND v VEC:BYTES 9 a PDF-FIXTURE:WRITTEN ;
+: TREE ( str str str str ^ARENA:arena -- )
+   {: label:str root:str more:str want:str a:^ :} label root more a TREE$ want a READS ;
+: TREES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" no /Count and another object's /Parent" s" /Kids [3 0 R]" s" " ONE$ a TREE
+   s" a /Count that is no number" s" /Count /x /Kids [3 0 R]" s" " ONE$ a TREE
+   s" a /Count below the kids" s" /Count 1 /Kids [3 0 R 3 0 R]" s" " s" [0 0 200 200]:1 w;[0 0 200 200]:1 w;" a TREE
+   s" a loop of the tree" s" /Kids [5 0 R 2 0 R]" s" ~<< /Type /Pages /Kids [5 0 R 2 0 R 3 0 R] >>" ONE$ a TREE
+   s" kids without /Type" s" /Kids [5 0 R]" s" ~<< /Kids [6 0 R] /MediaBox [0 0 9 9] >>~<< /Contents 4 0 R >>" s" [0 0 9 9]:1 w;" a TREE
+   s" a kid that is null" s" /Kids [5 0 R 3 0 R]" s" ~null" ONE$ a TREE
+   s" a /MediaBox its /Parent alone gives" s" /MediaBox [0 0 9 9] /Kids [5 0 R]" s" ~<< /Type /Page /Parent 6 0 R /Contents 4 0 R >>~<< /MediaBox [0 0 1 1] >>"
+   s" [0 0 9 9]:1 w;" a TREE ;
+\ A page that stands again under a node that turns it is another page; again
+\ under its own, it is the first.
+: REPEATS ( ^ARENA:arena -- )
+   {: a:^ :} s" a page under two nodes" T-LABEL a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
+   S\" << /Pages 2 0 R /Type /Catalog >>~<< /Type /Pages /Kids [3 0 R 4 0 R 3 0 R] >>~<< /Type /Page /MediaBox [0 0 9 9] >>~<< /Type /Pages /Rotate 90 /Kids [3 0 R] >>"
+   5 a PDF-FIXTURE:WRITTEN a PDF:INDEX
+   [: dup PDF-PAGE:FIRST @ 48 + >U8 out VEC:PUSH c! PDF-PAGE:ROTATE @ out VEC:APPEND ;] PDF:PAGES-EACH 3 T=
+   out VEC:BYTES s" 12901" T$= ;
+\ A node that stands twice, or two nodes of one /Kids array, would let a few
+\ bytes make pages without end.
+: GROWING ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" a node in two places" T-LABEL
+   [: s" /Kids [5 0 R 5 0 R]" s" ~<< /Kids [3 0 R] >>" a TREE$ a READING drop ;] PDF:E-REFERENCE TTHROWSQ
+   s" two nodes of one array" T-LABEL
+   [: s" /Kids [5 0 R 6 0 R]" s" ~<< /Kids 7 0 R >>~<< /Kids 7 0 R >>~[3 0 R]" a TREE$ a READING drop ;] PDF:E-REFERENCE TTHROWSQ ;
 : RUN ( -- )
-   ARENA:NEW {: a:^ :} [: a SIZES a EMPTIES ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
+   ARENA:NEW {: a:^ :} [: a SIZES a EMPTIES a TREES a REPEATS a GROWING ;] [: a ARENA:RELEASE ;] finally T-REPORT ;
 RUN
 ;package

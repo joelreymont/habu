@@ -317,9 +317,7 @@ TYPED-VARIABLE CONFIG PROP:config
    {: a:^ :} 5 a PDF-FIXTURE:REPEATED-DOCUMENT VEC:BYTES a PDF:INDEX
    dup PDF:DECLARED-PAGES 5 T= [: REPEATED-PAGE ;] PDF:PAGES-EACH 5 T=
    $FFFF a PDF-FIXTURE:REPEATED-DOCUMENT VEC:BYTES a PDF:INDEX {: wide:^ :}
-   wide PDF:DECLARED-PAGES $FFFF T= [: wide [: REPEATED-PAGE ;] PDF:PAGES-EACH drop ;] PDF:E-SYNTAX TTHROWSQ
-   $FFFFFFFF a PDF-FIXTURE:REPEATED-DOCUMENT VEC:BYTES a PDF:INDEX {: huge:^ :}
-   huge PDF:DECLARED-PAGES $FFFFFFFF T= [: huge [: REPEATED-PAGE ;] PDF:PAGES-EACH drop ;] PDF:E-SYNTAX TTHROWSQ ;
+   wide PDF:DECLARED-PAGES $FFFF T= wide [: REPEATED-PAGE ;] PDF:PAGES-EACH 5 T= ;
 : REVISED-PAGE? ( ^PDF:page -- bool )
    {: p:^ :} p PDF-PAGE:REF @ PDF-REFERENCE:UNMAKE {: id:n gen:n :}
    gen 0= id p PDF-PAGE:ORDINAL @ 2 * 1+ = and
@@ -329,16 +327,6 @@ TYPED-VARIABLE CONFIG PROP:config
    appended VEC:BYTES a PDF:INDEX [: REVISED-PAGE? 0= if PDF:E-SYNTAX throw then ;] PDF:PAGES-EACH 2 =
    fresh VEC:BYTES a PDF:INDEX [: REVISED-PAGE? 0= if PDF:E-SYNTAX throw then ;] PDF:PAGES-EACH 2 = and ;
 : REVISED-TREE? ( -- bool ) ARENA:NEW {: a:^ :} [: a REVISED-TREE ;] [: a ARENA:RELEASE ;] finally ;
-: COUNT-ERROR ( ^ARENA:arena -- bool )
-   {: a:^ :} a PDF-FIXTURE:NESTED-DOCUMENT 2drop VEC:BYTES {: source:str :}
-   s" /Type /P#61ges /Count " {: marker:str :}
-   source marker STR:FIND-SUB MATCH option
-      none OF false exit ENDOF
-      some OF IDX>N marker STR:LEN + source STR:DATA + {: p:^ :}
-         p c@ 57 = if 56 else 57 then p c! ENDOF
-   ;MATCH
-   source a PDF:INDEX [: IGNORE-PAGES ;] catch PDF:E-SYNTAX = ;
-: COUNT-ERROR? ( -- bool ) ARENA:NEW {: a:^ :} [: a COUNT-ERROR ;] [: a ARENA:RELEASE ;] finally ;
 
 : KNOWN-CONTENT ( n ^ARENA:arena -- str )
    {: size:n a:^ :}
@@ -1921,7 +1909,6 @@ EXPORT PDF-FONT:FONT-WRITE
    CONFIG [: NESTED? ;] PROP:CHECK TTRUE
    CONFIG [: DUPLICATE? ;] PROP:CHECK TTRUE
    CONFIG [: REVISED-TREE? ;] PROP:CHECK TTRUE
-   CONFIG [: COUNT-ERROR? ;] PROP:CHECK TTRUE
    BOUNDARIES? TTRUE
    FILTERS ESCAPED-NAMES
    ARENA:NEW {: a:^ :} [: a OPEN-DICTIONARY a TAILS a LINEARIZED a REPEATED ;] [: a ARENA:RELEASE ;] finally
