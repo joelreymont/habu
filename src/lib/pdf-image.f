@@ -72,6 +72,10 @@ STRUCTURE decoder OPAQUE DERIVE addr
    FIELD alpha-x n
    FIELD alpha-byte n
    FIELD alpha-bits n
+   FIELD matte bool
+   FIELD matte-red n
+   FIELD matte-green n
+   FIELD matte-blue n
 ;STRUCTURE
 : VALUE ( ^PDF:index str str ^CURSOR:cursor -- str )
    {: ix:^ dict:str key:str c:^ :}
@@ -172,7 +176,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
    ix mask s" /Width" c VALUE PDF:UNSIGNED {: mw:n :}
    ix mask s" /Height" c VALUE PDF:UNSIGNED {: mh:n :}
    mw 0 <= mh 0 <= or if PDF:E-SYNTAX throw then
-   ix mask s" /SMask" c REQUIRE-ABSENT ix mask s" /Mask" c REQUIRE-ABSENT ix mask s" /Matte" c REQUIRE-ABSENT
+   ix mask s" /SMask" c REQUIRE-ABSENT ix mask s" /Mask" c REQUIRE-ABSENT
    ix mask c CHECK-INTERPOLATE mw mh ;
 : ALPHA-OPEN ( ^PDF-IMAGE-STREAM:reader n n n ^decoder ^ARENA:arena -- )
    {: reader:^ mw:n mh:n bits:n d:^ a:^ :}
@@ -180,6 +184,23 @@ STRUCTURE decoder OPAQUE DERIVE addr
    mw d DECODER-WIDTH @ <> mh d DECODER-HEIGHT @ <> or if
       reader mw mh d DECODER-WIDTH @ d DECODER-HEIGHT @ bits a PDF-IMAGE-RESAMPLE:OPEN d DECODER-ALPHA-RESAMPLE !
    else a ARENA:ALLOCATOR bits 1 = if 4096 else d DECODER-TARGET @ 4 / then [type] u8 VEC:NEW-N d DECODER-ALPHA-BUFFER ! then ;
+\ The colour a picture's samples were blended with by its mask beforehand,
+\ c' = m + a(c - m), which UNMATTE takes out (ISO 32000-2 11.6.5.3). The mask
+\ must have the picture's own size. Refused of an Indexed picture, whose samples
+\ are no colours, and of a CMYK one, whose inks RGB may already have cut off.
+: MATTE-PART ( ^PDF:index ^CURSOR:cursor -- n )
+   PDF:ELEMENT PDF:REAL dup 0.0 f< over 1.0 f> or if PDF:E-SYNTAX throw then COMPONENT ;
+: MATTE ( ^PDF:index str n n ^decoder ^CURSOR:cursor -- )
+   {: ix:^ mask:str mw:n mh:n d:^ c:^ :}
+   ix mask s" /Matte" c VALUE {: raw:str :} raw PRESENT? 0= if exit then
+   d DECODER-CHANNELS @ {: channels:n :}
+   d DECODER-PALETTE @ STR:LEN 0<> channels 4 = or if PDF:E-STREAM-FORM throw then
+   mw d DECODER-WIDTH @ <> mh d DECODER-HEIGHT @ <> or if PDF:E-SYNTAX throw then
+   raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if PDF:E-SYNTAX throw then
+   ix c MATTE-PART channels 1 = if dup dup else ix c MATTE-PART ix c MATTE-PART then
+   d DECODER-MATTE-BLUE ! d DECODER-MATTE-GREEN ! d DECODER-MATTE-RED !
+   ix c PDF:ELEMENT s" ]" STR:= 0= if PDF:E-SYNTAX throw then
+   true d DECODER-MATTE ! ;
 : SOFT-MASK ( ^PDF:index str ^decoder ^CURSOR:cursor ^ARENA:arena -- )
    {: ix:^ dict:str d:^ c:^ a:^ :}
    ix dict s" /SMask" c PDF:MEMBER {: raw:str :} raw PRESENT? 0= if exit then
@@ -187,6 +208,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
    ix raw c PDF:REF-OF {: ref:PDF:reference :} drop
    ix ref c PDF:OBJECT c PDF:VALUE {: mask:str :}
    ix mask c MASK-GEOMETRY {: mw:n mh:n :}
+   ix mask mw mh d c MATTE
    ix mask s" /ColorSpace" c VALUE s" /DeviceGray" PDF:NAME= 0=
    ix mask s" /BitsPerComponent" c VALUE PDF:UNSIGNED 8 <> or if PDF:E-STREAM-FORM throw then
    ix mask s" /ImageMask" c VALUE dup PRESENT? if s" false" STR:= 0= if PDF:E-STREAM-FORM throw then else drop then
@@ -209,6 +231,7 @@ STRUCTURE decoder OPAQUE DERIVE addr
 : STENCIL-MASK ( ^PDF:index str str ^decoder ^CURSOR:cursor ^ARENA:arena -- )
    {: ix:^ raw:str mask:str d:^ c:^ a:^ :}
    ix mask c MASK-GEOMETRY {: mw:n mh:n :}
+   ix mask s" /Matte" c REQUIRE-ABSENT
    ix mask s" /ImageMask" c VALUE s" true" STR:= 0= if PDF:E-STREAM-FORM throw then
    ix mask s" /ColorSpace" c REQUIRE-ABSENT
    ix mask s" /BitsPerComponent" c VALUE dup PRESENT? 0= if drop 1 else PDF:UNSIGNED then
@@ -251,12 +274,32 @@ STRUCTURE decoder OPAQUE DERIVE addr
    d DECODER-ALPHA @ NULLABLE:NONE = if ix dict d c a IMAGE-MASK then d ;
 : PREMULTIPLY ( n n -- n )
    * 128 + dup 8 rshift + 8 rshift ;
+\ A colour's part at this coverage, a*c = c' - (1 - a)m, within that coverage.
+: UNBLEND ( n n n -- n )
+   {: blended:n matte:n coverage:n :}
+   blended matte 255 coverage - PREMULTIPLY - 0 max coverage min ;
+: UNMATTE ( n ^u8 ^decoder -- )
+   {: coverage:n pixel:^ d:^ :}
+   pixel c@ d DECODER-MATTE-BLUE @ coverage UNBLEND >U8 pixel c!
+   pixel 1+ c@ d DECODER-MATTE-GREEN @ coverage UNBLEND >U8 pixel 1+ c!
+   pixel 2 + c@ d DECODER-MATTE-RED @ coverage UNBLEND >U8 pixel 2 + c! ;
+: ALPHA-SAMPLES ( ^decoder ^PDF-IMAGE-STREAM:reader n -- ^u8 )
+   {: d:^ reader:^ count:n :}
+   d DECODER-ALPHA-BUFFER @ VEC:BYTES STR:DATA count SPAN:MAKE {: alpha:SPAN:span<u8> :}
+   reader alpha PDF-IMAGE-STREAM:READ count <> if PDF:E-SYNTAX throw then
+   alpha SPAN:$ STR:DATA ;
+: APPLY-MATTE ( ^decoder ^PDF-IMAGE-STREAM:reader str -- )
+   {: d:^ reader:^ bytes:str :}
+   bytes STR:LEN 4 / {: count:n :} d reader count ALPHA-SAMPLES {: samples:^ :}
+   count 0 ?do
+      samples i + c@ d DECODER-ALPHA-INVERTED @ if 255 swap - then {: coverage:n :}
+      bytes STR:DATA i 4 * + {: pixel:^ :}
+      coverage pixel d UNMATTE coverage >U8 pixel 3 + c!
+   loop ;
 : APPLY-ALPHA ( ^decoder ^PDF-IMAGE-STREAM:reader str -- )
    {: d:^ reader:^ bytes:str :}
    bytes STR:LEN 4 / {: count:n :}
-   d DECODER-ALPHA-BUFFER @ VEC:BYTES STR:DATA count SPAN:MAKE {: alpha:SPAN:span<u8> :}
-   reader alpha PDF-IMAGE-STREAM:READ count <> if PDF:E-SYNTAX throw then
-   alpha SPAN:$ STR:DATA {: samples:^ :} bytes STR:DATA {: pixels:^ :}
+   d reader count ALPHA-SAMPLES {: samples:^ :} bytes STR:DATA {: pixels:^ :}
    count 0 ?do
       samples i + c@ d DECODER-ALPHA-INVERTED @ if 255 swap - then {: coverage:n :}
       pixels i 4 * + {: pixel:^ :}
@@ -299,7 +342,8 @@ STRUCTURE decoder OPAQUE DERIVE addr
    {: d:^ bytes:str :}
    d DECODER-ALPHA-RESAMPLE @ dup NULL-PTR <> if d swap bytes APPLY-RESAMPLED exit then drop
    d DECODER-ALPHA @ MATCH nullable
-      none OF ENDOF some OF d swap bytes d DECODER-ALPHA-STENCIL @ if APPLY-STENCIL else APPLY-ALPHA then ENDOF ;MATCH ;
+      none OF ENDOF some OF d swap bytes d DECODER-ALPHA-STENCIL @ if APPLY-STENCIL
+         else d DECODER-MATTE @ if APPLY-MATTE else APPLY-ALPHA then then ENDOF ;MATCH ;
 : ALPHA-END ( ^decoder -- )
    {: d:^ :} d DECODER-ALPHA-RESAMPLE @ dup NULL-PTR <> if PDF-IMAGE-RESAMPLE:FINISH exit then drop
    d DECODER-ALPHA @ MATCH nullable

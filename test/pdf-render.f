@@ -1145,6 +1145,27 @@ EXPORT FONT:FONT>N
    s" smooth picture" s" /Interpolate true" s" " 0 a SMOOTH-CASE
    s" smooth mask" s" " s" /Interpolate true" 0 a SMOOTH-CASE
    s" smooth neither" s" /Interpolate /Yes" s" " PDF:E-SYNTAX a SMOOTH-CASE ;
+\ (255 51 51) opaque and at 128 parts over blue, blended with the matte first:
+\ what shows is what shows of the same picture not blended.
+: MATTED? ( ^RASTER:surface -- bool )
+   {: s:^ :} s 50 100 PIX 255 51 51 RGB-NEAR s 150 100 PIX 128 26 153 RGB-NEAR and ;
+: MATTE-CASE ( str str str str n ^ARENA:arena -- )
+   {: raw:str space:str matte:str mask:str want:n a:^ :}
+   SB-RESET s" /Width 2 /Height 1 /BitsPerComponent 8 /SMask 9 0 R /ColorSpace " SB-APPEND space SB-APPEND SB$ a ARENA:COPY {: dict:str :}
+   SB-RESET s" /ColorSpace /DeviceGray /BitsPerComponent 8 " SB-APPEND mask SB-APPEND s"  /Matte " SB-APPEND matte SB-APPEND SB$ a ARENA:COPY {: soft:str :}
+   [: s" 0 0 1 rg 0 0 200 200 re f q 200 0 0 200 0 0 cm /Im Do Q" raw dict false S\" \xff\x80" soft false
+      a PDF-FIXTURE:IMAGE-MASKED-DOCUMENT VEC:BYTES a PDF:INDEX a RENDER MATTED? if 0 else 1 then ;]
+   catch {: code:n :} code 0<> if drop code then SB-RESET space SB-APPEND s"  matte " SB-APPEND matte SB-APPEND SB$ T-LABEL
+   want T= T-LABEL-CLEAR ;
+: MATTE-CASES ( ^ARENA:arena -- )
+   {: a:^ :} s" /Width 2 /Height 1" {: own:str :}
+   S\" \xff\x33\x33\x80\x1a\x1a" s" /DeviceRGB" s" [0 0 0]" own 0 a MATTE-CASE
+   S\" \xff\x33\x33\xff\x99\x99" s" /DeviceRGB" s" [1 1 1]" own 0 a MATTE-CASE
+   S\" \xff\x33\x33\x80\x59\x1a" s" /DeviceRGB" s" [0 .5 0]" own 0 a MATTE-CASE
+   S\" \xff\x33\x33\x80\x1a\x1a" s" /DeviceRGB" s" [0 0 0]" s" /Width 1 /Height 2" PDF:E-SYNTAX a MATTE-CASE
+   S\" \xff\x33\x33\x80\x1a\x1a" s" /DeviceRGB" s" [0 0]" own PDF:E-SYNTAX a MATTE-CASE
+   S\" \x00\xcc\xcc\x00\x00\x80\x80\x00" s" /DeviceCMYK" s" [0 0 0 0]" own PDF:E-STREAM-FORM a MATTE-CASE
+   S\" \x00\x01" s" [/Indexed /DeviceRGB 1 <FF3333801A1A>]" s" [0 0 0]" own PDF:E-STREAM-FORM a MATTE-CASE ;
 \ The state's keys leave a page in the group's space as it is with none.
 : UNSEEN-STATE ( str str str n ^ARENA:arena -- )
    {: keys:str group:str body:str want:n a:^ :}
@@ -1424,7 +1445,7 @@ variable ENDED
    ix [: THREE-SHOWN drop ;] LEAVES-NONE ix [: THREE-CLOSED ;] LEAVES-NONE
    a EMBEDDED-ENDS ;
 : RUN-IN ( ^ARENA:arena -- )
-   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a PAGE-GROUPS a FORM-GROUPS a UNSEEN-STATES a SMOOTH-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
+   {: a:^ :} a PAINT-CASES a EXT-CASES a DASH-CASES a DASH-FORM a UNBALANCED-CASES a OPACITY-CASES a DIAGONAL-CASE a STRICT-CASES a PAGE-GROUPS a FORM-GROUPS a UNSEEN-STATES a SMOOTH-CASES a MATTE-CASES a ANNOTATION-CASES a IMAGE-CASES a STENCIL-CASES a SCALED-CASES a TYPE3-CASES a TYPE3-END SAMPLE-PROPERTIES IMAGE-MEMORY MASK-MEMORY HB-TARGET-LINUX? if a GLYPHS a VISIBILITY-CASES a OPACITY-VISIBLE a COMBINED-VISIBLE a KNOCKOUT-VISIBLE a INHERITED-KNOCKOUT a STANDARD-CASES a FONT-ENDS then ;
 : RUN ( -- )
    64 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    CONFIG [: RECT? ;] PROP:CHECK TTRUE
