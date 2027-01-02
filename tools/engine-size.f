@@ -7,7 +7,7 @@
 require tools/image-size-lib.f
 
 \ Loading with no argument defines the tool without measuring anything, so a
-\ test can drive it; tools/imgdump.f has the same entry shape.
+\ test can drive it.
 : ENGINE-SIZE-MAIN? ( -- )
    SCRIPT-ARGC 0 > if IMAGE-SIZE:RUN then ;
 

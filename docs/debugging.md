@@ -172,7 +172,7 @@ stream — ASLR slides the xt, file bytes do not move.
 
 ## gdb/lldb — native stepping boundary
 
-Use the Habu stepper, breakpoints, watch cells, `code-dump`, and `imgdump` first.
+Use the Habu stepper, breakpoints, watch cells, and `code-dump` first.
 Use gdb on Linux and lldb on macOS only when the fault is in startup or emitted
 machine code before the Forth debugger is reachable. Inspect data-stack cells,
 DATA header cells, and watch-cell addresses before adding print probes. On macOS,
@@ -222,12 +222,16 @@ external tools:
 bin/hb --load tools/code-dump.f -- ': S ( n -- n ) dup * ;' S
 bin/hb --load tools/code-dump.f -- 'require src/lib/affine.f' AFFINE:IDENTITY
 bin/hb --load tools/imagedisasm.f -- bin/hb $1000 16
-bin/hb --load tools/imgdump.f -- bin/hb
-bin/hb --load tools/imgdump.f -- old-hb new-hb
 ```
 
-For a baked Mach-O image, `imgdump` reports preferred virtual addresses:
-remove the process's ASLR slide from a live PC before passing it to `--pc`.
+A build writes the words it holds to `<program>.map`, one a line under the
+`columns` line: `start` counts from the code's first byte, a Linux program's
+entry address (`readelf -h`). The words of an engine, and what two differ in:
+
+```
+awk '$7 == "word" { print $6, $3, $4 }' bin/hb.map
+diff <(awk '$7 == "word" { print $6, $4 }' old-hb.map) <(awk '$7 == "word" { print $6, $4 }' new-hb.map)
+```
 
 ## Which word owns this address — `tools/code-owner.f`
 

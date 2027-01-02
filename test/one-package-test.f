@@ -206,7 +206,6 @@ private
    s" tools/hb-open-failure-test.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/image-size-lib.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/imagedisasm.f" s" habu-name-the-pkgs-cef7c3c7" each execute
-   s" tools/imgdump.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/lsp-core.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/lsp-source-index.f" s" habu-name-the-pkgs-cef7c3c7" each execute
    s" tools/lsp-test-lib.f" s" habu-name-the-pkgs-cef7c3c7" each execute
@@ -938,7 +937,6 @@ private
    s" tools/hb-open-failure-test.f" s" HOF" each execute
    s" tools/image-size-lib.f" s" IMAGE-SIZE" each execute
    s" tools/imagedisasm.f" s" IMAGE-DISASM" each execute
-   s" tools/imgdump.f" s" IMAGE-DUMP" each execute
    s" tools/lsp-core.f" s" LSP" each execute
    s" tools/lsp-source-index.f" s" SOURCE-INDEX" each execute
    s" tools/lsp-test-lib.f" s" LSP-TEST" each execute
