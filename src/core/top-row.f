@@ -12,6 +12,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 : TR-PUSHED ( n -- n ) {: cls:n :}
    cls TOP-EV-WORD = IF 0 EXIT THEN
@@ -64,6 +65,7 @@ using NAV
    data-base STACK-ABI:BASE-CELL + @ CHECKER-TOP-SEGMENT
    depth CHECKER-TOP-MOVE ;
 
+;using
 ;using
 ;using
 ;using

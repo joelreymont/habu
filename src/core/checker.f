@@ -1089,6 +1089,8 @@ EXPORT NUMBER:NUM-INT
 EXPORT NUMBER:NUM-NONE
 EXPORT NUMBER:NUM-REAL
 EXPORT NAV:NAV-CELL
+EXPORT TOKBUF:TKF
+EXPORT TOKBUF:TKFU
 EXPORT BASE:T-BVAR
 EXPORT BASE:T-FORALL
 EXPORT BASE:T-VAR
@@ -1222,6 +1224,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 EXPORT ARENA-PAGES:ARENA-ALLOC-BYTES-FOR
 EXPORT ARENA-PAGES:ARENA-BYTES-GROW
 EXPORT POINTER-STORAGE:OPTION-CELL
@@ -1274,6 +1277,7 @@ variable CHECKER-PACKAGE-MODE
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-USE
 variable SOURCE-FLOOR
@@ -1285,6 +1289,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 EXPORT BOOT:data-base
 EXPORT ARENA-PAGES:DATA-OFF
 
@@ -1329,6 +1334,7 @@ global
 2 constant CK-REC-FLAGS-SLOT                \ = xref.f XREF-FLAGS-SLOT
 3 constant CK-REC-NAME-SLOT                 \ = xref.f XREF-NAME-SLOT
 private
+;using
 ;using
 ;using
 ;using
@@ -1465,6 +1471,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 \ On while a top-level step runs: it applies a body's type, storage and
 \ trusted-only rules, takes top-only rows, binds names outside a package context.
@@ -2894,6 +2901,7 @@ ENTRIES-PENDING 0 CELL-ENTRY+
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 public
@@ -2908,11 +2916,13 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 global
 \ The facts text's offset from its DATA, 0 for none; an export's holds -1 minus
 \ its source's index instead (READ-BOUND).
 4 constant CK-REC-FACTS-SLOT
+;using
 ;using
 ;using
 ;using
@@ -2962,6 +2972,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 \ A new linear type `s` owned by package `ps` ("" for none).
 : CT-LINEAR-SET ( str str -- ) {: s:str ps:str :}
@@ -4026,6 +4037,7 @@ variable NW-LINKS   \ LINK-GEN as the epoch began
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-QUOT-FRESH
 EXPORT CHECK:SCRATCH{
@@ -4859,6 +4871,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 EXPORT CHECKER-QUOT-FRESH:OWN-TERM
 EXPORT CHECKER-QUOT-FRESH:OWN-COPIES
@@ -9115,63 +9128,6 @@ variable SGRIN  variable SGROUT  variable SGDBASE  variable SGRBASE
 variable SGWIN  variable SGWOUT  variable SGWRIN  variable SGWROUT
 PTR-VARIABLE SGA  variable SGU
 }SCRATCH
-$1000 constant TOKBUF-INIT-CAP
-$10000 constant TOKBUF-GRAIN
-create FAILTK-BOOT TOKBUF-INIT-CAP allot
-create TKF-BOOT TOKBUF-INIT-CAP allot
-create NMB-BOOT TOKBUF-INIT-CAP allot
-\ CHECK-RESET ensures the family for the whole scan text, and a decoded payload
-\ is never longer than its raw slice of that text, so it needs no ceiling.
-create SDEC-BOOT TOKBUF-INIT-CAP allot
-PERSISTED-TABLE-BASE FAILTK-P   PERSISTED-TABLE-BASE TKF-P   PERSISTED-TABLE-BASE NMB-P   PERSISTED-TABLE-BASE SDEC-P   variable TOKBUF-CAP-U
-variable FAILTU
-FAILTK-BOOT FAILTK-P !   TKF-BOOT TKF-P !   NMB-BOOT NMB-P !   SDEC-BOOT SDEC-P !
-TOKBUF-INIT-CAP TOKBUF-CAP-U !
-: FAILTK-FIELD FAILTK-P 0 ptr-field ;
-: TKF-FIELD TKF-P 0 ptr-field ;
-: NMB-FIELD NMB-P 0 ptr-field ;
-: SDEC-FIELD SDEC-P 0 ptr-field ;
-: FAILTK FAILTK-FIELD @ ;
-: TKF TKF-FIELD @ ;
-: NMB NMB-FIELD @ ;
-: SDEC SDEC-FIELD @ ;
-: FAILTK! FAILTK-FIELD ! ;
-: TKF! TKF-FIELD ! ;
-: NMB! NMB-FIELD ! ;
-: SDEC! SDEC-FIELD ! ;
-\ the engine folds A-Z in keyword and dict matching — fold every token the same
-\ way (into a scratch copy: the source text may live in the read-only image).
-variable TKFU
-: TOKBUF-ROUND-CAP {: need :}
-   need 1 - TOKBUF-GRAIN / 1 + TOKBUF-GRAIN * ;
-: TOKBUF-ALLOC ( n -- ^u8 ) {: bytes:n :}
-   bytes map-anon 0 <> IF drop bytes s" the checker's token buffer" REJECTION:MAP-PASS THEN ;
-
-: CCOPY ( ^u8 ^u8 n -- ) {: a:^ d:^ u:n :}
-   0 BEGIN dup u < WHILE
-      dup a + c@
-      over d + c!
-      1 +
-   REPEAT drop ;
-
-: TOKBUF-CARRY ( ^u8 n -- ^u8 )
-   {: old:^ cap:n :}
-   cap TOKBUF-ALLOC {: new:^ :}
-   old new TOKBUF-CAP-U @ CCOPY  new ;
-
-\ A grown buffer starts with the old one's bytes, and the old mapping stays:
-\ a caller may hold a pointer into it across a TOKBUF-ENSURE. A grow at least
-\ doubles the capacity, so the old mappings kept total less than the current one.
-: TOKBUF-GROW {: need :}
-   need TOKBUF-CAP-U @ 2 * max TOKBUF-ROUND-CAP {: cap :}
-   FAILTK cap TOKBUF-CARRY FAILTK!
-   TKF cap TOKBUF-CARRY TKF!
-   NMB cap TOKBUF-CARRY NMB!
-   SDEC cap TOKBUF-CARRY SDEC!
-   cap TOKBUF-CAP-U ! ;
-: TOKBUF-ENSURE {: need :}
-   need TOKBUF-CAP-U @ <= IF exit THEN
-   need TOKBUF-GROW ;
 
 variable TOKIX  variable FAILIX
 \ The pin is a call in the definition's body, not a tick's operand.
@@ -15245,6 +15201,7 @@ TABLE-BASE SYM-FOLD-P   variable SYM-FOLD-CAP
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
@@ -15252,6 +15209,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 \ PKG and NAME are folded, as stored names are.
 : SYM-MATCH? ( str n str n -- bool )
@@ -17870,6 +17828,7 @@ variable OWN-XT
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
@@ -17877,6 +17836,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 global
 7156 constant E-BAD-STORED-SIGNATURE
 private
@@ -17992,6 +17952,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 : TOP-NAME$ ( -- str )
@@ -18034,6 +17995,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 EXPORT CHECKER-RESOLVE:HEAD-RECORD
 EXPORT CHECKER-RESOLVE:PART-RECORD
@@ -18048,6 +18010,7 @@ EXPORT CHECKER-RESOLVE:PART-RECORD
       1 +
    REPEAT drop ;
 
+;using
 ;using
 ;using
 ;using
@@ -18170,6 +18133,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 \ A name's tail as written: past its one inner colon, if it has one.
 : ROW-TAIL$ ( str -- str ) {: s:str :}
@@ -20145,6 +20109,7 @@ private
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-USE
 EXPORT CHECK:CK-USE-NAMES
@@ -20161,6 +20126,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 \ A held entry's kind, where a record's facts carry the record's index.
 -1 constant HELD-LAID
@@ -20373,6 +20339,7 @@ EXPORT CHECKER-USE:NAME!
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
@@ -20380,6 +20347,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 
 global
@@ -20489,6 +20457,7 @@ CTOR-PROT-DEFAULTS
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESYNC
 EXPORT CHECK:DECLARATIONS
@@ -20535,6 +20504,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 \ The package name s has a colon it may not have.
 : PACKAGE-COLON-REJECT ( str -- ) {: s:str :}
@@ -20585,6 +20555,7 @@ variable CHECKER-QBAD-TOK
 : CHECKER-QTAIL$ ( -- str )
    CHECKER-TA@ CHECKER-TU @ >str ;
 
+;using
 ;using
 ;using
 ;using
@@ -20893,6 +20864,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 EXPORT CHECKER-RESOLVE:DEF-NAME-REJECT?
 EXPORT CHECKER-RESOLVE:DEF-NAME-BAD?
 
@@ -20904,6 +20876,7 @@ defer DOES-COMPANION?-XT ( n -- bool )
 \ source definition.
 defer FIRST-RECORD-XT ( -- n )
 
+;using
 ;using
 ;using
 ;using
@@ -21748,6 +21721,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 EXPORT CHECKER-OVERLAY:OPEN-USING
 
@@ -21768,6 +21742,7 @@ EXPORT CHECKER-OVERLAY:OPEN-PACKAGE
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
@@ -21775,6 +21750,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 EXPORT CHECKER-OVERLAY:SECTION
 
@@ -21786,6 +21762,7 @@ EXPORT CHECKER-OVERLAY:SECTION
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
@@ -21793,6 +21770,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 : CHECKER-PRIVATE ( -- )
    CHECKER-VERIFY-WINDOW @ VERIFY-WINDOW-NONE <> IF PKG-PRI-CELL SECTION THEN
@@ -21802,6 +21780,7 @@ using NAV
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
@@ -21809,6 +21788,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 EXPORT CHECKER-OVERLAY:GLOBAL-SECTION
 
@@ -21831,6 +21811,7 @@ EXPORT CHECKER-OVERLAY:CLOSE-PACKAGE
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
@@ -21838,6 +21819,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 EXPORT CHECKER-OVERLAY:SCOPE-BYTES
 EXPORT CHECKER-OVERLAY:SAVE-SCOPE
@@ -21874,6 +21856,7 @@ EXPORT CHECKER-OVERLAY:RESTORE-SCOPE
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
@@ -21881,6 +21864,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 \ --- storage declaration rejections ---------------------------------------------
 1 constant STG-UNKNOWN-TYPE     \ the type names nothing the checker knows
@@ -22296,6 +22280,7 @@ variable CK-PEND-IX
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 \ The package a part's path `A:B` names first: A, whose words a part binds
@@ -22309,6 +22294,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 EXPORT CHECKER-RESOLVE:TOP$
 EXPORT XREF:OCC@
@@ -22518,6 +22504,7 @@ FACTS-READ-DEFAULT
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 \ Whether scope-find's record REC is only the used publics' record USED: the
@@ -22541,6 +22528,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 EXPORT CHECKER-RESOLVE:USED-ONLY?
 
@@ -22674,6 +22662,7 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 EXPORT CHECK:USING-UNBOUND
@@ -22732,6 +22721,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 \ The using rejection the selector took: its token and what the walk captured for
 \ it, kept from the later lookups and rejections that move them.
@@ -22781,6 +22771,7 @@ EXPORT CHECKER-RESOLVE:WALK
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
@@ -22788,6 +22779,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 \ The two used-scope rejections belong to the definition being checked. Anything
 \ else the walk throws propagates, so the pre-pass reports it.
@@ -23544,6 +23536,7 @@ variable MWIN-KIND                   \ CW-MATCH-CELLS, or CW-PAD-PEND for a PADQ
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-TAPE
 
@@ -23584,6 +23577,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 \ The event the token now being judged publishes, latched by the step that
 \ judged it and filed by the report that follows.
@@ -23707,6 +23701,7 @@ EXPORT CHECKER-TAPE:K-OPERAND
 ;using
 ;using
 ;using
+;using
 ;package
 \ Rejects the record name s, placed at token AT: a name given as a
 \ string, as `define-word`'s, is not the token the load stands on.
@@ -23732,6 +23727,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 EXPORT CHECKER-RESOLVE:REJECT-QUALIFIED
 
 \ No record may carry 0: a defer entry keyed 0 is DFERS' terminator and hides every
@@ -24065,6 +24061,7 @@ variable LBUF-INFO-W
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-LBUF
 EXPORT CHECK:CHECKER-LBUF-EXTENT?
@@ -24111,6 +24108,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 : CHECKER-LBUF-SIG$ ( str -- str ) {: type:str :}
    0 LBUF-SIG-U !
@@ -24767,6 +24765,7 @@ RECORD-LINK-HOOKS
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
@@ -24774,6 +24773,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 \ A later annotation of the record the registrar selected, when its link is current:
 \ its text, written before, lacks the new tag, so the amendment is held for its file's end.
@@ -25563,6 +25563,7 @@ variable NO-ACTS
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-EFFECT-AUTHORITY
 private
@@ -25602,6 +25603,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 \ ---- what a definer creates, asked by the pre-pass --------------------------
 \ The created word is registered from the rows the clause certified, not
@@ -26258,6 +26260,7 @@ EXPORT CHECKER-OVERLAY:CARRIES?
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
@@ -26265,6 +26268,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 \ TRIAL? saves the SV- cursors below; the trial frame it opens takes back its
 \ binds and failure record.
@@ -27441,6 +27445,7 @@ defer NAMED-OPERAND-XT ( -- )
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-ITEMS
 EXPORT BOOT:data-base
@@ -27479,6 +27484,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 \ Per wordlist id, one plus the index of the namespace record whose public or
 \ private wordlist it is, 0 for none, over the records below NS-SEEN; no two live
@@ -31668,6 +31674,7 @@ private
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
@@ -31675,6 +31682,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 private
 
 \ The symbol of the effect the last created record links, 0 when it links none.
@@ -31895,6 +31903,7 @@ private
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
@@ -31902,6 +31911,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 : OPERANDS-SKIP ( n -- ) {: cnt:n :}
    0 BEGIN dup cnt < WHILE
@@ -31921,6 +31931,7 @@ variable OPERANDS-SPENT
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
 using BASE
@@ -31928,6 +31939,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 : REJECT-IMMEDIATE ( -- )
    -1 IMMERR !  RF-IMM CREJECT!  0 OK !  -1 FAILSET ! ;
@@ -32341,6 +32353,7 @@ defer VIS-VISIT ( str n n n -- )
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 EXPORT CHECK:CUR-OWNED
@@ -32363,6 +32376,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 \ The check reached the cursor: keep what binds there for the owner's exit.
 : CUR-FIRE ( str n -- )
@@ -33454,6 +33468,7 @@ variable SD-FLOOR   0 SD-FLOOR !   \ the least id derived: a quotation literal's
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-TAPE
 private
@@ -33578,6 +33593,7 @@ using TERM
 using REG
 using NUMBER
 using NAV
+using TOKBUF
 
 -1 constant VERDICT-CHECKED
 global
@@ -33837,6 +33853,7 @@ variable CUR-OPEN   variable CUR-PSIG
 
 \ The `cast:` or `linear:` declaration being certified and the token its
 \ rejection names.
+;using
 ;using
 ;using
 ;using
