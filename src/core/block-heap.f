@@ -14,13 +14,13 @@
 \ MIN-BLOCK. A region is REGION-BYTES; a request of MAP-MIN or more is a mapping
 \ of its own, in no heap.
 \
-\ On Linux a free block of DROP-MIN or more gives its pages back once DROP-MIN
-\ bytes of it were freed since they last went back, at the free of a block of
-\ SMALL or more, so a task that waits keeps less than DROP-MIN of it, but for
-\ what frees of less than SMALL left, and frees beside it make one system call
-\ for each DROP-MIN freed. glibc's malloc trims
-\ an arena by the same bytes, though only at its top; a loop that takes, writes
-\ and frees such a block costs the same in both, most of it in page faults.
+\ On Linux a free block of DROP-MIN or more gives its whole pages back once
+\ DROP-MIN bytes of it were freed since they last went back, at the free of a
+\ block of SMALL or more. So a task that waits keeps less than DROP-MIN of it and
+\ the part pages at its ends, but for what frees of less than SMALL left and the
+\ block held back below. Frees beside it make one system call for each DROP-MIN
+\ freed, two where another region freed the block. What goes back costs its next
+\ writer a page fault for each page.
 \
 \ Each DATA region, main's and each task's, takes from a heap of its own: a
 \ record of lists, which the region's own cell names from its first take.
@@ -40,7 +40,7 @@
 \ it is a block not freed yet, freed by the region's next free of a block it
 \ holds back, by a take the lists cannot serve, by a growth in place or at the
 \ region's end, and never held back where it alone would keep a region beside the kept one, nor when it
-\ holds DROP-MIN or more.
+\ holds PUT-MIN or more.
 \
 \ Only a heap's holder touches its lists. A record's CLAIM is UNHELD or HELD,
 \ and its REMOTE is the head of a stack of blocks other regions freed, linked
@@ -122,8 +122,17 @@ REGION-BYTES  REGION-BYTES SL-BITS 1+ rshift  -  1+ constant MAP-MIN
 [then]
 
 \ A free block holds less than a region, so elsewhere none gives pages back.
-HB-TARGET-LINUX? [if] 64 1024 * constant DROP-MIN [then]
+\ 1,200 tasks that each waited on a reply peaked at 301 MB with 64 KiB and 244
+\ with 32 or 16, for the same CPU time; 16 halves what each may keep. The cost is
+\ in loops: two blocks of 16 to 24 KiB taken, written and freed in turn, or a
+\ text grown by doubling to 16 KiB and freed, take 2 to 3 times as long as with
+\ 64, a batch of 3000-byte blocks 1.6 times.
+HB-TARGET-LINUX? [if] 16 1024 * constant DROP-MIN [then]
 HB-TARGET-LINUX? 0= [if] REGION-BYTES constant DROP-MIN [then]
+\ The least block a free lists at once. A smaller one is held back with its
+\ pages, so a loop that takes and frees it faults none in again.
+HB-TARGET-LINUX? [if] 64 1024 * constant PUT-MIN [then]
+HB-TARGET-LINUX? 0= [if] REGION-BYTES constant PUT-MIN [then]
 \ The least free block that holds its dirty bytes' count, after its links.
 HB-TARGET-LINUX? [if] GRAIN 2 * constant COUNTED [then]
 HB-TARGET-LINUX? 0= [if] DROP-MIN constant COUNTED [then]
@@ -685,13 +694,13 @@ HB-TARGET-LINUX? 0= [if] : DROP-FREE ( ^heap -- ) drop ; [then]
    ;MATCH
    b NEXT dup FREE? if NEXT then END? ;
 
-\ Frees a block of the region's heap that holds DROP-MIN or more, else holds it
+\ Frees a block of the region's heap that holds PUT-MIN or more, else holds it
 \ back and frees the one held before; then frees the one held back where it
 \ alone would keep a second region beside the one the lists keep.
 : HOLD-BACK ( ^heap ^block -- )
    {: h:^ b:^ :}
    LAST {: cell:^ :}
-   b SIZE-OF DROP-MIN >= if h b PUT else
+   b SIZE-OF PUT-MIN >= if h b PUT else
       h cell FREE-LAST  b NULLABLE:SOME cell !
    then
    h HEAP-KEPT @ NULLABLE:NONE = if exit then

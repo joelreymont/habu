@@ -246,7 +246,9 @@ HB-TARGET-LINUX? [if]
    s" and of those 100,000 when another task freed them" T-LABEL
    1 100000 1 IDLE own - TASKS 32 * < TTRUE
    s" a waiting task keeps under 128 KiB of its 1,000,000 bytes freed by 50,000" T-LABEL
-   20 50000 0 IDLE own - TASKS 128 * < TTRUE ;
+   20 50000 0 IDLE own - TASKS 128 * < TTRUE
+   s" and under 32 KiB of its 60,000 freed by 3,000" T-LABEL
+   20 3000 0 IDLE own - TASKS 32 * < TTRUE ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 : UNTOUCHED ( -- ) ;  : GIVEN-BACK ( -- ) ;  : IDLE-BACK ( -- ) ;
