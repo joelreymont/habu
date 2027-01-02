@@ -16,7 +16,15 @@ Problem: what one use of a quotation hands it is charged to the quotation for ev
 
 The same holds for `dup KH ! AP`, `['] RN dup AP KH !`, `[: ( [ -- ] -- ) execute ;]` in place of the literal, and `swap IF AP ELSE KH ! THEN`. `[: RN ;] AP [: RN ;] KH !` loads.
 
-Acceptance: the five programs load; with `KH` run on a parsing quotation through a type that states none, each stays rejected; test/xt-effect-test.f "a literal kept and then run on a parsing quotation" is changed only if what it keeps is right; test/quotation-facts-test.f accepts no unsafe program.
+With `TYPED-VARIABLE X [ [ -- ] -- ]` and `TYPED-VARIABLE KR [ -- renders ]` these are safe and rejected for the same reason, the first two as E-LOCAL-ESCAPE, the last three as E-MISMATCH; with the literal written `[: ( [ -- ] -- ) drop ;]` the first loads:
+
+    : H ( -- ) 5 {: x:n :} [: drop ;] 2 0 do dup X ! dup [: x drop ;] swap execute loop drop ;
+    : H ( -- ) 5 {: x:n :} [: drop ;] begin dup X ! dup [: x drop ;] swap execute 1 until drop ;
+    : H ( -- ) 5 {: x:n :} [: drop ;] 1 if dup X ! then [: x drop ;] swap execute ;
+    : H ( -- ) [: drop ;] begin dup X ! dup [: ;] swap execute 1 until drop ;
+    : H1 dup X ! KR @ swap execute ;  : Z ( -- ) [: dup KR ! execute ;] H1 ;
+
+Acceptance: the programs above load; with `KH` run on a parsing quotation through a type that states none, each stays rejected; test/xt-effect-test.f "a literal kept and then run on a parsing quotation" is changed only if what it keeps is right; test/quotation-facts-test.f accepts no unsafe program.
 
 Depends: none.
 
