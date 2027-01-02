@@ -31865,14 +31865,13 @@ EXPORT CHECKER-OVERLAY:RETIRE
    imm IF RES-TRUE EXIT THEN
    sym SOURCE-IMM? ;
 
-public
 -1 constant IMM-NONE
 -2 constant IMM-EFFECT
 -3 constant IMM-WRITES
 -4 constant IMM-UNREAD
 -5 constant IMM-ENTRY
 -6 constant IMM-ROOTS
-private
+
 
 \ The tokens immediate S (SYM, immediate by IMM) reads: its kept `parses:` count, else 0 when the walk saw no fact
 \ but CTL-ACTS; else why a body rejects it, a negative IMM- answer.
