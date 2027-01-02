@@ -378,6 +378,24 @@ private
 : LIMITED ( -- )
    s" every partial cursor, fork and resume allocation unwinds with the existing room" T-LABEL
    160 0 do i 64 * false LIMITED-CASE i 64 * true LIMITED-CASE loop ;
+\ Reads the page to its text, with room left for eight of the ends after it.
+: ENDS-ON ( ^ARENA:arena str -- ) {: a:^ page:str :}
+   a ARENA:ALLOCATOR [type] ALLOC:allocator ALLOC:NEW {: al:^ :}
+   a al ARENA:ACCOUNTED-HEAP
+   page al HTML-STREAM:OPEN-WITH {: c:^ :}
+   [: 503 0 do c HTML-STREAM:NEXT TTRUE loop
+      a a ARENA:PEAK 1024 + ARENA:LIMIT!
+      502 0 do c HTML-STREAM:NEXT TTRUE loop c HTML-STREAM:NEXT 0= TTRUE ;]
+   [: c HTML-STREAM:CLOSE ;] finally ;
+: ENDS-CASE ( ^VEC:vector<u8> str -- ) {: page:^ last:str :}
+   page 0 VEC:RESIZE s" <div>" page ADD 499 0 do s" <b>" page ADD loop s" x" page ADD last page ADD
+   ARENA:NEW {: a:^ :}
+   [: a page VEC:BYTES ENDS-ON ;] [: a ARENA:RELEASE ;] finally ;
+: ENDS-TOLD ( -- )
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: page:^ :}
+   [: s" the ends the page's end brings are told one at a time" T-LABEL page s" " ENDS-CASE
+      s" and those one end tag brings" T-LABEL page s" </div>" ENDS-CASE ;]
+   [: page VEC:DELETE ;] finally ;
 TYPED-VARIABLE CONFIG PROP:config
 : PROPERTY ( -- bool )
    HEAP:ALLOCATOR VEC:NEW-BYTES {: page:^ :}
@@ -604,7 +622,7 @@ FRESH PAGE !  FRESH WANT !  FRESH GOT !  FRESH SOURCED !  FRESH VALUE !
 
 public
 : RUN ( -- )
-   T-RESET CASES MALFORMED REFERENCES REPAIR LOOKING LOOK-CHAIN LOOK-QUEUED MANY-LOOK RESUMING PASSING ENCODINGS LONG-TOKEN LIMITED
+   T-RESET CASES MALFORMED REFERENCES REPAIR LOOKING LOOK-CHAIN LOOK-QUEUED MANY-LOOK RESUMING PASSING ENCODINGS LONG-TOKEN LIMITED ENDS-TOLD
    2000 CONFIG PROP-CONFIG:COUNT ! PROP:DEFAULT-SEED CONFIG PROP-CONFIG:SEED !
    s" lexical events of generated concatenated independent tokens" T-LABEL
    CONFIG [: PROPERTY ;] PROP:CHECK TTRUE

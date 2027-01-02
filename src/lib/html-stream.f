@@ -14,7 +14,7 @@
 \ elements are limited.
 \ STORAGE CLASS. CALLER-OWNED: the caller keeps the text whole while a cursor
 \ reads it and closes each cursor, which holds its open elements and the events
-\ of one tag or text. The tables are only read after load.
+\ of one tag or text at most. The tables are only read after load.
 require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/adt/option.f
@@ -334,8 +334,8 @@ public
 : TAG-COUNT ( -- n ) R-COUNT ;
 private
 \ An unknown name with a capital is copied, and the copy lasts until the
-\ cursor's next tag or text after its element closes; a known name is the
-\ table's and any other the page's.
+\ cursor's next event after its element's end; a known name is the table's and
+\ any other the page's.
 : R-KEY ( str n ^ALLOC:allocator -- str bool ) {: spelling:str id:n al:^ :}
    id 0<> if id R-NAME false exit then
    spelling STR:LEN 0 ?do
@@ -353,7 +353,9 @@ STRUCTURE stream-frame DERIVE addr
    FIELD prior-rank n
 ;STRUCTURE
 \ phase is how far the page has come: 0 nothing, 1 a head, 2 a frameset and no
-\ body, 3 a body.
+\ body, 3 a body. ending counts the open elements that an end tag, or the
+\ source's end, ends and whose ends are still to be told: one at a time, so a
+\ cursor copied between two of them reads only those it asks for.
 STRUCTURE stream-state DERIVE addr
    FIELD allocator ^ALLOC:allocator
    FIELD frames ^VEC:vector<stream-frame>
@@ -365,6 +367,7 @@ STRUCTURE stream-state DERIVE addr
    FIELD ranks ^VEC:vector<n>
    FIELD phase n
    FIELD discarded n
+   FIELD ending n
    FIELD retired ^VEC:vector<str>
 ;STRUCTURE
 : R-LOCAL ( ^stream-state -- n ) STREAM-STATE-FRAMES @ VEC:COUNT ;
@@ -433,14 +436,17 @@ STRUCTURE stream-state DERIVE addr
    else -1 state STREAM-STATE-PREFIX +! then ;
 : R-UNTIL ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ depth:n emit :}
    begin state R-DEPTH depth > while state emit R-POP repeat ;
-: R-END ( ^stream-state str n [ &stream-event -- ] -- ) {: state:^ name:str id:n emit :}
+: R-END ( ^stream-state str n -- ) {: state:^ name:str id:n :}
    state name id R-FOUND {: count:n :}
    count 0= if exit then
-   count state R-DEPTH = if state emit R-POP exit then
    8 id R-RANK 1+ ?do
       state i R-RANK-AT @ count > if unloop exit then
    loop
-   state count 1- emit R-UNTIL ;
+   state R-DEPTH count - 1+ state STREAM-STATE-ENDING ! ;
+: R-ENDING? ( ^stream-state -- bool ) STREAM-STATE-ENDING @ 0<> ;
+\ Tells the next of the ends an end tag or the source's end brings.
+: R-ENDS ( ^stream-state [ &stream-event -- ] -- ) {: state:^ emit :}
+   -1 state STREAM-STATE-ENDING +! state emit R-POP ;
 : R-AUTO ( ^stream-state n [ &stream-event -- ] -- ) {: state:^ id:n emit :}
    begin state R-DEPTH 0<> if state R-TOP STREAM-FRAME-IDENT @ id R-CLOSE? else false then while
       state emit R-POP
@@ -545,7 +551,7 @@ STRUCTURE stream-state DERIVE addr
             then
          then
          spelling R-ID {: id:n :} spelling id state STREAM-STATE-ALLOCATOR @ R-KEY {: name:str owned:bool :}
-         [: state name id emit R-END ;] [: owned if state STREAM-STATE-ALLOCATOR @ name STR:DATA ALLOC:FREE then ;] finally
+         [: state name id R-END ;] [: owned if state STREAM-STATE-ALLOCATOR @ name STR:DATA ALLOC:FREE then ;] finally
       ENDOF
       text OF {: value:str raw:bool :} state value raw emit R-TEXT ENDOF
    ;MATCH ;
@@ -566,7 +572,7 @@ STRUCTURE stream-state DERIVE addr
    [: HEAP:ALLOCATOR 0 [type] stream-frame VEC:NEW state STREAM-STATE-FRAMES !
       HEAP:ALLOCATOR R-COUNT >U32 [type] n VEC:NEW state STREAM-STATE-KNOWN !
    HEAP:ALLOCATOR 8 [type] n VEC:NEW state STREAM-STATE-RANKS !
-      source [: state swap emit R-EVENT ;] SCAN
+      source [: state swap emit R-EVENT begin state R-ENDING? while state emit R-ENDS repeat ;] SCAN
       state 0 emit R-UNTIL ;]
    [: state R-RELEASE ;] finally ;
 public
@@ -630,11 +636,12 @@ private
    c READER-OWN @ dup 0 VEC:RESIZE c READER-QUEUE ! 0 c READER-OFFSET ! ;
 \ Queues the next token's events, passing the tokens that bring none.
 : Q-FILL ( ^reader -- ) {: c:^ :}
-   c READER-STATE @ R-RETIRE c Q-EMPTY
-   begin c READER-ENDED @ if exit then
+   c READER-STATE @ {: state:^ :} state R-RETIRE c Q-EMPTY
+   begin state R-ENDING? if state [: c swap Q-EVENT ;] R-ENDS exit then
+      c READER-ENDED @ if exit then
       c READER-SOURCE @ {: s:str :} c READER-POSITION @ {: i:n :} c i Q-TOKEN
       i s STR:LEN >= if
-         c READER-STATE @ 0 [: c swap Q-EVENT ;] R-UNTIL true c READER-ENDED !
+         state R-DEPTH state STREAM-STATE-ENDING ! true c READER-ENDED !
       else
          s i s" <" S-FIND {: p:n :}
          p i > if c i p Q-TEXT-END {: e:n :} s i e false [: c swap Q-RAW ;] S-TEXT e else s i [: c swap Q-RAW ;] S-MARKUP then c READER-POSITION !
@@ -662,8 +669,8 @@ private
    al 0 [type] stream-queued VEC:NEW dup c READER-OWN ! c READER-QUEUE !
    c ;
 public
-\ A cursor over borrowed UTF-8 bytes. At most one lexical token's normalized
-\ events are queued; a single closing tag may close the entire active stack.
+\ A cursor over borrowed UTF-8 bytes. At most the events of one start tag or
+\ text, or one end, are queued.
 : OPEN-WITH ( str ^ALLOC:allocator -- ^reader ) {: source:str al:^ :}
    al [type] reader ALLOC:NEW {: c:^ :}
    al c READER-ALLOCATOR ! source c READER-SOURCE !
@@ -747,6 +754,7 @@ private
    old READER-STATE @ {: from:^ :} new READER-STATE @ {: dest:^ :}
    from STREAM-STATE-PHASE @ dest STREAM-STATE-PHASE !
    from STREAM-STATE-DISCARDED @ dest STREAM-STATE-DISCARDED !
+   from STREAM-STATE-ENDING @ dest STREAM-STATE-ENDING !
    from dest STREAM-STATE-PARENT ! from R-DEPTH dest STREAM-STATE-PREFIX !
    R-COUNT 0 ?do from i R-KNOWN @ dest i R-KNOWN ! loop
    8 0 ?do from i R-RANK-AT @ dest i R-RANK-AT ! loop
