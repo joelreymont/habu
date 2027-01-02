@@ -48,7 +48,9 @@
 \* after the last hop's requestWillBeSent. A main-frame navigation is a
 \* Document of the page's main frame (MAIN?); the second starts after the
 \* first's answer, as the page that answer loaded starts it (a challenge
-\* page reloading).
+\* page reloading) or as CLEAR sends the page there again once that answer
+\* came with its hop's headers unstated (REVISIT, whose Page.navigate is
+\* written unawaited, its reply noise).
 \*
 \* Lines. The user-agent and sec-ch-ua lines a hop's ExtraInfo carries are
 \* named by the hop: <<request, hop>>. LINES! replaces a record's lines
@@ -255,6 +257,10 @@ Move(c, rs, r, next) ==
                  [] stage \in {"challenged", "ticked"} ->
                       Decide("cleared", rs, r)
                  [] OTHER -> Stay(rs, next))
+         \* REVISIT, once: the second navigation, which the model bounds, is
+         \* the one it sends, so its own bare answer throws.
+         [] c \in {"marked-bare", "plain-bare"} /\ stage = "waiting" /\ r = "n1" ->
+              Stay(rs, next)
          [] c = "marked-bare" ->
               IF stage \in {"waiting", "refused"}
               THEN Throw(rs) ELSE Stay(rs, next)

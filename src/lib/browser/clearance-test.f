@@ -24,7 +24,10 @@
 \ for /worker-saw as it starts, then sets cf_clearance and reloads: cleared,
 \ the worker's request naming Chrome, not HeadlessChrome. /answering
 \ registers a service worker that answers the reload itself: CLEAR throws
-\ CHROME:E-COMMAND, Chrome having sent no headers for that answer. /held
+\ CHROME:E-COMMAND, Chrome having sent no headers for that answer. /hints
+\ answers a request without sec-ch-ua-bitness a 403 whose Critical-CH asks for
+\ it, and one with it 200: Chrome sends the first again by itself, stating no
+\ headers, so CLEAR goes there once more and hands over that line too. /held
 \ always answers the 403, with no script: held at the limit.
 \ /quiet reads the request and writes nothing until the case ends: CLEAR
 \ throws CLEARANCE:E-SILENT at the limit, its reason naming Page.navigate and
@@ -133,6 +136,7 @@ SEEN-CAP BUFFER: LANG                   \ the Accept-Language /open was sent
 variable LANG-U
 32 BUFFER: PID-TEXT
 variable DIR-N
+variable HINTS-N                        \ the requests for /hints
 variable OTHER-SEEN                     \ localhost's cookie came back to /other
 variable PORT-N                         \ the server's port, kept past its stop
 variable OUT-N                          \ THROWN's or a driven case's outcome, else -1
@@ -171,6 +175,17 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    lang STR:LEN SEEN-CAP min {: k:n :}
    found if lang STR:DATA LANG k BYTE-COPY k LANG-U ! then
    r s" <html><body>open</body></html>" PAGE ;
+
+\ /hints: open to a request that names the machine's bitness.
+: HINTS-PAGE ( HTTP:request HTTP:response -- )
+   {: q:HTTP:request r:HTTP:response :}
+   1 HINTS-N +!
+   q s" Sec-CH-UA-Bitness" HTTP:HEADER-OF$ nip if
+      r s" <html><body>open</body></html>" PAGE exit
+   then
+   r s" Accept-CH" s" Sec-CH-UA-Bitness" HTTP:HEADER!
+   r s" Critical-CH" s" Sec-CH-UA-Bitness" HTTP:HEADER!
+   r s" <html><body>held</body></html>" CHALLENGE ;
 
 : HELD-PAGE ( HTTP:request HTTP:response -- )
    nip  s" <html><body>held</body></html>" CHALLENGE ;
@@ -429,6 +444,7 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" GET" s" /worker.js" [: WORKER-JS ;] HTTP:ROUTE
    s" GET" s" /worker-saw" [: WORKER-SAW ;] HTTP:ROUTE
    s" GET" s" /answering" [: ANSWERING-PAGE ;] HTTP:ROUTE
+   s" GET" s" /hints" [: HINTS-PAGE ;] HTTP:ROUTE
    s" GET" s" /answering.js" [: ANSWERING-JS ;] HTTP:ROUTE
    s" GET" s" /other" [: OTHER-PAGE ;] HTTP:ROUTE
    s" GET" s" /crashing" [: CRASHING-PAGE ;] HTTP:ROUTE
@@ -746,11 +762,21 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" its text says Chrome stated no headers it sent" T-LABEL
    WHY @ VEC:BYTES s" no headers it sent" STR:CONTAINS? TTRUE ;
 
+: HINTED ( -- )
+   0 HINTS-N !
+   s" /hints" CLEARED
+   s" a page that first asks Chrome for more hints is open" T-LABEL
+   1 T=
+   s" the lines handed over hold the hint it asked for" T-LABEL
+   HEADS @ VEC:BYTES s" sec-ch-ua-bitness: " STR:CONTAINS? TTRUE
+   s" the page was asked for by Chrome twice and once more" T-LABEL
+   HINTS-N @ 3 T= ;
+
 : SERVED ( -- )
    0 HUSH TASK:SEMAPHORE-INIT
    0 ASKED TASK:SEMAPHORE-INIT
    SERVE
-   [: OPENED LATE SOLVED WORKED UNSENT HELD QUIET TICKED STANDS
+   [: OPENED HINTED LATE SOLVED WORKED UNSENT HELD QUIET TICKED STANDS
       HB-TARGET-LINUX? if CRASH FELL REVIVED then ;]
    [: HTTP:STOP  HUSH TASK:SEMAPHORE-DESTROY  ASKED TASK:SEMAPHORE-DESTROY ;]
    finally ;

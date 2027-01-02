@@ -2577,8 +2577,9 @@ properties and Follows in one run:
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/ClearanceFollows.cfg spec/ClearanceFollows.tla
 ```
 
-It finds 35,554 distinct states, depth 25, in seconds. A pass ends "Model
-checking completed. No error has been found."
+Before CLEAR sent the page there again after an answer whose headers Chrome left
+unstated (REVISIT), it found 35,554 distinct states, depth 25, in seconds. A pass
+ends "Model checking completed. No error has been found."
 
 Six mutants, each a cfg with one constant made FALSE, must fail:
 `Clearance-deadline.cfg` (DeadlineFirst), a loop that waits on EVENT without

@@ -17,6 +17,13 @@
 \   ticked      as challenged, but no box is ticked again
 \   decided     open or cleared, until the headers Chrome sent on the hop
 \               that answer answered are held: done
+\ An answer may come with the headers of its hop unstated. Chrome that meets a
+\ Critical-CH answer, a check's among them, sends the request again at once with
+\ the client hints it asks for, as a redirect of its own (307 Internal
+\ Redirect), and states no headers for that hop. Such an answer in waiting
+\ sends the page to the address once more, since Chrome then sends the hints at
+\ first and states them; a second one, and one in refused, challenged or ticked,
+\ throws E-COMMAND.
 \ At the deadline challenged and ticked answer held, waiting throws E-SILENT
 \ and decided E-FS-TIMEOUT. In any stage before done, the page's crash
 \ (Inspector.targetCrashed) or its session's detach throws E-COMMAND.
@@ -116,6 +123,8 @@ STRUCTURE state DERIVE addr
    FIELD frame ^VEC:vector<u8>    \ the page's main frame
    FIELD override ^VEC:vector<u8> \ the user-agent override's params
    FIELD params ^VEC:vector<u8>
+   FIELD visit ^VEC:vector<u8>    \ Page.navigate's params
+   FIELD revisited bool           \ the page was sent there again (REVISIT)
    FIELD request ^VEC:vector<u8>  \ the deciding answer's request
    FIELD id ^VEC:vector<u8>       \ the request an event names
    FIELD reqs ^VEC:vector<req>    \ each request an event named
@@ -147,6 +156,7 @@ HEAP STATES state
    {: s:^ :}
    VEC-NEW s STATE-SESSION !  VEC-NEW s STATE-FRAME !
    VEC-NEW s STATE-OVERRIDE !  VEC-NEW s STATE-PARAMS !
+   VEC-NEW s STATE-VISIT !
    VEC-NEW s STATE-REQUEST !  VEC-NEW s STATE-ID !
    HEAP:ALLOCATOR 0 [type] req VEC:NEW s STATE-REQS !
    VEC-NEW s STATE-CHILD !
@@ -179,6 +189,7 @@ HEAP STATES state
    s STATE-CURSOR JSON:READ-DISPOSE  s STATE-INNER JSON:READ-DISPOSE
    s STATE-SESSION @ VEC:DELETE  s STATE-FRAME @ VEC:DELETE
    s STATE-OVERRIDE @ VEC:DELETE  s STATE-PARAMS @ VEC:DELETE
+   s STATE-VISIT @ VEC:DELETE
    s STATE-REQUEST @ VEC:DELETE  s STATE-ID @ VEC:DELETE
    s STATE-REQS @ FORGET-ALL  s STATE-CHILD @ VEC:DELETE
    s STATE-FRAMES @ FORGET-FRAMES
@@ -481,6 +492,15 @@ HEAP STATES state
    drop s" Chrome stated no headers it sent for the document it answered"
    CHROME:E-COMMAND FAIL ;
 
+\ The page sent to the address once more, unawaited, the first time an answer
+\ there comes unstated. What the first navigation still brings is no deciding
+\ request's, and one Chrome cannot load brings no answer by the deadline.
+: REVISIT ( ^state -- )
+   {: s:^ :}
+   s STATE-REVISITED @ if s UNSTATED then
+   true s STATE-REVISITED !
+   s s STATE-SESSION @ VEC:BYTES s" Page.navigate" s STATE-VISIT @ VEC:BYTES WRITE ;
+
 : SILENT ( ^state -- )
    drop s" no document answered within the time limit" E-SILENT THROWN ;
 
@@ -552,9 +572,9 @@ FSM:DEFINE STAGES ( ^state ) stage cue
       refusal      -         >refused
       challenge    -         >challenged
       marked       OPENED    SETTLED
-      marked-bare  UNSTATED  >waiting
+      marked-bare  REVISIT   >waiting
       plain        OPENED    SETTLED
-      plain-bare   UNSTATED  >waiting
+      plain-bare   REVISIT   >waiting
       held         -         >waiting
       expired      SILENT    >waiting
       crash        CRASHED   >waiting
@@ -620,7 +640,7 @@ FSM:DEFINE STAGES ( ^state ) stage cue
 : REPLIED ( ^state -- )
    {: s:^ :}
    s STATE-CHROME @ s STATE-SESSION @ VEC:BYTES s" Page.navigate"
-   s STATE-PARAMS @ VEC:BYTES  s STATE-DEADLINE @ TIME:LEFT CHROME:SEND
+   s STATE-VISIT @ VEC:BYTES  s STATE-DEADLINE @ TIME:LEFT CHROME:SEND
    {: got:str :}
    s STATE-CURSOR got s" frameId" s STATE-FRAME @ MEMBER$ drop
    s STATE-CURSOR got s" errorText" s STATE-ERROR @ MEMBER$ drop ;
@@ -629,7 +649,7 @@ FSM:DEFINE STAGES ( ^state ) stage cue
 \ navigation fails, so no reply by the deadline is the site's silence.
 : NAVIGATE ( ^state str -- )
    {: s:^ url:str :}
-   s STATE-WRITER s STATE-PARAMS @ JSON:OPEN
+   s STATE-WRITER s STATE-VISIT @ JSON:OPEN
    JSON:WRITE-OBJECT-START s" url" url JSON:WRITE-FIELD-S JSON:WRITE-OBJECT-END
    JSON:CLOSE
    [: s REPLIED ;] catch {: code:n :}
@@ -1084,7 +1104,7 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    {: c:CHROME:chrome limit:ms :}
    STATES-NEW {: s:^ :}
    c s STATE-CHROME !  limit s STATE-LIMIT !
-   construct stage waiting s STATE-STAGE !
+   construct stage waiting s STATE-STAGE !  false s STATE-REVISITED !
    s ;
 
 \ The page set up, before the limit starts.
