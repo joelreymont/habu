@@ -4,6 +4,7 @@ require test/pdf-fixture.f
 require src/lib/pdf-render.f
 require src/lib/pdf-font.f
 require src/lib/pdf.f
+require src/lib/pdf-visibility.f
 require src/lib/raster.f
 require src/lib/arena.f
 require src/lib/allocator.f
@@ -114,7 +115,20 @@ HB-TARGET-WINDOWS? 0= [if]
    s" [10 6] 0 d " s" 40 40 m 200000000 40 l " 2 s" S" a PAGE-OF {: back:^ :}
    [: out a DRAWN drop ;] [: back a DRAWN drop ;] 200 a WITHIN? TTRUE T-LABEL-CLEAR ;
 
-: RUN-IN ( ^ARENA:arena -- ) {: a:^ :} a IMAGE-CASES a DASH-CASES ;
+\ ---- what hides text -----------------------------------------------------------
+
+\ A zigzag of 2,000 lines over the lower `side` pixels of a page of 256, painted as what may hide a glyph there.
+: HIDING ( n ^ARENA:arena -- )
+   {: side:n a:^ :} 256 256 a RASTER:OPEN {: s:^ :} s 1.0 1.0 1.0 1.0 RASTER:CLEAR s 0.0 0.0 0.0 1.0 RASTER:COLOUR
+   s a PDF-VISIBILITY:OPEN {: v:^ :}
+   s 1.0 1.0 RASTER:MOVE 2000 1 do s i side 2 - * s>f 2000.0 f/ 1.0 f+ i 1 and side 2 - * 1+ s>f RASTER:LINE loop
+   s true RASTER:BOUNDS v PDF-VISIBILITY:GLYPH v [: s true RASTER:STROKE ;] PDF-VISIBILITY:PAINT TTRUE ;
+\ 64 tiles hold 64 times the pixels of one, but the path is gone through once.
+: HIDING-CASES ( ^ARENA:arena -- )
+   {: a:^ :} s" a long path over many tiles" T-LABEL
+   [: 30 a HIDING ;] [: 256 a HIDING ;] 1200 a WITHIN? TTRUE T-LABEL-CLEAR ;
+
+: RUN-IN ( ^ARENA:arena -- ) {: a:^ :} a IMAGE-CASES a DASH-CASES a HIDING-CASES ;
 : RUN ( -- ) T-RESET ['] RUN-IN ARENA:WITH T-REPORT ;
 RUN
 [then]

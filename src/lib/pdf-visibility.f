@@ -357,11 +357,26 @@ private
    ENDOF ;MATCH ;
 : TILE-SLOT ( ^visibility n n -- ^nullable<tile> )
    {: v:^ tx:n ty:n :} v VISIBILITY-TILES @ ty v VISIBILITY-COLS @ * tx + VEC:AT ;
-: TILE ( n n n ^visibility [ -- ] -- )
-   {: tx:n ty:n id:n v:^ paint :}
-   v tx ty TILE-SLOT {: slot:^ :}
-   v VISIBILITY-RASTER @ tx SIDE * ty SIDE * SIDE SIDE paint
-   [: id v slot SAMPLE ;] RASTER:PAINT-SAMPLE ;
+: TILE ( str n n n n n n ^visibility -- )
+   {: pixels:str x:n y:n w:n h:n stride:n id:n v:^ :}
+   v x SIDE / y SIDE / TILE-SLOT {: slot:^ :}
+   pixels x y w h stride id v slot SAMPLE ;
+\ A painted rectangle, handed on tile by tile.
+: TILES ( str n n n n n n ^visibility -- )
+   {: pixels:str x:n y:n w:n h:n stride:n id:n v:^ :}
+   y begin dup y h + < while {: top:n :}
+      top SIDE / 1+ SIDE * y h + min {: bottom:n :}
+      x begin dup x w + < while {: left:n :}
+         left SIDE / 1+ SIDE * x w + min {: right:n :}
+         top y - stride * left x - 4 * + {: from:n :}
+         pixels from pixels STR:LEN from - STR:SLICE left top right left - bottom top - stride id v TILE
+         right
+      repeat drop
+      bottom
+   repeat drop ;
+\ The rows of tiles painted at once: a path is gone through once for them all,
+\ and the pixels held are those of one band.
+8 constant BAND
 : NEEDS? ( n n n n ^visibility -- bool )
    {: left:n top:n right:n bottom:n v:^ :}
    bottom top ?do right left ?do
@@ -389,7 +404,10 @@ public
    x w + SIDE 1- + SIDE / v VISIBILITY-COLS @ min {: right:n :}
    y h + SIDE 1- + SIDE / v VISIBILITY-ROWS @ min {: bottom:n :}
    id 0= if left top right bottom v NEEDS? 0= if false exit then then
-   bottom top ?do right left ?do i j id v paint TILE loop loop true ;
+   bottom top ?do
+      v VISIBILITY-RASTER @ left SIDE * i SIDE * right left - SIDE * bottom i - BAND min SIDE * paint
+      [: id v TILES ;] RASTER:PAINT-SAMPLE
+   BAND +loop true ;
 private
 : GROUP-AT ( ^visibility ^nullable<tile> n n -- ^tile )
    {: g:^ slot:^ x:n y:n :}
