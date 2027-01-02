@@ -33,9 +33,10 @@ HB-TARGET-WINDOWS? 0= [if]
    {: one:^ two:^ a:^ :} one a DRAWN RASTER:PIXELS drop 2drop two a DRAWN RASTER:PIXELS drop 2drop STR:= ;
 : COST ( [ -- ] ^ARENA:arena -- n ) swap PERF:INSTRUCTIONS ;
 \ Whether `more` takes less than `percent` of what `some` takes; true where no count is to be had.
+\ `some` runs once uncounted: what the process pays once would hide growth in its count.
 : WITHIN? ( [ -- ] [ -- ] n ^ARENA:arena -- bool )
    {: some more percent:n a:^ :}
-   [: some a COST more a COST ;] catch {: code:n :}
+   some execute  [: some a COST more a COST ;] catch {: code:n :}
    code PERF:E-PMU = if 2drop true exit then code 0<> if code throw then
    {: small:n large:n :} large 100 * small percent * < {: held:bool :}
    held 0= if s" instructions: " type small . large . cr then held ;

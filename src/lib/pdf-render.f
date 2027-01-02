@@ -33,8 +33,9 @@ ENUM text-object closed open drawing ;ENUM
 \ as many as the page has pixels, as the image's own or, when it has more, as the
 \ page's pixels it falls on, which serve where its matrix is the same. A group's
 \ surface has the page's pixels, so they serve there too, and their arena is of the
-\ page's, `owner`, not the group's. `top`, whether the image lies on the raster as it
-\ was painted, is of one surface alone.
+\ page's, `owner`, not the group's. `solid`: the image has no mask, so nothing under
+\ it shows. `top`, whether the image lies on the raster as it was painted, is of one
+\ surface alone.
 ENUM hold-state new met held ;ENUM
 STRUCTURE piece DERIVE addr
    FIELD from n
@@ -48,6 +49,7 @@ STRUCTURE hold DERIVE addr
    FIELD ref PDF:reference
    FIELD fill PDF-GRAPHICS:colour
    FIELD matrix PDF-GRAPHICS:matrix
+   FIELD solid bool
    FIELD top bool
    FIELD owner ^ARENA:arena
    FIELD arena nullable<ARENA:arena>
@@ -784,10 +786,10 @@ private
    {: style:^ p:^ :} p PAGE-CLIPPED @ 0= style PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f= and ;
 \ Whether the image lies on the raster as it would be painted: whole samples of it
 \ cover whole pixels, and it was painted whole.
-: SHOWN? ( PDF-TEXT:image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^page -- bool )
-   {: image:PDF-TEXT:image m:PDF-GRAPHICS:matrix style:^ p:^ :} p PAGE-HOLD @ {: h:^ :}
+: SHOWN? ( PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style ^page -- bool )
+   {: m:PDF-GRAPHICS:matrix style:^ p:^ :} p PAGE-HOLD @ {: h:^ :}
    h HOLD-TOP @ style p WHOLE? and 0= if false exit then
-   m h HOLD-MATRIX @ MATRIX= if image p SOLID? else false then ;
+   h HOLD-SOLID @ m h HOLD-MATRIX @ MATRIX= and ;
 : FORGET ( ^hold -- )
    {: h:^ :} h HOLD-ARENA @ MATCH nullable none OF ENDOF some OF ARENA:RELEASE ENDOF ;MATCH
    NULLABLE:NONE h HOLD-ARENA ! construct hold-state new h HOLD-STATE ! ;
@@ -834,13 +836,14 @@ public
    1.0 w s>f f/ 0.0 0.0 -1.0 h s>f f/ 0.0 1.0 PDF--GRAPHICS-MATRIX:MAKE PDF-GRAPHICS:PRODUCT {: m:PDF-GRAPHICS:matrix :}
    p PAGE-HOLD @ {: k:^ :}
    image m style p AGAIN? if
-      image m style p SHOWN? if exit then
+      m style p SHOWN? if exit then
       k HOLD-STATE @ MATCH hold-state
          new OF ENDOF met OF image m style p KEEP ENDOF held OF ENDOF ;MATCH
       image m style PDF--GRAPHICS-STYLE:FILL-ALPHA @ p REPAINT
    else
       k FORGET image m style p DECODED
-      ref k HOLD-REF ! style PDF--GRAPHICS-STYLE:FILL @ k HOLD-FILL ! construct hold-state met k HOLD-STATE !
+      ref k HOLD-REF ! image p SOLID? k HOLD-SOLID !
+      style PDF--GRAPHICS-STYLE:FILL @ k HOLD-FILL ! construct hold-state met k HOLD-STATE !
    then m k HOLD-MATRIX ! style p WHOLE? k HOLD-TOP ! ;
 \ Convenience for render-only callers; a text reader may compose the same
 \ SHOW and PAINT visitors with its own glyph evidence in one interpretation.
