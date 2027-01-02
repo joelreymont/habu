@@ -1263,12 +1263,15 @@ private
 : OFF-UNDRAWN ( str ^page-state ^VEC:vector<n> -- )
    {: raw:str s:^ seen:^ :}
    raw s" /AS" s GET s NONNULL s" /Off" PDF:NAME= 0= if PDF:E-STREAM-FORM throw then
-   raw s" /AP" s GET s NONNULL {: ap:str :} ap STR:LEN 0= if PDF:E-STREAM-FORM throw then
-   ap s" /N" s GET s NONNULL {: normal:str :}
    raw s" /Ff" s seen FIELD-INHERITED FIELD-UNSIGNED {: flags:n :}
    flags 65536 and 0<> if PDF:E-STREAM-FORM throw then
    raw s" /V" s seen FIELD-INHERITED {: value:str :}
-   value STR:LEN 0= value s" /Off" PDF:NAME= or if exit then
+   value STR:LEN 0= value s" /Off" PDF:NAME= or {: off:bool :}
+   raw s" /AP" s GET s NONNULL {: ap:str :}
+   \ A blank unchecked checkbox with no styling and no AP has no ink.
+   ap STR:LEN 0= if off flags 32768 and 0= and if exit then PDF:E-STREAM-FORM throw then
+   off if exit then
+   ap s" /N" s GET s NONNULL {: normal:str :}
    flags 32768 and 0= if PDF:E-STREAM-FORM throw then
    value STR:DATA c@ 47 <> if PDF:E-STREAM-FORM throw then
    s PAGE-STATE-INDEX @ normal value s PAGE-STATE-NAME-BYTES @ DECODED s PAGE-STATE-CURSOR @ PDF:MEMBER STR:LEN 0<> if PDF:E-STREAM-FORM throw then ;

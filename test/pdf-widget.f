@@ -103,6 +103,12 @@ TYPED-VARIABLE CONFIG PROP:config
       a [: STYLE-BLANK ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
    s" " s" " s" /AS /Off /MK << /CA (4) >> /AP << /N << /Yes 6 0 R >> >>" s" " s" 1 0 0 rg 10 20 100 100 re f" s" [50 60 150 80]" s" << /FT /Btn /V /Off /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
    a [: STYLE-BLANK ;] RUN-DOC
+   s" " s" " s" /AS /Off" s" " s" " s" [50 60 150 80]" s" << /FT /Btn /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
+   a [: STYLE-BLANK ;] RUN-DOC
+   [: s" " s" " s" /AS /Off" s" " s" " s" [50 60 150 80]" s" << /FT /Btn /V /Yes /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
+      a [: STYLE-BLANK ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
+   [: s" " s" " s" /AS /Yes" s" " s" " s" [50 60 150 80]" s" << /FT /Btn /V /Yes /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
+      a [: STYLE-BLANK ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
    [: s" " s" " s" /AS /Off /MK << /CA (4) /BC [1 0 0] >> /AP << /N << /Yes 6 0 R >> >>" s" " s" 1 0 0 rg 10 20 100 100 re f" s" [50 60 150 80]" s" << /FT /Btn /V /Off /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
       a [: STYLE-BLANK ;] RUN-DOC ;] PDF:E-STREAM-FORM TTHROWSQ
    s" " s" " s" /AS /Yes /MK << /CA (4) >> /AP << /N << /Yes 6 0 R >> >>" s" " s" 1 0 0 rg 10 20 100 100 re f" s" [50 60 150 80]" s" << /FT /Btn /V /Yes /Kids [5 0 R] >>" false a PDF-FIXTURE:WIDGET-OWNER
