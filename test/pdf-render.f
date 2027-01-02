@@ -1090,11 +1090,16 @@ EXPORT FONT:FONT>N
    body s" " s" " HALF$ s" " s" " a EXTRA RASTER:PIXELS 2drop drop {: plain:str :}
    SB-RESET s" /Group << /S /Transparency " SB-APPEND group SB-APPEND s"  >>" SB-APPEND SB$ a ARENA:COPY {: page:str :}
    plain body page s" " s" " a DRAWN-AS page T-LABEL want T= T-LABEL-CLEAR ;
-: NOTED-PAGE ( str str n ^ARENA:arena -- )
-   {: child:str group:str want:n a:^ :}
-   child s" " s" " HALF$ s" " s" " a EXTRA RASTER:PIXELS 2drop drop {: plain:str :}
+: GREY-PAGE ( str str str ^ARENA:arena -- )
+   {: wanted:str body:str group:str a:^ :}
+   wanted s" " s" " HALF$ s" " s" " a EXTRA RASTER:PIXELS 2drop drop {: plain:str :}
    SB-RESET s" /Group << /S /Transparency " SB-APPEND group SB-APPEND s"  >>" SB-APPEND SB$ a ARENA:COPY {: page:str :}
-   plain s" " page s" " child a DRAWN-AS child T-LABEL want T= T-LABEL-CLEAR ;
+   plain body page s" " s" " a DRAWN-AS page T-LABEL 0 T= T-LABEL-CLEAR ;
+: NOTED-PAGE ( str str str ^ARENA:arena -- )
+   {: wanted:str child:str group:str a:^ :}
+   wanted s" " s" " HALF$ s" " s" " a EXTRA RASTER:PIXELS 2drop drop {: plain:str :}
+   SB-RESET s" /Group << /S /Transparency " SB-APPEND group SB-APPEND s"  >>" SB-APPEND SB$ a ARENA:COPY {: page:str :}
+   plain s" " page s" " child a DRAWN-AS child T-LABEL 0 T= T-LABEL-CLEAR ;
 : PAGE-GROUPS ( ^ARENA:arena -- )
    {: a:^ :}
    s" 1 0 0 rg 20 20 80 80 re f /S gs 0 0 1 rg 60 60 80 80 re f" {: half:str :}
@@ -1102,18 +1107,20 @@ EXPORT FONT:FONT>N
    s" /I false /K false" half 0 a PAGE-GROUP
    s" /I true /CS [/ICCBased << /N 3 >>]" half 0 a PAGE-GROUP
    s" /K true" half PDF:E-STREAM-FORM a PAGE-GROUP
-   s" /CS [/CalRGB << /WhitePoint [1 1 1] >>]" half PDF:E-STREAM-FORM a PAGE-GROUP
-   \ A grey group greys what it holds; here a colour refuses it.
-   s" /CS /DeviceGray" s" .5 g 20 20 80 80 re f .2 .2 .2 rg 60 60 80 80 re f" 0 a PAGE-GROUP
-   s" /CS /DeviceGray" half PDF:E-STREAM-FORM a PAGE-GROUP
-   \ Blending CMYK is blending RGB until black and an ink pass full.
+   s" /CS [/CalRGB << /WhitePoint [1 1 1] >>]" half 0 a PAGE-GROUP
+   \ A grey group greys the colours it holds: this red and this green to one.
+   s" /CS /DeviceGray" s" .5 g 20 20 80 80 re f .5 .5 .5 rg 60 60 80 80 re f" 0 a PAGE-GROUP
+   s" 1 0 0 rg 20 20 80 80 re f 0 .508475 0 RG 6 w 30 60 m 90 60 l S 0 1 1 0 k 60 90 50 50 re f" {: red:str :}
+   s" .3 g 20 20 80 80 re f 60 90 50 50 re f" {: grey:str :}
+   grey red s" /CS /DeviceGray" a GREY-PAGE
+   grey red s" /I true /CS [/CalGray << /WhitePoint [1 1 1] >>]" a GREY-PAGE
+   grey red s" /CS [/ICCBased << /N 1 >>]" a GREY-PAGE
+   \ Blending in CMYK gives half an overfull black another shade, no more.
    s" /CS /DeviceCMYK" half 0 a PAGE-GROUP
-   s" /CS /DeviceCMYK" s" 1 1 1 1 k 20 20 80 80 re f 1 0 0 0 k /S gs 60 60 80 80 re f" 0 a PAGE-GROUP
-   s" /CS /DeviceCMYK" s" 1 1 1 1 k /S gs 20 20 80 80 re f" PDF:E-STREAM-FORM a PAGE-GROUP
+   s" /CS [/ICCBased << /N 4 >>]" s" 1 1 1 1 k /S gs 20 20 80 80 re f" 0 a PAGE-GROUP
    \ An annotation's appearance is drawn in the page's space too.
    s" /CS /DeviceGray >> /Annots [<< /Type /Annot /Subtype /Square /Rect [0 0 200 200] /AP << /N 8 0 R >> >>] /X <<" {: noted:str :}
-   s" .5 g 20 20 80 80 re f" noted 0 a NOTED-PAGE
-   s" 1 0 0 rg 20 20 80 80 re f" noted PDF:E-STREAM-FORM a NOTED-PAGE ;
+   s" .3 g 20 20 80 80 re f" s" 1 0 0 rg 20 20 80 80 re f" noted a NOTED-PAGE ;
 \ Form /Fm drawn with the group shows the picture of the first page, which has none.
 : FORM-GROUP ( str str str str n ^ARENA:arena -- )
    {: wanted:str body:str group:str child:str want:n a:^ :}
@@ -1132,7 +1139,8 @@ EXPORT FONT:FONT>N
    s" /T gs 6 w /Fm Do 20 90 m 90 90 l S" s" " s" 20 20 m 90 20 l S" 0 a FORM-GROUP
    s" " s" /S gs /Fm Do" s" " child PDF:E-STREAM-FORM a FORM-GROUP
    s" " s" /Fm Do" s" /K true" child PDF:E-STREAM-FORM a FORM-GROUP
-   s" " s" /Fm Do" s" /I true /CS /DeviceGray" child PDF:E-STREAM-FORM a FORM-GROUP
+   s" 0 1 0 rg 10 10 80 80 re f .3 g 20 20 80 80 re f /S gs .11 g 60 60 80 80 re f"
+   s" 0 1 0 rg 10 10 80 80 re f  /Fm Do" s" /I true /CS /DeviceGray" child 0 a FORM-GROUP
    \ A group that is not isolated has the page's space, whatever its own.
    shown s" 0 1 0 rg 10 10 80 80 re f  /Fm Do" s" /CS /DeviceGray" child 0 a FORM-GROUP ;
 \ A picture and its mask show the same with and without /Interpolate.
@@ -1191,13 +1199,13 @@ EXPORT FONT:FONT>N
    s" /RI /Saturation /UseBlackPtComp /ON" s" /DeviceRGB" drawn 0 a UNSEEN-STATE
    s" /HT << /HalftoneType 1 /Frequency 60 /Angle 45 /SpotFunction /Round >> /HTO [0 0]" s" /DeviceRGB" drawn 0 a UNSEEN-STATE
    s" /BG << /FunctionType 2 /Domain [0 1] /N 1 >> /UCR << /FunctionType 2 /Domain [0 1] /N 1 >>" s" /DeviceRGB" drawn 0 a UNSEEN-STATE
+   s" /BG << /FunctionType 2 /Domain [0 1] /N 1 >>" s" /DeviceCMYK" drawn 0 a UNSEEN-STATE
    \ A CMYK group keeps inks, so what an overprinted zero ink lets through shows.
    s" /OP true /OPM 1" s" /DeviceCMYK" drawn PDF:E-STREAM-FORM a UNSEEN-STATE
    s" /OP true /op false /OPM 1" s" /DeviceCMYK" drawn 0 a UNSEEN-STATE
    s" /OP true /OPM 0" s" /DeviceCMYK" drawn 0 a UNSEEN-STATE
    s" /op true /OPM 1" s" /DeviceCMYK" s" .2 .3 0 0 k 60 60 80 80 re f q /G gs 0 0 0 1 k 20 20 80 80 re f Q .2 .3 0 0 k 30 30 9 9 re f" 0 a UNSEEN-STATE
    s" /op true /OPM 1" s" /DeviceCMYK" s" 0 0 0 1 k q /G gs 20 20 80 80 re f Q .2 .3 0 0 k 30 30 9 9 re f" 0 a UNSEEN-STATE
-   s" /BG << /FunctionType 2 /Domain [0 1] /N 1 >>" s" /DeviceCMYK" drawn PDF:E-STREAM-FORM a UNSEEN-STATE
    s" /OPM 2" s" /DeviceRGB" drawn PDF:E-SYNTAX a UNSEEN-STATE ;
 : CROP-IN ( ^PDF:index ^PDF:page ^ARENA:arena n n n n ^PDF-FONT:fonts -- )
    {: ix:^ p:^ a:^ x:n y:n w:n h:n fonts:^ :}

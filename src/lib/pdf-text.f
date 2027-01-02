@@ -101,7 +101,7 @@ STRUCTURE ext-state OPAQUE DERIVE addr
 ;STRUCTURE
 \ `press` is the part of a state only a press or a CMYK group reads, as bits:
 \ 1 a stroke and 2 a fill overprints, 4 zero inks then leave what is under them
-\ (/OPM 1), 8 and 16 own black generation and undercolour removal.
+\ (/OPM 1).
 STRUCTURE saved-state DERIVE addr
    FIELD graphics text-state
    FIELD press n
@@ -444,11 +444,14 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
 \ Keys that change nothing seen on this raster, whatever they hold: rounding of
 \ thin strokes, which each device does its own way (ISO 32000-2 10.7.5); how
 \ colours outside a gamut and black are fitted, as none here is managed (8.6.5.8,
-\ 8.6.5.9); and halftones, which a device with continuous tones has none of (10.6).
+\ 8.6.5.9); halftones, which a device with continuous tones has none of (10.6);
+\ and how CMYK is made of RGB, which only tints an RGB colour in a CMYK group
+\ (10.4.2.4).
 : EXT-UNSEEN? ( str -- bool )
    {: key:str :}
    key s" /SA" PDF:NAME= key s" /RI" PDF:NAME= or key s" /UseBlackPtComp" PDF:NAME= or
-   key s" /HT" PDF:NAME= or key s" /HTO" PDF:NAME= or ;
+   key s" /HT" PDF:NAME= or key s" /HTO" PDF:NAME= or
+   key s" /BG" PDF:NAME= or key s" /BG2" PDF:NAME= or key s" /UCR" PDF:NAME= or key s" /UCR2" PDF:NAME= or ;
 : PRESS! ( n bool ^ext-state -- )
    {: bits:n on:bool ext:^ :}
    ext EXT-STATE-PRESS-SET @ bits or ext EXT-STATE-PRESS-SET !
@@ -458,24 +461,17 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    value s" false" STR:= 0= if PDF:E-SYNTAX throw then ;
 \ Overprinting leaves the other inks a device has. This one has none, so every
 \ colour replaces what is under it, and /OPM does not apply (ISO 32000-2 8.6.7).
-\ Only a CMYK group keeps inks: SPACE-CHECK. /OP without /op sets both. Black
-\ generation and undercolour removal make CMYK of RGB (10.4.2.4): there only too.
+\ Only a CMYK group keeps inks: INK-CHECK. /OP without /op sets both.
 : EXT-PRESS? ( str str str ^ext-state ^page-state -- bool )
    {: key:str value:str dict:str ext:^ s:^ :}
    key s" /OP" PDF:NAME= if
       dict s" /op" s GET s PRESENT? if 1 else 3 then value EXT-FLAG ext PRESS! true exit then
    key s" /op" PDF:NAME= if 2 value EXT-FLAG ext PRESS! true exit then
    key s" /OPM" PDF:NAME= if
-      value PDF:UNSIGNED dup 1 > if PDF:E-SYNTAX throw then 4 swap 0<> ext PRESS! true exit then
-   key s" /BG" PDF:NAME= key s" /BG2" PDF:NAME= or
-   if 8 value s" /Default" PDF:NAME= 0= ext PRESS! true exit then
-   key s" /UCR" PDF:NAME= key s" /UCR2" PDF:NAME= or
-   if 16 value s" /Default" PDF:NAME= 0= ext PRESS! true exit then false ;
+      value PDF:UNSIGNED dup 1 > if PDF:E-SYNTAX throw then 4 swap 0<> ext PRESS! true exit then false ;
 : EXT-MEMBER ( str str str ^ext-state ^page-state -- )
    {: key:str raw:str dict:str ext:^ s:^ :}
    key s" /TR" PDF:NAME= if dict s" /TR2" s GET s PRESENT? if exit then then
-   key s" /BG" PDF:NAME= if dict s" /BG2" s GET s PRESENT? if exit then then
-   key s" /UCR" PDF:NAME= if dict s" /UCR2" s GET s PRESENT? if exit then then
    key EXT-UNSEEN? if exit then
    raw s RESOLVED {: value:str :}
    value s" null" STR:= if exit then
@@ -564,27 +560,20 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
 : CHECK-SCOPE ( str ^page-state -- )
    {: resources:str s:^ :}
    resources s EXT-STATES? s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:EXT-STATES ! ;
-\ A group's colours are blended in the space at its /CS (ISO 32000-2 11.3.4,
-\ 11.6.6). `space` holds its components while that may show otherwise than a
-\ blend in RGB, the raster's space: one for grey and four for CMYK. A profile
-\ counts as the device space of as many, as no colour here is managed.
-\ Calibrated spaces are refused: their gamma blends to other shades.
-: DEVICE-SIZE ( str -- n )
-   {: name:str :}
-   name s" /DeviceGray" PDF:NAME= if 1 exit then
-   name s" /DeviceRGB" PDF:NAME= if 3 exit then
-   name s" /DeviceCMYK" PDF:NAME= if 4 exit then 0 ;
-: PROFILE-SIZE ( str ^page-state -- n )
-   {: profile:str s:^ :}
-   profile s" /N" s GET s RESOLVED PDF:UNSIGNED
-   dup 1 = over 3 = or over 4 = or 0= if PDF:E-SYNTAX throw then ;
+\ The space a group's colours blend in, its /CS (ISO 32000-2 11.3.4, 11.6.6):
+\ 1 grey, 4 CMYK, 0 any other. All are drawn in RGB. What is partly transparent
+\ then has another shade than blended in CMYK or a calibrated space, as half a
+\ black of four full inks, grey in RGB and near black in CMYK; what is there and
+\ where does not differ, but for SPACE-CHECK's two cases.
 : SPACE-SIZE ( str ^page-state -- n )
    {: raw:str s:^ :} s PAGE-STATE-CURSOR @ {: c:^ :}
-   raw DEVICE-SIZE dup 0<> if exit then drop
-   raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= EXT-DEFAULT
+   raw s" /DeviceGray" PDF:NAME= if 1 exit then
+   raw s" /DeviceCMYK" PDF:NAME= if 4 exit then
+   raw c CURSOR:INIT c PDF:TOKEN drop s" [" STR:= 0= if 0 exit then
    s ELEMENT {: kind:str :}
-   kind s" /ICCBased" PDF:NAME= if c PDF:VALUE s PROFILE-SIZE exit then
-   kind DEVICE-SIZE dup 0<> EXT-DEFAULT ;
+   kind s" /CalGray" PDF:NAME= if 1 exit then
+   kind s" /ICCBased" PDF:NAME= 0= if 0 exit then
+   c PDF:VALUE s" /N" s GET s RESOLVED PDF:UNSIGNED dup 1 <> over 4 <> and if drop 0 then ;
 : GROUP-FLAG ( str str ^page-state -- bool )
    {: group:str key:str s:^ :} group key s GET s RESOLVED {: value:str :}
    value s" true" STR:= if true exit then
@@ -598,45 +587,38 @@ CAST: >PAGE-STATE ( ^u8 -- ^page-state )
    group s" /K" s GROUP-FLAG 0= EXT-DEFAULT
    group s" /CS" s GET {: space:str :}
    space s PRESENT? if space s RESOLVED s SPACE-SIZE else 0 then ;
-: GREY? ( ^PDF-GRAPHICS:colour -- bool )
-   PDF-GRAPHICS:DEVICE-RGB {: red:r green:r blue:r :} red green f= green blue f= and ;
-\ Whether a part of it would show in RGB as it does blended in CMYK: unless
-\ black and another ink together pass full, which the page's RGB cuts off.
-: PART-SHOWN? ( ^PDF-GRAPHICS:colour r -- bool )
-   {: c:^ alpha:r :}
-   alpha 1.0 f= c PDF--GRAPHICS-COLOUR:COMPONENTS @ 4 <> or if true exit then
-   c PDF--GRAPHICS-COLOUR:A @ c PDF--GRAPHICS-COLOUR:B @ FMATH:FMAX
-   c PDF--GRAPHICS-COLOUR:C @ FMATH:FMAX c PDF--GRAPHICS-COLOUR:D @ f+ 1.0 f<= ;
-\ Whether a CMYK colour overprints in a CMYK group (ISO 32000-2 11.7.4.3) with
-\ an ink of zero, which then shows the ink under it. Full black hides that too.
-: LETS-INK? ( ^PDF-GRAPHICS:colour -- bool )
-   {: c:^ :} c PDF--GRAPHICS-COLOUR:COMPONENTS @ 4 <> if false exit then
+\ A grey group shows a colour as its grey (ISO 32000-2 10.4.2.2), which can hide
+\ it: red letters on a green of the same grey. A picture there keeps its colours.
+: GREYED ( ^PDF-GRAPHICS:colour -- )
+   {: c:^ :} c PDF-GRAPHICS:DEVICE-RGB {: red:r green:r blue:r :}
+   red green f= green blue f= and if exit then
+   1 red 0.3 f* green 0.59 f* f+ blue 0.11 f* f+ 0.0 0.0 0.0 PDF--GRAPHICS-COLOUR:MAKE c ! ;
+\ A CMYK colour overprinting in a CMYK group leaves the ink under a zero ink of
+\ its own (ISO 32000-2 11.7.4.3), full black apart, which hides them all. White
+\ letters, 0 0 0 0 k, are then not there, and cyan over black ones does not hide
+\ them, where RGB shows the first and hides the second: refused.
+: INK-CHECK ( ^PDF-GRAPHICS:colour -- )
+   {: c:^ :} c PDF--GRAPHICS-COLOUR:COMPONENTS @ 4 <> if exit then
+   c PDF--GRAPHICS-COLOUR:D @ 1.0 f< 0= if exit then
    c PDF--GRAPHICS-COLOUR:A @ 0.0 f= c PDF--GRAPHICS-COLOUR:B @ 0.0 f= or
-   c PDF--GRAPHICS-COLOUR:C @ 0.0 f= or c PDF--GRAPHICS-COLOUR:D @ 1.0 f< and ;
-\ The same of one colour, its alpha, and its overprint bit.
-: INK-SHOWN? ( ^PDF-GRAPHICS:colour r n ^page-state -- bool )
-   {: c:^ alpha:r over:n s:^ :} s PAGE-STATE-PRESS @ {: press:n :}
-   press over and 0<> press 4 and 0<> and if c LETS-INK? if false exit then then
-   press 24 and 0<> c PDF--GRAPHICS-COLOUR:COMPONENTS @ 3 = and if false exit then
-   c alpha PART-SHOWN? ;
-\ In a grey group a colour would show as its grey: refused.
-: SPACE-CHECK ( ^page-state -- )
-   {: s:^ :} s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :}
-   s PAGE-STATE-SPACE @ case
-      1 of paint PDF--GRAPHICS-STYLE:FILL GREY? paint PDF--GRAPHICS-STYLE:STROKE GREY? and EXT-DEFAULT endof
-      4 of paint PDF--GRAPHICS-STYLE:FILL paint PDF--GRAPHICS-STYLE:FILL-ALPHA @ 2 s INK-SHOWN?
-         paint PDF--GRAPHICS-STYLE:STROKE paint PDF--GRAPHICS-STYLE:STROKE-ALPHA @ 1 s INK-SHOWN? and EXT-DEFAULT endof
-   endcase ;
-\ A picture's colours are not looked at: one in a grey group must be grey, and
-\ one drawn in part in a CMYK group must not be CMYK.
-: SPACE-IMAGE ( image ^page-state -- )
-   {: im:image s:^ :} s PAGE-STATE-SPACE @ {: size:n :}
-   size 1 <> size 4 <> and im PDF--TEXT-IMAGE:UNMAKE {: ref:PDF:reference dict:str w:n h:n mask:bool :} mask or if exit then
-   dict s" /ColorSpace" s GET s RESOLVED DEVICE-SIZE {: own:n :}
-   size 1 = if own 1 = EXT-DEFAULT exit then
-   s PAGE-STATE-PRESS @ 24 and 0= own 1 = or own 4 = or EXT-DEFAULT
-   s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT PDF--GRAPHICS-STYLE:FILL-ALPHA @ 1.0 f=
-   dict s" /SMask" s GET s PRESENT? 0= and own 1 = or own 3 = or EXT-DEFAULT ;
+   c PDF--GRAPHICS-COLOUR:C @ 0.0 f= or if PDF:E-STREAM-FORM throw then ;
+: SHOW-MODE ( str -- n )
+   {: op:str :}
+   op s" Tj" STR:= if 0 exit then op s" TJ" STR:= if 1 exit then
+   op s" '" STR:= if 2 exit then op S\" \"" STR:= if 3 exit then -1 ;
+: PAINTS? ( str -- bool )
+   {: op:str :}
+   op s" f" STR:= op s" F" STR:= or op s" f*" STR:= or op s" S" STR:= or op s" s" STR:= or
+   op s" B" STR:= or op s" B*" STR:= or op s" b" STR:= or op s" b*" STR:= or
+   op SHOW-MODE 0 >= or ;
+\ The colours an operator is about to paint with, in the group's space.
+: SPACE-CHECK ( str ^page-state -- )
+   {: op:str s:^ :} s PAGE-STATE-SPACE @ {: space:n :} s PAGE-STATE-PRESS @ {: press:n :}
+   space 1 = space 4 = press 4 > and or 0= if exit then op PAINTS? 0= if exit then
+   s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT {: paint:^ :}
+   space 1 = if paint PDF--GRAPHICS-STYLE:FILL GREYED paint PDF--GRAPHICS-STYLE:STROKE GREYED exit then
+   press 2 and 0<> if paint PDF--GRAPHICS-STYLE:FILL INK-CHECK then
+   press 1 and 0<> if paint PDF--GRAPHICS-STYLE:STROKE INK-CHECK then ;
 \ What the /Group of a Form's dictionary makes of the state its content starts
 \ in, a copy of the one it is drawn in (ISO 32000-2 11.6.6). The alpha it is
 \ drawn with is the whole group's, and its content starts opaque. A group drawn
@@ -903,10 +885,6 @@ private
       part kind final s z sink STRING-PIECE
    endcase
    final if 1 z STREAMING-POSITION +! then ;
-: SHOW-MODE ( str -- n )
-   {: op:str :}
-   op s" Tj" STR:= if 0 exit then op s" TJ" STR:= if 1 exit then
-   op s" '" STR:= if 2 exit then op S\" \"" STR:= if 3 exit then -1 ;
 : SHOW-STREAM ( ^PDF-CONTENT:stream n ^page-state [ str ^text-state PDF-GRAPHICS:matrix -- r ] -- )
    {: o:^ mode:n s:^ sink :}
    s TEXT-OPEN? s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:FONT @ 0< if PDF:E-SYNTAX throw then
@@ -964,16 +942,11 @@ private
    o [: z values DASH-PIECE ;] PDF-CONTENT:STREAM-EACH
    z STREAMING-POSITION @ n <> if PDF:E-SYNTAX throw then
    values z STREAMING-PHASE @ s DASH-SET ;
-: PAINTS? ( str -- bool )
-   {: op:str :}
-   op s" f" STR:= op s" F" STR:= or op s" f*" STR:= or op s" S" STR:= or op s" s" STR:= or
-   op s" B" STR:= or op s" B*" STR:= or op s" b" STR:= or op s" b*" STR:= or
-   op s" Do" STR:= or op SHOW-MODE 0 >= or ;
 : STREAMED-OP ( str ^PDF-CONTENT:stream ^page-state [ str str -- n ] [ str ^text-state PDF-GRAPHICS:matrix -- r ] [ ^PDF-GRAPHICS:path ^PDF-GRAPHICS:style PDF-GRAPHICS:matrix n -- ] [ image PDF-GRAPHICS:matrix ^PDF-GRAPHICS:style -- ] [ str -- ] -- )
    {: op:str o:^ s:^ resolve sink paint images check :}
    op check execute
    s PAGE-STATE-STRICT-PAINT @ op MARKED? and if o s CHECK-MARKED then
-   s PAGE-STATE-SPACE @ 0<> if op PAINTS? if s SPACE-CHECK then then
+   op s SPACE-CHECK
    op SHOW-MODE dup 0 >= if o swap s sink SHOW-STREAM exit then drop
    op s" d" STR:= if o s DASH-STREAM exit then
    \ Ignored operators, including marked-content property lists, need no
@@ -984,7 +957,8 @@ private
    o fixed z STREAMING-SCALAR @ z STREAMING-DECIMAL @ PDF-CONTENT:FIXED-OPERANDS
    op s" Do" STR:= if
       fixed s OBJECT-SPEC {: row:^ :}
-      row XOBJECT-IS-IMAGE @ if row XOBJECT-IMAGE @ s SPACE-IMAGE
+      row XOBJECT-IS-IMAGE @ if
+         row XOBJECT-IMAGE PDF--TEXT-IMAGE:MASK @ if s" f" s SPACE-CHECK then
          row XOBJECT-IMAGE @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:CTM @ s PAGE-STATE-GRAPHICS PDF--TEXT-TEXT--STATE:PAINT images execute
       else row s [: [: resolve sink paint images check recurse ;]
          [: resolve sink paint [: 2drop PDF:E-STREAM-FORM throw ;] check OP ;] paint row XOBJECT-GROUP @ FORM-STREAMED ;] FORM-WITH then exit
