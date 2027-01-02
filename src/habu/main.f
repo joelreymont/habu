@@ -4,10 +4,10 @@
 \ loader reads and runs (SOURCE-ROOT:RUN-PROGRAM). MAIN reads the
 \ process's argv and stdin. `--check` before any of these loads the same program
 \ without running what acts outside the process (src/habu/check-run.f),
-\ `--json` beside it writes each rejection, file, load and definition as one
-\ JSON object on one line (src/habu/check-facts.f), `--overlay` beside it reads
-\ files' texts from stdin (src/habu/overlay.f), and `--root NAME=DIR` names
-\ a root the program reads (SOURCE-ROOT:NAMED).
+\ `--json` beside it writes each rejection, file, load, definition and use as
+\ one JSON object on one line (src/habu/check-facts.f), `--overlay` beside it
+\ reads files' texts from stdin (src/habu/overlay.f), and `--root NAME=DIR`
+\ names a root the program reads (SOURCE-ROOT:NAMED).
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -26,6 +26,7 @@ require src/lib/process-reaper.f
 require src/lib/os-limit.f
 require src/lib/os-file.f
 require src/habu/check-run.f
+require src/habu/check-facts.f
 require src/habu/overlay.f
 HB-TARGET-LINUX? [if] require src/habu/memory-profiler.f [then]
 
@@ -43,6 +44,8 @@ EXPORT SOURCE-ROOT:NAMED-SPLIT
 EXPORT CHECK-RUN:START
 EXPORT CHECK-RUN:FINISH
 EXPORT CHECK-RUN:REJECTED-END
+EXPORT CHECK-FACTS:WITH-USES
+EXPORT CHECK-FACTS:OPERAND+
 EXPORT OVERLAY:TAKE
 
 $2D constant DASH
@@ -98,7 +101,7 @@ ENUM route load plain ;ENUM
 \ The usage help lists the routes ROUTE knows.
 : USAGE-HELP ( -- )
    REJECTION:HELP
-   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process, and --json among the flags before the program writes each of its rejections, and each file, load and definition the check reads, as one JSON object on one line, and --overlay there reads from stdin the texts that stand in for files', each a line `PU U`, then PU bytes of the file's path and U bytes of its text; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED; on Linux, hb --memory-profile FILE before any of these records the program's memory by caller into FILE; hb --version reports the engine version and source revision; hb --sources prints the digest of the source files the engine was built from, then each one's SHA-256 and path under its tree"
+   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process, and --json among the flags before the program writes each of its rejections, and each file, load, definition and use the check reads, as one JSON object on one line, and --overlay there reads from stdin the texts that stand in for files', each a line `PU U`, then PU bytes of the file's path and U bytes of its text; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED; on Linux, hb --memory-profile FILE before any of these records the program's memory by caller into FILE; hb --version reports the engine version and source revision; hb --sources prints the digest of the source files the engine was built from, then each one's SHA-256 and path under its tree"
    REJECTION:EMIT-STR ;
 
 : USAGE ( str -- ) {: flag:str :}
@@ -419,7 +422,7 @@ TYPED-VARIABLE PROFILE-Z nullable<u8>   \ the FILE after `--memory-profile`
 : CHECKED ( [ -- ] -- ) {: q :}
    TO-NULL
    START
-   q catch {: rc:n :}
+   [: q WITH-USES ;] catch {: rc:n :}
    FINISH 0= if rc 0<> if rc throw then exit then
    rc 0 <  rc 255 >  or if rc ERROR:UNCAUGHT then
    REJECTED-END ;
@@ -468,6 +471,21 @@ TYPED-VARIABLE PROFILE-Z nullable<u8>   \ the FILE after `--memory-profile`
    end first ?do argv i ARG SAY-CARRIED loop
    s" " EXIT-STATUS:REJECTED die ;
 
+\ Tells the facts the files the command line names, as the route's load resolves
+\ them.
+: OPERANDS ( ^^u8 route n n -- ) {: argv:^ r:route first:n end:n :}
+   end first ?do
+      s" " argv i ARG r MATCH route
+         load OF [: drop SOURCE-ROOT:ENTRY-RESOLVE ;] LOADER:RESOLVE ENDOF
+         plain OF [: drop SOURCE-ROOT:CANONICAL ;] LOADER:RESOLVE ENDOF
+      ;MATCH
+      drop OPERAND+
+   loop ;
+
+: LOAD-CHECKED ( ^^u8 route n n -- ) {: argv:^ r:route first:n end:n :}
+   JSON-N @ 0<> if argv r first end OPERANDS then
+   argv r first end LOAD-FILES ;
+
 \ The command line is rejected before CHECKED: its usage errors are not the
 \ program's, so they keep the usage status. Standard input is the program only
 \ where it holds no frames.
@@ -476,7 +494,7 @@ TYPED-VARIABLE PROFILE-Z nullable<u8>   \ the FILE after `--memory-profile`
       ARGV-BASE ARGC ROUTE-FILES {: r:route first:n end:n :}
       OVERLAY-N @ 0<> if TAKE then
       ARGV-BASE r first end REJECT-CARRIED
-      [: ARGV-BASE r first end LOAD-FILES ;] CHECKED exit
+      [: ARGV-BASE r first end LOAD-CHECKED ;] CHECKED exit
    then
    OVERLAY-N @ 0<>  LINE-EDITOR:TTY?  or if NO-PROGRAM then
    STDIN drop  [: 0 TEXT USED @ >str true RUN-ROOT ;] CHECKED ;

@@ -863,13 +863,20 @@ create SPOT-BUF PATH-CAP allot
 
 : FACT$ ( -- str ) S\" {\"fact\":" ;
 
-\ The line k, from 0, of those that state a fact, or of the other lines, the
-\ records; empty past the last.
-: LINE$ ( n bool -- str ) {: k:n fact:bool :}
+: USE$ ( -- str ) S\" {\"fact\":\"use\"" ;
+
+\ What a line of a check with `--json` is: a use, another fact, or a record.
+ENUM line DERIVE eq record fact use ;ENUM
+: LINE-KIND ( str -- line ) {: line:str :}
+   line USE$ STR:STARTS-WITH? if LINE-USE exit then
+   line FACT$ STR:STARTS-WITH? if LINE-FACT else LINE-RECORD then ;
+
+\ The line k, from 0, of those of a kind; empty past the last.
+: LINE$ ( n line -- str ) {: k:n kind:line :}
    GT-ERR$ {: err:str :}
    k 0 begin
       err 10 rot STR:SPLIT-NEXT {: line:str next:n more:bool :}
-      line FACT$ STR:STARTS-WITH? fact xor 0= if
+      line LINE-KIND kind LINE-EQ if
          dup 0= if drop line exit then
          1-
       then
@@ -877,17 +884,20 @@ create SPOT-BUF PATH-CAP allot
    until 2drop s" " ;
 
 \ Record k, from 0; its line is one JSON value or JSON:PARSE throws.
-: RECORD ( n -- JSON:value ) false LINE$ JSON:PARSE ;
+: RECORD ( n -- JSON:value ) LINE-RECORD LINE$ JSON:PARSE ;
 
 : REQUIRE ( bool -- ) 0= if PROG$ GE-FAIL then ;
 
-: FACTS ( -- n ) GT-ERR$ FACT$ STR:COUNT-SUB ;
+: USES ( -- n ) GT-ERR$ USE$ STR:COUNT-SUB ;
+
+\ The facts other than uses.
+: FACTS ( -- n ) GT-ERR$ FACT$ STR:COUNT-SUB  USES - ;
 
 \ The run's status and how many records it wrote, each of standard error's lines
 \ ended by a line feed.
 : JSON-GIVES ( n n -- ) {: records:n rc:n :}
    rc PROG$ GE-EXPECT-RC
-   GT-ERR$ S\" \n" STR:COUNT-SUB  FACTS -  records = REQUIRE
+   GT-ERR$ S\" \n" STR:COUNT-SUB  FACTS - USES -  records = REQUIRE
    GT-ERR$ S\" }\n" STR:ENDS-WITH? REQUIRE ;
 
 \ Record k's severity and code.
@@ -937,13 +947,13 @@ create SPOT-BUF PATH-CAP allot
 \ The test's root as the check names it, canonical: the first fact is the file of
 \ the program, which lies right under the root.
 : ROOT-NAMED$ ( -- str )
-   0 true LINE$ {: line:str :}
+   0 LINE-FACT LINE$ {: line:str :}
    S\" {\"fact\":\"file\",\"file\":\"" STR:LEN {: at:n :}
    line 34 at STR:SPLIT-NEXT 2drop {: path:str :}
    path STR:DATA  path STR:LEN PROG-U @ GT-ROOT STR:LEN - -  >str ;
 
-\ Fact k is the line text spells with `'` for a quote and `%` for the root.
-: FACT= ( n str -- ) {: k:n text:str :}
+\ Line k of a kind is text, which spells a quote `'` and the root `%`.
+: LINE= ( n line str -- ) {: k:n kind:line text:str :}
    ROOT-NAMED$ {: root:str :}
    GE-SRC-RESET
    text STR:LEN 0 ?do
@@ -951,12 +961,14 @@ create SPOT-BUF PATH-CAP allot
       ch 37 = if root GE-SRC+ else
       ch 39 = if 34 GE-SRC-C else ch GE-SRC-C then then
    loop
-   k true LINE$  GE-SRC-BUF GE-SRC-U @ >str  STR:= REQUIRE ;
+   k kind LINE$  GE-SRC-BUF GE-SRC-U @ >str  STR:= REQUIRE ;
+
+: FACT= ( n str -- ) {: k:n text:str :} k LINE-FACT text LINE= ;
 
 \ Fact k is the file name under the root, size bytes read from the disk, whose
 \ two times one write set.
 : DISK-FACT ( n str n -- ) {: k:n name:str size:n :}
-   k true LINE$ JSON:PARSE {: v :}
+   k LINE-FACT LINE$ JSON:PARSE {: v :}
    v s" fact" s" file" JSON:MEMBER= REQUIRE
    v s" file" JSON:GET [: name STR:ENDS-WITH? ;] JSON:WITH-STRING REQUIRE
    v s" source" s" disk" JSON:MEMBER= REQUIRE
@@ -979,7 +991,7 @@ create SPOT-BUF PATH-CAP allot
 \ Fact k is a definition with these members, its token at byte at.
 : DEFINES ( n str str str str n -- )
    {: k:n kind:str class:str word:str effect:str at:n :}
-   k true LINE$ JSON:PARSE {: v :}
+   k LINE-FACT LINE$ JSON:PARSE {: v :}
    v s" kind" kind JSON:MEMBER= REQUIRE
    v s" class" class JSON:MEMBER= REQUIRE
    v s" word" word JSON:MEMBER= REQUIRE
@@ -1126,6 +1138,110 @@ create SPOT-BUF PATH-CAP allot
    11 s" BEGIN-STRUCTURE" s" storage" s" FOO" s" -- ^a" 360 DEFINES
    13 s" SUMTYPE" s" constructor" s" r3" s" -- p:ep" 420 DEFINES ;
 
+variable PRIMS-U                        \ how many bytes of prims.f PRIMS holds
+create PRIMS 131072 allot
+: PRIMS-READ ( -- )
+   s" src/habu/prims.f" PRIMS 131072 FS:READ-ALL PRIMS-U ! ;
+
+\ The member k of a use as digits, after the mark c.
+: NUM+ ( JSON:value str n -- ) {: v k:str c:n :}
+   c GE-SRC-C  v k JSON:GET JSON:>N GE-SRC-U+ ;
+
+\ The bytes at..end of prims.f are the name of the primitive a use's target is.
+: PRIM-AT ( str n n -- ) {: name:str at:n end:n :}
+   end PRIMS-U @ <= REQUIRE
+   PRIMS at + end at - >str name STR:= REQUIRE ;
+
+\ Adds use k to GE-SRC-BUF: where it starts, its target's name and, for a word a
+\ file declares, that file's last name and the target's start and visit.
+: USE+ ( n -- ) {: k:n :}
+   k LINE-USE LINE$ JSON:PARSE {: v :}
+   32 GE-SRC-C  v s" byte_start" JSON:GET JSON:>N GE-SRC-U+  62 GE-SRC-C
+   v s" decl_name" JSON:GET [: GE-SRC+ ;] JSON:WITH-STRING
+   v s" target_start" JSON:GET JSON:>N  v s" target_end" JSON:GET JSON:>N {: at:n end:n :}
+   v s" decl_visit" JSON:GET JSON:>N 0 > if
+      64 GE-SRC-C  v s" file" JSON:GET [: FS:BASENAME GE-SRC+ ;] JSON:WITH-STRING
+      v s" target_start" 58 NUM+  v s" decl_visit" 47 NUM+
+   else
+      v s" file" JSON:GET [: s" /src/habu/prims.f" STR:ENDS-WITH? ;] JSON:WITH-STRING REQUIRE
+      v s" decl_name" JSON:GET [: at end PRIM-AT ;] JSON:WITH-STRING
+   then ;
+
+\ The uses, in order, as USE+ adds them.
+: USES= ( str -- ) {: want:str :}
+   GE-SRC-RESET  USES 0 ?do i USE+ loop
+   GE-SRC-BUF GE-SRC-U @ >str {: got:str :}
+   got want STR:= 0= if got GE-FAIL then ;
+
+\ Checks the files a and b of a `--load` with `--json`.
+: LOADS-JSON ( str str -- ) {: a:str b:str :}
+   GE-HB-RESET  s" --check" GE-ARG+  s" --json" GE-ARG+
+   s" --load" GE-ARG+  a GE-ARG+  b GE-ARG+
+   GE-HB$ GE-RUN-ENV ;
+
+\ A use in a file the command line names has the place its target's definition line
+\ gives; one in the file it requires, of a local, `recurse` and a word of the
+\ engine has no line.
+: KIND-USES ( -- )
+   s" use-dep.f" S\" : D ( -- n ) 1 ;\n: E ( -- n ) D ;\n" WRITE
+   s" use-kinds.f" S\" require use-dep.f\nrequire src/lib/string.f\npackage P\n: W ( n -- n ) D + ;\n: U ( n -- n ) {: k:n :} k W ;\n: R ( n -- n ) dup 0 > if 1 - recurse then ;\nEXPORT D\n;package\nSTRUCTURE pr DERIVE addr FIELD x n ;STRUCTURE\n: M ( ^pr -- n ) PR:X @ ;\npackage S public SUMTYPE sh VARIANT ci n ;VARIANT ;SUMTYPE ;package\n: C ( -- S:sh ) 1 S-SH:CI ;\n: SP ( -- n ) STR:SPACE ;\ndefer H ( -- )\n: G ( -- ) ;\n: GG ( -- ) ['] G is H [: G ;] is H ;\n' G drop\n7 constant K\nK drop\n: SEEK ( str -- ) drop ;\nnames: SEEK\n: N ( -- ) s\" G\" SEEK ;\ns\" G\" SEEK\ns\" G\" ( c ) SEEK\ns\" G\" \\ c\nSEEK\n" PROGRAM
+   RUN-JSON  0 0 JSON-GIVES
+   s"  68>d@use-dep.f:2/2 70>+ 101>w@use-kinds.f:55/1 120>dup 126>> 133>- 157>d@use-dep.f:2/2 231>x@use-kinds.f:178/1 236>@ 326>ci@use-kinds.f:276/1 406>g@use-kinds.f:379/1 411>h@use-kinds.f:368/1 416>g@use-kinds.f:379/1 424>h@use-kinds.f:368/1 430>g@use-kinds.f:379/1 432>drop 450>k@use-kinds.f:448/1 452>drop 475>drop 489>seek@use-kinds.f:459/1 511>seek@use-kinds.f:459/1 508>g@use-kinds.f:379/1 524>seek@use-kinds.f:459/1 521>g@use-kinds.f:379/1 541>seek@use-kinds.f:459/1 532>g@use-kinds.f:379/1 556>seek@use-kinds.f:459/1 549>g@use-kinds.f:379/1" USES=
+   0 LINE-USE s" {'fact':'use','byte_start':68,'byte_end':69,'in':'%/use-kinds.f','file':'%/use-dep.f','target_start':2,'target_end':3,'decl_visit':2,'decl_name':'d','package':'','visibility':'global'}" LINE=
+   2 LINE-USE s" {'fact':'use','byte_start':101,'byte_end':102,'in':'%/use-kinds.f','file':'%/use-kinds.f','target_start':55,'target_end':56,'decl_visit':1,'decl_name':'w','package':'p','visibility':'private'}" LINE= ;
+
+\ A clause's uses are in its definer's text. W does not run, so the check declares
+\ what MK makes after it.
+: DEFINER-USES ( -- )
+   s" use-made.f" S\" require fact-w.f\n: MK ( n -- ) create , does> ( -- n ) @ ;\nW\n8 MK FOUR\n: F ( -- n ) FOUR ;\n" PROGRAM
+   RUN-JSON  0 0 JSON-GIVES
+   s"  31>create 38>, 55>@ 59>w@fact-w.f:23/2 63>mk@use-made.f:19/1 84>four@use-made.f:66/1" USES= ;
+
+: REJECTED-USES ( -- )
+   s" use-rej.f" S\" : BAD ( -- n ) 1 2 ;\n: UB ( -- n ) BAD ;\n: RD ( n -- ) create , does> ( -- n ) @ 2 ;\nBAD drop\n" PROGRAM
+   RUN-JSON  3 70 JSON-GIVES
+   s"  35>bad@use-rej.f:2/1 55>create 62>, 79>@ 85>bad@use-rej.f:2/1 89>drop" USES= ;
+
+\ A step that makes a word and evaluates the file's own text naming it: the use's
+\ line comes after the word's, and goes with QB, which a throw takes back.
+: WAITING-USES ( -- )
+   s" use-wait.f" S\" TYPED-VARIABLE NEXT-NAME str\n: GO ( -- ) NEXT-NAME @ evaluate-closed ;\n: TRY ( -- ) parse-name NEXT-NAME ! [: s\" : QB ( -- ) ; GO 7 throw\" evaluate-closed ;] catch drop ;\nparses: TRY 1\n: MADE ( -- ) parse-name NEXT-NAME ! s\" : QC ( -- ) ; GO\" evaluate-closed ;\nparses: MADE 1\nTRY QB\nMADE QC\n" PROGRAM
+   RUN-JSON  0 0 JSON-GIVES
+   s"  41>next-name@use-wait.f:15/1 51>@ 53>evaluate-closed 84>parse-name 95>next-name@use-wait.f:15/1 105>! 139>evaluate-closed 158>catch 164>drop 179>try@use-wait.f:73/1 199>parse-name 210>next-name@use-wait.f:15/1 220>! 243>evaluate-closed 269>made@use-wait.f:187/1 276>try@use-wait.f:73/1 283>made@use-wait.f:187/1 288>qc@use-wait.f:288/1" USES=
+   GT-ERR$ S\" \"decl_name\":\"qc\",\"package\":\"\",\"visibility\":\"global\"}\n" STR:ENDS-WITH? REQUIRE ;
+
+\ The program's text from standard input has uses, at its bytes; the file it
+\ requires has none.
+: FRAMED-USES ( -- )
+   s" use-dep.f" S\" : D ( -- n ) 1 ;\n: E ( -- n ) D ;\n" WRITE
+   s" use-framed.f" S\" : A ( -- n ) 1 2 ;\n" PROGRAM
+   GE-SRC-RESET
+   PROG$ S\" require use-dep.f\n: A ( -- n ) D ;\nA drop\n" FRAME+
+   s" --json" RUN-FRAMED  0 0 JSON-GIVES
+   s"  31>d@use-dep.f:2/2 35>a@use-framed.f:20/1 37>drop" USES= ;
+
+\ Each file `--load` names has uses, whether the other loads it first or not.
+: NAMED-USES ( -- )
+   s" use-dep.f" S\" : D ( -- n ) 1 ;\n: E ( -- n ) D ;\n" WRITE
+   s" use-two.f" S\" require use-dep.f\n: A ( -- n ) D ;\n" PROGRAM
+   PROG$ s" use-dep.f" SPOT$ LOADS-JSON  0 0 JSON-GIVES
+   s"  30>d@use-dep.f:2/2 31>d@use-dep.f:2/2" USES=
+   s" use-dep.f" SPOT$ PROG$ LOADS-JSON  0 0 JSON-GIVES
+   s"  30>d@use-dep.f:2/1 31>d@use-dep.f:2/1" USES= ;
+
+\ The program's own tokens stay while the check looks primitives up.
+: LEXING-USES ( -- )
+   s" use-lex.f" S\" require src/lib/source-lex.f\ns\" a b c\" LINT-LEX:SOURCE\ndepth drop\nLINT-LEX:COUNT 3 = 0= [if] no-such-word [then]\n" PROGRAM
+   RUN-JSON  0 0 JSON-GIVES
+   s"  55>depth 61>drop 83>= 85>0=" USES= ;
+
+\ The uses of a scope the program opens go to its own handler, and later ones to
+\ the check's, whether the scope returns or throws.
+: SCOPED-USES ( -- )
+   s" use-scope.f" S\" require src/core/check-walk.f\nrequire src/habu/verify-source.f\nvariable SEEN\n: H ( n n str n n n n -- ) 1 SEEN +! SEEN @ 3 = if 7 throw then 2drop 2drop drop 2drop ;\n: SEES ( -- ) ['] H is VERIFY:ON-USE ;\n: V ( -- ) s\" : XA ( -- n ) 1 dup + ;\" s\" xa.f\" s\" xa.f\" VERIFY:SOURCE-COMPOSE-QUIET-IN-SCOPE ;\n: GO ( -- ) [: V ;] CHECK:SCOPED ;\nSEES GO\n' GO catch 7 <> [if] no-such-word [then]\nSEEN @ 3 <> [if] no-such-word [then]\nGO\n" PROGRAM
+   RUN-JSON  0 0 JSON-GIVES
+   s"  106>seen@use-scope.f:72/1 111>+! 114>seen@use-scope.f:72/1 119>@ 123>= 130>throw 141>2drop 147>2drop 153>drop 158>2drop 184>h@use-scope.f:79/1 316>v@use-scope.f:207/1 336>sees@use-scope.f:168/1 341>go@use-scope.f:303/1 346>go@use-scope.f:303/1 349>catch 357><> 385>seen@use-scope.f:72/1 390>@ 394><> 422>go@use-scope.f:303/1" USES= ;
+
 \ A frame stands in for a file whose own text the check would reject.
 : FRAMED-FACTS ( -- )
    s" fact-dep.f" S\" : D ( -- n ) 1 2 ;\n" WRITE
@@ -1213,7 +1329,9 @@ public
    UNKNOWN ENDINGS
    RUN-RECORDS LISTEDS POLICIES OWNED PROBED COUNTS INHERITED
    JSONS JSON-STDIN READ-FACTS KIND-FACTS REJECTED-FACTS MUTED-FACTS
-   TAKEN-BACK TEXT-FACTS OPEN-RECORD EFFECT-FACTS STEP-FACTS FRAMED-FACTS OVERLAYS BAD-FRAMES CARRIEDS COMMANDS
+   TAKEN-BACK TEXT-FACTS OPEN-RECORD EFFECT-FACTS STEP-FACTS FRAMED-FACTS
+   PRIMS-READ KIND-USES DEFINER-USES REJECTED-USES WAITING-USES FRAMED-USES
+   NAMED-USES LEXING-USES SCOPED-USES OVERLAYS BAD-FRAMES CARRIEDS COMMANDS
    GT-CLEANUP
    T-REPORT ;
 

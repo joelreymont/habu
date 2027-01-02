@@ -1419,8 +1419,8 @@ CAST: VISIBLE-ACTION ( n -- [ str n [ str n n n -- ] -- ] )
    CSR-DISARM
    rc 0<> IF rc throw THEN ;
 
-\ Run Q with H receiving each use Q's checks bind: one scope at a time, closed
-\ on either exit.
+\ Run Q with H receiving each use Q's checks bind, in place of the handler of a
+\ scope Q runs in, put back on either exit.
 : WITH-USES ( [ n n n n n n -- ] [ -- renders parses nominal ] -- )
    NCOMP-DISPATCH:DECL-VERIFY-USES-OFF OWNER-XT USES-ACTION execute ;
 

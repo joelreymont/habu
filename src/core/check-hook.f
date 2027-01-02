@@ -112,6 +112,13 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
 : DISARMER ( bool -- [ -- ] )
    if [: REJECTION:SOURCE-OFF ;] else [: REJECTION:CLOSER-OFF ;] then ;
 
+\ Runs Q, a check in the pending definition's text whose capture starts with S,
+\ with that source armed when a uses scope runs: a use is placed in it.
+: USES-PLACED ( R str [ R -- S ] -- S )
+   {: s:str q :}
+   ON-USE @ 0= if q execute exit then
+   q s RUNS-ARM DISARMER finally ;
+
 TCSIG-A-CELL RESERVED-PTR-U8-CELL CREATED-SIG
 
 \ The verdict on the pending definition's text S, read so far, or on its does>

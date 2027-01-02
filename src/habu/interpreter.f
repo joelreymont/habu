@@ -152,6 +152,8 @@ EXPORT CHECK-RUN:STRAY-PACKAGE
 EXPORT CHECK-RUN:READING
 EXPORT CHECK-RUN:LOADED-SYM
 EXPORT CHECK-FACTS:STEP-AT
+EXPORT CHECK-FACTS:STEP-USED
+EXPORT CHECK-FACTS:EXPORTS
 EXPORT CHECK-FACTS:DECLARED
 EXPORT CHECK-FACTS:CHILD-MADE
 EXPORT CHECK-FACTS:SIGNED
@@ -380,7 +382,9 @@ variable ANSWERED
 : COMMENT? ( -- bool )
    TOKEN$ COMMENT-END {: c:n :}
    c 0= if false exit then
-   c SKIP-PAST 0=  c CLOSE-COMMENT =  and if UNCLOSED then
+   TOKENS-CELL CELL@ 1 - TOKENS-CELL CELL!
+   c SKIP-PAST if true exit then
+   c CLOSE-COMMENT = if UNCLOSED then
    true ;
 
 \ The `;package`s an input may close: none when its package was opened outside
@@ -790,9 +794,12 @@ variable STEP-XT
 variable MOVE-W
 variable MOVE-PLACES
 
+\ The step of a word, or of a tick of it, is at the token that names it.
+: STEP-BEGINS ( -- ) STEP-AT  TOKEN$ STEP-USED ;
+
 \ `drop` of an unknown cell runs.
 : CHECK-MOVE ( n -- ) {: xt:n :}
-   STEP-AT
+   STEP-BEGINS
    CURSOR @ {: from:^ :}
    depth {: had:n :}
    TOP-MOVE {: w:n places:n :}
@@ -805,7 +812,7 @@ variable MOVE-PLACES
    [: STEP-XT @ MOVE-W @ MOVE-PLACES @ MOVE-CELLS ;] from had false JUDGED ;
 
 : CHECK-WORD ( n bool -- ) {: xt:n own:bool :}
-   STEP-AT
+   STEP-BEGINS
    CURSOR @ {: from:^ :}
    depth {: had:n :}
    TOP-EV-WORD HOOK
@@ -1061,7 +1068,7 @@ CAST: TICK-ACTION ( n -- [ str -- bool ] )
 \ In a check the token of a word that acts and that the program did not load,
 \ and 0 for one it rejected, is marked; one whose effect is not known stops the check.
 : CHECK-TICK ( -- )
-   STEP-AT
+   STEP-BEGINS
    SEARCH
    LOST? if [: 0 TOP-EV-TICK HOOK ;] CELL-LITERAL RUN-LITERAL else PUSH-TICK then
    STEP-SYM @ POLICY-TICK
@@ -1522,6 +1529,7 @@ private
       none OF drop operand EXPORT-PRIVATE ENDOF
       some OF drop ENDOF
    ;MATCH {: found:nullable<n> :}
+   ON? if operand EXPORTS then
    \ A source this check rejected has no record to alias; the checker alone
    \ declares its export.
    found NULLABLE:SOME? 0= if

@@ -48,6 +48,7 @@ private
 
 EXPORT BOOT:data-base
 EXPORT CHECK:CLOSER-ARM
+EXPORT CHECK:USES-PLACED
 EXPORT CHECK:TRUST-DECLARED
 EXPORT CHECK:TRUST-REJECTED
 EXPORT CHECK:CHECK-UNJUDGED!
@@ -133,7 +134,7 @@ EXPORT CHECK:MULTI-ERR?
 : CHECK-PARENT ( str -- n )
    {: s:str :}
    TRUSTED? if -1 CHECKER-OWNER:BIND-REGIME!
-      s CHECK-UNJUDGED!
+      s s [: CHECK-UNJUDGED! ;] USES-PLACED
       dup 0 =  RECOVERING? 0=  and if EXIT-STATUS:REJECTED throw then
       exit then
    0 CHECKER-OWNER:BIND-REGIME!
@@ -146,11 +147,14 @@ public
 
 private
 
-\ A rejected clause is reported as CHECK:DEFINITION reports a rejected body: the
-\ checker's reason, then its reject status, which the run names the
-\ definition under. The clause is named by the caller, from its open unit.
-: CLAUSE-CK ( n str -- )
-   CHECKER-OWNER:DOES-REPORT -1 <> if EXIT-STATUS:REJECTED throw then ;
+\ The verdict on the clause c of the unit ns, its rejection's reason written, and
+\ its created effect.
+: CLAUSE-JUDGED ( str str -- n n )
+   {: c:str ns:str :}
+   c CLOSER-ARM
+   c  M-DOES-SIG @ M-DOES-SIG-U @ >str  ns
+   CHECKER-OWNER:DOES-CHECK {: v:n eff:n :}
+   v ns CHECKER-OWNER:DOES-REPORT eff ;
 
 \ The engine records the split just past the `does> ` it consumed, so a cut
 \ that is not just past a `does> ` in this source means the source and the
@@ -187,12 +191,12 @@ public
    head -1 <>  TRUSTED? 0=  head 0 =  or  and if head exit then
    ADVANCE
    M-DOES @ {: cut:n :}
-   M-SRC @ cut +  M-SRC-U @ cut -  >str {: c:str :}
-   c CLOSER-ARM
-   c  M-DOES-SIG @ M-DOES-SIG-U @ >str  ns
-   CHECKER-OWNER:DOES-CHECK {: v:n eff:n :}
-   RECOVERING? v 0 = v 1 = or and if v ns CHECKER-OWNER:DOES-REPORT drop 0 exit then
-   v ns CLAUSE-CK
+   M-SRC @ cut +  M-SRC-U @ cut -  >str  ns
+   SRC$ [: CLAUSE-JUDGED ;] USES-PLACED {: v:n eff:n :}
+   v -1 <> if
+      RECOVERING? v 0 = v 1 = or and if 0 exit then
+      EXIT-STATUS:REJECTED throw
+   then
    CHECK-DOES-DIN-CELLS 0 <  CHECK-DOES-DOUT-CELLS 0 <  or if E-COMP-ARITY throw then
    eff M-DOES-MADE !
    eff DOES-FRAME:CLAUSE

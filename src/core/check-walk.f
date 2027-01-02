@@ -2965,9 +2965,15 @@ package CHECK
    WRAP-CLEAR
    ARMED @ IF bs DVERD @ DONE THEN ;
 
+\ Runs Q, a load's walk of a clause, whose uses are published however it ends.
+: CLAUSE-USES ( R [ R -- S ] -- S ) {: q :}
+   ON-USE @ 0= IF q execute EXIT THEN
+   PU-N @ {: pu0:n :}
+   q [: pu0 NAV-PUBLISH ;] finally ;
+
 \ The clause's verdict and created effect, which its caller gives the definer.
-: CHECK-DOES! ( str str str -- n n ) {: bs:str ss:str ns:str :}
-   bs ss ns CHECK-DOES-RUN
+: CHECK-DOES! ( str str str -- n n )
+   [: CHECK-DOES-RUN ;] CLAUSE-USES
    CREATED-EFFECT ;
 
 \ A CLAUSE IS CHECKED IN ITS PARENT'S REGIME: unjudged bindings and no call
@@ -2980,8 +2986,8 @@ package CHECK
    SCAN
    0 BWIN-UNJUDGED ! ;
 
-: CHECK-DOES-UNJUDGED! ( str str str -- n n ) {: bs:str ss:str ns:str :}
-   bs ss ns CLAUSE-UNJUDGED {: v:n rc:n :}
+: CHECK-DOES-UNJUDGED! ( str str str -- n n )
+   [: CLAUSE-UNJUDGED ;] CLAUSE-USES {: v:n rc:n :}
    rc 0 <> IF rc throw THEN
    v  CREATED-EFFECT ;
 

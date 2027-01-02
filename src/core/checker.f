@@ -18977,26 +18977,9 @@ RECORD-HOOK-DEFAULTS
 \ ---- navigation: what a use bound ---------------------------------------------
 \ A use: its start and end, selected symbol, and its declaration's visit,
 \ start and end, 0 0 0 when it has no location.
-defer CHECKER-ON-USE ( n n n n n n -- )
-: NO-USE ( n n n n n n -- ) 2drop 2drop 2drop ;
-variable USES-OPEN                      \ a CHECKER-WITH-USES scope is running
-: ON-USE-DEFAULT ( -- )
-   ['] NO-USE is CHECKER-ON-USE  0 USES-OPEN ! ;
-ON-USE-DEFAULT
-
-\ One uses scope at a time: src/core has no action-of to save a caller's
-\ handler, so a nested scope is rejected.
-: USES-NESTED ( -- )
-   s" E-USES-NESTED" REJECTION:OPEN
-   s" `CHECKER-WITH-USES` ran inside a running uses scope" REJECTION:EMIT-STR
-   REJECTION:HELP
-   s" call `CHECKER-WITH-USES` after the running scope returns, never from its quotations"
-   REJECTION:EMIT-STR
-   EXIT-STATUS:REJECTED REJECTION:STOP ;
-: USES-INSTALL ( [ n n n n n n -- ] -- )
-   USES-OPEN @ 0 <> IF USES-NESTED THEN
-   is CHECKER-ON-USE
-   1 USES-OPEN ! ;
+variable ON-USE   0 ON-USE !             \ the handler of the running CHECKER-WITH-USES scope, 0 in none
+CAST: HANDLER>N ( [ n n n n n n -- ] -- n )
+CAST: N>HANDLER ( n -- [ n n n n n n -- ] )
 
 : NAV-NO-USE ( -- n n n n n n n bool )
    0 0 0 0 0 0 0 RES-FALSE ;
@@ -19022,11 +19005,11 @@ ON-USE-DEFAULT
    loop
    -1 ;
 
-\ SYM spelled as T: the use's range, the bound record's offset+1 (0 for a
-\ primitive), symbol and location (0 0 0 when absent), true; false when there
-\ is nothing to report.
-: NAV-USE-AT ( n str -- n n n n n n n bool )
-   {: sym:n t:str :}
+\ SYM spelled as T, S bytes into the armed source: the use's range, the bound
+\ record's offset+1 (0 for a primitive), symbol and location (0 0 0 when absent),
+\ true; false when there is nothing to report.
+: NAV-USE-AT ( n str n -- n n n n n n n bool )
+   {: sym:n t:str s:n :}
    sym 0= IF NAV-NO-USE EXIT THEN
    sym USIG-NEWEST-VISIBLE {: rec1:n :}
    rec1 0= IF sym USIG-NEWEST 0 <> IF NAV-NO-USE EXIT THEN THEN
@@ -19036,16 +19019,16 @@ ON-USE-DEFAULT
    ELSE
       sym NAV-PRIM-ENTRY dup 0 >= IF -2 swap - 0 0 ELSE drop 0 0 0 THEN
    THEN {: v:n ds:n de:n :}
-   t STR:DATA REJECTION:>SOURCE {: s:n mapped:bool :}
-   mapped 0= IF NAV-NO-USE EXIT THEN
    s s t STR:LEN + rec1 sym v ds de RES-TRUE ;
 
 \ A body's uses wait in the pending table until the entry that walked it
-\ publishes them (NAV-PUBLISH): CHECK-TEXT! its body's, CHECKER-SOURCE-DOES!
-\ a clause's. An entry keeps its record's offset so a rewind drops it. Outside a
-\ uses scope nothing reads a use, so none is looked up.
+\ publishes them (NAV-PUBLISH): CHECK-TEXT! its body's, CHECKER-SOURCE-DOES!,
+\ CHECK-DOES! and CHECK-DOES-UNJUDGED! a clause's. An entry keeps its record's
+\ offset so a rewind drops it. Outside a uses scope nothing reads a use, so none
+\ is looked up.
 : NAV-USE ( n str -- )
-   USES-OPEN @ 0= IF drop drop EXIT THEN
+   ON-USE @ 0= IF drop drop EXIT THEN
+   dup STR:DATA REJECTION:>SOURCE 0= IF drop drop drop EXIT THEN
    NAV-USE-AT 0= IF 2drop 2drop 2drop drop EXIT THEN
    {: s:n e:n rec1:n sym:n v:n ds:n de:n :}
    PU-P PU-CAP PU-N @ 1 + PU-WIDTH ARENA-ENTRIES-ENSURE
@@ -19054,18 +19037,29 @@ ON-USE-DEFAULT
    sym p 3 cells + !  v p 4 cells + !  ds p 5 cells + !  de p 6 cells + !
    PU-N @ 1 + PU-N ! ;
 
-\ A use outside a body is published at once.
-: NAV-USE-NOW ( n str -- )
-   USES-OPEN @ 0= IF drop drop EXIT THEN
+\ Sends the use of SYM spelled as T, which the armed source holds, to the handler.
+: USE-SEND ( n str -- )
+   dup STR:DATA REJECTION:>SOURCE 0= IF drop drop drop EXIT THEN
    NAV-USE-AT 0= IF 2drop 2drop 2drop drop EXIT THEN
    {: s:n e:n rec1:n sym:n v:n ds:n de:n :}
-   s e sym v ds de CHECKER-ON-USE ;
+   s e sym v ds de  ON-USE @ N>HANDLER execute ;
+
+\ USE-SEND with the input being read armed as the source.
+: INPUT-USE ( n str -- )
+   REJECTION:INPUT$ 1 1 0 REJECTION:SOURCE!
+   [: USE-SEND ;] [: REJECTION:SOURCE-OFF ;] finally ;
+
+\ A use outside a body is published at once, in the input being read when no
+\ source is armed.
+: NAV-USE-NOW ( n str -- )
+   ON-USE @ 0= IF drop drop EXIT THEN
+   REJECTION:SOURCE$ STR:LEN 0 <> IF USE-SEND ELSE INPUT-USE THEN ;
 
 : PU-SEND ( n -- )
    {: i:n :}
    PU-P i PU-WIDTH NAV-CELL {: p:^ :}
    p @  p CELL + @  p 3 cells + @
-   p 4 cells + @  p 5 cells + @  p 6 cells + @  CHECKER-ON-USE ;
+   p 4 cells + @  p 5 cells + @  p 6 cells + @  ON-USE @ N>HANDLER execute ;
 
 \ Sends the uses recorded from entry from on to the handler. A handler starts no
 \ check: its walk would discard the tape events the publishing check still reads.
@@ -19074,14 +19068,12 @@ ON-USE-DEFAULT
    PU-N @ from ?do i PU-SEND loop
    from PU-N ! ;
 
-\ The owner slot: run Q with H receiving the uses its checks publish.
+\ The owner slot: run Q with H receiving the uses its checks publish, in place
+\ of the handler of a scope Q runs in.
 : CHECKER-WITH-USES ( [ n n n n n n -- ] [ -- ] -- ) {: h q :}
-   PU-N @ {: pu0 :}
-   h USES-INSTALL
-   q catch {: rc :}
-   ON-USE-DEFAULT
-   pu0 PU-N !
-   rc 0= 0= IF rc throw THEN ;
+   PU-N @ ON-USE @ {: pu0:n outer:n :}
+   h HANDLER>N ON-USE !
+   q [: outer ON-USE !  pu0 PU-N ! ;] finally ;
 
 \ ---- completion: the cursor a body check fires at ------------------------------
 \ A candidate: its spelling, then its declaration's visit, start and end.
@@ -22388,6 +22380,11 @@ private
       HELD? IF TEXT-A @ TEXT-U @ >str EXIT THEN
    THEN
    s" " ;
+
+\ The source text of the string literal right before the token read last; empty
+\ for none or for one with an escape, which is shorter than its text.
+: JUST-READ$ ( -- str )
+   COPY-U @ TEXT-U @ =  HELD? and IF TEXT-A @ TEXT-U @ >str ELSE s" " THEN ;
 public
 
 \ The source bytes a nonempty s stands for: itself where a source holds it,

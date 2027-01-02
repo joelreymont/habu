@@ -1229,16 +1229,26 @@ named words, with one word that runs them in order.
   counted from 1, its `source` `disk` with the `size`, `mtime_sec`, `mtime_ns`,
   `ctime_sec` and `ctime_ns` of the file read, or `overlay`; `load`, a file's
   loader act, with the file it stands `in`, its operand's `byte_start` and
-  `byte_end`, the file's `path` and the `outcome`, `read` or `held`; and
+  `byte_end`, the file's `path` and the `outcome`, `read` or `held`;
   `definition`, a name a file declares, with the `kind` of statement, its `class`
   (`word`, `constant`, `storage`, `export` or `constructor`), the `word` as
   spelled, `decl_visit`, the number of its file, `decl_name`, `package` and
   `visibility`, its `effect` as the source states it between the parentheses, else
   as the engine renders it where it has one, and the `file`,
   `byte_start` and `byte_end` of the token that declares it; an `ENUM` variant
-  and a structure's generated word stand at the family's name, or at `MUTUAL`.
-  A name that a text's throw takes back has no line, though one in a file the
-  text loaded keeps its own.
+  and a structure's generated word stand at the family's name, or at `MUTUAL`;
+  and `use`, a name bound to a word in a file the command line names, with the
+  `byte_start` and `byte_end` of the name as written, its `PKG:` included, or of
+  the text between the quotes of a literal that names the word to a `names:`
+  word, the file it is `in`, and the word's `file`, `target_start`,
+  `target_end`, `decl_visit`, `decl_name`, `package` and `visibility` as its
+  `definition` line gives them. A primitive's place is its name in its entry in
+  `src/habu/prims.f`, or 0 to 0 when that file is missing or its entries are not
+  the engine's; its `decl_visit` is -2 less the entry's index. A word of the
+  engine that no file the check reads declares, a local, `recurse` and a name in
+  text no file holds have no `use` line.
+  A name that a text's throw takes back has no line, nor has a use of it, though
+  one in a file the text loaded keeps its own.
   What follows `--json` on the command line is rejected as JSON too;
   a second `--json`, or one without `--check`, is an unknown flag, status 64,
   as for `--overlay`. With `--overlay` the check reads texts that stand in for

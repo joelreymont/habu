@@ -200,7 +200,7 @@ $3698 constant TKL-CELL
 $36A0 constant INP-CELL
 $36A8 constant INE-CELL
 \ TOKENS-CELL: tokens the engine has read, a REPL line or evaluated text begun
-\ counting as one and a restated token not. Only differences are read.
+\ counting as one, a restated token and a comment not. Only differences are read.
 $36B0 constant TOKENS-CELL
 \ BPTRAMP-CELL: the code address of the persistent-breakpoint trampolines,
 \ BREAKPOINT:BYTES of trap instructions reserved in the code band.
