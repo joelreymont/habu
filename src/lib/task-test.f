@@ -3279,6 +3279,33 @@ HB-TARGET-LINUX? 0= [if]
 : TASK-TEST-QUEUE ( -- ) ;
 [then]
 
+HB-TARGET-WINDOWS? 0= [if]
+variable CHILD-CODE
+variable CHILD-PID
+TASK:MIN-STACK TASK:TASK CHILD-TASK
+
+: CHILD-WORK ( -- )
+   PROC-FORK:CHECKED PID>N {: pid:n :}
+   pid 0<> if pid CHILD-PID ! exit then
+   CHILD-CODE @ dup 0<> if throw then drop ;
+
+\ A child of CHILD-TASK whose body throws code, or returns at 0, exits with status.
+: CHILD-ENDS ( n n -- ) {: code:n status:n :}
+   code CHILD-CODE !  0 CHILD-PID !
+   ['] CHILD-WORK CHILD-TASK TASK:ACTIVATE
+   CHILD-TASK TASK:JOIN JOIN-DROP
+   s" a child a task forked ends as a program does" T-LABEL
+   s" " s" " s" " CHILD-PID @ >PID PROCESS:WAIT PROCESS:STATUS>ENDING status T-ENDING-EXITED= ;
+
+: TASK-TEST-CHILD-END ( -- )
+   0 0 CHILD-ENDS
+   7 7 CHILD-ENDS
+   E-TASK-NO-RESULT EXIT-STATUS:UNCAUGHT CHILD-ENDS ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: TASK-TEST-CHILD-END ( -- ) ;
+[then]
+
 : TASK-TEST-RUN ( -- )
    T-RESET
    TASK-TEST-CALLBACK-TYPES
@@ -3409,6 +3436,7 @@ HB-TARGET-LINUX? 0= [if]
    TASK-TEST-EXIT-GROW
    TASK-TEST-FREE-REJECTED
    TASK-TEST-QUEUE
+   TASK-TEST-CHILD-END
    TASK-TEST-WORKER-ACTIVATES
    T-REPORT ;
 

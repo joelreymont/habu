@@ -1382,12 +1382,20 @@ private
 : TASK-RUN-ARG ( -- )
    TASK-SELF dup TCB.ARG @ swap TCB.ARG-XT @ execute ;
 
+\ The task whose body forked this process, 0 when none did. Its thread is the
+\ child's first and has no joiner, and its cleanups are the parent's.
+SCRATCH-VARIABLE FORKED-BY
+
 \ An uncaught worker throw ends this task only: the code is recorded, the entry
-\ marks the task DONE and the other tasks keep running. A worker `die` is not
+\ marks the task DONE and the other tasks keep running. In a child the task
+\ forked it ends the process, as a program's does. A worker `die` is not
 \ catchable and exits the process with its own status (Linux uses exit_group).
 : TASK-RUN ( [ -- ] -- ) {: body :}
-   [: KEY-ENSURE CALLER-REGISTER body execute ;] catch
-   dup 0= if drop else END-CODE! then
+   [: KEY-ENSURE CALLER-REGISTER body execute ;] catch {: code:n :}
+   TASK-SELF-N FORKED-BY @ = if
+      [: code 0<> if code throw then ;] ERROR:CHILD-TOP
+   then
+   code 0<> if code END-CODE! then
    TASK-END ;
 
 \ The entries TCB.XT holds: a run of TCB.USER-XT, or of TCB.ARG-XT given TCB.ARG.
@@ -2172,6 +2180,7 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 \ The child makes the lock anew: unlocking a mutex it does not hold is undefined.
 : CHILD-RESET ( -- )
    TASK-EXIT-LOCK BYTE-VIEW OS-TASK:LOCK-INIT
+   TASK-SELF-N FORKED-BY !
    MAIN-PARK-FORGET
    QUEUES-FORGET
    HINTS-SETTLE ;
