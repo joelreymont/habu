@@ -837,10 +837,10 @@ forth.md: **Errors**, **Integer arithmetic**.
   0, or 70 for rejected code, with `E-CHECK-REJECTED` counting its rejections;
   the load's ending for a throw or `die` before a word was skipped; or
   `E-CHECK-STOPPED`, status 70 after a rejected definition, else 1, where only a
-  run it did not make tells what follows: a skipped word that may define a name,
-  load source, change which names the source may use, read text or not return, a
-  source that starts after one, or a run that entered acting code before the
-  program's last step. `--json` beside `--check` writes each rejection, and
+  run it did not make tells what follows: a skipped word that may define a name
+  (all but the program's `create … does>` definers), load source, change which
+  names the source may use, read text or not return, a source that starts after
+  one, or a run that entered acting code before the program's last step. `--json` beside `--check` writes each rejection, and
   each file, load and definition it reads, as one JSON object on one line of
   standard error, and `--overlay` reads from standard
   input texts that stand in for files', each a line `PU U`, then PU bytes of the
