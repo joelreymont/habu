@@ -6,6 +6,7 @@
 \ +!; bytes go out through REJECTION.
 using REJECTION
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -3624,6 +3625,7 @@ OPTION-CELL HOLDER-FIRST
 ;using
 ;using
 ;using
+;using
 package CAST-ERROR
 using BASE
 using TERM
@@ -3679,6 +3681,7 @@ using REC
 ;using
 ;using
 ;package
+using QUOT
 using BASE
 using TERM
 using REG

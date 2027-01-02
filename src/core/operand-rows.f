@@ -1,6 +1,7 @@
 \ operand-rows.f - the `parses:`, `parses-through:` and `names:` words.
 
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -42,6 +43,7 @@ INTRINSIC-PARSES-THROUGH INTRINSIC
    DECL-KEYWORD$
    parse-name CHECKER-NAMES-DECL ;
 INTRINSIC-NAMES INTRINSIC
+;using
 ;using
 ;using
 ;using

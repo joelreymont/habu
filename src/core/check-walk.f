@@ -6,6 +6,7 @@
 $100 constant GENR-SIG-CAP
 
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -1336,6 +1337,7 @@ EXPORT REJECTION:TOKEN-LEN
 ;using
 ;using
 ;using
+;using
 package CAST-ERROR
 using BASE
 using TERM
@@ -1411,6 +1413,7 @@ public
 ;using
 ;using
 ;package
+using QUOT
 using BASE
 using TERM
 using REG
@@ -1697,7 +1700,6 @@ variable TAGGED-FAM
       E-LINEAR-SCOPE CAST-ERROR:RAISE
    THEN ;
 
-EXPORT CHECKER-QUOT-FRESH:FITS?
 
 \ A body-supplied name left unbound takes a new identity, and only a region name may
 \ be bound: to one this body minted that no other name claims and FITS? admits.
@@ -2445,6 +2447,7 @@ EXPORT CHECK:RBF-TOP
 
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -2517,8 +2520,10 @@ EXPORT CHECKER-OVERLAY:OPEN?
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -2612,6 +2617,7 @@ CAST: >OWN-RUN ( n -- [ str n -- n nominal ] )
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-PREFIX
 EXPORT CHECK:CHECK-SCAN
@@ -2644,6 +2650,7 @@ EXPORT CHECK:WRITE-WINDOW-CK
 
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -2765,8 +2772,10 @@ EXPORT CHECKER-EFFECT-AUTHORITY:SCAN
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -2814,6 +2823,7 @@ variable CD-DOUT-CELLS
 
 \ Certifies `cast:` and `linear:` for both front ends, the engine's reader
 \ keyword and verify-source's pre-pass.
+;using
 ;using
 ;using
 ;using
@@ -2948,6 +2958,7 @@ public
 ;using
 ;using
 ;package
+using QUOT
 using BASE
 using TERM
 using REG
@@ -2970,6 +2981,7 @@ using PREFLIGHT
 ;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -3839,8 +3851,10 @@ NULL-PTR TOP-LEFT-A !  0 TOP-LEFT-U !
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -4547,11 +4561,13 @@ variable TOP-MOVE-PLACES
 ;using
 ;using
 ;using
+;using
 ;package
 
 \ Emitted code calls REC-WIDE-PUBLISH through its owner-record field.
 
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -5034,6 +5050,7 @@ FACTS-READ-INSTALL
 : PRIMS-END ( -- )
    SYM-N @ BUILD-SYM-END !
    NORET-AXIOMS ;
+;using
 ;using
 ;using
 ;using

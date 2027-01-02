@@ -4050,9 +4050,10 @@ variable NW-LINKS   \ LINK-GEN as the epoch began
 ;using
 ;using
 ;package
-package CHECKER-QUOT-FRESH
-EXPORT CHECK:SCRATCH{
-EXPORT CHECK:}SCRATCH
+package CHECK
+private
+package QUOT
+public
 EXPORT POINTER-STORAGE:TABLE-BASE
 
 SCRATCH{
@@ -4074,110 +4075,7 @@ variable REL-GEN     \ moves when a copy pair RENEWS* reads is made, dropped or 
 variable PAIR-GEN    \ moves when a pair is made (PAIR+)
 variable COPY-LOW    \ the fewest copy pairs since KEYS-READ last read them (COPIES-TO)
 }SCRATCH
-EXPORT CHECK:COPY-FLOW
-EXPORT CHECK:FLOW-LIMIT
-EXPORT CHECK:FLOW-DUP?
-EXPORT CHECK:Q>CAP
-EXPORT CHECK:TFAM-PAIR-SLOT-XT
-EXPORT CHECK:PAIRS-FORWARD
-EXPORT CHECK:ARENA-ENTRIES-ENSURE
-EXPORT CHECK:PAIRS-FLIPPED
-EXPORT CHECK:Q-CAP!
-EXPORT CHECK:QC-KEEPS
-EXPORT CHECK:QC-RUN
-EXPORT CHECK:QC-SAVED
-EXPORT CHECK:QC-OWN
-EXPORT CHECK:ATOM>K
-EXPORT CHECK:ATOMK
-EXPORT CHECK:ATOMN
-EXPORT CHECK:CTL-THROW
-EXPORT CHECK:E-AK-SAME?
-EXPORT CHECK:E-RES
-EXPORT CHECK:FB-MINT
-EXPORT CHECK:F>BODY
-EXPORT CHECK:F>DOMAIN
-EXPORT CHECK:F>PARENT
-EXPORT CHECK:F>SECOND
-EXPORT CHECK:FRESH
-EXPORT CHECK:MK-FORALL-IN
-EXPORT CHECK:B>DEPTH
-EXPORT CHECK:B>DOMAIN
-EXPORT CHECK:MK-BVAR-DOMAIN
-EXPORT CHECK:T-BVAR
-EXPORT CHECK:MK-PARAM
-EXPORT CHECK:MK-PTR
-EXPORT CHECK:MK-QUOT
-EXPORT CHECK:MK-STALE
-EXPORT CHECK:MK-VAR
-EXPORT CHECK:P-COPY
-EXPORT CHECK:P-TYPE!
-EXPORT CHECK:P>REST
-EXPORT CHECK:P>TYPE
-EXPORT CHECK:PARAM-SCR
-EXPORT CHECK:PARAM-SCR+
-EXPORT CHECK:PARAM-COPY-NAME
-EXPORT CHECK:PARAM-SCR-N
-EXPORT CHECK:PARAM>ARG
-EXPORT CHECK:PARAM>ARGC
-EXPORT CHECK:PARAM>FAM
-EXPORT CHECK:PARAM>HID
-EXPORT CHECK:PARAM>NAME-A
-EXPORT CHECK:PARAM>NAME-U
-EXPORT CHECK:PARAMHID
-EXPORT CHECK:PAY
-EXPORT CHECK:PTR>INNER
-EXPORT CHECK:Q-BLOCK!
-EXPORT CHECK:Q-FACTS!
-EXPORT CHECK:Q-LENT-COPY
-EXPORT CHECK:Q-ORIGIN
-EXPORT CHECK:Q>BLOCK
-EXPORT CHECK:Q>DIN
-EXPORT CHECK:Q>DOUT
-EXPORT CHECK:Q>FACTS
-EXPORT CHECK:Q>RIN
-EXPORT CHECK:Q>ROUT
-EXPORT CHECK:QS>DIN
-EXPORT CHECK:QS>DOUT
-EXPORT CHECK:QS>RIN
-EXPORT CHECK:QS>ROUT
-EXPORT CHECK:QS-ROWS!
-EXPORT CHECK:Q-COPIED!
-EXPORT CHECK:QXOA
-EXPORT CHECK:HELD-MAKE
-EXPORT CHECK:HELD-OWN
-EXPORT CHECK:HELD-INST
-EXPORT CHECK:COPY-REC!
-EXPORT CHECK:FLOW-N
-EXPORT CHECK:TWALK-D
-EXPORT CHECK:TWALK-GEN
-EXPORT CHECK:TWALK-CELLS
-EXPORT CHECK:BIND-GEN
-EXPORT CHECK:R-RES
 EXPORT ARENA-PAGES:ARENA-BYTES-GROW
-EXPORT CHECK:STALE-NEW
-EXPORT CHECK:STALE-ROW-CATCH
-EXPORT CHECK:STALE-ROW?
-EXPORT CHECK:STALE>INNER
-EXPORT CHECK:T-BOUND-VAR?
-EXPORT CHECK:T-FORALL
-EXPORT CHECK:TV-HOW-AS!
-EXPORT CHECK:T-RES
-EXPORT CHECK:TVT
-EXPORT CHECK:TAG
-EXPORT CHECK:TWALK-DEEPER
-EXPORT CHECK:TWALK-PASS
-EXPORT CHECK:TWALK-PASSED?
-EXPORT CHECK:TWALK-RESET
-EXPORT CHECK:TWALK-SHALLOWER
-EXPORT CHECK:TV-LIMITS-AS!
-EXPORT CHECK:T-VAR
-EXPORT CHECK:ISROW
-EXPORT CHECK:ISVAR
-EXPORT CHECK:NEWEST
-EXPORT CHECK:AGE@
-EXPORT CHECK:WAIT-NODE
-EXPORT CHECK:POL-NONE
-EXPORT CHECK:MK-PLACE
 : LIST+ ( n -- )
    LIST-N @ 1+ LIST-CAP @ > IF
       LIST-CAP @ 2 * 16 max {: nc:n :}
@@ -4875,8 +4773,12 @@ TABLE-BASE WALKS-P   variable WALKS-CAP   variable WALKS-N
 : FITS? ( n n n n n -- bool ) {: a:n din:n dout:n rin:n rout:n :}
    a din dout rin rout ROW-SITES 2 = IF a LISTED? EXIT THEN
    a LISTED? 0= ;
+private
+;package
+using QUOT
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -4885,12 +4787,6 @@ using NAV
 using TOKBUF
 using REC
 
-EXPORT CHECKER-QUOT-FRESH:OWN-TERM
-EXPORT CHECKER-QUOT-FRESH:OWN-COPIES
-EXPORT CHECKER-QUOT-FRESH:SCOPE-INST
-EXPORT CHECKER-QUOT-FRESH:COPY-OWN
-EXPORT CHECKER-QUOT-FRESH:PLACE-TERM
-EXPORT CHECKER-QUOT-FRESH:ARG-POL
 \ Place p reads as term c from now on, or waits again where c is -1, trailed.
 : PLACE-EXP! ( n n -- ) {: c:n p:n :}
    c -1 <> IF c STORES-BELOW GIVE THEN
@@ -5593,7 +5489,6 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
    x NLINEAR-CTX TWALK-PASS
    f 0 <> IF x 6 TERM-FACT! THEN ;
 
-EXPORT CHECKER-QUOT-FRESH:HELD
 
 SCRATCH{
 variable FAILSET   \ a failure is pinned
@@ -5705,10 +5600,6 @@ variable FAILSET   \ a failure is pinned
    id MK-ROW PLACES-OPEN ;
 
 
-EXPORT CHECKER-QUOT-FRESH:QUOTS-OWN-AS
-EXPORT CHECKER-QUOT-FRESH:COPY-ONCE
-EXPORT CHECKER-QUOT-FRESH:COPY-BASE
-EXPORT CHECKER-QUOT-FRESH:PAIR-BASE
 
 \ Var id takes term itself, provided when its side (CUR-ROLE mask) is.
 : TV-TAKE ( n n n -- )
@@ -6729,10 +6620,6 @@ TABLE-BASE HOLD-KF-P   variable HOLD-KF-CAP
    1 HOLD-I-N +! ;
 
 
-EXPORT CHECKER-QUOT-FRESH:COPIES-TO
-EXPORT CHECKER-QUOT-FRESH:COPY-OF
-EXPORT CHECKER-QUOT-FRESH:COPY-OF+
-EXPORT CHECKER-QUOT-FRESH:TAIL-COPY?
 
 
 \ Whether to instantiate tail row on the copy; a stale row as its inner's tail,
@@ -6746,13 +6633,6 @@ EXPORT CHECKER-QUOT-FRESH:TAIL-COPY?
    id RVK-IMPLICIT?  id HOLD-OF -1 = and  id HOLD-I? 0= and ;
 
 
-EXPORT CHECKER-QUOT-FRESH:RENEW
-EXPORT CHECKER-QUOT-FRESH:COPY-MODE
-EXPORT CHECKER-QUOT-FRESH:COPY-POL
-EXPORT CHECKER-QUOT-FRESH:COPY-OWNER
-EXPORT CHECKER-QUOT-FRESH:BIND-TO
-EXPORT CHECKER-QUOT-FRESH:COPY-WALK-SAVE
-EXPORT CHECKER-QUOT-FRESH:COPY-WALK-RESTORE
 
 \ Row row's pushes copied over tail, each cell renewed.
 : QAPP-PUSHES ( n n -- n )
@@ -6786,8 +6666,6 @@ EXPORT CHECKER-QUOT-FRESH:COPY-WALK-RESTORE
    row  row ROW-TAIL q pair? QAPP-TAIL  QAPP-PUSHES ;
 
 
-EXPORT CHECKER-QUOT-FRESH:START
-EXPORT CHECKER-QUOT-FRESH:UNLIST
 
 \ Copy the tail of each of q's rows before any row is copied, so RENEW meets
 \ a tail's copy in a cell of any row.
@@ -6800,11 +6678,6 @@ EXPORT CHECKER-QUOT-FRESH:UNLIST
    mark TRAIL-RAN-FIRST ;
 
 
-EXPORT CHECKER-QUOT-FRESH:RUN-LIST
-EXPORT CHECKER-QUOT-FRESH:RUN-SHARE
-EXPORT CHECKER-QUOT-FRESH:RUN-RENEW
-EXPORT CHECKER-QUOT-FRESH:RUNC-P
-EXPORT CHECKER-QUOT-FRESH:RUNC-N
 
 SCRATCH{
 variable SGIN   variable SGOUT
@@ -10780,9 +10653,6 @@ $10 constant LOST-INIT
    f F>BODY body = IF t0 EXIT THEN
    f F>PARENT f F>SECOND f F>DOMAIN body MK-FORALL-IN ;
 
-EXPORT CHECKER-QUOT-FRESH:ARGS-SAME?
-EXPORT CHECKER-QUOT-FRESH:REPUSH
-EXPORT CHECKER-QUOT-FRESH:REQUOT
 
 \ A row with each str value as ^u8 under n, through quotation rows, schemes, pointees
 \ and family arguments; a str that is itself a pointee or an argument stays whole.
@@ -15215,8 +15085,10 @@ TABLE-BASE SYM-FOLD-P   variable SYM-FOLD-CAP
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -17764,7 +17636,6 @@ variable RECW   0 RECW !
    0 RECW ! ;
 
 EXPORT CHECKER-EFFECT-AUTHORITY:PUBLISH
-EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
 
 \ Flows from input quotation q to each quotation in type or row t holding q's block, itself or
 \ through an inflow, that q does not flow into yet: a record keeps no tie to a body's own terms.
@@ -17844,8 +17715,10 @@ variable OWN-XT
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -17970,6 +17843,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 : TOP-NAME$ ( -- str )
@@ -18007,6 +17881,7 @@ SCRATCH-VARIABLE HEAD-KEY-CAP     \ HEAD-KEY-P's room, in cells
    ;MATCH ;
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -18028,6 +17903,7 @@ EXPORT CHECKER-RESOLVE:PART-RECORD
       1 +
    REPEAT drop ;
 
+;using
 ;using
 ;using
 ;using
@@ -18147,6 +18023,7 @@ variable HOLDER-WORD-U           \ the name's length
    HOLDER-WORD-P @ HOLDER-WORD-U @ >str ;
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -19435,7 +19312,6 @@ TABLE-BASE CALL-MINT-P     variable CALL-MINT-CAP   variable CALL-MINT-N
    id CALL-MINT+
    id ;
 
-EXPORT CHECKER-QUOT-FRESH:CALLED
 
 \ Run before the callee's rows meet the caller's stack, so a binding meets a
 \ listed identity as at a tick.
@@ -19601,7 +19477,6 @@ variable CALL-DEAD
    then
    MK-QUOT ;
 
-EXPORT CHECKER-QUOT-FRESH:MARK
 
 \ `['] W` types as the literal `[: W ;]`. A defer's declared type (IS-TOK) is a
 \ declaration and keeps EFF-QUOT's kinds.
@@ -20131,6 +20006,7 @@ private
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-USE
 EXPORT CHECK:CK-USE-NAMES
@@ -20142,6 +20018,7 @@ EXPORT CHECK:SYM-PKG-INTERN
    len d 2 * 1 + cells CK-USE-NAMES + ! ;
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -20363,8 +20240,10 @@ EXPORT CHECKER-USE:NAME!
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -20483,6 +20362,7 @@ CTOR-PROT-DEFAULTS
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESYNC
 EXPORT CHECK:DECLARATIONS
@@ -20524,6 +20404,7 @@ EXPORT CHECKER-RESOLVE:AUTHORITY
 ' SCOPE DECLARATIONS CHECKER-OWNER-ABI:PKG-RESYNC-OFF + xt!
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -20581,6 +20462,7 @@ variable CHECKER-QBAD-TOK
 : CHECKER-QTAIL$ ( -- str )
    CHECKER-TA@ CHECKER-TU @ >str ;
 
+;using
 ;using
 ;using
 ;using
@@ -20886,6 +20768,7 @@ private
    REJECTION:EMIT-STR ;
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -20904,6 +20787,7 @@ defer DOES-COMPANION?-XT ( n -- bool )
 \ source definition.
 defer FIRST-RECORD-XT ( -- n )
 
+;using
 ;using
 ;using
 ;using
@@ -21745,6 +21629,7 @@ NCOMP-DISPATCH:TARGET-DECL-CELL RESERVED-PTR-U8-CELL TARGET-OWNER-A
    BOOT:GLOBAL-WL data-base CUR-CELL + !  NCOMP-DISPATCH:DECL-PKG-RESYNC-OFF OWNER-RUN ;
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -21774,8 +21659,10 @@ EXPORT CHECKER-OVERLAY:OPEN-PACKAGE
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -21796,8 +21683,10 @@ EXPORT CHECKER-OVERLAY:SECTION
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -21816,8 +21705,10 @@ using REC
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -21849,8 +21740,10 @@ EXPORT CHECKER-OVERLAY:CLOSE-PACKAGE
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -21896,8 +21789,10 @@ EXPORT CHECKER-OVERLAY:RESTORE-SCOPE
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -22322,6 +22217,7 @@ variable CK-PEND-IX
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 \ The package a part's path `A:B` names first: A, whose words a part binds
@@ -22330,6 +22226,7 @@ package CHECKER-RESOLVE
    s STR:DATA  s CHECKER-COLON-SCAN nip >str ;
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -22548,6 +22445,7 @@ FACTS-READ-DEFAULT
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 \ Whether scope-find's record REC is only the used publics' record USED: the
@@ -22566,6 +22464,7 @@ package CHECKER-RESOLVE
    RES-TRUE ;
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -22708,6 +22607,7 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 EXPORT CHECK:USING-UNBOUND
@@ -22761,6 +22661,7 @@ EXPORT CHECK:OK
    WALK drop nip 0 <> ;
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -22819,8 +22720,10 @@ EXPORT CHECKER-RESOLVE:WALK
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -23582,6 +23485,7 @@ variable MWIN-KIND                   \ CW-MATCH-CELLS, or CW-PAD-PEND for a PADQ
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-TAPE
 
@@ -23617,6 +23521,7 @@ package CHECKER-TAPE
 
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -23749,6 +23654,7 @@ EXPORT CHECKER-TAPE:K-OPERAND
 ;using
 ;using
 ;using
+;using
 ;package
 \ Rejects the record name s, placed at token AT: a name given as a
 \ string, as `define-word`'s, is not the token the load stands on.
@@ -23769,6 +23675,7 @@ private
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -24111,6 +24018,7 @@ variable LBUF-INFO-W
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-LBUF
 EXPORT CHECK:CHECKER-LBUF-EXTENT?
@@ -24152,6 +24060,7 @@ EXPORT CHECKER-OVERLAY:VALUE
    ns s STG-COUNT-WORD CHECKER-STORAGE-REJECT RES-FALSE ;
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -24817,8 +24726,10 @@ RECORD-LINK-HOOKS
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -25617,6 +25528,7 @@ variable NO-ACTS
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-EFFECT-AUTHORITY
 private
@@ -25651,6 +25563,7 @@ EXPORT CHECKER-OVERLAY:PUBLISH-SYM
 INSTALL
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -26316,8 +26229,10 @@ EXPORT CHECKER-OVERLAY:CARRIES?
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -27503,6 +27418,7 @@ defer NAMED-OPERAND-XT ( -- )
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-ITEMS
 EXPORT BOOT:data-base
@@ -27536,6 +27452,7 @@ EXPORT CHECKER-RESOLVE:REC-AT
    NULLABLE:NONE ;
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -31734,8 +31651,10 @@ private
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -31964,8 +31883,10 @@ EXPORT CHECKER-OVERLAY:RETIRE
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -31994,8 +31915,10 @@ variable OPERANDS-SPENT
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -32418,6 +32341,7 @@ defer VIS-VISIT ( str n n n -- )
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-RESOLVE
 EXPORT CHECK:CUR-OWNED
@@ -32435,6 +32359,7 @@ EXPORT CHECK:VIS-ENUM
    VIS-ENUM ;
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -33535,6 +33460,7 @@ variable SD-FLOOR   0 SD-FLOOR !   \ the least id derived: a quotation literal's
 ;using
 ;using
 ;using
+;using
 ;package
 package CHECKER-TAPE
 private
@@ -33654,6 +33580,7 @@ EXPORT CHECK:TKF
 
 ;package
 package CHECK
+using QUOT
 using BASE
 using TERM
 using REG
@@ -33697,7 +33624,6 @@ variable ZSHAPE   \ 0 empty, 1 core 0=, 2 literal zero, 3 zero then core <>, -1 
    SGHASR @ IF SGWRIN @ R-RES SGWROUT @ R-RES <> IF RES-FALSE EXIT THEN THEN
    RES-TRUE ;
 
-EXPORT CHECKER-QUOT-FRESH:CLEAR
 
 \ Every scan starts here, so a scan inside the compile window is rejected first,
 \ before the reset clears the latches the pending definition's publication
@@ -33927,12 +33853,14 @@ variable CUR-OPEN   variable CUR-PSIG
 ;using
 ;using
 ;using
+;using
 package CAST-ERROR
 PTR-VARIABLE WORD-A   variable WORD-U
 PTR-VARIABLE KEY-A    variable KEY-U
 PTR-VARIABLE SIG-A    variable SIG-U
 PTR-VARIABLE TOK-A    variable TOK-U
 ;package
+using QUOT
 
 \ An effect REC-SIG did not record (W-EFFECT-NOT-RECORDED). CHECK clears it,
 \ not CHECK-RESET, which a does> clause also runs.
